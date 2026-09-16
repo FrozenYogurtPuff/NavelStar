@@ -32,9 +32,16 @@ from backend.response_models import (
     TombstoneView,
 )
 
+
 # (label, method, openapi path, how to call it with a seeded item in hand).
 # Every change-set route is `response_model=None`, so nothing renames these
 # bodies between the module and the browser.
+def _revert(client: TestClient, item_id: str):
+    adopted = client.patch(f"/change-items/{item_id}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}})
+    assert adopted.status_code == 200
+    return client.post(f"/change-items/{item_id}/revert")
+
+
 CHANGE_SET_CALLS: list[Any] = [
     ("list-sets", "get", "/change-sets",
      lambda client, item_id: client.get("/change-sets", params={"threadId": "t"})),
@@ -47,6 +54,7 @@ CHANGE_SET_CALLS: list[Any] = [
     ("edit-payload", "patch", "/change-items/{item_id}/payload",
      lambda client, item_id: client.patch(
          f"/change-items/{item_id}/payload", json={"payload": {"text": "z"}})),
+    ("revert", "post", "/change-items/{item_id}/revert", _revert),
     ("set-status", "patch", "/change-items/{item_id}/status",
      lambda client, item_id: client.patch(
          f"/change-items/{item_id}/status", json={"status": "rejected"})),
@@ -92,8 +100,8 @@ def test_change_set_bodies_carry_the_keys_their_contract_model_promises(
     call: Callable[[TestClient, str], Any],
 ) -> None:
     item = append_item(
-        seeded, thread_id="t", round_id="r", kind="text.replace",
-        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        seeded, thread_id="t", round_id="r", kind="writing.rule.add",
+        target={"ruleId": "r1", "text": "守则"}, payload={"ruleId": "r1", "text": "守则"},
         rationale="why", base={"text": "x"},
     )
     client = TestClient(create_app(seeded))
@@ -130,3 +138,16 @@ def test_undo_and_tombstone_routes_match_runtime_shapes(seeded: Path) -> None:
         response = client.delete(route, params={"tombstone": 1})
         assert response.status_code == 200 and response.json()["tombstoneId"]
         model.model_validate(response.json())
+
+
+def test_writing_rule_routes_runtime_shapes(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    created = client.post('/writing-rules', json={'text': 'rule'})
+    assert created.status_code == 200
+    import sqlite3
+
+    from backend.storage import package_db_path
+    with sqlite3.connect(package_db_path(seeded)) as conn:
+        rule_id = conn.execute('SELECT id FROM writing_rule').fetchone()[0]
+    assert client.patch(f'/writing-rules/{rule_id}', json={'enabled': False}).status_code == 200
+    assert client.delete(f'/writing-rules/{rule_id}').status_code == 200

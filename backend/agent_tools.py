@@ -23,7 +23,7 @@ from .change_set import (
 from .change_transform import TransformSkip, transform
 from .context_list import build_context_list
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
-from .storage import load_work
+from .storage import load_work, normalize_chapter_title
 from .structural_change import merge as merge_structural
 
 
@@ -660,6 +660,93 @@ def read_card_versions(
     return {"found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""), "versions": versions}
 
 
+def read_aliases_terms(work: Mapping[str, Any], card_id_or_title: str, at: str | None = None, now_time_id: str | None = None) -> dict[str, Any]:
+    """查设定卡别名、称谓规则及涉及该卡的反向称谓。"""
+    cards = [("concept", c) for c in _items(work, "concepts")] + [("relation", c) for c in _items(work, "relations")]
+    matches = [(kind, c) for kind, c in cards if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title or card_id_or_title in [str(x) for x in c.get("aliases", [])]]
+    if not matches:
+        return {**_now(work, now_time_id), "found": False, "reason": "找不到这张设定卡"}
+    _kind, card = matches[0]
+    at_id = resolve_at_alias(at, now_time_id) if at is not None else now_time_id
+    state = project(work, card, None if at_id in (None, "origin") else at_id)["state"]
+    concepts = {str(c.get("id")): c for c in _items(work, "concepts")}
+    def ref(value: Any) -> dict[str, Any] | None:
+        if value is None: return None
+        obj = concepts.get(str(value))
+        return {"id": str(value), "title": str(obj.get("title", ""))} if obj else {"id": str(value), "title": "已失效的概念"}
+    terms = []
+    for owner in _items(work, "concepts"):
+        for rule in owner.get("addressForms", owner.get("address_forms", [])) or []:
+            speaker, addressee = rule.get("speakerCardId", rule.get("speaker_card_id")), rule.get("addresseeCardId", rule.get("addressee_card_id"))
+            if str(owner.get("id")) == str(card.get("id")) or str(speaker) == str(card.get("id")) or str(addressee) == str(card.get("id")):
+                terms.append({"speaker": ref(speaker), "addressee": ref(addressee), "form": rule.get("form", ""), "note": rule.get("note", ""), "source_card_id": owner.get("id")})
+    result = {**_now(work, now_time_id), "found": True, "card_id": card.get("id"), "title": card.get("title", ""), "kind": _kind, "aliases": card.get("aliases", []), "terms": terms, "state": state}
+    if state == "not-yet": result["message"] = "此刻尚未出现"
+    elif state == "ended": result["message"] = "此刻已经结束"
+    return result
+
+def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: str | None = None, card_ids: list[str] | None = None, now_time_id: str | None = None) -> dict[str, Any]:
+    """写作前只读自检；证据位置使用 Python 字符偏移，无法确定称谓说话人时不报告。"""
+    chapter = next((c for c in _items(work, "chapters") if str(c.get("id")) == chapter_id), None)
+    if chapter is None:
+        return {"found": False, "reason": f"找不到章「{chapter_id}」"}
+    effective_at = at if at is not None else (chapter.get("timePointId") or now_time_id)
+    selected = set(card_ids or [])
+    issues = []
+    for card in _items(work, "concepts"):
+        cid, title = str(card.get("id")), str(card.get("title", ""))
+        if selected and cid not in selected: continue
+        terms = [title] + [str(x) for x in card.get("aliases", [])]
+        hit = next(((term, draft_text.find(term)) for term in terms if term and draft_text.find(term) >= 0), None)
+        if not hit: continue
+        state = project(work, card, None if effective_at in (None, "origin") else str(effective_at))["state"]
+        kind = "not_yet_present" if state == "not-yet" else "already_gone" if state == "ended" else None
+        if kind:
+            term, pos = hit
+            issues.append({"kind": kind, "target": {"id": cid, "name": title}, "message": "此刻尚未登场" if kind == "not_yet_present" else "此刻已经退场", "evidence": {"text": term, "start": pos, "end": pos + len(term)}})
+    cards = {str(c.get("id")): c for c in _items(work, "concepts")}
+    allowed = set(card_ids or cards)
+    names = [(str(c.get("title", "")), c) for c in cards.values()] + [(str(a), c) for c in cards.values() for a in c.get("aliases", [])]
+    for match in re.finditer(r"[“\"](?P<body>[^”\"]+)[”\"]|[「](?P<jbody>[^」]+)[」]", draft_text):
+        body = match.group("body") or match.group("jbody")
+        if not re.match(r"(?:" + "|".join(re.escape(n) for n, _ in names if n) + r")[，。！？、…]+", body): continue
+        start = max(draft_text.rfind(x, 0, match.start()) for x in "。！？\n」”") + 1
+        before = draft_text[start:match.start()]
+        speaker = None
+        verbs = list(re.finditer(r"说|道|问|叫", before))
+        if verbs:
+            verb = verbs[-1]; clause = re.split(r"[,，；、：:]", before[:verb.start()])[-1]
+            candidates = [(m.start(), len(name), card) for name, card in names if name and (m := re.search(re.escape(name), clause))]
+            if not candidates: candidates = [(m.start(), len(name), card) for name, card in names if name and (m := re.search(re.escape(name), before[:verb.start()]))]
+            if candidates: speaker = min(candidates, key=lambda x: (x[0], -x[1]))[2]
+        else:
+            after_end = len(draft_text)
+            for marker in ('「', '“', '。', '！', '？'):
+                found = draft_text.find(marker, match.end())
+                if found >= 0: after_end = min(after_end, found)
+            after = draft_text[match.end():after_end]
+            candidates = [(m.start(), len(name), card) for name, card in names if name and (m := re.search(re.escape(name), after))]
+            if candidates: speaker = min(candidates, key=lambda x: (x[0], -x[1]))[2]
+        if not speaker or str(speaker.get("id")) not in allowed: continue
+        called = next((card for name, card in names if body.startswith(name)), None)
+        if not called or str(called.get("id")) not in allowed: continue
+        for owner in cards.values():
+            for rule in owner.get("addressForms", []) or []:
+                if str(rule.get("speakerCardId")) != str(speaker.get("id")) or str(rule.get("addresseeCardId")) != str(called.get("id")): continue
+                form = str(rule.get("form", ""))
+                if body.startswith(form): continue
+                issues.append({"kind": "address_mismatch", "target": {"id": called.get("id"), "name": called.get("title")}, "message": f"称谓应为「{form}」", "evidence": {"text": match.group(0), "start": match.start(), "end": match.end(), "speaker": speaker.get("title"), "addressee": called.get("title"), "expected": form, "source_card_id": owner.get("id")}})
+    return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
+
+def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:
+    """读取全书启用的写作守则；at 只为工具合同保留，不参与筛选。"""
+    rules = [
+        {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": True,
+         "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt")}
+        for rule in work.get("writingRules", []) or [] if rule.get("enabled")
+    ]
+    return {"rules": rules, "at": at, "version": max((r.get("updated_at") or "" for r in rules), default=None)}
+
 def read_setting_card(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
     package: str | None = None, thread_id: str | None = None,
@@ -808,6 +895,162 @@ def read_material(
             "time_behavior": "不随时间变化"}
 
 
+
+def _chapter(package: str, chapter_id: str) -> dict[str, Any]:
+    work = load_work(package)
+    chapter = next((c for c in work.get("chapters", []) if c.get("id") == chapter_id), None)
+    if chapter is None:
+        raise InvalidTarget(f"找不到章节「{chapter_id}」")
+    return chapter
+
+def _chapter_siblings(work: Mapping[str, Any], volume_id: str | None) -> list[str]:
+    return [c["id"] for c in work.get("chapters", []) if c.get("volumeId") == volume_id]
+
+def propose_chapter_rename(package: str, thread_id: str, round_id: str, chapter_id: str, title: str, rationale: str) -> dict[str, Any]:
+    chapter = _chapter(package, chapter_id)
+    normalized = normalize_chapter_title(title)
+    if not normalized or normalize_chapter_title(normalized) != normalized or normalized == chapter.get("title"):
+        raise InvalidTarget("章标题无效或没有改动")
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.rename", target={"chapterId": chapter_id}, payload={"chapterId": chapter_id, "title": normalized}, rationale=rationale, base={"title": chapter.get("title", "")})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
+    work = load_work(package)
+    if volume_id is not None and not any(v.get("id") == volume_id for v in work.get("volumes", [])):
+        raise InvalidTarget("找不到目标卷")
+    siblings = _chapter_siblings(work, volume_id)
+    if after_id is not None and after_id not in siblings:
+        raise InvalidTarget("落点不在目标卷")
+    normalized = normalize_chapter_title(title)
+    if not normalized or normalize_chapter_title(normalized) != normalized:
+        raise InvalidTarget("章标题无效")
+    chapter_id = _new_ulid()
+    payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id, "title": normalized, "text": text, "outline": outline}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.add", target={"volumeId": volume_id, "afterId": after_id}, payload=payload, rationale=rationale, base={})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_chapter_remove(package: str, thread_id: str, round_id: str, chapter_id: str, rationale: str) -> dict[str, Any]:
+    work = load_work(package)
+    chapter = _chapter(package, chapter_id)
+    siblings = _chapter_siblings(work, chapter.get("volumeId"))
+    payload = {"chapterId": chapter_id}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.remove", target={"chapterId": chapter_id}, payload=payload, rationale=rationale, base={"chapterId": chapter_id, "siblings": siblings})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_beat_remove(package: str, thread_id: str, round_id: str, beat_id: str, rationale: str) -> dict[str, Any]:
+    chapter, _beat_row = _beat(package, beat_id)
+    siblings = [str(item["id"]) for item in chapter.get("beats", [])]
+    payload = {"beatId": beat_id}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.remove", target={"beatId": beat_id}, payload=payload, rationale=rationale, base={"chapterId": chapter["id"], "siblings": siblings})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_chapter_move(package: str, thread_id: str, round_id: str, chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    work = load_work(package)
+    chapter = _chapter(package, chapter_id)
+    if volume_id is not None and not any(v.get("id") == volume_id for v in work.get("volumes", [])):
+        raise InvalidTarget("找不到目标卷")
+    siblings = _chapter_siblings(work, volume_id)
+    if after_id is not None and (after_id not in siblings or after_id == chapter_id):
+        raise InvalidTarget("落点不在目标卷")
+    old = _chapter_siblings(work, chapter.get("volumeId"))
+    dest = [x for x in siblings if x != chapter_id]
+    index = 0 if after_id is None else dest.index(after_id) + 1
+    dest.insert(index, chapter_id)
+    if chapter.get("volumeId") == volume_id and dest == old:
+        raise InvalidTarget("挪完顺序没有变化")
+    payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.move", target={"chapterId": chapter_id}, payload=payload, rationale=rationale, base={"volumeId": chapter.get("volumeId"), "siblings": old})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+def _beat(package: str, beat_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    work = load_work(package)
+    for chapter in work.get("chapters", []):
+        for beat in chapter.get("beats", []):
+            if beat.get("id") == beat_id:
+                return chapter, beat
+    raise InvalidTarget(f"找不到节拍「{beat_id}」")
+
+def propose_beat_move(package: str, thread_id: str, round_id: str, beat_id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
+    chapter, _beat_row = _beat(package, beat_id)
+    beats = chapter.get("beats", [])
+    ids = [b["id"] for b in beats]
+    if after_id is not None and (after_id not in ids or after_id == beat_id):
+        raise InvalidTarget("落点不在本章或就是当前节拍")
+    before = ids[:]
+    dest = [x for x in ids if x != beat_id]
+    dest.insert(0 if after_id is None else dest.index(after_id) + 1, beat_id)
+    if dest == before:
+        raise InvalidTarget("挪完顺序没有变化")
+    payload = {"beatId": beat_id, "chapterId": chapter["id"], "afterId": after_id}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.move", target={"beatId": beat_id}, payload=payload, rationale=rationale, base={"chapterId": chapter["id"], "siblings": before})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+def propose_beat_range(package: str, thread_id: str, round_id: str, beat_id: str, range_text: str | None, rationale: str) -> dict[str, Any]:
+    chapter, beat = _beat(package, beat_id)
+    current = beat.get("range")
+    start = end = None
+    if range_text is not None:
+        text = str(chapter.get("text", "")); start = text.find(range_text)
+        if start < 0 or start != text.rfind(range_text): raise InvalidTarget("范围必须在正文中恰好出现一次")
+        end = start + len(range_text)
+        if start and text[start - 1] != "\n": raise InvalidTarget("范围必须从段首开始")
+        if end != len(text) and text[end] != "\n": raise InvalidTarget("范围必须到段尾结束")
+        for other in chapter.get("beats", []):
+            rng = other.get("range")
+            if other["id"] != beat_id and rng and start < rng.get("end", 0) and end > rng.get("start", 0): raise InvalidTarget("范围与现有节拍重叠")
+    old = (current or {})
+    if old.get("start") == start and old.get("end") == end: raise InvalidTarget("范围没有变化")
+    payload = {"beatId": beat_id, "rangeStart": start, "rangeEnd": end}
+    base = {"chapterId": chapter["id"], "rangeStart": old.get("start"), "rangeEnd": old.get("end")}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.range", target={"beatId": beat_id}, payload=payload, rationale=rationale, base=base)
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+def propose_material_add(
+    package: str, thread_id: str, round_id: str, title: str, body: str,
+    use_when: str, after_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    """只暂存新资料卡；采纳时使用这里铸好的 id，不由前端重铸。"""
+    if not title.strip():
+        raise InvalidTarget("资料卡标题不能为空")
+    work = load_work(package)
+    if after_id is not None and not any(item.get("id") == after_id for item in _items(work, "materials")):
+        raise InvalidTarget("找不到指定的前一张资料卡")
+    material_id = _new_ulid()
+    payload = {"materialId": material_id, "title": title, "body": body, "useWhen": use_when, "afterId": after_id}
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind="material.add",
+        target={"materialId": material_id}, payload=payload, rationale=rationale,
+        base={"exists": False, "materialId": material_id},
+    )
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, body: str | None, use_when: str | None, rationale: str) -> dict[str, Any]:
+    if body is None and use_when is None:
+        raise InvalidTarget("至少要改正文或使用提示")
+    work = load_work(package)
+    material = next((item for item in _items(work, "materials") if item.get("id") == id), None)
+    if material is None:
+        raise InvalidTarget(f"找不到资料卡「{id}」")
+    before = {"body": material.get("body", ""), "useWhen": material.get("useWhen", material.get("use_when", ""))}
+    after = {key: value for key, value in (("body", body), ("useWhen", use_when)) if value is not None}
+    fields = tuple(sorted(after))
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="material.edit", target={"materialId": id, "fields": fields}, payload={"materialId": id, "before": before, "after": after}, rationale=rationale, base={"materialId": id, "before": before})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str, rationale: str) -> dict[str, Any]:
+    """提议新增写作守则，只写入变更清单，不修改作品。"""
+    normalized = " ".join(text.split())
+    if not normalized:
+        return {"error": "invalid_target", "reason": "守则正文不能为空"}
+    rule_id = _new_ulid()
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="writing.rule.add", target={"ruleId": rule_id, "text": normalized}, payload={"ruleId": rule_id, "text": text}, rationale=rationale, base={"exists": False, "ruleId": rule_id})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
 def propose_text_change(
     package: str, thread_id: str, round_id: str, chapter_id: str,
     anchored_text: str, new_text: str, rationale: str,
@@ -825,6 +1068,38 @@ def propose_text_change(
 
 def _append_structural(package: str, thread_id: str, round_id: str, kind: str, target: dict[str, Any], payload: dict[str, Any], rationale: str) -> dict[str, Any]:
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind=kind, target=target, payload=payload, rationale=rationale, base=proposal_base(package, kind, target))
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_beat_add(package: str, thread_id: str, round_id: str, chapter_id: str, after_id: str | None, title: str, range_text: str | None = None, color: str | None = None, tail_following: bool = False, rationale: str = "") -> dict[str, Any]:
+    chapter = _chapter(package, chapter_id)
+    beats = chapter.get("beats", [])
+    if after_id is not None and not any(b.get("id") == after_id for b in beats):
+        raise InvalidTarget("落点不在本章")
+    if not title.strip():
+        raise InvalidTarget("节拍标题不能为空")
+    if color is None:
+        color = "#64748b"
+    if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+        raise InvalidTarget("颜色格式无效")
+    start = end = None
+    if range_text is not None:
+        text = str(chapter.get("text", ""))
+        first = text.find(range_text)
+        if first < 0 or first != text.rfind(range_text):
+            raise InvalidTarget("范围必须在正文中恰好出现一次")
+        start, end = first, first + len(range_text)
+        if start and text[start - 1] != "\n":
+            raise InvalidTarget("范围必须从段首开始")
+        if end != len(text) and text[end] != "\n":
+            raise InvalidTarget("范围必须到段尾结束")
+        for beat in beats:
+            rng = beat.get("range")
+            if rng and start < rng.get("end", 0) and end > rng.get("start", 0):
+                raise InvalidTarget("范围与现有节拍重叠")
+    beat_id = _new_ulid()
+    payload = {"beatId": beat_id, "chapterId": chapter_id, "afterId": after_id, "title": title, "rangeStart": start, "rangeEnd": end, "color": color, "tailFollowing": tail_following}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.add", target={"chapterId": chapter_id, "afterId": after_id}, payload=payload, rationale=rationale, base={})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 

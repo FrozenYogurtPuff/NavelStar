@@ -14,6 +14,7 @@ from backend.cards import delete_card
 from backend.change_set import _open as open_collab
 from backend.change_set import append_item
 from backend.history import list_versions
+from backend.manuscript import delete_beat, delete_chapter
 from backend.plan import delete_plan_node
 from backend.storage import connect, create_package, load_work, sample_seed, seed_package
 from backend.timeline import delete_time_node
@@ -188,7 +189,7 @@ def test_missing_snapshot_card_blocks_restore_route(seeded: Path, card_kind: str
     with connect(seeded) as conn:
         conn.execute("INSERT INTO time_node VALUES ('snapshot-time', NULL, 20, 'point', 't', '')")
         if card_kind == "concept":
-            conn.execute("INSERT INTO concept VALUES ('snapshot-card', 'person', 'c', '', NULL, NULL)")
+            conn.execute("INSERT INTO concept(id, title, type, description) VALUES ('snapshot-card', 'person', 'person', 'c')")
         else:
             source = conn.execute("SELECT * FROM relation LIMIT 1").fetchone()
             assert source is not None
@@ -293,7 +294,7 @@ def test_restore_route_root_id_preserves_deep_tree(seeded: Path, kind: str) -> N
 
 
 def _adopt_for_restore(package: Path, kind: str, target_id: str, tombstone_id: str) -> str:
-    item = append_item(package, thread_id="restore-test", round_id=f"round-{kind}", kind=kind,
+    item = append_item(package, thread_id="restore-test", round_id=f"round-{kind}", kind={"chapterRemove":"chapter.remove","beatRemove":"beat.remove","timePointRemove":"time.point.remove","planNodeRemove":"plan.node.remove","relationRemove":"relation.remove"}[kind],
                        target={"id": target_id}, payload={}, rationale="r", base={})
     from backend.change_set import update_status
     update_status(package, item["id"], "adopted", {"kind": kind, "targetId": target_id, "tombstoneId": tombstone_id})
@@ -642,7 +643,7 @@ def test_restored_rows_required_groups() -> None:
     from backend.response_models import RestoredRows
 
     schema = RestoredRows.model_json_schema(by_alias=True)
-    groups = {"timeNodes", "planNodes", "relations", "snapshots", "timeLinks", "existence"}
+    groups = {"timeNodes", "planNodes", "relations", "chapters", "beats", "textRefs", "snapshots", "timeLinks", "existence"}
     assert set(schema.get("required", [])) == groups
 
 
@@ -856,3 +857,195 @@ def test_old_generation_blocks_restore_removed_and_revert(tmp_path: Path, monkey
     revert = client.post(f"/change-items/{item_id}/revert", headers=headers)
     assert revert.status_code == 409 and revert.json()["error"] == "package_switched"
 
+
+
+def _chapter_tombstone(seeded: Path, chapter_id: str = "c1") -> tuple[dict[str, Any], dict[str, Any]]:
+    result = __import__('backend.manuscript', fromlist=['delete_chapter']).delete_chapter(seeded, chapter_id, tombstone=True)
+    tomb = get(str(seeded), result["tombstoneId"])
+    assert tomb is not None
+    return result, tomb
+
+
+def _beat_tombstone(seeded: Path, beat_id: str = "b1") -> tuple[dict[str, Any], dict[str, Any]]:
+    result = __import__('backend.manuscript', fromlist=['delete_beat']).delete_beat(seeded, beat_id, tombstone=True)
+    tomb = get(str(seeded), result["tombstoneId"])
+    assert tomb is not None
+    return result, tomb
+
+
+def test_chapter_tombstone_captures_rows_beats_and_text_refs(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        expected_refs = {row["id"] for row in conn.execute(
+            "SELECT id FROM text_ref WHERE from_chapter_id=? OR to_chapter_id=?", ("c1", "c1")
+        )}
+    _, tomb = _chapter_tombstone(seeded)
+    payload = tomb["payload"]
+    assert set(payload) == {"v", "chapter", "beats", "textRefs", "siblingsAfter"}
+    assert payload["chapter"]["id"] == "c1"
+    assert {row["id"] for row in payload["beats"]} == {"b1", "b2"}
+    assert {row["id"] for row in payload["textRefs"]} == expected_refs
+
+
+def test_chapter_remove_restore_round_trip(seeded: Path) -> None:
+    before = {table: _rows(seeded, table) for table in ("chapter", "beat", "text_ref")}
+    _, tomb = _chapter_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        restored = restore(conn, "chapterRemove", tomb["payload"])
+        conn.commit()
+    assert all(_rows(seeded, table) == before[table] for table in before)
+    assert restored["chapters"] and restored["beats"] and restored["textRefs"]
+
+
+def _blocked_restore(seeded: Path, kind: str, payload: dict[str, Any], reason: str, target_id: str, tombstone_id: str) -> None:
+    item_id = _adopt_for_restore(seeded, kind, target_id, tombstone_id)
+    before = {table: _rows(seeded, table) for table in ("chapter", "beat", "text_ref")}
+    with TestClient(create_app(seeded)) as client:
+        response = client.post(f"/change-items/{item_id}/restore-removed")
+    assert response.status_code == 409
+    body = response.json()
+    assert body["error"] == "already_modified"
+    assert reason in str(body["detail"])
+    assert str(body["detail"]).count(reason) == 1
+    assert all(_rows(seeded, table) == before[table] for table in before)
+
+
+def test_chapter_restore_blocked_when_siblings_changed(seeded: Path) -> None:
+    _, tomb = _chapter_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("INSERT INTO chapter(id,volume_id,position,title,text,outline,time_point_id) VALUES ('new','v1',9,'n','','',NULL)")
+        conn.commit()
+    _blocked_restore(seeded, "chapterRemove", tomb["payload"], "sibling order changed", "c1", tomb["id"])
+
+
+def test_chapter_restore_blocked_when_ref_position_taken(seeded: Path) -> None:
+    _, tomb = _chapter_tombstone(seeded)
+    ref = tomb["payload"]["textRefs"][0]
+    with connect(seeded) as conn:
+        conn.execute("INSERT INTO text_ref(id,node_id,position,from_chapter_id,from_beat_id,to_chapter_id,to_beat_id,time_point_id) VALUES ('taken',?,?,?,NULL,?,?,NULL)", (ref["nodeId"], ref["position"], "c2", "c2", "b3"))
+        conn.commit()
+    _blocked_restore(seeded, "chapterRemove", tomb["payload"], "text reference position is occupied", "c1", tomb["id"])
+
+
+def test_chapter_restore_blocked_when_time_point_gone(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("UPDATE chapter SET time_point_id='t1' WHERE id='c1'")
+        conn.commit()
+    _, tomb = _chapter_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("DELETE FROM time_node WHERE id='t1'")
+        conn.commit()
+    _blocked_restore(seeded, "chapterRemove", tomb["payload"], "chapter time point is missing", "c1", tomb["id"])
+
+
+def test_chapter_restore_blocked_when_other_end_beat_gone(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        ref = conn.execute("SELECT id FROM text_ref LIMIT 1").fetchone()[0]
+        conn.execute("UPDATE text_ref SET to_chapter_id='c2', to_beat_id='b3' WHERE id=?", (ref,))
+        conn.commit()
+    _, tomb = _chapter_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("DELETE FROM beat WHERE id='b3'")
+        conn.commit()
+    _blocked_restore(seeded, "chapterRemove", tomb["payload"], "text reference beat is missing", "c1", tomb["id"])
+
+
+def test_beat_restore_blocked_when_chapter_gone(seeded: Path) -> None:
+    _, tomb = _beat_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("DELETE FROM chapter WHERE id='c1'")
+        conn.commit()
+    _blocked_restore(seeded, "beatRemove", tomb["payload"], "beat chapter is missing", "b1", tomb["id"])
+
+
+def test_beat_restore_blocked_when_range_overlaps(seeded: Path) -> None:
+    _, tomb = _beat_tombstone(seeded)
+    beat = tomb["payload"]["beat"]
+    with connect(seeded) as conn:
+        conn.execute("UPDATE beat SET range_start=?, range_end=? WHERE id='b2'", (beat["rangeStart"], beat["rangeEnd"]))
+        conn.commit()
+    _blocked_restore(seeded, "beatRemove", tomb["payload"], "beat range overlaps existing beat", "b1", tomb["id"])
+
+
+def test_restore_removed_accepts_chapter_and_beat_kinds(seeded: Path) -> None:
+    chapter_deleted = delete_chapter(str(seeded), "c1", tombstone=True)
+    chapter_item = _adopt_for_restore(
+        seeded, "chapterRemove", "c1", str(chapter_deleted["tombstoneId"])
+    )
+    with TestClient(create_app(seeded)) as client:
+        chapter_response = client.post(
+            f"/change-items/{chapter_item}/restore-removed"
+        )
+    assert chapter_response.status_code == 200
+    chapter_restored = chapter_response.json()["restored"]
+    assert chapter_restored["chapters"]
+    assert chapter_restored["beats"]
+    assert chapter_restored["textRefs"]
+
+    beat_deleted = delete_beat(str(seeded), "b1", tombstone=True)
+    beat_item = _adopt_for_restore(
+        seeded, "beatRemove", "b1", str(beat_deleted["tombstoneId"])
+    )
+    with TestClient(create_app(seeded)) as client:
+        beat_response = client.post(f"/change-items/{beat_item}/restore-removed")
+    assert beat_response.status_code == 200
+    assert beat_response.json()["restored"]["beats"]
+
+
+def test_chapter_remove_adoption_requires_matching_tombstone(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="remove", round_id="r", kind="chapter.remove", target={"chapterId": "c1"}, payload={"chapterId": "c1"}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted", "application":{"kind":"chapterRemove","targetId":"c1","tombstoneId":"missing"}})
+    assert response.status_code == 422
+    assert "KeyError" not in response.text and "is not in list" not in response.text
+
+
+def test_beat_remove_tombstone_keeps_refs_untouched(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("INSERT INTO text_ref(id,node_id,position,from_chapter_id,from_beat_id,to_chapter_id,to_beat_id,time_point_id) VALUES ('beat-ref','n1',99,'c1','b1','c2',NULL,NULL)")
+        conn.commit()
+    before = _rows(seeded, "text_ref")
+    _beat_tombstone(seeded)
+    assert _rows(seeded, "text_ref") == before
+
+
+def test_delete_without_tombstone_is_unchanged(seeded: Path, tmp_path: Path) -> None:
+    chapter_before = _rows(seeded, "chapter")
+    expected_chapter = delete_chapter(str(seeded), "c1")
+    assert set(expected_chapter) == {"revision", "deleted", "cleared"}
+    assert expected_chapter["deleted"] == ["c1"]
+    assert expected_chapter["cleared"] == {"beats": ["b1", "b2"], "textRefs": ["ref-n1-1", "ref-n8-1"]}
+    assert _rows(seeded, "chapter") != chapter_before
+    beat_package = tmp_path / "beat-delete.navelstar"
+    seed_package(beat_package)
+    beat_before = _rows(beat_package, "beat")
+    expected_beat = delete_beat(str(beat_package), "b1")
+    assert set(expected_beat) == {"revision", "deleted"}
+    assert expected_beat["deleted"] == ["b1"]
+    assert "tombstoneId" not in expected_beat
+    assert _rows(beat_package, "beat") != beat_before
+
+
+def test_beat_remove_restore_round_trip(seeded: Path) -> None:
+    before = _rows(seeded, "beat")
+    before_refs = _rows(seeded, "text_ref")
+    _, tomb = _beat_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        restored = restore(conn, "beatRemove", tomb["payload"])
+        conn.commit()
+    row = next(row for row in restored["beats"] if row["id"] == "b1")
+    original = next(row for row in before if row[0] == "b1")
+    assert (row["id"], row["chapterId"], row["position"], row["title"], row["range"]["start"], row["range"]["end"], row["color"], row["tailFollowing"]) == original
+    assert _rows(seeded, "beat") == before
+    assert _rows(seeded, "text_ref") == before_refs
+
+def test_chapter_remove_grouping_separates_targets(seeded: Path) -> None:
+    from backend.agent_tools import propose_beat_remove, propose_chapter_remove
+    a = propose_chapter_remove(str(seeded), "g", "1", "c1", "r")["item"]
+    b = propose_chapter_remove(str(seeded), "g", "2", "c2", "r")["item"]
+    c = propose_chapter_remove(str(seeded), "g", "3", "c1", "r")["item"]
+    assert a["variantGroup"] == c["variantGroup"]
+    assert a["variantGroup"] != b["variantGroup"]
+    x = propose_beat_remove(str(seeded), "g", "4", "b1", "r")["item"]
+    y = propose_beat_remove(str(seeded), "g", "5", "b2", "r")["item"]
+    assert x["variantGroup"] != y["variantGroup"]

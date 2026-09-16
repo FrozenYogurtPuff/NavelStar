@@ -140,6 +140,18 @@ export function toolSummary(
   switch (name) {
     case "search_text":
       return searchTextSummary(args);
+    case "semantic_search":
+      return typeof args.query === "string" && args.query ? `按意思找了「${args.query}」` : "按意思找正文";
+    case "check_draft":
+      return `检查了「${args.chapter_id || "当前章"}」的草稿（${typeof args.draft_text === "string" ? args.draft_text.slice(0, 8) : "无正文"} · ${args.at || "此刻"} · ${JSON.stringify(args.card_ids ?? null)}）`;
+    case "read_writing_rules":
+      return `读了全书写作守则（${args.at || "此刻"}）`;
+    case "read_aliases_terms":
+      return typeof args.card_id_or_title === "string" && args.card_id_or_title ? `查了「${args.card_id_or_title}」在${args.at || "此刻"}的别名和称谓` : `查别名和称谓（${args.at || "此刻"}）`;
+    case "read_appearances":
+      return typeof args.card_id_or_title === "string" && args.card_id_or_title ? `查了「${args.card_id_or_title}」的出场` : "查了出场";
+    case "find_style_examples":
+      return typeof args.query === "string" && args.query ? `找了「${args.query}」的文风样本` : "找了同类场面的样子";
     case "read_chapter":
       return readChapterSummary(args, lookupChapterName);
     case "read_setting_card":
@@ -159,6 +171,69 @@ export function toolSummary(
         lookupBeatTitle,
         lookupTimePointTitle,
       );
+    case "propose_chapter_rename": {
+      const id = requiredString(args, "chapter_id");
+      return id === null ? null : `提议改章名 · ${chapterName(id, lookupChapterName)}`;
+    }
+    case "propose_chapter_remove": {
+      const id = requiredString(args, "chapter_id");
+      return id === null ? null : `提议删章 · ${chapterName(id, lookupChapterName)}`;
+    }
+    case "propose_beat_remove": {
+      const id = requiredString(args, "beat_id");
+      return id === null ? null : `提议删节拍 · ${beatName(id, lookupBeatTitle)}`;
+    }
+    case "propose_chapter_add": {
+      const volume = args.volume_id === null ? "卷外" : chapterName(String(args.volume_id), lookupChapterName);
+      const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
+      return after === null ? null : `提议新添一章 · 到${volume} · ${after}`;
+    }
+    case "propose_beat_move": {
+      const id = requiredString(args, "beat_id");
+      if (id === null) return null;
+      const after = placementClause(args, "after_id", (x) => beatName(x, lookupBeatTitle), "排在最前", (t) => `排在「${t}」之后`);
+      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+      return after === null ? null : `提议挪节拍 · ${beatName(id, lookupBeatTitle)} · ${after}${rationale}`;
+    }
+    case "propose_beat_range": {
+      const id = requiredString(args, "beat_id");
+      if (id === null) return null;
+      const range = typeof args.range_text === "string" ? `改为「${args.range_text.slice(0, 12)}」` : "清除范围";
+      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+      return `提议改节拍范围 · ${beatName(id, lookupBeatTitle)} · ${range}${rationale}`;
+    }
+    case "propose_beat_add": {
+      const id = requiredString(args, "chapter_id");
+      if (id === null) return null;
+      const after = placementClause(args, "after_id", (x) => beatName(x, lookupBeatTitle), "排在最前", (t) => `排在「${t}」之后`);
+      if (after === null) return null;
+      const range = typeof args.range_text === "string" ? `从「${args.range_text.slice(0, 8)}」起` : "暂不定范围";
+      return `提议新添节拍 · 在${chapterName(id, lookupChapterName)} · ${after} · ${range}`;
+    }
+    case "propose_chapter_move": {
+      const id = requiredString(args, "chapter_id");
+      if (id === null) return null;
+      const volume = args.volume_id === null ? "卷外" : chapterName(String(args.volume_id), lookupChapterName);
+      const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
+      return after === null ? null : `提议挪章 · ${chapterName(id, lookupChapterName)} · 到${volume} · ${after}`;
+    }
+    case "propose_writing_rule":
+      return typeof args.text === "string" && args.text ? `提议把「${args.text.slice(0, 12)}」加进写作守则` : "提议加写作守则";
+    case "propose_material_add": {
+      const title = typeof args.title === "string" ? args.title : "资料卡";
+      const body = typeof args.body === "string" ? ` · 正文「${args.body.slice(0, 8)}」` : "";
+      const useWhen = typeof args.use_when === "string" ? ` · 使用提示「${args.use_when.slice(0, 8)}」` : "";
+      const after = typeof args.after_id === "string" ? ` · 接在 ${args.after_id} 后` : "";
+      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+      return `提议新添资料卡「${title}」${body}${useWhen}${after}${rationale}`;
+    }
+    case "propose_material_edit": {
+      const id = typeof args.id === "string" ? args.id : "资料卡";
+      const label = typeof args.id === "string" ? cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS) : "资料卡";
+      const fields = [typeof args.body === "string" ? `正文「${args.body.slice(0, 8)}」` : "", typeof args.use_when === "string" ? `使用提示「${args.use_when.slice(0, 8)}」` : ""].filter(Boolean).join("、") || "内容";
+      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+      return `提议改资料卡 · ${label}（${id}） · ${fields}${rationale}`;
+    }
     case "propose_text_change":
       return proposeTextChangeSummary(args, lookupChapterName);
     case "propose_description_change":
@@ -636,6 +711,11 @@ function readChapterSummary(args: Dict, lookupChapterName: LookupChapterName): s
  *
  * 空串按「换不到」处理，理由同上：空串就是留空。
  */
+function beatName(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
+  const looked = lookupBeatTitle(beatId);
+  return looked === null || looked === "" ? beatId : looked;
+}
+
 function chapterName(chapterId: string, lookupChapterName: LookupChapterName): string {
   const looked = lookupChapterName(chapterId);
   return looked === null || looked === "" ? chapterId : looked;

@@ -198,6 +198,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/settings/collaboration": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Collaboration Settings */
+        get: operations["get_collaboration_settings_settings_collaboration_get"];
+        /** Put Collaboration Settings */
+        put: operations["put_collaboration_settings_settings_collaboration_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/settings/provider": {
         parameters: {
             query?: never;
@@ -801,6 +819,41 @@ export interface paths {
         patch: operations["patch_card_existence_cards__kind___card_id__existence_patch"];
         trace?: never;
     };
+    "/writing-rules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Writing Rule */
+        post: operations["post_writing_rule_writing_rules_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/writing-rules/{rule_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Writing Rule */
+        delete: operations["remove_writing_rule_writing_rules__rule_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Writing Rule */
+        patch: operations["patch_writing_rule_writing_rules__rule_id__patch"];
+        trace?: never;
+    };
     "/materials": {
         parameters: {
             query?: never;
@@ -920,6 +973,23 @@ export interface paths {
         head?: never;
         /** Patch Chapter */
         patch: operations["patch_chapter_chapters__chapter_id__patch"];
+        trace?: never;
+    };
+    "/chapters/{chapter_id}/location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Chapter Location */
+        put: operations["put_chapter_location_chapters__chapter_id__location_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/chapters/{chapter_id}/text": {
@@ -1305,12 +1375,41 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AddressForm */
+        AddressForm: {
+            /** Speakercardid */
+            speakerCardId: string | null;
+            /** Addresseecardid */
+            addresseeCardId: string | null;
+            /** Form */
+            form: string;
+            /** Note */
+            note: string;
+        };
+        /** AddressFormPatch */
+        AddressFormPatch: {
+            /** Speakercardid */
+            speakerCardId?: string | null;
+            /** Addresseecardid */
+            addresseeCardId?: string | null;
+            /** Form */
+            form: string;
+            /**
+             * Note
+             * @default
+             */
+            note: string;
+        };
         /** AgentRound */
         AgentRound: {
             /** Id */
             id: string;
             /** Createdat */
             createdAt: string;
+            /** Focus */
+            focus: {
+                [key: string]: unknown;
+            };
             /** Usermessage */
             userMessage: string;
             /** Contexttext */
@@ -1437,6 +1536,15 @@ export interface components {
              * @default false
              */
             tailFollowing: boolean;
+        };
+        /** BeatDeletionResponse */
+        BeatDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Deleted */
+            deleted: string[];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
         };
         /** BeatOrder */
         BeatOrder: {
@@ -1627,6 +1735,8 @@ export interface components {
             /** Deleted */
             deleted: string[];
             cleared: components["schemas"]["ChapterCleared"];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
         };
         /** ChapterCleared */
         ChapterCleared: {
@@ -1645,6 +1755,10 @@ export interface components {
             position: number;
             /** Title */
             title: string;
+            /** Text */
+            text?: string | null;
+            /** Outline */
+            outline?: string | null;
         };
         /** ChapterDeleteImpact */
         ChapterDeleteImpact: {
@@ -1709,6 +1823,13 @@ export interface components {
             /** Readable */
             readable: boolean;
         };
+        /** ChapterLocation */
+        ChapterLocation: {
+            /** Volumeid */
+            volumeId: string | null;
+            /** Orderedsiblingids */
+            orderedSiblingIds: string[];
+        };
         /** ChapterPatch */
         ChapterPatch: {
             /** Title */
@@ -1728,6 +1849,20 @@ export interface components {
              */
             cards: string[];
         };
+        /** CollaborationSettingsBody */
+        CollaborationSettingsBody: {
+            /** Collabnewthreadtimeoutminutes */
+            collabNewThreadTimeoutMinutes: number;
+            /** Collabnewthreadoncrosschaptertimeout */
+            collabNewThreadOnCrossChapterTimeout: boolean;
+        };
+        /** CollaborationSettingsResponse */
+        CollaborationSettingsResponse: {
+            /** Collabnewthreadtimeoutminutes */
+            collabNewThreadTimeoutMinutes: number;
+            /** Collabnewthreadoncrosschaptertimeout */
+            collabNewThreadOnCrossChapterTimeout: boolean;
+        };
         /** Concept */
         Concept: {
             /** Description */
@@ -1746,6 +1881,16 @@ export interface components {
             title: string;
             /** Type */
             type: string;
+            /**
+             * Aliases
+             * @default []
+             */
+            aliases: string[];
+            /**
+             * Addressforms
+             * @default []
+             */
+            addressForms: components["schemas"]["AddressForm"][];
         };
         /** ConceptCreate */
         ConceptCreate: {
@@ -1772,6 +1917,10 @@ export interface components {
             title?: string | null;
             /** Type */
             type?: string | null;
+            /** Aliases */
+            aliases?: string[] | null;
+            /** Addressforms */
+            addressForms?: components["schemas"]["AddressFormPatch"][] | null;
         };
         /** ContextItem */
         ContextItem: {
@@ -2202,6 +2351,11 @@ export interface components {
             type: string;
             /** Directed */
             directed: boolean;
+            /**
+             * Aliases
+             * @default []
+             */
+            aliases: string[];
         };
         /** RelationCreate */
         RelationCreate: {
@@ -2243,12 +2397,30 @@ export interface components {
             type?: string | null;
             /** Directed */
             directed?: boolean | null;
+            /** Aliases */
+            aliases?: string[] | null;
         };
         /** RestoreRemovedResponse */
         RestoreRemovedResponse: {
             /** Revision */
             revision: number;
             restored: components["schemas"]["RestoredRows"];
+        };
+        /** RestoredBeat */
+        RestoredBeat: {
+            /** Id */
+            id: string;
+            /** Position */
+            position: number;
+            /** Title */
+            title: string;
+            range: components["schemas"]["BeatTextRange"] | null;
+            /** Color */
+            color: string;
+            /** Tailfollowing */
+            tailFollowing: boolean;
+            /** Chapterid */
+            chapterId: string;
         };
         /** RestoredExistence */
         RestoredExistence: {
@@ -2276,6 +2448,12 @@ export interface components {
             planNodes: components["schemas"]["PlanNode"][];
             /** Relations */
             relations: components["schemas"]["Relation"][];
+            /** Chapters */
+            chapters: components["schemas"]["Chapter"][];
+            /** Beats */
+            beats: components["schemas"]["RestoredBeat"][];
+            /** Textrefs */
+            textRefs: components["schemas"]["RestoredTextRef"][];
             /** Snapshots */
             snapshots: components["schemas"]["RestoredSnapshot"][];
             /** Timelinks */
@@ -2296,6 +2474,19 @@ export interface components {
             timePointId: string | null;
             /** Text */
             text: string;
+        };
+        /** RestoredTextRef */
+        RestoredTextRef: {
+            /** Id */
+            id: string;
+            /** Position */
+            position: number;
+            from: components["schemas"]["NarrativePoint-Output"];
+            to: components["schemas"]["NarrativePoint-Output"];
+            /** Timepointid */
+            timePointId: string | null;
+            /** Nodeid */
+            nodeId: string;
         };
         /** RestoredTimeLink */
         RestoredTimeLink: {
@@ -2645,6 +2836,11 @@ export interface components {
             relations: components["schemas"]["Relation"][];
             /** Materials */
             materials: components["schemas"]["Material"][];
+            /**
+             * Writingrules
+             * @default []
+             */
+            writingRules: components["schemas"]["WritingRule"][];
             /** Revisions */
             revisions: components["schemas"]["Revision"][];
             /** Context */
@@ -2679,6 +2875,37 @@ export interface components {
             source: "env" | "settings" | "default";
             /** Exists */
             exists: boolean;
+        };
+        /** WritingRule */
+        WritingRule: {
+            /** Id */
+            id: string;
+            /** Text */
+            text: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Createdat */
+            createdAt: string;
+            /** Updatedat */
+            updatedAt: string;
+            /** Sourcechangeitemid */
+            sourceChangeItemId: string | null;
+        };
+        /** WritingRuleCreate */
+        WritingRuleCreate: {
+            /** Text */
+            text: string;
+            /** Id */
+            id?: string | null;
+            /** Sourcechangeitemid */
+            sourceChangeItemId?: string | null;
+        };
+        /** WritingRulePatch */
+        WritingRulePatch: {
+            /** Text */
+            text?: string | null;
+            /** Enabled */
+            enabled?: boolean | null;
         };
     };
     responses: never;
@@ -3073,6 +3300,59 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ModelSettingsResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_collaboration_settings_settings_collaboration_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollaborationSettingsResponse"];
+                };
+            };
+        };
+    };
+    put_collaboration_settings_settings_collaboration_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CollaborationSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SettingsSavedResponse"];
                 };
             };
             /** @description Validation Error */
@@ -4441,6 +4721,111 @@ export interface operations {
             };
         };
     };
+    post_writing_rule_writing_rules_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WritingRuleCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_writing_rule_writing_rules__rule_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeletionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_writing_rule_writing_rules__rule_id__patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WritingRulePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_material_materials_post: {
         parameters: {
             query?: {
@@ -4688,6 +5073,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -4731,6 +5117,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["ChapterPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_chapter_location_chapters__chapter_id__location_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterLocation"];
             };
         };
         responses: {
@@ -4906,6 +5329,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                tombstone?: number;
             };
             header?: never;
             path: {
@@ -4921,7 +5345,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["BeatDeletionResponse"];
                 };
             };
             /** @description Validation Error */

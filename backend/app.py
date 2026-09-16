@@ -25,7 +25,9 @@ from . import agent as _agent
 # a cascade. `08-15` adds its card module to this list.
 from . import cards as _cards  # noqa: F401  (imported for registrations)
 from . import manuscript as _manuscript
-from . import timeline as _timeline  # noqa: F401  (imported for its registrations)
+from . import (
+    writing_rules as _writing_rules,  # noqa: F401  # noqa: F401  (imported for its registrations)
+)
 from .app_requests import StrictRequest
 from .cards import (
     CardConstraintError,
@@ -42,7 +44,7 @@ from .cards import (
     write_card_text,
 )
 from .change_set import ChangeApplicationError, ChangeStatus, revert_status
-from .collab import InvalidCollaborationHistoryError, ThreadFocusConflictError, load_thread
+from .collab import InvalidCollaborationHistoryError, load_thread
 from .history import (
     SERVER_LABEL_SOURCES,
     HistorySource,
@@ -65,6 +67,7 @@ from .manuscript import (
     create_chapter,
     create_volume,
     delete_chapter,
+    relocate_chapter,
     update_chapter,
 )
 from .manuscript_export import export_manuscript_text
@@ -107,12 +110,14 @@ from .plan_request_models import (
     TextRefPatch,
 )
 from .response_models import (
+    BeatDeletionResponse,
     CardExistenceImpact,
     CascadeDeletionResponse,
     ChangeItemView,
     ChangeSetView,
     ChapterCascadeDeletionResponse,
     ChapterDeleteImpact,
+    CollaborationSettingsResponse,
     ConceptDeleteImpact,
     DeleteImpact,
     DeletionResponse,
@@ -171,6 +176,7 @@ from .timeline import (
     update_time_node,
 )
 from .txt_import import import_manuscript, split_manuscript
+from .writing_rules import create_writing_rule, delete_writing_rule, update_writing_rule
 
 
 class TextBody(StrictRequest):
@@ -190,6 +196,8 @@ class ChapterCreate(StrictRequest):
     volumeId: str | None = None
     position: int = Field(ge=0)
     title: str
+    text: str | None = None
+    outline: str | None = None
 
 
 class VolumeCreate(StrictRequest):
@@ -245,9 +253,24 @@ class TimeNodePatch(StrictRequest):
     description: str | None = None
 
 
+class ChapterLocation(StrictRequest):
+    volumeId: str | None
+    orderedSiblingIds: list[str]
+
+
 class TimeNodeLocation(StrictRequest):
     parentId: str | None
     orderedSiblingIds: list[str]
+
+
+class WritingRuleCreate(StrictRequest):
+    text: str
+    id: str | None = None
+    sourceChangeItemId: str | None = None
+
+class WritingRulePatch(StrictRequest):
+    text: str | None = None
+    enabled: bool | None = None
 
 
 class MaterialCreate(StrictRequest):
@@ -294,6 +317,11 @@ class EmbeddingSettingsBody(StrictRequest):
     model: str | None = None
 
 
+class CollaborationSettingsBody(StrictRequest):
+    collabNewThreadTimeoutMinutes: int
+    collabNewThreadOnCrossChapterTimeout: bool
+
+
 class ManuscriptImportBody(StrictRequest):
     text: str
     overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
@@ -312,9 +340,18 @@ class ConceptCreate(StrictRequest):
     description: str = ""
 
 
+class AddressFormPatch(StrictRequest):
+    speakerCardId: str | None = None
+    addresseeCardId: str | None = None
+    form: str
+    note: str = ""
+
+
 class ConceptPatch(StrictRequest):
     title: str | None = None
     type: str | None = None
+    aliases: list[str] | None = None
+    addressForms: list[AddressFormPatch] | None = None
 
 
 class RelationCreate(StrictRequest):
@@ -331,6 +368,7 @@ class RelationPatch(StrictRequest):
     bId: str | None = None
     type: str | None = None
     directed: bool | None = None
+    aliases: list[str] | None = None
 
 
 class CardTextBody(StrictRequest):
@@ -411,6 +449,7 @@ class AgentSegment(ResponseModel):
 class AgentRound(ResponseModel):
     id: str
     created_at: str
+    focus: dict[str, Any]
     user_message: str
     context_text: str
     segments: list[AgentSegment]
@@ -628,6 +667,8 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
     @app.exception_handler(PackageError)
     async def package_handler(_: Any, exc: PackageError) -> JSONResponse:
+        if str(exc) == "rule_exists":
+            return JSONResponse(status_code=409, content={"error": "rule_exists", "detail": str(exc)})
         return JSONResponse(
             status_code=422, content={"error": "invalid_package", "detail": str(exc)}
         )
@@ -773,6 +814,27 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         selected = selected_package(package) if package is not None or app.state.default_package is not None else None
         return model_view(str(selected) if selected is not None else None)
 
+    @app.get(
+        "/settings/collaboration",
+        response_model=None,
+        responses={200: {"model": CollaborationSettingsResponse}},
+    )
+    def get_collaboration_settings() -> dict[str, Any]:
+        from .settings import collaboration_settings
+        return collaboration_settings()
+
+    @app.put(
+        "/settings/collaboration",
+        response_model=None,
+        responses={200: {"model": SettingsSavedResponse}},
+    )
+    def put_collaboration_settings(body: CollaborationSettingsBody) -> dict[str, Any]:
+        from .settings import write_collaboration_settings
+        return write_collaboration_settings(
+            body.collabNewThreadTimeoutMinutes,
+            body.collabNewThreadOnCrossChapterTimeout,
+        )
+
     @app.put("/settings/provider", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_provider_settings(body: ProviderSettingsBody) -> dict[str, Any]:
         from .settings import write_provider
@@ -884,8 +946,6 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         try:
             return await _agent.dispatch(request, str(selected), thread_id=thread_id,
                                          now_time_id=now_time_id, focus=focus)
-        except ThreadFocusConflictError as exc:
-            raise HTTPException(status_code=409, detail="这条协作已钉在另一个焦点上") from exc
         except InvalidCollaborationHistoryError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
 
@@ -1048,7 +1108,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         if not isinstance(application, dict):
             return JSONResponse(status_code=409, content={"error":"no_application", "detail":"no_application"})
         kind = application.get("kind")
-        if kind not in {"timePointRemove", "planNodeRemove", "relationRemove"}:
+        if kind not in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
             return JSONResponse(status_code=409, content={"error":"unsupported_kind", "detail":"unsupported_kind"})
         tombstone = get(selected, str(application.get("tombstoneId")))
         if tombstone is None or tombstone["kind"] != kind or tombstone["targetId"] != application.get("targetId"):
@@ -1144,6 +1204,18 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def patch_work(body: WorkPatch, package: str | None = None) -> dict[str, int]:
         return update_work_title(str(selected_package(package)), body.title)
 
+    @app.post("/writing-rules", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_writing_rule(body: WritingRuleCreate, package: str | None = None) -> dict[str, int]:
+        return create_writing_rule(str(selected_package(package)), body.text, body.id, body.sourceChangeItemId)
+
+    @app.patch("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_writing_rule(rule_id: str, body: WritingRulePatch, package: str | None = None) -> dict[str, int]:
+        return update_writing_rule(str(selected_package(package)), rule_id, body.model_dump(exclude_unset=True))
+
+    @app.delete("/writing-rules/{rule_id}", response_model=None, responses={200: {"model": DeletionResponse}})
+    def remove_writing_rule(rule_id: str, package: str | None = None) -> dict[str, Any]:
+        return delete_writing_rule(str(selected_package(package)), rule_id)
+
     @app.post("/materials", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_material(body: MaterialCreate, package: str | None = None) -> dict[str, int]:
         return create_material(str(selected_package(package)), body.model_dump())
@@ -1173,14 +1245,22 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return chapter_delete_impact(selected_package(package), chapter_id)
 
     @app.delete("/chapters/{chapter_id}", response_model=None, responses={200: {"model": ChapterCascadeDeletionResponse}})
-    def remove_chapter(chapter_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_chapter(str(selected_package(package)), chapter_id)
+    def remove_chapter(
+        chapter_id: str,
+        package: str | None = None,
+        tombstone: int = Query(0, ge=0, le=1),
+    ) -> dict[str, Any]:
+        return delete_chapter(str(selected_package(package)), chapter_id, tombstone=bool(tombstone))
 
     @app.patch("/chapters/{chapter_id}", response_model=None, responses={200: {"model": RevisionResponse}})
     def patch_chapter(chapter_id: str, body: ChapterPatch, package: str | None = None) -> dict[str, Any]:
         return update_chapter(
             str(selected_package(package)), chapter_id, body.model_dump(exclude_unset=True)
         )
+
+    @app.put("/chapters/{chapter_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_chapter_location(chapter_id: str, body: ChapterLocation, package: str | None = None) -> dict[str, int]:
+        return relocate_chapter(str(selected_package(package)), chapter_id, volume_id=body.volumeId, ordered_sibling_ids=body.orderedSiblingIds)
 
     @app.put("/chapters/{chapter_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_chapter_text(
@@ -1212,9 +1292,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             str(selected_package(package)), beat_id, body.model_dump(exclude_unset=True)
         )
 
-    @app.delete("/beats/{beat_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_beat(beat_id: str, package: str | None = None) -> dict[str, Any]:
-        return _manuscript.delete_beat(str(selected_package(package)), beat_id)
+    @app.delete("/beats/{beat_id}", response_model=None, responses={200: {"model": BeatDeletionResponse}})
+    def remove_beat(
+        beat_id: str,
+        package: str | None = None,
+        tombstone: int = Query(0, ge=0, le=1),
+    ) -> dict[str, Any]:
+        return _manuscript.delete_beat(str(selected_package(package)), beat_id, tombstone=bool(tombstone))
 
     @app.put("/chapters/{chapter_id}/beats/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_beat_order(

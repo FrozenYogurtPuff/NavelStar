@@ -388,7 +388,7 @@ def test_duplicate_id_is_a_409_not_a_write_conflict(seeded: Path) -> None:
     assert response.json()["error"] == "duplicate_id"
 
 
-def test_position_constraint_is_a_safe_4xx(seeded: Path) -> None:
+def test_create_beat_inserts_at_existing_position(seeded: Path) -> None:
     client = _client(seeded)
     assert (
         client.post(
@@ -397,8 +397,8 @@ def test_position_constraint_is_a_safe_4xx(seeded: Path) -> None:
         == 200
     )
     response = client.post("/chapters/c4/beats", json={"id": ULID_B, "position": 0, "title": "二"})
-    assert response.status_code == 422
-    assert response.json()["detail"] == "beat position or reference is already used"
+    assert response.status_code == 200
+    assert [beat["position"] for beat in _beats(seeded, "c4")] == [0, 1]
 
 
 def test_post_beat_requires_position_from_write_contract(seeded: Path) -> None:
@@ -779,3 +779,152 @@ def test_missing_entities_are_404(seeded: Path) -> None:
     assert client.patch(f"/beats/{ULID_A}", json={"title": "一"}).status_code == 404
     assert client.delete(f"/beats/{ULID_A}").status_code == 404
     assert client.put("/chapters/nope/beats/order", json={"beatIds": []}).status_code == 404
+
+
+def test_chapter_location_moves_and_reindexes(seeded: Path) -> None:
+    client = _client(seeded)
+    before = load_work(seeded)["revision"]
+    response = client.put("/chapters/c1/location", json={"volumeId": "v1", "orderedSiblingIds": ["c2", "c1", "c3", "c4", "c5", "c6"]})
+    assert response.status_code == 200 and response.json()["revision"] == before + 1
+    chapters = load_work(seeded)["chapters"]
+    v1 = [c for c in chapters if c["volumeId"] == "v1"]
+    assert [c["id"] for c in v1] == ["c2", "c1", "c3", "c4", "c5", "c6"]
+    assert [c["position"] for c in v1] == [0, 1, 2, 3, 4, 5]
+
+
+def test_chapter_location_rejects_incomplete_order_atomically(seeded: Path) -> None:
+    client = _client(seeded)
+    before = load_work(seeded)
+    response = client.put("/chapters/c1/location", json={"volumeId": "v1", "orderedSiblingIds": ["c1"]})
+    assert response.status_code == 422
+    after = load_work(seeded)
+    assert after["revision"] == before["revision"]
+    assert [(c["id"], c["position"], c["volumeId"]) for c in after["chapters"]] == [(c["id"], c["position"], c["volumeId"]) for c in before["chapters"]]
+    for ordered in (["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"], ["c1", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"]):
+        before = load_work(seeded)
+        response = client.put("/chapters/c1/location", json={"volumeId": "v1", "orderedSiblingIds": ordered})
+        assert response.status_code == 422
+        assert load_work(seeded) == before
+
+
+def test_chapter_location_moves_across_volumes(seeded: Path) -> None:
+    client = _client(seeded)
+    before_revision = load_work(seeded)["revision"]
+    response = client.put(
+        "/chapters/c1/location",
+        json={"volumeId": "v2", "orderedSiblingIds": ["c7", "c1", "c8"]},
+    )
+    assert response.status_code == 200
+    assert response.json()["revision"] == before_revision + 1
+    assert load_work(seeded)["revision"] == before_revision + 1
+    chapters = load_work(seeded)["chapters"]
+    v1 = [c for c in chapters if c["volumeId"] == "v1"]
+    v2 = [c for c in chapters if c["volumeId"] == "v2"]
+    assert [c["id"] for c in v1] == ["c2", "c3", "c4", "c5", "c6"]
+    assert [c["position"] for c in v1] == list(range(5))
+    assert [c["id"] for c in v2] == ["c7", "c1", "c8"]
+    assert [c["position"] for c in v2] == [0, 1, 2]
+    assert next(c for c in v2 if c["id"] == "c1")["volumeId"] == "v2"
+
+
+def test_chapter_location_into_and_out_of_no_volume(seeded: Path) -> None:
+    client = _client(seeded)
+    created = client.post(
+        "/chapters", json={"id": ULID_A, "volumeId": None, "position": 0, "title": "无卷章"}
+    )
+    assert created.status_code == 200
+    into = client.put(
+        "/chapters/c1/location",
+        json={"volumeId": None, "orderedSiblingIds": ["c1", ULID_A]},
+    )
+    assert into.status_code == 200
+    chapters = load_work(seeded)["chapters"]
+    no_volume = [c for c in chapters if c["volumeId"] is None]
+    assert [c["id"] for c in no_volume] == ["c1", ULID_A]
+    assert [c["position"] for c in no_volume] == [0, 1]
+    assert next(c for c in no_volume if c["id"] == "c1")["volumeId"] is None
+    v1 = [c for c in chapters if c["volumeId"] == "v1"]
+    assert [c["id"] for c in v1] == ["c2", "c3", "c4", "c5", "c6"]
+    assert [c["position"] for c in v1] == list(range(5))
+
+    out = client.put(
+        "/chapters/c1/location",
+        json={"volumeId": "v1", "orderedSiblingIds": ["c1", "c2", "c3", "c4", "c5", "c6"]},
+    )
+    assert out.status_code == 200
+    chapters = load_work(seeded)["chapters"]
+    no_volume = [c for c in chapters if c["volumeId"] is None]
+    v1 = [c for c in chapters if c["volumeId"] == "v1"]
+    assert [c["id"] for c in no_volume] == [ULID_A]
+    assert [c["position"] for c in no_volume] == [0]
+    assert [c["id"] for c in v1] == ["c1", "c2", "c3", "c4", "c5", "c6"]
+    assert [c["position"] for c in v1] == list(range(6))
+    assert next(c for c in v1 if c["id"] == "c1")["volumeId"] == "v1"
+
+
+def test_chapter_location_missing_chapter_or_volume_is_404(seeded: Path) -> None:
+    client = _client(seeded)
+    before = load_work(seeded)
+    snapshot = [(c["id"], c["position"], c["volumeId"]) for c in before["chapters"]]
+    missing_chapter = client.put(
+        "/chapters/nope/location",
+        json={"volumeId": "v1", "orderedSiblingIds": ["nope"]},
+    )
+    assert missing_chapter.status_code == 404
+    after_missing_chapter = load_work(seeded)
+    assert after_missing_chapter == before
+    missing_volume = client.put(
+        "/chapters/c1/location",
+        json={"volumeId": "nope", "orderedSiblingIds": ["c1"]},
+    )
+    assert missing_volume.status_code == 404
+    after = load_work(seeded)
+    assert after["revision"] == before["revision"]
+    assert [(c["id"], c["position"], c["volumeId"]) for c in after["chapters"]] == snapshot
+
+
+def test_chapter_add_writes_text_and_outline_in_one_post(seeded: Path) -> None:
+    client = _client(seeded)
+    before = load_work(seeded)["revision"]
+    response = client.post("/chapters", json={"id": ULID_E, "volumeId": "v1", "position": 6,
+        "title": "新章", "text": "正文", "outline": "章纲"})
+    assert response.status_code == 200
+    assert response.json() == {"revision": before + 1}
+    created = _chapter(seeded, ULID_E)
+    assert created["text"] == "正文" and created["outline"] == "章纲" and created["version"] == 0
+    empty_id = "01ARZ3NDEKTSV4RRFFQ69G5FB0"
+    assert client.post("/chapters", json={"id": empty_id, "volumeId": "v1", "position": 7, "title": "空"}).status_code == 200
+    empty = _chapter(seeded, empty_id)
+    assert empty["text"] == "" and empty["outline"] == ""
+    before_work = load_work(seeded)
+    bad = client.post("/chapters", json={"id": "01ARZ3NDEKTSV4RRFFQ69G5FB1", "volumeId": "v1", "position": 8, "title": "坏", "text": 1})
+    assert bad.status_code == 422
+    assert load_work(seeded) == before_work
+
+
+def test_create_beat_inserts_and_shifts(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.post("/chapters/c4/beats", json={"id": ULID_B, "position": 0, "title": "已有一", "range": None}).status_code == 200
+    assert client.post("/chapters/c4/beats", json={"id": ULID_C, "position": 1, "title": "已有二", "range": None}).status_code == 200
+    before = _beats(seeded, "c4")
+    response = client.post("/chapters/c4/beats", json={"id": ULID_A, "position": 1, "title": "中间", "range": None})
+    assert response.status_code == 200, response.text
+    beats = _beats(seeded, "c4")
+    assert [beat["position"] for beat in beats] == list(range(len(beats)))
+    assert [beat["id"] for beat in beats] == [before[0]["id"], ULID_A, before[1]["id"]]
+    assert client.post("/chapters/c4/beats", json={"id": ULID_D, "position": len(beats), "title": "末尾"}).status_code == 200
+    assert _beats(seeded, "c4")[-1]["id"] == ULID_D
+    snapshot = load_work(seeded)
+    for position, item_id in ((-1, "01ARZ3NDEKTSV4RRFFQ69G5FB2"), (99, "01ARZ3NDEKTSV4RRFFQ69G5FB3")):
+        response = client.post("/chapters/c4/beats", json={"id": item_id, "position": position, "title": "越界"})
+        assert response.status_code == 422
+        assert load_work(seeded) == snapshot
+
+
+def test_chapter_add_defaults_text_and_outline_to_empty_strings(seeded: Path) -> None:
+    response = _client(seeded).post("/chapters", json={"id": ULID_E, "volumeId": "v1", "position": 6, "title": "无附加字段"})
+    assert response.status_code == 200
+    created = _chapter(seeded, ULID_E)
+    assert created["text"] == ""
+    assert created["outline"] == ""
+    assert created["version"] == 0

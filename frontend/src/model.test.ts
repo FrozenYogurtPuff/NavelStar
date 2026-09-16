@@ -809,6 +809,7 @@ const goldenWork: Work = {
   concepts: [],
   relations: [],
   materials: [],
+  writingRules: [],
   revisions: [],
   context: [],
   candidates: [],
@@ -1483,6 +1484,8 @@ describe("cards at a moment", () => {
   ): Work => scoped({ concepts: [], relations: [], ...parts });
 
   const concept = (id: string, overrides: Partial<Tensed>) => ({
+    aliases: [],
+    addressForms: [],
     ...tensed(overrides),
     id,
     title: `设定 ${id}`,
@@ -1531,6 +1534,7 @@ describe("cards at a moment", () => {
 
   it("keeps the three queries the same shape, relations included", () => {
     const relation = {
+      aliases: [],
       ...tensed({ existsFrom: "t3", existsUntil: "t4", snapshots: { t4: "改" } }),
       id: "rel",
       aId: "k1",

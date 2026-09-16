@@ -564,6 +564,17 @@ def test_application_union_accepts_each_exact_kind_and_rejects_extra_or_bad_type
         change_set_module._validate_application(broken)
 
 
+
+def test_tool_application_binding_does_not_reject_collaboration_kinds(seeded: Path) -> None:
+    cases = [
+        ("time.point.add", {"kind": "timePointAdd", "timeNodeId": "t9", "parentId": None, "afterId": None, "title": "x", "description": "y"}),
+        ("text.replace", {"kind": "chapter", "chapterId": "c1", "before": "a", "after": "b", "contextBefore": "", "contextAfter": ""}),
+    ]
+    for index, (kind, application) in enumerate(cases):
+        item = append_item(seeded, thread_id="t", round_id=f"r{index}", kind=kind, target={}, payload={}, rationale="r", base={})
+        result = update_status(seeded, item["id"], "adopted", application)
+        assert result["status"] == "adopted"
+
 def test_non_adopted_status_rejects_application(seeded: Path) -> None:
     item = append_item(
         seeded, thread_id="t", round_id="r", kind="chapter",
@@ -586,13 +597,17 @@ def test_reverted_is_terminal_and_cannot_be_reopened(seeded: Path) -> None:
         "contextBefore": "", "contextAfter": "",
     }
     update_status(seeded, item["id"], "adopted", application)
+    client = TestClient(create_app(seeded))
+    direct = client.patch(f"/change-items/{item['id']}/status", json={"status": "reverted"})
+    assert direct.status_code == 422
     from backend.change_set import revert_status
     revert_status(seeded, item["id"])
+    reverted = get_item(seeded, item["id"])
+    assert reverted is not None and reverted["application"] == application
     with pytest.raises(RuntimeError, match="already_reverted"):
         update_status(seeded, item["id"], "pending")
     with pytest.raises(RuntimeError, match="already_reverted"):
         update_status(seeded, item["id"], "adopted", application)
-    client = TestClient(create_app(seeded))
     response = client.patch(
         f"/change-items/{item['id']}/status", json={"status": "pending"}
     )
@@ -629,6 +644,81 @@ def test_variant_group_crosses_change_sets_but_changes_with_target(seeded: Path)
     assert other["variantGroup"] != first["variantGroup"]
 
 
+def _append_beat_variant(
+    seeded: Path, *, round_id: str, kind: str, beat_id: str, payload: dict[str, Any],
+) -> dict[str, Any]:
+    return append_item(
+        seeded,
+        thread_id="beat-variant-groups",
+        round_id=round_id,
+        kind=kind,
+        target={"beatId": beat_id},
+        payload=payload,
+        rationale="r",
+        base={},
+    )
+
+
+@pytest.mark.parametrize(
+    "kind,first_payload,second_payload",
+    [
+        pytest.param(
+            "beat.move",
+            {"beatId": "b1", "chapterId": "c1", "afterId": "b2"},
+            {"beatId": "b3", "chapterId": "c1", "afterId": "b2"},
+            id="move",
+        ),
+        pytest.param(
+            "beat.range",
+            {"beatId": "b1", "rangeStart": 0, "rangeEnd": 1},
+            {"beatId": "b3", "rangeStart": 2, "rangeEnd": 3},
+            id="range",
+        ),
+    ],
+)
+def test_beat_variant_groups_change_with_beat(
+    seeded: Path,
+    kind: str,
+    first_payload: dict[str, Any],
+    second_payload: dict[str, Any],
+) -> None:
+    first = _append_beat_variant(
+        seeded, round_id="first", kind=kind, beat_id="b1", payload=first_payload,
+    )
+    second = _append_beat_variant(
+        seeded, round_id="second", kind=kind, beat_id="b3", payload=second_payload,
+    )
+    assert first["variantGroup"] != second["variantGroup"]
+
+    update_status(seeded, first["id"], "adopted")
+
+    stored = get_item(seeded, second["id"])
+    assert stored is not None and stored["status"] == "pending"
+
+
+def test_beat_move_variants_for_same_beat_share_group(seeded: Path) -> None:
+    first = _append_beat_variant(
+        seeded,
+        round_id="first",
+        kind="beat.move",
+        beat_id="b1",
+        payload={"beatId": "b1", "chapterId": "c1", "afterId": None},
+    )
+    second = _append_beat_variant(
+        seeded,
+        round_id="second",
+        kind="beat.move",
+        beat_id="b1",
+        payload={"beatId": "b1", "chapterId": "c1", "afterId": "b2"},
+    )
+    assert first["variantGroup"] == second["variantGroup"]
+
+    update_status(seeded, first["id"], "adopted")
+
+    stored = get_item(seeded, second["id"])
+    assert stored is not None and stored["status"] == "superseded"
+
+
 def test_change_items_route_lists_all_statuses_across_threads(seeded: Path) -> None:
     items = []
     for thread_id, statuses in (("thread-a", ("pending", "adopted")), ("thread-b", ("pending", "rejected", "superseded"))):
@@ -662,3 +752,366 @@ def test_change_set_routes_have_minimal_shapes(seeded: Path) -> None:
     assert client.patch(f"/change-items/{item['id']}/payload", json={"payload": {"text": "z"}}).status_code == 200
     assert client.patch(f"/change-items/{item['id']}/status", json={"status": "rejected"}).status_code == 200
     assert client.get(f"/change-items/{item['id']}").json()["status"] == "rejected"
+
+@pytest.mark.parametrize("application, expected", [
+    ({"kind":"writingRuleAdd","ruleId":"r1","text":"少写心理独白"}, 200),
+    ({"kind":"writingRuleAdd","ruleId":"r2","text":"少写心理独白"}, 422),
+    ({"kind":"writingRuleAdd","ruleId":"r1","text":"另一句话"}, 422),
+    ({"kind":"writingRuleAdd","ruleId":"r1","text":"  少写心理独白  "}, 200),
+])
+def test_writing_rule_application_must_match_proposal(seeded: Path, application: dict[str, Any], expected: int) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="writing.rule.add", target={}, payload={"ruleId":"r1","text":"少写心理独白"}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":application})
+    assert response.status_code == expected
+    if expected == 422:
+        stored = get_item(seeded, item["id"])
+        assert stored is not None and stored["status"] == "pending"
+
+@pytest.mark.parametrize("application, expected", [
+    ({"kind":"materialAdd","materialId":"m-new","title":"标题","body":"正文","useWhen":"提示","afterId":None}, 200),
+    ({"kind":"materialAdd","materialId":"other","title":"标题","body":"正文","useWhen":"提示","afterId":None}, 422),
+    ({"kind":"materialAdd","materialId":"m-new","title":"别的","body":"正文","useWhen":"提示","afterId":None}, 422),
+])
+def test_material_add_application_must_match_proposal(seeded: Path, application: dict[str, Any], expected: int) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="material.add", target={}, payload={"materialId":"m-new","title":"标题","body":"正文","useWhen":"提示","afterId":None}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":application})
+    assert response.status_code == expected
+    if expected == 422:
+        stored = get_item(seeded, item["id"])
+        assert stored is not None and stored["status"] == "pending"
+
+@pytest.mark.parametrize("application, expected", [
+    ({"kind":"materialEdit","materialId":"m1","before":{"body":"旧"},"after":{"body":"新"}}, 200),
+    ({"kind":"materialEdit","materialId":"other","before":{"body":"旧"},"after":{"body":"新"}}, 422),
+    ({"kind":"materialEdit","materialId":"m1","before":{"body":"旧"},"after":{"body":"别的"}}, 422),
+])
+def test_material_edit_application_must_match_proposal(seeded: Path, application: dict[str, Any], expected: int) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="material.edit", target={}, payload={"materialId":"m1","after":{"body":"新"}}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":application})
+    assert response.status_code == expected
+    if expected == 422:
+        stored = get_item(seeded, item["id"])
+        assert stored is not None and stored["status"] == "pending"
+
+def test_adoption_matches_the_payload_the_author_edited(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind="writing.rule.add", target={}, payload={"ruleId":"r1","text":"原句"}, rationale="r", base={})
+    update_payload(seeded, item["id"], {"ruleId":"r1","text":"改过的句子"})
+    client = TestClient(create_app(seeded))
+    assert client.patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":{"kind":"writingRuleAdd","ruleId":"r1","text":"原句"}}).status_code == 422
+    assert client.patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":{"kind":"writingRuleAdd","ruleId":"r1","text":"改过的句子"}}).status_code == 200
+
+@pytest.mark.parametrize("kind, application", [
+    ("materialAdd", {"kind":"writingRuleAdd","ruleId":"r1","text":"x"}),
+    ("writing.rule.add", {"kind":"materialEdit","materialId":"m1","before":{"body":"旧"},"after":{"body":"新"}}),
+])
+def test_tool_application_on_the_wrong_proposal_kind_is_rejected(seeded: Path, kind: str, application: dict[str, Any]) -> None:
+    item = append_item(seeded, thread_id="t", round_id="r", kind=kind, target={}, payload={}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status":"adopted","application":application})
+    assert response.status_code == 422
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "application"),
+    [
+        ("chapter.rename", {"chapterId": "c1", "title": "新章名"}, {"kind": "chapterRename", "chapterId": "c1", "before": {}, "after": {"title": "新章名"}}),
+        ("chapter.rename", {"chapterId": "c1", "title": "新章名"}, {"kind": "chapterRename", "chapterId": "c1", "before": {"title": 7}, "after": {"title": "新章名"}}),
+        ("chapter.move", {"chapterId": "c1", "volumeId": "v1", "afterId": None}, {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1"}, "after": {"volumeId": "v1", "siblings": ["c1", "c2"]}}),
+        ("chapter.move", {"chapterId": "c1", "volumeId": "v1", "afterId": None}, {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c2"]}, "after": {"volumeId": "v1", "siblings": ["c1", "c2"]}}),
+        ("chapter.move", {"chapterId": "c1", "volumeId": "v1", "afterId": None}, {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c1", "c1"]}, "after": {"volumeId": "v1", "siblings": ["c1", "c2"]}}),
+        ("chapter.move", {"chapterId": "c1", "volumeId": "v1", "afterId": None}, {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": 7, "siblings": ["c1"]}, "after": {"volumeId": "v1", "siblings": ["c1", "c2"]}}),
+    ],
+)
+def test_chapter_applications_reject_one_shape_error_and_remain_pending(
+    seeded: Path, kind: str, payload: dict[str, Any], application: dict[str, Any],
+) -> None:
+    item = append_item(seeded, thread_id="chapter-shapes", round_id="round", kind=kind,
+        target={"chapterId": "c1"}, payload=payload, rationale="r", base={})
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, item["id"], "adopted", application)
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
+
+
+@pytest.mark.parametrize(
+    ("kind", "payload", "application"),
+    [
+        ("chapter.rename", {"chapterId": "c1", "title": "新章名"}, {"kind": "chapterRename", "chapterId": "c1", "before": {"title": "旧章名"}, "after": {"title": "新章名"}}),
+        ("chapter.move", {"chapterId": "c1", "volumeId": "v1", "afterId": None}, {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c1"]}, "after": {"volumeId": "v1", "siblings": ["c1", "c2"]}}),
+    ],
+)
+def test_chapter_applications_valid_shape_is_adopted(seeded: Path, kind: str, payload: dict[str, Any], application: dict[str, Any]) -> None:
+    item = append_item(seeded, thread_id="chapter-valid", round_id="round", kind=kind,
+        target={"chapterId": "c1"}, payload=payload, rationale="r", base={})
+    assert update_status(seeded, item["id"], "adopted", application)["status"] == "adopted"
+
+
+def test_chapter_move_application_chapter_id_mismatch_is_bad_application(seeded: Path) -> None:
+    application = {
+        "kind": "chapterMove", "chapterId": "c2",
+        "before": {"volumeId": "v1", "siblings": ["c1", "c2"]},
+        "after": {"volumeId": "v1", "siblings": ["c1", "c2"]},
+    }
+    item = append_item(
+        seeded, thread_id="chapter-bind", round_id="round", kind="chapter.move",
+        target={"chapterId": "c1"}, payload={"chapterId": "c1", "volumeId": "v1", "afterId": None},
+        rationale="r", base={},
+    )
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, item["id"], "adopted", application)
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
+
+
+def test_application_to_proposal_kind_chapter_pairs(seeded: Path) -> None:
+    valid = {"kind": "chapterRename", "chapterId": "c1", "before": {"title": "旧"}, "after": {"title": "新章名"}}
+    item = append_item(seeded, thread_id="kind", round_id="r1", kind="chapter.rename", target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "新章名"}, rationale="r", base={})
+    assert update_status(seeded, item["id"], "adopted", valid)["status"] == "adopted"
+    other = append_item(seeded, thread_id="kind", round_id="r2", kind="chapter.move", target={"chapterId": "c1"}, payload={"chapterId": "c1", "volumeId": "v1", "afterId": None}, rationale="r", base={})
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, other["id"], "adopted", valid)
+
+
+def test_chapter_kinds_group_by_chapter(seeded: Path) -> None:
+    one = append_item(seeded, thread_id="g", round_id="1", kind="chapter.rename", target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "a"}, rationale="r", base={})
+    two = append_item(seeded, thread_id="g", round_id="2", kind="chapter.rename", target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "b"}, rationale="r", base={})
+    three = append_item(seeded, thread_id="g", round_id="3", kind="chapter.rename", target={"chapterId": "c2"}, payload={"chapterId": "c2", "title": "c"}, rationale="r", base={})
+    assert one["variantGroup"] == two["variantGroup"]
+    assert one["variantGroup"] != three["variantGroup"]
+
+
+def test_chapter_rename_adoption_binds_title(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="rename-bind", round_id="r", kind="chapter.rename",
+        target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "新章名"}, rationale="r", base={})
+    application = {"kind": "chapterRename", "chapterId": "c1", "before": {"title": "旧章名"}, "after": {"title": "别的名"}}
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, item["id"], "adopted", application)
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
+
+
+@pytest.mark.parametrize(
+    ("after_id", "siblings"),
+    [("c2", ["c1", "c2"]), (None, ["c2", "c1"])],
+)
+def test_chapter_move_adoption_binds_placement(seeded: Path, after_id: str | None, siblings: list[str]) -> None:
+    payload = {"chapterId": "c1", "volumeId": "v1", "afterId": after_id}
+    item = append_item(seeded, thread_id="move-bind", round_id=str(after_id), kind="chapter.move",
+        target={"chapterId": "c1"}, payload=payload, rationale="r", base={})
+    application = {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c2", "c1"]}, "after": {"volumeId": "v1", "siblings": siblings}}
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, item["id"], "adopted", application)
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
+
+
+def test_t5_chapter_rename_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_chapter_rename
+    result = propose_chapter_rename(str(seeded), "t5", "r1", "c1", "跨层新章", "r")
+    item = result["item"]
+    client = TestClient(create_app(seeded))
+    assert client.patch("/chapters/c1", json={"title": item["payload"]["title"]}).status_code == 200
+    application = {"kind": "chapterRename", "chapterId": "c1", "before": {"title": item["base"]["title"]}, "after": {"title": item["payload"]["title"]}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200
+    assert response.json()["application"] == application
+
+
+def test_t5_chapter_rename_application_on_wrong_proposal_kind_is_rejected(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t5", round_id="r", kind="chapter.move", target={"chapterId": "c1"}, payload={"chapterId": "c1", "volumeId": "v1", "afterId": None}, rationale="r", base={})
+    application = {"kind": "chapterRename", "chapterId": "c1", "before": {"title": "旧"}, "after": {"title": "新"}}
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 422
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
+
+
+@pytest.mark.parametrize(("volume_id", "after_id"), [("v1", "c2"), ("v2", None)])
+def test_t5_chapter_move_dotted_proposal_adopts_with_camel_application(seeded: Path, volume_id: str, after_id: str | None) -> None:
+    from backend.agent_tools import propose_chapter_move
+    result = propose_chapter_move(str(seeded), "t5", f"r-{volume_id}", "c1", volume_id, after_id, "r")
+    item = result["item"]
+    work = load_work(seeded)
+    siblings = [c["id"] for c in work["chapters"] if c.get("volumeId") == volume_id and c["id"] != "c1"]
+    index = 0 if after_id is None else siblings.index(after_id) + 1
+    ordered = [*siblings[:index], "c1", *siblings[index:]]
+    client = TestClient(create_app(seeded))
+    assert client.put("/chapters/c1/location", json={"volumeId": volume_id, "orderedSiblingIds": ordered}).status_code == 200
+    application = {"kind": "chapterMove", "chapterId": "c1", "before": item["base"], "after": {"volumeId": volume_id, "siblings": ordered}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200
+    assert response.json()["application"] == application
+
+
+def test_t5_chapter_move_application_on_wrong_proposal_kind_is_rejected(seeded: Path) -> None:
+    item = append_item(seeded, thread_id="t5", round_id="r", kind="chapter.rename", target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "新"}, rationale="r", base={})
+    application = {"kind": "chapterMove", "chapterId": "c1", "before": {"volumeId": "v1", "siblings": ["c1"]}, "after": {"volumeId": "v1", "siblings": ["c1"]}}
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 422
+    row = get_item(seeded, item["id"])
+    assert row is not None
+    assert row["status"] == "pending"
+
+
+@pytest.mark.parametrize(("kind", "application"), [
+    ("text.replace", {"kind": "chapter", "chapterId": "c1", "before": "旧", "after": "新", "contextBefore": "", "contextAfter": ""}),
+    ("text.insert", {"kind": "chapter", "chapterId": "c1", "before": "", "after": "插入", "contextBefore": "", "contextAfter": ""}),
+    ("plan.node.body", {"kind": "node", "nodeId": "n1", "before": "旧", "after": "新"}),
+    ("card.description", {"kind": "card", "cardKind": "concept", "cardId": "k1", "at": None, "hadOwnVersion": False, "before": None, "after": "新描述"}),
+    ("card.existence", {"kind": "cardExistence", "cardKind": "concept", "cardId": "k1", "before": {"existsFrom": None}, "after": {"existsFrom": "t1"}}),
+    ("time.point.add", {"kind": "timePointAdd", "timeNodeId": "t-new", "parentId": None, "afterId": None, "title": "新时刻", "description": ""}),
+    ("time.point.rename", {"kind": "timePointEdit", "timeNodeId": "t1", "before": {"title": "旧"}, "after": {"title": "新"}}),
+    ("time.point.move", {"kind": "timePointMove", "timeNodeId": "t1", "before": {"siblings": ["t1", "t2"], "parentId": None}, "after": {"siblings": ["t2", "t1"], "parentId": None}}),
+    ("plan.node.add", {"kind": "planNodeAdd", "planNodeId": "n-new", "lineId": "l1", "parentId": None, "afterId": None, "title": "新节点", "body": ""}),
+    ("plan.node.move", {"kind": "planNodeMove", "planNodeId": "n1", "parentId": None, "before": {"siblings": ["n1", "n2"]}, "after": {"siblings": ["n2", "n1"]}}),
+    ("relation.add", {"kind": "relationAdd", "relationId": "r-new", "aId": "k1", "bId": "k2", "type": "师徒", "directed": True, "description": ""}),
+    ("writing.rule.add", {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}),
+    ("material.edit", {"kind": "materialEdit", "materialId": "m1", "before": {"body": "旧"}, "after": {"body": "新"}}),
+    ("material.add", {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": None}),
+])
+def test_collab_and_t6_kinds_still_adopt(seeded: Path, kind: str, application: dict[str, Any]) -> None:
+    payload = application.copy()
+    if kind == "writing.rule.add":
+        payload = {"ruleId": application["ruleId"], "text": application["text"]}
+    elif kind == "material.edit":
+        payload = {"materialId": application["materialId"], "after": application["after"]}
+    item = append_item(seeded, thread_id="cross", round_id=kind, kind=kind, target={}, payload=payload, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200
+
+@pytest.mark.parametrize(("kind", "path", "target_id"), [
+    ("timePointRemove", "/time-nodes/sf2", "sf2"),
+    ("planNodeRemove", "/plan-nodes/n1", "n1"),
+    ("relationRemove", "/relations/rel1", "rel1"),
+])
+def test_collab_delete_kinds_adopt_with_real_tombstone(
+    seeded: Path, kind: str, path: str, target_id: str,
+) -> None:
+    client = TestClient(create_app(seeded))
+    deleted = client.delete(f"{path}?tombstone=1")
+    assert deleted.status_code == 200
+    tombstone_id = deleted.json().get("tombstoneId")
+    assert tombstone_id
+
+    item = append_item(
+        seeded, thread_id="cross-delete", round_id=kind, kind={
+            "timePointRemove": "time.point.remove",
+            "planNodeRemove": "plan.node.remove",
+            "relationRemove": "relation.remove",
+        }[kind], target={"id": target_id}, payload={}, rationale="r", base={},
+    )
+    application = {"kind": kind, "targetId": target_id, "tombstoneId": tombstone_id}
+    response = client.patch(
+        f"/change-items/{item['id']}/status",
+        json={"status": "adopted", "application": application},
+    )
+    assert response.status_code == 200
+
+
+def _beat_proposal_application(seeded: Path, kind: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    payload: dict[str, Any]
+    if kind == "beatMove":
+        payload = {"beatId": "b1", "chapterId": "c1", "afterId": "b2"}
+        application = {"kind": kind, "beatId": "b1", "chapterId": "c1", "before": {"siblings": ["b1", "b2", "b3"]}, "after": {"siblings": ["b2", "b1", "b3"]}}
+        proposal = "beat.move"
+    else:
+        payload = {"beatId": "b1", "rangeStart": 4, "rangeEnd": 7}
+        application = {"kind": kind, "beatId": "b1", "before": {"rangeStart": None, "rangeEnd": None}, "after": {"rangeStart": 4, "rangeEnd": 7}}
+        proposal = "beat.range"
+    item = append_item(seeded, thread_id="t5-3", round_id=kind, kind=proposal, target={"beatId": "b1"}, payload=payload, rationale="r", base={})
+    return item, application
+
+
+def _assert_beat_application_rejected(seeded: Path, item: dict[str, Any], application: dict[str, Any]) -> None:
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 422, response.json()
+    assert "bad_application" in response.text
+    assert "is not in list" not in response.json().get("detail", "")
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "pending"
+
+
+@pytest.mark.parametrize("after_id,bad_order", [("b2", ["b2", "b3", "b1"]), (None, ["b2", "b1", "b3"])])
+def test_beat_move_adoption_binds_placement(seeded: Path, after_id: str | None, bad_order: list[str]) -> None:
+    payload = {"beatId": "b1", "chapterId": "c1", "afterId": after_id}
+    item = append_item(seeded, thread_id="t5-3", round_id="move", kind="beat.move", target={"beatId": "b1"}, payload=payload, rationale="r", base={})
+    application = {"kind": "beatMove", "beatId": "b1", "chapterId": "c1", "before": {"siblings": ["b1", "b2", "b3"]}, "after": {"siblings": bad_order}}
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+def test_beat_range_adoption_binds_both_ends(seeded: Path) -> None:
+    item, application = _beat_proposal_application(seeded, "beatRange")
+    application["after"]["rangeEnd"] = 8
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+@pytest.mark.parametrize("side,bad_shape", [
+    pytest.param("before", {"siblings": ["b1", "b2", "b3"], "extra": 0}, id="before-extra-key"),
+    pytest.param("after", {}, id="after-missing-siblings"),
+    pytest.param("after", {"siblings": ["b2", "b1", 3]}, id="after-non-string-id"),
+    pytest.param("after", {"siblings": ["b2", "b1", "b3", "b3"]}, id="after-duplicate-id"),
+    pytest.param("after", {"siblings": ["b2", "b3"]}, id="after-missing-beat-id"),
+])
+def test_beat_move_application_shape(seeded: Path, side: str, bad_shape: dict[str, Any]) -> None:
+    item, application = _beat_proposal_application(seeded, "beatMove")
+    # 保持 b1 紧跟 b2；只破坏形状，不让落点绑定代替形状守卫拒绝请求。
+    application[side] = bad_shape
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+def test_beat_range_application_shape(seeded: Path) -> None:
+    item, application = _beat_proposal_application(seeded, "beatRange")
+    application["before"]["extra"] = 0
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+@pytest.mark.parametrize("kind", ["beatMove", "beatRange"])
+def test_t5_beat_application_on_wrong_proposal_kind_is_rejected(seeded: Path, kind: str) -> None:
+    _, application = _beat_proposal_application(seeded, kind)
+    payload = {"beatId": "b1", "chapterId": "c1", "afterId": "b2", "rangeStart": 4, "rangeEnd": 7}
+    item = append_item(seeded, thread_id="wrong", round_id=kind, kind="beat.range" if kind == "beatMove" else "beat.move", target={"beatId": "b1"}, payload=payload, rationale="r", base={})
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+def test_t5_beat_move_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_beat_move
+    client = TestClient(create_app(seeded))
+    new_id = "01J00000000000000000000009"
+    assert client.post("/chapters/c1/beats", json={"id": new_id, "position": 1, "title": "下一拍"}).status_code == 200
+    before = next(c for c in load_work(seeded)["chapters"] if c["id"] == "c1")
+    order = [b["id"] for b in before["beats"]]
+    item = propose_beat_move(str(seeded), "t5-3", "move", "b1", new_id, "r")["item"]
+    assert item["kind"] == "beat.move"
+    assert item["base"] == {"chapterId": "c1", "siblings": order}
+    after = [x for x in order if x != "b1"]
+    after.insert(after.index(new_id) + 1, "b1")
+    response = client.put("/chapters/c1/beats/order", json={"beatIds": after})
+    assert response.status_code == 200, response.json()
+    chapter = next(c for c in load_work(seeded)["chapters"] if c["id"] == "c1")
+    assert [b["id"] for b in chapter["beats"]] == after
+    application = {"kind": "beatMove", "beatId": "b1", "chapterId": "c1", "before": {"siblings": order}, "after": {"siblings": after}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200, response.json()
+    assert response.json()["application"] == application
+
+
+def test_t5_beat_range_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_beat_range
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
+    client = TestClient(create_app(seeded))
+    assert client.patch("/beats/b1", json={"range": None}).status_code == 200
+    item = propose_beat_range(str(seeded), "t5-3", "range", "b1", "乙段二", "r")["item"]
+    assert item["kind"] == "beat.range"
+    assert item["base"] == {"chapterId": "c1", "rangeStart": None, "rangeEnd": None}
+    response = client.patch("/beats/b1", json={"range": {"start": 4, "end": 7}})
+    assert response.status_code == 200, response.json()
+    chapter = next(c for c in load_work(seeded)["chapters"] if c["id"] == "c1")
+    assert chapter["beats"][0]["range"] == {"start": 4, "end": 7}
+    application = {"kind": "beatRange", "beatId": "b1", "before": {"rangeStart": None, "rangeEnd": None}, "after": {"rangeStart": 4, "rangeEnd": 7}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200, response.json()
+    assert response.json()["application"] == application

@@ -25,7 +25,7 @@ from pydantic_ai.models.test import TestModel
 import backend.agent as agent_module
 import backend.agent_tools as agent_tools_module
 from backend.app import create_app
-from backend.change_set import list_items
+from backend.change_set import append_item, get_item, list_items
 from backend.collab import load_history, save_round
 from backend.storage import load_work
 
@@ -508,16 +508,44 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     assert '按 id 反查' in description
 
 
-def test_focus_mismatch_uses_collaboration_wording(seeded: Path, monkeypatch) -> None:
-    save_round(seeded, thread_id="focus-wording", round_id="first", focus={"id": "c1"},
-               user_message="q", context_text="", messages=[], tool_calls=[])
-    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
-    response = TestClient(create_app(seeded)).post(
-        "/agent/chat", headers={"x-agent-thread-id": "focus-wording",
-        "x-agent-focus": json.dumps({"id": "c2"})},
-        content=json.dumps({"messages": [{"role": "user", "content": "q2"}]}).encode())
-    assert response.status_code == 409
-    assert response.json()["detail"] == "这条协作已钉在另一个焦点上"
+def test_round_carries_its_own_focus(seeded: Path, monkeypatch) -> None:
+    save_round(
+        seeded,
+        thread_id="focus-per-round",
+        round_id="first",
+        focus={"kind": "chapter", "id": "c1"},
+        user_message="q1",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
+    monkeypatch.setattr(
+        agent_module,
+        "configured_model",
+        lambda: TestModel(call_tools=[], custom_output_text="reply"),
+    )
+    client = TestClient(create_app(seeded))
+    response = client.post(
+        "/agent/chat",
+        headers={
+            "x-agent-thread-id": "focus-per-round",
+            "x-agent-focus": json.dumps({"kind": "chapter", "id": "c2"}),
+        },
+        content=json.dumps({
+            "threadId": "focus-per-round",
+            "runId": "focus-per-round-run",
+            "messages": [{"id": "focus-per-round-message", "role": "user", "content": "q2"}],
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        }).encode(),
+    )
+    assert response.status_code == 200, response.text
+    rounds = client.get("/agent/threads/focus-per-round").json()["rounds"]
+    assert [(item["userMessage"], item["focus"]) for item in rounds] == [
+        ("q1", {"kind": "chapter", "id": "c1"}),
+        ("q2", {"kind": "chapter", "id": "c2"}),
+    ]
 
 
 def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
@@ -623,6 +651,183 @@ def test_temporal_wrappers_record_resolved_now_arguments(seeded: Path) -> None:
     )
     assert origin_deps.tool_calls[-1]["arguments"]["at"] == "origin"
     assert "now" not in origin_deps.tool_calls[-1]["arguments"].values()
+
+
+def _appearance_deps(*, at: str | None = "t2") -> agent_module.AgentDeps:
+    work = {
+        "timeNodes": [
+            {"id": "t1", "kind": "point", "position": 0},
+            {"id": "t2", "kind": "point", "position": 1},
+            {"id": "t3", "kind": "point", "position": 2},
+        ],
+        "concepts": [{"id": "card", "title": "目标", "aliases": []}],
+        "chapters": [
+            {"id": "origin", "title": "初始章", "text": "目标", "timePointId": None},
+            {"id": "past", "title": "过去章", "text": "目标", "timePointId": "t1"},
+            {"id": "current", "title": "当前章", "text": "目标", "timePointId": "t2"},
+            {"id": "future", "title": "未来章", "text": "目标", "timePointId": "t3"},
+        ],
+    }
+    return agent_module.AgentDeps(
+        work=work, now_time_id=at, focus={}, package="unused",
+        thread_id="appearances", round_id="appearances",
+    )
+
+
+def _appearance_ids(deps: agent_module.AgentDeps, at: str | None) -> list[str]:
+    result = agent_module.read_appearances_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "card", at=at,
+    )
+    return [hit["chapter_id"] for hit in result["hits"]]
+
+
+def test_read_appearances_keeps_past_and_current_for_selected_time() -> None:
+    ids = _appearance_ids(_appearance_deps(), "t2")
+    assert ids[:3] == ["origin", "past", "current"]
+
+
+def test_read_appearances_lists_future_with_status_without_latest() -> None:
+    result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=_appearance_deps())), "card", at="t2")
+    future = next(hit for hit in result["hits"] if hit["chapter_id"] == "future")
+    assert future["status"] == "after_now"
+    assert "latest" not in future
+    assert all(hit["status"] in {"before_now", "after_now"} for hit in result["hits"])
+
+
+def test_read_appearances_at_t3_marks_future_as_before_now() -> None:
+    result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=_appearance_deps())), "card", at="t3")
+    assert next(hit for hit in result["hits"] if hit["chapter_id"] == "future")["status"] == "before_now"
+
+
+def test_read_appearances_omitted_at_uses_and_records_current_time() -> None:
+    deps = _appearance_deps()
+    omitted = _appearance_ids(deps, None)
+    explicit = _appearance_ids(_appearance_deps(), "t2")
+    assert omitted == explicit
+    assert deps.tool_calls[-1]["arguments"]["at"] == "t2"
+
+
+def test_read_appearances_origin_uses_point_rank_and_only_lists_initial() -> None:
+    ids = _appearance_ids(_appearance_deps(), "origin")
+    assert ids == ["origin", "past", "current", "future"]
+
+
+def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias_excerpt() -> None:
+    deps = agent_module.AgentDeps(
+        work={
+            "timeNodes": [{"id": "t1", "kind": "point", "position": 0}, {"id": "t2", "kind": "point", "position": 1}],
+            "concepts": [{"id": "card", "title": "北衙", "aliases": ["玄司府"]}],
+            "chapters": [
+                {"id": "late", "title": "后章", "text": "前" * 45 + "玄司府" + "后" * 45 + "前" * 45 + "玄司府" + "后" * 45,  "timePointId": "t2"},
+                {"id": "early", "title": "前章", "text": "前" * 45 + "北衙" + "后" * 45, "timePointId": "t1"},
+            ],
+        }, now_time_id="t2", focus={}, package="unused", thread_id="appearances", round_id="appearances",
+    )
+    result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=deps)), "card")
+    assert [hit["chapter_id"] for hit in result["hits"]] == ["early", "late", "late"]
+    assert result["hits"][0]["occurrence"] == 1
+    assert result["hits"][1]["occurrence"] == 1
+    assert sum(hit.get("first", False) for hit in result["hits"]) == 1
+    assert sum(hit.get("latest", False) for hit in result["hits"]) == 1
+    assert result["hits"][0]["first"] is True
+    assert result["hits"][-1]["latest"] is True
+    assert "玄司府" in result["hits"][1]["excerpt"]
+    late_text = deps.work["chapters"][0]["text"]
+    late_pos = result["hits"][2]["position"]
+    assert result["hits"][2]["excerpt"] == late_text[late_pos - 40:late_pos + len("玄司府") + 40]
+
+
+def test_semantic_search_tool_modes_and_hit_shape(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
+    async def fresh(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": 0.9, "excerpt": "命中正文"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fresh)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
+    assert result["mode"] == "semantic" and result["reason"]
+    assert set(result["hits"][0]) == {"chapter_id", "paragraph_start", "paragraph_end", "score", "excerpt"}
+
+
+def test_semantic_search_keyword_fallback_matches_search_text(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
+    async def absent(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": False, "stale": False, "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", absent)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
+    direct = agent_module.search_text(deps.work, "命中", None, package=package, thread_id="t")
+    assert result["mode"] == "keyword_fallback" and result["reason"]
+    assert [h["chapter_id"] for h in result["hits"]] == [h["chapter_id"] for h in direct["hits"]]
+
+
+def test_semantic_search_stale_uses_stale_mode(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": 0.9, "excerpt": "命中正文"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
+    assert result["mode"] == "stale" and "索引过期" in result["reason"]
+
+
+def test_semantic_search_empty_is_unavailable(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
+    async def absent(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": False, "stale": False, "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", absent)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "")
+    assert result["mode"] == "unavailable" and result["reason"] and result["hits"] == []
+
+
+def test_find_style_examples_keeps_only_body_paragraphs(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "北衙正文"}], "concepts": [{"id": "k1", "title": "北衙", "description": "设定说明"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "concept", "id": "k1", "score": .9, "excerpt": "设定说明"}, {"kind": "chapter", "id": "c1", "field": "text", "score": .8, "excerpt": "北衙正文"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "北衙")
+    assert result["mode"] == "semantic"
+    assert result["hits"] == [{"chapter_id": "c1", "paragraph_start": 0, "paragraph_end": 1, "score": .8, "excerpt": "北衙正文"}]
+
+
+def test_find_style_examples_filters_by_viewpoint_card(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "北衙正文"}, {"id": "c2", "text": "无关正文"}], "concepts": [{"id": "k1", "title": "北衙", "aliases": ["玄司府"]}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "北衙正文"}, {"kind": "chapter", "id": "c2", "field": "text", "score": .8, "excerpt": "无关正文"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面", viewpoint_card_id="k1")
+    assert [hit["chapter_id"] for hit in result["hits"]] == ["c1"]
+
+
+def test_tools_resolve_contained_excerpt_to_exact_paragraph_and_ignore_title(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "甲乙丙丁\n\n乙丙"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "乙丙"}, {"kind": "chapter", "id": "c1", "field": "title", "score": .8, "excerpt": "乙丙"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    for tool, args in ((agent_module.semantic_search_tool, ("乙丙",)), (agent_module.find_style_examples_tool, ("乙丙",))):
+        result = tool(cast(Any, SimpleNamespace(deps=deps)), *args)
+        assert result["hits"] == [{"chapter_id": "c1", "paragraph_start": 1, "paragraph_end": 2, "score": .9, "excerpt": "乙丙"}]
+
+
+def test_find_style_examples_unavailable_is_empty(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": False, "stale": False, "reason": "未建索引", "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
+    assert result["mode"] == "unavailable" and result["hits"] == [] and result["reason"]
+
+
+def test_semantic_search_tool_returns_only_chapter_paragraph_hits_and_filters_chapters(monkeypatch: Any, tmp_path: Path) -> None:
+    package = str(tmp_path / "book")
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "甲乙\n\n命中正文"}, {"id": "c2", "text": "另一段"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
+    async def fake_semantic_search(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "hits": [
+        {"kind": "chapter", "id": "c1", "field": "text", "score": 0.9, "excerpt": "命中正文"},
+        {"kind": "concept", "id": "k1", "score": 0.8, "excerpt": "命中正文"},
+        {"kind": "planNode", "id": "n1", "score": 0.7, "excerpt": "计划"},
+        {"kind": "chapter", "id": "c2", "field": "text", "score": 0.6, "excerpt": "另一段"},
+        ]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake_semantic_search)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中", ["c1"])
+    assert set(result["hits"][0]) == {"chapter_id", "paragraph_start", "paragraph_end", "score", "excerpt"}
+    assert result["hits"] == [{"chapter_id": "c1", "paragraph_start": 1, "paragraph_end": 2, "score": 0.9, "excerpt": "命中正文"}]
 
 
 def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_appending(seeded: Path) -> None:
@@ -756,12 +961,18 @@ def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
 def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
     return {
         "search_text": (agent_module.search_text_tool, {"keyword": "夜"}),
+        "semantic_search": (agent_module.semantic_search_tool, {"query": "夜", "limit": 3}),
+        "read_appearances": (agent_module.read_appearances_tool, {"card_id_or_title": "k1", "at": None}),
+        "read_aliases_terms": (agent_module.read_aliases_terms_tool, {"card_id_or_title": "k1", "at": None}),
+        "find_style_examples": (agent_module.find_style_examples_tool, {"query": "夜", "limit": 3}),
         "read_chapter": (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
         "read_setting_card": (agent_module.read_setting_card_tool, {"title_or_id": "k1"}),
         "read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "n1"}),
         "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"}),
         "read_card_versions": (agent_module.read_card_versions_tool, {"title_or_id": "k1"}),
         "read_context_list": (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
+        "read_writing_rules": (agent_module.read_writing_rules_tool, {"at": None}),
+        "check_draft": (agent_module.check_draft_tool, {"chapter_id": "c1", "draft_text": "草稿", "at": None, "card_ids": None}),
         "propose_text_change": (agent_module.propose_text_change_tool, {
             "chapter_id": "c1", "anchored_text": "巡夜", "new_text": "改", "rationale": "r",
         }),
@@ -803,6 +1014,17 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_relation_remove": (agent_module.propose_relation_remove_tool, {
             "id": "rel1", "rationale": "r",
         }),
+        "propose_writing_rule": (agent_module.propose_writing_rule_tool, {"text": "守则", "rationale": "r"}),
+        "propose_material_add": (agent_module.propose_material_add_tool, {"title": "新资料", "body": "正文", "use_when": "提示", "after_id": None, "rationale": "r"}),
+        "propose_material_edit": (agent_module.propose_material_edit_tool, {"id": "m1", "body": "改", "use_when": None, "rationale": "r"}),
+        "propose_chapter_rename": (agent_module.propose_chapter_rename_tool, {"chapter_id": "c1", "title": "新章名", "rationale": "r"}),
+        "propose_chapter_move": (agent_module.propose_chapter_move_tool, {"chapter_id": "c1", "volume_id": "sf1", "after_id": None, "rationale": "r"}),
+        "propose_chapter_add": (agent_module.propose_chapter_add_tool, {"volume_id": "sf1", "after_id": None, "title": "新增章", "text": "正文", "outline": "章纲", "rationale": "r"}),
+        "propose_chapter_remove": (agent_module.propose_chapter_remove_tool, {"chapter_id": "c1", "rationale": "r"}),
+        "propose_beat_add": (agent_module.propose_beat_add_tool, {"chapter_id": "c1", "after_id": None, "title": "新增节拍", "range_text": None, "color": None, "tail_following": False, "rationale": "r"}),
+        "propose_beat_remove": (agent_module.propose_beat_remove_tool, {"beat_id": "b1", "rationale": "r"}),
+        "propose_beat_move": (agent_module.propose_beat_move_tool, {"beat_id": "b1", "after_id": "b2", "rationale": "r"}),
+        "propose_beat_range": (agent_module.propose_beat_range_tool, {"beat_id": "b1", "range_text": None, "rationale": "r"}),
     }
 
 
@@ -838,7 +1060,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 20
+    assert len(recorded) == 37
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -879,6 +1101,23 @@ def test_every_registered_tool_has_a_distinct_description() -> None:
             if description == other
         )
     )
+
+
+def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
+    agent_module._agent = None
+    prompt = "\n".join(agent_module._get_agent()._system_prompts)
+    assert "动笔前先读要改之处的前后几段" in prompt
+    assert "不许声称已经修改作品" in prompt
+    assert "两到三个候选，最多三个" in prompt
+    assert "semantic_search" in prompt and "按意思找正文" in prompt
+    assert "read_appearances" in prompt and "哪几章出现过" in prompt
+    assert "此刻之后的出场会标 after_now，不许当成已经发生的事" in prompt
+    assert "此刻之后不列出" not in prompt
+    assert "find_style_examples" in prompt and "同类场面当样子" in prompt
+    assert "semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过" in prompt
+    assert "不可用或索引过期时，照实说，改用 search_text" not in prompt
+    assert "先调 check_draft；查出问题先改，再提议" in prompt
+    assert "有自检工具时先调" not in prompt
 
 
 def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:
@@ -1113,11 +1352,13 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 20
+    assert isinstance(tools, list) and len(tools) == 37
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }
     assert all(tool.description for tool in tools)
+    assert any("作者要改某张资料卡的正文或使用提示时使用" in tool.description for tool in tools if tool.name == "propose_material_edit")
+    assert any("作者要新添一张资料卡时使用" in tool.description for tool in tools if tool.name == "propose_material_add")
 
 
 def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> None:
@@ -1132,18 +1373,45 @@ def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> 
     assert "messages must be a list" in response.json()["detail"]
 
 
-def test_focus_mismatch_is_rejected_before_stream_and_does_not_poison_thread(seeded: Path, monkeypatch) -> None:
+def test_changed_focus_reaches_stream_and_keeps_thread_history(seeded: Path, monkeypatch) -> None:
     package = seeded
-    save_round(package, thread_id="t", round_id="first", focus={"id": "c1"}, user_message="q",
-               context_text="", messages=[], tool_calls=[])
-    monkeypatch.setattr(agent_module, "configured_model", lambda: "unused")
+    save_round(
+        package,
+        thread_id="t",
+        round_id="first",
+        focus={"kind": "chapter", "id": "c1"},
+        user_message="q",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
+    monkeypatch.setattr(
+        agent_module,
+        "configured_model",
+        lambda: TestModel(call_tools=[], custom_output_text="reply"),
+    )
     client = TestClient(create_app(package))
-    response = client.post("/agent/chat", headers={"x-agent-thread-id": "t",
-                            "x-agent-focus": json.dumps({"id": "c2"})},
-                           content=json.dumps({"messages": [{"role": "user", "content": "q2"}]}).encode())
-    assert response.status_code == 409
+    response = client.post(
+        "/agent/chat",
+        headers={
+            "x-agent-thread-id": "t",
+            "x-agent-focus": json.dumps({"kind": "chapter", "id": "c2"}),
+        },
+        content=json.dumps({
+            "threadId": "t",
+            "runId": "changed-focus-run",
+            "messages": [{"id": "changed-focus-message", "role": "user", "content": "q2"}],
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        }).encode(),
+    )
+    assert response.status_code == 200, response.text
     with sqlite3.connect(package / "collab.sqlite3") as conn:
-        assert conn.execute("SELECT count(*) FROM round WHERE thread_id='t'").fetchone()[0] == 1
+        assert conn.execute("SELECT count(*) FROM round WHERE thread_id='t'").fetchone()[0] == 2
+        assert json.loads(
+            conn.execute("SELECT focus_json FROM thread WHERE id='t'").fetchone()[0]
+        ) == {"kind": "chapter", "id": "c1"}
 
 
 def test_matching_focus_header_is_used_for_the_existing_thread(seeded: Path, monkeypatch) -> None:
@@ -1211,16 +1479,42 @@ def test_server_history_is_loaded_in_chronological_order_and_sent_to_model(
     assert rendered.index("第二答") < rendered.index("第三问")
 
 
-def test_thread_focus_is_immutable_and_each_round_keeps_focus(tmp_path: Path) -> None:
+def test_thread_focus_no_longer_pinned(tmp_path: Path) -> None:
     package = tmp_path / "book.navelstar"
     package.mkdir()
-    save_round(package, thread_id="t", round_id="r1", focus={"id": "c1"}, user_message="q1",
-               context_text="", messages=[], tool_calls=[])
-    with pytest.raises(Exception, match="focus"):
-        save_round(package, thread_id="t", round_id="r2", focus={"id": "c2"}, user_message="q2",
-                   context_text="", messages=[], tool_calls=[])
+    save_round(
+        package,
+        thread_id="t",
+        round_id="r1",
+        focus={"kind": "chapter", "id": "c1"},
+        user_message="q1",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
+    save_round(
+        package,
+        thread_id="t",
+        round_id="r2",
+        focus={"kind": "chapter", "id": "c2"},
+        user_message="q2",
+        context_text="",
+        messages=[],
+        tool_calls=[],
+    )
     with sqlite3.connect(package / "collab.sqlite3") as conn:
-        assert conn.execute("SELECT focus_json FROM round WHERE id='r1'").fetchone()[0] == '{"id": "c1"}'
+        round_focuses = {
+            row[0]: json.loads(row[1])
+            for row in conn.execute("SELECT id, focus_json FROM round WHERE thread_id='t'")
+        }
+        thread_focus = json.loads(
+            conn.execute("SELECT focus_json FROM thread WHERE id='t'").fetchone()[0]
+        )
+    assert round_focuses == {
+        "r1": {"kind": "chapter", "id": "c1"},
+        "r2": {"kind": "chapter", "id": "c2"},
+    }
+    assert thread_focus == {"kind": "chapter", "id": "c1"}
 
 
 def test_collaboration_records_are_outside_work_database(tmp_path: Path) -> None:
@@ -1233,3 +1527,601 @@ def test_collaboration_records_are_outside_work_database(tmp_path: Path) -> None
         assert {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")} >= {
             "thread", "round", "context_snapshot", "tool_call",
         }
+
+@pytest.mark.parametrize("tool", ["semantic", "style"])
+def test_stale_changed_paragraph_is_not_silently_dropped(monkeypatch: Any, tmp_path: Path, tool: str) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "新开头内容"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .8, "excerpt": "旧开头内容"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    fn = agent_module.semantic_search_tool if tool == "semantic" else agent_module.find_style_examples_tool
+    result = fn(cast(Any, SimpleNamespace(deps=deps)), "内容")
+    assert result["mode"] == "stale" and result["hits"]
+    assert result["hits"][0]["position"] == "changed"
+
+@pytest.mark.parametrize("tool", ["semantic", "style"])
+def test_available_empty_semantic_index_is_not_unavailable(monkeypatch: Any, tmp_path: Path, tool: str) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def empty(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": False, "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", empty)
+    fn = agent_module.semantic_search_tool if tool == "semantic" else agent_module.find_style_examples_tool
+    result = fn(cast(Any, SimpleNamespace(deps=deps)), "不存在")
+    assert result["mode"] == "semantic" and "不可用" not in result["reason"]
+
+def test_search_tools_request_headroom_before_filtering(monkeypatch: Any, tmp_path: Path) -> None:
+    calls: list[int] = []
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "正文"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append(int(args[2])); return {"available": True, "stale": False, "hits": [{"kind": "concept", "id": f"k{i}"} for i in range(3)] + [{"kind": "chapter", "id": "c1", "field": "text", "excerpt": "正文", "score": .8}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    for fn in (agent_module.semantic_search_tool, agent_module.find_style_examples_tool):
+        result = fn(cast(Any, SimpleNamespace(deps=deps)), "正文", limit=1)
+        assert result["hits"] and result["hits"][0]["chapter_id"] == "c1"
+    assert calls == [20, 20]
+
+def test_find_style_examples_stale_mode_is_explicit(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": True, "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
+    assert result["mode"] == "stale" and "过期" in result["reason"]
+
+def test_find_style_examples_filters_stale_changed_hits_by_viewpoint(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={
+        "concepts": [{"id": "c-view", "title": "北衙", "aliases": ["玄司府"]}],
+        "chapters": [{"id": "ch", "text": "当前正文里没有旧摘录对应的段落。"}],
+    }, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": True, "hits": [
+            {"kind": "chapter", "id": "ch", "field": "text", "score": .9, "excerpt": "旧摘录北衙"},
+            {"kind": "chapter", "id": "ch", "field": "text", "score": .8, "excerpt": "旧摘录无关人物"},
+        ]}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面", viewpoint_card_id="c-view")
+    assert len(result["hits"]) == 1
+    assert result["hits"][0]["position"] == "changed"
+    assert "北衙" in result["hits"][0]["excerpt"]
+
+
+def test_writing_rule_proposal_rejects_blank_text(seeded: Path) -> None:
+    before = list_items(seeded)
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id="r")
+    for text in ("", "   "):
+        result = agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), text, "因为")
+        assert result["error"] == "invalid_target"
+    assert list_items(seeded) == before
+
+
+def test_writing_rule_proposal_stays_out_of_work_and_is_listed(seeded: Path) -> None:
+    from backend.storage import load_work
+    before = load_work(seeded)
+    deps = agent_module.AgentDeps(work=before, now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id="r1")
+    result = agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), "  守则一  ", "因为")
+    assert load_work(seeded) == before
+    assert result["item"]["kind"] == "writing.rule.add"
+    assert list_items(seeded)[0]["target"]["text"] == "守则一"
+
+
+def test_writing_rule_application_is_recorded_and_malformed_is_rejected(seeded: Path) -> None:
+    from backend.change_set import append_item
+    created = append_item(seeded, thread_id="wr", round_id="r1", kind="writing.rule.add", target={"ruleId": "r1", "text": "守则"}, payload={"ruleId": "r1", "text": "守则"}, rationale="r", base={"exists": False, "ruleId": "r1"})
+    client = TestClient(create_app(seeded))
+    bad = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r1"}})
+    assert bad.status_code == 422
+    good = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}})
+    assert good.status_code == 200
+    assert good.json()["status"] == "adopted"
+    assert good.json()["application"] == {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}
+
+
+def test_writing_rule_application_rejects_blank_proposal_text(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+    created = append_item(seeded, thread_id="wr", round_id="r", kind="writing.rule.add", target={"ruleId": "r", "text": "   "}, payload={"ruleId": "r", "text": "   "}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r", "text": "   "}})
+    assert response.status_code == 422
+    item = get_item(seeded, created["id"]); assert item is not None and item["status"] == "pending"
+
+
+def test_material_add_application_rejects_blank_proposal_title(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+    payload = {"materialId": "m", "title": "   ", "body": "正文", "useWhen": "提示", "afterId": None}
+    created = append_item(seeded, thread_id="mat", round_id="r", kind="material.add", target=payload, payload=payload, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "materialAdd", **payload}})
+    assert response.status_code == 422
+    item = get_item(seeded, created["id"]); assert item is not None and item["status"] == "pending"
+
+
+def test_material_edit_application_rejects_null_before_value(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+    created = append_item(seeded, thread_id="mat", round_id="r", kind="material.edit", target={"materialId": "m"}, payload={"materialId": "m", "after": {"body": "新"}}, rationale="r", base={})
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": {"kind": "materialEdit", "materialId": "m", "before": {"body": None}, "after": {"body": "新"}}})
+    assert response.status_code == 422
+    item = get_item(seeded, created["id"]); assert item is not None and item["status"] == "pending"
+
+
+def test_writing_rule_application_rejects_blank_text_and_stays_pending(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+
+    created = append_item(
+        seeded, thread_id="wr", round_id="r1", kind="writing.rule.add",
+        target={"ruleId": "r1", "text": "守则"},
+        payload={"ruleId": "r1", "text": "守则"},
+        rationale="r", base={"exists": False, "ruleId": "r1"},
+    )
+    with TestClient(create_app(seeded)) as client:
+        for text in ("   ", ""):
+            response = client.patch(
+                f"/change-items/{created['id']}/status",
+                json={"status": "adopted", "application": {
+                    "kind": "writingRuleAdd", "ruleId": "r1", "text": text,
+                }},
+            )
+            assert response.status_code == 422
+            assert response.json()["error"] == "bad_application"
+    item = get_item(seeded, created["id"])
+    assert item is not None
+    assert item["status"] == "pending"
+
+
+def test_identical_writing_rule_text_shares_variant_group(seeded: Path) -> None:
+    for round_id in ("r1", "r2"):
+        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t1", focus={}, package=str(seeded), thread_id="wr", round_id=round_id)
+        agent_module.propose_writing_rule_tool(cast(Any, SimpleNamespace(deps=deps)), "守则", "因为")
+    items = list_items(seeded)
+    assert len(items) == 2
+    assert items[0]["variantGroup"] == items[1]["variantGroup"]
+
+
+def test_material_edit_proposal_captures_before_and_does_not_write(seeded: Path) -> None:
+    work = load_work(seeded)
+    material = work["materials"][0]
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id="r1")
+    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body="新正文", use_when="新提示", rationale="改")
+    assert load_work(seeded) == work
+    item = result["item"]
+    assert item["kind"] == "material.edit"
+    assert item["payload"]["before"] == {"body": material.get("body", ""), "useWhen": material.get("useWhen", "")}
+
+
+def test_material_edit_payload_after_preserves_selected_fields_and_rejects_empty(seeded: Path) -> None:
+    material = load_work(seeded)["materials"][0]
+    cases = [({"body": "新正文"}, "新正文", None), ({"useWhen": "新提示"}, None, "新提示"), ({"body": "新正文", "useWhen": "新提示"}, "新正文", "新提示")]
+    for index, (expected, body, use_when) in enumerate(cases):
+        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="after", round_id=f"r{index}")
+        result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body=body, use_when=use_when, rationale="改")
+        assert result["item"]["payload"]["after"] == expected
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="after", round_id="empty")
+    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], rationale="改")
+    assert result["error"] == "invalid_target"
+    assert len(list_items(seeded)) == 3
+
+
+def test_material_edit_variant_groups_include_changed_fields(seeded: Path) -> None:
+    work = load_work(seeded)
+    material = work["materials"][0]
+    def propose(round_id: str, body: str | None, use_when: str | None) -> str:
+        deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="fields", round_id=round_id)
+        return agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body=body, use_when=use_when, rationale="改")["item"]["variantGroup"]
+    body_only = propose("b1", "正文", None)
+    use_only = propose("u1", None, "提示")
+    body_only_again = propose("b2", "正文2", None)
+    both = propose("both", "正文3", "提示3")
+    assert body_only != use_only
+    assert body_only == body_only_again
+    assert both != body_only
+
+
+def test_material_edit_application_and_invalid_shapes(seeded: Path) -> None:
+    from backend.change_set import append_item
+    created = append_item(seeded, thread_id="mat", round_id="r1", kind="material.edit", target={"materialId": "m1"}, payload={"materialId": "m1", "after": {"body": "新"}}, rationale="r", base={})
+    client = TestClient(create_app(seeded))
+    valid = {"kind": "materialEdit", "materialId": "m1", "before": {"body": "旧"}, "after": {"body": "新"}}
+    adopted = client.patch(f"/change-items/{created['id']}/status", json={"status": "adopted", "application": valid})
+    assert adopted.status_code == 200
+    assert adopted.json()["status"] == "adopted"
+    assert adopted.json()["application"] == valid
+    created2 = append_item(seeded, thread_id="mat", round_id="r2", kind="material.edit", target={"materialId": "m1"}, payload={"materialId": "m1", "after": {"body": "新"}}, rationale="r", base={})
+    for bad in [
+        {**valid, "unexpected": True},
+        {**valid, "after": {"body": None}},
+        {**valid, "after": {"body": "新", "extra": "x"}},
+        {**valid, "before": {"body": None}},
+        {**valid, "before": {"body": "旧", "extra": "x"}},
+    ]:
+        response = client.patch(f"/change-items/{created2['id']}/status", json={"status": "adopted", "application": bad})
+        assert response.status_code == 422
+
+
+def test_material_edit_different_materials_do_not_share_variant_group(seeded: Path) -> None:
+    work = load_work(seeded)
+    materials = work["materials"][:2]
+    groups = []
+    for material in materials:
+        deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id=material["id"])
+        groups.append(agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body="改", rationale="改")["item"]["variantGroup"])
+    assert groups[0] != groups[1]
+
+
+def test_material_edit_same_material_shares_variant_group(seeded: Path) -> None:
+    work = load_work(seeded)
+    material = work["materials"][0]
+    for round_id, body in (("r1", "甲"), ("r2", "乙")):
+        deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id=round_id)
+        agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body=body, rationale="改")
+    items = list_items(seeded)
+    assert items[-1]["variantGroup"] == items[-2]["variantGroup"]
+
+
+def test_material_edit_missing_material_is_honest_and_does_not_append(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id="r1")
+    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), "missing", body="新", rationale="改")
+    assert result["error"] == "invalid_target"
+    assert list_items(seeded) == []
+
+
+def test_material_add_uses_one_minted_id_everywhere(seeded: Path, monkeypatch) -> None:
+    values = iter(("m-1", "m-2"))
+    monkeypatch.setattr(agent_tools_module, "_new_ulid", lambda: next(values))
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="r1")
+    first = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题", "正文", "提示", rationale="r")
+    item = first["item"]
+    assert item["target"]["materialId"] == item["payload"]["materialId"] == item["base"]["materialId"] == "m-1"
+    second = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题2", "正文", "提示", rationale="r")
+    assert second["item"]["payload"]["materialId"] == "m-2"
+
+
+def test_material_add_payload_is_persisted_without_writing_work(seeded: Path, monkeypatch) -> None:
+    from backend.change_set import get_item
+
+    work = load_work(seeded)
+    anchor = work["materials"][0]["id"]
+    monkeypatch.setattr(agent_tools_module, "_new_ulid", lambda: "minted-material-id")
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="a1")
+    result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题", "正文", "使用提示", anchor, "理由")
+    expected = {"materialId": "minted-material-id", "title": "标题", "body": "正文", "useWhen": "使用提示", "afterId": anchor}
+    assert result["item"]["kind"] == "material.add"
+    assert result["item"]["payload"] == expected
+    assert load_work(seeded) == work
+    assert list_items(seeded)[0]["payload"] == expected
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["payload"] == expected
+
+
+@pytest.mark.parametrize("after_id", [None, "anchor"])
+def test_material_add_application_is_recorded(seeded: Path, after_id: str | None) -> None:
+    from backend.change_set import append_item
+
+    item = append_item(seeded, thread_id="add", round_id="a1", kind="material.add", target={"materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}, payload={"materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}, rationale="r", base={})
+    application = {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": after_id}
+    with TestClient(create_app(seeded)) as client:
+        response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 200
+    assert response.json()["status"] == "adopted"
+    assert response.json()["application"] == application
+
+
+@pytest.mark.parametrize("case", ["missing", "extra", "title-null", "body-null", "after-number", "blank"])
+def test_material_add_application_rejects_invalid_shape(seeded: Path, case: str) -> None:
+    from backend.change_set import append_item, get_item
+
+    item = append_item(seeded, thread_id="add", round_id="a1", kind="material.add", target={}, payload={}, rationale="r", base={})
+    application: dict[str, Any] = {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": None}
+    if case == "missing":
+        del application["useWhen"]
+    elif case == "extra":
+        application["extra"] = "x"
+    else:
+        key, value = {"title-null": ("title", None), "body-null": ("body", None), "after-number": ("afterId", 3), "blank": ("title", "   ")}[case]
+        application[key] = value
+    with TestClient(create_app(seeded)) as client:
+        response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 422
+    assert response.json()["error"] == "bad_application"
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "pending"
+
+
+@pytest.mark.parametrize("title,after_id", [("", None), ("   ", None), ("标题", "missing")])
+def test_material_add_refuses_invalid_target_without_proposal(seeded: Path, title: str, after_id: str | None) -> None:
+    work = load_work(seeded)
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="a1")
+    result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), title, "正文", "提示", after_id, "理由")
+    assert result["error"] == "invalid_target"
+    assert result["message"]
+    assert list_items(seeded) == []
+    assert load_work(seeded) == work
+
+
+def test_revert_rejects_item_changed_from_adopted_to_rejected(seeded: Path) -> None:
+    from backend.change_set import append_item, get_item
+    item = append_item(seeded, thread_id="wr", round_id="r", kind="writing.rule.add", target={"ruleId": "r", "text": "守则"}, payload={"ruleId": "r", "text": "守则"}, rationale="r", base={})
+    with TestClient(create_app(seeded)) as client:
+        assert client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": {"kind": "writingRuleAdd", "ruleId": "r", "text": "守则"}}).status_code == 200
+        assert client.patch(f"/change-items/{item['id']}/status", json={"status": "rejected"}).status_code == 200
+        response = client.post(f"/change-items/{item['id']}/revert")
+    assert response.status_code == 409
+    assert response.json()["error"] == "not_adopted"
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "rejected"
+
+
+def test_material_add_variant_groups_normalize_title_and_separate_titles(seeded: Path) -> None:
+    groups = []
+    for index, title in enumerate((" 标题 一 ", "标题 一", "标题\t 一", "标题二")):
+        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id=f"a{index}")
+        result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), title, "正文", "提示", rationale="理由")
+        groups.append(result["item"]["variantGroup"])
+    assert groups[0] == groups[1] == groups[2]
+    assert groups[0] != groups[3]
+
+
+
+@pytest.fixture(params=[False, True])
+def address_check_work(request: pytest.FixtureRequest) -> dict[str, Any]:
+    shen = {"id": "shen", "title": "沈砚", "aliases": [], "addressForms": [{"speakerCardId": "wu", "addresseeCardId": "shen", "form": "大人"}, {"speakerCardId": "shen", "addresseeCardId": "wu", "form": "伍长"}], "existsFrom": None, "existsUntil": None}
+    wu: dict[str, Any] = {"id": "wu", "title": "伍长", "aliases": [], "addressForms": [], "existsFrom": None, "existsUntil": None}
+    cheng: dict[str, Any] = {"id": "cheng", "title": "程录事", "aliases": [], "addressForms": [], "existsFrom": None, "existsUntil": None}
+    return {"chapters": [{"id": "c3", "text": "正文"}], "concepts": [cheng, wu, shen] if request.param else [shen, wu, cheng]}
+
+def test_check_draft_default_at_prefers_chapter_pin(address_check_work: dict[str, Any]) -> None:
+    work = {**address_check_work, "timeNodes": [{"id": "t1", "kind": "point", "position": 0}, {"id": "t2", "kind": "point", "position": 1}], "chapters": [{"id": "c3", "timePointId": "t1", "text": ""}], "concepts": [{"id": "shen", "title": "沈砚", "aliases": [], "existsFrom": "t2", "existsUntil": None}]}
+    result = agent_tools_module.check_draft(work, "c3", "沈砚", at=None, now_time_id="t2")
+    assert any(issue["kind"] == "not_yet_present" for issue in result["issues"])
+
+
+def test_check_draft_not_yet_present_is_not_reported_at_entry_time(address_check_work: dict[str, Any]) -> None:
+    work = {**address_check_work, "concepts": [{**address_check_work["concepts"][0], "existsFrom": "t2"}]}
+    result = agent_tools_module.check_draft(work, "c3", "沈砚", at="t2")
+    assert all(issue["kind"] != "not_yet_present" for issue in result["issues"])
+
+
+@pytest.mark.parametrize(("draft", "reports"), [
+    ("「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光……」", 0), ("「报。」沈砚把信收进袖里，「先报火班，再报我。」", 0),
+    ("「沈砚。」值夜的伍长把灯笼又举高了一寸。", 1), ("伍长低声说：“沈砚，……”", 1), ("伍长说道：“沈砚，……”", 1), ("伍长问：“沈砚，要不要报？”", 1),
+    ("沈砚说：“今天雨真大。”", 0), ("「大人。」伍长说：「南市方向有火光。」", 0), ("「沈砚。」伍长说：「南市方向有火光。」", 1), ("雨停了，伍长说：“沈砚，……”", 1), ("沈砚说：“伍长，今天雨真大。”", 0),
+    ("伍长对沈砚说：“沈砚，……”", 1), ("「沈砚。」伍长看了沈砚一眼。", 1), ("伍长说完就走了。程录事：“沈砚，快追。”", 0), ("「沈砚。」「伍长？」", 0), ("伍长说：“沈砚来了没有？”", 0), ("伍长看着沈砚，说：“沈砚，……”", 1), ("沈砚看着伍长，伍长低声说：“沈砚，……”", 1),
+])
+def test_check_draft_address_forms_follow_dialogue_rules(address_check_work: dict[str, Any], draft: str, reports: int) -> None:
+    result = agent_tools_module.check_draft(address_check_work, "c3", draft, at="origin")
+    assert sum(issue["kind"] == "address_mismatch" for issue in result["issues"]) == reports
+
+
+def test_check_draft_missing_chapter_is_not_a_fake_empty_check(address_check_work: dict[str, Any]) -> None:
+    result = agent_tools_module.check_draft(address_check_work, "missing", "「沈砚。」", at="origin")
+    assert result == {"found": False, "reason": "找不到章「missing」"}
+
+def test_read_writing_rules_uses_loaded_camel_case_metadata(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    client.post('/writing-rules', json={'text': '只写已确认事实'})
+    work = load_work(seeded)
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id='metadata', round_id='r')
+    result = agent_module.read_writing_rules_tool(cast(Any, SimpleNamespace(deps=deps)), at=None)
+    rule = next(item for item in result['rules'] if item['text'] == '只写已确认事实')
+    stored = next(item for item in work['writingRules'] if item['text'] == '只写已确认事实')
+    assert rule['source'] is None
+    assert rule['updated_at'] == stored['updatedAt']
+    assert result['version'] == stored['updatedAt']
+
+
+def test_read_writing_rules_tool_is_shared_across_threads(seeded: Path) -> None:
+    TestClient(create_app(seeded)).post('/writing-rules', json={'text': '跨对话可见'})
+    work = load_work(seeded)
+    results = []
+    for thread_id in ('thread-A', 'thread-B'):
+        deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id=thread_id, round_id=f'{thread_id}-r')
+        results.append(agent_module.read_writing_rules_tool(cast(Any, SimpleNamespace(deps=deps)), at=thread_id))
+    assert all(item['text'] for result in results for item in result['rules'])
+    assert [result['rules'][0]['text'] for result in results] == ['跨对话可见', '跨对话可见']
+
+
+def test_duplicate_paragraph_hits_use_index_and_survive_stale(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "「是。」\n\n沈砚点头。\n\n「是。」"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": bool(kwargs.get("stale")), "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」", "paragraph_start": 2}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    fresh = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert fresh["hits"][0]["paragraph_start"] == 2
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」", "paragraph_start": 2}]}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert result["hits"][0]["paragraph_start"] == 2
+    assert result["hits"][0].get("position") != "changed"
+
+
+def test_filtered_hits_also_report_truncated(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": [{"id": f"c{i}", "text": f"段落{i}"} for i in range(5)]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": f"c{i}", "field": "text", "excerpt": f"段落{i}"} for i in range(5)]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "段落", limit=2)
+    assert len(result["hits"]) == 2 and result["truncated"] is True
+
+
+def test_find_style_examples_empty_semantic_result_has_exact_reason(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": False, "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
+    assert result["reason"] == "没有和这句话意思相近的内容"
+
+
+def test_semantic_core_request_uses_five_times_default_limit(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
+    seen: list[int] = []
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]: seen.append(args[2]); return {"available": True, "stale": False, "hits": []}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
+    assert seen == [40]
+
+
+def test_duplicate_paragraphs_without_index_list_both_in_semantic_search(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work={"chapters": [{"id": "c1", "text": "「是。」\n\n沈砚点头。\n\n「是。」"}]},
+        now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r",
+    )
+    async def fresh(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fresh)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert [hit["paragraph_start"] for hit in result["hits"]] == [0, 2]
+    assert all(hit.get("position") != "changed" for hit in result["hits"])
+
+    async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", stale)
+    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert [hit["paragraph_start"] for hit in result["hits"]] == [0, 2]
+    assert all(hit.get("position") != "changed" for hit in result["hits"])
+
+
+def test_duplicate_paragraphs_without_index_list_both_in_style_examples(monkeypatch: Any, tmp_path: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work={"chapters": [{"id": "c1", "text": "「是。」\n\n沈砚点头。\n\n「是。」"}]},
+        now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r",
+    )
+    async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」"}]}
+    monkeypatch.setattr(agent_module, "semantic_search", fake)
+    result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    assert [hit["paragraph_start"] for hit in result["hits"]] == [0, 2]
+    assert all(hit.get("position") != "changed" for hit in result["hits"])
+
+
+def _proposal_deps(seeded: Path, thread: str = "t5", round_id: str = "r") -> Any:
+    return SimpleNamespace(deps=agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id=thread, round_id=round_id))
+
+
+def test_chapter_add_group_normalizes_title(seeded: Path) -> None:
+    groups = []
+    for i, title in enumerate((" 新 章 ", "新 章", "新\t章", "另一章")):
+        groups.append(agent_module.propose_chapter_add_tool(cast(Any, _proposal_deps(seeded, round_id=str(i))), "v1", None, title, rationale="r")["item"]["variantGroup"])
+    assert groups[0] == groups[1] == groups[2] != groups[3]
+
+
+def test_beat_add_group_normalizes_title(seeded: Path) -> None:
+    groups = []
+    for i, title in enumerate((" 新 节拍 ", "新 节拍", "新\t节拍", "另一节拍")):
+        groups.append(agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id=str(i))), "c1", None, title, rationale="r")["item"]["variantGroup"])
+    assert groups[0] == groups[1] == groups[2] != groups[3]
+
+
+@pytest.mark.parametrize("field", ["chapterId", "volumeId", "afterId", "title", "text", "outline"])
+def test_chapter_add_adoption_binds_all_fields(seeded: Path, field: str) -> None:
+    item = append_item(seeded, thread_id="bind", round_id=field, kind="chapter.add", target={"volumeId": "v1", "afterId": None}, payload={"chapterId": "new", "volumeId": "v1", "afterId": None, "title": "新章", "text": "正文", "outline": "纲"}, rationale="r", base={})
+    app = {"kind": "chapterAdd", "chapterId": "new", "volumeId": "v1", "afterId": None, "title": "新章", "text": "正文", "outline": "纲"}
+    app[field] = cast(Any, {"chapterId": "other", "volumeId": "v2", "afterId": "c1", "title": "另一章", "text": "另一正文", "outline": "另一纲"}[field])
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": app})
+    stored = get_item(seeded, item["id"])
+    assert response.status_code == 422 and stored is not None and stored["status"] == "pending"
+
+
+@pytest.mark.parametrize("field", ["beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing"])
+def test_beat_add_adoption_binds_all_fields(seeded: Path, field: str) -> None:
+    payload = {"beatId": "new", "chapterId": "c1", "afterId": None, "title": "新节拍", "rangeStart": None, "rangeEnd": None, "color": "#64748b", "tailFollowing": False}
+    item = append_item(seeded, thread_id="bind", round_id=field, kind="beat.add", target={"chapterId": "c1", "afterId": None}, payload=payload, rationale="r", base={})
+    app = {"kind": "beatAdd", **payload}
+    replacements = {"beatId": "other", "chapterId": "c2", "afterId": "missing", "title": "另一节拍", "rangeStart": 1, "rangeEnd": 2, "color": "#ffffff", "tailFollowing": True}
+    app[field] = cast(Any, replacements[field])
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": app})
+    stored = get_item(seeded, item["id"])
+    assert response.status_code == 422 and stored is not None and stored["status"] == "pending"
+
+
+def test_add_ids_are_minted_at_proposal(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    values = iter(("01J00000000000000000000001", "01J00000000000000000000002"))
+    monkeypatch.setattr(agent_tools_module, "_new_ulid", lambda: next(values))
+    chapter = agent_module.propose_chapter_add_tool(cast(Any, _proposal_deps(seeded)), "v1", None, "新章", "正文", "纲", "r")["item"]
+    beat = agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id="b")), "c1", None, "新节拍", rationale="r")["item"]
+    assert "chapterId" not in chapter["target"] and chapter["payload"]["chapterId"] == "01J00000000000000000000001"
+    assert beat["payload"]["beatId"] == "01J00000000000000000000002"
+    client = TestClient(create_app(seeded))
+    response = client.post("/chapters", json={"id": "01J00000000000000000000001", "volumeId": "v1", "position": 1, "title": chapter["payload"]["title"], "text": "正文", "outline": "纲"})
+    assert response.status_code == 200, response.json()
+    assert any(c["id"] == "01J00000000000000000000001" for c in load_work(seeded)["chapters"])
+
+
+def test_beat_add_range_text_must_be_paragraph_aligned(seeded: Path) -> None:
+    from backend.manuscript import delete_beat, save_chapter_text
+    save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
+    cases = [
+        # 这一例只测唯一性，不计作段落对齐覆盖。
+        ("段", "范围必须在正文中恰好出现一次"),
+        ("乙段", "范围必须到段尾结束"),
+        ("段二", "范围必须从段首开始"),
+        ("一\n乙", "范围必须从段首开始"),
+    ]
+    for range_text, message in cases:
+        result = agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id=range_text)), "c1", None, "范围节拍", range_text=range_text, rationale="r")
+        assert result["error"] == "invalid_target"
+        assert result["message"] == message
+    assert list_items(seeded) == []
+
+
+    # 清掉 seed 中遗留的范围，正例只检验段落边界，不受旧节拍重叠干扰。
+    chapter = next(chapter for chapter in load_work(seeded)["chapters"] if chapter["id"] == "c1")
+    for beat in chapter["beats"]:
+        delete_beat(str(seeded), beat["id"])
+    result = agent_module.propose_beat_add_tool(
+        cast(Any, _proposal_deps(seeded, round_id="aligned")),
+        "c1", None, "对齐节拍", range_text="乙段二", rationale="r",
+    )
+    assert "error" not in result, result
+    items = list_items(seeded)
+    assert len(items) == 1
+    assert items[0]["payload"]["rangeStart"] == 4
+    assert items[0]["payload"]["rangeEnd"] == 7
+
+
+def test_t5_chapter_add_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_chapter_add
+    item = propose_chapter_add(str(seeded), "t5", "r", "v1", None, "跨层新章", "正文", "纲", "r")["item"]
+    client = TestClient(create_app(seeded))
+    assert client.post("/chapters", json={"id": item["payload"]["chapterId"], "volumeId": "v1", "position": 0, "title": item["payload"]["title"], "text": "正文", "outline": "纲"}).status_code == 200
+    app = {"kind": "chapterAdd", **{k: item["payload"][k] for k in ("chapterId", "volumeId", "afterId", "title", "text", "outline")}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": app})
+    assert response.status_code == 200, {"response": response.json(), "payload": item["payload"], "application": app}
+
+
+def test_t5_beat_add_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_beat_add
+    item = propose_beat_add(str(seeded), "t5", "r", "c1", None, "跨层新节拍", None, None, False, "r")["item"]
+    client = TestClient(create_app(seeded))
+    assert client.post("/chapters/c1/beats", json={"id": item["payload"]["beatId"], "position": 0, "title": item["payload"]["title"], "range": None, "color": item["payload"]["color"], "tailFollowing": False}).status_code == 200
+    app = {"kind": "beatAdd", **{k: item["payload"][k] for k in ("beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing")}}
+    response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": app})
+    assert response.status_code == 200, response.json()
+
+
+def test_beat_move_rejects_after_id_in_other_chapter(seeded: Path) -> None:
+    client = TestClient(create_app(seeded))
+    other = "01J00000000000000000000008"
+    assert client.post("/chapters/c2/beats", json={"id": other, "position": 0, "title": "他章节拍"}).status_code == 200
+    result = agent_module.propose_beat_move_tool(cast(Any, _proposal_deps(seeded)), "b1", other, "r")
+    assert result["error"] == "invalid_target"
+    assert result["message"] == "落点不在本章或就是当前节拍"
+    assert list_items(seeded) == []
+
+
+@pytest.mark.parametrize("text,message", [
+    ("段", "范围必须在正文中恰好出现一次"),
+    ("段二", "范围必须从段首开始"),
+    ("乙段", "范围必须到段尾结束"),
+    ("乙段二", None),
+])
+def test_beat_range_tool_requires_paragraph_aligned_unique_text(seeded: Path, text: str, message: str | None) -> None:
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
+    clear = TestClient(create_app(seeded)).patch("/beats/b1", json={"range": None})
+    assert clear.status_code == 200, clear.json()
+    result = agent_module.propose_beat_range_tool(cast(Any, _proposal_deps(seeded)), "b1", text, "r")
+    if message is not None:
+        assert result["error"] == "invalid_target"
+        assert result["message"] == message
+        assert list_items(seeded) == []
+    else:
+        assert "error" not in result, result
+        items = list_items(seeded)
+        assert len(items) == 1
+        assert items[0]["payload"] == {"beatId": "b1", "rangeStart": 4, "rangeEnd": 7}

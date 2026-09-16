@@ -6,7 +6,7 @@ import {
 } from "./errors";
 
 const HISTORY_SENTENCE = "协作历史无法读取；请保留作品包并联系支持人员";
-const FOCUS_SENTENCE = "这条协作已钉在另一个焦点上";
+const CONFLICT_SENTENCE = "服务端拒绝了这次协作请求";
 /** 后端 `agent.py:142` 现在还在说的那句——**已经过时**，见下面那一组用例。 */
 const STALE_MODEL_SENTENCE = "未配置模型；请设置 NAVELSTAR_AGENT_MODEL 或 OPENAI_MODEL";
 const UNAVAILABLE_SENTENCE = "这本书指定的模型本机没有，去设置里选";
@@ -34,10 +34,10 @@ const CASES: {
     kind: "model_unavailable",
   },
   {
-    name: "脉络已经钉在别的焦点上",
+    name: "未知的 409",
     status: 409,
-    body: { detail: FOCUS_SENTENCE },
-    kind: "focus_conflict",
+    body: { detail: CONFLICT_SENTENCE },
+    kind: "other",
   },
   {
     name: "协作历史读不动",
@@ -79,7 +79,12 @@ describe("失败分流", () => {
     expect(classifyChatFailure(422, { detail: HISTORY_SENTENCE }).message).toBe(
       HISTORY_SENTENCE,
     );
-    expect(classifyChatFailure(409, { detail: FOCUS_SENTENCE }).message).toBe(FOCUS_SENTENCE);
+    expect(classifyChatFailure(409, { detail: CONFLICT_SENTENCE })).toEqual({
+      kind: "other",
+      message: CONFLICT_SENTENCE,
+      remedy: null,
+      disablesChat: false,
+    });
     expect(
       classifyChatFailure(503, { error: "model_unavailable", detail: UNAVAILABLE_SENTENCE })
         .message,
@@ -152,39 +157,14 @@ describe("失败分流", () => {
     expect(failure.message).not.toContain("焦点");
   });
 
-  it("换焦点这句话只出现在 409 上", () => {
-    expect(classifyChatFailure(409, { detail: FOCUS_SENTENCE }).remedy).toContain("焦点");
-  });
-
-  /*
-    409 的 message 是 `detailOf(body) ?? 兜底句`——**服务端那句永远会赢**，所以兜底句
-    在真跑起来的时候几乎见不到，一整套用例里也一条都没碰过它。作者把这一格从
-    「协作脉络」改叫「协作」时，那句兜底就是最容易漏掉的一处：漏了套件照样全绿，
-    直到某天服务端 409 的 body 里没有 detail（代理改写、网关截断），作者才在屏幕上
-    看见一个这个产品里已经不存在的词。所以这里把它单独钉住。
-  */
-  describe("409 没带 detail 时，前端自己那句兜底", () => {
-    const fallback = () => classifyChatFailure(409, null).message;
-
-    it("说的是「协作」，不是改名前的「协作脉络」", () => {
-      expect(fallback()).toBe("这条协作已钉在另一个焦点上。");
-    });
-
-    it("和服务端现在说的那句是同一个说法", () => {
-      // 两句话必须能换着用：作者不该从「有没有 detail」这种他看不见的事情上
-      // 读出两个不同的名字来。
-      expect(fallback()).toContain(FOCUS_SENTENCE);
-    });
-  });
-
   it("只有模型的那两条和历史读不动会停用整个对话面", () => {
     expect(
       classifyChatFailure(503, { error: "model_not_configured", detail: STALE_MODEL_SENTENCE })
         .disablesChat,
     ).toBe(true);
     expect(classifyChatFailure(422, { detail: HISTORY_SENTENCE }).disablesChat).toBe(true);
-    // 换个焦点就能接着说，停用整面等于把作者能自己解决的事变成解决不了的事。
-    expect(classifyChatFailure(409, { detail: FOCUS_SENTENCE }).disablesChat).toBe(false);
+    // 未知的 409 落到通用失败：保留服务端说明、不停用整面。
+    expect(classifyChatFailure(409, { detail: CONFLICT_SENTENCE }).disablesChat).toBe(false);
     expect(classifyChatFailure(null, null).disablesChat).toBe(false);
   });
 

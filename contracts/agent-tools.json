@@ -36,6 +36,42 @@
     "new_text",
     "rationale"
   ],
+  "propose_chapter_rename": [
+    "chapter_id",
+    "title",
+    "rationale"
+  ],
+  "propose_chapter_move": [
+    "chapter_id",
+    "volume_id",
+    "after_id",
+    "rationale"
+  ],
+  "propose_chapter_add": [
+    "volume_id",
+    "after_id",
+    "title",
+    "text",
+    "outline",
+    "rationale"
+  ],
+  "propose_chapter_remove": [
+    "chapter_id",
+    "rationale"
+  ],
+  "propose_beat_remove": [
+    "beat_id",
+    "rationale"
+  ],
+  "propose_beat_add": [
+    "chapter_id",
+    "after_id",
+    "title",
+    "range_text",
+    "color",
+    "tail_following",
+    "rationale"
+  ],
   "propose_description_change": [
     "target",
     "new_description",
@@ -98,6 +134,60 @@
   ],
   "propose_relation_remove": [
     "id",
+    "rationale"
+  ],
+  "semantic_search": [
+    "query",
+    "chapter_ids",
+    "limit"
+  ],
+  "read_appearances": [
+    "card_id_or_title",
+    "at"
+  ],
+  "find_style_examples": [
+    "query",
+    "viewpoint_card_id",
+    "limit"
+  ],
+  "read_aliases_terms": [
+    "card_id_or_title",
+    "at"
+  ],
+  "read_writing_rules": [
+    "at"
+  ],
+  "check_draft": [
+    "chapter_id",
+    "draft_text",
+    "at",
+    "card_ids"
+  ],
+  "propose_writing_rule": [
+    "text",
+    "rationale"
+  ],
+  "propose_material_edit": [
+    "id",
+    "body",
+    "use_when",
+    "rationale"
+  ],
+  "propose_material_add": [
+    "title",
+    "body",
+    "use_when",
+    "after_id",
+    "rationale"
+  ],
+  "propose_beat_move": [
+    "beat_id",
+    "after_id",
+    "rationale"
+  ],
+  "propose_beat_range": [
+    "beat_id",
+    "range_text",
     "rationale"
   ]
 }

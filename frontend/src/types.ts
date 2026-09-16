@@ -304,13 +304,23 @@ export type Tensed = {
   existsUntil: string | null;
 };
 
+export type AddressForm = {
+  speakerCardId: string | null;
+  addresseeCardId: string | null;
+  form: string;
+  note: string;
+};
+
 export type Concept = Tensed & {
+  aliases: string[];
+  addressForms: AddressForm[];
   id: string;
   title: string;
   type: string;
 };
 
 export type Relation = Tensed & {
+  aliases: string[];
   id: string;
   aId: string;
   bId: string;
@@ -401,6 +411,8 @@ export type ThreadEntry = {
   text: string;
 };
 
+export type WritingRule = { id: string; text: string; enabled: boolean; createdAt: string; updatedAt: string; sourceChangeItemId: string | null };
+
 export type Work = {
   title: string;
   /**
@@ -421,6 +433,7 @@ export type Work = {
   concepts: Concept[];
   relations: Relation[];
   materials: Material[];
+  writingRules: WritingRule[];
   revisions: Revision[];
   context: ContextItem[];
   candidates: CandidateVersion[];

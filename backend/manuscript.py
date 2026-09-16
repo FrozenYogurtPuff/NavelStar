@@ -7,6 +7,7 @@ import sqlite3
 from pathlib import Path
 from typing import Any, cast
 
+from .manuscript_structure import utf16_len
 from .plan import (
     PlanConstraintError,
     _bump,
@@ -100,8 +101,8 @@ def _create_chapter_conn(conn: sqlite3.Connection, data: dict[str, Any]) -> None
         raise NotFoundError("no such volume")
     _insert_at(
         conn, "chapter", "volume_id IS ?", (volume_id,), chapter_id, int(data["position"]),
-        "INSERT INTO chapter(id, volume_id, position, title) VALUES(?,?,?,?)",
-        (chapter_id, volume_id, int(data["position"]), normalize_chapter_title(str(data["title"]))),
+        "INSERT INTO chapter(id, volume_id, position, title, text, outline) VALUES(?,?,?,?,?,?)",
+        (chapter_id, volume_id, int(data["position"]), normalize_chapter_title(str(data["title"])), str(data.get("text") or ""), str(data.get("outline") or "")),
     )
 
 
@@ -164,13 +165,20 @@ def chapter_delete_impact(package_path: str | Path, chapter_id: str) -> dict[str
     }
 
 
-def delete_chapter(package_path: str, chapter_id: str) -> dict[str, Any]:
+def delete_chapter(
+    package_path: str, chapter_id: str, *, tombstone: bool = False
+) -> dict[str, Any]:
+    from .tombstone import capture, save
+
+    payload: dict[str, Any] | None = None
     with _write_package(package_path) as conn:
         chapter = conn.execute(
             "SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)
         ).fetchone()
         if chapter is None:
             raise NotFoundError("no such chapter")
+        if tombstone:
+            payload = capture(conn, "chapterRemove", chapter_id)
         refs = [
             str(row[0])
             for row in conn.execute(
@@ -184,13 +192,57 @@ def delete_chapter(package_path: str, chapter_id: str) -> dict[str, Any]:
                 "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position, id", (chapter_id,)
             )
         ]
-        conn.execute("DELETE FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?", (chapter_id, chapter_id))
+        conn.execute(
+            "DELETE FROM text_ref WHERE from_chapter_id = ? OR to_chapter_id = ?",
+            (chapter_id, chapter_id),
+        )
         conn.execute("DELETE FROM chapter WHERE id = ?", (chapter_id,))
         siblings = _ordered_ids(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],))
         _set_order(conn, "chapter", "volume_id IS ?", (chapter["volume_id"],), siblings)
         revision = _bump(conn)
-    return {"revision": revision, "deleted": [chapter_id], "cleared": {"textRefs": refs, "beats": beats}}
+    result: dict[str, Any] = {
+        "revision": revision,
+        "deleted": [chapter_id],
+        "cleared": {"textRefs": refs, "beats": beats},
+    }
+    if payload is not None:
+        from .collab import _connect
 
+        with _connect(package_path) as collab_conn:
+            result["tombstoneId"] = save(
+                collab_conn,
+                kind="chapterRemove",
+                target_id=chapter_id,
+                payload=payload,
+            )
+            collab_conn.commit()
+    return result
+
+
+def relocate_chapter(package_path: str | Path, chapter_id: str, *, volume_id: str | None, ordered_sibling_ids: list[str]) -> dict[str, int]:
+    if len(ordered_sibling_ids) != len(set(ordered_sibling_ids)):
+        raise PlanConstraintError("ordered sibling ids must be unique")
+    with _write_package(package_path) as conn:
+        chapter = conn.execute("SELECT id, volume_id FROM chapter WHERE id = ?", (chapter_id,)).fetchone()
+        if chapter is None:
+            raise NotFoundError("no such chapter")
+        if volume_id is not None:
+            _volume(conn, volume_id)
+        old_volume = chapter["volume_id"]
+        old_order = [r[0] for r in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position", (old_volume,)) if r[0] != chapter_id]
+        target_existing = [r[0] for r in conn.execute("SELECT id FROM chapter WHERE volume_id IS ? ORDER BY position", (volume_id,)) if r[0] != chapter_id]
+        expected = set(target_existing) | {chapter_id}
+        if len(ordered_sibling_ids) != len(expected) or set(ordered_sibling_ids) != expected:
+            raise PlanConstraintError("ordered sibling ids must be the complete target sibling group")
+        affected = list(dict.fromkeys([*old_order, *target_existing, chapter_id]))
+        conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(-1000000000-i, x) for i,x in enumerate(affected)])
+        if old_volume != volume_id:
+            conn.execute("UPDATE chapter SET volume_id = ? WHERE id = ?", (volume_id, chapter_id))
+        if old_volume != volume_id:
+            conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(i,x) for i,x in enumerate(old_order)])
+        conn.executemany("UPDATE chapter SET position = ? WHERE id = ?", [(i,x) for i,x in enumerate(ordered_sibling_ids)])
+        revision = _bump_revision(conn)
+    return {"revision": revision}
 
 def create_volume(package_path: str, data: dict[str, Any]) -> dict[str, int]:
     """Create a volume, appending positions beyond the current end."""
@@ -263,9 +315,17 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
             if conn.execute("SELECT 1 FROM beat WHERE id = ?", (beat["id"],)).fetchone() is not None:
                 raise DuplicateIdError("id already exists")
             rng = beat.get("range")
-            _validate_range(rng, len(chapter["text"]))
+            _validate_range(rng, utf16_len(str(chapter["text"])))
             _validate_no_overlap(conn, chapter_id, None, rng)
             position = int(beat["position"])
+            count = conn.execute("SELECT COUNT(*) FROM beat WHERE chapter_id = ?", (chapter_id,)).fetchone()[0]
+            if position < 0 or position > count:
+                raise PlanConstraintError("beat position is outside chapter")
+            rows = conn.execute("SELECT id, position FROM beat WHERE chapter_id = ? AND position >= ? ORDER BY position DESC", (chapter_id, position)).fetchall()
+            for offset, row in enumerate(rows):
+                conn.execute("UPDATE beat SET position = ? WHERE id = ?", (-1000000000 - offset, row[0]))
+            for row in rows:
+                conn.execute("UPDATE beat SET position = ? WHERE id = ?", (row[1] + 1, row[0]))
             try:
                 conn.execute(
                     "INSERT INTO beat(id,chapter_id,position,title,range_start,range_end,color,"
@@ -282,6 +342,8 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
                     ),
                 )
             except sqlite3.IntegrityError as exc:
+                # Position collisions are parked and renumbered above; retain this
+                # final database guard for unexpected reference/constraint failures.
                 raise PackageError("beat position or reference is already used") from exc
             revision = _bump_revision(conn)
             conn.commit()
@@ -317,7 +379,7 @@ def update_beat_ranges(
             validated: list[tuple[str, dict[str, int] | None]] = []
             for item in ranges:
                 value = item.get("range")
-                _validate_range(value, len(chapter["text"]))
+                _validate_range(value, utf16_len(str(chapter["text"])))
                 validated.append((str(item["beatId"]), value))
 
             conn.executemany(
@@ -379,7 +441,7 @@ def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dic
                 raise NotFoundError("no such beat")
             if "range" in changes:
                 rng = changes["range"]
-                _validate_range(rng, len(row["text"]))
+                _validate_range(rng, utf16_len(str(row["text"])))
                 _validate_no_overlap(conn, row["chapter_id"], beat_id, rng)
             allowed = {
                 "title": "title",
@@ -415,12 +477,19 @@ def update_beat(package_path: str, beat_id: str, changes: dict[str, Any]) -> dic
         return {"revision": revision}
 
 
-def delete_beat(package_path: str, beat_id: str) -> dict[str, Any]:
+def delete_beat(
+    package_path: str, beat_id: str, *, tombstone: bool = False
+) -> dict[str, Any]:
+    from .tombstone import capture, save
+
+    payload: dict[str, Any] | None = None
     with open_package(package_path) as conn:
         row = conn.execute("SELECT chapter_id FROM beat WHERE id = ?", (beat_id,)).fetchone()
         if row is None:
             raise NotFoundError("no such beat")
         with conn:
+            if tombstone:
+                payload = capture(conn, "beatRemove", beat_id)
             conn.execute("DELETE FROM beat WHERE id = ?", (beat_id,))
             survivors = conn.execute(
                 "SELECT id FROM beat WHERE chapter_id = ? ORDER BY position", (row["chapter_id"],)
@@ -434,7 +503,19 @@ def delete_beat(package_path: str, beat_id: str) -> dict[str, Any]:
                 [(index, survivor["id"]) for index, survivor in enumerate(survivors)],
             )
             revision = _bump_revision(conn)
-        return {"revision": revision, "deleted": [beat_id]}
+    result: dict[str, Any] = {"revision": revision, "deleted": [beat_id]}
+    if payload is not None:
+        from .collab import _connect
+
+        with _connect(package_path) as collab_conn:
+            result["tombstoneId"] = save(
+                collab_conn,
+                kind="beatRemove",
+                target_id=beat_id,
+                payload=payload,
+            )
+            collab_conn.commit()
+    return result
 
 
 def reorder_beats(package_path: str, chapter_id: str, beat_ids: list[str]) -> dict[str, Any]:

@@ -1222,6 +1222,17 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
  * 一样的字。那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由，
  * 所以这五个也一个都不许进那张表。
  */
+describe("工具摘要 · propose_material_edit 资料卡标题", () => {
+  it("印标题，查不到时退回 id，不出现对象或 null", () => {
+    for (const [id, expected] of [["m1", "唐代官制"], ["missing", "missing"]]) {
+      const summary = toolSummary("propose_material_edit", { id, body: "新正文", rationale: "改" }, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, null);
+      expect(summary).toContain(expected);
+      expect(summary).not.toContain("[object Object]");
+      expect(summary).not.toContain("null");
+    }
+  });
+});
+
 describe("工具摘要 · propose_time_point_add 印的是「加在哪儿」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
@@ -2117,6 +2128,32 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    * 决定，不是把「甲」的红消掉的手段。**
    */
   const PARAM_NOT_IN_SENTENCE: Record<string, Record<string, string>> = {
+    semantic_search: { chapter_ids: "搜索范围已由工具合同提供，但摘要只显示查询词。", limit: "限制数量不是作者要读的定位。" },
+    read_appearances: { at: "查询时刻不放进一句短摘要。" },
+    find_style_examples: { viewpoint_card_id: "视角卡由工具内部筛选，不在短摘要中重复。", limit: "限制数量不是作者要读的定位。" },
+    propose_writing_rule: { rationale: "理由是内容，不放进短摘要。" },
+    propose_chapter_rename: { title: "新章名尚未落地，写进摘要后作者会在屏幕上找不到它。", rationale: "理由是内容，不放进短摘要。" },
+    propose_chapter_move: { rationale: "理由是内容，不放进短摘要。" },
+    propose_chapter_remove: { rationale: "理由是内容，不放进短摘要。" },
+    propose_chapter_add: {
+      volume_id: "卷是定位，不放进内容摘要。",
+      after_id: "落点是定位，不放进内容摘要。",
+      title: "新章名是内容，不放进定位摘要。",
+      text: "正文是内容，由变更清单完整显示。",
+      outline: "章纲是内容，由变更清单完整显示。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    propose_beat_remove: { rationale: "理由是内容，不放进短摘要。" },
+    propose_beat_add: {
+      chapter_id: "章节是定位，不放进内容摘要。",
+      after_id: "落点是定位，不放进内容摘要。",
+      range_text: "范围是内容，不放进定位摘要。",
+      title: "新节拍标题是内容，不放进定位摘要。",
+      color: "颜色是外观设置，不放进定位摘要。",
+      tail_following: "尾随设置是外观，不放进定位摘要。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    propose_material_add: { title: "新资料", body: "正文", use_when: "提示", after_id: "m1", rationale: "理由" },
     propose_text_change: {
       new_text:
         "提议**改成什么**是内容。摘要行只说这一笔提在哪一章、哪个锚点上；新正文由变更清单那一层完整显示，" +

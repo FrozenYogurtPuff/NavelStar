@@ -35,7 +35,7 @@ type SeedChapter = Omit<
 
 type SeedWork = Omit<
   Work,
-  "revision" | "volumes" | "chapters" | "lines" | "nodes" | "materials"
+  "revision" | "volumes" | "chapters" | "lines" | "nodes" | "materials" | "writingRules"
 > & {
   volumes: (Omit<Volume, "position" | "outline"> & { outline?: string })[];
   chapters: SeedChapter[];
@@ -44,6 +44,7 @@ type SeedWork = Omit<
     textRefs: Omit<TextRef, "position">[];
   })[];
   materials: Omit<Material, "position">[];
+  writingRules: Work["writingRules"];
 };
 
 
@@ -62,6 +63,7 @@ const chapter3 = `雨落到第三更才停。沈砚站在巡夜司廊下，手�
 可火光已经亮了。`;
 
 const seed: SeedWork = {
+  writingRules: [],
   title: "巡夜录",
   packageName: "巡夜录.navelstar",
   volumes: [
@@ -280,6 +282,8 @@ const seed: SeedWork = {
   ],
   concepts: [
     {
+      aliases: [],
+      addressForms: [],
       id: "k1",
       title: "沈砚",
       type: "人物",
@@ -291,6 +295,8 @@ const seed: SeedWork = {
       existsUntil: null,
     },
     {
+      aliases: [],
+      addressForms: [],
       id: "k2",
       title: "巡夜司",
       type: "势力",
@@ -300,6 +306,8 @@ const seed: SeedWork = {
       existsUntil: null,
     },
     {
+      aliases: [],
+      addressForms: [],
       id: "k3",
       title: "青绫纸",
       type: "物件",
@@ -311,6 +319,8 @@ const seed: SeedWork = {
       existsUntil: null,
     },
     {
+      aliases: [],
+      addressForms: [],
       id: "k4",
       title: "北衙",
       type: "地点",
@@ -321,6 +331,8 @@ const seed: SeedWork = {
     },
     // 存在区间：写第一、二章时这个人还没出现，不该被当作既有事实注入。
     {
+      aliases: [],
+      addressForms: [],
       id: "k5",
       title: "程录事",
       type: "人物",
@@ -334,6 +346,7 @@ const seed: SeedWork = {
   // 界面在 P4，这里只落数据形状。
   relations: [
     {
+      aliases: [],
       id: "rel1",
       aId: "k1",
       bId: "k5",
@@ -348,6 +361,7 @@ const seed: SeedWork = {
       existsUntil: null,
     },
     {
+      aliases: [],
       id: "rel2",
       aId: "k1",
       bId: "k2",
@@ -555,6 +569,7 @@ function normalize(source: SeedWork): Work {
       ...material,
       position,
     })),
+    writingRules: source.writingRules,
   };
 }
 
@@ -580,6 +595,7 @@ export const emptyWork: Work = {
   concepts: [],
   relations: [],
   materials: [],
+  writingRules: [],
   revisions: [],
   context: [],
   candidates: [],

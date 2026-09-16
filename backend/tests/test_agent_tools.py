@@ -9,8 +9,10 @@ import pytest
 # Importing the card module registers its aggregate loader, as the application does.
 from backend import cards as _cards  # noqa: F401
 from backend.agent_tools import (
+    proposal_base,
     propose_card_existence,
     propose_description_change,
+    read_aliases_terms,
     read_card_versions,
     read_chapter,
     read_context_list,
@@ -21,7 +23,7 @@ from backend.agent_tools import (
     search_text,
 )
 from backend.cards import set_card_existence
-from backend.change_set import list_items, proposal_base
+from backend.change_set import list_items
 from backend.storage import load_work
 from backend.structural_change import merge
 
@@ -49,6 +51,72 @@ def test_agent_tool_non_docstring_literals_never_expose_forbidden_time_word() ->
         and id(node) not in docstring_nodes
     ]
     assert leaked == []
+
+
+def _aliases_terms_work() -> dict[str, object]:
+    return {
+        "timeNodes": [
+            {"id": "t1", "kind": "point", "title": "初见", "position": 0},
+            {"id": "t2", "kind": "point", "title": "重逢", "position": 1},
+        ],
+        "concepts": [
+            {"id": "k1", "title": "沈砚", "aliases": ["阿砚"],
+             "existsFrom": "t2", "addressForms": [
+                 {"speakerCardId": "k1", "addresseeCardId": "k2", "form": "师兄", "note": "正查"},
+             ]},
+            {"id": "k2", "title": "林照", "aliases": ["照姐"],
+             "addressForms": [
+                 {"speakerCardId": "k2", "addresseeCardId": "k1", "form": "小师弟", "note": "反查"},
+             ]},
+        ],
+        "relations": [], "chapters": [], "nodes": [],
+    }
+
+
+def test_read_aliases_terms_supports_alias_lookup_and_both_directions() -> None:
+    result = read_aliases_terms(_aliases_terms_work(), "阿砚", "t1")
+    assert result["found"] is True
+    assert result["aliases"] == ["阿砚"]
+    assert {item["form"] for item in result["terms"]} == {"师兄", "小师弟"}
+    assert {tuple(item["speaker"].items()) for item in result["terms"]} == {
+        (("id", "k1"), ("title", "沈砚")), (("id", "k2"), ("title", "林照"))
+    }
+    assert {tuple(item["addressee"].items()) for item in result["terms"]} == {
+        (("id", "k1"), ("title", "沈砚")), (("id", "k2"), ("title", "林照"))
+    }
+    assert {item["source_card_id"] for item in result["terms"]} == {"k1", "k2"}
+
+
+def test_read_aliases_terms_marks_card_not_yet_and_reports_missing() -> None:
+    work = _aliases_terms_work()
+    result = read_aliases_terms(work, "k1", "t1")
+    assert result["state"] == "not-yet"
+    assert "尚未" in result["message"]
+    missing = read_aliases_terms(work, "不存在", "t1")
+    assert missing["found"] is False
+    assert "找不到" in missing["reason"]
+
+
+def test_read_aliases_terms_uses_asymmetric_direction() -> None:
+    work = _aliases_terms_work(); work["concepts"] = [{"id":"k1","title":"甲","aliases":[],"addressForms":[]},{"id":"k2","title":"乙","aliases":[],"addressForms":[{"speakerCardId":"k2","addresseeCardId":"k1","form":"尊称"}]}]
+    result = read_aliases_terms(work, "k1", "t1")
+    assert result["terms"] == [{"speaker":{"id":"k2","title":"乙"},"addressee":{"id":"k1","title":"甲"},"form":"尊称","note":"","source_card_id":"k2"}]
+
+
+def test_read_aliases_terms_relation_alias_lookup() -> None:
+    work = _aliases_terms_work(); work["relations"] = [{"id":"r1","title":"甲乙关系","aliases":["旧称"]}]
+    for query in ("r1", "旧称"):
+        result = read_aliases_terms(work, query, "t1")
+        assert result["found"] and result["kind"] == "relation" and result["aliases"] == ["旧称"] and result["terms"] == []
+
+
+def test_read_aliases_terms_omitted_at_uses_now() -> None:
+    work = _aliases_terms_work()
+    concepts = work["concepts"]
+    assert isinstance(concepts, list)
+    concepts[0]["existsFrom"] = "t2"
+    result = read_aliases_terms(work, "k1", None, "t2")
+    assert result["state"] == "active"
 
 
 def test_setting_card_kind_round_trips_into_description_proposal_base(seeded) -> None:
@@ -920,3 +988,34 @@ def test_each_neighbour_list_is_bounded(surface: str) -> None:
     assert len(result[surface]) == 20
     assert result[f"{surface}_total"] == 21
     assert result[f"{surface}_note"] == "共 21 项，仅显示前 20 项，已截断"
+
+
+def test_read_writing_rules_returns_enabled_rules_only_across_threads() -> None:
+    work = {"writingRules": [
+        {"id": "r1", "text": "短句", "enabled": True, "sourceChangeItemId": None, "updatedAt": "2"},
+        {"id": "r2", "text": "停用", "enabled": False, "sourceChangeItemId": "x", "updatedAt": "3"},
+    ]}
+    from backend.agent_tools import read_writing_rules
+    assert read_writing_rules(work, "t9")["rules"] == [{"id": "r1", "text": "短句", "enabled": True, "source": None, "updated_at": "2"}]
+
+
+def test_read_writing_rules_is_not_thread_scoped() -> None:
+    from backend.agent_tools import read_writing_rules
+    work = {"writingRules": [{"id": "r1", "text": "规则", "enabled": True}]}
+    assert read_writing_rules(work, "thread-a")["rules"] == read_writing_rules(work, "thread-b")["rules"]
+
+
+def test_read_writing_rules_empty_is_honest() -> None:
+    from backend.agent_tools import read_writing_rules
+    assert read_writing_rules({"writingRules": []})["rules"] == []
+
+
+def test_chapter_rename_title_is_normalized_at_proposal(seeded: Path) -> None:
+    from backend.agent_tools import InvalidTarget, propose_chapter_rename
+    before = load_work(seeded)
+    with pytest.raises(InvalidTarget):
+        propose_chapter_rename(str(seeded), "t", "r0", "c1", "第一章 第二章", "r")
+    assert list_items(seeded) == []
+    result = propose_chapter_rename(str(seeded), "t", "r1", "c1", "  新章  ", "r")
+    assert result["item"]["payload"]["title"] == "新章"
+    assert load_work(seeded) == before

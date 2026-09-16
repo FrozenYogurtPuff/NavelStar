@@ -161,7 +161,10 @@ def test_openapi_schema_is_exportable(seeded: Path) -> None:
 
 # This checks only declared OpenAPI shapes, not runtime response keys; 368ae4e
 # demonstrated that declaration and implementation can drift independently.
-def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
+def test_write_responses_describe_contract_shapes(
+    seeded: Path, tmp_path: Path, monkeypatch,
+) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     schema = TestClient(create_app(seeded)).get("/openapi.json").json()
     expected = {
         ("post", "/agent/chat"): ("Response", set()),
@@ -196,18 +199,19 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("post", "/volumes"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
         ("patch", "/chapters/{chapter_id}"): ("RevisionResponse", {"revision"}),
+        ("put", "/chapters/{chapter_id}/location"): ("RevisionResponse", {"revision"}),
         ("get", "/chapters/{chapter_id}/delete-impact"): (
             "ChapterDeleteImpact", {"textRefs", "planNodes", "beats", "threads"}
         ),
         ("delete", "/chapters/{chapter_id}"): (
-            "ChapterCascadeDeletionResponse", {"revision", "deleted", "cleared"}
+            "ChapterCascadeDeletionResponse", {"revision", "deleted", "cleared", "tombstoneId"}
         ),
         ("put", "/chapters/{chapter_id}/text"): ("RevisionResponse", {"revision"}),
         ("put", "/volumes/{volume_id}/outline"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/outline"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/{chapter_id}/beats"): ("RevisionResponse", {"revision"}),
         ("patch", "/beats/{beat_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/beats/{beat_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("delete", "/beats/{beat_id}"): ("BeatDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("put", "/chapters/{chapter_id}/beats/order"): ("RevisionResponse", {"revision"}),
         ("post", "/story-lines"): ("RevisionResponse", {"revision"}),
         ("get", "/story-lines/{line_id}/delete-impact"): (
@@ -236,6 +240,9 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ),
         ("patch", "/work"): ("RevisionResponse", {"revision"}),
         ("post", "/materials"): ("RevisionResponse", {"revision"}),
+            ("post", "/writing-rules"): ("RevisionResponse", {"revision"}),
+            ("patch", "/writing-rules/{rule_id}"): ("RevisionResponse", {"revision"}),
+            ("delete", "/writing-rules/{rule_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("patch", "/materials/{material_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/materials/{material_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/materials/order"): ("RevisionResponse", {"revision"}),
@@ -265,6 +272,11 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "reused", "embedded", "model", "profileId", "indexedRevision"}),
         ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "reason"}),
         ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
+        ("get", "/settings/collaboration"): (
+            "CollaborationSettingsResponse",
+            {"collabNewThreadTimeoutMinutes", "collabNewThreadOnCrossChapterTimeout"},
+        ),
+        ("put", "/settings/collaboration"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider/profiles/{profile_id}/enabled"): ("SettingsSavedResponse", {"saved"}),
         ("patch", "/settings/provider/profiles/{profile_id}"): ("SettingsSavedResponse", {"saved"}),
@@ -278,8 +290,11 @@ def test_write_responses_describe_contract_shapes(seeded: Path) -> None:
         ("get", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
         ("put", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
     }
-    settings_model_keys = set(TestClient(create_app(seeded)).get("/settings/model").json())
+    client = TestClient(create_app(seeded))
+    settings_model_keys = set(client.get("/settings/model").json())
     assert settings_model_keys == expected[("get", "/settings/model")][1]
+    collaboration_settings_keys = set(client.get("/settings/collaboration").json())
+    assert collaboration_settings_keys == expected[("get", "/settings/collaboration")][1]
 
     app_routes = {
         (method.lower(), route.path)
@@ -351,7 +366,7 @@ def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
     work_schema = schema["components"]["schemas"]["Work"]
     assert set(work_schema["properties"]) == {
         "title", "packageName", "revision", "volumes", "chapters", "timeNodes", "lines",
-        "nodes", "concepts", "relations", "materials", "revisions", "context", "candidates",
+        "nodes", "concepts", "relations", "materials", "writingRules", "revisions", "context", "candidates",
         "analysis", "thread",
     }
 

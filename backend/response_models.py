@@ -116,10 +116,19 @@ class Tensed(ResponseModel):
     exists_until: str | None
 
 
+class AddressForm(ResponseModel):
+    speaker_card_id: str | None
+    addressee_card_id: str | None
+    form: str
+    note: str
+
+
 class Concept(Tensed):
     id: str
     title: str
     type: str
+    aliases: list[str] = []
+    address_forms: list[AddressForm] = []
 
 
 class Relation(Tensed):
@@ -128,6 +137,7 @@ class Relation(Tensed):
     b_id: str
     type: str
     directed: bool
+    aliases: list[str] = []
 
 
 class Material(ResponseModel):
@@ -185,6 +195,15 @@ class AgentThreadSummary(ResponseModel):
 
 class RevisionResponse(ResponseModel):
     revision: int
+
+
+class WritingRule(ResponseModel):
+    id: str
+    text: str
+    enabled: bool
+    created_at: str
+    updated_at: str
+    source_change_item_id: str | None
 
 
 class PackageNameResponse(ResponseModel):
@@ -281,6 +300,11 @@ class ModelSettingsResponse(ResponseModel):
     models: list[ModelOption] = Field(default_factory=list)
     model_status: ModelStatus
     embedding_model_status: ModelStatus
+
+
+class CollaborationSettingsResponse(ResponseModel):
+    collab_new_thread_timeout_minutes: int
+    collab_new_thread_on_cross_chapter_timeout: bool
 
 
 class IndexRebuildResponse(ResponseModel):
@@ -388,10 +412,21 @@ class RestoredExistence(ResponseModel):
     fields: RestoredExistenceFields
 
 
+class RestoredBeat(Beat):
+    chapter_id: str
+
+
+class RestoredTextRef(TextRef):
+    node_id: str
+
+
 class RestoredRows(ResponseModel):
     time_nodes: list[TimeNode]
     plan_nodes: list[PlanNode]
     relations: list[Relation]
+    chapters: list[Chapter]
+    beats: list[RestoredBeat]
+    text_refs: list[RestoredTextRef]
     snapshots: list[RestoredSnapshot]
     time_links: list[RestoredTimeLink]
     existence: list[RestoredExistence]
@@ -432,6 +467,11 @@ class ChapterCleared(ResponseModel):
 
 class ChapterCascadeDeletionResponse(DeletionResponse):
     cleared: ChapterCleared
+    tombstone_id: str | None = None
+
+
+class BeatDeletionResponse(DeletionResponse):
+    tombstone_id: str | None = None
 
 
 class DeleteImpact(ResponseModel):
@@ -476,6 +516,7 @@ class Work(ResponseModel):
     concepts: list[Concept]
     relations: list[Relation]
     materials: list[Material]
+    writing_rules: list[WritingRule] = []
     revisions: list[Revision]
     context: list[ContextItem]
     candidates: list[CandidateVersion]

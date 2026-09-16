@@ -19,6 +19,10 @@ class PlanConstraintError(PackageError):
     """A plan write violates a story-plan domain invariant."""
 
 
+class StructureRuleError(PlanConstraintError):
+    """A manuscript structure plan violates a rule; message is a stable reason code."""
+
+
 class WriteBusyError(PlanConstraintError):
     """The package write lock could not be acquired promptly."""
 

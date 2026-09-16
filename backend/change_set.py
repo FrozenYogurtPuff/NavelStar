@@ -221,7 +221,20 @@ def append_item(
     conn = _open(package)
     try:
         set_id = _ensure_change_set_in_connection(conn, thread_id=thread_id, round_id=round_id)
-        group = _group(thread_id, kind, target)
+        group_target = target
+        if kind == "writing.rule.add":
+            group_target = {"text": " ".join(str(payload.get("text", "")).split())}
+        elif kind == "material.add":
+            group_target = {"title": " ".join(str(payload.get("title", "")).split())}
+        elif kind == "chapter.add":
+            group_target = {"volumeId": target.get("volumeId"), "title": " ".join(str(payload.get("title", "")).split())}
+        elif kind == "beat.add":
+            group_target = {"chapterId": target.get("chapterId"), "title": " ".join(str(payload.get("title", "")).split())}
+        elif kind in {"chapter.rename", "chapter.move", "chapter.remove", "beat.move", "beat.range", "beat.remove"}:
+            group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
+        elif kind == "material.edit":
+            group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
+        group = _group(thread_id, kind, group_target)
         index = int(conn.execute(
             "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
         ).fetchone()[0])
@@ -230,10 +243,10 @@ def append_item(
         ).fetchone()[0])
         item_id = str(uuid4())
         conn.execute(
-            "INSERT INTO change_item(id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO change_item(id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status,application_json) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (item_id, set_id, position, kind, _json(target), _json(payload), rationale,
-             _json(base), group, index, 0, "pending"),
+             _json(base), group, index, 0, "pending", None),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
@@ -313,7 +326,7 @@ class ChangeApplicationError(ValueError):
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
-    "timePointRemove", "planNodeRemove", "relationRemove",
+    "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove", "chapterAdd", "beatAdd", "beatMove", "beatRange",
 }
 
 
@@ -334,6 +347,20 @@ def _patch(value: Any, allowed: set[str]) -> bool:
         isinstance(value, dict)
         and set(value) <= allowed
         and all(_is_optional_str(item) for item in value.values())
+    )
+
+
+def _volume_siblings(value: Any, chapter_id: str) -> bool:
+    return _exact_keys(value, {"volumeId", "siblings"}) and _is_optional_str(value["volumeId"]) and isinstance(value["siblings"], list) and len(value["siblings"]) == len(set(value["siblings"])) and all(_is_str(x) for x in value["siblings"]) and chapter_id in value["siblings"]
+
+def _beat_siblings(value: Any, beat_id: str) -> bool:
+    # 节拍挪动要求完整且无重复的次序；不收紧协作类共用的 _siblings。
+    return (
+        _exact_keys(value, {"siblings"})
+        and isinstance(value["siblings"], list)
+        and all(_is_str(item) for item in value["siblings"])
+        and len(value["siblings"]) == len(set(value["siblings"]))
+        and beat_id in value["siblings"]
     )
 
 
@@ -374,16 +401,44 @@ def _validate_application(application: Any) -> dict[str, Any]:
         "timePointRemove": {"kind", "targetId", "tombstoneId"},
         "planNodeRemove": {"kind", "targetId", "tombstoneId"},
         "relationRemove": {"kind", "targetId", "tombstoneId"},
+        "chapterRemove": {"kind", "targetId", "tombstoneId"},
+        "beatRemove": {"kind", "targetId", "tombstoneId"},
+        "writingRuleAdd": {"kind", "ruleId", "text"},
+        "materialEdit": {"kind", "materialId", "before", "after"},
+        "materialAdd": {"kind", "materialId", "title", "body", "useWhen", "afterId"},
+        "chapterRename": {"kind", "chapterId", "before", "after"},
+        "chapterMove": {"kind", "chapterId", "before", "after"},
+        "chapterAdd": {"kind", "chapterId", "volumeId", "afterId", "title", "text", "outline"},
+        "beatAdd": {"kind", "beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing"},
+        "beatMove": {"kind", "beatId", "chapterId", "before", "after"},
+        "beatRange": {"kind", "beatId", "before", "after"},
     }
     if set(application) != fields[kind]:
         raise ChangeApplicationError("bad_application")
 
     string_fields = fields[kind] - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
-        "hadOwnVersion", "cardKind",
+        "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
+    if kind == "writingRuleAdd":
+        if not application["text"].strip():
+            raise ChangeApplicationError("bad_application")
+    elif kind == "materialAdd":
+        if not application["title"].strip():
+            raise ChangeApplicationError("bad_application")
+    elif kind == "materialEdit":
+        valid = (
+            _is_str(application["materialId"])
+            and isinstance(application["before"], dict)
+            and isinstance(application["after"], dict)
+            and set(application["before"]) <= {"body", "useWhen"}
+            and set(application["after"]) <= {"body", "useWhen"}
+            and all(isinstance(value, str) for side in (application["before"], application["after"]) for value in side.values())
+        )
+        if not valid:
+            raise ChangeApplicationError("bad_application")
     if any(
         not _is_optional_str(application[field])
         for field in ("at", "parentId", "afterId")
@@ -421,11 +476,26 @@ def _validate_application(application: Any) -> dict[str, Any]:
         valid = _siblings(application["before"], parent=False) and _siblings(
             application["after"], parent=False
         )
-    elif kind in {"timePointRemove", "planNodeRemove", "relationRemove"}:
+    elif kind == "chapterRename":
+        valid = _exact_keys(application["before"], {"title"}) and _exact_keys(application["after"], {"title"}) and _is_str(application["before"]["title"]) and _is_str(application["after"]["title"])
+    elif kind == "chapterMove":
+        valid = _volume_siblings(application["before"], application["chapterId"]) and _volume_siblings(application["after"], application["chapterId"])
+    elif kind == "chapterAdd":
+        valid = _is_optional_str(application["volumeId"]) and _is_optional_str(application["afterId"]) and bool(application["title"].strip()) and _is_str(application["text"]) and _is_str(application["outline"])
+    elif kind == "beatAdd":
+        valid = _is_optional_str(application["afterId"]) and bool(application["title"].strip()) and _is_str(application["color"]) and isinstance(application["tailFollowing"], bool) and ((application["rangeStart"] is None and application["rangeEnd"] is None) or (isinstance(application["rangeStart"], int) and isinstance(application["rangeEnd"], int) and application["rangeStart"] < application["rangeEnd"]))
+    elif kind == "beatMove":
+        valid = _beat_siblings(application["before"], application["beatId"]) and _beat_siblings(application["after"], application["beatId"])
+    elif kind == "beatRange":
+        valid = all(_exact_keys(application[x], {"rangeStart", "rangeEnd"}) and ((application[x]["rangeStart"] is None and application[x]["rangeEnd"] is None) or (isinstance(application[x]["rangeStart"], int) and isinstance(application[x]["rangeEnd"], int) and application[x]["rangeStart"] < application[x]["rangeEnd"])) for x in ("before", "after"))
+    elif kind in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
         valid = bool(application["tombstoneId"])
     if not valid:
         raise ChangeApplicationError("bad_application")
     return application
+
+
+APPLICATION_TO_PROPOSAL_KIND = {"chapterRemove": "chapter.remove", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
 
 
 def update_status(package: str | Path, item_id: str, status: str, application: Any = None) -> dict[str, Any]:
@@ -445,8 +515,49 @@ def update_status(package: str | Path, item_id: str, status: str, application: A
         # adopted -> reverted transition.
         if row["status"] == "reverted":
             raise RuntimeError("already_reverted")
+        if status == "adopted" and application is not None:
+            payload = json.loads(row["payload_json"])
+            expected_kind = APPLICATION_TO_PROPOSAL_KIND.get(application["kind"])
+            if expected_kind is not None and row["kind"] != expected_kind:
+                raise ChangeApplicationError("bad_application")
+            if row["kind"] in APPLICATION_TO_PROPOSAL_KIND.values() and APPLICATION_TO_PROPOSAL_KIND.get(application["kind"]) != row["kind"]:
+                raise ChangeApplicationError("bad_application")
+            if application["kind"] == "chapterRename":
+                if application["chapterId"] != payload.get("chapterId") or application["after"]["title"] != payload.get("title"): raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "chapterMove":
+                if application["chapterId"] != payload.get("chapterId"):
+                    raise ChangeApplicationError("bad_application")
+                after = application["after"]["siblings"]
+                if payload["chapterId"] not in after:
+                    raise ChangeApplicationError("bad_application")
+                aid = payload.get("afterId")
+                idx = after.index(payload["chapterId"])
+                if application["after"]["volumeId"] != payload.get("volumeId") or (idx != 0 if aid is None else idx == 0 or after[idx - 1] != aid):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "writingRuleAdd":
+                if application["ruleId"] != payload.get("ruleId") or " ".join(application["text"].split()) != " ".join(str(payload.get("text", "")).split()):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "materialAdd":
+                if any(application[key] != payload.get(key) for key in ("materialId", "title", "body", "useWhen", "afterId")):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "chapterAdd":
+                if any(application[key] != payload.get(key) for key in ("chapterId", "volumeId", "afterId", "title", "text", "outline")):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "beatMove":
+                after = application["after"]["siblings"]; idx = after.index(payload["beatId"]); aid = payload.get("afterId")
+                if application["chapterId"] != payload.get("chapterId") or (idx != 0 if aid is None else idx == 0 or after[idx - 1] != aid): raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "beatRange":
+                if application["beatId"] != payload.get("beatId") or any(application["after"][k] != payload.get(k) for k in ("rangeStart", "rangeEnd")): raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "beatAdd":
+                if any(application[key] != payload.get(key) for key in ("beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing")):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "materialEdit" and (
+                application["materialId"] != payload.get("materialId")
+                or application["after"] != payload.get("after")
+            ):
+                raise ChangeApplicationError("bad_application")
         if status == "adopted":
-            if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove"}:
+            if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
                 from .tombstone import get
                 tombstone = get(str(package), application["tombstoneId"])
                 if tombstone is None or tombstone["kind"] != application["kind"] or tombstone["targetId"] != application["targetId"]:

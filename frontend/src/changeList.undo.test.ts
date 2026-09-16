@@ -60,6 +60,8 @@ const plan = (id: string, parentId: string | null, position: number, extra: Part
 });
 
 const concept = (id: string, extra: Partial<Concept> = {}): Concept => ({
+  aliases: [],
+  addressForms: [],
   id,
   title: id,
   type: "person",
@@ -71,6 +73,7 @@ const concept = (id: string, extra: Partial<Concept> = {}): Concept => ({
 });
 
 const relation = (id: string, extra: Partial<Relation> = {}): Relation => ({
+  aliases: [],
   id,
   aId: "k1",
   bId: "k2",

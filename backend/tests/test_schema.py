@@ -25,6 +25,24 @@ from backend.storage import (
 )
 
 
+def test_card_metadata_defaults_and_round_trips(tmp_path: Path) -> None:
+    package = tmp_path / "book.navelstar"
+    from backend.storage import create_package
+    create_package(package, {"title": "测试", "concepts": [{"id": "k1", "title": "人", "type": "person"}], "relations": []})
+    work = load_work(package)
+    assert work["concepts"][0]["aliases"] == []
+    assert work["concepts"][0]["addressForms"] == []
+    with connect(package) as conn:
+        conn.execute("UPDATE concept SET aliases_json=?, address_forms_json=? WHERE id='k1'", ('[\"玄司府\"]', '[{"speakerCardId":null,"addresseeCardId":"k1","form":"大人","note":"敬称"}]'))
+        conn.execute("INSERT INTO concept(id,title,type,description,aliases_json,address_forms_json) VALUES(?,?,?,?,?,?)", ('k2','乙','person','', '[\"别名\"]', '[]'))
+        conn.commit()
+    work = load_work(package)
+    by_id = {concept["id"]: concept for concept in work["concepts"]}
+    assert by_id["k1"]["aliases"] == ["玄司府"]
+    assert by_id["k1"]["addressForms"][0]["form"] == "大人"
+    assert by_id["k2"]["aliases"] == ["别名"]
+
+
 def test_root_time_nodes_cannot_share_a_position(seeded: Path) -> None:
     with connect(seeded) as conn, pytest.raises(sqlite3.IntegrityError):
         conn.execute(
@@ -77,6 +95,10 @@ def test_an_older_package_migrates_forward(tmp_path: Path) -> None:
     conn.execute("INSERT INTO work VALUES(1, '旧包', 0)")
     conn.execute("CREATE TABLE volume (id TEXT PRIMARY KEY, position INTEGER NOT NULL, title TEXT NOT NULL, UNIQUE(position))")
     conn.execute("CREATE TABLE chapter (id TEXT PRIMARY KEY, volume_id TEXT, position INTEGER NOT NULL, title TEXT NOT NULL, text TEXT NOT NULL DEFAULT '', time_point_id TEXT, version INTEGER NOT NULL DEFAULT 0)")
+    conn.execute("CREATE TABLE concept (id TEXT PRIMARY KEY, title TEXT NOT NULL, type TEXT NOT NULL, description TEXT NOT NULL DEFAULT '', exists_from TEXT, exists_until TEXT)")
+    conn.execute("CREATE TABLE relation (id TEXT PRIMARY KEY, a_id TEXT NOT NULL, b_id TEXT NOT NULL, type TEXT NOT NULL, directed INTEGER NOT NULL, description TEXT NOT NULL DEFAULT '', exists_from TEXT, exists_until TEXT)")
+    conn.execute("INSERT INTO concept VALUES('k1', '人', 'person', '', NULL, NULL)")
+    conn.execute("INSERT INTO relation VALUES('r1', 'k1', 'k1', 'knows', 0, '', NULL, NULL)")
     conn.execute("INSERT INTO volume VALUES('old-v', 0, '旧卷')")
     conn.execute("INSERT INTO chapter(id, volume_id, position, title) VALUES('old-c', 'old-v', 0, '旧章')")
     conn.commit()
@@ -94,9 +116,13 @@ def test_an_older_package_migrates_forward(tmp_path: Path) -> None:
         }
         volume_columns = {row["name"] for row in migrated.execute("PRAGMA table_info(volume)")}
         chapter_columns = {row["name"] for row in migrated.execute("PRAGMA table_info(chapter)")}
+        concept_rows = [tuple(row) for row in migrated.execute("SELECT aliases_json, address_forms_json FROM concept").fetchall()]
+        relation_rows = [tuple(row) for row in migrated.execute("SELECT aliases_json FROM relation").fetchall()]
     assert applied == set(range(1, CURRENT_SCHEMA_VERSION + 1))
     assert {"id", "position", "title", "outline"} <= volume_columns
     assert "outline" in chapter_columns
+    assert concept_rows == [("[]", "[]")]
+    assert relation_rows == [("[]",)]
     migrated_work = load_work(package)
     assert migrated_work["volumes"] == [{"id": "old-v", "position": 0, "title": "旧卷", "outline": ""}]
     assert migrated_work["chapters"][0]["id"] == "old-c"
@@ -180,8 +206,8 @@ def test_migration_5_widens_to_all_units_and_writes_bare_numbers_idempotently(
         ("c3", "名册", "", 2, 0),
         ("c4", "", "", 3, 0),
     ]
-    assert schema_version == 5
-    assert applied == set(range(1, 6))
+    assert schema_version == CURRENT_SCHEMA_VERSION
+    assert applied == set(range(1, CURRENT_SCHEMA_VERSION + 1))
     assert first == expected
     assert second == expected
 
@@ -217,3 +243,27 @@ def test_a_gap_in_the_migration_table_is_reported(tmp_path: Path, monkeypatch) -
     monkeypatch.setattr("backend.storage.MIGRATIONS", {})
     with pytest.raises(PackageError, match="missing migration"):
         load_work(package)
+
+
+def test_writing_rules_migrate_and_round_trip(tmp_path: Path) -> None:
+    from backend.storage import create_package
+    package = tmp_path / "rules.navelstar"
+    create_package(package, {"title": "规则书", "concepts": [], "relations": []})
+    assert load_work(package)["writingRules"] == []
+    with connect(package) as conn:
+        conn.execute("INSERT INTO writing_rule VALUES(?,?,?,?,?,?)", ("wr1", "保持克制", 1, "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", None))
+        conn.commit()
+    assert load_work(package)["writingRules"] == [{"id":"wr1", "text":"保持克制", "enabled":True, "createdAt":"2026-01-01T00:00:00Z", "updatedAt":"2026-01-02T00:00:00Z", "sourceChangeItemId":None}]
+
+
+def test_old_package_migration_creates_empty_writing_rules_table(tmp_path: Path) -> None:
+    package = tmp_path / "old-rules.navelstar"
+    package.mkdir()
+    conn = sqlite3.connect(package / "work.sqlite3")
+    conn.execute("CREATE TABLE work (id INTEGER PRIMARY KEY CHECK(id=1), title TEXT NOT NULL, schema_version INTEGER NOT NULL)")
+    conn.execute("INSERT INTO work VALUES(1, '旧包', 6)")
+    conn.execute("CREATE TABLE schema_migration (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)")
+    for version in range(1, 7): conn.execute("INSERT INTO schema_migration VALUES (?, 'now')", (version,))
+    conn.commit(); conn.close()
+    with connect(package) as migrated:
+        assert migrated.execute("SELECT COUNT(*) FROM writing_rule").fetchone()[0] == 0

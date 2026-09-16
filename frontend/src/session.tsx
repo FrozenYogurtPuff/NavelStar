@@ -1734,7 +1734,7 @@ function SessionState({
 
   const insertConcept = () => {
     const id = ulid();
-    const card: Concept = { ...blankTensed(), id, title: "新设定", type: "概念" };
+    const card: Concept = { aliases: [], addressForms: [], ...blankTensed(), id, title: "新设定", type: "概念" };
     setConcepts([...conceptsRef.current, card]);
     cards.write({
       send: () =>
@@ -1842,6 +1842,7 @@ function SessionState({
   const insertRelation = (aId: string, bId: string, givenId?: string) => {
     const id = givenId ?? ulid();
     const card: Relation = {
+      aliases: [],
       ...blankTensed(),
       id,
       aId,
