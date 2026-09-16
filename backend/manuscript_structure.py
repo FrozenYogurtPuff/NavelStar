@@ -321,6 +321,77 @@ def plan_beat_split(structure: dict[str, Any], beat_id: str, text: str, offset: 
     return after
 
 
+def split_beat(
+    package_path: str,
+    beat_id: str,
+    offset: int,
+    new_beat_id: str,
+    new_title: str,
+) -> dict[str, Any]:
+    """Apply a planned beat split atomically and verify the persisted result."""
+    from .plan import _bump, _write_package
+
+    with _write_package(package_path) as conn:
+        row = conn.execute("SELECT chapter_id FROM beat WHERE id=?", (beat_id,)).fetchone()
+        if row is None:
+            raise NotFoundError("no such beat")
+        chapter_id = str(row["chapter_id"])
+        chapter = conn.execute("SELECT text FROM chapter WHERE id=?", (chapter_id,)).fetchone()
+        if chapter is None:
+            raise NotFoundError("no such chapter")
+        before = capture_beat_structure(conn, chapter_id, [beat_id])
+        _new_id(
+            new_beat_id,
+            [str(existing[0]) for existing in conn.execute("SELECT id FROM beat")],
+        )
+        planned = plan_beat_split(
+            before,
+            beat_id,
+            str(chapter["text"]),
+            offset,
+            new_beat_id,
+            new_title,
+        )
+        original = next(beat for beat in planned["beats"] if beat["id"] == beat_id)
+        created = next(beat for beat in planned["beats"] if beat["id"] == new_beat_id)
+        existing_ids = [beat["id"] for beat in before["beats"]]
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, existing_id) for index, existing_id in enumerate(existing_ids)],
+        )
+        conn.execute(
+            "UPDATE beat SET range_end=?, tail_following=? WHERE id=?",
+            (original["rangeEnd"], int(original["tailFollowing"]), beat_id),
+        )
+        conn.execute(
+            "INSERT INTO beat(id, chapter_id, position, title, range_start, range_end, color, tail_following) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                created["id"],
+                created["chapterId"],
+                -len(existing_ids) - 1,
+                created["title"],
+                created["rangeStart"],
+                created["rangeEnd"],
+                created["color"],
+                int(created["tailFollowing"]),
+            ),
+        )
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(beat["position"], beat["id"]) for beat in planned["beats"]],
+        )
+        conn.executemany(
+            "UPDATE text_ref SET to_beat_id=? WHERE id=?",
+            [(ref["toBeatId"], ref["id"]) for ref in planned["textRefs"]],
+        )
+        after = capture_beat_structure(conn, chapter_id, [beat_id, new_beat_id])
+        if after != planned:
+            raise RuntimeError("beat split write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "before": before, "after": after}
+
+
 def plan_beat_merge(structure: dict[str, Any], beat_ids: list[str], keep_id: str) -> dict[str, Any]:
     _merge_ids(beat_ids, keep_id)
     chosen = _selected(structure["beats"], beat_ids, "beat")

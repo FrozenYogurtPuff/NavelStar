@@ -957,6 +957,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/beats/{beat_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Beat Split */
+        post: operations["post_beat_split_beats__beat_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/chapters/{chapter_id}/delete-impact": {
         parameters: {
             query?: never;
@@ -1613,6 +1630,31 @@ export interface components {
             color: string;
             /** Tailfollowing */
             tailFollowing: boolean;
+        };
+        /** BeatSplitBody */
+        BeatSplitBody: {
+            /** Newbeatid */
+            newBeatId: string;
+            /** Offset */
+            offset: number;
+            /** Newtitle */
+            newTitle: string;
+        };
+        /** BeatStructure */
+        BeatStructure: {
+            /** Chapterid */
+            chapterId: string;
+            /** Beats */
+            beats: components["schemas"]["BeatRow"][];
+            /** Textrefs */
+            textRefs: components["schemas"]["TextRefRow"][];
+        };
+        /** BeatStructureChange */
+        BeatStructureChange: {
+            /** Revision */
+            revision: number;
+            before: components["schemas"]["BeatStructure"];
+            after: components["schemas"]["BeatStructure"];
         };
         /** BeatTextRange */
         BeatTextRange: {
@@ -5161,6 +5203,43 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChapterStructureChange"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_beat_split_beats__beat_id__split_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                beat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BeatSplitBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BeatStructureChange"];
                 };
             };
             /** @description Validation Error */

@@ -71,7 +71,7 @@ from .manuscript import (
     update_chapter,
 )
 from .manuscript_export import export_manuscript_text
-from .manuscript_structure import split_chapter
+from .manuscript_structure import split_beat, split_chapter
 from .materials import (
     MaterialConstraintError,
     create_material,
@@ -112,6 +112,7 @@ from .plan_request_models import (
 )
 from .response_models import (
     BeatDeletionResponse,
+    BeatStructureChange,
     CardExistenceImpact,
     CascadeDeletionResponse,
     ChangeItemView,
@@ -195,6 +196,12 @@ class WorksRootBody(StrictRequest):
 
 class ChapterSplitBody(StrictRequest):
     newChapterId: str
+    offset: int
+    newTitle: str
+
+
+class BeatSplitBody(StrictRequest):
+    newBeatId: str
     offset: int
     newTitle: str
 
@@ -1251,6 +1258,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.post("/chapters/{chapter_id}/split", response_model=None, responses={200: {"model": ChapterStructureChange}})
     def post_chapter_split(chapter_id: str, body: ChapterSplitBody, package: str | None = None) -> dict[str, Any]:
         return split_chapter(str(selected_package(package)), chapter_id, body.offset, body.newChapterId, body.newTitle)
+
+    @app.post("/beats/{beat_id}/split", response_model=None, responses={200: {"model": BeatStructureChange}})
+    def post_beat_split(beat_id: str, body: BeatSplitBody, package: str | None = None) -> dict[str, Any]:
+        return split_beat(str(selected_package(package)), beat_id, body.offset, body.newBeatId, body.newTitle)
 
     @app.get("/chapters/{chapter_id}/delete-impact", response_model=None, responses={200: {"model": ChapterDeleteImpact}})
     def get_chapter_delete_impact(chapter_id: str, package: str | None = None) -> dict[str, int]:

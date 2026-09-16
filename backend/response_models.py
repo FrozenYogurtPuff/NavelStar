@@ -69,6 +69,18 @@ class ChapterStructureChange(ResponseModel):
     after: ChapterStructure
 
 
+class BeatStructure(ResponseModel):
+    chapter_id: str
+    beats: list[BeatRow]
+    text_refs: list[TextRefRow]
+
+
+class BeatStructureChange(ResponseModel):
+    revision: int
+    before: BeatStructure
+    after: BeatStructure
+
+
 class Beat(ResponseModel):
     id: str
     position: int
