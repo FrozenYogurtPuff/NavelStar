@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
 import { manuscriptCharacterCount } from "../manuscript";
+import { enterLiveThread } from "../test-setup";
 import type { Work } from "../types";
 import { recordScrolls, restoreScrollProbe, scrolledRow } from "./scrollProbe";
 import { VariantA } from "./VariantA";
@@ -31,6 +32,8 @@ function openWrite(source: Work = work) {
       <VariantA />
     </SessionProvider>,
   );
+  // ⑤-3c 起开页停在目录，上下文清单在正在说的那一条里：先进去（理由见 `test-setup`）。
+  enterLiveThread();
 }
 
 /** 创作页左边那棵卷与章树。同 `VariantAWrite.test.tsx`：第一个 complementary。 */

@@ -4,7 +4,7 @@ import type { ChangeItemView } from "../api/writes";
 import { foldChanges, type WorkText } from "../changeList";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 
 /**
@@ -247,7 +247,17 @@ const OLD = { question: "旧那条问过的。", answer: "旧那条的回答。"
 const NEW = { question: "新那条问过的。", answer: "新那条的回答。" };
 
 describe("一章多条对话", () => {
-  it("A2：打开一章，接着的是这章最后说过话的那条——不是旧形状那条", async () => {
+  /**
+   * ~~A2：打开一章，接着的是这章最后说过话的那条~~ —— **改写**（⑤-3c，2026-09-17）。
+   *
+   * 作者 2026-09-16：「停在历史列表上，你自己点。」2026-09-17：「打开后默认显示协作消息列表。」
+   * 「打开一章默认接着这章最近说过话的那条」（他 09-12 说的那半句）**被他自己推翻了**，认那一条
+   * 的整条路（`resolveThreadId` / `useResolveThreadPin`）跟着删了。
+   *
+   * 这一条于是钉住改完之后的样子，**两半都断**：开页什么都没认（两条的回答一个字都没画出来），
+   * 以及点了最近那一行之后接着的确实是它——后半句正是原来那条守的东西，一个字没丢。
+   */
+  it("A2：打开一章停在目录、什么都不自动认；点最近说过话的那一行，接着的才是它", async () => {
     const sent = stubBackend({
       threads: [
         { threadId: "chapter:c3~b", chapterId: "c3", firstMessage: NEW.question },
@@ -259,7 +269,13 @@ describe("一章多条对话", () => {
     openWrite();
     goToChapter("青绫纸");
 
-    await waitFor(() => expect(within(sidebar()).getByText(NEW.answer)).toBeInTheDocument());
+    await openHistory(/新那条问过的/);
+    // 一条都没认：两条的回答都没在屏幕上。
+    expect(within(sidebar()).queryByText(NEW.answer)).toBeNull();
+    expect(within(sidebar()).queryByText(OLD.answer)).toBeNull();
+
+    fireEvent.click(row(/新那条问过的/));
+    await waitFor(() => expect(within(live()).getByText(NEW.answer)).toBeVisible());
     expect(within(sidebar()).queryByText(OLD.answer)).toBeNull();
 
     await ask("接着说。");
@@ -273,6 +289,9 @@ describe("一章多条对话", () => {
     });
     openWrite();
     goToChapter("青绫纸");
+    // ⑤-3c：开页停在目录、不自动认——这一条问的是「在一条说过话的对话上点＋新对话」，先点进去。
+    await openHistory(/旧那条问过的/);
+    fireEvent.click(row(/旧那条问过的/));
     await waitFor(() => expect(within(sidebar()).getByText(OLD.answer)).toBeInTheDocument());
     await waitFor(() => expect(newThreadButton()).toBeEnabled());
 
@@ -314,6 +333,9 @@ describe("一章多条对话", () => {
     });
     openWrite();
     goToChapter("青绫纸");
+    // ⑤-3c：开页停在目录、不自动认——先点进旧那条（同上一条）。
+    await openHistory(/旧那条问过的/);
+    fireEvent.click(row(/旧那条问过的/));
     await waitFor(() => expect(within(sidebar()).getByText(OLD.answer)).toBeInTheDocument());
     await waitFor(() => expect(newThreadButton()).toBeEnabled());
     fireEvent.click(newThreadButton());
@@ -346,8 +368,11 @@ describe("一章多条对话", () => {
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
+    // ⑤-3c：开页停在目录，那句「当前无协作记录」在目录那一行上也写着一份——先进正在说的那一条，
+    // 这一条问的是**那一条空对话**上的「＋ 新对话」按不按得下去。
+    enterLiveThread();
     await waitFor(() =>
-      expect(within(sidebar()).getByText("当前无协作记录")).toBeInTheDocument(),
+      expect(within(live()).getByText("当前无协作记录")).toBeInTheDocument(),
     );
 
     expect(newThreadButton()).toBeDisabled();
@@ -429,6 +454,9 @@ describe("一章多条对话", () => {
     });
     openWrite();
     goToChapter("青绫纸");
+    // ⑤-3c：开页停在目录、不自动认——点进那一条，页边那张卡才读得起来。
+    await openHistory(/新那条问过的/);
+    fireEvent.click(row(/新那条问过的/));
 
     await screen.findByRole("button", { name: "应用" });
     const asked = sent
@@ -475,6 +503,8 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
     expect(within(sidebar()).queryByRole("button", { name: /^协作/ })).toBeNull();
+    // ⑤-3c：开页就停在目录——这一条问的是**离开**正在说的那一条，所以先进去再点「历史」出来。
+    enterLiveThread();
 
     fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
 
@@ -490,6 +520,10 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     });
     openWrite();
     goToChapter("青绫纸");
+    // ⑤-3c：开页停在目录、不自动认。这一条要的是「**正在说的那一条已经说过话**，此刻人在目录上」
+    // ——那才分得出「另起一条」和「就在手上这条空的里说」，所以先点进那一条。
+    await openHistory(/新那条问过的/);
+    fireEvent.click(row(/新那条问过的/));
     await waitFor(() => expect(within(live()).getByText(NEW.answer)).toBeInTheDocument());
 
     await openHistory(/新那条问过的/);
@@ -568,9 +602,17 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
 
   it("B3：进目录的时候那一条在别处被放弃了——点「当前」回来，页边提议卡重读了清单，看到的是「已放弃」", async () => {
     const items = [pendingCardItem()];
-    stubBackend({ stored: { "chapter:c3": { proposals: ["i1"] } }, items });
+    stubBackend({
+      // ⑤-3c 起开页什么都不自动认，所以这条对话得在目录里有一行，作者才点得进去（原来靠
+      // 「打开一章接着这章最近说过话的那条」白送）。
+      threads: [{ threadId: "chapter:c3", chapterId: "c3", firstMessage: OLD.question }],
+      stored: { "chapter:c3": { proposals: ["i1"] } },
+      items,
+    });
     openWrite();
     goToChapter("青绫纸");
+    await openHistory(/旧那条问过的/);
+    fireEvent.click(row(/旧那条问过的/));
     await screen.findByRole("button", { name: "应用" });
 
     fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
@@ -587,6 +629,8 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
+    // ⑤-3c：开页停在目录——这一条问的是「卡跟着正在说的那一条藏 / 现」，先进去。
+    enterLiveThread();
     // ~~「正在参考」折起来照旧卸掉~~——B8-4 起侧栏里没有「正在参考」那一段了（D64），它是正在说的那一条最后那张卡。
     expect(within(sidebar()).queryByRole("button", { name: /^正在参考/ })).toBeNull();
     const card = within(live()).getByRole("region", { name: "上下文" });
@@ -741,6 +785,9 @@ describe("没处理的提议：历史里的小红点 + 数字", () => {
     });
     openWrite();
     goToChapter("青绫纸");
+    // ⑤-3c：开页停在目录、不自动认——先点进那一条，页边那张卡才读得起来。
+    await openHistory(/青绫纸这一段的浆色对不上/);
+    fireEvent.click(row(/青绫纸这一段的浆色对不上/));
     await screen.findByRole("button", { name: "应用" });
 
     await openHistory(/青绫纸这一段的浆色对不上/);

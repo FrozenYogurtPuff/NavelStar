@@ -18,7 +18,7 @@ import type { ContextEntry } from "../contextList";
 // 判据要的就是「送出去的那一块」本身，自己在测试里另拼一份就不是同一件事了。
 import { entrySignatures } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
-import { storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { UNSAVED_BEFORE_ASK } from "../agent/CollabThread";
 import { RETRY_SAVE_ACTION } from "../packages/library";
 import { CARET_CLOSED, CARET_OPEN } from "../ui";
@@ -145,6 +145,8 @@ function openWrite() {
     </SessionProvider>,
   );
   goToChapter("青绫纸");
+  // ⑤-3c 起开页停在目录：这个文件问的是清单、卡、字数，先进正在说的那一条（理由见 `test-setup`）。
+  enterLiveThread();
 }
 
 /** The badge names the time; the panel behind it explains where it came from. */
@@ -1271,6 +1273,15 @@ function goToSurface(label: "创作" | "故事计划" | "世界观") {
   fireEvent.click(
     within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }),
   );
+  /*
+    换页那一下协作这一格是**卸掉重挂**的（三个页面各挂各的 `MarginPanel`），而「眼前是目录还是
+    正在说的那一条」是这一格自己的 state——⑤-3c 之后它的初值是目录，所以换一次页面就回到目录。
+    这一族问的是清单、提议卡、「下一轮」卡，一律先进正在说的那一条（理由见 `test-setup`）。
+
+    **这是产品行为，不是测试的权宜**：作者换一次页面，侧栏确实回到历史列表。已在这一单的报告里
+    写给作者。
+  */
+  enterLiveThread();
 }
 
 /**
@@ -2763,6 +2774,7 @@ function openWriteWithSession(): () => Session {
     </SessionProvider>,
   );
   goToChapter("青绫纸");
+  enterLiveThread();
   return () => {
     if (captured === null) throw new Error("session missing");
     return captured;
@@ -2973,7 +2985,10 @@ describe("变更清单接进 MarginPanel", () => {
         calls.some(
           (call) =>
             call.method === "GET" &&
-            decodeURIComponent(call.url).includes("/change-sets?threadId=chapter:c3"),
+            // ~~`threadId=chapter:c3`~~：⑤-3c 起钉的是开页 mint 的那一条，前半截是开页那一刻
+            // 站着的那一章（这个文件开在第一章）。这一句问的是「面板真的挂上并去读了清单」，
+            // 读的是哪一条由页边那张卡自己认（`A6` 那条在 `multi-thread.test.tsx` 守）。
+            decodeURIComponent(call.url).includes("/change-sets?threadId="),
         ),
       ).toBe(true),
     );
@@ -3384,14 +3399,18 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
 
   /**
    * 去拉清单**列表**的那几趟。`/change-sets/{id}/items` 这条也带同一个子串，所以按
-   * `?threadId=` 挑，而且钉死是第三章那一根脉络——`openWrite()` 开在第一章、再走到
-   * 第三章，第一章那一趟不算数。
+   * `?threadId=` 挑。
+   *
+   * ~~而且钉死是第三章那一根脉络——`openWrite()` 开在第一章、再走到第三章，第一章那一趟不算数~~
+   * —— ⑤-3c 起**整页自始至终只有一条钉着的对话**：开页 mint 那一条，换章不动它（「对话不属于
+   * 任何章」）。「第一章那一趟」这件事不再存在，也就没有要排掉的东西；再按 `chapter:c3` 筛只会
+   * 一条都筛不到（mint 出来的 id 前半截是开页那一刻站着的那一章）。
    */
   const listGets = (calls: ChangeCall[]) =>
     calls.filter(
       (call) =>
         call.method === "GET" &&
-        decodeURIComponent(call.url).includes("/change-sets?threadId=chapter:c3"),
+        decodeURIComponent(call.url).includes("/change-sets?threadId="),
     );
 
   it("切去世界观再回来，预览还在，清单上那一行也还亮着", async () => {
@@ -4253,6 +4272,7 @@ function openWith(nodes: PlanNode[]) {
     </SessionProvider>,
   );
   goToChapter("青绫纸");
+  enterLiveThread();
 }
 
 /** 光标落到本章的某个节拍上。整行都能点，认的是行里那颗字数按钮。 */
@@ -5008,7 +5028,7 @@ describe("「上下文」卡（B9-2）", () => {
     // 没有基准（本章第一轮、或刚重开）：下半段不存在。**不许把整张清单当成「全是新增」铺开。**
     expect(card().querySelector("[data-context-changed]")).toBeNull();
 
-    // 自己钉一条脉络：`useResolveThreadPin` 认哪一条要等目录读回来，这条判据问的不是它。
+    // 自己钉一条脉络：开页钉的是一条 mint 出来的空对话（⑤-3c），id 每次都不一样，这条判据问的不是它。
     // `chapterId` 下面 `noteContextSent` 还要用——B9-2 的基准按「上一轮和这一轮同章」算，
     // 那件事和钉子带不带章无关（钉子 ⑤-3b 起不带章了）。
     const chapterId = session().chapterId;

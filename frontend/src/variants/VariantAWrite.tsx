@@ -96,7 +96,7 @@ import {
 import type { ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
-import { newThreadId, useResolveThreadPin } from "../agent/activeThread";
+import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
@@ -1467,9 +1467,34 @@ function CollabTab({
    * 读的都是它。
    */
   // 钉子不带章了（⑤-3b）：读就是读那一格，换章不动它——接着哪一条在发问那一刻判
-  // （`agent/continuation.ts`）。`useResolveThreadPin` 只在一次都还没钉时读一趟目录。
+  // （`agent/continuation.ts`）。
   const threadId = session.threadPin?.threadId ?? null;
-  useResolveThreadPin(focus?.id ?? null, threadId !== null, session.pinThreadIfUnpinned);
+  const focusId = focus?.id ?? null;
+  /*
+    开页（重开页面、重开作品）钉的是**一条当场 mint 出来的空对话**，不是目录里的哪一条。
+
+    作者 2026-09-16：「停在历史列表上，你自己点。」2026-09-17 又说了一遍「打开后默认显示协作消息
+    列表」。**没有「自动认一条」这回事了**——`useResolveThreadPin` / `resolveThreadId` 连同它们
+    开页时读的那一趟目录一起删了（`agent/activeThread.ts` 里留着理由）。
+
+    **那为什么还要钉一条**：输入框长在 `PinnedThread` 里，`CollabThread` 没有 threadId 时那一支只
+    画一句「正在认这一章接着哪一条对话…」，没有输入框；而作者 09-11 定的是「底栏总是出现」，⑤
+    规则 1 又要求在目录上发得出话。于是钉一条空的、视图停在目录：「什么都没钉」在屏幕上是成立的
+    （停在目录、第一句开新的一条），在代码里则是「钉着一条还没落库的空对话」——目录里那一行
+    「当前」当初（B8-3）正是为这种情况补的（`CollabHistory.tsx` 的 `listed`），所以回得来。
+
+    **不拿 `threadIdForFocus(focus)` 顶上**：那是这一章的旧形状 id，库里多半真有一条（作者一直在
+    说的那条），钉上它就是把作废的那套「自动认」换个写法再做一遍。`newThreadId` 后半截是 ULID，
+    一定是新的、一定不在目录里。
+
+    用 `pinThreadIfUnpinned` 不是 `pinThread`：StrictMode 下这个 effect 跑两遍，两遍各 mint 一个
+    id，第二遍不许把第一遍钉的那条顶掉。**换章不重钉**——`threadId !== null` 当场 return。
+  */
+  useEffect(() => {
+    const target = chapterFocus(focusId);
+    if (target === null || threadId !== null) return;
+    session.pinThreadIfUnpinned({ threadId: newThreadId(target) });
+  }, [focusId, threadId, session.pinThreadIfUnpinned]);
   /*
     把作者那两项协作设置读回来。
 
@@ -1564,14 +1589,15 @@ function CollabTab({
    * 还没落库的轮次都不断；输入框也不跟着视图出没（「底栏总是出现」）。
    */
   /*
-    开页停在正在说的那一条。
+    **开页停在目录**（⑤-3c）。作者 2026-09-16：「停在历史列表上，你自己点。」2026-09-17：「打开
+    后默认显示协作消息列表。」
 
-    作者 2026-09-16 定的是「停在历史列表上，你自己点」，那一条连同「开页 mint 一条空的钉上」
-    **挪到第二步**（CONTROL 2026-09-16）：改成目录会把 live 那一片 `hidden` 掉，而页边提议卡、
-    「上下文」都画在它里面——112 条与历史无关的判据会跟着红。这一步只做「去掉只读 + 点一行即
-    进入」，那一条和它的返工一起留给第二步。
+    ~~这一条连同「开页 mint 一条空的钉上」挪到第二步（CONTROL 2026-09-16）~~——就是这一单。延后
+    的理由是返工量：改成目录会把 live 那一片 `hidden` 掉，而页边提议卡、「上下文」、轮次都画在
+    它里面，一批与历史无关的判据会跟着 `queryBy*` 不中。那一批这一单里逐条改成「渲染完先点进正
+    在说的那一条」（各测试文件自己的渲染帮手），**产品这一侧不为测试开任何口子**。
   */
-  const [view, setView] = useState<PaneView>({ kind: "live" });
+  const [view, setView] = useState<PaneView>({ kind: "index" });
   /** 正在说的那一条要换的落点（`CollabPane`）：新的那一轮顶端 +10、最底下，或者顶上（「＋ 新对话」）。 */
   const [landing, setLanding] = useState<LiveLanding | null>(null);
   const land = useCallback((kind: LiveLanding["kind"], threadId?: string) => {

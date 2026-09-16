@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView, ChangeStatus } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
 import { CollabHistory, type DirectoryMemory } from "./CollabHistory";
@@ -272,6 +272,13 @@ describe("协作历史", () => {
     goToChapter("青绫纸");
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await openHistory();
+    /*
+      ⑤-3c 起开页停在目录、**什么都不自动认**（作者 2026-09-16「停在历史列表上，你自己点」）。
+      「当前」认的是正在说的那一条，所以得先有一条正在说的：点进第三章那一行。这一条问的还是
+      原来那件事——标「当前」的那一行点下去回到正在说的那一条。
+    */
+    fireEvent.click(row(/青绫纸这一段的浆色对不上/));
+    await openHistory();
 
     // ~~摊开历史时活的那一格是**卸掉**的，不是藏起来。~~ 2026-09-11 作者推翻：「这个问答
     // 底栏总是出现，不与旁边的历史挂钩。」摊开历史时底栏**还在**，而且还在正文那一列里、
@@ -415,7 +422,8 @@ describe("协作历史", () => {
     // 那三条当场找不到这个 region。两处合起来才是这次改名的全部用户可见面。
     stubBackend([]);
     openWrite();
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    // ~~点「历史」进目录~~——⑤-3c 起开页就停在目录（作者 2026-09-17「打开后默认显示协作消息
+    // 列表」），那颗按钮长在正在说的那一条的抬头上，这时候根本不在屏幕上。
 
     await waitFor(() =>
       expect(within(sidebar()).getByText(/这本书还没有过协作记录/)).toBeInTheDocument(),
@@ -892,7 +900,18 @@ describe("协作底栏 · 摊开历史也还在", () => {
 
     const runs = chatRuns(sent);
     expect(runs).toHaveLength(1);
-    expect(runs[0].headers["x-agent-thread-id"]).toBe("chapter:c3");
+    /*
+      ~~发给的是正在说的那一条（`chapter:c3`）~~ —— 那是「开页自动认这一章最近那条」时代的判据。
+      ⑤-3c 起开页钉的是一条 mint 出来的空对话、停在目录，所以这一句进的是**那条空的**：id 的前
+      半截仍是这一章（`newThreadId`），但它不是目录里任何一行。
+
+      「在目录上发一句开的是一条新的」（⑤ 规则一）由 `multi-thread.test.tsx` 那一条守（那里正在
+      说的那条已经说过话，才分得出「另起一条」和「就在空的这条里说」）。这一条留下的是它真正的
+      主题：**在目录上底栏照样发得出去**，而且发完回到正在说的那一条、那句话当场看得见。
+    */
+    expect(runs[0].headers["x-agent-thread-id"]).toMatch(/^chapter:[^~/]+~[0-9A-Z]+$/);
+    // 不是目录里任何一行：那几条都是旧形状的 id（`chapter:c1` / `chapter:c3` / …）。
+    expect(runs[0].headers["x-agent-thread-id"]).not.toBe("chapter:c3");
     expect(JSON.parse(runs[0].headers["x-agent-focus"])).toEqual({ id: "c3", kind: "chapter" });
     // ~~从底栏发出去不收起历史：作者说的就是「不与旁边的历史挂钩」。~~ 作者 2026-09-12：
     // 「发了就自动收起历史」。~~发出去那一下历史收起~~ B8-3（§13.2、D69）：发出去那一下回到正在说的这一条，问的
@@ -1102,6 +1121,10 @@ describe("进出落点（§13.2）", () => {
       stubBackend();
       openWrite();
       goToChapter("入司");
+      // ⑤-3c：开页停在目录、不自动认。这一条量的是**从一条切到另一条**的落点，所以先自己点进
+      // 入司那一条，再去点第三章那一行。
+      await openHistory();
+      fireEvent.click(row(/入司这一场再紧一点/));
       await waitFor(() => expect(within(live()).getByText("把点卯那两句并了。")).toBeVisible());
       await openHistory();
       const answer = STORED["chapter:c3"].answer;
@@ -1183,7 +1206,10 @@ describe("进出落点（§13.2）", () => {
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
-    // 认这一章接着哪一条也读这份目录，所以等章开好了再让它读砸。
+    // ⑤-3c 起开页停在目录：先回到正在说的那一条，「点『历史』进目录、那一趟读砸了」这条路才走得到。
+    // ~~认这一章接着哪一条也读这份目录，所以等章开好了再让它读砸~~——开页不再读目录了（那一趟随
+    // `useResolveThreadPin` 一起删了），这里只剩目录自己那一趟。
+    enterLiveThread();
     const base = globalThis.fetch;
     vi.stubGlobal(
       "fetch",
@@ -1239,6 +1265,9 @@ describe("进出落点（§13.2）", () => {
       stubBackend();
       openWrite();
       goToChapter("入司");
+      // ⑤-3c：开页停在目录、不自动认——先自己点进入司那一条（同上一条）。
+      await openHistory();
+      fireEvent.click(row(/入司这一场再紧一点/));
       await waitFor(() => expect(within(live()).getByText("把点卯那两句并了。")).toBeVisible());
       await openHistory();
       fireEvent.click(row(/青绫纸这一段的浆色对不上/));
@@ -1317,6 +1346,27 @@ describe("进出落点（§13.2）", () => {
     fireEvent.click(current);
     expectLive();
   });
+
+  it("重开之后：目录顶上就有那一行「当前」，点它进得去（⑤-3c）", async () => {
+    /*
+      §12.2 / §12.3（「保留，加强」那一行）：这一行是作者从目录回到**开页 mint 的那条空对话**的
+      唯一入口——它不在服务端的目录里，而「＋ 新对话」在一句都还没说的时候按不下去
+      （`newThreadBlocked` 要 `roundCount > 0`）。不画这一行，作者就被关在目录里，得先点开一条
+      旧的才回得去。⑤-3c 之前只有「刚点过＋新对话」会走到这一支，现在每次重开页面都走到。
+    */
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+
+    const current = await waitFor(() => currentRow());
+    expect(current).toHaveTextContent("当前无协作记录");
+    // 服务端目录里原有的那几行一个都不是「当前」。
+    expect(row(/青绫纸这一段的浆色对不上/)).not.toHaveAttribute("aria-current");
+
+    fireEvent.click(current);
+    expectLive();
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+  });
 });
 
 /**
@@ -1333,6 +1383,8 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
+    // ⑤-3c：开页停在目录，这张卡跟着正在说的那一条藏着——先进去，这一条问的是「卡跟着哪一片走」。
+    enterLiveThread();
     expect(within(live()).getByRole("region", { name: "上下文" })).toBeVisible();
 
     await openHistory();
@@ -1349,6 +1401,8 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
+    // ⑤-3c：开页停在目录，先进正在说的那一条（这一条量的是卡收起时的落点）。
+    enterLiveThread();
     const pane = live();
     // jsdom 不认 Tailwind 的类名，`scrollPaneOf` 按算出来的 overflow 找滚动区。
     pane.style.overflowY = "auto";

@@ -5,7 +5,7 @@ import { assess, type TimePointNow, type WorkText } from "../changeList";
 import { work } from "../fixture";
 import { afterIdOf, positionAfter } from "../model";
 import { SessionProvider } from "../session";
-import { storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 
 /**
@@ -284,6 +284,8 @@ function openChangeList(
     </SessionProvider>,
   );
   goToChapter("青绫纸");
+  // ⑤-3c 起开页停在目录，提议卡跟着藏在正在说的那一条里：先进去（理由见 `test-setup`）。
+  enterLiveThread();
   return wire;
 }
 
@@ -593,6 +595,9 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
       </SessionProvider>,
     );
     goToChapter("青绫纸");
+    // 这一条自己挂（作品要多一条关系），所以 `openChangeList` 里那一句在这里要再写一遍：⑤-3c 起
+    // 开页停在目录，卡在正在说的那一条里藏着。
+    enterLiveThread();
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
 
     await reverted(wire);

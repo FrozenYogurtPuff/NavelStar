@@ -1153,8 +1153,9 @@ function SessionState({
   const [changeDecisionCount, setChangeDecisionCount] = useState(0);
   const [threadPin, setThreadPin] = useState<ThreadPin | null>(null);
   const [collabRevealToken, setCollabRevealToken] = useState(0);
-  // 这三个要身份稳定：`useResolveThreadPin` 把 `pinThreadIfUnpinned` 写在依赖里，身份一换
-  // 那一趟读目录就被清掉重来一遍。
+  // 这三个要身份稳定：`CollabTab` 开页 mint 那一条的 effect 把 `pinThreadIfUnpinned` 写在依赖里，
+  // 身份一换那个 effect 就重跑一遍（⑤-3c 之前重跑的是「读一趟目录认一条」，今天重跑会再 mint 一个
+  // id——两回都靠「已经钉了就不盖」兜着，但别让它白跑）。
   const pinThread = useCallback((pin: ThreadPin) => setThreadPin(pin), []);
   // 「一次都还没钉才钉」。~~比 `chapterId`：这一章还没钉才钉~~——钉子 2026-09-16 起不带章了。
   // 已经钉了就不盖：认目录那一趟在路上的时候作者要是已经点了目录里某一行，晚到的不许把它顶掉。

@@ -4,7 +4,7 @@ import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
 import { relationLabel } from "../model";
 import { SessionProvider } from "../session";
-import { storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 
 /**
@@ -94,6 +94,8 @@ function openWrite() {
       <VariantA />
     </SessionProvider>,
   );
+  // ⑤-3c 起开页停在目录：这一族问的是接线，先进正在说的那一条（理由见 `test-setup`）。
+  enterLiveThread();
 }
 
 /**
@@ -323,10 +325,21 @@ describe("页边协作接进 MarginPanel", () => {
     const focus = JSON.parse(sent[0].headers["x-agent-focus"]);
     expect(Object.keys(focus).sort()).toEqual(["id", "kind"]);
     expect(focus.kind).toBe("chapter");
-    // ~~脉络 id 从焦点算出来~~ 那不是通则：⑤ 之后一章可以有好几条对话、一条对话还可以跨章，
-    // `threadIdForFocus` 只剩「这一章一条都没有」时认的那一条。这个桩的目录就是空的，所以这里
-    // 仍然成立——**断言限定在这个前提上**，不再当成「id 永远从焦点算」。
-    expect(sent[0].headers["x-agent-thread-id"]).toBe(`chapter:${focus.id}`);
+    /*
+      ~~脉络 id 从焦点算出来~~ 那不是通则：⑤ 之后一章可以有好几条对话、一条对话还可以跨章。
+      ~~`threadIdForFocus` 只剩「这一章一条都没有」时认的那一条，这个桩的目录就是空的，所以这里
+      仍然成立~~ —— ⑤-3c 起开页钉的是一条当场 mint 的空对话（`newThreadId`：
+      `chapter:<章 id>~<ULID>`），而**那一下发生在挂载那一刻、光标还在第一章**，之后换章按设计
+      一个字都不动它（「对话不属于任何章」）。所以这一句和焦点章 `c3` 没有关系了：前半截记的是
+      开页那一刻站着的那一章。
+
+      留下的判据是**形状**：它仍然是一个可见 ASCII、没有 `/` 的串（进 `x-agent-thread-id` 那个
+      header 的硬约束，`activeThread.test.ts` 那三条守的是同一件事）。这一条本来问的就是**焦点头**，
+      id 只是顺带；不把它改成一个跟着夹具漂的字面量。
+    */
+    const threadId = sent[0].headers["x-agent-thread-id"];
+    expect(threadId).toMatch(/^chapter:[^~/]+~[0-9A-Z]+$/);
+    expect(threadId).toMatch(/^[\x21-\x7e]+$/);
     // 焦点里不许出现章的标题：作者改一次名就把整条脉络锁死了。
     //
     // 说清楚这一行的位置：**上面那两条先红**。往焦点里加一个 title 字段被键集

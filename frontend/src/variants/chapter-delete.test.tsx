@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChapterDeleteImpact } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
+import { enterLiveThread } from "../test-setup";
 import { VariantA } from "./VariantA";
 
 /**
@@ -139,6 +140,8 @@ function openWrite() {
       <VariantA />
     </SessionProvider>,
   );
+  // ⑤-3c 起开页停在目录：删章那一条要看正在说的那一条里的清单（理由见 `test-setup`）。
+  enterLiveThread();
 }
 
 /** 故事计划页的「大纲」那一格。删章不在这里了，改章纲还在。 */

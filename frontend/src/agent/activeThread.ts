@@ -1,7 +1,5 @@
-import { useEffect } from "react";
 import { ulid } from "../ids";
-import { chapterFocus, threadIdForFocus, type AgentFocus } from "./focus";
-import { loadThreadList, type ThreadList } from "./transport";
+import { threadIdForFocus, type AgentFocus } from "./focus";
 
 /**
  * 「这一章此刻正在说哪一条对话」—— 一章可以有好几条之后，这件事唯一的来源。
@@ -30,8 +28,9 @@ import { loadThreadList, type ThreadList } from "./transport";
  *
  * - **换章不动它**。接续的规矩在**发问那一刻**判（`continuation.ts`），不在切章那一刻判；
  * - 读的人直接 `session.threadPin?.threadId ?? null`，不再有一个「作不作数」的比法；
- * - 一次都还没钉时（刚开页）才去目录里认一条——认法照今天不变（见 `resolveThreadId`）。
- *   「开页停在哪一条」作者还没回话，等他定了再改这一处。
+ * - **开页不去目录里认任何一条**（⑤-3c，2026-09-17）：钉的是一条当场 mint 出来的空对话，视图
+ *   停在目录。钉哪一条由 `VariantAWrite` 的 `CollabTab` 决定，这个文件只管「一条新的 id 长什么
+ *   样」（`newThreadId`）。
  */
 export type ThreadPin = { readonly threadId: string };
 
@@ -58,54 +57,19 @@ export function newThreadId(focus: AgentFocus, token: string = ulid()): string {
   return `${threadIdForFocus(focus)}~${token}`;
 }
 
-/**
- * 打开一章时接着哪一条：目录里这一章**最后说过话**的那条；一条都没有、或者目录读不回来，
- * 就是旧形状那一条。
- *
- * 「最后说过话」认的是**服务端给的次序**（`list_thread_summaries` 按 `updated_at DESC`
- * 排），取这一章的第一条——不在这一侧再按 `updatedAt` 排一遍：那是第二套口径，而且
- * `updatedAt` 同一秒里两条时服务端还有一道 `rowid DESC` 兜着，这一侧没有。
- *
- * 读不回来（`unsupported`）退回旧形状，不是退回「不知道」：那正是这一单之前的样子，作者
- * 至少还接得上他一直在说的那一条。
- */
-export function resolveThreadId(list: ThreadList, focus: AgentFocus): string {
-  if (list.kind === "ok") {
-    const latest = list.threads.find((entry) => entry.chapterId === focus.id);
-    if (latest !== undefined) return latest.threadId;
-  }
-  return threadIdForFocus(focus);
-}
+/*
+  ~~`resolveThreadId`（打开一章接着这一章最后说过话的那条；目录读不回来就退回旧形状那一条）~~
+  ~~`useResolveThreadPin`（一次都还没钉时去目录里读一趟、认一条钉上）~~
+  —— **两个一起删**（⑤-3c，2026-09-17）。
 
-/**
- * **一次都还没钉**的时候（刚开页），去目录里认一条钉上。
- *
- * `pinned` 那一道就是「只认一次」：钉上之后——不管是这一趟认回来的、作者点了「＋ 新对话」、
- * 还是在目录里点了一行——这个 effect 再跑也当场 return。**换章因此不会重认**：⑤-3b 之前
- * 钉子按章失效，换一章就在这里重认一条，于是「换了章但没超时，还是这一条」那条规则根本没有
- * 机会成立；今天换章一个字都不动它，接续的事全部交给发问那一刻的 `continuation.ts`。
- *
- * 读回来之前 `threadPin` 一直是 `null`，对话那一格等着（不先拿旧形状顶上——先顶上再换，作者
- * 在那一瞬间发出去的那句就进了错的那一条）。
- *
- * `pinIfUnpinned` 是「还没钉才钉」：读的这一趟在路上的时候作者要是已经在目录里点了一行，
- * 晚到的这一份不许把它盖掉。
- */
-export function useResolveThreadPin(
-  chapterId: string | null,
-  pinned: boolean,
-  pinIfUnpinned: (pin: ThreadPin) => void,
-): void {
-  useEffect(() => {
-    const focus = chapterFocus(chapterId);
-    if (focus === null || pinned) return;
-    let alive = true;
-    void loadThreadList().then((list) => {
-      if (!alive) return;
-      pinIfUnpinned({ threadId: resolveThreadId(list, focus) });
-    });
-    return () => {
-      alive = false;
-    };
-  }, [chapterId, pinned, pinIfUnpinned]);
-}
+  **不是为了变绿抹掉的。** 作者 2026-09-16：「停在历史列表上，你自己点。」2026-09-17 又说了一遍
+  「打开后默认显示协作消息列表」——「自动认一条」这件事本身被推翻了，而这两个函数存在的唯一理由
+  就是它（`research/5-3-design.md` §1.2、§1.3，`design.md` §14 表最后一行）。
+
+  开页改成**钉一条当场 mint 的空对话、视图停在目录**，那一句在 `VariantAWrite` 的 `CollabTab`
+  里（连同「为什么还要钉一条」的理由）。它们读的那一趟目录（`loadThreadList`）也跟着不发了：
+  目录那一片自己会读，开页时没人再需要它。
+
+  守卫落在 `continuation-flow.test.tsx`「重开之后停在目录、什么都没钉，第一句开了一条新的」
+  （§10.2），变异 15 反着咬它。
+*/

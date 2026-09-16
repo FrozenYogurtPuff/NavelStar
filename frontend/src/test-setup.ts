@@ -1,5 +1,5 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup, configure } from "@testing-library/react";
+import { cleanup, configure, fireEvent, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
@@ -337,4 +337,39 @@ export function storedThreadWithProposals(itemIds: readonly string[]) {
       ],
     })),
   };
+}
+
+/**
+ * 渲染完之后**进到正在说的那一条**。
+ *
+ * ⑤-3c 起开页停在目录（作者 2026-09-16「停在历史列表上，你自己点」，2026-09-17「打开后默认显示
+ * 协作消息列表」）。正在说的那一条整片跟着 `hidden`（`CollabPane`），而页边提议卡、「上下文」卡、
+ * 每一轮的内容都画在它里面——`getByRole` / `toBeVisible` 一概不命中。问的**不是**历史那一族的判据
+ * （清单、提议卡、送出的那一份、字数……）渲染完先叫一声这个，等于作者打开页面之后自己点了一下回到
+ * 当前那条对话；那些判据一个字都不用改。
+ *
+ * **点的是屏幕上真有的按钮，产品这一侧没有为测试开任何口子。** 两条路到的是同一处
+ * （`CollabTab` 的 `onBackToLive`）：
+ *
+ * - 目录的数据还没读回来时，那一片底下就是「返回当前」（`CollabHistory` 的 `NotYet`——B8-3 给
+ *   「目录读不回来作者出不去」留的那颗）。渲染完那一刻正是这个样子，所以平时走的是它；
+ * - 数据已经读回来了就点目录里标「当前」那一行（`aria-current`，`Directory` 给还没落库的那条空
+ *   对话补的那一行）。
+ *
+ * 两处都不在就**当场抛**：不抛的话「没进去」会被下游读成「进去了，只是里面什么都没有」。
+ */
+export function enterLiveThread(): void {
+  const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
+  const back = within(sidebar).queryByRole("button", { name: "返回当前" });
+  if (back !== null) {
+    fireEvent.click(back);
+    return;
+  }
+  const current = sidebar.querySelector<HTMLElement>(
+    '[data-collab-scroll="index"] button[aria-current="true"]',
+  );
+  if (current === null) {
+    throw new Error("侧栏上既没有「返回当前」，目录里也没有标「当前」的那一行——进不去正在说的那一条");
+  }
+  fireEvent.click(current);
 }

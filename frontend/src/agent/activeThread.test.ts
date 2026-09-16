@@ -1,13 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { newThreadId, resolveThreadId } from "./activeThread";
+import { newThreadId } from "./activeThread";
 import { threadIdForFocus, type AgentFocus } from "./focus";
-import type { ThreadSummary } from "./transport";
 
 const C3: AgentFocus = { kind: "chapter", id: "c3" };
-
-function summary(threadId: string, chapterId: string | null): ThreadSummary {
-  return { threadId, chapterId, updatedAt: "", roundCount: 1, firstMessage: null };
-}
 
 /**
  * 「＋ 新对话」那条 id 的三条硬约束（`activeThread.ts` 的 `newThreadId`）。
@@ -38,28 +33,17 @@ describe("新对话的 id", () => {
   });
 });
 
-describe("打开一章接着哪一条", () => {
-  it("目录里这一章的第一条——服务端已经按最后说话时间倒着排好了", () => {
-    const list = {
-      kind: "ok" as const,
-      threads: [
-        summary("chapter:c1", "c1"),
-        summary("chapter:c3~b", "c3"),
-        summary("chapter:c3", "c3"),
-      ],
-    };
-    expect(resolveThreadId(list, C3)).toBe("chapter:c3~b");
-  });
+/*
+  ~~`describe("打开一章接着哪一条")` 三条（目录里这一章最后说过话的那条 / 一条都没有退回旧形状 /
+  目录读不回来退回旧形状）~~ —— **删**，连同它们测的 `resolveThreadId`（⑤-3c，2026-09-17）。
 
-  it("这一章一条都没有：旧形状那一条", () => {
-    const list = { kind: "ok" as const, threads: [summary("chapter:c1", "c1")] };
-    expect(resolveThreadId(list, C3)).toBe("chapter:c3");
-  });
+  **不是为了变绿抹掉的**：这三条问的都是「开页自动认哪一条」，而作者 2026-09-16 说的是「停在历史
+  列表上，你自己点」，2026-09-17 又说了一遍「打开后默认显示协作消息列表」——自动认这件事整个没了
+  （`design.md` §14 表最后一行）。开页改成钉一条当场 mint 的空对话、停在目录，守卫在
+  `continuation-flow.test.tsx`「重开之后停在目录、什么都没钉，第一句开了一条新的」。
 
-  it("目录读不回来：旧形状那一条，不是「不知道」", () => {
-    expect(resolveThreadId({ kind: "unsupported" }, C3)).toBe("chapter:c3");
-  });
-});
+  `summary()` 那个夹具跟着它们一起删：上面「新对话的 id」三条不用目录。
+*/
 
 /*
   ~~`describe("钉子只管一次到访")`（`activeThreadFor`：钉的是这一章才作数、换到别的章就不作数）~~

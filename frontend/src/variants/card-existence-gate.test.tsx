@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { storedThreadWithProposals } from "../test-setup";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "./VariantA";
 
 /**
@@ -76,6 +76,9 @@ function openRelation() {
   fireEvent.click(screen.getByRole("button", { name: /^·\s*3\s*青绫纸/ }));
   fireEvent.click(screen.getByRole("button", { name: "世界观" }));
   fireEvent.click(screen.getByRole("button", { name: /打开关系 怀疑 程录事/ }));
+  // ⑤-3c 起开页停在目录；换页那一下协作这一格重挂，也停在目录。要看变更清单，先进正在说的
+  // 那一条（理由见 `test-setup`），所以这一句排在换到世界观页之后。
+  enterLiveThread();
 }
 
 /** 点「退场时间」，在时间点选择器里选「南市火后」（`t4`）。 */
@@ -329,6 +332,8 @@ async function adoptExistence(impact: Impact): Promise<Wire[]> {
   const row = within(structure).getByText("青绫纸").closest("button");
   if (row === null) throw new Error("章名「青绫纸」不在一颗按钮里");
   fireEvent.click(row);
+  // ⑤-3c 起开页停在目录，提议卡在正在说的那一条里藏着：先进去（理由见 `test-setup`）。
+  enterLiveThread();
   fireEvent.click(await screen.findByRole("button", { name: "应用" }));
   return wire;
 }
