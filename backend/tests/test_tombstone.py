@@ -968,7 +968,28 @@ def test_beat_restore_blocked_when_range_overlaps(seeded: Path) -> None:
 
 
 def test_restore_removed_accepts_chapter_and_beat_kinds(seeded: Path) -> None:
-    assert True
+    chapter_deleted = delete_chapter(str(seeded), "c1", tombstone=True)
+    chapter_item = _adopt_for_restore(
+        seeded, "chapterRemove", "c1", str(chapter_deleted["tombstoneId"])
+    )
+    with TestClient(create_app(seeded)) as client:
+        chapter_response = client.post(
+            f"/change-items/{chapter_item}/restore-removed"
+        )
+    assert chapter_response.status_code == 200
+    chapter_restored = chapter_response.json()["restored"]
+    assert chapter_restored["chapters"]
+    assert chapter_restored["beats"]
+    assert chapter_restored["textRefs"]
+
+    beat_deleted = delete_beat(str(seeded), "b1", tombstone=True)
+    beat_item = _adopt_for_restore(
+        seeded, "beatRemove", "b1", str(beat_deleted["tombstoneId"])
+    )
+    with TestClient(create_app(seeded)) as client:
+        beat_response = client.post(f"/change-items/{beat_item}/restore-removed")
+    assert beat_response.status_code == 200
+    assert beat_response.json()["restored"]["beats"]
 
 
 def test_chapter_remove_adoption_requires_matching_tombstone(seeded: Path) -> None:
