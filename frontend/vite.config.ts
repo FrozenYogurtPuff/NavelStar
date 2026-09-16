@@ -49,5 +49,21 @@ export default defineConfig({
     setupFiles: ["./src/test-setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
     css: false,
+    /**
+     * 满负载下别把「还没跑完」判成「失败」。
+     *
+     * 这台机器是共用的（5174 / 8000、以及后端那边的门槛都在上面）。全量跑起来时
+     * load average 到过 88–191，那一刻一条本来几十毫秒的等待会被拉到几秒；vitest
+     * 默认 `testTimeout` 是 5000ms，于是红的不是断言，是机器忙——`margin-panel`
+     * 的「采纳落到 agent 说的那一刻」和 `card-existence-gate` 的「在门上取消」都
+     * 这样假红过（`Unable to find role="button" and name "应用"`），单跑 24/24。
+     *
+     * **放宽的只有「等多久」，一个断言都没动**：真失败照旧失败，只是慢的那一次
+     * 不再被误判成红。余量是量出来的，不是拍的——把 testing-library 的默认异步
+     * 等待压到 150ms 时红 80 条、压到 300ms 时红 37 条、默认 1000ms 全绿（数字与
+     * 名单见这一笔的提交说明）。
+     */
+    testTimeout: 30000,
+    hookTimeout: 30000,
   },
 });

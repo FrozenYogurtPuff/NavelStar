@@ -1,11 +1,31 @@
 import "@testing-library/jest-dom/vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
 import { resetCollabSettingsStore } from "./settings/collabStore";
 import { resetModelSettingsStore } from "./settings/store";
 import type { Tensed } from "./types";
+
+/**
+ * `findBy*` / `waitFor` 等多久才算失败。默认 1000ms，这里放到 5000ms。
+ *
+ * 这台机器是共用的（5174 / 8000、后端那边的门槛都在上面）。全量跑起来时 load
+ * average 到过 88–191，那一刻一条本来几十毫秒的等待会被拉到几秒——红的不是断言，
+ * 是机器忙。`margin-panel` 的「采纳落到 agent 说的那一刻」和 `card-existence-gate`
+ * 的「在门上取消」都这样假红过（`Unable to find role="button" and name "应用"`），
+ * 单跑 24/24。
+ *
+ * **动的只有「等多久」，一个断言都没改**：真失败照旧失败，只是慢的那一次不再被
+ * 误判。余量是反着量出来的（不人为压 CPU）：把这个值压到 150ms 红 80 条、压到
+ * 300ms 红 37 条、默认 1000ms 全绿——名单和数字见这一笔的提交说明。
+ *
+ * **为什么调长不会让整轮变慢**：只有「最终等不到、要靠超时到期收场」的等待才会
+ * 多花时间，而全仓没有这种写法（`await expect(waitFor(…)).rejects` 一处都没有）。
+ * 那 62 处「等一下再断言某事没发生」用的全是裸计时器与微任务泵（`settle()` /
+ * `flush()` / `setTimeout(…, 0)`），不走 testing-library，这个值碰不到它们。
+ */
+configure({ asyncUtilTimeout: 5000 });
 
 /**
  * 默认写入桩：**所有写入都成功，意料之外的请求就抛**。
