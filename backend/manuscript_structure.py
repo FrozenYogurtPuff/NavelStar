@@ -11,6 +11,14 @@ from .plan import StructureRuleError, _validate_id
 from .storage import NotFoundError, normalize_chapter_title
 
 
+class StructureModified(Exception):
+    """The adopted structure no longer matches the work and cannot be restored."""
+
+    def __init__(self, *reasons: str) -> None:
+        self.reasons = list(reasons) or ["structure changed"]
+        super().__init__(*self.reasons)
+
+
 def chapter_row(row: Mapping[str, Any], *, for_storage: bool = False) -> dict[str, Any]:
     """Translate one chapter between SQLite columns and the ChapterRow contract."""
     if for_storage:
@@ -216,12 +224,300 @@ def plan_chapter_split(structure: dict[str, Any], offset: int, new_chapter_id: s
     return after
 
 
+def restore_chapter_split(package_path: str, application: Mapping[str, Any]) -> dict[str, Any]:
+    """Undo one adopted chapter split without allowing a stale overwrite."""
+    from .plan import _bump, _write_package
+
+    before = application["before"]
+    after = application["after"]
+    chapter_ids = [chapter["id"] for chapter in after["chapters"]]
+    before_ids = {chapter["id"] for chapter in before["chapters"]}
+    after_ids = set(chapter_ids)
+
+    with _write_package(package_path) as conn:
+        reasons: list[str] = []
+        try:
+            current = capture_chapter_structure(conn, chapter_ids)
+        except NotFoundError:
+            current_ids = {str(row[0]) for row in conn.execute("SELECT id FROM chapter")}
+            reasons.extend(f"chapter missing: {chapter_id}" for chapter_id in chapter_ids if chapter_id not in current_ids)
+            raise StructureModified(*reasons or ["chapter structure changed"])
+        if current != after:
+            if current is not None:
+                reasons.append("chapter structure changed")
+            if not reasons:
+                reasons.append("chapter structure changed")
+            raise StructureModified(*reasons)
+
+        new_ids = after_ids - before_ids
+        siblings = before["siblings"]
+        conn.executemany(
+            "UPDATE chapter SET position=? WHERE id=?",
+            [(-index - 1, chapter_id) for index, chapter_id in enumerate(siblings)],
+        )
+        beat_ids = [beat["id"] for beat in after["beats"]]
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, beat_id) for index, beat_id in enumerate(beat_ids)],
+        )
+        conn.executemany(
+            """UPDATE chapter
+               SET volume_id=?, position=?, title=?, text=?, outline=?, time_point_id=?, version=version+1
+               WHERE id=?""",
+            [
+                (
+                    chapter["volumeId"], chapter["position"], chapter["title"], chapter["text"],
+                    chapter["outline"], chapter["timePointId"], chapter["id"],
+                )
+                for chapter in before["chapters"]
+            ],
+        )
+        conn.executemany(
+            """UPDATE beat
+               SET chapter_id=?, position=?, title=?, range_start=?, range_end=?, color=?, tail_following=?
+               WHERE id=?""",
+            [
+                (
+                    beat["chapterId"], beat["position"], beat["title"], beat["rangeStart"], beat["rangeEnd"],
+                    beat["color"], int(beat["tailFollowing"]), beat["id"],
+                )
+                for beat in before["beats"]
+            ],
+        )
+        conn.executemany(
+            """UPDATE text_ref
+               SET node_id=?, position=?, from_chapter_id=?, from_beat_id=?,
+                   to_chapter_id=?, to_beat_id=?, time_point_id=?
+               WHERE id=?""",
+            [
+                (
+                    ref["nodeId"], ref["position"], ref["fromChapterId"], ref["fromBeatId"],
+                    ref["toChapterId"], ref["toBeatId"], ref["timePointId"], ref["id"],
+                )
+                for ref in before["textRefs"]
+            ],
+        )
+        for chapter_id in new_ids:
+            if conn.execute("SELECT 1 FROM beat WHERE chapter_id=? LIMIT 1", (chapter_id,)).fetchone() is not None:
+                raise RuntimeError(f"chapter still has beats: {chapter_id}")
+            if conn.execute(
+                "SELECT 1 FROM text_ref WHERE from_chapter_id=? OR to_chapter_id=? LIMIT 1",
+                (chapter_id, chapter_id),
+            ).fetchone() is not None:
+                raise RuntimeError(f"chapter still has text references: {chapter_id}")
+            conn.execute("DELETE FROM chapter WHERE id=?", (chapter_id,))
+        conn.executemany(
+            "UPDATE chapter SET position=? WHERE id=?",
+            [(index, chapter_id) for index, chapter_id in enumerate(siblings)],
+        )
+        restored = capture_chapter_structure(conn, list(before_ids))
+        if restored != before:
+            raise RuntimeError("chapter split restore write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "restored": restored}
+
+
+def restore_beat_split(package_path: str, application: Mapping[str, Any]) -> dict[str, Any]:
+    """Undo one adopted beat split without overwriting later edits."""
+    from .plan import _bump, _write_package
+
+    before = application["before"]
+    after = application["after"]
+    chapter_id = str(after["chapterId"])
+    beat_id = str(application["beatId"])
+    new_beat_id = str(application["newBeatId"])
+
+    with _write_package(package_path) as conn:
+        try:
+            current = capture_beat_structure(conn, chapter_id, [beat_id, new_beat_id])
+        except NotFoundError:
+            reasons: list[str] = []
+            if conn.execute("SELECT 1 FROM chapter WHERE id=?", (chapter_id,)).fetchone() is None:
+                reasons.append(f"chapter missing: {chapter_id}")
+            present_beats = {
+                str(row[0])
+                for row in conn.execute(
+                    "SELECT id FROM beat WHERE id IN (?, ?)", (beat_id, new_beat_id)
+                )
+            }
+            reasons.extend(
+                f"beat missing: {missing_id}"
+                for missing_id in (beat_id, new_beat_id)
+                if missing_id not in present_beats
+            )
+            raise StructureModified(*reasons or ["beat structure changed"])
+        if current != after:
+            raise StructureModified("beat structure changed")
+
+        before_beats = list(before["beats"])
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, beat["id"]) for index, beat in enumerate(current["beats"])],
+        )
+        original = next((beat for beat in before_beats if beat["id"] == beat_id), None)
+        if original is None:
+            raise StructureModified("original beat missing")
+        conn.execute(
+            """UPDATE beat
+               SET chapter_id=?, position=?, title=?, range_start=?, range_end=?, color=?, tail_following=?
+               WHERE id=?""",
+            (
+                original["chapterId"], original["position"], original["title"], original["rangeStart"],
+                original["rangeEnd"], original["color"], int(original["tailFollowing"]), beat_id,
+            ),
+        )
+        conn.executemany(
+            """UPDATE text_ref
+               SET node_id=?, position=?, from_chapter_id=?, from_beat_id=?,
+                   to_chapter_id=?, to_beat_id=?, time_point_id=?
+               WHERE id=?""",
+            [
+                (
+                    ref["nodeId"], ref["position"], ref["fromChapterId"], ref["fromBeatId"],
+                    ref["toChapterId"], ref["toBeatId"], ref["timePointId"], ref["id"],
+                )
+                for ref in before["textRefs"]
+            ],
+        )
+        if conn.execute(
+            "SELECT 1 FROM text_ref WHERE from_beat_id=? OR to_beat_id=? LIMIT 1",
+            (new_beat_id, new_beat_id),
+        ).fetchone() is not None:
+            raise RuntimeError(f"beat still has text references: {new_beat_id}")
+        conn.execute("DELETE FROM beat WHERE id=?", (new_beat_id,))
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(index, beat["id"]) for index, beat in enumerate(before_beats)],
+        )
+        restored = capture_beat_structure(conn, chapter_id, [beat_id])
+        if restored != before:
+            raise RuntimeError("beat split restore write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "restored": restored}
+
+
+def split_chapter(package_path: str, chapter_id: str, offset: int, new_chapter_id: str, new_title: str) -> dict[str, Any]:
+    """Apply a planned chapter split atomically and verify the persisted result."""
+    from .plan import _bump, _write_package
+
+    with _write_package(package_path) as conn:
+        before = capture_chapter_structure(conn, [chapter_id])
+        _new_id(
+            new_chapter_id,
+            [str(row[0]) for row in conn.execute("SELECT id FROM chapter")],
+        )
+        planned = plan_chapter_split(before, offset, new_chapter_id, new_title)
+        original = planned["chapters"][0]
+        created = planned["chapters"][1]
+        siblings = before["siblings"]
+        conn.executemany("UPDATE chapter SET position=? WHERE id=?", [(-i - 1, cid) for i, cid in enumerate(siblings)])
+        conn.execute(
+            "UPDATE chapter SET position=?, text=?, version=version+1 WHERE id=?",
+            (original["position"], original["text"], chapter_id),
+        )
+        conn.execute(
+            "INSERT INTO chapter(id, volume_id, position, title, text, outline, time_point_id, version) VALUES(?,?,?,?,?,?,?,0)",
+            (created["id"], created["volumeId"], created["position"], created["title"], created["text"], created["outline"], created["timePointId"]),
+        )
+        conn.executemany("UPDATE chapter SET position=? WHERE id=?", [(i, cid) for i, cid in enumerate(planned["siblings"])])
+        affected_beats = [b["id"] for b in before["beats"]]
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-i - 1, beat_id) for i, beat_id in enumerate(affected_beats)],
+        )
+        conn.executemany(
+            "UPDATE beat SET position=?, chapter_id=?, range_start=?, range_end=? WHERE id=?",
+            [(b["position"], b["chapterId"], b["rangeStart"], b["rangeEnd"], b["id"]) for b in planned["beats"]],
+        )
+        for chapter in (chapter_id, new_chapter_id):
+            rows = [b for b in planned["beats"] if b["chapterId"] == chapter]
+            conn.executemany("UPDATE beat SET position=? WHERE id=?", [(i, b["id"]) for i, b in enumerate(rows)])
+        conn.executemany(
+            "UPDATE text_ref SET from_chapter_id=?, from_beat_id=?, to_chapter_id=?, to_beat_id=? WHERE id=?",
+            [(r["fromChapterId"], r["fromBeatId"], r["toChapterId"], r["toBeatId"], r["id"]) for r in planned["textRefs"]],
+        )
+        after = capture_chapter_structure(conn, [chapter_id, new_chapter_id])
+        if after != planned:
+            raise RuntimeError("chapter split write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "before": before, "after": after}
+
+
+def merge_chapters(package_path: str, chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
+    """Apply a planned adjacent chapter merge atomically and verify the result."""
+    from .plan import _bump, _write_package
+
+    with _write_package(package_path) as conn:
+        before = capture_chapter_structure(conn, chapter_ids)
+        planned = plan_chapter_merge(before, chapter_ids, keep_id)
+        siblings = before["siblings"]
+        selected_ids = set(chapter_ids)
+        deleted_ids = selected_ids - {keep_id}
+        beat_ids = [beat["id"] for beat in before["beats"]]
+
+        conn.executemany(
+            "UPDATE chapter SET position=? WHERE id=?",
+            [(-index - 1, chapter_id) for index, chapter_id in enumerate(siblings)],
+        )
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, beat_id) for index, beat_id in enumerate(beat_ids)],
+        )
+        kept = planned["chapters"][0]
+        conn.execute(
+            """UPDATE chapter
+               SET position=?, title=?, text=?, outline=?, time_point_id=?, version=version+1
+               WHERE id=?""",
+            (
+                kept["position"], kept["title"], kept["text"], kept["outline"],
+                kept["timePointId"], keep_id,
+            ),
+        )
+        conn.executemany(
+            "UPDATE beat SET chapter_id=?, position=?, range_start=?, range_end=? WHERE id=?",
+            [
+                (beat["chapterId"], beat["position"], beat["rangeStart"], beat["rangeEnd"], beat["id"])
+                for beat in planned["beats"]
+            ],
+        )
+        conn.executemany(
+            "UPDATE text_ref SET from_chapter_id=?, to_chapter_id=? WHERE id=?",
+            [
+                (ref["fromChapterId"], ref["toChapterId"], ref["id"])
+                for ref in planned["textRefs"]
+            ],
+        )
+        for chapter_id in deleted_ids:
+            if conn.execute("SELECT 1 FROM beat WHERE chapter_id=? LIMIT 1", (chapter_id,)).fetchone() is not None:
+                raise RuntimeError(f"chapter still has beats: {chapter_id}")
+            if conn.execute(
+                "SELECT 1 FROM text_ref WHERE from_chapter_id=? OR to_chapter_id=? LIMIT 1",
+                (chapter_id, chapter_id),
+            ).fetchone() is not None:
+                raise RuntimeError(f"chapter still has text references: {chapter_id}")
+        conn.executemany("DELETE FROM chapter WHERE id=?", [(chapter_id,) for chapter_id in deleted_ids])
+        conn.executemany(
+            "UPDATE chapter SET position=? WHERE id=?",
+            [(index, chapter_id) for index, chapter_id in enumerate(planned["siblings"])],
+        )
+        after = capture_chapter_structure(conn, [keep_id])
+        if after != planned:
+            raise RuntimeError("chapter merge write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "before": before, "after": after}
+
+
 def plan_chapter_merge(structure: dict[str, Any], chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
-    _merge_ids(chapter_ids, keep_id)
+    if len(chapter_ids) < 2:
+        raise StructureRuleError("too_few")
+    if len(set(chapter_ids)) != len(chapter_ids):
+        raise StructureRuleError("duplicate_ids")
     chosen = _selected(structure["chapters"], chapter_ids, "chapter")
     if any(row["volumeId"] != structure["volumeId"] for row in chosen):
         raise StructureRuleError("not_same_group")
     at = _adjacent(structure["siblings"], chapter_ids)
+    if keep_id not in chapter_ids:
+        raise StructureRuleError("keep_not_in_group")
     after = deepcopy(structure)
     kept = deepcopy(next(row for row in chosen if row["id"] == keep_id))
     kept["text"] = "".join(row["text"] for row in chosen)
@@ -274,6 +570,77 @@ def plan_beat_split(structure: dict[str, Any], beat_id: str, text: str, offset: 
     return after
 
 
+def split_beat(
+    package_path: str,
+    beat_id: str,
+    offset: int,
+    new_beat_id: str,
+    new_title: str,
+) -> dict[str, Any]:
+    """Apply a planned beat split atomically and verify the persisted result."""
+    from .plan import _bump, _write_package
+
+    with _write_package(package_path) as conn:
+        row = conn.execute("SELECT chapter_id FROM beat WHERE id=?", (beat_id,)).fetchone()
+        if row is None:
+            raise NotFoundError("no such beat")
+        chapter_id = str(row["chapter_id"])
+        chapter = conn.execute("SELECT text FROM chapter WHERE id=?", (chapter_id,)).fetchone()
+        if chapter is None:
+            raise NotFoundError("no such chapter")
+        before = capture_beat_structure(conn, chapter_id, [beat_id])
+        _new_id(
+            new_beat_id,
+            [str(existing[0]) for existing in conn.execute("SELECT id FROM beat")],
+        )
+        planned = plan_beat_split(
+            before,
+            beat_id,
+            str(chapter["text"]),
+            offset,
+            new_beat_id,
+            new_title,
+        )
+        original = next(beat for beat in planned["beats"] if beat["id"] == beat_id)
+        created = next(beat for beat in planned["beats"] if beat["id"] == new_beat_id)
+        existing_ids = [beat["id"] for beat in before["beats"]]
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, existing_id) for index, existing_id in enumerate(existing_ids)],
+        )
+        conn.execute(
+            "UPDATE beat SET range_end=?, tail_following=? WHERE id=?",
+            (original["rangeEnd"], int(original["tailFollowing"]), beat_id),
+        )
+        conn.execute(
+            "INSERT INTO beat(id, chapter_id, position, title, range_start, range_end, color, tail_following) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (
+                created["id"],
+                created["chapterId"],
+                -len(existing_ids) - 1,
+                created["title"],
+                created["rangeStart"],
+                created["rangeEnd"],
+                created["color"],
+                int(created["tailFollowing"]),
+            ),
+        )
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(beat["position"], beat["id"]) for beat in planned["beats"]],
+        )
+        conn.executemany(
+            "UPDATE text_ref SET to_beat_id=? WHERE id=?",
+            [(ref["toBeatId"], ref["id"]) for ref in planned["textRefs"]],
+        )
+        after = capture_beat_structure(conn, chapter_id, [beat_id, new_beat_id])
+        if after != planned:
+            raise RuntimeError("beat split write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "before": before, "after": after}
+
+
 def plan_beat_merge(structure: dict[str, Any], beat_ids: list[str], keep_id: str) -> dict[str, Any]:
     _merge_ids(beat_ids, keep_id)
     chosen = _selected(structure["beats"], beat_ids, "beat")
@@ -297,3 +664,55 @@ def plan_beat_merge(structure: dict[str, Any], beat_ids: list[str], keep_id: str
             if ref[f"{end_name}BeatId"] in beat_ids:
                 ref[f"{end_name}BeatId"] = keep_id
     return after
+
+
+def merge_beats(package_path: str, beat_ids: list[str], keep_id: str) -> dict[str, Any]:
+    """Apply a planned adjacent beat merge atomically and verify the persisted result."""
+    from .plan import _bump, _write_package
+
+    if not beat_ids:
+        raise StructureRuleError("too_few")
+    with _write_package(package_path) as conn:
+        first = conn.execute("SELECT chapter_id FROM beat WHERE id=?", (beat_ids[0],)).fetchone()
+        if first is None:
+            raise NotFoundError("no such beat")
+        chapter_id = str(first[0])
+        before = capture_beat_structure(conn, chapter_id, beat_ids)
+        planned = plan_beat_merge(before, beat_ids, keep_id)
+        chapter_beats = [beat["id"] for beat in before["beats"]]
+        deleted_ids = set(beat_ids) - {keep_id}
+
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, beat_id) for index, beat_id in enumerate(chapter_beats)],
+        )
+        kept = next(beat for beat in planned["beats"] if beat["id"] == keep_id)
+        conn.execute(
+            """UPDATE beat
+               SET position=?, title=?, range_start=?, range_end=?, color=?, tail_following=?
+               WHERE id=?""",
+            (
+                kept["position"], kept["title"], kept["rangeStart"], kept["rangeEnd"],
+                kept["color"], int(kept["tailFollowing"]), keep_id,
+            ),
+        )
+        conn.executemany(
+            "UPDATE text_ref SET from_beat_id=?, to_beat_id=? WHERE id=?",
+            [(ref["fromBeatId"], ref["toBeatId"], ref["id"]) for ref in planned["textRefs"]],
+        )
+        for beat_id in deleted_ids:
+            if conn.execute(
+                "SELECT 1 FROM text_ref WHERE from_beat_id=? OR to_beat_id=? LIMIT 1",
+                (beat_id, beat_id),
+            ).fetchone() is not None:
+                raise RuntimeError(f"beat still has text references: {beat_id}")
+        conn.executemany("DELETE FROM beat WHERE id=?", [(beat_id,) for beat_id in deleted_ids])
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(beat["position"], beat["id"]) for beat in planned["beats"]],
+        )
+        after = capture_beat_structure(conn, chapter_id, [keep_id])
+        if after != planned:
+            raise RuntimeError("beat merge write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "before": before, "after": after}

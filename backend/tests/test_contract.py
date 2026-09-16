@@ -198,6 +198,10 @@ def test_write_responses_describe_contract_shapes(
         ),
         ("post", "/volumes"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
+        ("post", "/chapters/merge"): ("ChapterStructureChange", {"revision", "before", "after"}),
+        ("post", "/chapters/{chapter_id}/split"): ("ChapterStructureChange", {"revision", "before", "after"}),
+        ("post", "/beats/{beat_id}/split"): ("BeatStructureChange", {"revision", "before", "after"}),
+        ("post", "/beats/merge"): ("BeatStructureChange", {"revision", "before", "after"}),
         ("patch", "/chapters/{chapter_id}"): ("RevisionResponse", {"revision"}),
         ("put", "/chapters/{chapter_id}/location"): ("RevisionResponse", {"revision"}),
         ("get", "/chapters/{chapter_id}/delete-impact"): (
@@ -261,6 +265,7 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/tombstones/{tombstone_id}"): ("TombstoneView", {"id", "kind", "targetId", "createdAt", "payload"}),
         ("post", "/change-items/{item_id}/revert"): ("ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "application", "adoptedAt", "revertedAt"}),
         ("post", "/change-items/{item_id}/restore-removed"): ("RestoreRemovedResponse", {"revision", "restored"}),
+        ("post", "/change-items/{item_id}/restore-structure"): ("RestoreStructureResponse", {"revision", "restored"}),
         ("put", "/cards/{kind}/{card_id}/text"):  ("RevisionResponse", {"revision"}),
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),

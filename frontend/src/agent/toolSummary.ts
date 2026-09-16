@@ -183,6 +183,16 @@ export function toolSummary(
       const id = requiredString(args, "beat_id");
       return id === null ? null : `提议删节拍 · ${beatName(id, lookupBeatTitle)}`;
     }
+    case "propose_chapter_split": {
+      const id = requiredString(args, "chapter_id");
+      const at = requiredString(args, "at_text");
+      return id === null || at === null ? null : `提议拆章 · ${chapterName(id, lookupChapterName)} · 从「${at.slice(0, 8)}」起`;
+    }
+    case "propose_beat_split": {
+      const id = requiredString(args, "beat_id");
+      const at = requiredString(args, "at_text");
+      return id === null || at === null ? null : `提议拆节拍 · ${beatName(id, lookupBeatTitle)} · 从「${at.slice(0, 8)}」起`;
+    }
     case "propose_chapter_add": {
       const volume = args.volume_id === null ? "卷外" : chapterName(String(args.volume_id), lookupChapterName);
       const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);

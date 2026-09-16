@@ -27,6 +27,7 @@ import backend.agent_tools as agent_tools_module
 from backend.app import create_app
 from backend.change_set import append_item, get_item, list_items
 from backend.collab import load_history, save_round
+from backend.manuscript_structure import split_beat, split_chapter, utf16_len
 from backend.storage import load_work
 
 from .conftest import run_agui_dispatch
@@ -940,6 +941,202 @@ def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path
     assert list_items(seeded) == []
 
 
+@pytest.mark.parametrize(
+    ("chapter_id", "at_text", "new_title", "message"),
+    [
+        ("c3", "不存在的锚点", "新章", "拆分文字必须在章节正文中恰好出现一次"),
+        ("c3", "雨落", "新章", "拆分位置必须在正文内部"),
+        ("c3", "信是用旧年的青绫纸封的。", "   ", "新标题不能为空"),
+        ("c3", "信是用旧年的青绫纸封的。", "第一章 第二章", "新章标题规范化后不稳定"),
+        ("missing-chapter", "手里", "新章", "找不到章节「missing-chapter」"),
+    ],
+)
+def test_chapter_split_tool_rejects(
+    seeded: Path, chapter_id: str, at_text: str, new_title: str, message: str,
+) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-chapter-reject", round_id="split-chapter-reject-round",
+    )
+    result = agent_module.propose_chapter_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)), chapter_id, at_text, new_title, "不应写入",
+    )
+    assert result["error"] == "invalid_target"
+    assert result["message"] == message
+    assert list_items(seeded) == []
+
+
+@pytest.mark.parametrize(
+    ("beat_id", "at_text", "new_title", "message", "prepare"),
+    [
+        ("missing-beat", "报。", "新节拍", "找不到节拍「missing-beat」", None),
+        ("b2", "沈砚", "新节拍", "节拍没有正文范围", None),
+        ("b6", "火光", "新节拍", "拆分文字必须在章节正文中恰好出现一次", "duplicate"),
+        ("b6", "「大人。」", "新节拍", "拆分位置必须在正文内部", None),
+        ("b6", "南市方向", "新节拍", "拆分位置必须在段落开头", None),
+        ("b6", "「大人。」", "   ", "新标题不能为空", "title_blank"),
+    ],
+)
+def test_beat_split_tool_rejects(
+    seeded: Path,
+    beat_id: str,
+    at_text: str,
+    new_title: str,
+    message: str,
+    prepare: str | None,
+) -> None:
+    if prepare == "duplicate":
+        with agent_tools_module.connect(seeded) as conn:
+            conn.execute("UPDATE chapter SET text = text || ? WHERE id='c3'", ("\n\n火光",))
+            conn.commit()
+    elif prepare == "title_blank":
+        with agent_tools_module.connect(seeded) as conn:
+            conn.execute("UPDATE beat SET range_start=100 WHERE id='b6'")
+            conn.commit()
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-beat-reject", round_id="split-beat-reject-round",
+    )
+    result = agent_module.propose_beat_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)), beat_id, at_text, new_title, "不应写入",
+    )
+    assert result["error"] == "invalid_target"
+    assert result["message"] == message
+    assert list_items(seeded) == []
+
+
+def test_chapter_split_tool_payload(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-chapter-payload", round_id="split-chapter-payload-round",
+    )
+    result = agent_module.propose_chapter_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)),
+        "c3", "信是用旧年的青绫纸封的。", "  第一章 第二段  ", "检查载荷",
+    )
+    item = result["item"]
+    payload = item["payload"]
+    assert set(payload) == {"chapterId", "newChapterId", "offset", "newTitle", "preview"}
+    assert item["target"] == {"chapterId": "c3"}
+    assert item["base"] == payload["preview"]["before"]
+    assert payload["newTitle"] == "第二段"
+
+
+def test_beat_split_tool_payload(seeded: Path) -> None:
+    with agent_tools_module.connect(seeded) as conn:
+        conn.execute("UPDATE chapter SET text=? WHERE id='c2'", ("𠀀甲乙\n丙丁",))
+        conn.execute("UPDATE beat SET range_start=0, range_end=7 WHERE id='b3'")
+        conn.commit()
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-beat-payload", round_id="split-beat-payload-round",
+    )
+    result = agent_module.propose_beat_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "b3", "丙丁", "  后半  ", "检查载荷",
+    )
+    item = result["item"]
+    payload = item["payload"]
+    assert set(payload) == {"beatId", "newBeatId", "offset", "newTitle", "preview"}
+    assert item["target"] == {"beatId": "b3"}
+    assert item["base"] == payload["preview"]["before"]
+    assert payload["offset"] == 5
+    assert payload["newTitle"] == "后半"
+
+
+def test_split_proposal_preview_matches_the_real_chapter_split_write(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-chapter-preview", round_id="split-chapter-round",
+    )
+    result = agent_module.propose_chapter_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)),
+        "c3", "信是用旧年的青绫纸封的。", "第二段", "按段拆章",
+    )
+    payload = result["item"]["payload"]
+    assert payload["offset"] == utf16_len("雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n")
+
+    written = split_chapter(
+        str(seeded), "c3", payload["offset"], payload["newChapterId"], payload["newTitle"]
+    )
+    assert written["before"] == payload["preview"]["before"]
+    assert written["after"] == payload["preview"]["after"]
+    assert deps.tool_calls[0]["name"] == "propose_chapter_split"
+
+
+def test_split_proposal_preview_matches_the_real_beat_split_write(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-beat-preview", round_id="split-beat-round",
+    )
+    result = agent_module.propose_beat_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)),
+        "b6", "「报。」", "收束", "按段拆节拍",
+    )
+    payload = result["item"]["payload"]
+    assert payload["offset"] == utf16_len(
+        "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。\n\n"
+        "信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。\n\n"
+        "「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。按旧例，该报火班，不该报我们。」\n\n"
+    )
+
+    written = split_beat(
+        str(seeded), "b6", payload["offset"], payload["newBeatId"], payload["newTitle"]
+    )
+    assert written["before"] == payload["preview"]["before"]
+    assert written["after"] == payload["preview"]["after"]
+    assert deps.tool_calls[0]["name"] == "propose_beat_split"
+
+
+def test_split_proposal_uses_utf16_offsets_and_rejects_crossing_beat(seeded: Path) -> None:
+    with agent_tools_module.connect(seeded) as conn:
+        conn.execute("UPDATE chapter SET text=? WHERE id='c2'", ("𠀀甲乙\n丙丁",))
+        conn.execute("UPDATE beat SET range_start=NULL, range_end=NULL WHERE id='b3'")
+        conn.commit()
+
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-utf16", round_id="split-utf16-round",
+    )
+    result = agent_module.propose_chapter_split_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "c2", "乙", "后半章", "验证 UTF-16",
+    )
+    assert result["item"]["payload"]["offset"] == 3
+
+    invalid_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-invalid", round_id="split-invalid-round",
+    )
+    invalid = agent_module.propose_chapter_split_tool(
+        cast(Any, SimpleNamespace(deps=invalid_deps)), "c3", "手里", "不应写入", "跨节拍",
+    )
+    assert invalid["error"] == "invalid_target"
+    assert list_items(seeded) == [result["item"]]
+    assert invalid_deps.tool_calls == [{
+        "name": "propose_chapter_split",
+        "arguments": {
+            "chapter_id": "c3", "at_text": "手里", "new_title": "不应写入", "rationale": "跨节拍",
+        },
+        "result": invalid,
+    }]
+
+    with agent_tools_module.connect(seeded) as conn:
+        conn.execute(
+            "UPDATE chapter SET text = text || ? WHERE id='c3'",
+            ("\n\n信是用旧年的青绫纸封的。",),
+        )
+        conn.commit()
+    duplicate_deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="split-duplicate", round_id="split-duplicate-round",
+    )
+    duplicate = agent_module.propose_chapter_split_tool(
+        cast(Any, SimpleNamespace(deps=duplicate_deps)),
+        "c3", "信是用旧年的青绫纸封的。", "不应写入", "重复锚点",
+    )
+    assert duplicate["error"] == "invalid_target"
+    assert list_items(seeded) == [result["item"]]
+
+
 def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
     from backend.storage import load_work
 
@@ -1021,8 +1218,10 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_chapter_move": (agent_module.propose_chapter_move_tool, {"chapter_id": "c1", "volume_id": "sf1", "after_id": None, "rationale": "r"}),
         "propose_chapter_add": (agent_module.propose_chapter_add_tool, {"volume_id": "sf1", "after_id": None, "title": "新增章", "text": "正文", "outline": "章纲", "rationale": "r"}),
         "propose_chapter_remove": (agent_module.propose_chapter_remove_tool, {"chapter_id": "c1", "rationale": "r"}),
+        "propose_chapter_split": (agent_module.propose_chapter_split_tool, {"chapter_id": "c3", "at_text": "信是用旧年的青绫纸封的。", "new_title": "第二段", "rationale": "r"}),
         "propose_beat_add": (agent_module.propose_beat_add_tool, {"chapter_id": "c1", "after_id": None, "title": "新增节拍", "range_text": None, "color": None, "tail_following": False, "rationale": "r"}),
         "propose_beat_remove": (agent_module.propose_beat_remove_tool, {"beat_id": "b1", "rationale": "r"}),
+        "propose_beat_split": (agent_module.propose_beat_split_tool, {"beat_id": "b6", "at_text": "「报。」", "new_title": "收束", "rationale": "r"}),
         "propose_beat_move": (agent_module.propose_beat_move_tool, {"beat_id": "b1", "after_id": "b2", "rationale": "r"}),
         "propose_beat_range": (agent_module.propose_beat_range_tool, {"beat_id": "b1", "range_text": None, "rationale": "r"}),
     }
@@ -1060,7 +1259,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 37
+    assert len(recorded) == 39
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1352,7 +1551,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 37
+    assert isinstance(tools, list) and len(tools) == 39
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }
@@ -2042,6 +2241,24 @@ def test_add_ids_are_minted_at_proposal(seeded: Path, monkeypatch: pytest.Monkey
     assert any(c["id"] == "01J00000000000000000000001" for c in load_work(seeded)["chapters"])
 
 
+def test_beat_add_tool_offsets_are_utf16(seeded: Path) -> None:
+    from backend.manuscript import delete_beat, save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "𠀀甲段一\n乙段二\n丙段三")
+    chapter = next(chapter for chapter in load_work(seeded)["chapters"] if chapter["id"] == "c1")
+    for beat in chapter["beats"]:
+        delete_beat(str(seeded), beat["id"])
+
+    result = agent_module.propose_beat_add_tool(
+        cast(Any, _proposal_deps(seeded)),
+        "c1", None, "UTF-16 范围", range_text="乙段二", rationale="r",
+    )
+
+    assert "error" not in result, result
+    assert result["item"]["payload"]["rangeStart"] == 6
+    assert result["item"]["payload"]["rangeEnd"] == 9
+
+
 def test_beat_add_range_text_must_be_paragraph_aligned(seeded: Path) -> None:
     from backend.manuscript import delete_beat, save_chapter_text
     save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
@@ -2102,6 +2319,25 @@ def test_beat_move_rejects_after_id_in_other_chapter(seeded: Path) -> None:
     assert result["error"] == "invalid_target"
     assert result["message"] == "落点不在本章或就是当前节拍"
     assert list_items(seeded) == []
+
+
+def test_beat_range_tool_offsets_are_utf16(seeded: Path) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "𠀀甲段一\n乙段二\n丙段三")
+    client = TestClient(create_app(seeded))
+    clear = client.patch("/beats/b1", json={"range": None})
+    assert clear.status_code == 200, clear.json()
+
+    result = agent_module.propose_beat_range_tool(
+        cast(Any, _proposal_deps(seeded)), "b1", "乙段二", "r",
+    )
+
+    assert "error" not in result, result
+    assert result["item"]["payload"]["rangeStart"] == 6
+    assert result["item"]["payload"]["rangeEnd"] == 9
+    response = client.patch("/beats/b1", json={"range": {"start": 6, "end": 9}})
+    assert response.status_code == 200, response.json()
 
 
 @pytest.mark.parametrize("text,message", [

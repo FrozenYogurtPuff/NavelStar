@@ -5,6 +5,7 @@ import json
 import sqlite3
 from pathlib import Path
 from typing import Any, cast, get_args
+from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
@@ -22,6 +23,7 @@ from backend.agent_tools import (
 from backend.app import ChangeStatusBody, create_app
 from backend.change_set import (
     STATUSES,
+    STRUCTURE_PROPOSAL_KINDS,
     ChangeStatus,
     append_item,
     get_item,
@@ -741,6 +743,60 @@ def test_change_items_route_lists_all_statuses_across_threads(seeded: Path) -> N
     assert client.get(f"/change-items/{items[0]}").json()["id"] == items[0]
 
 
+STRUCTURE_PROPOSAL_KINDS_EXPECTED = frozenset(
+    {
+        "chapter.rename",
+        "chapter.move",
+        "chapter.add",
+        "chapter.remove",
+        "chapter.split",
+        "chapter.merge",
+        "beat.add",
+        "beat.remove",
+        "beat.move",
+        "beat.range",
+        "beat.split",
+        "beat.merge",
+    }
+)
+
+
+def test_structure_proposal_kinds_are_exactly_twelve() -> None:
+    assert STRUCTURE_PROPOSAL_KINDS == STRUCTURE_PROPOSAL_KINDS_EXPECTED
+    assert len(STRUCTURE_PROPOSAL_KINDS) == 12
+
+
+@pytest.mark.parametrize("kind", sorted(STRUCTURE_PROPOSAL_KINDS_EXPECTED))
+def test_structure_proposal_payload_is_not_editable(seeded: Path, kind: str) -> None:
+    original_payload = {"original": "payload"}
+    item = append_item(
+        seeded,
+        thread_id="t",
+        round_id=f"r-{kind}",
+        kind=kind,
+        target={},
+        payload=original_payload,
+        rationale="why",
+        base={},
+    )
+    client = TestClient(create_app(seeded))
+
+    response = client.patch(
+        f"/change-items/{item['id']}/payload",
+        json={"payload": {"edited": "payload"}},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": "payload_not_editable",
+        "detail": kind,
+    }
+    stored = get_item(seeded, item["id"])
+    assert stored is not None
+    assert stored["payload"] == original_payload
+    assert stored["editedByAuthor"] is False
+
+
 def test_change_set_routes_have_minimal_shapes(seeded: Path) -> None:
     item = append_item(seeded, thread_id="t", round_id="r", kind="text.replace",
                        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
@@ -1115,3 +1171,306 @@ def test_t5_beat_range_dotted_proposal_adopts_with_camel_application(seeded: Pat
     response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
     assert response.status_code == 200, response.json()
     assert response.json()["application"] == application
+
+# T5-5b-3: structure-bearing applications for chapter/beat split.
+def _chapter_split_structure(*, after: bool) -> dict[str, Any]:
+    chapters = [{"id": "c1", "volumeId": "v1", "position": 0, "title": "一章", "text": "甲乙", "outline": "", "timePointId": None}]
+    siblings = ["c1"]
+    if after:
+        chapters.append({"id": "c-new", "volumeId": "v1", "position": 1, "title": "二章", "text": "", "outline": "", "timePointId": None})
+        siblings.append("c-new")
+    return {"volumeId": "v1", "siblings": siblings, "chapters": chapters, "beats": [], "textRefs": []}
+
+
+def _beat_split_structure(*, after: bool) -> dict[str, Any]:
+    beats = [{"id": "b1", "chapterId": "c1", "position": 0, "title": "一拍", "rangeStart": 0, "rangeEnd": 2, "color": "#123456", "tailFollowing": False}]
+    if after:
+        beats.append({"id": "b-new", "chapterId": "c1", "position": 1, "title": "二拍", "rangeStart": 2, "rangeEnd": 4, "color": "#123456", "tailFollowing": False})
+    return {"chapterId": "c1", "beats": beats, "textRefs": []}
+
+
+def _chapter_split_application() -> dict[str, Any]:
+    return {"kind": "chapterSplit", "chapterId": "c1", "newChapterId": "c-new", "offset": 2, "newTitle": "二章", "before": _chapter_split_structure(after=False), "after": _chapter_split_structure(after=True)}
+
+
+def _beat_split_application() -> dict[str, Any]:
+    return {"kind": "beatSplit", "beatId": "b1", "newBeatId": "b-new", "offset": 2, "newTitle": "二拍", "before": _beat_split_structure(after=False), "after": _beat_split_structure(after=True)}
+
+
+def _split_item(seeded: Path, kind: str, payload: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
+    return append_item(seeded, thread_id="split", round_id=str(uuid4()), kind=kind, target=target, payload=payload, rationale="r", base={})
+
+
+def _assert_application_rejected(seeded: Path, item: dict[str, Any], application: dict[str, Any]) -> None:
+    response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
+    assert response.status_code == 422, response.json()
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "pending"
+
+
+def test_chapter_split_application_after_shape(seeded: Path) -> None:
+    payload = {"chapterId": "c1", "newChapterId": "c-new", "offset": 2, "newTitle": "二章"}
+    valid = _chapter_split_application()
+    assert update_status(seeded, _split_item(seeded, "chapter.split", payload, {"chapterId": "c1"})["id"], "adopted", valid)["status"] == "adopted"
+    for mutate in (lambda app: app["after"].update(extra=0), lambda app: app["after"].pop("textRefs"), lambda app: app["after"]["chapters"][0].update(extra=0)):
+        application = _chapter_split_application()
+        mutate(application)
+        _assert_application_rejected(seeded, _split_item(seeded, "chapter.split", payload, {"chapterId": "c1"}), application)
+
+
+def test_beat_split_application_after_shape(seeded: Path) -> None:
+    payload = {"beatId": "b1", "newBeatId": "b-new", "offset": 2, "newTitle": "二拍"}
+    valid = _beat_split_application()
+    assert update_status(seeded, _split_item(seeded, "beat.split", payload, {"beatId": "b1"})["id"], "adopted", valid)["status"] == "adopted"
+    application = _beat_split_application()
+    application["after"]["beats"][0]["extra"] = 0
+    _assert_application_rejected(seeded, _split_item(seeded, "beat.split", payload, {"beatId": "b1"}), application)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda app: app["after"]["chapters"][0].update(title=7),
+        lambda app: app["after"]["chapters"][0].update(position=-1),
+        lambda app: app["after"]["chapters"][0].update(volumeId="v-other"),
+        lambda app: app["after"].update(
+            beats=[
+                {
+                    "id": "b-other",
+                    "chapterId": "c-missing",
+                    "position": 0,
+                    "title": "别拍",
+                    "rangeStart": None,
+                    "rangeEnd": None,
+                    "color": "#123456",
+                    "tailFollowing": False,
+                }
+            ]
+        ),
+        lambda app: app["after"].update(
+            textRefs=[
+                {
+                    "id": "tr1",
+                    "nodeId": 7,
+                    "position": 0,
+                    "fromChapterId": "c1",
+                    "fromBeatId": None,
+                    "toChapterId": "c-new",
+                    "toBeatId": None,
+                    "timePointId": None,
+                }
+            ]
+        ),
+    ],
+    ids=["chapter-title-type", "chapter-position", "chapter-volume", "beat-chapter", "text-ref-node-type"],
+)
+def test_chapter_split_application_rejects_invalid_structure_rows(seeded: Path, mutate: Any) -> None:
+    payload = {"chapterId": "c1", "newChapterId": "c-new", "offset": 2, "newTitle": "二章"}
+    application = _chapter_split_application()
+    mutate(application)
+    _assert_application_rejected(seeded, _split_item(seeded, "chapter.split", payload, {}), application)
+
+
+@pytest.mark.parametrize(
+    "mutate",
+    [
+        lambda app: app["after"]["beats"][0].update(title=7),
+        lambda app: app["after"]["beats"][0].update(chapterId="c-other"),
+    ],
+    ids=["beat-title-type", "beat-chapter"],
+)
+def test_beat_split_application_rejects_invalid_structure_rows(seeded: Path, mutate: Any) -> None:
+    payload = {"beatId": "b1", "newBeatId": "b-new", "offset": 2, "newTitle": "二拍"}
+    application = _beat_split_application()
+    mutate(application)
+    _assert_application_rejected(seeded, _split_item(seeded, "beat.split", payload, {}), application)
+
+
+def test_chapter_split_application_structure_ids(seeded: Path) -> None:
+    payload = {"chapterId": "c1", "newChapterId": "c-new", "offset": 2, "newTitle": "二章"}
+    for mutate in (lambda app: app["before"].update(chapters=[]), lambda app: app["after"].update(chapters=list(reversed(app["after"]["chapters"]))), lambda app: app["after"].update(chapters=app["after"]["chapters"][:1])):
+        application = _chapter_split_application()
+        mutate(application)
+        _assert_application_rejected(seeded, _split_item(seeded, "chapter.split", payload, {}), application)
+
+
+def test_beat_split_application_structure_ids(seeded: Path) -> None:
+    payload = {"beatId": "b1", "newBeatId": "b-new", "offset": 2, "newTitle": "二拍"}
+    for mutate in (lambda app: app["before"].update(beats=[]), lambda app: app["before"]["beats"].append(app["after"]["beats"][1].copy()), lambda app: app["after"].update(beats=app["after"]["beats"][:1])):
+        application = _beat_split_application()
+        mutate(application)
+        _assert_application_rejected(seeded, _split_item(seeded, "beat.split", payload, {}), application)
+
+
+@pytest.mark.parametrize("offset", [0, True, "3"])
+def test_split_application_offset_is_positive_int(seeded: Path, offset: Any) -> None:
+    cases = [("chapter.split", _chapter_split_application(), {"chapterId": "c1"}, {"chapterId": "c1", "newChapterId": "c-new", "offset": offset, "newTitle": "二章"}), ("beat.split", _beat_split_application(), {"beatId": "b1"}, {"beatId": "b1", "newBeatId": "b-new", "offset": offset, "newTitle": "二拍"})]
+    for kind, application, target, payload in cases:
+        application["offset"] = offset
+        _assert_application_rejected(seeded, _split_item(seeded, kind, payload, target), application)
+
+
+@pytest.mark.parametrize("field", ["newChapterId", "offset", "newTitle"])
+def test_chapter_split_adoption_binds_payload(seeded: Path, field: str) -> None:
+    payload = {"chapterId": "c1", "newChapterId": "c-new", "offset": 2, "newTitle": "二章"}
+    application = _chapter_split_application()
+    application[field] = {"newChapterId": "other", "offset": 3, "newTitle": "别章"}[field]
+    _assert_application_rejected(seeded, _split_item(seeded, "chapter.split", payload, {}), application)
+    application = _chapter_split_application()
+    application["before"]["chapters"][0]["text"] = "改过的 before"
+    item = _split_item(seeded, "chapter.split", payload, {})
+    assert update_status(seeded, item["id"], "adopted", application)["status"] == "adopted"
+
+
+@pytest.mark.parametrize("field", ["newBeatId", "offset", "newTitle"])
+def test_beat_split_adoption_binds_payload(seeded: Path, field: str) -> None:
+    payload = {"beatId": "b1", "newBeatId": "b-new", "offset": 2, "newTitle": "二拍"}
+    application = _beat_split_application()
+    application[field] = {"newBeatId": "other", "offset": 3, "newTitle": "别拍"}[field]
+    _assert_application_rejected(seeded, _split_item(seeded, "beat.split", payload, {}), application)
+    application = _beat_split_application()
+    application["before"]["beats"][0]["title"] = "改过的 before"
+    item = _split_item(seeded, "beat.split", payload, {})
+    assert update_status(seeded, item["id"], "adopted", application)["status"] == "adopted"
+
+
+def test_split_application_on_wrong_proposal_kind_is_rejected(seeded: Path) -> None:
+    cases = [
+        (
+            _chapter_split_application(),
+            "beat.split",
+            {"beatId": "b1"},
+            {"chapterId": "c1", "newChapterId": "c-new", "offset": 2, "newTitle": "二章"},
+        ),
+        (
+            _beat_split_application(),
+            "chapter.split",
+            {"chapterId": "c1"},
+            {"beatId": "b1", "newBeatId": "b-new", "offset": 2, "newTitle": "二拍"},
+        ),
+    ]
+    for application, proposal, target, payload in cases:
+        _assert_application_rejected(seeded, _split_item(seeded, proposal, payload, target), application)
+
+
+def test_split_proposals_group_by_target(seeded: Path) -> None:
+    cases: list[tuple[str, dict[str, Any]]] = [
+        ("chapter.split", {"chapterId": "c1", "ignored": 1}),
+        ("chapter.split", {"chapterId": "c1", "ignored": 2}),
+        ("chapter.split", {"chapterId": "c2"}),
+        ("beat.split", {"beatId": "b1", "ignored": 1}),
+        ("beat.split", {"beatId": "b1", "ignored": 2}),
+        ("beat.split", {"beatId": "b2"}),
+    ]
+    items = [_split_item(seeded, kind, {}, target) for kind, target in cases]
+    assert items[0]["variantGroup"] == items[1]["variantGroup"] != items[2]["variantGroup"]
+    assert items[3]["variantGroup"] == items[4]["variantGroup"] != items[5]["variantGroup"]
+
+# T5-6c: structure-bearing applications for chapter/beat merge.
+def _chapter_merge_structure(chapter_ids: list[str]) -> dict[str, Any]:
+    return {"volumeId": "v1", "siblings": list(chapter_ids), "chapters": [{"id": cid, "volumeId": "v1", "position": i, "title": f"第{i + 1}章", "text": f"正文-{cid}", "outline": "", "timePointId": None} for i, cid in enumerate(chapter_ids)], "beats": [], "textRefs": []}
+
+
+def _beat_merge_structure(beat_ids: list[str]) -> dict[str, Any]:
+    return {"chapterId": "c1", "beats": [{"id": bid, "chapterId": "c1", "position": i, "title": f"第{i + 1}拍", "rangeStart": i * 2, "rangeEnd": i * 2 + 2, "color": "#123456", "tailFollowing": False} for i, bid in enumerate(beat_ids)], "textRefs": []}
+
+
+def _chapter_merge_application(chapter_ids: Any = None, keep_chapter_id: str = "c2") -> dict[str, Any]:
+    ids = ["c1", "c2"] if chapter_ids is None else chapter_ids
+    structure_ids = ids if isinstance(ids, list) and all(isinstance(item, str) for item in ids) else ["c1", "c2"]
+    return {"kind": "chapterMerge", "chapterIds": ids, "keepChapterId": keep_chapter_id, "before": _chapter_merge_structure(structure_ids), "after": _chapter_merge_structure([keep_chapter_id])}
+
+
+def _beat_merge_application(beat_ids: Any = None, keep_beat_id: str = "b2") -> dict[str, Any]:
+    ids = ["b1", "b2"] if beat_ids is None else beat_ids
+    structure_ids = ids if isinstance(ids, list) and all(isinstance(item, str) for item in ids) else ["b1", "b2"]
+    return {"kind": "beatMerge", "beatIds": ids, "keepBeatId": keep_beat_id, "before": _beat_merge_structure(structure_ids), "after": _beat_merge_structure([keep_beat_id])}
+
+
+def _merge_item(seeded: Path, kind: str, payload: dict[str, Any], target: dict[str, Any]) -> dict[str, Any]:
+    return append_item(seeded, thread_id="merge", round_id=str(uuid4()), kind=kind, target=target, payload=payload, rationale="r", base={})
+
+
+def test_chapter_merge_application_after_shape(seeded: Path) -> None:
+    payload = {"chapterIds": ["c1", "c2"], "keepChapterId": "c2"}
+    valid = _chapter_merge_application()
+    assert update_status(seeded, _merge_item(seeded, "chapter.merge", payload, {"chapterIds": payload["chapterIds"]})["id"], "adopted", valid)["status"] == "adopted"
+    for mutate in (lambda app: app["after"].update(extra=0), lambda app: app["after"].pop("textRefs"), lambda app: app["after"]["chapters"][0].update(extra=0)):
+        application = _chapter_merge_application()
+        mutate(application)
+        _assert_application_rejected(seeded, _merge_item(seeded, "chapter.merge", payload, {"chapterIds": payload["chapterIds"]}), application)
+
+
+def test_beat_merge_application_after_shape(seeded: Path) -> None:
+    payload = {"beatIds": ["b1", "b2"], "keepBeatId": "b2"}
+    valid = _beat_merge_application()
+    assert update_status(seeded, _merge_item(seeded, "beat.merge", payload, {"beatIds": payload["beatIds"]})["id"], "adopted", valid)["status"] == "adopted"
+    for mutate in (lambda app: app["after"].update(extra=0), lambda app: app["after"].pop("textRefs"), lambda app: app["after"]["beats"][0].update(extra=0)):
+        application = _beat_merge_application()
+        mutate(application)
+        _assert_application_rejected(seeded, _merge_item(seeded, "beat.merge", payload, {"beatIds": payload["beatIds"]}), application)
+
+
+@pytest.mark.parametrize("kind,ids", [("chapterMerge", ["c1"]), ("chapterMerge", ["c1", "c1"]), ("chapterMerge", ["c1", 2]), ("chapterMerge", "c1,c2"), ("chapterMerge", ["c1", "c3"]), ("beatMerge", ["b1"]), ("beatMerge", ["b1", "b1"]), ("beatMerge", ["b1", 2]), ("beatMerge", "b1,b2"), ("beatMerge", ["b1", "b3"])])
+def test_merge_application_ids_list_rules(seeded: Path, kind: str, ids: Any) -> None:
+    is_chapter = kind == "chapterMerge"
+    application = _chapter_merge_application(ids) if is_chapter else _beat_merge_application(ids)
+    proposal = "chapter.merge" if is_chapter else "beat.merge"
+    field = "chapterIds" if is_chapter else "beatIds"
+    keep = "c2" if is_chapter else "b2"
+    payload = {field: ids, "keepChapterId" if is_chapter else "keepBeatId": keep}
+    _assert_application_rejected(seeded, _merge_item(seeded, proposal, payload, {field: ids}), application)
+
+
+def test_chapter_merge_application_structure_ids(seeded: Path) -> None:
+    payload = {"chapterIds": ["c1", "c2"], "keepChapterId": "c2"}
+    for mutate in (lambda app: app["before"].update(chapters=list(reversed(app["before"]["chapters"]))), lambda app: app["before"].update(chapters=app["before"]["chapters"][:1]), lambda app: app["after"].update(chapters=_chapter_merge_structure(["c1", "c2"])["chapters"])):
+        application = _chapter_merge_application()
+        mutate(application)
+        _assert_application_rejected(seeded, _merge_item(seeded, "chapter.merge", payload, {"chapterIds": payload["chapterIds"]}), application)
+
+
+def test_beat_merge_application_structure_ids(seeded: Path) -> None:
+    payload = {"beatIds": ["b1", "b2"], "keepBeatId": "b2"}
+    for mutate in (lambda app: app["before"].update(beats=app["before"]["beats"][:1]), lambda app: app["after"].update(beats=[]), lambda app: app["after"].update(beats=_beat_merge_structure(["b1", "b2"])["beats"])):
+        application = _beat_merge_application()
+        mutate(application)
+        _assert_application_rejected(seeded, _merge_item(seeded, "beat.merge", payload, {"beatIds": payload["beatIds"]}), application)
+
+
+def test_chapter_merge_adoption_binds_order(seeded: Path) -> None:
+    payload = {"chapterIds": ["c1", "c2"], "keepChapterId": "c2"}
+    application = _chapter_merge_application(["c2", "c1"])
+    _assert_application_rejected(seeded, _merge_item(seeded, "chapter.merge", payload, {"chapterIds": payload["chapterIds"]}), application)
+
+
+def test_chapter_merge_adoption_binds_payload(seeded: Path) -> None:
+    payload = {"chapterIds": ["c1", "c2"], "keepChapterId": "c2"}
+    _assert_application_rejected(seeded, _merge_item(seeded, "chapter.merge", payload, {"chapterIds": payload["chapterIds"]}), _chapter_merge_application(keep_chapter_id="c1"))
+    application = _chapter_merge_application()
+    application["before"]["chapters"][0]["text"] = "改过的 before"
+    item = _merge_item(seeded, "chapter.merge", payload, {"chapterIds": payload["chapterIds"]})
+    assert update_status(seeded, item["id"], "adopted", application)["status"] == "adopted"
+
+
+def test_beat_merge_adoption_binds_payload(seeded: Path) -> None:
+    payload = {"beatIds": ["b1", "b2"], "keepBeatId": "b2"}
+    _assert_application_rejected(seeded, _merge_item(seeded, "beat.merge", payload, {"beatIds": payload["beatIds"]}), _beat_merge_application(["b2", "b1"]))
+    _assert_application_rejected(seeded, _merge_item(seeded, "beat.merge", payload, {"beatIds": payload["beatIds"]}), _beat_merge_application(keep_beat_id="b1"))
+    application = _beat_merge_application()
+    application["before"]["beats"][0]["title"] = "改过的 before"
+    item = _merge_item(seeded, "beat.merge", payload, {"beatIds": payload["beatIds"]})
+    assert update_status(seeded, item["id"], "adopted", application)["status"] == "adopted"
+
+
+def test_merge_application_on_wrong_proposal_kind_is_rejected(seeded: Path) -> None:
+    cases: list[tuple[dict[str, Any], str, dict[str, Any], dict[str, Any]]] = [(_chapter_merge_application(), "beat.merge", {"beatIds": ["c1", "c2"]}, {"chapterIds": ["c1", "c2"], "keepChapterId": "c2"}), (_beat_merge_application(), "chapter.merge", {"chapterIds": ["b1", "b2"]}, {"beatIds": ["b1", "b2"], "keepBeatId": "b2"}), (_chapter_merge_application(), "chapter.split", {"chapterId": "c1"}, {"chapterIds": ["c1", "c2"], "keepChapterId": "c2"})]
+    for application, proposal, target, payload in cases:
+        _assert_application_rejected(seeded, _merge_item(seeded, proposal, payload, target), application)
+
+
+def test_merge_proposals_group_by_ordered_ids(seeded: Path) -> None:
+    cases: list[tuple[str, dict[str, Any]]] = [("chapter.merge", {"chapterIds": ["c1", "c2"], "ignored": 1}), ("chapter.merge", {"chapterIds": ["c1", "c2"], "ignored": 2}), ("chapter.merge", {"chapterIds": ["c2", "c1"]}), ("beat.merge", {"beatIds": ["b1", "b2"], "ignored": 1}), ("beat.merge", {"beatIds": ["b1", "b2"], "ignored": 2}), ("beat.merge", {"beatIds": ["b2", "b1"]})]
+    items = [_merge_item(seeded, kind, {}, target) for kind, target in cases]
+    assert items[0]["variantGroup"] == items[1]["variantGroup"] != items[2]["variantGroup"]
+    assert items[3]["variantGroup"] == items[4]["variantGroup"] != items[5]["variantGroup"]

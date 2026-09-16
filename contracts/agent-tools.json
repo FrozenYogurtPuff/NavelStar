@@ -189,5 +189,17 @@
     "beat_id",
     "range_text",
     "rationale"
+  ],
+  "propose_chapter_split": [
+    "chapter_id",
+    "at_text",
+    "new_title",
+    "rationale"
+  ],
+  "propose_beat_split": [
+    "beat_id",
+    "at_text",
+    "new_title",
+    "rationale"
   ]
 }

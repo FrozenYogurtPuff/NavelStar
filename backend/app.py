@@ -43,7 +43,7 @@ from .cards import (
     update_relation,
     write_card_text,
 )
-from .change_set import ChangeApplicationError, ChangeStatus, revert_status
+from .change_set import ChangeApplicationError, ChangeStatus, PayloadNotEditable, revert_status
 from .collab import InvalidCollaborationHistoryError, load_thread
 from .history import (
     SERVER_LABEL_SOURCES,
@@ -71,6 +71,7 @@ from .manuscript import (
     update_chapter,
 )
 from .manuscript_export import export_manuscript_text
+from .manuscript_structure import merge_beats, merge_chapters, split_beat, split_chapter
 from .materials import (
     MaterialConstraintError,
     create_material,
@@ -111,12 +112,14 @@ from .plan_request_models import (
 )
 from .response_models import (
     BeatDeletionResponse,
+    BeatStructureChange,
     CardExistenceImpact,
     CascadeDeletionResponse,
     ChangeItemView,
     ChangeSetView,
     ChapterCascadeDeletionResponse,
     ChapterDeleteImpact,
+    ChapterStructureChange,
     CollaborationSettingsResponse,
     ConceptDeleteImpact,
     DeleteImpact,
@@ -133,6 +136,7 @@ from .response_models import (
     RelationDeletionResponse,
     ResponseModel,
     RestoreRemovedResponse,
+    RestoreStructureResponse,
     RevisionResponse,
     SearchResults,
     SemanticSearchResults,
@@ -189,6 +193,28 @@ class PackageNameBody(StrictRequest):
 
 class WorksRootBody(StrictRequest):
     worksRoot: str
+
+
+class ChapterSplitBody(StrictRequest):
+    newChapterId: str
+    offset: int
+    newTitle: str
+
+
+class ChapterMergeBody(StrictRequest):
+    chapterIds: list[str]
+    keepChapterId: str
+
+
+class BeatSplitBody(StrictRequest):
+    newBeatId: str
+    offset: int
+    newTitle: str
+
+
+class BeatMergeBody(StrictRequest):
+    beatIds: list[str]
+    keepBeatId: str
 
 
 class ChapterCreate(StrictRequest):
@@ -545,7 +571,7 @@ async def history_write_guard(request: Request) -> None:
     timezone and travel can produce surprising duplicate/missing local days.
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.endswith(("/restore-removed", "/revert")):
+    if request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert")):
         # These collaboration-only actions must not create work history.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
         return
@@ -1142,15 +1168,52 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             return conflict
         return {"revision": revision, "restored": restored}
 
+    @app.post("/change-items/{item_id}/restore-structure", response_model=None, responses={200: {"model": RestoreStructureResponse}})
+    def post_restore_structure(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        from .change_set import get_item
+        from .manuscript_structure import (
+            StructureModified,
+            restore_beat_split,
+            restore_chapter_split,
+        )
+
+        selected = str(selected_package(package))
+        item = get_item(selected, item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="change item not found")
+        if item["status"] == "reverted":
+            return JSONResponse(status_code=409, content={"error": "already_reverted", "detail": "already_reverted"})
+        if item["status"] != "adopted":
+            return JSONResponse(status_code=409, content={"error": "not_adopted", "detail": "not_adopted"})
+        application = item.get("application")
+        if not isinstance(application, dict):
+            return JSONResponse(status_code=409, content={"error": "no_application", "detail": "no_application"})
+        kind = application.get("kind")
+        if kind not in {"chapterSplit", "beatSplit"}:
+            return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "unsupported_kind"})
+        try:
+            if kind == "beatSplit":
+                return restore_beat_split(selected, application)
+            return restore_chapter_split(selected, application)
+        except RuntimeError as exc:
+            return JSONResponse(status_code=500, content={"error": "internal_server_error", "detail": str(exc)})
+        except StructureModified as exc:
+            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
+
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_payload(
         item_id: str, body: ChangePayloadBody, package: str | None = None
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | JSONResponse:
         from .change_set import update_payload
         try:
             return update_payload(str(selected_package(package)), item_id, body.payload)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
+        except PayloadNotEditable as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"error": "payload_not_editable", "detail": str(exc)},
+            )
 
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(
@@ -1247,6 +1310,22 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.post("/chapters", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_chapter(body: ChapterCreate, package: str | None = None) -> dict[str, int]:
         return create_chapter(str(selected_package(package)), body.model_dump())
+
+    @app.post("/chapters/merge", response_model=None, responses={200: {"model": ChapterStructureChange}})
+    def post_chapter_merge(body: ChapterMergeBody, package: str | None = None) -> dict[str, Any]:
+        return merge_chapters(str(selected_package(package)), body.chapterIds, body.keepChapterId)
+
+    @app.post("/chapters/{chapter_id}/split", response_model=None, responses={200: {"model": ChapterStructureChange}})
+    def post_chapter_split(chapter_id: str, body: ChapterSplitBody, package: str | None = None) -> dict[str, Any]:
+        return split_chapter(str(selected_package(package)), chapter_id, body.offset, body.newChapterId, body.newTitle)
+
+    @app.post("/beats/merge", response_model=None, responses={200: {"model": BeatStructureChange}})
+    def post_beat_merge(body: BeatMergeBody, package: str | None = None) -> dict[str, Any]:
+        return merge_beats(str(selected_package(package)), body.beatIds, body.keepBeatId)
+
+    @app.post("/beats/{beat_id}/split", response_model=None, responses={200: {"model": BeatStructureChange}})
+    def post_beat_split(beat_id: str, body: BeatSplitBody, package: str | None = None) -> dict[str, Any]:
+        return split_beat(str(selected_package(package)), beat_id, body.offset, body.newBeatId, body.newTitle)
 
     @app.get("/chapters/{chapter_id}/delete-impact", response_model=None, responses={200: {"model": ChapterDeleteImpact}})
     def get_chapter_delete_impact(chapter_id: str, package: str | None = None) -> dict[str, int]:

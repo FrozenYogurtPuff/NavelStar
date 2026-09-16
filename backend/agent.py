@@ -17,10 +17,12 @@ from .agent_tools import (
     propose_beat_move,
     propose_beat_range,
     propose_beat_remove,
+    propose_beat_split,
     propose_chapter_add,
     propose_chapter_move,
     propose_chapter_remove,
     propose_chapter_rename,
+    propose_chapter_split,
     propose_description_change,
     propose_material_add,
     propose_material_edit,
@@ -119,8 +121,10 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_chapter_move_tool, name="propose_chapter_move")
     target.tool(propose_chapter_add_tool, name="propose_chapter_add")
     target.tool(propose_chapter_remove_tool, name="propose_chapter_remove")
+    target.tool(propose_chapter_split_tool, name="propose_chapter_split")
     target.tool(propose_beat_add_tool, name="propose_beat_add")
     target.tool(propose_beat_remove_tool, name="propose_beat_remove")
+    target.tool(propose_beat_split_tool, name="propose_beat_split")
     target.tool(propose_beat_move_tool, name="propose_beat_move")
     target.tool(propose_beat_range_tool, name="propose_beat_range")
     target.tool(propose_material_edit_tool, name="propose_material_edit")
@@ -358,6 +362,26 @@ def propose_chapter_rename_tool(ctx: RunContext[AgentDeps], chapter_id: str, tit
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_chapter_rename", args, result)
+
+
+def propose_chapter_split_tool(ctx: RunContext[AgentDeps], chapter_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
+    """提议从正文中的唯一文字处拆出新章。"""
+    args = {"chapter_id": chapter_id, "at_text": at_text, "new_title": new_title, "rationale": rationale}
+    try:
+        result = propose_chapter_split(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, at_text, new_title, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_chapter_split", args, result)
+
+
+def propose_beat_split_tool(ctx: RunContext[AgentDeps], beat_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
+    """提议从正文中的唯一段首处拆出新节拍。"""
+    args = {"beat_id": beat_id, "at_text": at_text, "new_title": new_title, "rationale": rationale}
+    try:
+        result = propose_beat_split(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, beat_id, at_text, new_title, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_beat_split", args, result)
 
 
 def propose_chapter_remove_tool(ctx: RunContext[AgentDeps], chapter_id: str, rationale: str) -> dict[str, Any]:

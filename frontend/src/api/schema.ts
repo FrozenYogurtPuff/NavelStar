@@ -629,6 +629,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/change-items/{item_id}/restore-structure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Restore Structure */
+        post: operations["post_restore_structure_change_items__item_id__restore_structure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/change-items/{item_id}/payload": {
         parameters: {
             query?: never;
@@ -934,6 +951,74 @@ export interface paths {
         put?: never;
         /** Post Chapter */
         post: operations["post_chapter_chapters_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chapters/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Chapter Merge */
+        post: operations["post_chapter_merge_chapters_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/chapters/{chapter_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Chapter Split */
+        post: operations["post_chapter_split_chapters__chapter_id__split_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/beats/merge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Beat Merge */
+        post: operations["post_beat_merge_beats_merge_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/beats/{beat_id}/split": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Beat Split */
+        post: operations["post_beat_split_beats__beat_id__split_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -1546,6 +1631,13 @@ export interface components {
             /** Tombstoneid */
             tombstoneId?: string | null;
         };
+        /** BeatMergeBody */
+        BeatMergeBody: {
+            /** Beatids */
+            beatIds: string[];
+            /** Keepbeatid */
+            keepBeatId: string;
+        };
         /** BeatOrder */
         BeatOrder: {
             /** Beatids */
@@ -1577,6 +1669,50 @@ export interface components {
         BeatRanges: {
             /** Ranges */
             ranges: components["schemas"]["BeatRangeUpdate"][];
+        };
+        /** BeatRow */
+        BeatRow: {
+            /** Id */
+            id: string;
+            /** Chapterid */
+            chapterId: string;
+            /** Position */
+            position: number;
+            /** Title */
+            title: string;
+            /** Rangestart */
+            rangeStart: number | null;
+            /** Rangeend */
+            rangeEnd: number | null;
+            /** Color */
+            color: string;
+            /** Tailfollowing */
+            tailFollowing: boolean;
+        };
+        /** BeatSplitBody */
+        BeatSplitBody: {
+            /** Newbeatid */
+            newBeatId: string;
+            /** Offset */
+            offset: number;
+            /** Newtitle */
+            newTitle: string;
+        };
+        /** BeatStructure */
+        BeatStructure: {
+            /** Chapterid */
+            chapterId: string;
+            /** Beats */
+            beats: components["schemas"]["BeatRow"][];
+            /** Textrefs */
+            textRefs: components["schemas"]["TextRefRow"][];
+        };
+        /** BeatStructureChange */
+        BeatStructureChange: {
+            /** Revision */
+            revision: number;
+            before: components["schemas"]["BeatStructure"];
+            after: components["schemas"]["BeatStructure"];
         };
         /** BeatTextRange */
         BeatTextRange: {
@@ -1830,10 +1966,63 @@ export interface components {
             /** Orderedsiblingids */
             orderedSiblingIds: string[];
         };
+        /** ChapterMergeBody */
+        ChapterMergeBody: {
+            /** Chapterids */
+            chapterIds: string[];
+            /** Keepchapterid */
+            keepChapterId: string;
+        };
         /** ChapterPatch */
         ChapterPatch: {
             /** Title */
             title?: string | null;
+        };
+        /** ChapterRow */
+        ChapterRow: {
+            /** Id */
+            id: string;
+            /** Volumeid */
+            volumeId: string | null;
+            /** Position */
+            position: number;
+            /** Title */
+            title: string;
+            /** Text */
+            text: string;
+            /** Outline */
+            outline: string;
+            /** Timepointid */
+            timePointId: string | null;
+        };
+        /** ChapterSplitBody */
+        ChapterSplitBody: {
+            /** Newchapterid */
+            newChapterId: string;
+            /** Offset */
+            offset: number;
+            /** Newtitle */
+            newTitle: string;
+        };
+        /** ChapterStructure */
+        ChapterStructure: {
+            /** Volumeid */
+            volumeId: string | null;
+            /** Siblings */
+            siblings: string[];
+            /** Chapters */
+            chapters: components["schemas"]["ChapterRow"][];
+            /** Beats */
+            beats: components["schemas"]["BeatRow"][];
+            /** Textrefs */
+            textRefs: components["schemas"]["TextRefRow"][];
+        };
+        /** ChapterStructureChange */
+        ChapterStructureChange: {
+            /** Revision */
+            revision: number;
+            before: components["schemas"]["ChapterStructure"];
+            after: components["schemas"]["ChapterStructure"];
         };
         /** Cleared */
         Cleared: {
@@ -2406,6 +2595,13 @@ export interface components {
             revision: number;
             restored: components["schemas"]["RestoredRows"];
         };
+        /** RestoreStructureResponse */
+        RestoreStructureResponse: {
+            /** Revision */
+            revision: number;
+            /** Restored */
+            restored: components["schemas"]["ChapterStructure"] | components["schemas"]["BeatStructure"];
+        };
         /** RestoredBeat */
         RestoredBeat: {
             /** Id */
@@ -2672,6 +2868,25 @@ export interface components {
             to?: components["schemas"]["NarrativePoint-Input"] | null;
             /** Timepointid */
             timePointId?: string | null;
+        };
+        /** TextRefRow */
+        TextRefRow: {
+            /** Id */
+            id: string;
+            /** Nodeid */
+            nodeId: string;
+            /** Position */
+            position: number;
+            /** Fromchapterid */
+            fromChapterId: string;
+            /** Frombeatid */
+            fromBeatId: string | null;
+            /** Tochapterid */
+            toChapterId: string;
+            /** Tobeatid */
+            toBeatId: string | null;
+            /** Timepointid */
+            timePointId: string | null;
         };
         /** ThreadEntry */
         ThreadEntry: {
@@ -4226,6 +4441,39 @@ export interface operations {
             };
         };
     };
+    post_restore_structure_change_items__item_id__restore_structure_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreStructureResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     patch_change_item_payload_change_items__item_id__payload_patch: {
         parameters: {
             query?: {
@@ -5023,6 +5271,150 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_chapter_merge_chapters_merge_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterMergeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterStructureChange"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_chapter_split_chapters__chapter_id__split_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                chapter_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ChapterSplitBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChapterStructureChange"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_beat_merge_beats_merge_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BeatMergeBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BeatStructureChange"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_beat_split_beats__beat_id__split_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                beat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BeatSplitBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BeatStructureChange"];
                 };
             };
             /** @description Validation Error */
