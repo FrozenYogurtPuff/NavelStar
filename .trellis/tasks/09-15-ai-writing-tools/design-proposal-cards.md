@@ -1,7 +1,8 @@
 # 协作栏还不认得的 15 类提议 —— 前端设计稿
 
 > 只写设计，不写代码。归属 `.trellis/tasks/09-15-ai-writing-tools`（PRD 的 E2 / E3 / C1 三条）。
-> 基线：分支 `collab-sidebar-d`，HEAD `a631c17`。合同正文是 `design.md` §6.1（十二类）与 §5（C1 守则）；本稿不改合同，只写「前端怎么接」。
+> 基线：分支 `collab-sidebar-d`，HEAD `a631c17`（r1 改稿时工具分支已到 `b360e52`）。合同正文是 `design.md` §6.1（十二类）与 §5（C1 守则）。
+> **r1（CONTROL 审阅后）改了 7 处**：§3.1 补合同原话与推翻理由、§1.3 / §2 / §10 跟上工具分支、§2.1 两类删除的 base、§7.1 加合同 JSON 与 S0、测试名改成本仓库的中文写法、§9 收到 1 条、§8 写清依赖。
 > 开工顺序由 CONTROL 跟作者确认；`implement.md` 第 3 行原写「前端等协作栏合 main 再做」。
 
 ---
@@ -66,14 +67,18 @@
 写入口也齐：`POST /chapters`（`app.py:1247`，`ChapterCreate` 的 `text` / `outline` 已按 `design.md §6.1.8` 第 17 条写成 `X | None = None`，`app.py:191`）、`PATCH /chapters/{id}`（`:1263`）、`PUT /chapters/{id}/location`（`:1269`）、`DELETE /chapters/{id}?tombstone=1`（`:1255`）、`POST /chapters/{id}/beats`（`:1291`）、`PATCH /beats/{id}`（`:1297`）、`DELETE /beats/{id}?tombstone=1`（`:1303`）、`PUT /chapters/{id}/beats/order`（`:1311`）、`POST` / `PATCH` / `DELETE /materials`（`:1227` / `:1231` / `:1235`）、`POST` / `PATCH` / `DELETE /writing-rules`（`:1215` / `:1219` / `:1223`）。
 `create_beat` 已经是「插入并顺延」（`manuscript.py:309`，`:325` 那段停车位重编号）。两个删除的回包都已带 `tombstoneId`（`response_models.py:470` / `:474`），墓碑的 capture / validate / restore 章与节拍都在（`tombstone.py:140` / `:283` / `:531`，`:171` / `:347` / `:573`），`restore-removed` 的白名单已含这两类（`app.py:1119`）。
 
-**本分支上还没有的 4 类**（只读看过 `ai-writing-tools`，不合、不 cherry-pick）：
+**本分支上还没有的 4 类**（只读看过 `ai-writing-tools`，不合、不 cherry-pick；下面按工具分支 `b360e52` 那一刻的状态写）：
 
-- `chapter.split` / `beat.split`：提议工具、application kind、分组、`restore-structure` 都在那条分支上（`9ffd4c9`、`775aaa2`、`ec3985c`、`d949219`），本分支一行没有。
-- `chapter.merge` / `beat.merge`：**只有写入口**（`03cea2f`、`7927444`）。那条分支的 `_APPLICATION_KINDS`、`APPLICATION_TO_PROPOSAL_KIND`、`append_item` 的分组里都**没有** merge 两类，提议工具和撤回也没交。
+| 类 | 工具分支上有什么 | 还缺什么 |
+| --- | --- | --- |
+| `chapter.split` / `beat.split` | 提议工具（`agent_tools.py:955` / `:975`）、application 闭集与绑定、分组、写入口、`restore-structure`（`app.py:1163`） | 只缺「合进本分支」这一下 |
+| `chapter.merge` / `beat.merge` | 写入口（`03cea2f`、`7927444`）；**采纳校验已交**（`b360e52`）：提议 kind 闭集 `change_set.py:27` / `:33`、分组 `:258` / `:260`、`_APPLICATION_KINDS` `:356`、`fields` `:514` / `:516`、类型检查 `:601` / `:623`、`APPLICATION_TO_PROPOSAL_KIND` `:645`、采纳绑定 `:675` / `:681` | **两个提议工具（T5-6d）**：`agent.py` 里查不到 `propose_chapter_merge` / `propose_beat_merge`；**合并的撤回（T5-6e）**：`restore-structure` 的白名单今天是 `{"chapterSplit", "beatSplit"}`，不收 merge 两类 |
+
+CONTROL 在游离树里核过 `b360e52`（后端 1131、变异 18/18）。上表的「有什么 / 缺什么」是我在工具分支上逐处 grep 过的。
 
 ### 1.4 前端这一侧缺的不是判定，是写入口
 
-判定层缺表是明的（1.2）。**没那么明的是：这 11 类里有一多半，前端今天根本没有能用的写法。**
+判定层缺表是明的（1.2）。**没那么明的是：这 11 类里有一多半，前端今天没有能用的写法。**
 
 `writes.ts` 抬头有一张账，记着「服务端有、这一端故意没接」的路由（`frontend/src/api/writes.ts:49` 起）。`:56` 那一行原话：
 
@@ -109,27 +114,27 @@
 ## 2. 逐类表（15 行）
 
 列的意思：**卡**＝卡上那一行标题 + 前后怎么摆；**采纳**＝调哪个写入口 ← 请求体每格从哪儿来；**记录**＝采纳记录（驼峰 kind）；**撤回**＝判什么 → 调哪个；**组**＝`group_target`（`change_set.py:224–236`）。
-每一类的细则在 §2.1 起，按同样的编号。**id 一律用 payload 里后端铸好的，前端不重铸**（`design.md §10`）。**页边卡与侧栏是同一个组件**（`VariantAWrite.tsx:1992`），所以「卡上写什么」这一列两处通用，不另列。
+每一类的细则在 §2.1，按同样的编号。**id 一律用 payload 里后端铸好的，前端不重铸**（`design.md §10`）。**页边卡与侧栏是同一个组件**（`VariantAWrite.tsx:1992`），所以「卡上写什么」这一列两处通用，不另列。
 
 | # | kind | 卡 | 采纳 | 记录 | 撤回 | 组 |
 | --- | --- | --- | --- | --- | --- | --- |
 | 1 | `chapter.rename` | 改章名 ·〈章〉；「章名」一行，旧 → 新 | `PATCH /chapters/{chapterId}` ← `{title: payload.title}` | `chapterRename` | 章在且现名 == `after.title` → 同一入口写 `before.title` | `{chapterId}` |
 | 2 | `chapter.move` | 挪章 ·〈章〉；「所在卷」「排在谁后面」两行 | `PUT /chapters/{chapterId}/location` ← `{volumeId: payload.volumeId, orderedSiblingIds}`（由 `afterId` 现算） | `chapterMove` | 章在、现卷 == `after.volumeId`、目标组顺序 == `after.siblings`（跨组再比原组）→ 同一入口写 `before` | `{chapterId}` |
 | 3 | `chapter.add` | 新添一章 ·〈卷〉；「章名」「正文」「章纲」「排在谁后面」四行，前一侧空 | `POST /chapters` ← `{id: payload.chapterId, volumeId, position（afterId→槽号）, title, text, outline}` | `chapterAdd` | 章在、四格全等、没钉时刻、没节拍、没引用 → `DELETE /chapters/{id}`（不带墓碑） | `{volumeId, 折空白后的 title}` |
-| 4 | `chapter.remove` | 删章 ·〈章〉；一行「整章 → 删除」+ 连带几项（现查 delete-impact） | `DELETE /chapters/{chapterId}?tombstone=1` | `chapterRemove` | 读墓碑判（§5.3）→ `POST /change-items/{id}/restore-removed` | `{chapterId}` |
+| 4 | `chapter.remove` | 删章 ·〈章名，取自 base〉；一行「整章 → 删除」+ 连带几项（现查 delete-impact） | `DELETE /chapters/{chapterId}?tombstone=1` | `chapterRemove` | 读墓碑判（§5.3）→ `POST /change-items/{id}/restore-removed` | `{chapterId}` |
 | 5 | `chapter.split` | **一张卡摆完整前后结构**（§4） | `POST /chapters/{chapterId}/split` ← `{newChapterId, offset, newTitle}` | `chapterSplit` | 现状结构 == `after` → `restore-structure` | `{chapterId}` |
-| 6 | `chapter.merge` | **一张卡摆完整前后结构**（§4） | `POST /chapters/merge` ← `{chapterIds, keepChapterId}` | `chapterMerge` | 同 5 | `{chapterIds}`（有序） |
+| 6 | `chapter.merge` | **一张卡摆完整前后结构**（§4） | `POST /chapters/merge` ← `{chapterIds, keepChapterId}` | `chapterMerge` | 同 5（**后端的 `restore-structure` 还不收 merge**，见 1.3） | `{chapterIds}`（有序） |
 | 7 | `beat.add` | 新添节拍 · 在〈章〉；「节拍名」「范围」「排在谁后面」「颜色」「跟着正文长」五行 | `POST /chapters/{chapterId}/beats` ← `BeatBody{id: payload.beatId, position（afterId→槽号）, title, range, color, tailFollowing}` | `beatAdd` | 节拍在本章、五格全等、没有引用指着它 → `DELETE /beats/{id}`（不带墓碑） | `{chapterId, 折空白后的 title}` |
-| 8 | `beat.remove` | 删节拍 ·〈节拍〉；一行「整条 → 删除」 | `DELETE /beats/{beatId}?tombstone=1` | `beatRemove` | 读墓碑判（§5.3）→ `restore-removed` | `{beatId}` |
+| 8 | `beat.remove` | 删节拍 ·〈节拍名，取自 base〉；一行「整条 → 删除」 | `DELETE /beats/{beatId}?tombstone=1` | `beatRemove` | 读墓碑判（§5.3）→ `restore-removed` | `{beatId}` |
 | 9 | `beat.move` | 挪节拍 ·〈节拍〉；「排在谁后面」一行 | `PUT /chapters/{chapterId}/beats/order` ← `{beatIds}`（现有顺序去掉它再插在 `afterId` 后） | `beatMove` | 章在且本章顺序 == `after.siblings` → 同一入口写 `before.siblings` | `{beatId}` |
 | 10 | `beat.range` | 改节拍范围 ·〈节拍〉；「范围」一行，旧 → 新（用正文前 8 字，不印数字） | `PATCH /beats/{beatId}` ← `{range: null 或 {start, end}}` | `beatRange` | 节拍在、现范围 == `after`、`before` 非空时仍落得下且不重叠 → 同一入口写 `before` | `{beatId}` |
 | 11 | `beat.split` | **一张卡摆完整前后结构**（§4） | `POST /beats/{beatId}/split` ← `{newBeatId, offset, newTitle}` | `beatSplit` | 同 5 | `{beatId}` |
-| 12 | `beat.merge` | **一张卡摆完整前后结构**（§4） | `POST /beats/merge` ← `{beatIds, keepBeatId}` | `beatMerge` | 同 5 | `{beatIds}`（有序） |
+| 12 | `beat.merge` | **一张卡摆完整前后结构**（§4） | `POST /beats/merge` ← `{beatIds, keepBeatId}` | `beatMerge` | 同 6 | `{beatIds}`（有序） |
 | 13 | `material.edit` | 改资料卡 ·〈卡〉；只摆真的要改的那几行（正文 / 使用提示） | `PATCH /materials/{materialId}` ← `payload.after`（只含要改的键） | `materialEdit` | 卡在且各键现值 == `after` → 同一入口写 `before` 的对应键 | `{materialId, fields}` |
 | 14 | `material.add` | 新资料卡；「标题」「正文」「使用提示」「排在谁后面」四行，前一侧空 | `POST /materials` ← `{id: payload.materialId, position（afterId→槽号）, title, useWhen, body}` | `materialAdd` | 卡在且四格全等 → `DELETE /materials/{id}` | `{折空白后的 title}` |
 | 15 | `writing.rule.add` | 加进写作守则；「守则」一行，前一侧空，摆全文 | `POST /writing-rules` ← `{text: payload.text, id: payload.ruleId, sourceChangeItemId: item.id}` | `writingRuleAdd` | 守则在、正文折空白后相等、仍启用 → `DELETE /writing-rules/{id}` | `{折空白后的 text}` |
 
-第 5、6、11、12 行**后端还没交**（1.3）：5 / 11 在 `ai-writing-tools` 上，6 / 12 只有写入口。这四行照 `design.md §6.1` 写，等后端合进来再做（§8 的 S7 / S8）。
+第 5、6、11、12 行的后端**还没进本分支**（1.3）：5 / 11 在 `ai-writing-tools` 上已经齐了，只等合；6 / 12 的写入口与采纳校验已交（`b360e52`），**还差两个提议工具与合并的撤回**。这四行照 `design.md §6.1` 写，等后端到位再做（§8 的 S7 / S8）。
 
 ### 2.1 逐类细则（只写表里放不下的）
 
@@ -138,7 +143,17 @@
 1. **`chapter.rename`** — payload `{chapterId, title}`（title 提议时已过 `normalize_chapter_title`），base `{title}`。采纳走 `session.renameChapter`（`session.tsx:2708`）；它自己会再规整一次，payload 已经是规整过的，所以是个空操作——这正是合同要的「写进去的字和 payload 一字不差」（`design.md §6.1.0` 标题那一段）。撤回写回的旧名本来就是存储值，同理不会被改。
 2. **`chapter.move`** — payload `{chapterId, volumeId, afterId}`，base `{volumeId, siblings}`。判定**不比 base**（别的兄弟挪过不妨碍这一笔落下），只判「章在、卷在、`afterId` 在目标组」——和 `landingExists`（`changeList.ts:802`）同一个形状，但**不许复用它**：那一个查的是 `work.timePoint`。这一族要自己的一份，理由和 `planLandingExists` 与它分家一字不差。
 3. **`chapter.add`** — 六格全比（后端绑定已经这么要求）。`afterId → position` 的换算和时刻族的 `slotFor`（`VariantAWrite.tsx` 里那一处）同构、但**按卷分组**，不复用。撤回要的「没节拍、没引用」两项，今天的 `UndoWork` 答不了 —— §3 加宽之后才答得了。
-4. **`chapter.remove`** — base 是 `{chapterId, siblings}`（`agent_tools.py:938`）。**这一处和合同对不上**：`design.md §6.1.1` 第 4 类 ③ 写的是 base `{title, volumeId}`（理由是「章删掉之后提议卡还要写得出是哪一章」）。实际交的是 siblings。按已交的后端为准，卡上那一行「是哪一章」只能靠 `payload.chapterId` 去查当前作品；章已经不在时查不到，就摆 id。**要不要回头把 base 改齐，是后端那边的事，不在这一单**——记在 §10。
+4. **`chapter.remove` 的 base 和合同对不上——已核实，定后端改回合同。**
+   - 合同（`design.md §6.1.1` 第 4 类 ③）：base `{title, volumeId}`，理由写在合同里——「章删掉之后，提议卡还要写得出是哪一章」。
+   - 后端实际交的（`agent_tools.py:938`）：`{chapterId, siblings}`。
+   - **没有测试钉着它**：全仓唯一一处给 `chapter.remove` 写 base 的测试是 `backend/tests/test_tombstone.py:996`，那是手搭一条 item、`base={}`，根本没走工具；`test_tombstone.py:1044–1050` 调了工具但只取 `["item"]` 比分组。所以这是**漏的，不是有意改的**。
+   - **定**（CONTROL）：后端改回合同（CONTROL 排给 be），前端**照合同的 base 设计**——卡上「删章 ·〈章名〉」那个名字取自 `base.title`，不从当前作品查（章已经删了就查不到）。
+5. **`chapter.split` / 6. `chapter.merge`** — 见 §4。
+8. **`beat.remove` 的 base 同一个毛病，一起改。**
+   - 合同（`design.md §6.1.1` 第 8 类 ③）：base `{chapterId, title}`。
+   - 后端实际交的（`agent_tools.py:946`）：`{chapterId, siblings}`——少了 `title`，多了 `siblings`。
+   - 同样没有测试钉着。处置同第 4 条：后端改回合同，卡上的节拍名取自 `base.title`。
+   - 另外 6 类（改章名、挪章、新添一章、新添节拍、挪节拍、改节拍范围）CONTROL 逐个比过，和合同一致；工具分支上拆章 / 拆节拍的 base 是 `preview.before`，也一致。**只有这两类删除是漏的。**
 7. **`beat.add`** — 八格全比。范围那两格在 payload 里是 `rangeStart` / `rangeEnd` 两个数，写入口收的是 `range: {start, end} | null`（`BeatBody`，`app.py:208`），中间要转一道。`drifted` 的判据多一条：范围非空时，它得**还落在本章当前正文里、且不和当前节拍重叠**。
 9. **`beat.move`** — 写入口要求 `beatIds` **恰好是本章全部节拍**（`reorder_beats`），所以请求体从当前作品现拼，不是从 payload 抄。
 10. **`beat.range`** — application **不带 `chapterId`**（`design.md §6.1.8` 第 1 条），撤回时按 `beatId` 从当前作品查所属章。
@@ -149,23 +164,32 @@
 
 ## 3. 共用件
 
-### 3.1 注册表加行：**新开第三种 `shape`，不进结构族**
+### 3.1 注册表加行：合同原写 `family: "manuscript"`，这一稿改成第三种 `shape`
 
-`ChangeKindSpec` 今天是两支（`changeList.ts` 的 `TextKindSpec` / `StructuralKindSpec`）。结构族那一支**强制**要 `merge` 和 `family: IdFamily`（`:1679`），而且有一道守卫：
+**合同原话**（`design.md §6.1.8` 第 14 条，原样引）：
 
-> `changeList.test.ts:2408`「covers every 结构族 row in the registry」——`changeKinds()` 里每一个 `shape === "structural"` 的 kind，`contracts/structural-change-cases.json` 里必须有它的用例。
+> 14. **合并视图不收这 12 类。**
+>     - `contracts/structural-change-cases.json` 是叠加多条待定结构提议的规格，前后端共读（`backend/tests/test_structural_change.py`、`frontend/src/changeList.test.ts`），这 12 类不进这张表。
+>     - T10 在 `CHANGE_KINDS`（`changeList.ts:1723`）登记这 12 行时新开 `family: "manuscript"`，`merge` 一律回 `{skip: "unrecognised"}`。
+>     - 章节结构提议的叠加画法留给 live mode 设计（design §7）。
 
-于是「把 15 行登记成结构族」和 `design.md §6.1.8` 第 14 条（**这 12 类不进 `structural-change-cases.json`，`merge` 一律回 `{skip:"unrecognised"}`**）是**直接冲突**的：登记了就要补 15+ 条用例，而那张表是前后端共读的（后端 `structural_change.py` 也读它），等于把这 15 类拖进另一套机器。
+**照这半句做会撞上一道守卫。** `family` 是 `StructuralKindSpec` 上的一格（`changeList.ts:1679`），也就是说「新开 `family: "manuscript"`」= 把这些行登记成 `shape: "structural"`。而结构族每加一行，`changeList.test.ts:2408`「covers every 结构族 row in the registry」就要求 `contracts/structural-change-cases.json` 里有它的用例：
 
-**定：新开第三种 `shape: "record"`**，只有 `assess` 和 `locate` 两件事，**没有 `merge`**。三条现成的路自然就对了：
+> `for (const { kind, shape } of changeKinds()) { if (shape === "structural") expect(kinds.has(kind)) … }`
 
-- `mergeChange`（`changeList.ts:1897`）本来就写着 `spec.shape !== "structural"` → `{ skip: "unrecognised" }`——**正是 §6.1.8 第 14 条要的那个结果**，一个字不用改。
+于是第 14 条自己的前半句（**这 12 类不进这张表**）和后半句（**登记成结构族**）互相打架：登记了就要补用例，补了就进了那张表，而那张表是前后端共读的（后端 `structural_change.py` 也读），等于把这些类拖进另一套机器。
+
+**定：新开第三种 `shape: "record"`**，只有 `assess` 和 `locate` 两件事，**没有 `merge`**、**没有 `family`**。第 14 条的**意图**（合并视图不收、`merge` 回 `{skip:"unrecognised"}`、不进合同表）三条全部达成，而且三条现成的路自然就对：
+
+- `mergeChange`（`changeList.ts:1897`）本来就写着 `spec.shape !== "structural"` → `{ skip: "unrecognised" }`——正是第 14 条要的那个结果，一个字不用改。
 - `changeList.test.ts:2408` 那道守卫只遍历 `shape === "structural"`，第三种不受它管，不必补合同用例。
-- `locate` 的驱动（`changeList.ts:2560`）分岔写的是 `if (spec.shape !== "structural") return spec.locate(...)`。第三种的 `locate` **一律回 `null`**：这 15 类不进合并视图（`design.md §6.1.8` 第 14 条），回 `null` 折叠层就记一条 skip，不抛。
+- `locate` 的驱动（`changeList.ts:2560`）分岔写的是 `if (spec.shape !== "structural") return spec.locate(...)`。第三种的 `locate` **一律回 `null`**：这些类不进合并视图，回 `null` 折叠层就记一条 skip，不抛。
 
-代价，说清楚：**这一族不能复用 `facesOf` / `renderValue` / `IdFamily` 那套渲染**（`changeList.ts:630`–`:690`），因为那三样都拿 `structuralFamily(kind)` 分岔，对第三种回 `null`。所以这一族的 `assess` 自己拼 `Fields`（`changeList.ts` 的 `FieldView` / `Fields`），拼好之后仍然回 `StructuralDetail`（`{of:"structural", before, after}`）——**面板那一头一个字都不用改**：`FieldRows`（`ChangeListPanel.tsx` 里那个组件）认的是 `Fields`，不认 kind。
+**代价，说清楚**：这一族不能复用 `facesOf` / `renderValue` / `IdFamily` / `NAME_FIELD` 那套渲染（`changeList.ts:630`–`:690`），因为那几样都拿 `structuralFamily(kind)` 分岔，对第三种回 `null`。所以这一族的 `assess` 自己拼 `Fields`（`changeList.ts` 的 `FieldView` / `Fields`），拼好之后仍然回 `StructuralDetail`（`{of:"structural", before, after}`）——**面板那一头一个字都不用改**：`FieldRows`（`ChangeListPanel.tsx` 里那个组件）认的是 `Fields`，不认 kind。换来的是 `merge` 那条线彻底不碰，合同表不动，后端 `structural_change.py` 不动。
 
-换来的是：`merge` 那条线彻底不碰，合同表不动，后端 `structural_change.py` 不动。
+**S1 那一笔同时改 `design.md §6.1.8` 第 14 条**：原句**划线保留**（被推翻的方案要留痕），后面写清改成了 `shape: "record"`、为什么（上面那道守卫）、以及意图三条如何仍然成立。**不许只删不留痕。**
+
+**还有一处要在第 14 条上说明**：合同第 14 条说的是 **12 类**（E2 那十二类）。这一稿管的是 **15 类**——多出 `material.edit`、`material.add`（E3）和 `writing.rule.add`（C1）。这三类同样不进合并视图、同样走第三种 `shape`，理由一样（payload 是几个字段一起说的一件事，叠加没有意义）。改第 14 条时把「12 类」一并改成「这 15 类」，并点明多出来的是哪三类。
 
 ### 3.2 三张表要加宽
 
@@ -173,7 +197,7 @@
 | --- | --- | --- |
 | `WorkText` | `changeList.ts:36`，拼在 `VariantAWrite.tsx:2090` | `chapter(id)`（标题 / 卷 / 同组顺序 / 有没有节拍与引用）、`beat(id)`（所属章 / 标题 / 范围 / 颜色 / 尾随 / 同章顺序）、`material(id)`、`writingRule(id)`。一律「查不到回 `undefined`」，照现有 `timePoint` / `planNode` 的写法 |
 | `UndoWork` | `changeList.ts:2880`，拼在 `VariantAWrite.tsx:2169` | 章那一格从 `Pick<Chapter,"id"\|"timePointId">` 放宽到带 `title` / `volumeId` / `position` / `beats`；加 `volumes`、`materials`、`writingRules` |
-| `Application` | `changeList.ts:2899`（联合）+ `:2984`（`parseApplication`） | 加 11 支（15 类里 4 类后端还没交）。键集合**逐字照 `change_set.py:377` 那张 `fields` 表**，不自己起名 |
+| `Application` | `changeList.ts:2899`（联合）+ `:2984`（`parseApplication`） | 加 11 支（15 类里 4 类后端还没进本分支）。键集合**逐字照 `change_set.py:377` 那张 `fields` 表**，不自己起名；核它的办法见 §7.1 与 S0 |
 
 数据不必新取：`planWork`（`session.tsx:1364`）本来就是整份 `Work`（`types.ts:416`），这两张表都是从它收窄出来的。
 
@@ -185,7 +209,7 @@
 
 id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题，`beatId` → 节拍名，`materialId` → 卡标题）；**翻不出来就把 id 原样摆出来，不回 `null`**——`null` 在这一层是「这一头没有」（排在最前 / 还没定范围），两件事不能混（理由与 `renderValue`，`changeList.ts:664`，一字不差）。
 
-**范围那一行不印数字。** 作者不读 UTF-16 偏移。摆法：拿范围去当前正文里切出前 8 个字，写成「从「夜色沉下来」起」；`null` 写「还没定范围」。（写法待作者定，§9 第 3 条。）
+**范围那一行不印数字**：拿范围去当前正文里切出前 8 个字，写成「从「夜色沉下来」起」；`null` 写「还没定范围」。这和「过程」里工具摘要的写法是同一种（`design.md §6.1.7` 的 `从「{range_text 前 8 字}」起`），作者在两处看到的是同一句话（§9「CONTROL 定」第 2 条）。
 
 ### 3.4 跟现有几族能共用多少
 
@@ -207,6 +231,8 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 
 **引用怎么让作者看懂**：结构里的 `textRefs` 不逐条摆。只在受影响时摆一行小字：「有 N 处对应正文跟着挪」。逐条明细留给侧栏——这和「主界面只画直接目标、完整级联在侧栏卡里看」是同一条（live mode `prd.md`）。
 
+**合并那两类的卡上多一句**：「撤回会把这几章拆回原样」（合节拍同理），挂在「撤回」那颗按钮旁边（§9「CONTROL 定」第 3 条）。
+
 **不做**：这四类不进合并视图（§3.1），所以没有「叠加预览」；也没有「改一改」（§3.4）。
 
 ---
@@ -219,9 +245,7 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 
 ### 5.1 逆写普通入口（6 类）
 
-`chapter.rename`、`chapter.move`、`beat.move`、`beat.range`、`material.edit`、（`writing.rule.add` 的「停用」不走这条，见 5.2）。
-
-判定→写，逐类见 §2 那张表的「撤回」列。一律**严格没变才撤**（D56），不做部分复原。
+`chapter.rename`、`chapter.move`、`beat.move`、`beat.range`、`material.edit`、以及 `writing.rule.add` 之外的都在这里。逐类的判定→写见 §2 那张表的「撤回」列。一律**严格没变才撤**（D56），不做部分复原。
 
 ### 5.2 删掉它（4 类新增）
 
@@ -251,7 +275,8 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 
 ### 5.4 交给后端复原结构（4 类拆 / 合）
 
-`chapter.split`、`chapter.merge`、`beat.split`、`beat.merge` → `POST /change-items/{id}/restore-structure`（`design.md §6.1.5`）。前端拿本地现状和 `application.after` 逐字比一遍决定亮不亮按钮，准的是后端那一道。**后端还没合进本分支**（1.3），这一族排在 S7 / S8。
+`chapter.split`、`chapter.merge`、`beat.split`、`beat.merge` → `POST /change-items/{id}/restore-structure`（`design.md §6.1.5`）。前端拿本地现状和 `application.after` 逐字比一遍决定亮不亮按钮，准的是后端那一道。
+**两类后端状态不同**：split 两类在工具分支上已经齐了，只等合；merge 两类的 `restore-structure` 白名单今天还是 `{"chapterSplit", "beatSplit"}`，**不收 merge**（1.3）。所以 S8 开工前先确认 T5-6e 交了。
 
 ### 5.5 失败怎么说
 
@@ -273,47 +298,64 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 
 ### 7.1 每一类至少两条
 
-放 `frontend/src/changeList.test.ts`（判定与记录）和 `frontend/src/agent/change-apply.test.tsx`（采纳 / 撤回走的通路）。名字固定：
+放 `frontend/src/changeList.test.ts`（判定与记录）和 `frontend/src/agent/change-apply.test.tsx`（采纳 / 撤回走的通路）。
 
-- **`test_<kind>_adopt_calls_the_right_write_with_exact_body`**：采纳一条，断言**走的是哪个写入口**、**请求体逐字段等于 payload 算出来的那些**（尤其 id == `payload` 里那个，不是新铸的）。
-- **`test_<kind>_undo_says_modified_when_touched`**：采纳之后把那一处改一个字，`assessUndo` 必须回 `modified`，卡上是「已经修改，无法撤回」且**没有按钮**。
+**名字照本仓库前端的写法**：`it("中文描述")`（例：`continuation.test.ts:38`「规则一：不在任何一条对话里，这一句另起一条」），不用 `test_snake_case`。每一类一个**固定前缀**方便 grep，前缀就用「过程」里那个中文工具名去掉「提议」两字（`toolNames.ts:51–62`）：改章名 / 挪章 / 新添一章 / 删章 / 拆章 / 合并章 / 新添节拍 / 删节拍 / 挪节拍 / 改节拍范围 / 拆节拍 / 合并节拍 / 改资料卡 / 新资料卡 / 加进写作守则。
+
+每类两条：
+
+- `it("<前缀> · 采纳：走 <入口>，请求体逐字段对", …)` —— 断言**走的是哪个写入口**、**请求体逐字段等于 payload 算出来的那些**（尤其 id == `payload` 里那个，不是新铸的）。
+- `it("<前缀> · 撤回：<那一处被改过> → 已经修改，无法撤回", …)` —— 采纳之后把那一处改一个字，`assessUndo` 必须回 `modified`，卡上是「已经修改，无法撤回」且**没有按钮**。
+
+例：`it("改章名 · 采纳：走 PATCH /chapters/{id}，请求体逐字段对", …)`、`it("改章名 · 撤回：采纳后改过一个字 → 已经修改，无法撤回", …)`。
 
 再加三条通用的：
 
-- **`test_all_fifteen_kinds_leave_unrecognised`**：15 个 kind 逐个过 `assess`，**一个都不许**是 `{outcome:"unrecognised"}`。这一条是「表少了一行」的唯一守卫（今天这件事没人守，见 1.2）。
-- **`test_application_shape_matches_backend_fields_table`**：15 个驼峰 kind 的键集合，逐个对着 `change_set.py:377` 那张 `fields` 表核。（口径：从后端合同读，不在前端抄一份名单——同 `toolNames.test.ts:22` 的做法。）
-- **`test_record_shape_never_merges`**：第三族每一个 kind 过 `mergeChange`，必须是 `{skip:"unrecognised"}`；过 `proposedText` 必须是 `null`（不摆「改一改」）。
+- `it("十五类一个都不许判成「我暂时不认识」", …)` —— 15 个 kind 逐个过 `assess`，**一个都不许**是 `{outcome:"unrecognised"}`。这一条是「表少了一行」的唯一守卫（今天这件事没人守，见 1.2）。
+- `it("采纳记录的键集合逐字等于后端合同", …)` —— 见下面 7.1.1。
+- `it("这一族既不进合并视图，也没有「改一改」", …)` —— 第三族每一个 kind 过 `mergeChange` 必须是 `{skip:"unrecognised"}`，过 `proposedText` 必须是 `null`。
+
+#### 7.1.1 这条测试今天写不出来，要先有一份合同 JSON
+
+原想照 `toolNames.test.ts:22`（「合同里的每一个工具都查得到中文名」）的办法，从后端合同读、前端一个名字都不抄。**但那条路今天不通**：`toolNames` 读的是 `contracts/agent-tools.json`，而采纳记录的键表只活在 `change_set.py` 的 Python 代码里（`_validate_application` 的 `fields`，`:377` 起）。核过：`contracts/` 下没有这份 JSON（目录里只有 `agent-tools` / `change-transform-cases` / `chapter-title-cases` / `context-list-golden` / `projection-golden` / `search-golden` / `structural-change-cases` / `txt-split-cases` 八份），`frontend/src/api/schema.ts` 里 `chapterRename` 是 **0 处**——生成的类型里也没有。
+
+所以要先有：
+
+- **`contracts/change-applications.json`**：每个驼峰 kind → 它的键集合。
+- **后端一条测试**断言这份 JSON 和 `_validate_application` 的 `fields` 表**逐字相等**（谁改了 Python 没改 JSON，红在后端）。
+
+这两样由 be 做，排在 S1 **之前**（§8 的 S0）。前端那条 `it("采纳记录的键集合逐字等于后端合同")` 读这份 JSON，**不在前端抄一份名单**。
 
 ### 7.2 新造的变异（24 条）
 
 做法照 `implement.md §2.1`：rsync 副本里改一处，锚点恰好命中一次；先跑本步测试，绿了再跑全量；每条记「改哪一处 → 改成什么 → 红在哪条测试」。**判据一律写成「让 X 发生，测试必须红」**。
 
-| # | 步 | 改哪一处 → 改成什么 | 必须红 |
+| # | 步 | 改哪一处 → 改成什么 | 必须红（测试名） |
 | --- | --- | --- | --- |
-| v1-1 | S1 | `CHANGE_KINDS` 里 `chapter.rename` 那一行删掉 | `test_all_fifteen_kinds_leave_unrecognised` |
-| v1-2 | S1 | `assessUndo` 的 `chapterRename` 分支里「现名 == `after.title`」换成 `true` | `test_chapter_rename_undo_says_modified_when_touched` |
-| v1-3 | S1 | `applicationOf` 的 `chapterRename` 支回 `null` | S1 的「采纳后卡上有撤回」那条 |
-| v1-4 | S1 | `WorkText` 新加的 `chapter(id)` 恒回 `undefined` | S1 的「章不在时判 missing」那条 |
-| v1-5 | S1 | `parseApplication` 的 `chapterRename` 支去掉 `after.title` 的类型检查 | `test_application_shape_matches_backend_fields_table` |
-| v2-1 | S2 | `material.edit` 采纳时把 `payload.after` 补全成两个键 | `test_material_edit_adopt_calls_the_right_write_with_exact_body` |
-| v2-2 | S2 | `writing.rule.add` 采纳时不发 `id`（让服务端自己铸） | `test_writing_rule_add_adopt_...`（断言请求体的 `id` == `payload.ruleId`） |
-| v2-3 | S2 | `writing.rule.add` 撤回判定里「折空白后相等」换成 `===` 原文比较 | S2 的「守则被作者改了空白仍撤得回」那条 |
-| v3-1 | S3 | `chapter.add` 采纳时用新铸的 id 发 `POST /chapters` | `test_chapter_add_adopt_...`（**继承变异 T5-2 第 1 条**） |
-| v3-2 | S3 | `chapter.add` 的 `afterId → position` 换算不按卷分组 | S3 的「插在别卷某章后面算不出槽号」那条 |
-| v3-3 | S3 | `material.add` 采纳时 `useWhen` 不发 | `test_material_add_adopt_...` 的 useWhen 那一例 |
-| v4-1 | S4 | `beat.add` 采纳时 `rangeStart`/`rangeEnd` 不转成 `range` 对象 | `test_beat_add_adopt_...` |
-| v4-2 | S4 | `beat.range` 的 drifted 判据里「仍落在本章正文里」那句删掉 | S4 的「正文被删短后改范围判 drifted」那条 |
-| v4-3 | S4 | `beat.range` 撤回只比 `rangeStart` | S4 的撤回测试（**继承变异 T5-3**） |
-| v5-1 | S5 | `chapter.move` 采纳时 `orderedSiblingIds` 只发挪动的那一章 | `test_chapter_move_adopt_...`（服务端 422 也算红，但断言要落在请求体上） |
-| v5-2 | S5 | `assessUndo` 的 `chapterMove` 分支里「目标组现在的顺序 == `after.siblings`」换成 `true` | S5 的 chapterMove 撤回测试（**继承变异 T5-1**） |
-| v5-3 | S5 | `beat.move` 撤回只比目标 id | S5 的 beatMove 撤回测试（**继承变异 T5-3**） |
-| v6-1 | S6 | `chapter.remove` 采纳时不带 `?tombstone=1` | S6 的「采纳后拿得到墓碑 id」那条 |
-| v6-2 | S6 | `isRestoreRemovedResponse` 里 `chapters` 那一组的验型删掉 | S6 的「复原回包缺章就不落地」那条 |
-| v6-3 | S6 | `applyRestored` 里引用那一段改成重编 `position` | S6 的「复原后引用位置逐行等于删前」那条 |
-| v6-4 | S6 | `chapter.add` / `beat.add` 撤回判定里「没挂节拍 / 引用」那道检查删掉 | S6 的撤回测试（**继承变异 T5-2 第 3 条**） |
-| v6-5 | S6 | `chapter.add` 撤回判定里 `text` 的比较删掉 | S6 的 chapterAdd 撤回测试（**继承变异 T5-2 第 2 条**） |
-| v7-1 | S7 | 拆章卡改成只画变了的那一章，不画整组 | S7 的「一张卡摆完整前后结构」那条 |
-| v8-1 | S8 | 合章撤回前的「现状 == `after`」比对换成 `true` | S8 的合章撤回测试 |
+| v1-1 | S1 | `CHANGE_KINDS` 里 `chapter.rename` 那一行删掉 | 「十五类一个都不许判成「我暂时不认识」」 |
+| v1-2 | S1 | `assessUndo` 的 `chapterRename` 分支里「现名 == `after.title`」换成 `true` | 「改章名 · 撤回：采纳后改过一个字 → 已经修改，无法撤回」 |
+| v1-3 | S1 | `applicationOf` 的 `chapterRename` 支回 `null` | 「改章名 · 采纳后卡上有「撤回」」 |
+| v1-4 | S1 | `WorkText` 新加的 `chapter(id)` 恒回 `undefined` | 「改章名 · 章已经不在 → 目标已经找不到」 |
+| v1-5 | S1 | `parseApplication` 的 `chapterRename` 支去掉 `after.title` 的类型检查 | 「采纳记录的键集合逐字等于后端合同」 |
+| v2-1 | S2 | `material.edit` 采纳时把 `payload.after` 补全成两个键 | 「改资料卡 · 采纳：走 PATCH /materials/{id}，请求体逐字段对」 |
+| v2-2 | S2 | `writing.rule.add` 采纳时不发 `id`（让服务端自己铸） | 「加进写作守则 · 采纳：走 POST /writing-rules，请求体逐字段对」 |
+| v2-3 | S2 | `writing.rule.add` 撤回判定里「折空白后相等」换成原文 `===` | 「加进写作守则 · 撤回：作者只改了空白 → 仍撤得回」 |
+| v3-1 | S3 | `chapter.add` 采纳时用新铸的 id 发 `POST /chapters` | 「新添一章 · 采纳：走 POST /chapters，请求体逐字段对」（**继承变异 T5-2 第 1 条**） |
+| v3-2 | S3 | `chapter.add` 的 `afterId → position` 换算不按卷分组 | 「新添一章 · 落点在别卷 → 目标已经找不到」 |
+| v3-3 | S3 | `material.add` 采纳时 `useWhen` 不发 | 「新资料卡 · 采纳：走 POST /materials，请求体逐字段对」 |
+| v4-1 | S4 | `beat.add` 采纳时 `rangeStart`/`rangeEnd` 不转成 `range` 对象 | 「新添节拍 · 采纳：走 POST /chapters/{id}/beats，请求体逐字段对」 |
+| v4-2 | S4 | `beat.range` 的 drifted 判据里「仍落在本章正文里」那句删掉 | 「改节拍范围 · 正文被删短 → 原文已变」 |
+| v4-3 | S4 | `beat.range` 撤回只比 `rangeStart` | 「改节拍范围 · 撤回：只改了范围末端 → 已经修改，无法撤回」（**继承变异 T5-3**） |
+| v5-1 | S5 | `chapter.move` 采纳时 `orderedSiblingIds` 只发挪动的那一章 | 「挪章 · 采纳：走 PUT /chapters/{id}/location，请求体逐字段对」 |
+| v5-2 | S5 | `assessUndo` 的 `chapterMove` 分支里「目标组现在的顺序 == `after.siblings`」换成 `true` | 「挪章 · 撤回：采纳后又挪了别的章 → 已经修改，无法撤回」（**继承变异 T5-1**） |
+| v5-3 | S5 | `beat.move` 撤回只比目标 id | 「挪节拍 · 撤回：采纳后本章顺序变了 → 已经修改，无法撤回」（**继承变异 T5-3**） |
+| v6-1 | S6 | `chapter.remove` 采纳时不带 `?tombstone=1` | 「删章 · 采纳后拿得到墓碑 id」 |
+| v6-2 | S6 | `isRestoreRemovedResponse` 里 `chapters` 那一组的验型删掉 | 「删章 · 复原回包缺章就不落地」 |
+| v6-3 | S6 | `applyRestored` 里引用那一段改成重编 `position` | 「删章 · 撤回：引用位置逐行等于删前」 |
+| v6-4 | S6 | `chapter.add` / `beat.add` 撤回判定里「没挂节拍 / 引用」那道检查删掉 | 「新添一章 · 撤回：新章底下加了节拍 → 已经修改，无法撤回」（**继承变异 T5-2 第 3 条**） |
+| v6-5 | S6 | `chapter.add` 撤回判定里 `text` 的比较删掉 | 「新添一章 · 撤回：新章正文改过一个字 → 已经修改，无法撤回」（**继承变异 T5-2 第 2 条**） |
+| v7-1 | S7 | 拆章卡改成只画变了的那一章，不画整组 | 「拆章 · 一张卡摆完整前后结构」 |
+| v8-1 | S8 | 合章撤回前的「现状 == `after`」比对换成 `true` | 「合并章 · 撤回：保留章上加了节拍 → 已经修改，无法撤回」 |
 
 ### 7.3 `implement.md §2.1`「T10 继承的变异」五条，逐条落位（延后不是取消）
 
@@ -334,49 +376,50 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 一步一个提交，每步可单独回退。**每步门槛**：`cd frontend && npm run verify` 全绿 + 这一步的变异全红。
 （`npm run verify` 满负载时组件测试会假红——红在没碰过的文件上，先单跑那几个文件、再复跑一次全量，两次都红才算真的；报告里两次都写。）
 
-| 步 | 做什么 | 做完之后 5174 上会看到什么 |
-| --- | --- | --- |
-| **S1** | §3 全部共用件（第三种 `shape`、三张表加宽、标签表）+ 注册 `chapter.rename` 一条打通全链 | AI 说「把第三章改名叫《夜巡》」：卡上是「改章名 · 第三章」和「名字：旧 → 新」，能应用；应用后章名变了，卡上「已采纳」+「撤回」；撤回后名字回去 |
-| **S2** | `material.edit` + `writing.rule.add`（两条写入口最省事的；守则要新接 `writes.ts` + 会话写法） | 「把巡夜司那张资料的使用提示改成…」「别写回忆杀，记下来」两种提议都能采纳、能撤回 |
-| **S3** | `chapter.add` + `material.add`（新增类；`afterId → 槽号` 换算；会话两条新写法） | 「在第五章后面加一章过渡」「新建一张巡夜司规矩的资料卡」能采纳；撤回把它删掉 |
-| **S4** | `beat.add` + `beat.range`（会话两条新写法，含单个节拍的范围写法） | 「在这一章开头加一个节拍」「这个节拍的范围往后挪到…」能采纳、能撤回 |
-| **S5** | `chapter.move` + `beat.move`（`writes.ts` 两条新接线：`/chapters/{id}/location`、`/chapters/{id}/beats/order`，各带一条账上的注销说明） | 「把第七章挪到卷二最前」「这个节拍往后挪」能采纳；撤回挪回去 |
-| **S6** | `chapter.remove` + `beat.remove` + 复原那两处（`isRestoreRemovedResponse` 三组、`applyRestored` 三段落点） | 「这一章可以删了」能采纳；撤回把整章连节拍、引用原样放回去；中间改过就写「已经修改，无法撤回」 |
-| **S7** | `chapter.split` + `beat.split`（**等后端合进本分支**） | 「把第五章拆成两章」出卡，一张卡摆完整前后结构，能采纳、能撤回 |
-| **S8** | `chapter.merge` + `beat.merge`（**等后端交齐提议工具与撤回**） | 「把这两章合起来」出卡，同上 |
+| 步 | 做什么 | 依赖 | 做完之后 5174 上会看到什么 |
+| --- | --- | --- | --- |
+| **S0**（后端，be 做） | `contracts/change-applications.json` + 后端一条测试断言它和 `_validate_application` 的 `fields` 表逐字相等（§7.1.1）。**顺带**：把 `chapter.remove` / `beat.remove` 两类的 base 改回合同（§2.1 第 4、8 条） | 无 | 界面无变化（这一步不动前端） |
+| **S1** | §3 全部共用件（第三种 `shape`、三张表加宽、标签表）+ 注册 `chapter.rename` 一条打通全链；**同一笔改 `design.md §6.1.8` 第 14 条**（§3.1 末段） | S0（那条测试要读 JSON） | AI 说「把第三章改名叫《夜巡》」：卡上是「改章名 · 第三章」和「名字：旧 → 新」，能应用；应用后章名变了，卡上「已采纳」+「撤回」；撤回后名字回去 |
+| **S2** | `material.edit` + `writing.rule.add`（守则要新接 `writes.ts` + 会话写法） | S1。**后端已在本分支** | 「把巡夜司那张资料的使用提示改成…」「别写回忆杀，记下来」两种提议都能采纳、能撤回 |
+| **S3** | `chapter.add` + `material.add`（新增类；`afterId → 槽号` 换算；会话两条新写法） | S1。**后端已在本分支** | 「在第五章后面加一章过渡」「新建一张巡夜司规矩的资料卡」能采纳；撤回把它删掉 |
+| **S4** | `beat.add` + `beat.range`（会话两条新写法，含单个节拍的范围写法） | S1。**后端已在本分支** | 「在这一章开头加一个节拍」「这个节拍的范围往后挪到…」能采纳、能撤回 |
+| **S5** | `chapter.move` + `beat.move`（`writes.ts` 两条新接线：`/chapters/{id}/location`、`/chapters/{id}/beats/order`，各带一条账上的注销说明） | S1。**后端已在本分支** | 「把第七章挪到卷二最前」「这个节拍往后挪」能采纳；撤回挪回去 |
+| **S6** | `chapter.remove` + `beat.remove` + 复原那两处（`isRestoreRemovedResponse` 三组、`applyRestored` 三段落点） | S1；base 那一处要 S0 先落 | 「这一章可以删了」能采纳；撤回把整章连节拍、引用原样放回去；中间改过就写「已经修改，无法撤回」 |
+| **S7** | `chapter.split` + `beat.split` | **等工具分支上拆分那一块合进本分支**（1.3：那边已经齐了，只差合） | 「把第五章拆成两章」出卡，一张卡摆完整前后结构，能采纳、能撤回 |
+| **S8** | `chapter.merge` + `beat.merge` | **等 T5-6d（两个提议工具）与 T5-6e（合并的撤回）交齐再合进本分支**（1.3；今天 `restore-structure` 还不收 merge） | 「把这两章合起来」出卡，同上 |
 
-顺序的理由：S1 把机器立起来并用最短的一条（改名：写入口现成、撤回是逆写、只一个字段）验证它；S2–S4 是「写入口在、只缺会话写法」的；S5–S6 是「客户端也要新接」的；S7–S8 挂在后端上。
+**S1–S6 这 11 类的后端已经在本分支上**（1.3 那张表），不等工具分支再合——这是这份拆法能先动起来的全部理由。
+
+顺序的理由：S1 把机器立起来并用最短的一条（改名：写入口现成、撤回是逆写、只一个字段）验证它；S2–S5 是「写入口在、只缺会话写法」的；S6 是「客户端也要新接 + 复原要落地」的；S7–S8 挂在后端合入上。
 
 **回退点**：S1 单独 revert 会把后面全部带走（它是底座），所以 S1 的评审要过得比别的严；S2 起每一步只动自己那几个 kind 的行与写法，可单独 revert。
 
 ---
 
-## 9. 待作者定（4 条）
+## 9. 待作者定（1 条）
 
-用屏幕上的词问，每条给推荐和理由。
+**AI 说「这一章可以删了」，作者点「应用」的时候，要不要先弹一下那个「这一章连带会删掉 N 个节拍、N 条对应正文、N 条对话」的确认框？**
 
-1. **AI 说「这一章可以删了」，作者点「应用」的时候，要不要先弹一下那个「这一章连带会删掉 N 个节拍、N 条对应正文、N 条对话」的确认框？**
-   - 推荐：**要弹**，和作者自己在章上点删除一模一样。
-   - 理由：那四个数是删章唯一一次说得清后果的地方（`session.tsx` 的 `deleteChapter` 今天就是这么做的）。采纳一条提议少弹一次，等于同一件事两条路后果不一样。
-2. **采纳一条「新添一章」之后，光标要不要跳到新建的那一章去？**
-   - 推荐：**不跳**。
-   - 理由：和作者 2026-09-16 那句「跳过去会把光标从你正在写的地方拉走」同一条。作者可能正在别处写。
-3. **节拍的「范围」在卡上怎么写？**
-   - 推荐：**「从「夜色沉下来」起」**（用正文头几个字）。
-   - 备选：「第 3–7 段」。
-   - 理由：作者认得自己写的字，不认得段号；段号还会因为上面加减段落而跟着变。
-4. **「把这两章合起来」这种一次动好几章的提议，卡上要不要多写一句「撤回会把这几章拆回原样」？**
-   - 推荐：**要写**，就写在「撤回」那颗按钮旁边。
-   - 理由：改名、挪章撤回的是一件小事，合章撤回的是一整片结构；不说一句，作者按下去才知道范围有多大。
+- 推荐：**要弹**，和作者自己在章上点删除一模一样。
+- 理由：那四个数是删章唯一一次说得清后果的地方（`session.tsx` 的 `deleteChapter` 今天就是这么做的）。采纳一条提议少弹一次，等于同一件事两条路后果不一样。
+
+### 9.1 CONTROL 定、作者可改（3 条）
+
+原先这三条也写成「问作者」，CONTROL 审阅时判定它们各有现成的依据，不必再占作者一次回话：
+
+1. **采纳一条「新添一章」之后，光标不跳到新那一章。**
+   依据：作者 2026-09-16 说过「对话已经不属于任何章，跳过去会把光标从你正在写的地方拉走」（`09-14-collab-sidebar-d/prd.md`「作者裁决（2026-09-16，⑤-3）」第 2 条）。同一条原则，作者可能正在别处写。
+2. **节拍的「范围」在卡上写成「从「夜色沉下来」起」**（正文前 8 字），不写段号、不写数字。
+   依据：「过程」里的工具摘要已经定了同一种写法（`design.md §6.1.7` 的 `从「{range_text 前 8 字}」起`）。两处用同一句话，作者不必学两套。
+3. **合章 / 合节拍的卡上，「撤回」按钮旁边写一句「撤回会把这几章拆回原样」。**
+   依据：改名、挪章撤回的是一件小事，合章撤回的是一整片结构；不说一句，作者按下去才知道范围有多大。这是 S8 的卡面措辞，做完作者在浏览器里看到再改。
 
 ---
 
-## 10. 未核实的主张
+## 10. 未核实的主张（3 条）
 
 下面几条我**没有读到代码**，是从提交信息、测试名或合同推出来的。开工前要自己核，不许当事实用。
 
-1. **`ai-writing-tools` 上拆章 / 拆节拍的实现细节**。我只读了那条分支上 `propose_chapter_split` / `propose_beat_split` 的函数签名与 `append_item` 那一行（`agent_tools.py:955` / `:975`）、路由清单（`app.py:1310` / `:1318`）和 `_APPLICATION_KINDS` / `APPLICATION_TO_PROPOSAL_KIND` 里有没有它们。`manuscript_structure.py` 的 capture / plan / 写库、`restore-structure` 的实现（`app.py:1163`）**一行没读**。S7 开工前要照 `design.md §6.1.3`–`§6.1.5` 逐条核。
-2. **合章 / 合节拍「只有写入口」这个判断**。依据是：那条分支的 `agent.py` 工具注册里没有 `propose_chapter_merge` / `propose_beat_merge`，`_APPLICATION_KINDS`（`:352`）与 `APPLICATION_TO_PROPOSAL_KIND`（`:610`）里没有 `chapterMerge` / `beatMerge`，`append_item` 的分组分支（`:256`）里也没有这两个点号 kind。我**没有**读那两个 merge 路由（`03cea2f`、`7927444`）的实现，也没确认它们是否已有测试。
-3. **`chapter.remove` 的 base 与合同不符**（§2.1 第 4 条）。我读到的是 `agent_tools.py:938` 交的 `{chapterId, siblings}`，而 `design.md §6.1.1` 第 4 类 ③ 写的是 `{title, volumeId}`。我**没有**查这是有意改的、还是写漏了；也没查有没有测试钉着现在这一种。要回后端那边确认，别在前端自己兜。
-4. **第三种 `shape` 在类型上真的落得下**。`mergeChange`（`:1897`）、`locate` 驱动（`:2560`）、`changeKinds()`（`:1881`）、那道结构族守卫（`changeList.test.ts:2408`）四处我都读了，分岔写的都是 `shape !== "structural"` 或 `shape === "structural"`，所以逻辑上通。但 `ChangeSpot`（`TextSpot | LocatedStructuralSpot`）这个联合、以及 `foldChanges` 里拿 `locate` 回 `null` 那一路，**我没有实际改过类型**，可能还要动一两处签名。S1 第一件事就是把这个探通，不通就回来改 §3.1。
-5. **`beat.add` 撤回要查的「有没有引用指着它」**。依据是 `design.md §6.1.1` 第 7 类 ⑦ 那句「`delete_beat` 不动引用（`manuscript.py:418`）」。我读了 `delete_beat` 的位置（`manuscript.py:480`），**没读它的函数体**，所以「删节拍不会连带清掉指向它的引用」这一条是照合同抄的，不是我核过的。
+1. **`ai-writing-tools` 上拆章 / 拆节拍的实现细节**。我只读了那条分支上 `propose_chapter_split` / `propose_beat_split` 的函数签名与 `append_item` 那一行（`agent_tools.py:955` / `:975`）、路由清单（`app.py:1310` / `:1318`）、`restore-structure` 的 kind 白名单（`{"chapterSplit","beatSplit"}`），以及闭集与对照表里有没有它们。`manuscript_structure.py` 的 capture / plan / 写库、`restore-structure` 的复原实现**一行没读**。S7 开工前要照 `design.md §6.1.3`–`§6.1.5` 逐条核。
+2. **第三种 `shape` 在类型上真的落得下**。`mergeChange`（`:1897`）、`locate` 驱动（`:2560`）、`changeKinds()`（`:1881`）、那道结构族守卫（`changeList.test.ts:2408`）四处我都读了，分岔写的都是 `shape !== "structural"` 或 `shape === "structural"`，所以逻辑上通。但 `ChangeSpot`（`TextSpot | LocatedStructuralSpot`）这个联合、以及 `foldChanges` 里拿 `locate` 回 `null` 那一路，**我没有实际改过类型**，可能还要动一两处签名。S1 第一件事就是把这个探通，不通就回来改 §3.1。
+3. **`beat.add` 撤回要查的「有没有引用指着它」**。依据是 `design.md §6.1.1` 第 7 类 ⑦ 那句「`delete_beat` 不动引用（`manuscript.py:418`）」。我读了 `delete_beat` 的位置（`manuscript.py:480`），**没读它的函数体**，所以「删节拍不会连带清掉指向它的引用」这一条是照合同抄的，不是我核过的。
