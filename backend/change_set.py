@@ -17,6 +17,29 @@ from .storage import load_work
 
 ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
 
+STRUCTURE_PROPOSAL_KINDS: frozenset[str] = frozenset(
+    {
+        "chapter.rename",
+        "chapter.move",
+        "chapter.add",
+        "chapter.remove",
+        "chapter.split",
+        "chapter.merge",
+        "beat.add",
+        "beat.remove",
+        "beat.move",
+        "beat.range",
+        "beat.split",
+        "beat.merge",
+    }
+)
+
+
+class PayloadNotEditable(Exception):
+    """Raised when an author tries to edit a structure proposal payload."""
+
+
+
 
 def resolve_target(work: Mapping[str, Any], card_id: Any) -> tuple[str, dict[str, Any]]:
     matches: list[tuple[str, dict[str, Any]]] = []
@@ -697,6 +720,8 @@ def update_payload(package: str | Path, item_id: str, payload: Mapping[str, Any]
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
+        if row["kind"] in STRUCTURE_PROPOSAL_KINDS:
+            raise PayloadNotEditable(row["kind"])
         conn.execute(
             "UPDATE change_item SET payload_json=?, edited_by_author=1 WHERE id=?",
             (_json(payload), item_id),

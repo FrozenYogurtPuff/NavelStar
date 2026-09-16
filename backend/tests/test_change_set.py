@@ -23,6 +23,7 @@ from backend.agent_tools import (
 from backend.app import ChangeStatusBody, create_app
 from backend.change_set import (
     STATUSES,
+    STRUCTURE_PROPOSAL_KINDS,
     ChangeStatus,
     append_item,
     get_item,
@@ -740,6 +741,60 @@ def test_change_items_route_lists_all_statuses_across_threads(seeded: Path) -> N
     assert {item["id"] for item in client.get("/change-items").json()} == set(items)
     assert client.get("/change-items", params={"status": "bogus"}).status_code == 422
     assert client.get(f"/change-items/{items[0]}").json()["id"] == items[0]
+
+
+STRUCTURE_PROPOSAL_KINDS_EXPECTED = frozenset(
+    {
+        "chapter.rename",
+        "chapter.move",
+        "chapter.add",
+        "chapter.remove",
+        "chapter.split",
+        "chapter.merge",
+        "beat.add",
+        "beat.remove",
+        "beat.move",
+        "beat.range",
+        "beat.split",
+        "beat.merge",
+    }
+)
+
+
+def test_structure_proposal_kinds_are_exactly_twelve() -> None:
+    assert STRUCTURE_PROPOSAL_KINDS == STRUCTURE_PROPOSAL_KINDS_EXPECTED
+    assert len(STRUCTURE_PROPOSAL_KINDS) == 12
+
+
+@pytest.mark.parametrize("kind", sorted(STRUCTURE_PROPOSAL_KINDS_EXPECTED))
+def test_structure_proposal_payload_is_not_editable(seeded: Path, kind: str) -> None:
+    original_payload = {"original": "payload"}
+    item = append_item(
+        seeded,
+        thread_id="t",
+        round_id=f"r-{kind}",
+        kind=kind,
+        target={},
+        payload=original_payload,
+        rationale="why",
+        base={},
+    )
+    client = TestClient(create_app(seeded))
+
+    response = client.patch(
+        f"/change-items/{item['id']}/payload",
+        json={"payload": {"edited": "payload"}},
+    )
+
+    assert response.status_code == 422
+    assert response.json() == {
+        "error": "payload_not_editable",
+        "detail": kind,
+    }
+    stored = get_item(seeded, item["id"])
+    assert stored is not None
+    assert stored["payload"] == original_payload
+    assert stored["editedByAuthor"] is False
 
 
 def test_change_set_routes_have_minimal_shapes(seeded: Path) -> None:

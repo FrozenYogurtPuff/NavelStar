@@ -43,7 +43,7 @@ from .cards import (
     update_relation,
     write_card_text,
 )
-from .change_set import ChangeApplicationError, ChangeStatus, revert_status
+from .change_set import ChangeApplicationError, ChangeStatus, PayloadNotEditable, revert_status
 from .collab import InvalidCollaborationHistoryError, load_thread
 from .history import (
     SERVER_LABEL_SOURCES,
@@ -1185,12 +1185,17 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_payload(
         item_id: str, body: ChangePayloadBody, package: str | None = None
-    ) -> dict[str, Any]:
+    ) -> dict[str, Any] | JSONResponse:
         from .change_set import update_payload
         try:
             return update_payload(str(selected_package(package)), item_id, body.payload)
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
+        except PayloadNotEditable as exc:
+            return JSONResponse(
+                status_code=422,
+                content={"error": "payload_not_editable", "detail": str(exc)},
+            )
 
     @app.get("/work", response_model=None, responses={200: {"model": Work}})
     def get_work(
