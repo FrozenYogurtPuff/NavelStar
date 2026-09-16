@@ -1958,7 +1958,7 @@ def test_add_ids_are_minted_at_proposal(seeded: Path, monkeypatch: pytest.Monkey
 
 
 def test_beat_add_range_text_must_be_paragraph_aligned(seeded: Path) -> None:
-    from backend.manuscript import save_chapter_text
+    from backend.manuscript import delete_beat, save_chapter_text
     save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
     cases = [
         # 这一例只测唯一性，不计作段落对齐覆盖。
@@ -1972,6 +1972,21 @@ def test_beat_add_range_text_must_be_paragraph_aligned(seeded: Path) -> None:
         assert result["error"] == "invalid_target"
         assert result["message"] == message
     assert list_items(seeded) == []
+
+
+    # 清掉 seed 中遗留的范围，正例只检验段落边界，不受旧节拍重叠干扰。
+    chapter = next(chapter for chapter in load_work(seeded)["chapters"] if chapter["id"] == "c1")
+    for beat in chapter["beats"]:
+        delete_beat(str(seeded), beat["id"])
+    result = agent_module.propose_beat_add_tool(
+        cast(Any, _proposal_deps(seeded, round_id="aligned")),
+        "c1", None, "对齐节拍", range_text="乙段二", rationale="r",
+    )
+    assert "error" not in result, result
+    items = list_items(seeded)
+    assert len(items) == 1
+    assert items[0]["payload"]["rangeStart"] == 4
+    assert items[0]["payload"]["rangeEnd"] == 7
 
 
 def test_t5_chapter_add_dotted_proposal_adopts_with_camel_application(seeded: Path) -> None:
