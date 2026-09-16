@@ -954,6 +954,7 @@ def _assert_beat_application_rejected(seeded: Path, item: dict[str, Any], applic
     response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
     assert response.status_code == 422, response.json()
     assert "bad_application" in response.text
+    assert "is not in list" not in response.json().get("detail", "")
     stored = get_item(seeded, item["id"])
     assert stored is not None and stored["status"] == "pending"
 
@@ -969,6 +970,20 @@ def test_beat_move_adoption_binds_placement(seeded: Path, after_id: str | None, 
 def test_beat_range_adoption_binds_both_ends(seeded: Path) -> None:
     item, application = _beat_proposal_application(seeded, "beatRange")
     application["after"]["rangeEnd"] = 8
+    _assert_beat_application_rejected(seeded, item, application)
+
+
+@pytest.mark.parametrize("side,bad_shape", [
+    pytest.param("before", {"siblings": ["b1", "b2", "b3"], "extra": 0}, id="before-extra-key"),
+    pytest.param("after", {}, id="after-missing-siblings"),
+    pytest.param("after", {"siblings": ["b2", "b1", 3]}, id="after-non-string-id"),
+    pytest.param("after", {"siblings": ["b2", "b1", "b3", "b3"]}, id="after-duplicate-id"),
+    pytest.param("after", {"siblings": ["b2", "b3"]}, id="after-missing-beat-id"),
+])
+def test_beat_move_application_shape(seeded: Path, side: str, bad_shape: dict[str, Any]) -> None:
+    item, application = _beat_proposal_application(seeded, "beatMove")
+    # 保持 b1 紧跟 b2；只破坏形状，不让落点绑定代替形状守卫拒绝请求。
+    application[side] = bad_shape
     _assert_beat_application_rejected(seeded, item, application)
 
 

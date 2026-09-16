@@ -354,6 +354,17 @@ def _patch(value: Any, allowed: set[str]) -> bool:
 def _volume_siblings(value: Any, chapter_id: str) -> bool:
     return _exact_keys(value, {"volumeId", "siblings"}) and _is_optional_str(value["volumeId"]) and isinstance(value["siblings"], list) and len(value["siblings"]) == len(set(value["siblings"])) and all(_is_str(x) for x in value["siblings"]) and chapter_id in value["siblings"]
 
+def _beat_siblings(value: Any, beat_id: str) -> bool:
+    # 节拍挪动要求完整且无重复的次序；不收紧协作类共用的 _siblings。
+    return (
+        _exact_keys(value, {"siblings"})
+        and isinstance(value["siblings"], list)
+        and all(_is_str(item) for item in value["siblings"])
+        and len(value["siblings"]) == len(set(value["siblings"]))
+        and beat_id in value["siblings"]
+    )
+
+
 def _siblings(value: Any, *, parent: bool) -> bool:
     keys = {"siblings", "parentId"} if parent else {"siblings"}
     return (
@@ -473,7 +484,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     elif kind == "beatAdd":
         valid = _is_optional_str(application["afterId"]) and bool(application["title"].strip()) and _is_str(application["color"]) and isinstance(application["tailFollowing"], bool) and ((application["rangeStart"] is None and application["rangeEnd"] is None) or (isinstance(application["rangeStart"], int) and isinstance(application["rangeEnd"], int) and application["rangeStart"] < application["rangeEnd"]))
     elif kind == "beatMove":
-        valid = _siblings(application["before"], parent=False) and _siblings(application["after"], parent=False)
+        valid = _beat_siblings(application["before"], application["beatId"]) and _beat_siblings(application["after"], application["beatId"])
     elif kind == "beatRange":
         valid = all(_exact_keys(application[x], {"rangeStart", "rangeEnd"}) and ((application[x]["rangeStart"] is None and application[x]["rangeEnd"] is None) or (isinstance(application[x]["rangeStart"], int) and isinstance(application[x]["rangeEnd"], int) and application[x]["rangeStart"] < application[x]["rangeEnd"])) for x in ("before", "after"))
     elif kind in {"timePointRemove", "planNodeRemove", "relationRemove"}:
