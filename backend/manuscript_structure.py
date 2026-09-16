@@ -1,8 +1,14 @@
 """Stable manuscript row shapes shared by tombstone capture and restoration."""
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Mapping
+from copy import deepcopy
+from itertools import pairwise
 from typing import Any
+
+from .plan import StructureRuleError, _validate_id
+from .storage import NotFoundError, normalize_chapter_title
 
 
 def chapter_row(row: Mapping[str, Any], *, for_storage: bool = False) -> dict[str, Any]:
@@ -81,3 +87,213 @@ def text_ref_row(row: Mapping[str, Any], *, for_storage: bool = False) -> dict[s
 def utf16_len(text: str) -> int:
     """Offsets belong to the frontend: supplementary characters occupy two units."""
     return len(text.encode("utf-16-le")) // 2
+
+
+def _selected(rows: list[dict[str, Any]], ids: list[str], label: str) -> list[dict[str, Any]]:
+    by_id = {row["id"]: row for row in rows}
+    if any(entity_id not in by_id for entity_id in ids):
+        raise NotFoundError(f"no such {label}")
+    return [by_id[entity_id] for entity_id in ids]
+
+
+def capture_chapter_structure(conn: sqlite3.Connection, chapter_ids: list[str]) -> dict[str, Any]:
+    """Read the participating rows, but retain the entire sibling order."""
+    chapters = [chapter_row(dict(row)) for row in conn.execute("SELECT * FROM chapter ORDER BY position, id")]
+    chosen = _selected(chapters, chapter_ids, "chapter")
+    if not chosen:
+        raise StructureRuleError("too_few")
+    volume = chosen[0]["volumeId"]
+    if any(row["volumeId"] != volume for row in chosen):
+        raise StructureRuleError("not_same_group")
+    chosen.sort(key=lambda row: row["position"])
+    ids = {row["id"] for row in chosen}
+    ranks = {row["id"]: index for index, row in enumerate(chosen)}
+    beats = [beat_row(dict(row)) for row in conn.execute("SELECT * FROM beat ORDER BY position, id") if row["chapter_id"] in ids]
+    beats.sort(key=lambda row: (ranks[row["chapterId"]], row["position"]))
+    refs = [text_ref_row(dict(row)) for row in conn.execute("SELECT * FROM text_ref ORDER BY id") if row["from_chapter_id"] in ids or row["to_chapter_id"] in ids]
+    return {"volumeId": volume, "siblings": [row["id"] for row in chapters if row["volumeId"] == volume], "chapters": chosen, "beats": beats, "textRefs": refs}
+
+
+def capture_beat_structure(conn: sqlite3.Connection, chapter_id: str, beat_ids: list[str]) -> dict[str, Any]:
+    if conn.execute("SELECT 1 FROM chapter WHERE id=?", (chapter_id,)).fetchone() is None:
+        raise NotFoundError("no such chapter")
+    all_beats = [beat_row(dict(row)) for row in conn.execute("SELECT * FROM beat ORDER BY position, id")]
+    chosen = _selected(all_beats, beat_ids, "beat")
+    if any(row["chapterId"] != chapter_id for row in chosen):
+        raise StructureRuleError("not_same_chapter")
+    ids = set(beat_ids)
+    refs = [text_ref_row(dict(row)) for row in conn.execute("SELECT * FROM text_ref ORDER BY id") if row["from_beat_id"] in ids or row["to_beat_id"] in ids]
+    return {"chapterId": chapter_id, "beats": [row for row in all_beats if row["chapterId"] == chapter_id], "textRefs": refs}
+
+
+def _split_text(text: str, offset: int) -> tuple[str, str]:
+    if isinstance(offset, bool) or not isinstance(offset, int) or not 0 < offset < utf16_len(text):
+        raise StructureRuleError("offset_out_of_range")
+    raw = text.encode("utf-16-le")
+    try:
+        return raw[:offset * 2].decode("utf-16-le"), raw[offset * 2:].decode("utf-16-le")
+    except UnicodeDecodeError:
+        raise StructureRuleError("offset_splits_surrogate") from None
+
+
+def _new_id(entity_id: str, occupied: list[str]) -> None:
+    # Reuse the write layer's ULID rule; no second regular expression to drift.
+    from .plan import PlanConstraintError
+
+    try:
+        _validate_id(entity_id)
+    except PlanConstraintError:
+        raise StructureRuleError("invalid_id") from None
+    if entity_id in occupied:
+        # Local import avoids manuscript -> structure -> manuscript at module load.
+        from .manuscript import DuplicateIdError
+
+        raise DuplicateIdError("id already exists")
+
+
+def _split_title(title: str, *, chapter: bool) -> str:
+    value = normalize_chapter_title(title) if chapter else title.strip()
+    if not value:
+        raise StructureRuleError("title_blank")
+    if chapter and normalize_chapter_title(value) != value:
+        raise StructureRuleError("title_unstable")
+    return value
+
+
+def _merge_ids(ids: list[str], keep_id: str) -> None:
+    if len(ids) < 2:
+        raise StructureRuleError("too_few")
+    if len(set(ids)) != len(ids):
+        raise StructureRuleError("duplicate_ids")
+    if keep_id not in ids:
+        raise StructureRuleError("keep_not_in_group")
+
+
+def _adjacent(order: list[str], ids: list[str]) -> int:
+    start = order.index(ids[0])
+    if order[start:start + len(ids)] != ids:
+        raise StructureRuleError("not_adjacent_in_order")
+    return start
+
+
+def _renumber(rows: list[dict[str, Any]]) -> None:
+    for position, row in enumerate(rows):
+        row["position"] = position
+
+
+def plan_chapter_split(structure: dict[str, Any], offset: int, new_chapter_id: str, new_title: str) -> dict[str, Any]:
+    after = deepcopy(structure)
+    current = after["chapters"][0]
+    left, right = _split_text(current["text"], offset)
+    for beat in after["beats"]:
+        if beat["rangeStart"] is not None and beat["rangeStart"] < offset < beat["rangeEnd"]:
+            raise StructureRuleError("beat_crosses_offset")
+    title = _split_title(new_title, chapter=True)
+    _new_id(new_chapter_id, after["siblings"])
+    current["text"] = left
+    at = after["siblings"].index(current["id"])
+    after["siblings"].insert(at + 1, new_chapter_id)
+    current["position"] = at
+    new = {**current, "id": new_chapter_id, "position": at + 1, "title": title, "text": right, "outline": ""}
+    after["chapters"] = [current, new]
+    moved, staying = [], []
+    for beat in after["beats"]:
+        if beat["rangeStart"] is not None and beat["rangeStart"] >= offset:
+            beat["chapterId"] = new_chapter_id
+            beat["rangeStart"] -= offset
+            beat["rangeEnd"] -= offset
+            moved.append(beat)
+        else:
+            staying.append(beat)
+    _renumber(staying)
+    _renumber(moved)
+    after["beats"] = staying + moved
+    moved_ids = {beat["id"] for beat in moved}
+    for ref in after["textRefs"]:
+        for end in ("from", "to"):
+            if ref[f"{end}BeatId"] in moved_ids:
+                ref[f"{end}ChapterId"] = new_chapter_id
+    return after
+
+
+def plan_chapter_merge(structure: dict[str, Any], chapter_ids: list[str], keep_id: str) -> dict[str, Any]:
+    _merge_ids(chapter_ids, keep_id)
+    chosen = _selected(structure["chapters"], chapter_ids, "chapter")
+    if any(row["volumeId"] != structure["volumeId"] for row in chosen):
+        raise StructureRuleError("not_same_group")
+    at = _adjacent(structure["siblings"], chapter_ids)
+    after = deepcopy(structure)
+    kept = deepcopy(next(row for row in chosen if row["id"] == keep_id))
+    kept["text"] = "".join(row["text"] for row in chosen)
+    kept["position"] = at
+    after["chapters"] = [kept]
+    after["siblings"][at:at + len(chapter_ids)] = [keep_id]
+    beats = []
+    offset = 0
+    for chapter in chosen:
+        for original in sorted(structure["beats"], key=lambda row: row["position"]):
+            if original["chapterId"] != chapter["id"]:
+                continue
+            beat = deepcopy(original)
+            beat["chapterId"] = keep_id
+            if beat["rangeStart"] is not None:
+                beat["rangeStart"] += offset
+                beat["rangeEnd"] += offset
+            beats.append(beat)
+        offset += utf16_len(chapter["text"])
+    _renumber(beats)
+    after["beats"] = beats
+    for ref in after["textRefs"]:
+        for end in ("from", "to"):
+            if ref[f"{end}ChapterId"] in chapter_ids:
+                ref[f"{end}ChapterId"] = keep_id
+    return after
+
+
+def plan_beat_split(structure: dict[str, Any], beat_id: str, text: str, offset: int, new_beat_id: str, new_title: str) -> dict[str, Any]:
+    after = deepcopy(structure)
+    beat = _selected(after["beats"], [beat_id], "beat")[0]
+    if beat["rangeStart"] is None:
+        raise StructureRuleError("no_range")
+    if not beat["rangeStart"] < offset < beat["rangeEnd"]:
+        raise StructureRuleError("offset_out_of_range")
+    left, _ = _split_text(text, offset)
+    if not left.endswith("\n"):
+        raise StructureRuleError("not_paragraph_start")
+    title = _split_title(new_title, chapter=False)
+    _new_id(new_beat_id, [row["id"] for row in after["beats"]])
+    new = {**beat, "id": new_beat_id, "title": title, "rangeStart": offset}
+    beat["rangeEnd"] = offset
+    beat["tailFollowing"] = False
+    at = after["beats"].index(beat)
+    after["beats"].insert(at + 1, new)
+    _renumber(after["beats"])
+    for ref in after["textRefs"]:
+        if ref["toBeatId"] == beat_id:
+            ref["toBeatId"] = new_beat_id
+    return after
+
+
+def plan_beat_merge(structure: dict[str, Any], beat_ids: list[str], keep_id: str) -> dict[str, Any]:
+    _merge_ids(beat_ids, keep_id)
+    chosen = _selected(structure["beats"], beat_ids, "beat")
+    if any(row["chapterId"] != structure["chapterId"] for row in chosen):
+        raise StructureRuleError("not_same_chapter")
+    at = _adjacent([row["id"] for row in structure["beats"]], beat_ids)
+    if any(row["rangeStart"] is None or row["rangeEnd"] is None for row in chosen):
+        raise StructureRuleError("missing_range")
+    if any(a["rangeEnd"] > b["rangeStart"] for a, b in pairwise(chosen)):
+        raise StructureRuleError("ranges_not_ascending")
+    start, end = chosen[0]["rangeStart"], chosen[-1]["rangeEnd"]
+    if any(row["id"] not in beat_ids and row["rangeStart"] is not None and start < row["rangeEnd"] and row["rangeStart"] < end for row in structure["beats"]):
+        raise StructureRuleError("range_overlap")
+    after = deepcopy(structure)
+    kept = deepcopy(next(row for row in chosen if row["id"] == keep_id))
+    kept["rangeStart"], kept["rangeEnd"] = start, end
+    after["beats"][at:at + len(beat_ids)] = [kept]
+    _renumber(after["beats"])
+    for ref in after["textRefs"]:
+        for end_name in ("from", "to"):
+            if ref[f"{end_name}BeatId"] in beat_ids:
+                ref[f"{end_name}BeatId"] = keep_id
+    return after
