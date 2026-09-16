@@ -1143,8 +1143,14 @@ describe("进出落点（§13.2）", () => {
 
     expectLive();
     await waitFor(() => expect(within(live()).getByText("第二句。")).toBeVisible());
-    // 第二轮（`data-round-index` 1）的顶端在内容里 430，停在 430 − 10。
-    await waitFor(() => expect(live().scrollTop).toBe(420));
+    /*
+      ~~第二轮（`data-round-index` 1）的顶端在内容里 430，停在 430 − 10 = 420。~~
+
+      ⑤-3b 起在目录上发一句**开的是一条新的**（规则一：目录 = 不在任何具体对话）。新那一条只有
+      刚问的这一轮，`data-round-index` 是 0、顶端在内容里 30，所以停在 30 − 10。**「顶端 +10」这条
+      规矩一个字没变**，变的是这一句落进了哪条对话。
+    */
+    await waitFor(() => expect(live().scrollTop).toBe(20));
   });
 
   it("在结构树里换章：正在说的那一条不动滚动区（光标换章不许把侧栏拽走）", async () => {
@@ -1155,9 +1161,18 @@ describe("进出落点（§13.2）", () => {
     });
     const pane = await liveAt500();
     goToChapter("入司");
-    await waitFor(() => expect(within(live()).getByText("把点卯那两句并了。")).toBeVisible());
-    // 等抬头换成这一章那一条的第一句：轮数和它是同一次报上来的，要落早落了。
-    await waitFor(() => expect(liveTitle()).toHaveTextContent("入司这一场再紧一点。"));
+    /*
+      ~~等抬头换成这一章那一条的第一句~~ —— ⑤-3b 起**换章不重认对话**（接续规则第三条离不开这
+      一点），侧栏不会换成入司那一条了。
+
+      抬头那一行是「章名 · 第一句」，而**章名读的是光标所在那一章**（`CollabPane` 的
+      `chapterLabel`，从 `focus` 算）、**第一句读的是这条对话**。所以这一行同时证明两件事，
+      这一条也就不会因为「`goToChapter` 根本没生效」而恒绿：
+    */
+    // 章真的换了：
+    await waitFor(() => expect(liveTitle()).toHaveTextContent("入司"));
+    // 而对话没跟着换——还是第三章里说的那一句：
+    expect(liveTitle()).toHaveTextContent("这一章还缺什么？");
     expect(live()).toBe(pane);
     expect(pane.scrollTop).toBe(500);
   });
@@ -1252,7 +1267,12 @@ describe("进出落点（§13.2）", () => {
   it("从目录发一句、新那一轮顶端 +10 一时够不着：先停在最底下，内容长了再追到 +10", async () => {
     // 副本上量到的：新那一轮只有问的那句，下面内容不够一屏，停在当时的最底下（B8-5）。回答长出来之后要追上去。
     const observer = stubResizeObserver();
-    let height = 300;
+    /*
+      ~~300~~ —— ⑤-3b 起在目录上发一句开的是一条新的，新那一条只有一轮、落点是 30 − 10 = 20，
+      300 高一下就够得着了，「够不着」这件事根本不发生，这一条会变成**永远成立**。把内容压到 10：
+      落点重新够不着，这一条守的那件事（先停在够得着的最底下、内容长了再追上去）原样保住。
+    */
+    let height = 10;
     try {
       vi.spyOn(Element.prototype, "scrollHeight", "get").mockImplementation(function (this: Element) {
         return this instanceof HTMLElement && this.dataset.collabScroll === "live" ? height : 0;
@@ -1274,11 +1294,11 @@ describe("进出落点（§13.2）", () => {
       await ask("第二句。");
 
       expectLive();
-      // 第二轮顶端在内容里 430，要停在 420；可内容只有 300 高（jsdom 的可视高是 0），先停在够得着的最底下。
-      await waitFor(() => expect(live().scrollTop).toBe(300));
+      // 新那一条第一轮顶端在内容里 30，要停在 20；可内容只有 10 高（jsdom 的可视高是 0），先停在够得着的最底下。
+      await waitFor(() => expect(live().scrollTop).toBe(10));
       height = 1400;
       observer.grew();
-      expect(live().scrollTop).toBe(420);
+      expect(live().scrollTop).toBe(20);
     } finally {
       observer.restore();
     }

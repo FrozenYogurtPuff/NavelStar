@@ -82,6 +82,13 @@ type StoredThreadShape = {
   readonly rounds: readonly {
     readonly id: string;
     readonly createdAt: string;
+    /**
+     * 那一轮自己的焦点。接续规则拿它判「这一句还是不是同一件事」；后端把它改名或者撤掉，
+     * 表现是**跨章判定从此永远判成同章**——一条静默失效的路，所以在编译期钉住。
+     *
+     * 能证伪：把下面的 `focus` 改成 `focus_`，typecheck 必须红。
+     */
+    readonly focus: { readonly [key: string]: unknown };
     readonly userMessage: string;
     readonly contextText: string;
     readonly assistantText: string;

@@ -80,9 +80,9 @@ import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { useFoldAnchor } from "../agent/foldAnchor";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { NameDialog } from "../NameDialog";
-import { CollabHistory, type DirectoryMemory } from "../agent/CollabHistory";
+import { CollabHistory, DELETED_CHAPTER, type DirectoryMemory } from "../agent/CollabHistory";
 import { CollabPane, type LiveLanding, type PaneView } from "../agent/CollabPane";
-import type { ThreadFilter } from "../agent/collabOutcome";
+import { relativeTime, type ThreadFilter } from "../agent/collabOutcome";
 import type {
   LookupCardLabel,
   LookupPlanNodeDescendantCount,
@@ -96,7 +96,9 @@ import {
 import type { ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
-import { activeThreadFor, newThreadId, useResolveThreadPin } from "../agent/activeThread";
+import { newThreadId, useResolveThreadPin } from "../agent/activeThread";
+import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
+import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
 import { cardDescriptionKey } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
@@ -1464,8 +1466,23 @@ function CollabTab({
    * 钉上（「打开一章默认接着这章最近说过话的那条」）。对话、页边提议卡、历史里的「当前」
    * 读的都是它。
    */
-  const threadId = activeThreadFor(session.threadPin, focus?.id ?? null);
+  // 钉子不带章了（⑤-3b）：读就是读那一格，换章不动它——接着哪一条在发问那一刻判
+  // （`agent/continuation.ts`）。`useResolveThreadPin` 只在一次都还没钉时读一趟目录。
+  const threadId = session.threadPin?.threadId ?? null;
   useResolveThreadPin(focus?.id ?? null, threadId !== null, session.pinThreadIfUnpinned);
+  /*
+    把作者那两项协作设置读回来。
+
+    **必须在这一层读。** 判定路（`CollabThread` 的 `sendFromComposer`）是**同步**读
+    `currentContinuationSettings()` 的——它是一个回调、挂不了 hook，也不许为了判一次而等一趟网络。
+    ~~只有设置面板 `CollabPanel` 挂上时才读~~：那等于「作者打开过设置」才生效，没打开过就永远停在
+    「还没读回来」、一律按默认判，而屏幕上一个字都不会说。这条路上的静默失效正是这一种。
+
+    `ensureCollabSettings` 自己记着「问过没有」，所以多挂几次也只发一趟。
+  */
+  useEffect(() => {
+    ensureCollabSettings();
+  }, []);
   /** 正在说的这一条眼下在不在回答、说过几轮——「＋ 新对话」按不按得下看它。 */
   const [conversation, setConversation] = useState<{
     running: boolean;
@@ -1718,18 +1735,82 @@ function CollabTab({
   const sent = threadId === null ? undefined : session.sentContext[threadId];
   const contextBasis =
     sent !== undefined && focus !== null && sent.chapterId === focus.id ? sent.entries : null;
+  /**
+   * 这一句另起一条对话（接续规则判成 `new`，而手上这条已经说过话了）。
+   *
+   * **走 `pendingAsk`，不是自己发**：换一条就是换 `CollabThread` 的 `key`，那一格连同输入框里的
+   * 字一起重挂，发送口（`runtime.thread.append`）也跟着换。`pendingAsk` 正是为「话对着那一刻钉着
+   * 的那一条拟的，换过去之后收话那一头得还认得它」修好的一条路，且已经有 StrictMode 双跑、跨挂载
+   * 重发两道守卫。
+   *
+   * 顺序要紧：先 `pinThread` 再 `askAgainAt`。两个都是同一拍里的 setState，新的 `PinnedThread`
+   * 挂起来时手上的 `pendingAsk.threadId` 已经等于它自己的 `threadId`，它那个 effect 当拍就认得下来。
+   *
+   * 没有焦点章就 mint 不出 id：**交回 `false`，不是静默 return**——交回 `true` 会让输入框照样清空，
+   * 而那句话哪儿都没去。
+   */
+  const startNewThreadWith = (text: string): boolean => {
+    if (focus === null) return false;
+    const id = newThreadId(focus);
+    session.pinThread({ threadId: id });
+    session.askAgainAt({ threadId: id, text });
+    setView({ kind: "live" });
+    land("top");
+    return true;
+  };
+
+  /**
+   * 「接着哪条对话」那个框（⑤；只在设置里那个开关**关着**时才走到）。
+   *
+   * 照 `ExistenceHost` 那个 gate：`await new Promise(settle => …)`，**上一问没结掉先把它
+   * `settle("cancel")`**——不结的话那个承诺永远挂在半空，而输入框在它兑现之前一直按不下去。
+   *
+   * 挂在这一层、不挂进 `PinnedThread`：换一条对话那一下它会重挂，框会跟着没。
+   */
+  const [asking, setAsking] = useState<{
+    lastChapterName: string;
+    chapterName: string;
+    when: string | null;
+  } | null>(null);
+  const pendingAnswer = useRef<((answer: ContinuationAnswer) => void) | null>(null);
+  /** 章名认不出来（那一章删了）就写「已删除的章」——和目录里那一行用同一个常量，不另写一份。 */
+  const chapterNameOr = (chapterId: string | null) =>
+    (chapterId === null ? null : lookupChapterName(chapterId)) ?? DELETED_CHAPTER;
+  const askContinuation = (ask: {
+    lastChapterId: string | null;
+    chapterId: string;
+    lastAskedAt: string | null;
+  }) =>
+    new Promise<ContinuationAnswer>((settle) => {
+      pendingAnswer.current?.("cancel");
+      pendingAnswer.current = settle;
+      setAsking({
+        lastChapterName: chapterNameOr(ask.lastChapterId),
+        chapterName: chapterNameOr(ask.chapterId),
+        // 读不出来那半句整个不说，不编一个时间（同 `relativeTime` 自己那条规矩）。
+        when: ask.lastAskedAt === null ? null : relativeTime(ask.lastAskedAt, new Date()),
+      });
+    });
+  const answerContinuation = (answer: ContinuationAnswer) => {
+    const settle = pendingAnswer.current;
+    pendingAnswer.current = null;
+    setAsking(null);
+    settle?.(answer);
+  };
+
   /** 「＋ 新对话」：目录抬头上一颗、正在说的那一条抬头上一颗（D68），按了都回到这一条新的。 */
   const newThread = {
     blocked: newThreadBlocked,
     onNew: () => {
       if (focus === null || newThreadBlocked) return;
-      session.pinThread({ chapterId: focus.id, threadId: newThreadId(focus) });
+      session.pinThread({ threadId: newThreadId(focus) });
       setView({ kind: "live" });
       land("top");
     },
   };
 
   return (
+    <>
     <CollabPane
       view={view}
       chapterLabel={focus === null ? null : lookupChapterName(focus.id)}
@@ -1758,11 +1839,10 @@ function CollabTab({
               跳过去会把光标从你正在写的地方拉走。」所以这里**一个字都不碰光标**——
               `session.setChapterId` / `setParagraph` / `setBeatId` 三句连同它们的理由一起删了。
 
-              钉子上写的章因此是**光标此刻所在的那一章**，不是这条对话聊过的那一章：作者停在哪，
-              这一条就在哪作数。钉子不再按章那一半（连同「开页停在目录」）在第二步。
+              ~~钉子上写的章因此是光标此刻所在的那一章~~——⑤-3b 起钉子不带章了，这里只交出
+              thread id，一个字都不提章。
             */
-            if (focus === null) return;
-            session.pinThread({ chapterId: focus.id, threadId: entered });
+            session.pinThread({ threadId: entered });
             setView({ kind: "live" });
             // 打开一条就停在最底下（原型 D），等**这一条**读回来再落——换过去那一下手上的轮数
             // 还是上一条报的，只看「有没有轮次」会当场落在上一条的高度上。
@@ -1784,6 +1864,9 @@ function CollabTab({
         /* 看目录或只读那一条时，正在说的那一条藏着（`CollabPane`），导航条也不挂（D18）。 */
         transcriptHidden={view.kind !== "live"}
         onConversationState={handleConversationState}
+        /* ⑤ 接续规则的两条出路：另起一条（走 `pendingAsk`）、问作者一句（上面那个框）。 */
+        onStartNewThread={startNewThreadWith}
+        onAskContinuation={askContinuation}
         /*
          * 作者 2026-09-12 定了两句，都是「发了就是要看回答」：「发了就自动收起历史」、「发了
          * 就自动摊开『协作』」。只管输入框那一条路——摊开历史、折起「协作」这两个动作本身
@@ -1910,6 +1993,15 @@ function CollabTab({
       />
       }
     />
+    {asking !== null && (
+      <ContinuationDialog
+        lastChapterName={asking.lastChapterName}
+        chapterName={asking.chapterName}
+        when={asking.when}
+        onAnswer={answerContinuation}
+      />
+    )}
+    </>
   );
 }
 
@@ -1940,7 +2032,7 @@ type ChangeListTabProps = {
  * - **焦点是章**，用的是 `CollabTab` 那一个 `chapterFocus`。所以清单和对话钉在
  *   同一根脉络上，作者不必去想「我现在看的这份清单是哪根脉络的」。2026-09-12 起一章
  *   可以有好几条对话，「同一根」靠的不再是两边各从焦点算出同一个 id，而是两边都读会话
- *   上那枚钉子（`activeThreadFor`）。
+ *   上那枚钉子（`session.threadPin`）。
  * - **章的正文取屏幕上那一份**（`drafts[id] ?? chapter.text`）。作者刚敲进去还没
  *   落盘的那几个字也算「当前」；拿落盘的那份去比，会把他自己刚写的东西判成
  *   「没变过」，然后照旧提议原样盖回去。
@@ -1961,7 +2053,7 @@ function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
   // 页边提议卡读的是**正在说的那一条**的清单（`listChangeSets(threadId)` 按对话拉）：
   // 和对话那一格读同一枚钉子，不各自从焦点算。旧对话里没处理的提议不在这里——作者接受
   // 了这笔代价，由历史那一行上的小红点补。
-  const threadId = focus === null ? null : activeThreadFor(session.threadPin, focus.id);
+  const threadId = session.threadPin?.threadId ?? null;
   const planWork = session.planWork;
   const drafts = session.drafts;
 

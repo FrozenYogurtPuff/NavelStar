@@ -3,6 +3,7 @@ import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
+import { resetCollabSettingsStore } from "./settings/collabStore";
 import { resetModelSettingsStore } from "./settings/store";
 import type { Tensed } from "./types";
 
@@ -252,6 +253,7 @@ beforeEach(() => {
     那种绿是假的，改坏了实现也照样绿。
   */
   resetModelSettingsStore();
+  resetCollabSettingsStore();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>

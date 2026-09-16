@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Glyph } from "../ui";
+import { CollabPanel } from "./CollabPanel";
 import { focusables, trapTarget } from "./focusTrap";
 import { ModelPanel, type SettingsScope } from "./ModelPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
@@ -150,6 +151,8 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
               `SETTINGS_CATEGORIES` 生成。** 加一类是加一行，不是改结构（design 8.7）。
             */}
             {active === "works" && <WorksRootPanel />}
+            {/* 「协作」两个页面上都画：它跟着人走、不跟着书走（见 `panel.ts` 的 `COLLAB_CATEGORY_LABEL`）。 */}
+            {active === "collab" && <CollabPanel />}
           </div>
         </div>
       </div>

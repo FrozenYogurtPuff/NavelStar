@@ -11,7 +11,7 @@ import {
 const CHAPTER: AgentFocus = { kind: "chapter", id: "01J8ZC" };
 
 describe("焦点", () => {
-  it("同一个焦点每次给出同一个 header —— 服务端拿它比对，不稳定就是 409", () => {
+  it("同一个焦点每次给出同一个 header —— 它每一轮都要落库，不稳定就是历史里同一章印成两条", () => {
     const first = focusHeader({ kind: "chapter", id: "01J8ZC" });
     const second = focusHeader({ id: "01J8ZC", kind: "chapter" });
     expect(first).toBe(second);
@@ -19,8 +19,8 @@ describe("焦点", () => {
   });
 
   it("焦点里没有标题这一类跟着作者改的东西", () => {
-    // 焦点只有 kind 与 id 两把钥匙。多一个跟着作品变的字段，作者改一次名整条
-    // 脉络就锁死了，而且报的错是「钉在另一个焦点上」。
+    // 焦点只有 kind 与 id 两把钥匙。多一个跟着作品变的字段，作者改一次名，同一条对话里
+    // 改名前后的两轮就带着两个不同的焦点，历史里同一章会印出两个名字。
     expect(Object.keys(JSON.parse(focusHeader(CHAPTER))).sort()).toEqual(["id", "kind"]);
   });
 
@@ -30,7 +30,7 @@ describe("焦点", () => {
     expect(JSON.parse(header)).toEqual({ kind: "chapter", id: "第三章" });
   });
 
-  it("换焦点就是换脉络：thread id 是焦点的纯函数", () => {
+  it("thread id 是焦点的纯函数", () => {
     expect(threadIdForFocus({ kind: "chapter", id: "a" })).toBe("chapter:a");
     expect(threadIdForFocus({ kind: "chapter", id: "a" })).toBe(
       threadIdForFocus({ kind: "chapter", id: "a" }),

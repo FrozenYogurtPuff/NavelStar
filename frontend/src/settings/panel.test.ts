@@ -197,8 +197,10 @@ describe("左侧分类", () => {
    * 顺序是被人依赖的：`SettingsModal` 的 `initialCategory` 缺省是 `"model"`，停用
    * 态那句「去设置里配」也落在它上面。
    */
-  it("两项：「模型」在前，「作品文件夹」在后", () => {
-    expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual(["model", "works"]);
+  it("三项：「模型」在前，然后「作品文件夹」「协作」", () => {
+    // ~~两项~~ ⑤-3b 加了「协作」（接着哪条对话）。**「模型」在前这一条是承重的**，见上面那段：
+    // `initialCategory` 缺省是它，停用态那句「去设置里配」也落在它上面。
+    expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual(["model", "works", "collab"]);
     expect(SETTINGS_CATEGORIES[1].label).toBe(WORKS_CATEGORY_LABEL);
   });
 

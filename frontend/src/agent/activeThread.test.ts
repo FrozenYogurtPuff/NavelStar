@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { activeThreadFor, newThreadId, resolveThreadId } from "./activeThread";
+import { newThreadId, resolveThreadId } from "./activeThread";
 import { threadIdForFocus, type AgentFocus } from "./focus";
 import type { ThreadSummary } from "./transport";
 
@@ -61,16 +61,13 @@ describe("打开一章接着哪一条", () => {
   });
 });
 
-describe("钉子只管一次到访", () => {
-  const pin = { chapterId: "c3", threadId: "chapter:c3~a" };
+/*
+  ~~`describe("钉子只管一次到访")`（`activeThreadFor`：钉的是这一章才作数、换到别的章就不作数）~~
+  —— **删**，连同它测的那个函数（⑤-3b，2026-09-17）。
 
-  it("钉的就是眼下这一章才作数", () => {
-    expect(activeThreadFor(pin, "c3")).toBe("chapter:c3~a");
-  });
-
-  it("换到别的章就不作数——回来的时候重新认", () => {
-    expect(activeThreadFor(pin, "c1")).toBeNull();
-    expect(activeThreadFor(null, "c3")).toBeNull();
-    expect(activeThreadFor(pin, null)).toBeNull();
-  });
-});
+  **不是为了变绿抹掉的**：对话不再属于任何章之后，那个函数的全部内容就是一次恒真的比较；而
+  「换到别的章就不作数」这件事本身被作者的接续规则第三条推翻了——「换了章、但离上一句没超过
+  超时时间，还是这一条」，钉子要是按章失效，换一章光标一落对话就已经换掉了，规则连判的机会
+  都没有。换章之后接着哪一条，现在由 `continuation.ts` 在**发问那一刻**判，守卫在
+  `continuation.test.ts` 与 `continuation-flow.test.tsx`。
+*/

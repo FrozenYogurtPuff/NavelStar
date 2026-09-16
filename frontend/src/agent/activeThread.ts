@@ -15,30 +15,25 @@ import { loadThreadList, type ThreadList } from "./transport";
  *
  * **存的只有一样东西：`ThreadPin`**，住在会话上（`session.threadPin`）。`CollabThread`
  * （跑哪一条）、`ChangeListTab`（页边提议卡读哪一条的清单）、历史里的「当前」、
- * `pendingAsk` 的比对，全都经 `activeThreadFor` 从它读。放在会话上而不是「协作」那一段
+ * `pendingAsk` 的比对，全都从它读。放在会话上而不是「协作」那一段
  * 里，是因为它得活过三件事：「协作」折起来（那一段的身体还挂着，但放在会话上就不必依赖
  * 这一点）、换页（`Workbench` 那个三元卸掉一页挂上另一页——作者在故事计划页点「让 agent
  * 按新原文重出」，话是对着那一刻钉着的那一条拟的，换到创作页之后收话那一头得还认得它）、
  * 以及摊开 / 收起历史。
  *
- * 一枚钉子**只管一次到访**：钉的是哪一章写在它自己身上，作者换到别的章，它就不再作数
- * （`activeThreadFor` 回 `null`），回来的时候重新认一遍——认的规矩就是作者那句「打开一章
- * 默认接着这章最近说过话的那条」。所以「点了新对话、一句没说就换走再回来」回到的是旧那
- * 条：空的新对话在服务端根本不存在（一条对话在库里「有」是从它的第一轮落库开始的），目录
- * 里就没有它。
- */
-export type ThreadPin = { readonly chapterId: string; readonly threadId: string };
-
-/**
- * 钉子作不作数：钉的就是眼下这一章才作数，否则 `null`（= 还在认，或者没有章）。
+ * ~~一枚钉子**只管一次到访**：钉的是哪一章写在它自己身上，作者换到别的章，它就不再作数
+ * （`activeThreadFor` 回 `null`），回来的时候重新认一遍。~~
  *
- * **所有读的人都走这一句**，别在调用点上自己比 `chapterId`——比法写两遍，迟早有一处
- * 拿别的章的钉子去跑这一章。
+ * **2026-09-17（⑤-3b）起钉子不带章了**：作者 ⑤ 取消了对话与章的归属关系，而接续规则的第三条
+ * 「换了章、但离上一句没超过超时时间，还是这一条」离不开这一点——钉子按章失效的话，换一章
+ * 光标一落，对话就已经换掉了，规则连判的机会都没有。于是：
+ *
+ * - **换章不动它**。接续的规矩在**发问那一刻**判（`continuation.ts`），不在切章那一刻判；
+ * - 读的人直接 `session.threadPin?.threadId ?? null`，不再有一个「作不作数」的比法；
+ * - 一次都还没钉时（刚开页）才去目录里认一条——认法照今天不变（见 `resolveThreadId`）。
+ *   「开页停在哪一条」作者还没回话，等他定了再改这一处。
  */
-export function activeThreadFor(pin: ThreadPin | null, chapterId: string | null): string | null {
-  if (pin === null || chapterId === null) return null;
-  return pin.chapterId === chapterId ? pin.threadId : null;
-}
+export type ThreadPin = { readonly threadId: string };
 
 /**
  * 一条新对话的 id：旧形状（`threadIdForFocus`）后面接一个 `~` 和一个 ULID。
@@ -56,8 +51,8 @@ export function activeThreadFor(pin: ThreadPin | null, chapterId: string | null)
  *
  * 旧形状的 id **一律不变**：作者现有的对话必须照样读得回、接得上，所以「一章一条都没有」
  * 时认的仍是 `threadIdForFocus`，新的只在作者点「＋ 新对话」时才长出来。服务端把 id 当
- * 成不透明的串（只要求非空、同一个 id 不许换焦点），这一侧**从不去拆它**：哪一章从
- * 目录里的 `focus` 认，不从 id 里认。
+ * 成不透明的串（只要求非空——~~同一个 id 不许换焦点~~ 那把锁 ⑤-2 删了，一条对话可以跨章），
+ * 这一侧**从不去拆它**：哪一章从目录里的 `focus` 认，不从 id 里认。
  */
 export function newThreadId(focus: AgentFocus, token: string = ulid()): string {
   return `${threadIdForFocus(focus)}~${token}`;
@@ -83,16 +78,18 @@ export function resolveThreadId(list: ThreadList, focus: AgentFocus): string {
 }
 
 /**
- * 眼下这一章还没有作数的钉子时，去目录里认一条钉上。
+ * **一次都还没钉**的时候（刚开页），去目录里认一条钉上。
  *
- * 只在「没钉」的时候读：作者点了「＋ 新对话」、或者在目录里点了一行（~~「接着这条说」~~——
- * 那颗按钮 2026-09-16 删了，点一行就是进那条对话）之后钉子已经作数，这一下不再
- * 发生；换了章钉子失效，这一下再发生一次。读回来之前 `activeThreadFor` 一直是 `null`，
- * 对话那一格等着（不先拿旧形状顶上——先顶上再换，作者在那一瞬间发出去的那句就进了错的
- * 那一条）。
+ * `pinned` 那一道就是「只认一次」：钉上之后——不管是这一趟认回来的、作者点了「＋ 新对话」、
+ * 还是在目录里点了一行——这个 effect 再跑也当场 return。**换章因此不会重认**：⑤-3b 之前
+ * 钉子按章失效，换一章就在这里重认一条，于是「换了章但没超时，还是这一条」那条规则根本没有
+ * 机会成立；今天换章一个字都不动它，接续的事全部交给发问那一刻的 `continuation.ts`。
  *
- * `pinIfUnpinned` 是「这一章还没钉才钉」：读的这一趟在路上的时候作者要是已经在目录里点了
- * 一行，晚到的这一份不许把它盖掉。
+ * 读回来之前 `threadPin` 一直是 `null`，对话那一格等着（不先拿旧形状顶上——先顶上再换，作者
+ * 在那一瞬间发出去的那句就进了错的那一条）。
+ *
+ * `pinIfUnpinned` 是「还没钉才钉」：读的这一趟在路上的时候作者要是已经在目录里点了一行，
+ * 晚到的这一份不许把它盖掉。
  */
 export function useResolveThreadPin(
   chapterId: string | null,
@@ -105,7 +102,7 @@ export function useResolveThreadPin(
     let alive = true;
     void loadThreadList().then((list) => {
       if (!alive) return;
-      pinIfUnpinned({ chapterId: focus.id, threadId: resolveThreadId(list, focus) });
+      pinIfUnpinned({ threadId: resolveThreadId(list, focus) });
     });
     return () => {
       alive = false;

@@ -35,7 +35,7 @@ export const GENERAL_SETTINGS_TITLE = "设置";
 export const BOOK_BOUND_ON_HOME = "它跟着一本书走（用哪个嵌入模型、那本书的索引）：打开一本书之后才能设这些。";
 
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
-export type SettingsCategoryId = "model" | "works";
+export type SettingsCategoryId = "model" | "works" | "collab";
 
 export type SettingsCategory = { id: SettingsCategoryId; label: string };
 
@@ -58,10 +58,52 @@ export const WORKS_CATEGORY_LABEL = "作品文件夹";
  * 「模型」在前：`SettingsModal` 的 `initialCategory` 缺省是 `"model"`，停用态那句
  * 「去设置里配」也落在它上面。
  */
+/**
+ * 「协作」这一节（⑤：接着哪条对话）。
+ *
+ * **两个页面上都画**，不进 `BOOK_BOUND_ON_HOME` 那一族：这两项跟着**人**走、不跟着书走
+ * （后端存在用户设置里，守卫见 `backend/tests/test_settings.py` 的
+ * `test_collaboration_settings_follow_the_author_not_the_book`）。
+ */
+export const COLLAB_CATEGORY_LABEL = "协作";
+
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { id: "model", label: "模型" },
   { id: "works", label: WORKS_CATEGORY_LABEL },
+  { id: "collab", label: COLLAB_CATEGORY_LABEL },
 ];
+
+// ---------------------------------------------------------------------------
+// 协作 · 接着哪条对话
+// ---------------------------------------------------------------------------
+
+/*
+  **用字一律照作者自己的词**：他说的是「超时时间」「超时后对跨章默认开启新的对话」。不另造
+  说法（同 D67：用字照产品现有的，不换成我们自己的叫法）。
+*/
+
+export const COLLAB_TIMEOUT_LABEL = "超时时间（分钟）";
+
+export const COLLAB_CROSS_CHAPTER_LABEL = "跨章超过超时时间时，直接开新对话（不勾就先问一下）";
+
+/** 说明摆在作者动手之前，同 `WORKS_ROOT_EXPLANATION` 的位置。 */
+export const COLLAB_EXPLANATION =
+  "距上一句超过超时时间、这一句又换了一章时，这句话另起一条对话。";
+
+export const COLLAB_TIMEOUT_PROBLEM = "填一个 0 或更大的整数。";
+
+/**
+ * 超时那一格里这串字有什么毛病；`null` = 能存。
+ *
+ * **只收十进制的非负整数**：`1.5`、`-1`、`1e3`、全角数字、空串全不收。`0` 收——它是一个有意义
+ * 的设置（「跨章就一定换对话」），也正是后端下限取 `ge=0` 而不是 `ge=1` 的理由。
+ *
+ * 不设上限：填 `999999` 的作者要的就是「基本不自动换」，那是个有意义的意图；拦下来只会把他
+ * 推去关掉那个开关，而那两件事不一样。
+ */
+export function collabTimeoutProblem(typed: string): string | null {
+  return /^\d+$/.test(typed.trim()) ? null : COLLAB_TIMEOUT_PROBLEM;
+}
 
 // ---------------------------------------------------------------------------
 // 作品文件夹这一格的人话

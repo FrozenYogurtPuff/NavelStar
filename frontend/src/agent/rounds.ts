@@ -121,6 +121,16 @@ export type Round = {
    * 没给、或者这一轮的发送时刻没记下来，界面上就只写「第 N 轮」，不编一个时间。
    */
   readonly createdAt: string | null;
+  /**
+   * 这一轮问的时候，光标在哪一章。接续规则（`continuation.ts`）拿**最后一轮**的这一格和
+   * `createdAt` 判「这一句还是不是同一件事」。
+   *
+   * 库里读回来的轮次从服务端那一轮自己的 `focus` 认（`5653a81` 起每一轮各写各的）；本次会话里
+   * 的轮次用发送那一刻真的送出去的那个焦点（`buildRounds` 的 `sentFocus`，和 `createdAt` 同一种
+   * 按发送顺序配回的办法）。**不知道就是 `null`**，同 `createdAt` 那条规矩——认不出来的当「判不出
+   * 是不是跨章」，规则那一侧按「不打断」走，不编一个章。
+   */
+  readonly chapterId: string | null;
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
   readonly source: "live" | "stored";
 };
@@ -320,11 +330,14 @@ function toolsOfSegments(segments: readonly RoundSegment[]): ToolTrace[] {
  *                     空串（没带）。
  * @param sentAt       第 n 次发送的时刻（ISO 串），按发送顺序，和 `contextTexts` 同一种
  *                     按位置配回的办法。少于轮数时，多出来的那些轮的 `createdAt` 是 `null`。
+ * @param sentFocus    第 n 次发送时光标在哪一章，同上按位置配回。少于轮数时是 `null`
+ *                     ——接续规则据此当「判不出是不是跨章」，按不打断走。
  */
 export function buildRounds(
   messages: readonly RoundMessage[],
   contextTexts: readonly string[] = [],
   sentAt: readonly string[] = [],
+  sentFocus: readonly (string | null)[] = [],
 ): Round[] {
   const rounds: Round[] = [];
   let question = "";
@@ -340,6 +353,7 @@ export function buildRounds(
       question,
       contextText: index < contextTexts.length ? contextTexts[index] : null,
       createdAt: index < sentAt.length ? sentAt[index] : null,
+      chapterId: index < sentFocus.length ? sentFocus[index] : null,
       segments,
       tools: toolsOfSegments(segments),
       answer: textOfSegments(segments),
@@ -489,6 +503,18 @@ function fallbackSegments(toolCalls: readonly unknown[], assistantText: string):
  * 认不出形状返回 `unsupported` 而不是空脉络：空脉络会被画成「这条脉络还没说过
  * 话」，那是一句假话。
  */
+/**
+ * 服务端那个自由形状的 `focus` 是哪一章；认不出就是 `null`（**不是**丢掉这一轮）。
+ *
+ * 和 `transport.ts` 的 `parseThreadList` 是同一把尺——两处各写一套认法，迟早有一处会把
+ * 「不属于任何章」和「认不出」判成不同的东西。
+ */
+function chapterIdOfFocus(focus: unknown): string | null {
+  if (typeof focus !== "object" || focus === null) return null;
+  const row = focus as Record<string, unknown>;
+  return row.kind === "chapter" && typeof row.id === "string" ? row.id : null;
+}
+
 export function parseStoredThread(payload: unknown): StoredThread {
   if (typeof payload !== "object" || payload === null) return { kind: "unsupported" };
   const rounds = (payload as { rounds?: unknown }).rounds;
@@ -505,6 +531,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         assistantTextUnavailable?: unknown;
         toolCalls?: unknown;
         segments?: unknown;
+        focus?: unknown;
       };
       const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
       const assistantText = typeof record.assistantText === "string" ? record.assistantText : "";
@@ -532,6 +559,9 @@ export function parseStoredThread(payload: unknown): StoredThread {
         // 空串和非字符串都当没给：界面上宁可只写「第 N 轮」，也不印一个读不出来的时间。
         createdAt:
           typeof record.createdAt === "string" && record.createdAt !== "" ? record.createdAt : null,
+        // 那一轮自己的焦点。认法照 `parseThreadList`（`transport.ts`）那一套，**不另写第二套**：
+        // 服务端那个 `focus` 在生成出来的类型里是一个自由字典，是哪一章只能在运行时认。
+        chapterId: chapterIdOfFocus(record.focus),
         source: "stored",
       };
     }),

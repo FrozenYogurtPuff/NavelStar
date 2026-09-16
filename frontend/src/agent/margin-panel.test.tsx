@@ -193,10 +193,18 @@ async function askWithTool(toolCallName: string, args: Record<string, unknown>) 
 }
 
 describe("页边协作接进 MarginPanel", () => {
-  it("钉住的是光标所在那一章，换一章就是另一条脉络", async () => {
-    // 比的是真正送出去的 `x-agent-thread-id`。~~横幅只作为它的说明~~——「本条脉络钉在：X」
-    // 那个横幅作者 2026-09-14 删掉了，这一条从来就不靠它（「把焦点写死成第一章，只比横幅的
-    // 那一版照样绿」），拿掉的只是说明那一半。
+  it("换一章**不**换对话——焦点跟着光标走，对话留在原地", async () => {
+    /*
+      ~~钉住的是光标所在那一章，换一章就是另一条脉络~~ —— ⑤（作者 2026-09-16）取消了对话与章的
+      归属关系，接续规则第三条又明写「换了章、但离上一句没超过超时时间，**还是这一条**」。钉子
+      按章失效的话，换一章光标一落对话就已经换掉了，规则连判的机会都没有。所以这一条反过来钉住：
+      **对话不许跟着光标换**。
+
+      两句之间没有超时（同一个测试里连着发），所以走的是规则三那一支。
+
+      比的是真正送出去的两个头。**焦点那一条不能省**：只断 thread id 相同的话，`goToChapter`
+      哪天不灵了，这一条会因为「根本没换章」而恒绿。
+    */
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -211,9 +219,10 @@ describe("页边协作接进 MarginPanel", () => {
     await ask("二");
 
     expect(sent).toHaveLength(2);
-    expect(sent[0].headers["x-agent-thread-id"]).not.toBe(
-      sent[1].headers["x-agent-thread-id"],
-    );
+    // 对话留在原地。
+    expect(sent[0].headers["x-agent-thread-id"]).toBe(sent[1].headers["x-agent-thread-id"]);
+    // 而光标确实换了章：焦点跟着它走。
+    expect(sent[0].headers["x-agent-focus"]).not.toBe(sent[1].headers["x-agent-focus"]);
     // ~~横幅说的和真的钉住的是同一章（连号一起钉）~~ —— 横幅没了，只断它不回来。
     expect(screen.queryByText(/本条脉络钉在/)).toBeNull();
   });
@@ -304,7 +313,7 @@ describe("页边协作接进 MarginPanel", () => {
     expect(screen.queryByText(/读取时间点 · t3/)).not.toBeInTheDocument();
   });
 
-  it("焦点头是那个稳定写法，脉络 id 从焦点算出来", async () => {
+  it("焦点头是那个稳定写法，焦点里不许有章的标题", async () => {
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
@@ -314,6 +323,9 @@ describe("页边协作接进 MarginPanel", () => {
     const focus = JSON.parse(sent[0].headers["x-agent-focus"]);
     expect(Object.keys(focus).sort()).toEqual(["id", "kind"]);
     expect(focus.kind).toBe("chapter");
+    // ~~脉络 id 从焦点算出来~~ 那不是通则：⑤ 之后一章可以有好几条对话、一条对话还可以跨章，
+    // `threadIdForFocus` 只剩「这一章一条都没有」时认的那一条。这个桩的目录就是空的，所以这里
+    // 仍然成立——**断言限定在这个前提上**，不再当成「id 永远从焦点算」。
     expect(sent[0].headers["x-agent-thread-id"]).toBe(`chapter:${focus.id}`);
     // 焦点里不许出现章的标题：作者改一次名就把整条脉络锁死了。
     //

@@ -307,7 +307,7 @@ describe("一章多条对话", () => {
     expect(second).not.toBe(first);
   });
 
-  it("A3：点了新对话、一句没说就换走再回来——回到的是旧那条，空的那条不留下", async () => {
+  it("A3：点了新对话、一句没说就换走再回来——**还是那条空的**，换章不重认", async () => {
     const sent = stubBackend({
       threads: [{ threadId: "chapter:c3", chapterId: "c3", firstMessage: OLD.question }],
       stored: { "chapter:c3": OLD },
@@ -325,9 +325,20 @@ describe("一章多条对话", () => {
     await waitFor(() => expect(composer()).toBeInTheDocument());
     goToChapter("青绫纸");
 
-    await waitFor(() => expect(within(sidebar()).getByText(OLD.answer)).toBeInTheDocument());
-    await ask("还是这条。");
-    expect(lastThreadId(sent)).toBe("chapter:c3");
+    /*
+      ~~回到的是旧那条，空的那条不留下~~ —— 那是「钉子按章失效、回来重认一遍」时代的行为。
+      ⑤-3b 起**换章一个字都不动钉子**（接续规则第三条离不开这一点），所以走一圈回来还是刚点出来
+      的那条空的：屏幕上仍是「当前无协作记录」，下一句开在它里面（`chapter:c3~…`），不是旧那条。
+
+      「空的那条不在服务端目录里」这件事本身没变，只是它现在**由钉子记着**，不靠每次换章重认。
+    */
+    await waitFor(() =>
+      expect(within(sidebar()).getByText("当前无协作记录")).toBeInTheDocument(),
+    );
+    await ask("还是那条空的。");
+    const after = lastThreadId(sent);
+    expect(after.startsWith("chapter:c3~")).toBe(true);
+    expect(after).not.toBe("chapter:c3");
   });
 
   it("这一条一轮都还没说过时，「＋ 新对话」按不下去——它本来就是新的", async () => {
@@ -472,7 +483,7 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     expect(composer()).toBeVisible();
   });
 
-  it("在目录上从底栏发一句——发给正在说的那条，回到它，问的那句当场看得见", async () => {
+  it("在目录上从底栏发一句——**开的是一条新的**（⑤ 规则一），回到它，问的那句当场看得见", async () => {
     const sent = stubBackend({
       threads: [{ threadId: "chapter:c3~b", chapterId: "c3", firstMessage: NEW.question }],
       stored: { "chapter:c3~b": NEW },
@@ -484,8 +495,22 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     await openHistory(/新那条问过的/);
     await ask("目录上也问一句。");
 
-    expect(chatRuns(sent)).toHaveLength(1);
-    expect(lastThreadId(sent)).toBe("chapter:c3~b");
+    /*
+      ~~发给正在说的那条（`chapter:c3~b`）~~ —— 作者 ⑤ 的原话：「如果当前侧边协作栏在一个新对话
+      或者在历史列表（**不在任何具体对话**）中，则在新对话/创建新对话进行。」在目录上就是「不在
+      任何具体对话」，所以这一句**另起一条**。D69 那一半去向已在 `design.md` / `prd.md` 上划线留痕。
+    */
+    /*
+      **等它真的出去，不是当场断。** 这一句要跨过一次重挂才发得出去：钉上新的一条 → 协作那一格
+      连 `key` 一起换 → 新的 `PinnedThread` 挂起来 → 它自己那个 `pendingAsk` effect 才把话交出去。
+      `ask()` 只放一拍，等不到。（`waitFor` 等不到照样红，所以这不是把判据放松。）
+    */
+    await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
+    const opened = lastThreadId(sent);
+    expect(opened).not.toBe("chapter:c3~b");
+    expect(opened.startsWith("chapter:c3~")).toBe(true);
+    // 「话真的送到了那一条」——只断 id 不同不够：换了条对话但话没送到，也满足那一句。
+    expect(chatRuns(sent)[0].body ?? "").toContain("目录上也问一句。");
     await waitFor(() => expect(within(live()).getByText("目录上也问一句。")).toBeVisible());
     expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull();
   });

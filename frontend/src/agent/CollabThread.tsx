@@ -14,10 +14,12 @@ import { AgentPicker } from "../settings/AgentPicker";
 import { useComposerSlot, useComposerSlotFloating } from "./composerSlot";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
+import { currentContinuationSettings } from "../settings/collabStore";
 import { useModelSettings } from "../settings/store";
 import { Glyph } from "../ui";
 import { CollabRound, roundSteps, type RoundLookups } from "./CollabRound";
 import { railResultLine, roundOutcome } from "./collabOutcome";
+import { continuationFor } from "./continuation";
 import type { ChatFailure } from "./errors";
 import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
 import { type AgentFocus } from "./focus";
@@ -259,6 +261,26 @@ export type CollabThreadProps = {
    */
   onComposerSend?: () => void;
   /**
+   * 这一句该**另起一条对话**（接续规则判成 `new`，而手上这条已经说过话了）。由上层钉新的一条
+   * 并把话交给它（走 `pendingAsk`——换一条就是换 `key`，这一格连同输入框里的字一起重挂，话得有
+   * 人接着拿）。
+   *
+   * **交回 `true` = 话真的被接走了**（框可以清）；`false` = 没接走，这一句还在调用方手上。
+   * 不传 = 没人接，规则退化成只在本条里说。
+   */
+  onStartNewThread?: (text: string) => boolean;
+  /**
+   * 判成 `ask` 时问作者一句（设置里那个开关关着时才会走到）。交回一个承诺，作者答了才兑现。
+   *
+   * 悬着的这一段里那句话**一直在输入框里**：`Composer` 只在兑现 `true` 时清框。`"cancel"`
+   * 兑现 `false`，于是字原样还在。
+   */
+  onAskContinuation?: (ask: {
+    readonly lastChapterId: string | null;
+    readonly chapterId: string;
+    readonly lastAskedAt: string | null;
+  }) => Promise<"continue" | "new" | "cancel">;
+  /**
    * 输入框上方那条引用印什么（作者 2026-09-12：「当用户点击文本位置、或选择文本后，下方输入框
    * 上方应有小引用部分显示已经引用的文本段落」）。
    *
@@ -324,6 +346,8 @@ function PinnedThread({
   transcriptHidden = false,
   transcriptMounted = true,
   onComposerSend,
+  onStartNewThread,
+  onAskContinuation,
   onConversationState,
   quote = "",
   onQuoteDismiss,
@@ -480,6 +504,24 @@ function PinnedThread({
   const sentContexts = useRef<string[]>([]);
   /** 第 n 次发送的时刻（ISO 串），同上按位置配回——每一轮抬头上那个时间（D16）。库里读回来的轮次用服务端给的。 */
   const sentAt = useRef<string[]>([]);
+  /**
+   * 第 n 次发送时光标在哪一章，同上按位置配回——接续规则（`continuation.ts`）拿最后一轮的它判
+   * 「这一句跨没跨章」。库里读回来的轮次从服务端那一轮自己的 `focus` 认。
+   */
+  const sentFocus = useRef<(string | null)[]>([]);
+  /** 接续那个框正悬着。发送键按不下去——回车按两下不许开出两个框。 */
+  const [deciding, setDeciding] = useState(false);
+  /** 同一件事的同步那一份：两下落在同一拍里时 state 还没来得及变，靠它挡住第二下（同 `waitingRef`）。 */
+  const decidingRef = useRef(false);
+  /**
+   * 屏幕上**最后那一轮**，失败的那一轮也算。接续规则拿它的章和时刻判「这一句还是不是同一件事」。
+   *
+   * 走 ref 不走闭包：`send` / `sendFromComposer` 的身份不该跟着每一轮重建，而 `rounds` 每次渲染
+   * 都换。同 `VariantAWrite` 里 `listRef` / `chapterIdRef` 那一手。
+   */
+  const lastRoundRef = useRef<Round | null>(null);
+  /** 这一条说过几轮。判定层只说 `new`，「要不要真换一条」只有这一层知道（它知道轮数）。 */
+  const roundCountRef = useRef(0);
   const [contextRevision, setContextRevision] = useState(0);
 
   /**
@@ -498,6 +540,10 @@ function PinnedThread({
         setBlocked(false);
         sentContexts.current = [...sentContexts.current, params.current.contextText];
         sentAt.current = [...sentAt.current, new Date().toISOString()];
+        // 取的是 `params` 那个**活引用**里当下的焦点，也就是这一轮真的发出去的那一个，不是渲染
+        // 时顺手抄下来的一份。这三笔同一拍压进去，而且是在 `runtime.thread.append` **之前**——
+        // 一轮就算之后失败了，它的时刻和章也已经记在那个位置上了（失败那一轮照样算「上一轮」）。
+        sentFocus.current = [...sentFocus.current, params.current.focus.id];
         setContextRevision((value) => value + 1);
         setFailure(null);
         runtime.thread.append(text);
@@ -620,7 +666,7 @@ function PinnedThread({
   }, [pendingAsk, threadId, send, onPendingAskSent]);
 
   const liveRounds = useMemo(
-    () => buildRounds(messages, sentContexts.current, sentAt.current),
+    () => buildRounds(messages, sentContexts.current, sentAt.current, sentFocus.current),
     // `sentContexts` / `sentAt` 是 ref，改了不会触发重算，所以把发送次数一起列进来。
     [messages, contextRevision],
   );
@@ -628,6 +674,9 @@ function PinnedThread({
   const rounds = mergeRounds(storedRounds, liveRounds);
   // 报给上层：回答中、说过几轮。见 `onConversationState`。
   const roundCount = rounds.length;
+  // 每次渲染赋一次值：发问那一刻读的是**此刻**屏幕上最后那一轮，不是某次渲染抄下来的一份。
+  lastRoundRef.current = roundCount > 0 ? rounds[roundCount - 1] : null;
+  roundCountRef.current = roundCount;
   // 第一句：协作那一格的抬头上写它（B8-3，D60；同原型 D 的 `ThreadHeader`）。
   const firstQuestion = rounds[0]?.question ?? null;
   useEffect(() => {
@@ -725,7 +774,17 @@ function PinnedThread({
    * 输入框那一条路：发，再告诉上层「是从输入框发的」（见 `onComposerSend`）。输入框的两种
    * 摆法——portal 到正文底栏、画在侧栏原地——用的是这同一个，所以三页是一条规矩。
    */
-  const sendFromComposer = (text: string): boolean | Promise<boolean> => {
+  /**
+   * 另起一条：把话交给上层（它钉新的一条，经 `pendingAsk` 送进去——换一条就是换 `key`，这一格
+   * 连同输入框里的字一起重挂，话得有人接着拿）。
+   *
+   * **没人接就交回 `false`**，不是 `true`：交回 `true` 会让 `Composer` 照样清框，而那句话哪儿
+   * 都没去——作者打完一句按下发送，框空了，话没了。
+   */
+  const startAnother = (text: string): boolean => onStartNewThread?.(text) ?? false;
+
+  /** 就在这一条里说。~~从前 `sendFromComposer` 的全部内容~~，现在是接续规则三条出路中的一条。 */
+  const sendHere = (text: string): boolean | Promise<boolean> => {
     const result = send(text);
     // 「是从输入框发的」只在真发出去时才说：被拦下的那一句还在框里，上层不该当它发过了（收历史、
     // 亮出协作那一格）。
@@ -737,6 +796,54 @@ function PinnedThread({
     }
     return result;
   };
+
+  /**
+   * 输入框那一条路：**先判这一句进哪条对话**（⑤，`continuation.ts`），再发。
+   *
+   * **只有输入框这一条走规则。** 别处拟好送进来的那句（`pendingAsk`，「让 agent 按新原文重出」）
+   * 不走：它里面嵌着「现在是：<那一段原文>」，是**对着某一条对话拟的**，重新路由等于让 agent 照
+   * 它读不到的东西作答；而且下面「另起一条」这条出路本身就是用 `pendingAsk` 落地的，规则要是也
+   * 管它，就是一个自己喂自己的圈。
+   *
+   * 判定**只在这一刻发生**：`now` 是这里现取的，判定函数自己不读时钟，所以它不可能在换章、换
+   * 视图那些时刻自己跑起来（作者追认第 4 点：规则在发问那一刻判，不是切章的时候判）。
+   */
+  const sendFromComposer = (text: string): boolean | Promise<boolean> => {
+    // 上一问的框还悬着：这一下不算数（回车按两下不许开出两个框）。
+    if (decidingRef.current) return false;
+    const last = lastRoundRef.current;
+    const decision = continuationFor({
+      // 「在某条具体对话里」= 眼前就是它、而且它说过话。看目录时这一片是藏着的
+      // （`transcriptHidden`），按 ⑤ 的原话那就算「不在任何具体对话」。
+      inThread: !transcriptHidden && roundCountRef.current > 0,
+      lastChapterId: last?.chapterId ?? null,
+      lastAskedAt: last?.createdAt ?? null,
+      chapterId: focus.id,
+      now: new Date(),
+      settings: currentContinuationSettings(),
+    });
+    if (decision === "continue") return sendHere(text);
+    if (decision === "new") {
+      // 手上这条本来就是空的（刚点过「＋ 新对话」、或者打开一条一句没说）：不用再换一条，
+      // 就在它里面说。判定层只说 `new`，「要不要真换一条」只有这一层知道（它知道轮数）。
+      return roundCountRef.current === 0 ? sendHere(text) : startAnother(text);
+    }
+    // `ask`：没人接就退回「就在这一条里说」——问不出来时不许把话吞掉。
+    if (onAskContinuation === undefined) return sendHere(text);
+    decidingRef.current = true;
+    setDeciding(true);
+    return onAskContinuation({
+      lastChapterId: last?.chapterId ?? null,
+      chapterId: focus.id,
+      lastAskedAt: last?.createdAt ?? null,
+    }).then((answer) => {
+      decidingRef.current = false;
+      if (!alive.current) return false;
+      setDeciding(false);
+      if (answer === "cancel") return false;
+      return answer === "new" ? startAnother(text) : sendHere(text);
+    });
+  };
   /** 「还没存上、这句先不发」。只在写入链还挂着失败时挂着（`saveFailing`，理由见那一格）。 */
   const unsavedNotice =
     blocked && saveFailing ? (
@@ -747,7 +854,7 @@ function PinnedThread({
         onDismiss={() => setBlocked(false)}
       />
     ) : null;
-  const composerProps = { text: draft, onTextChange: setDraft, waiting, notice: unsavedNotice };
+  const composerProps = { text: draft, onTextChange: setDraft, waiting, deciding, notice: unsavedNotice };
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -981,6 +1088,7 @@ function Composer({
   onSend,
   running,
   waiting = false,
+  deciding = false,
   notice = null,
   floating = false,
   quote = "",
@@ -998,6 +1106,8 @@ function Composer({
   running: boolean;
   /** 正在等写入落定：发送键说「正在保存…」、按不下去，框也不许改。 */
   waiting?: boolean;
+  /** 「接着哪条对话」那个框悬着：发送键按不下去，免得再判一次、再开一个框。 */
+  deciding?: boolean;
   /** 挂在框上面的那一句（「还没存上，这句先没发」）。`null` 不挂。 */
   notice?: ReactNode;
   /** 浮在正文底栏上那一支。缺省是侧边栏里原来那个白盒子。 */
@@ -1013,7 +1123,8 @@ function Composer({
    *
    * 等写入落定的那一下（`waiting`）也送不出去：连按两下不许变成两条请求（145-FE）。
    */
-  const sendable = !running && !waiting && text.trim() !== "";
+  // 接着哪条对话那个框悬着的时候也送不出去（`deciding`）：作者还没答，这一下不该再判一次。
+  const sendable = !running && !waiting && !deciding && text.trim() !== "";
   const submit = () => {
     if (!sendable) return;
     const trimmed = text.trim();

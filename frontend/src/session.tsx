@@ -226,10 +226,12 @@ export type Session = {
    */
   changeDecisionCount: number;
   /**
-   * 这一章此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」）。
+   * 此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」；2026-09-16 ⑤ 起
+   * 对话不再属于任何章，这枚钉子也就**不带章**了）。
    *
-   * 住在这一层的理由、为什么一枚钉子只管一次到访，写在 `agent/activeThread.ts` 头上。
-   * **读的人一律经 `activeThreadFor(threadPin, 章 id)`**，不在调用点上自己比。
+   * 住在这一层的理由写在 `agent/activeThread.ts` 头上。`null` = 一次都还没钉（刚开页，正在
+   * 去目录里认）；读的人直接取 `threadPin?.threadId ?? null`。**换章不动它**——接着哪一条
+   * 在发问那一刻判（`agent/continuation.ts`）。
    */
   threadPin: ThreadPin | null;
   /**
@@ -1154,9 +1156,10 @@ function SessionState({
   // 这三个要身份稳定：`useResolveThreadPin` 把 `pinThreadIfUnpinned` 写在依赖里，身份一换
   // 那一趟读目录就被清掉重来一遍。
   const pinThread = useCallback((pin: ThreadPin) => setThreadPin(pin), []);
+  // 「一次都还没钉才钉」。~~比 `chapterId`：这一章还没钉才钉~~——钉子 2026-09-16 起不带章了。
+  // 已经钉了就不盖：认目录那一趟在路上的时候作者要是已经点了目录里某一行，晚到的不许把它顶掉。
   const pinThreadIfUnpinned = useCallback(
-    (pin: ThreadPin) =>
-      setThreadPin((held) => (held !== null && held.chapterId === pin.chapterId ? held : pin)),
+    (pin: ThreadPin) => setThreadPin((held) => held ?? pin),
     [],
   );
   const requestCollabReveal = useCallback(

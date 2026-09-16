@@ -97,8 +97,9 @@ export class NavelStarAgent extends HttpAgent {
  * 把非 2xx 的响应翻译成一条 `ChatFailure`，再原样放行。
  *
  * 为什么在 fetch 这一层拦：`useAgUiRuntime` 的 `onError` 只拿得到一个
- * `Error`，状态码和响应体在那之前就被吃掉了，而 409 / 422 / 503 要说的是三句
- * 完全不同的话——分不出状态码就只能都说成「出错了」。
+ * `Error`，状态码和响应体在那之前就被吃掉了，而 422 / 503 要说的是两句
+ * 完全不同的话——分不出状态码就只能都说成「出错了」。（~~409~~：那是焦点锁的错码，⑤-2 之后
+ * 服务端不再锁焦点，未知的 409 落到通用失败。）
  */
 export function makeChatFetch(
   onFailure: (failure: ChatFailure) => void,

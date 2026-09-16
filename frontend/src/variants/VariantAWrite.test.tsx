@@ -5009,11 +5009,13 @@ describe("「上下文」卡（B9-2）", () => {
     expect(card().querySelector("[data-context-changed]")).toBeNull();
 
     // 自己钉一条脉络：`useResolveThreadPin` 认哪一条要等目录读回来，这条判据问的不是它。
+    // `chapterId` 下面 `noteContextSent` 还要用——B9-2 的基准按「上一轮和这一轮同章」算，
+    // 那件事和钉子带不带章无关（钉子 ⑤-3b 起不带章了）。
     const chapterId = session().chapterId;
     if (chapterId === null) throw new Error("创作页没有停在某一章上");
     const threadId = "t-b9-2";
     act(() => {
-      session().pinThread({ chapterId, threadId });
+      session().pinThread({ threadId });
     });
 
     // 植一份「上一轮真的发出去的那一份」：里面一条现在的条目都没有，所以现在这些全算新增。
