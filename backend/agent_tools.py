@@ -22,6 +22,7 @@ from .change_set import (
 )
 from .change_transform import TransformSkip, transform
 from .context_list import build_context_list
+from .manuscript_structure import utf16_len
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
 from .storage import load_work, normalize_chapter_title
 from .structural_change import merge as merge_structural
@@ -993,11 +994,13 @@ def propose_beat_range(package: str, thread_id: str, round_id: str, beat_id: str
     current = beat.get("range")
     start = end = None
     if range_text is not None:
-        text = str(chapter.get("text", "")); start = text.find(range_text)
-        if start < 0 or start != text.rfind(range_text): raise InvalidTarget("范围必须在正文中恰好出现一次")
-        end = start + len(range_text)
-        if start and text[start - 1] != "\n": raise InvalidTarget("范围必须从段首开始")
-        if end != len(text) and text[end] != "\n": raise InvalidTarget("范围必须到段尾结束")
+        text = str(chapter.get("text", "")); first = text.find(range_text)
+        if first < 0 or first != text.rfind(range_text): raise InvalidTarget("范围必须在正文中恰好出现一次")
+        last = first + len(range_text)
+        if first and text[first - 1] != "\n": raise InvalidTarget("范围必须从段首开始")
+        if last != len(text) and text[last] != "\n": raise InvalidTarget("范围必须到段尾结束")
+        start = utf16_len(text[:first])
+        end = start + utf16_len(range_text)
         for other in chapter.get("beats", []):
             rng = other.get("range")
             if other["id"] != beat_id and rng and start < rng.get("end", 0) and end > rng.get("start", 0): raise InvalidTarget("范围与现有节拍重叠")
@@ -1088,11 +1091,13 @@ def propose_beat_add(package: str, thread_id: str, round_id: str, chapter_id: st
         first = text.find(range_text)
         if first < 0 or first != text.rfind(range_text):
             raise InvalidTarget("范围必须在正文中恰好出现一次")
-        start, end = first, first + len(range_text)
-        if start and text[start - 1] != "\n":
+        last = first + len(range_text)
+        if first and text[first - 1] != "\n":
             raise InvalidTarget("范围必须从段首开始")
-        if end != len(text) and text[end] != "\n":
+        if last != len(text) and text[last] != "\n":
             raise InvalidTarget("范围必须到段尾结束")
+        start = utf16_len(text[:first])
+        end = start + utf16_len(range_text)
         for beat in beats:
             rng = beat.get("range")
             if rng and start < rng.get("end", 0) and end > rng.get("start", 0):

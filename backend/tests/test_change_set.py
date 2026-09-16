@@ -1280,8 +1280,21 @@ def test_beat_split_adoption_binds_payload(seeded: Path, field: str) -> None:
 
 
 def test_split_application_on_wrong_proposal_kind_is_rejected(seeded: Path) -> None:
-    cases = [("chapterSplit", _chapter_split_application(), "beat.split", {"beatId": "b1"}, {"beatId": "b1", "newBeatId": "b-new", "offset": 2, "newTitle": "二拍"}), ("beatSplit", _beat_split_application(), "chapter.split", {"chapterId": "c1"}, {"chapterId": "c1", "newChapterId": "c-new", "offset": 2, "newTitle": "二章"})]
-    for _, application, proposal, target, payload in cases:
+    cases = [
+        (
+            _chapter_split_application(),
+            "beat.split",
+            {"beatId": "b1"},
+            {"chapterId": "c1", "newChapterId": "c-new", "offset": 2, "newTitle": "二章"},
+        ),
+        (
+            _beat_split_application(),
+            "chapter.split",
+            {"chapterId": "c1"},
+            {"beatId": "b1", "newBeatId": "b-new", "offset": 2, "newTitle": "二拍"},
+        ),
+    ]
+    for application, proposal, target, payload in cases:
         _assert_application_rejected(seeded, _split_item(seeded, proposal, payload, target), application)
 
 

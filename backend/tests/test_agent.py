@@ -2042,6 +2042,24 @@ def test_add_ids_are_minted_at_proposal(seeded: Path, monkeypatch: pytest.Monkey
     assert any(c["id"] == "01J00000000000000000000001" for c in load_work(seeded)["chapters"])
 
 
+def test_beat_add_tool_offsets_are_utf16(seeded: Path) -> None:
+    from backend.manuscript import delete_beat, save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "𠀀甲段一\n乙段二\n丙段三")
+    chapter = next(chapter for chapter in load_work(seeded)["chapters"] if chapter["id"] == "c1")
+    for beat in chapter["beats"]:
+        delete_beat(str(seeded), beat["id"])
+
+    result = agent_module.propose_beat_add_tool(
+        cast(Any, _proposal_deps(seeded)),
+        "c1", None, "UTF-16 范围", range_text="乙段二", rationale="r",
+    )
+
+    assert "error" not in result, result
+    assert result["item"]["payload"]["rangeStart"] == 6
+    assert result["item"]["payload"]["rangeEnd"] == 9
+
+
 def test_beat_add_range_text_must_be_paragraph_aligned(seeded: Path) -> None:
     from backend.manuscript import delete_beat, save_chapter_text
     save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
@@ -2102,6 +2120,25 @@ def test_beat_move_rejects_after_id_in_other_chapter(seeded: Path) -> None:
     assert result["error"] == "invalid_target"
     assert result["message"] == "落点不在本章或就是当前节拍"
     assert list_items(seeded) == []
+
+
+def test_beat_range_tool_offsets_are_utf16(seeded: Path) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "𠀀甲段一\n乙段二\n丙段三")
+    client = TestClient(create_app(seeded))
+    clear = client.patch("/beats/b1", json={"range": None})
+    assert clear.status_code == 200, clear.json()
+
+    result = agent_module.propose_beat_range_tool(
+        cast(Any, _proposal_deps(seeded)), "b1", "乙段二", "r",
+    )
+
+    assert "error" not in result, result
+    assert result["item"]["payload"]["rangeStart"] == 6
+    assert result["item"]["payload"]["rangeEnd"] == 9
+    response = client.patch("/beats/b1", json={"range": {"start": 6, "end": 9}})
+    assert response.status_code == 200, response.json()
 
 
 @pytest.mark.parametrize("text,message", [
