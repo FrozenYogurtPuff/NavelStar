@@ -498,6 +498,23 @@ def test_beat_merge_route_writes_plan(seeded: Path) -> None:
         assert body["after"] == capture_beat_structure(conn, "c1", ["b2"])
 
 
+def test_beat_merge_moves_to_end_refs(seeded: Path) -> None:
+    _seed_beat_merge_route_case(seeded)
+    with connect(seeded) as conn:
+        conn.execute(
+            "UPDATE text_ref SET from_chapter_id='c1', from_beat_id=NULL, "
+            "to_chapter_id='c1', to_beat_id='b1' WHERE id='ref-n8-1'"
+        )
+        conn.commit()
+    client = TestClient(create_app(seeded))
+    response = _post_beat_merge(client)
+    assert response.status_code == 200, response.json()
+    work = _get_work(client)
+    ref = next(ref for node in work["nodes"] for ref in node["textRefs"] if ref["id"] == "ref-n8-1")
+    assert ref["to"]["beatId"] == "b2"
+    assert ref["from"]["beatId"] is None
+
+
 @pytest.mark.parametrize(
     ("body", "reason"),
     [
@@ -507,6 +524,7 @@ def test_beat_merge_route_writes_plan(seeded: Path) -> None:
         ({"beatIds": ["b1", "b2"]}, "range_overlap"),
         ({"beatIds": ["b1", "b2"], "keepBeatId": "b3"}, "keep_not_in_group"),
         ({"beatIds": ["b1"]}, "too_few"),
+        ({"beatIds": []}, "too_few"),
         ({"beatIds": ["b1", "b1"]}, "duplicate_ids"),
         ({"beatIds": ["b1", "b3"], "keepBeatId": "b1"}, "not_same_chapter"),
     ],

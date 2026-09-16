@@ -255,6 +255,10 @@ def append_item(
             group_target = {"chapterId": target.get("chapterId"), "title": " ".join(str(payload.get("title", "")).split())}
         elif kind in {"chapter.rename", "chapter.move", "chapter.remove", "chapter.split", "beat.move", "beat.range", "beat.remove", "beat.split"}:
             group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
+        elif kind == "chapter.merge":
+            group_target = {"chapterIds": target.get("chapterIds")}
+        elif kind == "beat.merge":
+            group_target = {"beatIds": target.get("beatIds")}
         elif kind == "material.edit":
             group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
         group = _group(thread_id, kind, group_target)
@@ -349,7 +353,7 @@ class ChangeApplicationError(ValueError):
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
-    "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "beatAdd", "beatMove", "beatRange", "beatSplit",
+    "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
 }
 
 
@@ -507,7 +511,9 @@ def _validate_application(application: Any) -> dict[str, Any]:
         "beatMove": {"kind", "beatId", "chapterId", "before", "after"},
         "beatRange": {"kind", "beatId", "before", "after"},
         "chapterSplit": {"kind", "chapterId", "newChapterId", "offset", "newTitle", "before", "after"},
+        "chapterMerge": {"kind", "chapterIds", "keepChapterId", "before", "after"},
         "beatSplit": {"kind", "beatId", "newBeatId", "offset", "newTitle", "before", "after"},
+        "beatMerge": {"kind", "beatIds", "keepBeatId", "before", "after"},
     }
     if set(application) != fields[kind]:
         raise ChangeApplicationError("bad_application")
@@ -515,6 +521,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     string_fields = fields[kind] - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
+        "chapterIds", "beatIds",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
@@ -591,6 +598,19 @@ def _validate_application(application: Any) -> dict[str, Any]:
             and [item["id"] for item in application["before"]["chapters"]] == [application["chapterId"]]
             and [item["id"] for item in application["after"]["chapters"]] == [application["chapterId"], application["newChapterId"]]
         )
+    elif kind == "chapterMerge":
+        before_ok = _chapter_structure(application["before"])
+        after_ok = _chapter_structure(application["after"])
+        before_ids = [item["id"] for item in application["before"]["chapters"]] if before_ok else []
+        after_ids = [item["id"] for item in application["after"]["chapters"]] if after_ok else []
+        chapter_ids = application["chapterIds"]
+        valid = (
+            isinstance(chapter_ids, list) and len(chapter_ids) >= 2
+            and all(_is_str(item) for item in chapter_ids) and len(chapter_ids) == len(set(chapter_ids))
+            and application["keepChapterId"] in chapter_ids
+            and before_ok and after_ok
+            and before_ids == chapter_ids and after_ids == [application["keepChapterId"]]
+        )
     elif kind == "beatSplit":
         before_ids = [item["id"] for item in application["before"]["beats"]] if _beat_structure(application["before"]) else []
         after_ids = [item["id"] for item in application["after"]["beats"]] if _beat_structure(application["after"]) else []
@@ -600,6 +620,21 @@ def _validate_application(application: Any) -> dict[str, Any]:
             and application["beatId"] in before_ids and application["newBeatId"] not in before_ids
             and application["beatId"] in after_ids and application["newBeatId"] in after_ids
         )
+    elif kind == "beatMerge":
+        before_ok = _beat_structure(application["before"])
+        after_ok = _beat_structure(application["after"])
+        before_ids = [item["id"] for item in application["before"]["beats"]] if before_ok else []
+        after_ids = [item["id"] for item in application["after"]["beats"]] if after_ok else []
+        beat_ids = application["beatIds"]
+        valid = (
+            isinstance(beat_ids, list) and len(beat_ids) >= 2
+            and all(_is_str(item) for item in beat_ids) and len(beat_ids) == len(set(beat_ids))
+            and application["keepBeatId"] in beat_ids
+            and before_ok and after_ok
+            and all(item in before_ids for item in beat_ids)
+            and application["keepBeatId"] in after_ids
+            and all(item not in after_ids for item in beat_ids if item != application["keepBeatId"])
+        )
     elif kind in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
         valid = bool(application["tombstoneId"])
     if not valid:
@@ -607,7 +642,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "beatSplit": "beat.split", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
+APPLICATION_TO_PROPOSAL_KIND = {"chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
 
 
 def update_status(package: str | Path, item_id: str, status: str, application: Any = None) -> dict[str, Any]:
@@ -637,8 +672,14 @@ def update_status(package: str | Path, item_id: str, status: str, application: A
             if application["kind"] == "chapterSplit":
                 if any(application[key] != payload.get(key) for key in ("chapterId", "newChapterId", "offset", "newTitle")):
                     raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "chapterMerge":
+                if any(application[key] != payload.get(key) for key in ("chapterIds", "keepChapterId")):
+                    raise ChangeApplicationError("bad_application")
             elif application["kind"] == "beatSplit":
                 if any(application[key] != payload.get(key) for key in ("beatId", "newBeatId", "offset", "newTitle")):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "beatMerge":
+                if any(application[key] != payload.get(key) for key in ("beatIds", "keepBeatId")):
                     raise ChangeApplicationError("bad_application")
             elif application["kind"] == "chapterRename":
                 if application["chapterId"] != payload.get("chapterId") or application["after"]["title"] != payload.get("title"): raise ChangeApplicationError("bad_application")
