@@ -907,6 +907,27 @@ export function renderContextList(list: ContextList): string {
   return blocks.join("\n\n");
 }
 
+/**
+ * 每一条**真的会发出去**的条目，id → 它在送出文本里的那一块。
+ *
+ * 给「这一轮和上一轮比，变了哪几条」用（B9-2）：比的是**送出去的内容本身**，所以和
+ * `renderContextList` 走同一个 `renderEntry`——别处再写一个「差不多的」比法，两处就会
+ * 各自漂，而漂出来的结果是屏幕上少说或多说一条「变了」。
+ *
+ * 只收 `included && available` 的：发不出去的那些不在「带上了什么」里，也就无所谓变没变
+ * （同 `sendableCount` 的口径）。
+ */
+export function entrySignatures(list: ContextList): Record<string, string> {
+  const signatures: Record<string, string> = {};
+  for (const section of list.sections) {
+    for (const entry of section.entries) {
+      if (!entry.included || !entry.available) continue;
+      signatures[entry.id] = renderEntry(entry, list.focus);
+    }
+  }
+  return signatures;
+}
+
 /** Cards are grouped by whether they hold now; empty groups print no heading. */
 function settingGroups(
   entries: ContextEntry[],

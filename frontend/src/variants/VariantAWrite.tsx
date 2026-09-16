@@ -38,11 +38,18 @@ import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { TreePicker } from "./TreePicker";
 import { focusables, trapTarget } from "../settings/focusTrap";
-import { buildContextList, renderContextList, selectionQuote } from "../contextList";
+import {
+  buildContextList,
+  contextSections,
+  entrySignatures,
+  renderContextList,
+  selectionQuote,
+} from "../contextList";
 import type {
   ContextEntry,
   ContextList,
   ContextSection,
+  ContextSectionId,
 } from "../contextList";
 import { defaultMoments } from "../pickers";
 import type { PickerRow } from "../pickers";
@@ -90,6 +97,7 @@ import type { ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
 import { activeThreadFor, newThreadId, useResolveThreadPin } from "../agent/activeThread";
+import { LANDING_MARGIN } from "../agent/roundTracking";
 import { cardDescriptionKey } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
@@ -1467,6 +1475,57 @@ function CollabTab({
     threadId: string | null;
   }>({ threadId: null, running: false, roundCount: 0, firstQuestion: null });
   /**
+   * 「上下文」卡折叠态下半段要的基准（B9-2）：**这一条脉络上一次已经完成的那一轮，真的发出去的那一份清单**。
+   *
+   * 时机取 `onConversationState` 报的 `running` 翻转：
+   *
+   * - **false → true**：这一轮刚发出去，此刻手上的 `list` 就是它带走的那一份（`contextText` 也是同一份算出来的），
+   *   先记成 pending；
+   * - **true → false**：它跑完了，pending 从此就是「上一次已经完成」的基准，落到会话上（换页不丢）。
+   *
+   * 跑到一半换页把这一层卸了，pending 跟着没——那一轮就没有基准，卡上下半段留空。不编。
+   *
+   * **这个回调的身份必须是稳的。** `CollabThread` 那一头是在 effect 里调它的，而它本身在那个 effect 的依赖里：
+   * 传一个每次渲染都新的函数，effect 每次渲染都重跑、`setConversation` 每次拿到一个新对象，就是一个停不下来的
+   * 重渲染圈。所以外面的东西一律走 ref，`useCallback` 的依赖是空的。
+   */
+  const listRef = useRef(list);
+  listRef.current = list;
+  const chapterIdRef = useRef<string | null>(null);
+  chapterIdRef.current = focus?.id ?? null;
+  const noteContextSentRef = useRef(session.noteContextSent);
+  noteContextSentRef.current = session.noteContextSent;
+  const runningRef = useRef(false);
+  const sentPending = useRef<{
+    threadId: string;
+    chapterId: string;
+    entries: Record<string, string>;
+  } | null>(null);
+  const handleConversationState = useCallback(
+    (state: {
+      threadId: string | null;
+      running: boolean;
+      roundCount: number;
+      firstQuestion: string | null;
+    }) => {
+      setConversation(state);
+      if (!runningRef.current && state.running) {
+        const chapterId = chapterIdRef.current;
+        sentPending.current =
+          chapterId === null || state.threadId === null
+            ? null
+            : { threadId: state.threadId, chapterId, entries: entrySignatures(listRef.current) };
+      }
+      if (runningRef.current && !state.running) {
+        const sent = sentPending.current;
+        sentPending.current = null;
+        if (sent !== null) noteContextSentRef.current(sent.threadId, sent.chapterId, sent.entries);
+      }
+      runningRef.current = state.running;
+    },
+    [],
+  );
+  /**
    * 「＋ 新对话」按不下去的三种时候：
    *
    * - **还在认这一章接着哪一条**（`threadId === null`）：没有「旧那条」可言。
@@ -1643,6 +1702,14 @@ function CollabTab({
     },
     [planWork],
   );
+  /**
+   * 「上下文」卡折叠态下半段的基准：这一条脉络上一轮发出去的那一份，而且那一轮和现在**同为本章**
+   * （作者第 4 条：「上次已经完成、且都为本章的聊天」）。章对不上、或者根本没有记录，就是 `null`
+   * ——判不出基准，下半段留空，不把整张清单当成「全是新增」。
+   */
+  const sent = threadId === null ? undefined : session.sentContext[threadId];
+  const contextBasis =
+    sent !== undefined && focus !== null && sent.chapterId === focus.id ? sent.entries : null;
   /** 「＋ 新对话」：目录抬头上一颗、正在说的那一条抬头上一颗（D68），按了都回到这一条新的。 */
   const newThread = {
     blocked: newThreadBlocked,
@@ -1664,7 +1731,7 @@ function CollabTab({
       liveRoundCount={conversation.roundCount}
       liveThreadId={conversation.threadId}
       landing={landing}
-      nextRound={<NextRoundCard list={list} />}
+      nextRound={<NextRoundCard list={list} basis={contextBasis} />}
       history={
         view.kind === "live" ? null : (
         <CollabHistory
@@ -1723,7 +1790,7 @@ function CollabTab({
         threadId={threadId}
         /* 看目录或只读那一条时，正在说的那一条藏着（`CollabPane`），导航条也不挂（D18）。 */
         transcriptHidden={view.kind !== "live"}
-        onConversationState={setConversation}
+        onConversationState={handleConversationState}
         /*
          * 作者 2026-09-12 定了两句，都是「发了就是要看回答」：「发了就自动收起历史」、「发了
          * 就自动摊开『协作』」。只管输入框那一条路——摊开历史、折起「协作」这两个动作本身
@@ -2419,29 +2486,63 @@ export function CollabBody() {
 }
 
 /**
- * 「下一轮」卡（B8-4，`design.md` §13.4、D64）——~~侧栏里单独一段「正在参考」（`contextSection`）~~。
+ * 「上下文」卡（B9-2）——~~「下一轮」卡（B8-4，`design.md` §13.4、D64）~~，再往前是~~侧栏里单独一段「正在参考」~~。
  *
- * 作者 2026-09-15 第 4 条：「正在参考部分在协作时可以重新设计，嵌入到现在的协作流程中。」发之前在正在说的那一条最后看
- * 「下一轮带什么」，发之后在那一轮「过程」的第 1 步看「带了什么」（D61）——同一条流水。
+ * 作者 2026-09-16 第二轮验收第 4 条：「下一轮会带上·10项 改名为 上下文·10项，整个条移动到所有记录最前，默认折叠；
+ * 但是折叠状态并非所有内容都收起，而是会显示类似：计划 1条 / 关联设定与关系（3条）：xxx、xxx、xx……点击其中某一系
+ * 的关联条目时展开并scroll到目标位置。在本次选区提问与上次已经完成、且都为本章的聊天发生变化时，变化新增或改变的
+ * 部分在折叠状态时仍然显示展开后的完整卡片状态，在计划 （1条）\n关联设定与关系 （x条）……之下。」
  *
- * - 收着（默认）：一行「下一轮会带上 · N 项」；有选区再一行「选区：章名「前几个字…」」。
- * - 摊开：就是原来「正在参考」那一格（`ContextPanel` 原样），能改的照旧能改；发出去的仍然就是这一份（`CollabTab` 头上
- *   「作者确认的就是送出的」那一段照旧）。
- * - 收起走 D59（`useFoldAnchor`）：卡顶端要是已经滚到可视区上面，放回可视区顶端下方 10px。
- * - 只挂在正在说的那一条里（`CollabPane` 的 `nextRound`，排在对话后面）：目录、只读那一条里没有；不进导航条。换章不收回去
- *   （卡挂在协作这一格上，不跟着按 `threadId` 重挂的 `CollabThread` 走）。
+ * 所以折叠态是**两段**：
+ *
+ * - **上半段**：按 `contextSections` 的固定顺序，每一系一行「{系名}（N 条）：标题、标题…」。只列有条目的系；数的是
+ *   **真的会发出去**的那些（同 `sendableCount` 的口径，和标题上那个 N 是同一把尺）。每个标题是一颗按钮：点它摊开
+ *   整张卡，并滚到那一条。放不下由 CSS 收成省略号。
+ * - **下半段**：和上一轮比**变了的那几条**，画成摊开后的完整卡片（`ContextRow` 原样，能勾能改）。没有变化、或者
+ *   判不出基准时，这一段不存在。
+ *
+ * 「变化」的基准是 `basis`：这一条脉络**上一次已经完成**的那一轮真的发出去的那一份，且那一轮与现在同为本章
+ * （怎么挑、什么时候记，见 `CollabTab` 里 `sentPending` 那一段）。**`basis` 为 `null` 时下半段留空**——判不出基准
+ * （重开应用、本章第一轮、跑到一半换了页）不等于「全是新增」，把整张清单铺开就是在撒谎。
+ *
+ * 摊开：就是原来「正在参考」那一格（`ContextPanel` 原样），能改的照旧能改；发出去的仍然就是这一份（`CollabTab` 头上
+ * 「作者确认的就是送出的」那一段照旧）。收起走 D59（`useFoldAnchor`）。
+ *
+ * 排在**所有记录最前**（`CollabPane`）；只挂在正在说的那一条里：目录、只读那一条里没有；不进导航条。换章不收回去
+ * （卡挂在协作这一格上，不跟着按 `threadId` 重挂的 `CollabThread` 走）。
  */
-function NextRoundCard({ list }: { list: ContextList }) {
+function NextRoundCard({
+  list,
+  basis,
+}: {
+  list: ContextList;
+  basis: Record<string, string> | null;
+}) {
   const [open, setOpen] = useState(false);
   const fold = useFoldAnchor<HTMLElement>(open);
+  /** 点了折叠态里的某一条：摊开之后要滚到它。摊开这一拍它还没挂上，所以记下来等下一拍。 */
+  const [revealing, setRevealing] = useState<string | null>(null);
+  const [noting, setNoting] = useState<string | null>(null);
   const count = sendableCount(list);
-  const selection = selectionOf(list);
+  const summaries = sectionSummaries(list);
+  const changed = changedEntries(list, basis);
+
+  useEffect(() => {
+    if (!open || revealing === null) return;
+    // 按属性找，不按标题、不按行号：标题会重名，行号随清单重算而变（同 `CollabRound` 找步骤的那一处）。
+    const row = [...document.querySelectorAll<HTMLElement>("[data-context-entry]")].find(
+      (element) => element.dataset.contextEntry === revealing,
+    );
+    setRevealing(null);
+    if (row !== undefined) scrollRowIntoPane(row);
+  }, [open, revealing]);
+
   return (
     <section
       ref={fold.ref}
       data-fold-block
       data-next-round
-      aria-label="下一轮会带上"
+      aria-label="上下文"
       className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]"
     >
       <button
@@ -2453,7 +2554,7 @@ function NextRoundCard({ list }: { list: ContextList }) {
         }}
         className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition hover:bg-white/70"
       >
-        <span className="min-w-0 flex-1 text-[12px] font-medium text-[#5b5047]">下一轮会带上 · {count} 项</span>
+        <span className="min-w-0 flex-1 text-[12px] font-medium text-[#5b5047]">上下文 · {count} 项</span>
         <span
           aria-hidden="true"
           className={`text-[11px] text-[#a79b8d] transition-transform ${open ? "rotate-90" : ""}`}
@@ -2461,10 +2562,62 @@ function NextRoundCard({ list }: { list: ContextList }) {
           ▶
         </span>
       </button>
-      {!open && selection !== null && (
-        <p className="-mt-1 truncate px-3 pb-2 text-[11px] leading-4 text-[#8c7860]">
-          选区：{selection.where}「{clip(selection.text)}」
-        </p>
+      {!open && (summaries.length > 0 || changed.length > 0) && (
+        <div className="-mt-1 px-3 pb-2">
+          {summaries.map((summary) => (
+            <p
+              key={summary.id}
+              // 一系一个落点：判据按它取那一行。按文字取会连外面那一层容器一起命中（它的
+              // `textContent` 也以这一行开头），按行号取会随清单重算而变。
+              data-context-summary={summary.id}
+              className="truncate text-[11px] leading-5 text-[#8c7860]"
+            >
+              {summary.title}（{summary.entries.length} 条）：
+              {summary.entries.map((entry, index) => (
+                <span key={entry.id}>
+                  {index > 0 && "、"}
+                  <button
+                    type="button"
+                    /*
+                      名字要带上「在上下文里查看」，不能光是标题。
+                      两个理由，一个比一个硬：
+                      - **会撞**。协作那一格三页都挂，而这些标题就是作品里卡片、章节的名字——
+                        世界观页上「北衙」本来就是一颗按钮，折叠态再出一颗同名的，按名字取元素
+                        的判据当场变成「找到两个」（`WorldWorkbench.test.tsx` 那两条实测红过）。
+                      - 光一个「北衙」也说不清按下去会发生什么，读屏听到的就是个名词。
+                    */
+                    aria-label={`在上下文里查看 ${entry.title}`}
+                    onClick={() => {
+                      setOpen(true);
+                      setRevealing(entry.id);
+                    }}
+                    className="text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
+                  >
+                    {entry.title}
+                  </button>
+                </span>
+              ))}
+            </p>
+          ))}
+          {changed.length > 0 && (
+            <div className="mt-2 space-y-1.5" data-context-changed>
+              {/*
+                作者第 4 条的末句：变了的那几条，折叠态里也要是「展开后的完整卡片状态」，位置在上面那几行摘要之下。
+                所以这里画的就是摊开时那一格里的同一个 `ContextRow`——不另画一个「像那张卡」的简版，两处画法一分家，
+                作者在折叠态勾掉的那一下就可能和摊开之后看到的不是一回事。
+              */}
+              {changed.map((entry) => (
+                <ContextRow
+                  key={entry.id}
+                  entry={entry}
+                  at={list.focus}
+                  noting={noting === entry.id}
+                  setNoting={setNoting}
+                />
+              ))}
+            </div>
+          )}
+        </div>
       )}
       {open && (
         <div className="border-t border-[#ece3d8] px-3 pb-3 pt-3">
@@ -2473,6 +2626,62 @@ function NextRoundCard({ list }: { list: ContextList }) {
       )}
     </section>
   );
+}
+
+/**
+ * 折叠态上半段：每一系一行。**顺序照 `contextSections`**（送出顺序），不按清单里碰巧的次序；
+ * 只列有条目的系；数的是真的会发出去的那些。
+ */
+export function sectionSummaries(
+  list: ContextList,
+): { id: ContextSectionId; title: string; entries: ContextEntry[] }[] {
+  return contextSections
+    .map(({ id, title }) => ({
+      id,
+      title,
+      entries: (list.sections.find((section) => section.id === id)?.entries ?? []).filter(
+        (entry) => entry.included && entry.available,
+      ),
+    }))
+    .filter((summary) => summary.entries.length > 0);
+}
+
+/**
+ * 和上一轮比，**新增或改动**的那几条。`basis` 为 `null`（判不出基准）时是空的。
+ *
+ * 比的是 `entrySignatures`——也就是**这一条在送出文本里的那一块**：上一轮没有它，是新增；有它但那一块
+ * 不一样（改了版本、换了正文、勾选变了导致内容不同），是改动。上一轮有、这一轮发不出去的那些不在这里：
+ * 它们不是「变化的部分」，是没带上。
+ */
+export function changedEntries(
+  list: ContextList,
+  basis: Record<string, string> | null,
+): ContextEntry[] {
+  if (basis === null) return [];
+  const now = entrySignatures(list);
+  const changed: ContextEntry[] = [];
+  for (const section of list.sections) {
+    for (const entry of section.entries) {
+      const signature = now[entry.id];
+      if (signature !== undefined && basis[entry.id] !== signature) changed.push(entry);
+    }
+  }
+  return changed;
+}
+
+/**
+ * 滚到「上下文」卡里的某一条。
+ *
+ * **只滚协作那一格自己的滚动容器**（`data-collab-scroll`），`scrollTop` 自己写。不用 `scrollIntoView`：
+ * 它按规范滚的是目标**每一个**可滚的祖先，作者 2026-09-09 报的那个「严重UI bug」就是这么来的（同一段教训
+ * 写在 `VolumesWorkbench`、`TimelineWorkbench` 和本文件 `treeRef` 那几处）。落点留 `LANDING_MARGIN`，
+ * 和导航条跳过去那一下同一个数，免得两处各留各的。
+ */
+function scrollRowIntoPane(row: HTMLElement) {
+  const pane = row.closest<HTMLElement>("[data-collab-scroll]");
+  if (pane === null) return;
+  const top = row.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
+  pane.scrollTop = Math.max(0, top - LANDING_MARGIN);
 }
 
 /**
@@ -2488,21 +2697,11 @@ export function sendableCount(list: ContextList): number {
   );
 }
 
-/** 清单里「当前选区」那一格（同 `selectionQuote` 读的那一格）；没有、或者是空的，就是 `null`。 */
-function selectionOf(list: ContextList): { where: string; text: string } | null {
-  for (const section of list.sections) {
-    for (const entry of section.entries) {
-      if (entry.detail.kind === "selection" && entry.detail.text.trim() !== "") return entry.detail;
-    }
-  }
-  return null;
-}
-
-/** 收着那一行只露前几个字。 */
-function clip(text: string): string {
-  const flat = text.replace(/\s+/g, " ").trim();
-  return flat.length > 8 ? `${flat.slice(0, 8)}…` : flat;
-}
+/*
+  ~~`selectionOf` / `clip`~~：折叠态原来单独露一行「选区：章名「前几个字…」」，B9-2 之后那一行由
+  「当前选区（1 条）：…」这条摘要统一说了（作者第二轮验收第 4 条），两处再各说一遍就是同一件事写两份。
+  两个函数只被那一行用过，跟着删。
+*/
 
 /**
  * 「正在应用变更清单预览」——右侧栏抬头上那条横幅。
@@ -3005,6 +3204,9 @@ function ContextRow({
     <div
       role="group"
       aria-label={entry.title}
+      // 「上下文」卡折叠态里点某一条，摊开之后要滚到**那一条**（B9-2）。滚动那一头按这个属性
+      // 找落点，不靠行号、不靠标题——标题会重名，行号会随清单重算而变。
+      data-context-entry={entry.id}
       className={`rounded-xl border p-3 ${
         entry.available
           ? entry.included

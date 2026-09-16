@@ -14,6 +14,9 @@ import { markClass } from "../diff";
 import { manuscriptCharacterCount } from "../manuscript";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ContextEntry } from "../contextList";
+// 真算法：上面那个 `vi.mock` 只换掉 `buildContextList`，其余照 `...actual` 透过去。
+// 判据要的就是「送出去的那一块」本身，自己在测试里另拼一份就不是同一件事了。
+import { entrySignatures } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
 import { storedThreadWithProposals } from "../test-setup";
 import { UNSAVED_BEFORE_ASK } from "../agent/CollabThread";
@@ -21,7 +24,9 @@ import { RETRY_SAVE_ACTION } from "../packages/library";
 import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
-import { sendableCount } from "./VariantAWrite";
+import { changedEntries, sectionSummaries, sendableCount } from "./VariantAWrite";
+// 落点那个数只有一份：判据照它算，不在测试里另写一个 10。
+import { LANDING_MARGIN } from "../agent/roundTracking";
 
 /**
  * 关联正文 fills backwards until the word budget runs out, and the budget is a
@@ -202,7 +207,7 @@ describe("创作页侧边栏 · 段落次序", () => {
     // 「下一轮」卡在正在说的那一条里。
     const pane = sidebar.querySelector<HTMLElement>('[data-collab-view="live"]');
     if (pane === null) throw new Error("协作那一格不在");
-    expect(pane).toContainElement(within(sidebar).getByRole("region", { name: "下一轮会带上" }));
+    expect(pane).toContainElement(within(sidebar).getByRole("region", { name: "上下文" }));
   });
 
   it("右侧栏顶上不再有「页边协作」那一条", () => {
@@ -1332,7 +1337,7 @@ describe("上下文清单 · 五区", () => {
     const titles = screen
       .getAllByRole("region")
       .map((node) => node.getAttribute("aria-label"))
-      .filter((name) => name !== "下一轮会带上");
+      .filter((name) => name !== "上下文");
     expect(titles).toEqual([
       "当前选区",
       "计划",
@@ -1490,7 +1495,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
     screen
       .getAllByRole("region")
       // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区。
-      .filter((region) => region.getAttribute("aria-label") !== "下一轮会带上")
+      .filter((region) => region.getAttribute("aria-label") !== "上下文")
       .map((region) => ({
       title: region.getAttribute("aria-label") ?? "",
       labels: Array.from(
@@ -2779,8 +2784,8 @@ function enterDirectory() {
  * 不动；换页之后协作那一格是新挂的、卡又收着，所以用到清单那一格的地方每次都先叫一声。
  */
 function openNextRound() {
-  const card = screen.getByRole("region", { name: "下一轮会带上" });
-  const toggle = within(card).getByRole("button", { name: /^下一轮会带上/ });
+  const card = screen.getByRole("region", { name: "上下文" });
+  const toggle = within(card).getByRole("button", { name: /^上下文/ });
   if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
 }
 
@@ -4862,20 +4867,25 @@ describe("底栏引用条：印的就是这一轮送出去的那一段", () => {
 });
 
 /**
- * 「下一轮」卡（B8-4，`design.md` §13.4、D64）。作者 2026-09-15 第 4 条：「正在参考部分在协作时可以重新设计，嵌入到现在的
- * 协作流程中。」原来侧栏里那一段收进了正在说的那一条最后这张卡：默认收着，一行「下一轮会带上 · N 项」；摊开就是原来那一格。
+ * 「上下文」卡（B9-2）——~~「下一轮」卡（B8-4，`design.md` §13.4、D64）~~。
+ *
+ * 作者 2026-09-16 第二轮验收第 4 条改了四件：改名「上下文 · N 项」、挪到所有记录最前、默认折叠但折叠态按系列出摘要、
+ * 点摘要里的条目摊开并滚到它；外加「和上一轮比变了的那几条，折叠态里也画成完整卡片」。
  * 「只在正在说的那一条里」「收起回位（D59）」两条在 `collab-history.test.tsx`（那边有目录和只读那一条的桩）。
  */
-describe("「下一轮」卡（B8-4）", () => {
-  const card = () => screen.getByRole("region", { name: "下一轮会带上" });
-  const toggle = () => within(card()).getByRole("button", { name: /^下一轮会带上/ });
+describe("「上下文」卡（B9-2）", () => {
+  const card = () => screen.getByRole("region", { name: "上下文" });
+  const toggle = () => within(card()).getByRole("button", { name: /^上下文/ });
   const count = () => {
-    const match = /^下一轮会带上 · (\d+) 项/.exec(toggle().textContent ?? "");
-    if (match === null) throw new Error(`卡上那一行不是「下一轮会带上 · N 项」：${toggle().textContent}`);
+    const match = /^上下文 · (\d+) 项/.exec(toggle().textContent ?? "");
+    if (match === null) throw new Error(`卡上那一行不是「上下文 · N 项」：${toggle().textContent}`);
     return Number(match[1]);
   };
+  /** 折叠态里某一系那一行。按落点取，不按文字：外面那层容器的 `textContent` 也以这一行开头。 */
+  const summaryLine = (id: string) =>
+    card().querySelector<HTMLElement>(`[data-context-summary="${id}"]`);
 
-  it("默认收着：一行「下一轮会带上 · N 项」，清单那一格不在；摊开就是原来「正在参考」那一格，收起又没了", () => {
+  it("默认收着：一行「上下文 · N 项」，清单那一格不在；摊开就是原来「正在参考」那一格，收起又没了", () => {
     openWrite();
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(count()).toBeGreaterThan(0);
@@ -4906,13 +4916,127 @@ describe("「下一轮」卡（B8-4）", () => {
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("有选区时，收着那一行下面写「选区：章名「前几个字…」」", () => {
+  it("折叠态按系列出摘要：有选区时「当前选区」那一系就在，点它摊开", () => {
     stubChangeList([]);
     const session = openWriteWithSession();
     act(() => {
       session().setSelection({ from: 24, to: 38, text: "外面仿得再像，浆色也对不上。", paragraphIndex: 0 });
     });
-    expect(within(card()).getByText(/^选区：.*「外面仿得再像，浆…」$/)).toBeInTheDocument();
+
+    // ~~收着那一行下面单写一条「选区：章名「前几个字…」」~~——B9-2 起折叠态是按系的摘要
+    // （作者第二轮验收第 4 条），「当前选区」是其中一系，那一行不再另写。
+    const line = summaryLine("selection");
+    if (line === null) throw new Error("折叠态没有「当前选区」那一行");
+    expect(line.textContent).toMatch(/^当前选区（1 条）：/);
+    expect(screen.queryByText(/^选区：/)).toBeNull();
+
+    // 点这一系里的条目：摊开整张卡。
+    fireEvent.click(within(line).getAllByRole("button")[0]);
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+  });
+
+  it("排在所有记录最前", () => {
+    stubChangeList([]);
+    openWrite();
+
+    // 作者第 4 条：「整个条移动到所有记录最前」。~~原来排在对话后面~~（B8-4 起是正在说的那一条最后一张卡）。
+    const scroll = card().closest("[data-collab-scroll]");
+    if (scroll === null) throw new Error("卡不在协作那一格的滚动区里");
+
+    // 判据钉的是**排在这一格里所有东西之前**：卡就在内容容器的第一格里。挪回对话后面就红。
+    const content = scroll.firstElementChild;
+    if (content === null) throw new Error("协作那一格是空的");
+    expect(content.firstElementChild).toContainElement(card());
+
+    // 对话那一片渲染出来了，就再钉一次先后（4 = DOCUMENT_POSITION_FOLLOWING：前者在后者之前）。
+    // 这一格在有些桩下整片不挂，所以它不在不算这一条失败——上面那条判据不依赖它。
+    const transcript = screen.queryByTestId("collab-thread");
+    if (transcript !== null) {
+      expect(card().compareDocumentPosition(transcript) & 4).toBeTruthy();
+    }
+  });
+
+  it("点折叠态里的条目：摊开，并且滚到那一条（滚的只有协作那一格自己）", () => {
+    stubChangeList([]);
+    openWrite();
+
+    const line = summaryLine("plan") ?? summaryLine("text") ?? summaryLine("setting");
+    if (line === null) throw new Error("折叠态一行摘要都没有");
+    const target = within(line).getAllByRole("button")[0];
+    const wanted = target.textContent ?? "";
+
+    /*
+      jsdom 不排版，一切矩形都是 0——**不装尺寸就量不出落点，判据会退化成「点了没报错」**。
+      所以先把这一条路上的两个数装上：容器顶 100、原本已经滚到 500；目标行顶 700（下面在它
+      挂上来的那一刻装）。落点按 `scrollRowIntoPane` 的算法：行顶 - 容器顶 + 原 scrollTop - 10。
+    */
+    const pane = card().closest("[data-collab-scroll]") as HTMLElement;
+    let scrollTop = 500;
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    // 目标那一行是摊开之后才挂上来的，所以尺寸装在原型上：这一轮里每一行都报同一个顶，
+    // 而判据问的是「有没有按那一条的位置滚」，不是「滚到第几行」。
+    const rect = HTMLElement.prototype.getBoundingClientRect;
+    HTMLElement.prototype.getBoundingClientRect = function getRect(this: HTMLElement) {
+      if (this.dataset.contextEntry !== undefined) return { top: 700 } as DOMRect;
+      return rect.call(this);
+    };
+
+    try {
+      fireEvent.click(target);
+
+      expect(toggle()).toHaveAttribute("aria-expanded", "true");
+      // 摊开之后那一条真的在（点的是它，不是随便哪一条）。
+      const rows = [...card().querySelectorAll<HTMLElement>("[data-context-entry]")];
+      expect(rows.some((row) => within(row).queryByText(wanted) !== null)).toBe(true);
+      expect(scrollTop).toBe(700 - 100 + 500 - LANDING_MARGIN);
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = rect;
+    }
+  });
+
+  it("和上一轮比变了的那几条，折叠态里画成完整卡片；判不出基准就不画", () => {
+    stubChangeList([]);
+    const session = openWriteWithSession();
+
+    // 没有基准（本章第一轮、或刚重开）：下半段不存在。**不许把整张清单当成「全是新增」铺开。**
+    expect(card().querySelector("[data-context-changed]")).toBeNull();
+
+    // 自己钉一条脉络：`useResolveThreadPin` 认哪一条要等目录读回来，这条判据问的不是它。
+    const chapterId = session().chapterId;
+    if (chapterId === null) throw new Error("创作页没有停在某一章上");
+    const threadId = "t-b9-2";
+    act(() => {
+      session().pinThread({ chapterId, threadId });
+    });
+
+    // 植一份「上一轮真的发出去的那一份」：里面一条现在的条目都没有，所以现在这些全算新增。
+    const rows = () => card().querySelectorAll("[data-context-changed] [data-context-entry]");
+    act(() => {
+      session().noteContextSent(threadId, chapterId, { "no-such-entry": "从前的样子" });
+    });
+    expect(rows().length).toBeGreaterThan(0);
+
+    // 基准是别的章的那一轮：不算数（作者：「且都为本章」）。
+    act(() => {
+      session().noteContextSent(threadId, "别的章", { "no-such-entry": "从前的样子" });
+    });
+    expect(card().querySelector("[data-context-changed]")).toBeNull();
+  });
+
+  it("旧名字「下一轮会带上」不再出现在屏幕上", () => {
+    stubChangeList([]);
+    openWrite();
+
+    // 反过来钉住：谁把旧名字改回去，这一条就红。
+    expect(screen.queryByRole("region", { name: "下一轮会带上" })).toBeNull();
+    expect(screen.queryByText(/下一轮会带上/)).toBeNull();
   });
 
   it("N 的算法：勾着、而且此刻用得上的才算（原来「正在参考」角标那一个）", () => {
@@ -4925,5 +5049,57 @@ describe("「下一轮」卡（B8-4）", () => {
       ],
     } as unknown as Parameters<typeof sendableCount>[0];
     expect(sendableCount(list)).toBe(2);
+  });
+
+  it("折叠态的摘要：顺序照送出顺序，空的那一系不列，数的是发得出去的那些", () => {
+    const entry = (id: string, included = true, available = true) =>
+      ({ id, title: id, included, available }) as unknown as ContextEntry;
+    const list = {
+      // 故意把「关联设定与关系」摆在「计划」前面：摘要要照 `contextSections` 的送出顺序排，
+      // 不照这份清单里碰巧的次序。
+      sections: [
+        { id: "setting", entries: [entry("k1")] },
+        { id: "plan", entries: [entry("p1"), entry("p2", false), entry("p3", true, false)] },
+        { id: "material", entries: [] },
+      ],
+    } as unknown as Parameters<typeof sectionSummaries>[0];
+
+    expect(sectionSummaries(list).map((one) => [one.title, one.entries.length])).toEqual([
+      ["计划", 1],
+      ["关联设定与关系", 1],
+    ]);
+  });
+
+  it("变了的那几条：上一轮没有的是新增，同一条内容不同的是改动；判不出基准一条都不算", () => {
+    const planEntry = (id: string, body: string) =>
+      ({
+        id,
+        section: "plan",
+        title: id,
+        sendTitle: id,
+        badge: "",
+        included: true,
+        available: true,
+        // `renderEntry` 最后一句读的是它（`作者说明：…`）：少了这一格，签名那一步当场抛。
+        note: "",
+        detail: { kind: "plan", nodeId: id, body },
+      }) as unknown as ContextEntry;
+    const list = {
+      focus: { chapterId: "c1", beatId: null },
+      sections: [{ id: "plan", entries: [planEntry("p1", "甲"), planEntry("p2", "乙")] }],
+    } as unknown as Parameters<typeof changedEntries>[0];
+
+    const basis = entrySignatures(list);
+
+    // 一模一样：一条都不算变化。
+    expect(changedEntries(list, basis)).toEqual([]);
+    // 上一轮一条都没有：两条都是新增。
+    expect(changedEntries(list, {}).map((one) => one.id)).toEqual(["p1", "p2"]);
+    // 上一轮没有 p2：只有它是新增。
+    expect(changedEntries(list, { p1: basis.p1 }).map((one) => one.id)).toEqual(["p2"]);
+    // p1 那一块和从前不一样：只有它算改动。
+    expect(changedEntries(list, { ...basis, p1: "从前的样子" }).map((one) => one.id)).toEqual(["p1"]);
+    // 判不出基准（重开、本章第一轮、跑到一半换了页）**不等于全是新增**。
+    expect(changedEntries(list, null)).toEqual([]);
   });
 });

@@ -239,10 +239,14 @@ export function CollabPane({
         >
           {/* 包一层给 `ResizeObserver` 盯：对话那一片长高长矮，滚动区自己的框不变（见 `chase`）。 */}
           <div ref={contentRef}>
+            {/*
+              「上下文」卡排在**所有记录最前**（B9-2，作者第二轮验收第 4 条：「整个条移动到所有
+              记录最前」）。~~原来排在对话后面~~——B8-4 起它是「正在说的那一条」最后一张卡。
+            */}
+            {nextRound !== undefined && <div className="mb-3">{nextRound}</div>}
             <ComposerSlotProvider slot={outerSlot ?? paneSlot} floating={outerSlot !== null}>
               {live}
             </ComposerSlotProvider>
-            {nextRound !== undefined && <div className="mt-3">{nextRound}</div>}
           </div>
         </div>
       </div>

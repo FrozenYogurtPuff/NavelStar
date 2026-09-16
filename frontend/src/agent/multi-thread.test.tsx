@@ -552,7 +552,7 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     await waitFor(() => expect(composer()).toBeInTheDocument());
     // ~~「正在参考」折起来照旧卸掉~~——B8-4 起侧栏里没有「正在参考」那一段了（D64），它是正在说的那一条最后那张卡。
     expect(within(sidebar()).queryByRole("button", { name: /^正在参考/ })).toBeNull();
-    const card = within(live()).getByRole("region", { name: "下一轮会带上" });
+    const card = within(live()).getByRole("region", { name: "上下文" });
 
     fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
     expect(card).not.toBeVisible();

@@ -351,7 +351,7 @@ describe("创作 · 删一章", () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     openWriteAt("青绫纸");
     // 「当前选区」在「下一轮」卡里，默认收着（B8-4，D64）。
-    fireEvent.click(screen.getByRole("button", { name: /^下一轮会带上/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^上下文/ }));
     const selection = () => screen.getByRole("region", { name: "当前选区" });
     expect(within(selection()).getByText("第3章 青绫纸")).toBeInTheDocument();
 

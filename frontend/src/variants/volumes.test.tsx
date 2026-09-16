@@ -460,7 +460,7 @@ describe("故事计划 · 大纲 · 章那一行的字数", () => {
 
 describe("上下文清单 · ＋ 添加大纲", () => {
   /** 上下文清单在「下一轮」卡里，默认收着（B8-4，D64）。 */
-  const openNextRound = () => fireEvent.click(screen.getByRole("button", { name: /^下一轮会带上/ }));
+  const openNextRound = () => fireEvent.click(screen.getByRole("button", { name: /^上下文/ }));
   const openPicker = () => {
     fireEvent.click(screen.getByRole("button", { name: "＋ 添加大纲" }));
     return screen.getByRole("dialog", { name: "添加卷纲与章纲" });

@@ -1387,14 +1387,14 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
-    expect(within(live()).getByRole("region", { name: "下一轮会带上" })).toBeVisible();
+    expect(within(live()).getByRole("region", { name: "上下文" })).toBeVisible();
 
     await openHistory();
-    expect(within(sidebar()).queryByRole("region", { name: "下一轮会带上" })).toBeNull();
+    expect(within(sidebar()).queryByRole("region", { name: "上下文" })).toBeNull();
 
     fireEvent.click(row(/入司这一场再紧一点/));
     await waitFor(() => expect(within(readOnly()).getByText("把点卯那两句并了。")).toBeInTheDocument());
-    expect(within(sidebar()).queryByRole("region", { name: "下一轮会带上" })).toBeNull();
+    expect(within(sidebar()).queryByRole("region", { name: "上下文" })).toBeNull();
     expect(readOnly().querySelector("[data-next-round]")).toBeNull();
   });
 
@@ -1406,8 +1406,8 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     const pane = live();
     // jsdom 不认 Tailwind 的类名，`scrollPaneOf` 按算出来的 overflow 找滚动区。
     pane.style.overflowY = "auto";
-    const card = within(pane).getByRole("region", { name: "下一轮会带上" });
-    const toggle = within(card).getByRole("button", { name: /^下一轮会带上/ });
+    const card = within(pane).getByRole("region", { name: "上下文" });
+    const toggle = within(card).getByRole("button", { name: /^上下文/ });
     fireEvent.click(toggle);
     // 摊开之后往下读：卡顶端在内容里 200，滚到 900，卡顶端已经在可视区上面 700。
     pane.scrollTop = 900;

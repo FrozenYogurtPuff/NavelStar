@@ -130,7 +130,7 @@ function shownContextList(): string {
  * 收不带箭头的那些行；关系接得对不对由别处问（下面那四个查表各有自己的用例）。
  */
 function checkedTitles(): string[] {
-  const toggle = screen.getByRole("button", { name: /^下一轮会带上/ });
+  const toggle = screen.getByRole("button", { name: /^上下文/ });
   if (toggle.getAttribute("aria-expanded") === "false") fireEvent.click(toggle);
   return screen
     .getAllByRole("group")

@@ -178,6 +178,18 @@ export type Session = {
    */
   pendingAsk: PendingAskTarget | null;
   /**
+   * 上一轮**真的发出去**的那一份上下文清单，按脉络记：条目 id → 它在送出文本里的那一块
+   * （`contextList.ts` 的 `entrySignatures`）。
+   *
+   * 「上下文」卡折叠时拿它和当前清单逐条比，只把变了的那几条摊开（B9-2，作者第二轮验收
+   * 第 4 条）。**记在会话上，不在 `CollabTab` 里**：换一次页那一层就卸了，而作者切去世界观
+   * 查一条设定再回来，基准不该跟着没。
+   *
+   * 查不到这一条脉络 = **判不出基准**（重开应用、本章第一轮、跑到一半换了页）：下半段留空，
+   * 不把整张清单当成「全是新增」铺开。
+   */
+  sentContext: Record<string, { chapterId: string; entries: Record<string, string> }>;
+  /**
    * 底栏引用条那两下要正文那一层做的事（作者 2026-09-12）：× 取消正文选区、点引用条滚到
    * 那一处。引用条长在「协作」那一段里（底栏 portal 到正文下面），正文在 `WriteSurface` 里，
    * 两边只在会话上碰头——同 `pendingAsk` / `writingTarget` 那几条线。**一次性请求，带号**：
@@ -337,6 +349,12 @@ export type Session = {
   askAgainAt: (target: Omit<PendingAskTarget, "requestId">) => void;
   /** 发出去了。收话那一头发完同步调它，跟 `clearWritingTarget` 同一个意思。 */
   clearPendingAsk: () => void;
+  /** 这一条脉络刚跑完一轮：把它发出去的那一份清单记下来，盖掉上一份。见 `sentContext`。 */
+  noteContextSent: (
+    threadId: string,
+    chapterId: string,
+    entries: Record<string, string>,
+  ) => void;
   /**
    * 正文那一层报上来：作者现在停在哪一段 / 哪个光标位置，`null` = 没有焦点。
    *
@@ -1125,6 +1143,9 @@ function SessionState({
   const [changePreview, setChangePreview] = useState<ChangePreviewTarget | null>(null);
   const changePreviewSequenceRef = useRef(0);
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
+  const [sentContext, setSentContext] = useState<
+    Record<string, { chapterId: string; entries: Record<string, string> }>
+  >({});
   const pendingAskSequenceRef = useRef(0);
   const [collabActivity, setCollabActivity] = useState(0);
   const [changeDecisionCount, setChangeDecisionCount] = useState(0);
@@ -4015,6 +4036,9 @@ function SessionState({
       writingTarget,
       changePreview,
       pendingAsk,
+      sentContext,
+      noteContextSent: (threadId, chapterId, entries) =>
+        setSentContext((was) => ({ ...was, [threadId]: { chapterId, entries } })),
       collabActivity,
       changeDecisionCount,
       threadPin,
@@ -4538,6 +4562,7 @@ function SessionState({
       threadPin,
       collabRevealToken,
       selectionRequest,
+      sentContext,
       pinThread,
       pinThreadIfUnpinned,
       requestCollabReveal,
