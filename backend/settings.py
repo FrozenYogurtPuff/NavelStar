@@ -418,9 +418,14 @@ def collaboration_settings() -> dict[str, Any]:
     timeout = settings.get("collabNewThreadTimeoutMinutes")
     cross_chapter = settings.get("collabNewThreadOnCrossChapterTimeout")
     return {
+        # ``timeout >= 0`` is not redundant with the request model's ``ge=0``: that one
+        # rejects what is written from here on, this one covers what is already stored —
+        # a value written before the constraint existed, or one the author typed into
+        # ``settings.json`` by hand.  A stored ``-5`` is an ``int`` and not a ``bool``,
+        # so without this it would be handed straight back out.
         "collabNewThreadTimeoutMinutes": (
             timeout
-            if isinstance(timeout, int) and not isinstance(timeout, bool)
+            if isinstance(timeout, int) and not isinstance(timeout, bool) and timeout >= 0
             else DEFAULT_COLLAB_NEW_THREAD_TIMEOUT_MINUTES
         ),
         "collabNewThreadOnCrossChapterTimeout": (

@@ -182,6 +182,49 @@ def test_collaboration_settings_defaults_and_round_trip(tmp_path: Path, monkeypa
     assert saved["collabNewThreadOnCrossChapterTimeout"] is False
 
 
+def test_collaboration_timeout_rejects_a_negative_value(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    client = TestClient(create_app())
+    assert client.put(
+        "/settings/collaboration",
+        json={
+            "collabNewThreadTimeoutMinutes": 75,
+            "collabNewThreadOnCrossChapterTimeout": False,
+        },
+    ).status_code == 200
+
+    assert client.put(
+        "/settings/collaboration",
+        json={
+            "collabNewThreadTimeoutMinutes": -5,
+            "collabNewThreadOnCrossChapterTimeout": False,
+        },
+    ).status_code == 422
+
+    # This is the load-bearing half.  Asserting only the 422 stays green for a backend
+    # that writes the value and *then* rejects the request; asserting the default (30)
+    # cannot tell "nothing was written" from "-5 was written and the read side clamped
+    # it".  Asserting the previous good value catches both.
+    assert client.get("/settings/collaboration").json()["collabNewThreadTimeoutMinutes"] == 75
+    saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
+    assert saved["collabNewThreadTimeoutMinutes"] == 75
+
+
+def test_collaboration_timeout_falls_back_when_the_stored_value_is_negative(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """A value already on disk — written before the constraint, or typed in by hand."""
+    config = tmp_path / "config"
+    config.mkdir()
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    (config / "settings.json").write_text(
+        json.dumps({"version": 3, "collabNewThreadTimeoutMinutes": -5}), encoding="utf-8",
+    )
+    body = TestClient(create_app()).get("/settings/collaboration").json()
+    assert body["collabNewThreadTimeoutMinutes"] == 30
+
+
 def test_collaboration_settings_follow_the_author_not_the_book(
     tmp_path: Path, monkeypatch,
 ) -> None:

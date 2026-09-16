@@ -318,7 +318,15 @@ class EmbeddingSettingsBody(StrictRequest):
 
 
 class CollaborationSettingsBody(StrictRequest):
-    collabNewThreadTimeoutMinutes: int
+    # ``ge=0`` and not ``ge=1``: zero means "a chapter change always starts a new
+    # conversation", a setting nothing else expresses — one minute only approximates it
+    # and the rule quietly fails during that minute.  A negative value expresses nothing
+    # at all (``elapsed >= negative`` is always true, i.e. exactly what zero does), so
+    # allowing it only leaves room for a stored "-5" nobody can explain.
+    #
+    # The read side clamps as well (``settings.collaboration_settings``): this guard
+    # covers what gets written from now on, that one covers what is already on disk.
+    collabNewThreadTimeoutMinutes: Annotated[int, Field(ge=0)]
     collabNewThreadOnCrossChapterTimeout: bool
 
 
