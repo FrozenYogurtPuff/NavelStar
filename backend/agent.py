@@ -13,6 +13,8 @@ if TYPE_CHECKING:
 from .agent_tools import (
     _paragraphs,
     check_draft,
+    propose_beat_add,
+    propose_chapter_add,
     propose_chapter_move,
     propose_chapter_rename,
     propose_description_change,
@@ -111,6 +113,8 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_material_add_tool, name="propose_material_add")
     target.tool(propose_chapter_rename_tool, name="propose_chapter_rename")
     target.tool(propose_chapter_move_tool, name="propose_chapter_move")
+    target.tool(propose_chapter_add_tool, name="propose_chapter_add")
+    target.tool(propose_beat_add_tool, name="propose_beat_add")
     target.tool(propose_material_edit_tool, name="propose_material_edit")
     target.tool(propose_description_change_tool, name="propose_description_change")
     for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
@@ -346,6 +350,26 @@ def propose_chapter_rename_tool(ctx: RunContext[AgentDeps], chapter_id: str, tit
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_chapter_rename", args, result)
+
+
+def propose_chapter_add_tool(ctx: RunContext[AgentDeps], volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
+    """提议新章；用于已有卷或卷外组的新增章节，标题会规整并预铸 id，落点不存在或标题无效时拒绝。"""
+    args = {"volume_id": volume_id, "after_id": after_id, "title": title, "text": text, "outline": outline, "rationale": rationale}
+    try:
+        result = propose_chapter_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, volume_id, after_id, title, text, outline, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_chapter_add", args, result)
+
+
+def propose_beat_add_tool(ctx: RunContext[AgentDeps], chapter_id: str, after_id: str | None, title: str, range_text: str | None = None, color: str | None = None, tail_following: bool = False, rationale: str = "") -> dict[str, Any]:
+    """提议在章节中新增节拍；用于明确节拍标题与可选正文范围，空标题、坏落点、坏颜色或未按段对齐的范围会拒绝。"""
+    args = {"chapter_id": chapter_id, "after_id": after_id, "title": title, "range_text": range_text, "color": color, "tail_following": tail_following, "rationale": rationale}
+    try:
+        result = propose_beat_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, after_id, title, range_text, color, tail_following, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_beat_add", args, result)
 
 
 def propose_chapter_move_tool(ctx: RunContext[AgentDeps], chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:

@@ -47,6 +47,23 @@
     "after_id",
     "rationale"
   ],
+  "propose_chapter_add": [
+    "volume_id",
+    "after_id",
+    "title",
+    "text",
+    "outline",
+    "rationale"
+  ],
+  "propose_beat_add": [
+    "chapter_id",
+    "after_id",
+    "title",
+    "range_text",
+    "color",
+    "tail_following",
+    "rationale"
+  ],
   "propose_description_change": [
     "target",
     "new_description",

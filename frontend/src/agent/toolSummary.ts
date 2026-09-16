@@ -175,6 +175,19 @@ export function toolSummary(
       const id = requiredString(args, "chapter_id");
       return id === null ? null : `提议改章名 · ${chapterName(id, lookupChapterName)}`;
     }
+    case "propose_chapter_add": {
+      const volume = args.volume_id === null ? "卷外" : chapterName(String(args.volume_id), lookupChapterName);
+      const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
+      return after === null ? null : `提议新添一章 · 到${volume} · ${after}`;
+    }
+    case "propose_beat_add": {
+      const id = requiredString(args, "chapter_id");
+      if (id === null) return null;
+      const after = placementClause(args, "after_id", (x) => beatName(x, lookupBeatTitle), "排在最前", (t) => `排在「${t}」之后`);
+      if (after === null) return null;
+      const range = typeof args.range_text === "string" ? `从「${args.range_text.slice(0, 8)}」起` : "暂不定范围";
+      return `提议新添节拍 · 在${chapterName(id, lookupChapterName)} · ${after} · ${range}`;
+    }
     case "propose_chapter_move": {
       const id = requiredString(args, "chapter_id");
       if (id === null) return null;
@@ -676,6 +689,11 @@ function readChapterSummary(args: Dict, lookupChapterName: LookupChapterName): s
  *
  * 空串按「换不到」处理，理由同上：空串就是留空。
  */
+function beatName(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
+  const looked = lookupBeatTitle(beatId);
+  return looked === null || looked === "" ? beatId : looked;
+}
+
 function chapterName(chapterId: string, lookupChapterName: LookupChapterName): string {
   const looked = lookupChapterName(chapterId);
   return looked === null || looked === "" ? chapterId : looked;
