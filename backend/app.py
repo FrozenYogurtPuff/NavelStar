@@ -194,6 +194,8 @@ class ChapterCreate(StrictRequest):
     volumeId: str | None = None
     position: int = Field(ge=0)
     title: str
+    text: str | None = None
+    outline: str | None = None
 
 
 class VolumeCreate(StrictRequest):

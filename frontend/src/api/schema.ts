@@ -1722,6 +1722,10 @@ export interface components {
             position: number;
             /** Title */
             title: string;
+            /** Text */
+            text?: string | null;
+            /** Outline */
+            outline?: string | null;
         };
         /** ChapterDeleteImpact */
         ChapterDeleteImpact: {

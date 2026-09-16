@@ -94,7 +94,7 @@ type _WorkFitsTheTransportShape = Assert<Work extends WorkDto ? true : false>;
 // --- 创建 / 正文：键集合逐字写死，值靠领域对象钉住 ---------------------------
 
 type _ChapterCreateBodyKeys = Assert<
-  Same<keyof ChapterCreateBody, "id" | "volumeId" | "position" | "title">
+  Same<keyof ChapterCreateBody, "id" | "volumeId" | "position" | "title" | "text" | "outline">
 >;
 /**
  * 建卷（2026-09-12「+ 新增卷」，be `cbedb52` 的 `POST /volumes`）。三格全是必填，照
@@ -261,8 +261,9 @@ type _ChapterFitsItsCreateBody = Assert<
  */
 type _ChapterCreateBodyValues = Assert<
   Same<
-    Required<ChapterCreateBody>,
-    Pick<Chapter, "id" | "volumeId" | "position" | "title">
+    ChapterCreateBody,
+    Pick<ChapterCreateBody, "id" | "volumeId" | "position" | "title"> &
+      Partial<Pick<ChapterCreateBody, "text" | "outline">>
   >
 >;
 

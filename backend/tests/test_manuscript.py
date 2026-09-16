@@ -397,8 +397,8 @@ def test_position_constraint_is_a_safe_4xx(seeded: Path) -> None:
         == 200
     )
     response = client.post("/chapters/c4/beats", json={"id": ULID_B, "position": 0, "title": "二"})
-    assert response.status_code == 422
-    assert response.json()["detail"] == "beat position or reference is already used"
+    assert response.status_code == 200
+    assert [beat["position"] for beat in _beats(seeded, "c4")] == [0, 1]
 
 
 def test_post_beat_requires_position_from_write_contract(seeded: Path) -> None:
@@ -881,3 +881,50 @@ def test_chapter_location_missing_chapter_or_volume_is_404(seeded: Path) -> None
     after = load_work(seeded)
     assert after["revision"] == before["revision"]
     assert [(c["id"], c["position"], c["volumeId"]) for c in after["chapters"]] == snapshot
+
+
+def test_chapter_add_writes_text_and_outline_in_one_post(seeded: Path) -> None:
+    client = _client(seeded)
+    before = load_work(seeded)["revision"]
+    response = client.post("/chapters", json={"id": ULID_E, "volumeId": "v1", "position": 6,
+        "title": "新章", "text": "正文", "outline": "章纲"})
+    assert response.status_code == 200
+    assert response.json() == {"revision": before + 1}
+    created = _chapter(seeded, ULID_E)
+    assert created["text"] == "正文" and created["outline"] == "章纲" and created["version"] == 0
+    empty_id = "01ARZ3NDEKTSV4RRFFQ69G5FB0"
+    assert client.post("/chapters", json={"id": empty_id, "volumeId": "v1", "position": 7, "title": "空"}).status_code == 200
+    empty = _chapter(seeded, empty_id)
+    assert empty["text"] == "" and empty["outline"] == ""
+    before_work = load_work(seeded)
+    bad = client.post("/chapters", json={"id": "01ARZ3NDEKTSV4RRFFQ69G5FB1", "volumeId": "v1", "position": 8, "title": "坏", "text": 1})
+    assert bad.status_code == 422
+    assert load_work(seeded) == before_work
+
+
+def test_create_beat_inserts_and_shifts(seeded: Path) -> None:
+    client = _client(seeded)
+    assert client.post("/chapters/c4/beats", json={"id": ULID_B, "position": 0, "title": "已有一", "range": None}).status_code == 200
+    assert client.post("/chapters/c4/beats", json={"id": ULID_C, "position": 1, "title": "已有二", "range": None}).status_code == 200
+    before = _beats(seeded, "c4")
+    response = client.post("/chapters/c4/beats", json={"id": ULID_A, "position": 1, "title": "中间", "range": None})
+    assert response.status_code == 200, response.text
+    beats = _beats(seeded, "c4")
+    assert [beat["position"] for beat in beats] == list(range(len(beats)))
+    assert [beat["id"] for beat in beats] == [before[0]["id"], ULID_A, before[1]["id"]]
+    assert client.post("/chapters/c4/beats", json={"id": ULID_D, "position": len(beats), "title": "末尾"}).status_code == 200
+    assert _beats(seeded, "c4")[-1]["id"] == ULID_D
+    snapshot = load_work(seeded)
+    for position in (-1, 99):
+        response = client.post("/chapters/c4/beats", json={"id": ULID_C if position < 0 else ULID_D, "position": position, "title": "越界"})
+        assert response.status_code == 422
+        assert load_work(seeded) == snapshot
+
+
+def test_chapter_add_defaults_text_and_outline_to_empty_strings(seeded: Path) -> None:
+    response = _client(seeded).post("/chapters", json={"id": ULID_E, "volumeId": "v1", "position": 6, "title": "无附加字段"})
+    assert response.status_code == 200
+    created = _chapter(seeded, ULID_E)
+    assert created["text"] == ""
+    assert created["outline"] == ""
+    assert created["version"] == 0

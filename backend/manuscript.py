@@ -100,8 +100,8 @@ def _create_chapter_conn(conn: sqlite3.Connection, data: dict[str, Any]) -> None
         raise NotFoundError("no such volume")
     _insert_at(
         conn, "chapter", "volume_id IS ?", (volume_id,), chapter_id, int(data["position"]),
-        "INSERT INTO chapter(id, volume_id, position, title) VALUES(?,?,?,?)",
-        (chapter_id, volume_id, int(data["position"]), normalize_chapter_title(str(data["title"]))),
+        "INSERT INTO chapter(id, volume_id, position, title, text, outline) VALUES(?,?,?,?,?,?)",
+        (chapter_id, volume_id, int(data["position"]), normalize_chapter_title(str(data["title"])), str(data.get("text") or ""), str(data.get("outline") or "")),
     )
 
 
@@ -291,6 +291,14 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
             _validate_range(rng, len(chapter["text"]))
             _validate_no_overlap(conn, chapter_id, None, rng)
             position = int(beat["position"])
+            count = conn.execute("SELECT COUNT(*) FROM beat WHERE chapter_id = ?", (chapter_id,)).fetchone()[0]
+            if position < 0 or position > count:
+                raise PlanConstraintError("beat position is outside chapter")
+            rows = conn.execute("SELECT id, position FROM beat WHERE chapter_id = ? AND position >= ? ORDER BY position DESC", (chapter_id, position)).fetchall()
+            for offset, row in enumerate(rows):
+                conn.execute("UPDATE beat SET position = ? WHERE id = ?", (-1000000000 - offset, row[0]))
+            for row in rows:
+                conn.execute("UPDATE beat SET position = ? WHERE id = ?", (row[1] + 1, row[0]))
             try:
                 conn.execute(
                     "INSERT INTO beat(id,chapter_id,position,title,range_start,range_end,color,"
