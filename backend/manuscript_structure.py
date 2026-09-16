@@ -216,6 +216,99 @@ def plan_chapter_split(structure: dict[str, Any], offset: int, new_chapter_id: s
     return after
 
 
+def restore_chapter_split(package_path: str, application: Mapping[str, Any]) -> dict[str, Any]:
+    """Undo one adopted chapter split without allowing a stale overwrite."""
+    from .plan import _bump, _write_package
+
+    before = application["before"]
+    after = application["after"]
+    chapter_ids = [chapter["id"] for chapter in after["chapters"]]
+    before_ids = {chapter["id"] for chapter in before["chapters"]}
+    after_ids = set(chapter_ids)
+
+    with _write_package(package_path) as conn:
+        reasons: list[str] = []
+        try:
+            current = capture_chapter_structure(conn, chapter_ids)
+        except NotFoundError:
+            current_ids = {str(row[0]) for row in conn.execute("SELECT id FROM chapter")}
+            reasons.extend(f"chapter missing: {chapter_id}" for chapter_id in chapter_ids if chapter_id not in current_ids)
+            raise ValueError(*reasons or ["chapter structure changed"])
+        if current != after:
+            if current is not None:
+                reasons.append("chapter structure changed")
+            if not reasons:
+                reasons.append("chapter structure changed")
+            raise ValueError(*reasons)
+
+        new_ids = after_ids - before_ids
+        siblings = before["siblings"]
+        conn.executemany(
+            "UPDATE chapter SET position=? WHERE id=?",
+            [(-index - 1, chapter_id) for index, chapter_id in enumerate(siblings)],
+        )
+        beat_ids = [beat["id"] for beat in after["beats"]]
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, beat_id) for index, beat_id in enumerate(beat_ids)],
+        )
+        conn.executemany(
+            """UPDATE chapter
+               SET volume_id=?, position=?, title=?, text=?, outline=?, time_point_id=?, version=version+1
+               WHERE id=?""",
+            [
+                (
+                    chapter["volumeId"], chapter["position"], chapter["title"], chapter["text"],
+                    chapter["outline"], chapter["timePointId"], chapter["id"],
+                )
+                for chapter in before["chapters"]
+            ],
+        )
+        conn.executemany(
+            """UPDATE beat
+               SET chapter_id=?, position=?, title=?, range_start=?, range_end=?, color=?, tail_following=?
+               WHERE id=?""",
+            [
+                (
+                    beat["chapterId"], beat["position"], beat["title"], beat["rangeStart"], beat["rangeEnd"],
+                    beat["color"], int(beat["tailFollowing"]), beat["id"],
+                )
+                for beat in before["beats"]
+            ],
+        )
+        conn.executemany(
+            """UPDATE text_ref
+               SET node_id=?, position=?, from_chapter_id=?, from_beat_id=?,
+                   to_chapter_id=?, to_beat_id=?, time_point_id=?
+               WHERE id=?""",
+            [
+                (
+                    ref["nodeId"], ref["position"], ref["fromChapterId"], ref["fromBeatId"],
+                    ref["toChapterId"], ref["toBeatId"], ref["timePointId"], ref["id"],
+                )
+                for ref in before["textRefs"]
+            ],
+        )
+        for chapter_id in new_ids:
+            if conn.execute("SELECT 1 FROM beat WHERE chapter_id=? LIMIT 1", (chapter_id,)).fetchone() is not None:
+                raise RuntimeError(f"chapter still has beats: {chapter_id}")
+            if conn.execute(
+                "SELECT 1 FROM text_ref WHERE from_chapter_id=? OR to_chapter_id=? LIMIT 1",
+                (chapter_id, chapter_id),
+            ).fetchone() is not None:
+                raise RuntimeError(f"chapter still has text references: {chapter_id}")
+            conn.execute("DELETE FROM chapter WHERE id=?", (chapter_id,))
+        conn.executemany(
+            "UPDATE chapter SET position=? WHERE id=?",
+            [(index, chapter_id) for index, chapter_id in enumerate(siblings)],
+        )
+        restored = capture_chapter_structure(conn, list(before_ids))
+        if restored != before:
+            raise RuntimeError("chapter split restore write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "restored": restored}
+
+
 def split_chapter(package_path: str, chapter_id: str, offset: int, new_chapter_id: str, new_title: str) -> dict[str, Any]:
     """Apply a planned chapter split atomically and verify the persisted result."""
     from .plan import _bump, _write_package

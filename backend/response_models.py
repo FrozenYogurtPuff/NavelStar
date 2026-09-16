@@ -69,6 +69,11 @@ class ChapterStructureChange(ResponseModel):
     after: ChapterStructure
 
 
+class RestoreStructureResponse(ResponseModel):
+    revision: int
+    restored: ChapterStructure
+
+
 class BeatStructure(ResponseModel):
     chapter_id: str
     beats: list[BeatRow]

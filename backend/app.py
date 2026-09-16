@@ -136,6 +136,7 @@ from .response_models import (
     RelationDeletionResponse,
     ResponseModel,
     RestoreRemovedResponse,
+    RestoreStructureResponse,
     RevisionResponse,
     SearchResults,
     SemanticSearchResults,
@@ -552,7 +553,7 @@ async def history_write_guard(request: Request) -> None:
     timezone and travel can produce surprising duplicate/missing local days.
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.endswith(("/restore-removed", "/revert")):
+    if request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert")):
         # These collaboration-only actions must not create work history.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
         return
@@ -1148,6 +1149,31 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         if conflict is not None:
             return conflict
         return {"revision": revision, "restored": restored}
+
+    @app.post("/change-items/{item_id}/restore-structure", response_model=None, responses={200: {"model": RestoreStructureResponse}})
+    def post_restore_structure(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        from .change_set import get_item
+        from .manuscript_structure import restore_chapter_split
+
+        selected = str(selected_package(package))
+        item = get_item(selected, item_id)
+        if item is None:
+            raise HTTPException(status_code=404, detail="change item not found")
+        if item["status"] == "reverted":
+            return JSONResponse(status_code=409, content={"error": "already_reverted", "detail": "already_reverted"})
+        if item["status"] != "adopted":
+            return JSONResponse(status_code=409, content={"error": "not_adopted", "detail": "not_adopted"})
+        application = item.get("application")
+        if not isinstance(application, dict):
+            return JSONResponse(status_code=409, content={"error": "no_application", "detail": "no_application"})
+        if application.get("kind") != "chapterSplit":
+            return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "unsupported_kind"})
+        try:
+            return restore_chapter_split(selected, application)
+        except RuntimeError as exc:
+            return JSONResponse(status_code=500, content={"error": "internal_server_error", "detail": str(exc)})
+        except ValueError as exc:
+            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": list(exc.args) if exc.args else [str(exc)]})
 
     @app.patch("/change-items/{item_id}/payload", response_model=None, responses={200: {"model": ChangeItemView}})
     def patch_change_item_payload(

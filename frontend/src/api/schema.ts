@@ -629,6 +629,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/change-items/{item_id}/restore-structure": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Restore Structure */
+        post: operations["post_restore_structure_change_items__item_id__restore_structure_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/change-items/{item_id}/payload": {
         parameters: {
             query?: never;
@@ -2530,6 +2547,12 @@ export interface components {
             revision: number;
             restored: components["schemas"]["RestoredRows"];
         };
+        /** RestoreStructureResponse */
+        RestoreStructureResponse: {
+            /** Revision */
+            revision: number;
+            restored: components["schemas"]["ChapterStructure"];
+        };
         /** RestoredBeat */
         RestoredBeat: {
             /** Id */
@@ -4356,6 +4379,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RestoreRemovedResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_restore_structure_change_items__item_id__restore_structure_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestoreStructureResponse"];
                 };
             };
             /** @description Validation Error */
