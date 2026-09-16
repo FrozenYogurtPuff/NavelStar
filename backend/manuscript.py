@@ -315,6 +315,8 @@ def create_beat(package_path: str, chapter_id: str, beat: dict[str, Any]) -> dic
                     ),
                 )
             except sqlite3.IntegrityError as exc:
+                # Position collisions are parked and renumbered above; retain this
+                # final database guard for unexpected reference/constraint failures.
                 raise PackageError("beat position or reference is already used") from exc
             revision = _bump_revision(conn)
             conn.commit()

@@ -388,7 +388,7 @@ def test_duplicate_id_is_a_409_not_a_write_conflict(seeded: Path) -> None:
     assert response.json()["error"] == "duplicate_id"
 
 
-def test_position_constraint_is_a_safe_4xx(seeded: Path) -> None:
+def test_create_beat_inserts_at_existing_position(seeded: Path) -> None:
     client = _client(seeded)
     assert (
         client.post(
@@ -915,8 +915,8 @@ def test_create_beat_inserts_and_shifts(seeded: Path) -> None:
     assert client.post("/chapters/c4/beats", json={"id": ULID_D, "position": len(beats), "title": "末尾"}).status_code == 200
     assert _beats(seeded, "c4")[-1]["id"] == ULID_D
     snapshot = load_work(seeded)
-    for position in (-1, 99):
-        response = client.post("/chapters/c4/beats", json={"id": ULID_C if position < 0 else ULID_D, "position": position, "title": "越界"})
+    for position, item_id in ((-1, "01ARZ3NDEKTSV4RRFFQ69G5FB2"), (99, "01ARZ3NDEKTSV4RRFFQ69G5FB3")):
+        response = client.post("/chapters/c4/beats", json={"id": item_id, "position": position, "title": "越界"})
         assert response.status_code == 422
         assert load_work(seeded) == snapshot
 

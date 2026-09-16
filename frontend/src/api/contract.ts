@@ -261,9 +261,11 @@ type _ChapterFitsItsCreateBody = Assert<
  */
 type _ChapterCreateBodyValues = Assert<
   Same<
-    ChapterCreateBody,
-    Pick<ChapterCreateBody, "id" | "volumeId" | "position" | "title"> &
-      Partial<Pick<ChapterCreateBody, "text" | "outline">>
+    Required<ChapterCreateBody>,
+    Pick<Chapter, "id" | "volumeId" | "position" | "title"> & {
+      text: string | null;
+      outline: string | null;
+    }
   >
 >;
 
