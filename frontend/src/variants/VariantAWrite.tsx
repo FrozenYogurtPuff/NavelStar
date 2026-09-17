@@ -77,6 +77,7 @@ import {
   Caret,
   Chevron,
   DISCLOSURE_MARK,
+  DrawerCaret,
   Glyph,
   Kicker,
   Tag,
@@ -3099,12 +3100,15 @@ function NextRoundCard({
         className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition hover:bg-white/70"
       >
         <span className="min-w-0 flex-1 text-[12px] font-medium text-[#5b5047]">上下文 · {count} 项</span>
-        <span
-          aria-hidden="true"
-          className={`text-[11px] text-[#a79b8d] transition-transform ${open ? "rotate-90" : ""}`}
-        >
-          ▶
-        </span>
+        {/*
+          作者 2026-09-17：「上下文·X项旁边的展开按钮改成向下的箭头，收回改成向上的箭头，现在有点看不懂」。
+          收着朝下（点它往下摊开）、摊开朝上（点它收回去），画法是 `ui.tsx` 那一族（`DrawerCaret`），
+          尺寸与颜色照原来这一格。
+          ~~字符「▶」+ 摊开时 `rotate-90`（收着朝右、摊开朝下）~~：那是树那一族「这一行底下有东西」的
+          说法，放在一整块的开关上作者读不出点了往哪边动；而且是文字三角，这一族别处早换成了 SVG。
+          不加转动动画：两个朝向是两条路径，换的是形状不是角度。
+        */}
+        <DrawerCaret open={open} className="text-[11px] text-[#a79b8d]" />
       </button>
       {!open && (summaries.length > 0 || changed.length > 0) && (
         <div className="-mt-1 px-3 pb-2">

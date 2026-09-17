@@ -23,7 +23,7 @@ import { UNSAVED_BEFORE_ASK } from "../agent/CollabThread";
 // 那一栏的说明只有一份：判据照它取，不在测试里另抄一句。
 import { RULES_EXPLANATION } from "../settings/panel";
 import { RETRY_SAVE_ACTION } from "../packages/library";
-import { CARET_CLOSED, CARET_OPEN } from "../ui";
+import { CARET_CLOSED, CARET_DOWN, CARET_OPEN, CARET_UP } from "../ui";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { changedEntries, sectionSummaries, sendableCount } from "./VariantAWrite";
@@ -5035,6 +5035,32 @@ describe("「上下文」卡（B9-2）", () => {
 
     fireEvent.click(toggle());
     expect(within(card()).queryByText("基于当前选区自动计算")).toBeNull();
+  });
+
+  it("抬头那颗箭头：收着朝下、摊开朝上，收回去又朝下（作者 2026-09-17）", () => {
+    // 作者 2026-09-17：「上下文·X项旁边的展开按钮改成向下的箭头，收回改成向上的箭头，现在有点看不懂」。
+    // 5174 上：卡收着时抬头右边是 ▼ 形的实心三角，点开之后变成 ▲，再点收回去又是 ▼。
+    //
+    // 按朝向那一格与画出来的路径判，不按像素；按钮的可及名字与 aria-expanded 照旧。
+    openWrite();
+    const points = () => {
+      const mark = toggle().querySelector("[data-caret-points]");
+      return [mark?.getAttribute("data-caret-points"), mark?.querySelector("path")?.getAttribute("d")];
+    };
+
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(points()).toEqual(["down", CARET_DOWN]);
+    // 不再是文字三角。
+    expect(toggle().textContent).not.toMatch(/[▶▼►▲]/);
+    expect(toggle()).toHaveAccessibleName(`上下文 · ${count()} 项`);
+
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(points()).toEqual(["up", CARET_UP]);
+
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(points()).toEqual(["down", CARET_DOWN]);
   });
 
   it("勾掉一行，N 当场少一；摊开着换一章，卡不收回去", () => {

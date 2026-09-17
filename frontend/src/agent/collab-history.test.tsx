@@ -266,10 +266,14 @@ function contextDock() {
  *
  * **照类名写、不写死某一层**：直接给某一格塞 `style.overflowY = "auto"`，等于把「那一格是不是滚动区」这件事
  * 从产品代码手里接管过来——谁把 `overflow-y-auto` 去掉，判据照样绿。照类名镜像，才咬得住。
+ *
+ * 类名读 `getAttribute("class")`，~~读 `className`~~：`<svg>` 上的 `className` 不是字符串（是
+ * `SVGAnimatedString`，没有 `includes`）。「上下文」卡抬头的箭头 2026-09-17 从文字「▶」换成了 SVG
+ * （`DrawerCaret`），这一格里从此有了 SVG，读 `className` 当场抛。
  */
 function mirrorScrollStyles(root: HTMLElement) {
-  for (const node of [root, ...root.querySelectorAll<HTMLElement>("*")]) {
-    if (node.className.includes("overflow-y-auto")) node.style.overflowY = "auto";
+  for (const node of [root, ...root.querySelectorAll<HTMLElement | SVGElement>("*")]) {
+    if (node.getAttribute("class")?.includes("overflow-y-auto")) node.style.overflowY = "auto";
   }
 }
 

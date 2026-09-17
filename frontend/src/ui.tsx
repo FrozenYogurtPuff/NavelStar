@@ -144,6 +144,51 @@ export function Glyph({
  */
 export const CARET_DOWN = "M0 0.75h12L6 11.25Z";
 export const CARET_RIGHT = "M1 0.75v10.5L11 6Z";
+/**
+ * `CARET_DOWN` 上下翻过来：底边落在 11.25、尖在 0.75，墨的外框和朝下那一面一模一样。只给
+ * `DrawerCaret` 用（「上下文」卡摊开时那一面，作者 2026-09-17）。
+ *
+ * **补一条路径，不拿 `CARET_DOWN` 转 180°**，照上面「Two paths rather than one path rotated」
+ * 那一条：这一族每个朝向是自己的一条路径，光学上的挪动只属于那一个朝向；再说一族里一半靠路径、
+ * 一半靠 `transform`，下一个加朝向的人不知道该照哪一半。
+ */
+export const CARET_UP = "M0 11.25h12L6 0.75Z";
+
+/** 三个朝向各自那一条路径。 */
+const CARET_PATHS = { down: CARET_DOWN, right: CARET_RIGHT, up: CARET_UP } as const;
+
+/**
+ * 两个开关共用的那一个记号：同一个方框、同一个 `1em` 的 SVG，只是朝向不同。
+ *
+ * `data-caret-points` 说**画的是哪个朝向**，和说状态的 `data-caret` 分开：同是「摊开」，树那一族
+ * 画朝下、`DrawerCaret` 画朝上——测试要问「箭头朝哪」，不能拿状态去猜。
+ */
+function CaretMark({
+  state,
+  points,
+  className,
+}: {
+  state: "open" | "closed";
+  points: keyof typeof CARET_PATHS;
+  className: string;
+}) {
+  return (
+    <span
+      data-caret={state}
+      data-caret-points={points}
+      className={`inline-flex w-3.5 shrink-0 justify-center leading-none ${className}`}
+    >
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 12 12"
+        fill="currentColor"
+        className="h-[1em] w-[1em]"
+      >
+        <path d={CARET_PATHS[points]} />
+      </svg>
+    </span>
+  );
+}
 
 /**
  * Still a character, ~~and not a fold mark~~: the write page uses it to say which
@@ -182,19 +227,37 @@ export function Caret({
   className?: string;
 }) {
   return (
-    <span
-      data-caret={open ? "open" : "closed"}
-      className={`inline-flex w-3.5 shrink-0 justify-center text-[12px] leading-none ${className}`}
-    >
-      <svg
-        aria-hidden="true"
-        viewBox="0 0 12 12"
-        fill="currentColor"
-        className="h-[1em] w-[1em]"
-      >
-        <path d={open ? CARET_DOWN : CARET_RIGHT} />
-      </svg>
-    </span>
+    <CaretMark
+      state={open ? "open" : "closed"}
+      points={open ? "down" : "right"}
+      className={`text-[12px] ${className}`}
+    />
+  );
+}
+
+/**
+ * 摊开 / 收回**一整块**的开关（「上下文」卡抬头那一颗）：**收着朝下**（点它往下摊开），**摊开朝上**
+ * （点它收回去）。和树那一族的 `Caret`（收着朝右、摊开朝下）是两种说法——那边的箭头说「这一行底下
+ * 有东西」，这边说「点它会往哪边动」。
+ *
+ * 作者 2026-09-17：「上下文·X项旁边的展开按钮改成向下的箭头，收回改成向上的箭头，现在有点看不懂」。
+ *
+ * **字号由调用方给，这里不带**：`Caret` 自带 `text-[12px]`，调用方再传一个更小的字号时两个类谁赢
+ * 看样式表的先后，不看类名的先后——那一格原来是 11px，照原样给就得让它说了算。
+ */
+export function DrawerCaret({
+  open,
+  className = "",
+}: {
+  open: boolean;
+  className?: string;
+}) {
+  return (
+    <CaretMark
+      state={open ? "open" : "closed"}
+      points={open ? "up" : "down"}
+      className={className}
+    />
   );
 }
 

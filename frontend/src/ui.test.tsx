@@ -1,6 +1,16 @@
 import { describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
-import { CARET_DOWN, CARET_RIGHT, Caret, Glyph, Meter, Tag, TinyButton } from "./ui";
+import {
+  CARET_DOWN,
+  CARET_RIGHT,
+  CARET_UP,
+  Caret,
+  DrawerCaret,
+  Glyph,
+  Meter,
+  Tag,
+  TinyButton,
+} from "./ui";
 
 describe("Glyph", () => {
   it("is hidden from assistive technology", () => {
@@ -89,5 +99,35 @@ describe("Caret", () => {
 
   it("scales with the font size, so the 13px caller still gets 13px", () => {
     expect(drawn(true).querySelector("svg")).toHaveClass("h-[1em]", "w-[1em]");
+  });
+});
+
+/**
+ * 摊开 / 收回一整块的那一颗（「上下文」卡）。作者 2026-09-17：「上下文·X项旁边的展开按钮改成向下的
+ * 箭头，收回改成向上的箭头，现在有点看不懂」。
+ */
+describe("DrawerCaret", () => {
+  const drawn = (open: boolean) => render(<DrawerCaret open={open} />).container;
+
+  it("收着朝下、摊开朝上——按朝向那一格和路径判，两个状态各一条路径", () => {
+    const shut = drawn(false);
+    expect(shut.querySelector("[data-caret-points]")).toHaveAttribute("data-caret-points", "down");
+    expect(shut.querySelector("path")?.getAttribute("d")).toBe(CARET_DOWN);
+
+    const open = drawn(true);
+    expect(open.querySelector("[data-caret-points]")).toHaveAttribute("data-caret-points", "up");
+    expect(open.querySelector("path")?.getAttribute("d")).toBe(CARET_UP);
+    // 朝上是自己的一条路径，不是朝下那条转过去。
+    expect(open.querySelector("svg")?.getAttribute("class")).not.toContain("rotate");
+    expect(CARET_UP).not.toBe(CARET_DOWN);
+  });
+
+  it("和 Caret 同一族：画出来的、实心、1em，不带自己的字号（那一格要 11px）", () => {
+    const box = drawn(false);
+    expect(box.textContent).toBe("");
+    const svg = box.querySelector("svg");
+    expect(svg?.getAttribute("fill")).toBe("currentColor");
+    expect(svg).toHaveClass("h-[1em]", "w-[1em]");
+    expect(box.querySelector("[data-caret]")?.getAttribute("class")).not.toMatch(/text-\[\d+px\]/);
   });
 });
