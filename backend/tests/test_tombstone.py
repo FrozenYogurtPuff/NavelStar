@@ -918,6 +918,14 @@ def test_chapter_restore_blocked_when_siblings_changed(seeded: Path) -> None:
     _blocked_restore(seeded, "chapterRemove", tomb["payload"], "sibling order changed", "c1", tomb["id"])
 
 
+def test_chapter_restore_blocked_when_volume_gone(seeded: Path) -> None:
+    _, tomb = _chapter_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("DELETE FROM volume WHERE id='v1'")
+        conn.commit()
+    _blocked_restore(seeded, "chapterRemove", tomb["payload"], "chapter volume is missing", "c1", tomb["id"])
+
+
 def test_chapter_restore_blocked_when_ref_position_taken(seeded: Path) -> None:
     _, tomb = _chapter_tombstone(seeded)
     ref = tomb["payload"]["textRefs"][0]
@@ -936,6 +944,38 @@ def test_chapter_restore_blocked_when_time_point_gone(seeded: Path) -> None:
         conn.execute("DELETE FROM time_node WHERE id='t1'")
         conn.commit()
     _blocked_restore(seeded, "chapterRemove", tomb["payload"], "chapter time point is missing", "c1", tomb["id"])
+
+
+def test_chapter_restore_blocked_when_ref_plan_node_gone(seeded: Path) -> None:
+    _, tomb = _chapter_tombstone(seeded)
+    ref = tomb["payload"]["textRefs"][0]
+    with connect(seeded) as conn:
+        conn.execute("DELETE FROM plan_node WHERE id=?", (ref["nodeId"],))
+        conn.commit()
+    _blocked_restore(seeded, "chapterRemove", tomb["payload"], "text reference plan node is missing", "c1", tomb["id"])
+
+
+def test_chapter_restore_blocked_when_ref_time_point_gone(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("INSERT INTO time_node(id,parent_id,position,kind,title,description) VALUES ('ref-time',NULL,99,'point','ref-time','')")
+        conn.execute("UPDATE text_ref SET time_point_id='ref-time' WHERE id='ref-n1-1'")
+        conn.commit()
+    _, tomb = _chapter_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("DELETE FROM time_node WHERE id='ref-time'")
+        conn.commit()
+    _blocked_restore(seeded, "chapterRemove", tomb["payload"], "text reference time point is missing", "c1", tomb["id"])
+
+
+def test_chapter_restore_blocked_when_other_end_chapter_gone(seeded: Path) -> None:
+    with connect(seeded) as conn:
+        conn.execute("UPDATE text_ref SET to_chapter_id='c7', to_beat_id=NULL WHERE id='ref-n1-1'")
+        conn.commit()
+    _, tomb = _chapter_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("DELETE FROM chapter WHERE id='c7'")
+        conn.commit()
+    _blocked_restore(seeded, "chapterRemove", tomb["payload"], "text reference chapter is missing", "c1", tomb["id"])
 
 
 def test_chapter_restore_blocked_when_other_end_beat_gone(seeded: Path) -> None:
@@ -965,6 +1005,14 @@ def test_beat_restore_blocked_when_range_overlaps(seeded: Path) -> None:
         conn.execute("UPDATE beat SET range_start=?, range_end=? WHERE id='b2'", (beat["rangeStart"], beat["rangeEnd"]))
         conn.commit()
     _blocked_restore(seeded, "beatRemove", tomb["payload"], "beat range overlaps existing beat", "b1", tomb["id"])
+
+
+def test_beat_restore_blocked_when_range_outside_text(seeded: Path) -> None:
+    _, tomb = _beat_tombstone(seeded)
+    with connect(seeded) as conn:
+        conn.execute("UPDATE chapter SET text='' WHERE id='c1'")
+        conn.commit()
+    _blocked_restore(seeded, "beatRemove", tomb["payload"], "beat range is outside chapter text", "b1", tomb["id"])
 
 
 def test_restore_removed_accepts_chapter_and_beat_kinds(seeded: Path) -> None:
