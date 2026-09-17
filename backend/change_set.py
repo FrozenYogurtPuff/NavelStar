@@ -522,7 +522,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     string_fields = APPLICATION_FIELDS[kind] - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
-        "chapterIds", "beatIds",
+        "chapterIds", "beatIds", "volumeId",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")

@@ -2446,6 +2446,60 @@ def test_chapter_add_adoption_binds_all_fields(seeded: Path, field: str) -> None
     assert response.status_code == 422 and stored is not None and stored["status"] == "pending"
 
 
+def test_chapter_add_outside_volume_adoption_persists_application(seeded: Path) -> None:
+    from backend.agent_tools import propose_chapter_add
+    from backend.change_set import update_status
+
+    item = propose_chapter_add(str(seeded), "outside-direct", "r", None, None, "卷外新章", "正文", "纲", "r")["item"]
+    application = {"kind": "chapterAdd", **{key: item["payload"][key] for key in ("chapterId", "volumeId", "afterId", "title", "text", "outline")}}
+
+    adopted = update_status(seeded, item["id"], "adopted", application)
+
+    stored = get_item(seeded, item["id"])
+    assert adopted["status"] == "adopted"
+    assert stored is not None
+    assert stored["status"] == "adopted"
+    assert stored["application"] == application
+
+
+def test_chapter_add_outside_volume_adoption_http_returns_item(seeded: Path) -> None:
+    from backend.agent_tools import propose_chapter_add
+
+    item = propose_chapter_add(str(seeded), "outside-http", "r", None, None, "卷外新章", "正文", "纲", "r")["item"]
+    application = {"kind": "chapterAdd", **{key: item["payload"][key] for key in ("chapterId", "volumeId", "afterId", "title", "text", "outline")}}
+
+    response = TestClient(create_app(seeded)).patch(
+        f"/change-items/{item['id']}/status",
+        json={"status": "adopted", "application": application},
+    )
+
+    assert response.status_code == 200, response.json()
+    assert response.json()["status"] == "adopted"
+    assert response.json()["application"] == application
+
+
+@pytest.mark.parametrize("bad_volume", [7, pytest.param("missing", id="missing")])
+def test_chapter_add_outside_volume_rejects_invalid_volume_id(seeded: Path, bad_volume: object) -> None:
+    from backend.agent_tools import propose_chapter_add
+
+    item = propose_chapter_add(str(seeded), f"outside-bad-{bad_volume}", "r", None, None, "卷外新章", "正文", "纲", "r")["item"]
+    application = {"kind": "chapterAdd", **{key: item["payload"][key] for key in ("chapterId", "volumeId", "afterId", "title", "text", "outline")}}
+    if bad_volume == "missing":
+        del application["volumeId"]
+    else:
+        application["volumeId"] = bad_volume
+
+    response = TestClient(create_app(seeded)).patch(
+        f"/change-items/{item['id']}/status",
+        json={"status": "adopted", "application": application},
+    )
+
+    assert response.status_code == 422, response.json()
+    assert response.json()["error"] == "bad_application"
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "pending"
+
+
 @pytest.mark.parametrize("field", ["beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing"])
 def test_beat_add_adoption_binds_all_fields(seeded: Path, field: str) -> None:
     payload = {"beatId": "new", "chapterId": "c1", "afterId": None, "title": "新节拍", "rangeStart": None, "rangeEnd": None, "color": "#64748b", "tailFollowing": False}
