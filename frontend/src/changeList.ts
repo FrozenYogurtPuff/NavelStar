@@ -1,6 +1,16 @@
 import type { ChangeItemView } from "./api/writes";
 import { planSiblings, timeSiblings } from "./model";
-import type { Chapter, Concept, PlanNode, Relation, StoryLine, TimeNode } from "./types";
+import type {
+  Chapter,
+  Concept,
+  Material,
+  PlanNode,
+  Relation,
+  StoryLine,
+  TimeNode,
+  Volume,
+  WritingRule,
+} from "./types";
 
 /**
  * 变更清单的**判定层**：拿条目暂存下来的 `base` 和作者手上的当前作品比一比，
@@ -80,7 +90,75 @@ export type WorkText = {
   planNode: (id: string) => PlanNodeNow | undefined;
   /** 「这条关系现在是什么样」。查不到就回 `undefined`。 */
   relation: (id: string) => RelationNow | undefined;
+  /**
+   * 稿子那一族的四张查表（AI 写作工具 `design-proposal-cards.md` §3.2）。一律
+   * 「查不到回 `undefined`」，照上面 `timePoint` / `planNode` 的写法。
+   *
+   * **和上面几张一样是四张表，不是一张**：章、节拍、资料卡、守则各有各的 id 空间，
+   * 「先查章，查不到再查节拍」那种写法会把一条节拍显示成一章的标题——不报错、不留痕。
+   */
+  chapter: (id: string) => ChapterNow | undefined;
+  beat: (id: string) => BeatNow | undefined;
+  material: (id: string) => MaterialNow | undefined;
+  writingRule: (id: string) => WritingRuleNow | undefined;
 };
+
+/**
+ * 一章现在的样子。
+ *
+ * **不含正文**：正文在上面 `chapters` 那张平表里（屏幕上那一份，含没落盘的草稿），
+ * 这一张说的是「章这条记录」——标题、卷、同组顺序，以及撤回「新添一章」要问的那两件事。
+ *
+ * `afterId` 这一层同样不许自己算：接线层用 `model.ts` 的 `chapterAfterIdOf` 填它，
+ * 理由和 `timePoint` 上面那一段一字不差。
+ */
+export type ChapterNow = {
+  id: string;
+  title: string;
+  /** `null` 是卷外那一组，是真值，不是「没查到」。 */
+  volumeId: string | null;
+  /** 同卷那一组里排在它前面的那一章；`null` 是排在这一组的最前。见 `chapterAfterIdOf`。 */
+  afterId: string | null;
+  /** 同卷那一组的完整顺序，含它自己。 */
+  siblings: string[];
+  /** 这一章底下还有没有节拍。撤回「新添一章」要求级联为空（§5.2）。 */
+  hasBeats: boolean;
+  /** 有没有引用的任何一端落在这一章。同上。 */
+  hasTextRefs: boolean;
+};
+
+/**
+ * 一条节拍现在的样子。键照 `design.md §6.1.0` 那张 `BeatRow`，**范围是两个数不是一个
+ * 对象**：payload 里就是 `rangeStart` / `rangeEnd` 两格，两边同名才比得上。
+ *
+ * 两头同为 `null` 是「还没定范围」——那是真值（作者取了名字还没写），不是「没查到」。
+ */
+export type BeatNow = {
+  id: string;
+  chapterId: string;
+  title: string;
+  rangeStart: number | null;
+  rangeEnd: number | null;
+  color: string;
+  tailFollowing: boolean;
+  /** 本章那一组里排在它前面的那一条；`null` 是排在最前。 */
+  afterId: string | null;
+  /** 本章全部节拍的完整顺序，含它自己。`beat.move` 的请求体要的就是这一串。 */
+  siblings: string[];
+};
+
+/** 一张资料卡现在的样子。 */
+export type MaterialNow = {
+  id: string;
+  title: string;
+  useWhen: string;
+  body: string;
+  /** 资料卡只有一组，没有分组一说；`null` 是排在最前。 */
+  afterId: string | null;
+};
+
+/** 一条写作守则现在的样子。`enabled` 撤回「加进守则」时要问（§5.2）。 */
+export type WritingRuleNow = { id: string; text: string; enabled: boolean };
 
 /** 时间轴上一条现在的样子。 */
 export type TimePointNow = {
@@ -215,7 +293,17 @@ export type ChangeApply =
       directed: boolean;
       description: string;
     }
-  | { to: "relationRemove"; id: string };
+  | { to: "relationRemove"; id: string }
+  /**
+   * 稿子那一族。**`chapterId` 取自 `payload`，不是 `target`**：后端的采纳绑定拿
+   * application 的字段和 payload 的**同名**字段逐个比（`change_set.py` 的
+   * `update_status`），两处读的必须是同一格。
+   *
+   * 写的是 `session.renameChapter`，它自己会再规整一次标题；payload 里那个已经是
+   * 规整过的（后端 `propose_chapter_rename` 提议时就过了 `normalize_chapter_title`），
+   * 所以那一次是空操作——这正是合同要的「写进去的字和 payload 一字不差」。
+   */
+  | { to: "chapterRename"; chapterId: string; title: string };
 
 export type CardKind = "concept" | "relation";
 
@@ -1702,7 +1790,237 @@ type StructuralKindSpec = {
   ) => StructuralSpot | null;
 };
 
-type ChangeKindSpec = TextKindSpec | StructuralKindSpec;
+/**
+ * 第三族那一行的两格：只有 `assess` 和 `locate`，**没有 `merge`，也没有 `family`**。
+ *
+ * ## 为什么不是 `family: "manuscript"`（合同 §6.1.8 第 14 条原来那半句）
+ *
+ * `family` 是 `StructuralKindSpec` 上的一格，所以「新开 `family: "manuscript"`」等于把
+ * 这些行登记成 `shape: "structural"`。而结构族每加一行，`changeList.test.ts` 那道
+ * 「covers every 结构族 row in the registry」就要求 `contracts/structural-change-cases.json`
+ * 里有它的用例。于是第 14 条自己的前半句（**这一族不进那张表**）和后半句（**登记成结构
+ * 族**）互相打架：登记了就要补用例，补了就进了那张表，而那张表是前后端共读的
+ * （后端 `structural_change.py` 也读），等于把这一族拖进另一套机器。
+ *
+ * 第三种 `shape` 把第 14 条的**意图**三条全部达成，而且三条现成的路自然就对：
+ *
+ * - `mergeChange` 本来就写着 `spec.shape !== "structural"` → `{skip: "unrecognised"}`
+ *   ——正是第 14 条要的那个结果，一个字不用改。
+ * - 那道结构族守卫只遍历 `shape === "structural"`，这一族不受它管，不必补合同用例。
+ * - `locate` 的驱动分岔写的是 `if (spec.shape !== "structural")`，这一族的 `locate`
+ *   一律回 `null`，折叠层记一条 skip，不抛。
+ *
+ * **代价，说清楚**：这一族不能复用 `facesOf` / `renderValue` / `IdFamily` / `NAME_FIELD`
+ * 那套渲染——那几样都拿 `structuralFamily(kind)` 分岔，对这一族回 `null`。所以这一族的
+ * `assess` 自己拼 `Fields`（见 `recordFaces`），拼好之后仍然回 `StructuralDetail`，
+ * **面板那一头一个字都不用改**：`FieldRows` 认的是 `Fields`，不认 kind。
+ */
+type RecordKindSpec = {
+  shape: "record";
+  assess: (
+    target: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    base: Record<string, unknown>,
+    work: WorkText,
+  ) => ChangeVerdict;
+  /**
+   * **一律回 `null`**，所以签名上就写死 `null`：这一族不进合并视图，给它一个回得出
+   * 格子的 `locate`，折叠层就会替它开一个容器，而那个容器永远等不到 `merge` 往里叠。
+   */
+  locate: (
+    target: Record<string, unknown>,
+    base: Record<string, unknown>,
+    work: WorkText,
+  ) => null;
+};
+
+type ChangeKindSpec = TextKindSpec | StructuralKindSpec | RecordKindSpec;
+
+/* ==========================================================================
+ * 稿子那一族：章、节拍、资料卡、守则（`design-proposal-cards.md` §3）
+ * ========================================================================== */
+
+/**
+ * 字段名 → 给作者看的标签。**键照 payload 的驼峰名**（§3.3）。
+ *
+ * 和上面结构族那张 `FIELD_LABELS` 是**两张表，不是一张**：那一族的 payload 是下划线
+ * （`parent_id` / `after_id`），这一族一律驼峰（`design.md §6.1.0`「键的写法」）。并成
+ * 一张的话，两族哪天有一个键同名不同义，就只剩一处说了算。
+ */
+const RECORD_FIELD_LABELS = new Map<string, string>([
+  ["chapterId", "章"],
+  ["volumeId", "所在卷"],
+  ["afterId", "排在谁后面"],
+  ["title", "名字"],
+  ["text", "正文"],
+  ["outline", "章纲"],
+  ["beatId", "节拍"],
+  // `rangeStart` / `rangeEnd` 在屏幕上合成一行「范围」，所以键是合出来的那一个。
+  ["range", "范围"],
+  ["color", "颜色"],
+  ["tailFollowing", "跟着正文长"],
+  ["materialId", "资料卡"],
+  ["body", "正文"],
+  ["useWhen", "使用提示"],
+  ["ruleId", "守则"],
+]);
+
+/**
+ * 同一个键在两类里指着两样东西的那几处，按 kind 各说各的。
+ *
+ * `writing.rule.add` 的 `text` 是**守则全文**，`chapter.add` 的 `text` 是**章正文**
+ * ——键名一个人回答不了「这一行该叫什么」，和 `IdFamily` 那一段同一个毛病。这一类没提
+ * 这个键、或者表里根本没有这一类，就退回上面那张共用的。
+ */
+const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
+  ["writing.rule.add", new Map([["text", "守则"]])],
+]);
+
+function recordLabelOf(kind: string, key: string): string {
+  return (
+    RECORD_FIELD_LABELS_BY_KIND.get(kind)?.get(key) ?? RECORD_FIELD_LABELS.get(key) ?? key
+  );
+}
+
+/**
+ * 这一族里存 id 的字段，**各拿哪张表去翻名字**（§3.3）。
+ *
+ * 和结构族那边靠 `family` 分岔不同：这一族的键名自己就说清了指着哪一族东西
+ * （`chapterId` 只会是章，`beatId` 只会是节拍），所以表的键是**字段名**，不是 kind。
+ *
+ * **两个键故意不在这张表里，都不是漏的：**
+ *
+ * - `volumeId`：把卷 id 翻成卷名要一张卷的查表，而 §3.2 那四张表里没有卷（`WorkText`
+ *   上也没有）。S1 这一类摆不到「所在卷」那一行，所以今天原样摆 id；`chapter.move`
+ *   （S5）第一次真的要摆那一行时，连同一张 `volume(id)` 一起补。
+ * - `afterId`：它在 `chapter.*` 里存的是章 id、在 `beat.*` 里存的是节拍 id——**键名一个
+ *   人回答不了**，正是 `IdFamily` 那一段说的毛病。要翻就得按 kind 分岔，留给第一个真的
+ *   要摆「排在谁后面」那一行的那一步（S3）。在那之前原样摆 id，不拿另一族的表去凑。
+ */
+const RECORD_ID_LOOKUP = new Map<string, (id: string, work: WorkText) => string | undefined>([
+  ["chapterId", (id, work) => work.chapter(id)?.title],
+  ["beatId", (id, work) => work.beat(id)?.title],
+  ["materialId", (id, work) => work.material(id)?.title],
+]);
+
+/**
+ * 一个字段的值渲染成给人看的样子。
+ *
+ * 翻不出来（那一条已经不在了）就把 id **原样摆出来，不回 `null`**——理由与
+ * `renderValue` 一字不差：`null` 在这一层是「这一头没有」（排在最前 / 还没定范围），
+ * 拿它当「查不到」用，屏幕上那两件事就分不开了。
+ *
+ * 布尔要单说一句（`tailFollowing`），不然它会掉进最后那个 `null`，于是「跟着正文长」
+ * 那一行两侧都是空的——一次真的改动在屏幕上长成了没有改动。
+ */
+function renderRecordValue(key: string, value: unknown, work: WorkText): string | null {
+  if (typeof value === "boolean") return value ? "是" : "否";
+  if (typeof value !== "string") return null;
+  const lookup = RECORD_ID_LOOKUP.get(key);
+  return lookup === undefined ? value : lookup(value, work) ?? value;
+}
+
+/**
+ * 这一族的「前→后」：**只摆真的变了的那几行**（§3.3，同 `facesOf` 的口径）。
+ *
+ * 比的是记录里的**原值**，不是渲染出来的名字：两章重名的时候，比名字会把一次真的改动
+ * 判成「没变」。
+ *
+ * 拼好之后回的仍然是 `StructuralDetail`——面板那一头认的是 `Fields`，不认 kind，所以
+ * 这一族一个字都不用它改（§3.1 末段）。
+ */
+function recordFaces(
+  kind: string,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  work: WorkText,
+): StructuralDetail {
+  const beforeFields: Fields = {};
+  const afterFields: Fields = {};
+  for (const [key, value] of Object.entries(after)) {
+    const was = before[key] ?? null;
+    if (was === value) continue;
+    const label = recordLabelOf(kind, key);
+    beforeFields[key] = { label, value: renderRecordValue(key, was, work) };
+    afterFields[key] = { label, value: renderRecordValue(key, value, work) };
+  }
+  return { of: "structural", before: beforeFields, after: afterFields };
+}
+
+/**
+ * 这一族「目标已经找不到」那一档：那条记录不在了，「它现在是什么样」就没有答案，
+ * 只摆这一条**本来想改成什么样**，不编一份空的现值出来凑对称（同 `structuralMissing`）。
+ */
+function recordMissing(
+  kind: string,
+  after: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  return {
+    outcome: "missing",
+    detail: { of: "structural", after: recordFaces(kind, {}, after, work).after },
+  };
+}
+
+/**
+ * 这一族「记录还在」那一档的收尾。`drift` 是**每一条自己**算出来的那句话（比哪几个
+ * 字段只有它知道），`null` 是没漂。
+ */
+function recordVerdict(
+  kind: string,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+  work: WorkText,
+  drift: string | null,
+  apply: ChangeApply,
+): ChangeVerdict {
+  const detail = recordFaces(kind, before, after, work);
+  if (drift === null) return { outcome: "ready", detail, apply };
+  return { outcome: "drifted", detail, changedField: drift, apply };
+}
+
+/**
+ * `chapter.rename` —— 改一章的名字（`design.md §6.1.1` 第 1 类）。
+ *
+ * payload `{chapterId, title}`（title 提议那一刻已过 `normalize_chapter_title`），
+ * base `{title}`（提议那一刻的章名）。
+ *
+ * **这一族的 `base` 里没有 `exists` 那一格**，所以不走 `exists(base)`：那是协作栏旧结构
+ * 族的写法（`propose_*` 给它们的 base 带 `exists: true`），照抄过来会让每一条改章名都判
+ * 成「目标已经找不到」，而且是安静地。
+ *
+ * **id 读的是 `payload.chapterId`，不是 `target`**：后端采纳绑定拿 application 的字段和
+ * payload 的**同名**字段逐个比（`change_set.py` 的 `update_status`），两处读的必须是同一格。
+ *
+ * 判（第 1 类 ⑥）：章不在 → `missing`；现名 ≠ `base.title` → `drifted`。
+ */
+function assessChapterRename(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "chapter.rename";
+  const chapterId = str(payload, "chapterId");
+  const title = str(payload, "title");
+  // 空标题不是一次改名——后端提议那一刻就拒了（`InvalidTarget`）；走到这里说明形状不对。
+  if (chapterId === null || chapterId === "" || title === null || title === "") {
+    return { outcome: "unrecognised", kind };
+  }
+
+  const was = str(base, "title");
+  const now = work.chapter(chapterId);
+  if (was === null || now === undefined) {
+    return recordMissing(kind, { title }, work);
+  }
+
+  const drift = was === now.title ? null : recordLabelOf(kind, "title");
+  return recordVerdict(kind, { title: now.title }, { title }, work, drift, {
+    to: "chapterRename",
+    chapterId,
+    title,
+  });
+}
 
 /**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
@@ -1850,6 +2168,10 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       merge: mergeRelationRemove,
       locate: locateRelation,
     },
+  ],
+  [
+    "chapter.rename",
+    { shape: "record", assess: assessChapterRename, locate: locateNothing },
   ],
 ]);
 
@@ -2553,6 +2875,16 @@ function locateRelationAdd(
 }
 
 /**
+ * 第三族的 `locate`：**这一族不进合并视图，所以它没有格子**（见 `RecordKindSpec`）。
+ *
+ * 写成一个具名函数而不是在表里各写一个 `() => null`：一行一个闭包的话，「这一族为什么
+ * 没有格子」那句话就得在十五行上各写一遍，而十五份注释迟早有一份先松口。
+ */
+function locateNothing(): null {
+  return null;
+}
+
+/**
  * 找格子的驱动：查 `CHANGE_KINDS`，把活交给那一行的 `locate`。
  * **这个函数体里不出现任何 kind 的名字。** 表里没有的一律 `null`——折叠层会把它记成
  * 一条 skip，不是抛异常。
@@ -2880,13 +3212,27 @@ export function awaitsDecision(status: ChangeItemView["status"]): status is "pen
 export type UndoWork = {
   /** chapterId → 屏幕上的正文（`drafts[id] ?? chapter.text`，同 `WorkText.chapters`）。 */
   chapterTexts: Record<string, string>;
-  /** 章与它现在钉的时刻。`planWork.chapters` 已经合并了作者重新钉过的那一份（`session.tsx` 的 `planWork`）。 */
-  chapters: readonly Pick<Chapter, "id" | "timePointId">[];
+  /**
+   * 章与它现在钉的时刻。`planWork.chapters` 已经合并了作者重新钉过的那一份（`session.tsx` 的 `planWork`）。
+   *
+   * 稿子那一族（`design-proposal-cards.md` §3.2）把这一格从 `"id" | "timePointId"` 放宽到带
+   * `title` / `volumeId` / `position` / `beats`：撤回要问的是「采纳之后这一处动没动」——改名要比现名，
+   * 挪章要比整组先后，撤回「新添一章」要问它底下有没有节拍。**数据本来就在**，`planWork.chapters`
+   * 就是整份 `Chapter[]`，这一格只是别再把它收窄掉。
+   */
+  chapters: readonly Pick<
+    Chapter,
+    "id" | "timePointId" | "title" | "volumeId" | "position" | "beats"
+  >[];
   timeNodes: readonly TimeNode[];
   lines: readonly Pick<StoryLine, "id">[];
   nodes: readonly PlanNode[];
   concepts: readonly Concept[];
   relations: readonly Relation[];
+  /** 卷。只用来判「这一章的卷还在不在」，所以只要 id。 */
+  volumes: readonly Pick<Volume, "id">[];
+  materials: readonly Material[];
+  writingRules: readonly WritingRule[];
 };
 
 type TimeEditFields = { title?: string; description?: string };
@@ -2962,7 +3308,15 @@ export type Application =
       before: { siblings: string[] };
       after: { siblings: string[] };
     }
-  | { kind: "timePointRemove" | "planNodeRemove" | "relationRemove"; targetId: string; tombstoneId: string };
+  | { kind: "timePointRemove" | "planNodeRemove" | "relationRemove"; targetId: string; tombstoneId: string }
+  /**
+   * 稿子那一族。键集合**逐字照后端 `change_set.py` 的 `APPLICATION_FIELDS`**，这一端
+   * 一个名字都不自创；核它的那份合同是 `contracts/change-applications.json`，测试读它。
+   *
+   * `before` / `after` 各是一格 `{title}`，**恰好这一个键**——后端 `_validate_application`
+   * 用的是 `_exact_keys({"title"})`，多一个键、少一个键都是 422。
+   */
+  | { kind: "chapterRename"; chapterId: string; before: { title: string }; after: { title: string } };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -2975,6 +3329,22 @@ const isCardKind = (value: unknown): value is CardKind => value === "concept" ||
 /** 一个只许出现这几个键、每个值都过 `ok` 的补丁。键可以缺，不能多。 */
 function isPatch(value: unknown, keys: readonly string[], ok: (one: unknown) => boolean): boolean {
   return isRecord(value) && Object.entries(value).every(([key, one]) => keys.includes(key) && ok(one));
+}
+
+/**
+ * 一格**恰好**只有这几个键、每个值都过 `ok` 的记录。**和 `isPatch` 差一个「缺」字**：
+ * 那一个允许键缺（补丁的语义是「没给的键不写」），这一个不允许。
+ *
+ * 稿子那一族的 `before` / `after` 走这一个：后端 `_validate_application` 用的是
+ * `_exact_keys`，少一个键和多一个键一样是 422。拿 `isPatch` 去收，前端会把一份后端根本
+ * 存不下的记录读成好的，采纳那一步才在服务端炸。
+ */
+function isExact(value: unknown, keys: readonly string[], ok: (one: unknown) => boolean): boolean {
+  return (
+    isRecord(value) &&
+    Object.keys(value).length === keys.length &&
+    keys.every((key) => key in value && ok(value[key]))
+  );
 }
 
 /**
@@ -3066,6 +3436,13 @@ export function parseApplication(value: unknown): Application | null {
     case "planNodeRemove":
     case "relationRemove":
       return isString(v.targetId) && isString(v.tombstoneId) ? (v as Application) : null;
+    case "chapterRename":
+      // `before` / `after` 各**恰好**一个 `title`——见 `isExact` 头上那段。
+      return isString(v.chapterId) &&
+        isExact(v.before, ["title"], isString) &&
+        isExact(v.after, ["title"], isString)
+        ? (v as Application)
+        : null;
     default:
       return null;
   }
@@ -3224,6 +3601,18 @@ export function applicationOf(
         parentId: node.parentId,
         before: { siblings: ids(planSiblings(before.nodes, node.lineId, node.parentId)) },
         after: { siblings: ids(planSiblings(after.nodes, node.lineId, node.parentId)) },
+      };
+    }
+    case "chapterRename": {
+      // 「前」是**按下采纳那一刻**的章名，从 `before` 那份作品上取——**不是 `base.title`**：
+      // 那是提议那一刻的名字，中间作者可能又改过。撤回要写回去的是前者。
+      const chapter = before.chapters.find((one) => one.id === apply.chapterId);
+      if (chapter === undefined) return null;
+      return {
+        kind: "chapterRename",
+        chapterId: apply.chapterId,
+        before: { title: chapter.title },
+        after: { title: apply.title },
       };
     }
     case "timePointRemove":
@@ -3554,6 +3943,18 @@ export function assessUndo(
         return MODIFIED;
       }
       return revertible({ to: "planNodeMove", id, afterId: previousOf(application.before.siblings, id) });
+    }
+    case "chapterRename": {
+      // 判（第 1 类 ⑦）：章在，且**现名就是采纳那一刻写进去的那个**。作者后来自己又改过
+      // 一个字，这一条就撤不回——一律「严格没变」才撤（D56），不做部分复原。
+      const chapter = now.chapters.find((one) => one.id === application.chapterId);
+      return chapter !== undefined && chapter.title === application.after.title
+        ? revertible({
+            to: "chapterRename",
+            chapterId: application.chapterId,
+            title: application.before.title,
+          })
+        : MODIFIED;
     }
     case "timePointRemove":
     case "planNodeRemove":

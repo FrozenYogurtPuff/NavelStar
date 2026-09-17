@@ -862,9 +862,14 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 11. **墓碑复原前提比派单多几条**（6.1.6）：章的钉点还在；引用另一端的节拍（若有）还在；引用所在的 `(nodeId, position)` 空着；节拍复原时范围仍落在正文里、不和现有节拍重叠。
 12. **这 12 类的 payload 不给改**（6.1.2 末尾）。
 13. **摘要要查卷名：扩 `lookupChapterName`**（6.1.7）。
-14. **合并视图不收这 12 类。**
-    - `contracts/structural-change-cases.json` 是叠加多条待定结构提议的规格，前后端共读（`backend/tests/test_structural_change.py`、`frontend/src/changeList.test.ts`），这 12 类不进这张表。
-    - T10 在 `CHANGE_KINDS`（`changeList.ts:1723`）登记这 12 行时新开 `family: "manuscript"`，`merge` 一律回 `{skip: "unrecognised"}`。
+14. **合并视图不收这 15 类。**
+    - `contracts/structural-change-cases.json` 是叠加多条待定结构提议的规格，前后端共读（`backend/tests/test_structural_change.py`、`frontend/src/changeList.test.ts`），这 15 类不进这张表。
+    - ~~T10 在 `CHANGE_KINDS`（`changeList.ts:1723`）登记这 12 行时新开 `family: "manuscript"`，`merge` 一律回 `{skip: "unrecognised"}`。~~ **2026-09-17（提议卡 S1）推翻，改成第三种 `shape: "record"`**（只有 `assess` / `locate`，没有 `merge`、没有 `family`）。
+      - **为什么**：`family` 是 `StructuralKindSpec` 上的一格，所以「新开 `family: "manuscript"`」等于把这些行登记成 `shape: "structural"`；而结构族每加一行，`changeList.test.ts` 那道「covers every 结构族 row in the registry」就要求合同用例表里有它的用例。于是这一条自己的前半句（**这一族不进那张表**）和后半句（**登记成结构族**）互相打架：登记了就要补用例，补了就进了那张表，等于把这一族拖进前后端共读的另一套机器。
+      - **意图三条仍然成立，而且是现成的路**：① `mergeChange` 本来就写着 `spec.shape !== "structural"` → `{skip: "unrecognised"}`，一个字不用改；② 那道结构族守卫只遍历 `shape === "structural"`，这一族不受它管，不必补合同用例；③ `locate` 的驱动分岔写的是 `spec.shape !== "structural"`，这一族的 `locate` 一律回 `null`，折叠层记一条 skip，不抛。
+      - **代价**：这一族不能复用 `facesOf` / `renderValue` / `IdFamily` / `NAME_FIELD` 那套渲染（都拿 `structuralFamily(kind)` 分岔，对这一族回 `null`），所以它的 `assess` 自己拼 `Fields`，拼好之后仍然回 `StructuralDetail`——面板那一头一个字不用改。
+      - 2026-09-17 在 `collab-sidebar-d` 上实跑过：`tsc --noEmit` 干净，`changeList.test.ts` 174 条全过，上面那两道守卫都没红。
+    - **这一条原来写的是 12 类**（E2 那十二类）。这一稿管的是 **15 类**——多出 `material.edit`、`material.add`（E3）与 `writing.rule.add`（C1）。这三类同样不进合并视图、同样走第三种 `shape`，理由一样：payload 是几个字段一起说的一件事，叠加没有意义。
     - 章节结构提议的叠加画法留给 live mode 设计（design §7）。
 15. **拆、合采纳前先冲掉相关章的正文保存**（6.1.1 的 5、6、11）。不然作者刚打的字可能在规划之后才落库，切在别处。
 16. **payload、target、base、application 一律驼峰**（6.1.0）。

@@ -1786,6 +1786,21 @@ function slotAfterInGroup(
   return index === -1 ? null : index + 1;
 }
 
+/**
+ * 一组**按 `position` 排的**东西里，紧挨在它前面的那个；`null` 是排在最前，
+ * 不在这一组里也是 `null`。
+ *
+ * 节拍（一组就是一章）和资料卡（全书一组）共用这一个：两者的「同一组」都不必再多说
+ * 一维，**取那一组是调用方的事**——和 `afterIdOf` / `planAfterIdOf` 各自把自己那一组
+ * 取出来递进去是同一条分工。章不走这一个，它那一组要按 `volumeId` 分（`chapterSiblings`）。
+ */
+export function afterIdByPosition(
+  rows: readonly { id: string; position: number }[],
+  id: string,
+): string | null {
+  return afterIdInGroup([...rows].sort((a, b) => a.position - b.position), id);
+}
+
 /** 时刻族：同一层里紧挨在它前面的那条时刻。 */
 export function afterIdOf(
   nodes: readonly TimeNode[],
@@ -1804,6 +1819,35 @@ export function positionAfter(
   afterId: string | null,
 ): number | null {
   return slotAfterInGroup(timeSiblings(nodes, parentId), afterId);
+}
+
+/**
+ * 章族的「同一组兄弟」：**严格按 `volumeId` 分组**，和 `insertChapterAt` 同一口径，
+ * 也就是后端那条 `volume_id IS ?` 的作用域谓词。
+ *
+ * **不要拿 `volumeBuckets` 来当这一组。** 那一个是画侧栏用的：它把 `volumeId` 为
+ * `null` 的、和指着一个这个包里没有的卷的章一起收进「未分卷」桶——那是显示上的收容，
+ * 不是编号的分组（`insertChapterAt` 头上那段说的就是这件事）。拿它来算「排在谁后面」，
+ * 一章挂在已删的卷上时会被算进 `null` 那一组，于是落点指到另一组里去。
+ */
+export function chapterSiblings(
+  chapters: readonly Chapter[],
+  volumeId: string | null,
+): Chapter[] {
+  return chapters
+    .filter((chapter) => chapter.volumeId === volumeId)
+    .sort((a, b) => a.position - b.position);
+}
+
+/** 章族：同一卷里紧挨在它前面的那一章。「同一组」见 `chapterSiblings`。 */
+export function chapterAfterIdOf(
+  chapters: readonly Chapter[],
+  id: string,
+): string | null {
+  const chapter = chapters.find((item) => item.id === id);
+  // 同 `afterIdOf`：问一章不在书里的章「前面是谁」，能说的也只有「没有」。
+  if (chapter === undefined) return null;
+  return afterIdInGroup(chapterSiblings(chapters, chapter.volumeId), id);
 }
 
 /** 计划树族：同一层里紧挨在它前面的那条节点。「一层」见 `planSiblings`。 */

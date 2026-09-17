@@ -161,6 +161,10 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
     cardExistence: () => undefined,
     planNode: () => undefined,
     relation: () => undefined,
+    chapter: () => undefined,
+    beat: () => undefined,
+    material: () => undefined,
+    writingRule: () => undefined,
     ...overrides,
   };
 }
@@ -189,6 +193,9 @@ const NO_UNDO_WORK: UndoWork = {
   nodes: [],
   concepts: [],
   relations: [],
+  volumes: [],
+  materials: [],
+  writingRules: [],
 };
 
 type Harness = {

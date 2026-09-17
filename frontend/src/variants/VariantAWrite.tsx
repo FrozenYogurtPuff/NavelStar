@@ -26,6 +26,9 @@ import {
   versionAt,
   volumeBuckets,
   UNNAMED_CHAPTER,
+  afterIdByPosition,
+  chapterAfterIdOf,
+  chapterSiblings,
 } from "../model";
 import {
   applyContextOverrides,
@@ -2259,6 +2262,65 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
         description: card.description,
       };
     };
+    // 稿子那一族的四张查表（`design-proposal-cards.md` §3.2）。和上面几张同一条规矩：
+    // 查不到回 `undefined`，**「排在谁后面」的换算只有 `model.ts` 一份**，这一层不自己算。
+    const chapterNow: WorkText["chapter"] = (id) => {
+      const item = planWork.chapters.find((one) => one.id === id);
+      if (item === undefined) return undefined;
+      return {
+        id: item.id,
+        title: item.title,
+        volumeId: item.volumeId,
+        afterId: chapterAfterIdOf(planWork.chapters, item.id),
+        siblings: chapterSiblings(planWork.chapters, item.volumeId).map((one) => one.id),
+        hasBeats: item.beats.length > 0,
+        // 引用的**任何一端**落在这一章就算（撤回「新添一章」要求级联为空）：只看
+        // `from` 那一头的话，一条指进这一章的引用会被漏掉，章删下去就剩一条指向空处的引用。
+        hasTextRefs: planWork.nodes.some((node) =>
+          node.textRefs.some(
+            (ref) => ref.from.chapterId === item.id || ref.to.chapterId === item.id,
+          ),
+        ),
+      };
+    };
+    const beatNow: WorkText["beat"] = (id) => {
+      const holder = planWork.chapters.find((one) =>
+        one.beats.some((beat) => beat.id === id),
+      );
+      const beat = holder?.beats.find((one) => one.id === id);
+      if (holder === undefined || beat === undefined) return undefined;
+      return {
+        id: beat.id,
+        chapterId: holder.id,
+        title: beat.title,
+        // 范围在 payload 里是**两个数**（`design.md §6.1.0` 的 `BeatRow`），两边同名才比得上；
+        // 「还没定范围」是两头同为 `null`，那是真值，不是「没查到」。
+        rangeStart: beat.range?.start ?? null,
+        rangeEnd: beat.range?.end ?? null,
+        color: beat.color,
+        tailFollowing: beat.tailFollowing,
+        afterId: afterIdByPosition(holder.beats, beat.id),
+        siblings: [...holder.beats]
+          .sort((a, b) => a.position - b.position)
+          .map((one) => one.id),
+      };
+    };
+    const materialNow: WorkText["material"] = (id) => {
+      const card = planWork.materials.find((one) => one.id === id);
+      if (card === undefined) return undefined;
+      return {
+        id: card.id,
+        title: card.title,
+        useWhen: card.useWhen,
+        body: card.body,
+        afterId: afterIdByPosition(planWork.materials, card.id),
+      };
+    };
+    const writingRuleNow: WorkText["writingRule"] = (id) => {
+      const rule = planWork.writingRules.find((one) => one.id === id);
+      if (rule === undefined) return undefined;
+      return { id: rule.id, text: rule.text, enabled: rule.enabled };
+    };
     return {
       chapters,
       nodeBodies,
@@ -2267,6 +2329,10 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       cardExistence,
       planNode: planNodeNow,
       relation: relationNow,
+      chapter: chapterNow,
+      beat: beatNow,
+      material: materialNow,
+      writingRule: writingRuleNow,
     };
   }, [planWork, drafts]);
 
@@ -2281,6 +2347,10 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       nodes: planWork.nodes,
       concepts: planWork.concepts,
       relations: planWork.relations,
+      // 稿子那一族要看的另外三张（§3.2）。同样直接是 `planWork` 上的那几份，不新取数据。
+      volumes: planWork.volumes,
+      materials: planWork.materials,
+      writingRules: planWork.writingRules,
     }),
     [work, planWork],
   );
@@ -2545,6 +2615,15 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
             apply.id,
             planSlotFor(node.lineId, node.parentId, apply.afterId),
           );
+          return true;
+        }
+
+        // 稿子那一族。**走 `session.renameChapter`，不自己发 `PATCH`**（规格 §6.7）：
+        // 它那一头有一道闸（章不在就不写）、走的是合并器（改名是打字，一个字一次 PATCH
+        // 是三十次写入），还会再规整一次标题——payload 里那个已经是规整过的，所以那一次
+        // 是空操作，写进去的字和 payload 一字不差。
+        if (apply.to === "chapterRename") {
+          session.renameChapter(apply.chapterId, apply.title);
           return true;
         }
 

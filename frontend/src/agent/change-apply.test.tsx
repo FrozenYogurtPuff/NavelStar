@@ -606,6 +606,47 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
   });
 });
 
+describe("采纳 · 稿子那一族：改章名", () => {
+  /** 把夹具里的 `c3`「青绫纸」改名叫「夜巡」。 */
+  const renameItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "chapter.rename",
+      target: { chapterId: "c3" },
+      payload: { chapterId: "c3", title: "夜巡" },
+      base: { title: "青绫纸" },
+      ...overrides,
+    });
+
+  it("改章名 · 采纳：走 PATCH /chapters/{id}，请求体逐字段对", async () => {
+    const wire = await adoptOne(renameItem());
+
+    const sent = await sentBody(wire, "PATCH", "/chapters/c3");
+    // 只有提议提到的那一个字段。地址是章自己那一条，id 用的是 payload 里那个。
+    expect(sent).toEqual({ title: "夜巡" });
+    // 改名不许走成挪章：那条路是 `PUT /chapters/{id}/location`，两条端点分开正是为了
+    // 「换了卷但没给兄弟顺序」落不了库。
+    expect(wire.some((one) => one.url.includes("/chapters/c3/location"))).toBe(false);
+  });
+
+  it("改章名 · 采纳后卡上有「撤回」", async () => {
+    const wire = await adoptOne(renameItem());
+    await adopted(wire, "i1");
+
+    // 采纳记录记的是「按下那一刻的章名 → 写进去的那个」。记不下来（`null`）的话条目照样
+    // 记 `adopted`，只是没有记录——那时候卡上是「已经修改，无法撤回」，一颗按钮都没有。
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "chapterRename",
+      chapterId: "c3",
+      before: { title: "青绫纸" },
+      after: { title: "夜巡" },
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("采纳 · 落点已经不在了的那一支", () => {
   /**
    * `ChangeListTab` 那个 `useMemo` 里 `timePoint` 的同一份查法：不按 kind 挑（文件夹
@@ -634,6 +675,10 @@ describe("采纳 · 落点已经不在了的那一支", () => {
     cardExistence: () => undefined,
     planNode: () => undefined,
     relation: () => undefined,
+    chapter: () => undefined,
+    beat: () => undefined,
+    material: () => undefined,
+    writingRule: () => undefined,
   };
 
   function addAt(parentId: string | null, afterId: string | null): ChangeItemView {

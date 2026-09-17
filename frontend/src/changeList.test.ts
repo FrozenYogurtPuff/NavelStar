@@ -9,6 +9,7 @@ import {
   proposedText,
   transform,
   withProposedText,
+  type ChapterNow,
   type PlanNodeNow,
   type RelationNow,
   type TimePointNow,
@@ -20,6 +21,16 @@ import {
 import transformRaw from "../../contracts/change-transform-cases.json?raw";
 // 结构族那一张：`merge(kind, target, payload, before)` 的唯一规格，后端读同一份。
 import structuralRaw from "../../contracts/structural-change-cases.json?raw";
+// 采纳记录那一张：每个驼峰 kind 的键集合 + 它对应的点号 kind。后端一条测试钉着它
+// 等于 `change_set.py` 的 `APPLICATION_FIELDS`，所以这一端一个名字都不抄。
+import applicationsRaw from "../../contracts/change-applications.json?raw";
+
+type ApplicationContract = {
+  why: string;
+  kinds: Record<string, { fields: string[]; proposalKind: string | null }>;
+};
+
+const applicationContract = JSON.parse(applicationsRaw) as ApplicationContract;
 
 /**
  * 判定层的测试。这一层是纯函数，所以这里喂的全是字面量——不造 `Work`、不挂组件、
@@ -54,6 +65,12 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
     cardExistence: () => undefined,
     planNode: () => undefined,
     relation: () => undefined,
+    // 稿子那一族的四张。缺省回 `undefined`（= 查不到），理由与 `cardsAt` 一字不差：
+    // 一个「安全」的兜底值会让「这一章还在不在」永远成立，`missing` 那一支就再也测不出来了。
+    chapter: () => undefined,
+    beat: () => undefined,
+    material: () => undefined,
+    writingRule: () => undefined,
     ...overrides,
   };
 }
@@ -2419,6 +2436,168 @@ describe("结构合并 · 合同用例表", () => {
     } else {
       // 理由是载荷不是装饰：合并视图要把它写成一句给作者看的话。
       expect(got).toEqual({ skip: entry.expected.skip });
+    }
+  });
+});
+
+/* ==========================================================================
+ * 稿子那一族：章、节拍、资料卡、守则（`design-proposal-cards.md`）
+ * ========================================================================== */
+
+function chapterNow(one: Partial<ChapterNow> & { id: string; title: string }): ChapterNow {
+  return {
+    volumeId: null,
+    afterId: null,
+    siblings: [one.id],
+    hasBeats: false,
+    hasTextRefs: false,
+    ...one,
+  };
+}
+
+/** 一本只有 `c1`「青绫纸」的书。 */
+function chapterWork(overrides: Partial<WorkText> = {}): WorkText {
+  return work({
+    chapter: (id) => (id === "c1" ? chapterNow({ id: "c1", title: "青绫纸" }) : undefined),
+    ...overrides,
+  });
+}
+
+/** 一条把 `c1` 改名叫「夜巡」的提议，`base` 默认对齐现值，好让 `assess` 说 `ready`。 */
+function renameChapterItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "cr1",
+    variantGroup: "g-cr1",
+    kind: "chapter.rename",
+    target: { chapterId: "c1" },
+    payload: { chapterId: "c1", title: "夜巡" },
+    // 这一族的 base **没有 `exists` 那一格**（后端 `propose_chapter_rename` 给的就是这一个键）。
+    base: { title: "青绫纸" },
+    ...overrides,
+  });
+}
+
+/**
+ * 已经接上的那几类，各给一条**立得住**的提议和一本配得上的书。
+ *
+ * 一类一行。下面那条「十五类」的守卫拿它和合同里的名单对，所以接上一类却忘了往这里
+ * 加一行，是那一条红，不是这一条。
+ */
+const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
+  "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
+};
+
+/**
+ * **还没接上的那几类**（S2–S8 逐步搬空）。
+ *
+ * 写成一份显式名单，而不是让那条守卫「跳过认不出来的」：跳过的话，一类接上了没接好、
+ * 或者压根没接，那条守卫会安静地少查一类。**S8 做完这份名单必须是空的。**
+ */
+const NOT_WIRED_YET = [
+  "chapter.move",
+  "chapter.add",
+  "chapter.remove",
+  "chapter.split",
+  "chapter.merge",
+  "beat.add",
+  "beat.remove",
+  "beat.move",
+  "beat.range",
+  "beat.split",
+  "beat.merge",
+  "material.edit",
+  "material.add",
+  "writing.rule.add",
+];
+
+describe("稿子那一族 · 改章名", () => {
+  it("改章名 · 卡上摆的是「名字：旧 → 新」，采纳交出的是 chapterRename", () => {
+    const verdict = assess(renameChapterItem(), chapterWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    // 只摆真的变了的那一行。标签是「名字」不是「标题」——这一族自己一张表（§3.3）。
+    expect(verdict.detail.before).toEqual({ title: { label: "名字", value: "青绫纸" } });
+    expect(verdict.detail.after).toEqual({ title: { label: "名字", value: "夜巡" } });
+    // `chapterId` 取自 **payload**：后端采纳绑定拿 application 和 payload 的同名字段逐个比。
+    expect(verdict.apply).toEqual({ to: "chapterRename", chapterId: "c1", title: "夜巡" });
+  });
+
+  it("改章名 · 章已经不在 → 目标已经找不到", () => {
+    // **两侧一起断。** 只断「不在 → missing」的话，把 `work.chapter` 整个换成恒回
+    // `undefined` 也照样绿——那时候屏幕上每一条改章名都是「目标已经找不到」，而这道
+    // 守卫一声不响。
+    expect(assess(renameChapterItem(), chapterWork()).outcome).toBe("ready");
+
+    const gone = assess(renameChapterItem(), chapterWork({ chapter: () => undefined }));
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing") return;
+    if (gone.detail.of !== "structural") throw new Error("应当是字段那一族的 missing");
+    // 章不在了就没有「它现在是什么样」可给，只摆这一条本来想改成什么样。
+    expect(gone.detail.after).toEqual({ title: { label: "名字", value: "夜巡" } });
+  });
+
+  it("改章名 · 作者自己已经改过名 → 已经变过 · 名字", () => {
+    const moved = chapterWork({
+      chapter: (id) => (id === "c1" ? chapterNow({ id: "c1", title: "青绫纸（改）" }) : undefined),
+    });
+    const verdict = assess(renameChapterItem(), moved);
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("名字");
+    // 「前」摆的是**现值**，不是提议那一刻的 base——作者要看的是它现在叫什么。
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.before).toEqual({ title: { label: "名字", value: "青绫纸（改）" } });
+  });
+
+  it("改章名 · payload 缺章或缺名字 → 我暂时不认识，不当成一次改名", () => {
+    for (const payload of [{ title: "夜巡" }, { chapterId: "c1" }, { chapterId: "c1", title: "" }]) {
+      expect(assess(renameChapterItem({ payload }), chapterWork()).outcome).toBe("unrecognised");
+    }
+  });
+});
+
+describe("稿子那一族 · 表接住了这一族的每一行", () => {
+  it("十五类一个都不许判成「我暂时不认识」", () => {
+    // 十五个点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
+    const proposalKinds = Object.values(applicationContract.kinds)
+      .map((one) => one.proposalKind)
+      .filter((one): one is string => one !== null);
+    expect(proposalKinds).toHaveLength(15);
+
+    // 名单本身也要对得上：接上了一类却忘了从 `NOT_WIRED_YET` 里删，这一句红。
+    expect([...NOT_WIRED_YET].sort()).toEqual(
+      proposalKinds.filter((kind) => !(kind in WIRED)).sort(),
+    );
+
+    for (const kind of proposalKinds) {
+      const wired = WIRED[kind];
+      if (wired === undefined) {
+        // 还没接上的：今天确实还判成「我暂时不认识」。
+        expect([kind, assess(item({ kind }), work()).outcome]).toEqual([kind, "unrecognised"]);
+        continue;
+      }
+      expect([kind, assess(wired.item, wired.work).outcome === "unrecognised"]).toEqual([
+        kind,
+        false,
+      ]);
+    }
+  });
+
+  it("这一族既不进合并视图，也没有「改一改」", () => {
+    const recordKinds = changeKinds().filter((one) => one.shape === "record");
+    expect(recordKinds.length).toBeGreaterThan(0);
+
+    for (const { kind } of recordKinds) {
+      // 合并视图：`mergeChange` 对这一族一律 `skip`，折叠层据此记一条，不叠。
+      expect([kind, mergeChange(kind, {}, {}, {})]).toEqual([kind, { skip: "unrecognised" }]);
+      // 「改一改」：payload 是几个字段一起说的一件事，没有「那一个字符串」给作者改。
+      expect([
+        kind,
+        proposedText(kind, { title: "甲", text: "甲", description: "甲" }),
+      ]).toEqual([kind, null]);
     }
   });
 });

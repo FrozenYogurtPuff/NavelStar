@@ -11,6 +11,15 @@ import {
   type UndoWork,
 } from "./changeList";
 import type { Concept, PlanNode, Relation, TimeNode } from "./types";
+// 采纳记录的键集合，前后端各一条测试钉着它等于 `change_set.py` 的 `APPLICATION_FIELDS`。
+import applicationsRaw from "../../contracts/change-applications.json?raw";
+
+type ApplicationContract = {
+  why: string;
+  kinds: Record<string, { fields: string[]; proposalKind: string | null }>;
+};
+
+const applicationContract = JSON.parse(applicationsRaw) as ApplicationContract;
 
 /**
  * 撤回判定（BU-F，`design.md` §4.2.4）。纯函数，喂的全是字面量。
@@ -86,15 +95,32 @@ const relation = (id: string, extra: Partial<Relation> = {}): Relation => ({
   ...extra,
 });
 
+/** 一章，只有被测的那几个字段值得写出来。 */
+const chapterRow = (
+  id: string,
+  extra: Partial<UndoWork["chapters"][number]> = {},
+): UndoWork["chapters"][number] => ({
+  id,
+  timePointId: null,
+  title: id,
+  volumeId: null,
+  position: 0,
+  beats: [],
+  ...extra,
+});
+
 function work(overrides: Partial<UndoWork> = {}): UndoWork {
   return {
     chapterTexts: {},
-    chapters: [{ id: "c1", timePointId: null }],
+    chapters: [chapterRow("c1")],
     timeNodes: [],
     lines: [{ id: "l1" }],
     nodes: [],
     concepts: [concept("k1"), concept("k2")],
     relations: [],
+    volumes: [],
+    materials: [],
+    writingRules: [],
     ...overrides,
   };
 }
@@ -136,6 +162,71 @@ describe("采纳记录 · 读回来", () => {
     for (const status of ["pending", "rejected", "superseded", "stale", "reverted"] as const) {
       expect(assessUndo(item(good, { status }), now)).toEqual({ outcome: "modified" });
     }
+  });
+});
+
+describe("撤回 · 改章名", () => {
+  /** 采纳一条「把 `c1` 从 `before` 改名叫 `after`」。 */
+  const renamed = (before: string, after: string): ChangeItemView =>
+    adopt(
+      { to: "chapterRename", chapterId: "c1", title: after },
+      work({ chapters: [chapterRow("c1", { title: before })] }),
+      work({ chapters: [chapterRow("c1", { title: after })] }),
+    );
+
+  it("改章名 · 撤回：写回的就是采纳之前那个名字", () => {
+    const item = renamed("青绫纸", "夜巡");
+
+    // 「前」是**按下采纳那一刻**的章名，不是提议那一刻的 `base.title`。
+    expect(item.application).toEqual({
+      kind: "chapterRename",
+      chapterId: "c1",
+      before: { title: "青绫纸" },
+      after: { title: "夜巡" },
+    });
+    expect(assessUndo(item, work({ chapters: [chapterRow("c1", { title: "夜巡" })] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "chapterRename", chapterId: "c1", title: "青绫纸" },
+    });
+  });
+
+  it("改章名 · 撤回：采纳后改过一个字 → 已经修改，无法撤回", () => {
+    const item = renamed("青绫纸", "夜巡");
+    // 一律「严格没变」才撤（D56）：多一个字也是变过，不做部分复原。
+    expect(assessUndo(item, work({ chapters: [chapterRow("c1", { title: "夜巡行" })] }))).toEqual({
+      outcome: "modified",
+    });
+  });
+
+  it("改章名 · 撤回：这一章已经不在了 → 已经修改，无法撤回", () => {
+    const item = renamed("青绫纸", "夜巡");
+    expect(assessUndo(item, work({ chapters: [] }))).toEqual({ outcome: "modified" });
+  });
+});
+
+describe("采纳记录 · 键集合", () => {
+  it("采纳记录的键集合逐字等于后端合同", () => {
+    const recorded = applicationOf(
+      { to: "chapterRename", chapterId: "c1", title: "夜巡" },
+      work({ chapters: [chapterRow("c1", { title: "青绫纸" })] }),
+      work({ chapters: [chapterRow("c1", { title: "夜巡" })] }),
+      NO_RECEIPT,
+    );
+    expect(recorded).not.toBeNull();
+
+    // 键集合从合同 JSON 读，这一端不抄一份名单。
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["chapterRename"].fields].sort(),
+    );
+
+    // 再核到里边那一格：后端 `_validate_application` 对 `before` / `after` 要的是
+    // **恰好** `{title}`，而且得是字符串。少一个键、多一个键、类型不对，一律读不回来
+    // ——读回来了，采纳那一步才在服务端炸成 422，而屏幕上这一条已经记成采纳了。
+    expect(parseApplication(recorded)).toEqual(recorded);
+    expect(parseApplication({ ...recorded, after: { title: 1 } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: {} })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { title: "夜巡", other: "x" } })).toBeNull();
+    expect(parseApplication({ ...recorded, before: { title: 1 } })).toBeNull();
   });
 });
 
@@ -339,7 +430,7 @@ describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
           }),
         ],
       }),
-      work({ ...base, chapters: [{ id: "c1", timePointId: "t9" }] }),
+      work({ ...base, chapters: [chapterRow("c1", { timePointId: "t9" })] }),
       work({ ...base, concepts: [concept("k1", { snapshots: { t9: "这一刻的" } }), concept("k2")] }),
       work({ ...base, concepts: [concept("k1", { existsUntil: "t9" }), concept("k2")] }),
       work({ timeNodes: [folder, time("t1", "f1", 0), { ...added, title: "作者改了名" }] }),
@@ -472,7 +563,7 @@ describe("撤回 · 删除那三类（读墓碑；后端复原接口再判一遍
   const nowTime = work({
     timeNodes: [time("t1", null, 0), time("t3", null, 1)],
     nodes: [plan("n1", null, 0)],
-    chapters: [{ id: "c1", timePointId: null }],
+    chapters: [chapterRow("c1")],
     concepts: [concept("k1"), concept("k2", { existsFrom: "t1", existsUntil: null })],
   });
 
@@ -489,7 +580,7 @@ describe("撤回 · 删除那三类（读墓碑；后端复原接口再判一遍
       work({ ...nowTime, timeNodes: [...nowTime.timeNodes, time("t2", null, 2)] }),
       work({ ...nowTime, timeNodes: [time("t3", null, 0), time("t1", null, 1)] }),
       work({ ...nowTime, nodes: [plan("n1", null, 0, { timePointId: "t1" })] }),
-      work({ ...nowTime, chapters: [{ id: "c1", timePointId: "t1" }] }),
+      work({ ...nowTime, chapters: [chapterRow("c1", { timePointId: "t1" })] }),
       work({ ...nowTime, concepts: [concept("k1", { snapshots: { t2: "又有了" } }), concept("k2")] }),
       work({ ...nowTime, concepts: [concept("k1"), concept("k2", { existsUntil: "t3" })] }),
       work({ ...nowTime, concepts: [concept("k1")] }),

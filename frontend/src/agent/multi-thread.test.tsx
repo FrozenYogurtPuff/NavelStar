@@ -719,6 +719,10 @@ describe("没处理的提议：历史里的小红点 + 数字", () => {
       cardExistence: () => undefined,
       planNode: () => undefined,
       relation: () => undefined,
+      chapter: () => undefined,
+      beat: () => undefined,
+      material: () => undefined,
+      writingRule: () => undefined,
     };
     const spots = foldChanges(items, text).spots;
     expect(spots).toHaveLength(1);
