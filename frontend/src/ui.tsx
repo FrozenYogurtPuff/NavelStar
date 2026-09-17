@@ -67,6 +67,26 @@ const glyphs: Record<string, string> = {
  * 走字号和颜色，站在 ✎ ⌘ 旁边笔画粗细差不多。
  */
 const drawnGlyphs: Record<string, ReactNode> = {
+  /*
+   * 底部协作栏收起之后那颗浮动按钮（`variants/CollabDock.tsx`）。作者 2026-09-18：「icon 为铅笔周围有一些小星星，pencil sparkling
+   * representing artificial intelligence writing」。字符里没有：✎ 是单独一支笔（创作页顶栏已经在用，指「创作」），✦ 是单独一颗星
+   * （「AI 辅助」那颗工具条按钮）；拼两个字符摆不出「星星围着笔」。所以画：一支斜着的笔（描边），周围三颗大小不一的四角星（实心
+   * ——描边的小星在 1em 里糊成一个点）。笔画比 `world` 粗一档（1.4）、星比第一版大一圈：放在 44px 深底圆钮里按 24px 画，
+   * 在 4 倍截图里对过，1.3 那一版的两颗小星已经认不出是星。
+   */
+  aiWrite: (
+    <svg viewBox="0 0 16 16" fill="none" className="h-[1em] w-[1em]">
+      <g stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round">
+        <path d="M2.6 13.4l.8-3 5.6-5.6a1.4 1.4 0 0 1 2 0l.2.2a1.4 1.4 0 0 1 0 2l-5.6 5.6-3 .8z" />
+        <path d="M8.2 5.6l2.2 2.2" />
+      </g>
+      <g fill="currentColor">
+        <path d="M12.9 8.2l.62 1.68 1.68.62-1.68.62-.62 1.68-.62-1.68-1.68-.62 1.68-.62z" />
+        <path d="M4.4 .9l.5 1.35 1.35.5-1.35.5-.5 1.35-.5-1.35-1.35-.5 1.35-.5z" />
+        <path d="M13.4 1.1l.36.94.94.36-.94.36-.36.94-.36-.94-.94-.36.94-.36z" />
+      </g>
+    </svg>
+  ),
   world: (
     <svg
       viewBox="0 0 16 16"

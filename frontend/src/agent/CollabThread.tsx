@@ -11,7 +11,12 @@ import { createPortal } from "react-dom";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
-import { useComposerSlot, useComposerSlotFloating } from "./composerSlot";
+import {
+  useComposerSlot,
+  useComposerSlotCollapse,
+  useComposerSlotFloating,
+  useComposerSlotRevealsQuote,
+} from "./composerSlot";
 import { useNoticeSlot } from "./noticeSlot";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
@@ -782,8 +787,12 @@ function PinnedThread({
 
   /** 正文那一列给输入框留的位置。`null` 就是这一页没有，照旧画在原地。 */
   const composerSlot = useComposerSlot();
-  /** 挂点是正文底下浮着的那一个，还是协作那一格底下那一个（B8-3，D69：那一个不浮、没有正文可滚）。 */
+  /** 挂点是主内容区底下浮着的那一个，还是协作那一格底下那一个（后备：那一个不浮、没有正文可滚）。 */
   const composerSlotFloating = useComposerSlotFloating();
+  /** 引用条点得回正文不：只有创作页那一个（LB 起三页都浮，浮着不等于有正文，`composerSlot.tsx`）。 */
+  const composerSlotRevealsQuote = useComposerSlotRevealsQuote();
+  /** 「收起」（LB）：外面给了才摆那颗按钮。 */
+  const composerSlotCollapse = useComposerSlotCollapse();
   /** 协作这一格顶上给停用告示留的位置（CONTROL 2026-09-17）。`null` 就是没有，照旧画在原地。 */
   const noticeSlot = useNoticeSlot();
   /**
@@ -1003,9 +1012,9 @@ function PinnedThread({
           */
           composerSlot === null ? (
             /*
-              没有挂点（故事计划页、世界观页）：引用条照样挂——选区跨页还在，这一轮照样把它送
-              出去，屏幕上就得印出来——但**不接 `onQuoteReveal`**：这一页没有正文可滚，引用那一格
-              画成一行字，不是按钮。× 照旧能取消。判断落在「有没有挂点」上，同上面那段。
+              没有挂点（~~故事计划页、世界观页~~ LB 起三页都有；今天只剩单独挂这一格的那些测试）：引用条照样挂——
+              选区跨页还在，这一轮照样把它送出去，屏幕上就得印出来——但**不接 `onQuoteReveal`**：没有正文可滚，
+              引用那一格画成一行字，不是按钮。× 照旧能取消。判断落在「有没有挂点」上，同上面那段。
             */
             <Composer
               {...composerProps}
@@ -1023,7 +1032,9 @@ function PinnedThread({
                 floating={composerSlotFloating}
                 quote={quote}
                 onQuoteDismiss={onQuoteDismiss}
-                onQuoteReveal={composerSlotFloating ? onQuoteReveal : undefined}
+                // 故事计划页、世界观页也浮着，但那两页没有正文可滚：点回正文只认创作页那一个（LB）。
+                onQuoteReveal={composerSlotRevealsQuote ? onQuoteReveal : undefined}
+                onCollapse={composerSlotCollapse ?? undefined}
               />,
               composerSlot,
             )
@@ -1125,6 +1136,7 @@ function Composer({
   quote = "",
   onQuoteDismiss,
   onQuoteReveal,
+  onCollapse,
 }: {
   /** 框里的字。由 `CollabThread` 拿着——没发出去的那句话也要能落回框里（见那边的 `draft`）。 */
   text: string;
@@ -1147,6 +1159,12 @@ function Composer({
   quote?: string;
   onQuoteDismiss?: () => void;
   onQuoteReveal?: () => void;
+  /**
+   * 「收起」（LB，作者 2026-09-17：「这个栏碍事的时候可以点收起收成一个浮动按钮。点击后恢复。」）。不给就不摆——
+   * 侧栏最底下那个后备的白盒子没有收起可言。**收起是藏不是卸**：按下去只是外面那一层把挂点藏起来，这个组件和框里
+   * 的字都还在（字本来就住在 `CollabThread` 的 `draft` 里）。
+   */
+  onCollapse?: () => void;
 }) {
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
@@ -1308,6 +1326,21 @@ function Composer({
           floating ? "mt-2" : "mt-1"
         }`}
       >
+        {floating && onCollapse !== undefined && (
+          /*
+            底栏左边本来空着（整条靠右，见上面那段），「收起」放在这里：和它收起的那一条在同一个白盒子里，按下去
+            眼睛不用离开这一栏。`mr-auto` 把它顶在最左，右边那三样位置一个都不动。
+          */
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label="收起协作栏"
+            title="收起协作栏"
+            className="mr-auto rounded-lg px-2 py-1 text-[12px] text-[#8a7f75] transition hover:bg-[#f2efea] hover:text-[#3f4844]"
+          >
+            收起
+          </button>
+        )}
         <AgentPicker variant="inline" />
         {/*
           **看得见的只剩一个 ↑，可访问名一个字没变。** 平时叫「发送」、正在回答时叫

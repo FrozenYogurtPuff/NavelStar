@@ -432,7 +432,7 @@ function TimelineList({
 
       <div
         ref={listRef}
-        className="min-h-0 flex-1 overflow-y-auto px-2 pb-4"
+        className="min-h-0 flex-1 overflow-y-auto px-2 pb-[calc(1rem+var(--collab-dock-space,0px))]"
         onMouseMove={trackHover}
         onMouseLeave={() => setHovered(null)}
       >
@@ -743,7 +743,7 @@ function TimelineDetail({
   };
 
   return (
-    <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">
+    <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">
       <div className="rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-5 shadow-sm">
         <div className="flex items-start justify-between gap-2">
           <Kicker className="text-[#a0958a]">
@@ -938,7 +938,7 @@ export function TimelineSurface() {
         {selected ? (
           <TimelineDetail currentWork={currentWork} node={selected} />
         ) : (
-          <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">
+          <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">
             <p className="text-[13px] leading-5 text-[#a0958a]">
               选一个时间点或文件夹，这里显示它的内容与此刻发生的事。
             </p>

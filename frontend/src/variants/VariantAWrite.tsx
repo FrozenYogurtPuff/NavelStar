@@ -85,7 +85,6 @@ import {
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { useFoldAnchor } from "../agent/foldAnchor";
-import { ComposerSlotProvider } from "../agent/composerSlot";
 import { NameDialog } from "../NameDialog";
 import { CollabHistory, DELETED_CHAPTER, type DirectoryMemory } from "../agent/CollabHistory";
 import { CollabPane, type LiveLanding, type PaneView } from "../agent/CollabPane";
@@ -102,6 +101,7 @@ import {
 } from "../agent/ChangeListPanel";
 import type { ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
+import { CollabPaneSlot, useFocusComposer } from "./CollabDock";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
@@ -1433,7 +1433,8 @@ function WriteSidebar({ dimmed }: { dimmed: boolean }) {
       header={<ChangePreviewBanner />}
       sections={[]}
       // 作者 2026-09-15 第 4 条：「将协作作为侧边栏唯一的section」（D63）。「正在参考」B8-4 之前暂时挂在它下面。
-      pane={<CollabBody />}
+      // LB：协作那一格只挂一份、换页不卸，这里只是它在这一页侧栏里的位置（`CollabDock.tsx`）。
+      pane={<CollabPaneSlot />}
     />
   );
 }
@@ -1918,6 +1919,13 @@ function CollabTab({
       history={
         view.kind === "live" ? null : (
         <CollabHistory
+          /*
+            **换一次页重挂一次**（LB）。目录那一片只在挂上时读一遍目录和全书提议（`CollabHistory` 头上「每次摊开历史都重读一遍」），
+            从前三页各挂一份协作格，换页就是重挂、就是重读。LB 起协作格常驻不卸，不给这个 key 的话作者在别处多出来的对话（另一个
+            标签页、后台造出来的那一轮）换多少次页都不出现——e2e `apply-change-set` 就是这么红的。目录这一片没有 runtime、
+            滚到哪儿记在外面（`directoryMemory`），重挂没有别的代价。
+          */
+          key={session.surface}
           newThread={newThread}
           directoryMemory={directoryMemory}
           onDirectoryMemory={setDirectoryMemory}
@@ -4398,15 +4406,8 @@ export function WriteSurface() {
   const [reveal, setReveal] = useState<ManuscriptReveal | null>(null);
   const revealCountRef = useRef(0);
   const writeColumnRef = useRef<HTMLElement>(null);
-  /**
-   * 正文底下那个空挂点的 DOM 节点，交给右侧栏「协作」那一段里的输入框 portal 过来。
-   *
-   * **是 `useState` 不是 `useRef`**：portal 要在渲染时就读到这个节点。`useRef` 是这
-   * 一遍渲染画完之后才填上的，不触发第二遍，第一遍读到 `null` 的输入框就一直留在
-   * 侧边栏里（或者好一点：先在侧边栏闪一下）。callback ref 填进 state，React 补一遍
-   * 渲染，第二遍就带着节点了。
-   */
-  const [composerSlot, setComposerSlot] = useState<HTMLElement | null>(null);
+  // ~~`composerSlot`：正文底下那个空挂点的 DOM 节点~~——LB 起底栏是三页外面唯一的一条浮层（`CollabDock.tsx`），这一屏
+  // 不再摆它的位置、也不拿着节点。
 
   /**
    * 撤销 / 重做的那摞快照。**记的是这一章的草稿文本**，不是 contentEditable 的
@@ -4622,13 +4623,11 @@ export function WriteSurface() {
    * 跟着正文当前的选区走，作者按下去接着就能打字。没有光标也按得下（不需要落点了）；查找也
    * 不再收——那条「查找开着不弹卡」的规矩随卡一起没了。
    *
-   * 找的是挂点里那个 `textarea`：输入框是右侧栏「协作」那一段 portal 过来的（见下面挂点那段
-   * 注释），这一屏手里只有挂点这个 DOM 节点。对话停用时挂点是空的，这一下什么都不做——那时
-   * 侧栏里「对话暂时停用」那张告示和「去设置里配」那颗按钮才是作者该看的。
+   * 找的是挂点里那个 `textarea`：输入框是协作那一格 portal 过来的（`CollabDock.tsx`）。底栏收着就先展开再放光标
+   * （LB：按「AI 辅助」就是要说话）。对话停用时挂点是空的，这一下什么都不做——那时侧栏里「对话暂时停用」那张告示和
+   * 「去设置里配」那颗按钮才是作者该看的。
    */
-  const focusComposer = () => {
-    composerSlot?.querySelector<HTMLTextAreaElement>("textarea")?.focus();
-  };
+  const focusComposer = useFocusComposer();
 
   /** 抬头那三行里的后两行：号和名。取的是侧栏那一行用的同一个函数。 */
   const { number: chapterNumber, name: chapterName } = chapterHeading(
@@ -5057,17 +5056,9 @@ export function WriteSurface() {
           />
         )}
         {/*
-         * 协作输入框浮在正文底栏上的那个位置。**这里只是一个空盒子**——框本身还长在
-         * 右侧栏「协作」那一段的身体里（runtime、这一轮的上下文、发送前 flush 待写入
-         * 全在那儿），它拿到这个节点之后 `createPortal` 过来。为什么不搬组件、为什么
-         * 递的是 DOM 节点不是别的，写在 `agent/composerSlot.tsx` 头上。
-         *
-         * 横轴跟正文同一条：`mx-auto max-w-[760px] px-14`，和 `PlainTextManuscript`
-         * 、`PreviewManuscript` 里正文那一栏一模一样，所以框的左右边正对着字的左右边。
-         * 预览态换的是正文那一列的内容，这个盒子挂在 `<main>` 上，两态共用同一个。
-         *
-         * 外层 `pointer-events-none` 是为了别把正文最后几行挡成点不着——真正吃点击的
-         * 只有框自己那张白药丸（它自带 `pointer-events-auto`），盒子剩下的部分是透的。
+         * ~~协作输入框浮在正文底栏上的那个位置（`<main>` 底部一个空盒子，输入框 portal 过来）~~——LB（作者 2026-09-18「其它部分
+         * 仍然占据完整height，协作栏在低端居中且float」）起底栏是三页外面**唯一的一条**浮层（`CollabDock.tsx`），横向铺的就是这一列
+         * （左边章树 232px、右边侧栏 316px），里面照旧 `mx-auto max-w-[760px] px-14`，和正文那一栏同宽：框的左右边正对着字的左右边。
          *
          * **正文两处 `pb-52` 一个字没动，是量过之后决定的。** 2026-09-10 在
          * 127.0.0.1:5174 上，窗口内高 1002、正文滚到底，量「正文最后一行的下沿」到
@@ -5080,33 +5071,13 @@ export function WriteSurface() {
          * 121 > 0 就是没盖住，所以不加 padding——`pb-52` 本来就是为「底下有东西」留的
          * 那 208px，浮栏（药丸 90.5 + 底距 24）正好落在这段留白里。真要有一天盖住了
          * （比如药丸涨到五行），回来的判据是把这个数重量一遍，而不是凭手感加。
-         *
-         * ~~**「协作」那一段收起来，输入框跟着就没了。** 这不是漏了一条判断：统一侧边栏
-         * 收起 = 把那一段整个卸掉（`UnifiedSidebar.tsx` 里 `open &&` 那一句），
-         * `CollabThread` 一卸，portal 的源头就没了，这个盒子跟着空掉。不为它开例外
-         * ——真要「收起来还留着输入框」，那是把 runtime 从这一段里搬出去，是另一件事。~~
-         * 作者 2026-09-12 选「折起来也在」。~~做法**没有**把 runtime 搬出这一段：「协作」
-         * 这一段折起来时身体不卸、藏起来（`SidebarSection.keepMounted`，只这一段给）~~——
-         * B8-3 起「协作」没有标题条、折不起来了（D63）；看目录或只读那一条时正在说的那一条
-         * 只是藏起来（`CollabPane`），`CollabThread` 一直挂着，portal 过来的输入框也就一直
-         * 在这个盒子里。
+         * LB 挪完底栏之后在真 chromium 里重量过，数写在 `CollabDock.tsx` 头上。
          */}
-        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-30">
-          <div
-            ref={setComposerSlot}
-            className="pointer-events-none mx-auto max-w-[760px] px-14 pb-6"
-          />
-        </div>
       </main>
       {/*
-       * 挂点只递给侧边栏这一支——今天全树只有 `WriteSidebar` 里那一处
-       * `<CollabThread>`（:1463），它底下的输入框就是要搬的那个。故事计划页和世界观页
-       * 不经过这里，于是它们上头的输入框照旧画在原地：不是加了「哪一页」的判断，是
-       * 那两页根本没人给挂点。
+       * ~~挂点只递给侧边栏这一支~~——LB 起挂点由 `CollabDock` 给，三页一样；这一页不再包 `ComposerSlotProvider`。
        */}
-      <ComposerSlotProvider slot={composerSlot}>
-        <WriteSidebar dimmed={beatModeActive} />
-      </ComposerSlotProvider>
+      <WriteSidebar dimmed={beatModeActive} />
       {beatModeActive && !initialBeatSelection && selectedBeat !== null && (
         <button
           type="button"

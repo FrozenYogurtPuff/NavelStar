@@ -159,7 +159,12 @@ function openWrite() {
 }
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
-const main = () => screen.getByRole("main");
+/** 底部协作栏（LB 起三页外面唯一的一条浮层，`variants/CollabDock.tsx`；DOM 上不在 `<main>` 里了）。 */
+const main = () => {
+  const bar = document.querySelector<HTMLElement>("[data-collab-dock]");
+  if (bar === null) throw new Error("底栏不在");
+  return bar;
+};
 const composer = () => screen.getByLabelText("对这一章说点什么");
 /** 「协作」那一段的标题条。可访问名是「协作 + 提示 + 角标」，所以认开头。 */
 /** 目录里标「当前」的那一行（`aria-current`）：点它回到正在说的那一条（B8-3，§13.2）。只在目录里找，正好一行。 */

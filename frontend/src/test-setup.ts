@@ -365,6 +365,13 @@ export function storedThreadWithProposals(itemIds: readonly string[]) {
  */
 export function enterLiveThread(): void {
   const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
+  /*
+    **已经在正在说的那一条上就不点。** LB（协作格只挂一份、换页不卸，`variants/CollabDock.tsx`）起换页不再回到目录：
+    从前每换一次页协作格重挂、视图回到目录初值，调用方换完页都要叫一声；现在换完页多半还停在正在说的那一条上。
+    判的是那一片**真的露着**（不是 `hidden`），不是「它在 DOM 里」——看目录时它也在 DOM 里，只是藏着。
+  */
+  const live = sidebar.querySelector<HTMLElement>('[data-collab-view="live"]');
+  if (live !== null && !live.hidden) return;
   const back = within(sidebar).queryByRole("button", { name: "返回当前" });
   if (back !== null) {
     fireEvent.click(back);

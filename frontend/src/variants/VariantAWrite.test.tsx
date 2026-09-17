@@ -1276,12 +1276,10 @@ function goToSurface(label: "创作" | "故事计划" | "世界观") {
     within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }),
   );
   /*
-    换页那一下协作这一格是**卸掉重挂**的（三个页面各挂各的 `MarginPanel`），而「眼前是目录还是
-    正在说的那一条」是这一格自己的 state——⑤-3c 之后它的初值是目录，所以换一次页面就回到目录。
-    这一族问的是清单、提议卡、「下一轮」卡，一律先进正在说的那一条（理由见 `test-setup`）。
-
-    **这是产品行为，不是测试的权宜**：作者换一次页面，侧栏确实回到历史列表。已在这一单的报告里
-    写给作者。
+    ~~换页那一下协作这一格是**卸掉重挂**的（三个页面各挂各的 `MarginPanel`），而「眼前是目录还是
+    正在说的那一条」是这一格自己的 state——⑤-3c 之后它的初值是目录，所以换一次页面就回到目录。~~
+    LB（2026-09-17）起协作那一格只挂一份、换页不卸（`CollabDock.tsx`），换页之后停在哪个视图就还在哪个视图。
+    这一族问的是清单、提议卡、「下一轮」卡，照旧叫一声 `enterLiveThread`：已经在正在说的那一条上它什么都不点。
   */
   enterLiveThread();
 }
@@ -3499,12 +3497,16 @@ describe("变更清单 · 点一条就在正文上看", () => {
  *  2. 收起「协作」这一段再摊开，预览还在（面板重挂 ≠ 作者放弃了预览）；
  *  3. 作者自己换到别的章，那一份预览作废（「换章就熄掉」跟着状态一起挪上来了）；
  *  4. 从别的页面点开一条，作者落在创作页上，预览就在正文上（「跨页面落点」）；
- *  5. 正改到一半的那一条，换一次页面就不跟着走；
- *  6. 每挂一次就重读一次清单（裁决 Q3 那条故意行为，第二阶段不许顺手换掉）。
+ *  5. ~~正改到一半的那一条，换一次页面就不跟着走~~ → 正改到一半的那一条，换一次页面**跟着走**（LB 翻过来，见那一条）；
+ *  6. ~~每挂一次就重读一次清单~~ → 每换一次页就重读一次清单（裁决 Q3 那条故意行为，第二阶段不许顺手换掉）。
  *
- * 第 5、6 两条是第 1 条的**配重**：把三个页面都常驻着（`display:none` 换掉
+ * ~~第 5、6 两条是第 1 条的**配重**：把三个页面都常驻着（`display:none` 换掉
  * `&&`）也能让预览「跨过去」，但那是把裁决 Q3 拆了，而且会把作者半途的编辑原样摆到
- * 另一屏上。这两条一起把那条路堵死。
+ * 另一屏上。这两条一起把那条路堵死。~~
+ *
+ * LB（2026-09-17）之后：常驻的不是三个页面，是**协作那一格**（只挂一份、换页不卸，`CollabDock.tsx`）——回答到一半换页
+ * 这一轮不断，就得这样。第 6 条照旧堵着裁决 Q3 那条路：没有重挂了，换页时由 `CollabDock` 记一笔活动，清单照那根线重读。
+ * 第 5 条翻过来了，理由写在那一条里。
  *
  * 「跨页面落点」在这一轮里只有导航和这份共享的选择，**计划页、世界观页上不另画一块
  * 逐字着色的正文**——那是第二块 diff 界面，作者没要过。
@@ -3645,11 +3647,15 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     expect(screen.queryByLabelText("章节正文")).toBeNull();
   });
 
-  it("正改到一半的那一条，换一次页面就不跟着走", async () => {
+  it("正改到一半的那一条，换一次页面跟着走，字还在", async () => {
     /*
-     * 跨过去的只有「点了哪一条」。`editing`（还有 `awaiting`）是**作者在这一格里做到
+     * ~~跨过去的只有「点了哪一条」。`editing`（还有 `awaiting`）是**作者在这一格里做到
      * 一半的事**，跟着这一格重挂清掉才对：把它一并搬上去，作者切一次页面，一个开着
-     * 的改写框就摆到另一屏上，而那一屏上没有任何东西接得住它。
+     * 的改写框就摆到另一屏上，而那一屏上没有任何东西接得住它。~~
+     *
+     * LB（2026-09-17）翻过来：协作那一格三页是**同一个**（只挂一份、换页不卸），改写框所在的那张卡、卡上的「存下改动 /
+     * 取消」跟着一起到了另一页的侧栏里——「那一屏上没有任何东西接得住它」不成立了。框里改到一半的字和底栏输入框里没发
+     * 出去的字是同一类东西，CONTROL 定的是「换页后框里的字也要还在」，这里跟着同一条。
      */
     stubChangeList([changeItem()]);
     openWrite();
@@ -3666,20 +3672,20 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
      * 那个框有没有原样摆到另一屏上。等那一行读回来再问——先出现、再确认框不在，
      * 否则「还没读回来」也能让这一句绿。
      */
-    await screen.findByRole("button", { name: "改一改" });
-    expect(screen.queryByLabelText("改写这一条提议")).toBeNull();
+    expect(await screen.findByLabelText("改写这一条提议")).toHaveValue("浆色也学不来");
 
     goToSurface("创作");
 
-    await screen.findByRole("button", { name: "改一改" });
-    expect(screen.queryByLabelText("改写这一条提议")).toBeNull();
+    expect(await screen.findByLabelText("改写这一条提议")).toHaveValue("浆色也学不来");
   });
 
-  it("每挂一次就重读一次清单", async () => {
+  it("每换一次页就重读一次清单", async () => {
     /*
-     * 裁决 Q3：这一份清单靠重挂才会重新去拉。第二阶段最省事的走法是把三个页面都常驻着
-     * ——预览「跨过去」了，重读也没了，作者从别处回来看见的是走开之前那一份旧清单。
-     * 这一条就站在那条路上。
+     * 裁决 Q3：~~这一份清单靠重挂才会重新去拉~~ 这一份清单不轮询，作者从别处回来得看见新的。第二阶段最省事的走法是把
+     * 三个页面都常驻着——预览「跨过去」了，重读也没了，作者从别处回来看见的是走开之前那一份旧清单。这一条就站在那条路上。
+     *
+     * LB 起协作那一格真的常驻了（换页不卸），不再靠重挂读：换页那一下 `CollabDock` 往会话上记一笔活动，提议卡照那根线
+     * 重读（`CollabDock.tsx` 文件头「搬节点的两个代价」）。这一条照旧数得出来。
      */
     const calls = stubChangeList([changeItem()]);
     openWrite();
@@ -4112,37 +4118,40 @@ describe("协作输入框 · 浮在正文底栏上", () => {
   const chatCalls = (calls: ChangeCall[]) =>
     calls.filter((call) => call.url.includes("/agent/chat") && call.body !== null);
 
-  it("创作页：输入框在正文那一列里，不在侧边栏那一段里", async () => {
+  it("创作页：输入框在底栏里，不在侧边栏那一段里", async () => {
     stubChangeList([]);
     openWrite();
     await waitFor(() => expect(composer()).toBeInTheDocument());
 
-    // 创作页上 `<main>` 只有一个（正文那一列）；故事计划页那个不在这一屏上。
-    expect(screen.getByRole("main")).toContainElement(composer());
+    // ~~创作页上 `<main>` 只有一个（正文那一列）~~——LB（作者 2026-09-18）起底栏是三页外面唯一的一条浮层，横铺正文那一列
+    // 底部，DOM 上不在 `<main>` 里（`CollabDock.tsx`）。
+    expect(composer().closest("[data-collab-dock]")).not.toBeNull();
     expect(within(sidebar()).queryByLabelText("对这一章说点什么")).toBeNull();
   });
 
-  it("故事计划页与世界观页：照旧在侧边栏那一段里，来回切一趟也一样", async () => {
+  /*
+    ~~故事计划页与世界观页：照旧在侧边栏那一段里~~——LB（作者 2026-09-17「在所有页面，都应该有底部协作栏」）起两页的输入框也在
+    主内容区底部那一条里（`CollabDock.tsx`），侧栏里没有输入框。三页底栏齐不齐、收起与浮动按钮，在 `collab-dock.test.tsx`；
+    这一条留在这里问的是**来回切**：三页始终在同一条底栏里，从不落进侧栏或哪一页的 `<main>`。
+  */
+  it("故事计划页与世界观页：输入框在主内容区底栏里、不在侧边栏里，来回切一趟也一样", async () => {
     stubChangeList([]);
     openWrite();
     await waitFor(() => expect(composer()).toBeInTheDocument());
 
     for (const page of ["故事计划", "世界观"] as const) {
       goToSurface(page);
-      // 换页是把整栏卸掉重挂，「协作」那一段自己要重读一遍历史才画得出输入框。
-      await waitFor(() => expect(composer()).toBeInTheDocument());
+      await waitFor(() => expect(composer().closest("[data-collab-dock]")).not.toBeNull());
 
-      expect(sidebar()).toContainElement(composer());
-      // 「不在正文那一列里」对**每一个** main 问一遍：故事计划页自己有一个。
+      expect(sidebar()).not.toContainElement(composer());
+      // 故事计划页「故事线」那一格自己有一个 `<main>`（中间那一栏）：底栏浮在整片主内容区底部，不在那一栏里面。
       for (const main of screen.queryAllByRole("main")) {
         expect(main).not.toContainElement(composer());
       }
 
-      // 切回来还得回到正文那一列——挂点是每次重挂重新给出来的，回来这一趟
-      // 拿的必须是新那一个，拿着卸掉的旧节点 portal 就画在了树外面。
       goToSurface("创作");
-      await waitFor(() => expect(composer()).toBeInTheDocument());
-      expect(screen.getByRole("main")).toContainElement(composer());
+      await waitFor(() => expect(composer().closest("[data-collab-dock]")).not.toBeNull());
+      expect(sidebar()).not.toContainElement(composer());
     }
   });
 
@@ -4150,9 +4159,9 @@ describe("协作输入框 · 浮在正文底栏上", () => {
     const calls = stubChangeList([]);
     openWrite();
     await waitFor(() => expect(composer()).toBeInTheDocument());
-    // 前提：真的在正文那一列里。挂点要是没接上，下面那一句是在侧边栏原地那一支上
+    // 前提：真的在底栏里。挂点要是没接上，下面那一句是在侧边栏原地那一支上
     // 发的，这一条就变成了在测老样子。
-    expect(screen.getByRole("main")).toContainElement(composer());
+    expect(composer().closest("[data-collab-dock]")).not.toBeNull();
 
     fireEvent.change(composer(), { target: { value: "这一章还缺什么？" } });
     await act(async () => {
@@ -4184,12 +4193,10 @@ describe("协作输入框 · 浮在正文底栏上", () => {
     expect(
       within(sidebar()).getByRole("button", { name: "去设置里配" }),
     ).toBeInTheDocument();
-    // 停用态本来就没有输入框，正文那一列里也不该凭空长一个出来。
+    // 停用态本来就没有输入框，底栏里也不该凭空长一个出来。
     expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
     expect(
-      within(screen.getByRole("main")).queryByRole("textbox", {
-        name: "对这一章说点什么",
-      }),
+      document.querySelector('[data-collab-dock] textarea[aria-label="对这一章说点什么"]'),
     ).toBeNull();
   });
 });

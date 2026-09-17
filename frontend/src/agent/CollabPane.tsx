@@ -1,5 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { ComposerSlotProvider, useComposerSlot } from "./composerSlot";
+import {
+  ComposerSlotProvider,
+  useComposerSlot,
+  useComposerSlotCollapse,
+  useComposerSlotFloating,
+  useComposerSlotRevealsQuote,
+} from "./composerSlot";
 import { NoticeSlotProvider } from "./noticeSlot";
 
 /**
@@ -30,8 +36,10 @@ import { NoticeSlotProvider } from "./noticeSlot";
  * - `landing` 给 `top`（「＋ 新对话」）：顶上。浏览器里空的那一条自己就顶到头了，可记下的位置不一定跟着清（内容缩短、位置
  *   被夹回去那一下不保证有滚动事件），下次回来会把上一条的位置写回去，所以明写。
  *
- * **输入框**：创作页的输入框照旧 portal 到正文底下（`composerSlot`，作者 2026-09-10）；故事计划页、世界观页没有那个挂点，
- * 这一格在自己最底下留一个，输入框三种视图下都在（作者 2026-09-11：「底栏总是出现」）。
+ * **输入框**：~~创作页的输入框照旧 portal 到正文底下（`composerSlot`，作者 2026-09-10）；故事计划页、世界观页没有那个挂点，
+ * 这一格在自己最底下留一个~~——LB（作者 2026-09-17「在所有页面，都应该有底部协作栏」、09-18「协作栏在低端居中且float」）起三页都
+ * portal 进三页外面那一条底栏里（`variants/CollabDock.tsx` 给的那个常驻节点）。这一格最底下那个挂点**留作后备**：外面没给挂点（单独挂这一格的测试）时
+ * 输入框画在这里，三种视图下都在（作者 2026-09-11：「底栏总是出现」）。
  */
 export type PaneView = { readonly kind: "live" } | { readonly kind: "index" };
 
@@ -115,6 +123,11 @@ export function CollabPane({
   nextRound?: ReactNode;
 }) {
   const outerSlot = useComposerSlot();
+  // 外面那个挂点带着的另外三样（LB）：浮不浮、引用条点不点得回正文、「收起」做什么。这一格要重新给一层 context，
+  // 得原样递下去——不然三页的输入框在这里被换成「浮着、点得回正文、不能收起」那个缺省。
+  const outerFloating = useComposerSlotFloating();
+  const outerRevealsQuote = useComposerSlotRevealsQuote();
+  const outerCollapse = useComposerSlotCollapse();
   const [paneSlot, setPaneSlot] = useState<HTMLElement | null>(null);
   const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
   const liveRef = useRef<HTMLDivElement>(null);
@@ -296,7 +309,12 @@ export function CollabPane({
               两种都跟着对话滚。作者 2026-09-17 要它「和顶栏一起 float」，卡搬去了抬头下面那一格
               （见上面 `data-collab-scroll="context"` 那一段），这个滚动区里现在只有对话。
             */}
-            <ComposerSlotProvider slot={outerSlot ?? paneSlot} floating={outerSlot !== null}>
+            <ComposerSlotProvider
+              slot={outerSlot ?? paneSlot}
+              floating={outerSlot !== null && outerFloating}
+              revealsQuote={outerSlot !== null && outerRevealsQuote}
+              onCollapse={outerSlot === null ? null : outerCollapse}
+            >
               <NoticeSlotProvider slot={noticeSlot}>{live}</NoticeSlotProvider>
             </ComposerSlotProvider>
           </div>
@@ -304,7 +322,8 @@ export function CollabPane({
       </div>
       {!isLive && <div className="flex min-h-0 flex-1 flex-col">{history}</div>}
       {outerSlot === null && (
-        // 故事计划页、世界观页：输入框的挂点在这一格最底下，三种视图下都在。空的时候（停用、还在认哪一条）收掉。
+        // 后备：外面没给挂点（单独挂这一格）时，输入框的挂点在这一格最底下，三种视图下都在。空的时候（停用、还在认哪一条）收掉。
+        // ~~故事计划页、世界观页走的是这一个~~——LB 起三页都由外面给（`variants/CollabDock.tsx`）。
         <div ref={setPaneSlot} className="shrink-0 border-t border-[#e6ddd2] px-3 py-2 empty:hidden" />
       )}
     </div>

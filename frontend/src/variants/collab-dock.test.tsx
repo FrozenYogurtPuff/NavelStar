@@ -1,0 +1,817 @@
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { work } from "../fixture";
+import { SessionProvider, useSession, type Session } from "../session";
+import { enterLiveThread } from "../test-setup";
+import { VariantA } from "./VariantA";
+
+/*
+ * 协作那一格常驻（换页不卸）+ 三页底部协作栏 + 收成浮动按钮（live mode 第一块 LB，`CollabDock.tsx`）。
+ *
+ * ## 为什么有这一份
+ *
+ * L0 探针（`research/l0-probe-page-switch.md`）在组件层和真浏览器里都跑出来：回答到一半换页，协作格连同 AG-UI runtime 一起
+ * 卸掉，那条对话请求当场中止，真后端同一刻取消这一轮——后面的提议不产生、这一轮不存、已进库的提议成了「目录里算待处理、
+ * 点进去找不到卡」的孤儿、输入框里没发的字丢掉。下面前五条就是那五问，一条一条翻过来问。
+ *
+ * ## 假后端照真后端那样取消
+ *
+ * 第 2 句的 SSE 流压住，由测试一步步放。**请求的 `AbortSignal` 一触发，「服务端」就当这一轮被取消**：后面推不进任何事件、
+ * 提议不再进库、这一轮不存（探针里真后端就是这样：`CancelledError`）。所以协作格要是在换页时又被卸掉，红的不只是
+ * 「signal 没 abort」那一句，第二张卡、后半句、存下的轮数都会跟着红。
+ *
+ * ## 「同一个实例」怎么守
+ *
+ * 屏幕上字还在不够：字可以住在会话上、重挂之后照样摆回来，那样 runtime 和正在跑的那一轮照样断。所以把 `CollabThread` 在
+ * 模块边界上包一层计数（`lifecycle`：挂载几次、卸载几次），换来换去之后问它是不是只挂过一次、一次都没卸过；再问输入框
+ * 是不是**同一个 DOM 节点**——`createPortal` 的容器一换，React 会把里面整棵重建，节点就换了。
+ */
+
+const lifecycle = vi.hoisted(() => ({ mounts: 0, unmounts: 0 }));
+
+vi.mock("../agent/CollabThread", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agent/CollabThread")>();
+  const { createElement, useEffect } = await import("react");
+  function CountedCollabThread(props: Parameters<typeof actual.CollabThread>[0]) {
+    useEffect(() => {
+      lifecycle.mounts += 1;
+      return () => {
+        lifecycle.unmounts += 1;
+      };
+    }, []);
+    return createElement(actual.CollabThread, props);
+  }
+  return { ...actual, CollabThread: CountedCollabThread };
+});
+
+beforeEach(() => {
+  lifecycle.mounts = 0;
+  lifecycle.unmounts = 0;
+});
+
+const Q1 = "第一句：先随便问问。";
+const A1 = "第一轮的回答。";
+const Q2 = "第二句：这一段浆色再想想。";
+const A2_HEAD = "先提一条，";
+const A2_TAIL = "再提一条，说完了。";
+const CARD1 = "纸背还有一道暗记";
+const CARD2 = "墨色也不对";
+const UNSENT = "还没发出去的这一句";
+
+function seedChapterText(chapterId: string): string {
+  const found = work.chapters.find((item) => item.id === chapterId);
+  if (found === undefined) throw new Error(`fixture broken: 没有这一章 ${chapterId}`);
+  return found.text;
+}
+
+function proposal(id: string, setId: string, position: number, proposed: string): ChangeItemView {
+  return {
+    id,
+    setId,
+    position,
+    kind: "text.replace",
+    target: { chapter_id: "c3", anchor: "浆色也对不上" },
+    payload: { text: proposed },
+    rationale: "",
+    base: { exists: true, chapter_id: "c3", text: seedChapterText("c3") },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+function headerOf(init: RequestInit | undefined, name: string): string | undefined {
+  const headers = init?.headers;
+  if (headers === undefined) return undefined;
+  if (headers instanceof Headers) return headers.get(name) ?? undefined;
+  if (Array.isArray(headers)) return headers.find(([key]) => key.toLowerCase() === name)?.[1];
+  const record = headers as Record<string, string>;
+  const key = Object.keys(record).find((one) => one.toLowerCase() === name);
+  return key === undefined ? undefined : record[key];
+}
+
+type Backend = ReturnType<typeof stubBackend>;
+
+/**
+ * 记状态的假后端。第 1 句当场说完并存下（给导航条凑够两轮）；第 2 句的流压住，由 `propose` / `finish` 一步步放。
+ */
+function stubBackend() {
+  const sets: ChangeSetView[] = [];
+  const items: ChangeItemView[] = [];
+  const saved: Record<string, unknown[]> = {};
+  let chats = 0;
+  /** `GET /agent/threads`（目录）被读了几次。 */
+  const reads = { threadList: 0 };
+  const held: {
+    controller: ReadableStreamDefaultController<Uint8Array> | null;
+    signal: AbortSignal | null;
+    threadId: string | null;
+    /** 「服务端」把这一轮取消了（请求被中止）。之后什么都不再发生。 */
+    cancelled: boolean;
+  } = { controller: null, signal: null, threadId: null, cancelled: false };
+
+  const json = (value: unknown, status = 200) =>
+    new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+  const encode = (event: unknown) => new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`);
+
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      if (url.endsWith("/agent/threads")) {
+        reads.threadList += 1;
+        return json(
+          Object.entries(saved).map(([threadId, rounds]) => ({
+            threadId,
+            focus: { kind: "chapter", id: "c3" },
+            createdAt: "2026-09-17T00:00:00Z",
+            updatedAt: "2026-09-17T00:00:00Z",
+            roundCount: rounds.length,
+            firstMessage: Q1,
+          })),
+        );
+      }
+      if (url.includes("/agent/threads/")) {
+        const threadId = decodeURIComponent(url.split("/agent/threads/")[1]);
+        return json({ rounds: saved[threadId] ?? [] });
+      }
+      if (url.includes("/agent/chat")) {
+        if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
+        const threadId = headerOf(init, "x-agent-thread-id") ?? "?";
+        chats += 1;
+        if (chats === 1) {
+          saved[threadId] = [{ id: "round-1", userMessage: Q1, assistantText: A1, toolCalls: [] }];
+          return new Response(
+            [
+              { type: "RUN_STARTED", threadId, runId: "run-1" },
+              { type: "TEXT_MESSAGE_START", messageId: "a1", role: "assistant" },
+              { type: "TEXT_MESSAGE_CONTENT", messageId: "a1", delta: A1 },
+              { type: "TEXT_MESSAGE_END", messageId: "a1" },
+              { type: "RUN_FINISHED", threadId, runId: "run-1" },
+            ]
+              .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+              .join(""),
+            { status: 200, headers: { "Content-Type": "text/event-stream" } },
+          );
+        }
+        held.threadId = threadId;
+        held.signal = init?.signal ?? null;
+        held.signal?.addEventListener("abort", () => {
+          held.cancelled = true;
+        });
+        const body = new ReadableStream<Uint8Array>({
+          start(controller) {
+            held.controller = controller;
+          },
+          cancel() {
+            held.cancelled = true;
+          },
+        });
+        return new Response(body, { status: 200, headers: { "Content-Type": "text/event-stream" } });
+      }
+      if (url.includes("/change-sets/") && url.includes("/items")) {
+        const setId = decodeURIComponent(url.split("/change-sets/")[1].split("/items")[0]);
+        return json(items.filter((one) => one.setId === setId));
+      }
+      if (url.includes("/change-sets?threadId=")) {
+        const threadId = decodeURIComponent(url.split("threadId=")[1]);
+        return json(sets.filter((one) => one.threadId === threadId));
+      }
+      if (url.endsWith("/change-sets")) return json(sets);
+      if (url.endsWith("/change-items")) return json(items);
+      if (url.includes("/settings/collaboration")) {
+        return json({ collabNewThreadTimeoutMinutes: 60, collabNewThreadOnCrossChapterTimeout: false });
+      }
+      return json({ revision: 1 });
+    }),
+  );
+
+  /** 往第 2 句的流里推。先做服务端那一侧的副作用（提议进库、整轮存下）；这一轮已经取消了就什么都不做。 */
+  function emit(events: Record<string, unknown>[], sideEffect?: () => void) {
+    if (held.cancelled || held.controller === null) return;
+    sideEffect?.();
+    for (const event of events) held.controller.enqueue(encode(event));
+  }
+
+  function start() {
+    emit([{ type: "RUN_STARTED", threadId: held.threadId, runId: "run-2" }]);
+  }
+
+  function propose(n: 1 | 2) {
+    const id = `i-${n}`;
+    const setId = "s-2";
+    const call = `tc-${n}`;
+    emit(
+      [
+        { type: "TOOL_CALL_START", toolCallId: call, toolCallName: "propose_text_change" },
+        { type: "TOOL_CALL_ARGS", toolCallId: call, delta: '{"chapter_id":"c3","anchor":"浆色也对不上"}' },
+        { type: "TOOL_CALL_END", toolCallId: call },
+        {
+          type: "TOOL_CALL_RESULT",
+          messageId: `tm-${n}`,
+          toolCallId: call,
+          content: JSON.stringify({
+            message: `已记入清单第 ${n} 条`,
+            item: { id, setId, position: n - 1, status: "pending" },
+          }),
+        },
+      ],
+      () => {
+        if (!sets.some((one) => one.id === setId)) {
+          sets.push({
+            id: setId,
+            threadId: held.threadId ?? "?",
+            roundId: "round-2",
+            createdAt: "2026-09-17T00:00:00Z",
+            status: "pending",
+          });
+        }
+        items.push(proposal(id, setId, n - 1, `浆色也对不上，${n === 1 ? CARD1 : CARD2}`));
+      },
+    );
+  }
+
+  function say(delta: string, messageId: string) {
+    emit([
+      { type: "TEXT_MESSAGE_START", messageId, role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId, delta },
+      { type: "TEXT_MESSAGE_END", messageId },
+    ]);
+  }
+
+  function finish() {
+    const threadId = held.threadId ?? "?";
+    say(A2_TAIL, "a2b");
+    emit([{ type: "RUN_FINISHED", threadId, runId: "run-2" }], () => {
+      saved[threadId] = [
+        ...(saved[threadId] ?? []),
+        {
+          id: "round-2",
+          userMessage: Q2,
+          assistantText: `${A2_HEAD}${A2_TAIL}`,
+          toolCalls: [1, 2].map((n) => ({
+            name: "propose_text_change",
+            args: {},
+            result: { message: `已记入清单第 ${n} 条`, item: { id: `i-${n}` } },
+          })),
+        },
+      ];
+    });
+    if (!held.cancelled) held.controller?.close();
+  }
+
+  return { held, items, saved, reads, start, propose, say, finish };
+}
+
+function openWrite(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+      <Probe />
+    </SessionProvider>,
+  );
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
+}
+
+function sidebar() {
+  return screen.getByRole("complementary", { name: "统一侧边栏" });
+}
+
+function livePane(): HTMLElement {
+  const pane = sidebar().querySelector<HTMLElement>('[data-collab-view="live"]');
+  if (pane === null) throw new Error("正在说的那一条不在");
+  return pane;
+}
+
+const liveText = () => livePane().textContent ?? "";
+
+function composer(): HTMLTextAreaElement {
+  return screen.getByLabelText("对这一章说点什么") as HTMLTextAreaElement;
+}
+
+function railRounds(): string[] {
+  return [...sidebar().querySelectorAll<HTMLElement>('[role="option"]')].map(
+    (one) => `${one.getAttribute("aria-label")}${one.querySelector("[data-pending-dot]") ? " [待处理]" : ""}`,
+  );
+}
+
+function goToChapter(shortTitle: string) {
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText(shortTitle).closest("button");
+  if (row === null) throw new Error(`章名「${shortTitle}」不在一颗按钮里`);
+  fireEvent.click(row);
+}
+
+async function goToSurface(label: "创作" | "故事计划" | "世界观") {
+  await act(async () => {
+    fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+async function ask(text: string) {
+  fireEvent.change(composer(), { target: { value: text } });
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+async function release(step: () => void) {
+  await act(async () => {
+    step();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+const PATIENT = { timeout: 5000 };
+
+/**
+ * 造出探针里那一刻：第 2 句已经提了一条、说了「先提一条，」，流压住；输入框里打了一句没发。
+ */
+async function heldRound(): Promise<{ backend: Backend; session: () => Session }> {
+  const backend = stubBackend();
+  const session = openWrite();
+  goToChapter("青绫纸");
+  enterLiveThread();
+  await waitFor(() => expect(composer()).toBeInTheDocument());
+
+  await ask(Q1);
+  await waitFor(() => expect(liveText()).toContain(A1), PATIENT);
+
+  await ask(Q2);
+  await waitFor(() => expect(backend.held.controller).not.toBeNull(), PATIENT);
+  await release(() => {
+    backend.start();
+    backend.propose(1);
+    backend.say(A2_HEAD, "a2a");
+  });
+  await waitFor(() => expect(liveText()).toContain(CARD1), PATIENT);
+  await waitFor(() => expect(liveText()).toContain(A2_HEAD), PATIENT);
+  fireEvent.change(composer(), { target: { value: UNSENT } });
+  // 前提立住：这一轮确实还没说完。
+  expect(liveText()).not.toContain(A2_TAIL);
+  expect(backend.held.cancelled).toBe(false);
+  return { backend, session };
+}
+
+describe("回答到一半换页，这一轮不断（L0 探针那五问）", () => {
+  it("1. 换到故事计划页再换回创作页，再放行：请求没有中止，这一轮说完并存下", async () => {
+    const { backend, session } = await heldRound();
+
+    await goToSurface("故事计划");
+    expect(session().surface).toBe("plan");
+    await goToSurface("创作");
+    expect(session().surface).toBe("write");
+
+    expect(backend.held.signal?.aborted).toBe(false);
+    expect(backend.held.cancelled).toBe(false);
+
+    await release(() => {
+      backend.propose(2);
+      backend.finish();
+    });
+    await waitFor(() => expect(liveText()).toContain(A2_TAIL), PATIENT);
+    expect(liveText()).toContain(Q2);
+    expect(liveText()).toContain(A2_HEAD);
+    await waitFor(() => expect(liveText()).not.toContain("正在读作品"), PATIENT);
+    expect(livePane().querySelectorAll("[data-round-index]")).toHaveLength(2);
+    // 服务端那一侧：这一轮存下了。
+    expect(Object.values(backend.saved)[0]).toHaveLength(2);
+  });
+
+  it("2. 换页再换回之后放行：后面的事件照收，不用再换一次页，第二张卡和后半句就上屏", async () => {
+    const { backend } = await heldRound();
+
+    await goToSurface("故事计划");
+    await goToSurface("创作");
+
+    await release(() => backend.propose(2));
+    await waitFor(() => expect(liveText()).toContain(CARD2), PATIENT);
+    await release(() => backend.finish());
+    await waitFor(() => expect(liveText()).toContain(A2_TAIL), PATIENT);
+  });
+
+  it("3. 换页期间到的第二条提议：进库、有卡，导航条两轮都在；每一条待处理的都有卡（没有孤儿）", async () => {
+    const { backend } = await heldRound();
+
+    await goToSurface("故事计划");
+    await release(() => {
+      backend.propose(2);
+      backend.finish();
+    });
+    await goToSurface("创作");
+
+    expect(backend.items.map((one) => one.id)).toEqual(["i-1", "i-2"]);
+    await waitFor(() => expect(liveText()).toContain(CARD2), PATIENT);
+    await waitFor(
+      () =>
+        expect(railRounds()).toEqual([`第 1 轮：${Q1}`, `第 2 轮：${Q2} [待处理]`]),
+      PATIENT,
+    );
+    // 孤儿：库里算「待处理」、屏幕上却没有卡的那一条。探针里换页前进库的那条就是。
+    for (const pending of backend.items.filter((one) => one.status === "pending")) {
+      expect(liveText()).toContain(String(pending.payload.text).replace("浆色也对不上，", ""));
+    }
+  });
+
+  it("4. 输入框里没发出去的字：换到别页还在，换回来还在", async () => {
+    await heldRound();
+
+    await goToSurface("故事计划");
+    expect(composer()).toHaveValue(UNSENT);
+    await goToSurface("世界观");
+    expect(composer()).toHaveValue(UNSENT);
+    await goToSurface("创作");
+    expect(composer()).toHaveValue(UNSENT);
+  });
+
+  it("5. 停在故事计划页等它说完：那一页侧栏里看得到这一轮接着长，回到创作页是完整的一轮", async () => {
+    const { backend, session } = await heldRound();
+
+    await goToSurface("故事计划");
+    await release(() => backend.propose(2));
+    await waitFor(() => expect(liveText()).toContain(CARD2), PATIENT);
+    expect(session().surface).toBe("plan");
+    expect(livePane()).toBeVisible();
+
+    await release(() => backend.finish());
+    await waitFor(() => expect(liveText()).toContain(A2_TAIL), PATIENT);
+    expect(session().surface).toBe("plan");
+
+    await goToSurface("创作");
+    expect(liveText()).toContain(CARD1);
+    expect(liveText()).toContain(CARD2);
+    expect(liveText()).toContain(A2_TAIL);
+    expect(livePane().querySelectorAll("[data-round-index]")).toHaveLength(2);
+    expect(backend.held.signal?.aborted).toBe(false);
+  });
+
+  it("换页照旧重读一遍目录：别处多出来的对话，换一次页就出现在目录里", async () => {
+    const backend = stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    // 开页停在目录上，目录读过一次、一条对话都没有。
+    await waitFor(() => expect(backend.reads.threadList).toBeGreaterThan(0));
+    await waitFor(() => expect(sidebar().textContent).toContain("这本书还没有过协作记录"));
+    const readsBefore = backend.reads.threadList;
+
+    // 别处（另一个标签页、后台）多出来一条对话。
+    backend.saved["chapter:c3~elsewhere"] = [{ id: "r-x", userMessage: Q1, assistantText: A1, toolCalls: [] }];
+
+    await goToSurface("世界观");
+    await goToSurface("创作");
+    await waitFor(() => expect(backend.reads.threadList).toBeGreaterThan(readsBefore));
+    await waitFor(() =>
+      expect(within(sidebar()).getByRole("button", { name: new RegExp(Q1) })).toBeInTheDocument(),
+    );
+  });
+
+  it("换来换去，协作格始终是同一个：只挂载过一次、一次都没卸，输入框是同一个节点", async () => {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    enterLiveThread();
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    const box = composer();
+    expect(lifecycle).toEqual({ mounts: 1, unmounts: 0 });
+
+    for (const page of ["故事计划", "世界观", "创作", "世界观", "故事计划", "创作"] as const) {
+      await goToSurface(page);
+      expect(composer()).toBe(box);
+    }
+    expect(lifecycle).toEqual({ mounts: 1, unmounts: 0 });
+  });
+});
+
+/** 顶栏第二排那几格（故事计划四格、世界观两格）。 */
+async function goToPane(label: string) {
+  await act(async () => {
+    fireEvent.click(
+      within(screen.getAllByRole("banner")[0]).getByRole("button", { name: new RegExp(`^${label}$`) }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+const PAGES: { surface: "创作" | "故事计划" | "世界观"; panes: string[] }[] = [
+  { surface: "创作", panes: [] },
+  { surface: "故事计划", panes: ["故事线", "大纲", "时间轴", "时序图"] },
+  { surface: "世界观", panes: ["设定卡", "参考资料"] },
+];
+
+async function eachPane(visit: (where: string) => void | Promise<void>) {
+  for (const page of PAGES) {
+    await goToSurface(page.surface);
+    if (page.panes.length === 0) {
+      await visit(page.surface);
+      continue;
+    }
+    for (const pane of page.panes) {
+      await goToPane(pane);
+      await visit(`${page.surface}·${pane}`);
+    }
+  }
+}
+
+const collapseButton = () => screen.queryByRole("button", { name: "收起协作栏" });
+const fab = () => screen.queryByRole("button", { name: "展开协作栏" });
+
+function bar(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("[data-collab-dock]");
+  if (found === null) throw new Error("底栏不在");
+  return found;
+}
+
+function workbench(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("[data-workbench]");
+  if (found === null) throw new Error("三页那一层不在");
+  return found;
+}
+
+async function openWithBar(): Promise<() => Session> {
+  stubBackend();
+  const session = openWrite();
+  goToChapter("青绫纸");
+  await waitFor(() => expect(collapseButton()).not.toBeNull());
+  return session;
+}
+
+describe("三页底部协作栏：浮在最上层、不占版面", () => {
+  it("每一页每一格都是同一条底栏：在三页外面那一层、不在任何一页的布局流里；侧栏里没有输入框", async () => {
+    await openWithBar();
+    const theBar = bar();
+
+    const seen: string[] = [];
+    await eachPane((where) => {
+      expect(bar(), `${where}：底栏换了一个`).toBe(theBar);
+      expect(theBar).toContainElement(composer());
+      expect(composer(), `${where}：底栏看不见`).toBeVisible();
+      expect(sidebar(), `${where}：侧栏里有输入框`).not.toContainElement(composer());
+      expect(sidebar().querySelector('textarea[aria-label="对这一章说点什么"]')).toBeNull();
+      /*
+        「各栏满高、底栏不占版面」在 jsdom 里能问的那一半：底栏不在三页那一层（`data-workbench`）里面、是绝对定位的；
+        三页里面没有任何一处为底栏垫的底边留白或占位（09-18 作者圈出来的那一条底色，就是外框上一个 `paddingBottom`）。
+        各栏在真浏览器里满高、最后一项滚到底栏上方，量的数在 `CollabDock.tsx` 头上。
+      */
+      expect(theBar.closest("[data-workbench]")).toBeNull();
+      expect(theBar.className).toMatch(/\babsolute\b/);
+      const padded = [...workbench().querySelectorAll<HTMLElement>("*")].filter(
+        (node) => node.style.paddingBottom !== "" || node.style.marginBottom !== "",
+      );
+      expect(padded, `${where}：三页里有为底栏垫的留白`).toEqual([]);
+      expect(workbench().querySelector("[data-collab-slot=composer]")).toBeNull();
+      seen.push(where);
+    });
+    expect(seen).toEqual([
+      "创作",
+      "故事计划·故事线",
+      "故事计划·大纲",
+      "故事计划·时间轴",
+      "故事计划·时序图",
+      "世界观·设定卡",
+      "世界观·参考资料",
+    ]);
+  });
+
+  it("引用条只在创作页点得回正文：故事计划页、世界观页也浮着，引用条是一行字", async () => {
+    const session = await openWithBar();
+    act(() => {
+      session().setSelection({ from: 24, to: 38, text: "外面仿得再像，浆色也对不上。", paragraphIndex: 0 });
+    });
+
+    const quote = () => screen.getByRole("group", { name: "引用" });
+    await waitFor(() => expect(quote()).toBeInTheDocument());
+    expect(within(quote()).queryByTitle("滚到正文里这一处")).not.toBeNull();
+
+    for (const page of ["故事计划", "世界观"] as const) {
+      await goToSurface(page);
+      expect(bar()).toContainElement(quote());
+      expect(within(quote()).queryByTitle("滚到正文里这一处"), `${page}：引用条还是按钮`).toBeNull();
+      expect(quote().querySelector("[data-quote-text]")).not.toBeNull();
+    }
+    // 回到创作页正文重挂、选区跟着清掉（原有行为，`VariantAWrite.test`「跨过换页还在『正在参考』里」最后那一句），引用条也就没了，
+    // 这里不再往回问。创作页上是按钮那一半在上面开头已经问过。
+  });
+});
+
+describe("收起成浮动按钮、点了在底部原位恢复", () => {
+  it("收起之后每一页每一格都是那颗浮动按钮：不在侧栏里、不在任何一页里，输入框藏着", async () => {
+    await openWithBar();
+    fireEvent.click(collapseButton()!);
+
+    await eachPane((where) => {
+      const button = fab();
+      expect(button, `${where}：没有浮动按钮`).not.toBeNull();
+      expect(sidebar()).not.toContainElement(button);
+      expect(button!.closest("[data-workbench]")).toBeNull();
+      expect(composer(), `${where}：收起了输入框还看得见`).not.toBeVisible();
+    });
+
+    fireEvent.click(fab()!, { detail: 1 });
+    expect(composer()).toBeVisible();
+    expect(fab()).toBeNull();
+  });
+
+  it("收起再恢复：框里的字还在，协作格没有重挂", async () => {
+    await openWithBar();
+    const box = composer();
+    fireEvent.change(box, { target: { value: UNSENT } });
+
+    fireEvent.click(collapseButton()!);
+    expect(composer()).not.toBeVisible();
+    fireEvent.click(fab()!, { detail: 1 });
+
+    expect(composer()).toBeVisible();
+    expect(composer()).toHaveValue(UNSENT);
+    expect(composer()).toBe(box);
+    expect(lifecycle).toEqual({ mounts: 1, unmounts: 0 });
+  });
+
+  it("收起状态跟着换页走：创作页收起，到故事计划页、世界观页还收着；世界观页恢复，回到创作页是展开的", async () => {
+    await openWithBar();
+
+    fireEvent.click(collapseButton()!);
+    await goToSurface("故事计划");
+    expect(fab()).not.toBeNull();
+    expect(composer()).not.toBeVisible();
+    await goToSurface("世界观");
+    expect(fab()).not.toBeNull();
+
+    fireEvent.click(fab()!, { detail: 1 });
+    await goToSurface("创作");
+    expect(fab()).toBeNull();
+    expect(composer()).toBeVisible();
+  });
+
+  it("刷新回到展开：收起之后重新打开页面，底栏是展开的", async () => {
+    await openWithBar();
+    fireEvent.click(collapseButton()!);
+    expect(fab()).not.toBeNull();
+
+    // 刷新 = 整个应用重新挂一遍（新的 `SessionProvider`）。
+    cleanup();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    expect(composer()).toBeVisible();
+    expect(fab()).toBeNull();
+    expect(collapseButton()).not.toBeNull();
+  });
+
+  it("收着的时候按工具条上的「AI 辅助 ✦」：底栏展开，光标落进输入框", async () => {
+    await openWithBar();
+    fireEvent.click(collapseButton()!);
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "AI 辅助 ✦" }));
+    });
+
+    expect(composer()).toBeVisible();
+    await waitFor(() => expect(document.activeElement).toBe(composer()));
+  });
+});
+
+/**
+ * 浮动按钮的拖动（作者 09-18：「这个 FAB button 可以四处拖动，点击后在原位置还原之前的底边协作栏」）。
+ *
+ * 顺序照浏览器真实发生的那一串：按下 → 移动 → 松手 → **浏览器补发一次 `click`**（指针触发的 `detail` ≥ 1）。jsdom 不补发，
+ * 所以每一次「松手」后面都手动跟一个 `click`：少了它，「拖完也当点」的错法在这里照样绿。键盘触发的 `click` 的 `detail` 是 0。
+ */
+describe("浮动按钮：拖到哪都行，拖不算点，点了底栏回底部原位", () => {
+  function place(button: HTMLElement) {
+    return { left: button.style.left, top: button.style.top };
+  }
+
+  function dragBy(button: HTMLElement, dx: number, dy: number) {
+    fireEvent.pointerDown(button, { pointerId: 7, button: 0, clientX: 500, clientY: 400 });
+    fireEvent.pointerMove(button, { pointerId: 7, clientX: 500 + dx / 2, clientY: 400 + dy / 2 });
+    fireEvent.pointerMove(button, { pointerId: 7, clientX: 500 + dx, clientY: 400 + dy });
+    fireEvent.pointerUp(button, { pointerId: 7, clientX: 500 + dx, clientY: 400 + dy });
+    fireEvent.click(button, { detail: 1 });
+  }
+
+  function tap(button: HTMLElement, wobble = 0) {
+    fireEvent.pointerDown(button, { pointerId: 8, button: 0, clientX: 500, clientY: 400 });
+    if (wobble !== 0) fireEvent.pointerMove(button, { pointerId: 8, clientX: 500 + wobble, clientY: 400 });
+    fireEvent.pointerUp(button, { pointerId: 8, clientX: 500 + wobble, clientY: 400 });
+    fireEvent.click(button, { detail: 1 });
+  }
+
+  it("刚收起、还没拖过：在主内容区右下角", async () => {
+    await openWithBar();
+    fireEvent.click(collapseButton()!);
+    // 主内容区右边 = 窗口宽 − 侧栏 316；离右边、离底各 24；按钮 44 见方。
+    expect(place(fab()!)).toEqual({
+      left: `${window.innerWidth - 316 - 24 - 44}px`,
+      top: `${window.innerHeight - 24 - 44}px`,
+    });
+  });
+
+  it("拖动：按钮跟着走，底栏不恢复（松手时补发的那一下点击不算）", async () => {
+    await openWithBar();
+    fireEvent.click(collapseButton()!);
+    const before = place(fab()!);
+
+    dragBy(fab()!, -120, -90);
+
+    expect(fab(), "拖了一下，底栏就恢复了").not.toBeNull();
+    expect(composer()).not.toBeVisible();
+    expect(place(fab()!)).toEqual({
+      left: `${parseFloat(before.left) - 120}px`,
+      top: `${parseFloat(before.top) - 90}px`,
+    });
+  });
+
+  it("挪动不到几个像素算点：底栏恢复", async () => {
+    await openWithBar();
+    fireEvent.click(collapseButton()!);
+
+    tap(fab()!, 2);
+
+    expect(fab()).toBeNull();
+    expect(composer()).toBeVisible();
+  });
+
+  it("拖开之后点一下：底栏在底部原来的位置恢复，不跟着按钮走；拖过的位置再收起时还在那里", async () => {
+    await openWithBar();
+    const theBar = bar();
+    fireEvent.click(collapseButton()!);
+    dragBy(fab()!, -300, -400);
+    const dragged = place(fab()!);
+
+    tap(fab()!);
+
+    expect(composer()).toBeVisible();
+    expect(bar()).toBe(theBar);
+    expect(theBar).toContainElement(composer());
+    // 底栏的位置只由那一层自己的类定（贴底、横铺创作页正文那一列），没有被按钮的坐标改写。
+    expect(theBar.style.left).toBe("");
+    expect(theBar.style.top).toBe("");
+    expect(theBar.style.transform).toBe("");
+    expect(theBar.className).toMatch(/\bbottom-0\b/);
+
+    fireEvent.click(collapseButton()!);
+    expect(place(fab()!)).toEqual(dragged);
+  });
+
+  it("拖不出窗口：往哪边拖都夹在窗口里，窗口缩小了也夹回来", async () => {
+    await openWithBar();
+    fireEvent.click(collapseButton()!);
+
+    dragBy(fab()!, 99999, 99999);
+    expect(place(fab()!)).toEqual({
+      left: `${window.innerWidth - 44}px`,
+      top: `${window.innerHeight - 44}px`,
+    });
+
+    dragBy(fab()!, -99999, -99999);
+    expect(place(fab()!)).toEqual({ left: "0px", top: "0px" });
+
+    dragBy(fab()!, 99999, 99999);
+    const width = window.innerWidth;
+    const height = window.innerHeight;
+    try {
+      act(() => {
+        window.innerWidth = 600;
+        window.innerHeight = 500;
+        window.dispatchEvent(new Event("resize"));
+      });
+      expect(place(fab()!)).toEqual({ left: `${600 - 44}px`, top: `${500 - 44}px` });
+    } finally {
+      act(() => {
+        window.innerWidth = width;
+        window.innerHeight = height;
+        window.dispatchEvent(new Event("resize"));
+      });
+    }
+  });
+
+  it("键盘：是一颗真按钮、Tab 到得了、有名字；键盘触发的点击恢复底栏，刚拖完也不被吞", async () => {
+    await openWithBar();
+    fireEvent.click(collapseButton()!);
+    const button = fab()!;
+    expect(button.tagName).toBe("BUTTON");
+    expect(button).toHaveAttribute("type", "button");
+    expect(button.tabIndex).toBe(0);
+
+    dragBy(button, -50, -50);
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    // Enter / 空格在真浏览器里落成一次 `detail` 为 0 的 `click`。
+    fireEvent.click(button, { detail: 0 });
+
+    expect(composer()).toBeVisible();
+  });
+});

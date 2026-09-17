@@ -49,6 +49,7 @@ import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
 import { Caret, Chevron, Glyph, Kicker, Plus, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
+import { CollabDock, CollabPaneSlot } from "./CollabDock";
 import { ExistenceHost } from "./ExistenceHost";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
@@ -1639,8 +1640,12 @@ function PlanWorkbench() {
   return (
     <>
       <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/*
+        底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面：四格照旧满高。各个滚动区底边多留底栏那么高
+        （`--collab-dock-space`），滚到底时最后一项落在底栏上方。
+      */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside aria-label="故事线" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 py-5"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
+      <aside aria-label="故事线" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
       {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
           一条线」的记号，给它一个点，它就成了名单上的第 N+1 条线。 */}
       <button type="button" aria-pressed={railLineId === null} onClick={() => setRailFilter(null)} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${capsuleTone(null)}`}>全部</button>
@@ -1652,13 +1657,13 @@ function PlanWorkbench() {
           「左侧栏故事线标题旁」）。胶囊那一排现在是过滤器，把删混进去，一次滑过去
           点过滤就可能删掉一条线。平时淡着，指到这一行才实。 */}
       <button type="button" aria-label={`删除故事线「${line.title}」`} onClick={() => deleteLine(line)} className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[#bdb2a6] opacity-0 transition hover:bg-white hover:text-[#a03c2e] focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>
-      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 py-5"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
+      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
       {/* 岔路 E-甲 的后半句。插入位照旧渲染、按下去一个请求都不发（见 `insert`），
           于是屏幕上必须有话说清楚**为什么什么都没发生**——否则静默的空操作和
           悄悄失败的写入，在作者眼里是同一个样子。 */}
       {activeLineId === null && <p className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#f7f3ee] px-3 py-2 text-[12px] leading-5 text-[#a0958a]">这个包还没有故事线，插入位按下去不会有节点落下来。先在左边〔新建故事线〕建一条。</p>}
       <NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
-      <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 py-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
+      <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
       {/* ~~这台侧边栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-10 作者整块裁掉
@@ -1673,7 +1678,8 @@ function PlanWorkbench() {
         作者 2026-09-09：「现在三个页面上共享页边协作的内容」，「正在参考」「跟着一起过去」。作者 2026-09-15 第 4 条：「将协作
         作为侧边栏唯一的section」（D63）——协作那一格占满这一栏；「正在参考」B8-4 之前暂时挂在它下面。
       */}
-      <UnifiedSidebar sections={[]} pane={<CollabBody />} />
+      {/* 协作那一格只挂一份、换页不卸（LB）：这里只是它在这一页侧栏里的位置（`CollabDock.tsx`）。 */}
+      <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />
       </div>
       {dragPreview && dragNode && createPortal(
         <div
@@ -2389,7 +2395,11 @@ function WorldWorkbench() {
 
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]">
+      {/*
+        底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面。这一页整栏一起滚：底边多留底栏那么高
+        （`--collab-dock-space`），最后一张卡、最后一个输入框能滚到底栏上方。
+      */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee] pb-[var(--collab-dock-space,0px)]">
         {/* 标注 4：原来这里有一条横栏（「世界之内 · 世界之外」+ 说明文字 +
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
@@ -2404,7 +2414,7 @@ function WorldWorkbench() {
           </SidebarHeader>
         }
         sections={worldSections}
-        pane={<CollabBody />}
+        pane={<CollabPaneSlot />}
       />
     </div>
   );
@@ -2419,7 +2429,13 @@ export function VariantA() {
     // 「采纳」）都在 workbench 里，而其中一个就是从 picker 的 `onPick` 回来的。
     <PickerHost>
       <ExistenceHost>
-        <Workbench />
+        {/*
+          协作那一格在三个页面**外面**只挂一份（LB，`CollabDock.tsx`）：换页是 `Workbench` 那个三元卸掉一页挂上另一页，
+          协作格要是还挂在页面里，回答到一半换页这一轮就断了。包在两道 host 里面：提议卡上的「采纳」要过登场区间那道门。
+        */}
+        <CollabDock body={<CollabBody />}>
+          <Workbench />
+        </CollabDock>
       </ExistenceHost>
     </PickerHost>
   );
@@ -2427,5 +2443,5 @@ export function VariantA() {
 
 function Workbench() {
   const session = useSession();
-  return <div className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]"><TopBar /><WriteErrorNotice />{session.surface === "write" && <WriteWorkbench />}{session.surface === "plan" && <PlanWorkbench />}{session.surface === "world" && <WorldWorkbench />}</div>;
+  return <div data-workbench="" className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]"><TopBar /><WriteErrorNotice />{session.surface === "write" && <WriteWorkbench />}{session.surface === "plan" && <PlanWorkbench />}{session.surface === "world" && <WorldWorkbench />}</div>;
 }

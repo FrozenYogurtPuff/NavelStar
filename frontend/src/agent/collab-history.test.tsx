@@ -341,10 +341,9 @@ describe("协作历史", () => {
     await openHistory();
 
     // ~~摊开历史时活的那一格是**卸掉**的，不是藏起来。~~ 2026-09-11 作者推翻：「这个问答
-    // 底栏总是出现，不与旁边的历史挂钩。」摊开历史时底栏**还在**，而且还在正文那一列里、
-    // 不在侧边栏里——问的是 DOM 位置，口径同 `VariantAWrite.test.tsx`「协作输入框 · 浮在
-    // 正文底栏上」。
-    expect(screen.getByRole("main")).toContainElement(screen.getByLabelText("对这一章说点什么"));
+    // 底栏总是出现，不与旁边的历史挂钩。」摊开历史时底栏**还在**，而且还在底栏里（LB 起是三页外面那一条，横铺正文
+    // 那一列）、不在侧边栏里——问的是 DOM 位置，口径同 `VariantAWrite.test.tsx`「协作输入框 · 浮在正文底栏上」。
+    expect(main()).toContainElement(screen.getByLabelText("对这一章说点什么"));
     expect(within(sidebar()).queryByLabelText("对这一章说点什么")).toBeNull();
 
     const current = row(/青绫纸这一段的浆色对不上/);
@@ -865,9 +864,15 @@ describe("目录的位置（D60）", () => {
   */
 });
 
-/** 创作页上那一列正文。这一屏上 `<main>` 只有一个（故事计划页那个不在这一屏）。 */
+/**
+ * 底部协作栏那一条。~~创作页上那一列正文（`<main>`）~~——LB（作者 2026-09-18）起底栏是三页外面**唯一的一条**浮层
+ * （`variants/CollabDock.tsx`），横铺在正文那一列底部，DOM 上不在 `<main>` 里了。名字留着 `main`：下面几条问的一直是
+ * 「输入框在底栏里、不在侧栏里」。
+ */
 function main() {
-  return screen.getByRole("main");
+  const bar = document.querySelector<HTMLElement>("[data-collab-dock]");
+  if (bar === null) throw new Error("底栏不在");
+  return bar;
 }
 
 function composer() {
@@ -1053,36 +1058,30 @@ describe("协作底栏 · 摊开历史也还在", () => {
   });
 
   /**
-   * 故事计划页与世界观页**没有**正文底栏的挂点（`agent/composerSlot.tsx`），输入框画在
-   * 侧边栏「协作」那一段原地。那两页也有「历史」这颗按钮——量过：`collabSection()`
-   * 三页都挂，`CollabTab` 那一行一个字不分页。
+   * ~~故事计划页与世界观页**没有**正文底栏的挂点，输入框画在侧边栏「协作」那一段原地~~——LB（作者 2026-09-17「在所有页面，
+   * 都应该有底部协作栏」）起三页的输入框都在主内容区底部那一条里（`variants/CollabDock.tsx`），侧栏里不再有输入框。
    *
-   * 裁的是：**那里的输入框同样不藏**，排在历史下面。作者那句话管的是「问答底栏」和历史
-   * 的关系，没说哪一页例外；按页分两套规矩，就得在这一格里写「现在是哪一页」，而这一格
-   * 从来只认「有没有挂点」。
+   * 裁的仍是那一条：**输入框不跟着历史藏**。作者那句话管的是「问答底栏」和历史的关系，没说哪一页例外。~~排在历史下面~~
+   * 那半句跟着没了：输入框已经不在侧栏里，谈不上排在目录下面；要问的换成「不在侧栏里、也不在目录那一片里」。
    */
-  it("故事计划页：输入框在侧边栏原地，摊开历史它也还在，排在目录下面、不进目录那一片", async () => {
+  it("故事计划页：输入框在主内容区底栏里，摊开历史它也还在，不进侧栏、不进目录那一片", async () => {
     const sent = stubBackend();
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
     goToSurface("故事计划");
     await waitFor(() => expect(composer()).toBeInTheDocument());
-    // 前提：这一页真的没有底栏，输入框在侧边栏里。
-    expect(sidebar()).toContainElement(composer());
+    // 前提：这一页的输入框在底栏里，不在侧边栏里。
+    expect(composer().closest("[data-collab-dock]")).not.toBeNull();
+    expect(sidebar()).not.toContainElement(composer());
 
     await openHistory();
 
-    expect(sidebar()).toContainElement(composer());
+    expect(sidebar()).not.toContainElement(composer());
     expect(composer()).toBeVisible();
-    // ~~点进一条之后目录换成那一条（D20），量的是只读那一片~~——只读 2026-09-16 删了，量目录那一片。
     const index = sidebar().querySelector<HTMLElement>('[data-collab-scroll="index"]');
     if (index === null) throw new Error("目录的滚动区不在");
     expect(index).not.toContainElement(composer());
-    // 排在历史下面：目录那一片在 DOM 次序上先于输入框。
-    expect(
-      index.compareDocumentPosition(composer()) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
 
     await ask("计划页上问一句。");
     const runs = chatRuns(sent);

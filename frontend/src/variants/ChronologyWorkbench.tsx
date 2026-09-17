@@ -587,7 +587,11 @@ export function ChronologySurface() {
         onOpenRow={openTimeNode}
       />
 
-      <div className="shrink-0 border-t border-[#eee6dd] px-6 py-2 text-[12px] text-[#a0958a]">
+      {/*
+        底边多垫底栏那么高（`--collab-dock-space`，LB）：这一行图例不滚动，底栏浮在这一格底部（`CollabDock.tsx`），不垫就被盖住。
+        图例的字留在底栏上方，底栏浮在下面那段空白上——和创作页正文底下 `pb-52` 那段空白是同一个道理；图表那个滚动区因此不必再垫。
+      */}
+      <div className="shrink-0 border-t border-[#eee6dd] px-6 pt-2 pb-[calc(0.5rem+var(--collab-dock-space,0px))] text-[12px] text-[#a0958a]">
         纵轴是故事时间，横轴是叙述顺序。顺叙向右下走；某一列往上跳，就是插叙或倒叙。
         {mode === "chapter" &&
           " 一列有多个点，说明这一段内部时间不一致——展开看是哪一节拍。同色细线连着的，是同一个计划节点挂的几处正文。"}
