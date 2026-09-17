@@ -4101,6 +4101,307 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
 });
 
 /**
+ * Live mode 在正文上（L3）。
+ *
+ * 作者原话：「对于AI生成的提议，直接渲染在屏幕上……在原文上有diff，红色删除绿色追加
+ * ……期间用户不能操作修改内容。」这一单接的是**作者点侧栏某一条**这条路（AI 边说边
+ * 自动跳是 L10），画的是正文那两类（`text.replace` / `text.insert`）。
+ *
+ * 「铺出来的是不是整章改完的样子」由上面那一族钉着，这里问的是另外三件：
+ *
+ *  1. **锁**：画着的时候正文那六个写入口一笔都写不出去；
+ *  2. **退出**：退出 live 之后解锁、回普通模式，而普通模式那份单条预览一条都没退步；
+ *  3. **胶囊**：第几处 / 一共几处、前进后退、按到头。
+ */
+describe("live mode · 正文上那一条", () => {
+  const row = (name = "这一段可以照原样替换") =>
+    screen.getByRole("button", { name });
+
+  /** 这一章的正文 / 章名真的发出去过几趟。**「一笔都没写出去」判的就是它。** */
+  const chapterWrites = (calls: ChangeCall[]) =>
+    calls.filter(
+      (call) =>
+        call.method !== "GET" &&
+        (call.url.includes("/chapters/c3/text") ||
+          (call.url.includes("/chapters/c3") && call.method === "PATCH")),
+    );
+
+  const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+
+  /**
+   * 正文抬头上那颗可点的章名。**只在抬头里找**：结构树那一列里也有同名的一行，
+   * 对着整屏问会同时捞到两颗。
+   */
+  const titleButton = () => {
+    const header = screen.getByRole("heading", { level: 1 }).closest("header");
+    if (header === null) throw new Error("h1 不在抬头里");
+    return within(header).getByRole("button", { name: /青绫纸/ });
+  };
+
+  /** 开一条：点亮清单上那一条，正文换成带颜色的那一份。 */
+  async function showOne(name?: string) {
+    fireEvent.click(await screen.findByRole("button", { name: name ?? "这一段可以照原样替换" }));
+    await screen.findByLabelText("正文预览");
+  }
+
+  it("点一条，正文跳过去画红删绿增，胶囊挂在上头", async () => {
+    stubChangeList([changeItem()]);
+    openWrite();
+    await showOne();
+
+    // 画出来的是提议改完的那一份；可编辑那块正文这时不在了。
+    expect(screen.queryByLabelText("章节正文")).toBeNull();
+    expect(capsule()).toHaveTextContent("第 1 / 1 处");
+  });
+
+  it("画着的时候，正文那六个写入口一笔都写不出去", async () => {
+    const calls = stubChangeList([changeItem()]);
+    const session = openWriteWithSession();
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+
+    /*
+     * **先让作者真敲一句。** 撤销走的是这一章那摞快照（`useDraftHistory`），一格都
+     * 没有的时候 ⌘Z 本来就是空操作——不先敲这一句，下面第 ④ 项「撤销写不出去」是恒真
+     * 的假绿：拿掉那道闸它照样什么都不会发生。锚点那一句原样留着，这一条提议仍然
+     * `ready`，卡还在。
+     */
+    const typed = `${seedChapterText("c3")}\n\n作者自己后加的一句。`;
+    act(() => session().setDraftText("c3", typed));
+    await waitFor(() => expect(session().drafts["c3"]).toBe(typed));
+
+    await showOne();
+    // 打开预览那一下会把压在防抖里的那一笔冲出去（`queue.flush()`），所以基线从这里数。
+    const writesBefore = chapterWrites(calls).length;
+
+    const preview = screen.getByLabelText("正文预览");
+    expect(session().liveLocked).toBe(true);
+
+    /*
+      次序有讲究：**先按键盘、后动 DOM**。最后那一项要往预览那块字上硬塞
+      `textContent`，塞完这一块的子节点就被换掉了，再往它上面按 ⌘Z 就不是在按屏幕上
+      那块字了——那会让下面几项变成恒真的假绿（核过：调换次序，拆掉闸门也不红）。
+    */
+
+    // ① ⌘Z / ⌘Y：这一对装在 `document` 上，光标落在预览那块字里照样够得着，
+    //    撤销走的又是同一摞快照——不拦下来是真会把作者的稿子改掉的一条。
+    //    **每按一下当场问一次**：⌘Z 之后紧跟 ⇧⌘Z 是撤销再重做，最后那份文本又转回
+    //    原样——只在末尾问一句，闸门拆掉它照样绿（核过：合在一起问，这一刀不红）。
+    fireEvent.keyDown(preview, { key: "z", metaKey: true });
+    expect(session().drafts["c3"]).toBe(typed);
+    fireEvent.keyDown(preview, { key: "z", metaKey: true, shiftKey: true });
+    expect(session().drafts["c3"]).toBe(typed);
+    fireEvent.keyDown(preview, { key: "y", metaKey: true });
+    expect(session().drafts["c3"]).toBe(typed);
+
+    // ② 章标题：点得下去，但编辑框不出现，改名那条路一处也走不到。
+    fireEvent.click(titleButton());
+    expect(screen.queryByLabelText("章标题")).toBeNull();
+
+    // ③ 查找替换：查找条不画，⌘F 也开不出来。
+    fireEvent.keyDown(preview, { key: "f", metaKey: true });
+    expect(screen.queryByLabelText("查找")).toBeNull();
+
+    // ④ 粘贴：工具条整条不画，那颗按钮不在。
+    expect(screen.queryByRole("button", { name: "粘贴" })).toBeNull();
+
+    // ⑤ 正文里的节拍范围拖拽：色带长在那块可编辑正文上，那块不在，拖不着。
+    expect(document.querySelector("[data-beat-band]")).toBeNull();
+
+    // ⑥ 打字：可编辑的那块整个不在了，输入事件也没有地方接得住。
+    expect(screen.queryByLabelText("章节正文")).toBeNull();
+    expect(preview).not.toHaveAttribute("contenteditable");
+    fireEvent.input(preview, { target: { textContent: "作者硬敲的字" } });
+
+    // 判的不是「按钮变灰」：屏幕上那份草稿一个字没动，线上一趟新的写都没发出去。
+    expect(session().drafts["c3"]).toBe(typed);
+    expect(chapterWrites(calls)).toHaveLength(writesBefore);
+  });
+
+  it("对照：没画 diff 的时候，同样这一下 ⌘Z 是真撤得动的", async () => {
+    /*
+     * 上一条里那几下「按了没反应」得先立得住**它本来有反应**。少了这一条，⌘Z、章标题
+     * 那几项全是恒真的假绿——闸拆掉照样什么都不会发生，而测试还是绿的。
+     */
+    stubChangeList([changeItem()]);
+    const session = openWriteWithSession();
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+
+    const typed = `${seedChapterText("c3")}\n\n作者自己后加的一句。`;
+    act(() => session().setDraftText("c3", typed));
+    await waitFor(() => expect(session().drafts["c3"]).toBe(typed));
+
+    fireEvent.keyDown(screen.getByLabelText("章节正文"), { key: "z", metaKey: true });
+    await waitFor(() => expect(session().drafts["c3"]).toBe(seedChapterText("c3")));
+
+    // 章标题那一条同样先立住：这时候点它，编辑框是真出得来的。
+    fireEvent.click(titleButton());
+    expect(screen.getByLabelText("章标题")).toBeInTheDocument();
+  });
+
+  it("已经点开标题在改了，这时候亮起一条，那次改名发不出去", async () => {
+    /*
+     * 上一条点的是「锁上之后再去点标题」。这一条问的是另一半：**闸装在「正在改名」
+     * 这件事本身上，不是装在那颗按钮上**。作者先点开标题、字都敲好了，这时候一条提议
+     * 亮起来——框跟着收掉，那次改名不该悄悄发出去。
+     */
+    const calls = stubChangeList([changeItem()]);
+    openWriteWithSession();
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+
+    fireEvent.click(titleButton());
+    fireEvent.change(screen.getByLabelText("章标题"), {
+      target: { value: "改了一半的名字" },
+    });
+
+    await showOne();
+
+    expect(screen.queryByLabelText("章标题")).toBeNull();
+    expect(chapterWrites(calls)).toEqual([]);
+  });
+
+  it("退出 live：diff 收掉、正文解锁、胶囊没了", async () => {
+    const calls = stubChangeList([changeItem()]);
+    const session = openWriteWithSession();
+    await showOne();
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出 live mode" }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
+    );
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    expect(session().liveLocked).toBe(false);
+    expect(session().liveEnabled).toBe(false);
+
+    // 解锁了就是真能改：章标题这条路回来了，改名真的发得出去。
+    fireEvent.click(titleButton());
+    fireEvent.change(screen.getByLabelText("章标题"), { target: { value: "青绫纸改名" } });
+    fireEvent.blur(screen.getByLabelText("章标题"));
+    await waitFor(() => expect(chapterWrites(calls)).toHaveLength(1));
+  });
+
+  it("退出之后点侧栏的卡，照旧是今天那样的单条预览", async () => {
+    /*
+     * 退出 live **不许**把普通模式那份单条预览一起带走：作者点一条，正文上照旧看得到
+     * 那一条改完的样子，再点一下熄掉，右栏抬头那条横幅照旧是出口。
+     */
+    stubChangeList([changeItem()]);
+    const session = openWriteWithSession();
+    await showOne();
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出 live mode" }));
+    await waitFor(() => expect(screen.getByLabelText("章节正文")).toBeInTheDocument());
+
+    fireEvent.click(row());
+    await screen.findByLabelText("正文预览");
+    // 普通模式下没有胶囊：胶囊是 live mode 的东西（prd）。
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    // 画着的时候照样锁着——「显示 diff 的内容不能打字」对两种模式是同一句话。
+    expect(session().liveLocked).toBe(true);
+
+    fireEvent.click(
+      within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole(
+        "button",
+        { name: "退出预览" },
+      ),
+    );
+    await waitFor(() => expect(screen.getByLabelText("章节正文")).toBeInTheDocument());
+    expect(session().liveLocked).toBe(false);
+  });
+
+  it("胶囊上前进后退走队列，按到头就停在原地", async () => {
+    /*
+     * 两条提议都点开过，队列里就有两条。前进 / 后退走的是 L1 那台状态机的
+     * `stepped`——处数从它算，不从数组下标算。
+     */
+    stubChangeList([
+      changeItem(),
+      changeItem({
+        id: "i2",
+        position: 1,
+        target: { chapter_id: "c3", anchor: "南市方向有火光" },
+        payload: { text: "南边坊里有火光" },
+        variantGroup: "g2",
+      }),
+    ]);
+    openWrite();
+
+    const rows = await screen.findAllByRole("button", {
+      name: "这一段可以照原样替换",
+    });
+    fireEvent.click(rows[0]);
+    await screen.findByLabelText("正文预览");
+    expect(capsule()).toHaveTextContent("第 1 / 1 处");
+
+    fireEvent.click(screen.getAllByRole("button", { name: "这一段可以照原样替换" })[1]);
+    await waitFor(() => expect(capsule()).toHaveTextContent("第 2 / 2 处"));
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(capsule()).toHaveTextContent("第 1 / 2 处"));
+
+    // 按到头：停在原地，不绕回去、也不报错。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    expect(capsule()).toHaveTextContent("第 1 / 2 处");
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    await waitFor(() => expect(capsule()).toHaveTextContent("第 2 / 2 处"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    expect(capsule()).toHaveTextContent("第 2 / 2 处");
+  });
+
+  it("走开那一条之后，胶囊只报总数，不报一个「第 0 处」", async () => {
+    stubChangeList([changeItem()]);
+    openWrite();
+    await showOne();
+
+    // 再点一下那条亮着的卡 = 这一处不看了（`dismiss`）：队列还在，光标收回来了。
+    fireEvent.click(row());
+    await waitFor(() => expect(screen.getByLabelText("章节正文")).toBeInTheDocument());
+
+    expect(capsule()).toHaveTextContent("共 1 处");
+    expect(capsule()).not.toHaveTextContent("第 0");
+  });
+
+  it("定位不住的那一条点不动，也画不出 diff——理由就在那张卡上", async () => {
+    /*
+     * 正文那两类「定位不住」的三种（章不在了、锚点一处都没命中、命中好几处）在判定层
+     * 就没有 `apply`，卡上本来就点不动——**这条路上够不着 live**。所以这一单里那句理由
+     * 摆在侧栏卡上（今天就在），不另找地方说；等 L10 接上 AI 自己推过来的提议，
+     * `liveTargetOf` 那句 `{ unlocatable: 理由 }` 才有第二个落点。
+     */
+    const calls = stubChangeList([changeItem()]);
+    const session = openWriteWithSession();
+    await screen.findByRole("button", { name: "这一段可以照原样替换" });
+
+    // 作者把锚点那一句改掉：这一条就地变成「目标已经找不到」。
+    const drafted = seedChapterText("c3").replace("浆色也对不上", "颜色也对不上");
+    act(() => session().setDraftText("c3", drafted));
+    await waitFor(() =>
+      expect(screen.getByText("目标已经找不到")).toBeInTheDocument(),
+    );
+
+    expect(
+      screen.queryByRole("button", { name: "这一段可以照原样替换" }),
+    ).toBeNull();
+
+    /*
+      **真去点那张卡。** 只断言「没有可预览的抬头按钮」是在问长相；这里按的是作者会
+      按的那一下——整条卡（`<li>`，点开预览的处理器就挂在它身上）。定位不住的那一条
+      即使被点了，也不许跳、不许画。
+    */
+    const card = screen.getByText("目标已经找不到").closest("li");
+    expect(card).not.toBeNull();
+    fireEvent.click(card!);
+
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    expect(screen.getByLabelText("章节正文")).toBeInTheDocument();
+    // 不跳、不画之外还有一条：不许替它猜一个落点写出去。
+    expect(chapterWrites(calls).filter((call) => call.method === "PATCH")).toEqual([]);
+  });
+});
+
+/**
  * 作者 2026-09-10 对着「协作」那一格实测：「把这个改成在正文底栏浮动吧，就像
  * codex 那样」——配图是一条横贯正文下沿的白色胶囊。
  *

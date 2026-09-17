@@ -189,6 +189,28 @@ export type ChangePreviewTarget = {
 };
 
 /**
+ * live 队列里一条正文提议**当时那一份**：跳到哪一章、拿哪两份文本画红删绿增。
+ *
+ * 它是 `LiveState<T>` 那个 `T`（`liveMode.ts` 只管排队，目标对它是不透明的）。
+ *
+ * **两份文本都是快照，在作者点开那一刻切死。** `before` 是那一刻屏幕上这一章的正文
+ * （含草稿），`after` 是判定层算出的整章改完的样子（`ChangeApply.text`）。理由和
+ * `ChangePreviewTarget` 那一段同源，而且现在多一条：清单每次重挂都会重读，重读回来
+ * 那一条对象就换了一份新的；采纳落盘的那一瞬正文也会变。两头各读各的「现在」，屏幕上
+ * 会闪出一份 `before` 已经变了、`after` 还是旧算法的红绿——那是一份从来不存在的稿子。
+ *
+ * 存整章两份而不是存「改的那一截」：画的这一套是 `PreviewManuscript`（整块替换，见那
+ * 个文件的抬头），它要的就是整章前后两份。改的那一截落在哪儿由 `diff.ts` 逐字比出来，
+ * 不在这里再算一份位置——两份位置迟早各自漂。
+ */
+export type LiveShot = {
+  itemId: string;
+  chapterId: string;
+  before: string;
+  after: string;
+};
+
+/**
  * 「让 agent 按新原文重出」拟好、还没送进对话的那句话。
  *
  * **它在 session 上，不在创作页的侧边栏里**，理由和 `ChangePreviewTarget` 是同一条，

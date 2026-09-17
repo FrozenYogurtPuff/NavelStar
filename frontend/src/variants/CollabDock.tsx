@@ -16,6 +16,7 @@ import { createPortal } from "react-dom";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { useSession } from "../session";
 import { Glyph } from "../ui";
+import { LiveCapsule } from "./LiveCapsule";
 
 /**
  * 协作那一格常驻：**只挂一份，换页不卸**；底部协作栏三页只有**一条**，浮在页面最上层（live mode 第一块 LB）。
@@ -244,6 +245,11 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
         style={{ "--collab-dock-space": `${space}px` } as CSSProperties}
       >
         {children}
+        {/*
+          live mode 那枚导航胶囊。和底栏一样是三页外面的一条浮层，横向铺同一列——两条
+          对齐了，切页和收起底栏都不会让它跳（`LiveCapsule.tsx`）。
+        */}
+        <LiveCapsule />
         {/*
           底栏。外面这一层 `pointer-events-none`：别把各栏最下面几行挡成点不着——吃点击的只有白胶囊自己（它自带
           `pointer-events-auto`）。收着时里面那一格 `hidden`（藏不是卸：输入框那个节点和框里的字都还在）。

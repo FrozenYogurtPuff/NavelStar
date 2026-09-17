@@ -1,7 +1,9 @@
 import { render, within } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { emptyWork } from "../fixture";
+import { markClass } from "../diff";
 import { PreviewManuscript } from "./PreviewManuscript";
+import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VersionDiff } from "./VersionDiff";
 
 /**
@@ -84,5 +86,82 @@ describe("正文预览 · 整章还是整章", () => {
     // 那件事抹平。
     expect(body.textContent).toContain("第一段\n第二段");
     expect(body.className).toContain("whitespace-pre-wrap");
+  });
+});
+
+/**
+ * 「跳到那一处」（live L3）。
+ *
+ * 作者点侧栏一条正文提议，正文要**滚到改动的那一处**去，不是铺开整章就算完——一章
+ * 几千字，改的那一句在第三屏上，铺完不滚等于没跳。
+ *
+ * jsdom 里所有 rect 都是 0、也不排版，**滚出来的距离在这里量不到**；能钉住的是
+ * 「写的是哪个容器、量的是哪一行」（同 `scrollProbe.ts` 抬头那条规矩，以及
+ * `PlainTextManuscript` 那两处滚动）。
+ */
+describe("正文预览 · 跳到改动那一处", () => {
+  afterEach(restoreScrollProbe);
+
+  const before = "前面一大段。\n改之前这一句。\n后面一大段。";
+  const after = "前面一大段。\n改之后这一句。\n后面一大段。";
+
+  it("给了令牌就滚，滚的是自己那个容器，量的是第一块带颜色的字", () => {
+    const probe = recordScrolls();
+    const view = render(
+      <PreviewManuscript before={before} after={after} revealToken={1} />,
+    );
+
+    /*
+     * **只有一个元素被滚过**，而且是预览自己那一层。`scrollIntoView` 会把每一个可滚
+     * 的祖先都推一遍（作者 2026-09-09 实测撞上过），换回去这里当场空。
+     */
+    const body = view.getByLabelText("正文预览");
+    expect(probe.written).toHaveLength(1);
+    expect(probe.written[0].contains(body)).toBe(true);
+    expect(probe.written[0].className).toContain("overflow-y-auto");
+
+    /*
+      量的是**第一块带颜色的字**。不写死那一块里印的是哪几个字——LCS 怎么切「改之前」
+      和「改之后」是 `diff.ts` 自己的事（那件事在 `diff.test.ts`），写死就成了在测分块。
+      从 DOM 上挑第一块非 `same` 的，落点算到别的行上这一条就红。
+    */
+    const spans = [...body.querySelectorAll("span")];
+    const firstMark = spans.find((one) => one.className !== markClass("same"));
+    expect(firstMark).toBeDefined();
+    expect(probe.measured).toContain(firstMark);
+  });
+
+  it("没给令牌就不滚——普通模式点侧栏那一条，眼睛本来就在那一行上", () => {
+    const probe = recordScrolls();
+    render(<PreviewManuscript before={before} after={after} />);
+
+    expect(probe.written).toEqual([]);
+  });
+
+  it("同一处再亮一次（令牌变了）就再滚一次；令牌没变不重复滚", () => {
+    const probe = recordScrolls();
+    const view = render(
+      <PreviewManuscript before={before} after={after} revealToken={1} />,
+    );
+    expect(probe.written).toHaveLength(1);
+
+    // 重渲染但令牌没变：前进 / 后退之外的每一次重画都不该把作者的位置推回去。
+    view.rerender(
+      <PreviewManuscript before={before} after={after} revealToken={1} />,
+    );
+    expect(probe.written).toHaveLength(1);
+
+    // 前进 / 后退绕回同一条：号涨了一格，得重新滚一次。
+    view.rerender(
+      <PreviewManuscript before={before} after={after} revealToken={2} />,
+    );
+    expect(probe.written).toHaveLength(2);
+  });
+
+  it("整章一处没改就不滚——没有带颜色的字可落", () => {
+    const probe = recordScrolls();
+    render(<PreviewManuscript before={before} after={before} revealToken={1} />);
+
+    expect(probe.written).toEqual([]);
   });
 });

@@ -126,6 +126,16 @@ import {
   withTimeOrderApplied,
   type StoryTime,
 } from "./model";
+import {
+  liveInit,
+  liveIsLocked,
+  livePosition,
+  liveReduce,
+  liveShowing,
+  liveUnseenCount,
+  type LiveEvent,
+  type LiveState,
+} from "./liveMode";
 import { defaultMoments } from "./pickers";
 import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
 import type {
@@ -140,6 +150,7 @@ import type {
   ChangePreviewTarget,
   Chapter,
   AddressForm,
+  LiveShot,
   Concept,
   ContextAddition,
   ContextOverride,
@@ -249,6 +260,28 @@ export type Session = {
    * 读正文，预览得跨过这次换页活下来。见 ~~`collabSection`~~ `CollabBody`（B8-3 起协作那一格不是一段了）。
    */
   changePreview: ChangePreviewTarget | null;
+  /**
+   * live mode 这会儿开着没有。
+   *
+   * 开着 = AI 提的每一条都往队列里排，胶囊挂在正文上头；关了 = 普通模式，点侧栏一条
+   * 才在正文上看那一条（也就是今天的单条预览）。**这一层不持久化**：作者点「退出
+   * live」只管这次打开，设置页和协作栏那个跟人走的全局开关是 L9 的事。
+   */
+  liveEnabled: boolean;
+  /**
+   * 正画着 diff，所以作品这会儿改不动。
+   *
+   * **它就是 `liveIsLocked(live)`，全仓只有这一个判据**（`liveMode.ts` 抬头写了为什么
+   * 锁不另立一个状态：两份说法迟早分家，分家的结果是「画着 diff 却能打字」或者「什么
+   * 都没画却改不了字」）。各处写入口读它，自己不再算第二遍「是不是只读」。
+   */
+  liveLocked: boolean;
+  /** 胶囊上那三个数：第 `at` / `total` 处、还有 `unseen` 处没看。`null` = 这一轮还没有可看的。 */
+  liveNav: { at: number; total: number; unseen: number } | null;
+  /** 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。 */
+  liveStep: (delta: 1 | -1) => void;
+  /** 胶囊上的「退出」：收掉 diff、解锁、回普通模式。 */
+  liveExit: () => void;
   /**
    * 「让 agent 按新原文重出」拟好、还没送进对话的那句话，`null` = 没有人在等着说。
    * 见 `PendingAskTarget`——那里写了它为什么非上到这一层不可。
@@ -1396,8 +1429,85 @@ function SessionState({
   const writingTargetSequenceRef = useRef(0);
   const [outlineTarget, setOutlineTarget] = useState<OutlineTarget | null>(null);
   const outlineTargetSequenceRef = useRef(0);
-  const [changePreview, setChangePreview] = useState<ChangePreviewTarget | null>(null);
+  /**
+   * live mode 的那一队。**正文上正画着哪一条，真相只有这一份**。
+   *
+   * 上一版这里是 `useState<ChangePreviewTarget | null>`——「正在预览的那一条」自己一份
+   * 状态。L3 把它并进来了：预览和 live 说的是同一件事（屏幕上正画着哪一条提议的红绿、
+   * 期间作品改不动），两份状态迟早各自漂，而漂出来的样子正是 `liveMode.ts` 抬头写的
+   * 那两种——画着 diff 却能打字，或者什么都没画却改不了字。
+   *
+   * 下面那个 `changePreview` 于是不再是状态，是**从这一份算出来的只读投影**，给已经
+   * 在读它的那几处（正文那一块、右栏抬头那条横幅、页边那张卡）照旧用。
+   *
+   * 起手 `enabled: true`：作者补定「live mode 默认开」（prd）。**这一层不持久化**，
+   * 退出只管这次打开；跟人走的那个全局开关在设置页和协作栏，是 L9 的事。
+   */
+  const [live, setLive] = useState<LiveState<LiveShot>>(() => liveInit<LiveShot>(true));
+  /** 同一 tick 里连着两下（比如换章那一下紧跟着点开另一条）都要落在最新那一份上。 */
+  const liveRef = useRef(live);
   const changePreviewSequenceRef = useRef(0);
+  /**
+   * 往 live 那台状态机里送一件事，再把它交代的动作做掉。
+   *
+   * **动作只有跳过去这一件。** 收起 overlay、解锁正文不在这里——它们是从状态渲染出来
+   * 的，写成动作就会有第二份真相（`liveMode.ts` 的 `LiveEffect` 抬头）。
+   *
+   * `highlight`（同一条又来一次，原地闪一下）和 `wake`（到点叫我）这一单产生不出来：
+   * 前者只从 `proposed` 来，后者要 `enabled` 的自动队列，而 L3 只走作者点卡这条路
+   * （`picked` / `dismiss` / `stepped` / `exit`）。等 L10 接上 AG-UI 再在这里认它们，
+   * 现在不留空壳。
+   */
+  const runLive = (event: LiveEvent<LiveShot>) => {
+    const step = liveReduce(liveRef.current, event);
+    liveRef.current = step.state;
+    setLive(step.state);
+    for (const effect of step.effects) {
+      if (effect.kind !== "reveal") continue;
+      changePreviewSequenceRef.current += 1;
+      const shot = effect.target;
+      /*
+        次序照 `openWritingAt` 那一套，理由一字未改：先把压在合并器里作者刚敲的那几个
+        字发出去（正文那块马上要被整块换掉），再跳章，最后才把作者带到创作页上——
+        这一句就是「跨页面落点」，提议改完的样子在正文上，作者得被带到有正文的那一页。
+      */
+      queue.flush();
+      if (shot.chapterId !== chapterId) {
+        goToChapter(shot.chapterId);
+        setBeatId(null);
+        setParagraph(null);
+      }
+      setSurface("write");
+    }
+  };
+
+  /** 正画着的那一条。下面几处只读它，不各自记一份。 */
+  const liveShown = liveShowing(live);
+  /**
+   * 「正在正文上看的那一条」——**从 live 队列算出来的，不是另一份状态**。
+   *
+   * 形状原样留着（`ChangePreviewTarget`），因为读它的那几处（正文那一块、右栏抬头那条
+   * 横幅、页边那张卡）问的还是同一个问题。`text` 取的是快照里整章改完的那一份，理由
+   * 写在 `LiveShot` 上。
+   */
+  const changePreview = useMemo<ChangePreviewTarget | null>(
+    () =>
+      liveShown === null
+        ? null
+        : {
+            itemId: liveShown.target.itemId,
+            chapterId: liveShown.target.chapterId,
+            text: liveShown.target.after,
+            requestId: changePreviewSequenceRef.current,
+          },
+    [liveShown],
+  );
+  const liveNav = useMemo(() => {
+    const position = livePosition(live);
+    return position === null
+      ? null
+      : { ...position, unseen: liveUnseenCount(live) };
+  }, [live]);
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
   const [sentContext, setSentContext] = useState<
     Record<string, { chapterId: string; entries: Record<string, string> }>
@@ -3815,7 +3925,11 @@ function SessionState({
     ) {
       return;
     }
-    setChangePreview(null);
+    /*
+      走的是 `dismiss` 不是 `exit`：作者只是从这一处走开了，live mode 没关，队列里
+      还没看过的那几条照旧排着（`liveMode.ts` 的 `dismiss` 抬头）。
+    */
+    runLive({ kind: "dismiss" });
   }, [changePreview, chapterId, work.chapters]);
 
   /**
@@ -5112,22 +5226,34 @@ function SessionState({
           changePreview.itemId === target.itemId &&
           changePreview.chapterId === target.chapterId
         ) {
-          setChangePreview(null);
+          runLive({ kind: "dismiss" });
           return;
         }
-        queue.flush();
-        if (target.chapterId !== chapterId) {
-          goToChapter(target.chapterId);
-          setBeatId(null);
-          setParagraph(null);
-        }
-        setChangePreview({
-          ...target,
-          requestId: ++changePreviewSequenceRef.current,
+        /*
+          第 2、3、5 步（冲刷、跳章、切到创作页）现在由 `reveal` 那个效果做——同一条路
+          L10 那边 AI 自己推过来的提议也要走，两处各做一遍就是两份「跳到哪」。次序在
+          `runLive` 里原样照抄。
+        */
+        const chapter = chaptersRef.current.find((item) => item.id === target.chapterId);
+        runLive({
+          kind: "picked",
+          itemId: target.itemId,
+          target: {
+            itemId: target.itemId,
+            chapterId: target.chapterId,
+            // 屏幕上这一章此刻那一份（草稿优先）。判定层比的也是这一份。
+            before: draftsRef.current[target.chapterId] ?? chapter?.text ?? "",
+            after: target.text,
+          },
+          now: Date.now(),
         });
-        setSurface("write");
       },
-      clearChangePreview: () => setChangePreview(null),
+      clearChangePreview: () => runLive({ kind: "dismiss" }),
+      liveEnabled: live.enabled,
+      liveLocked: liveIsLocked(live),
+      liveNav,
+      liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
+      liveExit: () => runLive({ kind: "exit", now: Date.now() }),
       /**
        * 「让 agent 按新原文重出」拟好的那句话，交到创作页的「协作」那一段去。
        *
@@ -5733,6 +5859,8 @@ function SessionState({
       beatId,
       writingTarget,
       changePreview,
+      live,
+      liveNav,
       pendingAsk,
       collabActivity,
       changeDecisionCount,

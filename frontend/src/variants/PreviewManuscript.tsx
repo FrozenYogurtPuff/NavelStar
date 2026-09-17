@@ -1,4 +1,13 @@
+import { useEffect, useRef } from "react";
 import { diffChars, markClass } from "../diff";
+
+/**
+ * 滚过去之后，改动那一处离正文顶上留多少。
+ *
+ * 和正文里「查找点名的那一处」同一个数（`PlainTextManuscript` 那两处 `- 72`）：
+ * 两处滚的是同一块字，落点高低差一截，作者会以为跳到了不同的地方。
+ */
+const LANDING_TOP = 72;
 
 /**
  * 一条提议落到正文上会是什么样——整章改完之后的那一份，改动处带着颜色。
@@ -19,19 +28,62 @@ import { diffChars, markClass } from "../diff";
 export function PreviewManuscript({
   before,
   after,
+  revealToken,
 }: {
   before: string;
   after: string;
+  /**
+   * 「跳到这一处」的令牌：变一次就滚一次，落到改动的第一处上。
+   *
+   * 不传 = 不滚（今天点侧栏那一条走的还是整章铺开，作者点的时候眼睛就在那一行上）。
+   * 形状照 `writingTarget` / `ManuscriptReveal` 那一套：同一处连着点两下也得各滚一次，
+   * 所以认的是令牌变没变，不是内容变没变。
+   */
+  revealToken?: number;
 }) {
+  const scrollRef = useRef<HTMLDivElement>(null);
+  const firstMarkRef = useRef<HTMLElement | null>(null);
+  const handledRef = useRef<number | undefined>(undefined);
+
+  /*
+    滚到改动的第一处。
+
+    **自己算 `scrollTop`，不用 `scrollIntoView`**：后者按规范会把目标每一个可滚的祖先
+    都滚一遍，`overflow: hidden` 的也在内——作者 2026-09-09 实测撞上过（「整个页面会向上
+    错误推动」）。全仓这条规矩只有一处说法，写在 `variants/scrollProbe.ts` 抬头上。
+
+    落点问的是 `diff.ts` 切出来的第一块带颜色的字**自己**，不在这里另算一份位置：位置
+    算两遍就会有两份说法，而屏幕上只画得出一份。jsdom 里所有 rect 都是 0，这一段在组件
+    测试里滚不出距离来——能钉住的是「量的是哪一行、写的是哪个容器」（同 `PlainTextManuscript`
+    那两处）。
+  */
+  useEffect(() => {
+    if (revealToken === undefined || handledRef.current === revealToken) return;
+    const scroll = scrollRef.current;
+    const mark = firstMarkRef.current;
+    if (scroll === null || mark === null) return;
+    handledRef.current = revealToken;
+    const top = mark.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+    scroll.scrollTop = Math.max(0, scroll.scrollTop + top - LANDING_TOP);
+  }, [revealToken, before, after]);
+
+  const parts = diffChars(before, after);
+  /** 第一块带颜色的字是第几块。整章一处没改（`before === after`）时是 -1，那时也没得滚。 */
+  const firstMark = parts.findIndex((part) => part.kind !== "same");
+
   return (
-    <div className="relative min-h-0 flex-1 overflow-y-auto bg-[#fffdf9]">
+    <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto bg-[#fffdf9]">
       <div className="mx-auto min-h-full max-w-[760px] px-14 pb-52 pt-7">
         <article
           aria-label="正文预览"
           className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a]"
         >
-          {diffChars(before, after).map((part, index) => (
-            <span key={index} className={markClass(part.kind)}>
+          {parts.map((part, index) => (
+            <span
+              key={index}
+              ref={index === firstMark ? firstMarkRef : undefined}
+              className={markClass(part.kind)}
+            >
               {part.text}
             </span>
           ))}

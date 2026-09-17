@@ -4514,6 +4514,16 @@ export function WriteSurface() {
       if (column === null || focused === null || !column.contains(focused)) {
         return;
       }
+      /*
+        live 正画着 diff：这一列里此刻没有一样东西是作者的稿子，⌘Z 撤的、⌘F 找的都是
+        提议改完的那一份。**判据只有 `session.liveLocked` 一个**（`liveMode.ts` 抬头写了
+        为什么只读不另立一份状态）。要改先应用 / 放弃，或者退出 live。
+
+        这一道非有不可：预览把正文那块整个换掉了，工具条和查找条也不画，可这个监听装在
+        `document` 上，光标落在预览那块字里照样够得着——撤销走的是同一摞快照
+        （`useDraftHistory`），真会把作者的稿子改掉。
+      */
+      if (session.liveLocked) return;
       const accel = (event.metaKey || event.ctrlKey) && !event.altKey;
       if (accel && (event.key === "f" || event.key === "F")) {
         event.preventDefault();
@@ -4539,7 +4549,7 @@ export function WriteSurface() {
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [finding, redo, undo]);
+  }, [finding, redo, undo, session.liveLocked]);
 
   /**
    * A package with no chapters has nothing to type into: the column below is
@@ -4643,8 +4653,20 @@ export function WriteSurface() {
     session.planWork,
     chapter.id,
   );
-  /** 这一章的名字正被改着。换章之后残留的那份不算（见 `titleEdit` 头上）。 */
-  const titleEditing = titleEdit !== null && titleEdit.chapterId === chapter.id;
+  /**
+   * 这一章的名字正被改着。换章之后残留的那份不算（见 `titleEdit` 头上）。
+   *
+   * **live 画着 diff 的时候一律不算**，而且这一句就是章标题这个写入口**唯一的**闸：
+   * 编辑框不画出来，改名那条路（`confirmChapterTitle` → `session.renameChapter`）就
+   * 一处也走不到——它只从框的 `onBlur` / Enter 上来。连点开的那颗按钮一起管住了：
+   * 按钮照旧点得下去，但点完这里仍是 `false`，框不出现。
+   *
+   * 之所以把闸放在这一句而不是放在 `confirmChapterTitle` 里：闸挡住「作者已经在改
+   * 了」这件事本身，比在他敲完之后把那次改名悄悄吞掉要诚实；也不必在两处各放一道
+   * ——两道等价的闸门谁都以为对方守着，拆掉一道时测试还是绿的。
+   */
+  const titleEditing =
+    titleEdit !== null && titleEdit.chapterId === chapter.id && !session.liveLocked;
   /** 框里印的字：动过就是作者敲的那串，没动过就是当前章名。 */
   const titleDraft = titleEdit?.draft ?? chapterName;
   /**
@@ -4993,7 +5015,13 @@ export function WriteSurface() {
         {previewing ? (
           // 整块换掉，不是盖一层——理由写在 `PreviewManuscript` 抬头里（输入法、
           // 节拍色带、以及「增」的那些字根本不在当前正文里）。
-          <PreviewManuscript before={text} after={preview.text} />
+          <PreviewManuscript
+            before={text}
+            after={preview.text}
+            // 「跳到那一处」：每亮一次这个号涨一格（`session.tsx` 的 `runLive`），所以
+            // 前进 / 后退回到同一条上也会重新滚一次。
+            revealToken={preview.requestId}
+          />
         ) : (
           <PlainTextManuscript
             chapterKey={chapter.id}
