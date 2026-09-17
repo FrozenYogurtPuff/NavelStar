@@ -381,6 +381,11 @@ export type Session = {
   versionsOpen: boolean;
   searchOpen: boolean;
   drafts: Record<string, string>;
+  /**
+   * 整章落地（`landChapterRows`）那一刻作者正好又在这一章上打过字的那几章：屏幕上留着的是作者那一份，
+   * 包里是落地那一份，两份不一样。创作页抬头据此说一句话（`WriteSurface`）。重新载入这本书之前一直在。
+   */
+  heldDrafts: Record<string, true>;
   planWork: Work;
   /**
    * 此刻 — which story time applies where the author is writing. Derived from
@@ -1515,6 +1520,16 @@ function SessionState({
     string | null | undefined
   >(undefined);
   const draftsRef = useRef<Record<string, string>>({});
+  /**
+   * 每一章在本地被动过几次：正文（`setDraftText`）与章纲（`setOutlineText`）各一本。**只增不减，只拿来比前后**。
+   *
+   * 读它的只有整章落地（`landChapterRows`）：请求发出去之前记一份，回包落地那一刻再比一次——变了，就是作者在往返
+   * 期间又在这一章上打过字，那一笔不许被落地清掉（CONTROL 2026-09-17 裁决的底线）。比字符串不够：打了又删回原样，
+   * 字符串一样，而那一笔改动照样还压在合并器里、会在落地之后发出去。
+   */
+  const textEditsRef = useRef<Record<string, number>>({});
+  const outlineEditsRef = useRef<Record<string, number>>({});
+  const [heldDrafts, setHeldDrafts] = useState<Record<string, true>>({});
   /**
    * Beats arrive already placed. The backend stores paragraph-aligned ranges
    * and the sample seed runs that conversion where it is written, so the read
@@ -3166,10 +3181,16 @@ function SessionState({
      * **一次写入动到三个槽**（卷章、节拍、计划节点），所以走 `queue.write` 而不是
      * 某一槽自己的 `write`（规格 2.5）。失败时三个槽一起回滚。
      *
-     * `chapterTimePoints` 与 `outlines` 那两层里这一章的那一条留着不动：前者的
+     * `chapterTimePoints` 与 `outlines` 那两层里这一章的那一条留着不动~~：前者的
      * `read()` 按活着的章现算，后者是覆盖层，两处都没有哪一行会去读一个已经不在
      * 章表里的 id。**这是一处零影响的残留，不是一处待补的清理**——顺手加一遍清除，
-     * 加的是一条谁也咬不动的代码。
+     * 加的是一条谁也咬不动的代码。~~（`drafts` 里这一章的正文草稿同样留着。）
+     *
+     * **「零影响」只在这一章永远不回来时成立，提议卡 S6 之后它会回来**：撤回一条「删章」把它原样复原，
+     * 这几层又有人读了——草稿盖在回包那份正文上面，章纲、钉同理（CONTROL 2026-09-17 在游离树核过：
+     * 回包与本地那份不一样时，屏幕上是删之前本地那一份）。清在复原落地那一步（`landChapterRows`），
+     * 不清在这里：删的这一笔要是失败回滚，章回到屏幕上，那几层得还在；而且落地那一步要的是「换成回包
+     * 那一份」，不是「删掉」——拆章、合章那几条路上这一章从来没删过，一样要换。
      */
     /**
      * 失败横条上这一句是「卷章 · X 删除失败」，X 孤零零一个词，旁边没有号可借；而
@@ -3401,6 +3422,12 @@ function SessionState({
     text: string,
   ) => {
     const slotKey = scope === "volume" ? "volumes" : "chapters";
+    if (scope === "chapter") {
+      outlineEditsRef.current = {
+        ...outlineEditsRef.current,
+        [targetId]: (outlineEditsRef.current[targetId] ?? 0) + 1,
+      };
+    }
     outlinesRef.current = {
       ...outlinesRef.current,
       [slotKey]: { ...outlinesRef.current[slotKey], [targetId]: text },
@@ -4281,6 +4308,88 @@ function SessionState({
       setTimelineNodeOverride(undefined);
   };
 
+  /** 请求发出去那一刻，各章在本地被动过几次（`textEditsRef` / `outlineEditsRef`）。整章落地拿它比前后。 */
+  type EditMarks = { text: Record<string, number>; outline: Record<string, number> };
+  const editMarks = (): EditMarks => ({
+    text: { ...textEditsRef.current },
+    outline: { ...outlineEditsRef.current },
+  });
+
+  /**
+   * **一章被服务端整个换掉之后，把回包那一份落到本地。** 撤回删章复原回来的章（提议卡 S6 修）用它；拆章 / 拆节拍的
+   * 采纳与撤回（S7）、合并（S8）都走它（CONTROL 2026-09-17 裁决）。
+   *
+   * 调它之前，调用方已经把回包里的章行放进 `chapters`、节拍放进 `beatsByChapter`——这里只管**盖在它们上面的那三层**：
+   *
+   * | 层 | 不清会怎样 |
+   * | --- | --- |
+   * | 正文草稿 `drafts` | 屏幕上的正文是 `drafts[id] ?? chapter.text`，删章前打过字这一格就在，盖住回包那份正文；作者再敲一个字，旧正文整份存回包里 |
+   * | 章纲覆盖 `outlines.chapters` | 同上，`planWork` 先读覆盖值 |
+   * | 钉的覆盖 `chapterTimePoints` | 同上 |
+   *
+   * 三层清掉之外，**写入链里这一章的已存值也换成回包那一份**（`amend`，只动这几章那一格）：不换的话，下一次不相干的
+   * 写失败回滚，章纲与钉照已存值放回——放回的是删章之前那一份；正文那一槽会把屏幕和已存值对不上的这一章重发一遍。
+   *
+   * **底线：请求发出去之后作者又在这一章上打的字，不许被这一步清掉**（`since` 是请求发出去那一刻记的一份）。
+   * 两条路里挑的是「保留并在这一章上说一句」，不是「交给现有的冲突路径」——这个项目没有保存冲突那一档
+   * （`WriteStatus` 头上：父设计 3.2，用户 2026-08-23 定），写入链对同一章后发的那一笔只会照发。所以：
+   *
+   * - 正文：往返期间打过字，`drafts` 这一格留着，这一章记进 `heldDrafts`，创作页抬头说屏幕上是作者那一份、没有存进包里；
+   * - 章纲：往返期间改过，覆盖值留着——合并器里那一笔会在落地之后照发，写进去的正是作者刚改的那一份，本来就对；
+   * - 钉：没有「作者往返期间改钉」这条路（本地改钉只有删时刻与撤回两处，都是写入链上排着的整笔），一律清。
+   *
+   * 已存值一律换成回包那一份：那是包里此刻真的有的东西，和屏幕上留不留作者那一份是两件事。
+   */
+  const landChapterRows = (
+    rows: readonly { id: string; text: string; outline: string; timePointId: string | null }[],
+    since: EditMarks,
+  ) => {
+    if (rows.length === 0) return;
+    const nextDrafts = { ...draftsRef.current };
+    const nextOutlineChapters = { ...outlinesRef.current.chapters };
+    const nextPins = { ...chapterTimePointsRef.current };
+    const held: string[] = [];
+    for (const row of rows) {
+      if ((textEditsRef.current[row.id] ?? 0) !== (since.text[row.id] ?? 0)) held.push(row.id);
+      else delete nextDrafts[row.id];
+      if ((outlineEditsRef.current[row.id] ?? 0) === (since.outline[row.id] ?? 0)) {
+        delete nextOutlineChapters[row.id];
+      }
+      delete nextPins[row.id];
+    }
+    draftsRef.current = nextDrafts;
+    setDrafts(nextDrafts);
+    outlinesRef.current = { ...outlinesRef.current, chapters: nextOutlineChapters };
+    setOutlines(outlinesRef.current);
+    chapterTimePointsRef.current = nextPins;
+    setChapterTimePoints(nextPins);
+    if (held.length > 0) {
+      setHeldDrafts((current) => ({
+        ...current,
+        ...Object.fromEntries(held.map((id) => [id, true as const])),
+      }));
+    }
+
+    chapterTextSlot.amend((confirmed) => ({
+      ...confirmed,
+      ...Object.fromEntries(
+        rows.map((row) => [
+          row.id,
+          { text: row.text, ranges: rangesOf(beatsByChapterRef.current[row.id] ?? []) },
+        ]),
+      ),
+    }));
+    outlineSlot.amend((confirmed) => {
+      const chapters = { ...confirmed.chapters };
+      for (const row of rows) delete chapters[row.id];
+      return { ...confirmed, chapters };
+    });
+    chapterTimePointSlot.amend((confirmed) => ({
+      ...confirmed,
+      ...Object.fromEntries(rows.map((row) => [row.id, row.timePointId])),
+    }));
+  };
+
   /**
    * 复原回来的整批放回作品，并推进各槽的已确认值（`restoreRemoved` 的 `confirm`）。
    * 章、节拍、引用那三段（删章 / 删节拍，提议卡 S6）各自的落法写在它们那一段上。
@@ -4290,7 +4399,7 @@ function SessionState({
    * `_restore_sibling_order`（`backend/tombstone.py`）重排：现在那一组按先后，在根原来的 `position` 处插回根，再从 0
    * 连续编号。时刻一层按上级，计划节点一层按「线 + 上级」。子树里别的那几层是整层一起回来的，位置照回包。
    */
-  const applyRestored = (rows: RestoredRows) => {
+  const applyRestored = (rows: RestoredRows, since: EditMarks) => {
     const timeIds = new Set(rows.timeNodes.map((node) => node.id));
     let nextTimeNodes: TimeNode[] = [
       ...timeNodesRef.current.filter((node) => !timeIds.has(node.id)),
@@ -4447,6 +4556,9 @@ function SessionState({
       concepts: nextConcepts.map(copyTensed),
       relations: nextRelations.map(copyTensed),
     });
+    // 复原回来的那几章整章落地：盖在上面的草稿、章纲覆盖、钉的覆盖清掉，已存值换成回包那一份（提议卡 S6 修）。
+    // 排在最后：节拍已经放进 `beatsByChapterRef`（已存正文那一格的范围要读它），钉那一槽上面整份 commit 过一次。
+    landChapterRows(rows.chapters, since);
   };
 
   /**
@@ -4459,6 +4571,8 @@ function SessionState({
    */
   const restoreRemoved = (itemId: string, onOutcome: (outcome: "restored" | "modified") => void) => {
     queue.flush();
+    // 冲刷之后、请求排进去之前记一份：落地那一刻比它，就知道作者在往返期间有没有又打过字（`landChapterRows`）。
+    const since = editMarks();
     let restored: RestoredRows | null = null;
     queue.write({
       send: async () => {
@@ -4473,7 +4587,7 @@ function SessionState({
       },
       confirm: () => {
         if (restored === null) return;
-        applyRestored(restored);
+        applyRestored(restored, since);
         onOutcome("restored");
       },
       describe: { scope: "变更清单", subject: "撤回", action: "update" },
@@ -4530,6 +4644,8 @@ function SessionState({
     setWritingRules(next.writingRules.map((rule) => ({ ...rule })));
     draftsRef.current = {};
     setDrafts({});
+    // 「屏幕上留着作者那一份」那几章：草稿刚整份丢掉了，屏幕上就是新包那一份，那句话不再成立。
+    setHeldDrafts({});
     beatsByChapterRef.current = Object.fromEntries(
       next.chapters.map((chapter) => [
         chapter.id,
@@ -4620,6 +4736,7 @@ function SessionState({
       versionsOpen,
       searchOpen,
       drafts,
+      heldDrafts,
       outlineTarget,
       planWork,
       nowTimeId,
@@ -4855,6 +4972,10 @@ function SessionState({
         );
         const previousText =
           draftsRef.current[targetChapterId] ?? chapter?.text ?? "";
+        textEditsRef.current = {
+          ...textEditsRef.current,
+          [targetChapterId]: (textEditsRef.current[targetChapterId] ?? 0) + 1,
+        };
         draftsRef.current = {
           ...draftsRef.current,
           [targetChapterId]: text,
@@ -5315,6 +5436,7 @@ function SessionState({
       versionsOpen,
       searchOpen,
       drafts,
+      heldDrafts,
       planWork,
       nowTimeId,
       planFocusId,

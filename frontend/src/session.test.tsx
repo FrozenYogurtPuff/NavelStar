@@ -1130,6 +1130,155 @@ describe("SessionProvider · 撤回：墓碑与复原", () => {
     expect(session().saveStatus).not.toBe("error");
   });
 
+  it("删章 · 撤回：复原之后屏幕上的正文、章纲、时刻钉就是复原回包里那一份", async () => {
+    /*
+     * 5174 上：在「青绫纸」末尾补一句、写一段章纲，等顶栏「已保存」，采纳一条「删掉青绫纸」再点「撤回」——回来的那一章
+     * 正文、章纲、钉的时刻是包里那一份，不是删之前这个窗口手上压着的那一份。
+     *
+     * 回包故意和本地压着的那一份**三样都不一样**（同一个包在另一个窗口里、删之前又改过这一章）：两份一样的话，本地
+     * 那层草稿 / 章纲覆盖盖不盖在回包上面，屏幕上看起来都对，这条测试就红不出来。
+     */
+    const doomed = work.chapters.find((chapter) => chapter.id === "c3");
+    if (doomed === undefined) throw new Error("fixture broken: 没有 c3");
+    const touches = (ref: TextRef) => ref.from.chapterId === "c3" || ref.to.chapterId === "c3";
+    const taken = work.nodes.flatMap((node) => node.textRefs.filter(touches).map((ref) => ref.id));
+    const sentText = `${doomed.text}\n\n作者删章之前补的一句。`;
+    const sentOutline = "作者删章之前写的章纲。";
+    const back = {
+      ...doomed,
+      text: "另一个窗口存进包里的正文。",
+      outline: "另一个窗口存进包里的章纲。",
+      timePointId: "t2",
+      beats: [],
+    };
+    // 回包说了算的三样，删前本地手上都不是这个值——否则下面那句「等于回包」什么都没证明。
+    expect([sentText, sentOutline, doomed.timePointId]).not.toContain(back.text);
+    expect([sentOutline, doomed.outline]).not.toContain(back.outline);
+    expect(doomed.timePointId).not.toBe(back.timePointId);
+
+    const spy = stub((url, method) => {
+      // 落地之后那一次「不相干的写失败」：给 c1 改名，服务端回 500，链整片回滚。
+      if (method === "PATCH" && url === "/api/chapters/c1") {
+        return { status: 500, body: { error: "http_500", detail: "boom" } };
+      }
+      if (method === "DELETE") {
+        const cleared = { textRefs: taken, beats: doomed.beats.map((beat) => beat.id) };
+        return { status: 200, body: { revision: 5, deleted: ["c3"], cleared, tombstoneId: "stone-c3" } };
+      }
+      if (url.endsWith("/delete-impact")) {
+        return { status: 200, body: { textRefs: taken.length, planNodes: 1, beats: doomed.beats.length, threads: 0 } };
+      }
+      if (url.endsWith("/restore-removed")) {
+        return { status: 200, body: { revision: 6, restored: { ...nothingRestored, chapters: [back] } } };
+      }
+      return { status: 200, body: { revision: 4 } };
+    });
+    const session = liveHeld(work);
+    const screen = () => {
+      const chapter = session().planWork.chapters.find((one) => one.id === "c3");
+      return {
+        text: session().drafts["c3"] ?? chapter?.text,
+        outline: chapter?.outline,
+        timePointId: chapter?.timePointId,
+      };
+    };
+
+    // 删章之前那一笔正文、那一段章纲都**已经发出去**、落定了。
+    act(() => session().setDraftText("c3", sentText));
+    act(() => session().setOutlineText("chapter", "c3", sentOutline));
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    const sent = traffic(spy);
+    expect(sent.find((call) => call.method === "PUT" && call.url === "/api/chapters/c3/text")?.body).toEqual({
+      text: sentText,
+    });
+    expect(sent.some((call) => call.method === "PUT" && call.url === "/api/chapters/c3/outline")).toBe(true);
+    expect(screen()).toEqual({ text: sentText, outline: sentOutline, timePointId: doomed.timePointId });
+
+    await act(async () => {
+      await session().deleteChapter("c3", () => true, { tombstone: true });
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(session().planWork.chapters.some((one) => one.id === "c3")).toBe(false);
+
+    const outcomes: string[] = [];
+    act(() => session().restoreRemoved("i1", (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    expect(screen()).toEqual({ text: back.text, outline: back.outline, timePointId: back.timePointId });
+    // 往返期间没人在这一章上打字：不记进「屏幕上留着作者那一份」。
+    expect(session().heldDrafts).toEqual({});
+
+    /*
+     * 写入链里这一章的已存值也换成了回包那一份：之后一次不相干的写失败整片回滚，章纲、钉照已存值放回——放回的
+     * 仍是回包那一份；正文那一槽拿屏幕和已存值对账，对得上，不会把这一章的正文再发一遍。
+     */
+    const sentBefore = traffic(spy).length;
+    act(() => session().renameChapter("c1", "改个名字"));
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(screen()).toEqual({ text: back.text, outline: back.outline, timePointId: back.timePointId });
+    expect(
+      traffic(spy)
+        .slice(sentBefore)
+        .filter((call) => call.url.startsWith("/api/chapters/c3")),
+    ).toEqual([]);
+  });
+
+  it("删章 · 撤回：往返期间在这一章上敲的字还在，不被复原落地清掉", async () => {
+    /*
+     * 5174 上**今天够不着**：删掉的那一章不在侧栏、没有正文可打。钉的是整章落地那一步（`landChapterRows`）的底线——
+     * 请求发出去之后作者在这一章上又打的字不许静默丢。拆章 / 合章那几条路上这一章一直在，作者真能在往返期间打字，
+     * 走的是同一个函数。
+     *
+     * 做法：复原请求发出去之后先压着回包不放，这时在这一章上打一句，再放回包。
+     */
+    const doomed = work.chapters.find((chapter) => chapter.id === "c3");
+    if (doomed === undefined) throw new Error("fixture broken: 没有 c3");
+    const withoutC3: Work = {
+      ...work,
+      chapters: work.chapters
+        .filter((chapter) => chapter.id !== "c3")
+        .map((chapter) =>
+          chapter.volumeId === doomed.volumeId && chapter.position > doomed.position
+            ? { ...chapter, position: chapter.position - 1 }
+            : chapter,
+        ),
+      nodes: work.nodes.map((node) => ({
+        ...node,
+        textRefs: node.textRefs.filter((ref) => ref.from.chapterId !== "c3" && ref.to.chapterId !== "c3"),
+      })),
+    };
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const body = url.endsWith("/restore-removed")
+        ? (await gate, { revision: 6, restored: { ...nothingRestored, chapters: [{ ...doomed, beats: [] }] } })
+        : { revision: 4 };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    });
+    vi.stubGlobal("fetch", spy);
+    const session = liveHeld(withoutC3);
+
+    const outcomes: string[] = [];
+    act(() => session().restoreRemoved("i1", (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(traffic(spy).some((call) => call.url.endsWith("/restore-removed"))).toBe(true));
+    const typed = "复原回包还没回来的时候打的一句。";
+    act(() => session().setDraftText("c3", typed));
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+
+    expect(session().drafts["c3"]).toBe(typed);
+    expect(session().heldDrafts).toEqual({ c3: true });
+    // 章本身照样落回来了：回包那一份在章表里，只是屏幕上盖着作者那一份。
+    expect(session().planWork.chapters.find((one) => one.id === "c3")?.text).toBe(doomed.text);
+  });
+
   it("删章 · 采纳时作者在确认框上按取消：回 false，一个 DELETE 都不发，本地一格不动", async () => {
     const spy = stub((url) =>
       url.endsWith("/delete-impact")

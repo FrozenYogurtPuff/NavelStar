@@ -139,6 +139,15 @@ export type Slot<T> = {
   patch: <M>(job: SlotPatchJob<T, M>) => void;
   /** 多片写入时，在 `confirm` 里自己推进这一槽的已确认值。 */
   commit: (next: T) => void;
+  /**
+   * 同 `commit`，但**拿着现在的已确认值改其中一格**。
+   *
+   * 给「整章落地」用（`session.tsx` 的 `landChapterRows`，提议卡 S6 修）：服务端把一章整个换掉之后，
+   * 这一章在已确认值里那一格要换成回包那一份，**别的章那几格一格不许动**。`commit` 做不到——调用方
+   * 手上没有已确认值，只能拿本地状态整份拼一个递进去，而本地状态里别的章可能压着还没发出去的字，
+   * 拼进去就等于替那几个字打了「已经进包」的包票，下一次回滚照着它放，那几个字就不会重发。
+   */
+  amend: (change: (confirmed: T) => T) => void;
 };
 
 /**
@@ -754,6 +763,9 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
       patch: slotPatch,
       commit: (next: T) => {
         state.confirmed = next;
+      },
+      amend: (change: (confirmed: T) => T) => {
+        state.confirmed = change(state.confirmed);
       },
     };
   };

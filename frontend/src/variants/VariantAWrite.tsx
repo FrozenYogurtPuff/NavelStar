@@ -4861,6 +4861,17 @@ export function WriteSurface() {
               </button>
             </div>
           ) : null}
+          {/*
+            整章落地那一刻作者正好又在这一章上打过字（`session.tsx` 的 `landChapterRows`）：屏幕上留着的是作者那一份，
+            包里是落地的那一份。不说出来，作者会以为屏幕上的就是包里的。和上面两支不互斥，所以单独一行。
+          */}
+          {session.heldDrafts[chapter.id] === true && (
+            <div role="status" className={STATUS_ROW}>
+              <Glyph name="write" className="text-[#b87819]" />
+              <strong className="font-medium text-[#69543a]">这一章刚被整章换过，你那时又打了字</strong>
+              <span>屏幕上是你打的那一份，和包里的不一样。要留的字先复制出来，重新打开这本书就是包里那一份。</span>
+            </div>
+          )}
         </header>
         {/*
           正文上头那条编辑按钮条。**预览的时候整条不画**——那一屏的正文是提议改完的
