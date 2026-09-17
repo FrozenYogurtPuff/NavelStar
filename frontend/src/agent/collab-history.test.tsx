@@ -5,7 +5,7 @@ import { StrictMode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView, ChangeStatus } from "../api/writes";
 import { work } from "../fixture";
-import { SessionProvider } from "../session";
+import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
@@ -156,6 +156,30 @@ function openWrite(source: Work = work) {
       <VariantA />
     </SessionProvider>,
   );
+}
+
+/**
+ * 创作页 + 一个能读到 `Session` 的探针。
+ *
+ * 「列表上打了一半的字」那一条要用：它得在点「＋ 新对话」**之前**读到手上那枚草稿 id，而那枚 id 屏幕上
+ * 哪儿都没写着——还没建的那条对话不进目录、也还没发过任何请求。
+ */
+function openWriteWithSession(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+      <Probe />
+    </SessionProvider>,
+  );
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
 }
 
 function sidebar() {
@@ -1533,6 +1557,51 @@ describe("空对话（⑤-3d）", () => {
     expect(within(livePane()).getByRole("region", { name: "上下文" })).toBeVisible();
     // 在这个界面里再点一次「＋ 新对话」什么都不发生（作者原话）——它本来就是空的，按不下去。
     expect(within(sidebar()).getByRole("button", { name: "＋ 新对话" })).toBeDisabled();
+  });
+
+  it("空对话 · 列表上打了一半的字：点「＋ 新对话」不许把它清掉", async () => {
+    /*
+      ⑤-3d 的后半截：**手上本来就是一条还没建的草稿时，「＋ 新对话」一枚都不换。**
+
+      作者会走的正是这条路：打开停在列表上 → 底下框里打了半句 → 点「＋ 新对话」。重铸一枚草稿等于换
+      `CollabThread` 的 `key`（输入框住在 `PinnedThread` 里，框里的字是它的 `draft`），那半句话会跟着重挂
+      一起没掉，而屏幕上什么都没变——看着就像这一下把字吃了。这也正是作者那句「在这个界面里再点『＋ 新
+      对话』什么都不发生」。
+
+      **只加测试，产品代码一个字没改**：`onNew` 里那道 `if (pinnedThreadId !== null)` 是 `6c59b47` 就写下的，
+      但没有一条判据守着它——把它拆成无条件重铸，协作栏四份测试当时全绿（CONTROL 2026-09-17 核过）。
+    */
+    const sent = stubBackend();
+    const session = openWriteWithSession();
+    goToChapter("青绫纸");
+    await openHistory();
+
+    // 列表上手里是一枚**还没建**的草稿：一条都没钉（⑤-3d：目录里一行都不多），草稿那一枚在。
+    expect(session().threadPin).toBeNull();
+    const draft = session().draftThread?.threadId;
+    if (draft === undefined) throw new Error("列表上手里没有那枚草稿");
+
+    fireEvent.change(composer(), { target: { value: "打了一半的这句话" } });
+
+    fireEvent.click(newThreadInIndex());
+
+    // 进了那条还没建的新对话，框里还是那段字。
+    expectLive();
+    expect(composer()).toHaveValue("打了一半的这句话");
+
+    /*
+      再发出去：落在**点之前那一枚**草稿上。
+
+      两句缺一不可——只断「字还在」的话，换一枚 id 但把字搬过去照样绿，而那已经是另一条对话了；只断 id
+      的话，字没了也照样绿。
+    */
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    const runs = chatRuns(sent);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].headers["x-agent-thread-id"]).toBe(draft);
   });
 });
 
