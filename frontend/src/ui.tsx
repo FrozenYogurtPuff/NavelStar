@@ -87,6 +87,20 @@ const drawnGlyphs: Record<string, ReactNode> = {
       </g>
     </svg>
   ),
+  /*
+   * 协作栏「过程」里「想了想」那一步（`agent/CollabRound.tsx` 的 `ThinkingStep`）。作者 2026-09-18：「想了想可以加个 thought bubble
+   * 的 icon」。字符里没有单色的思考气泡（💭 是彩色 emoji，和同一列的 ≡ ▤ ✦ 不是一家），所以画：一个横着的椭圆泡（描边，粗细同
+   * `world`），左下方拖两颗由大到小的圆点（实心——描边的小圆在 12px 里糊成一个点，同 `aiWrite` 的小星）。
+   */
+  thought: (
+    <svg viewBox="0 0 16 16" fill="none" className="h-[1em] w-[1em]">
+      <ellipse cx="9.4" cy="5.9" rx="6.2" ry="4.5" stroke="currentColor" strokeWidth="1.3" />
+      <g fill="currentColor">
+        <circle cx="4.2" cy="11.9" r="1.4" />
+        <circle cx="1.5" cy="14.8" r="0.9" />
+      </g>
+    </svg>
+  ),
   world: (
     <svg
       viewBox="0 0 16 16"

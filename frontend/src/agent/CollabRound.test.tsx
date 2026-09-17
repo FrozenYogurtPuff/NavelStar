@@ -204,6 +204,74 @@ describe("一轮 · 两个页签", () => {
   });
 });
 
+/*
+ * 作者 2026-09-18：「读取的文字 preview 可以与想一想的文字 preview 对齐，也就是和 icon 位置对齐。现在没有对齐有割裂感。想了想可以
+ * 加个 thought bubble 的 icon。」
+ *
+ * 屏幕上的左边缘对不对齐要量（在真浏览器里量的：思考预览 / 读取预览 / 读取记号三个 left 相等），这里守的是**结构**——两种步骤的
+ * 预览挂在同一格（序号右边那一列本身），标题各在自己的抬头里；这一层塌了，量出来的数一定跟着塌。
+ */
+describe("一轮 · 每一步两列（作者 2026-09-18）", () => {
+  /** 这一步的两格：右边那一列、抬头。 */
+  function partsOf(step: HTMLElement) {
+    const body = step.querySelector("[data-step-body]") as HTMLElement;
+    return {
+      body,
+      head: body.querySelector(":scope > [data-step-head]") as HTMLElement,
+      preview: body.querySelector(":scope > [data-step-preview]") as HTMLElement,
+    };
+  }
+
+  function stepsOnScreen() {
+    // 读到了东西的那一次：底下才有描述可看（空手而归的那一次没有预览，见「提议那一步不写描述」）。
+    const read = tool("t-read", "read_chapter", { chapter_id: "c1" }, {
+      result: JSON.stringify({ found: true, chapter_id: "c1", chapter_title: "第一章 入司", paragraphs: ["沈砚入司的那个晚上没有月亮。"] }),
+    });
+    renderRound(makeRound([thinking("先看看第三章"), call(read), text("答")]));
+    fireEvent.click(processTab());
+    return {
+      thinking: screen.getByText("想了想").closest("li") as HTMLElement,
+      tool: document.querySelector('[data-step="t-read"]') as HTMLElement,
+      context: screen.getByText("带上了这一轮的材料").closest("li") as HTMLElement,
+    };
+  }
+
+  it("「想了想」也有记号，和别的步骤同一种抬头（思考气泡，画出来的不是 emoji）", () => {
+    const { thinking: step } = stepsOnScreen();
+    const { head } = partsOf(step);
+    const mark = head.querySelector(':scope > [aria-hidden="true"]') as HTMLElement;
+    expect(mark).not.toBeNull();
+    // 画出来的：不是字符、更不是 emoji（`ui.tsx` 的 `drawnGlyphs`）。
+    expect(mark.querySelector("svg")).not.toBeNull();
+    expect(mark.textContent).toBe("");
+    // 「想了想」在标题那一格里（记号右边），不再自己占着记号那一列。
+    expect(head.contains(screen.getByText("想了想"))).toBe(true);
+  });
+
+  it("三种步骤的预览都挂在序号右边那一列本身，不挂在标题那一格里", () => {
+    const screenSteps = stepsOnScreen();
+    for (const [name, step] of Object.entries(screenSteps)) {
+      const { body, head, preview } = partsOf(step);
+      expect(head, `${name} 的抬头`).not.toBeNull();
+      // 预览是那一列的直接孩子（`:scope >` 取的），所以左边缘和抬头一样从记号那一列开始。
+      expect(preview, `${name} 的预览`).not.toBeNull();
+      expect(preview.parentElement).toBe(body);
+      // 而且不在抬头里：在抬头里就等于缩进了一个记号宽，那正是作者说的「割裂感」。
+      expect(head.contains(preview)).toBe(false);
+    }
+  });
+
+  it("记号和标题在抬头里并排，标题这一格让出记号的宽", () => {
+    const { tool, thinking: think } = stepsOnScreen();
+    for (const step of [tool, think]) {
+      const { head } = partsOf(step);
+      const [mark, title] = [...head.children] as HTMLElement[];
+      expect(mark.getAttribute("aria-hidden")).toBe("true");
+      expect(title.className).toContain("flex-1");
+    }
+  });
+});
+
 describe("一轮 · 过程里的一步", () => {
   it("工具一次一行：人话摘要；没找到的、记入清单的各带一句", () => {
     renderRound(makeRound([call(READ_CHAPTER), call(MISSED_CARD), call(PROPOSAL), text("答")]));
@@ -520,6 +588,149 @@ describe("一轮 · 回复", () => {
   it("读不出来的那一轮明说，不画成一片空白", () => {
     renderRound(makeRound([call(READ_CHAPTER)], { answerUnavailable: true }));
     expect(screen.getByText(/这一轮的回答读不出来/)).toBeInTheDocument();
+  });
+});
+
+/*
+ * 作者 2026-09-18：「过程·X 步中，提议改 的部分点击可以联动回复，跳转回到回复中的提议 card。」反方向（「参考了」→「过程」里那一步）
+ * 本来就有。
+ *
+ * 落点按 **itemId** 认，不按标题、不按第几张：一轮里提了几次就有几张卡，按第几张找的话，两张卡的顺序一变就跳错人。所以下面每一条都
+ * 摆两张不同提议的卡，点的是**第二张**那一步——按第几张找的写法在这里当场红。
+ */
+describe("一轮 · 过程里点提议，跳回「回复」里那张卡（作者 2026-09-18）", () => {
+  const PROPOSAL_2 = tool(
+    "t-prop2",
+    "propose_text_change",
+    { chapter_id: "c3", anchored_text: "灯灭了", new_text: "灯还亮着", rationale: "上一段刚点的灯" },
+    { proposedItemId: "item-7" },
+  );
+  /** 卡本身长什么样这里不关心（那是 `ChangeListPanel` 的事），只要它挂在那个 id 的落点里。 */
+  const CARD = (itemId: string) => <p>清单卡 · {itemId}</p>;
+
+  /** 每张提议卡的位置：文档序第 i 张在 400 + 500i；滚动区顶端在 100。`scrollIntoPane` 把落点放在顶端下方 80。 */
+  const landingFor = (index: number) => 400 + 500 * index - 100 - 80;
+
+  function mountInPane(round: Round) {
+    const animated: HTMLElement[] = [];
+    const animate = vi.fn(function (this: HTMLElement) {
+      animated.push(this);
+    });
+    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, writable: true, value: animate });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.dataset.testid === "pane") return { top: 100 } as DOMRect;
+      if (this.dataset.proposedItemId !== undefined) {
+        const cards = [...document.querySelectorAll<HTMLElement>("[data-proposed-item-id]")];
+        return { top: 400 + 500 * cards.indexOf(this) } as DOMRect;
+      }
+      return { top: 0 } as DOMRect;
+    };
+    render(
+      <div data-testid="pane" style={{ overflowY: "auto" }}>
+        <CollabRound round={round} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} renderProposedItem={CARD} />
+      </div>,
+    );
+    const pane = screen.getByTestId("pane");
+    let scrollTop = 0;
+    const writes: number[] = [];
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+        writes.push(value);
+      },
+    });
+    return { writes, animated };
+  }
+
+  afterEach(() => {
+    Reflect.deleteProperty(HTMLElement.prototype, "animate");
+    Reflect.deleteProperty(HTMLElement.prototype, "getBoundingClientRect");
+  });
+
+  const twoProposals = () =>
+    makeRound([text("先说一句。"), call(PROPOSAL), call(READ_CHAPTER), call(PROPOSAL_2), text("再说一句。")], {
+      contextText: null,
+    });
+
+  /** 「提议…」那一步的那颗按钮。 */
+  const proposalStep = (toolId: string) =>
+    within(document.querySelector(`[data-step="${toolId}"]`) as HTMLElement).getByRole("button");
+
+  it("点第二条提议那一步：切回「回复」，滚到 itemId 对得上的那张卡，闪一下", () => {
+    const { writes, animated } = mountInPane(twoProposals());
+    fireEvent.click(processTab());
+    fireEvent.click(proposalStep("t-prop2"));
+
+    expect(replyTab()).toHaveAttribute("aria-selected", "true");
+    // 第二张卡（item-7），不是第一张：按第几张找的写法落在 220。
+    expect(writes[0]).toBe(landingFor(1));
+    expect(animated[0]?.dataset.proposedItemId).toBe("item-7");
+    // 卡就在屏幕上，落点是它外面那一层。
+    expect(screen.getByText("清单卡 · item-7")).toBeInTheDocument();
+    expect(animated[0]?.contains(screen.getByText("清单卡 · item-7"))).toBe(true);
+  });
+
+  it("点第一条提议那一步：落在第一张卡上（同一条守卫的另一半）", () => {
+    const { writes, animated } = mountInPane(twoProposals());
+    fireEvent.click(processTab());
+    fireEvent.click(proposalStep("t-prop"));
+
+    expect(writes[0]).toBe(landingFor(0));
+    expect(animated[0]?.dataset.proposedItemId).toBe("item-9");
+  });
+
+  it("同一条提议在这一轮里出现两次：跳第一张", () => {
+    const { writes } = mountInPane(
+      makeRound([call(PROPOSAL), call({ ...PROPOSAL, id: "t-prop-again" }), text("答")], { contextText: null }),
+    );
+    fireEvent.click(processTab());
+    fireEvent.click(proposalStep("t-prop-again"));
+    expect(writes[0]).toBe(landingFor(0));
+  });
+
+  it("那一步是原生按钮：Tab 到得了，Enter / 空格就是点；读屏听得出按下去会发生什么", () => {
+    mountInPane(twoProposals());
+    fireEvent.click(processTab());
+    const step = proposalStep("t-prop2");
+    expect(step.tagName).toBe("BUTTON");
+    expect(step).toHaveAttribute("type", "button");
+    // 没被 tabIndex={-1} 挡在 Tab 序之外。
+    expect(step.tabIndex).toBe(0);
+    step.focus();
+    expect(document.activeElement).toBe(step);
+    expect(step.getAttribute("aria-label")).toMatch(/^看回复里的这条提议：/);
+  });
+
+  it("不是提议的那一步点了什么都不动：不切页签、不滚", () => {
+    const { writes } = mountInPane(twoProposals());
+    fireEvent.click(processTab());
+    const read = document.querySelector('[data-step="t-read"]') as HTMLElement;
+    expect(within(read).queryByRole("button")).toBeNull();
+    fireEvent.click(read);
+    expect(processTab()).toHaveAttribute("aria-selected", "true");
+    expect(writes).toEqual([]);
+  });
+
+  it("不画卡那一路（历史）：提议那一步不是按钮，点了也不切页签", () => {
+    render(<CollabRound round={twoProposals()} ordinal={2} nowTimeId="t3" lookups={LOOKUPS} />);
+    fireEvent.click(processTab());
+    const step = document.querySelector('[data-step="t-prop2"]') as HTMLElement;
+    expect(within(step).queryByRole("button")).toBeNull();
+    fireEvent.click(step);
+    expect(processTab()).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("作者自己点页签就撤掉这次跳转：回「过程」再回「回复」，不会又被拽回那张卡", () => {
+    const { writes } = mountInPane(twoProposals());
+    fireEvent.click(processTab());
+    fireEvent.click(proposalStep("t-prop2"));
+    expect(writes).toHaveLength(1);
+
+    fireEvent.click(processTab());
+    fireEvent.click(replyTab());
+    expect(writes).toHaveLength(1);
   });
 });
 

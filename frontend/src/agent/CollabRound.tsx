@@ -136,6 +136,11 @@ export function CollabRound({
   const [tab, setTab] = useState<RoundTab>("reply");
   /** 「参考了」点中的那一步（工具调用 id）。切到「过程」、滚到它、高亮它。 */
   const [focusedTool, setFocusedTool] = useState<string | null>(null);
+  /**
+   * 「过程」里点中的那条提议（作者 2026-09-18）：切到「回复」、滚到那张卡、闪一下。`token` 每点一次换一个，同一条连点两次也滚得动。
+   * 作者自己点页签就撤掉——不然从「过程」点回「回复」，又被拽回一张早先点过的卡。
+   */
+  const [proposalRequest, setProposalRequest] = useState<{ itemId: string; token: number } | null>(null);
   const shellRef = useRef<HTMLElement>(null);
 
   const steps = roundSteps(round);
@@ -175,6 +180,14 @@ export function CollabRound({
     return () => cancelAnimationFrame(frame);
   }, [tab, focusedTool]);
 
+  // 提议卡的 id 在整个侧栏里唯一，但这里只在这张卡里找：点的是这一轮的步骤，落点就该是这一轮「回复」里的那张。
+  useEffect(() => {
+    if (tab !== "reply" || proposalRequest === null) return;
+    const shell = shellRef.current;
+    if (shell === null) return;
+    return revealProposedItem(shell, proposalRequest.itemId) ?? undefined;
+  }, [tab, proposalRequest]);
+
   const showProcess = hasProcess && tab === "process";
 
   return (
@@ -196,18 +209,42 @@ export function CollabRound({
         sources={sources}
         onPick={(toolId) => {
           if (!hasProcess) return;
+          setProposalRequest(null);
           setTab("process");
           setFocusedTool(toolId);
         }}
       />
-      {hasProcess && <RoundTabs tab={tab} steps={steps.length} onTab={setTab} />}
+      {hasProcess && (
+        <RoundTabs
+          tab={tab}
+          steps={steps.length}
+          onTab={(next) => {
+            setProposalRequest(null);
+            setTab(next);
+          }}
+        />
+      )}
       <div className="mt-2.5">
         {/*
           ~~「本轮明细」挪到了「过程」页签底部（D13）~~——作者 2026-09-15 第 2 条把那一块删了（D61）：这一轮带上的材料是
           「过程」第 1 步，每次读取读到的内容写在那一步底下。
         */}
         {showProcess ? (
-          <ProcessList steps={steps} focusedToolId={focusedTool} nowTimeId={nowTimeId} lookups={lookups} />
+          <ProcessList
+            steps={steps}
+            focusedToolId={focusedTool}
+            nowTimeId={nowTimeId}
+            lookups={lookups}
+            // 卡不画（没传 `renderProposedItem`）就没有落点，那一步也就不做成能点的。
+            onRevealProposal={
+              renderProposedItem === undefined
+                ? undefined
+                : (itemId) => {
+                    setTab("reply");
+                    setProposalRequest((was) => ({ itemId, token: (was?.token ?? 0) + 1 }));
+                  }
+            }
+          />
         ) : (
           <Reply round={round} renderProposedItem={renderProposedItem} failure={failure} onRetry={onRetry} />
         )}
@@ -382,8 +419,15 @@ function Reply({
           /*
             作者 2026-09-09 实测第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片」。卡挂在回复里它提出的
             那个位置，不点任何东西就看得见；一轮里提了几次就画几张。
+
+            `data-proposed-item-id`：按提议 id 找这张卡的锚点（`revealProposedItem`）。`rounded-xl` 同卡本身的圆角——闪的那一圈光晕
+            画在这一层上。
           */
-          <div key={segment.tool.id} className="my-2.5">
+          <div
+            key={segment.tool.id}
+            data-proposed-item-id={segment.tool.proposedItemId}
+            className="my-2.5 rounded-xl"
+          >
             {renderProposedItem(segment.tool.proposedItemId)}
           </div>
         ) : null,
@@ -425,17 +469,26 @@ function FailedReply({ failure, onRetry }: { failure: ChatFailure; onRetry: (() 
  * 按发生序的步骤清单：第 1 步是这一轮带上的材料（有清单时，D61），思考一步「想了想」，工具一次一行（记号 + 人话摘要，底下
  * 一行读到的内容）。每一步标 `data-fold-block`：它里面的收起回到这一步的开头（D59）。工具那一行带 `data-step`（工具调用
  * 的 id）；「参考了」点中的那一行高亮，并标 `aria-current="step"`。
+ *
+ * **每一步两列**：序号一列，右边一列（`data-step-body`）里先是「记号 + 标题」那一行（`StepHead`），底下是预览 / 描述。预览
+ * 挂在右边那一列本身上，不挂在标题那一格里——所以不管哪种步骤，预览的左边缘都和**记号**对齐（作者 2026-09-18：「读取的文字
+ * preview 可以与想一想的文字 preview 对齐，也就是和 icon 位置对齐」）。~~工具步骤的预览缩在标题那一格、「想了想」没有记号、
+ * 预览从记号那一列开始~~：两种预览差一个记号宽，作者说「有割裂感」。
+ *
+ * `onRevealProposal`：记入了提议的那一步点一下，跳回「回复」里那张卡。不传 = 那一步不能点。
  */
 function ProcessList({
   steps,
   focusedToolId,
   nowTimeId,
   lookups,
+  onRevealProposal,
 }: {
   steps: readonly ProcessStep[];
   focusedToolId: string | null;
   nowTimeId: string | null;
   lookups: RoundLookups;
+  onRevealProposal: ((itemId: string) => void) | undefined;
 }) {
   return (
     <ol className="space-y-1 border-l border-[#e4dbd0] pb-1 pl-2">
@@ -456,13 +509,20 @@ function ProcessList({
             <span className="mt-[2px] w-4 shrink-0 text-right text-[11px] tabular-nums text-[#c7bcb0]">
               {index + 1}
             </span>
-            {step.kind === "thinking" ? (
-              <ThinkingStep texts={step.texts} />
-            ) : step.kind === "context" ? (
-              <ContextStep text={step.text} />
-            ) : (
-              <ToolStep tool={step.tool} nowTimeId={nowTimeId} lookups={lookups} />
-            )}
+            <div data-step-body="" className="min-w-0 flex-1 text-[12px] leading-5">
+              {step.kind === "thinking" ? (
+                <ThinkingStep texts={step.texts} />
+              ) : step.kind === "context" ? (
+                <ContextStep text={step.text} />
+              ) : (
+                <ToolStep
+                  tool={step.tool}
+                  nowTimeId={nowTimeId}
+                  lookups={lookups}
+                  onRevealProposal={onRevealProposal}
+                />
+              )}
+            </div>
           </li>
         );
       })}
@@ -531,7 +591,8 @@ function FoldText({
   };
 
   return (
-    <div ref={foldRef}>
+    // `data-step-preview`：一步底下的那一块（思考正文或描述）。「预览挂在右边那一列本身上」那条判据按它取。
+    <div ref={foldRef} data-step-preview="">
       <div
         ref={bodyRef}
         data-step-description={marked ? "" : undefined}
@@ -577,16 +638,63 @@ function FoldText({
   );
 }
 
+/** 步骤记号的尺寸与颜色：同一列里每一种步骤都是这一份。 */
+const STEP_GLYPH_CLASS = "mt-[3px] w-3.5 shrink-0 justify-center text-[12px] text-[#b08a55]";
+
+/**
+ * 一步的抬头：记号 + 标题。标题那一格让出记号的宽，底下的预览不在这里（见 `ProcessList` 头上「每一步两列」）。
+ *
+ * `onActivate`：这一行能点（提议那一步）。整行做成一颗按钮——记号也在按钮里，点得到的面大一点；原生按钮，Tab 到得了、
+ * Enter / 空格就是点。`label` 是读屏听到的名字。
+ */
+function StepHead({
+  glyph,
+  onActivate,
+  label,
+  children,
+}: {
+  glyph: string;
+  onActivate?: () => void;
+  label?: string;
+  children: ReactNode;
+}) {
+  const mark = <Glyph name={glyph} className={STEP_GLYPH_CLASS} />;
+  if (onActivate === undefined) {
+    return (
+      <div data-step-head="" className="flex items-start gap-2">
+        {mark}
+        <div className="min-w-0 flex-1">{children}</div>
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      data-step-head=""
+      aria-label={label}
+      onClick={onActivate}
+      className="group flex w-full cursor-pointer items-start gap-2 rounded-sm text-left"
+    >
+      {mark}
+      <span className="min-w-0 flex-1">{children}</span>
+    </button>
+  );
+}
+
 /**
  * 一步思考（作者 2026-09-14）：「「想了想」三个字单起一行，思考内容从下面开始。」正文 5 行截住，见 `FoldText`。
+ * 抬头带一个思考气泡记号（作者 2026-09-18：「想了想可以加个 thought bubble 的 icon」），「想了想」三个字和「读取」等标题
+ * 同一列；正文和别的步骤的预览同一列（和记号对齐）。
  *
  * 思考正文也走 markdown：模型在思考里列点、打粗体和在回答里一样多，那边渲染这边不渲染，同一段文字换个位置就换了
  * 个长相。
  */
 function ThinkingStep({ texts }: { texts: readonly string[] }) {
   return (
-    <div className="min-w-0 flex-1 text-[12px] leading-5">
-      <div className="text-[#8c8176]">想了想</div>
+    <>
+      <StepHead glyph="thought">
+        <div className="text-[#8c8176]">想了想</div>
+      </StepHead>
       <FoldText measureKey={texts.join("\n\n")} className="text-[#a0958a]">
         <div className="space-y-1">
           {texts.map((text, index) => (
@@ -594,7 +702,7 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
           ))}
         </div>
       </FoldText>
-    </div>
+    </>
   );
 }
 
@@ -606,13 +714,12 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
 function ContextStep({ text }: { text: string }) {
   return (
     <>
-      <Glyph name="filter" className="mt-[3px] w-3.5 shrink-0 justify-center text-[12px] text-[#b08a55]" />
-      <div className="min-w-0 flex-1 text-[12px] leading-5">
+      <StepHead glyph="filter">
         <div className="text-[#75695f]">带上了这一轮的材料</div>
-        <FoldText measureKey={text} className="whitespace-pre-wrap text-[#a0958a]" marked>
-          {text}
-        </FoldText>
-      </div>
+      </StepHead>
+      <FoldText measureKey={text} className="whitespace-pre-wrap text-[#a0958a]" marked>
+        {text}
+      </FoldText>
     </>
   );
 }
@@ -652,10 +759,12 @@ function ToolStep({
   tool,
   nowTimeId,
   lookups,
+  onRevealProposal,
 }: {
   tool: ToolTrace;
   nowTimeId: string | null;
   lookups: RoundLookups;
+  onRevealProposal: ((itemId: string) => void) | undefined;
 }) {
   const summary = toolSummary(
     tool.name,
@@ -669,25 +778,74 @@ function ToolStep({
   );
   // 这一次读到了什么（D61，作者 2026-09-15 第 2 条）：摘要那一行底下再开一行。英文原名只留在提示里（`title`），不上屏。
   const description = stepDescription(tool.name, tool.result);
+  const line = summary ?? toolDisplayName(tool.name);
+  /*
+    记入了提议的那一步点一下，跳回「回复」里那张卡（作者 2026-09-18：「提议改的部分点击可以联动回复，跳转回到回复中的提议 card」）。
+    反方向（「参考了」→「过程」里那一步）早就有。
+  */
+  const itemId = tool.proposedItemId;
+  const reveal = itemId !== null && onRevealProposal !== undefined ? () => onRevealProposal(itemId) : undefined;
   return (
     <>
-      <Glyph
-        name={glyphFor(tool.name)}
-        className="mt-[3px] w-3.5 shrink-0 justify-center text-[12px] text-[#b08a55]"
-      />
-      <div className="min-w-0 flex-1 text-[12px] leading-5">
-        <span title={tool.name} className="block break-words text-[#75695f]">
-          {summary ?? toolDisplayName(tool.name)}
+      <StepHead glyph={glyphFor(tool.name)} onActivate={reveal} label={`看回复里的这条提议：${line}`}>
+        <span
+          title={tool.name}
+          className={`block break-words text-[#75695f] ${
+            reveal === undefined ? "" : "underline-offset-2 transition group-hover:text-[#8b5716] group-hover:underline"
+          }`}
+        >
+          {line}
           {tool.missed && <span className="text-[#b3a89c]"> · 没找到</span>}
           {tool.proposedItemId !== null && <span className="text-[#b3a89c]"> · 记入清单</span>}
         </span>
-        {description !== null && (
-          <FoldText measureKey={description} className="whitespace-pre-wrap text-[#a0958a]" marked>
-            {description}
-          </FoldText>
-        )}
-      </div>
+      </StepHead>
+      {description !== null && (
+        <FoldText measureKey={description} className="whitespace-pre-wrap text-[#a0958a]" marked>
+          {description}
+        </FoldText>
+      )}
     </>
+  );
+}
+
+/**
+ * 按提议 id 找到那张提议卡（`Reply` 里带 `data-proposed-item-id` 的那一层）、滚过去、闪一圈光晕。
+ *
+ * 「过程」里点提议那一步用它；以后 live mode「点主界面的改动 → 侧栏定位到那张卡」也用它——所以找卡、滚、闪收在这一处，不写死在
+ * 某一次点击里。`root` 是在哪一片里找：一轮自己的卡传这一轮，整条侧栏传侧栏。
+ *
+ * - **按 id 认，不按标题、不按第几张**：标题会重名，第几张随一轮里提了几次而变。同一条在 `root` 里出现两次（同一个 id 的段）取
+ *   文档序第一张。按属性值比，不拼选择器：id 里带引号之类的字符，拼出来的选择器当场抛错。
+ * - 滚动走 `scrollIntoPane`（同「参考了」那一处），下一帧排版定了再校一次：切页签这一拍卡上面的东西还没量完，落点会窜。
+ *
+ * 返回：找不到 → `null`（什么都不动）；找到 → 撤掉「下一帧再校」的函数，挂到 effect 的清理上。
+ */
+export function revealProposedItem(root: ParentNode, itemId: string): (() => void) | null {
+  const card = [...root.querySelectorAll<HTMLElement>("[data-proposed-item-id]")].find(
+    (element) => element.dataset.proposedItemId === itemId,
+  );
+  if (card === undefined) return null;
+  scrollIntoPane(card);
+  flashRing(card);
+  if (typeof requestAnimationFrame !== "function") return () => {};
+  const frame = requestAnimationFrame(() => scrollIntoPane(card));
+  return () => cancelAnimationFrame(frame);
+}
+
+/**
+ * 落地之后闪一下，让眼睛找到那张卡。同导航条的 `flash`（`JumpRail.tsx`）走 Web Animations、不走定时器，放完什么都不留；
+ * 不同的是闪**一圈光晕**（`box-shadow`）而不是底色：提议卡自己铺着不透明的底色，外面这一层的底色闪了也被盖住，看不见。
+ * 颜色取「参考了」点中那一步的描边色，停一小会儿再淡掉。
+ */
+function flashRing(element: HTMLElement) {
+  if (typeof element.animate !== "function") return;
+  element.animate(
+    [
+      { boxShadow: "0 0 0 3px rgba(232, 207, 159, 1)", offset: 0 },
+      { boxShadow: "0 0 0 3px rgba(232, 207, 159, 1)", offset: 0.3 },
+      { boxShadow: "0 0 0 3px rgba(232, 207, 159, 0)", offset: 1 },
+    ],
+    { duration: 1200, easing: "ease-out" },
   );
 }
 
