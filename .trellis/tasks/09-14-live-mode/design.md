@@ -33,8 +33,14 @@ type LiveSessionState =
   | { kind: "ordinary"; reason: "disabled" | "exited" | "settled" }
   | { kind: "showing"; itemId: string; target: LiveTarget; since: number; highlightKey: string }
   | { kind: "waiting"; itemId: string; target: LiveTarget; queuedAt: number }
-  | { kind: "locked"; itemId: string; target: LiveTarget; since: number };
+  | ~~{ kind: "locked"; itemId: string; target: LiveTarget; since: number }~~;
 ```
+
+> **2026-09-18 CONTROL 定：四态合成三态（`ordinary / waiting / showing`），`locked` 那一支删掉。**
+> 「锁定」由 `showing` 派生：画着 diff 就该锁住作品，两者不可能分家（prd「显示 diff 的内容不能打字」）。
+> 留着它就是留一个能自己漂的状态——两处代码分别改写 `showing` 和 `locked`，迟早出现「画着 diff 却能打字」（作者的字写进一份没落盘的稿子里）或者「什么都没画却改不了字」（作者只会当成卡死）。L1 落地成 `liveIsLocked(state) === (liveKind(state) === "showing")`（`frontend/src/liveMode.ts`）。
+>
+> 同理，三态本身在 L1 里也**不存进状态**，由 `liveKind()` 从队列与「正在亮的是第几条」算出来：存一份就要维护一份，而它没有自己的信息。这一支联合体描述的是界面看到的形状，不是 reducer 里的存法。
 
 作者定稿：只有一个全局持久化开关，设置页和协作栏是两个入口。点「退出」就是关闭该开关；刷新、换章、下一轮都保持 ordinary，直到作者在任一处手动打开。旧稿“全局默认 + session 退出覆盖”~~不采用~~（CONTROL 初稿，因刷新后状态会丢且与作者“仍是普通模式”冲突）。
 

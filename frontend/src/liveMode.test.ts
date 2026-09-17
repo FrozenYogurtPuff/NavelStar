@@ -1,0 +1,466 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import {
+  liveInit,
+  liveIsLocked,
+  liveKind,
+  liveReduce,
+  liveShowing,
+  liveUnlocatableCount,
+  liveUnseenCount,
+  type LiveEffect,
+  type LiveEvent,
+  type LiveState,
+} from "./liveMode";
+
+/**
+ * Live mode 的排队规则（L1）。
+ *
+ * 这一层只管「哪一条什么时候亮」，所以目标在这里是一块不透明的东西——测试里故意
+ * 用一个和九个界面都不像的形状，免得哪天有人在这一层按 `page` 分支。
+ */
+type Spot = { where: string };
+
+const t0 = 1_000_000;
+
+/**
+ * 故意写死 5000，不写 `LIVE_MIN_DWELL_MS`。
+ *
+ * 判据要是从被测的那个常数算出来的，把它改成 4999 时这些时刻会跟着一起挪，测试
+ * 照样绿——那就等于没守。这里的 5000 是作者那句「可能约5秒」，改常数就该红。
+ */
+const DWELL = 5000;
+
+function drive(
+  events: LiveEvent<Spot>[],
+  start: LiveState<Spot> = liveInit<Spot>(true),
+): { state: LiveState<Spot>; effects: LiveEffect<Spot>[] } {
+  let state = start;
+  const effects: LiveEffect<Spot>[] = [];
+  for (const event of events) {
+    const step = liveReduce(state, event);
+    state = step.state;
+    effects.push(...step.effects);
+  }
+  return { state, effects };
+}
+
+function revealed(effects: LiveEffect<Spot>[]): string[] {
+  return effects.flatMap((effect) =>
+    effect.kind === "reveal" ? [effect.itemId] : [],
+  );
+}
+
+function wakes(effects: LiveEffect<Spot>[]): number[] {
+  return effects.flatMap((effect) =>
+    effect.kind === "wake" ? [effect.atMs] : [],
+  );
+}
+
+function proposed(itemId: string, now: number, where = itemId): LiveEvent<Spot> {
+  return { kind: "proposed", itemId, target: { where }, now };
+}
+
+describe("live mode · 一条到了就亮", () => {
+  it("第一条可定位的提议立刻亮，后面的排队", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 1000),
+    ]);
+
+    expect(revealed(effects)).toEqual(["a"]);
+    expect(liveKind(state)).toBe("showing");
+    expect(liveShowing(state)?.itemId).toBe("a");
+    // b 排着，胶囊上就是「还有 1 处没看」。
+    expect(liveUnseenCount(state)).toBe(1);
+  });
+
+  it("不同 itemId 按产生顺序排，不按谁先被看到", () => {
+    const { state } = drive([
+      proposed("b", t0),
+      proposed("a", t0 + 10),
+      proposed("c", t0 + 20),
+    ]);
+
+    expect(state.queue.map((item) => item.itemId)).toEqual(["b", "a", "c"]);
+  });
+
+  it("画着 diff 就锁住作品；没画就不锁", () => {
+    const idle = liveInit<Spot>(true);
+    expect(liveIsLocked(idle)).toBe(false);
+
+    const { state } = drive([proposed("a", t0)]);
+    expect(liveIsLocked(state)).toBe(true);
+  });
+});
+
+describe("live mode · 每处至少停约 5 秒", () => {
+  it("没到 5 秒不跳，只是约好那一刻再来", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 1000),
+      { kind: "tick", now: t0 + DWELL - 1 },
+    ]);
+
+    // 变异点：LIVE_MIN_DWELL_MS 改成 0，b 在 t0+1000 到达时就亮了；改成 4999，
+    // 它会在这一拍亮。两种都让下面这句红。
+    expect(revealed(effects)).toEqual(["a"]);
+    expect(liveShowing(state)?.itemId).toBe("a");
+    expect(wakes(effects)).toContain(t0 + DWELL);
+  });
+
+  it("到了 5 秒跳下一条", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 1000),
+      { kind: "tick", now: t0 + DWELL },
+    ]);
+
+    // 变异点：LIVE_MIN_DWELL_MS 改成 5001，这一刻就跳不过去。
+    expect(revealed(effects)).toEqual(["a", "b"]);
+    expect(liveShowing(state)?.itemId).toBe("b");
+    expect(liveUnseenCount(state)).toBe(0);
+  });
+
+  it("停留从「这一处亮起来」算，不从它到达算", () => {
+    // a 亮在 t0，b 是 t0+4000 才到的：b 该在 t0+5000 亮，不是 t0+9000。
+    const { effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 4000),
+      { kind: "tick", now: t0 + DWELL },
+    ]);
+
+    expect(revealed(effects)).toEqual(["a", "b"]);
+  });
+
+  it("安静下来也不会把队列忘在半路：亮一条就先约好下一次醒来", () => {
+    const { effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 1000),
+      proposed("c", t0 + 2000),
+      { kind: "tick", now: t0 + DWELL },
+    ]);
+
+    // 跳到 b 的那一刻 c 已经排在后面了，这一次 wake 是 b 亮起来时自己排的：
+    // 不然接下来一个事件都没有，c 就停在队列里再也不亮。
+    expect(revealed(effects)).toEqual(["a", "b"]);
+    expect(wakes(effects)).toContain(t0 + DWELL * 2);
+  });
+});
+
+describe("live mode · 同一条提议又更新了", () => {
+  it("合并到原来那一条上，不排第二次，并记下「这一处变了」", () => {
+    const { state, effects } = drive([
+      proposed("a", t0, "第一版"),
+      proposed("a", t0 + 200, "长出来的第二版"),
+    ]);
+
+    // 变异点：删掉按 itemId 的去重，这里会变成两条、亮两次。
+    expect(state.queue.map((item) => item.itemId)).toEqual(["a"]);
+    expect(state.queue[0].target).toEqual({ where: "长出来的第二版" });
+    expect(state.queue[0].changedAt).toBe(t0 + 200);
+    expect(revealed(effects)).toEqual(["a"]);
+    expect(effects).toContainEqual({ kind: "highlight", itemId: "a" });
+  });
+
+  it("更新不重置已经停过的时间", () => {
+    const { effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 1000),
+      proposed("a", t0 + 2000, "又长了一截"),
+      { kind: "tick", now: t0 + DWELL },
+    ]);
+
+    // a 在 t0+2000 变过，但 b 照旧在 t0+5000 亮：作者已经看了 5 秒了。
+    expect(revealed(effects)).toEqual(["a", "b"]);
+  });
+
+  it("排在后面的那一条更新了，不闪当前这一处", () => {
+    const { effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      proposed("b", t0 + 200, "b 的第二版"),
+    ]);
+
+    expect(effects.filter((effect) => effect.kind === "highlight")).toEqual([]);
+  });
+});
+
+describe("live mode · 作者应用 / 放弃了这一条", () => {
+  it("处理完就放行下一条，不再等满 5 秒", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "settled", itemId: "a", now: t0 + 500 },
+    ]);
+
+    expect(revealed(effects)).toEqual(["a", "b"]);
+    expect(liveShowing(state)?.itemId).toBe("b");
+  });
+
+  it("处理的是队列里还没看的那一条，就只是把它划掉", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "settled", itemId: "b", now: t0 + 500 },
+    ]);
+
+    // 当前这一处没被动，5 秒也照旧要停满。
+    expect(revealed(effects)).toEqual(["a"]);
+    expect(liveShowing(state)?.itemId).toBe("a");
+    // b 已经处理过了，不该再算进「还有 N 处没看」。
+    expect(liveUnseenCount(state)).toBe(0);
+  });
+
+  it("处理完最后一条就回普通模式", () => {
+    const { state } = drive([
+      proposed("a", t0),
+      { kind: "settled", itemId: "a", now: t0 + 500 },
+    ]);
+
+    expect(liveKind(state)).toBe("ordinary");
+    expect(liveIsLocked(state)).toBe(false);
+  });
+});
+
+describe("live mode · 作者自己点了前进 / 后退", () => {
+  it("本轮不再自动跳，新到的照样排队并数得出来", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "stepped", delta: 1, now: t0 + 200 },
+      proposed("c", t0 + 300),
+      proposed("d", t0 + 400),
+      // 停留早就过了：还自动跳的话，这一拍就会把 c 亮出来。
+      { kind: "tick", now: t0 + 20_000 },
+    ]);
+
+    // 变异点：advance 里去掉 state.manual 这一闸，这里会多出 "c"。
+    expect(revealed(effects)).toEqual(["a", "b"]);
+    expect(state.manual).toBe(true);
+    expect(liveUnseenCount(state)).toBe(2);
+  });
+
+  it("前进 / 后退自己还是走同一条亮的路", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "stepped", delta: 1, now: t0 + 200 },
+      { kind: "stepped", delta: -1, now: t0 + 300 },
+    ]);
+
+    expect(revealed(effects)).toEqual(["a", "b", "a"]);
+    expect(liveShowing(state)?.itemId).toBe("a");
+    // 回头看一遍不会把 b 变回「没看过」。
+    expect(liveUnseenCount(state)).toBe(0);
+  });
+
+  it("已经在头 / 尾时按下去不乱跳，但一样算作者接管了本轮", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      { kind: "stepped", delta: -1, now: t0 + 100 },
+    ]);
+
+    expect(revealed(effects)).toEqual(["a"]);
+    expect(liveShowing(state)?.itemId).toBe("a");
+    expect(state.manual).toBe(true);
+  });
+
+  it("前进跳过已经处理掉的那一条", () => {
+    const { state } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      proposed("c", t0 + 200),
+      { kind: "settled", itemId: "b", now: t0 + 300 },
+      { kind: "stepped", delta: 1, now: t0 + 400 },
+    ]);
+
+    expect(liveShowing(state)?.itemId).toBe("c");
+  });
+
+  it("下一轮开始恢复自动跳", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      { kind: "stepped", delta: 1, now: t0 + 100 },
+      { kind: "round", now: t0 + 1000 },
+      proposed("b", t0 + 20_000),
+    ]);
+
+    expect(state.manual).toBe(false);
+    expect(revealed(effects)).toEqual(["a", "b"]);
+    expect(liveUnseenCount(state)).toBe(0);
+  });
+});
+
+describe("live mode · 退出", () => {
+  it("退出清空队列，diff 收掉、锁也解开", () => {
+    const { state } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "exit", now: t0 + 200 },
+    ]);
+
+    expect(state.queue).toEqual([]);
+    expect(liveKind(state)).toBe("ordinary");
+    expect(liveIsLocked(state)).toBe(false);
+    expect(liveUnseenCount(state)).toBe(0);
+  });
+
+  it("退出之后新到的提议不再自动亮，也不排队", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      { kind: "exit", now: t0 + 200 },
+      proposed("b", t0 + 300),
+      { kind: "tick", now: t0 + 20_000 },
+    ]);
+
+    // 变异点：把退出后的状态当成「开着」，这里会多出 "b"。
+    expect(revealed(effects)).toEqual(["a"]);
+    expect(state.queue).toEqual([]);
+    expect(liveKind(state)).toBe("ordinary");
+  });
+
+  it("没退出的时候，同样这一条是会亮的", () => {
+    const { effects } = drive([proposed("a", t0), proposed("b", t0 + 20_000)]);
+
+    expect(revealed(effects)).toEqual(["a", "b"]);
+  });
+
+  it("重新打开是从头开始，不接着上一次那一队", () => {
+    const { state } = drive([
+      proposed("a", t0),
+      { kind: "exit", now: t0 + 200 },
+      { kind: "enable", now: t0 + 300 },
+    ]);
+
+    expect(state.enabled).toBe(true);
+    expect(state.queue).toEqual([]);
+    expect(liveKind(state)).toBe("ordinary");
+  });
+});
+
+describe("live mode · 普通模式", () => {
+  it("关着的时候什么都不亮", () => {
+    const { state, effects } = drive(
+      [
+        proposed("a", t0),
+        proposed("b", t0 + 100),
+        { kind: "tick", now: t0 + 20_000 },
+      ],
+      liveInit<Spot>(false),
+    );
+
+    expect(effects).toEqual([]);
+    expect(state.queue).toEqual([]);
+    expect(liveKind(state)).toBe("ordinary");
+    expect(liveIsLocked(state)).toBe(false);
+  });
+
+  it("作者在侧栏点一条，照旧亮出来，也照旧锁住", () => {
+    const { state, effects } = drive(
+      [{ kind: "picked", itemId: "a", target: { where: "正文" }, now: t0 }],
+      liveInit<Spot>(false),
+    );
+
+    expect(revealed(effects)).toEqual(["a"]);
+    expect(liveShowing(state)?.itemId).toBe("a");
+    expect(liveIsLocked(state)).toBe(true);
+    // 单条预览：点开一条不等于把自动那一队打开了。
+    expect(state.enabled).toBe(false);
+  });
+
+  it("普通模式下再点一条，换成新的那一条，不攒成一队", () => {
+    const { state } = drive(
+      [
+        { kind: "picked", itemId: "a", target: { where: "正文" }, now: t0 },
+        { kind: "picked", itemId: "b", target: { where: "章树" }, now: t0 + 10 },
+      ],
+      liveInit<Spot>(false),
+    );
+
+    expect(state.queue.map((item) => item.itemId)).toEqual(["b"]);
+    expect(liveShowing(state)?.itemId).toBe("b");
+  });
+
+  it("live 里点侧栏的卡，亮的是队列里原来那一条", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "picked", itemId: "b", target: { where: "b" }, now: t0 + 200 },
+    ]);
+
+    expect(revealed(effects)).toEqual(["a", "b"]);
+    expect(state.queue.map((item) => item.itemId)).toEqual(["a", "b"]);
+    expect(liveUnseenCount(state)).toBe(0);
+  });
+});
+
+describe("live mode · 定位不住的那些", () => {
+  it("不进亮的那一队，不画假 diff，单独数出来", () => {
+    const { state, effects } = drive([
+      { kind: "proposed", itemId: "a", target: null, now: t0 },
+      { kind: "tick", now: t0 + 20_000 },
+    ]);
+
+    // 变异点：让定位不住的也进队列，这里会亮出一条没有落点的 diff。
+    expect(effects).toEqual([]);
+    expect(state.queue).toEqual([]);
+    expect(liveUnlocatableCount(state)).toBe(1);
+    expect(liveUnseenCount(state)).toBe(0);
+    expect(liveKind(state)).toBe("ordinary");
+  });
+
+  it("同一条重复报定位不住，只算一处", () => {
+    const { state } = drive([
+      { kind: "proposed", itemId: "a", target: null, now: t0 },
+      { kind: "proposed", itemId: "a", target: null, now: t0 + 100 },
+    ]);
+
+    expect(liveUnlocatableCount(state)).toBe(1);
+  });
+
+  it("后来定得住了就照常排队亮起来，不再算在「侧栏里看」那一格", () => {
+    const { state, effects } = drive([
+      { kind: "proposed", itemId: "a", target: null, now: t0 },
+      proposed("a", t0 + 100),
+    ]);
+
+    expect(revealed(effects)).toEqual(["a"]);
+    expect(liveUnlocatableCount(state)).toBe(0);
+    expect(liveUnseenCount(state)).toBe(0);
+  });
+
+  it("定位不住的那一条，作者点它也不亮", () => {
+    const { state, effects } = drive([
+      { kind: "picked", itemId: "a", target: null, now: t0 },
+    ]);
+
+    expect(effects).toEqual([]);
+    expect(liveUnlocatableCount(state)).toBe(1);
+    expect(liveKind(state)).toBe("ordinary");
+  });
+});
+
+/**
+ * 这一层是纯的：不碰 react、不碰 DOM、不碰 session / api，也不读钟。
+ *
+ * 判据不是「有一条关于纯函数的断言」，是「在 `liveMode.ts` 里 import 一次 react，
+ * 或者写一次 `Date.now()`，这条必须红」。规矩跨九个界面，谁往这里接一个组件或一
+ * 个定时器，它就又变回九份说法里的一份。
+ */
+describe("live mode · 排队规则这一层是纯的", () => {
+  const source = readFileSync(join(__dirname, "liveMode.ts"), "utf8");
+
+  it("模块里一个 import 都没有", () => {
+    // 扫空了下面那一句就恒真：先确认真的读到了那份源码。
+    expect(source).toContain("LIVE_MIN_DWELL_MS");
+
+    expect(source.match(/^\s*import\s/gm)).toBeNull();
+  });
+
+  it("不读钟、不起定时器", () => {
+    expect(source).not.toMatch(/Date\.now|performance\.now|new Date\b/);
+    expect(source).not.toMatch(/setTimeout|setInterval|requestAnimationFrame/);
+  });
+});

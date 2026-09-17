@@ -1,0 +1,382 @@
+/**
+ * Live mode 的排队规则：哪一条提议什么时候亮、亮多久、什么时候不再自动跳。
+ *
+ * 作者要的是：AI 每出一条提议，主界面就跳过去，在原内容上画红删绿增；一轮里多条
+ * 严格按产生顺序逐条来，每处至少停约 5 秒；作者自己点过前进 / 后退之后，本轮就别
+ * 再抢他的屏幕了，新到的排着队、告诉他「还有 N 处没看」，下一轮再恢复自动跳。
+ *
+ * ## 为什么是一份纯函数
+ *
+ * 这些规矩每一条都跨页面：正文、章树、节拍、时间轴、设定卡……九个界面，谁都可能是
+ * 下一条提议的落点。规矩要是散在各个界面里，「停够 5 秒没有」就会有九份说法，而这
+ * 九份迟早各自漂走。所以判断全在这里做一次，界面只拿结果去画。
+ *
+ * 也因此这里**不读钟**：`now` 一律由事件带进来。定时器、rAF、滚动、导航都在外面，
+ * 这里只说「该做什么」（`LiveEffect`）。测试里量不出真实的 5 秒——jsdom 里几次
+ * `fireEvent` 落在同一毫秒上——钟从外面注入，5 秒这条规矩才断得出来。
+ *
+ * ## 三态，不是四态
+ *
+ * `design.md` §3.1 原本写了 `ordinary / waiting / showing / locked` 四态。这里合成
+ * 三态：**「锁定」由「正在亮着」派生**（画着 diff 就该锁住作品，两者不可能分家），
+ * 少一个能自己漂的状态——四态里 `showing` 与 `locked` 一旦被两处代码分别改写，就会
+ * 出现「画着 diff 却能打字」或者「什么都没画却改不了字」，后者作者只会当成卡死。
+ *
+ * 同理，三态本身也不存进状态里，由 `liveKind()` 从队列和「正在亮的是第几条」算出来：
+ * 存一份就得维护一份，而它没有任何自己的信息。
+ *
+ * ## 队列一律按 itemId
+ *
+ * 去重、排序、合并全按 `itemId`。不按标题——同一条提议改着改着标题就变了；不按数组
+ * 下标——队列中途会插人。同一条又来一次（内容长出来了）合并到原来那一条上，不排第二
+ * 次，只记一笔 `changedAt` 供界面高亮「这一处变了」。
+ *
+ * 定位不住的（`target` 算不出来）不进队列、不亮、不画假 diff，单独记在 `unlocatable`
+ * 里，界面照现有的话说「有 N 处在侧栏里看」。
+ */
+
+/**
+ * 每一处至少停这么久。
+ *
+ * 作者原话是「可能约5秒」。它只管跳转节流——不约束写入，也不当作「这一条已经看过」
+ * 的判据：作者盯着看了十秒还是扫一眼就走，这里都不知道，也不该猜。
+ */
+export const LIVE_MIN_DWELL_MS = 5000;
+
+/**
+ * 队列里的一条。
+ *
+ * `target` 在这一层是不透明的：这里只管排队，落到哪一页哪一段是 L2 的 `LiveTarget`
+ * 的事。泛型而不是 `unknown`，是为了让宿主把自己的目标类型原样带出去。
+ */
+export type LiveQueued<T> = {
+  itemId: string;
+  target: T;
+  arrivedAt: number;
+  /** 同一条又来一次的时刻；没更新过是 null。界面据此高亮「这一处变了」。 */
+  changedAt: number | null;
+  /** 第一次亮起来的时刻；没亮过是 null。「还有 N 处没看」数的就是这些。 */
+  revealedAt: number | null;
+  /** 作者已经应用 / 放弃了这一条：它不再有 diff 可画，跳转时跳过去。 */
+  settled: boolean;
+};
+
+export type LiveState<T> = {
+  /** 全局开关。点「退出」就是关掉它；持久化是 L9 的事，这一层只吃这个值。 */
+  enabled: boolean;
+  /** 本轮的提议，按产生顺序。 */
+  queue: readonly LiveQueued<T>[];
+  /** 正在亮着的是队列里的第几条；没有就是 -1。 */
+  showing: number;
+  /** 那一条是什么时候亮的——最短停留从这里算。 */
+  shownAt: number;
+  /** 作者点过前进 / 后退：本轮不再自动跳，新到的照样排队。 */
+  manual: boolean;
+  /** 定位不住的提议，按 itemId 记一次。 */
+  unlocatable: readonly string[];
+};
+
+export type LiveEvent<T> =
+  /** 作者在设置页或协作栏把 live mode 打开：从头开始，不继承上一次的队列。 */
+  | { kind: "enable"; now: number }
+  /** 作者点「退出」：清空队列，关掉开关。 */
+  | { kind: "exit"; now: number }
+  /** AI 出了一条提议。`target` 为 null = 定位不住。 */
+  | { kind: "proposed"; itemId: string; target: T | null; now: number }
+  /** 作者在侧栏点了某一条（普通模式下的单条预览走的也是这条路）。 */
+  | { kind: "picked"; itemId: string; target: T | null; now: number }
+  /** 作者点了胶囊上的前进 / 后退。 */
+  | { kind: "stepped"; delta: 1 | -1; now: number }
+  /** 作者应用 / 放弃了这一条。 */
+  | { kind: "settled"; itemId: string; now: number }
+  /** 新一轮 AI 回答开始：恢复自动跳。 */
+  | { kind: "round"; now: number }
+  /** 外面约好的那一刻到了。 */
+  | { kind: "tick"; now: number };
+
+/**
+ * 该做什么。
+ *
+ * 只有这三样：跳过去画（`reveal`）、原地闪一下（`highlight`）、到点再叫我一次
+ * （`wake`）。收起 overlay、解锁正文这些不在这里——它们是从状态渲染出来的，不是
+ * 一次动作；写成效果就会有第二份真相。
+ */
+export type LiveEffect<T> =
+  | { kind: "reveal"; itemId: string; target: T }
+  | { kind: "highlight"; itemId: string }
+  | { kind: "wake"; atMs: number };
+
+export type LiveStep<T> = {
+  state: LiveState<T>;
+  effects: LiveEffect<T>[];
+};
+
+export type LiveKind = "ordinary" | "waiting" | "showing";
+
+export function liveInit<T>(enabled: boolean): LiveState<T> {
+  return {
+    enabled,
+    queue: [],
+    showing: -1,
+    shownAt: Number.NEGATIVE_INFINITY,
+    manual: false,
+    unlocatable: [],
+  };
+}
+
+export function liveReduce<T>(
+  state: LiveState<T>,
+  event: LiveEvent<T>,
+): LiveStep<T> {
+  const effects: LiveEffect<T>[] = [];
+  switch (event.kind) {
+    case "enable":
+      // 重新打开是从头开始：上一次退出时手上那一队提议，作者已经用脚投过票了。
+      return { state: state.enabled ? state : liveInit<T>(true), effects };
+
+    case "exit":
+      return { state: liveInit<T>(false), effects };
+
+    case "round":
+      // 只把「本轮别自动跳」放掉。队列不清：没看过的提议还是没看过，清掉等于
+      // 悄悄把它们从作者眼前拿走，而侧栏里它们还待处理着。
+      return { state: state.manual ? { ...state, manual: false } : state, effects };
+
+    case "proposed": {
+      // 退出之后新到的提议不再自动亮，也不排队——普通模式没有这条队。
+      if (!state.enabled) return { state, effects };
+      if (event.target === null) {
+        return { state: markUnlocatable(state, event.itemId), effects };
+      }
+      const at = indexOfItem(state.queue, event.itemId);
+      let next: LiveState<T>;
+      if (at < 0) {
+        next = {
+          ...state,
+          queue: [
+            ...state.queue,
+            {
+              itemId: event.itemId,
+              target: event.target,
+              arrivedAt: event.now,
+              changedAt: null,
+              revealedAt: null,
+              settled: false,
+            },
+          ],
+          unlocatable: dropId(state.unlocatable, event.itemId),
+        };
+      } else {
+        // 同一条又来一次：合到原来那一条上，不排第二次，位置也不动。
+        next = {
+          ...state,
+          queue: replaceAt(state.queue, at, {
+            ...state.queue[at],
+            target: event.target,
+            changedAt: event.now,
+          }),
+          unlocatable: dropId(state.unlocatable, event.itemId),
+        };
+        if (at === state.showing) {
+          effects.push({ kind: "highlight", itemId: event.itemId });
+        }
+      }
+      return { state: advance(next, event.now, effects), effects };
+    }
+
+    case "picked": {
+      if (event.target === null) {
+        return { state: markUnlocatable(state, event.itemId), effects };
+      }
+      // 普通模式下这就是「单条预览」：队列里只留作者点的这一条。
+      if (!state.enabled) {
+        const only: LiveQueued<T> = {
+          itemId: event.itemId,
+          target: event.target,
+          arrivedAt: event.now,
+          changedAt: null,
+          revealedAt: null,
+          settled: false,
+        };
+        const seeded: LiveState<T> = {
+          ...state,
+          queue: [only],
+          showing: -1,
+          unlocatable: dropId(state.unlocatable, event.itemId),
+        };
+        return { state: reveal(seeded, 0, event.now, effects), effects };
+      }
+      const at = indexOfItem(state.queue, event.itemId);
+      if (at < 0) {
+        const appended: LiveState<T> = {
+          ...state,
+          queue: [
+            ...state.queue,
+            {
+              itemId: event.itemId,
+              target: event.target,
+              arrivedAt: event.now,
+              changedAt: null,
+              revealedAt: null,
+              settled: false,
+            },
+          ],
+          unlocatable: dropId(state.unlocatable, event.itemId),
+        };
+        return {
+          state: reveal(appended, appended.queue.length - 1, event.now, effects),
+          effects,
+        };
+      }
+      const refreshed: LiveState<T> = {
+        ...state,
+        queue: replaceAt(state.queue, at, {
+          ...state.queue[at],
+          target: event.target,
+        }),
+        unlocatable: dropId(state.unlocatable, event.itemId),
+      };
+      return { state: reveal(refreshed, at, event.now, effects), effects };
+    }
+
+    case "stepped": {
+      // 按下去就算作者接管了本轮——哪怕这一下没地方可去（已经在头 / 尾）。
+      const taken: LiveState<T> = { ...state, manual: true };
+      const to = neighbour(taken.queue, taken.showing, event.delta);
+      if (to < 0) return { state: taken, effects };
+      return { state: reveal(taken, to, event.now, effects), effects };
+    }
+
+    case "settled": {
+      const at = indexOfItem(state.queue, event.itemId);
+      if (at < 0 || state.queue[at].settled) return { state, effects };
+      const marked: LiveState<T> = {
+        ...state,
+        queue: replaceAt(state.queue, at, { ...state.queue[at], settled: true }),
+        // 作者已经处理完这一条了，最短停留没有再拦下一条的理由。
+        showing: at === state.showing ? -1 : state.showing,
+      };
+      return { state: advance(marked, event.now, effects), effects };
+    }
+
+    case "tick":
+      return { state: advance(state, event.now, effects), effects };
+  }
+}
+
+/** 三态：由队列和「正在亮的是第几条」算出来，不另存一份。 */
+export function liveKind<T>(state: LiveState<T>): LiveKind {
+  if (state.showing >= 0) return "showing";
+  if (state.enabled && firstUnseen(state.queue) >= 0) return "waiting";
+  return "ordinary";
+}
+
+/** 画着 diff 就锁住作品：要改字，先应用 / 放弃，或者退出。 */
+export function liveIsLocked<T>(state: LiveState<T>): boolean {
+  return liveKind(state) === "showing";
+}
+
+export function liveShowing<T>(state: LiveState<T>): LiveQueued<T> | null {
+  return state.showing >= 0 ? state.queue[state.showing] : null;
+}
+
+/** 胶囊上那句「还有 N 处没看」。 */
+export function liveUnseenCount<T>(state: LiveState<T>): number {
+  return state.queue.filter((item) => !item.settled && item.revealedAt === null)
+    .length;
+}
+
+/** 「有 N 处在侧栏里看」：定位不住、主界面画不出来的。 */
+export function liveUnlocatableCount<T>(state: LiveState<T>): number {
+  return state.unlocatable.length;
+}
+
+/**
+ * 轮到下一条了吗。
+ *
+ * 三道闸，顺序就是作者的三条规矩：退出了不跳；作者接管了本轮不跳；当前这一处没停
+ * 够 `LIVE_MIN_DWELL_MS` 不跳（只约一次醒来）。当前这一条已经被应用 / 放弃时不算
+ * 「正在看」，最短停留自然也不拦它。
+ */
+function advance<T>(
+  state: LiveState<T>,
+  now: number,
+  effects: LiveEffect<T>[],
+): LiveState<T> {
+  if (!state.enabled || state.manual) return state;
+  const next = firstUnseen(state.queue);
+  if (next < 0) return state;
+  const current = state.showing >= 0 ? state.queue[state.showing] : null;
+  if (current && !current.settled) {
+    const until = state.shownAt + LIVE_MIN_DWELL_MS;
+    if (now < until) {
+      effects.push({ kind: "wake", atMs: until });
+      return state;
+    }
+  }
+  return reveal(state, next, now, effects);
+}
+
+function reveal<T>(
+  state: LiveState<T>,
+  index: number,
+  now: number,
+  effects: LiveEffect<T>[],
+): LiveState<T> {
+  const item = state.queue[index];
+  const queue = replaceAt(state.queue, index, {
+    ...item,
+    // 回头再看一遍不改「第一次看到」那个时刻：它是「没看过」的判据，不是滚动位置。
+    revealedAt: item.revealedAt ?? now,
+  });
+  effects.push({ kind: "reveal", itemId: item.itemId, target: item.target });
+  const next: LiveState<T> = { ...state, queue, showing: index, shownAt: now };
+  // 后面还排着没看的，就先约一次醒来：不然安静到没有新事件时，队列会停在这里。
+  if (next.enabled && !next.manual && firstUnseen(queue) >= 0) {
+    effects.push({ kind: "wake", atMs: now + LIVE_MIN_DWELL_MS });
+  }
+  return next;
+}
+
+function markUnlocatable<T>(state: LiveState<T>, itemId: string): LiveState<T> {
+  if (state.unlocatable.includes(itemId)) return state;
+  return { ...state, unlocatable: [...state.unlocatable, itemId] };
+}
+
+function firstUnseen<T>(queue: readonly LiveQueued<T>[]): number {
+  return queue.findIndex((item) => !item.settled && item.revealedAt === null);
+}
+
+/** 前进 / 后退落在哪一条：跳过已处理的；`showing` 是 -1 时当作在队首之前。 */
+function neighbour<T>(
+  queue: readonly LiveQueued<T>[],
+  showing: number,
+  delta: 1 | -1,
+): number {
+  for (let at = showing + delta; at >= 0 && at < queue.length; at += delta) {
+    if (!queue[at].settled) return at;
+  }
+  return -1;
+}
+
+function indexOfItem<T>(
+  queue: readonly LiveQueued<T>[],
+  itemId: string,
+): number {
+  return queue.findIndex((item) => item.itemId === itemId);
+}
+
+function replaceAt<T>(
+  queue: readonly LiveQueued<T>[],
+  index: number,
+  item: LiveQueued<T>,
+): readonly LiveQueued<T>[] {
+  return queue.map((each, at) => (at === index ? item : each));
+}
+
+function dropId(
+  ids: readonly string[],
+  itemId: string,
+): readonly string[] {
+  return ids.includes(itemId) ? ids.filter((each) => each !== itemId) : ids;
+}
