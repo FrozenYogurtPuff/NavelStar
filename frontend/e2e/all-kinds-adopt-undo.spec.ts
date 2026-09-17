@@ -69,7 +69,9 @@ type FixtureResult = {
 type JsonObject = Record<string, unknown>;
 
 type ChangeItem = {
+  readonly id: string;
   readonly kind: string;
+  readonly status: string;
   readonly payload: JsonObject;
 };
 
@@ -136,6 +138,15 @@ function strings(value: unknown, field: string): string[] {
   return value;
 }
 
+async function changeItems(world: World, fixture: FixtureResult): Promise<ChangeItem[]> {
+  const rawItems = await readJson(
+    world,
+    `/change-items?threadId=${encodeURIComponent(fixture.thread_id)}`,
+  );
+  if (!Array.isArray(rawItems)) throw new Error("GET /change-items did not return an array");
+  return rawItems as ChangeItem[];
+}
+
 async function visibleTitle(
   world: World,
   fixture: FixtureResult,
@@ -143,9 +154,9 @@ async function visibleTitle(
   work: JsonObject,
 ): Promise<string> {
   if (proposal.title !== undefined) return proposal.title;
-  const rawItems = await readJson(world, `/change-items?threadId=${encodeURIComponent(fixture.thread_id)}`);
-  if (!Array.isArray(rawItems)) throw new Error("GET /change-items did not return an array");
-  const item = (rawItems as ChangeItem[]).find((entry) => entry.kind === proposal.kind);
+  const item = (await changeItems(world, fixture)).find(
+    (entry) => entry.kind === proposal.kind,
+  );
   if (item === undefined) throw new Error(`fixture has no ${proposal.kind} item`);
 
   const chapters = Array.isArray(work["chapters"]) ? (work["chapters"] as JsonObject[]) : [];
@@ -170,13 +181,6 @@ async function visibleTitle(
   }
   throw new Error(`${proposal.kind} has no visible-title rule`);
 }
-
-const STRUCTURAL_ROUND_TRIPS = new Set([
-  "chapter.split",
-  "chapter.merge",
-  "beat.split",
-  "beat.merge",
-]);
 
 const CHAPTER_VERSION_ADVANCES = new Set(["chapter.split", "chapter.merge"]);
 
@@ -238,8 +242,14 @@ for (const proposal of PROPOSALS) {
     const sidebar = await openFixtureThread(page);
 
     const confirmations: string[] = [];
+    const unexpectedConfirmations: string[] = [];
+    const undoConfirmation = "撤回这一条？作品会改回采纳之前的样子。";
     page.on("dialog", async (dialog) => {
-      confirmations.push(dialog.message());
+      const message = dialog.message();
+      confirmations.push(message);
+      const isUndo = message === undoConfirmation;
+      const isChapterRemoval = proposal.kind === "chapter.remove" && !isUndo;
+      if (!isUndo && !isChapterRemoval) unexpectedConfirmations.push(message);
       await dialog.accept();
     });
 
@@ -258,18 +268,20 @@ for (const proposal of PROPOSALS) {
     // 收口后的卡按产品设计只留结论、不再留类别抬头；每个测试只操作一类，撤回按钮唯一。
     const undo = sidebar.getByRole("button", { name: "撤回", exact: true });
     await expect(undo, `${proposal.kind} 采纳后没有「撤回」`).toBeVisible();
-    if (STRUCTURAL_ROUND_TRIPS.has(proposal.kind)) {
-      const applied = comparableWork(await readWork(world), proposal.kind);
-      expect(applied, `${proposal.kind} 应用落地后作品没有变化`).not.toEqual(before);
-    }
+    const applied = comparableWork(await readWork(world), proposal.kind);
+    expect(applied, `${proposal.kind} 应用落地后作品没有变化`).not.toEqual(before);
     await undo.click();
     await expect(sidebar.getByText("已撤回", { exact: true }), `${proposal.kind} 没有撤回成功`).toBeVisible();
 
     const after = comparableWork(await readWork(world), proposal.kind);
     expect(after, `${proposal.kind} 撤回后 GET /api/work 没有回到应用前`).toEqual(before);
-    const undoConfirmation = "撤回这一条？作品会改回采纳之前的样子。";
+    const item = (await changeItems(world, fixture)).find(
+      (entry) => entry.kind === proposal.kind,
+    );
+    expect(item?.status, `${proposal.kind} 撤回后 change item 不是 reverted`).toBe("reverted");
     expect(confirmations.filter((message) => message === undoConfirmation)).toEqual([
       undoConfirmation,
     ]);
+    expect(unexpectedConfirmations, `${proposal.kind} 弹出了不该有的确认框`).toEqual([]);
   });
 }
