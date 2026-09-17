@@ -15,6 +15,7 @@ import {
   type PlanNodeNow,
   type RelationNow,
   type TimePointNow,
+  type VolumeNow,
   type WorkText,
 } from "./changeList";
 // 合同正文，不是 fixture：仓库根的 `contracts/` 下那一份，后端读的是同一个文件。
@@ -73,6 +74,7 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
     beat: () => undefined,
     material: () => undefined,
     writingRule: () => undefined,
+    volume: () => undefined,
     ...overrides,
   };
 }
@@ -2528,10 +2530,76 @@ function addRuleItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
   });
 }
 
+/** 样例书那两卷。 */
+function volumeNow(id: string): VolumeNow | undefined {
+  const table: Record<string, string> = { v1: "卷一 · 青绫", v2: "卷二 · 未名" };
+  const title = table[id];
+  return title === undefined ? undefined : { id, title };
+}
+
+/**
+ * 一本**有两卷**的书：卷一里有 `c1`，卷二里有 `c7`。
+ *
+ * 两卷是这一族的命门——「卷内槽号」和「全书第几章」只有在不止一卷时才不是同一个数。
+ */
+function chapterAddWork(overrides: Partial<WorkText> = {}): WorkText {
+  return work({
+    volume: volumeNow,
+    chapter: (id) =>
+      id === "c1"
+        ? chapterNow({ id: "c1", title: "入司", volumeId: "v1", siblings: ["c1"] })
+        : id === "c7"
+          ? chapterNow({ id: "c7", title: "旧档重启", volumeId: "v2", siblings: ["c7"] })
+          : undefined,
+    ...overrides,
+  });
+}
+
+/** 一条「在卷二的 `c7` 后面新添一章」的提议。这一族的新添：`base` 是空的。 */
+function addChapterItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "ca1",
+    variantGroup: "g-ca1",
+    kind: "chapter.add",
+    target: { volumeId: "v2", afterId: "c7" },
+    payload: {
+      chapterId: "c9",
+      volumeId: "v2",
+      afterId: "c7",
+      title: "过渡",
+      text: "夜里没有人说话。",
+      outline: "把南市那条线收一收。",
+    },
+    base: {},
+    ...overrides,
+  });
+}
+
+/** 一条「排在 `m1` 后面新建一张资料卡」的提议。 */
+function addMaterialItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "ma1",
+    variantGroup: "g-ma1",
+    kind: "material.add",
+    target: { materialId: "m9" },
+    payload: {
+      materialId: "m9",
+      title: "南市火情备忘",
+      body: "夜禁三刻落锁。",
+      useWhen: "写火情",
+      afterId: "m1",
+    },
+    base: { exists: false, materialId: "m9" },
+    ...overrides,
+  });
+}
+
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
   "material.edit": { item: editMaterialItem(), work: materialWork() },
   "writing.rule.add": { item: addRuleItem(), work: work() },
+  "chapter.add": { item: addChapterItem(), work: chapterAddWork() },
+  "material.add": { item: addMaterialItem(), work: materialWork() },
 };
 
 /**
@@ -2542,7 +2610,6 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
  */
 const NOT_WIRED_YET = [
   "chapter.move",
-  "chapter.add",
   "chapter.remove",
   "chapter.split",
   "chapter.merge",
@@ -2552,7 +2619,6 @@ const NOT_WIRED_YET = [
   "beat.range",
   "beat.split",
   "beat.merge",
-  "material.add",
 ];
 
 describe("稿子那一族 · 改章名", () => {
@@ -2737,6 +2803,158 @@ describe("稿子那一族 · 加进写作守则", () => {
   });
 });
 
+describe("稿子那一族 · 新添一章", () => {
+  it("新添一章 · 四行前一侧全空，采纳交出的是 chapterAdd", () => {
+    const verdict = assess(addChapterItem(), chapterAddWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    // 新添：前一侧一格旧值都没有，面板照 `NO_VALUE` 写「（无）」。
+    expect(verdict.detail.before).toEqual({
+      title: { label: "名字", value: null },
+      text: { label: "正文", value: null },
+      outline: { label: "章纲", value: null },
+      afterId: { label: "排在谁后面", value: null },
+    });
+    expect(verdict.detail.after).toEqual({
+      title: { label: "名字", value: "过渡" },
+      text: { label: "正文", value: "夜里没有人说话。" },
+      outline: { label: "章纲", value: "把南市那条线收一收。" },
+      // 「排在谁后面」在这一类里存的是**章 id**，翻成章名。
+      afterId: { label: "排在谁后面", value: "旧档重启" },
+    });
+    // 六格全取自 payload——后端采纳绑定拿 application 和 payload 的同名字段逐个比。
+    expect(verdict.apply).toEqual({
+      to: "chapterAdd",
+      chapterId: "c9",
+      volumeId: "v2",
+      afterId: "c7",
+      title: "过渡",
+      text: "夜里没有人说话。",
+      outline: "把南市那条线收一收。",
+    });
+  });
+
+  it("新添一章 · 落点在别卷 → 目标已经找不到", () => {
+    // 两侧一起断（同改章名那一条）：只断「别卷 → missing」的话，把 `work.chapter` 换成恒回
+    // `undefined` 也照样绿。
+    expect(assess(addChapterItem(), chapterAddWork()).outcome).toBe("ready");
+
+    // `c1` 在卷一，这一条要落进卷二——**那一章确实还在**，所以「只查这一章在不在」那种写法
+    // 会把它判成 ready，而采纳那一刻槽号是按卷二算的，新章于是落到卷二的另一个位置上。
+    const elsewhere = addChapterItem({
+      target: { volumeId: "v2", afterId: "c1" },
+      payload: { ...addChapterItem().payload, afterId: "c1" },
+    });
+    expect(assess(elsewhere, chapterAddWork()).outcome).toBe("missing");
+  });
+
+  it("新添一章 · 卷已经不在 → 目标已经找不到", () => {
+    const gone = addChapterItem({
+      target: { volumeId: "v404", afterId: null },
+      payload: { ...addChapterItem().payload, volumeId: "v404", afterId: null },
+    });
+    const verdict = assess(gone, chapterAddWork());
+
+    expect(verdict.outcome).toBe("missing");
+    if (verdict.outcome !== "missing") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 missing");
+    // 卷不在了，也还写得出这一条本来想添的是什么。
+    expect(verdict.detail.after.title).toEqual({ label: "名字", value: "过渡" });
+  });
+
+  it("新添一章 · 卷外那一组、排在最前：两格都是 null，「排在谁后面」那一行仍然摆得出来", () => {
+    // `volumeId` 与 `afterId` 同为 `null` 是**真值**（卷外那一组 / 排在这一组的最前），
+    // 不是「没给」。那一行要照摆——`recordFaces` 拿 `?? null` 一兜就会把它当成「没变」
+    // 整行滤掉，屏幕上作者看不到这一章落在哪儿。
+    const outside = addChapterItem({
+      target: { volumeId: null, afterId: null },
+      payload: { ...addChapterItem().payload, volumeId: null, afterId: null },
+    });
+    const verdict = assess(outside, chapterAddWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.after.afterId).toEqual({ label: "排在谁后面", value: null });
+  });
+
+  it("新添一章 · payload 缺一格、或可空那两格根本没给 → 我暂时不认识", () => {
+    const full = addChapterItem().payload as Record<string, unknown>;
+    for (const payload of [
+      { ...full, chapterId: undefined },
+      { ...full, title: "   " },
+      { ...full, text: undefined },
+      { ...full, outline: undefined },
+      // **键缺了不等于 `null`**：`volumeId` 没给，不许当成「卷外那一组」照常采纳下去。
+      { ...full, volumeId: undefined },
+      { ...full, afterId: undefined },
+    ]) {
+      expect(assess(addChapterItem({ payload }), chapterAddWork()).outcome).toBe("unrecognised");
+    }
+  });
+});
+
+describe("稿子那一族 · 新资料卡", () => {
+  it("新资料卡 · 四行前一侧全空，采纳交出的是 materialAdd", () => {
+    const verdict = assess(addMaterialItem(), materialWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.after).toEqual({
+      // 标签是「标题」不是「名字」：同一个 `title` 键在章那边叫「名字」，这一类在
+      // `RECORD_FIELD_LABELS_BY_KIND` 里另说一句。
+      title: { label: "标题", value: "南市火情备忘" },
+      body: { label: "正文", value: "夜禁三刻落锁。" },
+      useWhen: { label: "使用提示", value: "写火情" },
+      // 「排在谁后面」在这一类里存的是**资料卡 id**，翻出来的是卡名，不是章名。
+      afterId: { label: "排在谁后面", value: "巡夜司规矩" },
+    });
+    expect(verdict.apply).toEqual({
+      to: "materialAdd",
+      materialId: "m9",
+      afterId: "m1",
+      title: "南市火情备忘",
+      body: "夜禁三刻落锁。",
+      useWhen: "写火情",
+    });
+  });
+
+  it("新资料卡 · 落点那张卡已经不在 → 目标已经找不到", () => {
+    expect(assess(addMaterialItem(), materialWork()).outcome).toBe("ready");
+    expect(
+      assess(addMaterialItem(), materialWork({ material: () => undefined })).outcome,
+    ).toBe("missing");
+  });
+
+  it("新资料卡 · 排在最前（afterId 为 null）：那一行仍然摆得出来", () => {
+    const first = addMaterialItem({
+      payload: { ...addMaterialItem().payload, afterId: null },
+    });
+    const verdict = assess(first, materialWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.after.afterId).toEqual({ label: "排在谁后面", value: null });
+  });
+
+  it("新资料卡 · payload 缺一格、或标题只有空白 → 我暂时不认识", () => {
+    const full = addMaterialItem().payload as Record<string, unknown>;
+    for (const payload of [
+      { ...full, materialId: undefined },
+      { ...full, title: "  " },
+      { ...full, body: undefined },
+      { ...full, useWhen: undefined },
+      { ...full, afterId: undefined },
+    ]) {
+      expect(assess(addMaterialItem({ payload }), materialWork()).outcome).toBe("unrecognised");
+    }
+  });
+});
+
 describe("稿子那一族 · 卡上那一行标题", () => {
   it("卡上那一行是「〈类名〉 · 〈对象名〉」，三类都有", () => {
     expect(recordCardTitle(renameChapterItem(), chapterWork())).toBe("改章名 · 青绫纸");
@@ -2760,6 +2978,28 @@ describe("稿子那一族 · 卡上那一行标题", () => {
     expect(recordCardTitle(editMaterialItem(), materialWork({ material: () => undefined }))).toBe(
       "改资料卡 · m1",
     );
+  });
+
+  it("新添一章 · 抬头是卷名；卷外那一组写「卷外」", () => {
+    expect(recordCardTitle(addChapterItem(), chapterAddWork())).toBe("新添一章 · 卷二 · 未名");
+
+    // 卷外那一组写「卷外」，和「过程」里那句「提议新添一章 · 到卷外 · …」同一个词
+    // （`toolSummary.ts`）——两处同一句话，作者不必学两套。**不写「未分卷」**：那是侧栏
+    // 那棵树的桶名，那个桶还会把指着已删卷的章一起收进去，不是同一组。
+    const outside = addChapterItem({
+      payload: { ...addChapterItem().payload, volumeId: null },
+    });
+    expect(recordCardTitle(outside, chapterAddWork())).toBe("新添一章 · 卷外");
+
+    // 卷已经删了：原样摆 id，不是一片空白（`base` 是 `{}`，没有卷名可退回）。
+    const gone = addChapterItem({
+      payload: { ...addChapterItem().payload, volumeId: "v404" },
+    });
+    expect(recordCardTitle(gone, chapterAddWork())).toBe("新添一章 · v404");
+  });
+
+  it("新资料卡 · 抬头是 payload 里那个标题（卡还不存在，查不到「现名」）", () => {
+    expect(recordCardTitle(addMaterialItem(), materialWork())).toBe("新资料卡 · 南市火情备忘");
   });
 
   it("别的族没有这一行", () => {

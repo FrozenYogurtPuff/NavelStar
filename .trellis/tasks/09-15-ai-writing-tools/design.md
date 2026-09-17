@@ -316,7 +316,16 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 4. **application**：`{kind: "chapterAdd", chapterId: string, volumeId: string|null, afterId: string|null, title: string, text: string, outline: string}`。记 `afterId`，不记 `position`（`changeList.ts:150`）。
 5. **variant_group**：按所在卷 + 规整后的标题，`group_target = {volumeId, title: 空白折叠后的 title}`。
 6. **采纳**：
-   - 判：卷不在、`afterId` 不在这一组 → missing；`chapterId` 已存在 → missing。
+   - 判：卷不在、`afterId` 不在这一组 → missing；~~`chapterId` 已存在 → missing~~。
+     - **划掉那一条：不做**（提议卡 S3，2026-09-17，CONTROL 裁决）。三条理由：
+       ① **它要说的那句话是错的**——`missing` 在卡上写的是「目标已经找不到」，而这一条的目标
+       从来不是「那一章」，它要**新添**一章；把「已经添过了」说成「找不到」，作者看到的是一句
+       解释不了他屏幕的话。
+       ② 判定这一层再拦一道就是**第二份判定**，和后端那一份会各自漂。
+       ③ 真的闸在后端：同一个 id 第二次 `POST /chapters` 回 409。
+     - **和 `writing.rule.add` 同一口径**——那一类的「id 已经在守则里」提议卡 S2 就是这么定的
+       （交给后端 409 `rule_exists`），见 `design-proposal-cards.md §2.1` 第 15 条与
+       `changeList.ts` 的 `assessWritingRuleAdd`。两处互相指着，哪天要改就一起改。
    - 写：`POST /chapters` `{id: chapterId, volumeId, position, title, text, outline}`。
      - `position` 由接线层把 `afterId` 换成槽号：null → 0；否则那一章在组里的下标 + 1。
      - 换法和 `model.ts:1801` 的 `positionAfter` 同构，按卷分组。

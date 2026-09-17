@@ -28,7 +28,9 @@ import {
   UNNAMED_CHAPTER,
   afterIdByPosition,
   chapterAfterIdOf,
+  chapterPositionAfter,
   chapterSiblings,
+  positionAfterByPosition,
 } from "../model";
 import {
   applyContextOverrides,
@@ -2321,6 +2323,12 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       if (rule === undefined) return undefined;
       return { id: rule.id, text: rule.text, enabled: rule.enabled };
     };
+    // 卷那一张。**只有名字**：这一族拿它翻「所在卷」那一格的 id，以及回答「这一卷还在不在」
+    // （`chapter.add` 判 missing）。卷内那一组章的先后在 `chapterNow.siblings` 上，不在这里。
+    const volumeNow: WorkText["volume"] = (id) => {
+      const volume = planWork.volumes.find((one) => one.id === id);
+      return volume === undefined ? undefined : { id: volume.id, title: volume.title };
+    };
     return {
       chapters,
       nodeBodies,
@@ -2333,6 +2341,7 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       beat: beatNow,
       material: materialNow,
       writingRule: writingRuleNow,
+      volume: volumeNow,
     };
   }, [planWork, drafts]);
 
@@ -2450,6 +2459,42 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
         `落点已经不在了（脉络 ${lineId}、上级 ${parentId ?? "顶层"}、` +
           `排在 ${afterId ?? "最前"} 后面）：` +
           "判定那一层的 planLandingExists 本该先把这一条判成「目标已经找不到」。",
+      );
+    }
+    return slot;
+  };
+
+  /**
+   * 稿子那一族的同一件事，同一条不变量（见上面 `slotFor` 那一整段）。
+   *
+   * **章那一组严格按卷分**，所以换出来的是**卷内槽号**——`Chapter.position` 每卷从 0 重新
+   * 数，后端 `POST /chapters` 收的也是这一个。拿全书顺序去数，一本有两卷的书上这两个数不
+   * 一样，新章会落到本卷的另一个位置上，而且不报错。
+   *
+   * 把它判成「落不下去」的那道门是 `assessChapterAdd`（查卷在不在、`afterId` 在不在这一卷
+   * 那一组里），**不是**时间轴那个 `landingExists`。
+   */
+  const chapterSlotFor = (
+    volumeId: string | null,
+    afterId: string | null,
+  ): number => {
+    const slot = chapterPositionAfter(planWork.chapters, volumeId, afterId);
+    if (slot === null) {
+      throw new Error(
+        `落点已经不在了（卷 ${volumeId ?? "卷外"}、排在 ${afterId ?? "最前"} 后面）：` +
+          "判定那一层的 assessChapterAdd 本该先把这一条判成「目标已经找不到」。",
+      );
+    }
+    return slot;
+  };
+
+  /** 资料卡那一组：**全书一组**，按 `position` 排，没有分组这一维。同上那条不变量。 */
+  const materialSlotFor = (afterId: string | null): number => {
+    const slot = positionAfterByPosition(planWork.materials, afterId);
+    if (slot === null) {
+      throw new Error(
+        `落点已经不在了（排在 ${afterId ?? "最前"} 后面）：` +
+          "判定那一层的 assessMaterialAdd 本该先把这一条判成「目标已经找不到」。",
       );
     }
     return slot;
@@ -2647,6 +2692,64 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
         // 会去复原它（同 `ApplyEcho` 上那一段）。
         if (apply.to === "writingRuleRemove") {
           session.deleteWritingRule(apply.ruleId);
+          return true;
+        }
+        /*
+         * 稿子那一族的两条「新添」。**id 一律用后端提议那一刻铸好的那个**
+         * （`design.md §10`），这一层不重铸：另铸一个，后端采纳绑定当场 422；就算绕过去了，
+         * 撤回也按记录里那个 id 去删，删的是一条根本不存在的东西。
+         *
+         * **`afterId` → 槽号的换算只在这一层做一次**，而且各走各的入口：章按卷分组
+         * （`chapterSlotFor`），资料卡全书一组（`materialSlotFor`）。判定层与面板全程只认
+         * 「排在谁后面」。
+         */
+        if (apply.to === "chapterAdd") {
+          session.addChapter({
+            id: apply.chapterId,
+            volumeId: apply.volumeId,
+            position: chapterSlotFor(apply.volumeId, apply.afterId),
+            title: apply.title,
+            text: apply.text,
+            outline: apply.outline,
+          });
+          /*
+           * **不叫 `echo.created`**：id 不是这一层铸的，`applicationOf` 那一支也不看
+           * `receipt.createdId`（同 `writingRuleAdd`）。
+           *
+           * **也不把光标切过去**（§9.1 第 1 条）：作者可能正在别处写，采纳一条提议就把他
+           * 从正在写的地方拉走，正是那一条明写着不要的。`session.addChapter` 因此不叫
+           * `goToChapter`——那一下留在 `createChapter` 里，两条路分开就是为了这个。
+           */
+          return true;
+        }
+        if (apply.to === "materialAdd") {
+          session.insertMaterial({
+            id: apply.materialId,
+            position: materialSlotFor(apply.afterId),
+            title: apply.title,
+            useWhen: apply.useWhen,
+            body: apply.body,
+          });
+          return true;
+        }
+        /*
+         * 撤回那两条「新添」= 删掉它（§5.2）。两条都**不带墓碑**：撤回一条新增以后没有人会
+         * 去复原它（同 `writingRuleRemove`）。
+         *
+         * 删章走 `session.deleteChapter`，**`ask` 写成恒 `true`**：撤回那条路已经问过作者
+         * 一次了（`ChangeListPanel` 的 `UNDO_CONFIRM`），那个「这一章连带会删掉 N 个节拍、
+         * N 条对应正文」的确认框在这里只是第二次打扰——而且它要报的那几个数在这一刻必然全是
+         * 0：撤回判定要求级联为空才给得出「撤回」那颗按钮。
+         *
+         * 复用 `deleteChapter` 而不另写一条不带确认的删：级联对账那一套
+         * （`chapterCascadeMismatch`）只该有一份，抄一份出来迟早两份各自漂。
+         */
+        if (apply.to === "chapterRemove") {
+          await session.deleteChapter(apply.id, () => true);
+          return true;
+        }
+        if (apply.to === "materialRemove") {
+          session.deleteMaterial(apply.materialId);
           return true;
         }
 

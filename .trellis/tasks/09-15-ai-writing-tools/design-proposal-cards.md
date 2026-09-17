@@ -131,7 +131,7 @@ CONTROL 在游离树里核过 `b360e52`（后端 1131、变异 18/18）。上表
 | 11 | `beat.split` | **一张卡摆完整前后结构**（§4） | `POST /beats/{beatId}/split` ← `{newBeatId, offset, newTitle}` | `beatSplit` | 同 5 | `{beatId}` |
 | 12 | `beat.merge` | **一张卡摆完整前后结构**（§4） | `POST /beats/merge` ← `{beatIds, keepBeatId}` | `beatMerge` | 同 6 | `{beatIds}`（有序） |
 | 13 | `material.edit` | 改资料卡 ·〈卡〉；只摆真的要改的那几行（正文 / 使用提示） | `PATCH /materials/{materialId}` ← `payload.after`（只含要改的键） | `materialEdit` | 卡在且各键现值 == `after` → 同一入口写 `before` 的对应键 | `{materialId, fields}` |
-| 14 | `material.add` | 新资料卡；「标题」「正文」「使用提示」「排在谁后面」四行，前一侧空 | `POST /materials` ← `{id: payload.materialId, position（afterId→槽号）, title, useWhen, body}` | `materialAdd` | 卡在且四格全等 → `DELETE /materials/{id}` | `{折空白后的 title}` |
+| 14 | `material.add` | 新资料卡；「标题」「正文」「使用提示」「排在谁后面」四行，前一侧空 | `POST /materials` ← `{id: payload.materialId, position（afterId→槽号）, title, useWhen, body}` | `materialAdd` | 卡在且~~四格全等~~**标题 / 正文 / 使用提示三格全等**（位置不比，见 §5.2） → `DELETE /materials/{id}` | `{折空白后的 title}` |
 | 15 | `writing.rule.add` | 加进写作守则；「守则」一行，前一侧空，摆全文 | `POST /writing-rules` ← `{text: payload.text, id: payload.ruleId, sourceChangeItemId: item.id}` | `writingRuleAdd` | 守则在、正文折空白后相等、仍启用 → `DELETE /writing-rules/{id}` | `{折空白后的 text}` |
 
 第 5、6、11、12 行的后端**还没进本分支**（1.3）：5 / 11 在 `ai-writing-tools` 上已经齐了，只等合；6 / 12 的写入口与采纳校验已交（`b360e52`），**还差两个提议工具与合并的撤回**。这四行照 `design.md §6.1` 写，等后端到位再做（§8 的 S7 / S8）。
@@ -159,6 +159,9 @@ CONTROL 在游离树里核过 `b360e52`（后端 1131、变异 18/18）。上表
 10. **`beat.range`** — application **不带 `chapterId`**（`design.md §6.1.8` 第 1 条），撤回时按 `beatId` 从当前作品查所属章。
 13. **`material.edit`** — payload 的 `after` 只含真的要改的键（`agent_tools.py:1041` 用 `fields` 收窄），后端绑定比的就是 `application["after"] == payload["after"]`，所以前端**原样抄 payload.after**，不要补全另一个键。`drifted` 只比要改的那几个字段——和 `assessTimePointRename`「只比这一条要写的那几个字段」（`changeList.ts` 那一段）同一条口径。
 15. **`writing.rule.add`** — payload `{ruleId, text}`（**未折空白的原文**），target 里的 `text` 是折过的；后端绑定比的是「折空白后相等」。所以卡上摆 `payload.text`，写入口发 `payload.text`，撤回判定比「折空白后相等」。`sourceChangeItemId` 发条目 id：`WritingRuleCreate` 有这一格（`app.py:266`），填上之后守则页能回指是哪一条提议来的。
+    **「id 已经在守则里」故意不拦**（S2 定），交给后端 409 `rule_exists`：在这里拦要说的那句
+    「目标已经找不到」是错的——这一条的目标不是那条已有的守则，它要新添一条。`chapter.add` 的
+    「`chapterId` 已存在」照同一条口径划掉了，两处互相指（`design.md §6.1.1` 第 3 类 ⑥）。
 
 ---
 
@@ -255,7 +258,12 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 
 - `chapter.add`：章在、标题 / 正文 / 章纲 / 卷都 == 记录、没钉时刻、**没有节拍**、**没有引用的任何一端在这一章**。
 - `beat.add`：节拍在且还在原章、五格 == 记录、**没有引用的 `fromBeatId` / `toBeatId` 是它**（`delete_beat` 不动引用，不查就会留下指向空处的引用）。
-- `material.add`：卡在、四格 == 记录。
+- `material.add`：卡在、~~四格 == 记录~~ **标题 / 正文 / 使用提示三格 == 记录；「排在谁后面」不比**。
+  - **改于提议卡 S3（2026-09-17，CONTROL 裁决）**，和上面 `chapter.add` 的「位置不比」对齐。
+    理由：别人在它前后插一张卡就会改掉它的 `afterId`，而删掉它**不会误伤任何东西**——资料卡
+    没有级联可查，位置也不是这一笔写下去的内容。比位置只会让一条本来好好的撤回莫名其妙撤不回。
+    记录里 `afterId` 那一格**照旧记**（合同的键集合含它，后端绑定也比它），只是撤回不拿它当判据。
+    守卫是「新资料卡 · 撤回：前面又插了一张卡 → 照样撤得回」那一条。
 - `writing.rule.add`：守则在、正文折空白后 == 记录、仍启用。
 
 用的是不带墓碑的 `DELETE`。这四条都要**新的会话写法**（§1.4）。

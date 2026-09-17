@@ -1801,6 +1801,27 @@ export function afterIdByPosition(
   return afterIdInGroup([...rows].sort((a, b) => a.position - b.position), id);
 }
 
+/**
+ * 上面那一个的**反方向**：一组按 `position` 排的东西里，要落在 `afterId` 之后是第几个槽。
+ *
+ * 资料卡（全书一组）和节拍（一组就是一章）共用这一个，分组仍旧是调用方的事——同
+ * `afterIdByPosition` 那一段。章不走这一个，它那一组要按 `volumeId` 分
+ * （`chapterPositionAfter`）。
+ *
+ * `afterId` 指的那一条不在这一组里时回 `null`，**不夹一个数出来**：理由与
+ * `slotAfterInGroup` 头上那段一字不差——那会把「放在某条已经不在了的记录后面」悄悄变成
+ * 「放在最前」。
+ */
+export function positionAfterByPosition(
+  rows: readonly { id: string; position: number }[],
+  afterId: string | null,
+): number | null {
+  return slotAfterInGroup(
+    [...rows].sort((a, b) => a.position - b.position),
+    afterId,
+  );
+}
+
 /** 时刻族：同一层里紧挨在它前面的那条时刻。 */
 export function afterIdOf(
   nodes: readonly TimeNode[],
@@ -1848,6 +1869,25 @@ export function chapterAfterIdOf(
   // 同 `afterIdOf`：问一章不在书里的章「前面是谁」，能说的也只有「没有」。
   if (chapter === undefined) return null;
   return afterIdInGroup(chapterSiblings(chapters, chapter.volumeId), id);
+}
+
+/**
+ * 章族：要落在**这一卷那一组**里、`afterId` 之后，那是第几个槽。
+ *
+ * 分组严格按 `volumeId`（`chapterSiblings`），所以**槽号是卷内序号**，不是「全书第几章」
+ * ——`Chapter.position` 每卷从 0 重新数，后端 `POST /chapters` 收的也是这一个。拿全书顺序
+ * 去数，一本有两卷的书上这两个数不一样，新章会落到卷里的另一个位置上，而且不报错。
+ *
+ * 卷本身在不在不由这里回答：问一个不存在的卷要槽号，这一组是空的，`afterId` 为 `null`
+ * 时照样算得出 0。那道门在判定层（`assessChapterAdd` 查 `work.volume`），同
+ * `positionAfter` 与 `landingExists` 的分工。
+ */
+export function chapterPositionAfter(
+  chapters: readonly Chapter[],
+  volumeId: string | null,
+  afterId: string | null,
+): number | null {
+  return slotAfterInGroup(chapterSiblings(chapters, volumeId), afterId);
 }
 
 /** 计划树族：同一层里紧挨在它前面的那条节点。「一层」见 `planSiblings`。 */

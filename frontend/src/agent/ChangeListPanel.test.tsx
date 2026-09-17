@@ -165,6 +165,7 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
     beat: () => undefined,
     material: () => undefined,
     writingRule: () => undefined,
+    volume: () => undefined,
     ...overrides,
   };
 }

@@ -153,6 +153,35 @@ export type CardKind = "concept" | "relation";
  */
 export type WritingRuleOrigin = { id?: string; sourceChangeItemId?: string | null };
 
+/**
+ * 采纳一条「新添一章」提议时，那一章的每一格由调用方说了算
+ * （`design-proposal-cards.md` §2 表第 3 行）。
+ *
+ * `id` 是**后端提议那一刻铸好的**，这一侧不重铸（`design.md §10`）；`position` 是**卷内
+ * 槽号**（`Chapter.position` 每卷从 0 重新数），由接线层拿 `model.ts` 的
+ * `chapterPositionAfter` 从 `afterId` 换出来——会话这一层不认识「排在谁后面」。
+ */
+export type ChapterSeed = {
+  id: string;
+  volumeId: string | null;
+  position: number;
+  title: string;
+  text: string;
+  outline: string;
+};
+
+/**
+ * 采纳一条「新资料卡」提议时那张卡的每一格（§2 表第 14 行）。`id` 同 `ChapterSeed`。
+ * `position` 是全书那一组里的槽号（资料卡不分组），由 `positionAfterByPosition` 换出来。
+ */
+export type MaterialSeed = {
+  id: string;
+  position: number;
+  title: string;
+  useWhen: string;
+  body: string;
+};
+
 export type Session = {
   surface: Surface;
   /**
@@ -498,6 +527,13 @@ export type Session = {
    */
   createChapter: (title: string, volumeId: string | null) => string;
   /**
+   * 采纳「新添一章」建的那一章。**和 `createChapter` 是两条路**，四处不同（id 由外面给、
+   * 落点是确切的槽、正文与章纲跟着发、建完不切过去）——理由写在实现头上。
+   *
+   * 不回 id：那一个本来就是调用方给的。
+   */
+  addChapter: (spec: ChapterSeed) => void;
+  /**
    * 建一卷，排在所有卷的最后（作者 2026-09-12：「点击后弹出窗口新建卷名」）。卷名去掉首尾
    * 空白后为空就**什么都不做**、回 `null`——弹窗那一头已经挡了，这一道是底线。
    */
@@ -628,7 +664,13 @@ export type Session = {
    * land. `insertMaterial` still returns its id in the same tick, for the
    * reason `ids.ts` gives.
    */
-  insertMaterial: () => string;
+  /**
+   * 不带参数就是资料页那颗「新建」：自己铸 id、写死「新资料」、落在末尾——**行为一个字
+   * 没变**。带参数是采纳「新资料卡」那条路（§2 表第 14 行）：id、四格内容、落点全由调用方
+   * 给。加参数而不是另写一条，同 `insertWritingRule` 那一条的理由——两条路只差「谁说了算」，
+   * 另写一条要把 `queue.flush()`、乐观改、`materialSlot.write`、回滚对账整套照抄一遍。
+   */
+  insertMaterial: (spec?: MaterialSeed) => string;
   updateMaterial: (id: string, patch: MaterialPatch) => void;
   deleteMaterial: (id: string) => void;
   /**
@@ -2768,6 +2810,71 @@ function SessionState({
   };
 
   /**
+   * 采纳一条「新添一章」提议时建的那一章（`design-proposal-cards.md` §2 表第 3 行）。
+   *
+   * **另写一条，而不是给 `createChapter` 加参数**——和 `insertWritingRule`（加了个可选第二
+   * 参）相反，因为这里差的不是两格，是四件事：
+   *
+   * 1. **id 由调用方给**（后端提议那一刻铸好的，`design.md §10`），不自己铸；
+   * 2. **落点是一个确切的槽**（接线层从 `afterId` 换来的），不是「那一卷的末尾」；
+   * 3. 正文与章纲**跟着一起发**（`ChapterCreate` 的 `text` / `outline`），而侧栏建章那条路
+   *    一格都不发——发了就是把 `POST /chapters` 的请求体改了；
+   * 4. **建完不切过去**（§9.1 第 1 条：采纳之后光标不跳到新那一章——作者可能正在别处写）。
+   *
+   * 第 4 条还顺带钉住一处顺序：`createChapter` 是先 `goToChapter` 再排那一笔 `POST`，而
+   * `goToChapter` 会把等在防抖里的正文先发出去。把两条揉进一个函数，那次 flush 的位置就会
+   * 跟着参数漂——而侧栏建章那条路的行为**一个字不许变**（它那几条测试一字未改）。
+   *
+   * 先 `queue.flush()` 同 `insertMaterial`：`position` 在服务端是 `UNIQUE`，它拿包里已存的
+   * 那些校验——先把等着的发出去，这一次才是对着同一份状态算的（规格 2.4）。
+   */
+  const addChapter = (spec: ChapterSeed): void => {
+    queue.flush();
+    const chapter: Chapter = {
+      id: spec.id,
+      volumeId: spec.volumeId,
+      position: spec.position,
+      title: spec.title,
+      // 字数是服务端从正文算的、`version` 是服务端每次存正文时推的（`types.ts`），
+      // 一章刚建出来两样都还没有。
+      wordCount: 0,
+      version: 0,
+      // 新添的一章不钉时刻——撤回判定也要求它是 `null`（§5.2）。
+      timePointId: null,
+      outline: spec.outline,
+      beats: [],
+      text: spec.text,
+    };
+    const placed = insertChapterAt(
+      chaptersRef.current,
+      copyChapter(chapter),
+      spec.position,
+    );
+    setChapters(placed);
+    /**
+     * 发出去的是**落定之后**的 position，同 `createChapter`：`insertChapterAt` 把越界的插入
+     * 点夹到卷的两端，而服务端 `_insert_at` 对同一个范围是拒绝而不是夹。读回来、不在这里再
+     * 夹一次——夹的规则只该有一份。
+     */
+    const stored = placed.find((item) => item.id === spec.id) ?? chapter;
+    chapterSlot.write({
+      send: () =>
+        sendCreateChapter({
+          id: spec.id,
+          volumeId: stored.volumeId,
+          position: stored.position,
+          title: spec.title,
+          // **这两格是这条路独有的。** 后端把它们写成了 `X | None = None`
+          // （`design.md §6.1.8` 第 17 条），所以是可选键，侧栏建章那条路一格都不发。
+          text: spec.text,
+          outline: spec.outline,
+        }),
+      confirm: (held) => insertChapterAt(held, copyChapter(stored), stored.position),
+      describe: { scope: "卷章", subject: spec.title, action: "create" },
+    });
+  };
+
+  /**
    * 建一卷（作者 2026-09-12：「现在原本的+改成「+ 新增卷」，点击后弹出窗口新建卷名。」）。
    *
    * **排在所有卷的最后**：`position` 发的就是眼下的卷数。后端 `POST /volumes` 对越界是钳到
@@ -3584,23 +3691,46 @@ function SessionState({
   const materialLabel = (id: string): string =>
     materialsRef.current.find((item) => item.id === id)?.title ?? "";
 
-  const insertMaterial = () => {
+  const insertMaterial = (spec?: MaterialSeed) => {
     // 这份资料身上可能还压着没发出去的编辑。新建带的是「现在有几份」算出来的
     // position，而服务端拿包里已存的那些校验它的唯一性——先把等着的发出去，
     // 这一次才是对着同一份状态算的（规格 2.4）。
     queue.flush();
-    const id = ulid();
-    const material: Material = {
-      id,
-      position: materialsRef.current.length,
-      title: "新资料",
-      useWhen: "",
-      body: "",
+    const id = spec?.id ?? ulid();
+    const material: Material =
+      spec === undefined
+        ? {
+            id,
+            position: materialsRef.current.length,
+            title: "新资料",
+            useWhen: "",
+            body: "",
+          }
+        : {
+            id,
+            position: spec.position,
+            title: spec.title,
+            useWhen: spec.useWhen,
+            body: spec.body,
+          };
+    /**
+     * 放进那一组的哪一格。**资料页那条路仍旧是「追加在末尾」，一个字没变**；采纳那条路
+     * 要落在一个确切的槽上，所以插完要把后面几张重编一遍（`position` 在服务端是 `UNIQUE`，
+     * 理由见 `renumbered`）。
+     *
+     * 两处（本地 state 与写入链的已确认值）用**同一个函数**：各写一遍的话，一次失败回滚
+     * 之后屏幕上那一列和链手上那一份就会差一格，而那种差看不见。
+     */
+    const place = (held: readonly Material[]): Material[] => {
+      if (spec === undefined) return [...held, material];
+      const rest = [...held];
+      rest.splice(Math.max(0, Math.min(spec.position, rest.length)), 0, material);
+      return renumbered(rest);
     };
-    setMaterials([...materialsRef.current, material]);
+    setMaterials(place(materialsRef.current));
     materialSlot.write({
       send: () => createMaterial(material),
-      confirm: (held) => [...held, material],
+      confirm: (held) => place(held),
       describe: { scope: "资料", subject: material.title, action: "create" },
     });
     return id;
@@ -4508,6 +4638,7 @@ function SessionState({
       createStoryLine,
       deleteStoryLine,
       createChapter,
+      addChapter,
       createVolume,
       renameChapter,
       deleteChapter,

@@ -106,6 +106,8 @@ const chapterRow = (
   volumeId: null,
   position: 0,
   beats: [],
+  // 空串就是「还没写」章纲（`types.ts` 的 `Chapter.outline`）。撤回「新添一章」要比这一格。
+  outline: "",
   ...extra,
 });
 
@@ -289,6 +291,84 @@ describe("采纳记录 · 键集合", () => {
     // 空正文后端存不下（那一类单查 `text.strip()`），这一端同一道判据。
     expect(parseApplication({ ...recorded, text: "   " })).toBeNull();
   });
+
+  it("新添一章 · 采纳记录的键集合逐字等于后端合同", () => {
+    const recorded = applicationOf(
+      {
+        to: "chapterAdd",
+        chapterId: "c9",
+        volumeId: "v2",
+        afterId: "c7",
+        title: "过渡",
+        text: "夜里没有人说话。",
+        outline: "把南市那条线收一收。",
+      },
+      work(),
+      work({ chapters: [chapterRow("c9", { title: "过渡", volumeId: "v2" })] }),
+      NO_RECEIPT,
+    );
+    expect(recorded).not.toBeNull();
+
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["chapterAdd"].fields].sort(),
+    );
+    // id **不走 `receipt.createdId`**：它是后端提议那一刻铸好的，一路随 payload 传下来
+    // （`NO_RECEIPT` 里两格都是 `null`，这一条照样记得下来）。
+    expect(recorded).toEqual({
+      kind: "chapterAdd",
+      chapterId: "c9",
+      volumeId: "v2",
+      afterId: "c7",
+      title: "过渡",
+      text: "夜里没有人说话。",
+      outline: "把南市那条线收一收。",
+    });
+    expect(parseApplication(recorded)).toEqual(recorded);
+    // 可空那两格收 `null`（卷外那一组 / 排在最前），别的格收严。
+    expect(parseApplication({ ...recorded, volumeId: null, afterId: null })).not.toBeNull();
+    // 空标题后端存不下（这一类单查 `title.strip()`），这一端同一道判据。
+    expect(parseApplication({ ...recorded, title: "   " })).toBeNull();
+    expect(parseApplication({ ...recorded, text: 1 })).toBeNull();
+    expect(parseApplication({ ...recorded, outline: 1 })).toBeNull();
+  });
+
+  it("新资料卡 · 采纳记录的键集合逐字等于后端合同", () => {
+    const recorded = applicationOf(
+      {
+        to: "materialAdd",
+        materialId: "m9",
+        afterId: "m1",
+        title: "南市火情备忘",
+        body: "夜禁三刻落锁。",
+        useWhen: "写火情",
+      },
+      work(),
+      work({ materials: [materialRow("m9", { title: "南市火情备忘" })] }),
+      NO_RECEIPT,
+    );
+    expect(recorded).not.toBeNull();
+
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["materialAdd"].fields].sort(),
+    );
+    /*
+     * **`afterId` 照旧记进来**——合同的键集合含它，后端采纳绑定也比它。撤回不拿它当判据
+     * 是另一回事（CONTROL 2026-09-17 裁决，见下面「前面又插了一张卡」那一条）：记下来是
+     * 为了说清这一笔当时落在哪儿，不是为了回头逐字对。
+     */
+    expect(recorded).toEqual({
+      kind: "materialAdd",
+      materialId: "m9",
+      afterId: "m1",
+      title: "南市火情备忘",
+      body: "夜禁三刻落锁。",
+      useWhen: "写火情",
+    });
+    expect(parseApplication(recorded)).toEqual(recorded);
+    expect(parseApplication({ ...recorded, afterId: null })).not.toBeNull();
+    expect(parseApplication({ ...recorded, title: " " })).toBeNull();
+    expect(parseApplication({ ...recorded, useWhen: 1 })).toBeNull();
+  });
 });
 
 describe("撤回 · 改资料卡", () => {
@@ -386,6 +466,179 @@ describe("撤回 · 加进写作守则", () => {
 
   it("加进写作守则 · 撤回：守则已经不在了 → 已经修改，无法撤回", () => {
     expect(assessUndo(added(), work())).toEqual({ outcome: "modified" });
+  });
+});
+
+describe("撤回 · 新添一章", () => {
+  const ADDED = {
+    to: "chapterAdd" as const,
+    chapterId: "c9",
+    volumeId: null,
+    afterId: null,
+    title: "过渡",
+    text: "夜里没有人说话。",
+    outline: "把南市那条线收一收。",
+  };
+
+  /** 采纳之后那一章在书里的样子。 */
+  const placed = (extra: Partial<UndoWork["chapters"][number]> = {}) =>
+    chapterRow("c9", {
+      title: ADDED.title,
+      volumeId: ADDED.volumeId,
+      outline: ADDED.outline,
+      ...extra,
+    });
+
+  /** 采纳那一笔。正文落在**屏幕上那一份**（`chapterTexts`）里。 */
+  const added = (): ChangeItemView =>
+    adopt(ADDED, work(), work({ chapters: [placed()], chapterTexts: { c9: ADDED.text } }));
+
+  /** 撤回那一刻的书。 */
+  const now = (
+    chapter: Partial<UndoWork["chapters"][number]> = {},
+    rest: Partial<UndoWork> = {},
+  ): UndoWork =>
+    work({ chapters: [placed(chapter)], chapterTexts: { c9: ADDED.text }, ...rest });
+
+  it("新添一章 · 撤回：删掉它", () => {
+    expect(assessUndo(added(), now())).toEqual({
+      outcome: "revertible",
+      apply: { to: "chapterRemove", id: "c9" },
+    });
+  });
+
+  it("新添一章 · 撤回：新章底下加了节拍 → 已经修改，无法撤回", () => {
+    // 删掉它时级联必须为空（D58）：底下挂了东西就不删。
+    expect(
+      assessUndo(
+        added(),
+        now({
+          beats: [
+            { id: "b9", position: 0, title: "夜试", range: null, color: "#64748b", tailFollowing: false },
+          ],
+        }),
+      ),
+    ).toEqual({ outcome: "modified" });
+  });
+
+  it("新添一章 · 撤回：新章正文改过一个字 → 已经修改，无法撤回", () => {
+    // 一律「严格没变」才撤（D56）。比的是屏幕上那一份，含还没落盘的草稿——拿落盘的那份比，
+    // 作者刚敲进去的字会被当成「没变过」，于是一章带着新字被撤回删掉。
+    expect(
+      assessUndo(
+        added(),
+        work({ chapters: [placed()], chapterTexts: { c9: `${ADDED.text}再一句。` } }),
+      ),
+    ).toEqual({ outcome: "modified" });
+  });
+
+  it("新添一章 · 撤回：章纲改过、卷挪过、钉了时刻，三种各自撤不回", () => {
+    expect(assessUndo(added(), now({ outline: "改过了。" }))).toEqual({ outcome: "modified" });
+    expect(assessUndo(added(), now({ volumeId: "v1" }))).toEqual({ outcome: "modified" });
+    expect(assessUndo(added(), now({ timePointId: "t1" }))).toEqual({ outcome: "modified" });
+  });
+
+  it("新添一章 · 撤回：有引用的任何一端落在这一章 → 已经修改，无法撤回", () => {
+    // **两端都要看。** 只看 `from` 那一头的话，一条指**进**这一章的引用会被漏掉，
+    // 章删下去就剩一条指向空处的引用。
+    const ref = (from: string, to: string) => ({
+      id: `r-${from}-${to}`,
+      position: 0,
+      timePointId: null,
+      from: { chapterId: from, beatId: null },
+      to: { chapterId: to, beatId: null },
+    });
+    for (const one of [ref("c9", "c1"), ref("c1", "c9")]) {
+      expect(
+        assessUndo(added(), now({}, { nodes: [plan("n1", null, 0, { textRefs: [one] })] })),
+      ).toEqual({ outcome: "modified" });
+    }
+  });
+
+  it("新添一章 · 撤回：别人在它前面插了一章 → 照样撤得回（位置不比）", () => {
+    // `design.md` 第 3 类 ⑦ 最后一句：位置不比——撤回只删这一章，兄弟会自己压实。
+    expect(
+      assessUndo(
+        added(),
+        work({
+          chapters: [chapterRow("c0", { title: "插进来的" }), placed({ position: 1 })],
+          chapterTexts: { c9: ADDED.text },
+        }),
+      ),
+    ).toEqual({ outcome: "revertible", apply: { to: "chapterRemove", id: "c9" } });
+  });
+
+  it("新添一章 · 撤回：这一章已经不在了 → 已经修改，无法撤回", () => {
+    expect(assessUndo(added(), work())).toEqual({ outcome: "modified" });
+  });
+});
+
+describe("撤回 · 新资料卡", () => {
+  const ADDED = {
+    to: "materialAdd" as const,
+    materialId: "m9",
+    afterId: "m1",
+    title: "南市火情备忘",
+    body: "夜禁三刻落锁。",
+    useWhen: "写火情",
+  };
+
+  const card = (extra: Partial<Material> = {}) =>
+    materialRow("m9", {
+      position: 1,
+      title: ADDED.title,
+      body: ADDED.body,
+      useWhen: ADDED.useWhen,
+      ...extra,
+    });
+
+  /** 采纳那一笔：书里本来有 `m1`，写完之后 `m9` 排在它后面。 */
+  const added = (): ChangeItemView =>
+    adopt(
+      ADDED,
+      work({ materials: [materialRow("m1")] }),
+      work({ materials: [materialRow("m1"), card()] }),
+    );
+
+  it("新资料卡 · 撤回：删掉它", () => {
+    expect(assessUndo(added(), work({ materials: [materialRow("m1"), card()] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "materialRemove", materialId: "m9" },
+    });
+  });
+
+  it("新资料卡 · 撤回：前面又插了一张卡 → 照样撤得回", () => {
+    /*
+     * **不比「排在谁后面」**（CONTROL 2026-09-17 裁决，和「新添一章」的「位置不比」对齐；
+     * §2 表第 14 行与 §5.2 原写的「四格全等」已划线留痕）。
+     *
+     * 别人插在它前面会把它的 `afterId` 从 `m1` 改成 `mX`，可**删掉它不会误伤任何东西**
+     * ——资料卡没有级联，位置也不是这一笔写下去的内容。比位置只会让一条本来好好的撤回
+     * 莫名其妙撤不回。
+     */
+    expect(
+      assessUndo(
+        added(),
+        work({
+          materials: [materialRow("m1"), materialRow("mX", { position: 1 }), card({ position: 2 })],
+        }),
+      ),
+    ).toEqual({ outcome: "revertible", apply: { to: "materialRemove", materialId: "m9" } });
+  });
+
+  it("新资料卡 · 撤回：标题 / 正文 / 使用提示各改过一个字 → 已经修改，无法撤回", () => {
+    // 这三格是这一笔真的写下去的内容，一律「严格没变」才撤（D56）。
+    for (const changed of [{ title: "改过了" }, { body: "改过了。" }, { useWhen: "改过了" }]) {
+      expect(
+        assessUndo(added(), work({ materials: [materialRow("m1"), card(changed)] })),
+      ).toEqual({ outcome: "modified" });
+    }
+  });
+
+  it("新资料卡 · 撤回：卡已经删了 → 已经修改，无法撤回", () => {
+    expect(assessUndo(added(), work({ materials: [materialRow("m1")] }))).toEqual({
+      outcome: "modified",
+    });
   });
 });
 

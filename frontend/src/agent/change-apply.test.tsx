@@ -199,6 +199,23 @@ function stubChangeList(
         const path = parsed.pathname;
         const stone = (which: string) =>
           parsed.searchParams.get("tombstone") === "1" ? { tombstoneId: `stone-${which}` } : {};
+        if (path.includes("/chapters/")) {
+          // 删一章的回包：`deleted` 只有它自己（卷不动，同卷别的章只是重新编号），`cleared`
+          // 是跟着一起没了的两组行。撤回「新添一章」时两组必然都是空的——判定那一层要求级联
+          // 为空才给得出「撤回」那颗按钮。
+          const which = path.split("/chapters/")[1] ?? "";
+          return json({
+            revision: 1,
+            deleted: [which],
+            cleared: { textRefs: [], beats: [] },
+            ...stone(which),
+          });
+        }
+        if (path.includes("/materials/")) {
+          // 资料卡没有从属物，`deleted` 恒是调用方已经删掉的那一条。
+          const which = path.split("/materials/")[1] ?? "";
+          return json({ revision: 1, deleted: [which], ...stone(which) });
+        }
         if (path.includes("/plan-nodes/")) {
           const which = path.split("/plan-nodes/")[1] ?? "";
           return json({ revision: 1, deleted: planCascadeFor(which), ...stone(which) });
@@ -604,6 +621,63 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/relations/rNew"));
     expect(removed?.url, "DELETE /relations/rNew 没有发出去").toMatch(/\/relations\/rNew$/);
   });
+
+  it("新添一章 · 撤回：删掉它，不带墓碑，而且没有第二个确认框", async () => {
+    const wire = await undoOne(
+      structuralItem({
+        kind: "chapter.add",
+        status: "adopted",
+        /*
+         * 夹具里 `c5`「火班」在卷一、正文与章纲都是空的、没有节拍、没钉时刻，也**没有任何一
+         * 条引用的两端落在它上面**（引用碰的是 c1/c2/c3/c4/c6/c8）——撤回判定要求级联为空，
+         * 挑一条被引用着的章会红在一个和这条测试无关的地方。
+         */
+        application: {
+          kind: "chapterAdd",
+          chapterId: "c5",
+          volumeId: "v1",
+          afterId: "c4",
+          title: "火班",
+          text: "",
+          outline: "",
+        },
+      }),
+    );
+
+    await reverted(wire);
+    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/chapters/c5"));
+    expect(removed?.url, "DELETE /chapters/c5 没有发出去").toMatch(/\/chapters\/c5$/);
+    // **不带墓碑**：撤回一条「新增」以后没有人会去复原它。
+    expect(removed?.url).not.toContain("tombstone");
+    /*
+     * **只问一次。** 撤回那条路自己已经问过一句了（`UNDO_CONFIRM`）；删章那个「这一章连带会
+     * 删掉 N 个节拍、N 条对应正文」的框在这里只是第二次打扰——而且它要报的那几个数在这一刻
+     * 必然全是 0，判定那一层要求级联为空才给得出这颗按钮。
+     */
+    expect(vi.mocked(window.confirm).mock.calls).toHaveLength(1);
+  });
+
+  it("新资料卡 · 撤回：删掉它", async () => {
+    const wire = await undoOne(
+      structuralItem({
+        kind: "material.add",
+        status: "adopted",
+        // 夹具里 `m2`「青绫与笺纸笔记」排在 `m1` 后面，三格照抄它现在的样子。
+        application: {
+          kind: "materialAdd",
+          materialId: "m2",
+          afterId: "m1",
+          title: "青绫与笺纸笔记",
+          useWhen: "写纸色、封缄、辨伪",
+          body: "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。",
+        },
+      }),
+    );
+
+    await reverted(wire);
+    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/materials/m2"));
+    expect(removed?.url, "DELETE /materials/m2 没有发出去").toMatch(/\/materials\/m2$/);
+  });
 });
 
 describe("采纳 · 稿子那一族：改章名", () => {
@@ -748,6 +822,152 @@ describe("采纳 · 稿子那一族：加进写作守则", () => {
   });
 });
 
+describe("采纳 · 稿子那一族：新添一章", () => {
+  /** 在**卷二**的 `c7`「旧档重启」后面新添一章。 */
+  const addItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "chapter.add",
+      target: { volumeId: "v2", afterId: "c7" },
+      payload: {
+        chapterId: "c9",
+        volumeId: "v2",
+        afterId: "c7",
+        title: "过渡",
+        text: "夜里没有人说话。",
+        outline: "把南市那条线收一收。",
+      },
+      base: {},
+      ...overrides,
+    });
+
+  it("新添一章 · 采纳：走 POST /chapters，请求体逐字段对", async () => {
+    const wire = await adoptOne(addItem());
+
+    const sent = await sentBody(wire, "POST", "/chapters");
+    /*
+     * **`position` 是卷内槽号，不是「全书第几章」。** 样例书两卷：卷一 c1–c6、卷二 c7 与 c8。
+     * 落在 `c7` 后面，在卷二那一组里是 1 号槽；而它在全书里排第 7。这本书有两卷正是为了让
+     * 这两个数不一样——换算漏掉分组、按全书顺序数的话，这一行当场就是 7。
+     */
+    expect(sent).toEqual({
+      // id 用的是 payload 里**后端铸好的那个**，不是这一层现铸的。
+      id: "c9",
+      volumeId: "v2",
+      position: 1,
+      title: "过渡",
+      text: "夜里没有人说话。",
+      outline: "把南市那条线收一收。",
+    });
+  });
+
+  it("新添一章 · 落点在别卷 → 目标已经找不到，一个 POST 都不发", async () => {
+    // `c1` 在卷一，这一条要落进卷二。那一章**确实还在**，所以「只查这一章在不在」那种写法
+    // 会把它判成可以应用，而槽号是按卷二算的——新章于是落到卷二的另一个位置上。
+    const wire = openChangeList([
+      addItem({
+        target: { volumeId: "v2", afterId: "c1" },
+        payload: {
+          chapterId: "c9",
+          volumeId: "v2",
+          afterId: "c1",
+          title: "过渡",
+          text: "",
+          outline: "",
+        },
+      }),
+    ]);
+
+    expect(
+      await screen.findByText("目标已经找不到", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    // `missing` 那一档一颗「应用」都没有，所以线上不该有这一笔。
+    expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
+    expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/chapters"))).toBe(false);
+  });
+
+  it("新添一章 · 采纳后卡上有「撤回」、记录逐字段对；光标没跳过去", async () => {
+    const wire = await adoptOne(addItem());
+    await adopted(wire, "i1");
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "chapterAdd",
+      chapterId: "c9",
+      volumeId: "v2",
+      afterId: "c7",
+      title: "过渡",
+      text: "夜里没有人说话。",
+      outline: "把南市那条线收一收。",
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    /*
+     * §9.1 第 1 条：采纳之后**光标不跳**到新那一章——依据是作者 2026-09-16 那句「跳过去会把
+     * 光标从你正在写的地方拉走」。抬头那颗 h1 上仍旧是进来时停着的那一章
+     * （`openChangeList` 停在「青绫纸」）。
+     */
+    expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "过渡" })).not.toBeInTheDocument();
+  });
+});
+
+describe("采纳 · 稿子那一族：新资料卡", () => {
+  /** 排在夹具里 `m1` 后面新建一张。 */
+  const addItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "material.add",
+      target: { materialId: "m9" },
+      payload: {
+        materialId: "m9",
+        title: "南市火情备忘",
+        body: "夜禁三刻落锁。",
+        useWhen: "写火情",
+        afterId: "m1",
+      },
+      base: { exists: false, materialId: "m9" },
+      ...overrides,
+    });
+
+  it("新资料卡 · 采纳：走 POST /materials，请求体逐字段对", async () => {
+    const wire = await adoptOne(addItem());
+
+    const sent = await sentBody(wire, "POST", "/materials");
+    expect(sent).toEqual({
+      id: "m9",
+      // 夹具里 `m1` 排 0、`m2` 排 1；落在 `m1` 后面就是 1 号槽。
+      position: 1,
+      title: "南市火情备忘",
+      /*
+       * **`useWhen` 一定要发。** 后端那一格写的是 `useWhen: str = ""`，而生成器把「有默认值」
+       * 也发成**必填**属性——不发它，作者在提议里看到的那句使用提示落地就是空的，而且不报错。
+       */
+      useWhen: "写火情",
+      body: "夜禁三刻落锁。",
+    });
+    // 新建一张不许走成改一张。
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/materials/"))).toBe(false);
+  });
+
+  it("新资料卡 · 采纳后卡上有「撤回」，记录逐字段对", async () => {
+    const wire = await adoptOne(addItem());
+    await adopted(wire, "i1");
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "materialAdd",
+      materialId: "m9",
+      afterId: "m1",
+      title: "南市火情备忘",
+      body: "夜禁三刻落锁。",
+      useWhen: "写火情",
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+  });
+});
+
 describe("采纳 · 落点已经不在了的那一支", () => {
   /**
    * `ChangeListTab` 那个 `useMemo` 里 `timePoint` 的同一份查法：不按 kind 挑（文件夹
@@ -780,6 +1000,7 @@ describe("采纳 · 落点已经不在了的那一支", () => {
     beat: () => undefined,
     material: () => undefined,
     writingRule: () => undefined,
+    volume: () => undefined,
   };
 
   function addAt(parentId: string | null, afterId: string | null): ChangeItemView {

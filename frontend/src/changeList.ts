@@ -91,16 +91,21 @@ export type WorkText = {
   /** 「这条关系现在是什么样」。查不到就回 `undefined`。 */
   relation: (id: string) => RelationNow | undefined;
   /**
-   * 稿子那一族的四张查表（AI 写作工具 `design-proposal-cards.md` §3.2）。一律
+   * 稿子那一族的五张查表（AI 写作工具 `design-proposal-cards.md` §3.2）。一律
    * 「查不到回 `undefined`」，照上面 `timePoint` / `planNode` 的写法。
    *
-   * **和上面几张一样是四张表，不是一张**：章、节拍、资料卡、守则各有各的 id 空间，
+   * **和上面几张一样是五张表，不是一张**：章、节拍、资料卡、守则、卷各有各的 id 空间，
    * 「先查章，查不到再查节拍」那种写法会把一条节拍显示成一章的标题——不报错、不留痕。
+   *
+   * `volume` 是 S3 补上的。S1 那会儿这一族没有哪一类要摆「所在卷」那一行，所以
+   * `RECORD_ID_LOOKUP` 头上记着「留到第一个真的要摆它的那一步」——`chapter.add` 的卡上
+   * 要写「新添一章 · 〈卷名〉」，就是这一步。
    */
   chapter: (id: string) => ChapterNow | undefined;
   beat: (id: string) => BeatNow | undefined;
   material: (id: string) => MaterialNow | undefined;
   writingRule: (id: string) => WritingRuleNow | undefined;
+  volume: (id: string) => VolumeNow | undefined;
 };
 
 /**
@@ -156,6 +161,15 @@ export type MaterialNow = {
   /** 资料卡只有一组，没有分组一说；`null` 是排在最前。 */
   afterId: string | null;
 };
+
+/**
+ * 一卷现在的样子。**只有名字**：这一族今天拿它做两件事——把「所在卷」那一格的 id 翻成
+ * 卷名，以及回答「这一卷还在不在」（`chapter.add` 判 `missing`）。
+ *
+ * 卷内那一组章的先后**不在这里**：那是 `ChapterNow.siblings` 的事。两张表各答各的，
+ * 理由同上面「是五张表，不是一张」那一段。
+ */
+export type VolumeNow = { id: string; title: string };
 
 /** 一条写作守则现在的样子。`enabled` 撤回「加进守则」时要问（§5.2）。 */
 export type WritingRuleNow = { id: string; text: string; enabled: boolean };
@@ -320,7 +334,53 @@ export type ChangeApply =
    * `sourceItemId` 是这条**变更条目**的 id，落进 `WritingRuleCreate.sourceChangeItemId`
    * ——它是「AI 提的这一条」和「作者自己在守则页写的那一条」唯一的分别。
    */
-  | { to: "writingRuleAdd"; ruleId: string; text: string; sourceItemId: string };
+  | { to: "writingRuleAdd"; ruleId: string; text: string; sourceItemId: string }
+  /**
+   * 新添一章。**六格逐个承重**：后端采纳绑定拿 application 的这六格和 payload 的**同名**
+   * 字段逐个比（`change_set.py` 的 `update_status`），差一格当场 422。
+   *
+   * **存的是 `afterId`，不是 `position`**，同上面时刻与计划树那两段：判定层没有兄弟顺序，
+   * 也不许有。换成槽号是接线层采纳那一刻的事，走 `model.ts` 的 `chapterPositionAfter`
+   * ——**按卷分组**，因为 `Chapter.position` 是卷内序号、每卷从 0 重新数。
+   *
+   * `chapterId` 是后端提议那一刻铸好的，接线层照着它建、**不重铸**（`design.md §10`）：
+   * 另铸一个，绑定当场 422；就算绕过去了，撤回也按记录里那个 id 去删，删的是一条根本
+   * 不存在的章。
+   */
+  | {
+      to: "chapterAdd";
+      chapterId: string;
+      volumeId: string | null;
+      afterId: string | null;
+      title: string;
+      text: string;
+      outline: string;
+    }
+  /**
+   * 删一章。**今天只有撤回「新添一章」走得到它**（§5.2：撤回一条新增就是删掉它）；
+   * `chapter.remove` 那一类要到 S6 才接上。
+   *
+   * 摆在 `ChangeApply` 上而不是 `UndoApply` 上，和 `writingRuleRemove` 正好相反：删章
+   * **是**十五类里的一类（第 4 类），S6 采纳那条路要的就是这一支——带不带墓碑由接线层看
+   * `echo.tombstone` 决定，同 `timePointRemove` 那三支。删守则不是任何一类提议，所以它
+   * 只能待在 `UndoApply` 上。
+   */
+  | { to: "chapterRemove"; id: string }
+  /**
+   * 新资料卡。五格同样逐个承重（绑定比 `materialId` / `title` / `body` / `useWhen` /
+   * `afterId`），`materialId` 是后端铸好的，理由与 `chapterAdd` 一字不差。
+   *
+   * `afterId` → 槽号的换算走 `model.ts` 的 `positionAfterByPosition`：资料卡全书一组、
+   * 按 `position` 排，没有分组这一维。
+   */
+  | {
+      to: "materialAdd";
+      materialId: string;
+      afterId: string | null;
+      title: string;
+      body: string;
+      useWhen: string;
+    };
 
 /**
  * 一张资料卡上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
@@ -1946,7 +2006,26 @@ const RECORD_FIELD_LABELS = new Map<string, string>([
  */
 const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   ["writing.rule.add", new Map([["text", "守则"]])],
+  /*
+   * 资料卡那一格，作者在资料页上看到的就是「标题」；章那边同一个 `title` 键叫「名字」
+   * （§2 表第 3 行与第 14 行各自写死的那四行）。**键名一个人回答不了这一行该叫什么**，
+   * 同上面 `text` 那一条。
+   */
+  ["material.add", new Map([["title", "标题"]])],
 ]);
+
+/**
+ * 卷外那一组在卡上写什么（`chapter.add` 的 `volumeId` 为 `null` 那一支）。
+ *
+ * **写「卷外」，不写「未分卷」。** 同一条提议在「过程」里的摘要已经是「提议新添一章 ·
+ * 到卷外 · …」（`toolSummary.ts` 的 `propose_chapter_add`），两处用同一句话，作者不必学
+ * 两套——依据与 §9.1 第 2 条（节拍范围两处同一种写法）一字不差。
+ *
+ * 「未分卷」是**侧栏那棵树的桶名**（`volumeBuckets`），那个桶还会把指着一个已经不在的卷
+ * 的章一起收进去；这里说的是「`volumeId` 就是 `null`」。两者不是同一组，借那个词过来，
+ * 屏幕上两处同名而所指不同。
+ */
+const UNVOLUMED = "卷外";
 
 function recordLabelOf(kind: string, key: string): string {
   return (
@@ -1960,19 +2039,44 @@ function recordLabelOf(kind: string, key: string): string {
  * 和结构族那边靠 `family` 分岔不同：这一族的键名自己就说清了指着哪一族东西
  * （`chapterId` 只会是章，`beatId` 只会是节拍），所以表的键是**字段名**，不是 kind。
  *
- * **两个键故意不在这张表里，都不是漏的：**
+ * `volumeId` 是 **S3 补上的**：S1 那会儿这一族没有哪一类摆得到「所在卷」那一行，就地写着
+ * 「留给第一个真的要摆它的那一步」——`chapter.add` 的卡上要写「新添一章 · 〈卷名〉」，
+ * 正是这一步（`WorkText.volume` 同一笔补）。
  *
- * - `volumeId`：把卷 id 翻成卷名要一张卷的查表，而 §3.2 那四张表里没有卷（`WorkText`
- *   上也没有）。S1 这一类摆不到「所在卷」那一行，所以今天原样摆 id；`chapter.move`
- *   （S5）第一次真的要摆那一行时，连同一张 `volume(id)` 一起补。
- * - `afterId`：它在 `chapter.*` 里存的是章 id、在 `beat.*` 里存的是节拍 id——**键名一个
- *   人回答不了**，正是 `IdFamily` 那一段说的毛病。要翻就得按 kind 分岔，留给第一个真的
- *   要摆「排在谁后面」那一行的那一步（S3）。在那之前原样摆 id，不拿另一族的表去凑。
+ * **`afterId` 仍然不在这张表里，不是漏的**：它在 `chapter.*` 里存的是章 id、在 `beat.*`
+ * 里存的是节拍 id、在 `material.*` 里存的是资料卡 id——**键名一个人回答不了**，正是
+ * `IdFamily` 那一段说的毛病。所以它按 kind 分岔，在下面那张表里。
  */
-const RECORD_ID_LOOKUP = new Map<string, (id: string, work: WorkText) => string | undefined>([
+type RecordIdLookup = (id: string, work: WorkText) => string | undefined;
+
+const RECORD_ID_LOOKUP = new Map<string, RecordIdLookup>([
   ["chapterId", (id, work) => work.chapter(id)?.title],
   ["beatId", (id, work) => work.beat(id)?.title],
   ["materialId", (id, work) => work.material(id)?.title],
+  ["volumeId", (id, work) => work.volume(id)?.title],
+]);
+
+/**
+ * 同一个键名在两类里指着**两族东西**的那几格，按 kind 各说各的（同
+ * `RECORD_FIELD_LABELS_BY_KIND`）。
+ *
+ * 今天只有 `afterId`：`chapter.add` 的落点是一章，`material.add` 的落点是一张资料卡。
+ * 这一类没提这个键、或者表里根本没有这一类，就退回上面那张按字段名的共用表；两张都答不出
+ * 才原样摆 id（见 `renderRecordValue`）。
+ */
+const RECORD_ID_LOOKUP_BY_KIND = new Map<string, Map<string, RecordIdLookup>>([
+  [
+    "chapter.add",
+    new Map<string, RecordIdLookup>([
+      ["afterId", (id, work) => work.chapter(id)?.title],
+    ]),
+  ],
+  [
+    "material.add",
+    new Map<string, RecordIdLookup>([
+      ["afterId", (id, work) => work.material(id)?.title],
+    ]),
+  ],
 ]);
 
 /**
@@ -1985,10 +2089,17 @@ const RECORD_ID_LOOKUP = new Map<string, (id: string, work: WorkText) => string 
  * 布尔要单说一句（`tailFollowing`），不然它会掉进最后那个 `null`，于是「跟着正文长」
  * 那一行两侧都是空的——一次真的改动在屏幕上长成了没有改动。
  */
-function renderRecordValue(key: string, value: unknown, work: WorkText): string | null {
+function renderRecordValue(
+  kind: string,
+  key: string,
+  value: unknown,
+  work: WorkText,
+): string | null {
   if (typeof value === "boolean") return value ? "是" : "否";
   if (typeof value !== "string") return null;
-  const lookup = RECORD_ID_LOOKUP.get(key);
+  // 按 kind 分岔的那几格先问（`afterId`），没有再退回按字段名的共用表。
+  const lookup =
+    RECORD_ID_LOOKUP_BY_KIND.get(kind)?.get(key) ?? RECORD_ID_LOOKUP.get(key);
   return lookup === undefined ? value : lookup(value, work) ?? value;
 }
 
@@ -2010,11 +2121,22 @@ function recordFaces(
   const beforeFields: Fields = {};
   const afterFields: Fields = {};
   for (const [key, value] of Object.entries(after)) {
-    const was = before[key] ?? null;
-    if (was === value) continue;
+    /*
+     * **「前一侧压根没有这个键」和「前一侧有、而且恰好等于后一侧」是两件事。**
+     *
+     * 后者才是「只摆真的变了的那几行」要滤掉的（改章名、改资料卡：两侧的键集合一样宽）。
+     * 前者是**新添**那几类——`before` 整个是 `{}`，那几行一律照摆。
+     *
+     * 拿 `before[key] ?? null` 一兜，两件事就撞成同一个值：`chapter.add` 的
+     * 「排在谁后面」恰恰是 `null`（「排在这一组的最前」，那是真值），于是那一行被当成
+     * 「没变」整行滤掉——屏幕上作者看不到这一章落在哪儿，而且不报错、不留痕。
+     */
+    const has = Object.prototype.hasOwnProperty.call(before, key);
+    const was = has ? before[key] : null;
+    if (has && was === value) continue;
     const label = recordLabelOf(kind, key);
-    beforeFields[key] = { label, value: renderRecordValue(key, was, work) };
-    afterFields[key] = { label, value: renderRecordValue(key, value, work) };
+    beforeFields[key] = { label, value: renderRecordValue(kind, key, was, work) };
+    afterFields[key] = { label, value: renderRecordValue(kind, key, value, work) };
   }
   return { of: "structural", before: beforeFields, after: afterFields };
 }
@@ -2243,6 +2365,187 @@ function assessWritingRuleAdd(
 }
 
 /**
+ * 可空的那几格（`volumeId` / `afterId`）：**`null` 是真值**（卷外那一组 / 排在这一组的
+ * 最前），不是「没给」。键缺了、或者既不是字符串也不是 `null`，才叫形状不对。
+ *
+ * **所以这几格不许拿 `str()` 去读**：那一个把「是 `null`」和「压根没这个键」一起答成
+ * `null`，于是一条 payload 里根本没有 `volumeId` 的畸形提议会被当成「卷外那一组」照常
+ * 采纳下去——安静地落到另一组里。
+ */
+function optStr(
+  source: Record<string, unknown>,
+  key: string,
+): { value: string | null } | null {
+  const one = source[key];
+  if (one === null) return { value: null };
+  return typeof one === "string" ? { value: one } : null;
+}
+
+/**
+ * `chapter.add` —— 新添一章（`design.md §6.1.1` 第 3 类）。
+ *
+ * payload `{chapterId（后端铸好的）, volumeId（`null` = 卷外那一组）, afterId（`null` =
+ * 这一组的最前）, title（已过 `normalize_chapter_title`）, text, outline}`，base `{}`。
+ *
+ * 判（第 3 类 ⑥）：卷不在 → `missing`；`afterId` 非空而**不在这一卷那一组里**（包括它在
+ * 别的卷里）→ `missing`。
+ *
+ * **「这一组」严格按 `volumeId` 分**，和 `model.ts` 的 `chapterSiblings`、后端那条
+ * `volume_id IS ?` 同一口径。拿「这一章在不在」去代替那一问，一条落点在别卷的提议会判成
+ * `ready`，而采纳那一刻槽号是按**本卷**算的——新章于是落到本卷的另一个位置上，不报错。
+ *
+ * **「`chapterId` 已经在了」故意不在这里拦**，虽然 `design.md` 第 3 类 ⑥ 把它列了出来：
+ * 拦了要说的那句话是错的。`missing` 在卡上写的是「目标已经找不到」，而这一条的目标从来
+ * 不是「那一章」——它要新添一章。把「已经添过了」说成「找不到」，作者看到的是一句解释不了
+ * 他屏幕的话。真的闸在后端（同一个 id 第二次 `POST /chapters` 回 409），判定这一层再拦
+ * 一道是第二份判定，两份会各自漂。口径与 `assessWritingRuleAdd` 那一段一字不差。
+ */
+function assessChapterAdd(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "chapter.add";
+  const chapterId = str(payload, "chapterId");
+  const title = str(payload, "title");
+  const text = str(payload, "text");
+  const outline = str(payload, "outline");
+  const volume = optStr(payload, "volumeId");
+  const after = optStr(payload, "afterId");
+  /*
+   * 空标题不是一次新添——后端提议那一刻就拒了（`InvalidTarget`「章标题无效」），采纳记录
+   * 那一头 `_validate_application` 也单查一道 `title.strip()`。走到这里说明形状不对。
+   *
+   * 正文与章纲**可以是空串**（一章刚建出来本来就是空的），但那两个键得在：缺了说明这不是
+   * 一条这一类的 payload。
+   */
+  if (
+    chapterId === null ||
+    chapterId === "" ||
+    title === null ||
+    title.trim() === "" ||
+    text === null ||
+    outline === null ||
+    volume === null ||
+    after === null
+  ) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  // 摆出来的四行，顺序就是屏幕上的顺序：名字、正文、章纲、排在谁后面（§2 表第 3 行）。
+  // 「所在卷」不在这里——它是卡上那一行标题的后半截（见 `chapterAddSubject`）。
+  const fields = { title, text, outline, afterId: after.value };
+  if (volume.value !== null && work.volume(volume.value) === undefined) {
+    return recordMissing(kind, fields, work);
+  }
+  if (after.value !== null) {
+    const landing = work.chapter(after.value);
+    // 「在不在这一卷那一组」＝ 那一章在，**而且**它的卷就是这一条要落进去的卷。
+    if (landing === undefined || landing.volumeId !== volume.value) {
+      return recordMissing(kind, fields, work);
+    }
+  }
+
+  // 「前」那一侧空着（`{}`）：这是一条新添，没有旧值可摆，同 `assessWritingRuleAdd`。
+  return recordVerdict(kind, {}, fields, work, null, {
+    to: "chapterAdd",
+    chapterId,
+    volumeId: volume.value,
+    afterId: after.value,
+    title,
+    text,
+    outline,
+  });
+}
+
+/**
+ * 新添一章卡上那一行标题的对象名：**这一章要落进哪一卷**（§2 表第 3 行「新添一章 ·〈卷〉」）。
+ *
+ * 卷外那一组写 `UNVOLUMED`（「卷外」），理由写在那个常量头上。卷已经删了就**原样摆 id**
+ * ——`base` 是 `{}`，没有卷名可退回；`null` 在这一层的意思是「这一类没有对象名」，拿它当
+ * 「查不到」用，屏幕上那两件事就分不开了（同 `renderRecordValue`）。
+ */
+function chapterAddSubject(
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const volume = optStr(payload, "volumeId");
+  if (volume === null) return null;
+  if (volume.value === null) return UNVOLUMED;
+  return work.volume(volume.value)?.title ?? volume.value;
+}
+
+/**
+ * `material.add` —— 新添一张资料卡（`design.md` E3，§2 表第 14 行）。
+ *
+ * payload `{materialId（后端铸好的）, title, body, useWhen, afterId（`null` = 排在最前）}`，
+ * base `{exists: false, materialId}`。
+ *
+ * 判：`afterId` 非空而查不到那张卡 → `missing`。**资料卡全书一组**，没有「在不在同一组」
+ * 这一问——和上面 `chapter.add` 要多查一道卷，差别正在这里。
+ *
+ * 「`materialId` 已经在了」同样不在这里拦，理由与 `assessChapterAdd` 那一段一字不差。
+ */
+function assessMaterialAdd(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "material.add";
+  const materialId = str(payload, "materialId");
+  const title = str(payload, "title");
+  const body = str(payload, "body");
+  const useWhen = str(payload, "useWhen");
+  const after = optStr(payload, "afterId");
+  // 空标题不是一张资料卡：后端提议那一刻就拒了（`InvalidTarget`「资料卡标题不能为空」），
+  // `_validate_application` 对这一类也单查一道 `title.strip()`。正文与使用提示可以是空串。
+  if (
+    materialId === null ||
+    materialId === "" ||
+    title === null ||
+    title.trim() === "" ||
+    body === null ||
+    useWhen === null ||
+    after === null
+  ) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  // 四行的顺序就是屏幕上的：标题、正文、使用提示、排在谁后面（§2 表第 14 行）。
+  const fields = { title, body, useWhen, afterId: after.value };
+  if (after.value !== null && work.material(after.value) === undefined) {
+    return recordMissing(kind, fields, work);
+  }
+
+  return recordVerdict(kind, {}, fields, work, null, {
+    to: "materialAdd",
+    materialId,
+    afterId: after.value,
+    title,
+    body,
+    useWhen,
+  });
+}
+
+/**
+ * 新资料卡卡上那一行标题的对象名：**payload 里的那个标题**。
+ *
+ * 不查 `work.material`：这张卡还不存在，查不到「现名」——和改资料卡那一条（`subject` 取现名）
+ * 正好相反，因为那一条动的是一张已经在书里的卡。
+ */
+function materialAddSubject(
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  _work: WorkText,
+): string | null {
+  const title = str(payload, "title");
+  return title === null || title.trim() === "" ? null : title;
+}
+
+/**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
  *
  * 一个 kind 一行，行里三件事；三族实现分别定义在这一节上面（`assess*`）和下面的
@@ -2417,6 +2720,27 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       // 守则不挂在任何东西底下，没有「哪一个」可说——卡上那一行就只有类名。
       subject: () => null,
       assess: assessWritingRuleAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "chapter.add",
+    {
+      shape: "record",
+      // 类名照「过程」里那个中文工具名去掉「提议」两字（`toolNames.ts`「提议新添一章」）。
+      name: "新添一章",
+      subject: chapterAddSubject,
+      assess: assessChapterAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "material.add",
+    {
+      shape: "record",
+      name: "新资料卡",
+      subject: materialAddSubject,
+      assess: assessMaterialAdd,
       locate: locateNothing,
     },
   ],
@@ -3499,7 +3823,7 @@ export type UndoWork = {
    */
   chapters: readonly Pick<
     Chapter,
-    "id" | "timePointId" | "title" | "volumeId" | "position" | "beats"
+    "id" | "timePointId" | "title" | "volumeId" | "position" | "beats" | "outline"
   >[];
   timeNodes: readonly TimeNode[];
   lines: readonly Pick<StoryLine, "id">[];
@@ -3613,7 +3937,33 @@ export type Application =
    * 可记（同 `timePointAdd` / `planNodeAdd` / `relationAdd` 那三支）。`text` 记的是**未折
    * 空白的原文**，撤回时折过再比（见 `foldSpaces`）。
    */
-  | { kind: "writingRuleAdd"; ruleId: string; text: string };
+  | { kind: "writingRuleAdd"; ruleId: string; text: string }
+  /**
+   * 新添一章。**没有 `before`**：这是一条新添，采纳之前那一章不存在，没有旧值可记（同
+   * `timePointAdd` / `planNodeAdd` / `relationAdd` 那三支）。六格逐字照后端
+   * `APPLICATION_FIELDS`，`volumeId` / `afterId` 两格可空。
+   *
+   * `text` / `outline` 记的是**写进去的那一份**：撤回时拿它们和屏幕上的正文、章纲比，
+   * 作者接手改过一个字这一条就撤不回（D56）。
+   */
+  | {
+      kind: "chapterAdd";
+      chapterId: string;
+      volumeId: string | null;
+      afterId: string | null;
+      title: string;
+      text: string;
+      outline: string;
+    }
+  /** 新资料卡。同样没有 `before`；五格逐字照后端那张表，`afterId` 可空。 */
+  | {
+      kind: "materialAdd";
+      materialId: string;
+      afterId: string | null;
+      title: string;
+      body: string;
+      useWhen: string;
+    };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -3753,6 +4103,28 @@ export function parseApplication(value: unknown): Application | null {
       // 空正文后端存不下（`_validate_application` 对这一类单查 `text.strip()`），
       // 这一端同一道判据。
       return isString(v.ruleId) && isString(v.text) && v.text.trim() !== ""
+        ? (v as Application)
+        : null;
+    case "chapterAdd":
+      // `volumeId` / `afterId` **可空**（卷外那一组 / 排在这一组的最前），其余四格是字符串。
+      // 空标题后端存不下（`_validate_application` 对这一类单查 `title.strip()`），
+      // 这一端同一道判据——同 `writingRuleAdd` 那一支。
+      return isString(v.chapterId) &&
+        isStringOrNull(v.volumeId) &&
+        isStringOrNull(v.afterId) &&
+        isString(v.title) &&
+        v.title.trim() !== "" &&
+        isString(v.text) &&
+        isString(v.outline)
+        ? (v as Application)
+        : null;
+    case "materialAdd":
+      return isString(v.materialId) &&
+        isStringOrNull(v.afterId) &&
+        isString(v.title) &&
+        v.title.trim() !== "" &&
+        isString(v.body) &&
+        isString(v.useWhen)
         ? (v as Application)
         : null;
     default:
@@ -3945,6 +4317,37 @@ export function applicationOf(
       // （`design.md §10`）。新增那三类要 `createdId` 是因为它们的 id 由接线层现铸，
       // 这一类不是——拿 `createdId` 去兜底，反而会在接线层没交回 id 时悄悄记成 `null`。
       return { kind: "writingRuleAdd", ruleId: apply.ruleId, text: apply.text };
+    case "chapterAdd":
+      // id 同 `writingRuleAdd`：后端提议那一刻铸好的，**不走 `receipt.createdId`**。
+      // 六格原样从 `apply` 抄——它们就是 payload 那六格，后端绑定逐个比的也是这六格。
+      return {
+        kind: "chapterAdd",
+        chapterId: apply.chapterId,
+        volumeId: apply.volumeId,
+        afterId: apply.afterId,
+        title: apply.title,
+        text: apply.text,
+        outline: apply.outline,
+      };
+    case "materialAdd":
+      return {
+        kind: "materialAdd",
+        materialId: apply.materialId,
+        afterId: apply.afterId,
+        title: apply.title,
+        body: apply.body,
+        useWhen: apply.useWhen,
+      };
+    case "chapterRemove":
+      /*
+       * **今天走不到这里。** 这一支只有撤回「新添一章」产生得出来（§5.2），而
+       * `applicationOf` 只在**采纳**那一步调——撤回不记采纳记录。
+       *
+       * 回 `null` 而不是抛：这个函数的约定本来就是「记不下来就回 `null`，那一条照样记
+       * `adopted`，只是没有记录」。S6 接上 `chapter.remove` 那一类时，这一支换成和另外三类
+       * 删除同形的 `receipt.tombstoneId` 那一段。
+       */
+      return null;
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
@@ -3971,7 +4374,16 @@ export type UndoApply =
    * ——AI 提不出「把这条守则删了」，十五类里没有 `writing.rule.remove`。搁进 `ChangeApply`
    * 就等于给采纳那条路开一个没有提议走得进去的分支。
    */
-  | { to: "writingRuleRemove"; ruleId: string };
+  | { to: "writingRuleRemove"; ruleId: string }
+  /**
+   * 撤回一条「新资料卡」= 删掉它（§5.2）。
+   *
+   * **和删章不一样，这一支只在撤回里出现**，所以它在这里、而不是在 `ChangeApply` 上：
+   * 十五类里没有 `material.remove`——AI 提不出「把这张资料卡删了」。删章有那一类
+   * （第 4 类 `chapter.remove`，S6 接），所以 `chapterRemove` 摆在 `ChangeApply` 上。
+   * **判据是「这一类是不是一条提议」，不是「它是不是一次删除」。**
+   */
+  | { to: "materialRemove"; materialId: string };
 
 /** `GET /tombstones/{id}` 带回来的那一份（`api/writes.ts` 的 `getTombstone`）。内容由后端定义、后端解读，这里只读。 */
 export type TombstoneRead = { kind: string; targetId: string; payload: Record<string, unknown> };
@@ -4325,6 +4737,71 @@ export function assessUndo(
       return foldSpaces(rule.text) === foldSpaces(application.text)
         ? revertible({ to: "writingRuleRemove", ruleId: application.ruleId })
         : MODIFIED;
+    }
+    case "chapterAdd": {
+      /*
+       * 判（§5.2、`design.md` 第 3 类 ⑦）：章在；标题 / 正文 / 章纲 / 卷都还是采纳那一刻
+       * 写进去的那一份；没钉时刻；**没有节拍**；**没有引用的任何一端落在这一章**。
+       *
+       * **位置不比**（第 3 类 ⑦ 最后一句「只删这一章，兄弟会压实」）：作者在它前面插了一章
+       * 不妨碍把它删掉。这一点和下面 `materialAdd` 要比 `afterId` 不一样，那一条的理由写在
+       * 它自己那一支上——**两张表的规格就是这么写的，不是这里漏了一句。**
+       *
+       * 正文取的是 `chapterTexts`——**屏幕上那一份**（含还没落盘的草稿）。拿落盘的那一份去
+       * 比，作者刚敲进去的几个字会被当成「没变过」，于是一章带着新字被撤回删掉。
+       */
+      const id = application.chapterId;
+      const chapter = now.chapters.find((one) => one.id === id);
+      if (
+        chapter === undefined ||
+        chapter.title !== application.title ||
+        chapter.volumeId !== application.volumeId ||
+        chapter.outline !== application.outline ||
+        chapter.timePointId !== null ||
+        now.chapterTexts[id] !== application.text
+      ) {
+        return MODIFIED;
+      }
+      /*
+       * 删掉它时级联必须为空（D58，同 `timePointAdd` / `planNodeAdd`）：这一章底下没有节拍，
+       * 也没有任何一条引用的两端落在它上面。
+       *
+       * **两端都要看。** 只看 `from` 那一头的话，一条指**进**这一章的引用会被漏掉，章删下去
+       * 就剩一条指向空处的引用——`delete_chapter` 那一侧是显式删 `text_ref` 的，但判定这一层
+       * 要的是「级联为空才撤」，不是「反正后端会清」。
+       */
+      const attached =
+        chapter.beats.length > 0 ||
+        now.nodes.some((one) =>
+          one.textRefs.some(
+            (ref) => ref.from.chapterId === id || ref.to.chapterId === id,
+          ),
+        );
+      return attached ? MODIFIED : revertible({ to: "chapterRemove", id });
+    }
+    case "materialAdd": {
+      /*
+       * 判（§5.2，§2 表第 14 行）：卡在；标题 / 正文 / 使用提示**三格**都还是记录里那一份。
+       *
+       * **「排在谁后面」不比**，和「新添一章」的「位置不比」对齐（CONTROL 2026-09-17 裁决；
+       * 两处原来写的都是「四格全等」，划线留痕在 §2 表第 14 行与 §5.2）。理由：别人在它前后
+       * 插一张卡就会改掉它的 `afterId`，而**删掉它不会误伤任何东西**——资料卡没有级联可查，
+       * 位置也不是这一笔写下去的内容。比位置只会让一条本来好好的撤回莫名其妙撤不回。
+       *
+       * 记录里 `afterId` 那一格**照旧记**（合同的键集合含它，后端采纳绑定也比它），只是撤回
+       * 不拿它当判据：记下来是为了说清这一笔当时落在哪儿，不是为了回头逐字对。
+       */
+      const id = application.materialId;
+      const card = now.materials.find((one) => one.id === id);
+      if (
+        card === undefined ||
+        card.title !== application.title ||
+        card.body !== application.body ||
+        card.useWhen !== application.useWhen
+      ) {
+        return MODIFIED;
+      }
+      return revertible({ to: "materialRemove", materialId: id });
     }
     case "timePointRemove":
     case "planNodeRemove":
