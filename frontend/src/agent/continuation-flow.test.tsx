@@ -200,11 +200,48 @@ describe("接着哪条对话 · 整条路", () => {
       §10.2 那一行、research §1.3、`design.md` §14 表最后一行。作者 2026-09-16：「停在历史列表上，
       你自己点。」2026-09-17：「打开后默认显示协作消息列表。」
 
-      两头都断：**屏幕上**看得出「不在任何一条对话里」（眼前是目录，那条旧对话一个字都没画出来），
+      两头都断：**屏幕上**看得出「不在任何一条对话里」（眼前是目录，那些旧对话一个字都没画出来），
       **出到线上的那一份**看得出「第一句没有落进目录里任何一行」。只断一头都不够——只看屏幕，
       背后照样可能钉着那条旧的；只看 id，屏幕上可能停在别处。
+
+      **「任何一行」要逐行比，而且开页那一刻的焦点章自己也得在目录里有一条说过话的。** 原来这里
+      只比了「不是第三章那一条」，而目录里也只有第三章那一条——于是「开页钉的不再是新 id，而是退
+      回这一章的旧形状 id」（`newThreadId` 直接回 `threadIdForFocus(focus)`）这个改法照样全绿：钉子
+      是**挂载那一刻**按当时的焦点章（第一章）铸的，换章不重钉，所以它落在 `chapter:c1` 上，而
+      `chapter:c1` 那时根本不在目录里，比谁都不撞。作者的真书里正有这种旧形状的对话——真发生时，
+      他在目录上说的第一句会掉进一条旧对话，正是 ⑤ 规则一要防的那件事。
+
+      所以目录里现在两条都有（第一章、第三章），两条都说过话：
+      - 钉子若退回旧形状，它是 `chapter:c1`——目录第一行，撞上；
+      - 钉着的那条一旦「说过话」，规则一这一句会改走「另起一条」，那条新的按**发问时**的焦点章
+        铸，退回旧形状就是 `chapter:c3`——目录第二行，也撞上。
+      两条路都被这一个断言兜住，不必去猜它走哪一条。
     */
-    const sent = bookWith(1);
+    const listed = [
+      { threadId: "chapter:c1", chapterId: "c1", firstMessage: "第一章那条问过的。" },
+      { threadId: `chapter:${C3}`, chapterId: C3, firstMessage: "第三章那条问过的。" },
+    ];
+    const sent = stubBackend({
+      threads: listed,
+      stored: {
+        "chapter:c1": storedThread([
+          {
+            question: "第一章那条问过的。",
+            answer: "第一章那条答过的。",
+            chapterId: "c1",
+            createdAt: ago(1),
+          },
+        ]),
+        [`chapter:${C3}`]: storedThread([
+          {
+            question: "第三章那条问过的。",
+            answer: "第三章那条答过的。",
+            chapterId: C3,
+            createdAt: ago(1),
+          },
+        ]),
+      },
+    });
     openWrite();
     goToChapter("青绫纸");
 
@@ -212,11 +249,12 @@ describe("接着哪条对话 · 整条路", () => {
       expect(within(sidebar()).getByRole("group", { name: "筛选" })).toBeVisible(),
     );
     expect(within(sidebar()).queryByText("第三章那条答过的。")).toBeNull();
+    expect(within(sidebar()).queryByText("第一章那条答过的。")).toBeNull();
 
     await ask("重开之后第一句。");
 
     await waitFor(() => expect(chatRuns(sent)).toHaveLength(1));
-    expect(lastThreadId(sent)).not.toBe("chapter:c3");
+    expect(listed.map((one) => one.threadId)).not.toContain(lastThreadId(sent));
     // 只断 id 不同不够：换了条对话但话没送到，也满足那一句。
     expect(chatRuns(sent)[0].body ?? "").toContain("重开之后第一句。");
   });
