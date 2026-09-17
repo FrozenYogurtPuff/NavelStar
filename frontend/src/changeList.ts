@@ -697,6 +697,80 @@ function landTextReplace(current: string, anchor: string, proposed: string): Tex
 }
 
 /**
+ * 正文那两类落在当前正文的哪一段——`[start, end)` 是要被顶掉的那一截，`text` 是顶上去的字。
+ *
+ * `at` 的四支就是 `assessTextReplace` 那张表的四种情形，只是**分得更细**：判定层把「章不在」
+ * 和「锚点一处都没命中」一起翻成 `missing`（卡上说的话一样），而 live mode 要跳过去、跳不了
+ * 还得对作者说一句人话，那两种情形该说的不是同一句。
+ *
+ * ## 为什么它在这个文件里
+ *
+ * `target.chapter_id` / `target.anchor` 这两格怎么读、空锚点怎么截、命中 0 / 1 / ≥2 怎么分岔，
+ * `assessTextReplace` 已经说过一遍了。live 那一层再读一次 `target`，就是全仓第二份「一条正文
+ * 提议指着哪儿」的说法——两份判定各自漂，是这个项目吃过的亏。所以那边只许调这个函数，
+ * 自己一格 `target` 都不碰。
+ *
+ * **它不改任何判定**：`assess` 一行没动，这里只是把 `landTextReplace` 本来就算出来、而
+ * `ChangeVerdict` 没往外递的那个命中位置补递出去。
+ *
+ * 回 `null` = 这条提议不是正文那两类，**同时也是调用方唯一该用的「是不是正文类」判据**
+ * ——那边因此一个 kind 的名字都不用出现。
+ */
+export type TextPlacement =
+  | { at: "found"; chapterId: string; start: number; end: number; text: string }
+  /** 那一章已经不在了。 */
+  | { at: "no-chapter"; chapterId: string }
+  /** 章还在，这段原文在里面一处都找不到了。**不去邻域里找相近的**，同 `landTextReplace`。 */
+  | { at: "no-anchor"; chapterId: string }
+  /** 这段原文在本章里有好几处。**不取第一处**，同上。 */
+  | { at: "many"; chapterId: string; occurrences: Occurrence[] }
+  | { at: "unrecognised" };
+
+/**
+ * 正文那两类的名字，全文件第二处（另一处是 `PROPOSED_KEY`）。
+ *
+ * **和 `CHANGE_KINDS` 里 `locate: locateChapter` 那两行是同一对**：哪天多出第三种落在整章上的
+ * 正文提议，那张表和这一处要一起改。不写成 `kind.startsWith("text.")`，理由与 `CHANGE_KINDS`
+ * 头上那段一字不差——一个还没实现的 `text.move` 会在没人碰过这里的情况下被当成 replace 处理。
+ */
+const MANUSCRIPT_KINDS: ReadonlySet<string> = new Set(["text.replace", "text.insert"]);
+
+export function textPlacement(item: ChangeItemView, work: WorkText): TextPlacement | null {
+  if (!MANUSCRIPT_KINDS.has(item.kind)) return null;
+  const target = item.target as Record<string, unknown>;
+  const payload = item.payload as Record<string, unknown>;
+  const base = item.base as Record<string, unknown>;
+
+  const chapterId = str(target, "chapter_id");
+  const proposed = str(payload, "text");
+  if (chapterId === null || proposed === null) return { at: "unrecognised" };
+
+  const current = work.chapters[chapterId];
+  if (!exists(base) || current === undefined) return { at: "no-chapter", chapterId };
+
+  const anchor = str(target, "anchor");
+  // `text.insert` 没有锚，落点固定在章末（`assessTextInsert` 那一段）。它在
+  // `CHANGE_KINDS` 里自成一行，这里同样自成一支——空锚点掉进下面的计数是退化的。
+  if (item.kind === "text.insert") {
+    return { at: "found", chapterId, start: current.length, end: current.length, text: proposed };
+  }
+  if (anchor === null || anchor === "") return { at: "unrecognised" };
+
+  const landing = landTextReplace(current, anchor, proposed);
+  if (landing.hits === "none") return { at: "no-anchor", chapterId };
+  if (landing.hits === "many") {
+    return { at: "many", chapterId, occurrences: landing.occurrences };
+  }
+  return {
+    at: "found",
+    chapterId,
+    start: landing.hit.start,
+    end: landing.hit.start + anchor.length,
+    text: proposed,
+  };
+}
+
+/**
  * `text.replace` —— 第 0 条裁决 (C) 的那张表**只在这里**。
  *
  * | 情形 | verdict |

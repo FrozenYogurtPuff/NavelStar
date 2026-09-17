@@ -1,0 +1,680 @@
+/**
+ * 一条提议算成「主界面该跳到哪、该拿什么画」。
+ *
+ * L1（`liveMode.ts`）管的是「什么时候亮、亮多久」，它手里的 `target` 是不透明的。
+ * 这一层就是那个 `target`：29 类提议每一类落在哪一页、哪一格、要选中哪个 id，以及
+ * 下游画红删绿增时手里得有的那几样东西。
+ *
+ * ## 这一层不自己解析 payload
+ *
+ * 「这条提议要改谁、改前是什么、改后是什么」判定层（`changeList.ts` 的 `assess`）
+ * 已经算过一遍了：`ChangeVerdict.apply` 是 28 种写法，每一种把该写的 id 都摊平在
+ * 字段上；`ChangeVerdict.detail` 是给作者看的前后。这一层**只从它出来的东西派生**，
+ * `item.target` / `item.payload` 一格都不碰——正文那两类要的锚点位置也走判定层补出来
+ * 的 `textPlacement`。
+ *
+ * 理由不是洁癖：两份判定会各自漂。同一条提议在侧栏卡上说「换这一处」、在主界面上
+ * 画到另一处，作者看见的是两个互相矛盾的屏幕，而两边都不报错。
+ *
+ * 也因此这一层**一个 kind 的名字都不出现**：分岔全走 `apply.to`，「是不是正文类」问
+ * `textPlacement` 回不回 `null`。注册表哪天多一类，编译器会在 `apply.to` 的穷举上
+ * 指出来。
+ *
+ * ## 定位不住就说定位不住
+ *
+ * 目标不在、锚点在正文里命中 0 次或多次、结构和提议那一刻对不上，一律回
+ * `{ unlocatable: 一句理由 }`，**不猜**。L1 把它们计数、不亮；卡上照现有的话说。
+ *
+ * 唯一一处和派单口径不同、写在这里留痕：派单把「`drifted`」整档算定位不住，这里按
+ * **`apply` 是不是 `null`** 分：
+ * - `apply === null` 的 `drifted` 只有拆 / 合那四类（`structureVerdict`），它的意思正是
+ *   「结构和 base 对不上 / 拆分点漂了」，判定层连采纳都不给——这一档算定位不住；
+ * - 其余的 `drifted`（正文、节点正文、卡面描述、各结构类）目标是找得到的，只是提议
+ *   之后那一处被作者动过。普通模式今天照样给它画正文预览（`ChangeListPanel` 的预览
+ *   条件是 ready / drifted 两档都进），这里跟着给目标、另记一格 `drifted: true` 让下游
+ *   说一句「这一处提议之后变过」。把它们一起算成定位不住，是把已有的行为往回退。
+ *
+ * **判定层把两件事并成了一档，这里分不开，如实记一笔**：拆 / 合那四类走的
+ * `structureVerdict` 对「拆分点漂了」和「参与的章节变过」回的是同一个 `drifted`
+ * （`changedField` 都是 `null`），所以这两种情形在这里只能给同一句话。要分开得在判定层
+ * 多递一格，那是改判定，不在本单范围内。
+ */
+
+import type { ChangeItemView } from "./api/writes";
+import type { ChangeApply, ChangeDetail, Fields, StructureLine, StructureUnit, WorkText } from "./changeList";
+import { assess, textPlacement } from "./changeList";
+import type { PlanPane, SettingView, Surface, WorldPane } from "./types";
+
+/* ==========================================================================
+ * 落点
+ * ========================================================================== */
+
+/**
+ * 跳到哪。
+ *
+ * 每一格都对着 `session` 上现成的一个导航入口，**名字照抄**：`page` → `setSurface`，
+ * `chapterId` → `setChapterId`，`planPane` → `setPlanPane`，`worldTimeId` →
+ * `setWorldTimeId`……下游拿到它就能直接调，不用再翻译一道。翻译那一道要是存在，它就是
+ * 第二份「这一类落在哪儿」的说法。
+ *
+ * 几处 `Extract<...>` 不是花样：把落点的字面量钉在 `types.ts` 那几个真union 上，哪天
+ * `PlanPane` 改了名字，这里编译期就红，而不是运行期跳到一个不存在的格子里。
+ *
+ * **id 为 `null` = 不动作者当前的选中**。两种情形会这样：
+ * - 新添那几类（新章、新节拍、新节点、新时刻、新资料卡）——对象还不在书里，选中一个
+ *   不存在的 id 只会让那一页空掉；绿影画在 `paint` 的 `to` 那个位置上；
+ * - 这一条与那一格无关（比如改章名不必选中某个节拍）。
+ *
+ * 大纲页（`planPane: "volumes"`）**不在这里**：章、节拍类在大纲页也有一份影子，但
+ * 自动跳只跳创作页一处（prd「范围细则」）。就地画是下游的事，不是落点。
+ */
+export type LivePlace =
+  | {
+      page: Extract<Surface, "write">;
+      /** `setChapterId` */
+      chapterId: string | null;
+      /** `setBeatId` */
+      beatId: string | null;
+    }
+  | {
+      page: Extract<Surface, "plan">;
+      planPane: Extract<PlanPane, "tree">;
+      /** `setLineId`。脉络一定在——判定层放行的那一刻它就在。 */
+      lineId: string;
+      /** `setNodeId` */
+      nodeId: string | null;
+    }
+  | {
+      page: Extract<Surface, "plan">;
+      planPane: Extract<PlanPane, "timeline">;
+      /** `setTimeNodeId` */
+      timeNodeId: string | null;
+    }
+  | {
+      page: Extract<Surface, "world">;
+      worldPane: Extract<WorldPane, "setting">;
+      /** `setSettingView`。`"now"` 那一档是「此刻」总览，没有哪一类提议落在它上面。 */
+      settingView: Exclude<SettingView, "now">;
+      /** `setConceptId` */
+      conceptId: string | null;
+      /** `setRelationId` */
+      relationId: string | null;
+      /**
+       * `setWorldTimeId`：跳过去要落到**提议说的那一刻**，不是作者现在停的那一刻
+       * （`assessCardDescription` 裁决 Q5 那一段）。`null` 是初始那一份，是真值。
+       *
+       * `undefined` = 这一条不指定时刻，别动作者停的地方。
+       */
+      worldTimeId?: string | null;
+    }
+  | {
+      page: Extract<Surface, "world">;
+      worldPane: Extract<WorldPane, "material">;
+      /** `setMaterialId` */
+      materialId: string | null;
+    }
+  /**
+   * 设置框里的「写作守则」那一栏。**设置框不算一个页面**（prd）：它 portal 到 body、
+   * 盖在当前那一页上面，跳过去 = 打开它并落到这一栏。会话上今天还没有这个入口
+   * （设置框开没开是两处组件各自的局部状态），那是 L6 要补的一格。
+   */
+  | { page: "settings"; category: "rules" };
+
+/* ==========================================================================
+ * 画什么
+ * ========================================================================== */
+
+/** 正文里的一段，UTF-16 半开区间。节拍范围和拆分点都是它。`start === end` 是一个点。 */
+export type LiveSpan = { chapterId: string; start: number; end: number };
+
+/**
+ * 一个位置：某一组兄弟里排在谁后面。**`afterId` 为 `null` 是「排在这一组的最前」，是真值。**
+ *
+ * 存 `afterId` 而不是槽号，理由和 `ChangeApply` 那几段一字不差：判定层没有兄弟顺序，
+ * 换成槽号是渲染那一刻的事。
+ */
+export type LiveSlot =
+  | { in: "chapters"; volumeId: string | null; afterId: string | null }
+  | { in: "beats"; chapterId: string; afterId: string | null }
+  | { in: "timePoints"; parentId: string | null; afterId: string | null }
+  | { in: "planNodes"; lineId: string; parentId: string | null; afterId: string | null }
+  /** 资料卡全书一组，没有分组这一维。 */
+  | { in: "materials"; afterId: string | null }
+  /** 关系不排序，它的「位置」就是两端是谁。 */
+  | { in: "relations"; aId: string; bId: string }
+  /** 守则只追加，没有落点（`assessWritingRuleAdd`：这一类连「找不到」都判不出来）。 */
+  | { in: "writingRules" };
+
+/**
+ * 下游要画的东西，四族。
+ *
+ * 分族的理由和 `ChangeDetail` 那一段同源：**没有一种共同的形状能同时说清这四件事**。
+ * 硬凑一个形状，「把第三章挪到第四章后面」和「把第三章改名成第四章」在屏幕上会长得
+ * 几乎一样。
+ */
+export type LivePaint =
+  /**
+   * 正文两类：章 id + 锚点区间 + 前后文。
+   *
+   * `span` 是要被顶掉的那一截在**当前正文**里的位置（追加那一类是章末的一个点），
+   * `text` 是顶上去的字；`current` / `proposed` 是判定层切好的那一段前后文，下游拿它
+   * 做逐字 diff（`diff.ts`），不必自己再切一次段。
+   */
+  | { of: "manuscript"; span: LiveSpan; text: string; current: string; proposed: string }
+  /**
+   * 一整格字的旧值 → 新值：节点正文、卡面描述。
+   *
+   * 和上面分开，是因为它不在正文里——没有章、没有偏移，下游画的是那个 textarea 的
+   * 前后对照，不是正文上的一段。
+   */
+  | { of: "value"; subject: string; before: string; after: string }
+  /**
+   * 结构族：几行字段的旧值 → 新值，外加位置。
+   *
+   * `before` / `after` 是判定层算好的**给人看的**那几行（时刻 id 已经翻成时刻标题），
+   * 卡上和主界面共用；`from` / `to` 是**给机器用的**位置，下游拿它画原位置红影、新位置
+   * 绿影。两样都要：只有前者画不出影子，只有后者说不清改了什么。
+   *
+   * 原地改动（改名、改描述、改在场区间、改资料卡）两头都是 `null`——它没挪窝。
+   * 新添只有 `to`，删除只有 `from`。
+   */
+  | {
+      of: "fields";
+      subject: string;
+      before: Fields;
+      after: Fields;
+      from: LiveSlot | null;
+      to: LiveSlot | null;
+      /** 节拍那两类另带正文里的色带范围。两头 `null` 是「还没定范围」，是真值。 */
+      band?: { from: LiveSpan | null; to: LiveSpan | null };
+    }
+  /**
+   * 拆 / 合四类：整份前后结构。
+   *
+   * 直接用判定层的 `StructureDetail`——上下两栏「现在」「改完之后」，每行带 `changed`，
+   * 红影绿影按它标。不自己再算一份，理由同上。
+   *
+   * `splitAt` 只有拆那两类有：正文里的切点。
+   */
+  | {
+      of: "structure";
+      subject: string;
+      unit: StructureUnit;
+      before: StructureLine[];
+      after: StructureLine[];
+      refsMoved: number;
+      splitAt?: LiveSpan;
+    };
+
+/* ==========================================================================
+ * 出口
+ * ========================================================================== */
+
+export type LiveTarget = {
+  itemId: string;
+  /** 注册表里的那个 kind，原样带出去给下游认（这一层自己不按它分岔）。 */
+  kind: string;
+  place: LivePlace;
+  paint: LivePaint;
+  /**
+   * 判定层说「提议之后这一处被动过」。照跳照画，下游该在胶囊上说一句。
+   * 拆 / 合那四类的 `drifted` 到不了这里——它们是定位不住的那一档。
+   */
+  drifted: boolean;
+};
+
+/** 定位不住：一句给作者看的理由，**不给目标**。 */
+export type LiveUnlocatable = { unlocatable: string };
+
+export function isUnlocatable(result: LiveTarget | LiveUnlocatable): result is LiveUnlocatable {
+  return "unlocatable" in result;
+}
+
+/**
+ * 定位不住时说的那几句话，全模块一处说了算。
+ *
+ * 每一句对着一种情形，**互不重复**：作者看到的是这一句，L1 数的是这一条，两边说的
+ * 得是同一件事。凑成一句通用的「定位不住」等于把四种不同的处境抹平。
+ */
+const WHY = {
+  gone: "这一条要改的东西已经不在书里了",
+  chapterGone: "这一条要改的那一章已经不在了",
+  anchorGone: "这段原文在这一章里已经找不到了",
+  anchorMany: (n: number) => `这段原文在这一章里有 ${n} 处，不能替作者挑一处`,
+  drifted: "书稿结构和提议那一刻对不上了，拆 / 合落在哪儿说不准",
+  unknown: (kind: string) => `这一类提议主界面还不认识：${kind}`,
+  /**
+   * 判定层放行了，但它的从属关系这一层查不到——一条节拍查不到它在哪一章、一个节点查不到
+   * 它在哪根脉络。**不猜一个**：跳错页比不跳更难看懂。
+   */
+  nowhere: "查不到这一条挂在哪一格里",
+} as const;
+
+/**
+ * 一条提议 → 主界面该跳到哪、该拿什么画。
+ *
+ * `work` 就是判定层那一份（屏幕上的正文，不是落盘的那一份）。
+ */
+export function liveTargetOf(item: ChangeItemView, work: WorkText): LiveTarget | LiveUnlocatable {
+  const verdict = assess(item, work);
+  // 正文那两类的锚点位置，顺带也是「它是不是正文类」的判据：不是就回 `null`。
+  const placement = textPlacement(item, work);
+
+  if (verdict.outcome === "unrecognised") return { unlocatable: WHY.unknown(verdict.kind) };
+  if (verdict.outcome === "ambiguous") {
+    return { unlocatable: WHY.anchorMany(verdict.occurrences.length) };
+  }
+  if (verdict.outcome === "missing") {
+    // 判定层把「章不在」和「锚点一处都没命中」并成了一档；`textPlacement` 分得开，
+    // 而作者要听的正是这两句不同的话。
+    if (placement?.at === "no-chapter") return { unlocatable: WHY.chapterGone };
+    if (placement?.at === "no-anchor") return { unlocatable: WHY.anchorGone };
+    return { unlocatable: WHY.gone };
+  }
+  // 拆 / 合：结构和 base 对不上，判定层连采纳都不给（`apply === null` 只从
+  // `structureVerdict` 那一支来），这里也不给目标。
+  const apply = verdict.apply;
+  if (apply === null) return { unlocatable: WHY.drifted };
+
+  const place = placeOf(apply, work);
+  if (place === null) return { unlocatable: WHY.nowhere };
+  const paint = paintOf(apply, verdict.detail, placement, work);
+  if (paint === null) return { unlocatable: WHY.nowhere };
+
+  return { itemId: item.id, kind: item.kind, place, paint, drifted: verdict.outcome === "drifted" };
+}
+
+/* ==========================================================================
+ * 落点：一个 `apply.to` 一支
+ * ========================================================================== */
+
+/** 创作页那一支，写一次省得下面重复。 */
+function write(chapterId: string | null, beatId: string | null): LivePlace {
+  return { page: "write", chapterId, beatId };
+}
+
+function timeline(timeNodeId: string | null): LivePlace {
+  return { page: "plan", planPane: "timeline", timeNodeId };
+}
+
+function settingCard(kind: "concept" | "relation", id: string, at?: string | null): LivePlace {
+  return {
+    page: "world",
+    worldPane: "setting",
+    settingView: kind,
+    conceptId: kind === "concept" ? id : null,
+    relationId: kind === "relation" ? id : null,
+    ...(at === undefined ? {} : { worldTimeId: at }),
+  };
+}
+
+/**
+ * 跳到哪。
+ *
+ * 回 `null` = 从属关系查不到（见 `WHY.nowhere`）。这几处查的都是**这条记录现在挂在
+ * 哪儿**，走的是判定层同一份 `work`，不是第二次解析 payload。
+ */
+function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
+  switch (apply.to) {
+    /* ---- 正文（`text.replace` / `text.insert` 共用） ---- */
+    case "chapter":
+      return write(apply.chapterId, null);
+
+    /* ---- 故事计划节点 ---- */
+    case "node": {
+      const node = work.planNode(apply.nodeId);
+      if (node === undefined) return null;
+      return { page: "plan", planPane: "tree", lineId: node.lineId, nodeId: apply.nodeId };
+    }
+    case "planNodeAdd":
+      // 新节点还不在书里，只落到那根脉络上；绿影画在 `paint.to` 那个位置。
+      return { page: "plan", planPane: "tree", lineId: apply.lineId, nodeId: null };
+    case "planNodeRemove":
+    case "planNodeMove": {
+      const node = work.planNode(apply.id);
+      if (node === undefined) return null;
+      return { page: "plan", planPane: "tree", lineId: node.lineId, nodeId: apply.id };
+    }
+
+    /* ---- 时间轴 ---- */
+    case "timePointAdd":
+      // 新时刻还不在书里（`id` 可能已经铸好了也一样）。
+      return timeline(null);
+    case "timePointEdit":
+    case "timePointMove":
+    case "timePointRemove":
+      return timeline(apply.id);
+
+    /* ---- 卡面（世界观页·设定卡） ---- */
+    case "card":
+      return settingCard(apply.cardKind, apply.id, apply.at);
+    case "cardExistence":
+      // 在场区间是一整条线，不是某一刻；不动作者停的那一刻。
+      // `card.existence` 在时间轴的卡片分组里也有一份影子，但自动跳只跳这一处（prd）。
+      return settingCard(apply.cardKind, apply.id);
+
+    /* ---- 关系卡（同一页、同一种卡） ---- */
+    case "relationAdd":
+      // 关系还不在书里，落到 a 端那张概念卡——新建关系的入口就长在它的关系那一段上。
+      return settingCard("concept", apply.aId);
+    case "relationRemove":
+      return settingCard("relation", apply.id);
+
+    /* ---- 资料卡 ---- */
+    case "materialEdit":
+      return { page: "world", worldPane: "material", materialId: apply.materialId };
+    case "materialAdd":
+      return { page: "world", worldPane: "material", materialId: null };
+
+    /* ---- 写作守则（设置框一栏） ---- */
+    case "writingRuleAdd":
+      return { page: "settings", category: "rules" };
+
+    /* ---- 章（创作页章树；大纲页那一份影子不作为自动跳落点） ---- */
+    case "chapterRename":
+      return write(apply.chapterId, null);
+    case "chapterAdd":
+      // 新章还不在书里，不动当前选中。
+      return write(null, null);
+    case "chapterMove":
+      return write(apply.chapterId, null);
+    case "chapterRemove":
+      return write(apply.id, null);
+    case "chapterSplit":
+      return write(apply.chapterId, null);
+    case "chapterMerge":
+      return write(apply.keepChapterId, null);
+
+    /* ---- 节拍（章树节拍行 + 正文色带），同样落创作页 ---- */
+    case "beatAdd":
+      return write(apply.chapterId, null);
+    case "beatMove":
+      return write(apply.chapterId, apply.beatId);
+    case "beatRange":
+      return beatPlace(apply.beatId, work);
+    case "beatRemove":
+      return beatPlace(apply.id, work);
+    case "beatSplit":
+      return beatPlace(apply.beatId, work);
+    case "beatMerge":
+      return beatPlace(apply.keepBeatId, work);
+  }
+}
+
+/** 节拍那几类的落点：章 id 只有去书里查，`apply` 上没有。 */
+function beatPlace(beatId: string, work: WorkText): LivePlace | null {
+  const beat = work.beat(beatId);
+  if (beat === undefined) return null;
+  return write(beat.chapterId, beatId);
+}
+
+/* ==========================================================================
+ * 位置：原位置 / 新位置
+ * ========================================================================== */
+
+type Slots = { from: LiveSlot | null; to: LiveSlot | null };
+
+const NOWHERE: Slots = { from: null, to: null };
+
+/**
+ * 增删挪各自的原位置 / 新位置。
+ *
+ * **新位置从 `apply` 来，原位置去 `work` 里查**：提议说的是「挪到哪儿」，「本来在哪儿」
+ * 只有书里现在那一份知道。原地改动两头都是 `null`。
+ *
+ * 回 `null` = 查不到从属关系（同 `placeOf`）。
+ */
+function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
+  switch (apply.to) {
+    /* ---- 原地改动：没挪窝 ---- */
+    case "chapter":
+    case "node":
+    case "card":
+    case "cardExistence":
+    case "timePointEdit":
+    case "chapterRename":
+    case "materialEdit":
+    case "beatRange":
+      return NOWHERE;
+
+    /* ---- 章 ---- */
+    case "chapterAdd":
+      return { from: null, to: { in: "chapters", volumeId: apply.volumeId, afterId: apply.afterId } };
+    case "chapterRemove": {
+      const now = work.chapter(apply.id);
+      if (now === undefined) return null;
+      return { from: { in: "chapters", volumeId: now.volumeId, afterId: now.afterId }, to: null };
+    }
+    case "chapterMove": {
+      const now = work.chapter(apply.chapterId);
+      if (now === undefined) return null;
+      return {
+        from: { in: "chapters", volumeId: now.volumeId, afterId: now.afterId },
+        to: { in: "chapters", volumeId: apply.volumeId, afterId: apply.afterId },
+      };
+    }
+
+    /* ---- 节拍 ---- */
+    case "beatAdd":
+      return { from: null, to: { in: "beats", chapterId: apply.chapterId, afterId: apply.afterId } };
+    case "beatRemove": {
+      const now = work.beat(apply.id);
+      if (now === undefined) return null;
+      return { from: { in: "beats", chapterId: now.chapterId, afterId: now.afterId }, to: null };
+    }
+    case "beatMove": {
+      const now = work.beat(apply.beatId);
+      if (now === undefined) return null;
+      return {
+        from: { in: "beats", chapterId: now.chapterId, afterId: now.afterId },
+        to: { in: "beats", chapterId: apply.chapterId, afterId: apply.afterId },
+      };
+    }
+
+    /* ---- 时间轴 ---- */
+    case "timePointAdd":
+      return { from: null, to: { in: "timePoints", parentId: apply.parentId, afterId: apply.afterId } };
+    case "timePointRemove": {
+      const now = work.timePoint(apply.id);
+      if (now === undefined) return null;
+      return { from: { in: "timePoints", parentId: now.parentId, afterId: now.afterId }, to: null };
+    }
+    case "timePointMove": {
+      const now = work.timePoint(apply.id);
+      if (now === undefined) return null;
+      return {
+        from: { in: "timePoints", parentId: now.parentId, afterId: now.afterId },
+        to: { in: "timePoints", parentId: apply.parentId, afterId: apply.afterId },
+      };
+    }
+
+    /* ---- 计划节点 ---- */
+    case "planNodeAdd":
+      return {
+        from: null,
+        to: { in: "planNodes", lineId: apply.lineId, parentId: apply.parentId, afterId: apply.afterId },
+      };
+    case "planNodeRemove": {
+      const now = work.planNode(apply.id);
+      if (now === undefined) return null;
+      return {
+        from: { in: "planNodes", lineId: now.lineId, parentId: now.parentId, afterId: now.afterId },
+        to: null,
+      };
+    }
+    case "planNodeMove": {
+      const now = work.planNode(apply.id);
+      if (now === undefined) return null;
+      // 同级挪动：`apply` 上只有 `afterId`，脉络和上级仍是它现在那两个
+      // （`ChangeApply.planNodeMove` 那一段：这一族的移动只改「排在谁后面」）。
+      return {
+        from: { in: "planNodes", lineId: now.lineId, parentId: now.parentId, afterId: now.afterId },
+        to: { in: "planNodes", lineId: now.lineId, parentId: now.parentId, afterId: apply.afterId },
+      };
+    }
+
+    /* ---- 资料卡 ---- */
+    case "materialAdd":
+      return { from: null, to: { in: "materials", afterId: apply.afterId } };
+
+    /* ---- 关系 ---- */
+    case "relationAdd":
+      return { from: null, to: { in: "relations", aId: apply.aId, bId: apply.bId } };
+    case "relationRemove": {
+      const now = work.relation(apply.id);
+      if (now === undefined) return null;
+      return { from: { in: "relations", aId: now.aId, bId: now.bId }, to: null };
+    }
+
+    /* ---- 守则：只追加，没有落点 ---- */
+    case "writingRuleAdd":
+      return { from: null, to: { in: "writingRules" } };
+
+    /* ---- 拆 / 合：位置说不清，整份前后结构由 `paintOf` 那一支给 ---- */
+    case "chapterSplit":
+    case "beatSplit":
+    case "chapterMerge":
+    case "beatMerge":
+      return NOWHERE;
+  }
+}
+
+/* ==========================================================================
+ * 画什么
+ * ========================================================================== */
+
+/**
+ * 画什么。
+ *
+ * 分岔看的是判定层给的 `detail.of`（三族），位置那一格再按 `apply.to` 补
+ * ——两件正交的事分成两次分岔，比一个 28 支的大开关读得懂。
+ */
+function paintOf(
+  apply: ChangeApply,
+  detail: ChangeDetail,
+  placement: ReturnType<typeof textPlacement>,
+  work: WorkText,
+): LivePaint | null {
+  if (detail.of === "structure") {
+    return {
+      of: "structure",
+      subject: subjectOf(apply),
+      unit: detail.unit,
+      before: detail.before,
+      after: detail.after,
+      refsMoved: detail.refsMoved,
+      ...splitAt(apply, work),
+    };
+  }
+
+  if (detail.of === "text") {
+    // 正文那两类：`placement` 一定是 `found`——判定层放行的前提就是它命中了一处。
+    if (placement !== null) {
+      if (placement.at !== "found") return null;
+      return {
+        of: "manuscript",
+        span: { chapterId: placement.chapterId, start: placement.start, end: placement.end },
+        text: placement.text,
+        current: detail.current,
+        proposed: detail.proposed,
+      };
+    }
+    // 节点正文、卡面描述：一整格字的前后，不在正文里。
+    return { of: "value", subject: subjectOf(apply), before: detail.current, after: detail.proposed };
+  }
+
+  const slots = slotsOf(apply, work);
+  if (slots === null) return null;
+  return {
+    of: "fields",
+    subject: subjectOf(apply),
+    before: detail.before,
+    after: detail.after,
+    from: slots.from,
+    to: slots.to,
+    ...band(apply, work),
+  };
+}
+
+/** 这一条改的是哪一条记录。删除那几类画红影要按它找行，新添那几类是还没出生的那个 id。 */
+function subjectOf(apply: ChangeApply): string {
+  switch (apply.to) {
+    case "chapter":
+      return apply.chapterId;
+    case "node":
+      return apply.nodeId;
+    case "card":
+    case "cardExistence":
+      return apply.id;
+    case "timePointAdd":
+      // 提议里没铸 id 的那一支（`ChangeApply.timePointAdd` 那一段说了它可空）：
+      // 空串是「还没有 id」，不编一个。
+      return apply.id ?? "";
+    case "timePointEdit":
+    case "timePointMove":
+    case "timePointRemove":
+    case "planNodeAdd":
+    case "planNodeRemove":
+    case "planNodeMove":
+    case "relationAdd":
+    case "relationRemove":
+    case "chapterRemove":
+    case "beatRemove":
+      return apply.id;
+    case "chapterRename":
+    case "chapterAdd":
+    case "chapterMove":
+    case "chapterSplit":
+      return apply.chapterId;
+    case "chapterMerge":
+      return apply.keepChapterId;
+    case "materialEdit":
+    case "materialAdd":
+      return apply.materialId;
+    case "writingRuleAdd":
+      return apply.ruleId;
+    case "beatAdd":
+    case "beatRange":
+    case "beatMove":
+    case "beatSplit":
+      return apply.beatId;
+    case "beatMerge":
+      return apply.keepBeatId;
+  }
+}
+
+/** 拆那两类：正文里的切点。合并没有切点。 */
+function splitAt(apply: ChangeApply, work: WorkText): { splitAt?: LiveSpan } {
+  if (apply.to === "chapterSplit") {
+    return { splitAt: { chapterId: apply.chapterId, start: apply.offset, end: apply.offset } };
+  }
+  if (apply.to === "beatSplit") {
+    const beat = work.beat(apply.beatId);
+    if (beat === undefined) return {};
+    return { splitAt: { chapterId: beat.chapterId, start: apply.offset, end: apply.offset } };
+  }
+  return {};
+}
+
+/** 节拍那两类带的正文色带范围。两头同为 `null` 是「还没定范围」，是真值。 */
+function band(apply: ChangeApply, work: WorkText): { band?: { from: LiveSpan | null; to: LiveSpan | null } } {
+  if (apply.to === "beatAdd") {
+    return { band: { from: null, to: span(apply.chapterId, apply.rangeStart, apply.rangeEnd) } };
+  }
+  if (apply.to === "beatRange") {
+    const beat = work.beat(apply.beatId);
+    if (beat === undefined) return {};
+    return {
+      band: {
+        from: span(beat.chapterId, beat.rangeStart, beat.rangeEnd),
+        to: span(beat.chapterId, apply.rangeStart, apply.rangeEnd),
+      },
+    };
+  }
+  return {};
+}
+
+function span(chapterId: string, start: number | null, end: number | null): LiveSpan | null {
+  if (start === null || end === null) return null;
+  return { chapterId, start, end };
+}

@@ -1,0 +1,1257 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView } from "./api/writes";
+import { beatStructureNow, chapterStructureNow } from "./manuscriptStructure";
+import {
+  chapterStructureOf,
+  manuscriptOf,
+  plannedBeatMerge,
+  plannedBeatSplit,
+  plannedChapterMerge,
+  plannedChapterSplit,
+  splitBook,
+} from "./structureSplit.testkit";
+import {
+  assess,
+  changeKinds,
+  textPlacement,
+  type BeatNow,
+  type ChapterNow,
+  type MaterialNow,
+  type PlanNodeNow,
+  type RelationNow,
+  type TimePointNow,
+  type VolumeNow,
+  type WorkText,
+} from "./changeList";
+import { isUnlocatable, liveTargetOf, type LivePaint, type LivePlace } from "./liveTarget";
+
+/**
+ * **判定那一层包成 `vi.fn`，真实现照跑。**
+ *
+ * 下面「没有第二份解析」那一节要证明的不是「结果碰巧对」——逐字抄一份 payload 解析
+ * 进 `liveTarget.ts`，结果一样对。要问的是「它到底走没走判定层那条路」，只有模块探针
+ * 答得了（只比输出拦不住逐字副本）。
+ *
+ * 包的是真实现，所以这个文件里别的断言一条都不受影响。
+ */
+vi.mock("./changeList", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./changeList")>();
+  return { ...real, assess: vi.fn(real.assess), textPlacement: vi.fn(real.textPlacement) };
+});
+
+/* ==========================================================================
+ * 夹具：形状照 `changeList.test.ts`，一本书一族
+ * ========================================================================== */
+
+/** 一条 `ChangeItemView`，只有被测的那几个字段值得写出来。 */
+function item(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return {
+    id: "i1",
+    setId: "s1",
+    position: 0,
+    kind: "text.replace",
+    target: {},
+    payload: {},
+    rationale: "因为",
+    base: {},
+    variantGroup: "g1",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+    ...overrides,
+  };
+}
+
+function work(overrides: Partial<WorkText> = {}): WorkText {
+  return {
+    chapters: {},
+    nodeBodies: {},
+    // 缺省一律「查不到」：一个「安全」的兜底值会让「它还在不在」永远成立，
+    // 定位不住那几支就再也测不出来了（同 `changeList.test.ts` 的那份夹具）。
+    cardTextAt: () => undefined,
+    timePoint: () => undefined,
+    cardExistence: () => undefined,
+    planNode: () => undefined,
+    relation: () => undefined,
+    chapter: () => undefined,
+    beat: () => undefined,
+    material: () => undefined,
+    writingRule: () => undefined,
+    volume: () => undefined,
+    manuscript: { chapters: [], chapterTexts: {}, nodes: [] },
+    ...overrides,
+  };
+}
+
+function cardsAt(table: Record<string, string>): WorkText["cardTextAt"] {
+  return (kind, id, at) => table[`${kind}:${id}@${at ?? ""}`];
+}
+
+/* ---- 正文 ---- */
+
+/** 「锚点在这里」在第二段里恰好一处：[9, 14)。 */
+const C1_TEXT = "第一段。\n第二段有锚点在这里，收尾。\n第三段。";
+const ANCHOR = "锚点在这里";
+const ANCHOR_AT = C1_TEXT.indexOf(ANCHOR);
+
+function textWork(overrides: Partial<WorkText> = {}): WorkText {
+  return work({ chapters: { c1: C1_TEXT }, ...overrides });
+}
+
+function replaceItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "tr1",
+    kind: "text.replace",
+    target: { chapter_id: "c1", anchor: ANCHOR },
+    payload: { text: "换成这一句" },
+    base: { exists: true, chapter_id: "c1", text: C1_TEXT },
+    ...overrides,
+  });
+}
+
+function insertItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "ti1",
+    kind: "text.insert",
+    target: { chapter_id: "c1" },
+    payload: { text: "\n第四段。" },
+    base: { exists: true, chapter_id: "c1", text: C1_TEXT },
+    ...overrides,
+  });
+}
+
+/* ---- 时间轴 / 计划树 / 关系 / 卡面 ---- */
+
+function point(one: Partial<TimePointNow> & { id: string; title: string }): TimePointNow {
+  return { description: "", parentId: null, afterId: null, ...one };
+}
+
+const POINTS = [
+  point({ id: "p1", title: "第一章" }),
+  point({ id: "t1", title: "那一夜" }),
+  point({ id: "t2", title: "第二天", afterId: "t1" }),
+  point({ id: "t3", title: "第三刻", parentId: "p1", description: "他们分开了。" }),
+];
+
+function planNodeAt(one: Partial<PlanNodeNow> & { id: string; title: string }): PlanNodeNow {
+  return { lineId: "l1", body: "", parentId: null, afterId: null, ...one };
+}
+
+const NODES = [
+  planNodeAt({ id: "n1", title: "沈砚入巡夜司", body: "以夜试入职。" }),
+  planNodeAt({ id: "n2", title: "青绫私信", afterId: "n1" }),
+  planNodeAt({ id: "n4", title: "当众揭穿", afterId: "n2" }),
+];
+
+const RELATIONS: RelationNow[] = [
+  { id: "r1", aId: "k1", bId: "k5", type: "怀疑", directed: true, description: "还不知道有这个人。" },
+];
+
+/** 时间轴 + 计划树 + 关系 + 三张概念卡（卡面这一族没有专门的查表，问的就是 `cardTextAt`）。 */
+function treeWork(overrides: Partial<WorkText> = {}): WorkText {
+  return work({
+    timePoint: (id) => POINTS.find((one) => one.id === id),
+    planNode: (id) => NODES.find((one) => one.id === id),
+    relation: (id) => RELATIONS.find((one) => one.id === id),
+    cardExistence: (kind, id) =>
+      kind === "concept" && id === "k1" ? { existsFrom: null, existsUntil: null } : undefined,
+    cardTextAt: cardsAt({
+      "concept:k1@": "巡夜司夜官。",
+      "concept:k1@t3": "巡夜司夜官，已受伤。",
+      "concept:k2@": "南衙下属。",
+      "concept:k5@": "北衙录事。",
+    }),
+    nodeBodies: { n1: "以夜试入职。" },
+    ...overrides,
+  });
+}
+
+/** 后端在提议那一刻就铸好的那个 ULID。 */
+const MINTED = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+/* ---- 稿子那一族 ---- */
+
+function chapterNow(one: Partial<ChapterNow> & { id: string; title: string }): ChapterNow {
+  return {
+    volumeId: null,
+    afterId: null,
+    siblings: [one.id],
+    hasBeats: false,
+    hasTextRefs: false,
+    beats: [],
+    ...one,
+  };
+}
+
+function volumeNow(id: string): VolumeNow | undefined {
+  const table: Record<string, string> = { v1: "卷一 · 青绫", v2: "卷二 · 未名" };
+  const title = table[id];
+  return title === undefined ? undefined : { id, title };
+}
+
+/** 两卷：卷一 [c1 入司, c2 名册, c3 青绫纸]，卷二 [c7 旧档重启, c8 认纸]。 */
+function chapterWork(overrides: Partial<WorkText> = {}): WorkText {
+  const titles: Record<string, string> = {
+    c1: "入司",
+    c2: "名册",
+    c3: "青绫纸",
+    c7: "旧档重启",
+    c8: "认纸",
+  };
+  const layout: Record<string, string[]> = { v1: ["c1", "c2", "c3"], v2: ["c7", "c8"] };
+  const table: Record<string, ChapterNow> = {};
+  for (const [volumeId, order] of Object.entries(layout)) {
+    order.forEach((id, index) => {
+      table[id] = chapterNow({
+        id,
+        title: titles[id],
+        volumeId,
+        afterId: index === 0 ? null : order[index - 1],
+        siblings: order,
+      });
+    });
+  }
+  return work({ volume: volumeNow, chapter: (id) => table[id], ...overrides });
+}
+
+function materialNow(one: Partial<MaterialNow> & { id: string; title: string }): MaterialNow {
+  return { useWhen: "", body: "", afterId: null, ...one };
+}
+
+function materialWork(overrides: Partial<WorkText> = {}): WorkText {
+  return work({
+    material: (id) =>
+      id === "m1"
+        ? materialNow({ id: "m1", title: "巡夜司规矩", body: "旧例照抄。", useWhen: "写值夜" })
+        : undefined,
+    ...overrides,
+  });
+}
+
+/* ---- 节拍 ---- */
+
+const BEAT_TEXT =
+  "雨落到第三更才停。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有。\n\n可火光已经亮了。";
+
+function beatNow(one: Partial<BeatNow> & { id: string; title: string }): BeatNow {
+  return {
+    chapterId: "c3",
+    rangeStart: null,
+    rangeEnd: null,
+    color: "#64748b",
+    tailFollowing: false,
+    afterId: null,
+    siblings: ["b4", "b5"],
+    ...one,
+  };
+}
+
+/** 「青绫纸」那一章两个节拍：`b4` 压第一段 [0,9)、`b5` 压第二段 [11,35)。 */
+function beatWork(overrides: Partial<WorkText> = {}): WorkText {
+  const table: Record<string, BeatNow> = {
+    b4: beatNow({ id: "b4", title: "雨停", rangeStart: 0, rangeEnd: 9 }),
+    b5: beatNow({ id: "b5", title: "未拆的信", rangeStart: 11, rangeEnd: 35, afterId: "b4" }),
+  };
+  return work({
+    chapters: { c3: BEAT_TEXT },
+    chapter: (id) =>
+      id === "c3"
+        ? chapterNow({ id: "c3", title: "青绫纸", hasBeats: true, beats: ["b4", "b5"] })
+        : undefined,
+    beat: (id) => table[id],
+    ...overrides,
+  });
+}
+
+/* ---- 拆 / 合那本书 ---- */
+
+const splitBookNow = splitBook();
+
+function splitWork(): WorkText {
+  const manuscript = manuscriptOf(splitBookNow);
+  return work({
+    chapters: { ...manuscript.chapterTexts },
+    chapter: (id) => {
+      const one = splitBookNow.chapters.find((chapter) => chapter.id === id);
+      if (one === undefined) return undefined;
+      const siblings = splitBookNow.chapters
+        .filter((chapter) => chapter.volumeId === one.volumeId)
+        .sort((a, b) => a.position - b.position)
+        .map((chapter) => chapter.id);
+      return chapterNow({
+        id: one.id,
+        title: one.title,
+        volumeId: one.volumeId,
+        siblings,
+        hasBeats: one.beats.length > 0,
+        beats: one.beats.map((beat) => beat.id),
+      });
+    },
+    beat: (id) => {
+      const holder = splitBookNow.chapters.find((chapter) =>
+        chapter.beats.some((beat) => beat.id === id),
+      );
+      const one = holder?.beats.find((beat) => beat.id === id);
+      if (holder === undefined || one === undefined) return undefined;
+      return beatNow({
+        id: one.id,
+        chapterId: holder.id,
+        title: one.title,
+        rangeStart: one.range?.start ?? null,
+        rangeEnd: one.range?.end ?? null,
+        siblings: holder.beats.map((beat) => beat.id),
+      });
+    },
+    manuscript,
+  });
+}
+
+function splitChapterItem(): ChangeItemView {
+  const before = chapterStructureOf(splitBookNow, "sA");
+  const after = plannedChapterSplit(before, 11, "sN", "火起");
+  return item({
+    id: "cs1",
+    kind: "chapter.split",
+    target: { chapterId: "sA" },
+    payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before, after } },
+    base: before,
+  });
+}
+
+function splitBeatItem(): ChangeItemView {
+  const before = beatStructureNow(manuscriptOf(splitBookNow), "sB", ["bB1"]);
+  if (before === null) throw new Error("fixture broken: 现算不出 sB 的节拍结构");
+  const after = plannedBeatSplit(before, "bB1", 5, "bBn", "二段");
+  return item({
+    id: "bs1",
+    kind: "beat.split",
+    target: { beatId: "bB1" },
+    payload: { beatId: "bB1", newBeatId: "bBn", offset: 5, newTitle: "二段", preview: { before, after } },
+    base: before,
+  });
+}
+
+/**
+ * 同一条拆章提议，但 `base` 换成了**另一章**的结构——等价于提议之后作者把雨夜那一章
+ * 改过了。`structureVerdict` 判 `drifted` 且不给采纳，拆分点落在哪儿说不准。
+ */
+function driftedSplitItem(): ChangeItemView {
+  const other = chapterStructureOf(splitBookNow, "sB");
+  return { ...splitChapterItem(), base: other as unknown as ChangeItemView["base"] };
+}
+
+function mergeChapterItem(): ChangeItemView {
+  const before = chapterStructureNow(manuscriptOf(splitBookNow), ["sA", "sB"]);
+  if (before === null) throw new Error("fixture broken: 现算不出 sA、sB 的结构");
+  const after = plannedChapterMerge(before, ["sA", "sB"], "sA");
+  return item({
+    id: "cm1",
+    kind: "chapter.merge",
+    target: { chapterIds: ["sA", "sB"] },
+    payload: { chapterIds: ["sA", "sB"], keepChapterId: "sA", preview: { before, after } },
+    base: before,
+  });
+}
+
+function mergeBeatItem(): ChangeItemView {
+  const before = beatStructureNow(manuscriptOf(splitBookNow), "sA", ["bA2", "bA3"]);
+  if (before === null) throw new Error("fixture broken: 现算不出 sA 的节拍结构");
+  const after = plannedBeatMerge(before, ["bA2", "bA3"], "bA2");
+  return item({
+    id: "bm1",
+    kind: "beat.merge",
+    target: { beatIds: ["bA2", "bA3"] },
+    payload: { beatIds: ["bA2", "bA3"], keepBeatId: "bA2", preview: { before, after } },
+    base: before,
+  });
+}
+
+/* ==========================================================================
+ * 29 类的对照表
+ * ========================================================================== */
+
+/** 落点里的 `write` 那一支，写一次省得下面重复 29 遍。 */
+const atWrite = (chapterId: string | null, beatId: string | null = null): LivePlace => ({
+  page: "write",
+  chapterId,
+  beatId,
+});
+const atTree = (lineId: string, nodeId: string | null): LivePlace => ({
+  page: "plan",
+  planPane: "tree",
+  lineId,
+  nodeId,
+});
+const atTimeline = (timeNodeId: string | null): LivePlace => ({
+  page: "plan",
+  planPane: "timeline",
+  timeNodeId,
+});
+const atConcept = (conceptId: string, worldTimeId?: string | null): LivePlace => ({
+  page: "world",
+  worldPane: "setting",
+  settingView: "concept",
+  conceptId,
+  relationId: null,
+  ...(worldTimeId === undefined ? {} : { worldTimeId }),
+});
+const atRelation = (relationId: string): LivePlace => ({
+  page: "world",
+  worldPane: "setting",
+  settingView: "relation",
+  conceptId: null,
+  relationId,
+});
+const atMaterial = (materialId: string | null): LivePlace => ({
+  page: "world",
+  worldPane: "material",
+  materialId,
+});
+
+type Case = {
+  item: ChangeItemView;
+  work: WorkText;
+  place: LivePlace;
+  /** 画什么里**逐类不同**的那几格。字段族的旧值新值另有一节逐条断。 */
+  paint: Partial<LivePaint> & Record<string, unknown>;
+};
+
+/**
+ * 一类一行，29 行。
+ *
+ * `place` 整个 `toEqual`——「跳到哪一页、哪一格、选中谁」错一格，作者就看着另一屏
+ * 找不到 diff。`paint` 只摆逐类不同的那几格（画哪一族、改的是哪条记录、原位置 / 新
+ * 位置），字段的旧值新值在下面「原样从判定层带出来」那一节整族断。
+ */
+const CASES: Record<string, Case> = {
+  /* ---- 正文 2 ---- */
+  "text.replace": {
+    item: replaceItem(),
+    work: textWork(),
+    place: atWrite("c1"),
+    paint: {
+      of: "manuscript",
+      span: { chapterId: "c1", start: ANCHOR_AT, end: ANCHOR_AT + ANCHOR.length },
+      text: "换成这一句",
+    },
+  },
+  "text.insert": {
+    item: insertItem(),
+    work: textWork(),
+    place: atWrite("c1"),
+    paint: {
+      of: "manuscript",
+      // 追加落在章末：一个点，不是一段。
+      span: { chapterId: "c1", start: C1_TEXT.length, end: C1_TEXT.length },
+      text: "\n第四段。",
+    },
+  },
+
+  /* ---- 故事计划节点 4 ---- */
+  "plan.node.body": {
+    item: item({
+      id: "nb1",
+      kind: "plan.node.body",
+      target: { id: "n1" },
+      payload: { description: "改成新正文。" },
+      base: { exists: true, body: "以夜试入职。" },
+    }),
+    work: treeWork(),
+    place: atTree("l1", "n1"),
+    paint: { of: "value", subject: "n1", before: "以夜试入职。", after: "改成新正文。" },
+  },
+  "plan.node.add": {
+    item: item({
+      id: "pa1",
+      kind: "plan.node.add",
+      target: { line_id: "l1", parent_id: null, after_id: "n1" },
+      payload: { id: MINTED, title: "新节点", body: "正文" },
+      base: { siblings: [{ id: "n1", title: "沈砚入巡夜司" }] },
+    }),
+    work: treeWork(),
+    // 新节点还不在书里：落到那根脉络，不选中一个不存在的 id。
+    place: atTree("l1", null),
+    paint: {
+      of: "fields",
+      subject: MINTED,
+      from: null,
+      to: { in: "planNodes", lineId: "l1", parentId: null, afterId: "n1" },
+    },
+  },
+  "plan.node.remove": {
+    item: item({
+      id: "pr1",
+      kind: "plan.node.remove",
+      target: { id: "n2" },
+      payload: {},
+      base: { exists: true, id: "n2", title: "青绫私信", descendants: 0, text_ref_count: 0 },
+    }),
+    work: treeWork(),
+    place: atTree("l1", "n2"),
+    paint: {
+      of: "fields",
+      subject: "n2",
+      from: { in: "planNodes", lineId: "l1", parentId: null, afterId: "n1" },
+      to: null,
+    },
+  },
+  "plan.node.move": {
+    item: item({
+      id: "pm1",
+      kind: "plan.node.move",
+      target: { id: "n4", after_id: "写错的那一格" },
+      payload: { after_id: "n1" },
+      base: { exists: true, parent_id: null, after_id: "n2" },
+    }),
+    work: treeWork(),
+    place: atTree("l1", "n4"),
+    paint: {
+      of: "fields",
+      subject: "n4",
+      // 同级挪动：脉络和上级仍是它现在那两个，只改「排在谁后面」。
+      from: { in: "planNodes", lineId: "l1", parentId: null, afterId: "n2" },
+      to: { in: "planNodes", lineId: "l1", parentId: null, afterId: "n1" },
+    },
+  },
+
+  /* ---- 时间轴 4 ---- */
+  "time.point.rename": {
+    item: item({
+      id: "tpr1",
+      kind: "time.point.rename",
+      target: { id: "t1" },
+      payload: { title: "初雪那夜" },
+      base: { exists: true, title: "那一夜", description: "" },
+    }),
+    work: treeWork(),
+    place: atTimeline("t1"),
+    paint: { of: "fields", subject: "t1", from: null, to: null },
+  },
+  "time.point.move": {
+    item: item({
+      id: "tpm1",
+      kind: "time.point.move",
+      target: { id: "t1" },
+      payload: { parent_id: "p1", after_id: "t3" },
+      base: { exists: true, parent_id: null, after_id: null },
+    }),
+    work: treeWork(),
+    place: atTimeline("t1"),
+    paint: {
+      of: "fields",
+      subject: "t1",
+      from: { in: "timePoints", parentId: null, afterId: null },
+      to: { in: "timePoints", parentId: "p1", afterId: "t3" },
+    },
+  },
+  "time.point.remove": {
+    item: item({
+      id: "tpd1",
+      kind: "time.point.remove",
+      target: { id: "t2" },
+      payload: {},
+      base: { exists: true, title: "第二天" },
+    }),
+    work: treeWork(),
+    place: atTimeline("t2"),
+    paint: {
+      of: "fields",
+      subject: "t2",
+      from: { in: "timePoints", parentId: null, afterId: "t1" },
+      to: null,
+    },
+  },
+  "time.point.add": {
+    item: item({
+      id: "tpa1",
+      kind: "time.point.add",
+      target: { parent_id: "p1", after_id: "t3" },
+      payload: { title: "初雪那夜" },
+      base: { siblings: [{ id: "t3", title: "第三刻" }] },
+    }),
+    work: treeWork(),
+    // 新时刻还不在书里。
+    place: atTimeline(null),
+    paint: {
+      of: "fields",
+      // 这一支的 payload 里可以没有 id（`ChangeApply.timePointAdd` 那一段）：不编一个。
+      subject: "",
+      from: null,
+      to: { in: "timePoints", parentId: "p1", afterId: "t3" },
+    },
+  },
+
+  /* ---- 卡面版本 2 ---- */
+  "card.description": {
+    item: item({
+      id: "cd1",
+      kind: "card.description",
+      target: { kind: "concept", id: "k1" },
+      payload: { description: "改后的描述。" },
+      base: { exists: true, kind: "concept", id: "k1", at: "t3", description: "巡夜司夜官，已受伤。" },
+    }),
+    work: treeWork(),
+    // 跳过去落到**提议说的那一刻**，不是作者现在停的那一刻。
+    place: atConcept("k1", "t3"),
+    paint: {
+      of: "value",
+      subject: "k1",
+      before: "巡夜司夜官，已受伤。",
+      after: "改后的描述。",
+    },
+  },
+  "card.existence": {
+    item: item({
+      id: "ce1",
+      kind: "card.existence",
+      target: { kind: "concept", id: "k1" },
+      payload: { exists_from: "t2" },
+      base: { exists: true, kind: "concept", id: "k1", exists_from: null, exists_until: null },
+    }),
+    work: treeWork(),
+    // 在场区间是一整条线，不指定某一刻；时间轴那一份影子不作为自动跳落点。
+    place: atConcept("k1"),
+    paint: { of: "fields", subject: "k1", from: null, to: null },
+  },
+
+  /* ---- 关系卡 2 ---- */
+  "relation.add": {
+    item: item({
+      id: "ra1",
+      kind: "relation.add",
+      target: { a_id: "k1", b_id: "k2" },
+      payload: { id: MINTED, type: "隶属", description: "受其旧例约束。", directed: true },
+      base: { a_id: "k1", a_title: "沈砚", b_id: "k2", b_title: "巡夜司" },
+    }),
+    work: treeWork(),
+    // 关系还不在书里，落到 a 端那张概念卡——新建关系的入口长在它的关系那一段上。
+    place: atConcept("k1"),
+    paint: {
+      of: "fields",
+      subject: MINTED,
+      from: null,
+      to: { in: "relations", aId: "k1", bId: "k2" },
+    },
+  },
+  "relation.remove": {
+    item: item({
+      id: "rr1",
+      kind: "relation.remove",
+      target: { id: "r1" },
+      payload: {},
+      base: {
+        exists: true,
+        id: "r1",
+        a_id: "k1",
+        b_id: "k5",
+        type: "怀疑",
+        description: "还不知道有这个人。",
+      },
+    }),
+    work: treeWork(),
+    place: atRelation("r1"),
+    paint: {
+      of: "fields",
+      subject: "r1",
+      from: { in: "relations", aId: "k1", bId: "k5" },
+      to: null,
+    },
+  },
+
+  /* ---- 资料卡 2 ---- */
+  "material.edit": {
+    item: item({
+      id: "me1",
+      kind: "material.edit",
+      target: { materialId: "m1", fields: ["useWhen"] },
+      payload: {
+        materialId: "m1",
+        before: { body: "旧例照抄。", useWhen: "写值夜" },
+        after: { useWhen: "写值夜程序、报火旧例" },
+      },
+      base: { materialId: "m1", before: { body: "旧例照抄。", useWhen: "写值夜" } },
+    }),
+    work: materialWork(),
+    place: atMaterial("m1"),
+    paint: { of: "fields", subject: "m1", from: null, to: null },
+  },
+  "material.add": {
+    item: item({
+      id: "ma1",
+      kind: "material.add",
+      target: { materialId: "m9" },
+      payload: {
+        materialId: "m9",
+        title: "南市火情备忘",
+        body: "夜禁三刻落锁。",
+        useWhen: "写火情",
+        afterId: "m1",
+      },
+      base: { exists: false, materialId: "m9" },
+    }),
+    work: materialWork(),
+    // 新卡还不在书里。
+    place: atMaterial(null),
+    paint: {
+      of: "fields",
+      subject: "m9",
+      from: null,
+      to: { in: "materials", afterId: "m1" },
+    },
+  },
+
+  /* ---- 写作守则 1 ---- */
+  "writing.rule.add": {
+    item: item({
+      id: "wr1",
+      kind: "writing.rule.add",
+      target: { ruleId: "r1", text: "别写回忆杀。" },
+      payload: { ruleId: "r1", text: "别写回忆杀。" },
+      base: { exists: false, ruleId: "r1" },
+    }),
+    work: work(),
+    // 设置框不算一个页面：跳过去 = 打开它、落到「写作守则」那一栏。
+    place: { page: "settings", category: "rules" },
+    paint: { of: "fields", subject: "r1", from: null, to: { in: "writingRules" } },
+  },
+
+  /* ---- 章 6：全部落创作页，大纲页那一份影子不作为自动跳落点 ---- */
+  "chapter.rename": {
+    item: item({
+      id: "cr1",
+      kind: "chapter.rename",
+      target: { chapterId: "c1" },
+      payload: { chapterId: "c1", title: "夜巡" },
+      base: { title: "入司" },
+    }),
+    work: chapterWork(),
+    place: atWrite("c1"),
+    paint: { of: "fields", subject: "c1", from: null, to: null },
+  },
+  "chapter.add": {
+    item: item({
+      id: "ca1",
+      kind: "chapter.add",
+      target: { volumeId: "v2", afterId: "c7" },
+      payload: {
+        chapterId: "c9",
+        volumeId: "v2",
+        afterId: "c7",
+        title: "过渡",
+        text: "夜里没有人说话。",
+        outline: "把南市那条线收一收。",
+      },
+      base: {},
+    }),
+    work: chapterWork(),
+    // 新章还不在书里：不动当前选中，绿影画在 `to` 那个位置上。
+    place: atWrite(null),
+    paint: {
+      of: "fields",
+      subject: "c9",
+      from: null,
+      to: { in: "chapters", volumeId: "v2", afterId: "c7" },
+    },
+  },
+  "chapter.move": {
+    item: item({
+      id: "cmv1",
+      kind: "chapter.move",
+      target: { chapterId: "c3" },
+      payload: { chapterId: "c3", volumeId: "v2", afterId: "c7" },
+      base: { volumeId: "v1", siblings: ["c1", "c2", "c3"] },
+    }),
+    work: chapterWork(),
+    place: atWrite("c3"),
+    paint: {
+      of: "fields",
+      subject: "c3",
+      from: { in: "chapters", volumeId: "v1", afterId: "c2" },
+      to: { in: "chapters", volumeId: "v2", afterId: "c7" },
+    },
+  },
+  "chapter.remove": {
+    item: item({
+      id: "crm1",
+      kind: "chapter.remove",
+      target: { chapterId: "c3" },
+      payload: { chapterId: "c3" },
+      base: { title: "青绫纸", volumeId: "v1" },
+    }),
+    work: chapterWork(),
+    place: atWrite("c3"),
+    paint: {
+      of: "fields",
+      subject: "c3",
+      from: { in: "chapters", volumeId: "v1", afterId: "c2" },
+      to: null,
+    },
+  },
+  "chapter.split": {
+    item: splitChapterItem(),
+    work: splitWork(),
+    place: atWrite("sA"),
+    paint: {
+      of: "structure",
+      subject: "sA",
+      unit: "章",
+      // 正文里的切点，一个点。
+      splitAt: { chapterId: "sA", start: 11, end: 11 },
+    },
+  },
+  "chapter.merge": {
+    item: mergeChapterItem(),
+    work: splitWork(),
+    // 留下的那一章。
+    place: atWrite("sA"),
+    paint: { of: "structure", subject: "sA", unit: "章" },
+  },
+
+  /* ---- 节拍 6：同样落创作页 ---- */
+  "beat.add": {
+    item: item({
+      id: "ba1",
+      kind: "beat.add",
+      target: { chapterId: "c3", afterId: "b5" },
+      payload: {
+        beatId: "b9",
+        chapterId: "c3",
+        afterId: "b5",
+        title: "火光",
+        rangeStart: 37,
+        rangeEnd: 45,
+        color: "#64748b",
+        tailFollowing: false,
+      },
+      base: {},
+    }),
+    work: beatWork(),
+    // 新节拍还不在书里，章是在的。
+    place: atWrite("c3", null),
+    paint: {
+      of: "fields",
+      subject: "b9",
+      from: null,
+      to: { in: "beats", chapterId: "c3", afterId: "b5" },
+      band: { from: null, to: { chapterId: "c3", start: 37, end: 45 } },
+    },
+  },
+  "beat.range": {
+    item: item({
+      id: "br1",
+      kind: "beat.range",
+      target: { beatId: "b5" },
+      payload: { beatId: "b5", rangeStart: 37, rangeEnd: 45 },
+      base: { chapterId: "c3", rangeStart: 11, rangeEnd: 35 },
+    }),
+    work: beatWork(),
+    place: atWrite("c3", "b5"),
+    paint: {
+      of: "fields",
+      subject: "b5",
+      // 改范围没挪窝：位置两头都是 null，变的是正文上的色带。
+      from: null,
+      to: null,
+      band: {
+        from: { chapterId: "c3", start: 11, end: 35 },
+        to: { chapterId: "c3", start: 37, end: 45 },
+      },
+    },
+  },
+  "beat.move": {
+    item: item({
+      id: "bmv1",
+      kind: "beat.move",
+      target: { beatId: "b4" },
+      payload: { beatId: "b4", chapterId: "c3", afterId: "b5" },
+      base: { chapterId: "c3", siblings: ["b4", "b5"] },
+    }),
+    work: beatWork(),
+    place: atWrite("c3", "b4"),
+    paint: {
+      of: "fields",
+      subject: "b4",
+      from: { in: "beats", chapterId: "c3", afterId: null },
+      to: { in: "beats", chapterId: "c3", afterId: "b5" },
+    },
+  },
+  "beat.remove": {
+    item: item({
+      id: "brm1",
+      kind: "beat.remove",
+      target: { beatId: "b5" },
+      payload: { beatId: "b5" },
+      base: { chapterId: "c3", title: "未拆的信" },
+    }),
+    work: beatWork(),
+    // 章 id 只有去书里查，`apply` 上没有。
+    place: atWrite("c3", "b5"),
+    paint: {
+      of: "fields",
+      subject: "b5",
+      from: { in: "beats", chapterId: "c3", afterId: "b4" },
+      to: null,
+    },
+  },
+  "beat.split": {
+    item: splitBeatItem(),
+    work: splitWork(),
+    place: atWrite("sB", "bB1"),
+    paint: {
+      of: "structure",
+      subject: "bB1",
+      unit: "个节拍",
+      splitAt: { chapterId: "sB", start: 5, end: 5 },
+    },
+  },
+  "beat.merge": {
+    item: mergeBeatItem(),
+    work: splitWork(),
+    place: atWrite("sA", "bA2"),
+    paint: { of: "structure", subject: "bA2", unit: "个节拍" },
+  },
+};
+
+/**
+ * 把注释剥掉，只留代码。
+ *
+ * 下面几条守卫扫的是「源码里有没有这个字」。`liveTarget.ts` 的注释里正写着
+ * 「`item.target` / `item.payload` 一格都不碰」「不碰 react」——那几句是主张，不是代码，
+ * 连着注释一起扫，守卫就成了「不许把自己的规矩写下来」。
+ */
+function codeOf(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[^\S\n]*\/\/.*$/gm, "");
+}
+
+/** 断言它定位得住，并把目标交出来——narrow 不过就炸，测试要的是那一支。 */
+function located(one: Case) {
+  const got = liveTargetOf(one.item, one.work);
+  if (isUnlocatable(got)) throw new Error(`本该定位得住，却回了「${got.unlocatable}」`);
+  return got;
+}
+
+/* ==========================================================================
+ * 一、29 类逐类：跳到哪、拿什么画
+ * ========================================================================== */
+
+describe("live target · 29 类一类不少", () => {
+  it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
+    // 判据不是「表里有 29 行」：注册表加一类而这里忘了加，那一类在主界面上就是
+    // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
+    const registry = changeKinds().map((one) => one.kind);
+
+    expect(new Set(Object.keys(CASES))).toEqual(new Set(registry));
+    expect(registry).toHaveLength(29);
+  });
+
+  for (const [kind, one] of Object.entries(CASES)) {
+    it(`${kind} · 跳到哪`, () => {
+      expect(located(one).place).toEqual(one.place);
+    });
+
+    it(`${kind} · 拿什么画`, () => {
+      expect(located(one).paint).toMatchObject(one.paint);
+    });
+
+    it(`${kind} · 带着自己的 itemId 和 kind 出去`, () => {
+      const got = located(one);
+      expect(got.itemId).toBe(one.item.id);
+      expect(got.kind).toBe(kind);
+    });
+  }
+});
+
+/* ==========================================================================
+ * 二、画什么是从判定层带出来的，不是这一层另算的
+ * ========================================================================== */
+
+describe("live target · 前后值原样来自判定层", () => {
+  it("字段族的旧值新值就是判定层那两组，一格不差", () => {
+    // 这一条守的是「不许在这里写第二份解析」的后半截：位置可以由这一层去书里查，
+    // 但「改了哪几行、旧值新值是什么」只有判定层一份说法。这一层自己再拼一遍，
+    // 两份迟早漂开——侧栏卡说改了标题、主界面画成改了上级，两边都不报错。
+    const checked: string[] = [];
+    for (const [kind, one] of Object.entries(CASES)) {
+      const verdict = assess(one.item, one.work);
+      if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") continue;
+      if (verdict.detail.of !== "structural") continue;
+      const paint = located(one).paint;
+      if (paint.of !== "fields") throw new Error(`${kind} 的 detail 是字段族，画的却不是`);
+
+      expect(paint.before).toEqual(verdict.detail.before);
+      expect(paint.after).toEqual(verdict.detail.after);
+      checked.push(kind);
+    }
+    // 扫空了上面那个循环就恒真。字段族是 29 类里最大的一族，少于 10 类必是夹具塌了。
+    expect(checked.length).toBeGreaterThanOrEqual(10);
+  });
+
+  it("改章名 · 旧值新值就是那一行名字", () => {
+    const paint = located(CASES["chapter.rename"]).paint;
+    if (paint.of !== "fields") throw new Error("应当是字段族");
+
+    expect(paint.before).toEqual({ title: { label: "名字", value: "入司" } });
+    expect(paint.after).toEqual({ title: { label: "名字", value: "夜巡" } });
+  });
+
+  it("挪时刻 · 摆的是给人看的标题，不是作者不认识的 id", () => {
+    const paint = located(CASES["time.point.move"]).paint;
+    if (paint.of !== "fields") throw new Error("应当是字段族");
+
+    // 画给人看的那两行是标题；画影子要用的 id 在 `from` / `to` 上。两样分开。
+    expect(paint.after).toEqual({
+      parent_id: { label: "上级", value: "第一章" },
+      after_id: { label: "排在谁后面", value: "第三刻" },
+    });
+    expect(paint.to).toEqual({ in: "timePoints", parentId: "p1", afterId: "t3" });
+  });
+
+  it("拆章 · 两栏结构就是判定层那两份，红影绿影按 changed 标", () => {
+    const one = CASES["chapter.split"];
+    const verdict = assess(one.item, one.work);
+    if (verdict.outcome !== "ready") throw new Error("夹具该是 ready");
+    if (verdict.detail.of !== "structure") throw new Error("应当是拆 / 合那一族");
+    const paint = located(one).paint;
+    if (paint.of !== "structure") throw new Error("应当是拆 / 合那一族");
+
+    expect(paint.before).toEqual(verdict.detail.before);
+    expect(paint.after).toEqual(verdict.detail.after);
+    // 「原位置」「新位置」两处都在：只给「改完之后」那一栏，作者看不出哪几行动过。
+    expect(paint.before.length).toBeGreaterThan(0);
+    expect(paint.after.length).toBeGreaterThan(paint.before.length);
+    expect(paint.after.some((line) => line.changed)).toBe(true);
+  });
+
+  it("正文 · 前后文是判定层切好的那一段，不用下游自己再切一次", () => {
+    const paint = located(CASES["text.replace"]).paint;
+    if (paint.of !== "manuscript") throw new Error("应当是正文那一族");
+
+    expect(paint.current).toBe("第二段有锚点在这里，收尾。");
+    expect(paint.proposed).toBe("第二段有换成这一句，收尾。");
+  });
+});
+
+/* ==========================================================================
+ * 三、一条落在好几处时只给一个自动跳落点
+ * ========================================================================== */
+
+describe("live target · 一条提议只给一个自动跳落点", () => {
+  it("章那六类全落创作页，大纲页那一份影子不作为自动跳落点", () => {
+    // prd「范围细则」。自动跳每 5 秒就可能换一次页；同一条还要在两页之间挑，
+    // 跳转顺序就不可预期了。
+    const chapterKinds = [
+      "chapter.rename",
+      "chapter.add",
+      "chapter.move",
+      "chapter.remove",
+      "chapter.split",
+      "chapter.merge",
+    ];
+
+    for (const kind of chapterKinds) {
+      const place = located(CASES[kind]).place;
+      expect(place.page).toBe("write");
+      // 落点是一个，不是一串：拿不到第二个落点，下游就不会自己去挑。
+      expect(place).not.toHaveProperty("planPane");
+    }
+  });
+
+  it("节拍那六类同样只落创作页", () => {
+    const beatKinds = ["beat.add", "beat.range", "beat.move", "beat.remove", "beat.split", "beat.merge"];
+
+    for (const kind of beatKinds) {
+      expect(located(CASES[kind]).place.page).toBe("write");
+    }
+  });
+
+  it("card.existence 跳设定卡那张卡，不跳时间轴", () => {
+    // 它在时间轴的卡片分组里也有一份影子。作者本来就停在那里时就地画是下游的事，
+    // 自动跳只跳这一处。
+    const place = located(CASES["card.existence"]).place;
+
+    expect(place).toEqual({
+      page: "world",
+      worldPane: "setting",
+      settingView: "concept",
+      conceptId: "k1",
+      relationId: null,
+    });
+  });
+});
+
+/* ==========================================================================
+ * 四、定位不住就说定位不住
+ * ========================================================================== */
+
+describe("live target · 定位不住的几种", () => {
+  /** 断言它定位不住，并把那句理由交出来。 */
+  function why(item: ChangeItemView, work: WorkText): string {
+    const got = liveTargetOf(item, work);
+    if (!isUnlocatable(got)) throw new Error(`本该定位不住，却给了落点 ${JSON.stringify(got.place)}`);
+    return got.unlocatable;
+  }
+
+  it("目标不在：那一条记录已经不在书里了", () => {
+    // 两侧一起断。只断「不在 → 定位不住」的话，把 `chapter` 整个换成恒回
+    // `undefined` 也照样绿——那时候每一条改章名都定位不住，而这道守卫一声不响。
+    expect(isUnlocatable(liveTargetOf(CASES["chapter.rename"].item, chapterWork()))).toBe(false);
+
+    expect(why(CASES["chapter.rename"].item, chapterWork({ chapter: () => undefined }))).toBe(
+      "这一条要改的东西已经不在书里了",
+    );
+  });
+
+  it("正文 · 那一章已经不在了", () => {
+    expect(why(replaceItem(), work())).toBe("这一条要改的那一章已经不在了");
+  });
+
+  it("正文 · 锚点在本章里一处都找不到", () => {
+    // 判定层把「章不在」和「一处都没命中」并成同一档；作者要听的是两句不同的话。
+    const changed = "第一段。\n第二段作者重写过了，收尾。\n第三段。";
+
+    expect(why(replaceItem(), textWork({ chapters: { c1: changed } }))).toBe(
+      "这段原文在这一章里已经找不到了",
+    );
+  });
+
+  it("正文 · 锚点有好几处，不替作者挑一处", () => {
+    const twice = `${C1_TEXT}\n又一段有${ANCHOR}。`;
+
+    expect(why(replaceItem({ base: { exists: true, chapter_id: "c1", text: twice } }), textWork({ chapters: { c1: twice } }))).toBe(
+      "这段原文在这一章里有 2 处，不能替作者挑一处",
+    );
+  });
+
+  it("拆 / 合 · 结构和提议那一刻对不上了", () => {
+    // `structureVerdict` 判 `drifted` 且**连采纳都不给**的那一档。判定层拦得住的只有
+    // 这一道：拆分入口照提议那一刻的 offset 切下去，切在哪儿都不报错。
+    // 两侧一起断：结构对得上的那一条必须照样定位得住，否则「拆 / 合一律不亮」
+    // 也能让下面这句绿。
+    expect(isUnlocatable(liveTargetOf(splitChapterItem(), splitWork()))).toBe(false);
+
+    expect(why(driftedSplitItem(), splitWork())).toBe(
+      "书稿结构和提议那一刻对不上了，拆 / 合落在哪儿说不准",
+    );
+  });
+
+  it("不认识的类：不猜，也不当成正文改动", () => {
+    expect(why(item({ kind: "text.move" }), work())).toBe("这一类提议主界面还不认识：text.move");
+  });
+
+  it("每一种说的话都不一样", () => {
+    // 作者看到的是这一句、L1 数的是这一条，两边说的得是同一件事。凑成一句通用的
+    // 「定位不住」等于把这几种处境抹平。
+    const twice = `${C1_TEXT}\n又一段有${ANCHOR}。`;
+    const said = [
+      why(CASES["chapter.rename"].item, chapterWork({ chapter: () => undefined })),
+      why(replaceItem(), work()),
+      why(replaceItem(), textWork({ chapters: { c1: "第一段。\n第二段重写过了。" } })),
+      why(replaceItem({ base: { exists: true, chapter_id: "c1", text: twice } }), textWork({ chapters: { c1: twice } })),
+      why(driftedSplitItem(), splitWork()),
+      why(item({ kind: "text.move" }), work()),
+    ];
+
+    expect(new Set(said).size).toBe(said.length);
+  });
+
+  it("查不到它挂在哪一格，也算定位不住——不猜一个", () => {
+    // 判定层放行了，但节拍查不到它在哪一章。跳错页比不跳更难看懂。
+    const orphan = beatWork({
+      beat: (id) =>
+        id === "b5"
+          ? beatNow({ id: "b5", title: "未拆的信", rangeStart: 11, rangeEnd: 35, afterId: "b4" })
+          : undefined,
+    });
+
+    expect(isUnlocatable(liveTargetOf(CASES["beat.range"].item, orphan))).toBe(false);
+  });
+
+  it("「提议之后这一处变过」照样跳，只是标一句", () => {
+    // `drifted` 里 `apply` 不为 null 的那几档：目标找得到，只是提议之后被作者动过。
+    // 普通模式今天照样给它画正文预览，这里跟着给目标，另记一格 `drifted`。
+    const moved = "第一段，作者又添了半句。\n第二段有锚点在这里，收尾。\n第三段。";
+    const got = liveTargetOf(
+      replaceItem({ base: { exists: true, chapter_id: "c1", text: "别的什么。" } }),
+      textWork({ chapters: { c1: moved } }),
+    );
+
+    if (isUnlocatable(got)) throw new Error("提议之后变过不该算定位不住");
+    expect(got.drifted).toBe(true);
+    expect(got.place).toEqual(atWrite("c1"));
+    // 没变过的那一条要是也报 drifted，这一格就成了摆设。
+    expect(located(CASES["text.replace"]).drifted).toBe(false);
+  });
+});
+
+/* ==========================================================================
+ * 五、没有第二份解析
+ * ========================================================================== */
+
+describe("live target · 判定只有一份，这一层不自己解析 payload", () => {
+  beforeEach(() => {
+    vi.mocked(assess).mockClear();
+    vi.mocked(textPlacement).mockClear();
+  });
+
+  it("每算一条目标，都真的走了判定层那条路", () => {
+    // 只比输出拦不住逐字副本：把 `assessTextReplace` 抄一份进 `liveTarget.ts`，
+    // 上面每一条断言照样绿。问的是「走没走那条路」。
+    liveTargetOf(CASES["chapter.move"].item, CASES["chapter.move"].work);
+
+    expect(vi.mocked(assess)).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(assess)).toHaveBeenCalledWith(CASES["chapter.move"].item, CASES["chapter.move"].work);
+  });
+
+  it("正文那两类的锚点位置也是问来的，不是自己数出来的", () => {
+    liveTargetOf(CASES["text.replace"].item, CASES["text.replace"].work);
+
+    expect(vi.mocked(textPlacement)).toHaveBeenCalledWith(
+      CASES["text.replace"].item,
+      CASES["text.replace"].work,
+    );
+  });
+
+  it("源码里一格 target / payload 都不碰", () => {
+    // 上面两条证明它调了判定层；这一条堵的是「调了，然后自己又读一遍」。
+    const code = codeOf(readFileSync(join(__dirname, "liveTarget.ts"), "utf8"));
+
+    // 扫空了下面几句就恒真：先确认剥完注释还剩着真代码。
+    expect(code).toContain("export function liveTargetOf");
+
+    expect(code).not.toMatch(/item\.(target|payload|base)/);
+    // 后端那几格的蛇形键名，**按整个字符串字面量扫**：读它们就是在自己解析 payload。
+    // 不用 `\banchor\b`——那会把判定层递回来的 `"no-anchor"` 那一支也算进去，
+    // 而那是这一层该读的东西。
+    expect(code).not.toMatch(/["'](chapter_id|anchor|after_id|parent_id|exists_from)["']/);
+  });
+});
+
+/* ==========================================================================
+ * 六、这一层是纯的
+ * ========================================================================== */
+
+describe("live target · 这一层不碰界面", () => {
+  const source = readFileSync(join(__dirname, "liveTarget.ts"), "utf8");
+  const code = codeOf(source);
+
+  it("只从判定层和类型那两处取东西", () => {
+    expect(code).toContain("export function liveTargetOf");
+
+    const from = [...code.matchAll(/^import\s[\s\S]*?from\s+"([^"]+)";/gm)].map((one) => one[1]);
+    // `./api/writes` 是 `import type`——那是合同类型，不是运行期的 api。
+    expect(new Set(from)).toEqual(new Set(["./api/writes", "./changeList", "./types"]));
+    expect(code).toMatch(/^import type \{ ChangeItemView \} from "\.\/api\/writes";$/m);
+  });
+
+  it("不碰 react、不碰 DOM、不碰 session，也不读钟", () => {
+    expect(code).toContain("export function liveTargetOf");
+
+    expect(code).not.toMatch(/\breact\b/i);
+    expect(code).not.toMatch(/document\.|window\.|createElement|useState|useEffect/);
+    expect(code).not.toMatch(/from "\.\/session|useSession/);
+    expect(code).not.toMatch(/Date\.now|performance\.now|new Date\b/);
+    expect(code).not.toMatch(/setTimeout|setInterval|requestAnimationFrame/);
+  });
+});
