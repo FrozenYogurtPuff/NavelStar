@@ -296,6 +296,13 @@ function livePane(): HTMLElement {
 
 const liveText = () => livePane().textContent ?? "";
 
+/** 对话那一片自己的滚动区（`CollabPane` 的 `data-collab-scroll="live"`）：换页搬节点时要原样带回来的就是它的位置。 */
+function liveScroll(): HTMLElement {
+  const found = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
+  if (found === null) throw new Error("对话那个滚动区不在");
+  return found;
+}
+
 function composer(): HTMLTextAreaElement {
   return screen.getByLabelText("对这一章说点什么") as HTMLTextAreaElement;
 }
@@ -476,6 +483,47 @@ describe("回答到一半换页，这一轮不断（L0 探针那五问）", () =
     await waitFor(() =>
       expect(within(sidebar()).getByRole("button", { name: new RegExp(Q1) })).toBeInTheDocument(),
     );
+  });
+
+  it("协作格滚到一半，换页回来还在原处（搬节点的第一个代价：`restoreScroll`）", async () => {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    enterLiveThread();
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+
+    const area = liveScroll();
+    const realRemoveChild = Node.prototype.removeChild;
+    try {
+      /*
+        真浏览器：一个节点从 DOM 上摘下来，它里面每个滚动区的位置就被清成 0（`CollabDock` 头上「搬节点的两个代价」
+        第一条，常驻协作格换页时正是这样搬的）。**jsdom 不会**——实测摘下来再挂回去 `scrollTop` 还是原来那个数，
+        于是把 `restoreScroll(paneHost, scroll.current)` 整句删掉，六份测试照样全绿（CONTROL 2026-09-18 实测）。
+        所以那一刀在这里由桩补上：补的是浏览器的行为，不是断言。
+      */
+      Node.prototype.removeChild = function <T extends Node>(this: Node, child: T): T {
+        const gone = realRemoveChild.call(this, child) as T;
+        if (child instanceof HTMLElement) {
+          child.querySelectorAll<HTMLElement>("[data-collab-scroll]").forEach((one) => {
+            one.scrollTop = 0;
+          });
+        }
+        return gone;
+      };
+
+      area.scrollTop = 137;
+      // 作者真滚出来的那一下会带一个 `scroll` 事件（协作格自己也记一份位置，见 `CollabPane` 的 `liveTop`）。
+      fireEvent.scroll(area);
+
+      await goToSurface("故事计划");
+      await goToSurface("创作");
+
+      // 还是同一个节点（常驻），位置也还在原处。
+      expect(liveScroll()).toBe(area);
+      expect(area.scrollTop).toBe(137);
+    } finally {
+      Node.prototype.removeChild = realRemoveChild;
+    }
   });
 
   it("换来换去，协作格始终是同一个：只挂载过一次、一次都没卸，输入框是同一个节点", async () => {
@@ -702,6 +750,14 @@ describe("浮动按钮：拖到哪都行，拖不算点，点了底栏回底部�
     fireEvent.click(button, { detail: 1 });
   }
 
+  /** 拖完**不**补那一次指针 `click`：见下面「拖完那一下指针 click 没送到」那一条。 */
+  function dragOnly(button: HTMLElement, dx: number, dy: number) {
+    fireEvent.pointerDown(button, { pointerId: 7, button: 0, clientX: 500, clientY: 400 });
+    fireEvent.pointerMove(button, { pointerId: 7, clientX: 500 + dx / 2, clientY: 400 + dy / 2 });
+    fireEvent.pointerMove(button, { pointerId: 7, clientX: 500 + dx, clientY: 400 + dy });
+    fireEvent.pointerUp(button, { pointerId: 7, clientX: 500 + dx, clientY: 400 + dy });
+  }
+
   function tap(button: HTMLElement, wobble = 0) {
     fireEvent.pointerDown(button, { pointerId: 8, button: 0, clientX: 500, clientY: 400 });
     if (wobble !== 0) fireEvent.pointerMove(button, { pointerId: 8, clientX: 500 + wobble, clientY: 400 });
@@ -813,5 +869,27 @@ describe("浮动按钮：拖到哪都行，拖不算点，点了底栏回底部�
     fireEvent.click(button, { detail: 0 });
 
     expect(composer()).toBeVisible();
+  });
+
+  it("拖完那一下指针 click 没送到：接着按键盘，底栏照样恢复（`detail !== 0` 那一支）", async () => {
+    /*
+      上面那一条走不到这条路：`dragBy` 末尾按真浏览器补了一次指针 `click`，那一下已经把「吞掉下一次点击」的旗子用掉了，
+      后面键盘那一次走的是「旗子没举着」那条路——把 `if (event.detail !== 0) return;` 整句换成 `return;`（等于键盘那一下
+      也吞），六份测试照样全绿（CONTROL 2026-09-18 实测）。
+
+      这一条把那一次指针 `click` **拿掉**：松手之后旗子还举着（真浏览器里指针 `click` 不一定送得到按钮上——松手时指针被
+      捕获在别处、或者拖出去之后浏览器不补发），这时作者伸手按键盘。键盘那一次 `detail` 是 0，不该被吞。
+    */
+    await openWithBar();
+    fireEvent.click(collapseButton()!);
+    const button = fab()!;
+
+    dragOnly(button, -50, -50);
+    expect(fab(), "拖动本身就把底栏恢复了").not.toBeNull();
+
+    fireEvent.click(button, { detail: 0 });
+
+    expect(composer()).toBeVisible();
+    expect(fab()).toBeNull();
   });
 });
