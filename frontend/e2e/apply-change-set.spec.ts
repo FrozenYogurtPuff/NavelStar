@@ -124,10 +124,11 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   const chapter = seeded.chapters[0]!;
 
   // ④ 造一条真的变更集，落在这一章的脉络上。走的是产品提议路径，不是往库里插行。
+  const threadId = `chapter:${encodeURIComponent(chapter.id)}`;
   proposeDescriptionChange(world, {
     target: { kind: "concept", id: card.id },
     newDescription: after,
-    threadId: `chapter:${encodeURIComponent(chapter.id)}`,
+    threadId,
   });
 
   // ⑤ 回到创作，在「协作」里找到那条提议。
@@ -138,19 +139,42 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   //    出来，这条脉络上得真有那一轮：be 的 147（`backend/e2e_fixture.py`）让 fixture 用一个按剧本回话的假模型
   //    走一次真的 agent 调用，由 agent 自己调提议工具、自己存下那一轮。
   //
-  //    本意不变，走法换成今天的：「协作」那一段默认摊着，先确认，再收一次、摊一次——折起来的「协作」照旧挂着，
-  //    摊开时提议卡**重新读一遍清单**（`agent/multi-thread.test.tsx` 的 B3 守的就是这件事）。走完这一趟才算真的
-  //    确认「重新摊开」把那条提议又拉了回来。
+  //    ~~本意不变，走法换成今天的：「协作」那一段默认摊着，先确认，再收一次、摊一次——折起来的「协作」照旧挂着，
+  //    摊开时提议卡**重新读一遍清单**（`agent/multi-thread.test.tsx` 的 B3 守的就是这件事）。~~——那条能折起来的
+  //    「协作」标头 2026-09-15 撤了（作者验收第 4 条：「将协作作为侧边栏唯一的section，去掉标头的 toggle 协作
+  //    板块」；`09-14-collab-sidebar-d/prd.md` B8 验收：「侧栏没有『协作』那条可以折起来的标头」）。今天侧栏开页停
+  //    在「历史」目录（作者 2026-09-16：「停在历史列表上，你自己点。」），目录里点一行就是进那条对话。
+  //
+  //    本意不变，走法再换成今天的：从目录点进提出它的那条对话（那一行认的是它的第一句，`backend/e2e_fixture.py`
+  //    替 agent 那一轮问的「请提出这项改动」），看见「应用」；再点「‹ 历史」离开——正在说的那一条只是藏起来，照旧
+  //    挂着——然后点目录里标「当前」的那一行回来。**回来那一下提议卡重新读一遍清单**（`VariantAWrite` 的
+  //    `onBackToLive` → `noteCollabActivity`，接的正是原来折起再摊开那一下），所以这里只听不拦地等那一次
+  //    `GET /change-sets?threadId=…` 真的发出去。走完这一趟才算真的确认「回来」把那条提议又拉了回来。
   await page.getByRole("button", { name: "创作" }).click();
-  const collab = page
-    .getByRole("complementary", { name: "统一侧边栏" })
-    .getByRole("button", { name: /^协作/ });
-  await expect(collab).toHaveAttribute("aria-expanded", "true");
-  await collab.click();
-  await expect(collab).toHaveAttribute("aria-expanded", "false");
-  await collab.click();
-  await expect(collab).toHaveAttribute("aria-expanded", "true");
-  const apply = page.getByRole("button", { name: "应用", exact: true });
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  const directory = sidebar.getByRole("heading", { name: "历史", exact: true });
+  const thread = sidebar.getByRole("button", { name: /请提出这项改动/ });
+  const apply = sidebar.getByRole("button", { name: "应用", exact: true });
+  await expect(directory).toBeVisible();
+  await thread.click();
+  await expect(apply).toBeVisible();
+
+  await sidebar.getByRole("button", { name: "历史", exact: true }).click();
+  await expect(directory).toBeVisible();
+  await expect(apply).toBeHidden();
+  await expect(thread).toHaveAttribute("aria-current", "true");
+
+  // 上限和 `expect` 那一档一样：回来那一下没重读，就红在这一句，不拖到整条用例 180s 超时。
+  const reread = page.waitForRequest(
+    (request) => {
+      const url = new URL(request.url());
+      return url.pathname === "/api/change-sets" && url.searchParams.get("threadId") === threadId;
+    },
+    { timeout: 20_000 },
+  );
+  await thread.click();
+  await reread;
+  await expect(directory).toBeHidden();
   await expect(apply).toBeVisible();
   await apply.click();
 
