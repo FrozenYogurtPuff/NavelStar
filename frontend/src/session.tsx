@@ -20,6 +20,7 @@ import {
   createRelation,
   createTextRef,
   createTimeNode,
+  createWritingRule,
   deleteCardSnapshot,
   deleteChapter as deleteChapterWrite,
   deleteConcept as deleteConceptWrite,
@@ -29,6 +30,7 @@ import {
   deleteStoryLine as deleteStoryLineWrite,
   deleteTextRef as deleteTextRefWrite,
   deleteTimeNode as deleteTimeNodeWrite,
+  deleteWritingRule as deleteWritingRuleWrite,
   dissolveTimeNode,
   fetchChapterDeleteImpact,
   fetchStoryLineDeleteImpact,
@@ -42,6 +44,7 @@ import {
   patchRelation,
   patchTextRef,
   patchTimeNode,
+  patchWritingRule,
   putBeatRanges,
   putCardText,
   patchWork,
@@ -59,6 +62,7 @@ import {
   type ClearedRefs,
   type BeatRangesBody,
   type MaterialPatch,
+  type WritingRulePatch,
 } from "./api/writes";
 import {
   useWriteQueue,
@@ -132,6 +136,7 @@ import type {
   TimeNode,
   Work,
   WorldPane,
+  WritingRule,
   WritingTarget,
   Volume,
 } from "./types";
@@ -566,6 +571,17 @@ export type Session = {
    * 的是「资料这一栏我写完了」，不是「把全应用等着的都发出去」。
    */
   flushMaterialWrites: () => void;
+  /**
+   * 写作守则 —— 全书一份的规矩（C1，`design.md §5`）。三样都走写入队列，形状照资料那一片。
+   *
+   * `insertWritingRule` 收正文而不是先造一个空行：服务端不收空正文（422），所以守则页是
+   * 「先打字、再添加」。它同样在同一拍里把 id 交回去。
+   */
+  insertWritingRule: (text: string) => string;
+  updateWritingRule: (id: string, patch: WritingRulePatch) => void;
+  deleteWritingRule: (id: string) => void;
+  /** 守则那一栏失焦即提交，理由同 `flushMaterialWrites`：离开一格是一次提交。 */
+  flushWritingRuleWrites: () => void;
   /**
    * What the author needs to be told when a write did not land: the local
    * state has already been put back, so without this the text would simply
@@ -1227,6 +1243,17 @@ function SessionState({
   );
   const materialsRef = useRef(materials);
   /**
+   * 写作守则（C1）。**一份本地状态，不是直接读 `work.writingRules`**：守则页改得动它们，
+   * 而「屏幕上已经变了、包里还没有」正是这一份状态存在的全部理由（同 `materials`）。
+   *
+   * 这一格接上之前，`planWork.writingRules` 一直是**载入那一刻**那一份——开场清单里守则那
+   * 一节因此不会跟着作者刚改的动（`design-rules-aliases-steps.md §1.2` 核过）。
+   */
+  const [writingRules, setWritingRulesState] = useState<WritingRule[]>(() =>
+    work.writingRules.map((rule) => ({ ...rule })),
+  );
+  const writingRulesRef = useRef(writingRules);
+  /**
    * 作品名、故事线、卷章三片的本地状态。**这一波之前它们只从 `work` 上读**：没有
    * 任何界面改得动它们，所以「包里那份」就是屏幕上那份，一份状态足够。空包开工引
    * 导把起名、建线、建章接上写入（AC2 / AC3 / AC5 / AC6），于是它们和 `nodes` 一
@@ -1329,6 +1356,7 @@ function SessionState({
   timeNodesRef.current = timeNodes;
   beatsByChapterRef.current = beatsByChapter;
   materialsRef.current = materials;
+  writingRulesRef.current = writingRules;
   chapterTimePointsRef.current = chapterTimePoints;
   outlinesRef.current = outlines;
 
@@ -1373,6 +1401,7 @@ function SessionState({
       concepts,
       relations,
       materials,
+      writingRules,
       volumes: volumes.map((volume) => ({
         ...volume,
         outline:
@@ -1404,6 +1433,7 @@ function SessionState({
       concepts,
       relations,
       materials,
+      writingRules,
       revision,
       chapterTimePoints,
       beatsByChapter,
@@ -1939,6 +1969,11 @@ function SessionState({
     setMaterialsState(next);
   };
 
+  const setWritingRules = (next: WritingRule[]) => {
+    writingRulesRef.current = next;
+    setWritingRulesState(next);
+  };
+
   /**
    * `position` is `UNIQUE` on the server and it renumbers survivors after a
    * delete, so the list here has to renumber too — otherwise the next insert
@@ -1974,6 +2009,21 @@ function SessionState({
     });
   }
   const materialSlot = materialSlotRef.current;
+
+  /**
+   * 写作守则那一片。形状照资料那一槽原样——它也是一张平表，回滚放回去的同样必须是新对象
+   * （两边共用同一批 `WritingRule` 的话，一次本地编辑会顺手改掉那份「磁盘上的样子」）。
+   */
+  const writingRuleSlotRef = useRef<Slot<WritingRule[]> | null>(null);
+  if (writingRuleSlotRef.current === null) {
+    writingRuleSlotRef.current = queue.register<WritingRule[]>({
+      read: () => writingRulesRef.current,
+      restore: (confirmed) =>
+        setWritingRules(confirmed.map((rule) => ({ ...rule }))),
+      initial: work.writingRules.map((rule) => ({ ...rule })),
+    });
+  }
+  const writingRuleSlot = writingRuleSlotRef.current;
 
   /**
    * 四片的槽。**到这里全部接上了链**：正文与节拍（波 2）、计划树（波 3）、时间轴
@@ -3504,6 +3554,78 @@ function SessionState({
     });
   };
 
+  const writingRuleLabel = (id: string): string =>
+    writingRulesRef.current.find((rule) => rule.id === id)?.text ?? "";
+
+  /**
+   * 新增一条守则。**正文由调用方给、而且必须非空**：服务端 `strip()` 之后为空是 422
+   * （`backend/tests/test_writing_rules.py`），所以守则页是「先打字、再添加」，不是先摆一
+   * 个空行出来——一个发不出去的空行留在屏幕上，作者会以为它在包里。
+   *
+   * 先 `queue.flush()` 同 `insertMaterial`，理由更直白一点：id 是前端铸的，而服务端对同一个
+   * id 的第二次 POST 回 409 `rule_exists`。
+   */
+  const insertWritingRule = (text: string): string => {
+    queue.flush();
+    const id = ulid();
+    /*
+      `createdAt` / `updatedAt` 是本地先记的一个时刻，**不是**服务端那一份：服务端自己写
+      created_at，下次载入回来的是它那一份。这两格在这里只用来排序（守则页按 createdAt 排），
+      差几毫秒不改变任何顺序——新增的这条本来就排在最后。
+    */
+    const at = new Date().toISOString();
+    const rule: WritingRule = {
+      id,
+      text,
+      enabled: true,
+      createdAt: at,
+      updatedAt: at,
+      // 作者在守则页手写的这一条没有来源；有来源的只有「加进写作守则」那张提议卡采纳出来的。
+      sourceChangeItemId: null,
+    };
+    setWritingRules([...writingRulesRef.current, rule]);
+    writingRuleSlot.write({
+      send: () => createWritingRule(rule),
+      confirm: (held) => [...held, rule],
+      describe: { scope: "写作守则", subject: text, action: "create" },
+    });
+    return id;
+  };
+
+  /** 改正文、启停都走这一条：同 `updateMaterial`，打字走合并器（一个字一次 PATCH 是三十次写入）。 */
+  const updateWritingRule = (id: string, patch: WritingRulePatch) => {
+    setWritingRules(
+      writingRulesRef.current.map((rule) =>
+        rule.id === id ? { ...rule, ...patch } : rule,
+      ),
+    );
+    writingRuleSlot.patch<WritingRulePatch>({
+      key: id,
+      merge: (previous) => ({ ...previous, ...patch }),
+      send: (merged) => patchWritingRule(id, merged),
+      confirm: (held, merged) =>
+        held.map((rule) => (rule.id === id ? { ...rule, ...merged } : rule)),
+      describe: {
+        scope: "写作守则",
+        subject: writingRuleLabel(id),
+        action: "update",
+      },
+    });
+  };
+
+  const deleteWritingRule = (id: string) => {
+    // 同 `deleteMaterial`：压在这一条上的编辑先发出去，不然那一笔回来是 404——顺序不对，
+    // 不是内容不对。
+    queue.flush();
+    const name = writingRuleLabel(id);
+    setWritingRules(writingRulesRef.current.filter((rule) => rule.id !== id));
+    writingRuleSlot.write({
+      send: () => deleteWritingRuleWrite(id),
+      confirm: (held) => held.filter((rule) => rule.id !== id),
+      describe: { scope: "写作守则", subject: name, action: "delete" },
+    });
+  };
+
   /** One walk over whichever list holds this kind of card. */
   const patchCard = (
     kind: CardKind,
@@ -3978,6 +4100,7 @@ function SessionState({
     setConcepts(next.concepts.map(copyTensed));
     setRelations(next.relations.map(copyTensed));
     setMaterials(next.materials.map((item) => ({ ...item })));
+    setWritingRules(next.writingRules.map((rule) => ({ ...rule })));
     draftsRef.current = {};
     setDrafts({});
     beatsByChapterRef.current = Object.fromEntries(
@@ -4030,6 +4153,7 @@ function SessionState({
       relations: next.relations.map(copyTensed),
     });
     materialSlot.commit(next.materials.map((item) => ({ ...item })));
+    writingRuleSlot.commit(next.writingRules.map((rule) => ({ ...rule })));
     return true;
   };
 
@@ -4269,6 +4393,10 @@ function SessionState({
       updateMaterial,
       deleteMaterial,
       flushMaterialWrites: queue.flush,
+      insertWritingRule,
+      updateWritingRule,
+      deleteWritingRule,
+      flushWritingRuleWrites: queue.flush,
       writeError,
       dismissWriteError: () => setWriteError(null),
       /**

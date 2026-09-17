@@ -34,10 +34,32 @@ export const GENERAL_SETTINGS_TITLE = "设置";
  */
 export const BOOK_BOUND_ON_HOME = "它跟着一本书走（用哪个嵌入模型、那本书的索引）：打开一本书之后才能设这些。";
 
-/** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
-export type SettingsCategoryId = "model" | "works" | "collab";
+/**
+ * 设置框是**从哪儿打开的**。
+ *
+ * ~~定义在 `ModelPanel.tsx`~~ —— 搬到这里（⑤ 写作守则那一栏）。左边那一列现在要按它过滤
+ * 分类，而这个文件是判断层：`ModelPanel` import 它，它不能反过来 import `ModelPanel`，
+ * 否则两个文件互相 import。搬过来而不是在这边另写一个同样的联合类型——同一件事写两遍，
+ * 迟早只有一处跟着改。`ModelPanel` 仍旧 re-export 它，已经从那儿 import 的人不用动。
+ */
+export type SettingsScope = "work" | "home";
 
-export type SettingsCategory = { id: SettingsCategoryId; label: string };
+/** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
+export type SettingsCategoryId = "model" | "works" | "collab" | "rules";
+
+export type SettingsCategory = {
+  id: SettingsCategoryId;
+  label: string;
+  /**
+   * 这一类**跟着一本书走**：主页上没有打开的书，整类不画。
+   *
+   * 和 `BOOK_BOUND_ON_HOME` 那一句不是一回事，别混：那句话是给「向量检索」**一节**写的
+   * ——那一节所在的「模型」这一类在主页上照样有意义（服务商、启用哪些模型都跟机器走），
+   * 所以那里画出来再说一句「打开一本书之后才能设」。写作守则**整栏**在主页上都没有意义
+   * （守则存在作品包里），画出来再说一句等于请作者去改一份不存在的东西。
+   */
+  bookBound?: true;
+};
 
 /**
  * 「作品文件夹」这四个字，**只有这一份**。
@@ -67,11 +89,72 @@ export const WORKS_CATEGORY_LABEL = "作品文件夹";
  */
 export const COLLAB_CATEGORY_LABEL = "协作";
 
+/**
+ * 「写作守则」（C1）。**跟着书走**：守则存在作品包里（`design.md §5`：作品包内的
+ * `writing_rule` 表），所以主页上整栏不画（`bookBound`）。
+ */
+export const RULES_CATEGORY_LABEL = "写作守则";
+
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { id: "model", label: "模型" },
   { id: "works", label: WORKS_CATEGORY_LABEL },
   { id: "collab", label: COLLAB_CATEGORY_LABEL },
+  { id: "rules", label: RULES_CATEGORY_LABEL, bookBound: true },
 ];
+
+/**
+ * 这一次打开该列哪几类。
+ *
+ * **判断落在这里，不落在 `SettingsModal` 的 JSX 里**：同 `SETTINGS_CATEGORIES` 头上那条
+ * ——左边那一列是数据驱动的，「哪几类算数」也是数据上的事，验得动。在一本书里面（缺省）
+ * 一类不少；主页上滤掉跟着书走的那些。
+ */
+export function categoriesFor(
+  scope: SettingsScope,
+): readonly SettingsCategory[] {
+  return scope === "home"
+    ? SETTINGS_CATEGORIES.filter((category) => category.bookBound !== true)
+    : SETTINGS_CATEGORIES;
+}
+
+// ---------------------------------------------------------------------------
+// 写作守则这一栏的人话
+// ---------------------------------------------------------------------------
+
+/**
+ * 说明摆在作者动手之前，同 `COLLAB_EXPLANATION` / `WORKS_ROOT_EXPLANATION` 的位置。
+ *
+ * 两件事一句话说完：**全书一份**（不分章、不分对话、不按时间点生效——作者定过「全书一份」，
+ * `design.md §9.1`），以及**每一轮都会带给 AI**（它进开场清单，所有对话同享）。
+ */
+export const RULES_EXPLANATION = "全书一份，每一轮都会带给 AI。";
+
+/** 一条都还没有时那一句。**说清它还有另一条来路**：AI 会提议，作者不必全手写。 */
+export const RULES_EMPTY = "还没有写作守则。作者在对话里说出偏好时，AI 会提议加进来。";
+
+export const RULES_ADD_LABEL = "＋ 新增一条";
+
+/** 新增那一行里的输入框自己的名字。**不能和列表里已有那些同名**，否则读屏和测试都分不开。 */
+export const RULES_DRAFT_LABEL = "新的写作守则";
+
+/** 打完字按这一颗才发出去（服务端不收空正文，所以先打字、再添加）。 */
+export const RULES_SUBMIT_LABEL = "添加";
+
+/** 停用的那一条灰着**留在原处**，不挪到最后（§8.1 第 2 条，作者看到再改）。 */
+export const RULES_ENABLED_LABEL = "启用";
+
+export const RULES_DELETE_LABEL = "删除";
+
+/**
+ * 正文全是空白的守则不发。
+ *
+ * 后端 `writing_rules.py` 收之前先 `strip()`，空的 422（`test_writing_rules.py` 逐条钉着）。
+ * 前端先挡一道不是为了省一次往返，是为了**别把一条发不出去的空行画进列表**：作者按下
+ * 「＋ 新增一条」、什么都没打就走开，屏幕上那一行会留着，而包里没有它。
+ */
+export function writingRuleTextProblem(typed: string): string | null {
+  return typed.trim().length === 0 ? "守则不能是空的。" : null;
+}
 
 // ---------------------------------------------------------------------------
 // 协作 · 接着哪条对话

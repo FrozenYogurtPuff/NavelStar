@@ -5,6 +5,7 @@ import type {
   PlanNode,
   TextRef,
   TimeNode,
+  WritingRule,
 } from "../types";
 import {
   API_BASE,
@@ -529,6 +530,50 @@ export function patchMaterial(
  */
 export function deleteMaterial(materialId: string): Promise<WriteResult> {
   return send(`/materials/${id(materialId)}`, "DELETE");
+}
+
+// ---------------------------------------------------------------------------
+// 写作守则
+// ---------------------------------------------------------------------------
+
+export type WritingRuleCreateBody = Body<"post_writing_rule_writing_rules_post">;
+
+/** Everything `PATCH /writing-rules/{id}` is allowed to change. */
+export type WritingRulePatch = Patch<
+  "patch_writing_rule_writing_rules__rule_id__patch",
+  WritingRule
+>;
+
+/**
+ * id 由调用方铸好带进来，同 `createMaterial`：`insertWritingRule` 要在同一拍里把 id 交回
+ * 去，那一行才画得出来（理由在 `ids.ts`）。
+ *
+ * `sourceChangeItemId` 照发不误，哪怕它是 `null`：有值的只有「加进写作守则」那张提议卡
+ * 采纳出来的那一条（`design-proposal-cards.md §2`），作者在守则页上手写的那条没有来源。
+ * 这一格是那两条路**唯一**的分别，省掉它就分不出哪条守则是 AI 提的。
+ */
+export function createWritingRule(rule: WritingRule): Promise<WriteResult> {
+  const body: WritingRuleCreateBody = {
+    id: rule.id,
+    text: rule.text,
+    sourceChangeItemId: rule.sourceChangeItemId,
+  };
+  return send("/writing-rules", "POST", body);
+}
+
+export function patchWritingRule(
+  ruleId: string,
+  patch: WritingRulePatch,
+): Promise<WriteResult> {
+  return send(`/writing-rules/${id(ruleId)}`, "PATCH", patch);
+}
+
+/**
+ * 守则没有从属物，它的 `deleted` 恒是调用方已经删掉的那一条——没有要对账的东西，所以
+ * 这一支和别的写入一样只收 `revision`。
+ */
+export function deleteWritingRule(ruleId: string): Promise<WriteResult> {
+  return send(`/writing-rules/${id(ruleId)}`, "DELETE");
 }
 
 // ---------------------------------------------------------------------------

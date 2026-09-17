@@ -3,13 +3,15 @@ import { createPortal } from "react-dom";
 import { Glyph } from "../ui";
 import { CollabPanel } from "./CollabPanel";
 import { focusables, trapTarget } from "./focusTrap";
-import { ModelPanel, type SettingsScope } from "./ModelPanel";
+import { ModelPanel } from "./ModelPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
+import { WritingRulesPanel } from "./WritingRulesPanel";
 import {
+  categoriesFor,
   GENERAL_SETTINGS_TITLE,
-  SETTINGS_CATEGORIES,
   SETTINGS_TITLE,
   type SettingsCategoryId,
+  type SettingsScope,
 } from "./panel";
 
 /**
@@ -44,6 +46,11 @@ export type SettingsModalProps = {
 
 export function SettingsModal({ initialCategory = "model", scope = "work", onClose }: SettingsModalProps) {
   const title = scope === "home" ? GENERAL_SETTINGS_TITLE : SETTINGS_TITLE;
+  /*
+    左边那一列**按 scope 挑过**（写作守则那一栏跟着书走，主页上没有打开的书）。判断在
+    `panel.ts` 里，不在这儿：同下面那条「加一类是加一行数据」，「哪几类算数」也是数据上的事。
+  */
+  const categories = categoriesFor(scope);
   const [active, setActive] = useState<SettingsCategoryId>(initialCategory);
   const dialogRef = useRef<HTMLDivElement>(null);
 
@@ -127,7 +134,7 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
             aria-label="设置分类"
             className="w-36 shrink-0 border-r border-[#e1d8ce] bg-[#f7f4ef] p-2"
           >
-            {SETTINGS_CATEGORIES.map((category) => (
+            {categories.map((category) => (
               <button
                 key={category.id}
                 type="button"
@@ -153,6 +160,11 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
             {active === "works" && <WorksRootPanel />}
             {/* 「协作」两个页面上都画：它跟着人走、不跟着书走（见 `panel.ts` 的 `COLLAB_CATEGORY_LABEL`）。 */}
             {active === "collab" && <CollabPanel />}
+            {/*
+              「写作守则」跟着书走：`categoriesFor` 在主页上已经把这一类整个滤掉了，所以这一
+              支在主页上不可能被选中——它读的是会话（`useSession`），主页上根本没有会话。
+            */}
+            {active === "rules" && <WritingRulesPanel />}
           </div>
         </div>
       </div>

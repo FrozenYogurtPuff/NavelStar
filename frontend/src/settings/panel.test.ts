@@ -4,6 +4,7 @@ import {
   apiKeyForProvider,
   apiKeyForSave,
   baseUrlChanged,
+  categoriesFor,
   effortChoice,
   EFFORT_LABELS,
   EFFORT_UNSPECIFIED,
@@ -197,20 +198,52 @@ describe("左侧分类", () => {
    * 顺序是被人依赖的：`SettingsModal` 的 `initialCategory` 缺省是 `"model"`，停用
    * 态那句「去设置里配」也落在它上面。
    */
-  it("三项：「模型」在前，然后「作品文件夹」「协作」", () => {
-    // ~~两项~~ ⑤-3b 加了「协作」（接着哪条对话）。**「模型」在前这一条是承重的**，见上面那段：
-    // `initialCategory` 缺省是它，停用态那句「去设置里配」也落在它上面。
-    expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual(["model", "works", "collab"]);
+  it("四项：「模型」在前，然后「作品文件夹」「协作」「写作守则」", () => {
+    // ~~两项~~ ⑤-3b 加了「协作」（接着哪条对话）；~~三项~~ C1 加了「写作守则」。
+    // **「模型」在前这一条是承重的**，见上面那段：`initialCategory` 缺省是它，停用态那句
+    // 「去设置里配」也落在它上面。
+    expect(SETTINGS_CATEGORIES.map((category) => category.id)).toEqual([
+      "model",
+      "works",
+      "collab",
+      "rules",
+    ]);
     expect(SETTINGS_CATEGORIES[1].label).toBe(WORKS_CATEGORY_LABEL);
   });
 
   it("**没有**灰掉的占位分类", () => {
     // 一个点不开的「外观 / 导出」在作者眼里不是「以后会有」，是「这里坏了」。
     // 结构上就没有能表达「禁用」的字段，所以也没法不小心加出一个来。
+    //
+    // `bookBound` 不是那种字段，所以这里把它摘掉再比：它说的是「这一类在主页上整个不画」
+    // （画出来的每一类照样点得开），不是「画出来但点不动」。真要冒出一个 `disabled`，它留
+    // 在键里，这一条照样红。
     for (const category of SETTINGS_CATEGORIES) {
-      expect(Object.keys(category).sort()).toEqual(["id", "label"]);
+      expect(
+        Object.keys(category)
+          .sort()
+          .filter((key) => key !== "bookBound"),
+      ).toEqual(["id", "label"]);
       expect(category.label).not.toBe("");
     }
+  });
+
+  /**
+   * 哪几类算数，按**从哪儿打开**分。
+   *
+   * 这一条是纯判断那一半；「主页上那一栏真的没画出来」由 `writingRules.test.tsx` 断在渲染
+   * 出来的框上（设计稿 §6.1）。两条都要：只断数组，组件照样可能把整份 `SETTINGS_CATEGORIES`
+   * 画上去；只断渲染，判断挪个地方就没人守。
+   */
+  it("主页上滤掉跟着书走的那几类，在书里面一类不少", () => {
+    expect(categoriesFor("home").map((category) => category.id)).toEqual([
+      "model",
+      "works",
+      "collab",
+    ]);
+    expect(categoriesFor("work").map((category) => category.id)).toEqual(
+      SETTINGS_CATEGORIES.map((category) => category.id),
+    );
   });
 });
 

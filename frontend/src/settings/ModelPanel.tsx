@@ -23,6 +23,7 @@ import {
   showsOtherProviderKeyNote,
   UNTOUCHED_KEY,
   type KeyEdit,
+  type SettingsScope,
 } from "./panel";
 import { refreshModelSettings, reloadModelSettings, useModelSettings } from "./store";
 
@@ -62,7 +63,11 @@ type Notice = { kind: "saved" } | { kind: "failed"; detail: string };
  * 从哪儿打开的：`"work"` 是在一本书里面（作品菜单 → 项目设置、对话停用时那句「去设置里配」），`"home"` 是作品
  * 选择主页（那颗「⚙ 设置」）。主页上不画跟某一本书绑定的那一节（向量检索），见 `BOOK_BOUND_ON_HOME`。
  */
-export type SettingsScope = "work" | "home";
+/**
+ * ~~定义在这里~~ —— 搬进 `panel.ts` 了（左边那一列要按它过滤分类，而判断层不能反过来
+ * import 这个组件文件）。这一行留着：已经从这个文件 import 它的那几处不用跟着动。
+ */
+export type { SettingsScope };
 
 export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   const snapshot = useModelSettings();
