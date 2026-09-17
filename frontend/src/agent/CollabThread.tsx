@@ -12,6 +12,7 @@ import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/reac
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
 import { AgentPicker } from "../settings/AgentPicker";
 import { useComposerSlot, useComposerSlotFloating } from "./composerSlot";
+import { useNoticeSlot } from "./noticeSlot";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
 import { currentContinuationSettings } from "../settings/collabStore";
@@ -109,6 +110,11 @@ export type CollabThreadProps = {
     running: boolean;
     roundCount: number;
     firstQuestion: string | null;
+    /**
+     * 对话此刻停用着（没配模型、这本书那个没启用、协作历史读不动——告示挂着的那三种）。目录那句空状态的话听它：停用时
+     * 下面没有输入框，不能再说「在下面写下想问的」（CONTROL 2026-09-17）。
+     */
+    disabled: boolean;
     /**
      * 这一份是哪一条报的。换一条时这一格按 `threadId` 重挂（外面那一层的 `key`），新那一条挂上、报一次之前，上层手上那份
      * 还是上一条的；要等「那一条」的人（「接着这条说」停到最底下，B8-3）拿它对。
@@ -685,9 +691,17 @@ function PinnedThread({
   roundCountRef.current = roundCount;
   // 第一句：协作那一格的抬头上写它（B8-3，D60；同原型 D 的 `ThreadHeader`）。
   const firstQuestion = rounds[0]?.question ?? null;
+  const disabling = failure?.disablesChat === true ? failure : null;
+  // 探测的两种「模型的事」都停这一格：没配（`not_configured`）和配了但这本书那个
+  // 本机没启用（`unavailable`）。两者的 message 不同，停用的动作相同。
+  const probeMessage =
+    probe?.kind === "not_configured" || probe?.kind === "unavailable" ? probe.message : null;
+  const disabledMessage = disabling?.message ?? probeMessage;
+  // 停用着没有：目录那句空状态的话跟着换（CONTROL 2026-09-17，见 `onConversationState`）。
+  const disabled = disabledMessage !== null;
   useEffect(() => {
-    onConversationState?.({ threadId, running, roundCount, firstQuestion });
-  }, [threadId, running, roundCount, firstQuestion, onConversationState]);
+    onConversationState?.({ threadId, running, roundCount, firstQuestion, disabled });
+  }, [threadId, running, roundCount, firstQuestion, disabled, onConversationState]);
 
   /**
    * 往上抛「刚发生了一件事」。见 `onCollabActivity`。
@@ -718,12 +732,6 @@ function PinnedThread({
     if (settled > seen.settled || (seen.running && !running)) onCollabActivity?.();
   }, [liveRounds, running, onCollabActivity]);
 
-  const disabling = failure?.disablesChat === true ? failure : null;
-  // 探测的两种「模型的事」都停这一格：没配（`not_configured`）和配了但这本书那个
-  // 本机没启用（`unavailable`）。两者的 message 不同，停用的动作相同。
-  const probeMessage =
-    probe?.kind === "not_configured" || probe?.kind === "unavailable" ? probe.message : null;
-  const disabledMessage = disabling?.message ?? probeMessage;
   /**
    * 不停用这一格的那种失败（流断了、模型超时……）交给最后一轮画：「无响应」+ 那句话 + 「重试」（D15）。停用的那种
    * （`disablesChat`）照旧是顶上那张告示，不挂在哪一轮上。
@@ -776,6 +784,8 @@ function PinnedThread({
   const composerSlot = useComposerSlot();
   /** 挂点是正文底下浮着的那一个，还是协作那一格底下那一个（B8-3，D69：那一个不浮、没有正文可滚）。 */
   const composerSlotFloating = useComposerSlotFloating();
+  /** 协作这一格顶上给停用告示留的位置（CONTROL 2026-09-17）。`null` 就是没有，照旧画在原地。 */
+  const noticeSlot = useNoticeSlot();
   /**
    * 输入框那一条路：发，再告诉上层「是从输入框发的」（见 `onComposerSend`）。输入框的两种
    * 摆法——portal 到正文底栏、画在侧栏原地——用的是这同一个，所以三页是一条规矩。
@@ -861,6 +871,25 @@ function PinnedThread({
       />
     ) : null;
   const composerProps = { text: draft, onTextChange: setDraft, waiting, deciding, notice: unsavedNotice };
+  /** 停用那一张：告示、「去设置里配」、两个下拉。画在协作这一格顶上的挂点里，没有挂点就画在原地（见 `noticeSlot`）。 */
+  const disabledNotice = (message: string) => (
+    <>
+      <Notice title="对话暂时停用">{message}</Notice>
+      {/*
+        入口是**增量**：它在 `Notice` 外面，不包着那句话，也不替换那句话。
+        把它删掉，停用态该说的话、该藏的输入框一个都不变——所以老那条
+        「没配模型时优雅停用」不会因为这个按钮的存废而红。
+      */}
+      <button
+        type="button"
+        onClick={() => setSettingsOpen(true)}
+        className="self-start rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+      >
+        去设置里配
+      </button>
+      <AgentPicker />
+    </>
+  );
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
@@ -966,10 +995,11 @@ function PinnedThread({
             所以 `send`、`running`、上面那个 `AssistantRuntimeProvider`、
             `AgentPicker` 读的设置，一样都不用动。
 
-            停用那一支留在原地是有意的，不是漏了：它根本没有输入框，搬过去等于把
+            停用那一支没跟着去正文底栏是有意的，不是漏了：它根本没有输入框，搬过去等于把
             「对话暂时停用」那张告示和「去设置里配」那颗按钮从侧边栏搬到正文下沿，
             而那两样是这一格身体的一部分（同一族守卫见
-            `agent/modelHotRefresh.test.tsx` 第四波 B）。
+            `agent/modelHotRefresh.test.tsx` 第四波 B）。~~所以它留在原地~~——它现在去的是
+            侧栏**这一格顶上**的挂点（`noticeSlot.tsx`，见下面 `disabledNotice`），仍在侧栏里。
           */
           composerSlot === null ? (
             /*
@@ -998,23 +1028,18 @@ function PinnedThread({
               composerSlot,
             )
           )
+        ) : noticeSlot === null ? (
+          disabledNotice(disabledMessage)
         ) : (
-          <>
-            <Notice title="对话暂时停用">{disabledMessage}</Notice>
-            {/*
-              入口是**增量**：它在 `Notice` 外面，不包着那句话，也不替换那句话。
-              把它删掉，停用态该说的话、该藏的输入框一个都不变——所以老那条
-              「没配模型时优雅停用」不会因为这个按钮的存废而红。
-            */}
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              className="self-start rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
-            >
-              去设置里配
-            </button>
-            <AgentPicker />
-          </>
+          /*
+            **告示提到协作这一格顶上**（CONTROL 2026-09-17，`noticeSlot.tsx`）：开页停在目录之后，留在这里的告示跟着
+            正在说的那一条一起被藏住，作者打开页面看不到对话为什么用不了。挂点在两种视图外面，所以目录上、进了一条对话里
+            都是这同一张，这里不再另挂。两个下拉跟着一起走：停用态恰恰是最需要它们的时候（见上面那段）。
+
+            `SettingsModal` 不跟：它自己 portal 到 `body`，藏着的地方开出来照样看得见；而且配好模型那一下这一支就卸了，
+            框要是长在这一支里会当场被一起卸掉。
+          */
+          createPortal(disabledNotice(disabledMessage), noticeSlot)
         )}
         {settingsOpen && (
           // 直接落在「模型」那一类：从「对话停用」点进来的人要找的就是它，

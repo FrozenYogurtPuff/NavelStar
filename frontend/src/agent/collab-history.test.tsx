@@ -812,6 +812,7 @@ describe("目录的位置（D60）", () => {
           // 目录里真有这一行（`summaries()`），所以「还没落库就补一行」那一支走不到；这里给的是它
           // 在目录里的那一份，不另编一个。
           current={{ threadId: "chapter:c1", roundCount: 2, firstMessage: "入司这一场再紧一点。" }}
+          chatDisabled={false}
           filter={filter}
           onFilter={setFilter}
           lookupChapterName={(id) => names[id] ?? null}

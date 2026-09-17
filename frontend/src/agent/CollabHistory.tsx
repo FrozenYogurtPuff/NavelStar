@@ -100,6 +100,11 @@ export type CollabHistoryProps = {
    * 不然这一片只能自己编一个「0 轮 · 没有第一句」出来，而那正是作者点名要去掉的空行。
    */
   current: CurrentThread | null;
+  /**
+   * 对话此刻停用着（没配模型、这本书那个没启用、协作历史读不动）。一条记录都没有时那句话听它：停用时下面没有输入框，
+   * 不能再叫作者「在下面写下想问的」（CONTROL 2026-09-17）。怎么用得了由这一格顶上那张告示说。
+   */
+  chatDisabled: boolean;
   /*
     ~~`currentChapterId`（按章排时标「当前章」、打开时贴顶）~~、~~`chapterOrder`（书里各章的先后）~~、
     ~~`groupBy` / `onGroupBy`~~ 都随按章那一套一起删（B9-3）。**没有留成没人读的参数**：留着它们既骗后来的人，
@@ -179,6 +184,11 @@ function identify(entry: ThreadSummary, lookupChapterName: LookupChapterName): R
  * ~~「还没有说过话」~~——D29：和空对话那一句同一件事一个说法，写「当前无协作记录」。
  */
 const NO_FIRST_MESSAGE = "当前无协作记录";
+
+/** 目录里一条记录都没有时那句话。对话能用时。 */
+const EMPTY_DIRECTORY = "这本书还没有过协作记录。在下面写下想问的，第一条就从这一章开始。";
+/** 同一句，对话停用着的时候（CONTROL 2026-09-17）：下面没有输入框，后半句不说。 */
+const EMPTY_DIRECTORY_DISABLED = "这本书还没有过协作记录。";
 
 const NO_AWAITING: ReadonlyMap<string, number> = new Map();
 
@@ -303,6 +313,7 @@ function NotYet({ children, onBackToLive }: { children: ReactNode; onBackToLive:
 
 export function CollabHistory({
   current,
+  chatDisabled,
   filter,
   onFilter,
   lookupChapterName,
@@ -391,6 +402,7 @@ export function CollabHistory({
       proposals={loaded}
       awaiting={awaiting}
       current={current}
+      chatDisabled={chatDisabled}
       filter={filter}
       onFilter={onFilter}
       lookupChapterName={lookupChapterName}
@@ -419,6 +431,7 @@ function Directory({
   proposals,
   awaiting,
   current,
+  chatDisabled,
   filter,
   onFilter,
   lookupChapterName,
@@ -434,6 +447,7 @@ function Directory({
   proposals: Proposals | null;
   awaiting: ReadonlyMap<string, number>;
   current: CurrentThread | null;
+  chatDisabled: boolean;
   filter: ThreadFilter | null;
   onFilter: (filter: ThreadFilter | null) => void;
   lookupChapterName: LookupChapterName;
@@ -623,7 +637,11 @@ function Directory({
         <div>
           {threads.length === 0 && (
             <p className="pb-1 pt-3 text-[12px] leading-5 text-[#a0958a]">
-              这本书还没有过协作记录。在下面写下想问的，第一条就从这一章开始。
+              {/*
+                停用时只说前一半（CONTROL 2026-09-17）：下面没有输入框，「在下面写下想问的」指的是一片空白。怎么才用得了
+                由这一格顶上那张告示和「去设置里配」说，这里不另编一个作者做不了的动作。
+              */}
+              {chatDisabled ? EMPTY_DIRECTORY_DISABLED : EMPTY_DIRECTORY}
             </p>
           )}
           {groups.length > 0 ? (

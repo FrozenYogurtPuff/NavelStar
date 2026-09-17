@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { ComposerSlotProvider, useComposerSlot } from "./composerSlot";
+import { NoticeSlotProvider } from "./noticeSlot";
 
 /**
  * 侧栏里的协作这一格（B8-3，`design.md` §13.2；D60、D63、D66、D68、D69；作者 2026-09-15 第 4、5 条）。
@@ -115,6 +116,7 @@ export function CollabPane({
 }) {
   const outerSlot = useComposerSlot();
   const [paneSlot, setPaneSlot] = useState<HTMLElement | null>(null);
+  const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
   const liveRef = useRef<HTMLDivElement>(null);
   const liveTop = useRef(0);
   const contentRef = useRef<HTMLDivElement>(null);
@@ -203,6 +205,15 @@ export function CollabPane({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
+      {/*
+        「对话暂时停用」那张告示的挂点（CONTROL 2026-09-17，见 `noticeSlot.tsx`）：在两种视图**外面**、这一格最顶上，
+        目录和正在说的那一条都看得见，只这一处。能说话的时候是空的，收掉。
+      */}
+      <div
+        ref={setNoticeSlot}
+        data-collab-notice
+        className="flex shrink-0 flex-col gap-3 border-b border-[#e6ddd2] px-3 py-3 empty:hidden"
+      />
       <div hidden={!isLive} data-collab-view="live" className="flex min-h-0 flex-1 flex-col">
         <header className="flex shrink-0 items-center gap-1.5 border-b border-[#e6ddd2] px-2 py-1.5">
           <button
@@ -286,7 +297,7 @@ export function CollabPane({
               （见上面 `data-collab-scroll="context"` 那一段），这个滚动区里现在只有对话。
             */}
             <ComposerSlotProvider slot={outerSlot ?? paneSlot} floating={outerSlot !== null}>
-              {live}
+              <NoticeSlotProvider slot={noticeSlot}>{live}</NoticeSlotProvider>
             </ComposerSlotProvider>
           </div>
         </div>

@@ -1537,7 +1537,9 @@ function CollabTab({
     firstQuestion: string | null;
     /** 这一份是哪一条报的（`onConversationState`）；还没报过是 `null`。 */
     threadId: string | null;
-  }>({ threadId: null, running: false, roundCount: 0, firstQuestion: null });
+    /** 对话停用着（告示挂着的那三种）。目录那句空状态的话听它（CONTROL 2026-09-17）。 */
+    disabled: boolean;
+  }>({ threadId: null, running: false, roundCount: 0, firstQuestion: null, disabled: false });
   /**
    * 「上下文」卡折叠态下半段要的基准（B9-2）：**这一条脉络上一次已经完成的那一轮，真的发出去的那一份清单**。
    *
@@ -1571,6 +1573,7 @@ function CollabTab({
       running: boolean;
       roundCount: number;
       firstQuestion: string | null;
+      disabled: boolean;
     }) => {
       setConversation(state);
       if (!runningRef.current && state.running) {
@@ -1919,6 +1922,7 @@ function CollabTab({
           directoryMemory={directoryMemory}
           onDirectoryMemory={setDirectoryMemory}
           current={currentThread}
+          chatDisabled={conversation.disabled}
           filter={historyFilter}
           onFilter={setHistoryFilter}
           lookupChapterName={lookupChapterName}
