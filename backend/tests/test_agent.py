@@ -801,6 +801,57 @@ def test_semantic_search_empty_is_unavailable(monkeypatch: Any, tmp_path: Path) 
     assert result["mode"] == "unavailable" and result["reason"] and result["hits"] == []
 
 
+@pytest.mark.parametrize(
+    "tool_name, hit_kind",
+    [
+        ("semantic", "fresh"),
+        ("semantic", "stale"),
+        ("semantic", "keyword_fallback"),
+        ("style", "fresh"),
+        ("style", "stale"),
+    ],
+)
+def test_semantic_tools_hits_carry_chapter_title(
+    monkeypatch: Any, tmp_path: Path, tool_name: str, hit_kind: str,
+) -> None:
+    work = {
+        "chapters": [
+            {"id": "c1", "title": "第一章 入司", "text": "命中正文"},
+            {"id": "c2", "title": "第二章 夜行", "text": "另一段正文"},
+        ],
+        "concepts": [],
+    }
+    deps = agent_module.AgentDeps(
+        work=work, now_time_id=None, focus={}, package=str(tmp_path / "book"),
+        thread_id="t", round_id="r",
+    )
+    if hit_kind == "fresh":
+        async def search(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {"available": True, "stale": False, "hits": [
+                {"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "命中正文"},
+            ]}
+    elif hit_kind == "stale":
+        async def search(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {"available": True, "stale": True, "hits": [
+                {"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "旧索引中的正文"},
+            ]}
+    else:
+        async def search(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {"available": False, "stale": False, "hits": []}
+
+        def keyword(*args: Any, **kwargs: Any) -> dict[str, Any]:
+            return {"found": True, "hits": [{"chapter_id": "c2", "paragraph": "另一段正文"}]}
+
+        monkeypatch.setattr(agent_module, "search_text", keyword)
+    monkeypatch.setattr(agent_module, "semantic_search", search)
+    tool = agent_module.semantic_search_tool if tool_name == "semantic" else agent_module.find_style_examples_tool
+
+    result = tool(cast(Any, SimpleNamespace(deps=deps)), "正文")
+    assert result["hits"]
+    chapter_titles = {str(chapter["id"]): chapter["title"] for chapter in work["chapters"]}
+    assert all(hit["chapter_title"] == chapter_titles[hit["chapter_id"]] for hit in result["hits"])
+
+
 def test_find_style_examples_keeps_only_body_paragraphs(monkeypatch: Any, tmp_path: Path) -> None:
     deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "北衙正文"}], "concepts": [{"id": "k1", "title": "北衙", "description": "设定说明"}]}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
     async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:

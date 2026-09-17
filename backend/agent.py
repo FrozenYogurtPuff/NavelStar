@@ -166,7 +166,7 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
             mode, reason, semantic_hits = "unavailable", "语义索引不可用，关键词搜索也没有命中", []
         else:
             mode, reason, semantic_hits = "keyword_fallback", ("语义索引已过期，改用关键词搜索" if stale else "语义索引不可用，改用关键词搜索"), [
-                {"kind": "chapter", "id": hit["chapter_id"], "field": "text", "score": None, "excerpt": hit["paragraph"]}
+                {"kind": "chapter", "id": hit["chapter_id"], "field": "text", "score": None, "excerpt": hit["paragraph"], "chapter_title": hit.get("chapter_title", "")}
                 for hit in keyword.get("hits", [])
             ]
     result = {**result, "mode": mode, "reason": reason, "hits": semantic_hits}
@@ -186,11 +186,11 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
         paragraph_index = _hit_paragraph(hit, paragraphs)
         if paragraph_index is None:
             if stale and hit.get("field") == "text":
-                hits.append({"chapter_id": chapter_id, "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": hit.get("excerpt", ""), "position": "changed"})
+                hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": hit.get("excerpt", ""), "position": "changed"})
             continue
         indices = paragraph_index if isinstance(paragraph_index, list) else [paragraph_index]
         for index in indices:
-            hits.append({"chapter_id": chapter_id, "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
+            hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
     filtered = {**result, "hits": hits[:max(0, limit)], "truncated": bool(result.get("truncated")) or len(hits) > max(0, limit)}
     return ctx.deps.call("semantic_search", {"query": query, "chapter_ids": chapter_ids, "limit": limit}, filtered)
 
@@ -273,13 +273,13 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
             if mode == "stale" and hit.get("field") == "text":
                 excerpt = str(hit.get("excerpt", ""))
                 if not terms or any(term and term in excerpt for term in terms):
-                    hits.append({"chapter_id": str(hit["id"]), "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": excerpt, "position": "changed"})
+                    hits.append({"chapter_id": str(hit["id"]), "chapter_title": chapter.get("title", ""), "paragraph_start": None, "paragraph_end": None, "score": hit.get("score"), "excerpt": excerpt, "position": "changed"})
             continue
         indices = paragraph_index if isinstance(paragraph_index, list) else [paragraph_index]
         for index in indices:
             if terms and not any(term and term in paragraphs[index] for term in terms):
                 continue
-            hits.append({"chapter_id": str(hit["id"]), "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
+            hits.append({"chapter_id": str(hit["id"]), "chapter_title": chapter.get("title", ""), "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
     if mode == "unavailable":
         hits = []
     output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": semantic_reason or result.get("reason") or ("索引过期，以下结果来自旧索引" if mode == "stale" else ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引"))}
