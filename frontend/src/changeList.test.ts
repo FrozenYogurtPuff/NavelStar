@@ -2685,6 +2685,92 @@ function rangeBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView 
   });
 }
 
+/**
+ * 一本两卷的书：卷一 [c1 入司, c2 名册, c3 青绫纸]，卷二 [c7 旧档重启, c8 认纸]。`ChapterNow` 的
+ * `afterId` / `siblings` 照这张表算好——接线层用 `model.ts` 算，这一层只收结果。
+ */
+function chapterMoveWork(
+  overrides: Partial<WorkText> = {},
+  layout: Record<string, string[]> = { v1: ["c1", "c2", "c3"], v2: ["c7", "c8"] },
+): WorkText {
+  const titles: Record<string, string> = {
+    c1: "入司",
+    c2: "名册",
+    c3: "青绫纸",
+    c7: "旧档重启",
+    c8: "认纸",
+  };
+  const table: Record<string, ChapterNow> = {};
+  for (const [key, order] of Object.entries(layout)) {
+    const volumeId = key === "卷外" ? null : key;
+    order.forEach((id, index) => {
+      table[id] = chapterNow({
+        id,
+        title: titles[id] ?? id,
+        volumeId,
+        afterId: index === 0 ? null : order[index - 1],
+        siblings: order,
+      });
+    });
+  }
+  return work({ volume: volumeNow, chapter: (id) => table[id], ...overrides });
+}
+
+/** 一条「把 `c3` 挪到卷二、排在 `c7` 后面」的提议。base 是提议那一刻的卷一。 */
+function moveChapterItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "cm1",
+    variantGroup: "g-cm1",
+    kind: "chapter.move",
+    target: { chapterId: "c3" },
+    payload: { chapterId: "c3", volumeId: "v2", afterId: "c7" },
+    base: { volumeId: "v1", siblings: ["c1", "c2", "c3"] },
+    ...overrides,
+  });
+}
+
+/** 「青绫纸」那一章的三个节拍 [b4 雨停, b5 未拆的信, b6 南市火光]；`b1` 夜试在 `c1`。 */
+function beatMoveWork(
+  overrides: Partial<WorkText> = {},
+  order: string[] = ["b4", "b5", "b6"],
+): WorkText {
+  const titles: Record<string, string> = { b4: "雨停", b5: "未拆的信", b6: "南市火光" };
+  const table: Record<string, BeatNow> = {
+    b1: beatNow({ id: "b1", chapterId: "c1", title: "夜试", siblings: ["b1"] }),
+  };
+  order.forEach((id, index) => {
+    table[id] = beatNow({
+      id,
+      title: titles[id] ?? id,
+      afterId: index === 0 ? null : order[index - 1],
+      siblings: order,
+    });
+  });
+  return work({
+    chapter: (id) =>
+      id === "c3"
+        ? chapterNow({ id: "c3", title: "青绫纸", hasBeats: true, beats: order })
+        : id === "c1"
+          ? chapterNow({ id: "c1", title: "入司", hasBeats: true, beats: ["b1"] })
+          : undefined,
+    beat: (id) => table[id],
+    ...overrides,
+  });
+}
+
+/** 一条「把 `b4` 挪到 `b5` 后面」的提议。 */
+function moveBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "bm1",
+    variantGroup: "g-bm1",
+    kind: "beat.move",
+    target: { beatId: "b4" },
+    payload: { beatId: "b4", chapterId: "c3", afterId: "b5" },
+    base: { chapterId: "c3", siblings: ["b4", "b5", "b6"] },
+    ...overrides,
+  });
+}
+
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
   "material.edit": { item: editMaterialItem(), work: materialWork() },
@@ -2693,6 +2779,8 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "material.add": { item: addMaterialItem(), work: materialWork() },
   "beat.add": { item: addBeatItem(), work: beatWork() },
   "beat.range": { item: rangeBeatItem(), work: beatWork() },
+  "chapter.move": { item: moveChapterItem(), work: chapterMoveWork() },
+  "beat.move": { item: moveBeatItem(), work: beatMoveWork() },
 };
 
 /**
@@ -2702,12 +2790,10 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
  * 或者压根没接，那条守卫会安静地少查一类。**S8 做完这份名单必须是空的。**
  */
 const NOT_WIRED_YET = [
-  "chapter.move",
   "chapter.remove",
   "chapter.split",
   "chapter.merge",
   "beat.remove",
-  "beat.move",
   "beat.split",
   "beat.merge",
 ];
@@ -3274,6 +3360,167 @@ describe("稿子那一族 · 改节拍范围", () => {
   });
 });
 
+describe("稿子那一族 · 挪章", () => {
+  it("挪章 · 两行「所在卷」「排在谁后面」，前一侧是现在的卷与前一章；采纳交出的是 chapterMove", () => {
+    // 做完之后 5174 上：卡上是「挪章 · 青绫纸」，底下两行
+    // 「所在卷：卷一 · 青绫 → 卷二 · 未名」「排在谁后面：名册 → 旧档重启」。
+    const verdict = assess(moveChapterItem(), chapterMoveWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.before).toEqual({
+      volumeId: { label: "所在卷", value: "卷一 · 青绫" },
+      afterId: { label: "排在谁后面", value: "名册" },
+    });
+    expect(verdict.detail.after).toEqual({
+      volumeId: { label: "所在卷", value: "卷二 · 未名" },
+      // 这一类的 `afterId` 是**章 id**，翻成章名。
+      afterId: { label: "排在谁后面", value: "旧档重启" },
+    });
+    // 三格原样是 payload；**不是整组顺序**——那一份由接线层采纳那一刻从当前作品现拼。
+    expect(verdict.apply).toEqual({ to: "chapterMove", chapterId: "c3", volumeId: "v2", afterId: "c7" });
+  });
+
+  it("挪章 · 两行一律照摆：同卷里挪「所在卷」两侧一样，挪到卷外最前「排在谁后面」两侧都空", () => {
+    // 5174 上：「挪章 · 入司」——「所在卷：卷一 · 青绫 → 卷一 · 青绫」「排在谁后面：（无） → 名册」。
+    const within = assess(
+      moveChapterItem({ payload: { chapterId: "c1", volumeId: "v1", afterId: "c2" } }),
+      chapterMoveWork(),
+    );
+    expect(within.outcome).toBe("ready");
+    if (within.outcome !== "ready" || within.detail.of !== "structural") return;
+    expect(within.detail.before["volumeId"]).toEqual({ label: "所在卷", value: "卷一 · 青绫" });
+    expect(within.detail.after["volumeId"]).toEqual({ label: "所在卷", value: "卷一 · 青绫" });
+
+    // 卷外那一组写「卷外」（和「过程」里「提议挪章 · … · 到卷外」同一个词），不是「（无）」。
+    const outside = assess(
+      moveChapterItem({ payload: { chapterId: "c7", volumeId: null, afterId: null } }),
+      chapterMoveWork(),
+    );
+    expect(outside.outcome).toBe("ready");
+    if (outside.outcome !== "ready" || outside.detail.of !== "structural") return;
+    expect(outside.detail.before).toEqual({
+      volumeId: { label: "所在卷", value: "卷二 · 未名" },
+      afterId: { label: "排在谁后面", value: null },
+    });
+    expect(outside.detail.after).toEqual({
+      volumeId: { label: "所在卷", value: "卷外" },
+      afterId: { label: "排在谁后面", value: null },
+    });
+  });
+
+  it("挪章 · 不比 base：提议之后别的章挪过，照样可以应用", () => {
+    // 5174 上：作者先把「名册」拖到了卷一最前，这一条卡上照旧是「这一条可以照原样应用」。
+    // 落点说的是「排在谁后面」，不是「第几个」——`c7` 还在卷二，这一笔就落得下。
+    const verdict = assess(
+      moveChapterItem(),
+      chapterMoveWork({}, { v1: ["c2", "c1", "c3"], v2: ["c7", "c8"] }),
+    );
+    expect(verdict.outcome).toBe("ready");
+  });
+
+  it("挪章 · 落点不在 → 目标已经找不到", () => {
+    expect(assess(moveChapterItem(), chapterMoveWork()).outcome).toBe("ready");
+
+    const missing = (payload: Record<string, unknown>, book: WorkText = chapterMoveWork()) =>
+      assess(moveChapterItem({ payload }), book).outcome;
+    // 5174 上：卡上「目标已经找不到」，没有「应用」。
+    // 章不在了。
+    expect(missing({ chapterId: "c9", volumeId: "v2", afterId: "c7" })).toBe("missing");
+    // 卷不在了。
+    expect(missing({ chapterId: "c3", volumeId: "v404", afterId: null })).toBe("missing");
+    // 落点那一章不在了。
+    expect(missing({ chapterId: "c3", volumeId: "v2", afterId: "c404" })).toBe("missing");
+    // 落点**还在，但在别卷**：只查「那一章在不在」会判成 ready，而采纳那一刻拼的是卷二那一组。
+    expect(missing({ chapterId: "c3", volumeId: "v2", afterId: "c1" })).toBe("missing");
+    // 落点就是它自己。
+    expect(missing({ chapterId: "c3", volumeId: "v1", afterId: "c3" })).toBe("missing");
+    // 卷外那一组：落点在卷一的章，不在卷外。
+    expect(missing({ chapterId: "c3", volumeId: null, afterId: "c1" })).toBe("missing");
+
+    // 章已经不在，也还写得出这一条本来想挪到哪儿。
+    const gone = assess(moveChapterItem(), chapterMoveWork({}, { v2: ["c7", "c8"] }));
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing" || gone.detail.of !== "structural") return;
+    expect(gone.detail.after).toEqual({
+      volumeId: { label: "所在卷", value: "卷二 · 未名" },
+      afterId: { label: "排在谁后面", value: "旧档重启" },
+    });
+  });
+
+  it("挪章 · payload 缺一格 → 我暂时不认识", () => {
+    const full = moveChapterItem().payload as Record<string, unknown>;
+    for (const payload of [
+      { ...full, chapterId: undefined },
+      { ...full, chapterId: "" },
+      // 键缺了不等于 `null`：不许当成「卷外」「排在最前」照常采纳下去。
+      { ...full, volumeId: undefined },
+      { ...full, afterId: undefined },
+      { ...full, volumeId: 2 },
+    ]) {
+      expect([payload, assess(moveChapterItem({ payload }), chapterMoveWork()).outcome]).toEqual([
+        payload,
+        "unrecognised",
+      ]);
+    }
+  });
+});
+
+describe("稿子那一族 · 挪节拍", () => {
+  it("挪节拍 · 一行「排在谁后面」，前一侧是它现在前面那一个；采纳交出的是 beatMove", () => {
+    // 做完之后 5174 上：卡上是「挪节拍 · 雨停」，一行「排在谁后面：（无） → 未拆的信」。
+    const verdict = assess(moveBeatItem(), beatMoveWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.before).toEqual({ afterId: { label: "排在谁后面", value: null } });
+    // 这一类的 `afterId` 是**节拍 id**，翻成节拍名。
+    expect(verdict.detail.after).toEqual({ afterId: { label: "排在谁后面", value: "未拆的信" } });
+    expect(verdict.apply).toEqual({ to: "beatMove", beatId: "b4", chapterId: "c3", afterId: "b5" });
+  });
+
+  it("挪节拍 · 不比 base：提议之后本章多了一个节拍，照样可以应用", () => {
+    // 5174 上：作者在末尾又加了个节拍，这一条照旧能应用；采纳时发的顺序里会有那个新节拍。
+    const verdict = assess(moveBeatItem(), beatMoveWork({}, ["b4", "b5", "b6", "b7"]));
+    expect(verdict.outcome).toBe("ready");
+  });
+
+  it("挪节拍 · 落点不在 → 目标已经找不到", () => {
+    expect(assess(moveBeatItem(), beatMoveWork()).outcome).toBe("ready");
+
+    const outcome = (payload: Record<string, unknown>, book: WorkText = beatMoveWork()) =>
+      assess(moveBeatItem({ payload }), book).outcome;
+    // 章不在了。
+    expect(outcome({ beatId: "b4", chapterId: "c404", afterId: null })).toBe("missing");
+    // 节拍不在了。
+    expect(outcome({ beatId: "b404", chapterId: "c3", afterId: null })).toBe("missing");
+    // 节拍已经不在这一章（被拆 / 合进了别章）。
+    expect(outcome({ beatId: "b1", chapterId: "c3", afterId: "b5" })).toBe("missing");
+    // 落点**还在，但在别章**：`b1` 在 `c1`。
+    expect(outcome({ beatId: "b4", chapterId: "c3", afterId: "b1" })).toBe("missing");
+    // 落点不在了、落点就是它自己。
+    expect(outcome({ beatId: "b4", chapterId: "c3", afterId: "b404" })).toBe("missing");
+    expect(outcome({ beatId: "b4", chapterId: "c3", afterId: "b4" })).toBe("missing");
+  });
+
+  it("挪节拍 · payload 缺一格 → 我暂时不认识", () => {
+    const full = moveBeatItem().payload as Record<string, unknown>;
+    for (const payload of [
+      { ...full, beatId: undefined },
+      { ...full, chapterId: undefined },
+      { ...full, afterId: undefined },
+      { ...full, afterId: 3 },
+    ]) {
+      expect([payload, assess(moveBeatItem({ payload }), beatMoveWork()).outcome]).toEqual([
+        payload,
+        "unrecognised",
+      ]);
+    }
+  });
+});
+
 describe("稿子那一族 · 卡上那一行标题", () => {
   it("卡上那一行是「〈类名〉 · 〈对象名〉」，三类都有", () => {
     expect(recordCardTitle(renameChapterItem(), chapterWork())).toBe("改章名 · 青绫纸");
@@ -3333,6 +3580,17 @@ describe("稿子那一族 · 卡上那一行标题", () => {
     expect(recordCardTitle(rangeBeatItem(), beatWork())).toBe("改节拍范围 · 未拆的信");
     expect(recordCardTitle(rangeBeatItem(), beatWork({ beat: () => undefined }))).toBe(
       "改节拍范围 · b5",
+    );
+  });
+
+  it("挪章 / 挪节拍 · 抬头是现在的名字；已经不在就摆 id", () => {
+    expect(recordCardTitle(moveChapterItem(), chapterMoveWork())).toBe("挪章 · 青绫纸");
+    expect(recordCardTitle(moveChapterItem(), chapterMoveWork({ chapter: () => undefined }))).toBe(
+      "挪章 · c3",
+    );
+    expect(recordCardTitle(moveBeatItem(), beatMoveWork())).toBe("挪节拍 · 雨停");
+    expect(recordCardTitle(moveBeatItem(), beatMoveWork({ beat: () => undefined }))).toBe(
+      "挪节拍 · b4",
     );
   });
 

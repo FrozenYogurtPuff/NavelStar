@@ -279,6 +279,14 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 
 `chapter.rename`、`chapter.move`、`beat.move`、`beat.range`、`material.edit`、以及 `writing.rule.add` 之外的都在这里。逐类的判定→写见 §2 那张表的「撤回」列。一律**严格没变才撤**（D56），不做部分复原。
 
+**两类挪动（提议卡 S5 核过，2026-09-17）：**
+
+- **比的是整串**：挪章比目标组现在的顺序 == `after.siblings`，跨组时再比原组 == `before.siblings` 去掉它；挪节拍比本章现在的顺序 == `after.siblings`。只比「它自己在第几个 / 前面是谁」的话，采纳之后作者挪了同组别的章 / 对调了别的节拍，写回 `before` 会把那一下抹掉。守卫：「挪章 · 撤回：采纳后又挪了别的章 → 已经修改，无法撤回」「挪章 · 撤回：跨卷时原来那一组也要严格没变」「挪节拍 · 撤回：采纳后本章顺序变了 → 已经修改，无法撤回」。
+- **挪章多查一道「原来那一卷（非空时）还在」**，CONTROL 给的判据里没有，照 `timePointMove` 查原上级那一道补的：卷删了、原组那一串空着也比得上，而服务端 `relocate_chapter` 对不存在的卷回 404——摆出来的「撤回」按下去必然失败。
+- **写回走同一个入口、同一支 `ChangeApply`**：`afterId` 取 `before.siblings` 上它前面那一个。现状两组都严格等于记录，所以接线层「现有顺序去掉它、插在 `afterId` 后」拼出来的正好是 `before.siblings`（守卫「挪章 / 挪节拍 · 撤回：写回原来的顺序」断的就是请求体 == `before.siblings`）。
+- **请求体整组现拼在接线层**（`VariantAWrite.tsx` 的 `chapterOrderFor` / `beatOrderFor`），会话层 `relocateChapter` / `reorderBeats` 原样发出去；本地章表与已确认值用同一个 `relocateChapterIn`（`model.ts`）按那一份顺序摆，**连数组先后一起挪**——全书先后与侧栏按 `work.chapters` 的数组先后画。
+- **卡上两行 / 一行一律照摆**，不走「没变就滤掉」：同卷里挪「所在卷」两侧一样，挪到另一卷最前「排在谁后面」两侧都是（无），滤掉哪一行卡上都少说一半挪到了哪儿。卷外那一组写「卷外」。
+
 ### 5.2 删掉它（4 类新增）
 
 `chapter.add`、`beat.add`、`material.add`、`writing.rule.add`。

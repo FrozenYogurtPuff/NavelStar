@@ -54,7 +54,6 @@ import type { components, operations } from "./schema";
  *
  * | Route | Why it is not wired |
  * | --- | --- |
- * | `PUT /chapters/{id}/beats/order` | No surface reorders a beat (grepped across `frontend/src`). A client function with no call site is a function nobody tests. `DELETE /beats/{id}` shared this row until 提议卡 S4: undoing an adopted 「新添节拍」 deletes that beat (`deleteBeat`) — the ledger's own rule again |
  * | `PATCH /story-lines`, `PUT /story-lines/order` | No surface renames, recolours or reorders a line. `POST` left this table when 空包开工引导 wired 建线 (`createStoryLine`), and `DELETE` left it when 计划页左栏 grew 删线 (`deleteStoryLine`) — the ledger's own rule, applied twice |
  * | `GET /time-nodes/{id}/delete-impact` | The four things it counts — plan nodes, 对应正文, chapters pinned to the moment, card snapshots — are all reachable in the client now that `cards-into-the-package` has landed, and `timePointUsage` already computes the same numbers. It computes them *synchronously*, which is what `window.confirm` needs and an awaited round trip cannot give; a bulk 「全部删除」 would also turn into N round trips. The server's own count is not left unchecked — it comes back as `cleared` on the DELETE and is reconciled against there, one step later than the confirm |
  * | `GET /concepts/{id}/delete-impact` | Same shape of reason: it feeds the 「连带失效 N 条关系」 confirm, on a surface this line must not touch (spec §7) |
@@ -75,6 +74,14 @@ import type { components, operations } from "./schema";
  * | `GET /change-items/{id}` | 两条 PATCH 都回整条 `ChangeItemView`，采纳和编辑之后不必再单查一次。变更清单波 3 接了另外 4 条，独独留下这一条 —— 同一条规矩：没有调用点的客户端函数是没人测的函数 |
  * | `PUT /materials/order` | No surface reorders 资料 |
  * | `PUT /plan-nodes/{id}/text-refs/order` | Removing one 对应正文 leaves the others' `position` alone (`session.tsx` `removeTextRef` filters, it does not renumber), and nothing drags them. There is no order to send |
+ *
+ * `PUT /chapters/{id}/beats/order` left the first table in 提议卡 S5: adopting
+ * (and undoing) a 「挪节拍」 sends the chapter's whole new order (`reorderBeats`).
+ * It had shared its row with `DELETE /beats/{id}` until 提议卡 S4 wired
+ * `deleteBeat`; with both gone the row went too — the ledger's own rule again.
+ * `PUT /chapters/{id}/location` never made either table although no surface
+ * called it either — a gap in the ledger, not a decision. The same step wired
+ * it (`relocateChapter`, for 「挪章」).
  *
  * `PUT /chapters/{id}/beat-ranges` — one whole group of beat ranges in one
  * request — was on that list while the endpoint was being built. It is wired
@@ -1275,6 +1282,25 @@ export function patchChapter(
   return send(`/chapters/${id(chapterId)}`, "PATCH", body);
 }
 
+export type ChapterLocationBody =
+  Body<"put_chapter_location_chapters__chapter_id__location_put">;
+
+/**
+ * 挪一章：落到哪一卷（`null` = 卷外那一组）+ **那一组完整的新顺序**，含它自己。
+ *
+ * 今天唯一的调用点是采纳 / 撤回一条「挪章」提议（提议卡 S5）。形状和 `relocateTimeNode` 同一条
+ * 道理：挪章可能跨组，不是纯重排——服务端 `relocate_chapter` 要求 `orderedSiblingIds` **恰好**是
+ * 目标组里每一章各出现一次（`ordered sibling ids must be the complete target sibling group`），
+ * 跨组时原来那一组由它自己压实。只发挪动的那一章过不了那道校验，也把「挪到第 N 位」这种中间
+ * 状态放进了接口。
+ */
+export function relocateChapter(
+  chapterId: string,
+  body: ChapterLocationBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/location`, "PUT", body);
+}
+
 export type ChapterDeleteImpact = components["schemas"]["ChapterDeleteImpact"];
 export type StoryLineDeleteImpact = components["schemas"]["StoryLineDeleteImpact"];
 
@@ -1450,6 +1476,23 @@ export function patchBeat(
  */
 export function deleteBeat(beatId: string): Promise<WriteResult> {
   return send(`/beats/${id(beatId)}`, "DELETE");
+}
+
+export type BeatOrderBody =
+  Body<"put_beat_order_chapters__chapter_id__beats_order_put">;
+
+/**
+ * 一章里节拍的完整新顺序。今天唯一的调用点是采纳 / 撤回一条「挪节拍」提议（提议卡 S5）。
+ *
+ * **`beatIds` 必须恰好是本章全部节拍**（`reorder_beats`：`beat order must contain exactly the
+ * chapter beats`），所以请求体由调用方从当前作品现拼，不从提议里抄——提议那一刻的顺序、或者只有
+ * 挪动的那一个，都过不了那道校验。和 `putBeatRanges` 同一个理由：整组一次，重放是幂等的。
+ */
+export function reorderBeats(
+  chapterId: string,
+  body: BeatOrderBody,
+): Promise<WriteResult> {
+  return send(`/chapters/${id(chapterId)}/beats/order`, "PUT", body);
 }
 
 /**

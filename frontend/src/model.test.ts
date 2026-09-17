@@ -34,6 +34,7 @@ import {
   pointRank,
   project,
   refOrdinalAt,
+  relocateChapterIn,
   nodeById,
   removeNodeSubtree,
   spanCovers,
@@ -1880,5 +1881,60 @@ describe("chapterLabel · 空名兜底", () => {
 
   it("有名字的章不受影响，印的还是它自己的名字", () => {
     expect(chapterLabel(nameless, "c3")).toBe("第3章 青绫纸");
+  });
+});
+
+describe("挪一章（relocateChapterIn，提议卡 S5）", () => {
+  /** 某一卷里的章，按**数组先后**读，连同号——全书先后与侧栏都按数组先后画。 */
+  const layout = (chapters: readonly Chapter[], volumeId: string | null) =>
+    chapters.filter((one) => one.volumeId === volumeId).map((one) => [one.id, one.position]);
+
+  it("跨卷：目标组照那一份顺序编号，原来那一组压实，数组先后跟着挪；别的章不碰", () => {
+    // 夹具：卷一 [c1…c6]、卷二 [c7, c8]。
+    const moved = relocateChapterIn(work.chapters, "c3", "v2", ["c7", "c3", "c8"]);
+
+    expect(layout(moved, "v2")).toEqual([
+      ["c7", 0],
+      ["c3", 1],
+      ["c8", 2],
+    ]);
+    expect(layout(moved, "v1")).toEqual([
+      ["c1", 0],
+      ["c2", 1],
+      ["c4", 2],
+      ["c5", 3],
+      ["c6", 4],
+    ]);
+    // 全书先后（`buildNarrativeOrder` 按数组读）：「青绫纸」落在「旧档重启」与「认纸」之间。
+    expect(moved.map((one) => one.id)).toEqual(["c1", "c2", "c4", "c5", "c6", "c7", "c3", "c8"]);
+  });
+
+  it("同一卷里挪：只动那一组", () => {
+    const moved = relocateChapterIn(work.chapters, "c1", "v1", ["c2", "c3", "c1", "c4", "c5", "c6"]);
+
+    expect(layout(moved, "v1")).toEqual([
+      ["c2", 0],
+      ["c3", 1],
+      ["c1", 2],
+      ["c4", 3],
+      ["c5", 4],
+      ["c6", 5],
+    ]);
+    expect(layout(moved, "v2")).toEqual([
+      ["c7", 0],
+      ["c8", 1],
+    ]);
+  });
+
+  it("那一份顺序里组内别的章也换了先后：号和数组先后都照它排", () => {
+    // 写入链确认时拿的是**发出去的那一份**去摆已确认值，而那一份可能和链手上的先后不一样
+    // （中间有一笔回滚过）。只改号、不挪数组里那几格，侧栏上那一组就按旧先后画。
+    const moved = relocateChapterIn(work.chapters, "c3", "v2", ["c8", "c3", "c7"]);
+
+    expect(layout(moved, "v2")).toEqual([
+      ["c8", 0],
+      ["c3", 1],
+      ["c7", 2],
+    ]);
   });
 });

@@ -1,6 +1,6 @@
 import type { ChangeItemView } from "./api/writes";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "./beatRangeQuote";
-import { planSiblings, timeSiblings } from "./model";
+import { chapterSiblings, planSiblings, timeSiblings } from "./model";
 import type {
   Chapter,
   Concept,
@@ -424,7 +424,23 @@ export type ChangeApply =
    * 摆在 `ChangeApply` 上的理由与 `chapterRemove` 一字不差：删节拍**是**十五类里的一类
    * （第 8 类 `beat.remove`，S6 接），判据是「这一类是不是一条提议」。
    */
-  | { to: "beatRemove"; id: string };
+  | { to: "beatRemove"; id: string }
+  /**
+   * 挪一章。三格就是 payload 那三格，`volumeId` 为 `null` 是卷外那一组、`afterId` 为 `null`
+   * 是那一组的最前。撤回写回原处也走这一支（`afterId` 取记录里 `before.siblings` 上它前面那一章）。
+   *
+   * **存的是 `afterId`，不是整组顺序**，同上面时刻与计划树的挪动：判定层没有兄弟顺序，也不许
+   * 有。写入口 `PUT /chapters/{id}/location` 要的是**目标组完整的新顺序**，那一份由接线层从当前
+   * 作品现拼（现有那一组去掉它、插在 `afterId` 后）——只发挪动的那一章，服务端当场 422。
+   */
+  | { to: "chapterMove"; chapterId: string; volumeId: string | null; afterId: string | null }
+  /**
+   * 挪一个节拍，只在本章里挪（`beat.move` 不换章）。`afterId` 为 `null` 是本章最前。
+   *
+   * 写入口 `PUT /chapters/{id}/beats/order` 要的是**本章全部节拍**的新顺序，同样由接线层从
+   * 当前作品现拼，不从提议里抄——提议之后作者添过、删过的节拍不在提议里。
+   */
+  | { to: "beatMove"; beatId: string; chapterId: string; afterId: string | null };
 
 /**
  * 一张资料卡上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
@@ -2130,6 +2146,19 @@ const RECORD_ID_LOOKUP_BY_KIND = new Map<string, Map<string, RecordIdLookup>>([
       ["afterId", (id, work) => work.beat(id)?.title],
     ]),
   ],
+  // 两类挪动（S5）：落点同样各是各的族。
+  [
+    "chapter.move",
+    new Map<string, RecordIdLookup>([
+      ["afterId", (id, work) => work.chapter(id)?.title],
+    ]),
+  ],
+  [
+    "beat.move",
+    new Map<string, RecordIdLookup>([
+      ["afterId", (id, work) => work.beat(id)?.title],
+    ]),
+  ],
 ]);
 
 /**
@@ -2888,6 +2917,146 @@ function beatRangeSubject(
 }
 
 /**
+ * 「所在卷」那一格上屏的样子：卷外那一组写 `UNVOLUMED`（理由在那个常量头上），卷已经不在了
+ * 原样摆 id。**不走 `renderRecordValue`**：那一个把 `null` 摆成「（无）」，而这一格的 `null`
+ * 是卷外那一组——一个真的去处，不是「没有」。
+ */
+function volumeFace(volumeId: string | null, work: WorkText): string {
+  return volumeId === null ? UNVOLUMED : work.volume(volumeId)?.title ?? volumeId;
+}
+
+/**
+ * `chapter.move` —— 挪一章（`design.md §6.1.1` 第 2 类，§2 表第 2 行，§2.1 第 2 条）。
+ *
+ * payload `{chapterId, volumeId（`null` = 卷外那一组）, afterId（`null` = 那一组最前）}`，
+ * target `{chapterId}`，base `{volumeId: 原卷, siblings: 原组完整顺序}`。
+ *
+ * 判（§2.1 第 2 条）：**不比 base**——别的兄弟挪过不妨碍这一笔落下，落点说的是「排在谁后面」，
+ * 不是「第几个」。只判落不落得下：章不在、卷不在（非空时）、`afterId` 非空而**不在目标那一组里**
+ * （包括它在别的卷里）或者就是它自己 → `missing`。「这一组」严格按 `volumeId` 分，理由与
+ * `assessChapterAdd` 那一段一字不差：拿「那一章在不在」代替，落点在别卷的提议会判成 `ready`，
+ * 而采纳那一刻拼的是目标卷那一组的顺序，它于是落到另一个位置上。
+ *
+ * 卡：「所在卷」「排在谁后面」两行，**两行一律照摆**，不走 `recordFaces` 的「没变就滤掉」：
+ * 同卷里挪，「所在卷」两侧一样，这一行说的正是「没出这一卷」；挪到另一卷的最前，「排在谁后面」
+ * 两侧都是「（无）」，可那是两组各自的最前。滤掉哪一行，卡上都少说一半这一笔挪到了哪儿。
+ * 「前」一侧是**现在**的卷与前一章（`ChapterNow`），不是 base。
+ */
+function assessChapterMove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "chapter.move";
+  const chapterId = str(payload, "chapterId");
+  // 可空的两格走 `optStr`：键缺了不许当成「卷外 / 最前」照常采纳下去（见 `optStr` 头上）。
+  const volume = optStr(payload, "volumeId");
+  const after = optStr(payload, "afterId");
+  if (chapterId === null || chapterId === "" || volume === null || after === null) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  const side = (volumeId: string | null, afterId: string | null): Fields => ({
+    volumeId: { label: recordLabelOf(kind, "volumeId"), value: volumeFace(volumeId, work) },
+    afterId: {
+      label: recordLabelOf(kind, "afterId"),
+      value: renderRecordValue(kind, "afterId", afterId, work),
+    },
+  });
+  const now = work.chapter(chapterId);
+  const volumeGone = volume.value !== null && work.volume(volume.value) === undefined;
+  // 「在目标那一组里」＝ 那一章在，**而且**它的卷就是这一条要落进去的卷；是它自己也落不下。
+  const landingGone =
+    after.value !== null &&
+    (after.value === chapterId || work.chapter(after.value)?.volumeId !== volume.value);
+  if (now === undefined || volumeGone || landingGone) {
+    return { outcome: "missing", detail: { of: "structural", after: side(volume.value, after.value) } };
+  }
+
+  return recordOutcome(
+    { of: "structural", before: side(now.volumeId, now.afterId), after: side(volume.value, after.value) },
+    null,
+    { to: "chapterMove", chapterId, volumeId: volume.value, afterId: after.value },
+  );
+}
+
+/** 挪章卡上那一行标题的对象名：这一章现在叫什么。查不到就摆 id（`base` 里没有章名）。 */
+function chapterMoveSubject(
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const chapterId = str(payload, "chapterId");
+  if (chapterId === null || chapterId === "") return null;
+  return work.chapter(chapterId)?.title ?? chapterId;
+}
+
+/**
+ * `beat.move` —— 在本章里挪一个节拍（`design.md §6.1.1` 第 9 类，§2 表第 9 行）。
+ *
+ * payload `{beatId, chapterId, afterId（`null` = 本章最前）}`，target `{beatId}`，
+ * base `{chapterId, siblings: 本章原顺序}`。
+ *
+ * 判：同 `chapter.move` **不比 base**。章不在、节拍不在或已经不在这一章、`afterId` 非空而不在
+ * 本章（包括在别章）或者就是它自己 → `missing`。
+ *
+ * 卡：「排在谁后面」一行，前一侧是它现在前面那一个（`BeatNow.afterId`）。照摆不滤，理由同上：
+ * 挪到最前时两侧可能都是「（无）」——那一条提议本来就不该出现（后端提议那一刻拒了「挪完顺序没
+ * 变」），出现了就是作者后来自己挪过，卡上照实摆。
+ */
+function assessBeatMove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "beat.move";
+  const beatId = str(payload, "beatId");
+  const chapterId = str(payload, "chapterId");
+  const after = optStr(payload, "afterId");
+  if (beatId === null || beatId === "" || chapterId === null || chapterId === "" || after === null) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  const side = (afterId: string | null): Fields => ({
+    afterId: {
+      label: recordLabelOf(kind, "afterId"),
+      value: renderRecordValue(kind, "afterId", afterId, work),
+    },
+  });
+  const now = work.beat(beatId);
+  const landingGone =
+    after.value !== null &&
+    (after.value === beatId || work.beat(after.value)?.chapterId !== chapterId);
+  if (
+    work.chapter(chapterId) === undefined ||
+    now === undefined ||
+    now.chapterId !== chapterId ||
+    landingGone
+  ) {
+    return { outcome: "missing", detail: { of: "structural", after: side(after.value) } };
+  }
+
+  return recordOutcome(
+    { of: "structural", before: side(now.afterId), after: side(after.value) },
+    null,
+    { to: "beatMove", beatId, chapterId, afterId: after.value },
+  );
+}
+
+/** 挪节拍卡上那一行标题的对象名：这个节拍现在叫什么。查不到就摆 id。 */
+function beatMoveSubject(
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const beatId = str(payload, "beatId");
+  if (beatId === null || beatId === "") return null;
+  return work.beat(beatId)?.title ?? beatId;
+}
+
+/**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
  *
  * 一个 kind 一行，行里三件事；三族实现分别定义在这一节上面（`assess*`）和下面的
@@ -3103,6 +3272,26 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       name: "改节拍范围",
       subject: beatRangeSubject,
       assess: assessBeatRange,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "chapter.move",
+    {
+      shape: "record",
+      name: "挪章",
+      subject: chapterMoveSubject,
+      assess: assessChapterMove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "beat.move",
+    {
+      shape: "record",
+      name: "挪节拍",
+      subject: beatMoveSubject,
+      assess: assessBeatMove,
       locate: locateNothing,
     },
   ],
@@ -4348,7 +4537,29 @@ export type Application =
    * **没有 `chapterId`**（`design.md §6.1.8` 第 1 条）：撤回时按 `beatId` 从当前作品查它在
    * 哪一章。节拍换章只会经拆章 / 合章，那两种同时会改范围，严格比本来就过不了。
    */
-  | { kind: "beatRange"; beatId: string; before: RangeCells; after: RangeCells };
+  | { kind: "beatRange"; beatId: string; before: RangeCells; after: RangeCells }
+  /**
+   * 挪章。`before` / `after` 各**恰好** `{volumeId, siblings}`（后端 `_volume_siblings`）：
+   * `siblings` 是那一组**完整**的顺序、不重复、含这一章。`before` 是按下采纳那一刻它所在的那一组，
+   * `after` 是写完之后目标那一组。
+   */
+  | {
+      kind: "chapterMove";
+      chapterId: string;
+      before: ChapterGroup;
+      after: ChapterGroup;
+    }
+  /** 挪节拍。`before` / `after` 各**恰好** `{siblings}`：本章完整的顺序、不重复、含这个节拍。 */
+  | {
+      kind: "beatMove";
+      beatId: string;
+      chapterId: string;
+      before: { siblings: string[] };
+      after: { siblings: string[] };
+    };
+
+/** 挪章记录两侧那一格：哪一卷（`null` = 卷外那一组）+ 那一组完整的顺序。 */
+type ChapterGroup = { volumeId: string | null; siblings: string[] };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -4381,6 +4592,15 @@ function isExact(value: unknown, keys: readonly string[], ok: (one: unknown) => 
 
 /** `beatRange` 记录两侧那一格的键，恰好这两个。 */
 const RANGE_KEYS = ["rangeStart", "rangeEnd"] as const;
+
+/**
+ * 挪动那两类记录里的一组顺序：字符串、**不重复**、**含 `id`**——后端 `_volume_siblings` /
+ * `_beat_siblings` 查的就是这三件。少查「含它」，一份把它丢了的记录会被读成好的，撤回时拿
+ * `previousOf` 去找它前面那一个，找到的是「排在最前」。
+ */
+function isSiblingList(value: unknown, id: string): boolean {
+  return isStringList(value) && new Set(value).size === value.length && value.includes(id);
+}
 
 /**
  * 把条目上带回来的采纳记录读成 `Application`。形状不对、`kind` 不认识、没有记录（这一版之前采纳的旧条目）都是 `null`
@@ -4538,6 +4758,24 @@ export function parseApplication(value: unknown): Application | null {
         rangeCells(v.after as Record<string, unknown>) !== null
         ? (v as Application)
         : null;
+    case "chapterMove": {
+      // 两侧各**恰好** `{volumeId, siblings}`（`isExact` 先把键卡死，值再逐格查）。
+      const chapterId = v.chapterId;
+      const group = (side: unknown): boolean =>
+        isString(chapterId) &&
+        isExact(side, ["volumeId", "siblings"], () => true) &&
+        isStringOrNull((side as Record<string, unknown>).volumeId) &&
+        isSiblingList((side as Record<string, unknown>).siblings, chapterId);
+      return group(v.before) && group(v.after) ? (v as Application) : null;
+    }
+    case "beatMove": {
+      const beatId = v.beatId;
+      const order = (side: unknown): boolean =>
+        isString(beatId) &&
+        isExact(side, ["siblings"], () => true) &&
+        isSiblingList((side as Record<string, unknown>).siblings, beatId);
+      return isString(v.chapterId) && order(v.before) && order(v.after) ? (v as Application) : null;
+    }
     default:
       return null;
   }
@@ -4776,6 +5014,51 @@ export function applicationOf(
         beatId: apply.beatId,
         before: { rangeStart: beat.range?.start ?? null, rangeEnd: beat.range?.end ?? null },
         after: { rangeStart: apply.rangeStart, rangeEnd: apply.rangeEnd },
+      };
+    }
+    case "chapterMove": {
+      /*
+       * 「前」是**按下采纳那一刻**它所在的那一组（从 `before` 那份作品上取，不是 `base`——那是提议
+       * 那一刻的，中间别的章可能又挪过）；「后」是写完之后目标那一组。两侧都是**完整**的顺序，撤回
+       * 要拿整串去比（§5.1）。
+       *
+       * 写完之后目标组里没有它，说明这一笔根本没落下去：记不下来，回 `null`，不编一份——后端
+       * `_volume_siblings` 也要求 `siblings` 含这一章。
+       */
+      const chapter = before.chapters.find((one) => one.id === apply.chapterId);
+      if (chapter === undefined) return null;
+      const landed = ids(chapterSiblings(after.chapters, apply.volumeId));
+      if (!landed.includes(apply.chapterId)) return null;
+      return {
+        kind: "chapterMove",
+        chapterId: apply.chapterId,
+        before: {
+          volumeId: chapter.volumeId,
+          siblings: ids(chapterSiblings(before.chapters, chapter.volumeId)),
+        },
+        after: { volumeId: apply.volumeId, siblings: landed },
+      };
+    }
+    case "beatMove": {
+      // 同 `chapterMove`：「前」是按下那一刻本章的完整顺序，「后」是写完之后的。节拍按
+      // `position` 排——`Chapter.beats` 的数组先后不作数。
+      const order = (work: UndoWork): string[] | null => {
+        const chapter = work.chapters.find((one) => one.id === apply.chapterId);
+        return chapter === undefined
+          ? null
+          : ids([...chapter.beats].sort((a, b) => a.position - b.position));
+      };
+      const was = order(before);
+      const now = order(after);
+      if (was === null || now === null || !was.includes(apply.beatId) || !now.includes(apply.beatId)) {
+        return null;
+      }
+      return {
+        kind: "beatMove",
+        beatId: apply.beatId,
+        chapterId: apply.chapterId,
+        before: { siblings: was },
+        after: { siblings: now },
       };
     }
     case "beatRemove":
@@ -5317,6 +5600,64 @@ export function assessUndo(
         if (!fits || overlaps) return MODIFIED;
       }
       return revertible({ to: "beatRange", beatId: id, rangeStart, rangeEnd });
+    }
+    case "chapterMove": {
+      /*
+       * 判（§5.1，§2 表第 2 行）：章在、现在的卷就是 `after.volumeId`、**目标组现在的顺序逐个等于
+       * `after.siblings`**；跨组时**原来那一组现在的顺序也逐个等于 `before.siblings` 去掉它**。
+       * 一律「严格没变」才撤（D56）：采纳之后同组里别的章又挪过，写回 `before` 就把作者那一下抹了。
+       *
+       * 原来那一卷（非空时）得还在，同 `timePointMove` 查原上级：卷删了，原组那一串空着也比得上，
+       * 写回去是往一个不存在的卷里放章。
+       *
+       * 写回走同一个入口：`afterId` 取 `before.siblings` 上它前面那一章。现状两组都严格等于记录，
+       * 所以「拿掉它、插在那一章后面」拼出来的正好是 `before.siblings`。
+       */
+      const id = application.chapterId;
+      const { before, after } = application;
+      const chapter = now.chapters.find((one) => one.id === id);
+      if (chapter === undefined || chapter.volumeId !== after.volumeId) return MODIFIED;
+      if (before.volumeId !== null && !now.volumes.some((one) => one.id === before.volumeId)) {
+        return MODIFIED;
+      }
+      if (!sameList(ids(chapterSiblings(now.chapters, after.volumeId)), after.siblings)) {
+        return MODIFIED;
+      }
+      if (
+        before.volumeId !== after.volumeId &&
+        !sameList(
+          ids(chapterSiblings(now.chapters, before.volumeId)),
+          before.siblings.filter((one) => one !== id),
+        )
+      ) {
+        return MODIFIED;
+      }
+      return revertible({
+        to: "chapterMove",
+        chapterId: id,
+        volumeId: before.volumeId,
+        afterId: previousOf(before.siblings, id),
+      });
+    }
+    case "beatMove": {
+      /*
+       * 判（§5.1，§2 表第 9 行）：章在、**本章现在的顺序逐个等于 `after.siblings`**——整串比，不是只看
+       * 它自己在第几个、前面是谁：采纳之后作者把别的两个节拍对调了，它的位置一格没动，写回 `before`
+       * 就把那一下对调抹了。节拍被挪去了别章，本章那一串里没有它，同样比不上。
+       *
+       * 写回走同一个入口：`afterId` 取 `before.siblings` 上它前面那一个（理由同 `chapterMove`）。
+       */
+      const id = application.beatId;
+      const chapter = now.chapters.find((one) => one.id === application.chapterId);
+      if (chapter === undefined) return MODIFIED;
+      const order = ids([...chapter.beats].sort((a, b) => a.position - b.position));
+      if (!sameList(order, application.after.siblings)) return MODIFIED;
+      return revertible({
+        to: "beatMove",
+        beatId: id,
+        chapterId: application.chapterId,
+        afterId: previousOf(application.before.siblings, id),
+      });
     }
     case "timePointRemove":
     case "planNodeRemove":

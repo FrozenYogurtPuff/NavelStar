@@ -2530,6 +2530,62 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
   ): { start: number; end: number } | null =>
     rangeStart === null || rangeEnd === null ? null : { start: rangeStart, end: rangeEnd };
 
+  /**
+   * 挪章那一笔要发的**目标组完整的新顺序**（`PUT /chapters/{id}/location` 的 `orderedSiblingIds`）：
+   * 目标卷那一组现在的顺序**去掉它**、插在 `afterId` 后面。采纳与撤回共用。
+   *
+   * 从**当前作品**现拼，不从提议里抄：提议那一刻的 `base.siblings` 是原来那一组、而且是那一刻的，
+   * 只发挪动的那一章更是过不了服务端「完整的一组」那道校验。
+   *
+   * 槽号的算术只有 `model.ts` 那一份（`chapterPositionAfter`），喂的是**去掉它之后**的章表：同组里
+   * 往后挪，拿含它的那一组去数会多数一格。落不下去同上面那条不变量——判定层 `assessChapterMove`
+   * 本该先判「目标已经找不到」，走到这里就抛。
+   */
+  const chapterOrderFor = (
+    chapterId: string,
+    volumeId: string | null,
+    afterId: string | null,
+  ): string[] => {
+    const rest = planWork.chapters.filter((one) => one.id !== chapterId);
+    const slot =
+      rest.length === planWork.chapters.length
+        ? null
+        : chapterPositionAfter(rest, volumeId, afterId);
+    if (slot === null) {
+      throw new Error(
+        `落点已经不在了（章 ${chapterId}、卷 ${volumeId ?? "卷外"}、排在 ${afterId ?? "最前"} 后面）：` +
+          "判定那一层的 assessChapterMove 本该先把这一条判成「目标已经找不到」。",
+      );
+    }
+    const order = chapterSiblings(rest, volumeId).map((one) => one.id);
+    order.splice(slot, 0, chapterId);
+    return order;
+  };
+
+  /**
+   * 挪节拍那一笔要发的**本章全部节拍的新顺序**（`PUT /chapters/{id}/beats/order` 的 `beatIds`）：
+   * 本章现在的顺序去掉它、插在 `afterId` 后面。理由与上面 `chapterOrderFor` 一字不差——服务端
+   * `reorder_beats` 要的是恰好本章全部节拍，提议之后添过、删过的节拍只有当前作品上才有。
+   */
+  const beatOrderFor = (
+    chapterId: string,
+    beatId: string,
+    afterId: string | null,
+  ): string[] => {
+    const beats = planWork.chapters.find((one) => one.id === chapterId)?.beats ?? [];
+    const rest = beats.filter((one) => one.id !== beatId);
+    const slot = rest.length === beats.length ? null : positionAfterByPosition(rest, afterId);
+    if (slot === null) {
+      throw new Error(
+        `落点已经不在了（章 ${chapterId}、节拍 ${beatId}、排在 ${afterId ?? "最前"} 后面）：` +
+          "判定那一层的 assessBeatMove 本该先把这一条判成「目标已经找不到」。",
+      );
+    }
+    const order = [...rest].sort((a, b) => a.position - b.position).map((one) => one.id);
+    order.splice(slot, 0, beatId);
+    return order;
+  };
+
   if (threadId === null) {
     // 和 `CollabThread` 那一格同一句话、同一个长相：两格钉的是同一个焦点，焦点没有
     // 的时候说两种话，作者会以为其中一格出了别的毛病。
@@ -2809,6 +2865,26 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
         // 撤回「新添节拍」= 删掉它，不带墓碑（同 `chapterRemove` / `materialRemove`）。
         if (apply.to === "beatRemove") {
           session.deleteBeat(apply.id);
+          return true;
+        }
+        /*
+         * 挪动那两类（S5），采纳与撤回同一条路。**整组的新顺序在这一层从当前作品现拼**
+         * （`chapterOrderFor` / `beatOrderFor`），会话那一层原样发出去——写入口要的是完整的一组，
+         * 判定层与面板全程只认「排在谁后面」。都不切光标（§9.1 第 1 条的同一个道理）。
+         */
+        if (apply.to === "chapterMove") {
+          session.relocateChapter(
+            apply.chapterId,
+            apply.volumeId,
+            chapterOrderFor(apply.chapterId, apply.volumeId, apply.afterId),
+          );
+          return true;
+        }
+        if (apply.to === "beatMove") {
+          session.reorderBeats(
+            apply.chapterId,
+            beatOrderFor(apply.chapterId, apply.beatId, apply.afterId),
+          );
           return true;
         }
 

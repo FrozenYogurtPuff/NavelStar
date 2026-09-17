@@ -372,6 +372,63 @@ export function insertChapterAt(
 }
 
 /**
+ * 把一章挪进 `volumeId` 那一组，那一组的新顺序就是 `orderedSiblingIds`（含它自己）——也就是
+ * `PUT /chapters/{id}/location` 发出去的那一份（提议卡 S5）。
+ *
+ * **和服务端 `relocate_chapter` 同一个结果**：目标组照 `orderedSiblingIds` 编号；跨组时原来那一组
+ * 拿掉它、按原先后压实。别的卷一章都不碰。
+ *
+ * **数组里的先后也要跟着排**，不只是 `position`：全书先后（`buildNarrativeOrder`）和侧栏那几个桶
+ * （`volumeBuckets`）读的是 `work.chapters` 的数组顺序。只改号不挪格，侧栏上那一章还停在原处，
+ * 刷新一次才跳过去。挪的办法是拿掉它、把目标组其余几章在它们原来那几格里按新先后排好，再交给
+ * `insertChapterAt` 插回去——插的规则只有那一份。
+ *
+ * 本地乐观那一笔和写入链的已确认值用**同一个函数、同一份顺序**（同 `insertBeat` 的 `place`）。
+ */
+export function relocateChapterIn(
+  chapters: readonly Chapter[],
+  chapterId: string,
+  volumeId: string | null,
+  orderedSiblingIds: readonly string[],
+): Chapter[] {
+  const moving = chapters.find((item) => item.id === chapterId);
+  if (moving === undefined) return [...chapters];
+  const without = chapters.filter((item) => item.id !== chapterId);
+  const rankOf = (order: readonly string[]) =>
+    new Map(order.map((id, position) => [id, position] as const));
+  // 目标组其余几章的先后照发出去的那一份；原来那一组（跨组时）照原先后压实。
+  const target = rankOf(orderedSiblingIds.filter((id) => id !== chapterId));
+  const vacated = rankOf(
+    chapterSiblings(without, moving.volumeId).map((item) => item.id),
+  );
+  const numbered = without.map((item) => {
+    const position =
+      item.volumeId === volumeId
+        ? target.get(item.id)
+        : item.volumeId === moving.volumeId
+          ? vacated.get(item.id)
+          : undefined;
+    return position === undefined || position === item.position
+      ? item
+      : { ...item, position };
+  });
+  const slots = numbered.flatMap((item, index) =>
+    item.volumeId === volumeId ? [index] : [],
+  );
+  const group = slots
+    .map((index) => numbered[index])
+    .sort((a, b) => a.position - b.position);
+  slots.forEach((slot, rank) => {
+    numbered[slot] = group[rank];
+  });
+  return insertChapterAt(
+    numbered,
+    { ...moving, volumeId },
+    orderedSiblingIds.indexOf(chapterId),
+  );
+}
+
+/**
  * Moves a node to one of the insertion slots around its siblings. `targetSlot`
  * is measured against the pre-move list, so a group of three has four slots.
  */
@@ -1851,10 +1908,10 @@ export function positionAfter(
  * 不是编号的分组（`insertChapterAt` 头上那段说的就是这件事）。拿它来算「排在谁后面」，
  * 一章挂在已删的卷上时会被算进 `null` 那一组，于是落点指到另一组里去。
  */
-export function chapterSiblings(
-  chapters: readonly Chapter[],
+export function chapterSiblings<T extends Pick<Chapter, "volumeId" | "position">>(
+  chapters: readonly T[],
   volumeId: string | null,
-): Chapter[] {
+): T[] {
   return chapters
     .filter((chapter) => chapter.volumeId === volumeId)
     .sort((a, b) => a.position - b.position);

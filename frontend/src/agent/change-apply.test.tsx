@@ -765,6 +765,70 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     // 单个节拍那一条写，不是整章那一组。
     expect(wire.some((one) => one.url.includes("/beat-ranges"))).toBe(false);
   });
+
+  it("挪章 · 撤回：写回原来的顺序，走 PUT /chapters/{id}/location", async () => {
+    // 5174 上：「旧档重启」原来是卷一最后一章、被挪到了卷二最前；「撤回」一按，它回到卷一末尾。
+    //
+    // 夹具现状正好是「挪完之后」：卷一 [c1…c6]、卷二 [c7, c8]。
+    const wire = await undoOne(
+      structuralItem({
+        kind: "chapter.move",
+        status: "adopted",
+        application: {
+          kind: "chapterMove",
+          chapterId: "c7",
+          before: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6", "c7"] },
+          after: { volumeId: "v2", siblings: ["c7", "c8"] },
+        },
+      }),
+    );
+
+    await reverted(wire);
+    const sent = await sentBody(wire, "PUT", "/chapters/c7/location");
+    // 写回去的就是 `before` 那一组，**整组**。
+    expect(sent).toEqual({
+      volumeId: "v1",
+      orderedSiblingIds: ["c1", "c2", "c3", "c4", "c5", "c6", "c7"],
+    });
+    const inVolume = (volumeId: string) =>
+      session()
+        .planWork.chapters.filter((one) => one.volumeId === volumeId)
+        .map((one) => [one.id, one.position]);
+    expect(inVolume("v2")).toEqual([["c8", 0]]);
+    expect(inVolume("v1").at(-1)).toEqual(["c7", 6]);
+  });
+
+  it("挪节拍 · 撤回：写回原来的顺序，走 PUT /chapters/{id}/beats/order", async () => {
+    // 5174 上：「雨停」被挪到了「未拆的信」前面；「撤回」一按，节拍栏回到「未拆的信 / 雨停 / 南市火光」。
+    //
+    // 夹具现状正好是「挪完之后」：「青绫纸」[b4, b5, b6]。
+    const wire = await undoOne(
+      structuralItem({
+        kind: "beat.move",
+        status: "adopted",
+        application: {
+          kind: "beatMove",
+          beatId: "b4",
+          chapterId: "c3",
+          before: { siblings: ["b5", "b4", "b6"] },
+          after: { siblings: ["b4", "b5", "b6"] },
+        },
+      }),
+    );
+
+    await reverted(wire);
+    const sent = await sentBody(wire, "PUT", "/chapters/c3/beats/order");
+    expect(sent).toEqual({ beatIds: ["b5", "b4", "b6"] });
+    expect(
+      session()
+        .planWork.chapters.find((one) => one.id === "c3")
+        ?.beats.map((beat) => [beat.id, beat.position]),
+    ).toEqual([
+      ["b5", 0],
+      ["b4", 1],
+      ["b6", 2],
+    ]);
+  });
 });
 
 /** 夹具里某一章的某个节拍，**载入之后**的样子（范围按段对齐过、跟随的旗已经插好）。 */
@@ -1240,6 +1304,141 @@ describe("采纳 · 稿子那一族：改节拍范围", () => {
     const sent = await sentBody(wire, "PATCH", "/beats/b4");
     // `null` 要**明着发**：服务端按 `exclude_unset` 读，不发这一格就是「不改范围」。
     expect(sent).toEqual({ range: null });
+  });
+});
+
+describe("采纳 · 稿子那一族：挪章", () => {
+  /** 把卷一的 `c3`「青绫纸」挪到**卷二**、排在 `c7`「旧档重启」后面。 */
+  const moveItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "chapter.move",
+      target: { chapterId: "c3" },
+      payload: { chapterId: "c3", volumeId: "v2", afterId: "c7" },
+      base: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
+      ...overrides,
+    });
+
+  /** 某一卷里的章，按**数组先后**读（全书先后和侧栏按数组先后画），连同号。 */
+  const inVolume = (volumeId: string) =>
+    session()
+      .planWork.chapters.filter((one) => one.volumeId === volumeId)
+      .map((one) => [one.id, one.position]);
+
+  it("挪章 · 采纳：走 PUT /chapters/{id}/location，请求体逐字段对", async () => {
+    // 5174 上：侧栏里「青绫纸」从卷一挪到卷二，排在「旧档重启」下面、「认纸」上面；卷一剩五章，号往前挪。
+    const wire = await adoptOne(moveItem());
+
+    const sent = await sentBody(wire, "PUT", "/chapters/c3/location");
+    expect(sent).toEqual({
+      volumeId: "v2",
+      // **目标组完整的新顺序**，含它自己。只发 `["c3"]` 过不了服务端「完整的一组」那道校验。
+      orderedSiblingIds: ["c7", "c3", "c8"],
+    });
+    await adopted(wire, "i1");
+    expect(inVolume("v2")).toEqual([
+      ["c7", 0],
+      ["c3", 1],
+      ["c8", 2],
+    ]);
+    // 原来那一组压实。
+    expect(inVolume("v1")).toEqual([
+      ["c1", 0],
+      ["c2", 1],
+      ["c4", 2],
+      ["c5", 3],
+      ["c6", 4],
+    ]);
+  });
+
+  it("挪章 · 落点不在 → 目标已经找不到，一个 PUT 都不发", async () => {
+    // `c1` 在卷一，这一条要落进卷二。那一章**确实还在**，只查「在不在」会判成可以应用。
+    const wire = openChangeList([
+      moveItem({ payload: { chapterId: "c3", volumeId: "v2", afterId: "c1" } }),
+    ]);
+
+    expect(await screen.findByText("目标已经找不到", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/location"))).toBe(false);
+  });
+
+  it("挪章 · 采纳后卡上有「撤回」、记录逐字段对；光标没跳走", async () => {
+    const wire = await adoptOne(moveItem());
+    await adopted(wire, "i1");
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    // 两侧都是**完整**的一组：「前」是按下那一刻它所在的卷一，「后」是写完之后的卷二。
+    expect(status["application"]).toEqual({
+      kind: "chapterMove",
+      chapterId: "c3",
+      before: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
+      after: { volumeId: "v2", siblings: ["c7", "c3", "c8"] },
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
+  });
+});
+
+describe("采纳 · 稿子那一族：挪节拍", () => {
+  /**
+   * 把「青绫纸」的 `b4`「雨停」挪到 `b5`「未拆的信」后面。`base.siblings` 故意是**提议那一刻**
+   * 的样子——那时还没有 `b6`：判定不比 base，请求体得从当前作品现拼，照 base 抄就少一个节拍。
+   */
+  const moveItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "beat.move",
+      target: { beatId: "b4" },
+      payload: { beatId: "b4", chapterId: "c3", afterId: "b5" },
+      base: { chapterId: "c3", siblings: ["b4", "b5"] },
+      ...overrides,
+    });
+
+  it("挪节拍 · 采纳：走 PUT /chapters/{id}/beats/order，请求体逐字段对", async () => {
+    // 5174 上：「青绫纸」节拍栏变成「未拆的信 / 雨停 / 南市火光」。
+    const wire = await adoptOne(moveItem());
+
+    const sent = await sentBody(wire, "PUT", "/chapters/c3/beats/order");
+    // **本章全部节拍**，含提议之后才有的 `b6`。
+    expect(sent).toEqual({ beatIds: ["b5", "b4", "b6"] });
+    await adopted(wire, "i1");
+    expect(
+      session()
+        .planWork.chapters.find((one) => one.id === "c3")
+        ?.beats.map((beat) => [beat.id, beat.position]),
+    ).toEqual([
+      ["b5", 0],
+      ["b4", 1],
+      ["b6", 2],
+    ]);
+  });
+
+  it("挪节拍 · 落点不在 → 目标已经找不到，一个 PUT 都不发", async () => {
+    // `b1` 在「入司」那一章，不在「青绫纸」。
+    const wire = openChangeList([
+      moveItem({ payload: { beatId: "b4", chapterId: "c3", afterId: "b1" } }),
+    ]);
+
+    expect(await screen.findByText("目标已经找不到", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/beats/order"))).toBe(false);
+  });
+
+  it("挪节拍 · 采纳后卡上有「撤回」、记录逐字段对", async () => {
+    const wire = await adoptOne(moveItem());
+    await adopted(wire, "i1");
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "beatMove",
+      beatId: "b4",
+      chapterId: "c3",
+      before: { siblings: ["b4", "b5", "b6"] },
+      after: { siblings: ["b5", "b4", "b6"] },
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
   });
 });
 

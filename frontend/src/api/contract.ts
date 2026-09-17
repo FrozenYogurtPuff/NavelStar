@@ -11,8 +11,10 @@ import type {
 import type { operations } from "./schema";
 import type {
   BeatCreateBody,
+  BeatOrderBody,
   BeatPatchBody,
   ChapterCreateBody,
+  ChapterLocationBody,
   VolumeCreateBody,
   ChapterPatchBody,
   ChapterTextBody,
@@ -377,3 +379,13 @@ type _TimeNodeLocationCarriesParentAndWholeOrder = Assert<
     { parentId: string | null; orderedSiblingIds: string[] }
   >
 >;
+
+// 提议卡 S5 接上的两条：挪章带目标卷 + 那一组完整顺序，挪节拍带本章全部节拍的完整顺序。
+type _ChapterLocationCarriesVolumeAndWholeOrder = Assert<
+  Same<
+    ChapterLocationBody,
+    { volumeId: string | null; orderedSiblingIds: string[] }
+  >
+>;
+
+type _BeatOrderCarriesTheWholeChapter = Assert<Same<BeatOrderBody, { beatIds: string[] }>>;

@@ -49,7 +49,9 @@ import {
   putBeatRanges,
   putCardText,
   patchWork,
+  relocateChapter as relocateChapterWrite,
   relocateTimeNode as relocateTimeNodeWrite,
+  reorderBeats as reorderBeatsWrite,
   reorderPlanNodes,
   saveChapterText,
   saveChapterOutline,
@@ -93,6 +95,7 @@ import {
   nodeById,
   normalizeChapterTitle,
   planNodeNumberLabel,
+  relocateChapterIn,
   removeNodeSubtree,
   removeTimeSubtree,
   tensedCardById,
@@ -562,6 +565,16 @@ export type Session = {
    */
   renameChapter: (chapterId: string, title: string) => void;
   /**
+   * 挪一章（采纳 / 撤回「挪章」提议）：落进 `volumeId` 那一组，那一组的完整新顺序是
+   * `orderedSiblingIds`（含它自己），原样走 `PUT /chapters/{id}/location`。顺序由调用方从
+   * 「排在谁后面」现拼——会话这一层不认识那个词。
+   */
+  relocateChapter: (
+    chapterId: string,
+    volumeId: string | null,
+    orderedSiblingIds: readonly string[],
+  ) => void;
+  /**
    * 删一章。四步，顺序不许换：先把等在防抖里的正文 / 章纲发出去，再 `await` 一次
    * 预检拿那四个数，拿到才问作者，作者点头才发 `DELETE`。
    *
@@ -624,6 +637,11 @@ export type Session = {
   setBeatRange: (beatId: string, range: BeatTextRange | null) => void;
   /** 删一个节拍，不带墓碑（撤回「新添节拍」）。 */
   deleteBeat: (beatId: string) => void;
+  /**
+   * 一章里节拍的完整新顺序（采纳 / 撤回「挪节拍」提议），原样走
+   * `PUT /chapters/{id}/beats/order`。`beatIds` 必须恰好是本章全部节拍——由调用方从当前作品现拼。
+   */
+  reorderBeats: (chapterId: string, beatIds: readonly string[]) => void;
   /**
    * 包被整个换掉之后（全局历史版本的「还原」），把新包读回来接上。
    *
@@ -3003,6 +3021,39 @@ function SessionState({
   };
 
   /**
+   * 挪一章：采纳一条「挪章」提议、以及撤回它（`design-proposal-cards.md` §2 表第 2 行，提议卡 S5）。
+   *
+   * **收的是整组的新顺序，不是槽号**，发出去的就是这一份：服务端 `relocate_chapter` 要求
+   * `orderedSiblingIds` 恰好是目标组每一章各出现一次。顺序由接线层从「排在谁后面」拼好——会话这
+   * 一层不认识那个词（同 `addChapter` 收槽号的分工）。
+   *
+   * 本地那份章表和写入链的已确认值**用同一个函数、同一份顺序**摆（`relocateChapterIn`）：各算一遍，
+   * 一次失败回滚之后屏幕上那一组和链手上那一份就会差一格，而那种差看不见（同 `relocateTimeNode`
+   * 「照着发出去的那一份重编号」）。
+   *
+   * 先 `queue.flush()` 同 `addChapter`：服务端拿**已存的**那几组校验「是不是完整的一组」，合并器里
+   * 压着的东西先发出去，两边才对着同一份。**不切光标**：作者可能正在别处写（§9.1 第 1 条的同一个
+   * 道理）。
+   */
+  const relocateChapter = (
+    targetChapterId: string,
+    volumeId: string | null,
+    orderedSiblingIds: readonly string[],
+  ): void => {
+    const chapter = chaptersRef.current.find((item) => item.id === targetChapterId);
+    if (chapter === undefined) return;
+    queue.flush();
+    const order = [...orderedSiblingIds];
+    setChapters(relocateChapterIn(chaptersRef.current, targetChapterId, volumeId, order));
+    chapterSlot.write({
+      send: () =>
+        relocateChapterWrite(targetChapterId, { volumeId, orderedSiblingIds: order }),
+      confirm: (held) => relocateChapterIn(held, targetChapterId, volumeId, order),
+      describe: { scope: "卷章", subject: chapter.title, action: "move" },
+    });
+  };
+
+  /**
    * 删一章，连它的正文、节拍与对应正文一起。
    *
    * **四步的顺序是这一段的全部要点：**
@@ -4671,6 +4722,7 @@ function SessionState({
       addChapter,
       createVolume,
       renameChapter,
+      relocateChapter,
       deleteChapter,
       insertPlanNode,
       ensureChildAndDrill,
@@ -5100,6 +5152,46 @@ function SessionState({
           send: () => deleteBeatWrite(targetBeatId),
           confirm: (held) => ({ ...held, [holderId]: without(held[holderId] ?? []) }),
           describe: { scope: "节拍", subject: name, action: "delete" },
+        });
+      },
+      /**
+       * 一章里节拍的完整新顺序：采纳一条「挪节拍」提议、以及撤回它（§2 表第 9 行，提议卡 S5）。
+       *
+       * **收的是整章的顺序，发出去的就是这一份**：服务端 `reorder_beats` 要求恰好是本章全部节拍。
+       * 顺序由接线层从当前作品现拼（现有顺序去掉它、插在 `afterId` 后）——从提议里抄的话，提议之后
+       * 作者添过、删过的节拍就不在里面，那一笔 422。
+       *
+       * 本地与已确认值照**同一份顺序**重编号、并按新号排好数组（节拍栏按数组先后画）；不在这份顺序里
+       * 的节拍号不动——那种请求服务端会拒，回滚走链自己那一条路，这里不替它猜。
+       *
+       * 先 `queue.flush()` 同 `insertBeat`：合并器里可能压着这一章那份「正文 + 整组范围」，服务端拿
+       * 已存的节拍校验这一组是不是全的。不动选中：挪动不删任何节拍。
+       */
+      reorderBeats: (targetChapterId, beatIds) => {
+        const order = [...beatIds];
+        const rank = new Map(order.map((id, position) => [id, position] as const));
+        const reorder = (held: readonly Beat[]): Beat[] =>
+          held
+            .map((beat) => {
+              const position = rank.get(beat.id);
+              return position === undefined || position === beat.position
+                ? beat
+                : { ...beat, position };
+            })
+            .sort((a, b) => a.position - b.position);
+        queue.flush();
+        setBeats(targetChapterId, reorder(beatsByChapterRef.current[targetChapterId] ?? []));
+        beatSlot.write({
+          send: () => reorderBeatsWrite(targetChapterId, { beatIds: order }),
+          confirm: (held) => ({
+            ...held,
+            [targetChapterId]: reorder(held[targetChapterId] ?? []),
+          }),
+          describe: {
+            scope: "节拍",
+            subject: outlineLabel("chapter", targetChapterId),
+            action: "reorder",
+          },
         });
       },
     }),

@@ -467,6 +467,97 @@ describe("采纳记录 · 键集合", () => {
       applicationOf({ to: "beatRange", beatId: "b1", rangeStart: 0, rangeEnd: 45 }, work(), work(), NO_RECEIPT),
     ).toBeNull();
   });
+
+  it("挪章 · 采纳记录的键集合逐字等于后端合同", () => {
+    // 按下采纳那一刻 `c2` 在卷一 [c1, c2]；写完之后在卷二 [c7, c2]。
+    const recorded = applicationOf(
+      { to: "chapterMove", chapterId: "c2", volumeId: "v2", afterId: "c7" },
+      work({
+        chapters: [
+          chapterRow("c1", { volumeId: "v1", position: 0 }),
+          chapterRow("c2", { volumeId: "v1", position: 1 }),
+          chapterRow("c7", { volumeId: "v2", position: 0 }),
+        ],
+      }),
+      work({
+        chapters: [
+          chapterRow("c1", { volumeId: "v1", position: 0 }),
+          chapterRow("c7", { volumeId: "v2", position: 0 }),
+          chapterRow("c2", { volumeId: "v2", position: 1 }),
+        ],
+      }),
+      NO_RECEIPT,
+    );
+    expect(recorded).not.toBeNull();
+
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["chapterMove"].fields].sort(),
+    );
+    expect(recorded).toEqual({
+      kind: "chapterMove",
+      chapterId: "c2",
+      before: { volumeId: "v1", siblings: ["c1", "c2"] },
+      after: { volumeId: "v2", siblings: ["c7", "c2"] },
+    });
+    expect(parseApplication(recorded)).toEqual(recorded);
+    // 卷外那一组是 `null`，是真值。
+    expect(
+      parseApplication({ ...recorded, before: { volumeId: null, siblings: ["c2"] } }),
+    ).not.toBeNull();
+    // 后端 `_volume_siblings` 收严的几处：两侧恰好两个键、顺序不重复、含这一章。
+    expect(parseApplication({ ...recorded, after: { siblings: ["c7", "c2"] } })).toBeNull();
+    expect(
+      parseApplication({ ...recorded, after: { volumeId: "v2", siblings: ["c7", "c2"], extra: 1 } }),
+    ).toBeNull();
+    expect(parseApplication({ ...recorded, after: { volumeId: "v2", siblings: ["c7", "c2", "c7"] } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { volumeId: "v2", siblings: ["c7"] } })).toBeNull();
+    expect(parseApplication({ ...recorded, before: { volumeId: 1, siblings: ["c2"] } })).toBeNull();
+
+    // 写完之后目标组里没有它（那一笔没落下去）：记不下来，回 `null`，不编一份。
+    expect(
+      applicationOf(
+        { to: "chapterMove", chapterId: "c2", volumeId: "v2", afterId: "c7" },
+        work({ chapters: [chapterRow("c2", { volumeId: "v1" })] }),
+        work({ chapters: [chapterRow("c2", { volumeId: "v1" })] }),
+        NO_RECEIPT,
+      ),
+    ).toBeNull();
+  });
+
+  it("挪节拍 · 采纳记录的键集合逐字等于后端合同", () => {
+    const recorded = applicationOf(
+      { to: "beatMove", beatId: "b1", chapterId: "c1", afterId: "b2" },
+      work({
+        chapters: [
+          chapterRow("c1", { beats: [beatRow("b1", { position: 0 }), beatRow("b2", { position: 1 })] }),
+        ],
+      }),
+      // 数组先后故意和 `position` 反着摆：记录按 `position` 排，不按数组。
+      work({
+        chapters: [
+          chapterRow("c1", { beats: [beatRow("b1", { position: 1 }), beatRow("b2", { position: 0 })] }),
+        ],
+      }),
+      NO_RECEIPT,
+    );
+    expect(recorded).not.toBeNull();
+
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["beatMove"].fields].sort(),
+    );
+    expect(recorded).toEqual({
+      kind: "beatMove",
+      beatId: "b1",
+      chapterId: "c1",
+      before: { siblings: ["b1", "b2"] },
+      after: { siblings: ["b2", "b1"] },
+    });
+    expect(parseApplication(recorded)).toEqual(recorded);
+    expect(parseApplication({ ...recorded, before: { siblings: ["b1", "b2"], chapterId: "c1" } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { siblings: ["b2", "b1", "b2"] } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { siblings: ["b2"] } })).toBeNull();
+    expect(parseApplication({ ...recorded, chapterId: null })).toBeNull();
+  });
 });
 
 describe("撤回 · 改资料卡", () => {
@@ -939,6 +1030,151 @@ describe("撤回 · 改节拍范围", () => {
       outcome: "revertible",
       apply: { to: "beatRange", beatId: "b1", rangeStart: null, rangeEnd: null },
     });
+  });
+});
+
+describe("撤回 · 挪章", () => {
+  /** 两卷的书。卷一 [c1, c2, c3]、卷二 [c7, c8]，卷外那一组空着。 */
+  const shelf = (layout: Record<string, string[]>): UndoWork =>
+    work({
+      volumes: [{ id: "v1" }, { id: "v2" }],
+      chapters: Object.entries(layout).flatMap(([volumeId, order]) =>
+        order.map((id, position) =>
+          chapterRow(id, { volumeId: volumeId === "卷外" ? null : volumeId, position }),
+        ),
+      ),
+    });
+
+  const BEFORE = { v1: ["c1", "c2", "c3"], v2: ["c7", "c8"] };
+  /** 采纳一条「把 `c3` 挪到卷二、排在 `c7` 后面」。 */
+  const AFTER = { v1: ["c1", "c2"], v2: ["c7", "c3", "c8"] };
+  const moved = (): ChangeItemView =>
+    adopt(
+      { to: "chapterMove", chapterId: "c3", volumeId: "v2", afterId: "c7" },
+      shelf(BEFORE),
+      shelf(AFTER),
+    );
+
+  it("挪章 · 撤回：写回原来那一卷、排在原来的前一章后面", () => {
+    // 5174 上：「撤回」一按，「青绫纸」回到卷一末尾，卷二又只剩两章。
+    expect(assessUndo(moved(), shelf(AFTER))).toEqual({
+      outcome: "revertible",
+      apply: { to: "chapterMove", chapterId: "c3", volumeId: "v1", afterId: "c2" },
+    });
+  });
+
+  it("挪章 · 撤回：采纳后又挪了别的章 → 已经修改，无法撤回", () => {
+    // 5174 上：采纳之后作者把「认纸」挪去了卷外，卡上「已经修改，无法撤回」，没有按钮——写回
+    // 原来的顺序会把作者那一下抹掉。
+    //
+    // 挑的是**只有目标组那一串比得出来**的一种：`c3` 还在卷二、还排第 2、前面还是 `c7`，卷一
+    // 那一组也一字没动。所以拦住它的只能是「目标组现在的顺序逐个等于 `after.siblings`」——把那一句
+    // 换成 `true`、或者只比它自己在第几个 / 前一个是谁，这一条就撤得回。
+    expect(assessUndo(moved(), shelf({ v1: ["c1", "c2"], v2: ["c7", "c3"], 卷外: ["c8"] }))).toEqual({
+      outcome: "modified",
+    });
+    // 同一组里别的章换了位置，也算。
+    expect(assessUndo(moved(), shelf({ v1: ["c1", "c2"], v2: ["c8", "c3", "c7"] }))).toEqual({
+      outcome: "modified",
+    });
+  });
+
+  it("挪章 · 撤回：跨卷时原来那一组也要严格没变", () => {
+    // 目标组 [c7, c3, c8] 一字没动，可卷一里 `c1` 与 `c2` 对调了——写回 `before` 会把它们对调回去。
+    expect(assessUndo(moved(), shelf({ v1: ["c2", "c1"], v2: ["c7", "c3", "c8"] }))).toEqual({
+      outcome: "modified",
+    });
+    // 卷一里多了一章，同样撤不回。
+    expect(
+      assessUndo(moved(), shelf({ v1: ["c1", "c2", "c9"], v2: ["c7", "c3", "c8"] })),
+    ).toEqual({ outcome: "modified" });
+  });
+
+  it("挪章 · 撤回：章不在、已经不在目标卷、原来那一卷没了 → 已经修改，无法撤回", () => {
+    expect(assessUndo(moved(), shelf({ v1: ["c1", "c2"], v2: ["c7", "c8"] }))).toEqual({
+      outcome: "modified",
+    });
+    expect(assessUndo(moved(), shelf({ v1: ["c1", "c2"], v2: ["c7", "c8"], 卷外: ["c3"] }))).toEqual({
+      outcome: "modified",
+    });
+    // 卷一删了（章都挪走了）：原组那一串空着也比得上，写回去是往一个不存在的卷里放章。
+    const noV1 = { ...shelf({ v2: ["c7", "c3", "c8"], 卷外: ["c1", "c2"] }), volumes: [{ id: "v2" }] };
+    const lonely = adopt(
+      { to: "chapterMove", chapterId: "c3", volumeId: "v2", afterId: "c7" },
+      shelf({ v1: ["c3"], v2: ["c7", "c8"] }),
+      shelf({ v2: ["c7", "c3", "c8"] }),
+    );
+    expect(assessUndo(lonely, shelf({ v2: ["c7", "c3", "c8"] })).outcome).toBe("revertible");
+    expect(assessUndo(lonely, noV1)).toEqual({ outcome: "modified" });
+  });
+
+  it("挪章 · 撤回：同一卷里挪，只比那一组", () => {
+    const within = adopt(
+      { to: "chapterMove", chapterId: "c1", volumeId: "v1", afterId: "c3" },
+      shelf(BEFORE),
+      shelf({ v1: ["c2", "c3", "c1"], v2: ["c7", "c8"] }),
+    );
+    expect(within.application).toEqual({
+      kind: "chapterMove",
+      chapterId: "c1",
+      before: { volumeId: "v1", siblings: ["c1", "c2", "c3"] },
+      after: { volumeId: "v1", siblings: ["c2", "c3", "c1"] },
+    });
+    // 别的卷怎么动都不妨碍。
+    expect(assessUndo(within, shelf({ v1: ["c2", "c3", "c1"], v2: ["c8", "c7"] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "chapterMove", chapterId: "c1", volumeId: "v1", afterId: null },
+    });
+  });
+});
+
+describe("撤回 · 挪节拍", () => {
+  /** 一章 `c1`，节拍按给的先后编号。 */
+  const chapter = (order: string[], rest: Partial<UndoWork> = {}): UndoWork =>
+    work({
+      chapters: [
+        chapterRow("c1", { beats: order.map((id, position) => beatRow(id, { position })) }),
+        chapterRow("c2"),
+      ],
+      ...rest,
+    });
+
+  /** 采纳一条「把 `b1` 挪到 `b2` 后面」：[b1, b2, b3, b4] → [b2, b1, b3, b4]。 */
+  const moved = (): ChangeItemView =>
+    adopt(
+      { to: "beatMove", beatId: "b1", chapterId: "c1", afterId: "b2" },
+      chapter(["b1", "b2", "b3", "b4"]),
+      chapter(["b2", "b1", "b3", "b4"]),
+    );
+
+  it("挪节拍 · 撤回：写回原来的顺序（排在原来的前一个后面）", () => {
+    // 5174 上：「撤回」一按，「雨停」回到这一章最前。
+    expect(assessUndo(moved(), chapter(["b2", "b1", "b3", "b4"]))).toEqual({
+      outcome: "revertible",
+      apply: { to: "beatMove", beatId: "b1", chapterId: "c1", afterId: null },
+    });
+  });
+
+  it("挪节拍 · 撤回：采纳后本章顺序变了 → 已经修改，无法撤回", () => {
+    // 5174 上：采纳之后作者把后面两个节拍对调了，卡上「已经修改，无法撤回」，没有按钮。
+    //
+    // **整串逐个比。** `b1` 自己还排第 2、前面还是 `b2`——只比目标 id（它在第几个、前一个是谁）
+    // 的话这一条撤得回，写回 `before` 就把作者那一下对调抹了。
+    expect(assessUndo(moved(), chapter(["b2", "b1", "b4", "b3"]))).toEqual({ outcome: "modified" });
+    // 本章多了一个节拍、少了一个节拍，也算。
+    expect(assessUndo(moved(), chapter(["b2", "b1", "b3", "b4", "b5"]))).toEqual({ outcome: "modified" });
+    expect(assessUndo(moved(), chapter(["b2", "b1", "b3"]))).toEqual({ outcome: "modified" });
+  });
+
+  it("挪节拍 · 撤回：节拍去了别章、章不在了 → 已经修改，无法撤回", () => {
+    const elsewhere = work({
+      chapters: [
+        chapterRow("c1", { beats: ["b2", "b3", "b4"].map((id, position) => beatRow(id, { position })) }),
+        chapterRow("c2", { beats: [beatRow("b1")] }),
+      ],
+    });
+    expect(assessUndo(moved(), elsewhere)).toEqual({ outcome: "modified" });
+    expect(assessUndo(moved(), work({ chapters: [chapterRow("c2")] }))).toEqual({ outcome: "modified" });
   });
 });
 
