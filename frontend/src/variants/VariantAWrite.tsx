@@ -2626,6 +2626,29 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
           session.renameChapter(apply.chapterId, apply.title);
           return true;
         }
+        // 改资料卡。**`apply.patch` 原样递下去，不补全另一个键**：它就是 `payload.after`，
+        // 而后端采纳绑定比的是 `application["after"] == payload["after"]`，补全那一笔当场
+        // 422。`updateMaterial` 收的正是一份补丁（没给的键不写），两处的语义本来就对得上。
+        if (apply.to === "materialEdit") {
+          session.updateMaterial(apply.materialId, apply.patch);
+          return true;
+        }
+        // 加进写作守则。**id 与来源都得给**：id 是后端提议那一刻铸好的（不给，服务端自己
+        // 铸一个，和记录里那个对不上，撤回就找不到那一条）；`sourceChangeItemId` 指回这条
+        // 变更条目，是「AI 提的这一条」和「作者自己写的那一条」唯一的分别。
+        if (apply.to === "writingRuleAdd") {
+          session.insertWritingRule(apply.text, {
+            id: apply.ruleId,
+            sourceChangeItemId: apply.sourceItemId,
+          });
+          return true;
+        }
+        // 撤回「加进写作守则」= 删掉它（§5.2）。**不带墓碑**：撤回一条「新增」以后没有人
+        // 会去复原它（同 `ApplyEcho` 上那一段）。
+        if (apply.to === "writingRuleRemove") {
+          session.deleteWritingRule(apply.ruleId);
+          return true;
+        }
 
         // 关系那两条。
         if (apply.to === "relationAdd") {

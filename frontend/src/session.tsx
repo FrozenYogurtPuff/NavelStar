@@ -144,6 +144,15 @@ import type {
 
 export type CardKind = "concept" | "relation";
 
+/**
+ * 新增一条写作守则时，**由调用方说了算**的那两格（`insertWritingRule` 的第二个参数）。
+ *
+ * 两格都不给就是守则页那条路：id 自己铸、没有来源。给的只有一处——采纳「加进写作守则」
+ * 那张提议卡（`design-proposal-cards.md §2`）：id 要用后端提议那一刻铸好的那个
+ * （`design.md §10`：id 一律用 payload 里的，前端不重铸），来源指回那条变更条目。
+ */
+export type WritingRuleOrigin = { id?: string; sourceChangeItemId?: string | null };
+
 export type Session = {
   surface: Surface;
   /**
@@ -637,8 +646,15 @@ export type Session = {
    *
    * `insertWritingRule` 收正文而不是先造一个空行：服务端不收空正文（422），所以守则页是
    * 「先打字、再添加」。它同样在同一拍里把 id 交回去。
+   *
+   * 第二个参数是给**采纳「加进写作守则」那张提议卡**用的（`design-proposal-cards.md §2`）：
+   * id 要用后端提议那一刻铸好的那个、来源要指回那条变更条目。两格都不给就是守则页那条路
+   * ——自己铸 id、没有来源，**行为一个字没变**。
+   *
+   * 加参数而不是另写一条会话写法：那一条要把 `queue.flush()`、乐观改、`writingRuleSlot.write`、
+   * 回滚对账整套照抄一遍，两份从此各自漂。
    */
-  insertWritingRule: (text: string) => string;
+  insertWritingRule: (text: string, origin?: WritingRuleOrigin) => string;
   updateWritingRule: (id: string, patch: WritingRulePatch) => void;
   deleteWritingRule: (id: string) => void;
   /** 守则那一栏失焦即提交，理由同 `flushMaterialWrites`：离开一格是一次提交。 */
@@ -3634,9 +3650,11 @@ function SessionState({
    * 先 `queue.flush()` 同 `insertMaterial`，理由更直白一点：id 是前端铸的，而服务端对同一个
    * id 的第二次 POST 回 409 `rule_exists`。
    */
-  const insertWritingRule = (text: string): string => {
+  const insertWritingRule = (text: string, origin: WritingRuleOrigin = {}): string => {
     queue.flush();
-    const id = ulid();
+    // 采纳那条路带 id 进来（后端提议时铸好的，前端不重铸，`design.md §10`）；守则页不带，
+    // 自己铸一个——和从前一模一样。
+    const id = origin.id ?? ulid();
     /*
       `createdAt` / `updatedAt` 是本地先记的一个时刻，**不是**服务端那一份：服务端自己写
       created_at，下次载入回来的是它那一份。这两格在这里只用来排序（守则页按 createdAt 排），
@@ -3650,7 +3668,7 @@ function SessionState({
       createdAt: at,
       updatedAt: at,
       // 作者在守则页手写的这一条没有来源；有来源的只有「加进写作守则」那张提议卡采纳出来的。
-      sourceChangeItemId: null,
+      sourceChangeItemId: origin.sourceChangeItemId ?? null,
     };
     setWritingRules([...writingRulesRef.current, rule]);
     writingRuleSlot.write({

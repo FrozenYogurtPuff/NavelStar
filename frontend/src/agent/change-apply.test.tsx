@@ -645,6 +645,107 @@ describe("采纳 · 稿子那一族：改章名", () => {
       await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
     ).toBeInTheDocument();
   });
+
+  it("改章名 · 卡上那一行是「改章名 · 青绫纸」，判定那句退到它下面", async () => {
+    openChangeList([renameItem()]);
+
+    // 这一族的卡上，抬头是「〈类名〉 · 〈对象名〉」（§2 表「卡」那一列）。判定那句对这一族
+    // 是通用句——十五类长得一模一样——所以它退到下面一行，抬头留给「这一条在动什么」。
+    expect(
+      await screen.findByText("改章名 · 青绫纸", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    // 判定那句还在，只是换了位置：两件事都要说，不是拿一件换掉另一件。
+    expect(screen.getByText("这一条可以照原样应用")).toBeInTheDocument();
+  });
+});
+
+describe("采纳 · 稿子那一族：改资料卡", () => {
+  /** 把夹具里的 `m1`「唐代巡夜职掌摘录」的**使用提示**改一句；正文那一格一个字不提。 */
+  const editItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView => {
+    const before = {
+      body: "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。",
+      useWhen: "写值夜程序、报火旧例",
+    };
+    return structuralItem({
+      kind: "material.edit",
+      target: { materialId: "m1", fields: ["useWhen"] },
+      payload: { materialId: "m1", before, after: { useWhen: "写值夜程序、报火、金吾旧例" } },
+      base: { materialId: "m1", before },
+      ...overrides,
+    });
+  };
+
+  it("改资料卡 · 采纳：走 PATCH /materials/{id}，请求体逐字段对", async () => {
+    const wire = await adoptOne(editItem());
+
+    const sent = await sentBody(wire, "PATCH", "/materials/m1");
+    // **只有这一条提到的那一格。** 补全成两个键，就是拿一条只改使用提示的提议，把作者
+    // 写的正文原样重写一遍；后端那一头也当场 422（绑定比 `application.after == payload.after`）。
+    expect(sent).toEqual({ useWhen: "写值夜程序、报火、金吾旧例" });
+    // 改一张卡不许走成新建一张。
+    expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/materials"))).toBe(false);
+  });
+
+  it("改资料卡 · 采纳后卡上有「撤回」，记录逐字段对", async () => {
+    const wire = await adoptOne(editItem());
+    await adopted(wire, "i1");
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "materialEdit",
+      materialId: "m1",
+      // 「前」是**按下采纳那一刻**卡上这一格的值，键集合和 `after` 一样宽。
+      before: { useWhen: "写值夜程序、报火旧例" },
+      after: { useWhen: "写值夜程序、报火、金吾旧例" },
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe("采纳 · 稿子那一族：加进写作守则", () => {
+  const RULE = "别写回忆杀，交代过的事不再重述。";
+
+  const addItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "writing.rule.add",
+      target: { ruleId: "rule-7", text: RULE },
+      payload: { ruleId: "rule-7", text: RULE },
+      base: { exists: false, ruleId: "rule-7" },
+      ...overrides,
+    });
+
+  it("加进写作守则 · 采纳：走 POST /writing-rules，请求体逐字段对", async () => {
+    const wire = await adoptOne(addItem());
+
+    const sent = await sentBody(wire, "POST", "/writing-rules");
+    expect(sent).toEqual({
+      // **后端提议那一刻铸好的那个 id**，不是前端现铸的。不给它，服务端自己铸一个，
+      // 和采纳记录里那个对不上——撤回时按记录去删，删的是一条根本不存在的守则。
+      id: "rule-7",
+      text: RULE,
+      // 指回这条变更条目：「AI 提的这一条」和「作者自己在守则页写的那一条」唯一的分别。
+      sourceChangeItemId: "i1",
+    });
+  });
+
+  it("加进写作守则 · 采纳后卡上有「撤回」，记录逐字段对", async () => {
+    const wire = await adoptOne(addItem());
+    await adopted(wire, "i1");
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    // 记录里**没有** `sourceChangeItemId`：合同的键集合是 `{kind, ruleId, text}`，
+    // 多一格后端就是 422。它只活在上面那一笔请求体里。
+    expect(status["application"]).toEqual({
+      kind: "writingRuleAdd",
+      ruleId: "rule-7",
+      text: RULE,
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+  });
 });
 
 describe("采纳 · 落点已经不在了的那一支", () => {

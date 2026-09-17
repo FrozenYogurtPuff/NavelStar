@@ -303,7 +303,48 @@ export type ChangeApply =
    * 规整过的（后端 `propose_chapter_rename` 提议时就过了 `normalize_chapter_title`），
    * 所以那一次是空操作——这正是合同要的「写进去的字和 payload 一字不差」。
    */
-  | { to: "chapterRename"; chapterId: string; title: string };
+  | { to: "chapterRename"; chapterId: string; title: string }
+  /**
+   * 改一张资料卡。`patch` **原样是 `payload.after`**，只含真的要改的那几个键——后端采纳
+   * 绑定比的就是 `application["after"] == payload["after"]`（`change_set.py` 的
+   * `update_status`），补全成两个键那一笔当场 422。就算绕过去了，补全在屏幕上也会长成
+   * 「一条只改使用提示的提议，把作者写的正文也重写了一遍」。
+   */
+  | { to: "materialEdit"; materialId: string; patch: MaterialEditPatch }
+  /**
+   * 加一条写作守则。
+   *
+   * **三格都是承重的**：`ruleId` 是后端提议那一刻铸好的，不许前端重铸（`design.md §10`）
+   * ——铸一个新的，后端绑定比 `application["ruleId"] != payload["ruleId"]` 当场 422；
+   * 就算绕过去了，撤回也按记录里那个 id 去删，删的是一条根本不存在的守则。
+   * `sourceItemId` 是这条**变更条目**的 id，落进 `WritingRuleCreate.sourceChangeItemId`
+   * ——它是「AI 提的这一条」和「作者自己在守则页写的那一条」唯一的分别。
+   */
+  | { to: "writingRuleAdd"; ruleId: string; text: string; sourceItemId: string };
+
+/**
+ * 一张资料卡上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
+ * `fields` 收窄，后端 `_validate_application` 要求两侧的键都 ⊆ `{body, useWhen}`）。
+ *
+ * **两个键都可缺**：一条提议只改其中一格是常态，缺的那一格的意思是「这一格不写」，
+ * 不是「把这一格清空」。
+ */
+export type MaterialEditPatch = { body?: string; useWhen?: string };
+
+/** 上面那两个键，全文件一处说了算。 */
+const MATERIAL_EDIT_KEYS = ["body", "useWhen"] as const;
+
+/**
+ * 折掉空白：连续空白并成一个空格，首尾去掉。**和后端 `" ".join(text.split())` 同一口径**
+ * （`propose_writing_rule` 折出 `target.text`，`update_status` 的守则绑定也这么折）。
+ *
+ * 只在**撤回判定**里用得着。采纳那一笔发的是 `payload.text` 原文，后端拿它跟自己那份
+ * payload 比，两边是同一个字符串，折不折都相等。撤回问的是另一回事：作者后来在守则页上
+ * 改了几个空格，那不算「改过」（§2.1 第 15 条）——按原文 `===` 判，他敲了个回车就撤不回了。
+ */
+function foldSpaces(text: string): string {
+  return text.split(/\s+/).filter((one) => one !== "").join(" ");
+}
 
 export type CardKind = "concept" | "relation";
 
@@ -1817,11 +1858,42 @@ type StructuralKindSpec = {
  */
 type RecordKindSpec = {
   shape: "record";
+  /**
+   * 卡上那一行标题的前半截（§2 表「卡」那一列）：给作者看的**类名**。
+   *
+   * 这一族自己一张表，**不读 `toolNames.ts`**：那一张的键是工具名（`propose_chapter_rename`），
+   * 这一张的键是提议 kind（`chapter.rename`），两者不是一一对应的（一个工具将来提两类、
+   * 或者一类由两个工具提，都会让「按名字拼回去」当场错位），而且那份文件归后端那一侧管。
+   */
+  name: string;
+  /**
+   * 标题的后半截：这一条在动**哪一个**东西。`null` 是「这一类没有对象名」
+   * （加进写作守则就没有——守则是全书一份的一条规矩，不挂在谁身上）。
+   *
+   * 翻不出名字时**原样摆 id**，不回 `null`：`null` 在这一层的意思是「这一类本来就没有
+   * 对象名」，拿它当「查不到」用，屏幕上那两件事就分不开了（同 `renderRecordValue`）。
+   * 对象已经不在、而 `base` 里存着提议那一刻的名字（改章名的 `base.title`）就摆那一个
+   * ——卡上总得写得出是哪一章，哪怕它已经被删了。
+   */
+  subject: (
+    payload: Record<string, unknown>,
+    base: Record<string, unknown>,
+    work: WorkText,
+  ) => string | null;
+  /**
+   * **比另两族多收一个 `itemId`**（这条变更条目自己的 id）。`writing.rule.add` 采纳时要把
+   * 它发进 `WritingRuleCreate.sourceChangeItemId`，而 `target` / `payload` / `base` 里都没有
+   * 它——那三样说的是「改什么」，条目 id 说的是「谁提的这一条」。
+   *
+   * 只加在这一族的签名上：另两族的 `assess` 声明四个参数，加在共用的地方就得把那十四行
+   * 全改一遍去收一个它们永远不看的参数。驱动那一头按 `shape` 分岔（见 `assess`）。
+   */
   assess: (
     target: Record<string, unknown>,
     payload: Record<string, unknown>,
     base: Record<string, unknown>,
     work: WorkText,
+    itemId: string,
   ) => ChangeVerdict;
   /**
    * **一律回 `null`**，所以签名上就写死 `null`：这一族不进合并视图，给它一个回得出
@@ -2023,6 +2095,154 @@ function assessChapterRename(
 }
 
 /**
+ * 改章名卡上那一行标题的对象名：**这一章现在叫什么**。
+ *
+ * 查不到就退回 `base.title`（提议那一刻的章名）——章已经删了的时候，卡上仍旧写得出
+ * 「改章名 · 青绫纸」。两样都没有才摆 id。
+ */
+function chapterRenameSubject(
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const id = str(payload, "chapterId");
+  if (id === null || id === "") return null;
+  return work.chapter(id)?.title ?? str(base, "title") ?? id;
+}
+
+/**
+ * `payload` / `base` 上那一侧的资料卡改动（`{body?, useWhen?}`）。
+ *
+ * 形状照后端 `_validate_application` 收：键 ⊆ `{body, useWhen}`、值都是字符串。多一个键
+ * 或者有一格不是字符串，回 `null`——那是一份后端根本存不下的记录，读成好的只会让采纳那
+ * 一步在服务端炸，而屏幕上这一条已经摆成「可以照原样应用」了。
+ */
+function materialSide(
+  source: Record<string, unknown>,
+  key: string,
+): MaterialEditPatch | null {
+  const value = source[key];
+  if (!isRecord(value)) return null;
+  const out: MaterialEditPatch = {};
+  for (const [name, one] of Object.entries(value)) {
+    if (typeof one !== "string") return null;
+    if (name === "body") out.body = one;
+    else if (name === "useWhen") out.useWhen = one;
+    else return null;
+  }
+  return out;
+}
+
+/**
+ * `material.edit` —— 改一张资料卡的正文 / 使用提示（`design.md §6.1.1` 第 13 类）。
+ *
+ * payload `{materialId, before: {body, useWhen}（提议那一刻的现值，两格都有）,
+ * after: {只含要改的键}}`，base `{materialId, before}`。
+ *
+ * **`after` 原样往下传，不补全另一个键**：后端绑定比的是
+ * `application["after"] == payload["after"]`（`change_set.py` 的 `update_status`）。
+ *
+ * 判（第 13 类 ⑥）：卡不在 → `missing`；**只比要改的那几个键**（现值 vs `payload.before`
+ * 的对应键）→ `drifted`。只比那几个键是这一类的命门：作者动过**另一格**不妨碍这一笔落下去，
+ * 拿两格一起比会把一条还好好的提议判成「已经变过」（同 `assessTimePointRename`
+ * 「只比这一条要写的那几个字段」的口径）。
+ */
+function assessMaterialEdit(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "material.edit";
+  const materialId = str(payload, "materialId");
+  const after = materialSide(payload, "after");
+  // 一条什么都不改的提议不是一次改资料卡——后端提议那一刻就拒了（`InvalidTarget`
+  // 「至少要改正文或使用提示」）；走到这里说明形状不对。
+  if (materialId === null || materialId === "" || after === null || Object.keys(after).length === 0) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  // 漂移比的是 `base.before`（提议那一刻的现值），不是 `payload.before`：两者今天由后端
+  // 写成同一份，但**判定该问的是「我提的时候它是什么样」**，那句话的出处是 `base`。
+  const was = materialSide(base, "before");
+  const now = work.material(materialId);
+  if (was === null || now === undefined) {
+    return recordMissing(kind, after, work);
+  }
+
+  const current: MaterialEditPatch = { body: now.body, useWhen: now.useWhen };
+  const keys = Object.keys(after) as (keyof MaterialEditPatch)[];
+  const moved = keys.find((one) => current[one] !== was[one]);
+  const before: Record<string, unknown> = {};
+  for (const one of keys) before[one] = current[one];
+
+  return recordVerdict(
+    kind,
+    before,
+    after,
+    work,
+    moved === undefined ? null : recordLabelOf(kind, moved),
+    { to: "materialEdit", materialId, patch: after },
+  );
+}
+
+/** 改资料卡卡上那一行标题的对象名：这张卡现在叫什么。查不到就摆 id（`base` 里没有标题）。 */
+function materialEditSubject(
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const id = str(payload, "materialId");
+  if (id === null || id === "") return null;
+  return work.material(id)?.title ?? id;
+}
+
+/**
+ * `writing.rule.add` —— 把一条规矩记进写作守则（`design.md §5`，C1）。
+ *
+ * payload `{ruleId（后端铸好的）, text（**未折空白的原文**）}`，base `{exists:false, ruleId}`。
+ * 卡上摆 `payload.text`、写入口发 `payload.text`；target 里那份是折过的，给分组用，不上屏。
+ *
+ * **判定一律是 `ready`（形状对的话），这是照现有「新增」几类的口径，不是漏了**：
+ * `time.point.add` / `plan.node.add` / `relation.add` 三支都只查**落点在不在**（上级、
+ * 前一个兄弟、两端的卡），一支都不查「这一条是不是已经在了」。守则**没有落点可查**
+ * ——它不挂在任何东西底下，全书一份平列——所以这一族这一类只剩形状一道。
+ *
+ * 「id 已经在守则里」（采纳过又被重放）那一种，故意不在这里拦：
+ *
+ * - 后端那一头有真的闸：同一个 id 第二次 `POST /writing-rules` 回 409 `rule_exists`
+ *   （`writing_rules.py` 的 `create_writing_rule`）。判定这一层再拦一道是第二份判定，
+ *   两份判定会各自漂。
+ * - 而且拦了要说的那句话是错的：`missing` 在卡上写的是「目标已经找不到」，可这一条的
+ *   目标从来不是「那条已有的守则」——它要新添一条。把「已经添过了」说成「找不到」，
+ *   作者看到的是一句解释不了他屏幕的话。
+ */
+function assessWritingRuleAdd(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+  itemId: string,
+): ChangeVerdict {
+  const kind = "writing.rule.add";
+  const ruleId = str(payload, "ruleId");
+  const text = str(payload, "text");
+  // 空正文不是一条守则——后端提议那一刻就拒了，写入口也 422（`_text`）。
+  if (ruleId === null || ruleId === "" || text === null || text.trim() === "") {
+    return { outcome: "unrecognised", kind };
+  }
+
+  // 「前」那一侧空着（`{}`）：这是一条**新添**，没有旧值可摆。`recordFaces` 会把那一行的
+  // 前一侧渲染成 `null`，面板照 `NO_VALUE` 写「（无）」——和新增那三类在屏幕上是同一种样子。
+  return recordVerdict(kind, {}, { text }, work, null, {
+    to: "writingRuleAdd",
+    ruleId,
+    text,
+    sourceItemId: itemId,
+  });
+}
+
+/**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
  *
  * 一个 kind 一行，行里三件事；三族实现分别定义在这一节上面（`assess*`）和下面的
@@ -2171,7 +2391,34 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
   ],
   [
     "chapter.rename",
-    { shape: "record", assess: assessChapterRename, locate: locateNothing },
+    {
+      shape: "record",
+      name: "改章名",
+      subject: chapterRenameSubject,
+      assess: assessChapterRename,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "material.edit",
+    {
+      shape: "record",
+      name: "改资料卡",
+      subject: materialEditSubject,
+      assess: assessMaterialEdit,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "writing.rule.add",
+    {
+      shape: "record",
+      name: "加进写作守则",
+      // 守则不挂在任何东西底下，没有「哪一个」可说——卡上那一行就只有类名。
+      subject: () => null,
+      assess: assessWritingRuleAdd,
+      locate: locateNothing,
+    },
   ],
 ]);
 
@@ -2181,6 +2428,28 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
  */
 export function shapeOf(kind: string): ChangeKindSpec["shape"] | undefined {
   return CHANGE_KINDS.get(kind)?.shape;
+}
+
+/**
+ * 稿子那一族卡上那一行标题：`「〈类名〉 · 〈对象名〉」`（§2 表「卡」那一列）。
+ * 别的族一律 `null`——它们的卡面一个字不改。
+ *
+ * **为什么这一族要多一行、而别的族不要**：判定那句话（`headline`）对这一族是**通用句**
+ * ——「这一条可以照原样应用」十五类长得一模一样。拿它当抬头，作者在一列卡里分不出哪张
+ * 在动什么。文本族不同：它们的抬头下面紧跟着的就是那一段正文，一眼看得出说的是哪儿。
+ *
+ * 类名与对象名都由注册表那一行自己说（`name` / `subject`），**这个函数体里不出现任何
+ * kind 的名字**，同 `assess` / `mergeChange` 那两个驱动。
+ */
+export function recordCardTitle(item: ChangeItemView, work: WorkText): string | null {
+  const spec = CHANGE_KINDS.get(item.kind);
+  if (spec === undefined || spec.shape !== "record") return null;
+  const subject = spec.subject(
+    item.payload as Record<string, unknown>,
+    item.base as Record<string, unknown>,
+    work,
+  );
+  return subject === null ? spec.name : `${spec.name} · ${subject}`;
 }
 
 /**
@@ -2239,12 +2508,20 @@ export function mergeChange(
 export function assess(item: ChangeItemView, work: WorkText): ChangeVerdict {
   const spec = CHANGE_KINDS.get(item.kind);
   if (spec === undefined) return { outcome: "unrecognised", kind: item.kind };
-  return spec.assess(
-    item.target as Record<string, unknown>,
-    item.payload as Record<string, unknown>,
-    item.base as Record<string, unknown>,
-    work,
-  );
+  const target = item.target as Record<string, unknown>;
+  const payload = item.payload as Record<string, unknown>;
+  const base = item.base as Record<string, unknown>;
+  /*
+   * 第三族多收一个**条目 id**：`writing.rule.add` 采纳时要把它发进
+   * `WritingRuleCreate.sourceChangeItemId`，而 `target` / `payload` / `base` 里都没有它
+   * ——那三样说的是「改什么」，条目 id 说的是「这是谁提的那一条」。
+   *
+   * 分岔看的是 `shape`，**不是 kind 的名字**：这个函数体里仍然一个 kind 都不出现，同
+   * `mergeChange` 与 `locate` 的驱动。也不能无脑把第五个实参加在共用的调用上——另两族的
+   * `assess` 只声明四个参数，对着联合类型按五个参数调，编译期就不过。
+   */
+  if (spec.shape === "record") return spec.assess(target, payload, base, work, item.id);
+  return spec.assess(target, payload, base, work);
 }
 
 /**
@@ -3316,7 +3593,27 @@ export type Application =
    * `before` / `after` 各是一格 `{title}`，**恰好这一个键**——后端 `_validate_application`
    * 用的是 `_exact_keys({"title"})`，多一个键、少一个键都是 422。
    */
-  | { kind: "chapterRename"; chapterId: string; before: { title: string }; after: { title: string } };
+  | { kind: "chapterRename"; chapterId: string; before: { title: string }; after: { title: string } }
+  /**
+   * 改资料卡。`before` / `after` 的**键集合一样**，就是这一条真的要改的那几个键
+   * ——`before` 是按下采纳那一刻作品上这几格的值（不是 `payload.before`，那是提议那一刻的）。
+   *
+   * 后端 `_validate_application` 对这两侧要的是**键 ⊆ `{body, useWhen}`**（不是「恰好」），
+   * 所以这一端读回来走 `isPatch` 而不是 `isExact`——两处差一个「缺」字，收严了会把一份后端
+   * 存得下的记录读成读不懂。
+   */
+  | {
+      kind: "materialEdit";
+      materialId: string;
+      before: MaterialEditPatch;
+      after: MaterialEditPatch;
+    }
+  /**
+   * 加进写作守则。**没有 `before`**：这是一条新添，采纳之前那一条守则不存在，没有旧值
+   * 可记（同 `timePointAdd` / `planNodeAdd` / `relationAdd` 那三支）。`text` 记的是**未折
+   * 空白的原文**，撤回时折过再比（见 `foldSpaces`）。
+   */
+  | { kind: "writingRuleAdd"; ruleId: string; text: string };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -3441,6 +3738,21 @@ export function parseApplication(value: unknown): Application | null {
       return isString(v.chapterId) &&
         isExact(v.before, ["title"], isString) &&
         isExact(v.after, ["title"], isString)
+        ? (v as Application)
+        : null;
+    case "materialEdit":
+      // 这一支走 `isPatch` 而不是 `isExact`：后端要的是**键 ⊆ `{body, useWhen}`**，
+      // 只改一格是常态。收严了，一份后端存得下的记录在这一端读成 `null`，卡上就成了
+      // 「已经修改，无法撤回」——撤回那颗按钮凭空消失，而作品一个字没变。
+      return isString(v.materialId) &&
+        isPatch(v.before, MATERIAL_EDIT_KEYS, isString) &&
+        isPatch(v.after, MATERIAL_EDIT_KEYS, isString)
+        ? (v as Application)
+        : null;
+    case "writingRuleAdd":
+      // 空正文后端存不下（`_validate_application` 对这一类单查 `text.strip()`），
+      // 这一端同一道判据。
+      return isString(v.ruleId) && isString(v.text) && v.text.trim() !== ""
         ? (v as Application)
         : null;
     default:
@@ -3615,6 +3927,24 @@ export function applicationOf(
         after: { title: apply.title },
       };
     }
+    case "materialEdit": {
+      // 同 `timePointEdit` / `cardExistence`：`before` 只取**这一笔真的要写的那几个键**，
+      // 值从按下采纳那一刻的作品上取。键集合跟着 `after` 走，两侧一样宽——撤回就是把这
+      // 几格原样写回去，多记一格等于撤回时顺手改了一格没人动过的东西。
+      const card = before.materials.find((one) => one.id === apply.materialId);
+      if (card === undefined) return null;
+      return {
+        kind: "materialEdit",
+        materialId: apply.materialId,
+        before: pick(card, Object.keys(apply.patch)) as MaterialEditPatch,
+        after: { ...apply.patch },
+      };
+    }
+    case "writingRuleAdd":
+      // **不走 `receipt.createdId`**：id 是后端提议那一刻就铸好的，随 payload 一路传下来
+      // （`design.md §10`）。新增那三类要 `createdId` 是因为它们的 id 由接线层现铸，
+      // 这一类不是——拿 `createdId` 去兜底，反而会在接线层没交回 id 时悄悄记成 `null`。
+      return { kind: "writingRuleAdd", ruleId: apply.ruleId, text: apply.text };
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
@@ -3633,7 +3963,15 @@ export function applicationOf(
 export type UndoApply =
   | ChangeApply
   | { to: "cardSnapshotRemove"; cardKind: CardKind; id: string; at: string }
-  | { to: "restoreRemoved"; itemId: string };
+  | { to: "restoreRemoved"; itemId: string }
+  /**
+   * 撤回一条「加进写作守则」= 删掉它（§5.2）。
+   *
+   * **只在撤回里出现**，所以在这里而不是在 `ChangeApply` 上：删守则不是任何一类提议
+   * ——AI 提不出「把这条守则删了」，十五类里没有 `writing.rule.remove`。搁进 `ChangeApply`
+   * 就等于给采纳那条路开一个没有提议走得进去的分支。
+   */
+  | { to: "writingRuleRemove"; ruleId: string };
 
 /** `GET /tombstones/{id}` 带回来的那一份（`api/writes.ts` 的 `getTombstone`）。内容由后端定义、后端解读，这里只读。 */
 export type TombstoneRead = { kind: string; targetId: string; payload: Record<string, unknown> };
@@ -3954,6 +4292,38 @@ export function assessUndo(
             chapterId: application.chapterId,
             title: application.before.title,
           })
+        : MODIFIED;
+    }
+    case "materialEdit": {
+      // 判（第 13 类 ⑦）：卡在，且**这一笔写进去的每一格现在还是写进去时那个值**。
+      // 只比这几格，不比另一格——撤回要放回去的就是这几格，作者动过另一格不妨碍。
+      // 这几格里有一格被改过就整条撤不回：一律「严格没变」才撤（D56），不做部分复原。
+      const card = now.materials.find((one) => one.id === application.materialId);
+      if (card === undefined) return MODIFIED;
+      const unchanged = Object.entries(application.after).every(
+        ([key, value]) => (card as Record<string, unknown>)[key] === value,
+      );
+      return unchanged
+        ? revertible({
+            to: "materialEdit",
+            materialId: application.materialId,
+            patch: application.before,
+          })
+        : MODIFIED;
+    }
+    case "writingRuleAdd": {
+      // 判（§5.2）：守则在、正文**折空白后**相等、而且仍启用。
+      //
+      // 折空白后比，不是原文 `===`：作者把一条守则重新断了行、或者在末尾多敲了个空格，
+      // 那条规矩一个字没变，撤回该照样撤得回（§2.1 第 15 条）。而且服务端自己 `strip()`
+      // 过一道——采纳时发的原文首尾有空白的话，读回来的那一份跟记录里的本来就不是同一个
+      // 字符串，按原文比等于**一采纳就再也撤不回**。
+      //
+      // 停用了就不撤：那是作者在这条守则上做过的一次决定，删掉它等于把那次决定也抹了。
+      const rule = now.writingRules.find((one) => one.id === application.ruleId);
+      if (rule === undefined || !rule.enabled) return MODIFIED;
+      return foldSpaces(rule.text) === foldSpaces(application.text)
+        ? revertible({ to: "writingRuleRemove", ruleId: application.ruleId })
         : MODIFIED;
     }
     case "timePointRemove":

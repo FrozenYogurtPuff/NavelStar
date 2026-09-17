@@ -29,6 +29,7 @@ import {
   type FoldStep,
   parseApplication,
   proposedText,
+  recordCardTitle,
   type TombstoneRead,
   type UndoApply,
   type UndoWork,
@@ -731,9 +732,21 @@ function Item({
    * 按钮是无效结构。这是仓里 `ContextRow` 已经走通的那条路——外面是普通容器，
    * 里面挑一处真 `<button>` 当入口。
    */
+  /**
+   * 稿子那一族卡上那一行「〈类名〉 · 〈对象名〉」（§2 表「卡」那一列）。别的族是 `null`，
+   * 卡面一个字不改。
+   *
+   * **这一行当抬头，判定那句退到它下面**：判定那句对这一族是通用句——「这一条可以照原样
+   * 应用」十五类长得一模一样，拿它当抬头，作者在一列卡里分不出哪张在动什么。文本族不动，
+   * 因为它们的抬头下面紧跟着就是那一段正文，一眼看得出说的是哪儿。
+   *
+   * 这一族的 `apply.to` 不是 `"chapter"`，所以 `onScreen` 恒为 `null`，抬头那一处永远走
+   * 普通 `<p>` 那一支——这一行不会跑进那颗预览按钮里去当它的可及名字。
+   */
+  const recordLine = recordCardTitle(item, work);
   const title = (
     <>
-      {stacked ? stackedHeadline(place.index) : headline(verdict)}
+      {recordLine ?? (stacked ? stackedHeadline(place.index) : headline(verdict))}
       {item.editedByAuthor && (
         // 改过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。
         <span className="ml-2 rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
@@ -768,6 +781,15 @@ function Item({
           待你处理
         </span>
       </div>
+      {/*
+        稿子那一族：抬头让给了「〈类名〉 · 〈对象名〉」，判定那句挪到这里。别的族这一段
+        不画——它们的判定那句还在抬头上，画了就是同一句话说两遍。
+      */}
+      {recordLine !== null && (
+        <p className="mt-0.5 text-[12px] leading-5 text-[#8f867d]">
+          {stacked ? stackedHeadline(place.index) : headline(verdict)}
+        </p>
+      )}
       {item.rationale !== "" && (
         <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{item.rationale}</p>
       )}

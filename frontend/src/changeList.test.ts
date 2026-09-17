@@ -7,9 +7,11 @@ import {
   foldChanges,
   mergeChange,
   proposedText,
+  recordCardTitle,
   transform,
   withProposedText,
   type ChapterNow,
+  type MaterialNow,
   type PlanNodeNow,
   type RelationNow,
   type TimePointNow,
@@ -2483,8 +2485,53 @@ function renameChapterItem(overrides: Partial<ChangeItemView> = {}): ChangeItemV
  * 一类一行。下面那条「十五类」的守卫拿它和合同里的名单对，所以接上一类却忘了往这里
  * 加一行，是那一条红，不是这一条。
  */
+/** 一张资料卡现在的样子，只有被测的那几格值得写出来。 */
+function materialNow(one: Partial<MaterialNow> & { id: string; title: string }): MaterialNow {
+  return { useWhen: "", body: "", afterId: null, ...one };
+}
+
+/** 一本只有 `m1`「巡夜司规矩」的书，卡上两格都有字。 */
+function materialWork(overrides: Partial<WorkText> = {}): WorkText {
+  return work({
+    material: (id) =>
+      id === "m1"
+        ? materialNow({ id: "m1", title: "巡夜司规矩", body: "旧例照抄。", useWhen: "写值夜" })
+        : undefined,
+    ...overrides,
+  });
+}
+
+/** 一条**只改「使用提示」**的提议，`base.before` 对齐现值，好让 `assess` 说 `ready`。 */
+function editMaterialItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  const before = { body: "旧例照抄。", useWhen: "写值夜" };
+  return item({
+    id: "me1",
+    variantGroup: "g-me1",
+    kind: "material.edit",
+    target: { materialId: "m1", fields: ["useWhen"] },
+    payload: { materialId: "m1", before, after: { useWhen: "写值夜程序、报火旧例" } },
+    base: { materialId: "m1", before },
+    ...overrides,
+  });
+}
+
+/** 一条「记进写作守则」的提议。payload 里的 `text` 是**未折空白的原文**（target 里那份折过）。 */
+function addRuleItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "wr1",
+    variantGroup: "g-wr1",
+    kind: "writing.rule.add",
+    target: { ruleId: "r1", text: "别写回忆杀。" },
+    payload: { ruleId: "r1", text: "别写回忆杀。" },
+    base: { exists: false, ruleId: "r1" },
+    ...overrides,
+  });
+}
+
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
+  "material.edit": { item: editMaterialItem(), work: materialWork() },
+  "writing.rule.add": { item: addRuleItem(), work: work() },
 };
 
 /**
@@ -2505,9 +2552,7 @@ const NOT_WIRED_YET = [
   "beat.range",
   "beat.split",
   "beat.merge",
-  "material.edit",
   "material.add",
-  "writing.rule.add",
 ];
 
 describe("稿子那一族 · 改章名", () => {
@@ -2559,6 +2604,170 @@ describe("稿子那一族 · 改章名", () => {
   });
 });
 
+describe("稿子那一族 · 改资料卡", () => {
+  it("改资料卡 · 只摆真的要改的那一行，采纳交出的是 materialEdit", () => {
+    const verdict = assess(editMaterialItem(), materialWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    // **只有「使用提示」一行。** 正文那一格这一条根本没提，摆出来就是在屏幕上说这一条
+    // 要把作者写的正文也重写一遍。
+    expect(verdict.detail.before).toEqual({ useWhen: { label: "使用提示", value: "写值夜" } });
+    expect(verdict.detail.after).toEqual({
+      useWhen: { label: "使用提示", value: "写值夜程序、报火旧例" },
+    });
+    // `patch` **原样是 `payload.after`**——后端绑定比的就是这一格逐字相等。
+    expect(verdict.apply).toEqual({
+      to: "materialEdit",
+      materialId: "m1",
+      patch: { useWhen: "写值夜程序、报火旧例" },
+    });
+  });
+
+  it("改资料卡 · 卡已经不在 → 目标已经找不到", () => {
+    // 两侧一起断（同改章名那一条）：只断「不在 → missing」的话，把 `work.material` 换成
+    // 恒回 `undefined` 也照样绿。
+    expect(assess(editMaterialItem(), materialWork()).outcome).toBe("ready");
+
+    const gone = assess(editMaterialItem(), materialWork({ material: () => undefined }));
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing") return;
+    if (gone.detail.of !== "structural") throw new Error("应当是字段那一族的 missing");
+    expect(gone.detail.after).toEqual({
+      useWhen: { label: "使用提示", value: "写值夜程序、报火旧例" },
+    });
+  });
+
+  it("改资料卡 · 只比要改的那几个键：作者动过另一格不算漂", () => {
+    // 正文被作者重写过，可这一条改的是「使用提示」——它照样落得下去。拿两格一起比，
+    // 一条还好好的提议会被判成「已经变过」。
+    const elsewhere = materialWork({
+      material: (id) =>
+        id === "m1"
+          ? materialNow({ id: "m1", title: "巡夜司规矩", body: "作者重写过了。", useWhen: "写值夜" })
+          : undefined,
+    });
+    expect(assess(editMaterialItem(), elsewhere).outcome).toBe("ready");
+
+    // 要改的**那一格**被动过，才是「已经变过」。
+    const moved = materialWork({
+      material: (id) =>
+        id === "m1"
+          ? materialNow({ id: "m1", title: "巡夜司规矩", body: "旧例照抄。", useWhen: "作者自己改过了" })
+          : undefined,
+    });
+    const verdict = assess(editMaterialItem(), moved);
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("使用提示");
+    // 「前」摆的是现值，不是提议那一刻的 base。
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.before).toEqual({
+      useWhen: { label: "使用提示", value: "作者自己改过了" },
+    });
+  });
+
+  it("改资料卡 · payload 形状不对 → 我暂时不认识", () => {
+    const cases = [
+      // 没说是哪张卡。
+      { before: {}, after: { useWhen: "甲" } },
+      // 一格都没改——后端提议那一刻就拒了。
+      { materialId: "m1", before: {}, after: {} },
+      // 这一族改不动标题（后端要求键 ⊆ `{body, useWhen}`）。
+      { materialId: "m1", before: {}, after: { title: "甲" } },
+      // 值不是字符串。
+      { materialId: "m1", before: {}, after: { useWhen: 1 } },
+    ];
+    for (const payload of cases) {
+      expect(assess(editMaterialItem({ payload }), materialWork()).outcome).toBe("unrecognised");
+    }
+  });
+});
+
+describe("稿子那一族 · 加进写作守则", () => {
+  it("加进写作守则 · 前一侧空、摆全文，采纳交出的是 writingRuleAdd（带条目 id）", () => {
+    const verdict = assess(addRuleItem(), work());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    // 新添：前一侧没有旧值可摆，面板照 `NO_VALUE` 写「（无）」。标签是「守则」不是「正文」
+    // ——这一类在 `RECORD_FIELD_LABELS_BY_KIND` 里另说一句。
+    expect(verdict.detail.before).toEqual({ text: { label: "守则", value: null } });
+    expect(verdict.detail.after).toEqual({ text: { label: "守则", value: "别写回忆杀。" } });
+    // `sourceItemId` 是**这条变更条目**的 id（`wr1`），不是守则 id：它是「AI 提的这一条」
+    // 和「作者自己在守则页写的那一条」唯一的分别。
+    expect(verdict.apply).toEqual({
+      to: "writingRuleAdd",
+      ruleId: "r1",
+      text: "别写回忆杀。",
+      sourceItemId: "wr1",
+    });
+  });
+
+  it("加进写作守则 · 摆的是未折空白的原文，不是 target 里折过的那一份", () => {
+    const verdict = assess(
+      addRuleItem({
+        target: { ruleId: "r1", text: "别写 回忆杀。" },
+        payload: { ruleId: "r1", text: "别写  \n 回忆杀。" },
+      }),
+      work(),
+    );
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    expect(verdict.apply).toEqual({
+      to: "writingRuleAdd",
+      ruleId: "r1",
+      text: "别写  \n 回忆杀。",
+      sourceItemId: "wr1",
+    });
+  });
+
+  it("加进写作守则 · 没有 id、或正文只有空白 → 我暂时不认识", () => {
+    for (const payload of [
+      { text: "别写回忆杀。" },
+      { ruleId: "r1" },
+      { ruleId: "r1", text: "   \n " },
+    ]) {
+      expect(assess(addRuleItem({ payload }), work()).outcome).toBe("unrecognised");
+    }
+  });
+});
+
+describe("稿子那一族 · 卡上那一行标题", () => {
+  it("卡上那一行是「〈类名〉 · 〈对象名〉」，三类都有", () => {
+    expect(recordCardTitle(renameChapterItem(), chapterWork())).toBe("改章名 · 青绫纸");
+    expect(recordCardTitle(editMaterialItem(), materialWork())).toBe("改资料卡 · 巡夜司规矩");
+    // 守则不挂在任何东西底下，没有「哪一个」可说——这一行就只有类名。
+    expect(recordCardTitle(addRuleItem(), work())).toBe("加进写作守则");
+  });
+
+  it("对象名取的是现名；对象已经不在，也写得出是哪一个", () => {
+    // 章还在：摆的是**它现在叫什么**，不是提议那一刻那个——作者要认的是他屏幕上那一章。
+    const renamed = chapterWork({
+      chapter: (id) => (id === "c1" ? chapterNow({ id: "c1", title: "青绫纸（改）" }) : undefined),
+    });
+    expect(recordCardTitle(renameChapterItem(), renamed)).toBe("改章名 · 青绫纸（改）");
+
+    // 章删了：退回提议那一刻的名字（`base.title`），不是一片空白、也不是一串 id。
+    expect(recordCardTitle(renameChapterItem(), chapterWork({ chapter: () => undefined }))).toBe(
+      "改章名 · 青绫纸",
+    );
+    // 资料卡的 `base` 里没有标题，翻不出就**原样摆 id**（§3.3），不回 `null`。
+    expect(recordCardTitle(editMaterialItem(), materialWork({ material: () => undefined }))).toBe(
+      "改资料卡 · m1",
+    );
+  });
+
+  it("别的族没有这一行", () => {
+    // 文本族的抬头下面紧跟着就是那一段正文，一眼看得出说的是哪儿；它们的卡面一个字不改。
+    expect(recordCardTitle(item(), work())).toBeNull();
+  });
+});
+
 describe("稿子那一族 · 表接住了这一族的每一行", () => {
   it("十五类一个都不许判成「我暂时不认识」", () => {
     // 十五个点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
@@ -2572,13 +2781,24 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       proposalKinds.filter((kind) => !(kind in WIRED)).sort(),
     );
 
+    // 判据是**注册表成员**，不是「拿一条通用假提议去问 `assess`」。
+    //
+    // 那一问分不出两件事：这一族对形状不对的 payload 本来就判「我暂时不认识」（改章名
+    // 缺 `chapterId` 就是那一支），而通用假提议 `item({ kind })` 的 payload 恰恰对谁都
+    // 不成形。所以一个**已经接上**的类被挪进 `NOT_WIRED_YET`，那一问照样绿——实跑过：
+    // 注册表里留着 `chapter.rename`，只把它从 `WIRED` 挪进 `NOT_WIRED_YET`，全绿。
+    const registered = new Set(changeKinds().map((one) => one.kind));
+
     for (const kind of proposalKinds) {
       const wired = WIRED[kind];
       if (wired === undefined) {
-        // 还没接上的：今天确实还判成「我暂时不认识」。
-        expect([kind, assess(item({ kind }), work()).outcome]).toEqual([kind, "unrecognised"]);
+        // 还没接上的：注册表里没有这一行。
+        expect([kind, registered.has(kind)]).toEqual([kind, false]);
         continue;
       }
+      // 接上的：注册表里有这一行，而且喂一条立得住的提议不判「我暂时不认识」。
+      // 两句都要：只断前一句，登记了一行但 `assess` 从不认账也绿。
+      expect([kind, registered.has(kind)]).toEqual([kind, true]);
       expect([kind, assess(wired.item, wired.work).outcome === "unrecognised"]).toEqual([
         kind,
         false,

@@ -10,7 +10,7 @@ import {
   type TombstoneRead,
   type UndoWork,
 } from "./changeList";
-import type { Concept, PlanNode, Relation, TimeNode } from "./types";
+import type { Concept, Material, PlanNode, Relation, TimeNode, WritingRule } from "./types";
 // 采纳记录的键集合，前后端各一条测试钉着它等于 `change_set.py` 的 `APPLICATION_FIELDS`。
 import applicationsRaw from "../../contracts/change-applications.json?raw";
 
@@ -106,6 +106,27 @@ const chapterRow = (
   volumeId: null,
   position: 0,
   beats: [],
+  ...extra,
+});
+
+/** 一张资料卡，只有被测的那几格值得写出来。 */
+const materialRow = (id: string, extra: Partial<Material> = {}): Material => ({
+  id,
+  position: 0,
+  title: id,
+  useWhen: "",
+  body: "",
+  ...extra,
+});
+
+/** 一条写作守则。`enabled` 缺省是启用——停用是作者做过的一次决定，要写出来才算数。 */
+const ruleRow = (id: string, text: string, extra: Partial<WritingRule> = {}): WritingRule => ({
+  id,
+  text,
+  enabled: true,
+  createdAt: "",
+  updatedAt: "",
+  sourceChangeItemId: null,
   ...extra,
 });
 
@@ -227,6 +248,144 @@ describe("采纳记录 · 键集合", () => {
     expect(parseApplication({ ...recorded, after: {} })).toBeNull();
     expect(parseApplication({ ...recorded, after: { title: "夜巡", other: "x" } })).toBeNull();
     expect(parseApplication({ ...recorded, before: { title: 1 } })).toBeNull();
+  });
+
+  it("改资料卡 · 采纳记录的键集合逐字等于后端合同", () => {
+    const recorded = applicationOf(
+      { to: "materialEdit", materialId: "m1", patch: { useWhen: "写值夜程序" } },
+      work({ materials: [materialRow("m1", { useWhen: "写值夜" })] }),
+      work({ materials: [materialRow("m1", { useWhen: "写值夜程序" })] }),
+      NO_RECEIPT,
+    );
+    expect(recorded).not.toBeNull();
+
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["materialEdit"].fields].sort(),
+    );
+    expect(parseApplication(recorded)).toEqual(recorded);
+    // 后端 `_validate_application` 对这两侧要的是**键 ⊆ `{body, useWhen}`**，不是「恰好」：
+    // 只改一格是常态，两格也读得回来。多一个键、或者值不是字符串，才读不回来。
+    expect(parseApplication({ ...recorded, after: { body: "甲", useWhen: "乙" } })).not.toBeNull();
+    expect(parseApplication({ ...recorded, after: { title: "甲" } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { useWhen: 1 } })).toBeNull();
+  });
+
+  it("加进写作守则 · 采纳记录的键集合逐字等于后端合同", () => {
+    const recorded = applicationOf(
+      { to: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。", sourceItemId: "i1" },
+      work(),
+      work({ writingRules: [ruleRow("r1", "别写回忆杀。")] }),
+      NO_RECEIPT,
+    );
+    expect(recorded).not.toBeNull();
+
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["writingRuleAdd"].fields].sort(),
+    );
+    // `sourceItemId` **不进记录**：合同的键集合是 `{kind, ruleId, text}`，后端 `_exact_keys`
+    // 多一个键就是 422。它只活在采纳那一笔的请求体里。
+    expect(recorded).toEqual({ kind: "writingRuleAdd", ruleId: "r1", text: "别写回忆杀。" });
+    expect(parseApplication(recorded)).toEqual(recorded);
+    // 空正文后端存不下（那一类单查 `text.strip()`），这一端同一道判据。
+    expect(parseApplication({ ...recorded, text: "   " })).toBeNull();
+  });
+});
+
+describe("撤回 · 改资料卡", () => {
+  /** 一本只有 `m1` 的书；两格分开给，好问「动的是哪一格」。 */
+  const card = (useWhen: string, body = "旧例照抄。") =>
+    work({ materials: [materialRow("m1", { title: "巡夜司规矩", useWhen, body })] });
+
+  /** 采纳一条**只改「使用提示」**的提议。 */
+  const edited = (): ChangeItemView =>
+    adopt(
+      { to: "materialEdit", materialId: "m1", patch: { useWhen: "写值夜程序、报火旧例" } },
+      card("写值夜"),
+      card("写值夜程序、报火旧例"),
+    );
+
+  it("改资料卡 · 撤回：写回的只有采纳之前那一格", () => {
+    const one = edited();
+
+    // 记录两侧的键集合一样宽，就是这一笔真的写了的那一格；正文那一格一个字都没进来。
+    expect(one.application).toEqual({
+      kind: "materialEdit",
+      materialId: "m1",
+      before: { useWhen: "写值夜" },
+      after: { useWhen: "写值夜程序、报火旧例" },
+    });
+    expect(assessUndo(one, card("写值夜程序、报火旧例"))).toEqual({
+      outcome: "revertible",
+      apply: { to: "materialEdit", materialId: "m1", patch: { useWhen: "写值夜" } },
+    });
+  });
+
+  it("改资料卡 · 撤回：采纳后改过一个字 → 已经修改，无法撤回", () => {
+    // 一律「严格没变」才撤（D56）：多一个句号也是变过。
+    expect(assessUndo(edited(), card("写值夜程序、报火旧例。"))).toEqual({ outcome: "modified" });
+  });
+
+  it("改资料卡 · 撤回：作者动的是另一格 → 照样撤得回", () => {
+    // D56 说的是「**这一笔写过的那几格**严格没变」，不是「整张卡没变」。拿整张卡比，
+    // 作者在正文里敲一个字，一条本来撤得回的提议就没有按钮了。
+    expect(assessUndo(edited(), card("写值夜程序、报火旧例", "作者重写过了。"))).toEqual({
+      outcome: "revertible",
+      apply: { to: "materialEdit", materialId: "m1", patch: { useWhen: "写值夜" } },
+    });
+  });
+
+  it("改资料卡 · 撤回：卡已经删了 → 已经修改，无法撤回", () => {
+    expect(assessUndo(edited(), work())).toEqual({ outcome: "modified" });
+  });
+});
+
+describe("撤回 · 加进写作守则", () => {
+  // 里边**留一个空格**：折空白要折的不只是首尾，还有中间那几段。
+  const RULE = "别写回忆杀， 交代过的事不再重述。";
+
+  const added = (): ChangeItemView =>
+    adopt(
+      { to: "writingRuleAdd", ruleId: "r1", text: RULE, sourceItemId: "i1" },
+      work(),
+      work({ writingRules: [ruleRow("r1", RULE)] }),
+    );
+
+  it("加进写作守则 · 撤回：删掉它", () => {
+    const one = added();
+
+    expect(one.application).toEqual({ kind: "writingRuleAdd", ruleId: "r1", text: RULE });
+    expect(assessUndo(one, work({ writingRules: [ruleRow("r1", RULE)] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "writingRuleRemove", ruleId: "r1" },
+    });
+  });
+
+  it("加进写作守则 · 撤回：作者只改了空白 → 仍撤得回", () => {
+    // 首尾多了空白、中间断了行——那条规矩一个字没变。而且服务端自己 `strip()` 过一道，
+    // 读回来的那一份跟记录里的本来就可能不是同一个字符串：按原文 `===` 判，等于一采纳
+    // 就再也撤不回。
+    const spaced = " 别写回忆杀，\n  交代过的事不再重述。 ";
+    expect(assessUndo(added(), work({ writingRules: [ruleRow("r1", spaced)] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "writingRuleRemove", ruleId: "r1" },
+    });
+  });
+
+  it("加进写作守则 · 撤回：改过字 → 已经修改，无法撤回", () => {
+    expect(
+      assessUndo(added(), work({ writingRules: [ruleRow("r1", `${RULE}再说一次。`)] })),
+    ).toEqual({ outcome: "modified" });
+  });
+
+  it("加进写作守则 · 撤回：作者停用了它 → 已经修改，无法撤回", () => {
+    // 停用是作者在这条守则上做过的一次决定；删掉它等于把那次决定也一起抹了。
+    expect(
+      assessUndo(added(), work({ writingRules: [ruleRow("r1", RULE, { enabled: false })] })),
+    ).toEqual({ outcome: "modified" });
+  });
+
+  it("加进写作守则 · 撤回：守则已经不在了 → 已经修改，无法撤回", () => {
+    expect(assessUndo(added(), work())).toEqual({ outcome: "modified" });
   });
 });
 
