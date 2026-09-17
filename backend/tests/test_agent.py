@@ -1022,6 +1022,160 @@ def test_chapter_split_tool_payload(seeded: Path) -> None:
     assert payload["newTitle"] == "第二段"
 
 
+@pytest.mark.parametrize(
+    ("chapter_ids", "keep_id", "message", "prepare"),
+    [
+        (["c1"], "c1", "至少要两个才能合并", None),
+        (["c1", "c1"], "c1", "合并的对象不能重复", None),
+        (["missing", "c2"], "c2", "有章不存在", None),
+        (["c1", "c7"], "c1", "要合并的章必须在同一卷里", None),
+        (["c1", "c3"], "c1", "要合并的必须相邻，并按先后顺序给出", None),
+        (["c2", "c1"], "c1", "要合并的必须相邻，并按先后顺序给出", None),
+        (["c1", "c2"], "c3", "保留的那一个必须在要合并的里面", None),
+    ],
+)
+def test_chapter_merge_tool_rejects(
+    seeded: Path, chapter_ids: list[str], keep_id: str, message: str, prepare: Any,
+) -> None:
+    result = agent_module.propose_chapter_merge_tool(
+        cast(Any, _proposal_deps(seeded, round_id=f"chapter-merge-{message}")), chapter_ids, keep_id, "不应写入",
+    )
+    assert result["error"] == "invalid_target"
+    assert result["message"] == message
+    assert list_items(seeded) == []
+
+
+@pytest.mark.parametrize(
+    ("beat_ids", "keep_id", "message", "prepare"),
+    [
+        ([], "b1", "至少要两个才能合并", None),
+        (["b1"], "b1", "至少要两个才能合并", None),
+        (["b1", "b1"], "b1", "合并的对象不能重复", None),
+        (["missing", "b1"], "b1", "有节拍不存在", None),
+        (["b1", "b3"], "b1", "要合并的节拍必须在同一章里", None),
+        (["b4", "b6"], "b4", "要合并的必须相邻，并按先后顺序给出", None),
+        (["b2", "b1"], "b1", "要合并的必须相邻，并按先后顺序给出", None),
+        (["b1", "b2"], "b1", "每个节拍都要有正文范围", None),
+        (["b4", "b5"], "b5", "节拍的正文范围必须按先后递增", "descending-range"),
+        (["b4", "b5"], "b4", "合并后的范围和别的节拍重叠", "overlap"),
+        (["b1", "b2"], "b3", "保留的那一个必须在要合并的里面", None),
+    ],
+)
+def test_beat_merge_tool_rejects(
+    seeded: Path, beat_ids: list[str], keep_id: str, message: str, prepare: str | None,
+) -> None:
+    if prepare == "reverse-range":
+        with agent_tools_module.connect(seeded) as conn:
+            conn.execute("UPDATE beat SET range_start=10, range_end=20 WHERE id='b1'")
+            conn.execute("UPDATE beat SET range_start=0, range_end=5 WHERE id='b2'")
+            conn.commit()
+    elif prepare == "descending-range":
+        with agent_tools_module.connect(seeded) as conn:
+            conn.execute("UPDATE beat SET range_start=100, range_end=110 WHERE id='b4'")
+            conn.execute("UPDATE beat SET range_start=90, range_end=95 WHERE id='b5'")
+            conn.commit()
+    elif prepare == "overlap":
+        with agent_tools_module.connect(seeded) as conn:
+            conn.execute("UPDATE beat SET range_start=0, range_end=50 WHERE id='b4'")
+            conn.execute("UPDATE beat SET range_start=50, range_end=80 WHERE id='b5'")
+            conn.execute("UPDATE beat SET range_start=40, range_end=60 WHERE id='b6'")
+            conn.commit()
+    result = agent_module.propose_beat_merge_tool(
+        cast(Any, _proposal_deps(seeded, round_id=f"beat-merge-{message}")), beat_ids, keep_id, "不应写入",
+    )
+    assert result["error"] == "invalid_target"
+    assert result["message"] == message
+    assert list_items(seeded) == []
+
+
+def test_chapter_merge_tool_payload(seeded: Path) -> None:
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", "𠀀第一章正文")
+    result = agent_module.propose_chapter_merge_tool(
+        cast(Any, _proposal_deps(seeded, round_id="chapter-merge-payload")), ["c1", "c2"], "c2", "检查载荷",
+    )
+    item = result["item"]
+    payload = item["payload"]
+    assert set(payload) == {"chapterIds", "keepChapterId", "preview"}
+    assert payload["chapterIds"] == ["c1", "c2"]
+    assert payload["keepChapterId"] == "c2"
+    assert item["target"] == {"chapterIds": ["c1", "c2"]}
+    assert item["base"] == payload["preview"]["before"]
+    assert payload["preview"]["after"]["chapters"][0]["id"] == "c2"
+    c2_beat = next(beat for beat in payload["preview"]["after"]["beats"] if beat["id"] == "b3")
+    assert c2_beat["rangeStart"] == utf16_len("𠀀第一章正文")
+
+
+def test_beat_merge_tool_payload(seeded: Path) -> None:
+    result = agent_module.propose_beat_merge_tool(
+        cast(Any, _proposal_deps(seeded, round_id="beat-merge-payload")), ["b4", "b5"], "b5", "检查载荷",
+    )
+    item = result["item"]
+    payload = item["payload"]
+    assert set(payload) == {"beatIds", "keepBeatId", "preview"}
+    assert payload["beatIds"] == ["b4", "b5"]
+    assert payload["keepBeatId"] == "b5"
+    assert item["target"] == {"beatIds": ["b4", "b5"]}
+    assert item["base"] == payload["preview"]["before"]
+
+
+def test_chapter_merge_response_equals_preview(seeded: Path) -> None:
+    result = agent_module.propose_chapter_merge_tool(
+        cast(Any, _proposal_deps(seeded, round_id="chapter-merge-response")), ["c1", "c2"], "c2", "比对写入口",
+    )
+    payload = result["item"]["payload"]
+    response = TestClient(create_app(seeded)).post(
+        "/chapters/merge", json={"chapterIds": payload["chapterIds"], "keepChapterId": payload["keepChapterId"]},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["before"] == payload["preview"]["before"]
+    assert body["after"] == payload["preview"]["after"]
+
+
+def test_beat_merge_response_equals_preview(seeded: Path) -> None:
+    result = agent_module.propose_beat_merge_tool(
+        cast(Any, _proposal_deps(seeded, round_id="beat-merge-response")), ["b4", "b5"], "b5", "比对写入口",
+    )
+    payload = result["item"]["payload"]
+    response = TestClient(create_app(seeded)).post(
+        "/beats/merge", json={"beatIds": payload["beatIds"], "keepBeatId": payload["keepBeatId"]},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["before"] == payload["preview"]["before"]
+    assert body["after"] == payload["preview"]["after"]
+
+
+@pytest.mark.parametrize("kind,ids,keep,write_path,body_keys", [
+    ("chapter.merge", ["c1", "c2"], "c2", "/chapters/merge", ("chapterIds", "keepChapterId")),
+    ("beat.merge", ["b4", "b5"], "b5", "/beats/merge", ("beatIds", "keepBeatId")),
+])
+def test_merge_tool_proposal_adopts_with_written_structure(
+    seeded: Path, kind: str, ids: list[str], keep: str, write_path: str, body_keys: tuple[str, str],
+) -> None:
+    if kind == "chapter.merge":
+        result = agent_module.propose_chapter_merge_tool(cast(Any, _proposal_deps(seeded, round_id="merge-adopt-chapter")), ids, keep, "整路采纳")
+    else:
+        result = agent_module.propose_beat_merge_tool(cast(Any, _proposal_deps(seeded, round_id="merge-adopt-beat")), ids, keep, "整路采纳")
+    item = result["item"]
+    client = TestClient(create_app(seeded))
+    write = client.post(write_path, json={body_keys[0]: ids, body_keys[1]: keep})
+    assert write.status_code == 200, write.json()
+    application = {
+        "kind": "chapterMerge" if kind == "chapter.merge" else "beatMerge",
+        "chapterIds" if kind == "chapter.merge" else "beatIds": ids,
+        "keepChapterId" if kind == "chapter.merge" else "keepBeatId": keep,
+        "before": write.json()["before"],
+        "after": write.json()["after"],
+    }
+    response = client.patch(
+        f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application},
+    )
+    assert response.status_code == 200, response.json()
+    assert response.json()["status"] == "adopted"
+
+
 def test_beat_split_tool_payload(seeded: Path) -> None:
     with agent_tools_module.connect(seeded) as conn:
         conn.execute("UPDATE chapter SET text=? WHERE id='c2'", ("𠀀甲乙\n丙丁",))
@@ -1219,9 +1373,11 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_chapter_add": (agent_module.propose_chapter_add_tool, {"volume_id": "sf1", "after_id": None, "title": "新增章", "text": "正文", "outline": "章纲", "rationale": "r"}),
         "propose_chapter_remove": (agent_module.propose_chapter_remove_tool, {"chapter_id": "c1", "rationale": "r"}),
         "propose_chapter_split": (agent_module.propose_chapter_split_tool, {"chapter_id": "c3", "at_text": "信是用旧年的青绫纸封的。", "new_title": "第二段", "rationale": "r"}),
+        "propose_chapter_merge": (agent_module.propose_chapter_merge_tool, {"chapter_ids": ["c1", "c2"], "keep_chapter_id": "c2", "rationale": "r"}),
         "propose_beat_add": (agent_module.propose_beat_add_tool, {"chapter_id": "c1", "after_id": None, "title": "新增节拍", "range_text": None, "color": None, "tail_following": False, "rationale": "r"}),
         "propose_beat_remove": (agent_module.propose_beat_remove_tool, {"beat_id": "b1", "rationale": "r"}),
         "propose_beat_split": (agent_module.propose_beat_split_tool, {"beat_id": "b6", "at_text": "「报。」", "new_title": "收束", "rationale": "r"}),
+        "propose_beat_merge": (agent_module.propose_beat_merge_tool, {"beat_ids": ["b4", "b5"], "keep_beat_id": "b5", "rationale": "r"}),
         "propose_beat_move": (agent_module.propose_beat_move_tool, {"beat_id": "b1", "after_id": "b2", "rationale": "r"}),
         "propose_beat_range": (agent_module.propose_beat_range_tool, {"beat_id": "b1", "range_text": None, "rationale": "r"}),
     }
@@ -1259,7 +1415,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 39
+    assert len(recorded) == 41
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1551,7 +1707,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 39
+    assert isinstance(tools, list) and len(tools) == 41
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }

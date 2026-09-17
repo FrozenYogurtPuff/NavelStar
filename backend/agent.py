@@ -14,11 +14,13 @@ from .agent_tools import (
     _paragraphs,
     check_draft,
     propose_beat_add,
+    propose_beat_merge,
     propose_beat_move,
     propose_beat_range,
     propose_beat_remove,
     propose_beat_split,
     propose_chapter_add,
+    propose_chapter_merge,
     propose_chapter_move,
     propose_chapter_remove,
     propose_chapter_rename,
@@ -122,9 +124,11 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_chapter_add_tool, name="propose_chapter_add")
     target.tool(propose_chapter_remove_tool, name="propose_chapter_remove")
     target.tool(propose_chapter_split_tool, name="propose_chapter_split")
+    target.tool(propose_chapter_merge_tool, name="propose_chapter_merge")
     target.tool(propose_beat_add_tool, name="propose_beat_add")
     target.tool(propose_beat_remove_tool, name="propose_beat_remove")
     target.tool(propose_beat_split_tool, name="propose_beat_split")
+    target.tool(propose_beat_merge_tool, name="propose_beat_merge")
     target.tool(propose_beat_move_tool, name="propose_beat_move")
     target.tool(propose_beat_range_tool, name="propose_beat_range")
     target.tool(propose_material_edit_tool, name="propose_material_edit")
@@ -382,6 +386,26 @@ def propose_beat_split_tool(ctx: RunContext[AgentDeps], beat_id: str, at_text: s
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_beat_split", args, result)
+
+
+def propose_chapter_merge_tool(ctx: RunContext[AgentDeps], chapter_ids: list[str], keep_chapter_id: str, rationale: str) -> dict[str, Any]:
+    """提议把相邻章节合并，并保留指定章节的身份。"""
+    args = {"chapter_ids": chapter_ids, "keep_chapter_id": keep_chapter_id, "rationale": rationale}
+    try:
+        result = propose_chapter_merge(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_ids, keep_chapter_id, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_chapter_merge", args, result)
+
+
+def propose_beat_merge_tool(ctx: RunContext[AgentDeps], beat_ids: list[str], keep_beat_id: str, rationale: str) -> dict[str, Any]:
+    """提议把相邻节拍合并，并保留指定节拍的身份。"""
+    args = {"beat_ids": beat_ids, "keep_beat_id": keep_beat_id, "rationale": rationale}
+    try:
+        result = propose_beat_merge(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, beat_ids, keep_beat_id, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_beat_merge", args, result)
 
 
 def propose_chapter_remove_tool(ctx: RunContext[AgentDeps], chapter_id: str, rationale: str) -> dict[str, Any]:

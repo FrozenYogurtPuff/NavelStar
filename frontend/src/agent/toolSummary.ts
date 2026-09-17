@@ -193,6 +193,16 @@ export function toolSummary(
       const at = requiredString(args, "at_text");
       return id === null || at === null ? null : `提议拆节拍 · ${beatName(id, lookupBeatTitle)} · 从「${at.slice(0, 8)}」起`;
     }
+    case "propose_chapter_merge": {
+      if (!Array.isArray(args.chapter_ids) || !args.chapter_ids.every((id) => typeof id === "string")) return null;
+      const keep = requiredString(args, "keep_chapter_id");
+      return keep === null ? null : `提议合并章 · ${args.chapter_ids.map((id) => chapterName(id, lookupChapterName)).join("、")} · 保留${chapterName(keep, lookupChapterName)}`;
+    }
+    case "propose_beat_merge": {
+      if (!Array.isArray(args.beat_ids) || !args.beat_ids.every((id) => typeof id === "string")) return null;
+      const keep = requiredString(args, "keep_beat_id");
+      return keep === null ? null : `提议合并节拍 · ${args.beat_ids.map((id) => beatName(id, lookupBeatTitle)).join("、")} · 保留${beatName(keep, lookupBeatTitle)}`;
+    }
     case "propose_chapter_add": {
       const volume = args.volume_id === null ? "卷外" : chapterName(String(args.volume_id), lookupChapterName);
       const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);

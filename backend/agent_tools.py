@@ -27,12 +27,14 @@ from .manuscript_structure import (
     StructureRuleError,
     capture_beat_structure,
     capture_chapter_structure,
+    plan_beat_merge,
     plan_beat_split,
+    plan_chapter_merge,
     plan_chapter_split,
     utf16_len,
 )
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
-from .storage import connect, load_work, normalize_chapter_title
+from .storage import NotFoundError, connect, load_work, normalize_chapter_title
 from .structural_change import merge as merge_structural
 
 
@@ -952,6 +954,23 @@ def _split_error(exc: Exception) -> InvalidTarget:
     return InvalidTarget(names.get(str(exc), f"不能拆分：{exc}"))
 
 
+def _merge_error(exc: Exception) -> InvalidTarget:
+    names = {
+        "too_few": "至少要两个才能合并",
+        "duplicate_ids": "合并的对象不能重复",
+        "not_same_group": "要合并的章必须在同一卷里",
+        "not_same_chapter": "要合并的节拍必须在同一章里",
+        "not_adjacent_in_order": "要合并的必须相邻，并按先后顺序给出",
+        "keep_not_in_group": "保留的那一个必须在要合并的里面",
+        "missing_range": "每个节拍都要有正文范围",
+        "ranges_not_ascending": "节拍的正文范围必须按先后递增",
+        "range_overlap": "合并后的范围和别的节拍重叠",
+        "no such chapter": "有章不存在",
+        "no such beat": "有节拍不存在",
+    }
+    return InvalidTarget(names.get(str(exc), f"不能合并：{exc}"))
+
+
 def propose_chapter_split(package: str, thread_id: str, round_id: str, chapter_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
     chapter = _chapter(package, chapter_id)
     text = str(chapter.get("text", ""))
@@ -989,6 +1008,39 @@ def propose_beat_split(package: str, thread_id: str, round_id: str, beat_id: str
         conn.close()
     payload = {"beatId": beat_id, "newBeatId": new_id, "offset": offset, "newTitle": next(beat["title"] for beat in after["beats"] if beat["id"] == new_id), "preview": {"before": before, "after": after}}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.split", target={"beatId": beat_id}, payload=payload, rationale=rationale, base=before)
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_chapter_merge(package: str, thread_id: str, round_id: str, chapter_ids: list[str], keep_chapter_id: str, rationale: str) -> dict[str, Any]:
+    conn = connect(package)
+    try:
+        before = capture_chapter_structure(conn, chapter_ids)
+        after = plan_chapter_merge(before, chapter_ids, keep_chapter_id)
+    except (StructureRuleError, NotFoundError) as exc:
+        raise _merge_error(exc) from None
+    finally:
+        conn.close()
+    payload = {"chapterIds": chapter_ids, "keepChapterId": keep_chapter_id, "preview": {"before": before, "after": after}}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.merge", target={"chapterIds": chapter_ids}, payload=payload, rationale=rationale, base=before)
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_beat_merge(package: str, thread_id: str, round_id: str, beat_ids: list[str], keep_beat_id: str, rationale: str) -> dict[str, Any]:
+    if not beat_ids:
+        raise InvalidTarget("至少要两个才能合并")
+    conn = connect(package)
+    try:
+        first = conn.execute("SELECT chapter_id FROM beat WHERE id=?", (beat_ids[0],)).fetchone()
+        if first is None:
+            raise NotFoundError("no such beat")
+        before = capture_beat_structure(conn, str(first[0]), beat_ids)
+        after = plan_beat_merge(before, beat_ids, keep_beat_id)
+    except (StructureRuleError, NotFoundError) as exc:
+        raise _merge_error(exc) from None
+    finally:
+        conn.close()
+    payload = {"beatIds": beat_ids, "keepBeatId": keep_beat_id, "preview": {"before": before, "after": after}}
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.merge", target={"beatIds": beat_ids}, payload=payload, rationale=rationale, base=before)
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 

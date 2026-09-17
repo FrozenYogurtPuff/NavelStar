@@ -7,6 +7,13 @@ import agentToolsRaw from "../../../contracts/agent-tools.json?raw";
 
 /** 换得到的那棵作品树：只有 `c1` 一章。 */
 const lookup = (chapterId: string): string | null => (chapterId === "c1" ? "第三章" : null);
+/** 合章用的三章作品树：三项必须各有不同名字，才能证明顺序与保留项都来自对应 id。 */
+const mergeChapterLookup = (chapterId: string): string | null => {
+  if (chapterId === "c1") return "第三章";
+  if (chapterId === "c2") return "第二章";
+  if (chapterId === "c3") return "第一章";
+  return null;
+};
 /** 一棵还没加载出来的作品树：什么都换不到。 */
 const noLookup = (): string | null => null;
 /** 换得到的那条时间轴：只有 `t1` 一个时刻。 */
@@ -63,6 +70,13 @@ const cardLookup = (
 const noCardLookup = (): null => null;
 /** 换得到的那棵作品树里的节拍：只有 `b5` 一个。 */
 const beatLookup = (beatId: string): string | null => (beatId === "b5" ? "未拆的信" : null);
+/** 合节拍用的三项查表：名字互不相同，避免顺序或保留项读错仍然碰巧通过。 */
+const mergeBeatLookup = (beatId: string): string | null => {
+  if (beatId === "b1") return "夜试";
+  if (beatId === "b2") return "未拆的信";
+  if (beatId === "b3") return "第三拍";
+  return null;
+};
 /** 一棵还没加载出来的作品树：什么节拍都换不到。 */
 const noBeatLookup = (): string | null => null;
 /**
@@ -2134,6 +2148,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_writing_rule: { rationale: "理由是内容，不放进短摘要。" },
     propose_chapter_rename: { title: "新章名尚未落地，写进摘要后作者会在屏幕上找不到它。", rationale: "理由是内容，不放进短摘要。" },
     propose_chapter_move: { rationale: "理由是内容，不放进短摘要。" },
+    propose_chapter_merge: { rationale: "理由是内容，不放进短摘要。" },
     propose_chapter_split: { new_title: "新章名由变更清单完整显示。", rationale: "理由是内容，不放进短摘要。" },
     propose_chapter_remove: { rationale: "理由是内容，不放进短摘要。" },
     propose_chapter_add: {
@@ -2144,6 +2159,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       outline: "章纲是内容，由变更清单完整显示。",
       rationale: "理由是内容，不放进短摘要。",
     },
+    propose_beat_merge: { rationale: "理由是内容，不放进短摘要。" },
     propose_beat_split: { new_title: "新节拍标题由变更清单完整显示。", rationale: "理由是内容，不放进短摘要。" },
     propose_beat_remove: { rationale: "理由是内容，不放进短摘要。" },
     propose_beat_add: {
@@ -2249,6 +2265,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
   const SAMPLES: Record<string, readonly [unknown, unknown]> = {
     keyword: ["灯塔", "钟楼"],
     chapter_ids: [["c1", "c2", "c3"], ["c1"]],
+    beat_ids: [["b1", "b2", "b3"], ["b5"]],
     chapter_id: ["c1", "c2"],
     paragraph_start: [3, 4],
     paragraph_end: [9, 10],
@@ -2724,6 +2741,22 @@ describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
         noNow,
       ),
     ).toBe("提议拆节拍 · 未拆的信 · 从「一二三四五六七八」起");
+  });
+
+  it("propose_chapter_merge：三个章按参数顺序显示，并标出中间的保留章", () => {
+    expect(toolSummary("propose_chapter_merge", { chapter_ids: ["c1", "c2", "c3"], keep_chapter_id: "c2", rationale: "r" }, mergeChapterLookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("提议合并章 · 第三章、第二章、第一章 · 保留第二章");
+  });
+
+  it("propose_chapter_merge：查不到章名时退回 id", () => {
+    expect(toolSummary("propose_chapter_merge", { chapter_ids: ["x", "y", "z"], keep_chapter_id: "y", rationale: "r" }, () => null, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("提议合并章 · x、y、z · 保留y");
+  });
+
+  it("propose_beat_merge：三个节拍按参数顺序显示，并标出中间的保留节拍", () => {
+    expect(toolSummary("propose_beat_merge", { beat_ids: ["b1", "b2", "b3"], keep_beat_id: "b2", rationale: "r" }, lookup, timeLookup, cardLookup, mergeBeatLookup, descendantLookup, noNow)).toBe("提议合并节拍 · 夜试、未拆的信、第三拍 · 保留未拆的信");
+  });
+
+  it("propose_beat_merge：查不到节拍名时退回 id", () => {
+    expect(toolSummary("propose_beat_merge", { beat_ids: ["x", "y", "z"], keep_beat_id: "y", rationale: "r" }, lookup, timeLookup, cardLookup, noBeatLookup, descendantLookup, noNow)).toBe("提议合并节拍 · x、y、z · 保留y");
   });
 
   it("propose_beat_split：查不到节拍名时退回 beat_id", () => {

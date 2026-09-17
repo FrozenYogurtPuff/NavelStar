@@ -201,5 +201,15 @@
     "at_text",
     "new_title",
     "rationale"
+  ],
+  "propose_chapter_merge": [
+    "chapter_ids",
+    "keep_chapter_id",
+    "rationale"
+  ],
+  "propose_beat_merge": [
+    "beat_ids",
+    "keep_beat_id",
+    "rationale"
   ]
 }
