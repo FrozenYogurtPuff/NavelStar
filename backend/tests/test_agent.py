@@ -769,7 +769,7 @@ def test_semantic_search_tool_modes_and_hit_shape(monkeypatch: Any, tmp_path: Pa
     monkeypatch.setattr(agent_module, "semantic_search", fresh)
     result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
     assert result["mode"] == "semantic" and result["reason"]
-    assert set(result["hits"][0]) == {"chapter_id", "paragraph_start", "paragraph_end", "score", "excerpt"}
+    assert set(result["hits"][0]) == {"chapter_id", "chapter_title", "paragraph_start", "paragraph_end", "score", "excerpt"}
 
 
 def test_semantic_search_keyword_fallback_matches_search_text(monkeypatch: Any, tmp_path: Path) -> None:
@@ -859,7 +859,7 @@ def test_find_style_examples_keeps_only_body_paragraphs(monkeypatch: Any, tmp_pa
     monkeypatch.setattr(agent_module, "semantic_search", fake)
     result = agent_module.find_style_examples_tool(cast(Any, SimpleNamespace(deps=deps)), "北衙")
     assert result["mode"] == "semantic"
-    assert result["hits"] == [{"chapter_id": "c1", "paragraph_start": 0, "paragraph_end": 1, "score": .8, "excerpt": "北衙正文"}]
+    assert result["hits"] == [{"chapter_id": "c1", "chapter_title": "", "paragraph_start": 0, "paragraph_end": 1, "score": .8, "excerpt": "北衙正文"}]
 
 
 def test_find_style_examples_filters_by_viewpoint_card(monkeypatch: Any, tmp_path: Path) -> None:
@@ -878,7 +878,7 @@ def test_tools_resolve_contained_excerpt_to_exact_paragraph_and_ignore_title(mon
     monkeypatch.setattr(agent_module, "semantic_search", fake)
     for tool, args in ((agent_module.semantic_search_tool, ("乙丙",)), (agent_module.find_style_examples_tool, ("乙丙",))):
         result = tool(cast(Any, SimpleNamespace(deps=deps)), *args)
-        assert result["hits"] == [{"chapter_id": "c1", "paragraph_start": 1, "paragraph_end": 2, "score": .9, "excerpt": "乙丙"}]
+        assert result["hits"] == [{"chapter_id": "c1", "chapter_title": "", "paragraph_start": 1, "paragraph_end": 2, "score": .9, "excerpt": "乙丙"}]
 
 
 def test_find_style_examples_unavailable_is_empty(monkeypatch: Any, tmp_path: Path) -> None:
@@ -901,8 +901,8 @@ def test_semantic_search_tool_returns_only_chapter_paragraph_hits_and_filters_ch
         ]}
     monkeypatch.setattr(agent_module, "semantic_search", fake_semantic_search)
     result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中", ["c1"])
-    assert set(result["hits"][0]) == {"chapter_id", "paragraph_start", "paragraph_end", "score", "excerpt"}
-    assert result["hits"] == [{"chapter_id": "c1", "paragraph_start": 1, "paragraph_end": 2, "score": 0.9, "excerpt": "命中正文"}]
+    assert set(result["hits"][0]) == {"chapter_id", "chapter_title", "paragraph_start", "paragraph_end", "score", "excerpt"}
+    assert result["hits"] == [{"chapter_id": "c1", "chapter_title": "", "paragraph_start": 1, "paragraph_end": 2, "score": 0.9, "excerpt": "命中正文"}]
 
 
 def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_appending(seeded: Path) -> None:

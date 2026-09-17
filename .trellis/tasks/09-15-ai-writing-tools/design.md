@@ -25,7 +25,7 @@
 
 | 工具 | 参数 | 返回 | 接法 |
 |---|---|---|---|
-| `semantic_search` | `query: str`, `chapter_ids?: list[str]`, `limit?: int` | `mode: semantic\|keyword_fallback\|unavailable\|stale`, hits `{chapter_id, paragraph_start, paragraph_end, score, excerpt}` | 复用 `semantic_search.py`，A1；fallback 复用 `search_text` |
+| `semantic_search` | `query: str`, `chapter_ids?: list[str]`, `limit?: int` | `mode: semantic\|keyword_fallback\|unavailable\|stale`, hits `{chapter_id, paragraph_start, paragraph_end, score, excerpt, chapter_title}`（2026-09-17 补：前端『过程』描述要写章名，工具结果自带，同 `search_text`） | 复用 `semantic_search.py`，A1；fallback 复用 `search_text` |
 | `read_appearances` | `card_id_or_title: str`, `at?: str` | 卡 id/title、按故事时间的 `{chapter_id, position, excerpt, status}` | A2；复用章节正文投影与此刻过滤，B2 别名一起解析 |
 | `check_draft` | `chapter_id`, `draft_text`, `at?: str`, `card_ids?: list[str]` | `issues[]`：kind、目标、说明、证据；不写任何东西 | B1；调用投影、B2 称谓表 |
 | `read_aliases_terms` | `card_id_or_title: str`, `at?: str` | aliases、称谓规则 `{speaker, addressee, form}`、术语说明与来源卡 | B2；A2/B1 共用 |
