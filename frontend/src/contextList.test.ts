@@ -455,6 +455,18 @@ describe("① 写作守则", () => {
     expect(sectionOf(list, "rule").entries).toEqual([]);
     expect(renderContextList(list)).not.toContain("【写作守则");
   });
+
+  it("写作守则 · 送出去的那一节小标题一字不差", () => {
+    /*
+      **这一句是给模型的命令口气，不是一个分类名。** 「全书通用，每一条都要照做」把整段的身份
+      说死：守则是命令，不是又一份可供参考的材料。改弱成「【写作守则】」，屏幕上一个像素都不
+      变、条目也照发——模型那头却可能把它读成参考资料，而谁都不会发现。所以逐字钉住。
+    */
+    const list = buildContextList(ruled, { at: AT_C1 }, "t1");
+    expect(renderContextList(list)).toContain(
+      "【写作守则 —— 全书通用，每一条都要照做】",
+    );
+  });
 });
 
 describe("送出文本", () => {

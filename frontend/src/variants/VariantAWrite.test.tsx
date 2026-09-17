@@ -20,6 +20,8 @@ import { entrySignatures } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { UNSAVED_BEFORE_ASK } from "../agent/CollabThread";
+// 那一栏的说明只有一份：判据照它取，不在测试里另抄一句。
+import { RULES_EXPLANATION } from "../settings/panel";
 import { RETRY_SAVE_ACTION } from "../packages/library";
 import { CARET_CLOSED, CARET_OPEN } from "../ui";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
@@ -1339,6 +1341,106 @@ function titlesIn(sectionTitle: string): string[] {
     .getAllByRole("group")
     .map((node) => node.getAttribute("aria-label") ?? "");
 }
+
+describe("写作守则 · 会话这一头", () => {
+  const RULE_ON = {
+    id: "wr-on",
+    text: "对话多一点，别大段描写心理。",
+    enabled: true,
+    createdAt: "2026-09-15T01:00:00.000Z",
+    updatedAt: "2026-09-15T01:00:00.000Z",
+    sourceChangeItemId: null,
+  };
+  const RULE_OFF = {
+    id: "wr-off",
+    text: "每章结尾留一个钩子。",
+    enabled: true,
+    createdAt: "2026-09-15T02:00:00.000Z",
+    updatedAt: "2026-09-15T02:00:00.000Z",
+    sourceChangeItemId: null,
+  };
+  const ruled: Work = { ...work, writingRules: [RULE_ON, RULE_OFF] };
+
+  /**
+   * 创作页 + 会话探针，**换一本带写作守则的书**。
+   *
+   * 不复用 `openWriteWithSession`：那一个挂的是样例书，而样例书一条守则都没有——守则那一系
+   * 因此不会出现在清单里，这两条问的事就都不存在了。
+   */
+  function openRuled(): { calls: ChangeCall[]; session: () => Session } {
+    const calls = stubChangeList([]);
+    let captured: Session | null = null;
+    function Probe() {
+      captured = useSession();
+      return null;
+    }
+    render(
+      <SessionProvider work={ruled} initialSurface="write">
+        <VariantA />
+        <Probe />
+      </SessionProvider>,
+    );
+    goToChapter("青绫纸");
+    enterLiveThread();
+    return {
+      calls,
+      session: () => {
+        if (captured === null) throw new Error("session missing");
+        return captured;
+      },
+    };
+  }
+
+  it("写作守则 · 在守则页停用一条：下一轮送出去的开场清单里没有它", async () => {
+    /*
+      **端到端，判据落在真的出到线上的那一份上**（`POST /agent/chat` 的
+      `forwardedProps.contextText`），不是清单对象、也不是屏幕。
+
+      `contextList.test.ts` 那几条都是**直接喂一个 `Work`** 给 `buildContextList`，会话那一段
+      整个不在场；守则页那几条问的是界面。中间这一截——「作者在守则页改了，下一轮真的跟着变」
+      ——没有一条测试走过：把 `session.tsx` 里 `planWork` 那个对象里的 `writingRules,` 去掉，
+      清单就永远读载入那一刻那一份，而上面两类测试一条都不会红。这一条补的正是那一截。
+
+      先发一句看基准、再停用、再发一句看变化：只断「改完之后没有它」是不够的——那条守则要是
+      压根没进过清单，这一句照样绿。
+    */
+    const { calls, session } = openRuled();
+
+    const before = await sentContextText(calls);
+    expect(before).toContain(RULE_ON.text);
+    expect(before).toContain(RULE_OFF.text);
+
+    // 守则页那颗「启用」开关调的就是它。
+    await act(async () => {
+      session().updateWritingRule(RULE_OFF.id, { enabled: false });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const after = await sentContextText(calls);
+    expect(after).toContain(RULE_ON.text);
+    expect(after).not.toContain(RULE_OFF.text);
+  });
+
+  it("写作守则 · 上下文卡里「管理」点开的是设置页写作守则那一栏", () => {
+    /*
+      入口落在「上下文」卡里守则那一系的标题旁（§8.1 第 8 条）。**不摊开那张卡**：这颗按钮长在
+      折叠态的摘要行里，`openNextRound()` 一摊开它就不在了。
+
+      两头都断：按得下去（按钮在），而且点开之后**右半边真的是那一栏**——只断「开了个框」的话，
+      落在「模型」那一类上也算过。
+    */
+    openRuled();
+
+    const card = screen.getByRole("region", { name: "上下文" });
+    fireEvent.click(within(card).getByRole("button", { name: "管理写作守则" }));
+
+    const dialog = screen.getByRole("dialog", { name: "项目设置" });
+    expect(
+      within(dialog).getByRole("button", { name: "写作守则" }),
+    ).toHaveAttribute("aria-current", "page");
+    expect(within(dialog).getByText(RULES_EXPLANATION)).toBeInTheDocument();
+  });
+});
 
 describe("上下文清单 · 六区", () => {
   it("lists the six sections in the order they are sent", () => {

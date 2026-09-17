@@ -638,6 +638,84 @@ describe("world page: 别名与称谓", () => {
     // 只带改了的那一格，且空行已经滤掉（后端不收空别名）。
     expect(patch.body).toEqual({ aliases: ["沈大人"] });
   });
+
+  it("别名称谓 · 关系卡改别名：走 PATCH /relations/{id}，请求体逐字段对", async () => {
+    /*
+      两种卡共用同一个 `writeCardAliases`，而它按 `kind` 分岔挑接口。分岔写错（一律发
+      `patchConcept`）是**真会出事**的那一种：关系卡上改的别名会打到设定卡的接口上——要么
+      404，要么更糟，改了另一张同 id 的卡。上一版一条测试都没问过关系卡这一头。
+    */
+    const sent = recording();
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: /打开关系 怀疑 程录事/ }));
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 别名" }));
+    const alias = screen.getByLabelText("别名 1");
+    fireEvent.change(alias, { target: { value: "那桩旧案" } });
+    fireEvent.blur(alias);
+
+    await waitFor(() => expect(toCard(sent, "/relations/rel1")).toHaveLength(1));
+
+    const [patch] = toCard(sent, "/relations/rel1");
+    expect(patch.method).toBe("PATCH");
+    expect(patch.body).toEqual({ aliases: ["那桩旧案"] });
+    // 一笔都不许打到设定卡那条路上去。
+    expect(toCard(sent, "/concepts/")).toEqual([]);
+  });
+
+  it("别名称谓 · 别名打成空白：本地那一行还在，发出去的那份没有它", async () => {
+    /*
+      §4.3：「别名去首尾空白后为空 → 那一行当作删除，不发」。两头都要断：
+
+      - **本地那一行必须还在**。作者清空它多半是在重打，行当场消失连光标都没了；
+      - **发出去的那一份里不能有它**。后端收到空别名是 `CardConstraintError`，整笔失败——
+        连同一起发的那些好行一起。
+    */
+    const sent = recording();
+    openWorld();
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 别名" }));
+    const alias = screen.getByLabelText("别名 1");
+    fireEvent.change(alias, { target: { value: "沈大人" } });
+    fireEvent.blur(alias);
+    await waitFor(() => expect(toCard(sent, "/concepts/k1")).toHaveLength(1));
+
+    // 清成全是空白。
+    fireEvent.change(screen.getByLabelText("别名 1"), { target: { value: "   " } });
+    fireEvent.blur(screen.getByLabelText("别名 1"));
+    await waitFor(() => expect(toCard(sent, "/concepts/k1")).toHaveLength(2));
+
+    // 屏幕上那一行还在，作者接着打就是了。
+    expect(screen.getByLabelText("别名 1")).toHaveValue("   ");
+    // 出到线上的那一份里没有它。
+    expect(toCard(sent, "/concepts/k1")[1].body).toEqual({ aliases: [] });
+  });
+
+  it("别名称谓 · 说话人没挑：屏幕上写「任何人」，发出去的是 null", async () => {
+    /*
+      `null` 的意思是「不限这一头」（§8.1 第 4 条），屏幕上得有个名字，不能是一片空白——
+      空白会被读成「这里还没填完」。而**出到线上的那一份必须仍然是 `null`**：把屏幕上那三个
+      字当值发出去，后端拿「任何人」当 concept id 去查，整笔写入当场失败。
+    */
+    const sent = recording();
+    openWorld();
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
+    expect(screen.getByLabelText("第 1 条称谓的说话人")).toHaveTextContent("任何人");
+    expect(screen.getByLabelText("第 1 条称谓的被称呼人")).toHaveTextContent("任何人");
+
+    // 称呼填上才发得出去（空的那一笔整笔不发）。
+    const form = screen.getByLabelText("第 1 条称谓的称呼");
+    fireEvent.change(form, { target: { value: "沈大人" } });
+    fireEvent.blur(form);
+    await waitFor(() => expect(toCard(sent, "/concepts/k1")).toHaveLength(1));
+
+    expect(toCard(sent, "/concepts/k1")[0].body).toEqual({
+      addressForms: [
+        { speakerCardId: null, addresseeCardId: null, form: "沈大人", note: "" },
+      ],
+    });
+  });
 });
 
 describe("world page: the 此刻 view", () => {
