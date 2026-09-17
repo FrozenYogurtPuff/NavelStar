@@ -51,6 +51,8 @@ type LiveTarget =
   | { kind: "planNode"; itemId: string; nodeId: string; pathBefore: string[]; pathAfter: string[]; change: NodeChange };
 ```
 
+> **2026-09-18 CONTROL：这七支不够，也多了一支。** 现在协作栏能出 29 类提议（`research/l0-frontend-baseline.md` §1）：缺节拍自己那六类（id + 正文里的 UTF-16 偏移，不是 `TextAnchor`）、资料卡（`materialId`）、写作守则（`ruleId`，在设置框里）、关系卡（两端概念卡 id + 关系 id）、拆 / 合四类的前后结构（`preview.before` / `after`）；`outlineNode` 那一支**没有任何提议会改纲目**，删掉（大纲页只画章行的影子）。逐类落点与要补的支见 `implement.md` §2、§4。
+
 `TextAnchor` 必须由 proposal 的章节 / 节拍身份与稳定上下文构成，不能只保存屏幕 index；在定位失败时不渲染假 diff，回退为侧栏提示「找不到这一处」。所有目标带 `itemId`，所有可点击 diff 片段带 `data-change-item-id`，点击后通过宿主回调定位协作轮和提议卡。
 
 结构目标只描述候选层，不写入 `planWork`。`cardVersion` 的显示必须调用 `model.project()` / `versionAt` 的现有投影，不在 live 中复制投影算法。
@@ -77,7 +79,7 @@ type LiveTarget =
 
 ### 4.3 节拍
 
-节拍与正文共用章节文本时，沿用正文 diff，并保留节拍边界线；节拍范围能唯一重映射才显示局部 diff。范围漂移、跨段或无法唯一映射时显示“原节拍 / 修改后节拍”上下对照，并把整处标为不可直接定位。节拍编辑、拖选、分割、合并全部锁定。作者定稿：live mode 本期不做节拍独立提议；节拍跟着正文改动显示。节拍单独提议挪到 AI 工具提案 E2「章节与节拍的提议」另案。
+节拍与正文共用章节文本时，沿用正文 diff，并保留节拍边界线；节拍范围能唯一重映射才显示局部 diff。范围漂移、跨段或无法唯一映射时显示“原节拍 / 修改后节拍”上下对照，并把整处标为不可直接定位。节拍编辑、拖选、分割、合并全部锁定。~~作者定稿：live mode 本期不做节拍独立提议；节拍跟着正文改动显示。节拍单独提议挪到 AI 工具提案 E2「章节与节拍的提议」另案。~~ **2026-09-18 作废**：E2 已交（节拍有了新添 / 删 / 挪 / 改范围 / 拆 / 合六类独立提议），作者补定「节拍界面也要画」（`prd.md`「作者补定（2026-09-17，开工时）」）。节拍既跟着正文改动显示，也画节拍自己那六类的 diff。
 
 ### 4.4 章纲 / 卷纲
 
