@@ -213,6 +213,21 @@ describe("live mode · 作者应用 / 放弃了这一条", () => {
     expect(liveUnseenCount(state)).toBe(0);
   });
 
+  it("作者一处理掉当前这一条，下一条立刻亮，不等满 5 秒", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      // 作者在侧栏直接把 a 应用 / 放弃了——才第 1 秒，停留远没满。
+      { kind: "settled", itemId: "a", now: t0 + 1000 },
+    ]);
+
+    // 变异点：让最短停留连已处理的这一处也拦（`advance` 里 `current` 不再问
+    // `settled`，或者 `liveShowing` 对已处理的照样返回它），b 就要等到 t0+5000。
+    // 屏幕上那时停着一处作者已经处理完、什么也没有的地方。
+    expect(revealed(effects)).toEqual(["a", "b"]);
+    expect(liveShowing(state)?.itemId).toBe("b");
+  });
+
   it("处理完最后一条就回普通模式", () => {
     const { state } = drive([
       proposed("a", t0),
@@ -277,6 +292,25 @@ describe("live mode · 作者自己点了前进 / 后退", () => {
     ]);
 
     expect(liveShowing(state)?.itemId).toBe("c");
+  });
+
+  it("下一轮只放开自动跳，不清队列：没看过的那些还排在原处", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      // 作者按了一下后退（已经在队首，没地方去），本轮就归他了。
+      { kind: "stepped", delta: -1, now: t0 + 100 },
+      proposed("b", t0 + 200),
+      proposed("c", t0 + 300),
+      { kind: "round", now: t0 + 400 },
+      { kind: "tick", now: t0 + 10_000 },
+      { kind: "tick", now: t0 + 20_000 },
+    ]);
+
+    // 变异点：`round` 那一支换成 liveInit(state.enabled)（等于清空），b、c 就再也
+    // 不会亮——而侧栏里它们还待处理着，等于从作者眼前悄悄拿走了两条提议。
+    expect(state.queue.map((item) => item.itemId)).toEqual(["a", "b", "c"]);
+    expect(revealed(effects)).toEqual(["a", "b", "c"]);
+    expect(liveUnseenCount(state)).toBe(0);
   });
 
   it("下一轮开始恢复自动跳", () => {

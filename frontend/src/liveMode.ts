@@ -250,11 +250,14 @@ export function liveReduce<T>(
     case "settled": {
       const at = indexOfItem(state.queue, event.itemId);
       if (at < 0 || state.queue[at].settled) return { state, effects };
+      // `showing` 是作者停在第几条这个光标，**不动**：它被处理掉了不等于作者回到
+      // 了队首。不然「应用当前这一条，再点前进」会跳回第一条去，而不是下一条。
+      // 这一条还画不画、锁不锁、拦不拦下一条，全由 `settled` 经 `liveShowing` 说了
+      // 算：同一个判据只存这一处，不在这里再置一次光标当第二道闸——两道等价的闸门
+      // 谁都以为对方守着，拆掉一道时测试还是绿的。
       const marked: LiveState<T> = {
         ...state,
         queue: replaceAt(state.queue, at, { ...state.queue[at], settled: true }),
-        // 作者已经处理完这一条了，最短停留没有再拦下一条的理由。
-        showing: at === state.showing ? -1 : state.showing,
       };
       return { state: advance(marked, event.now, effects), effects };
     }
@@ -264,9 +267,14 @@ export function liveReduce<T>(
   }
 }
 
-/** 三态：由队列和「正在亮的是第几条」算出来，不另存一份。 */
+/**
+ * 三态：由队列和「正在亮的是第几条」算出来，不另存一份。
+ *
+ * 光标停在一条已经应用 / 放弃掉的提议上时，屏幕上没有 diff 可画——它已经没有
+ * 「改动前 / 改动后」两版了——所以不算 showing，作品也跟着解锁。
+ */
 export function liveKind<T>(state: LiveState<T>): LiveKind {
-  if (state.showing >= 0) return "showing";
+  if (liveShowing(state)) return "showing";
   if (state.enabled && firstUnseen(state.queue) >= 0) return "waiting";
   return "ordinary";
 }
@@ -276,8 +284,12 @@ export function liveIsLocked<T>(state: LiveState<T>): boolean {
   return liveKind(state) === "showing";
 }
 
+/** 正画着的那一条；光标落在已处理的那条上时没有东西可画。 */
 export function liveShowing<T>(state: LiveState<T>): LiveQueued<T> | null {
-  return state.showing >= 0 ? state.queue[state.showing] : null;
+  const at = state.showing;
+  if (at < 0) return null;
+  const item = state.queue[at];
+  return item.settled ? null : item;
 }
 
 /** 胶囊上那句「还有 N 处没看」。 */
@@ -306,8 +318,10 @@ function advance<T>(
   if (!state.enabled || state.manual) return state;
   const next = firstUnseen(state.queue);
   if (next < 0) return state;
-  const current = state.showing >= 0 ? state.queue[state.showing] : null;
-  if (current && !current.settled) {
+  // 「正在看的那一处」走 `liveShowing`：光标落在已经应用 / 放弃掉的那条上时它是
+  // null，最短停留也就不再拦下一条——作者已经处理完了，没有理由让他再等满 5 秒。
+  const current = liveShowing(state);
+  if (current) {
     const until = state.shownAt + LIVE_MIN_DWELL_MS;
     if (now < until) {
       effects.push({ kind: "wake", atMs: until });
@@ -327,6 +341,10 @@ function reveal<T>(
   const queue = replaceAt(state.queue, index, {
     ...item,
     // 回头再看一遍不改「第一次看到」那个时刻：它是「没看过」的判据，不是滚动位置。
+    //
+    // 但别把这一句当守卫：今天「没看过」只看它非空，改成 `revealedAt: now` 从外面
+    // 一点都看不出来（CONTROL 2026-09-18 拆过这一刀，32 条全绿）。哪天有人按
+    // `revealedAt` 排序或者算「看了多久」，才轮得到它，那时要连测试一起补。
     revealedAt: item.revealedAt ?? now,
   });
   effects.push({ kind: "reveal", itemId: item.itemId, target: item.target });
