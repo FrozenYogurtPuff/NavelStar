@@ -5071,28 +5071,111 @@ describe("「上下文」卡（B9-2）", () => {
     expect(toggle()).toHaveAttribute("aria-expanded", "true");
   });
 
-  it("排在所有记录最前", () => {
+  it("钉在抬头下面、不随对话滚：不在对话那个滚动区里，排在抬头之后、对话之前", () => {
     stubChangeList([]);
     openWrite();
 
-    // 作者第 4 条：「整个条移动到所有记录最前」。~~原来排在对话后面~~（B8-4 起是正在说的那一条最后一张卡）。
-    const scroll = card().closest("[data-collab-scroll]");
-    if (scroll === null) throw new Error("卡不在协作那一格的滚动区里");
+    /*
+      作者 2026-09-17：「上下文·X项的部分和顶栏一起float，容器最高可占整个侧栏的50%（展开时），留剩下50%
+      给协作内容部分。」
 
-    // 判据钉的是**排在这一格里所有东西之前**：卡就在内容容器的第一格里。挪回对话后面就红。
-    const content = scroll.firstElementChild;
-    if (content === null) throw new Error("协作那一格是空的");
-    expect(content.firstElementChild).toContainElement(card());
+      ~~「整个条移动到所有记录最前」（作者第二轮验收第 4 条）：卡在**对话那个滚动区**的内容容器第一格里~~、
+      ~~再往前排在对话后面（B8-4）~~ —— 两种写法都跟着对话滚，读到第三轮卡就滚出屏幕了。这一条现在钉的是
+      「卡离开了那个滚动区」：谁把它挪回去，这里当场红。
+    */
+    expect(card().closest('[data-collab-scroll="live"]')).toBeNull();
 
-    // 对话那一片渲染出来了，就再钉一次先后（4 = DOCUMENT_POSITION_FOLLOWING：前者在后者之前）。
-    // 这一格在有些桩下整片不挂，所以它不在不算这一条失败——上面那条判据不依赖它。
-    const transcript = screen.queryByTestId("collab-thread");
-    if (transcript !== null) {
-      expect(card().compareDocumentPosition(transcript) & 4).toBeTruthy();
+    // 仍在正在说的那一条这一片里（目录里没有它，那一条由 `collab-history.test.tsx` 钉）。
+    const view = document.querySelector<HTMLElement>('[data-collab-view="live"]');
+    if (view === null) throw new Error("协作那一格不在");
+    expect(view).toContainElement(card());
+
+    // 抬头 → 卡 → 对话，按这个次序（4 = DOCUMENT_POSITION_FOLLOWING：前者在后者之前）。
+    const header = view.querySelector("header");
+    const talk = view.querySelector('[data-collab-scroll="live"]');
+    if (header === null || talk === null) throw new Error("抬头或对话那一片不在");
+    expect(header.compareDocumentPosition(card()) & 4).toBeTruthy();
+    expect(card().compareDocumentPosition(talk) & 4).toBeTruthy();
+  });
+
+  it("卡装在自己那一格里：最高占协作这一格的一半，超出的在里面自己滚", () => {
+    stubChangeList([]);
+    openWrite();
+
+    /*
+      jsdom 不排版，一切矩形都是 0——**量不出「一半」**。所以这一条钉的是那一格上的**声明**；真浏览器里
+      那一半是不是真的生效，由 CONTROL 在副本上量（`design.md` §13.4）。写法在这里钉死：谁把上限或者
+      「自己滚」去掉，这一条红。
+    */
+    const dock = card().closest<HTMLElement>("[data-context-dock]");
+    if (dock === null) throw new Error("卡不在自己那一格里");
+    expect(dock.className).toContain("max-h-[50%]");
+    expect(dock.className).toContain("overflow-y-auto");
+
+    /*
+      上限量的是**协作这一格**：`max-h-[50%]` 的百分比要有确定高度的祖先才算数，所以这一格必须就挂在
+      `[data-collab-view="live"]` 底下（那一层是 `flex min-h-0 flex-1 flex-col`，高度由 flex 定死）。
+      世界观页上那一页自己几段在这一格上面，卡跟着只占这一格的一半，不按整条侧栏算。
+    */
+    expect(dock.parentElement?.dataset.collabView).toBe("live");
+
+    // 上限**折叠、展开两种状态都生效**（CONTROL 2026-09-17 定的默认）：两种状态下卡都在这同一格里。
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "true");
+    expect(card().closest("[data-context-dock]")).toBe(dock);
+    fireEvent.click(toggle());
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    expect(card().closest("[data-context-dock]")).toBe(dock);
+  });
+
+  it("折叠态的名字列全：那一行写着几条就有几颗，一处截断都没有", () => {
+    stubChangeList([]);
+    openWrite();
+
+    const lines = [...card().querySelectorAll<HTMLElement>("[data-context-summary]")];
+    expect(lines.length).toBeGreaterThan(0);
+
+    /*
+      作者 2026-09-17：「上下文·X项折叠的时候，也应该显示完整的条目名，如关联设定与关系（5条）：后面应该
+      有完整的五条名字，不能只写两三条就……。」
+
+      所以逐系对数：那一行写着几条，就得有几颗名字按钮。「管理」不是名字，按 `aria-label` 认（名字那几颗
+      是「在上下文里查看 X」，理由写在产品那一侧）。
+    */
+    const names = (line: HTMLElement) =>
+      within(line)
+        .getAllByRole("button")
+        .filter((one) => (one.getAttribute("aria-label") ?? "").startsWith("在上下文里查看"));
+    let total = 0;
+    for (const line of lines) {
+      const match = /（(\d+) 条）/.exec(line.textContent ?? "");
+      if (match === null) throw new Error(`摘要那一行没写条数：${line.textContent}`);
+      expect(names(line)).toHaveLength(Number(match[1]));
+      total += Number(match[1]);
+    }
+    // 摘要里的名字合起来正是卡上那个 N：一条都没漏。
+    expect(total).toBe(count());
+    // 而且真有一系不止一两条——不然上面几句在这本样例书上问不出「不能只写两三条」。
+    expect(Math.max(...lines.map((line) => names(line).length))).toBeGreaterThanOrEqual(3);
+
+    /*
+      **一处截断都不许有**：`truncate`（`overflow:hidden` + `text-overflow:ellipsis` + `white-space:nowrap`）
+      正是作者看到的那一幕——后面几条被一行省略号吞掉。jsdom 不排版，看不见省略号，所以这里查的是类名：
+      摘要那几行、以及它们在卡里的外层，一层都不许带。
+    */
+    const truncating = /\btruncate\b|\bline-clamp-|\btext-ellipsis\b|\bwhitespace-nowrap\b|\boverflow-hidden\b/;
+    for (const line of lines) {
+      for (
+        let node: HTMLElement | null = line;
+        node !== null && node !== card().parentElement;
+        node = node.parentElement
+      ) {
+        expect(node.className).not.toMatch(truncating);
+      }
     }
   });
 
-  it("点折叠态里的条目：摊开，并且滚到那一条（滚的只有协作那一格自己）", () => {
+  it("点折叠态里的条目：摊开，并且滚到那一条（滚的只有卡自己那一格，对话那一片不动）", () => {
     stubChangeList([]);
     openWrite();
 
@@ -5105,8 +5188,16 @@ describe("「上下文」卡（B9-2）", () => {
       jsdom 不排版，一切矩形都是 0——**不装尺寸就量不出落点，判据会退化成「点了没报错」**。
       所以先把这一条路上的两个数装上：容器顶 100、原本已经滚到 500；目标行顶 700（下面在它
       挂上来的那一刻装）。落点按 `scrollRowIntoPane` 的算法：行顶 - 容器顶 + 原 scrollTop - 10。
+
+      ~~这里的「容器」是对话那个滚动区~~——作者 2026-09-17 把卡钉到了抬头下面，`scrollRowIntoPane`
+      找到的最近那个 `[data-collab-scroll]` 现在是**卡自己那一格**。先钉住这一点，再钉对话那一片
+      的位置一动不动（作者正在读的那几轮不许被这一下拽走）。
     */
     const pane = card().closest("[data-collab-scroll]") as HTMLElement;
+    expect(pane.dataset.collabScroll).toBe("context");
+    const talk = document.querySelector<HTMLElement>('[data-collab-scroll="live"]');
+    if (talk === null) throw new Error("对话那一片不在");
+    talk.scrollTop = 123;
     let scrollTop = 500;
     Object.defineProperty(pane, "scrollTop", {
       configurable: true,
@@ -5132,6 +5223,8 @@ describe("「上下文」卡（B9-2）", () => {
       const rows = [...card().querySelectorAll<HTMLElement>("[data-context-entry]")];
       expect(rows.some((row) => within(row).queryByText(wanted) !== null)).toBe(true);
       expect(scrollTop).toBe(700 - 100 + 500 - LANDING_MARGIN);
+      // 对话那一片一动不动。
+      expect(talk.scrollTop).toBe(123);
     } finally {
       HTMLElement.prototype.getBoundingClientRect = rect;
     }

@@ -174,6 +174,15 @@ function live() {
   if (pane === null) throw new Error("正在说的那一条的滚动区不在");
   return pane;
 }
+/**
+ * 正在说的那一条**整片**：抬头、「上下文」卡、对话都在里面。卡 2026-09-17 起钉在抬头下面
+ * （`CollabPane` 的 `nextRound`），不在 `live()` 那个滚动区里了，所以找它要用这一层。
+ */
+function livePane() {
+  const pane = sidebar().querySelector<HTMLElement>('[data-collab-view="live"]');
+  if (pane === null) throw new Error("正在说的那一条不在");
+  return pane;
+}
 const newThreadButton = () => within(sidebar()).getByRole("button", { name: "＋ 新对话" });
 /*
   ~~`readOnly()`：摊开的那一片只读区~~——只读这一层 2026-09-16 删了（作者「去掉吧」）。目录里点
@@ -637,7 +646,8 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     await ask("先说一句，这条对话才建得起来。");
     // ~~「正在参考」折起来照旧卸掉~~——B8-4 起侧栏里没有「正在参考」那一段了（D64），它是正在说的那一条最后那张卡。
     expect(within(sidebar()).queryByRole("button", { name: /^正在参考/ })).toBeNull();
-    const card = within(live()).getByRole("region", { name: "上下文" });
+    // ~~`within(live())`~~：卡 2026-09-17 起不在对话那个滚动区里，钉在抬头下面（整片还是这一片）。
+    const card = within(livePane()).getByRole("region", { name: "上下文" });
 
     fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
     expect(card).not.toBeVisible();

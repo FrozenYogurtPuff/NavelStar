@@ -217,6 +217,38 @@ function live() {
   return pane;
 }
 
+/**
+ * 正在说的那一条**整片**：抬头、「上下文」卡、对话都在这一片里。
+ *
+ * 卡 2026-09-17 起钉在抬头下面、不随对话滚（作者：「上下文·X项的部分和顶栏一起float」，`CollabPane` 的
+ * `nextRound`），所以它**不在** `live()` 那个滚动区里了；问「卡在不在眼前」要用这一层。
+ */
+function livePane() {
+  const pane = sidebar().querySelector<HTMLElement>('[data-collab-view="live"]');
+  if (pane === null) throw new Error("正在说的那一条不在");
+  return pane;
+}
+
+/** 「上下文」卡自己那一格（抬头正下方那一格，最高占协作这一格的一半，超出的在它里面滚）。 */
+function contextDock() {
+  const dock = sidebar().querySelector<HTMLElement>('[data-collab-scroll="context"]');
+  if (dock === null) throw new Error("「上下文」卡那一格不在");
+  return dock;
+}
+
+/**
+ * jsdom 不认 Tailwind 的类名：照类名把带 `overflow-y-auto` 的那几层写成真的 `overflow`
+ * （`scrollPaneOf` 读的就是算出来的那个值）。
+ *
+ * **照类名写、不写死某一层**：直接给某一格塞 `style.overflowY = "auto"`，等于把「那一格是不是滚动区」这件事
+ * 从产品代码手里接管过来——谁把 `overflow-y-auto` 去掉，判据照样绿。照类名镜像，才咬得住。
+ */
+function mirrorScrollStyles(root: HTMLElement) {
+  for (const node of [root, ...root.querySelectorAll<HTMLElement>("*")]) {
+    if (node.className.includes("overflow-y-auto")) node.style.overflowY = "auto";
+  }
+}
+
 /** 眼前是正在说的那一条：目录不在，它的滚动区看得见。 */
 function expectLive() {
   expect(within(sidebar()).queryByRole("group", { name: "筛选" })).toBeNull();
@@ -1498,7 +1530,7 @@ describe("空对话（⑤-3d）", () => {
     fireEvent.click(newThreadInIndex());
 
     expect(composer()).toBeVisible();
-    expect(within(live()).getByRole("region", { name: "上下文" })).toBeVisible();
+    expect(within(livePane()).getByRole("region", { name: "上下文" })).toBeVisible();
     // 在这个界面里再点一次「＋ 新对话」什么都不发生（作者原话）——它本来就是空的，按不下去。
     expect(within(sidebar()).getByRole("button", { name: "＋ 新对话" })).toBeDisabled();
   });
@@ -1520,7 +1552,7 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     await waitFor(() => expect(composer()).toBeInTheDocument());
     // ⑤-3c：开页停在目录，这张卡跟着正在说的那一条藏着——先进去，这一条问的是「卡跟着哪一片走」。
     enterLiveThread();
-    expect(within(live()).getByRole("region", { name: "上下文" })).toBeVisible();
+    expect(within(livePane()).getByRole("region", { name: "上下文" })).toBeVisible();
 
     await openHistory();
     expect(within(sidebar()).queryByRole("region", { name: "上下文" })).toBeNull();
@@ -1528,26 +1560,33 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     // ~~点一行进只读那一条，那里也没有它~~——只读没了（2026-09-16）。点一行进的是**那条对话**，
     // 它就是正在说的那一条，所以卡**该在**：反过来钉住这一点，免得哪天把它连着目录一起藏掉。
     await enterThread(/入司这一场再紧一点/, "把点卯那两句并了。");
-    expect(within(live()).getByRole("region", { name: "上下文" })).toBeVisible();
+    expect(within(livePane()).getByRole("region", { name: "上下文" })).toBeVisible();
   });
 
-  it("摊开着往下读过了头再收起：卡顶端放回可视区顶端下方 10px（D59）", async () => {
+  it("摊开着往下读过了头再收起：卡顶端放回可视区顶端下方 10px（D59）；对话那一片的位置不动", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
     await waitFor(() => expect(composer()).toBeInTheDocument());
     // ⑤-3c：开页停在目录，先进正在说的那一条（这一条量的是卡收起时的落点）。
     enterLiveThread();
-    const pane = live();
-    // jsdom 不认 Tailwind 的类名，`scrollPaneOf` 按算出来的 overflow 找滚动区。
-    pane.style.overflowY = "auto";
-    const card = within(pane).getByRole("region", { name: "上下文" });
+    /*
+      ~~`const pane = live(); pane.style.overflowY = "auto";`：卡在对话那个滚动区里，D59 回位滚的就是它~~
+      ——作者 2026-09-17 把卡钉到了抬头下面（`CollabPane` 的 `nextRound`），回位滚的是**卡自己那一格**。
+      两件事一起钉：卡那一格落到 D59 的位置，**对话那一片一动不动**（作者正在读的那几轮不许被这一下拽走）。
+    */
+    mirrorScrollStyles(sidebar());
+    const talk = live();
+    const dock = contextDock();
+    const card = within(dock).getByRole("region", { name: "上下文" });
     const toggle = within(card).getByRole("button", { name: /^上下文/ });
     fireEvent.click(toggle);
     // 摊开之后往下读：卡顶端在内容里 200，滚到 900，卡顶端已经在可视区上面 700。
-    pane.scrollTop = 900;
+    dock.scrollTop = 900;
+    // 对话那一片自己也停在某处，收起这一下不许动它。
+    talk.scrollTop = 250;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
-      const top = this === card ? 200 - pane.scrollTop : 0;
+      const top = this === card ? 200 - dock.scrollTop : 0;
       return { top, bottom: top, left: 0, right: 0, width: 0, height: 0, x: 0, y: top, toJSON: () => ({}) } as DOMRect;
     });
 
@@ -1555,6 +1594,7 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
 
     expect(toggle).toHaveAttribute("aria-expanded", "false");
     // 900 −（0 + 10 −（−700））= 190：卡顶端落在可视区顶端下方 10px。
-    expect(pane.scrollTop).toBe(190);
+    expect(dock.scrollTop).toBe(190);
+    expect(talk.scrollTop).toBe(250);
   });
 });

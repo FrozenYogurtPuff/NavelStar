@@ -2767,7 +2767,10 @@ export function CollabBody() {
  *
  * - **上半段**：按 `contextSections` 的固定顺序，每一系一行「{系名}（N 条）：标题、标题…」。只列有条目的系；数的是
  *   **真的会发出去**的那些（同 `sendableCount` 的口径，和标题上那个 N 是同一把尺）。每个标题是一颗按钮：点它摊开
- *   整张卡，并滚到那一条。放不下由 CSS 收成省略号。
+ *   整张卡，并滚到那一条。**名字一个不少地列出来**，放不下就换行：作者 2026-09-17「上下文·X项折叠的时候，也应该
+ *   显示完整的条目名，如关联设定与关系（5条）：后面应该有完整的五条名字，不能只写两三条就……。」
+ *   ~~放不下由 CSS 收成省略号~~——那正是作者看到的「只写两三条」：一行 `truncate` 把后面几条全吞了。
+ *   一个名字尽量不从中间断开（`inline-block`：整颗挪到下一行），只有它自己比一行还宽时才在它里面断（`break-words`）。
  * - **下半段**：和上一轮比**变了的那几条**，画成摊开后的完整卡片（`ContextRow` 原样，能勾能改）。没有变化、或者
  *   判不出基准时，这一段不存在。
  *
@@ -2778,7 +2781,9 @@ export function CollabBody() {
  * 摊开：就是原来「正在参考」那一格（`ContextPanel` 原样），能改的照旧能改；发出去的仍然就是这一份（`CollabTab` 头上
  * 「作者确认的就是送出的」那一段照旧）。收起走 D59（`useFoldAnchor`）。
  *
- * 排在**所有记录最前**（`CollabPane`）；只挂在正在说的那一条里：目录、只读那一条里没有；不进导航条。换章不收回去
+ * ~~排在**所有记录最前**（`CollabPane`）~~——作者 2026-09-17 要它「和顶栏一起 float」，现在**钉在抬头下面、不随对话滚**，
+ * 最高占协作那一格的一半，超出的在卡自己那一格里滚（怎么排、为什么，写在 `CollabPane` 的 `nextRound` 上）。
+ * 只挂在正在说的那一条里：目录、只读那一条里没有；不进导航条。换章不收回去
  * （卡挂在协作这一格上，不跟着按 `threadId` 重挂的 `CollabThread` 走）。
  */
 function NextRoundCard({
@@ -2848,7 +2853,9 @@ function NextRoundCard({
               // 一系一个落点：判据按它取那一行。按文字取会连外面那一层容器一起命中（它的
               // `textContent` 也以这一行开头），按行号取会随清单重算而变。
               data-context-summary={summary.id}
-              className="truncate text-[11px] leading-5 text-[#8c7860]"
+              // ~~`truncate`~~：那一行放不下就收成省略号，正是作者 2026-09-17 说的「不能只写两三条就……」。
+              // 现在名字列全、放不下换行（这一行、以及它在卡里的外层都不许再带任何一种截断）。
+              className="text-[11px] leading-5 text-[#8c7860]"
             >
               {summary.title}（{summary.entries.length} 条）
               {summary.id === "rule" && (
@@ -2884,7 +2891,9 @@ function NextRoundCard({
                       setOpen(true);
                       setRevealing(entry.id);
                     }}
-                    className="text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
+                    // `inline-block`：一个名字整颗挪到下一行，不从中间断开；`max-w-full` + `break-words` 只管
+                    // 它自己比一行还宽那一种（那时候不断就横着溢出去了）。
+                    className="inline-block max-w-full break-words text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
                   >
                     {entry.title}
                   </button>

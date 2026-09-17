@@ -10,7 +10,8 @@ import { ComposerSlotProvider, useComposerSlot } from "./composerSlot";
  *
  * 两种视图（~~三种~~ —— 作者 2026-09-16「去掉吧」，只读那一层整层拿掉）：
  *
- * - **正在说的那一条**（平时停在这里）：抬头「‹ 历史 · 章名 / 第一句 · ＋ 新对话」不随对话滚，对话在自己的滚动区里。
+ * - **正在说的那一条**（平时停在这里）：抬头「‹ 历史 · 章名 / 第一句 · ＋ 新对话」和它下面的「上下文」卡不随对话滚
+ *   （作者 2026-09-17，见 `nextRound`），对话在自己的滚动区里。
  * - **目录**：由 `CollabHistory` 画（抬头、滚动区都在它那边）。目录里点一行就是**进那条对话**，不再有只读那一片。
  *
  * **正在说的那一条一直挂着**（作者 2026-09-11：runtime、正在跑的那一轮、还没落库的轮次不能丢），看目录时
@@ -99,8 +100,13 @@ export function CollabPane({
   liveThreadId: string | null;
   landing: LiveLanding | null;
   /**
-   * 正在说的那一条最后那张「下一轮」卡（B8-4，D64）：排在对话后面、同一个滚动区里，跟着正在说的那一条藏（目录、只读那一条
+   * 「上下文」卡（B9-2）~~「下一轮」卡（B8-4，D64）~~：**钉在抬头下面、不随对话滚**，跟着正在说的那一条藏（目录、只读那一条
    * 里没有它），不进导航条（导航条只数 `CollabThread` 里的轮次）。
+   *
+   * ~~排在对话后面、同一个滚动区里~~（B8-4）、~~排在所有记录最前，仍在对话那个滚动区里~~（B9-2，`0e40c5b`）——
+   * 两种写法都是「跟着对话一起滚」：读到第三轮，卡就滚出屏幕了。作者 2026-09-17：「上下文·X项的部分和顶栏一起
+   * float，容器最高可占整个侧栏的50%（展开时），留剩下50%给协作内容部分。」所以它现在和抬头一样不动，装在自己
+   * 那一格里（`data-collab-scroll="context"`），高过一半就在自己里面滚。
    *
    * 挂在这一格上、不挂进 `CollabThread`：那一格按 `threadId` 重挂，还要等认出是哪一条、停用时对话那一片干脆不挂——卡要是
    * 跟着它，换章时会自己收回去、开页那一刻还不在。
@@ -226,6 +232,30 @@ export function CollabPane({
             ＋ 新对话
           </button>
         </header>
+        {/*
+          「上下文」卡：和抬头一样**不随对话滚**（作者 2026-09-17：「上下文·X项的部分和顶栏一起 float，容器最高可占
+          整个侧栏的50%（展开时），留剩下50%给协作内容部分」）。
+
+          - **最高一半**：`max-h-[50%]` 量的是这一片（`data-collab-view="live"`）的高度，也就是**协作这一格**——创作页、
+            故事计划页上它就是整条侧栏；世界观页上那一页自己那几段在上面，这一格只占剩下的（`UnifiedSidebar` 的
+            `pane`），卡跟着只占这一格的一半，不会把那一页挤没。百分比要有确定高度的祖先才算数，这条链上每一层都是
+            `flex min-h-0 flex-1 flex-col`（`VariantA` 根上 `h-full` 起，到 `UnifiedSidebar` 的 `pane` 那一格），所以
+            真浏览器里这一半是真的。
+          - **折叠、展开都管**（CONTROL 2026-09-17 定的默认）：折叠态要列全所有条目名，再加上「变了的那几条」的完整
+            卡片，一样长得起来；够不到一半时两种状态都看不出区别。
+          - 超出的部分**在这一格里自己滚**（`data-collab-scroll="context"`）：点折叠态里的名字滚的是它
+            （`scrollRowIntoPane` 找最近的 `[data-collab-scroll]`），收起回位滚的也是它（`useFoldAnchor` 找最近的可滚
+            祖先），两条路都不碰对话那一片的位置。
+        */}
+        {nextRound !== undefined && (
+          <div
+            data-collab-scroll="context"
+            data-context-dock
+            className="max-h-[50%] shrink-0 overflow-y-auto border-b border-[#e6ddd2] px-3 py-3"
+          >
+            {nextRound}
+          </div>
+        )}
         <div
           ref={liveRef}
           data-collab-scroll="live"
@@ -237,10 +267,11 @@ export function CollabPane({
           {/* 包一层给 `ResizeObserver` 盯：对话那一片长高长矮，滚动区自己的框不变（见 `chase`）。 */}
           <div ref={contentRef}>
             {/*
-              「上下文」卡排在**所有记录最前**（B9-2，作者第二轮验收第 4 条：「整个条移动到所有
-              记录最前」）。~~原来排在对话后面~~——B8-4 起它是「正在说的那一条」最后一张卡。
+              ~~「上下文」卡排在**所有记录最前**（B9-2，作者第二轮验收第 4 条：「整个条移动到所有
+              记录最前」）~~、~~再往前排在对话后面（B8-4 起是「正在说的那一条」最后一张卡）~~——
+              两种都跟着对话滚。作者 2026-09-17 要它「和顶栏一起 float」，卡搬去了抬头下面那一格
+              （见上面 `data-collab-scroll="context"` 那一段），这个滚动区里现在只有对话。
             */}
-            {nextRound !== undefined && <div className="mb-3">{nextRound}</div>}
             <ComposerSlotProvider slot={outerSlot ?? paneSlot} floating={outerSlot !== null}>
               {live}
             </ComposerSlotProvider>
