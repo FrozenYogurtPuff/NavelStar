@@ -3191,7 +3191,15 @@ function NextRoundCard({
               // 现在名字列全、放不下换行（这一行、以及它在卡里的外层都不许再带任何一种截断）。
               className="text-[11px] leading-5 text-[#8c7860]"
             >
-              {summary.title}（{summary.entries.length} 条）
+              {/*
+                作者 2026-09-18：「上下文中，当前选区、关联正文等这些表题应该加重颜色，与后面的内容有区分度」。
+                所以「{系名}（N 条）：」比后面的名字深一档、字重加一档——深的那一档取的是这张卡抬头「上下文 · N 项」
+                那个颜色（`#5b5047`），不另造一个；后面的名字照旧 `#7a6a57`。
+                「管理」不在这一段里：它是一颗按钮，颜色照它自己的（作者说的是表题，不是按钮）。
+              */}
+              <span data-context-summary-label="" className="font-medium text-[#5b5047]">
+                {summary.title}（{summary.entries.length} 条）
+              </span>
               {summary.id === "rule" && (
                 <>
                   {" "}
@@ -3206,7 +3214,8 @@ function NextRoundCard({
                   </button>
                 </>
               )}
-              ：
+              {/* 冒号跟着表题深，不跟着名字浅：它是表题那一段的收尾。「管理」那一行的冒号在按钮之后，颜色同此。 */}
+              <span className="font-medium text-[#5b5047]">：</span>
               {summary.entries.map((entry, index) => (
                 <span key={entry.id}>
                   {index > 0 && "、"}

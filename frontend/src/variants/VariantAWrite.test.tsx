@@ -1438,6 +1438,23 @@ describe("写作守则 · 会话这一头", () => {
     ).toHaveAttribute("aria-current", "page");
     expect(within(dialog).getByText(RULES_EXPLANATION)).toBeInTheDocument();
   });
+
+  it("写作守则 · 表题加深不碰「管理」那颗按钮（作者 2026-09-18）", () => {
+    /*
+      2026-09-18 表题那一段加深了颜色（「当前选区、关联正文等这些表题应该加重颜色」）。守则那一行的「管理」正好夹在
+      表题和冒号之间——它是按钮不是表题，颜色、可及名字都该原样。守则那一系只有这本 `ruled` 样例书里有，所以这一条
+      挂在这里，不挂在「上下文」卡那一组。
+    */
+    openRuled();
+
+    const card = screen.getByRole("region", { name: "上下文" });
+    const manage = within(card).getByRole("button", { name: "管理写作守则" });
+    expect(manage.className).toContain("text-[#7a6a57]");
+    expect(manage.closest("[data-context-summary-label]")).toBeNull();
+
+    const line = manage.closest("[data-context-summary]") as HTMLElement;
+    expect(line.querySelector("[data-context-summary-label]")?.textContent).toMatch(/^.+（\d+ 条）$/);
+  });
 });
 
 describe("上下文清单 · 六区", () => {
@@ -5159,6 +5176,41 @@ describe("「上下文」卡（B9-2）", () => {
     fireEvent.click(toggle());
     expect(toggle()).toHaveAttribute("aria-expanded", "false");
     expect(card().closest("[data-context-dock]")).toBe(dock);
+  });
+
+  it("折叠态每一行：表题比后面的名字深一档，是两段各自的字（作者 2026-09-18）", () => {
+    /*
+      作者 2026-09-18：「上下文中，当前选区、关联正文等这些表题应该加重颜色，与后面的内容有区分度」。
+
+      jsdom 不跑 Tailwind（`css: false`），屏幕上的颜色量不出来，所以判的是**这一行分成了两段、两段的颜色那一格不是
+      同一个**：整行一个颜色（作者看到的那一幕）时表题那一段根本不存在，这一条当场红。深到什么程度、好不好看，
+      在 5174 上由作者看。
+    */
+    stubChangeList([]);
+    openWrite();
+
+    const tone = (element: HTMLElement) => /text-\[#[0-9a-f]{6}\]/.exec(element.className)?.[0] ?? null;
+    const lines = [...card().querySelectorAll<HTMLElement>("[data-context-summary]")];
+    expect(lines.length).toBeGreaterThan(0);
+
+    for (const line of lines) {
+      const label = line.querySelector<HTMLElement>("[data-context-summary-label]");
+      expect(label, `${line.dataset.contextSummary} 那一行的表题`).not.toBeNull();
+      // 表题那一段只有「{系名}（N 条）」：名字不在里面，所以两段能各有各的颜色。
+      expect(label?.textContent).toMatch(/^.+（\d+ 条）$/);
+
+      const names = within(line)
+        .getAllByRole("button")
+        .filter((one) => (one.getAttribute("aria-label") ?? "").startsWith("在上下文里查看"));
+      expect(names.length).toBeGreaterThan(0);
+      for (const name of names) {
+        expect(label?.contains(name)).toBe(false);
+        expect(tone(label as HTMLElement)).not.toBe(tone(name));
+      }
+      // 深的那一档就是卡抬头「上下文 · N 项」那个颜色，不另造一个；名字照旧浅的那一档。
+      expect(tone(label as HTMLElement)).toBe("text-[#5b5047]");
+      expect(names.map(tone)).toEqual(names.map(() => "text-[#7a6a57]"));
+    }
   });
 
   it("折叠态的名字列全：那一行写着几条就有几颗，一处截断都没有", () => {
