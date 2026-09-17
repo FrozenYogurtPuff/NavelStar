@@ -417,7 +417,11 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 6. **采纳**：
    - 判：
      - 章不在、`afterId` 不在这一章 → missing；
-     - `beatId` 已存在 → missing；
+     - ~~`beatId` 已存在 → missing~~；
+       - **划掉那一条：不做**（提议卡 S4，2026-09-17）。理由和第 3 类 ⑥ 划掉「`chapterId` 已存在」那三条一字不差：
+         `missing` 在卡上说的是「目标已经找不到」，而这一条要的是**新添**一个节拍；判定层再拦一道是第二份判定；
+         真的闸在后端（`create_beat` 同一个 id 第二次回 409）。CONTROL 给 S4 的判据里就没有这一条，这里补上留痕。
+         三处（守则、新添一章、新添节拍）同一口径，哪天要改就一起改。
      - 范围不为空时，它得还落在本章当前正文里、且不和当前节拍重叠，否则 drifted。
    - 写：`POST /chapters/{chapter_id}/beats`，请求体就是 `BeatBody`（`app.py:208`）：`{id: beatId, position, title, range: null 或 {start: rangeStart, end: rangeEnd}, color, tailFollowing}`。`position` 由接线层按 `afterId` 在本章节拍里换槽号。
    - 拼：payload 八个字段原样。

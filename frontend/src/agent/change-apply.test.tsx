@@ -4,8 +4,9 @@ import type { ChangeItemView } from "../api/writes";
 import { assess, type TimePointNow, type WorkText } from "../changeList";
 import { work } from "../fixture";
 import { afterIdOf, positionAfter } from "../model";
-import { SessionProvider } from "../session";
+import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
 
 /**
@@ -216,6 +217,11 @@ function stubChangeList(
           const which = path.split("/materials/")[1] ?? "";
           return json({ revision: 1, deleted: [which], ...stone(which) });
         }
+        if (path.includes("/beats/")) {
+          // 节拍同样：`delete_beat` 不动引用，`deleted` 只有它自己。
+          const which = path.split("/beats/")[1] ?? "";
+          return json({ revision: 1, deleted: [which], ...stone(which) });
+        }
         if (path.includes("/plan-nodes/")) {
           const which = path.split("/plan-nodes/")[1] ?? "";
           return json({ revision: 1, deleted: planCascadeFor(which), ...stone(which) });
@@ -293,11 +299,13 @@ async function adopted(wire: Wire[], itemId: string): Promise<void> {
 function openChangeList(
   items: ChangeItemView[],
   extra: Parameters<typeof stubChangeList>[1] = {},
+  book: Work = work,
 ): Wire[] {
   const wire = stubChangeList(items, extra);
   render(
-    <SessionProvider work={work} initialSurface="write">
+    <SessionProvider work={book} initialSurface="write">
       <VariantA />
+      <SessionProbe />
     </SessionProvider>,
   );
   goToChapter("青绫纸");
@@ -306,9 +314,26 @@ function openChangeList(
   return wire;
 }
 
+/**
+ * 挂着的那一个会话，最近一次渲染的样子。
+ *
+ * 线上那一笔只说得清**服务端**收到了什么；本地那一列排成什么样（资料页那一列、节拍栏那一组）
+ * 线上看不见——`insertMaterial` 把本地那一列写成「追加到末尾」而请求体里的 `position` 照旧
+ * 对，线上的断言一条都不会红（S3 核的时候实跑过：596/596 全绿）。所以采纳之后读它。
+ */
+let seenSession: Session | null = null;
+function SessionProbe() {
+  seenSession = useSession();
+  return null;
+}
+function session(): Session {
+  if (seenSession === null) throw new Error("session missing");
+  return seenSession;
+}
+
 /** 挂起来、点「应用」、让写入链跑起来。回的是这一路上真的发出去的每一条请求。 */
-async function adoptOne(item: ChangeItemView): Promise<Wire[]> {
-  const wire = openChangeList([item]);
+async function adoptOne(item: ChangeItemView, book: Work = work): Promise<Wire[]> {
+  const wire = openChangeList([item], {}, book);
   // 这一步等的是 `openChangeList` 里那份 stub 的变更清单渲染到屏幕上。满负载跑全量的
   // 时候它会超过 testing-library 缺省的 1000 毫秒，于是这个文件里走这条路的那 11 条
   // 会零星地红。上面 `adopted` 等 PATCH 收口给的就是 3000——同一个文件里同一类等待，
@@ -360,6 +385,7 @@ async function sentBody(
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  seenSession = null;
 });
 
 describe("采纳 · 结构族五条路由各自落到哪条 session.* 上", () => {
@@ -678,7 +704,77 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/materials/m2"));
     expect(removed?.url, "DELETE /materials/m2 没有发出去").toMatch(/\/materials\/m2$/);
   });
+
+  it("新添节拍 · 撤回：删掉它，走 DELETE /beats/{id}，不带墓碑", async () => {
+    // 5174 上：「青绫纸」节拍栏里那个 AI 加的节拍，卡上「撤回」一按就没了。
+    //
+    // 夹具里 `b4`「雨停」压着第一段、没有任何引用的一端落在它上面（引用碰的是 b2/b3/b5）。
+    // 记录的五格照抄它现在的样子——撤回判定要求逐格没变。
+    const b4 = fixtureBeat("c3", "b4");
+    const wire = await undoOne(
+      structuralItem({
+        kind: "beat.add",
+        status: "adopted",
+        application: {
+          kind: "beatAdd",
+          beatId: "b4",
+          chapterId: "c3",
+          afterId: null,
+          title: b4.title,
+          rangeStart: b4.range?.start ?? null,
+          rangeEnd: b4.range?.end ?? null,
+          color: b4.color,
+          tailFollowing: b4.tailFollowing,
+        },
+      }),
+    );
+
+    await reverted(wire);
+    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/beats/b4"));
+    expect(removed?.url, "DELETE /beats/b4 没有发出去").toMatch(/\/beats\/b4$/);
+    // 本地那一组里也没了，后面两个压实。
+    expect(
+      session()
+        .planWork.chapters.find((one) => one.id === "c3")
+        ?.beats.map((beat) => [beat.id, beat.position]),
+    ).toEqual([
+      ["b5", 0],
+      ["b6", 1],
+    ]);
+  });
+
+  it("改节拍范围 · 撤回：写回旧范围，走 PATCH /beats/{id}", async () => {
+    // 夹具里 `b6`「南市火光」现在压着 [105,303]（第三段到末尾）。记录说这一笔是从 [105,293]
+    // 拉长来的——撤回就把最后一段还出去。
+    const wire = await undoOne(
+      structuralItem({
+        kind: "beat.range",
+        status: "adopted",
+        application: {
+          kind: "beatRange",
+          beatId: "b6",
+          before: { rangeStart: 105, rangeEnd: 293 },
+          after: { rangeStart: 105, rangeEnd: 303 },
+        },
+      }),
+    );
+
+    await reverted(wire);
+    const sent = await sentBody(wire, "PATCH", "/beats/b6");
+    expect(sent).toEqual({ range: { start: 105, end: 293 } });
+    // 单个节拍那一条写，不是整章那一组。
+    expect(wire.some((one) => one.url.includes("/beat-ranges"))).toBe(false);
+  });
 });
+
+/** 夹具里某一章的某个节拍，**载入之后**的样子（范围按段对齐过、跟随的旗已经插好）。 */
+function fixtureBeat(chapterId: string, beatId: string) {
+  const beat = work.chapters
+    .find((one) => one.id === chapterId)
+    ?.beats.find((one) => one.id === beatId);
+  if (beat === undefined) throw new Error(`fixture broken: 没有 ${chapterId}/${beatId}`);
+  return beat;
+}
 
 describe("采纳 · 稿子那一族：改章名", () => {
   /** 把夹具里的 `c3`「青绫纸」改名叫「夜巡」。 */
@@ -965,6 +1061,185 @@ describe("采纳 · 稿子那一族：新资料卡", () => {
     expect(
       await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
     ).toBeInTheDocument();
+  });
+
+  it("新资料卡 · 采纳：本地那一列里它就落在 afterId 后面（不是追加到末尾）", async () => {
+    // 5174 上：采纳之后切到「参考资料」，那一列是「巡夜司规矩 / 南市火情备忘 / 青绫与笺纸笔记」，
+    // 不是新卡先排在最后、刷新一次才跳回中间。
+    //
+    // **线上那一笔管不到这件事**：请求体里的 `position` 是接线层换好的槽号，本地那一列怎么插
+    // 是 `insertMaterial` 自己的事。S3 核的时候把那里的 `splice` 换成一律 `push`，上面那条
+    // 「请求体逐字段对」照样绿。资料页那一列按数组的先后画，所以断的是数组的先后，连同重编过的
+    // `position`。
+    const wire = await adoptOne(addItem());
+    await adopted(wire, "i1");
+
+    expect(session().planWork.materials.map((one) => [one.id, one.position])).toEqual([
+      ["m1", 0],
+      ["m9", 1],
+      ["m2", 2],
+    ]);
+  });
+});
+
+describe("采纳 · 稿子那一族：新添节拍", () => {
+  /**
+   * 「青绫纸」这一章，但 `b5`「未拆的信」**还没定范围**——第二段 [39,103] 于是空着，一个新节拍
+   * 落得进去。夹具原样的话三个节拍把整章铺满了，任何一段范围都和现有的重叠。
+   */
+  const freed: Work = {
+    ...work,
+    chapters: work.chapters.map((chapter) =>
+      chapter.id === "c3"
+        ? {
+            ...chapter,
+            beats: chapter.beats.map((beat) => (beat.id === "b5" ? { ...beat, range: null } : beat)),
+          }
+        : chapter,
+    ),
+  };
+
+  /** 在 `b4`「雨停」后面新添「旧纸」，压着第二段，打着「跟着正文长」的旗。 */
+  const addItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "beat.add",
+      target: { chapterId: "c3", afterId: "b4" },
+      payload: {
+        beatId: "b9",
+        chapterId: "c3",
+        afterId: "b4",
+        title: "旧纸",
+        rangeStart: 39,
+        rangeEnd: 103,
+        color: "#b45309",
+        tailFollowing: true,
+      },
+      base: {},
+      ...overrides,
+    });
+
+  it("新添节拍 · 采纳：走 POST /chapters/{id}/beats，请求体逐字段对", async () => {
+    // 5174 上：「青绫纸」节拍栏里「雨停」下面多出一个「旧纸」，标记压着第二段。
+    const wire = await adoptOne(addItem(), freed);
+
+    const sent = await sentBody(wire, "POST", "/chapters/c3/beats");
+    expect(sent).toEqual({
+      // id 是 payload 里**后端铸好的那个**，不是这一层现铸的。
+      id: "b9",
+      // 本章那一组是 [b4, b5, b6]，落在 `b4` 后面是 1 号槽——追加到末尾会是 3。
+      position: 1,
+      title: "旧纸",
+      // **是一个对象**：payload 里的两个数在接线层转成写入口要的 `range`。转漏了，服务端照
+      // 缺省建一个「还没定范围」的节拍，不报错。
+      range: { start: 39, end: 103 },
+      color: "#b45309",
+      tailFollowing: true,
+    });
+    /*
+     * **不替作者交棒**：`b6`「南市火光」原来跟着正文长，采纳之后照旧跟着——作者自己在章上加
+     * 节拍那条路（`addBeat`）会补一笔 `PATCH` 把旧的旗摘掉，这一条路没有那一笔。
+     */
+    await adopted(wire, "i1");
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/"))).toBe(false);
+    // 本地那一组也是这个先后，后面两个顺延（服务端 `create_beat` 同样插入并顺延）。
+    expect(
+      session()
+        .planWork.chapters.find((one) => one.id === "c3")
+        ?.beats.map((beat) => [beat.id, beat.position, beat.tailFollowing]),
+    ).toEqual([
+      ["b4", 0, false],
+      ["b9", 1, true],
+      ["b5", 2, false],
+      ["b6", 3, true],
+    ]);
+  });
+
+  it("新添节拍 · 采纳后卡上有「撤回」、记录逐字段对；光标没跳走", async () => {
+    const wire = await adoptOne(addItem(), freed);
+    await adopted(wire, "i1");
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    // 八格原样是 payload——后端采纳绑定逐个比；范围在记录里**仍是两个数**。
+    expect(status["application"]).toEqual({
+      kind: "beatAdd",
+      beatId: "b9",
+      chapterId: "c3",
+      afterId: "b4",
+      title: "旧纸",
+      rangeStart: 39,
+      rangeEnd: 103,
+      color: "#b45309",
+      tailFollowing: true,
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
+  });
+
+  it("新添节拍 · 范围和现有节拍重叠 → 原文已变，按下去之前一个 POST 都没发", async () => {
+    // 夹具原样：`b5` 压着第二段。卡上是「原文已变」，按钮是「仍然应用」而不是「应用」。
+    const wire = openChangeList([addItem()]);
+
+    expect(await screen.findByText("原文已变", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
+    expect(wire.some((one) => one.method === "POST" && one.url.includes("/beats"))).toBe(false);
+  });
+});
+
+describe("采纳 · 稿子那一族：改节拍范围", () => {
+  /** 把 `b6`「南市火光」从 [105,303] 缩到 [105,293]：最后一段「可火光已经亮了。」不要了。 */
+  const rangeItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "beat.range",
+      target: { beatId: "b6" },
+      payload: { beatId: "b6", rangeStart: 105, rangeEnd: 293 },
+      base: { chapterId: "c3", rangeStart: 105, rangeEnd: 303 },
+      ...overrides,
+    });
+
+  it("改节拍范围 · 采纳：走 PATCH /beats/{id}，请求体逐字段对", async () => {
+    // 5174 上：「南市火光」的标记不再盖住最后一段。
+    const wire = await adoptOne(rangeItem());
+
+    const sent = await sentBody(wire, "PATCH", "/beats/b6");
+    // **只有 `range` 一格，而且是一个对象。**
+    expect(sent).toEqual({ range: { start: 105, end: 293 } });
+    // 单个节拍那一条写（`design.md §6.1.8` 第 1 条），不是带齐整章节拍的那一组。
+    await adopted(wire, "i1");
+    expect(wire.some((one) => one.url.includes("/beat-ranges"))).toBe(false);
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    // 记录没有 `chapterId`；「前」是按下那一刻的范围。
+    expect(status["application"]).toEqual({
+      kind: "beatRange",
+      beatId: "b6",
+      before: { rangeStart: 105, rangeEnd: 303 },
+      after: { rangeStart: 105, rangeEnd: 293 },
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
+  });
+
+  it("改节拍范围 · 采纳：清掉范围，请求体是 range: null", async () => {
+    // `b4`「雨停」现在压着第一段 [0,37]。清掉之后它还在节拍栏里，只是正文里没有标记。
+    const b4 = fixtureBeat("c3", "b4");
+    const wire = await adoptOne(
+      rangeItem({
+        target: { beatId: "b4" },
+        payload: { beatId: "b4", rangeStart: null, rangeEnd: null },
+        base: {
+          chapterId: "c3",
+          rangeStart: b4.range?.start ?? null,
+          rangeEnd: b4.range?.end ?? null,
+        },
+      }),
+    );
+
+    const sent = await sentBody(wire, "PATCH", "/beats/b4");
+    // `null` 要**明着发**：服务端按 `exclude_unset` 读，不发这一格就是「不改范围」。
+    expect(sent).toEqual({ range: null });
   });
 });
 

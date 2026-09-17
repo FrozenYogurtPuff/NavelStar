@@ -124,7 +124,7 @@ CONTROL 在游离树里核过 `b360e52`（后端 1131、变异 18/18）。上表
 | 4 | `chapter.remove` | 删章 ·〈章名，取自 base〉；一行「整章 → 删除」+ 连带几项（现查 delete-impact） | `DELETE /chapters/{chapterId}?tombstone=1` | `chapterRemove` | 读墓碑判（§5.3）→ `POST /change-items/{id}/restore-removed` | `{chapterId}` |
 | 5 | `chapter.split` | **一张卡摆完整前后结构**（§4） | `POST /chapters/{chapterId}/split` ← `{newChapterId, offset, newTitle}` | `chapterSplit` | 现状结构 == `after` → `restore-structure` | `{chapterId}` |
 | 6 | `chapter.merge` | **一张卡摆完整前后结构**（§4） | `POST /chapters/merge` ← `{chapterIds, keepChapterId}` | `chapterMerge` | 同 5（**后端的 `restore-structure` 还不收 merge**，见 1.3） | `{chapterIds}`（有序） |
-| 7 | `beat.add` | 新添节拍 · 在〈章〉；「节拍名」「范围」「排在谁后面」「颜色」「跟着正文长」五行 | `POST /chapters/{chapterId}/beats` ← `BeatBody{id: payload.beatId, position（afterId→槽号）, title, range, color, tailFollowing}` | `beatAdd` | 节拍在本章、五格全等、没有引用指着它 → `DELETE /beats/{id}`（不带墓碑） | `{chapterId, 折空白后的 title}` |
+| 7 | `beat.add` | 新添节拍 · 在〈章〉；「节拍名」「范围」「排在谁后面」「颜色」「跟着正文长」五行 | `POST /chapters/{chapterId}/beats` ← `BeatBody{id: payload.beatId, position（afterId→槽号）, title, range, color, tailFollowing}` | `beatAdd` | 节拍在本章、五格全等（节拍名 / 范围两格 / 颜色 / 跟着正文长，**位置不在里面**，见 §5.2）、没有引用指着它 → `DELETE /beats/{id}`（不带墓碑） | `{chapterId, 折空白后的 title}` |
 | 8 | `beat.remove` | 删节拍 ·〈节拍名，取自 base〉；一行「整条 → 删除」 | `DELETE /beats/{beatId}?tombstone=1` | `beatRemove` | 读墓碑判（§5.3）→ `restore-removed` | `{beatId}` |
 | 9 | `beat.move` | 挪节拍 ·〈节拍〉；「排在谁后面」一行 | `PUT /chapters/{chapterId}/beats/order` ← `{beatIds}`（现有顺序去掉它再插在 `afterId` 后） | `beatMove` | 章在且本章顺序 == `after.siblings` → 同一入口写 `before.siblings` | `{beatId}` |
 | 10 | `beat.range` | 改节拍范围 ·〈节拍〉；「范围」一行，旧 → 新（用正文前 8 字，不印数字） | `PATCH /beats/{beatId}` ← `{range: null 或 {start, end}}` | `beatRange` | 节拍在、现范围 == `after`、`before` 非空时仍落得下且不重叠 → 同一入口写 `before` | `{beatId}` |
@@ -214,6 +214,19 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 
 **范围那一行不印数字**：拿范围去当前正文里切出前 8 个字，写成「从「夜色沉下来」起」；`null` 写「还没定范围」。这和「过程」里工具摘要的写法是同一种（`design.md §6.1.7` 的 `从「{range_text 前 8 字}」起`），作者在两处看到的是同一句话（§9「CONTROL 定」第 2 条）。
 
+> **提议卡 S4 核过（2026-09-17）：今天两处不是逐字同一句，待 CONTROL 定。** 卡上照上面这一段做了；
+> 「过程」里那两句（`frontend/src/agent/toolSummary.ts`，S4 不碰）是：
+>
+> | | 有范围 | 没有范围 |
+> | --- | --- | --- |
+> | `propose_beat_add` | `从「前 8 字」起`（一致） | `暂不定范围`（卡上 `还没定范围`） |
+> | `propose_beat_range` | `改为「前 12 字」`（卡上 `从「前 8 字」起`） | `清除范围`（卡上 `还没定范围`） |
+>
+> `propose_beat_range` 那一句和 `design.md §6.1.7` 自己那一格（`从「{range_text 前 8 字}」起，或「清掉范围」`）也对不上。
+> 另外一处后果要作者看过：「范围」一行只写起点，一条**只改末端**的提议（把下一段也收进来）两侧那句话逐字相同。
+> 那一行照摆、不会被当成「没变」滤掉（守卫「改节拍范围 · 只改末端：两侧那句话逐字一样，这一行照摆」），
+> 但作者从卡上看不出末端动了。
+
 ### 3.4 跟现有几族能共用多少
 
 - **能共用**：`FieldView` / `Fields` / `FieldRows`（卡的画法）、`ChangeVerdict` 四档与 `headline` 的措辞、`SETTLED` 那张收口表与撤回那一行（`ChangeListPanel.tsx:440`–`:460`）、`adopt` / `ensurePoint` / `settleUndo` 整条链（`:1487` / `:1534` / `:1777`）、`ApplyReceipt` 与 `ApplyEcho`。**这一单不新造任何状态机。**
@@ -258,6 +271,10 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 
 - `chapter.add`：章在、标题 / 正文 / 章纲 / 卷都 == 记录、没钉时刻、**没有节拍**、**没有引用的任何一端在这一章**。
 - `beat.add`：节拍在且还在原章、五格 == 记录、**没有引用的 `fromBeatId` / `toBeatId` 是它**（`delete_beat` 不动引用，不查就会留下指向空处的引用）。
+  - **「五格」是哪五格（提议卡 S4 核过，2026-09-17）**：节拍名、范围两格（`rangeStart` / `rangeEnd`）、颜色、
+    跟着正文长——`design.md §6.1.1` 第 7 类 ⑦ 原话就是「标题、范围两格、颜色、`tailFollowing`」。**位置不在里面**，
+    和 S3 那两条「新添」的「位置不比」本来就对齐，不是改出来的：别人在它前面插一个节拍会改掉它的 `afterId`，
+    而删掉它不会误伤任何东西。守卫是「新添节拍 · 撤回：别人在它前面插了一个节拍 → 照样撤得回（位置不比）」。
 - `material.add`：卡在、~~四格 == 记录~~ **标题 / 正文 / 使用提示三格 == 记录；「排在谁后面」不比**。
   - **改于提议卡 S3（2026-09-17，CONTROL 裁决）**，和上面 `chapter.add` 的「位置不比」对齐。
     理由：别人在它前后插一张卡就会改掉它的 `afterId`，而删掉它**不会误伤任何东西**——资料卡

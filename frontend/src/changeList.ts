@@ -128,6 +128,12 @@ export type ChapterNow = {
   siblings: string[];
   /** 这一章底下还有没有节拍。撤回「新添一章」要求级联为空（§5.2）。 */
   hasBeats: boolean;
+  /**
+   * 本章全部节拍的完整顺序（按 `position`）。S4 补的：`beat.add` 判「范围和现有节拍重不重叠」
+   * 要把本章每一条都查一遍，而一条要新添的节拍还不在书里，没有 `BeatNow.siblings` 可借。
+   * 每一条长什么样仍旧去 `beat(id)` 查——这里只答「本章有哪几条」，理由同「是五张表，不是一张」。
+   */
+  beats: string[];
   /** 有没有引用的任何一端落在这一章。同上。 */
   hasTextRefs: boolean;
 };
@@ -380,7 +386,44 @@ export type ChangeApply =
       title: string;
       body: string;
       useWhen: string;
-    };
+    }
+  /**
+   * 新添节拍。**八格逐个承重**（绑定比 `beatId` / `chapterId` / `afterId` / `title` /
+   * `rangeStart` / `rangeEnd` / `color` / `tailFollowing`），`beatId` 是后端铸好的，理由与
+   * `chapterAdd` 一字不差。
+   *
+   * **范围是两个数，不是一个对象**：payload 里就是 `rangeStart` / `rangeEnd` 两格，这一层
+   * 照 payload 原样交出去。写入口 `BeatBody` 收的是 `range: {start, end} | null`，那一道
+   * 转换是接线层的事（同 `afterId` → 槽号，也在那一层做一次）——转换漏掉，请求体里就没有
+   * `range` 这一格，服务端照缺省建一个「还没定范围」的节拍，而且不报错。
+   *
+   * `afterId` 在这一类里是**节拍 id**，槽号按**本章那一组**换（`positionAfterByPosition`）。
+   */
+  | {
+      to: "beatAdd";
+      beatId: string;
+      chapterId: string;
+      afterId: string | null;
+      title: string;
+      rangeStart: number | null;
+      rangeEnd: number | null;
+      color: string;
+      tailFollowing: boolean;
+    }
+  /**
+   * 改一个节拍的范围。两头同为 `null` 是「清掉范围」。范围仍是两个数，理由同 `beatAdd`。
+   *
+   * 走的是**单个节拍**那一条写（`PATCH /beats/{id}`），不是整章那一组（`design.md §6.1.8`
+   * 第 1 条）。撤回写回旧范围也走这一支。
+   */
+  | { to: "beatRange"; beatId: string; rangeStart: number | null; rangeEnd: number | null }
+  /**
+   * 删一个节拍。**今天只有撤回「新添节拍」走得到它**（§5.2），不带墓碑。
+   *
+   * 摆在 `ChangeApply` 上的理由与 `chapterRemove` 一字不差：删节拍**是**十五类里的一类
+   * （第 8 类 `beat.remove`，S6 接），判据是「这一类是不是一条提议」。
+   */
+  | { to: "beatRemove"; id: string };
 
 /**
  * 一张资料卡上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
@@ -2012,6 +2055,8 @@ const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
    * 同上面 `text` 那一条。
    */
   ["material.add", new Map([["title", "标题"]])],
+  // 节拍那一格叫「节拍名」（§2 表第 7 行写死的五行），同上：键名一个人回答不了。
+  ["beat.add", new Map([["title", "节拍名"]])],
 ]);
 
 /**
@@ -2060,7 +2105,8 @@ const RECORD_ID_LOOKUP = new Map<string, RecordIdLookup>([
  * 同一个键名在两类里指着**两族东西**的那几格，按 kind 各说各的（同
  * `RECORD_FIELD_LABELS_BY_KIND`）。
  *
- * 今天只有 `afterId`：`chapter.add` 的落点是一章，`material.add` 的落点是一张资料卡。
+ * 今天只有 `afterId`：`chapter.add` 的落点是一章，`material.add` 的落点是一张资料卡，
+ * `beat.add` 的落点是一个节拍。
  * 这一类没提这个键、或者表里根本没有这一类，就退回上面那张按字段名的共用表；两张都答不出
  * 才原样摆 id（见 `renderRecordValue`）。
  */
@@ -2075,6 +2121,12 @@ const RECORD_ID_LOOKUP_BY_KIND = new Map<string, Map<string, RecordIdLookup>>([
     "material.add",
     new Map<string, RecordIdLookup>([
       ["afterId", (id, work) => work.material(id)?.title],
+    ]),
+  ],
+  [
+    "beat.add",
+    new Map<string, RecordIdLookup>([
+      ["afterId", (id, work) => work.beat(id)?.title],
     ]),
   ],
 ]);
@@ -2157,6 +2209,33 @@ function recordMissing(
 }
 
 /**
+ * 漂的不是这一条要写的**哪一格**，是它**落脚的地方**：节拍的范围落不进现在的正文了、或者
+ * 压到了现有的节拍上（S4 的 `beat.add` / `beat.range`）。
+ *
+ * 卡上那句话是「原文已变」——`headline` 在 `changedField` 为 `null` 时说的就是这一句，文本族
+ * 那几条「这一段变过了」用的也是它。拿一个字段名去填（「已经变过 · 范围」），作者会去比那一格
+ * 的前后，而那一格可能一个字没动，动的是正文。
+ */
+const GROUND_MOVED = { changedField: null } as const;
+
+/**
+ * 这一族的漂移，三档：`null` 是没漂；字符串是「已经变过 · 那一格」；`GROUND_MOVED` 是
+ * 「原文已变」（见上）。
+ */
+type RecordDrift = string | null | typeof GROUND_MOVED;
+
+/** 判定交出去的最后一步：`detail` 已经拼好，按漂没漂分成 `ready` / `drifted`。 */
+function recordOutcome(
+  detail: StructuralDetail,
+  drift: RecordDrift,
+  apply: ChangeApply,
+): ChangeVerdict {
+  if (drift === null) return { outcome: "ready", detail, apply };
+  const changedField = typeof drift === "string" ? drift : null;
+  return { outcome: "drifted", detail, changedField, apply };
+}
+
+/**
  * 这一族「记录还在」那一档的收尾。`drift` 是**每一条自己**算出来的那句话（比哪几个
  * 字段只有它知道），`null` 是没漂。
  */
@@ -2165,12 +2244,10 @@ function recordVerdict(
   before: Record<string, unknown>,
   after: Record<string, unknown>,
   work: WorkText,
-  drift: string | null,
+  drift: RecordDrift,
   apply: ChangeApply,
 ): ChangeVerdict {
-  const detail = recordFaces(kind, before, after, work);
-  if (drift === null) return { outcome: "ready", detail, apply };
-  return { outcome: "drifted", detail, changedField: drift, apply };
+  return recordOutcome(recordFaces(kind, before, after, work), drift, apply);
 }
 
 /**
@@ -2546,6 +2623,268 @@ function materialAddSubject(
 }
 
 /**
+ * 一个节拍的范围，照 payload / 采纳记录的写法：**两个数**（`design.md §6.1.0` 的 `BeatRow`）。
+ */
+type RangeCells = { rangeStart: number | null; rangeEnd: number | null };
+
+/**
+ * 从 `source` 上读那两格。两头同为 `null` 是「还没定范围」——真值；两头都是整数、而且
+ * `start < end` 是一段范围。**别的一律回 `null`，那是形状不对**：一头 `null` 一头是数、
+ * 键缺了、不是整数、起止倒过来——后端 `_validate_application` 对这两格收的就是这两种，
+ * 读成好的只会让采纳那一步在服务端炸，而屏幕上这一条已经摆成「可以照原样应用」了。
+ */
+function rangeCells(source: Record<string, unknown>): RangeCells | null {
+  const start = source["rangeStart"];
+  const end = source["rangeEnd"];
+  if (start === null && end === null) return { rangeStart: null, rangeEnd: null };
+  if (typeof start !== "number" || typeof end !== "number") return null;
+  return Number.isInteger(start) && Number.isInteger(end) && start < end
+    ? { rangeStart: start, rangeEnd: end }
+    : null;
+}
+
+/**
+ * 这一段范围落不落在这份正文里。偏移是 UTF-16（JS 字符串的下标本来就是），和后端
+ * `_validate_range` 按 `utf16_len` 数的是同一个口径。正文查不到就是落不下。
+ */
+function rangeFits(text: string | undefined, start: number, end: number): boolean {
+  return text !== undefined && start >= 0 && start < end && end <= text.length;
+}
+
+/**
+ * 这一段范围压没压到 `ids` 里哪一个节拍（`skip` 是它自己，改范围时不和自己比）。
+ * 「压到」的口径照后端 `_validate_no_overlap`：半开区间，首尾相接不算。还没定范围的节拍
+ * 压不到任何东西。
+ */
+function overlapsBeats(
+  work: WorkText,
+  ids: readonly string[],
+  skip: string | null,
+  start: number,
+  end: number,
+): boolean {
+  return ids.some((id) => {
+    if (id === skip) return false;
+    const other = work.beat(id);
+    return (
+      other !== undefined &&
+      other.rangeStart !== null &&
+      other.rangeEnd !== null &&
+      start < other.rangeEnd &&
+      other.rangeStart < end
+    );
+  });
+}
+
+/** 两头同为 `null` 的范围在卡上写什么（§3.3）。 */
+const BEAT_RANGE_UNSET = "还没定范围";
+
+/**
+ * 「范围」那一行上屏的样子（§3.3，§9.1 第 2 条）：**不印数字**，拿范围去当前正文里切出前
+ * 8 个字，写成「从「夜色沉下来」起」；还没定范围写 `BEAT_RANGE_UNSET`。
+ *
+ * **切的是屏幕上那一份正文**（`WorkText.chapters`，含没落盘的草稿），和判「落不落得下」读的
+ * 是同一份——卡上引的字和判定看的字不是同一份，作者会对着一句引文去找一段根本不是它的正文。
+ *
+ * 范围落不进现在的正文时（正文被删短了），切出来是什么就摆什么，可能是空的「从「」起」：
+ * 那一条这时判的是「原文已变」，卡上这句话照实说「那个位置上现在没有字」，不另编一句。
+ */
+function rangeFace(text: string | undefined, cells: RangeCells): string {
+  if (cells.rangeStart === null || cells.rangeEnd === null) return BEAT_RANGE_UNSET;
+  const quoted = (text ?? "").slice(cells.rangeStart, cells.rangeEnd).slice(0, 8);
+  return `从「${quoted}」起`;
+}
+
+/**
+ * `beat.add` —— 新添一个节拍（`design.md §6.1.1` 第 7 类，§2 表第 7 行）。
+ *
+ * payload `{beatId（后端铸好的）, chapterId, afterId（`null` = 本章最前）, title, rangeStart,
+ * rangeEnd（两头同为 `null` = 还没定范围）, color, tailFollowing}`，target `{chapterId, afterId}`，
+ * base `{}`。提议那一刻后端已经查过范围：段首到段尾、在正文里恰好一处、不和现有节拍重叠。
+ *
+ * 判（第 7 类 ⑥，§2.1 第 7 条）：
+ *
+ * - 章不在 → `missing`；`afterId` 非空而**不在本章那一组**里（包括它在别的章里）→ `missing`
+ *   ——和 `chapter.add` 按卷分组同一个道理：槽号是按本章那一组换的，拿「这个节拍在不在」
+ *   代替，一条落点在别章的提议会判成 `ready`，新节拍于是落到本章的另一个位置上，不报错。
+ * - 范围非空时，它得**还落在本章当前正文里**（屏幕上那一份，含草稿）、**不和本章现有节拍
+ *   重叠**，否则 `drifted`，卡上是「原文已变」（`GROUND_MOVED`）。提议那一刻后端查过的这两件
+ *   事，到作者按下去的时候都可能已经不成立了：正文删短了、作者自己在那一段上安了个节拍。
+ *   不拦，采纳那一笔在服务端撞 422，而这一条在屏幕上说的是「可以照原样应用」。
+ *
+ * 「`beatId` 已经在了」**不在这里拦**，理由与 `assessChapterAdd` 那一段一字不差（真的闸是
+ * 后端 `create_beat` 的 409）。
+ *
+ * **「跟着正文长」只摆 payload 说的那个值，采纳也只写那个值**：不替作者交棒（本章原来那个
+ * 跟随的节拍照旧跟随）。一章里两个节拍都打着这面旗不出错——按这面旗做事的只有 `session.tsx`
+ * 打字那一段（`setDraftText`），取的是位置上最后一个（`.at(-1)`）。
+ */
+function assessBeatAdd(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "beat.add";
+  const beatId = str(payload, "beatId");
+  const chapterId = str(payload, "chapterId");
+  const title = str(payload, "title");
+  const color = str(payload, "color");
+  const after = optStr(payload, "afterId");
+  const range = rangeCells(payload);
+  const tailFollowing = payload["tailFollowing"];
+  // 空标题不是一个节拍：后端提议那一刻就拒了（`InvalidTarget`「节拍标题不能为空」），
+  // `_validate_application` 对这一类也单查一道 `title.strip()`。
+  if (
+    beatId === null ||
+    beatId === "" ||
+    chapterId === null ||
+    chapterId === "" ||
+    title === null ||
+    title.trim() === "" ||
+    color === null ||
+    after === null ||
+    range === null ||
+    typeof tailFollowing !== "boolean"
+  ) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  const text = work.chapters[chapterId];
+  // 五行的顺序就是屏幕上的：节拍名、范围、排在谁后面、颜色、跟着正文长（§2 表第 7 行）。
+  // 「在哪一章」不在这里——它是卡上那一行标题的后半截（见 `beatAddSubject`）。
+  const fields = {
+    title,
+    range: rangeFace(text, range),
+    afterId: after.value,
+    color,
+    tailFollowing,
+  };
+  const chapter = work.chapter(chapterId);
+  if (chapter === undefined) return recordMissing(kind, fields, work);
+  if (after.value !== null && work.beat(after.value)?.chapterId !== chapterId) {
+    return recordMissing(kind, fields, work);
+  }
+
+  const lands =
+    range.rangeStart === null ||
+    range.rangeEnd === null ||
+    (rangeFits(text, range.rangeStart, range.rangeEnd) &&
+      !overlapsBeats(work, chapter.beats, null, range.rangeStart, range.rangeEnd));
+
+  // 「前」那一侧空着（`{}`）：这是一条新添，没有旧值可摆，同 `assessChapterAdd`。
+  return recordVerdict(kind, {}, fields, work, lands ? null : GROUND_MOVED, {
+    to: "beatAdd",
+    beatId,
+    chapterId,
+    afterId: after.value,
+    title,
+    rangeStart: range.rangeStart,
+    rangeEnd: range.rangeEnd,
+    color,
+    tailFollowing,
+  });
+}
+
+/**
+ * 新添节拍卡上那一行标题的对象名：**「在〈章名〉」**（§2 表第 7 行「新添节拍 · 在〈章〉」）。
+ * 章已经删了就原样摆 id——`base` 是 `{}`，没有章名可退回（同 `chapterAddSubject`）。
+ */
+function beatAddSubject(
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const chapterId = str(payload, "chapterId");
+  if (chapterId === null || chapterId === "") return null;
+  return `在${work.chapter(chapterId)?.title ?? chapterId}`;
+}
+
+/**
+ * `beat.range` —— 改一个节拍的范围（`design.md §6.1.1` 第 10 类，§2 表第 10 行）。
+ *
+ * payload `{beatId, rangeStart, rangeEnd}`（两头同为 `null` = 清掉范围），base
+ * `{chapterId, rangeStart, rangeEnd}`（提议那一刻的旧范围），target `{beatId}`。
+ *
+ * 判（第 10 类 ⑥）：
+ *
+ * - 节拍不在 → `missing`；
+ * - 现范围 ≠ base（**两头都比**）→ `drifted`，「已经变过 · 范围」；
+ * - 新范围非空时，不再落在本章当前正文里、或者压到了本章别的节拍 → `drifted`，「原文已变」。
+ *   守的主要是「正文被删短了」那一种：节拍自己的范围会跟着打字挪（`session.tsx` 的
+ *   `setDraftText`），可提议里那两个数是提议那一刻算死的，不会跟着挪。
+ *
+ * **「范围」那一行前后两侧一律照摆，不走 `recordFaces` 那道「没变就滤掉」**：两侧摆的是
+ * 「从「前 8 字」起」，而一条只改末端的提议（把下一段也收进来，最常见的一种）起点没动，两句话
+ * 逐字相同——交给那道滤网，这一行会被当成「没变」整行滤掉，卡上一行字都没有。
+ */
+function assessBeatRange(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "beat.range";
+  const beatId = str(payload, "beatId");
+  const next = rangeCells(payload);
+  const was = rangeCells(base);
+  if (beatId === null || beatId === "" || next === null || was === null) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  const label = recordLabelOf(kind, "range");
+  const now = work.beat(beatId);
+  if (now === undefined) {
+    // 节拍不在了，「它在哪一章」只剩提议那一刻记下的那一章（`base.chapterId`）可问——
+    // 引文从那一章现在的正文里切。
+    const home = str(base, "chapterId");
+    const text = home === null ? undefined : work.chapters[home];
+    return {
+      outcome: "missing",
+      detail: { of: "structural", after: { range: { label, value: rangeFace(text, next) } } },
+    };
+  }
+
+  const text = work.chapters[now.chapterId];
+  const current: RangeCells = { rangeStart: now.rangeStart, rangeEnd: now.rangeEnd };
+  const detail: StructuralDetail = {
+    of: "structural",
+    before: { range: { label, value: rangeFace(text, current) } },
+    after: { range: { label, value: rangeFace(text, next) } },
+  };
+
+  const lands =
+    next.rangeStart === null ||
+    next.rangeEnd === null ||
+    (rangeFits(text, next.rangeStart, next.rangeEnd) &&
+      !overlapsBeats(work, now.siblings, beatId, next.rangeStart, next.rangeEnd));
+  const drift: RecordDrift =
+    current.rangeStart !== was.rangeStart || current.rangeEnd !== was.rangeEnd
+      ? label
+      : lands
+        ? null
+        : GROUND_MOVED;
+
+  return recordOutcome(detail, drift, {
+    to: "beatRange",
+    beatId,
+    rangeStart: next.rangeStart,
+    rangeEnd: next.rangeEnd,
+  });
+}
+
+/** 改节拍范围卡上那一行标题的对象名：这个节拍现在叫什么。查不到就摆 id（`base` 里没有节拍名）。 */
+function beatRangeSubject(
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const beatId = str(payload, "beatId");
+  if (beatId === null || beatId === "") return null;
+  return work.beat(beatId)?.title ?? beatId;
+}
+
+/**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
  *
  * 一个 kind 一行，行里三件事；三族实现分别定义在这一节上面（`assess*`）和下面的
@@ -2741,6 +3080,26 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       name: "新资料卡",
       subject: materialAddSubject,
       assess: assessMaterialAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "beat.add",
+    {
+      shape: "record",
+      name: "新添节拍",
+      subject: beatAddSubject,
+      assess: assessBeatAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "beat.range",
+    {
+      shape: "record",
+      name: "改节拍范围",
+      subject: beatRangeSubject,
+      assess: assessBeatRange,
       locate: locateNothing,
     },
   ],
@@ -3963,7 +4322,30 @@ export type Application =
       title: string;
       body: string;
       useWhen: string;
-    };
+    }
+  /**
+   * 新添节拍。同样没有 `before`；八格逐字照后端那张表，`afterId` 可空，范围两格同为
+   * `null` 或同为整数且 `start < end`。
+   */
+  | {
+      kind: "beatAdd";
+      beatId: string;
+      chapterId: string;
+      afterId: string | null;
+      title: string;
+      rangeStart: number | null;
+      rangeEnd: number | null;
+      color: string;
+      tailFollowing: boolean;
+    }
+  /**
+   * 改节拍范围。`before` / `after` 各**恰好** `{rangeStart, rangeEnd}` 两个键（后端
+   * `_validate_application` 用的是 `_exact_keys`）。
+   *
+   * **没有 `chapterId`**（`design.md §6.1.8` 第 1 条）：撤回时按 `beatId` 从当前作品查它在
+   * 哪一章。节拍换章只会经拆章 / 合章，那两种同时会改范围，严格比本来就过不了。
+   */
+  | { kind: "beatRange"; beatId: string; before: RangeCells; after: RangeCells };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
@@ -3993,6 +4375,9 @@ function isExact(value: unknown, keys: readonly string[], ok: (one: unknown) => 
     keys.every((key) => key in value && ok(value[key]))
   );
 }
+
+/** `beatRange` 记录两侧那一格的键，恰好这两个。 */
+const RANGE_KEYS = ["rangeStart", "rangeEnd"] as const;
 
 /**
  * 把条目上带回来的采纳记录读成 `Application`。形状不对、`kind` 不认识、没有记录（这一版之前采纳的旧条目）都是 `null`
@@ -4125,6 +4510,29 @@ export function parseApplication(value: unknown): Application | null {
         v.title.trim() !== "" &&
         isString(v.body) &&
         isString(v.useWhen)
+        ? (v as Application)
+        : null;
+    case "beatAdd":
+      // 范围两格走 `rangeCells`：同为 `null`，或同为整数且 `start < end`——后端那一类收的
+      // 就是这两种。空标题同 `chapterAdd` 那一支。
+      return isString(v.beatId) &&
+        isString(v.chapterId) &&
+        isStringOrNull(v.afterId) &&
+        isString(v.title) &&
+        v.title.trim() !== "" &&
+        rangeCells(v) !== null &&
+        isString(v.color) &&
+        typeof v.tailFollowing === "boolean"
+        ? (v as Application)
+        : null;
+    case "beatRange":
+      // 两侧各**恰好**两个键（`isExact`），而且那两格合起来是一段合法的范围（`rangeCells`）。
+      // 只过前一道的话，`{rangeStart: 5, rangeEnd: null}` 会被读成好的。
+      return isString(v.beatId) &&
+        isExact(v.before, RANGE_KEYS, (one) => one === null || typeof one === "number") &&
+        isExact(v.after, RANGE_KEYS, (one) => one === null || typeof one === "number") &&
+        rangeCells(v.before as Record<string, unknown>) !== null &&
+        rangeCells(v.after as Record<string, unknown>) !== null
         ? (v as Application)
         : null;
     default:
@@ -4338,6 +4746,39 @@ export function applicationOf(
         body: apply.body,
         useWhen: apply.useWhen,
       };
+    case "beatAdd":
+      // id 同 `chapterAdd`：后端提议那一刻铸好的，不走 `receipt.createdId`。八格原样从
+      // `apply` 抄——它们就是 payload 那八格，后端绑定逐个比的也是这八格。
+      return {
+        kind: "beatAdd",
+        beatId: apply.beatId,
+        chapterId: apply.chapterId,
+        afterId: apply.afterId,
+        title: apply.title,
+        rangeStart: apply.rangeStart,
+        rangeEnd: apply.rangeEnd,
+        color: apply.color,
+        tailFollowing: apply.tailFollowing,
+      };
+    case "beatRange": {
+      // 「前」是**按下采纳那一刻**的范围，从 `before` 那份作品上取——**不是 `base`**，理由同
+      // `chapterRename`：那是提议那一刻的，中间作者可能又拖过。「后」就是 payload 那两格
+      // （后端绑定比的正是 `application.after` == payload）。
+      const beat = before.chapters
+        .flatMap((chapter) => chapter.beats)
+        .find((one) => one.id === apply.beatId);
+      if (beat === undefined) return null;
+      return {
+        kind: "beatRange",
+        beatId: apply.beatId,
+        before: { rangeStart: beat.range?.start ?? null, rangeEnd: beat.range?.end ?? null },
+        after: { rangeStart: apply.rangeStart, rangeEnd: apply.rangeEnd },
+      };
+    }
+    case "beatRemove":
+      // 今天走不到这里，理由与下面 `chapterRemove` 一字不差（S6 接 `beat.remove` 时换成
+      // `receipt.tombstoneId` 那一段）。
+      return null;
     case "chapterRemove":
       /*
        * **今天走不到这里。** 这一支只有撤回「新添一章」产生得出来（§5.2），而
@@ -4802,6 +5243,77 @@ export function assessUndo(
         return MODIFIED;
       }
       return revertible({ to: "materialRemove", materialId: id });
+    }
+    case "beatAdd": {
+      /*
+       * 判（§5.2，`design.md` 第 7 类 ⑦）：节拍在、**还在原来那一章**；节拍名 / 范围两格 /
+       * 颜色 / 跟着正文长都还是记录里那一份；**没有任何引用的一端是它**。
+       *
+       * **位置不比**，和 S3 那两条「新添」的裁决对齐：别人在它前面插一个节拍会改掉它的
+       * `afterId`，而删掉它不会误伤任何东西——节拍删了，同章后面几个自己压实。合同那一句
+       * 本来就只列了「标题、范围两格、颜色、tailFollowing」，§5.2 的「五格」数的是这五格。
+       *
+       * **范围也要比**，而且是屏幕上那一份：作者在它前面敲了字，范围跟着挪了，这一条就撤不回
+       * ——一律「严格没变」才撤（D56）。它要是正跟着正文长（作者在文末接着写），范围一长就
+       * 撤不回了：那面旗本来就是这个意思，不是这里漏了一句。
+       */
+      const id = application.beatId;
+      const holder = now.chapters.find((chapter) => chapter.beats.some((one) => one.id === id));
+      const beat = holder?.beats.find((one) => one.id === id);
+      if (
+        holder === undefined ||
+        beat === undefined ||
+        holder.id !== application.chapterId ||
+        beat.title !== application.title ||
+        (beat.range?.start ?? null) !== application.rangeStart ||
+        (beat.range?.end ?? null) !== application.rangeEnd ||
+        beat.color !== application.color ||
+        beat.tailFollowing !== application.tailFollowing
+      ) {
+        return MODIFIED;
+      }
+      /*
+       * 删掉它时级联必须为空（D58）：**没有任何一条引用的两端落在这个节拍上**。
+       *
+       * 这一道比删章那一道更要紧：`delete_beat` **不动引用**（合同第 7 类 ⑦），不查的话
+       * 删下去就剩一条 `beatId` 指向空处的引用——没有东西会清它，也没有东西会报错。
+       */
+      const referenced = now.nodes.some((node) =>
+        node.textRefs.some((ref) => ref.from.beatId === id || ref.to.beatId === id),
+      );
+      return referenced ? MODIFIED : revertible({ to: "beatRemove", id });
+    }
+    case "beatRange": {
+      /*
+       * 判（§5.1，`design.md` 第 10 类 ⑦）：节拍在；现范围 == `after`，**两头都比**——只比
+       * 起点，一条「作者后来又把末端拖过」的会被当成没动过，撤回就把作者拖的那一下抹了；
+       * `before` 非空时，它**仍落得下**（在本章屏幕上那份正文里、不压到本章别的节拍）。
+       *
+       * 所属章从当前作品按 `beatId` 查（记录里没有 `chapterId`）。
+       */
+      const id = application.beatId;
+      const holder = now.chapters.find((chapter) => chapter.beats.some((one) => one.id === id));
+      const beat = holder?.beats.find((one) => one.id === id);
+      if (holder === undefined || beat === undefined) return MODIFIED;
+      if (
+        (beat.range?.start ?? null) !== application.after.rangeStart ||
+        (beat.range?.end ?? null) !== application.after.rangeEnd
+      ) {
+        return MODIFIED;
+      }
+      const { rangeStart, rangeEnd } = application.before;
+      if (rangeStart !== null && rangeEnd !== null) {
+        const fits = rangeFits(now.chapterTexts[holder.id], rangeStart, rangeEnd);
+        const overlaps = holder.beats.some(
+          (other) =>
+            other.id !== id &&
+            other.range !== null &&
+            rangeStart < other.range.end &&
+            other.range.start < rangeEnd,
+        );
+        if (!fits || overlaps) return MODIFIED;
+      }
+      return revertible({ to: "beatRange", beatId: id, rangeStart, rangeEnd });
     }
     case "timePointRemove":
     case "planNodeRemove":

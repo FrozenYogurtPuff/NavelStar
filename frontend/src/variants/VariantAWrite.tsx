@@ -2276,6 +2276,7 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
         afterId: chapterAfterIdOf(planWork.chapters, item.id),
         siblings: chapterSiblings(planWork.chapters, item.volumeId).map((one) => one.id),
         hasBeats: item.beats.length > 0,
+        beats: [...item.beats].sort((a, b) => a.position - b.position).map((one) => one.id),
         // 引用的**任何一端**落在这一章就算（撤回「新添一章」要求级联为空）：只看
         // `from` 那一头的话，一条指进这一章的引用会被漏掉，章删下去就剩一条指向空处的引用。
         hasTextRefs: planWork.nodes.some((node) =>
@@ -2499,6 +2500,35 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
     }
     return slot;
   };
+
+  /**
+   * 节拍那一组：**一组就是一章**，按 `position` 排。同上那条不变量；判成「落不下去」的那道门是
+   * `assessBeatAdd`（章不在、`afterId` 不在本章）。
+   */
+  const beatSlotFor = (chapterId: string, afterId: string | null): number => {
+    const beats = planWork.chapters.find((one) => one.id === chapterId)?.beats;
+    const slot = beats === undefined ? null : positionAfterByPosition(beats, afterId);
+    if (slot === null) {
+      throw new Error(
+        `落点已经不在了（章 ${chapterId}、排在 ${afterId ?? "最前"} 后面）：` +
+          "判定那一层的 assessBeatAdd 本该先把这一条判成「目标已经找不到」。",
+      );
+    }
+    return slot;
+  };
+
+  /**
+   * payload 里的范围是**两个数**，写入口收的是**一个对象**（`BeatBody` / `BeatPatch` 的
+   * `range: {start, end} | null`）。这一道转换只在这一层做，采纳与撤回共用。
+   *
+   * 转漏了请求体里就没有 `range` 这一格：新添节拍那一笔服务端照缺省建一个「还没定范围」的
+   * 节拍，而且不报错——作品上多了一个节拍，范围却不是提议里那一段。
+   */
+  const beatRangeOf = (
+    rangeStart: number | null,
+    rangeEnd: number | null,
+  ): { start: number; end: number } | null =>
+    rangeStart === null || rangeEnd === null ? null : { start: rangeStart, end: rangeEnd };
 
   if (threadId === null) {
     // 和 `CollabThread` 那一格同一句话、同一个长相：两格钉的是同一个焦点，焦点没有
@@ -2750,6 +2780,35 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
         }
         if (apply.to === "materialRemove") {
           session.deleteMaterial(apply.materialId);
+          return true;
+        }
+        /*
+         * 节拍那两类（S4）。**id 用后端铸好的那个**（理由同上面两条「新添」）；**槽号按本章那一组
+         * 换**（`beatSlotFor`）；**范围转成对象**（`beatRangeOf`）。三件事都只在这一层做一次。
+         *
+         * `insertBeat` 不替作者交棒、`setBeatRange` 走单个节拍那一条写——理由各写在
+         * `session.tsx` 那两个实现头上。都不切光标：作者可能正在别处写（§9.1 第 1 条的同一个
+         * 道理）。
+         */
+        if (apply.to === "beatAdd") {
+          session.insertBeat({
+            chapterId: apply.chapterId,
+            id: apply.beatId,
+            position: beatSlotFor(apply.chapterId, apply.afterId),
+            title: apply.title,
+            range: beatRangeOf(apply.rangeStart, apply.rangeEnd),
+            color: apply.color,
+            tailFollowing: apply.tailFollowing,
+          });
+          return true;
+        }
+        if (apply.to === "beatRange") {
+          session.setBeatRange(apply.beatId, beatRangeOf(apply.rangeStart, apply.rangeEnd));
+          return true;
+        }
+        // 撤回「新添节拍」= 删掉它，不带墓碑（同 `chapterRemove` / `materialRemove`）。
+        if (apply.to === "beatRemove") {
+          session.deleteBeat(apply.id);
           return true;
         }
 

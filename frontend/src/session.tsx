@@ -21,6 +21,7 @@ import {
   createTextRef,
   createTimeNode,
   createWritingRule,
+  deleteBeat as deleteBeatWrite,
   deleteCardSnapshot,
   deleteChapter as deleteChapterWrite,
   deleteConcept as deleteConceptWrite,
@@ -180,6 +181,22 @@ export type MaterialSeed = {
   title: string;
   useWhen: string;
   body: string;
+};
+
+/**
+ * 采纳一条「新添节拍」提议时那个节拍的每一格（§2 表第 7 行）。`id` 同 `ChapterSeed`。
+ *
+ * `position` 是**本章那一组**里的槽号，由接线层拿 `positionAfterByPosition` 从 `afterId`
+ * 换出来；`range` 已经是写入口要的那个对象（payload 里的两个数由接线层转好）。
+ */
+export type BeatSeed = {
+  chapterId: string;
+  id: string;
+  position: number;
+  title: string;
+  range: BeatTextRange | null;
+  color: string;
+  tailFollowing: boolean;
 };
 
 export type Session = {
@@ -594,6 +611,19 @@ export type Session = {
   renameBeat: (chapterId: string, beatId: string, title: string) => void;
   setBeatColor: (beatId: string, color: string) => void;
   setBeatTailFollowing: (beatId: string, following: boolean) => void;
+  /**
+   * 采纳「新添节拍」建的那个节拍。**和 `addBeat` 是两条路**，理由写在实现头上。
+   *
+   * 不回 id：那一个本来就是调用方给的（同 `addChapter`）。
+   */
+  insertBeat: (spec: BeatSeed) => void;
+  /**
+   * **单个节拍**的范围，走 `PATCH /beats/{id}`（采纳「改节拍范围」与撤回它）。和
+   * `setBeatRanges` 不是同一件事，理由写在实现头上。
+   */
+  setBeatRange: (beatId: string, range: BeatTextRange | null) => void;
+  /** 删一个节拍，不带墓碑（撤回「新添节拍」）。 */
+  deleteBeat: (beatId: string) => void;
   /**
    * 包被整个换掉之后（全局历史版本的「还原」），把新包读回来接上。
    *
@@ -4957,6 +4987,120 @@ function SessionState({
         const change = (beat: Beat) => ({ ...beat, tailFollowing: following });
         if (!patchBeat(targetBeatId, change)) return;
         writeBeatPatch(targetBeatId, { tailFollowing: following }, change);
+      },
+      /**
+       * 采纳一条「新添节拍」提议时建的那个节拍（`design-proposal-cards.md` §2 表第 7 行）。
+       *
+       * **另写一条，不给 `addBeat` 加参数**——同 `addChapter` 另写一条的理由，这里差的是五件事：
+       *
+       * 1. **id 由调用方给**（后端提议那一刻铸好的，`design.md §10`），不自己铸；
+       * 2. **落点是一个确切的槽**（接线层从 `afterId` 换来的），不是追加在末尾——插进去之后，
+       *    后面几个要顺延（服务端 `create_beat` 也是「插入并顺延」）；
+       * 3. **范围由调用方给**，不从「上一个节拍之后剩下的正文」推；
+       * 4. **颜色、跟着正文长由调用方给**，不按位置取默认色、不按「有没有范围」定；
+       * 5. **不交棒**：本章原来那个跟着正文长的节拍照旧跟着（CONTROL 2026-09-17：只写 payload
+       *    说的那个值）。一章里两个都打着这面旗不出错——按这面旗做事的只有上面 `setDraftText`
+       *    那一段，取的是位置上最后一个。
+       *
+       * 揉进 `addBeat` 就是五处按参数分岔，而作者自己在章上加节拍那条路一格都不许变（它那几条
+       * 测试一字未改）。
+       *
+       * 先 `queue.flush()` 同 `addBeat`：服务端拿**已存的**正文长度校验范围、拿已存的节拍校验
+       * 重叠，而判定那一层看的是屏幕上那一份（含草稿）——先把压在合并器里的正文发出去，两边才
+       * 对着同一份。
+       */
+      insertBeat: (spec) => {
+        queue.flush();
+        const beat: Beat = {
+          id: spec.id,
+          position: spec.position,
+          title: spec.title,
+          range: spec.range,
+          color: spec.color,
+          tailFollowing: spec.tailFollowing,
+        };
+        /**
+         * 放进那一组的第几格，插完把后面几个重编一遍。本地 state 与写入链的已确认值用**同一个
+         * 函数**，理由同 `insertMaterial` 的 `place`：各写一遍，一次失败回滚之后屏幕上那一组和
+         * 链手上那一份就会差一格，而那种差看不见。
+         */
+        const place = (held: readonly Beat[]): Beat[] => {
+          const rest = [...held];
+          rest.splice(Math.max(0, Math.min(spec.position, rest.length)), 0, { ...beat });
+          return rest.map((one, index) =>
+            one.position === index ? one : { ...one, position: index },
+          );
+        };
+        const placed = place(beatsByChapterRef.current[spec.chapterId] ?? []);
+        setBeats(spec.chapterId, placed);
+        // 发出去的是**落定之后**的 position，同 `addChapter`：夹的规则只在 `place` 里有一份。
+        const stored = placed.find((one) => one.id === spec.id) ?? beat;
+        beatSlot.write({
+          send: () =>
+            createBeat(spec.chapterId, {
+              id: spec.id,
+              position: stored.position,
+              title: spec.title,
+              range: spec.range,
+              color: spec.color,
+              tailFollowing: spec.tailFollowing,
+            }),
+          confirm: (held) => ({
+            ...held,
+            [spec.chapterId]: place(held[spec.chapterId] ?? []),
+          }),
+          describe: { scope: "节拍", subject: spec.title, action: "create" },
+        });
+      },
+      /**
+       * **单个节拍**的范围：采纳「改节拍范围」、以及撤回它。走 `PATCH /beats/{id}`。
+       *
+       * **不走 `setBeatRanges`**（`design.md §6.1.8` 第 1 条）：那一条写的是整章那一组，要带齐本章
+       * 全部节拍的范围——一次读改写会把别处对别的节拍的改动一起盖掉，撤回也跟着变成整章的写；
+       * 它还走合并器的草稿帧（拖拽用的），一条提议不是「拖到一半」。
+       *
+       * 先 `queue.flush()`，两个理由：服务端 `update_beat` 拿**已存的**正文与节拍校验（同
+       * `insertBeat`）；而且合并器里可能压着这一章那份「正文 + 整组范围」——合并器是**排进去
+       * 那一刻**照的（`writeQueue.ts` 的 `slotPatch`），不先发，它就排在这一笔后面，把刚写下去
+       * 的范围盖回旧的。
+       *
+       * 失败时：节拍那一槽回滚**不放回范围**（见 `beats` 那一槽的 `restore`），它拿正文那一槽的
+       * 已确认值对一次账、把对不上的章重排一次整组范围——和作者拖范围没存住是同一条路，不另开。
+       */
+      setBeatRange: (targetBeatId, range) => {
+        queue.flush();
+        const change = (beat: Beat) => ({ ...beat, range });
+        if (!patchBeat(targetBeatId, change)) return;
+        writeBeatPatch(targetBeatId, { range }, change);
+      },
+      /**
+       * 删一个节拍，不带墓碑。今天唯一的调用点是撤回一条「新添节拍」（§5.2）。
+       *
+       * 先 `queue.flush()` 同 `deleteMaterial`：这个节拍身上可能还压着没发出去的改名，排在删除
+       * 后面发就是 404。这一章那份「正文 + 整组范围」同理——照的时候它还在，排在删除后面发，
+       * 整组里就多一个服务端已经没有的节拍。
+       */
+      deleteBeat: (targetBeatId) => {
+        const found = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
+          beats.some((beat) => beat.id === targetBeatId),
+        );
+        if (found === undefined) return;
+        const [holderId, beats] = found;
+        queue.flush();
+        const name = beatLabel(targetBeatId);
+        // 同章后面几个压实，服务端 `delete_beat` 也是删完重编。
+        const without = (held: readonly Beat[]): Beat[] =>
+          held
+            .filter((beat) => beat.id !== targetBeatId)
+            .map((beat, index) => (beat.position === index ? beat : { ...beat, position: index }));
+        setBeats(holderId, without(beats));
+        // 选中停在它上面就放开，同删章那一段：不许留一个指向已经不存在的东西的指针。
+        if (beatId === targetBeatId) setBeatId(null);
+        beatSlot.write({
+          send: () => deleteBeatWrite(targetBeatId),
+          confirm: (held) => ({ ...held, [holderId]: without(held[holderId] ?? []) }),
+          describe: { scope: "节拍", subject: name, action: "delete" },
+        });
       },
     }),
     [

@@ -10,6 +10,7 @@ import {
   recordCardTitle,
   transform,
   withProposedText,
+  type BeatNow,
   type ChapterNow,
   type MaterialNow,
   type PlanNodeNow,
@@ -2455,6 +2456,7 @@ function chapterNow(one: Partial<ChapterNow> & { id: string; title: string }): C
     siblings: [one.id],
     hasBeats: false,
     hasTextRefs: false,
+    beats: [],
     ...one,
   };
 }
@@ -2594,12 +2596,103 @@ function addMaterialItem(overrides: Partial<ChangeItemView> = {}): ChangeItemVie
   });
 }
 
+/**
+ * 「青绫纸」那一章的正文，三段。偏移是 UTF-16（这几段全在 BMP 里，和字数一样）：
+ * 第一段 [0,9]、第二段 [11,35]、第三段 [37,45]，段与段之间是一个空行。
+ */
+const BEAT_TEXT =
+  "雨落到第三更才停。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有。\n\n可火光已经亮了。";
+
+/** 把最后一段删掉之后的正文：只剩 [0,35]。 */
+const BEAT_TEXT_CUT = "雨落到第三更才停。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有。";
+
+function beatNow(one: Partial<BeatNow> & { id: string; title: string }): BeatNow {
+  return {
+    chapterId: "c3",
+    rangeStart: null,
+    rangeEnd: null,
+    color: "#64748b",
+    tailFollowing: false,
+    afterId: null,
+    siblings: ["b4", "b5"],
+    ...one,
+  };
+}
+
+/**
+ * 一本「青绫纸」那一章有两个节拍的书：`b4`「雨停」压着第一段，`b5`「未拆的信」压着第二段，
+ * **第三段没有节拍**。`b1`「夜试」在另一章（`c1`），用来试「落点在别章」。
+ */
+function beatWork(
+  overrides: Partial<WorkText> = {},
+  beats: Record<string, Partial<BeatNow>> = {},
+): WorkText {
+  const table: Record<string, BeatNow> = {
+    b4: beatNow({ id: "b4", title: "雨停", rangeStart: 0, rangeEnd: 9, ...beats["b4"] }),
+    b5: beatNow({
+      id: "b5",
+      title: "未拆的信",
+      rangeStart: 11,
+      rangeEnd: 35,
+      afterId: "b4",
+      ...beats["b5"],
+    }),
+    b1: beatNow({ id: "b1", chapterId: "c1", title: "夜试", siblings: ["b1"] }),
+  };
+  return work({
+    chapters: { c3: BEAT_TEXT },
+    chapter: (id) =>
+      id === "c3"
+        ? chapterNow({ id: "c3", title: "青绫纸", hasBeats: true, beats: ["b4", "b5"] })
+        : undefined,
+    beat: (id) => table[id],
+    ...overrides,
+  });
+}
+
+/** 一条「在 `b5` 后面新添一个节拍，压着第三段」的提议。新添：`base` 是空的。 */
+function addBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "ba1",
+    variantGroup: "g-ba1",
+    kind: "beat.add",
+    target: { chapterId: "c3", afterId: "b5" },
+    payload: {
+      beatId: "b9",
+      chapterId: "c3",
+      afterId: "b5",
+      title: "火光",
+      rangeStart: 37,
+      rangeEnd: 45,
+      color: "#64748b",
+      tailFollowing: false,
+    },
+    base: {},
+    ...overrides,
+  });
+}
+
+/** 一条「把 `b5` 从第二段挪到第三段」的提议，`base` 对齐现值，好让 `assess` 说 `ready`。 */
+function rangeBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "br1",
+    variantGroup: "g-br1",
+    kind: "beat.range",
+    target: { beatId: "b5" },
+    payload: { beatId: "b5", rangeStart: 37, rangeEnd: 45 },
+    base: { chapterId: "c3", rangeStart: 11, rangeEnd: 35 },
+    ...overrides,
+  });
+}
+
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
   "material.edit": { item: editMaterialItem(), work: materialWork() },
   "writing.rule.add": { item: addRuleItem(), work: work() },
   "chapter.add": { item: addChapterItem(), work: chapterAddWork() },
   "material.add": { item: addMaterialItem(), work: materialWork() },
+  "beat.add": { item: addBeatItem(), work: beatWork() },
+  "beat.range": { item: rangeBeatItem(), work: beatWork() },
 };
 
 /**
@@ -2613,10 +2706,8 @@ const NOT_WIRED_YET = [
   "chapter.remove",
   "chapter.split",
   "chapter.merge",
-  "beat.add",
   "beat.remove",
   "beat.move",
-  "beat.range",
   "beat.split",
   "beat.merge",
 ];
@@ -2955,6 +3046,222 @@ describe("稿子那一族 · 新资料卡", () => {
   });
 });
 
+describe("稿子那一族 · 新添节拍", () => {
+  it("新添节拍 · 五行前一侧全空，「范围」写成「从「前 8 字」起」，采纳交出的是 beatAdd", () => {
+    // 做完之后 5174 上：卡上是「新添节拍 · 在青绫纸」，底下五行，左边一律「（无）」。
+    const verdict = assess(addBeatItem(), beatWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.before).toEqual({
+      title: { label: "节拍名", value: null },
+      range: { label: "范围", value: null },
+      afterId: { label: "排在谁后面", value: null },
+      color: { label: "颜色", value: null },
+      tailFollowing: { label: "跟着正文长", value: null },
+    });
+    expect(verdict.detail.after).toEqual({
+      title: { label: "节拍名", value: "火光" },
+      // **不印数字**：[37,45] 在屏幕上那份正文里切出前 8 个字。
+      range: { label: "范围", value: "从「可火光已经亮了。」起" },
+      // 「排在谁后面」在这一类里存的是**节拍 id**，翻成节拍名，不是章名。
+      afterId: { label: "排在谁后面", value: "未拆的信" },
+      color: { label: "颜色", value: "#64748b" },
+      tailFollowing: { label: "跟着正文长", value: "否" },
+    });
+    // 八格全取自 payload，**范围仍是两个数**——转成 `{start, end}` 是接线层的事。
+    expect(verdict.apply).toEqual({
+      to: "beatAdd",
+      beatId: "b9",
+      chapterId: "c3",
+      afterId: "b5",
+      title: "火光",
+      rangeStart: 37,
+      rangeEnd: 45,
+      color: "#64748b",
+      tailFollowing: false,
+    });
+  });
+
+  it("新添节拍 · 还没定范围：「范围」那一行写「还没定范围」，不去查正文", () => {
+    // 5174 上：AI 只起了个名字没指段落，卡上「范围：（无） → 还没定范围」，照样能应用。
+    const unset = addBeatItem({
+      payload: { ...addBeatItem().payload, rangeStart: null, rangeEnd: null },
+    });
+    // 正文整章是空的也照样 ready——没有范围就没有「落不落得下」可问。
+    const verdict = assess(unset, beatWork({ chapters: { c3: "" } }));
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.after.range).toEqual({ label: "范围", value: "还没定范围" });
+    expect(verdict.apply).toMatchObject({ rangeStart: null, rangeEnd: null });
+  });
+
+  it("新添节拍 · 范围落不进当前正文 → 原文已变", () => {
+    // 两侧一起断：正文还是三段时这一条是 ready，只断「删短了 → drifted」的话，把判据写成
+    // 恒 drifted 也照样绿。
+    expect(assess(addBeatItem(), beatWork()).outcome).toBe("ready");
+
+    // 5174 上：作者把最后一段删了（草稿还没落盘也算），卡上写「原文已变」。
+    const verdict = assess(addBeatItem(), beatWork({ chapters: { c3: BEAT_TEXT_CUT } }));
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    // **不是「已经变过 · 范围」**：范围那两个数一个没动，动的是它落脚的那份正文。
+    expect(verdict.changedField).toBeNull();
+  });
+
+  it("新添节拍 · 和现有节拍重叠 → 原文已变", () => {
+    // 5174 上：作者自己先把「未拆的信」拖长盖住了最后一段，这一条卡上写「原文已变」。
+    // 不拦的话采纳那一笔在服务端撞 422「beat ranges must not overlap」，而卡上说的是可以应用。
+    const verdict = assess(addBeatItem(), beatWork({}, { b5: { rangeEnd: 45 } }));
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBeNull();
+
+    // 首尾相接不算重叠（半开区间，同后端 `_validate_no_overlap`）。
+    expect(assess(addBeatItem(), beatWork({}, { b5: { rangeEnd: 37 } })).outcome).toBe("ready");
+  });
+
+  it("新添节拍 · 章不在、落点在别章 → 目标已经找不到", () => {
+    expect(assess(addBeatItem(), beatWork()).outcome).toBe("ready");
+
+    const gone = assess(addBeatItem(), beatWork({ chapter: () => undefined }));
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing") return;
+    if (gone.detail.of !== "structural") throw new Error("应当是字段那一族的 missing");
+    // 章不在了，也还写得出这一条本来想添的是什么。
+    expect(gone.detail.after.title).toEqual({ label: "节拍名", value: "火光" });
+
+    // `b1` 在 `c1`，这一条要落进 `c3`——**那个节拍确实还在**，所以「只查它在不在」那种写法会
+    // 判成 ready，而槽号是按 `c3` 那一组换的，新节拍于是落到本章的另一个位置上。
+    const elsewhere = addBeatItem({
+      target: { chapterId: "c3", afterId: "b1" },
+      payload: { ...addBeatItem().payload, afterId: "b1" },
+    });
+    expect(assess(elsewhere, beatWork()).outcome).toBe("missing");
+  });
+
+  it("新添节拍 · payload 缺一格、范围只给一头、或形状不对 → 我暂时不认识", () => {
+    const full = addBeatItem().payload as Record<string, unknown>;
+    for (const payload of [
+      { ...full, beatId: undefined },
+      { ...full, chapterId: undefined },
+      { ...full, title: "  " },
+      { ...full, color: undefined },
+      // 键缺了不等于 `null`：`afterId` 没给，不许当成「排在最前」照常采纳下去。
+      { ...full, afterId: undefined },
+      { ...full, rangeEnd: null },
+      { ...full, rangeStart: 45, rangeEnd: 37 },
+      { ...full, rangeStart: 1.5 },
+      { ...full, tailFollowing: "false" },
+    ]) {
+      expect([payload, assess(addBeatItem({ payload }), beatWork()).outcome]).toEqual([
+        payload,
+        "unrecognised",
+      ]);
+    }
+  });
+});
+
+describe("稿子那一族 · 改节拍范围", () => {
+  it("改节拍范围 · 「范围」一行旧 → 新，都是「从「前 8 字」起」；采纳交出的是 beatRange", () => {
+    // 5174 上：卡上是「改节拍范围 · 未拆的信」，一行「范围：从「信是用旧年的青绫」起 → 从「可火光已经亮了。」起」。
+    const verdict = assess(rangeBeatItem(), beatWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.before).toEqual({ range: { label: "范围", value: "从「信是用旧年的青绫」起" } });
+    expect(verdict.detail.after).toEqual({ range: { label: "范围", value: "从「可火光已经亮了。」起" } });
+    expect(verdict.apply).toEqual({ to: "beatRange", beatId: "b5", rangeStart: 37, rangeEnd: 45 });
+  });
+
+  it("改节拍范围 · 清掉范围：新的那一侧写「还没定范围」", () => {
+    const cleared = rangeBeatItem({
+      payload: { beatId: "b5", rangeStart: null, rangeEnd: null },
+    });
+    const verdict = assess(cleared, beatWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.after).toEqual({ range: { label: "范围", value: "还没定范围" } });
+    expect(verdict.apply).toEqual({ to: "beatRange", beatId: "b5", rangeStart: null, rangeEnd: null });
+  });
+
+  it("改节拍范围 · 只改末端：两侧那句话逐字一样，这一行照摆，不当成「没变」滤掉", () => {
+    // 把第三段也收进「未拆的信」——起点没动，两侧都是「从「信是用旧年的青绫」起」。交给
+    // 「没变就滤掉」那道网，这一行会整行消失，卡上一个字都没有。
+    const longer = rangeBeatItem({ payload: { beatId: "b5", rangeStart: 11, rangeEnd: 45 } });
+    const verdict = assess(longer, beatWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.before).toEqual({ range: { label: "范围", value: "从「信是用旧年的青绫」起" } });
+    expect(verdict.detail.after).toEqual({ range: { label: "范围", value: "从「信是用旧年的青绫」起" } });
+  });
+
+  it("改节拍范围 · 节拍已经不在 → 目标已经找不到", () => {
+    expect(assess(rangeBeatItem(), beatWork()).outcome).toBe("ready");
+
+    const gone = assess(rangeBeatItem(), beatWork({ beat: () => undefined }));
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing") return;
+    if (gone.detail.of !== "structural") throw new Error("应当是字段那一族的 missing");
+    // 节拍不在了，引文从提议那一刻它所在的那一章（`base.chapterId`）现在的正文里切。
+    expect(gone.detail.after).toEqual({ range: { label: "范围", value: "从「可火光已经亮了。」起" } });
+  });
+
+  it("改节拍范围 · 作者自己拖过范围 → 已经变过 · 范围", () => {
+    // 两头都比：只动了末端也算。
+    const moved = assess(rangeBeatItem(), beatWork({}, { b5: { rangeEnd: 30 } }));
+
+    expect(moved.outcome).toBe("drifted");
+    if (moved.outcome !== "drifted") return;
+    expect(moved.changedField).toBe("范围");
+    // 「前」摆的是**现值**，不是提议那一刻的 base。
+    if (moved.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(moved.detail.before).toEqual({ range: { label: "范围", value: "从「信是用旧年的青绫」起" } });
+  });
+
+  it("改节拍范围 · 正文被删短 → 原文已变", () => {
+    expect(assess(rangeBeatItem(), beatWork()).outcome).toBe("ready");
+
+    // 5174 上：作者删了最后一段，这一条要挪去的那一段已经不在了，卡上写「原文已变」。
+    // 「未拆的信」自己的范围没被碰（[11,35] 还在），所以不是「已经变过 · 范围」。
+    const verdict = assess(rangeBeatItem(), beatWork({ chapters: { c3: BEAT_TEXT_CUT } }));
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBeNull();
+  });
+
+  it("改节拍范围 · 压到本章别的节拍 → 原文已变", () => {
+    // 把「未拆的信」往前拉到第一段起——那一段是「雨停」的。**和自己不算重叠**：同一个节拍
+    // 新旧范围重合是这一类的常态（只改末端就是）。
+    const wider = rangeBeatItem({ payload: { beatId: "b5", rangeStart: 0, rangeEnd: 35 } });
+    const verdict = assess(wider, beatWork());
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBeNull();
+  });
+
+  it("改节拍范围 · payload 或 base 形状不对 → 我暂时不认识", () => {
+    for (const overrides of [
+      { payload: { rangeStart: 37, rangeEnd: 45 } },
+      { payload: { beatId: "b5", rangeStart: 37, rangeEnd: null } },
+      { payload: { beatId: "b5", rangeStart: 45, rangeEnd: 45 } },
+      { base: { chapterId: "c3", rangeStart: 11 } },
+    ]) {
+      expect(assess(rangeBeatItem(overrides), beatWork()).outcome).toBe("unrecognised");
+    }
+  });
+});
+
 describe("稿子那一族 · 卡上那一行标题", () => {
   it("卡上那一行是「〈类名〉 · 〈对象名〉」，三类都有", () => {
     expect(recordCardTitle(renameChapterItem(), chapterWork())).toBe("改章名 · 青绫纸");
@@ -3000,6 +3307,21 @@ describe("稿子那一族 · 卡上那一行标题", () => {
 
   it("新资料卡 · 抬头是 payload 里那个标题（卡还不存在，查不到「现名」）", () => {
     expect(recordCardTitle(addMaterialItem(), materialWork())).toBe("新资料卡 · 南市火情备忘");
+  });
+
+  it("新添节拍 · 抬头是「在〈章名〉」；章已经删了就摆 id", () => {
+    expect(recordCardTitle(addBeatItem(), beatWork())).toBe("新添节拍 · 在青绫纸");
+    // `base` 是 `{}`，没有章名可退回。
+    expect(recordCardTitle(addBeatItem(), beatWork({ chapter: () => undefined }))).toBe(
+      "新添节拍 · 在c3",
+    );
+  });
+
+  it("改节拍范围 · 抬头是节拍现在的名字；节拍已经删了就摆 id", () => {
+    expect(recordCardTitle(rangeBeatItem(), beatWork())).toBe("改节拍范围 · 未拆的信");
+    expect(recordCardTitle(rangeBeatItem(), beatWork({ beat: () => undefined }))).toBe(
+      "改节拍范围 · b5",
+    );
   });
 
   it("别的族没有这一行", () => {

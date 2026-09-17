@@ -54,7 +54,7 @@ import type { components, operations } from "./schema";
  *
  * | Route | Why it is not wired |
  * | --- | --- |
- * | `DELETE /beats/{id}`, `PUT /chapters/{id}/beats/order` | No surface deletes a beat, and none reorders one (grepped across `frontend/src`). A client function with no call site is a function nobody tests |
+ * | `PUT /chapters/{id}/beats/order` | No surface reorders a beat (grepped across `frontend/src`). A client function with no call site is a function nobody tests. `DELETE /beats/{id}` shared this row until 提议卡 S4: undoing an adopted 「新添节拍」 deletes that beat (`deleteBeat`) — the ledger's own rule again |
  * | `PATCH /story-lines`, `PUT /story-lines/order` | No surface renames, recolours or reorders a line. `POST` left this table when 空包开工引导 wired 建线 (`createStoryLine`), and `DELETE` left it when 计划页左栏 grew 删线 (`deleteStoryLine`) — the ledger's own rule, applied twice |
  * | `GET /time-nodes/{id}/delete-impact` | The four things it counts — plan nodes, 对应正文, chapters pinned to the moment, card snapshots — are all reachable in the client now that `cards-into-the-package` has landed, and `timePointUsage` already computes the same numbers. It computes them *synchronously*, which is what `window.confirm` needs and an awaited round trip cannot give; a bulk 「全部删除」 would also turn into N round trips. The server's own count is not left unchecked — it comes back as `cleared` on the DELETE and is reconciled against there, one step later than the confirm |
  * | `GET /concepts/{id}/delete-impact` | Same shape of reason: it feeds the 「连带失效 N 条关系」 confirm, on a surface this line must not touch (spec §7) |
@@ -1438,6 +1438,18 @@ export function patchBeat(
   body: BeatPatchBody,
 ): Promise<WriteResult> {
   return send(`/beats/${id(beatId)}`, "PATCH", body);
+}
+
+/**
+ * 删一个节拍，**不带墓碑**——今天唯一的调用点是撤回一条「新添节拍」（提议卡 S4），撤回一条
+ * 新增以后没有人会去复原它。采纳「删节拍」要的 `?tombstone=1` 那一支留给接上那一类的那一步。
+ *
+ * A beat has no dependents the server clears with it (`delete_beat` leaves text
+ * refs alone), so its `deleted` is always the one id the caller already removed
+ * — nothing to reconcile, and this narrows to `revision` like `deleteMaterial`.
+ */
+export function deleteBeat(beatId: string): Promise<WriteResult> {
+  return send(`/beats/${id(beatId)}`, "DELETE");
 }
 
 /**

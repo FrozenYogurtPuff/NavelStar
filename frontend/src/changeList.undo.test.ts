@@ -10,7 +10,7 @@ import {
   type TombstoneRead,
   type UndoWork,
 } from "./changeList";
-import type { Concept, Material, PlanNode, Relation, TimeNode, WritingRule } from "./types";
+import type { Beat, Concept, Material, PlanNode, Relation, TimeNode, WritingRule } from "./types";
 // 采纳记录的键集合，前后端各一条测试钉着它等于 `change_set.py` 的 `APPLICATION_FIELDS`。
 import applicationsRaw from "../../contracts/change-applications.json?raw";
 
@@ -108,6 +108,17 @@ const chapterRow = (
   beats: [],
   // 空串就是「还没写」章纲（`types.ts` 的 `Chapter.outline`）。撤回「新添一章」要比这一格。
   outline: "",
+  ...extra,
+});
+
+/** 一个节拍，只有被测的那几格值得写出来。缺省是「还没定范围」。 */
+const beatRow = (id: string, extra: Partial<Beat> = {}): Beat => ({
+  id,
+  position: 0,
+  title: id,
+  range: null,
+  color: "#64748b",
+  tailFollowing: false,
   ...extra,
 });
 
@@ -368,6 +379,93 @@ describe("采纳记录 · 键集合", () => {
     expect(parseApplication({ ...recorded, afterId: null })).not.toBeNull();
     expect(parseApplication({ ...recorded, title: " " })).toBeNull();
     expect(parseApplication({ ...recorded, useWhen: 1 })).toBeNull();
+  });
+
+  it("新添节拍 · 采纳记录的键集合逐字等于后端合同", () => {
+    const recorded = applicationOf(
+      {
+        to: "beatAdd",
+        beatId: "b9",
+        chapterId: "c1",
+        afterId: "b1",
+        title: "火光",
+        rangeStart: 37,
+        rangeEnd: 45,
+        color: "#64748b",
+        tailFollowing: false,
+      },
+      work(),
+      work(),
+      NO_RECEIPT,
+    );
+    expect(recorded).not.toBeNull();
+
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["beatAdd"].fields].sort(),
+    );
+    // id 不走 `receipt.createdId`（`NO_RECEIPT` 两格都是 `null`，照样记得下来）；八格原样是 payload。
+    expect(recorded).toEqual({
+      kind: "beatAdd",
+      beatId: "b9",
+      chapterId: "c1",
+      afterId: "b1",
+      title: "火光",
+      rangeStart: 37,
+      rangeEnd: 45,
+      color: "#64748b",
+      tailFollowing: false,
+    });
+    expect(parseApplication(recorded)).toEqual(recorded);
+    // 可空的：`afterId`（排在最前）、范围两格**一起**为 `null`（还没定范围）。
+    expect(
+      parseApplication({ ...recorded, afterId: null, rangeStart: null, rangeEnd: null }),
+    ).not.toBeNull();
+    // 后端 `_validate_application` 对这一类收严的几处，这一端同一道判据。
+    expect(parseApplication({ ...recorded, title: " " })).toBeNull();
+    expect(parseApplication({ ...recorded, rangeEnd: null })).toBeNull();
+    expect(parseApplication({ ...recorded, rangeStart: 45, rangeEnd: 37 })).toBeNull();
+    expect(parseApplication({ ...recorded, tailFollowing: "否" })).toBeNull();
+    expect(parseApplication({ ...recorded, color: null })).toBeNull();
+  });
+
+  it("改节拍范围 · 采纳记录的键集合逐字等于后端合同", () => {
+    const recorded = applicationOf(
+      { to: "beatRange", beatId: "b1", rangeStart: 0, rangeEnd: 45 },
+      // 按下采纳那一刻 `b1` 压着 [0,35]——「前」从这一份作品上取，不从 base 上取。
+      work({
+        chapters: [chapterRow("c1", { beats: [beatRow("b1", { range: { start: 0, end: 35 } })] })],
+      }),
+      work(),
+      NO_RECEIPT,
+    );
+    expect(recorded).not.toBeNull();
+
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["beatRange"].fields].sort(),
+    );
+    // **没有 `chapterId`**（`design.md §6.1.8` 第 1 条）。
+    expect(recorded).toEqual({
+      kind: "beatRange",
+      beatId: "b1",
+      before: { rangeStart: 0, rangeEnd: 35 },
+      after: { rangeStart: 0, rangeEnd: 45 },
+    });
+    expect(parseApplication(recorded)).toEqual(recorded);
+    expect(
+      parseApplication({ ...recorded, after: { rangeStart: null, rangeEnd: null } }),
+    ).not.toBeNull();
+    // 两侧各**恰好**两个键，而且两格合起来是一段合法的范围。
+    expect(parseApplication({ ...recorded, before: { rangeStart: 0 } })).toBeNull();
+    expect(
+      parseApplication({ ...recorded, before: { rangeStart: 0, rangeEnd: 35, chapterId: "c1" } }),
+    ).toBeNull();
+    expect(parseApplication({ ...recorded, after: { rangeStart: 5, rangeEnd: null } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { rangeStart: 45, rangeEnd: 45 } })).toBeNull();
+
+    // 按下采纳那一刻节拍就已经不在了：记不下来，回 `null`，不编一份「前」。
+    expect(
+      applicationOf({ to: "beatRange", beatId: "b1", rangeStart: 0, rangeEnd: 45 }, work(), work(), NO_RECEIPT),
+    ).toBeNull();
   });
 });
 
@@ -638,6 +736,208 @@ describe("撤回 · 新资料卡", () => {
   it("新资料卡 · 撤回：卡已经删了 → 已经修改，无法撤回", () => {
     expect(assessUndo(added(), work({ materials: [materialRow("m1")] }))).toEqual({
       outcome: "modified",
+    });
+  });
+});
+
+/**
+ * 节拍那两类用的一章正文，三段：[0,9]、[11,35]、[37,45]（UTF-16，全在 BMP 里，和字数一样）。
+ */
+const BEAT_TEXT =
+  "雨落到第三更才停。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有。\n\n可火光已经亮了。";
+
+describe("撤回 · 新添节拍", () => {
+  const ADDED = {
+    to: "beatAdd" as const,
+    beatId: "b9",
+    chapterId: "c1",
+    afterId: "b1",
+    title: "火光",
+    rangeStart: 37,
+    rangeEnd: 45,
+    color: "#64748b",
+    tailFollowing: false,
+  };
+
+  /** 采纳之后那个节拍在书里的样子。 */
+  const placed = (extra: Partial<Beat> = {}) =>
+    beatRow("b9", {
+      position: 1,
+      title: ADDED.title,
+      range: { start: 37, end: 45 },
+      color: ADDED.color,
+      tailFollowing: ADDED.tailFollowing,
+      ...extra,
+    });
+
+  /** 一本 `c1` 里有 `b1`（压着前两段）和新添的 `b9` 的书。 */
+  const book = (beat: Partial<Beat> = {}, rest: Partial<UndoWork> = {}): UndoWork =>
+    work({
+      chapters: [
+        chapterRow("c1", { beats: [beatRow("b1", { range: { start: 0, end: 35 } }), placed(beat)] }),
+        chapterRow("c2"),
+      ],
+      chapterTexts: { c1: BEAT_TEXT },
+      ...rest,
+    });
+
+  const added = (): ChangeItemView => adopt(ADDED, work(), book());
+
+  /** 一条引用，两端各落在哪个节拍上。 */
+  const ref = (fromBeat: string | null, toBeat: string | null) => ({
+    id: `r-${fromBeat}-${toBeat}`,
+    position: 0,
+    timePointId: null,
+    from: { chapterId: "c1", beatId: fromBeat },
+    to: { chapterId: "c1", beatId: toBeat },
+  });
+
+  it("新添节拍 · 撤回：删掉它", () => {
+    // 5174 上：卡上「撤回」一按，「青绫纸」那一章的节拍栏里「火光」没了，DELETE 不带墓碑。
+    expect(assessUndo(added(), book())).toEqual({
+      outcome: "revertible",
+      apply: { to: "beatRemove", id: "b9" },
+    });
+  });
+
+  it("新添节拍 · 撤回：有引用指着它 → 已经修改，无法撤回", () => {
+    // **两端都要看。** `delete_beat` 不动引用：不查的话删下去就剩一条 `beatId` 指向空处的
+    // 引用，没有东西会清它。
+    for (const one of [ref("b9", null), ref(null, "b9")]) {
+      expect(
+        assessUndo(added(), book({}, { nodes: [plan("n1", null, 0, { textRefs: [one] })] })),
+      ).toEqual({ outcome: "modified" });
+    }
+    // 指着同一章**别的**节拍的引用不挡：删的只是这一个。
+    expect(
+      assessUndo(added(), book({}, { nodes: [plan("n1", null, 0, { textRefs: [ref("b1", "b1")] })] })),
+    ).toEqual({ outcome: "revertible", apply: { to: "beatRemove", id: "b9" } });
+  });
+
+  it("新添节拍 · 撤回：改过节拍名 → 已经修改，无法撤回", () => {
+    // 5174 上：作者把「火光」改成「火光起」，卡上写「已经修改，无法撤回」，没有按钮。
+    expect(assessUndo(added(), book({ title: "火光起" }))).toEqual({ outcome: "modified" });
+  });
+
+  it("新添节拍 · 撤回：范围两头、颜色、跟着正文长各改过 → 已经修改，无法撤回", () => {
+    for (const changed of [
+      { range: { start: 37, end: 44 } },
+      { range: { start: 36, end: 45 } },
+      { range: null },
+      { color: "#b91c1c" },
+      { tailFollowing: true },
+    ]) {
+      expect([changed, assessUndo(added(), book(changed))]).toEqual([
+        changed,
+        { outcome: "modified" },
+      ]);
+    }
+  });
+
+  it("新添节拍 · 撤回：别人在它前面插了一个节拍 → 照样撤得回（位置不比）", () => {
+    // 和 S3 那两条「新添」的裁决对齐：位置不是这一笔写下去的内容，删掉它不会误伤任何东西。
+    const shifted = work({
+      chapters: [
+        chapterRow("c1", {
+          beats: [
+            beatRow("b1", { range: { start: 0, end: 9 } }),
+            beatRow("bX", { position: 1, range: { start: 11, end: 35 } }),
+            placed({ position: 2 }),
+          ],
+        }),
+      ],
+      chapterTexts: { c1: BEAT_TEXT },
+    });
+    expect(assessUndo(added(), shifted)).toEqual({
+      outcome: "revertible",
+      apply: { to: "beatRemove", id: "b9" },
+    });
+  });
+
+  it("新添节拍 · 撤回：已经不在、或不在原来那一章 → 已经修改，无法撤回", () => {
+    expect(assessUndo(added(), work({ chapterTexts: { c1: BEAT_TEXT } }))).toEqual({
+      outcome: "modified",
+    });
+    const elsewhere = work({
+      chapters: [chapterRow("c1"), chapterRow("c2", { beats: [placed()] })],
+      chapterTexts: { c1: BEAT_TEXT },
+    });
+    expect(assessUndo(added(), elsewhere)).toEqual({ outcome: "modified" });
+  });
+});
+
+describe("撤回 · 改节拍范围", () => {
+  /** 一本 `c1` 里有 `b0`（第一段）和 `b1` 的书；`b1` 的范围由调用方给。 */
+  const book = (b1: Beat["range"], rest: Partial<UndoWork> = {}, others: Beat[] = []): UndoWork =>
+    work({
+      chapters: [
+        chapterRow("c1", {
+          beats: [
+            beatRow("b0", { range: { start: 0, end: 9 } }),
+            beatRow("b1", { position: 1, range: b1 }),
+            ...others,
+          ],
+        }),
+      ],
+      chapterTexts: { c1: BEAT_TEXT },
+      ...rest,
+    });
+
+  /** 采纳一条「把 `b1` 从第三段挪到第二段」：[37,45] → [11,35]。 */
+  const adopted = (): ChangeItemView =>
+    adopt(
+      { to: "beatRange", beatId: "b1", rangeStart: 11, rangeEnd: 35 },
+      book({ start: 37, end: 45 }),
+      book({ start: 11, end: 35 }),
+    );
+
+  it("改节拍范围 · 撤回：写回旧范围", () => {
+    // 5174 上：「撤回」一按，「b1」的标记回到最后一段；走的是 PATCH /beats/b1，不是整章那一组。
+    expect(assessUndo(adopted(), book({ start: 11, end: 35 }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "beatRange", beatId: "b1", rangeStart: 37, rangeEnd: 45 },
+    });
+  });
+
+  it("改节拍范围 · 撤回：只改了范围末端 → 已经修改，无法撤回", () => {
+    // **两头都比。** 只比起点的话，作者后来把末端拖过的这一下会被当成没动过，撤回就把它抹了。
+    expect(assessUndo(adopted(), book({ start: 11, end: 30 }))).toEqual({ outcome: "modified" });
+  });
+
+  it("改节拍范围 · 撤回：起点改过、范围被清掉、节拍不在了 → 已经修改，无法撤回", () => {
+    expect(assessUndo(adopted(), book({ start: 13, end: 35 }))).toEqual({ outcome: "modified" });
+    expect(assessUndo(adopted(), book(null))).toEqual({ outcome: "modified" });
+    expect(assessUndo(adopted(), work({ chapterTexts: { c1: BEAT_TEXT } }))).toEqual({
+      outcome: "modified",
+    });
+  });
+
+  it("改节拍范围 · 撤回：旧范围落不下了（正文删短、被别的节拍占了）→ 已经修改，无法撤回", () => {
+    // 两侧一起断：正文还是三段、最后一段空着时撤得回。
+    expect(assessUndo(adopted(), book({ start: 11, end: 35 })).outcome).toBe("revertible");
+
+    // 作者删了最后一段：旧范围 [37,45] 在正文里已经没有了。
+    const cut = BEAT_TEXT.slice(0, 35);
+    expect(
+      assessUndo(adopted(), book({ start: 11, end: 35 }, { chapterTexts: { c1: cut } })),
+    ).toEqual({ outcome: "modified" });
+
+    // 作者在最后一段上安了个新节拍：写回去就和它重叠，服务端会 422。
+    const taken = book({ start: 11, end: 35 }, {}, [
+      beatRow("b2", { position: 2, range: { start: 37, end: 45 } }),
+    ]);
+    expect(assessUndo(adopted(), taken)).toEqual({ outcome: "modified" });
+  });
+
+  it("改节拍范围 · 撤回：原来还没定范围 → 写回「还没定范围」，不查落不落得下", () => {
+    const fromUnset = adopt(
+      { to: "beatRange", beatId: "b1", rangeStart: 11, rangeEnd: 35 },
+      book(null),
+      book({ start: 11, end: 35 }),
+    );
+    expect(assessUndo(fromUnset, book({ start: 11, end: 35 }, { chapterTexts: { c1: "" } }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "beatRange", beatId: "b1", rangeStart: null, rangeEnd: null },
     });
   });
 });
