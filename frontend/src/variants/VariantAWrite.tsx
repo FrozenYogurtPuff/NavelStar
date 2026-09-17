@@ -38,6 +38,7 @@ import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { TreePicker } from "./TreePicker";
 import { focusables, trapTarget } from "../settings/focusTrap";
+import { SettingsModal } from "../settings/SettingsModal";
 import {
   buildContextList,
   contextSections,
@@ -2634,6 +2635,14 @@ function NextRoundCard({
   /** 点了折叠态里的某一条：摊开之后要滚到它。摊开这一拍它还没挂上，所以记下来等下一拍。 */
   const [revealing, setRevealing] = useState<string | null>(null);
   const [noting, setNoting] = useState<string | null>(null);
+  /**
+   * 「管理」点开的那个设置框（写作守则那一栏）。
+   *
+   * 入口落在这儿、不塞 `CollabPane` 抬头（§8.1 第 8 条）：抬头那一行已经是
+   * 「‹ 历史 · 章名 / 第一句 · ＋ 新对话」，再加一颗会挤；而作者正是在这张卡里看到守则被带
+   * 上，就近给入口。
+   */
+  const [rulesOpen, setRulesOpen] = useState(false);
   const count = sendableCount(list);
   const summaries = sectionSummaries(list);
   const changed = changedEntries(list, basis);
@@ -2683,7 +2692,22 @@ function NextRoundCard({
               data-context-summary={summary.id}
               className="truncate text-[11px] leading-5 text-[#8c7860]"
             >
-              {summary.title}（{summary.entries.length} 条）：
+              {summary.title}（{summary.entries.length} 条）
+              {summary.id === "rule" && (
+                <>
+                  {" "}
+                  <button
+                    type="button"
+                    // 名字带上「写作守则」：这张卡里按钮不少，光一个「管理」读屏听不出管的是什么。
+                    aria-label="管理写作守则"
+                    onClick={() => setRulesOpen(true)}
+                    className="text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
+                  >
+                    管理
+                  </button>
+                </>
+              )}
+              ：
               {summary.entries.map((entry, index) => (
                 <span key={entry.id}>
                   {index > 0 && "、"}
@@ -2734,6 +2758,13 @@ function NextRoundCard({
         <div className="border-t border-[#ece3d8] px-3 pb-3 pt-3">
           <ContextPanel list={list} />
         </div>
+      )}
+      {rulesOpen && (
+        // 直接落在「写作守则」那一栏：从守则那一行点进来的人要找的就是它。
+        <SettingsModal
+          initialCategory="rules"
+          onClose={() => setRulesOpen(false)}
+        />
       )}
     </section>
   );

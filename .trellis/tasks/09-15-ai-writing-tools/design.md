@@ -52,7 +52,8 @@
 存储采用作品包内新的 `writing_rule` 表/JSON 集合，而不是 settings：它是作品内容的一部分、可进入历史与协作写入守卫，但不属于任何时间点投影。字段：稳定 id、text、enabled、created_at、updated_at、source_change_item_id。
 
 - `read_writing_rules` 每轮读取当前启用条目。
-- `contextList.ts` 新增固定 section「写作守则」，放在设定/资料之后、正文上下文之前；`renderContextList()` 自动包含它，所以所有对话同享。
+- `contextList.ts` 新增固定 section「写作守则」，~~放在设定/资料之后、正文上下文之前~~ **排在全部材料之前**；`renderContextList()` 自动包含它，所以所有对话同享。
+  - **这半句为什么改**（2026-09-17，设计稿二 S4 落地时）：现有送出顺序是 `selection → plan → text → setting → material`（`frontend/src/contextList.ts` 的 `contextSections`），正文（`text`）本来就排在设定（`setting`）、资料（`material`)**之前**——「设定 / 资料之后、正文之前」这个位置在真实顺序里**不存在**，照原话摆无处可摆。改成排在最前：守则管的是「怎么写」而不是「写什么」，对整轮有效，模型先读到规矩再读材料。划线留痕、不只删（同设计稿一 §3.1 的做法）。
 - 作品界面在协作设置/写作辅助区域提供「写作守则」入口，可直接编辑、启用/停用、删除；直接编辑通过普通写入队列。
 - 「加进守则」是 proposal kind `writing.rule.add`，application 的 kind 是 `writingRuleAdd`，采纳才插入；提议卡显示全文与来源轮次。撤回按协作栏 adopted application 机制，严格未变才撤，失败写「已经修改，无法撤回」。删除/修改同样记录 application。
 

@@ -1340,8 +1340,8 @@ function titlesIn(sectionTitle: string): string[] {
     .map((node) => node.getAttribute("aria-label") ?? "");
 }
 
-describe("上下文清单 · 五区", () => {
-  it("lists the five sections in the order they are sent", () => {
+describe("上下文清单 · 六区", () => {
+  it("lists the six sections in the order they are sent", () => {
     openWrite();
     openNextRound();
     // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区。
@@ -1349,7 +1349,14 @@ describe("上下文清单 · 五区", () => {
       .getAllByRole("region")
       .map((node) => node.getAttribute("aria-label"))
       .filter((name) => name !== "上下文");
+    // ~~五区~~ C1 加了「写作守则」，**排在最前**（守则管「怎么写」，先给规矩再给材料；
+    // 合同 `design.md §5` 那半句已跟着改，见 `contextList.ts` 的 `contextSections`）。
+    //
+    // 样例书里一条守则都没有，这一区照样**画得出来**：六区是恒在的（同「关联资料」空着
+    // 时也在），空的那一区自己会说「这一区暂时没有内容」。所以这里断的是**区在不在、次序
+    // 对不对**，和它有没有内容无关。
     expect(titles).toEqual([
+      "写作守则",
       "当前选区",
       "计划",
       "关联正文",
@@ -1526,15 +1533,22 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
    */
   const verbOf = (label: string) => label.replace(/^＋\s*/, "").slice(0, 2);
 
-  it("五颗都在——每一区底下都有得加，一共就这五颗", () => {
+  it("五颗都在——该有得加的每一区底下都有，一共就这五颗", () => {
     openWrite();
     openNextRound();
 
-    // 「当前选区」那一区**故意**没有按钮（`section.id !== "selection"` 那道口
-    // 子）：选区是照着光标算出来的，不是手工加进来的东西。
+    // 两区**故意**没有按钮：
+    //
+    // - 「当前选区」照着光标算出来，不是手工加进来的东西（`section.id !== "selection"`
+    //   那道口子）；
+    // - 「写作守则」是**全书的规矩**，不是「这个位置相关的东西」——这一区里没有「从别处挑一条
+    //   加进来」这回事，它整份由设置页那一栏管（协作栏里那颗「管理」就是去那儿的）。
+    //
+    // 按钮仍旧是五颗：加一个区没有顺手多长出一颗来。
     expect(
       Object.fromEntries(byRegion().map((region) => [region.title, region.labels.length])),
     ).toEqual({
+      写作守则: 0,
       当前选区: 0,
       计划: 2,
       关联正文: 1,

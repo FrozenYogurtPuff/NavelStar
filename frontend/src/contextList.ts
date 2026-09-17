@@ -44,14 +44,23 @@ import type {
 // ---------------------------------------------------------------------------
 
 export type ContextSectionId =
+  | "rule"
   | "selection"
   | "plan"
   | "text"
   | "setting"
   | "material";
 
-/** The five sections, in send order. Section order is not configurable. */
+/**
+ * The six sections, in send order. Section order is not configurable.
+ *
+ * **写作守则排在最前**，不是合同 `design.md §5` 原来写的那个位置。原话是「放在设定 / 资料
+ * 之后、正文上下文之前」，可现有顺序里正文（`text`）本来就在设定（`setting`）、资料
+ * （`material`）**之前**——那个位置根本不存在，照原话摆无处可摆。守则管的是「怎么写」而不是
+ * 「写什么」，它对整轮有效：先给规矩，再给材料。合同那半句已经跟着这一笔改了（划线留痕）。
+ */
 export const contextSections: { id: ContextSectionId; title: string }[] = [
+  { id: "rule", title: "写作守则" },
   { id: "selection", title: "当前选区" },
   { id: "plan", title: "计划" },
   { id: "text", title: "关联正文" },
@@ -79,6 +88,11 @@ export type CardVersion = {
 };
 
 export type EntryDetail =
+  /**
+   * 一条写作守则。带 id 是因为送出去的每一行都带 id（见 `renderContextList` 抬头那段：
+   * 模型除了 id 没有别的抓手），而守则将来要能被指名改、指名撤。
+   */
+  | { kind: "rule"; ruleId: string; text: string }
   | { kind: "selection"; where: string; text: string }
   | { kind: "plan"; nodeId: string; body: string }
   /**
@@ -458,6 +472,7 @@ export function buildContextList(
     now: { id: nowId, title: timeTitle(work, nowId) },
     focus: focus.at,
     sections: [
+      ruleSection(work),
       selectionSection(work, chapter, beat?.title ?? null, selection),
       planSection(work, chain, chapter),
       textSection(work, chapter, beat?.title ?? null, budget),
@@ -499,6 +514,47 @@ function planChainAt(work: Work, at: NarrativePoint): PlanLink[] {
 
 /** A node on the chain, and whether it is the one the passage belongs to. */
 type PlanLink = { node: PlanNode; head: boolean };
+
+/**
+ * ①写作守则 —— 全书一份的规矩（C1，`design.md §5`）。
+ *
+ * **不跟着落点走，也不跟着这一条对话走**：它是全书的，每一轮、每一条对话都带同一份。这也是
+ * 它和下面五段的根本分别——那五段都是「这个位置相关的东西」，这一段是「不管写哪儿都要照做的
+ * 规矩」。所以这里既不打分也不裁剪（`cap` 一个字都不看）：裁掉一条就是作者写过的规矩不作数。
+ *
+ * **只收启用的**。停用是作者说「这条先别管」，把它送过去等于没停用。
+ *
+ * `available` 恒为 `true`、`pinned` 恒为 `false`：守则没有「有这一行但给不出内容」的状态
+ * （空正文根本存不进包里，服务端 422），也不是手动加进来的那一类。`included` 仍是默认值，
+ * 作者可以在「上下文」卡里临时勾掉某一条（§8.1 第 1 条）——这一栏里每一条本来都勾得掉，
+ * 守则单独不给勾就成了例外。
+ */
+function ruleSection(work: Work): ContextSection {
+  const entries: ContextEntry[] = work.writingRules
+    .filter((rule) => rule.enabled)
+    .map((rule) => ({
+      // 跨重建稳定：钉的是守则自己的 id，不是它在数组里的位置。
+      id: `rule:${rule.id}`,
+      section: "rule",
+      title: rule.text,
+      sendTitle: rule.text,
+      badge: "",
+      included: true,
+      available: true,
+      pinned: false,
+      note: "",
+      reason: "全书写作守则",
+      detail: { kind: "rule", ruleId: rule.id, text: rule.text },
+    }));
+
+  return {
+    id: "rule",
+    title: "写作守则",
+    hint: `${entries.length} 项`,
+    more: 0,
+    entries,
+  };
+}
 
 function selectionSection(
   work: Work,
@@ -852,6 +908,8 @@ function materialSection(
 // ---------------------------------------------------------------------------
 
 const sendHeading: Record<ContextSectionId, string> = {
+  // 守则是**命令**，不是材料。这一句把整段的身份说死，免得模型把它读成「又一份参考资料」。
+  rule: "【写作守则 —— 全书通用，每一条都要照做】",
   selection: "【正在写的位置】",
   // Plan nodes are arrangements, not facts, and must not read as either. The
   // heading says so once, for the whole group, rather than per line.
@@ -989,6 +1047,9 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
   const detail = entry.detail;
 
   switch (detail.kind) {
+    case "rule":
+      lines.push(`${detail.ruleId} · ${detail.text}`);
+      break;
     case "selection":
       lines.push(focusIds(focus));
       lines.push(detail.where);

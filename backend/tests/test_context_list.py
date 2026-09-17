@@ -32,6 +32,39 @@ def test_context_list_matches_every_golden_case() -> None:
         assert actual == case["expect"], case["id"]
 
 
+def test_writing_rules_lead_the_list_and_only_the_enabled_ones_go() -> None:
+    """写作守则那一节：排在最前、只收启用的、不跟着落点变。
+
+    合同各例已经逐字节钉住了这一节的内容；这一条钉的是**它存在**，而且是按规则存在的。
+    少了它，把守则那一节整个删掉只会让合同里每一例的 expect 一起改——那时改合同就成了
+    「让测试变绿」的办法，而不是改行为的记录（同 `contextList.golden.test.ts` 抬头那段）。
+    """
+    work = GOLDEN["work"]
+    enabled = [rule for rule in work["writingRules"] if rule["enabled"]]
+    disabled = [rule for rule in work["writingRules"] if not rule["enabled"]]
+    assert enabled and disabled, "样本里要同时有启用和停用的守则，这条才问得出话"
+
+    result = build_context_list(
+        work, {"at": {"chapterId": "c1", "beatId": None}}, "t1"
+    )
+    section = result["sections"][0]
+    assert section["id"] == "rule"
+    assert section["title"] == "写作守则"
+    assert [entry["detail"]["ruleId"] for entry in section["entries"]] == [
+        rule["id"] for rule in enabled
+    ]
+    for rule in disabled:
+        assert f"rule:{rule['id']}" not in [
+            entry["id"] for entry in section["entries"]
+        ]
+
+    # 换一个落点、换一个此刻：守则是全书的，这一节一个字都不该变。
+    elsewhere = build_context_list(
+        work, {"at": {"chapterId": "c3", "beatId": "b5"}}, None
+    )
+    assert elsewhere["sections"][0] == section
+
+
 def test_chapter_context_labels_use_system_number_and_unnamed_fallback() -> None:
     work = json.loads(json.dumps(GOLDEN["work"]))
     chapter = next(item for item in work["chapters"] if item["id"] == "c3")
@@ -156,9 +189,15 @@ def test_context_list_tool_ids_are_consumable_by_read_tools() -> None:
                     assert "id" not in entry, (case["id"], entry)
                     continue
                 checked += 1
-    # 58 cards + 22 materials + 27 chapters + 11 plan nodes across the 11 golden cases.
+    # 63 cards + 24 materials + 28 chapters + 12 plan nodes across the 12 golden cases.
+    #
+    # ~~58 + 22 + 27 + 11 = 118（11 例）~~ —— 写作守则那一例（`cap` 调到 1 的那条）带来
+    # 5 + 2 + 1 + 1 = 9。**守则自己一条都不在这个数里**：它们走上面那个 `else`，而那一支断的
+    # 正是「没有 id」——`read_*` 工具吃不了守则 id，`_tool_context_list_shape` 因此把它摘掉。
+    # 换句话说这个数涨了 9 是新增一例带来的，不是守则那一节混进了工具能吃的 id。
+    #
     # If this changes, the golden contract changed and someone must notice.
-    assert checked == 118
+    assert checked == 127
 
 
 def test_outline_entries_are_available_and_carry_content() -> None:

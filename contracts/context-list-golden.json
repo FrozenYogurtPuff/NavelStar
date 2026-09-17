@@ -632,7 +632,33 @@
   "context": [],
   "candidates": [],
   "analysis": [],
-  "thread": []
+  "thread": [],
+  "writingRules": [
+   {
+    "id": "wr1",
+    "text": "对话多一点，别大段描写心理。",
+    "enabled": true,
+    "createdAt": "2026-09-15T01:00:00.000Z",
+    "updatedAt": "2026-09-15T01:00:00.000Z",
+    "sourceChangeItemId": null
+   },
+   {
+    "id": "wr2",
+    "text": "线索只给到读者能复盘的程度，不提前点破。",
+    "enabled": true,
+    "createdAt": "2026-09-15T02:00:00.000Z",
+    "updatedAt": "2026-09-15T02:00:00.000Z",
+    "sourceChangeItemId": "item-7"
+   },
+   {
+    "id": "wr3",
+    "text": "每章结尾留一个钩子。",
+    "enabled": false,
+    "createdAt": "2026-09-15T03:00:00.000Z",
+    "updatedAt": "2026-09-15T03:00:00.000Z",
+    "sourceChangeItemId": null
+   }
+  ]
  },
  "cases": [
   {
@@ -657,6 +683,48 @@
      "beatId": "b2"
     },
     "sections": [
+     {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
      {
       "id": "selection",
       "title": "当前选区",
@@ -998,6 +1066,48 @@
     },
     "sections": [
      {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
+     {
       "id": "selection",
       "title": "当前选区",
       "hint": "",
@@ -1337,6 +1447,48 @@
      "beatId": "b5"
     },
     "sections": [
+     {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
      {
       "id": "selection",
       "title": "当前选区",
@@ -1823,6 +1975,48 @@
     },
     "sections": [
      {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
+     {
       "id": "selection",
       "title": "当前选区",
       "hint": "",
@@ -2182,6 +2376,48 @@
      "beatId": null
     },
     "sections": [
+     {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
      {
       "id": "selection",
       "title": "当前选区",
@@ -2583,6 +2819,48 @@
     },
     "sections": [
      {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
+     {
       "id": "selection",
       "title": "当前选区",
       "hint": "",
@@ -2954,6 +3232,48 @@
      "beatId": null
     },
     "sections": [
+     {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
      {
       "id": "selection",
       "title": "当前选区",
@@ -3355,6 +3675,48 @@
     },
     "sections": [
      {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
+     {
       "id": "selection",
       "title": "当前选区",
       "hint": "",
@@ -3681,6 +4043,48 @@
     },
     "sections": [
      {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
+     {
       "id": "selection",
       "title": "当前选区",
       "hint": "",
@@ -3973,6 +4377,48 @@
      "beatId": "b1"
     },
     "sections": [
+     {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
      {
       "id": "selection",
       "title": "当前选区",
@@ -4351,6 +4797,48 @@
     },
     "sections": [
      {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
+     {
       "id": "selection",
       "title": "当前选区",
       "hint": "",
@@ -4689,6 +5177,253 @@
          "body": "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。"
         }
        },
+       {
+        "id": "material:m2",
+        "section": "material",
+        "title": "青绫与笺纸笔记",
+        "sendTitle": "青绫与笺纸笔记",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "用于写纸色、封缄、辨伪",
+        "detail": {
+         "kind": "material",
+         "materialId": "m2",
+         "useWhen": "写纸色、封缄、辨伪",
+         "body": "青绫纸多用于内库档册与密笺。浆色偏青灰，潮后更显。市面仿纸偏白，易辨。"
+        }
+       }
+      ]
+     }
+    ]
+   }
+  },
+  {
+   "id": "writing-rules-lead-the-list-and-escape-the-cap",
+   "why": "写作守则这一节。三条守则里 wr3 是停用的，不进清单；wr1、wr2 排在全部材料之前（第一节）。cap 调到 1 —— 设定与资料各只剩一条，而守则两条一条不少：cap 裁的是「这个位置相关的东西」，守则是全书的规矩，不打分也不裁剪。这一例同时钉住「停用的不进」「排在最前」「cap 裁不到它」三件事。",
+   "focus": {
+    "at": {
+     "chapterId": "c1",
+     "beatId": "b2"
+    },
+    "selection": "没有月亮"
+   },
+   "now": "t1",
+   "options": {
+    "cap": 1
+   },
+   "expect": {
+    "now": {
+     "id": "t1",
+     "title": "入司夜"
+    },
+    "focus": {
+     "chapterId": "c1",
+     "beatId": "b2"
+    },
+    "sections": [
+     {
+      "id": "rule",
+      "title": "写作守则",
+      "hint": "2 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "rule:wr1",
+        "section": "rule",
+        "title": "对话多一点，别大段描写心理。",
+        "sendTitle": "对话多一点，别大段描写心理。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr1",
+         "text": "对话多一点，别大段描写心理。"
+        }
+       },
+       {
+        "id": "rule:wr2",
+        "section": "rule",
+        "title": "线索只给到读者能复盘的程度，不提前点破。",
+        "sendTitle": "线索只给到读者能复盘的程度，不提前点破。",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "全书写作守则",
+        "detail": {
+         "kind": "rule",
+         "ruleId": "wr2",
+         "text": "线索只给到读者能复盘的程度，不提前点破。"
+        }
+       }
+      ]
+     },
+     {
+      "id": "selection",
+      "title": "当前选区",
+      "hint": "",
+      "more": 0,
+      "entries": [
+       {
+        "id": "selection",
+        "section": "selection",
+        "title": "第1章 入司 ·「名册」这一节拍",
+        "sendTitle": "第1章 入司 ·「名册」这一节拍",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "光标所在",
+        "detail": {
+         "kind": "selection",
+         "where": "第1章 入司 ·「名册」这一节拍",
+         "text": "没有月亮"
+        }
+       }
+      ]
+     },
+     {
+      "id": "plan",
+      "title": "计划",
+      "hint": "3 项",
+      "more": 0,
+      "entries": [
+       {
+        "id": "plan:n8",
+        "section": "plan",
+        "title": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "sendTitle": "北衙旧案 · 2 核心诡计 · 青绫辨伪",
+        "badge": "",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前计划节点",
+        "detail": {
+         "kind": "plan",
+         "nodeId": "n8",
+         "body": "同一手法要用五次，读者第五次才该看懂。"
+        }
+       },
+       {
+        "id": "plan:outline:volume:v1",
+        "section": "plan",
+        "title": "卷纲 · 卷一 · 青绫",
+        "sendTitle": "卷纲 · 卷一 · 青绫",
+        "badge": "12 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章所属卷",
+        "detail": {
+         "kind": "outline",
+         "scope": "volume",
+         "volumeId": "v1",
+         "body": "青绫卷的主线推进与收束。"
+        }
+       },
+       {
+        "id": "plan:outline:chapter:c1",
+        "section": "plan",
+        "title": "章纲 · 第1章 入司",
+        "sendTitle": "章纲 · 第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "outline",
+         "scope": "chapter",
+         "chapterId": "c1",
+         "body": "沈砚在青绫案中确认关键线索。"
+        }
+       }
+      ]
+     },
+     {
+      "id": "text",
+      "title": "关联正文",
+      "hint": "约 14 字",
+      "more": 0,
+      "entries": [
+       {
+        "id": "text:c1",
+        "section": "text",
+        "title": "第1章 入司（当前章）",
+        "sendTitle": "第1章 入司",
+        "badge": "14 字",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "当前章",
+        "detail": {
+         "kind": "chapter",
+         "chapterId": "c1",
+         "words": 14,
+         "text": "沈砚入司的那个晚上没有月亮。",
+         "current": true,
+         "beatTitle": "名册"
+        }
+       }
+      ]
+     },
+     {
+      "id": "setting",
+      "title": "关联设定与关系",
+      "hint": "1 项",
+      "more": 4,
+      "entries": [
+       {
+        "id": "card:k1",
+        "section": "setting",
+        "title": "沈砚",
+        "sendTitle": "沈砚",
+        "badge": "◷ 初始",
+        "included": true,
+        "available": true,
+        "pinned": false,
+        "note": "",
+        "reason": "此刻成立",
+        "detail": {
+         "kind": "card",
+         "cardId": "k1",
+         "cardKind": "concept",
+         "standing": "active",
+         "moments": [
+          "t1"
+         ],
+         "versions": [
+          {
+           "at": "t1",
+           "asOf": null,
+           "order": "",
+           "name": "",
+           "text": "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。"
+          }
+         ]
+        }
+       }
+      ]
+     },
+     {
+      "id": "material",
+      "title": "关联资料",
+      "hint": "1 项",
+      "more": 1,
+      "entries": [
        {
         "id": "material:m2",
         "section": "material",

@@ -59,10 +59,11 @@ function blockOf(sent: string, heading: string): string {
   return heading + (next === -1 ? rest : rest.slice(0, next));
 }
 
-describe("buildContextList · 五个区", () => {
-  it("gives the five sections in the order they are sent", () => {
+describe("buildContextList · 六个区", () => {
+  it("gives the six sections in the order they are sent", () => {
     const list = buildContextList(work, { at: AT_C8 }, "t5");
     expect(list.sections.map((section) => section.id)).toEqual([
+      "rule",
       "selection",
       "plan",
       "text",
@@ -394,11 +395,79 @@ describe("⑤ 关联资料", () => {
   });
 });
 
+describe("① 写作守则", () => {
+  const RULES: Work["writingRules"] = [
+    {
+      id: "wr1",
+      text: "对话多一点，别大段描写心理。",
+      enabled: true,
+      createdAt: "2026-09-15T01:00:00.000Z",
+      updatedAt: "2026-09-15T01:00:00.000Z",
+      sourceChangeItemId: null,
+    },
+    {
+      id: "wr2",
+      text: "每章结尾留一个钩子。",
+      enabled: false,
+      createdAt: "2026-09-15T02:00:00.000Z",
+      updatedAt: "2026-09-15T02:00:00.000Z",
+      sourceChangeItemId: null,
+    },
+  ];
+  const ruled: Work = { ...work, writingRules: RULES };
+
+  it("写作守则 · 每一轮的开场清单里都有它，换一条对话也在", () => {
+    /*
+      守则是**全书**的，不是这一条对话的、也不是这个落点的。`buildContextList` 是
+      `(work, focus, now)` 的纯函数——「换一条对话」在这一层唯一看得见的样子就是「换一个落
+      点、换一个此刻」，所以判据是：两次算出来的守则那一节**一模一样**。任何「只收当前这
+      一条」的过滤（按落点、按章、按此刻）都会让这一条红。
+    */
+    const here = buildContextList(ruled, { at: AT_C1 }, "t1");
+    const elsewhere = buildContextList(
+      ruled,
+      { at: AT_C8, selection: "他把那张纸举到灯下。" },
+      "t5",
+    );
+
+    expect(idsOf(here, "rule")).toEqual(["rule:wr1"]);
+    expect(sectionOf(elsewhere, "rule")).toEqual(sectionOf(here, "rule"));
+
+    // 光有条目不够：得真的出现在送出去的那一份里，而且排在全部材料之前。
+    const sent = renderContextList(elsewhere);
+    expect(sent).toContain("wr1 · 对话多一点，别大段描写心理。");
+    expect(sent.indexOf("【写作守则")).toBe(0);
+    expect(sent.indexOf("【写作守则")).toBeLessThan(sent.indexOf("【正在写的位置】"));
+  });
+
+  it("写作守则 · 停用的那条不进开场清单", () => {
+    const list = buildContextList(ruled, { at: AT_C1 }, "t1");
+
+    expect(idsOf(list, "rule")).not.toContain("rule:wr2");
+    // 清单里没有还不够：送出去的那一份里也一个字都不许有。
+    expect(renderContextList(list)).not.toContain("每章结尾留一个钩子。");
+  });
+
+  it("写作守则 · 一条都没有时，这一节是空的，送出去的文本里没有这个小标题", () => {
+    // 空的一节仍然在 `sections` 里（六节恒在，同关联资料那一节），但 `renderContextList`
+    // 不印空壳。
+    const list = buildContextList(work, { at: AT_C1 }, "t1");
+    expect(sectionOf(list, "rule").entries).toEqual([]);
+    expect(renderContextList(list)).not.toContain("【写作守则");
+  });
+});
+
 describe("送出文本", () => {
   it("sends the sections in list order", () => {
     const list = buildContextList(work, { at: AT_C8, selection: "他把那张纸举到灯下。" }, "t5");
     const sent = renderContextList(list);
-    const order = ["【正在写的位置】", "这一段的安排", "【正文】", "【设定与关系】", "【资料】"];
+    const order = [
+      "【正在写的位置】",
+      "这一段的安排",
+      "【正文】",
+      "【设定与关系】",
+      "【资料】",
+    ];
     const places = order.map((heading) => sent.indexOf(heading));
     expect(places.every((place) => place >= 0)).toBe(true);
     expect([...places].sort((a, b) => a - b)).toEqual(places);
