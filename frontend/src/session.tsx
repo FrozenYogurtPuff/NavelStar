@@ -116,6 +116,7 @@ import type {
   BeatTextRange,
   ChangePreviewTarget,
   Chapter,
+  AddressForm,
   Concept,
   ContextAddition,
   ContextOverride,
@@ -544,6 +545,26 @@ export type Session = {
   insertRelation: (aId: string, bId: string, id?: string) => string;
   updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "directed">>) => void;
   deleteRelation: (id: string, option?: TombstoneWrite) => void;
+  /**
+   * 别名 / 称谓这两格 —— **走合并器**，和卡片正文（`writeCardText`）同一条路，不走
+   * `updateConcept`。
+   *
+   * ~~设计稿 §4.3 说「两者本来就走 `cards.patch`（合并器）」~~ —— 那句是错的：全仓一处
+   * `cards.patch` 调用都没有，`updateConcept` / `updateRelation` 走的是 `cards.write`（立即
+   * 发，卡名是一个字一次 PATCH）。所以这里没有按设计稿把那两个方法放宽，而是照真正的先例
+   * （`writeCardText`）另开两个。
+   *
+   * **一个字段只许有一条写路。** 两条路并存时：作者打了一半别名（那一笔压在合并器里），
+   * 再点一下「删除」这一行（立即发），后到的那笔拿的是**删之前**那份数组，会把刚删掉的
+   * 一行又写回去。增行、删行、挑人、打字因此全部从这里走。
+   *
+   * 两个方法都**本地照收、上线前再挡**（§4.3「前端先挡两样」）：
+   * - 别名：整份数组本地原样留着（空行还在屏幕上，作者正清空它重打），发出去的那一份把
+   *   去空白后为空的滤掉——后端收到空别名是 `CardConstraintError`（`cards.py` 实测）。
+   * - 称谓：任何一行 `form` 为空就**整笔不发**（后端同样拒），那一行由界面标红说明。
+   */
+  writeCardAliases: (kind: CardKind, id: string, aliases: string[]) => void;
+  writeCardAddressForms: (id: string, forms: AddressForm[]) => void;
   /**
    * 删除三类的撤回：经写入链发复原接口（D55），落定后把复原回来的东西放回作品。`onOutcome("restored")` 在放回之后说；
    * 判定之后作品又被动过（后端 409 `already_modified`）是 `onOutcome("modified")`，不算保存失败。其余失败照写入链
@@ -3690,6 +3711,59 @@ function SessionState({
     });
   };
 
+  /**
+   * 别名。整份数组一次覆盖，形状照 `writeCardText`。
+   *
+   * **本地留空行、上线滤空行**：作者把一行清空是在重打，行不能当场消失（消失了光标也就没
+   * 了）；而空别名后端不收（`cards.py`：`aliases must be non-empty strings`）。所以本地收
+   * 下原样，`send` 之前滤一遍——这正是设计稿 §4.3「去首尾空白后为空 → 那一行当作删除，不发」。
+   *
+   * 顺带记一笔实测：后端还会**静默去重**（`dict.fromkeys` + strip），重复的别名不会报错，
+   * 只是存进去少一条。前端不另挡，屏幕上那份下次载入会跟着变。
+   */
+  const writeCardAliases = (kind: CardKind, id: string, aliases: string[]) => {
+    patchCard(kind, id, (card) => ({ ...card, aliases }));
+    cards.patch<{ aliases: string[] }>({
+      key: `${kind}:${id}:aliases`,
+      merge: () => ({ aliases: aliases.filter((alias) => alias.trim() !== "") }),
+      send: (merged) =>
+        kind === "concept" ? patchConcept(id, merged) : patchRelation(id, merged),
+      confirm: (held, merged) =>
+        confirmedWithCard(held, kind, id, (card) => ({ ...card, ...merged })),
+      describe: {
+        scope: cardScope(kind),
+        subject: cardLabel(kind, id),
+        action: "update",
+      },
+    });
+  };
+
+  /**
+   * 称谓（只有概念卡有）。
+   *
+   * **有一行 `form` 是空的就整笔不发**（§4.3）：后端逐行校验 `form` 非空，发出去是
+   * `CardConstraintError`，整笔失败——包括那些本来没问题的行。所以在这一侧就停住，由界面把
+   * 那一行标红说明；作者补上字，下一次按键就带着完整的一份发出去。
+   *
+   * 本地照样先收：一条刚加出来的空称谓要留在屏幕上等作者填。
+   */
+  const writeCardAddressForms = (id: string, forms: AddressForm[]) => {
+    patchCard("concept", id, (card) => ({ ...card, addressForms: forms }));
+    if (forms.some((form) => form.form.trim() === "")) return;
+    cards.patch<{ addressForms: AddressForm[] }>({
+      key: `concept:${id}:addressForms`,
+      merge: () => ({ addressForms: forms }),
+      send: (merged) => patchConcept(id, merged),
+      confirm: (held, merged) =>
+        confirmedWithCard(held, "concept", id, (card) => ({ ...card, ...merged })),
+      describe: {
+        scope: cardScope("concept"),
+        subject: cardLabel("concept", id),
+        action: "update",
+      },
+    });
+  };
+
   /** 失焦时把等在防抖里的卡片正文立刻发出去（规格 2.4）。 */
   const flushCardWrites = () => queue.flush();
 
@@ -4388,6 +4462,8 @@ function SessionState({
       insertRelation,
       updateRelation,
       deleteRelation,
+      writeCardAliases,
+      writeCardAddressForms,
       restoreRemoved,
       insertMaterial,
       updateMaterial,

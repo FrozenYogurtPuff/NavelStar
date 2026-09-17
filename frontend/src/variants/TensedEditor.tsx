@@ -1,7 +1,7 @@
-import type { ReactNode } from "react";
-import { project, timeTitle, versionAt } from "../model";
+import { useState, type ReactNode } from "react";
+import { conceptTitle, project, timeTitle, versionAt } from "../model";
 import { useSession, type CardKind } from "../session";
-import type { Tensed, Work } from "../types";
+import type { AddressForm, Concept, Relation, Work } from "../types";
 import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
 import { VersionDiff } from "./VersionDiff";
@@ -16,6 +16,239 @@ import { VersionRail } from "./VersionRail";
  * make divergence structurally impossible, not to remember not to diverge.
  * `project()` exists once in the model for the same reason.
  */
+/**
+ * 别名 —— 两种卡都有（合同 §4；后端 `concept` / `relation` 两张表都带 `aliases_json`）。
+ *
+ * 画法照 `RelationSection`（同一张卡上已经有的那个形状）：小标题 + 计数 + 右边一颗「＋」+
+ * 列表 / 空态。作者不用学第二种样子。
+ *
+ * **空的时候收成一行「＋ 别名」**（§8.1 第 3 条）：多数卡没有别名，全展开会把描述挤下去。
+ *
+ * 增行、删行、打字**全部走同一个写法**（`session.writeCardAliases`，合并器）。混用「立即发」
+ * 和「压在合并器里」会互相盖：打了一半字再点删除，后到的那笔拿的是删之前那份数组。
+ */
+function AliasSection({
+  kind,
+  id,
+  card,
+}: {
+  kind: CardKind;
+  id: string;
+  card: Concept | Relation;
+}) {
+  const session = useSession();
+  const aliases = card.aliases;
+  const write = (next: string[]) => session.writeCardAliases(kind, id, next);
+
+  if (aliases.length === 0) {
+    return (
+      <div className="mt-6">
+        <button
+          type="button"
+          onClick={() => write([""])}
+          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#6d6258] transition hover:border-[#c69745]"
+        >
+          ＋ 别名
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-6">
+      <div className="mb-2 flex items-center justify-between">
+        <div className="text-[14px] font-medium text-[#4f4842]">
+          别名
+          <span className="ml-2 text-[13px] font-normal text-[#a0958a]">
+            {aliases.length}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() => write([...aliases, ""])}
+          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#6d6258] transition hover:border-[#c69745]"
+        >
+          ＋ 新增别名
+        </button>
+      </div>
+      <ul className="space-y-1.5">
+        {aliases.map((alias, index) => (
+          // 位置就是身份：这一栏是一个字符串数组，没有别的 id 可认。
+          <li key={index} className="flex items-center gap-2">
+            <input
+              aria-label={`别名 ${index + 1}`}
+              value={alias}
+              onChange={(event) =>
+                write(
+                  aliases.map((one, place) =>
+                    place === index ? event.target.value : one,
+                  ),
+                )
+              }
+              onBlur={() => session.flushCardWrites()}
+              className="min-w-0 flex-1 rounded-lg border border-[#e4ddd5] bg-white px-3 py-1.5 text-[14px] text-[#3b3631] outline-none focus:border-[#c69745]"
+            />
+            <button
+              type="button"
+              aria-label={`删除别名 ${index + 1}`}
+              onClick={() => write(aliases.filter((_, place) => place !== index))}
+              className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+            >
+              删除
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+/**
+ * 称谓 —— **只有概念卡有**（合同 §4；`cards.py` 的字段表也只给 concept `address_forms_json`）。
+ *
+ * 一行就是一句话：〔说话人▾〕叫〔被称呼人▾〕：〔称呼〕（〔备注〕）。
+ *
+ * **两头都从卡片里挑，不许自由文本 id**（合同 §4）：后端逐条校验两端「是现有 concept 或
+ * null」，手打一个 id 的下场是整笔写入失败，而作者看到的只是一条存不上的称谓。
+ *
+ * ~~`exclude` 给自己这张卡~~ —— **不排除自己**，这一条没照设计稿 §4.2 写。设计稿自己举的例子
+ * 就是「伍长当面叫沈砚『沈大人』」，而那条称谓正是写在**沈砚**这张卡上的：被称呼人就是这张卡
+ * 自己。排除自己，这条例子当场表达不出来。（`RelationSection` 那里排除自己是对的——一张卡不
+ * 跟自己建关系；称谓不是关系。）
+ *
+ * `null` 显示成「任何人」（§8.1 第 4 条）：两端本来就可空，空的意思是「不限这一头」。
+ */
+function AddressFormSection({
+  currentWork,
+  concept,
+}: {
+  currentWork: Work;
+  concept: Concept;
+}) {
+  const session = useSession();
+  const openPicker = usePicker();
+  const forms = concept.addressForms;
+  const write = (next: AddressForm[]) =>
+    session.writeCardAddressForms(concept.id, next);
+  const replace = (index: number, change: Partial<AddressForm>) =>
+    write(forms.map((one, place) => (place === index ? { ...one, ...change } : one)));
+  const nameOf = (cardId: string | null) =>
+    cardId === null ? "任何人" : conceptTitle(currentWork, cardId);
+  const pick = (
+    index: number,
+    field: "speakerCardId" | "addresseeCardId",
+    title: string,
+  ) =>
+    openPicker({
+      kind: "concept",
+      title,
+      current: forms[index][field],
+      onPick: (conceptId) => replace(index, { [field]: conceptId }),
+    });
+
+  if (forms.length === 0) {
+    return (
+      <div className="mt-4">
+        <button
+          type="button"
+          onClick={() =>
+            write([
+              { speakerCardId: null, addresseeCardId: null, form: "", note: "" },
+            ])
+          }
+          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#6d6258] transition hover:border-[#c69745]"
+        >
+          ＋ 称谓
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="mt-4">
+      <div className="mb-2 flex items-center justify-between">
+        <div className="text-[14px] font-medium text-[#4f4842]">
+          称谓
+          <span className="ml-2 text-[13px] font-normal text-[#a0958a]">
+            {forms.length}
+          </span>
+        </div>
+        <button
+          type="button"
+          onClick={() =>
+            write([
+              ...forms,
+              { speakerCardId: null, addresseeCardId: null, form: "", note: "" },
+            ])
+          }
+          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1.5 text-[13px] text-[#6d6258] transition hover:border-[#c69745]"
+        >
+          ＋ 新增称谓
+        </button>
+      </div>
+      <ul className="space-y-2">
+        {forms.map((one, index) => {
+          const empty = one.form.trim() === "";
+          return (
+            <li key={index} className="rounded-xl border border-[#e4ddd5] bg-white p-2.5">
+              <div className="flex flex-wrap items-center gap-2 text-[13px] text-[#6d6258]">
+                <button
+                  type="button"
+                  aria-label={`第 ${index + 1} 条称谓的说话人`}
+                  onClick={() => pick(index, "speakerCardId", "谁这么叫")}
+                  className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+                >
+                  {nameOf(one.speakerCardId)}
+                </button>
+                <span>叫</span>
+                <button
+                  type="button"
+                  aria-label={`第 ${index + 1} 条称谓的被称呼人`}
+                  onClick={() => pick(index, "addresseeCardId", "叫的是谁")}
+                  className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[13px] text-[#504840] transition hover:border-[#c69745]"
+                >
+                  {nameOf(one.addresseeCardId)}
+                </button>
+                <span>：</span>
+                <input
+                  aria-label={`第 ${index + 1} 条称谓的称呼`}
+                  value={one.form}
+                  onChange={(event) => replace(index, { form: event.target.value })}
+                  onBlur={() => session.flushCardWrites()}
+                  className={`min-w-0 flex-1 rounded-lg border bg-white px-3 py-1.5 text-[14px] text-[#3b3631] outline-none ${
+                    empty ? "border-[#c08079]" : "border-[#e4ddd5] focus:border-[#c69745]"
+                  }`}
+                />
+                <button
+                  type="button"
+                  aria-label={`删除第 ${index + 1} 条称谓`}
+                  onClick={() => write(forms.filter((_, place) => place !== index))}
+                  className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
+                >
+                  删除
+                </button>
+              </div>
+              <input
+                aria-label={`第 ${index + 1} 条称谓的备注`}
+                value={one.note}
+                onChange={(event) => replace(index, { note: event.target.value })}
+                onBlur={() => session.flushCardWrites()}
+                placeholder="备注（什么场合这么叫）"
+                className="mt-2 w-full rounded-lg border border-[#ece5dc] bg-transparent px-3 py-1.5 text-[13px] text-[#6d6258] outline-none placeholder:text-[#b5aca2] focus:border-[#c69745]"
+              />
+              {empty && (
+                // 空的那一行整笔都不会发出去（`writeCardAddressForms`），所以这句话不是提醒，
+                // 是在说明「这一行现在存不上」。
+                <p className="mt-1.5 text-[12px] text-[#a4685c]">称呼不能为空</p>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
 export function TensedEditor({
   currentWork,
   kind,
@@ -29,7 +262,11 @@ export function TensedEditor({
   currentWork: Work;
   kind: CardKind;
   id: string;
-  card: Tensed;
+  /**
+   * ~~`Tensed`~~ —— 放宽成两种卡本身（设计稿二 §4.1）：别名挂在 `Concept` / `Relation` 上，
+   * 不在 `Tensed` 上。按已有的 `kind` 分岔，不新开一个参数。
+   */
+  card: Concept | Relation;
   viewingId: string | null;
   nowId: string | null;
   onView: (timeId: string | null) => void;
@@ -119,6 +356,19 @@ export function TensedEditor({
           </span>
         </div>
       </div>
+
+      {/*
+        别名 / 称谓：登场退场那一行之后、描述之前（合同 §4「在描述之前」）。
+
+        **摆在时态那一段之外**，也就是不进下面 `state !== "active"` 那个三元：这两格不是时态
+        字段（它们直接挂在卡上，没有 snapshot），一张此刻尚未登场的卡照样该改得动别名——把它
+        们关进「此刻成立」里，作者就只能先把登场时间挪过来才能给角色起个别名。
+      */}
+      <AliasSection kind={kind} id={id} card={card} />
+      {/* 关系卡只有别名（合同 §4；后端字段表也只给 relation `aliases`，`cards.py:170`）。 */}
+      {kind === "concept" && "addressForms" in card && (
+        <AddressFormSection currentWork={currentWork} concept={card} />
+      )}
 
       {state !== "active" ? (
         /* Outside its range the card has nothing to say, so the box shuts

@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { SessionProvider } from "../session";
 import { work } from "../fixture";
@@ -524,6 +524,119 @@ describe("world page: relations", () => {
     fireEvent.click(screen.getByLabelText("关系方向"));
 
     expect(screen.getByLabelText("关系方向")).toHaveTextContent("无向");
+  });
+});
+
+describe("world page: 别名与称谓", () => {
+  /** 记下**每一笔非 GET**，好问「发了没有、发的是什么」。 */
+  function recording(): { url: string; method: string; body: unknown }[] {
+    const sent: { url: string; method: string; body: unknown }[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        if (method !== "GET") {
+          sent.push({
+            url,
+            method,
+            body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
+          });
+        }
+        return new Response(JSON.stringify({ revision: 3 }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }),
+    );
+    return sent;
+  }
+
+  /** 冲着这张卡去的那些写请求。协作那一格自己会往 `/agent/` 发几趟，跟这里无关。 */
+  const toCard = (
+    sent: { url: string; method: string; body: unknown }[],
+    path: string,
+  ) => sent.filter((one) => one.url.includes(path));
+
+  const settle = async () => {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+  };
+
+  it("别名称谓 · 概念卡上两栏都在，摆在描述上面", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "＋ 别名" }));
+    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
+
+    const alias = screen.getByLabelText("别名 1");
+    const form = screen.getByLabelText("第 1 条称谓的称呼");
+    const body = description();
+
+    // 合同 §4 要的是「在描述之前」。比的是**文档顺序**，不是「两栏存在」——把它们挪到描述
+    // 底下，两栏照样都在，只有这一句会红。
+    expect(
+      alias.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      form.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it("别名称谓 · 关系卡上只有别名，没有称谓", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: /打开关系 怀疑 程录事/ }));
+
+    expect(screen.getByRole("button", { name: "＋ 别名" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "＋ 称谓" })).toBeNull();
+  });
+
+  it("别名称谓 · 说话人和被称呼人只能从卡片里挑", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
+
+    // 两头都不是能打字的框：手打一个 id 进去，后端整笔拒（两端必须是现有 concept 或 null）。
+    expect(screen.queryByRole("textbox", { name: "第 1 条称谓的说话人" })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "第 1 条称谓的被称呼人" })).toBeNull();
+
+    fireEvent.click(screen.getByLabelText("第 1 条称谓的说话人"));
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "选择 程录事" }),
+    ).toBeInTheDocument();
+  });
+
+  it("别名称谓 · 称呼留空不发请求", async () => {
+    const sent = recording();
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
+
+    // 屏幕上留着这一行等作者填，并且说明它现在存不上。
+    expect(screen.getByText("称呼不能为空")).toBeInTheDocument();
+
+    // 失焦即提交——**这一下很关键**：没有它，这条测试在「照发不误」的实现上也会绿，
+    // 因为合并器那 300 毫秒本来就还没到。
+    fireEvent.blur(screen.getByLabelText("第 1 条称谓的称呼"));
+    await settle();
+
+    expect(toCard(sent, "/concepts/")).toEqual([]);
+  });
+
+  it("别名称谓 · 改一个别名走一次合并写入，请求体逐字段对", async () => {
+    const sent = recording();
+    openWorld();
+
+    fireEvent.click(screen.getByRole("button", { name: "＋ 别名" }));
+    const alias = screen.getByLabelText("别名 1");
+    fireEvent.change(alias, { target: { value: "沈大人" } });
+    fireEvent.blur(alias);
+
+    await waitFor(() => expect(toCard(sent, "/concepts/k1")).toHaveLength(1));
+
+    // **一次**：加一行和打字合进同一笔（同一个合并键），不是一个动作一笔。
+    const [patch] = toCard(sent, "/concepts/k1");
+    expect(patch.method).toBe("PATCH");
+    // 只带改了的那一格，且空行已经滤掉（后端不收空别名）。
+    expect(patch.body).toEqual({ aliases: ["沈大人"] });
   });
 });
 
