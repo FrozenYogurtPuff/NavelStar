@@ -31,6 +31,9 @@ import { VariantA } from "../variants/VariantA";
 
 type Wire = { url: string; method: string; body: string | null };
 
+/** `GET /chapters/{id}/delete-impact` 回的四个数。 */
+const CHAPTER_IMPACT = { textRefs: 2, planNodes: 1, beats: 0, threads: 4 };
+
 /**
  * 删一条时刻，服务端会回哪一份级联账。
  *
@@ -105,6 +108,8 @@ function stubChangeList(
   extra: {
     /** 墓碑 id → `GET /tombstones/{id}` 的回包（撤回删除类要先读它）。不在表里的是 404。 */
     tombstones?: Record<string, unknown>;
+    /** `POST …/restore-removed` 回包里的 `restored` 填哪几组；没给的组是空的。 */
+    restored?: Record<string, unknown>;
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
@@ -135,6 +140,8 @@ function stubChangeList(
       // 版本会落到区间外 = 不弹框直接写，这几条测试问的还是「哪条路由发出去了」。
       // 那道门自己的行为（弹框、取消、算不出来）在 `card-existence-gate.test.tsx`。
       if (url.includes("/existence-impact")) return json({ snapshotsOutsideRange: 0 });
+      // 删章那道确认框之前的预检（`fetchChapterDeleteImpact`）。四个数故意各不相同，框上那几行认得出是它们。
+      if (url.includes("/delete-impact")) return json(CHAPTER_IMPACT);
       if (url.includes("/history")) {
         // 撤回前那一份是 `before-revert`（「撤回变更前」）；回包照请求里的 source 回。
         const source = JSON.parse(body ?? "{}")["source"] ?? "before-apply";
@@ -159,10 +166,21 @@ function stubChangeList(
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(entry.id));
         if (url.endsWith("/restore-removed")) {
-          // 复原放回了什么由后端说；这几条问的是「路由到了没有」，六组都空着。
+          // 复原放回了什么由后端说。九组一组都不许缺（`isRestoreRemovedResponse`）；没点名的组空着。
           return json({
             revision: 1,
-            restored: { timeNodes: [], planNodes: [], relations: [], snapshots: [], timeLinks: [], existence: [] },
+            restored: {
+              timeNodes: [],
+              planNodes: [],
+              relations: [],
+              chapters: [],
+              beats: [],
+              textRefs: [],
+              snapshots: [],
+              timeLinks: [],
+              existence: [],
+              ...extra.restored,
+            },
           });
         }
         if (url.endsWith("/revert")) {
@@ -1439,6 +1457,265 @@ describe("采纳 · 稿子那一族：挪节拍", () => {
     expect(
       await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
     ).toBeInTheDocument();
+  });
+});
+
+/** 某一卷里的章，按**数组先后**读（全书先后和侧栏按数组先后画），连同号。 */
+function chaptersInVolume(volumeId: string) {
+  return session()
+    .planWork.chapters.filter((one) => one.volumeId === volumeId)
+    .map((one) => [one.id, one.position]);
+}
+
+/**
+ * 卷一 `c5`「火班」删掉时后端记下的墓碑（`capture_chapter`）：没有节拍、没有引用、没钉时刻，卷一剩下的那一组是
+ * [c1, c2, c3, c4, c6]。
+ */
+const C5_STONE = {
+  id: "stone-c5",
+  kind: "chapterRemove",
+  targetId: "c5",
+  createdAt: "2026-09-17T00:00:00Z",
+  payload: {
+    chapter: { id: "c5", volumeId: "v1", position: 4, title: "火班", text: "", outline: "", timePointId: null },
+    beats: [],
+    textRefs: [],
+    siblingsAfter: ["c1", "c2", "c3", "c4", "c6"],
+  },
+};
+
+/** 「青绫纸」的 `b5`「未拆的信」删掉时的墓碑（`capture_beat`）：本章剩 [b4, b6]。 */
+function b5Stone() {
+  const b5 = fixtureBeat("c3", "b5");
+  return {
+    id: "stone-b5",
+    kind: "beatRemove",
+    targetId: "b5",
+    createdAt: "2026-09-17T00:00:00Z",
+    payload: {
+      beat: {
+        id: "b5",
+        chapterId: "c3",
+        position: 1,
+        title: b5.title,
+        rangeStart: b5.range?.start ?? null,
+        rangeEnd: b5.range?.end ?? null,
+        color: b5.color,
+        tailFollowing: b5.tailFollowing,
+      },
+      siblingsAfter: ["b4", "b6"],
+    },
+  };
+}
+
+describe("采纳 · 稿子那一族：删章", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** 删卷一的 `c5`「火班」。base 是合同那两格——卡上那一行的章名取自它。 */
+  const removeItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "chapter.remove",
+      target: { chapterId: "c5" },
+      payload: { chapterId: "c5" },
+      base: { title: "火班", volumeId: "v1" },
+      ...overrides,
+    });
+
+  it("删章 · 采纳：走 DELETE /chapters/{id}?tombstone=1，并弹了删章影响确认框；按取消一个 DELETE 都不发", async () => {
+    /*
+     * 5174 上：卡上「删章 · 火班」，点「应用」先弹那个「删除「第5章 火班」？会受影响：……」的框——和在侧栏那一章上
+     * 点删除是同一个框、同一句话。按取消：卡上照旧是「应用」，作品一个字没动；再点「应用」、按确定，这一章才删掉。
+     *
+     * 按取消之前已经出门的只有两条读 / 存档：「应用变更前」那个历史点（`ensurePoint` 抬头写明的那个洞，同登场区间
+     * 那道门）和删章预检。**写作品的那一条（DELETE）、记账的那一条（PATCH 状态）一条都没有。**
+     */
+    const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
+    const wire = openChangeList([removeItem()]);
+    expect(await screen.findByText("删章 · 火班", {}, { timeout: 3000 })).toBeInTheDocument();
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    const asked = String(confirm.mock.calls[0][0]);
+    // 作者自己删章那条路的 `confirmDeleteChapter`：抬头、四个数（删章预检现算的那四个）、收尾那句。
+    expect(asked.split("\n")).toEqual([
+      "删除「第5章 火班」？",
+      "",
+      "会受影响：",
+      `  ${CHAPTER_IMPACT.textRefs} 处对应正文会消失`,
+      `  ${CHAPTER_IMPACT.planNodes} 条计划安排会少掉它们的对应处`,
+      `  ${CHAPTER_IMPACT.beats} 个节拍会跟着删掉`,
+      `  ${CHAPTER_IMPACT.threads} 条协作脉络会失去它钉着的这一章`,
+      "",
+      "这一章的正文会一起删掉。协作脉络本身不删，还能读。",
+    ]);
+
+    // 取消：面板放开，条目仍是待处理。
+    await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled(), { timeout: 3000 });
+    expect(wire.some((one) => one.method === "DELETE")).toBe(false);
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/i1"))).toBe(false);
+    expect(session().planWork.chapters.some((one) => one.id === "c5")).toBe(true);
+
+    // 再点一次、按确定：这一次才发，而且带墓碑。
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await waitFor(
+      () => expect(wire.some((one) => one.method === "DELETE"), "DELETE /chapters/c5 没有发出去").toBe(true),
+      { timeout: 3000 },
+    );
+    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([
+      expect.stringMatching(/\/chapters\/c5\?tombstone=1$/),
+    ]);
+  });
+
+  it("删章 · 采纳后拿得到墓碑 id（记录逐字段对）", async () => {
+    // 5174 上：按确定之后侧栏里「火班」没了，卡上「已采纳」旁边有「撤回」。
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList([removeItem()], { tombstones: { "stone-c5": C5_STONE } });
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await adopted(wire, "i1");
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    // 合同第 4 类 ④：和协作栏删除三类同形；`tombstoneId` 是 DELETE 回包里那一个。
+    expect(status["application"]).toEqual({ kind: "chapterRemove", targetId: "c5", tombstoneId: "stone-c5" });
+    expect(chaptersInVolume("v1")).toEqual([
+      ["c1", 0],
+      ["c2", 1],
+      ["c3", 2],
+      ["c4", 3],
+      ["c6", 4],
+    ]);
+    // 墓碑读得回、卷一那一组正是墓碑里记的那一组：撤得回。
+    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("删章 · 撤回：走 POST …/restore-removed，整章回到原卷原来那个位置", async () => {
+    // 5174 上：「撤回」一按，「火班」回到卷一「南市」和「对质」中间。
+    const book: Work = {
+      ...work,
+      chapters: work.chapters
+        .filter((one) => one.id !== "c5")
+        .map((one) => (one.id === "c6" ? { ...one, position: 4 } : one)),
+    };
+    const c5 = work.chapters.find((one) => one.id === "c5");
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList(
+      [
+        removeItem({
+          status: "adopted",
+          application: { kind: "chapterRemove", targetId: "c5", tombstoneId: "stone-c5" },
+        }),
+      ],
+      { tombstones: { "stone-c5": C5_STONE }, restored: { chapters: [c5] } },
+      book,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+
+    const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    const restoredAt = wire.findIndex(
+      (one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-removed"),
+    );
+    expect(restoredAt, "复原接口没有调").toBeGreaterThan(-1);
+    expect(restoredAt).toBeLessThan(wire.findIndex(isRevert));
+    // 前端不自己去建那一章：复原是后端在一个事务里做的。
+    expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/chapters"))).toBe(false);
+    expect(chaptersInVolume("v1")).toEqual([
+      ["c1", 0],
+      ["c2", 1],
+      ["c3", 2],
+      ["c4", 3],
+      ["c5", 4],
+      ["c6", 5],
+    ]);
+  });
+});
+
+describe("采纳 · 稿子那一族：删节拍", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** 删「青绫纸」的 `b5`「未拆的信」。 */
+  const removeItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "beat.remove",
+      target: { beatId: "b5" },
+      payload: { beatId: "b5" },
+      base: { chapterId: "c3", title: "未拆的信" },
+      ...overrides,
+    });
+
+  const beatsOfC3 = () =>
+    session()
+      .planWork.chapters.find((one) => one.id === "c3")
+      ?.beats.map((beat) => [beat.id, beat.position, beat.range]);
+
+  it("删节拍 · 采纳：走 DELETE /beats/{id}?tombstone=1，没有确认框；记录逐字段对", async () => {
+    // 5174 上：点「应用」不弹框，「青绫纸」节拍栏里「未拆的信」没了，卡上「已采纳」旁边有「撤回」。
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList([removeItem()], { tombstones: { "stone-b5": b5Stone() } });
+    expect(await screen.findByText("删节拍 · 未拆的信", {}, { timeout: 3000 })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await adopted(wire, "i1");
+
+    expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([
+      expect.stringMatching(/\/beats\/b5\?tombstone=1$/),
+    ]);
+    // 删节拍不连带删任何东西（引用照旧不动），没有那道框。
+    expect(confirm).not.toHaveBeenCalled();
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({ kind: "beatRemove", targetId: "b5", tombstoneId: "stone-b5" });
+    expect(beatsOfC3()?.map(([id, position]) => [id, position])).toEqual([
+      ["b4", 0],
+      ["b6", 1],
+    ]);
+    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("删节拍 · 撤回：放回原位置与范围", async () => {
+    // 5174 上：「撤回」一按，节拍栏回到「雨停 / 未拆的信 / 南市火光」，「未拆的信」照旧压着第二段。
+    const before = work.chapters.find((one) => one.id === "c3")?.beats.map((beat) => [beat.id, beat.position, beat.range]);
+    const book: Work = {
+      ...work,
+      chapters: work.chapters.map((one) =>
+        one.id !== "c3"
+          ? one
+          : {
+              ...one,
+              beats: one.beats
+                .filter((beat) => beat.id !== "b5")
+                .map((beat, position) => ({ ...beat, position })),
+            },
+      ),
+    };
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList(
+      [
+        removeItem({
+          status: "adopted",
+          application: { kind: "beatRemove", targetId: "b5", tombstoneId: "stone-b5" },
+        }),
+      ],
+      {
+        tombstones: { "stone-b5": b5Stone() },
+        restored: { beats: [{ chapterId: "c3", ...fixtureBeat("c3", "b5") }] },
+      },
+      book,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+
+    await waitFor(
+      () =>
+        expect(
+          wire.some((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert")),
+          "撤回没有记账",
+        ).toBe(true),
+      { timeout: 3000 },
+    );
+    expect(wire.some((one) => one.url.endsWith("/change-items/i1/restore-removed"))).toBe(true);
+    expect(beatsOfC3()).toEqual(before);
   });
 });
 

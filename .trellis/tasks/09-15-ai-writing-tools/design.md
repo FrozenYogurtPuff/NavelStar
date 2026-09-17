@@ -357,7 +357,7 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 4. **application**：`{kind: "chapterRemove", targetId: string, tombstoneId: string}`，和协作栏删除三类同形；`tombstoneId` 非空。
 5. **variant_group**：`{chapterId}`。
 6. **采纳**：
-   - 判：章不在 → missing。连带删掉多少，显示时现查 `GET /chapters/{chapter_id}/delete-impact`（`app.py:1208`），不存进 payload。
+   - 判：章不在 → missing。连带删掉多少~~，显示时现查 `GET /chapters/{chapter_id}/delete-impact`（`app.py:1208`）~~，不存进 payload。**提议卡 S6（2026-09-17）改为：卡上不摆，只在采纳那一刻弹的删章影响确认框里说**（和作者自己删章同一个框，四个数照旧现查这一条路由）——卡上摆齐四个数就得每张卡各查一次，「协作脉络」前端数不出来，理由全文见 `design-proposal-cards.md` §5.3「提议卡 S6 核过」。
    - 写：`DELETE /chapters/{chapter_id}?tombstone=1`，参数照 `app.py:1383` 的 `tombstone: int = Query(0, ge=0, le=1)`。回包在 `ChapterCascadeDeletionResponse` 上加 `tombstoneId: str | None = None`，只在 `tombstone=1` 时有值。
    - 拼：`targetId` = chapterId；`tombstoneId` = 回包的。
 7. **撤回**：

@@ -582,11 +582,18 @@ export type Session = {
    * 是预检那四个数，`null` 表示这一次没能算出来（读失败）：**不许当成 0**，照样
    * 摆确认，在框里明说算不出来，让作者自己决定（同 `ExistenceHost` 那道门）。
    * 回 `false` 就是取消——取消之后**一个 `DELETE` 都不许发**。
+   *
+   * 回的布尔是**这一笔排进写入链了没有**：作者按取消、或者这一章本地已经不在，是 `false`。
+   * 采纳一条「删章」提议要它——`applyToWork` 回 `false` 那一条路（条目留待处理、不记采纳），
+   * 同登场区间那道门（提议卡 S6）。
+   *
+   * `option` 的墓碑同 `deleteTimeNode`：只有采纳那条路要。
    */
   deleteChapter: (
     chapterId: string,
     ask: (impact: ChapterDeleteImpact | null) => boolean,
-  ) => Promise<void>;
+    option?: TombstoneWrite,
+  ) => Promise<boolean>;
   /**
    * 末位那个 `id` 是给**采纳 agent 提议**这一条路用的：提议在后端生成的那一刻就把
    * 新节点的 ULID 铸好了，同一轮里后面几条提议（「把刚才那个节点的正文改成…」）
@@ -635,8 +642,10 @@ export type Session = {
    * `setBeatRanges` 不是同一件事，理由写在实现头上。
    */
   setBeatRange: (beatId: string, range: BeatTextRange | null) => void;
-  /** 删一个节拍，不带墓碑（撤回「新添节拍」）。 */
-  deleteBeat: (beatId: string) => void;
+  /**
+   * 删一个节拍。撤回「新添节拍」不带墓碑；采纳「删节拍」带（`option` 同 `deleteTimeNode`）。
+   */
+  deleteBeat: (beatId: string, option?: TombstoneWrite) => void;
   /**
    * 一章里节拍的完整新顺序（采纳 / 撤回「挪节拍」提议），原样走
    * `PUT /chapters/{id}/beats/order`。`beatIds` 必须恰好是本章全部节拍——由调用方从当前作品现拼。
@@ -848,7 +857,7 @@ type CardState = { concepts: Concept[]; relations: Relation[] };
  * 到了它本来要撤销的那个值上。
  */
 /**
- * 三类删除（时刻、计划节点、关系）可要墓碑——撤回用（BU-F，D54）。带上 `tombstone: true`，这一笔写落定、对账过了之后
+ * 五类删除（时刻、计划节点、关系，提议卡 S6 起加上章与节拍）可要墓碑——撤回用（BU-F，D54）。带上 `tombstone: true`，这一笔写落定、对账过了之后
  * 把后端记下的墓碑 id 交给 `onTombstone`（回包里没有就是 `null`）。不传就和从前一模一样。
  */
 export type TombstoneWrite = { tombstone?: boolean; onTombstone?: (tombstoneId: string | null) => void };
@@ -3069,20 +3078,21 @@ function SessionState({
    * 3. 拿到数才问作者。读不回来传 `null` 下去，由界面明说这次没能算出来。
    * 4. 作者点头才动手：乐观清掉、发 `DELETE`、拿回来的两组账对一次。
    *
-   * 作者点「取消」时**这里一个字节都不写**——第 4 步整段不跑。
+   * 作者点「取消」时**这里一个字节都不写**——第 4 步整段不跑，回 `false`。
    */
   const deleteChapter = async (
     targetChapterId: string,
     ask: (impact: ChapterDeleteImpact | null) => boolean,
-  ): Promise<void> => {
+    option: TombstoneWrite = {},
+  ): Promise<boolean> => {
     const doomed = chaptersRef.current.find(
       (chapter) => chapter.id === targetChapterId,
     );
-    if (doomed === undefined) return;
+    if (doomed === undefined) return false;
     queue.flush();
 
     const load = await fetchChapterDeleteImpact(targetChapterId);
-    if (!ask(load.ok ? load.value : null)) return;
+    if (!ask(load.ok ? load.value : null)) return false;
 
     /**
      * 对账用的两份账**都在清空之前算**，理由同 `deleteTimeNode`：清完再数，数出来
@@ -3175,7 +3185,9 @@ function SessionState({
     );
     queue.write({
       send: async () => {
-        const answered = await deleteChapterWrite(targetChapterId);
+        const answered = await deleteChapterWrite(targetChapterId, {
+          tombstone: option.tombstone,
+        });
         if (!answered.ok) return answered;
         const mismatch = chapterCascadeMismatch(
           expectedDeleted,
@@ -3189,6 +3201,8 @@ function SessionState({
             failure: { kind: "cascade_mismatch", detail: mismatch },
           };
         }
+        // 对账过了才交墓碑，同 `deleteTimeNode`：对不上的那一笔要回滚，交出去的墓碑就成了一条假记录。
+        if (option.tombstone === true) option.onTombstone?.(answered.tombstoneId ?? null);
         return { ok: true, revision: answered.revision };
       },
       confirm: () => {
@@ -3205,6 +3219,7 @@ function SessionState({
       },
       describe: { scope: "卷章", subject: doomedLabel, action: "delete" },
     });
+    return true;
   };
 
   const ensureChildAndDrill = (targetNodeId: string): string => {
@@ -4268,6 +4283,7 @@ function SessionState({
 
   /**
    * 复原回来的整批放回作品，并推进各槽的已确认值（`restoreRemoved` 的 `confirm`）。
+   * 章、节拍、引用那三段（删章 / 删节拍，提议卡 S6）各自的落法写在它们那一段上。
    *
    * **兄弟重排由前端做**（CONTROL 2026-09-15）：回包只列复原的行，不列兄弟的新位置；而删除对账时那一组已经被压实
    * （`removeTimeSubtree` / `removeNodeSubtree`），只把根插回去，它会和后一个兄弟同号。所以照后端
@@ -4295,6 +4311,57 @@ function SessionState({
       const ordered = planSiblings(nextNodes, root.lineId, root.parentId).filter((node) => node.id !== root.id);
       ordered.splice(Math.min(root.position, ordered.length), 0, root as PlanNode);
       nextNodes = withSiblingOrder(nextNodes, root.lineId, root.parentId, ordered);
+    }
+
+    /*
+     * 删章 / 删节拍的撤回（提议卡 S6）：章、节拍、引用三段。
+     *
+     * **章**按 id 放回原卷原位置。本地那一组删章时已经压实过（`deleteChapter`），而撤回判定要求那一组
+     * 现在的顺序 == 墓碑里的 `siblingsAfter`，所以在回包那个号上插回、后面顺延（`insertChapterAt`），
+     * 排出来的就是后端 `_restore_sibling_order` 那一组；数组先后跟着插——全书先后与侧栏按数组先后画
+     * （`insertChapterAt` 头上）。
+     */
+    const chapterIds = new Set(rows.chapters.map((chapter) => chapter.id));
+    let nextChapters: Chapter[] = chaptersRef.current.filter((chapter) => !chapterIds.has(chapter.id));
+    for (const row of [...rows.chapters].sort((a, b) => a.position - b.position)) {
+      nextChapters = insertChapterAt(nextChapters, copyChapter(row as Chapter), row.position);
+    }
+
+    /*
+     * **节拍**按章整组放回：复原回来的那一章，节拍整组就在回包那一章的 `beats` 里（后端同一批也列进
+     * `beats`，那几条跳过，不插第二遍）；单独复原的那个节拍（删节拍）按号插回它那一章，本章重编——同
+     * 章的节拍删的时候已经压实过，道理同上面的章。
+     */
+    const nextBeats: Record<string, Beat[]> = { ...beatsByChapterRef.current };
+    for (const row of rows.chapters) {
+      nextBeats[row.id] = row.beats.map((beat) => ({ ...beat }));
+    }
+    for (const { chapterId: holderId, ...beat } of [...rows.beats].sort((a, b) => a.position - b.position)) {
+      if (chapterIds.has(holderId)) continue;
+      const group = (nextBeats[holderId] ?? [])
+        .filter((one) => one.id !== beat.id)
+        .sort((a, b) => a.position - b.position);
+      group.splice(Math.min(beat.position, group.length), 0, { ...beat });
+      nextBeats[holderId] = group.map((one, index) => (one.position === index ? one : { ...one, position: index }));
+    }
+
+    /*
+     * **引用**按 id 挂回原计划节点，**`position` 原样、不重编**。一个节点底下那几处的号本来就可以不连续
+     * （`removeTextRef` 删一处不重编），重编就把没被删过的那几处也改了号——和包里对不上，「第 N 处」也跟着
+     * 变。数组按号排，同那一组别处的读法。
+     */
+    for (const { nodeId, ...ref } of rows.textRefs) {
+      nextNodes = nextNodes.map((node) =>
+        node.id !== nodeId
+          ? node
+          : {
+              ...node,
+              textRefs: [
+                ...node.textRefs.filter((one) => one.id !== ref.id),
+                { ...ref, from: { ...ref.from }, to: { ...ref.to } },
+              ].sort((a, b) => a.position - b.position),
+            },
+      );
     }
 
     // 删时刻时被清空的对应时间：计划节点、对应正文、章的钉。
@@ -4353,12 +4420,21 @@ function SessionState({
 
     setTimeNodes(nextTimeNodes);
     setPlanNodes(nextNodes);
+    setChapters(nextChapters);
+    beatsByChapterRef.current = nextBeats;
+    setBeatsByChapter(nextBeats);
     chapterTimePointsRef.current = nextPins;
     setChapterTimePoints(nextPins);
     setConcepts(nextConcepts);
     setRelations(nextRelations);
     timeSlot.commit(nextTimeNodes.map((node) => ({ ...node })));
     planSlot.commit(nextNodes.map(copyPlanNode));
+    chapterSlot.commit(nextChapters.map(copyChapter));
+    beatSlot.commit(
+      Object.fromEntries(
+        Object.entries(nextBeats).map(([id, beats]) => [id, beats.map((beat) => ({ ...beat }))]),
+      ),
+    );
     chapterTimePointSlot.commit(
       Object.fromEntries(
         chaptersRef.current.map((chapter) => [
@@ -5126,13 +5202,15 @@ function SessionState({
         writeBeatPatch(targetBeatId, { range }, change);
       },
       /**
-       * 删一个节拍，不带墓碑。今天唯一的调用点是撤回一条「新添节拍」（§5.2）。
+       * 删一个节拍。两个调用点：撤回一条「新添节拍」（§5.2，不带墓碑）、采纳一条「删节拍」
+       * （§2 表第 8 行，带墓碑——对账过了、写落定之后交回墓碑 id，同 `deleteTimeNode`）。
        *
        * 先 `queue.flush()` 同 `deleteMaterial`：这个节拍身上可能还压着没发出去的改名，排在删除
        * 后面发就是 404。这一章那份「正文 + 整组范围」同理——照的时候它还在，排在删除后面发，
-       * 整组里就多一个服务端已经没有的节拍。
+       * 整组里就多一个服务端已经没有的节拍。**墓碑也要它**：服务端记的是删那一刻已存的那一行，
+       * 压着的范围没发出去，墓碑里记的就是旧范围，撤回放回去的也是旧的。
        */
-      deleteBeat: (targetBeatId) => {
+      deleteBeat: (targetBeatId, option = {}) => {
         const found = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
           beats.some((beat) => beat.id === targetBeatId),
         );
@@ -5149,7 +5227,13 @@ function SessionState({
         // 选中停在它上面就放开，同删章那一段：不许留一个指向已经不存在的东西的指针。
         if (beatId === targetBeatId) setBeatId(null);
         beatSlot.write({
-          send: () => deleteBeatWrite(targetBeatId),
+          send: async () => {
+            const answered = await deleteBeatWrite(targetBeatId, { tombstone: option.tombstone });
+            if (answered.ok && option.tombstone === true) {
+              option.onTombstone?.(answered.tombstoneId ?? null);
+            }
+            return answered;
+          },
           confirm: (held) => ({ ...held, [holderId]: without(held[holderId] ?? []) }),
           describe: { scope: "节拍", subject: name, action: "delete" },
         });

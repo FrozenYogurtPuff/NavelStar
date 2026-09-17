@@ -2820,20 +2820,32 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
           return true;
         }
         /*
-         * 撤回那两条「新添」= 删掉它（§5.2）。两条都**不带墓碑**：撤回一条新增以后没有人会
-         * 去复原它（同 `writingRuleRemove`）。
+         * 删章，两条路（`ChangeApply.chapterRemove` 头上）。**要不要墓碑就是分岔**：面板只在采纳时给
+         * `echo.tombstone`（`ApplyEcho` 的注释）。
          *
-         * 删章走 `session.deleteChapter`，**`ask` 写成恒 `true`**：撤回那条路已经问过作者
-         * 一次了（`ChangeListPanel` 的 `UNDO_CONFIRM`），那个「这一章连带会删掉 N 个节拍、
-         * N 条对应正文」的确认框在这里只是第二次打扰——而且它要报的那几个数在这一刻必然全是
-         * 0：撤回判定要求级联为空才给得出「撤回」那颗按钮。
+         * **采纳一条「删章」**（§2 表第 4 行，提议卡 S6）：带墓碑，并且**弹删章影响确认框**——和作者
+         * 自己在章上点删除是同一个框、同一句话（`confirmDeleteChapter`，那四个数照旧现算）。同一件事
+         * 两条路后果一样，不该只有一条路上有话说（§9，CONTROL 按推荐定）。作者按取消 →
+         * `deleteChapter` 回 `false`、一个 `DELETE` 都不发 → 这里回 `false`，采纳当场停下、条目留待
+         * 处理，同登场区间那道门。
          *
-         * 复用 `deleteChapter` 而不另写一条不带确认的删：级联对账那一套
-         * （`chapterCascadeMismatch`）只该有一份，抄一份出来迟早两份各自漂。
+         * **撤回一条「新添一章」**（§5.2）：不带墓碑，**`ask` 写成恒 `true`**：撤回那条路已经问过作者
+         * 一次了（`ChangeListPanel` 的 `UNDO_CONFIRM`），那个框在这里只是第二次打扰——而且它要报的那几个数
+         * 在这一刻必然全是 0：撤回判定要求级联为空才给得出「撤回」那颗按钮。
+         *
+         * 两条都复用 `deleteChapter` 而不另写一条：级联对账那一套（`chapterCascadeMismatch`）只该有一份。
          */
         if (apply.to === "chapterRemove") {
-          await session.deleteChapter(apply.id, () => true);
-          return true;
+          if (echo.tombstone === undefined) {
+            await session.deleteChapter(apply.id, () => true);
+            return true;
+          }
+          return await session.deleteChapter(
+            apply.id,
+            (impact) =>
+              confirmDeleteChapter(modelChapterLabel(session.planWork, apply.id), impact),
+            tombstoneWrite(),
+          );
         }
         if (apply.to === "materialRemove") {
           session.deleteMaterial(apply.materialId);
@@ -2863,9 +2875,10 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
           session.setBeatRange(apply.beatId, beatRangeOf(apply.rangeStart, apply.rangeEnd));
           return true;
         }
-        // 撤回「新添节拍」= 删掉它，不带墓碑（同 `chapterRemove` / `materialRemove`）。
+        // 删节拍，两条路：采纳一条「删节拍」带墓碑（S6）；撤回「新添节拍」= 删掉它，不带（同
+        // `chapterRemove`）。`tombstoneWrite()` 在撤回那条路上本来就是空的。没有确认框：删节拍不连带删别的。
         if (apply.to === "beatRemove") {
-          session.deleteBeat(apply.id);
+          session.deleteBeat(apply.id, tombstoneWrite());
           return true;
         }
         /*

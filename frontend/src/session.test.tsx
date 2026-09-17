@@ -7,6 +7,7 @@ import type {
   SettingView,
   Surface,
   Tensed,
+  TextRef,
   WorldPane,
   Work,
 } from "./types";
@@ -1017,7 +1018,168 @@ describe("SessionProvider · 撤回：墓碑与复原", () => {
     snapshots: [{ cardId: conceptId, cardKind: "concept", timePointId: "tz", text: "复原的版本" }],
     timeLinks: [{ kind: "chapter", id: chapterId, timePointId: "tz" }],
     existence: [{ cardKind: "concept", id: conceptId, fields: { existsUntil: "tz" } }],
+    chapters: [],
+    beats: [],
+    textRefs: [],
   };
+
+  /** 九组都空着的复原回包；删章 / 删节拍那几条只填自己那几组。 */
+  const nothingRestored = {
+    timeNodes: [],
+    planNodes: [],
+    relations: [],
+    chapters: [],
+    beats: [],
+    textRefs: [],
+    snapshots: [],
+    timeLinks: [],
+    existence: [],
+  };
+
+  it("删章 · 撤回：整章连节拍、引用原样放回；引用位置逐行等于删前", async () => {
+    /*
+     * 5174 上：采纳一条「删掉青绫纸」再点「撤回」，侧栏里「青绫纸」回到卷一第 3 个，三个节拍原样在，计划页那几处
+     * 「对应正文」回到原来那一处——「第 N 处」一个都没变。
+     *
+     * 一来一回走真的会话：先 `deleteChapter` 带墓碑删掉（本地压实、对账），再 `restoreRemoved` 放回，最后拿**删前**
+     * 那一份逐格比。`n8` 上五处引用的号故意不连续（[0,1,2,4,5]：作者早先删过号 3 那一处，删一处不重编）；青绫纸
+     * 带走的是号 2 那一处，放回时要是整组重编，后面两处会变成 3、4——删前不是这样。
+     */
+    const source: Work = {
+      ...work,
+      nodes: work.nodes.map((node) =>
+        node.id !== "n8"
+          ? node
+          : {
+              ...node,
+              textRefs: node.textRefs.map((ref) =>
+                ref.position >= 3 ? { ...ref, position: ref.position + 1 } : ref,
+              ),
+            },
+      ),
+    };
+    const doomed = source.chapters.find((chapter) => chapter.id === "c3");
+    if (doomed === undefined) throw new Error("fixture broken: 没有 c3");
+    const touches = (ref: TextRef) => ref.from.chapterId === "c3" || ref.to.chapterId === "c3";
+    const taken = source.nodes.flatMap((node) =>
+      node.textRefs.filter(touches).map((ref) => ({ nodeId: node.id, ...ref })),
+    );
+    // 夹具里确实有东西跟着走，否则「原样放回」什么都没证明。
+    expect([doomed.beats.length, taken.length]).toEqual([3, 3]);
+
+    const spy = stub((url, method) => {
+      if (method === "DELETE") {
+        const cleared = { textRefs: taken.map((ref) => ref.id), beats: doomed.beats.map((beat) => beat.id) };
+        return { status: 200, body: { revision: 3, deleted: ["c3"], cleared, tombstoneId: "stone-c3" } };
+      }
+      if (url.endsWith("/delete-impact")) {
+        return { status: 200, body: { textRefs: 3, planNodes: 3, beats: 3, threads: 0 } };
+      }
+      if (url.endsWith("/restore-removed")) {
+        // 后端 `restore` 回的那一份：章是 `_load_chapters` 读回来的整行（含节拍），节拍另列一组带 `chapterId`，
+        // 引用带 `nodeId`、号原样。
+        const rows = {
+          ...nothingRestored,
+          chapters: [doomed],
+          beats: doomed.beats.map((beat) => ({ chapterId: "c3", ...beat })),
+          textRefs: taken,
+        };
+        return { status: 200, body: { revision: 4, restored: rows } };
+      }
+      return { status: 200, body: { revision: 3 } };
+    });
+    const session = liveHeld(source);
+    const shape = () => {
+      const plan = session().planWork;
+      return {
+        // 数组先后也在里面：全书先后与侧栏按 `work.chapters` 的数组先后画。
+        chapters: plan.chapters.map((one) => ({
+          id: one.id,
+          volumeId: one.volumeId,
+          position: one.position,
+          title: one.title,
+          text: one.text,
+          outline: one.outline,
+          timePointId: one.timePointId,
+          beats: one.beats,
+        })),
+        refs: plan.nodes.map((node) => [node.id, node.textRefs]),
+      };
+    };
+    const before = shape();
+
+    const stones: (string | null)[] = [];
+    let queued = false;
+    await act(async () => {
+      queued = await session().deleteChapter("c3", () => true, {
+        tombstone: true,
+        onTombstone: (id) => stones.push(id),
+      });
+    });
+    expect(queued).toBe(true);
+    await waitFor(() => expect(stones).toEqual(["stone-c3"]));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(traffic(spy).find((call) => call.method === "DELETE")?.url).toBe("/api/chapters/c3?tombstone=1");
+    // 真的删掉过：不然下面那句「等于删前」什么都没证明。
+    expect(shape()).not.toEqual(before);
+
+    const outcomes: string[] = [];
+    act(() => session().restoreRemoved("i1", (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    expect(shape()).toEqual(before);
+    expect(session().saveStatus).not.toBe("error");
+  });
+
+  it("删章 · 采纳时作者在确认框上按取消：回 false，一个 DELETE 都不发，本地一格不动", async () => {
+    const spy = stub((url) =>
+      url.endsWith("/delete-impact")
+        ? { status: 200, body: { textRefs: 3, planNodes: 3, beats: 3, threads: 0 } }
+        : { status: 200, body: { revision: 3 } },
+    );
+    const session = liveHeld(work);
+    const before = session().planWork.chapters;
+    let queued = true;
+    await act(async () => {
+      queued = await session().deleteChapter("c3", () => false, { tombstone: true });
+    });
+    expect(queued).toBe(false);
+    expect(traffic(spy).some((call) => call.method === "DELETE")).toBe(false);
+    expect(session().planWork.chapters).toEqual(before);
+  });
+
+  it("删节拍 · 撤回：放回原位置与范围", async () => {
+    // 5174 上：采纳一条「删掉未拆的信」再点「撤回」，「青绫纸」节拍栏回到「雨停 / 未拆的信 / 南市火光」，
+    // 「未拆的信」的标记照旧压着第二段。
+    const doomed = work.chapters.find((chapter) => chapter.id === "c3")?.beats.find((beat) => beat.id === "b5");
+    if (doomed === undefined) throw new Error("fixture broken: 没有 c3/b5");
+    const spy = stub((url, method) => {
+      if (method === "DELETE") return { status: 200, body: { revision: 3, deleted: ["b5"], tombstoneId: "stone-b5" } };
+      if (url.endsWith("/restore-removed")) {
+        const rows = { ...nothingRestored, beats: [{ chapterId: "c3", ...doomed }] };
+        return { status: 200, body: { revision: 4, restored: rows } };
+      }
+      return { status: 200, body: { revision: 3 } };
+    });
+    const session = liveHeld(work);
+    const beatsOf = () => session().planWork.chapters.find((chapter) => chapter.id === "c3")?.beats;
+    const before = beatsOf();
+
+    const stones: (string | null)[] = [];
+    act(() => session().deleteBeat("b5", { tombstone: true, onTombstone: (id) => stones.push(id) }));
+    await waitFor(() => expect(stones).toEqual(["stone-b5"]));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(traffic(spy).find((call) => call.method === "DELETE")?.url).toBe("/api/beats/b5?tombstone=1");
+    // 删的时候同章压实：南市火光从 2 号挪到 1 号。
+    expect(beatsOf()?.map((beat) => [beat.id, beat.position])).toEqual([
+      ["b4", 0],
+      ["b6", 1],
+    ]);
+
+    const outcomes: string[] = [];
+    act(() => session().restoreRemoved("i1", (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    expect(beatsOf()).toEqual(before);
+  });
 
   it("复原成功：放回作品，根按原位置插回、那一组兄弟从 0 连续编号（时刻、计划两边）；引用、版本、登场都回来", async () => {
     const spy = stub((url) =>

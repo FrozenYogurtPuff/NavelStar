@@ -560,6 +560,211 @@ describe("采纳记录 · 键集合", () => {
   });
 });
 
+describe("采纳记录 · 键集合（删章 / 删节拍）", () => {
+  const cases = [
+    { name: "删章", apply: { to: "chapterRemove", id: "c2" }, kind: "chapterRemove" },
+    { name: "删节拍", apply: { to: "beatRemove", id: "b5" }, kind: "beatRemove" },
+  ] as const;
+
+  for (const one of cases) {
+    it(`${one.name} · 采纳记录的键集合逐字等于后端合同；没拿到墓碑 id 就记不下来`, () => {
+      const recorded = applicationOf(one.apply, work(), work(), { createdId: null, tombstoneId: "stone" });
+      expect(recorded).toEqual({ kind: one.kind, targetId: one.apply.id, tombstoneId: "stone" });
+      // 键集合从合同 JSON 读，这一端不抄一份名单。
+      expect(Object.keys(recorded ?? {}).sort()).toEqual([...applicationContract.kinds[one.kind].fields].sort());
+      expect(parseApplication(recorded)).toEqual(recorded);
+      expect(parseApplication({ ...recorded, tombstoneId: undefined })).toBeNull();
+      expect(parseApplication({ ...recorded, targetId: 1 })).toBeNull();
+      // 没带 `?tombstone=1`、或回包里没有：撤回靠的那张墓碑不存在，记一份就是一条撤不回的假记录。
+      expect(applicationOf(one.apply, work(), work(), NO_RECEIPT)).toBeNull();
+    });
+  }
+});
+
+describe("撤回 · 删章（读墓碑；后端 validate_chapter 再判一遍）", () => {
+  /*
+   * 采纳之后的书：卷一 [c1, c3]（`c2` 删了，原来排第 2）、卷二 [c7]。`c3` 有节拍 `b30`，`c7` 有 `b70`。
+   * 计划节点 `n1` 上还剩两处引用，号是 0 和 3——中间那两个号一个是被删章带走的 `r2`（2），一个是作者早先
+   * 删掉的（1），号不重编，所以本来就不连续。
+   */
+  const after = (rest: Partial<UndoWork> = {}): UndoWork =>
+    work({
+      volumes: [{ id: "v1" }, { id: "v2" }],
+      chapters: [
+        chapterRow("c1", { volumeId: "v1", position: 0 }),
+        chapterRow("c3", { volumeId: "v1", position: 1, beats: [beatRow("b30")] }),
+        chapterRow("c7", { volumeId: "v2", position: 0, beats: [beatRow("b70")] }),
+      ],
+      timeNodes: [time("t1", null, 0), time("t2", null, 1)],
+      nodes: [
+        plan("n1", null, 0, {
+          textRefs: [
+            { id: "r1", position: 0, from: { chapterId: "c1", beatId: null }, to: { chapterId: "c3", beatId: "b30" }, timePointId: null },
+            { id: "r3", position: 3, from: { chapterId: "c3", beatId: null }, to: { chapterId: "c3", beatId: null }, timePointId: null },
+          ],
+        }),
+        plan("n2", null, 1),
+      ],
+      ...rest,
+    });
+
+  /** `capture_chapter` 那一份：键是 `chapter_row` / `beat_row` / `text_ref_row` 的驼峰那一面。 */
+  const payload = {
+    chapter: { id: "c2", volumeId: "v1", position: 1, title: "名册", text: "旧档。", outline: "", timePointId: "t1" },
+    beats: [
+      { id: "b20", chapterId: "c2", position: 0, title: "点名", rangeStart: 0, rangeEnd: 3, color: "#64748b", tailFollowing: true },
+    ],
+    textRefs: [
+      // 一端在删掉的这一章（连它的节拍 `b20`，跟着一起回来，不查），另一端在别卷的 `c7` / `b70`。
+      { id: "r2", nodeId: "n1", position: 2, fromChapterId: "c2", fromBeatId: "b20", toChapterId: "c7", toBeatId: "b70", timePointId: "t2" },
+    ],
+    siblingsAfter: ["c1", "c3"],
+  };
+  const stone = (overrides: Partial<TombstoneRead> = {}): TombstoneRead => ({
+    kind: "chapterRemove",
+    targetId: "c2",
+    payload,
+    ...overrides,
+  });
+  const removed = item({ kind: "chapterRemove", targetId: "c2", tombstoneId: "stone" });
+
+  it("删章 · 撤回：前提都在 → 交给后端复原", () => {
+    // 5174 上：卡上「已采纳」旁边有「撤回」。
+    expect(assessUndo(removed, after(), stone())).toEqual({
+      outcome: "revertible",
+      apply: { to: "restoreRemoved", itemId: "i1" },
+    });
+  });
+
+  it("删章 · 撤回：采纳后别处改动让前端判不过 → 已经修改，无法撤回", () => {
+    // 5174 上：卡上「已经修改，无法撤回」，没有按钮。挑最常见的三种，每一种只动一处。
+    // 原位置被占：卷一里又添了一章，排在原来那个位置上。
+    const [c1, c3, c7] = after().chapters;
+    const occupied = after({
+      chapters: [c1, chapterRow("c9", { volumeId: "v1", position: 1 }), { ...c3, position: 2 }, c7],
+    });
+    expect(assessUndo(removed, occupied, stone())).toEqual({ outcome: "modified" });
+    // 原卷没了。
+    expect(assessUndo(removed, after({ volumes: [{ id: "v2" }] }), stone())).toEqual({ outcome: "modified" });
+    // 引用另一端的章没了（`c7` 在卷二，卷一那一组一格没动）。
+    const noC7 = after();
+    expect(assessUndo(removed, { ...noC7, chapters: noC7.chapters.slice(0, 2) }, stone())).toEqual({
+      outcome: "modified",
+    });
+  });
+
+  it("删章 · 撤回：前端先判与后端 validate_chapter 的原因逐条对上", () => {
+    const base = after();
+    const withChapters = (chapters: UndoWork["chapters"]) => ({ ...base, chapters });
+    const [c1, c3, c7] = base.chapters;
+    const n1 = base.nodes[0];
+    // 每一条只动一处，后面注释是后端那一条原因的字样。
+    const cases: [string, UndoWork][] = [
+      ["chapter ids are no longer absent", withChapters([...base.chapters, chapterRow("c2")])],
+      ["beat ids are no longer absent", withChapters([c1, c3, { ...c7, beats: [...c7.beats, beatRow("b20", { position: 1 })] }])],
+      ["chapter volume is missing", { ...base, volumes: [{ id: "v2" }] }],
+      ["sibling order changed", withChapters([{ ...c1, position: 1 }, { ...c3, position: 0 }, c7])],
+      ["chapter time point is missing", { ...base, timeNodes: [time("t2", null, 0)] }],
+      [
+        "text_ref ids are no longer absent",
+        { ...base, nodes: [n1, plan("n2", null, 1, { textRefs: [{ ...n1.textRefs[0], id: "r2" }] })] },
+      ],
+      ["text reference plan node is missing", { ...base, nodes: [plan("n2", null, 1)] }],
+      [
+        "text reference position is occupied",
+        { ...base, nodes: [{ ...n1, textRefs: [...n1.textRefs, { ...n1.textRefs[0], id: "r9", position: 2 }] }, base.nodes[1]] },
+      ],
+      ["text reference time point is missing", { ...base, timeNodes: [time("t1", null, 0)] }],
+      ["text reference chapter is missing", withChapters([c1, c3])],
+      ["text reference beat is missing", withChapters([c1, c3, { ...c7, beats: [] }])],
+    ];
+    for (const [reason, now] of cases) {
+      expect([reason, assessUndo(removed, now, stone()).outcome]).toEqual([reason, "modified"]);
+    }
+    // 在删掉的这一章里的那一端不查：`b20` 现在哪儿都没有，它跟着这一章一起回来。
+    expect(assessUndo(removed, base, stone()).outcome).toBe("revertible");
+    // 没拿到墓碑、墓碑不是这一条的，一样撤不回。
+    expect(assessUndo(removed, base, null)).toEqual({ outcome: "modified" });
+    expect(assessUndo(removed, base, stone({ targetId: "c3" }))).toEqual({ outcome: "modified" });
+    expect(assessUndo(removed, base, stone({ kind: "beatRemove" }))).toEqual({ outcome: "modified" });
+    // 墓碑读不懂（缺一组）：不猜，撤不回。
+    const { textRefs: _dropped, ...partial } = payload;
+    expect(assessUndo(removed, base, stone({ payload: partial }))).toEqual({ outcome: "modified" });
+  });
+});
+
+describe("撤回 · 删节拍（读墓碑；后端 validate_beat 再判一遍）", () => {
+  // 「青绫纸」三段，偏移是 UTF-16：第一段 [0,9]、第二段 [11,35]、第三段 [37,45]。
+  const TEXT = "雨落到第三更才停。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有。\n\n可火光已经亮了。";
+
+  /** 采纳之后的书：`c3` 剩 [b4 第一段, b6 第三段]，`b5`（第二段）删了；`c1` 另有一个节拍 `b1`。 */
+  const after = (rest: Partial<UndoWork> = {}, beats = [
+    beatRow("b4", { position: 0, range: { start: 0, end: 9 } }),
+    beatRow("b6", { position: 1, range: { start: 37, end: 45 } }),
+  ]): UndoWork =>
+    work({
+      chapterTexts: { c3: TEXT },
+      chapters: [chapterRow("c1", { beats: [beatRow("b1")] }), chapterRow("c3", { beats })],
+      ...rest,
+    });
+
+  const beat = { id: "b5", chapterId: "c3", position: 1, title: "未拆的信", rangeStart: 11, rangeEnd: 35, color: "#64748b", tailFollowing: false };
+  const stone = (over: Record<string, unknown> = {}): TombstoneRead => ({
+    kind: "beatRemove",
+    targetId: "b5",
+    payload: { beat: { ...beat, ...over }, siblingsAfter: ["b4", "b6"] },
+  });
+  const removed = item({ kind: "beatRemove", targetId: "b5", tombstoneId: "stone" });
+
+  it("删节拍 · 撤回：前提都在 → 交给后端复原", () => {
+    expect(assessUndo(removed, after(), stone())).toEqual({
+      outcome: "revertible",
+      apply: { to: "restoreRemoved", itemId: "i1" },
+    });
+  });
+
+  it("删节拍 · 撤回：正文删短放不下 → 已经修改，无法撤回", () => {
+    // 5174 上：采纳之后作者把第二段删了一半，卡上「已经修改，无法撤回」，没有按钮。
+    // 其余两个节拍一格没动（第三段那个挪到前面、范围照样合法），拦住它的只有「落在正文里」那一道。
+    const cut = "雨落到第三更才停。\n\n信是用旧年的";
+    const moved = [
+      beatRow("b4", { position: 0, range: { start: 0, end: 9 } }),
+      beatRow("b6", { position: 1, range: null }),
+    ];
+    expect(assessUndo(removed, after({ chapterTexts: { c3: TEXT } }, moved), stone()).outcome).toBe("revertible");
+    expect(assessUndo(removed, after({ chapterTexts: { c3: cut } }, moved), stone())).toEqual({ outcome: "modified" });
+  });
+
+  it("删节拍 · 撤回：前端先判与后端 validate_beat 的原因逐条对上", () => {
+    const base = after();
+    const cases: [string, UndoWork][] = [
+      ["beat ids are no longer absent", { ...base, chapters: [chapterRow("c1", { beats: [beatRow("b5")] }), base.chapters[1]] }],
+      ["beat chapter is missing", { ...base, chapters: [base.chapters[0]] }],
+      [
+        "sibling order changed",
+        after({}, [beatRow("b6", { position: 0, range: { start: 37, end: 45 } }), beatRow("b4", { position: 1, range: { start: 0, end: 9 } })]),
+      ],
+      ["beat range is outside chapter text", after({ chapterTexts: { c3: TEXT.slice(0, 30) } }, [beatRow("b4", { position: 0, range: { start: 0, end: 9 } }), beatRow("b6", { position: 1 })])],
+      [
+        "beat range overlaps existing beat",
+        after({}, [beatRow("b4", { position: 0, range: { start: 0, end: 12 } }), beatRow("b6", { position: 1, range: { start: 37, end: 45 } })]),
+      ],
+    ];
+    for (const [reason, now] of cases) {
+      expect([reason, assessUndo(removed, now, stone()).outcome]).toEqual([reason, "modified"]);
+    }
+    // 首尾相接不算重叠（半开区间）。
+    const touching = after({}, [beatRow("b4", { position: 0, range: { start: 0, end: 11 } }), beatRow("b6", { position: 1, range: { start: 35, end: 45 } })]);
+    expect(assessUndo(removed, touching, stone()).outcome).toBe("revertible");
+    // 原来还没定范围：不查落不落得下。
+    expect(
+      assessUndo(removed, after({ chapterTexts: { c3: "" } }), stone({ rangeStart: null, rangeEnd: null })).outcome,
+    ).toBe("revertible");
+    // 范围只有一头：后端那一条同样判它不合法。
+    expect(assessUndo(removed, base, stone({ rangeEnd: null }))).toEqual({ outcome: "modified" });
+  });
+});
+
 describe("撤回 · 改资料卡", () => {
   /** 一本只有 `m1` 的书；两格分开给，好问「动的是哪一格」。 */
   const card = (useWhen: string, body = "旧例照抄。") =>

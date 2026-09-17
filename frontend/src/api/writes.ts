@@ -1349,11 +1349,19 @@ export async function fetchChapterDeleteImpact(
  * 删一章。回包里的 `deleted` 只有这一章自己（卷不动、别的章只是重新编号），
  * `cleared` 是跟着一起没了的两组行：`text_ref` 被后端显式删掉，`beat` 靠
  * `ON DELETE CASCADE` 跟着走。两组都要拿回来和这一端乐观清掉的那一份对账。
+ *
+ * `tombstone` 是采纳一条「删章」提议那条路要的（提议卡 S6）：后端把整章连节拍、引用记成墓碑，
+ * 撤回靠它复原。作者自己在章上点删除、撤回一条「新添一章」都不要。
  */
 export function deleteChapter(
   chapterId: string,
+  option: TombstoneOption = {},
 ): Promise<ChapterCascadeResult> {
-  return sendDeletion(`/chapters/${id(chapterId)}`, chapterClearedOf);
+  return sendDeletion(
+    `/chapters/${id(chapterId)}${tombstoneQuery(option)}`,
+    chapterClearedOf,
+    option.tombstone === true,
+  );
 }
 
 const STORY_LINE_IMPACT_COUNTS = {
@@ -1467,15 +1475,24 @@ export function patchBeat(
 }
 
 /**
- * 删一个节拍，**不带墓碑**——今天唯一的调用点是撤回一条「新添节拍」（提议卡 S4），撤回一条
- * 新增以后没有人会去复原它。采纳「删节拍」要的 `?tombstone=1` 那一支留给接上那一类的那一步。
+ * 删一个节拍。两个调用点：撤回一条「新添节拍」（提议卡 S4，**不带墓碑**——撤回一条新增以后没有人
+ * 会去复原它），和采纳一条「删节拍」（S6，带 `?tombstone=1`，撤回靠那张墓碑复原）。
  *
  * A beat has no dependents the server clears with it (`delete_beat` leaves text
  * refs alone), so its `deleted` is always the one id the caller already removed
- * — nothing to reconcile, and this narrows to `revision` like `deleteMaterial`.
+ * — nothing to reconcile. It still goes through `sendDeletion` rather than
+ * narrowing to `revision`: that is where `tombstoneId` is read, and one route
+ * with two readers is two places that can disagree about what came back.
  */
-export function deleteBeat(beatId: string): Promise<WriteResult> {
-  return send(`/beats/${id(beatId)}`, "DELETE");
+export function deleteBeat(
+  beatId: string,
+  option: TombstoneOption = {},
+): Promise<DeletionResult> {
+  return sendDeletion(
+    `/beats/${id(beatId)}${tombstoneQuery(option)}`,
+    undefined,
+    option.tombstone === true,
+  );
 }
 
 export type BeatOrderBody =
@@ -1881,15 +1898,65 @@ const listOf = (value: unknown, each: (one: unknown) => boolean): boolean =>
 const RESTORED_TIME_LINK_KINDS: readonly unknown[] = ["planNode", "textRef", "chapter"];
 const CARD_KINDS: readonly unknown[] = ["concept", "relation"];
 
+/** 节拍那一行（`Beat`）。`range` 是 `null`（还没定范围）或 `{start, end}` 两个数。 */
+const isRestoredBeatRow = (one: unknown): boolean => {
+  const range = field(one, "range");
+  return (
+    typeof field(one, "id") === "string" &&
+    typeof field(one, "position") === "number" &&
+    typeof field(one, "title") === "string" &&
+    (range === null ||
+      (typeof field(range, "start") === "number" && typeof field(range, "end") === "number")) &&
+    typeof field(one, "color") === "string" &&
+    typeof field(one, "tailFollowing") === "boolean"
+  );
+};
+
+/** 引用的一端：哪一章（必有）、哪个节拍（可空）。 */
+const isNarrativePoint = (one: unknown): boolean =>
+  typeof field(one, "chapterId") === "string" && isStringOrNullValue(field(one, "beatId"));
+
 /**
- * 复原回包逐组验型。**六组一组都不许缺**（CONTROL 2026-09-15 定：六组必填）——少一组是两端对不上，不是「这一组
- * 没有」，当成空数组放回 `planWork` 就是在对账前先把账撕掉一页。`existence.fields` 只认 `existsFrom` /
+ * 复原回包逐组验型。**九组一组都不许缺**（CONTROL 2026-09-15 定：六组必填；提议卡 S6 把删章 / 删节拍要的
+ * `chapters` / `beats` / `textRefs` 三组补进来，后端 `RestoredRows` 本来就是九组）——少一组是两端对不上，不是
+ * 「这一组没有」，当成空数组放回 `planWork` 就是在对账前先把账撕掉一页。`existence.fields` 只认 `existsFrom` /
  * `existsUntil` 两个键（后端在源头就给 camelCase、只放记过的那一端）；认出列名（`exists_from`）就是合同回退了。
+ *
+ * 新补的三组验到 `applyRestored` 要读的每一格：章落回哪一卷第几个、正文与节拍；节拍落回哪一章第几个、范围；
+ * 引用挂回哪个计划节点第几处、两端。少验一格，落地那一步就是往本地作品里塞 `undefined`。
  */
 function isRestoreRemovedResponse(value: unknown): value is RestoreRemovedResponse {
   const restored = field(value, "restored");
   if (typeof field(value, "revision") !== "number" || !isObject(restored)) return false;
   return (
+    listOf(
+      field(restored, "chapters"),
+      (one) =>
+        typeof field(one, "id") === "string" &&
+        isStringOrNullValue(field(one, "volumeId")) &&
+        typeof field(one, "position") === "number" &&
+        typeof field(one, "title") === "string" &&
+        typeof field(one, "outline") === "string" &&
+        typeof field(one, "wordCount") === "number" &&
+        typeof field(one, "version") === "number" &&
+        isStringOrNullValue(field(one, "timePointId")) &&
+        listOf(field(one, "beats"), isRestoredBeatRow) &&
+        typeof field(one, "text") === "string",
+    ) &&
+    listOf(
+      field(restored, "beats"),
+      (one) => typeof field(one, "chapterId") === "string" && isRestoredBeatRow(one),
+    ) &&
+    listOf(
+      field(restored, "textRefs"),
+      (one) =>
+        typeof field(one, "id") === "string" &&
+        typeof field(one, "nodeId") === "string" &&
+        typeof field(one, "position") === "number" &&
+        isNarrativePoint(field(one, "from")) &&
+        isNarrativePoint(field(one, "to")) &&
+        isStringOrNullValue(field(one, "timePointId")),
+    ) &&
     listOf(
       field(restored, "timeNodes"),
       (one) =>

@@ -121,7 +121,7 @@ CONTROL 在游离树里核过 `b360e52`（后端 1131、变异 18/18）。上表
 | 1 | `chapter.rename` | 改章名 ·〈章〉；「章名」一行，旧 → 新 | `PATCH /chapters/{chapterId}` ← `{title: payload.title}` | `chapterRename` | 章在且现名 == `after.title` → 同一入口写 `before.title` | `{chapterId}` |
 | 2 | `chapter.move` | 挪章 ·〈章〉；「所在卷」「排在谁后面」两行 | `PUT /chapters/{chapterId}/location` ← `{volumeId: payload.volumeId, orderedSiblingIds}`（由 `afterId` 现算） | `chapterMove` | 章在、现卷 == `after.volumeId`、目标组顺序 == `after.siblings`（跨组再比原组）→ 同一入口写 `before` | `{chapterId}` |
 | 3 | `chapter.add` | 新添一章 ·〈卷〉；「章名」「正文」「章纲」「排在谁后面」四行，前一侧空 | `POST /chapters` ← `{id: payload.chapterId, volumeId, position（afterId→槽号）, title, text, outline}` | `chapterAdd` | 章在、四格全等、没钉时刻、没节拍、没引用 → `DELETE /chapters/{id}`（不带墓碑） | `{volumeId, 折空白后的 title}` |
-| 4 | `chapter.remove` | 删章 ·〈章名，取自 base〉；一行「整章 → 删除」+ 连带几项（现查 delete-impact） | `DELETE /chapters/{chapterId}?tombstone=1` | `chapterRemove` | 读墓碑判（§5.3）→ `POST /change-items/{id}/restore-removed` | `{chapterId}` |
+| 4 | `chapter.remove` | 删章 ·〈章名，取自 base〉；一行「整章 → 删除」~~+ 连带几项（现查 delete-impact）~~（连带几项**只在采纳时弹的删章影响确认框里说**，卡上不摆，理由见 §5.3「提议卡 S6 核过」） | `DELETE /chapters/{chapterId}?tombstone=1` | `chapterRemove` | 读墓碑判（§5.3）→ `POST /change-items/{id}/restore-removed` | `{chapterId}` |
 | 5 | `chapter.split` | **一张卡摆完整前后结构**（§4） | `POST /chapters/{chapterId}/split` ← `{newChapterId, offset, newTitle}` | `chapterSplit` | 现状结构 == `after` → `restore-structure` | `{chapterId}` |
 | 6 | `chapter.merge` | **一张卡摆完整前后结构**（§4） | `POST /chapters/merge` ← `{chapterIds, keepChapterId}` | `chapterMerge` | 同 5（**后端的 `restore-structure` 还不收 merge**，见 1.3） | `{chapterIds}`（有序） |
 | 7 | `beat.add` | 新添节拍 · 在〈章〉；「节拍名」「范围」「排在谁后面」「颜色」「跟着正文长」五行 | `POST /chapters/{chapterId}/beats` ← `BeatBody{id: payload.beatId, position（afterId→槽号）, title, range, color, tailFollowing}` | `beatAdd` | 节拍在本章、五格全等（节拍名 / 范围两格 / 颜色 / 跟着正文长，**位置不在里面**，见 §5.2）、没有引用指着它 → `DELETE /beats/{id}`（不带墓碑） | `{chapterId, 折空白后的 title}` |
@@ -322,6 +322,18 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 1. `isRestoreRemovedResponse`（`writes.ts:1789`）今天只验六组，要连 `chapters` / `beats` / `textRefs` 一起验——后端已经在回了（`response_models.py:423`）。
 2. `applyRestored`（`session.tsx:3803`）要多三段落点：章插回它的组（按 `position`，组内重编）、节拍插回它的章（同理）、引用挂回 `nodeId` 那个计划节点的 refs（按 `position`，**不重编**）。
 
+**删章 / 删节拍（提议卡 S6 核过，2026-09-17）：**
+
+- **采纳删章弹删章影响确认框**（§9 作者没回，CONTROL 按推荐定）：和作者自己在章上点删除是同一个框、同一句话（`VariantAWrite.tsx` 的 `confirmDeleteChapter`，四个数照旧由 `session.deleteChapter` 现问预检）。分岔看的是 `echo.tombstone`——面板只在采纳时给它；撤回「新添一章」同样走 `deleteChapter`，不要墓碑、`ask` 恒 `true`（S3 定的，不变）。作者按取消 → `deleteChapter` 回 `false`（这一步把它的返回值从 `void` 改成「排进写入链了没有」）→ `applyToWork` 回 `false`，条目留待处理，一个 `DELETE` 都不发。**按取消之前已经出门的**：「应用变更前」那个历史点和删章预检那一条 `GET`——前者是 `ensurePoint` 抬头写明的那个洞（登场区间那道门同样），后者是框上那四个数的来源。删节拍没有框：`delete_beat` 不连带删任何东西。
+- **连带几项不摆在卡上**（§2 表第 4 行划线）：① 四个数里「协作脉络」前端数不出来，卡上要摆齐就是每张卡各问一次预检，一列卡里没有哪一处能把它们并成一次、后端也没有批量那条路；只摆前端数得出的三个，卡上和框里就是两句不一样长的话。② 卡在清单里挂得久，数会跟着作品变；框是删的那一刻现算的。③ 那道框本来就是删章「唯一一次说得清后果的地方」（§9 推荐理由），采纳这条路照样经过它。
+- **前端先判与后端原因一一对上**（`changeList.ts` 的 `undoChapterRemove` / `undoBeatRemove`，每一条注释里写着后端那一条的原因字样）：
+  - 章：章 id 不在、墓碑里的节拍 id 都不在（全书找）、卷为空或在、那一组顺序 == `siblingsAfter`、钉的时刻为空或在；每条引用：id 不在、计划节点在、`(nodeId, position)` 空着、时刻为空或在、不在这一章的那一端章在且节拍（若有）在那一章。
+  - 节拍：节拍 id 不在（全书找）、所属章在、本章顺序 == `siblingsAfter`、范围为空或落在**屏幕上那份**正文里且不和现有节拍重叠（半开区间）。后端比的是包里已存的正文；`restoreRemoved` 先 flush，发到服务端时两份是同一份。
+  - **交给服务端 409 的**：只有包里有、会话里没有的东西（别的窗口 / 进程在这期间写进包里的章、节拍、引用、卷、时刻）。墓碑读不懂一格，前端判「已经修改，无法撤回」，不猜。
+  - 守卫：`changeList.undo.test.ts`「删章 / 删节拍 · 撤回：前端先判与后端 validate_chapter / validate_beat 的原因逐条对上」，一条原因一个只动一处的现状。
+- **落地**：章用 `insertChapterAt` 在回包那个号上插回（本地那一组删章时已经压实，撤回判定又要求它 == `siblingsAfter`，所以排出来就是后端那一组），数组先后跟着插；复原回来那一章的节拍整组取自回包那一章的 `beats`（回包 `beats` 组里同一批跳过），单独复原的节拍按号插回本章并重编；引用按 id 挂回、号原样，数组按号排。
+- **回包验型九组一组都不许缺**，新三组验到落地要读的每一格（章：卷 / 号 / 正文 / 节拍；节拍：所属章 / 号 / 范围；引用：所属节点 / 号 / 两端）。
+
 ### 5.4 交给后端复原结构（4 类拆 / 合）
 
 `chapter.split`、`chapter.merge`、`beat.split`、`beat.merge` → `POST /change-items/{id}/restore-structure`（`design.md §6.1.5`）。前端拿本地现状和 `application.after` 逐字比一遍决定亮不亮按钮，准的是后端那一道。
@@ -451,6 +463,7 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 
 - 推荐：**要弹**，和作者自己在章上点删除一模一样。
 - 理由：那四个数是删章唯一一次说得清后果的地方（`session.tsx` 的 `deleteChapter` 今天就是这么做的）。采纳一条提议少弹一次，等于同一件事两条路后果不一样。
+- **作者没回，CONTROL 按推荐定（2026-09-17，提议卡 S6 照做）**：采纳弹同一个框；取消 → 这一次采纳作罢、条目留待处理。作者看过可改。
 
 ### 9.1 CONTROL 定、作者可改（3 条）
 

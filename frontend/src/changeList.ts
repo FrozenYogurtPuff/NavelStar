@@ -364,13 +364,13 @@ export type ChangeApply =
       outline: string;
     }
   /**
-   * 删一章。**今天只有撤回「新添一章」走得到它**（§5.2：撤回一条新增就是删掉它）；
-   * `chapter.remove` 那一类要到 S6 才接上。
+   * 删一章。两条路走到它：采纳一条「删章」（第 4 类，提议卡 S6），和撤回一条「新添一章」
+   * （§5.2：撤回一条新增就是删掉它）。
    *
    * 摆在 `ChangeApply` 上而不是 `UndoApply` 上，和 `writingRuleRemove` 正好相反：删章
-   * **是**十五类里的一类（第 4 类），S6 采纳那条路要的就是这一支——带不带墓碑由接线层看
-   * `echo.tombstone` 决定，同 `timePointRemove` 那三支。删守则不是任何一类提议，所以它
-   * 只能待在 `UndoApply` 上。
+   * **是**十五类里的一类。两条路的分别由接线层看 `echo.tombstone` 决定，同 `timePointRemove`
+   * 那三支：采纳要墓碑、弹删章影响确认框；撤回一条新增两样都不要。删守则不是任何一类提议，
+   * 所以它只能待在 `UndoApply` 上。
    */
   | { to: "chapterRemove"; id: string }
   /**
@@ -419,10 +419,10 @@ export type ChangeApply =
    */
   | { to: "beatRange"; beatId: string; rangeStart: number | null; rangeEnd: number | null }
   /**
-   * 删一个节拍。**今天只有撤回「新添节拍」走得到它**（§5.2），不带墓碑。
+   * 删一个节拍。两条路走到它：采纳一条「删节拍」（第 8 类，S6，带墓碑）、撤回一条「新添节拍」
+   * （§5.2，不带）。删节拍没有影响确认框：它不连带删任何东西（`delete_beat` 不动引用）。
    *
-   * 摆在 `ChangeApply` 上的理由与 `chapterRemove` 一字不差：删节拍**是**十五类里的一类
-   * （第 8 类 `beat.remove`，S6 接），判据是「这一类是不是一条提议」。
+   * 摆在 `ChangeApply` 上的理由与 `chapterRemove` 一字不差，判据是「这一类是不是一条提议」。
    */
   | { to: "beatRemove"; id: string }
   /**
@@ -3057,6 +3057,103 @@ function beatMoveSubject(
 }
 
 /**
+ * 两类删除卡上那一行的前后（§2 表第 4、8 行）：「整章 → 删除」「整条 → 删除」。标签借这一族那张表
+ * （`chapterId` →「章」、`beatId` →「节拍」），所以屏幕上是「章　~~整章~~ → 删除」。
+ */
+const REMOVED = "删除";
+
+/**
+ * 删除那两类共用的判定：payload 里那个 id 在不在。**不比 base**——合同第 4、8 类 ⑥ 只有「不在 →
+ * missing」一条；base 里的名字只拿来写卡上那一行标题（章删了之后查不到现名）。
+ */
+function assessRecordRemove(
+  kind: string,
+  key: "chapterId" | "beatId",
+  whole: string,
+  payload: Record<string, unknown>,
+  found: (id: string) => boolean,
+  apply: (id: string) => ChangeApply,
+): ChangeVerdict {
+  const id = str(payload, key);
+  if (id === null || id === "") return { outcome: "unrecognised", kind };
+  const label = recordLabelOf(kind, key);
+  const after: Fields = { [key]: { label, value: REMOVED } };
+  if (!found(id)) return { outcome: "missing", detail: { of: "structural", after } };
+  // 不走 `recordFaces`：前后两侧不是「这一格原来是什么」，是「整个东西 → 没了」，照摆就是。
+  return recordOutcome(
+    { of: "structural", before: { [key]: { label, value: whole } }, after },
+    null,
+    apply(id),
+  );
+}
+
+/**
+ * `chapter.remove` —— 删一章（`design.md §6.1.1` 第 4 类，§2 表第 4 行）。
+ *
+ * payload `{chapterId}`，target `{chapterId}`，base `{title, volumeId}`（S0-a 改回合同，`8056e26`）。
+ * 判：章不在 → `missing`。
+ *
+ * **连带删掉多少不摆在卡上，只在采纳那一刻的删章影响确认框里说**（和作者自己在章上点删除同一个框、同一句话，
+ * `VariantAWrite.tsx` 的 `confirmDeleteChapter`）。三条理由：
+ *
+ * 1. 四个数里「协作脉络」前端数不出来，只能问 `GET /chapters/{id}/delete-impact`（`fetchChapterDeleteImpact`
+ *    头上写着为什么）。卡上要摆齐四个数，就是每张卡、每次渲染各发一次——一列卡里没有哪一格能把它们并成
+ *    一次，后端也没有批量那条路。只摆前端数得出的三个，卡上和框里就是两句不一样长的话。
+ * 2. 卡会在清单里挂很久，数会跟着作品变；框是在删的那一刻现算的，说的正是按下去会带走什么。
+ * 3. 那道框本来就是删章「唯一一次说得清后果的地方」（§9 的推荐理由），采纳这条路照样经过它。
+ */
+function assessChapterRemove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  return assessRecordRemove(
+    "chapter.remove",
+    "chapterId",
+    "整章",
+    payload,
+    (id) => work.chapter(id) !== undefined,
+    (id) => ({ to: "chapterRemove", id }),
+  );
+}
+
+/**
+ * `beat.remove` —— 删一个节拍（`design.md §6.1.1` 第 8 类，§2 表第 8 行）。
+ *
+ * payload `{beatId}`，target `{beatId}`，base `{chapterId, title}`。判：节拍不在 → `missing`。
+ * 没有影响确认框：`delete_beat` 不连带删任何东西（引用照旧不动，合同第 8 类 ⑥）。
+ */
+function assessBeatRemove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  return assessRecordRemove(
+    "beat.remove",
+    "beatId",
+    "整条",
+    payload,
+    (id) => work.beat(id) !== undefined,
+    (id) => ({ to: "beatRemove", id }),
+  );
+}
+
+/**
+ * 两类删除卡上那一行标题的对象名：**取 `base.title`，不从作品里查**——章 / 节拍删掉之后查不到现名，
+ * 卡上还得写得出删的是哪一个（合同第 4 类 ③ 的原话）。`base` 里没有名字（S0-a 之前提的旧条目）就摆 id。
+ */
+function removeSubject(key: "chapterId" | "beatId") {
+  return (payload: Record<string, unknown>, base: Record<string, unknown>): string | null => {
+    const id = str(payload, key);
+    if (id === null || id === "") return null;
+    const title = str(base, "title");
+    return title === null || title === "" ? id : title;
+  };
+}
+
+/**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
  *
  * 一个 kind 一行，行里三件事；三族实现分别定义在这一节上面（`assess*`）和下面的
@@ -3292,6 +3389,26 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       name: "挪节拍",
       subject: beatMoveSubject,
       assess: assessBeatMove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "chapter.remove",
+    {
+      shape: "record",
+      name: "删章",
+      subject: removeSubject("chapterId"),
+      assess: assessChapterRemove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "beat.remove",
+    {
+      shape: "record",
+      name: "删节拍",
+      subject: removeSubject("beatId"),
+      assess: assessBeatRemove,
       locate: locateNothing,
     },
   ],
@@ -4460,7 +4577,15 @@ export type Application =
       before: { siblings: string[] };
       after: { siblings: string[] };
     }
-  | { kind: "timePointRemove" | "planNodeRemove" | "relationRemove"; targetId: string; tombstoneId: string }
+  /**
+   * 删除那五类，同形：删的是谁 + 墓碑 id。章与节拍两类是提议卡 S6 接的（合同 `design.md §6.1.1` 第 4、8 类
+   * ④「和协作栏删除三类同形」）。
+   */
+  | {
+      kind: "timePointRemove" | "planNodeRemove" | "relationRemove" | "chapterRemove" | "beatRemove";
+      targetId: string;
+      tombstoneId: string;
+    }
   /**
    * 稿子那一族。键集合**逐字照后端 `change_set.py` 的 `APPLICATION_FIELDS`**，这一端
    * 一个名字都不自创；核它的那份合同是 `contracts/change-applications.json`，测试读它。
@@ -4690,6 +4815,8 @@ export function parseApplication(value: unknown): Application | null {
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
+    case "chapterRemove":
+    case "beatRemove":
       return isString(v.targetId) && isString(v.tombstoneId) ? (v as Application) : null;
     case "chapterRename":
       // `before` / `after` 各**恰好**一个 `title`——见 `isExact` 头上那段。
@@ -5061,20 +5188,13 @@ export function applicationOf(
         after: { siblings: now },
       };
     }
-    case "beatRemove":
-      // 今天走不到这里，理由与下面 `chapterRemove` 一字不差（S6 接 `beat.remove` 时换成
-      // `receipt.tombstoneId` 那一段）。
-      return null;
+    /*
+     * 删除那五类同一段。章与节拍两支在撤回「新添一章 / 新添节拍」里也产生得出来，但
+     * `applicationOf` 只在**采纳**那一步调——撤回不记采纳记录，所以这里只会见到采纳「删章 / 删节拍」。
+     * 墓碑 id 没拿到（没带 `?tombstone=1`、或回包里没有）就记不下来，同另外三类。
+     */
     case "chapterRemove":
-      /*
-       * **今天走不到这里。** 这一支只有撤回「新添一章」产生得出来（§5.2），而
-       * `applicationOf` 只在**采纳**那一步调——撤回不记采纳记录。
-       *
-       * 回 `null` 而不是抛：这个函数的约定本来就是「记不下来就回 `null`，那一条照样记
-       * `adopted`，只是没有记录」。S6 接上 `chapter.remove` 那一类时，这一支换成和另外三类
-       * 删除同形的 `receipt.tombstoneId` 那一段。
-       */
-      return null;
+    case "beatRemove":
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
@@ -5245,6 +5365,111 @@ function undoRelationRemove(now: UndoWork, payload: Record<string, unknown>): bo
     const at = cell(snapshot, "time_point_id");
     return typeof at === "string" && pointExists(at);
   });
+}
+
+/** 墓碑里的一列行：是数组、而且每一个都是对象。一个读不懂就整列读不懂——`rowsOf` 会把它悄悄滤掉，这两类不许。 */
+const rowList = (value: unknown): Record<string, unknown>[] | null =>
+  Array.isArray(value) && value.every(isRecord) ? value : null;
+
+/** 全书现在有的节拍 id（节拍 id 全书唯一，后端 `_check_ids_absent` 查的是整张 `beat` 表）。 */
+const liveBeatIds = (now: UndoWork): Set<string> =>
+  new Set(now.chapters.flatMap((chapter) => chapter.beats.map((beat) => beat.id)));
+
+/**
+ * 撤回「删章」前，前端先判一遍（§5.3）。**一条一条对着后端 `tombstone.py` 的 `validate_chapter`**，
+ * 括号里是那一条的原因字样；后端那道在事务里再判一次，是准的。
+ *
+ * 墓碑的键是后端 `chapter_row` / `beat_row` / `text_ref_row` 的驼峰那一面（`capture_chapter`）。
+ * 读不懂一格就回 `false`（「已经修改，无法撤回」），不猜。
+ *
+ * **前端判不了、交给服务端 409 的**：只有包里有、这个会话里没有的东西——别的窗口 / 进程在这期间写进包里
+ * 的章、节拍、引用、卷与时刻。会话里看得见的，下面每一条都判了。
+ */
+function undoChapterRemove(now: UndoWork, payload: Record<string, unknown>): boolean {
+  if (!isRecord(payload.chapter)) return false;
+  const chapter = payload.chapter;
+  const id = cell(chapter, "id");
+  const volumeId = cell(chapter, "volumeId");
+  const timePointId = cell(chapter, "timePointId");
+  const beats = rowList(payload.beats);
+  const refs = rowList(payload.textRefs);
+  if (typeof id !== "string" || volumeId === undefined || timePointId === undefined) return false;
+  if (beats === null || refs === null || !isStringList(payload.siblingsAfter)) return false;
+
+  // 章 id 现在不存在（`chapter ids are no longer absent`）。
+  if (now.chapters.some((one) => one.id === id)) return false;
+  // 墓碑里每个节拍 id 现在都不存在（`beat ids are no longer absent`）。
+  const beatsAlive = liveBeatIds(now);
+  if (!beats.every((row) => typeof row.id === "string" && !beatsAlive.has(row.id))) return false;
+  // 卷为空，或那一卷在（`chapter volume is missing`）。
+  if (volumeId !== null && !now.volumes.some((one) => one.id === volumeId)) return false;
+  // 那一组现在的顺序 == `siblingsAfter`（`sibling order changed`）。
+  if (!sameList(ids(chapterSiblings(now.chapters, volumeId)), payload.siblingsAfter)) return false;
+  // 钉的时刻为空，或那个时刻在（`chapter time point is missing`）。
+  const pointExists = (at: string | null) => at === null || now.timeNodes.some((node) => node.id === at);
+  if (!pointExists(timePointId)) return false;
+
+  const refsAlive = new Set(now.nodes.flatMap((node) => node.textRefs.map((ref) => ref.id)));
+  return refs.every((ref) => {
+    const refId = cell(ref, "id");
+    const nodeId = cell(ref, "nodeId");
+    const refPoint = cell(ref, "timePointId");
+    const position = ref.position;
+    if (typeof refId !== "string" || typeof nodeId !== "string" || refPoint === undefined) return false;
+    if (typeof position !== "number") return false;
+    // 引用 id 现在不存在（`text_ref ids are no longer absent`）。
+    if (refsAlive.has(refId)) return false;
+    // 所属计划节点在（`text reference plan node is missing`）。
+    const node = now.nodes.find((one) => one.id === nodeId);
+    if (node === undefined) return false;
+    // `(nodeId, position)` 现在空着（`text reference position is occupied`）。
+    if (node.textRefs.some((one) => one.position === position)) return false;
+    // 引用的时刻为空，或在（`text reference time point is missing`）。
+    if (!pointExists(refPoint)) return false;
+    // 不在这一章的那一端：章在（`text reference chapter is missing`），节拍（若有）在那一章
+    // （`text reference beat is missing`）。在这一章的那一端跟着这一章一起回来，不查。
+    return (["from", "to"] as const).every((end) => {
+      const endChapter = cell(ref, `${end}ChapterId`);
+      const endBeat = cell(ref, `${end}BeatId`);
+      if (typeof endChapter !== "string" || endBeat === undefined) return false;
+      if (endChapter === id) return true;
+      const holder = now.chapters.find((one) => one.id === endChapter);
+      return holder !== undefined && (endBeat === null || holder.beats.some((beat) => beat.id === endBeat));
+    });
+  });
+}
+
+/**
+ * 撤回「删节拍」前，前端先判一遍。**一条一条对着后端 `validate_beat`**，括号里是原因字样。
+ *
+ * 范围比的是**屏幕上那一份**正文（含没落盘的草稿），后端比的是包里已存的那一份：复原那一笔先
+ * `queue.flush()`（`session.restoreRemoved`），发到服务端的时候两份是同一份；flush 没落下去的那种，
+ * 交给服务端 409。
+ */
+function undoBeatRemove(now: UndoWork, payload: Record<string, unknown>): boolean {
+  if (!isRecord(payload.beat) || !isStringList(payload.siblingsAfter)) return false;
+  const beat = payload.beat;
+  const id = cell(beat, "id");
+  const chapterId = cell(beat, "chapterId");
+  if (typeof id !== "string" || typeof chapterId !== "string") return false;
+
+  // 节拍 id 现在不存在（`beat ids are no longer absent`）。
+  if (liveBeatIds(now).has(id)) return false;
+  // 所属章在（`beat chapter is missing`）。
+  const chapter = now.chapters.find((one) => one.id === chapterId);
+  if (chapter === undefined) return false;
+  // 这一章现在的节拍顺序 == `siblingsAfter`（`sibling order changed`）。节拍按 `position` 排。
+  const order = ids([...chapter.beats].sort((a, b) => a.position - b.position));
+  if (!sameList(order, payload.siblingsAfter)) return false;
+  // 范围为空，或落在这一章当前正文里（`beat range is outside chapter text`）、不和现有节拍重叠
+  // （`beat range overlaps existing beat`，半开区间，首尾相接不算）。
+  const { rangeStart: start, rangeEnd: end } = beat;
+  if (start === null && end === null) return true;
+  if (typeof start !== "number" || typeof end !== "number") return false;
+  if (!rangeFits(now.chapterTexts[chapterId], start, end)) return false;
+  return !chapter.beats.some(
+    (other) => other.range !== null && start < other.range.end && other.range.start < end,
+  );
 }
 
 /**
@@ -5661,17 +5886,20 @@ export function assessUndo(
     }
     case "timePointRemove":
     case "planNodeRemove":
-    case "relationRemove": {
+    case "relationRemove":
+    case "chapterRemove":
+    case "beatRemove": {
       if (tombstone === null || tombstone.kind !== application.kind || tombstone.targetId !== application.targetId) {
         return MODIFIED;
       }
-      const ok =
-        application.kind === "timePointRemove"
-          ? undoTimePointRemove(now, tombstone.payload)
-          : application.kind === "planNodeRemove"
-            ? undoPlanNodeRemove(now, tombstone.payload)
-            : undoRelationRemove(now, tombstone.payload);
-      return ok ? revertible({ to: "restoreRemoved", itemId: item.id }) : MODIFIED;
+      const judge = {
+        timePointRemove: undoTimePointRemove,
+        planNodeRemove: undoPlanNodeRemove,
+        relationRemove: undoRelationRemove,
+        chapterRemove: undoChapterRemove,
+        beatRemove: undoBeatRemove,
+      }[application.kind];
+      return judge(now, tombstone.payload) ? revertible({ to: "restoreRemoved", itemId: item.id }) : MODIFIED;
     }
   }
 }

@@ -2771,6 +2771,35 @@ function moveBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
   });
 }
 
+/**
+ * 一条「把 `c1`「青绫纸」删了」的提议。base 是合同那两格 `{title, volumeId}`（S0-a 改回合同）——
+ * 卡上那一行的章名取自它。
+ */
+function removeChapterItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "cd1",
+    variantGroup: "g-cd1",
+    kind: "chapter.remove",
+    target: { chapterId: "c1" },
+    payload: { chapterId: "c1" },
+    base: { title: "青绫纸", volumeId: null },
+    ...overrides,
+  });
+}
+
+/** 一条「把 `b5`「未拆的信」删了」的提议。base 是合同那两格 `{chapterId, title}`。 */
+function removeBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "bd1",
+    variantGroup: "g-bd1",
+    kind: "beat.remove",
+    target: { beatId: "b5" },
+    payload: { beatId: "b5" },
+    base: { chapterId: "c3", title: "未拆的信" },
+    ...overrides,
+  });
+}
+
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
   "material.edit": { item: editMaterialItem(), work: materialWork() },
@@ -2781,6 +2810,8 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "beat.range": { item: rangeBeatItem(), work: beatWork() },
   "chapter.move": { item: moveChapterItem(), work: chapterMoveWork() },
   "beat.move": { item: moveBeatItem(), work: beatMoveWork() },
+  "chapter.remove": { item: removeChapterItem(), work: chapterWork() },
+  "beat.remove": { item: removeBeatItem(), work: beatWork() },
 };
 
 /**
@@ -2789,14 +2820,7 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
  * 写成一份显式名单，而不是让那条守卫「跳过认不出来的」：跳过的话，一类接上了没接好、
  * 或者压根没接，那条守卫会安静地少查一类。**S8 做完这份名单必须是空的。**
  */
-const NOT_WIRED_YET = [
-  "chapter.remove",
-  "chapter.split",
-  "chapter.merge",
-  "beat.remove",
-  "beat.split",
-  "beat.merge",
-];
+const NOT_WIRED_YET = ["chapter.split", "chapter.merge", "beat.split", "beat.merge"];
 
 describe("稿子那一族 · 改章名", () => {
   it("改章名 · 卡上摆的是「名字：旧 → 新」，采纳交出的是 chapterRename", () => {
@@ -3521,7 +3545,105 @@ describe("稿子那一族 · 挪节拍", () => {
   });
 });
 
+describe("稿子那一族 · 删章", () => {
+  it("删章 · 卡上一行「章：整章 → 删除」，采纳交出的是 chapterRemove", () => {
+    // 做完之后 5174 上：卡上是「删章 · 青绫纸」，底下一行「章　~~整章~~ → 删除」，有「应用」。
+    // 连带删掉几个节拍、几处对应正文**不在卡上**，按「应用」时弹的那个删章确认框里说。
+    const verdict = assess(removeChapterItem(), chapterWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.before).toEqual({ chapterId: { label: "章", value: "整章" } });
+    expect(verdict.detail.after).toEqual({ chapterId: { label: "章", value: "删除" } });
+    // id 取自 payload；带不带墓碑、弹不弹框是接线层看采纳 / 撤回决定的，这一层只说删哪一章。
+    expect(verdict.apply).toEqual({ to: "chapterRemove", id: "c1" });
+  });
+
+  it("删章 · 章已经不在 → 目标已经找不到", () => {
+    // 两侧一起断（理由同「改章名 · 章已经不在」）：`work.chapter` 恒回 `undefined` 时这一句才红得出来。
+    expect(assess(removeChapterItem(), chapterWork()).outcome).toBe("ready");
+
+    // 5174 上：作者自己先把这一章删了，卡上「目标已经找不到」，没有「应用」。
+    const gone = assess(removeChapterItem(), chapterWork({ chapter: () => undefined }));
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing" || gone.detail.of !== "structural") return;
+    expect(gone.detail.after).toEqual({ chapterId: { label: "章", value: "删除" } });
+  });
+
+  it("删章 · 不比 base：提议之后章改过名、挪过卷，照样可以应用", () => {
+    // 合同第 4 类 ⑥ 只有「章不在 → missing」一条；base 里的名字只拿来写卡上那一行标题。
+    const renamed = chapterWork({
+      chapter: (id) =>
+        id === "c1" ? chapterNow({ id: "c1", title: "夜巡", volumeId: "v2" }) : undefined,
+    });
+    expect(assess(removeChapterItem(), renamed).outcome).toBe("ready");
+  });
+
+  it("删章 · payload 缺章 → 我暂时不认识", () => {
+    for (const payload of [{}, { chapterId: "" }, { chapterId: 1 }]) {
+      expect([payload, assess(removeChapterItem({ payload }), chapterWork()).outcome]).toEqual([
+        payload,
+        "unrecognised",
+      ]);
+    }
+  });
+});
+
+describe("稿子那一族 · 删节拍", () => {
+  it("删节拍 · 卡上一行「节拍：整条 → 删除」，采纳交出的是 beatRemove", () => {
+    // 5174 上：卡上是「删节拍 · 未拆的信」，底下一行「节拍　~~整条~~ → 删除」。
+    const verdict = assess(removeBeatItem(), beatWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.before).toEqual({ beatId: { label: "节拍", value: "整条" } });
+    expect(verdict.detail.after).toEqual({ beatId: { label: "节拍", value: "删除" } });
+    expect(verdict.apply).toEqual({ to: "beatRemove", id: "b5" });
+  });
+
+  it("删节拍 · 节拍已经不在 → 目标已经找不到", () => {
+    expect(assess(removeBeatItem(), beatWork()).outcome).toBe("ready");
+    const gone = assess(removeBeatItem(), beatWork({ beat: () => undefined }));
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing" || gone.detail.of !== "structural") return;
+    expect(gone.detail.after).toEqual({ beatId: { label: "节拍", value: "删除" } });
+  });
+
+  it("删节拍 · payload 缺节拍 → 我暂时不认识", () => {
+    for (const payload of [{}, { beatId: "" }, { beatId: null }]) {
+      expect([payload, assess(removeBeatItem({ payload }), beatWork()).outcome]).toEqual([
+        payload,
+        "unrecognised",
+      ]);
+    }
+  });
+});
+
 describe("稿子那一族 · 卡上那一行标题", () => {
+  it("删章 / 删节拍 · 抬头是 base 里的名字：已经删了也写得出；base 没有名字就摆 id", () => {
+    // 章已经不在了，卡上照样是「删章 · 青绫纸」——不从作品里查（查不到）。
+    expect(recordCardTitle(removeChapterItem(), chapterWork({ chapter: () => undefined }))).toBe(
+      "删章 · 青绫纸",
+    );
+    // 作者后来改过名：抬头仍是提议那一刻的名字（base），说的是 AI 当时要删的那一章。
+    expect(
+      recordCardTitle(
+        removeChapterItem(),
+        chapterWork({ chapter: () => chapterNow({ id: "c1", title: "夜巡" }) }),
+      ),
+    ).toBe("删章 · 青绫纸");
+    expect(recordCardTitle(removeBeatItem(), beatWork({ beat: () => undefined }))).toBe(
+      "删节拍 · 未拆的信",
+    );
+    // S0-a 之前提的旧条目，base 里没有名字：摆 id，不是一片空白。
+    expect(recordCardTitle(removeChapterItem({ base: { chapterId: "c1", siblings: [] } }), chapterWork())).toBe(
+      "删章 · c1",
+    );
+    expect(recordCardTitle(removeBeatItem({ base: {} }), beatWork())).toBe("删节拍 · b5");
+  });
+
   it("卡上那一行是「〈类名〉 · 〈对象名〉」，三类都有", () => {
     expect(recordCardTitle(renameChapterItem(), chapterWork())).toBe("改章名 · 青绫纸");
     expect(recordCardTitle(editMaterialItem(), materialWork())).toBe("改资料卡 · 巡夜司规矩");

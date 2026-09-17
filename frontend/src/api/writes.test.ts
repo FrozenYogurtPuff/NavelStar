@@ -7,7 +7,9 @@ import {
   createRelation,
   createTextRef,
   createTimeNode,
+  deleteBeat,
   deleteCardSnapshot,
+  deleteChapter,
   deleteConcept,
   deletePlanNode,
   deleteRelation,
@@ -837,6 +839,35 @@ describe("撤回 · 发出去的是哪一个请求", () => {
     expect(sent(relation).url).toBe("/api/relations/rel1?tombstone=1");
   });
 
+  it("删章、删节拍要墓碑（提议卡 S6）：URL 带 ?tombstone=1，墓碑 id 交回；删章那本 cleared 账照旧要", async () => {
+    // 5174 上：采纳一条「删章」「删节拍」之后，卡上「撤回」靠的就是这个 id。
+    const cleared = { textRefs: ["r1"], beats: ["b1", "b2"] };
+    const chapter = capture(200, { revision: 65, deleted: ["c 1"], cleared, tombstoneId: "stone-c" });
+    expect(await deleteChapter("c 1", { tombstone: true })).toEqual({
+      ok: true,
+      revision: 65,
+      deleted: ["c 1"],
+      cleared,
+      tombstoneId: "stone-c",
+    });
+    expect(sent(chapter)).toMatchObject({ url: "/api/chapters/c%201?tombstone=1", method: "DELETE" });
+
+    const beat = capture(200, { revision: 66, deleted: ["b1"], tombstoneId: "stone-b" });
+    expect(await deleteBeat("b1", { tombstone: true })).toEqual({
+      ok: true,
+      revision: 66,
+      deleted: ["b1"],
+      tombstoneId: "stone-b",
+    });
+    expect(sent(beat)).toMatchObject({ url: "/api/beats/b1?tombstone=1", method: "DELETE" });
+
+    // 不要墓碑（作者自己删章、撤回「新添一章 / 新添节拍」）：URL 上没有，结果上也没有这个键。
+    const plain = capture(200, { revision: 67, deleted: ["b1"], tombstoneId: "不该被读" });
+    const result = await deleteBeat("b1");
+    expect(sent(plain).url).toBe("/api/beats/b1");
+    expect(result).toEqual({ ok: true, revision: 67, deleted: ["b1"] });
+  });
+
   it("不要墓碑时 URL 与结果一字不差：没有 ?tombstone，结果上没有 tombstoneId 这个键", async () => {
     const spy = capture(200, { revision: 64, deleted: ["n1"], tombstoneId: "不该被读" });
     const result = await deletePlanNode("n1");
@@ -894,9 +925,37 @@ describe("撤回 · 发出去的是哪一个请求", () => {
     snapshots: [{ cardId: "k1", cardKind: "concept", timePointId: "t2", text: "那一刻" }],
     timeLinks: [{ kind: "chapter", id: "c1", timePointId: "t2" }],
     existence: [{ cardKind: "concept", id: "k2", fields: { existsUntil: "t2" } }],
+    // 删章 / 删节拍那三组（提议卡 S6）。形状照后端 `restore` 用 `_load_chapters` 读回来的那一份。
+    chapters: [
+      {
+        id: "c2",
+        volumeId: "v1",
+        position: 1,
+        title: "名册",
+        outline: "",
+        wordCount: 3,
+        version: 2,
+        timePointId: null,
+        beats: [{ id: "b20", position: 0, title: "点名", range: { start: 0, end: 3 }, color: "#64748b", tailFollowing: true }],
+        text: "旧档。",
+      },
+    ],
+    beats: [
+      { chapterId: "c2", id: "b20", position: 0, title: "点名", range: { start: 0, end: 3 }, color: "#64748b", tailFollowing: true },
+    ],
+    textRefs: [
+      {
+        id: "r2",
+        nodeId: "n1",
+        position: 2,
+        from: { chapterId: "c2", beatId: "b20" },
+        to: { chapterId: "c7", beatId: null },
+        timePointId: null,
+      },
+    ],
   };
 
-  it("复原：POST …/restore-removed；六组都在才算读得回", async () => {
+  it("复原：POST …/restore-removed；九组都在才算读得回", async () => {
     const spy = capture(200, { revision: 70, restored });
     expect(await restoreRemovedChange("i1")).toEqual({ ok: true, value: { revision: 70, restored } });
     expect(sent(spy)).toEqual({
@@ -907,7 +966,7 @@ describe("撤回 · 发出去的是哪一个请求", () => {
     });
   });
 
-  it("复原：少一组就是回包坏了，不当成空（六组必填）", async () => {
+  it("复原：少一组就是回包坏了，不当成空（九组必填）", async () => {
     for (const group of Object.keys(restored)) {
       const { [group]: _dropped, ...rest } = restored as Record<string, unknown>;
       capture(200, { revision: 71, restored: rest });
@@ -915,6 +974,37 @@ describe("撤回 · 发出去的是哪一个请求", () => {
         ok: false,
         failure: { kind: "invalid_response" },
       });
+    }
+  });
+
+  it("删章 · 复原回包缺章就不落地（三组各缺一次）", async () => {
+    // 5174 上：撤回一条「删章」时回包少了一组，横条说保存失败，侧栏里那一章**不会**缺胳膊少腿地回来
+    // （会话层只在读得回时才放回作品，`session.restoreRemoved`）。
+    for (const group of ["chapters", "beats", "textRefs"]) {
+      const { [group]: _dropped, ...rest } = restored as Record<string, unknown>;
+      capture(200, { revision: 73, restored: rest });
+      expect([group, await restoreRemovedChange("i1")]).toMatchObject([
+        group,
+        { ok: false, failure: { kind: "invalid_response" } },
+      ]);
+    }
+    // 组在、行坏了也一样：章少了卷内位置、节拍少了所属章、引用少了所属节点——那一格正是落回去要读的。
+    const [chapter] = restored.chapters;
+    const [beat] = restored.beats;
+    const [ref] = restored.textRefs;
+    const broken: [string, Record<string, unknown>][] = [
+      ["chapters", { ...restored, chapters: [{ ...chapter, position: undefined }] }],
+      ["chapters.beats", { ...restored, chapters: [{ ...chapter, beats: [{ ...chapter.beats[0], range: { start: 0 } }] }] }],
+      ["beats", { ...restored, beats: [{ ...beat, chapterId: undefined }] }],
+      ["textRefs", { ...restored, textRefs: [{ ...ref, nodeId: undefined }] }],
+      ["textRefs.to", { ...restored, textRefs: [{ ...ref, to: { beatId: null } }] }],
+    ];
+    for (const [where, body] of broken) {
+      capture(200, { revision: 74, restored: body });
+      expect([where, await restoreRemovedChange("i1")]).toMatchObject([
+        where,
+        { ok: false, failure: { kind: "invalid_response" } },
+      ]);
     }
   });
 
