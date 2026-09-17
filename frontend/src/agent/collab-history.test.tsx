@@ -1667,3 +1667,39 @@ describe("「下一轮」卡只在正在说的那一条里（B8-4）", () => {
     expect(talk.scrollTop).toBe(250);
   });
 });
+
+/**
+ * 「上下文」那一格压在对话上面（作者 2026-09-17：「稍微在上下文卡片的下边沿加一点层次感，现在平铺看不出
+ * z-index关系，容易眼晕」）。
+ *
+ * **jsdom 只钉得住声明**：它不排版、不合成，量不出投影落在谁上面。所以这一条钉的是那一格上有没有那两样
+ * ——下沿的投影，和把它抬到对话那一片上面的层级。真样子在副本上看。
+ *
+ * 两样各断一句，不并成一句：**没有层级的投影等于没有投影**（紧接着的兄弟就是对话那个滚动区，两个都不定位
+ * 的话它按文档顺序画在后面，正好盖掉），所以「投影还在」单独绿不说明那一格真的压着谁。
+ */
+describe("「上下文」那一格压在对话上面（作者 2026-09-17）", () => {
+  /** 那一格身上的类，拆成一个个词——`toContain` 对整串会把 `z-10` 在 `max-h-[50%]` 里也算命中。 */
+  const dockClasses = () => contextDock().className.split(/\s+/);
+
+  it("「上下文」那一格：下沿有投影，而且抬在对话那一片上面；折叠、展开都带", async () => {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+    // ⑤-3c：开页停在目录，这一格跟着正在说的那一条藏着——先进去。
+    enterLiveThread();
+
+    // 折叠态（进来就是它）。
+    expect(dockClasses()).toContain("shadow-[0_4px_10px_-4px_rgba(73,58,43,0.18)]");
+    expect(dockClasses()).toContain("relative");
+    expect(dockClasses()).toContain("z-10");
+
+    // 展开之后还在：这一格一直压在对话上面，不跟着卡的开合走。
+    const toggle = within(contextDock()).getByRole("button", { name: /^上下文/ });
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "true");
+    expect(dockClasses()).toContain("shadow-[0_4px_10px_-4px_rgba(73,58,43,0.18)]");
+    expect(dockClasses()).toContain("z-10");
+  });
+});

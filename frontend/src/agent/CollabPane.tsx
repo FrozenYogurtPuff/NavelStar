@@ -246,12 +246,25 @@ export function CollabPane({
           - 超出的部分**在这一格里自己滚**（`data-collab-scroll="context"`）：点折叠态里的名字滚的是它
             （`scrollRowIntoPane` 找最近的 `[data-collab-scroll]`），收起回位滚的也是它（`useFoldAnchor` 找最近的可滚
             祖先），两条路都不碰对话那一片的位置。
+          - **下沿压一道投影**（作者 2026-09-17：「稍微在上下文卡片的下边沿加一点层次感，现在平铺看不出z-index关系，
+            容易眼晕」）。作者看到的那一屏是：这一格被截住的最后一行（「章纲 · 第1章 入司 … ✎ 添加说明文本」）和它
+            下面对话里那张灰底卡的正文贴在一起，中间只有 `border-b` 一条线——**一条线说得出「这里到头了」，说不出
+            「谁压着谁」**，于是两片内容读起来在同一层上。
+
+            - `relative z-10` 是承重的，不是装饰：投影画在自己的框外面，而**紧接着的兄弟就是对话那个滚动区**
+              （下面那一格）。两个都不定位的话，后面的兄弟按文档顺序画在后面，正好把投影盖掉——屏幕上什么都不
+              会变，也没有任何东西会报错。抬起来一层，投影才落在对话那一片上面。
+            - 颜色照仓里既有的暖棕（`rgba(73,58,43,…)`，同 `shadow-[0_5px_18px_rgba(73,58,43,0.06)]` 那几处），
+              `-4px` 收一圈、只往下落：要的是「一层纸压着另一层」，不是浮起来的卡片那种重阴影。
+            - `border-b` **留着**：作者说的是分不清层次，不是那条线多余。线给一个干脆的边，投影给厚度，去掉线
+              反而让边界更糊——而糊的正是他盯着看的那一处。
+            - 折叠、展开都带：这一格**一直**压在对话上面，所以类写死在这一格上，不跟着卡的开合走。
         */}
         {nextRound !== undefined && (
           <div
             data-collab-scroll="context"
             data-context-dock
-            className="max-h-[50%] shrink-0 overflow-y-auto border-b border-[#e6ddd2] px-3 py-3"
+            className="relative z-10 max-h-[50%] shrink-0 overflow-y-auto border-b border-[#e6ddd2] px-3 py-3 shadow-[0_4px_10px_-4px_rgba(73,58,43,0.18)]"
           >
             {nextRound}
           </div>
