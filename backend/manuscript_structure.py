@@ -493,6 +493,83 @@ def restore_beat_split(package_path: str, application: Mapping[str, Any]) -> dic
         return {"revision": revision, "restored": restored}
 
 
+def restore_beat_merge(package_path: str, application: Mapping[str, Any]) -> dict[str, Any]:
+    """Undo one adopted beat merge without overwriting later edits."""
+    from .plan import _bump, _write_package
+
+    before = application["before"]
+    after = application["after"]
+    chapter_id = str(after["chapterId"])
+    beat_ids = [str(beat_id) for beat_id in application["beatIds"]]
+    keep_id = str(application["keepBeatId"])
+    removed_ids = [beat_id for beat_id in beat_ids if beat_id != keep_id]
+
+    with _write_package(package_path) as conn:
+        try:
+            current = capture_beat_structure(conn, chapter_id, [keep_id])
+        except (NotFoundError, StructureRuleError):
+            raise StructureModified("beat structure changed") from None
+        if current != after:
+            raise StructureModified("beat structure changed")
+        for beat_id in removed_ids:
+            if conn.execute("SELECT 1 FROM beat WHERE id=?", (beat_id,)).fetchone() is not None:
+                raise StructureModified(f"beat exists again: {beat_id}")
+        before_beats = list(before["beats"])
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(-index - 1, beat["id"]) for index, beat in enumerate(current["beats"])],
+        )
+        conn.executemany(
+            """INSERT INTO beat(
+                   id, chapter_id, position, title, range_start, range_end, color, tail_following
+               ) VALUES(?,?,?,?,?,?,?,?)""",
+            [
+                (
+                    beat["id"], beat["chapterId"], -len(before_beats) - index - 1,
+                    beat["title"], beat["rangeStart"], beat["rangeEnd"],
+                    beat["color"], int(beat["tailFollowing"]),
+                )
+                for index, beat in enumerate(before_beats)
+                if beat["id"] in removed_ids
+            ],
+        )
+        original_keep = next((beat for beat in before_beats if beat["id"] == keep_id), None)
+        if original_keep is None:
+            raise StructureModified("original beat missing")
+        conn.execute(
+            """UPDATE beat
+               SET chapter_id=?, position=?, title=?, range_start=?, range_end=?, color=?, tail_following=?
+               WHERE id=?""",
+            (
+                original_keep["chapterId"], original_keep["position"], original_keep["title"],
+                original_keep["rangeStart"], original_keep["rangeEnd"], original_keep["color"],
+                int(original_keep["tailFollowing"]), keep_id,
+            ),
+        )
+        conn.executemany(
+            """UPDATE text_ref
+               SET node_id=?, position=?, from_chapter_id=?, from_beat_id=?,
+                   to_chapter_id=?, to_beat_id=?, time_point_id=?
+               WHERE id=?""",
+            [
+                (
+                    ref["nodeId"], ref["position"], ref["fromChapterId"], ref["fromBeatId"],
+                    ref["toChapterId"], ref["toBeatId"], ref["timePointId"], ref["id"],
+                )
+                for ref in before["textRefs"]
+            ],
+        )
+        conn.executemany(
+            "UPDATE beat SET position=? WHERE id=?",
+            [(beat["position"], beat["id"]) for beat in before_beats],
+        )
+        restored = capture_beat_structure(conn, chapter_id, beat_ids)
+        if restored != before:
+            raise RuntimeError("beat merge restore write mismatch")
+        revision = _bump(conn)
+        return {"revision": revision, "restored": restored}
+
+
 def split_chapter(package_path: str, chapter_id: str, offset: int, new_chapter_id: str, new_title: str) -> dict[str, Any]:
     """Apply a planned chapter split atomically and verify the persisted result."""
     from .plan import _bump, _write_package

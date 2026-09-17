@@ -1173,6 +1173,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         from .change_set import get_item
         from .manuscript_structure import (
             StructureModified,
+            restore_beat_merge,
             restore_beat_split,
             restore_chapter_merge,
             restore_chapter_split,
@@ -1190,11 +1191,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         if not isinstance(application, dict):
             return JSONResponse(status_code=409, content={"error": "no_application", "detail": "no_application"})
         kind = application.get("kind")
-        if kind not in {"chapterSplit", "beatSplit", "chapterMerge"}:
+        if kind not in {"chapterSplit", "beatSplit", "chapterMerge", "beatMerge"}:
             return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "unsupported_kind"})
         try:
             if kind == "beatSplit":
                 return restore_beat_split(selected, application)
+            if kind == "beatMerge":
+                return restore_beat_merge(selected, application)
             if kind == "chapterMerge":
                 return restore_chapter_merge(selected, application)
             return restore_chapter_split(selected, application)
