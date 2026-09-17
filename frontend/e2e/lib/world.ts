@@ -160,6 +160,18 @@ async function stop(child: Child): Promise<void> {
 }
 
 export async function startWorld(): Promise<World> {
+  return startSeededWorld(false);
+}
+
+/**
+ * 需要真实既有结构的浏览器链从这里起步。默认的 `startWorld()` 仍然是一份空包：
+ * 写入链 E2E 要从「给作品起名」开始，不能被这一类结构提议用例改掉起点。
+ */
+export async function startSampleWorld(): Promise<World> {
+  return startSeededWorld(true);
+}
+
+async function startSeededWorld(sample: boolean): Promise<World> {
   const python = resolvePython();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "navelstar-e2e-"));
   const configHome = path.join(dir, "config");
@@ -169,9 +181,11 @@ export async function startWorld(): Promise<World> {
   fs.mkdirSync(xdgHome, { recursive: true });
   const env = childEnv(configHome, xdgHome);
 
-  // 空包。**不加 `--sample`**：AC-P2 要的就是「从起名开始」，一个已经有书名有章
-  // 的包会让「起名」这一步变成「改名」，而那是另一件事。
-  execFileSync(python, ["-m", "backend.seed", packagePath], {
+  // 默认仍是空包。**只有显式的 `startSampleWorld()` 才加 `--sample`**：AC-P2 要的
+  // 是「从起名开始」，一个已经有书名有章的包会让「起名」变成「改名」。
+  const seedArgs = ["-m", "backend.seed", packagePath];
+  if (sample) seedArgs.push("--sample");
+  execFileSync(python, seedArgs, {
     cwd: REPO_ROOT,
     env,
     stdio: "pipe",

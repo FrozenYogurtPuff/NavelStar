@@ -1,0 +1,275 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+
+import { expect, test as base, type Page } from "@playwright/test";
+
+import { REPO_ROOT } from "./lib/paths";
+import { resolvePython } from "./lib/python";
+import { startSampleWorld, type World } from "./lib/world";
+
+/**
+ * T11-b：15 类写作提议在真浏览器里的落点。
+ *
+ * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
+ * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
+ * （只排除正反写必然推进的持久化代次）。合并类的对象名由真实 payload 与当前作品动态
+ * 推导，避免把 E2E 绑在样例书今天的标题上。
+ */
+
+type ProposalCase = {
+  readonly kind: string;
+  readonly title?: string;
+};
+
+const PROPOSALS = [
+  { kind: "chapter.rename", title: "改章名 · 对质" },
+  { kind: "chapter.move", title: "挪章 · 认纸" },
+  { kind: "chapter.remove", title: "删章 · 旧档重启" },
+  { kind: "chapter.split", title: "拆章 · 青绫纸" },
+  { kind: "chapter.merge" },
+  { kind: "beat.add", title: "新添节拍 · 在入司" },
+  { kind: "beat.remove", title: "删节拍 · 旧档" },
+  { kind: "beat.move", title: "挪节拍 · 名册" },
+  { kind: "beat.range", title: "改节拍范围 · 夜试" },
+  { kind: "beat.split", title: "拆节拍 · 南市火光" },
+  { kind: "beat.merge" },
+  { kind: "material.edit", title: "改资料卡 · 唐代巡夜职掌摘录" },
+  { kind: "writing.rule.add", title: "加进写作守则" },
+  { kind: "chapter.add", title: "新添一章 · 卷外" },
+  { kind: "material.add", title: "新资料卡 · T11撤回验收资料" },
+] as const satisfies readonly ProposalCase[];
+
+const test = base.extend<{ world: World; fixture: FixtureResult }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  fixture: async ({ world }, use) => {
+    await use(createAllKindsFixture(world));
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+
+type FixtureResult = {
+  readonly thread_id: string;
+  readonly items: readonly {
+    readonly kind: string;
+    readonly id: string;
+    readonly status: string;
+  }[];
+};
+
+type JsonObject = Record<string, unknown>;
+
+type ChangeItem = {
+  readonly kind: string;
+  readonly payload: JsonObject;
+};
+
+function proposalKindsFromContract(): string[] {
+  const contract = JSON.parse(
+    fs.readFileSync(path.join(REPO_ROOT, "contracts/change-applications.json"), "utf8"),
+  ) as { kinds: Record<string, { proposalKind: string | null }> };
+  return Object.values(contract.kinds)
+    .flatMap((entry) => (entry.proposalKind === null ? [] : [entry.proposalKind]))
+    .sort();
+}
+
+/**
+ * all-kinds fixture 自己会再拒一次真实 `data/` 和未隔离 config；这里把 HOME / works /
+ * config 三条也全部钉在本用例的临时世界。`PYTHONUSERBASE` 只保留当前解释器已经在用的
+ * 依赖目录，不让临时 HOME 把本地安装的 FastAPI / pydantic-ai 隐掉。
+ */
+function createAllKindsFixture(world: World): FixtureResult {
+  const python = resolvePython();
+  const isolatedHome = path.join(world.dir, "fixture-home");
+  const isolatedXdg = path.join(world.dir, "fixture-xdg");
+  fs.mkdirSync(isolatedHome, { recursive: true });
+  fs.mkdirSync(isolatedXdg, { recursive: true });
+  const pythonUserBase = execFileSync(
+    python,
+    ["-c", "import site; print(site.getuserbase())"],
+    { encoding: "utf8" },
+  ).trim();
+  const output = execFileSync(
+    python,
+    ["-m", "backend.e2e_fixture", "all-kinds", world.packagePath],
+    {
+      cwd: REPO_ROOT,
+      env: {
+        ...process.env,
+        HOME: isolatedHome,
+        XDG_CONFIG_HOME: isolatedXdg,
+        NAVELSTAR_CONFIG_HOME: world.configHome,
+        NAVELSTAR_WORKS_HOME: world.dir,
+        PYTHONUSERBASE: process.env.PYTHONUSERBASE ?? pythonUserBase,
+      },
+      encoding: "utf8",
+    },
+  );
+  return JSON.parse(output) as FixtureResult;
+}
+
+async function readJson(world: World, route: string): Promise<unknown> {
+  const response = await fetch(`${world.baseURL}/api${route}`);
+  if (!response.ok) {
+    throw new Error(`GET ${route} failed: ${response.status} ${await response.text()}`);
+  }
+  return response.json();
+}
+
+async function readWork(world: World): Promise<JsonObject> {
+  return (await readJson(world, "/work")) as JsonObject;
+}
+
+function strings(value: unknown, field: string): string[] {
+  if (!Array.isArray(value) || !value.every((entry) => typeof entry === "string")) {
+    throw new Error(`all-kinds fixture item has invalid ${field}`);
+  }
+  return value;
+}
+
+async function visibleTitle(
+  world: World,
+  fixture: FixtureResult,
+  proposal: ProposalCase,
+  work: JsonObject,
+): Promise<string> {
+  if (proposal.title !== undefined) return proposal.title;
+  const rawItems = await readJson(world, `/change-items?threadId=${encodeURIComponent(fixture.thread_id)}`);
+  if (!Array.isArray(rawItems)) throw new Error("GET /change-items did not return an array");
+  const item = (rawItems as ChangeItem[]).find((entry) => entry.kind === proposal.kind);
+  if (item === undefined) throw new Error(`fixture has no ${proposal.kind} item`);
+
+  const chapters = Array.isArray(work["chapters"]) ? (work["chapters"] as JsonObject[]) : [];
+  if (proposal.kind === "chapter.merge") {
+    const ids = strings(item.payload["chapterIds"], "chapterIds");
+    const names = ids.map((id) => {
+      const chapter = chapters.find((entry) => entry["id"] === id);
+      return typeof chapter?.["title"] === "string" ? chapter["title"] : id;
+    });
+    return `合并章 · ${names.join("、")}`;
+  }
+  if (proposal.kind === "beat.merge") {
+    const ids = strings(item.payload["beatIds"], "beatIds");
+    const beats = chapters.flatMap((chapter) =>
+      Array.isArray(chapter["beats"]) ? (chapter["beats"] as JsonObject[]) : [],
+    );
+    const names = ids.map((id) => {
+      const beat = beats.find((entry) => entry["id"] === id);
+      return typeof beat?.["title"] === "string" ? beat["title"] : id;
+    });
+    return `合并节拍 · ${names.join("、")}`;
+  }
+  throw new Error(`${proposal.kind} has no visible-title rule`);
+}
+
+const STRUCTURAL_ROUND_TRIPS = new Set([
+  "chapter.split",
+  "chapter.merge",
+  "beat.split",
+  "beat.merge",
+]);
+
+const CHAPTER_VERSION_ADVANCES = new Set(["chapter.split", "chapter.merge"]);
+
+/**
+ * 每次正向写与反向写都会推进包 `revision`，它是持久化代次，不是作者内容。
+ * 实跑 401ed21 后只有拆章与合章无法恢复章 `version`：拆章保留章的正文正反各写一次，
+ * version 从 0 到 2；合章保留章的正文写过一次，version 从 0 到 1，而插回的章仍是 0。
+ * 所以只在这两类排除实体 `version`；拆/合节拍以及其余 11 类都逐字段比较 version。
+ */
+function comparableWork(value: unknown, kind: string): unknown {
+  if (Array.isArray(value)) return value.map((entry) => comparableWork(entry, kind));
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as JsonObject)
+      .filter(
+        ([key]) =>
+          key !== "revision" && !(key === "version" && CHAPTER_VERSION_ADVANCES.has(kind)),
+      )
+      .map(([key, child]) => [key, comparableWork(child, kind)]),
+  );
+}
+
+function cardByTitle(page: Page, title: string) {
+  return page.getByText(title, { exact: true }).locator("xpath=ancestor::li[1]");
+}
+
+async function openFixtureThread(page: Page): Promise<ReturnType<Page["getByRole"]>> {
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作" }).click();
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  await sidebar
+    .getByRole("button", {
+      name: /请依次提出十五类写作改动，供逐类应用和撤回验收。/,
+    })
+    .click();
+  return sidebar;
+}
+
+function assertClosedKindSets(fixture: FixtureResult): void {
+  const contractKinds = proposalKindsFromContract();
+  const declaredKinds = PROPOSALS.map((entry) => entry.kind).sort();
+  // 总数从双读合同来，不把「15」只写成一个会和产品一起过时的魔数。
+  expect(declaredKinds).toEqual(contractKinds);
+  expect(fixture.items.map((item) => item.kind).sort()).toEqual(contractKinds);
+  expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
+}
+
+test("15 类提议闭集：每一类都可应用", async ({ page, fixture }) => {
+  assertClosedKindSets(fixture);
+  const sidebar = await openFixtureThread(page);
+  await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);
+  await expect(sidebar.getByRole("button", { name: "应用", exact: true })).toHaveCount(PROPOSALS.length);
+});
+
+for (const proposal of PROPOSALS) {
+  test(`${proposal.kind}：应用后撤回，作品逐字段回到应用前`, async ({ page, world, fixture }) => {
+    test.setTimeout(90_000);
+    assertClosedKindSets(fixture);
+    const sidebar = await openFixtureThread(page);
+
+    const confirmations: string[] = [];
+    page.on("dialog", async (dialog) => {
+      confirmations.push(dialog.message());
+      await dialog.accept();
+    });
+
+    const rawBefore = await readWork(world);
+    const before = comparableWork(rawBefore, proposal.kind);
+    const title = await visibleTitle(world, fixture, proposal, rawBefore);
+    const card = cardByTitle(page, title);
+    await expect(card, `${proposal.kind} 的卡片没有按可见标题出现`).toBeVisible();
+
+    const apply = card.getByRole("button", { name: "应用", exact: true });
+    await expect(apply, `${proposal.kind} 没有「应用」`).toBeVisible();
+    await apply.click();
+    const adopted = sidebar.getByText("已采纳", { exact: true });
+    await expect(adopted, `${proposal.kind} 没有采纳成功`).toBeVisible();
+
+    // 收口后的卡按产品设计只留结论、不再留类别抬头；每个测试只操作一类，撤回按钮唯一。
+    const undo = sidebar.getByRole("button", { name: "撤回", exact: true });
+    await expect(undo, `${proposal.kind} 采纳后没有「撤回」`).toBeVisible();
+    if (STRUCTURAL_ROUND_TRIPS.has(proposal.kind)) {
+      const applied = comparableWork(await readWork(world), proposal.kind);
+      expect(applied, `${proposal.kind} 应用落地后作品没有变化`).not.toEqual(before);
+    }
+    await undo.click();
+    await expect(sidebar.getByText("已撤回", { exact: true }), `${proposal.kind} 没有撤回成功`).toBeVisible();
+
+    const after = comparableWork(await readWork(world), proposal.kind);
+    expect(after, `${proposal.kind} 撤回后 GET /api/work 没有回到应用前`).toEqual(before);
+    const undoConfirmation = "撤回这一条？作品会改回采纳之前的样子。";
+    expect(confirmations.filter((message) => message === undoConfirmation)).toEqual([
+      undoConfirmation,
+    ]);
+  });
+}

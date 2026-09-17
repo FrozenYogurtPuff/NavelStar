@@ -31,9 +31,10 @@ npx playwright install chromium
 
 `lib/world.ts`。一条用例一套，跑完整个删掉：
 
-- `<tmp>/工作.navelstar` —— `python3 -m backend.seed` 出来的**空包**（不加
+- `<tmp>/工作.navelstar` —— 默认由 `python3 -m backend.seed` 造**空包**（不加
   `--sample`）。丙 #9 要的就是「从起名开始」，一个已经有书名有章的包会让「起名」这
-  一步变成「改名」。
+  一步变成「改名」。只有必须验结构类提议的 `startSampleWorld()` 显式加 `--sample`；
+  `startWorld()` 的缺省起点不变。
 - `<tmp>/config` —— 见下面的安全线。
 - uvicorn 和 vite 各占一个**内核现给的空端口**（`lib/ports.ts` 绑 0 号口问出来的）。
 
@@ -159,6 +160,7 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 | `restore-confirmed-state.spec.ts` | 丙 #7 后一半：**还原之后，写入链手上那份已确认状态有没有跟着换世界**。两条各起一套世界，各自把后端真的停掉一次 |
 | `safety.spec.ts` | 安全线本身 |
 | `apply-change-set.spec.ts` | 丙 #5：真的建一张设定卡 → 真的提一条改描述的议 → 点「应用」→ `history/` 里那个快照**里的卡还是旧描述**。曾经在本分支上是红的（红在 `backend/change_set.py` 的行序列化上，见「撞出来的两处」）；**2026-09-08 复量：已经绿了**，那一头修好了 |
+| `all-kinds-adopt-undo.spec.ts` | T11-b：all-kinds 真 agent 轮生成合同里的 15 类卡；15 类逐张「应用 → 撤回」并用 `GET /api/work` 逐字段对回应用前；合并类也从真实 payload 与当前作品推导可见标题，不靠 DOM 顺序 |
 
 ## 还原之后写入链手里那份已确认状态：现在两层都守得住
 
