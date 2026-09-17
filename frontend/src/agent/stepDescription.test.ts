@@ -152,6 +152,13 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
     expect(stepDescription("check_draft", json({ chapter_id: "c1", at: "t1", issues: [] }))).toBe("自检没有查出问题");
   });
 
+  it("过程描述 · 检查草稿 · 问题的格式读不懂时不说「没查出问题」", () => {
+    const result = { chapter_id: "c1", at: "t1", issues: [{ kind: "unknown", target: { id: "c1" } }] };
+    const output = stepDescription("check_draft", json(result));
+    expect(output).not.toBe("自检没有查出问题");
+    expect(output).toBe(JSON.stringify(result.issues, null, 2));
+  });
+
   it("过程描述 · 找不到时说的是后端那句原因，不是兜底的「没找到」", () => {
     expect(stepDescription("read_aliases_terms", json({ found: false, reason: "找不到这张设定卡" }))).toBe("找不到这张设定卡");
     expect(stepDescription("check_draft", json({ found: false, reason: "找不到章「c99」" }))).toBe("找不到章「c99」");
@@ -167,6 +174,14 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
 
   it("过程描述 · 按意思找 · 找不到时保留 reason", () => {
     expect(stepDescription("semantic_search", json({ mode: "semantic", hits: [], reason: "没有和这句话意思相近的内容" }))).toBe("没有和这句话意思相近的内容");
+  });
+
+  it("过程描述 · 按意思找 · 旧索引里定不到段的那一条，行尾标「（这一段之后改过）」", () => {
+    const result = json({
+      mode: "stale",
+      hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "旧段落。", position: "changed" }],
+    });
+    expect(stepDescription("semantic_search", result)).toBe("索引过期，下面是旧索引里的结果\n第一章 入司：旧段落。（这一段之后改过）");
   });
 });
 

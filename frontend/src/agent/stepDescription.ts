@@ -74,7 +74,7 @@ function semanticHits(result: Json): string[] {
       const chapter = str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章";
       const excerpt = str(hit.excerpt);
       if (excerpt === null) return null;
-      return `${chapter}：${excerpt}${hit.position === "changed" ? "（这一段之后改过）" : ""}`;
+          return `${chapter}：${excerpt}${hit.position === "changed" ? "（这一段之后改过）" : ""}`;
     })
     .filter((line): line is string => line !== null);
 }
@@ -192,14 +192,16 @@ const READERS: Readonly<Record<string, (result: Json) => string | null>> = {
   },
   read_aliases_terms: readAliasesTerms,
   check_draft(result) {
-    const issues = list(result.issues).map((issue) => {
+    const rawIssues = list(result.issues);
+    const issues = rawIssues.map((issue) => {
       if (!isObject(issue) || !isObject(issue.target) || !isObject(issue.evidence)) return null;
       const target = str(issue.target.name);
       const message = str(issue.message);
       const text = str(issue.evidence.text);
       return target === null || message === null || text === null ? null : `${target} · ${message}：「${text}」`;
     }).filter((line): line is string => line !== null);
-    return issues.length === 0 ? "自检没有查出问题" : joined(issues);
+    if (rawIssues.length === 0) return "自检没有查出问题";
+    return joined(issues) ?? JSON.stringify(rawIssues, null, 2);
   },
   read_writing_rules(result) {
     const rules = list(result.rules).map((rule) => isObject(rule) ? str(rule.text) : null).filter((text): text is string => text !== null);
