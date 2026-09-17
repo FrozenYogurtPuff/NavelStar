@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import argparse
 import json
-from collections.abc import AsyncIterator, Mapping
+import os
+import sys
+from collections.abc import AsyncIterator, Mapping, Sequence
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -15,7 +18,10 @@ from uuid import uuid4
 # `load_work` reports zero concepts and zero relations — a card proposal here
 # would then be built against an empty world.
 from . import agent as _agent
+from . import agent_tools as _agent_tools
 from . import cards as _cards  # noqa: F401  (imported for registrations)
+
+REPO_DATA_DIR = Path(__file__).resolve().parents[1] / "data"
 
 
 def create_change_set_fixture(
@@ -85,24 +91,416 @@ def create_change_set_fixture(
         _agent.configured_model = previous_model
 
 
+def _utf16_len(value: str) -> int:
+    return len(value.encode("utf-16-le")) // 2
+
+
+def _paragraphs(text: str) -> list[tuple[int, str]]:
+    """Return paragraph starts in Python offsets; proposal tools convert to UTF-16."""
+    result: list[tuple[int, str]] = []
+    cursor = 0
+    for paragraph in text.split("\n\n"):
+        if paragraph:
+            result.append((cursor, paragraph))
+        cursor += len(paragraph) + 2
+    return result
+
+
+def _range_of(beat: Mapping[str, Any]) -> tuple[int, int] | None:
+    value = beat.get("range")
+    if not isinstance(value, Mapping):
+        return None
+    start = value.get("start")
+    end = value.get("end")
+    if not isinstance(start, int) or not isinstance(end, int):
+        return None
+    return start, end
+
+
+def _chapter_and_beat_split_targets(
+    chapters: Sequence[Mapping[str, Any]],
+) -> tuple[Mapping[str, Any], str, Mapping[str, Any], str, list[Mapping[str, Any]]]:
+    """Choose one rich chapter that supports both real split contracts.
+
+    The chapter split sits on a beat boundary while the beat split sits strictly
+    inside another beat.  The two merge beats are different again.  This is why
+    the helper derives offsets from the seeded text instead of baking in c3/b6.
+    """
+    for chapter in sorted(chapters, key=lambda item: len(str(item.get("text", ""))), reverse=True):
+        text = str(chapter.get("text", ""))
+        paragraphs = _paragraphs(text)
+        beats = [item for item in chapter.get("beats", []) if isinstance(item, Mapping)]
+        for split_beat in beats:
+            split_range = _range_of(split_beat)
+            if split_range is None:
+                continue
+            beat_split_text = next((
+                paragraph for offset, paragraph in paragraphs[1:]
+                if split_range[0] < _utf16_len(text[:offset]) < split_range[1]
+                and text.count(paragraph) == 1
+            ), None)
+            if beat_split_text is None:
+                continue
+            merge_beats = next((
+                [left, right]
+                for left, right in pairwise(beats)
+                if left.get("id") != split_beat.get("id")
+                and right.get("id") != split_beat.get("id")
+                and _range_of(left) is not None
+                and _range_of(right) is not None
+            ), None)
+            if merge_beats is None:
+                continue
+            chapter_split_text = next((
+                paragraph for offset, paragraph in paragraphs[1:]
+                if text.count(paragraph) == 1
+                and not any(
+                    start < _utf16_len(text[:offset]) < end
+                    for beat in beats
+                    if (beat_range := _range_of(beat)) is not None
+                    for start, end in [beat_range]
+                )
+            ), None)
+            if chapter_split_text is not None:
+                return chapter, chapter_split_text, split_beat, beat_split_text, merge_beats
+    raise RuntimeError("all-kinds fixture needs one chapter with split and merge boundaries")
+
+
+def _adjacent_chapter_pair(
+    chapters: Sequence[Mapping[str, Any]], excluded: set[str],
+) -> list[Mapping[str, Any]]:
+    candidates = [
+        [left, right]
+        for left, right in pairwise(chapters)
+        if left.get("volumeId") == right.get("volumeId")
+        and str(left.get("id")) not in excluded
+        and str(right.get("id")) not in excluded
+    ]
+    if not candidates:
+        raise RuntimeError("all-kinds fixture needs two adjacent chapters outside the split target")
+    # Empty chapters carry no beat targets, so merging them keeps all fifteen
+    # proposal targets independent when the fixture is exercised card by card.
+    return next((
+        pair for pair in candidates
+        if all(not str(item.get("text", "")) and not item.get("beats") for item in pair)
+    ), candidates[0])
+
+
+def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
+    chapters = [item for item in work.get("chapters", []) if isinstance(item, Mapping)]
+    volumes = [item for item in work.get("volumes", []) if isinstance(item, Mapping)]
+    materials = [item for item in work.get("materials", []) if isinstance(item, Mapping)]
+    if len(chapters) < 6 or not volumes or len(materials) < 2:
+        raise RuntimeError("all-kinds fixture needs the seeded chapters, volumes, and materials")
+
+    split_chapter, chapter_at, split_beat, beat_at, merge_beats = (
+        _chapter_and_beat_split_targets(chapters)
+    )
+    split_chapter_id = str(split_chapter["id"])
+    merge_chapters = _adjacent_chapter_pair(chapters, {split_chapter_id})
+    occupied_chapter_ids = {split_chapter_id, *(str(item["id"]) for item in merge_chapters)}
+    remaining_chapters = [
+        item for item in chapters if str(item["id"]) not in occupied_chapter_ids
+    ]
+    empty_remaining = [
+        item for item in remaining_chapters
+        if not str(item.get("text", "")) and not item.get("beats")
+    ]
+    if len(empty_remaining) < 3:
+        raise RuntimeError("all-kinds fixture needs three untouched empty chapters")
+    rename_chapter, remove_chapter, move_chapter = empty_remaining[:3]
+
+    source_volume = move_chapter.get("volumeId")
+    destination_volume = next(
+        (item for item in volumes if item.get("id") != source_volume), None,
+    )
+    if destination_volume is None:
+        raise RuntimeError("all-kinds fixture needs a second volume for chapter.move")
+    chapter_operation_ids = {
+        *occupied_chapter_ids,
+        str(rename_chapter["id"]),
+        str(remove_chapter["id"]),
+        str(move_chapter["id"]),
+    }
+    destination_chapters = [
+        item for item in chapters
+        if item.get("volumeId") == destination_volume.get("id")
+        and str(item["id"]) not in chapter_operation_ids
+    ]
+    destination_after = (
+        str(destination_chapters[-1]["id"]) if destination_chapters else None
+    )
+
+    merge_beat_ids = {str(item["id"]) for item in merge_beats}
+    used_beat_ids = {str(split_beat["id"]), *merge_beat_ids}
+    free_beats_by_chapter: list[list[Mapping[str, Any]]] = []
+    for chapter in chapters:
+        free = [
+            item for item in chapter.get("beats", [])
+            if isinstance(item, Mapping) and str(item["id"]) not in used_beat_ids
+        ]
+        if free:
+            free_beats_by_chapter.append(free)
+    move_group = next((group for group in free_beats_by_chapter if len(group) >= 2), None)
+    if move_group is None:
+        raise RuntimeError("all-kinds fixture needs two untouched sibling beats")
+    move_beat = move_group[1]
+    used_beat_ids.add(str(move_beat["id"]))
+    range_beat = next((
+        beat for group in free_beats_by_chapter for beat in group
+        if str(beat["id"]) not in used_beat_ids and _range_of(beat) is not None
+    ), None)
+    if range_beat is None:
+        raise RuntimeError("all-kinds fixture needs an untouched ranged beat")
+    used_beat_ids.add(str(range_beat["id"]))
+    remove_beat = next((
+        beat for group in free_beats_by_chapter for beat in group
+        if str(beat["id"]) not in used_beat_ids
+    ), None)
+    if remove_beat is None:
+        raise RuntimeError("all-kinds fixture needs an untouched beat to remove")
+
+    add_beat_chapter = next((
+        chapter for chapter in chapters
+        if str(chapter["id"]) not in chapter_operation_ids
+    ), None)
+    if add_beat_chapter is None:
+        raise RuntimeError("all-kinds fixture needs an untouched chapter for beat.add")
+
+    first_material, last_material = materials[0], materials[-1]
+    return [
+        {"tool": "propose_chapter_rename", "kind": "chapter.rename", "args": {
+            "chapter_id": str(rename_chapter["id"]),
+            "title": f"{rename_chapter['title']}（T11）", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_chapter_move", "kind": "chapter.move", "args": {
+            "chapter_id": str(move_chapter["id"]),
+            "volume_id": str(destination_volume["id"]), "after_id": destination_after,
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_chapter_add", "kind": "chapter.add", "args": {
+            "volume_id": None, "after_id": None, "title": "T11样例新增章",
+            "text": "这是一段只供撤回验收使用的样例正文。", "outline": "撤回验收",
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_chapter_remove", "kind": "chapter.remove", "args": {
+            "chapter_id": str(remove_chapter["id"]), "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_chapter_split", "kind": "chapter.split", "args": {
+            "chapter_id": split_chapter_id, "at_text": chapter_at,
+            "new_title": "T11拆分章", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_chapter_merge", "kind": "chapter.merge", "args": {
+            "chapter_ids": [str(item["id"]) for item in merge_chapters],
+            "keep_chapter_id": str(merge_chapters[0]["id"]),
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_beat_add", "kind": "beat.add", "args": {
+            "chapter_id": str(add_beat_chapter["id"]), "after_id": None,
+            "title": "T11新增节拍", "range_text": None, "color": None,
+            "tail_following": False, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_beat_remove", "kind": "beat.remove", "args": {
+            "beat_id": str(remove_beat["id"]), "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_beat_move", "kind": "beat.move", "args": {
+            "beat_id": str(move_beat["id"]), "after_id": None,
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_beat_range", "kind": "beat.range", "args": {
+            "beat_id": str(range_beat["id"]), "range_text": None,
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_beat_split", "kind": "beat.split", "args": {
+            "beat_id": str(split_beat["id"]), "at_text": beat_at,
+            "new_title": "T11拆分节拍", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_beat_merge", "kind": "beat.merge", "args": {
+            "beat_ids": [str(item["id"]) for item in merge_beats],
+            "keep_beat_id": str(merge_beats[0]["id"]),
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_material_edit", "kind": "material.edit", "args": {
+            "id": str(first_material["id"]),
+            "body": f"{first_material.get('body', '')}\nT11 撤回验收补记。",
+            "use_when": first_material.get("useWhen"), "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_material_add", "kind": "material.add", "args": {
+            "title": "T11撤回验收资料", "body": "只供浏览器逐类应用与撤回。",
+            "use_when": "T11 真浏览器验收时", "after_id": str(last_material["id"]),
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_writing_rule", "kind": "writing.rule.add", "args": {
+            "text": "T11 撤回验收期间保持样例目标独立。", "rationale": "T11 各类夹具",
+        }},
+    ]
+
+
+def _assert_all_kinds_items(
+    items: Sequence[Mapping[str, Any]], calls: Sequence[Mapping[str, Any]],
+) -> None:
+    expected_kinds = [str(call["kind"]) for call in calls]
+    actual_kinds = [str(item.get("kind")) for item in items]
+    if actual_kinds != expected_kinds:
+        raise RuntimeError(
+            f"all-kinds fixture expected {expected_kinds!r}, got {actual_kinds!r}"
+        )
+    non_pending = [
+        {"kind": item.get("kind"), "status": item.get("status")}
+        for item in items if item.get("status") != "pending"
+    ]
+    if non_pending:
+        raise RuntimeError(f"all-kinds fixture created non-pending items: {non_pending!r}")
+
+
+def create_all_kinds_fixture(
+    package: str | Path,
+    *,
+    thread_id: str | None = None,
+    round_id: str | None = None,
+) -> dict[str, Any]:
+    """Create all 15 writing-tool proposal kinds through one real agent round."""
+    # This helper creates real collaboration records.  Resolve before comparing
+    # so an outside symlink into data/ cannot disguise the author's live book.
+    resolved_package = Path(package).expanduser().resolve()
+    resolved_data = REPO_DATA_DIR.expanduser().resolve()
+    if resolved_package == resolved_data or resolved_data in resolved_package.parents:
+        raise RuntimeError("这是作者的书，只许对副本用")
+    if not os.environ.get("NAVELSTAR_CONFIG_HOME"):
+        raise RuntimeError("必须设置 NAVELSTAR_CONFIG_HOME，只许使用隔离配置")
+
+    from fastapi.testclient import TestClient
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    from .storage import load_work
+
+    work = load_work(resolved_package)
+    chapters = [item for item in work.get("chapters", []) if isinstance(item, Mapping)]
+    if not chapters:
+        raise RuntimeError("all-kinds fixture needs at least one chapter")
+    focus_chapter_id = str(chapters[0]["id"])
+    resolved_thread_id = thread_id or (
+        f"chapter:{focus_chapter_id}~{_agent_tools._new_ulid()}"
+    )
+    # The AG-UI body calls this value runId.  The collaboration round itself is
+    # minted inside the product route, so the returned round_id below is read
+    # back from the created items rather than guessed from this client id.
+    resolved_run_id = round_id or f"e2e-round-{_agent_tools._new_ulid()}"
+    calls = _all_kinds_calls(work)
+    call_index = 0
+
+    async def scripted_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+        nonlocal call_index
+        if call_index < len(calls):
+            call = calls[call_index]
+            call_index += 1
+            yield {0: DeltaToolCall(
+                name=str(call["tool"]),
+                json_args=json.dumps(call["args"], ensure_ascii=False),
+            )}
+        else:
+            yield "十五类写作提议已经逐条记入清单。"
+
+    model = FunctionModel(stream_function=scripted_response)
+    previous_model = _agent.configured_model
+    _agent.configured_model = lambda: model
+    try:
+        focus = {"kind": "chapter", "id": focus_chapter_id}
+        headers = {
+            "x-agent-thread-id": resolved_thread_id,
+            "x-agent-focus": json.dumps(focus, separators=(",", ":")),
+        }
+        time_nodes = [
+            item for item in work.get("timeNodes", []) if isinstance(item, Mapping)
+        ]
+        if time_nodes:
+            headers["x-agent-now-time-id"] = str(time_nodes[0]["id"])
+        with TestClient(_agent_app(str(resolved_package))) as client:
+            response = client.post(
+                "/agent/chat",
+                headers=headers,
+                json={
+                    "threadId": resolved_thread_id, "runId": resolved_run_id,
+                    "messages": [{
+                        "id": "all-kinds-fixture-user", "role": "user",
+                        "content": "请依次提出十五类写作改动，供逐类应用和撤回验收。",
+                    }],
+                    "tools": [], "context": [],
+                    "forwardedProps": {"contextText": "T11 all-kinds fixture context"},
+                },
+            )
+            if response.status_code != 200:
+                raise RuntimeError(
+                    f"all-kinds fixture agent request failed: {response.status_code}"
+                )
+            items = client.get(
+                "/change-items", params={"threadId": resolved_thread_id},
+            ).json()
+            _assert_all_kinds_items(items, calls)
+            item_set_ids = {str(item["setId"]) for item in items}
+            change_sets = client.get(
+                "/change-sets", params={"threadId": resolved_thread_id},
+            ).json()
+            created_round_ids = {
+                str(change_set["roundId"])
+                for change_set in change_sets
+                if str(change_set["id"]) in item_set_ids
+            }
+            if len(created_round_ids) != 1:
+                raise RuntimeError(
+                    f"all-kinds fixture did not create one round: {created_round_ids!r}"
+                )
+            return {
+                "thread_id": resolved_thread_id,
+                "round_id": created_round_ids.pop(),
+                "items": [
+                    {"kind": item["kind"], "id": item["id"], "status": item["status"]}
+                    for item in items
+                ],
+            }
+    finally:
+        _agent.configured_model = previous_model
+
+
 def _agent_app(package: str) -> Any:
     from .app import create_app
 
     return create_app(package)
 
 
-def main() -> None:
+def _legacy_main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(description="Create a real change-set e2e fixture")
     parser.add_argument("package", type=Path)
     parser.add_argument("target", help='JSON target, e.g. {"kind":"concept","id":"k1"}')
     parser.add_argument("new_description")
     parser.add_argument("--rationale", default="e2e fixture")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     result = create_change_set_fixture(
         args.package, target=json.loads(args.target),
         new_description=args.new_description, rationale=args.rationale,
     )
     print(json.dumps(result, ensure_ascii=False))
+
+
+def _all_kinds_main(argv: Sequence[str]) -> None:
+    parser = argparse.ArgumentParser(description="Create all writing-tool e2e fixtures")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--thread-id")
+    parser.add_argument("--round-id")
+    args = parser.parse_args(argv)
+    result = create_all_kinds_fixture(
+        args.package, thread_id=args.thread_id, round_id=args.round_id,
+    )
+    print(json.dumps(result, ensure_ascii=False))
+
+
+def main() -> None:
+    argv = sys.argv[1:]
+    if argv and argv[0] == "all-kinds":
+        _all_kinds_main(argv[1:])
+    else:
+        # The original three-position CLI remains intentionally command-less.
+        _legacy_main(argv)
 
 
 if __name__ == "__main__":

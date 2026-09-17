@@ -25,7 +25,12 @@ import site
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import e2e_fixture
 from backend.storage import sample_seed
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -92,3 +97,127 @@ def test_e2e_fixture_registers_cards_without_the_composition_root(seeded: Path) 
     seed = sample_seed()
     assert loaded["concepts"] == len(seed["concepts"]) > 0
     assert loaded["relations"] == len(seed["relations"]) > 0
+
+
+def _proposal_kinds_from_contract() -> set[str]:
+    contract = json.loads(
+        (REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8")
+    )
+    return {
+        value["proposalKind"]
+        for value in contract["kinds"].values()
+        if value["proposalKind"] is not None
+    }
+
+
+def _thread_list(package: Path) -> list[dict[str, Any]]:
+    with TestClient(e2e_fixture._agent_app(str(package))) as client:
+        response = client.get("/agent/threads")
+        assert response.status_code == 200, response.text
+        return response.json()
+
+
+def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
+    seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_home = tmp_path / "isolated-config"
+    config_home.mkdir()
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config_home))
+    before = _thread_list(seeded)
+
+    result = e2e_fixture.create_all_kinds_fixture(seeded)
+
+    expected_kinds = _proposal_kinds_from_contract()
+    assert len(expected_kinds) == 15
+    assert {item["kind"] for item in result["items"]} == expected_kinds
+    assert len(result["items"]) == len(expected_kinds)
+    assert {item["status"] for item in result["items"]} == {"pending"}
+
+    after = _thread_list(seeded)
+    assert len(after) == len(before) + 1
+    created = [item for item in after if item["threadId"] == result["thread_id"]]
+    assert len(created) == 1
+    assert created[0]["roundCount"] == 1
+
+    with TestClient(e2e_fixture._agent_app(str(seeded))) as client:
+        items_response = client.get(
+            "/change-items", params={"threadId": result["thread_id"]},
+        )
+        assert items_response.status_code == 200, items_response.text
+        items = items_response.json()
+        thread_response = client.get(f"/agent/threads/{result['thread_id']}")
+        assert thread_response.status_code == 200, thread_response.text
+        thread = thread_response.json()
+    assert len(thread["rounds"]) == 1
+    assert thread["rounds"][0]["id"] == result["round_id"]
+    assert len(thread["rounds"][0]["toolCalls"]) == 15
+
+    by_kind = {item["kind"]: item for item in items}
+    assert set(by_kind) == expected_kinds
+    # Add proposals intentionally have no prior object.  Their product tools
+    # therefore record {}, while every other proposal has a real old state.
+    assert by_kind["chapter.add"]["base"] == {}
+    assert by_kind["beat.add"]["base"] == {}
+    for kind, item in by_kind.items():
+        if kind not in {"chapter.add", "beat.add"}:
+            assert item["base"], kind
+    for kind in ("chapter.split", "chapter.merge", "beat.split", "beat.merge"):
+        assert by_kind[kind]["base"] == by_kind[kind]["payload"]["preview"]["before"]
+    assert set(by_kind["chapter.remove"]["base"]) == {"title", "volumeId"}
+    assert set(by_kind["beat.remove"]["base"]) == {"chapterId", "title"}
+
+    # The fixture derives targets from the current seed.  Direct proposal
+    # targets are all distinct; split/merge calls also use disjoint members.
+    direct_target_ids = [
+        by_kind[kind]["target"][key]
+        for kind, key in {
+            "chapter.rename": "chapterId",
+            "chapter.move": "chapterId",
+            "chapter.remove": "chapterId",
+            "chapter.split": "chapterId",
+            "beat.remove": "beatId",
+            "beat.move": "beatId",
+            "beat.range": "beatId",
+            "beat.split": "beatId",
+            "material.edit": "materialId",
+        }.items()
+    ]
+    assert len(direct_target_ids) == len(set(direct_target_ids))
+    direct_chapter_ids = {
+        by_kind[kind]["target"]["chapterId"]
+        for kind in ("chapter.rename", "chapter.move", "chapter.remove", "chapter.split")
+    }
+    merge_chapter_ids = set(by_kind["chapter.merge"]["payload"]["chapterIds"])
+    assert len(merge_chapter_ids) == 2
+    assert direct_chapter_ids.isdisjoint(merge_chapter_ids)
+    direct_beat_ids = {
+        by_kind[kind]["target"]["beatId"]
+        for kind in ("beat.remove", "beat.move", "beat.range", "beat.split")
+    }
+    merge_beat_ids = set(by_kind["beat.merge"]["payload"]["beatIds"])
+    assert len(merge_beat_ids) == 2
+    assert direct_beat_ids.isdisjoint(merge_beat_ids)
+
+
+def test_all_kinds_fixture_refuses_repo_data_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_data = tmp_path / "repository-data"
+    fake_package = fake_data / "author-book.navelstar"
+    fake_package.mkdir(parents=True)
+    isolated_config = tmp_path / "isolated-config"
+    isolated_config.mkdir()
+    monkeypatch.setattr(e2e_fixture, "REPO_DATA_DIR", fake_data)
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(isolated_config))
+
+    with pytest.raises(RuntimeError, match="这是作者的书，只许对副本用"):
+        e2e_fixture.create_all_kinds_fixture(fake_package)
+
+
+def test_all_kinds_fixture_refuses_without_isolated_config(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("NAVELSTAR_CONFIG_HOME", raising=False)
+
+    with pytest.raises(RuntimeError, match="必须设置 NAVELSTAR_CONFIG_HOME"):
+        e2e_fixture.create_all_kinds_fixture(seeded)
