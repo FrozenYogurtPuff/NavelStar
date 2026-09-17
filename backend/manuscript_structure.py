@@ -242,6 +242,8 @@ def restore_chapter_split(package_path: str, application: Mapping[str, Any]) -> 
             current_ids = {str(row[0]) for row in conn.execute("SELECT id FROM chapter")}
             reasons.extend(f"chapter missing: {chapter_id}" for chapter_id in chapter_ids if chapter_id not in current_ids)
             raise StructureModified(*reasons or ["chapter structure changed"])
+        except StructureRuleError as exc:
+            raise StructureModified(f"chapter structure changed: {exc}") from None
         if current != after:
             if current is not None:
                 reasons.append("chapter structure changed")
@@ -443,6 +445,8 @@ def restore_beat_split(package_path: str, application: Mapping[str, Any]) -> dic
                 if missing_id not in present_beats
             )
             raise StructureModified(*reasons or ["beat structure changed"])
+        except StructureRuleError as exc:
+            raise StructureModified(f"beat structure changed: {exc}") from None
         if current != after:
             raise StructureModified("beat structure changed")
 

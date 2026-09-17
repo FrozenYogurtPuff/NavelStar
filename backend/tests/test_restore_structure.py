@@ -200,6 +200,21 @@ def test_restore_structure_undoes_chapter_split(seeded: Path) -> None:
     assert original_after["version"] == original_before["version"] + 2
 
 
+def test_restore_structure_blocked_after_chapter_split_when_new_chapter_moved_to_other_volume(seeded: Path) -> None:
+    application, _ = _split_application(seeded)
+    item_id = _adopt(seeded, application)
+    moved = TestClient(create_app(seeded)).put(
+        f"/chapters/{NEW_CHAPTER_ID}/location",
+        json={"volumeId": "v2", "orderedSiblingIds": ["c7", "c8", NEW_CHAPTER_ID]},
+    )
+    assert moved.status_code == 200, moved.text
+    before = load_work(seeded)
+    response = TestClient(create_app(seeded)).post(f"/change-items/{item_id}/restore-structure")
+    assert response.status_code == 409, response.text
+    assert response.json()["error"] == "already_modified"
+    assert load_work(seeded) == before
+
+
 def test_restore_structure_blocked_when_changed(seeded: Path) -> None:
     application, _ = _split_application(seeded)
     item_id = _adopt(seeded, application)
@@ -392,6 +407,21 @@ def test_restore_structure_undoes_beat_split(seeded: Path) -> None:
     assert body["revision"] == before_restore_revision + 1
     assert chapter_after["text"] == chapter_before["text"]
     assert chapter_after["version"] == chapter_before["version"]
+
+
+def test_restore_structure_blocked_after_beat_split_when_new_beat_moved_to_other_chapter(seeded: Path) -> None:
+    application, _, _ = _beat_split_application(seeded)
+    item_id = _adopt_beat_split(seeded, application)
+    split = TestClient(create_app(seeded)).post(
+        "/chapters/c3/split",
+        json={"newChapterId": "01J00000000000000000000002", "offset": 151, "newTitle": "南市"},
+    )
+    assert split.status_code == 200, split.text
+    before = load_work(seeded)
+    response = TestClient(create_app(seeded)).post(f"/change-items/{item_id}/restore-structure")
+    assert response.status_code == 409, response.text
+    assert response.json()["error"] == "already_modified"
+    assert load_work(seeded) == before
 
 
 def test_restore_structure_blocked_when_beat_changed(seeded: Path) -> None:
