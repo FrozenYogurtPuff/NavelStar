@@ -69,14 +69,37 @@ import { loadThreadList, type ThreadList, type ThreadSummary } from "./transport
   ~~`HistoryGroupBy`（"chapter" | "time"）~~——B9-3：只按时间排，没有第二种，也就没有这个类型和那个开关了。
 */
 
+/**
+ * 正在说的那一条——**已经建起来的那一条**。
+ *
+ * 作者 2026-09-17（⑤-3d）：「这一个空对话就不应该出现。它的创建应该推迟到出现用户发问之后。」
+ * 所以 `null`（刚重开页面、刚点过「＋ 新对话」）在目录里的样子是：**一行都不多**。屏幕上那条
+ * 还没建的新对话照样在（有输入框、有「上下文」卡），只是目录不认它——它还不存在。
+ */
+export type CurrentThread = {
+  readonly threadId: string;
+  /** 它说过几轮。只用在「它还没落库、补一行」那一处。 */
+  readonly roundCount: number;
+  /**
+   * 它的第一句；`null` = 还没有第一句。
+   *
+   * **它还没落库时补的那一行照抄这一份**，这一片一个字都不编。目录里那行「当前无协作记录 · 0 轮」
+   * 正是作者 2026-09-17 要去掉的东西，而去掉它的办法是**上游别建**（一条还没建的对话在这里是
+   * `null`，连一行都不多），不是在这里把空的那一份藏起来——藏起来等于给同一件事上第二道闸，
+   * 上游那道一松就没人红了。
+   */
+  readonly firstMessage: string | null;
+};
+
 export type CollabHistoryProps = {
   /**
-   * 眼下那条活脉络的 id。目录里的同一条会被标成「当前」，点它是收起历史回到活
-   * 的那一格，**不**走只读——同一条脉络当场有两份摊在眼前，作者分不清哪份是真的。
+   * 眼下那条活脉络。目录里的同一条会被标成「当前」，点它是回到活的那一格——同一条脉络当场
+   * 有两份摊在眼前，作者分不清哪份是真的。（这一句是调度端定的，不是作者说的。）
    *
-   * 这一条是调度端定的，不是作者说的。
+   * ~~`currentThreadId: string | null`~~ ⑤-3d 起连**它还没落库时那一行写什么**一起给：
+   * 不然这一片只能自己编一个「0 轮 · 没有第一句」出来，而那正是作者点名要去掉的空行。
    */
-  currentThreadId: string | null;
+  current: CurrentThread | null;
   /*
     ~~`currentChapterId`（按章排时标「当前章」、打开时贴顶）~~、~~`chapterOrder`（书里各章的先后）~~、
     ~~`groupBy` / `onGroupBy`~~ 都随按章那一套一起删（B9-3）。**没有留成没人读的参数**：留着它们既骗后来的人，
@@ -279,7 +302,7 @@ function NotYet({ children, onBackToLive }: { children: ReactNode; onBackToLive:
 // ---------------------------------------------------------------------------
 
 export function CollabHistory({
-  currentThreadId,
+  current,
   filter,
   onFilter,
   lookupChapterName,
@@ -367,7 +390,7 @@ export function CollabHistory({
       threads={list.threads}
       proposals={loaded}
       awaiting={awaiting}
-      currentThreadId={currentThreadId}
+      current={current}
       filter={filter}
       onFilter={onFilter}
       lookupChapterName={lookupChapterName}
@@ -395,7 +418,7 @@ function Directory({
   threads,
   proposals,
   awaiting,
-  currentThreadId,
+  current,
   filter,
   onFilter,
   lookupChapterName,
@@ -410,7 +433,7 @@ function Directory({
   /** `null` = 没读回来：筛选按不下去，小方块不画。 */
   proposals: Proposals | null;
   awaiting: ReadonlyMap<string, number>;
-  currentThreadId: string | null;
+  current: CurrentThread | null;
   filter: ThreadFilter | null;
   onFilter: (filter: ThreadFilter | null) => void;
   lookupChapterName: LookupChapterName;
@@ -442,19 +465,36 @@ function Directory({
   const statusesOf = (threadId: string) => statuses?.get(threadId) ?? [];
   // 读砸了就不筛：拿一份空的状态去筛，「只讨论」会把每一条都收进来——那是在说假话。
   const active = statuses === null ? null : filter;
-  /*
-   * 正在说的那一条一句都还没说（刚按过「＋ 新对话」、刚打开一章）：服务端的目录里没有它。照原型 D 补一行「当前」
-   * （`showNewRow`）——目录回到正在说的那一条靠的就是点「当前」那一行（§13.2），少了这一行就回不去了。按着筛选时不补，
-   * 同原型 D。
+  /**
+   * 正在说的那一条刚说上话、服务端的目录还没有它：照原型 D 补一行「当前」（`showNewRow`）——目录回到正在说的
+   * 那一条靠的就是点「当前」那一行（§13.2），少了这一行就回不去了。按着筛选时不补，同原型 D。
+   *
+   * ~~一句都还没说（刚按过「＋ 新对话」、刚打开一章）的那一条也补，写成「当前无协作记录 · 0 轮」~~ ——
+   * **作者 2026-09-17 点名去掉**：「这一个空对话就不应该出现。」⑤-3d 之后这一支**走不到**，而挡住它的
+   * 是上游：一句都还没说的那条对话**还没建**（`current` 是 `null`）。
+   *
+   * **这里不另设一道「没有第一句就不补」。** 两道等价的闸门意味着把上游那道拆掉时这一片照样是对的，于是
+   * 「开页又钉一条空的」这种回潮没有任何一条测试会红。补的这一行**照抄这一条现在的样子**（轮数、第一句），
+   * 它是空的就画成空的——那正是回潮时该让人看见的样子。
+   *
+   * 那「钉上了、第一句还在飞」那一拍呢：走得到那一拍的两条路（输入框发出第一句、接续规则另起一条）都在
+   * **同一拍里**把视图切回正在说的那一条（`CollabTab` 的 `onComposerSend` / `startNewThreadWith`），目录
+   * 这一片当场卸掉，那一行没有机会画出来。守卫见「空对话 · 在列表上发第一句」。
    */
-  const listed =
-    currentThreadId === null || filter !== null || threads.some((entry) => entry.threadId === currentThreadId)
-      ? threads
-      : [
-          ...threads,
+  const pendingRow =
+    current !== null &&
+    filter === null &&
+    !threads.some((entry) => entry.threadId === current.threadId)
+      ? {
           // `chapterId: null`：这一条还没落库，而 B9-3 之后对话本来就不属于哪一章——从前这里填的是光标所在那一章。
-          { threadId: currentThreadId, chapterId: null, updatedAt: now.toISOString(), roundCount: 0, firstMessage: null },
-        ];
+          threadId: current.threadId,
+          chapterId: null,
+          updatedAt: now.toISOString(),
+          roundCount: current.roundCount,
+          firstMessage: current.firstMessage,
+        }
+      : null;
+  const listed = pendingRow === null ? threads : [...threads, pendingRow];
   const visible =
     active === null ? listed : threads.filter((entry) => inThreadFilter(active, statusesOf(entry.threadId)));
   /** 这一次是按哪一组条件排的：~~排法、当前章~~ B9-3 之后只剩筛选。变了才回到顶上，没变就回到上次的位置。 */
@@ -479,9 +519,12 @@ function Directory({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [anchorKey]);
 
+  /** 这一行是不是正在说的那一条。没有建起来的对话时（`current` 是 `null`）一行都不是。 */
+  const isCurrent = (entry: ThreadSummary) => current !== null && entry.threadId === current.threadId;
+
   const open = (entry: ThreadSummary) => () => {
     // 标「当前」那一行就是正在说的那一条，直接把作者送回去（不用再钉一次）。
-    if (currentThreadId !== null && entry.threadId === currentThreadId) {
+    if (isCurrent(entry)) {
       onBackToLive();
       return;
     }
@@ -493,7 +536,7 @@ function Directory({
       key={entry.threadId}
       entry={entry}
       kicker={kicker}
-      current={currentThreadId !== null && entry.threadId === currentThreadId}
+      current={isCurrent(entry)}
       awaiting={awaiting.get(entry.threadId) ?? 0}
       marks={marks.get(entry.threadId) ?? []}
       when={relativeTime(entry.updatedAt, now)}

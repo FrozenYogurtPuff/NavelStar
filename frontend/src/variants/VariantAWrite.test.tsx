@@ -3575,15 +3575,15 @@ describe("变更清单 · 这一条选择比创作页活得久", () => {
     enterDirectory();
     expect(screen.queryByRole("button", { name: "这一段可以照原样替换" })).toBeNull();
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
-    // 这一份桩不回目录（`/agent/threads` 答的是一个写入回音，读回来是一条都没有）：目录照样画，「当前」那一行是补上的。
-    const current = await waitFor(() => {
-      const found = screen
-        .getByRole("complementary", { name: "统一侧边栏" })
-        .querySelector<HTMLElement>('[data-collab-scroll="index"] button[aria-current="true"]');
-      if (found === null) throw new Error("目录里标「当前」的那一行还没出来");
-      return found;
-    });
-    fireEvent.click(current);
+    /*
+      回到正在说的那一条。~~这一份桩不回目录，所以点目录里补上的那一行「当前」~~ —— ⑤-3d 起走到
+      这里时**一条对话都还没建起来**（作者 2026-09-17：「它的创建应该推迟到出现用户发问之后」），
+      目录里没有那一行。改点屏幕上此刻真有的那一颗（`enterLiveThread` 按当下有哪一颗挑，这里是目录
+      抬头上的「＋ 新对话」——手上那条本来就没建，按它就是回到它，id 一个字都不变）。
+
+      这一条问的事一个字没改：离开正在说的那一条再回来，那条提议还亮着、正文上的预览还在。
+    */
+    enterLiveThread();
 
     await waitFor(() => expect(row()).toHaveAttribute("aria-pressed", "true"));
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();

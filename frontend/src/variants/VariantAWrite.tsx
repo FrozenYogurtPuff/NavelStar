@@ -1462,40 +1462,55 @@ function CollabTab({
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
   /**
-   * 这一章此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」）。唯一的
-   * 来源是会话上那枚钉子，规矩写在 `agent/activeThread.ts` 头上；还没钉就去目录里认一条
-   * 钉上（「打开一章默认接着这章最近说过话的那条」）。对话、页边提议卡、历史里的「当前」
-   * 读的都是它。
+   * 哪一条对话**已经建起来**了（作者 2026-09-12：「一章可有多条，手动开新的」）。规矩写在
+   * `agent/activeThread.ts` 头上。目录里那一行「当前」、页边提议卡认的都是它。
    */
   // 钉子不带章了（⑤-3b）：读就是读那一格，换章不动它——接着哪一条在发问那一刻判
   // （`agent/continuation.ts`）。
-  const threadId = session.threadPin?.threadId ?? null;
+  const pinnedThreadId = session.threadPin?.threadId ?? null;
   const focusId = focus?.id ?? null;
-  /*
-    开页（重开页面、重开作品）钉的是**一条当场 mint 出来的空对话**，不是目录里的哪一条。
-
-    作者 2026-09-16：「停在历史列表上，你自己点。」2026-09-17 又说了一遍「打开后默认显示协作消息
-    列表」。**没有「自动认一条」这回事了**——`useResolveThreadPin` / `resolveThreadId` 连同它们
-    开页时读的那一趟目录一起删了（`agent/activeThread.ts` 里留着理由）。
-
-    **那为什么还要钉一条**：输入框长在 `PinnedThread` 里，`CollabThread` 没有 threadId 时那一支只
-    画一句「正在认这一章接着哪一条对话…」，没有输入框；而作者 09-11 定的是「底栏总是出现」，⑤
-    规则 1 又要求在目录上发得出话。于是钉一条空的、视图停在目录：「什么都没钉」在屏幕上是成立的
-    （停在目录、第一句开新的一条），在代码里则是「钉着一条还没落库的空对话」——目录里那一行
-    「当前」当初（B8-3）正是为这种情况补的（`CollabHistory.tsx` 的 `listed`），所以回得来。
-
-    **不拿 `threadIdForFocus(focus)` 顶上**：那是这一章的旧形状 id，库里多半真有一条（作者一直在
-    说的那条），钉上它就是把作废的那套「自动认」换个写法再做一遍。`newThreadId` 后半截是 ULID，
-    一定是新的、一定不在目录里。
-
-    用 `pinThreadIfUnpinned` 不是 `pinThread`：StrictMode 下这个 effect 跑两遍，两遍各 mint 一个
-    id，第二遍不许把第一遍钉的那条顶掉。**换章不重钉**——`threadId !== null` 当场 return。
-  */
+  /**
+   * 还没建起来的那条新对话的 id。
+   *
+   * 作者 2026-09-17（⑤-3d）：「这一个空对话就不应该出现。它的创建应该推迟到出现用户发问之后。
+   * 在用户发问时，按照逻辑，如果需要创建再进行创建。」问「＋ 新对话」是不是同一个原则，答「同意」。
+   *
+   * ~~开页（重开页面、重开作品）钉的是一条当场 mint 出来的空对话，视图停在目录（⑤-3c）~~
+   * ——**钉上就等于建了**：目录那一片给还没落库的那条补的「当前」行当场出现，而作者看见的正是
+   * 它（「当前无协作记录 · 0 轮 · 当前 · 刚刚」），问「是不是启动时建了一条对话」。
+   *
+   * **可输入框长在 `PinnedThread` 里**（`CollabThread` 没有 threadId 时那一支没有输入框），而作者
+   * 09-11 定的是「底栏总是出现」，⑤ 规则 1 又要求在目录上发得出话。所以这一枚 id 照旧当场铸，只是
+   * **不钉**：屏幕上那条还没建的新对话该有的都有（输入框、「上下文」卡），而「建没建起来」由
+   * `session.threadPin` 一个字段单说——目录和页边卡问的是那一个。
+   *
+   * **它住在会话上（`session.draftThread`），不住在这一格自己手里**：换页是把整页卸掉换上另一页，
+   * 放在这一格的 state 里，作者在计划页的新对话里点「让 agent 按新原文重出」，换页那一下这一枚就
+   * 重铸了，那句话从此对不上任何人。理由写全在 `session.tsx` 的 `draftThread` 那一段上。
+   *
+   * **为什么不让它进 `threadPin` 再补一个「其实还没建」的旗子**：钉子有没有值就是「建起来了」的
+   * 定义（`agent/activeThread.ts`）。补旗子等于同一件事两条路，而目录、页边卡、接续规则各读一条。
+   *
+   * **不拿 `threadIdForFocus(focus)` 顶上**：那是这一章的旧形状 id，库里多半真有一条（作者一直在
+   * 说的那条），拿它当新对话就是把作废的那套「自动认」换个写法再做一遍。`newThreadId` 后半截是
+   * ULID，一定是新的、一定不在目录里。
+   *
+   * 用「还没有才铸」那一支：StrictMode 下这个 effect 跑两遍，第二遍不许换一枚。**换章不重铸**
+   * ——同 ⑤-3b 的钉子，换章一个字都不动。
+   */
+  const draftThreadId = session.draftThread?.threadId ?? null;
+  /**
+   * 协作这一格此刻**跑**哪一条：建起来的那一条，还没建就是上面那一枚。
+   *
+   * 往下传的是它（对话那一格、页边提议卡、「上下文」卡的基准）。**「跑哪一条」和「建没建」是两件
+   * 事**，这一行是全项目唯一把两者合起来的地方——下游一个字都不必分辨。
+   */
+  const threadId = pinnedThreadId ?? draftThreadId;
   useEffect(() => {
     const target = chapterFocus(focusId);
     if (target === null || threadId !== null) return;
-    session.pinThreadIfUnpinned({ threadId: newThreadId(target) });
-  }, [focusId, threadId, session.pinThreadIfUnpinned]);
+    session.setDraftThreadIfAbsent({ threadId: newThreadId(target) });
+  }, [focusId, threadId, session.setDraftThreadIfAbsent]);
   /*
     把作者那两项协作设置读回来。
 
@@ -1568,18 +1583,8 @@ function CollabTab({
     },
     [],
   );
-  /**
-   * 「＋ 新对话」按不下去的三种时候：
-   *
-   * - **还在认这一章接着哪一条**（`threadId === null`）：没有「旧那条」可言。
-   * - **正在回答**：换一条就是换 `CollabThread` 的 `key`，runtime 连同正在跑的那一轮一
-   *   起卸掉——作者点一下「新对话」，刚问的那句就断在半截。等这一轮说完再开。
-   * - **这一条一轮都还没说过**：它本来就是新的（打开一章、一句没说；或者刚点过一次新
-   *   对话）。点了也只是把一条空的换成另一条空的，屏幕上什么都不变——与其让作者以为没
-   *   点上，不如按不下去。
-   */
-  const newThreadBlocked =
-    threadId === null || conversation.running || conversation.roundCount === 0;
+  /* 「＋ 新对话」按不按得下去（`newThreadBlocked`）挪到了下面 `newThread` 那一处：⑤-3d 之后它要看
+     `view`（在目录上按得下去、在空对话里按不下去），而 `view` 在这一行下面才声明。 */
   /**
    * 协作这一格此刻是哪一种视图（B8-3，`design.md` §13.2，D60）：正在说的那一条、目录、只读的某一条。
    *
@@ -1825,16 +1830,69 @@ function CollabTab({
     settle?.(answer);
   };
 
+  /**
+   * 「＋ 新对话」按不下去的三种时候：
+   *
+   * - **id 还没铸出来**（`threadId === null`，挂载那一帧）：没有对话可言。
+   * - **正在回答**：换一条就是换 `CollabThread` 的 `key`，runtime 连同正在跑的那一轮一
+   *   起卸掉——作者点一下「新对话」，刚问的那句就断在半截。等这一轮说完再开。
+   * - **眼前就是一条一轮都还没说过的对话**（`view.kind === "live" && roundCount === 0`）：点了也
+   *   只是把一条空的换成另一条空的，屏幕上什么都不变——与其让作者以为没点上，不如按不下去。
+   *   作者 2026-09-17 说的就是这一句：「在这个界面里再点『＋ 新对话』什么都不发生。」
+   *
+   * ~~第三条是「这一条一轮都还没说过」，不看在哪个视图~~ —— ⑤-3d 改了：开页停在**目录**，而那时
+   * 手上正是一条还没建、一轮没说的新对话。照旧条判，目录抬头上那颗从此永远按不下去，作者就再也
+   * 没有路进到那个新对话界面（「上下文」卡只长在那里）。**在目录上它按得下去**，按下去 = 进那个
+   * 还没建的新对话界面，正是作者要的第 3 条。
+   */
+  const newThreadBlocked =
+    threadId === null ||
+    conversation.running ||
+    (view.kind === "live" && conversation.roundCount === 0);
+
   /** 「＋ 新对话」：目录抬头上一颗、正在说的那一条抬头上一颗（D68），按了都回到这一条新的。 */
   const newThread = {
     blocked: newThreadBlocked,
     onNew: () => {
       if (focus === null || newThreadBlocked) return;
-      session.pinThread({ threadId: newThreadId(focus) });
+      /*
+        **不建，只是进到一个还没建的新对话界面**（⑤-3d）。作者 2026-09-17 答「同意」：点了只进
+        一个还没建的新对话界面，列表里不多一行，发出第一句才建。
+
+        ~~`session.pinThread({ threadId: newThreadId(focus) })`~~：当场钉上就是当场建，目录里立刻
+        多一行「当前无协作记录 · 0 轮」。所以这里**解钉**（`pinThread(null)`）再铸一枚新的草稿 id
+        ——两句都是这一拍里的 setState，下一次 render 手上的 `threadId` 就是新那一枚。
+
+        **手上这条本来就没建（`pinnedThreadId === null`）就一枚都不换**：它**就是**那条新对话，
+        作者在目录上按这一颗只是要回到它。重铸一枚等于换 `CollabThread` 的 `key`——他在里面打了
+        一半的那句话（住在 `PinnedThread` 的 `draft` 里）会跟着重挂没掉，而屏幕上什么都没变，看着
+        就像这一下把字吃了。这也正是作者那句「在这个界面里再点『＋ 新对话』什么都不发生」。
+      */
+      if (pinnedThreadId !== null) {
+        session.pinThread(null);
+        session.setDraftThread({ threadId: newThreadId(focus) });
+      }
       setView({ kind: "live" });
       land("top");
     },
   };
+
+  /**
+   * 目录里那一行「当前」认哪一条、以及它还没落库时那一行写什么（⑤-3d）。
+   *
+   * **只认建起来的那一条**：还没建的时候目录里一行都不多（作者 2026-09-17）。轮数与第一句**只收
+   * 这一条自己报的那一份**——换过去那一下手上的还是上一条报的（同 `CollabPane` 的 `want.thread`），
+   * 拿它去补行会把别人的第一句写上去。对不上就当「还没有第一句」，那一行晚一拍出来，不出空行。
+   */
+  const currentThread =
+    pinnedThreadId === null
+      ? null
+      : {
+          threadId: pinnedThreadId,
+          roundCount: conversation.threadId === pinnedThreadId ? conversation.roundCount : 0,
+          firstMessage:
+            conversation.threadId === pinnedThreadId ? conversation.firstQuestion : null,
+        };
 
   return (
     <>
@@ -1854,7 +1912,7 @@ function CollabTab({
           newThread={newThread}
           directoryMemory={directoryMemory}
           onDirectoryMemory={setDirectoryMemory}
-          currentThreadId={threadId}
+          current={currentThread}
           filter={historyFilter}
           onFilter={setHistoryFilter}
           lookupChapterName={lookupChapterName}
@@ -1900,7 +1958,20 @@ function CollabTab({
          * 照旧不碰输入框，`pendingAsk` 那一条由上面那个 effect 和 `askAgainAt` 收。
          */
         onComposerSend={() => {
-          // B8-3（D69）：~~收起历史、摊开「协作」~~ 在目录或只读那一条里发了一句，回到正在说的那一条，停在新的那一轮。
+          /*
+            **这一句真的发出去了 = 这条对话此刻建起来了**（⑤-3d，作者 2026-09-17：「它的创建应该
+            推迟到出现用户发问之后」）。这是唯一把一条新对话建起来的地方，另一条路（接续规则判成
+            「另起一条」）走 `startNewThreadWith`——那边钉上时话已经在飞了，是同一个时刻。
+
+            **口子只有这一个，且它只在真发出去时才叫**（`CollabThread` 的 `sendHere`：写入没存上、
+            承诺兑现 `false` 都不叫）。挂在这里而不是「按下发送」那一刻：按下去不等于发得出去，
+            按一下就建一条，作者的写入一失败目录里就多一行空的。
+
+            `pinThreadIfUnpinned` 不是 `pinThread`：在一条**已经建起来**的对话里发话走的也是这个
+            口子，那时候不许把钉子重写一遍（换一条对话是别人的事）。
+          */
+          if (threadId !== null) session.pinThreadIfUnpinned({ threadId });
+          // B8-3（D69）：~~收起历史、摊开「协作」~~ 在目录里发了一句，回到正在说的那一条，停在新的那一轮。
           if (view.kind !== "live") {
             setView({ kind: "live" });
             land("land");
@@ -2016,7 +2087,7 @@ function CollabTab({
          * 让 agent 按新原文重出 / 预览这几个动作在这张卡上一个都不能少，它们没有第二
          * 个入口了。
          */
-        renderProposedItem={(itemId) => <ChangeListTab onlyItemId={itemId} />}
+        renderProposedItem={(itemId) => <ChangeListTab onlyItemId={itemId} threadId={threadId} />}
       />
       }
     />
@@ -2033,6 +2104,15 @@ function CollabTab({
 }
 
 type ChangeListTabProps = {
+  /**
+   * 这张卡读哪一条对话的清单（`listChangeSets(threadId)` 按对话拉）。`null` = 还没有对话可读。
+   *
+   * ~~这一格自己从会话上读那枚钉子~~ —— ⑤-3d 起钉子只说「哪一条**已经建起来**」，而卡是
+   * `CollabTab` 画出来的、跟着**那一格正在跑的那一条**（建起来的、或者还没建的那一枚）。两边各读
+   * 各的就会分叉：还没建的那条对话里钉子是 `null`，卡会当「没有清单」，而屏幕上它明明贴在一轮
+   * 对话下面。**改成由上面递下来**，「卡和对话跑同一条」从此是字面成立的，不是两处各算一遍。
+   */
+  threadId: string | null;
   /**
    * 只画清单上这一条。**必填**。
    *
@@ -2072,15 +2152,14 @@ type ChangeListTabProps = {
  *   是作者站的，两者对不上是一个要说出口的落差，由 `timePoint` 交给面板去说，
  *   **不在这里把两者混成一份**。
  */
-function ChangeListTab({ onlyItemId }: ChangeListTabProps) {
+function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
   const session = useSession();
   const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
-  // 页边提议卡读的是**正在说的那一条**的清单（`listChangeSets(threadId)` 按对话拉）：
-  // 和对话那一格读同一枚钉子，不各自从焦点算。旧对话里没处理的提议不在这里——作者接受
-  // 了这笔代价，由历史那一行上的小红点补。
-  const threadId = session.threadPin?.threadId ?? null;
+  // 页边提议卡读的是**正在说的那一条**的清单：由画它的那一格（`CollabTab`）递下来，不各自从焦点
+  // 算、~~也不各自去会话上读那枚钉子~~（⑤-3d，理由写在那个 prop 上）。旧对话里没处理的提议不在
+  // 这里——作者接受了这笔代价，由历史那一行上的小红点补。
   const planWork = session.planWork;
   const drafts = session.drafts;
 

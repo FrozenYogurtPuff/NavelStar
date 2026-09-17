@@ -348,15 +348,20 @@ export function storedThreadWithProposals(itemIds: readonly string[]) {
  * （清单、提议卡、送出的那一份、字数……）渲染完先叫一声这个，等于作者打开页面之后自己点了一下回到
  * 当前那条对话；那些判据一个字都不用改。
  *
- * **点的是屏幕上真有的按钮，产品这一侧没有为测试开任何口子。** 两条路到的是同一处
- * （`CollabTab` 的 `onBackToLive`）：
+ * **点的是屏幕上真有的按钮，产品这一侧没有为测试开任何口子。** 三条路，按屏幕上此刻有哪一颗挑：
  *
  * - 目录的数据还没读回来时，那一片底下就是「返回当前」（`CollabHistory` 的 `NotYet`——B8-3 给
- *   「目录读不回来作者出不去」留的那颗）。渲染完那一刻正是这个样子，所以平时走的是它；
- * - 数据已经读回来了就点目录里标「当前」那一行（`aria-current`，`Directory` 给还没落库的那条空
- *   对话补的那一行）。
+ *   「目录读不回来作者出不去」留的那颗）。渲染完那一刻常常正是这个样子，所以平时走的是它；
+ * - 已经有一条**建起来**的对话、而它还不在服务端目录里时，点目录里标「当前」那一行（`aria-current`）；
+ * - ~~两处都不在就当场抛~~ —— ⑤-3d 起开页正是「两处都不在」：**一条对话都没建起来**（作者
+ *   2026-09-17：「这一个空对话就不应该出现。它的创建应该推迟到出现用户发问之后。」），所以既没有
+ *   「当前」那一行，也没有什么可返回的。这时点**目录抬头上**那颗「＋ 新对话」：它在目录上按得下去
+ *   （`newThreadBlocked` 看 `view`），按下去就是进到那条还没建的新对话——输入框、「上下文」卡都在。
  *
- * 两处都不在就**当场抛**：不抛的话「没进去」会被下游读成「进去了，只是里面什么都没有」。
+ * **那一颗要认准是目录抬头上的那个。** 正在说的那一条的抬头上也有一颗同名的（D68），已经在它上面
+ * 时点下去会把手上这条对话换掉。
+ *
+ * 三条都走不通就**当场抛**：不抛的话「没进去」会被下游读成「进去了，只是里面什么都没有」。
  */
 export function enterLiveThread(): void {
   const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
@@ -368,8 +373,21 @@ export function enterLiveThread(): void {
   const current = sidebar.querySelector<HTMLElement>(
     '[data-collab-scroll="index"] button[aria-current="true"]',
   );
-  if (current === null) {
-    throw new Error("侧栏上既没有「返回当前」，目录里也没有标「当前」的那一行——进不去正在说的那一条");
+  if (current !== null) {
+    fireEvent.click(current);
+    return;
   }
-  fireEvent.click(current);
+  // 眼前是不是目录（三个筛选是它抬头上的，`expectLive` 反过来认的也是这一个）。
+  if (within(sidebar).queryByRole("group", { name: "筛选" }) === null) {
+    throw new Error("侧栏上既不是目录，也没有「返回当前」——进不去正在说的那一条");
+  }
+  const fresh = within(sidebar)
+    .getAllByRole("button", { name: "＋ 新对话" })
+    .find((button) => button.closest('[data-collab-view="live"]') === null);
+  if (fresh === undefined || (fresh as HTMLButtonElement).disabled) {
+    throw new Error(
+      "目录里没有标「当前」的那一行，目录抬头上的「＋ 新对话」也按不下去——进不去正在说的那一条",
+    );
+  }
+  fireEvent.click(fresh);
 }

@@ -631,6 +631,10 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     await waitFor(() => expect(composer()).toBeInTheDocument());
     // ⑤-3c：开页停在目录——这一条问的是「卡跟着正在说的那一条藏 / 现」，先进去。
     enterLiveThread();
+    // ⑤-3d：**先说一句**，这条对话才建得起来。回来那一下点的是目录里标「当前」那一行，而那一行只认
+    // 建起来的那一条（作者 2026-09-17：对话在作者发出第一句时才建）。这一步不改这一条问的事——卡藏
+    // 没藏、回来还在不在，和它属于哪一条对话无关。
+    await ask("先说一句，这条对话才建得起来。");
     // ~~「正在参考」折起来照旧卸掉~~——B8-4 起侧栏里没有「正在参考」那一段了（D64），它是正在说的那一条最后那张卡。
     expect(within(sidebar()).queryByRole("button", { name: /^正在参考/ })).toBeNull();
     const card = within(live()).getByRole("region", { name: "上下文" });

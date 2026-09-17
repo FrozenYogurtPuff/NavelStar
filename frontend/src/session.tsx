@@ -235,11 +235,32 @@ export type Session = {
    * 此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」；2026-09-16 ⑤ 起
    * 对话不再属于任何章，这枚钉子也就**不带章**了）。
    *
-   * 住在这一层的理由写在 `agent/activeThread.ts` 头上。`null` = 一次都还没钉（刚开页，正在
-   * 去目录里认）；读的人直接取 `threadPin?.threadId ?? null`。**换章不动它**——接着哪一条
-   * 在发问那一刻判（`agent/continuation.ts`）。
+   * 住在这一层的理由写在 `agent/activeThread.ts` 头上。读的人直接取
+   * `threadPin?.threadId ?? null`。**换章不动它**——接着哪一条在发问那一刻判
+   * （`agent/continuation.ts`）。
+   *
+   * ~~`null` = 一次都还没钉（刚开页，正在去目录里认）。~~ **2026-09-17（⑤-3d）起
+   * `null` 有了确切含义：眼下没有一条已经建起来的对话。** 作者：「这一个空对话就不应该
+   * 出现。它的创建应该推迟到出现用户发问之后。」所以开页、点「＋ 新对话」都**不钉**；
+   * 钉上的那一刻就是作者的第一句真的发出去的那一刻。屏幕上那条还没建的新对话跑在
+   * `CollabTab` 手里一枚**不进会话**的临时 id 上（见那边）。
    */
   threadPin: ThreadPin | null;
+  /**
+   * **还没建起来**的那条新对话（⑤-3d）。`null` = 连 id 都还没铸出来（挂载那一帧）。
+   *
+   * 和 `threadPin` 是**两件事**，不是同一件事的两半：钉子说「哪一条已经建起来」，这一枚说
+   * 「作者眼下这条还没建的新对话叫什么」。协作那一格跑的是 `threadPin ?? draftThread`——合起来
+   * 只在那一行（`CollabTab`），别处不许再合第二次。
+   *
+   * **为什么住在会话上而不是协作那一格自己手里。** 它得活过换页：作者在故事计划页的一条新对话里
+   * 点「让 agent 按新原文重出」，`askAgainAt` 会 `setSurface("write")`，而换页是把整页卸掉换上另
+   * 一页（`Workbench` 那个三元）——`pendingAsk` 带着「这句话是对着哪条对话拟的」过去，收话那一头
+   * 要还认得它。放在 `CollabTab` 的 state 里就是换页那一下重铸一枚新 id，那句话从此对不上任何人，
+   * 一条请求都不会出去（`VariantAWrite.test.tsx`「在计划页上点『让 agent 按新原文重出』，那句话跨
+   * 过一次换页进了对话」抓到的就是这个）。
+   */
+  draftThread: ThreadPin | null;
   /**
    * 「把『协作』那一段摊开」的请求次数，只增不减。`VariantAWrite` 的 `useCollabReveal`
    * 拿它当 `SidebarReveal` 的 token——`UnifiedSidebar` 那本 `answered` 账一个 token 只认
@@ -383,13 +404,32 @@ export type Session = {
    * 清掉——引用条三页都挂，而正文只在创作页上；创作页再照现成那条路把正文里的原生选区也清掉。
    */
   requestSelection: (kind: "dismiss" | "reveal") => void;
-  /** 作者点了「＋ 新对话」，或在目录里点了一行：从此说的是这一条（盖掉原来那一枚）。 */
-  pinThread: (pin: ThreadPin) => void;
   /**
-   * 打开一章时从目录里认出来的那一条：这一章**还没钉才钉**，钉了就不动——认的这一趟在
-   * 路上的时候作者要是已经点了「接着这条说」，晚到的这一份不许把它盖掉。
+   * 从此说的是这一条（盖掉原来那一枚）。两条路走它：目录里点了一行、接续规则判成「另起一条」
+   * （那一条当场就把话发出去了，所以它一钉上就是建起来的）。
+   *
+   * **给 `null` = 眼下没有建起来的对话**——作者点了「＋ 新对话」，进到一个还没建的新对话界面
+   * （⑤-3d）。这不是「清掉一个可有可无的缓存」：`threadPin` 有没有值**就是**「这条对话建没建
+   * 起来」，见它自己那一段。
+   *
+   * ~~作者点了「＋ 新对话」……从此说的是这一条~~：那时候点一下当场 mint 一条钉上，于是目录里
+   * 凭空多一行「当前无协作记录 · 0 轮」——正是作者 2026-09-17 要去掉的那一行。
+   */
+  pinThread: (pin: ThreadPin | null) => void;
+  /**
+   * **还没钉才钉**，钉了就不动。
+   *
+   * ~~打开一章时从目录里认出来的那一条：认的这一趟在路上的时候作者要是已经点了「接着这条说」，
+   * 晚到的这一份不许把它盖掉。~~ 那条自动认的路 ⑤-3c 删了。**⑤-3d 起唯一的调用点是「作者的第一
+   * 句真的发出去了」那一刻**（`CollabTab` 的 `onComposerSend`）：那一下才是「这条对话建起来了」。
+   * 用「不盖」这一支而不是 `pinThread`：真发出去的那一句走的是同一个口子，而它在一条**已经建起来**
+   * 的对话里也会叫——那时候不许把钉子重写一遍。
    */
   pinThreadIfUnpinned: (pin: ThreadPin) => void;
+  /** 从此那条**还没建**的新对话是这一枚（盖掉原来那一枚）。见 `draftThread`。 */
+  setDraftThread: (pin: ThreadPin) => void;
+  /** 一枚都还没有才铸。开页那一下走它——StrictMode 下那个 effect 跑两遍，第二遍不许换一枚。 */
+  setDraftThreadIfAbsent: (pin: ThreadPin) => void;
   /**
    * 请「协作」那一段摊开一次。两条路走它：
    *
@@ -1190,14 +1230,22 @@ function SessionState({
   const [changeDecisionCount, setChangeDecisionCount] = useState(0);
   const [threadPin, setThreadPin] = useState<ThreadPin | null>(null);
   const [collabRevealToken, setCollabRevealToken] = useState(0);
-  // 这三个要身份稳定：`CollabTab` 开页 mint 那一条的 effect 把 `pinThreadIfUnpinned` 写在依赖里，
-  // 身份一换那个 effect 就重跑一遍（⑤-3c 之前重跑的是「读一趟目录认一条」，今天重跑会再 mint 一个
-  // id——两回都靠「已经钉了就不盖」兜着，但别让它白跑）。
-  const pinThread = useCallback((pin: ThreadPin) => setThreadPin(pin), []);
+  // 这几个要身份稳定：~~`CollabTab` 开页 mint 那一条的 effect 把 `pinThreadIfUnpinned` 写在依赖里~~
+  // ——开页那个 effect ⑤-3d 没了（开页不钉任何一条）。身份稳定照旧留着：这两个都从协作那一格的回调里
+  // 调，哪天有人把它写进某个依赖数组，稳定身份是那时候不出事的前提。
+  const pinThread = useCallback((pin: ThreadPin | null) => setThreadPin(pin), []);
   // 「一次都还没钉才钉」。~~比 `chapterId`：这一章还没钉才钉~~——钉子 2026-09-16 起不带章了。
-  // 已经钉了就不盖：认目录那一趟在路上的时候作者要是已经点了目录里某一行，晚到的不许把它顶掉。
+  // ⑤-3d：调它的是「第一句真的发出去了」那一刻。已经钉了就不盖——在一条已经建起来的对话里发话，
+  // 走的是同一个口子。
   const pinThreadIfUnpinned = useCallback(
     (pin: ThreadPin) => setThreadPin((held) => held ?? pin),
+    [],
+  );
+  // 还没建起来的那条新对话（⑤-3d）。住在这一层的理由写在 `draftThread` 那一段上：它得活过换页。
+  const [draftThread, setDraftThreadState] = useState<ThreadPin | null>(null);
+  const setDraftThread = useCallback((pin: ThreadPin) => setDraftThreadState(pin), []);
+  const setDraftThreadIfAbsent = useCallback(
+    (pin: ThreadPin) => setDraftThreadState((held) => held ?? pin),
     [],
   );
   const requestCollabReveal = useCallback(
@@ -4382,6 +4430,9 @@ function SessionState({
       requestSelection,
       pinThread,
       pinThreadIfUnpinned,
+      draftThread,
+      setDraftThread,
+      setDraftThreadIfAbsent,
       requestCollabReveal,
       setParagraph,
       setPlanPane,
@@ -4772,6 +4823,9 @@ function SessionState({
       collabRevealToken,
       selectionRequest,
       sentContext,
+      draftThread,
+      setDraftThread,
+      setDraftThreadIfAbsent,
       pinThread,
       pinThreadIfUnpinned,
       requestCollabReveal,

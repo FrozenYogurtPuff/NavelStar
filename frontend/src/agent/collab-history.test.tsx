@@ -587,8 +587,15 @@ describe("历史卷宗（B5）：只按时间 / 三个筛选", () => {
     // ~~没有章的那一条顶着「认不出钉在哪」~~——B9-3 之后「不属于任何章」是常态，不是认不出，那一行不写章名。
     expect(row(/世界观这边问一句/)).not.toHaveAccessibleName(expect.stringContaining("认不出钉在哪"));
 
-    // 回到正在说的那一条，再进目录：照旧是这三组。
-    fireEvent.click(currentRow());
+    /*
+      回到正在说的那一条，再进目录：照旧是这三组。
+
+      ~~点目录里标「当前」那一行~~ —— ⑤-3d 起走到这里时**一条对话都还没建起来**（作者 2026-09-17：
+      「这一个空对话就不应该出现。它的创建应该推迟到出现用户发问之后。」），目录里因此没有「当前」
+      那一行可点。改点屏幕上此刻真有的那一颗（`enterLiveThread` 按当下有哪一颗挑）；这一条问的还是
+      同一件事：离开目录再回来，分组不变。
+    */
+    enterLiveThread();
     expect(within(sidebar()).queryByRole("group", { name: "今天" })).toBeNull();
     await openHistory();
     expect(groupNames()).toEqual(["今天", "昨天", "更早"]);
@@ -742,7 +749,9 @@ describe("目录的位置（D60）", () => {
           newThread={{ blocked: false, onNew: () => {} }}
           directoryMemory={memory}
           onDirectoryMemory={setMemory}
-          currentThreadId="chapter:c1"
+          // 目录里真有这一行（`summaries()`），所以「还没落库就补一行」那一支走不到；这里给的是它
+          // 在目录里的那一份，不另编一个。
+          current={{ threadId: "chapter:c1", roundCount: 2, firstMessage: "入司这一场再紧一点。" }}
           filter={filter}
           onFilter={setFilter}
           lookupChapterName={(id) => names[id] ?? null}
@@ -936,7 +945,16 @@ describe("协作底栏 · 摊开历史也还在", () => {
     await openHistory();
 
     // B8-3 起这一句在正在说的那一条里有两处：抬头（第一句）和那一轮。两处都不许画。
-    for (const node of within(sidebar()).queryAllByText("这一章还缺什么？")) expectNotDrawn(node);
+    //
+    // **范围收到「正在说的那一条」那一片**（⑤-3d）：这一句现在在目录里**也有**一份——刚说上话的
+    // 那条对话还没落库，目录给它补的那一行写的就是第一句（作者 2026-09-17 要的正是「列表里这一行
+    // 显示的是第一句」）。拿整条侧栏去找，会把目录里那一行也当成「活脉络画出来了」。
+    // **这不是把判据放松**：紧接着反过来断它在目录里看得见，两句合起来比原来一句问得细。
+    const livePane = sidebar().querySelector<HTMLElement>('[data-collab-view="live"]');
+    if (livePane === null) throw new Error("正在说的那一条那一片不在");
+    for (const node of within(livePane).queryAllByText("这一章还缺什么？")) expectNotDrawn(node);
+    // 目录里补的那一行写着它，而且看得见。
+    expect(currentRow()).toHaveTextContent("这一章还缺什么？");
     // 历史自己是看得见的。
     expect(row(/入司这一场再紧一点/)).toBeVisible();
   });
@@ -1087,7 +1105,9 @@ describe("进出落点（§13.2）", () => {
     const first = indexPane();
     first.scrollTop = 80;
     fireEvent.scroll(first);
-    fireEvent.click(currentRow());
+    // ~~点目录里标「当前」那一行~~ —— 同上一处：⑤-3d 起这时一条对话都还没建起来，没有那一行。
+    // 离开目录用屏幕上此刻真有的那一颗；这一条量的是**目录自己的位置记没记住**，和用哪一颗离开无关。
+    enterLiveThread();
     expectLive();
 
     await openHistory();
@@ -1333,39 +1353,154 @@ describe("进出落点（§13.2）", () => {
     }
   });
 
-  it("「＋ 新对话」：停在顶上；目录里给这一条新的补一行「当前」，点它回来", async () => {
+  it("「＋ 新对话」：停在顶上", async () => {
     const pane = await liveAt500();
     fireEvent.click(within(sidebar()).getByRole("button", { name: "＋ 新对话" }));
     expect(pane.scrollTop).toBe(0);
-
-    await openHistory();
-    // 新的那一条一句还没说，服务端的目录里没有它：补一行「当前」（原型 D 的 `showNewRow`），不然回不来。
-    const current = currentRow();
-    expect(current).toHaveTextContent("当前无协作记录");
-    expect(row(/青绫纸这一段的浆色对不上/)).not.toHaveAttribute("aria-current");
-    fireEvent.click(current);
-    expectLive();
   });
 
-  it("重开之后：目录顶上就有那一行「当前」，点它进得去（⑤-3c）", async () => {
+  /*
+    ~~上面这一条后半截「目录里给这一条新的补一行『当前』，点它回来」~~、
+    ~~it「重开之后：目录顶上就有那一行『当前』，点它进得去（⑤-3c）」~~（连同它引的 §12.2 / §12.3
+    那段「保留，加强」的理由）—— **作者 2026-09-17 把它们守的那件事整个推翻了**。他看到开页之后
+    「历史」里多出那一行，问是不是启动时建了一条对话，然后定：
+
+    > 「这一个空对话就不应该出现。它的创建应该推迟到出现用户发问之后。在用户发问时，按照逻辑，
+    > 如果需要创建再进行创建。」
+
+    追问「＋ 新对话」是不是同一个原则，答「同意」。所以这两处**不是改判据，是判据反过来了**：
+    这两种时候目录里都**不该**有那一行。反向的守卫在下面「空对话（⑤-3d）」那一组，一条不落地
+    接走了它们原来守的东西（「回得去」由「＋ 新对话」在目录上按得下去接走，见那一组第 3、4 条）。
+
+    「停在顶上」那一半**原样留着**：那是 §13.2 落点表里的一行，作者没动它。
+  */
+});
+
+/**
+ * 空对话（⑤-3d）——**对话在作者发出第一句时才建**。
+ *
+ * 作者 2026-09-17 看到开页之后「历史」列表里「今天」底下多了一行「当前无协作记录 · 0 轮 · 当前 ·
+ * 刚刚」，问是不是启动时建了一条对话，然后定：
+ *
+ * > 「这一个空对话就不应该出现。它的创建应该推迟到出现用户发问之后。在用户发问时，按照逻辑，
+ * > 如果需要创建再进行创建。」
+ *
+ * 问「＋ 新对话」照不照同一个原则（点了只进一个还没建的新对话界面，列表里不多一行，发出第一句
+ * 才建），答：「同意。」
+ *
+ * **判据分两头**：列表那一头问屏幕（多没多出一行、那一行写的什么），发出去那一头问**真的出到线上
+ * 的那一份**（`x-agent-thread-id`）——「建了一条」和「发给了别处」在屏幕上长得一模一样。
+ */
+describe("空对话（⑤-3d）", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** 目录那一片里的行。抬头（三个筛选、「＋ 新对话」）不在这个滚动区里，所以这里数到的就是行。 */
+  const indexRows = () => [
+    ...sidebar().querySelectorAll<HTMLElement>('[data-collab-scroll="index"] button'),
+  ];
+  const currentRows = () =>
+    indexRows().filter((one) => one.getAttribute("aria-current") === "true");
+  /** 目录抬头上那颗「＋ 新对话」。正在说的那一条的抬头上还有一颗同名的（D68），别认错。 */
+  function newThreadInIndex() {
+    const found = within(sidebar())
+      .getAllByRole("button", { name: "＋ 新对话" })
+      .find((button) => button.closest('[data-collab-view="live"]') === null);
+    if (found === undefined) throw new Error("目录抬头上那颗「＋ 新对话」不在");
+    return found;
+  }
+
+  it("空对话 · 重开之后：列表里只有存下来的对话，没有「当前无协作记录」那一行", async () => {
+    const listed = summaries();
+    stubBackend(listed);
+    openWrite();
+    goToChapter("青绫纸");
+    await openHistory();
+
+    // 服务端给几条，列表里就是几条——一行都不多。
+    expect(indexRows()).toHaveLength(listed.length);
+    // 一行都不标「当前」：眼下没有建起来的对话。
+    expect(currentRows()).toHaveLength(0);
     /*
-      §12.2 / §12.3（「保留，加强」那一行）：这一行是作者从目录回到**开页 mint 的那条空对话**的
-      唯一入口——它不在服务端的目录里，而「＋ 新对话」在一句都还没说的时候按不下去
-      （`newThreadBlocked` 要 `roundCount > 0`）。不画这一行，作者就被关在目录里，得先点开一条
-      旧的才回得去。⑤-3c 之前只有「刚点过＋新对话」会走到这一支，现在每次重开页面都走到。
+      「当前无协作记录」只剩服务端那条真的一句没说过的（`chapter:c5`，`firstMessage` 是 `null`）——
+      那一行是**库里真有的一条**，不是客户端补的。
+
+      **范围必须收在目录这一片里**：正在说的那一条藏在 `hidden` 底下，它那一片也写着同一句话，
+      拿整条侧栏去数，这一条会恒绿。
     */
+    const empty = indexRows().filter((one) => (one.textContent ?? "").includes("当前无协作记录"));
+    expect(empty).toHaveLength(1);
+    expect(empty[0]).toBe(row(/火班/));
+  });
+
+  it("空对话 · 在列表上发第一句：这时才建；发出去的 id 不在目录任何一行；列表里这一行显示的是第一句", async () => {
+    const listed = summaries();
+    const sent = stubBackend(listed);
+    openWrite();
+    goToChapter("青绫纸");
+    await openHistory();
+
+    await ask("列表上问的第一句。");
+
+    // 真发出去了，而且落在一条**不在目录里**的新对话上（⑤ 规则一：在历史列表 = 不在任何具体对话）。
+    const runs = chatRuns(sent);
+    expect(runs).toHaveLength(1);
+    const opened = runs[0].headers["x-agent-thread-id"];
+    expect(listed.map((one) => one.threadId)).not.toContain(opened);
+    // 只断 id 不同不够：换了条对话但话没送到，也满足那一句。
+    expect(runs[0].body ?? "").toContain("列表上问的第一句。");
+    /*
+      **「发出去了、服务端还没存下」那一刻**：发完当场回到正在说的那一条（D69），目录这一片连同
+      它可能补的那一行一起卸掉——那一瞬间屏幕上根本没有列表，也就不可能出现 0 轮的空行。这一句
+      断的就是它（`onComposerSend` 里钉上和切视图是同一拍）。
+    */
+    expectLive();
+    expect(sidebar().querySelector('[data-collab-scroll="index"]')).toBeNull();
+    await waitFor(() => expect(within(live()).getByText("列表上问的第一句。")).toBeVisible());
+
+    // 回列表：这时才多出这一行，而且写的是**第一句**，不是「当前无协作记录 · 0 轮」。
+    await openHistory();
+    expect(indexRows()).toHaveLength(listed.length + 1);
+    const current = currentRow();
+    expect(current).toHaveTextContent("列表上问的第一句。");
+    expect(current).not.toHaveTextContent("当前无协作记录");
+    expect(current).toHaveTextContent("1 轮");
+  });
+
+  it("空对话 · 点「＋ 新对话」：进新对话界面，列表不多一行；不发就退回，列表原样", async () => {
     stubBackend();
     openWrite();
     goToChapter("青绫纸");
+    await openHistory();
+    const before = indexRows().map((one) => one.textContent);
 
-    const current = await waitFor(() => currentRow());
-    expect(current).toHaveTextContent("当前无协作记录");
-    // 服务端目录里原有的那几行一个都不是「当前」。
-    expect(row(/青绫纸这一段的浆色对不上/)).not.toHaveAttribute("aria-current");
+    fireEvent.click(newThreadInIndex());
 
-    fireEvent.click(current);
+    // 进到一个还没建的新对话：眼前是它，不是列表。
     expectLive();
-    await waitFor(() => expect(composer()).toBeInTheDocument());
+
+    // 什么都不发就退回列表：一行都没多，和进去之前一模一样，也没有哪一行标「当前」。
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "历史" }));
+    await waitFor(() => expect(row(/入司这一场再紧一点/)).toBeInTheDocument());
+    expect(indexRows().map((one) => one.textContent)).toEqual(before);
+    expect(currentRows()).toHaveLength(0);
+  });
+
+  it("空对话 · 新对话界面里：输入框在、「上下文」卡在", async () => {
+    // 作者要的第 3 条：点「＋ 新对话」进到的那个界面是空的，**但输入框在、「上下文」卡在**——
+    // 没有这两样，那个界面就只是一块什么都做不了的空白。
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    await openHistory();
+
+    fireEvent.click(newThreadInIndex());
+
+    expect(composer()).toBeVisible();
+    expect(within(live()).getByRole("region", { name: "上下文" })).toBeVisible();
+    // 在这个界面里再点一次「＋ 新对话」什么都不发生（作者原话）——它本来就是空的，按不下去。
+    expect(within(sidebar()).getByRole("button", { name: "＋ 新对话" })).toBeDisabled();
   });
 });
 
