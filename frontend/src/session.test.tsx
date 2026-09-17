@@ -1421,6 +1421,53 @@ describe("SessionProvider · 撤回：墓碑与复原", () => {
 });
 
 /**
+ * 往返期间把**冻结挡住的每一个入口**都按一遍（`session.tsx` 里 `isFrozen` / `beatFrozen` 挡的那十一条：正文、章纲、
+ * 节拍九条），交回按完之后本地那一章的样子。
+ *
+ * 先后有讲究：去掉冻结时每一条都会真的生效，所以挪顺序、改范围这些排在加节拍之前（拿的是一份完整的 id 组），删节拍排在
+ * 最后（前面几条要的节拍还在）。
+ */
+function pokeFrozenChapter(session: () => Session, chapterId: string) {
+  const chapter = () => session().planWork.chapters.find((one) => one.id === chapterId);
+  const text = chapter()?.text ?? "";
+  const beats = session().beatsByChapter[chapterId] ?? [];
+  const [first] = beats;
+  if (first === undefined) throw new Error(`fixture broken: ${chapterId} 没有节拍`);
+  const last = beats[beats.length - 1];
+  act(() => session().setDraftText(chapterId, `${text}往返期间打的字`));
+  act(() => session().setOutlineText("chapter", chapterId, "往返期间写的章纲"));
+  act(() => session().renameBeat(chapterId, first.id, "往返期间改的名"));
+  act(() => session().setBeatColor(first.id, "#000000"));
+  act(() => session().setBeatTailFollowing(first.id, !first.tailFollowing));
+  act(() => session().setBeatRange(first.id, null));
+  act(() => session().setBeatRanges([{ beatId: last.id, range: null }]));
+  act(() => session().reorderBeats(chapterId, beats.map((beat) => beat.id).reverse()));
+  let beatAdded: string | null = "not called";
+  act(() => {
+    beatAdded = session().addBeat(chapterId, "往返期间加的节拍");
+  });
+  act(() =>
+    session().insertBeat({
+      chapterId,
+      id: "01KFROZENINSERT0000000000A",
+      position: 0,
+      title: "往返期间插的节拍",
+      range: null,
+      color: "#64748b",
+      tailFollowing: false,
+    }),
+  );
+  act(() => session().deleteBeat(last.id));
+  return {
+    frozen: { ...session().frozenChapters },
+    draft: session().drafts[chapterId],
+    outline: chapter()?.outline,
+    beats: session().beatsByChapter[chapterId],
+    beatAdded,
+  };
+}
+
+/**
  * 拆章 / 拆节拍（提议卡 S7）：先冲正文保存再拆、往返期间冻结、回包落地、撤回落地。
  */
 describe("SessionProvider · 拆章 / 拆节拍", () => {
@@ -1434,8 +1481,9 @@ describe("SessionProvider · 拆章 / 拆节拍", () => {
 
   type Answer = { status: number; body: unknown };
   /**
-   * 拆分 / 复原结构回什么由参数定；`gate` 给了就压住拆分那一条的回包，直到测试放行（「请求在路上」那一段）。
-   * 复原删除那一条也接着（造钉的覆盖用）。其余一律 `{revision}`。
+   * 拆分 / 复原结构回什么由参数定；`gate` 给了就压住拆分那一条的回包，直到测试放行（「请求在路上」那一段）；
+   * `restoreGate` 同理压住复原结构那一条（撤回往返期间那一段）。复原删除那一条也接着（造钉的覆盖用）。其余一律
+   * `{revision}`。
    */
   function structureStub(answers: {
     split?: Answer;
@@ -1443,6 +1491,7 @@ describe("SessionProvider · 拆章 / 拆节拍", () => {
     restore?: Answer;
     restoreRemoved?: Answer;
     gate?: Promise<void>;
+    restoreGate?: Promise<void>;
   }) {
     const spy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
@@ -1455,6 +1504,7 @@ describe("SessionProvider · 拆章 / 拆节拍", () => {
         if (answers.gate !== undefined) await answers.gate;
         answer = answers.beatSplit;
       } else if (url.endsWith("/restore-structure") && answers.restore !== undefined) {
+        if (answers.restoreGate !== undefined) await answers.restoreGate;
         answer = answers.restore;
       } else if (url.endsWith("/restore-removed") && answers.restoreRemoved !== undefined) {
         answer = answers.restoreRemoved;
@@ -1749,6 +1799,138 @@ describe("SessionProvider · 拆章 / 拆节拍", () => {
     });
     expect(session().frozenChapters).toEqual({});
   });
+
+  it("拆章 · 撤回往返期间这一章冻结：打字不收、看得到「正在撤回…」；落地之后再打字，存进去的是复原回包那一份加上新字", async () => {
+    /*
+     * 5174 上：采纳「拆章」之后点「撤回」，服务端回话之前在「雨夜」（此刻是拆完的前半截）里打字——打不进去，抬头一行
+     * 「正在撤回…」；回话之后「雨夜」回到整章，再打字，包里「雨夜」存的是整章加新字，**不是拆完的前半截**（那样后半截
+     * 「火起。」就没了）。
+     *
+     * 撤回拆章同样是整章覆盖正文：往返期间打的那一笔排在复原后面发出去，把复原回来的整章冲回前半截。先断存出去的正文，
+     * 往返期间看到的东西记下来最后再断。
+     */
+    let release: () => void = () => {};
+    const restoreGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = structureStub({
+      split: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } },
+      restore: { status: 200, body: { revision: 6, restored: chapterBefore } },
+      restoreGate,
+    });
+    const session = liveHeld(book);
+    act(() => {
+      session().splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" }, () => {});
+    });
+    await waitFor(() => expect(session().planWork.chapters.some((one) => one.id === "sN")).toBe(true));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+
+    const outcomes: string[] = [];
+    act(() => session().restoreStructure("i1", chapterAfter, (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(traffic(spy).some((call) => call.url.endsWith("/restore-structure"))).toBe(true));
+    act(() => session().setDraftText("sA", `${LEFT}往返期间打的字`));
+    act(() => session().setDraftText("sN", `${RIGHT}往返期间打的字`));
+    act(() => session().setOutlineText("chapter", "sA", "往返期间写的章纲"));
+    let beatAdded: string | null = "not called";
+    act(() => {
+      beatAdded = session().addBeat("sA", "往返期间加的节拍");
+    });
+    const midway = {
+      frozen: { ...session().frozenChapters },
+      drafts: { sA: session().drafts["sA"], sN: session().drafts["sN"] },
+      outline: session().planWork.chapters.find((one) => one.id === "sA")?.outline,
+      beatAdded,
+    };
+    // 合并器里压着的那一笔（去掉冻结时才会有）到点发出去：多等过一轮防抖再放行。
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 350));
+    });
+    await act(async () => {
+      release();
+      await restoreGate;
+    });
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    const screenAfterLanding = session().drafts["sA"] ?? session().planWork.chapters.find((one) => one.id === "sA")?.text;
+    act(() => session().setDraftText("sA", `${SA_TEXT}新字`));
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+
+    // 包里「雨夜」存过的每一份都是整章开头：没有一份是拆完的前半截。
+    const puts = textPuts(spy, "sA").map((call) => (call.body as { text: string }).text);
+    expect(
+      puts.filter((text) => !text.startsWith(SA_TEXT)),
+      "撤回往返期间打的字，把拆完的前半截存回了复原的那一章",
+    ).toEqual([]);
+    expect(puts.at(-1)).toBe(`${SA_TEXT}新字`);
+    expect(screenAfterLanding).toBe(SA_TEXT);
+    // 往返期间：两章都冻着、提示在、字没收、章纲没收、节拍没加。
+    expect(midway).toEqual({
+      frozen: { sA: "正在撤回…", sN: "正在撤回…" },
+      drafts: { sA: undefined, sN: undefined },
+      outline: "",
+      beatAdded: null,
+    });
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("拆节拍 · 往返期间所在章冻结：正文、章纲、节拍九条改动一个都不收、一笔都不存出去；看得到「正在拆这个节拍…」", async () => {
+    /*
+     * 5174 上：点「应用」拆「两段一起」，服务端回话之前在「两段」里打字、改章纲、改节拍名 / 颜色 / 范围、挪节拍、加节拍、
+     * 删节拍——全都不响应，抬头一行「正在拆这个节拍…」；回话之后节拍栏是拆完那一份，网络面板里除了拆节拍那一条没有别的写。
+     *
+     * 不冻的话：往返期间改的节拍在本地先变了，落地时整组被回包覆盖，屏幕上看不出；可那几笔照样排在拆分后面发出去——
+     * 改名改到拆完的那一个上、删节拍删掉拆完的那一个。所以先断「存出去了什么」。
+     */
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = structureStub({
+      beatSplit: { status: 200, body: { revision: 5, before: beatBefore, after: beatAfter } },
+      gate,
+    });
+    const session = liveHeld(book);
+    const beatsBefore = session().beatsByChapter["sB"];
+    const landed: unknown[] = [];
+    act(() => {
+      session().splitBeat("bB1", { newBeatId: "bBn", offset: 5, newTitle: "二段" }, (change) => landed.push(change));
+    });
+    await waitFor(() =>
+      expect(traffic(spy).some((call) => call.method === "POST" && call.url === "/api/beats/bB1/split")).toBe(true),
+    );
+    const midway = pokeFrozenChapter(session, "sB");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 350));
+    });
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(landed).toHaveLength(1));
+    await waitFor(() => expect(session().saveStatus).not.toBe("saving"));
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).not.toBe("saving"));
+
+    const calls = traffic(spy);
+    const splitAt = calls.findIndex((call) => call.method === "POST" && call.url === "/api/beats/bB1/split");
+    expect(
+      calls
+        .slice(splitAt + 1)
+        .filter((call) => call.method !== "GET")
+        .map((call) => `${call.method} ${call.url}`),
+      "往返期间改的正文 / 章纲 / 节拍被存出去了",
+    ).toEqual([]);
+    expect(midway).toEqual({
+      frozen: { sB: "正在拆这个节拍…" },
+      draft: undefined,
+      outline: "",
+      beats: beatsBefore,
+      beatAdded: null,
+    });
+    expect(session().saveStatus).toBe("saved");
+    expect(session().frozenChapters).toEqual({});
+  });
 });
 
 /**
@@ -2033,6 +2215,61 @@ describe("SessionProvider · 合并章 / 合并节拍", () => {
       ...original,
       chapters: original.chapters.map((one) => ({ ...one, text: undefined })),
     });
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("合并节拍 · 往返期间所在章冻结：正文、章纲、节拍九条改动一个都不收、一笔都不存出去；看得到「正在合并这几个节拍…」", async () => {
+    /*
+     * 5174 上：点「应用」合并「信」「火」，服务端回话之前在「雨夜」里打字、改章纲、改节拍、挪节拍、加节拍、删节拍——全都不
+     * 响应，抬头一行「正在合并这几个节拍…」；回话之后节拍栏是合完那一份，网络面板里除了合并那一条没有别的写。
+     *
+     * 理由同拆节拍那一条：往返期间的节拍改动落地时被整组覆盖、屏幕上看不出，却照样排在合并后面发出去（删掉的恰是合完的
+     * 那一个、范围改到合完的那一个上）。先断「存出去了什么」。
+     */
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = mergeStub({ beats: { status: 200, body: { revision: 5, before: beatBefore, after: beatAfter } }, gate });
+    const session = liveHeld(book);
+    const beatsBefore = session().beatsByChapter["sA"];
+    const landed: unknown[] = [];
+    act(() => {
+      session().mergeBeats(MERGE_BEATS, (change) => landed.push(change));
+    });
+    await waitFor(() =>
+      expect(traffic(spy).some((call) => call.method === "POST" && call.url === "/api/beats/merge")).toBe(true),
+    );
+    const midway = pokeFrozenChapter(session, "sA");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 350));
+    });
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(landed).toHaveLength(1));
+    await waitFor(() => expect(session().saveStatus).not.toBe("saving"));
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).not.toBe("saving"));
+
+    const calls = traffic(spy);
+    const mergeAt = calls.findIndex((call) => call.method === "POST" && call.url === "/api/beats/merge");
+    expect(
+      calls
+        .slice(mergeAt + 1)
+        .filter((call) => call.method !== "GET")
+        .map((call) => `${call.method} ${call.url}`),
+      "往返期间改的正文 / 章纲 / 节拍被存出去了",
+    ).toEqual([]);
+    expect(midway).toEqual({
+      frozen: { sA: "正在合并这几个节拍…" },
+      draft: undefined,
+      outline: "",
+      beats: beatsBefore,
+      beatAdded: null,
+    });
+    expect(session().saveStatus).toBe("saved");
     expect(session().frozenChapters).toEqual({});
   });
 });
