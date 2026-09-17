@@ -1,4 +1,5 @@
 import type { ChangeItemView } from "./api/writes";
+import { BEAT_RANGE_UNSET, quoteBeatRange } from "./beatRangeQuote";
 import { planSiblings, timeSiblings } from "./model";
 import type {
   Chapter,
@@ -2676,23 +2677,23 @@ function overlapsBeats(
   });
 }
 
-/** 两头同为 `null` 的范围在卡上写什么（§3.3）。 */
-const BEAT_RANGE_UNSET = "还没定范围";
-
 /**
- * 「范围」那一行上屏的样子（§3.3，§9.1 第 2 条）：**不印数字**，拿范围去当前正文里切出前
- * 8 个字，写成「从「夜色沉下来」起」；还没定范围写 `BEAT_RANGE_UNSET`。
+ * 「范围」那一行上屏的样子（§3.3，§9.1 第 2 条）：**不印数字**，拿范围去当前正文里切出那一段，
+ * 交给 `quoteBeatRange` 引——`从「首 8 字」到「尾 8 字」`，不超过 16 个字整段引；还没定范围写
+ * `BEAT_RANGE_UNSET`。~~只引起点「从「前 8 字」起」~~（CONTROL 2026-09-17 改：一条只改末端的
+ * 提议两侧逐字一样，作者看不出动了什么）。
+ *
+ * **引法不在这里写**：「过程」里那两句摘要用的是同一个函数（`beatRangeQuote.ts` 头上写着为什么）。
  *
  * **切的是屏幕上那一份正文**（`WorkText.chapters`，含没落盘的草稿），和判「落不落得下」读的
  * 是同一份——卡上引的字和判定看的字不是同一份，作者会对着一句引文去找一段根本不是它的正文。
  *
- * 范围落不进现在的正文时（正文被删短了），切出来是什么就摆什么，可能是空的「从「」起」：
+ * 范围落不进现在的正文时（正文被删短了），切出来是什么就摆什么，可能是空的「「」」：
  * 那一条这时判的是「原文已变」，卡上这句话照实说「那个位置上现在没有字」，不另编一句。
  */
 function rangeFace(text: string | undefined, cells: RangeCells): string {
   if (cells.rangeStart === null || cells.rangeEnd === null) return BEAT_RANGE_UNSET;
-  const quoted = (text ?? "").slice(cells.rangeStart, cells.rangeEnd).slice(0, 8);
-  return `从「${quoted}」起`;
+  return quoteBeatRange((text ?? "").slice(cells.rangeStart, cells.rangeEnd));
 }
 
 /**
@@ -2814,9 +2815,11 @@ function beatAddSubject(
  *   守的主要是「正文被删短了」那一种：节拍自己的范围会跟着打字挪（`session.tsx` 的
  *   `setDraftText`），可提议里那两个数是提议那一刻算死的，不会跟着挪。
  *
- * **「范围」那一行前后两侧一律照摆，不走 `recordFaces` 那道「没变就滤掉」**：两侧摆的是
- * 「从「前 8 字」起」，而一条只改末端的提议（把下一段也收进来，最常见的一种）起点没动，两句话
- * 逐字相同——交给那道滤网，这一行会被当成「没变」整行滤掉，卡上一行字都没有。
+ * **「范围」那一行前后两侧一律照摆，不走 `recordFaces` 那道「没变就滤掉」**：那道网比的是
+ * 摆出来的字，而两段不同的范围引出来仍可能逐字相同（两段的开头与结尾恰好同字）——交给它，这一行
+ * 会被当成「没变」整行滤掉，卡上一行字都没有。~~两侧摆的是「从「前 8 字」起」，只改末端的提议
+ * 两句话必然逐字相同~~：CONTROL 2026-09-17 把引法改成首尾都引（`quoteBeatRange`）之后，那种
+ * 提议两侧已经不一样了，照摆的理由换成上面这一条。
  */
 function assessBeatRange(
   _target: Record<string, unknown>,

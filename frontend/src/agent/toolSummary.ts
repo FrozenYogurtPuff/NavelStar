@@ -20,6 +20,8 @@
  * 照样走 `null` 那一支。
  */
 
+import { BEAT_RANGE_UNSET, quoteBeatRange } from "../beatRangeQuote";
+
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
 export type LookupChapterName = (chapterId: string) => string | null;
 
@@ -218,7 +220,8 @@ export function toolSummary(
     case "propose_beat_range": {
       const id = requiredString(args, "beat_id");
       if (id === null) return null;
-      const range = typeof args.range_text === "string" ? `改为「${args.range_text.slice(0, 12)}」` : "清除范围";
+      // 引法与提议卡上「范围」那一行是**同一个函数**（`beatRangeQuote.ts`）；这里说的是动作，所以前面是「改为」。
+      const range = typeof args.range_text === "string" ? `改为${quoteBeatRange(args.range_text)}` : "清掉范围";
       const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
       return `提议改节拍范围 · ${beatName(id, lookupBeatTitle)} · ${range}${rationale}`;
     }
@@ -227,7 +230,7 @@ export function toolSummary(
       if (id === null) return null;
       const after = placementClause(args, "after_id", (x) => beatName(x, lookupBeatTitle), "排在最前", (t) => `排在「${t}」之后`);
       if (after === null) return null;
-      const range = typeof args.range_text === "string" ? `从「${args.range_text.slice(0, 8)}」起` : "暂不定范围";
+      const range = typeof args.range_text === "string" ? quoteBeatRange(args.range_text) : BEAT_RANGE_UNSET;
       return `提议新添节拍 · 在${chapterName(id, lookupChapterName)} · ${after} · ${range}`;
     }
     case "propose_chapter_move": {

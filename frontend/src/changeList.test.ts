@@ -3047,7 +3047,7 @@ describe("稿子那一族 · 新资料卡", () => {
 });
 
 describe("稿子那一族 · 新添节拍", () => {
-  it("新添节拍 · 五行前一侧全空，「范围」写成「从「前 8 字」起」，采纳交出的是 beatAdd", () => {
+  it("新添节拍 · 五行前一侧全空，「范围」引的是那一段文字，采纳交出的是 beatAdd", () => {
     // 做完之后 5174 上：卡上是「新添节拍 · 在青绫纸」，底下五行，左边一律「（无）」。
     const verdict = assess(addBeatItem(), beatWork());
 
@@ -3063,8 +3063,8 @@ describe("稿子那一族 · 新添节拍", () => {
     });
     expect(verdict.detail.after).toEqual({
       title: { label: "节拍名", value: "火光" },
-      // **不印数字**：[37,45] 在屏幕上那份正文里切出前 8 个字。
-      range: { label: "范围", value: "从「可火光已经亮了。」起" },
+      // **不印数字**：[37,45] 在屏幕上那份正文里切出来，只有 8 个字，整段引一次。
+      range: { label: "范围", value: "「可火光已经亮了。」" },
       // 「排在谁后面」在这一类里存的是**节拍 id**，翻成节拍名，不是章名。
       afterId: { label: "排在谁后面", value: "未拆的信" },
       color: { label: "颜色", value: "#64748b" },
@@ -3167,15 +3167,19 @@ describe("稿子那一族 · 新添节拍", () => {
 });
 
 describe("稿子那一族 · 改节拍范围", () => {
-  it("改节拍范围 · 「范围」一行旧 → 新，都是「从「前 8 字」起」；采纳交出的是 beatRange", () => {
-    // 5174 上：卡上是「改节拍范围 · 未拆的信」，一行「范围：从「信是用旧年的青绫」起 → 从「可火光已经亮了。」起」。
+  it("改节拍范围 · 「范围」一行旧 → 新，两侧都是引文；采纳交出的是 beatRange", () => {
+    // 5174 上：卡上是「改节拍范围 · 未拆的信」，一行
+    // 「范围：从「信是用旧年的青绫」到「在北衙内库里有。」 → 「可火光已经亮了。」」。
     const verdict = assess(rangeBeatItem(), beatWork());
 
     expect(verdict.outcome).toBe("ready");
     if (verdict.outcome !== "ready") return;
     if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
-    expect(verdict.detail.before).toEqual({ range: { label: "范围", value: "从「信是用旧年的青绫」起" } });
-    expect(verdict.detail.after).toEqual({ range: { label: "范围", value: "从「可火光已经亮了。」起" } });
+    // [11,35] 24 个字：首尾各引 8 个；[37,45] 8 个字：整段引一次。
+    expect(verdict.detail.before).toEqual({
+      range: { label: "范围", value: "从「信是用旧年的青绫」到「在北衙内库里有。」" },
+    });
+    expect(verdict.detail.after).toEqual({ range: { label: "范围", value: "「可火光已经亮了。」" } });
     expect(verdict.apply).toEqual({ to: "beatRange", beatId: "b5", rangeStart: 37, rangeEnd: 45 });
   });
 
@@ -3192,17 +3196,22 @@ describe("稿子那一族 · 改节拍范围", () => {
     expect(verdict.apply).toEqual({ to: "beatRange", beatId: "b5", rangeStart: null, rangeEnd: null });
   });
 
-  it("改节拍范围 · 只改末端：两侧那句话逐字一样，这一行照摆，不当成「没变」滤掉", () => {
-    // 把第三段也收进「未拆的信」——起点没动，两侧都是「从「信是用旧年的青绫」起」。交给
-    // 「没变就滤掉」那道网，这一行会整行消失，卡上一个字都没有。
+  it("改节拍范围 · 只改末端：两侧那一行不一样了", () => {
+    // 把第三段也收进「未拆的信」——起点没动。~~两侧都是「从「信是用旧年的青绫」起」~~：只引起点
+    // 的时候两侧逐字一样，作者看不出动了什么（CONTROL 2026-09-17 因此改成首尾都引）。现在
+    // 5174 上是「从「信是用旧年的青绫」到「在北衙内库里有。」 → 从「信是用旧年的青绫」到「可火光已经亮了。」」。
     const longer = rangeBeatItem({ payload: { beatId: "b5", rangeStart: 11, rangeEnd: 45 } });
     const verdict = assess(longer, beatWork());
 
     expect(verdict.outcome).toBe("ready");
     if (verdict.outcome !== "ready") return;
     if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
-    expect(verdict.detail.before).toEqual({ range: { label: "范围", value: "从「信是用旧年的青绫」起" } });
-    expect(verdict.detail.after).toEqual({ range: { label: "范围", value: "从「信是用旧年的青绫」起" } });
+    const before = verdict.detail.before["range"]?.value;
+    const after = verdict.detail.after["range"]?.value;
+    expect(before).toBe("从「信是用旧年的青绫」到「在北衙内库里有。」");
+    // 跨段那一处的空行折成一个空格，尾 8 字落在第三段里。
+    expect(after).toBe("从「信是用旧年的青绫」到「可火光已经亮了。」");
+    expect(before).not.toBe(after);
   });
 
   it("改节拍范围 · 节拍已经不在 → 目标已经找不到", () => {
@@ -3213,7 +3222,7 @@ describe("稿子那一族 · 改节拍范围", () => {
     if (gone.outcome !== "missing") return;
     if (gone.detail.of !== "structural") throw new Error("应当是字段那一族的 missing");
     // 节拍不在了，引文从提议那一刻它所在的那一章（`base.chapterId`）现在的正文里切。
-    expect(gone.detail.after).toEqual({ range: { label: "范围", value: "从「可火光已经亮了。」起" } });
+    expect(gone.detail.after).toEqual({ range: { label: "范围", value: "「可火光已经亮了。」" } });
   });
 
   it("改节拍范围 · 作者自己拖过范围 → 已经变过 · 范围", () => {
@@ -3225,7 +3234,10 @@ describe("稿子那一族 · 改节拍范围", () => {
     expect(moved.changedField).toBe("范围");
     // 「前」摆的是**现值**，不是提议那一刻的 base。
     if (moved.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
-    expect(moved.detail.before).toEqual({ range: { label: "范围", value: "从「信是用旧年的青绫」起" } });
+    // [11,30] 19 个字，首尾各引 8 个。
+    expect(moved.detail.before).toEqual({
+      range: { label: "范围", value: "从「信是用旧年的青绫」到「。这种纸只在北衙」" },
+    });
   });
 
   it("改节拍范围 · 正文被删短 → 原文已变", () => {
