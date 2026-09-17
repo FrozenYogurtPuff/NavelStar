@@ -100,6 +100,7 @@ import {
   type ChangePreview,
 } from "../agent/ChangeListPanel";
 import type { ChapterDeleteImpact } from "../api/writes";
+import { LiveCapsule } from "./LiveCapsule";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { CollabPaneSlot, useFocusComposer } from "./CollabDock";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
@@ -5012,6 +5013,13 @@ export function WriteSurface() {
             onClose={closeFind}
           />
         )}
+        {/*
+          live mode 那枚导航胶囊，摆在章抬头和正文之间。**自己占一行，不浮在上面**——
+          为什么不浮，写在 `LiveCapsule.tsx` 抬头里（顶栏和章抬头两处都没有空位，1024
+          档下浮起来会盖住「自动保存」）。live 没开、或者这一轮还没有可看的，它自己
+          `return null`，这一行连壳都不占。
+        */}
+        <LiveCapsule />
         {previewing ? (
           // 整块换掉，不是盖一层——理由写在 `PreviewManuscript` 抬头里（输入法、
           // 节拍色带、以及「增」的那些字根本不在当前正文里）。

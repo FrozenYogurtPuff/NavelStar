@@ -15,10 +15,24 @@ import { useSession } from "../session";
  *
  * ## 它摆在哪
  *
- * 和底部协作栏同一层（`CollabDock` 那个 `relative h-full` 的根），横向铺的也是同一列
- * ——左边让开结构树、右边让开侧栏，里面再 `mx-auto` 居中。两条浮层对齐同一列，切页、
- * 收起底栏都不会让它跳。外面那层 `pointer-events-none`，吃点击的只有白胶囊自己：正文
- * 最上面那几行不该因为它浮在上面就点不着。
+ * ## 它为什么不是一条浮层
+ *
+ * 作者说的是「navigation的胶囊toast」，头一版照着做了：和底部协作栏同一层
+ * （`CollabDock` 那个根）、同一列、绝对定位浮在上面。**在真 chromium 里看了一眼就
+ * 推翻了**，两次都压着东西：
+ *
+ * - `top-0` 压在顶栏上，正好盖住「创作 / 故事计划 / 世界观」那三颗；
+ * - 落到顶栏底下（`top-[69px]`）之后，1440 档下它停在章抬头那一行的空白处，看着挺好；
+ *   **1024 档下那一行没有空位**——面包屑在左、「自动保存 · 本章历史」在右，中间那点
+ *   距离不够 264px，胶囊把「自动保存」整个盖住了（截图与逐元素量的结果见交付记录）。
+ *
+ * 所以改成**在正文上方自己占一行**，摆在章抬头和正文之间。这样「挡不挡正文」不再是
+ * 一个要靠量才知道的问题：它根本不叠在任何东西上面，窄到多少都一样。代价是 live 亮着
+ * 的时候正文往下让 40 来个像素——只在亮着的时候让，退出就还回去。
+ *
+ * 底栏那一条能浮得住是因为它下面**本来就是空的**（各滚动区自己留了 `--collab-dock-space`
+ * 那么高的余量）；顶上没有这样一段余量，硬浮就是盖字。要真做成浮的，得先给三页顶部
+ * 各留一段余量——那是 L4 起胶囊上另外两页时一起算的账，不在这一单里。
  *
  * ## 退出是两件不同的事
  *
@@ -33,36 +47,34 @@ export function LiveCapsule() {
   if (!session.liveEnabled || nav === null) return null;
 
   return (
-    <div className="pointer-events-none absolute left-[232px] right-[316px] top-0 z-30">
-      <div className="mx-auto flex max-w-[760px] justify-center px-14 pt-3">
-        <div
-          data-live-capsule=""
-          role="group"
-          aria-label="live mode 导航"
-          className="pointer-events-auto flex items-center gap-1 rounded-full border border-[#e2d9cd] bg-white/95 px-2 py-1 text-[13px] text-[#6b6157] shadow-[0_10px_28px_rgba(73,58,43,0.18)] backdrop-blur"
-        >
-          <span className="px-2 tabular-nums text-[#4d4540]">
-            {/*
-              没有正在看的那一处时（作者走开了、或者手上这一条刚处理完）`at` 是 0：
-              这时候说「第 0 / 3 处」是句读不通的话，只报总数。
-            */}
-            {nav.at === 0 ? `共 ${nav.total} 处` : `第 ${nav.at} / ${nav.total} 处`}
+    <div className="flex shrink-0 justify-center px-10 pb-2 pt-3">
+      <div
+        data-live-capsule=""
+        role="group"
+        aria-label="live mode 导航"
+        className="flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#e2d9cd] bg-white px-2 py-1 text-[13px] text-[#6b6157] shadow-[0_6px_18px_rgba(73,58,43,0.12)]"
+      >
+        <span className="px-2 tabular-nums text-[#4d4540]">
+          {/*
+            没有正在看的那一处时（作者走开了、或者手上这一条刚处理完）`at` 是 0：
+            这时候说「第 0 / 3 处」是句读不通的话，只报总数。
+          */}
+          {nav.at === 0 ? `共 ${nav.total} 处` : `第 ${nav.at} / ${nav.total} 处`}
+        </span>
+        <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />
+        <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
+        {nav.unseen > 0 && (
+          <span className="shrink-0 px-2 text-[12px] text-[#a0958a]">
+            还有 {nav.unseen} 处没看
           </span>
-          <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />
-          <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
-          {nav.unseen > 0 && (
-            <span className="px-2 text-[12px] text-[#a0958a]">
-              还有 {nav.unseen} 处没看
-            </span>
-          )}
-          <button
-            type="button"
-            onClick={session.liveExit}
-            className="ml-1 rounded-full bg-[#f2eee8] px-3 py-1 text-[12px] text-[#5a5149] transition-colors hover:bg-[#e8e1d9]"
-          >
-            退出 live mode
-          </button>
-        </div>
+        )}
+        <button
+          type="button"
+          onClick={session.liveExit}
+          className="ml-1 shrink-0 rounded-full bg-[#f2eee8] px-3 py-1 text-[12px] text-[#5a5149] transition-colors hover:bg-[#e8e1d9]"
+        >
+          退出 live mode
+        </button>
       </div>
     </div>
   );
