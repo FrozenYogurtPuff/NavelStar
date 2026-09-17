@@ -30,12 +30,18 @@ import {
   parseApplication,
   proposedText,
   recordCardTitle,
+  STRUCTURE_ROWS,
+  type StructureDetail,
+  type StructureLine,
+  type StructureUnit,
+  structureWindow,
   type TombstoneRead,
   type UndoApply,
   type UndoWork,
   withProposedText,
   type WorkText,
 } from "../changeList";
+import type { Structure } from "../manuscriptStructure";
 import { TextChange, type TextPreview } from "./changeText";
 import { useFoldAnchor } from "./foldAnchor";
 import { Chevron } from "../ui";
@@ -90,6 +96,11 @@ export type ApplyEcho = {
   created?: (id: string) => void;
   tombstone?: (tombstoneId: string | null) => void;
   restored?: (outcome: "restored" | "modified") => void;
+  /**
+   * 拆 / 合那几类落地之后的回包（`{before, after}`，后端从库里回读的两份结构）。采纳记录原样抄它（`applicationOf` 的
+   * `receipt.structure`），不自己拼。
+   */
+  structure?: (change: { before: Structure; after: Structure }) => void;
 };
 
 export type ChangeListPanelProps = {
@@ -314,6 +325,103 @@ function FieldRows({ before, after }: { before: Fields | null; after: Fields }) 
   );
 }
 
+/** 收着时栏底那一截的渐隐（同 `changeText.tsx` 长改动那一格）。 */
+const STRUCTURE_FADE = "linear-gradient(to bottom, black 70%, transparent)";
+
+/**
+ * 拆 / 合那几类卡上的一栏（`design-proposal-cards.md` §4）：标题（「现在」「改完之后」）+ 一列章 / 节拍，变了的那几行
+ * 底色轻标。收着的时候只露 `structureWindow` 给的那一窗——**以变了的那几行为中心**（CONTROL 2026-09-17 改了设计稿
+ * 字面的「露前 8 行」），窗外前后各一行「前面还有 N 章 / 后面还有 N 章」；后面还有的时候窗底渐隐。裁切一律
+ * `overflow: clip`（D37）。
+ */
+function StructureColumn({
+  label,
+  lines,
+  unit,
+  full,
+}: {
+  label: string;
+  lines: readonly StructureLine[];
+  unit: StructureUnit;
+  full: boolean;
+}) {
+  const { start, end } = full ? { start: 0, end: lines.length } : structureWindow(lines);
+  const hiddenAfter = lines.length - end;
+  return (
+    <section aria-label={label} className="min-w-0">
+      <h4 className="text-[12px] text-[#8b8177]">{label}</h4>
+      {start > 0 && (
+        <p className="text-[12px] leading-6 text-[#a79b8d]">
+          前面还有 {start} {unit}
+        </p>
+      )}
+      <ol
+        className="mt-0.5 space-y-0.5"
+        style={
+          hiddenAfter > 0 ? { overflow: "clip", WebkitMaskImage: STRUCTURE_FADE, maskImage: STRUCTURE_FADE } : undefined
+        }
+      >
+        {lines.slice(start, end).map((line) => (
+          <li
+            key={line.id}
+            data-changed={line.changed ? "true" : undefined}
+            className={`flex min-w-0 flex-wrap items-baseline gap-x-1.5 rounded px-1.5 text-[14px] leading-7 ${
+              line.changed ? "bg-[#f3ecdf] text-[#4a4038]" : "text-[#5a5149]"
+            }`}
+          >
+            <span className="min-w-0 font-serif">{line.name}</span>
+            {line.note !== "" && <span className="text-[12px] text-[#8b8177]">· {line.note}</span>}
+          </li>
+        ))}
+      </ol>
+      {hiddenAfter > 0 && (
+        <p className="text-[12px] leading-6 text-[#a79b8d]">
+          后面还有 {hiddenAfter} {unit}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 拆 / 合那几类的「前→后」：**一张卡摆完整前后结构**。上下两栏；`before` 为 `null` 是「目标已经找不到」那一档，只摆
+ * 「改完之后」（同 `FieldRows` 的理由）。引用不逐条摆，受影响时一行小字。
+ */
+function StructureRows({
+  before,
+  after,
+  unit,
+  refsMoved,
+}: {
+  before: readonly StructureLine[] | null;
+  after: readonly StructureLine[];
+  unit: StructureUnit;
+  refsMoved: number;
+}) {
+  const [full, setFull] = useState(false);
+  // 哪一栏收得住就不给「展开全文」：两栏都不到一窗，收着和摊开是同一张卡。
+  const clipped = Math.max(before?.length ?? 0, after.length) > STRUCTURE_ROWS;
+  return (
+    <div className="space-y-2">
+      {before !== null && <StructureColumn label="现在" lines={before} unit={unit} full={full} />}
+      <StructureColumn label="改完之后" lines={after} unit={unit} full={full} />
+      {refsMoved > 0 && (
+        <p className="text-[12px] leading-5 text-[#81766d]">有 {refsMoved} 处对应正文跟着挪</p>
+      )}
+      {clipped && (
+        <button
+          type="button"
+          aria-expanded={full}
+          onClick={stopRow(() => setFull(!full))}
+          className="text-[12px] text-[#a0958a] underline underline-offset-2 hover:text-[#75695f]"
+        >
+          {full ? "收回" : "展开全文"}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /**
  * 一处改动的「前→后」，两族各按自己的样子摆。
  *
@@ -321,7 +429,8 @@ function FieldRows({ before, after }: { before: Fields | null; after: Fields }) 
  */
 type FacesView =
   | { of: "text"; before: string; after: string }
-  | { of: "structural"; before: Fields; after: Fields };
+  | { of: "structural"; before: Fields; after: Fields }
+  | StructureDetail;
 
 function Faces({
   view,
@@ -336,6 +445,9 @@ function Faces({
 }) {
   if (view.of === "text") {
     return <TextChange before={view.before} after={view.after} layoutKey={layoutKey} preview={preview} />;
+  }
+  if (view.of === "structure") {
+    return <StructureRows before={view.before} after={view.after} unit={view.unit} refsMoved={view.refsMoved} />;
   }
   return <FieldRows before={view.before} after={view.after} />;
 }
@@ -353,6 +465,13 @@ function facesFromDetail(detail: ChangeDetail): FacesView {
  * 和 `askAgainMessage` 同一个道理——只说一句「重提」，agent 会照它手上那份旧 `base`
  * 再提一模一样的东西。只是这一族要带的不是一段正文，是那几个字段现在的值。
  */
+/**
+ * 拆 / 合那几类「让 agent 按新原文重出」那句话：不带字段值——变的可能是正文、节拍、引用、同卷的章里任何一处，挑一格
+ * 摆出来反而误导 agent 只看那一格；它自己去读现在的结构。
+ */
+const ASK_AGAIN_STRUCTURE =
+  "这一条我已经改过了：你那条提议之后，这一章的正文或结构变了，按旧的结构切会切错地方。请照现在的样子重新提一次。";
+
 function askAgainFields(before: Fields): string {
   const lines = Object.values(before).map((field) => `${field.label}：${field.value ?? NO_VALUE}`);
   return `这一条我已经改过了，你那条提议按的是旧的。现在是：\n\n${lines.join("\n")}\n\n请照现在的样子重新提一次。`;
@@ -867,6 +986,13 @@ function Item({
                     <p className="font-serif text-[15px] leading-7 text-[#5a5149]">
                       {verdict.detail.proposed}
                     </p>
+                  ) : verdict.detail.of === "structure" ? (
+                    <StructureRows
+                      before={null}
+                      after={verdict.detail.after}
+                      unit={verdict.detail.unit}
+                      refsMoved={verdict.detail.refsMoved}
+                    />
                   ) : (
                     <FieldRows before={null} after={verdict.detail.after} />
                   ))}
@@ -942,14 +1068,22 @@ function Item({
             )}
             {verdict.outcome === "drifted" && (
               <>
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  onClick={stopRow(() => actions.adopt(item, verdict.apply))}
-                >
-                  仍然应用
-                </button>
+                {/*
+                  `apply` 为 `null` 就不摆「仍然应用」：拆章 / 拆节拍判出原文已变不给采纳（`design.md §6.1.8` 第 2 条，
+                  `ChangeVerdict` 的 `drifted` 那一支写着为什么）。「让 agent 按新原文重出」照旧有。
+                */}
+                {verdict.apply !== null && (
+                  <button
+                    type="button"
+                    className={BUTTON}
+                    disabled={busy}
+                    onClick={stopRow(() => {
+                      if (verdict.apply !== null) actions.adopt(item, verdict.apply);
+                    })}
+                  >
+                    仍然应用
+                  </button>
+                )}
                 <button
                   type="button"
                   className={BUTTON}
@@ -958,7 +1092,9 @@ function Item({
                     actions.askAgain(
                       verdict.detail.of === "text"
                         ? askAgainMessage(verdict.detail.current)
-                        : askAgainFields(verdict.detail.before),
+                        : verdict.detail.of === "structure"
+                          ? ASK_AGAIN_STRUCTURE
+                          : askAgainFields(verdict.detail.before),
                     ),
                   )}
                 >
@@ -1216,9 +1352,10 @@ type Echoed = {
   created: string | null;
   tombstone: string | null;
   restored: "restored" | "modified" | null;
+  structure: { before: Structure; after: Structure } | null;
 };
 
-const NO_ECHO: Echoed = { created: null, tombstone: null, restored: null };
+const NO_ECHO: Echoed = { created: null, tombstone: null, restored: null, structure: null };
 
 /**
  * 这一份 payload 送出去，会不会真的改到什么。
@@ -1570,6 +1707,9 @@ export function ChangeListPanel({
         tombstone: (tombstoneId) => {
           echoed.current.tombstone = tombstoneId;
         },
+        structure: (change) => {
+          echoed.current.structure = change;
+        },
       };
       // 写进作品这一步现在可能要问作者一句（收窄登场区间那道门）。作者按取消，
       // 作品一个字没动，采纳就该当场停下：不 flush、不记 `adopted`、条目留
@@ -1613,6 +1753,7 @@ export function ChangeListPanel({
     const application = applicationOf(awaiting.apply, awaiting.before, undoWork, {
       createdId: echoed.current.created,
       tombstoneId: echoed.current.tombstone,
+      structure: echoed.current.structure,
     });
     void (async () => {
       const patched = await setChangeItemStatus(awaiting.itemId, "adopted", application ?? undefined);
@@ -1764,7 +1905,8 @@ export function ChangeListPanel({
         return;
       }
 
-      const restoring = verdict.apply.to === "restoreRemoved";
+      // 复原删除与复原结构（拆 / 合的撤回）落定之后都要看后端判的是放回去了、还是「已经修改」。
+      const restoring = verdict.apply.to === "restoreRemoved" || verdict.apply.to === "restoreStructure";
       echoed.current = { ...NO_ECHO };
       const echo: ApplyEcho = restoring
         ? {
@@ -1910,9 +2052,12 @@ export function ChangeListPanel({
         if (one === undefined || one.status !== "pending") return;
         const verdict = assess(one, latest.current.work);
         if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") return;
+        // 不给采纳的那种 `drifted`（拆分两类）：停，同认不出。
+        const apply = verdict.apply;
+        if (apply === null) return;
         const ok = await new Promise<boolean>((resolve) => {
           landed.current = resolve;
-          latest.current.adopt(one, verdict.apply);
+          latest.current.adopt(one, apply);
         });
         if (!ok) return;
       }

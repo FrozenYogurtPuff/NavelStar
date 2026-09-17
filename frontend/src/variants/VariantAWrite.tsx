@@ -2344,6 +2344,9 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       material: materialNow,
       writingRule: writingRuleNow,
       volume: volumeNow,
+      // 拆 / 合那几类现算结构要的整份书稿（`manuscriptStructure.ts`）：章表与计划节点直接是 `planWork` 上的，
+      // 正文是上面那一份屏幕上的字。
+      manuscript: { chapters: planWork.chapters, chapterTexts: chapters, nodes: planWork.nodes },
     };
   }, [planWork, drafts]);
 
@@ -2649,6 +2652,11 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
           session.restoreRemoved(apply.itemId, (outcome) => echo.restored?.(outcome));
           return true;
         }
+        // 拆 / 合那几类的撤回（提议卡 S7）：交给 `restore-structure`，结局同样经 `echo.restored` 交回。
+        if (apply.to === "restoreStructure") {
+          session.restoreStructure(apply.itemId, apply.after, (outcome) => echo.restored?.(outcome));
+          return true;
+        }
 
         // 结构族那五条，走的还是 `session.*`——理由和上面三条一模一样。
         // **`afterId` → 槽号的换算只有 `model.ts` 的 `positionAfter` 一处**：
@@ -2900,6 +2908,26 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
             beatOrderFor(apply.chapterId, apply.beatId, apply.afterId),
           );
           return true;
+        }
+
+        /*
+         * 拆一章 / 拆一个节拍（提议卡 S7，§2 表第 5、11 行）。请求体是意图三格，id 用提议里铸好的那一个。先冲正文保存、
+         * 冻结、发、落地，全在会话那一层（`session.splitChapter` 头上）；回包经 `echo.structure` 交回，采纳记录原样抄。
+         * 本地已经没有这一章 / 这个节拍（判定之后刚被删）回 `false`：什么都没发，采纳当场停下。
+         */
+        if (apply.to === "chapterSplit") {
+          return session.splitChapter(
+            apply.chapterId,
+            { newChapterId: apply.newChapterId, offset: apply.offset, newTitle: apply.newTitle },
+            (change) => echo.structure?.(change),
+          );
+        }
+        if (apply.to === "beatSplit") {
+          return session.splitBeat(
+            apply.beatId,
+            { newBeatId: apply.newBeatId, offset: apply.offset, newTitle: apply.newTitle },
+            (change) => echo.structure?.(change),
+          );
         }
 
         // 关系那两条。
@@ -4865,11 +4893,27 @@ export function WriteSurface() {
             整章落地那一刻作者正好又在这一章上打过字（`session.tsx` 的 `landChapterRows`）：屏幕上留着的是作者那一份，
             包里是落地的那一份。不说出来，作者会以为屏幕上的就是包里的。和上面两支不互斥，所以单独一行。
           */}
+          {/*
+            拆 / 合（或它们的撤回）在路上：这一章冻结，正文只读、章纲与节拍改不动（`session.tsx` 的 `freezeChapters`）。
+            说一句，不然作者只看见打不进字。
+          */}
+          {session.frozenChapters[chapter.id] !== undefined && (
+            <div role="status" className={STATUS_ROW}>
+              <Glyph name="write" className="text-[#b87819]" />
+              <strong className="font-medium text-[#69543a]">{session.frozenChapters[chapter.id]}</strong>
+              <span>好了之前这一章先不能改。</span>
+            </div>
+          )}
+          {/*
+            ~~「要留的字先复制出来，重新打开这本书就是包里那一份」~~（提议卡 S7 改，CONTROL 2026-09-17）：正文存的是整章，
+            作者再敲一个字，屏幕上这一份就存进包里了，「重新打开就是包里那一份」在下一个字之后就不成立。只说此刻真的
+            成立的两件事：屏幕上是作者那一份；再打字存进去的是屏幕上这一份。
+          */}
           {session.heldDrafts[chapter.id] === true && (
             <div role="status" className={STATUS_ROW}>
               <Glyph name="write" className="text-[#b87819]" />
-              <strong className="font-medium text-[#69543a]">这一章刚被整章换过，你那时又打了字</strong>
-              <span>屏幕上是你打的那一份，和包里的不一样。要留的字先复制出来，重新打开这本书就是包里那一份。</span>
+              <strong className="font-medium text-[#69543a]">这一章在你打字时被整章换过</strong>
+              <span>屏幕上是你打的那一份；再打字，存进去的就是屏幕上这一份。</span>
             </div>
           )}
         </header>
@@ -4925,6 +4969,8 @@ export function WriteSurface() {
         ) : (
           <PlainTextManuscript
             chapterKey={chapter.id}
+            // 拆 / 合在路上：正文只读（会话那一层同样不收这一章的字，这里是让作者一眼看出来、光标也落不进去）。
+            readOnly={session.frozenChapters[chapter.id] !== undefined}
             // 这不是正文抬头（抬头在上面，号和名分两行画）——它一路传到
             // `PlainTextManuscript` 里那颗节拍范围浮标：「章名 · 节拍名 · N 段 · M
             // 字」，一句话，旁边没有号。所以用抬头那一行小字的同一份拼装。

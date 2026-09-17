@@ -377,7 +377,9 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 4. **application**：`{kind: "chapterSplit", chapterId: string, newChapterId: string, offset: integer（≥ 1）, newTitle: string, before: ChapterStructure, after: ChapterStructure}`。
 5. **variant_group**：按被拆的那一章，`{chapterId}`。
 6. **采纳**：
-   - 判：章不在 → missing；按 6.1.0 取出这一章现在的 `ChapterStructure`，≠ base → drifted（正文动过，同一个 offset 切出来的就不是作者看到的那一刀）；`newChapterId` 已存在 → missing。
+   - 判：章不在 → missing；按 6.1.0 取出这一章现在的 `ChapterStructure`，≠ base → drifted（正文动过，同一个 offset 切出来的就不是作者看到的那一刀）；~~`newChapterId` 已存在 → missing~~。
+     - **划掉那一条：不做**（提议卡 S7，2026-09-17，照 S3 / S4 的裁决）。理由同第 3 类 ⑥ 划线那一段：`missing` 在卡上说的是「目标已经找不到」，而这一条的目标是被拆的那一章、它还在；判定层再拦一道是第二份判定；真的闸在后端（拆分入口 `_new_id` 回 409 `duplicate_id`）。第 3 类 ⑥、`design-proposal-cards.md §2.1` 第 15 条、下面第 11 类 ⑥ 互相指着，要改一起改。
+     - **drifted 不给采纳**（6.1.8 第 2 条）：前端卡上不摆「仍然应用」（`changeList.ts` 的 `splitVerdict`，`ChangeVerdict.drifted.apply` 为 `null`）。
    - 写：先把这一章排队中的正文保存冲掉（写队列），再调 `POST /chapters/{chapter_id}/split`（6.1.4），回 `{revision, before, after}`。
    - 拼：四个意图字段抄 payload；`before` / `after` 原样抄回包，不自己拼。
 7. **撤回**：
@@ -499,7 +501,8 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 4. **application**：`{kind: "beatSplit", beatId: string, newBeatId: string, offset: integer, newTitle: string, before: BeatStructure, after: BeatStructure}`（照 chapterSplit 带 offset、newTitle）。
 5. **variant_group**：按被拆的那一个，`{beatId}`。
 6. **采纳**：
-   - 判：节拍不在 → missing；这一章现在的 `BeatStructure`（参与节拍 `[beatId]`）≠ base → drifted；`newBeatId` 已存在 → missing。
+   - 判：节拍不在 → missing；这一章现在的 `BeatStructure`（参与节拍 `[beatId]`）≠ base → drifted；~~`newBeatId` 已存在 → missing~~。
+     - **划掉那一条：不做**（提议卡 S7，2026-09-17），理由与上面第 5 类 ⑥ 一字不差（后端 `split_beat` 的 `_new_id` 回 409 `duplicate_id`）。drifted 同样不给采纳。
    - 写：先冲掉这一章的正文保存，再调 `POST /beats/{beat_id}/split` `{newBeatId, offset, newTitle}`；`before` / `after` 抄回包。
 7. **撤回**：restore-structure，同 5。
 

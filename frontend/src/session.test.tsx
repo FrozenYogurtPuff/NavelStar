@@ -13,6 +13,15 @@ import type {
 } from "./types";
 import { VariantA } from "./variants/VariantA";
 import { planSiblings, timeSiblings } from "./model";
+import { beatStructureNow, type BeatStructure, type ChapterStructure } from "./manuscriptStructure";
+import {
+  chapterStructureOf,
+  manuscriptOf,
+  plannedBeatSplit,
+  plannedChapterSplit,
+  SA_TEXT,
+  splitBook,
+} from "./structureSplit.testkit";
 
 function TimeNodeCount() {
   const session = useSession();
@@ -1400,5 +1409,336 @@ describe("SessionProvider · 撤回：墓碑与复原", () => {
     act(() => session().restoreRemoved("i1", (outcome) => outcomes.push(outcome)));
     await waitFor(() => expect(session().saveStatus).toBe("error"));
     expect(outcomes).toEqual([]);
+  });
+});
+
+/**
+ * 拆章 / 拆节拍（提议卡 S7）：先冲正文保存再拆、往返期间冻结、回包落地、撤回落地。
+ */
+describe("SessionProvider · 拆章 / 拆节拍", () => {
+  const book = splitBook();
+  const chapterBefore = chapterStructureOf(book, "sA");
+  const chapterAfter = plannedChapterSplit(chapterBefore, 11, "sN", "火起");
+  const beatBefore = beatStructureNow(manuscriptOf(book), "sB", ["bB1"]) as BeatStructure;
+  const beatAfter = plannedBeatSplit(beatBefore, "bB1", 5, "bBn", "二段");
+  const LEFT = SA_TEXT.slice(0, 11);
+  const RIGHT = SA_TEXT.slice(11);
+
+  type Answer = { status: number; body: unknown };
+  /**
+   * 拆分 / 复原结构回什么由参数定；`gate` 给了就压住拆分那一条的回包，直到测试放行（「请求在路上」那一段）。
+   * 复原删除那一条也接着（造钉的覆盖用）。其余一律 `{revision}`。
+   */
+  function structureStub(answers: {
+    split?: Answer;
+    beatSplit?: Answer;
+    restore?: Answer;
+    restoreRemoved?: Answer;
+    gate?: Promise<void>;
+  }) {
+    const spy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      let answer: Answer = { status: 200, body: { revision: 4 } };
+      if (method === "POST" && url.endsWith("/chapters/sA/split") && answers.split !== undefined) {
+        if (answers.gate !== undefined) await answers.gate;
+        answer = answers.split;
+      } else if (method === "POST" && url.endsWith("/beats/bB1/split") && answers.beatSplit !== undefined) {
+        if (answers.gate !== undefined) await answers.gate;
+        answer = answers.beatSplit;
+      } else if (url.endsWith("/restore-structure") && answers.restore !== undefined) {
+        answer = answers.restore;
+      } else if (url.endsWith("/restore-removed") && answers.restoreRemoved !== undefined) {
+        answer = answers.restoreRemoved;
+      }
+      return new Response(JSON.stringify(answer.body), {
+        status: answer.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  }
+
+  /** 卷 `vs` 那一组（数组先后）、各章的正文 / 章纲 / 钉 / 节拍，和 `n1` 上的引用——「落地之后长什么样」。 */
+  const shapeOf = (session: () => Session) => {
+    const plan = session().planWork;
+    return {
+      chapters: plan.chapters
+        .filter((one) => one.volumeId === "vs")
+        .map((one) => ({
+          id: one.id,
+          position: one.position,
+          title: one.title,
+          text: session().drafts[one.id] ?? one.text,
+          outline: one.outline,
+          timePointId: one.timePointId,
+          beats: [...one.beats].sort((a, b) => a.position - b.position),
+        })),
+      refs: plan.nodes.find((node) => node.id === "n1")?.textRefs,
+    };
+  };
+
+  const textPuts = (spy: ReturnType<typeof structureStub>, chapterId: string) =>
+    traffic(spy).filter((call) => call.method === "PUT" && call.url === `/api/chapters/${chapterId}/text`);
+
+  it("拆章 · 采纳：先冲正文保存，再走 POST /chapters/{id}/split，请求体逐字段对", async () => {
+    // 5174 上：在「雨夜」末尾补一个字、马上点「应用」拆章——网络面板里先是那一笔正文 PUT，再是拆章 POST。
+    // 顺序反过来，拆的是没有那个字的旧正文，那个字随后整章存回前半截。
+    const spy = structureStub({ split: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } } });
+    const session = liveHeld(book);
+    act(() => session().setDraftText("sA", `${SA_TEXT}补`));
+    let queued = false;
+    act(() => {
+      queued = session().splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" }, () => {});
+    });
+    expect(queued).toBe(true);
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    const calls = traffic(spy);
+    const textAt = calls.findIndex((call) => call.method === "PUT" && call.url === "/api/chapters/sA/text");
+    const splitAt = calls.findIndex((call) => call.method === "POST" && call.url === "/api/chapters/sA/split");
+    expect(textAt, "正文那一笔没发").toBeGreaterThan(-1);
+    expect(splitAt, "拆章没发").toBeGreaterThan(-1);
+    expect(textAt).toBeLessThan(splitAt);
+    expect(calls[textAt].body).toEqual({ text: `${SA_TEXT}补` });
+    expect(calls[splitAt].body).toEqual({ newChapterId: "sN", offset: 11, newTitle: "火起" });
+    // 本地已经没有这一章：什么都不发，回 false。
+    expect(session().splitChapter("nope", { newChapterId: "x", offset: 1, newTitle: "x" }, () => {})).toBe(false);
+  });
+
+  it("拆章 · 采纳后落地：新章出现在原章后面、节拍分到两章、引用挂对；钉的覆盖换成回包那一份", async () => {
+    /*
+     * 5174 上：拆完之后侧栏「拆章卷」是 雨夜 / 火起 / 两段 / 空章；雨夜节拍栏剩「雨」「信」，火起里是「火」；计划页那两处
+     * 指着「火」的对应正文跟着指到火起；两章钉的时刻都是包里那一个。
+     *
+     * 钉的覆盖：先让「雨夜」在本地有一笔钉的改动（撤回一次删时刻，把它钉到「结案前夜」`t5`）。回包里两章钉的是 `t4`
+     * ——故意和本地那一笔不一样（包在别处改过），不一样才看得出落地之后读的是哪一份。
+     */
+    const withPin = (structure: ChapterStructure): ChapterStructure => ({
+      ...structure,
+      chapters: structure.chapters.map((row) => ({ ...row, timePointId: "t4" })),
+    });
+    const landed: unknown[] = [];
+    structureStub({
+      split: { status: 200, body: { revision: 5, before: withPin(chapterBefore), after: withPin(chapterAfter) } },
+      restoreRemoved: {
+        status: 200,
+        body: {
+          revision: 3,
+          restored: {
+            timeNodes: [],
+            planNodes: [],
+            relations: [],
+            chapters: [],
+            beats: [],
+            textRefs: [],
+            snapshots: [],
+            timeLinks: [{ kind: "chapter", id: "sA", timePointId: "t5" }],
+            existence: [],
+          },
+        },
+      },
+    });
+    const session = liveHeld(book);
+    const outcomes: string[] = [];
+    act(() => session().restoreRemoved("i0", (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    expect(session().planWork.chapters.find((one) => one.id === "sA")?.timePointId).toBe("t5");
+
+    act(() => {
+      session().splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" }, (change) => landed.push(change));
+    });
+    await waitFor(() => expect(landed).toHaveLength(1));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(landed[0]).toEqual({ revision: 5, before: withPin(chapterBefore), after: withPin(chapterAfter) });
+
+    const shape = shapeOf(session);
+    const beat = (id: string) => book.chapters.flatMap((one) => one.beats).find((one) => one.id === id);
+    expect(shape.chapters).toEqual([
+      { id: "sA", position: 0, title: "雨夜", text: LEFT, outline: "", timePointId: "t4", beats: [beat("bA1"), beat("bA2")] },
+      {
+        id: "sN",
+        position: 1,
+        title: "火起",
+        text: RIGHT,
+        outline: "",
+        timePointId: "t4",
+        beats: [{ ...beat("bA3"), position: 0, range: { start: 0, end: 3 } }],
+      },
+      { id: "sB", position: 2, title: "两段", text: book.chapters.find((one) => one.id === "sB")?.text, outline: "", timePointId: null, beats: book.chapters.find((one) => one.id === "sB")?.beats },
+      { id: "sC", position: 3, title: "空章", text: "", outline: "", timePointId: null, beats: [] },
+    ]);
+    const refs = Object.fromEntries((shape.refs ?? []).map((ref) => [ref.id, [ref.from, ref.to]]));
+    expect(refs["rs1"]).toEqual([{ chapterId: "sB", beatId: null }, { chapterId: "sN", beatId: "bA3" }]);
+    expect(refs["rs2"]).toEqual([{ chapterId: "sA", beatId: "bA1" }, { chapterId: "sN", beatId: "bA3" }]);
+    expect(refs["rs3"]).toEqual([{ chapterId: "sB", beatId: "bB1" }, { chapterId: "sB", beatId: "bB1" }]);
+    // 字数前端自己按正文数（「雨夜。信到了。」7 个字、「火起。」3 个字）。
+    const counted = Object.fromEntries(session().planWork.chapters.map((one) => [one.id, one.wordCount]));
+    expect([counted["sA"], counted["sN"]]).toEqual([7, 3]);
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("拆章 · 往返期间这一章冻结：打字不收、看得到提示；落地之后再打字，存进去的是拆完的前半截", async () => {
+    /*
+     * 5174 上：点「应用」拆「雨夜」，服务端回话之前在正文里打字——打不进去，抬头一行「正在拆这一章…」；回话之后提示
+     * 消失，再打字，包里「雨夜」存的是拆完剩下的那半截加上新打的字，**不是整章旧正文**（那样后半截在「火起」里又有
+     * 一份）。
+     *
+     * 往返期间看到的东西先记下来、最后再断：去掉冻结时要先红在「整章旧正文被存回前半截」那一句上，不是先红在提示上。
+     */
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = structureStub({
+      split: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } },
+      gate,
+    });
+    const session = liveHeld(book);
+    act(() => {
+      session().splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" }, () => {});
+    });
+    await waitFor(() =>
+      expect(traffic(spy).some((call) => call.method === "POST" && call.url === "/api/chapters/sA/split")).toBe(true),
+    );
+    const typedMidway = `${SA_TEXT}往返期间打的字`;
+    act(() => session().setDraftText("sA", typedMidway));
+    act(() => session().setOutlineText("chapter", "sA", "往返期间写的章纲"));
+    let beatAdded: string | null = "not called";
+    act(() => {
+      beatAdded = session().addBeat("sA", "往返期间加的节拍");
+    });
+    const midway = {
+      frozen: { ...session().frozenChapters },
+      draft: session().drafts["sA"],
+      outline: session().planWork.chapters.find((one) => one.id === "sA")?.outline,
+      beatAdded,
+    };
+    // 合并器里压着的那一笔（去掉冻结时才会有）到点发出去：多等过一轮防抖再放行。
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 350));
+    });
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    act(() => session().setDraftText("sA", `${LEFT}新字`));
+    act(() => session().flushAllWrites());
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+
+    // 整章旧正文一次都没有被存回「雨夜」：包里「雨夜」存过的每一份都不含后半截。
+    const puts = textPuts(spy, "sA").map((call) => (call.body as { text: string }).text);
+    expect(puts.filter((text) => text.includes(RIGHT)), "整章旧正文被存回了拆完的前半截").toEqual([]);
+    expect(puts.at(-1)).toBe(`${LEFT}新字`);
+    // 往返期间：提示在、字没收、章纲没收、节拍没加。
+    expect(midway).toEqual({ frozen: { sA: "正在拆这一章…" }, draft: undefined, outline: "", beatAdded: null });
+    // 落定之后解冻。
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("拆章 · 撤回：走 restore-structure，restored 落地后等于采纳前；新章没了", async () => {
+    // 5174 上：采纳「拆章」再点「撤回」，侧栏「拆章卷」回到 雨夜 / 两段 / 空章，雨夜的正文、三个节拍、两处引用原样。
+    const spy = structureStub({
+      split: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } },
+      restore: { status: 200, body: { revision: 6, restored: chapterBefore } },
+    });
+    const session = liveHeld(book);
+    const before = shapeOf(session);
+    act(() => {
+      session().splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" }, () => {});
+    });
+    await waitFor(() => expect(session().planWork.chapters.some((one) => one.id === "sN")).toBe(true));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(shapeOf(session)).not.toEqual(before);
+
+    const outcomes: string[] = [];
+    act(() => session().restoreStructure("i1", chapterAfter, (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    expect(traffic(spy).find((call) => call.url.endsWith("/restore-structure"))).toMatchObject({
+      url: "/api/change-items/i1/restore-structure",
+      method: "POST",
+      body: undefined,
+    });
+    expect(shapeOf(session)).toEqual(before);
+    expect(session().planWork.chapters.some((one) => one.id === "sN")).toBe(false);
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("拆章 · 撤回回 409 already_modified：说「modified」，作品一处不动，解冻", async () => {
+    structureStub({
+      split: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } },
+      restore: { status: 409, body: { error: "already_modified", detail: ["chapter structure changed"] } },
+    });
+    const session = liveHeld(book);
+    act(() => {
+      session().splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" }, () => {});
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    const adopted = shapeOf(session);
+    const outcomes: string[] = [];
+    act(() => session().restoreStructure("i1", chapterAfter, (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["modified"]));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(shapeOf(session)).toEqual(adopted);
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("拆章 · 回包缺一组：不落地，挂保存失败，解冻", async () => {
+    // 5174 上：后端回包少了 textRefs，顶栏「未保存」，侧栏「拆章卷」还是三章，「雨夜」照样能打字。
+    const { textRefs: _dropped, ...broken } = chapterAfter;
+    structureStub({ split: { status: 200, body: { revision: 5, before: chapterBefore, after: broken } } });
+    const session = liveHeld(book);
+    const before = shapeOf(session);
+    const landed: unknown[] = [];
+    act(() => {
+      session().splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" }, (change) => landed.push(change));
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("error"));
+    expect(landed).toEqual([]);
+    expect(shapeOf(session)).toEqual(before);
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("拆节拍 · 采纳：先冲正文保存，再走 POST /beats/{id}/split；落地后节拍分成两个、引用挂对；撤回落地后等于采纳前", async () => {
+    // 5174 上：拆「两段一起」，节拍栏变成「两段一起」「二段」，第二段那一处对应正文跟着指到「二段」；撤回之后回到一个。
+    const spy = structureStub({
+      beatSplit: { status: 200, body: { revision: 5, before: beatBefore, after: beatAfter } },
+      restore: { status: 200, body: { revision: 6, restored: beatBefore } },
+    });
+    const session = liveHeld(book);
+    const before = shapeOf(session);
+    const sBText = book.chapters.find((one) => one.id === "sB")?.text ?? "";
+    act(() => session().setDraftText("sB", `${sBText}补`));
+    const landed: unknown[] = [];
+    act(() => {
+      session().splitBeat("bB1", { newBeatId: "bBn", offset: 5, newTitle: "二段" }, (change) => landed.push(change));
+    });
+    await waitFor(() => expect(landed).toHaveLength(1));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    const calls = traffic(spy);
+    const textAt = calls.findIndex((call) => call.method === "PUT" && call.url === "/api/chapters/sB/text");
+    const splitAt = calls.findIndex((call) => call.method === "POST" && call.url === "/api/beats/bB1/split");
+    expect([textAt > -1, splitAt > -1, textAt < splitAt]).toEqual([true, true, true]);
+    expect(calls[splitAt].body).toEqual({ newBeatId: "bBn", offset: 5, newTitle: "二段" });
+
+    const sB = session().planWork.chapters.find((one) => one.id === "sB");
+    expect(sB?.beats.map((one) => [one.id, one.position, one.range, one.tailFollowing])).toEqual([
+      ["bB1", 0, { start: 0, end: 5 }, false],
+      ["bBn", 1, { start: 5, end: 8 }, true],
+    ]);
+    const rs3 = shapeOf(session).refs?.find((ref) => ref.id === "rs3");
+    expect([rs3?.from, rs3?.to]).toEqual([{ chapterId: "sB", beatId: "bB1" }, { chapterId: "sB", beatId: "bBn" }]);
+
+    const outcomes: string[] = [];
+    act(() => session().restoreStructure("i1", beatAfter, (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    const restored = shapeOf(session);
+    // 正文那一笔是作者自己打的，撤回拆节拍不动正文；节拍、引用回到采纳前。
+    expect({ ...restored, chapters: restored.chapters.map((one) => ({ ...one, text: undefined })) }).toEqual({
+      ...before,
+      chapters: before.chapters.map((one) => ({ ...one, text: undefined })),
+    });
+    expect(session().frozenChapters).toEqual({});
   });
 });

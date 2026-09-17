@@ -1,5 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
+import { manuscriptCharacterCount } from "./manuscript";
+import { beatStructureNow, type ManuscriptNow } from "./manuscriptStructure";
+import {
+  chapterStructureOf,
+  manuscriptOf,
+  plannedBeatSplit,
+  plannedChapterSplit,
+  SA_TEXT,
+  splitBook,
+} from "./structureSplit.testkit";
+import type { Work } from "./types";
 import {
   applyAtOccurrence,
   assess,
@@ -8,6 +19,9 @@ import {
   mergeChange,
   proposedText,
   recordCardTitle,
+  STRUCTURE_ROWS,
+  structureWindow,
+  type StructureLine,
   transform,
   withProposedText,
   type BeatNow,
@@ -76,6 +90,8 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
     material: () => undefined,
     writingRule: () => undefined,
     volume: () => undefined,
+    // 拆 / 合那几类现算结构用的整份书稿。缺省是空的：一章都没有，现算出来就是 `null`（= 对不上）。
+    manuscript: { chapters: [], chapterTexts: {}, nodes: [] },
     ...overrides,
   };
 }
@@ -2800,6 +2816,88 @@ function removeBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView
   });
 }
 
+/* --------------------------------------------------------------------------
+ * 拆章 / 拆节拍（提议卡 S7）
+ * ------------------------------------------------------------------------ */
+
+/** `structureSplit.testkit.ts` 那本书：卷 `vs` 三章 `sA`「雨夜」/ `sB`「两段」/ `sC`「空章」。 */
+const splitBookNow = splitBook();
+
+/**
+ * 那本书的 `WorkText`：章与节拍两张查表照接线层（`VariantAWrite.tsx` 的 `chapterNow` / `beatNow`）的口径拼，
+ * `manuscript` 就是整份书稿。`manuscript` 可以另给——测「现在的结构变了」用。
+ */
+function splitWork(book: Work = splitBookNow, manuscript: ManuscriptNow = manuscriptOf(book)): WorkText {
+  return work({
+    chapters: { ...manuscript.chapterTexts },
+    chapter: (id) => {
+      const one = book.chapters.find((chapter) => chapter.id === id);
+      if (one === undefined) return undefined;
+      const siblings = book.chapters
+        .filter((chapter) => chapter.volumeId === one.volumeId)
+        .sort((a, b) => a.position - b.position)
+        .map((chapter) => chapter.id);
+      return chapterNow({
+        id: one.id,
+        title: one.title,
+        volumeId: one.volumeId,
+        siblings,
+        hasBeats: one.beats.length > 0,
+        beats: one.beats.map((beat) => beat.id),
+      });
+    },
+    beat: (id) => {
+      const holder = book.chapters.find((chapter) => chapter.beats.some((beat) => beat.id === id));
+      const one = holder?.beats.find((beat) => beat.id === id);
+      if (holder === undefined || one === undefined) return undefined;
+      return beatNow({
+        id: one.id,
+        chapterId: holder.id,
+        title: one.title,
+        rangeStart: one.range?.start ?? null,
+        rangeEnd: one.range?.end ?? null,
+        color: one.color,
+        tailFollowing: one.tailFollowing,
+        siblings: holder.beats.map((beat) => beat.id),
+      });
+    },
+    manuscript,
+  });
+}
+
+/** 一条「把雨夜从『火起。』那一段拆开」的提议：offset 11，新章 `sN`「火起」。base / preview 照后端那样给。 */
+function splitChapterItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  const before = chapterStructureOf(splitBookNow, "sA");
+  const after = plannedChapterSplit(before, 11, "sN", "火起");
+  return item({
+    id: "cs1",
+    variantGroup: "g-cs1",
+    kind: "chapter.split",
+    target: { chapterId: "sA" },
+    payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before, after } },
+    base: before,
+    ...overrides,
+  });
+}
+
+/** 一条「把『两段一起』从第二段拆开」的提议：offset 5，新节拍 `bBn`「二段」。 */
+function splitBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  const before = beatStructureNow(manuscriptOf(splitBookNow), "sB", ["bB1"]);
+  if (before === null) throw new Error("fixture broken: 现算不出 sB 的节拍结构");
+  const after = plannedBeatSplit(before, "bB1", 5, "bBn", "二段");
+  return item({
+    id: "bs1",
+    variantGroup: "g-bs1",
+    kind: "beat.split",
+    target: { beatId: "bB1" },
+    payload: { beatId: "bB1", newBeatId: "bBn", offset: 5, newTitle: "二段", preview: { before, after } },
+    base: before,
+    ...overrides,
+  });
+}
+
+const words = (text: string) => manuscriptCharacterCount(text, 0, text.length);
+
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
   "material.edit": { item: editMaterialItem(), work: materialWork() },
@@ -2812,6 +2910,8 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "beat.move": { item: moveBeatItem(), work: beatMoveWork() },
   "chapter.remove": { item: removeChapterItem(), work: chapterWork() },
   "beat.remove": { item: removeBeatItem(), work: beatWork() },
+  "chapter.split": { item: splitChapterItem(), work: splitWork() },
+  "beat.split": { item: splitBeatItem(), work: splitWork() },
 };
 
 /**
@@ -2820,7 +2920,7 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
  * 写成一份显式名单，而不是让那条守卫「跳过认不出来的」：跳过的话，一类接上了没接好、
  * 或者压根没接，那条守卫会安静地少查一类。**S8 做完这份名单必须是空的。**
  */
-const NOT_WIRED_YET = ["chapter.split", "chapter.merge", "beat.split", "beat.merge"];
+const NOT_WIRED_YET = ["chapter.merge", "beat.merge"];
 
 describe("稿子那一族 · 改章名", () => {
   it("改章名 · 卡上摆的是「名字：旧 → 新」，采纳交出的是 chapterRename", () => {
@@ -3621,6 +3721,142 @@ describe("稿子那一族 · 删节拍", () => {
   });
 });
 
+describe("稿子那一族 · 拆章", () => {
+  it("拆章 · 一张卡摆完整前后结构", () => {
+    /*
+     * 5174 上：卡上「拆章 · 雨夜」，底下两栏。「现在」：雨夜（10 字）· 3 个节拍 / 两段 / 空章，雨夜那一行底色轻标；
+     * 「改完之后」：雨夜（7 字）· 2 个节拍 / 火起（3 字）· 1 个节拍 / 两段 / 空章，前两行轻标；一行小字「有 2 处对应正文
+     * 跟着挪」。**整卷那一组都在**，不是只画变了的那一章——作者要看出新章落在谁和谁中间。
+     */
+    const verdict = assess(splitChapterItem(), splitWork());
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structure") throw new Error("应当是结构卡");
+    const face = (lines: StructureLine[]) => lines.map((line) => [line.id, line.name, line.note, line.changed]);
+    expect(face(verdict.detail.before)).toEqual([
+      ["sA", "雨夜", `（${words(SA_TEXT)} 字）· 3 个节拍`, true],
+      ["sB", "两段", "（6 字）· 1 个节拍", false],
+      ["sC", "空章", "（0 字）· 0 个节拍", false],
+    ]);
+    expect(face(verdict.detail.after)).toEqual([
+      ["sA", "雨夜", "（7 字）· 2 个节拍", true],
+      ["sN", "火起", "（3 字）· 1 个节拍", true],
+      ["sB", "两段", "（6 字）· 1 个节拍", false],
+      ["sC", "空章", "（0 字）· 0 个节拍", false],
+    ]);
+    expect(verdict.detail.unit).toBe("章");
+    // `rs1`、`rs2` 那一端指着「火」，「火」挪进新章，两处跟着挪；`rs3` 在「两段」里，不动。
+    expect(verdict.detail.refsMoved).toBe(2);
+    // 采纳交出的是意图四格，id 用提议里铸好的那一个。
+    expect(verdict.apply).toEqual({ to: "chapterSplit", chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起" });
+  });
+
+  it("拆章 · 被拆的章排在第 12 章：收着的卡上露出来的那一窗里有它", () => {
+    // 5174 上：一卷二十章，AI 要拆第 12 章。收着的卡上露 8 行，被拆的那一章和新章都在里面，窗上窗下各一行
+    // 「前面还有 N 章 / 后面还有 N 章」。照设计稿字面露前 8 行的话，卡上根本看不到它。
+    const lines: StructureLine[] = Array.from({ length: 20 }, (_, index) => ({
+      id: `c${index + 1}`,
+      name: `第${index + 1}章`,
+      note: "",
+      changed: index === 11 || index === 12,
+    }));
+    const { start, end } = structureWindow(lines);
+    expect(end - start).toBe(STRUCTURE_ROWS);
+    const shown = lines.slice(start, end).map((line) => line.id);
+    expect(shown).toContain("c12");
+    expect(shown).toContain("c13");
+    // 以变了的那两行为中心：前后各留三行。
+    expect([start, end]).toEqual([8, 16]);
+    // 不到一窗整组摊开；变了的排在最前 / 最后，窗顶到头 / 顶到尾；变了的比一窗还多，从第一处变的开始。
+    expect(structureWindow(lines.slice(0, 6))).toEqual({ start: 0, end: 6 });
+    expect(structureWindow(lines.map((line, index) => ({ ...line, changed: index === 0 })))).toEqual({ start: 0, end: 8 });
+    expect(structureWindow(lines.map((line, index) => ({ ...line, changed: index === 19 })))).toEqual({ start: 12, end: 20 });
+    expect(structureWindow(lines.map((line, index) => ({ ...line, changed: index >= 5 && index <= 15 })))).toEqual({
+      start: 5,
+      end: 13,
+    });
+  });
+
+  it("拆章 · 本地现算的结构和 base 对不上 → 原文已变，不给采纳", () => {
+    /*
+     * 5174 上：AI 提议之后作者在雨夜里补了一个字，卡上「原文已变」，**没有「仍然应用」**（只有「让 agent 按新原文重出」
+     * 和「放弃」）：后端拆分入口照提议那一刻的 offset 切，切在哪儿都不报错，拦得住的只有这一道。
+     */
+    const base = manuscriptOf(splitBookNow);
+    const typed = splitWork(splitBookNow, { ...base, chapterTexts: { ...base.chapterTexts, sA: `！${SA_TEXT}` } });
+    const drifted = assess(splitChapterItem(), typed);
+    expect(drifted).toMatchObject({ outcome: "drifted", changedField: null, apply: null });
+    // 两侧一起断：没动过是 ready（上面那条），动过一个字就不是。
+    expect(assess(splitChapterItem(), splitWork()).outcome).toBe("ready");
+    // base 里节拍的先后不同（形状照样合法）：同样对不上。
+    const item = splitChapterItem();
+    const reordered = { ...item.base, beats: [...(item.base["beats"] as unknown[])].reverse() };
+    expect(assess({ ...item, base: reordered }, splitWork())).toMatchObject({ outcome: "drifted", apply: null });
+  });
+
+  it("拆章 · 章已经不在 → 目标已经找不到，只摆「改完之后」", () => {
+    const book = { ...splitBookNow, chapters: splitBookNow.chapters.filter((one) => one.id !== "sA") };
+    const gone = assess(splitChapterItem(), splitWork(book));
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing" || gone.detail.of !== "structure") throw new Error("应当是结构卡");
+    expect(gone.detail.after.map((line) => line.id)).toEqual(["sA", "sN", "sB", "sC"]);
+  });
+
+  it("拆章 · payload / base 形状不对 → 我暂时不认识", () => {
+    const item = splitChapterItem();
+    const payload = item.payload as Record<string, unknown>;
+    const broken: Partial<ChangeItemView>[] = [
+      { payload: { ...payload, offset: 0 } },
+      { payload: { ...payload, offset: 1.5 } },
+      { payload: { ...payload, newChapterId: "" } },
+      { payload: { ...payload, preview: undefined } },
+      // base 里章那一行多一个 `wordCount`：那不是后端会存的形状。
+      {
+        base: {
+          ...item.base,
+          chapters: (item.base["chapters"] as Record<string, unknown>[]).map((row) => ({ ...row, wordCount: 1 })),
+        },
+      },
+    ];
+    for (const overrides of broken) {
+      expect([overrides, assess(splitChapterItem(overrides), splitWork()).outcome]).toEqual([overrides, "unrecognised"]);
+    }
+  });
+});
+
+describe("稿子那一族 · 拆节拍", () => {
+  it("拆节拍 · 一张卡摆完整前后结构：引文用 quoteBeatRange，范围变的那几行标出来", () => {
+    // 5174 上：卡上「拆节拍 · 两段一起」。「现在」：两段一起 ·「一段。 二段。」（轻标）；「改完之后」：两段一起 ·「一段。 」、
+    // 二段 ·「二段。」，两行都轻标；一行小字「有 1 处对应正文跟着挪」。
+    const verdict = assess(splitBeatItem(), splitWork());
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structure") throw new Error("应当是结构卡");
+    const face = (lines: StructureLine[]) => lines.map((line) => [line.id, line.name, line.note, line.changed]);
+    expect(face(verdict.detail.before)).toEqual([["bB1", "两段一起", "「一段。 二段。」", true]]);
+    expect(face(verdict.detail.after)).toEqual([
+      ["bB1", "两段一起", "「一段。 」", true],
+      ["bBn", "二段", "「二段。」", true],
+    ]);
+    expect(verdict.detail.unit).toBe("个节拍");
+    expect(verdict.detail.refsMoved).toBe(1);
+    expect(verdict.apply).toEqual({ to: "beatSplit", beatId: "bB1", newBeatId: "bBn", offset: 5, newTitle: "二段" });
+  });
+
+  it("拆节拍 · 范围改过 → 原文已变，不给采纳；节拍不在 → 目标已经找不到", () => {
+    const book = {
+      ...splitBookNow,
+      chapters: splitBookNow.chapters.map((one) =>
+        one.id !== "sB" ? one : { ...one, beats: one.beats.map((beat) => ({ ...beat, range: { start: 0, end: 3 } })) },
+      ),
+    };
+    expect(assess(splitBeatItem(), splitWork(book))).toMatchObject({ outcome: "drifted", changedField: null, apply: null });
+    const gone = {
+      ...splitBookNow,
+      chapters: splitBookNow.chapters.map((one) => (one.id !== "sB" ? one : { ...one, beats: [] })),
+    };
+    expect(assess(splitBeatItem(), splitWork(gone)).outcome).toBe("missing");
+  });
+});
+
 describe("稿子那一族 · 卡上那一行标题", () => {
   it("删章 / 删节拍 · 抬头是 base 里的名字：已经删了也写得出；base 没有名字就摆 id", () => {
     // 章已经不在了，卡上照样是「删章 · 青绫纸」——不从作品里查（查不到）。
@@ -3642,6 +3878,13 @@ describe("稿子那一族 · 卡上那一行标题", () => {
       "删章 · c1",
     );
     expect(recordCardTitle(removeBeatItem({ base: {} }), beatWork())).toBe("删节拍 · b5");
+  });
+
+  it("拆章 / 拆节拍 · 抬头是现在的名字；已经不在就退回 base 里那一份", () => {
+    expect(recordCardTitle(splitChapterItem(), splitWork())).toBe("拆章 · 雨夜");
+    expect(recordCardTitle(splitBeatItem(), splitWork())).toBe("拆节拍 · 两段一起");
+    const gone = { ...splitBookNow, chapters: splitBookNow.chapters.filter((one) => one.id !== "sA") };
+    expect(recordCardTitle(splitChapterItem(), splitWork(gone))).toBe("拆章 · 雨夜");
   });
 
   it("卡上那一行是「〈类名〉 · 〈对象名〉」，三类都有", () => {

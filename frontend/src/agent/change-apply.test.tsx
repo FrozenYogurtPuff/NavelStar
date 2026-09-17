@@ -8,6 +8,8 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
+import { landChapters, landTextRefs, type Structure } from "../manuscriptStructure";
+import { chapterStructureOf, plannedChapterSplit, SA_TEXT, splitBook } from "../structureSplit.testkit";
 
 /**
  * 采纳一条**结构族**提议之后，作品上到底发生了什么。
@@ -110,6 +112,12 @@ function stubChangeList(
     tombstones?: Record<string, unknown>;
     /** `POST …/restore-removed` 回包里的 `restored` 填哪几组；没给的组是空的。 */
     restored?: Record<string, unknown>;
+    /** `POST /chapters/{id}/split` / `POST /beats/{id}/split` 的回包（提议卡 S7）。 */
+    split?: unknown;
+    /** 给了就压住拆分那一条的回包，直到测试放行（「请求在路上」那一段）。 */
+    gate?: Promise<void>;
+    /** `POST …/restore-structure` 回包里的 `restored`。 */
+    restoredStructure?: Structure;
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
@@ -183,6 +191,9 @@ function stubChangeList(
             },
           });
         }
+        if (url.endsWith("/restore-structure")) {
+          return json({ revision: 1, restored: extra.restoredStructure });
+        }
         if (url.endsWith("/revert")) {
           if (target !== undefined) target.status = "reverted";
           return json(target);
@@ -207,6 +218,10 @@ function stubChangeList(
             status: "pending",
           },
         ]);
+      }
+      if (method === "POST" && url.endsWith("/split")) {
+        if (extra.gate !== undefined) await extra.gate;
+        return json(extra.split);
       }
       if (method === "DELETE") {
         // 三条删除路由**各回各的那一份账**。`deletePlanNode` 与 `deleteRelation` 也逐条
@@ -318,6 +333,8 @@ function openChangeList(
   items: ChangeItemView[],
   extra: Parameters<typeof stubChangeList>[1] = {},
   book: Work = work,
+  /** 站到哪一章（侧栏上的章名）。 */
+  at = "青绫纸",
 ): Wire[] {
   const wire = stubChangeList(items, extra);
   render(
@@ -326,7 +343,7 @@ function openChangeList(
       <SessionProbe />
     </SessionProvider>,
   );
-  goToChapter("青绫纸");
+  goToChapter(at);
   // ⑤-3c 起开页停在目录，提议卡跟着藏在正在说的那一条里：先进去（理由见 `test-setup`）。
   enterLiveThread();
   return wire;
@@ -1752,6 +1769,7 @@ describe("采纳 · 落点已经不在了的那一支", () => {
     material: () => undefined,
     writingRule: () => undefined,
     volume: () => undefined,
+    manuscript: { chapters: [], chapterTexts: {}, nodes: [] },
   };
 
   function addAt(parentId: string | null, afterId: string | null): ChangeItemView {
@@ -2082,5 +2100,183 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
       `/cards/relation/${MINTED_RELATION}/existence`,
     );
     expect(sent).toEqual({ existsFrom: "t3" });
+  });
+});
+
+describe("采纳 · 稿子那一族：拆章", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** 「雨夜」从「火起。」那一段拆开（`structureSplit.testkit.ts`）。base / preview 照后端给，从 `book` 上现算。 */
+  const splitItem = (book: Work, overrides: Partial<ChangeItemView> = {}): ChangeItemView => {
+    const before = chapterStructureOf(book, "sA");
+    return structuralItem({
+      kind: "chapter.split",
+      target: { chapterId: "sA" },
+      payload: {
+        chapterId: "sA",
+        newChapterId: "sN",
+        offset: 11,
+        newTitle: "火起",
+        preview: { before, after: plannedChapterSplit(before, 11, "sN", "火起") },
+      },
+      base: before,
+      ...overrides,
+    });
+  };
+  const responseOf = (book: Work) => {
+    const before = chapterStructureOf(book, "sA");
+    return { revision: 2, before, after: plannedChapterSplit(before, 11, "sN", "火起") };
+  };
+
+  it("拆章 · 采纳：走 POST /chapters/{id}/split，请求体逐字段对；采纳记录抄回包，卡上有「撤回」", async () => {
+    // 5174 上：卡上「拆章 · 雨夜」，点「应用」，侧栏「拆章卷」多出「火起」排在「雨夜」后面，卡上「已采纳」旁边有「撤回」。
+    const book = splitBook();
+    const response = responseOf(book);
+    const wire = openChangeList([splitItem(book)], { split: response }, book, "雨夜");
+    expect(await screen.findByText("拆章 · 雨夜", {}, { timeout: 3000 })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await adopted(wire, "i1");
+
+    expect(await sentBody(wire, "POST", "/chapters/sA/split")).toEqual({ newChapterId: "sN", offset: 11, newTitle: "火起" });
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    // 合同第 5 类 ④：意图四格抄 payload，`before` / `after` 原样是回包那两份。
+    expect(status["application"]).toEqual({
+      kind: "chapterSplit",
+      chapterId: "sA",
+      newChapterId: "sN",
+      offset: 11,
+      newTitle: "火起",
+      before: response.before,
+      after: response.after,
+    });
+    expect(
+      session()
+        .planWork.chapters.filter((one) => one.volumeId === "vs")
+        .map((one) => one.id),
+    ).toEqual(["sA", "sN", "sB", "sC"]);
+    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeInTheDocument();
+  });
+
+  it("拆章 · 采纳：往返期间正文只读、抬头说「正在拆这一章…」，回话之后恢复", async () => {
+    // 5174 上：点「应用」之后服务端回话之前，「雨夜」的正文点不进光标，抬头一行「正在拆这一章…」；回话之后那一行消失。
+    const book = splitBook();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const wire = openChangeList([splitItem(book)], { split: responseOf(book), gate }, book, "雨夜");
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
+      timeout: 3000,
+    });
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    expect(await screen.findByText("正在拆这一章…")).toBeInTheDocument();
+    expect(editor.getAttribute("contenteditable")).toBe("false");
+    // 事件照样派到编辑器上（比如输入法残留的一下），会话那一层不收。
+    editor.textContent = `${SA_TEXT}往返期间`;
+    fireEvent.input(editor);
+    expect(session().drafts["sA"]).toBeUndefined();
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await adopted(wire, "i1");
+    await waitFor(() => expect(screen.queryByText("正在拆这一章…")).toBeNull(), { timeout: 3000 });
+    expect(screen.getByRole("textbox", { name: "章节正文" }).getAttribute("contenteditable")).toBe("true");
+  });
+
+  it("拆章 · 原文已变的卡上没有采纳按钮", async () => {
+    // 5174 上：AI 提议之后作者在「雨夜」里补过一个字，卡上「原文已变」，只有「让 agent 按新原文重出」和「放弃」。
+    const book = splitBook();
+    const item = splitItem(book);
+    const edited: Work = {
+      ...book,
+      chapters: book.chapters.map((one) => (one.id === "sA" ? { ...one, text: `${SA_TEXT}补` } : one)),
+    };
+    openChangeList([item], {}, edited, "雨夜");
+    expect(await screen.findByText("原文已变", {}, { timeout: 3000 })).toBeInTheDocument();
+    const row = rowOf(item.rationale);
+    expect(within(row).queryByRole("button", { name: "应用" })).toBeNull();
+    expect(within(row).queryByRole("button", { name: "仍然应用" })).toBeNull();
+    expect(within(row).getByRole("button", { name: "让 agent 按新原文重出" })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: "放弃" })).toBeInTheDocument();
+  });
+
+  it("拆章 · 被拆的章排在第 12 章时，收着的卡里也看得到它", async () => {
+    // 5174 上：「拆章卷」二十章，拆第 12 章「雨夜」。收着的卡上两栏都露出「雨夜」，「改完之后」那一栏还有「火起」，
+    // 窗上一行「前面还有 N 章」、窗下一行「后面还有 N 章」；点「展开全文」看全部二十一章。
+    const base = splitBook();
+    const filler = (index: number) => ({
+      id: `f${index}`,
+      volumeId: "vs",
+      position: 0,
+      title: `过场${index}`,
+      wordCount: 0,
+      version: 0,
+      timePointId: null,
+      outline: "",
+      beats: [],
+      text: "",
+    });
+    const vs = base.chapters.filter((one) => one.volumeId === "vs");
+    const ordered = [
+      ...Array.from({ length: 11 }, (_, index) => filler(index + 1)),
+      ...vs,
+      ...Array.from({ length: 6 }, (_, index) => filler(index + 12)),
+    ].map((one, position) => ({ ...one, position }));
+    const book: Work = { ...base, chapters: [...base.chapters.filter((one) => one.volumeId !== "vs"), ...ordered] };
+    expect(ordered.findIndex((one) => one.id === "sA")).toBe(11);
+    const item = splitItem(book);
+    openChangeList([item], {}, book, "雨夜");
+    await screen.findByText("拆章 · 雨夜", {}, { timeout: 3000 });
+    const row = rowOf(item.rationale);
+    const now = within(row).getByRole("region", { name: "现在" });
+    const next = within(row).getByRole("region", { name: "改完之后" });
+    expect(within(now).getByText("雨夜")).toBeInTheDocument();
+    expect(within(next).getByText("雨夜")).toBeInTheDocument();
+    expect(within(next).getByText("火起")).toBeInTheDocument();
+    expect(within(next).getAllByRole("listitem")).toHaveLength(8);
+    expect(within(next).queryByText("过场1")).toBeNull();
+    expect(within(next).getByText(/前面还有 \d+ 章/)).toBeInTheDocument();
+    expect(within(next).getByText(/后面还有 \d+ 章/)).toBeInTheDocument();
+    fireEvent.click(within(row).getByRole("button", { name: "展开全文" }));
+    expect(within(row).getByRole("region", { name: "改完之后" }).querySelectorAll("li")).toHaveLength(21);
+  });
+
+  it("拆章 · 撤回：面板走 POST …/restore-structure 再记账，「火起」没了", async () => {
+    // 5174 上：已采纳的「拆章」点「撤回」，侧栏「拆章卷」回到 雨夜 / 两段 / 空章。
+    const base = splitBook();
+    const { before, after } = responseOf(base);
+    const book: Work = {
+      ...base,
+      chapters: landChapters(base.chapters, before, after),
+      nodes: landTextRefs(base.nodes, after),
+    };
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList(
+      [
+        splitItem(base, {
+          status: "adopted",
+          application: { kind: "chapterSplit", chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", before, after },
+        }),
+      ],
+      { restoredStructure: before },
+      book,
+      "雨夜",
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    const restoredAt = wire.findIndex((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-structure"));
+    expect(restoredAt, "复原结构接口没有调").toBeGreaterThan(-1);
+    expect(restoredAt).toBeLessThan(wire.findIndex(isRevert));
+    expect(
+      session()
+        .planWork.chapters.filter((one) => one.volumeId === "vs")
+        .map((one) => one.id),
+    ).toEqual(["sA", "sB", "sC"]);
   });
 });

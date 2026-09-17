@@ -57,6 +57,13 @@ import {
   saveChapterOutline,
   saveVolumeOutline,
   restoreRemovedChange,
+  restoreStructureChange,
+  splitBeat as splitBeatWrite,
+  splitChapter as splitChapterWrite,
+  type BeatSplitBody,
+  type BeatStructureChange,
+  type ChapterSplitBody,
+  type ChapterStructureChange,
   type RestoredRows,
   type BeatPatchBody,
   type ChapterClearedRefs,
@@ -67,6 +74,14 @@ import {
   type MaterialPatch,
   type WritingRulePatch,
 } from "./api/writes";
+import {
+  chaptersDropped,
+  isChapterShaped,
+  landBeatGroups,
+  landChapters,
+  landTextRefs,
+  type Structure,
+} from "./manuscriptStructure";
 import {
   useWriteQueue,
   type Slot,
@@ -386,6 +401,12 @@ export type Session = {
    * 包里是落地那一份，两份不一样。创作页抬头据此说一句话（`WriteSurface`）。重新载入这本书之前一直在。
    */
   heldDrafts: Record<string, true>;
+  /**
+   * 正在被拆 / 合（或撤回拆 / 合）的那几章，章 id → 抬头那一行提示（「正在拆这一章…」）。请求从冲刷完到落地（或失败）
+   * 这段时间这几章**冻结**：正文、章纲、节拍的改动一律不响应（CONTROL 2026-09-17 裁决）。创作页据此把正文设成只读、
+   * 在抬头说一句。
+   */
+  frozenChapters: Record<string, string>;
   planWork: Work;
   /**
    * 此刻 — which story time applies where the author is writing. Derived from
@@ -718,6 +739,31 @@ export type Session = {
    * 的规矩挂横条，调用方看 `saveStatus`。
    */
   restoreRemoved: (itemId: string, onOutcome: (outcome: "restored" | "modified") => void) => void;
+  /**
+   * 采纳一条「拆章」提议（提议卡 S7）：先冲掉写入链里等着的正文保存，再 `POST /chapters/{id}/split`，回包的 `after`
+   * 落进本地，`onLanded` 交回整份回包（采纳记录要抄 `before` / `after`）。请求在路上时这一章冻结。回 `false` = 这一章
+   * 本地已经不在，什么都没发。
+   */
+  splitChapter: (
+    chapterId: string,
+    body: ChapterSplitBody,
+    onLanded: (change: ChapterStructureChange) => void,
+  ) => boolean;
+  /** 采纳一条「拆节拍」提议。同 `splitChapter`，冻结的是节拍所在那一章。 */
+  splitBeat: (
+    beatId: string,
+    body: BeatSplitBody,
+    onLanded: (change: BeatStructureChange) => void,
+  ) => boolean;
+  /**
+   * 撤回拆 / 合（§5.4）：`POST /change-items/{id}/restore-structure`，回包 `restored` 落进本地（`after` 有、`restored`
+   * 没有的删掉）。409 `already_modified` 同 `restoreRemoved`：不是保存失败，`onOutcome("modified")`。
+   */
+  restoreStructure: (
+    itemId: string,
+    after: Structure,
+    onOutcome: (outcome: "restored" | "modified") => void,
+  ) => void;
 
   /**
    * 资料 — the first slice that actually reached disk (parent design 3.4
@@ -1530,6 +1576,9 @@ function SessionState({
   const textEditsRef = useRef<Record<string, number>>({});
   const outlineEditsRef = useRef<Record<string, number>>({});
   const [heldDrafts, setHeldDrafts] = useState<Record<string, true>>({});
+  /** 见 `Session.frozenChapters`。读它的判断走 ref（同一 tick 里可能刚冻上）。 */
+  const [frozenChapters, setFrozenChapters] = useState<Record<string, string>>({});
+  const frozenRef = useRef<Record<string, string>>({});
   /**
    * Beats arrive already placed. The backend stores paragraph-aligned ranges
    * and the sample seed runs that conversion where it is written, so the read
@@ -3422,6 +3471,7 @@ function SessionState({
     text: string,
   ) => {
     const slotKey = scope === "volume" ? "volumes" : "chapters";
+    if (scope === "chapter" && isFrozen(targetId)) return;
     if (scope === "chapter") {
       outlineEditsRef.current = {
         ...outlineEditsRef.current,
@@ -4391,6 +4441,187 @@ function SessionState({
   };
 
   /**
+   * **冻结 / 解冻参与拆 / 合的那几章**（CONTROL 2026-09-17 裁决）。从冲刷完到落地（或失败）这段时间，这几章的正文、章纲、
+   * 节拍改动一律不响应（`setDraftText` / `setOutlineText` / 节拍那几条开头都问 `isFrozen` / `beatFrozen`）。
+   *
+   * 为什么非冻不可：正文写入 `saveChapterText` 不带版本，是整章覆盖。拆章请求在路上时作者在这一章打一个字，本地那份
+   * 是「整章旧正文 + 新字」；落地之后合并器里那一笔（或作者再敲一个字）就把整章旧正文存回拆完的前半截——后半截在新章
+   * 里又有一份。`landChapterRows` 的「往返期间打过字就留着草稿」挡不住这一下（它留的正是那份整章旧正文），所以这几条
+   * 路上干脆让往返期间打不进字，那一支走不到。
+   *
+   * 解冻挂在写入链的 `settled` 上：成了、失败回滚了、排到时 epoch 对不上没发，都要放开。
+   */
+  const isFrozen = (targetChapterId: string): boolean => frozenRef.current[targetChapterId] !== undefined;
+  const beatFrozen = (targetBeatId: string): boolean =>
+    Object.entries(beatsByChapterRef.current).some(
+      ([holderId, beats]) => isFrozen(holderId) && beats.some((beat) => beat.id === targetBeatId),
+    );
+  const freezeChapters = (ids: readonly string[], note: string) => {
+    frozenRef.current = { ...frozenRef.current, ...Object.fromEntries(ids.map((id) => [id, note])) };
+    setFrozenChapters(frozenRef.current);
+  };
+  const thawChapters = (ids: readonly string[]) => {
+    const next = { ...frozenRef.current };
+    for (const id of ids) delete next[id];
+    frozenRef.current = next;
+    setFrozenChapters(next);
+  };
+
+  /**
+   * 拆 / 合（及其撤回）回包里的结构落进本地（`design.md §6.1.5`「前端把结构落进本地 state」）。`prior` 是这一次**之前**
+   * 那一份（采纳时是回包的 `before`，撤回时是采纳记录的 `after`）：`prior` 有、`next` 没有的章删掉。
+   *
+   * 章、节拍、引用三张表：**本地状态和写入链已存值用同一组函数落**（`manuscriptStructure.ts` 的 `landChapters` /
+   * `landBeatGroups` / `landTextRefs`，已存值走 `amend` 只改这几格）——各算一遍，一次回滚之后两边就差一格。落完，章的
+   * 正文、章纲、钉那三层覆盖交给 `landChapterRows`（同撤回删章那一路）。
+   *
+   * 节拍那一种不动正文，只把这一章已存值里那组范围换成落地之后的（不换的话，下一次不相干的回滚会把这一章的范围
+   * 当成没存过、重发一遍）。
+   */
+  const landStructure = (prior: Structure | null, next: Structure, since: EditMarks) => {
+    const nextBeats = landBeatGroups(beatsByChapterRef.current, prior, next);
+    beatsByChapterRef.current = nextBeats;
+    setBeatsByChapter(nextBeats);
+    beatSlot.amend((held) => landBeatGroups(held, prior, next));
+    setPlanNodes(landTextRefs(nodesRef.current, next));
+    planSlot.amend((held) => landTextRefs(held, next));
+
+    if (isChapterShaped(next)) {
+      const dropped = chaptersDropped(prior, next);
+      setChapters(landChapters(chaptersRef.current, prior, next));
+      chapterSlot.amend((held) => landChapters(held, prior, next));
+      landChapterRows(next.chapters, since);
+      // 正在读的那一章被删掉了（撤回拆章删的是新章）：落到留下来的那一章上，同 `deleteChapter` 不许留一个空指针。
+      const survivor = next.chapters[0]?.id ?? null;
+      setChapterId((current) => (current !== null && dropped.has(current) ? survivor : current));
+    } else {
+      const landedRanges = rangesOf(nextBeats[next.chapterId] ?? []);
+      chapterTextSlot.amend((held) =>
+        held[next.chapterId] === undefined
+          ? held
+          : { ...held, [next.chapterId]: { ...held[next.chapterId], ranges: landedRanges } },
+      );
+    }
+    // 选中停在一个已经不在的节拍上（撤回拆节拍删的是新节拍）就放开。
+    const liveBeats = new Set(Object.values(nextBeats).flatMap((beats) => beats.map((beat) => beat.id)));
+    setBeatId((current) => (current !== null && !liveBeats.has(current) ? null : current));
+  };
+
+  /**
+   * 拆一章 / 拆一个节拍的采纳（提议卡 S7）。**顺序是这一段的要点**：
+   *
+   * 1. `queue.flush()`：**先冲掉这一章的正文保存**（`design.md §6.1.8` 第 15 条）——不然作者刚打的字排在拆分后面落库，
+   *    拆分切的是旧正文，那几个字又整章存回前半截。这一句是唯一那一道：会话里别处没有替它冲的。
+   * 2. 冻结参与的那一章（`freezeChapters`），从这一刻到落地不收正文、章纲、节拍的改动。
+   * 3. 发拆分。**不乐观地改本地**：拆完是什么样只有后端知道（新章的正文是它按 UTF-16 切的），回包到了才落。
+   * 4. 落地 `after`（`landStructure`，`prior` 是回包的 `before`），交回整份回包给采纳记录。
+   *
+   * 失败照链的规矩回滚（本地什么都没改，回滚是空操作）、挂横条；不管成败，落定就解冻。
+   */
+  const splitChapter = (
+    targetChapterId: string,
+    body: ChapterSplitBody,
+    onLanded: (change: ChapterStructureChange) => void,
+  ): boolean => {
+    const chapter = chaptersRef.current.find((item) => item.id === targetChapterId);
+    if (chapter === undefined) return false;
+    queue.flush();
+    const since = editMarks();
+    freezeChapters([targetChapterId], "正在拆这一章…");
+    let change: ChapterStructureChange | null = null;
+    queue.write({
+      send: async () => {
+        const answered = await splitChapterWrite(targetChapterId, body);
+        if (!answered.ok) return answered;
+        change = answered.value;
+        return { ok: true, revision: answered.value.revision };
+      },
+      confirm: () => {
+        if (change === null) return;
+        landStructure(change.before, change.after, since);
+        onLanded(change);
+      },
+      settled: () => thawChapters([targetChapterId]),
+      describe: { scope: "卷章", subject: chapter.title, action: "update" },
+    });
+    return true;
+  };
+
+  const splitBeat = (
+    targetBeatId: string,
+    body: BeatSplitBody,
+    onLanded: (change: BeatStructureChange) => void,
+  ): boolean => {
+    const holder = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
+      beats.some((beat) => beat.id === targetBeatId),
+    );
+    if (holder === undefined) return false;
+    const [holderId] = holder;
+    queue.flush();
+    const since = editMarks();
+    freezeChapters([holderId], "正在拆这个节拍…");
+    let change: BeatStructureChange | null = null;
+    queue.write({
+      send: async () => {
+        const answered = await splitBeatWrite(targetBeatId, body);
+        if (!answered.ok) return answered;
+        change = answered.value;
+        return { ok: true, revision: answered.value.revision };
+      },
+      confirm: () => {
+        if (change === null) return;
+        landStructure(change.before, change.after, since);
+        onLanded(change);
+      },
+      settled: () => thawChapters([holderId]),
+      describe: { scope: "节拍", subject: beatLabel(targetBeatId), action: "update" },
+    });
+    return true;
+  };
+
+  /**
+   * 拆 / 合的撤回（§5.4）。形状同 `restoreRemoved`（409 `already_modified` 不是保存失败，不先乐观地放），多两件：参与的章
+   * 冻结（撤回拆章同样是整章覆盖，理由同 `splitChapter`），落地时 `prior` 是采纳记录的 `after`。回包的结构和 `after`
+   * 不是同一种（章 / 节拍），就是回包坏了：照 `invalid_response` 失败，不落地。
+   */
+  const restoreStructure = (
+    itemId: string,
+    after: Structure,
+    onOutcome: (outcome: "restored" | "modified") => void,
+  ) => {
+    queue.flush();
+    const since = editMarks();
+    const participants = isChapterShaped(after) ? after.chapters.map((row) => row.id) : [after.chapterId];
+    freezeChapters(participants, "正在撤回…");
+    let restored: Structure | null = null;
+    queue.write({
+      send: async () => {
+        const answered = await restoreStructureChange(itemId);
+        if (!answered.ok) {
+          if (answered.failure.kind !== "already_modified") return answered;
+          onOutcome("modified");
+          return { ok: true, revision: revisionRef.current };
+        }
+        if (isChapterShaped(answered.value.restored) !== isChapterShaped(after)) {
+          return {
+            ok: false,
+            failure: { kind: "invalid_response", detail: "复原结构的回包和采纳记录不是同一种结构。" },
+          };
+        }
+        restored = answered.value.restored;
+        return { ok: true, revision: answered.value.revision };
+      },
+      confirm: () => {
+        if (restored === null) return;
+        landStructure(after, restored, since);
+        onOutcome("restored");
+      },
+      settled: () => thawChapters(participants),
+      describe: { scope: "变更清单", subject: "撤回", action: "update" },
+    });
+  };
+
+  /**
    * 复原回来的整批放回作品，并推进各槽的已确认值（`restoreRemoved` 的 `confirm`）。
    * 章、节拍、引用那三段（删章 / 删节拍，提议卡 S6）各自的落法写在它们那一段上。
    *
@@ -4737,6 +4968,7 @@ function SessionState({
       searchOpen,
       drafts,
       heldDrafts,
+      frozenChapters,
       outlineTarget,
       planWork,
       nowTimeId,
@@ -4940,6 +5172,9 @@ function SessionState({
       writeCardAliases,
       writeCardAddressForms,
       restoreRemoved,
+      splitChapter,
+      splitBeat,
+      restoreStructure,
       insertMaterial,
       updateMaterial,
       deleteMaterial,
@@ -4967,6 +5202,8 @@ function SessionState({
       timeNodeId,
       setTimeNodeId,
       setDraftText: (targetChapterId, text, edits) => {
+        // 拆 / 合在路上：这一章冻结，打进来的字不收（见 `freezeChapters`）。
+        if (isFrozen(targetChapterId)) return;
         const chapter = chaptersRef.current.find(
           (item) => item.id === targetChapterId,
         );
@@ -5060,6 +5297,7 @@ function SessionState({
       },
       setBeatRanges: (updates) => {
         if (updates.length === 0) return;
+        if (updates.some((update) => beatFrozen(update.beatId))) return;
         const wanted = new Map<string, BeatTextRange | null>(
           updates.map((update) => [
             update.beatId,
@@ -5094,6 +5332,7 @@ function SessionState({
         touched.forEach((holderId) => writeManuscript(holderId, false));
       },
       addBeat: (targetChapterId, rawTitle) => {
+        if (isFrozen(targetChapterId)) return null;
         const title = rawTitle.trim();
         if (title === "") return null;
         const chapter = chaptersRef.current.find(
@@ -5203,6 +5442,7 @@ function SessionState({
         return id;
       },
       renameBeat: (targetChapterId, targetBeatId, rawTitle) => {
+        if (isFrozen(targetChapterId)) return;
         const title = rawTitle.trim();
         if (title === "") return;
         const currentBeats = beatsByChapterRef.current[targetChapterId] ?? [];
@@ -5228,11 +5468,13 @@ function SessionState({
         });
       },
       setBeatColor: (targetBeatId, color) => {
+        if (beatFrozen(targetBeatId)) return;
         if (!patchBeat(targetBeatId, (beat) => ({ ...beat, color }))) return;
         // 换色是点一下就定了的，没有「打到一半」，所以立刻发。
         writeBeatPatch(targetBeatId, { color }, (beat) => ({ ...beat, color }));
       },
       setBeatTailFollowing: (targetBeatId, following) => {
+        if (beatFrozen(targetBeatId)) return;
         const change = (beat: Beat) => ({ ...beat, tailFollowing: following });
         if (!patchBeat(targetBeatId, change)) return;
         writeBeatPatch(targetBeatId, { tailFollowing: following }, change);
@@ -5259,6 +5501,7 @@ function SessionState({
        * 对着同一份。
        */
       insertBeat: (spec) => {
+        if (isFrozen(spec.chapterId)) return;
         queue.flush();
         const beat: Beat = {
           id: spec.id,
@@ -5317,6 +5560,7 @@ function SessionState({
        * 已确认值对一次账、把对不上的章重排一次整组范围——和作者拖范围没存住是同一条路，不另开。
        */
       setBeatRange: (targetBeatId, range) => {
+        if (beatFrozen(targetBeatId)) return;
         queue.flush();
         const change = (beat: Beat) => ({ ...beat, range });
         if (!patchBeat(targetBeatId, change)) return;
@@ -5332,6 +5576,7 @@ function SessionState({
        * 压着的范围没发出去，墓碑里记的就是旧范围，撤回放回去的也是旧的。
        */
       deleteBeat: (targetBeatId, option = {}) => {
+        if (beatFrozen(targetBeatId)) return;
         const found = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
           beats.some((beat) => beat.id === targetBeatId),
         );
@@ -5373,6 +5618,7 @@ function SessionState({
        * 已存的节拍校验这一组是不是全的。不动选中：挪动不删任何节拍。
        */
       reorderBeats: (targetChapterId, beatIds) => {
+        if (isFrozen(targetChapterId)) return;
         const order = [...beatIds];
         const rank = new Map(order.map((id, position) => [id, position] as const));
         const reorder = (held: readonly Beat[]): Beat[] =>
@@ -5437,6 +5683,7 @@ function SessionState({
       searchOpen,
       drafts,
       heldDrafts,
+      frozenChapters,
       planWork,
       nowTimeId,
       planFocusId,

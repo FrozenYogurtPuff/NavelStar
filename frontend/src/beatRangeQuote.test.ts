@@ -106,6 +106,7 @@ function book(text: string): WorkText {
     material: () => undefined,
     writingRule: () => undefined,
     volume: () => undefined,
+    manuscript: { chapters: [], chapterTexts: {}, nodes: [] },
   };
 }
 

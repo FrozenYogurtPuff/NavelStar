@@ -20,6 +20,9 @@ import {
   listChangeItems,
   listChangeSets,
   restoreRemovedChange,
+  restoreStructureChange,
+  splitBeat,
+  splitChapter,
   revertChangeItem,
   patchBeat,
   patchCardExistence,
@@ -36,6 +39,14 @@ import {
   setChangeItemPayload,
   setChangeItemStatus,
 } from "./writes";
+import { beatStructureNow } from "../manuscriptStructure";
+import {
+  chapterStructureOf,
+  manuscriptOf,
+  plannedBeatSplit,
+  plannedChapterSplit,
+  splitBook,
+} from "../structureSplit.testkit";
 
 /**
  * 写入的**传输层**测试——只管一件事：一次调用发出去的是不是那一个请求，
@@ -1036,5 +1047,100 @@ describe("撤回 · 发出去的是哪一个请求", () => {
 
     expect(sent(spy).body).toEqual({ source: "before-revert" });
     expect(result).toEqual({ ok: true, value: version });
+  });
+});
+
+describe("拆章 / 拆节拍 · 三条写入口（提议卡 S7）", () => {
+  const book = splitBook();
+  const chapterBefore = chapterStructureOf(book, "sA");
+  const chapterAfter = plannedChapterSplit(chapterBefore, 11, "sN", "火起");
+  const beatBefore = beatStructureNow(manuscriptOf(book), "sB", ["bB1"]);
+  if (beatBefore === null) throw new Error("fixture broken");
+  const beatAfter = plannedBeatSplit(beatBefore, "bB1", 5, "bBn", "二段");
+
+  it("拆章、拆节拍：POST …/split，请求体恰好意图三格，回包原样交回", async () => {
+    // 5174 上：采纳一条「拆章」，网络面板里是一条 `POST /api/chapters/sA/split`，body 三个键。
+    const chapter = capture(200, { revision: 80, before: chapterBefore, after: chapterAfter });
+    expect(await splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" })).toEqual({
+      ok: true,
+      value: { revision: 80, before: chapterBefore, after: chapterAfter },
+    });
+    expect(sent(chapter)).toEqual({
+      url: "/api/chapters/sA/split",
+      method: "POST",
+      body: { newChapterId: "sN", offset: 11, newTitle: "火起" },
+      contentType: "application/json",
+    });
+
+    const beat = capture(200, { revision: 81, before: beatBefore, after: beatAfter });
+    expect(await splitBeat("bB1", { newBeatId: "bBn", offset: 5, newTitle: "二段" })).toEqual({
+      ok: true,
+      value: { revision: 81, before: beatBefore, after: beatAfter },
+    });
+    expect(sent(beat)).toEqual({
+      url: "/api/beats/bB1/split",
+      method: "POST",
+      body: { newBeatId: "bBn", offset: 5, newTitle: "二段" },
+      contentType: "application/json",
+    });
+  });
+
+  it("复原结构：POST …/restore-structure，没有请求体；两种结构都认，409 原样交给调用方", async () => {
+    const spy = capture(200, { revision: 82, restored: chapterBefore });
+    expect(await restoreStructureChange("i1")).toEqual({ ok: true, value: { revision: 82, restored: chapterBefore } });
+    expect(sent(spy)).toEqual({
+      url: "/api/change-items/i1/restore-structure",
+      method: "POST",
+      body: undefined,
+      contentType: undefined,
+    });
+    capture(200, { revision: 83, restored: beatBefore });
+    expect(await restoreStructureChange("i1")).toEqual({ ok: true, value: { revision: 83, restored: beatBefore } });
+    capture(409, { error: "already_modified", detail: ["chapter structure changed"] });
+    expect(await restoreStructureChange("i1")).toMatchObject({ ok: false, failure: { kind: "already_modified" } });
+  });
+
+  it("回包验型：拆分回包、复原结构回包各缺一组、行里多 / 少一个键 → 不落地", async () => {
+    // 5174 上：后端回包少一组或行里多一格，拆章那一下挂横条说保存失败，侧栏上不会落下一份缺胳膊少腿的结构
+    // （会话那一层只在读得回时才落地，`session.splitChapter` / `restoreStructure`）。
+    const bad = async (label: string, body: unknown, call: () => Promise<{ ok: boolean }>) => {
+      capture(200, body);
+      expect([label, await call()]).toMatchObject([label, { ok: false, failure: { kind: "invalid_response" } }]);
+    };
+    const splitCall = () => splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" });
+    const beatCall = () => splitBeat("bB1", { newBeatId: "bBn", offset: 5, newTitle: "二段" });
+    const restoreCall = () => restoreStructureChange("i1");
+    // 结构缺一组。
+    for (const group of ["volumeId", "siblings", "chapters", "beats", "textRefs"]) {
+      const { [group]: _dropped, ...rest } = chapterAfter as Record<string, unknown>;
+      await bad(`拆章 after 缺 ${group}`, { revision: 1, before: chapterBefore, after: rest }, splitCall);
+      await bad(`复原 restored 缺 ${group}`, { revision: 1, restored: rest }, restoreCall);
+    }
+    for (const group of ["chapterId", "beats", "textRefs"]) {
+      const { [group]: _dropped, ...rest } = beatAfter as Record<string, unknown>;
+      await bad(`拆节拍 after 缺 ${group}`, { revision: 1, before: beatBefore, after: rest }, beatCall);
+    }
+    // 回包本身缺一格（`before`）或多一格。
+    await bad("拆章缺 before", { revision: 1, after: chapterAfter }, splitCall);
+    await bad("拆章多一格", { revision: 1, before: chapterBefore, after: chapterAfter, extra: true }, splitCall);
+    // 行里多一个键 / 少一个键：章、节拍、引用各一次。
+    const [chapterRow] = chapterAfter.chapters;
+    const [beatRow] = chapterAfter.beats;
+    const [refRow] = chapterAfter.textRefs;
+    const { outline: _outline, ...chapterFewer } = chapterRow;
+    const { color: _color, ...beatFewer } = beatRow;
+    const { nodeId: _nodeId, ...refFewer } = refRow;
+    const rows: [string, Record<string, unknown>][] = [
+      ["章多 wordCount", { ...chapterAfter, chapters: [{ ...chapterRow, wordCount: 7 }, chapterAfter.chapters[1]] }],
+      ["章少 outline", { ...chapterAfter, chapters: [chapterFewer, chapterAfter.chapters[1]] }],
+      ["节拍多 range", { ...chapterAfter, beats: [{ ...beatRow, range: null }, ...chapterAfter.beats.slice(1)] }],
+      ["节拍少 color", { ...chapterAfter, beats: [beatFewer, ...chapterAfter.beats.slice(1)] }],
+      ["引用多 from", { ...chapterAfter, textRefs: [{ ...refRow, from: {} }, ...chapterAfter.textRefs.slice(1)] }],
+      ["引用少 nodeId", { ...chapterAfter, textRefs: [refFewer, ...chapterAfter.textRefs.slice(1)] }],
+    ];
+    for (const [label, after] of rows) {
+      await bad(`拆章 ${label}`, { revision: 1, before: chapterBefore, after }, splitCall);
+      await bad(`复原 ${label}`, { revision: 1, restored: after }, restoreCall);
+    }
   });
 });

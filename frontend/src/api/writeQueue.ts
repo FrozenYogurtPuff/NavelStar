@@ -166,6 +166,14 @@ export type QueueWriteJob = {
   /** 多槽形式：无参，自己在里面 `slot.commit(...)`。 */
   confirm: () => void;
   describe: WriteDescription;
+  /**
+   * 这一笔**落定了**——不管是成了、失败回滚了、抛了，还是排到它时 epoch 已经对不上、根本没发。
+   *
+   * 给「请求在路上时要把一样东西按住、落定再放开」的调用方用（`session.tsx` 拆章那一路冻结参与的章）。只挂在
+   * `confirm` 上放不开：失败不跑 `confirm`；只在 `send` 里放也不够：epoch 对不上时 `send` 压根不跑，按住的东西就
+   * 一辈子放不开。所以它在 `submit` 的 `finally` 里调，那是四种收场唯一的汇合处。
+   */
+  settled?: () => void;
 };
 
 export type WriteQueue = {
@@ -630,6 +638,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     run: () => Promise<WriteResult>,
     confirm: () => void,
     keepPending?: () => void,
+    settled?: () => void,
   ) => {
     const at = epoch;
     outstanding += 1;
@@ -664,6 +673,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
           keepPending,
         );
       } finally {
+        settled?.();
         outstanding -= 1;
         // 链真的空了、而且没有挂着的失败，才敢说「已保存」——中间那些成功只是
         // 路过，而 `error` 不能被一句迟到的 `saved` 盖掉。
@@ -789,7 +799,7 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     register: register as WriteQueue["register"],
     write: (job) => {
       // 多片：失败时所有槽一起回滚，所以不绑在某一槽上。
-      submit(job.describe, "rollback", null, job.send, () => job.confirm());
+      submit(job.describe, "rollback", null, job.send, () => job.confirm(), undefined, job.settled);
     },
     flush: flushPending,
     settle,

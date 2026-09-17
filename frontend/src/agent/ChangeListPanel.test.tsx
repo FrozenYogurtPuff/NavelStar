@@ -166,6 +166,7 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
     material: () => undefined,
     writingRule: () => undefined,
     volume: () => undefined,
+    manuscript: { chapters: [], chapterTexts: {}, nodes: [] },
     ...overrides,
   };
 }

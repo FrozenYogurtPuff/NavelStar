@@ -1,6 +1,20 @@
 import type { ChangeItemView } from "./api/writes";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "./beatRangeQuote";
-import { chapterSiblings, planSiblings, timeSiblings } from "./model";
+import { manuscriptCharacterCount } from "./manuscript";
+import {
+  beatStructureNow,
+  chapterStructureNow,
+  isBeatStructure,
+  isChapterStructure,
+  isChapterShaped,
+  sameStructure,
+  type BeatRow,
+  type BeatStructure,
+  type ChapterStructure,
+  type ManuscriptNow,
+  type Structure,
+} from "./manuscriptStructure";
+import { chapterSiblings, planSiblings, timeSiblings, UNNAMED_CHAPTER } from "./model";
 import type {
   Chapter,
   Concept,
@@ -107,6 +121,14 @@ export type WorkText = {
   material: (id: string) => MaterialNow | undefined;
   writingRule: (id: string) => WritingRuleNow | undefined;
   volume: (id: string) => VolumeNow | undefined;
+  /**
+   * 拆 / 合那几类要的**整份书稿**：现算「这一章现在是什么结构」（`manuscriptStructure.ts` 的
+   * `chapterStructureNow` / `beatStructureNow`），拿去和提议里的 `base` 逐字比。章的正文同样是屏幕上那一份。
+   *
+   * 这一格是**表，不是查表函数**，和上面几张不同：一份结构要的是整卷的先后、整章的节拍、全书的引用，逐个对象
+   * 查一眼拼不出来（同 `UndoWork` 头上那段）。接线层从 `planWork` 与屏幕上的正文拼它，不新取数据。
+   */
+  manuscript: ManuscriptNow;
 };
 
 /**
@@ -440,7 +462,15 @@ export type ChangeApply =
    * 写入口 `PUT /chapters/{id}/beats/order` 要的是**本章全部节拍**的新顺序，同样由接线层从
    * 当前作品现拼，不从提议里抄——提议之后作者添过、删过的节拍不在提议里。
    */
-  | { to: "beatMove"; beatId: string; chapterId: string; afterId: string | null };
+  | { to: "beatMove"; beatId: string; chapterId: string; afterId: string | null }
+  /**
+   * 拆一章 / 拆一个节拍（提议卡 S7）。**四格就是 payload 的意图四格**，后端采纳绑定逐个比（`update_status`），
+   * 新 id 是提议那一刻铸好的、不重铸。写入口 `POST /chapters/{id}/split` / `POST /beats/{id}/split` 收的是后三格。
+   *
+   * 预览里那两份结构不在这里：采纳记录的 `before` / `after` 抄的是**回包**（`ApplyReceipt.structure`），不是提议。
+   */
+  | { to: "chapterSplit"; chapterId: string; newChapterId: string; offset: number; newTitle: string }
+  | { to: "beatSplit"; beatId: string; newBeatId: string; offset: number; newTitle: string };
 
 /**
  * 一张资料卡上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
@@ -493,7 +523,29 @@ export type StructuralDetail = { of: "structural"; before: Fields; after: Fields
  * 个字段各自的前后。把结构改动先渲染成一句话再拿去 diff（设计文档 §8.1 那条最坏的
  * 路）会让「把 t3 挪到 t5 后面」和「把 t3 改名成 t5」在屏幕上长得几乎一样。
  */
-export type ChangeDetail = TextDetail | StructuralDetail;
+export type ChangeDetail = TextDetail | StructuralDetail | StructureDetail;
+
+/**
+ * 拆 / 合那几类卡上一栏里的一行（`design-proposal-cards.md` §4）。`name` 是章名 / 节拍名；`note` 是这一行后半截——章是
+ * 「（字数）· N 个节拍」，节拍是范围的引文；`changed` 是「这一行在这一次里变了」，面板给它轻标底色。
+ */
+export type StructureLine = { id: string; name: string; note: string; changed: boolean };
+
+/**
+ * 拆 / 合那几类的「前→后」：**一张卡摆完整前后结构**（作者定稿，`design.md §9.1`）。上下两栏「现在」「改完之后」，
+ * 每栏一列——章那一种是这一卷的**整组**章，节拍那一种是这一章的**全部**节拍。直接画提议里的 `preview`，不自己算。
+ *
+ * `unit` 是窗外那一行「前面还有 N 章 / N 个节拍」的量词；`refsMoved` 是跟着挪的对应正文处数（0 就不摆那一行小字）。
+ */
+export type StructureDetail = {
+  of: "structure";
+  unit: StructureUnit;
+  before: StructureLine[];
+  after: StructureLine[];
+  refsMoved: number;
+};
+
+export type StructureUnit = "章" | "个节拍";
 
 /**
  * 「目标找不到」时还能给作者看的东西。
@@ -504,7 +556,9 @@ export type ChangeDetail = TextDetail | StructuralDetail;
  */
 export type MissingDetail =
   | { of: "text"; proposed: string }
-  | { of: "structural"; after: Fields };
+  | { of: "structural"; after: Fields }
+  /** 拆 / 合那几类：那一章 / 那个节拍已经不在，只摆「改完之后」那一栏（同上面结构族那一档的理由）。 */
+  | { of: "structure"; unit: StructureUnit; after: StructureLine[]; refsMoved: number };
 
 /**
  * 父设计 §4.3 的四种情形，加一条「我暂时不认识」。
@@ -523,12 +577,19 @@ export type ChangeVerdict =
   | { outcome: "missing"; detail: MissingDetail }
   /** 目标不止一处：列出各处让作者挑。**不猜。** */
   | { outcome: "ambiguous"; occurrences: Occurrence[]; proposed: string }
-  /** 原文已变 / 已经变过：并排 diff，三条路。`changedField` 是「变的是哪一项」。 */
+  /**
+   * 原文已变 / 已经变过：并排 diff，三条路。`changedField` 是「变的是哪一项」。
+   *
+   * **`apply` 为 `null` = 这一档不给采纳**（面板不摆「仍然应用」）。今天只有拆章 / 拆节拍两类这样（`design.md §6.1.8`
+   * 第 2 条）：后端的拆分入口不比结构，照提议那一刻的 `offset` 切下去，切在哪儿都不报错；而采纳绑定只比意图字段、
+   * 写完才比——拦得住的地方只有这一道判定。别的类照旧给：它们「仍然应用」撞上的是服务端的校验，或者本来就是作者
+   * 看过之后的决定。
+   */
   | {
       outcome: "drifted";
       detail: ChangeDetail;
       changedField: string | null;
-      apply: ChangeApply;
+      apply: ChangeApply | null;
     }
   | { outcome: "unrecognised"; kind: string };
 
@@ -3153,6 +3214,298 @@ function removeSubject(key: "chapterId" | "beatId") {
   };
 }
 
+/* ==========================================================================
+ * 拆 / 合那几类的卡：一张卡摆完整前后结构（`design-proposal-cards.md` §4，提议卡 S7）
+ * ========================================================================== */
+
+/** 收着的卡上每一栏露几行（§4）。 */
+export const STRUCTURE_ROWS = 8;
+
+const chapterNameOf = (title: string): string => (title === "" ? UNNAMED_CHAPTER : title);
+
+/** 章那一行的后半截：「（字数）· N 个节拍」。字数和抬头、侧栏同一把尺（`manuscriptCharacterCount`）。 */
+const chapterNote = (text: string, beats: number): string =>
+  `（${manuscriptCharacterCount(text, 0, text.length)} 字）· ${beats} 个节拍`;
+
+const beatRowsOf = (structure: ChapterStructure, chapterId: string): BeatRow[] =>
+  structure.beats.filter((row) => row.chapterId === chapterId);
+
+/** 比「这一章变没变」时不看号：拆出一章，后面那几章号都挪了一格，那不是它们变了。 */
+function withoutPosition<T extends { position: number }>(row: T): Omit<T, "position"> {
+  const { position: _position, ...rest } = row;
+  return rest;
+}
+
+/** 这一章在两侧是不是一样：两侧都有、行（除了号）逐字相等、它那一组节拍（除了号）逐字相等。 */
+function sameChapterBothSides(id: string, side: ChapterStructure, other: ChapterStructure): boolean {
+  const row = side.chapters.find((one) => one.id === id);
+  const was = other.chapters.find((one) => one.id === id);
+  return (
+    row !== undefined &&
+    was !== undefined &&
+    sameStructure(withoutPosition(row), withoutPosition(was)) &&
+    sameStructure(beatRowsOf(side, id).map(withoutPosition), beatRowsOf(other, id).map(withoutPosition))
+  );
+}
+
+/**
+ * 章那一种的一栏：**这一卷整组章**，按 `siblings`（§4「每栏一列章」，v7-1 守的就是「整组，不是只画变了的那一章」）。
+ *
+ * 参与的章从结构里读（正文、节拍都在里面）；没参与的那几章结构里只有 id，名字、字数、节拍数从现在的作品查——它们
+ * 这一次一个字都不动，现在的样子就是它们两侧的样子。查不到（已经删了）就摆 id，后半截空着。
+ */
+function chapterStructureLines(side: ChapterStructure, other: ChapterStructure, work: WorkText): StructureLine[] {
+  return side.siblings.map((id) => {
+    const row = side.chapters.find((one) => one.id === id);
+    if (row !== undefined) {
+      return {
+        id,
+        name: chapterNameOf(row.title),
+        note: chapterNote(row.text, beatRowsOf(side, id).length),
+        changed: !sameChapterBothSides(id, side, other),
+      };
+    }
+    const now = work.chapter(id);
+    const text = work.chapters[id];
+    return {
+      id,
+      name: now === undefined ? id : chapterNameOf(now.title),
+      note: now === undefined || text === undefined ? "" : chapterNote(text, now.beats.length),
+      changed: false,
+    };
+  });
+}
+
+/**
+ * 节拍那一种的一栏：**这一章全部节拍**，按号。后半截是范围的引文，**用 S5 那一步的 `rangeFace` → `quoteBeatRange`**，
+ * 不另写一份；引的是屏幕上那份正文（拆节拍不动正文，两栏引的是同一份）。「范围跟着变的那几行」轻标：两侧范围不一样、
+ * 或者只在这一侧有。
+ */
+function beatStructureLines(side: BeatStructure, other: BeatStructure, work: WorkText): StructureLine[] {
+  const text = work.chapters[side.chapterId];
+  return [...side.beats]
+    .sort((a, b) => a.position - b.position)
+    .map((row) => {
+      const was = other.beats.find((one) => one.id === row.id);
+      return {
+        id: row.id,
+        name: row.title,
+        note: rangeFace(text, row),
+        changed: was === undefined || was.rangeStart !== row.rangeStart || was.rangeEnd !== row.rangeEnd,
+      };
+    });
+}
+
+/** 跟着挪的对应正文处数：两侧按 id 对，行不一样（或只在一侧）的算一处。引用不逐条摆（§4）。 */
+function refsMovedBetween(before: Structure, after: Structure): number {
+  const ids = new Set([...before.textRefs, ...after.textRefs].map((row) => row.id));
+  return [...ids].filter(
+    (id) =>
+      !sameStructure(
+        before.textRefs.find((row) => row.id === id),
+        after.textRefs.find((row) => row.id === id),
+      ),
+  ).length;
+}
+
+/**
+ * 收着的卡露哪几行（§4 那一句作者可改，CONTROL 2026-09-17 改）：**露出来的那几行必须包含变了的那几行**，以它们为中心
+ * 开窗；变了的比一窗还多，就从第一处变的开始。窗外那几行由面板说「前面还有 N 章 / 后面还有 N 章」，「展开全文」照旧
+ * 看全部。一行都没变（不该发生）就从头露。
+ *
+ * 照设计稿字面「露前 8 行」的话，被拆的那一章排在第 12 章，收着的卡上根本看不到它。
+ */
+export function structureWindow(
+  lines: readonly StructureLine[],
+  size: number = STRUCTURE_ROWS,
+): { start: number; end: number } {
+  if (lines.length <= size) return { start: 0, end: lines.length };
+  const first = lines.findIndex((line) => line.changed);
+  if (first === -1) return { start: 0, end: size };
+  let last = first;
+  lines.forEach((line, index) => {
+    if (line.changed) last = index;
+  });
+  const span = last - first + 1;
+  if (span >= size) return { start: first, end: first + size };
+  const start = Math.max(0, Math.min(first - Math.floor((size - span) / 2), lines.length - size));
+  return { start, end: start + size };
+}
+
+/**
+ * 拆分两类共用的意图四格：被拆的那一个、新 id（提议那一刻后端铸好的）、`offset`（UTF-16，≥ 1——后端
+ * `_validate_application` 同一道）、新名字。一格不对就是这一类读不懂。
+ */
+function splitIntent(
+  payload: Record<string, unknown>,
+  idKey: "chapterId" | "beatId",
+  newKey: "newChapterId" | "newBeatId",
+): { id: string; newId: string; offset: number; newTitle: string } | null {
+  const id = str(payload, idKey);
+  const newId = str(payload, newKey);
+  const newTitle = str(payload, "newTitle");
+  const offset = payload["offset"];
+  if (id === null || id === "" || newId === null || newId === "" || newTitle === null) return null;
+  if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 1) return null;
+  return { id, newId, offset, newTitle };
+}
+
+/** `payload.preview` 的两份结构。 */
+function previewOf(payload: Record<string, unknown>): { before: unknown; after: unknown } | null {
+  const preview = payload["preview"];
+  return isRecord(preview) ? { before: preview["before"], after: preview["after"] } : null;
+}
+
+/**
+ * 拆分两类判定的尾巴（`design.md §6.1.1` 第 5、11 类 ⑥）：本地现算的结构 == `base` 才 `ready`；不等（或现算不出来）
+ * 是 `drifted`、**不给采纳**（`apply: null`，`§6.1.8` 第 2 条：后端拆分入口不比结构，照提议那一刻的 `offset` 切下去
+ * 不报错，拦得住的只有这一道）。卡上那句话是「原文已变」（`changedField: null`）——变的可能是正文、节拍、引用、
+ * 同卷的章，说哪一格都会让作者去比错地方。
+ *
+ * 「新 id 已经存在 → 目标已经找不到」**不做**，照 S3 / S4 的裁决（`design.md` 第 3 类 ⑥ 划线那一段）：那句话说的
+ * 不是这一条的目标，真的闸在后端（409 `duplicate_id`）。
+ */
+function splitVerdict(
+  now: Structure | null,
+  base: Structure,
+  detail: StructureDetail,
+  apply: ChangeApply,
+): ChangeVerdict {
+  if (now === null || !sameStructure(now, base)) {
+    return { outcome: "drifted", detail, changedField: null, apply: null };
+  }
+  return { outcome: "ready", detail, apply };
+}
+
+/**
+ * `chapter.split` —— 拆一章（`design.md §6.1.1` 第 5 类，§2 表第 5 行）。
+ *
+ * payload `{chapterId, newChapterId, offset, newTitle, preview: {before, after}}`，target `{chapterId}`，
+ * **base = `preview.before`**（参与的章：before `[chapterId]`、after `[chapterId, newChapterId]`）。
+ *
+ * 判：章不在 → `missing`（只摆「改完之后」那一栏）；这一章现在的 `ChapterStructure`（从本地作品照后端
+ * `capture_chapter_structure` 现算，正文用屏幕上那一份）≠ base → `drifted`，不给采纳（`splitVerdict`）。
+ *
+ * 卡（§4）：「现在」「改完之后」两栏，每栏这一卷整组章，变了的那几章轻标；受影响的引用只说处数。
+ */
+function assessChapterSplit(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const intent = splitIntent(payload, "chapterId", "newChapterId");
+  const preview = previewOf(payload);
+  if (
+    intent === null ||
+    preview === null ||
+    !isChapterStructure(preview.before) ||
+    !isChapterStructure(preview.after) ||
+    !isChapterStructure(base)
+  ) {
+    return { outcome: "unrecognised", kind: "chapter.split" };
+  }
+  const { before, after } = preview;
+  const detail: StructureDetail = {
+    of: "structure",
+    unit: "章",
+    before: chapterStructureLines(before, after, work),
+    after: chapterStructureLines(after, before, work),
+    refsMoved: refsMovedBetween(before, after),
+  };
+  if (work.chapter(intent.id) === undefined) {
+    return {
+      outcome: "missing",
+      detail: { of: "structure", unit: detail.unit, after: detail.after, refsMoved: detail.refsMoved },
+    };
+  }
+  return splitVerdict(chapterStructureNow(work.manuscript, [intent.id]), base, detail, {
+    to: "chapterSplit",
+    chapterId: intent.id,
+    newChapterId: intent.newId,
+    offset: intent.offset,
+    newTitle: intent.newTitle,
+  });
+}
+
+/**
+ * `beat.split` —— 拆一个节拍（`design.md §6.1.1` 第 11 类，§2 表第 11 行）。
+ *
+ * payload `{beatId, newBeatId, offset, newTitle, preview: {before, after}}`，target `{beatId}`，base = `preview.before`
+ * （参与的节拍：before `[beatId]`、after `[beatId, newBeatId]`）。
+ *
+ * 判：节拍不在 → `missing`；它现在所在那一章的 `BeatStructure`（参与 `[beatId]`）≠ base → `drifted`，不给采纳。
+ * 节拍换了章，现算出来的 `chapterId` 就和 base 不一样，同样是 `drifted`。
+ */
+function assessBeatSplit(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const intent = splitIntent(payload, "beatId", "newBeatId");
+  const preview = previewOf(payload);
+  if (
+    intent === null ||
+    preview === null ||
+    !isBeatStructure(preview.before) ||
+    !isBeatStructure(preview.after) ||
+    !isBeatStructure(base)
+  ) {
+    return { outcome: "unrecognised", kind: "beat.split" };
+  }
+  const { before, after } = preview;
+  const detail: StructureDetail = {
+    of: "structure",
+    unit: "个节拍",
+    before: beatStructureLines(before, after, work),
+    after: beatStructureLines(after, before, work),
+    refsMoved: refsMovedBetween(before, after),
+  };
+  const beat = work.beat(intent.id);
+  if (beat === undefined) {
+    return {
+      outcome: "missing",
+      detail: { of: "structure", unit: detail.unit, after: detail.after, refsMoved: detail.refsMoved },
+    };
+  }
+  return splitVerdict(beatStructureNow(work.manuscript, beat.chapterId, [intent.id]), base, detail, {
+    to: "beatSplit",
+    beatId: intent.id,
+    newBeatId: intent.newId,
+    offset: intent.offset,
+    newTitle: intent.newTitle,
+  });
+}
+
+/**
+ * 卡上那一行标题的对象名：「拆章 · 〈章名〉」「拆节拍 · 〈节拍名〉」。现名优先，查不到（已经不在）退回 base 那份结构里的
+ * 名字，再退回 id——同 `chapterRenameSubject`。
+ */
+function chapterSplitSubject(
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const id = str(payload, "chapterId");
+  if (id === null || id === "") return null;
+  const now = work.chapter(id)?.title;
+  if (now !== undefined) return chapterNameOf(now);
+  const was = isChapterStructure(base) ? base.chapters.find((row) => row.id === id)?.title : undefined;
+  return was === undefined ? id : chapterNameOf(was);
+}
+
+function beatSplitSubject(
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const id = str(payload, "beatId");
+  if (id === null || id === "") return null;
+  const was = isBeatStructure(base) ? base.beats.find((row) => row.id === id)?.title : undefined;
+  return work.beat(id)?.title ?? was ?? id;
+}
+
 /**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
  *
@@ -3409,6 +3762,25 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       name: "删节拍",
       subject: removeSubject("beatId"),
       assess: assessBeatRemove,
+      locate: locateNothing,
+    },
+  ],  [
+    "chapter.split",
+    {
+      shape: "record",
+      name: "拆章",
+      subject: chapterSplitSubject,
+      assess: assessChapterSplit,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "beat.split",
+    {
+      shape: "record",
+      name: "拆节拍",
+      subject: beatSplitSubject,
+      assess: assessBeatSplit,
       locate: locateNothing,
     },
   ],
@@ -4681,6 +5053,29 @@ export type Application =
       chapterId: string;
       before: { siblings: string[] };
       after: { siblings: string[] };
+    }
+  /**
+   * 拆一章（提议卡 S7）。意图四格抄 payload（后端绑定逐个比）；`before` / `after` **原样抄拆章回包**——后端在同一个
+   * 事务里从库里回读的两份结构，这一端不自己拼（`design.md §6.1.4`）。撤回拿本地现状和 `after` 逐字比。
+   */
+  | {
+      kind: "chapterSplit";
+      chapterId: string;
+      newChapterId: string;
+      offset: number;
+      newTitle: string;
+      before: ChapterStructure;
+      after: ChapterStructure;
+    }
+  /** 拆一个节拍。同上，两侧是 `BeatStructure`。 */
+  | {
+      kind: "beatSplit";
+      beatId: string;
+      newBeatId: string;
+      offset: number;
+      newTitle: string;
+      before: BeatStructure;
+      after: BeatStructure;
     };
 
 /** 挪章记录两侧那一格：哪一卷（`null` = 卷外那一组）+ 那一组完整的顺序。 */
@@ -4726,6 +5121,10 @@ const RANGE_KEYS = ["rangeStart", "rangeEnd"] as const;
 function isSiblingList(value: unknown, id: string): boolean {
   return isStringList(value) && new Set(value).size === value.length && value.includes(id);
 }
+
+/** 拆分记录里的 `offset`：≥ 1 的整数（后端 `_is_int(offset) and offset >= 1`）。 */
+const isSplitOffset = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 1;
 
 /**
  * 把条目上带回来的采纳记录读成 `Application`。形状不对、`kind` 不认识、没有记录（这一版之前采纳的旧条目）都是 `null`
@@ -4903,6 +5302,37 @@ export function parseApplication(value: unknown): Application | null {
         isSiblingList((side as Record<string, unknown>).siblings, beatId);
       return isString(v.chapterId) && order(v.before) && order(v.after) ? (v as Application) : null;
     }
+    case "chapterSplit": {
+      // 照后端 `_validate_application` 那一支：`offset` 是 ≥ 1 的整数，两侧逐键是 `ChapterStructure`，参与的章
+      // before 恰好 `[chapterId]`、after 恰好 `[chapterId, newChapterId]`。
+      const { chapterId, newChapterId } = v;
+      return isString(chapterId) &&
+        isString(newChapterId) &&
+        isString(v.newTitle) &&
+        isSplitOffset(v.offset) &&
+        isChapterStructure(v.before) &&
+        isChapterStructure(v.after) &&
+        sameList(ids(v.before.chapters), [chapterId]) &&
+        sameList(ids(v.after.chapters), [chapterId, newChapterId])
+        ? (v as Application)
+        : null;
+    }
+    case "beatSplit": {
+      // 同上一支：两侧是 `BeatStructure`；被拆的那一个两侧都在，新的那一个只在 after 里。
+      const { beatId, newBeatId } = v;
+      return isString(beatId) &&
+        isString(newBeatId) &&
+        isString(v.newTitle) &&
+        isSplitOffset(v.offset) &&
+        isBeatStructure(v.before) &&
+        isBeatStructure(v.after) &&
+        ids(v.before.beats).includes(beatId) &&
+        !ids(v.before.beats).includes(newBeatId) &&
+        ids(v.after.beats).includes(beatId) &&
+        ids(v.after.beats).includes(newBeatId)
+        ? (v as Application)
+        : null;
+    }
     default:
       return null;
   }
@@ -4912,7 +5342,15 @@ export function parseApplication(value: unknown): Application | null {
  * 采纳写进作品之后，接线层交回来的两样东西：新增类实际建出来的 id（提议里没铸、由接线层铸的那一个），删除类后端记下的
  * 墓碑 id（带 `?tombstone=1` 的删除落定后才有，D54）。拿不到就是 `null`。
  */
-export type ApplyReceipt = { createdId: string | null; tombstoneId: string | null };
+export type ApplyReceipt = {
+  createdId: string | null;
+  tombstoneId: string | null;
+  /**
+   * 拆 / 合那几类的回包（`{before, after}`，后端从库里回读的两份结构）。**采纳记录原样抄它**，不自己拼
+   * （`design.md §6.1.4`）。可缺：别的类从来没有它。
+   */
+  structure?: { before: Structure; after: Structure } | null;
+};
 
 /** D42：改正文记「前文 + 新文 + 后文」，前后各最多这么多字。 */
 export const UNDO_CONTEXT = 8;
@@ -5201,6 +5639,36 @@ export function applicationOf(
       return receipt.tombstoneId === null
         ? null
         : { kind: apply.to, targetId: apply.id, tombstoneId: receipt.tombstoneId };
+    /*
+     * 拆分两类：意图四格抄 apply（就是 payload 那四格），`before` / `after` 原样抄回包。回包没拿到、或者不是这一类的
+     * 那种结构，就记不下来——同删除类没拿到墓碑 id：编一份记录出来，撤回时比的就是一份不存在的结构。
+     */
+    case "chapterSplit": {
+      const change = receipt.structure ?? null;
+      if (change === null || !isChapterShaped(change.before) || !isChapterShaped(change.after)) return null;
+      return {
+        kind: "chapterSplit",
+        chapterId: apply.chapterId,
+        newChapterId: apply.newChapterId,
+        offset: apply.offset,
+        newTitle: apply.newTitle,
+        before: change.before,
+        after: change.after,
+      };
+    }
+    case "beatSplit": {
+      const change = receipt.structure ?? null;
+      if (change === null || isChapterShaped(change.before) || isChapterShaped(change.after)) return null;
+      return {
+        kind: "beatSplit",
+        beatId: apply.beatId,
+        newBeatId: apply.newBeatId,
+        offset: apply.offset,
+        newTitle: apply.newTitle,
+        before: change.before,
+        after: change.after,
+      };
+    }
   }
 }
 
@@ -5214,6 +5682,11 @@ export type UndoApply =
   | ChangeApply
   | { to: "cardSnapshotRemove"; cardKind: CardKind; id: string; at: string }
   | { to: "restoreRemoved"; itemId: string }
+  /**
+   * 拆 / 合那几类的撤回（§5.4）：交给后端 `restore-structure` 在一个事务里按 `before` 写回。`after` 是采纳记录里那一份
+   * ——落地时「`after` 有、回包 `restored` 没有」的章删掉（`design.md §6.1.5`），会话那一层要它。
+   */
+  | { to: "restoreStructure"; itemId: string; after: Structure }
   /**
    * 撤回一条「加进写作守则」= 删掉它（§5.2）。
    *
@@ -5900,6 +6373,27 @@ export function assessUndo(
         beatRemove: undoBeatRemove,
       }[application.kind];
       return judge(now, tombstone.payload) ? revertible({ to: "restoreRemoved", itemId: item.id }) : MODIFIED;
+    }
+    /*
+     * 拆分两类（§5.4）：拿本地现状和 `application.after` **逐字**比一遍决定亮不亮「撤回」，准的是后端那一道
+     * （`restore-structure` 在事务里按同样的参与者再取一次、再比一次）。参与者照后端：章类是 `after.chapters` 的 id，
+     * 节拍类是 `after.chapterId` 这一章里的 `[beatId, newBeatId]`。采纳之后新章加了个节拍、正文改了一个字、引用
+     * 挪了一处，结构就不等——「已经修改，无法撤回」。
+     */
+    case "chapterSplit": {
+      const current = chapterStructureNow(now, ids(application.after.chapters));
+      return current !== null && sameStructure(current, application.after)
+        ? revertible({ to: "restoreStructure", itemId: item.id, after: application.after })
+        : MODIFIED;
+    }
+    case "beatSplit": {
+      const current = beatStructureNow(now, application.after.chapterId, [
+        application.beatId,
+        application.newBeatId,
+      ]);
+      return current !== null && sameStructure(current, application.after)
+        ? revertible({ to: "restoreStructure", itemId: item.id, after: application.after })
+        : MODIFIED;
     }
   }
 }

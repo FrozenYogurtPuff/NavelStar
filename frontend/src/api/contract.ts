@@ -13,8 +13,10 @@ import type {
   BeatCreateBody,
   BeatOrderBody,
   BeatPatchBody,
+  BeatSplitBody,
   ChapterCreateBody,
   ChapterLocationBody,
+  ChapterSplitBody,
   VolumeCreateBody,
   ChapterPatchBody,
   ChapterTextBody,
@@ -389,3 +391,16 @@ type _ChapterLocationCarriesVolumeAndWholeOrder = Assert<
 >;
 
 type _BeatOrderCarriesTheWholeChapter = Assert<Same<BeatOrderBody, { beatIds: string[] }>>;
+
+/*
+ * 提议卡 S7 接上的两条拆分：意图三格，恰好这三个键（后端 `ChapterSplitBody` / `BeatSplitBody` 是 `StrictRequest`，多一个键
+ * 就 422）。id 是提议那一刻后端铸好的那一个，偏移是 UTF-16。回包的两份结构不在这里断——它们逐键验在
+ * `manuscriptStructure.ts`，那一份是运行时的，这里只管请求体。
+ */
+type _ChapterSplitCarriesIntentOnly = Assert<
+  Same<ChapterSplitBody, { newChapterId: string; offset: number; newTitle: string }>
+>;
+
+type _BeatSplitCarriesIntentOnly = Assert<
+  Same<BeatSplitBody, { newBeatId: string; offset: number; newTitle: string }>
+>;

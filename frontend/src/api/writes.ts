@@ -7,6 +7,7 @@ import type {
   TimeNode,
   WritingRule,
 } from "../types";
+import { isBeatStructure, isChapterStructure } from "../manuscriptStructure";
 import {
   API_BASE,
   PACKAGE_GENERATION_HEADER,
@@ -82,6 +83,14 @@ import type { components, operations } from "./schema";
  * `PUT /chapters/{id}/location` never made either table although no surface
  * called it either — a gap in the ledger, not a decision. The same step wired
  * it (`relocateChapter`, for 「挪章」).
+ *
+ * `POST /chapters/{id}/split`, `POST /beats/{id}/split` and
+ * `POST /change-items/{id}/restore-structure` arrived with 提议卡 S7 and were
+ * wired in that same step (`splitChapter` / `splitBeat` / `restoreStructureChange`):
+ * adopting a 「拆章」「拆节拍」 is their only caller, undoing one is the only caller
+ * of the third. `POST /chapters/merge` and `POST /beats/merge` have no surface yet
+ * (S8) — the same gap the location route had, written down here rather than in the
+ * table so it leaves with S8 instead of needing a second edit.
  *
  * `PUT /chapters/{id}/beat-ranges` — one whole group of beat ranges in one
  * request — was on that list while the endpoint was being built. It is wired
@@ -1301,6 +1310,37 @@ export function relocateChapter(
   return send(`/chapters/${id(chapterId)}/location`, "PUT", body);
 }
 
+export type ChapterSplitBody =
+  Body<"post_chapter_split_chapters__chapter_id__split_post">;
+export type ChapterStructureChange = components["schemas"]["ChapterStructureChange"];
+
+/** `{revision, before, after}` 三个键，两侧都是逐键验过的 `ChapterStructure`（`manuscriptStructure.ts`）。 */
+function isChapterStructureChange(value: unknown): value is ChapterStructureChange {
+  return (
+    isObject(value) &&
+    Object.keys(value as object).length === 3 &&
+    typeof field(value, "revision") === "number" &&
+    isChapterStructure(field(value, "before")) &&
+    isChapterStructure(field(value, "after"))
+  );
+}
+
+/**
+ * 拆一章：从 `offset`（UTF-16）切开，后半截成新的一章 `newChapterId`，排在它后面。今天唯一的调用点是采纳一条
+ * 「拆章」提议（提议卡 S7）；`newChapterId` 是后端提议那一刻铸好的，不重铸。
+ *
+ * 回包的 `before` / `after` 是后端在同一个事务里从库里回读的两份结构，**采纳记录原样抄它们**，这一端不自己拼
+ * （`design.md §6.1.4`）。所以回包逐键验：缺一组、行里多一个键少一个键都是 `invalid_response`，会话那一层据此
+ * 不落地、不记采纳。
+ */
+export async function splitChapter(
+  chapterId: string,
+  body: ChapterSplitBody,
+): Promise<Fetched<ChapterStructureChange>> {
+  const answered = await request(`/chapters/${id(chapterId)}/split`, "POST", body);
+  return checked(answered, isChapterStructureChange, "拆章");
+}
+
 export type ChapterDeleteImpact = components["schemas"]["ChapterDeleteImpact"];
 export type StoryLineDeleteImpact = components["schemas"]["StoryLineDeleteImpact"];
 
@@ -1510,6 +1550,32 @@ export function reorderBeats(
   body: BeatOrderBody,
 ): Promise<WriteResult> {
   return send(`/chapters/${id(chapterId)}/beats/order`, "PUT", body);
+}
+
+export type BeatSplitBody = Body<"post_beat_split_beats__beat_id__split_post">;
+export type BeatStructureChange = components["schemas"]["BeatStructureChange"];
+
+/** 同 `isChapterStructureChange`，两侧是 `BeatStructure`。 */
+function isBeatStructureChange(value: unknown): value is BeatStructureChange {
+  return (
+    isObject(value) &&
+    Object.keys(value as object).length === 3 &&
+    typeof field(value, "revision") === "number" &&
+    isBeatStructure(field(value, "before")) &&
+    isBeatStructure(field(value, "after"))
+  );
+}
+
+/**
+ * 拆一个节拍：从 `offset` 切开，后半截成新节拍 `newBeatId`，排在它后面。今天唯一的调用点是采纳一条「拆节拍」提议
+ * （提议卡 S7）。回包验型的理由同 `splitChapter`。
+ */
+export async function splitBeat(
+  beatId: string,
+  body: BeatSplitBody,
+): Promise<Fetched<BeatStructureChange>> {
+  const answered = await request(`/beats/${id(beatId)}/split`, "POST", body);
+  return checked(answered, isBeatStructureChange, "拆节拍");
 }
 
 /**
@@ -2021,6 +2087,29 @@ function isRestoreRemovedResponse(value: unknown): value is RestoreRemovedRespon
 export async function restoreRemovedChange(itemId: string): Promise<Fetched<RestoreRemovedResponse>> {
   const answered = await request(`/change-items/${id(itemId)}/restore-removed`, "POST");
   return checked(answered, isRestoreRemovedResponse, "复原删除");
+}
+
+export type RestoreStructureResponse = components["schemas"]["RestoreStructureResponse"];
+
+/** `{revision, restored}` 两个键；`restored` 是两种结构之一，逐键验（两种的键集合不相交）。 */
+function isRestoreStructureResponse(value: unknown): value is RestoreStructureResponse {
+  const restored = field(value, "restored");
+  return (
+    isObject(value) &&
+    Object.keys(value as object).length === 2 &&
+    typeof field(value, "revision") === "number" &&
+    (isChapterStructure(restored) || isBeatStructure(restored))
+  );
+}
+
+/**
+ * 拆 / 合四类的撤回（`design.md §6.1.5`）：**无请求体**，后端只读这条已采纳条目上的 application，按 `after` 的参与者
+ * 取现状、逐字比，不等回 409 `already_modified`（作品一行不动）；等了按 `before` 写回，回包 `restored` 是写完回读的
+ * 结构。条目状态不在这里改，落定之后调用方再调 `revertChangeItem`（同 `restoreRemovedChange`）。
+ */
+export async function restoreStructureChange(itemId: string): Promise<Fetched<RestoreStructureResponse>> {
+  const answered = await request(`/change-items/${id(itemId)}/restore-structure`, "POST");
+  return checked(answered, isRestoreStructureResponse, "复原结构");
 }
 
 // ---------------------------------------------------------------------------

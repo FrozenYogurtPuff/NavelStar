@@ -10,7 +10,15 @@ import {
   type TombstoneRead,
   type UndoWork,
 } from "./changeList";
-import type { Beat, Concept, Material, PlanNode, Relation, TimeNode, WritingRule } from "./types";
+import type { Beat, Concept, Material, PlanNode, Relation, TimeNode, Work, WritingRule } from "./types";
+import { beatStructureNow, landChapters, landTextRefs } from "./manuscriptStructure";
+import {
+  chapterStructureOf,
+  manuscriptOf,
+  plannedBeatSplit,
+  plannedChapterSplit,
+  splitBook,
+} from "./structureSplit.testkit";
 // 采纳记录的键集合，前后端各一条测试钉着它等于 `change_set.py` 的 `APPLICATION_FIELDS`。
 import applicationsRaw from "../../contracts/change-applications.json?raw";
 
@@ -1798,5 +1806,185 @@ describe("撤回 · 删除那三类（读墓碑；后端复原接口再判一遍
     expect(
       applicationOf({ to: "relationRemove", id: "rel1" }, work(), work(), { createdId: null, tombstoneId: "stone" }),
     ).toEqual({ kind: "relationRemove", targetId: "rel1", tombstoneId: "stone" });
+  });
+});
+
+/* --------------------------------------------------------------------------
+ * 拆章 / 拆节拍（提议卡 S7）：采纳记录抄回包，撤回拿现状和 `after` 逐字比
+ * ------------------------------------------------------------------------ */
+
+/** 一本书当成撤回判定看的那一份（正文取章上的）。 */
+function undoWorkOf(book: Work): UndoWork {
+  return {
+    chapterTexts: Object.fromEntries(book.chapters.map((one) => [one.id, one.text])),
+    chapters: book.chapters,
+    timeNodes: book.timeNodes,
+    lines: book.lines,
+    nodes: book.nodes,
+    concepts: book.concepts,
+    relations: book.relations,
+    volumes: book.volumes,
+    materials: book.materials,
+    writingRules: book.writingRules,
+  };
+}
+
+describe("采纳记录 · 键集合（拆章 / 拆节拍）", () => {
+  const book = splitBook();
+  const chapterBefore = chapterStructureOf(book, "sA");
+  const chapterAfter = plannedChapterSplit(chapterBefore, 11, "sN", "火起");
+  const beatBefore = beatStructureNow(manuscriptOf(book), "sB", ["bB1"]);
+  if (beatBefore === null) throw new Error("fixture broken");
+  const beatAfter = plannedBeatSplit(beatBefore, "bB1", 5, "bBn", "二段");
+
+  it("拆章 / 拆节拍 · 采纳记录的键集合逐字等于后端合同；before / after 抄回包；回包没拿到就记不下来", () => {
+    const now = undoWorkOf(book);
+    const chapterApply: ChangeApply = { to: "chapterSplit", chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起" };
+    const beatApply: ChangeApply = { to: "beatSplit", beatId: "bB1", newBeatId: "bBn", offset: 5, newTitle: "二段" };
+    const cases = [
+      { kind: "chapterSplit", apply: chapterApply, structure: { before: chapterBefore, after: chapterAfter } },
+      { kind: "beatSplit", apply: beatApply, structure: { before: beatBefore, after: beatAfter } },
+    ] as const;
+    for (const one of cases) {
+      const recorded = applicationOf(one.apply, now, now, { createdId: null, tombstoneId: null, structure: one.structure });
+      // 键集合从合同 JSON 读，这一端不抄一份名单。
+      expect([one.kind, Object.keys(recorded ?? {}).sort()]).toEqual([
+        one.kind,
+        [...applicationContract.kinds[one.kind].fields].sort(),
+      ]);
+      // 意图四格抄 apply（就是 payload 那四格），两份结构原样是回包那两份。
+      expect(recorded).toMatchObject({ kind: one.kind, before: one.structure.before, after: one.structure.after });
+      expect(parseApplication(recorded)).toEqual(recorded);
+      // 回包没拿到、或者拿到的是另一种结构：记不下来——编一份，撤回时比的就是一份不存在的结构。
+      expect(applicationOf(one.apply, now, now, NO_RECEIPT)).toBeNull();
+      const swapped = one.kind === "chapterSplit" ? { before: beatBefore, after: beatAfter } : { before: chapterBefore, after: chapterAfter };
+      expect(applicationOf(one.apply, now, now, { createdId: null, tombstoneId: null, structure: swapped })).toBeNull();
+      // 读回来照后端那一道：offset ≥ 1 的整数、两侧逐键是结构。
+      expect(parseApplication({ ...recorded, offset: 0 })).toBeNull();
+      expect(parseApplication({ ...recorded, before: { ...one.structure.before, extra: 1 } })).toBeNull();
+    }
+    // 拆章那一支多两道：参与的章 before 恰好 [chapterId]、after 恰好 [chapterId, newChapterId]。
+    const recorded = applicationOf(chapterApply, now, now, {
+      createdId: null,
+      tombstoneId: null,
+      structure: { before: chapterBefore, after: chapterAfter },
+    });
+    expect(parseApplication({ ...recorded, newChapterId: "sX" })).toBeNull();
+  });
+});
+
+describe("撤回 · 拆章 / 拆节拍（本地现状和 after 逐字比；后端 restore-structure 再比一遍）", () => {
+  const book = splitBook();
+  const before = chapterStructureOf(book, "sA");
+  const after = plannedChapterSplit(before, 11, "sN", "火起");
+  /** 采纳之后的书：照回包 `after` 落过一次（章表连节拍、引用）。 */
+  const adoptedBook: Work = {
+    ...book,
+    chapters: landChapters(book.chapters, before, after),
+    nodes: landTextRefs(book.nodes, after),
+  };
+  const splitItem = item({
+    kind: "chapterSplit",
+    chapterId: "sA",
+    newChapterId: "sN",
+    offset: 11,
+    newTitle: "火起",
+    before,
+    after,
+  });
+
+  it("拆章 · 撤回：现状等于 after → 交给后端复原结构；采纳后新章加了个节拍 → 已经修改，无法撤回", () => {
+    // 5174 上：采纳之后没动过，卡上「已采纳」旁边有「撤回」。
+    expect(assessUndo(splitItem, undoWorkOf(adoptedBook))).toEqual({
+      outcome: "revertible",
+      apply: { to: "restoreStructure", itemId: "i1", after },
+    });
+    // 5174 上：采纳之后在新章「火起」底下加了个节拍，卡上「已经修改，无法撤回」，没有按钮。
+    const withBeat: Work = {
+      ...adoptedBook,
+      chapters: adoptedBook.chapters.map((one) =>
+        one.id !== "sN"
+          ? one
+          : { ...one, beats: [...one.beats, { id: "bNew", position: 1, title: "新加的", range: null, color: "#64748b", tailFollowing: false }] },
+      ),
+    };
+    expect(assessUndo(splitItem, undoWorkOf(withBeat))).toEqual({ outcome: "modified" });
+    // 其余几种各只动一处：原章正文改一个字、新章改了名、一处引用挪走、新章被删。
+    const cases: [string, Work][] = [
+      ["原章正文", { ...adoptedBook, chapters: adoptedBook.chapters.map((one) => (one.id === "sA" ? { ...one, text: `${one.text}！` } : one)) }],
+      ["新章改名", { ...adoptedBook, chapters: adoptedBook.chapters.map((one) => (one.id === "sN" ? { ...one, title: "火" } : one)) }],
+      [
+        "引用挪走",
+        {
+          ...adoptedBook,
+          nodes: adoptedBook.nodes.map((node) => ({
+            ...node,
+            textRefs: node.textRefs.map((ref) => (ref.id === "rs1" ? { ...ref, to: { chapterId: "sB", beatId: null } } : ref)),
+          })),
+        },
+      ],
+      ["新章没了", { ...adoptedBook, chapters: adoptedBook.chapters.filter((one) => one.id !== "sN") }],
+    ];
+    for (const [what, now] of cases) {
+      expect([what, assessUndo(splitItem, undoWorkOf(now)).outcome]).toEqual([what, "modified"]);
+    }
+    // 屏幕上的正文（含草稿）算数：章上的一个字没变，草稿里多一个字，一样撤不回。
+    const drafted = undoWorkOf(adoptedBook);
+    expect(assessUndo(splitItem, { ...drafted, chapterTexts: { ...drafted.chapterTexts, sA: "改过" } }).outcome).toBe("modified");
+  });
+
+  it("拆节拍 · 撤回：现状等于 after → 交给后端复原结构；采纳后新节拍的范围改了 → 已经修改，无法撤回", () => {
+    const beatBefore = beatStructureNow(manuscriptOf(book), "sB", ["bB1"]);
+    if (beatBefore === null) throw new Error("fixture broken");
+    const beatAfter = plannedBeatSplit(beatBefore, "bB1", 5, "bBn", "二段");
+    const landed: Work = {
+      ...book,
+      chapters: book.chapters.map((one) =>
+        one.id !== "sB"
+          ? one
+          : {
+              ...one,
+              beats: beatAfter.beats.map((row) => ({
+                id: row.id,
+                position: row.position,
+                title: row.title,
+                range: row.rangeStart === null || row.rangeEnd === null ? null : { start: row.rangeStart, end: row.rangeEnd },
+                color: row.color,
+                tailFollowing: row.tailFollowing,
+              })),
+            },
+      ),
+      nodes: landTextRefs(book.nodes, beatAfter),
+    };
+    const beatItem = item({
+      kind: "beatSplit",
+      beatId: "bB1",
+      newBeatId: "bBn",
+      offset: 5,
+      newTitle: "二段",
+      before: beatBefore,
+      after: beatAfter,
+    });
+    expect(assessUndo(beatItem, undoWorkOf(landed))).toEqual({
+      outcome: "revertible",
+      apply: { to: "restoreStructure", itemId: "i1", after: beatAfter },
+    });
+    const moved: Work = {
+      ...landed,
+      chapters: landed.chapters.map((one) =>
+        one.id !== "sB"
+          ? one
+          : { ...one, beats: one.beats.map((beat) => (beat.id === "bBn" ? { ...beat, range: null } : beat)) },
+      ),
+    };
+    expect(assessUndo(beatItem, undoWorkOf(moved))).toEqual({ outcome: "modified" });
+    // 新节拍被删了：参与的节拍少一个，现算不出来。
+    const gone: Work = {
+      ...landed,
+      chapters: landed.chapters.map((one) =>
+        one.id !== "sB" ? one : { ...one, beats: one.beats.filter((beat) => beat.id !== "bBn") },
+      ),
+    };
+    expect(assessUndo(beatItem, undoWorkOf(gone))).toEqual({ outcome: "modified" });
   });
 });

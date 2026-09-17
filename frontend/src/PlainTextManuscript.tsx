@@ -135,6 +135,11 @@ export type ManuscriptReveal = {
 };
 
 type PlainTextManuscriptProps = {
+  /**
+   * 正文只读：这一章正在被拆 / 合（`session.frozenChapters`）。**真的闸在会话那一层**（`setDraftText` 不收冻结那一章
+   * 的字），这里是让作者一眼看出来、光标也落不进去。
+   */
+  readOnly?: boolean;
   chapterKey: string;
   chapterTitle: string;
   text: string;
@@ -295,6 +300,7 @@ export function PlainTextManuscript({
   writingTarget = null,
   reveal = null,
   onWritingTargetHandled,
+  readOnly = false,
 }: PlainTextManuscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -1304,11 +1310,12 @@ export function PlainTextManuscript({
         <div className="mx-auto max-w-[760px] px-14 pb-52 pt-7">
           <div
             ref={editorRef}
-            contentEditable
+            contentEditable={!readOnly}
             suppressContentEditableWarning
             role="textbox"
             aria-label="章节正文"
             aria-multiline="true"
+            aria-readonly={readOnly ? true : undefined}
             spellCheck={false}
             className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
             onPointerDown={beginInitialBeatSelection}
