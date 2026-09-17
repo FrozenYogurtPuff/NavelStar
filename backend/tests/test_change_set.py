@@ -1474,3 +1474,56 @@ def test_merge_proposals_group_by_ordered_ids(seeded: Path) -> None:
     items = [_merge_item(seeded, kind, {}, target) for kind, target in cases]
     assert items[0]["variantGroup"] == items[1]["variantGroup"] != items[2]["variantGroup"]
     assert items[3]["variantGroup"] == items[4]["variantGroup"] != items[5]["variantGroup"]
+
+
+@pytest.mark.parametrize(
+    "kind,application,payload,target",
+    [
+        (
+            "chapterMerge",
+            _chapter_merge_application(["c1"], keep_chapter_id="c1"),
+            {"chapterIds": ["c1"], "keepChapterId": "c1"},
+            {"chapterIds": ["c1"]},
+        ),
+        (
+            "beatMerge",
+            _beat_merge_application(["b1"], keep_beat_id="b1"),
+            {"beatIds": ["b1"], "keepBeatId": "b1"},
+            {"beatIds": ["b1"]},
+        ),
+    ],
+    ids=["chapter-single-id", "beat-single-id"],
+)
+def test_merge_application_single_id_rejected(
+    seeded: Path, kind: str, application: dict[str, Any], payload: dict[str, Any], target: dict[str, Any]
+) -> None:
+    proposal = "chapter.merge" if kind == "chapterMerge" else "beat.merge"
+    _assert_application_rejected(seeded, _merge_item(seeded, proposal, payload, target), application)
+
+
+def test_chapter_merge_application_duplicate_ids_rejected(seeded: Path) -> None:
+    application = _chapter_merge_application(["c1", "c1"], keep_chapter_id="c1")
+    application["before"]["siblings"] = ["c1"]
+    application["before"]["chapters"] = _chapter_merge_structure(["c1", "c1"])["chapters"]
+    payload = {"chapterIds": ["c1", "c1"], "keepChapterId": "c1"}
+    _assert_application_rejected(seeded, _merge_item(seeded, "chapter.merge", payload, {"chapterIds": payload["chapterIds"]}), application)
+
+
+def test_beat_merge_application_duplicate_ids_rejected(seeded: Path) -> None:
+    application = _beat_merge_application(["b1"], keep_beat_id="b1")
+    application["beatIds"] = ["b1", "b1"]
+    payload = {"beatIds": ["b1", "b1"], "keepBeatId": "b1"}
+    _assert_application_rejected(seeded, _merge_item(seeded, "beat.merge", payload, {"beatIds": payload["beatIds"]}), application)
+
+
+def test_chapter_merge_application_after_must_be_only_keep(seeded: Path) -> None:
+    application = _chapter_merge_application()
+    application["after"] = _chapter_merge_structure(["c1", "c2"])
+    payload = {"chapterIds": ["c1", "c2"], "keepChapterId": "c2"}
+    _assert_application_rejected(seeded, _merge_item(seeded, "chapter.merge", payload, {"chapterIds": payload["chapterIds"]}), application)
+
+
+@pytest.mark.parametrize("proposal,payload,target", [("chapter.merge", {"chapterIds": ["c1", "c2"], "keepChapterId": "c2", "chapterId": "c1"}, {"chapterIds": ["c1", "c2"], "chapterId": "c1"}), ("beat.merge", {"beatIds": ["b1", "b2"], "keepBeatId": "b2", "chapterId": "c1"}, {"beatIds": ["b1", "b2"], "chapterId": "c1"})], ids=["chapter-merge", "beat-merge"])
+def test_merge_proposal_rejects_collab_application(seeded: Path, proposal: str, payload: dict[str, Any], target: dict[str, Any]) -> None:
+    application = {"kind": "chapter", "chapterId": "c1", "before": "甲", "after": "乙", "contextBefore": "", "contextAfter": ""}
+    _assert_application_rejected(seeded, _merge_item(seeded, proposal, payload, target), application)
