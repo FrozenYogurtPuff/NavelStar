@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
@@ -206,5 +206,34 @@ describe("写作守则 · 增删改走的是写入队列", () => {
     expect(screen.getByLabelText("启用第 1 条写作守则")).not.toBeChecked();
     expect(screen.getByLabelText("第 1 条写作守则")).toHaveValue(RULE.text);
     expect(screen.getByLabelText("第 2 条写作守则")).toHaveValue("第二条。");
+  });
+
+  it("写作守则 · 改了正文马上删：先发出那一笔改动，再发删除", async () => {
+    /*
+      判据是**出到线上的顺序**，不是「两笔都发了」。
+
+      改正文那一笔压在 300 毫秒的合并器里。删除要是先到，那一笔改动回来就是 404——
+      顺序不对，不是内容不对（规格 2.4，同 `deleteMaterial` / `deleteConcept`）。
+      `deleteWritingRule` 开头那句 `queue.flush()` 管的就是这件事，拿掉它这一条必须红。
+
+      **故意不碰失焦**：`onBlur` 自己会 flush，先失焦再删就变成「手动提交过了再删」，
+      删除路径上那道 flush 反而没人守——而那正是要守的东西。
+    */
+    const sent = mountPanel();
+
+    const first = screen.getByLabelText("第 1 条写作守则");
+    fireEvent.change(first, { target: { value: "改到一半就删。" } });
+    // 这一刻那一笔还在合并器里躺着，一个请求都没出去；不先钉这一句，下面的顺序
+    // 断言在「改动本来就立刻发出去」的实现上也会绿。
+    await settle();
+    expect(sent).toEqual([]);
+
+    fireEvent.click(screen.getByLabelText("删除第 1 条写作守则"));
+    await waitFor(() => expect(sent).toHaveLength(2));
+
+    expect(sent.map((one) => one.method)).toEqual(["PATCH", "DELETE"]);
+    expect(sent[0].url.endsWith(`/writing-rules/${RULE.id}`)).toBe(true);
+    expect(sent[0].body).toEqual({ text: "改到一半就删。" });
+    expect(sent[1].url.endsWith(`/writing-rules/${RULE.id}`)).toBe(true);
   });
 });

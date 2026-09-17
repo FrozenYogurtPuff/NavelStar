@@ -206,6 +206,19 @@ describe("明文只活在一次 PUT 的请求体里", () => {
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: PLAINTEXT } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
     await waitFor(() => expect(savedKey(calls)).toBe(PLAINTEXT));
+    /*
+      **等的是「输入框已经清空」这个状态本身。**
+
+      原来只等到上面那一句——「PUT 已经发出去了」——之后就同步断整棵树里没有明文。可输入框
+      是**更后面一拍**才空的：保存成功 → `reloadModelSettings()` → 读回一份新设置 →
+      seeding effect 重跑 → `setKeyEdit(UNTOUCHED_KEY)`。满负载时这一拍没赶上，断言就落在
+      「框里还留着明文」的那一帧上，红的不是行为而是时序（2026-09-17 全量里真红过一次，单跑
+      30/30 绿）。
+
+      **断言一个字没放宽**：下面三句仍旧要求整棵树、URL、请求 URL 里一处明文都没有。改的只是
+      「等到什么时候才问」——等的还是这条测试自己要求的那个终态，不是随便多等一会儿。
+    */
+    await waitFor(() => expect(screen.getByLabelText("API key")).toHaveValue(""));
 
     // 一次 PUT 的请求体里有它，这是**唯一**允许的一处。
     const bodies = calls.map((call) => String(call.init?.body ?? ""));

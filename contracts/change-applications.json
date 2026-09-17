@@ -1,0 +1,117 @@
+{
+  "why": "采纳记录每一类的键集合，前后端各一条测试钉住它等于 change_set.py 的 APPLICATION_FIELDS",
+  "kinds": {
+    "beatAdd": {
+      "fields": ["afterId", "beatId", "chapterId", "color", "kind", "rangeEnd", "rangeStart", "tailFollowing", "title"],
+      "proposalKind": "beat.add"
+    },
+    "beatMerge": {
+      "fields": ["after", "beatIds", "before", "keepBeatId", "kind"],
+      "proposalKind": "beat.merge"
+    },
+    "beatMove": {
+      "fields": ["after", "beatId", "before", "chapterId", "kind"],
+      "proposalKind": "beat.move"
+    },
+    "beatRange": {
+      "fields": ["after", "beatId", "before", "kind"],
+      "proposalKind": "beat.range"
+    },
+    "beatRemove": {
+      "fields": ["kind", "targetId", "tombstoneId"],
+      "proposalKind": "beat.remove"
+    },
+    "beatSplit": {
+      "fields": ["after", "beatId", "before", "kind", "newBeatId", "newTitle", "offset"],
+      "proposalKind": "beat.split"
+    },
+    "card": {
+      "fields": ["after", "at", "before", "cardId", "cardKind", "hadOwnVersion", "kind"],
+      "proposalKind": null
+    },
+    "cardExistence": {
+      "fields": ["after", "before", "cardId", "cardKind", "kind"],
+      "proposalKind": null
+    },
+    "chapter": {
+      "fields": ["after", "before", "chapterId", "contextAfter", "contextBefore", "kind"],
+      "proposalKind": null
+    },
+    "chapterAdd": {
+      "fields": ["afterId", "chapterId", "kind", "outline", "text", "title", "volumeId"],
+      "proposalKind": "chapter.add"
+    },
+    "chapterMerge": {
+      "fields": ["after", "before", "chapterIds", "keepChapterId", "kind"],
+      "proposalKind": "chapter.merge"
+    },
+    "chapterMove": {
+      "fields": ["after", "before", "chapterId", "kind"],
+      "proposalKind": "chapter.move"
+    },
+    "chapterRemove": {
+      "fields": ["kind", "targetId", "tombstoneId"],
+      "proposalKind": "chapter.remove"
+    },
+    "chapterRename": {
+      "fields": ["after", "before", "chapterId", "kind"],
+      "proposalKind": "chapter.rename"
+    },
+    "chapterSplit": {
+      "fields": ["after", "before", "chapterId", "kind", "newChapterId", "newTitle", "offset"],
+      "proposalKind": "chapter.split"
+    },
+    "materialAdd": {
+      "fields": ["afterId", "body", "kind", "materialId", "title", "useWhen"],
+      "proposalKind": "material.add"
+    },
+    "materialEdit": {
+      "fields": ["after", "before", "kind", "materialId"],
+      "proposalKind": "material.edit"
+    },
+    "node": {
+      "fields": ["after", "before", "kind", "nodeId"],
+      "proposalKind": null
+    },
+    "planNodeAdd": {
+      "fields": ["afterId", "body", "kind", "lineId", "parentId", "planNodeId", "title"],
+      "proposalKind": null
+    },
+    "planNodeMove": {
+      "fields": ["after", "before", "kind", "parentId", "planNodeId"],
+      "proposalKind": null
+    },
+    "planNodeRemove": {
+      "fields": ["kind", "targetId", "tombstoneId"],
+      "proposalKind": null
+    },
+    "relationAdd": {
+      "fields": ["aId", "bId", "description", "directed", "kind", "relationId", "type"],
+      "proposalKind": null
+    },
+    "relationRemove": {
+      "fields": ["kind", "targetId", "tombstoneId"],
+      "proposalKind": null
+    },
+    "timePointAdd": {
+      "fields": ["afterId", "description", "kind", "parentId", "timeNodeId", "title"],
+      "proposalKind": null
+    },
+    "timePointEdit": {
+      "fields": ["after", "before", "kind", "timeNodeId"],
+      "proposalKind": null
+    },
+    "timePointMove": {
+      "fields": ["after", "before", "kind", "timeNodeId"],
+      "proposalKind": null
+    },
+    "timePointRemove": {
+      "fields": ["kind", "targetId", "tombstoneId"],
+      "proposalKind": null
+    },
+    "writingRuleAdd": {
+      "fields": ["kind", "ruleId", "text"],
+      "proposalKind": "writing.rule.add"
+    }
+  }
+}

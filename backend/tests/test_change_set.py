@@ -53,6 +53,18 @@ def test_route_status_model_uses_the_same_runtime_status_values() -> None:
     assert route_values == STATUSES
 
 
+def test_change_applications_contract_matches_backend() -> None:
+    contract_path = Path(__file__).parents[2] / "contracts" / "change-applications.json"
+    kinds = json.loads(contract_path.read_text())["kinds"]
+
+    assert set(kinds) == change_set_module._APPLICATION_KINDS
+    for kind, entry in kinds.items():
+        fields = entry["fields"]
+        assert fields == sorted(fields), kind
+        assert set(fields) == change_set_module.APPLICATION_FIELDS[kind]
+        assert entry["proposalKind"] == change_set_module.APPLICATION_TO_PROPOSAL_KIND.get(kind)
+
+
 def test_change_status_source_has_no_second_status_literal_in_app() -> None:
     app_module = importlib.import_module(ChangeStatusBody.__module__)
     assert app_module.__file__ is not None

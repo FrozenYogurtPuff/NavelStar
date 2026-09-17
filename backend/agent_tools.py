@@ -1045,19 +1045,16 @@ def propose_beat_merge(package: str, thread_id: str, round_id: str, beat_ids: li
 
 
 def propose_chapter_remove(package: str, thread_id: str, round_id: str, chapter_id: str, rationale: str) -> dict[str, Any]:
-    work = load_work(package)
     chapter = _chapter(package, chapter_id)
-    siblings = _chapter_siblings(work, chapter.get("volumeId"))
     payload = {"chapterId": chapter_id}
-    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.remove", target={"chapterId": chapter_id}, payload=payload, rationale=rationale, base={"chapterId": chapter_id, "siblings": siblings})
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.remove", target={"chapterId": chapter_id}, payload=payload, rationale=rationale, base={"title": chapter.get("title", ""), "volumeId": chapter.get("volumeId")})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
 def propose_beat_remove(package: str, thread_id: str, round_id: str, beat_id: str, rationale: str) -> dict[str, Any]:
-    chapter, _beat_row = _beat(package, beat_id)
-    siblings = [str(item["id"]) for item in chapter.get("beats", [])]
+    chapter, beat = _beat(package, beat_id)
     payload = {"beatId": beat_id}
-    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.remove", target={"beatId": beat_id}, payload=payload, rationale=rationale, base={"chapterId": chapter["id"], "siblings": siblings})
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.remove", target={"beatId": beat_id}, payload=payload, rationale=rationale, base={"chapterId": chapter["id"], "title": beat.get("title", "")})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 

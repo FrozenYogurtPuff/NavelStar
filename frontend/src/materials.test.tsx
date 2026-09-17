@@ -187,6 +187,45 @@ describe("资料 · editing reaches the package", () => {
     expect(title().value).not.toBe(removed);
   });
 
+  it("改了正文马上删：先发出那一笔改动，再发删除", async () => {
+    /*
+      判据是**出到线上的顺序**，不是「两笔都发了」。
+
+      正文那一笔压在 300 毫秒的合并器里。删除要是先到，那一笔改动回来就是 404——顺序不对，
+      不是内容不对（规格 2.4）。`deleteMaterial` 开头那句 `queue.flush()` 管的就是这件事。
+
+      **这道 flush 此前一条测试都没守**：2026-09-17 在游离树副本里把它整句拿掉，全仓 106 个
+      文件 2859 条一条都没红。上面那条「deletes the open card」也不会红——它根本没有压着的
+      编辑，删除是这一页唯一发出去的写。所以补这一条。
+
+      **故意不碰失焦**：`onBlur` 自己会 flush，先失焦再删就成了「手动提交过再删」，删除路径
+      上那道 flush 反而没人守——而那正是要守的东西。
+    */
+    const calls = stubService();
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    openMaterials();
+
+    /** 冲着**这一份资料**去的那些写请求，按发出顺序。 */
+    const touching = () =>
+      calls.filter(
+        (call) => call.method !== "GET" && call.url.includes("/materials/m1"),
+      );
+
+    fireEvent.change(body(), { target: { value: "改到一半就删。" } });
+    // 这一刻那一笔还在合并器里躺着。不先钉这一句，下面的顺序断言在「编辑本来就立刻发出去」
+    // 的实现上也会绿——那样它就不是在守这道 flush 了。
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(touching()).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+    await waitFor(() => expect(touching()).toHaveLength(2));
+
+    expect(touching().map((call) => call.method)).toEqual(["PATCH", "DELETE"]);
+    expect(touching()[0].body).toEqual({ body: "改到一半就删。" });
+  });
+
   it("asks before deleting, and does nothing at all when the answer is no", async () => {
     const calls = stubService();
     vi.stubGlobal("confirm", vi.fn(() => false));

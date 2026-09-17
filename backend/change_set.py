@@ -356,6 +356,37 @@ _APPLICATION_KINDS = {
     "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
 }
 
+APPLICATION_FIELDS: dict[str, frozenset[str]] = {
+    "chapter": frozenset({"kind", "chapterId", "before", "after", "contextBefore", "contextAfter"}),
+    "node": frozenset({"kind", "nodeId", "before", "after"}),
+    "card": frozenset({"kind", "cardKind", "cardId", "at", "hadOwnVersion", "before", "after"}),
+    "timePointEdit": frozenset({"kind", "timeNodeId", "before", "after"}),
+    "cardExistence": frozenset({"kind", "cardKind", "cardId", "before", "after"}),
+    "timePointAdd": frozenset({"kind", "timeNodeId", "parentId", "afterId", "title", "description"}),
+    "planNodeAdd": frozenset({"kind", "planNodeId", "lineId", "parentId", "afterId", "title", "body"}),
+    "relationAdd": frozenset({"kind", "relationId", "aId", "bId", "type", "directed", "description"}),
+    "timePointMove": frozenset({"kind", "timeNodeId", "before", "after"}),
+    "planNodeMove": frozenset({"kind", "planNodeId", "parentId", "before", "after"}),
+    "timePointRemove": frozenset({"kind", "targetId", "tombstoneId"}),
+    "planNodeRemove": frozenset({"kind", "targetId", "tombstoneId"}),
+    "relationRemove": frozenset({"kind", "targetId", "tombstoneId"}),
+    "chapterRemove": frozenset({"kind", "targetId", "tombstoneId"}),
+    "beatRemove": frozenset({"kind", "targetId", "tombstoneId"}),
+    "writingRuleAdd": frozenset({"kind", "ruleId", "text"}),
+    "materialEdit": frozenset({"kind", "materialId", "before", "after"}),
+    "materialAdd": frozenset({"kind", "materialId", "title", "body", "useWhen", "afterId"}),
+    "chapterRename": frozenset({"kind", "chapterId", "before", "after"}),
+    "chapterMove": frozenset({"kind", "chapterId", "before", "after"}),
+    "chapterAdd": frozenset({"kind", "chapterId", "volumeId", "afterId", "title", "text", "outline"}),
+    "beatAdd": frozenset({"kind", "beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing"}),
+    "beatMove": frozenset({"kind", "beatId", "chapterId", "before", "after"}),
+    "beatRange": frozenset({"kind", "beatId", "before", "after"}),
+    "chapterSplit": frozenset({"kind", "chapterId", "newChapterId", "offset", "newTitle", "before", "after"}),
+    "chapterMerge": frozenset({"kind", "chapterIds", "keepChapterId", "before", "after"}),
+    "beatSplit": frozenset({"kind", "beatId", "newBeatId", "offset", "newTitle", "before", "after"}),
+    "beatMerge": frozenset({"kind", "beatIds", "keepBeatId", "before", "after"}),
+}
+
 
 def _is_str(value: Any) -> bool:
     return isinstance(value, str)
@@ -485,40 +516,10 @@ def _validate_application(application: Any) -> dict[str, Any]:
     kind = application["kind"]
     if kind not in _APPLICATION_KINDS:
         raise ChangeApplicationError("bad_application")
-    fields: dict[str, set[str]] = {
-        "chapter": {"kind", "chapterId", "before", "after", "contextBefore", "contextAfter"},
-        "node": {"kind", "nodeId", "before", "after"},
-        "card": {"kind", "cardKind", "cardId", "at", "hadOwnVersion", "before", "after"},
-        "timePointEdit": {"kind", "timeNodeId", "before", "after"},
-        "cardExistence": {"kind", "cardKind", "cardId", "before", "after"},
-        "timePointAdd": {"kind", "timeNodeId", "parentId", "afterId", "title", "description"},
-        "planNodeAdd": {"kind", "planNodeId", "lineId", "parentId", "afterId", "title", "body"},
-        "relationAdd": {"kind", "relationId", "aId", "bId", "type", "directed", "description"},
-        "timePointMove": {"kind", "timeNodeId", "before", "after"},
-        "planNodeMove": {"kind", "planNodeId", "parentId", "before", "after"},
-        "timePointRemove": {"kind", "targetId", "tombstoneId"},
-        "planNodeRemove": {"kind", "targetId", "tombstoneId"},
-        "relationRemove": {"kind", "targetId", "tombstoneId"},
-        "chapterRemove": {"kind", "targetId", "tombstoneId"},
-        "beatRemove": {"kind", "targetId", "tombstoneId"},
-        "writingRuleAdd": {"kind", "ruleId", "text"},
-        "materialEdit": {"kind", "materialId", "before", "after"},
-        "materialAdd": {"kind", "materialId", "title", "body", "useWhen", "afterId"},
-        "chapterRename": {"kind", "chapterId", "before", "after"},
-        "chapterMove": {"kind", "chapterId", "before", "after"},
-        "chapterAdd": {"kind", "chapterId", "volumeId", "afterId", "title", "text", "outline"},
-        "beatAdd": {"kind", "beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing"},
-        "beatMove": {"kind", "beatId", "chapterId", "before", "after"},
-        "beatRange": {"kind", "beatId", "before", "after"},
-        "chapterSplit": {"kind", "chapterId", "newChapterId", "offset", "newTitle", "before", "after"},
-        "chapterMerge": {"kind", "chapterIds", "keepChapterId", "before", "after"},
-        "beatSplit": {"kind", "beatId", "newBeatId", "offset", "newTitle", "before", "after"},
-        "beatMerge": {"kind", "beatIds", "keepBeatId", "before", "after"},
-    }
-    if set(application) != fields[kind]:
+    if set(application) != APPLICATION_FIELDS[kind]:
         raise ChangeApplicationError("bad_application")
 
-    string_fields = fields[kind] - {
+    string_fields = APPLICATION_FIELDS[kind] - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
         "chapterIds", "beatIds",

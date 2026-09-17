@@ -33,6 +33,29 @@ from backend.storage import load_work
 from .conftest import run_agui_dispatch
 
 
+@pytest.mark.parametrize("proposal_kind", ["chapter.remove", "beat.remove"])
+def test_remove_proposal_base_matches_contract(seeded: Path, proposal_kind: str) -> None:
+    work = load_work(seeded)
+    if proposal_kind == "chapter.remove":
+        chapter = next(item for item in work["chapters"] if item["id"] == "c1")
+        item = agent_tools_module.propose_chapter_remove(
+            str(seeded), "thread", "round", "c1", "理由"
+        )["item"]
+        expected = {"title": chapter["title"], "volumeId": chapter["volumeId"]}
+    else:
+        chapter = next(
+            item for item in work["chapters"]
+            if any(beat["id"] == "b1" for beat in item["beats"])
+        )
+        beat = next(item for item in chapter["beats"] if item["id"] == "b1")
+        item = agent_tools_module.propose_beat_remove(
+            str(seeded), "thread", "round", "b1", "理由"
+        )["item"]
+        expected = {"chapterId": chapter["id"], "title": beat["title"]}
+
+    assert item["base"] == expected
+
+
 def test_get_agent_thread_projects_rounds_without_changing_context_text(seeded: Path) -> None:
     context = "清单第一行\n特殊字符：{} []\n最后一行"
     save_round(
