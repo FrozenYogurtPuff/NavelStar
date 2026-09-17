@@ -1,13 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { ChangeItemView } from "./api/writes";
 import { manuscriptCharacterCount } from "./manuscript";
-import { beatStructureNow, type ManuscriptNow } from "./manuscriptStructure";
+import { beatStructureNow, chapterStructureNow, type ManuscriptNow } from "./manuscriptStructure";
 import {
   chapterStructureOf,
   manuscriptOf,
+  plannedBeatMerge,
   plannedBeatSplit,
+  plannedChapterMerge,
   plannedChapterSplit,
   SA_TEXT,
+  SB_TEXT,
   splitBook,
 } from "./structureSplit.testkit";
 import type { Work } from "./types";
@@ -2896,6 +2899,38 @@ function splitBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView 
   });
 }
 
+/** 一条「把雨夜和两段合成一章，留雨夜」的提议。base / preview 照后端那样给（`plannedChapterMerge` 手抄 `plan_chapter_merge`）。 */
+function mergeChapterItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  const before = chapterStructureNow(manuscriptOf(splitBookNow), ["sA", "sB"]);
+  if (before === null) throw new Error("fixture broken: 现算不出 sA、sB 的结构");
+  const after = plannedChapterMerge(before, ["sA", "sB"], "sA");
+  return item({
+    id: "cm1",
+    variantGroup: "g-cm1",
+    kind: "chapter.merge",
+    target: { chapterIds: ["sA", "sB"] },
+    payload: { chapterIds: ["sA", "sB"], keepChapterId: "sA", preview: { before, after } },
+    base: before,
+    ...overrides,
+  });
+}
+
+/** 一条「把雨夜里『信』『火』两个节拍合成一个，留『信』」的提议。 */
+function mergeBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  const before = beatStructureNow(manuscriptOf(splitBookNow), "sA", ["bA2", "bA3"]);
+  if (before === null) throw new Error("fixture broken: 现算不出 sA 的节拍结构");
+  const after = plannedBeatMerge(before, ["bA2", "bA3"], "bA2");
+  return item({
+    id: "bm1",
+    variantGroup: "g-bm1",
+    kind: "beat.merge",
+    target: { beatIds: ["bA2", "bA3"] },
+    payload: { beatIds: ["bA2", "bA3"], keepBeatId: "bA2", preview: { before, after } },
+    base: before,
+    ...overrides,
+  });
+}
+
 const words = (text: string) => manuscriptCharacterCount(text, 0, text.length);
 
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
@@ -2912,15 +2947,19 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "beat.remove": { item: removeBeatItem(), work: beatWork() },
   "chapter.split": { item: splitChapterItem(), work: splitWork() },
   "beat.split": { item: splitBeatItem(), work: splitWork() },
+  "chapter.merge": { item: mergeChapterItem(), work: splitWork() },
+  "beat.merge": { item: mergeBeatItem(), work: splitWork() },
 };
 
 /**
- * **还没接上的那几类**（S2–S8 逐步搬空）。
+ * **还没接上的那几类**（S2–S8 逐步搬空）。**S8 做完，空了。**
  *
- * 写成一份显式名单，而不是让那条守卫「跳过认不出来的」：跳过的话，一类接上了没接好、
- * 或者压根没接，那条守卫会安静地少查一类。**S8 做完这份名单必须是空的。**
+ * 当初写成一份显式名单，而不是让那条守卫「跳过认不出来的」：跳过的话，一类接上了没接好、
+ * 或者压根没接，那条守卫会安静地少查一类。名单空了之后那条守卫**不再有跳过那一支**——十五类
+ * 一类不少地要求在 `WIRED` 里（见下面「十五类」那一条头上的注释）；这一格留着、并断言它是空的，
+ * 是不让谁以后把一类塞回来当作「先跳过」。
  */
-const NOT_WIRED_YET = ["chapter.merge", "beat.merge"];
+const NOT_WIRED_YET: readonly string[] = [];
 
 describe("稿子那一族 · 改章名", () => {
   it("改章名 · 卡上摆的是「名字：旧 → 新」，采纳交出的是 chapterRename", () => {
@@ -3857,6 +3896,146 @@ describe("稿子那一族 · 拆节拍", () => {
   });
 });
 
+describe("稿子那一族 · 合并章", () => {
+  const face = (lines: StructureLine[]) => lines.map((line) => [line.id, line.name, line.note, line.changed, line.mergedInto]);
+
+  it("合并章 · 一张卡摆完整前后结构：被并掉的章在「现在」栏标出、「改完之后」栏没有", () => {
+    /*
+     * 5174 上：卡上「合并章 · 雨夜、两段」，两栏。「现在」：雨夜（10 字）· 3 个节拍 / 两段（6 字）· 1 个节拍，底下一行小字
+     * 「并进雨夜」/ 空章，前两行轻标；「改完之后」：雨夜（16 字）· 4 个节拍（轻标）/ 空章——**两段那一行没有了**；一行小字
+     * 「有 2 处对应正文跟着挪」。
+     */
+    const verdict = assess(mergeChapterItem(), splitWork());
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structure") throw new Error("应当是结构卡");
+    expect(face(verdict.detail.before)).toEqual([
+      ["sA", "雨夜", `（${words(SA_TEXT)} 字）· 3 个节拍`, true, undefined],
+      ["sB", "两段", `（${words(SB_TEXT)} 字）· 1 个节拍`, true, "雨夜"],
+      ["sC", "空章", "（0 字）· 0 个节拍", false, undefined],
+    ]);
+    expect(face(verdict.detail.after)).toEqual([
+      ["sA", "雨夜", `（${words(SA_TEXT + SB_TEXT)} 字）· 4 个节拍`, true, undefined],
+      ["sC", "空章", "（0 字）· 0 个节拍", false, undefined],
+    ]);
+    expect(verdict.detail.unit).toBe("章");
+    // `rs1` 从两段整章指过来、`rs3` 两端都在两段，两处改指雨夜；`rs2` 两端本来就在雨夜，不动。
+    expect(verdict.detail.refsMoved).toBe(2);
+    // 采纳交出的是意图两格，参与的 id 保持提议里的先后。
+    expect(verdict.apply).toEqual({ to: "chapterMerge", chapterIds: ["sA", "sB"], keepChapterId: "sA" });
+  });
+
+  it("合并章 · 本地现算的结构和 base 对不上 → 原文已变，不给采纳", () => {
+    /*
+     * 5174 上：AI 提议之后作者在「两段」（要被并掉的那一章）里补了一个字，卡上「原文已变」，**没有「仍然应用」**，只有
+     * 「让 agent 按新原文重出」和「放弃」：后端合并入口现取现算、不比 base，还相邻就照现在的正文拼，拦得住的只有这一道。
+     */
+    expect(assess(mergeChapterItem(), splitWork()).outcome).toBe("ready");
+    const base = manuscriptOf(splitBookNow);
+    const typed = splitWork(splitBookNow, { ...base, chapterTexts: { ...base.chapterTexts, sB: `${SB_TEXT}补` } });
+    expect(assess(mergeChapterItem(), typed)).toMatchObject({ outcome: "drifted", changedField: null, apply: null });
+    // 不相邻了：空章挪到两段前面。`siblings` 跟着变，结构就不等。
+    const apart: Work = {
+      ...splitBookNow,
+      chapters: splitBookNow.chapters.map((one) =>
+        one.id === "sB" ? { ...one, position: 2 } : one.id === "sC" ? { ...one, position: 1 } : one,
+      ),
+    };
+    expect(assess(mergeChapterItem(), splitWork(apart))).toMatchObject({ outcome: "drifted", apply: null });
+    // 不同卷了：两段挪到卷外。现算不出来（后端 `not_same_group`），同样是原文已变、不给采纳。
+    const moved: Work = {
+      ...splitBookNow,
+      chapters: splitBookNow.chapters.map((one) => (one.id === "sB" ? { ...one, volumeId: null } : one)),
+    };
+    expect(assess(mergeChapterItem(), splitWork(moved))).toMatchObject({ outcome: "drifted", apply: null });
+  });
+
+  it("合并章 · 参与的章有一章已经不在 → 目标已经找不到，只摆「改完之后」", () => {
+    const book = { ...splitBookNow, chapters: splitBookNow.chapters.filter((one) => one.id !== "sB") };
+    const gone = assess(mergeChapterItem(), splitWork(book));
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing" || gone.detail.of !== "structure") throw new Error("应当是结构卡");
+    expect(gone.detail.after.map((line) => line.id)).toEqual(["sA", "sC"]);
+  });
+
+  it("合并章 · payload / base 形状不对 → 我暂时不认识", () => {
+    const item = mergeChapterItem();
+    const payload = item.payload as Record<string, unknown>;
+    const broken: Partial<ChangeItemView>[] = [
+      { payload: { ...payload, chapterIds: ["sA"] } },
+      { payload: { ...payload, chapterIds: ["sA", "sA"] } },
+      { payload: { ...payload, keepChapterId: "sC" } },
+      { payload: { ...payload, chapterIds: ["sA", ""] } },
+      { payload: { ...payload, preview: undefined } },
+      { base: { ...item.base, siblings: undefined } },
+    ];
+    for (const overrides of broken) {
+      expect([overrides, assess(mergeChapterItem(overrides), splitWork()).outcome]).toEqual([overrides, "unrecognised"]);
+    }
+  });
+});
+
+describe("稿子那一族 · 合并节拍", () => {
+  const face = (lines: StructureLine[]) => lines.map((line) => [line.id, line.name, line.note, line.changed, line.mergedInto]);
+
+  it("合并节拍 · 一张卡摆完整前后结构：被并掉的节拍在「现在」栏标出、「改完之后」栏没有", () => {
+    /*
+     * 5174 上：卡上「合并节拍 · 信、火」。「现在」：雨 ·「雨夜。」/ 信 ·「信到了。」（轻标）/ 火 ·「火起。」（轻标，底下一行
+     * 「并进信」）；「改完之后」：雨 ·「雨夜。」/ 信 ·「信到了。 火起。」（轻标）；一行小字「有 2 处对应正文跟着挪」。
+     */
+    const verdict = assess(mergeBeatItem(), splitWork());
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structure") throw new Error("应当是结构卡");
+    expect(face(verdict.detail.before)).toEqual([
+      ["bA1", "雨", "「雨夜。」", false, undefined],
+      ["bA2", "信", "「信到了。」", true, undefined],
+      ["bA3", "火", "「火起。」", true, "信"],
+    ]);
+    expect(face(verdict.detail.after)).toEqual([
+      ["bA1", "雨", "「雨夜。」", false, undefined],
+      ["bA2", "信", "「信到了。 火起。」", true, undefined],
+    ]);
+    expect(verdict.detail.unit).toBe("个节拍");
+    // `rs1`、`rs2` 那一端指着「火」，改指「信」。
+    expect(verdict.detail.refsMoved).toBe(2);
+    expect(verdict.apply).toEqual({ to: "beatMerge", beatIds: ["bA2", "bA3"], keepBeatId: "bA2" });
+  });
+
+  it("合并节拍 · 原文已变（范围改过 / 有一个换了章）→ 不给采纳；节拍不在 → 目标已经找不到", () => {
+    // 5174 上：提议之后作者把「火」的范围往前拖了一格，卡上「原文已变」，没有「仍然应用」。
+    const ranged: Work = {
+      ...splitBookNow,
+      chapters: splitBookNow.chapters.map((one) =>
+        one.id !== "sA"
+          ? one
+          : { ...one, beats: one.beats.map((beat) => (beat.id === "bA3" ? { ...beat, range: { start: 10, end: 14 } } : beat)) },
+      ),
+    };
+    expect(assess(mergeBeatItem(), splitWork(ranged))).toMatchObject({ outcome: "drifted", changedField: null, apply: null });
+    // 「火」换到了「两段」里：所在章照后端取法按 `beatIds[0]`（「信」还在雨夜），现算不出来，同样不给采纳。
+    const [fire] = splitBookNow.chapters.find((one) => one.id === "sA")?.beats.filter((beat) => beat.id === "bA3") ?? [];
+    const rehomed: Work = {
+      ...splitBookNow,
+      chapters: splitBookNow.chapters.map((one) =>
+        one.id === "sA"
+          ? { ...one, beats: one.beats.filter((beat) => beat.id !== "bA3") }
+          : one.id === "sB"
+            ? { ...one, beats: [...one.beats, { ...fire, position: 1, range: null }] }
+            : one,
+      ),
+    };
+    expect(assess(mergeBeatItem(), splitWork(rehomed))).toMatchObject({ outcome: "drifted", apply: null });
+    // 两边都成立才是 ready（没动过的那一份，上面那条）。
+    expect(assess(mergeBeatItem(), splitWork()).outcome).toBe("ready");
+    const gone: Work = {
+      ...splitBookNow,
+      chapters: splitBookNow.chapters.map((one) =>
+        one.id !== "sA" ? one : { ...one, beats: one.beats.filter((beat) => beat.id !== "bA3") },
+      ),
+    };
+    expect(assess(mergeBeatItem(), splitWork(gone)).outcome).toBe("missing");
+  });
+});
+
 describe("稿子那一族 · 卡上那一行标题", () => {
   it("删章 / 删节拍 · 抬头是 base 里的名字：已经删了也写得出；base 没有名字就摆 id", () => {
     // 章已经不在了，卡上照样是「删章 · 青绫纸」——不从作品里查（查不到）。
@@ -3885,6 +4064,19 @@ describe("稿子那一族 · 卡上那一行标题", () => {
     expect(recordCardTitle(splitBeatItem(), splitWork())).toBe("拆节拍 · 两段一起");
     const gone = { ...splitBookNow, chapters: splitBookNow.chapters.filter((one) => one.id !== "sA") };
     expect(recordCardTitle(splitChapterItem(), splitWork(gone))).toBe("拆章 · 雨夜");
+  });
+
+  it("合并章 / 合并节拍 · 抬头是参与者按先后用「、」连起来；不在的退回 base 里的名字", () => {
+    expect(recordCardTitle(mergeChapterItem(), splitWork())).toBe("合并章 · 雨夜、两段");
+    expect(recordCardTitle(mergeBeatItem(), splitWork())).toBe("合并节拍 · 信、火");
+    // 两段已经不在：这一格退回 base 里那一份名字，雨夜照旧是现名。
+    const renamed: Work = {
+      ...splitBookNow,
+      chapters: splitBookNow.chapters
+        .filter((one) => one.id !== "sB")
+        .map((one) => (one.id === "sA" ? { ...one, title: "雨夜（改）" } : one)),
+    };
+    expect(recordCardTitle(mergeChapterItem(), splitWork(renamed))).toBe("合并章 · 雨夜（改）、两段");
   });
 
   it("卡上那一行是「〈类名〉 · 〈对象名〉」，三类都有", () => {
@@ -3973,10 +4165,17 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       .filter((one): one is string => one !== null);
     expect(proposalKinds).toHaveLength(15);
 
-    // 名单本身也要对得上：接上了一类却忘了从 `NOT_WIRED_YET` 里删，这一句红。
-    expect([...NOT_WIRED_YET].sort()).toEqual(
-      proposalKinds.filter((kind) => !(kind in WIRED)).sort(),
-    );
+    /*
+     * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
+     * 合同里不在 `WIRED` 的那几类」，再对「没接上的」只问一句「注册表里没有它」、`continue`——名单空了之后那一支
+     * 永远走不到，接上的也只在 `WIRED` 里有它的时候才查。改成下面两道，名单空不空都照样咬：
+     *
+     * 1. `WIRED` 的 kind 集合 **==** 合同里的十五类：`WIRED` 少一行（或多一行合同里没有的），这一句红；
+     * 2. 十五类逐个查、**没有跳过那一支**：注册表里得有这一行、喂那条立得住的提议不许判「我暂时不认识」；
+     *    循环跑了几类也数出来，必须是 15——`proposalKinds` 读错了变成空数组，这一句红，不会一条都不查就绿。
+     */
+    expect(Object.keys(WIRED).sort()).toEqual([...proposalKinds].sort());
+    expect(NOT_WIRED_YET).toEqual([]);
 
     // 判据是**注册表成员**，不是「拿一条通用假提议去问 `assess`」。
     //
@@ -3986,21 +4185,22 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
     // 注册表里留着 `chapter.rename`，只把它从 `WIRED` 挪进 `NOT_WIRED_YET`，全绿。
     const registered = new Set(changeKinds().map((one) => one.kind));
 
+    let checked = 0;
     for (const kind of proposalKinds) {
       const wired = WIRED[kind];
-      if (wired === undefined) {
-        // 还没接上的：注册表里没有这一行。
-        expect([kind, registered.has(kind)]).toEqual([kind, false]);
-        continue;
-      }
-      // 接上的：注册表里有这一行，而且喂一条立得住的提议不判「我暂时不认识」。
+      // 上面第 1 道已经要求十五类都在 `WIRED` 里；这里再断一次，是不让这一支悄悄长回「没有就跳过」。
+      expect([kind, wired !== undefined]).toEqual([kind, true]);
+      if (wired === undefined) continue;
+      // 注册表里有这一行，而且喂一条立得住的提议不判「我暂时不认识」。
       // 两句都要：只断前一句，登记了一行但 `assess` 从不认账也绿。
       expect([kind, registered.has(kind)]).toEqual([kind, true]);
       expect([kind, assess(wired.item, wired.work).outcome === "unrecognised"]).toEqual([
         kind,
         false,
       ]);
+      checked += 1;
     }
+    expect(checked).toBe(15);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {

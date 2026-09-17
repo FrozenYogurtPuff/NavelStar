@@ -58,9 +58,13 @@ import {
   saveVolumeOutline,
   restoreRemovedChange,
   restoreStructureChange,
+  mergeBeats as mergeBeatsWrite,
+  mergeChapters as mergeChaptersWrite,
   splitBeat as splitBeatWrite,
   splitChapter as splitChapterWrite,
+  type BeatMergeBody,
   type BeatSplitBody,
+  type ChapterMergeBody,
   type BeatStructureChange,
   type ChapterSplitBody,
   type ChapterStructureChange,
@@ -755,6 +759,13 @@ export type Session = {
     body: BeatSplitBody,
     onLanded: (change: BeatStructureChange) => void,
   ) => boolean;
+  /**
+   * 采纳一条「合并章」提议（提议卡 S8）：同 `splitChapter`，`POST /chapters/merge`。请求在路上时**参与的几章全部冻结**
+   * （不只是留下的那一章）。回 `false` = 参与的章本地有一章已经不在，什么都没发。
+   */
+  mergeChapters: (body: ChapterMergeBody, onLanded: (change: ChapterStructureChange) => void) => boolean;
+  /** 采纳一条「合并节拍」提议。同 `splitBeat`，冻结的是 `beatIds[0]` 所在那一章（后端同样按它取章）。 */
+  mergeBeats: (body: BeatMergeBody, onLanded: (change: BeatStructureChange) => void) => boolean;
   /**
    * 撤回拆 / 合（§5.4）：`POST /change-items/{id}/restore-structure`，回包 `restored` 落进本地（`after` 有、`restored`
    * 没有的删掉）。409 `already_modified` 同 `restoreRemoved`：不是保存失败，`onOutcome("modified")`。
@@ -4491,7 +4502,8 @@ function SessionState({
       setChapters(landChapters(chaptersRef.current, prior, next));
       chapterSlot.amend((held) => landChapters(held, prior, next));
       landChapterRows(next.chapters, since);
-      // 正在读的那一章被删掉了（撤回拆章删的是新章）：落到留下来的那一章上，同 `deleteChapter` 不许留一个空指针。
+      // 正在读的那一章被删掉了（撤回拆章删的是新章；合并删的是被并掉的那几章，`next.chapters[0]` 就是留下的那一章）：
+      // 落到留下来的那一章上，同 `deleteChapter` 不许留一个空指针。
       const survivor = next.chapters[0]?.id ?? null;
       setChapterId((current) => (current !== null && dropped.has(current) ? survivor : current));
     } else {
@@ -4575,6 +4587,73 @@ function SessionState({
       },
       settled: () => thawChapters([holderId]),
       describe: { scope: "节拍", subject: beatLabel(targetBeatId), action: "update" },
+    });
+    return true;
+  };
+
+  /**
+   * 合并几章的采纳（提议卡 S8）。顺序同 `splitChapter`：先冲正文保存 → 冻结 → 发 → 回包 `after` 落地、交回整份回包。
+   *
+   * **冻结的是参与的全部几章，不只是留下的那一章**：往返期间在留下那一章里打一个字，本地那一份是「它自己的旧正文 +
+   * 字」，落地之后整章存回去，并进来的正文就没了；在被并掉的那一章里打字，落地之后那一章没了，字静默丢掉。
+   *
+   * 落地之后正在读被并掉那一章的，`landStructure` 把它挪到 `after.chapters[0]`——合并的 after 只有留下的那一章。
+   */
+  const mergeChapters = (
+    body: ChapterMergeBody,
+    onLanded: (change: ChapterStructureChange) => void,
+  ): boolean => {
+    const participants = [...body.chapterIds];
+    if (participants.some((id) => !chaptersRef.current.some((item) => item.id === id))) return false;
+    const kept = chaptersRef.current.find((item) => item.id === body.keepChapterId);
+    queue.flush();
+    const since = editMarks();
+    freezeChapters(participants, "正在合并这几章…");
+    let change: ChapterStructureChange | null = null;
+    queue.write({
+      send: async () => {
+        const answered = await mergeChaptersWrite(body);
+        if (!answered.ok) return answered;
+        change = answered.value;
+        return { ok: true, revision: answered.value.revision };
+      },
+      confirm: () => {
+        if (change === null) return;
+        landStructure(change.before, change.after, since);
+        onLanded(change);
+      },
+      settled: () => thawChapters(participants),
+      describe: { scope: "卷章", subject: kept?.title ?? body.keepChapterId, action: "update" },
+    });
+    return true;
+  };
+
+  /** 合并几个节拍的采纳。同 `splitBeat`：冻结的是 `beatIds[0]` 现在所在那一章（`merge_beats` 同样按它取章）。 */
+  const mergeBeats = (body: BeatMergeBody, onLanded: (change: BeatStructureChange) => void): boolean => {
+    const [first] = body.beatIds;
+    const holder = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
+      beats.some((beat) => beat.id === first),
+    );
+    if (holder === undefined) return false;
+    const [holderId] = holder;
+    queue.flush();
+    const since = editMarks();
+    freezeChapters([holderId], "正在合并这几个节拍…");
+    let change: BeatStructureChange | null = null;
+    queue.write({
+      send: async () => {
+        const answered = await mergeBeatsWrite(body);
+        if (!answered.ok) return answered;
+        change = answered.value;
+        return { ok: true, revision: answered.value.revision };
+      },
+      confirm: () => {
+        if (change === null) return;
+        landStructure(change.before, change.after, since);
+        onLanded(change);
+      },
+      settled: () => thawChapters([holderId]),
+      describe: { scope: "节拍", subject: beatLabel(body.keepBeatId), action: "update" },
     });
     return true;
   };
@@ -5174,6 +5253,8 @@ function SessionState({
       restoreRemoved,
       splitChapter,
       splitBeat,
+      mergeChapters,
+      mergeBeats,
       restoreStructure,
       insertMaterial,
       updateMaterial,

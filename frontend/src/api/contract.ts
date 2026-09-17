@@ -12,10 +12,12 @@ import type { operations } from "./schema";
 import type {
   BeatCreateBody,
   BeatOrderBody,
+  BeatMergeBody,
   BeatPatchBody,
   BeatSplitBody,
   ChapterCreateBody,
   ChapterLocationBody,
+  ChapterMergeBody,
   ChapterSplitBody,
   VolumeCreateBody,
   ChapterPatchBody,
@@ -404,3 +406,11 @@ type _ChapterSplitCarriesIntentOnly = Assert<
 type _BeatSplitCarriesIntentOnly = Assert<
   Same<BeatSplitBody, { newBeatId: string; offset: number; newTitle: string }>
 >;
+
+/*
+ * 提议卡 S8 接上的两条合并：意图两格，恰好这两个键（后端 `ChapterMergeBody` / `BeatMergeBody` 同样是 `StrictRequest`）。
+ * id 组是有序的——后端按这个先后拼正文、判相邻，采纳绑定也比「有序全等」，所以是数组不是集合。回包复用拆分那两份验型。
+ */
+type _ChapterMergeCarriesIdsAndKeep = Assert<Same<ChapterMergeBody, { chapterIds: string[]; keepChapterId: string }>>;
+
+type _BeatMergeCarriesIdsAndKeep = Assert<Same<BeatMergeBody, { beatIds: string[]; keepBeatId: string }>>;

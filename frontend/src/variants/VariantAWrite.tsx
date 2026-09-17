@@ -2929,6 +2929,22 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
             (change) => echo.structure?.(change),
           );
         }
+        /*
+         * 合并几章 / 几个节拍（提议卡 S8，§2 表第 6、12 行）。请求体是意图两格，原样抄（`chapterIds` / `beatIds` 的先后
+         * 就是后端绑定比的那一份）。其余同上面拆分那两支：冲、冻、发、落地全在会话那一层（`session.mergeChapters` 头上）。
+         */
+        if (apply.to === "chapterMerge") {
+          return session.mergeChapters(
+            { chapterIds: [...apply.chapterIds], keepChapterId: apply.keepChapterId },
+            (change) => echo.structure?.(change),
+          );
+        }
+        if (apply.to === "beatMerge") {
+          return session.mergeBeats(
+            { beatIds: [...apply.beatIds], keepBeatId: apply.keepBeatId },
+            (change) => echo.structure?.(change),
+          );
+        }
 
         // 关系那两条。
         if (apply.to === "relationAdd") {

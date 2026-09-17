@@ -470,7 +470,13 @@ export type ChangeApply =
    * 预览里那两份结构不在这里：采纳记录的 `before` / `after` 抄的是**回包**（`ApplyReceipt.structure`），不是提议。
    */
   | { to: "chapterSplit"; chapterId: string; newChapterId: string; offset: number; newTitle: string }
-  | { to: "beatSplit"; beatId: string; newBeatId: string; offset: number; newTitle: string };
+  | { to: "beatSplit"; beatId: string; newBeatId: string; offset: number; newTitle: string }
+  /**
+   * 合并几章 / 几个节拍（提议卡 S8）。**两格就是 payload 的意图两格**：参与的 id 按组里的先后排好（后端绑定比「有序全等」），
+   * 留下的那一个。写入口 `POST /chapters/merge` / `POST /beats/merge` 收的就是这两格。预览那两份结构同拆分，不在这里。
+   */
+  | { to: "chapterMerge"; chapterIds: string[]; keepChapterId: string }
+  | { to: "beatMerge"; beatIds: string[]; keepBeatId: string };
 
 /**
  * 一张资料卡上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
@@ -528,8 +534,11 @@ export type ChangeDetail = TextDetail | StructuralDetail | StructureDetail;
 /**
  * 拆 / 合那几类卡上一栏里的一行（`design-proposal-cards.md` §4）。`name` 是章名 / 节拍名；`note` 是这一行后半截——章是
  * 「（字数）· N 个节拍」，节拍是范围的引文；`changed` 是「这一行在这一次里变了」，面板给它轻标底色。
+ *
+ * `mergedInto` 只在合并那两类「现在」那一栏、**被并掉的那几行**上有：留下的那一章 / 那个节拍叫什么，面板在行尾说一句
+ * 「并进〈它〉」——这几行在「改完之后」那一栏没有了，不说一句作者看不出它们去了哪儿（§4「在『现在』那一栏标一下」）。
  */
-export type StructureLine = { id: string; name: string; note: string; changed: boolean };
+export type StructureLine = { id: string; name: string; note: string; changed: boolean; mergedInto?: string };
 
 /**
  * 拆 / 合那几类的「前→后」：**一张卡摆完整前后结构**（作者定稿，`design.md §9.1`）。上下两栏「现在」「改完之后」，
@@ -580,10 +589,11 @@ export type ChangeVerdict =
   /**
    * 原文已变 / 已经变过：并排 diff，三条路。`changedField` 是「变的是哪一项」。
    *
-   * **`apply` 为 `null` = 这一档不给采纳**（面板不摆「仍然应用」）。今天只有拆章 / 拆节拍两类这样（`design.md §6.1.8`
-   * 第 2 条）：后端的拆分入口不比结构，照提议那一刻的 `offset` 切下去，切在哪儿都不报错；而采纳绑定只比意图字段、
-   * 写完才比——拦得住的地方只有这一道判定。别的类照旧给：它们「仍然应用」撞上的是服务端的校验，或者本来就是作者
-   * 看过之后的决定。
+   * **`apply` 为 `null` = 这一档不给采纳**（面板不摆「仍然应用」）。今天是拆 / 合四类这样（`design.md §6.1.8`
+   * 第 2 条；S7 接拆章 / 拆节拍时只有那两类，S8 合章 / 合节拍接上之后是四类）：后端的拆分入口不比结构，照提议那一刻的
+   * `offset` 切下去，切在哪儿都不报错；合并入口同样现取现算、不比 base，还相邻就照现在的正文拼起来；而采纳绑定只比意图
+   * 字段、写完才比——拦得住的地方只有这一道判定。别的类照旧给：它们「仍然应用」撞上的是服务端的校验，或者本来就是
+   * 作者看过之后的决定。
    */
   | {
       outcome: "drifted";
@@ -3357,15 +3367,15 @@ function previewOf(payload: Record<string, unknown>): { before: unknown; after: 
 }
 
 /**
- * 拆分两类判定的尾巴（`design.md §6.1.1` 第 5、11 类 ⑥）：本地现算的结构 == `base` 才 `ready`；不等（或现算不出来）
- * 是 `drifted`、**不给采纳**（`apply: null`，`§6.1.8` 第 2 条：后端拆分入口不比结构，照提议那一刻的 `offset` 切下去
- * 不报错，拦得住的只有这一道）。卡上那句话是「原文已变」（`changedField: null`）——变的可能是正文、节拍、引用、
- * 同卷的章，说哪一格都会让作者去比错地方。
+ * 拆 / 合四类判定的尾巴（`design.md §6.1.1` 第 5、6、11、12 类 ⑥）：本地现算的结构 == `base` 才 `ready`；不等（或现算
+ * 不出来）是 `drifted`、**不给采纳**（`apply: null`，`§6.1.8` 第 2 条：后端拆分入口不比结构，照提议那一刻的 `offset`
+ * 切下去不报错；合并入口也是现取现算、不比 base——拦得住的只有这一道）。卡上那句话是「原文已变」（`changedField:
+ * null`）——变的可能是正文、节拍、引用、同卷的章，说哪一格都会让作者去比错地方。
  *
  * 「新 id 已经存在 → 目标已经找不到」**不做**，照 S3 / S4 的裁决（`design.md` 第 3 类 ⑥ 划线那一段）：那句话说的
  * 不是这一条的目标，真的闸在后端（409 `duplicate_id`）。
  */
-function splitVerdict(
+function structureVerdict(
   now: Structure | null,
   base: Structure,
   detail: StructureDetail,
@@ -3384,7 +3394,7 @@ function splitVerdict(
  * **base = `preview.before`**（参与的章：before `[chapterId]`、after `[chapterId, newChapterId]`）。
  *
  * 判：章不在 → `missing`（只摆「改完之后」那一栏）；这一章现在的 `ChapterStructure`（从本地作品照后端
- * `capture_chapter_structure` 现算，正文用屏幕上那一份）≠ base → `drifted`，不给采纳（`splitVerdict`）。
+ * `capture_chapter_structure` 现算，正文用屏幕上那一份）≠ base → `drifted`，不给采纳（`structureVerdict`）。
  *
  * 卡（§4）：「现在」「改完之后」两栏，每栏这一卷整组章，变了的那几章轻标；受影响的引用只说处数。
  */
@@ -3419,7 +3429,7 @@ function assessChapterSplit(
       detail: { of: "structure", unit: detail.unit, after: detail.after, refsMoved: detail.refsMoved },
     };
   }
-  return splitVerdict(chapterStructureNow(work.manuscript, [intent.id]), base, detail, {
+  return structureVerdict(chapterStructureNow(work.manuscript, [intent.id]), base, detail, {
     to: "chapterSplit",
     chapterId: intent.id,
     newChapterId: intent.newId,
@@ -3469,7 +3479,7 @@ function assessBeatSplit(
       detail: { of: "structure", unit: detail.unit, after: detail.after, refsMoved: detail.refsMoved },
     };
   }
-  return splitVerdict(beatStructureNow(work.manuscript, beat.chapterId, [intent.id]), base, detail, {
+  return structureVerdict(beatStructureNow(work.manuscript, beat.chapterId, [intent.id]), base, detail, {
     to: "beatSplit",
     beatId: intent.id,
     newBeatId: intent.newId,
@@ -3504,6 +3514,171 @@ function beatSplitSubject(
   if (id === null || id === "") return null;
   const was = isBeatStructure(base) ? base.beats.find((row) => row.id === id)?.title : undefined;
   return work.beat(id)?.title ?? was ?? id;
+}
+
+/**
+ * 合并两类共用的意图两格：参与的 id（≥ 2 个、不重复、非空，按组里的先后）、留下的那一个（在里面）。后端
+ * `_validate_application` 同这几道；一格不对就是这一类读不懂。
+ */
+function mergeIntent(
+  payload: Record<string, unknown>,
+  idsKey: "chapterIds" | "beatIds",
+  keepKey: "keepChapterId" | "keepBeatId",
+): { ids: string[]; keepId: string } | null {
+  const list = payload[idsKey];
+  const keepId = str(payload, keepKey);
+  if (!Array.isArray(list) || list.length < 2) return null;
+  if (!list.every((one): one is string => typeof one === "string" && one !== "")) return null;
+  if (new Set(list).size !== list.length || keepId === null || !list.includes(keepId)) return null;
+  return { ids: [...list], keepId };
+}
+
+/** 「现在」那一栏里被并掉的那几行，行尾说一句并进了谁（`StructureLine.mergedInto`）。 */
+const markMerged = (lines: StructureLine[], removed: ReadonlySet<string>, into: string): StructureLine[] =>
+  lines.map((line) => (removed.has(line.id) ? { ...line, mergedInto: into } : line));
+
+/**
+ * `chapter.merge` —— 合并几章（`design.md §6.1.1` 第 6 类，§2 表第 6 行）。
+ *
+ * payload `{chapterIds, keepChapterId, preview: {before, after}}`，target `{chapterIds}`，**base = `preview.before`**
+ * （参与的章：before `chapterIds`、after `[keepChapterId]`）。
+ *
+ * 判：任一章不在 → `missing`；这几章现在的 `ChapterStructure`（照后端 `capture_chapter_structure(chapterIds)` 现算）
+ * ≠ base、或者现算不出来（已经不同卷）→ `drifted`，**不给采纳**（`structureVerdict`）。不相邻了不用另判：`siblings`
+ * 跟着变，结构就不等。后端 `merge_chapters` 和拆分一样现取现算、不比 base，还相邻就照**现在**的正文拼——前端这一道是
+ * 唯一的闸（§6.1.8 第 2 条）。
+ *
+ * 卡（§4）：同拆章，两栏整组章。被并掉的那几章「改完之后」那一栏没有（`after.siblings` 里本来就没有它们），「现在」
+ * 那一栏行尾一句「并进〈留下那一章〉」。
+ */
+function assessChapterMerge(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const intent = mergeIntent(payload, "chapterIds", "keepChapterId");
+  const preview = previewOf(payload);
+  if (
+    intent === null ||
+    preview === null ||
+    !isChapterStructure(preview.before) ||
+    !isChapterStructure(preview.after) ||
+    !isChapterStructure(base)
+  ) {
+    return { outcome: "unrecognised", kind: "chapter.merge" };
+  }
+  const { before, after } = preview;
+  const kept = after.chapters.find((row) => row.id === intent.keepId);
+  const removed = new Set(intent.ids.filter((id) => id !== intent.keepId));
+  const detail: StructureDetail = {
+    of: "structure",
+    unit: "章",
+    before: markMerged(
+      chapterStructureLines(before, after, work),
+      removed,
+      chapterNameOf(kept?.title ?? ""),
+    ),
+    after: chapterStructureLines(after, before, work),
+    refsMoved: refsMovedBetween(before, after),
+  };
+  if (intent.ids.some((id) => work.chapter(id) === undefined)) {
+    return {
+      outcome: "missing",
+      detail: { of: "structure", unit: detail.unit, after: detail.after, refsMoved: detail.refsMoved },
+    };
+  }
+  return structureVerdict(chapterStructureNow(work.manuscript, intent.ids), base, detail, {
+    to: "chapterMerge",
+    chapterIds: intent.ids,
+    keepChapterId: intent.keepId,
+  });
+}
+
+/**
+ * `beat.merge` —— 合并几个节拍（`design.md §6.1.1` 第 12 类，§2 表第 12 行）。
+ *
+ * payload `{beatIds, keepBeatId, preview: {before, after}}`，target `{beatIds}`，base = `preview.before`（参与的节拍：
+ * before `beatIds`、after `[keepBeatId]`）。
+ *
+ * 判：所在章**照后端取法**——`beatIds[0]` 现在在哪一章（`merge_beats` 就这么取）；它不在、或任一节拍不在 → `missing`；
+ * 那一章现在的 `BeatStructure`（参与 `beatIds`）≠ base、或现算不出来（有一个换了章）→ `drifted`，不给采纳。
+ */
+function assessBeatMerge(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const intent = mergeIntent(payload, "beatIds", "keepBeatId");
+  const preview = previewOf(payload);
+  if (
+    intent === null ||
+    preview === null ||
+    !isBeatStructure(preview.before) ||
+    !isBeatStructure(preview.after) ||
+    !isBeatStructure(base)
+  ) {
+    return { outcome: "unrecognised", kind: "beat.merge" };
+  }
+  const { before, after } = preview;
+  const kept = after.beats.find((row) => row.id === intent.keepId);
+  const removed = new Set(intent.ids.filter((id) => id !== intent.keepId));
+  const detail: StructureDetail = {
+    of: "structure",
+    unit: "个节拍",
+    before: markMerged(beatStructureLines(before, after, work), removed, kept?.title ?? intent.keepId),
+    after: beatStructureLines(after, before, work),
+    refsMoved: refsMovedBetween(before, after),
+  };
+  const first = work.beat(intent.ids[0]);
+  if (first === undefined || intent.ids.some((id) => work.beat(id) === undefined)) {
+    return {
+      outcome: "missing",
+      detail: { of: "structure", unit: detail.unit, after: detail.after, refsMoved: detail.refsMoved },
+    };
+  }
+  return structureVerdict(beatStructureNow(work.manuscript, first.chapterId, intent.ids), base, detail, {
+    to: "beatMerge",
+    beatIds: intent.ids,
+    keepBeatId: intent.keepId,
+  });
+}
+
+/**
+ * 卡上那一行标题的对象名：参与者按 `chapterIds` / `beatIds` 的先后，各取现名、查不到退回 base 那份结构里的名字、再退回 id
+ * （同 `chapterSplitSubject` 的取法），用「、」连起来——「合并章 · 第三章、第四章」。
+ */
+function chapterMergeSubject(
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const list = payload["chapterIds"];
+  if (!isStringList(list) || list.length === 0) return null;
+  return list
+    .map((id) => {
+      const now = work.chapter(id)?.title;
+      if (now !== undefined) return chapterNameOf(now);
+      const was = isChapterStructure(base) ? base.chapters.find((row) => row.id === id)?.title : undefined;
+      return was === undefined ? id : chapterNameOf(was);
+    })
+    .join("、");
+}
+
+function beatMergeSubject(
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): string | null {
+  const list = payload["beatIds"];
+  if (!isStringList(list) || list.length === 0) return null;
+  return list
+    .map((id) => {
+      const was = isBeatStructure(base) ? base.beats.find((row) => row.id === id)?.title : undefined;
+      return work.beat(id)?.title ?? was ?? id;
+    })
+    .join("、");
 }
 
 /**
@@ -3781,6 +3956,26 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       name: "拆节拍",
       subject: beatSplitSubject,
       assess: assessBeatSplit,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "chapter.merge",
+    {
+      shape: "record",
+      name: "合并章",
+      subject: chapterMergeSubject,
+      assess: assessChapterMerge,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "beat.merge",
+    {
+      shape: "record",
+      name: "合并节拍",
+      subject: beatMergeSubject,
+      assess: assessBeatMerge,
       locate: locateNothing,
     },
   ],
@@ -5076,6 +5271,25 @@ export type Application =
       newTitle: string;
       before: BeatStructure;
       after: BeatStructure;
+    }
+  /**
+   * 合并几章（提议卡 S8）。意图两格抄 payload（后端绑定：`chapterIds` 有序全等、`keepChapterId` 相等）；`before` /
+   * `after` 原样抄合并回包。撤回拿本地现状和 `after` 逐字比，外加「被并掉的章本地都不存在」。
+   */
+  | {
+      kind: "chapterMerge";
+      chapterIds: string[];
+      keepChapterId: string;
+      before: ChapterStructure;
+      after: ChapterStructure;
+    }
+  /** 合并几个节拍。同上，两侧是 `BeatStructure`。 */
+  | {
+      kind: "beatMerge";
+      beatIds: string[];
+      keepBeatId: string;
+      before: BeatStructure;
+      after: BeatStructure;
     };
 
 /** 挪章记录两侧那一格：哪一卷（`null` = 卷外那一组）+ 那一组完整的顺序。 */
@@ -5333,9 +5547,42 @@ export function parseApplication(value: unknown): Application | null {
         ? (v as Application)
         : null;
     }
+    case "chapterMerge": {
+      // 照后端 `_validate_application` 那一支：`chapterIds` ≥ 2 个、不重复，留下的那一章在里面；两侧逐键是
+      // `ChapterStructure`，参与的章 before 恰好 == `chapterIds`（有序）、after 恰好 `[keepChapterId]`。
+      const { chapterIds, keepChapterId } = v;
+      return isStringList(chapterIds) &&
+        isMergeIds(chapterIds, keepChapterId) &&
+        isChapterStructure(v.before) &&
+        isChapterStructure(v.after) &&
+        sameList(ids(v.before.chapters), chapterIds) &&
+        sameList(ids(v.after.chapters), [keepChapterId])
+        ? (v as Application)
+        : null;
+    }
+    case "beatMerge": {
+      // 同上一支：两侧是 `BeatStructure`；参与的节拍 before 里都在，after 里只剩留下的那一个。
+      const { beatIds, keepBeatId, before, after } = v;
+      if (!isStringList(beatIds) || !isMergeIds(beatIds, keepBeatId)) return null;
+      if (!isBeatStructure(before) || !isBeatStructure(after)) return null;
+      const beforeIds = ids(before.beats);
+      const afterIds = ids(after.beats);
+      return beatIds.every((id) => beforeIds.includes(id)) &&
+        afterIds.includes(keepBeatId) &&
+        beatIds.every((id) => id === keepBeatId || !afterIds.includes(id))
+        ? (v as Application)
+        : null;
+    }
     default:
       return null;
   }
+}
+
+/** 合并记录里那两格：≥ 2 个不重复的 id，留下的那一个在里面（后端 `_validate_application` 同这几道）。 */
+function isMergeIds(list: unknown, keepId: unknown): keepId is string {
+  return (
+    isStringList(list) && list.length >= 2 && new Set(list).size === list.length && isString(keepId) && list.includes(keepId)
+  );
 }
 
 /**
@@ -5665,6 +5912,29 @@ export function applicationOf(
         newBeatId: apply.newBeatId,
         offset: apply.offset,
         newTitle: apply.newTitle,
+        before: change.before,
+        after: change.after,
+      };
+    }
+    // 合并两类：同拆分两类，意图两格抄 apply，两份结构原样抄回包；回包没拿到或是另一种结构就记不下来。
+    case "chapterMerge": {
+      const change = receipt.structure ?? null;
+      if (change === null || !isChapterShaped(change.before) || !isChapterShaped(change.after)) return null;
+      return {
+        kind: "chapterMerge",
+        chapterIds: [...apply.chapterIds],
+        keepChapterId: apply.keepChapterId,
+        before: change.before,
+        after: change.after,
+      };
+    }
+    case "beatMerge": {
+      const change = receipt.structure ?? null;
+      if (change === null || isChapterShaped(change.before) || isChapterShaped(change.after)) return null;
+      return {
+        kind: "beatMerge",
+        beatIds: [...apply.beatIds],
+        keepBeatId: apply.keepBeatId,
         before: change.before,
         after: change.after,
       };
@@ -6392,6 +6662,35 @@ export function assessUndo(
         application.newBeatId,
       ]);
       return current !== null && sameStructure(current, application.after)
+        ? revertible({ to: "restoreStructure", itemId: item.id, after: application.after })
+        : MODIFIED;
+    }
+    /*
+     * 合并两类（§5.4，照后端 `restore_chapter_merge` / `restore_beat_merge` 的**两道**）：
+     *
+     * 1. 留下的那一个现在的结构 == `application.after`（章类取 `[keepChapterId]`，节拍类取 `after.chapterId` 这一章里的
+     *    `[keepBeatId]`）——采纳之后保留章加了个节拍、正文改了一个字、引用挪了一处，就不等；
+     * 2. **被并掉的那几个本地都不存在**（章全书找、节拍全书找）。撤回要把它们照原 id 插回去，本地又有了同 id 的一个，
+     *    插回去就撞上；而它要是落在别的卷 / 别的章里，第 1 道的结构一个字都不变，拦不住。
+     */
+    case "chapterMerge": {
+      const keptNow = chapterStructureNow(now, [application.keepChapterId]);
+      const keptSame = keptNow !== null && sameStructure(keptNow, application.after);
+      const kept = new Set(ids(application.after.chapters));
+      const merged = ids(application.before.chapters).filter((id) => !kept.has(id));
+      const mergedGone = merged.every((id) => !now.chapters.some((chapter) => chapter.id === id));
+      return keptSame && mergedGone
+        ? revertible({ to: "restoreStructure", itemId: item.id, after: application.after })
+        : MODIFIED;
+    }
+    case "beatMerge": {
+      const keptBeatsNow = beatStructureNow(now, application.after.chapterId, [application.keepBeatId]);
+      const keptBeatsSame = keptBeatsNow !== null && sameStructure(keptBeatsNow, application.after);
+      const mergedBeats = application.beatIds.filter((id) => id !== application.keepBeatId);
+      const mergedBeatsGone = mergedBeats.every(
+        (id) => !now.chapters.some((chapter) => chapter.beats.some((beat) => beat.id === id)),
+      );
+      return keptBeatsSame && mergedBeatsGone
         ? revertible({ to: "restoreStructure", itemId: item.id, after: application.after })
         : MODIFIED;
     }

@@ -8,12 +8,12 @@ import {
 import type { Chapter, Work } from "./types";
 
 /**
- * 拆章 / 拆节拍那几份测试共用的夹具（提议卡 S7）。**只给测试用**——文件名不是 `*.test.ts`，vitest 不把它当一份测试跑；
- * 产品代码一处都不 import 它。
+ * 拆 / 合四类那几份测试共用的夹具（提议卡 S7 拆、S8 合）。**只给测试用**——文件名不是 `*.test.ts`，vitest 不把它当一份
+ * 测试跑；产品代码一处都不 import 它。
  *
- * 回包里的 `after` 由下面两个规划函数造：**照后端 `backend/manuscript_structure.py` 的 `plan_chapter_split` /
- * `plan_beat_split` 一行一行手抄**，不调前端任何一个落地函数——拿被测的那一份去造「后端回来的东西」，落地错了
- * 测试也跟着错，红不出来。
+ * 回包里的 `after` 由下面四个规划函数造：**照后端 `backend/manuscript_structure.py` 的 `plan_chapter_split` /
+ * `plan_beat_split` / `plan_chapter_merge` / `plan_beat_merge` 一行一行手抄**，不调前端任何一个落地函数——拿被测的那一份
+ * 去造「后端回来的东西」，落地错了测试也跟着错，红不出来。
  */
 
 /** 卷「拆章卷」`vs` 里第一章「雨夜」的正文，三段。UTF-16 偏移：「雨夜。」[0,3)、「信到了。」[5,9)、「火起。」[11,14)。 */
@@ -171,6 +171,79 @@ export function plannedBeatSplit(
   });
   for (const ref of after.textRefs) {
     if (ref.toBeatId === beatId) ref.toBeatId = newBeatId;
+  }
+  return after;
+}
+
+/** UTF-16 码元数（后端 `utf16_len`）。JS 字符串的 `length` 就是它。 */
+const utf16Length = (text: string): number => text.length;
+
+/**
+ * 照后端 `plan_chapter_merge` 手抄：参与的章按 `chapterIds` 的先后取；留下那一章的正文是它们按这个先后拼起来的、号是
+ * 这一组在 `siblings` 里起头那一格；`siblings` 里这一段换成留下的那一个；节拍按章的先后、章内按号依次挂到留下那一章、
+ * 范围加上前面几章正文的长度，再整组从 0 重编；引用逐端看，那一端的章在参与的里面就改成留下的那一章。
+ */
+export function plannedChapterMerge(before: ChapterStructure, chapterIds: string[], keepId: string): ChapterStructure {
+  const after = deep(before);
+  const chosen = chapterIds.map((id) => {
+    const row = before.chapters.find((one) => one.id === id);
+    if (row === undefined) throw new Error(`fixture broken: base 里没有 ${id}`);
+    return row;
+  });
+  const at = before.siblings.indexOf(chapterIds[0]);
+  const kept = deep(chosen.find((row) => row.id === keepId) as ChapterStructure["chapters"][number]);
+  kept.text = chosen.map((row) => row.text).join("");
+  kept.position = at;
+  after.chapters = [kept];
+  after.siblings.splice(at, chapterIds.length, keepId);
+  const beats: ChapterStructure["beats"] = [];
+  let offset = 0;
+  for (const chapter of chosen) {
+    for (const original of [...before.beats].sort((a, b) => a.position - b.position)) {
+      if (original.chapterId !== chapter.id) continue;
+      const beat = deep(original);
+      beat.chapterId = keepId;
+      if (beat.rangeStart !== null && beat.rangeEnd !== null) {
+        beat.rangeStart += offset;
+        beat.rangeEnd += offset;
+      }
+      beats.push(beat);
+    }
+    offset += utf16Length(chapter.text);
+  }
+  beats.forEach((beat, position) => {
+    beat.position = position;
+  });
+  after.beats = beats;
+  for (const ref of after.textRefs) {
+    if (chapterIds.includes(ref.fromChapterId)) ref.fromChapterId = keepId;
+    if (chapterIds.includes(ref.toChapterId)) ref.toChapterId = keepId;
+  }
+  return after;
+}
+
+/**
+ * 照后端 `plan_beat_merge` 手抄：留下那一个抄它自己（名字、颜色、跟着正文长都是它的），范围是 `[第一个起点, 最后一个终点)`；
+ * 本章节拍数组里参与的这一段换成它，整章重编；引用两端的节拍在参与的里面就改指留下那一个。
+ */
+export function plannedBeatMerge(before: BeatStructure, beatIds: string[], keepId: string): BeatStructure {
+  const after = deep(before);
+  const chosen = beatIds.map((id) => {
+    const row = before.beats.find((one) => one.id === id);
+    if (row === undefined) throw new Error(`fixture broken: base 里没有 ${id}`);
+    return row;
+  });
+  const at = before.beats.findIndex((one) => one.id === beatIds[0]);
+  const kept = deep(chosen.find((row) => row.id === keepId) as BeatStructure["beats"][number]);
+  kept.rangeStart = chosen[0].rangeStart;
+  kept.rangeEnd = chosen[chosen.length - 1].rangeEnd;
+  after.beats.splice(at, beatIds.length, kept);
+  after.beats.forEach((one, position) => {
+    one.position = position;
+  });
+  for (const ref of after.textRefs) {
+    if (ref.fromBeatId !== null && beatIds.includes(ref.fromBeatId)) ref.fromBeatId = keepId;
+    if (ref.toBeatId !== null && beatIds.includes(ref.toBeatId)) ref.toBeatId = keepId;
   }
   return after;
 }

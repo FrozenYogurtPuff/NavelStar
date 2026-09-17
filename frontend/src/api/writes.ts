@@ -88,9 +88,11 @@ import type { components, operations } from "./schema";
  * `POST /change-items/{id}/restore-structure` arrived with 提议卡 S7 and were
  * wired in that same step (`splitChapter` / `splitBeat` / `restoreStructureChange`):
  * adopting a 「拆章」「拆节拍」 is their only caller, undoing one is the only caller
- * of the third. `POST /chapters/merge` and `POST /beats/merge` have no surface yet
- * (S8) — the same gap the location route had, written down here rather than in the
- * table so it leaves with S8 instead of needing a second edit.
+ * of the third (undoing a merge calls it too since 提议卡 S8).
+ * `POST /chapters/merge` and `POST /beats/merge` were wired in 提议卡 S8
+ * (`mergeChapters` / `mergeBeats`): adopting a 「合并章」「合并节拍」 is their only
+ * caller. With them the gap S7 wrote down here is closed — every structure route
+ * the backend has now has a surface.
  *
  * `PUT /chapters/{id}/beat-ranges` — one whole group of beat ranges in one
  * request — was on that list while the endpoint was being built. It is wired
@@ -1341,6 +1343,18 @@ export async function splitChapter(
   return checked(answered, isChapterStructureChange, "拆章");
 }
 
+export type ChapterMergeBody = Body<"post_chapter_merge_chapters_merge_post">;
+
+/**
+ * 合并几章：`chapterIds` 按这一卷里的先后排好、相邻，正文照这个先后拼进 `keepChapterId`，其余几章删掉。今天唯一的调用点
+ * 是采纳一条「合并章」提议（提议卡 S8）。回包同拆章（`ChapterStructureChange`，after 的参与者是 `[keepChapterId]`），
+ * 验型也是同一个：理由同 `splitChapter`。
+ */
+export async function mergeChapters(body: ChapterMergeBody): Promise<Fetched<ChapterStructureChange>> {
+  const answered = await request("/chapters/merge", "POST", body);
+  return checked(answered, isChapterStructureChange, "合并章");
+}
+
 export type ChapterDeleteImpact = components["schemas"]["ChapterDeleteImpact"];
 export type StoryLineDeleteImpact = components["schemas"]["StoryLineDeleteImpact"];
 
@@ -1576,6 +1590,17 @@ export async function splitBeat(
 ): Promise<Fetched<BeatStructureChange>> {
   const answered = await request(`/beats/${id(beatId)}/split`, "POST", body);
   return checked(answered, isBeatStructureChange, "拆节拍");
+}
+
+export type BeatMergeBody = Body<"post_beat_merge_beats_merge_post">;
+
+/**
+ * 合并几个节拍：`beatIds` 按本章先后排好、相邻、都有范围，范围并成 `[第一个起点, 最后一个终点)` 落到 `keepBeatId` 上，其余
+ * 几个删掉。今天唯一的调用点是采纳一条「合并节拍」提议（提议卡 S8）。回包验型同 `splitBeat`。
+ */
+export async function mergeBeats(body: BeatMergeBody): Promise<Fetched<BeatStructureChange>> {
+  const answered = await request("/beats/merge", "POST", body);
+  return checked(answered, isBeatStructureChange, "合并节拍");
 }
 
 /**

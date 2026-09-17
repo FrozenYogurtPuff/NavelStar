@@ -371,6 +371,10 @@ function StructureColumn({
           >
             <span className="min-w-0 font-serif">{line.name}</span>
             {line.note !== "" && <span className="text-[12px] text-[#8b8177]">· {line.note}</span>}
+            {/* 合并那两类「现在」那一栏里被并掉的那几行：「改完之后」里没有它们了，说一句去了哪儿（§4）。 */}
+            {line.mergedInto !== undefined && (
+              <span className="basis-full text-[12px] leading-5 text-[#8b8177]">并进{line.mergedInto}</span>
+            )}
           </li>
         ))}
       </ol>
@@ -470,7 +474,7 @@ function facesFromDetail(detail: ChangeDetail): FacesView {
  * 摆出来反而误导 agent 只看那一格；它自己去读现在的结构。
  */
 const ASK_AGAIN_STRUCTURE =
-  "这一条我已经改过了：你那条提议之后，这一章的正文或结构变了，按旧的结构切会切错地方。请照现在的样子重新提一次。";
+  "这一条我已经改过了：你那条提议之后，涉及的章节正文或结构变了，照旧的结构拆 / 合会弄错地方。请照现在的样子重新提一次。";
 
 function askAgainFields(before: Fields): string {
   const lines = Object.values(before).map((field) => `${field.label}：${field.value ?? NO_VALUE}`);
@@ -575,6 +579,15 @@ const SETTLED: Record<Exclude<ChangeStatus, "pending">, string> = {
  * 句句属实，不另造一句作者没见过的话。
  */
 const UNDO_MODIFIED = "已经修改，无法撤回";
+/**
+ * 合并那两类「撤回」旁边那一句（`design-proposal-cards.md §9.1` 第 3 条，CONTROL 定、作者可改）：改名、挪章撤回的是一件
+ * 小事，合并撤回的是一整片结构，不说一句作者按下去才知道范围有多大。**只跟着按钮出现**——「已经修改，无法撤回」那一档
+ * 没有按钮，说「撤回会……」就是在说一件做不了的事。
+ */
+const UNDO_SCOPE: Readonly<Record<string, string>> = {
+  "chapter.merge": "撤回会把这几章拆回原样",
+  "beat.merge": "撤回会把这几个节拍拆回原样",
+};
 const UNDO_CONFIRM = "撤回这一条？作品会改回采纳之前的样子。";
 const UNDO_UNWRITTEN = "撤回没写进去，可以再点一次";
 const UNDO_UNRECORDED = "作品已经改回去了，但清单上没记成已撤回";
@@ -792,6 +805,9 @@ function Item({
             >
               撤回
             </button>
+          )}
+          {look === "revertible" && UNDO_SCOPE[item.kind] !== undefined && (
+            <p className="text-[12px] text-[#8f867d]">{UNDO_SCOPE[item.kind]}</p>
           )}
           {look === "modified" && <p className="text-[12px] text-[#8f867d]">{UNDO_MODIFIED}</p>}
         </div>

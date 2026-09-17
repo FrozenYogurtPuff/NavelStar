@@ -13,13 +13,21 @@ import type {
 } from "./types";
 import { VariantA } from "./variants/VariantA";
 import { planSiblings, timeSiblings } from "./model";
-import { beatStructureNow, type BeatStructure, type ChapterStructure } from "./manuscriptStructure";
+import {
+  beatStructureNow,
+  chapterStructureNow,
+  type BeatStructure,
+  type ChapterStructure,
+} from "./manuscriptStructure";
 import {
   chapterStructureOf,
   manuscriptOf,
+  plannedBeatMerge,
   plannedBeatSplit,
+  plannedChapterMerge,
   plannedChapterSplit,
   SA_TEXT,
+  SB_TEXT,
   splitBook,
 } from "./structureSplit.testkit";
 
@@ -1738,6 +1746,292 @@ describe("SessionProvider · 拆章 / 拆节拍", () => {
     expect({ ...restored, chapters: restored.chapters.map((one) => ({ ...one, text: undefined })) }).toEqual({
       ...before,
       chapters: before.chapters.map((one) => ({ ...one, text: undefined })),
+    });
+    expect(session().frozenChapters).toEqual({});
+  });
+});
+
+/**
+ * 合并章 / 合并节拍（提议卡 S8）：先冲正文保存再合、往返期间**参与的几章全部**冻结、回包落地、撤回把被并掉的插回来。
+ */
+describe("SessionProvider · 合并章 / 合并节拍", () => {
+  const book = splitBook();
+  const chapterBefore = chapterStructureNow(manuscriptOf(book), ["sA", "sB"]) as ChapterStructure;
+  const chapterAfter = plannedChapterMerge(chapterBefore, ["sA", "sB"], "sA");
+  const beatBefore = beatStructureNow(manuscriptOf(book), "sA", ["bA2", "bA3"]) as BeatStructure;
+  const beatAfter = plannedBeatMerge(beatBefore, ["bA2", "bA3"], "bA2");
+  const MERGE_CHAPTERS = { chapterIds: ["sA", "sB"], keepChapterId: "sA" };
+  const MERGE_BEATS = { beatIds: ["bA2", "bA3"], keepBeatId: "bA2" };
+
+  type Answer = { status: number; body: unknown };
+  /** 合并 / 复原结构回什么由参数定；`gate` 给了就压住合并那一条的回包，直到测试放行。其余一律 `{revision}`。 */
+  function mergeStub(answers: { chapters?: Answer; beats?: Answer; restore?: Answer; gate?: Promise<void> }) {
+    const spy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      let answer: Answer = { status: 200, body: { revision: 4 } };
+      if (method === "POST" && url.endsWith("/chapters/merge") && answers.chapters !== undefined) {
+        if (answers.gate !== undefined) await answers.gate;
+        answer = answers.chapters;
+      } else if (method === "POST" && url.endsWith("/beats/merge") && answers.beats !== undefined) {
+        if (answers.gate !== undefined) await answers.gate;
+        answer = answers.beats;
+      } else if (url.endsWith("/restore-structure") && answers.restore !== undefined) {
+        answer = answers.restore;
+      }
+      return new Response(JSON.stringify(answer.body), {
+        status: answer.status,
+        headers: { "Content-Type": "application/json" },
+      });
+    });
+    vi.stubGlobal("fetch", spy);
+    return spy;
+  }
+
+  /** 卷 `vs` 那一组（数组先后）、各章屏幕上的正文 / 章纲 / 钉 / 版本 / 节拍，和 `n1` 上的引用。 */
+  const shapeOf = (session: () => Session) => {
+    const plan = session().planWork;
+    return {
+      chapters: plan.chapters
+        .filter((one) => one.volumeId === "vs")
+        .map((one) => ({
+          id: one.id,
+          position: one.position,
+          title: one.title,
+          text: session().drafts[one.id] ?? one.text,
+          outline: one.outline,
+          timePointId: one.timePointId,
+          version: one.version,
+          beats: [...one.beats].sort((a, b) => a.position - b.position),
+        })),
+      refs: plan.nodes.find((node) => node.id === "n1")?.textRefs,
+    };
+  };
+  const beatOf = (id: string) => book.chapters.flatMap((one) => one.beats).find((one) => one.id === id);
+
+  it("合并章 · 采纳：先冲正文保存，再走 POST /chapters/merge，请求体逐字段对（顺序也断）", async () => {
+    // 5174 上：在「两段」末尾补一个字、马上点「应用」合并——网络面板里先是那一笔正文 PUT，再是合并 POST。顺序反过来，
+    // 合进「雨夜」的是没有那个字的旧正文，那个字随「两段」一起删掉。
+    const spy = mergeStub({ chapters: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } } });
+    const session = liveHeld(book);
+    act(() => session().setDraftText("sB", `${SB_TEXT}补`));
+    let queued = false;
+    act(() => {
+      queued = session().mergeChapters({ chapterIds: ["sA", "sB"], keepChapterId: "sA" }, () => {});
+    });
+    expect(queued).toBe(true);
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    const calls = traffic(spy);
+    const textAt = calls.findIndex((call) => call.method === "PUT" && call.url === "/api/chapters/sB/text");
+    const mergeAt = calls.findIndex((call) => call.method === "POST" && call.url === "/api/chapters/merge");
+    expect(textAt, "正文那一笔没发").toBeGreaterThan(-1);
+    expect(mergeAt, "合并没发").toBeGreaterThan(-1);
+    expect(textAt).toBeLessThan(mergeAt);
+    expect(calls[textAt].body).toEqual({ text: `${SB_TEXT}补` });
+    // 两格恰好这两个键；`chapterIds` 的先后原样（后端按它拼正文、判相邻，采纳绑定比有序全等）。
+    expect(calls[mergeAt].body).toEqual({ chapterIds: ["sA", "sB"], keepChapterId: "sA" });
+    expect(Object.keys(calls[mergeAt].body as object).sort()).toEqual(["chapterIds", "keepChapterId"]);
+    // 参与的章本地有一章已经不在：什么都不发，回 false。
+    const before = traffic(spy).length;
+    expect(session().mergeChapters({ chapterIds: ["sA", "nope"], keepChapterId: "sA" }, () => {})).toBe(false);
+    expect(traffic(spy)).toHaveLength(before);
+  });
+
+  it("合并章 · 往返期间保留章和被并掉的章都打不进字；落地后正在读被并掉那一章的，落到保留章上", async () => {
+    /*
+     * 5174 上：正读着「两段」，点「应用」合并雨夜和两段，服务端回话之前——在「两段」里打字打不进去，切到「雨夜」打字同样
+     * 打不进去，两章抬头都是「正在合并这几章…」；回话之后「两段」没了，创作页停在「雨夜」上，提示消失。
+     *
+     * 只冻留下的那一章不够：在「两段」里打的字，落地之后那一章没了，字静默丢掉。
+     */
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const spy = mergeStub({
+      chapters: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } },
+      gate,
+    });
+    const session = liveHeld(book);
+    act(() => session().setChapterId("sB"));
+    expect(session().chapterId).toBe("sB");
+    act(() => {
+      session().mergeChapters(MERGE_CHAPTERS, () => {});
+    });
+    await waitFor(() =>
+      expect(traffic(spy).some((call) => call.method === "POST" && call.url === "/api/chapters/merge")).toBe(true),
+    );
+    act(() => session().setDraftText("sB", `${SB_TEXT}往返期间`));
+    act(() => session().setDraftText("sA", `${SA_TEXT}往返期间`));
+    act(() => session().setOutlineText("chapter", "sB", "往返期间写的章纲"));
+    let beatAdded: string | null = "not called";
+    act(() => {
+      beatAdded = session().addBeat("sB", "往返期间加的节拍");
+    });
+    const midway = {
+      frozen: { ...session().frozenChapters },
+      drafts: { sA: session().drafts["sA"], sB: session().drafts["sB"] },
+      outline: session().planWork.chapters.find((one) => one.id === "sB")?.outline,
+      beatAdded,
+    };
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+
+    expect(midway).toEqual({
+      frozen: { sA: "正在合并这几章…", sB: "正在合并这几章…" },
+      drafts: { sA: undefined, sB: undefined },
+      outline: "",
+      beatAdded: null,
+    });
+    expect(session().planWork.chapters.some((one) => one.id === "sB")).toBe(false);
+    expect(session().chapterId).toBe("sA");
+    expect(session().frozenChapters).toEqual({});
+    // 往返期间一个正文 PUT 都没出门。
+    expect(traffic(spy).filter((call) => call.method === "PUT" && call.url.endsWith("/text"))).toEqual([]);
+  });
+
+  it("合并章 · 采纳后落地：被并掉的章没了、节拍都挂到保留章、引用两端改指保留章", async () => {
+    // 5174 上：合并之后侧栏「拆章卷」是 雨夜 / 空章；雨夜的正文是两章接起来的，节拍栏「雨」「信」「火」「两段一起」；计划页
+    // 原来指着「两段」的两处对应正文改指雨夜。
+    const landed: unknown[] = [];
+    mergeStub({ chapters: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } } });
+    const session = liveHeld(book);
+    act(() => {
+      session().mergeChapters(MERGE_CHAPTERS, (change) => landed.push(change));
+    });
+    await waitFor(() => expect(landed).toHaveLength(1));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(landed[0]).toEqual({ revision: 5, before: chapterBefore, after: chapterAfter });
+
+    const shape = shapeOf(session);
+    const shift = SA_TEXT.length;
+    const bB1 = beatOf("bB1");
+    if (bB1?.range == null) throw new Error("fixture broken");
+    expect(shape.chapters).toEqual([
+      {
+        id: "sA",
+        position: 0,
+        title: "雨夜",
+        text: SA_TEXT + SB_TEXT,
+        outline: "",
+        timePointId: "t3",
+        // version 照旧：本地那个号（夹具里是 3），后端不回传。
+        version: 3,
+        beats: [
+          beatOf("bA1"),
+          beatOf("bA2"),
+          beatOf("bA3"),
+          { ...bB1, position: 3, range: { start: bB1.range.start + shift, end: bB1.range.end + shift } },
+        ],
+      },
+      { id: "sC", position: 1, title: "空章", text: "", outline: "", timePointId: null, version: 3, beats: [] },
+    ]);
+    const refs = Object.fromEntries((shape.refs ?? []).map((ref) => [ref.id, [ref.from, ref.to]]));
+    expect(refs["rs1"]).toEqual([{ chapterId: "sA", beatId: null }, { chapterId: "sA", beatId: "bA3" }]);
+    expect(refs["rs2"]).toEqual([{ chapterId: "sA", beatId: "bA1" }, { chapterId: "sA", beatId: "bA3" }]);
+    expect(refs["rs3"]).toEqual([{ chapterId: "sA", beatId: "bB1" }, { chapterId: "sA", beatId: "bB1" }]);
+    expect(session().beatsByChapter["sB"]).toBeUndefined();
+    const counted = session().planWork.chapters.find((one) => one.id === "sA")?.wordCount;
+    expect(counted).toBe(16);
+  });
+
+  it("合并章 · 撤回：restored 落地后被并掉的章插回来（version 0）且等于采纳前；合并前留在它上面的本地正文 / 章纲，撤回之后屏幕上是回包那一份", async () => {
+    /*
+     * 5174 上：在「两段」里打几个字、改一句章纲，然后采纳「合并章」再点「撤回」：侧栏「拆章卷」回到 雨夜 / 两段 / 空章，
+     * 「两段」的正文和章纲是**复原回包里那一份**，不是合并之前屏幕上留着的那一份。
+     *
+     * 回包里「两段」的正文 / 章纲故意和本地那一笔不一样（包在别处改过），不一样才看得出撤回之后屏幕上读的是哪一份。
+     * 合并之后「两段」那一章没了，但它的正文草稿、章纲覆盖还挂在会话里——撤回插回来之后不清掉，屏幕上就是那份旧草稿。
+     */
+    const packaged = (structure: ChapterStructure): ChapterStructure => ({
+      ...structure,
+      chapters: structure.chapters.map((row) =>
+        row.id === "sB" ? { ...row, text: `${SB_TEXT}（包里）`, outline: "包里的章纲" } : row,
+      ),
+    });
+    const before = packaged(chapterBefore);
+    const after = plannedChapterMerge(before, ["sA", "sB"], "sA");
+    const spy = mergeStub({
+      chapters: { status: 200, body: { revision: 5, before, after } },
+      restore: { status: 200, body: { revision: 6, restored: before } },
+    });
+    const session = liveHeld(book);
+    const original = shapeOf(session);
+    act(() => session().setDraftText("sB", `${SB_TEXT}本地打的`));
+    act(() => session().setOutlineText("chapter", "sB", "本地的章纲"));
+    act(() => {
+      session().mergeChapters(MERGE_CHAPTERS, () => {});
+    });
+    await waitFor(() => expect(session().planWork.chapters.some((one) => one.id === "sB")).toBe(false));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    // 前提：合并落地之后「两段」的正文草稿还挂着（它不在 `after.chapters` 里，落地没碰它）。不在的话，下面那句断言就测不出
+    // 什么。章纲覆盖此刻读不到（那一章不在 `planWork` 里）；撤回之后 `planWork` 的章纲先读覆盖值，所以最后那句断言里
+    // `outline` 那一格就是它的守卫。
+    expect(session().drafts["sB"]).toBe(`${SB_TEXT}本地打的`);
+
+    const outcomes: string[] = [];
+    act(() => session().restoreStructure("i1", after, (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    expect(traffic(spy).find((call) => call.url.endsWith("/restore-structure"))).toMatchObject({
+      url: "/api/change-items/i1/restore-structure",
+      method: "POST",
+      body: undefined,
+    });
+    // 等于采纳前，除了「两段」：正文、章纲是回包那一份，version 是 0（后端 `INSERT … version 0`）。
+    expect(shapeOf(session)).toEqual({
+      ...original,
+      chapters: original.chapters.map((one) =>
+        one.id === "sB" ? { ...one, text: `${SB_TEXT}（包里）`, outline: "包里的章纲", version: 0 } : one,
+      ),
+    });
+    expect(session().drafts["sB"]).toBeUndefined();
+    expect(session().frozenChapters).toEqual({});
+  });
+
+  it("合并节拍 · 采纳：先冲正文保存，再走 POST /beats/merge；落地后并成一个、引用改指；撤回落地后等于采纳前", async () => {
+    // 5174 上：合并「信」「火」，节拍栏剩「雨」「信」，「信」盖住第二、三段；两处指着「火」的对应正文改指「信」；撤回之后回到三个。
+    const spy = mergeStub({
+      beats: { status: 200, body: { revision: 5, before: beatBefore, after: beatAfter } },
+      restore: { status: 200, body: { revision: 6, restored: beatBefore } },
+    });
+    const session = liveHeld(book);
+    const original = shapeOf(session);
+    act(() => session().setDraftText("sA", `${SA_TEXT}补`));
+    const landed: unknown[] = [];
+    act(() => {
+      session().mergeBeats(MERGE_BEATS, (change) => landed.push(change));
+    });
+    await waitFor(() => expect(landed).toHaveLength(1));
+    await waitFor(() => expect(session().saveStatus).toBe("saved"));
+    const calls = traffic(spy);
+    const textAt = calls.findIndex((call) => call.method === "PUT" && call.url === "/api/chapters/sA/text");
+    const mergeAt = calls.findIndex((call) => call.method === "POST" && call.url === "/api/beats/merge");
+    expect([textAt > -1, mergeAt > -1, textAt < mergeAt]).toEqual([true, true, true]);
+    expect(calls[mergeAt].body).toEqual({ beatIds: ["bA2", "bA3"], keepBeatId: "bA2" });
+
+    const sA = session().planWork.chapters.find((one) => one.id === "sA");
+    expect(sA?.beats.map((one) => [one.id, one.position, one.range, one.tailFollowing])).toEqual([
+      ["bA1", 0, { start: 0, end: 3 }, false],
+      ["bA2", 1, { start: 5, end: 14 }, false],
+    ]);
+    const refs = Object.fromEntries((shapeOf(session).refs ?? []).map((ref) => [ref.id, ref.to]));
+    expect([refs["rs1"], refs["rs2"]]).toEqual([
+      { chapterId: "sA", beatId: "bA2" },
+      { chapterId: "sA", beatId: "bA2" },
+    ]);
+
+    const outcomes: string[] = [];
+    act(() => session().restoreStructure("i1", beatAfter, (outcome) => outcomes.push(outcome)));
+    await waitFor(() => expect(outcomes).toEqual(["restored"]));
+    const restored = shapeOf(session);
+    // 正文那一笔是作者自己打的，撤回合并节拍不动正文；节拍、引用回到采纳前。
+    expect({ ...restored, chapters: restored.chapters.map((one) => ({ ...one, text: undefined })) }).toEqual({
+      ...original,
+      chapters: original.chapters.map((one) => ({ ...one, text: undefined })),
     });
     expect(session().frozenChapters).toEqual({});
   });

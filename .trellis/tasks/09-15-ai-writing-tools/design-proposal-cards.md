@@ -123,7 +123,7 @@ CONTROL 在游离树里核过 `b360e52`（后端 1131、变异 18/18）。上表
 | 3 | `chapter.add` | 新添一章 ·〈卷〉；「章名」「正文」「章纲」「排在谁后面」四行，前一侧空 | `POST /chapters` ← `{id: payload.chapterId, volumeId, position（afterId→槽号）, title, text, outline}` | `chapterAdd` | 章在、四格全等、没钉时刻、没节拍、没引用 → `DELETE /chapters/{id}`（不带墓碑） | `{volumeId, 折空白后的 title}` |
 | 4 | `chapter.remove` | 删章 ·〈章名，取自 base〉；一行「整章 → 删除」~~+ 连带几项（现查 delete-impact）~~（连带几项**只在采纳时弹的删章影响确认框里说**，卡上不摆，理由见 §5.3「提议卡 S6 核过」） | `DELETE /chapters/{chapterId}?tombstone=1` | `chapterRemove` | 读墓碑判（§5.3）→ `POST /change-items/{id}/restore-removed` | `{chapterId}` |
 | 5 | `chapter.split` | **一张卡摆完整前后结构**（§4） | `POST /chapters/{chapterId}/split` ← `{newChapterId, offset, newTitle}` | `chapterSplit` | 现状结构 == `after` → `restore-structure` | `{chapterId}` |
-| 6 | `chapter.merge` | **一张卡摆完整前后结构**（§4） | `POST /chapters/merge` ← `{chapterIds, keepChapterId}` | `chapterMerge` | 同 5（**后端的 `restore-structure` 还不收 merge**，见 1.3） | `{chapterIds}`（有序） |
+| 6 | `chapter.merge` | **一张卡摆完整前后结构**（§4） | `POST /chapters/merge` ← `{chapterIds, keepChapterId}` | `chapterMerge` | 同 5 + 被并掉的章 id 本地不许又存在（~~**后端的 `restore-structure` 还不收 merge**，见 1.3~~ T5-6e 已交，§5.4「合并章 / 合并节拍」） | `{chapterIds}`（有序） |
 | 7 | `beat.add` | 新添节拍 · 在〈章〉；「节拍名」「范围」「排在谁后面」「颜色」「跟着正文长」五行 | `POST /chapters/{chapterId}/beats` ← `BeatBody{id: payload.beatId, position（afterId→槽号）, title, range, color, tailFollowing}` | `beatAdd` | 节拍在本章、五格全等（节拍名 / 范围两格 / 颜色 / 跟着正文长，**位置不在里面**，见 §5.2）、没有引用指着它 → `DELETE /beats/{id}`（不带墓碑） | `{chapterId, 折空白后的 title}` |
 | 8 | `beat.remove` | 删节拍 ·〈节拍名，取自 base〉；一行「整条 → 删除」 | `DELETE /beats/{beatId}?tombstone=1` | `beatRemove` | 读墓碑判（§5.3）→ `restore-removed` | `{beatId}` |
 | 9 | `beat.move` | 挪节拍 ·〈节拍〉；「排在谁后面」一行 | `PUT /chapters/{chapterId}/beats/order` ← `{beatIds}`（现有顺序去掉它再插在 `afterId` 后） | `beatMove` | 章在且本章顺序 == `after.siblings` → 同一入口写 `before.siblings` | `{beatId}` |
@@ -134,7 +134,7 @@ CONTROL 在游离树里核过 `b360e52`（后端 1131、变异 18/18）。上表
 | 14 | `material.add` | 新资料卡；「标题」「正文」「使用提示」「排在谁后面」四行，前一侧空 | `POST /materials` ← `{id: payload.materialId, position（afterId→槽号）, title, useWhen, body}` | `materialAdd` | 卡在且~~四格全等~~**标题 / 正文 / 使用提示三格全等**（位置不比，见 §5.2） → `DELETE /materials/{id}` | `{折空白后的 title}` |
 | 15 | `writing.rule.add` | 加进写作守则；「守则」一行，前一侧空，摆全文 | `POST /writing-rules` ← `{text: payload.text, id: payload.ruleId, sourceChangeItemId: item.id}` | `writingRuleAdd` | 守则在、正文折空白后相等、仍启用 → `DELETE /writing-rules/{id}` | `{折空白后的 text}` |
 
-第 5、6、11、12 行的后端**还没进本分支**（1.3）：5 / 11 在 `ai-writing-tools` 上已经齐了，只等合；6 / 12 的写入口与采纳校验已交（`b360e52`），**还差两个提议工具与合并的撤回**。这四行照 `design.md §6.1` 写，等后端到位再做（§8 的 S7 / S8）。
+第 5、6、11、12 行的后端**还没进本分支**（1.3）：5 / 11 在 `ai-writing-tools` 上已经齐了，只等合；6 / 12 的写入口与采纳校验已交（`b360e52`），~~**还差两个提议工具与合并的撤回**~~（T5-6d / T5-6e 已交，S8 开工时核过）。这四行照 `design.md §6.1` 写，等后端到位再做（§8 的 S7 / S8）。
 
 ### 2.1 逐类细则（只写表里放不下的）
 
@@ -340,17 +340,26 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 ### 5.4 交给后端复原结构（4 类拆 / 合）
 
 `chapter.split`、`chapter.merge`、`beat.split`、`beat.merge` → `POST /change-items/{id}/restore-structure`（`design.md §6.1.5`）。前端拿本地现状和 `application.after` 逐字比一遍决定亮不亮按钮，准的是后端那一道。
-**两类后端状态不同**：split 两类在工具分支上已经齐了，只等合；merge 两类的 `restore-structure` 白名单今天还是 `{"chapterSplit", "beatSplit"}`，**不收 merge**（1.3）。所以 S8 开工前先确认 T5-6e 交了。
+~~**两类后端状态不同**：split 两类在工具分支上已经齐了，只等合；merge 两类的 `restore-structure` 白名单今天还是 `{"chapterSplit", "beatSplit"}`，**不收 merge**（1.3）。所以 S8 开工前先确认 T5-6e 交了。~~ T5-6e 已交：白名单是四类（`app.py` `post_restore_structure`），merge 两类走 `restore_chapter_merge` / `restore_beat_merge`（S8 开工时核过）。
 
 **拆章 / 拆节拍（提议卡 S7 核过，2026-09-17）：**
 
 - **两种结构前端只有一份**（`frontend/src/manuscriptStructure.ts`）：回包验型、采纳记录验型、判定与撤回判定里的「本地现在是什么结构」、落地，全用它。三种行逐键照后端 `chapter_row` / `beat_row` / `text_ref_row`（七 / 八 / 八键，章那一行**没有** `wordCount` / `version` / `beats`）；现算照 `capture_chapter_structure` / `capture_beat_structure` 一步一步抄（章按 `(position, id)`、节拍先按章序再按号、引用按 id 升序），正文用屏幕上那一份；逐字比照 Python `==`（数组有序、键集合一样、不看键序）。守卫：`manuscriptStructure.test.ts`「拆章 · 本地现算的结构和提议里的 base 逐字相等」（照后端手写的 base，数组先后故意打乱）。
-- **判「原文已变」不给采纳**（`design.md §6.1.8` 第 2 条）：卡上没有「仍然应用」，只有「让 agent 按新原文重出」「放弃」。只动这两类，别的类照旧。「新 id 已存在 → missing」不做（`design.md` 第 5、11 类 ⑥ 划线）。
+- **判「原文已变」不给采纳**（`design.md §6.1.8` 第 2 条）：卡上没有「仍然应用」，只有「让 agent 按新原文重出」「放弃」。~~只动这两类~~ 只动拆 / 合四类（S8 合章 / 合节拍接上之后同样不给，判定尾巴共用一个 `structureVerdict`），别的类照旧。「新 id 已存在 → missing」不做（`design.md` 第 5、11 类 ⑥ 划线）。
 - **采纳顺序**：先冲写入链里等着的正文保存（`queue.flush()`，§6.1.8 第 15 条）→ **冻结参与的那一章** → 发拆分 → 回包 `after` 落地、`before` / `after` 原样进采纳记录。
 - **往返期间冻结**（CONTROL 2026-09-17 裁决）：从冲刷完到落地（或失败）这一章的正文、章纲、节拍改动一律不响应（`session.tsx` 的 `isFrozen` 挡在 `setDraftText` / `setOutlineText` / 节拍那几条开头），正文编辑器只读，抬头一行「正在拆这一章…」（拆节拍「正在拆这个节拍…」，撤回「正在撤回…」）；解冻挂在写入链的 `settled`（成了、失败、没发都放开）。**为什么非冻不可**：正文写入不带版本、是整章覆盖——往返期间打一个字，本地那份是「整章旧正文 + 新字」，落地之后就被存回拆完的前半截，后半截在新章里又有一份。S6 修里「往返期间打过字就留着草稿、抬头说一句」那条路在拆 / 合上挡不住这一下，所以这几条路上干脆打不进字。守卫：`session.test.tsx`「拆章 · 往返期间这一章冻结……存进去的是拆完的前半截」（去掉冻结红在「整章旧正文被存回了拆完的前半截」那一句上）。
 - **落地**（`design.md §6.1.5`）：章按 id 覆盖、`prior` 有 `next` 没有的章删掉、这一卷顺序照 `siblings`（数组先后跟着排）；**字数前端按正文数；`version` 照旧**——已有的章留本地那个号，拆出来的新章记 0（后端建它时写的就是 0，§6.1.3）；节拍按章整组覆盖；引用按 id 覆盖到 `nodeId` 那个计划节点、号不重编。本地状态与写入链已存值用同一组函数落（已存值走 `amend` 只改这几格）。落完正文、章纲、钉那三层覆盖交给 S6 修的 `landChapterRows`（清掉、已存值换成回包那一份）。
 - **撤回**：本地现状和 `application.after` 逐字比决定亮不亮按钮 → `restore-structure`（无请求体）→ `restored` 落地（`after` 有、`restored` 没有的删掉）→ `/revert`。409 `already_modified` 同复原删除：「已经修改，无法撤回」。
 - **S6 修里那句提示改了措辞**：~~「要留的字先复制出来，重新打开这本书就是包里那一份」~~ →「屏幕上是你打的那一份；再打字，存进去的就是屏幕上这一份」。正文存的是整章，再敲一个字屏幕上这一份就进包了，「重新打开就是包里那一份」在下一个字之后不成立。
+
+**合并章 / 合并节拍（提议卡 S8 核过，2026-09-17）：** 结构、验型、落地、冻结、开窗、「原文已变不给采纳」全部复用上面拆分那一套（`manuscriptStructure.ts`、`structureVerdict`、`landStructure`、`freezeChapters`、`StructureRows`），只写和拆分不一样的地方：
+
+- **判定**：合章任一参与的章不在 → missing；`chapterStructureNow(chapterIds)` ≠ base 或现算不出（已经不同卷）→ drifted、不给采纳；不相邻不另判，`siblings` 跟着变结构就不等。合节拍的所在章**照后端取法按 `beatIds[0]` 现在在哪一章**（`merge_beats`），任一节拍不在 → missing，有一个换了章就现算不出 → drifted。后端合并入口同拆分一样现取现算、不比 base，前端这一道是唯一的闸。
+- **往返期间冻结参与的全部几章**，不只是留下的那一章（`session.mergeChapters`，抬头「正在合并这几章…」；合节拍冻 `beatIds[0]` 所在那一章，「正在合并这几个节拍…」）。只冻留下那一章：在它里面打一个字，本地是「它自己的旧正文 + 字」，落地整章存回去，并进来的正文没了；在被并掉的那一章里打字，落地之后那一章没了，字静默丢掉。守卫：`session.test.tsx`「合并章 · 往返期间保留章和被并掉的章都打不进字……」。
+- **落地**：`landStructure` 原样；被并掉的章 `prior` 有 `next` 没有，删掉；正在读它的落到 `next.chapters[0]`——合并的 after 只有留下的那一章，所以就是它。
+- **撤回多一道「被并掉的不许又存在」**（照 `restore_chapter_merge` / `restore_beat_merge` 的两道）：① 留下那一个现在的结构 == `application.after`（章取 `[keepChapterId]`、节拍取 `after.chapterId` 里的 `[keepBeatId]`）；② `before` 有、`after` 没有的章 / 节拍 id 本地都不存在（全书找）。只有第 ①：被并掉的 id 在别的卷 / 别的章里又冒出来，第 ① 道一个字不变，按钮亮着、后端 409 `exists again`。守卫：`changeList.undo.test.ts`「合并章 · 撤回：被并掉的章 id 本地又出现了 → 已经修改，无法撤回」（故意放在卷外，先断第 ① 道仍相等）。
+- **撤回插回的章 `version` 记 0**（后端 `INSERT … version 0`，`manuscript_structure.py` `restore_chapter_merge`）：`landChapters` 对本地没有的章本来就记 0，同拆出来的新章；留下那一章照旧。插回来的那一章在合并之前留在本地的正文草稿 / 章纲覆盖（合并落地时它不在 `after.chapters` 里、没被清），撤回落地时由 `landChapterRows` 清掉，屏幕上是复原回包那一份。守卫：`session.test.tsx`「合并章 · 撤回：restored 落地后被并掉的章插回来（version 0）……」。
+- **卡上**：标题行对象名是参与者按 `chapterIds` / `beatIds` 的先后用「、」连起来（现名优先、查不到退回 base 里的名字，同 `chapterSplitSubject`）；「现在」那一栏被并掉的几行行尾一行小字「并进〈留下那一个的名字〉」（`StructureLine.mergedInto`），「改完之后」那一栏本来就没有它们；「撤回」按钮旁边一句「撤回会把这几章拆回原样」/「撤回会把这几个节拍拆回原样」（§9.1 第 3 条），**只跟着按钮出现**——「已经修改，无法撤回」那一档不摆，说一件做不了的事。
 
 ### 5.5 失败怎么说
 
@@ -460,7 +469,7 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
 | **S5** | `chapter.move` + `beat.move`（`writes.ts` 两条新接线：`/chapters/{id}/location`、`/chapters/{id}/beats/order`，各带一条账上的注销说明） | S1。**后端已在本分支** | 「把第七章挪到卷二最前」「这个节拍往后挪」能采纳；撤回挪回去 |
 | **S6** | `chapter.remove` + `beat.remove` + 复原那两处（`isRestoreRemovedResponse` 三组、`applyRestored` 三段落点） | S1；base 那一处要 S0 先落 | 「这一章可以删了」能采纳；撤回把整章连节拍、引用原样放回去；中间改过就写「已经修改，无法撤回」 |
 | **S7** | `chapter.split` + `beat.split` | **等工具分支上拆分那一块合进本分支**（1.3：那边已经齐了，只差合） | 「把第五章拆成两章」出卡，一张卡摆完整前后结构，能采纳、能撤回 |
-| **S8** | `chapter.merge` + `beat.merge` | **等 T5-6d（两个提议工具）与 T5-6e（合并的撤回）交齐再合进本分支**（1.3；今天 `restore-structure` 还不收 merge） | 「把这两章合起来」出卡，同上 |
+| **S8** | `chapter.merge` + `beat.merge` | **等 T5-6d（两个提议工具）与 T5-6e（合并的撤回）交齐再合进本分支**（1.3；~~今天 `restore-structure` 还不收 merge~~ T5-6e 已交） | 「把这两章合起来」出卡，同上 |
 
 **S1–S6 这 11 类的后端已经在本分支上**（1.3 那张表），不等工具分支再合——这是这份拆法能先动起来的全部理由。
 
@@ -488,6 +497,7 @@ id 翻成名字由 §3.2 的新查表来（`chapterId` / `volumeId` → 标题�
    依据：「过程」里的工具摘要用同一个引文函数（`design.md §6.1.7`）。两处用同一种引文，作者不必学两套。
 3. **合章 / 合节拍的卡上，「撤回」按钮旁边写一句「撤回会把这几章拆回原样」。**
    依据：改名、挪章撤回的是一件小事，合章撤回的是一整片结构；不说一句，作者按下去才知道范围有多大。这是 S8 的卡面措辞，做完作者在浏览器里看到再改。
+   **S8 已做**：只跟着「撤回」按钮出现，「已经修改，无法撤回」那一档不摆（§5.4「合并章 / 合并节拍」）。
 
 ---
 

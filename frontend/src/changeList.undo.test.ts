@@ -11,11 +11,21 @@ import {
   type UndoWork,
 } from "./changeList";
 import type { Beat, Concept, Material, PlanNode, Relation, TimeNode, Work, WritingRule } from "./types";
-import { beatStructureNow, landChapters, landTextRefs } from "./manuscriptStructure";
+import {
+  beatOfRow,
+  beatStructureNow,
+  chapterStructureNow,
+  landChapters,
+  landTextRefs,
+  type BeatStructure,
+  type ChapterStructure,
+} from "./manuscriptStructure";
 import {
   chapterStructureOf,
   manuscriptOf,
+  plannedBeatMerge,
   plannedBeatSplit,
+  plannedChapterMerge,
   plannedChapterSplit,
   splitBook,
 } from "./structureSplit.testkit";
@@ -1986,5 +1996,169 @@ describe("撤回 · 拆章 / 拆节拍（本地现状和 after 逐字比；后�
       ),
     };
     expect(assessUndo(beatItem, undoWorkOf(gone))).toEqual({ outcome: "modified" });
+  });
+});
+
+/* --------------------------------------------------------------------------
+ * 合并章 / 合并节拍（提议卡 S8）：采纳记录抄回包；撤回两道——留下那一个现状 == after、被并掉的那几个本地都不存在
+ * ------------------------------------------------------------------------ */
+
+describe("撤回 · 合并章 / 合并节拍（照后端 restore_chapter_merge / restore_beat_merge 的两道）", () => {
+  const book = splitBook();
+  const chapterBefore = chapterStructureNow(manuscriptOf(book), ["sA", "sB"]) as ChapterStructure;
+  const chapterAfter = plannedChapterMerge(chapterBefore, ["sA", "sB"], "sA");
+  const beatBefore = beatStructureNow(manuscriptOf(book), "sA", ["bA2", "bA3"]) as BeatStructure;
+  const beatAfter = plannedBeatMerge(beatBefore, ["bA2", "bA3"], "bA2");
+  const chapterApply: ChangeApply = { to: "chapterMerge", chapterIds: ["sA", "sB"], keepChapterId: "sA" };
+  const beatApply: ChangeApply = { to: "beatMerge", beatIds: ["bA2", "bA3"], keepBeatId: "bA2" };
+
+  /** 合章采纳之后的书：照回包 `after` 落过一次（章表连节拍、引用）。 */
+  const chapterMerged: Work = {
+    ...book,
+    chapters: landChapters(book.chapters, chapterBefore, chapterAfter),
+    nodes: landTextRefs(book.nodes, chapterAfter),
+  };
+  /** 合节拍采纳之后的书：雨夜那一组节拍换成 `after` 那一组，引用照 `after` 落。 */
+  const beatMerged: Work = {
+    ...book,
+    chapters: book.chapters.map((one) =>
+      one.id !== "sA" ? one : { ...one, beats: beatAfter.beats.map(beatOfRow) },
+    ),
+    nodes: landTextRefs(book.nodes, beatAfter),
+  };
+  const chapterItem = item({ kind: "chapterMerge", chapterIds: ["sA", "sB"], keepChapterId: "sA", before: chapterBefore, after: chapterAfter });
+  const beatItem = item({ kind: "beatMerge", beatIds: ["bA2", "bA3"], keepBeatId: "bA2", before: beatBefore, after: beatAfter });
+
+  it("合并章 / 合并节拍 · 采纳记录的键集合逐字等于后端合同；before / after 抄回包；读回来照后端那一道", () => {
+    const now = undoWorkOf(book);
+    const cases = [
+      { kind: "chapterMerge", apply: chapterApply, structure: { before: chapterBefore, after: chapterAfter } },
+      { kind: "beatMerge", apply: beatApply, structure: { before: beatBefore, after: beatAfter } },
+    ] as const;
+    for (const one of cases) {
+      const recorded = applicationOf(one.apply, now, now, { createdId: null, tombstoneId: null, structure: one.structure });
+      // 键集合从合同 JSON 读，这一端不抄一份名单。
+      expect([one.kind, Object.keys(recorded ?? {}).sort()]).toEqual([
+        one.kind,
+        [...applicationContract.kinds[one.kind].fields].sort(),
+      ]);
+      expect(recorded).toMatchObject({ kind: one.kind, before: one.structure.before, after: one.structure.after });
+      expect(parseApplication(recorded)).toEqual(recorded);
+      // 回包没拿到、或者拿到的是另一种结构：记不下来。
+      expect(applicationOf(one.apply, now, now, NO_RECEIPT)).toBeNull();
+      const swapped =
+        one.kind === "chapterMerge" ? { before: beatBefore, after: beatAfter } : { before: chapterBefore, after: chapterAfter };
+      expect(applicationOf(one.apply, now, now, { createdId: null, tombstoneId: null, structure: swapped })).toBeNull();
+      expect(parseApplication({ ...recorded, before: { ...one.structure.before, extra: 1 } })).toBeNull();
+    }
+    const chapterRecorded = applicationOf(chapterApply, now, now, {
+      createdId: null,
+      tombstoneId: null,
+      structure: { before: chapterBefore, after: chapterAfter },
+    });
+    const beatRecorded = applicationOf(beatApply, now, now, {
+      createdId: null,
+      tombstoneId: null,
+      structure: { before: beatBefore, after: beatAfter },
+    });
+    // 照后端 `_validate_application`：≥ 2 个、不重复、留下的在里面；参与的章 before 恰好 == chapterIds（有序）、after 恰好
+    // [keepChapterId]；节拍 before 都在、after 只剩留下的那一个。
+    const broken: [string, unknown][] = [
+      ["只一章", { ...chapterRecorded, chapterIds: ["sA"] }],
+      ["重复", { ...chapterRecorded, chapterIds: ["sA", "sA"] }],
+      ["留下的不在里面", { ...chapterRecorded, keepChapterId: "sC" }],
+      ["先后反了", { ...chapterRecorded, chapterIds: ["sB", "sA"] }],
+      ["after 参与者不对", { ...chapterRecorded, after: chapterBefore }],
+      ["节拍只一个", { ...beatRecorded, beatIds: ["bA2"] }],
+      ["节拍留下的不在里面", { ...beatRecorded, keepBeatId: "bA1" }],
+      ["被并掉的节拍 after 里还在", { ...beatRecorded, after: beatBefore }],
+    ];
+    for (const [what, value] of broken) {
+      expect([what, parseApplication(value)]).toEqual([what, null]);
+    }
+  });
+
+  it("合并章 · 撤回：保留章上加了节拍 → 已经修改，无法撤回", () => {
+    // 5174 上：采纳之后没动过，卡上「已采纳」旁边有「撤回」和一句「撤回会把这几章拆回原样」。
+    expect(assessUndo(chapterItem, undoWorkOf(chapterMerged))).toEqual({
+      outcome: "revertible",
+      apply: { to: "restoreStructure", itemId: "i1", after: chapterAfter },
+    });
+    // 5174 上：采纳之后在「雨夜」底下加了个节拍，卡上「已经修改，无法撤回」，没有按钮。
+    const withBeat: Work = {
+      ...chapterMerged,
+      chapters: chapterMerged.chapters.map((one) =>
+        one.id !== "sA"
+          ? one
+          : { ...one, beats: [...one.beats, { id: "bNew", position: 4, title: "新加的", range: null, color: "#64748b", tailFollowing: false }] },
+      ),
+    };
+    expect(assessUndo(chapterItem, undoWorkOf(withBeat))).toEqual({ outcome: "modified" });
+    // 其余几种各只动一处：保留章正文改一个字、改了名、一处引用挪走、保留章被删。
+    const cases: [string, Work][] = [
+      ["保留章正文", { ...chapterMerged, chapters: chapterMerged.chapters.map((one) => (one.id === "sA" ? { ...one, text: `${one.text}！` } : one)) }],
+      ["保留章改名", { ...chapterMerged, chapters: chapterMerged.chapters.map((one) => (one.id === "sA" ? { ...one, title: "雨" } : one)) }],
+      [
+        "引用挪走",
+        {
+          ...chapterMerged,
+          nodes: chapterMerged.nodes.map((node) => ({
+            ...node,
+            textRefs: node.textRefs.map((ref) => (ref.id === "rs3" ? { ...ref, to: { chapterId: "sC", beatId: null } } : ref)),
+          })),
+        },
+      ],
+      ["保留章没了", { ...chapterMerged, chapters: chapterMerged.chapters.filter((one) => one.id !== "sA") }],
+    ];
+    for (const [what, now] of cases) {
+      expect([what, assessUndo(chapterItem, undoWorkOf(now)).outcome]).toEqual([what, "modified"]);
+    }
+  });
+
+  it("合并章 · 撤回：被并掉的章 id 本地又出现了 → 已经修改，无法撤回", () => {
+    /*
+     * 5174 上：合并之后，卷外又冒出一章 id 恰好是「两段」原来那个（比如别处导入），卡上「已经修改，无法撤回」：撤回要照原 id
+     * 把它插回去，插回去就撞上（后端 `chapter exists again`）。
+     *
+     * 故意放在**别的组**（卷外）：同卷的话 `siblings` 跟着变，第一道「现状 == after」就拦下了，这一条测的就不是第二道。
+     */
+    const reborn: Work = {
+      ...chapterMerged,
+      chapters: [
+        ...chapterMerged.chapters,
+        { id: "sB", volumeId: null, position: 99, title: "又一个两段", text: "", outline: "", timePointId: null, wordCount: 0, version: 0, beats: [] },
+      ],
+    };
+    // 第一道一个字不差：只有第二道拦得住它。
+    expect(chapterStructureNow(undoWorkOf(reborn), ["sA"])).toEqual(chapterAfter);
+    expect(assessUndo(chapterItem, undoWorkOf(reborn))).toEqual({ outcome: "modified" });
+  });
+
+  it("合并节拍 · 撤回：现状等于 after → 复原结构；保留节拍范围改了、被并掉的节拍 id 又出现了 → 已经修改，无法撤回", () => {
+    expect(assessUndo(beatItem, undoWorkOf(beatMerged))).toEqual({
+      outcome: "revertible",
+      apply: { to: "restoreStructure", itemId: "i1", after: beatAfter },
+    });
+    // 5174 上：合并之后把「信」的范围收短了，卡上「已经修改，无法撤回」。
+    const ranged: Work = {
+      ...beatMerged,
+      chapters: beatMerged.chapters.map((one) =>
+        one.id !== "sA"
+          ? one
+          : { ...one, beats: one.beats.map((beat) => (beat.id === "bA2" ? { ...beat, range: { start: 5, end: 9 } } : beat)) },
+      ),
+    };
+    expect(assessUndo(beatItem, undoWorkOf(ranged))).toEqual({ outcome: "modified" });
+    // 被并掉的「火」那个 id 在「两段」里又出现了：雨夜那一章的节拍结构一个字不差，只有第二道拦得住。
+    const reborn: Work = {
+      ...beatMerged,
+      chapters: beatMerged.chapters.map((one) =>
+        one.id !== "sB"
+          ? one
+          : { ...one, beats: [...one.beats, { id: "bA3", position: 1, title: "火", range: null, color: "#be123c", tailFollowing: false }] },
+      ),
+    };
+    expect(beatStructureNow(undoWorkOf(reborn), "sA", ["bA2"])).toEqual(beatAfter);
+    expect(assessUndo(beatItem, undoWorkOf(reborn))).toEqual({ outcome: "modified" });
   });
 });

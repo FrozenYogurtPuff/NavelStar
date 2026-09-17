@@ -379,7 +379,7 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 6. **采纳**：
    - 判：章不在 → missing；按 6.1.0 取出这一章现在的 `ChapterStructure`，≠ base → drifted（正文动过，同一个 offset 切出来的就不是作者看到的那一刀）；~~`newChapterId` 已存在 → missing~~。
      - **划掉那一条：不做**（提议卡 S7，2026-09-17，照 S3 / S4 的裁决）。理由同第 3 类 ⑥ 划线那一段：`missing` 在卡上说的是「目标已经找不到」，而这一条的目标是被拆的那一章、它还在；判定层再拦一道是第二份判定；真的闸在后端（拆分入口 `_new_id` 回 409 `duplicate_id`）。第 3 类 ⑥、`design-proposal-cards.md §2.1` 第 15 条、下面第 11 类 ⑥ 互相指着，要改一起改。
-     - **drifted 不给采纳**（6.1.8 第 2 条）：前端卡上不摆「仍然应用」（`changeList.ts` 的 `splitVerdict`，`ChangeVerdict.drifted.apply` 为 `null`）。
+     - **drifted 不给采纳**（6.1.8 第 2 条）：前端卡上不摆「仍然应用」（`changeList.ts` 的 ~~`splitVerdict`~~ `structureVerdict`——S8 起拆 / 合四类共用，改了名；`ChangeVerdict.drifted.apply` 为 `null`）。
    - 写：先把这一章排队中的正文保存冲掉（写队列），再调 `POST /chapters/{chapter_id}/split`（6.1.4），回 `{revision, before, after}`。
    - 拼：四个意图字段抄 payload；`before` / `after` 原样抄回包，不自己拼。
 7. **撤回**：
@@ -400,7 +400,9 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 4. **application**：`{kind: "chapterMerge", chapterIds: string[]（≥ 2，有序）, keepChapterId: string, before: ChapterStructure, after: ChapterStructure}`。
 5. **variant_group**：按参与合并、按顺序排好的 id 组，`{chapterIds}`；有序数组原样，顺序不同就是不同的组。
 6. **采纳**：同 5：现状 ≠ base → drifted；写前冲掉这几章的正文保存；调 `POST /chapters/merge` `{chapterIds, keepChapterId}`；`before` / `after` 抄回包。
-7. **撤回**：同 5，走 restore-structure。
+   - 判（提议卡 S8，2026-09-17）：任一章不在 → missing；`capture_chapter_structure(chapterIds)` 现算 ≠ base 或现算不出（已经不同卷）→ drifted，**不给采纳**（6.1.8 第 2 条；`merge_chapters` 同拆分一样现取现算、不比 base，前端这一道是唯一的闸）。
+   - 往返期间冻结**参与的全部几章**（`design-proposal-cards.md §5.4`「合并章 / 合并节拍」）。
+7. **撤回**：同 5，走 restore-structure。前端先判照 `restore_chapter_merge` 两道：留下那一章现状 == `after`，**并且**被并掉的章 id 本地都不存在；复原回包里插回来的章 version 记 0。
 
 ##### 7. beat.add
 
@@ -520,7 +522,8 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 4. **application**：`{kind: "beatMerge", beatIds: string[]（≥ 2，有序）, keepBeatId: string, before: BeatStructure, after: BeatStructure}`。
 5. **variant_group**：`{beatIds}`（有序）。
 6. **采纳**：现状 ≠ base → drifted；调 `POST /beats/merge` `{beatIds, keepBeatId}`；`before` / `after` 抄回包。
-7. **撤回**：restore-structure。
+   - 判（提议卡 S8）：所在章照后端取法，`beatIds[0]` 现在在哪一章；它或任一节拍不在 → missing；那一章的 `BeatStructure`（参与 `beatIds`）≠ base 或现算不出 → drifted，不给采纳。写前冲掉这一章的正文保存、往返期间冻结这一章。
+7. **撤回**：restore-structure。前端先判照 `restore_beat_merge` 两道：`after.chapterId` 里 `[keepBeatId]` 的现状 == `after`，并且被并掉的节拍 id 本地都不存在。
 
 #### 6.1.2 采纳一致性（`change_set.py`）
 
@@ -863,6 +866,7 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 2. **拆、合的预览和采纳回包：同一个规划函数，采纳时只比意图字段。**
    - `payload.preview` 和采纳回包的 `before` / `after` 由同一个纯函数算（6.1.3），同一个输入就得同一个输出。
    - `preview.before` 是提议时的现状，也就是 base。T10 在采纳前拿现状和它逐字比，不等就 drifted，不给采纳；等了才调组合入口，这时回包的 before == `preview.before`、after == `preview.after`。
+     - 前端落点：拆 / 合**四类**共用 `changeList.ts` 的 `structureVerdict`（S7 接拆分时写的是「只拆章 / 拆节拍两类」，S8 合并两类接上之后扩成四类；合并入口 `merge_chapters` / `merge_beats` 同样现取现算、不比 base）。
    - `update_status` 只比意图字段（id、`offset`、`newTitle`、有序的 id 组、keep），**不比 before / after**。
      - 理由：`update_status` 是在写入之后才被调的。这时再拒，只会留下一笔已经写进作品、却没有采纳记录（也就撤不了）的改动。
      - 拦截点只能在写入之前，也就是 T10 的 drifted 判定。

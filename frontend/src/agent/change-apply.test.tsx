@@ -8,8 +8,25 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
 import { VariantA } from "../variants/VariantA";
-import { landChapters, landTextRefs, type Structure } from "../manuscriptStructure";
-import { chapterStructureOf, plannedChapterSplit, SA_TEXT, splitBook } from "../structureSplit.testkit";
+import {
+  beatOfRow,
+  beatStructureNow,
+  chapterStructureNow,
+  landChapters,
+  landTextRefs,
+  type BeatStructure,
+  type ChapterStructure,
+  type Structure,
+} from "../manuscriptStructure";
+import {
+  chapterStructureOf,
+  manuscriptOf,
+  plannedBeatMerge,
+  plannedChapterMerge,
+  plannedChapterSplit,
+  SA_TEXT,
+  splitBook,
+} from "../structureSplit.testkit";
 
 /**
  * 采纳一条**结构族**提议之后，作品上到底发生了什么。
@@ -118,6 +135,8 @@ function stubChangeList(
     gate?: Promise<void>;
     /** `POST …/restore-structure` 回包里的 `restored`。 */
     restoredStructure?: Structure;
+    /** `POST /chapters/merge` / `POST /beats/merge` 的回包（提议卡 S8）。 */
+    merge?: unknown;
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
@@ -222,6 +241,10 @@ function stubChangeList(
       if (method === "POST" && url.endsWith("/split")) {
         if (extra.gate !== undefined) await extra.gate;
         return json(extra.split);
+      }
+      if (method === "POST" && url.endsWith("/merge")) {
+        if (extra.gate !== undefined) await extra.gate;
+        return json(extra.merge);
       }
       if (method === "DELETE") {
         // 三条删除路由**各回各的那一份账**。`deletePlanNode` 与 `deleteRelation` 也逐条
@@ -2278,5 +2301,160 @@ describe("采纳 · 稿子那一族：拆章", () => {
         .planWork.chapters.filter((one) => one.volumeId === "vs")
         .map((one) => one.id),
     ).toEqual(["sA", "sB", "sC"]);
+  });
+});
+
+describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const book = splitBook();
+  const chapterBefore = chapterStructureNow(manuscriptOf(book), ["sA", "sB"]) as ChapterStructure;
+  const chapterAfter = plannedChapterMerge(chapterBefore, ["sA", "sB"], "sA");
+  const beatBefore = beatStructureNow(manuscriptOf(book), "sA", ["bA2", "bA3"]) as BeatStructure;
+  const beatAfter = plannedBeatMerge(beatBefore, ["bA2", "bA3"], "bA2");
+  const chapterApplication = {
+    kind: "chapterMerge",
+    chapterIds: ["sA", "sB"],
+    keepChapterId: "sA",
+    before: chapterBefore,
+    after: chapterAfter,
+  };
+  const beatApplication = { kind: "beatMerge", beatIds: ["bA2", "bA3"], keepBeatId: "bA2", before: beatBefore, after: beatAfter };
+
+  const chapterItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "chapter.merge",
+      target: { chapterIds: ["sA", "sB"] },
+      payload: { chapterIds: ["sA", "sB"], keepChapterId: "sA", preview: { before: chapterBefore, after: chapterAfter } },
+      base: chapterBefore,
+      ...overrides,
+    });
+  const beatItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "beat.merge",
+      target: { beatIds: ["bA2", "bA3"] },
+      payload: { beatIds: ["bA2", "bA3"], keepBeatId: "bA2", preview: { before: beatBefore, after: beatAfter } },
+      base: beatBefore,
+      ...overrides,
+    });
+
+  /** 合章采纳之后的书。 */
+  const chapterMerged: Work = {
+    ...book,
+    chapters: landChapters(book.chapters, chapterBefore, chapterAfter),
+    nodes: landTextRefs(book.nodes, chapterAfter),
+  };
+  /** 合节拍采纳之后的书。 */
+  const beatMerged: Work = {
+    ...book,
+    chapters: book.chapters.map((one) => (one.id !== "sA" ? one : { ...one, beats: beatAfter.beats.map(beatOfRow) })),
+    nodes: landTextRefs(book.nodes, beatAfter),
+  };
+
+  it("合并章 · 一张卡摆完整前后结构，采纳走 POST /chapters/merge、记录抄回包；已采纳旁边「撤回会把这几章拆回原样」", async () => {
+    /*
+     * 5174 上：卡上「合并章 · 雨夜、两段」。「现在」那一栏：雨夜 / 两段（行尾一行小字「并进雨夜」）/ 空章；「改完之后」那一栏：
+     * 雨夜 / 空章，没有两段。点「应用」，侧栏「拆章卷」剩 雨夜 / 空章，卡上「已采纳」旁边是「撤回」和一句「撤回会把这几章
+     * 拆回原样」。
+     */
+    const response = { revision: 2, before: chapterBefore, after: chapterAfter };
+    const wire = openChangeList([chapterItem()], { merge: response }, book, "雨夜");
+    expect(await screen.findByText("合并章 · 雨夜、两段", {}, { timeout: 3000 })).toBeInTheDocument();
+    const row = rowOf(chapterItem().rationale);
+    const now = within(row).getByRole("region", { name: "现在" });
+    const next = within(row).getByRole("region", { name: "改完之后" });
+    expect(within(now).getByText("两段").closest("li")).toHaveTextContent("并进雨夜");
+    expect(within(now).getByText("雨夜").closest("li")).not.toHaveTextContent("并进");
+    expect(within(next).queryByText("两段")).toBeNull();
+    expect(within(next).queryByText(/并进/)).toBeNull();
+    expect(within(next).getAllByRole("listitem").map((one) => one.querySelector("span")?.textContent)).toEqual(["雨夜", "空章"]);
+
+    fireEvent.click(within(row).getByRole("button", { name: "应用" }));
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "POST", "/chapters/merge")).toEqual({ chapterIds: ["sA", "sB"], keepChapterId: "sA" });
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual(chapterApplication);
+    expect(
+      session()
+        .planWork.chapters.filter((one) => one.volumeId === "vs")
+        .map((one) => one.id),
+    ).toEqual(["sA", "sC"]);
+    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(screen.getByText("撤回会把这几章拆回原样")).toBeInTheDocument();
+  });
+
+  it("合并章 / 合并节拍 · 「撤回会把……拆回原样」只在有撤回按钮时出现", async () => {
+    // 5174 上：采纳之后在「雨夜」下面加了个节拍 → 卡上「已经修改，无法撤回」，没有按钮，也**没有**那一句（说一件做不了的事）；
+    // 合并节拍那一张没动过 → 「撤回」旁边「撤回会把这几个节拍拆回原样」。
+    const withBeat: Work = {
+      ...chapterMerged,
+      chapters: chapterMerged.chapters.map((one) =>
+        one.id !== "sA"
+          ? one
+          : { ...one, beats: [...one.beats, { id: "bNew", position: 4, title: "新加的", range: null, color: "#64748b", tailFollowing: false }] },
+      ),
+    };
+    openChangeList(
+      [
+        chapterItem({ id: "i1", status: "adopted", application: chapterApplication, rationale: "合章那一条。" }),
+        beatItem({ id: "i2", status: "adopted", application: beatApplication, rationale: "合节拍那一条。" }),
+      ],
+      {},
+      withBeat,
+      "雨夜",
+    );
+    const chapterRow = await waitFor(() => rowOf("合章那一条。"), { timeout: 3000 });
+    await waitFor(() => expect(within(chapterRow).getByText("已经修改，无法撤回")).toBeInTheDocument(), { timeout: 3000 });
+    expect(within(chapterRow).queryByRole("button", { name: "撤回" })).toBeNull();
+    expect(within(chapterRow).queryByText(/撤回会把/)).toBeNull();
+    // 合节拍那一条对的是另一本书（雨夜的节拍没合过），在这本书上同样撤不回，同样没有那一句。
+    const beatRow = rowOf("合节拍那一条。");
+    expect(within(beatRow).queryByText(/撤回会把/)).toBeNull();
+  });
+
+  it("合并节拍 · 没动过：「撤回」旁边「撤回会把这几个节拍拆回原样」；面板撤回走 restore-structure，「火」回来", async () => {
+    // 5174 上：已采纳的「合并节拍 · 信、火」点「撤回」，节拍栏回到 雨 / 信 / 火。
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList(
+      [beatItem({ status: "adopted", application: beatApplication })],
+      { restoredStructure: beatBefore },
+      beatMerged,
+      "雨夜",
+    );
+    const button = await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 });
+    expect(screen.getByText("撤回会把这几个节拍拆回原样")).toBeInTheDocument();
+    expect(screen.queryByText("撤回会把这几章拆回原样")).toBeNull();
+    fireEvent.click(button);
+    const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    const restoredAt = wire.findIndex((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-structure"));
+    expect(restoredAt, "复原结构接口没有调").toBeGreaterThan(-1);
+    expect(restoredAt).toBeLessThan(wire.findIndex(isRevert));
+    expect(session().planWork.chapters.find((one) => one.id === "sA")?.beats.map((one) => one.id)).toEqual(["bA1", "bA2", "bA3"]);
+  });
+
+  it("合并章 · 撤回：面板走 POST …/restore-structure 再记账，「两段」插回来", async () => {
+    // 5174 上：已采纳的「合并章」点「撤回」，侧栏「拆章卷」回到 雨夜 / 两段 / 空章。
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList(
+      [chapterItem({ status: "adopted", application: chapterApplication })],
+      { restoredStructure: chapterBefore },
+      chapterMerged,
+      "雨夜",
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    expect(
+      session()
+        .planWork.chapters.filter((one) => one.volumeId === "vs")
+        .map((one) => [one.id, one.version]),
+    ).toEqual([
+      ["sA", 3],
+      ["sB", 0],
+      ["sC", 3],
+    ]);
   });
 });

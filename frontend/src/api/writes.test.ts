@@ -20,6 +20,8 @@ import {
   listChangeItems,
   listChangeSets,
   restoreRemovedChange,
+  mergeBeats,
+  mergeChapters,
   restoreStructureChange,
   splitBeat,
   splitChapter,
@@ -39,11 +41,13 @@ import {
   setChangeItemPayload,
   setChangeItemStatus,
 } from "./writes";
-import { beatStructureNow } from "../manuscriptStructure";
+import { beatStructureNow, chapterStructureNow } from "../manuscriptStructure";
 import {
   chapterStructureOf,
   manuscriptOf,
+  plannedBeatMerge,
   plannedBeatSplit,
+  plannedChapterMerge,
   plannedChapterSplit,
   splitBook,
 } from "../structureSplit.testkit";
@@ -1142,5 +1146,77 @@ describe("拆章 / 拆节拍 · 三条写入口（提议卡 S7）", () => {
       await bad(`拆章 ${label}`, { revision: 1, before: chapterBefore, after }, splitCall);
       await bad(`复原 ${label}`, { revision: 1, restored: after }, restoreCall);
     }
+  });
+});
+
+describe("合并章 / 合并节拍 · 两条写入口（提议卡 S8）", () => {
+  const book = splitBook();
+  const chapterBefore = chapterStructureNow(manuscriptOf(book), ["sA", "sB"]);
+  const beatBefore = beatStructureNow(manuscriptOf(book), "sA", ["bA2", "bA3"]);
+  if (chapterBefore === null || beatBefore === null) throw new Error("fixture broken");
+  const chapterAfter = plannedChapterMerge(chapterBefore, ["sA", "sB"], "sA");
+  const beatAfter = plannedBeatMerge(beatBefore, ["bA2", "bA3"], "bA2");
+
+  it("合并章、合并节拍：POST /chapters/merge、POST /beats/merge，请求体恰好意图两格（先后原样），回包原样交回", async () => {
+    // 5174 上：采纳一条「合并章」，网络面板里是一条 `POST /api/chapters/merge`，body 两个键，chapterIds 的先后是提议里那一份。
+    const chapter = capture(200, { revision: 90, before: chapterBefore, after: chapterAfter });
+    expect(await mergeChapters({ chapterIds: ["sA", "sB"], keepChapterId: "sA" })).toEqual({
+      ok: true,
+      value: { revision: 90, before: chapterBefore, after: chapterAfter },
+    });
+    expect(sent(chapter)).toEqual({
+      url: "/api/chapters/merge",
+      method: "POST",
+      body: { chapterIds: ["sA", "sB"], keepChapterId: "sA" },
+      contentType: "application/json",
+    });
+
+    const beat = capture(200, { revision: 91, before: beatBefore, after: beatAfter });
+    expect(await mergeBeats({ beatIds: ["bA2", "bA3"], keepBeatId: "bA2" })).toEqual({
+      ok: true,
+      value: { revision: 91, before: beatBefore, after: beatAfter },
+    });
+    expect(sent(beat)).toEqual({
+      url: "/api/beats/merge",
+      method: "POST",
+      body: { beatIds: ["bA2", "bA3"], keepBeatId: "bA2" },
+      contentType: "application/json",
+    });
+  });
+
+  it("回包验型：合并两条回包缺一组、行里多 / 少一个键、两份结构换成另一种 → 不落地", async () => {
+    // 5174 上：后端回包少一组或行里多一格，合并那一下挂横条说保存失败，侧栏上不会落下一份缺胳膊少腿的结构。
+    const bad = async (label: string, body: unknown, call: () => Promise<{ ok: boolean }>) => {
+      capture(200, body);
+      expect([label, await call()]).toMatchObject([label, { ok: false, failure: { kind: "invalid_response" } }]);
+    };
+    const chapterCall = () => mergeChapters({ chapterIds: ["sA", "sB"], keepChapterId: "sA" });
+    const beatCall = () => mergeBeats({ beatIds: ["bA2", "bA3"], keepBeatId: "bA2" });
+    for (const group of ["volumeId", "siblings", "chapters", "beats", "textRefs"]) {
+      const { [group]: _dropped, ...rest } = chapterAfter as Record<string, unknown>;
+      await bad(`合并章 after 缺 ${group}`, { revision: 1, before: chapterBefore, after: rest }, chapterCall);
+    }
+    for (const group of ["chapterId", "beats", "textRefs"]) {
+      const { [group]: _dropped, ...rest } = beatAfter as Record<string, unknown>;
+      await bad(`合并节拍 after 缺 ${group}`, { revision: 1, before: beatBefore, after: rest }, beatCall);
+    }
+    await bad("合并章缺 before", { revision: 1, after: chapterAfter }, chapterCall);
+    await bad("合并节拍多一格", { revision: 1, before: beatBefore, after: beatAfter, extra: true }, beatCall);
+    // 章回包里是节拍结构 / 节拍回包里是章结构。
+    await bad("合并章回包是节拍结构", { revision: 1, before: beatBefore, after: beatAfter }, chapterCall);
+    await bad("合并节拍回包是章结构", { revision: 1, before: chapterBefore, after: chapterAfter }, beatCall);
+    // 行里多一个键 / 少一个键：章、节拍、引用各一次。
+    const [chapterRow] = chapterAfter.chapters;
+    const [beatRow, ...restBeats] = beatAfter.beats;
+    const [refRow, ...restRefs] = beatAfter.textRefs;
+    const { text: _text, ...chapterFewer } = chapterRow;
+    const { tailFollowing: _tail, ...beatFewer } = beatRow;
+    const { timePointId: _time, ...refFewer } = refRow;
+    await bad("章多 version", { revision: 1, before: chapterBefore, after: { ...chapterAfter, chapters: [{ ...chapterRow, version: 1 }] } }, chapterCall);
+    await bad("章少 text", { revision: 1, before: chapterBefore, after: { ...chapterAfter, chapters: [chapterFewer] } }, chapterCall);
+    await bad("节拍多 range", { revision: 1, before: beatBefore, after: { ...beatAfter, beats: [{ ...beatRow, range: null }, ...restBeats] } }, beatCall);
+    await bad("节拍少 tailFollowing", { revision: 1, before: beatBefore, after: { ...beatAfter, beats: [beatFewer, ...restBeats] } }, beatCall);
+    await bad("引用多 to", { revision: 1, before: beatBefore, after: { ...beatAfter, textRefs: [{ ...refRow, to: {} }, ...restRefs] } }, beatCall);
+    await bad("引用少 timePointId", { revision: 1, before: beatBefore, after: { ...beatAfter, textRefs: [refFewer, ...restRefs] } }, beatCall);
   });
 });
