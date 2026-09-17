@@ -87,6 +87,16 @@ export type LiveEvent<T> =
   | { kind: "picked"; itemId: string; target: T | null; now: number }
   /** 作者点了胶囊上的前进 / 后退。 */
   | { kind: "stepped"; delta: 1 | -1; now: number }
+  /**
+   * 这一处不看了：再点一次那张亮着的卡、作者自己换到别的章去、或者那一行从清单上没了。
+   *
+   * 和 `exit` 分开：`exit` 是「live mode 别再管我」——开关关掉、队列清空；`dismiss`
+   * 只是把光标收回来，**队列一条不动、开关一格不动**。没看过的还是没看过，作者只是
+   * 从这一处走开了，侧栏里它们照旧待处理。
+   *
+   * 也**不顺势亮下一条**：作者刚做的动作就是「别看了」，紧接着弹出另一处 diff 是抢屏。
+   */
+  | { kind: "dismiss" }
   /** 作者应用 / 放弃了这一条。 */
   | { kind: "settled"; itemId: string; now: number }
   /** 新一轮 AI 回答开始：恢复自动跳。 */
@@ -262,6 +272,10 @@ export function liveReduce<T>(
       return { state: advance(marked, event.now, effects), effects };
     }
 
+    case "dismiss":
+      // 只收光标。不走 `advance`（那会亮下一条），也不动 `enabled` / `queue`。
+      return { state: state.showing < 0 ? state : { ...state, showing: -1 }, effects };
+
     case "tick":
       return { state: advance(state, event.now, effects), effects };
   }
@@ -290,6 +304,26 @@ export function liveShowing<T>(state: LiveState<T>): LiveQueued<T> | null {
   if (at < 0) return null;
   const item = state.queue[at];
   return item.settled ? null : item;
+}
+
+/**
+ * 胶囊上那句「第 n / N 处」。
+ *
+ * `total` 数的是**这一轮一共提了几处**，已经应用 / 放弃掉的照旧算在里面：作者处理掉
+ * 一条，分母就缩一格的话，「第 2 / 3 处」会在他眼皮底下跳成「第 2 / 2 处」，看着像
+ * 少提了一条。`at` 是从 1 数起的第几处，**没有正在看的那一处时是 0**（走开了、或者
+ * 刚处理完手上这一条）——不是 `null`，因为「还有 N 处没看」那句话这时候仍然要说。
+ *
+ * 队列空着回 `null`：这一轮还没有可看的，胶囊整个不画。
+ */
+export function livePosition<T>(
+  state: LiveState<T>,
+): { at: number; total: number } | null {
+  if (state.queue.length === 0) return null;
+  return {
+    at: liveShowing(state) === null ? 0 : state.showing + 1,
+    total: state.queue.length,
+  };
 }
 
 /** 胶囊上那句「还有 N 处没看」。 */

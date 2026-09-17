@@ -5,6 +5,7 @@ import {
   liveInit,
   liveIsLocked,
   liveKind,
+  livePosition,
   liveReduce,
   liveShowing,
   liveUnlocatableCount,
@@ -371,6 +372,93 @@ describe("live mode · 退出", () => {
     expect(state.enabled).toBe(true);
     expect(state.queue).toEqual([]);
     expect(liveKind(state)).toBe("ordinary");
+  });
+});
+
+/**
+ * 「这一处不看了」——和退出分开的那一件事（L3 起有三个入口：再点一次那张亮着的卡、
+ * 作者自己换到别的章去、那一行从清单上没了）。
+ */
+describe("live mode · 这一处不看了", () => {
+  it("收光标、解锁，但队列和开关一格不动", () => {
+    const { state } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "dismiss" },
+    ]);
+
+    // 变异点：`dismiss` 照 `exit` 那样走 `liveInit(false)`，下面三条全红——
+    // 作者只是从这一处走开了，live 没关，b 还没看过。
+    expect(state.enabled).toBe(true);
+    expect(state.queue.map((item) => item.itemId)).toEqual(["a", "b"]);
+    expect(liveUnseenCount(state)).toBe(1);
+    // 没画 diff 了，作品跟着解锁：不然作者面前是一屏什么都没画、却改不了字的稿子。
+    expect(liveShowing(state)).toBeNull();
+    expect(liveIsLocked(state)).toBe(false);
+    expect(liveKind(state)).toBe("waiting");
+  });
+
+  it("不顺势亮下一条", () => {
+    const { effects } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "dismiss" },
+    ]);
+
+    // 变异点：`dismiss` 收完光标再走一次 `advance`，这里会多出 "b"——作者刚说
+    // 「别看了」，紧接着弹出另一处 diff 就是抢屏。
+    expect(revealed(effects)).toEqual(["a"]);
+  });
+
+  it("走开之后再点回来，那一条照旧亮得起来", () => {
+    const { state, effects } = drive([
+      proposed("a", t0),
+      { kind: "dismiss" },
+      { kind: "picked", itemId: "a", target: { where: "a" }, now: t0 + 500 },
+    ]);
+
+    expect(revealed(effects)).toEqual(["a", "a"]);
+    expect(liveShowing(state)?.itemId).toBe("a");
+  });
+});
+
+describe("live mode · 胶囊上那句「第几处」", () => {
+  it("队列空着就没有这句话", () => {
+    expect(livePosition(liveInit<Spot>(true))).toBeNull();
+  });
+
+  it("报的是第几条和一共几条", () => {
+    const { state } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      proposed("c", t0 + 200),
+      { kind: "stepped", delta: 1, now: t0 + DWELL },
+    ]);
+
+    expect(liveShowing(state)?.itemId).toBe("b");
+    expect(livePosition(state)).toEqual({ at: 2, total: 3 });
+  });
+
+  it("处理掉的那一条照旧算在总数里", () => {
+    const { state } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "settled", itemId: "a", now: t0 + 200 },
+    ]);
+
+    // 分母缩一格的话，「第 2 / 3 处」会在作者眼皮底下跳成「第 2 / 2 处」，看着像
+    // 少提了一条。变异点：`total` 改成数没处理掉的那几条，这一句红。
+    expect(livePosition(state)?.total).toBe(2);
+  });
+
+  it("没有正在看的那一处时 `at` 是 0，不是上一处的号", () => {
+    const { state } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "dismiss" },
+    ]);
+
+    expect(livePosition(state)).toEqual({ at: 0, total: 2 });
   });
 });
 
