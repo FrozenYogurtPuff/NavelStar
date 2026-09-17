@@ -100,6 +100,76 @@ describe("每一步的描述 · 读到了什么", () => {
   });
 });
 
+describe("过程描述 · 设计稿二 S1 六个新工具", () => {
+  it("过程描述 · 六个新工具都写得出描述，没有一个落回原样 JSON", () => {
+    // semantic_search：backend/agent.py 的 semantic_search_tool 包装结果。
+    const semantic = { mode: "semantic", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "沈砚推门。" }], truncated: false };
+    // read_appearances：backend/agent.py 的 read_appearances_tool 包装结果。
+    const appearances = { found: true, title: "沈砚", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", excerpt: "沈砚推门。", first: true, latest: true }] };
+    // read_aliases_terms：backend/agent_tools.py 的 read_aliases_terms 返回结果。
+    const aliases = { found: true, title: "沈砚", aliases: ["沈大人"], terms: [{ speaker: null, addressee: { id: "c1", title: "沈砚" }, form: "沈大人", note: "伍长当面" }] };
+    // check_draft：backend/agent_tools.py 的 check_draft 返回结果。
+    const draft = { chapter_id: "c1", at: "t1", issues: [{ kind: "not_yet_present", target: { id: "c1", name: "沈砚" }, message: "此刻尚未登场", evidence: { text: "沈砚" } }] };
+    // read_writing_rules：backend/agent_tools.py 的 read_writing_rules 返回结果。
+    const rules = { rules: [{ id: "r1", text: "少用空泛形容词。", enabled: true, source: null, updated_at: "" }], at: "t1", version: "" };
+    // find_style_examples：backend/agent.py 的 find_style_examples_tool 包装结果。
+    const examples = { found: true, mode: "semantic", hits: [{ chapter_id: "c2", chapter_title: "青绫纸", excerpt: "灯影压在窗纸上。" }], reason: "使用语义索引" };
+
+    const cases = [
+      ["semantic_search", semantic, "第一章 入司：沈砚推门。"],
+      ["read_appearances", appearances, "沈砚\n最早 · 最近 · 第一章 入司：沈砚推门。"],
+      ["read_aliases_terms", aliases, "沈砚\n别名：沈大人\n任何人 叫 沈砚：沈大人（伍长当面）"],
+      ["check_draft", draft, "沈砚 · 此刻尚未登场：「沈砚」"],
+      ["read_writing_rules", rules, "少用空泛形容词。"],
+      ["find_style_examples", examples, "青绫纸：灯影压在窗纸上。"],
+    ] as const;
+    for (const [name, value, expected] of cases) {
+      const output = stepDescription(name, json(value));
+      expect(output).toBe(expected);
+      expect(output).not.toBe(json(value));
+    }
+  });
+
+  it("过程描述 · 按意思找 · 索引过期时第一行说清是旧结果", () => {
+    const result = json({ mode: "stale", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "旧结果。" }], truncated: false });
+    expect(stepDescription("semantic_search", result)).toBe("索引过期，下面是旧索引里的结果\n第一章 入司：旧结果。");
+  });
+
+  it("过程描述 · 查出场 · 此刻之后的那几次标出来", () => {
+    const result = json({ found: true, title: "沈砚", hits: [
+      { chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", first: true, excerpt: "过去。" },
+      { chapter_id: "c2", chapter_title: "第二章 青绫纸", status: "after_now", latest: true, excerpt: "将来。" },
+    ] });
+    expect(stepDescription("read_appearances", result)).toBe("沈砚\n最早 · 第一章 入司：过去。\n（此刻之后）最近 · 第二章 青绫纸：将来。");
+  });
+
+  it("过程描述 · 查出场 · 卡在但没出场，说的不是「没找到」", () => {
+    const result = json({ found: false, card_id: "c1", title: "沈砚", hits: [] });
+    expect(stepDescription("read_appearances", result)).toBe("「沈砚」在正文里一次都没有出现");
+  });
+
+  it("过程描述 · 检查草稿 · 没查出问题也写一行", () => {
+    expect(stepDescription("check_draft", json({ chapter_id: "c1", at: "t1", issues: [] }))).toBe("自检没有查出问题");
+  });
+
+  it("过程描述 · 找不到时说的是后端那句原因，不是兜底的「没找到」", () => {
+    expect(stepDescription("read_aliases_terms", json({ found: false, reason: "找不到这张设定卡" }))).toBe("找不到这张设定卡");
+    expect(stepDescription("check_draft", json({ found: false, reason: "找不到章「c99」" }))).toBe("找不到章「c99」");
+  });
+
+  it("过程描述 · 按意思找 · 命中行用章名，关键词降级和不可用各说清楚", () => {
+    const keyword = stepDescription("semantic_search", json({ mode: "keyword_fallback", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "关键词命中。" }] }));
+    const unavailable = stepDescription("find_style_examples", json({ found: false, mode: "unavailable", hits: [], reason: "按意思搜索不可用" }));
+    expect(keyword).toBe("按意思找不可用，改用了关键词搜索\n第一章 入司：关键词命中。");
+    expect(unavailable).toBe("按意思搜索不可用");
+    expect(keyword).not.toContain("c1：");
+  });
+
+  it("过程描述 · 按意思找 · 找不到时保留 reason", () => {
+    expect(stepDescription("semantic_search", json({ mode: "semantic", hits: [], reason: "没有和这句话意思相近的内容" }))).toBe("没有和这句话意思相近的内容");
+  });
+});
+
 describe("每一步的描述 · 没读到、不写、兜底", () => {
   it("没找到：写后端那一句原因；有候选再一行（最多 8 个）", () => {
     const candidates = Array.from({ length: 10 }, (_, index) => ({ id: `k${index}`, title: `卡${index}` }));

@@ -6,8 +6,11 @@
  * 每个工具的结果长什么样见 `research/b8-step-descriptions.md`。
  *
  * - 结果不是 JSON：原样。
- * - `found: false`：后端那一句原因（「查不到：……」「有多条同名：……」），有候选再一行候选。
+ * - `found: false`：后端那一句原因（「查不到：……」「有多条同名：……」），有候选再一行候选；新工具的 `reason` 也必须保留，工具自己的特殊「没找到」文案由 `MISSES` 负责。
  * - 认得的读工具：挑字段写几行；一个字段都挑不出来就不写（不印空壳）。
+ *
+ * 六个新读工具已进 `READERS`。它们的后端结果不是给人看的句子：`reason` 不能丢，
+ * `MISSES` 让「卡不存在」和「卡存在但正文没出现」保持不同说法。
  * - 认不出的工具：缩进后的原文，**不藏**——编一句通用话比留原文更糟，它看起来像知道（判据 6）。
  * - `propose_*`：不写，那张卡就在「回复」里。
  *
@@ -44,7 +47,55 @@ function missedLines(result: Json): string | null {
     .map(titleOf)
     .filter((title): title is string => title !== null)
     .slice(0, MAX_CANDIDATES);
-  return joined([str(result.message) ?? "没找到", titles.length > 0 ? `候选：${titles.join("、")}` : null]);
+  return joined([str(result.message) ?? str(result.reason) ?? "没找到", titles.length > 0 ? `候选：${titles.join("、")}` : null]);
+}
+
+const MISSES: Readonly<Record<string, (result: Json) => string | null>> = {
+  read_appearances(result) {
+    const reason = str(result.reason);
+    if (reason !== null) return reason;
+    const title = str(result.title);
+    return title === null ? null : `「${title}」在正文里一次都没有出现`;
+  },
+};
+
+function semanticModeLine(result: Json, includeSemanticReason: boolean): string | null {
+  const mode = str(result.mode);
+  if (mode === "stale") return "索引过期，下面是旧索引里的结果";
+  if (mode === "keyword_fallback") return "按意思找不可用，改用了关键词搜索";
+  if (mode === "unavailable") return "按意思找不可用";
+  return includeSemanticReason && mode === "semantic" ? str(result.reason) : null;
+}
+
+function semanticHits(result: Json): string[] {
+  return list(result.hits)
+    .map((hit) => {
+      if (!isObject(hit)) return null;
+      const chapter = str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章";
+      const excerpt = str(hit.excerpt);
+      if (excerpt === null) return null;
+      return `${chapter}：${excerpt}${hit.position === "changed" ? "（这一段之后改过）" : ""}`;
+    })
+    .filter((line): line is string => line !== null);
+}
+
+function readAliasesTerms(result: Json): string | null {
+  const terms = list(result.terms)
+    .map((term) => {
+      if (!isObject(term) || str(term.form) === null) return null;
+      const speaker = isObject(term.speaker) ? str(term.speaker.title) : null;
+      const addressee = isObject(term.addressee) ? str(term.addressee.title) : null;
+      const note = str(term.note);
+      return `${speaker ?? "任何人"} 叫 ${addressee ?? "任何人"}：${str(term.form)}${note === null ? "" : `（${note}）`}`;
+    })
+    .filter((line): line is string => line !== null);
+  const aliases = list(result.aliases).map(str).filter((alias): alias is string => alias !== null);
+  return joined([
+    str(result.title),
+    str(result.message),
+    aliases.length > 0 ? `别名：${aliases.join("、")}` : null,
+    ...terms,
+  ]);
 }
 
 const READERS: Readonly<Record<string, (result: Json) => string | null>> = {
@@ -120,6 +171,44 @@ const READERS: Readonly<Record<string, (result: Json) => string | null>> = {
     });
     return joined(sections);
   },
+  semantic_search(result) {
+    const hits = semanticHits(result);
+    return joined([semanticModeLine(result, hits.length === 0), ...hits, result.truncated === true ? "……还有更多命中" : null]);
+  },
+  read_appearances(result) {
+    const hits = list(result.hits).map((hit) => {
+      if (!isObject(hit)) return null;
+      const chapter = str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章";
+      const excerpt = str(hit.excerpt);
+      if (excerpt === null) return null;
+      const markers = [
+        hit.status === "after_now" ? "（此刻之后）" : null,
+        hit.first === true ? "最早 · " : null,
+        hit.latest === true ? "最近 · " : null,
+      ].filter((marker): marker is string => marker !== null).join("");
+      return `${markers}${chapter}：${excerpt}`;
+    }).filter((line): line is string => line !== null);
+    return joined([str(result.title), ...hits]);
+  },
+  read_aliases_terms: readAliasesTerms,
+  check_draft(result) {
+    const issues = list(result.issues).map((issue) => {
+      if (!isObject(issue) || !isObject(issue.target) || !isObject(issue.evidence)) return null;
+      const target = str(issue.target.name);
+      const message = str(issue.message);
+      const text = str(issue.evidence.text);
+      return target === null || message === null || text === null ? null : `${target} · ${message}：「${text}」`;
+    }).filter((line): line is string => line !== null);
+    return issues.length === 0 ? "自检没有查出问题" : joined(issues);
+  },
+  read_writing_rules(result) {
+    const rules = list(result.rules).map((rule) => isObject(rule) ? str(rule.text) : null).filter((text): text is string => text !== null);
+    return rules.length === 0 ? "还没有写作守则" : joined(rules);
+  },
+  find_style_examples(result) {
+    const hits = semanticHits(result);
+    return joined([semanticModeLine(result, hits.length === 0), ...hits]);
+  },
 };
 
 /** 这一次调用底下写什么；`null` = 不写。 */
@@ -138,6 +227,6 @@ export function stepDescription(name: string, result: string | null): string | n
     return str(isObject(parsed) || Array.isArray(parsed) ? JSON.stringify(parsed, null, 2) : result);
   }
   if (!isObject(parsed)) return str(result);
-  if (parsed.found === false) return missedLines(parsed);
+  if (parsed.found === false) return MISSES[name]?.(parsed) ?? missedLines(parsed);
   return reader(parsed);
 }
