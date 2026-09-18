@@ -2,6 +2,10 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { CollabPanel } from "../settings/CollabPanel";
+import {
+  currentLiveModeEnabled,
+  reloadCollabSettings,
+} from "../settings/collabStore";
 import { LIVE_MODE_LABEL } from "../settings/panel";
 import { SessionProvider, useSession, type Session } from "../session";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
@@ -31,8 +35,13 @@ type Sent = { url: string; method: string; body: string | null };
  * 别的请求一律回一个空 `200`：这一套里挂的是整个 `VariantA`，它起手会去读不少东西，
  * 而这条测试只关心设置那一条。
  */
-function stubSettings(options: { live?: boolean; getFails?: boolean } = {}): Sent[] {
+let stubbedSent: Sent[] = [];
+
+function stubSettings(
+  options: { live?: boolean; getFails?: boolean; putFails?: boolean } = {},
+): Sent[] {
   const sent: Sent[] = [];
+  stubbedSent = sent;
   /*
     **这份桩要记住 PUT 写进来的值。** 不记的话「退出之后落了盘」那一条会当场被自己
     打翻：退出 → PUT false → 前端重读一次 → 桩照旧回 true → 会话跟着又打开了。
@@ -60,6 +69,7 @@ function stubSettings(options: { live?: boolean; getFails?: boolean } = {}): Sen
             { status: 200, headers: { "Content-Type": "application/json" } },
           );
         }
+        if (options.putFails === true) return new Response("{}", { status: 500 });
         const asked = body === null ? null : (JSON.parse(body) as { liveModeEnabled?: boolean });
         if (typeof asked?.liveModeEnabled === "boolean") live = asked.liveModeEnabled;
         return new Response(JSON.stringify({ saved: true }), {
@@ -74,9 +84,18 @@ function stubSettings(options: { live?: boolean; getFails?: boolean } = {}): Sen
 }
 
 let current: Session | null = null;
+/**
+ * 每一次渲染时 `liveEnabled` 是什么，按先后记下来。
+ *
+ * 「开机就是关着的」和「先亮了一下、再被那个订阅纠正回去」在**最终状态**上一模一样
+ * ——只断最终状态的话，把开机那一格写死成 `true` 照样绿。分得开它们的只有第一次
+ * 渲染时的那个值。
+ */
+let seenEnabled: boolean[] = [];
 
 function Probe() {
   current = useSession();
+  seenEnabled.push(current.liveEnabled);
   return null;
 }
 
@@ -87,6 +106,7 @@ function session(): Session {
 
 function open() {
   current = null;
+  seenEnabled = [];
   render(
     <SessionProvider work={work} initialSurface="write">
       <Probe />
@@ -183,6 +203,58 @@ describe("live mode 的全局开关", () => {
 
     arrive(rename("i2", "c2", "名册二"));
     expect(session().liveTarget).toBeNull();
+  });
+
+  it("那一份已经读回来时，开机就是关着的——不先亮一下再被纠正", async () => {
+    /*
+      **这一条钉的是 `liveInit(currentLiveModeEnabled())` 那一句。** 挂会话之前先把那
+      一份读回来（store 热着），会话起手就该按它走。
+
+      判据是**第一次渲染时的那个值**，不是最终状态：写死成 `true` 的话最终也会被那个
+      订阅纠正回 `false`，只断最终状态两边一样绿（CONTROL 2026-09-18 指出的那一处）。
+    */
+    stubSettings({ live: false });
+    await act(async () => {
+      await reloadCollabSettings();
+    });
+    expect(currentLiveModeEnabled()).toBe(false);
+
+    open();
+    expect(seenEnabled[0]).toBe(false);
+    expect(seenEnabled.every((one) => one === false)).toBe(true);
+  });
+
+  it("存不上的时候，手上那一份和屏幕上那个开关都留在原样", async () => {
+    /*
+      存不上却把屏幕改了，作者看到的是一个「已经关了」的开关，而下次重开软件它还开着。
+      所以 `setLiveModeEnabled` 存不成就**不重读**——手上那一份不动。
+    */
+    stubSettings({ live: true, putFails: true });
+    open();
+    await waitFor(() => expect(session().liveEnabled).toBe(true));
+
+    const gets = () =>
+      stubbedSent.filter(
+        (one) => one.method === "GET" && one.url.includes("/settings/collaboration"),
+      ).length;
+    const before = gets();
+
+    const box = screen.getAllByLabelText(LIVE_MODE_LABEL)[0] as HTMLInputElement;
+    fireEvent.click(box);
+    await waitFor(() => expect(puts(stubbedSent)).toHaveLength(1));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(currentLiveModeEnabled()).toBe(true);
+    expect((screen.getAllByLabelText(LIVE_MODE_LABEL)[0] as HTMLInputElement).checked).toBe(true);
+    /*
+      **还要断「没多发那一趟读」。** 只断「开关还是原样」的话，`if (!result.ok)` 那一句
+      改成「存不上也重读一遍」照样绿——后端根本没改，重读拿回来的还是旧值（试过）。
+      分得开这两种写法的是：存不上就**什么都不做**，不去问一遍一定没变的东西。
+    */
+    expect(gets()).toBe(before);
   });
 
   it("重新打开：此刻之后的才亮，之前那一批不补亮", async () => {
