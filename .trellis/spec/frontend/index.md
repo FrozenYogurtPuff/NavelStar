@@ -22,6 +22,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [Type Safety](./type-safety.md) | Type patterns, validation | To fill |
 | [Live Mode](./live-mode.md) | live mode 那一族：一件事一个说法、状态机的规矩、影子的口径、判据怎么写才算数 | Active |
 | [AI Tools](./agent-tools.md) | AI 工具那一族：跨层的数字要带单位、两次都要核、越界不截断、坏参数整块不画、发请求逐格往上加 | Active |
+| [Context List](./context-list.md) | 上下文清单那一族：一样东西一条不是一坨、抬头那个数按勾着的现算、画不出内容的那一块、不画但照送的那一块 | Active |
 
 ---
 
