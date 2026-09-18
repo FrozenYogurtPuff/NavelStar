@@ -30,6 +30,7 @@ from backend.change_set import (
     get_item,
     list_change_sets,
     list_items,
+    list_thread_items,
     update_payload,
     update_status,
 )
@@ -89,6 +90,19 @@ def test_change_status_source_has_no_second_status_literal_in_app() -> None:
     assert 'STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))' in source
 
 
+def test_thread_outcome_items_are_limited_to_newest_twenty_in_creation_order(seeded: Path) -> None:
+    for index in range(22):
+        append_item(
+            seeded, thread_id="long-outcome", round_id=f"r-{index:02d}", kind="text.replace",
+            target={"chapter_id": "c1", "anchor": str(index)}, payload={"text": str(index)},
+            rationale="why", base={"text": str(index)},
+        )
+
+    items = list_thread_items(seeded, "long-outcome", limit=20)
+
+    assert [item["payload"]["text"] for item in items] == [str(index) for index in range(2, 22)]
+
+
 def test_status_outcome_note_is_stored_and_returned_by_all_read_routes(seeded: Path) -> None:
     item = append_item(
         seeded, thread_id="note-thread", round_id="r", kind="text.replace",
@@ -136,6 +150,23 @@ def test_old_change_item_table_adds_nullable_outcome_note(seeded: Path) -> None:
     assert reopened["outcomeNote"] is None
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
         assert "outcome_note" in {row[1] for row in conn.execute("PRAGMA table_info(change_item)")}
+
+
+def test_status_check_migration_preserves_existing_outcome_note(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    item = append_item(
+        seeded, thread_id="old-note", round_id="r", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        rationale="why", base={"text": "x"},
+    )
+    update_status(seeded, item["id"], "rejected", outcome_note="太直白了")
+    monkeypatch.setattr(change_set_module, "STATUSES", set(STATUSES) | {"archived"})
+
+    migrated = get_item(seeded, item["id"])
+
+    assert migrated is not None
+    assert migrated["outcomeNote"] == "太直白了"
 
 
 def test_old_change_tables_migrate_without_losing_rows(

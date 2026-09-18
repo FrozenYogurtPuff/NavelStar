@@ -301,6 +301,22 @@ def list_change_sets(package: str | Path, thread_id: str | None = None) -> list[
         conn.close()
 
 
+def list_thread_items(
+    package: str | Path, thread_id: str, *, limit: int = 20,
+) -> list[dict[str, Any]]:
+    """Return the thread's newest items, restored to creation order."""
+    conn = _open(package)
+    try:
+        rows = conn.execute(
+            "SELECT i.* FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            "WHERE s.thread_id=? ORDER BY s.created_at DESC, s.rowid DESC, i.position DESC LIMIT ?",
+            (thread_id, limit),
+        ).fetchall()
+        return [_row(row) for row in reversed(rows)]
+    finally:
+        conn.close()
+
+
 def list_pending_thread_items(package: str | Path, thread_id: str) -> list[dict[str, Any]]:
     """Return pending proposals in creation order for the merged read view."""
     conn = _open(package)

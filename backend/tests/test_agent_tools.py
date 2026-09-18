@@ -392,6 +392,27 @@ def test_merged_view_preserves_transform_skip_reasons(seeded) -> None:
     assert all(item["detail"] for item in result["view"]["skipped"])
 
 
+def test_merged_view_reports_new_writing_kind_as_pending_but_unmerged(seeded) -> None:
+    from backend.change_set import append_item
+
+    append_item(
+        seeded, thread_id="new-writing", round_id="r", kind="chapter.rename",
+        target={"chapterId": "c1"}, payload={"chapterId": "c1", "title": "新章名"},
+        rationale="why", base={"title": "入司"},
+    )
+    result = read_chapter(
+        load_work(seeded), "c1", None, package=str(seeded), thread_id="new-writing",
+    )
+    assert "沈砚入司" in "".join(result["paragraphs"])
+    assert "新章名" not in "".join(result["paragraphs"])
+    assert result["view"]["applied"] == []
+    assert result["view"]["skipped"] == [{
+        "item_id": list_items(seeded)[0]["id"], "position": 0,
+        "kind": "chapter.rename", "reason": "unrecognised",
+        "detail": "这条提议的 kind（chapter.rename）我不认识",
+    }]
+
+
 def test_merged_view_has_false_provenance_when_thread_has_no_pending(seeded) -> None:
     result = read_chapter(load_work(seeded), "c1", None, package=str(seeded), thread_id="empty")
     assert "view" in result

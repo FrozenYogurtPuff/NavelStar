@@ -25,7 +25,7 @@ from pydantic_ai.models.test import TestModel
 import backend.agent as agent_module
 import backend.agent_tools as agent_tools_module
 from backend.app import create_app
-from backend.change_set import append_item, get_item, list_items
+from backend.change_set import append_item, get_item, list_items, update_payload, update_status
 from backend.collab import load_history, save_round
 from backend.manuscript_structure import split_beat, split_chapter, utf16_len
 from backend.storage import load_work
@@ -1628,6 +1628,7 @@ async def _capture_dispatch_messages(
     *,
     context_text: str,
     focus: dict[str, str],
+    thread_id: str = "focus-thread",
 ) -> str:
     observed: dict[str, object] = {}
 
@@ -1639,7 +1640,7 @@ async def _capture_dispatch_messages(
         "pydantic_ai.models.function", fromlist=["FunctionModel"]
     ).FunctionModel(stream_function=stream_function))
     body = json.dumps({
-        "threadId": "focus-thread", "runId": "focus-run",
+        "threadId": thread_id, "runId": "focus-run",
         "messages": [{"id": "real-u", "role": "user", "content": "真实提问"}],
         "tools": [], "context": [], "forwardedProps": {"contextText": context_text},
     }, ensure_ascii=False).encode()
@@ -1657,11 +1658,62 @@ async def _capture_dispatch_messages(
     request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
                        "headers": [], "query_string": b""}, receive)
     response = await agent_module.dispatch(
-        request, str(package), thread_id="focus-thread", now_time_id="t1", focus=focus,
+        request, str(package), thread_id=thread_id, now_time_id="t1", focus=focus,
     )
     async for _ in response.body_iterator:
         pass
     return repr(observed["messages"])
+
+
+def test_dispatch_instructions_include_proposal_outcomes_with_names_and_reason(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    items = [
+        append_item(
+            seeded, thread_id="outcomes", round_id="prior", kind="text.replace",
+            target={"chapter_id": chapter_id, "anchor": "原文"}, payload={"text": text},
+            rationale="why", base={"text": "原文"},
+        )
+        for chapter_id, text in zip(
+            ("c1", "c2", "c3", "c4"),
+            ("采纳文本", "作者当前文本", "放弃文本", "待定文本"),
+            strict=True,
+        )
+    ]
+    update_status(seeded, items[0]["id"], "adopted")
+    update_payload(seeded, items[1]["id"], {"text": "作者当前文本"})
+    update_status(seeded, items[1]["id"], "adopted")
+    update_status(seeded, items[2]["id"], "rejected", outcome_note="太直白了")
+
+    rendered = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": "c1"},
+        thread_id="outcomes",
+    ))
+
+    section_title = "这条对话最近的提议结局（最多 20 条，按创建顺序）："
+    assert section_title in rendered
+    assert "第 1 条｜text.replace｜入司｜已采纳" in rendered
+    assert "第 2 条｜text.replace｜名册｜作者改过后采纳｜当前内容：作者当前文本" in rendered
+    assert "第 3 条｜text.replace｜青绫纸｜放弃｜作者理由：太直白了" in rendered
+    assert "第 4 条｜text.replace｜南市｜还在待定" in rendered
+    outcome_section = rendered.split(section_title, 1)[1].split("', run_id=", 1)[0]
+    work = load_work(seeded)
+    real_ids = {
+        str(item["id"])
+        for key in ("chapters", "nodes", "concepts", "relations", "materials", "timeNodes")
+        for item in work.get(key, [])
+    }
+    assert all(real_id not in outcome_section for real_id in real_ids)
+
+
+def test_dispatch_omits_proposal_outcome_section_for_empty_thread(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rendered = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": "c1"},
+        thread_id="no-outcomes",
+    ))
+    assert "这条对话最近的提议结局" not in rendered
 
 
 def test_dispatch_instructions_include_focus_kind_and_id_with_context(

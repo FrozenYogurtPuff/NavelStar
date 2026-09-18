@@ -47,7 +47,7 @@ from .agent_tools import (
     resolve_at_alias,
     search_text,
 )
-from .change_set import InvalidTarget
+from .change_set import InvalidTarget, list_thread_items
 from .collab import load_history, save_round
 from .projection import point_ranks
 from .semantic_search import semantic_search
@@ -661,6 +661,91 @@ def _context_text(payload: dict[str, Any]) -> str:
     return ""
 
 
+def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
+    target = item["target"]
+    payload = item["payload"]
+    kind = str(item["kind"])
+    if kind in {"chapter.add", "beat.add", "material.add", "plan.node.add", "time.point.add"}:
+        return str(payload.get("title") or "未命名新增项")
+    if kind == "writing.rule.add":
+        return f"写作守则「{str(payload.get('text', ''))[:24]}」"
+
+    concepts = {str(row.get("id")): str(row.get("title") or "未命名卡片")
+                for row in work.get("concepts", [])}
+    labels: dict[str, str] = {}
+    for chapter in work.get("chapters", []):
+        labels[str(chapter.get("id"))] = str(chapter.get("title") or "未命名章节")
+        for beat in chapter.get("beats", []):
+            labels[str(beat.get("id"))] = str(beat.get("title") or "未命名节拍")
+    for section in ("nodes", "concepts", "materials", "timeNodes"):
+        for row in work.get(section, []):
+            labels[str(row.get("id"))] = str(row.get("title") or "目标名称未知")
+    for relation in work.get("relations", []):
+        left = concepts.get(str(relation.get("aId")), "未知卡片")
+        right = concepts.get(str(relation.get("bId")), "未知卡片")
+        labels[str(relation.get("id"))] = f"{left}—{right}"
+
+    if kind == "relation.add":
+        left = concepts.get(str(target.get("a_id")), "未知卡片")
+        right = concepts.get(str(target.get("b_id")), "未知卡片")
+        return f"{left}—{right}"
+    if kind.startswith(("chapter.", "text.")):
+        ids = target.get("chapterIds") or [target.get("chapter_id", target.get("chapterId", payload.get("chapterId")))]
+    elif kind.startswith("beat."):
+        ids = target.get("beatIds") or [target.get("beatId", payload.get("beatId"))]
+    elif kind.startswith("material."):
+        ids = [target.get("materialId", payload.get("materialId"))]
+    else:
+        ids = [target.get("id", payload.get("id"))]
+    names = [labels[str(value)] for value in ids if value is not None and str(value) in labels]
+    return "、".join(names) if names else "目标名称未知"
+
+
+def _current_payload_text(payload: dict[str, Any]) -> str | None:
+    for key in ("text", "description", "title", "body", "useWhen"):
+        value = payload.get(key)
+        if isinstance(value, str) and value:
+            return value.replace("\n", " ")[:80]
+    after = payload.get("after")
+    if isinstance(after, dict):
+        parts = [str(value).replace("\n", " ") for value in after.values()
+                 if isinstance(value, str) and value]
+        if parts:
+            return "；".join(parts)[:80]
+    return None
+
+
+def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> str | None:
+    items = list_thread_items(package, thread_id, limit=20)
+    if not items:
+        return None
+    lines: list[str] = []
+    for item in items:
+        status = item["status"]
+        if status == "adopted":
+            outcome = "作者改过后采纳" if item["editedByAuthor"] else "已采纳"
+        elif status == "rejected":
+            outcome = "放弃"
+        elif status == "pending":
+            outcome = "还在待定"
+        elif status == "superseded":
+            outcome = "已被同组选择取代"
+        elif status == "reverted":
+            outcome = "采纳后已撤回"
+        else:
+            outcome = "已失效"
+        fields = [f"第 {item['position'] + 1} 条", str(item["kind"]),
+                  _proposal_target_name(work, item), outcome]
+        if status == "adopted" and item["editedByAuthor"]:
+            current = _current_payload_text(item["payload"])
+            if current:
+                fields.append(f"当前内容：{current}")
+        if item.get("outcomeNote"):
+            fields.append(f"作者理由：{item['outcomeNote']}")
+        lines.append("｜".join(fields))
+    return "这条对话最近的提议结局（最多 20 条，按创建顺序）：\n" + "\n".join(lines)
+
+
 def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
     messages = payload.get("messages")
     if not isinstance(messages, list):
@@ -741,7 +826,12 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     )
     history = load_history(package, thread_id)
     focus_line = f"当前焦点是{focus.get('kind', '未知类型')}，id 为 {focus.get('id', focus.get('chapterId', '未知'))}。"
-    instructions = "\n".join(filter(None, [focus_line, f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None]))
+    outcome_text = _proposal_outcomes(work, package, thread_id)
+    instructions = "\n".join(filter(None, [
+        focus_line,
+        f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
+        outcome_text,
+    ]))
     async def on_complete(result: Any) -> None:
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
