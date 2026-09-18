@@ -1379,7 +1379,7 @@ function Composer({
             // `pointer-events-auto` 在这里而不在挂点上：挂点那一层是整条透明的横
             // 带（见 `VariantAWrite` 里那段注释），它要让点击穿过去落到正文上，
             // 只有这颗胶囊自己要接点击。
-            "pointer-events-auto rounded-[26px] border border-[#e4ddd3] bg-white px-4 py-3 shadow-[0_10px_28px_rgba(73,58,43,0.14)]"
+            "group pointer-events-auto relative rounded-[26px] border border-[#e4ddd3] bg-white px-4 py-3 shadow-[0_10px_28px_rgba(73,58,43,0.14)]"
           : "rounded-xl border border-[#d8cfc4] bg-white p-2"
       }
     >
@@ -1438,22 +1438,35 @@ function Composer({
         `aria-label` 仍是「收起协作栏」：读屏的人和现有判据都认这个词，换成「最小化」等于把
         那些一起改掉，而它做的事一个字没变。
       */}
-      {minimizable ? (
-        <div className="flex items-start gap-1.5">
-          <button
-            type="button"
-            onClick={onCollapse}
-            aria-label="收起协作栏"
-            title="收起协作栏"
-            className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md text-[13px] text-[#a0958a] transition hover:bg-[#f2efea] hover:text-[#5c554e]"
-          >
-            <Glyph name="minimize" />
-          </button>
-          {box}
-        </div>
-      ) : (
-        box
+      {/*
+        收起那一颗：**浮在这颗白胶囊边缘的左上角，平时不显示，hover 到胶囊上才出现**
+        （作者 2026-09-19：「左上角的最小化按钮可以改成 x，并且有小圆圈气泡，浮动在对话框
+        边缘左上角，而且只有 hover 在对话框的时候才出现」）。
+
+        ~~上一版排在输入框那一行的最前面，记号是「−」。~~ 那时不用绝对定位的理由是「内边距
+        里塞不下，会压在第一行字上」——现在它浮在**边缘外侧**（`-left-2 -top-2`，也就是胶囊
+        左上角往外 8px），压不着里面的字。外面那条挂点留着 `px-14` 的横向余量，祖先链上也没有
+        `overflow-hidden`，所以不会被裁掉（`CollabDock.tsx` 那一段）。
+
+        **藏的是透明度，不是把它从 DOM 里拿掉**：只在 hover 时渲染的话，用键盘的人永远够不到它
+        ——它连 Tab 都停不上去。所以它一直在，`opacity-0` 让它平时看不见，三种情形下现身：
+        hover 到胶囊上（`group-hover`）、胶囊里任何东西拿到焦点（`group-focus-within`）、
+        它自己拿到焦点（`focus`）。最后那一条是键盘唯一的入口。
+
+        `aria-label` 仍是「收起协作栏」：读屏的人和现有判据都认这个词，而它做的事一个字没变。
+      */}
+      {minimizable && (
+        <button
+          type="button"
+          onClick={onCollapse}
+          aria-label="收起协作栏"
+          title="收起协作栏"
+          className="absolute -left-2 -top-2 z-10 grid h-6 w-6 place-items-center rounded-full border border-[#e4ddd3] bg-white text-[12px] text-[#8a7f75] opacity-0 shadow-[0_2px_8px_rgba(73,58,43,0.18)] transition-opacity hover:text-[#3f4844] focus:opacity-100 group-focus-within:opacity-100 group-hover:opacity-100"
+        >
+          <Glyph name="close" />
+        </button>
       )}
+      {box}
       {/*
         底栏：~~**左边两个下拉，右边发送。**~~ 作者实测第四波说「模型和思维强度可以整合到
         文本框底栏上方…但是不需要这么复杂」——所以这里只是把那两格挪进这个白盒子，

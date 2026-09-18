@@ -548,6 +548,50 @@ describe("回答到一半换页，这一轮不断（L0 探针那五问）", () =
   });
 });
 
+describe("给底栏留的那段空，留在哪一层", () => {
+  it("世界观页：留白在两列自己身上，不在包着它们的那个滚动容器上", async () => {
+    /*
+      作者 2026-09-19：「主界面仍然不是全高，被底栏狠狠切走了一大块」。根因是这段留白
+      挂在**包着左右两栏的那个滚动容器**上：里面那个 grid 是 `flex-1`，只长到**内容盒**
+      （窗口高减掉这段 padding），于是两列的底色提前断掉，padding 那一段露出外层底色。
+
+      **这一条管什么、不管什么，说清楚：**
+
+      - 管的是**那段留白挂在哪个元素上**——挂回容器就红。这是那次回归唯一的形态。
+      - **不管像素**。jsdom 不排版，「底色有没有铺到窗口底」在这里量不出来；那件事由真
+        浏览器量的数交付（三页 1440×900，各列底边 = 窗口高 900，数记在提交说明里）。
+
+      别的两页本来就是这么留的（故事计划页 `VariantA.tsx` 的 aside / 详情列各自留，创作页
+      正文列用量过的 `pb-52`），所以只钉这一页——它是唯一出过事的那个形状。
+    */
+    await openWithBar();
+    await act(async () => {
+      fireEvent.click(
+        within(screen.getAllByRole("banner")[0]).getByRole("button", { name: /^世界观$/ }),
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    const reserve = "--collab-dock-space";
+    const scroller = [...workbench().querySelectorAll("div")].find(
+      (node) => node.className.includes("overflow-y-auto") && node.className.includes("bg-[#f7f3ee]"),
+    );
+    expect(scroller, "世界观页那个滚动容器不见了——选择器过期了，先核它还在不在").toBeDefined();
+    expect(
+      scroller!.className.includes(reserve),
+      "那段留白又挂回滚动容器了：里面的 grid 只会长到内容盒，两列底色会提前断掉",
+    ).toBe(false);
+
+    // 留白得在两列自己身上，否则「最后一项滚到底栏上方」这件事就没人做了。
+    const columns = [...scroller!.querySelectorAll("aside, section")];
+    expect(columns.length).toBeGreaterThan(1);
+    expect(
+      columns.filter((node) => node.className.includes(reserve)).length,
+      "两列里至少有一列没留底栏那段空，滚到底时最后一项会被底栏盖住",
+    ).toBe(columns.length);
+  });
+});
+
 /** 顶栏第二排那几格（故事计划四格、世界观两格）。 */
 async function goToPane(label: string) {
   await act(async () => {
@@ -660,30 +704,72 @@ describe("三页底部协作栏：浮在最上层、不占版面", () => {
 });
 
 describe("收起成浮动按钮、点了在底部原位恢复", () => {
-  it("那颗钮在对话框左上角：和输入框同一行、排在它前面，不在底下那一排", async () => {
+  it("那颗 × 浮在对话框边缘左上角，不在输入框那一行里", async () => {
     /*
-      作者 2026-09-19：「收起两个字改成移动到对话框上的时候，左上角多一个小小的最小化
-      按钮，按完后相当于收起」。**行为一个字没变**，改的是位置和长相，所以行为那几条
-      （下面几个 it）原样留着，这一条单管摆位。
+      作者 2026-09-19：「左上角的最小化按钮可以改成 x，并且有小圆圈气泡，浮动在对话框边缘
+      左上角，而且只有 hover 在对话框的时候才出现」。行为一个字没变（收起），改的是长相和
+      位置，所以行为那几条（下面几个 it）原样留着，这一条只管摆位。
 
-      jsdom 量不出「左上角」这三个字，能量的是结构：它和输入框是**同一个爹的前后脚**，
-      而且**不在底下那一排**（发送按钮所在的那一行）。挪回底栏、或者绝对定位吊上去（爹
-      变成整个白盒子）都会红。
+      jsdom 量不出「左上角」，能量的是**它怎么被摆上去的**：绝对定位、往左上偏出去、在白
+      胶囊那一层里（`relative` 的那一层），而且**不在**发送按钮所在的那一排。
     */
     await openWithBar();
     const button = collapseButton()!;
     const box = composer();
 
+    expect(button.className).toContain("absolute");
+    expect(button.className).toContain("-left-2");
+    expect(button.className).toContain("-top-2");
+    expect(button.className).toContain("rounded-full");
+    // 锚在白胶囊上：那一层得是 `relative`，不然它会飞到更外面某一层的角上。
+    expect(button.parentElement?.className).toContain("relative");
     expect(button.parentElement).toBe(box.parentElement);
-    const following = Node.DOCUMENT_POSITION_FOLLOWING;
-    expect(button.compareDocumentPosition(box) & following).toBeTruthy();
+    // 底下那一排（发送在里面）不该有它。
+    expect(screen.getByRole("button", { name: "发送" }).parentElement).not.toContainElement(button);
+    // 记号是 ×，不是上一版那个「−」。
+    expect(button.textContent).toContain("×");
+  });
 
-    // 底下那一排（发送在里面）不该再有它。
-    const send = screen.getByRole("button", { name: "发送" });
-    expect(send.parentElement).not.toContainElement(button);
+  it("平时不显示，hover 到对话框上才出现", async () => {
+    /*
+      变异点：把 `opacity-0` 或 `group-hover:opacity-100` 去掉——这一条红。
 
-    // 还是那颗按钮：按下去照旧收起（行为那几条在下面，这里只确认没按错东西）。
-    expect(button.textContent).not.toContain("收起");
+      **这一条管的是类，不是像素**：jsdom 不套 CSS，`:hover` 在这里根本不会发生。它守的是
+      「藏起来的那套写法还在、而且 hover 那一支挂在对的地方」——`group-hover` 只有在祖先带
+      `group` 时才会生效，所以那一句也一起断。真正「hover 之后看得见」是靠真浏览器截图确认
+      的（写在提交说明里）。
+    */
+    await openWithBar();
+    const button = collapseButton()!;
+    expect(button.className).toContain("opacity-0");
+    expect(button.className).toContain("group-hover:opacity-100");
+    expect(button.parentElement?.className).toContain("group");
+  });
+
+  it("键盘够得着：它一直在 DOM 里，且自己拿到焦点时会现身", async () => {
+    /*
+      变异点：改成「hover 时才渲染」（`{hovered && <button/>}`）——这一条红。
+
+      这是这一族里**唯一在 jsdom 里站得住的真判据**：只挂 hover 的写法有两种，一种是
+      `opacity-0`（元素一直在，Tab 停得上去），一种是条件渲染（元素根本不存在，用键盘的人
+      永远够不到它）。后者在这里会当场红——按名字找不到那颗按钮。
+
+      另外断一句焦点可见：`focus:opacity-100`（它自己被 Tab 到）和 `group-focus-within`
+      （胶囊里任何东西拿到焦点）。少了前一条，用键盘的人 Tab 到它时屏幕上仍是空的。
+    */
+    await openWithBar();
+    const button = collapseButton()!;
+
+    // 没有 hover 这回事，它也在——而且是一颗真按钮，Tab 停得上去。
+    expect(button).toBeInTheDocument();
+    expect(button.tagName).toBe("BUTTON");
+    expect(button).not.toHaveAttribute("aria-hidden");
+    expect(button).not.toHaveAttribute("tabindex", "-1");
+
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    expect(button.className).toContain("focus:opacity-100");
+    expect(button.className).toContain("group-focus-within:opacity-100");
   });
 
   it("收起之后每一页每一格都是那颗浮动按钮：不在侧栏里、不在任何一页里，输入框藏着", async () => {
