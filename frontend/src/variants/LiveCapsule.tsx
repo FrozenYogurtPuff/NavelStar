@@ -60,7 +60,16 @@ export function LiveCapsule() {
         aria-label="live mode 导航"
         className="flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#e2d9cd] bg-white px-2 py-1 text-[13px] text-[#6b6157] shadow-[0_6px_18px_rgba(73,58,43,0.12)]"
       >
-        <span className="px-2 tabular-nums text-[#4d4540]">
+        {/*
+          **这一格永不折行、也不许被压窄**（`shrink-0 whitespace-nowrap`）。1024 档量出来
+          的就是它：满编时（「第 12 / 16 处」+ 两颗箭头 + 版 1 2 + 「还有 12 处没看」+
+          退出）内容要 452px，而正文那一列只给 396px，于是浏览器挑了这一格来压——它被
+          折成三行「第 12 /」「16」「处」，整枚胶囊撑成一坨（截图在交付记录里）。
+
+          让位的是下面那句「还有 N 处没看」：它是**唯一一句在别处也看得到**的话（侧栏里
+          那些卡就摆在那儿），而这一格和前后两颗、退出那一颗都是「此刻在哪、能做什么」。
+        */}
+        <span className="shrink-0 whitespace-nowrap px-2 tabular-nums text-[#4d4540]">
           {/*
             没有正在看的那一处时（作者走开了、或者手上这一条刚处理完）`at` 是 0：
             这时候说「第 0 / 3 处」是句读不通的话，只报总数。
@@ -70,8 +79,23 @@ export function LiveCapsule() {
         <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />
         <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
         <VersionPicker />
+        {/*
+          挤不下的时候**由它让位**（`min-w-0 truncate`，见上面那一段）。
+
+          让位之后长什么样，照实说：1024 档满编时它被截成「还有 …」——**连数字一起截掉**
+          （截的是右边，而「还有」在左边）。措辞不动，那是作者定的（prd 第 38 行原话就是
+          「还有 N 处没看」），我不替他改成「12 处没看」那种数字在前的写法。
+
+          认了这个代价，因为另外三种都更糟：整格藏掉 → 一整句话忽有忽无，作者会以为那
+          几处自己没了；让「第 n / N 处」去挤 → 它被折成三行，整枚胶囊撑成一坨（改之前
+          量到的就是这个）；谁都不让 → `overflow-hidden` 切掉最右边的「退出 live mode」，
+          那是这枚胶囊上最不能丢的一颗。
+
+          而且这一档很窄：要同时凑齐「窗口 1024」「这一处有两版」「还有没看的」「两位数」
+          才会截。单版或一位数时，1024 档也印得全。
+        */}
         {nav.unseen > 0 && (
-          <span className="shrink-0 px-2 text-[12px] text-[#a0958a]">
+          <span className="min-w-0 truncate px-2 text-[12px] text-[#a0958a]">
             还有 {nav.unseen} 处没看
           </span>
         )}
@@ -123,9 +147,17 @@ function VersionPicker() {
         live mode」。两颗写全的按钮要多吃 110 来个像素，外面那一层是 `overflow-hidden`
         ——真挤不下时被切掉的是最右边的「退出」，那是这枚胶囊上最不能丢的一颗。
 
-        **这一条没在真浏览器里量过**（这一单不许起 5174 / 8000，也造不出带两版的真数据）：
-        它是照上一版量到的数推的，标为未量。哪天 BE3 的脚本模型造得出 `derivedFromItemId`，
-        连着 1024 / 1180 / 1440 三档一起量。
+        **2026-09-18 量过了**（headless chromium，临时端口，样例书 + all-kinds 夹具；
+        原来标的「未量」作废）。满编那一行是「第 12 / 16 处 ‹ › 版 1 2 还有 12 处没看
+        退出 live mode」，逐格宽度：处数 53、两颗箭头各 12、**这一格 76**、还有 N 处 95、
+        退出 105，加 gap 与内边距，内容要 **452px**。
+
+        正文那一列给的宽度（`px-10` 之后的净宽）：**1024 档 396、1180 档 552、1440 档 812**。
+        所以只有 1024 档不够，差 56px——让位的规矩就是为它定的（见下面那两段）。让位之后
+        三档都是**一行、不切、「退出」整颗在里面**（量到的 scrollWidth 394 / 452 / 452）。
+
+        「版 1 2」写成缩写而不是「第 1 版 第 2 版」，也是这笔账：写全要多吃 110 来个像素，
+        1024 档当场就切了。
 
         读屏不受这个缩写影响：每颗按钮自己的 `aria-label` 仍是「看第 N 版」。
       */}

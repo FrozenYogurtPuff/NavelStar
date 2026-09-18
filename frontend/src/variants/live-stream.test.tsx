@@ -275,6 +275,33 @@ describe("提议自己流过来", () => {
     );
   });
 
+  it("胶囊挤不下时，让位的是「还有 N 处没看」，不是「第几处」也不是「退出」", () => {
+    /*
+      1024 档量出来的账（数字与量法写在 `LiveCapsule.tsx` 那段注释里）：满编要 452px，
+      而正文那一列只给 396px。谁让位不能靠碰运气——改之前浏览器挑中的是「第 n / N 处」，
+      把它折成三行，整枚胶囊撑成一坨。
+
+      jsdom 不排版，量不出像素，所以这一条钉的是**那几个类**：哪一格不许折行、哪一格
+      可以缩。拆掉任一处，1024 档的版面就回到改之前那个样子。
+    */
+    open();
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    arriveAndLocate(rename("i2", "c2", "名册二"));
+    const capsule = screen.getByRole("group", { name: "live mode 导航" });
+
+    const position = capsule.querySelector("span.tabular-nums");
+    expect(position?.className).toContain("shrink-0");
+    expect(position?.className).toContain("whitespace-nowrap");
+
+    const unseen = screen.getByText("还有 1 处没看");
+    expect(unseen.className).toContain("truncate");
+    expect(unseen.className).toContain("min-w-0");
+    // 让位的只有它一个：退出那一颗照旧 `shrink-0`，永远整颗在。
+    expect(
+      screen.getByRole("button", { name: "退出 live mode" }).className,
+    ).toContain("shrink-0");
+  });
+
   it("只有一版时，胶囊上不摆「第几版」", () => {
     open();
     arriveAndLocate(rename("v1", "c1", "夜巡"));
