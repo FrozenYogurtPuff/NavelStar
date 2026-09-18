@@ -1109,9 +1109,15 @@ function StructureTree({
                                 className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[13px] font-medium outline-none"
                               />
                             ) : (
-                              <span className="min-w-0 flex-1 truncate">
-                                <LiveName mark={beatMark} title={beat.title} />
-                                {/* 改范围那一类：引文另起一行，不挤在节拍名那一格里。 */}
+                              /*
+                                截断放在**名字那一行自己身上**，不放在外面这一层：改范围
+                                那一类的引文另起一行，外层要是 `truncate`，那一行连同它一
+                                起被削掉——1440 的截图上看到的就是半句话断在「沈砚入司的」。
+                              */
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate">
+                                  <LiveName mark={beatMark} title={beat.title} />
+                                </span>
                                 <LiveFields mark={beatMark} />
                               </span>
                             )}

@@ -111,7 +111,8 @@ export function LiveFields({ mark }: { mark: LiveRowMark | undefined }) {
   return (
     <>
       {rest.map((field) => (
-        <span key={field.key} className="block text-[12px] leading-5 text-[#9a8f84]">
+        // 最多两行：232px 的侧栏里一段引文能拖出很长，而卡上那一份是完整的。
+        <span key={field.key} className="line-clamp-2 block text-[12px] leading-5 text-[#9a8f84]">
           {field.label}
           <span className="ml-1">
             <LiveCharDiff before={field.before} after={field.after} />
