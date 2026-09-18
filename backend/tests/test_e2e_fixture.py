@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import site
 import subprocess
 import sys
@@ -117,19 +118,56 @@ def _thread_list(package: Path) -> list[dict[str, Any]]:
         return response.json()
 
 
+def _frontend_change_kinds() -> set[str]:
+    source = (REPO_ROOT / "frontend" / "src" / "changeList.ts").read_text(encoding="utf-8")
+    block = source.split("const CHANGE_KINDS =", 1)[1].split("export function shapeOf", 1)[0]
+    return set(re.findall(r'^\s+"([a-z.]+)",$', block, re.MULTILINE))
+
+
 def test_all_kinds_call_script_covers_all_29_change_list_kinds(seed: dict[str, Any]) -> None:
     calls = e2e_fixture._all_kinds_calls(seed)
-    expected = {
-        "chapter.rename", "chapter.move", "chapter.add", "chapter.remove", "chapter.split", "chapter.merge",
-        "beat.add", "beat.remove", "beat.move", "beat.range", "beat.split", "beat.merge",
-        "material.edit", "material.add", "writing.rule.add",
-        "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.body",
-        "time.point.add", "time.point.move", "time.point.rename", "time.point.remove",
-        "card.description", "card.existence", "relation.add", "relation.remove",
-        "text.replace", "text.insert",
-    }
-    assert {str(call["kind"]) for call in calls} == expected
+    assert {str(call["kind"]) for call in calls} == _frontend_change_kinds()
     assert len(calls) == 29
+
+
+def test_gated_model_waits_for_release_between_two_proposals(
+    seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import threading
+    import time
+
+    gate = tmp_path / "gate"
+    monkeypatch.setattr(e2e_fixture._agent, "configured_model", lambda: e2e_fixture._gated_model(gate))
+    result: dict[str, Any] = {}
+
+    def request() -> None:
+        with TestClient(e2e_fixture._agent_app(str(seeded))) as client:
+            result["response"] = client.post(
+                "/agent/chat",
+                headers={"x-agent-thread-id": "gated", "x-agent-focus": "{}", "x-agent-now-time-id": "t1"},
+                json={
+                    "threadId": "gated", "runId": "gated-run",
+                    "messages": [{"id": "gated-user", "role": "user", "content": "中途停住"}],
+                    "tools": [], "context": [], "forwardedProps": {"contextText": ""},
+                },
+            )
+
+    worker = threading.Thread(target=request)
+    worker.start()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and not (gate / "paused").exists():
+        time.sleep(0.01)
+    assert (gate / "paused").is_file()
+    assert worker.is_alive()
+    (gate / "release").write_text("release", encoding="utf-8")
+    worker.join(timeout=10)
+    assert not worker.is_alive()
+    assert result["response"].status_code == 200
+    with TestClient(e2e_fixture._agent_app(str(seeded))) as client:
+        items = client.get("/change-items", params={"threadId": "gated"}).json()
+    assert [item["payload"]["description"] for item in items] == [
+        "闸前的第一条提议。", "放行后的第二条提议。",
+    ]
 
 
 def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(

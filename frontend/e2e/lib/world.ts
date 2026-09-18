@@ -31,6 +31,10 @@ export type World = {
   readonly backendBase: string;
   /** 浏览器要打开的地址。 */
   readonly baseURL: string;
+  /** 仅 gated e2e 使用：模型已停在第一条提议之后。 */
+  readonly gateDir?: string;
+  waitForGate?(): Promise<void>;
+  releaseGate?(): void;
   /**
    * 把这一套世界的后端**真的停掉**，让 `/api` 那一端不在。
    *
@@ -160,7 +164,11 @@ async function stop(child: Child): Promise<void> {
 }
 
 export async function startWorld(): Promise<World> {
-  return startSeededWorld(false);
+  return startSeededWorld(false, false);
+}
+
+export async function startGatedWorld(): Promise<World> {
+  return startSeededWorld(true, true);
 }
 
 /**
@@ -168,15 +176,16 @@ export async function startWorld(): Promise<World> {
  * 写入链 E2E 要从「给作品起名」开始，不能被这一类结构提议用例改掉起点。
  */
 export async function startSampleWorld(): Promise<World> {
-  return startSeededWorld(true);
+  return startSeededWorld(true, false);
 }
 
-async function startSeededWorld(sample: boolean): Promise<World> {
+async function startSeededWorld(sample: boolean, gated: boolean): Promise<World> {
   const python = resolvePython();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "navelstar-e2e-"));
   const configHome = path.join(dir, "config");
   const xdgHome = path.join(dir, "xdg");
   const packagePath = path.join(dir, "工作.navelstar");
+  const gateDir = gated ? path.join(dir, "gate") : undefined;
   fs.mkdirSync(configHome, { recursive: true });
   fs.mkdirSync(xdgHome, { recursive: true });
   const env = childEnv(configHome, xdgHome);
@@ -196,9 +205,12 @@ async function startSeededWorld(sample: boolean): Promise<World> {
   // 起后端这件事有两个调用点了（开场一次，`startBackend()` 每次一遍），所以那一串
   // 参数只写一份：端口、包、env 里但凡有一样在重起的那一次悄悄换了，用例问的就不
   // 再是同一个世界，而那种偏差不会红，只会让结论变得说不清。
+  const backendArgs = gated
+    ? ["-m", "backend.e2e_fixture", "gated-server", packagePath, "--gate-dir", gateDir!, "--host", "127.0.0.1", "--port", String(backendPort)]
+    : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
   const spawnBackend = () =>
     trace(
-      spawn(python, ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)], {
+      spawn(python, backendArgs, {
         cwd: REPO_ROOT,
         env,
         detached: true,
@@ -239,6 +251,19 @@ async function startSeededWorld(sample: boolean): Promise<World> {
     configHome,
     backendBase,
     baseURL: "",
+    gateDir,
+    waitForGate: gated ? async () => {
+      const deadline = Date.now() + 30_000;
+      while (Date.now() < deadline && !fs.existsSync(path.join(gateDir!, "paused"))) {
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      if (!fs.existsSync(path.join(gateDir!, "paused"))) {
+        throw new Error("gated model did not reach paused state");
+      }
+    } : undefined,
+    releaseGate: gated ? () => {
+      fs.writeFileSync(path.join(gateDir!, "release"), "release", "utf8");
+    } : undefined,
     stopBackend,
     startBackend,
     dispose,

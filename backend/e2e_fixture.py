@@ -587,6 +587,64 @@ def _agent_app(package: str) -> Any:
     return create_app(package)
 
 
+def _gated_model(gate_dir: str | Path) -> Any:
+    """Return the deterministic mid-response model used by the browser e2e only."""
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    root = Path(gate_dir)
+    root.mkdir(parents=True, exist_ok=True)
+    calls = 0
+
+    async def scripted_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            yield "我先把这个方向拆成两步，先处理开头的收束。"
+            yield {0: DeltaToolCall(
+                name="propose_description_change",
+                json_args=json.dumps({
+                    "target": {"kind": "concept", "id": "k1"},
+                    "new_description": "闸前的第一条提议。",
+                    "rationale": "中途换页验收第一步", "at": "origin",
+                }, ensure_ascii=False),
+            )}
+            return
+        if calls == 2:
+            (root / "paused").write_text("first proposal saved", encoding="utf-8")
+            while not (root / "release").is_file():
+                import asyncio
+                await asyncio.sleep(0)
+            yield {0: DeltaToolCall(
+                name="propose_description_change",
+                json_args=json.dumps({
+                    "target": {"kind": "concept", "id": "k2"},
+                    "new_description": "放行后的第二条提议。",
+                    "rationale": "中途换页验收第二步", "at": "origin",
+                }, ensure_ascii=False),
+            )}
+            return
+        yield "两条提议都已完成。"
+
+    return FunctionModel(stream_function=scripted_response)
+
+
+def _gated_main(argv: Sequence[str]) -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Serve a package with a deterministic gated e2e model")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--gate-dir", required=True, type=Path)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    args = parser.parse_args(argv)
+    previous_model = _agent.configured_model
+    _agent.configured_model = lambda: _gated_model(args.gate_dir)
+    try:
+        uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
+    finally:
+        _agent.configured_model = previous_model
+
+
 def _legacy_main(argv: Sequence[str]) -> None:
     parser = argparse.ArgumentParser(description="Create a real change-set e2e fixture")
     parser.add_argument("package", type=Path)
@@ -617,6 +675,8 @@ def main() -> None:
     argv = sys.argv[1:]
     if argv and argv[0] == "all-kinds":
         _all_kinds_main(argv[1:])
+    elif argv and argv[0] == "gated-server":
+        _gated_main(argv[1:])
     else:
         # The original three-position CLI remains intentionally command-less.
         _legacy_main(argv)
