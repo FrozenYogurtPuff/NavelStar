@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sqlite3
 from pathlib import Path
 
@@ -245,14 +246,18 @@ def test_thread_read_with_thinking_and_tool_segments_carries_no_key(seeded: Path
 def test_no_module_logs_a_body_and_no_remote_sink_exists() -> None:
     """The enforcement `logging-guidelines.md` claims, made executable."""
     sources = "\n".join(path.read_text(encoding="utf-8") for path in sorted(BACKEND.glob("*.py")))
-    for forbidden in (
-        "request.body",
-        "response.body",
-        "sentry",
-        "telemetry",
-        "logging.basicConfig",
-    ):
-        assert forbidden not in sources, f"{forbidden} appeared in backend/*.py"
+    forbidden_patterns = {
+        "request.body": r"request\.body",
+        # Starlette's streaming hook is ``body_iterator``; it is not response-body logging.
+        "response.body": r"response\.body(?!_iterator)",
+        "sentry": r"sentry",
+        "telemetry": r"telemetry",
+        "logging.basicConfig": r"logging\.basicConfig",
+    }
+    assert re.search(forbidden_patterns["response.body"], "response.body")
+    assert not re.search(forbidden_patterns["response.body"], "response.body_iterator")
+    for label, pattern in forbidden_patterns.items():
+        assert re.search(pattern, sources) is None, f"{label} appeared in backend/*.py"
 
     requirements = (BACKEND / "requirements.txt").read_text(encoding="utf-8").lower()
     for package in ("sentry", "opentelemetry", "datadog", "posthog", "segment"):

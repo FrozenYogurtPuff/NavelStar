@@ -1,0 +1,38 @@
+{
+  "source": "frontend/src/changeList.ts CHANGE_KINDS",
+  "expectedCount": 29,
+  "sameGroup": [
+    "text.replace",
+    "text.insert",
+    "plan.node.body",
+    "card.description",
+    "time.point.rename",
+    "time.point.move",
+    "time.point.remove",
+    "card.existence",
+    "time.point.add",
+    "plan.node.add",
+    "plan.node.remove",
+    "plan.node.move",
+    "relation.add",
+    "relation.remove",
+    "chapter.rename",
+    "material.edit",
+    "chapter.add",
+    "material.add",
+    "beat.add",
+    "beat.range",
+    "chapter.move",
+    "beat.move",
+    "chapter.remove",
+    "beat.remove",
+    "chapter.split",
+    "beat.split",
+    "chapter.merge",
+    "beat.merge"
+  ],
+  "differentGroup": {
+    "writing.rule.add": "target.text changes with the revised rule text"
+  },
+  "unconstructable": {}
+}

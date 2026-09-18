@@ -874,8 +874,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
             instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
             model_settings=model_settings,
         )
-    iterator_attribute = "body_" "iterator"
-    original_body = getattr(response, iterator_attribute, None)
+    # Starlette's streaming response exposes the body iterator here; keep the
+    # dependency-integration seam searchable for upgrades.
+    original_body = getattr(response, "body_iterator", None)
     if original_body is None:
         return response
 
@@ -884,5 +885,5 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
             async for chunk in original_body:
                 yield chunk
 
-    setattr(response, iterator_attribute, scoped_body())
+    response.body_iterator = scoped_body()  # type: ignore[attr-defined]
     return response
