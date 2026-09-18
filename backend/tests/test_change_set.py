@@ -190,19 +190,30 @@ def test_text_proposal_checks_at_chapter_time_instead_of_origin(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     work = {
-        "timeNodes": [{"id": "t1", "kind": "point", "position": 0}],
+        "timeNodes": [
+            {"id": "t1", "kind": "point", "position": 0},
+            {"id": "t3", "kind": "point", "position": 2},
+        ],
         "chapters": [{"id": "c1", "timePointId": "t1", "text": "正文"}],
-        "concepts": [{"id": "arrived", "title": "来客", "aliases": [], "existsFrom": "t1"}],
+        "concepts": [{"id": "arrived", "title": "来客", "aliases": [], "existsFrom": "t3"}],
     }
     monkeypatch.setattr(agent_tools_module, "load_work", lambda _package: work)
 
     result = propose_text_change(
         str(seeded), "thread-draft", "round-chapter-time", "c1", "", "来客进门。", "续写",
+        now_time_id="t3",
     )
 
-    assert agent_tools_module.check_draft(work, "c1", "来客进门。")["at"] == "t1"
-    assert agent_tools_module.check_draft(work, "c1", "来客进门。", at="origin")["issues"]
-    assert result["draftIssues"] == []
+    assert agent_tools_module.check_draft(
+        work, "c1", "来客进门。", now_time_id="t3",
+    )["at"] == "t1"
+    assert agent_tools_module.check_draft(work, "c1", "来客进门。", at="t3")["issues"] == []
+    assert result["draftIssues"] == [{
+        "kind": "not_yet_present",
+        "target": {"id": "arrived", "name": "来客"},
+        "message": "此刻尚未登场",
+        "evidence": {"text": "来客", "start": 0, "end": 2},
+    }]
 
 
 def test_text_proposal_uses_round_now_when_chapter_has_no_time_point(
@@ -214,7 +225,10 @@ def test_text_proposal_uses_round_now_when_chapter_has_no_time_point(
             {"id": "t3", "kind": "point", "position": 2},
         ],
         "chapters": [{"id": "c1", "text": "正文"}],
-        "concepts": [{"id": "future", "title": "迟来客", "aliases": [], "existsFrom": "t3"}],
+        "concepts": [
+            {"id": "arrived", "title": "已到客", "aliases": [], "existsFrom": "t2"},
+            {"id": "future", "title": "迟来客", "aliases": [], "existsFrom": "t3"},
+        ],
     }
     monkeypatch.setattr(agent_tools_module, "load_work", lambda _package: work)
     original = agent_tools_module.check_draft
@@ -226,7 +240,7 @@ def test_text_proposal_uses_round_now_when_chapter_has_no_time_point(
 
     monkeypatch.setattr(agent_tools_module, "check_draft", wrapped)
     result = propose_text_change(
-        str(seeded), "thread-draft", "round-now-fallback", "c1", "", "迟来客敲门。", "续写",
+        str(seeded), "thread-draft", "round-now-fallback", "c1", "", "已到客和迟来客敲门。", "续写",
         now_time_id="t2",
     )
 
@@ -235,7 +249,7 @@ def test_text_proposal_uses_round_now_when_chapter_has_no_time_point(
         "kind": "not_yet_present",
         "target": {"id": "future", "name": "迟来客"},
         "message": "此刻尚未登场",
-        "evidence": {"text": "迟来客", "start": 0, "end": 3},
+        "evidence": {"text": "迟来客", "start": 4, "end": 7},
     }]
 
 
