@@ -337,7 +337,7 @@ def read_context_list_tool(ctx: RunContext[AgentDeps], chapter_id: str, beat_id:
 
 
 def read_plan_node_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
-    """读取计划节点，结果是尚未在正文中发生的安排，不代表既成事实。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
+    """读取计划节点；message 会说明它是否已写进正文，以及节点时刻在当前写到的位置之前还是之后。没写进正文的仍只是计划，不代表既成事实。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 

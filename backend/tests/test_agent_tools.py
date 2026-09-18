@@ -684,19 +684,78 @@ def test_read_plan_node_returns_none_for_missing_parent() -> None:
     assert result["parent"] is None
 
 
-def test_plan_node_is_marked_as_future_arrangement(seeded) -> None:
+def test_plan_node_message_lists_referenced_chapters_once_in_book_order() -> None:
+    work = {
+        "chapters": [
+            {"id": "c3", "title": "第3章 名册"},
+            {"id": "c1", "title": "第1章 入司"},
+        ],
+        "nodes": [{
+            "id": "n1",
+            "title": "入司",
+            "textRefs": [
+                {"from": {"chapterId": "c1"}, "to": {"chapterId": "c1"}},
+                {"from_": {"chapter_id": "c3"}, "to": {"chapter_id": "deleted"}},
+            ],
+        }],
+    }
+
+    result = read_plan_node(work, "n1", None)
+
+    assert result["message"] == "已经写进正文：第3章 名册、第1章 入司、已删除的章"
+
+
+@pytest.mark.parametrize(
+    ("node_time_id", "now_time_id", "expected"),
+    [
+        (None, "t1", "还没写进正文，也还没对上时间点：这是计划里的安排"),
+        ("deleted", "t1", "还没写进正文；它原来对应的时间点已经删掉了"),
+        ("t2", "t1", "在次日，比当前写到的入司夜晚：正文里还没发生"),
+        ("t1", "t1", "在入司夜，当前已经写到入司夜，但正文里还没写到它"),
+        ("t1", "t2", "在入司夜，当前已经写到次日，但正文里还没写到它"),
+        ("t1", None, "在入司夜，比当前写到的初始晚：正文里还没发生"),
+    ],
+)
+def test_plan_node_message_describes_unwritten_timing(
+    node_time_id: str | None, now_time_id: str | None, expected: str,
+) -> None:
+    work = {
+        "timeNodes": [
+            {"id": "t1", "kind": "point", "title": "入司夜", "position": 0},
+            {"id": "t2", "kind": "point", "title": "次日", "position": 1},
+        ],
+        "nodes": [{"id": "n1", "title": "安排", "timePointId": node_time_id}],
+    }
+
+    assert read_plan_node(work, "n1", now_time_id)["message"] == expected
+
+
+def test_plan_node_message_is_specific_for_each_ambiguous_candidate(seeded) -> None:
     work = load_work(seeded)
     result = read_plan_node(work, "n1", "t1")
-    assert result["message"] == "尚未在正文中发生的安排"
+    assert result["message"] == "已经写进正文：入司"
     assert result["now"] == {"id": "t1", "title": "入司夜", "order": 2}
     assert read_plan_node(work, "青绫", "t1")["found"] is False
     ambiguous = read_plan_node(
-        {"nodes": [{"id": "n-a", "title": "同名"}, {"id": "n-b", "title": "同名"}]}, "同名", "t1",
+        {
+            "timeNodes": [
+                {"id": "t1", "kind": "point", "title": "入司夜", "position": 0},
+                {"id": "t2", "kind": "point", "title": "次日", "position": 1},
+            ],
+            "nodes": [
+                {"id": "n-a", "title": "同名"},
+                {"id": "n-b", "title": "同名", "timePointId": "t2"},
+            ],
+        },
+        "同名",
+        "t1",
     )
     assert ambiguous["ambiguous"] is True
     assert [candidate["id"] for candidate in ambiguous["candidates"]] == ["n-a", "n-b"]
-    assert all(candidate["message"] == "尚未在正文中发生的安排"
-               for candidate in ambiguous["candidates"])
+    assert [candidate["message"] for candidate in ambiguous["candidates"]] == [
+        "还没写进正文，也还没对上时间点：这是计划里的安排",
+        "在次日，比当前写到的入司夜晚：正文里还没发生",
+    ]
     assert "有多条同名" in ambiguous["message"]
     assert read_plan_node(work, "n1", None)["now"] == {"id": "origin", "title": "初始", "order": 0}
     assert read_plan_node(work, "missing", "t1")["found"] is False

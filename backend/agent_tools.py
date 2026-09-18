@@ -74,6 +74,53 @@ def _time_id(value: Mapping[str, Any], *keys: str) -> str | None:
     return None
 
 
+def _text_ref_chapter_id(ref: Mapping[str, Any], side: str) -> str | None:
+    endpoint = ref.get(side, ref.get("from_" if side == "from" else "to"))
+    if not isinstance(endpoint, Mapping):
+        return None
+    return _time_id(endpoint, "chapterId", "chapter_id")
+
+
+def _plan_node_message(
+    work: Mapping[str, Any], node: Mapping[str, Any], now_time_id: str | None,
+) -> str:
+    refs = node.get("textRefs", node.get("text_refs", [])) or []
+    if refs:
+        referenced_ids = {
+            chapter_id
+            for ref in refs
+            if isinstance(ref, Mapping)
+            for chapter_id in (
+                _text_ref_chapter_id(ref, "from"),
+                _text_ref_chapter_id(ref, "to"),
+            )
+            if chapter_id is not None
+        }
+        chapters = _items(work, "chapters")
+        titles = [
+            str(chapter.get("title") or chapter.get("id"))
+            for chapter in chapters
+            if chapter.get("id") in referenced_ids
+        ]
+        existing_ids = {chapter.get("id") for chapter in chapters}
+        if referenced_ids - existing_ids:
+            titles.append("已删除的章")
+        return f"已经写进正文：{'、'.join(dict.fromkeys(titles))}"
+
+    node_time_id = _time_id(node, "timePointId", "time_point_id")
+    if node_time_id is None:
+        return "还没写进正文，也还没对上时间点：这是计划里的安排"
+    point_ids = point_ranks(work)
+    if node_time_id not in point_ids:
+        return "还没写进正文；它原来对应的时间点已经删掉了"
+
+    node_time = _time_shape(work, node_time_id)
+    now = _time_shape(work, now_time_id)
+    if point_rank(work, node_time_id) > point_rank(work, now_time_id):
+        return f"在{node_time['title']}，比当前写到的{now['title']}晚：正文里还没发生"
+    return f"在{node_time['title']}，当前已经写到{now['title']}，但正文里还没写到它"
+
+
 def _time_count(work: Mapping[str, Any], time_id: str | None) -> dict[str, int]:
     cards_appear = cards_end = versions = 0
     for kind in ("concepts", "relations"):
@@ -847,7 +894,7 @@ def read_plan_node(
             f"计划节点「{title_or_id}」",
             [{"id": item["id"], "title": item.get("title", ""),
               "time_point_id": _time_shape_from(work, item, "timePointId", "time_point_id"),
-              "message": "尚未在正文中发生的安排"} for item in matches],
+              "message": _plan_node_message(work, item, now_time_id)} for item in matches],
             work,
             now_time_id,
             view,
@@ -878,7 +925,7 @@ def read_plan_node(
                        if parent_id is not None and parent_id in parents else None),
             "children": child_entries, "children_total": children_total,
             "children_note": _bounded_note(children_total, len(child_entries)),
-            "text_refs": refs, "message": "尚未在正文中发生的安排", "view": view}
+            "text_refs": refs, "message": _plan_node_message(work, node, now_time_id), "view": view}
 
 
 def read_material(

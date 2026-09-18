@@ -32,7 +32,7 @@
 | L9 | 同一个全局开关（设置页 + 协作栏）+ navigation 胶囊 | L1、BE4 |
 | L10 | 流式编排：按产生顺序跳、最短停留约 5 秒、变化高亮、退出取消 | L1–L3、L7 |
 | L11 | 全量验收与文档收口 | L4–L10 |
-| BE1 | 读计划节点那句「尚未在正文中发生的安排」改成按节点实际情况说 | 已派 be（`dispatch-be-plan-node-status.md`） |
+| BE1 | 读计划节点的 message 改成按节点实际情况说 | 已派 be（`dispatch-be-plan-node-status.md`） |
 | BE2 | 客户端断开时这一轮存下来，别留「目录算待处理、点进去没卡」的孤儿提议 | 待派（L0 探针） |
 | BE3 | `e2e_fixture` 加「说到一半停在闸上」的脚本模型，把「换页不断」做成正式 e2e | 待派 |
 | BE4 | `derived_from_item_id` + 同组候选逐类核对 + `liveModeEnabled` 设置 | 等 L0 后端报告 |
