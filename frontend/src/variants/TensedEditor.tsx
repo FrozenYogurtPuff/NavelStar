@@ -39,8 +39,17 @@ function AliasSection({
   card: Concept | Relation;
 }) {
   const session = useSession();
+  /** 画着影子的时候这一段写不出去（L8b）。判据同别处——`session.liveLocked`，全仓一个。 */
+  const locked = session.liveLocked;
   const aliases = card.aliases;
-  const write = (next: string[]) => session.writeCardAliases(kind, id, next);
+  /**
+   * 这一段**全部的写都从这里出去**（改一格、删一条、加一条都是「把整份数组换掉」，
+   * 见这个组件抬头那一段）。所以闸只要这一道——每个按钮各写一句，迟早漏一个。
+   */
+  const write = (next: string[]) => {
+    if (locked) return;
+    session.writeCardAliases(kind, id, next);
+  };
 
   if (aliases.length === 0) {
     return (
@@ -87,7 +96,11 @@ function AliasSection({
                   ),
                 )
               }
-              onBlur={() => session.flushCardWrites()}
+              readOnly={locked}
+              onBlur={() => {
+                if (locked) return;
+                session.flushCardWrites();
+              }}
               className="min-w-0 flex-1 rounded-lg border border-[#e4ddd5] bg-white px-3 py-1.5 text-[14px] text-[#3b3631] outline-none focus:border-[#c69745]"
             />
             <button
@@ -128,10 +141,15 @@ function AddressFormSection({
   concept: Concept;
 }) {
   const session = useSession();
+  /** 画着影子的时候这一段写不出去（L8b）。理由同 `AliasSection`。 */
+  const locked = session.liveLocked;
   const openPicker = usePicker();
   const forms = concept.addressForms;
-  const write = (next: AddressForm[]) =>
+  /** 同 `AliasSection` 的 `write`：这一段全部的写都从这一道出去。 */
+  const write = (next: AddressForm[]) => {
+    if (locked) return;
     session.writeCardAddressForms(concept.id, next);
+  };
   const replace = (index: number, change: Partial<AddressForm>) =>
     write(forms.map((one, place) => (place === index ? { ...one, ...change } : one)));
   const nameOf = (cardId: string | null) =>
@@ -140,13 +158,16 @@ function AddressFormSection({
     index: number,
     field: "speakerCardId" | "addresseeCardId",
     title: string,
-  ) =>
+  ) => {
+    // 闸在**开框之前**：锁着的时候框都不该出来（账上第 0 节那张表：这一类判「框出没出来」）。
+    if (locked) return;
     openPicker({
       kind: "concept",
       title,
       current: forms[index][field],
       onPick: (conceptId) => replace(index, { [field]: conceptId }),
     });
+  };
 
   if (forms.length === 0) {
     return (
@@ -214,9 +235,13 @@ function AddressFormSection({
                 <span>：</span>
                 <input
                   aria-label={`第 ${index + 1} 条称谓的称呼`}
+                  readOnly={locked}
                   value={one.form}
                   onChange={(event) => replace(index, { form: event.target.value })}
-                  onBlur={() => session.flushCardWrites()}
+                  onBlur={() => {
+                    if (locked) return;
+                    session.flushCardWrites();
+                  }}
                   className={`min-w-0 flex-1 rounded-lg border bg-white px-3 py-1.5 text-[14px] text-[#3b3631] outline-none ${
                     empty ? "border-[#c08079]" : "border-[#e4ddd5] focus:border-[#c69745]"
                   }`}
@@ -232,9 +257,13 @@ function AddressFormSection({
               </div>
               <input
                 aria-label={`第 ${index + 1} 条称谓的备注`}
+                readOnly={locked}
                 value={one.note}
                 onChange={(event) => replace(index, { note: event.target.value })}
-                onBlur={() => session.flushCardWrites()}
+                onBlur={() => {
+                  if (locked) return;
+                  session.flushCardWrites();
+                }}
                 placeholder="备注（什么场合这么叫）"
                 className="mt-2 w-full rounded-lg border border-[#ece5dc] bg-transparent px-3 py-1.5 text-[13px] text-[#6d6258] outline-none placeholder:text-[#b5aca2] focus:border-[#c69745]"
               />

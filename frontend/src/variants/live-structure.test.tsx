@@ -1057,11 +1057,16 @@ describe("时间轴上的影子", () => {
   /**
    * 真实那棵时间树的形状，逐格。**不只比条数**：挪一条和改一个名都不改条数，
    * 只数个数的话候选悄悄写进真实树也看不出来。
+   *
+   * **`description` 那一格非带不可**：详情页那个 textarea 改的就是它，漏掉的话
+   * 「敲进去一个字都不落」那一条对它那道闸完全不敏感——拆掉照样绿（CONTROL
+   * 2026-09-18 抽查同一类问题抓到的，这里连着改过来）。
    */
   const realTree = () =>
     session()
       .planWork.timeNodes.map(
-        (one) => `${one.id}/${one.parentId ?? "-"}/${one.position}/${one.title}`,
+        (one) =>
+          `${one.id}/${one.parentId ?? "-"}/${one.position}/${one.title}/${one.description}`,
       )
       .sort();
 
@@ -1123,11 +1128,12 @@ describe("时间轴 · 画着影子的时候写不出去", () => {
       base: { exists: true, title: "名册被点" },
     });
 
-  /** 判据：真实那棵树逐格没动（不只比条数，理由同上面 `realTree`）。 */
+  /** 判据：真实那棵树逐格没动（含 `description`，理由同上面 `realTree`）。 */
   const shape = () =>
     session()
       .planWork.timeNodes.map(
-        (one) => `${one.id}/${one.parentId ?? "-"}/${one.position}/${one.title}`,
+        (one) =>
+          `${one.id}/${one.parentId ?? "-"}/${one.position}/${one.title}/${one.description}`,
       )
       .sort();
 
@@ -1214,7 +1220,8 @@ describe("时间轴 · 补两个闸", () => {
   const shape = () =>
     session()
       .planWork.timeNodes.map(
-        (one) => `${one.id}/${one.parentId ?? "-"}/${one.position}/${one.title}`,
+        (one) =>
+          `${one.id}/${one.parentId ?? "-"}/${one.position}/${one.title}/${one.description}`,
       )
       .sort();
 
@@ -1581,8 +1588,14 @@ describe("卡面上的影子", () => {
     const before = realCards();
     pick(describeItem());
     fireEvent.change(screen.getByLabelText("描述"), { target: { value: "改掉的描述" } });
+    /*
+      **两颗都要点。** 头一版只点了「登场时间」，于是「退场时间」那道闸拆掉照样绿
+      （CONTROL 2026-09-18 抽查同一类问题抓到的）。两颗开的都是时间选择器：闸在开框
+      之前，框都不该出来。
+    */
     fireEvent.click(screen.getByLabelText("登场时间"));
-    // 登场那颗按钮开的是时间选择器：闸在开框之前，框都不该出来。
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByLabelText("退场时间"));
     expect(screen.queryByRole("dialog")).toBeNull();
     const drop = screen.queryByRole("button", { name: "删除当前版本" });
     if (drop !== null) fireEvent.click(drop);
@@ -1887,5 +1900,130 @@ describe("画着影子的时候，整本那几个入口也写不出去", () => {
     fireEvent.blur(box);
     await settleWrites();
     expect(session().planWork.title).toBe(was);
+  });
+});
+
+/* ==========================================================================
+ * L8b：别名 / 称谓两段，以及「更新当前版本」
+ * ========================================================================== */
+
+/**
+ * 账上唯一一处「该有闸而没有」：`TensedEditor` 的 `AliasSection` / `AddressFormSection`。
+ *
+ * 两段的写**全部从各自那个 `write` 出去**（改一格、删一条、加一条都是「把整份数组换
+ * 掉」），所以闸各一道。这里逐个入口点一遍，判据是那张卡上那一栏**逐格没动**。
+ */
+describe("世界观页 · 别名与称谓那两段", () => {
+  const existenceItem = () =>
+    item({
+      id: "l8b",
+      kind: "card.existence",
+      target: { kind: "concept", id: "k1" },
+      payload: { exists_from: "t2" },
+      base: { exists: true, kind: "concept", id: "k1", exists_from: null, exists_until: null },
+    });
+
+  const cardOf = () => session().planWork.concepts.find((one) => one.id === "k1");
+  const aliases = () => [...(cardOf()?.aliases ?? [])];
+  const forms = () => JSON.stringify(cardOf()?.addressForms ?? []);
+
+  /** 在 live 亮起来**之前**先建一条，后面才有得改、有得删。 */
+  async function seedAlias() {
+    fireEvent.click(screen.getByRole("button", { name: "＋ 别名" }));
+    await settleWrites();
+    const box = screen.getByLabelText("别名 1");
+    fireEvent.change(box, { target: { value: "夜官" } });
+    fireEvent.blur(box);
+    await settleWrites();
+  }
+
+  async function seedForm() {
+    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
+    await settleWrites();
+    const box = screen.getByLabelText("第 1 条称谓的称呼");
+    fireEvent.change(box, { target: { value: "沈大人" } });
+    fireEvent.blur(box);
+    await settleWrites();
+  }
+
+  it("别名：改、删、加，三个入口一笔都写不出去", async () => {
+    open("world");
+    await seedAlias();
+    expect(aliases()).toEqual(["夜官"]);
+
+    pick(existenceItem());
+    const before = aliases();
+
+    const box = screen.getByLabelText("别名 1");
+    fireEvent.change(box, { target: { value: "改掉的别名" } });
+    fireEvent.blur(box);
+    fireEvent.click(screen.getByLabelText("删除别名 1"));
+    fireEvent.click(screen.getByRole("button", { name: "＋ 新增别名" }));
+    await settleWrites();
+
+    expect(aliases()).toEqual(before);
+  });
+
+  it("称谓：称呼、备注、删、加，四个入口一笔都写不出去", async () => {
+    open("world");
+    await seedForm();
+    pick(existenceItem());
+    const before = forms();
+
+    const form = screen.getByLabelText("第 1 条称谓的称呼");
+    fireEvent.change(form, { target: { value: "改掉的称呼" } });
+    fireEvent.blur(form);
+    const note = screen.getByLabelText("第 1 条称谓的备注");
+    fireEvent.change(note, { target: { value: "改掉的备注" } });
+    fireEvent.blur(note);
+    fireEvent.click(screen.getByLabelText("删除第 1 条称谓"));
+    fireEvent.click(screen.getByRole("button", { name: "＋ 新增称谓" }));
+    await settleWrites();
+
+    expect(forms()).toBe(before);
+  });
+
+  it("称谓两端：点了连选择器都开不出来", async () => {
+    // 闸在开框之前，所以判据是「框出没出来」（账上第 0 节那张表）。
+    open("world");
+    await seedForm();
+    pick(existenceItem());
+
+    fireEvent.click(screen.getByLabelText("第 1 条称谓的说话人"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(screen.getByLabelText("第 1 条称谓的被称呼人"));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+});
+
+describe("世界观页 · 「更新当前版本」那一颗", () => {
+  /**
+   * CONTROL 2026-09-18 抽查抓到的：账上这一行原来写「同上（同一条覆盖三处）」，可那条
+   * 测试改了描述、点了登场时间、点了「删除当前版本」，**唯独没点这一颗**——拆掉
+   * `TensedEditor.tsx:493` 那一句，83 条一条不红。
+   *
+   * 这一颗只在**沿用别处那一版**的时候出现（`inherited`）：k1 只有 `t3` 一版，停在
+   * `t1` 上看到的就是沿用初始那一版。
+   */
+  it("点了不落一版下来", async () => {
+    open("world");
+    act(() => session().setWorldTimeId("t1"));
+    const before = JSON.stringify(
+      session().planWork.concepts.find((one) => one.id === "k1")?.snapshots ?? {},
+    );
+    pick(
+      item({
+        id: "l8b2",
+        kind: "card.existence",
+        target: { kind: "concept", id: "k1" },
+        payload: { exists_from: "t2" },
+        base: { exists: true, kind: "concept", id: "k1", exists_from: null, exists_until: null },
+      }),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "更新当前版本" }));
+    await settleWrites();
+    expect(
+      JSON.stringify(session().planWork.concepts.find((one) => one.id === "k1")?.snapshots ?? {}),
+    ).toBe(before);
   });
 });
