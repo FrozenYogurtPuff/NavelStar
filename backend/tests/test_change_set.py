@@ -424,6 +424,45 @@ def test_text_proposal_rejects_stale_or_out_of_range_paragraph_address_without_a
     assert len(list_items(seeded)) == before
 
 
+def test_text_proposal_rejects_reverse_range_without_append(seeded: Path) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "第一段\n第二段\n第三段")
+    before = len(list_items(seeded))
+    result = propose_text_change(
+        str(seeded), "thread-paragraph", "reverse", "c1", "", "改稿", "按段定位",
+        replace_from=3, replace_to=1, head="第三段",
+    )
+    assert result == {
+        "error": "invalid_target",
+        "message": "这一章的段落范围倒置了，先重读这一章",
+    }
+    assert len(list_items(seeded)) == before
+
+
+def test_text_proposal_rejects_multiple_or_incomplete_paragraph_actions_without_append(
+    seeded: Path,
+) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "第一段\n第二段")
+    before = len(list_items(seeded))
+    cases = (
+        {"after_paragraph": 1, "replace_from": 1, "replace_to": 1, "head": "第一段"},
+        {"after_paragraph": 1},
+    )
+    for address in cases:
+        result = propose_text_change(
+            str(seeded), "thread-paragraph", "invalid-actions", "c1", "", "改稿", "按段定位",
+            **address,
+        )
+        assert result == {
+            "error": "invalid_target",
+            "message": "段落定位只能写一种动作，并且必须带 head",
+        }
+        assert len(list_items(seeded)) == before
+
+
 def test_legacy_text_anchor_must_match_exactly_once_without_append(seeded: Path) -> None:
     from backend.manuscript import save_chapter_text
 

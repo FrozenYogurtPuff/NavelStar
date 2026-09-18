@@ -1291,7 +1291,9 @@ def _paragraph_address_target(
     else:
         start = replace_from if replace_from is not None else delete_from
         end = replace_to if replace_to is not None else delete_to
-        if start is None or end is None or start < 1 or start > end or end > count:
+        if start is not None and end is not None and start > end:
+            return {"error": "invalid_target", "message": "这一章的段落范围倒置了，先重读这一章"}
+        if start is None or end is None or start < 1 or end > count:
             return {"error": "invalid_target", "message": f"这一章只有 {count} 段，先重读这一章"}
         paragraph_number = start
         if replace_from is not None:
