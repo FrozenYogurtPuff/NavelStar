@@ -595,10 +595,20 @@ def test_completed_stream_persists_one_round_only(
 
         return StreamingResponse(stream(), status_code=200)
 
+    save_calls = 0
+    real_save_round = agent_module.save_round
+
+    def counted_save_round(*args: Any, **kwargs: Any) -> None:
+        nonlocal save_calls
+        save_calls += 1
+        real_save_round(*args, **kwargs)
+
     monkeypatch.setattr(agent_module, "configured_model", lambda: "model")
+    monkeypatch.setattr(agent_module, "save_round", counted_save_round)
     monkeypatch.setattr(AGUIAdapter, "dispatch_request", dispatch_request)
     status, _stream = run_agui_dispatch(seeded, "completed-once", "completed-run", "正常完成")
     assert status == 200
+    assert save_calls == 1, "正常完成走过 on_complete 后，body_iterator.finally 不得再次保存"
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
         assert conn.execute("SELECT COUNT(*) FROM round WHERE thread_id=?", ("completed-once",)).fetchone()[0] == 1
 
@@ -1613,6 +1623,21 @@ def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
     assert after == before, "注册后的 propose 工具不能改动作品任何内容"
 
 
+def test_short_chapter_text_proposal_is_not_rejected_by_word_count(
+    seeded: Path,
+) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t1", focus={}, package=str(seeded),
+        thread_id="short-proposal", round_id="short-proposal",
+    )
+    result = agent_module.propose_text_change_tool(
+        cast(Any, SimpleNamespace(deps=deps)),
+        "c1", "巡夜", "改", "篇幅是提示，不是硬校验",
+    )
+    assert result.get("error") is None
+    assert result["item"]["payload"]["text"] == "改"
+
+
 def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
     return {
         "search_text": (agent_module.search_text_tool, {"keyword": "夜"}),
@@ -1785,6 +1810,24 @@ def test_agent_system_prompt_tells_model_to_keep_ids_out_of_author_facing_text(
     agent_module._agent = None
     prompt = "\n".join(agent_module._get_agent()._system_prompts)
     assert "id 只写在工具参数里，对作者一律说名字" in prompt
+
+
+@pytest.mark.parametrize(
+    "prompt_sentence",
+    [
+        "动笔前看这一章相关的计划节点",
+        "写完在回答里说清这一处埋了什么 / 回收了什么",
+        "要记账就用 propose_plan_node_* 落到计划节点上",
+        "一章通常两三千字",
+        "写到接近这一章篇幅时收在让人想看下一章的地方",
+    ],
+)
+def test_agent_system_prompt_pins_serialized_rhythm_and_foreshadowing_guidance(
+    seeded: Path, prompt_sentence: str,
+) -> None:
+    agent_module._agent = None
+    prompt = "\n".join(agent_module._get_agent()._system_prompts)
+    assert prompt_sentence in prompt
 
 
 def _named_ids(work: dict[str, Any]) -> dict[str, str]:

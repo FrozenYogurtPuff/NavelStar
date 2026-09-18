@@ -93,6 +93,9 @@ def _get_agent() -> Any:
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
             "但开场清单已经给出充分证据时可以不重复调用。"
+            "动笔前看这一章相关的计划节点；写完在回答里说清这一处埋了什么 / 回收了什么；要记账就用 propose_plan_node_* 落到计划节点上。"
+            "一章通常两三千字；写到接近这一章篇幅时收在让人想看下一章的地方。"
+            "不硬查字数，不要因为字数拒绝提议。"
             "开放式或改法见仁见智的请求（例如‘换个写法’、‘写得克制一点’）对同一处给两到三个候选，最多三个；"
             "候选必须属于同一目标、同一类改动，交给变更清单让作者选择，不要把多个版本写成已经生效。"
             "不确定时明确说出不确定，不编造。"
@@ -861,8 +864,6 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
 
     def persist_round(messages: list[Any]) -> None:
         nonlocal round_saved
-        if round_saved:
-            return
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
                    messages=messages, tool_calls=deps.tool_calls)
