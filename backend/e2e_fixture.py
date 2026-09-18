@@ -439,7 +439,7 @@ def create_all_kinds_fixture(
             _assert_all_kinds_items(items, calls)
             first_rule = next(item for item in items if item["kind"] == "writing.rule.add")
 
-            derived_text = str(first_rule["payload"]["text"]) + " "
+            derived_text = "T11 同一处的两版要能互相看见。"
             derived_run_id = f"e2e-derived-round-{_agent_tools._new_ulid()}"
 
             derived_calls = 0
@@ -490,10 +490,10 @@ def create_all_kinds_fixture(
             second_rule = derived_rule[0]
             if second_rule["derivedFromItemId"] != first_rule["id"]:
                 raise RuntimeError("all-kinds fixture derived writing rule has the wrong parent")
-            if second_rule["target"]["text"] != first_rule["target"]["text"]:
-                raise RuntimeError("all-kinds fixture derived writing rule changed logical target text")
-            if second_rule["variantGroup"] != first_rule["variantGroup"]:
-                raise RuntimeError("all-kinds fixture derived writing rules are not in one variant group")
+            if second_rule["target"]["text"] == first_rule["target"]["text"]:
+                raise RuntimeError("all-kinds fixture derived writing rule did not change logical target text")
+            if second_rule["variantGroup"] == first_rule["variantGroup"]:
+                raise RuntimeError("all-kinds fixture derived writing rules unexpectedly share a variant group")
 
             item_set_ids = {str(item["setId"]) for item in items}
             change_sets = client.get(

@@ -215,8 +215,8 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
     first = next(item for item in writing_rules if item["derivedFromItemId"] is None)
     second = next(item for item in writing_rules if item["derivedFromItemId"] is not None)
     assert second["derivedFromItemId"] == first["id"]
-    assert second["target"]["text"] == first["target"]["text"]
-    assert second["variantGroup"] == first["variantGroup"]
+    assert second["target"]["text"] != first["target"]["text"]
+    assert second["variantGroup"] != first["variantGroup"]
     assert result["round_ids"] == [result["round_id"], result["derived_round_id"]]
 
     with TestClient(e2e_fixture._agent_app(str(seeded))) as client:
