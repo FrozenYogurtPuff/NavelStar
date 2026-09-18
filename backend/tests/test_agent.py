@@ -28,7 +28,7 @@ from backend.app import create_app
 from backend.change_set import append_item, get_item, list_items, update_payload, update_status
 from backend.collab import load_history, save_round
 from backend.manuscript_structure import split_beat, split_chapter, utf16_len
-from backend.storage import load_work
+from backend.storage import load_work, save_chapter_summary
 
 from .conftest import run_agui_dispatch
 
@@ -2311,6 +2311,7 @@ async def _capture_dispatch_messages(
     focus: dict[str, str],
     thread_id: str = "focus-thread",
     chosen_direction_id: str | None = None,
+    include_recap: bool | None = None,
 ) -> str:
     observed: dict[str, object] = {}
 
@@ -2321,9 +2322,11 @@ async def _capture_dispatch_messages(
     monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
         "pydantic_ai.models.function", fromlist=["FunctionModel"]
     ).FunctionModel(stream_function=stream_function))
-    forwarded_props = {"contextText": context_text}
+    forwarded_props: dict[str, Any] = {"contextText": context_text}
     if chosen_direction_id is not None:
         forwarded_props["chosenDirectionId"] = chosen_direction_id
+    if include_recap is not None:
+        forwarded_props["includeRecap"] = include_recap
     body = json.dumps({
         "threadId": thread_id, "runId": "focus-run",
         "messages": [{"id": "real-u", "role": "user", "content": "真实提问"}],
@@ -2348,6 +2351,72 @@ async def _capture_dispatch_messages(
     async for _ in response.body_iterator:
         pass
     return repr(observed["messages"])
+
+
+def test_chapter_recap_uses_prior_chapters_in_serial_order_and_budget(seeded: Path) -> None:
+    work = load_work(seeded)
+    chapters = sorted(work["chapters"], key=lambda row: (row["position"], row["id"]))
+    assert len(chapters) >= 3
+    current = chapters[-1]
+    for index, chapter in enumerate(chapters[:-1]):
+        save_chapter_summary(seeded, chapter["id"], chapter["version"], f"摘要{index}" + ("x" * 500))
+
+    recap = agent_module._chapter_recap(work, str(seeded), current["id"])
+    assert recap is not None
+    assert "前情提要" in recap
+    selected = [f"摘要{index}" for index in range(len(chapters) - 1)]
+    positions = [recap.index(value) for value in selected if value in recap]
+    assert positions == sorted(positions)
+    assert selected[-1] in recap
+    assert selected[0] not in recap
+    assert len(recap) <= agent_module.CHAPTER_RECAP_BUDGET + len("前情提要：") + 100
+
+
+def test_chapter_recap_marks_missing_or_stale_without_generating(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    work = load_work(seeded)
+    chapters = sorted(work["chapters"], key=lambda row: (row["position"], row["id"]))
+    current = chapters[-1]
+    chapters[0]["outline"] = "章纲替代不应出现"
+    calls = 0
+
+    def forbidden(**_kwargs: Any) -> str:
+        nonlocal calls
+        calls += 1
+        raise AssertionError("前情提要不应生成摘要")
+
+    save_chapter_summary(seeded, chapters[0]["id"], int(chapters[0]["version"]) - 1, "过期摘要不应出现")
+    monkeypatch.setattr(agent_module, "generate_chapter_summary", forbidden)
+    recap = agent_module._chapter_recap(work, str(seeded), current["id"])
+    assert recap is not None
+    assert "这一章还没有摘要" in recap
+    assert "过期摘要不应出现" not in recap
+    assert "章纲替代不应出现" not in recap
+    assert calls == 0
+
+
+def test_dispatch_recap_requires_true_include_recap_flag(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    last_chapter_id = max(load_work(seeded)["chapters"], key=lambda row: (row["position"], row["id"]))["id"]
+    omitted = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": last_chapter_id},
+    ))
+    assert "前情提要" not in omitted
+    false_flag = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": last_chapter_id}, include_recap=False,
+    ))
+    assert "前情提要" not in false_flag
+    enabled = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": last_chapter_id}, include_recap=True,
+    ))
+    assert "前情提要" in enabled
+
+
+def test_author_work_does_not_expose_chapter_recap(seeded: Path) -> None:
+    with TestClient(create_app()) as client:
+        response = client.get("/work", params={"package": str(seeded)})
+    assert response.status_code == 200
+    assert all("chapter_summary" not in chapter for chapter in response.json()["chapters"])
 
 
 def test_dispatch_instructions_include_forwarded_chosen_direction(

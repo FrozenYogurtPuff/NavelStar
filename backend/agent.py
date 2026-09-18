@@ -62,7 +62,7 @@ from .projection import point_ranks
 from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
 from .settings import reasoning_effort
-from .storage import load_work
+from .storage import load_chapter_summary, load_work
 
 
 @dataclass
@@ -787,6 +787,41 @@ def _current_payload_text(payload: dict[str, Any]) -> str | None:
             return "；".join(parts)[:80]
     return None
 
+# About 1,500 Chinese characters fits roughly seven or eight short chapter summaries
+# while leaving the model room for the current request and its answer.
+CHAPTER_RECAP_BUDGET = 1500
+
+
+def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) -> str | None:
+    """Render model-only recap; stale summaries stay honest and never generate here."""
+    chapters = sorted(
+        work.get("chapters", []), key=lambda row: (int(row.get("position", 0)), str(row.get("id", "")))
+    )
+    current_index = next((index for index, row in enumerate(chapters) if str(row.get("id")) == current_chapter_id), None)
+    if current_index is None or current_index == 0:
+        return None
+
+    selected: list[str] = []
+    used = len("前情提要：")
+    for chapter in reversed(chapters[:current_index]):
+        chapter_id = str(chapter["id"])
+        loaded = load_chapter_summary(package, chapter_id, int(chapter.get("version", 0)))
+        if loaded is None or not loaded[0] or not loaded[1]:
+            text = "这一章还没有摘要"
+        else:
+            text = loaded[0]
+        line = f"{chapter.get('title') or '未命名章节'}：{text}"
+        extra = len(line) + (1 if selected else 0)
+        if selected and used + extra > CHAPTER_RECAP_BUDGET:
+            break
+        selected.append(line)
+        used += extra
+    if not selected:
+        return None
+    selected.reverse()
+    return "前情提要：\n" + "\n".join(selected)
+
+
 def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> str | None:
     items = list_thread_items(package, thread_id, limit=20)
     if not items:
@@ -884,6 +919,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     # boundary, so do not advertise them to the model.
     filtered["tools"] = []
     context_text = _context_text(payload)
+    forwarded_props = payload.get("forwardedProps")
+    include_recap = isinstance(forwarded_props, dict) and forwarded_props.get("includeRecap") is True
     try:
         chosen_direction_id = _chosen_direction_id(payload)
         derived_item_id = validate_derived_from_item(
@@ -915,8 +952,12 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     history = load_history(package, thread_id)
     focus_line = f"当前焦点是{focus.get('kind', '未知类型')}，id 为 {focus.get('id', focus.get('chapterId', '未知'))}。"
     outcome_text = _proposal_outcomes(work, package, thread_id)
+    recap_text = _chapter_recap(
+        work, package, str(focus.get("id", focus.get("chapterId", "")))
+    ) if include_recap else None
     instructions = "\n".join(filter(None, [
         focus_line,
+        recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
         f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
         outcome_text,
