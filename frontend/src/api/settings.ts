@@ -657,6 +657,11 @@ export type CollaborationSettings = {
   collabNewThreadTimeoutMinutes: number;
   /** 跨章且超过超时时间时，直接开新对话（`true`）还是先问一下（`false`）。 */
   collabNewThreadOnCrossChapterTimeout: boolean;
+  /**
+   * live mode 的全局开关（L9）。**跟人走，不跟书走**——它和上面两项同一份设置、
+   * 同一次读写。默认 `true`（prd：作者补定「默认开」）。
+   */
+  liveModeEnabled: boolean;
 };
 
 export type CollaborationSettingsLoad =
@@ -676,10 +681,18 @@ function parseCollaborationSettings(payload: unknown): CollaborationSettings | n
   if (held === null) return null;
   const timeout = held.collabNewThreadTimeoutMinutes;
   const crossChapter = held.collabNewThreadOnCrossChapterTimeout;
-  if (typeof timeout !== "number" || typeof crossChapter !== "boolean") return null;
+  const live = held.liveModeEnabled;
+  if (
+    typeof timeout !== "number" ||
+    typeof crossChapter !== "boolean" ||
+    typeof live !== "boolean"
+  ) {
+    return null;
+  }
   return {
     collabNewThreadTimeoutMinutes: timeout,
     collabNewThreadOnCrossChapterTimeout: crossChapter,
+    liveModeEnabled: live,
   };
 }
 
@@ -696,8 +709,8 @@ export async function fetchCollaborationSettings(): Promise<CollaborationSetting
 }
 
 /**
- * 写这两项。**每一次都把两个键一起发**：后端那个请求体是 `StrictRequest`，少一个就是 422；
- * 而且「只发改过的那个」会让另一项在服务端被当成没给——两个键本来就是一起读一起写的一份。
+ * 写这三项。**每一次都把三个键一起发**：后端那个请求体是 `StrictRequest`，少一个就是 422；
+ * 而且「只发改过的那个」会让另几项在服务端被当成没给——三个键本来就是一起读一起写的一份。
  *
  * 只回「存没存上」。后端回的是 `{saved: true}`、不是设置本身，而新的那一份还得进模块级 store
  * （判定路同步读它），所以由调用方存成之后走一趟 `reloadCollabSettings()`——那一趟既刷新屏幕

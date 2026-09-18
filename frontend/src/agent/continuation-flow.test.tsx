@@ -70,6 +70,8 @@ function stubBackend(backend: Backend = {}): Sent[] {
         return json({
           collabNewThreadTimeoutMinutes: chosen.timeoutMinutes,
           collabNewThreadOnCrossChapterTimeout: chosen.crossChapter,
+          // L9 起这个回包是三格；缺一格就是畸形（`parseCollaborationSettings`）。
+          liveModeEnabled: true,
         });
       }
       if (url.endsWith("/agent/threads")) {

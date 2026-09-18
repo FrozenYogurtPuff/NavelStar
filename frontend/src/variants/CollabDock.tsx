@@ -16,6 +16,7 @@ import { createPortal } from "react-dom";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { useSession } from "../session";
 import { Glyph } from "../ui";
+import { LiveModeSwitch } from "./LiveCapsule";
 
 /**
  * 协作那一格常驻：**只挂一份，换页不卸**；底部协作栏三页只有**一条**，浮在页面最上层（live mode 第一块 LB）。
@@ -306,7 +307,13 @@ export function CollabPaneSlot() {
       notePaneSlot(-1);
     };
   }, [paneHost, scroll, notePaneSlot]);
-  return <div ref={ref} data-collab-slot="pane" className="flex min-h-0 flex-1 flex-col" />;
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {/* live mode 那个全局开关的第二个入口（L9）。和设置页那一处共用同一份设置。 */}
+      <LiveModeSwitch />
+      <div ref={ref} data-collab-slot="pane" className="flex min-h-0 flex-1 flex-col" />
+    </div>
+  );
 }
 
 /**

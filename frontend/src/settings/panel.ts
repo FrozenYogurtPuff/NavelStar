@@ -169,6 +169,12 @@ export const COLLAB_TIMEOUT_LABEL = "超时时间（分钟）";
 
 export const COLLAB_CROSS_CHAPTER_LABEL = "跨章超过超时时间时，直接开新对话（不勾就先问一下）";
 
+/**
+ * live mode 那个开关上的字（L9）。**两处开关共用这一句**：设置页这一栏和协作栏那一处
+ * 各写一份的话，同一个开关在屏幕上会有两个名字。
+ */
+export const LIVE_MODE_LABEL = "AI 提议时，主界面跟着自己跳到那一处（live mode）";
+
 /** 说明摆在作者动手之前，同 `WORKS_ROOT_EXPLANATION` 的位置。 */
 export const COLLAB_EXPLANATION =
   "距上一句超过超时时间、这一句又换了一章时，这句话另起一条对话。";

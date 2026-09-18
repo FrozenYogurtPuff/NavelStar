@@ -37,6 +37,7 @@ import { LeaveBlockedNotice, LeaveSavingOverlay } from "../packages/LeaveNotice"
 import { PackagePanel } from "../packages/PackagePanel";
 import { TRANSFER_TITLE } from "../packages/transfer";
 import { SettingsModal } from "../settings/SettingsModal";
+import { ensureCollabSettings } from "../settings/collabStore";
 import { TxtImportPanel } from "../TxtImportPanel";
 import { TXT_IMPORT_ACTION } from "../txtImport";
 import {
@@ -2589,5 +2590,12 @@ export function VariantA() {
 
 function Workbench() {
   const session = useSession();
+  /*
+    那一份协作设置（含 live mode 那个全局开关）在这里读一次就够——会话那一层只订阅、
+    不自己去读（`useCollabSettingsQuiet` 抬头写了为什么：每挂一次会话多发一条 GET）。
+  */
+  useEffect(() => {
+    ensureCollabSettings();
+  }, []);
   return <div data-workbench="" className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]"><TopBar /><WriteErrorNotice />{session.surface === "write" && <WriteWorkbench />}{session.surface === "plan" && <PlanWorkbench />}{session.surface === "world" && <WorldWorkbench />}</div>;
 }

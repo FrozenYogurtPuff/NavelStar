@@ -141,7 +141,15 @@ export function liveReduce<T>(
   const effects: LiveEffect<T>[] = [];
   switch (event.kind) {
     case "enable":
-      // 重新打开是从头开始：上一次退出时手上那一队提议，作者已经用脚投过票了。
+      /*
+        重新打开是从头开始：上一次退出时手上那一队提议，作者已经用脚投过票了。
+
+        **`liveInit` 这一下今天是等价变异**：`exit` 已经把队列清空了（它回的也是
+        `liveInit`），关着的那段时间里新来的又被下面 `proposed` 开头那一句挡在门外，
+        所以重新打开时手上本来就没有东西可补。换成 `{ ...state, enabled: true }` 全量
+        照样绿（试过）。留着 `liveInit` 是因为它把「从头开始」写成了一句话，而不是靠
+        「反正也没东西」这个巧合——但它**不算已验证**。
+      */
       return { state: state.enabled ? state : liveInit<T>(true), effects };
 
     case "exit":

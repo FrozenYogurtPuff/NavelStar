@@ -129,6 +129,11 @@ import {
 import type { LiveTarget } from "./liveTarget";
 import type { SettingsCategoryId } from "./settings/panel";
 import {
+  currentLiveModeEnabled,
+  setLiveModeEnabled,
+  useCollabSettingsQuiet,
+} from "./settings/collabStore";
+import {
   liveInit,
   liveIsLocked,
   livePosition,
@@ -1479,7 +1484,18 @@ function SessionState({
    * 起手 `enabled: true`：作者补定「live mode 默认开」（prd）。**这一层不持久化**，
    * 退出只管这次打开；跟人走的那个全局开关在设置页和协作栏，是 L9 的事。
    */
-  const [live, setLive] = useState<LiveState<LiveShot>>(() => liveInit<LiveShot>(true));
+  /*
+    起手读那一份全局设置（L9）。**读不回来按 `true` 走**（`currentLiveModeEnabled`）：
+    作者没关过任何东西，屏幕却不再自己跳了，他说不清为什么。
+
+    **这一句是第二道，今天量不出来**：真正让它跟着设置走的是下面那个订阅——把这里写死
+    成 `true`，全量照样绿（试过）。它只在**store 已经热着**的时候才看得出差别（同一次
+    打开里换一本书重挂会话，那一份设置已经读回来了），而测试每条之前都把 store 清了
+    （`resetCollabSettingsStore`）。标为未覆盖，不算已验证。
+  */
+  const [live, setLive] = useState<LiveState<LiveShot>>(() =>
+    liveInit<LiveShot>(currentLiveModeEnabled()),
+  );
   /** 同一 tick 里连着两下（比如换章那一下紧跟着点开另一条）都要落在最新那一份上。 */
   const liveRef = useRef(live);
   /** live 自己选中的那一拍（见 `runLive` 里收摊那一段）。作者自己选的不记在这里。 */
@@ -1712,6 +1728,26 @@ function SessionState({
       runLive({ kind: "proposed", itemId, target: located.shot, now: Date.now() });
     }
   };
+
+  /**
+   * 那一份全局设置换了（作者在两处开关任一处动了手，或者起手那一趟读回来了）——
+   * 跟着它走（L9）。
+   *
+   * **这里只跟，不写回去**：写是两处开关自己的事（`setLiveModeEnabled`）。跟着写就是
+   * 一个环——存下去 → store 变 → 这里再存一次。
+   *
+   * 重新打开时走的是 `enable`，而它 `liveInit(true)` 从头开始（`liveMode.ts`）：**之前
+   * 那一批不补亮**。作者关掉它的那段时间里错过的，他已经用脚投过票了。
+   */
+  const settings = useCollabSettingsQuiet();
+  useEffect(() => {
+    if (settings.state !== "ready") return;
+    const wanted = settings.settings.liveModeEnabled;
+    if (wanted === liveRef.current.enabled) return;
+    runLive(wanted ? { kind: "enable", now: Date.now() } : { kind: "exit", now: Date.now() });
+    // `runLive` 每次渲染都是新的，进依赖表这一段会空转；它读的都是 ref，不会读到旧值。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settings]);
 
   /** 正画着的那一条。下面几处只读它，不各自记一份。 */
   const liveShown = liveShowing(live);
@@ -5491,7 +5527,17 @@ function SessionState({
       liveLocked: liveIsLocked(live),
       liveNav,
       liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
-      liveExit: () => runLive({ kind: "exit", now: Date.now() }),
+      /**
+       * 胶囊上那颗「退出」。**退出 = 关掉那个全局开关**（prd 第 48 行）：刷新、换章、
+       * 下一轮都仍是普通模式，直到作者在两处开关任一处手动打开。
+       *
+       * 所以除了收内存里那一队，还要**落盘**。两件事都做，不是二选一：不落盘就是刷新
+       * 之后又自己亮起来；不收队列就是这一屏还画着。
+       */
+      liveExit: () => {
+        runLive({ kind: "exit", now: Date.now() });
+        void setLiveModeEnabled(false);
+      },
       /**
        * 「让 agent 按新原文重出」拟好的那句话，交到创作页的「协作」那一段去。
        *

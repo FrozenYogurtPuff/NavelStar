@@ -1,7 +1,12 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { CollabPanel } from "./CollabPanel";
-import { COLLAB_CROSS_CHAPTER_LABEL, COLLAB_TIMEOUT_LABEL, COLLAB_TIMEOUT_PROBLEM } from "./panel";
+import {
+  COLLAB_CROSS_CHAPTER_LABEL,
+  COLLAB_TIMEOUT_LABEL,
+  COLLAB_TIMEOUT_PROBLEM,
+  LIVE_MODE_LABEL,
+} from "./panel";
 
 /**
  * 设置里「协作」那一格（⑤：接着哪条对话）。
@@ -39,7 +44,12 @@ function stubBackend(
   return sent;
 }
 
-const READY = { collabNewThreadTimeoutMinutes: 75, collabNewThreadOnCrossChapterTimeout: false };
+const READY = {
+  collabNewThreadTimeoutMinutes: 75,
+  collabNewThreadOnCrossChapterTimeout: false,
+  // L9 起这个回包是三格；缺一格就是畸形（`parseCollaborationSettings`）。
+  liveModeEnabled: true,
+};
 
 const timeoutBox = () => screen.getByLabelText(COLLAB_TIMEOUT_LABEL);
 const crossChapterBox = () => screen.getByLabelText(COLLAB_CROSS_CHAPTER_LABEL);
@@ -54,8 +64,8 @@ describe("设置 · 协作", () => {
     expect(crossChapterBox()).not.toBeChecked();
   });
 
-  it("存下去的是两项一起——不是「只发改过的那个」", async () => {
-    // 后端那个请求体是 StrictRequest，少一个键就是 422；而且两个键本来就是一起读一起写的一份。
+  it("存下去的是三项一起——不是「只发改过的那个」", async () => {
+    // 后端那个请求体是 StrictRequest，少一个键就是 422；而且三个键本来就是一起读一起写的一份。
     const sent = stubBackend({ status: 200, body: READY });
     render(<CollabPanel />);
     await waitFor(() => expect(timeoutBox()).toHaveValue(75));
@@ -68,6 +78,9 @@ describe("设置 · 协作", () => {
     expect(JSON.parse(put?.body ?? "{}")).toEqual({
       collabNewThreadTimeoutMinutes: 12,
       collabNewThreadOnCrossChapterTimeout: false,
+      // L9：live 那一格不进这个面板的草稿，但**要原样带上**，不然存一次超时分钟数
+      // 就把它冲掉了。
+      liveModeEnabled: true,
     });
   });
 
@@ -110,5 +123,58 @@ describe("设置 · 协作", () => {
     // 没有可编辑的东西就不画框：画一个空框等于请作者去改一份不存在的设置。
     expect(screen.queryByLabelText(COLLAB_TIMEOUT_LABEL)).toBeNull();
     expect(saveButton()).toBeDisabled();
+  });
+});
+
+/* ==========================================================================
+ * L9：live mode 那个全局开关
+ * ========================================================================== */
+
+/**
+ * 两处开关（设置页这一格、协作栏那一处）**共用同一份**。这里只渲染设置页这一格；
+ * 「另一处跟着变」由 `live-switch.test.tsx` 把两处一起挂起来问。
+ */
+describe("设置 · live mode 那个开关", () => {
+  const liveBox = () => screen.getByLabelText(LIVE_MODE_LABEL) as HTMLInputElement;
+
+  it("读回来什么，勾就是什么", async () => {
+    stubBackend({ status: 200, body: { ...READY, liveModeEnabled: false } });
+    render(<CollabPanel />);
+    await waitFor(() => expect(timeoutBox()).toHaveValue(75));
+    expect(liveBox().checked).toBe(false);
+  });
+
+  it("勾一下就存一次，**三格一起发**", async () => {
+    const sent = stubBackend({ status: 200, body: { ...READY, liveModeEnabled: false } });
+    render(<CollabPanel />);
+    await waitFor(() => expect(liveBox().checked).toBe(false));
+
+    fireEvent.click(liveBox());
+    await waitFor(() => expect(sent.some((one) => one.method === "PUT")).toBe(true));
+    const put = sent.find((one) => one.method === "PUT");
+    /*
+      **三格一起**：后端那个请求体是 `StrictRequest`，只发改过的那一格就是 422；
+      而且另外两格会在服务端被当成没给。
+    */
+    expect(JSON.parse(put?.body ?? "{}")).toEqual({
+      collabNewThreadTimeoutMinutes: 75,
+      collabNewThreadOnCrossChapterTimeout: false,
+      liveModeEnabled: true,
+    });
+  });
+
+  it("存超时分钟数时把 live 那一格原样带上，不冲掉它", async () => {
+    const sent = stubBackend({ status: 200, body: { ...READY, liveModeEnabled: false } });
+    render(<CollabPanel />);
+    await waitFor(() => expect(timeoutBox()).toHaveValue(75));
+
+    fireEvent.change(timeoutBox(), { target: { value: "12" } });
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(sent.some((one) => one.method === "PUT")).toBe(true));
+    expect(JSON.parse(sent.find((one) => one.method === "PUT")?.body ?? "{}")).toEqual({
+      collabNewThreadTimeoutMinutes: 12,
+      collabNewThreadOnCrossChapterTimeout: false,
+      liveModeEnabled: false,
+    });
   });
 });

@@ -1,3 +1,9 @@
+import {
+  currentLiveModeEnabled,
+  setLiveModeEnabled,
+  useCollabSettings,
+} from "../settings/collabStore";
+import { LIVE_MODE_LABEL } from "../settings/panel";
 import { useSession } from "../session";
 
 /**
@@ -106,5 +112,33 @@ function StepButton({
     >
       {glyph}
     </button>
+  );
+}
+
+/**
+ * 协作栏那一处 live mode 开关（L9，作者：「同一个全局开关，设置页和协作栏各一个入口」）。
+ *
+ * **和设置页那一处不是两份状态**：两边显示的都是那一份模块级 store（`collabStore`），
+ * 改的都是同一个 `setLiveModeEnabled`。所以「一处改了另一处跟着变」不是靠同步，是因为
+ * 本来就只有一份——各存一份的那种写法，改一处另一处不动，而两边都不报错。
+ *
+ * 和上面那颗「退出 live mode」不是一件事：那一颗关的是**这一轮**手上这一条加这个开关
+ * （退出 = 关掉全局开关，prd 第 48 行），这一个是随时开回来的地方。
+ */
+export function LiveModeSwitch() {
+  const snapshot = useCollabSettings();
+  const on = currentLiveModeEnabled();
+  return (
+    <label className="flex shrink-0 items-center gap-2 border-b border-[#eee7de] px-3 py-2 text-[12px] leading-5 text-[#6b6157]">
+      <input
+        type="checkbox"
+        checked={on}
+        disabled={snapshot.state === "loading"}
+        onChange={(event) => void setLiveModeEnabled(event.target.checked)}
+        aria-label={LIVE_MODE_LABEL}
+        className="shrink-0"
+      />
+      <span className="min-w-0 flex-1">{LIVE_MODE_LABEL}</span>
+    </label>
   );
 }
