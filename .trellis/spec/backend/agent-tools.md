@@ -77,7 +77,7 @@
 ### 证据
 
 - 实现：`backend/agent.py:861-943`；尤其 `with derived_from_item(...)` 包住 dispatch，以及 `backend/agent.py:929-942` 的 `scoped_body`。
-- 流式血缘测试：`backend/tests/test_agent.py:test_dispatch_propagates_derived_from_item_to_streamed_tool_call`（若测试名在当前分支变化，以 `body_iterator` 与 `derivedFromItemId` 断言为准）。
+- 流式血缘测试：`backend/tests/test_agent.py:test_dispatch_derived_from_marks_every_new_item_and_all_reads`（以 `body_iterator` 消费后所有新条目的 `derivedFromItemId` 断言为准）。
 - 数据落点：`backend/change_set.py:323-329` 从 contextvar 写入 `derived_from_item_id`。
 
 ## 轮次持久化：正常收尾和断线只能存一次
@@ -93,7 +93,7 @@
 ### 证据
 
 - 实现：`backend/agent.py:846-943`，`persist_round`/`round_saved`/`on_complete`/`scoped_body`。
-- 断线仍保存：`backend/tests/test_agent.py:test_cancelled_stream_persists_tool_call_round`。
+- 断线仍保存：`backend/tests/test_agent.py:test_cancelled_stream_persists_round_with_already_created_proposal`。
 - 无提议的断线不保存空轮：`backend/tests/test_agent.py:test_cancelled_stream_without_proposal_does_not_persist_empty_round`。
 - 正常完成只保存一次：`backend/tests/test_agent.py:test_completed_stream_persists_one_round_only`。
 
@@ -129,6 +129,110 @@
 - 统计样本与时间：`.trellis/tasks/09-18-ai-tools-rework/research/t7-tool-inventory.md` 的统计口径段；其中记录了 `./data/巡夜录.navelstar/collab.sqlite3`、`tool_call`、`2026-09-18 21:52:28 +0800` 与 SHA-256。
 - 只读数据库边界：`backend/collab.py` 的连接/初始化实现（不要用于活书观测）。
 
+## 工具族边界：主动作合并，拆 / 合另立入口
+
+### 我应该问什么
+
+这次改工具时，是在已有工具族里加一个 `action`，还是又造了一个平行工具？拆分 / 合并为什么没有继续塞进主工具？
+
+### 约定
+
+作者确认过的模型侧形态是：同一对象族的常规动作由一个工具按 `action` 分派；拆分 / 合并单独成一个结构工具。拆 / 合要验证唯一原文锚点、相邻关系和保留哪一项；若并入主工具，签名会充满“只有某个 action 才能填”的互斥参数。当前签名唯一真相是 `contracts/agent-tools.json`，本页不复制参数表。
+
+这条边界只约束模型工具层。底层纯实现 helper 可以按职责拆分，但不得再留下一个未注册、仍可被测试直接调用的旧 author-facing wrapper。
+
+### 判据在哪；拆了会红在哪
+
+- 注册闭集与旧名消失：`backend/tests/test_agent.py:test_t7_r2_registers_merged_tools_and_removes_old_names`。
+- 每个注册名必须记录同一个工具名：`backend/tests/test_agent.py:test_every_registered_tool_name_matches_the_name_it_records`。
+- 模型 schema 与合同参数一致：`backend/tests/test_agent.py:test_agent_tool_parameter_contract_comes_from_model_schema`。
+- 把旧工具重新注册、让注册名和 `AgentDeps.call` 记录名分叉，或让合同参数漂移，会分别红在上述三条判据。
+
+## 三层稳定边界：工具名可合并，kind 与正文 target 不跟着改
+
+### 我应该问什么
+
+这次是在改模型怎么调用，还是在改采纳 / 撤回 / live 所消费的数据合同？
+
+### 约定
+
+工具合并只发生在模型侧；change item 的 `kind` 一个都没有改。采纳、撤回和 live 按 `kind` 分派，不依赖模型工具名。正文工具也只改了输入参数，落库 target 仍使用原字段，如 `after_paragraph`、`replace_from`、`replace_to`、`delete_from`、`delete_to`、`head`。`frontend/src/changeList.ts` 与 `frontend/src/liveTarget.ts` 直接消费这些字段；若要改 target，必须把它当跨层合同变更并同步前端。
+
+### 判据在哪；拆了会红在哪
+
+- 合并工具仍产出原 kind：`backend/tests/test_e2e_fixture.py:test_t7_merged_tools_keep_their_registered_change_kinds`；全 29 类闭集由 `test_all_kinds_call_script_covers_all_29_change_list_kinds` 钉住。
+- 正文 action 到旧 target 字段的映射：`backend/tests/test_agent.py:test_t7_text_change_action_preserves_legacy_target_fields`。
+- 把 action 名写进 kind、把正文 `from_paragraph` 直接存成同名 target，或删掉旧 target 字段，会在这些判据红，而不是等前端渲染时才发现。
+
+## 判据规矩一：测试必须打注册真路
+
+### 我应该问什么
+
+这条测试调用的是 `target.tool(...)` 真正注册的函数，还是一个名字相近但模型永远走不到的 wrapper / helper？
+
+### 约定
+
+同名双份不许留。行为测试必须经过注册入口；底层 helper 测试只能证明 helper 自身，不能代替模型真路。`read_chapter` 与第一批 `propose_*` 都曾因旧 wrapper 留在代码里，让有分量的测试全挂在死路上。
+
+### 判据在哪；拆了会红在哪
+
+- 注册名与实际记录名：`backend/tests/test_agent.py:test_every_registered_tool_name_matches_the_name_it_records`。
+- 合并入口分支守卫：`backend/tests/test_agent.py:test_t7_merged_tools_reject_unknown_actions`、`test_t7_chapter_and_beat_merged_actions_keep_distinct_kinds`。
+- 若把合并入口某分支接错，真路测试会红；若测试改回直接调用已删除的旧 wrapper，collection 会因符号不存在而红，不能靠生产兼容别名救绿。
+
+## 判据规矩二：缺字段必须连可区分的 message 一起断
+
+### 我应该问什么
+
+这条失败能分辨“参数根本没给”和“参数给了，但 id 指向不存在的对象”吗？
+
+### 约定
+
+不能只断 `invalid_target` 或“不入清单”。缺 id / 缺必填字段与不存在对象常得到相同错误类别；判据必须同时断能区分原因的 message 片段。这样删掉上游 guard、让空 id 落到下游查询时，测试才会从“必须提供 id”变成“找不到对象”并可靠变红。
+
+### 判据在哪；拆了会红在哪
+
+- 第一批三族：`backend/tests/test_agent.py:test_t7_r1_missing_id_messages_are_distinguishable`。
+- 章 / 节拍主工具：`backend/tests/test_agent.py:test_t7_r3_missing_id_messages_are_distinguishable`。
+- 拆 / 合必填字段：`backend/tests/test_agent.py:test_t7_r3_structure_required_messages`。
+- 未知 action 的分族 message：`backend/tests/test_agent.py:test_t7_merged_tools_reject_unknown_actions`。
+- 把缺 id guard 改成空字符串继续执行，会在对应参数化 case 的 message 断言红；只断错误类别则可能恒绿。
+
+## 判据规矩三：合并新长出的分派层必须单独守
+
+### 我应该问什么
+
+**这次合并新长出了哪层逻辑？那层的判据在哪？**
+
+### 约定
+
+迁移旧工具测试只能证明旧能力没有丢，不能证明新组合 / 分派层正确。每个新增分派层都要有自己的正向闭集、负向白名单和默认值判据。`read_card` 的 `include` 是典型：旧 reader 测试条数完全保留时，摘掉 `versions` 分支或白名单校验仍曾出现 332 条一条不红。
+
+### 判据在哪；拆了会红在哪
+
+- 四种 section 各自返回、未请求 section 不串入：`backend/tests/test_agent.py:test_t7_read_card_returns_exactly_the_requested_section`。
+- 非法 include 与可区分 message：`test_t7_read_card_rejects_unknown_include_with_message`。
+- 缺省 include 等于 current：`test_t7_read_card_default_include_is_current_only`。
+- appearances 的“卡存在但正文无命中”与“卡不存在”保持不同回包：`test_t7_read_card_appearances_distinguishes_no_hits_from_missing_card`。
+- 摘掉 `versions` 分支会红在 `test_t7_read_card_returns_exactly_the_requested_section[versions]`；拆掉白名单会红在 `test_t7_read_card_rejects_unknown_include_with_message`。
+
+## 全族参数口径：id、首位语义与显式时刻
+
+### 我应该问什么
+
+模型是否在用名字代替 id、把空 `after_id` 猜成末尾，或省略时刻让后端按“当前”猜？
+
+### 约定
+
+全工具族只认 id，不用名字定位写目标；`after_id=None` 固定表示放在最前；涉及故事时刻的模型参数必须显式传入，不从“当前”语境猜。机器可确定的默认只允许在合同明确声明的地方存在，例如 `read_card.include` 缺省为 `current`，不能扩散成时刻默认。
+
+### 判据在哪；拆了会红在哪
+
+- id 而非端点 / 名称：`backend/tests/test_agent.py:test_t7_relation_remove_requires_relation_id_not_endpoints`，以及三批 missing-id message 参数化判据。
+- `after_id=None` 与时刻移动保留 parent/首位语义：`backend/tests/test_agent.py:test_t7_material_edit_keeps_unset_fields_and_time_move_keeps_parent_and_first_position`。
+- 旧 reader 的省略时刻仅用于兼容测试，且必须记录解析后的当前时刻：`backend/tests/test_agent.py:test_read_appearances_omitted_at_uses_and_records_current_time`；新模型签名是否必填以 `contracts/agent-tools.json` 和 `test_agent_tool_parameter_contract_comes_from_model_schema` 为准。
+- 把空 `after_id` 当末尾、允许 relation remove 只给端点、或让模型 schema 漏掉必填时刻，会分别在上述行为/合同判据红。
+
 ## 新增工具：后端注册、中文名和摘要句必须一起落地
 
 ### 我应该问什么
@@ -147,13 +251,19 @@
 
 ### 证据
 
-- 后端合同闭集：`backend/tests/test_agent.py:test_agent_tools_contract_names_and_params_match_registration`。
+- 后端合同闭集：`backend/tests/test_agent.py:test_agent_tool_parameter_contract_comes_from_model_schema`。
 - 中文名守卫：`frontend/src/agent/toolNames.test.ts` 的“合同里的每一个工具都查得到中文名”。
 - 摘要守卫：`frontend/src/agent/toolSummary.test.ts` 的“乙 · 合同里的每个工具，要么出得来句子，要么在「故意不出句子」名单上”。
 - 豁免绊线：同文件的“绊线 · 「故意不出句子」名单空着”。新增豁免不能只删这条测试。
 
 ## 修改前检查表
 
+- 先问“这次合并新长出了哪层逻辑？那层的判据在哪？”。
+- 工具族常规动作走一个注册入口 + `action`；拆 / 合保持独立结构入口。
+- 合并只改模型侧工具名 / 参数，不改 change kind；正文 target 字段变更必须同步前端。
+- 行为测试打注册真路，不为已删除工具保留未注册 wrapper。
+- 缺 id / 缺必填字段同时断可区分 message。
+- 全族只认 id；`after_id=None` 表示放最前；故事时刻由模型显式传入。
 - 新增、改名或删除工具时，同步后端合同、前端中文名和前端摘要句。
 - 段号、范围、`head` 在提交时核对；拒绝越界和陈旧地址，不截断。
 - 不把搜索 `_paragraphs` 与定位 `_addressable_paragraphs` 混成一个 helper。
