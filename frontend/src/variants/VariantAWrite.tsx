@@ -4722,6 +4722,15 @@ export function WriteSurface() {
     selectedBeat === null
       ? "#b87819"
       : selectedBeat.color;
+  /*
+    `active` 决定正文上那一拍要不要摆出可拖的把手和浮标，也就是「节拍模式」在正文那
+    一半。**它跟着 `beatModeActive` 让位**，理由同下面那一段：节拍那几类的落点会选中
+    那一拍，不让位的话，作者一点开就得到一屏可拖的把手——而他此刻看的是一份还没采纳
+    的提议，拖了也写不出去（会话那一层的闸拦着），只剩一个能动却没有用的东西。
+
+    `beatModeActive` 要用到 `selectedBeat`，它在下面才算得出来，所以这里直接问同一个
+    判据 `session.liveLocked`——不是第二份说法，是同一句话在两处各自最早能问到的地方。
+  */
   const beatBands: readonly ManuscriptBeatBand[] = chapter.beats.map(
     (beat, index) => ({
       id: beat.id,
@@ -4729,7 +4738,7 @@ export function WriteSurface() {
       range: beat.range,
       colorIndex: index,
       color: beat.color,
-      active: beat.id === session.beatId,
+      active: beat.id === session.beatId && !session.liveLocked,
     }),
   );
   const previewing = preview !== null && preview.chapterId === chapter.id;
@@ -5058,7 +5067,7 @@ export function WriteSurface() {
               <strong className="font-medium text-[#69543a]">这是提议改完之后的样子</strong>
               <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方。</span>
             </div>
-          ) : selectedBeat !== null ? (
+          ) : beatModeActive && selectedBeat !== null ? (
             <div className={STATUS_ROW}>
               <span
                 className="h-2 w-2 rounded-full"

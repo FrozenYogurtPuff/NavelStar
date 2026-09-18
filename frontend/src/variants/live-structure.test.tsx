@@ -487,6 +487,24 @@ describe("节拍行上的影子", () => {
     expect(session().beatId).toBe("b4");
   });
 
+  it("选中那一拍之后正文那一半也让位：不摆可拖的把手、不摆「正在调整节拍」", () => {
+    openAtC3();
+    pick(
+      item({
+        id: "brg2",
+        kind: "beat.range",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5", rangeStart: 96, rangeEnd: 220 },
+        base: { chapterId: "c3", rangeStart: 28, rangeEnd: 96 },
+      }),
+    );
+
+    // 那一拍是选中的（落点选的），但正文那一半的节拍模式没有跟着开——作者此刻看的是
+    // 一份还没采纳的提议，拖了也写不出去，摆一屏可拖的把手只是个能动却没用的东西。
+    expect(session().beatId).toBe("b5");
+    expect(screen.queryByText(/正在调整节拍/)).toBeNull();
+  });
+
   it("选中那一拍之后节拍模式让位，树没被淡掉——不然影子等于没画", () => {
     openAtC3();
     pick(

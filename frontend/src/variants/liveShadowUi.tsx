@@ -132,13 +132,21 @@ export function LiveGhostRow({ ghost, indent }: { ghost: LiveGhost; indent: stri
   return (
     <div
       data-live-ghost={ghost.title}
-      className={`mb-1 flex items-center gap-2 rounded-lg border border-dashed border-[#a8cdb4] bg-[#dff0e2] py-1 text-[13px] text-[#2f6b41] ${indent}`}
+      className={`mb-1 rounded-lg border border-dashed border-[#a8cdb4] bg-[#dff0e2] py-1 text-[13px] text-[#2f6b41] ${indent}`}
     >
-      <span className="min-w-0 flex-1 truncate">{ghost.title}</span>
-      {ghost.note !== "" && <span className="shrink-0 text-[12px] opacity-70">{ghost.note}</span>}
-      <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px]">
-        {ghost.moved ? "挪到这里" : "提议新增"}
-      </span>
+      {/*
+        **名字和那半截小字各占一行**，不是挤在同一行。1440 的截图上量过：章树只有
+        232px，一行里塞「名字 + （254 字）· 2 个节拍 + 提议新增」，名字被 truncate 削成
+        了「T.」——绿影上唯一要紧的那一样反而没了。真实的章行本来也是两行（名字 + 章纲
+        预览），跟着它摆。
+      */}
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate">{ghost.title}</span>
+        <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px]">
+          {ghost.moved ? "挪到这里" : "提议新增"}
+        </span>
+      </div>
+      {ghost.note !== "" && <div className="truncate text-[12px] opacity-70">{ghost.note}</div>}
     </div>
   );
 }
