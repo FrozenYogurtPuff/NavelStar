@@ -59,8 +59,7 @@ export type ContextSectionId =
   */
   | "passage"
   | "beats"
-  | "cast"
-  | "voice";
+  | "cast";
 
 /**
  * The six sections, in send order. Section order is not configurable.
@@ -83,8 +82,6 @@ export const contextSections: { id: ContextSectionId; title: string }[] = [
   // 在场与称谓挨着设定：都在说人。
   { id: "cast", title: "此刻在场与称谓" },
   { id: "material", title: "关联资料" },
-  // 文风样例排最后：四块里最占字数、也最不是非有不可的一块（默认不勾）。
-  { id: "voice", title: "文风样例" },
 ];
 
 /**
@@ -148,7 +145,7 @@ export type EntryDetail =
    * 一模一样——分支越多，「哪一块印错了」越难看出来。各块自己的形状（节拍一行一拍、
    * 称谓一行一条）在 `writingBrief.ts` 里就拼好了。
    */
-  | { kind: "brief"; briefId: "passage" | "beats" | "cast" | "voice"; text: string };
+  | { kind: "brief"; briefId: "passage" | "beats" | "cast"; text: string };
 
 export type ContextEntry = {
   /** Stable across rebuilds. Sparse overrides hang on this. */
@@ -1008,14 +1005,18 @@ const sendHeading: Record<ContextSectionId, string> = {
   text: "【正文】",
   setting: "【设定与关系】",
   material: "【资料】",
-  // 简报那四块。每一句抬头都把「这是什么、该怎么用」说死一次——尤其是文风样例：
-  // 不说清的话，模型很容易把样例里的情节当成已经发生的事写进去。
+  /*
+    简报那几块。每一句抬头都把「这是什么、该怎么用」说死一次。
+
+    ~~文风样例那一句尤其要紧：不说清的话，模型容易把样例里的情节当成已经发生的事写进去。~~
+    **2026-09-19 作者把文风样例整块取消了**（「文风样例 取消掉吧」）——连同它的抬头一起。
+    `find_style_examples` 那个工具**没有动**：那是 AI 自己要用时调的，T7 的表里专门留着它。
+  */
   passage: "【光标前后的原文 —— 按段给，接着往下写时要接得上】",
   beats: "【这一章的节拍进度 —— 写没写、写了多少】",
   // 名单与称谓在这里，各人的描述在【设定与关系】那一段（按此刻那一版发）——分开是为了
   // 不架空作者的取舍，理由写在 `writingBrief.ts` 的 `castSection` 上。
   cast: "【此刻在场的人 —— 按此刻这一刻算；称谓照这里的写法，别自己改口】",
-  voice: "【文风样例 —— 作者自己写过的段落，学它的笔调，不要抄它的情节】",
 };
 
 const notYetHeading =

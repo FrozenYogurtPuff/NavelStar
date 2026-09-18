@@ -37,9 +37,6 @@ import type { Beat, Chapter, Concept, Work } from "./types";
 /** 光标前后各带几段。 */
 export const PASSAGE_RADIUS = 2;
 
-/** 文风样例带几段。 */
-export const VOICE_SAMPLES = 2;
-
 /**
  * 「同类场面」怎么挑——**离落点最近的两段已写正文**（CONTROL 让我定一个口径并说明）。
  *
@@ -66,16 +63,14 @@ export const BRIEF_ORDER: { id: BriefSectionId; after: string }[] = [
   { id: "passage", after: "selection" },
   { id: "beats", after: "plan" },
   { id: "cast", after: "setting" },
-  { id: "voice", after: "material" },
 ];
 
-export type BriefSectionId = "passage" | "beats" | "cast" | "voice";
+export type BriefSectionId = "passage" | "beats" | "cast";
 
 const TITLES: Record<BriefSectionId, string> = {
   passage: "光标前后原文",
   beats: "节拍进度",
   cast: "此刻在场与称谓",
-  voice: "文风样例",
 };
 
 /** 每一块默认勾不勾。 */
@@ -84,7 +79,6 @@ const DEFAULT_ON: Record<BriefSectionId, boolean> = {
   beats: true,
   cast: true,
   // 两整段正文，是四块里唯一按「段」计费的一块。见文件头那张表。
-  voice: false,
 };
 
 /**
@@ -106,7 +100,6 @@ export function buildWritingBrief(
     passageSection(chapter, caret, budget),
     beatsSection(chapter),
     castSection(work, nowId),
-    voiceSection(work, chapter, caret, budget),
   ];
 }
 
@@ -346,75 +339,6 @@ function addressLines(work: Work, card: Concept): string[] {
   });
 }
 
-/**
- * ④文风样例——离落点最近的两段已写正文（口径与理由见 `BriefOptions` 上面那一段）。
- *
- * **默认不勾**：它是四块里唯一按整段计费的一块。
- *
- * 「已写」认的是节拍的 `range`，取那一段区间里的正文；当前章不够两段就往前一章的结尾
- * 找。挑不出来就空着——宁可这一块不出现，也不拿一段跟笔调无关的字充数。
- */
-function voiceSection(
-  work: Work,
-  chapter: Chapter | undefined,
-  caret: number,
-  budget: number,
-): ContextSection {
-  if (!chapter) return emptySection("voice");
-
-  const mine = [...chapter.beats]
-    .filter((beat) => beat.range !== null && beat.range.end <= caret)
-    .sort((a, b) => (b.range?.end ?? 0) - (a.range?.end ?? 0))
-    .map((beat) => ({
-      chapter,
-      beat,
-      text: chapter.text.slice(beat.range?.start ?? 0, beat.range?.end ?? 0).trim(),
-    }));
-
-  /*
-    **一直往前找，直到凑够两段**（不是只看前一章）。前一章可能只写了一拍——那时候只给
-    一段，等于这一块说话说了一半；而「两段」是这一块的定义（`VOICE_SAMPLES`）。
-  */
-  const fromEarlier = earlierChapters(work, chapter).flatMap((item) =>
-    [...item.beats]
-      .filter((beat) => beat.range !== null)
-      .sort((a, b) => (b.range?.end ?? 0) - (a.range?.end ?? 0))
-      .map((beat) => ({
-        chapter: item,
-        beat,
-        text: item.text.slice(beat.range?.start ?? 0, beat.range?.end ?? 0).trim(),
-      })),
-  );
-
-  const picked = [...mine, ...fromEarlier]
-    .filter((one) => one.text !== "")
-    .slice(0, VOICE_SAMPLES);
-  if (picked.length === 0) return emptySection("voice");
-
-  let spent = 0;
-  const entries = picked.map((one) => {
-    const words = [...one.text].length;
-    const fits = spent + words <= budget;
-    if (fits) spent += words;
-    return entryOf("voice", `${one.chapter.id}:${one.beat.id}`, {
-      title: `${one.chapter.title} · ${one.beat.title}`,
-      sendTitle: `${one.chapter.title} · ${one.beat.title}`,
-      badge: `${words} 字`,
-      reason: "离这里最近的已写正文",
-      text: one.text,
-      // 默认不勾；超预算的那几段**连勾都不预勾**，理由同上。
-      included: DEFAULT_ON.voice && fits,
-    });
-  });
-
-  return {
-    id: "voice",
-    title: TITLES.voice,
-    hint: `${entries.length} 段`,
-    more: 0,
-    entries,
-  };
-}
 
 /** 书里排在这一章前面、写过字的那几章，**从近到远**。 */
 function earlierChapters(work: Work, chapter: Chapter): Chapter[] {

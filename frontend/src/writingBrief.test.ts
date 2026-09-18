@@ -259,59 +259,32 @@ describe("写作简报 · 此刻在场与称谓", () => {
   });
 });
 
-describe("写作简报 · 文风样例", () => {
-  it("挑的是离落点最近的两段已写正文", () => {
-    // 光标放在第三拍里，最近的两段就是它前面那两拍（从近到远）。
-    const caret = chapter3.text.indexOf("南市");
-    const voice = brief(sample, C3, "t3", caret > 0 ? caret : 120).voice;
-    expect(voice.entries.map((entry) => entry.title)).toEqual([
-      "青绫纸 · 未拆的信",
-      "青绫纸 · 雨停",
-    ]);
-  });
-
-  it("当前章不够两段就一直往前找，直到凑够两段", () => {
-    /*
-      光标放在这一章开头：前面一拍都没有，两段都得往前借。**前一章只写了一拍**（样例书
-      里 c2 就是），所以只看前一章的话这里只有一段——这一条钉的就是「一直往前找」。
-    */
-    const voice = brief(sample, C3, "t3", 0).voice;
-    expect(voice.entries).toHaveLength(2);
-    expect(voice.entries.every((entry) => entry.title.startsWith("青绫纸 · "))).toBe(false);
-  });
-
-  it("**默认不勾**——四块里唯一按整段计费的一块", () => {
-    const voice = brief(sample, C3, "t3", 0).voice;
-    expect(voice.entries.every((entry) => entry.included)).toBe(false);
-    // 不勾就不进送出去的那一段。
-    expect(sent(voice)).toBe("");
-  });
-
-  it("勾上就进，抬头说清「学笔调，别抄情节」", () => {
-    const voice = brief(sample, C3, "t3", 0).voice;
-    const on: ContextSection = {
-      ...voice,
-      entries: voice.entries.map((entry) => ({ ...entry, included: true })),
-    };
-    const text = sent(on);
-    expect(text).toContain("【文风样例");
-    expect(text).toContain("不要抄它的情节");
-  });
-});
-
 describe("写作简报 · 空包与没有章的时候", () => {
-  it("找不到当前章：跟着章走的那三块都空着", () => {
+  it("找不到当前章：跟着章走的那两块都空着", () => {
     /*
       **「此刻在场」不跟着章走**，它只问此刻——所以那一块照旧有内容，这是对的：作者
-      还没建章的时候，「书里此刻有谁」这件事仍然成立。三块空着，那一块照常。
+      还没建章的时候，「书里此刻有谁」这件事仍然成立。两块空着，那一块照常。
+
+      ~~三块~~：文风样例 2026-09-19 整块取消了（作者：「文风样例 取消掉吧」）。
     */
-    const [passage, beats, cast, voice] = buildWritingBrief(
+    const [passage, beats, cast] = buildWritingBrief(
       sample,
       { chapterId: "没有这一章", beatId: null },
       "t3",
     );
-    expect([passage, beats, voice].map((section) => section.entries.length)).toEqual([0, 0, 0]);
-    [passage, beats, voice].forEach((section) => expect(sent(section)).toBe(""));
+    expect([passage, beats].map((section) => section.entries.length)).toEqual([0, 0]);
+    [passage, beats].forEach((section) => expect(sent(section)).toBe(""));
     expect(cast.entries.length).toBeGreaterThan(0);
+  });
+
+  it("简报只剩三块 —— 文风样例整块没了，不是空着", () => {
+    /*
+      变异点：把 `voiceSection` 加回 `buildWritingBrief`——这一条红。
+
+      断「只有三块」而不是「第四块是空的」：空着的块在面板上照样占一格抬头，而作者要的是
+      它整个不见。下面那一条另问「送出去的文字里也没有它」。
+    */
+    const built = buildWritingBrief(sample, { chapterId: "c3", beatId: null }, "t3");
+    expect(built.map((section) => section.id)).toEqual(["passage", "beats", "cast"]);
   });
 });

@@ -60,7 +60,8 @@ function blockOf(sent: string, heading: string): string {
 }
 
 /** 写作简报那四块的 id（`writingBrief.ts` 造的那几段）。 */
-const BRIEF_SECTION_IDS: readonly string[] = ["passage", "beats", "cast", "voice"];
+/** 写作简报那几块。~~四块~~ **三块**：文风样例 2026-09-19 作者整块取消了。 */
+const BRIEF_SECTION_IDS: readonly string[] = ["passage", "beats", "cast"];
 
 describe("buildContextList · 六个区", () => {
   it("gives the six sections in the order they are sent", () => {
@@ -133,12 +134,12 @@ describe("buildContextList · 六个区", () => {
     ).toBe(false);
   });
 
-  it("写作简报那四块不由这个函数造——黄金合同钉的是这六区", () => {
+  it("写作简报那三块不由这个函数造——黄金合同钉的是这六区", () => {
     /*
-      `contracts/context-list-golden.json` 用 `toEqual` 整份钉着这个函数的返回值。四块
+      `contracts/context-list-golden.json` 用 `toEqual` 整份钉着这个函数的返回值。那几块
       要是哪天被顺手挪进来，那 12 条会一起红，而这一条先说清楚是怎么回事。
 
-      反过来也钉一句：那张表里**确实有**这四块（它是送出顺序表，四块得在里面排队），
+      反过来也钉一句：那张表里**确实有**这几块（它是送出顺序表，它们得在里面排队），
       所以「表里有、这个函数不造」两件事都要成立。
     */
     const list = buildContextList(work, { at: AT_C8 }, "t5");

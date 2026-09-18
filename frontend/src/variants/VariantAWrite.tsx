@@ -4176,15 +4176,47 @@ function ContextRow({
                   {entry.badge}
                 </span>
               ) : (
+                /*
+                  ~~时间那一格本来是一颗带点线下划线的按钮，点了跳转。~~ **2026-09-19 作者改了**
+                  （「时间节点本身去掉超链接……在时间旁边有一个编辑笔 icon 一个右上箭头跳转
+                  icon」）：这一格回到**纯文字**，两件事各给一颗只有图标的小钮摆在它旁边。
+
+                  为什么这样更清楚：一格字同时兼着「这是哪一刻」和「点我跳过去」，作者得先猜
+                  它点不点得动；拆开之后字就是字，能点的长得像按钮。
+                */
+                <span
+                  className="shrink-0 px-1 text-[12px] text-[#a0958a]"
+                  aria-label={`${entry.title} · ${entry.badge}`}
+                >
+                  {entry.badge}
+                </span>
+              ))}
+            {card !== null && (
+              /*
+                时间旁边那两颗。**只有图标、没有字**——底下那一排里已经有一颗带字的
+                「✎ 添加说明文本」，两颗靠位置和可及名字分开（判据认的就是 `aria-label`）。
+              */
+              <span className="flex shrink-0 items-center gap-0.5">
+                <button
+                  type="button"
+                  onClick={pickMoments}
+                  aria-label={`为 ${entry.title} 选取时间节点`}
+                  title="选取时间节点"
+                  className="grid h-5 w-5 place-items-center rounded text-[12px] text-[#9a8d81] transition hover:bg-[#f5f1eb] hover:text-[#5c554e]"
+                >
+                  <Glyph name="write" />
+                </button>
                 <button
                   type="button"
                   onClick={jumpToCard}
-                  aria-label={`${entry.title} · ${entry.badge}`}
-                  className="shrink-0 rounded px-1 text-[12px] text-[#8b5716] underline decoration-dotted hover:bg-[#f6ead6]"
+                  aria-label={`跳到 ${entry.title}`}
+                  title="跳到这张卡"
+                  className="grid h-5 w-5 place-items-center rounded text-[12px] text-[#8b5716] transition hover:bg-[#f6ead6]"
                 >
-                  {entry.badge}
+                  <Glyph name="arrow" />
                 </button>
-              ))}
+              </span>
+            )}
             {placeLabel !== "" && (
               <span className="shrink-0 text-[12px] text-[#a0958a]">
                 {placeLabel}
@@ -4265,15 +4297,10 @@ function ContextRow({
                 <Glyph name="write" />
                 {noteAction(entry)}
               </TinyButton>
-              {card !== null && (
-                <TinyButton
-                  onClick={pickMoments}
-                  aria-label={`为 ${entry.title} 选取时间节点`}
-                  className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
-                >
-                  选取时间节点
-                </TinyButton>
-              )}
+              {/*
+                ~~「选取时间节点」那颗文字按钮本来在这一排。~~ **2026-09-19 挪到时间那一格
+                旁边**，变成只有图标的 ✎（作者原话见上面 badge 那一段）。这一排从此不再有它。
+              */}
               {reVersioned && !entry.pinned && (
                 <TinyButton
                   onClick={() => session.clearContextMoments(entry.id)}

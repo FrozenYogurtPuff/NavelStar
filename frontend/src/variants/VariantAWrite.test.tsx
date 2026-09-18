@@ -1197,10 +1197,23 @@ const row = (title: string) => {
   }
   return outside[0];
 };
+/**
+ * 时间那一格上印的字。
+ *
+ * **2026-09-19 起它是纯文字，不是按钮**（作者：「时间节点本身去掉超链接」）——所以按
+ * `aria-label` 找那个 `<span>`，不再按 role=button 找。跳转由旁边那颗 ↗ 管
+ * （`jumpButton`），选版本由 ✎ 管（`pickButton`）。
+ */
 const badgeOf = (title: string) =>
-  within(row(title))
-    .getByRole("button", { name: new RegExp(`^${title} · ◷`) })
-    .textContent;
+  within(row(title)).getByLabelText(new RegExp(`^${title} · ◷`)).textContent;
+
+/** 时间旁边那颗 ↗（跳到这张卡）。 */
+const jumpButton = (title: string) =>
+  within(row(title)).getByRole("button", { name: `跳到 ${title}` });
+
+/** 时间旁边那颗 ✎（选取时间节点）。 */
+const pickButton = (title: string) =>
+  within(row(title)).getByRole("button", { name: `为 ${title} 选取时间节点` });
 
 /**
  * The chapter list on the left is the only way the caret changes chapters.
@@ -1496,8 +1509,8 @@ describe("上下文清单 · 十区", () => {
     // 对不对**，和它有没有内容无关。
     /*
       ~~六区~~ **十区**（T5）：写作简报那四块插了进来，各自挨着它要补的那一段——光标前后
-      原文挨着「当前选区」，节拍进度挨着「计划」，此刻在场挨着「设定与关系」，文风样例
-      排在最后（最占字数、默认不勾）。次序就是**送出顺序**（`contextSections`），屏幕上
+      原文挨着「当前选区」，节拍进度挨着「计划」，此刻在场挨着「设定与关系」。~~文风样例
+      排在最后（最占字数、默认不勾）~~——2026-09-19 作者整块取消了。次序就是**送出顺序**（`contextSections`），屏幕上
       这一排和请求体里那几段必须是同一个次序。
     */
     /*
@@ -1514,7 +1527,6 @@ describe("上下文清单 · 十区", () => {
       "关联设定与关系",
       "此刻在场与称谓",
       "关联资料",
-      "文风样例",
     ]);
   });
 
@@ -1570,7 +1582,7 @@ describe("上下文清单 · 十区", () => {
  * 四块在清单上摆出来了，勾着的那几块真的进了请求体，勾掉的那一块真的没进。
  */
 describe("上下文清单 · 写作简报那四块", () => {
-  it("四块都在清单上，前三块默认勾着、文风样例默认不勾", () => {
+  it("三块都在清单上，都默认勾着", () => {
     openWrite();
     openNextRound();
     goToChapter("青绫纸");
@@ -1582,11 +1594,9 @@ describe("上下文清单 · 写作简报那四块", () => {
 
     expect(ticked("节拍进度").every(Boolean)).toBe(true);
     expect(ticked("此刻在场与称谓").every(Boolean)).toBe(true);
-    // 四块里唯一按整段计费的一块，默认不替作者花这笔预算。
-    expect(ticked("文风样例").some(Boolean)).toBe(false);
   });
 
-  it("勾着的三块真的进了请求体，文风样例没进", async () => {
+  it("勾着的三块真的进了请求体；**文风样例整块没了**", async () => {
     const calls = openWriteWithAgent();
     openNextRound();
     goToChapter("青绫纸");
@@ -1594,8 +1604,15 @@ describe("上下文清单 · 写作简报那四块", () => {
     expect(sent).toContain("【光标前后的原文");
     expect(sent).toContain("【这一章的节拍进度");
     expect(sent).toContain("【此刻在场的人");
-    // 变异点（派工第 1 刀的第四块）：把默认改成勾上，这一句红。
+    /*
+      变异点：把 `voiceSection` 加回 `buildWritingBrief`——这一句红。
+
+      2026-09-19 作者整块取消了（「文风样例 取消掉吧」）。~~原来它在清单上、默认不勾。~~
+      **`find_style_examples` 那个工具没有动**：那是 AI 自己要用时调的，T7 的表里留着它，
+      取消的只是开场清单里这一块。
+    */
     expect(sent).not.toContain("【文风样例");
+    expect(screen.queryByRole("region", { name: "文风样例" })).toBeNull();
   });
 
   /** 抬头右边那个数（「4 人」「3 拍」「6 项」）。 */
@@ -1716,18 +1733,6 @@ describe("上下文清单 · 写作简报那四块", () => {
     expect(sent).toContain("k1 · 沈砚");
   });
 
-  it("把「文风样例」勾上，它就进请求体", async () => {
-    const calls = openWriteWithAgent();
-    openNextRound();
-    goToChapter("青绫纸");
-
-    within(section("文风样例"))
-      .getAllByRole("checkbox")
-      .forEach((box) => fireEvent.click(box));
-    const sent = await sentContextText(calls);
-    expect(sent).toContain("【文风样例");
-    expect(sent).toContain("不要抄它的情节");
-  });
 });
 
 describe("上下文清单 · 自动带出", () => {
@@ -1892,7 +1897,6 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
       关联设定与关系: 1,
       此刻在场与称谓: 0,
       关联资料: 1,
-      文风样例: 0,
     });
   });
 
@@ -2411,12 +2415,56 @@ describe("上下文清单 · 页边说明", () => {
     ).toBeNull();
   });
 
+  it("时间那一格是**纯文字**，点下去什么都不发生", () => {
+    /*
+      变异点：把它改回可点的链接（`<button onClick={jumpToCard}>`）——这一条红。
+
+      断的是**功能落在哪**，不是「有两个按钮」：那一格上没有 button 这个 role，而它旁边
+      那两颗各自还在（下面两条分别问它们走的是哪条路）。
+    */
+    openWrite();
+    openNextRound();
+    const badge = within(row("沈砚")).getByLabelText(/^沈砚 · ◷/);
+    expect(badge.tagName).toBe("SPAN");
+    expect(badge.closest("button")).toBeNull();
+    // 那一格上也不该再有下划线那种「我是链接」的暗示。
+    expect(badge.className).not.toContain("underline");
+  });
+
+  it("✎ 走的是**选取时间节点**那条路，↗ 走的是**跳转**那条路 —— 两颗没接反", () => {
+    /*
+      变异点：两颗接反（✎ 接 jumpToCard、↗ 接 pickMoments）——这一条红。
+
+      分得开它们的是**按下去发生了什么**：✎ 开的是多选 picker（屏幕上出现「取哪几刻的
+      版本」），↗ 把人带到世界观页那张卡。只断「有两颗按钮」的话，接反了照样绿。
+    */
+    openWrite();
+    openNextRound();
+
+    fireEvent.click(pickButton("沈砚"));
+    const picker = screen.getByRole("dialog", { name: new RegExp("取哪几刻的版本$") });
+    expect(picker).toBeInTheDocument();
+    fireEvent.click(within(picker).getByRole("button", { name: "确定" }));
+
+    fireEvent.click(jumpButton("沈砚"));
+    // 跳到了世界观页那张卡：卡上那一版描述的原话出现在屏幕上（同下面那条现成的判据）。
+    expect(screen.getByDisplayValue(/巡夜司夜官/)).toBeInTheDocument();
+  });
+
   it("④ 换版本改叫选取时间节点", () => {
     openWrite();
     openNextRound();
-    expect(
-      within(row("沈砚")).getByRole("button", { name: "为 沈砚 选取时间节点" }),
-    ).toHaveTextContent("选取时间节点");
+    /*
+      **2026-09-19 起这颗只有图标**（作者：「在时间旁边有一个编辑笔 icon」），所以不再断
+      「按上有这几个字」，改断它在时间那一格旁边、可及名字仍然写全——读屏和判据都靠它。
+    */
+    const pick = pickButton("沈砚");
+    expect(pick).toBeInTheDocument();
+    expect(pick.textContent).not.toContain("选取时间节点");
+    // 它和时间那一格挨着（同一个爹），不在底下那一排。
+    expect(pick.parentElement?.parentElement).toContainElement(
+      within(row("沈砚")).getByLabelText(/^沈砚 · ◷/),
+    );
     expect(document.body.textContent).not.toContain("换版本");
   });
 
@@ -2435,7 +2483,7 @@ describe("上下文清单 · 页边说明", () => {
 describe("上下文清单 · 稀疏覆盖", () => {
   /** 选取时间节点 → 在多选 picker 里改选 → 确定. */
   function reVersion(title: string, toggle: RegExp) {
-    fireEvent.click(screen.getByRole("button", { name: `为 ${title} 选取时间节点` }));
+    fireEvent.click(pickButton(title));
     const moments = screen.getByRole("dialog", {
       name: new RegExp("取哪几刻的版本$"),
     });
@@ -2638,7 +2686,8 @@ describe("上下文清单 · 版本标签", () => {
     openWrite();
     openNextRound();
     goToChapter("认纸");
-    fireEvent.click(screen.getByRole("button", { name: "沈砚 · ◷ 青绫抵司" }));
+    // 跳转从「点那一格字」改成「点旁边那颗 ↗」（作者 2026-09-19）。
+    fireEvent.click(jumpButton("沈砚"));
 
     // 世界观页打开在沈砚这张卡的青绫抵司那一刻，描述是那一版的原话。
     expect(
