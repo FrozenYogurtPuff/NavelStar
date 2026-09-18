@@ -229,7 +229,7 @@ describe("提议自己流过来", () => {
       L7：作者在卡上写了「这段再收一点」，AI 照他那句话又出一版。两版说的是**同一处**
       （这里是同一章的名字），所以：
 
-      - 「第几处」不变——各占一处的话胶囊会报「第 2 / 2 处」，而那两「处」指的是同一
+      - 「第几处」不变——各占一处的话胶囊会报「2/2」，而那两「处」指的是同一
         个地方；
       - 主界面上一次只画一版——两套红绿叠在同一处看不清，作者 09-17 选的就是这条。
 
@@ -278,7 +278,7 @@ describe("提议自己流过来", () => {
   it("胶囊挤不下时，让位的是「还有 N 处没看」，不是「第几处」也不是「退出」", () => {
     /*
       1024 档量出来的账（数字与量法写在 `LiveCapsule.tsx` 那段注释里）：满编要 452px，
-      而正文那一列只给 396px。谁让位不能靠碰运气——改之前浏览器挑中的是「第 n / N 处」，
+      而正文那一列只给 396px。谁让位不能靠碰运气——改之前浏览器挑中的是「n/N」，
       把它折成三行，整枚胶囊撑成一坨。
 
       jsdom 不排版，量不出像素，所以这一条钉的是**那几个类**：哪一格不许折行、哪一格
@@ -392,14 +392,14 @@ describe("提议自己流过来", () => {
  * 胶囊跟到三页（2026-09-18）。
  *
  * 29 类提议里有 12 类落在故事计划 / 世界观。胶囊原先只挂在创作页里，那 12 类跳过去之后
- * 屏幕上就没有「第 n / N 处」、点不到前进后退了——而 live mode 的全部意思就是跨页跳。
+ * 屏幕上就没有「n/N」、点不到前进后退了——而 live mode 的全部意思就是跨页跳。
  *
  * ## 这一层问的是什么
  *
  * **不是「三处各摆一枚」摆齐了没有**，是「三页上看到的是不是同一枚、同一份数」。所以
  * 每一条都跨页断：在创作页读一次数、跳到故事计划再读一次、再跳到世界观读一次，三次的
  * 「共几处」必须是同一个数，「第几处」必须连着往下走。各页各算一份的话，第二次读出来
- * 就会是「第 1 / 1 处」。
+ * 就会是「1/1」。
  */
 describe("胶囊跟到三页", () => {
   /** 改时刻的名字——落点在故事计划页的时间轴（夹具 `t1` 入司夜）。 */
@@ -438,16 +438,26 @@ describe("胶囊跟到三页", () => {
     expect(capsules()).toHaveLength(1);
     return capsules()[0] as HTMLElement;
   };
-  /** 胶囊上那句「第 n / N 处」原样读出来。 */
-  const position = () => capsule().textContent?.match(/第 \d+ \/ \d+ 处|共 \d+ 处/)?.[0] ?? null;
+  /** 胶囊上那句「n/N」原样读出来。 */
+  /**
+   * 胶囊上那一格位置读出来：作者定的写法是 `7/14`（2026-09-18），走开时退回「共 N 处」。
+   *
+   * **锚在这一格自己的元素上**，不去整枚胶囊的 textContent 里捞数字：旁边「版 1 2」那
+   * 几颗按钮、「还有 N 处没看」里都是数字，正则一路捞过去迟早捞错一个，而红的时候报文
+   * 指不出是哪一格。
+   */
+  const position = () => {
+    const slot = capsule().querySelector("span.tabular-nums");
+    return slot === null ? null : (slot.textContent ?? "").trim();
+  };
 
-  it("三页都看得到同一枚胶囊，「第 n / N 处」一路连着数", () => {
+  it("三页都看得到同一枚胶囊，「n/N」一路连着数", () => {
     /*
       变异点（第 1 刀）：把 `<LiveCapsule />` 挪回创作页里（`VariantAWrite`）——第二段
       故事计划页那一下 `capsule()` 当场找不到，这一条红。
 
-      变异点（第 2 刀）：让故事计划页那一枚自己从 1 数起——「第 2 / 3 处」变成
-      「第 1 / 1 处」，这一条红。
+      变异点（第 2 刀）：让故事计划页那一枚自己从 1 数起——「2/3」变成
+      「1/1」，这一条红。
     */
     open();
     arriveAndLocate(rename("i1", "c1", "夜巡"));
@@ -456,19 +466,19 @@ describe("胶囊跟到三页", () => {
 
     // 第一条把人带到创作页。
     expect(session().surface).toBe("write");
-    expect(position()).toBe("第 1 / 3 处");
+    expect(position()).toBe("1/3");
 
     // 第二条落在故事计划页：**同一枚胶囊跟过来**，数接着往下走。
     act(() => void vi.advanceTimersByTime(5000));
     expect(session().surface).toBe("plan");
     expect(showingId()).toBe("i2");
-    expect(position()).toBe("第 2 / 3 处");
+    expect(position()).toBe("2/3");
 
     // 第三条落在世界观页。
     act(() => void vi.advanceTimersByTime(5000));
     expect(session().surface).toBe("world");
     expect(showingId()).toBe("i3");
-    expect(position()).toBe("第 3 / 3 处");
+    expect(position()).toBe("3/3");
   });
 
   it("前进 / 后退在非创作页上也走得动，该跳页就跳页", () => {
@@ -483,13 +493,13 @@ describe("胶囊跟到三页", () => {
 
     // 起手停在故事计划页那一条上。
     expect(session().surface).toBe("plan");
-    expect(position()).toBe("第 1 / 3 处");
+    expect(position()).toBe("1/3");
 
     // 在故事计划页上点「下一处」：跳到世界观页那一条。
     act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
     expect(showingId()).toBe("i2");
     expect(session().surface).toBe("world");
-    expect(position()).toBe("第 2 / 3 处");
+    expect(position()).toBe("2/3");
 
     // 再点一次：跳到创作页那一条，人跟着换页。
     act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
@@ -501,7 +511,7 @@ describe("胶囊跟到三页", () => {
     act(() => void within(capsule()).getByRole("button", { name: "上一处" }).click());
     expect(showingId()).toBe("i2");
     expect(session().surface).toBe("world");
-    expect(position()).toBe("第 2 / 3 处");
+    expect(position()).toBe("2/3");
   });
 
   it("不遮挡：三页各自的抬头，胶囊亮着时一个字不少", () => {

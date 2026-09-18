@@ -3413,7 +3413,7 @@ describe("变更清单接进 MarginPanel", () => {
 
     /*
       作者做过的事只有「说了一句话」。下面这一样是自己发生的：**导航胶囊出现了**，
-      上面写着「第 1 / 1 处」。
+      上面写着「1/1」。
 
       **判据不能是「屏幕上出现了『夜巡』」**——那两个字在提议卡上本来就印着，卡是
       `renderProposedItem` 画的，和 live 一根线都不沾。试过：把 `onProposed={...}`
@@ -3421,7 +3421,7 @@ describe("变更清单接进 MarginPanel", () => {
       而 `liveNav` 只有队列里真有东西才不是 `null`。
     */
     const capsule = await screen.findByRole("group", { name: "live mode 导航" });
-    expect(capsule.textContent).toContain("第 1 / 1 处");
+    expect(capsule.textContent).toContain("1/1");
   });
 
   /**
@@ -4376,7 +4376,7 @@ describe("live mode · 正文上那一条", () => {
 
     // 画出来的是提议改完的那一份；可编辑那块正文这时不在了。
     expect(screen.queryByLabelText("章节正文")).toBeNull();
-    expect(capsule()).toHaveTextContent("第 1 / 1 处");
+    expect(capsule()).toHaveTextContent("1/1");
   });
 
   it("画着的时候，正文那六个写入口一笔都写不出去", async () => {
@@ -4664,22 +4664,22 @@ describe("live mode · 正文上那一条", () => {
     });
     fireEvent.click(rows[0]);
     await screen.findByLabelText("正文预览");
-    expect(capsule()).toHaveTextContent("第 1 / 1 处");
+    expect(capsule()).toHaveTextContent("1/1");
 
     fireEvent.click(screen.getAllByRole("button", { name: "这一段可以照原样替换" })[1]);
-    await waitFor(() => expect(capsule()).toHaveTextContent("第 2 / 2 处"));
+    await waitFor(() => expect(capsule()).toHaveTextContent("2/2"));
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
-    await waitFor(() => expect(capsule()).toHaveTextContent("第 1 / 2 处"));
+    await waitFor(() => expect(capsule()).toHaveTextContent("1/2"));
 
     // 按到头：停在原地，不绕回去、也不报错。
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
-    expect(capsule()).toHaveTextContent("第 1 / 2 处");
+    expect(capsule()).toHaveTextContent("1/2");
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
-    await waitFor(() => expect(capsule()).toHaveTextContent("第 2 / 2 处"));
+    await waitFor(() => expect(capsule()).toHaveTextContent("2/2"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
-    expect(capsule()).toHaveTextContent("第 2 / 2 处");
+    expect(capsule()).toHaveTextContent("2/2");
   });
 
   it("走开那一条之后，胶囊只报总数，不报一个「第 0 处」", async () => {
