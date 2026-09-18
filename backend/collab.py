@@ -179,7 +179,7 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                         "result": json.loads(tool["result_json"]),
                     })
                 segments, assistant_text_unavailable = _project_response(row["messages_json"])
-                if assistant_text_unavailable:
+                if assistant_text_unavailable or (not segments and table_tools):
                     segments = [
                         {"kind": "tool", "name": tool["name"], "args": tool["args"],
                          "result": tool["result"], "callId": None}

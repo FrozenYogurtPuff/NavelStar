@@ -856,10 +856,19 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
         outcome_text,
     ]))
-    async def on_complete(result: Any) -> None:
+    round_saved = False
+
+    def persist_round(messages: list[Any]) -> None:
+        nonlocal round_saved
+        if round_saved:
+            return
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
-                   messages=list(result.new_messages()), tool_calls=deps.tool_calls)
+                   messages=messages, tool_calls=deps.tool_calls)
+        round_saved = True
+
+    async def on_complete(result: Any) -> None:
+        persist_round(list(result.new_messages()))
 
     model_settings = None
     effort = reasoning_effort(package)
@@ -881,9 +890,13 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         return response
 
     async def scoped_body():
-        with derived_from_item(derived_item_id):
-            async for chunk in original_body:
-                yield chunk
+        try:
+            with derived_from_item(derived_item_id):
+                async for chunk in original_body:
+                    yield chunk
+        finally:
+            if deps.tool_calls and not round_saved:
+                persist_round([])
 
     response.body_iterator = scoped_body()  # type: ignore[attr-defined]
     return response

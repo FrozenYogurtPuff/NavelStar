@@ -459,6 +459,150 @@ def test_propose_tools_are_registered_with_exact_product_names(seeded: Path, mon
     assert "propose_description_change_tool" not in observed["registered"]
 
 
+@pytest.mark.anyio
+async def test_cancelled_stream_persists_round_with_already_created_proposal(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.responses import StreamingResponse
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+    async def dispatch_request(_request, **kwargs):
+        deps = kwargs["deps"]
+        agent_module.propose_text_change_tool(
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "断线后仍可见", "保留提议"
+        )
+
+        async def stream():
+            yield b"first"
+            yield b"never reached"
+
+        return StreamingResponse(stream(), status_code=200)
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "model")
+    monkeypatch.setattr(AGUIAdapter, "dispatch_request", dispatch_request)
+    body = json.dumps({
+        "threadId": "cancelled-round", "runId": "cancelled-run",
+        "messages": [{"id": "u-cancelled", "role": "user", "content": "断线提议"}],
+        "tools": [], "context": [], "forwardedProps": {"contextText": "原文"},
+    }).encode()
+    received = False
+
+    async def receive():
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    from starlette.requests import Request
+    request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                       "headers": [], "query_string": b""}, receive)
+    response = await agent_module.dispatch(
+        request, str(seeded), thread_id="cancelled-round", now_time_id="t1", focus={},
+    )
+    iterator = response.body_iterator
+    await anext(iterator)
+    await iterator.aclose()
+
+    client = TestClient(create_app(seeded))
+    thread = client.get("/agent/threads/cancelled-round")
+    assert thread.status_code == 200
+    rounds = thread.json()["rounds"]
+    assert len(rounds) == 1
+    assert len([segment for segment in rounds[0]["segments"] if segment["kind"] == "tool"]) == 1
+    items = client.get("/change-items", params={"threadId": "cancelled-round"}).json()
+    assert len(items) == 1
+    change_set = next(
+        row for row in client.get("/change-sets", params={"threadId": "cancelled-round"}).json()
+        if row["id"] == items[0]["setId"]
+    )
+    assert change_set["roundId"] == rounds[0]["id"]
+    directory = client.get("/agent/threads").json()
+    summary = next(row for row in directory if row["threadId"] == "cancelled-round")
+    assert summary["roundCount"] == len(rounds)
+    _assert_directory_and_clickable_counts_match(summary["roundCount"], len(items))
+
+
+@pytest.mark.anyio
+async def test_cancelled_stream_without_proposal_does_not_persist_empty_round(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.responses import StreamingResponse
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+    async def dispatch_request(_request, **_kwargs):
+        async def stream():
+            yield b"first"
+            yield b"never reached"
+
+        return StreamingResponse(stream(), status_code=200)
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "model")
+    monkeypatch.setattr(AGUIAdapter, "dispatch_request", dispatch_request)
+    body = json.dumps({
+        "threadId": "cancelled-empty", "runId": "cancelled-empty-run",
+        "messages": [{"id": "u-empty", "role": "user", "content": "空断线"}],
+        "tools": [], "context": [], "forwardedProps": {},
+    }).encode()
+    received = False
+
+    async def receive():
+        nonlocal received
+        if not received:
+            received = True
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    from starlette.requests import Request
+    request = Request({"type": "http", "method": "POST", "path": "/agent/chat",
+                       "headers": [], "query_string": b""}, receive)
+    response = await agent_module.dispatch(
+        request, str(seeded), thread_id="cancelled-empty", now_time_id="t1", focus={},
+    )
+    iterator = response.body_iterator
+    await anext(iterator)
+    await iterator.aclose()
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM round WHERE thread_id=?", ("cancelled-empty",)).fetchone()[0] == 0
+
+
+def _assert_directory_and_clickable_counts_match(directory_round_count: int, clickable_count: int) -> None:
+    assert directory_round_count == clickable_count
+
+
+def test_directory_count_guard_rejects_independent_count_mismatch() -> None:
+    with pytest.raises(AssertionError):
+        _assert_directory_and_clickable_counts_match(1, 2)
+
+
+def test_completed_stream_persists_one_round_only(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.responses import StreamingResponse
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+    async def dispatch_request(_request, **kwargs):
+        deps = kwargs["deps"]
+        agent_module.propose_text_change_tool(
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "正常完成提议", "保留提议"
+        )
+        await kwargs["on_complete"](SimpleNamespace(new_messages=list))
+
+        async def stream():
+            yield b"complete"
+
+        return StreamingResponse(stream(), status_code=200)
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "model")
+    monkeypatch.setattr(AGUIAdapter, "dispatch_request", dispatch_request)
+    status, _stream = run_agui_dispatch(seeded, "completed-once", "completed-run", "正常完成")
+    assert status == 200
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM round WHERE thread_id=?", ("completed-once",)).fetchone()[0] == 1
+
+
 def test_dispatch_injects_its_real_round_id_into_propose_tools(seeded: Path, monkeypatch) -> None:
     from fastapi.responses import StreamingResponse
     from pydantic_ai.ui.ag_ui import AGUIAdapter
