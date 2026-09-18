@@ -21,6 +21,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | To fill |
 | [Type Safety](./type-safety.md) | Type patterns, validation | To fill |
 | [Live Mode](./live-mode.md) | live mode 那一族：一件事一个说法、状态机的规矩、影子的口径、判据怎么写才算数 | Active |
+| [AI Tools](./agent-tools.md) | AI 工具那一族：跨层的数字要带单位、两次都要核、越界不截断、坏参数整块不画、发请求逐格往上加 | Active |
 
 ---
 
