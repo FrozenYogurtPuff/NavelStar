@@ -1,6 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { conceptTitle, project, timeTitle, versionAt } from "../model";
+import { liveFieldsOf, liveValueOf } from "../liveShadow";
 import { useSession, type CardKind } from "../session";
+import { LiveCharDiff } from "./liveShadowUi";
 import type { AddressForm, Concept, Relation, Work } from "../types";
 import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
@@ -276,6 +278,23 @@ export function TensedEditor({
   const session = useSession();
   const existenceGate = useExistenceGate();
   const openPicker = usePicker();
+  /** 画着影子的时候这张卡写不出去（L7）。判据同世界观页别处——`session.liveLocked`。 */
+  const locked = session.liveLocked;
+  /**
+   * 这张卡上正画着的两样：
+   *
+   * - `liveValueOf`：`card.description` 那一类，一整块描述的前后对照；
+   * - `liveFieldsOf`：`card.existence` 那一类，登场 / 退场那两格的前后。
+   *
+   * 两样都**按 `subject` 认这张卡**：世界观页上同时只开一张，但侧栏那一条可能说的是
+   * 另一张——认不住就会把别的卡的 diff 画在这一张上。
+   *
+   * 描述那一份画的是**提议说的那一刻**那一版：跳过来的时候 `worldTimeId` 已经落成了
+   * `place.worldTimeId`（`session.tsx` 那一段），所以这里的 `viewingId` 就是那一刻，
+   * 不必也不该在这一层再挑一次时刻。
+   */
+  const liveText = liveValueOf(session.liveTarget, id);
+  const liveFields = liveFieldsOf(session.liveTarget, id);
 
   const inForce = versionAt(currentWork, card, viewingId);
   const own = viewingId !== null && viewingId in card.snapshots;
@@ -332,9 +351,10 @@ export function TensedEditor({
             <button
               type="button"
               aria-label="登场时间"
-              onClick={() =>
-                pickBoundary("existsFrom", "从哪一刻起登场", card.existsFrom, "initial")
-              }
+              onClick={() => {
+                if (locked) return;
+                pickBoundary("existsFrom", "从哪一刻起登场", card.existsFrom, "initial");
+              }}
               className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
             >
               {card.existsFrom ? timeTitle(currentWork, card.existsFrom) : "初始"}
@@ -346,14 +366,32 @@ export function TensedEditor({
             <button
               type="button"
               aria-label="退场时间"
-              onClick={() =>
-                pickBoundary("existsUntil", "到哪一刻退场", card.existsUntil, "forever")
-              }
+              onClick={() => {
+                if (locked) return;
+                pickBoundary("existsUntil", "到哪一刻退场", card.existsUntil, "forever");
+              }}
               className="rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[13px] text-[#504840] transition hover:border-[#c69745]"
             >
               {card.existsUntil ? timeTitle(currentWork, card.existsUntil) : "结束"}
             </button>
           </span>
+          {/*
+            登场 / 退场那一条提议画在这一行下面：真实那两颗按钮照旧写着作品现在的样子
+            （prd：真实数据不随显示改变），候选另起一行摆「前 → 后」。
+            **不跳时间轴**（prd「范围细则」）：在场区间是一整条线，不是某一刻。
+          */}
+          {liveFields.length > 0 && (
+            <div data-live-existence="" className="w-full text-[12px] leading-5 text-[#7c6f63]">
+              {liveFields.map((field) => (
+                <span key={field.key} className="mr-3 inline-block">
+                  {field.label}
+                  <span className="ml-1">
+                    <LiveCharDiff before={field.before} after={field.after} />
+                  </span>
+                </span>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 
@@ -408,13 +446,29 @@ export function TensedEditor({
                 </span>
               </button>
             )}
+            {liveText !== null && (
+              /*
+                候选**另铺一块**，真实那一块照旧画着作者的字。合成一块（把提议的字直接
+                填进 textarea）作者会以为已经改了——而那一条还没被采纳。
+              */
+              <div
+                data-live-card-text=""
+                className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] p-4 font-serif text-[16px] leading-8 text-[#3b3631]"
+              >
+                <div className="mb-1 font-sans text-[12px] text-[#a0958a]">
+                  提议改成（{viewingId === null ? "初始" : timeTitle(currentWork, viewingId)} 这一版）
+                </div>
+                <LiveCharDiff before={liveText.before} after={liveText.after} />
+              </div>
+            )}
             <textarea
               aria-label="描述"
-              readOnly={inherited}
+              readOnly={inherited || locked}
               value={inForce.text}
-              onChange={(event) =>
-                session.writeCardText(kind, id, viewingId, event.target.value)
-              }
+              onChange={(event) => {
+                if (locked) return;
+                session.writeCardText(kind, id, viewingId, event.target.value);
+              }}
               className={`h-56 w-full resize-none rounded-xl border font-serif text-[19px] leading-9 outline-none ${
                 inherited
                   ? // Room for the marker sitting over the corner of the box.
@@ -435,9 +489,10 @@ export function TensedEditor({
                 <span>沿用 {timeTitle(currentWork, inForce.asOf)} 版本</span>
                 <button
                   type="button"
-                  onClick={() =>
-                    session.writeCardText(kind, id, viewingId, inForce.text)
-                  }
+                  onClick={() => {
+                    if (locked) return;
+                    session.writeCardText(kind, id, viewingId, inForce.text);
+                  }}
                   className="font-medium text-[#9a5a00] hover:underline"
                 >
                   更新当前版本
@@ -453,7 +508,10 @@ export function TensedEditor({
                 <span>更新</span>
                 <button
                   type="button"
-                  onClick={() => session.clearCardVersion(kind, id, viewingId)}
+                  onClick={() => {
+                    if (locked) return;
+                    session.clearCardVersion(kind, id, viewingId);
+                  }}
                   className="font-medium text-[#a66060] hover:underline"
                 >
                   删除当前版本

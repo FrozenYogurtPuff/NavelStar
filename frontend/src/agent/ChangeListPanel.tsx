@@ -871,15 +871,11 @@ function Item({
    * 什么都没画、还锁着的屏幕前，比点不动更糟。**L6 接上时这里跟着放宽就行，不必再动
    * 这张卡的别处。**
    *
-   * `plan` 两格是 L5 / L6，`world` 两格是 L7。**设置框里的守则（`settings`）仍挡着**：
-   * 会话上还没有「打开设置并落到某一栏」那个入口，放进来作者只会点出一个什么都不发生的卡。
+   * `plan` 两格是 L5 / L6，`world` 两格与设置框里的守则是 L7——**四页都接上了**，
+   * 所以这里不再按页挡。`liveTargetOf` 认不出来的那一档（29 类之外）本来就走
+   * `isUnlocatable`，和这一句是两回事。
    */
-  const onScreen =
-    live !== null &&
-    !isUnlocatable(live) &&
-    (live.place.page === "write" || live.place.page === "plan" || live.place.page === "world")
-      ? live
-      : null;
+  const onScreen = live !== null && !isUnlocatable(live) ? live : null;
   /**
    * 主界面上定位不到时那句话（L2 的七种之一）。
    *

@@ -1433,3 +1433,154 @@ describe("关系卡上的影子", () => {
     confirm.mockRestore();
   });
 });
+
+/* ==========================================================================
+ * L7：卡面版本、登场退场、写作守则
+ * ========================================================================== */
+
+describe("卡面上的影子", () => {
+  /** 「沈砚」那张卡在 `t3` 那一刻有自己的一版（夹具 `concept:k1@t3`）。 */
+  const describeItem = () =>
+    item({
+      id: "cd1",
+      kind: "card.description",
+      target: { kind: "concept", id: "k1" },
+      payload: { description: "巡夜司夜官，肩上带伤。" },
+      base: {
+        exists: true,
+        kind: "concept",
+        id: "k1",
+        at: "t3",
+        description: "巡夜司夜官，已受伤。",
+      },
+    });
+
+  const existenceItem = () =>
+    item({
+      id: "ce1",
+      kind: "card.existence",
+      target: { kind: "concept", id: "k1" },
+      payload: { exists_from: "t2" },
+      base: { exists: true, kind: "concept", id: "k1", exists_from: null, exists_until: null },
+    });
+
+  const realCards = () =>
+    session()
+      .planWork.concepts.map(
+        (one) =>
+          `${one.id}/${one.existsFrom ?? "-"}/${one.existsUntil ?? "-"}/${JSON.stringify(one.snapshots)}`,
+      )
+      .sort();
+
+  it("改描述：落到**提议说的那一刻**，不是作者现在停的那一刻", () => {
+    open("world");
+    // 作者此刻停在别处；提议说的是 `t3` 那一版。
+    act(() => session().setWorldTimeId("t1"));
+    pick(describeItem());
+    expect(session().surface).toBe("world");
+    expect(session().conceptId).toBe("k1");
+    expect(session().worldTimeId).toBe("t3");
+  });
+
+  it("改描述：候选另铺一块，真实那一块照旧画着作者的字", () => {
+    open("world");
+    const before = realCards();
+    pick(describeItem());
+    const block = document.querySelector("[data-live-card-text]");
+    expect(block).not.toBeNull();
+    expect(block?.textContent).toContain("肩上带伤");
+    /*
+      真实那一块是 textarea，照旧是作品里 `t3` 那一版——**提议的字一个都不许进去**。
+      合成一块（把提议填进 textarea）作者会以为已经改了，而那一条还没被采纳。
+    */
+    const box = screen.getByLabelText("描述") as HTMLTextAreaElement;
+    expect(box.value).not.toContain("肩上带伤");
+    expect(box.value).toBe(
+      session().planWork.concepts.find((one) => one.id === "k1")?.snapshots["t3"],
+    );
+    expect(realCards()).toEqual(before);
+  });
+
+  it("改登场退场：那一行下面画前后，真实那两格没动，也不跳时间轴", () => {
+    open("world");
+    const before = realCards();
+    pick(existenceItem());
+    // 在场区间是一整条线，不是某一刻——落点是这张卡，不是时间轴（prd「范围细则」）。
+    expect(session().surface).toBe("world");
+    expect(session().worldPane).toBe("setting");
+    expect(document.querySelector("[data-live-existence]")).not.toBeNull();
+    expect(realCards()).toEqual(before);
+  });
+
+  it("画着影子的时候描述、登场退场、删当前版本都写不出去", async () => {
+    open("world");
+    act(() => session().setWorldTimeId("t3"));
+    const before = realCards();
+    pick(describeItem());
+    fireEvent.change(screen.getByLabelText("描述"), { target: { value: "改掉的描述" } });
+    fireEvent.click(screen.getByLabelText("登场时间"));
+    // 登场那颗按钮开的是时间选择器：闸在开框之前，框都不该出来。
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const drop = screen.queryByRole("button", { name: "删除当前版本" });
+    if (drop !== null) fireEvent.click(drop);
+    await settleWrites();
+    expect(realCards()).toEqual(before);
+  });
+});
+
+describe("写作守则", () => {
+  const ruleItem = () =>
+    item({
+      id: "wr1",
+      kind: "writing.rule.add",
+      target: {},
+      payload: { ruleId: "rule9", text: "别用比喻堆砌" },
+    });
+
+  const realRules = () =>
+    session()
+      .planWork.writingRules.map((one) => `${one.id}/${one.text}/${one.enabled}`)
+      .sort();
+
+  it("落点：打开设置框并落到「写作守则」那一栏，人还停在原来那一页", () => {
+    open("world");
+    pick(ruleItem());
+    /*
+      **设置框不算一个页面**（prd）：它 portal 到 body、盖在当前那一页上面。所以
+      `surface` 一格不动，框关掉之后作者还在世界观页上。
+    */
+    expect(session().surface).toBe("world");
+    expect(session().settingsCategory).toBe("rules");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "写作守则" })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+  });
+
+  it("那一栏里把新守则画成绿影，真实的守则一条没多", () => {
+    open("world");
+    const before = realRules();
+    pick(ruleItem());
+    expect(document.querySelectorAll('[data-live-ghost="别用比喻堆砌"]').length).toBeGreaterThan(0);
+    expect(realRules()).toEqual(before);
+  });
+
+  it("画着影子的时候那一栏写不出去", async () => {
+    open("world");
+    // 先自己加一条，好有一行可以改（这一步在 live 亮起来之前做）。
+    await act(async () => {
+      session().insertWritingRule("先有的一条");
+    });
+    await settleWrites();
+    pick(ruleItem());
+    const before = realRules();
+    fireEvent.change(screen.getByLabelText("第 1 条写作守则"), {
+      target: { value: "改掉的守则" },
+    });
+    fireEvent.click(screen.getByLabelText("启用第 1 条写作守则"));
+    fireEvent.click(screen.getByLabelText("删除第 1 条写作守则"));
+    await settleWrites();
+    expect(realRules()).toEqual(before);
+  });
+});

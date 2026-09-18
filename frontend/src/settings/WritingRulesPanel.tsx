@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { ghostsAfter, liveShadowOf } from "../liveShadow";
+import { LiveGhostRow } from "../variants/liveShadowUi";
 import { useSession } from "../session";
 import {
   RULES_ADD_LABEL,
@@ -32,6 +34,15 @@ import {
  */
 export function WritingRulesPanel() {
   const session = useSession();
+  /**
+   * 画着影子的时候这一栏写不出去（L7）。判据同别处——`session.liveLocked`，全仓一个。
+   */
+  const locked = session.liveLocked;
+  /**
+   * 这一栏上的影子。守则只追加，没有落点（`LiveSlot` 的 `writingRules` 那一支），
+   * 所以绿影一律落在「这一组最前」那一格上。
+   */
+  const shadow = liveShadowOf(session.liveTarget, { in: "writingRules" }, () => undefined);
   /** 正在新增的那一行；`null` = 没在新增（「＋ 新增一条」还没按）。 */
   const [draft, setDraft] = useState<string | null>(null);
 
@@ -47,9 +58,13 @@ export function WritingRulesPanel() {
   );
 
   const problem = draft === null ? null : writingRuleTextProblem(draft);
-  const commit = () => session.flushWritingRuleWrites();
+  const commit = () => {
+    if (locked) return;
+    session.flushWritingRuleWrites();
+  };
 
   const add = () => {
+    if (locked) return;
     if (draft === null || problem !== null) return;
     // 存进去的和发出去的是同一串：服务端自己也 `strip()`，这里先修剪，本地那一份才不会
     // 和包里那一份差着首尾空白。
@@ -65,6 +80,11 @@ export function WritingRulesPanel() {
         <p className="text-[13px] leading-5 text-[#5c554e]">{RULES_EMPTY}</p>
       ) : null}
 
+      {/* 新添那一条的绿影摆在最前：守则只追加，这一族没有「排在谁后面」。 */}
+      {ghostsAfter(shadow, null).map((ghost, at) => (
+        <LiveGhostRow key={`rule-ghost-${at}`} ghost={ghost} indent="" />
+      ))}
+
       <ul className="flex flex-col gap-3">
         {rules.map((rule, index) => (
           <li
@@ -76,8 +96,11 @@ export function WritingRulesPanel() {
               // 每一个按键换名字。
               aria-label={`第 ${index + 1} 条写作守则`}
               value={rule.text}
+              readOnly={locked}
               onChange={(event) =>
-                session.updateWritingRule(rule.id, { text: event.target.value })
+                locked
+                  ? undefined
+                  : session.updateWritingRule(rule.id, { text: event.target.value })
               }
               onBlur={commit}
               rows={2}
@@ -91,7 +114,9 @@ export function WritingRulesPanel() {
                   type="checkbox"
                   checked={rule.enabled}
                   aria-label={`启用第 ${index + 1} 条写作守则`}
+                  disabled={locked}
                   onChange={(event) => {
+                    if (locked) return;
                     session.updateWritingRule(rule.id, {
                       enabled: event.target.checked,
                     });
@@ -107,7 +132,10 @@ export function WritingRulesPanel() {
               <button
                 type="button"
                 aria-label={`删除第 ${index + 1} 条写作守则`}
-                onClick={() => session.deleteWritingRule(rule.id)}
+                onClick={() => {
+                  if (locked) return;
+                  session.deleteWritingRule(rule.id);
+                }}
                 className="shrink-0 rounded-lg px-2 py-1 text-[12px] text-[#a4685c] transition hover:bg-[#f2e0da]"
               >
                 {RULES_DELETE_LABEL}

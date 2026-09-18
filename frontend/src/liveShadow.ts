@@ -234,6 +234,46 @@ export function liveBandsOf(
   return bands;
 }
 
+/* ==========================================================================
+ * 不落在列表上的那两族：原地改几格字、整格字换一份
+ * ========================================================================== */
+
+export const NO_FIELDS: readonly LiveFieldDiff[] = [];
+
+/**
+ * 一条提议在**某一条记录自己身上**改了哪几格。
+ *
+ * 原地改动那一族（改描述、改登场退场、改资料卡、改名、改范围）没挪窝，所以
+ * **不问组**：卡面那一族根本不在任何一列上，硬塞一个组进来只是为了过参数。
+ * 挪窝的那几类回空表——它们要画的是红影绿影，不是这一格前后。
+ */
+export function liveFieldsOf(
+  target: LiveTarget | null,
+  subject: string,
+): readonly LiveFieldDiff[] {
+  if (target === null) return NO_FIELDS;
+  const paint = target.paint;
+  if (paint.of !== "fields" || paint.subject !== subject) return NO_FIELDS;
+  if (paint.from !== null || paint.to !== null) return NO_FIELDS;
+  return fieldDiffs(paint.before, paint.after);
+}
+
+/**
+ * 整格字换一份（卡面描述、计划节点正文）的前后。
+ *
+ * 和上面分开，因为它不是「几格字段」而是一整块正文：下游画的是那个 textarea 的上下
+ * 对照，不是行上的一串红绿（`LivePaint` 的 `value` 那一支说了同一件事）。
+ */
+export function liveValueOf(
+  target: LiveTarget | null,
+  subject: string,
+): { before: string; after: string } | null {
+  if (target === null) return null;
+  const paint = target.paint;
+  if (paint.of !== "value" || paint.subject !== subject) return null;
+  return { before: paint.before, after: paint.after };
+}
+
 /**
  * 排在这一行后面的绿影；`rowId` 为 `null` 问的是这一组最前面那几行。
  *

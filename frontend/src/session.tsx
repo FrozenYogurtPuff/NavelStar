@@ -127,6 +127,7 @@ import {
   type StoryTime,
 } from "./model";
 import type { LiveTarget } from "./liveTarget";
+import type { SettingsCategoryId } from "./settings/panel";
 import {
   liveInit,
   liveIsLocked,
@@ -595,6 +596,17 @@ export type Session = {
   resetContext: () => void;
 
   setVersionsOpen: (open: boolean) => void;
+  /**
+   * 设置框该开在哪一栏；`null` = 这一头没在要求打开它（**不是**「框没开」——框也可以
+   * 是作者自己从顶栏点开的，那一份仍是壳组件自己的局部状态）。
+   *
+   * 有这一格是因为 live 要跳到「写作守则」那一栏（L7），而设置框开没开本来是顶栏和
+   * 上下文卡两处**各自**的局部状态，编排器够不着。**设置框不算一个页面**（prd）：
+   * 落到这一格不换 `surface`，框关掉之后 live 还停在原来那一页。
+   */
+  settingsCategory: SettingsCategoryId | null;
+  openSettingsAt: (category: SettingsCategoryId) => void;
+  closeSettings: () => void;
   setSearchOpen: (open: boolean) => void;
   setPlanFocus: (id: string | null) => void;
   /**
@@ -1555,9 +1567,15 @@ function SessionState({
         continue;
       }
       /*
-        设置框里的守则这一单还不跳：会话上今天没有「打开设置并落到某一栏」这个入口
-        （设置框开没开是两处组件各自的局部状态）。点卡那一头也还不给它（`onScreen`）。
+        设置框里的写作守则（L7）。**不换 `surface`**：设置框不算一个页面（prd）——它
+        portal 到 body、盖在当前那一页上面，跳过去 = 打开它并落到这一栏；框关掉之后
+        作者还停在原来那一页。
       */
+      if (place.page === "settings") {
+        queue.flush();
+        setSettingsCategory(place.category);
+        continue;
+      }
       if (place.page !== "write") continue;
       /*
         次序照 `openWritingAt` 那一套，理由一字未改：先把压在合并器里作者刚敲的那几个
@@ -1698,6 +1716,7 @@ function SessionState({
     [],
   );
   const [versionsOpen, setVersionsOpen] = useState(false);
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategoryId | null>(null);
   const [searchOpen, setSearchOpen] = useState(false);
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [nodes, setNodesState] = useState<PlanNode[]>(() =>
@@ -5471,6 +5490,9 @@ function SessionState({
         setContextAdditions([]);
       },
       setVersionsOpen,
+      settingsCategory,
+      openSettingsAt: (category: SettingsCategoryId) => setSettingsCategory(category),
+      closeSettings: () => setSettingsCategory(null),
       setSearchOpen,
       setPlanFocus: setPlanFocusId,
       setWorkTitle,

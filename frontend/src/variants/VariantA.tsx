@@ -914,7 +914,20 @@ function TopBar() {
           document.body,
         )}
       {/* `SettingsModal` 自己 portal 到 body——两个入口共用同一份挂载方式。 */}
-      {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
+      {/*
+        两个来源共用这一处挂载：作者从顶栏点开（`settingsOpen`），和 live 跳到某一栏
+        （`session.settingsCategory`，L7）。`initialCategory` 只喂初值——框已经开着的
+        时候 live 再来一条别的栏目不会把它切过去，那是这一版的已知边界，记在这里。
+      */}
+      {(settingsOpen || session.settingsCategory !== null) && (
+        <SettingsModal
+          initialCategory={session.settingsCategory ?? undefined}
+          onClose={() => {
+            setSettingsOpen(false);
+            session.closeSettings();
+          }}
+        />
+      )}
     </header>
   );
 }
