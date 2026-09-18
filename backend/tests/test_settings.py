@@ -165,21 +165,70 @@ def test_collaboration_settings_defaults_and_round_trip(tmp_path: Path, monkeypa
     assert first.get("/settings/collaboration").json() == {
         "collabNewThreadTimeoutMinutes": 30,
         "collabNewThreadOnCrossChapterTimeout": True,
+        "liveModeEnabled": True,
     }
     assert first.put(
         "/settings/collaboration",
         json={
             "collabNewThreadTimeoutMinutes": 75,
             "collabNewThreadOnCrossChapterTimeout": False,
+            "liveModeEnabled": False,
         },
     ).json() == {"saved": True}
     assert TestClient(create_app()).get("/settings/collaboration").json() == {
         "collabNewThreadTimeoutMinutes": 75,
         "collabNewThreadOnCrossChapterTimeout": False,
+        "liveModeEnabled": False,
     }
+    assert first.put(
+        "/settings/collaboration",
+        json={
+            "collabNewThreadTimeoutMinutes": 75,
+            "collabNewThreadOnCrossChapterTimeout": False,
+            "liveModeEnabled": True,
+        },
+    ).json() == {"saved": True}
+    assert TestClient(create_app()).get("/settings/collaboration").json()["liveModeEnabled"] is True
     saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
     assert saved["collabNewThreadTimeoutMinutes"] == 75
     assert saved["collabNewThreadOnCrossChapterTimeout"] is False
+    assert saved["liveModeEnabled"] is True
+
+
+@pytest.mark.parametrize("bad_value", ["yes", 1, None])
+def test_collaboration_live_mode_falls_back_for_non_boolean_stored_values(
+    tmp_path: Path, monkeypatch, bad_value: object,
+) -> None:
+    config = tmp_path / "config"
+    config.mkdir()
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    (config / "settings.json").write_text(
+        json.dumps({"version": 3, "liveModeEnabled": bad_value}), encoding="utf-8",
+    )
+
+    assert TestClient(create_app()).get("/settings/collaboration").json()["liveModeEnabled"] is True
+
+
+def test_writing_live_mode_preserves_other_collaboration_settings(tmp_path: Path, monkeypatch) -> None:
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    client = TestClient(create_app())
+
+    response = client.put(
+        "/settings/collaboration",
+        json={
+            "collabNewThreadTimeoutMinutes": 17,
+            "collabNewThreadOnCrossChapterTimeout": False,
+            "liveModeEnabled": False,
+        },
+    )
+
+    assert response.status_code == 200
+    assert client.get("/settings/collaboration").json() == {
+        "collabNewThreadTimeoutMinutes": 17,
+        "collabNewThreadOnCrossChapterTimeout": False,
+        "liveModeEnabled": False,
+    }
 
 
 def test_collaboration_timeout_rejects_a_negative_value(tmp_path: Path, monkeypatch) -> None:
@@ -191,6 +240,7 @@ def test_collaboration_timeout_rejects_a_negative_value(tmp_path: Path, monkeypa
         json={
             "collabNewThreadTimeoutMinutes": 75,
             "collabNewThreadOnCrossChapterTimeout": False,
+            "liveModeEnabled": True,
         },
     ).status_code == 200
 
@@ -199,6 +249,7 @@ def test_collaboration_timeout_rejects_a_negative_value(tmp_path: Path, monkeypa
         json={
             "collabNewThreadTimeoutMinutes": -5,
             "collabNewThreadOnCrossChapterTimeout": False,
+            "liveModeEnabled": True,
         },
     ).status_code == 422
 
@@ -241,11 +292,13 @@ def test_collaboration_settings_follow_the_author_not_the_book(
         json={
             "collabNewThreadTimeoutMinutes": 12,
             "collabNewThreadOnCrossChapterTimeout": False,
+            "liveModeEnabled": True,
         },
     ).status_code == 200
     assert second.get("/settings/collaboration").json() == {
         "collabNewThreadTimeoutMinutes": 12,
         "collabNewThreadOnCrossChapterTimeout": False,
+        "liveModeEnabled": True,
     }
     assert first.put(
         "/settings/provider",
@@ -258,6 +311,7 @@ def test_collaboration_settings_follow_the_author_not_the_book(
     assert second.get("/settings/collaboration").json() == {
         "collabNewThreadTimeoutMinutes": 12,
         "collabNewThreadOnCrossChapterTimeout": False,
+        "liveModeEnabled": True,
     }
     for package in (first_package, second_package):
         assert not (package / "settings.json").exists()

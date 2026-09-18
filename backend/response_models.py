@@ -369,6 +369,7 @@ class ModelSettingsResponse(ResponseModel):
 class CollaborationSettingsResponse(ResponseModel):
     collab_new_thread_timeout_minutes: int
     collab_new_thread_on_cross_chapter_timeout: bool
+    live_mode_enabled: bool
 
 
 class IndexRebuildResponse(ResponseModel):

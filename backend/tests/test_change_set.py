@@ -90,6 +90,19 @@ def test_change_status_source_has_no_second_status_literal_in_app() -> None:
     assert 'STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))' in source
 
 
+def test_thread_outcome_items_default_limit_is_twenty(seeded: Path) -> None:
+    for index in range(21):
+        append_item(
+            seeded, thread_id="default-limit", round_id=f"r-{index:02d}", kind="text.replace",
+            target={"chapter_id": "c1", "anchor": str(index)}, payload={"text": str(index)},
+            rationale="why", base={"text": str(index)},
+        )
+
+    items = list_thread_items(seeded, "default-limit")
+
+    assert [item["payload"]["text"] for item in items] == [str(index) for index in range(1, 21)]
+
+
 def test_thread_outcome_items_are_limited_to_newest_twenty_in_creation_order(seeded: Path) -> None:
     for index in range(22):
         append_item(

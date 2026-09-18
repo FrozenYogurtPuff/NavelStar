@@ -2048,6 +2048,8 @@ export interface components {
             collabNewThreadTimeoutMinutes: number;
             /** Collabnewthreadoncrosschaptertimeout */
             collabNewThreadOnCrossChapterTimeout: boolean;
+            /** Livemodeenabled */
+            liveModeEnabled: boolean;
         };
         /** CollaborationSettingsResponse */
         CollaborationSettingsResponse: {
@@ -2055,6 +2057,8 @@ export interface components {
             collabNewThreadTimeoutMinutes: number;
             /** Collabnewthreadoncrosschaptertimeout */
             collabNewThreadOnCrossChapterTimeout: boolean;
+            /** Livemodeenabled */
+            liveModeEnabled: boolean;
         };
         /** Concept */
         Concept: {

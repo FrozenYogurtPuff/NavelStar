@@ -410,6 +410,7 @@ def save_available_models(models: list[str], base_url: str, profile_id: str) -> 
 
 DEFAULT_COLLAB_NEW_THREAD_TIMEOUT_MINUTES = 30
 DEFAULT_COLLAB_NEW_THREAD_ON_CROSS_CHAPTER_TIMEOUT = True
+DEFAULT_LIVE_MODE_ENABLED = True
 
 
 def collaboration_settings() -> dict[str, Any]:
@@ -417,6 +418,7 @@ def collaboration_settings() -> dict[str, Any]:
     settings = user_settings()
     timeout = settings.get("collabNewThreadTimeoutMinutes")
     cross_chapter = settings.get("collabNewThreadOnCrossChapterTimeout")
+    live_mode = settings.get("liveModeEnabled")
     return {
         # ``timeout >= 0`` is not redundant with the request model's ``ge=0``: that one
         # rejects what is written from here on, this one covers what is already stored —
@@ -433,16 +435,23 @@ def collaboration_settings() -> dict[str, Any]:
             if isinstance(cross_chapter, bool)
             else DEFAULT_COLLAB_NEW_THREAD_ON_CROSS_CHAPTER_TIMEOUT
         ),
+        # Hand-edited JSON can contain truthy strings or integers; accepting those would
+        # make the two switches disagree about the persisted boolean state.
+        "liveModeEnabled": (
+            live_mode if isinstance(live_mode, bool) else DEFAULT_LIVE_MODE_ENABLED
+        ),
     }
 
 
 def write_collaboration_settings(
     timeout_minutes: int, new_thread_on_cross_chapter_timeout: bool,
+    live_mode_enabled: bool,
 ) -> dict[str, bool]:
     existing, profiles = _settings_for_write()
     existing.update({
         "collabNewThreadTimeoutMinutes": timeout_minutes,
         "collabNewThreadOnCrossChapterTimeout": new_thread_on_cross_chapter_timeout,
+        "liveModeEnabled": live_mode_enabled,
     })
     _write(user_settings_path(), _canonical_settings(existing, profiles))
     return {"saved": True}

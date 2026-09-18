@@ -279,7 +279,7 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/settings/model"): ("ModelSettingsResponse", {"model", "embeddingModel", "reasoningEffort", "configPath", "settingsRecovery", "profiles", "models", "modelStatus", "embeddingModelStatus"}),
         ("get", "/settings/collaboration"): (
             "CollaborationSettingsResponse",
-            {"collabNewThreadTimeoutMinutes", "collabNewThreadOnCrossChapterTimeout"},
+            {"collabNewThreadTimeoutMinutes", "collabNewThreadOnCrossChapterTimeout", "liveModeEnabled"},
         ),
         ("put", "/settings/collaboration"): ("SettingsSavedResponse", {"saved"}),
         ("put", "/settings/provider"): ("SettingsSavedResponse", {"saved"}),
