@@ -34,7 +34,14 @@ from .manuscript_structure import (
     utf16_len,
 )
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
-from .storage import NotFoundError, connect, load_work, normalize_chapter_title
+from .storage import (
+    NotFoundError,
+    connect,
+    load_chapter_summary,
+    load_work,
+    normalize_chapter_title,
+    save_chapter_summary,
+)
 from .structural_change import merge as merge_structural
 
 
@@ -569,6 +576,62 @@ def _bounded_note(total: int, selected: int) -> str:
     if total > selected:
         return f"共 {total} 项，仅显示前 {CATALOG_LIMIT} 项，已截断"
     return f"共 {total} 项，全部列出"
+
+
+async def generate_chapter_summary(*, package: str, chapter_id: str, chapter_text: str, model: Any = None) -> str:
+    if model is None:
+        raise RuntimeError("chapter summary generation requires the current conversation model")
+    from pydantic_ai import Agent
+
+    summarizer = Agent(
+        model=model,
+        output_type=str,
+        system_prompt="只总结这一章实际发生的事情、出场人物和未解决事项；输出一段约 200 字的中文摘要，不要硬截断。",
+    )
+    async with summarizer.run_stream(
+        f"请总结章节 {chapter_id}。正文如下：\n{chapter_text}",
+    ) as result:
+        output = ""
+        async for text in result.stream_text():
+            output = text
+    return output
+
+
+async def read_chapter_with_summary(
+    work: Mapping[str, Any], chapter_id: str, now_time_id: str | None,
+    *, package: str, summary_generator: Any, paragraph_range: tuple[int, int] | None = None,
+    thread_id: str | None = None,
+) -> dict[str, Any]:
+    result = read_chapter(work, chapter_id, now_time_id, paragraph_range, package=package, thread_id=thread_id)
+    if not result.get("found"):
+        return result
+    chapter = next(ch for ch in work.get("chapters", []) if str(ch.get("id")) == str(result["chapter_id"]))
+    text = str(chapter.get("text", ""))
+    version = int(chapter.get("version", 0))
+    stored = load_chapter_summary(package, str(result["chapter_id"]), version)
+    if stored is None or not stored[1]:
+        summary = summary_generator(chapter_id=str(result["chapter_id"]), chapter_text=text)
+        if hasattr(summary, "__await__"):
+            summary = await summary
+        save_chapter_summary(package, str(result["chapter_id"]), version, str(summary))
+    else:
+        summary = stored[0]
+    return {**result, "chapter_summary": summary}
+
+
+async def read_chapter_tool(deps: Any, chapter_id: str, paragraph_start: int | None = None, paragraph_end: int | None = None) -> dict[str, Any]:
+    if paragraph_start is None and paragraph_end is None:
+        paragraph_range = None
+    else:
+        start = paragraph_start or 0
+        end = paragraph_end if paragraph_end is not None else start + 100
+        paragraph_range = (start, end)
+    generator = getattr(deps, "summary_generator", None) or generate_chapter_summary
+    return await read_chapter_with_summary(
+        deps.work, chapter_id, deps.now_time_id, package=deps.package,
+        summary_generator=generator, paragraph_range=paragraph_range,
+        thread_id=getattr(deps, "thread_id", None),
+    )
 
 
 def read_chapter(

@@ -76,6 +76,14 @@ def test_every_row_carries_every_field(seeded: Path) -> None:
         assert set(material) == MATERIAL_FIELDS
 
 
+def test_author_visible_work_does_not_expose_model_only_chapter_summary(seeded: Path) -> None:
+    response = TestClient(create_app()).get("/work", params={"package": str(seeded)})
+    assert response.status_code == 200
+    chapter = response.json()["chapters"][0]
+    assert "chapter_summary" not in chapter
+    assert "summary_of_version" not in chapter
+
+
 def test_revision_is_served_with_every_read(seeded: Path) -> None:
     payload = TestClient(create_app(seeded)).get("/work").json()
     assert payload["revision"] == 0

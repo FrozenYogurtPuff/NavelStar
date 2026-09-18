@@ -21,7 +21,7 @@ from urllib.parse import quote
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 7
+CURRENT_SCHEMA_VERSION = 8
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -204,6 +204,17 @@ def _migration_7(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (7, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 
 
+def _migration_8(conn: sqlite3.Connection) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS chapter_summary (
+          chapter_id TEXT PRIMARY KEY REFERENCES chapter(id) ON DELETE CASCADE,
+          summary TEXT NOT NULL,
+          summary_of_version INTEGER NOT NULL
+        )
+    """)
+    conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (8, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -266,6 +277,7 @@ MIGRATIONS: dict[int, Migration] = {
     5: _migration_5,
     6: _migration_6,
     7: _migration_7,
+    8: _migration_8,
 }
 
 
@@ -710,6 +722,27 @@ def _load_volumes(conn: sqlite3.Connection) -> dict[str, Any]:
             for v in _rows(conn, "volume")
         ]
     }
+
+
+def load_chapter_summary(package_path: str | Path, chapter_id: str, version: int) -> tuple[str, bool] | None:
+    with _readonly_database(package_db_path(package_path)) as conn:
+        row = conn.execute(
+            "SELECT summary, summary_of_version FROM chapter_summary WHERE chapter_id = ?",
+            (chapter_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    return str(row[0]), int(row[1]) == version
+
+
+def save_chapter_summary(package_path: str | Path, chapter_id: str, version: int, summary: str) -> None:
+    with connect(package_path) as conn:
+        conn.execute(
+            "INSERT INTO chapter_summary(chapter_id, summary, summary_of_version) VALUES (?, ?, ?) "
+            "ON CONFLICT(chapter_id) DO UPDATE SET summary=excluded.summary, summary_of_version=excluded.summary_of_version",
+            (chapter_id, summary, version),
+        )
+        conn.commit()
 
 
 def _load_chapters(conn: sqlite3.Connection) -> dict[str, Any]:

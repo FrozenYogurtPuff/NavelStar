@@ -1744,7 +1744,9 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
             package=str(seeded), thread_id=f"names-{expected_name}",
             round_id=f"run-{expected_name}",
         )
-        function(SimpleNamespace(deps=deps), **arguments)
+        result = function(SimpleNamespace(deps=deps), **arguments)
+        if inspect.iscoroutine(result):
+            asyncio.run(result)
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 

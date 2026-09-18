@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 from .agent_tools import (
     _paragraphs,
     check_draft,
+    generate_chapter_summary,
     propose_beat_add,
     propose_beat_merge,
     propose_beat_move,
@@ -38,6 +39,7 @@ from .agent_tools import (
     read_aliases_terms,
     read_card_versions,
     read_chapter,
+    read_chapter_with_summary,
     read_context_list,
     read_material,
     read_plan_node,
@@ -70,6 +72,7 @@ class AgentDeps:
     package: str
     thread_id: str
     round_id: str
+    summary_generator: Any | None = None
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
     def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
@@ -330,8 +333,8 @@ def search_text_tool(ctx: RunContext[AgentDeps], keyword: str, chapter_ids: list
     return ctx.deps.call("search_text", args, search_text(ctx.deps.work, keyword, ctx.deps.now_time_id, chapter_ids, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
-def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_start: int | None = None, paragraph_end: int | None = None) -> dict[str, Any]:
-    """读取章节段落，paragraph_start/end 是半开区间 [start,end)。优先用开场清单里的章节 id；给不出 id 时才用精确章名，标题重名会被打回来。"""
+async def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_start: int | None = None, paragraph_end: int | None = None) -> dict[str, Any]:
+    """读取章节段落并按需附上只给模型看的摘要。"""
     if paragraph_start is None and paragraph_end is None:
         paragraph_range = None
     else:
@@ -339,7 +342,18 @@ def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_sta
         end = paragraph_end if paragraph_end is not None else start + 100
         paragraph_range = (start, end)
     args = {"chapter_id": chapter_id, "paragraph_start": paragraph_start, "paragraph_end": paragraph_end}
-    return ctx.deps.call("read_chapter", args, read_chapter(ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
+    if ctx.deps.summary_generator is None:
+        result = read_chapter(
+            ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range,
+            package=ctx.deps.package, thread_id=ctx.deps.thread_id,
+        )
+    else:
+        result = await read_chapter_with_summary(
+            ctx.deps.work, chapter_id, ctx.deps.now_time_id, package=ctx.deps.package,
+            summary_generator=ctx.deps.summary_generator, paragraph_range=paragraph_range,
+            thread_id=ctx.deps.thread_id,
+        )
+    return ctx.deps.call("read_chapter", args, result)
 
 
 def read_setting_card_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
@@ -886,9 +900,15 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     filtered_request = Request(request.scope, receive)
     work = load_work(package)
     round_id = str(uuid4())
+    async def summary_generator(*, chapter_id: str, chapter_text: str) -> str:
+        return await generate_chapter_summary(
+            package=package, chapter_id=chapter_id, chapter_text=chapter_text, model=model,
+        )
+
     deps = AgentDeps(
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
+        summary_generator=summary_generator,
     )
     history = load_history(package, thread_id)
     focus_line = f"当前焦点是{focus.get('kind', '未知类型')}，id 为 {focus.get('id', focus.get('chapterId', '未知'))}。"
