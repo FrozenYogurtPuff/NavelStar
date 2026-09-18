@@ -39,7 +39,7 @@ def scripted_model(request: pytest.FixtureRequest) -> list[Any]:
             for part in getattr(message, "parts", [])
         )
         requests = {
-            "第一轮查正文": ("search_text", {"keyword": "巡夜"}),
+            "第一轮查正文": ("search_manuscript", {"query": "巡夜", "mode": "keyword", "chapter_ids": None, "limit": 8}),
             "第二轮提议描述": (
                 "propose_card",
                 {
@@ -146,7 +146,7 @@ def test_three_round_history_survives_reopen_and_reaches_fourth_model(
     thread_id = "e2e-reopen"
     first_process_rounds = _run_three_rounds(e2e_package, thread_id)
     assert [item["toolCalls"][0]["name"] for item in first_process_rounds] == [
-        "search_text", "propose_card", "read_chapter",
+        "search_manuscript", "propose_card", "read_chapter",
     ]
 
     with TestClient(create_app(e2e_package)) as reopened_client:
@@ -162,7 +162,7 @@ def test_three_round_history_survives_reopen_and_reaches_fourth_model(
         for message in fourth_messages
         for part in message.parts
     }
-    assert {"search_text", "propose_card", "read_chapter"} <= tool_names
+    assert {"search_manuscript", "propose_card", "read_chapter"} <= tool_names
     assert any(
         getattr(part, "content", None) == "第四轮继续"
         for message in fourth_messages
@@ -215,11 +215,11 @@ def test_reopened_thread_preserves_context_tools_and_results_item_by_item(
             reopened_item["toolCalls"], expected_item["toolCalls"], strict=True,
         ):
             assert reopened_tool["result"] == expected_tool["result"]
-            if expected_tool["name"] == "search_text":
+            if expected_tool["name"] == "search_manuscript":
                 assert expected_tool["args"] == {
-                    "keyword": "巡夜", "chapter_ids": None,
+                    "query": "巡夜", "mode": "keyword", "chapter_ids": None, "limit": 8,
                 }
-                assert reopened_tool["args"] == {"keyword": "巡夜"}
+                assert reopened_tool["args"] == {"query": "巡夜", "mode": "keyword", "chapter_ids": None, "limit": 8}
             elif expected_tool["name"] == "read_chapter":
                 assert expected_tool["args"] == {
                     "chapter_id": "c1", "paragraph_start": None,
@@ -229,7 +229,7 @@ def test_reopened_thread_preserves_context_tools_and_results_item_by_item(
             else:
                 assert reopened_tool["args"] == expected_tool["args"]
     assert [item["toolCalls"][0]["name"] for item in expected] == [
-        "search_text", "propose_card", "read_chapter",
+        "search_manuscript", "propose_card", "read_chapter",
     ]
     assert all(
         {"name", "args", "result"} == set(tool)

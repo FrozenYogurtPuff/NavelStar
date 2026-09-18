@@ -222,7 +222,7 @@ def test_thread_read_with_thinking_and_tool_segments_carries_no_key(seeded: Path
     write_provider("http://stub.local/v1", sentinel, ["demo"], "default")
     assert sentinel in user_settings_path().read_text(encoding="utf-8"), "哨兵没进配置，这条测不出东西"
 
-    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_manuscript"]))
     caplog.set_level(logging.DEBUG)
     run_agui_dispatch(seeded, "leak-thread", "leak-run", "查正文", context_text="焦点：第三章")
 

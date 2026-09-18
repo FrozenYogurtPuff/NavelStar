@@ -143,7 +143,8 @@ def test_t7_merged_tools_keep_their_registered_change_kinds(seed: dict[str, Any]
 
 def test_all_kinds_call_script_covers_all_29_change_list_kinds(seed: dict[str, Any]) -> None:
     calls = e2e_fixture._all_kinds_calls(seed)
-    assert {str(call["kind"]) for call in calls} == _frontend_change_kinds()
+    actual_kinds = {str(call["kind"]) for call in calls}
+    assert actual_kinds == _frontend_change_kinds()
     assert len(calls) == 29
 
 

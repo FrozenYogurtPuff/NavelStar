@@ -92,12 +92,12 @@ def _get_agent() -> Any:
         _agent = Agent(defer_model_check=True, deps_type=AgentDeps, system_prompt=(
             "你是 NavelStar 写作协作助手。你可以使用 propose 工具把改动记进变更清单；"
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。semantic_search：按意思找正文；read_appearances：查某张卡在哪几章出现过，返回每次出现及按故事时间标记的 first/latest；read_aliases_terms：写对白或称呼前，先查卡的别名和称谓规则；read_writing_rules：动笔之前先查全书写作守则，守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；read_writing_rules：动笔之前先查全书写作守则，守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
             "但开场清单已经给出充分证据时可以不重复调用。"
-            "动笔前看这一章相关的计划节点；写完在回答里说清这一处埋了什么 / 回收了什么；要记账就用 propose_plan_node_* 落到计划节点上。"
+            "动笔前看这一章相关的计划节点；写完在回答里说清这一处埋了什么 / 回收了什么；要记账就用 propose_plan_node 落到计划节点上。"
             "一章通常两三千字；写到接近这一章篇幅时收在让人想看下一章的地方。"
             "不硬查字数，不要因为字数拒绝提议。"
             "开放式或改法见仁见智的请求，先调 offer_directions 给 2–3 个方向，不要直接写全文。"
@@ -118,37 +118,25 @@ def _register_tools(target: Any) -> None:
     一个后缀，界面上每次调用都会掉进「未登记的工具」分支、后半句全空。
     """
     target.tool(offer_directions_tool, name="offer_directions")
-    target.tool(search_text_tool, name="search_text")
+    target.tool(search_manuscript_tool, name="search_manuscript")
     target.tool(read_timeline_tool, name="read_timeline")
     target.tool(read_chapter_tool, name="read_chapter")
-    target.tool(read_setting_card_tool, name="read_setting_card")
+    target.tool(read_card_tool, name="read_card")
     target.tool(read_plan_node_tool, name="read_plan_node")
     target.tool(read_material_tool, name="read_material")
-    target.tool(read_card_versions_tool, name="read_card_versions")
     target.tool(read_context_list_tool, name="read_context_list")
     target.tool(read_writing_rules_tool, name="read_writing_rules")
     target.tool(check_draft_tool, name="check_draft")
-    target.tool(semantic_search_tool, name="semantic_search")
-    target.tool(read_appearances_tool, name="read_appearances")
-    target.tool(read_aliases_terms_tool, name="read_aliases_terms")
     target.tool(find_style_examples_tool, name="find_style_examples")
     target.tool(propose_text_change_tool, name="propose_text_change")
     target.tool(propose_plan_node_tool, name="propose_plan_node")
     target.tool(propose_card_tool, name="propose_card")
     target.tool(propose_writing_rule_tool, name="propose_writing_rule")
     target.tool(propose_material_tool, name="propose_material")
-    target.tool(propose_chapter_rename_tool, name="propose_chapter_rename")
-    target.tool(propose_chapter_move_tool, name="propose_chapter_move")
-    target.tool(propose_chapter_add_tool, name="propose_chapter_add")
-    target.tool(propose_chapter_remove_tool, name="propose_chapter_remove")
-    target.tool(propose_chapter_split_tool, name="propose_chapter_split")
-    target.tool(propose_chapter_merge_tool, name="propose_chapter_merge")
-    target.tool(propose_beat_add_tool, name="propose_beat_add")
-    target.tool(propose_beat_remove_tool, name="propose_beat_remove")
-    target.tool(propose_beat_split_tool, name="propose_beat_split")
-    target.tool(propose_beat_merge_tool, name="propose_beat_merge")
-    target.tool(propose_beat_move_tool, name="propose_beat_move")
-    target.tool(propose_beat_range_tool, name="propose_beat_range")
+    target.tool(propose_chapter_tool, name="propose_chapter")
+    target.tool(propose_chapter_structure_tool, name="propose_chapter_structure")
+    target.tool(propose_beat_tool, name="propose_beat")
+    target.tool(propose_beat_structure_tool, name="propose_beat_structure")
     for tool, name in ((propose_time_point_tool, "propose_time_point"), (propose_relation_tool, "propose_relation")):
         target.tool(tool, name=name)
 
@@ -181,7 +169,7 @@ def _hit_paragraph(hit: dict[str, Any], paragraphs: list[str]) -> int | list[int
 SEMANTIC_CORE_MIN_LIMIT = 20
 SEMANTIC_CORE_LIMIT_MULTIPLIER = 5
 
-def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
+def _semantic_search_result(ctx: RunContext[AgentDeps], query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
     """按意思搜索正文；索引过期时保留旧索引结果并标记 stale，不假装它包含最近改动。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER)))
     semantic_hits = result.get("hits", [])
@@ -222,7 +210,7 @@ def semantic_search_tool(ctx: RunContext[AgentDeps], query: str, chapter_ids: li
         for index in indices:
             hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
     filtered = {**result, "hits": hits[:max(0, limit)], "truncated": bool(result.get("truncated")) or len(hits) > max(0, limit)}
-    return ctx.deps.call("semantic_search", {"query": query, "chapter_ids": chapter_ids, "limit": limit}, filtered)
+    return filtered
 
 
 def check_draft_tool(ctx: RunContext[AgentDeps], chapter_id: str, draft_text: str, at: str | None = None, card_ids: list[str] | None = None) -> dict[str, Any]:
@@ -237,12 +225,12 @@ def read_writing_rules_tool(ctx: RunContext[AgentDeps], at: str | None = None) -
     return ctx.deps.call("read_writing_rules", {"at": at}, result)
 
 
-def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
+def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
     """按故事时间列出设定卡的每次出场；每条带 status（before_now / after_now）。此刻之后会标 after_now，不许当成已经发生的事来用。"""
     at = resolve_at_alias(ctx.deps.now_time_id if at is None else at, ctx.deps.now_time_id)
     card = next((c for c in ctx.deps.work.get("concepts", []) if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title), None)
     if card is None:
-        return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": False, "reason": "找不到这张设定卡"})
+        return {"found": False, "reason": "找不到这张设定卡"}
     terms = [str(card.get("title", ""))] + [str(x) for x in card.get("aliases", [])]
     selected_time = None if at == "origin" else at
     ranks = point_ranks(ctx.deps.work)
@@ -274,12 +262,9 @@ def read_appearances_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at:
     if before_hits:
         before_hits[0]["first"] = True
         before_hits[-1]["latest"] = True
-    return ctx.deps.call("read_appearances", {"card_id_or_title": card_id_or_title, "at": at}, {"found": bool(hits), "card_id": str(card.get("id")), "title": card.get("title", ""), "hits": hits})
+    return {"found": bool(hits), "card_id": str(card.get("id")), "title": card.get("title", ""), "hits": hits}
 
 
-def read_aliases_terms_tool(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
-    """写对白或称呼之前，查询卡的别名与正反向称谓规则。"""
-    return ctx.deps.call("read_aliases_terms", {"card_id_or_title": card_id_or_title, "at": at}, read_aliases_terms(ctx.deps.work, card_id_or_title, at, ctx.deps.now_time_id))
 
 
 def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_card_id: str | None = None, limit: int = 3) -> dict[str, Any]:
@@ -328,10 +313,6 @@ def read_timeline_tool(
     )
 
 
-def search_text_tool(ctx: RunContext[AgentDeps], keyword: str, chapter_ids: list[str] | None = None) -> dict[str, Any]:
-    """搜索正文中的关键词，返回当前故事时间、命中段落和是否截断；每条命中都带章节 id，拿到之后后续调用一律用 id。"""
-    args = {"keyword": keyword, "chapter_ids": chapter_ids}
-    return ctx.deps.call("search_text", args, search_text(ctx.deps.work, keyword, ctx.deps.now_time_id, chapter_ids, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
 async def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_start: int | None = None, paragraph_end: int | None = None) -> dict[str, Any]:
@@ -357,17 +338,8 @@ async def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragra
     return ctx.deps.call("read_chapter", args, result)
 
 
-def read_setting_card_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
-    """读取按当前故事时间投影后的设定卡，返回存在区间与各时刻版本。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
-    args = {"title_or_id": title_or_id}
-    return ctx.deps.call("read_setting_card", args, read_setting_card(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
 
-def read_card_versions_tool(ctx: RunContext[AgentDeps], title_or_id: str, at_ids: list[str] | None = None) -> dict[str, Any]:
-    """读取一张卡在若干时刻的多版本。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
-    resolved_at_ids = None if at_ids is None else [resolve_at_alias(value, ctx.deps.now_time_id) for value in at_ids]
-    args = {"title_or_id": title_or_id, "at_ids": resolved_at_ids}
-    return ctx.deps.call("read_card_versions", args, read_card_versions(ctx.deps.work, title_or_id, at_ids, ctx.deps.now_time_id))
 
 
 def read_context_list_tool(ctx: RunContext[AgentDeps], chapter_id: str, beat_id: str | None = None, selection: str | None = None, at: str | None = None) -> dict[str, Any]:
@@ -396,124 +368,179 @@ def propose_writing_rule_tool(ctx: RunContext[AgentDeps], text: str, rationale: 
     return ctx.deps.call("propose_writing_rule", args, propose_writing_rule(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, text, rationale))
 
 
-def propose_chapter_rename_tool(ctx: RunContext[AgentDeps], chapter_id: str, title: str, rationale: str) -> dict[str, Any]:
-    """作者要给已有章节换标题时使用；提供章节 id、新标题和理由。
+def _proposal_error(exc: InvalidTarget) -> dict[str, str]:
+    return {"error": "invalid_target", "message": str(exc)}
 
-    标题会先规范化；章节不存在、标题为空或标题没有实际变化时会被拒绝。
-    """
-    args = {"chapter_id": chapter_id, "title": title, "rationale": rationale}
+
+def propose_chapter_tool(
+    ctx: RunContext[AgentDeps], action: str, id: str | None, volume_id: str | None,
+    after_id: str | None, title: str | None, text: str | None, outline: str | None,
+    rationale: str,
+) -> dict[str, Any]:
+    """新增、改名、移动或删除章节；id 与时刻/落点均显式传入。"""
+    args = {"action": action, "id": id, "volume_id": volume_id, "after_id": after_id, "title": title, "text": text, "outline": outline, "rationale": rationale}
     try:
-        result = propose_chapter_rename(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, title, rationale)
+        if action == "add":
+            if id is not None:
+                raise InvalidTarget("新增章节不接受 id")
+            if title is None:
+                raise InvalidTarget("新增章节必须提供 title")
+            result = propose_chapter_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, volume_id, after_id, title, text or "", outline or "", rationale)
+        elif action == "rename":
+            if id is None:
+                raise InvalidTarget("改名章节必须提供 id")
+            if title is None:
+                raise InvalidTarget("改名章节必须提供 title")
+            result = propose_chapter_rename(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, title, rationale)
+        elif action == "move":
+            if id is None:
+                raise InvalidTarget("移动章节必须提供 id")
+            result = propose_chapter_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, volume_id, after_id, rationale)
+        elif action == "remove":
+            if id is None:
+                raise InvalidTarget("删除章节必须提供 id")
+            result = propose_chapter_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
+        else:
+            raise InvalidTarget("章 action 无效")
     except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_chapter_rename", args, result)
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_chapter", args, result)
 
 
-def propose_chapter_split_tool(ctx: RunContext[AgentDeps], chapter_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
-    """提议从正文中的唯一文字处拆出新章。"""
-    args = {"chapter_id": chapter_id, "at_text": at_text, "new_title": new_title, "rationale": rationale}
+def propose_chapter_structure_tool(
+    ctx: RunContext[AgentDeps], action: str, ids: list[str], split_at_text: str | None,
+    new_title: str | None, keep_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    """按唯一原文拆章，或合并相邻章节；拆合独立于章节日常编辑。"""
+    args = {"action": action, "ids": ids, "split_at_text": split_at_text, "new_title": new_title, "keep_id": keep_id, "rationale": rationale}
     try:
-        result = propose_chapter_split(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, at_text, new_title, rationale)
+        if action == "split":
+            if len(ids) != 1 or split_at_text is None or new_title is None:
+                raise InvalidTarget("拆章必须提供一个 id、split_at_text 和 new_title")
+            result = propose_chapter_split(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, ids[0], split_at_text, new_title, rationale)
+        elif action == "merge":
+            if len(ids) < 2 or keep_id is None:
+                raise InvalidTarget("合章必须提供至少两个 ids 和 keep_id")
+            result = propose_chapter_merge(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, ids, keep_id, rationale)
+        else:
+            raise InvalidTarget("章结构 action 无效")
     except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_chapter_split", args, result)
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_chapter_structure", args, result)
 
 
-def propose_beat_split_tool(ctx: RunContext[AgentDeps], beat_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
-    """提议从正文中的唯一段首处拆出新节拍。"""
-    args = {"beat_id": beat_id, "at_text": at_text, "new_title": new_title, "rationale": rationale}
+def propose_beat_tool(
+    ctx: RunContext[AgentDeps], action: str, id: str | None, chapter_id: str | None,
+    after_id: str | None, title: str | None, range_text: str | None, color: str | None,
+    tail_following: bool | None, rationale: str,
+) -> dict[str, Any]:
+    """新增、移动、改范围或删除节拍；after_id 为空表示排在最前。"""
+    args = {"action": action, "id": id, "chapter_id": chapter_id, "after_id": after_id, "title": title, "range_text": range_text, "color": color, "tail_following": tail_following, "rationale": rationale}
     try:
-        result = propose_beat_split(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, beat_id, at_text, new_title, rationale)
+        if action == "add":
+            if id is not None:
+                raise InvalidTarget("新增节拍不接受 id")
+            if chapter_id is None or title is None:
+                raise InvalidTarget("新增节拍必须提供 chapter_id 和 title")
+            result = propose_beat_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, after_id, title, range_text, color, bool(tail_following), rationale)
+        elif action == "move":
+            if id is None:
+                raise InvalidTarget("移动节拍必须提供 id")
+            result = propose_beat_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, after_id, rationale)
+        elif action == "set_range":
+            if id is None:
+                raise InvalidTarget("修改节拍范围必须提供 id")
+            result = propose_beat_range(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, range_text, rationale)
+        elif action == "remove":
+            if id is None:
+                raise InvalidTarget("删除节拍必须提供 id")
+            result = propose_beat_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
+        else:
+            raise InvalidTarget("节拍 action 无效")
     except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_beat_split", args, result)
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_beat", args, result)
 
 
-def propose_chapter_merge_tool(ctx: RunContext[AgentDeps], chapter_ids: list[str], keep_chapter_id: str, rationale: str) -> dict[str, Any]:
-    """提议把相邻章节合并，并保留指定章节的身份。"""
-    args = {"chapter_ids": chapter_ids, "keep_chapter_id": keep_chapter_id, "rationale": rationale}
+def propose_beat_structure_tool(
+    ctx: RunContext[AgentDeps], action: str, ids: list[str], split_at_text: str | None,
+    new_title: str | None, keep_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    """按唯一原文拆节拍，或合并相邻节拍。"""
+    args = {"action": action, "ids": ids, "split_at_text": split_at_text, "new_title": new_title, "keep_id": keep_id, "rationale": rationale}
     try:
-        result = propose_chapter_merge(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_ids, keep_chapter_id, rationale)
+        if action == "split":
+            if len(ids) != 1 or split_at_text is None or new_title is None:
+                raise InvalidTarget("拆节拍必须提供一个 id、split_at_text 和 new_title")
+            result = propose_beat_split(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, ids[0], split_at_text, new_title, rationale)
+        elif action == "merge":
+            if len(ids) < 2 or keep_id is None:
+                raise InvalidTarget("合节拍必须提供至少两个 ids 和 keep_id")
+            result = propose_beat_merge(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, ids, keep_id, rationale)
+        else:
+            raise InvalidTarget("节拍结构 action 无效")
     except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_chapter_merge", args, result)
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_beat_structure", args, result)
 
 
-def propose_beat_merge_tool(ctx: RunContext[AgentDeps], beat_ids: list[str], keep_beat_id: str, rationale: str) -> dict[str, Any]:
-    """提议把相邻节拍合并，并保留指定节拍的身份。"""
-    args = {"beat_ids": beat_ids, "keep_beat_id": keep_beat_id, "rationale": rationale}
-    try:
-        result = propose_beat_merge(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, beat_ids, keep_beat_id, rationale)
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_beat_merge", args, result)
+def read_card_tool(
+    ctx: RunContext[AgentDeps], id: str, at: str, include: list[str] | None = None,
+    version_at_ids: list[str] | None = None,
+) -> dict[str, Any]:
+    """按 id 和显式时刻组合读取卡片的当前状态、版本、出场和称谓。"""
+    includes = ["current"] if include is None else include
+    allowed = {"current", "versions", "appearances", "aliases_terms"}
+    if not set(includes) <= allowed:
+        result = {"error": "invalid_target", "message": "read_card include 只能包含 current、versions、appearances、aliases_terms"}
+    else:
+        result = {}
+        if "current" in includes:
+            result.update(read_setting_card(ctx.deps.work, id, at, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
+        if "versions" in includes:
+            result["versions"] = read_card_versions(ctx.deps.work, id, version_at_ids, ctx.deps.now_time_id).get("versions", [])
+        if "appearances" in includes:
+            result["appearances"] = _read_appearances_result(ctx, id, at).get("hits", [])
+        if "aliases_terms" in includes:
+            result["aliases_terms"] = read_aliases_terms(ctx.deps.work, id, at, ctx.deps.now_time_id).get("terms", [])
+    args = {"id": id, "at": at, "include": includes, "version_at_ids": version_at_ids}
+    return ctx.deps.call("read_card", args, result)
 
 
-def propose_chapter_remove_tool(ctx: RunContext[AgentDeps], chapter_id: str, rationale: str) -> dict[str, Any]:
-    """提议删除章节；只写入变更清单，不修改作品。"""
-    args = {"chapter_id": chapter_id, "rationale": rationale}
-    try:
-        result = propose_chapter_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, rationale)
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_chapter_remove", args, result)
+def search_manuscript_tool(
+    ctx: RunContext[AgentDeps], query: str, mode: str, chapter_ids: list[str] | None = None, limit: int = 8,
+) -> dict[str, Any]:
+    """以关键词或语义搜索正文；mode 必须明确。"""
+    args = {"query": query, "mode": mode, "chapter_ids": chapter_ids, "limit": limit}
+    if mode == "keyword":
+        result = {**search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, limit, package=ctx.deps.package, thread_id=ctx.deps.thread_id), "mode": "keyword"}
+    elif mode == "semantic":
+        result = _semantic_search_result(ctx, query, chapter_ids, limit)
+    else:
+        result = {"error": "invalid_target", "message": "搜索 mode 必须是 keyword 或 semantic"}
+    return ctx.deps.call("search_manuscript", args, result)
 
 
-def propose_beat_remove_tool(ctx: RunContext[AgentDeps], beat_id: str, rationale: str) -> dict[str, Any]:
-    """提议删除节拍；只写入变更清单，不修改作品。"""
-    args = {"beat_id": beat_id, "rationale": rationale}
-    try:
-        result = propose_beat_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, beat_id, rationale)
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_beat_remove", args, result)
 
 
-def propose_chapter_add_tool(ctx: RunContext[AgentDeps], volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
-    """提议新章；用于已有卷或卷外组的新增章节，标题会规整并预铸 id，落点不存在或标题无效时拒绝。"""
-    args = {"volume_id": volume_id, "after_id": after_id, "title": title, "text": text, "outline": outline, "rationale": rationale}
-    try:
-        result = propose_chapter_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, volume_id, after_id, title, text, outline, rationale)
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_chapter_add", args, result)
 
 
-def propose_beat_add_tool(ctx: RunContext[AgentDeps], chapter_id: str, after_id: str | None, title: str, range_text: str | None = None, color: str | None = None, tail_following: bool = False, rationale: str = "") -> dict[str, Any]:
-    """提议在章节中新增节拍；用于明确节拍标题与可选正文范围，空标题、坏落点、坏颜色或未按段对齐的范围会拒绝。"""
-    args = {"chapter_id": chapter_id, "after_id": after_id, "title": title, "range_text": range_text, "color": color, "tail_following": tail_following, "rationale": rationale}
-    try:
-        result = propose_beat_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, after_id, title, range_text, color, tail_following, rationale)
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_beat_add", args, result)
 
 
-def propose_beat_move_tool(ctx: RunContext[AgentDeps], beat_id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
-    """提议调整同一章节内节拍顺序；after_id 为 null 表示置于最前。节拍或落点不存在、跨章、自己落自己或顺序不变时拒绝。"""
-    args = {"beat_id": beat_id, "after_id": after_id, "rationale": rationale}
-    try: result = propose_beat_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, beat_id, after_id, rationale)
-    except InvalidTarget as exc: result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_beat_move", args, result)
 
-def propose_beat_range_tool(ctx: RunContext[AgentDeps], beat_id: str, range_text: str | None, rationale: str) -> dict[str, Any]:
-    """提议修改节拍正文范围；range_text 为 null 表示清除范围。节拍不存在、文本不唯一、未按段首段尾对齐、重叠或范围不变时拒绝。"""
-    args = {"beat_id": beat_id, "range_text": range_text, "rationale": rationale}
-    try: result = propose_beat_range(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, beat_id, range_text, rationale)
-    except InvalidTarget as exc: result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_beat_range", args, result)
 
-def propose_chapter_move_tool(ctx: RunContext[AgentDeps], chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
-    """作者要调整章节顺序或换卷时使用；给章节 id、目标卷和锚点。
 
-    volume_id 为 null 表示卷外章节组，after_id 为 null 表示排在目标组最前；目标卷或锚点不存在、或位置没有变化时会被拒绝。
-    """
-    args = {"chapter_id": chapter_id, "volume_id": volume_id, "after_id": after_id, "rationale": rationale}
-    try:
-        result = propose_chapter_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, chapter_id, volume_id, after_id, rationale)
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_chapter_move", args, result)
+
+
+
+
+
+
+
+
+
+
+
 
 def propose_material_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, title: str | None,

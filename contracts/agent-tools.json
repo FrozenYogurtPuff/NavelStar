@@ -2,9 +2,11 @@
   "offer_directions": [
     "directions"
   ],
-  "search_text": [
-    "keyword",
-    "chapter_ids"
+  "search_manuscript": [
+    "query",
+    "mode",
+    "chapter_ids",
+    "limit"
   ],
   "read_timeline": [
     "at"
@@ -14,8 +16,11 @@
     "paragraph_start",
     "paragraph_end"
   ],
-  "read_setting_card": [
-    "title_or_id"
+  "read_card": [
+    "id",
+    "at",
+    "include",
+    "version_at_ids"
   ],
   "read_plan_node": [
     "title_or_id"
@@ -23,79 +28,10 @@
   "read_material": [
     "title_or_id"
   ],
-  "read_card_versions": [
-    "title_or_id",
-    "at_ids"
-  ],
   "read_context_list": [
     "chapter_id",
     "beat_id",
     "selection",
-    "at"
-  ],
-  "propose_text_change": [
-    "chapter_id",
-    "action",
-    "new_text",
-    "rationale",
-    "after_paragraph",
-    "from_paragraph",
-    "to_paragraph",
-    "head",
-    "exact_text"
-  ],
-  "propose_chapter_rename": [
-    "chapter_id",
-    "title",
-    "rationale"
-  ],
-  "propose_chapter_move": [
-    "chapter_id",
-    "volume_id",
-    "after_id",
-    "rationale"
-  ],
-  "propose_chapter_add": [
-    "volume_id",
-    "after_id",
-    "title",
-    "text",
-    "outline",
-    "rationale"
-  ],
-  "propose_chapter_remove": [
-    "chapter_id",
-    "rationale"
-  ],
-  "propose_beat_remove": [
-    "beat_id",
-    "rationale"
-  ],
-  "propose_beat_add": [
-    "chapter_id",
-    "after_id",
-    "title",
-    "range_text",
-    "color",
-    "tail_following",
-    "rationale"
-  ],
-  "semantic_search": [
-    "query",
-    "chapter_ids",
-    "limit"
-  ],
-  "read_appearances": [
-    "card_id_or_title",
-    "at"
-  ],
-  "find_style_examples": [
-    "query",
-    "viewpoint_card_id",
-    "limit"
-  ],
-  "read_aliases_terms": [
-    "card_id_or_title",
     "at"
   ],
   "read_writing_rules": [
@@ -107,69 +43,21 @@
     "at",
     "card_ids"
   ],
-  "propose_writing_rule": [
-    "text",
-    "rationale"
+  "find_style_examples": [
+    "query",
+    "viewpoint_card_id",
+    "limit"
   ],
-  "propose_beat_move": [
-    "beat_id",
-    "after_id",
-    "rationale"
-  ],
-  "propose_beat_range": [
-    "beat_id",
-    "range_text",
-    "rationale"
-  ],
-  "propose_chapter_split": [
+  "propose_text_change": [
     "chapter_id",
-    "at_text",
-    "new_title",
-    "rationale"
-  ],
-  "propose_beat_split": [
-    "beat_id",
-    "at_text",
-    "new_title",
-    "rationale"
-  ],
-  "propose_chapter_merge": [
-    "chapter_ids",
-    "keep_chapter_id",
-    "rationale"
-  ],
-  "propose_beat_merge": [
-    "beat_ids",
-    "keep_beat_id",
-    "rationale"
-  ],
-  "propose_material": [
     "action",
-    "id",
-    "title",
-    "body",
-    "use_when",
-    "after_id",
-    "rationale"
-  ],
-  "propose_relation": [
-    "action",
-    "id",
-    "a_id",
-    "b_id",
-    "relation_type",
-    "description",
-    "directed",
-    "rationale"
-  ],
-  "propose_time_point": [
-    "action",
-    "id",
-    "parent_id",
-    "after_id",
-    "title",
-    "description",
-    "rationale"
+    "new_text",
+    "rationale",
+    "after_paragraph",
+    "from_paragraph",
+    "to_paragraph",
+    "head",
+    "exact_text"
   ],
   "propose_plan_node": [
     "action",
@@ -188,6 +76,75 @@
     "description",
     "exists_from",
     "exists_until",
+    "rationale"
+  ],
+  "propose_writing_rule": [
+    "text",
+    "rationale"
+  ],
+  "propose_material": [
+    "action",
+    "id",
+    "title",
+    "body",
+    "use_when",
+    "after_id",
+    "rationale"
+  ],
+  "propose_chapter": [
+    "action",
+    "id",
+    "volume_id",
+    "after_id",
+    "title",
+    "text",
+    "outline",
+    "rationale"
+  ],
+  "propose_chapter_structure": [
+    "action",
+    "ids",
+    "split_at_text",
+    "new_title",
+    "keep_id",
+    "rationale"
+  ],
+  "propose_beat": [
+    "action",
+    "id",
+    "chapter_id",
+    "after_id",
+    "title",
+    "range_text",
+    "color",
+    "tail_following",
+    "rationale"
+  ],
+  "propose_beat_structure": [
+    "action",
+    "ids",
+    "split_at_text",
+    "new_title",
+    "keep_id",
+    "rationale"
+  ],
+  "propose_time_point": [
+    "action",
+    "id",
+    "parent_id",
+    "after_id",
+    "title",
+    "description",
+    "rationale"
+  ],
+  "propose_relation": [
+    "action",
+    "id",
+    "a_id",
+    "b_id",
+    "relation_type",
+    "description",
+    "directed",
     "rationale"
   ]
 }

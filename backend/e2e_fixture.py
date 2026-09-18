@@ -270,56 +270,55 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
 
     first_material, last_material = materials[0], materials[-1]
     return [
-        {"tool": "propose_chapter_rename", "kind": "chapter.rename", "args": {
-            "chapter_id": str(rename_chapter["id"]),
-            "title": f"{rename_chapter['title']}（T11）", "rationale": "T11 各类夹具",
+        {"tool": "propose_chapter", "kind": "chapter.rename", "args": {
+            "action": "rename", "id": str(rename_chapter["id"]), "volume_id": None, "after_id": None,
+            "title": f"{rename_chapter['title']}（T11）", "text": None, "outline": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_chapter_move", "kind": "chapter.move", "args": {
-            "chapter_id": str(move_chapter["id"]),
+        {"tool": "propose_chapter", "kind": "chapter.move", "args": {
+            "action": "move", "id": str(move_chapter["id"]),
             "volume_id": str(destination_volume["id"]), "after_id": destination_after,
-            "rationale": "T11 各类夹具",
+            "title": None, "text": None, "outline": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_chapter_add", "kind": "chapter.add", "args": {
-            "volume_id": None, "after_id": None, "title": "T11样例新增章",
-            "text": "这是一段只供撤回验收使用的样例正文。", "outline": "撤回验收",
-            "rationale": "T11 各类夹具",
+        {"tool": "propose_chapter", "kind": "chapter.add", "args": {
+            "action": "add", "id": None, "volume_id": None, "after_id": None, "title": "T11样例新增章",
+            "text": "这是一段只供撤回验收使用的样例正文。", "outline": "撤回验收", "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_chapter_remove", "kind": "chapter.remove", "args": {
-            "chapter_id": str(remove_chapter["id"]), "rationale": "T11 各类夹具",
+        {"tool": "propose_chapter", "kind": "chapter.remove", "args": {
+            "action": "remove", "id": str(remove_chapter["id"]), "volume_id": None, "after_id": None,
+            "title": None, "text": None, "outline": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_chapter_split", "kind": "chapter.split", "args": {
-            "chapter_id": split_chapter_id, "at_text": chapter_at,
-            "new_title": "T11拆分章", "rationale": "T11 各类夹具",
+        {"tool": "propose_chapter_structure", "kind": "chapter.split", "args": {
+            "action": "split", "ids": [split_chapter_id], "split_at_text": chapter_at,
+            "new_title": "T11拆分章", "keep_id": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_chapter_merge", "kind": "chapter.merge", "args": {
-            "chapter_ids": [str(item["id"]) for item in merge_chapters],
-            "keep_chapter_id": str(merge_chapters[0]["id"]),
-            "rationale": "T11 各类夹具",
+        {"tool": "propose_chapter_structure", "kind": "chapter.merge", "args": {
+            "action": "merge", "ids": [str(item["id"]) for item in merge_chapters],
+            "split_at_text": None, "new_title": None, "keep_id": str(merge_chapters[0]["id"]), "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_beat_add", "kind": "beat.add", "args": {
-            "chapter_id": str(add_beat_chapter["id"]), "after_id": None,
+        {"tool": "propose_beat", "kind": "beat.add", "args": {
+            "action": "add", "id": None, "chapter_id": str(add_beat_chapter["id"]), "after_id": None,
             "title": "T11新增节拍", "range_text": None, "color": None,
             "tail_following": False, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_beat_remove", "kind": "beat.remove", "args": {
-            "beat_id": str(remove_beat["id"]), "rationale": "T11 各类夹具",
+        {"tool": "propose_beat", "kind": "beat.remove", "args": {
+            "action": "remove", "id": str(remove_beat["id"]), "chapter_id": None, "after_id": None,
+            "title": None, "range_text": None, "color": None, "tail_following": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_beat_move", "kind": "beat.move", "args": {
-            "beat_id": str(move_beat["id"]), "after_id": None,
-            "rationale": "T11 各类夹具",
+        {"tool": "propose_beat", "kind": "beat.move", "args": {
+            "action": "move", "id": str(move_beat["id"]), "chapter_id": None, "after_id": None,
+            "title": None, "range_text": None, "color": None, "tail_following": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_beat_range", "kind": "beat.range", "args": {
-            "beat_id": str(range_beat["id"]), "range_text": None,
-            "rationale": "T11 各类夹具",
+        {"tool": "propose_beat", "kind": "beat.range", "args": {
+            "action": "set_range", "id": str(range_beat["id"]), "chapter_id": None, "after_id": None,
+            "title": None, "range_text": None, "color": None, "tail_following": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_beat_split", "kind": "beat.split", "args": {
-            "beat_id": str(split_beat["id"]), "at_text": beat_at,
-            "new_title": "T11拆分节拍", "rationale": "T11 各类夹具",
+        {"tool": "propose_beat_structure", "kind": "beat.split", "args": {
+            "action": "split", "ids": [str(split_beat["id"])], "split_at_text": beat_at,
+            "new_title": "T11拆分节拍", "keep_id": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_beat_merge", "kind": "beat.merge", "args": {
-            "beat_ids": [str(item["id"]) for item in merge_beats],
-            "keep_beat_id": str(merge_beats[0]["id"]),
-            "rationale": "T11 各类夹具",
+        {"tool": "propose_beat_structure", "kind": "beat.merge", "args": {
+            "action": "merge", "ids": [str(item["id"]) for item in merge_beats], "split_at_text": None,
+            "new_title": None, "keep_id": str(merge_beats[0]["id"]), "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_material", "kind": "material.edit", "args": {"action": "edit",
             "id": str(first_material["id"]), "title": None,

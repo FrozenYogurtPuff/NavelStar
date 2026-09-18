@@ -403,7 +403,7 @@ def test_agent_chat_reports_unavailable_model_as_503(seeded: Path, monkeypatch, 
 
 
 def test_agui_dispatch_streams_tool_events_and_persists_tool_call(seeded: Path, monkeypatch) -> None:
-    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_manuscript"]))
     status, stream = run_agui_dispatch(seeded, "thread-e2e", "run-e2e", "查正文",
                                        context_text="【本轮上下文】焦点：第三章")
     assert status == 200
@@ -428,13 +428,13 @@ def test_tool_name_is_one_set_across_table_stream_and_summary_table(seeded: Path
     证伪：把 `agent._register_tools` 的 `name=` 去掉（吃 pydantic-ai 拿函数名当工具名
     的默认值），注册名变回 `search_text_tool`，这条必须红。
     """
-    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_manuscript"]))
     status, _stream = run_agui_dispatch(seeded, "names", "run-names", "查正文")
     assert status == 200
 
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
         table_names = [row[0] for row in conn.execute("SELECT tool_name FROM tool_call ORDER BY id")]
-    assert table_names == ["search_text"], "落表的名字来自 AgentDeps.call"
+    assert table_names == ["search_manuscript"], "落表的名字来自 AgentDeps.call"
 
     thread = TestClient(create_app(seeded)).get(
         "/agent/threads/names", params={"package": str(seeded)}
@@ -909,13 +909,13 @@ def test_temporal_wrappers_record_resolved_now_arguments(seeded: Path) -> None:
     ctx = cast(Any, SimpleNamespace(deps=deps))
     agent_module.read_timeline_tool(ctx, at="now")
     agent_module.read_context_list_tool(ctx, "c1", at="now")
-    agent_module.read_card_versions_tool(ctx, "k1", ["now"])
+    _read_card_versions_tool(ctx, "k1", ["now"])
     existence = _propose_card_existence(
         ctx, "k1", exists_from="now", rationale="因为",
     )
     assert deps.tool_calls[-4]["arguments"]["at"] == "t3"
     assert deps.tool_calls[-3]["arguments"]["at"] == "t3"
-    assert deps.tool_calls[-2]["arguments"]["at_ids"] == ["t3"]
+    assert deps.tool_calls[-2]["arguments"]["version_at_ids"] == ["t3"]
     assert deps.tool_calls[-1]["arguments"]["exists_from"] == "t3"
     assert "now" not in deps.tool_calls[-4]["arguments"].values()
     assert "now" not in deps.tool_calls[-3]["arguments"].values()
@@ -965,7 +965,7 @@ def _appearance_deps(*, at: str | None = "t2") -> agent_module.AgentDeps:
 
 
 def _appearance_ids(deps: agent_module.AgentDeps, at: str | None) -> list[str]:
-    result = agent_module.read_appearances_tool(
+    result = _read_appearances_tool(
         cast(Any, SimpleNamespace(deps=deps)), "card", at=at,
     )
     return [hit["chapter_id"] for hit in result["hits"]]
@@ -977,7 +977,7 @@ def test_read_appearances_keeps_past_and_current_for_selected_time() -> None:
 
 
 def test_read_appearances_lists_future_with_status_without_latest() -> None:
-    result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=_appearance_deps())), "card", at="t2")
+    result = _read_appearances_tool(cast(Any, SimpleNamespace(deps=_appearance_deps())), "card", at="t2")
     future = next(hit for hit in result["hits"] if hit["chapter_id"] == "future")
     assert future["status"] == "after_now"
     assert "latest" not in future
@@ -985,7 +985,7 @@ def test_read_appearances_lists_future_with_status_without_latest() -> None:
 
 
 def test_read_appearances_at_t3_marks_future_as_before_now() -> None:
-    result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=_appearance_deps())), "card", at="t3")
+    result = _read_appearances_tool(cast(Any, SimpleNamespace(deps=_appearance_deps())), "card", at="t3")
     assert next(hit for hit in result["hits"] if hit["chapter_id"] == "future")["status"] == "before_now"
 
 
@@ -1013,7 +1013,7 @@ def test_read_appearances_returns_every_occurrence_in_story_time_order_and_alias
             ],
         }, now_time_id="t2", focus={}, package="unused", thread_id="appearances", round_id="appearances",
     )
-    result = agent_module.read_appearances_tool(cast(Any, SimpleNamespace(deps=deps)), "card")
+    result = _read_appearances_tool(cast(Any, SimpleNamespace(deps=deps)), "card")
     assert [hit["chapter_id"] for hit in result["hits"]] == ["early", "late", "late"]
     assert result["hits"][0]["occurrence"] == 1
     assert result["hits"][1]["occurrence"] == 1
@@ -1033,7 +1033,7 @@ def test_semantic_search_tool_modes_and_hit_shape(monkeypatch: Any, tmp_path: Pa
     async def fresh(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": 0.9, "excerpt": "命中正文"}]}
     monkeypatch.setattr(agent_module, "semantic_search", fresh)
-    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
+    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
     assert result["mode"] == "semantic" and result["reason"]
     assert set(result["hits"][0]) == {"chapter_id", "chapter_title", "paragraph_start", "paragraph_end", "score", "excerpt"}
 
@@ -1043,7 +1043,7 @@ def test_semantic_search_keyword_fallback_matches_search_text(monkeypatch: Any, 
     deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def absent(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": False, "stale": False, "hits": []}
     monkeypatch.setattr(agent_module, "semantic_search", absent)
-    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
+    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
     direct = agent_module.search_text(deps.work, "命中", None, package=package, thread_id="t")
     assert result["mode"] == "keyword_fallback" and result["reason"]
     assert [h["chapter_id"] for h in result["hits"]] == [h["chapter_id"] for h in direct["hits"]]
@@ -1054,7 +1054,7 @@ def test_semantic_search_stale_uses_stale_mode(monkeypatch: Any, tmp_path: Path)
     deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": 0.9, "excerpt": "命中正文"}]}
     monkeypatch.setattr(agent_module, "semantic_search", stale)
-    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
+    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中")
     assert result["mode"] == "stale" and "索引过期" in result["reason"]
 
 
@@ -1063,7 +1063,7 @@ def test_semantic_search_empty_is_unavailable(monkeypatch: Any, tmp_path: Path) 
     deps = agent_module.AgentDeps(work={"chapters": [{"id": "c1", "text": "命中正文"}]}, now_time_id=None, focus={}, package=package, thread_id="t", round_id="r")
     async def absent(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": False, "stale": False, "hits": []}
     monkeypatch.setattr(agent_module, "semantic_search", absent)
-    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "")
+    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "")
     assert result["mode"] == "unavailable" and result["reason"] and result["hits"] == []
 
 
@@ -1110,7 +1110,7 @@ def test_semantic_tools_hits_carry_chapter_title(
 
         monkeypatch.setattr(agent_module, "search_text", keyword)
     monkeypatch.setattr(agent_module, "semantic_search", search)
-    tool = agent_module.semantic_search_tool if tool_name == "semantic" else agent_module.find_style_examples_tool
+    tool = _semantic_search_tool if tool_name == "semantic" else agent_module.find_style_examples_tool
 
     result = tool(cast(Any, SimpleNamespace(deps=deps)), "正文")
     assert result["hits"]
@@ -1142,7 +1142,7 @@ def test_tools_resolve_contained_excerpt_to_exact_paragraph_and_ignore_title(mon
     async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "乙丙"}, {"kind": "chapter", "id": "c1", "field": "title", "score": .8, "excerpt": "乙丙"}]}
     monkeypatch.setattr(agent_module, "semantic_search", fake)
-    for tool, args in ((agent_module.semantic_search_tool, ("乙丙",)), (agent_module.find_style_examples_tool, ("乙丙",))):
+    for tool, args in ((_semantic_search_tool, ("乙丙",)), (agent_module.find_style_examples_tool, ("乙丙",))):
         result = tool(cast(Any, SimpleNamespace(deps=deps)), *args)
         assert result["hits"] == [{"chapter_id": "c1", "chapter_title": "", "paragraph_start": 1, "paragraph_end": 2, "score": .9, "excerpt": "乙丙"}]
 
@@ -1166,7 +1166,7 @@ def test_semantic_search_tool_returns_only_chapter_paragraph_hits_and_filters_ch
         {"kind": "chapter", "id": "c2", "field": "text", "score": 0.6, "excerpt": "另一段"},
         ]}
     monkeypatch.setattr(agent_module, "semantic_search", fake_semantic_search)
-    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中", ["c1"])
+    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "命中", ["c1"])
     assert set(result["hits"][0]) == {"chapter_id", "chapter_title", "paragraph_start", "paragraph_end", "score", "excerpt"}
     assert result["hits"] == [{"chapter_id": "c1", "chapter_title": "", "paragraph_start": 1, "paragraph_end": 2, "score": 0.9, "excerpt": "命中正文"}]
 
@@ -1298,7 +1298,7 @@ def test_chapter_split_tool_rejects(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-chapter-reject", round_id="split-chapter-reject-round",
     )
-    result = agent_module.propose_chapter_split_tool(
+    result = _chapter_structure_tool(
         cast(Any, SimpleNamespace(deps=deps)), chapter_id, at_text, new_title, "不应写入",
     )
     assert result["error"] == "invalid_target"
@@ -1337,7 +1337,7 @@ def test_beat_split_tool_rejects(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-beat-reject", round_id="split-beat-reject-round",
     )
-    result = agent_module.propose_beat_split_tool(
+    result = _beat_structure_tool(
         cast(Any, SimpleNamespace(deps=deps)), beat_id, at_text, new_title, "不应写入",
     )
     assert result["error"] == "invalid_target"
@@ -1350,7 +1350,7 @@ def test_chapter_split_tool_payload(seeded: Path) -> None:
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-chapter-payload", round_id="split-chapter-payload-round",
     )
-    result = agent_module.propose_chapter_split_tool(
+    result = _chapter_structure_tool(
         cast(Any, SimpleNamespace(deps=deps)),
         "c3", "信是用旧年的青绫纸封的。", "  第一章 第二段  ", "检查载荷",
     )
@@ -1365,7 +1365,7 @@ def test_chapter_split_tool_payload(seeded: Path) -> None:
 @pytest.mark.parametrize(
     ("chapter_ids", "keep_id", "message", "prepare"),
     [
-        (["c1"], "c1", "至少要两个才能合并", None),
+        (["c1"], "c1", "合章必须提供至少两个 ids 和 keep_id", None),
         (["c1", "c1"], "c1", "合并的对象不能重复", None),
         (["missing", "c2"], "c2", "有章不存在", None),
         (["c1", "c7"], "c1", "要合并的章必须在同一卷里", None),
@@ -1377,7 +1377,7 @@ def test_chapter_split_tool_payload(seeded: Path) -> None:
 def test_chapter_merge_tool_rejects(
     seeded: Path, chapter_ids: list[str], keep_id: str, message: str, prepare: Any,
 ) -> None:
-    result = agent_module.propose_chapter_merge_tool(
+    result = _chapter_structure_tool(
         cast(Any, _proposal_deps(seeded, round_id=f"chapter-merge-{message}")), chapter_ids, keep_id, "不应写入",
     )
     assert result["error"] == "invalid_target"
@@ -1388,8 +1388,8 @@ def test_chapter_merge_tool_rejects(
 @pytest.mark.parametrize(
     ("beat_ids", "keep_id", "message", "prepare"),
     [
-        ([], "b1", "至少要两个才能合并", None),
-        (["b1"], "b1", "至少要两个才能合并", None),
+        ([], "b1", "合节拍必须提供至少两个 ids 和 keep_id", None),
+        (["b1"], "b1", "合节拍必须提供至少两个 ids 和 keep_id", None),
         (["b1", "b1"], "b1", "合并的对象不能重复", None),
         (["missing", "b1"], "b1", "有节拍不存在", None),
         (["b1", "b3"], "b1", "要合并的节拍必须在同一章里", None),
@@ -1420,7 +1420,7 @@ def test_beat_merge_tool_rejects(
             conn.execute("UPDATE beat SET range_start=50, range_end=80 WHERE id='b5'")
             conn.execute("UPDATE beat SET range_start=40, range_end=60 WHERE id='b6'")
             conn.commit()
-    result = agent_module.propose_beat_merge_tool(
+    result = _beat_structure_tool(
         cast(Any, _proposal_deps(seeded, round_id=f"beat-merge-{message}")), beat_ids, keep_id, "不应写入",
     )
     assert result["error"] == "invalid_target"
@@ -1431,7 +1431,7 @@ def test_beat_merge_tool_rejects(
 def test_chapter_merge_tool_payload(seeded: Path) -> None:
     from backend.manuscript import save_chapter_text
     save_chapter_text(str(seeded), "c1", "𠀀第一章正文")
-    result = agent_module.propose_chapter_merge_tool(
+    result = _chapter_structure_tool(
         cast(Any, _proposal_deps(seeded, round_id="chapter-merge-payload")), ["c1", "c2"], "c2", "检查载荷",
     )
     item = result["item"]
@@ -1447,7 +1447,7 @@ def test_chapter_merge_tool_payload(seeded: Path) -> None:
 
 
 def test_beat_merge_tool_payload(seeded: Path) -> None:
-    result = agent_module.propose_beat_merge_tool(
+    result = _beat_structure_tool(
         cast(Any, _proposal_deps(seeded, round_id="beat-merge-payload")), ["b4", "b5"], "b5", "检查载荷",
     )
     item = result["item"]
@@ -1460,7 +1460,7 @@ def test_beat_merge_tool_payload(seeded: Path) -> None:
 
 
 def test_chapter_merge_response_equals_preview(seeded: Path) -> None:
-    result = agent_module.propose_chapter_merge_tool(
+    result = _chapter_structure_tool(
         cast(Any, _proposal_deps(seeded, round_id="chapter-merge-response")), ["c1", "c2"], "c2", "比对写入口",
     )
     payload = result["item"]["payload"]
@@ -1474,7 +1474,7 @@ def test_chapter_merge_response_equals_preview(seeded: Path) -> None:
 
 
 def test_beat_merge_response_equals_preview(seeded: Path) -> None:
-    result = agent_module.propose_beat_merge_tool(
+    result = _beat_structure_tool(
         cast(Any, _proposal_deps(seeded, round_id="beat-merge-response")), ["b4", "b5"], "b5", "比对写入口",
     )
     payload = result["item"]["payload"]
@@ -1495,9 +1495,9 @@ def test_merge_tool_proposal_adopts_with_written_structure(
     seeded: Path, kind: str, ids: list[str], keep: str, write_path: str, body_keys: tuple[str, str],
 ) -> None:
     if kind == "chapter.merge":
-        result = agent_module.propose_chapter_merge_tool(cast(Any, _proposal_deps(seeded, round_id="merge-adopt-chapter")), ids, keep, "整路采纳")
+        result = _chapter_structure_tool(cast(Any, _proposal_deps(seeded, round_id="merge-adopt-chapter")), ids, keep, "整路采纳")
     else:
-        result = agent_module.propose_beat_merge_tool(cast(Any, _proposal_deps(seeded, round_id="merge-adopt-beat")), ids, keep, "整路采纳")
+        result = _beat_structure_tool(cast(Any, _proposal_deps(seeded, round_id="merge-adopt-beat")), ids, keep, "整路采纳")
     item = result["item"]
     client = TestClient(create_app(seeded))
     write = client.post(write_path, json={body_keys[0]: ids, body_keys[1]: keep})
@@ -1525,7 +1525,7 @@ def test_beat_split_tool_payload(seeded: Path) -> None:
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-beat-payload", round_id="split-beat-payload-round",
     )
-    result = agent_module.propose_beat_split_tool(
+    result = _beat_structure_tool(
         cast(Any, SimpleNamespace(deps=deps)), "b3", "丙丁", "  后半  ", "检查载荷",
     )
     item = result["item"]
@@ -1542,7 +1542,7 @@ def test_split_proposal_preview_matches_the_real_chapter_split_write(seeded: Pat
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-chapter-preview", round_id="split-chapter-round",
     )
-    result = agent_module.propose_chapter_split_tool(
+    result = _chapter_structure_tool(
         cast(Any, SimpleNamespace(deps=deps)),
         "c3", "信是用旧年的青绫纸封的。", "第二段", "按段拆章",
     )
@@ -1554,7 +1554,7 @@ def test_split_proposal_preview_matches_the_real_chapter_split_write(seeded: Pat
     )
     assert written["before"] == payload["preview"]["before"]
     assert written["after"] == payload["preview"]["after"]
-    assert deps.tool_calls[0]["name"] == "propose_chapter_split"
+    assert deps.tool_calls[0]["name"] == "propose_chapter_structure"
 
 
 def test_split_proposal_preview_matches_the_real_beat_split_write(seeded: Path) -> None:
@@ -1562,7 +1562,7 @@ def test_split_proposal_preview_matches_the_real_beat_split_write(seeded: Path) 
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-beat-preview", round_id="split-beat-round",
     )
-    result = agent_module.propose_beat_split_tool(
+    result = _beat_structure_tool(
         cast(Any, SimpleNamespace(deps=deps)),
         "b6", "「报。」", "收束", "按段拆节拍",
     )
@@ -1578,7 +1578,7 @@ def test_split_proposal_preview_matches_the_real_beat_split_write(seeded: Path) 
     )
     assert written["before"] == payload["preview"]["before"]
     assert written["after"] == payload["preview"]["after"]
-    assert deps.tool_calls[0]["name"] == "propose_beat_split"
+    assert deps.tool_calls[0]["name"] == "propose_beat_structure"
 
 
 def test_split_proposal_uses_utf16_offsets_and_rejects_crossing_beat(seeded: Path) -> None:
@@ -1591,7 +1591,7 @@ def test_split_proposal_uses_utf16_offsets_and_rejects_crossing_beat(seeded: Pat
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-utf16", round_id="split-utf16-round",
     )
-    result = agent_module.propose_chapter_split_tool(
+    result = _chapter_structure_tool(
         cast(Any, SimpleNamespace(deps=deps)), "c2", "乙", "后半章", "验证 UTF-16",
     )
     assert result["item"]["payload"]["offset"] == 3
@@ -1600,15 +1600,15 @@ def test_split_proposal_uses_utf16_offsets_and_rejects_crossing_beat(seeded: Pat
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-invalid", round_id="split-invalid-round",
     )
-    invalid = agent_module.propose_chapter_split_tool(
+    invalid = _chapter_structure_tool(
         cast(Any, SimpleNamespace(deps=invalid_deps)), "c3", "手里", "不应写入", "跨节拍",
     )
     assert invalid["error"] == "invalid_target"
     assert list_items(seeded) == [result["item"]]
     assert invalid_deps.tool_calls == [{
-        "name": "propose_chapter_split",
+        "name": "propose_chapter_structure",
         "arguments": {
-            "chapter_id": "c3", "at_text": "手里", "new_title": "不应写入", "rationale": "跨节拍",
+            "action": "split", "ids": ["c3"], "split_at_text": "手里", "new_title": "不应写入", "keep_id": None, "rationale": "跨节拍",
         },
         "result": invalid,
     }]
@@ -1623,7 +1623,7 @@ def test_split_proposal_uses_utf16_offsets_and_rejects_crossing_beat(seeded: Pat
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="split-duplicate", round_id="split-duplicate-round",
     )
-    duplicate = agent_module.propose_chapter_split_tool(
+    duplicate = _chapter_structure_tool(
         cast(Any, SimpleNamespace(deps=duplicate_deps)),
         "c3", "信是用旧年的青绫纸封的。", "不应写入", "重复锚点",
     )
@@ -1670,16 +1670,12 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
             {"id": "a", "title": "方向一", "note": "说明一"},
             {"id": "b", "title": "方向二", "note": "说明二"},
         ]}),
-        "search_text": (agent_module.search_text_tool, {"keyword": "夜"}),
-        "semantic_search": (agent_module.semantic_search_tool, {"query": "夜", "limit": 3}),
-        "read_appearances": (agent_module.read_appearances_tool, {"card_id_or_title": "k1", "at": None}),
-        "read_aliases_terms": (agent_module.read_aliases_terms_tool, {"card_id_or_title": "k1", "at": None}),
+        "search_manuscript": (agent_module.search_manuscript_tool, {"query": "夜", "mode": "keyword", "chapter_ids": None, "limit": 8}),
         "find_style_examples": (agent_module.find_style_examples_tool, {"query": "夜", "limit": 3}),
         "read_chapter": (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
-        "read_setting_card": (agent_module.read_setting_card_tool, {"title_or_id": "k1"}),
+        "read_card": (agent_module.read_card_tool, {"id": "k1", "at": "t1", "include": ["current"], "version_at_ids": None}),
         "read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "n1"}),
         "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"}),
-        "read_card_versions": (agent_module.read_card_versions_tool, {"title_or_id": "k1"}),
         "read_context_list": (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
         "read_writing_rules": (agent_module.read_writing_rules_tool, {"at": None}),
         "check_draft": (agent_module.check_draft_tool, {"chapter_id": "c1", "draft_text": "草稿", "at": None, "card_ids": None}),
@@ -1705,18 +1701,10 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         }),
         "propose_writing_rule": (agent_module.propose_writing_rule_tool, {"text": "守则", "rationale": "r"}),
         "propose_material": (agent_module.propose_material_tool, {"action": "edit", "id": "m1", "title": None, "body": "改", "use_when": None, "after_id": None, "rationale": "r"}),
-        "propose_chapter_rename": (agent_module.propose_chapter_rename_tool, {"chapter_id": "c1", "title": "新章名", "rationale": "r"}),
-        "propose_chapter_move": (agent_module.propose_chapter_move_tool, {"chapter_id": "c1", "volume_id": "sf1", "after_id": None, "rationale": "r"}),
-        "propose_chapter_add": (agent_module.propose_chapter_add_tool, {"volume_id": "sf1", "after_id": None, "title": "新增章", "text": "正文", "outline": "章纲", "rationale": "r"}),
-        "propose_chapter_remove": (agent_module.propose_chapter_remove_tool, {"chapter_id": "c1", "rationale": "r"}),
-        "propose_chapter_split": (agent_module.propose_chapter_split_tool, {"chapter_id": "c3", "at_text": "信是用旧年的青绫纸封的。", "new_title": "第二段", "rationale": "r"}),
-        "propose_chapter_merge": (agent_module.propose_chapter_merge_tool, {"chapter_ids": ["c1", "c2"], "keep_chapter_id": "c2", "rationale": "r"}),
-        "propose_beat_add": (agent_module.propose_beat_add_tool, {"chapter_id": "c1", "after_id": None, "title": "新增节拍", "range_text": None, "color": None, "tail_following": False, "rationale": "r"}),
-        "propose_beat_remove": (agent_module.propose_beat_remove_tool, {"beat_id": "b1", "rationale": "r"}),
-        "propose_beat_split": (agent_module.propose_beat_split_tool, {"beat_id": "b6", "at_text": "「报。」", "new_title": "收束", "rationale": "r"}),
-        "propose_beat_merge": (agent_module.propose_beat_merge_tool, {"beat_ids": ["b4", "b5"], "keep_beat_id": "b5", "rationale": "r"}),
-        "propose_beat_move": (agent_module.propose_beat_move_tool, {"beat_id": "b1", "after_id": "b2", "rationale": "r"}),
-        "propose_beat_range": (agent_module.propose_beat_range_tool, {"beat_id": "b1", "range_text": None, "rationale": "r"}),
+        "propose_chapter": (agent_module.propose_chapter_tool, {"action": "rename", "id": "c1", "volume_id": None, "after_id": None, "title": "新章名", "text": None, "outline": None, "rationale": "r"}),
+        "propose_chapter_structure": (agent_module.propose_chapter_structure_tool, {"action": "merge", "ids": ["c1", "c2"], "split_at_text": None, "new_title": None, "keep_id": "c2", "rationale": "r"}),
+        "propose_beat": (agent_module.propose_beat_tool, {"action": "move", "id": "b1", "chapter_id": None, "after_id": "b2", "title": None, "range_text": None, "color": None, "tail_following": None, "rationale": "r"}),
+        "propose_beat_structure": (agent_module.propose_beat_structure_tool, {"action": "merge", "ids": ["b4", "b5"], "split_at_text": None, "new_title": None, "keep_id": "b5", "rationale": "r"}),
     }
 
 
@@ -1746,8 +1734,8 @@ def test_t7_r2_registers_merged_tools_and_removes_old_names() -> None:
 
     registry = Registry()
     agent_module._register_tools(registry)
-    assert {"propose_plan_node", "propose_card", "propose_text_change"} <= set(registry.names)
-    assert not ({"propose_plan_node_add", "propose_plan_node_move", "propose_plan_node_remove", "propose_description_change", "propose_card_existence"} & set(registry.names))
+    assert {"propose_plan_node", "propose_card", "propose_text_change", "propose_chapter", "propose_chapter_structure", "propose_beat", "propose_beat_structure", "read_card", "search_manuscript"} <= set(registry.names)
+    assert not ({"propose_plan_node_add", "propose_plan_node_move", "propose_plan_node_remove", "propose_description_change", "propose_card_existence", "propose_chapter_add", "propose_chapter_rename", "propose_chapter_move", "propose_chapter_remove", "propose_chapter_split", "propose_chapter_merge", "propose_beat_add", "propose_beat_move", "propose_beat_range", "propose_beat_remove", "propose_beat_split", "propose_beat_merge", "read_setting_card", "read_card_versions", "read_appearances", "read_aliases_terms", "search_text", "semantic_search"} & set(registry.names))
 
 
 def test_t7_text_change_action_preserves_legacy_target_fields(seeded: Path) -> None:
@@ -1803,6 +1791,10 @@ def test_t7_r1_registers_merged_tools_and_removes_old_names() -> None:
         ("propose_plan_node_tool", "bogus", {"id": None, "line_id": None, "parent_id": None, "after_id": None, "title": None, "body": None}, "计划节点 action"),
         ("propose_card_tool", "bogus", {"id": "k1", "at": "t1", "description": None, "exists_from": "unchanged", "exists_until": "unchanged"}, "卡片 action"),
         ("propose_text_change_tool", "bogus", {"chapter_id": "c1", "new_text": "新文", "after_paragraph": None, "from_paragraph": None, "to_paragraph": None, "head": None, "exact_text": None}, "正文 action"),
+        ("propose_chapter_tool", "bogus", {"id": None, "volume_id": None, "after_id": None, "title": None, "text": None, "outline": None}, "章 action"),
+        ("propose_chapter_structure_tool", "bogus", {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None}, "章结构 action"),
+        ("propose_beat_tool", "bogus", {"id": None, "chapter_id": None, "after_id": None, "title": None, "range_text": None, "color": None, "tail_following": None}, "节拍 action"),
+        ("propose_beat_structure_tool", "bogus", {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None}, "节拍结构 action"),
     ],
 )
 def test_t7_merged_tools_reject_unknown_actions(
@@ -1816,18 +1808,83 @@ def test_t7_merged_tools_reject_unknown_actions(
     result = function(cast(Any, SimpleNamespace(deps=deps)), action=action, rationale="r", **arguments)
     assert result["error"] == "invalid_target"
     assert message_fragment in result["message"]
-    assert deps.tool_calls[-1]["name"] in {"propose_material", "propose_relation", "propose_time_point", "propose_plan_node", "propose_card", "propose_text_change"}
+    assert deps.tool_calls[-1]["name"] in {"propose_material", "propose_relation", "propose_time_point", "propose_plan_node", "propose_card", "propose_text_change", "propose_chapter", "propose_chapter_structure", "propose_beat", "propose_beat_structure"}
     assert len(deps.tool_calls) == 1
 
 
-@pytest.mark.parametrize(
-    ("function_name", "action", "arguments", "message"),
-    [
-        ("propose_material_tool", "edit", {"id": None, "title": None, "body": "body", "use_when": None, "after_id": None}, "编辑资料卡必须提供 id"),
-        ("propose_relation_tool", "remove", {"id": None, "a_id": "k1", "b_id": "k2", "relation_type": None, "description": None, "directed": None}, "删除关系必须提供 id"),
-        ("propose_time_point_tool", "move", {"id": None, "parent_id": "sf2", "after_id": None, "title": None, "description": None}, "移动时刻必须提供 id"),
-    ],
-)
+@pytest.mark.parametrize("function_name, arguments, message", [
+    ("propose_chapter_tool", {"action": "rename", "id": None, "volume_id": None, "after_id": None, "title": "新章", "text": None, "outline": None}, "改名章节必须提供 id"),
+    ("propose_chapter_tool", {"action": "move", "id": None, "volume_id": None, "after_id": None, "title": None, "text": None, "outline": None}, "移动章节必须提供 id"),
+    ("propose_chapter_tool", {"action": "remove", "id": None, "volume_id": None, "after_id": None, "title": None, "text": None, "outline": None}, "删除章节必须提供 id"),
+    ("propose_beat_tool", {"action": "move", "id": None, "chapter_id": None, "after_id": None, "title": None, "range_text": None, "color": None, "tail_following": None}, "移动节拍必须提供 id"),
+    ("propose_beat_tool", {"action": "set_range", "id": None, "chapter_id": None, "after_id": None, "title": None, "range_text": "范围", "color": None, "tail_following": None}, "修改节拍范围必须提供 id"),
+    ("propose_beat_tool", {"action": "remove", "id": None, "chapter_id": None, "after_id": None, "title": None, "range_text": None, "color": None, "tail_following": None}, "删除节拍必须提供 id"),
+])
+def test_t7_r3_missing_id_messages_are_distinguishable(seeded: Path, function_name: str, arguments: dict[str, Any], message: str) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-missing", round_id="t7-r3-missing")
+    result = getattr(agent_module, function_name)(cast(Any, SimpleNamespace(deps=deps)), rationale="r", **arguments)
+    assert result["error"] == "invalid_target"
+    assert result["message"] == message
+
+
+def test_t7_chapter_and_beat_merged_actions_keep_distinct_kinds(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-kinds", round_id="t7-r3-kinds")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    renamed = agent_module.propose_chapter_tool(context, "rename", "c1", None, None, "新章名", None, None, "r")
+    from backend.manuscript import save_chapter_text
+    save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
+    assert TestClient(create_app(seeded)).patch("/beats/b1", json={"range": None}).status_code == 200
+    ranged = agent_module.propose_beat_tool(context, "set_range", "b1", None, None, None, "乙段二", None, None, "r")
+    assert renamed["item"]["kind"] == "chapter.rename"
+    assert renamed["item"]["target"] == {"chapterId": "c1"}
+    assert renamed["item"]["payload"]["title"] == "新章名"
+    assert ranged["item"]["kind"] == "beat.range"
+
+
+def test_t7_read_card_combines_includes_and_search_mode_is_explicit(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-read", round_id="t7-r3-read")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    card = agent_module.read_card_tool(context, "k1", "t3", ["current", "versions", "appearances", "aliases_terms"], None)
+    assert card["found"] is True
+    assert "appearances" in card and "aliases_terms" in card and "versions" in card
+    keyword = agent_module.search_manuscript_tool(context, "夜", "keyword", None, 8)
+    assert keyword["mode"] == "keyword"
+
+
+def test_t7_search_manuscript_semantic_uses_semantic_route(monkeypatch, seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-semantic", round_id="t7-semantic")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    monkeypatch.setattr(agent_module, "_semantic_search_result", lambda *args, **kwargs: {"available": True, "stale": False, "hits": [{"id": "semantic-hit"}], "mode": "semantic"})
+    result = agent_module.search_manuscript_tool(context, "夜", "semantic", None, 8)
+    assert result["mode"] == "semantic"
+    assert result["hits"] == [{"id": "semantic-hit"}]
+
+
+def test_t7_search_manuscript_rejects_unknown_mode(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-mode", round_id="t7-r3-mode")
+    result = agent_module.search_manuscript_tool(cast(Any, SimpleNamespace(deps=deps)), "夜", "bogus", None, 8)
+    assert result["error"] == "invalid_target"
+    assert result["message"] == "搜索 mode 必须是 keyword 或 semantic"
+
+
+@pytest.mark.parametrize("function_name, arguments, message", [
+    ("propose_chapter_structure_tool", {"action": "split", "ids": [], "split_at_text": None, "new_title": None, "keep_id": None}, "拆章必须提供一个 id、split_at_text 和 new_title"),
+    ("propose_chapter_structure_tool", {"action": "merge", "ids": ["c1"], "split_at_text": None, "new_title": None, "keep_id": None}, "合章必须提供至少两个 ids 和 keep_id"),
+    ("propose_beat_structure_tool", {"action": "split", "ids": [], "split_at_text": None, "new_title": None, "keep_id": None}, "拆节拍必须提供一个 id、split_at_text 和 new_title"),
+    ("propose_beat_structure_tool", {"action": "merge", "ids": ["b1"], "split_at_text": None, "new_title": None, "keep_id": None}, "合节拍必须提供至少两个 ids 和 keep_id"),
+])
+def test_t7_r3_structure_required_messages(seeded: Path, function_name: str, arguments: dict[str, Any], message: str) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-structure", round_id="t7-r3-structure")
+    result = getattr(agent_module, function_name)(cast(Any, SimpleNamespace(deps=deps)), rationale="r", **arguments)
+    assert result["error"] == "invalid_target"
+    assert result["message"] == message
+
+
+@pytest.mark.parametrize("function_name, action, arguments, message", [
+    ("propose_material_tool", "edit", {"id": None, "title": None, "body": "body", "use_when": None, "after_id": None}, "编辑资料卡必须提供 id"),
+    ("propose_relation_tool", "remove", {"id": None, "a_id": "k1", "b_id": "k2", "relation_type": None, "description": None, "directed": None}, "删除关系必须提供 id"),
+    ("propose_time_point_tool", "move", {"id": None, "parent_id": "sf2", "after_id": None, "title": None, "description": None}, "移动时刻必须提供 id"),
+])
 def test_t7_r1_missing_id_messages_are_distinguishable(
     seeded: Path, function_name: str, action: str, arguments: dict[str, Any], message: str,
 ) -> None:
@@ -1973,7 +2030,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 34
+    assert len(recorded) == 22
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -2136,13 +2193,13 @@ def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
     assert "先调 offer_directions 给 2–3 个方向，不要直接写全文" in prompt
     assert "作者选定方向之后" in prompt and "这时才提进清单" in prompt
     assert "请求已经足够具体时不要给方向" in prompt
-    assert "semantic_search" in prompt and "按意思找正文" in prompt
-    assert "read_appearances" in prompt and "哪几章出现过" in prompt
+    assert "search_manuscript" in prompt and "按关键词或意思找正文" in prompt
+    assert "read_card" in prompt and "按 id、时刻和 include 组合读取卡片" in prompt
     assert "此刻之后的出场会标 after_now，不许当成已经发生的事" in prompt
     assert "此刻之后不列出" not in prompt
     assert "find_style_examples" in prompt and "同类场面当样子" in prompt
     assert "semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过" in prompt
-    assert "不可用或索引过期时，照实说，改用 search_text" not in prompt
+    assert "不可用或索引过期时，照实说，改用 search_manuscript" not in prompt
     assert "先调 check_draft" not in prompt
     assert "有自检工具时先调" not in prompt
 
@@ -2160,7 +2217,7 @@ def test_agent_system_prompt_tells_model_to_keep_ids_out_of_author_facing_text(
     [
         "动笔前看这一章相关的计划节点",
         "写完在回答里说清这一处埋了什么 / 回收了什么",
-        "要记账就用 propose_plan_node_* 落到计划节点上",
+        "要记账就用 propose_plan_node 落到计划节点上",
         "一章通常两三千字",
         "写到接近这一章篇幅时收在让人想看下一章的地方",
         "不硬查字数，不要因为字数拒绝提议",
@@ -2606,7 +2663,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 34
+    assert isinstance(tools, list) and len(tools) == 22
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_card",
     }
@@ -2682,7 +2739,7 @@ def test_matching_focus_header_is_used_for_the_existing_thread(seeded: Path, mon
 
 
 def test_now_time_header_reaches_a_real_read_tool(seeded: Path, monkeypatch) -> None:
-    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["search_text"]))
+    monkeypatch.setattr(agent_module, "configured_model", lambda: TestModel(call_tools=["read_timeline"]))
     response = TestClient(create_app(seeded)).post(
         "/agent/chat?nowTimeId=t2",
         headers={"x-agent-thread-id": "header-now", "x-agent-focus": "{}",
@@ -2787,7 +2844,7 @@ def test_stale_changed_paragraph_is_not_silently_dropped(monkeypatch: Any, tmp_p
     async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .8, "excerpt": "旧开头内容"}]}
     monkeypatch.setattr(agent_module, "semantic_search", stale)
-    fn = agent_module.semantic_search_tool if tool == "semantic" else agent_module.find_style_examples_tool
+    fn = _semantic_search_tool if tool == "semantic" else agent_module.find_style_examples_tool
     result = fn(cast(Any, SimpleNamespace(deps=deps)), "内容")
     assert result["mode"] == "stale" and result["hits"]
     assert result["hits"][0]["position"] == "changed"
@@ -2797,7 +2854,7 @@ def test_available_empty_semantic_index_is_not_unavailable(monkeypatch: Any, tmp
     deps = agent_module.AgentDeps(work={"chapters": []}, now_time_id=None, focus={}, package=str(tmp_path / "book"), thread_id="t", round_id="r")
     async def empty(*args: Any, **kwargs: Any) -> dict[str, Any]: return {"available": True, "stale": False, "hits": []}
     monkeypatch.setattr(agent_module, "semantic_search", empty)
-    fn = agent_module.semantic_search_tool if tool == "semantic" else agent_module.find_style_examples_tool
+    fn = _semantic_search_tool if tool == "semantic" else agent_module.find_style_examples_tool
     result = fn(cast(Any, SimpleNamespace(deps=deps)), "不存在")
     assert result["mode"] == "semantic" and "不可用" not in result["reason"]
 
@@ -2807,7 +2864,7 @@ def test_search_tools_request_headroom_before_filtering(monkeypatch: Any, tmp_pa
     async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
         calls.append(int(args[2])); return {"available": True, "stale": False, "hits": [{"kind": "concept", "id": f"k{i}"} for i in range(3)] + [{"kind": "chapter", "id": "c1", "field": "text", "excerpt": "正文", "score": .8}]}
     monkeypatch.setattr(agent_module, "semantic_search", fake)
-    for fn in (agent_module.semantic_search_tool, agent_module.find_style_examples_tool):
+    for fn in (_semantic_search_tool, agent_module.find_style_examples_tool):
         result = fn(cast(Any, SimpleNamespace(deps=deps)), "正文", limit=1)
         assert result["hits"] and result["hits"][0]["chapter_id"] == "c1"
     assert calls == [20, 20]
@@ -3197,12 +3254,12 @@ def test_duplicate_paragraph_hits_use_index_and_survive_stale(monkeypatch: Any, 
     async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "stale": bool(kwargs.get("stale")), "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」", "paragraph_start": 2}]}
     monkeypatch.setattr(agent_module, "semantic_search", fake)
-    fresh = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    fresh = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
     assert fresh["hits"][0]["paragraph_start"] == 2
     async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」", "paragraph_start": 2}]}
     monkeypatch.setattr(agent_module, "semantic_search", stale)
-    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
     assert result["hits"][0]["paragraph_start"] == 2
     assert result["hits"][0].get("position") != "changed"
 
@@ -3212,7 +3269,7 @@ def test_filtered_hits_also_report_truncated(monkeypatch: Any, tmp_path: Path) -
     async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": f"c{i}", "field": "text", "excerpt": f"段落{i}"} for i in range(5)]}
     monkeypatch.setattr(agent_module, "semantic_search", fake)
-    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "段落", limit=2)
+    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "段落", limit=2)
     assert len(result["hits"]) == 2 and result["truncated"] is True
 
 
@@ -3229,7 +3286,7 @@ def test_semantic_core_request_uses_five_times_default_limit(monkeypatch: Any, t
     seen: list[int] = []
     async def fake(*args: Any, **kwargs: Any) -> dict[str, Any]: seen.append(args[2]); return {"available": True, "stale": False, "hits": []}
     monkeypatch.setattr(agent_module, "semantic_search", fake)
-    agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
+    _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "场面")
     assert seen == [40]
 
 
@@ -3241,14 +3298,14 @@ def test_duplicate_paragraphs_without_index_list_both_in_semantic_search(monkeyp
     async def fresh(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "stale": False, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」"}]}
     monkeypatch.setattr(agent_module, "semantic_search", fresh)
-    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
     assert [hit["paragraph_start"] for hit in result["hits"]] == [0, 2]
     assert all(hit.get("position") != "changed" for hit in result["hits"])
 
     async def stale(*args: Any, **kwargs: Any) -> dict[str, Any]:
         return {"available": True, "stale": True, "hits": [{"kind": "chapter", "id": "c1", "field": "text", "score": .9, "excerpt": "「是。」"}]}
     monkeypatch.setattr(agent_module, "semantic_search", stale)
-    result = agent_module.semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
+    result = _semantic_search_tool(cast(Any, SimpleNamespace(deps=deps)), "是")
     assert [hit["paragraph_start"] for hit in result["hits"]] == [0, 2]
     assert all(hit.get("position") != "changed" for hit in result["hits"])
 
@@ -3266,6 +3323,103 @@ def test_duplicate_paragraphs_without_index_list_both_in_style_examples(monkeypa
     assert all(hit.get("position") != "changed" for hit in result["hits"])
 
 
+def _chapter_structure_tool(ctx: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    if kwargs:
+        return agent_module.propose_chapter_structure_tool(ctx, *args, **kwargs)
+    if len(args) == 4:
+        chapter_id, at_text, new_title, rationale = args
+        return agent_module.propose_chapter_structure_tool(ctx, "split", [chapter_id], at_text, new_title, None, rationale)
+    chapter_ids, keep_id, rationale = args
+    return agent_module.propose_chapter_structure_tool(ctx, "merge", chapter_ids, None, None, keep_id, rationale)
+
+
+def _beat_structure_tool(ctx: Any, *args: Any, **kwargs: Any) -> dict[str, Any]:
+    if kwargs:
+        return agent_module.propose_beat_structure_tool(ctx, *args, **kwargs)
+    if len(args) == 4:
+        beat_id, at_text, new_title, rationale = args
+        return agent_module.propose_beat_structure_tool(ctx, "split", [beat_id], at_text, new_title, None, rationale)
+    beat_ids, keep_id, rationale = args
+    return agent_module.propose_beat_structure_tool(ctx, "merge", beat_ids, None, None, keep_id, rationale)
+
+
+def _chapter_split_tool(ctx: Any, chapter_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
+    return _chapter_structure_tool(ctx, "split", [chapter_id], at_text, new_title, None, rationale)
+
+
+def _chapter_merge_tool(ctx: Any, chapter_ids: list[str], keep_id: str, rationale: str) -> dict[str, Any]:
+    return _chapter_structure_tool(ctx, "merge", chapter_ids, None, None, keep_id, rationale)
+
+
+def _beat_split_tool(ctx: Any, beat_id: str, at_text: str, new_title: str, rationale: str) -> dict[str, Any]:
+    return _beat_structure_tool(ctx, "split", [beat_id], at_text, new_title, None, rationale)
+
+
+def _beat_merge_tool(ctx: Any, beat_ids: list[str], keep_id: str, rationale: str) -> dict[str, Any]:
+    return _beat_structure_tool(ctx, "merge", beat_ids, None, None, keep_id, rationale)
+
+
+def _search_text_tool(ctx: Any, keyword: str, chapter_ids: list[str] | None = None) -> dict[str, Any]:
+    return agent_module.search_manuscript_tool(ctx, keyword, "keyword", chapter_ids, 8)
+
+
+def _semantic_search_tool(ctx: Any, query: str, chapter_ids: list[str] | None = None, limit: int = 8) -> dict[str, Any]:
+    return agent_module.search_manuscript_tool(ctx, query, "semantic", chapter_ids, limit)
+
+
+def _read_appearances_tool(ctx: Any, card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
+    resolved_at = at if at is not None else (ctx.deps.now_time_id or "origin")
+    result = agent_module.read_card_tool(ctx, card_id_or_title, resolved_at, ["appearances"], None)
+    return {"found": result.get("found", bool(result.get("appearances"))), "card_id": result.get("id", card_id_or_title), "title": result.get("title", ""), "hits": result.get("appearances", [])}
+
+
+def _read_aliases_terms_tool(ctx: Any, card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
+    resolved_at = at if at is not None else (ctx.deps.now_time_id or "origin")
+    result = agent_module.read_card_tool(ctx, card_id_or_title, resolved_at, ["aliases_terms"], None)
+    return {"found": result.get("found", True), "terms": result.get("aliases_terms", [])}
+
+
+def _read_setting_card_tool(ctx: Any, title_or_id: str) -> dict[str, Any]:
+    return agent_module.read_card_tool(ctx, title_or_id, "origin", ["current"], None)
+
+
+def _read_card_versions_tool(ctx: Any, title_or_id: str, at_ids: list[str] | None = None) -> dict[str, Any]:
+    resolved_at_ids: list[str] | None = None if at_ids is None else [cast(str, agent_module.resolve_at_alias(value, ctx.deps.now_time_id)) for value in at_ids]
+    return agent_module.read_card_tool(ctx, title_or_id, ctx.deps.now_time_id or "origin", ["versions"], resolved_at_ids)
+
+
+def _chapter_add_tool(ctx: Any, volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
+    return agent_module.propose_chapter_tool(ctx, "add", None, volume_id, after_id, title, text, outline, rationale)
+
+
+def _chapter_rename_tool(ctx: Any, chapter_id: str, title: str, rationale: str) -> dict[str, Any]:
+    return agent_module.propose_chapter_tool(ctx, "rename", chapter_id, None, None, title, None, None, rationale)
+
+
+def _chapter_move_tool(ctx: Any, chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    return agent_module.propose_chapter_tool(ctx, "move", chapter_id, volume_id, after_id, None, None, None, rationale)
+
+
+def _chapter_remove_tool(ctx: Any, chapter_id: str, rationale: str) -> dict[str, Any]:
+    return agent_module.propose_chapter_tool(ctx, "remove", chapter_id, None, None, None, None, None, rationale)
+
+
+def _beat_add_tool(ctx: Any, chapter_id: str, after_id: str | None, title: str, range_text: str | None = None, color: str | None = None, tail_following: bool = False, rationale: str = "") -> dict[str, Any]:
+    return agent_module.propose_beat_tool(ctx, "add", None, chapter_id, after_id, title, range_text, color, tail_following, rationale)
+
+
+def _beat_move_tool(ctx: Any, beat_id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
+    return agent_module.propose_beat_tool(ctx, "move", beat_id, None, after_id, None, None, None, None, rationale)
+
+
+def _beat_range_tool(ctx: Any, beat_id: str, range_text: str | None, rationale: str) -> dict[str, Any]:
+    return agent_module.propose_beat_tool(ctx, "set_range", beat_id, None, None, None, range_text, None, None, rationale)
+
+
+def _beat_remove_tool(ctx: Any, beat_id: str, rationale: str) -> dict[str, Any]:
+    return agent_module.propose_beat_tool(ctx, "remove", beat_id, None, None, None, None, None, None, rationale)
+
+
 def _proposal_deps(seeded: Path, thread: str = "t5", round_id: str = "r") -> Any:
     return SimpleNamespace(deps=agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id=thread, round_id=round_id))
 
@@ -3273,14 +3427,14 @@ def _proposal_deps(seeded: Path, thread: str = "t5", round_id: str = "r") -> Any
 def test_chapter_add_group_normalizes_title(seeded: Path) -> None:
     groups = []
     for i, title in enumerate((" 新 章 ", "新 章", "新\t章", "另一章")):
-        groups.append(agent_module.propose_chapter_add_tool(cast(Any, _proposal_deps(seeded, round_id=str(i))), "v1", None, title, rationale="r")["item"]["variantGroup"])
+        groups.append(_chapter_add_tool(cast(Any, _proposal_deps(seeded, round_id=str(i))), "v1", None, title, rationale="r")["item"]["variantGroup"])
     assert groups[0] == groups[1] == groups[2] != groups[3]
 
 
 def test_beat_add_group_normalizes_title(seeded: Path) -> None:
     groups = []
     for i, title in enumerate((" 新 节拍 ", "新 节拍", "新\t节拍", "另一节拍")):
-        groups.append(agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id=str(i))), "c1", None, title, rationale="r")["item"]["variantGroup"])
+        groups.append(_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id=str(i))), "c1", None, title, rationale="r")["item"]["variantGroup"])
     assert groups[0] == groups[1] == groups[2] != groups[3]
 
 
@@ -3363,8 +3517,8 @@ def test_beat_add_adoption_binds_all_fields(seeded: Path, field: str) -> None:
 def test_add_ids_are_minted_at_proposal(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     values = iter(("01J00000000000000000000001", "01J00000000000000000000002"))
     monkeypatch.setattr(agent_tools_module, "_new_ulid", lambda: next(values))
-    chapter = agent_module.propose_chapter_add_tool(cast(Any, _proposal_deps(seeded)), "v1", None, "新章", "正文", "纲", "r")["item"]
-    beat = agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id="b")), "c1", None, "新节拍", rationale="r")["item"]
+    chapter = _chapter_add_tool(cast(Any, _proposal_deps(seeded)), "v1", None, "新章", "正文", "纲", "r")["item"]
+    beat = _beat_add_tool(cast(Any, _proposal_deps(seeded, round_id="b")), "c1", None, "新节拍", rationale="r")["item"]
     assert "chapterId" not in chapter["target"] and chapter["payload"]["chapterId"] == "01J00000000000000000000001"
     assert beat["payload"]["beatId"] == "01J00000000000000000000002"
     client = TestClient(create_app(seeded))
@@ -3381,7 +3535,7 @@ def test_beat_add_tool_offsets_are_utf16(seeded: Path) -> None:
     for beat in chapter["beats"]:
         delete_beat(str(seeded), beat["id"])
 
-    result = agent_module.propose_beat_add_tool(
+    result = _beat_add_tool(
         cast(Any, _proposal_deps(seeded)),
         "c1", None, "UTF-16 范围", range_text="乙段二", rationale="r",
     )
@@ -3402,7 +3556,7 @@ def test_beat_add_range_text_must_be_paragraph_aligned(seeded: Path) -> None:
         ("一\n乙", "范围必须从段首开始"),
     ]
     for range_text, message in cases:
-        result = agent_module.propose_beat_add_tool(cast(Any, _proposal_deps(seeded, round_id=range_text)), "c1", None, "范围节拍", range_text=range_text, rationale="r")
+        result = _beat_add_tool(cast(Any, _proposal_deps(seeded, round_id=range_text)), "c1", None, "范围节拍", range_text=range_text, rationale="r")
         assert result["error"] == "invalid_target"
         assert result["message"] == message
     assert list_items(seeded) == []
@@ -3412,7 +3566,7 @@ def test_beat_add_range_text_must_be_paragraph_aligned(seeded: Path) -> None:
     chapter = next(chapter for chapter in load_work(seeded)["chapters"] if chapter["id"] == "c1")
     for beat in chapter["beats"]:
         delete_beat(str(seeded), beat["id"])
-    result = agent_module.propose_beat_add_tool(
+    result = _beat_add_tool(
         cast(Any, _proposal_deps(seeded, round_id="aligned")),
         "c1", None, "对齐节拍", range_text="乙段二", rationale="r",
     )
@@ -3447,7 +3601,7 @@ def test_beat_move_rejects_after_id_in_other_chapter(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     other = "01J00000000000000000000008"
     assert client.post("/chapters/c2/beats", json={"id": other, "position": 0, "title": "他章节拍"}).status_code == 200
-    result = agent_module.propose_beat_move_tool(cast(Any, _proposal_deps(seeded)), "b1", other, "r")
+    result = _beat_move_tool(cast(Any, _proposal_deps(seeded)), "b1", other, "r")
     assert result["error"] == "invalid_target"
     assert result["message"] == "落点不在本章或就是当前节拍"
     assert list_items(seeded) == []
@@ -3461,7 +3615,7 @@ def test_beat_range_tool_offsets_are_utf16(seeded: Path) -> None:
     clear = client.patch("/beats/b1", json={"range": None})
     assert clear.status_code == 200, clear.json()
 
-    result = agent_module.propose_beat_range_tool(
+    result = _beat_range_tool(
         cast(Any, _proposal_deps(seeded)), "b1", "乙段二", "r",
     )
 
@@ -3483,7 +3637,7 @@ def test_beat_range_tool_requires_paragraph_aligned_unique_text(seeded: Path, te
     save_chapter_text(str(seeded), "c1", "甲段一\n乙段二\n丙段三")
     clear = TestClient(create_app(seeded)).patch("/beats/b1", json={"range": None})
     assert clear.status_code == 200, clear.json()
-    result = agent_module.propose_beat_range_tool(cast(Any, _proposal_deps(seeded)), "b1", text, "r")
+    result = _beat_range_tool(cast(Any, _proposal_deps(seeded)), "b1", text, "r")
     if message is not None:
         assert result["error"] == "invalid_target"
         assert result["message"] == message
