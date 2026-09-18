@@ -121,7 +121,13 @@ live overlay 只认 change item 的稳定 `itemId`、kind、target，不直接�
 - 新工具的原始英文名是存储、过程和合同唯一键，中文名只在 UI 显示。
 - A1 语义搜索服务与 HTTP 搜索共享同一索引实现；不通过本机 HTTP 自调用。
 - 所有结构提议先生成后端稳定 id，再进入 change set；前端不重铸 id。
-- variant group 由稳定的 thread/kind/direct-target 派生；follow-up 必须继承原 group，`derivedFromItemId` 只追溯。
+- variant group 由稳定的 thread/kind/direct-target 派生；~~follow-up 必须继承原 group，`derivedFromItemId` 只追溯~~。
+  > **2026-09-18 更正（CONTROL，逐类核过）**：29 类里 **28 类**的两版确实落同一组；
+  > **`writing.rule.add` 不落**——它的 `target` 里带着守则原文，改一个字就是另一个 target
+  > （账见 `contracts/change-kind-lineages.json`）。不去改 `_group`（那会让同一根脉络里两条
+  > **互不相干**的守则建议互相作废），改成**按血缘作废**：采纳一条时，把同一条
+  > `derived_from_item_id` 链上的其它 `pending` 条目一并标 `superseded`。
+  > 所以 `derivedFromItemId` **不再只是追溯**，它是作废判定的第二条路。
 - C1 不进 settings，不随时间投影；它是作品包中的可撤回内容。
 - 新 kind 不允许绕过撤回 application / tombstone / history guard；没有安全逆操作就不能标记可撤回。
 - 每个新工具都要有 toolSummary；缺摘要在测试中失败，不允许显示“未登记的工具”。
