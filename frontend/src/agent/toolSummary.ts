@@ -263,33 +263,53 @@ export function toolSummary(
     }
     case "propose_writing_rule":
       return typeof args.text === "string" && args.text ? `提议把「${args.text.slice(0, 12)}」加进写作守则` : "提议加写作守则";
-    case "propose_material_add": {
-      const title = typeof args.title === "string" ? args.title : "资料卡";
-      const body = typeof args.body === "string" ? ` · 正文「${args.body.slice(0, 8)}」` : "";
-      const useWhen = typeof args.use_when === "string" ? ` · 使用提示「${args.use_when.slice(0, 8)}」` : "";
-      const after = typeof args.after_id === "string" ? ` · 接在 ${args.after_id} 后` : "";
-      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
-      return `提议新添资料卡「${title}」${body}${useWhen}${after}${rationale}`;
-    }
-    case "propose_material_edit": {
-      const id = typeof args.id === "string" ? args.id : "资料卡";
-      const label = typeof args.id === "string" ? cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS) : "资料卡";
-      const fields = [typeof args.body === "string" ? `正文「${args.body.slice(0, 8)}」` : "", typeof args.use_when === "string" ? `使用提示「${args.use_when.slice(0, 8)}」` : ""].filter(Boolean).join("、") || "内容";
-      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
-      return `提议改资料卡 · ${label}（${id}） · ${fields}${rationale}`;
+    /*
+      资料卡那一族（T7 R1，`propose_material_add` + `propose_material_edit` 合成一个）。
+      **句子按 `action` 分开印**，两句都照合并之前原样搬过来：屏幕上「提议新添资料卡」和
+      「提议改资料卡」是两件事，只按工具名印一句的话作者分不出这一笔加了一张还是改了一张。
+    */
+    case "propose_material": {
+      const action = requiredString(args, "action");
+      if (action === "add") {
+        const title = typeof args.title === "string" ? args.title : "资料卡";
+        const body = typeof args.body === "string" ? ` · 正文「${args.body.slice(0, 8)}」` : "";
+        const useWhen = typeof args.use_when === "string" ? ` · 使用提示「${args.use_when.slice(0, 8)}」` : "";
+        const after = typeof args.after_id === "string" ? ` · 接在 ${args.after_id} 后` : "";
+        const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+        return `提议新添资料卡「${title}」${body}${useWhen}${after}${rationale}`;
+      }
+      if (action === "edit") {
+        const id = typeof args.id === "string" ? args.id : "资料卡";
+        const label = typeof args.id === "string" ? cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS) : "资料卡";
+        const fields = [typeof args.body === "string" ? `正文「${args.body.slice(0, 8)}」` : "", typeof args.use_when === "string" ? `使用提示「${args.use_when.slice(0, 8)}」` : ""].filter(Boolean).join("、") || "内容";
+        const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+        return `提议改资料卡 · ${label}（${id}） · ${fields}${rationale}`;
+      }
+      // 认不出的 action：**不编一句通用话**（同本文件抬头那条规矩），只显示工具名。
+      return null;
     }
     case "propose_text_change":
       return proposeTextChangeSummary(args, lookupChapterName);
     case "propose_description_change":
       return proposeDescriptionChangeSummary(args, lookupTimePointTitle, lookupCardLabel);
-    case "propose_time_point_add":
-      return proposeTimePointAddSummary(args, lookupTimePointTitle);
-    case "propose_time_point_move":
-      return proposeTimePointMoveSummary(args, lookupTimePointTitle);
-    case "propose_time_point_rename":
-      return echoTimePointSummary(args, lookupTimePointTitle, "提议改时间点 · ");
-    case "propose_time_point_remove":
-      return echoTimePointSummary(args, lookupTimePointTitle, "提议删时间点 · ");
+    /*
+      时刻那一族（T7 R1，四个工具合成一个）。四支各说各的话，逐句照搬合并之前的原句；
+      `rename` 那一支在新签名里叫 `edit`。
+    */
+    case "propose_time_point": {
+      switch (requiredString(args, "action")) {
+        case "add":
+          return proposeTimePointAddSummary(args, lookupTimePointTitle);
+        case "move":
+          return proposeTimePointMoveSummary(args, lookupTimePointTitle);
+        case "edit":
+          return echoTimePointSummary(args, lookupTimePointTitle, "提议改时间点 · ");
+        case "remove":
+          return echoTimePointSummary(args, lookupTimePointTitle, "提议删时间点 · ");
+        default:
+          return null;
+      }
+    }
     case "propose_card_existence":
       return proposeCardExistenceSummary(args, lookupCardLabel, lookupTimePointTitle);
     case "propose_plan_node_add":
@@ -298,10 +318,21 @@ export function toolSummary(
       return proposePlanNodeRemoveSummary(args, lookupCardLabel, lookupPlanNodeDescendantCount);
     case "propose_plan_node_move":
       return proposePlanNodeMoveSummary(args, lookupCardLabel);
-    case "propose_relation_add":
-      return proposeRelationAddSummary(args, lookupCardLabel);
-    case "propose_relation_remove":
-      return proposeRelationRemoveSummary(args, lookupCardLabel);
+    /*
+      关系那一族（T7 R1，两个工具合成一个）。两句**故意不同**的理由没变，写在
+      `proposeRelationRemoveSummary` 抬头：建的那一刻卡还不存在，只能报两端；删的是一张
+      在册的卡，用它现在的名字。
+    */
+    case "propose_relation": {
+      switch (requiredString(args, "action")) {
+        case "add":
+          return proposeRelationAddSummary(args, lookupCardLabel);
+        case "remove":
+          return proposeRelationRemoveSummary(args, lookupCardLabel);
+        default:
+          return null;
+      }
+    }
     default:
       // 未登记的工具。**这一支永远只返回 null**——见文件头。
       return null;

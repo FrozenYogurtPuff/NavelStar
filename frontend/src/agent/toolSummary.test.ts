@@ -1236,10 +1236,10 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
  * 一样的字。那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由，
  * 所以这五个也一个都不许进那张表。
  */
-describe("工具摘要 · propose_material_edit 资料卡标题", () => {
+describe("工具摘要 · propose_material（edit） 资料卡标题", () => {
   it("印标题，查不到时退回 id，不出现对象或 null", () => {
     for (const [id, expected] of [["m1", "唐代官制"], ["missing", "missing"]]) {
-      const summary = toolSummary("propose_material_edit", { id, body: "新正文", rationale: "改" }, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, null);
+      const summary = toolSummary("propose_material", { action: "edit", id, body: "新正文", rationale: "改" }, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, null);
       expect(summary).toContain(expected);
       expect(summary).not.toContain("[object Object]");
       expect(summary).not.toContain("null");
@@ -1247,11 +1247,11 @@ describe("工具摘要 · propose_material_edit 资料卡标题", () => {
   });
 });
 
-describe("工具摘要 · propose_time_point_add 印的是「加在哪儿」", () => {
+describe("工具摘要 · propose_time_point（add） 印的是「加在哪儿」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_time_point_add",
-      { title: "新的一刻", description: "他终于回到灯塔", rationale: "前后对不上", ...extra },
+      "propose_time_point",
+      { action: "add", title: "新的一刻", description: "他终于回到灯塔", rationale: "前后对不上", ...extra },
       lookup,
       twoTimeLookup,
       cardLookup,
@@ -1301,8 +1301,8 @@ describe("工具摘要 · propose_time_point_add 印的是「加在哪儿」", (
     for (const title of [undefined, null, "", 7, ["新的一刻"], {}]) {
       expect(
         toolSummary(
-          "propose_time_point_add",
-          { title, parent_id: "t1", after_id: "t2", rationale: "y" },
+          "propose_time_point",
+          { action: "add", title, parent_id: "t1", after_id: "t2", rationale: "y" },
           lookup,
           twoTimeLookup,
           cardLookup,
@@ -1330,11 +1330,11 @@ describe("工具摘要 · propose_time_point_add 印的是「加在哪儿」", (
   });
 });
 
-describe("工具摘要 · propose_time_point_move 印的是「从哪儿挪到哪儿」", () => {
+describe("工具摘要 · propose_time_point（move） 印的是「从哪儿挪到哪儿」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_time_point_move",
-      { id: "t1", rationale: "顺序反了", ...extra },
+      "propose_time_point",
+      { action: "move", id: "t1", rationale: "顺序反了", ...extra },
       lookup,
       twoTimeLookup,
       cardLookup,
@@ -1391,11 +1391,11 @@ describe("工具摘要 · propose_time_point_move 印的是「从哪儿挪到哪
   });
 });
 
-describe("工具摘要 · propose_time_point_rename 印的是「改哪一刻」", () => {
+describe("工具摘要 · propose_time_point（edit） 印的是「改哪一刻」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_time_point_rename",
-      { id: "t1", title: "灯塔重燃之夜", description: "他终于回到灯塔", rationale: "名字太含糊", ...extra },
+      "propose_time_point",
+      { action: "edit", id: "t1", title: "灯塔重燃之夜", description: "他终于回到灯塔", rationale: "名字太含糊", ...extra },
       lookup,
       timeLookup,
       cardLookup,
@@ -1429,11 +1429,11 @@ describe("工具摘要 · propose_time_point_rename 印的是「改哪一刻」"
   });
 });
 
-describe("工具摘要 · propose_time_point_remove 印的是「删哪一刻」", () => {
+describe("工具摘要 · propose_time_point（remove） 印的是「删哪一刻」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_time_point_remove",
-      { id: "t1", rationale: "这一刻是多余的", ...extra },
+      "propose_time_point",
+      { action: "remove", id: "t1", rationale: "这一刻是多余的", ...extra },
       lookup,
       timeLookup,
       cardLookup,
@@ -1847,14 +1847,15 @@ describe("工具摘要 · propose_plan_node_move 印的是「挪哪个节点」"
   });
 });
 
-describe("工具摘要 · propose_relation_add 报的是「哪两端」", () => {
+describe("工具摘要 · propose_relation（add） 报的是「哪两端」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_relation_add",
+      "propose_relation",
       {
+        action: "add",
         a_id: "k1",
         b_id: "k5",
-        type: "怀疑",
+        relation_type: "怀疑",
         description: "名册那一行是他改的",
         directed: true,
         rationale: "第三章需要这条线",
@@ -1896,11 +1897,11 @@ describe("工具摘要 · propose_relation_add 报的是「哪两端」", () => 
   });
 });
 
-describe("工具摘要 · propose_relation_remove 印的是「删哪一张关系卡」", () => {
+describe("工具摘要 · propose_relation（remove） 印的是「删哪一张关系卡」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_relation_remove",
-      { id: "r1", rationale: "这条线后来废了", ...extra },
+      "propose_relation",
+      { action: "remove", id: "r1", rationale: "这条线后来废了", ...extra },
       lookup,
       timeLookup,
       cardLookup,
@@ -1924,8 +1925,8 @@ describe("工具摘要 · propose_relation_remove 印的是「删哪一张关系
     expect(propose({ id: "01J8ZC" })).toBe("提议删关系 · 01J8ZC");
     expect(
       toolSummary(
-        "propose_relation_remove",
-        { id: "r1", rationale: "y" },
+        "propose_relation",
+        { action: "remove", id: "r1", rationale: "y" },
         lookup,
         timeLookup,
         noCardLookup,
@@ -2144,6 +2145,21 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    * 的那天这两处都得跟着改——一个只在别处变动时才腐烂的数字，是白放的绊子。
    * 要问的是「表上每一条合同里都有」，不是「一共几条」。
    */
+  /**
+   * 合并成一个工具、靠 `action` 分支的那几族（T7）。一个名字配它**全部合法的 action**。
+   *
+   * 下面「甲」「乙」两道探针要按 action 逐支试：一个工具四种动作，固定用一种试的话，
+   * 另外三支整支没写也照样绿——而作者在协作栏读到的正是那一句。
+   *
+   * 这张表是**手写的**，因为合同里只有参数名、没有枚举值。所以它自己也要被守：下面
+   * 「ACTIONS 上的名字得还在合同里、而且那个工具真有 action 这一格」那一条管这件事。
+   */
+  const ACTIONS: Record<string, readonly string[]> = {
+    propose_material: ["add", "edit"],
+    propose_relation: ["add", "remove"],
+    propose_time_point: ["add", "move", "edit", "remove"],
+  };
+
   const IN_THE_PRD_TABLE = [
     "search_text",
     "read_chapter",
@@ -2155,16 +2171,12 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     "read_context_list",
     "propose_text_change",
     "propose_description_change",
-    "propose_time_point_add",
-    "propose_time_point_move",
-    "propose_time_point_rename",
-    "propose_time_point_remove",
+    "propose_time_point",
     "propose_card_existence",
     "propose_plan_node_add",
     "propose_plan_node_remove",
     "propose_plan_node_move",
-    "propose_relation_add",
-    "propose_relation_remove",
+    "propose_relation",
   ] as const;
 
   /**
@@ -2219,7 +2231,6 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       tail_following: "尾随设置是外观，不放进定位摘要。",
       rationale: "理由是内容，不放进短摘要。",
     },
-    propose_material_add: { title: "新资料", body: "正文", use_when: "提示", after_id: "m1", rationale: "理由" },
     propose_text_change: {
       new_text:
         "提议**改成什么**是内容。摘要行只说这一笔提在哪一章、哪个锚点上；新正文由变更清单那一层完整显示，" +
@@ -2229,29 +2240,6 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_description_change: {
       new_description: "同 propose_text_change 的 new_text：新描述是内容，不是定位。",
       rationale: "同上。",
-    },
-    propose_time_point_add: {
-      description:
-        "同 propose_text_change 的 new_text：新时刻的描述是内容，不是定位。" +
-        "标题留在句子里、描述不留，是因为标题短、而且它是这个新时刻**唯一的身份**" +
-        "（它还没有 id），描述则和别处的长文一样归变更清单。",
-      rationale: "理由是内容，不是定位。和另外四个结构工具同一条。",
-    },
-    propose_time_point_move: {
-      rationale:
-        "同上。挪动这一笔的定位是「哪个时刻、挪到谁下面、排在谁后面」，理由不参与定位。",
-    },
-    propose_time_point_rename: {
-      title:
-        "**和 propose_time_point_add 的 title 相反，这一条是故意的。** 改名这一笔的" +
-        "定位由 id 单独说完了（一个时刻就是一处，没有更细的落点）；「改成什么名字」" +
-        "是内容，和 propose_description_change 的 new_description 同一类。" +
-        "add 那边的 title 之所以进句子，是因为那时还没有 id，标题是它唯一的身份。",
-      description: "同 title：改成什么描述是内容。而且描述往往是整段话。",
-      rationale: "同上。",
-    },
-    propose_time_point_remove: {
-      rationale: "同上。删除这一笔的定位就是 id 本身。",
     },
     propose_plan_node_add: {
       line_id:
@@ -2273,20 +2261,6 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_plan_node_move: {
       rationale: "同上。挪动这一笔的定位是「哪个节点、排在谁后面」。",
     },
-    propose_relation_add: {
-      type:
-        "这条关系**将会成为什么**，是内容不是定位。句子报的是两端——建的这一刻那张卡还" +
-        "不存在，没有名字可用，也就不该在这里拿 type 拼一个出来（拼出来就是同一张卡在两处" +
-        "有了两个名字，见 propose_relation_remove）。",
-      description: "同 propose_text_change 的 new_text：描述是内容，而且往往是整段话。",
-      directed:
-        "同 type：有没有方向是这张卡的内容。而且它是个布尔——印进句子只能是「有向」" +
-        "「无向」这样一块与「提在哪儿」无关的字。",
-      rationale: "同上。",
-    },
-    propose_relation_remove: {
-      rationale: "同上。删除这一笔的定位就是 id 本身——那张卡现在的名字。",
-    },
     propose_card_existence: {
       // `exists_from` / `exists_until` 原先也在这张表上，理由是「在场区间改成什么是
       // 内容，而且印出来就是两行 id」。**两条已经拿掉了**：后半截那条理由不成立——
@@ -2298,6 +2272,40 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       // 这两个参数。
       rationale: "理由是内容，不是定位。这一条没有翻案，它还在句子外。",
     },
+    /*
+      T7 R1 合并之后，这三族各自一条。**每一格的理由照旧是那一格自己的**——合并只把入口
+      并了，没改「这一格是内容还是定位」这件事。
+
+      合并带来的一类新豁免单独标出来：**那一格只在某几支 action 里用得上**。「甲」问的是
+      「有没有任何一支把它印出来」，所以这类其实不用豁免——真需要豁免的仍然只有「是内容，
+      不是定位」那一类。
+    */
+    propose_material: {
+      title: "新资料",
+      body: "正文",
+      use_when: "提示",
+      after_id: "m1",
+      rationale: "理由",
+    },
+    propose_relation: {
+      relation_type:
+        "这条关系**将会成为什么**，是内容不是定位。句子报的是两端——建的这一刻那张卡还" +
+        "不存在，没有名字可用，也就不该在这里拿它拼一个出来（拼出来就是同一张卡在两处" +
+        "有了两个名字，见 remove 那一支）。",
+      description: "同 propose_text_change 的 new_text：描述是内容，而且往往是整段话。",
+      directed:
+        "同 relation_type：有没有方向是这张卡的内容。而且它是个布尔——印进句子只能是" +
+        "「有向」「无向」这样一块与「提在哪儿」无关的字。",
+      rationale: "同上。",
+    },
+    propose_time_point: {
+      description:
+        "同 propose_text_change 的 new_text：描述是内容，不是定位。`add` 那一支标题留在" +
+        "句子里、描述不留，是因为标题短、而且它是这个新时刻**唯一的身份**（它还没有 id）；" +
+        "描述则和别处的长文一样归变更清单。",
+      rationale: "理由是内容，不是定位。和另外几个结构工具同一条。",
+    },
+
   };
 
   /**
@@ -2408,8 +2416,21 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
   const sampleFor = (param: string, which: 0 | 1): unknown =>
     (SAMPLES[param] ?? FALLBACK_SAMPLES)[which];
 
-  const argsFrom = (params: readonly string[], which: 0 | 1): Record<string, unknown> =>
-    Object.fromEntries(params.map((param) => [param, sampleFor(param, which)]));
+  const argsFrom = (
+    params: readonly string[],
+    which: 0 | 1,
+    action?: string,
+  ): Record<string, unknown> => {
+    const built = Object.fromEntries(params.map((param) => [param, sampleFor(param, which)]));
+    // `action` 不走样例表：它的合法值是每个工具自己的（见 `ACTIONS`），
+    // 喂一个缺省字符串的话那一支整个走不到 `default` 之外。
+    if (action !== undefined) built.action = action;
+    return built;
+  };
+
+  /** 这个工具要按哪几种 action 试。不带 `action` 那一格的，就一支（`undefined`）。 */
+  const actionsOf = (name: string): readonly (string | undefined)[] =>
+    ACTIONS[name] ?? [undefined];
 
   const summaryOf = (name: string, args: Record<string, unknown>): string | null =>
     toolSummary(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
@@ -2445,20 +2466,40 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 句子」。把豁免表整张清空时，要一眼看见掉出去的是哪几个。
     const wordless: string[] = [];
     for (const [name, params] of Object.entries(contract)) {
-      const full = argsFrom(params, 0);
-      const complete = summaryOf(name, full);
-      // 整个工具都说不出话：那是「乙」的事，这里不重复报一遍。
-      if (complete === null) continue;
       const exempt = PARAM_NOT_IN_SENTENCE[name] ?? {};
       for (const param of params) {
         // 明写在豁免表上的那几个：句子里没有它是一个**决定**，不是漏。
         if (exempt[param] !== undefined) continue;
-        const dropped = { ...full };
-        delete dropped[param];
-        const swapped = { ...full, [param]: sampleFor(param, 1) };
-        if (summaryOf(name, dropped) === complete || summaryOf(name, swapped) === complete) {
-          wordless.push(`${name} 的 \`${param}\``);
-        }
+        /*
+          **按 action 逐支试，有一支印出来就算数**（T7）。
+
+          合并之后一个工具带好几种动作，而一格参数往往**只在其中一支里用得上**
+          （`propose_time_point` 的 `id`：`add` 那一支根本没有 id，`move`/`edit`/`remove`
+          才有）。固定用一支试的话，那些格会被整批报成「掉出句子」，于是只能写进豁免表
+          ——而豁免一写，它在真正用得上的那一支里掉出去也没人管了。
+
+          所以问的是「**有没有任何一支**把它印出来」。这仍然拦得住要拦的那件事：后端改了
+          参数名，它在**每一支**里都取不到值。
+        */
+        const seen = actionsOf(name).some((action) => {
+          const full = argsFrom(params, 0, action);
+          const complete = summaryOf(name, full);
+          // 这一支整个说不出话：那是「乙」的事，这里不当成「这一格没印」。
+          if (complete === null) return false;
+          const dropped = { ...full };
+          delete dropped[param];
+          const swapped = { ...full, [param]: sampleFor(param, 1) };
+          if (param === "action") {
+            // `action` 自己：换成**另一支**才问得出它有没有影响（换个乱值只会掉进
+            // `default` 那一支，句子变 null，看着像「有影响」）。
+            return actionsOf(name).some(
+              (other) =>
+                other !== action && summaryOf(name, argsFrom(params, 0, other)) !== complete,
+            );
+          }
+          return summaryOf(name, dropped) !== complete && summaryOf(name, swapped) !== complete;
+        });
+        if (!seen) wordless.push(`${name} 的 \`${param}\``);
       }
     }
     expect(
@@ -2496,7 +2537,13 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // `read_setting_card` 这种只有一个参数的，参数名一改，整句话就没了——在这里
     // 表现成「合同里有、前端说不出话」。
     for (const [name, params] of Object.entries(contract)) {
-      const speaks = summaryOf(name, argsFrom(params, 0)) !== null;
+      /*
+        **每一支 action 都要出得来话**（T7）。合并之后一个工具带好几种动作，只试一支的话，
+        另外三支整支没写也照样绿——而作者在协作栏读到的正是那一句。
+      */
+      const speaks = actionsOf(name).every(
+        (action) => summaryOf(name, argsFrom(params, 0, action)) !== null,
+      );
       const excuse = NO_SENTENCE_ON_PURPOSE[name];
       expect(
         speaks,
@@ -2508,6 +2555,36 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
             `(3) 它本来就不该有句子——把它连同理由写进「故意不出句子」名单。`,
       ).toBe(excuse === undefined);
     }
+  });
+
+  it("丙 · 同一个工具的不同 action，说出来的不是同一句话", () => {
+    /*
+      T7 把一族动作合并成一个工具之后，这一条才谈得上。CONTROL 的原话：「「提议章」和
+      「改章名」不是一回事」——作者在协作栏读到的就是这一行，四种动作印同一句的话，他分不出
+      这一笔是加了一个时刻还是删了一个。
+
+      「乙」只问出不出得来话，出得来但四支一模一样它照样绿；这一条问的是**互不相同**。
+    */
+    for (const [name, actions] of Object.entries(ACTIONS)) {
+      const said = actions.map((action) => summaryOf(name, argsFrom(contract[name], 0, action)));
+      expect(new Set(said).size, `${name} 的 ${actions.length} 种 action 里有说出同一句话的：${said.join(" / ")}`).toBe(
+        actions.length,
+      );
+    }
+  });
+
+  it("ACTIONS 那张手写表也要跟着合同 —— 名字还在、而且那个工具真有 action 这一格", () => {
+    // 这张表是手写的（合同里只有参数名、没有枚举值），所以它自己也会过期。
+    for (const [name, actions] of Object.entries(ACTIONS)) {
+      expect(Object.keys(contract), `ACTIONS 上有 ${name}，可它已经不在合同里了`).toContain(name);
+      expect(contract[name], `ACTIONS 给 ${name} 列了动作，可它没有 action 这一格`).toContain("action");
+      expect(actions.length).toBeGreaterThan(1);
+    }
+    // 反方向：合同里带 action 的工具，都得在这张表上——不然「乙」「丙」够不到它。
+    const withAction = Object.entries(contract)
+      .filter(([, params]) => params.includes("action"))
+      .map(([name]) => name);
+    expect(withAction.filter((name) => ACTIONS[name] === undefined)).toEqual([]);
   });
 
   it("「故意不出句子」名单里不许有合同上没有的名字 —— 那是过期的豁免", () => {

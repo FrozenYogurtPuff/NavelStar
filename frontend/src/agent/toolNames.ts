@@ -31,6 +31,18 @@
  * `toolNames.test.ts` 遍历它的每一个键去查这张表。所以后端加一个工具而这里没跟上，
  * 是一条会红的测试，不是一个要靠人记得的约定。
  */
+/*
+  **T7 合并之后，这张表写的是「族名」**（`资料卡提议`），不是「这一次干了什么」
+  （`提议新添资料卡`）。
+
+  因为屏幕上这一句和摘要**二选一**（`CollabRound.tsx` 的 `const line = summary ??
+  toolDisplayName(...)`）：摘要出得来就只印摘要，这一句只在摘要出不来时露面——而那种时候
+  `action` 本来就可能是坏的或缺的，印「提议删时间点」是替模型编一件它没说过的事。
+  一次调用具体做了什么，由 `toolSummary` 按 `action` 分开说。
+
+  族名里**保留「提议」二字**：屏幕上「提议」意味着侧栏会长出一张待处理的卡，读工具没有
+  这两个字（`offer_directions` 那次定下来的区分，方向不是提议）。
+*/
 export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   // 读的那几个。
   search_text: "搜索正文",
@@ -49,8 +61,7 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   read_context_list: "重算上下文清单",
   // 提议的那几个。动词跟摘要句一致：加 / 挪 / 改 / 删 / 建 / 移，各是各的。
   propose_writing_rule: "提议加写作守则",
-  propose_material_add: "提议新资料卡",
-  propose_material_edit: "提议改资料卡",
+  propose_material: "资料卡提议",
   propose_text_change: "提议改正文",
   propose_chapter_rename: "提议改章名",
   propose_chapter_move: "提议挪章",
@@ -65,16 +76,12 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   propose_beat_move: "提议挪节拍",
   propose_beat_range: "提议改节拍范围",
   propose_description_change: "提议改描述",
-  propose_time_point_add: "提议加时间点",
-  propose_time_point_move: "提议挪时间点",
-  propose_time_point_rename: "提议改时间点",
-  propose_time_point_remove: "提议删时间点",
+  propose_time_point: "时间点提议",
   propose_card_existence: "提议改卡片在场区间",
   propose_plan_node_add: "提议建计划节点",
   propose_plan_node_remove: "提议删计划节点",
   propose_plan_node_move: "提议移计划节点",
-  propose_relation_add: "提议建关系",
-  propose_relation_remove: "提议删关系",
+  propose_relation: "关系提议",
   /*
     方向**不是提议**（T8 设计 §7：不进变更清单、没有采纳 / 放弃、不画 diff），所以这个
     名字不带「提议」二字——那两个字在这张表里是有意思的，它意味着侧栏会长出一张待处理
