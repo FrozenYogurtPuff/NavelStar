@@ -41,12 +41,11 @@ def scripted_model(request: pytest.FixtureRequest) -> list[Any]:
         requests = {
             "第一轮查正文": ("search_text", {"keyword": "巡夜"}),
             "第二轮提议描述": (
-                "propose_description_change",
+                "propose_card",
                 {
-                    "target": {"kind": "concept", "id": "k1"},
-                    "new_description": "e2e 提议描述",
+                    "action": "set_description", "id": "k1", "at": "origin",
+                    "description": "e2e 提议描述", "exists_from": "unchanged", "exists_until": "unchanged",
                     "rationale": "e2e 测试保留",
-                    "at": "origin",
                 },
             ),
             "第三轮读章节": ("read_chapter", {"chapter_id": "c1"}),
@@ -147,7 +146,7 @@ def test_three_round_history_survives_reopen_and_reaches_fourth_model(
     thread_id = "e2e-reopen"
     first_process_rounds = _run_three_rounds(e2e_package, thread_id)
     assert [item["toolCalls"][0]["name"] for item in first_process_rounds] == [
-        "search_text", "propose_description_change", "read_chapter",
+        "search_text", "propose_card", "read_chapter",
     ]
 
     with TestClient(create_app(e2e_package)) as reopened_client:
@@ -163,7 +162,7 @@ def test_three_round_history_survives_reopen_and_reaches_fourth_model(
         for message in fourth_messages
         for part in message.parts
     }
-    assert {"search_text", "propose_description_change", "read_chapter"} <= tool_names
+    assert {"search_text", "propose_card", "read_chapter"} <= tool_names
     assert any(
         getattr(part, "content", None) == "第四轮继续"
         for message in fourth_messages
@@ -230,7 +229,7 @@ def test_reopened_thread_preserves_context_tools_and_results_item_by_item(
             else:
                 assert reopened_tool["args"] == expected_tool["args"]
     assert [item["toolCalls"][0]["name"] for item in expected] == [
-        "search_text", "propose_description_change", "read_chapter",
+        "search_text", "propose_card", "read_chapter",
     ]
     assert all(
         {"name", "args", "result"} == set(tool)
@@ -250,7 +249,7 @@ def test_change_set_fixture_enters_through_real_proposal_path(e2e_package: Path)
         response = client.get(f"/agent/threads/{result['thread_id']}")
     assert response.status_code == 200, response.text
     tool_calls = response.json()["rounds"][0]["toolCalls"]
-    proposal = next(call for call in tool_calls if call["name"] == "propose_description_change")
+    proposal = next(call for call in tool_calls if call["name"] == "propose_card")
     assert proposal["result"]["item"]["id"] == result["item"]["id"]
     assert proposal["result"]["item"]["payload"] == {"description": "浏览器 e2e 变更集"}
     with sqlite3.connect(e2e_package / "collab.sqlite3") as conn:

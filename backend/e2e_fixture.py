@@ -45,8 +45,9 @@ def create_change_set_fixture(
     resolved_thread_id = thread_id or "chapter:c1"
     resolved_round_id = round_id or f"e2e-round-{uuid4()}"
     tool_args = {
-        "target": dict(target), "new_description": new_description,
-        "rationale": rationale, "at": "origin",
+        "action": "set_description", "id": str(target["id"]), "at": "origin",
+        "description": new_description, "exists_from": "unchanged", "exists_until": "unchanged",
+        "rationale": rationale,
     }
     calls = 0
 
@@ -55,7 +56,7 @@ def create_change_set_fixture(
         calls += 1
         if calls == 1:
             yield {0: DeltaToolCall(
-                name="propose_description_change",
+                name="propose_card",
                 json_args=json.dumps(tool_args, ensure_ascii=False),
             )}
         else:
@@ -333,19 +334,21 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"tool": "propose_writing_rule", "kind": "writing.rule.add", "args": {
             "text": "T11 撤回验收期间保持样例目标独立。", "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_plan_node_add", "kind": "plan.node.add", "args": {
-            "line_id": "l1", "parent_id": None, "after_id": None,
+        {"tool": "propose_plan_node", "kind": "plan.node.add", "args": {
+            "action": "add", "id": None, "line_id": "l1", "parent_id": None, "after_id": None,
             "title": "T11新增计划节点", "body": "只供逐类应用与撤回。", "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_plan_node_remove", "kind": "plan.node.remove", "args": {
-            "id": "n8", "rationale": "T11 各类夹具",
+        {"tool": "propose_plan_node", "kind": "plan.node.remove", "args": {
+            "action": "remove", "id": "n8", "line_id": None, "parent_id": None, "after_id": None,
+            "title": None, "body": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_plan_node_move", "kind": "plan.node.move", "args": {
-            "id": "n6", "after_id": "n3", "rationale": "T11 各类夹具",
+        {"tool": "propose_plan_node", "kind": "plan.node.move", "args": {
+            "action": "move", "id": "n6", "line_id": None, "parent_id": None, "after_id": "n3",
+            "title": None, "body": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_description_change", "kind": "plan.node.body", "args": {
-            "target": {"id": "n7", "type": "plan.node"},
-            "new_description": "T11 计划节点正文改写。", "rationale": "T11 各类夹具",
+        {"tool": "propose_plan_node", "kind": "plan.node.body", "args": {
+            "action": "edit_body", "id": "n7", "line_id": None, "parent_id": None, "after_id": None,
+            "title": None, "body": "T11 计划节点正文改写。", "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_time_point", "kind": "time.point.add", "args": {"action": "add", "id": None,
             "parent_id": "sf2", "after_id": "t2", "title": "T11新增时刻",
@@ -360,12 +363,12 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"tool": "propose_time_point", "kind": "time.point.remove", "args": {"action": "remove",
             "id": "t0", "parent_id": None, "after_id": None, "title": None, "description": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_description_change", "kind": "card.description", "args": {
-            "target": {"id": "k3", "kind": "concept"},
-            "new_description": "T11 青绫纸的设定补记。", "rationale": "T11 各类夹具", "at": "origin",
+        {"tool": "propose_card", "kind": "card.description", "args": {
+            "action": "set_description", "id": "k3", "at": "origin",
+            "description": "T11 青绫纸的设定补记。", "exists_from": "unchanged", "exists_until": "unchanged", "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_card_existence", "kind": "card.existence", "args": {
-            "id": "k4", "exists_from": "t1", "exists_until": "forever", "rationale": "T11 各类夹具",
+        {"tool": "propose_card", "kind": "card.existence", "args": {
+            "action": "set_existence", "id": "k4", "at": "origin", "description": None, "exists_from": "t1", "exists_until": "forever", "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_relation", "kind": "relation.add", "args": {"action": "add", "id": None,
             "a_id": "k2", "b_id": "k3", "relation_type": "关联", "description": "T11 关系新增。",
@@ -375,11 +378,11 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "id": "rel1", "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None, "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_text_change", "kind": "text.replace", "args": {
-            "chapter_id": "c3", "anchored_text": "雨落到第三更才停。", "new_text": "雨落到第三更才停（T11）。",
+            "chapter_id": "c3", "action": "replace_exact", "exact_text": "雨落到第三更才停。", "new_text": "雨落到第三更才停（T11）。",
             "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_text_change", "kind": "text.insert", "args": {
-            "chapter_id": "c3", "anchored_text": "", "new_text": "T11 插入的正文段落。", "rationale": "T11 各类夹具",
+            "chapter_id": "c3", "action": "insert_after", "exact_text": None, "new_text": "T11 插入的正文段落。", "rationale": "T11 各类夹具",
             "after_paragraph": 0, "head": "",
         }},
     ]
@@ -601,11 +604,11 @@ def _gated_model(gate_dir: str | Path) -> Any:
         if calls == 1:
             yield "我先把这个方向拆成两步，先处理开头的收束。"
             yield {0: DeltaToolCall(
-                name="propose_description_change",
+                name="propose_card",
                 json_args=json.dumps({
-                    "target": {"kind": "concept", "id": "k1"},
-                    "new_description": "闸前的第一条提议。",
-                    "rationale": "中途换页验收第一步", "at": "origin",
+                    "action": "set_description", "id": "k1", "at": "origin",
+                    "description": "闸前的第一条提议。", "exists_from": "unchanged", "exists_until": "unchanged",
+                    "rationale": "中途换页验收第一步",
                 }, ensure_ascii=False),
             )}
             return
@@ -615,11 +618,11 @@ def _gated_model(gate_dir: str | Path) -> Any:
                 import asyncio
                 await asyncio.sleep(0)
             yield {0: DeltaToolCall(
-                name="propose_description_change",
+                name="propose_card",
                 json_args=json.dumps({
-                    "target": {"kind": "concept", "id": "k2"},
-                    "new_description": "放行后的第二条提议。",
-                    "rationale": "中途换页验收第二步", "at": "origin",
+                    "action": "set_description", "id": "k2", "at": "origin",
+                    "description": "放行后的第二条提议。", "exists_from": "unchanged", "exists_until": "unchanged",
+                    "rationale": "中途换页验收第二步",
                 }, ensure_ascii=False),
             )}
             return

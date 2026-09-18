@@ -20,6 +20,7 @@ from .agent_tools import (
     propose_beat_range,
     propose_beat_remove,
     propose_beat_split,
+    propose_card_existence,
     propose_chapter_add,
     propose_chapter_merge,
     propose_chapter_move,
@@ -132,6 +133,8 @@ def _register_tools(target: Any) -> None:
     target.tool(read_aliases_terms_tool, name="read_aliases_terms")
     target.tool(find_style_examples_tool, name="find_style_examples")
     target.tool(propose_text_change_tool, name="propose_text_change")
+    target.tool(propose_plan_node_tool, name="propose_plan_node")
+    target.tool(propose_card_tool, name="propose_card")
     target.tool(propose_writing_rule_tool, name="propose_writing_rule")
     target.tool(propose_material_tool, name="propose_material")
     target.tool(propose_chapter_rename_tool, name="propose_chapter_rename")
@@ -146,8 +149,7 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_beat_merge_tool, name="propose_beat_merge")
     target.tool(propose_beat_move_tool, name="propose_beat_move")
     target.tool(propose_beat_range_tool, name="propose_beat_range")
-    target.tool(propose_description_change_tool, name="propose_description_change")
-    for tool, name in ((propose_time_point_tool, "propose_time_point"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_tool, "propose_relation")):
+    for tool, name in ((propose_time_point_tool, "propose_time_point"), (propose_relation_tool, "propose_relation")):
         target.tool(tool, name=name)
 
 
@@ -537,57 +539,116 @@ def propose_material_tool(
     return ctx.deps.call("propose_material", args, result)
 
 def propose_text_change_tool(
-    ctx: RunContext[AgentDeps], chapter_id: str, anchored_text: str, new_text: str, rationale: str,
-    after_paragraph: int | None = None,
-    replace_from: int | None = None, replace_to: int | None = None,
-    delete_from: int | None = None, delete_to: int | None = None,
-    head: str | None = None,
+    ctx: RunContext[AgentDeps], chapter_id: str, action: str, new_text: str,
+    rationale: str, after_paragraph: int | None = None,
+    from_paragraph: int | None = None, to_paragraph: int | None = None,
+    head: str | None = None, exact_text: str | None = None,
 ) -> dict[str, Any]:
-    """提议一段正文改动；只写入变更清单，不修改作品。"""
+    """按 action 提议正文改动；落库 target 继续使用旧字段名。"""
     args = {
-        "chapter_id": chapter_id, "anchored_text": anchored_text,
-        "new_text": new_text, "rationale": rationale,
-        "after_paragraph": after_paragraph, "replace_from": replace_from,
-        "replace_to": replace_to, "delete_from": delete_from,
-        "delete_to": delete_to, "head": head,
+        "chapter_id": chapter_id, "action": action, "new_text": new_text,
+        "rationale": rationale, "after_paragraph": after_paragraph,
+        "from_paragraph": from_paragraph, "to_paragraph": to_paragraph,
+        "head": head, "exact_text": exact_text,
     }
     try:
-        result = propose_text_change(
-            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
-            chapter_id, anchored_text, new_text, rationale, ctx.deps.now_time_id,
-            after_paragraph=after_paragraph, replace_from=replace_from,
-            replace_to=replace_to, delete_from=delete_from, delete_to=delete_to,
-            head=head,
-        )
+        if action not in {"insert_after", "replace_range", "delete_range", "replace_exact"}:
+            raise InvalidTarget("正文 action 必须是 insert_after、replace_range、delete_range 或 replace_exact")
+        if action == "insert_after":
+            anchored_text = ""
+            result = propose_text_change(
+                ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+                chapter_id, anchored_text, new_text, rationale,
+                ctx.deps.now_time_id, after_paragraph=after_paragraph, head=head,
+            )
+        elif action == "replace_range":
+            result = propose_text_change(
+                ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+                chapter_id, "", new_text, rationale,
+                ctx.deps.now_time_id, replace_from=from_paragraph, replace_to=to_paragraph, head=head,
+            )
+        elif action == "delete_range":
+            result = propose_text_change(
+                ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+                chapter_id, "", "", rationale,
+                ctx.deps.now_time_id, delete_from=from_paragraph, delete_to=to_paragraph, head=head,
+            )
+        else:
+            if not exact_text:
+                raise InvalidTarget("replace_exact 必须提供 exact_text")
+            result = propose_text_change(
+                ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
+                chapter_id, exact_text, new_text, rationale, ctx.deps.now_time_id,
+            )
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_text_change", args, result)
 
-def propose_description_change_tool(
-    ctx: RunContext[AgentDeps], target: dict[str, Any], new_description: str, rationale: str,
-    at: str | None = None,
+def propose_plan_node_tool(
+    ctx: RunContext[AgentDeps], action: str, id: str | None, line_id: str | None,
+    parent_id: str | None, after_id: str | None, title: str | None,
+    body: str | None, rationale: str,
 ) -> dict[str, Any]:
-    """提议设定卡或计划节点描述改动；只写入变更清单，不修改作品。
-
-    ``target`` 只需包含 ``{"id": …}``；设定卡或计划节点由后端按 id 反查。
-    设定卡必须明确写 ``at``：``"now"`` 表示此刻（没有此刻时等价于
-    ``"origin"``），``"origin"`` 表示初始描述，或直接给时刻 id；计划节点
-    不使用时刻。记录到本轮的 ``at`` 是解析后的稳定时刻 id，不会记录字面 ``"now"``。
-    可选的 ``kind`` / ``type`` 仅用于一致性自查。目标形状错误会作为
-    可见的工具结果返回并记入本轮，而不是让整轮在工具调用前失败。
-    """
-    at = resolve_at_alias(at, ctx.deps.now_time_id)
-    args = {"target": target, "new_description": new_description, "rationale": rationale}
-    if at is not None:
-        args["at"] = at
+    """新增、编辑正文、移动或删除计划节点；after_id 为空表示同级最前。"""
+    args = {"action": action, "id": id, "line_id": line_id, "parent_id": parent_id, "after_id": after_id, "title": title, "body": body, "rationale": rationale}
     try:
-        result = propose_description_change(
-            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
-            target, new_description, rationale, at, ctx.deps.now_time_id,
-        )
+        if action == "add":
+            if id is not None or line_id is None or title is None or body is None:
+                raise InvalidTarget("新增计划节点需要 line_id、title、body，且不接受 id")
+            result = propose_plan_node_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, line_id, parent_id, after_id, title, body, rationale)
+        elif action == "edit_body":
+            if id is None or body is None:
+                raise InvalidTarget("编辑计划节点必须提供 id 和 body")
+            result = propose_description_change(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, {"id": id}, body, rationale, None, ctx.deps.now_time_id)
+        elif action == "move":
+            if id is None:
+                raise InvalidTarget("移动计划节点必须提供 id")
+            result = propose_plan_node_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, after_id, rationale)
+        elif action == "remove":
+            if id is None:
+                raise InvalidTarget("删除计划节点必须提供 id")
+            result = propose_plan_node_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
+        else:
+            raise InvalidTarget("计划节点 action 无效")
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_description_change", args, result)
+    return ctx.deps.call("propose_plan_node", args, result)
+
+
+def propose_card_tool(
+    ctx: RunContext[AgentDeps], action: str, id: str, at: str | None,
+    description: str | None, exists_from: str | None, exists_until: str | None,
+    rationale: str,
+) -> dict[str, Any]:
+    """按显式时刻修改卡片描述或存在区间；目标必须是可由 {"id": …} 按 id 反查的卡片；exists_* 为 unchanged 表示不改该端。"""
+    resolved_at = resolve_at_alias(at, ctx.deps.now_time_id)
+    resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id) if exists_from not in (None, "unchanged", "forever") else exists_from
+    resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id) if exists_until not in (None, "unchanged", "forever") else exists_until
+    args = {"action": action, "id": id, "at": resolved_at, "description": description, "exists_from": resolved_from, "exists_until": resolved_until, "rationale": rationale}
+    try:
+        if not id:
+            raise InvalidTarget("卡片操作必须提供 id")
+        if resolved_at is None:
+            raise InvalidTarget("卡片操作必须显式提供 at")
+        if action == "set_description":
+            if description is None:
+                raise InvalidTarget("设置卡片描述必须提供 description")
+            result = propose_description_change(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, {"id": id}, description, rationale, resolved_at, ctx.deps.now_time_id)
+        elif action == "set_existence":
+            if exists_from == "unchanged" and exists_until == "unchanged":
+                raise InvalidTarget("设置卡片存在性至少要改一端")
+            result = propose_card_existence(
+                ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id,
+                None if resolved_from in (None, "unchanged") else resolved_from,
+                None if resolved_until in (None, "unchanged") else resolved_until,
+                rationale, ctx.deps.now_time_id,
+            )
+        else:
+            raise InvalidTarget("卡片 action 无效")
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_card", args, result)
+
 
 def propose_time_point_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, parent_id: str | None,
@@ -621,47 +682,6 @@ def propose_time_point_tool(
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_time_point", args, result)
-
-def propose_card_existence_tool(ctx: RunContext[AgentDeps], id: str, exists_from: str | None = None, exists_until: str | None = None, rationale: str = "") -> dict[str, Any]:
-    """提议设置卡片存在时间范围，只写入变更清单，不修改作品。
-
-    只想改一头就只填那一头，另一头留空表示这次不动它。起点写 "origin" 表示打一开始就在，终点写 "forever" 表示一直到最后；"now" 表示作者此刻停着的时刻，没有此刻时等价于 "origin"。也可以直接给真实时刻 id。两头都留空是错误；"forever" 只能用于终点，"origin" 只能用于起点。记录到本轮的参数保留 origin/forever 字面，但 now 会先解析为稳定时刻 id。填错会作为工具错误结果返回并记入本轮，模型可以据此重提，不会让整轮对话在工具调用处失败。
-    """
-    from .agent_tools import propose_card_existence
-    resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id)
-    resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id)
-    args = {
-        "id": id,
-        "exists_from": resolved_from if exists_from == "now" else exists_from,
-        "exists_until": resolved_until if exists_until == "now" else exists_until,
-        "rationale": rationale,
-    }
-    try:
-        result = propose_card_existence(
-            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
-            id, resolved_from, resolved_until, rationale, ctx.deps.now_time_id,
-        )
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_card_existence", args, result)
-
-def propose_plan_node_add_tool(ctx: RunContext[AgentDeps], line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
-    """提议新增计划节点；只写入变更清单，不修改作品。"""
-    args = {
-        "line_id": line_id, "parent_id": parent_id, "after_id": after_id,
-        "title": title, "body": body, "rationale": rationale,
-    }
-    return ctx.deps.call("propose_plan_node_add", args, propose_plan_node_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, line_id, parent_id, after_id, title, body, rationale))
-
-def propose_plan_node_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
-    """提议删除计划节点及其整棵子树；只写入变更清单，不修改作品。"""
-    args = {"id": id, "rationale": rationale}
-    return ctx.deps.call("propose_plan_node_remove", args, propose_plan_node_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
-
-def propose_plan_node_move_tool(ctx: RunContext[AgentDeps], id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
-    """提议在同一父节点下移动计划节点；不改变父节点或故事线。"""
-    args = {"id": id, "after_id": after_id, "rationale": rationale}
-    return ctx.deps.call("propose_plan_node_move", args, propose_plan_node_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, after_id, rationale))
 
 def propose_relation_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, a_id: str | None,

@@ -35,15 +35,14 @@
   ],
   "propose_text_change": [
     "chapter_id",
-    "anchored_text",
+    "action",
     "new_text",
     "rationale",
     "after_paragraph",
-    "replace_from",
-    "replace_to",
-    "delete_from",
-    "delete_to",
-    "head"
+    "from_paragraph",
+    "to_paragraph",
+    "head",
+    "exact_text"
   ],
   "propose_chapter_rename": [
     "chapter_id",
@@ -79,35 +78,6 @@
     "range_text",
     "color",
     "tail_following",
-    "rationale"
-  ],
-  "propose_description_change": [
-    "target",
-    "new_description",
-    "rationale",
-    "at"
-  ],
-  "propose_card_existence": [
-    "id",
-    "exists_from",
-    "exists_until",
-    "rationale"
-  ],
-  "propose_plan_node_add": [
-    "line_id",
-    "parent_id",
-    "after_id",
-    "title",
-    "body",
-    "rationale"
-  ],
-  "propose_plan_node_remove": [
-    "id",
-    "rationale"
-  ],
-  "propose_plan_node_move": [
-    "id",
-    "after_id",
     "rationale"
   ],
   "semantic_search": [
@@ -199,6 +169,25 @@
     "after_id",
     "title",
     "description",
+    "rationale"
+  ],
+  "propose_plan_node": [
+    "action",
+    "id",
+    "line_id",
+    "parent_id",
+    "after_id",
+    "title",
+    "body",
+    "rationale"
+  ],
+  "propose_card": [
+    "action",
+    "id",
+    "at",
+    "description",
+    "exists_from",
+    "exists_until",
     "rationale"
   ]
 }

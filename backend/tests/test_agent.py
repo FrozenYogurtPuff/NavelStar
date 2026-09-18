@@ -33,6 +33,14 @@ from backend.storage import load_work
 from .conftest import run_agui_dispatch
 
 
+def _propose_card_description(ctx: Any, target: dict[str, Any], description: str, rationale: str, at: str | None = None) -> dict[str, Any]:
+    return agent_module.propose_card_tool(ctx, "set_description", str(target["id"]), at, description, None, None, rationale)
+
+
+def _propose_card_existence(ctx: Any, id: str, exists_from: str | None = None, exists_until: str | None = None, rationale: str = "") -> dict[str, Any]:
+    return agent_module.propose_card_tool(ctx, "set_existence", id, "origin", None, exists_from, exists_until, rationale)
+
+
 @pytest.mark.parametrize("proposal_kind", ["chapter.remove", "beat.remove"])
 def test_remove_proposal_base_matches_contract(seeded: Path, proposal_kind: str) -> None:
     work = load_work(seeded)
@@ -454,9 +462,10 @@ def test_propose_tools_are_registered_with_exact_product_names(seeded: Path, mon
     run_agui_dispatch(seeded, "names-propose", "run-names-propose", "问")
 
     assert "propose_text_change" in observed["registered"]
-    assert "propose_description_change" in observed["registered"]
+    assert "propose_card" in observed["registered"]
     assert "propose_text_change_tool" not in observed["registered"]
-    assert "propose_description_change_tool" not in observed["registered"]
+    assert "propose_card" in observed["registered"]
+    assert "propose_plan_node" in observed["registered"]
 
 
 @pytest.mark.anyio
@@ -469,7 +478,7 @@ async def test_cancelled_stream_persists_round_with_already_created_proposal(
     async def dispatch_request(_request, **kwargs):
         deps = kwargs["deps"]
         agent_module.propose_text_change_tool(
-            cast(Any, SimpleNamespace(deps=deps)), "c1", "沈砚", "断线后仍可见", "保留提议"
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "replace_exact", "断线后仍可见", "保留提议", exact_text="沈砚"
         )
 
         async def stream():
@@ -586,7 +595,7 @@ def test_completed_stream_persists_one_round_only(
     async def dispatch_request(_request, **kwargs):
         deps = kwargs["deps"]
         agent_module.propose_text_change_tool(
-            cast(Any, SimpleNamespace(deps=deps)), "c1", "沈砚", "正常完成提议", "保留提议"
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "replace_exact", "正常完成提议", "保留提议", exact_text="沈砚"
         )
         await kwargs["on_complete"](SimpleNamespace(new_messages=list))
 
@@ -623,7 +632,7 @@ def test_dispatch_injects_its_real_round_id_into_propose_tools(seeded: Path, mon
         deps = kwargs["deps"]
         captured["round_id"] = deps.round_id
         agent_module.propose_text_change_tool(
-            cast(Any, SimpleNamespace(deps=deps)), "c1", "沈砚", "巡夜改", "测试提议"
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "replace_exact", "巡夜改", "测试提议", exact_text="沈砚"
         )
         async def stream():
             yield b""
@@ -683,8 +692,8 @@ def test_dispatch_derived_from_marks_every_new_item_and_all_reads(seeded: Path, 
         context = cast(Any, SimpleNamespace(deps=deps))
 
         async def stream():
-            agent_module.propose_text_change_tool(context, "c1", "沈砚", "新版一", "why")
-            agent_module.propose_text_change_tool(context, "c1", "沈砚", "新版二", "why")
+            agent_module.propose_text_change_tool(context, "c1", "replace_exact", "新版一", "why", exact_text="沈砚")
+            agent_module.propose_text_change_tool(context, "c1", "replace_exact", "新版二", "why", exact_text="沈砚")
             await kwargs["on_complete"](SimpleNamespace(new_messages=list))
             yield b""
 
@@ -759,7 +768,7 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     async def stream_function(_messages, agent_info):
         observed["description"] = next(
             tool.description for tool in agent_info.function_tools
-            if tool.name == "propose_description_change"
+            if tool.name == "propose_card"
         )
         yield "回答"
 
@@ -831,14 +840,13 @@ def test_dispatch_wires_summary_generator_into_read_chapter_tool(seeded: Path, m
 
 
 def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
-    model = TestModel(call_tools=["propose_description_change"])
+    model = TestModel(call_tools=["propose_card"])
 
     def invalid_args(_tool_def):
         return {
-            "target": {"type": "concept", "id": "k1"},
-            "new_description": "新描述",
+            "action": "set_description", "id": "k1", "at": "origin",
+            "description": "新描述", "exists_from": None, "exists_until": None,
             "rationale": "因为",
-            "at": "origin",
         }
 
     monkeypatch.setattr(model, "gen_tool_args", invalid_args)
@@ -850,13 +858,13 @@ def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Pat
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
         row = conn.execute(
             "SELECT arguments_json, result_json FROM tool_call "
-            "WHERE tool_name = 'propose_description_change'"
+            "WHERE tool_name = 'propose_card'"
         ).fetchone()
         round_row = conn.execute(
             "SELECT id FROM round WHERE thread_id = 'invalid-dispatch'"
         ).fetchone()
     assert row is not None
-    assert json.loads(row[0])["target"] == {"type": "concept", "id": "k1"}
+    assert json.loads(row[0])["action"] == "set_description"
     assert "error" not in json.loads(row[1])
     assert round_row is not None
     assert len(list_items(seeded)) == 1
@@ -867,12 +875,12 @@ def test_description_wrapper_rejects_missing_card_at_without_appending(seeded: P
         work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
         thread_id="wrapper-missing-at", round_id="wrapper-missing-at",
     )
-    result = agent_module.propose_description_change_tool(
+    result = _propose_card_description(
         cast(Any, SimpleNamespace(deps=deps)),
         {"kind": "concept", "id": "k1"}, "不应写入", "因为",
     )
     assert result["error"] == "invalid_target"
-    assert "请写明要改哪一刻" in result["message"]
+    assert "显式提供 at" in result["message"]
     assert len(deps.tool_calls) == 1
     assert len(list_items(seeded)) == 0
 
@@ -883,7 +891,7 @@ def test_description_wrapper_resolves_now_in_recorded_arguments(seeded: Path) ->
             work=load_work(seeded), now_time_id=now_time_id, focus={}, package=str(seeded),
             thread_id=f"wrapper-now-{expected_at}", round_id=f"wrapper-now-{expected_at}",
         )
-        result = agent_module.propose_description_change_tool(
+        result = _propose_card_description(
             cast(Any, SimpleNamespace(deps=deps)),
             {"kind": "concept", "id": "k1"}, "包装描述", "因为", at="now",
         )
@@ -902,7 +910,7 @@ def test_temporal_wrappers_record_resolved_now_arguments(seeded: Path) -> None:
     agent_module.read_timeline_tool(ctx, at="now")
     agent_module.read_context_list_tool(ctx, "c1", at="now")
     agent_module.read_card_versions_tool(ctx, "k1", ["now"])
-    existence = agent_module.propose_card_existence_tool(
+    existence = _propose_card_existence(
         ctx, "k1", exists_from="now", rationale="因为",
     )
     assert deps.tool_calls[-4]["arguments"]["at"] == "t3"
@@ -919,7 +927,7 @@ def test_temporal_wrappers_record_resolved_now_arguments(seeded: Path) -> None:
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="temporal-wrappers-origin", round_id="temporal-wrappers-origin",
     )
-    agent_module.propose_card_existence_tool(
+    _propose_card_existence(
         cast(Any, SimpleNamespace(deps=no_now)), "k1", exists_from="t3", rationale="因为",
     )
     assert no_now.tool_calls[-1]["arguments"]["exists_from"] == "t3"
@@ -1170,8 +1178,8 @@ def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_ap
     )
     ctx = cast(Any, SimpleNamespace(deps=deps))
     before = len(list_items(seeded))
-    agent_module.propose_card_existence_tool(ctx, "k1", exists_from="now", rationale="因为")
-    agent_module.propose_card_existence_tool(ctx, "k1", exists_from="origin", rationale="因为")
+    _propose_card_existence(ctx, "k1", exists_from="now", rationale="因为")
+    _propose_card_existence(ctx, "k1", exists_from="origin", rationale="因为")
     assert len(list_items(seeded)) == before + 2
     assert deps.tool_calls[-2]["arguments"]["exists_from"] == "origin"
     assert deps.tool_calls[-1]["arguments"]["exists_from"] == "origin"
@@ -1181,7 +1189,7 @@ def test_existence_wrapper_accepts_now_and_origin_but_rejects_unknown_without_ap
     )
     # 作者说「失败的工具调用不应该汇报到前台，静默发回让AI重新提就好了」；
     # 错误结果仍记进本轮，但失败提议不能进入变更清单。
-    result = agent_module.propose_card_existence_tool(
+    result = _propose_card_existence(
         cast(Any, SimpleNamespace(deps=unknown_deps)), "k1", exists_from="unknown", rationale="因为",
     )
     assert result["error"] == "invalid_target"
@@ -1213,13 +1221,13 @@ def test_propose_wrappers_only_catch_invalid_target(monkeypatch, seeded: Path) -
     def value_error(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
         raise ValueError("下游普通值错误")
 
-    monkeypatch.setattr(agent_tools_module, "propose_card_existence", value_error)
+    monkeypatch.setattr(agent_module, "propose_card_existence", value_error)
     existence_deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
         thread_id="value-existence", round_id="value-existence",
     )
     with pytest.raises(ValueError, match="下游普通值错误"):
-        agent_module.propose_card_existence_tool(
+        _propose_card_existence(
             cast(Any, SimpleNamespace(deps=existence_deps)), "k1", exists_from="t3", rationale="因为",
         )
     assert existence_deps.tool_calls == []
@@ -1242,10 +1250,10 @@ def test_existence_wrapper_records_sentinel_literals_and_none_payloads(seeded: P
         thread_id="sentinel-existence", round_id="sentinel-existence",
     )
     ctx = cast(Any, SimpleNamespace(deps=deps))
-    start = agent_module.propose_card_existence_tool(
+    start = _propose_card_existence(
         ctx, "k1", exists_from="origin", rationale="因为",
     )
-    end = agent_module.propose_card_existence_tool(
+    end = _propose_card_existence(
         ctx, "k1", exists_until="forever", rationale="因为",
     )
     assert deps.tool_calls[-2]["arguments"]["exists_from"] == "origin"
@@ -1264,7 +1272,7 @@ def test_downstream_append_type_error_is_not_labeled_invalid_target(seeded: Path
         thread_id="invalid-target", round_id="invalid-target-round",
     )
     with pytest.raises(TypeError, match="not JSON serializable") as caught:
-        agent_module.propose_description_change_tool(
+        _propose_card_description(
             cast(Any, SimpleNamespace(deps=deps)),
             {"kind": "concept", "id": "k1"}, "新描述", "因为", at="origin",
         )
@@ -1632,7 +1640,7 @@ def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
         thread_id="propose-no-write", round_id="round-no-write",
     )
     result = agent_module.propose_text_change_tool(
-        cast(Any, SimpleNamespace(deps=deps)), "c1", "沈砚", "巡夜改", "测试提议"
+        cast(Any, SimpleNamespace(deps=deps)), "c1", "replace_exact", "巡夜改", "测试提议", exact_text="沈砚"
     )
     assert result["message"] == "已记入清单第 1 条"
 
@@ -1650,7 +1658,7 @@ def test_short_chapter_text_proposal_is_not_rejected_by_word_count(
     )
     result = agent_module.propose_text_change_tool(
         cast(Any, SimpleNamespace(deps=deps)),
-        "c1", "沈砚", "改", "篇幅是提示，不是硬校验",
+        "c1", "replace_exact", "改", "篇幅是提示，不是硬校验", exact_text="沈砚",
     )
     assert result.get("error") is None
     assert result["item"]["payload"]["text"] == "改"
@@ -1676,29 +1684,20 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "read_writing_rules": (agent_module.read_writing_rules_tool, {"at": None}),
         "check_draft": (agent_module.check_draft_tool, {"chapter_id": "c1", "draft_text": "草稿", "at": None, "card_ids": None}),
         "propose_text_change": (agent_module.propose_text_change_tool, {
-            "chapter_id": "c1", "anchored_text": "巡夜", "new_text": "改", "rationale": "r",
+            "chapter_id": "c1", "action": "replace_exact", "new_text": "改", "rationale": "r", "exact_text": "巡夜",
         }),
-        "propose_description_change": (agent_module.propose_description_change_tool, {
-            "target": {"type": "plan.node", "id": "n1"},
-            "new_description": "改", "rationale": "r", "at": "origin",
+        "propose_plan_node": (agent_module.propose_plan_node_tool, {
+            "action": "edit_body", "id": "n1", "line_id": None, "parent_id": None, "after_id": None,
+            "title": None, "body": "改", "rationale": "r",
         }),
         "read_timeline": (agent_module.read_timeline_tool, {}),
         "propose_time_point": (agent_module.propose_time_point_tool, {
             "action": "edit", "id": "t1", "parent_id": "sf2", "after_id": None,
             "title": "入司夜改", "description": "说明", "rationale": "r",
         }),
-        "propose_card_existence": (agent_module.propose_card_existence_tool, {
-            "id": "k1", "exists_from": "origin", "exists_until": "t4", "rationale": "r",
-        }),
-        "propose_plan_node_add": (agent_module.propose_plan_node_add_tool, {
-            "line_id": "l1", "parent_id": None, "after_id": "n1", "title": "新增节点",
-            "body": "正文", "rationale": "r",
-        }),
-        "propose_plan_node_remove": (agent_module.propose_plan_node_remove_tool, {
-            "id": "n2", "rationale": "r",
-        }),
-        "propose_plan_node_move": (agent_module.propose_plan_node_move_tool, {
-            "id": "n6", "after_id": "n3", "rationale": "r",
+        "propose_card": (agent_module.propose_card_tool, {
+            "action": "set_existence", "id": "k1", "at": "t1", "description": None,
+            "exists_from": "origin", "exists_until": "t4", "rationale": "r",
         }),
         "propose_relation": (agent_module.propose_relation_tool, {
             "action": "remove", "id": "rel1", "a_id": None, "b_id": None,
@@ -1736,6 +1735,45 @@ async def test_chapter_summary_generator_uses_current_round_model_and_title(monk
     )
     assert result == "摘要"
     assert seen == {"chapter_id": "c1", "chapter_title": "入司", "chapter_text": "正文", "model": model}
+
+
+def test_t7_r2_registers_merged_tools_and_removes_old_names() -> None:
+    class Registry:
+        def __init__(self) -> None:
+            self.names: list[str] = []
+        def tool(self, _function: Any, *, name: str) -> None:
+            self.names.append(name)
+
+    registry = Registry()
+    agent_module._register_tools(registry)
+    assert {"propose_plan_node", "propose_card", "propose_text_change"} <= set(registry.names)
+    assert not ({"propose_plan_node_add", "propose_plan_node_move", "propose_plan_node_remove", "propose_description_change", "propose_card_existence"} & set(registry.names))
+
+
+def test_t7_text_change_action_preserves_legacy_target_fields(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="t7-text", round_id="t7-text")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    cases: list[tuple[str, dict[str, int | str], str | None]] = [
+        ("insert_after", {"after_paragraph": 0, "head": ""}, None),
+        ("replace_range", {"from_paragraph": 1, "to_paragraph": 1, "head": "沈砚入司的那个晚上没有月"}, None),
+        ("delete_range", {"from_paragraph": 1, "to_paragraph": 1, "head": "沈砚入司的那个晚上没有月"}, None),
+        ("replace_exact", {"head": "沈砚"}, "沈砚"),
+    ]
+    for action, params, exact_text in cases:
+        result = agent_module.propose_text_change_tool(
+            context, "c1", action, "新文", "理由", exact_text=exact_text, **cast(dict[str, Any], params),
+        )
+        assert "item" in result, result
+        assert result["item"]["kind"] in {"text.insert", "text.replace"}
+        target = result["item"]["target"]
+        if action == "insert_after":
+            assert {"after_paragraph", "head"} <= set(target)
+        elif action == "replace_range":
+            assert {"replace_from", "replace_to", "head"} <= set(target)
+        elif action == "delete_range":
+            assert {"delete_from", "delete_to", "head"} <= set(target)
+        else:
+            assert set(target) == {"chapter_id", "anchor"}
 
 
 def test_t7_r1_registers_merged_tools_and_removes_old_names() -> None:
@@ -1786,7 +1824,55 @@ def test_t7_merged_tools_require_id_for_non_add_actions(seeded: Path) -> None:
     material = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", None, None, "body", None, None, "r")
     time_point = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", None, "sf2", None, None, None, "r")
     relation = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", None, None, None, None, None, None, "r")
-    assert [result["error"] for result in (material, time_point, relation)] == ["invalid_target"] * 3
+    assert material["message"] == "编辑资料卡必须提供 id"
+    assert time_point["message"] == "移动时刻必须提供 id"
+    assert relation["message"] == "删除关系必须提供 id"
+
+
+def test_t7_plan_node_move_names_missing_id_and_keeps_same_group_order(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-plan-id", round_id="t7-plan-id")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    missing_id = agent_module.propose_plan_node_tool(context, "move", None, None, None, None, None, None, "r")
+    moved = agent_module.propose_plan_node_tool(context, "move", "n6", None, None, "n3", None, None, "r")
+    assert missing_id["message"] == "移动计划节点必须提供 id"
+    assert moved["item"]["kind"] == "plan.node.move"
+    assert moved["item"]["payload"]["after_id"] == "n3"
+
+
+def test_t7_plan_node_edit_body_uses_merged_route(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-plan-edit", round_id="t7-plan-edit")
+    result = agent_module.propose_plan_node_tool(cast(Any, SimpleNamespace(deps=deps)), "edit_body", "n1", "l1", None, None, None, "新正文", "r")
+    assert result["item"]["kind"] == "plan.node.body"
+    assert result["item"]["target"] == {"type": "plan.node", "id": "n1"}
+    assert result["item"]["payload"] == {"description": "新正文"}
+
+
+def test_t7_card_set_existence_uses_merged_route(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-existence", round_id="t7-card-existence")
+    result = agent_module.propose_card_tool(cast(Any, SimpleNamespace(deps=deps)), "set_existence", "k1", "t3", None, "t1", "forever", "r")
+    assert result["item"]["kind"] == "card.existence"
+    assert result["item"]["target"] == {"id": "k1"}
+    assert result["item"]["payload"]["exists_from"] == "t1"
+
+
+def test_t7_card_actions_require_id_at_and_known_action(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-guards", round_id="t7-card-guards")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    missing_id = agent_module.propose_card_tool(context, "set_description", "", "t1", "改", "unchanged", "unchanged", "r")
+    missing_at = agent_module.propose_card_tool(context, "set_description", "k1", None, "改", "unchanged", "unchanged", "r")
+    unknown = agent_module.propose_card_tool(context, "bogus", "k1", "t1", None, "unchanged", "unchanged", "r")
+    assert missing_id["message"] == "卡片操作必须提供 id"
+    assert missing_at["message"] == "卡片操作必须显式提供 at"
+    assert unknown["message"] == "卡片 action 无效"
+
+
+def test_t7_text_change_rejects_unknown_action_and_incomplete_range(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-text-guards", round_id="t7-text-guards")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    unknown = agent_module.propose_text_change_tool(context, "c1", "bogus", "新文", "r")
+    incomplete = agent_module.propose_text_change_tool(context, "c1", "replace_range", "新文", "r", from_paragraph=1)
+    assert unknown["message"].startswith("正文 action 必须是")
+    assert incomplete["message"]
 
 
 def test_t7_material_edit_missing_id_is_rejected_without_append(seeded: Path) -> None:
@@ -1876,7 +1962,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 37
+    assert len(recorded) == 34
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -2440,9 +2526,9 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 37
+    assert isinstance(tools, list) and len(tools) == 34
     assert {tool.name for tool in tools} >= {
-        "propose_text_change", "propose_description_change",
+        "propose_text_change", "propose_card",
     }
     assert all(tool.description for tool in tools)
     assert any("新增或编辑资料卡" in tool.description for tool in tools if tool.name == "propose_material")
