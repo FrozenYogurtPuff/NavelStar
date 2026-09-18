@@ -254,3 +254,17 @@ CONTROL 按 sha 量的：
   两刀咬住：默认改成不勾 → 红 2 条；勾掉也照送 `true` → 红 1 条。
 
 **这一批的节奏和第一批一样**：be 改完名字主干红 → fe 照清单跟进 → 回绿。两次都没有「悄悄红着往前走」。
+
+### T9-c `5c06489`（前情提要按旗标拼进开场）+ 规格 `64a7b09` — **收下**
+
+T9-c：`forwardedProps.includeRecap === true` 才拼；按章序、从最近一章往前推、预算
+`CHAPTER_RECAP_BUDGET = 1500` 字；缺 / 过期的章如实写「这一章还没有摘要」，**这里一次都不生成**
+（生成只在模型自己调 `read_chapter` 那条路上发生，否则作者每次发话前要先等 N 次模型调用）。
+
+CONTROL 按 sha 跑：`ruff` 0、`mypy` 0、`pytest` **1359 passed**；**五刀全咬住**——
+旗标为假也照拼 / 改成从第一章往后带 / 预算不生效 / 缺摘要拿章纲顶替 / 过期摘要当新的用。
+
+**T9 这条线到此打通**：存（T9-a，按 `chapter.version` 判过期）→ 面板开关（T9-b）→ 开场拼接（T9-c）。
+
+规格 `64a7b09`：新开 `.trellis/spec/frontend/context-list.md`，`agent-tools.md` 扩写，index 挂上。
+CONTROL 抽查了它引用的四条判据名，**四条都在**（不是写了个不存在的测试名）。
