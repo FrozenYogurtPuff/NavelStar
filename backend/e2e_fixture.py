@@ -359,7 +359,7 @@ def create_all_kinds_fixture(
     thread_id: str | None = None,
     round_id: str | None = None,
 ) -> dict[str, Any]:
-    """Create all 15 writing-tool proposal kinds through one real agent round."""
+    """Create all writing-tool kinds plus a derived writing-rule pair."""
     # This helper creates real collaboration records.  Resolve before comparing
     # so an outside symlink into data/ cannot disguise the author's live book.
     resolved_package = Path(package).expanduser().resolve()
@@ -437,6 +437,64 @@ def create_all_kinds_fixture(
                 "/change-items", params={"threadId": resolved_thread_id},
             ).json()
             _assert_all_kinds_items(items, calls)
+            first_rule = next(item for item in items if item["kind"] == "writing.rule.add")
+
+            derived_text = str(first_rule["payload"]["text"]) + " "
+            derived_run_id = f"e2e-derived-round-{_agent_tools._new_ulid()}"
+
+            derived_calls = 0
+
+            async def derived_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+                nonlocal derived_calls
+                derived_calls += 1
+                if derived_calls == 1:
+                    yield {0: DeltaToolCall(
+                        name="propose_writing_rule",
+                        json_args=json.dumps({
+                            "text": derived_text,
+                            "rationale": "T11 同一处第二版",
+                        }, ensure_ascii=False),
+                    )}
+                else:
+                    yield "在第一版基础上继续修改的第二版已经记入清单。"
+
+            _agent.configured_model = lambda: FunctionModel(stream_function=derived_response)
+            derived_response_result = client.post(
+                "/agent/chat",
+                headers=headers,
+                json={
+                    "threadId": resolved_thread_id, "runId": derived_run_id,
+                    "messages": [{
+                        "id": "all-kinds-derived-user", "role": "user",
+                        "content": "在此基础上继续修改。",
+                    }],
+                    "tools": [], "context": [],
+                    "forwardedProps": {
+                        "contextText": "T11 all-kinds derived fixture context",
+                        "derivedFromItemId": first_rule["id"],
+                    },
+                },
+            )
+            if derived_response_result.status_code != 200:
+                raise RuntimeError(
+                    f"all-kinds derived fixture agent request failed: {derived_response_result.status_code}"
+                )
+            items = client.get(
+                "/change-items", params={"threadId": resolved_thread_id},
+            ).json()
+            if len(items) != len(calls) + 1:
+                raise RuntimeError(f"all-kinds fixture expected {len(calls) + 1} items, got {len(items)}")
+            derived_rule = [item for item in items if item["kind"] == "writing.rule.add" and item["id"] != first_rule["id"]]
+            if len(derived_rule) != 1:
+                raise RuntimeError("all-kinds fixture did not create exactly one derived writing rule")
+            second_rule = derived_rule[0]
+            if second_rule["derivedFromItemId"] != first_rule["id"]:
+                raise RuntimeError("all-kinds fixture derived writing rule has the wrong parent")
+            if second_rule["target"]["text"] != first_rule["target"]["text"]:
+                raise RuntimeError("all-kinds fixture derived writing rule changed logical target text")
+            if second_rule["variantGroup"] != first_rule["variantGroup"]:
+                raise RuntimeError("all-kinds fixture derived writing rules are not in one variant group")
+
             item_set_ids = {str(item["setId"]) for item in items}
             change_sets = client.get(
                 "/change-sets", params={"threadId": resolved_thread_id},
@@ -446,15 +504,27 @@ def create_all_kinds_fixture(
                 for change_set in change_sets
                 if str(change_set["id"]) in item_set_ids
             }
-            if len(created_round_ids) != 1:
+            if len(created_round_ids) != 2:
                 raise RuntimeError(
-                    f"all-kinds fixture did not create one round: {created_round_ids!r}"
+                    f"all-kinds fixture did not create two rounds: {created_round_ids!r}"
                 )
+            first_round_id = next(
+                str(item["roundId"]) for item in change_sets
+                if str(item["id"]) == str(first_rule["setId"])
+            )
+            second_round_id = next(round_id for round_id in created_round_ids if round_id != first_round_id)
             return {
                 "thread_id": resolved_thread_id,
-                "round_id": created_round_ids.pop(),
+                "round_id": first_round_id,
+                "derived_round_id": second_round_id,
+                "round_ids": [first_round_id, second_round_id],
                 "items": [
-                    {"kind": item["kind"], "id": item["id"], "status": item["status"]}
+                    {
+                        "kind": item["kind"], "id": item["id"], "status": item["status"],
+                        "derivedFromItemId": item.get("derivedFromItemId"),
+                        "target": item["target"], "payload": item["payload"],
+                        "variantGroup": item["variantGroup"],
+                    }
                     for item in items
                 ],
             }

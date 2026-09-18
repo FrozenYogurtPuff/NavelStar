@@ -130,14 +130,15 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
     expected_kinds = _proposal_kinds_from_contract()
     assert len(expected_kinds) == 15
     assert {item["kind"] for item in result["items"]} == expected_kinds
-    assert len(result["items"]) == len(expected_kinds)
+    assert len(result["items"]) == len(expected_kinds) + 1
     assert {item["status"] for item in result["items"]} == {"pending"}
+    assert sum(item["kind"] == "writing.rule.add" for item in result["items"]) == 2
 
     after = _thread_list(seeded)
     assert len(after) == len(before) + 1
     created = [item for item in after if item["threadId"] == result["thread_id"]]
     assert len(created) == 1
-    assert created[0]["roundCount"] == 1
+    assert created[0]["roundCount"] == 2
 
     with TestClient(e2e_fixture._agent_app(str(seeded))) as client:
         items_response = client.get(
@@ -148,9 +149,10 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         thread_response = client.get(f"/agent/threads/{result['thread_id']}")
         assert thread_response.status_code == 200, thread_response.text
         thread = thread_response.json()
-    assert len(thread["rounds"]) == 1
-    assert thread["rounds"][0]["id"] == result["round_id"]
+    assert len(thread["rounds"]) == 2
+    assert {round_item["id"] for round_item in thread["rounds"]} == set(result["round_ids"])
     assert len(thread["rounds"][0]["toolCalls"]) == 15
+    assert len(thread["rounds"][1]["toolCalls"]) == 1
 
     by_kind = {item["kind"]: item for item in items}
     assert set(by_kind) == expected_kinds
@@ -197,6 +199,48 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
     merge_beat_ids = set(by_kind["beat.merge"]["payload"]["beatIds"])
     assert len(merge_beat_ids) == 2
     assert direct_beat_ids.isdisjoint(merge_beat_ids)
+
+
+def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
+    seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    config_home = tmp_path / "isolated-config"
+    config_home.mkdir()
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config_home))
+
+    result = e2e_fixture.create_all_kinds_fixture(seeded)
+
+    writing_rules = [item for item in result["items"] if item["kind"] == "writing.rule.add"]
+    assert len(writing_rules) == 2
+    first = next(item for item in writing_rules if item["derivedFromItemId"] is None)
+    second = next(item for item in writing_rules if item["derivedFromItemId"] is not None)
+    assert second["derivedFromItemId"] == first["id"]
+    assert second["target"]["text"] == first["target"]["text"]
+    assert second["variantGroup"] == first["variantGroup"]
+    assert result["round_ids"] == [result["round_id"], result["derived_round_id"]]
+
+    with TestClient(e2e_fixture._agent_app(str(seeded))) as client:
+        items = client.get(
+            "/change-items", params={"threadId": result["thread_id"]},
+        ).json()
+        assert len(items) == 16
+        by_id = {item["id"]: item for item in items}
+        assert by_id[second["id"]]["derivedFromItemId"] == first["id"]
+        response = client.patch(
+            f"/change-items/{second['id']}/status",
+            json={"status": "adopted", "application": {
+                "kind": "writingRuleAdd",
+                "ruleId": second["payload"]["ruleId"],
+                "text": second["payload"]["text"],
+            }},
+        )
+        assert response.status_code == 200, response.text
+        adopted_items = client.get(
+            "/change-items", params={"threadId": result["thread_id"]},
+        ).json()
+    adopted_by_id = {item["id"]: item for item in adopted_items}
+    assert adopted_by_id[first["id"]]["status"] == "superseded"
+    assert adopted_by_id[second["id"]]["status"] == "adopted"
 
 
 def test_all_kinds_fixture_refuses_repo_data_dir(

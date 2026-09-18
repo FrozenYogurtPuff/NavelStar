@@ -59,10 +59,14 @@ const test = base.extend<{ world: World; fixture: FixtureResult }>({
 
 type FixtureResult = {
   readonly thread_id: string;
+  readonly round_id: string;
+  readonly derived_round_id: string;
+  readonly round_ids: readonly string[];
   readonly items: readonly {
     readonly kind: string;
     readonly id: string;
     readonly status: string;
+    readonly derivedFromItemId?: string | null;
   }[];
 };
 
@@ -72,6 +76,8 @@ type ChangeItem = {
   readonly id: string;
   readonly kind: string;
   readonly status: string;
+  readonly derivedFromItemId?: string | null;
+  readonly target: JsonObject;
   readonly payload: JsonObject;
 };
 
@@ -155,7 +161,8 @@ async function visibleTitle(
 ): Promise<string> {
   if (proposal.title !== undefined) return proposal.title;
   const item = (await changeItems(world, fixture)).find(
-    (entry) => entry.kind === proposal.kind,
+    (entry) => entry.kind === proposal.kind
+      && (proposal.kind !== "writing.rule.add" || entry.derivedFromItemId == null),
   );
   if (item === undefined) throw new Error(`fixture has no ${proposal.kind} item`);
 
@@ -203,8 +210,11 @@ function comparableWork(value: unknown, kind: string): unknown {
   );
 }
 
-function cardByTitle(page: Page, title: string) {
-  return page.getByText(title, { exact: true }).locator("xpath=ancestor::li[1]");
+function cardByTitle(page: Page, title: string, distinguishingText?: string) {
+  const cards = page.getByText(title, { exact: true }).locator("xpath=ancestor::li[1]");
+  return distinguishingText === undefined
+    ? cards
+    : cards.filter({ hasText: distinguishingText }).first();
 }
 
 async function openFixtureThread(page: Page): Promise<ReturnType<Page["getByRole"]>> {
@@ -224,7 +234,10 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   const declaredKinds = PROPOSALS.map((entry) => entry.kind).sort();
   // 总数从双读合同来，不把「15」只写成一个会和产品一起过时的魔数。
   expect(declaredKinds).toEqual(contractKinds);
-  expect(fixture.items.map((item) => item.kind).sort()).toEqual(contractKinds);
+  expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(contractKinds);
+  expect(fixture.items.filter((item) => item.kind === "writing.rule.add")).toHaveLength(2);
+  const derived = fixture.items.find((item) => item.derivedFromItemId !== null && item.derivedFromItemId !== undefined);
+  expect(derived?.kind).toBe("writing.rule.add");
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
@@ -232,7 +245,7 @@ test("15 类提议闭集：每一类都可应用", async ({ page, fixture }) => 
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);
-  await expect(sidebar.getByRole("button", { name: "应用", exact: true })).toHaveCount(PROPOSALS.length);
+  await expect(sidebar.getByRole("button", { name: "应用", exact: true })).toHaveCount(PROPOSALS.length + 1);
 });
 
 for (const proposal of PROPOSALS) {
@@ -256,7 +269,11 @@ for (const proposal of PROPOSALS) {
     const rawBefore = await readWork(world);
     const before = comparableWork(rawBefore, proposal.kind);
     const title = await visibleTitle(world, fixture, proposal, rawBefore);
-    const card = cardByTitle(page, title);
+    const card = cardByTitle(
+      page,
+      title,
+      proposal.kind === "writing.rule.add" ? "T11 各类夹具守则" : undefined,
+    );
     await expect(card, `${proposal.kind} 的卡片没有按可见标题出现`).toBeVisible();
 
     const apply = card.getByRole("button", { name: "应用", exact: true });
@@ -276,7 +293,8 @@ for (const proposal of PROPOSALS) {
     const after = comparableWork(await readWork(world), proposal.kind);
     expect(after, `${proposal.kind} 撤回后 GET /api/work 没有回到应用前`).toEqual(before);
     const item = (await changeItems(world, fixture)).find(
-      (entry) => entry.kind === proposal.kind,
+      (entry) => entry.kind === proposal.kind
+        && (proposal.kind !== "writing.rule.add" || entry.derivedFromItemId == null),
     );
     expect(item?.status, `${proposal.kind} 撤回后 change item 不是 reverted`).toBe("reverted");
     expect(confirmations.filter((message) => message === undoConfirmation)).toEqual([
