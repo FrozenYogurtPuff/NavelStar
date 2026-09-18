@@ -5,6 +5,8 @@ import hashlib
 import json
 import sqlite3
 from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -16,6 +18,9 @@ from .projection import version_at
 from .storage import load_work
 
 ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
+_DERIVED_FROM_ITEM_ID: ContextVar[str | None] = ContextVar(
+    "derived_from_item_id", default=None,
+)
 
 STRUCTURE_PROPOSAL_KINDS: frozenset[str] = frozenset(
     {
@@ -97,6 +102,7 @@ def _create_tables(conn: sqlite3.Connection) -> None:
           adopted_at TEXT,
           reverted_at TEXT,
           outcome_note TEXT,
+          derived_from_item_id TEXT,
           UNIQUE(set_id, position)
         );
         CREATE INDEX IF NOT EXISTS ix_change_set_thread ON change_set(thread_id, created_at);
@@ -137,14 +143,18 @@ def _migrate_status_checks(conn: sqlite3.Connection) -> None:
     adopted_at = "adopted_at" if "adopted_at" in old_columns else "NULL"
     reverted_at = "reverted_at" if "reverted_at" in old_columns else "NULL"
     outcome_note = "outcome_note" if "outcome_note" in old_columns else "NULL"
+    derived_from_item_id = (
+        "derived_from_item_id" if "derived_from_item_id" in old_columns else "NULL"
+    )
     conn.execute(
         f"""INSERT INTO change_item(
              id, set_id, position, kind, target_json, payload_json, rationale,
              base_json, variant_group, variant_index, edited_by_author, status,
-             application_json, adopted_at, reverted_at, outcome_note
+             application_json, adopted_at, reverted_at, outcome_note, derived_from_item_id
            ) SELECT id, set_id, position, kind, target_json, payload_json, rationale,
                     base_json, variant_group, variant_index, edited_by_author, status,
-                    {application}, {adopted_at}, {reverted_at}, {outcome_note}
+                    {application}, {adopted_at}, {reverted_at}, {outcome_note},
+                    {derived_from_item_id}
            FROM change_item_before_status_migration"""
     )
     conn.execute("DROP TABLE change_item_before_status_migration")
@@ -156,7 +166,11 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     _create_tables(conn)
     _migrate_status_checks(conn)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(change_item)")}
-    for column, definition in (("application_json", "TEXT"), ("adopted_at", "TEXT"), ("reverted_at", "TEXT"), ("outcome_note", "TEXT")):
+    for column, definition in (
+        ("application_json", "TEXT"), ("adopted_at", "TEXT"),
+        ("reverted_at", "TEXT"), ("outcome_note", "TEXT"),
+        ("derived_from_item_id", "TEXT"),
+    ):
         if column not in columns:
             conn.execute(f"ALTER TABLE change_item ADD COLUMN {column} {definition}")
 
@@ -197,6 +211,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     result["adopted_at"] = result.pop("adopted_at")
     result["reverted_at"] = result.pop("reverted_at")
     result["outcome_note"] = result.pop("outcome_note")
+    result["derived_from_item_id"] = result.pop("derived_from_item_id")
     return _camel_keys(result)
 
 
@@ -239,6 +254,40 @@ def _ensure_change_set_in_connection(
     return round_id
 
 
+class InvalidDerivedFromItem(ValueError):
+    """The requested parent proposal is absent from this conversation thread."""
+
+
+@contextmanager
+def derived_from_item(item_id: str | None):
+    token = _DERIVED_FROM_ITEM_ID.set(item_id)
+    try:
+        yield
+    finally:
+        _DERIVED_FROM_ITEM_ID.reset(token)
+
+
+def validate_derived_from_item(
+    package: str | Path, thread_id: str, item_id: str | None,
+) -> str | None:
+    if item_id is None:
+        return None
+    conn = _open(package)
+    try:
+        row = conn.execute(
+            "SELECT s.thread_id FROM change_item i JOIN change_set s ON s.id=i.set_id "
+            "WHERE i.id=?",
+            (item_id,),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row is None or row[0] != thread_id:
+        raise InvalidDerivedFromItem(
+            "derivedFromItemId must name an item in this thread"
+        )
+    return item_id
+
+
 def append_item(
     package: str | Path, *, thread_id: str, round_id: str, kind: str,
     target: Mapping[str, Any], payload: Mapping[str, Any], rationale: str,
@@ -273,10 +322,10 @@ def append_item(
         ).fetchone()[0])
         item_id = str(uuid4())
         conn.execute(
-            "INSERT INTO change_item(id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status,application_json) "
-            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO change_item(id,set_id,position,kind,target_json,payload_json,rationale,base_json,variant_group,variant_index,edited_by_author,status,application_json,derived_from_item_id) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (item_id, set_id, position, kind, _json(target), _json(payload), rationale,
-             _json(base), group, index, 0, "pending", None),
+             _json(base), group, index, 0, "pending", None, _DERIVED_FROM_ITEM_ID.get()),
         )
         conn.commit()
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()

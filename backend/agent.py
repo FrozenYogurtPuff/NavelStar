@@ -47,7 +47,13 @@ from .agent_tools import (
     resolve_at_alias,
     search_text,
 )
-from .change_set import InvalidTarget, list_thread_items
+from .change_set import (
+    InvalidDerivedFromItem,
+    InvalidTarget,
+    derived_from_item,
+    list_thread_items,
+    validate_derived_from_item,
+)
 from .collab import load_history, save_round
 from .projection import point_ranks
 from .semantic_search import semantic_search
@@ -652,6 +658,16 @@ def configured_model() -> Any | None:
     return _configured_model()
 
 
+def _derived_from_item_id(payload: dict[str, Any]) -> str | None:
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or "derivedFromItemId" not in forwarded:
+        return None
+    item_id = forwarded["derivedFromItemId"]
+    if not isinstance(item_id, str) or not item_id:
+        raise ValueError("forwardedProps.derivedFromItemId must be a non-empty string")
+    return item_id
+
+
 def _context_text(payload: dict[str, Any]) -> str:
     forwarded = payload.get("forwardedProps")
     if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
@@ -806,6 +822,14 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     # boundary, so do not advertise them to the model.
     filtered["tools"] = []
     context_text = _context_text(payload)
+    try:
+        derived_item_id = validate_derived_from_item(
+            package, thread_id, _derived_from_item_id(payload),
+        )
+    except InvalidDerivedFromItem as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     body = json.dumps(filtered, ensure_ascii=False).encode()
     sent = False
 
@@ -844,8 +868,21 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
 
         from pydantic_ai.models.openai import OpenAIChatModelSettings
         model_settings = OpenAIChatModelSettings(openai_reasoning_effort=cast(Any, effort))
-    return await AGUIAdapter.dispatch_request(
-        filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
-        instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
-        model_settings=model_settings,
-    )
+    with derived_from_item(derived_item_id):
+        response = await AGUIAdapter.dispatch_request(
+            filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
+            instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
+            model_settings=model_settings,
+        )
+    iterator_attribute = "body_" "iterator"
+    original_body = getattr(response, iterator_attribute, None)
+    if original_body is None:
+        return response
+
+    async def scoped_body():
+        with derived_from_item(derived_item_id):
+            async for chunk in original_body:
+                yield chunk
+
+    setattr(response, iterator_attribute, scoped_body())
+    return response

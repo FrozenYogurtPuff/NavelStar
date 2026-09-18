@@ -195,7 +195,7 @@ def test_collaboration_settings_defaults_and_round_trip(tmp_path: Path, monkeypa
     assert saved["liveModeEnabled"] is True
 
 
-@pytest.mark.parametrize("bad_value", ["yes", 1, None])
+@pytest.mark.parametrize("bad_value", ["yes", 1, 0, None])
 def test_collaboration_live_mode_falls_back_for_non_boolean_stored_values(
     tmp_path: Path, monkeypatch, bad_value: object,
 ) -> None:

@@ -172,19 +172,19 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage"}),
         ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),
         ("get", "/change-sets/{set_id}/items"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
         ),
         ("get", "/change-items"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
         ),
         ("get", "/change-items/{item_id}"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
         ),
         ("patch", "/change-items/{item_id}/status"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
         ),
         ("patch", "/change-items/{item_id}/payload"): (
-            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote"}
+            "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
         ),
         ("get", "/history"):  ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
         ("get", "/chapters/{chapter_id}/history"): (
@@ -263,7 +263,7 @@ def test_write_responses_describe_contract_shapes(
         ("patch", "/relations/{relation_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/relations/{relation_id}"): ("RelationDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("get", "/tombstones/{tombstone_id}"): ("TombstoneView", {"id", "kind", "targetId", "createdAt", "payload"}),
-        ("post", "/change-items/{item_id}/revert"): ("ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "application", "adoptedAt", "revertedAt"}),
+        ("post", "/change-items/{item_id}/revert"): ("ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "application", "adoptedAt", "revertedAt"}),
         ("post", "/change-items/{item_id}/restore-removed"): ("RestoreRemovedResponse", {"revision", "restored"}),
         ("post", "/change-items/{item_id}/restore-structure"): ("RestoreStructureResponse", {"revision", "restored"}),
         ("put", "/cards/{kind}/{card_id}/text"):  ("RevisionResponse", {"revision"}),

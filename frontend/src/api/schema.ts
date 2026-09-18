@@ -1807,6 +1807,8 @@ export interface components {
             revertedAt?: string | null;
             /** Outcomenote */
             outcomeNote?: string | null;
+            /** Derivedfromitemid */
+            derivedFromItemId?: string | null;
         };
         /** ChangePayloadBody */
         ChangePayloadBody: {

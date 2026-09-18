@@ -491,6 +491,92 @@ def test_dispatch_injects_its_real_round_id_into_propose_tools(seeded: Path, mon
     assert row[0] == captured["round_id"], "落库条目必须属于 dispatch 注入的这一轮"
 
 
+def test_derived_proposal_contract_names_the_agui_channel() -> None:
+    contract = json.loads(
+        (Path(__file__).parents[2] / "contracts" / "agent-derived-proposal.json").read_text()
+    )
+    assert contract["request"] == {
+        "path": "/agent/chat",
+        "field": "forwardedProps.derivedFromItemId",
+        "type": "string",
+        "required": False,
+    }
+    assert contract["response"] == {
+        "field": "ChangeItemView.derivedFromItemId",
+        "type": "string | null",
+    }
+    assert contract["rules"] == {
+        "scope": "The referenced item must belong to the same thread as the new round.",
+        "fanout": "Every proposal created by that round stores the same referenced item id.",
+        "omitted": "Rounds without the request field store null.",
+        "invalid": "A missing or cross-thread item is rejected with HTTP 400.",
+    }
+
+
+def test_dispatch_derived_from_marks_every_new_item_and_all_reads(seeded: Path, monkeypatch) -> None:
+    from fastapi.responses import StreamingResponse
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+    source = append_item(
+        seeded, thread_id="derived", round_id="source", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "巡夜"}, payload={"text": "旧版"},
+        rationale="why", base={"text": "巡夜"},
+    )
+    assert source["derivedFromItemId"] is None
+
+    async def dispatch_request(_request, **kwargs):
+        deps = kwargs["deps"]
+        context = cast(Any, SimpleNamespace(deps=deps))
+
+        async def stream():
+            agent_module.propose_text_change_tool(context, "c1", "巡夜", "新版一", "why")
+            agent_module.propose_text_change_tool(context, "c1", "巡夜", "新版二", "why")
+            await kwargs["on_complete"](SimpleNamespace(new_messages=list))
+            yield b""
+
+        return StreamingResponse(stream(), status_code=200)
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "model")
+    monkeypatch.setattr(AGUIAdapter, "dispatch_request", dispatch_request)
+    status, _stream = run_agui_dispatch(
+        seeded, "derived", "client-run", "在此基础上继续修改",
+        derived_from_item_id=source["id"],
+    )
+    assert status == 200
+
+    client = TestClient(create_app(seeded))
+    created = [item for item in client.get("/change-items").json() if item["id"] != source["id"]]
+    assert len(created) == 2
+    assert {item["derivedFromItemId"] for item in created} == {source["id"]}
+    for item in created:
+        assert client.get(f"/change-items/{item['id']}").json()["derivedFromItemId"] == source["id"]
+    set_items = client.get(f"/change-sets/{created[0]['setId']}/items").json()
+    assert {item["derivedFromItemId"] for item in set_items} == {source["id"]}
+
+
+def test_dispatch_derived_from_rejects_missing_or_cross_thread_item(seeded: Path, monkeypatch) -> None:
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "model")
+    other = append_item(
+        seeded, thread_id="other", round_id="source", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "巡夜"}, payload={"text": "旧版"},
+        rationale="why", base={"text": "巡夜"},
+    )
+    client = TestClient(create_app(seeded))
+
+    for item_id in ("missing", other["id"]):
+        response = client.post(
+            "/agent/chat", headers={"x-agent-thread-id": "derived", "x-agent-focus": "{}"},
+            json={
+                "threadId": "derived", "runId": "run",
+                "messages": [{"id": "msg", "role": "user", "content": "继续"}],
+                "tools": [], "context": [],
+                "forwardedProps": {"derivedFromItemId": item_id},
+            },
+        )
+        assert response.status_code == 400
+        assert response.json()["detail"] == "derivedFromItemId must name an item in this thread"
+
+
 def test_agent_threads_list_includes_empty_sorted_and_truncated(seeded: Path) -> None:
     from backend.collab import _connect
     with _connect(seeded) as conn:

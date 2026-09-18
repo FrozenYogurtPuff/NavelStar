@@ -324,6 +324,7 @@ class ChangeItemView(ResponseModel):
     adopted_at: str | None = None
     reverted_at: str | None = None
     outcome_note: str | None = None
+    derived_from_item_id: str | None = None
 
 
 class MaskedApiKey(ResponseModel):

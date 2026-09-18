@@ -56,6 +56,15 @@ def test_route_status_model_uses_the_same_runtime_status_values() -> None:
     assert route_values == STATUSES
 
 
+def test_derived_from_item_id_is_optional_in_change_item_view() -> None:
+    schema = ChangeItemView.model_json_schema()
+    assert "derivedFromItemId" in schema["properties"]
+    assert "derivedFromItemId" not in schema["required"]
+    assert {variant.get("type") for variant in schema["properties"]["derivedFromItemId"]["anyOf"]} == {
+        "string", "null",
+    }
+
+
 def test_outcome_note_is_optional_in_the_status_request_and_view() -> None:
     request_schema = ChangeStatusBody.model_json_schema()
     assert "outcomeNote" in request_schema["properties"]
@@ -147,6 +156,26 @@ def test_status_outcome_note_is_nullable_and_overwrites_without_silent_clear(see
     assert client.patch(path, json={"status": "pending", "outcomeNote": None}).json()["outcomeNote"] is None
 
 
+def test_old_change_item_table_adds_nullable_derived_from_item_id(seeded: Path) -> None:
+    item = append_item(
+        seeded, thread_id="old-derived", round_id="r", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        rationale="why", base={"text": "x"},
+    )
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("ALTER TABLE change_item DROP COLUMN derived_from_item_id")
+        conn.commit()
+
+    reopened = get_item(seeded, item["id"])
+
+    assert reopened is not None
+    assert reopened["derivedFromItemId"] is None
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert "derived_from_item_id" in {
+            row[1] for row in conn.execute("PRAGMA table_info(change_item)")
+        }
+
+
 def test_old_change_item_table_adds_nullable_outcome_note(seeded: Path) -> None:
     item = append_item(
         seeded, thread_id="old", round_id="r", kind="text.replace",
@@ -163,6 +192,28 @@ def test_old_change_item_table_adds_nullable_outcome_note(seeded: Path) -> None:
     assert reopened["outcomeNote"] is None
     with sqlite3.connect(seeded / "collab.sqlite3") as conn:
         assert "outcome_note" in {row[1] for row in conn.execute("PRAGMA table_info(change_item)")}
+
+
+def test_status_check_migration_preserves_existing_derived_from_item_id(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = append_item(
+        seeded, thread_id="old-derived", round_id="source", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "source"},
+        rationale="why", base={"text": "x"},
+    )
+    with change_set_module.derived_from_item(source["id"]):
+        derived = append_item(
+            seeded, thread_id="old-derived", round_id="derived", kind="text.replace",
+            target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "derived"},
+            rationale="why", base={"text": "x"},
+        )
+    monkeypatch.setattr(change_set_module, "STATUSES", set(STATUSES) | {"archived"})
+
+    migrated = get_item(seeded, derived["id"])
+
+    assert migrated is not None
+    assert migrated["derivedFromItemId"] == source["id"]
 
 
 def test_status_check_migration_preserves_existing_outcome_note(
