@@ -244,3 +244,13 @@ CONTROL 按 sha 量的：
 只问「报错了没有、有没有误入清单」时，「缺 id」和「id 指向不存在的东西」结论相同，分不开
 （同 memory `fixture-must-separate-the-two-branches`）。be 补的 `..._messages_are_distinguishable`
 是参数化的，以后每合并一族就往里加一行。
+
+### T7 R2 前端跟进 `2ba71bb` + T9-b `6070cfb` — **收下**，main 快进
+
+- `2ba71bb`：三张硬门槛表 + 「乙」那三处 + 新加的 `ACTIONS` 表都跟上；
+  CONTROL 按 sha 跑 `verify` exit 0、**121 文件 / 3629 条**、`schema.ts` 一致；
+  从中文名表里删掉 `propose_plan_node` → 红 2 条，咬住。
+- `6070cfb`（T9-b）：清单加「前情提要」一条，默认勾上，勾选随 `forwardedProps.includeRecap` 送出。
+  两刀咬住：默认改成不勾 → 红 2 条；勾掉也照送 `true` → 红 1 条。
+
+**这一批的节奏和第一批一样**：be 改完名字主干红 → fe 照清单跟进 → 回绿。两次都没有「悄悄红着往前走」。
