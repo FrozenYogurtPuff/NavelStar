@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import json
 import re
+import sqlite3
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
+import backend.change_set as change_set_module
 from backend.agent_tools import (
     propose_beat_add,
     propose_beat_merge,
@@ -37,7 +39,13 @@ from backend.agent_tools import (
     propose_time_point_rename,
     propose_writing_rule,
 )
-from backend.change_set import append_item, derived_from_item, get_item, update_status
+from backend.change_set import (
+    append_item,
+    derived_from_item,
+    get_item,
+    revert_status,
+    update_status,
+)
 
 Proposal = Callable[[str, str, str, int], dict[str, Any]]
 
@@ -115,9 +123,160 @@ def test_derived_versions_have_accounted_group_and_superseding_behavior(
     winner = get_item(seeded, second["id"])
     assert original is not None
     assert winner is not None
-    expected_original_status = "superseded" if expected_same_group else "pending"
+    expected_original_status = "superseded" if expected_same_group or kind == "writing.rule.add" else "pending"
     assert original["status"] == expected_original_status
     assert winner["status"] == "adopted"
+
+
+def test_writing_rule_lineage_supersedes_parent_when_child_is_adopted(seeded: Path) -> None:
+    first = propose_writing_rule(str(seeded), "rule-lineage", "a", "保持克制", "r")["item"]
+    with derived_from_item(first["id"]):
+        second = propose_writing_rule(str(seeded), "rule-lineage", "b", "保持克制但更简洁", "r")["item"]
+
+    update_status(seeded, second["id"], "adopted")
+
+    parent = get_item(seeded, first["id"])
+    assert parent is not None
+    assert parent["status"] == "superseded", "采纳派生守则后，父版必须按血缘作废"
+
+
+def test_lineage_adoption_walks_three_generations_both_directions(seeded: Path) -> None:
+    first = propose_writing_rule(str(seeded), "three-generations", "a", "守则 A", "r")["item"]
+    with derived_from_item(first["id"]):
+        second = propose_writing_rule(str(seeded), "three-generations", "b", "守则 B", "r")["item"]
+    with derived_from_item(second["id"]):
+        third = propose_writing_rule(str(seeded), "three-generations", "c", "守则 C", "r")["item"]
+
+    update_status(seeded, second["id"], "adopted")
+
+    for item_id in (first["id"], third["id"]):
+        item = get_item(seeded, item_id)
+        assert item is not None
+        assert item["status"] == "superseded", "三代链的父版和子版都必须被采纳中间版作废"
+    adopted = get_item(seeded, second["id"])
+    assert adopted is not None
+    assert adopted["status"] == "adopted"
+
+
+def test_lineage_adoption_preserves_terminal_statuses(seeded: Path) -> None:
+    adopted_parent = propose_writing_rule(str(seeded), "terminal-lineage", "adopted", "已采纳旧规", "r")["item"]
+    with derived_from_item(adopted_parent["id"]):
+        adopted_child = propose_writing_rule(str(seeded), "terminal-lineage", "adopted-child", "新规", "r")["item"]
+    update_status(seeded, adopted_parent["id"], "adopted")
+    update_status(seeded, adopted_child["id"], "adopted")
+    adopted_parent_after = get_item(seeded, adopted_parent["id"])
+    assert adopted_parent_after is not None
+    assert adopted_parent_after["status"] == "adopted"
+
+    rejected_parent = propose_writing_rule(str(seeded), "terminal-lineage", "rejected", "已放弃旧规", "r")["item"]
+    with derived_from_item(rejected_parent["id"]):
+        rejected_child = propose_writing_rule(str(seeded), "terminal-lineage", "rejected-child", "新规二", "r")["item"]
+    update_status(seeded, rejected_parent["id"], "rejected")
+    update_status(seeded, rejected_child["id"], "adopted")
+    rejected_parent_after = get_item(seeded, rejected_parent["id"])
+    assert rejected_parent_after is not None
+    assert rejected_parent_after["status"] == "rejected"
+
+    reverted_parent = propose_writing_rule(str(seeded), "terminal-lineage", "reverted", "已撤回旧规", "r")["item"]
+    reverted_application = {
+        "kind": "writingRuleAdd",
+        "ruleId": reverted_parent["payload"]["ruleId"],
+        "text": reverted_parent["payload"]["text"],
+    }
+    update_status(seeded, reverted_parent["id"], "adopted", reverted_application)
+    revert_status(seeded, reverted_parent["id"])
+    with derived_from_item(reverted_parent["id"]):
+        reverted_child = propose_writing_rule(str(seeded), "terminal-lineage", "reverted-child", "新规三", "r")["item"]
+    update_status(seeded, reverted_child["id"], "adopted")
+    reverted_parent_after = get_item(seeded, reverted_parent["id"])
+    assert reverted_parent_after is not None
+    assert reverted_parent_after["status"] == "reverted"
+
+
+def test_lineage_adoption_does_not_touch_unrelated_same_thread_proposal(seeded: Path) -> None:
+    first = propose_writing_rule(str(seeded), "unrelated-rules", "a", "守则 A", "r")["item"]
+    with derived_from_item(first["id"]):
+        second = propose_writing_rule(str(seeded), "unrelated-rules", "b", "守则 B", "r")["item"]
+    unrelated = propose_writing_rule(str(seeded), "unrelated-rules", "unrelated", "完全无关的守则", "r")["item"]
+
+    update_status(seeded, second["id"], "adopted")
+
+    untouched = get_item(seeded, unrelated["id"])
+    assert untouched is not None
+    assert untouched["status"] == "pending", "不在血缘链上的同线程守则不得被连坐"
+
+
+def test_revert_keeps_superseded_items_superseded(seeded: Path) -> None:
+    first = propose_writing_rule(str(seeded), "revert-observation", "a", "守则 A", "r")["item"]
+    with derived_from_item(first["id"]):
+        second = propose_writing_rule(str(seeded), "revert-observation", "b", "守则 B", "r")["item"]
+    application = {"kind": "writingRuleAdd", "ruleId": second["payload"]["ruleId"], "text": second["payload"]["text"]}
+    update_status(seeded, second["id"], "adopted", application)
+    revert_status(seeded, second["id"])
+
+    parent = get_item(seeded, first["id"])
+    reverted = get_item(seeded, second["id"])
+    assert parent is not None and parent["status"] == "superseded"
+    assert reverted is not None and reverted["status"] == "reverted"
+
+
+def test_lineage_walk_is_bounded_and_deduplicates_self_reference(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = propose_writing_rule(str(seeded), "dirty-lineage", "a", "守则 A", "r")["item"]
+    with derived_from_item(first["id"]):
+        second = propose_writing_rule(str(seeded), "dirty-lineage", "b", "守则 B", "r")["item"]
+    with derived_from_item(second["id"]):
+        third = propose_writing_rule(str(seeded), "dirty-lineage", "c", "守则 C", "r")["item"]
+    with derived_from_item(third["id"]):
+        fourth = propose_writing_rule(str(seeded), "dirty-lineage", "d", "守则 D", "r")["item"]
+    with derived_from_item(fourth["id"]):
+        fifth = propose_writing_rule(str(seeded), "dirty-lineage", "e", "守则 E", "r")["item"]
+
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute(
+            "UPDATE change_item SET derived_from_item_id=? WHERE id=?",
+            (second["id"], second["id"]),
+        )
+        conn.commit()
+    monkeypatch.setattr(change_set_module, "_MAX_LINEAGE_ITEMS", 3)
+    application = {
+        "kind": "writingRuleAdd",
+        "ruleId": second["payload"]["ruleId"],
+        "text": second["payload"]["text"],
+    }
+    update_status(seeded, second["id"], "adopted", application)
+
+    # The self-reference does not hang or spend the whole budget revisiting itself.
+    parent = get_item(seeded, first["id"])
+    self_ref = get_item(seeded, third["id"])
+    over_budget = get_item(seeded, fourth["id"])
+    beyond_budget = get_item(seeded, fifth["id"])
+    assert parent is not None and parent["status"] == "pending"
+    assert self_ref is not None and self_ref["status"] == "superseded"
+    assert over_budget is not None and over_budget["status"] == "superseded"
+    assert beyond_budget is not None and beyond_budget["status"] == "pending"
+
+    class CountingCursor:
+        def fetchone(self) -> tuple[str] | None:
+            return (second["id"],)
+
+        def fetchall(self) -> list[tuple[str]]:
+            return [(second["id"],)]
+
+    class CountingConnection:
+        def __init__(self) -> None:
+            self.selects = 0
+
+        def execute(self, sql: str, parameters: tuple[object, ...] = ()) -> Any:
+            if sql.startswith("SELECT"):
+                self.selects += 1
+                return CountingCursor()
+            return CountingCursor()
+
+    counted = CountingConnection()
+    change_set_module._supersede_lineage(cast(Any, counted), second["id"])
+    assert counted.selects == 2, "同一自指节点不得重复展开"
 
 
 def test_variant_group_keeps_target_and_kind_in_its_identity(seeded: Path) -> None:

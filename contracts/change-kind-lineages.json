@@ -32,7 +32,7 @@
     "beat.merge"
   ],
   "differentGroup": {
-    "writing.rule.add": "target.text changes with the revised rule text"
+    "writing.rule.add": "target.text changes with the revised rule text; variant-group identity keeps unrelated rules separate, while lineage superseding replaces only derived versions"
   },
   "unconstructable": {}
 }

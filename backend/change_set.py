@@ -715,6 +715,39 @@ APPLICATION_TO_PROPOSAL_KIND = {"chapterRemove": "chapter.remove", "chapterSplit
 
 
 _UNSET = object()
+_MAX_LINEAGE_ITEMS = 1000
+
+
+def _supersede_lineage(conn: sqlite3.Connection, item_id: str) -> None:
+    """Supersede pending ancestors and descendants without trusting clean data."""
+    seen: set[str] = set()
+    frontier = [item_id]
+    steps = 0
+    while frontier and steps < _MAX_LINEAGE_ITEMS:
+        current = frontier.pop()
+        steps += 1
+        if current in seen:
+            continue
+        seen.add(current)
+        row = conn.execute(
+            "SELECT derived_from_item_id FROM change_item WHERE id=?", (current,)
+        ).fetchone()
+        if row is not None and row[0] is not None:
+            frontier.append(str(row[0]))
+        children = conn.execute(
+            "SELECT id FROM change_item WHERE derived_from_item_id=?", (current,)
+        ).fetchall()
+        frontier.extend(str(child[0]) for child in children)
+
+    lineage = tuple(seen - {item_id})
+    if not lineage:
+        return
+    placeholders = ",".join("?" for _ in lineage)
+    conn.execute(
+        f"UPDATE change_item SET status='superseded' "
+        f"WHERE id IN ({placeholders}) AND status NOT IN ('adopted','rejected','reverted')",
+        lineage,
+    )
 
 
 def update_status(
@@ -802,6 +835,7 @@ def update_status(
             conn.execute("UPDATE change_item SET status=?, outcome_note=? WHERE id=?", (status, note_sql, item_id))
         if status == "adopted":
             conn.execute("UPDATE change_item SET status='superseded' WHERE variant_group=? AND id<>? AND status NOT IN ('adopted','rejected','reverted')", (row["variant_group"], item_id))
+            _supersede_lineage(conn, item_id)
         conn.commit()
         updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         assert updated is not None
