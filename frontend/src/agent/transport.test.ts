@@ -59,7 +59,7 @@ describe("请求真正带出去的东西", () => {
         threadId: "chapter:c1",
         focus: FOCUS,
         nowTimeId: "t3",
-        contextText: "【正在参考】\n- 设定卡 · 沈砚", derivedFromItemId: null,
+        contextText: "【正在参考】\n- 设定卡 · 沈砚", derivedFromItemId: null, chosenDirectionId: null
       },
       capture,
     );
@@ -80,11 +80,47 @@ describe("请求真正带出去的东西", () => {
         focus: FOCUS,
         nowTimeId: null,
         contextText: "",
-        derivedFromItemId: "item-1",
+        derivedFromItemId: "item-1", chosenDirectionId: null
       },
       capture,
     );
     expect(JSON.parse(String(capture[0].body)).forwardedProps.derivedFromItemId).toBe("item-1");
+  });
+
+  it("作者点了一个方向：那一条的 id 走 forwardedProps.chosenDirectionId", async () => {
+    // 同 `derivedFromItemId`：走错通道不报错——这一轮照样有回答，只是模型不知道作者
+    // 选了哪个方向，于是它自己挑一个写，而屏幕上看不出差别。
+    const capture: RequestInit[] = [];
+    await runOnce(
+      {
+        threadId: "chapter:c1",
+        focus: FOCUS,
+        nowTimeId: null,
+        contextText: "",
+        derivedFromItemId: null,
+        chosenDirectionId: "d2",
+      },
+      capture,
+    );
+    expect(JSON.parse(String(capture[0].body)).forwardedProps.chosenDirectionId).toBe("d2");
+  });
+
+  it("没选方向的那一轮整格不带", async () => {
+    const capture: RequestInit[] = [];
+    await runOnce(
+      {
+        threadId: "chapter:c1",
+        focus: FOCUS,
+        nowTimeId: null,
+        contextText: "",
+        derivedFromItemId: null,
+        chosenDirectionId: null,
+      },
+      capture,
+    );
+    expect(JSON.parse(String(capture[0].body)).forwardedProps).not.toHaveProperty(
+      "chosenDirectionId",
+    );
   });
 
   it("普通的一轮整格不带，不是带一个 null", async () => {
@@ -103,7 +139,7 @@ describe("请求真正带出去的东西", () => {
         focus: FOCUS,
         nowTimeId: null,
         contextText: "",
-        derivedFromItemId: null,
+        derivedFromItemId: null, chosenDirectionId: null
       },
       capture,
     );
@@ -115,7 +151,7 @@ describe("请求真正带出去的东西", () => {
   it("焦点与脉络与此刻都在 header 上，焦点是那个稳定的写法", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
-      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", derivedFromItemId: null },
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", derivedFromItemId: null, chosenDirectionId: null },
       capture,
     );
     const headers = capture[0].headers as Record<string, string>;
@@ -127,7 +163,7 @@ describe("请求真正带出去的东西", () => {
   it("此刻是「初始」时不带那个头", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
-      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "", derivedFromItemId: null },
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "", derivedFromItemId: null, chosenDirectionId: null },
       capture,
     );
     expect(capture[0].headers as Record<string, string>).not.toHaveProperty(
@@ -147,7 +183,7 @@ describe("请求真正带出去的东西", () => {
       threadId: "chapter:c1",
       focus: FOCUS,
       nowTimeId: null,
-      contextText: "", derivedFromItemId: null,
+      contextText: "", derivedFromItemId: null, chosenDirectionId: null
     };
     const agent = new NavelStarAgent({
       url: AGENT_CHAT_URL,
@@ -173,7 +209,7 @@ describe("请求真正带出去的东西", () => {
       threadId: "chapter:c1",
       focus: FOCUS,
       nowTimeId: "t1",
-      contextText: "旧清单", derivedFromItemId: null,
+      contextText: "旧清单", derivedFromItemId: null, chosenDirectionId: null
     };
     const agent = new NavelStarAgent({
       url: AGENT_CHAT_URL,

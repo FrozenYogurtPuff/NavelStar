@@ -6,6 +6,7 @@ import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { manuscriptCharacterCount, quotedText } from "../manuscript";
 import { buildWritingBrief } from "../writingBrief";
+import { directionSentence } from "../agent/directions";
 import {
   afterIdOf,
   chapterHeading,
@@ -1935,7 +1936,7 @@ function CollabTab({
     if (focus === null) return false;
     const id = newThreadId(focus);
     session.pinThread({ threadId: id });
-    session.askAgainAt({ threadId: id, text, derivedFromItemId: null });
+    session.askAgainAt({ threadId: id, text, derivedFromItemId: null, chosenDirectionId: null });
     setView({ kind: "live" });
     land("top");
     return true;
@@ -2250,6 +2251,32 @@ function CollabTab({
          * 个入口了。
          */
         renderProposedItem={(itemId) => <ChangeListTab onlyItemId={itemId} threadId={threadId} />}
+        /*
+          作者点了一个方向（T8）。走的是 `pendingAsk` 那条现成的路——发消息的口子只在
+          `CollabThread` 里边（裁决 Q3），这一层只负责把「要说的话」和「选的是哪一个」
+          交过去。
+
+          话里带标题、`chosenDirectionId` 带 id：前者是作者过两天回头翻这条对话时读得懂
+          的那一行，后者是模型认的那一格。
+        */
+        onPickDirection={
+          /*
+            没有脉络就整个不传（那几个选项因此不画，见 `Directions`）。**不写成「点了
+            什么都不做」**：那正是这一格最不该有的样子——摆着能点、点下去没反应。
+
+            实际走不到：方向是某一轮回答里的一次工具调用，有那一轮就有这根脉络。这一支
+            是给编译器的，也是给下一个人的说明。
+          */
+          threadId === null
+            ? undefined
+            : (id, title) =>
+                session.askAgainAt({
+                  threadId,
+                  text: directionSentence(title),
+                  derivedFromItemId: null,
+                  chosenDirectionId: id,
+                })
+        }
       />
       }
     />
@@ -2798,7 +2825,7 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
         几条要认得回来。两条路共用一条 `askAgainAt`，因为送话进对话的口子只有那一个。
       */
       onRefine={(itemId, text) =>
-        session.askAgainAt({ threadId, text, derivedFromItemId: itemId })
+        session.askAgainAt({ threadId, text, derivedFromItemId: itemId, chosenDirectionId: null })
       }
       onRevealItem={revealItem}
       timePoint={timePoint}
@@ -3257,6 +3284,7 @@ export function CollabBody() {
             threadId: pending.threadId,
             text: pending.text,
             derivedFromItemId: pending.derivedFromItemId,
+            chosenDirectionId: pending.chosenDirectionId,
           },
     [pending],
   );

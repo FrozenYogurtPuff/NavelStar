@@ -39,6 +39,14 @@ const PROPOSAL = tool(
   { proposedItemId: "item-9" },
 );
 
+const DIRECTIONS = tool("t-dir", "offer_directions", {
+  directions: [
+    { id: "d1", title: "收在动作上", note: "不写心理，只留动作和对话。" },
+    { id: "d2", title: "保留心理", note: "心理照旧，把形容词砍掉一半。" },
+    { id: "d3", title: "改成对话推进", note: "让两个人把这一段说出来。" },
+  ],
+});
+
 const thinking = (text: string): RoundSegment => ({ kind: "thinking", text });
 const text = (value: string): RoundSegment => ({ kind: "text", text: value });
 const call = (trace: ToolTrace): RoundSegment => ({ kind: "tool", tool: trace });
@@ -763,5 +771,109 @@ describe("一轮 · 失败与重试（D15）", () => {
     renderRound(makeRound([call(READ_CHAPTER)]), { failure: FAILURE, onRetry: () => {} });
     expect(replyTab()).toHaveAttribute("aria-selected", "true");
     expect(screen.getByText("无响应")).toBeInTheDocument();
+  });
+});
+
+/**
+ * 「先给方向，再写全文」那几个可点的选项（T8-b，设计见
+ * `.trellis/tasks/09-18-ai-tools-rework/design-t8-directions-first.md`）。
+ *
+ * 方向**不是提议**：不进变更清单、没有采纳 / 放弃、不画 diff（设计 §7）。这一节连这
+ * 一条一起钉住。
+ */
+describe("一轮里的方向选项", () => {
+  const options = () => screen.queryAllByRole("button", { name: /收在动作上|保留心理|改成对话推进/ });
+
+  it("有 `offer_directions` 就画成可点的选项，标题和那一两句话都在", () => {
+    // 变异点（第 1 刀）：有这次调用也不渲染——这一条红。
+    renderRound(makeRound([text("这几个方向你挑一个："), call(DIRECTIONS)]), {
+      onPickDirection: () => {},
+    });
+
+    expect(options()).toHaveLength(3);
+    expect(screen.getByText("收在动作上")).toBeInTheDocument();
+    expect(screen.getByText("不写心理，只留动作和对话。")).toBeInTheDocument();
+    expect(screen.getByText("让两个人把这一段说出来。")).toBeInTheDocument();
+  });
+
+  it("点一个：交出去的是那一条的 id 和标题", () => {
+    // 变异点（第 2 刀）：点了不带 id——这一条红。id 是模型认的那一格，标题是作者
+    // 在对话上读得懂的那一行，两样都要。
+    const picked: [string, string][] = [];
+    renderRound(makeRound([call(DIRECTIONS)]), {
+      onPickDirection: (id, title) => picked.push([id, title]),
+    });
+
+    fireEvent.click(screen.getByText("保留心理"));
+    expect(picked).toEqual([["d2", "保留心理"]]);
+  });
+
+  it("点过之后那一条标出来，其余仍然点得动（口径：允许改选）", () => {
+    /*
+      变异点（第 4 刀）：点了没有任何反馈——`aria-pressed` 那一句红。
+
+      为什么不禁用：作者点错一个方向，禁用之后只能重开一轮把话再说一遍；改选的代价只是
+      再发一句话。整块也不收起来——那几句话是他做判断的依据。
+    */
+    const picked: string[] = [];
+    renderRound(makeRound([call(DIRECTIONS)]), {
+      onPickDirection: (id) => picked.push(id),
+    });
+
+    const second = screen.getByRole("button", { name: /保留心理/ });
+    fireEvent.click(second);
+    expect(second).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByText("已按这个方向")).toBeInTheDocument();
+    // 别的两条没有被标上，也没有被禁用。
+    const third = screen.getByRole("button", { name: /改成对话推进/ });
+    expect(third).toHaveAttribute("aria-pressed", "false");
+    expect(third).not.toBeDisabled();
+
+    fireEvent.click(third);
+    expect(picked).toEqual(["d2", "d3"]);
+    expect(third).toHaveAttribute("aria-pressed", "true");
+    expect(second).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("**方向不是提议**：没有采纳 / 放弃，也不去要提议卡", () => {
+    /*
+      变异点（第 3 刀）：把方向渲染成提议卡——那张卡上有「应用」「放弃」，而方向不是
+      能被采纳的东西（设计 §7：不进变更清单、不画 diff）。
+
+      `renderProposedItem` 这里真传一个：它要是被叫了，说明这一次调用被当成了提议
+      （`proposedItemId` 是 `null`，本来就不该走那一支）。
+    */
+    const asked: string[] = [];
+    renderRound(makeRound([call(DIRECTIONS)]), {
+      onPickDirection: () => {},
+      renderProposedItem: (itemId) => {
+        asked.push(itemId);
+        return <button type="button">应用</button>;
+      },
+    });
+
+    expect(asked).toEqual([]);
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "放弃" })).toBeNull();
+  });
+
+  it("这一轮没有那次调用，就一个选项都不画", () => {
+    renderRound(makeRound([text("这一段我改好了。"), call(READ_CHAPTER)]), {
+      onPickDirection: () => {},
+    });
+    expect(options()).toEqual([]);
+    expect(document.querySelector("[data-directions]")).toBeNull();
+  });
+
+  it("参数坏了就整块不画，不画半个选项", () => {
+    // 一条没有标题的方向点下去，发出去的是「按『』这个方向写」。
+    const broken = tool("t-bad", "offer_directions", { directions: [{ id: "d1" }, { title: "没有 id" }] });
+    renderRound(makeRound([call(broken)]), { onPickDirection: () => {} });
+    expect(document.querySelector("[data-directions]")).toBeNull();
+  });
+
+  it("上层没接这条路（历史那一处）就不画", () => {
+    renderRound(makeRound([call(DIRECTIONS)]));
+    expect(options()).toEqual([]);
   });
 });

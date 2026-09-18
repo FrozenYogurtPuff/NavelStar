@@ -87,6 +87,13 @@ export type PendingAsk = {
    * 两版并排、互指、胶囊切版本全线哑掉，而屏幕上看不出任何异样。
    */
   derivedFromItemId: string | null;
+  /**
+   * 作者点中的那个方向（T8）。`null` = 这一句不是照方向写的。
+   *
+   * 和上面那一格一起走同一条路（`send` 的第二个参数）。**两条并排已经到头**：再来第三
+   * 条就该把它们并成一个口袋，理由写在 `transport.ts` 的 `RunParams` 上。
+   */
+  chosenDirectionId: string | null;
 };
 
 export type CollabThreadProps = {
@@ -291,6 +298,11 @@ export type CollabThreadProps = {
    */
   renderProposedItem?: (itemId: string) => ReactNode;
   /**
+   * 作者点了一个方向（T8）。不传 = 那几个选项不画（历史那一处不传，同
+   * `renderProposedItem`）。
+   */
+  onPickDirection?: (id: string, title: string) => void;
+  /**
    * 侧边栏里这一格的**对话那一片**藏起来——摊开「历史」的时候。不传就是不藏。
    *
    * 藏的是这一片，**不是这一格**：组件照旧挂着，runtime、正在跑的那一轮、还没落库
@@ -396,6 +408,7 @@ function PinnedThread({
   onProposed,
   proposalVersion = 0,
   renderProposedItem,
+  onPickDirection,
   transcriptHidden = false,
   transcriptMounted = true,
   onComposerSend,
@@ -462,6 +475,7 @@ function PinnedThread({
     nowTimeId,
     contextText,
     derivedFromItemId: null,
+    chosenDirectionId: null,
   });
   params.current.threadId = threadId;
   params.current.focus = focus;
@@ -599,7 +613,10 @@ function PinnedThread({
    * 框里（`Composer` 发出去了才清框），框上面挂一句为什么、旁边一颗「重试保存」。
    */
   const send = useCallback(
-    (text: string, derivedFromItemId: string | null = null): boolean | Promise<boolean> => {
+    (
+      text: string,
+      forwarded: { derivedFromItemId?: string | null; chosenDirectionId?: string | null } = {},
+    ): boolean | Promise<boolean> => {
       if (waitingRef.current) return false;
       const deliver = () => {
         setBlocked(false);
@@ -608,7 +625,8 @@ function PinnedThread({
           `params` 那一段）。每一次发送都写一遍：普通输入框那条路传的是 `null`，所以
           「继续修改」那一格不会漏到下一轮普通对话上去。
         */
-        params.current.derivedFromItemId = derivedFromItemId;
+        params.current.derivedFromItemId = forwarded.derivedFromItemId ?? null;
+        params.current.chosenDirectionId = forwarded.chosenDirectionId ?? null;
         /*
           **一轮的边界就在这一下**（L11）。不看 `running` 由假转真：那一对转换常常落在
           同一批更新里，effect 只看得见落定之后的那一次，于是「新一轮开始了」一次都报
@@ -731,7 +749,10 @@ function PinnedThread({
       // 记账和发送同一拍。见上面那段：分开写会一次都发不出去。
       if (sentAskId.current === ask.id) return;
       sentAskId.current = ask.id;
-      const result = send(ask.text, ask.derivedFromItemId);
+      const result = send(ask.text, {
+        derivedFromItemId: ask.derivedFromItemId,
+        chosenDirectionId: ask.chosenDirectionId,
+      });
       onPendingAskSent?.();
       // 没发出去（写入没存上，或者正卡在上一次的等待里）：这句话落回输入框，不许丢。上层那一份已经
       // 清掉了（上一行），框就是它唯一还在的地方。框里本来有字就接在后面，不盖掉作者自己打的。
@@ -1033,6 +1054,7 @@ function PinnedThread({
                     nowTimeId={nowTimeId}
                     lookups={lookups}
                     renderProposedItem={renderProposedItem}
+                    onPickDirection={onPickDirection}
                     failure={last ? roundFailure : null}
                     processRequest={processRequest?.index === index ? processRequest.token : null}
                     onRetry={

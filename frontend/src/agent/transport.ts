@@ -45,6 +45,16 @@ export type RunParams = {
    * 渲染抹掉——而「按下发送」到「`requestInit` 拼请求体」之间隔着好几拍。
    */
   derivedFromItemId: string | null;
+  /**
+   * 作者点中的那个方向（T8）。`null` = 这一轮不是照方向写的。
+   *
+   * 活法同上面那一格：只在按下发送的那一下由 `deliver()` 写进来。
+   *
+   * **第三格出现时就别再往下贴了**：这已经是第二个「一次性、只在发送那一下写一次」的
+   * 字段，再来一个就该把它们并成一个 `forwardedProps` 附加项的口袋，而不是三条并排的
+   * `string | null`。今天两条还看得清，所以先不动。
+   */
+  chosenDirectionId: string | null;
 };
 
 /**
@@ -70,7 +80,8 @@ export class NavelStarAgent extends HttpAgent {
   }
 
   protected override requestInit(input: RunAgentInput): RequestInit {
-    const { threadId, focus, nowTimeId, contextText, derivedFromItemId } = this.params;
+    const { threadId, focus, nowTimeId, contextText, derivedFromItemId, chosenDirectionId } =
+      this.params;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
@@ -99,6 +110,8 @@ export class NavelStarAgent extends HttpAgent {
           ...input.forwardedProps,
           contextText,
           ...(derivedFromItemId === null ? {} : { derivedFromItemId }),
+          // 同上：没有就整格不带。后端那一侧同样按「键在不在」判。
+          ...(chosenDirectionId === null ? {} : { chosenDirectionId }),
         },
       }),
       signal: this.abortController.signal,

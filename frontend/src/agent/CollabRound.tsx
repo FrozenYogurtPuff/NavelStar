@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Glyph } from "../ui";
 import { relativeTime } from "./collabOutcome";
+import { directionsOf, OFFER_DIRECTIONS } from "./directions";
 import type { ChatFailure } from "./errors";
 import { useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
@@ -60,6 +61,14 @@ export type CollabRoundProps = {
    * 这一格只知道「这里该有一张、它的 id 是这个」。
    */
   renderProposedItem?: (itemId: string) => ReactNode;
+  /**
+   * 作者点了一个方向（T8）。不传 = 不画那几个选项（历史那一处不传，同
+   * `renderProposedItem`）。
+   *
+   * 交出去的是 id 和标题两样：id 进 `forwardedProps.chosenDirectionId` 给模型认，
+   * 标题进作者看得见的那句话（`directionSentence`）。
+   */
+  onPickDirection?: (id: string, title: string) => void;
   /** 这一轮没回上来。只有活对话的最后一轮可能有（D15）。 */
   failure?: ChatFailure | null;
   /** 「重试」按下去调的东西。不传 = 不画「重试」（历史那一处）。 */
@@ -128,6 +137,7 @@ export function CollabRound({
   nowTimeId,
   lookups,
   renderProposedItem,
+  onPickDirection,
   failure = null,
   onRetry,
   flashing = false,
@@ -246,7 +256,13 @@ export function CollabRound({
             }
           />
         ) : (
-          <Reply round={round} renderProposedItem={renderProposedItem} failure={failure} onRetry={onRetry} />
+          <Reply
+            round={round}
+            renderProposedItem={renderProposedItem}
+            onPickDirection={onPickDirection}
+            failure={failure}
+            onRetry={onRetry}
+          />
         )}
       </div>
     </article>
@@ -388,11 +404,13 @@ function TabButton({
 function Reply({
   round,
   renderProposedItem,
+  onPickDirection,
   failure,
   onRetry,
 }: {
   round: Round;
   renderProposedItem: ((itemId: string) => ReactNode) | undefined;
+  onPickDirection: ((id: string, title: string) => void) | undefined;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
@@ -413,6 +431,20 @@ function Reply({
           <div key={index} className="mt-1 text-[13px] leading-6 text-[#3f3934]">
             <Markdown text={segment.text} />
           </div>
+        ) : segment.kind === "tool" && segment.tool.name === OFFER_DIRECTIONS ? (
+          /*
+            「先给方向，再写全文」（T8）。**挂在它被调用的那个位置**，和提议卡同一个
+            道理：作者读到那一句「这几个方向你挑一个」时，选项就在下面。
+
+            这一支排在提议卡前面：方向那一次调用不往清单里记东西（`proposedItemId` 是
+            `null`），所以两支不会互相抢，写在前面只是让「它不是提议」这件事在代码上
+            也是一眼可见的。
+          */
+          <Directions
+            key={segment.tool.id}
+            args={segment.tool.args}
+            onPick={onPickDirection}
+          />
         ) : segment.kind === "tool" &&
           segment.tool.proposedItemId !== null &&
           renderProposedItem !== undefined ? (
@@ -805,6 +837,78 @@ function ToolStep({
         </FoldText>
       )}
     </>
+  );
+}
+
+/**
+ * 那一轮给出的几个方向（T8-b）。
+ *
+ * ## 作者点过之后是什么样（口径，CONTROL 让我定）
+ *
+ * **标出选中的那一个，其余仍然点得动。** 三条理由：
+ *
+ * 1. **点了必须有反馈**——这是派工点名的那一条：点下去屏幕上什么都不变，作者会以为
+ *    没点上，于是再点一次，那就是两轮。
+ * 2. **不禁用**：作者点错一个方向的代价，禁用之后是「只能重开一轮把话再说一遍」；而
+ *    改选的代价只是再发一句话，AI 那一轮照新方向写。宁可让他改得动。
+ * 3. **整块不收起来**：那几句话是他做判断的依据，选完就抽走，他没法回头对照。
+ *
+ * **这个选中记号只活在这次打开里**（组件自己的 state）：那一次工具调用的记录里没有
+ * 「作者选了哪个」这一格（设计 §3：不写库、不加字段），所以刷新之后没有记号——那时
+ * 屏幕上仍是几个可点的方向，和从没点过一样。这是照实的：库里确实没有这件事。
+ */
+function Directions({
+  args,
+  onPick,
+}: {
+  args: string;
+  onPick: ((id: string, title: string) => void) | undefined;
+}) {
+  const [picked, setPicked] = useState<string | null>(null);
+  const directions = directionsOf(args);
+  // 认不出来（参数坏了、一条合格的都没有）就整块不画——不画半个选项，理由写在
+  // `directionsOf` 上。不传 `onPick` 的那一处（历史）同样不画：摆一排点了没反应的
+  // 按钮，比不摆更糟。
+  if (directions.length === 0 || onPick === undefined) return null;
+
+  return (
+    <div data-directions="" className="my-2.5 space-y-1.5">
+      <p className="text-[12px] leading-5 text-[#a0958a]">挑一个方向，我照它写全文：</p>
+      {directions.map((one) => {
+        const on = picked === one.id;
+        return (
+          <button
+            key={one.id}
+            type="button"
+            data-direction={one.id}
+            aria-pressed={on}
+            onClick={() => {
+              setPicked(one.id);
+              onPick(one.id, one.title);
+            }}
+            className={`block w-full rounded-xl border px-3 py-2 text-left transition ${
+              on
+                ? "border-[#d8b775] bg-[#fdf7ec]"
+                : "border-[#e8e1d9] bg-white hover:border-[#d8cfc4] hover:bg-[#faf7f1]"
+            }`}
+          >
+            <span className="flex items-baseline gap-2">
+              <span className="min-w-0 flex-1 text-[13px] font-medium text-[#3f4844]">
+                {one.title}
+              </span>
+              {on && (
+                <span className="shrink-0 rounded-full bg-[#f6ead6] px-2 py-0.5 text-[11px] text-[#8b5716]">
+                  已按这个方向
+                </span>
+              )}
+            </span>
+            {one.note !== "" && (
+              <span className="mt-0.5 block text-[12px] leading-5 text-[#81766d]">{one.note}</span>
+            )}
+          </button>
+        );
+      })}
+    </div>
   );
 }
 
