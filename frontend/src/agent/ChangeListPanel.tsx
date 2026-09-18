@@ -863,14 +863,24 @@ function Item({
    */
   const live = place === undefined ? liveTargetOf(item, work) : null;
   /**
-   * 点得动的那一档：**落在创作页的那一支**。
+   * 点得动的那一档：**落在创作页和故事计划页那两支**。
    *
-   * 判的是 `place.page`，不是 kind——章那六类、节拍那六类、正文那两类全都落 `write`，
-   * 而计划页 / 世界观页 / 设置框那几族今天主界面上一处也画不出来（L5 / L6）。让它们也
-   * 点得动，作者会被带到一页什么都没画、还锁着的屏幕前，比点不动更糟。**那两块接上时，
-   * 这里跟着放宽就行，不必再动这张卡的别处。**
+   * 判的是 `place.page`，不是 kind——章那六类、节拍那六类、正文那两类落 `write`，计划
+   * 节点那四类和时刻那四类落 `plan`。世界观页与设置框那几族（`world` / `settings`）
+   * **今天主界面上一处也画不出来**（L6），仍旧点不动：让它们也点得动，作者会被带到一页
+   * 什么都没画、还锁着的屏幕前，比点不动更糟。**L6 接上时这里跟着放宽就行，不必再动
+   * 这张卡的别处。**
+   *
+   * `plan` 这一支是 L5 放进来的：计划页那棵树上的影子这一单接好了。时间轴那一格
+   * （`planPane: "timeline"`）**还没画**，所以它暂时另挡一道——同一条理由，等它接上再拆。
    */
-  const onScreen = live !== null && !isUnlocatable(live) && live.place.page === "write" ? live : null;
+  const onScreen =
+    live !== null &&
+    !isUnlocatable(live) &&
+    (live.place.page === "write" ||
+      (live.place.page === "plan" && live.place.planPane === "tree"))
+      ? live
+      : null;
   /**
    * 主界面上定位不到时那句话（L2 的七种之一）。
    *

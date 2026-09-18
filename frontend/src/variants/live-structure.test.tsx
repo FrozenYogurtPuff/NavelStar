@@ -775,3 +775,165 @@ describe("锁", () => {
     expect(session().planWork.chapters).toHaveLength(before + 1);
   });
 });
+
+/* ==========================================================================
+ * L5：故事计划页的节点树
+ * ========================================================================== */
+
+/**
+ * 计划节点那四类在**左栏那棵树和中间那条链上**画出来，期间这一页写不动。
+ *
+ * 夹具里 `l1` 顶层是 [n1 沈砚入巡夜司, n3 青绫私信, n6 当众揭穿]，`n1` 底下挂 `n2`、
+ * `n3` 底下挂 `n4`；`l2` 顶层是 [n5, n8]。
+ */
+describe("故事计划页 · 节点树上的影子", () => {
+  const MINTED = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+  const addItem = () =>
+    item({
+      id: "pa1",
+      kind: "plan.node.add",
+      target: { line_id: "l1", parent_id: null, after_id: "n1" },
+      payload: { id: MINTED, title: "新节点", body: "正文" },
+      base: { siblings: [{ id: "n1", title: "沈砚入巡夜司" }] },
+    });
+
+  const moveItem = () =>
+    item({
+      id: "pm1",
+      kind: "plan.node.move",
+      target: { id: "n6" },
+      payload: { after_id: "n1" },
+      base: { exists: true, parent_id: null, after_id: "n3" },
+    });
+
+  const removeItem = () =>
+    item({
+      id: "pr1",
+      kind: "plan.node.remove",
+      target: { id: "n3" },
+      payload: {},
+      base: { exists: true, id: "n3", title: "青绫私信", descendants: 1, text_ref_count: 0 },
+    });
+
+  /** 真实那几个节点，按 id。影子一个都不该进来。 */
+  const realNodes = () => session().planWork.nodes.map((one) => one.id);
+
+  const ghosts = (title: string) =>
+    Array.from(document.querySelectorAll(`[data-live-ghost="${title}"]`));
+
+  it("落点把人带到计划页那棵树上，选中的是提议说的那个节点", () => {
+    open("write");
+    pick(moveItem());
+    expect(session().surface).toBe("plan");
+    expect(session().planPane).toBe("tree");
+    expect(session().lineId).toBe("l1");
+    expect(session().nodeId).toBe("n6");
+    // `n6` 是顶层的，中间那条链该停在根层。
+    expect(session().planFocusId).toBeNull();
+  });
+
+  it("新添：落点后面画绿影，真实的节点一个没多", () => {
+    open("plan");
+    const before = realNodes();
+    pick(addItem());
+    // 左栏那棵树一张、中间那条链一张——同一条提议，两处画的是同一件事。
+    expect(ghosts("新节点").length).toBeGreaterThan(0);
+    expect(realNodes()).toEqual(before);
+  });
+
+  it("挪动：原位置说「挪走」，新位置一张绿影，真实顺序一格没动", () => {
+    open("plan");
+    const before = realNodes();
+    pick(moveItem());
+    expect(screen.getAllByText("挪走").length).toBeGreaterThan(0);
+    expect(ghosts("当众揭穿").length).toBeGreaterThan(0);
+    expect(realNodes()).toEqual(before);
+  });
+
+  it("删除：原行说「要删掉」，那一行还在树上，真实的节点一个没少", () => {
+    open("plan");
+    const before = realNodes();
+    pick(removeItem());
+    expect(screen.getAllByText("要删掉").length).toBeGreaterThan(0);
+    // 真实那一行照旧画在原地（prd：真实数据不随显示改变），只是罩了一层红。
+    expect(screen.getAllByText("青绫私信").length).toBeGreaterThan(0);
+    expect(realNodes()).toEqual(before);
+  });
+
+  it("绿影不落到另一根脉络上", () => {
+    open("plan");
+    pick(addItem());
+    // `l2` 顶层的 `parentId` 同样是 `null`；认组只认 `parentId` 的话它那一栏也会多一行。
+    const rail = screen.getAllByRole("complementary")[0];
+    const inLine2 = Array.from(rail.querySelectorAll('[data-live-ghost="新节点"]')).filter((one) =>
+      one.closest("section")?.textContent?.includes("北衙旧案"),
+    );
+    expect(inLine2).toEqual([]);
+  });
+});
+
+describe("故事计划页 · 画着影子的时候写不出去", () => {
+  const removeItem = () =>
+    item({
+      id: "pr1",
+      kind: "plan.node.remove",
+      target: { id: "n3" },
+      payload: {},
+      base: { exists: true, id: "n3", title: "青绫私信", descendants: 1, text_ref_count: 0 },
+    });
+
+  it("插入位：点了一笔没写出去", async () => {
+    open("plan");
+    const before = session().planWork.nodes.length;
+    pick(removeItem());
+    fireEvent.click(screen.getAllByLabelText(/在第 \d+ 个位置插入节点/)[0]);
+    await settleWrites();
+    expect(session().planWork.nodes.length).toBe(before);
+  });
+
+  it("删节点：点了一笔没写出去，连确认框都不弹", async () => {
+    open("plan");
+    const before = session().planWork.nodes.length;
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    pick(removeItem());
+    const kill = screen.queryAllByLabelText(/^删除节点：/)[0];
+    if (kill !== undefined) fireEvent.click(kill);
+    await settleWrites();
+    // 闸在处理器开头，不是「按钮灰了」：确认框一次都不该弹出来。
+    expect(confirm).not.toHaveBeenCalled();
+    expect(session().planWork.nodes.length).toBe(before);
+    confirm.mockRestore();
+  });
+
+  it("节点标题与正文：敲进去一个字都不落", async () => {
+    open("plan");
+    pick(removeItem());
+    const title = screen.getByLabelText("节点标题") as HTMLInputElement;
+    const body = screen.getByLabelText("节点正文") as HTMLTextAreaElement;
+    const wasTitle = title.value;
+    const wasBody = body.value;
+    fireEvent.change(title, { target: { value: "改掉的标题" } });
+    fireEvent.change(body, { target: { value: "改掉的正文" } });
+    await settleWrites();
+    const node = session().planWork.nodes.find((one) => one.title === wasTitle);
+    expect(node?.title).toBe(wasTitle);
+    expect(node?.body).toBe(wasBody);
+  });
+
+  it("删故事线：点了连预检和确认框都不走", async () => {
+    /*
+      **判据不是「线还在」**：这一刀先去后端问一次影响面再摆确认框，测试环境里那一次
+      请求本来就不会成功，于是「点了线还在」在锁着和没锁着的时候一模一样——那样的断言
+      钉不住任何东西（拆掉这道闸它照样绿，试过）。能分出两者的是**确认框弹没弹**：
+      没锁着时预检失败也会拿 `null` 去问一句，锁着时连问都不该问。
+    */
+    open("plan");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    pick(removeItem());
+    fireEvent.click(screen.getAllByLabelText(/^删除故事线「/)[0]);
+    await settleWrites();
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+});

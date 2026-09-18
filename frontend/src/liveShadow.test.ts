@@ -10,7 +10,14 @@ import {
   plannedChapterSplit,
   splitBook,
 } from "./structureSplit.testkit";
-import type { BeatNow, ChapterNow, VolumeNow, WorkText } from "./changeList";
+import type {
+  BeatNow,
+  ChapterNow,
+  PlanNodeNow,
+  TimePointNow,
+  VolumeNow,
+  WorkText,
+} from "./changeList";
 import {
   ghostsAfter,
   liveBandsOf,
@@ -733,5 +740,187 @@ describe("正文候选范围", () => {
 
   it("没在看任何一条：一段都不画", () => {
     expect(liveBandsOf(null, "c3")).toEqual([]);
+  });
+});
+
+/* ==========================================================================
+ * 计划节点与时刻两族的影子（L5）
+ * ========================================================================== */
+
+/**
+ * 两根脉络、两层：
+ * - `l1` 顶层 [n1 沈砚入巡夜司, n2 青绫私信, n4 当众揭穿]，`n1` 底下挂一个 `n1a`；
+ * - `l2` 顶层 [m1 另一根]。
+ *
+ * 两根脉络的顶层 `parentId` 都是 `null`——认组只认 `parentId` 就会两根都画上绿影。
+ */
+const PLAN_NODES: PlanNodeNow[] = [
+  { id: "n1", lineId: "l1", title: "沈砚入巡夜司", body: "以夜试入职。", parentId: null, afterId: null },
+  { id: "n2", lineId: "l1", title: "青绫私信", body: "", parentId: null, afterId: "n1" },
+  { id: "n4", lineId: "l1", title: "当众揭穿", body: "", parentId: null, afterId: "n2" },
+  { id: "n1a", lineId: "l1", title: "夜试那一场", body: "", parentId: "n1", afterId: null },
+  { id: "m1", lineId: "l2", title: "另一根", body: "", parentId: null, afterId: null },
+];
+
+/** 顶层 [p1 第一章, t1 那一夜, t2 第二天]，`p1` 底下挂一个 `t3`。 */
+const TIME_POINTS: TimePointNow[] = [
+  { id: "p1", title: "第一章", description: "", parentId: null, afterId: null },
+  { id: "t1", title: "那一夜", description: "", parentId: null, afterId: "p1" },
+  { id: "t2", title: "第二天", description: "", parentId: null, afterId: "t1" },
+  { id: "t3", title: "第三刻", description: "他们分开了。", parentId: "p1", afterId: null },
+];
+
+const treeWork = (): WorkText =>
+  work({
+    planNode: (id) => PLAN_NODES.find((one) => one.id === id),
+    timePoint: (id) => TIME_POINTS.find((one) => one.id === id),
+    nodeBodies: { n1: "以夜试入职。" },
+  });
+
+const treeNameOf = (id: string): string | undefined =>
+  PLAN_NODES.find((one) => one.id === id)?.title ?? TIME_POINTS.find((one) => one.id === id)?.title;
+
+const inLine = (lineId: string, parentId: string | null): LiveGroup => ({
+  in: "planNodes",
+  lineId,
+  parentId,
+});
+const underPoint = (parentId: string | null): LiveGroup => ({ in: "timePoints", parentId });
+
+describe("计划节点四类", () => {
+  const MINTED = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
+
+  it("新添：绿影落在那一根脉络那一层，别的脉络和别的层一行都不画", () => {
+    const target = targetOf(
+      item({
+        kind: "plan.node.add",
+        target: { line_id: "l1", parent_id: null, after_id: "n1" },
+        payload: { id: MINTED, title: "新节点", body: "正文" },
+        base: { siblings: [{ id: "n1", title: "沈砚入巡夜司" }] },
+      }),
+      treeWork(),
+    );
+    expect(liveShadowOf(target, inLine("l1", null), treeNameOf).ghosts).toEqual([
+      { afterId: "n1", title: "新节点", note: "", moved: false },
+    ]);
+    /*
+      **两维都要比。** 只比 `parentId` 的话，`l2` 那一根的顶层（`parentId` 同样是 `null`）
+      也会画上一行绿影——作者在另一根脉络上看见一个凭空多出来的节点。
+    */
+    expect(liveShadowOf(target, inLine("l2", null), treeNameOf).ghosts).toEqual([]);
+    // 只比 `lineId` 的话，`n1` 底下那一层也会画。
+    expect(liveShadowOf(target, inLine("l1", "n1"), treeNameOf).ghosts).toEqual([]);
+  });
+
+  it("挪动：原位置红影 + 新位置绿影，绿影上是它现在的名字", () => {
+    const target = targetOf(
+      item({
+        kind: "plan.node.move",
+        target: { id: "n4" },
+        payload: { after_id: "n1" },
+        base: { exists: true, parent_id: null, after_id: "n2" },
+      }),
+      treeWork(),
+    );
+    const shadow = liveShadowOf(target, inLine("l1", null), treeNameOf);
+    expect(shadow.rows).toEqual({ n4: { of: "removed", into: null, moved: true } });
+    expect(shadow.ghosts).toEqual([{ afterId: "n1", title: "当众揭穿", note: "", moved: true }]);
+  });
+
+  it("删除：原行红影，不画绿影——那一行还在树上", () => {
+    const target = targetOf(
+      item({
+        kind: "plan.node.remove",
+        target: { id: "n2" },
+        payload: {},
+        base: { exists: true, id: "n2", title: "青绫私信", descendants: 0, text_ref_count: 0 },
+      }),
+      treeWork(),
+    );
+    const shadow = liveShadowOf(target, inLine("l1", null), treeNameOf);
+    expect(shadow.rows).toEqual({ n2: { of: "removed", into: null, moved: false } });
+    expect(shadow.ghosts).toEqual([]);
+  });
+
+  it("改正文：不落在树的行上——它画的是那一格字的前后", () => {
+    const target = targetOf(
+      item({
+        kind: "plan.node.body",
+        target: { id: "n1" },
+        payload: { description: "改成新正文。" },
+        base: { exists: true, body: "以夜试入职。" },
+      }),
+      treeWork(),
+    );
+    expect(liveShadowOf(target, inLine("l1", null), treeNameOf)).toEqual(NO_SHADOW);
+  });
+});
+
+describe("时刻四类", () => {
+  it("新添：绿影落在那一层，顶层一行都不画", () => {
+    const target = targetOf(
+      item({
+        kind: "time.point.add",
+        target: { parent_id: "p1", after_id: "t3" },
+        payload: { title: "初雪那夜" },
+        base: { siblings: [{ id: "t3", title: "第三刻" }] },
+      }),
+      treeWork(),
+    );
+    expect(liveShadowOf(target, underPoint("p1"), treeNameOf).ghosts).toEqual([
+      { afterId: "t3", title: "初雪那夜", note: "", moved: false },
+    ]);
+    expect(liveShadowOf(target, underPoint(null), treeNameOf).ghosts).toEqual([]);
+  });
+
+  it("挪动：跨层挪，红影在原来那一层、绿影在新那一层", () => {
+    const target = targetOf(
+      item({
+        kind: "time.point.move",
+        target: { id: "t1" },
+        payload: { parent_id: "p1", after_id: "t3" },
+        base: { exists: true, parent_id: null, after_id: null },
+      }),
+      treeWork(),
+    );
+    const from = liveShadowOf(target, underPoint(null), treeNameOf);
+    expect(from.rows).toEqual({ t1: { of: "removed", into: null, moved: true } });
+    expect(from.ghosts).toEqual([]);
+
+    const to = liveShadowOf(target, underPoint("p1"), treeNameOf);
+    expect(to.ghosts).toEqual([{ afterId: "t3", title: "那一夜", note: "", moved: true }]);
+  });
+
+  it("删除：原行红影，不画绿影", () => {
+    const target = targetOf(
+      item({
+        kind: "time.point.remove",
+        target: { id: "t2" },
+        payload: {},
+        base: { exists: true, title: "第二天" },
+      }),
+      treeWork(),
+    );
+    const shadow = liveShadowOf(target, underPoint(null), treeNameOf);
+    expect(shadow.rows).toEqual({ t2: { of: "removed", into: null, moved: false } });
+    expect(shadow.ghosts).toEqual([]);
+  });
+
+  it("改名：那一行上逐字 diff，不动位置", () => {
+    const target = targetOf(
+      item({
+        kind: "time.point.rename",
+        target: { id: "t1" },
+        payload: { title: "初雪那夜" },
+        base: { exists: true, title: "那一夜", description: "" },
+      }),
+      treeWork(),
+    );
+    const shadow = liveShadowOf(target, underPoint(null), treeNameOf);
+    expect(shadow.ghosts).toEqual([]);
+    expect(shadow.rows["t1"]).toEqual({
+      of: "changed",
+      fields: [{ key: "title", label: "标题", before: "那一夜", after: "初雪那夜" }],
+    });
   });
 });

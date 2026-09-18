@@ -91,7 +91,15 @@ export type LiveShadow = {
  */
 export type LiveGroup =
   | { in: "chapters"; volumeId: string | null }
-  | { in: "beats"; chapterId: string };
+  | { in: "beats"; chapterId: string }
+  /**
+   * 故事计划页那棵树里的一层兄弟。**认到 `lineId` + `parentId` 两维**：节点树是多根多层的，
+   * 只认 `parentId` 的话，两根脉络下各有一批顶层节点（`parentId` 都是 `null`），一条
+   * 「在这根脉络最前新添一个节点」会在**每一根**脉络的最前都画一行绿影。
+   */
+  | { in: "planNodes"; lineId: string; parentId: string | null }
+  /** 时间轴那一层兄弟。`parentId` 为 `null` 是顶层那一组，是真值（同章那一组的 `volumeId`）。 */
+  | { in: "timePoints"; parentId: string | null };
 
 export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
 
@@ -276,12 +284,22 @@ function fieldDiffs(before: Fields, after: Fields): LiveFieldDiff[] {
 function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
   if (slot.in === "chapters" && group.in === "chapters") return slot.volumeId === group.volumeId;
   if (slot.in === "beats" && group.in === "beats") return slot.chapterId === group.chapterId;
+  if (slot.in === "planNodes" && group.in === "planNodes") {
+    // 两维都要比，理由写在 `LiveGroup` 那一支上。
+    return slot.lineId === group.lineId && slot.parentId === group.parentId;
+  }
+  if (slot.in === "timePoints" && group.in === "timePoints") return slot.parentId === group.parentId;
   return false;
 }
 
-/** 章、节拍两族的槽才有「排在谁后面」；别的族到不了这里（`inGroup` 先挡掉了）。 */
+/** 有「排在谁后面」的那几族；别的族（资料卡、关系、守则）到不了这里（`inGroup` 先挡掉了）。 */
 function afterIdOf(slot: LiveSlot): string | null {
-  return slot.in === "chapters" || slot.in === "beats" ? slot.afterId : null;
+  return slot.in === "chapters" ||
+    slot.in === "beats" ||
+    slot.in === "planNodes" ||
+    slot.in === "timePoints"
+    ? slot.afterId
+    : null;
 }
 
 function valueOf(fields: Fields, key: string): string | null {

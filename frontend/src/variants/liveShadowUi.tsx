@@ -151,3 +151,28 @@ export function LiveGhostRow({ ghost, indent }: { ghost: LiveGhost; indent: stri
     </div>
   );
 }
+
+/**
+ * 新位置那一张绿影卡：故事计划页中间那一条链上的形状。
+ *
+ * 和 `LiveGhostRow` 是**同一件事的两个形状**——树上那一条是一行，链上这一条要排在
+ * 真实的卡中间、和它们一样高，摆成一行就把整条链撑歪了。红绿两色、「挪到这里 /
+ * 提议新增」那句话、以及「不可点、不进 tab 顺序、没有任何写入口」三样一字不差：
+ * 同一条提议在两处该长得像同一件事。
+ */
+export function LiveGhostCard({ ghost }: { ghost: LiveGhost }) {
+  return (
+    <article
+      data-live-ghost={ghost.title}
+      className="flex min-h-[214px] w-[220px] min-w-[220px] flex-none flex-col rounded-[20px] border border-dashed border-[#a8cdb4] bg-[#dff0e2] p-4 text-[#2f6b41]"
+    >
+      <span className="text-[11px] font-semibold tracking-[0.08em]">
+        {ghost.moved ? "挪到这里" : "提议新增"}
+      </span>
+      <span className="mt-1 line-clamp-2 text-[16px] font-medium leading-5">{ghost.title}</span>
+      {ghost.note !== "" && (
+        <span className="mt-1 line-clamp-3 text-[12px] leading-4 opacity-70">{ghost.note}</span>
+      )}
+    </article>
+  );
+}

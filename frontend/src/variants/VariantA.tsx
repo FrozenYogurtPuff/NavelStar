@@ -45,6 +45,8 @@ import {
   stashRestoreNotice,
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
+import { ghostsAfter, liveShadowOf, NO_SHADOW, type LiveRowMark, type LiveShadow } from "../liveShadow";
+import { LiveFields, LiveGhostCard, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
 import { Caret, Chevron, Glyph, Kicker, Plus, Rule, Tag, TinyButton } from "../ui";
@@ -1022,13 +1024,32 @@ function NodeTree({
   const children = childrenOf(currentWork, node);
   const refs = derivedTextRefs(currentWork, node.id);
   const atCaret = caretNodeId === node.id;
+  /*
+    这一行所在那一层的影子，和它自己那一层（子节点那一层）的影子，是**两份**：
+    红影绿影按「哪一根脉络的哪一层」算（`LiveGroup`），而这一行和它的孩子分属上下
+    两层。算一份往下传的话，「在这个节点底下新添一个子节点」的绿影会画到它自己那
+    一层去——屏幕上多出来的那一行摆在错的缩进上。
+  */
+  const nameOf = (id: string): string | undefined => nodeById(currentWork, id)?.title;
+  const mine = liveShadowOf(
+    session.liveTarget,
+    { in: "planNodes", lineId: node.lineId, parentId: node.parentId },
+    nameOf,
+  );
+  const below = liveShadowOf(
+    session.liveTarget,
+    { in: "planNodes", lineId: node.lineId, parentId: node.id },
+    nameOf,
+  );
+  const mark = mine.rows[node.id];
+  const markLabel = liveMarkLabel(mark);
   return (
     <div className="relative" style={{ marginLeft: Math.min(depth, 3) * 16 }}>
       <button
         type="button"
         onClick={() => onSelect(node)}
         aria-current={atCaret ? "true" : undefined}
-        className={`group relative isolate mb-2.5 flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${session.nodeId === node.id ? "border-[#d7ad5c] bg-[#fff8e8] shadow-[0_5px_16px_rgba(142,100,35,0.1)]" : "border-[#e4ddd5] bg-[#fffdf9] hover:border-[#cabba9] hover:shadow-sm"}`}
+        className={`group relative isolate mb-2.5 flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${liveMarkClass(mark)} ${session.nodeId === node.id ? "border-[#d7ad5c] bg-[#fff8e8] shadow-[0_5px_16px_rgba(142,100,35,0.1)]" : "border-[#e4ddd5] bg-[#fffdf9] hover:border-[#cabba9] hover:shadow-sm"}`}
       >
         {/*
           竖线挂在**这颗按钮**上，不在外面那个 `relative` 容器上——那个容器装
@@ -1042,12 +1063,24 @@ function NodeTree({
         )}
         <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: currentWork.lines.find((line) => line.id === node.lineId)?.color ?? "#999" }} />
         <span className="min-w-0 flex-1">
-          <span className="block text-[15px] font-medium text-[#403a35]"><span className="mr-1.5 text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>{node.title}</span>
+          <span className="block text-[15px] font-medium text-[#403a35]"><span className="mr-1.5 text-[#a29487]">{nodeNumber(currentWork, node.id)}</span><LiveName mark={mark} title={node.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span>
+          <LiveFields mark={mark} />
           <span className="mt-1 block line-clamp-1 text-[13px] text-[#978c82]">{node.body || "未写正文"}</span>
           <span className="mt-2 flex items-center gap-2 text-[12px] text-[#a0958a]"><Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>{refs.spans.length > 0 ? <span className={refs.derived ? "opacity-55" : ""}>{refs.spans.map((span) => spanLabel(currentWork, span)).join("、")}</span> : <span className="opacity-55">尚未对应正文</span>}</span>
         </span>
         {children.length > 0 && <span className="mt-1 text-[13px] text-[#a0958a]">↓</span>}
       </button>
+      {/*
+        排在**这一行后面**的绿影（同一层的下一个位置）。绿影没有自己的行 id，所以
+        「摆在谁后面」只能由真行这一头问（`ghostsAfter`）。
+      */}
+      {ghostsAfter(mine, node.id).map((ghost, at) => (
+        <LiveGhostRow key={`ghost-${at}`} ghost={ghost} indent="" />
+      ))}
+      {/* 这一行底下那一层的最前：那一层没有真行可挂时，只有这里问得到。 */}
+      {ghostsAfter(below, null).map((ghost, at) => (
+        <LiveGhostRow key={`under-${at}`} ghost={ghost} indent="ml-4" />
+      ))}
       {children.map((child) => <NodeTree key={child.id} node={child} depth={depth + 1} caretNodeId={caretNodeId} onSelect={onSelect} />)}
     </div>
   );
@@ -1152,6 +1185,7 @@ function NodeCard({
   onDelete,
   onDragStart,
   onDragEnd,
+  mark,
 }: {
   currentWork: Work;
   node: PlanNode;
@@ -1159,6 +1193,8 @@ function NodeCard({
   ownerId?: string | null;
   selected: boolean;
   dragging?: boolean;
+  /** live 正画着的那一条在这张卡上的记号（红影 / 逐字 diff / 「就是这一行」）。 */
+  mark?: LiveRowMark;
   onSelect: () => void;
   onDrill: () => void;
   onDelete?: () => void;
@@ -1166,13 +1202,14 @@ function NodeCard({
   onDragEnd?: () => void;
 }) {
   const hasChildren = childrenOf(currentWork, node).length > 0;
+  const markLabel = liveMarkLabel(mark);
   const owner = context && ownerId === node.id;
   // A reference card carries only what you navigate by — number, title, and the
   // way back. Every layer above stays on screen now, so at four levels deep the
   // full card would be a wall of text nobody is reading. The details are one
   // click away in the panel.
   return (
-    <article onClick={onSelect} className={`group relative flex ${context ? "w-[176px] min-w-[176px] p-3" : "min-h-[214px] w-[220px] min-w-[220px] p-4"} flex-none cursor-pointer flex-col rounded-[20px] border bg-[#fffdf9] shadow-[0_5px_18px_rgba(73,58,43,0.06)] transition ${selected ? "border-[#c99745] bg-[#fffaf0] shadow-[0_9px_24px_rgba(142,100,35,0.14)] ring-2 ring-[#e6c98e]/35" : "border-[#e4ddd5] hover:border-[#cbbcae] hover:shadow-[0_8px_22px_rgba(73,58,43,0.1)]"} ${context ? "scale-[.96] opacity-85" : ""} ${dragging ? "scale-[.98] opacity-60 ring-2 ring-[#d5a35c]/45" : ""}`}>
+    <article onClick={onSelect} className={`group relative flex ${context ? "w-[176px] min-w-[176px] p-3" : "min-h-[214px] w-[220px] min-w-[220px] p-4"} flex-none cursor-pointer flex-col rounded-[20px] border bg-[#fffdf9] shadow-[0_5px_18px_rgba(73,58,43,0.06)] transition ${selected ? "border-[#c99745] bg-[#fffaf0] shadow-[0_9px_24px_rgba(142,100,35,0.14)] ring-2 ring-[#e6c98e]/35" : "border-[#e4ddd5] hover:border-[#cbbcae] hover:shadow-[0_8px_22px_rgba(73,58,43,0.1)]"} ${context ? "scale-[.96] opacity-85" : ""} ${dragging ? "scale-[.98] opacity-60 ring-2 ring-[#d5a35c]/45" : ""} ${liveMarkClass(mark)}`}>
       {!context && onDelete && <button type="button" aria-label={`删除节点：${node.title}`} onClick={(event) => { event.stopPropagation(); onDelete(); }} className="absolute right-3 top-3 z-10 text-lg leading-none text-[#a79b90] opacity-0 transition hover:text-[#5f554c] focus-visible:opacity-100 group-hover:opacity-100">×</button>}
       <div className="flex items-start gap-2 pr-6">
         {!context && <span role="button" tabIndex={0} draggable onDragStart={(event) => {
@@ -1193,7 +1230,9 @@ function NodeCard({
         }} onDragEnd={onDragEnd} className={`cursor-grab select-none pt-0.5 text-[15px] text-[#b8aa9c] outline-none transition active:cursor-grabbing focus-visible:text-[#9a5a00] ${dragging ? "text-[#9a5a00]" : ""}`} aria-label={`拖拽排序：${node.title}`}>⠿</span>}
         <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
           <span className="block text-[12px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>
-          <span className="mt-1 block line-clamp-2 text-[16px] font-medium leading-5 text-[#403a35]">{node.title}</span>
+          <span className="mt-1 block line-clamp-2 text-[16px] font-medium leading-5 text-[#403a35]"><LiveName mark={mark} title={node.title} /></span>
+          {markLabel !== undefined && <span className="mt-1 inline-block rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">{markLabel}</span>}
+          <LiveFields mark={mark} />
           {!context && <span className="mt-1 block line-clamp-3 text-[12px] leading-4 text-[#988c81]">{node.body || "未写正文"}</span>}
         </button>
       </div>
@@ -1222,9 +1261,15 @@ function NodeChain({
   onDrop,
   onDragStart,
   onDragEnd,
+  shadow = NO_SHADOW,
 }: {
   currentWork: Work;
   nodes: PlanNode[];
+  /**
+   * live 正画着的那一条在**这一层**上的影子。祖先层那几条链（`context`）不收：
+   * 它们是只读的参考，本来就没有写入口，也不是这一条提议要动的那一层。
+   */
+  shadow?: LiveShadow;
   context?: boolean;
   ownerId?: string | null;
   selectedId: string | null;
@@ -1270,13 +1315,23 @@ function NodeChain({
   return (
     <div className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
       <InsertSlot edge position={0} active={dragSlot === 0} onInsert={() => onInsert?.(0)} onDragOver={() => onDragSlot?.(0)} onDrop={(nodeId) => onDrop?.(nodeId, 0)} />
-      {nodes.map((node, index) => <Fragment key={node.id}><NodeCard currentWork={currentWork} node={node} dragging={draggingId === node.id} selected={selectedId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} onDelete={onDelete ? () => onDelete(node) : undefined} onDragStart={() => onDragStart?.(node)} onDragEnd={onDragEnd} /><InsertSlot edge={index === nodes.length - 1} position={index + 1} active={dragSlot === index + 1 && draggingId !== null} onInsert={() => onInsert?.(index + 1)} onDragOver={() => onDragSlot?.(index + 1)} onDrop={(nodeId) => onDrop?.(nodeId, index + 1)} /></Fragment>)}
+      {/* 这一层最前那几张绿影：它前面没有真卡，只有这里问得到（`ghostsAfter(shadow, null)`）。 */}
+      {ghostsAfter(shadow, null).map((ghost, at) => <Fragment key={`ghost-head-${at}`}><LiveGhostCard ghost={ghost} /><ChainConnector /></Fragment>)}
+      {nodes.map((node, index) => <Fragment key={node.id}><NodeCard currentWork={currentWork} node={node} mark={shadow.rows[node.id]} dragging={draggingId === node.id} selected={selectedId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} onDelete={onDelete ? () => onDelete(node) : undefined} onDragStart={() => onDragStart?.(node)} onDragEnd={onDragEnd} />{ghostsAfter(shadow, node.id).map((ghost, at) => <Fragment key={`ghost-${node.id}-${at}`}><ChainConnector /><LiveGhostCard ghost={ghost} /></Fragment>)}<InsertSlot edge={index === nodes.length - 1} position={index + 1} active={dragSlot === index + 1 && draggingId !== null} onInsert={() => onInsert?.(index + 1)} onDragOver={() => onDragSlot?.(index + 1)} onDrop={(nodeId) => onDrop?.(nodeId, index + 1)} /></Fragment>)}
     </div></div>
   );
 }
 
 function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node: PlanNode; onDelete: (node: PlanNode) => void }) {
   const session = useSession();
+  /**
+   * 画着影子的时候这一栏也写不出去（L5）。判据同 `PlanWorkbench` 的 `planLocked`
+   * ——`session.liveLocked`，全仓一个。
+   *
+   * 这一栏拿不到那个局部量（它是另一个组件），所以在这里自己问同一句话；不是第二份
+   * 说法。`readOnly` 只是让作者一眼看出来，**真的闸是每个处理器开头那一句**。
+   */
+  const locked = session.liveLocked;
   const openPicker = usePicker();
   const [refEditorOpen, setRefEditorOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState<NarrativePoint | null>(null);
@@ -1343,8 +1398,8 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   return (
     <aside className="rounded-2xl border border-[#dfd5ca] bg-[#fffdf9] p-5 shadow-[0_5px_18px_rgba(73,58,43,0.06)]">
       <div className="flex items-center justify-between"><Kicker className="text-[#a0958a]">节点详情</Kicker><TinyButton onClick={() => onDelete(node)} className="h-7 rounded-lg border border-[#e9caca] px-2 text-[#a66060]">删除</TinyButton></div>
-      <input aria-label="节点标题" value={node.title} onChange={(event) => session.updateNode(node.id, { title: event.target.value })} className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[25px] leading-tight text-[#2d3733] outline-none focus:border-[#d4b277]" />
-      <textarea aria-label="节点正文" value={node.body} onChange={(event) => session.updateNode(node.id, { body: event.target.value })} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
+      <input aria-label="节点标题" readOnly={locked} value={node.title} onChange={(event) => { if (locked) return; session.updateNode(node.id, { title: event.target.value }); }} className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[25px] leading-tight text-[#2d3733] outline-none focus:border-[#d4b277]" />
+      <textarea aria-label="节点正文" readOnly={locked} value={node.body} onChange={(event) => { if (locked) return; session.updateNode(node.id, { body: event.target.value }); }} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
       <Rule className="my-5 text-[#d8cfc4]" />
       <div className="space-y-4 text-[13px]">
         {/* 0 条就整条不渲染：一个写着「计划检查 · 0」的空壳，是让作者每次都
@@ -1366,10 +1421,10 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
           </div>
         )}
         <div><div className="mb-1 text-[#a0958a]">所属线</div><div className="font-medium text-[#504840]">{currentWork.lines.find((line) => line.id === node.lineId)?.title}</div></div>
-        <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><button type="button" aria-label="对应时间" onClick={() => pickTime("选择对应时间", node.timePointId, (id) => session.updateNode(node.id, { timePointId: id }))} className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-2.5 py-2 text-left text-[13px] text-[#504840] transition hover:border-[#c69745]"><span className="min-w-0 flex-1 truncate">{node.timePointId ? timeTitle(currentWork, node.timePointId) : "未指定 · 初始"}</span><Chevron className="text-[#a79b8d]" /></button>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[12px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
+        <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><button type="button" aria-label="对应时间" onClick={() => { if (locked) return; pickTime("选择对应时间", node.timePointId, (id) => session.updateNode(node.id, { timePointId: id })); }} className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-2.5 py-2 text-left text-[13px] text-[#504840] transition hover:border-[#c69745]"><span className="min-w-0 flex-1 truncate">{node.timePointId ? timeTitle(currentWork, node.timePointId) : "未指定 · 初始"}</span><Chevron className="text-[#a79b8d]" /></button>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[12px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
         <div>
           <div className="mb-1 flex items-center justify-between"><div className="text-[#a0958a]">对应正文{refs.derived && <span className="ml-1 text-[12px] opacity-70">· 来自拆解</span>}</div><button type="button" onClick={toggleRefEditor} className="text-[#9a5a00]">＋ 添加</button></div>
-          <div className="flex flex-col gap-2">{refs.spans.map((span, index) => <div key={`${span.from.chapterId}-${span.from.beatId}-${index}`} className={`flex items-center gap-2 rounded-xl border border-[#eee6dd] bg-[#fcfaf6] px-2.5 py-2 ${refs.derived ? "opacity-60" : ""}`}><Tag tone="paper" className="min-w-0 flex-1 truncate"><span className="mr-1 opacity-60">{index + 1}.</span>{spanLabel(currentWork, span)}</Tag><button type="button" aria-label={`跳转到第 ${index + 1} 处对应正文`} onClick={() => jumpToReference(span)} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#e4ddd5] bg-white text-[#9a5a00] transition hover:border-[#c69745] hover:bg-[#fff6e7]"><Glyph name="arrow" /></button><span className="flex shrink-0 items-center gap-1">{node.textRefs.length >= 2 && node.textRefs[index] && <button type="button" aria-label={`第 ${index + 1} 处对应时间`} onClick={() => pickTime(`选择第 ${index + 1} 处的对应时间`, node.textRefs[index].timePointId, (id) => session.updateTextRef(node.id, node.textRefs[index].id, { timePointId: id }))} className="max-w-[128px] truncate rounded border border-[#e4ddd5] bg-white px-1.5 py-1 text-[12px] text-[#8d8176] transition hover:border-[#c69745]">{node.textRefs[index].timePointId ? timeTitle(currentWork, node.textRefs[index].timePointId) : `${timeTitle(currentWork, timeAt(currentWork, node, node.textRefs[index]))}（继承）`}</button>}{!refs.derived && node.textRefs[index] && <button type="button" aria-label={`删除第 ${index + 1} 处对应正文`} onClick={() => session.removeTextRef(node.id, node.textRefs[index].id)} className="grid h-7 w-7 place-items-center rounded-lg text-[#a66060] hover:bg-[#f8e8e8]">×</button>}</span></div>)}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div>
+          <div className="flex flex-col gap-2">{refs.spans.map((span, index) => <div key={`${span.from.chapterId}-${span.from.beatId}-${index}`} className={`flex items-center gap-2 rounded-xl border border-[#eee6dd] bg-[#fcfaf6] px-2.5 py-2 ${refs.derived ? "opacity-60" : ""}`}><Tag tone="paper" className="min-w-0 flex-1 truncate"><span className="mr-1 opacity-60">{index + 1}.</span>{spanLabel(currentWork, span)}</Tag><button type="button" aria-label={`跳转到第 ${index + 1} 处对应正文`} onClick={() => jumpToReference(span)} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#e4ddd5] bg-white text-[#9a5a00] transition hover:border-[#c69745] hover:bg-[#fff6e7]"><Glyph name="arrow" /></button><span className="flex shrink-0 items-center gap-1">{node.textRefs.length >= 2 && node.textRefs[index] && <button type="button" aria-label={`第 ${index + 1} 处对应时间`} onClick={() => { if (locked) return; pickTime(`选择第 ${index + 1} 处的对应时间`, node.textRefs[index].timePointId, (id) => session.updateTextRef(node.id, node.textRefs[index].id, { timePointId: id })); }} className="max-w-[128px] truncate rounded border border-[#e4ddd5] bg-white px-1.5 py-1 text-[12px] text-[#8d8176] transition hover:border-[#c69745]">{node.textRefs[index].timePointId ? timeTitle(currentWork, node.textRefs[index].timePointId) : `${timeTitle(currentWork, timeAt(currentWork, node, node.textRefs[index]))}（继承）`}</button>}{!refs.derived && node.textRefs[index] && <button type="button" aria-label={`删除第 ${index + 1} 处对应正文`} onClick={() => { if (locked) return; session.removeTextRef(node.id, node.textRefs[index].id); }} className="grid h-7 w-7 place-items-center rounded-lg text-[#a66060] hover:bg-[#f8e8e8]">×</button>}</span></div>)}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div>
           {refEditorOpen && (
             <div className="mt-3 space-y-2 rounded-xl border border-[#e4ddd5] bg-[#faf8f4] p-3">
               <div className="flex items-center justify-between">
@@ -1427,6 +1482,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
                   type="button"
                   disabled={!draftFrom || (rangeMode && !draftTo)}
                   onClick={() => {
+                    if (locked) return;
                     if (!draftFrom) return;
                     session.addTextRef(node.id, {
                       from: draftFrom,
@@ -1563,6 +1619,7 @@ function PlanWorkbench() {
   const layers = ancestorLayers(currentWork, focusNode, shownLineId);
   const selectedNode = nodeById(currentWork, session.nodeId ?? "") ?? currentNodes[0] ?? focusNode;
   const confirmDelete = (node: PlanNode) => {
+    if (planLocked) return;
     if (window.confirm(`删除「${node.title}」及其全部子节点？`)) session.deletePlanNode(node.id);
   };
   /**
@@ -1574,11 +1631,27 @@ function PlanWorkbench() {
    * 用在这里收，`railLineId` 那一句自己会松开。
    */
   const deleteLine = (line: { id: string; title: string }) => {
+    if (planLocked) return;
     void session.deleteStoryLine(line.id, (impact) =>
       confirmDeleteLine(line.title, impact),
     );
   };
   const selectNode = (node: PlanNode) => session.setNodeId(node.id);
+  /**
+   * 画着影子的时候这一页一个字都写不出去（L5）。
+   *
+   * **判据只有 `session.liveLocked` 一个**，同创作页那棵树（`VariantAWrite` 的
+   * `treeLocked`）——不在这里另立一份「计划页是不是只读」，两份说法迟早分家。
+   *
+   * 闸放在每一个写入口的处理器里，不是靠外面罩一层 `pointer-events-none`：
+   * 「看起来灰了」不是锁住了（`implement.md` §7）。
+   */
+  const planLocked = session.liveLocked;
+  /** 这一行现在叫什么。绿影上挪来的那一行照书里这一份走，不从提议里另抄。 */
+  const nodeNameOf = (id: string): string | undefined => nodeById(currentWork, id)?.title;
+  /** 某一根脉络**顶层**那一组的影子。顶层最前那一行绿影只有这里问得到——它前面没有真行。 */
+  const rootShadowOf = (lineId: string) =>
+    liveShadowOf(session.liveTarget, { in: "planNodes", lineId, parentId: null }, nodeNameOf);
   const goToLayer = (node?: PlanNode) => {
     if (node) {
       session.setPlanFocus(node.parentId);
@@ -1589,17 +1662,18 @@ function PlanWorkbench() {
     session.setPlanFocus(null);
     session.setNodeId(roots[0]?.id ?? null);
   };
-  const drill = (node: PlanNode) => { if (session.planFocusId !== null && node.id === session.planFocusId) { goToLayer(node); return; } session.ensureChildAndDrill(node.id); };
+  const drill = (node: PlanNode) => { if (planLocked) return; if (session.planFocusId !== null && node.id === session.planFocusId) { goToLayer(node); return; } session.ensureChildAndDrill(node.id); };
   /**
    * 写入边界。空包上这个插入位照旧渲染（岔路 E-甲），但没有故事线时**一个请求都
    * 不发**：`""` 不是包里可能存在的 id，后端 `_validate_id` 直接拒，发出去只会换回
    * 一个 404。下一步在左边那句引导里。
    */
   const insert = (position: number) => {
+    if (planLocked) return;
     if (activeLineId === null) return;
     session.insertPlanNode(activeLineId, focusNode?.id ?? null, position);
   };
-  const handleDrop = (nodeId: string, position: number) => { session.reorderPlanNode(nodeId, position); setDraggingId(null); setDragSlot(null); setDragPreview(null); };
+  const handleDrop = (nodeId: string, position: number) => { if (planLocked) return; session.reorderPlanNode(nodeId, position); setDraggingId(null); setDragSlot(null); setDragPreview(null); };
   useEffect(() => {
     if (!draggingId) return;
     const handleDragOver = (event: DragEvent) => {
@@ -1656,13 +1730,13 @@ function PlanWorkbench() {
       {/* 删线摆在标题这一行的**末尾**，不摆在上面那颗胶囊上（作者 2026-09-09 指的是
           「左侧栏故事线标题旁」）。胶囊那一排现在是过滤器，把删混进去，一次滑过去
           点过滤就可能删掉一条线。平时淡着，指到这一行才实。 */}
-      <button type="button" aria-label={`删除故事线「${line.title}」`} onClick={() => deleteLine(line)} className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[#bdb2a6] opacity-0 transition hover:bg-white hover:text-[#a03c2e] focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button></div>{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>
+      <button type="button" aria-label={`删除故事线「${line.title}」`} onClick={() => deleteLine(line)} className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[#bdb2a6] opacity-0 transition hover:bg-white hover:text-[#a03c2e] focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button></div>{ghostsAfter(rootShadowOf(line.id), null).map((ghost, at) => <LiveGhostRow key={`root-ghost-${at}`} ghost={ghost} indent="" />)}{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>
       <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
       {/* 岔路 E-甲 的后半句。插入位照旧渲染、按下去一个请求都不发（见 `insert`），
           于是屏幕上必须有话说清楚**为什么什么都没发生**——否则静默的空操作和
           悄悄失败的写入，在作者眼里是同一个样子。 */}
       {activeLineId === null && <p className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#f7f3ee] px-3 py-2 text-[12px] leading-5 text-[#a0958a]">这个包还没有故事线，插入位按下去不会有节点落下来。先在左边〔新建故事线〕建一条。</p>}
-      <NodeChain currentWork={currentWork} nodes={currentNodes} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
+      <NodeChain currentWork={currentWork} nodes={currentNodes} shadow={liveShadowOf(session.liveTarget, { in: "planNodes", lineId: shownLineId, parentId: focusNode?.id ?? null }, nodeNameOf)} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
       {/* ~~这台侧边栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着

@@ -1498,10 +1498,34 @@ function SessionState({
       changePreviewSequenceRef.current += 1;
       const place = effect.target.target.place;
       /*
-        创作页之外那几支（计划页、世界观页、设置框里的守则）这一单不跳：主界面上还没有
-        一处画得出它们，跳过去就是把作者带到一页什么都没有、还锁着的屏幕前。点卡那一头
-        也还不给这几类入口（`ChangeListPanel` 的 `onScreen`），所以这里不留空壳，等
-        L5 / L6 各自那一块接上时连着测试一起补。
+        故事计划页那棵树（L5）。次序同创作页那一支：**先把压在合并器里的字发出去**，
+        再落格子，最后才换页。
+
+        `nodeId` 为 `null` = 这一条不动作者当前选中的那一个（新添那一类，对象还不在书
+        里）——同 `place.chapterId` 那一段。选中一个节点时**连着把上一层也落准**：中间
+        那一条链画的是 `planFocusId` 那一层的孩子，不落的话作者被带到计划页、左栏的影子
+        画着，中间那条链却还停在别的一层上。
+
+        时间轴那一格（`planPane: "timeline"`）**这一单还不跳**：那一片的影子还没画，
+        跳过去就是把作者带到一页什么都没有、还锁着的屏幕前。点卡那一头也还不给它入口
+        （`ChangeListPanel` 的 `onScreen` 只放 `planPane === "tree"`），两处同一条理由。
+      */
+      if (place.page === "plan") {
+        if (place.planPane !== "tree") continue;
+        queue.flush();
+        setLineId(place.lineId);
+        if (place.nodeId !== null) {
+          setPlanFocusId(nodeById(planWork, place.nodeId)?.parentId ?? null);
+          setNodeId(place.nodeId);
+        }
+        setPlanPane("tree");
+        setSurface("plan");
+        continue;
+      }
+      /*
+        世界观页与设置框里的守则这一单不跳：主界面上还没有一处画得出它们，跳过去就是把
+        作者带到一页什么都没有、还锁着的屏幕前。点卡那一头也还不给这几类入口
+        （`ChangeListPanel` 的 `onScreen`），所以这里不留空壳，等 L6 接上时连着测试一起补。
       */
       if (place.page !== "write") continue;
       /*
