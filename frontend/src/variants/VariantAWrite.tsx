@@ -102,7 +102,7 @@ import {
 import type { ChapterDeleteImpact } from "../api/writes";
 import { LiveCapsule } from "./LiveCapsule";
 import { PreviewManuscript } from "./PreviewManuscript";
-import { ghostsAfter, liveShadowOf } from "../liveShadow";
+import { ghostsAfter, liveBandsOf, liveShadowOf } from "../liveShadow";
 import { LiveFields, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { CollabPaneSlot, useFocusComposer } from "./CollabDock";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
@@ -5206,6 +5206,12 @@ export function WriteSurface() {
             text={text}
             resetSelectionToken={resetSelectionToken}
             beatBands={beatBands}
+            /*
+              live 正画着的那一条在这一章正文上的候选范围（L4b）。**另铺一层**，真实
+              色带一个字不动——`beatBands` 上面那一段说了为什么两层不能合成一层。
+              这一条不在这一章、或者这一类根本没有范围可画时，`liveBandsOf` 回空表。
+            */
+            liveBands={liveBandsOf(session.liveTarget, chapter.id)}
             initialBeatSelection={initialBeatSelection}
             writingTarget={
               session.writingTarget?.chapterId === chapter.id

@@ -13,6 +13,7 @@ import {
   paragraphIndexAt,
   type ManuscriptParagraphRange,
 } from "./manuscript";
+import { NO_BANDS, type LiveBand } from "./liveShadow";
 import type {
   BeatRangeUpdate,
   BeatTextRange,
@@ -78,6 +79,19 @@ type BeatVisual = ManuscriptBeatBand & {
   paragraphCount: number;
   characterCount: number;
 };
+
+/**
+ * live 那一条候选范围量出来的样子。
+ *
+ * 和 `BeatVisual` 分开一份，是因为它们是**两层**：真实色带画的是作品里现在的样子，
+ * 候选画的是一条还没被采纳的提议。混进 `beatVisuals` 的话，「正在调整节拍」那一整套
+ * （把手、浮标、点一下切过去）会连着候选一起长出来，而候选是拖不动也点不着的
+ * ——它还不是一条真的节拍（prd：真实数据不随显示改变）。
+ *
+ * `rects` 为空 = 这一段在正文里量不出位置（空段、偏移落在节点外、浏览器一个矩形都不给）。
+ * 照 L2 那条「定位不住就不画」处理：宁可不画，也不画一段位置是猜的色带。
+ */
+type LiveBandVisual = { band: LiveBand; rects: readonly RelativeRect[] };
 
 type BeatDrag = {
   beatId: string;
@@ -145,6 +159,20 @@ type PlainTextManuscriptProps = {
   text: string;
   resetSelectionToken: number;
   beatBands?: readonly ManuscriptBeatBand[];
+  /**
+   * live 正画着的那一条提议在**这一章**正文上的候选范围（`liveBandsOf`，红绿口径同树上）。
+   *
+   * **和 `beatBands` 是两层，不是一层**：真实色带照旧按作品里现在的样子画，候选另铺一层
+   * 罩在上面。合成一层的话，候选就成了「作品现在是这样」——而它还没被采纳，作者一眼看
+   * 过去会以为范围已经改了（prd：真实数据不随显示改变）。
+   *
+   * **缺省值是模块级的 `NO_BANDS`，不是就地写一个 `[]`。** 就地写的那个每次渲染都是一个
+   * 新数组，量那一趟（`measureBeatVisuals`）的 `useCallback` 身份跟着变，它那个
+   * layout effect 每轮重跑一次、每轮 `setState` 一次——React 直接报 "Maximum update
+   * depth exceeded"，而且报的是**没传这个 prop 的那些老测试**（`manuscript.test.tsx`、
+   * `beatRangeDrag.test.tsx` 一片红），看着像它们自己坏了。
+   */
+  liveBands?: readonly LiveBand[];
   onTextChange: (text: string) => void;
   onSelectionChange?: (selection: ManuscriptSelection | null) => void;
   onBeatRangesDraft?: (updates: readonly BeatRangeUpdate[]) => void;
@@ -185,6 +213,88 @@ type PlainTextManuscriptProps = {
 
 export function manuscriptBeatColor(index: number): string {
   return defaultBeatColor(index);
+}
+
+/**
+ * 正文里 `[from, to)` 那一段落在滚动容器坐标系里的几个矩形（跨行就是几行几个）。
+ *
+ * **真实色带和候选色带量的是同一件事，所以只有这一份。** 各量各的话，同一段字在两层上
+ * 会错开一两像素——而这两层正是要叠着读的：露出来的那截红就是「要让出去的一段」，错开
+ * 就读成了别的意思。
+ *
+ * 量不到回空表：空段、偏移落在节点外、或者浏览器一个矩形都不给（jsdom 没有排版，真浏览器
+ * 里字还没排完也会这样）。上头照 L2 那条「定位不住就不画」处理。
+ */
+function rangeRects(
+  editor: HTMLElement,
+  scroll: HTMLElement,
+  from: number,
+  to: number,
+): RelativeRect[] {
+  const startPoint = domPointAtOffset(editor, from);
+  const endPoint = domPointAtOffset(editor, to);
+  const range = document.createRange();
+  try {
+    range.setStart(startPoint.node, startPoint.offset);
+    range.setEnd(endPoint.node, endPoint.offset);
+  } catch {
+    return [];
+  }
+  const clientRects =
+    typeof range.getClientRects === "function"
+      ? Array.from(range.getClientRects()).filter(
+          (rect) => rect.height > 0 && rect.width > 2,
+        )
+      : [];
+  const fallbackRect =
+    typeof range.getBoundingClientRect === "function"
+      ? range.getBoundingClientRect()
+      : { height: 0, width: 0, top: 0, left: 0 };
+  const sourceRects =
+    clientRects.length > 0
+      ? clientRects
+      : fallbackRect.height > 0 && fallbackRect.width > 2
+        ? [fallbackRect]
+        : [];
+  const scrollRect = scroll.getBoundingClientRect();
+  return sourceRects.map((rect) => ({
+    top: rect.top - scrollRect.top + scroll.scrollTop,
+    left: rect.left - scrollRect.left + scroll.scrollLeft,
+    width: Math.max(2, rect.width),
+    height: rect.height,
+  }));
+}
+
+/**
+ * 正文里**一个点**（拆的切点）落在哪儿。
+ *
+ * 不走 `rangeRects`：塌缩的区间 `getClientRects()` 回的是空表，`getBoundingClientRect()`
+ * 回的那个矩形宽度是 0，会被那边 `width > 2` 那道筛子滤掉——一条界本来就没有宽度，
+ * 要的是它的高度和左边那一条线的位置。
+ */
+function caretRect(
+  editor: HTMLElement,
+  scroll: HTMLElement,
+  at: number,
+): RelativeRect | null {
+  const point = domPointAtOffset(editor, at);
+  const range = document.createRange();
+  try {
+    range.setStart(point.node, point.offset);
+    range.collapse(true);
+  } catch {
+    return null;
+  }
+  if (typeof range.getBoundingClientRect !== "function") return null;
+  const rect = range.getBoundingClientRect();
+  if (rect.height <= 0) return null;
+  const scrollRect = scroll.getBoundingClientRect();
+  return {
+    top: rect.top - scrollRect.top + scroll.scrollTop,
+    left: rect.left - scrollRect.left + scroll.scrollLeft,
+    width: 0,
+    height: rect.height,
+  };
 }
 
 function normalizeEditorText(root: HTMLElement): string {
@@ -287,6 +397,7 @@ export function PlainTextManuscript({
   text,
   resetSelectionToken,
   beatBands = [],
+  liveBands = NO_BANDS,
   onTextChange,
   onSelectionChange,
   onBeatRangesDraft,
@@ -347,6 +458,7 @@ export function PlainTextManuscript({
    */
   const initialDragMovedRef = useRef(false);
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
+  const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
   const [dragging, setDragging] = useState<BeatDrag | null>(null);
   const [initialDragging, setInitialDragging] =
     useState<InitialBeatDrag | null>(null);
@@ -376,6 +488,7 @@ export function PlainTextManuscript({
     const scroll = scrollRef.current;
     if (editor === null || scroll === null) {
       setBeatVisuals([]);
+      setLiveVisuals([]);
       return;
     }
     const rawText = normalizeEditorText(editor);
@@ -400,38 +513,8 @@ export function PlainTextManuscript({
         rawText.length,
       );
       if (to <= from) continue;
-      const startPoint = domPointAtOffset(editor, from);
-      const endPoint = domPointAtOffset(editor, to);
-      const range = document.createRange();
-      try {
-        range.setStart(startPoint.node, startPoint.offset);
-        range.setEnd(endPoint.node, endPoint.offset);
-      } catch {
-        continue;
-      }
-      const clientRects =
-        typeof range.getClientRects === "function"
-          ? Array.from(range.getClientRects()).filter(
-              (rect) => rect.height > 0 && rect.width > 2,
-            )
-          : [];
-      const fallbackRect =
-        typeof range.getBoundingClientRect === "function"
-          ? range.getBoundingClientRect()
-          : { height: 0, width: 0, top: 0, left: 0 };
-      const sourceRects =
-        clientRects.length > 0
-          ? clientRects
-          : fallbackRect.height > 0 && fallbackRect.width > 2
-            ? [fallbackRect]
-            : [];
-      if (sourceRects.length === 0) continue;
-      const rects = sourceRects.map((rect) => ({
-        top: rect.top - scrollRect.top + scroll.scrollTop,
-        left: rect.left - scrollRect.left + scroll.scrollLeft,
-        width: Math.max(2, rect.width),
-        height: rect.height,
-      }));
+      const rects = rangeRects(editor, scroll, from, to);
+      if (rects.length === 0) continue;
       const first = rects[0];
       const last = rects[rects.length - 1];
       const startParagraphIndex = closestParagraphIndex(paragraphs, from);
@@ -472,7 +555,27 @@ export function PlainTextManuscript({
       });
     }
     setBeatVisuals(nextVisuals);
-  }, [beatBands]);
+
+    /*
+      候选那一层和真实那一层**在同一趟里量**，用的是同一个 `scrollRect`、同一份正文。
+      分两趟量的话，中间只要有一次重排，两层就落在两套坐标上——而它们正是要叠着读的。
+    */
+    const nextLive: LiveBandVisual[] = [];
+    for (const band of liveBands) {
+      if (band.of === "splitAt") {
+        const rect = caretRect(editor, scroll, clamp(band.at, 0, rawText.length));
+        if (rect !== null) nextLive.push({ band, rects: [rect] });
+        continue;
+      }
+      const from = clamp(Math.min(band.start, band.end), 0, rawText.length);
+      const to = clamp(Math.max(band.start, band.end), from, rawText.length);
+      if (to <= from) continue;
+      const rects = rangeRects(editor, scroll, from, to);
+      if (rects.length === 0) continue;
+      nextLive.push({ band, rects });
+    }
+    setLiveVisuals(nextLive);
+  }, [beatBands, liveBands]);
 
   const syncSelection = useCallback(() => {
     // 组合期间不报选区。守在这里而不是在每个调用点：`onInput`、`onKeyUp`（组合中每敲
@@ -1393,6 +1496,57 @@ export function PlainTextManuscript({
             />
           )),
         )}
+
+      {/*
+        live 的候选范围：**另一层**，罩在真实色带上面。
+
+        - `pointer-events-none`、`aria-hidden`：它不是一条能动的节拍。作者要改它得先
+          采纳那一条提议（prd：应用之后才算数）。
+        - 顺序照 `liveBandsOf` 给的（红先绿后），绿因此画在红上面：两段叠着时露出来的
+          那截红正好是「要让出去的一段」。倒过来摆屏幕上只剩一片红。
+        - 半透明：底下是作者的字，盖死了这一层就成了一块色板。
+        - `z-[5]` 在真实色带（3）和节拍标签（4）之上——它说的是「此刻在看的是这一条」。
+          标签仍然点得着（这一层不吃指针）。
+      */}
+      {liveVisuals.map((visual, index) =>
+        visual.band.of === "splitAt" ? (
+          <div
+            key={`live-${index}`}
+            data-live-band="splitAt"
+            aria-hidden="true"
+            className="pointer-events-none absolute z-[5] rounded-full bg-[#2f6b41]"
+            style={{
+              top: visual.rects[0].top,
+              left: visual.rects[0].left - 1,
+              width: 2,
+              height: visual.rects[0].height,
+            }}
+          />
+        ) : (
+          visual.rects.map((rect, at) => (
+            <div
+              key={`live-${index}-${at}`}
+              data-live-band={visual.band.of}
+              aria-hidden="true"
+              className="pointer-events-none absolute z-[5] rounded-[3px]"
+              style={{
+                top: rect.top,
+                left: rect.left,
+                width: rect.width,
+                height: rect.height,
+                background:
+                  visual.band.of === "removed"
+                    ? "color-mix(in srgb, #e3bcbc 52%, transparent)"
+                    : "color-mix(in srgb, #a8cdb4 52%, transparent)",
+                boxShadow:
+                  visual.band.of === "removed"
+                    ? "inset 0 -2px #d09a9a"
+                    : "inset 0 -2px #74b089",
+              }}
+            />
+          ))
+        ),
+      )}
 
       {activeVisual !== null && (
         <>

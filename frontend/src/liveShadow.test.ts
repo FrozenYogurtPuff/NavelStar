@@ -11,7 +11,13 @@ import {
   splitBook,
 } from "./structureSplit.testkit";
 import type { BeatNow, ChapterNow, VolumeNow, WorkText } from "./changeList";
-import { ghostsAfter, liveShadowOf, NO_SHADOW, type LiveGroup } from "./liveShadow";
+import {
+  ghostsAfter,
+  liveBandsOf,
+  liveShadowOf,
+  NO_SHADOW,
+  type LiveGroup,
+} from "./liveShadow";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "./liveTarget";
 
 /* ==========================================================================
@@ -611,5 +617,121 @@ describe("ghostsAfter", () => {
 
   it("不认识的行后面什么都没有", () => {
     expect(ghostsAfter(shadow, "c1")).toEqual([]);
+  });
+});
+
+/* ==========================================================================
+ * 正文色带上的候选范围（L4b）
+ * ========================================================================== */
+
+describe("正文候选范围", () => {
+  /** 「青绫纸」那一章：b4 压第一段 [0,9)、b5 压第二段 [11,35)。 */
+  const rangeItem = (rangeStart: number, rangeEnd: number) =>
+    item({
+      kind: "beat.range",
+      target: { beatId: "b4" },
+      payload: { beatId: "b4", rangeStart, rangeEnd },
+      base: { beatId: "b4", chapterId: "c3", rangeStart: 0, rangeEnd: 9 },
+    });
+
+  it("改范围：旧范围红、新范围绿，红在前", () => {
+    const target = targetOf(rangeItem(0, 5), beatWork());
+    /*
+      红在前是**这一层给渲染的承诺**，不是巧合：两段叠着时绿画在红上面，露出来的那截
+      红正好是「要让出去的那一段」。倒过来摆，屏幕上就只剩一片红。
+    */
+    expect(liveBandsOf(target, "c3")).toEqual([
+      { of: "removed", start: 0, end: 9 },
+      { of: "added", start: 0, end: 5 },
+    ]);
+  });
+
+  it("改范围：作者翻到别的章就一段都不画", () => {
+    const target = targetOf(rangeItem(0, 5), beatWork());
+    // 范围是正文里的偏移，不认章的话这两段会画到作者正打开的任何一章上。
+    expect(liveBandsOf(target, "c1")).toEqual([]);
+  });
+
+  it("新添一拍带范围：只画绿", () => {
+    const target = targetOf(
+      item({
+        kind: "beat.add",
+        target: { chapterId: "c3", afterId: "b5" },
+        payload: {
+          beatId: "b9",
+          chapterId: "c3",
+          afterId: "b5",
+          title: "火光",
+          rangeStart: 37,
+          rangeEnd: 45,
+          color: "#64748b",
+          tailFollowing: false,
+        },
+        base: {},
+      }),
+      beatWork(),
+    );
+    expect(liveBandsOf(target, "c3")).toEqual([{ of: "added", start: 37, end: 45 }]);
+  });
+
+  it("新添一拍还没定范围：一段都不画", () => {
+    const target = targetOf(
+      item({
+        kind: "beat.add",
+        target: { chapterId: "c3", afterId: "b5" },
+        payload: {
+          beatId: "b9",
+          chapterId: "c3",
+          afterId: "b5",
+          title: "火光",
+          rangeStart: null,
+          rangeEnd: null,
+          color: "#64748b",
+          tailFollowing: false,
+        },
+        base: {},
+      }),
+      beatWork(),
+    );
+    // 那一拍本来就还没压在正文上，画一段 [0,0) 的色带是替它编一个位置。
+    expect(liveBandsOf(target, "c3")).toEqual([]);
+  });
+
+  it("拆一拍：只画切点那条界", () => {
+    const target = targetOf(splitBeatItem(), splitWork());
+    expect(liveBandsOf(target, "sB")).toEqual([{ of: "splitAt", at: 5 }]);
+  });
+
+  it("拆一章：同一条界，画在被拆那一章上", () => {
+    const target = targetOf(splitChapterItem(), splitWork());
+    expect(liveBandsOf(target, "sA")).toEqual([{ of: "splitAt", at: 11 }]);
+    expect(liveBandsOf(target, "sB")).toEqual([]);
+  });
+
+  it("合并：这一单一段都不画", () => {
+    /*
+      不是漏了：合完之后的新范围是几拍的并集，把它画绿、把被并掉的那几拍画红，红整个
+      在绿里面，屏幕上只剩一片绿。要画得有意义得另定一套「只画覆盖变了的那几段」的
+      口径。这条测试钉住的是「这一单的选择」，等口径定了连它一起改。
+    */
+    expect(liveBandsOf(targetOf(mergeBeatItem(), splitWork()), "sA")).toEqual([]);
+    expect(liveBandsOf(targetOf(mergeChapterItem(), splitWork()), "sA")).toEqual([]);
+  });
+
+  it("没有范围这一说的那几类：一段都不画", () => {
+    const rename = targetOf(
+      item({
+        kind: "chapter.rename",
+        target: { chapterId: "c1" },
+        payload: { chapterId: "c1", title: "夜巡" },
+        base: { title: "入司" },
+      }),
+      chapterWork(),
+    );
+    expect(liveBandsOf(rename, "c1")).toEqual([]);
+  });
+
+  it("没在看任何一条：一段都不画", () => {
+    expect(liveBandsOf(null, "c3")).toEqual([]);
   });
 });

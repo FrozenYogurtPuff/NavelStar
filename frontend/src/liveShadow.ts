@@ -118,6 +118,74 @@ export function liveShadowOf(
   return NO_SHADOW;
 }
 
+/* ==========================================================================
+ * 正文色带上的候选范围
+ * ========================================================================== */
+
+/**
+ * 正文里画的一段候选。**红绿两色的口径和树上那一套一字不差**：旧的红、新的绿；
+ * 只有新的画绿，只有旧的画红。
+ *
+ * `splitAt` 是一条界，不是一段——拆那两类要作者看的是「从这里切开」，`start === end`
+ * 的一段在屏幕上量不出宽度（`getClientRects` 对塌缩的区间回空表），所以它另成一档，
+ * 由渲染那一头画一条竖线。
+ */
+export type LiveBand =
+  | { of: "removed" | "added"; start: number; end: number }
+  | { of: "splitAt"; at: number };
+
+export const NO_BANDS: readonly LiveBand[] = [];
+
+/**
+ * 一条提议 → **这一章正文**上该画的候选范围。
+ *
+ * 认章和树上绿影认组是同一件事、同一个理由：范围是正文里的 UTF-16 偏移，不认章的话，
+ * 「把第三章那一拍的范围往后挪」会在作者正打开的任何一章上画出一段色带来。
+ *
+ * ## 谁有候选范围
+ *
+ * L2 只给 `beat.add` 和 `beat.range` 算了 `band`（`liveTarget.ts` 的 `band()`），
+ * 这一层照收，不自己再算一份：
+ *
+ * - `beat.range`：旧范围红、新范围绿。两段常常**叠着**（往后拉一截就是这样），叠的部分
+ *   两色都画——留给渲染那一头分层，不在这里先做差集。做了差集就成了第二套口径：树上
+ *   「挪一章」画的是整行红影 + 整行绿影，不是「只画变了的那半行」。
+ * - `beat.add`：只有新范围，画绿。没定范围的（`band.to` 为 `null`）不画——那一拍本来就
+ *   还没压在正文上。
+ *
+ * ## 拆 / 合
+ *
+ * 拆那两类只画**切点**那条界。不画「旧范围红 + 新范围绿」是试出来的：拆一拍那一刻，
+ * 旧范围是 `[s,e)`、留下那一半是 `[s,offset)`、切出来那一半是 `[offset,e)`，三段并起来
+ * 整段既红又绿——作者看到的是一整章被涂满，等于什么都没说。
+ *
+ * **合并那两类这一单没画**，理由同上：合完之后的新范围是几拍的并集，把它画成绿、把被
+ * 并掉的那几拍画成红，红整个在绿里面，屏幕上只剩一片绿。要画得有意义得先定一套「只画
+ * 覆盖变了的那几段」的口径，那是另一套画法，不是这一套的延伸——记在这里，等作者看过
+ * 拆那条界之后再定。
+ */
+export function liveBandsOf(target: LiveTarget | null, chapterId: string): readonly LiveBand[] {
+  if (target === null) return NO_BANDS;
+  const paint = target.paint;
+  if (paint.of === "structure") {
+    const cut = paint.splitAt;
+    if (cut === undefined || cut.chapterId !== chapterId) return NO_BANDS;
+    return [{ of: "splitAt", at: cut.start }];
+  }
+  if (paint.of !== "fields" || paint.band === undefined) return NO_BANDS;
+  const bands: LiveBand[] = [];
+  const { from, to } = paint.band;
+  // 红先绿后：叠着的时候绿画在红上面，「留下来的那一半」因此是绿的，剩下露出来的红
+  // 正好是「要让出去的那一截」。顺序是这一层给的承诺，渲染那一头照序摆。
+  if (from !== null && from.chapterId === chapterId && from.end > from.start) {
+    bands.push({ of: "removed", start: from.start, end: from.end });
+  }
+  if (to !== null && to.chapterId === chapterId && to.end > to.start) {
+    bands.push({ of: "added", start: to.start, end: to.end });
+  }
+  return bands;
+}
+
 /**
  * 排在这一行后面的绿影；`rowId` 为 `null` 问的是这一组最前面那几行。
  *
