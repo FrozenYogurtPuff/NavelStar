@@ -13,7 +13,9 @@ import {
 import type {
   BeatNow,
   ChapterNow,
+  MaterialNow,
   PlanNodeNow,
+  RelationNow,
   TimePointNow,
   VolumeNow,
   WorkText,
@@ -956,5 +958,156 @@ describe("时刻四类", () => {
       of: "changed",
       fields: [{ key: "title", label: "标题", before: "那一夜", after: "初雪那夜" }],
     });
+  });
+});
+
+/* ==========================================================================
+ * 世界观那一族：资料卡、关系卡、写作守则（L7）
+ * ========================================================================== */
+
+const MATERIALS: MaterialNow[] = [
+  { id: "m1", title: "唐代巡夜职掌摘录", useWhen: "写巡夜规矩时", body: "夜漏尽，街使巡行。", afterId: null },
+  { id: "m2", title: "青绫与笺纸笔记", useWhen: "写纸张时", body: "青绫纸只在北衙内库里有。", afterId: "m1" },
+];
+
+const RELATIONS: RelationNow[] = [
+  { id: "rel1", aId: "k1", bId: "k5", type: "怀疑", directed: true, description: "还不知道有这个人。" },
+];
+
+/** 概念卡现在叫什么。关系那一族的绿影要拿它拼两端。 */
+const CARD_TITLES: Record<string, string> = {
+  k1: "沈砚",
+  k2: "巡夜司",
+  k5: "程录事",
+};
+
+const worldWork = (): WorkText =>
+  work({
+    material: (id) => MATERIALS.find((one) => one.id === id),
+    relation: (id) => RELATIONS.find((one) => one.id === id),
+    // 新建关系要两端的卡都在；卡面这一族没有专门的查表，问的就是 `cardTextAt`。
+    cardTextAt: (kind, id, at) =>
+      kind === "concept" && at === null && CARD_TITLES[id] !== undefined
+        ? `${CARD_TITLES[id]}的描述。`
+        : undefined,
+  });
+
+const worldNameOf = (id: string): string | undefined =>
+  CARD_TITLES[id] ?? MATERIALS.find((one) => one.id === id)?.title;
+
+describe("资料卡两类", () => {
+  it("编辑：那一行上逐字 diff，不动位置", () => {
+    const target = targetOf(
+      item({
+        kind: "material.edit",
+        target: { id: "m1" },
+        payload: {
+          materialId: "m1",
+          before: { body: "夜漏尽，街使巡行。" },
+          after: { body: "夜漏尽，街使巡行；火起先告左右巡。" },
+        },
+        base: { exists: true, before: { body: "夜漏尽，街使巡行。" } },
+      }),
+      worldWork(),
+    );
+    const shadow = liveShadowOf(target, { in: "materials" }, worldNameOf);
+    expect(shadow.ghosts).toEqual([]);
+    expect(shadow.rows["m1"]).toEqual({
+      of: "changed",
+      fields: [
+        {
+          key: "body",
+          label: "正文",
+          before: "夜漏尽，街使巡行。",
+          after: "夜漏尽，街使巡行；火起先告左右巡。",
+        },
+      ],
+    });
+  });
+
+  it("新增：落点后面一行绿影，名字从提议那一格来", () => {
+    const target = targetOf(
+      item({
+        kind: "material.add",
+        target: {},
+        payload: {
+          materialId: "m9",
+          title: "新资料",
+          body: "正文",
+          useWhen: "什么时候",
+          afterId: "m1",
+        },
+      }),
+      worldWork(),
+    );
+    const shadow = liveShadowOf(target, { in: "materials" }, worldNameOf);
+    expect(shadow.rows).toEqual({});
+    expect(shadow.ghosts).toEqual([{ afterId: "m1", title: "新资料", note: "", moved: false }]);
+  });
+});
+
+describe("关系卡两类", () => {
+  const addItem = () =>
+    item({
+      kind: "relation.add",
+      target: { a_id: "k1", b_id: "k2" },
+      payload: { id: "rel9", type: "隶属", description: "受其旧例约束。", directed: true },
+    });
+
+  it("新建：两端的卡上各画一行绿影，写的是两端**现在**的名字", () => {
+    const target = targetOf(addItem(), worldWork());
+    /*
+      判定层那两格给的是 **id**（`a_id: "k1"`），不是名字——照抄上去屏幕上会出现一行
+      「k1 隶属 k2」。所以绿影上那两个名字是去书里查的。
+    */
+    const expected = [{ afterId: null, title: "沈砚 —隶属→ 巡夜司", note: "", moved: false }];
+    expect(liveShadowOf(target, { in: "relations", cardId: "k1" }, worldNameOf).ghosts).toEqual(
+      expected,
+    );
+    expect(liveShadowOf(target, { in: "relations", cardId: "k2" }, worldNameOf).ghosts).toEqual(
+      expected,
+    );
+  });
+
+  it("新建：不沾边的那张卡上一行都不画", () => {
+    const target = targetOf(addItem(), worldWork());
+    expect(liveShadowOf(target, { in: "relations", cardId: "k5" }, worldNameOf).ghosts).toEqual([]);
+  });
+
+  it("删除：两端的卡上都画红影，不画绿影", () => {
+    const target = targetOf(
+      item({
+        kind: "relation.remove",
+        target: { id: "rel1" },
+        payload: {},
+        base: { exists: true, a_id: "k1", b_id: "k5", type: "怀疑" },
+      }),
+      worldWork(),
+    );
+    for (const cardId of ["k1", "k5"]) {
+      const shadow = liveShadowOf(target, { in: "relations", cardId }, worldNameOf);
+      expect(shadow.rows["rel1"]).toEqual({ of: "removed", into: null, moved: false });
+      expect(shadow.ghosts).toEqual([]);
+    }
+  });
+});
+
+describe("写作守则", () => {
+  it("新增：一行绿影，那一行字从 `text` 那一格来，不是 `title`", () => {
+    const target = targetOf(
+      item({
+        kind: "writing.rule.add",
+        target: {},
+        payload: { ruleId: "r9", text: "别用比喻堆砌" },
+      }),
+      worldWork(),
+    );
+    /*
+      守则那一族**没有 `title` 这一格**（`assessWritingRuleAdd` 摆的就是 `{ text }`）。
+      一律问 `title` 的话，屏幕上是一行空白的绿影——看得见、读不出。
+    */
+    expect(liveShadowOf(target, { in: "writingRules" }, worldNameOf).ghosts).toEqual([
+      { afterId: null, title: "别用比喻堆砌", note: "", moved: false },
+    ]);
   });
 });

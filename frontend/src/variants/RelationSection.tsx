@@ -1,6 +1,8 @@
+import { ghostsAfter, liveShadowOf } from "../liveShadow";
 import { project, relationFacing, relationsOf, versionAt } from "../model";
 import { useSession } from "../session";
 import type { Concept, Work } from "../types";
+import { LiveGhostRow, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePicker } from "./PickerHost";
 
 const STATE_NOTE = {
@@ -29,18 +31,35 @@ export function RelationSection({
   const session = useSession();
   const openPicker = usePicker();
   const related = relationsOf(currentWork, concept.id);
+  /**
+   * 画着影子的时候这一段写不出去（L7）。判据同世界观页别处——`session.liveLocked`。
+   */
+  const locked = session.liveLocked;
+  /**
+   * 这一段上的影子。**认的是「这张卡是不是它的一端」**，不是排第几——关系不排序，
+   * 而同一条关系在两端的卡上都要画得出来。
+   */
+  const shadow = liveShadowOf(
+    session.liveTarget,
+    { in: "relations", cardId: concept.id },
+    (id) => currentWork.concepts.find((one) => one.id === id)?.title,
+  );
 
-  const addRelation = () =>
+  const addRelation = () => {
+    if (locked) return;
     openPicker({
       kind: "concept",
       title: `「${concept.title}」和谁有关系`,
       current: null,
       exclude: [concept.id],
       onPick: (otherId) => {
+        // 框开着的时候 live 才亮起来也拦得住：闸问的是按下那一刻的状态。
+        if (session.liveLocked) return;
         session.setRelationId(session.insertRelation(concept.id, otherId));
         session.setSettingView("relation");
       },
     });
+  };
 
   return (
     <div className="mt-8">
@@ -60,6 +79,15 @@ export function RelationSection({
         </button>
       </div>
 
+      {/*
+        新建那一条的绿影。**摆在最前**：关系不排序（`LiveSlot` 的 `relations` 那一支），
+        所以这一族的绿影一律落在「这一组最前」那一格上。它排在「还没有关系」那句话
+        之前也成立——那句话说的是真实那一份，候选不改它。
+      */}
+      {ghostsAfter(shadow, null).map((ghost, at) => (
+        <LiveGhostRow key={`rel-head-${at}`} ghost={ghost} indent="mb-2" />
+      ))}
+
       {related.length === 0 ? (
         <p className="rounded-xl border border-dashed border-[#ded5cb] px-4 py-6 text-center text-[13px] text-[#b0a498]">
           还没有关系连着这张卡。
@@ -67,6 +95,8 @@ export function RelationSection({
       ) : (
         <div className="space-y-2">
           {related.map((relation) => {
+            const mark = shadow.rows[relation.id];
+            const markLabel = liveMarkLabel(mark);
             const facing = relationFacing(currentWork, relation, concept.id);
             const state = project(currentWork, relation, viewingId).state;
             return (
@@ -78,12 +108,17 @@ export function RelationSection({
                   session.setRelationId(relation.id);
                   session.setSettingView("relation");
                 }}
-                className="w-full rounded-xl border border-[#e4ddd5] bg-white px-4 py-3 text-left transition hover:border-[#c69745]"
+                className={`w-full rounded-xl border border-[#e4ddd5] bg-white px-4 py-3 text-left transition hover:border-[#c69745] ${liveMarkClass(mark)}`}
               >
                 <span className="flex items-center gap-2 text-[14px] text-[#4d4540]">
                   <span className="font-medium">{facing.type}</span>
                   <span className="text-[#a79b8d]">{facing.arrow}</span>
                   <span>{facing.otherTitle}</span>
+                  {markLabel !== undefined && (
+                    <span className="rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">
+                      {markLabel}
+                    </span>
+                  )}
                   {state !== "active" && (
                     <span className="ml-auto text-[12px] text-[#a66060]">
                       {STATE_NOTE[state]}

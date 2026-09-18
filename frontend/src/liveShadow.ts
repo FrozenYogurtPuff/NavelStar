@@ -99,7 +99,19 @@ export type LiveGroup =
    */
   | { in: "planNodes"; lineId: string; parentId: string | null }
   /** 时间轴那一层兄弟。`parentId` 为 `null` 是顶层那一组，是真值（同章那一组的 `volumeId`）。 */
-  | { in: "timePoints"; parentId: string | null };
+  | { in: "timePoints"; parentId: string | null }
+  /** 参考资料全书一列，没有分组这一维。 */
+  | { in: "materials" }
+  /**
+   * 某一张概念卡上的关系那一段。
+   *
+   * **一条关系在两端的卡上都画**（作者要在哪一端看都看得见），所以这一组问的是「这张
+   * 卡是不是它的一端」，不是「它排在第几」——关系不排序（`LiveSlot` 的 `relations`
+   * 那一支：它的位置就是两端是谁）。
+   */
+  | { in: "relations"; cardId: string }
+  /** 写作守则只追加，全书一列。 */
+  | { in: "writingRules" };
 
 export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
 
@@ -256,7 +268,7 @@ function fieldsShadow(
   if (from !== null) rows[subject] = { of: "removed", into: null, moved };
   const ghosts: LiveGhost[] = [];
   if (to !== null && inGroup(to, group)) {
-    ghosts.push({ afterId: afterIdOf(to), title: ghostTitle(subject, after, moved, nameOf), note: "", moved });
+    ghosts.push({ afterId: afterIdOf(to), title: ghostTitle(subject, after, to, moved, nameOf), note: "", moved });
   }
   return { rows, ghosts };
 }
@@ -282,11 +294,26 @@ function fieldsShadow(
 function ghostTitle(
   subject: string,
   after: Fields,
+  to: LiveSlot,
   moved: boolean,
   nameOf: (id: string) => string | undefined,
 ): string {
-  if (moved) return nameOf(subject) ?? valueOf(after, "title") ?? "";
-  return valueOf(after, "title") ?? nameOf(subject) ?? "";
+  /*
+    关系那一族现拼一行：**两端写的是那两张卡现在的名字**。
+
+    判定层那两格给的是 **id**（真跑出来是 `a_id: "k1"`，不是「沈砚」），照抄上去屏幕上
+    会出现一行「k1 隶属 k2」。所以这里去书里查两端现在叫什么——和挪动那几类的绿影同一
+    条理由，只是那边查的是一个 id、这边是两个。查不到就退回那个 id，不编一个名字。
+  */
+  if (to.in === "relations") {
+    const a = nameOf(to.aId) ?? to.aId;
+    const b = nameOf(to.bId) ?? to.bId;
+    const type = valueOf(after, "type");
+    return type === null ? `${a} — ${b}` : `${a} —${type}→ ${b}`;
+  }
+  const named = NAME_FIELD[to.in] ?? "title";
+  if (moved) return nameOf(subject) ?? valueOf(after, named) ?? "";
+  return valueOf(after, named) ?? nameOf(subject) ?? "";
 }
 
 /**
@@ -309,6 +336,22 @@ function fieldDiffs(before: Fields, after: Fields): LiveFieldDiff[] {
   return diffs;
 }
 
+/**
+ * 一行的名字摆在判定层哪一格里。
+ *
+ * **不能一律问 `title`**：守则那一族根本没有这一格，它的那一行字在 `text` 里
+ * （`assessWritingRuleAdd` 摆的就是 `{ text }`），问 `title` 会得到一行空白的绿影。
+ * 关系那一族不在这张表里——它的一行字要现拼，见 `ghostTitle`。
+ */
+const NAME_FIELD: Record<string, string> = {
+  chapters: "title",
+  beats: "title",
+  planNodes: "title",
+  timePoints: "title",
+  materials: "title",
+  writingRules: "text",
+};
+
 function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
   if (slot.in === "chapters" && group.in === "chapters") return slot.volumeId === group.volumeId;
   if (slot.in === "beats" && group.in === "beats") return slot.chapterId === group.chapterId;
@@ -317,15 +360,25 @@ function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
     return slot.lineId === group.lineId && slot.parentId === group.parentId;
   }
   if (slot.in === "timePoints" && group.in === "timePoints") return slot.parentId === group.parentId;
+  if (slot.in === "materials" && group.in === "materials") return true;
+  if (slot.in === "writingRules" && group.in === "writingRules") return true;
+  // 两端都算：同一条关系在「沈砚」那张卡和「巡夜司」那张卡上各画一次。
+  if (slot.in === "relations" && group.in === "relations") {
+    return slot.aId === group.cardId || slot.bId === group.cardId;
+  }
   return false;
 }
 
-/** 有「排在谁后面」的那几族；别的族（资料卡、关系、守则）到不了这里（`inGroup` 先挡掉了）。 */
+/**
+ * 「排在谁后面」。关系与守则没有这一维——关系不排序，守则只追加——回 `null`，
+ * 也就是「这一组的最前」，渲染那一头照它摆。
+ */
 function afterIdOf(slot: LiveSlot): string | null {
   return slot.in === "chapters" ||
     slot.in === "beats" ||
     slot.in === "planNodes" ||
-    slot.in === "timePoints"
+    slot.in === "timePoints" ||
+    slot.in === "materials"
     ? slot.afterId
     : null;
 }

@@ -1528,9 +1528,35 @@ function SessionState({
         continue;
       }
       /*
-        世界观页与设置框里的守则这一单不跳：主界面上还没有一处画得出它们，跳过去就是把
-        作者带到一页什么都没有、还锁着的屏幕前。点卡那一头也还不给这几类入口
-        （`ChangeListPanel` 的 `onScreen`），所以这里不留空壳，等 L6 接上时连着测试一起补。
+        世界观页（L7）。落格的次序照前两页那一套。
+
+        **时刻那一格落的是提议说的那一刻，不是作者现在停的那一刻**（`LivePlace` 上那
+        一段，判定 Q5）：一张卡的描述改的是「t3 那一版」，跳过去还停在此刻，作者对着的
+        就是另一版的字，而屏幕上写着这是那条提议。`undefined` 是「这一条不指定时刻，
+        别动作者停的地方」，和 `null`（初始那一份）是两回事，所以用 `in` 判。
+
+        设置框里的守则（`page === "settings"`）还差一个「打开设置并落到某一栏」的会话
+        入口，下一步补；这里先照旧不跳。
+      */
+      if (place.page === "world") {
+        queue.flush();
+        setWorldPane(place.worldPane);
+        if (place.worldPane === "setting") {
+          setSettingView(place.settingView);
+          if (place.conceptId !== null) setConceptId(place.conceptId);
+          if (place.relationId !== null) setRelationId(place.relationId);
+          if ("worldTimeId" in place && place.worldTimeId !== undefined) {
+            setWorldTimeId(place.worldTimeId);
+          }
+        } else if (place.materialId !== null) {
+          setMaterialId(place.materialId);
+        }
+        setSurface("world");
+        continue;
+      }
+      /*
+        设置框里的守则这一单还不跳：会话上今天没有「打开设置并落到某一栏」这个入口
+        （设置框开没开是两处组件各自的局部状态）。点卡那一头也还不给它（`onScreen`）。
       */
       if (place.page !== "write") continue;
       /*

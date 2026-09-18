@@ -49,7 +49,7 @@ function session(): Session {
   return current;
 }
 
-function open(initialSurface: "write" | "plan" = "write") {
+function open(initialSurface: "write" | "plan" | "world" = "write") {
   current = null;
   render(
     <SessionProvider work={work} initialSurface={initialSurface}>
@@ -1255,5 +1255,181 @@ describe("时间轴 · 补两个闸", () => {
     fireEvent.click(screen.getByRole("button", { name: "确认创建" }));
     await settleWrites();
     expect(shape()).toEqual(before);
+  });
+});
+
+/* ==========================================================================
+ * L7：世界观页（资料卡 + 关系卡）
+ * ========================================================================== */
+
+describe("资料卡上的影子", () => {
+  const editItem = () =>
+    item({
+      id: "me1",
+      kind: "material.edit",
+      target: { id: "m1" },
+      payload: {
+        materialId: "m1",
+        before: { useWhen: "写值夜程序、报火旧例" },
+        after: { useWhen: "写值夜程序、报火旧例与失火追责" },
+      },
+      base: { exists: true, before: { useWhen: "写值夜程序、报火旧例" } },
+    });
+
+  const addItem = () =>
+    item({
+      id: "ma1",
+      kind: "material.add",
+      target: {},
+      payload: {
+        materialId: "m9",
+        title: "北衙内库出入册",
+        body: "谁在哪一天领了纸。",
+        useWhen: "追青绫纸来路时",
+        afterId: "m1",
+      },
+    });
+
+  /** 真实那几张资料卡，逐格。 */
+  const realMaterials = () =>
+    session()
+      .planWork.materials.map((one) => `${one.id}/${one.title}/${one.useWhen}/${one.body}`)
+      .sort();
+
+  it("落点把人带到世界观页的资料那一格", () => {
+    open("write");
+    pick(editItem());
+    expect(session().surface).toBe("world");
+    expect(session().worldPane).toBe("material");
+    expect(session().materialId).toBe("m1");
+  });
+
+  it("编辑：那一行上逐字 diff，真实那张卡一个字没改", () => {
+    open("world");
+    const before = realMaterials();
+    pick(editItem());
+    // 逐字 diff 把「写巡夜规矩时」和原来那一句拆成好几段，红绿都画在这一行上。
+    expect(screen.getAllByText(/失火追责/).length).toBeGreaterThan(0);
+    expect(realMaterials()).toEqual(before);
+  });
+
+  it("新增：落点后面一行绿影，真实的资料一张没多", () => {
+    open("world");
+    const before = realMaterials();
+    pick(addItem());
+    expect(document.querySelectorAll('[data-live-ghost="北衙内库出入册"]').length).toBeGreaterThan(
+      0,
+    );
+    expect(realMaterials()).toEqual(before);
+  });
+
+  it("画着影子的时候资料那三格写不出去", async () => {
+    open("world");
+    pick(editItem());
+    const before = realMaterials();
+    fireEvent.change(screen.getByLabelText("资料标题"), { target: { value: "改掉的标题" } });
+    fireEvent.change(screen.getByLabelText("资料正文"), { target: { value: "改掉的正文" } });
+    await settleWrites();
+    expect(realMaterials()).toEqual(before);
+  });
+
+  it("画着影子的时候「＋ 新建资料」点不出一张卡来", async () => {
+    open("world");
+    pick(editItem());
+    const before = realMaterials();
+    fireEvent.click(screen.getByRole("button", { name: /新建资料/ }));
+    await settleWrites();
+    expect(realMaterials()).toEqual(before);
+  });
+});
+
+describe("关系卡上的影子", () => {
+  const addItem = () =>
+    item({
+      id: "ra1",
+      kind: "relation.add",
+      target: { a_id: "k1", b_id: "k2" },
+      payload: { id: "rel9", type: "隶属", description: "受其旧例约束。", directed: true },
+    });
+
+  const removeItem = () =>
+    item({
+      id: "rr1",
+      kind: "relation.remove",
+      target: { id: "rel1" },
+      payload: {},
+      base: { exists: true, a_id: "k1", b_id: "k5", type: "怀疑" },
+    });
+
+  const realRelations = () =>
+    session()
+      .planWork.relations.map((one) => `${one.id}/${one.aId}/${one.bId}/${one.type}`)
+      .sort();
+
+  it("新建：绿影上写的是两端**现在**的名字，真实的关系一条没多", () => {
+    open("world");
+    const before = realRelations();
+    pick(addItem());
+    /*
+      判定层那两格给的是 id（`a_id: "k1"`）。照抄上去屏幕上会是一行「k1 隶属 k2」，
+      所以这一行的两端是去书里查的。
+    */
+    expect(
+      document.querySelectorAll('[data-live-ghost="沈砚 —隶属→ 巡夜司"]').length,
+    ).toBeGreaterThan(0);
+    expect(realRelations()).toEqual(before);
+  });
+
+  it("删除：落点是关系那一栏，红影画在那张卡的抬头上，真实的关系一条没少", () => {
+    open("world");
+    const before = realRelations();
+    pick(removeItem());
+    // `relation.remove` 的落点是这一条关系自己那一栏（`settingView: "relation"`）。
+    expect(session().settingView).toBe("relation");
+    expect(session().relationId).toBe("rel1");
+    expect(screen.getAllByText("要删掉").length).toBeGreaterThan(0);
+    expect(realRelations()).toEqual(before);
+  });
+
+  it("删除：翻到两端任一张概念卡，关系那一段上也是同一份红影", () => {
+    open("world");
+    pick(removeItem());
+    // 一条关系不归任何一端所有，两端的卡上都要看得见（`RelationSection` 抬头）。
+    for (const cardId of ["k1", "k5"]) {
+      act(() => {
+        session().setSettingView("concept");
+        session().setConceptId(cardId);
+      });
+      expect(screen.getAllByText("要删掉").length).toBeGreaterThan(0);
+    }
+  });
+
+  it("画着影子的时候「＋ 新建关系」开不出选择器来", async () => {
+    open("world");
+    // 那颗按钮长在概念卡的关系那一段上，所以用落在概念卡的那一条（新建关系落 a 端）。
+    pick(addItem());
+    const before = realRelations();
+    fireEvent.click(screen.getByRole("button", { name: /新建关系/ }));
+    await settleWrites();
+    // 闸在开框之前：框都不该出来，更不该多出一条关系。
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(realRelations()).toEqual(before);
+  });
+
+  it("画着影子的时候「删除条目」点了连确认框都不弹", async () => {
+    /*
+      判据是**确认框弹没弹**：这一刀先摆确认框，jsdom 里 `confirm` 默认回 `undefined`，
+      不桩的话锁着和没锁着屏幕上一模一样（上一单在「删故事线」「全部删除」上各栽过
+      一次）。桩成 `true` 之后两件一起断。
+    */
+    open("world");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    pick(removeItem());
+    const before = realRelations();
+    fireEvent.click(screen.getByRole("button", { name: "删除条目" }));
+    await settleWrites();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(realRelations()).toEqual(before);
+    confirm.mockRestore();
   });
 });

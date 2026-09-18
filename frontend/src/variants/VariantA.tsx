@@ -2150,6 +2150,19 @@ function RelationCard({
   relation: Relation;
 }) {
   const session = useSession();
+  /**
+   * 这一条关系上的记号（L7）。**落点跳过来的就是这一栏**（`relation.remove` 的
+   * `place` 是 `settingView: "relation"`），所以红影得画在这里——只画在概念卡那一段上，
+   * 作者一跳过来看到的是一张没有任何记号的卡。
+   */
+  const mark = liveShadowOf(
+    session.liveTarget,
+    { in: "relations", cardId: relation.aId },
+    (id) => currentWork.concepts.find((one) => one.id === id)?.title,
+  ).rows[relation.id];
+  const markLabel = liveMarkLabel(mark);
+  /** 画着影子的时候这一栏写不出去。判据同别处——`session.liveLocked`。 */
+  const locked = session.liveLocked;
 
   return (
     <TensedEditor
@@ -2161,25 +2174,28 @@ function RelationCard({
       nowId={session.nowTimeId}
       onView={(id) => session.setWorldTimeId(id)}
       heading={
-          <div className="flex items-start gap-4">
+          <div className={`flex items-start gap-4 rounded-xl ${liveMarkClass(mark)}`}>
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-2">
                 <input
                   aria-label="关系类型"
+                  readOnly={locked}
                   value={relation.type}
-                  onChange={(event) =>
-                    session.updateRelation(relation.id, { type: event.target.value })
-                  }
+                  onChange={(event) => {
+                    if (locked) return;
+                    session.updateRelation(relation.id, { type: event.target.value });
+                  }}
                   className="w-28 rounded-full bg-[#f4b942]/20 px-3 py-1 text-center text-[12px] font-medium text-[#9a5a00] outline-none focus:bg-[#f4b942]/30"
                 />
                 <button
                   type="button"
                   aria-label="关系方向"
-                  onClick={() =>
+                  onClick={() => {
+                    if (locked) return;
                     session.updateRelation(relation.id, {
                       directed: !relation.directed,
-                    })
-                  }
+                    });
+                  }}
                   className="rounded-full border border-[#ded4c9] bg-white px-3 py-1 text-[12px] text-[#756b62] transition hover:border-[#c69745]"
                 >
                   {relation.directed ? "有向" : "无向"}
@@ -2196,6 +2212,11 @@ function RelationCard({
                 >
                   {conceptTitle(currentWork, relation.aId)}
                 </button>
+                {markLabel !== undefined && (
+                  <span className="rounded bg-white/70 px-1.5 text-[12px] font-normal text-[#7c6f63]">
+                    {markLabel}
+                  </span>
+                )}
                 <span className="text-[22px] text-[#a79b8d]">
                   {relation.directed ? "→" : "—"}
                 </span>
@@ -2308,7 +2329,12 @@ function WriteErrorNotice() {
  */
 function MaterialCard({ material }: { material: Material }) {
   const session = useSession();
-  const commit = () => session.flushMaterialWrites();
+  /** 画着影子的时候这三格也写不出去（L7）。判据同 `WorldWorkbench` 的 `worldLocked`。 */
+  const locked = session.liveLocked;
+  const commit = () => {
+    if (locked) return;
+    session.flushMaterialWrites();
+  };
 
   return (
     <>
@@ -2317,10 +2343,12 @@ function MaterialCard({ material }: { material: Material }) {
           <Tag tone="accent">参考资料</Tag>
           <input
             aria-label="资料标题"
+            readOnly={locked}
             value={material.title}
-            onChange={(event) =>
-              session.updateMaterial(material.id, { title: event.target.value })
-            }
+            onChange={(event) => {
+              if (locked) return;
+              session.updateMaterial(material.id, { title: event.target.value });
+            }}
             onBlur={commit}
             className="mt-3 w-full rounded-lg bg-transparent font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:bg-white/70"
           />
@@ -2335,10 +2363,12 @@ function MaterialCard({ material }: { material: Material }) {
         </label>
         <input
           id={`material-use-when-${material.id}`}
+          readOnly={locked}
           value={material.useWhen}
-          onChange={(event) =>
-            session.updateMaterial(material.id, { useWhen: event.target.value })
-          }
+          onChange={(event) => {
+            if (locked) return;
+            session.updateMaterial(material.id, { useWhen: event.target.value });
+          }}
           onBlur={commit}
           placeholder="写清楚什么时候该翻出这份材料。"
           className="mt-1 w-full rounded-md bg-transparent text-[14px] text-[#675b50] outline-none focus:bg-white/70"
@@ -2346,10 +2376,12 @@ function MaterialCard({ material }: { material: Material }) {
       </div>
       <textarea
         aria-label="资料正文"
+        readOnly={locked}
         value={material.body}
-        onChange={(event) =>
-          session.updateMaterial(material.id, { body: event.target.value })
-        }
+        onChange={(event) => {
+          if (locked) return;
+          session.updateMaterial(material.id, { body: event.target.value });
+        }}
         onBlur={commit}
         className="mt-6 h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]"
       />
@@ -2378,7 +2410,20 @@ function WorldWorkbench() {
    * to 新建设定 the pair reads as 加 and 减 on the same list, so this has to
    * resolve the subject the same way the pane below does.
    */
+  /**
+   * 画着影子的时候这一页一个字都写不出去（L7）。判据同创作页那棵树、计划页、时间轴
+   * ——`session.liveLocked`，全仓一个。闸放在每一个写入口的处理器里。
+   */
+  const worldLocked = session.liveLocked;
+  /** 这一条现在叫什么：概念卡、资料卡合起来查。绿影上的名字照书里这一份走。 */
+  const worldNameOf = (id: string): string | undefined =>
+    currentWork.concepts.find((one) => one.id === id)?.title ??
+    currentWork.materials.find((one) => one.id === id)?.title;
+  /** 资料卡那一列上的影子（全书一组）。 */
+  const materialShadow = liveShadowOf(session.liveTarget, { in: "materials" }, worldNameOf);
+
   const removeOpenCard = () => {
+    if (worldLocked) return;
     if (session.settingView === "relation" && relation) {
       if (window.confirm(`删除「${relationLabel(currentWork, relation)}」？`))
         session.deleteRelation(relation.id);
@@ -2389,6 +2434,7 @@ function WorldWorkbench() {
   };
 
   const removeOpenMaterial = () => {
+    if (worldLocked) return;
     if (material === undefined) return;
     if (window.confirm(`删除资料「${material.title}」？`))
       session.deleteMaterial(material.id);
@@ -2417,6 +2463,7 @@ function WorldWorkbench() {
               label="＋ 新建设定"
               tone="primary"
               onClick={() => {
+                if (worldLocked) return;
                 session.setWorldPane("setting");
                 session.setConceptId(session.insertConcept());
               }}
@@ -2432,7 +2479,10 @@ function WorldWorkbench() {
             <SidebarRowButton
               label="＋ 新建资料"
               tone="primary"
-              onClick={() => session.setMaterialId(session.insertMaterial())}
+              onClick={() => {
+                if (worldLocked) return;
+                session.setMaterialId(session.insertMaterial());
+              }}
             />
             {material !== undefined && (
               <SidebarRowButton
@@ -2478,7 +2528,7 @@ function WorldWorkbench() {
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
             〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
-        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-end"><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : materialMatches.map((item) => <button type="button" key={item.id} onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]">{item.title}</span><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>)}</div></aside><section className="bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
+        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-end"><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark); return <Fragment key={item.id}><button type="button" onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside><section className="bg-[#fffdf9] px-12 py-9"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
       </div>
       <UnifiedSidebar
         header={
