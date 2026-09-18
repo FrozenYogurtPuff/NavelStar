@@ -147,6 +147,8 @@ export type CollabThreadProps = {
   }) => void;
   /** 本轮要送出的清单原文（`renderContextList()` 的结果）。 */
   contextText: string;
+  /** 本轮送不送「前情提要」：清单里那一格勾着没有（T9-b）。 */
+  includeRecap: boolean;
   /** 已经确认还活着的时间点 id；「初始」是 `null`。 */
   nowTimeId: string | null;
   /**
@@ -392,6 +394,7 @@ export function CollabThread(props: CollabThreadProps) {
 function PinnedThread({
   focus,
   contextText,
+  includeRecap,
   nowTimeId,
   lookupChapterName,
   lookupTimePointTitle,
@@ -474,6 +477,7 @@ function PinnedThread({
     focus,
     nowTimeId,
     contextText,
+    includeRecap,
     derivedFromItemId: null,
     chosenDirectionId: null,
   });
@@ -481,6 +485,7 @@ function PinnedThread({
   params.current.focus = focus;
   params.current.nowTimeId = nowTimeId;
   params.current.contextText = contextText;
+  params.current.includeRecap = includeRecap;
   /*
     **`derivedFromItemId` 故意不在这里赋值。** 上面四格每次渲染都从当下的 props 抄一遍；
     这一格没有对应的 prop，它是「按下发送的那一下才知道」的东西，写在 `deliver()` 里

@@ -172,6 +172,7 @@ function renderBoth() {
       <CollabThread
         focus={FOCUS}
         threadId={threadIdForFocus(FOCUS)}
+        includeRecap
         contextText={"【正在参考】\n- 设定卡 · 沈砚"}
         nowTimeId={null}
         lookupChapterName={() => null}

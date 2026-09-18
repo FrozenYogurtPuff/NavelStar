@@ -61,7 +61,7 @@ function blockOf(sent: string, heading: string): string {
 
 /** 写作简报那四块的 id（`writingBrief.ts` 造的那几段）。 */
 /** 写作简报那几块。~~四块~~ **三块**：文风样例 2026-09-19 作者整块取消了。 */
-const BRIEF_SECTION_IDS: readonly string[] = ["passage", "beats", "cast"];
+const BRIEF_SECTION_IDS: readonly string[] = ["passage", "beats", "cast", "recap"];
 
 describe("buildContextList · 六个区", () => {
   it("gives the six sections in the order they are sent", () => {

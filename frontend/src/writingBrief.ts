@@ -63,14 +63,16 @@ export const BRIEF_ORDER: { id: BriefSectionId; after: string }[] = [
   { id: "passage", after: "selection" },
   { id: "beats", after: "plan" },
   { id: "cast", after: "setting" },
+  { id: "recap", after: "beats" },
 ];
 
-export type BriefSectionId = "passage" | "beats" | "cast";
+export type BriefSectionId = "passage" | "beats" | "cast" | "recap";
 
 const TITLES: Record<BriefSectionId, string> = {
   passage: "光标前后原文",
   beats: "节拍进度",
   cast: "此刻在场与称谓",
+  recap: "前情提要",
 };
 
 /** 每一块默认勾不勾。 */
@@ -79,6 +81,8 @@ const DEFAULT_ON: Record<BriefSectionId, boolean> = {
   beats: true,
   cast: true,
   // 两整段正文，是四块里唯一按「段」计费的一块。见文件头那张表。
+  // 默认勾上，同 T5 前三块（T9-b）。
+  recap: true,
 };
 
 /**
@@ -100,6 +104,7 @@ export function buildWritingBrief(
     passageSection(chapter, caret, budget),
     beatsSection(chapter),
     castSection(work, nowId),
+    recapSection(),
   ];
 }
 
@@ -233,6 +238,50 @@ function beatsSection(chapter: Chapter | undefined): ContextSection {
         text: title,
       });
     }),
+  };
+}
+
+/**
+ * ④前情提要——前面几章的摘要（T9-b，设计见
+ * `.trellis/tasks/09-18-ai-tools-rework/design-t9-chapter-summaries.md` §9）。
+ *
+ * AI 续写第 12 章时要知道前面 11 章发生了什么。摘要由后端「用到才生成、按章版本判过期」，
+ * 这一格只管一件事：**让作者决定这一轮送不送**。
+ *
+ * ## 为什么它永远没有内容可画
+ *
+ * 每章摘要**按合同不下发给前端**（后端那条 `test_author_visible_work_does_not_expose_
+ * model_only_chapter_summary` 守着 `/work` 不带它），而且是用到才生成——生成要模型，那只在
+ * 后端有。所以前端手上既没有摘要、也没有它们的长度：**不画内容，也不报带了几章**（带几章
+ * 是后端按字数预算当场定的）。这是设计，不是缺口。
+ *
+ * ## 为什么是一条条目，不是零条目
+ *
+ * 面板的勾选**按条目走**（`entryOf` 那一句 `included: parts.included ?? DEFAULT_ON[id]`），
+ * 没有块级开关。零条目就是作者关不掉它。所以出一条，标题写清这是什么，勾掉这一条就是不送。
+ *
+ * ## 它怎么送出去
+ *
+ * **不进 `contextText`**（`renderContextList` 把这一段整个跳过，那边有一段注释说了为什么），
+ * 走的是 `forwardedProps.includeRecap` 那个布尔——勾着 `true`、勾掉 `false`。名字是 CONTROL
+ * 定死的，两边照这个写。
+ */
+function recapSection(): ContextSection {
+  return {
+    id: "recap",
+    title: TITLES.recap,
+    hint: "1 项",
+    more: 0,
+    entries: [
+      entryOf("recap", "all", {
+        title: "前情提要 · 前面几章的摘要",
+        sendTitle: "前情提要 · 前面几章的摘要",
+        badge: "由 AI 那一侧按预算带",
+        reason: "接着往下写要知道前面发生过什么",
+        // 空的：内容不在前端手上，见这个函数抬头。
+        text: "",
+      }),
+    ],
   };
 }
 

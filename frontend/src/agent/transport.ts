@@ -37,6 +37,17 @@ export type RunParams = {
   /** 作者确认后的清单原文，`renderContextList()` 的结果。 */
   contextText: string;
   /**
+   * 这一轮送不送「前情提要」（T9-b）。清单里那一格勾着就 `true`，勾掉就 `false`。
+   *
+   * **和 `contextText` 是两条路，不是一条。** 前情提要那一块的正文由后端拼——每章摘要
+   * 按合同不下发给前端，而且用到才生成（设计 §9），所以前端送的只有这个布尔，后端收到
+   * `true` 才按预算把那一块拼进开场。
+   *
+   * 名字是 CONTROL 定死的 `includeRecap`，两边照这个写。**永远带着这一格**（不是「没有
+   * 就不带」那一类）：`false` 在这里是一个有意义的值——作者明确说了这一轮别带。
+   */
+  includeRecap: boolean;
+  /**
    * 这一轮是「在此基础上继续修改」哪一条提议（L7）。`null` = 普通的一轮。
    *
    * **和上面四格不是同一种活法。** 那四格每次渲染都从 props 抄一遍当下的值；这一格
@@ -80,7 +91,7 @@ export class NavelStarAgent extends HttpAgent {
   }
 
   protected override requestInit(input: RunAgentInput): RequestInit {
-    const { threadId, focus, nowTimeId, contextText, derivedFromItemId, chosenDirectionId } =
+    const { threadId, focus, nowTimeId, contextText, includeRecap, derivedFromItemId, chosenDirectionId } =
       this.params;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
@@ -109,6 +120,8 @@ export class NavelStarAgent extends HttpAgent {
         forwardedProps: {
           ...input.forwardedProps,
           contextText,
+          // 布尔，永远带着：`false` 是作者的取舍，不是「没设置」。
+          includeRecap,
           ...(derivedFromItemId === null ? {} : { derivedFromItemId }),
           // 同上：没有就整格不带。后端那一侧同样按「键在不在」判。
           ...(chosenDirectionId === null ? {} : { chosenDirectionId }),

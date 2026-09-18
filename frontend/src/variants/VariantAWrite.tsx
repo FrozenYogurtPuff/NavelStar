@@ -2148,6 +2148,19 @@ function CollabTab({
         onQuoteReveal={() => session.requestSelection("reveal")}
         focus={focus}
         contextText={renderContextList(list)}
+        /*
+          前情提要那一格勾着没有（T9-b）。**它不进 `contextText`**——那一块的正文由后端按
+          预算拼（每章摘要不下发给前端，设计 §9），前端送的只有这个布尔。
+
+          现算、不缓存：和 `contextText` 一样每次渲染都从当下这份清单读，作者刚勾掉的那一下
+          就跟着变。清单里没有这一格时（造不出来的极端情形）按 `false` 走——宁可不带，
+          也不替作者做主。
+        */
+        includeRecap={
+          list.sections
+            .find((section) => section.id === "recap")
+            ?.entries.some((entry) => entry.included && entry.available) ?? false
+        }
         nowTimeId={nowTimeId}
         lookupChapterName={lookupChapterName}
         lookupTimePointTitle={lookupTimePointTitle}

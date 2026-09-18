@@ -123,6 +123,7 @@ describe("断网启动：除本机后端外零外发请求", () => {
       <CollabThread
         focus={{ kind: "chapter", id: "c1" }}
         threadId="chapter:c1"
+        includeRecap
         contextText="【正在参考】"
         nowTimeId={null}
         lookupChapterName={() => null}

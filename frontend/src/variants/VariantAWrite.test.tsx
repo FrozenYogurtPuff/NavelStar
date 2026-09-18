@@ -1358,6 +1358,21 @@ async function sentContextText(calls: ChangeCall[]): Promise<string> {
 }
 
 /**
+ * 这一轮请求体里的 `forwardedProps.includeRecap`（T9-b）。
+ *
+ * 和 `sentContextText` 读的是**同一次请求**，只是取另一格：前情提要那一块的正文不进
+ * `contextText`（由后端拼），作者的取舍全靠这个布尔。
+ */
+async function sentIncludeRecap(calls: ChangeCall[]): Promise<unknown> {
+  await sentContextText(calls);
+  const chat = calls.filter((call) => call.url.includes("/agent/chat") && call.body !== null);
+  const last = chat.at(-1);
+  if (last === undefined) throw new Error("一次带请求体的 /agent/chat 都没发出去");
+  return (last.body as { forwardedProps?: { includeRecap?: unknown } }).forwardedProps
+    ?.includeRecap;
+}
+
+/**
  * 上面那条要的两样：一份接管了 fetch 的桩（`test-setup.ts` 的默认桩一遇到 GET 就
  * 抛，而协作那一格开口就是 GET），外加它记下来的调用表。清单本身留空——这几条问的
  * 是上下文清单，不是变更清单。
@@ -1523,6 +1538,8 @@ describe("上下文清单 · 十区", () => {
       "当前选区",
       "计划",
       "节拍进度",
+      // 前情提要排在「关联正文」前面：都在说前面发生过什么，摘要粗、正文细（T9-b）。
+      "前情提要",
       "关联正文",
       "关联设定与关系",
       "此刻在场与称谓",
@@ -1657,6 +1674,64 @@ describe("上下文清单 · 写作简报那四块", () => {
     fireEvent.click(box);
 
     expect(Number(hintOf("此刻在场与称谓").replace(" 人", ""))).toBe(before - 1);
+  });
+
+  it("「前情提要」在清单上、**默认勾着**，排在「关联正文」前面", () => {
+    /*
+      变异点：把 `DEFAULT_ON.recap` 改成 `false`——这一条红。
+
+      位置也一起钉：它和「关联正文」都在说「前面发生过什么」，摘要是粗的、正文是细的，
+      先粗后细。不钉的话这一格会随手飘到别处去。
+    */
+    openWrite();
+    openNextRound();
+    goToChapter("青绫纸");
+
+    const box = within(section("前情提要")).getAllByRole("checkbox")[0] as HTMLInputElement;
+    expect(box.checked).toBe(true);
+
+    const titles = screen
+      .getAllByRole("region")
+      .map((node) => node.getAttribute("aria-label"));
+    expect(titles.indexOf("前情提要")).toBe(titles.indexOf("关联正文") - 1);
+  });
+
+  it("「前情提要」这一格**不画内容、不报几章** —— 内容不在前端手上", () => {
+    /*
+      每章摘要按合同不下发给前端（设计 §9），而且用到才生成。所以这一格只有一行标题，
+      屏幕上不该出现任何一章的摘要正文，也不该出现「带了 N 章」这种前端算不出来的数。
+    */
+    openWrite();
+    openNextRound();
+    goToChapter("青绫纸");
+
+    const block = section("前情提要");
+    expect(within(block).getByText(/前情提要 · 前面几章的摘要/)).toBeInTheDocument();
+    expect(block.textContent ?? "").not.toMatch(/带了 \d+ 章|前 \d+ 章/);
+  });
+
+  it("勾着就送 `includeRecap: true`，勾掉就送 `false`", async () => {
+    /*
+      变异点：勾掉了还送 `true`（比如写死成常量）——这一条红。
+
+      断的是**请求体里那一格**，不是屏幕上那颗勾：作者的取舍要真的到得了后端，而这一块的
+      正文不走 `contextText`，这个布尔是它唯一的通道。
+    */
+    const calls = openWriteWithAgent();
+    openNextRound();
+    goToChapter("青绫纸");
+    expect(await sentIncludeRecap(calls)).toBe(true);
+
+    fireEvent.click(within(section("前情提要")).getAllByRole("checkbox")[0]);
+    expect(await sentIncludeRecap(calls)).toBe(false);
+  });
+
+  it("「前情提要」不进 `contextText` —— 那一块的正文由后端拼", async () => {
+    // 它在面板上有一格，但送出去的那一段里不该有它的抬头：两条路，别混成一条。
+    const calls = openWriteWithAgent();
+    openNextRound();
+    goToChapter("青绫纸");
+    expect(await sentContextText(calls)).not.toContain("【前情提要】");
   });
 
   it("「光标前后原文」**面板上找不到它**（作者 2026-09-19 撤掉了这一块）", () => {
@@ -1893,6 +1968,8 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
       // 「光标前后原文」2026-09-19 从面板上撤了（照旧送出去），所以这里没有它那一行。
       计划: 2,
       节拍进度: 0,
+      // 前情提要这一格也**故意没有按钮**：带哪几章由后端按预算定，没有「从别处挑一条加进来」。
+      前情提要: 0,
       关联正文: 1,
       关联设定与关系: 1,
       此刻在场与称谓: 0,

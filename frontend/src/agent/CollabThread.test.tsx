@@ -284,6 +284,7 @@ function renderThread(
         focus={FOCUS}
         threadId={threadIdForFocus(FOCUS)}
         contextText={"【正在参考】\n- 设定卡 · 沈砚"}
+        includeRecap
         nowTimeId="t3"
         lookupChapterName={lookupChapterName}
         lookupTimePointTitle={lookupTimePointTitle}
@@ -789,6 +790,7 @@ describe("别处拟好的那句话进这条脉络", () => {
             focus={FOCUS}
             threadId={threadIdForFocus(FOCUS)}
                 contextText={"【正在参考】\n- 设定卡 · 沈砚"}
+        includeRecap
             nowTimeId="t3"
             lookupChapterName={lookupChapterName}
             lookupTimePointTitle={lookupTimePointTitle}
@@ -1543,6 +1545,7 @@ describe("快速跳转导航条接进来", () => {
         focus={FOCUS}
         threadId={threadIdForFocus(FOCUS)}
         contextText={"【正在参考】\n- 设定卡 · 沈砚"}
+        includeRecap
         nowTimeId="t3"
         lookupChapterName={lookupChapterName}
         lookupTimePointTitle={lookupTimePointTitle}
