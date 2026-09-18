@@ -2027,3 +2027,202 @@ describe("世界观页 · 「更新当前版本」那一颗", () => {
     ).toBe(before);
   });
 });
+
+/* ==========================================================================
+ * L8b：账上「没造判据」那几处
+ * ========================================================================== */
+
+describe("故事计划页 · 补上没造判据的那几处", () => {
+  const removeItem = () =>
+    item({
+      id: "l8b3",
+      kind: "plan.node.remove",
+      target: { id: "n3" },
+      payload: {},
+      base: { exists: true, id: "n3", title: "青绫私信", descendants: 1, text_ref_count: 0 },
+    });
+
+  /** 节点逐格，**带上 `timePointId` 与对应正文的条数**：这几处改的正是它们。 */
+  const nodesNow = () =>
+    session()
+      .planWork.nodes.map(
+        (one) =>
+          `${one.id}/${one.parentId ?? "-"}/${one.title}/${one.timePointId ?? "-"}/${one.textRefs.length}`,
+      )
+      .sort();
+
+  it("下钻 / 建子节点：点了不多一个节点出来", async () => {
+    open("plan");
+    pick(removeItem());
+    const before = nodesNow();
+    /*
+      这一颗在没有子节点时是「为〈X〉添加子节点」——按下去 `ensureChildAndDrill` 会**建
+      一个**。有子节点时它只是往下走一层（不写），所以要挑一个没有子节点的：`n6`。
+    */
+    fireEvent.click(screen.getByRole("button", { name: "为当众揭穿添加子节点" }));
+    await settleWrites();
+    expect(nodesNow()).toEqual(before);
+  });
+
+  it("对应时间：点了连选择器都开不出来", () => {
+    // 闸在开框之前，判据是「框出没出来」。
+    open("plan");
+    pick(removeItem());
+    fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("对应正文：那一处删不掉", async () => {
+    /*
+      **只断「删不掉」。** 同一段里还有一颗「添加对应正文」，它藏在引用编辑器里——
+      要点到得先开那个编辑器、再从章节选择器里挑一个起点。这一条没走那条链，所以
+      它那道闸在账上标的是「未覆盖」，不在这条测试的名字里冒认。
+    */
+    open("plan");
+    // `n1` 身上有一处对应正文（夹具 `ref-n1-1`）。
+    act(() => session().setNodeId("n1"));
+    pick(removeItem());
+    const before = nodesNow();
+    fireEvent.click(screen.getByLabelText("删除第 1 处对应正文"));
+    await settleWrites();
+    expect(nodesNow()).toEqual(before);
+  });
+});
+
+describe("创作页 · 空包上那一颗「建第一章」", () => {
+  /**
+   * 一章都没有的包上，树里只剩这一颗按钮——**作者第一次打开软件时唯一的入口**。
+   *
+   * 用的是一条落在**设置框**里的提议（写作守则）：它不换 `surface`（设置框不算一个
+   * 页面），人还停在创作页上，那一颗才在屏幕上。换成别的族会把人带走。
+   */
+  it("画着影子的时候按下去，一章都建不出来", async () => {
+    current = null;
+    render(
+      <SessionProvider work={{ ...work, chapters: [], volumes: [] }} initialSurface="write">
+        <Probe />
+        <VariantA />
+      </SessionProvider>,
+    );
+    await settleWrites();
+    expect(session().planWork.chapters).toHaveLength(0);
+
+    pick(
+      item({
+        id: "l8b4",
+        kind: "writing.rule.add",
+        target: {},
+        payload: { ruleId: "r-l8b", text: "别用比喻堆砌" },
+      }),
+    );
+    expect(session().surface).toBe("write");
+
+    fireEvent.click(screen.getByRole("button", { name: "建第一章" }));
+    await settleWrites();
+    expect(session().planWork.chapters).toHaveLength(0);
+  });
+});
+
+/* ==========================================================================
+ * L8b：拖放那几处
+ * ========================================================================== */
+
+/**
+ * jsdom 没有真的拖放，但**这两处要的只是 `drop` 那一下**：计划页的放下点从
+ * `dataTransfer.getData("text/plain")` 里取被拖的那个 id，时间轴的三个放下点共用一个
+ * `applyDrop`，被拖的是谁记在 `dragging` 那份 state 上（`dragStart` 设的）。
+ * 两样都造得出来：一个假的 `dataTransfer`，加一次 `dragStart`。
+ */
+describe("拖放那几处", () => {
+  const renameItem = () =>
+    item({
+      id: "l8b5",
+      kind: "chapter.rename",
+      target: { chapterId: "c1" },
+      payload: { chapterId: "c1", title: "夜巡" },
+      base: { title: "入司" },
+    });
+
+  const planRemove = () =>
+    item({
+      id: "l8b6",
+      kind: "plan.node.remove",
+      target: { id: "n3" },
+      payload: {},
+      base: { exists: true, id: "n3", title: "青绫私信", descendants: 1, text_ref_count: 0 },
+    });
+
+  const timeRemove = () =>
+    item({
+      id: "l8b7",
+      kind: "time.point.remove",
+      target: { id: "t2" },
+      payload: {},
+      base: { exists: true, title: "名册被点" },
+    });
+
+  /** 被拖的是谁，从这里取（计划页那几个放下点读的就是它）。 */
+  const carrying = (nodeId: string) => ({
+    dataTransfer: { getData: () => nodeId, dropEffect: "move", effectAllowed: "move" },
+  });
+
+  it("计划页的放下点：放下去顺序一格没动", async () => {
+    open("plan");
+    pick(planRemove());
+    const before = session()
+      .planWork.nodes.map((one) => `${one.id}/${one.parentId ?? "-"}/${one.position}`)
+      .sort();
+
+    // 放下点那一格是按钮外面那个 div（`InsertSlot`），`onDrop` 挂在它身上。
+    const slot = screen.getAllByLabelText(/在第 \d+ 个位置插入节点/)[0].parentElement;
+    if (slot === null) throw new Error("夹具坏了：放下点那一格不在屏幕上");
+    fireEvent.drop(slot, carrying("n6"));
+    await settleWrites();
+
+    expect(
+      session()
+        .planWork.nodes.map((one) => `${one.id}/${one.parentId ?? "-"}/${one.position}`)
+        .sort(),
+    ).toEqual(before);
+  });
+
+  it("时间轴的行：放下去那棵树一格没动", async () => {
+    open("plan");
+    act(() => session().setPlanPane("timeline"));
+    const shapeOf = () =>
+      session()
+        .planWork.timeNodes.map((one) => `${one.id}/${one.parentId ?? "-"}/${one.position}`)
+        .sort();
+
+    // 先起拖（`dragging` 记在 state 上），**在 live 亮起来之前**——闸守的是放下那一刻。
+    const row = document.querySelector('[data-row-id="t2"]');
+    if (row === null) throw new Error("夹具坏了：时间轴上没有 t2 那一行");
+    /*
+      `dragStart` 那一头会写 `effectAllowed`、`setData`，还会调 `setDragImage`
+      （`pinGhostToRow`）。少喂一样它就在那儿抛出去，`setDragging` 压根不会跑——
+      于是 `applyDrop` 开头 `if (!id) return` 提前掉头，拆掉闸也绿（试过）。
+    */
+    fireEvent.dragStart(within(row as HTMLElement).getByRole("button"), {
+      dataTransfer: {
+        effectAllowed: "move",
+        setData: () => {},
+        setDragImage: () => {},
+      },
+    });
+
+    pick(timeRemove());
+    const before = shapeOf();
+    /*
+      落点要挑一个**真的会挪**的。两个坑都踩过：
+      - 放回自己身上 → `forbidden` 收的是被拖那一条的整棵子树（含它自己），直接掉头；
+      - 放到同一层的前一行上 → jsdom 里没有 `DragEvent`，`clientY` 丢了，`rowHalf`
+        一律判成「放在这一行后面」，而 `t2` 本来就排在 `t1` 后面——**挪完位置没变**。
+      两种都是「拆掉闸也绿」。`t3` 在另一个文件夹（`sf3`）里，挪过去父级和序号都变。
+    */
+    const onto = document.querySelector('[data-row-id="t3"]');
+    if (onto === null) throw new Error("夹具坏了：时间轴上没有 t3 那一行");
+    fireEvent.drop(onto, carrying("t2"));
+    await settleWrites();
+    expect(shapeOf()).toEqual(before);
+  });
+});
