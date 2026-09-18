@@ -103,3 +103,13 @@ CONTROL 先出一版设计（新写法的参数、旧写法怎么过渡、判定
 | R3 | 章 6→2、节拍 6→2、读取四合一 `read_card`、搜索 3→2 | −12 |
 
 **每一批都要**：`kind` 一个不改（写死断言）；旧工具名**直接消失**（不留兼容别名——模型看的是当前工具表，留别名只会让它继续用旧的）；提示词里提到旧名字的地方跟着改。
+
+**两条落在 T7 之前、会影响两边的形状决定**（CONTROL 2026-09-18 定）：
+
+1. **正文那一条只改工具参数，`target` 存的字段名一个不改。** T4 刚在两侧各写了一遍
+   `after_paragraph` / `replace_from`,`replace_to` / `delete_from`,`delete_to` / `head`
+   （`backend/agent_tools.py:1333` 起、`frontend/src/changeList.ts:712` 起），两边已经对齐。
+   R2 只给模型那一侧加 `action` 并把 `replace_*`/`delete_*` 收成 `from_paragraph`/`to_paragraph`，
+   **落库的 `target` 照旧**——这样前端一个字都不用动，也不必为一次改名把刚验过的两侧再验一遍。
+2. **每一批的收尾行必须逐个列出「消失的工具名」与「新增的工具名」。** fe 接力时照这两格补
+   `toolNames` / `toolSummary`，不靠读 diff 猜；这是 `offer_directions` 让 main 红三个提交的那道口子。
