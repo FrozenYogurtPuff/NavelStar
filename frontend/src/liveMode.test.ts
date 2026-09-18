@@ -10,6 +10,7 @@ import {
   liveShowing,
   liveUnlocatableCount,
   liveUnseenCount,
+  liveVersions,
   type LiveEffect,
   type LiveEvent,
   type LiveState,
@@ -60,7 +61,17 @@ function wakes(effects: LiveEffect<Spot>[]): number[] {
 }
 
 function proposed(itemId: string, now: number, where = itemId): LiveEvent<Spot> {
-  return { kind: "proposed", itemId, target: { where }, now };
+  return { kind: "proposed", itemId, target: { where }, derivedFrom: null, now };
+}
+
+/** 「在此基础上继续修改」`from` 那一条改出来的新一版（L7）。 */
+function derived(
+  itemId: string,
+  from: string,
+  now: number,
+  where = itemId,
+): LiveEvent<Spot> {
+  return { kind: "proposed", itemId, target: { where }, derivedFrom: from, now };
 }
 
 describe("live mode · 一条到了就亮", () => {
@@ -521,7 +532,7 @@ describe("live mode · 普通模式", () => {
 describe("live mode · 定位不住的那些", () => {
   it("不进亮的那一队，不画假 diff，单独数出来", () => {
     const { state, effects } = drive([
-      { kind: "proposed", itemId: "a", target: null, now: t0 },
+      { kind: "proposed", itemId: "a", target: null, derivedFrom: null, now: t0 },
       { kind: "tick", now: t0 + 20_000 },
     ]);
 
@@ -535,8 +546,8 @@ describe("live mode · 定位不住的那些", () => {
 
   it("同一条重复报定位不住，只算一处", () => {
     const { state } = drive([
-      { kind: "proposed", itemId: "a", target: null, now: t0 },
-      { kind: "proposed", itemId: "a", target: null, now: t0 + 100 },
+      { kind: "proposed", itemId: "a", target: null, derivedFrom: null, now: t0 },
+      { kind: "proposed", itemId: "a", target: null, derivedFrom: null, now: t0 + 100 },
     ]);
 
     expect(liveUnlocatableCount(state)).toBe(1);
@@ -544,7 +555,7 @@ describe("live mode · 定位不住的那些", () => {
 
   it("后来定得住了就照常排队亮起来，不再算在「侧栏里看」那一格", () => {
     const { state, effects } = drive([
-      { kind: "proposed", itemId: "a", target: null, now: t0 },
+      { kind: "proposed", itemId: "a", target: null, derivedFrom: null, now: t0 },
       proposed("a", t0 + 100),
     ]);
 
@@ -561,6 +572,167 @@ describe("live mode · 定位不住的那些", () => {
     expect(effects).toEqual([]);
     expect(liveUnlocatableCount(state)).toBe(1);
     expect(liveKind(state)).toBe("ordinary");
+  });
+});
+
+/**
+ * 「在此基础上继续修改」改出来的那一版（L7，作者 2026-09-17）。
+ *
+ * 规矩一句话：**同一处，两种改法**。所以它并进原来那一格，不在队尾另起一处——
+ * 「第几处」数的是地方，不是改法。
+ */
+describe("live mode · 同一处的第 1 / 2 版", () => {
+  it("新一版并进原来那一处，不另占一格；画的换成新那一版", () => {
+    const { state } = drive([
+      proposed("v1", t0),
+      derived("v2", "v1", t0 + 1_000),
+    ]);
+
+    // 变异点：把并进去那一支去掉（当成队尾新来的一处），这里就是两处。
+    expect(state.queue).toHaveLength(1);
+    expect(livePosition(state)).toEqual({ at: 1, total: 1 });
+    expect(state.queue[0].versions).toEqual(["v1", "v2"]);
+    // 作者刚要的就是新这一版：主界面上画的是它。
+    expect(liveShowing(state)?.itemId).toBe("v2");
+  });
+
+  it("胶囊上切回第 1 版，画的就换回第 1 版；处数不动", () => {
+    const first = drive([proposed("v1", t0), derived("v2", "v1", t0 + 1_000)]).state;
+    const { state } = drive(
+      [{ kind: "picked", itemId: "v1", target: { where: "v1" }, now: t0 + 2_000 }],
+      first,
+    );
+
+    // 变异点：`picked` 那一支不跟着换 `itemId`——胶囊上按了第 1 版，主界面画的还是第 2 版。
+    expect(liveShowing(state)?.itemId).toBe("v1");
+    expect(liveShowing(state)?.target).toEqual({ where: "v1" });
+    expect(state.queue).toHaveLength(1);
+    expect(livePosition(state)).toEqual({ at: 1, total: 1 });
+    // 切版本不是「前进 / 后退」：没有接管本轮，自动跳照旧。
+    expect(state.manual).toBe(false);
+  });
+
+  it("只有一版时胶囊上不摆那一格", () => {
+    const { state } = drive([proposed("v1", t0)]);
+    expect(liveVersions(state)).toBeNull();
+  });
+
+  it("两版时报「第 2 / 2 版」，切回去报「第 1 / 2 版」，花名册按产生顺序", () => {
+    const two = drive([proposed("v1", t0), derived("v2", "v1", t0 + 1_000)]).state;
+    expect(liveVersions(two)).toEqual({ at: 2, total: 2, ids: ["v1", "v2"] });
+
+    const back = drive(
+      [{ kind: "picked", itemId: "v1", target: { where: "v1" }, now: t0 + 2_000 }],
+      two,
+    ).state;
+    expect(liveVersions(back)).toEqual({ at: 1, total: 2, ids: ["v1", "v2"] });
+  });
+
+  it("没有正在看的那一处时，不报版本", () => {
+    // 作者处理掉了手上这一条：屏幕上没有 diff 可画，胶囊上也就没有「第几版」可言。
+    const { state } = drive([
+      proposed("v1", t0),
+      derived("v2", "v1", t0 + 1_000),
+      { kind: "settled", itemId: "v2", now: t0 + 2_000 },
+    ]);
+    expect(liveShowing(state)).toBeNull();
+    expect(liveVersions(state)).toBeNull();
+  });
+
+  it("作者在看别处时新一版到了：这一处重新算「没看过」，自动跳带他回来", () => {
+    /*
+      作者写完「这段再收一点」就翻去看下一处了，AI 这时候才答完。不清「看过」那一格
+      的话，这一处早就算看过，`advance` 再也不会挑中它——新一版到了而主界面一动不动，
+      他得自己想起来翻回去。
+    */
+    const { state, effects } = drive([
+      proposed("v1", t0),
+      proposed("b", t0 + 10),
+      // 停够 5 秒，自动跳到第二处：作者此刻不在 v1 那一处上。
+      { kind: "tick", now: t0 + DWELL + 1 },
+      derived("v2", "v1", t0 + DWELL + 100),
+      { kind: "tick", now: t0 + 2 * DWELL + 200 },
+    ]);
+
+    expect(revealed(effects)).toEqual(["v1", "b", "v2"]);
+    expect(liveShowing(state)?.itemId).toBe("v2");
+    expect(liveUnseenCount(state)).toBe(0);
+  });
+
+  it("作者正看着这一处时新一版到了：当面换上去、原地闪一下，不记成「没看过」", () => {
+    /*
+      这一版就在他眼前换上去了（`liveShowing` 当场变成它），再记一笔「没看过」就是
+      胡说——胶囊会一边画着这一版，一边说「还有 1 处没看」。
+    */
+    const { state, effects } = drive([proposed("v1", t0), derived("v2", "v1", t0 + 1_000)]);
+
+    expect(effects).toContainEqual({ kind: "highlight", itemId: "v2" });
+    expect(liveShowing(state)?.itemId).toBe("v2");
+    expect(liveUnseenCount(state)).toBe(0);
+    // 也没有偷偷再跳一次：他本来就在这儿。
+    expect(revealed(effects)).toEqual(["v1"]);
+  });
+
+  it("采纳其中一版，整处都不再排队——另一版是同一处的另一种改法", () => {
+    /*
+      后端那一侧采纳一版会把同组另一版顶成 `superseded`（`change_set.py`）。这一层跟着
+      走：这一处已经有结论了，再把另一版当成「还没看的一处」亮出来，是拿一条已经作废的
+      提议去抢作者的屏幕。
+    */
+    const { state } = drive([
+      proposed("v1", t0),
+      derived("v2", "v1", t0 + 1_000),
+      { kind: "settled", itemId: "v1", now: t0 + 2_000 },
+      { kind: "tick", now: t0 + 20_000 },
+    ]);
+
+    expect(state.queue[0].settled).toBe(true);
+    expect(liveShowing(state)).toBeNull();
+    expect(liveUnseenCount(state)).toBe(0);
+    expect(liveKind(state)).toBe("ordinary");
+  });
+
+  it("认不得的上一版：自己占一格，不并进谁", () => {
+    /*
+      作者开着一根旧脉络，或者提第 1 版那会儿 live 还关着——那一版根本不在这一队里。
+      这时候新一版就是普通的一处：并进「找不到的那一处」是没有的事，硬认就会把它挂到
+      队尾那一处头上去。
+    */
+    const { state } = drive([
+      proposed("a", t0),
+      derived("v2", "不在队里的那一条", t0 + 1_000),
+    ]);
+
+    expect(state.queue).toHaveLength(2);
+    expect(state.queue.map((one) => one.versions)).toEqual([["a"], ["v2"]]);
+  });
+
+  it("没在画的那一版又被报了一遍，不改正画着的那一版的落点", () => {
+    /*
+      面板每次重读会把这一处的每一版都报一遍。作者刚切回第 1 版，第 2 版的落点这时候
+      报上来，盖过去就是「卡上说的是第 1 版，画的位置是第 2 版的」。
+    */
+    const two = drive([proposed("v1", t0), derived("v2", "v1", t0 + 1_000)]).state;
+    const back = drive(
+      [{ kind: "picked", itemId: "v1", target: { where: "v1" }, now: t0 + 2_000 }],
+      two,
+    ).state;
+    const { state } = drive(
+      [
+        {
+          kind: "proposed",
+          itemId: "v2",
+          target: { where: "v2 挪过了" },
+          derivedFrom: "v1",
+          now: t0 + 3_000,
+        },
+      ],
+      back,
+    );
+
+    expect(liveShowing(state)?.itemId).toBe("v1");
+    expect(liveShowing(state)?.target).toEqual({ where: "v1" });
+    expect(state.queue).toHaveLength(1);
   });
 });
 

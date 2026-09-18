@@ -185,7 +185,11 @@ export type ChangeListPanelProps = {
    * 走 `liveTargetOf` 而不是照 `apply` 自己凑一份：这一层本来就是这么给每张卡算落点的
    * （下面 `live`），凑第二份的下场是卡上说改这一处、主界面画到另一处。
    */
-  onLocated?: (itemId: string, target: LiveTarget | null) => void;
+  onLocated?: (
+    itemId: string,
+    target: LiveTarget | null,
+    derivedFromItemId: string | null,
+  ) => void;
   /**
    * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
    *
@@ -245,6 +249,24 @@ export type ChangeListPanelProps = {
    * 的清单（导出、审阅、别的原型）它还在。
    */
   onlyItemId?: string;
+  /**
+   * 「在此基础上继续修改」：作者在这一条卡上写了一段话，送进对话（L7）。
+   *
+   * **这一层不发消息**，同 `onAskAgain`：发送口是 `runtime.thread.append`，per-thread，
+   * 只在 `CollabThread` 里边（裁决 Q3）。这里只交出「基于哪一条」和「作者写了什么」。
+   * `itemId` 一路带到请求体的 `forwardedProps.derivedFromItemId`，后端据此把这一轮出的
+   * 每一条提议都记上「由哪一版改出」。
+   *
+   * 不传 = 这一格不摆那个入口（历史那一处、测试里只看卡片长相的那几处）。
+   */
+  onRefine?: (itemId: string, text: string) => void;
+  /**
+   * 「看上一版 / 看新一版」：滚到侧栏里另一版那张卡并闪一下。
+   *
+   * 不传 = 两版互指那一行不画。**不退成一个什么都不做的按钮**：那样作者点了没反应，
+   * 比没有这一行更糟。
+   */
+  onRevealItem?: (itemId: string) => void;
 };
 
 /**
@@ -636,6 +658,29 @@ type ItemEdit = {
   save: (item: ChangeItemView) => void;
 };
 
+/**
+ * 「在此基础上继续修改」那个框（L7，作者 09-17）。
+ *
+ * 和 `ItemEdit`（「改一改」）长得像，做的是**相反的两件事**，别合成一个：
+ *
+ * - 「改一改」是作者自己动手把这一条改成他要的样子，一条 `PATCH …/payload`，**不产生
+ *   新版本**（条目数不变，只立起 `editedByAuthor`）；
+ * - 这一个是把话交给 AI 再出一版，**一定产生新的一条**，新旧两版并排摆着，采纳一版另
+ *   一版自动作废。
+ *
+ * 合成一个的话，作者按下去之前不知道自己会得到哪一种结果。
+ */
+type ItemRefine = {
+  /** 框开在哪一条上。`null` = 没开。同时只许开一个。 */
+  itemId: string | null;
+  /** 框里写着什么。受控值，父层持有——同 `ItemEdit`，`Item` 挂不住 hook。 */
+  text: string;
+  begin: (item: ChangeItemView) => void;
+  change: (text: string) => void;
+  cancel: () => void;
+  send: (item: ChangeItemView) => void;
+};
+
 /** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
 type ItemActions = {
   adopt: (item: ChangeItemView, apply: ChangeApply) => void;
@@ -654,6 +699,23 @@ type ItemActions = {
   /** 因为历史点没存下来而**根本没动手**的那几条。见 `NO_POINT`。 */
   noPoint: readonly string[];
   edit: ItemEdit;
+  /**
+   * 「在此基础上继续修改」（L7）。`null` = 上层没接这条路，卡上不摆这个入口。
+   */
+  refine: ItemRefine | null;
+  /**
+   * 这一条的上一版 / 新一版是哪一条（L7）。两头都可能没有。
+   *
+   * **只认后端记的 `derivedFromItemId`**，不在这一层按「同一类、同一目标」自己认亲：
+   * 那样认出来的是「碰巧改同一处的两条候选」，而两版并排说的是「作者点了继续修改，
+   * AI 照他那句话又出了一版」。前者天天有，后者才是这一行要说的事。
+   *
+   * 认不出来的那一头回 `null`——**指回来的那一条必须此刻真在这份清单里**：卡上摆一行
+   * 「看上一版」，点下去屏幕上什么都不动，比不摆这一行更糟。
+   */
+  lineage: (item: ChangeItemView) => { previous: string | null; next: string | null };
+  /** 滚到侧栏里另一版那张卡并闪一下。`null` = 上层没给这条路，互指那一行就不画。 */
+  reveal: ((itemId: string) => void) | null;
   /** 「在正文上看这一条」。挂在这里，`Item` 就不必比别人多收一个 prop。 */
   preview: ChangePreview;
   /** 已采纳那一档的撤回（BU-F）。 */
@@ -1105,6 +1167,8 @@ function Item({
             <p className={WARN_NOTE}>{NO_POINT}</p>
           )}
 
+          <LineageLinks item={item} actions={actions} />
+
           <div className="mt-2.5 flex flex-wrap gap-2">
             {verdict.outcome === "ready" && (
               <>
@@ -1194,7 +1258,29 @@ function Item({
             >
               放弃
             </button>
+            {/*
+              「在此基础上继续修改」（L7）。**框没开的时候只摆一颗按钮**：三页底部的
+              协作栏里本来就有一个输入框，每张卡上再常驻一个大框，一轮提五条就是五个空
+              框，作者会分不清该往哪个里写。
+
+              框开着时这颗按钮不再画（下面那一段接手），不然同一件事有两个入口，一个开
+              框一个送出。
+            */}
+            {actions.refine !== null && actions.refine.itemId !== item.id && (
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={stopRow(() => actions.refine?.begin(item))}
+              >
+                在此基础上继续修改
+              </button>
+            )}
           </div>
+
+          {actions.refine !== null && actions.refine.itemId === item.id && (
+            <Refine item={item} refine={actions.refine} />
+          )}
         </>
       )}
     </li>
@@ -1237,6 +1323,99 @@ const NOTHING_MERGED: Merged = { rows: new Map(), folded: new Set() };
  * 只有**两条以上**才成一行。一条也叠得出一个 `spot`，但那就是它自己，摊成合并行
  * 只会多一层「展开」挡在作者和这一条之间。
  */
+/**
+ * 两版互指那一行（L7，作者 2026-09-17 选定的那个样子）。
+ *
+ * 作者原话：新一版挂在他发「继续修改」之后 AI 的那一轮回答里，**旧卡留在原处**，不把
+ * 两张卡挪到一起；两张卡各加一行互指，点了滚过去（prd 第 42 行）。理由是他自己给的：
+ * 对话顺序不乱。
+ *
+ * 所以这里画的只有「那一行」——**两张卡在哪儿，这一层一个字都不管**。卡本来就长在提
+ * 它的那一次工具调用底下（`CollabRound` 的 `Reply`），新一版长在新那一轮里是自然的结果，
+ * 不是这里搬过去的。
+ *
+ * 跳过去走上层给的 `reveal`（最终是 `revealProposedItem`：找卡 + 滚过去 + 闪一下），
+ * **不另写第二份**：主界面上点一处 diff 回侧栏走的也是它，同一件事两份实现迟早一份滚
+ * 得准一份滚不准。
+ */
+function LineageLinks({ item, actions }: { item: ChangeItemView; actions: ItemActions }) {
+  const reveal = actions.reveal;
+  if (reveal === null) return null;
+  const { previous, next } = actions.lineage(item);
+  if (previous === null && next === null) return null;
+  return (
+    <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[12px] leading-5">
+      {/*
+        两头各画各的，**不是二选一**：一条链上中间那一版两头都有（作者对着新一版又说了
+        一次），它上下都得跳得过去。
+      */}
+      {previous !== null && (
+        <button
+          type="button"
+          data-lineage="previous"
+          className="text-[#8b7355] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+          onClick={stopRow(() => reveal(previous))}
+        >
+          由上一版改出 · 看上一版
+        </button>
+      )}
+      {next !== null && (
+        <button
+          type="button"
+          data-lineage="next"
+          className="text-[#8b7355] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+          onClick={stopRow(() => reveal(next))}
+        >
+          已有新一版 · 看新一版
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 「在此基础上继续修改」那个框（L7）。
+ *
+ * 框里写的是**给 AI 的一句话**（作者举的例子：「这段再收一点」），不是改这一条的内容
+ * ——所以摆的是「送出去」，不是「存下改动」，措辞上和「改一改」那个框分得开。
+ */
+function Refine({ item, refine }: { item: ChangeItemView; refine: ItemRefine }) {
+  const empty = refine.text.trim() === "";
+  return (
+    <div className="mt-2">
+      <textarea
+        aria-label="在此基础上继续修改"
+        placeholder="想让它怎么改？例如：这段再收一点"
+        className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
+        rows={2}
+        value={refine.text}
+        // 同「改一改」那个框：在框里点一下是去放光标的，不是去点这一条。不拦住，
+        // 作者每挪一次光标正文就翻一次预览。
+        onClick={(event) => event.stopPropagation()}
+        onChange={(event) => refine.change(event.target.value)}
+      />
+      <div className="mt-1.5 flex gap-2">
+        {/*
+          **没写字就按不下去。** 这一轮会真的发给模型、真的落库，而「继续修改」不带话
+          等于让 AI 猜作者要什么——出来的那一版多半又得再改一次。`send` 里还有一道同样
+          的判断：这一道守屏幕上看得见的状态，那一道守键盘、粘贴之类绕过按钮的路。
+        */}
+        <button
+          type="button"
+          className={BUTTON}
+          disabled={empty}
+          onClick={stopRow(() => refine.send(item))}
+        >
+          送出去
+        </button>
+        <button type="button" className={BUTTON} onClick={stopRow(refine.cancel)}>
+          取消
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function foldRows(items: ChangeItemView[], work: WorkText): Merged {
   const spots = foldChanges(items, work).spots;
   const byId = new Map(items.map((one) => [one.id, one]));
@@ -1460,6 +1639,8 @@ export function ChangeListPanel({
   flushWork,
   saveStatus,
   onAskAgain,
+  onRefine,
+  onRevealItem,
   preview,
   onLocated,
   activity,
@@ -1473,6 +1654,8 @@ export function ChangeListPanel({
   const [stranded, setStranded] = useState<string[]>([]);
   const [noPoint, setNoPoint] = useState<string[]>([]);
   const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
+  /** 「在此基础上继续修改」那个框开在哪一条上、里面写着什么。`null` = 没开。 */
+  const [refining, setRefining] = useState<{ itemId: string; text: string } | null>(null);
   /** 撤回走到一半停下时各条留的那句话。见 `UndoNote`。 */
   const [undoNotes, setUndoNotes] = useState<Record<string, UndoNote>>({});
   /** 正在撤回的那一条（五步里的任何一步，含等写入落地那一段）。 */
@@ -1548,6 +1731,7 @@ export function ChangeListPanel({
     setStranded([]);
     setNoPoint([]);
     setEditing(null);
+    setRefining(null);
     setUndoNotes({});
     setUndoingId(null);
     setTombstones({});
@@ -1625,7 +1809,15 @@ export function ChangeListPanel({
     for (const one of Object.values(itemsBySet).flat()) {
       if (one.status !== "pending") continue;
       const located = liveTargetOf(one, work);
-      report(one.id, isUnlocatable(located) ? null : located);
+      /*
+        「由哪一版改出」原样往上递（L7）：live 那一队据此把新一版并进原来那一处，
+        两版占一格，胶囊上才切得了「第 1 / 2 版」。
+
+        **这一格取自后端那一条记录**（`derivedFromItemId`），不在这一层按「同一类、
+        同一目标」自己认亲：那样认出来的是「碰巧改同一处的两条」，而不是作者真的
+        点了「在此基础上继续修改」的那两条。字段没有（旧条目、旧库）就是 `null`。
+      */
+      report(one.id, isUnlocatable(located) ? null : located, one.derivedFromItemId ?? null);
     }
   }, [itemsBySet, work]);
 
@@ -2156,6 +2348,58 @@ export function ChangeListPanel({
     })();
   };
 
+  /**
+   * 「在此基础上继续修改」（L7）。
+   *
+   * **送完就把框关掉、字清掉**：这句话已经出去了，留在框里作者会以为还没发。和
+   * 「改一改」不一样——那一个存下去之后卡上的内容跟着变，看得见；这一个要等 AI 那一轮
+   * 回来才有东西看，框不关的话屏幕上没有任何一处说它发出去了。
+   *
+   * **空话不发**：`trim()` 之后没字就什么都不做。理由：这一轮会真的发给模型、真的
+   * 落库，而「继续修改」没带话等于让 AI 猜他要什么。
+   *
+   * **这一道今天是冗余的第二道防线，标为未覆盖**（CONTROL 的规矩：没红过的守卫不许
+   * 写成已验证）。真正守得住的是按钮那边的 `disabled={empty}`——拆掉它「一个字没写就
+   * 按不下去」当场红；拆掉这一道**全绿**（试过），因为今天没有一条路绕得过那颗按钮
+   * （没有回车发送、没有快捷键）。留着是因为哪天有人给这个框加一个 ⌘Enter，那一天它
+   * 就是唯一的那道闸；加的时候要连判据一起补。
+   */
+  const refine: ItemRefine | null =
+    onRefine === undefined
+      ? null
+      : {
+          itemId: refining === null ? null : refining.itemId,
+          text: refining === null ? "" : refining.text,
+          begin: (item) => setRefining({ itemId: item.id, text: "" }),
+          change: (text) =>
+            setRefining((prev) => (prev === null ? prev : { itemId: prev.itemId, text })),
+          cancel: () => setRefining(null),
+          send: (item) => {
+            if (refining === null || refining.itemId !== item.id) return;
+            const text = refining.text.trim();
+            if (text === "") return;
+            setRefining(null);
+            onRefine(item.id, text);
+          },
+        };
+
+  /**
+   * 这一条的上一版 / 新一版（L7）。
+   *
+   * 两头都要求**那一条此刻真在这份清单里**（见 `ItemActions.lineage`）。新一版取最后
+   * 一条：作者可以对着同一版连着说两次，那时最近的那一条才是他要看的；取第一条会把他
+   * 领回一版更早的改法。
+   */
+  const lineage = (item: ChangeItemView): { previous: string | null; next: string | null } => {
+    const all = Object.values(itemsBySet).flat();
+    const from = item.derivedFromItemId ?? null;
+    const derived = all.filter((entry) => (entry.derivedFromItemId ?? null) === item.id);
+    return {
+      previous: from !== null && all.some((entry) => entry.id === from) ? from : null,
+      next: derived.length === 0 ? null : derived[derived.length - 1].id,
+    };
+  };
+
   const actions: ItemActions = {
     adopt,
     adoptTogether,
@@ -2176,6 +2420,9 @@ export function ChangeListPanel({
     stranded,
     noPoint,
     edit,
+    refine,
+    lineage,
+    reveal: onRevealItem ?? null,
     preview,
     undo: {
       look: undoLook,

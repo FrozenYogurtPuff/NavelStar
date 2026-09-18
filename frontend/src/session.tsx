@@ -139,6 +139,7 @@ import {
   livePosition,
   liveReduce,
   liveShowing,
+  liveVersions,
   liveUnseenCount,
   type LiveEvent,
   type LiveState,
@@ -287,6 +288,20 @@ export type Session = {
   liveNav: { at: number; total: number; unseen: number } | null;
   /** 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。 */
   liveStep: (delta: 1 | -1) => void;
+  /**
+   * 正看着的这一处有几种改法、现在画的是哪一种（prd 第 42 行的「第 1 / 2 版」）。
+   * `null` = 这一处只有一版，或者没有正在看的那一处——两种情形胶囊上都不摆这一格。
+   *
+   * `ids` 按产生顺序，`liveVersionPick` 收的就是里面的 id。
+   */
+  liveVersions: { at: number; total: number; ids: readonly string[] } | null;
+  /**
+   * 切到这一处的另一版：主界面改画那一版，侧栏那两张卡一张不动（并排摆着的就是它们）。
+   *
+   * 走的是和「点侧栏那张卡」同一条路（`picked`）——两处按下去要的是同一件事：这一处，
+   * 现在给我画这一版。各写一条的话，胶囊切过去和点卡切过去迟早画出两种结果。
+   */
+  liveVersionPick: (itemId: string) => void;
   /** 胶囊上的「退出」：收掉 diff、解锁、回普通模式。 */
   liveExit: () => void;
   /**
@@ -546,8 +561,15 @@ export type Session = {
    *
    * `target` 为 `null` = 定位不住：照样报上来，状态机那一支会把它记在 `unlocatable`
    * 上而**不入队**（卡上照旧说它自己的话）。
+   *
+   * `derivedFromItemId` = 这一条是「在此基础上继续修改」哪一条改出来的（后端记的那一格）。
+   * 指得中队列里已有的那一处时，它并进那一处当**新的一版**，不另占一格（L7）。
    */
-  noteProposalLocated: (itemId: string, target: LiveTarget | null) => void;
+  noteProposalLocated: (
+    itemId: string,
+    target: LiveTarget | null,
+    derivedFromItemId: string | null,
+  ) => void;
   /** 作者刚对一条提议做了决定（决定已经记上）。见 `changeDecisionCount`。 */
   noteChangeDecision: () => void;
   /**
@@ -1487,11 +1509,7 @@ function SessionState({
   /*
     起手读那一份全局设置（L9）。**读不回来按 `true` 走**（`currentLiveModeEnabled`）：
     作者没关过任何东西，屏幕却不再自己跳了，他说不清为什么。
-
-    **这一句是第二道，今天量不出来**：真正让它跟着设置走的是下面那个订阅——把这里写死
-    成 `true`，全量照样绿（试过）。它只在**store 已经热着**的时候才看得出差别（同一次
-    打开里换一本书重挂会话，那一份设置已经读回来了），而测试每条之前都把 store 清了
-    （`resetCollabSettingsStore`）。标为未覆盖，不算已验证。
+    设置还在路上时也是 `true`；读回来之后由下面那个订阅补一次。
   */
   const [live, setLive] = useState<LiveState<LiveShot>>(() =>
     liveInit<LiveShot>(currentLiveModeEnabled()),
@@ -1524,7 +1542,9 @@ function SessionState({
    * `fired` 记哪几条已经送过，免得面板每次重读都重送一遍。
    */
   const liveArrivedRef = useRef<Set<string>>(new Set());
-  const liveLocatedRef = useRef<Map<string, { shot: LiveShot | null; sig: string }>>(new Map());
+  const liveLocatedRef = useRef<
+    Map<string, { shot: LiveShot | null; sig: string; derivedFrom: string | null }>
+  >(new Map());
   const liveFiredRef = useRef<Set<string>>(new Set());
   const changePreviewSequenceRef = useRef(0);
   /**
@@ -1725,7 +1745,13 @@ function SessionState({
       if (located === undefined) continue;
       if (liveFiredRef.current.has(itemId)) continue;
       liveFiredRef.current.add(itemId);
-      runLive({ kind: "proposed", itemId, target: located.shot, now: Date.now() });
+      runLive({
+        kind: "proposed",
+        itemId,
+        target: located.shot,
+        derivedFrom: located.derivedFrom,
+        now: Date.now(),
+      });
     }
   };
 
@@ -1790,6 +1816,8 @@ function SessionState({
       ? null
       : { ...position, unseen: liveUnseenCount(live) };
   }, [live]);
+  /** 正看着的这一处有几版、画的是第几版（L7）。只有一版时是 `null`，胶囊上不摆那一格。 */
+  const liveVersionNav = useMemo(() => liveVersions(live), [live]);
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
   const [sentContext, setSentContext] = useState<
     Record<string, { chapterId: string; entries: Record<string, string> }>
@@ -5527,6 +5555,21 @@ function SessionState({
       liveLocked: liveIsLocked(live),
       liveNav,
       liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
+      liveVersions: liveVersionNav,
+      /*
+        落点从 `liveLocatedRef` 里取——那是面板逐条报上来的同一份，`picked` 要的
+        `target` 就是它。**不在这里重算一遍**：重算就是第二份 `shotOf`，同一条提议
+        在「点卡」和「切版本」两条路上会算出两份落点。
+
+        取不到就什么都不做（那一版还没被面板报上来）：宁可这一下没反应，也不要送一个
+        `null` 进去——`picked` 的 `null` 那一支是「定位不住」，会把这一版记进
+        `unlocatable`，而它只是还没读回来。
+      */
+      liveVersionPick: (itemId) => {
+        const located = liveLocatedRef.current.get(itemId);
+        if (located === undefined || located.shot === null) return;
+        runLive({ kind: "picked", itemId, target: located.shot, now: Date.now() });
+      },
       /**
        * 胶囊上那颗「退出」。**退出 = 关掉那个全局开关**（prd 第 48 行）：刷新、换章、
        * 下一轮都仍是普通模式，直到作者在两处开关任一处手动打开。
@@ -5574,7 +5617,7 @@ function SessionState({
         liveArrivedRef.current.add(itemId);
         fireReadyProposals();
       },
-      noteProposalLocated: (itemId, target) => {
+      noteProposalLocated: (itemId, target, derivedFromItemId) => {
         /*
           同一条重新定位（作者改了字、提议漂了）要**再送一次**：状态机那一支会把它合到
           原来那一条上、位置不动、并在正亮着时闪一下。所以这里比的是**那一份变没变**，
@@ -5585,7 +5628,11 @@ function SessionState({
           target === null ? "-" : `${target.kind}|${JSON.stringify(target.paint)}`;
         const had = liveLocatedRef.current.get(itemId);
         if (had !== undefined && had.sig === sig) return;
-        liveLocatedRef.current.set(itemId, { shot: target === null ? null : shotOf(target), sig });
+        liveLocatedRef.current.set(itemId, {
+          shot: target === null ? null : shotOf(target),
+          sig,
+          derivedFrom: derivedFromItemId,
+        });
         liveFiredRef.current.delete(itemId);
         fireReadyProposals();
       },
@@ -6168,6 +6215,7 @@ function SessionState({
       changePreview,
       live,
       liveNav,
+      liveVersionNav,
       pendingAsk,
       collabActivity,
       changeDecisionCount,

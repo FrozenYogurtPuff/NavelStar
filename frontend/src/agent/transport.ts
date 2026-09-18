@@ -36,6 +36,15 @@ export type RunParams = {
   nowTimeId: string | null;
   /** 作者确认后的清单原文，`renderContextList()` 的结果。 */
   contextText: string;
+  /**
+   * 这一轮是「在此基础上继续修改」哪一条提议（L7）。`null` = 普通的一轮。
+   *
+   * **和上面四格不是同一种活法。** 那四格每次渲染都从 props 抄一遍当下的值；这一格
+   * 只在**真的按下发送的那一下**由 `CollabThread` 的 `deliver()` 写进来，写完就一直是
+   * 它，直到下一次发送再写一遍（普通输入框那条路写 `null`）。写在渲染里就会被下一次
+   * 渲染抹掉——而「按下发送」到「`requestInit` 拼请求体」之间隔着好几拍。
+   */
+  derivedFromItemId: string | null;
 };
 
 /**
@@ -61,7 +70,7 @@ export class NavelStarAgent extends HttpAgent {
   }
 
   protected override requestInit(input: RunAgentInput): RequestInit {
-    const { threadId, focus, nowTimeId, contextText } = this.params;
+    const { threadId, focus, nowTimeId, contextText, derivedFromItemId } = this.params;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
@@ -79,7 +88,18 @@ export class NavelStarAgent extends HttpAgent {
         // 服务端会清空它。这里也不放，省得下一个人看到一个非空的 tools 以为前端
         // 工具是能用的。
         tools: [],
-        forwardedProps: { ...input.forwardedProps, contextText },
+        /*
+          `derivedFromItemId` **没有就整格不带**，不是带一个 `null`。服务端那一侧
+          （`backend/agent.py` 的 `_derived_from_item_id`）判的是「键在不在」：键在
+          而值不是非空字符串，它抛 `forwardedProps.derivedFromItemId must be a
+          non-empty string` → 整轮 400。也就是说带 `null` 不是「等于没带」，是把每一
+          轮普通对话都打死。
+        */
+        forwardedProps: {
+          ...input.forwardedProps,
+          contextText,
+          ...(derivedFromItemId === null ? {} : { derivedFromItemId }),
+        },
       }),
       signal: this.abortController.signal,
     };

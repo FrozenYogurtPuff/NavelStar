@@ -50,8 +50,22 @@ export const LIVE_MIN_DWELL_MS = 5000;
  * 的事。泛型而不是 `unknown`，是为了让宿主把自己的目标类型原样带出去。
  */
 export type LiveQueued<T> = {
+  /** **正画着的那一版**。同一处有好几版时，它是 `versions` 里的一个。 */
   itemId: string;
   target: T;
+  /**
+   * 这一处的各版，按产生顺序，含正画着的那一版（作者没点过「在此基础上继续修改」时
+   * 就只有一条）。
+   *
+   * 为什么两版合成一条队列项，而不是各占一条：作者眼里那是**同一处**——同一段正文、
+   * 同一张卡，只是有第 1 版和第 2 版两种改法。各占一条的话，胶囊上会报「第 2 / 3 处」，
+   * 而主界面上那两「处」指的是同一个地方；自动跳还会逐条把同一处亮两遍。所以合成一条，
+   * 「第几处」照旧数处，版本在胶囊上另给一个 `第 1 / 2 版`（prd 第 42 行）。
+   *
+   * **画哪一版只有 `itemId` 一个说法**，这里只是花名册：存一份「at」就得有人维护它
+   * 和 `itemId` 不分家。
+   */
+  versions: readonly string[];
   arrivedAt: number;
   /** 同一条又来一次的时刻；没更新过是 null。界面据此高亮「这一处变了」。 */
   changedAt: number | null;
@@ -81,8 +95,20 @@ export type LiveEvent<T> =
   | { kind: "enable"; now: number }
   /** 作者点「退出」：清空队列，关掉开关。 */
   | { kind: "exit"; now: number }
-  /** AI 出了一条提议。`target` 为 null = 定位不住。 */
-  | { kind: "proposed"; itemId: string; target: T | null; now: number }
+  /**
+   * AI 出了一条提议。`target` 为 null = 定位不住。
+   *
+   * `derivedFrom` = 这一条是「在此基础上继续修改」哪一条改出来的（后端的
+   * `derivedFromItemId`），不是的话给 `null`。指得中队列里某一处的某一版时，这一条就
+   * **并进那一处**当新的一版，不另占一格。
+   */
+  | {
+      kind: "proposed";
+      itemId: string;
+      target: T | null;
+      derivedFrom: string | null;
+      now: number;
+    }
   /** 作者在侧栏点了某一条（普通模式下的单条预览走的也是这条路）。 */
   | { kind: "picked"; itemId: string; target: T | null; now: number }
   /** 作者点了胶囊上的前进 / 后退。 */
@@ -167,8 +193,45 @@ export function liveReduce<T>(
         return { state: markUnlocatable(state, event.itemId), effects };
       }
       const at = indexOfItem(state.queue, event.itemId);
+      const from =
+        at >= 0 || event.derivedFrom === null
+          ? -1
+          : indexOfItem(state.queue, event.derivedFrom);
       let next: LiveState<T>;
-      if (at < 0) {
+      if (at < 0 && from >= 0) {
+        /*
+          **「在此基础上继续修改」改出来的那一版：并进原来那一处，当它的新一版。**
+
+          位置不动（`arrivedAt` 原样留着）：作者眼里这还是那一处，不是队尾新来的一处。
+          画的那一版换成新的——他刚要的就是这一版。
+
+          **作者眼下在不在这一处，决定「看没看过」怎么算**：
+
+          - 不在（在看别处、或者走开了）：这一处重新算**没看过**，自动跳该再带他回来。
+            不清的话，他写完一句「这段再收一点」、AI 答完，屏幕上一动不动——而新一版
+            明明已经到了。
+          - 就在这一处：新一版当着他的面换上去（画的那一版跟着换），再记一笔「没看过」
+            就成了胡说——胶囊会一边画着这一版一边说「还有 1 处没看」。这一档改用原地闪
+            一下（`highlight`），和「同一条又更新了」那一档同一个说法。
+        */
+        const kept = state.queue[from];
+        const watching = liveShowing(state) !== null && from === state.showing;
+        next = {
+          ...state,
+          queue: replaceAt(state.queue, from, {
+            ...kept,
+            itemId: event.itemId,
+            target: event.target,
+            versions: [...kept.versions, event.itemId],
+            changedAt: event.now,
+            revealedAt: watching ? kept.revealedAt : null,
+          }),
+          unlocatable: dropId(state.unlocatable, event.itemId),
+        };
+        if (watching) {
+          effects.push({ kind: "highlight", itemId: event.itemId });
+        }
+      } else if (at < 0) {
         next = {
           ...state,
           queue: [
@@ -176,6 +239,7 @@ export function liveReduce<T>(
             {
               itemId: event.itemId,
               target: event.target,
+              versions: [event.itemId],
               arrivedAt: event.now,
               changedAt: null,
               revealedAt: null,
@@ -183,6 +247,16 @@ export function liveReduce<T>(
             },
           ],
           unlocatable: dropId(state.unlocatable, event.itemId),
+        };
+      } else if (state.queue[at].itemId !== event.itemId) {
+        /*
+          报上来的是这一处**没在画**的那一版（作者切回了第 1 版，而面板每次重读会把这
+          一处的每一版都报一遍）。它的落点不能盖到正画着的那一版头上——那样屏幕上就是
+          「卡说的是第 1 版，画的位置是第 2 版的」。这一拍什么都不做。
+        */
+        return {
+          state: { ...state, unlocatable: dropId(state.unlocatable, event.itemId) },
+          effects,
         };
       } else {
         // 同一条又来一次：合到原来那一条上，不排第二次，位置也不动。
@@ -211,6 +285,7 @@ export function liveReduce<T>(
         const only: LiveQueued<T> = {
           itemId: event.itemId,
           target: event.target,
+          versions: [event.itemId],
           arrivedAt: event.now,
           changedAt: null,
           revealedAt: null,
@@ -233,6 +308,7 @@ export function liveReduce<T>(
             {
               itemId: event.itemId,
               target: event.target,
+              versions: [event.itemId],
               arrivedAt: event.now,
               changedAt: null,
               revealedAt: null,
@@ -246,10 +322,17 @@ export function liveReduce<T>(
           effects,
         };
       }
+      /*
+        **这条路同时是「切版本」那一下。** 作者点的可能是这一处**另一版**的卡（侧栏里
+        两版并排摆着），也可能是胶囊上的「第 1 / 2 版」——两处按下去都是一句「这一处，
+        现在给我画这一版」。所以 `itemId` 跟着换：不换的话，屏幕上那一处画的还是原来
+        那一版，而作者刚点的是另一版。
+      */
       const refreshed: LiveState<T> = {
         ...state,
         queue: replaceAt(state.queue, at, {
           ...state.queue[at],
+          itemId: event.itemId,
           target: event.target,
         }),
         unlocatable: dropId(state.unlocatable, event.itemId),
@@ -331,6 +414,27 @@ export function livePosition<T>(
   return {
     at: liveShowing(state) === null ? 0 : state.showing + 1,
     total: state.queue.length,
+  };
+}
+
+/**
+ * 胶囊上那句「第 n / N 版」——正看着的这一处有几种改法，现在画的是哪一种（prd 第 42 行）。
+ *
+ * 只有一版时回 `null`：一处只有一种改法，说「第 1 / 1 版」是句废话，还会让作者以为
+ * 别处藏着第 2 版。没有正在看的那一处时也是 `null`。
+ *
+ * `ids` 原样交出去，界面点哪一版就拿哪一个 id 回来——**不让界面按下标算 id**：队列
+ * 那一层随时可能往花名册后面再添一版，两边各数一遍迟早分家。
+ */
+export function liveVersions<T>(
+  state: LiveState<T>,
+): { at: number; total: number; ids: readonly string[] } | null {
+  const showing = liveShowing(state);
+  if (showing === null || showing.versions.length < 2) return null;
+  return {
+    at: showing.versions.indexOf(showing.itemId) + 1,
+    total: showing.versions.length,
+    ids: showing.versions,
   };
 }
 
@@ -419,11 +523,18 @@ function neighbour<T>(
   return -1;
 }
 
+/**
+ * 这个 id 落在第几处。
+ *
+ * **问的是「哪一处」，不是「哪一版」**：认的是每一处的整份花名册，所以同一处的第 1 版
+ * 和第 2 版指向同一格。只比 `itemId`（正画着的那一版）的话，作者切到第 2 版之后，第 1
+ * 版的采纳、重新定位、再点一次全都会被当成一处新的，队尾凭空多出一格。
+ */
 function indexOfItem<T>(
   queue: readonly LiveQueued<T>[],
   itemId: string,
 ): number {
-  return queue.findIndex((item) => item.itemId === itemId);
+  return queue.findIndex((item) => item.versions.includes(itemId));
 }
 
 function replaceAt<T>(

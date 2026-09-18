@@ -1,4 +1,4 @@
-import { act, render, screen } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -86,12 +86,25 @@ function rename(id: string, chapterId: string, title: string): ChangeItemView {
   });
 }
 
+/**
+ * 「在此基础上继续修改」`from` 那一条改出来的新一版（L7）：同一章、另一个名字，
+ * 身上记着「由哪一版改出」。
+ */
+function derived(
+  id: string,
+  from: string,
+  chapterId: string,
+  title: string,
+): ChangeItemView {
+  return { ...rename(id, chapterId, title), derivedFromItemId: from };
+}
+
 /** 两个信号都给足：这一条才该入队。 */
 function arriveAndLocate(one: ChangeItemView) {
   const target = targetOf(one);
   act(() => {
     session().noteProposalArrived(one.id);
-    session().noteProposalLocated(one.id, target);
+    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null);
   });
 }
 
@@ -118,11 +131,11 @@ describe("提议自己流过来", () => {
 
     // 只有「读到了」：作者打开一根**旧**脉络时面板会把历史条目全读回来并逐条定位，
     // 照它们跳等于一开页面就被历史提议拽着走。
-    act(() => session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "名册二"))));
+    act(() => session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "名册二")), null));
     expect(nav()).toBeNull();
 
     // 对上了才入队，并且当场亮起来。
-    act(() => session().noteProposalLocated("i1", targetOf(one)));
+    act(() => session().noteProposalLocated("i1", targetOf(one), null));
     expect(showingId()).toBe("i1");
     expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
   });
@@ -131,7 +144,7 @@ describe("提议自己流过来", () => {
     open();
     act(() => {
       session().noteProposalArrived("i9");
-      session().noteProposalLocated("i9", null);
+      session().noteProposalLocated("i9", null, null);
     });
     expect(nav()).toBeNull();
     expect(showingId()).toBeNull();
@@ -172,7 +185,7 @@ describe("提议自己流过来", () => {
       同一个 id、不同的新名字），按标题去重就会排成两条，作者被同一处拽着跳两回。
     */
     act(() =>
-      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "改成别的名字"))),
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "改成别的名字")), null),
     );
     expect(nav()?.total).toBe(1);
     expect(showingId()).toBe("i1");
@@ -209,6 +222,63 @@ describe("提议自己流过来", () => {
     act(() => void vi.advanceTimersByTime(5000));
     expect(nav()).toEqual({ at: 2, total: 3, unseen: 1 });
     expect(screen.getByText("还有 1 处没看")).toBeTruthy();
+  });
+
+  it("同一处的新一版并进那一处：胶囊上还是一处，主界面只画一版", () => {
+    /*
+      L7：作者在卡上写了「这段再收一点」，AI 照他那句话又出一版。两版说的是**同一处**
+      （这里是同一章的名字），所以：
+
+      - 「第几处」不变——各占一处的话胶囊会报「第 2 / 2 处」，而那两「处」指的是同一
+        个地方；
+      - 主界面上一次只画一版——两套红绿叠在同一处看不清，作者 09-17 选的就是这条。
+
+      两版的新名字**一个字都不重**，不然「画的是哪一版」在 textContent 上分不开。
+    */
+    open();
+    arriveAndLocate(rename("v1", "c1", "夜巡"));
+    expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
+    expect(document.body.textContent).toContain("夜巡");
+
+    arriveAndLocate(derived("v2", "v1", "c1", "青绫"));
+
+    // 变异点：并进那一支去掉（当成队尾新来的一处），这里就是 `total: 2`。
+    expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
+    expect(showingId()).toBe("v2");
+    // 变异点：主界面同时画两版——旧那一版的名字会跟着留在屏幕上。
+    expect(document.body.textContent).toContain("青绫");
+    expect(document.body.textContent).not.toContain("夜巡");
+  });
+
+  it("胶囊上切回第 1 版，主界面画的就换回第 1 版", () => {
+    open();
+    arriveAndLocate(rename("v1", "c1", "夜巡"));
+    arriveAndLocate(derived("v2", "v1", "c1", "青绫"));
+
+    const capsule = screen.getByRole("group", { name: "live mode 导航" });
+    // 只有一版的时候整格不画，所以这两颗的存在本身也是判据。
+    expect(screen.getByRole("button", { name: "看第 2 版" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+
+    act(() => {
+      screen.getByRole("button", { name: "看第 1 版" }).click();
+    });
+
+    // 变异点：切版本之后画的还是原来那一版——这三条一起红。
+    expect(showingId()).toBe("v1");
+    expect(document.body.textContent).toContain("夜巡");
+    expect(within(capsule).getByRole("button", { name: "看第 1 版" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+  });
+
+  it("只有一版时，胶囊上不摆「第几版」", () => {
+    open();
+    arriveAndLocate(rename("v1", "c1", "夜巡"));
+    expect(screen.queryByRole("button", { name: "看第 1 版" })).not.toBeInTheDocument();
   });
 
   it("换页不中止这一轮：人被带到创作页之后，下一条照旧自己跳", () => {

@@ -112,7 +112,7 @@ import {
   liveMarkLabel,
   useRevealLiveItem,
 } from "./liveShadowUi";
-import { CollabPaneSlot, useFocusComposer } from "./CollabDock";
+import { CollabPaneSlot, useFocusComposer, useRevealItem } from "./CollabDock";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
@@ -1934,7 +1934,7 @@ function CollabTab({
     if (focus === null) return false;
     const id = newThreadId(focus);
     session.pinThread({ threadId: id });
-    session.askAgainAt({ threadId: id, text });
+    session.askAgainAt({ threadId: id, text, derivedFromItemId: null });
     setView({ kind: "live" });
     land("top");
     return true;
@@ -2474,6 +2474,12 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
 
 function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
   const session = useSession();
+  /*
+    「看上一版 / 看新一版」点下去滚到另一版那张卡（L7）。走协作栏那一份
+    （最终是 `revealProposedItem`：找卡 + 滚过去 + 闪一下），和主界面上点一处 diff
+    回侧栏是同一条路——两版互指要是另写一份滚动，同一件事迟早一份滚得准一份滚不准。
+  */
+  const revealItem = useRevealItem();
   const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
   const focus = chapterFocus(chapter?.id ?? null);
@@ -2779,6 +2785,17 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       undoWork={undoWork}
       // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。
       onLocated={session.noteProposalLocated}
+      /*
+        「在此基础上继续修改」（L7）：卡上写的那句话进对话，并且带上「基于哪一条」。
+
+        和隔壁 `onAskAgain` 差的就是那一格 `derivedFromItemId`——「重出」是让 AI 照新
+        原文再提一次，没有上下版关系；这一个是作者按着这一版说「再收一点」，出来的那
+        几条要认得回来。两条路共用一条 `askAgainAt`，因为送话进对话的口子只有那一个。
+      */
+      onRefine={(itemId, text) =>
+        session.askAgainAt({ threadId, text, derivedFromItemId: itemId })
+      }
+      onRevealItem={revealItem}
       timePoint={timePoint}
       applyToWork={async (apply: UndoApply, echo: ApplyEcho) => {
         // 三条路都走 `session.*`，一条都不许绕过它直接调 `writes.ts`（规格 §6.7）：
@@ -3154,7 +3171,7 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
        * 提出来）。所以这里只交出「要说的话」，谁去说、什么时候说不在这里决定——
        * `session.askAgainAt` 负责把作者带到有那个口子的页面上去。
        */
-      onAskAgain={(text) => session.askAgainAt({ threadId, text })}
+      onAskAgain={(text) => session.askAgainAt({ threadId, text, derivedFromItemId: null })}
       preview={preview}
       /*
        * 热刷新那根线的下半截。协作那一侧每发生一件「可能生出新条目」的事，
@@ -3231,7 +3248,12 @@ export function CollabBody() {
     () =>
       pending === null
         ? null
-        : { id: pending.requestId, threadId: pending.threadId, text: pending.text },
+        : {
+            id: pending.requestId,
+            threadId: pending.threadId,
+            text: pending.text,
+            derivedFromItemId: pending.derivedFromItemId,
+          },
     [pending],
   );
   return (

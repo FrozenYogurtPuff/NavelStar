@@ -59,7 +59,7 @@ describe("请求真正带出去的东西", () => {
         threadId: "chapter:c1",
         focus: FOCUS,
         nowTimeId: "t3",
-        contextText: "【正在参考】\n- 设定卡 · 沈砚",
+        contextText: "【正在参考】\n- 设定卡 · 沈砚", derivedFromItemId: null,
       },
       capture,
     );
@@ -69,10 +69,53 @@ describe("请求真正带出去的东西", () => {
     expect(body.forwardedProps.contextText).toBe("【正在参考】\n- 设定卡 · 沈砚");
   });
 
+  it("「在此基础上继续修改」那一轮，基于哪一条走 forwardedProps.derivedFromItemId", async () => {
+    // 和 contextText 同一条理由：走错通道不报错——这一轮照样有回答、照样落库，只是
+    // 新出的那几条提议身上没有「由哪一版改出」，两版并排那一套从此全线哑掉，而屏幕
+    // 上看不出任何异样。所以断言落在真发出去的请求体上。
+    const capture: RequestInit[] = [];
+    await runOnce(
+      {
+        threadId: "chapter:c1",
+        focus: FOCUS,
+        nowTimeId: null,
+        contextText: "",
+        derivedFromItemId: "item-1",
+      },
+      capture,
+    );
+    expect(JSON.parse(String(capture[0].body)).forwardedProps.derivedFromItemId).toBe("item-1");
+  });
+
+  it("普通的一轮整格不带，不是带一个 null", async () => {
+    /*
+      这一条守的是**服务端那一侧的判法**：`backend/agent.py` 的 `_derived_from_item_id`
+      按「键在不在」判，键在而值不是非空字符串就抛错 → 整轮 400。所以带 `null` 不等于
+      没带，是把每一轮普通对话都打死。
+
+      断言写成 `not.toHaveProperty`，不写成 `toBeNull`：后者在「带了一个 null」时是绿的，
+      而那正是要防的那一种。
+    */
+    const capture: RequestInit[] = [];
+    await runOnce(
+      {
+        threadId: "chapter:c1",
+        focus: FOCUS,
+        nowTimeId: null,
+        contextText: "",
+        derivedFromItemId: null,
+      },
+      capture,
+    );
+    expect(JSON.parse(String(capture[0].body)).forwardedProps).not.toHaveProperty(
+      "derivedFromItemId",
+    );
+  });
+
   it("焦点与脉络与此刻都在 header 上，焦点是那个稳定的写法", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
-      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "" },
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", derivedFromItemId: null },
       capture,
     );
     const headers = capture[0].headers as Record<string, string>;
@@ -84,7 +127,7 @@ describe("请求真正带出去的东西", () => {
   it("此刻是「初始」时不带那个头", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
-      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "" },
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "", derivedFromItemId: null },
       capture,
     );
     expect(capture[0].headers as Record<string, string>).not.toHaveProperty(
@@ -104,7 +147,7 @@ describe("请求真正带出去的东西", () => {
       threadId: "chapter:c1",
       focus: FOCUS,
       nowTimeId: null,
-      contextText: "",
+      contextText: "", derivedFromItemId: null,
     };
     const agent = new NavelStarAgent({
       url: AGENT_CHAT_URL,
@@ -130,7 +173,7 @@ describe("请求真正带出去的东西", () => {
       threadId: "chapter:c1",
       focus: FOCUS,
       nowTimeId: "t1",
-      contextText: "旧清单",
+      contextText: "旧清单", derivedFromItemId: null,
     };
     const agent = new NavelStarAgent({
       url: AGENT_CHAT_URL,

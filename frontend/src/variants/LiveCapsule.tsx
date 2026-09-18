@@ -69,6 +69,7 @@ export function LiveCapsule() {
         </span>
         <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />
         <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
+        <VersionPicker />
         {nav.unseen > 0 && (
           <span className="shrink-0 px-2 text-[12px] text-[#a0958a]">
             还有 {nav.unseen} 处没看
@@ -83,6 +84,78 @@ export function LiveCapsule() {
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * 「第 1 / 2 版」——同一处有好几种改法时，切主界面上画的是哪一版（prd 第 42 行）。
+ *
+ * ## 它和「上一处 / 下一处」不是一件事
+ *
+ * 那两颗换的是**处**（另一段正文、另一张卡）；这几颗换的是**同一处的另一种改法**
+ * ——作者在卡上写了「这段再收一点」，AI 又给了一版，两版说的是同一段。所以它摆在
+ * 「第 n / N 处」旁边，而不是混进那两颗里。
+ *
+ * ## 为什么摆按钮而不是一句话
+ *
+ * 侧栏那两张卡上「看上一版 / 看新一版」互相跳，管的是**读**；这里管的是**画**——
+ * 主界面同一处一次只画一版（两套红绿叠在同一段正文上看不清，作者 09-17 选的就是
+ * 这条），所以得有地方说「现在给我画第 1 版」。
+ *
+ * 只有一版时整格不画（`liveVersions` 回 `null`）：说「第 1 / 1 版」是句废话，还会让
+ * 作者以为别处藏着第 2 版。
+ */
+function VersionPicker() {
+  const session = useSession();
+  const versions = session.liveVersions;
+  if (versions === null) return null;
+  return (
+    <span
+      data-live-versions=""
+      role="group"
+      aria-label="这一处的各版"
+      className="flex shrink-0 items-center gap-0.5 border-l border-[#eee7de] pl-1.5"
+    >
+      {/*
+        **写「版 1 2」而不是「第 1 版 第 2 版」，是为了窄。** 这枚胶囊在 1024 档下本来
+        就紧（上一版量过：浮在章抬头那一行时 264px 就已经把「自动保存」盖住了，才改成
+        自己占一行的），而它同一行上还站着「第 3 / 7 处」「‹ ›」「还有 N 处没看」「退出
+        live mode」。两颗写全的按钮要多吃 110 来个像素，外面那一层是 `overflow-hidden`
+        ——真挤不下时被切掉的是最右边的「退出」，那是这枚胶囊上最不能丢的一颗。
+
+        **这一条没在真浏览器里量过**（这一单不许起 5174 / 8000，也造不出带两版的真数据）：
+        它是照上一版量到的数推的，标为未量。哪天 BE3 的脚本模型造得出 `derivedFromItemId`，
+        连着 1024 / 1180 / 1440 三档一起量。
+
+        读屏不受这个缩写影响：每颗按钮自己的 `aria-label` 仍是「看第 N 版」。
+      */}
+      <span aria-hidden className="px-1 text-[12px] text-[#a0958a]">
+        版
+      </span>
+      {versions.ids.map((itemId, index) => {
+        const on = index + 1 === versions.at;
+        return (
+          <button
+            key={itemId}
+            type="button"
+            aria-pressed={on}
+            /*
+              名字里带「第几版」而不只是一个数字：它和左边那句「第 3 / 7 处」挨着，
+              光一个「2」读屏念出来分不出说的是处还是版。
+            */
+            aria-label={`看第 ${index + 1} 版`}
+            onClick={() => session.liveVersionPick(itemId)}
+            className={`rounded-full px-2 py-0.5 text-[12px] tabular-nums transition-colors ${
+              on
+                ? "bg-[#f2eee8] text-[#4d4540]"
+                : "text-[#a0958a] hover:bg-[#f7f4ef] hover:text-[#5a5149]"
+            }`}
+          >
+            {index + 1}
+          </button>
+        );
+      })}
+    </span>
   );
 }
 

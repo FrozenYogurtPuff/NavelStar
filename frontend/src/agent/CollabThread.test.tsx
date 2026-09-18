@@ -452,7 +452,7 @@ describe("发起一轮之前，等写入真落盘了再发", () => {
     const calls = stubBackend();
     const onPendingAskSent = vi.fn();
     renderThread({
-      pendingAsk: { id: 7, threadId: threadIdForFocus(FOCUS), text: "按新原文再出一版。" },
+      pendingAsk: { id: 7, threadId: threadIdForFocus(FOCUS), text: "按新原文再出一版。", derivedFromItemId: null },
       onPendingAskSent,
       onFlushWrites: () => Promise.resolve(false),
     });
@@ -574,7 +574,7 @@ describe("别处拟好的那句话进这条脉络", () => {
     // 断言的「没发」「只发了一次」不是因为这条路本来就走不通。
     const calls = stubBackend();
     const onPendingAskSent = vi.fn();
-    renderThread({ pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT }, onPendingAskSent });
+    renderThread({ pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: null }, onPendingAskSent });
 
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
     await settle();
@@ -582,6 +582,36 @@ describe("别处拟好的那句话进这条脉络", () => {
     expect(onPendingAskSent).toHaveBeenCalledTimes(1);
     // 作者看得见它进来了——不是背地里发掉的。
     expect(screen.getByText(ASK_TEXT)).toBeInTheDocument();
+  });
+
+  it("「在此基础上继续修改」那句话，把「基于哪一条」一路带到请求体里", async () => {
+    /*
+      **判据落在真发出去的请求体上，不落在界面上。** 这条路少了那一格不会报错：这一轮
+      照样发得出去、照样有回答、照样落库，只是后端记不下「由哪一版改出」——两版并排、
+      互指、胶囊切版本从此全线哑掉，而屏幕上一切如常。
+
+      也顺手钉住**紧接着的下一轮不许还带着它**：那一格活在一个跨渲染的引用上
+      （`params`），忘了清就会把后面每一轮普通提问都记成「基于那一条改的」。
+    */
+    const calls = stubBackend();
+    renderThread({
+      pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: "item-7" },
+    });
+
+    await waitFor(() => expect(chats(calls)).toHaveLength(1));
+    const first = JSON.parse(String(chats(calls)[0].init?.body));
+    expect(first.forwardedProps.derivedFromItemId).toBe("item-7");
+
+    // 接着从输入框问一句普通的：那一格必须已经清掉。带 `null` 也不行——服务端按
+    // 「键在不在」判，键在而值不是非空字符串就是 400（`backend/agent.py`）。
+    const box = screen.getByLabelText("对这一章说点什么");
+    fireEvent.change(box, { target: { value: "接着说说别的" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+
+    await waitFor(() => expect(chats(calls)).toHaveLength(2));
+    expect(JSON.parse(String(chats(calls)[1].init?.body)).forwardedProps).not.toHaveProperty(
+      "derivedFromItemId",
+    );
   });
 
   it("拟给另一章的那句话，这一格一个字都不发", async () => {
@@ -593,7 +623,7 @@ describe("别处拟好的那句话进这条脉络", () => {
     */
     const calls = stubBackend();
     const onPendingAskSent = vi.fn();
-    renderThread({ pendingAsk: { id: 1, threadId: OTHER_THREAD, text: ASK_TEXT }, onPendingAskSent });
+    renderThread({ pendingAsk: { id: 1, threadId: OTHER_THREAD, text: ASK_TEXT, derivedFromItemId: null }, onPendingAskSent });
 
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await settle();
@@ -627,7 +657,7 @@ describe("别处拟好的那句话进这条脉络", () => {
     const calls = stubBackend();
     const onPendingAskSent = vi.fn();
     const { onFlushWrites } = renderThread(
-      { pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT }, onPendingAskSent },
+      { pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: null }, onPendingAskSent },
       (node) => <StrictMode>{node}</StrictMode>,
     );
 
@@ -659,7 +689,7 @@ describe("别处拟好的那句话进这条脉络", () => {
     const warns = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const { unmount, onFlushWrites } = renderThread({
-      pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT },
+      pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: null },
       onPendingAskSent,
     });
     // 不等它落定。等了就成了另一条测试。
@@ -692,6 +722,7 @@ describe("别处拟好的那句话进这条脉络", () => {
         id: 1,
         threadId: THIS_THREAD,
         text: ASK_TEXT,
+        derivedFromItemId: null,
       });
       const [mounting, setMounting] = useState(0);
       return (

@@ -75,7 +75,19 @@ import {
  * - `id`：一次「要」的身份。消费只认它，**不认文本**——同一处再点一次重出，作者要
  *   的就是再来一版，按文本去重会把第二次当成重复。
  */
-export type PendingAsk = { id: number; threadId: string; text: string };
+export type PendingAsk = {
+  id: number;
+  threadId: string;
+  text: string;
+  /**
+   * 这句话是「在此基础上继续修改」哪一条提议（L7）。`null` = 别的路拟的话（「让 agent
+   * 按新原文重出」那一条）。
+   *
+   * 这一格要一路带到请求体里去：没有它，新出的那几条提议身上就没有「由哪一版改出」，
+   * 两版并排、互指、胶囊切版本全线哑掉，而屏幕上看不出任何异样。
+   */
+  derivedFromItemId: string | null;
+};
 
 export type CollabThreadProps = {
   /** `null` 表示还没有落在任何一章上——没有焦点就没有脉络。 */
@@ -433,11 +445,23 @@ function PinnedThread({
    * `VariantAWrite.test.tsx` 的 `sentContextText()` 与 `margin-panel.test.tsx`
    * 那条「一个字不差」就是干这个的。
    */
-  const params = useRef<RunParams>({ threadId, focus, nowTimeId, contextText });
+  const params = useRef<RunParams>({
+    threadId,
+    focus,
+    nowTimeId,
+    contextText,
+    derivedFromItemId: null,
+  });
   params.current.threadId = threadId;
   params.current.focus = focus;
   params.current.nowTimeId = nowTimeId;
   params.current.contextText = contextText;
+  /*
+    **`derivedFromItemId` 故意不在这里赋值。** 上面四格每次渲染都从当下的 props 抄一遍；
+    这一格没有对应的 prop，它是「按下发送的那一下才知道」的东西，写在 `deliver()` 里
+    （下面 `send` 那一段）。要是也在这里抄一遍，「继续修改」送出去到 `requestInit` 拼
+    请求体之间随便一次重渲染就把它抹回 null，而那两拍之间本来就隔着好几次重渲染。
+  */
 
   const agent = useMemo(
     () =>
@@ -564,10 +588,16 @@ function PinnedThread({
    * 框里（`Composer` 发出去了才清框），框上面挂一句为什么、旁边一颗「重试保存」。
    */
   const send = useCallback(
-    (text: string): boolean | Promise<boolean> => {
+    (text: string, derivedFromItemId: string | null = null): boolean | Promise<boolean> => {
       if (waitingRef.current) return false;
       const deliver = () => {
         setBlocked(false);
+        /*
+          「这一轮是基于哪一条提议改的」——**在这里写，不在渲染里写**（理由见上面
+          `params` 那一段）。每一次发送都写一遍：普通输入框那条路传的是 `null`，所以
+          「继续修改」那一格不会漏到下一轮普通对话上去。
+        */
+        params.current.derivedFromItemId = derivedFromItemId;
         sentContexts.current = [...sentContexts.current, params.current.contextText];
         sentAt.current = [...sentAt.current, new Date().toISOString()];
         // 取的是 `params` 那个**活引用**里当下的焦点，也就是这一轮真的发出去的那一个，不是渲染
@@ -683,7 +713,7 @@ function PinnedThread({
       // 记账和发送同一拍。见上面那段：分开写会一次都发不出去。
       if (sentAskId.current === ask.id) return;
       sentAskId.current = ask.id;
-      const result = send(ask.text);
+      const result = send(ask.text, ask.derivedFromItemId);
       onPendingAskSent?.();
       // 没发出去（写入没存上，或者正卡在上一次的等待里）：这句话落回输入框，不许丢。上层那一份已经
       // 清掉了（上一行），框就是它唯一还在的地方。框里本来有字就接在后面，不盖掉作者自己打的。

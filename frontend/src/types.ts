@@ -246,6 +246,15 @@ export type PendingAskTarget = {
   threadId: string;
   text: string;
   requestId: number;
+  /**
+   * 这句话是「在此基础上继续修改」哪一条提议（L7）。`null` = 别的路拟的话
+   * （「让 agent 按新原文重出」那一条）。
+   *
+   * **必填，不给默认值。** 两条路拟的话在这一层长得一模一样，可选的话漏传一次就是
+   * 静默地退回「重出」的语义：这一轮照样发得出去、照样有回答，只是新出的那几条没有
+   * 「由哪一版改出」，两版并排从此哑掉，而屏幕上看不出任何异样。
+   */
+  derivedFromItemId: string | null;
 };
 
 /**
