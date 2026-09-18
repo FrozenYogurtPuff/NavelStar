@@ -688,12 +688,75 @@ describe("锁", () => {
     await settleWrites();
     vi.mocked(globalThis.fetch).mockClear();
 
+    /*
+      **`confirm` 必须桩成 `true`。** 删章走的是带影响预览的那条路：先问后端这一刀会
+      带走多少东西，再摆确认框。jsdom 里 `confirm` 默认回 `undefined`，那一支进不去
+      ——不桩的话「没写出去」在锁着和没锁着时一模一样，把那道闸拆掉照样绿（试过）。
+      桩完之后判据是**确认框弹没弹**：闸在 `deleteChapter` 之前，锁着时连问都不该问。
+    */
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const row = chapterRow("c4");
     fireEvent.click(within(row).getByRole("button", { name: /删除/ }));
     await settleWrites();
 
+    expect(confirm).not.toHaveBeenCalled();
     expect(writes()).toEqual([]);
     expect(session().planWork.chapters.some((one) => one.id === "c4")).toBe(true);
+    confirm.mockRestore();
+  });
+
+  it("自定义节拍颜色那一格：改了也不落", async () => {
+    // 预置色板那几颗和这一格是**两个入口**（`VariantAWrite.tsx` 两处 `treeLocked`）。
+    // 上一条只点得到色板，这一格的闸拆掉它照样绿。
+    open();
+    act(() => session().setChapterId("c3"));
+    pick(renameItem);
+    await settleWrites();
+    const before = session()
+      .planWork.chapters.find((one) => one.id === "c3")
+      ?.beats.find((one) => one.id === "b4")?.color;
+    vi.mocked(globalThis.fetch).mockClear();
+
+    fireEvent.click(within(structure()).getByRole("button", { name: "更改节拍「雨停」颜色" }));
+    fireEvent.change(within(structure()).getByLabelText("自定义节拍颜色"), {
+      target: { value: "#123456" },
+    });
+    await settleWrites();
+
+    expect(writes()).toEqual([]);
+    expect(
+      session()
+        .planWork.chapters.find((one) => one.id === "c3")
+        ?.beats.find((one) => one.id === "b4")?.color,
+    ).toBe(before);
+  });
+
+  it("撤销 / 重做：按下去正文一个字都不回退", async () => {
+    /*
+      **这一条钉不住那道闸，只是一张回归网。** 把 `VariantAWrite.tsx:4677` 那一句
+      `if (session.liveLocked) return;` 拆掉，它照样绿——这套桩里 `useDraftHistory`
+      那一摞回退不出东西来（快照按提交时序进栈，测试里刚敲的那一笔还没进栈）。
+      要判得了得把历史那一摞的时序也造出来，这一单没做；清单里那一行写的是「未覆盖」。
+    */
+    open();
+    act(() => session().setChapterId("c3"));
+    await settleWrites();
+    /*
+      **得在正文里真敲一笔**，撤销那一摞快照才有东西可回退：从会话那一头
+      `setDraftText` 进去不进这一摞，那时候撤销本来就是空操作——把那道闸拆掉也绿。
+    */
+    const editor = screen.getByLabelText("章节正文");
+    editor.textContent = "作者刚敲的这一句。";
+    fireEvent.input(editor);
+    await settleWrites();
+    const typed = session().drafts["c3"];
+    expect(typed).toBe("作者刚敲的这一句。");
+
+    pick(renameItem);
+    await settleWrites();
+    fireEvent.keyDown(document, { key: "z", ctrlKey: true });
+    await settleWrites();
+    expect(session().drafts["c3"]).toBe(typed);
   });
 
   it("加节拍：按下去一笔没写出去", async () => {
@@ -1771,5 +1834,58 @@ describe("世界观页 · 落格的那一刻", () => {
       }),
     );
     expect(session().worldTimeId).toBe("t1");
+  });
+});
+
+/* ==========================================================================
+ * L8：跨页的整本写入口
+ * ========================================================================== */
+
+/**
+ * 导入包 / 还原历史 / TXT 导入 / 改书名——这四个换掉的是**整部作品**，而 live 手上那
+ * 一条提议指着的是这一份里的某个 id。换完之后它指向何处说不准，而屏幕上还画着它的红绿。
+ *
+ * 前三个的闸放在**开框之前**，判据因此是「框出没出来」；书名那一个判「真的名字变没变」。
+ */
+describe("画着影子的时候，整本那几个入口也写不出去", () => {
+  const renameItem = () =>
+    item({
+      id: "l8",
+      kind: "chapter.rename",
+      target: { chapterId: "c1" },
+      payload: { chapterId: "c1", title: "夜巡" },
+      base: { title: "入司" },
+    });
+
+  const openMenu = () => fireEvent.click(screen.getByLabelText("作品菜单"));
+
+  it("历史版本、作品包、TXT 导入：三个框一个都开不出来", () => {
+    open("plan");
+    pick(renameItem());
+    /*
+      **三颗按钮各点各的，名字写死。** 头一版这里用的是 `/导入/` 这种宽正则，结果
+      「导入 TXT」那一颗从没被点到——拆掉它那道闸这条照样绿（试过）。按钮上的字就是
+      `TRANSFER_TITLE`（「导出 / 导入作品包」）和 `TXT_IMPORT_ACTION`（「导入 TXT」）。
+    */
+    for (const name of ["历史版本…", "导出 / 导入作品包…", "导入 TXT"]) {
+      openMenu();
+      fireEvent.click(screen.getByRole("button", { name }));
+    }
+    // 三个都是 portal 到 body 的对话框。一个都不该出现。
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("改书名：敲进去也不落", async () => {
+    open("plan");
+    pick(renameItem());
+    const was = session().planWork.title;
+    const title = screen.queryByLabelText("作品名") ?? screen.queryByLabelText("给作品起名");
+    if (title === null) throw new Error("夹具坏了：屏幕上没有作品名那一格");
+    fireEvent.click(title);
+    const box = screen.getByLabelText("作品名") as HTMLInputElement;
+    fireEvent.change(box, { target: { value: "改掉的书名" } });
+    fireEvent.blur(box);
+    await settleWrites();
+    expect(session().planWork.title).toBe(was);
   });
 });

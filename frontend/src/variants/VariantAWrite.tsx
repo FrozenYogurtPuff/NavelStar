@@ -5184,7 +5184,11 @@ export function WriteSurface() {
               hasCaret={selection !== null}
               onPaste={pasteAtCaret}
               onCollab={focusComposer}
-              onOpenVersions={() => session.setVersionsOpen(true)}
+              onOpenVersions={() => {
+                // 画着影子的时候不开（L8）：还原换掉的是整部作品，理由同顶栏那三颗。
+                if (session.liveLocked) return;
+                session.setVersionsOpen(true);
+              }}
             />
           </div>
         )}

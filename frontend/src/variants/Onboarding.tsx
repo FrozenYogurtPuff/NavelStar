@@ -44,6 +44,12 @@ export function WorkTitleField({
 
   const commit = () => {
     if (draft === null) return;
+    // 画着影子的时候改不动书名（L8）：它是整本作品上的一格字，和别处的写入口同一条
+    // 判据——`session.liveLocked`，全仓一个。
+    if (session.liveLocked) {
+      setDraft(null);
+      return;
+    }
     session.setWorkTitle(draft);
     setDraft(null);
   };

@@ -761,6 +761,10 @@ function TopBar() {
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
+                    // 画着影子的时候不开（L8）：这三颗换掉的是**整部作品**，而 live
+                    // 手上那一条提议指着的是这一份里的某个 id。换完之后它指向何处说不
+                    // 准，而屏幕上还画着它的红绿。闸放在开框之前——框都不该出来。
+                    if (session.liveLocked) return;
                     setVersionsOpen(true);
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
@@ -775,6 +779,7 @@ function TopBar() {
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
+                    if (session.liveLocked) return;
                     setTransferOpen(true);
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
@@ -789,6 +794,7 @@ function TopBar() {
                   type="button"
                   onClick={() => {
                     setMenuOpen(false);
+                    if (session.liveLocked) return;
                     setTxtOpen(true);
                   }}
                   className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"
@@ -859,7 +865,10 @@ function TopBar() {
       )}
       <RestoreNotice
         message={noticeWithUndo}
-        onOpen={() => setVersionsOpen(true)}
+        onOpen={() => {
+          if (session.liveLocked) return;
+          setVersionsOpen(true);
+        }}
         onDismiss={() => setWorkNotice(null)}
       />
       <PackageImportNotice
