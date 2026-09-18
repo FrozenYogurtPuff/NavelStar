@@ -52,7 +52,7 @@ Proposal = Callable[[str, str, str, int], dict[str, Any]]
 
 def _proposal_cases() -> dict[str, Proposal]:
     return {
-        "text.replace": lambda p, t, r, v: propose_text_change(p, t, r, "c1", "巡夜", f"巡夜改{v}", "r", "t1"),
+        "text.replace": lambda p, t, r, v: propose_text_change(p, t, r, "c1", "沈砚", f"沈砚改{v}", "r", "t1"),
         "text.insert": lambda p, t, r, v: propose_text_change(p, t, r, "c1", "", f"新增正文{v}", "r", "t1"),
         "plan.node.body": lambda p, t, r, v: propose_description_change(p, t, r, {"type": "plan.node", "id": "n1"}, f"节点正文{v}", "r"),
         "card.description": lambda p, t, r, v: propose_description_change(p, t, r, {"kind": "concept", "id": "k1"}, f"人物说明{v}", "r", at="origin"),

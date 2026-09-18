@@ -509,19 +509,30 @@ def propose_material_edit_tool(ctx: RunContext[AgentDeps], id: str, body: str | 
 
 def propose_text_change_tool(
     ctx: RunContext[AgentDeps], chapter_id: str, anchored_text: str, new_text: str, rationale: str,
+    after_paragraph: int | None = None,
+    replace_from: int | None = None, replace_to: int | None = None,
+    delete_from: int | None = None, delete_to: int | None = None,
+    head: str | None = None,
 ) -> dict[str, Any]:
     """提议一段正文改动；只写入变更清单，不修改作品。"""
     args = {
         "chapter_id": chapter_id, "anchored_text": anchored_text,
         "new_text": new_text, "rationale": rationale,
+        "after_paragraph": after_paragraph, "replace_from": replace_from,
+        "replace_to": replace_to, "delete_from": delete_from,
+        "delete_to": delete_to, "head": head,
     }
-    return ctx.deps.call(
-        "propose_text_change", args,
-        propose_text_change(
+    try:
+        result = propose_text_change(
             ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
             chapter_id, anchored_text, new_text, rationale, ctx.deps.now_time_id,
-        ),
-    )
+            after_paragraph=after_paragraph, replace_from=replace_from,
+            replace_to=replace_to, delete_from=delete_from, delete_to=delete_to,
+            head=head,
+        )
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_text_change", args, result)
 
 
 def propose_description_change_tool(

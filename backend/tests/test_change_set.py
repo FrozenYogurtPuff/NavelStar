@@ -299,7 +299,7 @@ def test_old_change_tables_migrate_without_losing_rows(
 def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> None:
     before_revision, before_work = _work_revision(seeded)
     text_result = propose_text_change(
-        str(seeded), "thread-1", "round-1", "c1", "原文锚点", "新文字", "理由",
+        str(seeded), "thread-1", "round-1", "c1", "沈砚", "新文字", "理由",
     )
     description_result = propose_description_change(
         str(seeded), "thread-1", "round-1", {"type": "concept", "kind": "concept", "id": "k1"},
@@ -312,6 +312,143 @@ def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> No
     assert "已修改" not in text_result["message"]
     assert "已记入清单第 2 条" in description_result["message"]
     assert len(list_items(seeded, "round-1")) == 2
+
+
+def test_manuscript_paragraph_contract_matches_backend_splitter() -> None:
+    contract = json.loads(
+        (Path(__file__).parents[2] / "contracts" / "manuscript-paragraph-cases.json").read_text()
+    )
+
+    assert contract["headLength"] == agent_tools_module.TEXT_PROPOSAL_HEAD_LENGTH
+    for case in contract["cases"]:
+        assert agent_tools_module._addressable_paragraphs(case["text"]) == case["paragraphs"], case["id"]
+
+
+@pytest.mark.parametrize(
+    ("address", "new_text", "expected_kind", "expected_target"),
+    [
+        (
+            {"after_paragraph": 2, "head": "第二段现在的开头足够长，"},
+            "插入的新段落。",
+            "text.insert",
+            {
+                "chapter_id": "c1", "anchor": "", "after_paragraph": 2,
+                "head": "第二段现在的开头足够长，",
+            },
+        ),
+        (
+            {"replace_from": 1, "replace_to": 2, "head": "第一段现在的开头足够长，"},
+            "替换后的正文。",
+            "text.replace",
+            {
+                "chapter_id": "c1", "anchor": "", "replace_from": 1,
+                "replace_to": 2, "head": "第一段现在的开头足够长，",
+            },
+        ),
+        (
+            {"delete_from": 2, "delete_to": 3, "head": "第二段现在的开头足够长，"},
+            "",
+            "text.replace",
+            {
+                "chapter_id": "c1", "anchor": "", "delete_from": 2,
+                "delete_to": 3, "head": "第二段现在的开头足够长，",
+            },
+        ),
+    ],
+    ids=["insert-after", "replace-range", "delete-range"],
+)
+def test_text_proposal_accepts_paragraph_addresses_and_stores_target(
+    seeded: Path,
+    address: dict[str, Any],
+    new_text: str,
+    expected_kind: str,
+    expected_target: dict[str, Any],
+) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(
+        str(seeded), "c1",
+        "第一段现在的开头足够长，后面继续。\n第二段现在的开头足够长，后面继续。\n第三段现在的开头足够长。",
+    )
+
+    result = propose_text_change(
+        str(seeded), "thread-paragraph", f"round-{expected_kind}", "c1",
+        "", new_text, "按段落定位", **address,
+    )
+
+    assert result["item"]["kind"] == expected_kind
+    assert result["item"]["target"] == expected_target
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert stored["target"] == expected_target
+
+
+def test_insert_after_final_paragraph_is_valid(seeded: Path) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "第一段\n第二段")
+    result = propose_text_change(
+        str(seeded), "thread-paragraph", "after-final", "c1", "", "第三段", "按段定位",
+        after_paragraph=2, head="第二段",
+    )
+    assert result["item"]["target"] == {
+        "chapter_id": "c1", "anchor": "", "after_paragraph": 2, "head": "第二段",
+    }
+
+
+def test_text_proposal_rejects_stale_or_out_of_range_paragraph_address_without_append(
+    seeded: Path,
+) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "第一段现在的开头足够长，后面继续。\n第二段现在的开头足够长，后面继续。")
+    before = len(list_items(seeded))
+
+    out_of_range = propose_text_change(
+        str(seeded), "thread-paragraph", "bad-range", "c1", "", "改稿", "按段定位",
+        after_paragraph=3, head="",
+    )
+    assert out_of_range["error"] == "invalid_target"
+    assert out_of_range["message"] == "这一章只有 2 段，先重读这一章"
+    assert len(list_items(seeded)) == before
+
+    stale = propose_text_change(
+        str(seeded), "thread-paragraph", "bad-head", "c1", "", "改稿", "按段定位",
+        replace_from=1, replace_to=2, head="旧的第一个前缀",
+    )
+    assert stale["error"] == "invalid_target"
+    assert stale["message"] == (
+        "第 1 段现在开头是『第一段现在的开头足够长，』，"
+        "和你给的『旧的第一个前缀』不一样，先重读这一章"
+    )
+    assert len(list_items(seeded)) == before
+
+
+def test_legacy_text_anchor_must_match_exactly_once_without_append(seeded: Path) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "重复锚点\n中间\n重复锚点")
+    before = len(list_items(seeded))
+    for anchor in ("不存在", "重复锚点"):
+        result = propose_text_change(
+            str(seeded), "thread-legacy", "bad", "c1", anchor, "改稿", "旧锚点",
+        )
+        assert result["error"] == "invalid_target"
+        assert "先重读这一章" in result["message"]
+        assert len(list_items(seeded)) == before
+
+
+def test_insert_before_first_paragraph_uses_zero_address(seeded: Path) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "第一段现在的开头足够长，后面继续。")
+    result = propose_text_change(
+        str(seeded), "thread-paragraph", "before", "c1", "", "新开头", "按段定位",
+        after_paragraph=0, head="",
+    )
+    assert result["item"]["target"] == {
+        "chapter_id": "c1", "anchor": "", "after_paragraph": 0, "head": "",
+    }
 
 
 def test_text_proposal_draft_issue_contract_names_both_public_paths() -> None:
@@ -839,7 +976,7 @@ def test_card_description_allows_missing_kind(seeded: Path) -> None:
 def test_base_json_is_captured_before_target_changes(seeded: Path) -> None:
     before = load_work(seeded)["chapters"][0]["text"]
     result = propose_text_change(
-        str(seeded), "t", "r", "c1", "青绫", "替换", "because",
+        str(seeded), "t", "r", "c1", "沈砚", "替换", "because",
     )
     with sqlite3.connect(seeded / "work.sqlite3") as conn:
         conn.execute("UPDATE chapter SET text=? WHERE id='c1'", ("作者后来改过",))

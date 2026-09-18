@@ -239,7 +239,7 @@ def _save_text_proposal_round(
     seeded: Path, *, thread_id: str, round_id: str
 ) -> dict[str, Any]:
     result = agent_tools_module.propose_text_change(
-        str(seeded), thread_id, round_id, "c1", "青绫", "替换文字", "测试理由"
+        str(seeded), thread_id, round_id, "c1", "沈砚", "替换文字", "测试理由"
     )
     save_round(
         seeded,
@@ -469,7 +469,7 @@ async def test_cancelled_stream_persists_round_with_already_created_proposal(
     async def dispatch_request(_request, **kwargs):
         deps = kwargs["deps"]
         agent_module.propose_text_change_tool(
-            cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "断线后仍可见", "保留提议"
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "沈砚", "断线后仍可见", "保留提议"
         )
 
         async def stream():
@@ -586,7 +586,7 @@ def test_completed_stream_persists_one_round_only(
     async def dispatch_request(_request, **kwargs):
         deps = kwargs["deps"]
         agent_module.propose_text_change_tool(
-            cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "正常完成提议", "保留提议"
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "沈砚", "正常完成提议", "保留提议"
         )
         await kwargs["on_complete"](SimpleNamespace(new_messages=list))
 
@@ -623,7 +623,7 @@ def test_dispatch_injects_its_real_round_id_into_propose_tools(seeded: Path, mon
         deps = kwargs["deps"]
         captured["round_id"] = deps.round_id
         agent_module.propose_text_change_tool(
-            cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "巡夜改", "测试提议"
+            cast(Any, SimpleNamespace(deps=deps)), "c1", "沈砚", "巡夜改", "测试提议"
         )
         async def stream():
             yield b""
@@ -683,8 +683,8 @@ def test_dispatch_derived_from_marks_every_new_item_and_all_reads(seeded: Path, 
         context = cast(Any, SimpleNamespace(deps=deps))
 
         async def stream():
-            agent_module.propose_text_change_tool(context, "c1", "巡夜", "新版一", "why")
-            agent_module.propose_text_change_tool(context, "c1", "巡夜", "新版二", "why")
+            agent_module.propose_text_change_tool(context, "c1", "沈砚", "新版一", "why")
+            agent_module.propose_text_change_tool(context, "c1", "沈砚", "新版二", "why")
             await kwargs["on_complete"](SimpleNamespace(new_messages=list))
             yield b""
 
@@ -1614,7 +1614,7 @@ def test_registered_propose_tool_does_not_change_work(seeded: Path) -> None:
         thread_id="propose-no-write", round_id="round-no-write",
     )
     result = agent_module.propose_text_change_tool(
-        cast(Any, SimpleNamespace(deps=deps)), "c1", "巡夜", "巡夜改", "测试提议"
+        cast(Any, SimpleNamespace(deps=deps)), "c1", "沈砚", "巡夜改", "测试提议"
     )
     assert result["message"] == "已记入清单第 1 条"
 
@@ -1632,7 +1632,7 @@ def test_short_chapter_text_proposal_is_not_rejected_by_word_count(
     )
     result = agent_module.propose_text_change_tool(
         cast(Any, SimpleNamespace(deps=deps)),
-        "c1", "巡夜", "改", "篇幅是提示，不是硬校验",
+        "c1", "沈砚", "改", "篇幅是提示，不是硬校验",
     )
     assert result.get("error") is None
     assert result["item"]["payload"]["text"] == "改"
@@ -1820,6 +1820,7 @@ def test_agent_system_prompt_tells_model_to_keep_ids_out_of_author_facing_text(
         "要记账就用 propose_plan_node_* 落到计划节点上",
         "一章通常两三千字",
         "写到接近这一章篇幅时收在让人想看下一章的地方",
+        "不硬查字数，不要因为字数拒绝提议",
     ],
 )
 def test_agent_system_prompt_pins_serialized_rhythm_and_foreshadowing_guidance(

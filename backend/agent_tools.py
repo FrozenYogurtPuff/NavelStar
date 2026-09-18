@@ -532,9 +532,15 @@ def search_text(
 def _paragraphs(text: str) -> list[str]:
     if not text:
         return []
-    # Mirror manuscriptParagraphRanges: leading separators do not create an
-    # addressable empty paragraph.
+    # Preserve the search/index chunk boundary: paragraphs are separated by a
+    # blank line, while a single newline remains inside one searchable chunk.
     return [part for part in re.split(r"\n(?:[\t ]*\n)+", text) if part]
+
+
+def _addressable_paragraphs(text: str) -> list[str]:
+    if not text:
+        return []
+    return [part for part in re.split(r"\n(?:[\t ]*\n)*", text) if part]
 
 
 def _beat_for_paragraph(chapter: Mapping[str, Any], paragraph: str) -> dict[str, Any] | None:
@@ -1257,16 +1263,89 @@ def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str,
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="writing.rule.add", target={"ruleId": rule_id, "text": normalized}, payload={"ruleId": rule_id, "text": text}, rationale=rationale, base={"exists": False, "ruleId": rule_id})
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
+TEXT_PROPOSAL_HEAD_LENGTH = 12
+
+
+def _paragraph_address_target(
+    paragraphs: list[str], *, after_paragraph: int | None,
+    replace_from: int | None, replace_to: int | None,
+    delete_from: int | None, delete_to: int | None, head: str | None,
+) -> tuple[str, dict[str, Any]] | dict[str, str] | None:
+    actions = (
+        after_paragraph is not None,
+        replace_from is not None or replace_to is not None,
+        delete_from is not None or delete_to is not None,
+    )
+    if sum(actions) == 0:
+        return None
+    if sum(actions) != 1 or head is None:
+        return {"error": "invalid_target", "message": "段落定位只能写一种动作，并且必须带 head"}
+
+    count = len(paragraphs)
+    if after_paragraph is not None:
+        if not 0 <= after_paragraph <= count:
+            return {"error": "invalid_target", "message": f"这一章只有 {count} 段，先重读这一章"}
+        paragraph_number = after_paragraph
+        target = {"after_paragraph": after_paragraph, "head": head}
+        kind = "text.insert"
+    else:
+        start = replace_from if replace_from is not None else delete_from
+        end = replace_to if replace_to is not None else delete_to
+        if start is None or end is None or start < 1 or start > end or end > count:
+            return {"error": "invalid_target", "message": f"这一章只有 {count} 段，先重读这一章"}
+        paragraph_number = start
+        if replace_from is not None:
+            target = {"replace_from": start, "replace_to": end, "head": head}
+        else:
+            target = {"delete_from": start, "delete_to": end, "head": head}
+        kind = "text.replace"
+
+    current_head = "" if paragraph_number == 0 else paragraphs[paragraph_number - 1][:TEXT_PROPOSAL_HEAD_LENGTH]
+    if head != current_head:
+        return {
+            "error": "invalid_target",
+            "message": (
+                f"第 {paragraph_number} 段现在开头是『{current_head}』，"
+                f"和你给的『{head}』不一样，先重读这一章"
+            ),
+        }
+    return kind, target
+
+
 def propose_text_change(
     package: str, thread_id: str, round_id: str, chapter_id: str,
-    anchored_text: str, new_text: str, rationale: str, now_time_id: str | None = None,
+    anchored_text: str = "", new_text: str = "", rationale: str = "",
+    now_time_id: str | None = None, *, after_paragraph: int | None = None,
+    replace_from: int | None = None, replace_to: int | None = None,
+    delete_from: int | None = None, delete_to: int | None = None,
+    head: str | None = None,
 ) -> dict[str, Any]:
-    """Append a manuscript proposal and its shared draft-check result."""
+    """Validate and append a manuscript proposal with its draft-check result."""
+    work = load_work(package)
+    chapter = next((c for c in _items(work, "chapters") if c.get("id") == chapter_id), None)
+    if chapter is None:
+        raise InvalidTarget(f"找不到章节「{chapter_id}」")
     target = {"chapter_id": chapter_id, "anchor": anchored_text}
-    kind = "text.replace" if anchored_text else "text.insert"
-    checked = check_draft(load_work(package), chapter_id, new_text, now_time_id=now_time_id)
-    # Defensive only: proposal_base already rejects a missing chapter, so this branch is unreachable
-    # through today's proposal path and intentionally has no direct test.
+    addressed = _paragraph_address_target(
+        _addressable_paragraphs(str(chapter.get("text", ""))),
+        after_paragraph=after_paragraph, replace_from=replace_from, replace_to=replace_to,
+        delete_from=delete_from, delete_to=delete_to, head=head,
+    )
+    if isinstance(addressed, dict):
+        return addressed
+    if addressed is None:
+        kind = "text.replace" if anchored_text else "text.insert"
+        if anchored_text:
+            occurrences = str(chapter.get("text", "")).count(anchored_text)
+            if occurrences != 1:
+                message = "当前正文里没有这段原文" if occurrences == 0 else "当前正文里这段原文出现了不止一次"
+                return {"error": "invalid_target", "message": f"{message}，先重读这一章"}
+    else:
+        kind, paragraph_target = addressed
+        target.update(paragraph_target)
+
+    checked = check_draft(work, chapter_id, new_text, now_time_id=now_time_id)
+    # Defensive only: the chapter lookup above already rejected this case.
     if checked.get("found") is False:
         raise InvalidTarget(str(checked.get("reason", "草稿检查失败")))
     issues = checked["issues"]

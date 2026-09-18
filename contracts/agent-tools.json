@@ -34,7 +34,13 @@
     "chapter_id",
     "anchored_text",
     "new_text",
-    "rationale"
+    "rationale",
+    "after_paragraph",
+    "replace_from",
+    "replace_to",
+    "delete_from",
+    "delete_to",
+    "head"
   ],
   "propose_chapter_rename": [
     "chapter_id",
