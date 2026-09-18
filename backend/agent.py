@@ -133,7 +133,7 @@ def _register_tools(target: Any) -> None:
     target.tool(find_style_examples_tool, name="find_style_examples")
     target.tool(propose_text_change_tool, name="propose_text_change")
     target.tool(propose_writing_rule_tool, name="propose_writing_rule")
-    target.tool(propose_material_add_tool, name="propose_material_add")
+    target.tool(propose_material_tool, name="propose_material")
     target.tool(propose_chapter_rename_tool, name="propose_chapter_rename")
     target.tool(propose_chapter_move_tool, name="propose_chapter_move")
     target.tool(propose_chapter_add_tool, name="propose_chapter_add")
@@ -146,9 +146,8 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_beat_merge_tool, name="propose_beat_merge")
     target.tool(propose_beat_move_tool, name="propose_beat_move")
     target.tool(propose_beat_range_tool, name="propose_beat_range")
-    target.tool(propose_material_edit_tool, name="propose_material_edit")
     target.tool(propose_description_change_tool, name="propose_description_change")
-    for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
+    for tool, name in ((propose_time_point_tool, "propose_time_point"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_tool, "propose_relation")):
         target.tool(tool, name=name)
 
 
@@ -514,6 +513,30 @@ def propose_chapter_move_tool(ctx: RunContext[AgentDeps], chapter_id: str, volum
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_chapter_move", args, result)
 
+def propose_material_tool(
+    ctx: RunContext[AgentDeps], action: str, id: str | None, title: str | None,
+    body: str | None, use_when: str | None, after_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    """新增或编辑资料卡；after_id 为空表示放在最前。"""
+    args = {"action": action, "id": id, "title": title, "body": body, "use_when": use_when, "after_id": after_id, "rationale": rationale}
+    try:
+        if action == "add":
+            if id is not None:
+                raise InvalidTarget("新增资料卡不接受 id")
+            if title is None or body is None or use_when is None:
+                raise InvalidTarget("新增资料卡需要 title、body、use_when")
+            result = propose_material_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, title, body, use_when, after_id, rationale)
+        elif action == "edit":
+            if id is None:
+                raise InvalidTarget("编辑资料卡必须提供 id")
+            result = propose_material_edit(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, body, use_when, rationale)
+        else:
+            raise InvalidTarget("资料卡 action 必须是 add 或 edit")
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_material", args, result)
+
+
 def propose_material_add_tool(
     ctx: RunContext[AgentDeps], title: str, body: str, use_when: str,
     after_id: str | None = None, rationale: str = "",
@@ -524,7 +547,7 @@ def propose_material_add_tool(
         result = propose_material_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, title, body, use_when, after_id, rationale)
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_material_add", args, result)
+    return ctx.deps.call("propose_material", args, result)
 
 
 def propose_material_edit_tool(ctx: RunContext[AgentDeps], id: str, body: str | None = None, use_when: str | None = None, rationale: str = "") -> dict[str, Any]:
@@ -534,7 +557,7 @@ def propose_material_edit_tool(ctx: RunContext[AgentDeps], id: str, body: str | 
         result = propose_material_edit(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, body, use_when, rationale)
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_material_edit", args, result)
+    return ctx.deps.call("propose_material", args, result)
 
 
 def propose_text_change_tool(
@@ -592,6 +615,40 @@ def propose_description_change_tool(
     return ctx.deps.call("propose_description_change", args, result)
 
 
+def propose_time_point_tool(
+    ctx: RunContext[AgentDeps], action: str, id: str | None, parent_id: str | None,
+    after_id: str | None, title: str | None, description: str | None, rationale: str,
+) -> dict[str, Any]:
+    """新增、移动、编辑或删除时刻；时刻和位置必须显式传入，after_id 为空表示最前。"""
+    args = {"action": action, "id": id, "parent_id": parent_id, "after_id": after_id, "title": title, "description": description, "rationale": rationale}
+    try:
+        if action == "add":
+            if id is not None or title is None:
+                raise InvalidTarget("新增时刻不接受 id 且必须提供 title")
+            from .agent_tools import propose_time_point_add
+            result = propose_time_point_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, parent_id, after_id, title, description, rationale)
+        elif action == "move":
+            if id is None:
+                raise InvalidTarget("移动时刻必须提供 id")
+            from .agent_tools import propose_time_point_move
+            result = propose_time_point_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, parent_id, after_id, rationale)
+        elif action == "edit":
+            if id is None:
+                raise InvalidTarget("编辑时刻必须提供 id")
+            from .agent_tools import propose_time_point_rename
+            result = propose_time_point_rename(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, title, description, rationale)
+        elif action == "remove":
+            if id is None:
+                raise InvalidTarget("删除时刻必须提供 id")
+            from .agent_tools import propose_time_point_remove
+            result = propose_time_point_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
+        else:
+            raise InvalidTarget("时刻 action 必须是 add、move、edit 或 remove")
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_time_point", args, result)
+
+
 def propose_time_point_add_tool(ctx: RunContext[AgentDeps], parent_id: str | None, after_id: str | None, title: str, description: str | None = None, rationale: str = "") -> dict[str, Any]:
     """提议新增时刻；parent_id 缺省为顶层，after_id 缺省为最前，只写入变更清单，不修改作品。"""
     from .agent_tools import propose_time_point_add
@@ -599,14 +656,14 @@ def propose_time_point_add_tool(ctx: RunContext[AgentDeps], parent_id: str | Non
         "parent_id": parent_id, "after_id": after_id, "title": title,
         "description": description, "rationale": rationale,
     }
-    return ctx.deps.call("propose_time_point_add", args, propose_time_point_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, parent_id, after_id, title, description, rationale))
+    return ctx.deps.call("propose_time_point", args, propose_time_point_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, parent_id, after_id, title, description, rationale))
 
 
 def propose_time_point_move_tool(ctx: RunContext[AgentDeps], id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
     """提议移动时刻到指定父级和兄弟位置，只写入变更清单，不修改作品。"""
     from .agent_tools import propose_time_point_move
     args = {"id": id, "parent_id": parent_id, "after_id": after_id, "rationale": rationale}
-    return ctx.deps.call("propose_time_point_move", args, propose_time_point_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, parent_id, after_id, rationale))
+    return ctx.deps.call("propose_time_point", args, propose_time_point_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, parent_id, after_id, rationale))
 
 
 def propose_time_point_rename_tool(ctx: RunContext[AgentDeps], id: str, title: str | None = None, description: str | None = None, rationale: str = "") -> dict[str, Any]:
@@ -624,14 +681,14 @@ def propose_time_point_rename_tool(ctx: RunContext[AgentDeps], id: str, title: s
         )
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_time_point_rename", args, result)
+    return ctx.deps.call("propose_time_point", args, result)
 
 
 def propose_time_point_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
     """提议删除时刻，只写入变更清单，不修改作品。"""
     from .agent_tools import propose_time_point_remove
     args = {"id": id, "rationale": rationale}
-    return ctx.deps.call("propose_time_point_remove", args, propose_time_point_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
+    return ctx.deps.call("propose_time_point", args, propose_time_point_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
 
 
 def propose_card_existence_tool(ctx: RunContext[AgentDeps], id: str, exists_from: str | None = None, exists_until: str | None = None, rationale: str = "") -> dict[str, Any]:
@@ -679,6 +736,29 @@ def propose_plan_node_move_tool(ctx: RunContext[AgentDeps], id: str, after_id: s
     return ctx.deps.call("propose_plan_node_move", args, propose_plan_node_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, after_id, rationale))
 
 
+def propose_relation_tool(
+    ctx: RunContext[AgentDeps], action: str, id: str | None, a_id: str | None,
+    b_id: str | None, relation_type: str | None, description: str | None,
+    directed: bool | None, rationale: str,
+) -> dict[str, Any]:
+    """新增或删除关系；删除只认关系 id，不用 a_id/b_id 推断。"""
+    args = {"action": action, "id": id, "a_id": a_id, "b_id": b_id, "relation_type": relation_type, "description": description, "directed": directed, "rationale": rationale}
+    try:
+        if action == "add":
+            if id is not None or a_id is None or b_id is None or relation_type is None or description is None:
+                raise InvalidTarget("新增关系需要 a_id、b_id、relation_type、description，且不接受 id")
+            result = propose_relation_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, a_id, b_id, relation_type, description, rationale, bool(directed))
+        elif action == "remove":
+            if id is None:
+                raise InvalidTarget("删除关系必须提供 id")
+            result = propose_relation_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
+        else:
+            raise InvalidTarget("关系 action 必须是 add 或 remove")
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_relation", args, result)
+
+
 def propose_relation_add_tool(ctx: RunContext[AgentDeps], a_id: str, b_id: str, type: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:
     """提议新增关系卡；两端必须是不同的概念卡 id。"""
     args = {
@@ -689,13 +769,13 @@ def propose_relation_add_tool(ctx: RunContext[AgentDeps], a_id: str, b_id: str, 
         result = propose_relation_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, a_id, b_id, type, description, rationale, directed)
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_relation_add", args, result)
+    return ctx.deps.call("propose_relation", args, result)
 
 
 def propose_relation_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
     """提议删除关系卡；只写入变更清单，不修改作品。"""
     args = {"id": id, "rationale": rationale}
-    return ctx.deps.call("propose_relation_remove", args, propose_relation_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
+    return ctx.deps.call("propose_relation", args, propose_relation_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
 
 
 def configured_model() -> Any | None:

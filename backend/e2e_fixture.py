@@ -320,12 +320,12 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "keep_beat_id": str(merge_beats[0]["id"]),
             "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_material_edit", "kind": "material.edit", "args": {
-            "id": str(first_material["id"]),
+        {"tool": "propose_material", "kind": "material.edit", "args": {"action": "edit",
+            "id": str(first_material["id"]), "title": None,
             "body": f"{first_material.get('body', '')}\nT11 撤回验收补记。",
-            "use_when": first_material.get("useWhen"), "rationale": "T11 各类夹具",
+            "use_when": first_material.get("useWhen"), "after_id": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_material_add", "kind": "material.add", "args": {
+        {"tool": "propose_material", "kind": "material.add", "args": {"action": "add", "id": None,
             "title": "T11撤回验收资料", "body": "只供浏览器逐类应用与撤回。",
             "use_when": "T11 真浏览器验收时", "after_id": str(last_material["id"]),
             "rationale": "T11 各类夹具",
@@ -347,18 +347,18 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "target": {"id": "n7", "type": "plan.node"},
             "new_description": "T11 计划节点正文改写。", "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_time_point_add", "kind": "time.point.add", "args": {
+        {"tool": "propose_time_point", "kind": "time.point.add", "args": {"action": "add", "id": None,
             "parent_id": "sf2", "after_id": "t2", "title": "T11新增时刻",
             "description": "只供逐类应用与撤回。", "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_time_point_move", "kind": "time.point.move", "args": {
-            "id": "t5", "parent_id": "sf3", "after_id": "t3", "rationale": "T11 各类夹具",
+        {"tool": "propose_time_point", "kind": "time.point.move", "args": {"action": "move",
+            "id": "t5", "parent_id": "sf3", "after_id": "t3", "title": None, "description": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_time_point_rename", "kind": "time.point.rename", "args": {
-            "id": "t4", "title": "南市火后（T11）", "description": None, "rationale": "T11 各类夹具",
+        {"tool": "propose_time_point", "kind": "time.point.rename", "args": {"action": "edit",
+            "id": "t4", "parent_id": None, "after_id": None, "title": "南市火后（T11）", "description": None, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_time_point_remove", "kind": "time.point.remove", "args": {
-            "id": "t0", "rationale": "T11 各类夹具",
+        {"tool": "propose_time_point", "kind": "time.point.remove", "args": {"action": "remove",
+            "id": "t0", "parent_id": None, "after_id": None, "title": None, "description": None, "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_description_change", "kind": "card.description", "args": {
             "target": {"id": "k3", "kind": "concept"},
@@ -367,12 +367,12 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"tool": "propose_card_existence", "kind": "card.existence", "args": {
             "id": "k4", "exists_from": "t1", "exists_until": "forever", "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_relation_add", "kind": "relation.add", "args": {
-            "a_id": "k2", "b_id": "k3", "type": "关联", "description": "T11 关系新增。",
+        {"tool": "propose_relation", "kind": "relation.add", "args": {"action": "add", "id": None,
+            "a_id": "k2", "b_id": "k3", "relation_type": "关联", "description": "T11 关系新增。",
             "directed": False, "rationale": "T11 各类夹具",
         }},
-        {"tool": "propose_relation_remove", "kind": "relation.remove", "args": {
-            "id": "rel1", "rationale": "T11 各类夹具",
+        {"tool": "propose_relation", "kind": "relation.remove", "args": {"action": "remove",
+            "id": "rel1", "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None, "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_text_change", "kind": "text.replace", "args": {
             "chapter_id": "c3", "anchored_text": "雨落到第三更才停。", "new_text": "雨落到第三更才停（T11）。",

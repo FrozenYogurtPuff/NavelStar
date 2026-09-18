@@ -87,29 +87,6 @@
     "rationale",
     "at"
   ],
-  "propose_time_point_add": [
-    "parent_id",
-    "after_id",
-    "title",
-    "description",
-    "rationale"
-  ],
-  "propose_time_point_move": [
-    "id",
-    "parent_id",
-    "after_id",
-    "rationale"
-  ],
-  "propose_time_point_rename": [
-    "id",
-    "title",
-    "description",
-    "rationale"
-  ],
-  "propose_time_point_remove": [
-    "id",
-    "rationale"
-  ],
   "propose_card_existence": [
     "id",
     "exists_from",
@@ -131,18 +108,6 @@
   "propose_plan_node_move": [
     "id",
     "after_id",
-    "rationale"
-  ],
-  "propose_relation_add": [
-    "a_id",
-    "b_id",
-    "type",
-    "description",
-    "rationale",
-    "directed"
-  ],
-  "propose_relation_remove": [
-    "id",
     "rationale"
   ],
   "semantic_search": [
@@ -176,19 +141,6 @@
     "text",
     "rationale"
   ],
-  "propose_material_edit": [
-    "id",
-    "body",
-    "use_when",
-    "rationale"
-  ],
-  "propose_material_add": [
-    "title",
-    "body",
-    "use_when",
-    "after_id",
-    "rationale"
-  ],
   "propose_beat_move": [
     "beat_id",
     "after_id",
@@ -219,6 +171,34 @@
   "propose_beat_merge": [
     "beat_ids",
     "keep_beat_id",
+    "rationale"
+  ],
+  "propose_material": [
+    "action",
+    "id",
+    "title",
+    "body",
+    "use_when",
+    "after_id",
+    "rationale"
+  ],
+  "propose_relation": [
+    "action",
+    "id",
+    "a_id",
+    "b_id",
+    "relation_type",
+    "description",
+    "directed",
+    "rationale"
+  ],
+  "propose_time_point": [
+    "action",
+    "id",
+    "parent_id",
+    "after_id",
+    "title",
+    "description",
     "rationale"
   ]
 }

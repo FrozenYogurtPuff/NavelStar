@@ -1683,18 +1683,9 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
             "new_description": "改", "rationale": "r", "at": "origin",
         }),
         "read_timeline": (agent_module.read_timeline_tool, {}),
-        "propose_time_point_add": (agent_module.propose_time_point_add_tool, {
-            "parent_id": "sf2", "after_id": "t1", "title": "新增时刻",
-            "description": "说明", "rationale": "r",
-        }),
-        "propose_time_point_move": (agent_module.propose_time_point_move_tool, {
-            "id": "t2", "parent_id": "sf2", "after_id": "t1", "rationale": "r",
-        }),
-        "propose_time_point_rename": (agent_module.propose_time_point_rename_tool, {
-            "id": "t1", "title": "入司夜改", "description": "说明", "rationale": "r",
-        }),
-        "propose_time_point_remove": (agent_module.propose_time_point_remove_tool, {
-            "id": "t2", "rationale": "r",
+        "propose_time_point": (agent_module.propose_time_point_tool, {
+            "action": "edit", "id": "t1", "parent_id": "sf2", "after_id": None,
+            "title": "入司夜改", "description": "说明", "rationale": "r",
         }),
         "propose_card_existence": (agent_module.propose_card_existence_tool, {
             "id": "k1", "exists_from": "origin", "exists_until": "t4", "rationale": "r",
@@ -1709,16 +1700,12 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_plan_node_move": (agent_module.propose_plan_node_move_tool, {
             "id": "n6", "after_id": "n3", "rationale": "r",
         }),
-        "propose_relation_add": (agent_module.propose_relation_add_tool, {
-            "a_id": "k1", "b_id": "k2", "type": "同僚", "description": "新关系",
-            "rationale": "r", "directed": False,
-        }),
-        "propose_relation_remove": (agent_module.propose_relation_remove_tool, {
-            "id": "rel1", "rationale": "r",
+        "propose_relation": (agent_module.propose_relation_tool, {
+            "action": "remove", "id": "rel1", "a_id": None, "b_id": None,
+            "relation_type": None, "description": None, "directed": None, "rationale": "r",
         }),
         "propose_writing_rule": (agent_module.propose_writing_rule_tool, {"text": "守则", "rationale": "r"}),
-        "propose_material_add": (agent_module.propose_material_add_tool, {"title": "新资料", "body": "正文", "use_when": "提示", "after_id": None, "rationale": "r"}),
-        "propose_material_edit": (agent_module.propose_material_edit_tool, {"id": "m1", "body": "改", "use_when": None, "rationale": "r"}),
+        "propose_material": (agent_module.propose_material_tool, {"action": "edit", "id": "m1", "title": None, "body": "改", "use_when": None, "after_id": None, "rationale": "r"}),
         "propose_chapter_rename": (agent_module.propose_chapter_rename_tool, {"chapter_id": "c1", "title": "新章名", "rationale": "r"}),
         "propose_chapter_move": (agent_module.propose_chapter_move_tool, {"chapter_id": "c1", "volume_id": "sf1", "after_id": None, "rationale": "r"}),
         "propose_chapter_add": (agent_module.propose_chapter_add_tool, {"volume_id": "sf1", "after_id": None, "title": "新增章", "text": "正文", "outline": "章纲", "rationale": "r"}),
@@ -1749,6 +1736,81 @@ async def test_chapter_summary_generator_uses_current_round_model_and_title(monk
     )
     assert result == "摘要"
     assert seen == {"chapter_id": "c1", "chapter_title": "入司", "chapter_text": "正文", "model": model}
+
+
+def test_t7_r1_registers_merged_tools_and_removes_old_names() -> None:
+    class Registry:
+        def __init__(self) -> None:
+            self.names: list[str] = []
+        def tool(self, _function: Any, *, name: str) -> None:
+            self.names.append(name)
+
+    registry = Registry()
+    agent_module._register_tools(registry)
+    assert {"propose_material", "propose_relation", "propose_time_point"} <= set(registry.names)
+    assert not ({
+        "propose_material_add", "propose_material_edit",
+        "propose_relation_add", "propose_relation_remove",
+        "propose_time_point_add", "propose_time_point_move",
+        "propose_time_point_rename", "propose_time_point_remove",
+    } & set(registry.names))
+
+
+@pytest.mark.parametrize(
+    ("function_name", "action", "arguments"),
+    [
+        ("propose_material_tool", "bogus", {"id": None, "title": None, "body": None, "use_when": None, "after_id": None}),
+        ("propose_relation_tool", "bogus", {"id": None, "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None}),
+        ("propose_time_point_tool", "bogus", {"id": None, "parent_id": None, "after_id": None, "title": None, "description": None}),
+    ],
+)
+def test_t7_merged_tools_reject_unknown_actions(
+    seeded: Path, function_name: str, action: str, arguments: dict[str, Any],
+) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="t7-invalid-action", round_id="t7-invalid-action",
+    )
+    function = getattr(agent_module, function_name)
+    result = function(cast(Any, SimpleNamespace(deps=deps)), action=action, rationale="r", **arguments)
+    assert result["error"] == "invalid_target"
+    assert deps.tool_calls[-1]["name"] in {"propose_material", "propose_relation", "propose_time_point"}
+    assert len(deps.tool_calls) == 1
+
+
+def test_t7_merged_tools_require_id_for_non_add_actions(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="t7-missing-id", round_id="t7-missing-id",
+    )
+    material = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", None, None, "body", None, None, "r")
+    time_point = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", None, "sf2", None, None, None, "r")
+    relation = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", None, None, None, None, None, None, "r")
+    assert [result["error"] for result in (material, time_point, relation)] == ["invalid_target"] * 3
+
+
+def test_t7_material_edit_keeps_unset_fields_and_time_move_keeps_parent_and_first_position(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="t7-payload", round_id="t7-payload",
+    )
+    material = load_work(seeded)["materials"][0]
+    added = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, "新增", "正文", "提示", None, "r")
+    assert added["item"]["payload"]["afterId"] is None
+    edited = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", material["id"], None, "只改正文", None, None, "r")
+    assert edited["item"]["payload"]["after"] == {"body": "只改正文"}
+    moved = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", "t5", "sf3", None, None, None, "r")
+    assert moved["item"]["payload"] == {"parent_id": "sf3", "after_id": None}
+    assert moved["item"]["target"] == {"id": "t5"}
+
+
+def test_t7_relation_remove_requires_relation_id_not_endpoints(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="t7-relation-id", round_id="t7-relation-id",
+    )
+    result = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", None, "k1", "k2", None, None, None, "r")
+    assert result["error"] == "invalid_target"
 
 
 def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, monkeypatch) -> None:
@@ -1785,7 +1847,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 42
+    assert len(recorded) == 37
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -2080,7 +2142,7 @@ def test_recorded_propose_arguments_are_json_and_match_contract(seeded: Path) ->
 
 def test_recorded_structure_tool_call_survives_save_round(seeded: Path) -> None:
     contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
-    function, arguments = _registered_tool_calls()["propose_time_point_add"]
+    function, arguments = _registered_tool_calls()["propose_time_point"]
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
         thread_id="serializable-structure", round_id="serializable-structure-round",
@@ -2099,7 +2161,7 @@ def test_recorded_structure_tool_call_survives_save_round(seeded: Path) -> None:
         ).fetchone()
         assert row is not None
         assert conn.execute("SELECT COUNT(*) FROM tool_call WHERE round_id=?", (deps.round_id,)).fetchone()[0] == 1
-    assert set(json.loads(row[0])) == set(contract["propose_time_point_add"])
+    assert set(json.loads(row[0])) == set(contract["propose_time_point"])
 
 
 def test_agent_tool_parameter_contract_catches_m4b_args_drift(seeded: Path) -> None:
@@ -2349,13 +2411,12 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 42
+    assert isinstance(tools, list) and len(tools) == 37
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }
     assert all(tool.description for tool in tools)
-    assert any("作者要改某张资料卡的正文或使用提示时使用" in tool.description for tool in tools if tool.name == "propose_material_edit")
-    assert any("作者要新添一张资料卡时使用" in tool.description for tool in tools if tool.name == "propose_material_add")
+    assert any("新增或编辑资料卡" in tool.description for tool in tools if tool.name == "propose_material")
 
 
 def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> None:

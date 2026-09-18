@@ -32,6 +32,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend import e2e_fixture
+from backend.e2e_fixture import _all_kinds_calls
 from backend.storage import sample_seed
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -122,6 +123,22 @@ def _frontend_change_kinds() -> set[str]:
     source = (REPO_ROOT / "frontend" / "src" / "changeList.ts").read_text(encoding="utf-8")
     block = source.split("const CHANGE_KINDS =", 1)[1].split("export function shapeOf", 1)[0]
     return set(re.findall(r'^\s+"([a-z.]+)",$', block, re.MULTILINE))
+
+
+def test_t7_merged_tools_keep_their_registered_change_kinds(seed: dict[str, Any]) -> None:
+    calls = _all_kinds_calls(seed)
+    by_tool: dict[str, set[str]] = {}
+    for call in calls:
+        by_tool.setdefault(str(call["tool"]), set()).add(str(call["kind"]))
+    assert by_tool["propose_material"] == {"material.add", "material.edit"}
+    assert by_tool["propose_relation"] == {"relation.add", "relation.remove"}
+    assert by_tool["propose_time_point"] == {
+        "time.point.add", "time.point.move", "time.point.rename", "time.point.remove",
+    }
+    source = (Path(__file__).parents[2] / "frontend/src/changeList.ts").read_text()
+    registered = set(re.findall(r'"([^"\\]+)"\s*,\n\s*\{\s*shape:', source))
+    merged = by_tool["propose_material"] | by_tool["propose_relation"] | by_tool["propose_time_point"]
+    assert merged <= registered
 
 
 def test_all_kinds_call_script_covers_all_29_change_list_kinds(seed: dict[str, Any]) -> None:
