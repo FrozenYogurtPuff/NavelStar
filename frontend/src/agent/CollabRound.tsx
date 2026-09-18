@@ -756,23 +756,28 @@ function ContextStep({ text }: { text: string }) {
   );
 }
 
+/**
+ * 挑出自己那个记号的工具，一个名字一条。
+ *
+ * ~~原来这里是个 `switch`。~~ **2026-09-19 摊成一张表**，为的是判据能遍历它：`switch` 从外面
+ * 读不出它认了哪几个名字，于是后端改名之后这里悄悄退回默认记号，**一条测试都不会红**
+ * （T7 合并工具名时 `search_text` 就会这样丢掉 ⌕）。摊成表之后
+ * `agent/tool-contract-coverage.test.ts` 那道守卫能问「这张表上的名字还在合同里吗」。
+ *
+ * **这是一张 opt-in 的表**：没挑记号的工具落到默认的 `note`，那是正常的，不算漏。
+ */
+export const GLYPH_BY_TOOL: Readonly<Record<string, string>> = {
+  search_text: "search",
+  read_chapter: "file",
+  read_timeline: "clock",
+  read_context_list: "filter",
+  read_plan_node: "plan",
+};
+
 /** 一次调用在步骤清单里用哪个记号。只是认得快一点，摘要仍在旁边。 */
 function glyphFor(name: string): string {
   if (name.startsWith("propose_")) return "spark";
-  switch (name) {
-    case "search_text":
-      return "search";
-    case "read_chapter":
-      return "file";
-    case "read_timeline":
-      return "clock";
-    case "read_context_list":
-      return "filter";
-    case "read_plan_node":
-      return "plan";
-    default:
-      return "note";
-  }
+  return Object.hasOwn(GLYPH_BY_TOOL, name) ? GLYPH_BY_TOOL[name] : "note";
 }
 
 function parseToolArgs(args: string): unknown {

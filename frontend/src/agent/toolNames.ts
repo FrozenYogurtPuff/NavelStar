@@ -86,8 +86,16 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
 /**
  * 屏幕上写哪个词。**认不出就原样退回英文名**，理由见上面。
  *
- * 两个渲染口（折叠标题 `toolBlockTitle`、展开行 `ToolLine`）走的都是这一句：两处各
- * 查一次表的话，迟早只改得动一处，而作者默认看见的是折叠着的那一行。
+ * ~~两个渲染口（折叠标题 `toolBlockTitle`、展开行 `ToolLine`）走的都是这一句：两处各
+ * 查一次表的话，迟早只改得动一处，而作者默认看见的是折叠着的那一行。~~
+ * **2026-09-19 核过：`toolBlockTitle` 全仓已经没有了**，今天只有一处在用这一句——
+ * `agent/CollabRound.tsx` 的 `ToolStep`。「只查一次表」那条规矩不变，只是眼下没有第二处。
+ *
+ * 那一处是 `const line = summary ?? toolDisplayName(tool.name)`：**中文名和摘要二选一**，
+ * 不拼接。摘要出得来就只印摘要，这一句只在摘要出不来（参数坏了、这个工具没登记）时露面。
+ * 所以这张表写的是「这是哪一族工具」，不是「这一次干了什么」——后者由 `toolSummary` 说。
+ * T7 把一族动作合并成一个带 `action` 的工具之后，这条分工才是它们各自该写什么的依据
+ * （`.trellis/tasks/09-18-ai-tools-rework/research/t7-frontend-surface.md` §2）。
  *
  * `Object.hasOwn` 而不是 `TOOL_NAMES_IN_CHINESE[name] ?? name`：后者会摸到原型链，
  * `constructor` 查出来是 `Object` 那个函数，`__proto__` 查出来是整个原型对象，屏幕

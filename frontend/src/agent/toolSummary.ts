@@ -392,6 +392,17 @@ function basisPart(
       return cardBasis(args, lookupCardLabel, "计划节点", PLAN_NODE_KINDS);
     case "read_material":
       return cardBasis(args, lookupCardLabel, "资料", MATERIAL_KINDS);
+    /*
+      出场、别名这两支**读的也是一张卡**，所以「参考了」里就该出现那张卡——和
+      `read_setting_card` 指的是同一样东西，类别词也照旧是「设定卡」，这里没有新造任何说法。
+
+      补这两支是 2026-09-19 加守卫时发现的：它们从落地起就没进过这个 switch，而屏幕上只是
+      少了一个标签，没有任何一条判据会红。合同那三道探针只跑 `toolSummary`，够不到这一层。
+    */
+    case "read_appearances":
+      return cardBasis(args, lookupCardLabel, "设定卡", SETTING_CARD_KINDS, "card_id_or_title");
+    case "read_aliases_terms":
+      return cardBasis(args, lookupCardLabel, "设定卡", SETTING_CARD_KINDS, "card_id_or_title");
     case "read_timeline":
       return plain(timelineBasis(args, lookupTimePointTitle));
     case "search_text":
@@ -473,13 +484,21 @@ function paragraphClause(first: number, last: number): string {
  * 交回的是拆开的两半（名字、类别），拼成 `沈砚（设定卡）` 那一行是 `basisLine` 的事——协作栏的「参考了」标签
  * 要把类别画成名字后面一个小一号的字（`basisSources`），不该从拼好的那一行里再用正则拆回去。
  */
+/**
+ * 「参考了」里指着一张卡的那几支。
+ *
+ * `param` 要传进来，**不写死 `title_or_id`**：出场和别名那两个工具的那一格在合同里叫
+ * `card_id_or_title`（后端两批做的，名字没统一）。写死的时候它们俩根本进不了这一行——
+ * 2026-09-19 补守卫时才发现（见 `tool-contract-coverage.test.ts`）。
+ */
 function cardBasis(
   args: Dict,
   lookupCardLabel: LookupCardLabel,
   kindWord: string,
   kinds: readonly CardKind[],
+  param = "title_or_id",
 ): BasisPart | null {
-  const titleOrId = requiredString(args, "title_or_id");
+  const titleOrId = requiredString(args, param);
   if (titleOrId === null) return null;
   return { main: cardLabel(titleOrId, lookupCardLabel, kinds), kind: kindWord };
 }

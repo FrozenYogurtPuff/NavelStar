@@ -50,7 +50,15 @@ function missedLines(result: Json): string | null {
   return joined([str(result.message) ?? str(result.reason) ?? "没找到", titles.length > 0 ? `候选：${titles.join("、")}` : null]);
 }
 
-const MISSES: Readonly<Record<string, (result: Json) => string | null>> = {
+/**
+ * 「没找到」时那句话和通用的不一样的工具，一个名字一条。
+ *
+ * **这是一张 opt-in 的表**：绝大多数工具用 `missedLines` 那句通用的就够了，不在这里不算漏。
+ * 所以守卫问的是**反方向**——表里的名字得还在合同上、而且得在 `READERS` 里（`stepDescription`
+ * 只有先认得这个工具才走得到 `MISSES`，认不出的在上一支就返回原样 JSON 了）。
+ * 判据在 `agent/tool-contract-coverage.test.ts`。
+ */
+export const MISSES: Readonly<Record<string, (result: Json) => string | null>> = {
   read_appearances(result) {
     const reason = str(result.reason);
     if (reason !== null) return reason;
@@ -98,7 +106,15 @@ function readAliasesTerms(result: Json): string | null {
   ]);
 }
 
-const READERS: Readonly<Record<string, (result: Json) => string | null>> = {
+/**
+ * 认得的读工具：各自挑几样写成人话。
+ *
+ * **合同里每一个读工具都该在这张表里**（读工具 = 合同上既不以 `propose_` 打头、也不是
+ * `offer_directions` 的那些）。不在的话 `stepDescription` 会把后端返回的 JSON 原样印到屏幕上
+ * ——不报错、不红，只是那一步从几行人话变成一坨花括号。这正是 T7 合并工具名时最容易踩的坑，
+ * 所以补了一道遍历合同的守卫：`agent/tool-contract-coverage.test.ts`。
+ */
+export const READERS: Readonly<Record<string, (result: Json) => string | null>> = {
   read_chapter(result) {
     const head = [str(result.chapter_id), str(result.chapter_title)].filter((part) => part !== null).join(" · ");
     const paragraphs = list(result.paragraphs).map(str);
