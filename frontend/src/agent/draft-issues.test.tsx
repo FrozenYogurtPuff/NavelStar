@@ -170,6 +170,62 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+describe("提议卡 · 段号那一路的落点话（T4）", () => {
+  /** 四段，好数。 */
+  const FOUR = "第一段的字。\n第二段的字。\n第三段的字。\n第四段的字。";
+
+  const withTarget = (target: Record<string, unknown>, kind = "text.replace") =>
+    item({
+      kind,
+      target: { chapter_id: "c1", ...target },
+      payload: { text: "换上去的字。", draftIssues: [] },
+      base: { exists: true, chapter_id: "c1", text: FOUR },
+    });
+
+  const mountOne = (one: ChangeItemView) => {
+    stub([one]);
+    render(
+      <ChangeListPanel
+        threadId="t1"
+        onlyItemId={one.id}
+        work={{ ...WORK, chapters: { c1: FOUR } }}
+        undoWork={NO_UNDO_WORK}
+        timePoint={NO_TIME}
+        applyToWork={async () => true}
+        flushWork={() => {}}
+        saveStatus="idle"
+        preview={NO_PREVIEW}
+        activity={0}
+      />,
+    );
+  };
+
+  it("替换：卡上写「替换第 2–3 段」", async () => {
+    mountOne(withTarget({ replace_from: 2, replace_to: 3, head: "第二段", anchor: "" }));
+    expect(await screen.findByText("替换第 2–3 段")).toBeInTheDocument();
+  });
+
+  it("插入：卡上写「在第 2 段后插入」，不再说「将追加到本章末尾」", async () => {
+    mountOne(
+      withTarget({ after_paragraph: 2, head: "第二段", anchor: "" }, "text.insert"),
+    );
+    expect(await screen.findByText("在第 2 段后插入")).toBeInTheDocument();
+    // 两句话是两路，段号那一路不许再说老话——说了作者会以为它要追加到末尾。
+    expect(screen.queryByText("将追加到本章末尾")).not.toBeInTheDocument();
+  });
+
+  it("删除：卡上写「删除第 4 段」", async () => {
+    mountOne(withTarget({ delete_from: 4, delete_to: 4, head: "第四段", anchor: "" }));
+    expect(await screen.findByText("删除第 4 段")).toBeInTheDocument();
+  });
+
+  it("老条目照旧：只有 anchor 的那一条不摆段号那句话", async () => {
+    mountOne(withTarget({ anchor: "第三段的字。" }));
+    await screen.findByText("待你处理");
+    expect(screen.queryByText(/^替换第|^删除第|^在第 \d+ 段后插入$/)).not.toBeInTheDocument();
+  });
+});
+
 describe("提议卡 · 草稿检查的提醒", () => {
   it("三类各说各的话，段号按新文字数", async () => {
     mount([item({ payload: { text: NEW_TEXT, draftIssues: [NOT_YET, ALREADY_GONE, ADDRESS] } })], [

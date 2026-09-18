@@ -21,6 +21,7 @@
  */
 
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "../beatRangeQuote";
+import { paragraphSpanLabel, paragraphTargets } from "../changeList";
 
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
 export type LookupChapterName = (chapterId: string) => string | null;
@@ -974,6 +975,36 @@ function proposeTextChangeSummary(
 ): string | null {
   const chapterId = requiredString(args, "chapter_id");
   if (chapterId === null) return null;
+  /*
+    **段号那一路排在前面**（T4）：新写法说的是「替换第 5–7 段」，`anchored_text` 是空的。
+    先判它，不然这一支会卡在下面那个 `requiredString` 上，整条摘要变成 `null`——屏幕上
+    那一步就只剩工具名。
+
+    措辞借的是 `changeList.ts` 的 `paragraphSpanLabel`，和卡上那一行是**同一份**：两处
+    各写一句，作者会在同一轮里看见两种说法，还以为是两笔。
+  */
+  const spans = paragraphTargets(args as Record<string, unknown>);
+  if (spans.length > 0) {
+    /*
+      **收到几种就说几种**。正常只有一种；两种以上是坏参数（判定那一侧会拒绝，见
+      `paragraphTarget`）。这一行的职责是「AI 到底调了什么」，替它藏起来一半，作者就
+      看不出这一笔是坏的。
+
+      校验头也印出来，位置同老写法里那个锚点：「第 5–7 段」说的是在哪儿，那几个字说的
+      是「它以为那儿现在写着什么」——对不上的时候，这两样并排摆着一眼就看出来。
+    */
+    const quote = (key: string) => {
+      const value = args[key];
+      return typeof value === "string" && value !== "" ? [`「${clipAnchor(value)}」`] : [];
+    };
+    /*
+      段号和锚点**同时来**也是坏参数（新写法时 `anchored_text` 该是空的）。同上：照实
+      都说出来，不替它藏。正常那两种写法各自只占其中一条，句子读起来就是
+      「提议改 第3章 · 替换第 2–3 段 · 「第二段的字。」」。
+    */
+    const parts = [...spans.map(paragraphSpanLabel), ...quote("head"), ...quote("anchored_text")];
+    return `提议改 ${chapterName(chapterId, lookupChapterName)} · ${parts.join(" · ")}`;
+  }
   // 印锚点而不是只印章节名：只印章节名的话，同一章的三笔提议在屏幕上是三行一模
   // 一样的字。锚点是「这一笔提在哪儿」的唯一线索。
   const anchor = requiredString(args, "anchored_text");

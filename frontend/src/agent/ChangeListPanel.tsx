@@ -28,6 +28,7 @@ import {
   type FoldSpot,
   type FoldStep,
   parseApplication,
+  paragraphTargetLabel,
   proposedText,
   recordCardTitle,
   STRUCTURE_ROWS,
@@ -956,6 +957,8 @@ function Item({
   const busy = actions.busyId !== null;
   const editing = actions.edit.itemId === item.id;
   const gap = cardGapNote(cardSpotOf(item), timePoint);
+  /** 段号那一路的落点话（T4）。老条目没有段号，这里是 `null`。 */
+  const paragraphLabel = paragraphTargetLabel(item);
   /** agent 的原话。`null` 是「这一族没有一个可以就地改的字符串」——见下面那个按钮。 */
   const rewrite = proposedText(item.kind, item.payload as Record<string, unknown>);
   /**
@@ -1113,10 +1116,21 @@ function Item({
         </div>
       ) : (
         <>
-          {item.kind === "text.insert" &&
+          {/*
+            **落点写在卡上**：作者只看见一段新文字时，不知道它会落在哪儿。
+
+            两句话各管一路：段号那一路说「替换第 5–7 段」「在第 3 段后插入」「删除第 9
+            段」（T4）；老写法的 `text.insert` 照旧说「将追加到本章末尾」——它的落点是
+            本章末尾，`target` 里根本没有第二个位置字段。
+          */}
+          {paragraphLabel !== null &&
             (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-              // 落点是本章末尾——`target` 里根本没有第二个位置字段。不写出来，作者
-              // 只看见一段新文字，不知道它会落在哪儿。
+              <p className="mt-2 text-[12px] leading-5 text-[#81766d]">{paragraphLabel}</p>
+            )}
+
+          {paragraphLabel === null &&
+            item.kind === "text.insert" &&
+            (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
               <p className="mt-2 text-[12px] leading-5 text-[#81766d]">将追加到本章末尾</p>
             )}
 

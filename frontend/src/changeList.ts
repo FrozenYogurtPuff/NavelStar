@@ -1,6 +1,6 @@
 import type { ChangeItemView } from "./api/writes";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "./beatRangeQuote";
-import { manuscriptCharacterCount } from "./manuscript";
+import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
 import {
   beatStructureNow,
   chapterStructureNow,
@@ -664,6 +664,154 @@ function spliceAt(text: string, start: number, length: number, insert: string): 
 }
 
 /**
+ * 按段号定位那一路（T4，设计见 `.trellis/tasks/09-18-ai-tools-rework/design-t4-paragraph-addressing.md`）。
+ *
+ * 老写法是**抄一段原文当锚点**：AI 要把要改的那一段一字不差地抄进参数里，抄错一个标点
+ * 就变成「原文已变」。新写法改成说段号——「替换第 5–7 段」「在第 3 段后插入」「删除第
+ * 9 段」。`kind` 不新增（仍是 `text.replace` / `text.insert`），多一类就要在 29 类那张
+ * 表、live 的落点表、e2e 逐类清单上各加一遍。
+ *
+ * **段号从 1 起**，`after_paragraph: 0` 是「插在全章最前」。分段规则用现成那一份
+ * （`manuscriptParagraphRanges`，一个回车一段）——和作者在屏幕上数的段是同一刀。
+ */
+export type ParagraphSpan =
+  | { of: "after"; index: number }
+  | { of: "replace"; from: number; to: number }
+  | { of: "delete"; from: number; to: number };
+
+function int(source: Record<string, unknown>, key: string): number | null {
+  const value = source[key];
+  return typeof value === "number" && Number.isInteger(value) ? value : null;
+}
+
+/**
+ * 这一条走的是段号那一路吗——是就交出要动的那几段，不是就回 `null`（照旧走 `anchor`）。
+ *
+ * **三种写法认的是各自那几个键**，不是「有没有 `head`」：老条目身上一个段号字段都没有，
+ * 它们必须原样走老路（存量提议不迁移，设计 §4）。
+ */
+export function paragraphTarget(target: Record<string, unknown>): ParagraphSpan | null {
+  const found = paragraphTargets(target);
+  /*
+    **三种写法只许来一种**（合同：一个工具三种动作，一次一种）。同时来了两种就是一条
+    坏参数，这一侧**不替它猜**——回 `null`，那一条落到「我暂时不认识」那一档，作者手动
+    处理。挑第一种的话，屏幕上会安静地按其中一种改字，而 AI 说的是另一种。
+  */
+  return found.length === 1 ? found[0] : null;
+}
+
+/**
+ * `target` 上**出现过的每一种**段号写法，按固定顺序（插入 / 替换 / 删除）。
+ *
+ * 正常只会有一种；两种以上是坏参数。判定那一侧据此拒绝（见 `paragraphTarget`），而
+ * 「过程」里那条工具摘要照实把收到的都说出来——那一行的职责是「AI 到底调了什么」，
+ * 替它藏起来一半，作者就看不出这一笔是坏的。
+ */
+export function paragraphTargets(target: Record<string, unknown>): ParagraphSpan[] {
+  const found: ParagraphSpan[] = [];
+  const after = int(target, "after_paragraph");
+  if (after !== null) found.push({ of: "after", index: after });
+  const replaceFrom = int(target, "replace_from");
+  const replaceTo = int(target, "replace_to");
+  if (replaceFrom !== null && replaceTo !== null) {
+    found.push({ of: "replace", from: replaceFrom, to: replaceTo });
+  }
+  const deleteFrom = int(target, "delete_from");
+  const deleteTo = int(target, "delete_to");
+  if (deleteFrom !== null && deleteTo !== null) {
+    found.push({ of: "delete", from: deleteFrom, to: deleteTo });
+  }
+  return found;
+}
+
+/** 段号落到某一份正文上的结果。`[start, end)` 是要被顶掉的那一截。 */
+export type ParagraphLanding =
+  | { at: "found"; start: number; end: number }
+  /** 段号超出这一章现有的段数（或倒着写）。**不截断到最后一段**，见下。 */
+  | { at: "out-of-range" }
+  /** 那几段的开头和提议里带的校验头对不上——作者在这中间改过正文。 */
+  | { at: "head-mismatch" };
+
+/**
+ * 按段号切出 `[start, end)`，并**当场核一遍校验头**。
+ *
+ * ## 为什么采纳这一刻还要再核一次
+ *
+ * 后端在记进清单**之前**已经核过一次（设计 §3）。那一次不能替代这一次：提议记下来之后
+ * 作者可能又改了正文，而他点采纳可能是半小时以后的事。两处都核，是这一路和老写法
+ * （`landTextReplace` 在采纳当下数命中）同一个道理。
+ *
+ * ## 越界不截断
+ *
+ * 段号超出段数时**落「原文已变」那一档交给作者**，不悄悄截到最后一段：截了之后改的是
+ * 另一段字，而屏幕上看着像成功了。倒着写（`from > to`）同样算越界。
+ *
+ * ## 校验头怎么比
+ *
+ * 比的是**那一段开头的前几个字**（长度由后端定，这一侧不假设）：按码点取 `head` 那么
+ * 多个字再比，不比整段——`head` 本来就只是开头几个字。`head` 缺了也算对不上（除了
+ * `after_paragraph: 0` 那一支，全章最前没有「那一段」可比）：核不了就不许说 `ready`。
+ */
+export function landParagraphs(
+  current: string,
+  span: ParagraphSpan,
+  head: string | null,
+): ParagraphLanding {
+  const ranges = manuscriptParagraphRanges(current);
+  const at = (oneBased: number) =>
+    oneBased >= 1 && oneBased <= ranges.length ? ranges[oneBased - 1] : null;
+
+  if (span.of === "after") {
+    if (span.index === 0) {
+      // 插在全章最前：没有「那一段」可核，`head` 按设计是空串。
+      return { at: "found", start: 0, end: 0 };
+    }
+    const row = at(span.index);
+    if (row === null) return { at: "out-of-range" };
+    if (!headFits(current.slice(row.from, row.to), head)) return { at: "head-mismatch" };
+    return { at: "found", start: row.to, end: row.to };
+  }
+
+  if (span.from > span.to) return { at: "out-of-range" };
+  const first = at(span.from);
+  const last = at(span.to);
+  if (first === null || last === null) return { at: "out-of-range" };
+  if (!headFits(current.slice(first.from, first.to), head)) return { at: "head-mismatch" };
+  return { at: "found", start: first.from, end: last.to };
+}
+
+/** 那一段是不是以 `head` 开头（按码点取前几个字比）。`head` 缺了或空着都算不上。 */
+function headFits(paragraph: string, head: string | null): boolean {
+  if (head === null || head === "") return false;
+  const wanted = [...head];
+  return [...paragraph].slice(0, wanted.length).join("") === head;
+}
+
+/**
+ * 卡上那一句落点话：「替换第 5–7 段」「在第 3 段后插入」「删除第 9 段」。
+ *
+ * 不是段号那一路就回 `null`（老条目照旧只说「将追加到本章末尾」那一句）。**一段和一段
+ * 以上说的话不一样**：「替换第 5 段」比「替换第 5–5 段」读得顺。
+ */
+export function paragraphTargetLabel(item: ChangeItemView): string | null {
+  const span = paragraphTarget(item.target as Record<string, unknown>);
+  return span === null ? null : paragraphSpanLabel(span);
+}
+
+/**
+ * 同一句话的底座。**措辞只在这里组装一次**：卡上那一行（`ChangeListPanel`）和「过程」
+ * 里那条工具摘要（`agent/toolSummary.ts`）说的是同一件事，两处各写一句的话，作者会在
+ * 同一轮里看见「替换第 5–7 段」和「改第 5 到 7 段」两种说法，还以为是两笔。
+ */
+export function paragraphSpanLabel(span: ParagraphSpan): string {
+  if (span.of === "after") {
+    return span.index === 0 ? "插在全章最前" : `在第 ${span.index} 段后插入`;
+  }
+  const where = span.from === span.to ? `第 ${span.from} 段` : `第 ${span.from}–${span.to} 段`;
+  return span.of === "replace" ? `替换${where}` : `删除${where}`;
+}
+
+/**
  * 一条 `text.replace` 落到某一份正文上的结果。三岔就是命中数：0 / 1 / ≥2。
  *
  * `hits: "one"` 时 `text` 是**换完之后的整章**，不是那一段——切段是判定层为了
@@ -748,6 +896,28 @@ export function textPlacement(item: ChangeItemView, work: WorkText): TextPlaceme
   const current = work.chapters[chapterId];
   if (!exists(base) || current === undefined) return { at: "no-chapter", chapterId };
 
+  /*
+    **段号那一路排在最前**（T4）：有段号就按段号切，没有才走 `anchor` 那条老路。
+
+    两路都在这一个函数里，是因为「一条正文提议指着哪儿」全仓只许有一份说法——live 那一层
+    只调它、自己一格 `target` 都不碰（见这个类型上面那一段）。段号那一路要是另写一份，
+    live 画的位置和采纳改的位置就会分家。
+  */
+  const span = paragraphTarget(target);
+  if (span !== null) {
+    const landed = landParagraphs(current, span, str(target, "head"));
+    if (landed.at === "out-of-range" || landed.at === "head-mismatch") {
+      return { at: "no-anchor", chapterId };
+    }
+    return {
+      at: "found",
+      chapterId,
+      start: landed.start,
+      end: landed.end,
+      text: span.of === "delete" ? "" : proposed,
+    };
+  }
+
   const anchor = str(target, "anchor");
   // `text.insert` 没有锚，落点固定在章末（`assessTextInsert` 那一段）。它在
   // `CHANGE_KINDS` 里自成一行，这里同样自成一支——空锚点掉进下面的计数是退化的。
@@ -830,6 +1000,120 @@ function assessTextReplace(
     changedField: null,
     apply,
   };
+}
+
+/**
+ * 正文那两类的判定入口（T4）：**有段号走段号，没有原样走老路**。
+ *
+ * 写成一层包装、而不是往那两个老函数里各插一段，是为了让「老条目行为一个字不变」成为
+ * **结构上的保证**而不是靠小心：`assessTextReplace` / `assessTextInsert` 的函数体一个字
+ * 没动，段号那一路根本进不去它们。
+ *
+ * **两个 kind 都包**：段号写在 `target` 上，`kind` 不新增（设计 §5）——「在第 3 段后
+ * 插入」来的时候 kind 是 `text.insert`，「替换 / 删除第 N–M 段」来的时候是
+ * `text.replace`。按 kind 分的话，后端把删除挂在 replace 上（它确实是），这一侧就会拿
+ * 一个空锚点去老路上数命中。
+ */
+function assessText(
+  byAnchor: (
+    target: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    base: Record<string, unknown>,
+    work: WorkText,
+  ) => ChangeVerdict,
+) {
+  return (
+    target: Record<string, unknown>,
+    payload: Record<string, unknown>,
+    base: Record<string, unknown>,
+    work: WorkText,
+  ): ChangeVerdict => {
+    const span = paragraphTarget(target);
+    if (span === null) return byAnchor(target, payload, base, work);
+
+    const chapterId = str(target, "chapter_id");
+    const proposed = str(payload, "text");
+    if (chapterId === null || proposed === null) {
+      return { outcome: "unrecognised", kind: "text.replace" };
+    }
+    const current = work.chapters[chapterId];
+    if (!exists(base) || current === undefined) return textMissing(proposed);
+    return assessParagraphSpan(chapterId, span, target, proposed, current);
+  };
+}
+
+/**
+ * 段号那一路的判定（T4）。
+ *
+ * ## 三种下场
+ *
+ * - 切得出来、校验头也对上 → `ready`，`apply` 是换完之后的整章；
+ * - 校验头对不上、或者段号越界 → **`drifted`**（卡上那句「原文已变」），作者手动处理。
+ *
+ * **不许有第四种**：尤其不许在越界时截断到最后一段、或者在校验头对不上时照旧应用。
+ * 那两种都会改掉另一段字，而屏幕上看着像成功了——这一路最要紧的就是这一句。
+ *
+ * 「删除第 N–M 段」顶上去的是空串。连着的换行要一起吃掉：只把那几段的字删掉、换行留着，
+ * 章里就会留下一个空段，而作者说的是「删掉这几段」。
+ */
+function assessParagraphSpan(
+  chapterId: string,
+  span: ParagraphSpan,
+  target: Record<string, unknown>,
+  proposed: string,
+  current: string,
+): ChangeVerdict {
+  const landed = landParagraphs(current, span, str(target, "head"));
+  if (landed.at !== "found") {
+    // 这一档没有 `apply`——切不出落点就没有「改完之后的样子」可给。卡上照旧是
+    // 「原文已变」，而那一档本来就允许 `apply` 为 `null`（拆 / 合两类一直是这样）。
+    const now = landed.at === "out-of-range" ? "" : paragraphAt(current, span);
+    return {
+      outcome: "drifted",
+      detail: textDetail(now, proposed),
+      changedField: null,
+      apply: null,
+    };
+  }
+
+  const { start, end } = landed;
+  /*
+    删除那一支把后面那个换行一起吃掉；插入那一支反过来，在插进去的字后面补一个换行
+    ——不然新插的一段会和下一段黏成同一段，而作者数的段从此全错一位。
+  */
+  const removing = span.of === "delete";
+  const eat = removing && current[end] === "\n" ? end + 1 : end;
+  /*
+    插入那一档的换行补在**哪一边**是有讲究的，补错了就是「和邻居黏成同一段」：
+
+    - 「在第 N 段后插入」的落点是第 N 段的**末尾**（`row.to`，还没到那个换行），所以补在
+      **前面**：`\n` + 字。补在后面的话，字会接在第 N 段屁股上，再加一个换行——出来的是
+      「第二段的字。换上去的字。」加一个空段。
+    - 「插在全章最前」的落点是 0，前面没有东西可接，补在**后面**。
+  */
+  const text = removing
+    ? ""
+    : span.of === "after"
+      ? span.index === 0
+        ? `${proposed}\n`
+        : `\n${proposed}`
+      : proposed;
+  const replaced = current.slice(0, start) + text + current.slice(eat);
+  const before = current.slice(start, end);
+  return {
+    outcome: "ready",
+    detail: textDetail(before, removing ? "" : text),
+    apply: { to: "chapter", chapterId, text: replaced },
+  };
+}
+
+/** 那一条指着的那几段现在长什么样（切不出来就是空串）。给「原文已变」那一档说话用。 */
+function paragraphAt(current: string, span: ParagraphSpan): string {
+  const ranges = manuscriptParagraphRanges(current);
+  const one = (oneBased: number) =>
+    oneBased >= 1 && oneBased <= ranges.length ? ranges[oneBased - 1] : null;
+  const row = span.of === "after" ? one(span.index) : one(span.from);
+  return row === null ? "" : current.slice(row.from, row.to);
 }
 
 /**
@@ -3774,11 +4058,11 @@ function beatMergeSubject(
 const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
   [
     "text.replace",
-    { shape: "text", assess: assessTextReplace, land: landTextReplaceStep, locate: locateChapter },
+    { shape: "text", assess: assessText(assessTextReplace), land: landTextReplaceStep, locate: locateChapter },
   ],
   [
     "text.insert",
-    { shape: "text", assess: assessTextInsert, land: landTextInsertStep, locate: locateChapter },
+    { shape: "text", assess: assessText(assessTextInsert), land: landTextInsertStep, locate: locateChapter },
   ],
   [
     "plan.node.body",
