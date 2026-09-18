@@ -22,6 +22,7 @@
 
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "../beatRangeQuote";
 import { paragraphSpanLabel, paragraphTargets } from "../changeList";
+import { directionsIn } from "./directions";
 
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
 export type LookupChapterName = (chapterId: string) => string | null;
@@ -155,6 +156,25 @@ export function toolSummary(
       return typeof args.card_id_or_title === "string" && args.card_id_or_title ? `查了「${args.card_id_or_title}」的出场` : "查了出场";
     case "find_style_examples":
       return typeof args.query === "string" && args.query ? `找了「${args.query}」的文风样本` : "找了同类场面的样子";
+    /*
+      「先给方向，再写全文」那一次调用（T8，设计见
+      `.trellis/tasks/09-18-ai-tools-rework/design-t8-directions-first.md`）。
+
+      **句子里要印出标题**，不是只报个数：作者在「过程」里回看这一步，「给了 3 个方向」
+      三次调用长得一模一样，他分不出哪一次给的是哪几个。
+
+      验型走 `directions.ts` 的 `directionsIn`——和渲染那一侧**同一份**。这里不另写一份
+      「怎么算一条能用的方向」：两份迟早各漂各的，而屏幕上一边画着三个选项、「过程」里
+      写着两个，谁都不会报错。
+
+      一条能用的都没有（参数坏了）→ `null`，只显示工具名。**不编兜底文案**，同本文件
+      抬头那条规矩：编一句通用话比留空更糟，它看起来像知道。
+    */
+    case "offer_directions": {
+      const directions = directionsIn(args.directions);
+      if (directions.length === 0) return null;
+      return `给了 ${directions.length} 个方向 · ${directions.map((one) => one.title).join(" / ")}`;
+    }
     case "read_chapter":
       return readChapterSummary(args, lookupChapterName);
     case "read_setting_card":

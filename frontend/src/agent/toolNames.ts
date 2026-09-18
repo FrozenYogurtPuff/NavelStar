@@ -75,6 +75,12 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   propose_plan_node_move: "提议移计划节点",
   propose_relation_add: "提议建关系",
   propose_relation_remove: "提议删关系",
+  /*
+    方向**不是提议**（T8 设计 §7：不进变更清单、没有采纳 / 放弃、不画 diff），所以这个
+    名字不带「提议」二字——那两个字在这张表里是有意思的，它意味着侧栏会长出一张待处理
+    的卡。叫法跟着摘要句走（本文件抬头那条规矩）：摘要句说「方向」，这里就写「方向」。
+  */
+  offer_directions: "给几个方向",
 };
 
 /**

@@ -55,7 +55,18 @@ export function directionsOf(args: string): Direction[] {
     return [];
   }
   if (!isRecord(parsed)) return [];
-  const listed = parsed["directions"];
+  return directionsIn(parsed["directions"]);
+}
+
+/**
+ * 同一份验型，**给已经解析好的那一格用**。
+ *
+ * 两个入口：上面那个（渲染，拿到的是 `ToolTrace.args` 那串原样 JSON），和「过程」里
+ * 那条工具摘要（`agent/toolSummary.ts`，它拿到的 args 已经 `JSON.parse` 过了）。
+ * 两处各验一份的话，哪天「一条方向要算数得有什么」改了，只会改得动一处——而两处说的
+ * 是同一件事：**这次调用到底给出了几个能用的方向**。
+ */
+export function directionsIn(listed: unknown): Direction[] {
   if (!Array.isArray(listed)) return [];
 
   const seen = new Set<string>();

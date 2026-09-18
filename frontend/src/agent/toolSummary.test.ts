@@ -1943,6 +1943,54 @@ describe("工具摘要 · propose_relation_remove 印的是「删哪一张关系
   });
 });
 
+describe("工具摘要 · offer_directions 印的是「给了哪几个方向」", () => {
+  const offer = (directions: unknown): string | null =>
+    toolSummary(
+      "offer_directions",
+      { directions },
+      lookup,
+      timeLookup,
+      cardLookup,
+      beatLookup,
+      descendantLookup,
+      noNow,
+    );
+
+  const two = [
+    { id: "d1", title: "收在动作上", note: "不写心理。" },
+    { id: "d2", title: "保留心理", note: "让两个人说出来。" },
+  ];
+
+  it("**标题要印出来**，不是只报个数", () => {
+    /*
+      这一条是这几条里唯一咬得住「印标题」的：合同那两道通用探针换的两列**个数也不同**，
+      所以把句子改成只印个数（`给了 2 个方向`）它们照样全绿。作者在「过程」里回看这一步，
+      只报个数的话三次调用长得一模一样，他分不出哪一次给的是哪几个。
+    */
+    expect(offer(two)).toBe("给了 2 个方向 · 收在动作上 / 保留心理");
+  });
+
+  it("个数跟着**能用的那几条**走，不是数组长度", () => {
+    // 没有标题那一条发不出话、没有 id 那一条发不回去——两条都不算数（`directions.ts`）。
+    // 数数组长度的话，屏幕上画着 1 个选项，「过程」里写着「给了 3 个方向」。
+    const mixed = [...two, { id: "d3" }, { title: "没有 id" }];
+    expect(offer(mixed)).toBe("给了 2 个方向 · 收在动作上 / 保留心理");
+  });
+
+  it("验型和渲染那一侧是同一份 —— 重复 id 只算一条", () => {
+    // `directionsIn` 的规矩：同一个 id 只留第一条。这一层自己再写一份验型的话，
+    // 屏幕上两个选项、「过程」里三个，而两边都不报错。
+    const repeated = [...two, { id: "d1", title: "又一个 d1" }];
+    expect(offer(repeated)).toBe("给了 2 个方向 · 收在动作上 / 保留心理");
+  });
+
+  it("参数坏了、一条能用的都没有 —— 只留工具名，不编兜底话", () => {
+    for (const bad of [undefined, null, "—", 7, {}, [], [{ id: "d1" }], [{ title: "没有 id" }]]) {
+      expect(offer(bad)).toBeNull();
+    }
+  });
+});
+
 describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
   it("未登记的工具名返回 null，不抛异常", () => {
     // 给未登记那一支加任何一句兜底文案（「调用了工具」之类），这一条就红。
@@ -2339,6 +2387,21 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     delete_from: [4, 5],
     delete_to: [4, 6],
     head: ["第二段的字。", "另一个开头。"],
+    /*
+      `offer_directions` 的那一格是**一组对象**（T8）。缺省样例是字符串 `"—"`，喂给它
+      的话句子读不出任何标题、两列还长得一模一样，探针于是报「`directions` 对句子没影
+      响」——而真正的原因是样例和参数的类型对不上（同 `after_paragraph` 那条）。
+
+      两列**个数和标题都不一样**：只换个数的话，句子里印标题那一段换了内容也照样被
+      「长度不同」盖过去；只换标题的话，漏印个数同理。
+    */
+    directions: [
+      [
+        { id: "d1", title: "收在动作上", note: "不写心理。" },
+        { id: "d2", title: "保留心理", note: "让两个人说出来。" },
+      ],
+      [{ id: "d9", title: "改成对话推进", note: "整段改成对白。" }],
+    ],
   };
   const FALLBACK_SAMPLES = ["—", "＝"] as const;
 
