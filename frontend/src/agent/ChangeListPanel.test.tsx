@@ -13,8 +13,8 @@ import {
   type ApplyEcho,
   type ChangeListPanelProps,
   type ChangePreview,
-  type ChapterApply,
 } from "./ChangeListPanel";
+import type { LiveTarget } from "../liveTarget";
 
 /**
  * 面板那一半。判定本身在 `changeList.test.ts` 里测，这里问的是**说出来的对不对**、
@@ -214,7 +214,7 @@ type Harness = {
   flushes: number;
   asked: string[];
   /** 面板每递上来一次「点了这一条」就记一笔，含它交出去的那份整章文本。 */
-  previewed: { itemId: string; apply: ChapterApply }[];
+  previewed: { itemId: string; target: LiveTarget }[];
   /**
    * 此刻亮着的是哪一条。
    *
@@ -235,9 +235,9 @@ function usePreviewStub(seen: Harness): ChangePreview {
   seen.lit = itemId;
   return {
     itemId,
-    toggle: (id, apply) => {
-      seen.previewed.push({ itemId: id, apply });
-      setItemId((was) => (was === id ? null : id));
+    toggle: (target) => {
+      seen.previewed.push({ itemId: target.itemId, target });
+      setItemId((was) => (was === target.itemId ? null : target.itemId));
     },
     clear: () => setItemId(null),
   };
@@ -469,10 +469,20 @@ describe("面板 · 点这一条就在正文上看", () => {
     await waitFor(() => expect(head()).toHaveAttribute("aria-pressed", "false"));
     fireEvent.click(head());
 
-    // 递上去的是**整章改完之后**那一份，不是这一段：正文铺的是整章。
-    expect(seen.previewed).toEqual([
-      { itemId: "i1", apply: { to: "chapter", chapterId: "c1", text: "开头丁戊己结尾。" } },
-    ]);
+    /*
+      递上去的是 L2 那份落点：**这一章的哪一截换成什么**。套回整章就是改完之后那一份
+      ——正文铺的是整章，这一条守的还是它，只是「整章」现在由会话那一头套（`LiveShot`
+      抬头写了为什么不在这里先套好）。
+    */
+    expect(seen.previewed).toHaveLength(1);
+    expect(seen.previewed[0].itemId).toBe("i1");
+    const paint = seen.previewed[0].target.paint;
+    if (paint.of !== "manuscript") throw new Error(`正文那一类该给 manuscript，给的是 ${paint.of}`);
+    expect(paint.span.chapterId).toBe("c1");
+    const was = "开头甲乙丙结尾。";
+    expect(was.slice(0, paint.span.start) + paint.text + was.slice(paint.span.end)).toBe(
+      "开头丁戊己结尾。",
+    );
     expect(head()).toHaveAttribute("aria-pressed", "true");
     // 只是看看。作品一个字都没写进去。
     expect(seen.applied).toHaveLength(0);

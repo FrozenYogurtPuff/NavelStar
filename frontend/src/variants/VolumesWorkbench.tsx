@@ -3,6 +3,8 @@ import { manuscriptCharacterCount } from "../manuscript";
 import { chapterLabel, volumeBuckets } from "../model";
 import { useSession } from "../session";
 import { Chevron, Kicker } from "../ui";
+import { ghostsAfter, liveShadowOf } from "../liveShadow";
+import { LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 
 /**
  * 故事计划的第四格：卷与章的纲目，作者在这里写。
@@ -23,6 +25,11 @@ export function VolumesSurface() {
   const work = session.planWork;
   const buckets = volumeBuckets(work);
   const outlineTarget = session.outlineTarget;
+  /** 正画着的那一条（L2 的落点）。大纲页**不自动跳**，只就地画（prd「范围细则」）。 */
+  const liveTarget = session.liveTarget;
+  /** 这一行现在叫什么。挪动那几类的绿影画的是同一条记录，名字跟着真实那一份走。 */
+  const nameOf = (id: string): string | undefined =>
+    work.chapters.find((one) => one.id === id)?.title;
 
   /**
    * 那些编辑框，按 `scope:id` 索引 —— 跳过来的那一次要滚到哪一行、把光标放进谁，
@@ -316,6 +323,17 @@ export function VolumesSurface() {
           // 是可选属性，收窄不过闭包边界。
           const volume = bucket.volume;
           const folded = collapsed.has(bucket.key);
+          /*
+            这一卷该画的影子。**和创作页章树共用同一份算法**（`liveShadow.ts`）：
+            prd「范围细则」说大纲页是章那几类的第二个落点——不自动跳过去，但作者
+            本来就停在这一页时，那几行要画同一份影子。各画各的，同一条提议在两页
+            上会长成两个样子。
+          */
+          const shadow = liveShadowOf(
+            liveTarget,
+            { in: "chapters", volumeId: volume?.id ?? null },
+            nameOf,
+          );
           return (
           <section
             key={bucket.key}
@@ -363,20 +381,33 @@ export function VolumesSurface() {
                 它，作者会被送进一个屏幕上看不见的框里打字。 */}
             {!folded && (
             <div className="mt-3 space-y-3">
+              {/* 排在这一卷最前面的绿影（`afterId` 为 null）。 */}
+              {ghostsAfter(shadow, null).map((ghost, at) => (
+                <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-3" />
+              ))}
               {bucket.chapters.map((chapter) => {
                 const body = session.drafts[chapter.id] ?? chapter.text;
                 const count = manuscriptCharacterCount(body, 0, body.length);
+                const mark = shadow.rows[chapter.id];
                 return (
+                  <div key={chapter.id} data-outline-row={chapter.id}>
                   <div
-                    key={chapter.id}
                     ref={holdRow(`chapter:${chapter.id}`)}
-                    className="rounded-xl border border-[#eee6dd] bg-[#faf8f4] px-3 py-2.5"
+                    data-live-mark={mark?.of}
+                    className={`rounded-xl border border-[#eee6dd] px-3 py-2.5 ${
+                      mark === undefined ? "bg-[#faf8f4]" : liveMarkClass(mark)
+                    }`}
                   >
                     <div className="flex items-center gap-2">
                       <div className="min-w-0 flex-1 truncate text-[13px] text-[#645b53]">
                         {/* 章卡片的抬头，同一行右边只有字数，没有号；号拼在这里。 */}
-                        {chapterLabel(work, chapter.id)}
+                        <LiveName mark={mark} title={chapterLabel(work, chapter.id)} />
                       </div>
+                      {liveMarkLabel(mark) !== undefined && (
+                        <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
+                          {liveMarkLabel(mark)}
+                        </span>
+                      )}
                       {/*
                         **一个字数只留一把尺。** 从前这里读的是 `chapter.wordCount`
                         ——服务端算好的 `len(text)`，空格、空行、换行全算。侧栏和正文
@@ -427,6 +458,11 @@ export function VolumesSurface() {
                       placeholder="这一章要发生什么……"
                       className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
                     />
+                  </div>
+                  {/* 排在这一章后面的绿影。 */}
+                  {ghostsAfter(shadow, chapter.id).map((ghost, at) => (
+                    <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-3" />
+                  ))}
                   </div>
                 );
               })}

@@ -1,3 +1,10 @@
+/**
+ * 只为 `LiveShot` 那一格。**只进类型，不进运行时**：`liveTarget.ts` 反过来也从这里取
+ * 落点那几个 union（`Surface` / `PlanPane` / …），`import type` 两头都在编译期擦掉，
+ * 不会绕成一个真的循环依赖。
+ */
+import type { LiveTarget } from "./liveTarget";
+
 export type Surface = "write" | "plan" | "world";
 export type WorldPane = "setting" | "material";
 /**
@@ -189,25 +196,26 @@ export type ChangePreviewTarget = {
 };
 
 /**
- * live 队列里一条正文提议**当时那一份**：跳到哪一章、拿哪两份文本画红删绿增。
+ * live 队列里一条提议**当时那一份**：跳到哪儿、拿什么画。
  *
  * 它是 `LiveState<T>` 那个 `T`（`liveMode.ts` 只管排队，目标对它是不透明的）。
  *
- * **两份文本都是快照，在作者点开那一刻切死。** `before` 是那一刻屏幕上这一章的正文
- * （含草稿），`after` 是判定层算出的整章改完的样子（`ChangeApply.text`）。理由和
- * `ChangePreviewTarget` 那一段同源，而且现在多一条：清单每次重挂都会重读，重读回来
- * 那一条对象就换了一份新的；采纳落盘的那一瞬正文也会变。两头各读各的「现在」，屏幕上
- * 会闪出一份 `before` 已经变了、`after` 还是旧算法的红绿——那是一份从来不存在的稿子。
+ * **落点和画什么一格都不在这里算**，整份原样收着 L2 的 `LiveTarget`（`liveTarget.ts`）。
+ * ~~上一版这里是 `{itemId, chapterId, before, after}`，正文那两类专用的一份~~——L4 起
+ * 章、节拍那十二类也走这条路，而它们落在章树和节拍行上，没有「整章改完的样子」可言。
+ * 在这一层再按类别拆一次，就是第二份「这一类落在哪儿」的说法。
  *
- * 存整章两份而不是存「改的那一截」：画的这一套是 `PreviewManuscript`（整块替换，见那
- * 个文件的抬头），它要的就是整章前后两份。改的那一截落在哪儿由 `diff.ts` 逐字比出来，
- * 不在这里再算一份位置——两份位置迟早各自漂。
+ * `chapterText` 是**快照**，在作者点开那一刻切死：那一刻屏幕上这一章的正文（含草稿），
+ * 也就是判定层算 `paint.span` 用的那一份。整章改完的样子由它和 `span` 现算（`session.tsx`
+ * 的 `changePreview`），不另存一份——两份文本各读各的「现在」，屏幕上会闪出一份
+ * `before` 已经变了、`after` 还是旧算法的红绿，那是一份从来不存在的稿子。清单每次重挂
+ * 都会重读，采纳落盘的那一瞬正文也会变，所以非切死不可。
+ *
+ * 正文之外那几族是 `null`：它们不画在正文上，没有这一份可切。
  */
 export type LiveShot = {
-  itemId: string;
-  chapterId: string;
-  before: string;
-  after: string;
+  target: LiveTarget;
+  chapterText: string | null;
 };
 
 /**

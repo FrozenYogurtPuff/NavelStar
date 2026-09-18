@@ -102,6 +102,8 @@ import {
 import type { ChapterDeleteImpact } from "../api/writes";
 import { LiveCapsule } from "./LiveCapsule";
 import { PreviewManuscript } from "./PreviewManuscript";
+import { ghostsAfter, liveShadowOf } from "../liveShadow";
+import { LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { CollabPaneSlot, useFocusComposer } from "./CollabDock";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
@@ -563,6 +565,8 @@ function StructureTree({
 
   const confirmRename = (beatId: string) => {
     if (chapter === null) return;
+    // 画着影子的时候改不动节拍名。
+    if (treeLocked) return;
     session.renameBeat(chapter.id, beatId, editingTitle);
     setEditingBeatId(null);
     onBeatTitleConfirm?.(beatId);
@@ -570,6 +574,8 @@ function StructureTree({
 
   const addBeat = (title: string): boolean => {
     if (chapter === null) return false;
+    // 画着影子的时候加不了节拍。回 `false` = 框里的字留着。
+    if (treeLocked) return false;
     const id = session.addBeat(chapter.id, title);
     if (id === null) return false;
     session.setBeatId(null);
@@ -588,6 +594,29 @@ function StructureTree({
    * 卷里。」——判的是「书里有没有卷」，不是「未分卷」这三个字：真的卷也可以叫「未分卷」。
    */
   const noVolumes = session.planWork.volumes.length === 0;
+  /**
+   * 正画着的那一条提议（L2 的落点）。影子按「画的是哪一组」现算，见 `liveShadow.ts`。
+   */
+  const liveTarget = session.liveTarget;
+  /**
+   * 画着影子的时候这棵树上一个字都写不出去。
+   *
+   * **判据只有 `session.liveLocked` 一个**（`liveIsLocked(live)`，全仓一处）——不在这里
+   * 另立一个「树是不是只读」的标记，两份说法迟早分家。
+   *
+   * 闸放在每一个写入口的处理器里，不是靠上面那层 `dimmed` 的 `pointer-events-none`：
+   * 「看起来灰了」不是锁住了（`implement.md` §7）。淡色照加，那是说给作者听的。
+   */
+  const treeLocked = session.liveLocked;
+  /**
+   * 这一行现在叫什么。挪动那几类的绿影画的是同一条记录，名字该跟着真实那一份走——
+   * 从提议里另抄一份，作者刚改过名时抄到的就是旧的。
+   */
+  const nameOf = (id: string): string | undefined =>
+    session.planWork.chapters.find((one) => one.id === id)?.title ??
+    session.planWork.chapters
+      .flatMap((one) => one.beats)
+      .find((one) => one.id === id)?.title;
   /**
    * 在某一卷（`null` = 「未分卷」那一组）的末尾建一章，把树滚过去。~~三处入口共用：卷那一行的
    * 〔＋〕、书里还没有卷时「未分卷」那一行的〔＋〕、空书引导那颗「建第一章」。~~ 2026-09-14 起
@@ -655,7 +684,11 @@ function StructureTree({
           后代，`opacity-35` 也是整行一起淡。
         */}
         <TinyButton
-          onClick={() => setCreatingVolume(true)}
+          // 画着影子的时候新建不了卷。
+          onClick={() => {
+            if (treeLocked) return;
+            setCreatingVolume(true);
+          }}
           className="h-7 rounded-lg bg-white px-2.5 py-0 text-[12px] text-[#977044] shadow-sm ring-1 ring-[#ded4c9]"
         >
           + 新增卷
@@ -701,7 +734,10 @@ function StructureTree({
                     〔＋〕」~~ 2026-09-12 那一颗成了「+ 新增卷」，这里改成自带一颗。 */}
                 <button
                   type="button"
-                  onClick={() => onChapterCreate?.(createChapterIn(null, "新的一章"))}
+                  onClick={() => {
+                    if (treeLocked) return;
+                    onChapterCreate?.(createChapterIn(null, "新的一章"));
+                  }}
                   className="mt-1 w-full rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 text-left text-[13px] text-[#645b53] transition hover:bg-white"
                 >
                   建第一章
@@ -712,7 +748,17 @@ function StructureTree({
               </div>
             </div>
           )}
-        {buckets.map((bucket) => (
+        {buckets.map((bucket) => {
+          /*
+            这一卷该画的影子。一卷一组：绿影要认组，不然「把第三章挪到卷二」会在每一卷
+            底下都画一行（`liveShadow.ts` 抬头）。
+          */
+          const shadow = liveShadowOf(
+            liveTarget,
+            { in: "chapters", volumeId: bucket.volume?.id ?? null },
+            nameOf,
+          );
+          return (
           <div key={bucket.key} className="mb-5">
             {/*
               ~~`group`：卷上那颗 ↗ 靠 `group-hover:` 显形（见 `OutlineJump`），没有
@@ -769,6 +815,11 @@ function StructureTree({
                 />
               )}
             </div>
+            {/* 排在这一卷最前面的绿影（`afterId` 为 null）。真实那几行一格没动。 */}
+            {!foldedVolumes.has(bucket.key) &&
+              ghostsAfter(shadow, null).map((ghost, at) => (
+                <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-2.5" />
+              ))}
             {!foldedVolumes.has(bucket.key) &&
               bucket.chapters.map((item) => {
               /**
@@ -784,6 +835,8 @@ function StructureTree({
                * 用的同一个函数（不计空白）。合起来一章报的数就是它各节拍报的数之和，
                * 作者打一个字两行一起动。
                */
+              /** 这一行上要画什么（没有影子就是 undefined，什么都不加）。 */
+              const mark = shadow.rows[item.id];
               const itemText = session.drafts[item.id] ?? item.text;
               const itemCount = manuscriptCharacterCount(
                 itemText,
@@ -793,12 +846,19 @@ function StructureTree({
               return (
                 <div key={item.id} data-tree-row={item.id}>
                   <div
+                    data-live-mark={mark?.of}
+                    /*
+                      记号那几档**顶掉**「当前章 / 悬停」那一档，不和它拼在一起：两边都写
+                      `bg-`，谁赢看的是生成的样式表里谁在后面，那不是这里说了算的。
+                    */
                     className={`group mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
                       dimmed ? "pointer-events-none opacity-35" : ""
                     } ${
-                      item.id === currentChapterId
-                        ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
-                        : "hover:bg-white/60"
+                      mark !== undefined
+                        ? liveMarkClass(mark)
+                        : item.id === currentChapterId
+                          ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
+                          : "hover:bg-white/60"
                     }`}
                   >
                     <button
@@ -879,8 +939,12 @@ function StructureTree({
                           {/* **只补名字这一半**，不走 `chapterLabel`：号已经由左
                               边那一格单独画了（上面那个 `.number`），这里再拼一个
                               进去就成了「3 第3章 青绫纸」。 */}
-                          {chapterHeading(session.planWork, item.id).name ||
-                            UNNAMED_CHAPTER}
+                          <LiveName
+                            mark={mark}
+                            title={
+                              chapterHeading(session.planWork, item.id).name || UNNAMED_CHAPTER
+                            }
+                          />
                         </span>
                         <OutlinePreview outline={item.outline} />
                       </span>
@@ -903,6 +967,14 @@ function StructureTree({
                         「X」的章纲」，和 × 弹出来那句「删除「X」？」。两句都是一
                         行字，旁边没有号；名字为空时括号里会是空的，作者在一个删除
                         确认框上看不出自己要删的是哪一章。 */}
+                    {/* 那几个色块说的是什么，用一句短话摆出来——只有颜色的话，作者看不出
+                        「红」是要删掉还是被并走了。改名那一档不摆：名字上那串红绿自己就是
+                        那句话。 */}
+                    {liveMarkLabel(mark) !== undefined && (
+                      <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
+                        {liveMarkLabel(mark)}
+                      </span>
+                    )}
                     <OutlineJump
                       scope="chapter"
                       targetId={item.id}
@@ -911,6 +983,8 @@ function StructureTree({
                          作者早先裁过「补删章，先给影响预览」，这一次只是把按钮挪
                          了地方，那条裁决没跟着挪走。 */
                       onDelete={() => {
+                        // 画着影子的时候删不掉章（判据只有 `session.liveLocked` 一个）。
+                        if (treeLocked) return;
                         void session.deleteChapter(item.id, (impact) =>
                           confirmDeleteChapter(
                             modelChapterLabel(session.planWork, item.id),
@@ -1100,6 +1174,8 @@ function StructureTree({
                                       className="h-6 rounded-md border-2 border-white shadow-sm transition hover:scale-110"
                                       style={{ background: preset }}
                                       onClick={() => {
+                                        // 画着影子的时候改不了颜色。
+                                        if (treeLocked) return;
                                         session.setBeatColor(beat.id, preset);
                                         setColorBeatId(null);
                                       }}
@@ -1112,12 +1188,10 @@ function StructureTree({
                                     type="color"
                                     aria-label="自定义节拍颜色"
                                     value={color}
-                                    onChange={(event) =>
-                                      session.setBeatColor(
-                                        beat.id,
-                                        event.target.value,
-                                      )
-                                    }
+                                    onChange={(event) => {
+                                      if (treeLocked) return;
+                                      session.setBeatColor(beat.id, event.target.value);
+                                    }}
                                     className="h-6 w-10 cursor-pointer border-0 bg-transparent p-0"
                                   />
                                 </label>
@@ -1134,6 +1208,11 @@ function StructureTree({
                       />
                     </div>
                   )}
+                  {/* 排在这一章后面的绿影。摆在这一章整块（含它那几拍）之后，
+                      「排在谁后面」在屏幕上才对得上。 */}
+                  {ghostsAfter(shadow, item.id).map((ghost, at) => (
+                    <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-2.5" />
+                  ))}
                 </div>
               );
             })}
@@ -1150,13 +1229,16 @@ function StructureTree({
                   placeholder="添加章"
                   confirmLabel={`确认在「${bucket.title}」末尾添加章`}
                   onAdd={(title) => {
+                    // 画着影子的时候建不出章来。回 `false` = 框里的字留着，不清空。
+                    if (treeLocked) return false;
                     createChapterIn(bucket.volume?.id ?? null, title);
                   }}
                 />
               </div>
             )}
           </div>
-        ))}
+          );
+        })}
         {/*
           ~~树底下那颗常驻的〔＋新建章〕~~ 撤了。作者 2026-09-09 实测：「删掉这里的
           新建章，取而代之使用目前左侧右上角的 + 按钮实现新建章。」——它干的那件事
@@ -1176,6 +1258,7 @@ function StructureTree({
         <NewVolumeDialog
           onCancel={() => setCreatingVolume(false)}
           onConfirm={(title) => {
+            if (treeLocked) return;
             const id = session.createVolume(title);
             setCreatingVolume(false);
             // 新的一卷排在所有卷的最后，把它那一行滚到树的正中（「未分卷」还在它下面）。
@@ -2171,48 +2254,17 @@ type ChangeListTabProps = {
  *   是作者站的，两者对不上是一个要说出口的落差，由 `timePoint` 交给面板去说，
  *   **不在这里把两者混成一份**。
  */
-function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
-  const session = useSession();
-  const existenceGate = useExistenceGate();
-  const { chapter } = useChapter();
-  const focus = chapterFocus(chapter?.id ?? null);
-  // 页边提议卡读的是**正在说的那一条**的清单：由画它的那一格（`CollabTab`）递下来，不各自从焦点
-  // 算、~~也不各自去会话上读那枚钉子~~（⑤-3d，理由写在那个 prop 上）。旧对话里没处理的提议不在
-  // 这里——作者接受了这笔代价，由历史那一行上的小红点补。
-  const planWork = session.planWork;
-  const drafts = session.drafts;
-
-  /**
-   * 「点开这一条，在正文上看」那条路。
-   *
-   * **上一版这是一个 prop**，由 `WriteSurface` 算好递进来；后来这一格上了三个页面，
-   * 计划页和世界观页上没有一块正文可言，那条线就断了，于是改成在这里从 session 上取。
-   * 那条理由今天不成立了——右栏那一格 2026-09-09 撤掉，这个组件只剩页边提议卡一个
-   * 落点，而页边就长在正文里。**改回 prop 还是不划算**：`itemId` 本来就存在 session 上
-   * （`ChangePreviewTarget`），两个动作也本来就是 session 上那两条，改回去等于为了同一
-   * 份数据，从 `WriteSurface` 起穿过 `MarginPanel` 再长一条三层的线出来。
-   *
-   * **那道换章的闸留着。** `itemId` 只在预览挂的确实是眼前这一章时才交出去：清单是
-   * 按脉络（也就是按章）拉的，别的章那一条的 id 拿到这一份清单里对不上任何一行，
-   * 交出去只会让面板去找一条它没有的条目。session 上那个「预览换章就熄掉」的 effect
-   * 会把这种状态清掉，但它是 effect——真正落定之前有一帧两者是对不上的，那一帧也不
-   * 该把别的章的选择摆到这一份清单上。
-   */
-  const previewing =
-    session.changePreview !== null &&
-    session.changePreview.chapterId === chapter?.id;
-  const preview: ChangePreview = {
-    itemId: previewing ? session.changePreview?.itemId ?? null : null,
-    toggle: (itemId, apply) =>
-      session.toggleChangePreview({
-        itemId,
-        chapterId: apply.chapterId,
-        text: apply.text,
-      }),
-    clear: session.clearChangePreview,
-  };
-
-  const work = useMemo<WorkText>(() => {
+/**
+ * 判定层要看的那一份「屏幕上现在是什么」（`WorkText`）。
+ *
+ * **提出来是为了别处也能拿到同一份。** 它本来长在 `ChangeListTab` 的 `useMemo` 里，
+ * 而测试要问「点这一条会跳到哪、画什么」时，只能自己照着再拼一份夹具——拼出来的那
+ * 一份和屏幕上这一份迟早不一样，于是测试绿着、屏幕上错着。函数是纯的，`useMemo` 那
+ * 一头一个字没变，只是改成调它。
+ *
+ * `drafts` 优先于已存的正文：判定比的是**作者眼前**那一份。
+ */
+export function workTextOf(planWork: Work, drafts: Record<string, string>): WorkText {
     const chapters: Record<string, string> = {};
     planWork.chapters.forEach((item) => {
       chapters[item.id] = drafts[item.id] ?? item.text;
@@ -2361,7 +2413,53 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       // 正文是上面那一份屏幕上的字。
       manuscript: { chapters: planWork.chapters, chapterTexts: chapters, nodes: planWork.nodes },
     };
-  }, [planWork, drafts]);
+}
+
+function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
+  const session = useSession();
+  const existenceGate = useExistenceGate();
+  const { chapter } = useChapter();
+  const focus = chapterFocus(chapter?.id ?? null);
+  // 页边提议卡读的是**正在说的那一条**的清单：由画它的那一格（`CollabTab`）递下来，不各自从焦点
+  // 算、~~也不各自去会话上读那枚钉子~~（⑤-3d，理由写在那个 prop 上）。旧对话里没处理的提议不在
+  // 这里——作者接受了这笔代价，由历史那一行上的小红点补。
+  const planWork = session.planWork;
+  const drafts = session.drafts;
+
+  /**
+   * 「点开这一条，在正文上看」那条路。
+   *
+   * **上一版这是一个 prop**，由 `WriteSurface` 算好递进来；后来这一格上了三个页面，
+   * 计划页和世界观页上没有一块正文可言，那条线就断了，于是改成在这里从 session 上取。
+   * 那条理由今天不成立了——右栏那一格 2026-09-09 撤掉，这个组件只剩页边提议卡一个
+   * 落点，而页边就长在正文里。**改回 prop 还是不划算**：`itemId` 本来就存在 session 上
+   * （`ChangePreviewTarget`），两个动作也本来就是 session 上那两条，改回去等于为了同一
+   * 份数据，从 `WriteSurface` 起穿过 `MarginPanel` 再长一条三层的线出来。
+   *
+   * **那道换章的闸留着。** `itemId` 只在预览挂的确实是眼前这一章时才交出去：清单是
+   * 按脉络（也就是按章）拉的，别的章那一条的 id 拿到这一份清单里对不上任何一行，
+   * 交出去只会让面板去找一条它没有的条目。session 上那个「预览换章就熄掉」的 effect
+   * 会把这种状态清掉，但它是 effect——真正落定之前有一帧两者是对不上的，那一帧也不
+   * 该把别的章的选择摆到这一份清单上。
+   */
+  /*
+    ~~那道换章的闸~~ 撤了（L4）。它上一版是这么写的：`itemId` 只在预览挂的确实是眼前
+    这一章时才交出去，因为「别的章那一条的 id 拿到这一份清单里对不上任何一行」。
+
+    撤的理由：亮着的那一条现在不一定挂在某一章上——改章名不必选中哪一章，新添一章那
+    一章还不存在，拆 / 合跨着两章。拿 `chapter?.id` 去比，这几类点亮之后卡上那一格当场
+    就熄了，而主界面上影子还画着。
+
+    它挡的那件事本身没有丢：`itemId` 对不上这份清单里任何一行时，没有一张卡会亮
+    （每张卡自己比 `actions.preview.itemId === item.id`）——那道闸挡的本来就只是这个。
+  */
+  const preview: ChangePreview = {
+    itemId: session.liveTarget?.itemId ?? null,
+    toggle: session.toggleChangePreview,
+    clear: session.clearChangePreview,
+  };
+
+  const work = useMemo<WorkText>(() => workTextOf(planWork, drafts), [planWork, drafts]);
 
   // 撤回判定（与采纳记录）要看的整张表（BU-F，`changeList.ts` 的 `UndoWork`）。章正文就是上面那一份——屏幕上的字，
   // 含还没存下去的草稿；其余几张表直接是 `planWork` 上的（章钉的时刻已经合并了作者重新钉过的那一份）。

@@ -126,6 +126,7 @@ import {
   withTimeOrderApplied,
   type StoryTime,
 } from "./model";
+import type { LiveTarget } from "./liveTarget";
 import {
   liveInit,
   liveIsLocked,
@@ -482,8 +483,17 @@ export type Session = {
    *
    * 从哪一页点都是这一条路——不在当前那一章就先跳过去，不在创作页就把作者带过去
    * （「跨页面落点」），照 `openWritingAt` 那个次序做完再置状态。
+   *
+   * **收的是 L2 算好的整份落点**（`liveTargetOf`，L4 起）。~~上一版收的是
+   * `{itemId, chapterId, text}`~~——那三格是正文那两类专用的，章、节拍那十二类凑不出
+   * 「整章改完的样子」，硬凑就是在这条路上再造一份「这一类落在哪儿」的说法。
    */
-  toggleChangePreview: (target: Omit<ChangePreviewTarget, "requestId">) => void;
+  toggleChangePreview: (target: LiveTarget) => void;
+  /**
+   * 正画着的那一条 L2 目标：章树、节拍行、大纲页拿它算自己那一组该画的影子
+   * （`liveShadow.ts`）。`null` = 没在看任何一条。
+   */
+  liveTarget: LiveTarget | null;
   /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
   clearChangePreview: () => void;
   /**
@@ -1457,6 +1467,10 @@ function SessionState({
    * 前者只从 `proposed` 来，后者要 `enabled` 的自动队列，而 L3 只走作者点卡这条路
    * （`picked` / `dismiss` / `stepped` / `exit`）。等 L10 接上 AG-UI 再在这里认它们，
    * 现在不留空壳。
+   *
+   * **跳到哪儿由 L2 的 `place` 说了算**（L4 起）：上一版这里读的是 `shot.chapterId`，
+   * 正文那两类专用；章、节拍那十二类接进来之后，「这一类落在哪一页、要不要选中某个
+   * 节拍」只能有一份说法，而那一份在 `liveTarget.ts` 里。
    */
   const runLive = (event: LiveEvent<LiveShot>) => {
     const step = liveReduce(liveRef.current, event);
@@ -1465,18 +1479,29 @@ function SessionState({
     for (const effect of step.effects) {
       if (effect.kind !== "reveal") continue;
       changePreviewSequenceRef.current += 1;
-      const shot = effect.target;
+      const place = effect.target.target.place;
+      /*
+        创作页之外那几支（计划页、世界观页、设置框里的守则）这一单不跳：主界面上还没有
+        一处画得出它们，跳过去就是把作者带到一页什么都没有、还锁着的屏幕前。点卡那一头
+        也还不给这几类入口（`ChangeListPanel` 的 `onScreen`），所以这里不留空壳，等
+        L5 / L6 各自那一块接上时连着测试一起补。
+      */
+      if (place.page !== "write") continue;
       /*
         次序照 `openWritingAt` 那一套，理由一字未改：先把压在合并器里作者刚敲的那几个
         字发出去（正文那块马上要被整块换掉），再跳章，最后才把作者带到创作页上——
         这一句就是「跨页面落点」，提议改完的样子在正文上，作者得被带到有正文的那一页。
       */
       queue.flush();
-      if (shot.chapterId !== chapterId) {
-        goToChapter(shot.chapterId);
-        setBeatId(null);
+      // `chapterId` 为 null = 这一条不动作者当前选中的那一章（新添一章那几类，
+      // 对象还不在书里）——见 `LivePlace`。
+      if (place.chapterId !== null && place.chapterId !== chapterId) {
+        goToChapter(place.chapterId);
         setParagraph(null);
       }
+      // 节拍那几类要把那一拍选中，正文色带和树上那一行才指着同一处；不指名的那几类
+      // （`beatId` 为 null）把上一条留下的选中收掉。
+      setBeatId(place.beatId);
       setSurface("write");
     }
   };
@@ -1487,21 +1512,35 @@ function SessionState({
    * 「正在正文上看的那一条」——**从 live 队列算出来的，不是另一份状态**。
    *
    * 形状原样留着（`ChangePreviewTarget`），因为读它的那几处（正文那一块、右栏抬头那条
-   * 横幅、页边那张卡）问的还是同一个问题。`text` 取的是快照里整章改完的那一份，理由
-   * 写在 `LiveShot` 上。
+   * 横幅、页边那张卡）问的还是同一个问题。
+   *
+   * **只有正文那一族有这一份**：章、节拍那十二类画在树上、不画在正文上，`paint` 不是
+   * `manuscript` 这里就是 `null`，正文那一块照旧可编辑（该锁它的是 `liveLocked`，不是
+   * 这一格）。
+   *
+   * 整章改完的样子在这里**现算**：快照里那一章的正文，把 `paint.span` 那一截换成
+   * `paint.text`。不另存一份的理由写在 `LiveShot` 上——两份文本就是两份会各自漂的真相。
    */
-  const changePreview = useMemo<ChangePreviewTarget | null>(
-    () =>
-      liveShown === null
-        ? null
-        : {
-            itemId: liveShown.target.itemId,
-            chapterId: liveShown.target.chapterId,
-            text: liveShown.target.after,
-            requestId: changePreviewSequenceRef.current,
-          },
-    [liveShown],
-  );
+  const changePreview = useMemo<ChangePreviewTarget | null>(() => {
+    if (liveShown === null) return null;
+    const { target, chapterText } = liveShown.target;
+    const paint = target.paint;
+    if (paint.of !== "manuscript" || chapterText === null) return null;
+    return {
+      itemId: target.itemId,
+      chapterId: paint.span.chapterId,
+      text: chapterText.slice(0, paint.span.start) + paint.text + chapterText.slice(paint.span.end),
+      requestId: changePreviewSequenceRef.current,
+    };
+  }, [liveShown]);
+  /**
+   * 正画着的那一条 L2 目标——章树、节拍行、大纲页那几处拿它算自己要画的影子
+   * （`liveShadow.ts`）。`null` = 没在看任何一条。
+   *
+   * 给的是整份 `LiveTarget` 而不是先在这里算好影子：影子要按「画的是哪一组」算，而
+   * 那件事只有渲染那一头知道（章树一卷一组、节拍行一章一组、大纲页又是另一棵）。
+   */
+  const liveTarget = liveShown === null ? null : liveShown.target.target;
   const liveNav = useMemo(() => {
     const position = livePosition(live);
     return position === null
@@ -5221,11 +5260,13 @@ function SessionState({
        *    换成了「提议卡三个页面都长」。
        */
       toggleChangePreview: (target) => {
-        if (
-          changePreview !== null &&
-          changePreview.itemId === target.itemId &&
-          changePreview.chapterId === target.chapterId
-        ) {
+        /*
+          再点一下亮着的那一条就是熄掉。**只认 itemId**：上一版还要 `chapterId` 也相等，
+          因为那时手上只有正文那两类、每一条都带着一章；L4 起十二类结构提议里有好几类
+          根本不带章（改名不必选中某一章、新添一章那一章还不存在），再比章号就是拿一个
+          不存在的值去比，熄不掉。
+        */
+        if (liveShowing(liveRef.current)?.itemId === target.itemId) {
           runLive({ kind: "dismiss" });
           return;
         }
@@ -5234,21 +5275,25 @@ function SessionState({
           L10 那边 AI 自己推过来的提议也要走，两处各做一遍就是两份「跳到哪」。次序在
           `runLive` 里原样照抄。
         */
-        const chapter = chaptersRef.current.find((item) => item.id === target.chapterId);
+        const paint = target.paint;
+        // 正文那一族切一份当时的整章正文下来（判定层算 `span` 用的就是这一份，草稿优先）；
+        // 别的族不画在正文上，没有这一份可切。理由写在 `LiveShot` 上。
+        const chapterId = paint.of === "manuscript" ? paint.span.chapterId : null;
+        const chapter =
+          chapterId === null ? undefined : chaptersRef.current.find((item) => item.id === chapterId);
         runLive({
           kind: "picked",
           itemId: target.itemId,
           target: {
-            itemId: target.itemId,
-            chapterId: target.chapterId,
-            // 屏幕上这一章此刻那一份（草稿优先）。判定层比的也是这一份。
-            before: draftsRef.current[target.chapterId] ?? chapter?.text ?? "",
-            after: target.text,
+            target,
+            chapterText:
+              chapterId === null ? null : (draftsRef.current[chapterId] ?? chapter?.text ?? ""),
           },
           now: Date.now(),
         });
       },
       clearChangePreview: () => runLive({ kind: "dismiss" }),
+      liveTarget,
       liveEnabled: live.enabled,
       liveLocked: liveIsLocked(live),
       liveNav,

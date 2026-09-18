@@ -1,0 +1,560 @@
+import { describe, expect, it } from "vitest";
+import type { ChangeItemView } from "./api/writes";
+import { beatStructureNow, chapterStructureNow } from "./manuscriptStructure";
+import {
+  chapterStructureOf,
+  manuscriptOf,
+  plannedBeatMerge,
+  plannedBeatSplit,
+  plannedChapterMerge,
+  plannedChapterSplit,
+  splitBook,
+} from "./structureSplit.testkit";
+import type { BeatNow, ChapterNow, VolumeNow, WorkText } from "./changeList";
+import { ghostsAfter, liveShadowOf, NO_SHADOW, type LiveGroup } from "./liveShadow";
+import { isUnlocatable, liveTargetOf, type LiveTarget } from "./liveTarget";
+
+/* ==========================================================================
+ * 夹具：照 `liveTarget.test.ts` 那一份，同一本书
+ * ========================================================================== */
+
+function item(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return {
+    id: "i1",
+    setId: "s1",
+    position: 0,
+    kind: "text.replace",
+    target: {},
+    payload: {},
+    rationale: "因为",
+    base: {},
+    variantGroup: "g1",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+    ...overrides,
+  };
+}
+
+function work(overrides: Partial<WorkText> = {}): WorkText {
+  return {
+    chapters: {},
+    nodeBodies: {},
+    cardTextAt: () => undefined,
+    timePoint: () => undefined,
+    cardExistence: () => undefined,
+    planNode: () => undefined,
+    relation: () => undefined,
+    chapter: () => undefined,
+    beat: () => undefined,
+    material: () => undefined,
+    writingRule: () => undefined,
+    volume: () => undefined,
+    manuscript: { chapters: [], chapterTexts: {}, nodes: [] },
+    ...overrides,
+  };
+}
+
+function chapterNow(one: Partial<ChapterNow> & { id: string; title: string }): ChapterNow {
+  return {
+    volumeId: null,
+    afterId: null,
+    siblings: [one.id],
+    hasBeats: false,
+    hasTextRefs: false,
+    beats: [],
+    ...one,
+  };
+}
+
+function volumeNow(id: string): VolumeNow | undefined {
+  const table: Record<string, string> = { v1: "卷一 · 青绫", v2: "卷二 · 未名" };
+  const title = table[id];
+  return title === undefined ? undefined : { id, title };
+}
+
+const CHAPTER_TITLES: Record<string, string> = {
+  c1: "入司",
+  c2: "名册",
+  c3: "青绫纸",
+  c7: "旧档重启",
+  c8: "认纸",
+};
+
+/** 两卷：卷一 [c1 入司, c2 名册, c3 青绫纸]，卷二 [c7 旧档重启, c8 认纸]。 */
+function chapterWork(overrides: Partial<WorkText> = {}): WorkText {
+  const layout: Record<string, string[]> = { v1: ["c1", "c2", "c3"], v2: ["c7", "c8"] };
+  const table: Record<string, ChapterNow> = {};
+  for (const [volumeId, order] of Object.entries(layout)) {
+    order.forEach((id, index) => {
+      table[id] = chapterNow({
+        id,
+        title: CHAPTER_TITLES[id],
+        volumeId,
+        afterId: index === 0 ? null : order[index - 1],
+        siblings: order,
+      });
+    });
+  }
+  return work({ volume: volumeNow, chapter: (id) => table[id], ...overrides });
+}
+
+const BEAT_TEXT =
+  "雨落到第三更才停。\n\n信是用旧年的青绫纸封的。这种纸只在北衙内库里有。\n\n可火光已经亮了。";
+
+function beatNow(one: Partial<BeatNow> & { id: string; title: string }): BeatNow {
+  return {
+    chapterId: "c3",
+    rangeStart: null,
+    rangeEnd: null,
+    color: "#64748b",
+    tailFollowing: false,
+    afterId: null,
+    siblings: ["b4", "b5"],
+    ...one,
+  };
+}
+
+const BEAT_TITLES: Record<string, string> = { b4: "雨停", b5: "未拆的信" };
+
+/** 「青绫纸」那一章两个节拍：`b4` 压第一段 [0,9)、`b5` 压第二段 [11,35)。 */
+function beatWork(overrides: Partial<WorkText> = {}): WorkText {
+  const table: Record<string, BeatNow> = {
+    b4: beatNow({ id: "b4", title: "雨停", rangeStart: 0, rangeEnd: 9 }),
+    b5: beatNow({ id: "b5", title: "未拆的信", rangeStart: 11, rangeEnd: 35, afterId: "b4" }),
+  };
+  return work({
+    chapters: { c3: BEAT_TEXT },
+    chapter: (id) =>
+      id === "c3"
+        ? chapterNow({ id: "c3", title: "青绫纸", hasBeats: true, beats: ["b4", "b5"] })
+        : undefined,
+    beat: (id) => table[id],
+    ...overrides,
+  });
+}
+
+/* ---- 拆 / 合那本书 ---- */
+
+const splitBookNow = splitBook();
+
+function splitWork(): WorkText {
+  const manuscript = manuscriptOf(splitBookNow);
+  return work({
+    chapters: { ...manuscript.chapterTexts },
+    chapter: (id) => {
+      const one = splitBookNow.chapters.find((chapter) => chapter.id === id);
+      if (one === undefined) return undefined;
+      const siblings = splitBookNow.chapters
+        .filter((chapter) => chapter.volumeId === one.volumeId)
+        .sort((a, b) => a.position - b.position)
+        .map((chapter) => chapter.id);
+      return chapterNow({
+        id: one.id,
+        title: one.title,
+        volumeId: one.volumeId,
+        siblings,
+        hasBeats: one.beats.length > 0,
+        beats: one.beats.map((beat) => beat.id),
+      });
+    },
+    beat: (id) => {
+      const holder = splitBookNow.chapters.find((chapter) =>
+        chapter.beats.some((beat) => beat.id === id),
+      );
+      const one = holder?.beats.find((beat) => beat.id === id);
+      if (holder === undefined || one === undefined) return undefined;
+      return beatNow({
+        id: one.id,
+        chapterId: holder.id,
+        title: one.title,
+        rangeStart: one.range?.start ?? null,
+        rangeEnd: one.range?.end ?? null,
+        siblings: holder.beats.map((beat) => beat.id),
+      });
+    },
+    manuscript,
+  });
+}
+
+/** 拆 / 合那本书里章、节拍现在叫什么。 */
+function splitNameOf(id: string): string | undefined {
+  const chapter = splitBookNow.chapters.find((one) => one.id === id);
+  if (chapter !== undefined) return chapter.title;
+  for (const one of splitBookNow.chapters) {
+    const beat = one.beats.find((each) => each.id === id);
+    if (beat !== undefined) return beat.title;
+  }
+  return undefined;
+}
+
+function splitChapterItem(): ChangeItemView {
+  const before = chapterStructureOf(splitBookNow, "sA");
+  const after = plannedChapterSplit(before, 11, "sN", "火起");
+  return item({
+    id: "cs1",
+    kind: "chapter.split",
+    target: { chapterId: "sA" },
+    payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before, after } },
+    base: before,
+  });
+}
+
+function mergeChapterItem(): ChangeItemView {
+  const before = chapterStructureNow(manuscriptOf(splitBookNow), ["sA", "sB"]);
+  if (before === null) throw new Error("fixture broken: 现算不出 sA、sB 的结构");
+  const after = plannedChapterMerge(before, ["sA", "sB"], "sA");
+  return item({
+    id: "cm1",
+    kind: "chapter.merge",
+    target: { chapterIds: ["sA", "sB"] },
+    payload: { chapterIds: ["sA", "sB"], keepChapterId: "sA", preview: { before, after } },
+    base: before,
+  });
+}
+
+function splitBeatItem(): ChangeItemView {
+  const before = beatStructureNow(manuscriptOf(splitBookNow), "sB", ["bB1"]);
+  if (before === null) throw new Error("fixture broken: 现算不出 sB 的节拍结构");
+  const after = plannedBeatSplit(before, "bB1", 5, "bBn", "二段");
+  return item({
+    id: "bs1",
+    kind: "beat.split",
+    target: { beatId: "bB1" },
+    payload: { beatId: "bB1", newBeatId: "bBn", offset: 5, newTitle: "二段", preview: { before, after } },
+    base: before,
+  });
+}
+
+function mergeBeatItem(): ChangeItemView {
+  const before = beatStructureNow(manuscriptOf(splitBookNow), "sA", ["bA2", "bA3"]);
+  if (before === null) throw new Error("fixture broken: 现算不出 sA 的节拍结构");
+  const after = plannedBeatMerge(before, ["bA2", "bA3"], "bA2");
+  return item({
+    id: "bm1",
+    kind: "beat.merge",
+    target: { beatIds: ["bA2", "bA3"] },
+    payload: { beatIds: ["bA2", "bA3"], keepBeatId: "bA2", preview: { before, after } },
+    base: before,
+  });
+}
+
+/* ==========================================================================
+ * 跑一条提议：判定 → 落点 → 影子
+ * ========================================================================== */
+
+function targetOf(one: ChangeItemView, where: WorkText): LiveTarget {
+  const target = liveTargetOf(one, where);
+  if (isUnlocatable(target)) throw new Error(`夹具坏了：这一条定位不住（${target.unlocatable}）`);
+  return target;
+}
+
+/** 章那一族现在叫什么。 */
+const chapterNameOf = (id: string): string | undefined => CHAPTER_TITLES[id];
+const beatNameOf = (id: string): string | undefined => BEAT_TITLES[id];
+
+const inVolume = (volumeId: string | null): LiveGroup => ({ in: "chapters", volumeId });
+const inChapter = (chapterId: string): LiveGroup => ({ in: "beats", chapterId });
+
+/* ==========================================================================
+ * 章那六类
+ * ========================================================================== */
+
+describe("章节列表六类", () => {
+  it("改名：那一行上逐字 diff，不动位置", () => {
+    const target = targetOf(
+      item({
+        kind: "chapter.rename",
+        target: { chapterId: "c1" },
+        payload: { chapterId: "c1", title: "夜巡" },
+        base: { title: "入司" },
+      }),
+      chapterWork(),
+    );
+    const shadow = liveShadowOf(target, inVolume("v1"), chapterNameOf);
+    expect(shadow.ghosts).toEqual([]);
+    expect(shadow.rows["c1"]).toEqual({
+      of: "changed",
+      fields: [{ label: "名字", before: "入司", after: "夜巡" }],
+    });
+  });
+
+  it("新添：落点后面一行绿影，原有的行一个记号都不加", () => {
+    const target = targetOf(
+      item({
+        kind: "chapter.add",
+        target: { volumeId: "v2", afterId: "c7" },
+        payload: {
+          chapterId: "c9",
+          volumeId: "v2",
+          afterId: "c7",
+          title: "过渡",
+          text: "夜里没有人说话。",
+          outline: "把南市那条线收一收。",
+        },
+      }),
+      chapterWork(),
+    );
+    const shadow = liveShadowOf(target, inVolume("v2"), chapterNameOf);
+    expect(shadow.rows).toEqual({});
+    // 书里还没有 c9，名字只能从提议那一格来。
+    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "" }]);
+  });
+
+  it("删除：原行红影，不从列表里拿掉，也不画绿影", () => {
+    const target = targetOf(
+      item({
+        kind: "chapter.remove",
+        target: { chapterId: "c3" },
+        payload: { chapterId: "c3" },
+        base: { title: "青绫纸", volumeId: "v1" },
+      }),
+      chapterWork(),
+    );
+    const shadow = liveShadowOf(target, inVolume("v1"), chapterNameOf);
+    expect(shadow.rows).toEqual({ c3: { of: "removed", into: null } });
+    expect(shadow.ghosts).toEqual([]);
+  });
+
+  it("挪动：原位置红影 + 新位置绿影，绿影上是这一章现在的名字", () => {
+    const target = targetOf(
+      item({
+        kind: "chapter.move",
+        target: { chapterId: "c3" },
+        payload: { chapterId: "c3", volumeId: "v2", afterId: "c7" },
+        base: { volumeId: "v1", siblings: ["c1", "c2", "c3"] },
+      }),
+      chapterWork(),
+    );
+    const from = liveShadowOf(target, inVolume("v1"), chapterNameOf);
+    expect(from.rows).toEqual({ c3: { of: "removed", into: null } });
+    expect(from.ghosts).toEqual([]);
+
+    const to = liveShadowOf(target, inVolume("v2"), chapterNameOf);
+    expect(to.ghosts).toEqual([{ afterId: "c7", title: "青绫纸", note: "" }]);
+    // 红影按行 id 发，卷二这一组里没有 c3 这一行，画不到它头上。
+    expect(to.rows).toEqual({ c3: { of: "removed", into: null } });
+  });
+
+  it("拆：被拆的那一行标出来，切出来的新行排在它后面画绿影", () => {
+    const target = targetOf(splitChapterItem(), splitWork());
+    const shadow = liveShadowOf(target, inVolume(null), splitNameOf);
+    expect(shadow.rows["sA"]).toEqual({ of: "focus" });
+    expect(shadow.ghosts).toHaveLength(1);
+    expect(shadow.ghosts[0].afterId).toBe("sA");
+    expect(shadow.ghosts[0].title).toBe("火起");
+  });
+
+  it("合：被并掉的那一行红影并说去了哪儿，留下的那一行标出来", () => {
+    const target = targetOf(mergeChapterItem(), splitWork());
+    const shadow = liveShadowOf(target, inVolume(null), splitNameOf);
+    expect(shadow.ghosts).toEqual([]);
+    expect(shadow.rows["sA"]).toEqual({ of: "focus" });
+    expect(shadow.rows["sB"]).toMatchObject({ of: "removed" });
+    expect(shadow.rows["sB"]).not.toEqual({ of: "removed", into: null });
+  });
+});
+
+/* ==========================================================================
+ * 节拍那六类
+ * ========================================================================== */
+
+describe("节拍六类", () => {
+  it("新添：落点后面一行绿影", () => {
+    const target = targetOf(
+      item({
+        kind: "beat.add",
+        target: { chapterId: "c3", afterId: "b5" },
+        payload: {
+          beatId: "b9",
+          chapterId: "c3",
+          afterId: "b5",
+          title: "火光",
+          rangeStart: 37,
+          rangeEnd: 45,
+          color: "#64748b",
+          tailFollowing: false,
+        },
+        base: {},
+      }),
+      beatWork(),
+    );
+    const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
+    expect(shadow.rows).toEqual({});
+    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "火光", note: "" }]);
+  });
+
+  it("删除：原行红影", () => {
+    const target = targetOf(
+      item({
+        kind: "beat.remove",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5" },
+        base: { chapterId: "c3", title: "未拆的信" },
+      }),
+      beatWork(),
+    );
+    const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
+    expect(shadow.rows).toEqual({ b5: { of: "removed", into: null } });
+    expect(shadow.ghosts).toEqual([]);
+  });
+
+  it("挪动：原位置红影 + 新位置绿影", () => {
+    const target = targetOf(
+      item({
+        kind: "beat.move",
+        target: { beatId: "b4" },
+        payload: { beatId: "b4", chapterId: "c3", afterId: "b5" },
+        base: { chapterId: "c3", siblings: ["b4", "b5"] },
+      }),
+      beatWork(),
+    );
+    const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
+    expect(shadow.rows).toEqual({ b4: { of: "removed", into: null } });
+    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "雨停", note: "" }]);
+  });
+
+  it("改范围：那一行上逐字 diff，位置不动", () => {
+    const target = targetOf(
+      item({
+        kind: "beat.range",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5", rangeStart: 37, rangeEnd: 45 },
+        base: { chapterId: "c3", rangeStart: 11, rangeEnd: 35 },
+      }),
+      beatWork(),
+    );
+    const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
+    expect(shadow.ghosts).toEqual([]);
+    const mark = shadow.rows["b5"];
+    expect(mark?.of).toBe("changed");
+    if (mark?.of !== "changed") throw new Error("上一条断言该拦住这里");
+    expect(mark.fields).toHaveLength(1);
+    expect(mark.fields[0].before).not.toBe(mark.fields[0].after);
+  });
+
+  it("拆：被拆的那一拍标出来，切出来的新拍排在它后面", () => {
+    const target = targetOf(splitBeatItem(), splitWork());
+    const shadow = liveShadowOf(target, inChapter("sB"), splitNameOf);
+    expect(shadow.rows["bB1"]).toEqual({ of: "focus" });
+    expect(shadow.ghosts).toHaveLength(1);
+    expect(shadow.ghosts[0].afterId).toBe("bB1");
+    expect(shadow.ghosts[0].title).toBe("二段");
+  });
+
+  it("合：被并掉的那一拍红影，留下的那一拍标出来", () => {
+    const target = targetOf(mergeBeatItem(), splitWork());
+    const shadow = liveShadowOf(target, inChapter("sA"), splitNameOf);
+    expect(shadow.ghosts).toEqual([]);
+    expect(shadow.rows["bA2"]).toEqual({ of: "focus" });
+    expect(shadow.rows["bA3"]).toMatchObject({ of: "removed" });
+  });
+});
+
+/* ==========================================================================
+ * 只画该画的那一组
+ * ========================================================================== */
+
+describe("组", () => {
+  it("挪到卷二：卷一那一组不画绿影", () => {
+    const target = targetOf(
+      item({
+        kind: "chapter.move",
+        target: { chapterId: "c3" },
+        payload: { chapterId: "c3", volumeId: "v2", afterId: "c7" },
+        base: { volumeId: "v1", siblings: ["c1", "c2", "c3"] },
+      }),
+      chapterWork(),
+    );
+    expect(liveShadowOf(target, inVolume("v1"), chapterNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(target, inVolume(null), chapterNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(target, inVolume("v2"), chapterNameOf).ghosts).toHaveLength(1);
+  });
+
+  it("节拍那一族的绿影不画到章那一组上，反过来也一样", () => {
+    const beatAdd = targetOf(
+      item({
+        kind: "beat.add",
+        target: { chapterId: "c3", afterId: "b5" },
+        payload: {
+          beatId: "b9",
+          chapterId: "c3",
+          afterId: "b5",
+          title: "火光",
+          rangeStart: 37,
+          rangeEnd: 45,
+          color: "#64748b",
+          tailFollowing: false,
+        },
+        base: {},
+      }),
+      beatWork(),
+    );
+    expect(liveShadowOf(beatAdd, inVolume("v1"), beatNameOf).ghosts).toEqual([]);
+    // 「c3」既是章 id 也是节拍那一组的组名，正好试一下两边没串。
+    expect(liveShadowOf(beatAdd, inVolume(null), beatNameOf).ghosts).toEqual([]);
+  });
+
+  it("拆节拍那一份不画到章那一棵树上（量词对不上）", () => {
+    const target = targetOf(splitBeatItem(), splitWork());
+    expect(liveShadowOf(target, inVolume(null), splitNameOf)).toEqual(NO_SHADOW);
+    expect(liveShadowOf(target, inChapter("sB"), splitNameOf).ghosts).toHaveLength(1);
+  });
+
+  it("拆章那一份不画到节拍那一截上", () => {
+    const target = targetOf(splitChapterItem(), splitWork());
+    expect(liveShadowOf(target, inChapter("sA"), splitNameOf)).toEqual(NO_SHADOW);
+  });
+});
+
+/* ==========================================================================
+ * 不该画的时候不画
+ * ========================================================================== */
+
+describe("不画", () => {
+  it("没在看任何一条：什么都不画", () => {
+    expect(liveShadowOf(null, inVolume("v1"), chapterNameOf)).toEqual(NO_SHADOW);
+  });
+
+  it("正文那两类不落在列表上", () => {
+    const text = "第一段。\n第二段有锚点在这里，收尾。\n第三段。";
+    const target = targetOf(
+      item({
+        kind: "text.replace",
+        target: { chapter_id: "c1", anchor: "锚点在这里" },
+        payload: { text: "换成这一句" },
+        base: { exists: true, chapter_id: "c1", text },
+      }),
+      work({ chapters: { c1: text } }),
+    );
+    expect(liveShadowOf(target, inVolume("v1"), chapterNameOf)).toEqual(NO_SHADOW);
+    expect(liveShadowOf(target, inChapter("c1"), chapterNameOf)).toEqual(NO_SHADOW);
+  });
+});
+
+/* ==========================================================================
+ * 绿影摆在哪一行后面
+ * ========================================================================== */
+
+describe("ghostsAfter", () => {
+  const shadow = {
+    rows: {},
+    ghosts: [
+      { afterId: "c7", title: "甲", note: "" },
+      { afterId: null, title: "乙", note: "" },
+      { afterId: "c7", title: "丙", note: "" },
+    ],
+  };
+
+  it("按「排在谁后面」分，顺序照原样", () => {
+    expect(ghostsAfter(shadow, "c7").map((one) => one.title)).toEqual(["甲", "丙"]);
+  });
+
+  it("null 问的是这一组最前面那几行", () => {
+    expect(ghostsAfter(shadow, null).map((one) => one.title)).toEqual(["乙"]);
+  });
+
+  it("不认识的行后面什么都没有", () => {
+    expect(ghostsAfter(shadow, "c1")).toEqual([]);
+  });
+});

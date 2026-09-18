@@ -1,0 +1,241 @@
+/**
+ * 一条提议在**一棵列表上**该画的影子：哪几行画红影、哪一行上逐字 diff、哪几行绿影
+ * 插在谁后面。
+ *
+ * 章树（创作页左栏）、章行（大纲页）、节拍行（章树里那一截）问的是同一个问题，所以
+ * 算只算一次，三处渲染共用这一份。散成三份的话，「挪一章」在章树上画了原位置红影、
+ * 在大纲页上只画了绿影，而两边都不报错——作者看见的是两个互相矛盾的屏幕。
+ *
+ * ## 真实顺序一格不动
+ *
+ * 这里回的是**画在真实列表旁边的东西**：`rows` 是给已经在屏幕上的那几行加记号，
+ * `ghosts` 是插在某一行后面的一行影子。候选一个字都不写进真实的章 / 节拍数组——
+ * 提议还没被采纳，作品就不该变（prd「真实数据不随显示改变」）。
+ *
+ * ## 不按 kind 分岔
+ *
+ * 和 `liveTarget.ts` 同一条理由，也同一套做法：分岔只看 L2 给的 `paint`。
+ *
+ * - `fields` 那一族：**`from` 有就画原位置红影，`to` 有就画新位置绿影，两头都没有就是
+ *   原地改动、在那一行上逐字 diff**。三句话盖住新添 / 删除 / 挪动 / 改名 / 改范围，
+ *   一个 kind 的名字都不用出现。
+ * - `structure` 那一族（拆 / 合）：判定层已经把前后两栏整份算好了，按 id 对一遍就够
+ *   ——`before` 有 `after` 没有的是被拿掉的那几行（合并那两类就是被并掉的），`after`
+ *   有 `before` 没有的是切出来的新行，两边都有又标着 `changed` 的就是「就是这一行」。
+ *
+ * ## 记号按行 id 发
+ *
+ * `rows` 的键是行 id，渲染那一头拿自己这一行的 id 去查。所以**落不到这一组里的记号
+ * 自然就落空了**：卷一那棵树查不到卷二那一章的 id。绿影不一样——它插在两行之间，没有
+ * 自己的行 id，所以要认组（`LiveGroup`）：不认的话「把第三章挪到卷二」会在每一卷底下
+ * 都画一行绿影。
+ */
+
+import type { Fields, StructureLine, StructureUnit } from "./changeList";
+import type { LiveSlot, LiveTarget } from "./liveTarget";
+
+/** 一行上一格字段的前后。下游拿它做逐字 diff（`diff.ts` 的 `diffChars`）。 */
+export type LiveFieldDiff = { label: string; before: string; after: string };
+
+/** 真实列表里某一行该加的记号。 */
+export type LiveRowMark =
+  /**
+   * 原位置红影：删掉的、挪走的、被并掉的那几行。
+   *
+   * **这一行照旧画在原地**，只是罩一层红——不从真实列表里拿掉（prd：真实数据不随
+   * 显示改变）。`into` 是「并进〈谁〉」那一句里的那个名字，只有合并那两类有。
+   */
+  | { of: "removed"; into: string | null }
+  /** 这一行上逐字 diff：改名、改范围。 */
+  | { of: "changed"; fields: readonly LiveFieldDiff[] }
+  /**
+   * 「就是这一行」：被拆的那一行、合并之后留下的那一行。
+   *
+   * 和 `changed` 分开，因为它没有「前→后」可画：拆一章那一刻，这一行的名字一个字
+   * 都没变，变的是它后面多出来一行。标出来只为让作者看见动的是哪一行。
+   */
+  | { of: "focus" };
+
+/** 插在某一行后面的一行绿影。`afterId` 为 `null` = 这一组最前。 */
+export type LiveGhost = {
+  afterId: string | null;
+  title: string;
+  /** 行尾那半截小字（拆 / 合那两类判定层给了：章是「字数 · N 个节拍」，节拍是引文）。没有就是空串。 */
+  note: string;
+};
+
+export type LiveShadow = {
+  /** 按行 id。没有记号的行不在表里。 */
+  rows: Readonly<Record<string, LiveRowMark>>;
+  ghosts: readonly LiveGhost[];
+};
+
+/**
+ * 画的是哪一组。绿影要认组，理由见抬头。
+ *
+ * 章那一组的 `volumeId` 为 `null` 是「未分卷」那一桶，是真值——`LiveSlot` 那一头也是
+ * 这么记的，两边对得上。
+ */
+export type LiveGroup =
+  | { in: "chapters"; volumeId: string | null }
+  | { in: "beats"; chapterId: string };
+
+export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
+
+/**
+ * 一条提议 → 这一组列表上该画的影子。
+ *
+ * `target` 为 `null`（没在看任何一条、或者定位不住）一律不画。`nameOf` 查的是**这一行
+ * 现在叫什么**：挪动那几类的绿影画的是同一条记录，名字该跟着真实那一份走，不从提议里
+ * 另抄一份（抄的那一份在作者刚改过名时就是旧的）。查不到才退回判定层给的那一格——新添
+ * 那几类的对象还不在书里，只有提议里那个名字。
+ */
+export function liveShadowOf(
+  target: LiveTarget | null,
+  group: LiveGroup,
+  nameOf: (id: string) => string | undefined,
+): LiveShadow {
+  if (target === null) return NO_SHADOW;
+  const paint = target.paint;
+  if (paint.of === "structure") {
+    return structureShadow(paint.subject, paint.unit, paint.before, paint.after, group);
+  }
+  if (paint.of === "fields") {
+    return fieldsShadow(paint.subject, paint.before, paint.after, paint.from, paint.to, group, nameOf);
+  }
+  // 正文那两类（`manuscript`）和一整格字那两类（`value`）不落在列表上。
+  return NO_SHADOW;
+}
+
+/**
+ * 排在这一行后面的绿影；`rowId` 为 `null` 问的是这一组最前面那几行。
+ *
+ * **摆的规矩只有这一条**：两处渲染各写一遍的话，同一条提议在章树上插在第三章后面、
+ * 在大纲页上插在第二章后面，而两边都画得出来。
+ */
+export function ghostsAfter(shadow: LiveShadow, rowId: string | null): readonly LiveGhost[] {
+  return shadow.ghosts.filter((one) => one.afterId === rowId);
+}
+
+/* ==========================================================================
+ * 字段族：新添 / 删除 / 挪动 / 改名 / 改范围
+ * ========================================================================== */
+
+function fieldsShadow(
+  subject: string,
+  before: Fields,
+  after: Fields,
+  from: LiveSlot | null,
+  to: LiveSlot | null,
+  group: LiveGroup,
+  nameOf: (id: string) => string | undefined,
+): LiveShadow {
+  // 两头都没有位置 = 没挪窝，改的是这一行自己的某几格字。
+  if (from === null && to === null) {
+    const fields = fieldDiffs(before, after);
+    return fields.length === 0 ? NO_SHADOW : { rows: { [subject]: { of: "changed", fields } }, ghosts: [] };
+  }
+  const rows: Record<string, LiveRowMark> = {};
+  // 挪动两头都有：原地那一行照旧画着、罩一层红，绿影另画在新位置上。
+  if (from !== null) rows[subject] = { of: "removed", into: null };
+  const ghosts: LiveGhost[] = [];
+  if (to !== null && inGroup(to, group)) {
+    ghosts.push({
+      afterId: afterIdOf(to),
+      title: nameOf(subject) ?? valueOf(after, "title") ?? "",
+      note: "",
+    });
+  }
+  return { rows, ghosts };
+}
+
+/**
+ * 两侧都有、值又不一样的那几格。
+ *
+ * 按 `after` 的顺序摆——判定层那几格的顺序就是屏幕上的顺序（`changeList.ts` 里每一支
+ * 组 `fields` 时都写了这句）。值为 `null` 的那一侧当空串：那一侧「没有」，画出来就是
+ * 一段全新增或者全删掉。
+ */
+function fieldDiffs(before: Fields, after: Fields): LiveFieldDiff[] {
+  const diffs: LiveFieldDiff[] = [];
+  for (const [key, view] of Object.entries(after)) {
+    const was = before[key];
+    if (was === undefined) continue;
+    const left = was.value ?? "";
+    const right = view.value ?? "";
+    if (left === right) continue;
+    diffs.push({ label: view.label, before: left, after: right });
+  }
+  return diffs;
+}
+
+function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
+  if (slot.in === "chapters" && group.in === "chapters") return slot.volumeId === group.volumeId;
+  if (slot.in === "beats" && group.in === "beats") return slot.chapterId === group.chapterId;
+  return false;
+}
+
+/** 章、节拍两族的槽才有「排在谁后面」；别的族到不了这里（`inGroup` 先挡掉了）。 */
+function afterIdOf(slot: LiveSlot): string | null {
+  return slot.in === "chapters" || slot.in === "beats" ? slot.afterId : null;
+}
+
+function valueOf(fields: Fields, key: string): string | null {
+  return fields[key]?.value ?? null;
+}
+
+/* ==========================================================================
+ * 结构族：拆 / 合
+ * ========================================================================== */
+
+/**
+ * 拆 / 合：判定层已经把前后两栏整份算好了（`StructureDetail`），按 id 对一遍。
+ *
+ * **这一族认组只认到 `unit`**（章 / 节拍），不认是哪一卷、哪一章：它给的两栏本来就是
+ * 那一组的整份，记号按行 id 落，绿影挂在它前面那一行真实的行上——那一行只存在于它自己
+ * 那一组里，所以不会画到别的组去。
+ *
+ * 绿影挂的是**前面最近的一行真行**，不是前一行：连着两行新的时，第二行挂不到第一行那
+ * 行影子上（影子没有自己的行 id）。拆那两类只切出一行，这条只在两行以上时才看得出来。
+ */
+function structureShadow(
+  subject: string,
+  unit: StructureUnit,
+  before: readonly StructureLine[],
+  after: readonly StructureLine[],
+  group: LiveGroup,
+): LiveShadow {
+  if (!matchesUnit(unit, group)) return NO_SHADOW;
+  const rows: Record<string, LiveRowMark> = {};
+  const beforeIds = new Set(before.map((line) => line.id));
+  const afterIds = new Set(after.map((line) => line.id));
+  for (const line of before) {
+    // 合并那两类在这几行上带着「并进〈谁〉」——不说一句，作者看不出它们去了哪儿。
+    if (!afterIds.has(line.id)) rows[line.id] = { of: "removed", into: line.mergedInto ?? null };
+  }
+  const ghosts: LiveGhost[] = [];
+  let lastReal: string | null = null;
+  for (const line of after) {
+    if (!beforeIds.has(line.id)) {
+      ghosts.push({ afterId: lastReal, title: line.name, note: line.note });
+      continue;
+    }
+    lastReal = line.id;
+  }
+  /*
+    「就是这一行」标在 **`subject`** 上——拆那两类是被拆的那一行，合那两类是留下的
+    那一行（`liveTarget.ts` 的 `subjectOf`：`chapterSplit` 给 `chapterId`，
+    `chapterMerge` 给 `keepChapterId`）。
+
+    ~~按 `StructureLine.changed` 标~~ 不行，试出来的：合并两章空章时，留下那一行的
+    名字和字数一个字没变，判定层给的就是 `changed: false`，于是「留下的那一行」一点
+    记号都没有。`changed` 回答的是「这一行显示出来的那几格变没变」，不是「动的是不是
+    它」——两个问题，答案会不一样。
+  */
+  if (rows[subject] === undefined && afterIds.has(subject)) rows[subject] = { of: "focus" };
+  return { rows, ghosts };
+}
+
+function matchesUnit(unit: StructureUnit, group: LiveGroup): boolean {
+  return unit === "章" ? group.in === "chapters" : group.in === "beats";
+}

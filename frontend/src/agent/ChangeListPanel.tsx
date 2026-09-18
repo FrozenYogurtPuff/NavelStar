@@ -42,6 +42,7 @@ import {
   type WorkText,
 } from "../changeList";
 import type { Structure } from "../manuscriptStructure";
+import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import { TextChange, type TextPreview } from "./changeText";
 import { useFoldAnchor } from "./foldAnchor";
 import { Chevron } from "../ui";
@@ -60,25 +61,26 @@ import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
  * 乐观链可走，走链等于凭空造出一次「保存中」，而作者的正文一个字都没动。
  */
 /**
- * 能加载到正文上的那一支：一整章改完之后的样子。
+ * 「点开这一条，在主界面上看」这条路。
  *
- * 从 `ChangeApply` 里挑出来，不是另写一个同形的类型——挑出来的那个跟着源头走，
- * 源头哪天多一个字段，这里编译期就跟上；同形抄一份只会安静地漂开。
- */
-export type ChapterApply = Extract<ChangeApply, { to: "chapter" }>;
-
-/**
- * 「点开这一条，在正文上看」这条路。
+ * 面板**不持有**这份状态：屏幕归各个界面，点开一条是把那一块整个换掉 / 罩上影子，
+ * 状态就得在会话那一层。
  *
- * 面板**不持有**预览状态：正文那块屏幕归 `WriteSurface`，预览是把它整块换掉，
- * 状态就得在那一层。面板往上递的是 `ChangeApply` 本身，不是算好的 diff——
- * 「拿什么和什么比」由那一层说了算（它手上才有屏幕上当前那份正文）。
+ * ~~面板往上递的是 `ChangeApply` 本身~~——L4 起递的是 **L2 算好的整份落点**
+ * （`liveTargetOf`）。上一版只递得动正文那两类（`ChapterApply` 是 `ChangeApply` 里
+ * `to === "chapter"` 那一支），章、节拍那十二类根本凑不出「整章改完的样子」；而
+ * 「这一条落在哪一页、拿什么画」已经有一份说法了，在 `liveTarget.ts` 里，这条路上
+ * 再凑第二份，就会出现卡上说改这一处、主界面画到另一处而两边都不报错。
+ *
+ * **面板自己算这一份**（它手上就有判定层要的 `work`），不是收上层递下来的：这一行
+ * 要不要做成可点的、点不动时那句理由说什么，都得在画这张卡的时候就知道。同一个纯
+ * 函数、同一份 `work` 算两遍是同一个答案，不是第二份真相。
  */
 export type ChangePreview = {
   /** 现在亮着的那一条。`null` = 没有人在预览。 */
   itemId: string | null;
   /** 点一条：没亮就亮起来，已经亮着的再点一下就是退出。 */
-  toggle: (itemId: string, apply: ChapterApply) => void;
+  toggle: (target: LiveTarget) => void;
   /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
   clear: () => void;
 };
@@ -853,7 +855,33 @@ function Item({
    */
   const apply =
     verdict.outcome === "ready" || verdict.outcome === "drifted" ? verdict.apply : null;
-  const onScreen = place === undefined && apply !== null && apply.to === "chapter" ? apply : null;
+  /**
+   * 这一条主界面上认得吗、认得的话落在哪儿——**整份问 L2**（`liveTargetOf`）。
+   *
+   * `place !== undefined` 那一档照旧不给（理由见上面 `apply` 那一段：展开里摆的是这一步
+   * 自己的中间态）。
+   */
+  const live = place === undefined ? liveTargetOf(item, work) : null;
+  /**
+   * 点得动的那一档：**落在创作页的那一支**。
+   *
+   * 判的是 `place.page`，不是 kind——章那六类、节拍那六类、正文那两类全都落 `write`，
+   * 而计划页 / 世界观页 / 设置框那几族今天主界面上一处也画不出来（L5 / L6）。让它们也
+   * 点得动，作者会被带到一页什么都没画、还锁着的屏幕前，比点不动更糟。**那两块接上时，
+   * 这里跟着放宽就行，不必再动这张卡的别处。**
+   */
+  const onScreen = live !== null && !isUnlocatable(live) && live.place.page === "write" ? live : null;
+  /**
+   * 主界面上定位不到时那句话（L2 的七种之一）。
+   *
+   * 摆在抬头那一段的最后一行——判定层自己那句「目标已经找不到」照旧留在抬头上，说的是
+   * 「这一条还能不能采纳」；这一句说的是另一件事：**主界面上为什么什么都没有**。两句
+   * 话不重复，措辞也具体得多（「这一条要改的那一章已经不在了」对「目标已经找不到」）。
+   *
+   * 不等作者点了才说：点不动的卡按定义点不出这句话来，而作者要问的正是「为什么点不
+   * 动 / 为什么屏幕上没动静」。
+   */
+  const offScreenWhy = live !== null && isUnlocatable(live) ? live.unlocatable : null;
   const previewing = onScreen !== null && actions.preview.itemId === item.id;
 
   /**
@@ -897,7 +925,7 @@ function Item({
       className={`overflow-clip rounded-xl border px-4 py-3 ${
         previewing ? "border-[#d8b775] bg-[#fdf7ec]" : "border-[#e8e1d9] bg-[#faf7f1]"
       }`}
-      onClick={onScreen === null ? undefined : () => actions.preview.toggle(item.id, onScreen)}
+      onClick={onScreen === null ? undefined : () => actions.preview.toggle(onScreen)}
     >
       <div className="flex items-start gap-2">
         {onScreen === null ? (
@@ -927,6 +955,14 @@ function Item({
       )}
       {item.rationale !== "" && (
         <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{item.rationale}</p>
+      )}
+      {/*
+        主界面上定位不到时那一句（见上面 `offScreenWhy`）。摆在抬头那一段的最后——
+        作者的眼睛已经在这里了，而这句话回答的正是「为什么屏幕上没动静」。
+        底下那一段「前→后」照旧画：定位不到的是主界面，卡上这一条该说什么还说什么。
+      */}
+      {offScreenWhy !== null && (
+        <p className="mt-1 text-[12px] leading-5 text-[#9a8f84]">主界面上画不出来 · {offScreenWhy}</p>
       )}
 
       {editing ? (
@@ -993,7 +1029,7 @@ function Item({
                     preview={
                       onScreen === null
                         ? null
-                        : { previewing, toggle: () => actions.preview.toggle(item.id, onScreen) }
+                        : { previewing, toggle: () => actions.preview.toggle(onScreen) }
                     }
                   />
                 )}
