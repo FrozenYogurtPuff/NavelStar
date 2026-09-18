@@ -113,3 +113,27 @@ CONTROL 先出一版设计（新写法的参数、旧写法怎么过渡、判定
    **落库的 `target` 照旧**——这样前端一个字都不用动，也不必为一次改名把刚验过的两侧再验一遍。
 2. **每一批的收尾行必须逐个列出「消失的工具名」与「新增的工具名」。** fe 接力时照这两格补
    `toolNames` / `toolSummary`，不靠读 diff 猜；这是 `offer_directions` 让 main 红三个提交的那道口子。
+
+## 13. 核验记录
+
+### T9-a `60a27e2`（按章版本按需生成摘要）— **打回返修**
+
+CONTROL 在游离检出按 sha 跑（be 的收尾行一个门槛数都没报）：
+
+- `ruff` exit 0、`mypy` exit 0（76 个文件）、`pytest` exit 0 **1330 passed**。
+- 变异 4/4 咬住：不比对版本、存版本写死 0、回包里不放摘要、提示里去掉「约 200 字 / 不要硬截断」。
+- 迁移 8（新表 `chapter_summary`）在真书上跑通；**升级前整本备份**到
+  `NavelStar-backups/巡夜录-20260919-000913-before-schema8.navelstar`，16/16 文件、
+  所有 sqlite 校验和一致。8000 已重启（ppid=1）。
+
+**为什么打回**：五条新测试打的是 `backend/agent_tools.py:622` 新加的 `read_chapter_tool`，
+而模型真正调用的是 `backend/agent.py:336` 注册的那一个（`target.tool(..., name="read_chapter")`）。
+两份同名不同行为。证据是两刀砍在注册的那条路上，**373 条一条不红**：
+
+- `if ctx.deps.summary_generator is None:` → `if True:` → 绿
+- `return await generate_chapter_summary(` → `return "" and await …(` → 绿
+
+另外「用这一轮对话同一个模型生成」也没人守（`model=model` 换成别的模型，全绿）。
+
+**这一条的通用教训**：变异要落在**注册给模型的那个函数**上，不是同名的辅助函数
+（见 memory `tests-must-hit-the-registered-tool-not-a-twin`）。
