@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -2224,5 +2224,135 @@ describe("拖放那几处", () => {
     fireEvent.drop(onto, carrying("t2"));
     await settleWrites();
     expect(shapeOf()).toEqual(before);
+  });
+});
+
+/* ==========================================================================
+ * L7x：主界面上点一处 diff → 回侧栏看那张卡
+ * ========================================================================== */
+
+/**
+ * 主界面上画着的红绿点下去，协作栏里那张卡要被定位 + 闪一下（`revealProposedItem`）。
+ *
+ * **判据是「找卡那一下真的按 itemId 找了」**：屏幕上那张卡是协作栏自己画的，这套测试
+ * 里没有真的协作轮次，所以卡不在屏幕上——`revealProposedItem` 会回 `null`。光断「点了
+ * 不报错」什么都证明不了。所以这里在**协作格里放一张带锚点的假卡**，断它被滚过、闪过。
+ */
+describe("点主界面那一处 diff，回侧栏看那张卡", () => {
+  const renameItem = () =>
+    item({
+      id: "i-hit",
+      kind: "chapter.rename",
+      target: { chapterId: "c1" },
+      payload: { chapterId: "c1", title: "夜巡" },
+      base: { title: "入司" },
+    });
+
+  const addItem = () =>
+    item({
+      id: "i-hit",
+      kind: "chapter.add",
+      target: { volumeId: "v1", afterId: "c1" },
+      payload: {
+        chapterId: "c-new",
+        volumeId: "v1",
+        afterId: "c1",
+        title: "过渡",
+        text: "",
+        outline: "",
+      },
+    });
+
+  /**
+   * 往常驻的协作格里塞一张带 `data-proposed-item-id` 的卡。
+   *
+   * 真卡是协作栏按轮次画出来的，这套测试里没有轮次。锚点那一格才是 `revealProposedItem`
+   * 认卡的依据（`CollabRound.tsx`），所以塞一张带锚点的就够——问的是「找没找到它」。
+   */
+  function plantCard(itemId: string): HTMLElement {
+    /*
+      **塞进 `paneHost`，不是塞进那个位置本身**：`revealProposedItem` 找卡的范围是常驻
+      的那个协作格节点，它是被 `appendChild` 进这个位置里的第一个孩子。塞在旁边的话
+      找不到——第一版就是这么绿着什么也没证明的。
+    */
+    const slot = document.querySelector('[data-collab-slot="pane"]')?.firstElementChild;
+    if (slot === null || slot === undefined) throw new Error("夹具坏了：协作格不在屏幕上");
+    const card = document.createElement("div");
+    card.dataset.proposedItemId = itemId;
+    card.textContent = "假卡";
+    slot.appendChild(card);
+    return card;
+  }
+
+  /** 闪一下走的是 Web Animations；jsdom 没有，桩一个记下来。 */
+  function watchFlash(card: HTMLElement): { count: number } {
+    const seen = { count: 0 };
+    (card as unknown as { animate: () => void }).animate = () => {
+      seen.count += 1;
+    };
+    return seen;
+  }
+
+  it("绿影那一行：点了，侧栏那张卡被定位并闪了一下", async () => {
+    open();
+    pick(addItem());
+    await settleWrites();
+    const flash = watchFlash(plantCard("i-hit"));
+
+    const ghost = document.querySelector<HTMLElement>("[data-live-ghost]");
+    if (ghost === null) throw new Error("绿影没画出来");
+    fireEvent.click(ghost);
+    expect(flash.count).toBeGreaterThan(0);
+  });
+
+  it("行上那句短话（红影 / 挪走）：点了也定位得到", async () => {
+    open();
+    pick(
+      item({
+        id: "i-hit",
+        kind: "chapter.remove",
+        target: { chapterId: "c4" },
+        payload: { chapterId: "c4" },
+        base: { title: "旧档重启", volumeId: "v2" },
+      }),
+    );
+    await settleWrites();
+    const flash = watchFlash(plantCard("i-hit"));
+
+    fireEvent.click(screen.getAllByLabelText("在协作栏里看这一条提议")[0]);
+    expect(flash.count).toBeGreaterThan(0);
+  });
+
+  it("按 itemId 找卡，不按标题", async () => {
+    /*
+      **按标题找的下场**：同名的两条提议、或者作者刚把那一章改成同名，屏幕上就会跳到
+      另一张卡去，而两边都不报错。这里那张假卡的锚点是 `i-hit`，卡上的字是「假卡」
+      ——按标题（「夜巡」「过渡」）根本找不到它。
+    */
+    open();
+    pick(addItem());
+    await settleWrites();
+    const card = plantCard("i-hit");
+    const flash = watchFlash(card);
+    expect(card.textContent).not.toContain("过渡");
+
+    fireEvent.click(document.querySelector<HTMLElement>("[data-live-ghost]") as HTMLElement);
+    expect(flash.count).toBeGreaterThan(0);
+  });
+
+  it("协作栏收起成 FAB 时点一下：先展开，再定位", async () => {
+    open();
+    pick(renameItem());
+    await settleWrites();
+    // 收起来（底栏那条输入框收成一颗浮动按钮）。
+    fireEvent.click(screen.getByLabelText("收起协作栏"));
+    await waitFor(() => expect(screen.getByLabelText("展开协作栏")).toBeInTheDocument());
+
+    const flash = watchFlash(plantCard("i-hit"));
+    fireEvent.click(screen.getAllByLabelText("在协作栏里看这一条提议")[0]);
+
+    // 先展开：那颗 FAB 没了，底栏回来了。
+    await waitFor(() => expect(screen.queryByLabelText("展开协作栏")).toBeNull());
+    expect(flash.count).toBeGreaterThan(0);
   });
 });

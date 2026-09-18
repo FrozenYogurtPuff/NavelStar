@@ -13,6 +13,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { revealProposedItem } from "../agent/CollabRound";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { useSession } from "../session";
 import { Glyph } from "../ui";
@@ -83,6 +84,13 @@ import { LiveModeSwitch } from "./LiveCapsule";
  */
 type Dock = {
   paneHost: HTMLElement;
+  /**
+   * 「在协作栏里看这一条」——主界面上点了一处 diff 走的就是这条路（L7x）。
+   *
+   * 收起成 FAB 时**先展开再定位**：不展开的话作者点了主界面上那一处，屏幕上什么都不
+   * 发生，他只会再点一次。
+   */
+  revealItem: (itemId: string) => void;
   /** 这一页侧栏里有没有协作格的位置（有几个）。没有（空包的创作页）就不画底栏和浮动按钮。 */
   notePaneSlot: (delta: 1 | -1) => void;
   scroll: MutableRefObject<Map<string, number>>;
@@ -102,6 +110,16 @@ function useDock(): Dock {
 /** 把光标放进底栏那个输入框（收着就先展开）。给创作页工具条那颗「AI 辅助 ✦」用。 */
 export function useFocusComposer(): () => void {
   return useDock().focusComposer;
+}
+
+/**
+ * 「在协作栏里看这一条」。主界面上每一处 diff 点下去走的都是它（L7x）。
+ *
+ * 外面那一层（`useRevealLiveItem`）负责说「点中的是哪一条」——**那个 id 从 live 手上
+ * 正画着的那一条来，不从 DOM 上猜**。
+ */
+export function useRevealItem(): (itemId: string) => void {
+  return useDock().revealItem;
 }
 
 function scrollOffsets(root: HTMLElement): Map<string, number> {
@@ -186,6 +204,22 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
     setFocusToken((token) => token + 1);
   }, []);
   const collapse = useCallback(() => setCollapsed(true), []);
+  /**
+   * 定位到侧栏那张卡。**走 `revealProposedItem`，不另写第二份**：找卡 + 滚过去 + 闪一下
+   * 协作栏内部早就有这一套，卡上的锚点是 `data-proposed-item-id`。
+   *
+   * 下一帧再定位一次：刚展开那一下版面还在变（底栏占的高度、侧栏的滚动位置），
+   * 这一帧算出来的位置下一帧就不对了。**不用定时器估**。
+   */
+  const revealItem = useCallback(
+    (itemId: string) => {
+      setCollapsed(false);
+      revealProposedItem(paneHost, itemId);
+      if (typeof requestAnimationFrame !== "function") return;
+      requestAnimationFrame(() => revealProposedItem(paneHost, itemId));
+    },
+    [paneHost],
+  );
 
   // 输入框那个常驻节点挂进底栏，只挂一次：底栏这一格自己就是常驻的。
   useLayoutEffect(() => {
@@ -234,8 +268,8 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   }, [surface, noteCollabActivity]);
 
   const dock = useMemo<Dock>(
-    () => ({ paneHost, notePaneSlot, scroll, focusComposer }),
-    [paneHost, notePaneSlot, focusComposer],
+    () => ({ paneHost, notePaneSlot, scroll, focusComposer, revealItem }),
+    [paneHost, notePaneSlot, focusComposer, revealItem],
   );
   return (
     <DockContext.Provider value={dock}>

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 /**
  * 影子长什么样：原位置红影、新位置绿影、逐字 diff、「就是这一行」。
  *
@@ -12,6 +13,83 @@
 
 import { diffChars, markClass } from "../diff";
 import type { LiveGhost, LiveRowMark } from "../liveShadow";
+import { useSession } from "../session";
+import { useRevealItem } from "./CollabDock";
+
+/**
+ * 「点这一处 diff，回侧栏看那张卡」（L7x）。
+ *
+ * **点中的是哪一条不从 DOM 上猜**：屏幕上画着的这一片红绿，全都属于 live 手上正亮着的
+ * 那一条（`session.liveTarget`）——影子那一层本来就是照它算出来的。去 DOM 上找一个
+ * `data-…-id` 再反查，是把同一件事记第二遍。
+ *
+ * 没有正亮着的那一条时回 `null`：这一片红绿本来就不在屏幕上。
+ */
+export function useRevealLiveItem(): (() => void) | null {
+  const session = useSession();
+  const reveal = useRevealItem();
+  const itemId = session.liveTarget?.itemId ?? null;
+  if (itemId === null) return null;
+  return () => reveal(itemId);
+}
+
+/**
+ * 罩在一处 diff 上的那层「点得动」。
+ *
+ * 用 `<button>` 而不是给外面那一行加 `onClick`：那些行自己有事要做（选中这一章、
+ * 打开那张卡），抢了它们的点击就是拿走作者原来的操作。这一层只包**影子自己**——
+ * 绿影那一行、行尾那句短话、正文上那一段候选色带，它们今天点下去什么都不会发生。
+ */
+export function LiveHit({
+  children,
+  className,
+  ghost,
+}: {
+  children: ReactNode;
+  className?: string;
+  /**
+   * 绿影那一行的名字，原样挂在**最外面那一层**上（`data-live-ghost`）。
+   *
+   * 挂在里面那一层不行：有测试按「绿影前面那一行是谁」认落点（`previousElementSibling`），
+   * 套一层之后它问的就是按钮里面的东西了——真跑出来红过一次。
+   */
+  ghost?: string;
+}) {
+  const reveal = useRevealLiveItem();
+  if (reveal === null) {
+    return (
+      <div data-live-ghost={ghost} className={className}>
+        {children}
+      </div>
+    );
+  }
+  /*
+    用 `role="button"` 的 `<span>`，不用真的 `<button>`：这一层常常落在**一颗按钮里面**
+    （章行、节拍行、节点卡本身就是按钮），嵌一个真 `<button>` 是非法 DOM。
+    `stopPropagation` 挡住外面那一层自己的点击——作者点的是这一处 diff，不是「选中这一章」。
+  */
+  return (
+    <span
+      role="button"
+      tabIndex={0}
+      data-live-ghost={ghost}
+      aria-label="在协作栏里看这一条提议"
+      onClick={(event) => {
+        event.stopPropagation();
+        reveal();
+      }}
+      onKeyDown={(event) => {
+        if (event.key !== "Enter" && event.key !== " ") return;
+        event.stopPropagation();
+        event.preventDefault();
+        reveal();
+      }}
+      className={`cursor-pointer text-left ${className ?? ""}`}
+    >
+      {children}
+    </span>
+  );
+}
 
 /**
  * 罩在真实那一行上的样子。
@@ -69,9 +147,9 @@ export function LiveName({ mark, title }: { mark: LiveRowMark | undefined; title
   if (mark === undefined) return <>{title}</>;
   if (mark.of !== "changed") {
     return (
-      <span className={mark.of === "removed" ? "line-through decoration-[#b98686]" : undefined}>
+      <LiveHit className={mark.of === "removed" ? "line-through decoration-[#b98686]" : undefined}>
         {title}
-      </span>
+      </LiveHit>
     );
   }
   /*
@@ -81,7 +159,11 @@ export function LiveName({ mark, title }: { mark: LiveRowMark | undefined; title
   */
   const named = mark.fields.find((one) => one.key === "title");
   if (named === undefined) return <>{title}</>;
-  return <LiveCharDiff before={named.before} after={named.after} />;
+  return (
+    <LiveHit>
+      <LiveCharDiff before={named.before} after={named.after} />
+    </LiveHit>
+  );
 }
 
 /** 一格字的逐字 diff。 */
@@ -109,7 +191,7 @@ export function LiveFields({ mark }: { mark: LiveRowMark | undefined }) {
   const rest = mark.fields.filter((one) => one.key !== "title");
   if (rest.length === 0) return null;
   return (
-    <>
+    <LiveHit className="block w-full">
       {rest.map((field) => (
         // 最多两行：232px 的侧栏里一段引文能拖出很长，而卡上那一份是完整的。
         <span key={field.key} className="line-clamp-2 block text-[12px] leading-5 text-[#9a8f84]">
@@ -119,7 +201,7 @@ export function LiveFields({ mark }: { mark: LiveRowMark | undefined }) {
           </span>
         </span>
       ))}
-    </>
+    </LiveHit>
   );
 }
 
@@ -131,10 +213,11 @@ export function LiveFields({ mark }: { mark: LiveRowMark | undefined }) {
  */
 export function LiveGhostRow({ ghost, indent }: { ghost: LiveGhost; indent: string }) {
   return (
-    <div
-      data-live-ghost={ghost.title}
-      className={`mb-1 rounded-lg border border-dashed border-[#a8cdb4] bg-[#dff0e2] py-1 text-[13px] text-[#2f6b41] ${indent}`}
+    <LiveHit
+      ghost={ghost.title}
+      className={`mb-1 block w-full rounded-lg border border-dashed border-[#a8cdb4] bg-[#dff0e2] py-1 text-[13px] text-[#2f6b41] ${indent}`}
     >
+      <div>
       {/*
         **名字和那半截小字各占一行**，不是挤在同一行。1440 的截图上量过：章树只有
         232px，一行里塞「名字 + （254 字）· 2 个节拍 + 提议新增」，名字被 truncate 削成
@@ -147,8 +230,9 @@ export function LiveGhostRow({ ghost, indent }: { ghost: LiveGhost; indent: stri
           {ghost.moved ? "挪到这里" : "提议新增"}
         </span>
       </div>
-      {ghost.note !== "" && <div className="truncate text-[12px] opacity-70">{ghost.note}</div>}
-    </div>
+        {ghost.note !== "" && <div className="truncate text-[12px] opacity-70">{ghost.note}</div>}
+      </div>
+    </LiveHit>
   );
 }
 
@@ -162,17 +246,19 @@ export function LiveGhostRow({ ghost, indent }: { ghost: LiveGhost; indent: stri
  */
 export function LiveGhostCard({ ghost }: { ghost: LiveGhost }) {
   return (
-    <article
-      data-live-ghost={ghost.title}
+    <LiveHit
+      ghost={ghost.title}
       className="flex min-h-[214px] w-[220px] min-w-[220px] flex-none flex-col rounded-[20px] border border-dashed border-[#a8cdb4] bg-[#dff0e2] p-4 text-[#2f6b41]"
     >
+      <span className="flex min-w-0 flex-1 flex-col">
       <span className="text-[11px] font-semibold tracking-[0.08em]">
         {ghost.moved ? "挪到这里" : "提议新增"}
       </span>
       <span className="mt-1 line-clamp-2 text-[16px] font-medium leading-5">{ghost.title}</span>
-      {ghost.note !== "" && (
-        <span className="mt-1 line-clamp-3 text-[12px] leading-4 opacity-70">{ghost.note}</span>
-      )}
-    </article>
+        {ghost.note !== "" && (
+          <span className="mt-1 line-clamp-3 text-[12px] leading-4 opacity-70">{ghost.note}</span>
+        )}
+      </span>
+    </LiveHit>
   );
 }

@@ -173,6 +173,13 @@ type PlainTextManuscriptProps = {
    * `beatRangeDrag.test.tsx` 一片红），看着像它们自己坏了。
    */
   liveBands?: readonly LiveBand[];
+  /**
+   * 点了候选色带 / 那条界之后做什么（L7x：回侧栏看那张卡）。
+   *
+   * **是一个回调，不是这一层自己去找卡**：这一层不知道协作栏在哪、也不该知道
+   * （同 `onBeatAtCaret` 那一族）。不给就照旧不吃指针。
+   */
+  onLiveBandClick?: () => void;
   onTextChange: (text: string) => void;
   onSelectionChange?: (selection: ManuscriptSelection | null) => void;
   onBeatRangesDraft?: (updates: readonly BeatRangeUpdate[]) => void;
@@ -398,6 +405,7 @@ export function PlainTextManuscript({
   resetSelectionToken,
   beatBands = [],
   liveBands = NO_BANDS,
+  onLiveBandClick,
   onTextChange,
   onSelectionChange,
   onBeatRangesDraft,
@@ -1518,8 +1526,9 @@ export function PlainTextManuscript({
           <div
             key={`live-${index}`}
             data-live-band={visual.band.of}
-            aria-hidden="true"
-            className={`pointer-events-none absolute z-[5] rounded-full ${visual.band.of === "splitAt" ? "bg-[#2f6b41]" : "bg-[#9d5050]"}`}
+            aria-hidden={onLiveBandClick === undefined}
+            onClick={onLiveBandClick}
+            className={`absolute z-[5] rounded-full ${onLiveBandClick === undefined ? "pointer-events-none" : "cursor-pointer"} ${visual.band.of === "splitAt" ? "bg-[#2f6b41]" : "bg-[#9d5050]"}`}
             style={{
               top: visual.rects[0].top,
               left: visual.rects[0].left - 1,
@@ -1532,8 +1541,9 @@ export function PlainTextManuscript({
             <div
               key={`live-${index}-${at}`}
               data-live-band={visual.band.of}
-              aria-hidden="true"
-              className="pointer-events-none absolute z-[5] rounded-[3px]"
+              aria-hidden={onLiveBandClick === undefined}
+              onClick={onLiveBandClick}
+              className={`absolute z-[5] rounded-[3px] ${onLiveBandClick === undefined ? "pointer-events-none" : "cursor-pointer"}`}
               style={{
                 top: rect.top,
                 left: rect.left,

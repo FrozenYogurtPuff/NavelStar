@@ -104,7 +104,14 @@ import { LiveCapsule } from "./LiveCapsule";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { ghostsAfter, liveBandsOf, liveShadowOf } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
-import { LiveFields, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import {
+  LiveFields,
+  LiveGhostRow,
+  LiveName,
+  liveMarkClass,
+  liveMarkLabel,
+  useRevealLiveItem,
+} from "./liveShadowUi";
 import { CollabPaneSlot, useFocusComposer } from "./CollabDock";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
@@ -4766,6 +4773,8 @@ export function WriteSurface() {
    *
    * 还没定范围的回 `null`：那一拍没压在正文上，界也就无处可画（定位不住就不画）。
    */
+  /** 点一下 live 画的那一处 → 回侧栏看那张卡（L7x）。没有正亮着的那一条时是 `null`。 */
+  const revealLive = useRevealLiveItem();
   const beatSpanOf = (beatId: string): LiveSpan | null => {
     for (const one of session.planWork.chapters) {
       const beat = one.beats.find((each) => each.id === beatId);
@@ -5240,6 +5249,8 @@ export function WriteSurface() {
               这一条不在这一章、或者这一类根本没有范围可画时，`liveBandsOf` 回空表。
             */
             liveBands={liveBandsOf(session.liveTarget, chapter.id, beatSpanOf)}
+            // 点一下正文上那一段候选 → 回侧栏看那张卡（L7x）。
+            onLiveBandClick={revealLive ?? undefined}
             initialBeatSelection={initialBeatSelection}
             writingTarget={
               session.writingTarget?.chapterId === chapter.id
