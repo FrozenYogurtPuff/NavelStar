@@ -288,3 +288,25 @@ fe 用 Playwright + e2e 夹具（**没碰作者的书、没动 5174/8000**）把
 **两条自查方法上的坑**（fe 记进规格）：清单那几区是 `<section aria-label>`，DOM 上没有 `role` 属性，
 `querySelector("[role='region']")` 读出来是空的，要用 `getByRole`；样例世界没配模型、对话停用，
 底栏对话框不渲染，涉及对话的自查要用 `startGatedWorld()`。
+
+### T7 R3 `21ee0ab` + 读卡分派返修 `df1494e` — 后端侧**收下**，**合同 22 个名字，到达目标**
+
+章 6→2、节拍 6→2、读卡四合一 `read_card(include=[…])`、搜索 3→2 `search_manuscript(mode=…)`；
+`find_style_examples` 按作者要求原样留着。旧函数一个没留；读卡那一族的旧测试**保留原断言**、
+改成经由注册的 `read_card` 走（测试文件里包一层 `_read_*_tool`）——这是对的迁移法，不是另写影子函数。
+
+| 刀 | `21ee0ab` | `df1494e`（返修后） |
+|---|---|---|
+| `semantic` 也走关键词 | 红 14 条 | — |
+| 章 `rename` 接到 `add` | 红 3 条 | — |
+| 章 `rename` 缺 id | 红 1 条（`..._r3_missing_id_messages_are_distinguishable`） | — |
+| `include` 的 `versions` 分支摘掉 | **0** | 红 1 条（`..._returns_exactly_the_requested_section[versions]`） |
+| `include` 白名单不校验 | **0** | 红 1 条（`..._rejects_unknown_include_with_message`） |
+| `include` 的 `appearances` 分支摘掉 | — | 红 9 条 |
+| 缺省不再等于 `["current"]` | — | 红 1 条 |
+
+`ruff` 0、`mypy` 0、`pytest` **1381 passed**。
+
+**这一处的教训**：四合一**新造出来的那一层分派**（「你要哪几样」）是合并才有的逻辑，
+旧测试里当然没有它——CONTROL 核过不是「测试被删了」（三族条数合并前后一样 2→2 / 5→5 / 1→1）。
+**合并类的单子从此要多问一句：这次合并新长出了哪层逻辑？那层有判据吗。**
