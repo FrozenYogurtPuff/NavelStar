@@ -137,3 +137,23 @@ CONTROL 在游离检出按 sha 跑（be 的收尾行一个门槛数都没报）�
 
 **这一条的通用教训**：变异要落在**注册给模型的那个函数**上，不是同名的辅助函数
 （见 memory `tests-must-hit-the-registered-tool-not-a-twin`）。
+
+### T9-a 返修 `0bb08f5` + 接线补丁 `b5f2938` — **收下**
+
+- 影子函数删掉，`read_chapter_with_summary` 成了唯一实现，测试改打 `agent.py` 注册的那一个。
+- CONTROL 在游离检出重跑（`0bb08f5`）：`ruff` 0、`mypy` 0、`pytest` **1331 passed**；
+  变异 4/5 咬住——注册路径两刀（红 4 条 / 红 1 条）、换模型（红 1 条）、版本比对（红 1 条）。
+- 当时剩的第 5 个洞：`dispatch` 里 `summary_generator=_summary_generator(model)` 换成 `None`，
+  374 条一条不红（功能可以被静悄悄关掉）。`b5f2938` 补上一条
+  `test_dispatch_wires_summary_generator_into_read_chapter_tool`，CONTROL 重跑：**红 1 条，咬住**。
+
+### 作者 09-19 的四条界面修改 `59771ad` — **收下**
+
+协作栏的 live mode 开关撤掉（只剩设置页）、抬头「卷一 · 青绫 · 第X章」并成一行、
+「收起」换成对话框左上角的最小化钮、工具条「AI 辅助 ✦」连同 `useFocusComposer` 整条通道删掉。
+
+- CONTROL 按 sha 跑：`npm run verify` exit 0，**120 文件 / 3621 条全绿**，`schema.ts` 与后端合同一致。
+- 变异：「号是空串也照画分隔点」红 1 条；「第X章又被塞回自己的块里（两截不再同一个爹）」红 1 条
+  （`h1 里只剩章名，「第X章」自己占一行…`）。
+- **一条自己的教训**：第一刀我改的是 `flex` → `block`，全绿——jsdom 没有布局，改 class 永远看不见。
+  要问「并成一行了没有」，判据只能是 DOM 结构（两截同不同一个爹），刀也要砍在结构上。
