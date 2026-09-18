@@ -14,7 +14,21 @@ import {
   type ChangeListPanelProps,
   type ChangePreview,
 } from "./ChangeListPanel";
-import type { LiveTarget } from "../liveTarget";
+import { liveTargetOf, type LiveTarget } from "../liveTarget";
+
+/**
+ * **L2 那一层包成 `vi.fn`，真实现照跑。**
+ *
+ * 下面「点卡这条路走的是 L2」那一条要证的不是「递上去那一份碰巧对」——照着
+ * `apply` 自己凑一份落点，正文那两类凑出来的结果一模一样。要问的是它到底走没走
+ * `liveTargetOf`，只有模块探针答得了（只比输出拦不住逐字副本）。
+ *
+ * 包的是真实现，所以这个文件里别的断言一条都不受影响。
+ */
+vi.mock("../liveTarget", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../liveTarget")>();
+  return { ...real, liveTargetOf: vi.fn(real.liveTargetOf) };
+});
 
 /**
  * 面板那一半。判定本身在 `changeList.test.ts` 里测，这里问的是**说出来的对不对**、
@@ -493,6 +507,41 @@ describe("面板 · 点这一条就在正文上看", () => {
     expect(seen.previewed).toHaveLength(2);
     expect(seen.previewed[1].itemId).toBe("i1");
     expect(head()).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("点卡这条路走的是 L2，不是照着 `apply` 自己凑一份落点", async () => {
+    // 「落点、画什么、定位不住」只该有一份说法。凑第二份的下场是：卡上说改这一处、
+    // 主界面画到另一处，而两边都不报错。
+    onChapter();
+    mount({ c1: "开头甲乙丙结尾。" });
+    await waitFor(() => expect(head()).toHaveAttribute("aria-pressed", "false"));
+
+    expect(vi.mocked(liveTargetOf).mock.calls.length).toBeGreaterThan(0);
+    // 递进去的是**整条 item**：`liveTargetOf` 要的就是它（`apply` 上没有 kind、没有
+    // 锚点，凑不出落点）。
+    expect(vi.mocked(liveTargetOf).mock.calls[0][0].id).toBe("i1");
+  });
+
+  it("主界面上定位不到的那一条：点不动，理由摆在卡上", async () => {
+    // 那一章已经不在了。判定层照旧说它的话（「目标已经找不到」），这一句说的是
+    // 另一件事：主界面上为什么什么都没有。
+    stub([
+      item({
+        kind: "chapter.rename",
+        target: { chapterId: "没有这一章" },
+        payload: { chapterId: "没有这一章", title: "夜巡" },
+        base: { title: "入司" },
+      }),
+    ]);
+    const { seen } = mount({});
+
+    const why = await screen.findByText(/主界面上画不出来/);
+    expect(why.textContent).toContain("这一条要改的东西已经不在书里了");
+
+    // 抬头不是一颗按钮（点不动），整行点下去也不往上递。
+    expect(screen.queryByRole("button", { name: "目标已经找不到" })).toBeNull();
+    fireEvent.click(screen.getByText("目标已经找不到"));
+    expect(seen.previewed).toEqual([]);
   });
 
   it("does not light the row up when a button inside it is clicked", async () => {

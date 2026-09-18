@@ -112,6 +112,13 @@ function chapterRow(id: string): HTMLElement {
   return row;
 }
 
+/** 树上**真实**那几行，按屏幕上的顺序。绿影没有 `data-tree-row`，不算在内。 */
+function treeRows(): string[] {
+  return Array.from(structure().querySelectorAll<HTMLElement>("[data-tree-row]"))
+    .map((one) => one.dataset.treeRow)
+    .filter((one): one is string => one !== undefined && one.startsWith("c"));
+}
+
 const ghosts = (root: HTMLElement = structure()) =>
   Array.from(root.querySelectorAll<HTMLElement>("[data-live-ghost]")).map(
     (one) => one.dataset.liveGhost,
@@ -241,8 +248,15 @@ describe("章树上的影子", () => {
 
     expect(chapterRow("c3").dataset.liveMark).toBe("removed");
     expect(ghosts()).toEqual(["青绫纸"]);
-    // 真实顺序：`planWork` 上那一串 id 一格没换。
+    /*
+      真实顺序一格没动，**两头都要看**：
+      - `planWork` 上那一串 id（作品这一侧）；
+      - 树上真实那几行的顺序（屏幕这一侧）。只看前一半的话，把候选当成一行真的塞进
+        渲染那一串里，作品没变、屏幕上却多出一行，而断言全绿。绿影不算真行：它挂的是
+        `data-live-ghost`，没有 `data-tree-row`。
+    */
     expect(session().planWork.chapters.map((one) => one.id)).toEqual(order);
+    expect(treeRows()).toEqual(order);
   });
 
   it("拆：被拆的那一行标出来，切出来的新行在它后面画绿影", async () => {
