@@ -777,7 +777,34 @@ export function landParagraphs(
   const last = at(span.to);
   if (first === null || last === null) return { at: "out-of-range" };
   if (!headFits(current.slice(first.from, first.to), head)) return { at: "head-mismatch" };
-  return { at: "found", start: first.from, end: last.to };
+  /*
+    删除那一档**连着那个换行一起算进区间**：只删字不删换行，章里会留下一个空段，而作者
+    说的是「删掉这几段」。算进 `end` 而不是在采纳那一侧另外吃一次——`end` 是 live 画影子
+    和采纳改字**共用的那一个数**，两处各吃一次就会差一个换行（真出过：live 画的少一个）。
+  */
+  const eat = span.of === "delete" && current[last.to] === "\n" ? last.to + 1 : last.to;
+  return { at: "found", start: first.from, end: eat };
+}
+
+/**
+ * 段号那一路**顶上去的那串字**——全仓只有这一份。
+ *
+ * 判定那一侧（采纳之后章里是什么）和落点那一侧（live 在影子上画什么）都要它。各算一份
+ * 的话两边会差一个换行，而那个差别在屏幕上看不见：live 画着「换上去的字。」，采纳之后
+ * 章里是「\n换上去的字。」——真出过这一档（T4-c 当天）。
+ *
+ * 换行补在**哪一边**是有讲究的：
+ *
+ * - 「在第 N 段后插入」的落点是第 N 段的**末尾**（还没到那个换行），所以补在**前面**。
+ *   补在后面的话，字会接在第 N 段屁股上，再加一个换行——出来的是「第二段的字。换上去的
+ *   字。」加一个空段。
+ * - 「插在全章最前」的落点是 0，前面没有东西可接，补在**后面**。
+ * - 删除那一档顶上去的是空串（要删掉的那个换行已经算进 `end` 里了）。
+ */
+export function paragraphReplacement(span: ParagraphSpan, proposed: string): string {
+  if (span.of === "delete") return "";
+  if (span.of !== "after") return proposed;
+  return span.index === 0 ? `${proposed}\n` : `\n${proposed}`;
 }
 
 /** 那一段是不是以 `head` 开头（按码点取前几个字比）。`head` 缺了或空着都算不上。 */
@@ -872,6 +899,16 @@ export type TextPlacement =
   | { at: "no-anchor"; chapterId: string }
   /** 这段原文在本章里有好几处。**不取第一处**，同上。 */
   | { at: "many"; chapterId: string; occurrences: Occurrence[] }
+  /**
+   * 段号那一路（T4）：那一段现在的开头和提议里带的校验头对不上——作者在这中间改过它。
+   *
+   * **和 `no-anchor` 分开**，虽然两者都是「定位不住」：下游要对作者说的不是同一句话，
+   * 而这里不说清的话，那一句只能退回一句笼统的「对不上了」。`paragraph` 是提议指的
+   * 那一段（从 1 数），给那句话用。
+   */
+  | { at: "head-mismatch"; chapterId: string; paragraph: number }
+  /** 段号那一路：段号超出这一章现有的段数（或倒着写）。`count` 是这一章实际有几段。 */
+  | { at: "out-of-range"; chapterId: string; count: number }
   | { at: "unrecognised" };
 
 /**
@@ -906,15 +943,27 @@ export function textPlacement(item: ChangeItemView, work: WorkText): TextPlaceme
   const span = paragraphTarget(target);
   if (span !== null) {
     const landed = landParagraphs(current, span, str(target, "head"));
-    if (landed.at === "out-of-range" || landed.at === "head-mismatch") {
-      return { at: "no-anchor", chapterId };
+    if (landed.at === "out-of-range") {
+      return {
+        at: "out-of-range",
+        chapterId,
+        count: manuscriptParagraphRanges(current).length,
+      };
+    }
+    if (landed.at === "head-mismatch") {
+      return {
+        at: "head-mismatch",
+        chapterId,
+        paragraph: span.of === "after" ? span.index : span.from,
+      };
     }
     return {
       at: "found",
       chapterId,
       start: landed.start,
       end: landed.end,
-      text: span.of === "delete" ? "" : proposed,
+      // 同一份（见 `paragraphReplacement`）：live 画的和采纳改的必须是同一串字。
+      text: paragraphReplacement(span, proposed),
     };
   }
 
@@ -1077,32 +1126,13 @@ function assessParagraphSpan(
   }
 
   const { start, end } = landed;
-  /*
-    删除那一支把后面那个换行一起吃掉；插入那一支反过来，在插进去的字后面补一个换行
-    ——不然新插的一段会和下一段黏成同一段，而作者数的段从此全错一位。
-  */
-  const removing = span.of === "delete";
-  const eat = removing && current[end] === "\n" ? end + 1 : end;
-  /*
-    插入那一档的换行补在**哪一边**是有讲究的，补错了就是「和邻居黏成同一段」：
-
-    - 「在第 N 段后插入」的落点是第 N 段的**末尾**（`row.to`，还没到那个换行），所以补在
-      **前面**：`\n` + 字。补在后面的话，字会接在第 N 段屁股上，再加一个换行——出来的是
-      「第二段的字。换上去的字。」加一个空段。
-    - 「插在全章最前」的落点是 0，前面没有东西可接，补在**后面**。
-  */
-  const text = removing
-    ? ""
-    : span.of === "after"
-      ? span.index === 0
-        ? `${proposed}\n`
-        : `\n${proposed}`
-      : proposed;
-  const replaced = current.slice(0, start) + text + current.slice(eat);
-  const before = current.slice(start, end);
+  // 顶上去的字与区间**都来自上面那一次落点**，不在这里另算一份（理由写在
+  // `paragraphReplacement` 上：各算一份会差一个换行，而那个差别在屏幕上看不见）。
+  const text = paragraphReplacement(span, proposed);
+  const replaced = current.slice(0, start) + text + current.slice(end);
   return {
     outcome: "ready",
-    detail: textDetail(before, removing ? "" : text),
+    detail: textDetail(current.slice(start, end), text),
     apply: { to: "chapter", chapterId, text: replaced },
   };
 }

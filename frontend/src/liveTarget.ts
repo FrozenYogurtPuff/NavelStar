@@ -241,6 +241,17 @@ const WHY = {
   chapterGone: "这一条要改的那一章已经不在了",
   anchorGone: "这段原文在这一章里已经找不到了",
   anchorMany: (n: number) => `这段原文在这一章里有 ${n} 处，不能替作者挑一处`,
+  /**
+   * 段号那一路（T4）的两句。**和 `drifted` 那一句分开**：那一句说的是拆 / 合
+   * （「拆 / 合落在哪儿说不准」），拿它去说一条改正文的提议，作者读到的是一件没发生
+   * 过的事。
+   */
+  headMoved: (paragraph: number) =>
+    `第 ${paragraph} 段现在的开头和提议里记的对不上——这中间它被改过`,
+  outOfRange: (count: number) =>
+    count === 0
+      ? "这一章现在一段字都没有，提议指的那一段不存在"
+      : `这一章只有 ${count} 段，提议指的那一段不在里面`,
   drifted: "书稿结构和提议那一刻对不上了，拆 / 合落在哪儿说不准",
   unknown: (kind: string) => `这一类提议主界面还不认识：${kind}`,
   /**
@@ -263,6 +274,19 @@ export function liveTargetOf(item: ChangeItemView, work: WorkText): LiveTarget |
   if (verdict.outcome === "unrecognised") return { unlocatable: WHY.unknown(verdict.kind) };
   if (verdict.outcome === "ambiguous") {
     return { unlocatable: WHY.anchorMany(verdict.occurrences.length) };
+  }
+  /*
+    段号那一路定位不住的两种（T4-c）。**排在 `apply === null` 那一句前面**：判定层对它们
+    回的是 `drifted` + `apply: null`，和拆 / 合撞在同一档上，而那一档的话说的是
+    「拆 / 合落在哪儿说不准」——拿它去说一条改正文的提议，作者读到的是一件没发生过的事。
+
+    分得开靠的是 `textPlacement` 递出来的那两支，**这一层照旧一格 `target` 都不碰**。
+  */
+  if (placement?.at === "head-mismatch") {
+    return { unlocatable: WHY.headMoved(placement.paragraph) };
+  }
+  if (placement?.at === "out-of-range") {
+    return { unlocatable: WHY.outOfRange(placement.count) };
   }
   if (verdict.outcome === "missing") {
     // 判定层把「章不在」和「锚点一处都没命中」并成了一档；`textPlacement` 分得开，

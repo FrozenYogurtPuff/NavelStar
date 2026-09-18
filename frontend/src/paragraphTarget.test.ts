@@ -6,6 +6,9 @@ import type { ChangeItemView } from "./api/writes";
 import { manuscriptParagraphRanges } from "./manuscript";
 import {
   assess,
+  landParagraphs,
+  paragraphReplacement,
+  paragraphTarget,
   paragraphTargetLabel,
   textPlacement,
   type WorkText,
@@ -263,10 +266,62 @@ describe("按段号定位 · 落点这一层（live 与卡共用）", () => {
     expect(CHAPTER.slice(placed.start, placed.end)).toBe("第二段的字。\n第三段的字。");
   });
 
-  it("校验头对不上时，落点这一层也说定位不住", () => {
+  it("落点那一层**逐格等于** `landParagraphs` 说的那一份，不是另算一遍", () => {
+    /*
+      `vi.mock` 在这里**观察不到**：`textPlacement` 调 `landParagraphs` 是
+      `changeList.ts` 模块**内部**的调用，走的是本地绑定，模块级替身拦不住它——试过，
+      把 `landParagraphs` 包成 `vi.fn` 再断「被调过」，一次都不会被调到，那种探针在这里
+      造不出来（证据与结论写进了 T4-c 的收尾）。
+
+      退而求其次，钉**逐格相等**：`textPlacement` 交出来的 `[start, end)` 和顶上去的字，
+      必须和 `landParagraphs` / `paragraphReplacement` 各自算出来的一模一样。它比模块探针
+      弱——逐字抄一份一样的实现能骗过它——但抄歪一格（漏掉吃换行、漏掉补换行、漏掉核
+      校验头）当场就红，而那正是真会发生的那几种。
+    */
+    const cases: { target: Record<string, unknown>; kind: string }[] = [
+      { target: { replace_from: 2, replace_to: 3, head: "第二段" }, kind: "text.replace" },
+      { target: { after_paragraph: 2, head: "第二段" }, kind: "text.insert" },
+      { target: { after_paragraph: 0, head: "" }, kind: "text.insert" },
+      { target: { delete_from: 2, delete_to: 3, head: "第二段" }, kind: "text.replace" },
+    ];
+    for (const one of cases) {
+      const view = item({ ...one.target, anchor: "" }, { kind: one.kind });
+      const span = paragraphTarget(view.target as Record<string, unknown>)!;
+      const landed = landParagraphs(CHAPTER, span, (one.target["head"] as string) ?? null);
+      expect(landed.at, JSON.stringify(one.target)).toBe("found");
+      if (landed.at !== "found") continue;
+
+      const placed = textPlacement(view, work());
+      expect(placed, JSON.stringify(one.target)).toEqual({
+        at: "found",
+        chapterId: "c1",
+        start: landed.start,
+        end: landed.end,
+        text: paragraphReplacement(span, "换上去的字。"),
+      });
+    }
+  });
+
+  it("校验头对不上 / 越界，落点这一层分成两支各说各的（T4-c 要用）", () => {
+    /*
+      ~~两种都回 `no-anchor`~~：那样 live 那一层只能退回一句笼统的话。分开之后它说得出
+      「第 2 段现在的开头和提议里记的对不上」和「这一章只有 4 段」——而这一层照旧不碰
+      `target`，靠的就是这两支递出去的数。
+    */
     const changed = work("第一段的字。\n换过了。\n第三段的字。\n第四段的字。");
-    const one = item({ replace_from: 2, replace_to: 2, head: "第二段", anchor: "" });
-    expect(textPlacement(one, changed)?.at).toBe("no-anchor");
+    const moved = textPlacement(
+      item({ replace_from: 2, replace_to: 2, head: "第二段", anchor: "" }),
+      changed,
+    );
+    expect(moved?.at).toBe("head-mismatch");
+    expect(moved?.at === "head-mismatch" && moved.paragraph).toBe(2);
+
+    const over = textPlacement(
+      item({ replace_from: 9, replace_to: 9, head: "第九段", anchor: "" }),
+      work(),
+    );
+    expect(over?.at).toBe("out-of-range");
+    expect(over?.at === "out-of-range" && over.count).toBe(4);
   });
 });
 

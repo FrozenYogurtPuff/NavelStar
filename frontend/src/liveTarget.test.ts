@@ -1189,6 +1189,118 @@ describe("live target · 定位不住的几种", () => {
  * 五、没有第二份解析
  * ========================================================================== */
 
+/**
+ * 按段号定位（T4-c）。`liveTarget.ts` 一个字都没为它改——它本来就只调 `textPlacement`，
+ * 而那一份在 T4-b 里已经认了段号。这一节钉的就是这件事**真的成立**，外加两种定位不住
+ * 各说各的话。
+ */
+describe("live target · 正文那两类按段号定位", () => {
+  /** 四段，各自开头不一样。段号从 1 起。 */
+  const FOUR = "第一段的字。\n第二段的字。\n第三段的字。\n第四段的字。";
+  const fourWork = () => work({ chapters: { c1: FOUR } });
+
+  const spanItem = (target: Record<string, unknown>, kind = "text.replace") =>
+    item({
+      id: "tp1",
+      kind,
+      target: { chapter_id: "c1", anchor: "", ...target },
+      payload: { text: "换上去的字。" },
+      base: { exists: true, chapter_id: "c1", text: FOUR },
+    });
+
+  /** live 画的那一段（`paint` 里那个区间在正文上切出来的字）。 */
+  const painted = (one: ChangeItemView) => {
+    const located = liveTargetOf(one, fourWork());
+    if (isUnlocatable(located)) throw new Error(`定位不住：${located.unlocatable}`);
+    const paint = located.paint;
+    if (paint.of !== "manuscript") throw new Error("画的不是正文");
+    return { cut: FOUR.slice(paint.span.start, paint.span.end), text: paint.text };
+  };
+
+  it("替换第 2–3 段：画的正是那两段", () => {
+    expect(painted(spanItem({ replace_from: 2, replace_to: 3, head: "第二段" })).cut).toBe(
+      "第二段的字。\n第三段的字。",
+    );
+  });
+
+  it("在第 2 段后插入：落点是第 2 段末尾那个零长区间", () => {
+    const one = spanItem({ after_paragraph: 2, head: "第二段" }, "text.insert");
+    const { cut, text } = painted(one);
+    expect(cut).toBe("");
+    // 顶上去的字自带换行，不然新的一段会和第 3 段黏在一起（同 T4-b）。
+    expect(text).toBe("\n换上去的字。");
+  });
+
+  it("删除第 4 段：画的是那一段，顶上去的是空串", () => {
+    const { cut, text } = painted(spanItem({ delete_from: 4, delete_to: 4, head: "第四段" }));
+    expect(cut).toBe("第四段的字。");
+    expect(text).toBe("");
+  });
+
+  it("校验头对不上：定位不住，而且说的是段号那一路的话", () => {
+    /*
+      变异点（派工第 3 刀）：校验头对不上也照画——这一条红。
+
+      措辞也钉住：判定层对它回的是 `drifted` + `apply: null`，和拆 / 合撞在同一档上，
+      而那一档的话是「拆 / 合落在哪儿说不准」——拿它去说一条改正文的提议，作者读到的是
+      一件没发生过的事。
+    */
+    const changed = work({ chapters: { c1: "第一段的字。\n换过了。\n第三段的字。\n第四段的字。" } });
+    const located = liveTargetOf(
+      spanItem({ replace_from: 2, replace_to: 2, head: "第二段" }),
+      changed,
+    );
+    expect(isUnlocatable(located)).toBe(true);
+    expect(isUnlocatable(located) && located.unlocatable).toBe(
+      "第 2 段现在的开头和提议里记的对不上——这中间它被改过",
+    );
+  });
+
+  it("段号越界：定位不住，话里说得出这一章有几段", () => {
+    // 变异点（派工第 4 刀）：越界截断到最后一段——这一条红。
+    const located = liveTargetOf(
+      spanItem({ replace_from: 9, replace_to: 9, head: "第九段" }),
+      fourWork(),
+    );
+    expect(isUnlocatable(located) && located.unlocatable).toBe(
+      "这一章只有 4 段，提议指的那一段不在里面",
+    );
+  });
+
+  it("老条目（只有 anchor）行为一个字没变", () => {
+    // 变异点（派工第 1 刀）：有段号时仍走 `anchor`——`anchor` 是空串，那一支会把它当成
+    // 认不出来的一条，上面几条一起红；这一条反过来守老路没被带跑。
+    const located = liveTargetOf(replaceItem(), textWork());
+    expect(isUnlocatable(located)).toBe(false);
+    if (isUnlocatable(located)) throw new Error("老条目定位不住了");
+    /*
+      比的是**画在哪、画什么**那两格，不是整份 `paint`：`CASES` 那张表里的期望值是按
+      「跳到哪 / 拿什么画」两条分开断的（`paint` 上还有别的格由那两条守着），这里只问
+      「老条目这两格没被段号那一路带跑」。
+    */
+    if (located.paint.of !== "manuscript") throw new Error("老条目画的不是正文了");
+    expect(located.paint.span).toEqual({
+      chapterId: "c1",
+      start: ANCHOR_AT,
+      end: ANCHOR_AT + ANCHOR.length,
+    });
+    expect(located.paint.text).toBe("换成这一句");
+  });
+
+  it("段号那一路也是**问来的**，不是这一层自己切的", () => {
+    /*
+      只比输出拦不住逐字抄一份副本：把切法抄进 `liveTarget.ts`，上面几条照样绿。要问的
+      是「走没走 `textPlacement` 那条路」——而那一份在 T4-b 里才是认段号的那一处。
+
+      变异点（派工第 2 刀）：在这一层自己重算一份切法，这一条红。
+    */
+    vi.mocked(textPlacement).mockClear();
+    const one = spanItem({ replace_from: 2, replace_to: 3, head: "第二段" });
+    liveTargetOf(one, fourWork());
+    expect(vi.mocked(textPlacement)).toHaveBeenCalledWith(one, expect.anything());
+  });
+});
+
 describe("live target · 判定只有一份，这一层不自己解析 payload", () => {
   beforeEach(() => {
     vi.mocked(assess).mockClear();
