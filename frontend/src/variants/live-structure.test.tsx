@@ -13,6 +13,8 @@ import {
   plannedChapterMerge,
   plannedChapterSplit,
 } from "../structureSplit.testkit";
+import type { Tensed } from "../types";
+import { PickerHost, usePicker } from "./PickerHost";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
@@ -1123,5 +1125,135 @@ describe("时间轴 · 画着影子的时候写不出去", () => {
     await settleWrites();
     expect(confirm).not.toHaveBeenCalled();
     confirm.mockRestore();
+  });
+});
+
+/* ==========================================================================
+ * L6 补：上一单标为「没造出判据」的两个闸
+ * ========================================================================== */
+
+/**
+ * 「全部删除」无引用时刻，和任意时间选择器里的「新建时间点」。
+ *
+ * 这两个入口上一单加了闸却没写判据，按规矩标成了未覆盖。补的两条各自都跑过
+ * 「把闸拆掉」确认变红。
+ */
+describe("时间轴 · 补两个闸", () => {
+  const removeItem = () =>
+    item({
+      id: "tpd1",
+      kind: "time.point.remove",
+      target: { id: "t2" },
+      payload: {},
+      base: { exists: true, title: "名册被点" },
+    });
+
+  const shape = () =>
+    session()
+      .planWork.timeNodes.map(
+        (one) => `${one.id}/${one.parentId ?? "-"}/${one.position}/${one.title}`,
+      )
+      .sort();
+
+  it("「全部删除」无引用时刻：点了一笔没写出去", async () => {
+    open("plan");
+    act(() => session().setPlanPane("timeline"));
+    /*
+      夹具里每一条时刻都有人引用，所以先**自己造一条没人引用的**——新插的那一条身上
+      一个引用都没有，正是「无引用」那一档要收的。造它这一步在 live 亮起来之前做，
+      那时没有闸。
+    */
+    await act(async () => {
+      session().insertTimeNode("point", null, session().planWork.timeNodes.length);
+    });
+    await settleWrites();
+    fireEvent.click(screen.getByRole("button", { name: "无引用" }));
+    pick(removeItem());
+    const before = shape();
+    /*
+      **`confirm` 必须桩成 `true`。** jsdom 里它默认回 `undefined`，那一支压根进不去
+      ——不桩的话「点了树没动」在锁着和没锁着的时候一模一样，拆掉闸照样绿（试过）。
+      桩成 `true` 之后两件事一起断：锁着时连问都不问，而且一条都没删。
+    */
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "全部删除" }));
+    await settleWrites();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(shape()).toEqual(before);
+    confirm.mockRestore();
+  });
+
+  it("时间选择器里的「新建时间点」：点了一笔没写出去", async () => {
+    open("plan");
+    /*
+      选择器要在 live 亮起来**之前**打开——计划页那一栏自己也锁着（L5），锁上之后
+      这条路本来就走不到。所以这道闸守的是**别处**打开的选择器（世界观页、章钉时刻
+      那几处，L7 才上闸）：框开着，live 亮起来，框里那颗「＋」照样不许落笔。
+    */
+    fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
+    fireEvent.click(await screen.findByRole("button", { name: "插入时间点" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /插入时间点$/ })[0]);
+    const draft = screen.getByLabelText("新时间点名称");
+    fireEvent.change(draft, { target: { value: "凭空多出来的一刻" } });
+
+    pick(removeItem());
+    const before = shape();
+    fireEvent.click(screen.getByRole("button", { name: "确认创建" }));
+    await settleWrites();
+    expect(shape()).toEqual(before);
+  });
+
+  it("多选那一个选择器里的「新建时间点」：点了一笔没写出去", async () => {
+    /*
+      多选那一份（`MomentPicker`）在界面上只有一个入口——协作上下文卡的「取哪几刻的
+      版本」，摆出它要先在上下文里放一张有时态的卡。这里照 `TreePicker.test.tsx` 那
+      一份，从一个只会开它的小组件里打开，省掉那一整套铺陈；闸守的是同一件事。
+    */
+    current = null;
+    const card: Tensed = {
+      description: "初始描述",
+      snapshots: { t1: "登场那一刻" },
+      existsFrom: null,
+      existsUntil: null,
+    };
+    function Opener() {
+      const openPicker = usePicker();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            openPicker({
+              kind: "moments",
+              title: "取哪几刻的版本",
+              card,
+              now: "t1",
+              onPick: () => {},
+            })
+          }
+        >
+          开
+        </button>
+      );
+    }
+    render(
+      <SessionProvider work={work}>
+        <Probe />
+        <PickerHost>
+          <Opener />
+        </PickerHost>
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "开" }));
+    fireEvent.click(await screen.findByRole("button", { name: "插入时间点" }));
+    fireEvent.click(screen.getAllByRole("button", { name: /插入时间点$/ })[0]);
+    fireEvent.change(screen.getByLabelText("新时间点名称"), {
+      target: { value: "凭空多出来的一刻" },
+    });
+
+    pick(removeItem());
+    const before = shape();
+    fireEvent.click(screen.getByRole("button", { name: "确认创建" }));
+    await settleWrites();
+    expect(shape()).toEqual(before);
   });
 });
