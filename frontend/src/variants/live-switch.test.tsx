@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { CollabPanel } from "../settings/CollabPanel";
@@ -306,5 +306,58 @@ describe("两处开关是同一份", () => {
     */
     fireEvent.click(boxes()[0]);
     await waitFor(() => expect(boxes().every((one) => !one.checked)).toBe(true));
+  });
+});
+
+/**
+ * 胶囊上那颗「退出」在非创作页上也要真的退出（2026-09-18，胶囊跟到三页之后）。
+ *
+ * 胶囊挪到三页外面那一层之后，作者会在故事计划 / 世界观页上按到这颗按钮——29 类里有
+ * 12 类落在那两页。`liveExit` 是**收队列 + 落盘**两件事，两件都不许因为「人不在创作页」
+ * 就少做一件：少了落盘，刷新之后 live 又自己亮起来，而作者刚做的动作是「别再管我」。
+ */
+describe("非创作页上的退出", () => {
+  /** 改时刻的名字——落点在故事计划页的时间轴（夹具 `t1` 入司夜）。 */
+  const renameTime = (id: string, title: string): ChangeItemView =>
+    item({
+      id,
+      kind: "time.point.rename",
+      target: { id: "t1" },
+      payload: { title },
+      base: {
+        exists: true,
+        title: "入司夜",
+        description: "沈砚第一次值夜。世界按旧例运转。",
+      },
+    });
+
+  it("在故事计划页上点胶囊的「退出」：队列收掉，那一格也落了盘", async () => {
+    /*
+      变异点（第 3 刀）：让非创作页上的「退出」只收队列、不落盘（比如按 `surface` 分岔
+      成两条路）——`puts` 那一条当场红，而「这一屏不画了」照样绿。所以两件分开断，不能
+      只断屏幕。
+    */
+    const sent = stubSettings({ live: true });
+    open();
+    await waitFor(() => expect(session().liveEnabled).toBe(true));
+
+    // 先让 live 把人带到故事计划页，再在那一页上按退出。
+    arrive(renameTime("i1", "初雪那夜"));
+    expect(session().surface).toBe("plan");
+    const capsule = document.querySelector("[data-live-capsule]") as HTMLElement | null;
+    expect(capsule).not.toBeNull();
+
+    fireEvent.click(
+      within(capsule as HTMLElement).getByRole("button", { name: "退出 live mode" }),
+    );
+
+    // 一、这一屏收了：胶囊没了，新提议不再自动亮。
+    await waitFor(() => expect(document.querySelector("[data-live-capsule]")).toBeNull());
+    arrive(rename("i2", "c2", "名册二"));
+    expect(session().liveTarget).toBeNull();
+
+    // 二、落了盘：那一格被置成 false（和创作页上退出是同一条路）。
+    await waitFor(() => expect(puts(sent)).toHaveLength(1));
+    expect(JSON.parse(puts(sent)[0].body ?? "{}").liveModeEnabled).toBe(false);
   });
 });

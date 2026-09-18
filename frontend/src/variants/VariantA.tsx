@@ -54,6 +54,7 @@ import { Caret, Chevron, Glyph, Kicker, Plus, Rule, Tag, TinyButton } from "../u
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { CollabDock, CollabPaneSlot } from "./CollabDock";
 import { ExistenceHost } from "./ExistenceHost";
+import { LiveCapsule } from "./LiveCapsule";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
@@ -2597,5 +2598,30 @@ function Workbench() {
   useEffect(() => {
     ensureCollabSettings();
   }, []);
-  return <div data-workbench="" className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]"><TopBar /><WriteErrorNotice />{session.surface === "write" && <WriteWorkbench />}{session.surface === "plan" && <PlanWorkbench />}{session.surface === "world" && <WorldWorkbench />}</div>;
+  return (
+    <div data-workbench="" className="flex h-full flex-col bg-[#f7f3ee] text-[#38332e]">
+      <TopBar />
+      <WriteErrorNotice />
+      {/*
+        live mode 那枚导航胶囊**挂在这里，三页外面只挂一份**——和底栏同一个道理
+        （`CollabDock.tsx`）。
+
+        原先它挂在创作页里（`VariantAWrite` 的章抬头和正文之间），于是 29 类里落在故事
+        计划 / 世界观的那 12 类跳过去之后，屏幕上没有「第 n / N 处」、点不到前进后退，
+        而 live mode 的全部意思就是跨页跳。挂在这一层之后**三页一致是结构上的**：只有
+        一个挂点、一份 `session.liveNav`，不是三处各摆一枚各算各的数。
+
+        摆在 `TopBar` 底下、各页自己那一屏上头，**自己占一行，不浮**：浮起来就要先给
+        三页顶部各留一段余量，而三页的抬头各不一样（创作页是面包屑 + 「自动保存 · 本章
+        历史」，故事计划是四个分页，世界观是两个）——`LiveCapsule.tsx` 抬头记的那笔账
+        就是这个。占一行是把内容往下推，谁的抬头都不会被盖住。
+
+        live 没开、或者这一轮还没有可看的，它自己 `return null`，这一行连壳都不占。
+      */}
+      <LiveCapsule />
+      {session.surface === "write" && <WriteWorkbench />}
+      {session.surface === "plan" && <PlanWorkbench />}
+      {session.surface === "world" && <WorldWorkbench />}
+    </div>
+  );
 }

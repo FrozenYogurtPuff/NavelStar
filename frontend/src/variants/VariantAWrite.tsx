@@ -102,7 +102,6 @@ import {
   type ChangePreview,
 } from "../agent/ChangeListPanel";
 import type { ChapterDeleteImpact } from "../api/writes";
-import { LiveCapsule } from "./LiveCapsule";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { ghostsAfter, liveBandsOf, liveShadowOf } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
@@ -5306,12 +5305,12 @@ export function WriteSurface() {
           />
         )}
         {/*
-          live mode 那枚导航胶囊，摆在章抬头和正文之间。**自己占一行，不浮在上面**——
-          为什么不浮，写在 `LiveCapsule.tsx` 抬头里（顶栏和章抬头两处都没有空位，1024
-          档下浮起来会盖住「自动保存」）。live 没开、或者这一轮还没有可看的，它自己
-          `return null`，这一行连壳都不占。
+          ~~live mode 那枚导航胶囊，摆在章抬头和正文之间。~~ **2026-09-18 挪到三页外面
+          那一层**（`VariantA.tsx` 的 `Workbench`，`TopBar` 底下）：挂在这一页里的时候，
+          29 类里落在故事计划 / 世界观的那 12 类跳过去就看不到胶囊了。挪出去之后三页共用
+          同一枚、同一份数。「自己占一行不浮」那条口径没变，只是让位的对象从正文变成了
+          整屏。
         */}
-        <LiveCapsule />
         {previewing ? (
           // 整块换掉，不是盖一层——理由写在 `PreviewManuscript` 抬头里（输入法、
           // 节拍色带、以及「增」的那些字根本不在当前正文里）。

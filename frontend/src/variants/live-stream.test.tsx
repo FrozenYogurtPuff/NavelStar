@@ -387,3 +387,154 @@ describe("提议自己流过来", () => {
     expect(session().chapterId).toBe("c2");
   });
 });
+
+/**
+ * 胶囊跟到三页（2026-09-18）。
+ *
+ * 29 类提议里有 12 类落在故事计划 / 世界观。胶囊原先只挂在创作页里，那 12 类跳过去之后
+ * 屏幕上就没有「第 n / N 处」、点不到前进后退了——而 live mode 的全部意思就是跨页跳。
+ *
+ * ## 这一层问的是什么
+ *
+ * **不是「三处各摆一枚」摆齐了没有**，是「三页上看到的是不是同一枚、同一份数」。所以
+ * 每一条都跨页断：在创作页读一次数、跳到故事计划再读一次、再跳到世界观读一次，三次的
+ * 「共几处」必须是同一个数，「第几处」必须连着往下走。各页各算一份的话，第二次读出来
+ * 就会是「第 1 / 1 处」。
+ */
+describe("胶囊跟到三页", () => {
+  /** 改时刻的名字——落点在故事计划页的时间轴（夹具 `t1` 入司夜）。 */
+  const renameTime = (id: string, title: string): ChangeItemView =>
+    item({
+      id,
+      kind: "time.point.rename",
+      target: { id: "t1" },
+      payload: { title },
+      base: {
+        exists: true,
+        title: "入司夜",
+        description: "沈砚第一次值夜。世界按旧例运转。",
+      },
+    });
+
+  /** 改卡面描述——落点在世界观页的设定卡（夹具 `concept:k1@t3`）。 */
+  const describeCard = (id: string, description: string): ChangeItemView =>
+    item({
+      id,
+      kind: "card.description",
+      target: { kind: "concept", id: "k1" },
+      payload: { description },
+      base: {
+        exists: true,
+        kind: "concept",
+        id: "k1",
+        at: "t3",
+        description: "巡夜司夜官，已受伤。",
+      },
+    });
+
+  /** 屏幕上那枚胶囊。**一枚也不该多**：多出来的那一枚就是第二份说法。 */
+  const capsules = () => document.querySelectorAll("[data-live-capsule]");
+  const capsule = () => {
+    expect(capsules()).toHaveLength(1);
+    return capsules()[0] as HTMLElement;
+  };
+  /** 胶囊上那句「第 n / N 处」原样读出来。 */
+  const position = () => capsule().textContent?.match(/第 \d+ \/ \d+ 处|共 \d+ 处/)?.[0] ?? null;
+
+  it("三页都看得到同一枚胶囊，「第 n / N 处」一路连着数", () => {
+    /*
+      变异点（第 1 刀）：把 `<LiveCapsule />` 挪回创作页里（`VariantAWrite`）——第二段
+      故事计划页那一下 `capsule()` 当场找不到，这一条红。
+
+      变异点（第 2 刀）：让故事计划页那一枚自己从 1 数起——「第 2 / 3 处」变成
+      「第 1 / 1 处」，这一条红。
+    */
+    open();
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    arriveAndLocate(renameTime("i2", "初雪那夜"));
+    arriveAndLocate(describeCard("i3", "巡夜司夜官，肩上带伤。"));
+
+    // 第一条把人带到创作页。
+    expect(session().surface).toBe("write");
+    expect(position()).toBe("第 1 / 3 处");
+
+    // 第二条落在故事计划页：**同一枚胶囊跟过来**，数接着往下走。
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(session().surface).toBe("plan");
+    expect(showingId()).toBe("i2");
+    expect(position()).toBe("第 2 / 3 处");
+
+    // 第三条落在世界观页。
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(session().surface).toBe("world");
+    expect(showingId()).toBe("i3");
+    expect(position()).toBe("第 3 / 3 处");
+  });
+
+  it("前进 / 后退在非创作页上也走得动，该跳页就跳页", () => {
+    /*
+      光「胶囊在」不算数：那两颗按钮得真的换得动处，而下一处在另一页时要把人带过去。
+      断的是**点了之后人在哪一页、亮的是哪一条**，不是按钮存在。
+    */
+    open();
+    arriveAndLocate(renameTime("i1", "初雪那夜"));
+    arriveAndLocate(describeCard("i2", "巡夜司夜官，肩上带伤。"));
+    arriveAndLocate(rename("i3", "c1", "夜巡"));
+
+    // 起手停在故事计划页那一条上。
+    expect(session().surface).toBe("plan");
+    expect(position()).toBe("第 1 / 3 处");
+
+    // 在故事计划页上点「下一处」：跳到世界观页那一条。
+    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
+    expect(showingId()).toBe("i2");
+    expect(session().surface).toBe("world");
+    expect(position()).toBe("第 2 / 3 处");
+
+    // 再点一次：跳到创作页那一条，人跟着换页。
+    act(() => void within(capsule()).getByRole("button", { name: "下一处" }).click());
+    expect(showingId()).toBe("i3");
+    expect(session().surface).toBe("write");
+    expect(session().chapterId).toBe("c1");
+
+    // 「上一处」在创作页上往回走，也走得回非创作页那一条。
+    act(() => void within(capsule()).getByRole("button", { name: "上一处" }).click());
+    expect(showingId()).toBe("i2");
+    expect(session().surface).toBe("world");
+    expect(position()).toBe("第 2 / 3 处");
+  });
+
+  it("不遮挡：三页各自的抬头，胶囊亮着时一个字不少", () => {
+    /*
+      **判据取的是「抬头上那几个字还在不在」**，不是像素——jsdom 不排版，量不出遮挡。
+      能量的是这个：胶囊是流里的一行（不是 `fixed` / `absolute` 浮层），所以它亮起来
+      只会把下面的东西往下推，不会盖住谁。两件一起断：
+
+      1. 三页各自抬头上那句只此一家的话，胶囊亮着时照旧在屏幕上；
+      2. 胶囊那一层**不是浮层**——`position` 写成 `fixed`/`absolute` 就红。浮起来之后
+         第 1 条在 jsdom 里照样绿（字还在 DOM 里，只是被盖住了），单靠它守不住。
+    */
+    open();
+
+    // 创作页：面包屑右边那一句「自动保存」——1024 档下上一版浮层盖住的就是它。
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    expect(session().surface).toBe("write");
+    expect(screen.getByText("自动保存")).toBeTruthy();
+
+    // 故事计划页：四个分页那一排。
+    arriveAndLocate(renameTime("i2", "初雪那夜"));
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(session().surface).toBe("plan");
+    expect(screen.getByRole("button", { name: "时间轴" })).toBeTruthy();
+
+    // 世界观页：两个分页那一排。
+    arriveAndLocate(describeCard("i3", "巡夜司夜官，肩上带伤。"));
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(session().surface).toBe("world");
+    expect(screen.getByRole("button", { name: "参考资料" })).toBeTruthy();
+
+    // 它是流里的一行，不是浮在谁上面的。
+    const box = capsule().parentElement as HTMLElement;
+    expect(["fixed", "absolute"]).not.toContain(getComputedStyle(box).position);
+  });
+});
