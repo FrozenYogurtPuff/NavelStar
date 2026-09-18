@@ -1795,15 +1795,18 @@ def test_t7_r1_registers_merged_tools_and_removes_old_names() -> None:
 
 
 @pytest.mark.parametrize(
-    ("function_name", "action", "arguments"),
+    ("function_name", "action", "arguments", "message_fragment"),
     [
-        ("propose_material_tool", "bogus", {"id": None, "title": None, "body": None, "use_when": None, "after_id": None}),
-        ("propose_relation_tool", "bogus", {"id": None, "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None}),
-        ("propose_time_point_tool", "bogus", {"id": None, "parent_id": None, "after_id": None, "title": None, "description": None}),
+        ("propose_material_tool", "bogus", {"id": None, "title": None, "body": None, "use_when": None, "after_id": None}, "资料卡 action"),
+        ("propose_relation_tool", "bogus", {"id": None, "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None}, "关系 action"),
+        ("propose_time_point_tool", "bogus", {"id": None, "parent_id": None, "after_id": None, "title": None, "description": None}, "时刻 action"),
+        ("propose_plan_node_tool", "bogus", {"id": None, "line_id": None, "parent_id": None, "after_id": None, "title": None, "body": None}, "计划节点 action"),
+        ("propose_card_tool", "bogus", {"id": "k1", "at": "t1", "description": None, "exists_from": "unchanged", "exists_until": "unchanged"}, "卡片 action"),
+        ("propose_text_change_tool", "bogus", {"chapter_id": "c1", "new_text": "新文", "after_paragraph": None, "from_paragraph": None, "to_paragraph": None, "head": None, "exact_text": None}, "正文 action"),
     ],
 )
 def test_t7_merged_tools_reject_unknown_actions(
-    seeded: Path, function_name: str, action: str, arguments: dict[str, Any],
+    seeded: Path, function_name: str, action: str, arguments: dict[str, Any], message_fragment: str,
 ) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
@@ -1812,21 +1815,26 @@ def test_t7_merged_tools_reject_unknown_actions(
     function = getattr(agent_module, function_name)
     result = function(cast(Any, SimpleNamespace(deps=deps)), action=action, rationale="r", **arguments)
     assert result["error"] == "invalid_target"
-    assert deps.tool_calls[-1]["name"] in {"propose_material", "propose_relation", "propose_time_point"}
+    assert message_fragment in result["message"]
+    assert deps.tool_calls[-1]["name"] in {"propose_material", "propose_relation", "propose_time_point", "propose_plan_node", "propose_card", "propose_text_change"}
     assert len(deps.tool_calls) == 1
 
 
-def test_t7_merged_tools_require_id_for_non_add_actions(seeded: Path) -> None:
-    deps = agent_module.AgentDeps(
-        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
-        thread_id="t7-missing-id", round_id="t7-missing-id",
-    )
-    material = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", None, None, "body", None, None, "r")
-    time_point = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", None, "sf2", None, None, None, "r")
-    relation = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", None, None, None, None, None, None, "r")
-    assert material["message"] == "编辑资料卡必须提供 id"
-    assert time_point["message"] == "移动时刻必须提供 id"
-    assert relation["message"] == "删除关系必须提供 id"
+@pytest.mark.parametrize(
+    ("function_name", "action", "arguments", "message"),
+    [
+        ("propose_material_tool", "edit", {"id": None, "title": None, "body": "body", "use_when": None, "after_id": None}, "编辑资料卡必须提供 id"),
+        ("propose_relation_tool", "remove", {"id": None, "a_id": "k1", "b_id": "k2", "relation_type": None, "description": None, "directed": None}, "删除关系必须提供 id"),
+        ("propose_time_point_tool", "move", {"id": None, "parent_id": "sf2", "after_id": None, "title": None, "description": None}, "移动时刻必须提供 id"),
+    ],
+)
+def test_t7_r1_missing_id_messages_are_distinguishable(
+    seeded: Path, function_name: str, action: str, arguments: dict[str, Any], message: str,
+) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-missing-id", round_id="t7-missing-id")
+    result = getattr(agent_module, function_name)(cast(Any, SimpleNamespace(deps=deps)), action=action, rationale="r", **arguments)
+    assert result["error"] == "invalid_target"
+    assert result["message"] == message
 
 
 def test_t7_plan_node_move_names_missing_id_and_keeps_same_group_order(seeded: Path) -> None:
@@ -1841,7 +1849,10 @@ def test_t7_plan_node_move_names_missing_id_and_keeps_same_group_order(seeded: P
 
 def test_t7_plan_node_edit_body_uses_merged_route(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-plan-edit", round_id="t7-plan-edit")
-    result = agent_module.propose_plan_node_tool(cast(Any, SimpleNamespace(deps=deps)), "edit_body", "n1", "l1", None, None, None, "新正文", "r")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    missing_id = agent_module.propose_plan_node_tool(context, "edit_body", None, "l1", None, None, None, "新正文", "r")
+    assert missing_id["message"] == "编辑计划节点必须提供 id 和 body"
+    result = agent_module.propose_plan_node_tool(context, "edit_body", "n1", "l1", None, None, None, "新正文", "r")
     assert result["item"]["kind"] == "plan.node.body"
     assert result["item"]["target"] == {"type": "plan.node", "id": "n1"}
     assert result["item"]["payload"] == {"description": "新正文"}
