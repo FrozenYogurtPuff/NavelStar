@@ -1779,6 +1779,67 @@ def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
     assert "有自检工具时先调" not in prompt
 
 
+def test_agent_system_prompt_tells_model_to_keep_ids_out_of_author_facing_text(
+    seeded: Path,
+) -> None:
+    agent_module._agent = None
+    prompt = "\n".join(agent_module._get_agent()._system_prompts)
+    assert "id 只写在工具参数里，对作者一律说名字" in prompt
+
+
+def _named_ids(work: dict[str, Any]) -> dict[str, str]:
+    named: dict[str, str] = {"origin": "初始"}
+    for collection in ("chapters", "nodes", "concepts", "materials", "timeNodes"):
+        for item in work.get(collection, []):
+            named[str(item["id"])] = str(item.get("title", ""))
+    concepts = {str(item["id"]): str(item.get("title", "")) for item in work["concepts"]}
+    for relation in work.get("relations", []):
+        marker = "→" if relation.get("directed") else "—"
+        named[str(relation["id"])] = (
+            f"{concepts.get(str(relation.get('aId')), '已失效的概念')} "
+            f"{marker}{relation.get('type', '')}{marker} "
+            f"{concepts.get(str(relation.get('bId')), '已失效的概念')}"
+        )
+    for rule in work.get("writingRules", []):
+        named[str(rule["id"])] = str(rule.get("text", ""))
+    return named
+
+
+def _unnamed_id_paths(value: Any, named: dict[str, str], path: str = "result") -> list[str]:
+    missing: list[str] = []
+    if isinstance(value, dict):
+        scalar_values = {str(item) for item in value.values() if isinstance(item, (str, int))}
+        for key, item in value.items():
+            if isinstance(item, (str, int)) and str(item) in named:
+                expected = named[str(item)]
+                if expected not in scalar_values and not any(
+                    expected and expected in str(value) for value in scalar_values
+                ):
+                    missing.append(f"{path}.{key}={item}")
+            missing.extend(_unnamed_id_paths(item, named, f"{path}.{key}"))
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            missing.extend(_unnamed_id_paths(item, named, f"{path}[{index}]"))
+    return missing
+
+
+@pytest.mark.parametrize(
+    "tool_name",
+    [name for name in _registered_tool_calls() if name.startswith("read_")],
+)
+def test_every_read_tool_pairs_sample_ids_with_names(
+    seeded: Path, tool_name: str,
+) -> None:
+    work = load_work(seeded)
+    function, arguments = _registered_tool_calls()[tool_name]
+    deps = agent_module.AgentDeps(
+        work=work, now_time_id="t3", focus={}, package=str(seeded),
+        thread_id=f"named-{tool_name}", round_id=f"named-{tool_name}",
+    )
+    result = function(cast(Any, SimpleNamespace(deps=deps)), **arguments)
+    assert _unnamed_id_paths(result, _named_ids(work)) == []
+
+
 def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:
     contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
     agent_module._agent = None

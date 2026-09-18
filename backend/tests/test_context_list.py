@@ -154,6 +154,20 @@ def test_context_list_tool_flattens_focus_arguments() -> None:
         for section in result["sections"]:
             for entry in section["entries"]:
                 entry.pop("id", None)
+
+        added_name_keys = {"chapterTitle", "cardTitle", "materialTitle", "atTitle", "asOfTitle"}
+
+        def strip_added_names(value: Any) -> None:
+            if isinstance(value, dict):
+                for key in added_name_keys:
+                    value.pop(key, None)
+                for child in value.values():
+                    strip_added_names(child)
+            elif isinstance(value, list):
+                for child in value:
+                    strip_added_names(child)
+
+        strip_added_names(result)
         return result
 
     assert without_entry_ids(actual) == without_entry_ids(expected)

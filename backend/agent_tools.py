@@ -231,9 +231,12 @@ def read_timeline(
         node_id = str(node["id"])
         shape = _time_shape(work, node_id) if node.get("kind") == "point" else None
         items = _time_items(work, node_id)
+        parent_id = node.get("parentId", node.get("parent_id"))
+        parent = next((item for item in nodes if item.get("id") == parent_id), None)
         entry: dict[str, Any] = {
             "id": node_id, "kind": node.get("kind"), "title": node.get("title", ""),
-            "parent_id": node.get("parentId", node.get("parent_id")),
+            "parent_id": parent_id,
+            "parent_title": parent.get("title", "") if parent is not None else None,
             "time": shape, "counts": _time_count(work, node_id), "items": items,
         }
         counts = entry["counts"]
@@ -643,9 +646,19 @@ def _ambiguous(
     return result
 
 
-def _tool_context_list_shape(result: dict[str, Any]) -> dict[str, Any]:
+def _tool_context_list_shape(result: dict[str, Any], work: Mapping[str, Any]) -> dict[str, Any]:
     """Expose only identifiers that the registered read tools can consume."""
     normalized = copy.deepcopy(result)
+    chapter_titles = {str(item.get("id")): str(item.get("title", "")) for item in _items(work, "chapters")}
+    card_titles = {
+        str(card.get("id")): _card_title(work, kind, card)
+        for kind, card in _cards(work)
+    }
+    time_titles = {str(item.get("id")): str(item.get("title", "")) for item in _time_nodes(work)}
+    focus = normalized.get("focus", {})
+    chapter_id = focus.get("chapterId")
+    if chapter_id is not None:
+        focus["chapterTitle"] = chapter_titles.get(str(chapter_id), "")
     tool_id_keys = {
         "card": "cardId",
         "chapter": "chapterId",
@@ -662,6 +675,21 @@ def _tool_context_list_shape(result: dict[str, Any]) -> dict[str, Any]:
                 entry.pop("id", None)
             else:
                 entry["id"] = detail[tool_id_key]
+            detail_chapter_id = detail.get("chapterId")
+            if detail_chapter_id is not None:
+                detail["chapterTitle"] = chapter_titles.get(str(detail_chapter_id), "")
+            detail_card_id = detail.get("cardId")
+            if detail_card_id is not None:
+                detail["cardTitle"] = card_titles.get(str(detail_card_id), "")
+            detail_material_id = detail.get("materialId")
+            if detail_material_id is not None:
+                detail["materialTitle"] = entry.get("sendTitle", entry.get("title", ""))
+            versions = detail.get("versions", [])
+            for version in versions:
+                if version.get("at") is not None:
+                    version["atTitle"] = time_titles.get(str(version["at"]), "")
+                if version.get("asOf") is not None:
+                    version["asOfTitle"] = time_titles.get(str(version["asOf"]), "")
     return normalized
 
 
@@ -681,13 +709,15 @@ def read_context_list(
         focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
         if selection is not None:
             focus["selection"] = selection
-        result = _tool_context_list_shape(build_context_list(work, focus, None))
+        result = _tool_context_list_shape(build_context_list(work, focus, None), work)
         result["now"] = _time_shape(work, now_time_id)
         return result
     final_focus: dict[str, Any] = {"at": {"chapterId": chapter_id, "beatId": beat_id}}
     if selection is not None:
         final_focus["selection"] = selection
-    return _tool_context_list_shape(build_context_list(work, final_focus, None if at == "origin" else at))
+    return _tool_context_list_shape(
+        build_context_list(work, final_focus, None if at == "origin" else at), work
+    )
 
 
 def read_card_versions(
@@ -710,11 +740,12 @@ def read_card_versions(
             continue
         if time_id not in nodes:
             return {"found": False, "message": f"查不到：时间轴上的时间点 {time_id}"}
-    versions = [
-        {"at": _time_shape(work, None if time_id == "origin" else time_id),
-         "projection": project(work, card, None if time_id == "origin" else time_id)}
-        for time_id in resolved_ids
-    ]
+    versions = []
+    for time_id in resolved_ids:
+        time_shape = _time_shape(work, None if time_id == "origin" else time_id)
+        projection = project(work, card, None if time_id == "origin" else time_id)
+        projection["as_of_title"] = _time_shape(work, projection.get("as_of"))["title"]
+        versions.append({"at": time_shape, "projection": projection})
     return {"found": True, "kind": kind, "id": card.get("id"), "title": card.get("title", ""), "versions": versions}
 
 
@@ -908,8 +939,23 @@ def read_plan_node(
     lines = {item.get("id"): item for item in _items(work, "lines")}
     parents = {item.get("id"): item for item in nodes}
     refs = []
+    chapters = {str(item.get("id")): item for item in _items(work, "chapters")}
     for ref in node.get("textRefs", node.get("text_refs", [])):
-        refs.append({**ref, "time_point": _time_shape_from(work, ref, "timePointId", "time_point_id")})
+        shaped_ref = copy.deepcopy(ref)
+        for endpoint_key in ("from", "to", "from_", "to_"):
+            endpoint = shaped_ref.get(endpoint_key)
+            if not isinstance(endpoint, dict):
+                continue
+            chapter = chapters.get(str(endpoint.get("chapterId", endpoint.get("chapter_id"))))
+            endpoint["chapterTitle"] = chapter.get("title", "") if chapter is not None else ""
+            beat_id = endpoint.get("beatId", endpoint.get("beat_id"))
+            beat = next(
+                (item for item in (chapter or {}).get("beats", []) if item.get("id") == beat_id),
+                None,
+            )
+            if beat_id is not None:
+                endpoint["beatTitle"] = beat.get("title", "") if beat is not None else ""
+        refs.append({**shaped_ref, "time_point": _time_shape_from(work, ref, "timePointId", "time_point_id")})
     parent_id = node.get("parentId", node.get("parent_id"))
     children = sorted(
         (item for item in nodes if item.get("parentId", item.get("parent_id")) == node["id"]),
