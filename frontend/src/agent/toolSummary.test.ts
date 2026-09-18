@@ -414,7 +414,7 @@ describe("工具摘要 · read_timeline 的四种 args", () => {
   });
 });
 
-describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻」", () => {
+describe("工具摘要 · read_card（versions） 说的是「哪张卡、看几刻」", () => {
   // 对应 `prd.md` §3 里 `read_card_versions` 那张表的四行，一行一条。
   //
   // 这个工具的后半句**故意不点名是哪几刻**：`at_ids` 常常是十几个 ULID，逐个换成
@@ -425,35 +425,35 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
     // 三种形状说的是同一件事：args 里根本没这个键、显式 `null`、显式 `undefined`。
     // 缺省这一支在后端那边是「这张卡自己真的变过的那几刻」，不是「全部时刻」。
     for (const args of [
-      { title_or_id: "沈砚" },
-      { title_or_id: "沈砚", at_ids: null },
-      { title_or_id: "沈砚", at_ids: undefined },
+      { id: "沈砚" },
+      { id: "沈砚", version_at_ids: null },
+      { id: "沈砚", version_at_ids: undefined },
     ]) {
-      expect(summary(args)).toBe("读取设定卡版本 · 沈砚 · 变过的每一刻");
+      expect(summary(args)).toBe("读取设定卡 · 沈砚 · 历次改动 · 变过的每一刻");
     }
   });
 
   it("空数组和没有 at_ids 是同一句话 —— 不说「0 个时间点」", () => {
     // 「0 个时间点」在屏幕上读起来像「这张卡一次都没变过」，可它其实是「没指定」。
-    expect(summary({ title_or_id: "沈砚", at_ids: [] })).toBe(
-      "读取设定卡版本 · 沈砚 · 变过的每一刻",
+    expect(summary({ id: "沈砚", version_at_ids: [] })).toBe(
+      "读取设定卡 · 沈砚 · 历次改动 · 变过的每一刻",
     );
   });
 
   it("非空数组 —— 报个数，不报是哪几刻", () => {
-    expect(summary({ title_or_id: "沈砚", at_ids: ["t1", "t2", "t3"] })).toBe(
-      "读取设定卡版本 · 沈砚 · 3 个时间点",
+    expect(summary({ id: "沈砚", version_at_ids: ["t1", "t2", "t3"] })).toBe(
+      "读取设定卡 · 沈砚 · 历次改动 · 3 个时间点",
     );
-    expect(summary({ title_or_id: "沈砚", at_ids: ["t1"] })).toBe(
-      "读取设定卡版本 · 沈砚 · 1 个时间点",
+    expect(summary({ id: "沈砚", version_at_ids: ["t1"] })).toBe(
+      "读取设定卡 · 沈砚 · 历次改动 · 1 个时间点",
     );
   });
 
   it("数的是元素个数，不是字符数", () => {
     // 一条长 id 单独装在数组里是 1 个时间点。要是哪天有人把这个参数当字符串读，
     // `.length` 会算出 26，这条当场红。
-    expect(summary({ title_or_id: "沈砚", at_ids: ["01J8ZC0000000000000000000A"] })).toBe(
-      "读取设定卡版本 · 沈砚 · 1 个时间点",
+    expect(summary({ id: "沈砚", version_at_ids: ["01J8ZC0000000000000000000A"] })).toBe(
+      "读取设定卡 · 沈砚 · 历次改动 · 1 个时间点",
     );
   });
 
@@ -469,10 +469,10 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
       句现在就是从 `cardTitleSummary` 取的，和那三支同一条路。
     */
     // 查得到的 id —— 印现在的标题。
-    expect(summary({ title_or_id: "k1", at_ids: ["t1"] })).toBe("读取设定卡版本 · 沈砚 · 1 个时间点");
+    expect(summary({ id: "k1", version_at_ids: ["t1"] })).toBe("读取设定卡 · 沈砚 · 历次改动 · 1 个时间点");
     // 查不到的词（模型直接写标题，一轮里多数是这种）—— 原样留着，不留空。
-    expect(summary({ title_or_id: "01J8ZC", at_ids: ["t1"] })).toBe(
-      "读取设定卡版本 · 01J8ZC · 1 个时间点",
+    expect(summary({ id: "01J8ZC", version_at_ids: ["t1"] })).toBe(
+      "读取设定卡 · 01J8ZC · 历次改动 · 1 个时间点",
     );
   });
 
@@ -484,13 +484,13 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
     // **`n1` 必须是查得到的**——下面第一句就是这条用例的地基：拿一个压根查不到的 id
     // 来问，过滤在不在都印原样，这条等于什么都没断。
     expect(cardLookup("n1")).not.toBeNull();
-    expect(summary({ title_or_id: "n1", at_ids: ["t1"] })).not.toContain("第三幕转折");
-    expect(summary({ title_or_id: "n1", at_ids: ["t1"] })).toBe(
-      "读取设定卡版本 · n1 · 1 个时间点",
+    expect(summary({ id: "n1", version_at_ids: ["t1"] })).not.toContain("第三幕转折");
+    expect(summary({ id: "n1", version_at_ids: ["t1"] })).toBe(
+      "读取设定卡 · n1 · 历次改动 · 1 个时间点",
     );
     // 关系卡**在**这一族里（界面上概念和关系合称「设定卡」，后端也同一张表）。
-    expect(summary({ title_or_id: "r1", at_ids: ["t1"] })).toBe(
-      "读取设定卡版本 · 沈砚 →怀疑→ 程录事 · 1 个时间点",
+    expect(summary({ id: "r1", version_at_ids: ["t1"] })).toBe(
+      "读取设定卡 · 沈砚 →怀疑→ 程录事 · 历次改动 · 1 个时间点",
     );
   });
 
@@ -499,20 +499,21 @@ describe("工具摘要 · read_card_versions 说的是「哪张卡、看几刻�
     // 住」在屏幕上必须是两句不同的话：退回「变过的每一刻」等于告诉作者 agent 翻了
     // 整张卡的历史，而它其实是去翻某几刻、参数坏了。
     for (const atIds of [3, "t1", true, {}, { 0: "t1" }]) {
-      expect(summary({ title_or_id: "沈砚", at_ids: atIds })).toBeNull();
+      expect(summary({ id: "沈砚", version_at_ids: atIds })).toBeNull();
     }
   });
 
   it("title_or_id 缺了、不是字符串、或是空串 —— 只留工具名", () => {
-    expect(summary({ at_ids: ["t1"] })).toBeNull();
-    expect(summary({ title_or_id: "", at_ids: ["t1"] })).toBeNull();
-    expect(summary({ title_or_id: 7, at_ids: ["t1"] })).toBeNull();
+    expect(summary({ version_at_ids: ["t1"] })).toBeNull();
+    expect(summary({ id: "", version_at_ids: ["t1"] })).toBeNull();
+    expect(summary({ id: 7, version_at_ids: ["t1"] })).toBeNull();
   });
 
   function summary(args: Record<string, unknown>): string | null {
     return toolSummary(
-      "read_card_versions",
-      args,
+      "read_card",
+      // T7 R3：历次改动那一截由 `include` 点名（四个读卡工具合成一个之后）。
+      { include: ["versions"], ...args },
       lookup,
       timeLookup,
       cardLookup,
@@ -541,11 +542,11 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
   */
 
   it("read_setting_card —— 查得到的 id 换成现在的标题", () => {
-    expect(summary("read_setting_card", { title_or_id: "k1" })).toBe("读取设定卡 · 沈砚");
+    expect(summary("read_card", { id: "k1" })).toBe("读取设定卡 · 沈砚");
   });
 
   it("read_setting_card —— 关系卡同样换，界面上这两样合称「设定卡」", () => {
-    expect(summary("read_setting_card", { title_or_id: "r1" })).toBe(
+    expect(summary("read_card", { id: "r1" })).toBe(
       "读取设定卡 · 沈砚 →怀疑→ 程录事",
     );
   });
@@ -587,7 +588,7 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
     // 这三个词一个都不在 `cardLookup` 里（「唐代官制」现在是 `m1` 的标签，从这里
     // 挪走了，换成「漕运图」）：拿查表里有的标签当「查不到的词」，印出来的那几个字
     // 是原样退回的还是反查回来的，分不出来。
-    expect(summary("read_setting_card", { title_or_id: "老鸦" })).toBe("读取设定卡 · 老鸦");
+    expect(summary("read_card", { id: "老鸦" })).toBe("读取设定卡 · 老鸦");
     expect(summary("read_plan_node", { title_or_id: "入司这一段" })).toBe(
       "读取计划节点 · 入司这一段",
     );
@@ -612,24 +613,26 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
       这一条红。
     */
     for (const [name, id, otherKind, otherLabel, expected] of [
-      ["read_setting_card", "n1", "plan.node", "第三幕转折", "读取设定卡 · n1"],
-      ["read_setting_card", "m1", "material", "唐代官制", "读取设定卡 · m1"],
+      ["read_card", "n1", "plan.node", "第三幕转折", "读取设定卡 · n1"],
+      ["read_card", "m1", "material", "唐代官制", "读取设定卡 · m1"],
       ["read_plan_node", "k1", "concept", "沈砚", "读取计划节点 · k1"],
       ["read_plan_node", "m1", "material", "唐代官制", "读取计划节点 · m1"],
       ["read_material", "k1", "concept", "沈砚", "读取资料卡 · k1"],
       ["read_material", "n1", "plan.node", "第三幕转折", "读取资料卡 · n1"],
     ] as const) {
+      // `read_card` 的那一格叫 `id`，另两支仍是 `title_or_id`（T7 R3 没动它们）。
+      const args = name === "read_card" ? { id } : { title_or_id: id };
       expect(cardLookup(id)).toEqual({ kind: otherKind, label: otherLabel });
-      expect(summary(name, { title_or_id: id })).not.toContain(otherLabel);
-      expect(summary(name, { title_or_id: id })).toBe(expected);
+      expect(summary(name, args)).not.toContain(otherLabel);
+      expect(summary(name, args)).toBe(expected);
     }
   });
 
   it("同族的 id 照样换 —— 族过滤不是把反查整个关掉", () => {
     // 上一条只断了「别族不认」。少了这一条，把 `cardLabel` 改成永远退回 `id`
     // （四支全都不查了）上一条照样全绿——那是这一单最容易走反的一步。
-    expect(summary("read_setting_card", { title_or_id: "k1" })).toBe("读取设定卡 · 沈砚");
-    expect(summary("read_setting_card", { title_or_id: "r1" })).toBe(
+    expect(summary("read_card", { id: "k1" })).toBe("读取设定卡 · 沈砚");
+    expect(summary("read_card", { id: "r1" })).toBe(
       "读取设定卡 · 沈砚 →怀疑→ 程录事",
     );
     expect(summary("read_plan_node", { title_or_id: "n6" })).toBe("读取计划节点 · 当众揭穿");
@@ -639,10 +642,10 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
   it("title_or_id 缺了、不是字符串、或是空串 —— 只留工具名", () => {
     // 反查这一层不吃掉 `requiredString` 那道闸：`读取设定卡 · ` 后面空着，和编一句
     // 话一样是在假装知道。
-    for (const name of ["read_setting_card", "read_plan_node", "read_material"]) {
+    for (const name of ["read_card", "read_plan_node", "read_material"]) {
       expect(summary(name, {})).toBeNull();
-      expect(summary(name, { title_or_id: "" })).toBeNull();
-      expect(summary(name, { title_or_id: 7 })).toBeNull();
+      expect(summary(name, { id: "" })).toBeNull();
+      expect(summary(name, { id: 7 })).toBeNull();
     }
   });
 
@@ -835,9 +838,9 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
     // 「参数名对得上后端」管，它的键名全部从后端生成的 `contracts/agent-tools.json`
     // 里读，一个参数名都不在前端这边抄。**下面这些键名要是和合同对不上，那边会红。**
     const cases: ReadonlyArray<readonly [string, Record<string, unknown>, string]> = [
-      ["search_text", { keyword: "灯塔", chapter_ids: null }, "搜索「灯塔」"],
-      ["search_text", { keyword: "灯塔", chapter_ids: ["c1", "c2", "c3"] }, "在 3 章里搜索「灯塔」"],
-      ["read_setting_card", { title_or_id: "沈砚" }, "读取设定卡 · 沈砚"],
+      ["search_manuscript", { query: "灯塔", chapter_ids: null }, "搜索「灯塔」"],
+      ["search_manuscript", { query: "灯塔", chapter_ids: ["c1", "c2", "c3"] }, "在 3 章里搜索「灯塔」"],
+      ["read_card", { id: "沈砚" }, "读取设定卡 · 沈砚"],
       ["read_plan_node", { title_or_id: "第三幕转折" }, "读取计划节点 · 第三幕转折"],
       ["read_material", { title_or_id: "灯塔史料" }, "读取资料卡 · 灯塔史料"],
     ];
@@ -860,8 +863,8 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
   it("search_text 的 chapter_ids 空与非空是两句话", () => {
     expect(
       toolSummary(
-        "search_text",
-        { keyword: "灯塔" },
+        "search_manuscript",
+        { query: "灯塔" },
         lookup,
         timeLookup,
         cardLookup,
@@ -872,8 +875,8 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
     ).toBe("搜索「灯塔」");
     expect(
       toolSummary(
-        "search_text",
-        { keyword: "灯塔", chapter_ids: [] },
+        "search_manuscript",
+        { query: "灯塔", chapter_ids: [] },
         lookup,
         timeLookup,
         cardLookup,
@@ -884,8 +887,8 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
     ).toBe("搜索「灯塔」");
     expect(
       toolSummary(
-        "search_text",
-        { keyword: "灯塔", chapter_ids: ["c1"] },
+        "search_manuscript",
+        { query: "灯塔", chapter_ids: ["c1"] },
         lookup,
         timeLookup,
         cardLookup,
@@ -899,7 +902,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
   it("句式里要填的字段缺了就只留工具名 —— 后半句空着和编一句话一样是假装知道", () => {
     expect(
       toolSummary(
-        "search_text",
+        "search_manuscript",
         { chapter_ids: ["c1"] },
         lookup,
         timeLookup,
@@ -911,7 +914,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
     ).toBeNull();
     expect(
       toolSummary(
-        "read_setting_card",
+        "read_card",
         {},
         lookup,
         timeLookup,
@@ -1982,7 +1985,7 @@ describe("工具摘要 · 判据 6 · 未登记的工具不编话", () => {
       ).toBeNull();
       expect(
         toolSummary(
-          "search_text",
+          "search_manuscript",
           args,
           lookup,
           timeLookup,
@@ -2093,16 +2096,27 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_card: ["set_description", "set_existence"],
     propose_plan_node: ["add", "edit_body", "move", "remove"],
     propose_text_change: ["insert_after", "replace_range", "delete_range", "replace_exact"],
+    // T7 R3。
+    propose_chapter: ["add", "rename", "move", "remove"],
+    propose_chapter_structure: ["split", "merge"],
+    propose_beat: ["add", "move", "set_range", "remove"],
+    propose_beat_structure: ["split", "merge"],
+    /*
+      `search_manuscript` 的 `mode` 不是 `action`，但**作用一样**：一格参数分出两句话。
+      这张表按「哪一格分支」用，所以它也进来——不然「乙」只会按 `mode` 的缺省样例试一次，
+      另一支整支没写也照样绿。
+    */
+    search_manuscript: ["keyword", "semantic"],
   };
 
   const IN_THE_PRD_TABLE = [
-    "search_text",
+    "search_manuscript",
     "read_chapter",
-    "read_setting_card",
+    "read_card",
     "read_plan_node",
     "read_material",
     "read_timeline",
-    "read_card_versions",
+    "read_card",
     "read_context_list",
     "propose_text_change",
     "propose_time_point",
@@ -2134,35 +2148,6 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    * 决定，不是把「甲」的红消掉的手段。**
    */
   const PARAM_NOT_IN_SENTENCE: Record<string, Record<string, string>> = {
-    semantic_search: { chapter_ids: "搜索范围已由工具合同提供，但摘要只显示查询词。", limit: "限制数量不是作者要读的定位。" },
-    read_appearances: { at: "查询时刻不放进一句短摘要。" },
-    find_style_examples: { viewpoint_card_id: "视角卡由工具内部筛选，不在短摘要中重复。", limit: "限制数量不是作者要读的定位。" },
-    propose_writing_rule: { rationale: "理由是内容，不放进短摘要。" },
-    propose_chapter_rename: { title: "新章名尚未落地，写进摘要后作者会在屏幕上找不到它。", rationale: "理由是内容，不放进短摘要。" },
-    propose_chapter_move: { rationale: "理由是内容，不放进短摘要。" },
-    propose_chapter_merge: { rationale: "理由是内容，不放进短摘要。" },
-    propose_chapter_split: { new_title: "新章名由变更清单完整显示。", rationale: "理由是内容，不放进短摘要。" },
-    propose_chapter_remove: { rationale: "理由是内容，不放进短摘要。" },
-    propose_chapter_add: {
-      volume_id: "卷是定位，不放进内容摘要。",
-      after_id: "落点是定位，不放进内容摘要。",
-      title: "新章名是内容，不放进定位摘要。",
-      text: "正文是内容，由变更清单完整显示。",
-      outline: "章纲是内容，由变更清单完整显示。",
-      rationale: "理由是内容，不放进短摘要。",
-    },
-    propose_beat_merge: { rationale: "理由是内容，不放进短摘要。" },
-    propose_beat_split: { new_title: "新节拍标题由变更清单完整显示。", rationale: "理由是内容，不放进短摘要。" },
-    propose_beat_remove: { rationale: "理由是内容，不放进短摘要。" },
-    propose_beat_add: {
-      chapter_id: "章节是定位，不放进内容摘要。",
-      after_id: "落点是定位，不放进内容摘要。",
-      range_text: "范围是内容，不放进定位摘要。",
-      title: "新节拍标题是内容，不放进定位摘要。",
-      color: "颜色是外观设置，不放进定位摘要。",
-      tail_following: "尾随设置是外观，不放进定位摘要。",
-      rationale: "理由是内容，不放进短摘要。",
-    },
     propose_text_change: {
       new_text:
         "提议**改成什么**是内容。摘要行只说这一笔提在哪一章、哪个锚点上；新正文由变更清单那一层完整显示，" +
@@ -2218,6 +2203,44 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       body: "改成什么正文是内容，不是定位。同 propose_text_change 的 new_text。",
       rationale: "同上。",
     },
+    /*
+      **这三条是 R3 削表时误删、又被「甲」抓回来的**：`find_style_examples` 和
+      `propose_writing_rule` 这一批根本没动，豁免自然照旧。记一笔是因为它们证明了那道
+      探针有用——删错了当场有人喊。
+    */
+    find_style_examples: {
+      viewpoint_card_id: "视角卡由工具内部筛选，不在短摘要中重复。",
+      limit: "限制数量不是作者要读的定位。",
+    },
+    propose_writing_rule: { rationale: "理由是内容，不放进短摘要。" },
+    /* T7 R3 合并之后，章 / 节拍 / 搜索这几族各自一条。理由照旧是那一格自己的。 */
+    read_card: {
+      at: "查询时刻不放进一句短摘要（合并之前 `read_appearances` / `read_aliases_terms` 那两支就是这条）。这一行说的是「翻的是哪张卡、翻了哪几样」，哪一刻由卡自己那一层说。",
+    },
+    search_manuscript: {
+      chapter_ids: "语义那一支的范围由工具内部处理，摘要只报查询词（关键词那一支印得出来，所以这一格在「甲」里是过得去的，这条豁免只为语义那一支留着）。",
+      limit: "限制数量不是作者要读的定位。",
+    },
+    propose_chapter: {
+      volume_id: "卷是定位，但 rename / remove 两支根本不读它。",
+      title: "新章名是内容，不放进定位摘要。",
+      text: "正文是内容，由变更清单完整显示。",
+      outline: "章纲是内容，由变更清单完整显示。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    propose_chapter_structure: {
+      new_title: "新章名由变更清单完整显示。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    propose_beat: {
+      title: "新节拍标题是内容，不放进定位摘要。",
+      color: "颜色是内容。",
+      tail_following: "跟随尾部是内容，而且是个布尔，印进句子只能是一块与「提在哪儿」无关的字。",
+    },
+    propose_beat_structure: {
+      new_title: "新节拍标题由变更清单完整显示。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
 
   };
 
@@ -2232,7 +2255,17 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    * 「前端以为后端会发什么」那边去。
    */
   const SAMPLES: Record<string, readonly [unknown, unknown]> = {
-    keyword: ["灯塔", "钟楼"],
+    query: ["灯塔", "钟楼"],
+    /*
+      T7 R3 的拆 / 合两支用的是 `ids`（不带族名前缀）。**两列长度和内容都不一样**：拆那一
+      支只看第一个，合那一支印全部——只换长度的话，拆那一支两列印出同一句，探针会报
+      「`ids` 对句子没影响」。
+    */
+    ids: [["c1", "c2", "c3"], ["c2"]],
+    include: [["versions", "appearances"], ["aliases_terms"]],
+    version_at_ids: [["t1", "t2", "t3"], ["t1"]],
+    split_at_text: ["一二三四五六七八九十", "另起一段的头几个字"],
+    keep_id: ["c2", "c1"],
     chapter_ids: [["c1", "c2", "c3"], ["c1"]],
     beat_ids: [["b1", "b2", "b3"], ["b5"]],
     chapter_id: ["c1", "c2"],
@@ -2279,7 +2312,6 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // **两列长度故意不一样**（3 个 / 1 个）：句子里说的是「几个时间点」，两列都给
     // 三个的话，第二道探针换过去看见的是一模一样的句子，于是报「at_ids 没进句
     // 子」——那会是夹具的毛病，不是代码的。照 `chapter_ids` 那条写。
-    at_ids: [["t1", "t2", "t3"], ["t1"]],
     // `read_context_list` 的节拍槽。`b5` 在上面那棵夹具作品树里换得到标题、`b7`
     // 换不到原样显示 id——两列因此长得不一样。**这两条正好也是「换得到」和「换
     // 不到」各一条**，不是随手挑的。
@@ -2340,7 +2372,11 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     const built = Object.fromEntries(params.map((param) => [param, sampleFor(param, which)]));
     // `action` 不走样例表：它的合法值是每个工具自己的（见 `ACTIONS`），
     // 喂一个缺省字符串的话那一支整个走不到 `default` 之外。
-    if (action !== undefined) built.action = action;
+    if (action !== undefined) {
+      // `search_manuscript` 分支靠的是 `mode` 那一格，不是 `action`（见 `ACTIONS` 上那段）。
+      if (params.includes("mode")) built.mode = action;
+      else built.action = action;
+    }
     return built;
   };
 
@@ -2493,12 +2529,19 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 这张表是手写的（合同里只有参数名、没有枚举值），所以它自己也会过期。
     for (const [name, actions] of Object.entries(ACTIONS)) {
       expect(Object.keys(contract), `ACTIONS 上有 ${name}，可它已经不在合同里了`).toContain(name);
-      expect(contract[name], `ACTIONS 给 ${name} 列了动作，可它没有 action 这一格`).toContain("action");
+      /*
+        分支靠的那一格叫 `action` 或 `mode`（`search_manuscript` 是后者）——两个名字都认，
+        但**必须有一个**：一个都没有说明这张表指着一个不存在的分支。
+      */
+      expect(
+        contract[name].includes("action") || contract[name].includes("mode"),
+        `ACTIONS 给 ${name} 列了动作，可它既没有 action 也没有 mode 这一格`,
+      ).toBe(true);
       expect(actions.length).toBeGreaterThan(1);
     }
     // 反方向：合同里带 action 的工具，都得在这张表上——不然「乙」「丙」够不到它。
     const withAction = Object.entries(contract)
-      .filter(([, params]) => params.includes("action"))
+      .filter(([, params]) => params.includes("action") || params.includes("mode"))
       .map(([name]) => name);
     expect(withAction.filter((name) => ACTIONS[name] === undefined)).toEqual([]);
   });
@@ -2744,8 +2787,8 @@ describe("工具摘要 · 「此刻」这个别名", () => {
     // id 去查数据，面板只数了个数。
     expect(
       toolSummary(
-        "read_card_versions",
-        { title_or_id: "沈砚", at_ids: ["now", "t1"] },
+        "read_card",
+        { include: ["versions"], id: "沈砚", version_at_ids: ["now", "t1"] },
         lookup,
         timeLookup,
         cardLookup,
@@ -2753,7 +2796,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
         descendantLookup,
         nowT1,
       ),
-    ).toBe("读取设定卡版本 · 沈砚 · 2 个时间点");
+    ).toBe("读取设定卡 · 沈砚 · 历次改动 · 2 个时间点");
   });
 });
 
@@ -2765,11 +2808,11 @@ const basis = (name: string, args: unknown): string | null =>
   basisLine(name, args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
 
 describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
-  it("propose_chapter_split：查得到章名，并只保留 at_text 前 8 个字", () => {
+  it("propose_chapter_structure（split）：查得到章名，并只保留 at_text 前 8 个字", () => {
     expect(
       toolSummary(
-        "propose_chapter_split",
-        { chapter_id: "c1", at_text: "一二三四五六七八九十", new_title: "新章", rationale: "r" },
+        "propose_chapter_structure",
+        { action: "split", ids: ["c1"], split_at_text: "一二三四五六七八九十", new_title: "新章", rationale: "r" },
         lookup,
         timeLookup,
         cardLookup,
@@ -2780,11 +2823,11 @@ describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
     ).toBe("提议拆章 · 第三章 · 从「一二三四五六七八」起");
   });
 
-  it("propose_chapter_split：查不到章名时退回 chapter_id", () => {
+  it("propose_chapter_structure（split）：查不到章名时退回 chapter_id", () => {
     expect(
       toolSummary(
-        "propose_chapter_split",
-        { chapter_id: "missing", at_text: "一二三四五六七八九", new_title: "新章", rationale: "r" },
+        "propose_chapter_structure",
+        { action: "split", ids: ["missing"], split_at_text: "一二三四五六七八九", new_title: "新章", rationale: "r" },
         noLookup,
         timeLookup,
         cardLookup,
@@ -2795,11 +2838,11 @@ describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
     ).toBe("提议拆章 · missing · 从「一二三四五六七八」起");
   });
 
-  it("propose_beat_split：查得到节拍名，并只保留 at_text 前 8 个字", () => {
+  it("propose_beat_structure（split）：查得到节拍名，并只保留 at_text 前 8 个字", () => {
     expect(
       toolSummary(
-        "propose_beat_split",
-        { beat_id: "b5", at_text: "一二三四五六七八九十", new_title: "新节拍", rationale: "r" },
+        "propose_beat_structure",
+        { action: "split", ids: ["b5"], split_at_text: "一二三四五六七八九十", new_title: "新节拍", rationale: "r" },
         lookup,
         timeLookup,
         cardLookup,
@@ -2810,27 +2853,27 @@ describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
     ).toBe("提议拆节拍 · 未拆的信 · 从「一二三四五六七八」起");
   });
 
-  it("propose_chapter_merge：三个章按参数顺序显示，并标出中间的保留章", () => {
-    expect(toolSummary("propose_chapter_merge", { chapter_ids: ["c1", "c2", "c3"], keep_chapter_id: "c2", rationale: "r" }, mergeChapterLookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("提议合并章 · 第三章、第二章、第一章 · 保留第二章");
+  it("propose_chapter_structure（merge）：三个章按参数顺序显示，并标出中间的保留章", () => {
+    expect(toolSummary("propose_chapter_structure", { action: "merge", ids: ["c1", "c2", "c3"], keep_id: "c2", rationale: "r" }, mergeChapterLookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("提议合并章 · 第三章、第二章、第一章 · 保留第二章");
   });
 
-  it("propose_chapter_merge：查不到章名时退回 id", () => {
-    expect(toolSummary("propose_chapter_merge", { chapter_ids: ["x", "y", "z"], keep_chapter_id: "y", rationale: "r" }, () => null, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("提议合并章 · x、y、z · 保留y");
+  it("propose_chapter_structure（merge）：查不到章名时退回 id", () => {
+    expect(toolSummary("propose_chapter_structure", { action: "merge", ids: ["x", "y", "z"], keep_id: "y", rationale: "r" }, () => null, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("提议合并章 · x、y、z · 保留y");
   });
 
-  it("propose_beat_merge：三个节拍按参数顺序显示，并标出中间的保留节拍", () => {
-    expect(toolSummary("propose_beat_merge", { beat_ids: ["b1", "b2", "b3"], keep_beat_id: "b2", rationale: "r" }, lookup, timeLookup, cardLookup, mergeBeatLookup, descendantLookup, noNow)).toBe("提议合并节拍 · 夜试、未拆的信、第三拍 · 保留未拆的信");
+  it("propose_beat_structure（merge）：三个节拍按参数顺序显示，并标出中间的保留节拍", () => {
+    expect(toolSummary("propose_beat_structure", { action: "merge", ids: ["b1", "b2", "b3"], keep_id: "b2", rationale: "r" }, lookup, timeLookup, cardLookup, mergeBeatLookup, descendantLookup, noNow)).toBe("提议合并节拍 · 夜试、未拆的信、第三拍 · 保留未拆的信");
   });
 
-  it("propose_beat_merge：查不到节拍名时退回 id", () => {
-    expect(toolSummary("propose_beat_merge", { beat_ids: ["x", "y", "z"], keep_beat_id: "y", rationale: "r" }, lookup, timeLookup, cardLookup, noBeatLookup, descendantLookup, noNow)).toBe("提议合并节拍 · x、y、z · 保留y");
+  it("propose_beat_structure（merge）：查不到节拍名时退回 id", () => {
+    expect(toolSummary("propose_beat_structure", { action: "merge", ids: ["x", "y", "z"], keep_id: "y", rationale: "r" }, lookup, timeLookup, cardLookup, noBeatLookup, descendantLookup, noNow)).toBe("提议合并节拍 · x、y、z · 保留y");
   });
 
-  it("propose_beat_split：查不到节拍名时退回 beat_id", () => {
+  it("propose_beat_structure（split）：查不到节拍名时退回 beat_id", () => {
     expect(
       toolSummary(
-        "propose_beat_split",
-        { beat_id: "missing", at_text: "一二三四五六七八九", new_title: "新节拍", rationale: "r" },
+        "propose_beat_structure",
+        { action: "split", ids: ["missing"], split_at_text: "一二三四五六七八九", new_title: "新节拍", rationale: "r" },
         lookup,
         timeLookup,
         cardLookup,
@@ -2952,13 +2995,13 @@ describe("根据 · read_chapter 那一行说的是「哪一章、哪几段」",
 
 describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
   it("read_setting_card —— `{标题}（设定卡）`", () => {
-    expect(basis("read_setting_card", { title_or_id: "k1" })).toBe("沈砚（设定卡）");
+    expect(basis("read_card", { id: "k1" })).toBe("沈砚（设定卡）");
   });
 
-  it("read_card_versions —— `{标题}（设定卡 · 历次改动）`", () => {
+  it("read_card_versions —— `{标题}（设定卡）`", () => {
     // 「看了几刻」不进这一行：那是**怎么读的**，不是**读到了什么**。出处是这张卡。
-    expect(basis("read_card_versions", { title_or_id: "k1", at_ids: ["t1", "t2"] })).toBe(
-      "沈砚（设定卡 · 历次改动）",
+    expect(basis("read_card", { id: "k1", version_at_ids: ["t1", "t2"] })).toBe(
+      "沈砚（设定卡）",
     );
   });
 
@@ -2981,10 +3024,10 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
 
       把 `cardBasis` 里的 `cardLabel(...)` 换回 `titleOrId`，这四句里前三句红。
     */
-    expect(basis("read_setting_card", { title_or_id: "k1" })).toBe("沈砚（设定卡）");
+    expect(basis("read_card", { id: "k1" })).toBe("沈砚（设定卡）");
     expect(basis("read_plan_node", { title_or_id: "n6" })).toBe("当众揭穿（计划节点）");
-    expect(basis("read_card_versions", { title_or_id: "r1" })).toBe(
-      "沈砚 →怀疑→ 程录事（设定卡 · 历次改动）",
+    expect(basis("read_card", { id: "r1" })).toBe(
+      "沈砚 →怀疑→ 程录事（设定卡）",
     );
     // ~~资料那一支反查不到，退回原值——见下一条。~~ 它现在也查得到了。
     expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（资料）");
@@ -2993,8 +3036,8 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
   it("反查不到就原样印 —— 同 `chapterName` / `timePointTitle` 那条规矩", () => {
     expect(
       basisLine(
-        "read_setting_card",
-        { title_or_id: "k1" },
+        "read_card",
+        { id: "k1" },
         lookup,
         timeLookup,
         noCardLookup,
@@ -3023,25 +3066,26 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
       参数去掉，这一条红。
     */
     for (const [name, id, otherKind, otherLabel, expected] of [
-      ["read_setting_card", "n1", "plan.node", "第三幕转折", "n1（设定卡）"],
-      ["read_setting_card", "m1", "material", "唐代官制", "m1（设定卡）"],
-      ["read_card_versions", "m1", "material", "唐代官制", "m1（设定卡 · 历次改动）"],
+      ["read_card", "n1", "plan.node", "第三幕转折", "n1（设定卡）"],
+      ["read_card", "m1", "material", "唐代官制", "m1（设定卡）"],
+      ["read_card", "m1", "material", "唐代官制", "m1（设定卡）"],
       ["read_plan_node", "k1", "concept", "沈砚", "k1（计划节点）"],
       ["read_material", "k1", "concept", "沈砚", "k1（资料）"],
       ["read_material", "n1", "plan.node", "第三幕转折", "n1（资料）"],
     ] as const) {
+      const args = name === "read_card" ? { id } : { title_or_id: id };
       expect(cardLookup(id)).toEqual({ kind: otherKind, label: otherLabel });
-      expect(basis(name, { title_or_id: id })).not.toContain(otherLabel);
-      expect(basis(name, { title_or_id: id })).toBe(expected);
+      expect(basis(name, args)).not.toContain(otherLabel);
+      expect(basis(name, args)).toBe(expected);
     }
   });
 
   it("同族的 id 照样换 —— 族过滤不是把「根据」这一行的反查整个关掉", () => {
     // 少了这一条，把 `cardLabel` 改成永远退回 `id`（四支全都不查了）上一条照样全绿。
-    expect(basis("read_setting_card", { title_or_id: "r1" })).toBe(
+    expect(basis("read_card", { id: "r1" })).toBe(
       "沈砚 →怀疑→ 程录事（设定卡）",
     );
-    expect(basis("read_card_versions", { title_or_id: "k1" })).toBe("沈砚（设定卡 · 历次改动）");
+    expect(basis("read_card", { id: "k1" })).toBe("沈砚（设定卡）");
     expect(basis("read_plan_node", { title_or_id: "n6" })).toBe("当众揭穿（计划节点）");
     expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（资料）");
   });
@@ -3049,12 +3093,12 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
   it("查不到的词照旧原样印 —— 族过滤没吃掉这一支", () => {
     // 「漕运图」不在 `cardLookup` 里（查表里的标签一个都不能拿来当查不到的词）。
     expect(basis("read_material", { title_or_id: "漕运图" })).toBe("漕运图（资料）");
-    expect(basis("read_setting_card", { title_or_id: "老鸦" })).toBe("老鸦（设定卡）");
+    expect(basis("read_card", { id: "老鸦" })).toBe("老鸦（设定卡）");
   });
 
   it("没有 title_or_id —— 整行不出", () => {
-    expect(basis("read_setting_card", {})).toBeNull();
-    expect(basis("read_card_versions", {})).toBeNull();
+    expect(basis("read_card", {})).toBeNull();
+    expect(basis("read_card", {})).toBeNull();
     expect(basis("read_plan_node", { title_or_id: "" })).toBeNull();
     expect(basis("read_material", { title_or_id: 3 })).toBeNull();
   });
@@ -3081,38 +3125,44 @@ describe("同一次调用，摘要行和「根据」行说的是同一张卡", (
     id: string;
     inSummary: string;
     inBasis: string;
+    /** 这一支的 id 写在哪一格：`read_card` 是 `id`，另两支仍是 `title_or_id`（T7 R3 没动它们）。 */
+    param?: string;
+    /** 这一支要带的别的参数（`read_card` 的 `include`）。 */
+    extra?: Record<string, unknown>;
   }> = [
-    { tool: "read_setting_card", id: "k1", inSummary: "读取设定卡 · 沈砚", inBasis: "沈砚（设定卡）" },
+    { tool: "read_card", id: "k1", inSummary: "读取设定卡 · 沈砚", inBasis: "沈砚（设定卡）" },
     {
       tool: "read_plan_node",
       id: "n1",
+      param: "title_or_id",
       inSummary: "读取计划节点 · 第三幕转折",
       inBasis: "第三幕转折（计划节点）",
     },
     {
-      tool: "read_card_versions",
+      tool: "read_card",
       id: "k1",
-      inSummary: "读取设定卡版本 · 沈砚 · 变过的每一刻",
-      inBasis: "沈砚（设定卡 · 历次改动）",
+      extra: { include: ["versions"] },
+      inSummary: "读取设定卡 · 沈砚 · 历次改动 · 变过的每一刻",
+      inBasis: "沈砚（设定卡）",
     },
     // ~~资料那一支的代价见上面 `read_material —— 接线是活的`：`cardLabel` 不看 `kind`，
     // 报了概念卡的 id 就拿概念卡的标题回来。**两侧错得一模一样**，正是这里要的。~~
     // 那笔代价 124-FE 还了：资料卡有自己的一族，喂它自己的 id 就换它自己的标题。
-    { tool: "read_material", id: "m1", inSummary: "读取资料卡 · 唐代官制", inBasis: "唐代官制（资料）" },
+    { tool: "read_material", id: "m1", param: "title_or_id", inSummary: "读取资料卡 · 唐代官制", inBasis: "唐代官制（资料）" },
   ];
 
   it("卡族四支一支不少 —— 表空了 `it.each` 会静悄悄地一条都不跑", () => {
     // 抄 `errors.test.ts` 那条：数据源少一行，下面那几条就跟着消失，一条报错都没有。
     expect(SAME_CARD.map((row) => row.tool)).toEqual([
-      "read_setting_card",
+      "read_card",
       "read_plan_node",
-      "read_card_versions",
+      "read_card",
       "read_material",
     ]);
   });
 
   it.each(SAME_CARD)("$tool —— 两行印的是同一个名字，两行都不露那串 id", (row) => {
-    const args = { title_or_id: row.id };
+    const args = { [row.param ?? "id"]: row.id, ...row.extra };
     const summaryLine = toolSummary(
       row.tool,
       args,
@@ -3150,9 +3200,13 @@ describe("同一次调用，摘要行和「根据」行说的是同一张卡", (
     otherLabel: string;
     inSummary: string;
     inBasis: string;
+    /** id 写在哪一格：`read_card` 是 `id`，另两支仍是 `title_or_id`。 */
+    param?: string;
+    /** 这一支要带的别的参数（`read_card` 的 `include`）。 */
+    extra?: Record<string, unknown>;
   }> = [
     {
-      tool: "read_setting_card",
+      tool: "read_card",
       id: "m1",
       otherLabel: "唐代官制",
       inSummary: "读取设定卡 · m1",
@@ -3161,20 +3215,23 @@ describe("同一次调用，摘要行和「根据」行说的是同一张卡", (
     {
       tool: "read_plan_node",
       id: "k1",
+      param: "title_or_id",
       otherLabel: "沈砚",
       inSummary: "读取计划节点 · k1",
       inBasis: "k1（计划节点）",
     },
     {
-      tool: "read_card_versions",
+      tool: "read_card",
       id: "n1",
+      extra: { include: ["versions"] },
       otherLabel: "第三幕转折",
-      inSummary: "读取设定卡版本 · n1 · 变过的每一刻",
-      inBasis: "n1（设定卡 · 历次改动）",
+      inSummary: "读取设定卡 · n1 · 历次改动 · 变过的每一刻",
+      inBasis: "n1（设定卡）",
     },
     {
       tool: "read_material",
       id: "k1",
+      param: "title_or_id",
       otherLabel: "沈砚",
       inSummary: "读取资料卡 · k1",
       inBasis: "k1（资料）",
@@ -3183,9 +3240,9 @@ describe("同一次调用，摘要行和「根据」行说的是同一张卡", (
 
   it("别族那张表也是四支一支不少", () => {
     expect(OTHER_FAMILY.map((row) => row.tool)).toEqual([
-      "read_setting_card",
+      "read_card",
       "read_plan_node",
-      "read_card_versions",
+      "read_card",
       "read_material",
     ]);
   });
@@ -3195,7 +3252,7 @@ describe("同一次调用，摘要行和「根据」行说的是同一张卡", (
     // 查不到，这一条就跟族过滤没关系了。
     expect(cardLookup(row.id)).toEqual({ kind: expect.any(String), label: row.otherLabel });
 
-    const args = { title_or_id: row.id };
+    const args = { [row.param ?? "id"]: row.id, ...row.extra };
     const summaryLine = toolSummary(
       row.tool,
       args,
@@ -3250,12 +3307,12 @@ describe("根据 · 时间轴 / 搜索 / 上下文清单那三行", () => {
   });
 
   it("search_text 没给 chapter_ids —— `搜索「{词}」`", () => {
-    expect(basis("search_text", { keyword: "喝酒" })).toBe("搜索「喝酒」");
-    expect(basis("search_text", { keyword: "喝酒", chapter_ids: [] })).toBe("搜索「喝酒」");
+    expect(basis("search_manuscript", { query: "喝酒" })).toBe("搜索「喝酒」");
+    expect(basis("search_manuscript", { query: "喝酒", chapter_ids: [] })).toBe("搜索「喝酒」");
   });
 
   it("search_text 给了 N 章 —— `搜索「{词}」 · 限 N 章`", () => {
-    expect(basis("search_text", { keyword: "喝酒", chapter_ids: ["c1", "c2", "c3"] })).toBe(
+    expect(basis("search_manuscript", { query: "喝酒", chapter_ids: ["c1", "c2", "c3"] })).toBe(
       "搜索「喝酒」 · 限 3 章",
     );
   });
@@ -3264,7 +3321,7 @@ describe("根据 · 时间轴 / 搜索 / 上下文清单那三行", () => {
     // 命中条数不进这一行：搜出来的那几段各自是不是根据，要看 agent 接着有没有真的
     // 去读它们——读了就有各自的 `read_chapter` 那一行。把命中数写进来，等于替它认下
     // 了一批它可能一眼都没看的段落。这一条钉的是那个**没有**：行里不带数字。
-    expect(basis("search_text", { keyword: "喝酒" })).toBe("搜索「喝酒」");
+    expect(basis("search_manuscript", { query: "喝酒" })).toBe("搜索「喝酒」");
   });
 
   it("read_context_list —— 整份清单就是一样东西", () => {
@@ -3274,8 +3331,8 @@ describe("根据 · 时间轴 / 搜索 / 上下文清单那三行", () => {
   });
 
   it("说不出来的 args —— 整行不出，不编", () => {
-    expect(basis("search_text", {})).toBeNull();
-    expect(basis("search_text", { keyword: "喝酒", chapter_ids: "c1" })).toBeNull();
+    expect(basis("search_manuscript", {})).toBeNull();
+    expect(basis("search_manuscript", { query: "喝酒", chapter_ids: "c1" })).toBeNull();
     expect(basis("read_timeline", { at: "" })).toBeNull();
     expect(basis("read_chapter", null)).toBeNull();
     expect(basis("read_chapter", "第三章")).toBeNull();
@@ -3311,7 +3368,6 @@ describe("根据 · 提议不是根据", () => {
     new_text: "他没有碰那只杯子。",
     new_description: "不饮酒。",
     rationale: "和第三章对不上",
-    title_or_id: "k1",
     id: "k1",
     title: "入司",
     description: "入司这一段",
@@ -3330,7 +3386,8 @@ describe("根据 · 提议不是根据", () => {
   it("合同里真的有一批 propose_* —— 这张名单不许数出空的来", () => {
     // 上面那个 filter 要是哪天什么都没数着（合同挪了地方、改了命名），下面那条
     // 遍历会「零次通过」，一声不吭地全绿。这一句是它的看门人。
-    expect(PROPOSE_TOOLS.length).toBeGreaterThanOrEqual(12);
+    // T7 把 42 个工具收成 22 个，`propose_*` 从 27 个降到 11 个（对照表最后那张签名表）。
+    expect(PROPOSE_TOOLS.length).toBeGreaterThanOrEqual(10);
   });
 
   it.each(PROPOSE_TOOLS)("%s 不出现在「根据」里", (name) => {
@@ -3358,9 +3415,9 @@ describe("参考了 · 拆开的「根据」（basisSources）", () => {
     basisSources(tools, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
 
   const mixed = [
-    call("t1", "search_text", { keyword: "喝酒" }),
+    call("t1", "search_manuscript", { query: "喝酒" }),
     call("t2", "read_chapter", { chapter_id: "c1", paragraph_start: 11, paragraph_end: 12 }),
-    call("t3", "read_setting_card", { title_or_id: "k1" }),
+    call("t3", "read_card", { id: "k1" }),
   ];
 
   it("和 basisLines 是同一批行、同一个顺序", () => {
@@ -3381,7 +3438,7 @@ describe("参考了 · 拆开的「根据」（basisSources）", () => {
     expect(
       sourcesOf([
         call("t1", "read_chapter", { chapter_id: "c1" }),
-        call("t2", "read_setting_card", { title_or_id: "k1" }),
+        call("t2", "read_card", { id: "k1" }),
         call("t3", "read_chapter", { chapter_id: "c1" }),
       ]).map((source) => source.toolId),
     ).toEqual(["t1", "t2"]);
@@ -3390,7 +3447,7 @@ describe("参考了 · 拆开的「根据」（basisSources）", () => {
   it("查不到的那次、解不开的、提议都不进", () => {
     expect(
       sourcesOf([
-        call("t1", "read_setting_card", { title_or_id: "k1" }, true),
+        call("t1", "read_card", { id: "k1" }, true),
         { id: "t2", name: "read_chapter", args: "{不是 JSON", missed: false },
         call("t3", "propose_text_change", {
           chapter_id: "c1",
@@ -3420,9 +3477,9 @@ describe("根据 · 一轮凑出来的那几行", () => {
     // 它是先搜后读还是先读后搜。
     expect(
       linesOf([
-        call("search_text", { keyword: "喝酒" }),
+        call("search_manuscript", { query: "喝酒" }),
         call("read_chapter", { chapter_id: "c1", paragraph_start: 11, paragraph_end: 12 }),
-        call("read_setting_card", { title_or_id: "k1" }),
+        call("read_card", { id: "k1" }),
       ]),
     ).toEqual(["搜索「喝酒」", "第三章 · 第 12 段", "沈砚（设定卡）"]);
   });
@@ -3437,7 +3494,7 @@ describe("根据 · 一轮凑出来的那几行", () => {
     */
     expect(
       linesOf([
-        call("read_setting_card", { title_or_id: "k1" }, true),
+        call("read_card", { id: "k1" }, true),
         call("read_chapter", { chapter_id: "c1" }),
       ]),
     ).toEqual(["第三章"]);
@@ -3446,7 +3503,7 @@ describe("根据 · 一轮凑出来的那几行", () => {
   it("整轮都没读到东西 —— 一行都没有", () => {
     // 「一行都没有」是 `BasisBlock` 整块消失的入口条件，所以它得是个真能出现的
     // 状态，不是只在空数组上成立。
-    expect(linesOf([call("read_setting_card", { title_or_id: "k1" }, true)])).toEqual([]);
+    expect(linesOf([call("read_card", { id: "k1" }, true)])).toEqual([]);
     expect(linesOf([])).toEqual([]);
   });
 
@@ -3471,7 +3528,7 @@ describe("根据 · 一轮凑出来的那几行", () => {
     expect(
       linesOf([
         call("read_chapter", { chapter_id: "c1" }),
-        call("read_setting_card", { title_or_id: "k1" }),
+        call("read_card", { id: "k1" }),
         call("read_chapter", { chapter_id: "c1" }),
       ]),
     ).toEqual(["第三章", "沈砚（设定卡）"]);
@@ -3498,7 +3555,7 @@ describe("根据 · 一轮凑出来的那几行", () => {
           new_text: "他没有碰那只杯子。",
           rationale: "对不上",
         }),
-        call("read_setting_card", { title_or_id: "k1" }),
+        call("read_card", { id: "k1" }),
       ]),
     ).toEqual(["第三章", "沈砚（设定卡）"]);
   });
@@ -3510,7 +3567,7 @@ describe("根据 · 一轮凑出来的那几行", () => {
       basisLines(
         [
           call("read_chapter", { chapter_id: "c1" }),
-          call("read_setting_card", { title_or_id: "k1" }),
+          call("read_card", { id: "k1" }),
           call("read_timeline", { at: "now" }),
         ],
         lookup,
@@ -3558,9 +3615,9 @@ describe("根据 · 一轮凑出来的那几行", () => {
         [
           call("read_chapter", { chapter_id: "c1", paragraph_start: 11, paragraph_end: 12 }),
           call("read_chapter", { chapter_id: "c7", paragraph_start: 2, paragraph_end: 9 }),
-          call("read_setting_card", { title_or_id: "k1" }),
-          call("read_setting_card", { title_or_id: "k9" }),
-          call("search_text", { keyword: "喝酒" }),
+          call("read_card", { id: "k1" }),
+          call("read_card", { id: "k9" }),
+          call("search_manuscript", { query: "喝酒" }),
         ],
         chapters,
         timeLookup,

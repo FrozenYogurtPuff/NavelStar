@@ -59,7 +59,14 @@ function missedLines(result: Json): string | null {
  * 判据在 `agent/tool-contract-coverage.test.ts`。
  */
 export const MISSES: Readonly<Record<string, (result: Json) => string | null>> = {
-  read_appearances(result) {
+  /*
+    ~~`read_appearances`~~ **T7 R3 起是 `read_card`**（四个读卡工具合成一个）。
+
+    这句特殊说法**不能丢**：「这张卡不存在」和「卡在、可正文里一次都没提过」是两件事，
+    退回通用的「没找到」就把后者说成了前者。带 `include: ["appearances"]` 那一支才走得到
+    这里——后端找不到卡时会给 `reason`，上面那一句先接住。
+  */
+  read_card(result) {
     const reason = str(result.reason);
     if (reason !== null) return reason;
     const title = str(result.title);
@@ -87,7 +94,50 @@ function semanticHits(result: Json): string[] {
     .filter((line): line is string => line !== null);
 }
 
-function readAliasesTerms(result: Json): string | null {
+/** 卡面自己那一截（include 里带 current 时）：留言、正文、关系。标题由调用方印。 */
+function settingCardBody(result: Json): string | null {
+  const relations = list(result.relations)
+    .map(titleOf)
+    .filter((title): title is string => title !== null);
+  return joined([
+    str(result.message),
+    str(result.text),
+    relations.length > 0 ? `关系：${relations.join("、")}` : null,
+  ]);
+}
+
+/** 历次改动那一截（include 里带 versions 时）：一刻一行。 */
+function versionLines(result: Json): string | null {
+  return joined(
+    list(result.versions).map((version) => {
+      if (!isObject(version)) return null;
+      const at = titleOf(version.at) ?? "初始";
+      const projection = isObject(version.projection) ? version.projection : {};
+      const body = str(projection.text) ?? str(projection.state);
+      return body === null ? null : `${at}：${body}`;
+    }),
+  );
+}
+
+/** 出场那一截（include 里带 appearances 时）：一处一行，带最早 / 最近 / 此刻之后的记号。 */
+function appearanceLines(result: Json): string | null {
+    const hits = list(result.hits).map((hit) => {
+      if (!isObject(hit)) return null;
+      const chapter = str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章";
+      const excerpt = str(hit.excerpt);
+      if (excerpt === null) return null;
+      const markers = [
+        hit.status === "after_now" ? "（此刻之后）" : null,
+        hit.first === true ? "最早 · " : null,
+        hit.latest === true ? "最近 · " : null,
+      ].filter((marker): marker is string => marker !== null).join("");
+      return `${markers}${chapter}：${excerpt}`;
+    }).filter((line): line is string => line !== null);
+    return joined(hits);
+}
+
+/** 别名与称谓那一截（include 里带 aliases_terms 时）。标题由调用方印。 */
+function aliasesTermsBody(result: Json): string | null {
   const terms = list(result.terms)
     .map((term) => {
       if (!isObject(term) || str(term.form) === null) return null;
@@ -99,8 +149,11 @@ function readAliasesTerms(result: Json): string | null {
     .filter((line): line is string => line !== null);
   const aliases = list(result.aliases).map(str).filter((alias): alias is string => alias !== null);
   return joined([
-    str(result.title),
-    str(result.message),
+    /*
+      **`message` 不在这里印**：合并成 `read_card` 之后它由卡面那一截（`settingCardBody`）
+      印一次——两截都印就会在同一段里重复一行（真重复过，判据当场红）。合并之前
+      `read_aliases_terms` 是独立工具，那时只有它印，所以那一版是对的。
+    */
     aliases.length > 0 ? `别名：${aliases.join("、")}` : null,
     ...terms,
   ]);
@@ -125,35 +178,50 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
       result.truncated === true ? `……${total === null ? "" : `（全章共 ${total} 段）`}` : null,
     ]);
   },
-  search_text(result) {
+  /*
+    ~~`search_text` / `semantic_search` 两个~~ **T7 R3 起是一个 `search_manuscript`**，
+    关键词还是按意思由 `mode` 说。
+
+    后端两种模式的返回形状不一样（关键词那一支给 `paragraph`，语义那一支另有分数和一行
+    模式说明），所以这一支**两种都认**：先按语义那一套读，读不出来再按关键词那一套。
+    认错了不会编——两边都挑不出字段就回 `null`，那一步只剩摘要行。
+  */
+  search_manuscript(result) {
+    const semantic = semanticHits(result);
+    if (semantic.length > 0) {
+      return joined([
+        semanticModeLine(result, false),
+        ...semantic,
+        result.truncated === true ? "……还有更多命中" : null,
+      ]);
+    }
     const hits = list(result.hits).map((hit) =>
       isObject(hit) && str(hit.paragraph) !== null
         ? `${str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章"}：${str(hit.paragraph)}`
         : null,
     );
-    return joined([...hits, result.truncated === true ? "……还有更多命中" : null]);
+    const keyword = joined([...hits, result.truncated === true ? "……还有更多命中" : null]);
+    // 关键词那一套也没挑出东西：可能是语义那一支一条没命中，那一行模式说明仍然要说。
+    return keyword ?? semanticModeLine(result, true);
   },
-  read_setting_card(result) {
-    const relations = list(result.relations)
-      .map(titleOf)
-      .filter((title): title is string => title !== null);
+  /*
+    ~~`read_setting_card` / `read_card_versions` / `read_appearances` /
+    `read_aliases_terms` 四个~~ **T7 R3 起是一个 `read_card`**，读到哪几样由 `include` 说。
+
+    所以这一支把四段**都跑一遍**，各段自己认自己那几个字段、没有就回 `null`（`joined`
+    会把 `null` 丢掉）。**标题只印一次**：四段原来各自开头都带 `result.title`，直接拼会
+    重复四遍，所以标题在这里印、四段只交自己那一截。
+  */
+  read_card(result) {
     return joined([
       str(result.title),
-      str(result.message),
-      str(result.text),
-      relations.length > 0 ? `关系：${relations.join("、")}` : null,
+      settingCardBody(result),
+      versionLines(result),
+      appearanceLines(result),
+      aliasesTermsBody(result),
     ]);
   },
-  read_card_versions(result) {
-    const versions = list(result.versions).map((version) => {
-      if (!isObject(version)) return null;
-      const at = titleOf(version.at) ?? "初始";
-      const projection = isObject(version.projection) ? version.projection : {};
-      const body = str(projection.text) ?? str(projection.state);
-      return body === null ? null : `${at}：${body}`;
-    });
-    return joined([str(result.title), ...versions]);
-  },
+
   read_plan_node(result) {
     const children = typeof result.children_total === "number" ? result.children_total : list(result.children).length;
     return joined([
@@ -187,26 +255,7 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     });
     return joined(sections);
   },
-  semantic_search(result) {
-    const hits = semanticHits(result);
-    return joined([semanticModeLine(result, hits.length === 0), ...hits, result.truncated === true ? "……还有更多命中" : null]);
-  },
-  read_appearances(result) {
-    const hits = list(result.hits).map((hit) => {
-      if (!isObject(hit)) return null;
-      const chapter = str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章";
-      const excerpt = str(hit.excerpt);
-      if (excerpt === null) return null;
-      const markers = [
-        hit.status === "after_now" ? "（此刻之后）" : null,
-        hit.first === true ? "最早 · " : null,
-        hit.latest === true ? "最近 · " : null,
-      ].filter((marker): marker is string => marker !== null).join("");
-      return `${markers}${chapter}：${excerpt}`;
-    }).filter((line): line is string => line !== null);
-    return joined([str(result.title), ...hits]);
-  },
-  read_aliases_terms: readAliasesTerms,
+
   check_draft(result) {
     const rawIssues = list(result.issues);
     const issues = rawIssues.map((issue) => {

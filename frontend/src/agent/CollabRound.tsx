@@ -767,7 +767,7 @@ function ContextStep({ text }: { text: string }) {
  * **这是一张 opt-in 的表**：没挑记号的工具落到默认的 `note`，那是正常的，不算漏。
  */
 export const GLYPH_BY_TOOL: Readonly<Record<string, string>> = {
-  search_text: "search",
+  search_manuscript: "search",
   read_chapter: "file",
   read_timeline: "clock",
   read_context_list: "filter",

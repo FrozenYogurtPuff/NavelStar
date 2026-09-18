@@ -38,7 +38,7 @@ describe("每一步的描述 · 读到了什么", () => {
       ],
       truncated: true,
     });
-    expect(stepDescription("search_text", result)).toBe("青绫纸：北衙内库用纸。\n对质：北衙的人来了。\n……还有更多命中");
+    expect(stepDescription("search_manuscript", result)).toBe("青绫纸：北衙内库用纸。\n对质：北衙的人来了。\n……还有更多命中");
   });
 
   it("读设定卡：标题、此刻的说明（尚未出现也说一句）、关系", () => {
@@ -49,7 +49,7 @@ describe("每一步的描述 · 读到了什么", () => {
       text: "巡夜司夜官。",
       relations: [{ id: "rel1", title: "沈砚 →隶属→ 巡夜司" }],
     });
-    expect(stepDescription("read_setting_card", result)).toBe(
+    expect(stepDescription("read_card", result)).toBe(
       "沈砚\n此刻尚未出现；它在 入司夜 出现\n巡夜司夜官。\n关系：沈砚 →隶属→ 巡夜司",
     );
   });
@@ -63,7 +63,7 @@ describe("每一步的描述 · 读到了什么", () => {
         { at: { id: "t3", title: "青绫抵司" }, projection: { state: "active", text: "浆色偏青一线。" } },
       ],
     });
-    expect(stepDescription("read_card_versions", result)).toBe("青绫纸\n初始：北衙内库用纸。\n青绫抵司：浆色偏青一线。");
+    expect(stepDescription("read_card", result)).toBe("青绫纸\n初始：北衙内库用纸。\n青绫抵司：浆色偏青一线。");
   });
 
   it("读计划节点：标题、正文、子节点数", () => {
@@ -116,9 +116,9 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
     const examples = { found: true, mode: "semantic", hits: [{ chapter_id: "c2", chapter_title: "青绫纸", excerpt: "灯影压在窗纸上。" }], reason: "使用语义索引" };
 
     const cases = [
-      ["semantic_search", semantic, "第一章 入司：沈砚推门。"],
-      ["read_appearances", appearances, "沈砚\n最早 · 最近 · 第一章 入司：沈砚推门。"],
-      ["read_aliases_terms", aliases, "沈砚\n别名：沈大人\n任何人 叫 沈砚：沈大人（伍长当面）"],
+      ["search_manuscript", semantic, "第一章 入司：沈砚推门。"],
+      ["read_card", appearances, "沈砚\n最早 · 最近 · 第一章 入司：沈砚推门。"],
+      ["read_card", aliases, "沈砚\n别名：沈大人\n任何人 叫 沈砚：沈大人（伍长当面）"],
       ["check_draft", draft, "沈砚 · 此刻尚未登场：「沈砚」"],
       ["read_writing_rules", rules, "少用空泛形容词。"],
       ["find_style_examples", examples, "青绫纸：灯影压在窗纸上。"],
@@ -132,7 +132,7 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
 
   it("过程描述 · 按意思找 · 索引过期时第一行说清是旧结果", () => {
     const result = json({ mode: "stale", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "旧结果。" }], truncated: false });
-    expect(stepDescription("semantic_search", result)).toBe("索引过期，下面是旧索引里的结果\n第一章 入司：旧结果。");
+    expect(stepDescription("search_manuscript", result)).toBe("索引过期，下面是旧索引里的结果\n第一章 入司：旧结果。");
   });
 
   it("过程描述 · 查出场 · 此刻之后的那几次标出来", () => {
@@ -140,12 +140,12 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
       { chapter_id: "c1", chapter_title: "第一章 入司", status: "before_now", first: true, excerpt: "过去。" },
       { chapter_id: "c2", chapter_title: "第二章 青绫纸", status: "after_now", latest: true, excerpt: "将来。" },
     ] });
-    expect(stepDescription("read_appearances", result)).toBe("沈砚\n最早 · 第一章 入司：过去。\n（此刻之后）最近 · 第二章 青绫纸：将来。");
+    expect(stepDescription("read_card", result)).toBe("沈砚\n最早 · 第一章 入司：过去。\n（此刻之后）最近 · 第二章 青绫纸：将来。");
   });
 
   it("过程描述 · 查出场 · 卡在但没出场，说的不是「没找到」", () => {
     const result = json({ found: false, card_id: "c1", title: "沈砚", hits: [] });
-    expect(stepDescription("read_appearances", result)).toBe("「沈砚」在正文里一次都没有出现");
+    expect(stepDescription("read_card", result)).toBe("「沈砚」在正文里一次都没有出现");
   });
 
   it("过程描述 · 检查草稿 · 没查出问题也写一行", () => {
@@ -160,12 +160,12 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
   });
 
   it("过程描述 · 找不到时说的是后端那句原因，不是兜底的「没找到」", () => {
-    expect(stepDescription("read_aliases_terms", json({ found: false, reason: "找不到这张设定卡" }))).toBe("找不到这张设定卡");
+    expect(stepDescription("read_card", json({ found: false, reason: "找不到这张设定卡" }))).toBe("找不到这张设定卡");
     expect(stepDescription("check_draft", json({ found: false, reason: "找不到章「c99」" }))).toBe("找不到章「c99」");
   });
 
   it("过程描述 · 按意思找 · 命中行用章名，关键词降级和不可用各说清楚", () => {
-    const keyword = stepDescription("semantic_search", json({ mode: "keyword_fallback", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "关键词命中。" }] }));
+    const keyword = stepDescription("search_manuscript", json({ mode: "keyword_fallback", hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "关键词命中。" }] }));
     const unavailable = stepDescription("find_style_examples", json({ found: false, mode: "unavailable", hits: [], reason: "按意思搜索不可用" }));
     expect(keyword).toBe("按意思找不可用，改用了关键词搜索\n第一章 入司：关键词命中。");
     expect(unavailable).toBe("按意思搜索不可用");
@@ -173,7 +173,7 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
   });
 
   it("过程描述 · 按意思找 · 找不到时保留 reason", () => {
-    expect(stepDescription("semantic_search", json({ mode: "semantic", hits: [], reason: "没有和这句话意思相近的内容" }))).toBe("没有和这句话意思相近的内容");
+    expect(stepDescription("search_manuscript", json({ mode: "semantic", hits: [], reason: "没有和这句话意思相近的内容" }))).toBe("没有和这句话意思相近的内容");
   });
 
   it("过程描述 · 按意思找 · 旧索引里定不到段的那一条，行尾标「（这一段之后改过）」", () => {
@@ -181,7 +181,7 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
       mode: "stale",
       hits: [{ chapter_id: "c1", chapter_title: "第一章 入司", excerpt: "旧段落。", position: "changed" }],
     });
-    expect(stepDescription("semantic_search", result)).toBe("索引过期，下面是旧索引里的结果\n第一章 入司：旧段落。（这一段之后改过）");
+    expect(stepDescription("search_manuscript", result)).toBe("索引过期，下面是旧索引里的结果\n第一章 入司：旧段落。（这一段之后改过）");
   });
 });
 
@@ -189,7 +189,7 @@ describe("每一步的描述 · 没读到、不写、兜底", () => {
   it("没找到：写后端那一句原因；有候选再一行（最多 8 个）", () => {
     const candidates = Array.from({ length: 10 }, (_, index) => ({ id: `k${index}`, title: `卡${index}` }));
     const result = json({ found: false, message: "查不到：设定卡「k99」", candidates });
-    expect(stepDescription("read_setting_card", result)).toBe(
+    expect(stepDescription("read_card", result)).toBe(
       "查不到：设定卡「k99」\n候选：卡0、卡1、卡2、卡3、卡4、卡5、卡6、卡7",
     );
   });
@@ -201,7 +201,7 @@ describe("每一步的描述 · 没读到、不写、兜底", () => {
       message: "有多条同名：设定卡「沈砚」，请改用 id",
       candidates: [{ id: "k1", title: "沈砚" }, { id: "k7", title: "沈砚" }],
     });
-    expect(stepDescription("read_setting_card", result)).toBe("有多条同名：设定卡「沈砚」，请改用 id\n候选：沈砚、沈砚");
+    expect(stepDescription("read_card", result)).toBe("有多条同名：设定卡「沈砚」，请改用 id\n候选：沈砚、沈砚");
   });
 
   it("提议不写描述：那张卡就在「回复」里", () => {
@@ -218,7 +218,7 @@ describe("每一步的描述 · 没读到、不写、兜底", () => {
 
   it("认得的工具、一个字段都挑不出来：不写，不印空壳", () => {
     expect(stepDescription("read_chapter", '{"found":true}')).toBeNull();
-    expect(stepDescription("read_setting_card", '{"found":true}')).toBeNull();
+    expect(stepDescription("read_card", '{"found":true}')).toBeNull();
   });
 
   it("还没有结果：不写", () => {

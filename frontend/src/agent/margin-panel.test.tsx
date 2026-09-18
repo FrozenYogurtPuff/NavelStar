@@ -530,7 +530,7 @@ describe("页边协作接进 MarginPanel", () => {
   /*
    * 族过滤的另一半，也只有从这一头才问得出：**别族查到了，要当没查到。**
    *
-   * 上面那几条守的是「查到了就得印名字」。这一条守的是反面：`read_setting_card` 报了
+   * 上面那几条守的是「查到了就得印名字」。这一条守的是反面：`read_card` 报了
    * 一张**资料卡**的 id——后端那一支查的是 `_cards`，那一次其实什么都没找到（而且不抛
    * 异常），所以屏幕上必须退回裸 `m1`，不许把那张资料卡现在的标题印出来。
    *
@@ -551,7 +551,7 @@ describe("页边协作接进 MarginPanel", () => {
     if (work.relations.some((item) => item.id === "m1"))
       throw new Error("fixture broken: m1 同时是关系卡，这一条测不出族过滤");
 
-    await askWithTool("read_setting_card", { title_or_id: "m1" });
+    await askWithTool("read_card", { id: "m1" });
 
     await waitFor(() => expect(screen.getByText("读取设定卡 · m1")).toBeInTheDocument());
     expect(screen.queryByText(`读取设定卡 · ${material.title}`)).not.toBeInTheDocument();

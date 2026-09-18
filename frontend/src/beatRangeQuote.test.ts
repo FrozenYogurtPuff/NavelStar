@@ -148,28 +148,28 @@ function cardRange(item: ChangeItemView, work: WorkText): string | null {
 }
 
 describe("节拍范围的引法 · 「过程」里那两句摘要", () => {
-  it("propose_beat_add：有 range_text 就首尾引；没有写「还没定范围」（原来是「暂不定范围」）", () => {
+  it("propose_beat（add）：有 range_text 就首尾引；没有写「还没定范围」（原来是「暂不定范围」）", () => {
     // 5174 上「过程」页签：「提议新添节拍 · 在青绫纸 · 排在「雨停」之后 · 从「信是用旧年的青绫」到「在北衙内库里有。」」。
-    expect(summaryOf("propose_beat_add", { chapter_id: "c3", after_id: "b4", range_text: LONG })).toBe(
+    expect(summaryOf("propose_beat", { action: "add", chapter_id: "c3", after_id: "b4", range_text: LONG })).toBe(
       "提议新添节拍 · 在青绫纸 · 排在「雨停」之后 · 从「信是用旧年的青绫」到「在北衙内库里有。」",
     );
-    expect(summaryOf("propose_beat_add", { chapter_id: "c3", after_id: null, range_text: "可火光已经亮了。" })).toBe(
+    expect(summaryOf("propose_beat", { action: "add", chapter_id: "c3", after_id: null, range_text: "可火光已经亮了。" })).toBe(
       "提议新添节拍 · 在青绫纸 · 排在最前 · 「可火光已经亮了。」",
     );
-    expect(summaryOf("propose_beat_add", { chapter_id: "c3", after_id: null, range_text: null })).toBe(
+    expect(summaryOf("propose_beat", { action: "add", chapter_id: "c3", after_id: null, range_text: null })).toBe(
       "提议新添节拍 · 在青绫纸 · 排在最前 · 还没定范围",
     );
   });
 
-  it("propose_beat_range：有 range_text 是「改为〈引文〉」；没有是「清掉范围」（原来是「清除范围」）", () => {
+  it("propose_beat（set_range）：有 range_text 是「改为〈引文〉」；没有是「清掉范围」（原来是「清除范围」）", () => {
     // ~~改为「前 12 字」~~：和卡上那一行引法不一样，CONTROL 2026-09-17 统一成同一个函数。
-    expect(summaryOf("propose_beat_range", { beat_id: "b4", range_text: LONG, rationale: "收一收" })).toBe(
+    expect(summaryOf("propose_beat", { action: "set_range", id: "b4", range_text: LONG, rationale: "收一收" })).toBe(
       "提议改节拍范围 · 雨停 · 改为从「信是用旧年的青绫」到「在北衙内库里有。」 · 理由「收一收」",
     );
-    expect(summaryOf("propose_beat_range", { beat_id: "b4", range_text: "可火光已经亮了。" })).toBe(
+    expect(summaryOf("propose_beat", { action: "set_range", id: "b4", range_text: "可火光已经亮了。" })).toBe(
       "提议改节拍范围 · 雨停 · 改为「可火光已经亮了。」",
     );
-    expect(summaryOf("propose_beat_range", { beat_id: "b4", range_text: null })).toBe(
+    expect(summaryOf("propose_beat", { action: "set_range", id: "b4", range_text: null })).toBe(
       "提议改节拍范围 · 雨停 · 清掉范围",
     );
   });
@@ -224,14 +224,14 @@ describe("节拍范围的引法 · 卡上与摘要是同一个函数", () => {
       expect(range).toBe(expected);
 
       quoteSpy.mockClear();
-      const addSummary = summaryOf("propose_beat_add", { chapter_id: "c3", after_id: null, range_text: sliced });
+      const addSummary = summaryOf("propose_beat", { action: "add", chapter_id: "c3", after_id: null, range_text: sliced });
       expect(quoteSpy.mock.calls.some(([arg]) => arg === sliced), "propose_beat_add 摘要没走 quoteBeatRange").toBe(
         true,
       );
       expect(addSummary).toBe(`提议新添节拍 · 在青绫纸 · 排在最前 · ${add}`);
 
       quoteSpy.mockClear();
-      const rangeSummary = summaryOf("propose_beat_range", { beat_id: "b4", range_text: sliced });
+      const rangeSummary = summaryOf("propose_beat", { action: "set_range", id: "b4", range_text: sliced });
       expect(
         quoteSpy.mock.calls.some(([arg]) => arg === sliced),
         "propose_beat_range 摘要没走 quoteBeatRange",

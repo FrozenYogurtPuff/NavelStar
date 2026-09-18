@@ -61,11 +61,12 @@ export type CardKind = "concept" | "relation" | "plan.node" | "material";
 export type LookupCardLabel = (id: string) => { kind: CardKind; label: string } | null;
 
 /**
- * 四支读工具各自认哪一族。**这三张表是这一单的承重墙**，不是三个顺手的别名。
+ * 读工具各自认哪一族。**这三张表是承重墙**，不是三个顺手的别名。
  *
- * 后端那四支查的是**三张不同的表**（`agent_tools.py`）：`read_setting_card` 和
- * `read_card_versions` 查 `_cards`（概念 + 关系合在一张表里），`read_plan_node` 查
- * `nodes`，`read_material` 查 `materials`。四支**查不到的时候都不抛异常**——回的是
+ * 后端那几支查的是**三张不同的表**（`agent_tools.py`）：`read_card` 查 `_cards`
+ * （概念 + 关系合在一张表里；T7 R3 之前是 `read_setting_card` / `read_card_versions` /
+ * `read_appearances` / `read_aliases_terms` 四个入口，现在由 `include` 分），
+ * `read_plan_node` 查 `nodes`，`read_material` 查 `materials`。它们**查不到的时候都不抛异常**——回的是
  * 一个 `found: False` 的 dict。不抛就一定被记进本轮，`CollabThread.tsx:776` 照着 args
  * 把那一行印出来。于是「后端那一次其实什么都没找到」这件事，在屏幕上唯一的痕迹就是
  * 这一行；它要是印着一张**别族**卡的现在的标题（`read_material` 报了概念卡 `k1`，
@@ -142,18 +143,16 @@ export function toolSummary(
   const args = resolveNowAlias(rawArgs, nowTimeId);
 
   switch (name) {
-    case "search_text":
-      return searchTextSummary(args);
-    case "semantic_search":
-      return typeof args.query === "string" && args.query ? `按意思找了「${args.query}」` : "按意思找正文";
+    /*
+      搜索那一族（T7 R3，`search_text` + `semantic_search` 合成一个）。**按 `mode` 分两句**
+      ——同一个词用关键词找和按意思找是两件事，印同一句的话作者分不出这一笔查的是哪一种。
+    */
+    case "search_manuscript":
+      return searchManuscriptSummary(args);
     case "check_draft":
       return `检查了「${args.chapter_id || "当前章"}」的草稿（${typeof args.draft_text === "string" ? args.draft_text.slice(0, 8) : "无正文"} · ${args.at || "此刻"} · ${JSON.stringify(args.card_ids ?? null)}）`;
     case "read_writing_rules":
       return `读了全书写作守则（${args.at || "此刻"}）`;
-    case "read_aliases_terms":
-      return typeof args.card_id_or_title === "string" && args.card_id_or_title ? `查了「${args.card_id_or_title}」在${args.at || "此刻"}的别名和称谓` : `查别名和称谓（${args.at || "此刻"}）`;
-    case "read_appearances":
-      return typeof args.card_id_or_title === "string" && args.card_id_or_title ? `查了「${args.card_id_or_title}」的出场` : "查了出场";
     case "find_style_examples":
       return typeof args.query === "string" && args.query ? `找了「${args.query}」的文风样本` : "找了同类场面的样子";
     /*
@@ -177,16 +176,19 @@ export function toolSummary(
     }
     case "read_chapter":
       return readChapterSummary(args, lookupChapterName);
-    case "read_setting_card":
-      return cardTitleSummary(args, lookupCardLabel, "读取设定卡 · ", SETTING_CARD_KINDS);
+    /*
+      读卡那一族（T7 R3，`read_setting_card` + `read_card_versions` + `read_appearances`
+      + `read_aliases_terms` 四合一）。**`include` 要进句子**：四合一之后它是唯一能分辨
+      「这一次读到了什么」的那一格，不印出来的话四种读法在屏幕上是同一行字。
+    */
+    case "read_card":
+      return readCardSummary(args, lookupCardLabel);
     case "read_plan_node":
       return cardTitleSummary(args, lookupCardLabel, "读取计划节点 · ", PLAN_NODE_KINDS);
     case "read_material":
       return cardTitleSummary(args, lookupCardLabel, "读取资料卡 · ", MATERIAL_KINDS);
     case "read_timeline":
       return readTimelineSummary(args, lookupTimePointTitle);
-    case "read_card_versions":
-      return readCardVersionsSummary(args, lookupCardLabel);
     case "read_context_list":
       return readContextListSummary(
         args,
@@ -194,73 +196,83 @@ export function toolSummary(
         lookupBeatTitle,
         lookupTimePointTitle,
       );
-    case "propose_chapter_rename": {
-      const id = requiredString(args, "chapter_id");
-      return id === null ? null : `提议改章名 · ${chapterName(id, lookupChapterName)}`;
+    /*
+      章那一族（T7 R3）。加 / 改名 / 挪 / 删合成 `propose_chapter`，拆 / 合另成
+      `propose_chapter_structure`——后面那两支要认唯一原文、要处理相邻和保留哪一章，塞在
+      一起会多出一堆「这种情况下不许填这一格」（对照表里的原话）。
+
+      四句话逐句照搬合并之前的原句，只把参数名换成新签名那一套（`chapter_id` → `id`）。
+    */
+    case "propose_chapter": {
+      const id = requiredString(args, "id");
+      const volumeOf = () =>
+        args.volume_id === null || args.volume_id === undefined
+          ? "卷外"
+          : chapterName(String(args.volume_id), lookupChapterName);
+      const afterOf = () =>
+        placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
+      switch (requiredString(args, "action")) {
+        case "add": {
+          const after = afterOf();
+          return after === null ? null : `提议新添一章 · 到${volumeOf()} · ${after}`;
+        }
+        case "rename":
+          return id === null ? null : `提议改章名 · ${chapterName(id, lookupChapterName)}`;
+        case "move": {
+          if (id === null) return null;
+          const after = afterOf();
+          return after === null
+            ? null
+            : `提议挪章 · ${chapterName(id, lookupChapterName)} · 到${volumeOf()} · ${after}`;
+        }
+        case "remove":
+          return id === null ? null : `提议删章 · ${chapterName(id, lookupChapterName)}`;
+        default:
+          return null;
+      }
     }
-    case "propose_chapter_remove": {
-      const id = requiredString(args, "chapter_id");
-      return id === null ? null : `提议删章 · ${chapterName(id, lookupChapterName)}`;
+    case "propose_chapter_structure":
+      return structureSummary(args, "章", (x) => chapterName(x, lookupChapterName));
+    /*
+      节拍那一族（T7 R3）。加 / 挪 / 改范围 / 删合成 `propose_beat`，拆 / 合另成
+      `propose_beat_structure`，同章那一族。
+    */
+    case "propose_beat": {
+      const id = requiredString(args, "id");
+      const afterOf = () =>
+        placementClause(args, "after_id", (x) => beatName(x, lookupBeatTitle), "排在最前", (t) => `排在「${t}」之后`);
+      const rationaleOf = () =>
+        typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
+      switch (requiredString(args, "action")) {
+        case "add": {
+          const chapterId = requiredString(args, "chapter_id");
+          if (chapterId === null) return null;
+          const after = afterOf();
+          if (after === null) return null;
+          const range = typeof args.range_text === "string" ? quoteBeatRange(args.range_text) : BEAT_RANGE_UNSET;
+          return `提议新添节拍 · 在${chapterName(chapterId, lookupChapterName)} · ${after} · ${range}`;
+        }
+        case "move": {
+          if (id === null) return null;
+          const after = afterOf();
+          return after === null
+            ? null
+            : `提议挪节拍 · ${beatName(id, lookupBeatTitle)} · ${after}${rationaleOf()}`;
+        }
+        case "set_range": {
+          if (id === null) return null;
+          // 引法与提议卡上「范围」那一行是**同一个函数**（`beatRangeQuote.ts`）；这里说的是动作，所以前面是「改为」。
+          const range = typeof args.range_text === "string" ? `改为${quoteBeatRange(args.range_text)}` : "清掉范围";
+          return `提议改节拍范围 · ${beatName(id, lookupBeatTitle)} · ${range}${rationaleOf()}`;
+        }
+        case "remove":
+          return id === null ? null : `提议删节拍 · ${beatName(id, lookupBeatTitle)}`;
+        default:
+          return null;
+      }
     }
-    case "propose_beat_remove": {
-      const id = requiredString(args, "beat_id");
-      return id === null ? null : `提议删节拍 · ${beatName(id, lookupBeatTitle)}`;
-    }
-    case "propose_chapter_split": {
-      const id = requiredString(args, "chapter_id");
-      const at = requiredString(args, "at_text");
-      return id === null || at === null ? null : `提议拆章 · ${chapterName(id, lookupChapterName)} · 从「${at.slice(0, 8)}」起`;
-    }
-    case "propose_beat_split": {
-      const id = requiredString(args, "beat_id");
-      const at = requiredString(args, "at_text");
-      return id === null || at === null ? null : `提议拆节拍 · ${beatName(id, lookupBeatTitle)} · 从「${at.slice(0, 8)}」起`;
-    }
-    case "propose_chapter_merge": {
-      if (!Array.isArray(args.chapter_ids) || !args.chapter_ids.every((id) => typeof id === "string")) return null;
-      const keep = requiredString(args, "keep_chapter_id");
-      return keep === null ? null : `提议合并章 · ${args.chapter_ids.map((id) => chapterName(id, lookupChapterName)).join("、")} · 保留${chapterName(keep, lookupChapterName)}`;
-    }
-    case "propose_beat_merge": {
-      if (!Array.isArray(args.beat_ids) || !args.beat_ids.every((id) => typeof id === "string")) return null;
-      const keep = requiredString(args, "keep_beat_id");
-      return keep === null ? null : `提议合并节拍 · ${args.beat_ids.map((id) => beatName(id, lookupBeatTitle)).join("、")} · 保留${beatName(keep, lookupBeatTitle)}`;
-    }
-    case "propose_chapter_add": {
-      const volume = args.volume_id === null ? "卷外" : chapterName(String(args.volume_id), lookupChapterName);
-      const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
-      return after === null ? null : `提议新添一章 · 到${volume} · ${after}`;
-    }
-    case "propose_beat_move": {
-      const id = requiredString(args, "beat_id");
-      if (id === null) return null;
-      const after = placementClause(args, "after_id", (x) => beatName(x, lookupBeatTitle), "排在最前", (t) => `排在「${t}」之后`);
-      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
-      return after === null ? null : `提议挪节拍 · ${beatName(id, lookupBeatTitle)} · ${after}${rationale}`;
-    }
-    case "propose_beat_range": {
-      const id = requiredString(args, "beat_id");
-      if (id === null) return null;
-      // 引法与提议卡上「范围」那一行是**同一个函数**（`beatRangeQuote.ts`）；这里说的是动作，所以前面是「改为」。
-      const range = typeof args.range_text === "string" ? `改为${quoteBeatRange(args.range_text)}` : "清掉范围";
-      const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
-      return `提议改节拍范围 · ${beatName(id, lookupBeatTitle)} · ${range}${rationale}`;
-    }
-    case "propose_beat_add": {
-      const id = requiredString(args, "chapter_id");
-      if (id === null) return null;
-      const after = placementClause(args, "after_id", (x) => beatName(x, lookupBeatTitle), "排在最前", (t) => `排在「${t}」之后`);
-      if (after === null) return null;
-      const range = typeof args.range_text === "string" ? quoteBeatRange(args.range_text) : BEAT_RANGE_UNSET;
-      return `提议新添节拍 · 在${chapterName(id, lookupChapterName)} · ${after} · ${range}`;
-    }
-    case "propose_chapter_move": {
-      const id = requiredString(args, "chapter_id");
-      if (id === null) return null;
-      const volume = args.volume_id === null ? "卷外" : chapterName(String(args.volume_id), lookupChapterName);
-      const after = placementClause(args, "after_id", (x) => chapterName(x, lookupChapterName), "排在最前", (t) => `排在「${t}」之后`);
-      return after === null ? null : `提议挪章 · ${chapterName(id, lookupChapterName)} · 到${volume} · ${after}`;
-    }
+    case "propose_beat_structure":
+      return structureSummary(args, "节拍", (x) => beatName(x, lookupBeatTitle));
     case "propose_writing_rule":
       return typeof args.text === "string" && args.text ? `提议把「${args.text.slice(0, 12)}」加进写作守则` : "提议加写作守则";
     /*
@@ -454,10 +466,17 @@ function basisPart(
   switch (name) {
     case "read_chapter":
       return plain(chapterBasis(args, lookupChapterName));
-    case "read_setting_card":
-      return cardBasis(args, lookupCardLabel, "设定卡", SETTING_CARD_KINDS);
-    case "read_card_versions":
-      return cardBasis(args, lookupCardLabel, "设定卡 · 历次改动", SETTING_CARD_KINDS);
+    /*
+      读卡那一支（T7 R3 四合一）。「参考了」那一排列的是**这一轮读到手的东西**，而四种读法
+      读的都是**同一张卡**——所以这里只报那张卡，类别照旧「设定卡」。
+
+      ~~合并之前 `read_card_versions` 单报一句「设定卡 · 历次改动」。~~ 那一格现在由
+      `include` 说，而「参考了」上的标签是给作者点回去用的（点它落到那张卡），带不带历次
+      改动都落在同一处——把 `include` 印进这一排只会让同一张卡在那排里出现两个名字。
+      读了哪几样由「过程」里那条摘要说（`readCardSummary`）。
+    */
+    case "read_card":
+      return cardBasis(args, lookupCardLabel, "设定卡", SETTING_CARD_KINDS, "id");
     case "read_plan_node":
       return cardBasis(args, lookupCardLabel, "计划节点", PLAN_NODE_KINDS);
     case "read_material":
@@ -469,13 +488,9 @@ function basisPart(
       补这两支是 2026-09-19 加守卫时发现的：它们从落地起就没进过这个 switch，而屏幕上只是
       少了一个标签，没有任何一条判据会红。合同那三道探针只跑 `toolSummary`，够不到这一层。
     */
-    case "read_appearances":
-      return cardBasis(args, lookupCardLabel, "设定卡", SETTING_CARD_KINDS, "card_id_or_title");
-    case "read_aliases_terms":
-      return cardBasis(args, lookupCardLabel, "设定卡", SETTING_CARD_KINDS, "card_id_or_title");
     case "read_timeline":
       return plain(timelineBasis(args, lookupTimePointTitle));
-    case "search_text":
+    case "search_manuscript":
       return plain(searchBasis(args));
     case "read_context_list":
       // 清单那一份**整份就是一样东西**，不按焦点拆：作者要核的是「这一轮送出去的
@@ -598,8 +613,9 @@ function timelineBasis(args: Dict, lookupTimePointTitle: LookupTimePointTitle): 
  * `chapter_ids` 缺省和空数组折进同一支，抄的是 `searchTextSummary`：两种写法后端
  * 读回来是同一个范围，界面上说成两句话，作者会以为发生了两件事。
  */
+/** 「参考了」里那条搜索。**T7 R3 起那一格叫 `query`**（合并之前叫 `keyword`）。 */
 function searchBasis(args: Dict): string | null {
-  const keyword = requiredString(args, "keyword");
+  const keyword = requiredString(args, "query");
   if (keyword === null) return null;
 
   const chapterIds = args["chapter_ids"];
@@ -756,15 +772,58 @@ function collectBasis<
   return entries;
 }
 
-function searchTextSummary(args: Dict): string | null {
-  const keyword = requiredString(args, "keyword");
-  if (keyword === null) return null;
+/**
+ * 搜索那一句（T7 R3 合并之后）。
+ *
+ * **按 `mode` 分两句**：`keyword` 那一支说「搜索「…」」，`semantic` 那一支说「按意思找了
+ * 「…」」——合并之前这两句就是两个工具各自的原话，逐字搬过来。
+ *
+ * `chapter_ids` 只在关键词那一支进句子，理由同合并之前：语义搜索那一支的范围由工具内部
+ * 处理，摘要只报查询词（那条豁免也原样搬进新名字底下）。
+ */
+/**
+ * 拆 / 合那两支的句子（`propose_chapter_structure` / `propose_beat_structure`）。
+ *
+ * 章和节拍**共用这一份**：合并之后两族的签名一模一样（`action` / `ids` / `split_at_text` /
+ * `new_title` / `keep_id`），句式也只差一个词（「章」还是「节拍」）。各写一份的话，哪天
+ * 拆章那一句改了、拆节拍那一句没跟上，屏幕上同一件事有两种说法。
+ *
+ * 措辞逐字照搬合并之前那四个工具的原句。
+ */
+function structureSummary(
+  args: Dict,
+  word: string,
+  nameOf: (id: string) => string,
+): string | null {
+  const ids = args["ids"];
+  if (!Array.isArray(ids) || !ids.every((id) => typeof id === "string")) return null;
+  switch (requiredString(args, "action")) {
+    case "split": {
+      // 拆：只认一个目标，从哪儿起拆由 `split_at_text` 说。
+      const at = requiredString(args, "split_at_text");
+      if (ids.length === 0 || at === null) return null;
+      return `提议拆${word} · ${nameOf(ids[0])} · 从「${at.slice(0, 8)}」起`;
+    }
+    case "merge": {
+      const keep = requiredString(args, "keep_id");
+      if (keep === null) return null;
+      return `提议合并${word} · ${ids.map(nameOf).join("、")} · 保留${nameOf(keep)}`;
+    }
+    default:
+      return null;
+  }
+}
+
+function searchManuscriptSummary(args: Dict): string | null {
+  const query = requiredString(args, "query");
+  if (query === null) return null;
+  if (requiredString(args, "mode") === "semantic") return `按意思找了「${query}」`;
 
   const chapterIds = args["chapter_ids"];
-  if (chapterIds === null || chapterIds === undefined) return `搜索「${keyword}」`;
+  if (chapterIds === null || chapterIds === undefined) return `搜索「${query}」`;
   if (!Array.isArray(chapterIds)) return null;
-  if (chapterIds.length === 0) return `搜索「${keyword}」`;
-  return `在 ${chapterIds.length} 章里搜索「${keyword}」`;
+  if (chapterIds.length === 0) return `搜索「${query}」`;
+  return `在 ${chapterIds.length} 章里搜索「${query}」`;
 }
 
 /**
@@ -955,34 +1014,40 @@ function beatTitle(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
 }
 
 /**
- * 按若干时间点取一张卡的多版本。
+ * 读卡那一句（T7 R3 四合一之后）。
  *
- * `at_ids` 缺省不是残缺的 args，是另一件事：不给就是「这张卡自己真的变过的那几
- * 刻」，不是「全部时刻」。空数组折进同一支，抄的是 `searchTextSummary` 的
- * `chapter_ids`——两种写法后端读回来是同一批版本，界面上说成两句话，作者会以为
- * 发生了两件事。
+ * 前半截照旧是「读取设定卡 · {卡名}」；后半截**按 `include` 逐样追加**——那是四合一之后
+ * 唯一能分辨「这一次读到了什么」的那一格。四种读法在合并之前各是一个工具、各说各的话，
+ * 现在写成一串 `· 历次改动 · 出场 · 别名和称谓`，词照搬原来那几句里的说法。
  *
- * 印的是**个数**，不是把时刻标题逐个列出来：一轮里 `at_ids` 常常有五六个，逐个印
- * 会把一行撑成一段（同 `PARAM_NOT_IN_SENTENCE` 那条界线）。个数本身就是定位——
- * 它说的是「这一次翻了几刻」。
+ * `current` 不追加：它是缺省那一样（「读取设定卡 · 沈砚」本身说的就是它），印出来是废话。
+ * 一样都认不出来（`include` 缺了、不是数组、里面全是不认得的词）就只剩前半截——那时这一
+ * 笔读的仍然是这张卡，只是说不清读了哪几样，比编一个出来强。
  *
- * 前缀写「设定卡版本」而不是「卡版本」：分版本的只有概念卡和关系卡，界面上这两样
- * 一直合称「设定卡」（同 `proposeDescriptionChangeSummary` 的前缀）。
- *
- * 前半句**不在这里拼**，从 `cardTitleSummary` 取：那一支是卡族四个工具共用的头，
- * 顺带把 `title_or_id` 走了 `cardLabel`。抄一份出来就等于给这一支单开一条能悄悄
- * 和另外三支走散的路。
+ * `version_at_ids` 只在带 `versions` 时才有意思，跟在「历次改动」后面说几个时间点，同
+ * 合并之前 `read_card_versions` 那一句。
  */
-function readCardVersionsSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
-  // 族和 `read_setting_card` 是同一张：后端这两支查的是同一张 `_cards`。
-  const head = cardTitleSummary(args, lookupCardLabel, "读取设定卡版本 · ", SETTING_CARD_KINDS);
-  if (head === null) return null;
+function readCardSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  const head = `读取设定卡 · ${cardLabel(id, lookupCardLabel, SETTING_CARD_KINDS)}`;
 
-  const atIds = args["at_ids"];
-  if (atIds === null || atIds === undefined) return `${head} · 变过的每一刻`;
-  if (!Array.isArray(atIds)) return null;
-  if (atIds.length === 0) return `${head} · 变过的每一刻`;
-  return `${head} · ${atIds.length} 个时间点`;
+  const listed = Array.isArray(args["include"]) ? args["include"] : [];
+  const parts: string[] = [];
+  if (listed.includes("versions")) {
+    /*
+      `version_at_ids` **在场但不是数组 → 整句回 `null`**（同合并之前 `read_card_versions`
+      那一支）：「没指定」和「指定了但 args 没存住」在屏幕上必须是两句不同的话——退回
+      「变过的每一刻」等于告诉作者 agent 翻了整张卡的历史，而它其实是去翻某几刻、参数坏了。
+    */
+    const atIds = args["version_at_ids"];
+    if (atIds !== null && atIds !== undefined && !Array.isArray(atIds)) return null;
+    const when = Array.isArray(atIds) && atIds.length > 0 ? `${atIds.length} 个时间点` : "变过的每一刻";
+    parts.push(`历次改动 · ${when}`);
+  }
+  if (listed.includes("appearances")) parts.push("出场");
+  if (listed.includes("aliases_terms")) parts.push("别名和称谓");
+  return parts.length === 0 ? head : `${head} · ${parts.join(" · ")}`;
 }
 
 /**

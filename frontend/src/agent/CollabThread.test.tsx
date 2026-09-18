@@ -62,7 +62,7 @@ function sse(events: Record<string, unknown>[]): Response {
 function oneRoundStream(threadId: string): Response {
   return sse([
     { type: "RUN_STARTED", threadId, runId: "r1" },
-    { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "read_setting_card" },
+    { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "read_card" },
     { type: "TOOL_CALL_ARGS", toolCallId: "tc1", delta: '{"title_or_id":"沈砚"}' },
     { type: "TOOL_CALL_END", toolCallId: "tc1" },
     {
@@ -535,13 +535,13 @@ describe("一轮对话", () => {
     expect(within(context).getByText("带上了这一轮的材料")).toBeInTheDocument();
     expect(within(context).getByText(/【正在参考】.*设定卡 · 沈砚/)).toBeInTheDocument();
     // 英文原名不上屏，只在那一步的提示里（作者 2026-09-09 实测第 11 条）。
-    expect(screen.queryByText("read_setting_card")).not.toBeInTheDocument();
+    expect(screen.queryByText("read_card")).not.toBeInTheDocument();
     expect(screen.queryByText(/"title_or_id"/)).not.toBeInTheDocument();
     // 读到的内容写在读设定卡那一步底下：回答在「回复」那一页，这一页上只有这一处。
     expect(screen.getAllByText(/少年剑客/)).toHaveLength(1);
     const read = screen.getByText(/少年剑客/).closest("li");
     expect(read?.querySelector("[data-step-description]")?.textContent).toBe("少年剑客");
-    expect(read?.querySelector('[title="read_setting_card"]')).not.toBeNull();
+    expect(read?.querySelector('[title="read_card"]')).not.toBeNull();
   });
 });
 
@@ -1203,7 +1203,7 @@ describe("「参考了」跟着回答一起出现", () => {
   it("读了、但一样都没查着 —— 整排照样不出现，那次尝试留在「过程」里", async () => {
     // 出现条件是「有没有读到手的东西」，不是「有没有调过工具」。
     await runRound([
-      ...readEvents("1", "read_setting_card", { title_or_id: "k9" }, false),
+      ...readEvents("1", "read_card", { id: "k9" }, false),
       ...answerEvents(),
     ]);
     expect(sourcesText()).toBeNull();
@@ -1214,7 +1214,7 @@ describe("「参考了」跟着回答一起出现", () => {
 
   it("**查不到的那一次不进「参考了」，可它照旧留在「过程」里**", async () => {
     await runRound([
-      ...readEvents("1", "read_setting_card", { title_or_id: "k9" }, false),
+      ...readEvents("1", "read_card", { id: "k9" }, false),
       ...readEvents("2", "read_chapter", { chapter_id: "c3" }),
       ...answerEvents(),
     ]);
