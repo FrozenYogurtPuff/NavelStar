@@ -510,6 +510,7 @@ class AgentThreadSummary(ResponseModel):
 class ChangeStatusBody(StrictRequest):
     status: ChangeStatus
     application: dict[str, Any] | None = None
+    outcomeNote: str | None = None
 
 
 class ChangePayloadBody(StrictRequest):
@@ -1091,9 +1092,12 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def patch_change_item_status(
         item_id: str, body: ChangeStatusBody, package: str | None = None
     ) -> dict[str, Any] | JSONResponse:
-        from .change_set import update_status
+        from .change_set import _UNSET, update_status
         try:
-            return update_status(str(selected_package(package)), item_id, body.status, body.application)
+            outcome_note = body.outcomeNote if "outcomeNote" in body.model_fields_set else _UNSET
+            return update_status(
+                str(selected_package(package)), item_id, body.status, body.application, outcome_note,
+            )
         except KeyError as exc:
             raise HTTPException(status_code=404, detail="change item not found") from exc
         except ChangeApplicationError as exc:

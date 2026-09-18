@@ -33,6 +33,7 @@ from backend.change_set import (
     update_payload,
     update_status,
 )
+from backend.response_models import ChangeItemView
 from backend.storage import load_work
 
 
@@ -52,6 +53,17 @@ def test_route_status_model_uses_the_same_runtime_status_values() -> None:
     schema = ChangeStatusBody.model_json_schema()
     route_values = frozenset(schema["properties"]["status"]["enum"])
     assert route_values == STATUSES
+
+
+def test_outcome_note_is_optional_in_the_status_request_and_view() -> None:
+    request_schema = ChangeStatusBody.model_json_schema()
+    assert "outcomeNote" in request_schema["properties"]
+    assert "outcomeNote" not in request_schema["required"]
+    request_note = request_schema["properties"]["outcomeNote"]
+    assert {variant.get("type") for variant in request_note["anyOf"]} == {"string", "null"}
+    view_schema = ChangeItemView.model_json_schema()
+    assert view_schema["properties"]["outcomeNote"]["anyOf"]
+    assert "outcomeNote" not in view_schema["required"]
 
 
 def test_change_applications_contract_matches_backend() -> None:
@@ -75,6 +87,55 @@ def test_change_status_source_has_no_second_status_literal_in_app() -> None:
     source = Path(change_set_module.__file__).read_text()
     assert "ChangeStatus = Literal[" in source
     assert 'STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))' in source
+
+
+def test_status_outcome_note_is_stored_and_returned_by_all_read_routes(seeded: Path) -> None:
+    item = append_item(
+        seeded, thread_id="note-thread", round_id="r", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        rationale="why", base={"text": "x"},
+    )
+    client = TestClient(create_app(seeded))
+    response = client.patch(
+        f"/change-items/{item['id']}/status", json={"status": "rejected", "outcomeNote": "太直白了"},
+    )
+    assert response.status_code == 200
+    assert response.json()["outcomeNote"] == "太直白了"
+    assert client.get(f"/change-items/{item['id']}").json()["outcomeNote"] == "太直白了"
+    assert client.get("/change-items?status=rejected").json()[0]["outcomeNote"] == "太直白了"
+    assert client.get(f"/change-sets/{item['setId']}/items").json()[0]["outcomeNote"] == "太直白了"
+
+
+def test_status_outcome_note_is_nullable_and_overwrites_without_silent_clear(seeded: Path) -> None:
+    item = append_item(
+        seeded, thread_id="note-thread", round_id="r", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        rationale="why", base={"text": "x"},
+    )
+    client = TestClient(create_app(seeded))
+    path = f"/change-items/{item['id']}/status"
+    assert client.patch(path, json={"status": "rejected", "outcomeNote": "第一次"}).json()["outcomeNote"] == "第一次"
+    assert client.patch(path, json={"status": "rejected", "outcomeNote": "第二次"}).json()["outcomeNote"] == "第二次"
+    assert client.patch(path, json={"status": "pending"}).json()["outcomeNote"] == "第二次"
+    assert client.patch(path, json={"status": "pending", "outcomeNote": None}).json()["outcomeNote"] is None
+
+
+def test_old_change_item_table_adds_nullable_outcome_note(seeded: Path) -> None:
+    item = append_item(
+        seeded, thread_id="old", round_id="r", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "x"}, payload={"text": "y"},
+        rationale="why", base={"text": "x"},
+    )
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("ALTER TABLE change_item DROP COLUMN outcome_note")
+        conn.commit()
+
+    reopened = get_item(seeded, item["id"])
+
+    assert reopened is not None
+    assert reopened["outcomeNote"] is None
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        assert "outcome_note" in {row[1] for row in conn.execute("PRAGMA table_info(change_item)")}
 
 
 def test_old_change_tables_migrate_without_losing_rows(
@@ -124,6 +185,9 @@ def test_old_change_tables_migrate_without_losing_rows(
     assert migrated_sets == before_set
     migrated = get_item(seeded, first["id"])
     assert migrated == first
+    with sqlite3.connect(seeded / "collab.sqlite3") as check:
+        assert "outcome_note" in {row[1] for row in check.execute("PRAGMA table_info(change_item)")}
+        assert check.execute("SELECT outcome_note FROM change_item WHERE id=?", (first["id"],)).fetchone()[0] is None
     with sqlite3.connect(seeded / "collab.sqlite3") as check:
         check.execute("UPDATE change_item SET status='reverted' WHERE id=?", (first["id"],))
         check.commit()

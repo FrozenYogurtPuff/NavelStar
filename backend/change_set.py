@@ -96,6 +96,7 @@ def _create_tables(conn: sqlite3.Connection) -> None:
           application_json TEXT,
           adopted_at TEXT,
           reverted_at TEXT,
+          outcome_note TEXT,
           UNIQUE(set_id, position)
         );
         CREATE INDEX IF NOT EXISTS ix_change_set_thread ON change_set(thread_id, created_at);
@@ -135,14 +136,15 @@ def _migrate_status_checks(conn: sqlite3.Connection) -> None:
     application = "application_json" if "application_json" in old_columns else "NULL"
     adopted_at = "adopted_at" if "adopted_at" in old_columns else "NULL"
     reverted_at = "reverted_at" if "reverted_at" in old_columns else "NULL"
+    outcome_note = "outcome_note" if "outcome_note" in old_columns else "NULL"
     conn.execute(
         f"""INSERT INTO change_item(
              id, set_id, position, kind, target_json, payload_json, rationale,
              base_json, variant_group, variant_index, edited_by_author, status,
-             application_json, adopted_at, reverted_at
+             application_json, adopted_at, reverted_at, outcome_note
            ) SELECT id, set_id, position, kind, target_json, payload_json, rationale,
                     base_json, variant_group, variant_index, edited_by_author, status,
-                    {application}, {adopted_at}, {reverted_at}
+                    {application}, {adopted_at}, {reverted_at}, {outcome_note}
            FROM change_item_before_status_migration"""
     )
     conn.execute("DROP TABLE change_item_before_status_migration")
@@ -154,7 +156,7 @@ def _ensure_schema(conn: sqlite3.Connection) -> None:
     _create_tables(conn)
     _migrate_status_checks(conn)
     columns = {row[1] for row in conn.execute("PRAGMA table_info(change_item)")}
-    for column, definition in (("application_json", "TEXT"), ("adopted_at", "TEXT"), ("reverted_at", "TEXT")):
+    for column, definition in (("application_json", "TEXT"), ("adopted_at", "TEXT"), ("reverted_at", "TEXT"), ("outcome_note", "TEXT")):
         if column not in columns:
             conn.execute(f"ALTER TABLE change_item ADD COLUMN {column} {definition}")
 
@@ -194,6 +196,7 @@ def _row(row: sqlite3.Row) -> dict[str, Any]:
     result["application"] = json.loads(raw_application) if raw_application else None
     result["adopted_at"] = result.pop("adopted_at")
     result["reverted_at"] = result.pop("reverted_at")
+    result["outcome_note"] = result.pop("outcome_note")
     return _camel_keys(result)
 
 
@@ -646,7 +649,13 @@ def _validate_application(application: Any) -> dict[str, Any]:
 APPLICATION_TO_PROPOSAL_KIND = {"chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
 
 
-def update_status(package: str | Path, item_id: str, status: str, application: Any = None) -> dict[str, Any]:
+_UNSET = object()
+
+
+def update_status(
+    package: str | Path, item_id: str, status: str, application: Any = None,
+    outcome_note: str | None | object = _UNSET,
+) -> dict[str, Any]:
     if status not in STATUSES or status == "reverted":
         raise ValueError("invalid change item status")
     if application is not None:
@@ -716,15 +725,16 @@ def update_status(package: str | Path, item_id: str, status: str, application: A
                 or application["after"] != payload.get("after")
             ):
                 raise ChangeApplicationError("bad_application")
+        note_sql = row["outcome_note"] if outcome_note is _UNSET else outcome_note
         if status == "adopted":
             if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
                 from .tombstone import get
                 tombstone = get(str(package), application["tombstoneId"])
                 if tombstone is None or tombstone["kind"] != application["kind"] or tombstone["targetId"] != application["targetId"]:
                     raise ChangeApplicationError("bad_application")
-            conn.execute("UPDATE change_item SET status=?, application_json=?, adopted_at=? WHERE id=?", (status, _json(application) if application is not None else None, _now(), item_id))
+            conn.execute("UPDATE change_item SET status=?, application_json=?, adopted_at=?, outcome_note=? WHERE id=?", (status, _json(application) if application is not None else None, _now(), note_sql, item_id))
         else:
-            conn.execute("UPDATE change_item SET status=? WHERE id=?", (status, item_id))
+            conn.execute("UPDATE change_item SET status=?, outcome_note=? WHERE id=?", (status, note_sql, item_id))
         if status == "adopted":
             conn.execute("UPDATE change_item SET status='superseded' WHERE variant_group=? AND id<>? AND status NOT IN ('adopted','rejected','reverted')", (row["variant_group"], item_id))
         conn.commit()

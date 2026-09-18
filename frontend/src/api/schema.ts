@@ -1805,6 +1805,8 @@ export interface components {
             adoptedAt?: string | null;
             /** Revertedat */
             revertedAt?: string | null;
+            /** Outcomenote */
+            outcomeNote?: string | null;
         };
         /** ChangePayloadBody */
         ChangePayloadBody: {
@@ -1840,6 +1842,8 @@ export interface components {
             application?: {
                 [key: string]: unknown;
             } | null;
+            /** Outcomenote */
+            outcomeNote?: string | null;
         };
         /** Chapter */
         Chapter: {

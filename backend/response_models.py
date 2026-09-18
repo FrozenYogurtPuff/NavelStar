@@ -323,6 +323,7 @@ class ChangeItemView(ResponseModel):
     application: dict[str, object] | None = None
     adopted_at: str | None = None
     reverted_at: str | None = None
+    outcome_note: str | None = None
 
 
 class MaskedApiKey(ResponseModel):
