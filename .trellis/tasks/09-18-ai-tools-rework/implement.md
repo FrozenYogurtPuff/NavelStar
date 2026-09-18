@@ -222,3 +222,25 @@ jsdom 没有布局，**改 class 的刀永远砍空**。问「并成一行了没
 
 **上一轮为什么没量出来**（fe 自己交代的，值得记）：那次量的是 `[data-workbench]` 的底边，
 而它一直贴着窗口底；坏掉的是它**里面**那几列。量错了对象，数字全对、结论是错的。
+
+### T7 R2 `0564305` + 判据返修 `31352b8` — 后端侧**收下**（等 fe 跟进才全绿）
+
+R2：计划节点 4→1、卡面 2→1、正文收成 `action`（**落库 `target` 一个字没动**，前端零改动）。
+旧单动作函数这次一个没留——第一批那条教训生效了。合同 37 → 34。
+
+CONTROL 按 sha 量的：
+
+| 刀 | `0564305` | `31352b8`（返修后） |
+|---|---|---|
+| 计划节点 `move` 接到 `remove` | 红 3 条 | — |
+| 计划节点 `edit_body` 缺 id 也照收 | **0** | 红 1 条 `test_t7_plan_node_edit_body_uses_merged_route` |
+| 计划节点未知 `action` 当 `add` | **0** | 红 1 条（参数化的 `reject_unknown_actions`） |
+| 第一批·时刻 `move` 缺 id | — | 红 1 条 `test_t7_r1_missing_id_messages_are_distinguishable` |
+| 第一批·时刻 / 关系未知 `action` | — | 各红 1 条 |
+
+`ruff` 0、`mypy` 0、`pytest` **1355 passed**。
+
+**这一轮学到的**：「缺 id」这类判据要**连给模型的那句话一起断**——
+只问「报错了没有、有没有误入清单」时，「缺 id」和「id 指向不存在的东西」结论相同，分不开
+（同 memory `fixture-must-separate-the-two-branches`）。be 补的 `..._messages_are_distinguishable`
+是参数化的，以后每合并一族就往里加一行。
