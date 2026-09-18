@@ -10,6 +10,7 @@ from uuid import uuid4
 import pytest
 from fastapi.testclient import TestClient
 
+import backend.agent_tools as agent_tools_module
 import backend.change_set as change_set_module
 from backend.agent_tools import (
     propose_description_change,
@@ -152,6 +153,121 @@ def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> No
     assert "已修改" not in text_result["message"]
     assert "已记入清单第 2 条" in description_result["message"]
     assert len(list_items(seeded, "round-1")) == 2
+
+
+def test_text_proposal_draft_issue_contract_names_both_public_paths() -> None:
+    contract = json.loads(
+        (Path(__file__).parents[2] / "contracts" / "text-proposal-draft-issues.json").read_text()
+    )
+
+    assert contract["toolResultField"] == "draftIssues"
+    assert contract["storedFieldPath"] == ["item", "payload", "draftIssues"]
+    assert contract["issue"]["required"] == ["kind", "target", "message", "evidence"]
+
+
+def test_text_proposal_returns_and_stores_the_same_temporal_draft_issues(seeded: Path) -> None:
+    checked = agent_tools_module.check_draft(load_work(seeded), "c1", "程录事推门进来。")
+
+    result = propose_text_change(
+        str(seeded), "thread-draft", "round-temporal", "c1", "", "程录事推门进来。", "续写",
+    )
+
+    assert checked["at"] == "t1"
+    assert checked["issues"] == [{
+        "kind": "not_yet_present",
+        "target": {"id": "k5", "name": "程录事"},
+        "message": "此刻尚未登场",
+        "evidence": {"text": "程录事", "start": 0, "end": 3},
+    }]
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert result["draftIssues"] == checked["issues"]
+    assert result["item"]["payload"]["draftIssues"] == checked["issues"]
+    assert stored["payload"]["draftIssues"] == checked["issues"]
+
+
+def test_text_proposal_checks_at_chapter_time_instead_of_origin(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    work = {
+        "timeNodes": [{"id": "t1", "kind": "point", "position": 0}],
+        "chapters": [{"id": "c1", "timePointId": "t1", "text": "正文"}],
+        "concepts": [{"id": "arrived", "title": "来客", "aliases": [], "existsFrom": "t1"}],
+    }
+    monkeypatch.setattr(agent_tools_module, "load_work", lambda _package: work)
+
+    result = propose_text_change(
+        str(seeded), "thread-draft", "round-chapter-time", "c1", "", "来客进门。", "续写",
+    )
+
+    assert agent_tools_module.check_draft(work, "c1", "来客进门。")["at"] == "t1"
+    assert agent_tools_module.check_draft(work, "c1", "来客进门。", at="origin")["issues"]
+    assert result["draftIssues"] == []
+
+
+def test_text_proposal_keeps_empty_draft_issue_lists_in_result_and_storage(seeded: Path) -> None:
+    result = propose_text_change(
+        str(seeded), "thread-draft", "round-clean", "c1", "", "雨停了。", "续写",
+    )
+
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    assert result["draftIssues"] == []
+    assert result["item"]["payload"]["draftIssues"] == []
+    assert stored["payload"]["draftIssues"] == []
+
+
+def test_text_proposal_returns_and_stores_the_same_address_issue(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    work = {
+        "timeNodes": [{"id": "t1", "kind": "point", "position": 0}],
+        "chapters": [{"id": "c1", "timePointId": "t1", "text": "正文"}],
+        "concepts": [
+            {"id": "shen", "title": "沈砚", "aliases": [], "addressForms": [
+                {"speakerCardId": "shen", "addresseeCardId": "lin", "form": "林师姐"},
+            ]},
+            {"id": "lin", "title": "林照", "aliases": []},
+        ],
+    }
+    draft = '沈砚说：“林照，你来了。”'
+    checked = agent_tools_module.check_draft(work, "c1", draft)
+    monkeypatch.setattr(agent_tools_module, "load_work", lambda _package: work)
+
+    result = propose_text_change(
+        str(seeded), "thread-draft", "round-address", "c1", "", draft, "续写",
+    )
+
+    stored = get_item(seeded, result["item"]["id"])
+    assert stored is not None
+    address_issue = next(issue for issue in checked["issues"] if issue["kind"] == "address_mismatch")
+    assert result["draftIssues"] == checked["issues"]
+    assert address_issue["message"] == "称谓应为「林师姐」"
+    assert stored["payload"]["draftIssues"] == checked["issues"]
+
+
+def test_text_proposal_calls_shared_check_draft_once_per_variant(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    original = agent_tools_module.check_draft
+    calls: list[tuple[str, str]] = []
+
+    def wrapped(work: Any, chapter_id: str, draft_text: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        calls.append((chapter_id, draft_text))
+        return original(work, chapter_id, draft_text, *args, **kwargs)
+
+    monkeypatch.setattr(agent_tools_module, "check_draft", wrapped)
+    clean = propose_text_change(
+        str(seeded), "thread-draft", "round-variants", "c1", "沈砚", "雨停了。", "版本一",
+    )
+    warned = propose_text_change(
+        str(seeded), "thread-draft", "round-variants", "c1", "沈砚", "程录事来了。", "版本二",
+    )
+
+    assert calls == [("c1", "雨停了。"), ("c1", "程录事来了。")]
+    assert clean["draftIssues"] == []
+    assert [issue["kind"] for issue in warned["draftIssues"]] == ["not_yet_present"]
+    assert clean["item"]["variantGroup"] == warned["item"]["variantGroup"]
 
 
 def test_card_description_at_is_stored_in_target_and_reports_range(seeded: Path) -> None:

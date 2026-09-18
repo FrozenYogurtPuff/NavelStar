@@ -1213,17 +1213,25 @@ def propose_writing_rule(package: str, thread_id: str, round_id: str, text: str,
 
 def propose_text_change(
     package: str, thread_id: str, round_id: str, chapter_id: str,
-    anchored_text: str, new_text: str, rationale: str,
+    anchored_text: str, new_text: str, rationale: str, now_time_id: str | None = None,
 ) -> dict[str, Any]:
-    """Append a manuscript proposal without changing work.sqlite3."""
+    """Append a manuscript proposal and its shared draft-check result."""
     target = {"chapter_id": chapter_id, "anchor": anchored_text}
     kind = "text.replace" if anchored_text else "text.insert"
+    checked = check_draft(load_work(package), chapter_id, new_text, now_time_id=now_time_id)
+    if checked.get("found") is False:
+        raise InvalidTarget(str(checked.get("reason", "草稿检查失败")))
+    issues = checked["issues"]
     item = append_item(
         package, thread_id=thread_id, round_id=round_id, kind=kind, target=target,
-        payload={"text": new_text}, rationale=rationale,
+        payload={"text": new_text, "draftIssues": issues}, rationale=rationale,
         base=proposal_base(package, kind, {"chapter_id": chapter_id}),
     )
-    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+    return {
+        "message": f"已记入清单第 {item['position'] + 1} 条",
+        "draftIssues": issues,
+        "item": item,
+    }
 
 
 def _append_structural(package: str, thread_id: str, round_id: str, kind: str, target: dict[str, Any], payload: dict[str, Any], rationale: str) -> dict[str, Any]:
