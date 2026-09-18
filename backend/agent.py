@@ -491,16 +491,20 @@ def read_card_tool(
     """按 id 和显式时刻组合读取卡片的当前状态、版本、出场和称谓。"""
     includes = ["current"] if include is None else include
     allowed = {"current", "versions", "appearances", "aliases_terms"}
+    result: dict[str, Any]
     if not set(includes) <= allowed:
         result = {"error": "invalid_target", "message": "read_card include 只能包含 current、versions、appearances、aliases_terms"}
     else:
         result = {}
         if "current" in includes:
-            result.update(read_setting_card(ctx.deps.work, id, at, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
+            current = read_setting_card(ctx.deps.work, id, at, package=ctx.deps.package, thread_id=ctx.deps.thread_id)
+            if "versions" not in includes:
+                current.pop("versions", None)
+            result.update(current)
         if "versions" in includes:
             result["versions"] = read_card_versions(ctx.deps.work, id, version_at_ids, ctx.deps.now_time_id).get("versions", [])
         if "appearances" in includes:
-            result["appearances"] = _read_appearances_result(ctx, id, at).get("hits", [])
+            result["appearances"] = _read_appearances_result(ctx, id, at)
         if "aliases_terms" in includes:
             result["aliases_terms"] = read_aliases_terms(ctx.deps.work, id, at, ctx.deps.now_time_id).get("terms", [])
     args = {"id": id, "at": at, "include": includes, "version_at_ids": version_at_ids}

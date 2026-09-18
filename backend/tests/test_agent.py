@@ -1841,12 +1841,60 @@ def test_t7_chapter_and_beat_merged_actions_keep_distinct_kinds(seeded: Path) ->
     assert ranged["item"]["kind"] == "beat.range"
 
 
+@pytest.mark.parametrize("included", ["current", "versions", "appearances", "aliases_terms"])
+def test_t7_read_card_returns_exactly_the_requested_section(seeded: Path, included: str) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-read", round_id="t7-r3-read")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    result = agent_module.read_card_tool(context, "k1", "t3", [included], None)
+    if included == "current":
+        assert result["found"] is True
+        assert "versions" not in result and "appearances" not in result and "aliases_terms" not in result
+    elif included == "versions":
+        assert isinstance(result["versions"], list)
+    elif included == "appearances":
+        assert {"found", "card_id", "hits"} <= set(result["appearances"])
+    else:
+        assert isinstance(result["aliases_terms"], list)
+
+
+def test_t7_read_card_rejects_unknown_include_with_message(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-read-invalid", round_id="t7-r3-read-invalid")
+    result = agent_module.read_card_tool(cast(Any, SimpleNamespace(deps=deps)), "k1", "t3", ["current", "outline"], None)
+    assert result == {
+        "error": "invalid_target",
+        "message": "read_card include 只能包含 current、versions、appearances、aliases_terms",
+    }
+
+
+def test_t7_read_card_default_include_is_current_only(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-read-default", round_id="t7-r3-read-default")
+    context = cast(Any, SimpleNamespace(deps=deps))
+    omitted = agent_module.read_card_tool(context, "k1", "t3", None, None)
+    explicit = agent_module.read_card_tool(context, "k1", "t3", ["current"], None)
+    assert omitted == explicit
+    assert omitted["found"] is True
+    assert "versions" not in omitted and "appearances" not in omitted and "aliases_terms" not in omitted
+    assert deps.tool_calls[-2]["arguments"]["include"] == ["current"]
+
+
+def test_t7_read_card_appearances_distinguishes_no_hits_from_missing_card() -> None:
+    deps = _appearance_deps()
+    deps.work["chapters"] = [{**chapter, "text": "正文里没有卡名"} for chapter in deps.work["chapters"]]
+    context = cast(Any, SimpleNamespace(deps=deps))
+    no_hits = agent_module.read_card_tool(context, "card", "t2", ["appearances"], None)["appearances"]
+    missing = agent_module.read_card_tool(context, "missing", "t2", ["appearances"], None)["appearances"]
+    assert no_hits == {"found": False, "card_id": "card", "title": "目标", "hits": []}
+    assert missing == {"found": False, "reason": "找不到这张设定卡"}
+
+
 def test_t7_read_card_combines_includes_and_search_mode_is_explicit(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-r3-read", round_id="t7-r3-read")
     context = cast(Any, SimpleNamespace(deps=deps))
     card = agent_module.read_card_tool(context, "k1", "t3", ["current", "versions", "appearances", "aliases_terms"], None)
     assert card["found"] is True
-    assert "appearances" in card and "aliases_terms" in card and "versions" in card
+    assert isinstance(card["versions"], list)
+    assert {"found", "hits"} <= set(card["appearances"])
+    assert isinstance(card["aliases_terms"], list)
     keyword = agent_module.search_manuscript_tool(context, "夜", "keyword", None, 8)
     assert keyword["mode"] == "keyword"
 
@@ -3370,7 +3418,8 @@ def _semantic_search_tool(ctx: Any, query: str, chapter_ids: list[str] | None = 
 def _read_appearances_tool(ctx: Any, card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
     resolved_at = at if at is not None else (ctx.deps.now_time_id or "origin")
     result = agent_module.read_card_tool(ctx, card_id_or_title, resolved_at, ["appearances"], None)
-    return {"found": result.get("found", bool(result.get("appearances"))), "card_id": result.get("id", card_id_or_title), "title": result.get("title", ""), "hits": result.get("appearances", [])}
+    appearances = result["appearances"]
+    return {"found": appearances.get("found", bool(appearances.get("hits"))), "card_id": appearances.get("card_id", card_id_or_title), "title": appearances.get("title", ""), "hits": appearances.get("hits", [])}
 
 
 def _read_aliases_terms_tool(ctx: Any, card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
