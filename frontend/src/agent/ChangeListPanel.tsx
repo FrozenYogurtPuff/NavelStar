@@ -41,6 +41,7 @@ import {
   withProposedText,
   type WorkText,
 } from "../changeList";
+import { draftIssueLine, draftIssuesOf } from "../draftIssues";
 import type { Structure } from "../manuscriptStructure";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import { TextChange, type TextPreview } from "./changeText";
@@ -1159,6 +1160,8 @@ function Item({
             )}
           </div>
 
+          <DraftIssues item={item} />
+
           {actions.stranded.includes(item.id) && (
             <p className={WARN_NOTE}>{STRANDED}</p>
           )}
@@ -1323,6 +1326,58 @@ const NOTHING_MERGED: Merged = { rows: new Map(), folded: new Set() };
  * 只有**两条以上**才成一行。一条也叠得出一个 `spot`，但那就是它自己，摊成合并行
  * 只会多一层「展开」挡在作者和这一条之间。
  */
+/**
+ * 这一条提议自带的草稿检查（P4）：此刻还没登场 / 已经退场的人物、称谓用错。
+ *
+ * ## 这一块为什么在卡上，而不是另一次调用
+ *
+ * 后端提这一条的时候顺手跑了一遍检查，结果就存在这一条自己的 `payload.draftIssues` 里
+ * （合同 `contracts/text-proposal-draft-issues.json`）。所以卡上只是**把已经在手里的
+ * 东西念出来**：不发请求、不自己判「谁此刻在不在场」。那些判定是按时间投影算的，这边
+ * 再算一遍就是第二份会漂的说法。
+ *
+ * ## 各查各的
+ *
+ * 读的是 `item.payload`——**这一条自己的**。同一组的两个候选（含「在此基础上继续修改」
+ * 改出来的新一版）各是一条独立记录、各查各的草稿，合同里明写了。共用一份的话，作者照着
+ * 第 1 版的提醒去看第 2 版的字，那几段根本对不上。
+ *
+ * ## 作者改过的那一条不摆
+ *
+ * **口径（CONTROL 定）**：`editedByAuthor` 立起来之后这一块整个不画。检查跑的是 AI 那份
+ * 草稿，作者已经把字重写过了——那句「此刻尚未登场」可能连人名都被他删了，而「第 3 段」
+ * 指的是一份不存在的文字里的第 3 段。少说一句，好过说一句已经不成立的话；他再要一次检查，
+ * 走的是让 AI 重出一版。
+ *
+ * 一条问题都没有时整块不画（合同：没问题是空数组）。**不摆「没有发现问题」那种空壳**：
+ * 卡上每多一行都在抢作者的眼睛，而「没说话」本来就是「没问题」。
+ */
+function DraftIssues({ item }: { item: ChangeItemView }) {
+  if (item.editedByAuthor) return null;
+  const payload = item.payload as Record<string, unknown>;
+  const issues = draftIssuesOf(payload);
+  if (issues.length === 0) return null;
+  // 段号按**这一条自己的**新文字数。`proposedText` 是 payload 里那一段原话的唯一读法
+  // （正文两类就是 `text`）；读不出来就退成空串，那时每一条都落在第 1 段。
+  const text = proposedText(item.kind, payload) ?? "";
+  return (
+    /*
+      `data-draft-issues`：**判据要认得出「这一块在不在」**。只数「第 N 段：」那几行的话，
+      一个空的 `<ul>`（没有一条问题却照样画出来）和「整块不画」在测试里长得一模一样——
+      而屏幕上前者是一截白白多出来的间距。试过：拆掉上面那句 `issues.length === 0`
+      全绿，补了这个锚点才红。
+    */
+    <ul data-draft-issues="" className="mt-2 space-y-0.5">
+      {issues.map((issue, at) => (
+        // 同一条问题可能在同一段里出现两次（同一个名字出现两回），id 不唯一，位置就是身份。
+        <li key={at} className="text-[12px] leading-5 text-[#9c6b16]">
+          {draftIssueLine(issue, text)}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /**
  * 两版互指那一行（L7，作者 2026-09-17 选定的那个样子）。
  *
