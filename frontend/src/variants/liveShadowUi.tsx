@@ -11,7 +11,7 @@
  */
 
 import { diffChars, markClass } from "../diff";
-import type { LiveFieldDiff, LiveGhost, LiveRowMark } from "../liveShadow";
+import type { LiveGhost, LiveRowMark } from "../liveShadow";
 
 /**
  * 罩在真实那一行上的样子。
@@ -73,9 +73,13 @@ export function LiveName({ mark, title }: { mark: LiveRowMark | undefined; title
       </span>
     );
   }
-  // 名字那一格由判定层挑（`chapter.rename` 只有它）；没有就退回真实那一行的名字。
-  const named = mark.fields[0];
-  if (named === undefined) return <span>{title}</span>;
+  /*
+    只画**名字那一格**（`title`）。按顺序取第一格不行：改范围那一类给的是 `range`，
+    取第一格会把范围的引文画到节拍名的位置上。没有这一格（改的是别的格）就照原样画名字，
+    那几格由 `LiveFields` 另起一行画。
+  */
+  const named = mark.fields.find((one) => one.key === "title");
+  if (named === undefined) return <>{title}</>;
   return <LiveCharDiff before={named.before} after={named.after} />;
 }
 
@@ -94,17 +98,21 @@ export function LiveCharDiff({ before, after }: { before: string; after: string 
 }
 
 /**
- * 那几格不是名字的字段（今天只有节拍的「范围」）：一行一格，标签在前。
+ * 那几格**不是名字**的字段（今天只有节拍的「范围」）：一行一格，标签在前。
  *
  * 和 `LiveName` 分开，因为名字那一格画在行上原来放名字的地方，剩下的只能另起一行。
+ * 名字那一格在这里跳过，不然同一格会画两遍。
  */
-export function LiveFields({ fields }: { fields: readonly LiveFieldDiff[] }) {
+export function LiveFields({ mark }: { mark: LiveRowMark | undefined }) {
+  if (mark === undefined || mark.of !== "changed") return null;
+  const rest = mark.fields.filter((one) => one.key !== "title");
+  if (rest.length === 0) return null;
   return (
     <>
-      {fields.map((field) => (
-        <span key={field.label} className="ml-1 text-[12px] text-[#9a8f84]">
+      {rest.map((field) => (
+        <span key={field.key} className="block text-[12px] leading-5 text-[#9a8f84]">
           {field.label}
-          <span className="mx-1">
+          <span className="ml-1">
             <LiveCharDiff before={field.before} after={field.after} />
           </span>
         </span>

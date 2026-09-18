@@ -4,10 +4,12 @@ import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import type { ChangeItemView } from "../api/writes";
-import { chapterStructureNow } from "../manuscriptStructure";
+import { beatStructureNow, chapterStructureNow } from "../manuscriptStructure";
 import {
   chapterStructureOf,
   manuscriptOf,
+  plannedBeatMerge,
+  plannedBeatSplit,
   plannedChapterMerge,
   plannedChapterSplit,
 } from "../structureSplit.testkit";
@@ -279,6 +281,171 @@ describe("章树上的影子", () => {
     // 绿影紧跟在 c7「旧档重启」那一行后面：`afterId` 说的就是它。
     const before = ghost.previousElementSibling?.textContent ?? "";
     expect(before).toContain("旧档重启");
+  });
+});
+
+/* ==========================================================================
+ * 节拍那六类（章树里那一截）
+ * ========================================================================== */
+
+describe("节拍行上的影子", () => {
+  /** 节拍行只在当前那一章底下画，所以先站到 c3 上。 */
+  function openAtC3() {
+    open();
+    act(() => session().setChapterId("c3"));
+  }
+
+  /** 一拍那一行。同 `chapterRow`：按 id 找，不按名字。 */
+  function beatRow(id: string): HTMLElement {
+    const row = structure().querySelector<HTMLElement>(`[data-live-mark][data-beat-row="${id}"]`);
+    if (row === null) throw new Error(`节拍 ${id} 那一行上没有记号`);
+    return row;
+  }
+
+  const beatsOf = (chapterId: string) =>
+    session().planWork.chapters.find((one) => one.id === chapterId)?.beats ?? [];
+
+  it("新添：落点后面一行绿影，真实的拍数没多", () => {
+    openAtC3();
+    const before = beatsOf("c3").length;
+    pick(
+      item({
+        id: "ba1",
+        kind: "beat.add",
+        target: { chapterId: "c3", afterId: "b5" },
+        payload: {
+          beatId: "b9",
+          chapterId: "c3",
+          afterId: "b5",
+          title: "火光",
+          rangeStart: 96,
+          rangeEnd: 220,
+          color: "#64748b",
+          tailFollowing: false,
+        },
+        base: {},
+      }),
+    );
+
+    expect(ghosts()).toEqual(["火光"]);
+    expect(beatsOf("c3")).toHaveLength(before);
+  });
+
+  it("删除：原行红影，那一拍还在", () => {
+    openAtC3();
+    pick(
+      item({
+        id: "br1",
+        kind: "beat.remove",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5" },
+        base: { chapterId: "c3", title: "未拆的信" },
+      }),
+    );
+
+    expect(beatRow("b5").dataset.liveMark).toBe("removed");
+    expect(beatsOf("c3").some((one) => one.id === "b5")).toBe(true);
+  });
+
+  it("挪动：原位置红影 + 新位置绿影，真实顺序一格没动", () => {
+    openAtC3();
+    const order = beatsOf("c3").map((one) => one.id);
+    pick(
+      item({
+        id: "bm1",
+        kind: "beat.move",
+        target: { beatId: "b4" },
+        payload: { beatId: "b4", chapterId: "c3", afterId: "b5" },
+        base: { chapterId: "c3", siblings: order },
+      }),
+    );
+
+    expect(beatRow("b4").dataset.liveMark).toBe("removed");
+    expect(ghosts()).toEqual(["雨停"]);
+    expect(beatsOf("c3").map((one) => one.id)).toEqual(order);
+  });
+
+  it("改范围：那一行上逐字 diff，真实范围没动", () => {
+    openAtC3();
+    const was = beatsOf("c3").find((one) => one.id === "b5")?.range;
+    pick(
+      item({
+        id: "brg1",
+        kind: "beat.range",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5", rangeStart: 96, rangeEnd: 220 },
+        base: { chapterId: "c3", rangeStart: 28, rangeEnd: 96 },
+      }),
+    );
+
+    expect(beatRow("b5").dataset.liveMark).toBe("changed");
+    expect(beatsOf("c3").find((one) => one.id === "b5")?.range).toEqual(was);
+  });
+
+  it("拆：被拆的那一拍标出来，切出来的新拍在它后面画绿影", () => {
+    openAtC3();
+    const before = beatStructureNow(manuscriptOf(work), "c3", ["b4"]);
+    if (before === null) throw new Error("夹具坏了：现算不出 c3 的节拍结构");
+    const after = plannedBeatSplit(before, "b4", 12, "b4b", "后半拍");
+    const count = beatsOf("c3").length;
+    pick(
+      item({
+        id: "bs1",
+        kind: "beat.split",
+        target: { beatId: "b4" },
+        payload: {
+          beatId: "b4",
+          newBeatId: "b4b",
+          offset: 12,
+          newTitle: "后半拍",
+          preview: { before, after },
+        },
+        base: before,
+      }),
+    );
+
+    expect(beatRow("b4").dataset.liveMark).toBe("focus");
+    expect(ghosts()).toEqual(["后半拍"]);
+    expect(beatsOf("c3")).toHaveLength(count);
+  });
+
+  it("合：被并掉的那一拍红影，留下的那一拍标出来", () => {
+    openAtC3();
+    const before = beatStructureNow(manuscriptOf(work), "c3", ["b4", "b5"]);
+    if (before === null) throw new Error("夹具坏了：现算不出 c3 的节拍结构");
+    const after = plannedBeatMerge(before, ["b4", "b5"], "b4");
+    pick(
+      item({
+        id: "bmg1",
+        kind: "beat.merge",
+        target: { beatIds: ["b4", "b5"] },
+        payload: { beatIds: ["b4", "b5"], keepBeatId: "b4", preview: { before, after } },
+        base: before,
+      }),
+    );
+
+    expect(beatRow("b4").dataset.liveMark).toBe("focus");
+    expect(beatRow("b5").dataset.liveMark).toBe("removed");
+    expect(ghosts()).toEqual([]);
+    expect(beatsOf("c3").some((one) => one.id === "b5")).toBe(true);
+  });
+
+  it("选中那一拍之后节拍模式让位，树没被淡掉——不然影子等于没画", () => {
+    openAtC3();
+    pick(
+      item({
+        id: "br2",
+        kind: "beat.remove",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5" },
+        base: { chapterId: "c3", title: "未拆的信" },
+      }),
+    );
+
+    // 落点把那一拍选中了（`LivePlace.beatId`）……
+    expect(session().beatId).toBe("b5");
+    // ……但树上那一片没有被 `pointer-events-none opacity-35` 盖住。
+    expect(structure().innerHTML).not.toContain("opacity-35");
   });
 });
 

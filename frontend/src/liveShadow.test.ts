@@ -275,7 +275,7 @@ describe("章节列表六类", () => {
     expect(shadow.ghosts).toEqual([]);
     expect(shadow.rows["c1"]).toEqual({
       of: "changed",
-      fields: [{ label: "名字", before: "入司", after: "夜巡" }],
+      fields: [{ key: "title", label: "名字", before: "入司", after: "夜巡" }],
     });
   });
 
@@ -430,6 +430,8 @@ describe("节拍六类", () => {
     expect(mark?.of).toBe("changed");
     if (mark?.of !== "changed") throw new Error("上一条断言该拦住这里");
     expect(mark.fields).toHaveLength(1);
+    // 改范围给的是 `range` 那一格，不是 `title`——画在行上的位置跟着它分。
+    expect(mark.fields[0].key).toBe("range");
     expect(mark.fields[0].before).not.toBe(mark.fields[0].after);
   });
 

@@ -103,7 +103,7 @@ import type { ChapterDeleteImpact } from "../api/writes";
 import { LiveCapsule } from "./LiveCapsule";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { ghostsAfter, liveShadowOf } from "../liveShadow";
-import { LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { LiveFields, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { CollabPaneSlot, useFocusComposer } from "./CollabDock";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
@@ -837,6 +837,11 @@ function StructureTree({
                */
               /** 这一行上要画什么（没有影子就是 undefined，什么都不加）。 */
               const mark = shadow.rows[item.id];
+              /*
+                这一章那一组节拍的影子。**一章一组**：节拍的「排在谁后面」只在它自己那
+                一章里说得通，不认组的话别的章的绿影会画到这一章底下来。
+              */
+              const beatShadow = liveShadowOf(liveTarget, { in: "beats", chapterId: item.id }, nameOf);
               const itemText = session.drafts[item.id] ?? item.text;
               const itemCount = manuscriptCharacterCount(
                 itemText,
@@ -996,8 +1001,14 @@ function StructureTree({
                   </div>
                   {chapter !== null && item.id === chapter.id && beatsFoldedFor !== item.id && (
                     <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
+                      {/* 排在这一章最前面的那几拍绿影（`afterId` 为 null）。 */}
+                      {ghostsAfter(beatShadow, null).map((ghost, at) => (
+                        <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="pl-2 pr-1" />
+                      ))}
                       {chapter.beats.map((beat, beatIndex) => {
                         const active = session.beatId === beat.id;
+                        /** 这一拍上要画什么（没有影子就是 undefined）。 */
+                        const beatMark = beatShadow.rows[beat.id];
                         const editing = editingBeatId === beat.id;
                         const color = beat.color;
                         const range = beat.range;
@@ -1010,8 +1021,8 @@ function StructureTree({
                                 range.end,
                               );
                         return (
+                          <div key={beat.id}>
                           <div
-                            key={beat.id}
                             /*
                              * 右内边距从 `px-2`（8px）拆成 `pl-2 pr-1`（左 8px 不动，
                              * 右 4px），和卷那一行同一个理由、同一个写法（见上面那一段
@@ -1030,16 +1041,25 @@ function StructureTree({
                              * `color-mix`），不是 `#5a5149`。留着就是一个没人知道还算不
                              * 算数的类。
                              */
+                            data-beat-row={beat.id}
+                            data-live-mark={beatMark?.of}
                             className={`relative flex w-full items-center gap-2 rounded-md py-1.5 pl-2 pr-1 text-left text-[13px] transition ${
-                              active
-                                ? "z-20 font-medium opacity-100 shadow-sm"
-                                : "text-[#958a7f] hover:bg-white/60"
+                              beatMark !== undefined
+                                ? liveMarkClass(beatMark)
+                                : active
+                                  ? "z-20 font-medium opacity-100 shadow-sm"
+                                  : "text-[#958a7f] hover:bg-white/60"
                             }`}
+                            /*
+                              有记号的时候**不写那一行 `background`**：行内样式盖得过任何
+                              类，写了的话红影绿影会被这一拍自己的颜色顶掉，屏幕上就只剩
+                              一圈边。文字颜色照旧跟着这一拍走，那是它的身份。
+                            */
                             style={{
                               color: active
                                 ? color
                                 : `color-mix(in srgb, ${color} 48%, #71675e)`,
-                              ...(active
+                              ...(active && beatMark === undefined
                                 ? {
                                     background: `color-mix(in srgb, ${color} 13%, white)`,
                                   }
@@ -1090,7 +1110,9 @@ function StructureTree({
                               />
                             ) : (
                               <span className="min-w-0 flex-1 truncate">
-                                {beat.title}
+                                <LiveName mark={beatMark} title={beat.title} />
+                                {/* 改范围那一类：引文另起一行，不挤在节拍名那一格里。 */}
+                                <LiveFields mark={beatMark} />
                               </span>
                             )}
                             {/*
@@ -1109,6 +1131,11 @@ function StructureTree({
                               占位是 `aria-hidden` 的空 `<span>`：屏幕上什么都没有，
                               读屏器那边也不多报一格。
                             */}
+                            {liveMarkLabel(beatMark) !== undefined && (
+                              <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
+                                {liveMarkLabel(beatMark)}
+                              </span>
+                            )}
                             <span className="ml-auto flex shrink-0 items-center gap-1 pr-2.5">
                             {editing ? (
                               <button
@@ -1197,6 +1224,15 @@ function StructureTree({
                                 </label>
                               </div>
                             )}
+                          </div>
+                          {/* 排在这一拍后面的绿影。 */}
+                          {ghostsAfter(beatShadow, beat.id).map((ghost, at) => (
+                            <LiveGhostRow
+                              key={`${ghost.title}-${at}`}
+                              ghost={ghost}
+                              indent="pl-2 pr-1"
+                            />
+                          ))}
                           </div>
                         );
                       })}
@@ -4698,19 +4734,29 @@ export function WriteSurface() {
   );
   const previewing = preview !== null && preview.chapterId === chapter.id;
   /**
-   * 预览的时候节拍模式让位。
+   * live 画着东西的时候节拍模式让位。
    *
    * 节拍模式把抬头和侧边栏一起挂上 `pointer-events-none`，而「退出预览」那颗按钮
    * 两边都在过：原来在正文抬头里，现在在右侧栏抬头那条横幅里——两个一起亮着，作者
    * 哪一边都点不到，退不出去。屏幕中间那两个浮标（「正在调整…」）也会压在预览上面。
    * 能撞上的次序是：先预览，再从结构树里点一个节拍——结构树只被 dim，没有被禁用。
    *
-   * **只是让位，不是关掉**：`session.beatId` 一个字没动，退出预览之后节拍模式原样
-   * 回来。作者的选择不该被另一个功能顺手清掉。
+   * **判据从 `previewing` 换成了 `session.liveLocked`**（L4）。两件事：
+   *
+   * 1. `previewing` 只认正文那一族（`changePreview` 是它的投影），而节拍那六类点开之后
+   *    画的是树上的影子，`changePreview` 是 `null`；
+   * 2. 节拍那几类的落点**会选中那一拍**（`LivePlace.beatId`），于是一点开就进节拍模式，
+   *    整棵树连同刚画上去的红影绿影一起淡成 35% 并且点不着——影子等于没画。
+   *
+   * 换得动是因为 `previewing` 蕴含 `liveLocked`：正文那一份预览本来就是「正画着一条」
+   * 的一种。所以这不是多加一道闸，是把两句话合回同一句。
+   *
+   * **只是让位，不是关掉**：`session.beatId` 一个字没动，退出之后节拍模式原样回来。
+   * 作者的选择不该被另一个功能顺手清掉。
    */
-  const beatModeActive = selectedBeat !== null && !previewing;
+  const beatModeActive = selectedBeat !== null && !session.liveLocked;
   const initialBeatSelection =
-    !previewing && selectedBeat !== null && initialBeatId === selectedBeat.id;
+    !session.liveLocked && selectedBeat !== null && initialBeatId === selectedBeat.id;
 
   /**
    * 剪贴板里读到的字，落在光标那一处。有选区就把选区换掉，没选区就在光标处插进去

@@ -21,7 +21,7 @@
  *   一个 kind 的名字都不用出现。
  * - `structure` 那一族（拆 / 合）：判定层已经把前后两栏整份算好了，按 id 对一遍就够
  *   ——`before` 有 `after` 没有的是被拿掉的那几行（合并那两类就是被并掉的），`after`
- *   有 `before` 没有的是切出来的新行，两边都有又标着 `changed` 的就是「就是这一行」。
+ *   有 `before` 没有的是切出来的新行，L2 给的 `subject` 就是「动的是这一行」那一行。
  *
  * ## 记号按行 id 发
  *
@@ -34,8 +34,15 @@
 import type { Fields, StructureLine, StructureUnit } from "./changeList";
 import type { LiveSlot, LiveTarget } from "./liveTarget";
 
-/** 一行上一格字段的前后。下游拿它做逐字 diff（`diff.ts` 的 `diffChars`）。 */
-export type LiveFieldDiff = { label: string; before: string; after: string };
+/**
+ * 一行上一格字段的前后。下游拿它做逐字 diff（`diff.ts` 的 `diffChars`）。
+ *
+ * `key` 是判定层那张表里的字段名（`Fields` 的键，`changeList.ts` §7.1），`label` 是给
+ * 人看的那几个字。**两样都要**：名字那一格要画在行上原来放名字的地方，别的格只能另起
+ * 一行，而分得开它们的只有 `key`——改名给的是 `title`、改范围给的是 `range`，两条都
+ * 是「这一行自己变了」，按顺序取第一格就会把范围的引文画到节拍名的位置上。
+ */
+export type LiveFieldDiff = { key: string; label: string; before: string; after: string };
 
 /** 真实列表里某一行该加的记号。 */
 export type LiveRowMark =
@@ -164,7 +171,7 @@ function fieldDiffs(before: Fields, after: Fields): LiveFieldDiff[] {
     const left = was.value ?? "";
     const right = view.value ?? "";
     if (left === right) continue;
-    diffs.push({ label: view.label, before: left, after: right });
+    diffs.push({ key, label: view.label, before: left, after: right });
   }
   return diffs;
 }
