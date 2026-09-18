@@ -1219,6 +1219,8 @@ def propose_text_change(
     target = {"chapter_id": chapter_id, "anchor": anchored_text}
     kind = "text.replace" if anchored_text else "text.insert"
     checked = check_draft(load_work(package), chapter_id, new_text, now_time_id=now_time_id)
+    # Defensive only: proposal_base already rejects a missing chapter, so this branch is unreachable
+    # through today's proposal path and intentionally has no direct test.
     if checked.get("found") is False:
         raise InvalidTarget(str(checked.get("reason", "草稿检查失败")))
     issues = checked["issues"]

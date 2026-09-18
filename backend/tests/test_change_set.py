@@ -205,6 +205,40 @@ def test_text_proposal_checks_at_chapter_time_instead_of_origin(
     assert result["draftIssues"] == []
 
 
+def test_text_proposal_uses_round_now_when_chapter_has_no_time_point(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    work = {
+        "timeNodes": [
+            {"id": "t2", "kind": "point", "position": 1},
+            {"id": "t3", "kind": "point", "position": 2},
+        ],
+        "chapters": [{"id": "c1", "text": "正文"}],
+        "concepts": [{"id": "future", "title": "迟来客", "aliases": [], "existsFrom": "t3"}],
+    }
+    monkeypatch.setattr(agent_tools_module, "load_work", lambda _package: work)
+    original = agent_tools_module.check_draft
+    observed: list[str | None] = []
+
+    def wrapped(work: Any, chapter_id: str, draft_text: str, *args: Any, **kwargs: Any) -> dict[str, Any]:
+        observed.append(kwargs.get("now_time_id"))
+        return original(work, chapter_id, draft_text, *args, **kwargs)
+
+    monkeypatch.setattr(agent_tools_module, "check_draft", wrapped)
+    result = propose_text_change(
+        str(seeded), "thread-draft", "round-now-fallback", "c1", "", "迟来客敲门。", "续写",
+        now_time_id="t2",
+    )
+
+    assert observed == ["t2"]
+    assert result["draftIssues"] == [{
+        "kind": "not_yet_present",
+        "target": {"id": "future", "name": "迟来客"},
+        "message": "此刻尚未登场",
+        "evidence": {"text": "迟来客", "start": 0, "end": 3},
+    }]
+
+
 def test_text_proposal_keeps_empty_draft_issue_lists_in_result_and_storage(seeded: Path) -> None:
     result = propose_text_change(
         str(seeded), "thread-draft", "round-clean", "c1", "", "雨停了。", "续写",
