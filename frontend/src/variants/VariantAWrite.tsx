@@ -2211,6 +2211,8 @@ function CollabTab({
          * 再从会话上落下去，不是把 runtime 提出来给两家用。
          */
         onCollabActivity={session.noteCollabActivity}
+        // 「第 N 条提议到了」——live 的排队顺序只有这一头知道（L10）。
+        onProposed={session.noteProposalArrived}
         /*
          * 导航条读提议状态的重读时机（B4，D25）：agent 刚有动静（上面那根线）或作者刚在卡上做了决定（下面
          * `ChangeListTab` 的 `onDecision`），两个数加起来一涨就重读。
@@ -2768,6 +2770,8 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       onlyItemId={onlyItemId}
       work={work}
       undoWork={undoWork}
+      // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。
+      onLocated={session.noteProposalLocated}
       timePoint={timePoint}
       applyToWork={async (apply: UndoApply, echo: ApplyEcho) => {
         // 三条路都走 `session.*`，一条都不许绕过它直接调 `writes.ts`（规格 §6.7）：

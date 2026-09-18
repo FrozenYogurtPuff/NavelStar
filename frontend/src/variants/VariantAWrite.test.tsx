@@ -3219,6 +3219,85 @@ describe("变更清单接进 MarginPanel", () => {
   });
 
   /**
+   * L10 的**接线**：AI 一边回答，主界面自己跳过去画。
+   *
+   * **这一条只能写在这一层。** `live-stream.test.tsx` 从会话那两个口子进去，证明的是
+   * 「两个信号对上了会排队会跳」——`CollabThread` 那个 `onProposed` 整段删掉、或者
+   * `VariantAWrite` 那一行 `onProposed={...}` 删掉，它照样全绿。线真的从段流走到
+   * 会话，只有这里问得出来。
+   *
+   * 起手作者停在故事计划页（`initialSurface="plan"`），说完那句话之后**他一次都没点**，
+   * 人被带到创作页、停在这一条改的那一章上——这就是作者会看到的那一幕。
+   */
+  it("agent 提出一条之后，主界面自己跳过去，作者一次都没点", async () => {
+    const items: ChangeItemView[] = [];
+    const sets: ChangeSetView[] = [];
+    stubChangeList(items, sets, {
+      // 这条脉络的记录里一轮都不放：屏幕上起手一张卡都没有。
+      proposedIds: [],
+      onChat: () => {
+        sets.push({
+          id: "s1",
+          threadId: "chapter:c3",
+          roundId: "r1",
+          createdAt: "2026-09-04T00:00:00Z",
+          status: "pending",
+        });
+        items.push(
+          changeItem({
+            id: "i-live",
+            kind: "chapter.rename",
+            target: { chapterId: "c1" },
+            payload: { chapterId: "c1", title: "夜巡" },
+            base: { title: "旧名" },
+          }),
+        );
+      },
+      chatEvents: (threadId) => [
+        { type: "RUN_STARTED", threadId, runId: "r1" },
+        { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "propose_chapter_rename" },
+        { type: "TOOL_CALL_ARGS", toolCallId: "tc1", delta: '{"chapter_id":"c1"}' },
+        { type: "TOOL_CALL_END", toolCallId: "tc1" },
+        {
+          type: "TOOL_CALL_RESULT",
+          messageId: "tm1",
+          toolCallId: "tc1",
+          // 段上那个 id 从这里来（`rounds.ts` 的 `proposedItemIdOf`）。
+          content: '{"ok":true,"item":{"id":"i-live"}}',
+        },
+        { type: "TEXT_MESSAGE_START", messageId: "m1", role: "assistant" },
+        { type: "TEXT_MESSAGE_CONTENT", messageId: "m1", delta: "提了一条。" },
+        { type: "TEXT_MESSAGE_END", messageId: "m1" },
+        { type: "RUN_FINISHED", threadId, runId: "r1" },
+      ],
+    });
+    openWrite();
+
+    await waitFor(() =>
+      expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument(),
+    );
+    fireEvent.change(screen.getByLabelText("对这一章说点什么"), {
+      target: { value: "第一章的名字再想想。" },
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "发送" }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+
+    /*
+      作者做过的事只有「说了一句话」。下面这一样是自己发生的：**导航胶囊出现了**，
+      上面写着「第 1 / 1 处」。
+
+      **判据不能是「屏幕上出现了『夜巡』」**——那两个字在提议卡上本来就印着，卡是
+      `renderProposedItem` 画的，和 live 一根线都不沾。试过：把 `onProposed={...}`
+      那一行整个删掉，那种断言照样绿（178/178）。胶囊只在 `liveNav !== null` 时才画，
+      而 `liveNav` 只有队列里真有东西才不是 `null`。
+    */
+    const capsule = await screen.findByRole("group", { name: "live mode 导航" });
+    expect(capsule.textContent).toContain("第 1 / 1 处");
+  });
+
+  /**
    * 作者实测第 12 条的**接线**：「当工具使用了 propose* 后，直接在下方渲染卡片显示
    * 变更清单」。
    *

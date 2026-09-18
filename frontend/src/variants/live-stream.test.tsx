@@ -1,0 +1,230 @@
+import { act, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { work } from "../fixture";
+import { SessionProvider, useSession, type Session } from "../session";
+import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
+import type { ChangeItemView } from "../api/writes";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+import { workTextOf } from "./VariantAWrite";
+
+/**
+ * Live mode · L10：AI 一边回答，主界面自己一条接一条跳。
+ *
+ * ## 这一层问的是什么
+ *
+ * 「第 N 条提议到了」（`CollabThread` 上抛）和「这一条读到了、落点是这个」
+ * （`ChangeListPanel` 上抛）是**两个信号**，会话把它们对上才入队。这个文件从会话那两
+ * 个口子进去，问的是**对上之后那台状态机和屏幕的行为**：排队、最短停留、去重、退出。
+ *
+ * 两个信号各自是怎么产生的（段流上认新 id、清单读回来逐条定位），由
+ * `VariantAWrite.test.tsx` 那一条端到端的守着——那一条才证明线真的接上了。
+ *
+ * ## 时间
+ *
+ * 用假时钟。`await sleep(5000)` 那种写法在这里会把一条五秒的测试变成真的五秒，而且
+ * 「4999 不跳、5000 跳」这种边界根本量不准。
+ */
+
+afterEach(restoreScrollProbe);
+
+let current: Session | null = null;
+
+function Probe() {
+  current = useSession();
+  return null;
+}
+
+function session(): Session {
+  if (current === null) throw new Error("还没挂上");
+  return current;
+}
+
+function open() {
+  current = null;
+  render(
+    <SessionProvider work={work} initialSurface="plan">
+      <Probe />
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+function item(overrides: Partial<ChangeItemView>): ChangeItemView {
+  return {
+    id: "i1",
+    setId: "s1",
+    position: 0,
+    kind: "text.replace",
+    target: {},
+    payload: {},
+    rationale: "因为",
+    base: {},
+    variantGroup: "g1",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+    ...overrides,
+  };
+}
+
+/** 一条提议 → L2 的落点，走屏幕上那一份 `WorkText`（不另抄一份夹具）。 */
+function targetOf(one: ChangeItemView): LiveTarget {
+  const located = liveTargetOf(one, workTextOf(session().planWork, session().drafts));
+  if (isUnlocatable(located)) throw new Error(`夹具坏了：定位不住（${located.unlocatable}）`);
+  return located;
+}
+
+/** 改第 n 章的名字——每一条落在不同的章上，跳过去看得出跳的是哪一条。 */
+function rename(id: string, chapterId: string, title: string): ChangeItemView {
+  return item({
+    id,
+    kind: "chapter.rename",
+    target: { chapterId },
+    payload: { chapterId, title },
+    base: { title: "旧名" },
+  });
+}
+
+/** 两个信号都给足：这一条才该入队。 */
+function arriveAndLocate(one: ChangeItemView) {
+  const target = targetOf(one);
+  act(() => {
+    session().noteProposalArrived(one.id);
+    session().noteProposalLocated(one.id, target);
+  });
+}
+
+const nav = () => session().liveNav;
+const showingId = () => session().liveTarget?.itemId ?? null;
+
+beforeEach(() => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+describe("提议自己流过来", () => {
+  it("两个信号都到了才入队，只有一个的时候一条都不亮", () => {
+    open();
+    const one = rename("i1", "c1", "夜巡");
+
+    // 只有「到了」：变更集这一刻可能还没落库，入了就是跳到一页什么都没有的屏幕。
+    act(() => session().noteProposalArrived("i1"));
+    expect(nav()).toBeNull();
+    expect(showingId()).toBeNull();
+
+    // 只有「读到了」：作者打开一根**旧**脉络时面板会把历史条目全读回来并逐条定位，
+    // 照它们跳等于一开页面就被历史提议拽着走。
+    act(() => session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "名册二"))));
+    expect(nav()).toBeNull();
+
+    // 对上了才入队，并且当场亮起来。
+    act(() => session().noteProposalLocated("i1", targetOf(one)));
+    expect(showingId()).toBe("i1");
+    expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
+  });
+
+  it("定位不住的不入队——卡上照旧说它自己的话", () => {
+    open();
+    act(() => {
+      session().noteProposalArrived("i9");
+      session().noteProposalLocated("i9", null);
+    });
+    expect(nav()).toBeNull();
+    expect(showingId()).toBeNull();
+  });
+
+  it("按产生顺序跳：先到的先亮，后到的排在后面等", () => {
+    open();
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    arriveAndLocate(rename("i2", "c2", "名册二"));
+    expect(showingId()).toBe("i1");
+    expect(nav()).toEqual({ at: 1, total: 2, unseen: 1 });
+  });
+
+  it("最短停留：4999 毫秒不跳，5000 毫秒跳", () => {
+    open();
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    arriveAndLocate(rename("i2", "c2", "名册二"));
+    expect(showingId()).toBe("i1");
+
+    act(() => void vi.advanceTimersByTime(4999));
+    // 差一毫秒也是不到。**判据卡在边界上**：写成「等一会儿再看」，把 5000 改成 3000
+    // 这条测试照样绿。
+    expect(showingId()).toBe("i1");
+
+    act(() => void vi.advanceTimersByTime(1));
+    expect(showingId()).toBe("i2");
+    expect(nav()).toEqual({ at: 2, total: 2, unseen: 0 });
+  });
+
+  it("同一条又来一次：合到原来那一条上，不排第二次", () => {
+    open();
+    const one = rename("i1", "c1", "夜巡");
+    arriveAndLocate(one);
+    expect(nav()?.total).toBe(1);
+
+    /*
+      去重**按 itemId**，不按标题：同一条提议改过一版之后标题会变（这里第二次来的是
+      同一个 id、不同的新名字），按标题去重就会排成两条，作者被同一处拽着跳两回。
+    */
+    act(() =>
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "改成别的名字"))),
+    );
+    expect(nav()?.total).toBe(1);
+    expect(showingId()).toBe("i1");
+  });
+
+  it("退出：队列清空，之后新到的不再自动亮", () => {
+    open();
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    expect(showingId()).toBe("i1");
+
+    act(() => session().liveExit());
+    expect(nav()).toBeNull();
+    expect(showingId()).toBeNull();
+
+    // 退出之后新来的一条：不入队、不亮。普通模式没有这条队。
+    arriveAndLocate(rename("i3", "c3", "青绫三"));
+    expect(nav()).toBeNull();
+    expect(showingId()).toBeNull();
+
+    // 到点那一下也不许把它亮出来（退出时计时器要拆掉）。
+    act(() => void vi.advanceTimersByTime(10000));
+    expect(showingId()).toBeNull();
+  });
+
+  it("胶囊上「还有 N 处没看」跟着队列走", () => {
+    open();
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    arriveAndLocate(rename("i2", "c2", "名册二"));
+    arriveAndLocate(rename("i3", "c3", "青绫三"));
+    // 亮着第一条，剩下两条没看过。
+    expect(nav()).toEqual({ at: 1, total: 3, unseen: 2 });
+    expect(screen.getByText("还有 2 处没看")).toBeTruthy();
+
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(nav()).toEqual({ at: 2, total: 3, unseen: 1 });
+    expect(screen.getByText("还有 1 处没看")).toBeTruthy();
+  });
+
+  it("换页不中止这一轮：人被带到创作页之后，下一条照旧自己跳", () => {
+    /*
+      这一轮的队伍活在会话上（LB 那个常驻协作格换页也不卸），所以跳转本身换了页
+      也不打断它。起手停在故事计划页，第一条把人带到创作页，第二条照样按时跳。
+    */
+    open();
+    expect(session().surface).toBe("plan");
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    expect(session().surface).toBe("write");
+    expect(session().chapterId).toBe("c1");
+
+    arriveAndLocate(rename("i2", "c2", "名册二"));
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(showingId()).toBe("i2");
+    expect(session().chapterId).toBe("c2");
+  });
+});

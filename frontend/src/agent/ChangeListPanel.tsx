@@ -173,6 +173,20 @@ export type ChangeListPanelProps = {
   /** 「点开这一条，在正文上看」那条路。见 `ChangePreview`。 */
   preview: ChangePreview;
   /**
+   * 「这一条读到了，落点是这个」——每一条**还待处理**的提议报一次（L10）。
+   *
+   * live 那一队要的是「可读 + 可定位」这一半（`session.noteProposalLocated`）；另一半
+   * 「第 N 条到了」由 `CollabThread` 报。**两半合上了才入队**，理由写在会话里
+   * `liveArrivedRef` 那一段上。
+   *
+   * `target` 为 `null` = 定位不住，照样报——状态机那一支会记在 `unlocatable` 上而不
+   * 入队，卡上照旧说它自己的话。
+   *
+   * 走 `liveTargetOf` 而不是照 `apply` 自己凑一份：这一层本来就是这么给每张卡算落点的
+   * （下面 `live`），凑第二份的下场是卡上说改这一处、主界面画到另一处。
+   */
+  onLocated?: (itemId: string, target: LiveTarget | null) => void;
+  /**
    * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
    *
    * 作者原话：「变更清单应该是热刷新的，不要刷新按钮」。热刷新走的是事件，不是定时
@@ -1447,6 +1461,7 @@ export function ChangeListPanel({
   saveStatus,
   onAskAgain,
   preview,
+  onLocated,
   activity,
   onlyItemId,
   onDecision,
@@ -1594,6 +1609,26 @@ export function ChangeListPanel({
    *
    * 依赖里只有 `itemsBySet`：`tombstones` 进依赖表，读回来一张就再跑一遍，白算一趟。
    */
+  /**
+   * 每读回来一批，就把**还待处理**的那几条逐条报上去：id + 落点（L10）。
+   *
+   * 只报 `pending`：已经采纳 / 放弃的那几条没有 diff 可画，跳过去屏幕上什么都没有。
+   *
+   * 回调走 ref，不进依赖表：会话那个对象每次渲染都是新的，进了依赖表这一段每渲染
+   * 一次就重跑一趟（送不送得出去由会话那边按「那一份变没变」判，所以不会乱亮，但白跑）。
+   */
+  const onLocatedRef = useRef(onLocated);
+  onLocatedRef.current = onLocated;
+  useEffect(() => {
+    const report = onLocatedRef.current;
+    if (report === undefined) return;
+    for (const one of Object.values(itemsBySet).flat()) {
+      if (one.status !== "pending") continue;
+      const located = liveTargetOf(one, work);
+      report(one.id, isUnlocatable(located) ? null : located);
+    }
+  }, [itemsBySet, work]);
+
   useEffect(() => {
     const wanted = new Set<string>();
     Object.values(itemsBySet)

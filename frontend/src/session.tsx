@@ -529,6 +529,20 @@ export type Session = {
    * 知道。谁在听、听到了做什么，是听的那一头自己的事。
    */
   noteCollabActivity: () => void;
+  /**
+   * 一条提议**到了**（`CollabThread` 在段流上看见一个新的 `proposedItemId`）。
+   *
+   * 只记到达，不入队：变更集这一刻可能还没落库。合上 `noteProposalLocated` 才入队，
+   * 理由写在会话里 `liveArrivedRef` 那一段上。
+   */
+  noteProposalArrived: (itemId: string) => void;
+  /**
+   * 一条提议**读到了，落点也算出来了**（`ChangeListPanel` 逐条报）。
+   *
+   * `target` 为 `null` = 定位不住：照样报上来，状态机那一支会把它记在 `unlocatable`
+   * 上而**不入队**（卡上照旧说它自己的话）。
+   */
+  noteProposalLocated: (itemId: string, target: LiveTarget | null) => void;
   /** 作者刚对一条提议做了决定（决定已经记上）。见 `changeDecisionCount`。 */
   noteChangeDecision: () => void;
   /**
@@ -1470,6 +1484,32 @@ function SessionState({
   const liveRef = useRef(live);
   /** live 自己选中的那一拍（见 `runLive` 里收摊那一段）。作者自己选的不记在这里。 */
   const liveBeatRef = useRef<string | null>(null);
+  /**
+   * 「到点叫我一次」那个效果（`wake`）挂的计时器。
+   *
+   * **它不是状态的真相**，只是把 `advance` 算出来的那一刻送回状态机（`liveMode.ts` 的
+   * `LiveEffect` 抬头：最短停留是状态里的 `shownAt` 说了算，不是这个 timer）。所以
+   * 每次只留一个：新的 `wake` 覆盖旧的，退出时清掉。
+   */
+  const liveWakeRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * 一条提议**到了**（`CollabThread` 上抛，按产生顺序）和**读到且定位得住**
+   * （`ChangeListPanel` 上抛）是两件事，合上了才入队。
+   *
+   * 两边各存一份，理由是它们各自回答半个问题，缺一个都不该入队：
+   *
+   * - 只有到达：变更集可能还没落库，这一刻 `liveTargetOf` 拿不到条目——入了就是跳到
+   *   一页什么都没有的屏幕。
+   * - 只有定位：作者打开一根**旧**脉络，面板把历史条目全读回来并逐条定位——那些不是
+   *   「刚到的」，照它们跳等于一开页面就被历史提议拽着走。
+   *
+   * `arrived` 保序（`Set` 按插入序遍历），`located` 是 id → 落点（`null` = 定位不住，
+   * 仍要送进状态机，它那一支会记在 `unlocatable` 上、**不入队**）。
+   * `fired` 记哪几条已经送过，免得面板每次重读都重送一遍。
+   */
+  const liveArrivedRef = useRef<Set<string>>(new Set());
+  const liveLocatedRef = useRef<Map<string, { shot: LiveShot | null; sig: string }>>(new Map());
+  const liveFiredRef = useRef<Set<string>>(new Set());
   const changePreviewSequenceRef = useRef(0);
   /**
    * 往 live 那台状态机里送一件事，再把它交代的动作做掉。
@@ -1477,10 +1517,10 @@ function SessionState({
    * **动作只有跳过去这一件。** 收起 overlay、解锁正文不在这里——它们是从状态渲染出来
    * 的，写成动作就会有第二份真相（`liveMode.ts` 的 `LiveEffect` 抬头）。
    *
-   * `highlight`（同一条又来一次，原地闪一下）和 `wake`（到点叫我）这一单产生不出来：
-   * 前者只从 `proposed` 来，后者要 `enabled` 的自动队列，而 L3 只走作者点卡这条路
-   * （`picked` / `dismiss` / `stepped` / `exit`）。等 L10 接上 AG-UI 再在这里认它们，
-   * 现在不留空壳。
+   * `wake`（到点叫我）L10 起接上了：把 `advance` 算出来的那一刻挂一个计时器，到点送一
+   * 个 `tick` 回来。**计时器不是最短停留的真相**——真相是状态里的 `shownAt`，这里只是
+   * 「那一刻再问一次状态机」。`highlight`（同一条又来一次，原地闪一下）还没有画法，
+   * 留到下一块，不在这里留空壳。
    *
    * **跳到哪儿由 L2 的 `place` 说了算**（L4 起）：上一版这里读的是 `shot.chapterId`，
    * 正文那两类专用；章、节拍那十二类接进来之后，「这一类落在哪一页、要不要选中某个
@@ -1490,6 +1530,24 @@ function SessionState({
     const step = liveReduce(liveRef.current, event);
     liveRef.current = step.state;
     setLive(step.state);
+    /*
+      退出把这一轮的账一起清掉：到达、定位、送过的那三份都不留，计时器也拆掉。
+
+      **这是第二道防线，今天量不出来**：「退出之后新来的不再自动亮」由状态机那一支
+      （`proposed` 开头的 `if (!state.enabled)`）守着，把这一段删掉全量照样绿（试过）。
+      留着是为了**重新打开**那一刻——`fired` 不清的话，重开之后这一批一条都送不出去，
+      队列空着。而「重新打开」今天还没有界面入口（那是 L9 的全局开关），所以这一段
+      **标为未覆盖**，不算已验证；L9 接上时连着判据一起补。
+    */
+    if (event.kind === "exit") {
+      liveArrivedRef.current = new Set();
+      liveLocatedRef.current = new Map();
+      liveFiredRef.current = new Set();
+    }
+    if (liveWakeRef.current !== null) {
+      clearTimeout(liveWakeRef.current);
+      liveWakeRef.current = null;
+    }
     /*
       **live 自己选中的那一拍，收摊的时候收回去。**
 
@@ -1506,6 +1564,19 @@ function SessionState({
       liveBeatRef.current = null;
     }
     for (const effect of step.effects) {
+      /*
+        「到点再问我一次」。**不是靠它计时**——最短停留由状态里的 `shownAt` 说了算，
+        这里只负责在那一刻送一个 `tick` 回去，让状态机自己判够没够。
+        所以这一句里没有 `LIVE_MIN_DWELL_MS`：写在两处，改一处就会分家。
+      */
+      if (effect.kind === "wake") {
+        const wait = Math.max(0, effect.atMs - Date.now());
+        liveWakeRef.current = setTimeout(() => {
+          liveWakeRef.current = null;
+          runLive({ kind: "tick", now: Date.now() });
+        }, wait);
+        continue;
+      }
       if (effect.kind !== "reveal") continue;
       changePreviewSequenceRef.current += 1;
       const place = effect.target.target.place;
@@ -1604,6 +1675,41 @@ function SessionState({
         liveBeatRef.current = place.beatId;
       }
       setSurface("write");
+    }
+  };
+
+  /**
+   * 一条落点 → 状态机吃的那一份（`LiveShot`）。
+   *
+   * 正文那一族要连当时的整章正文一起切下来（判定层算 `span` 用的就是这一份，草稿
+   * 优先）；别的族不画在正文上，没有这一份可切。**只有这一处切**：作者点卡那条路和
+   * AI 自己推过来那条路吃的是同一份形状，各切一遍就是两份说法。
+   */
+  const shotOf = (target: LiveTarget): LiveShot => {
+    const paint = target.paint;
+    const chapterId = paint.of === "manuscript" ? paint.span.chapterId : null;
+    const chapter =
+      chapterId === null ? undefined : chaptersRef.current.find((item) => item.id === chapterId);
+    return {
+      target,
+      chapterText:
+        chapterId === null ? null : (draftsRef.current[chapterId] ?? chapter?.text ?? ""),
+    };
+  };
+
+  /**
+   * 到达 × 定位对上了的那几条，**按到达顺序**送进状态机。
+   *
+   * `Set` 按插入序遍历，插入序就是 `CollabThread` 报上来的产生顺序——排队顺序因此不
+   * 依赖面板那一侧的读取顺序（它按 set / position 出，一次读回来一批）。
+   */
+  const fireReadyProposals = () => {
+    for (const itemId of liveArrivedRef.current) {
+      const located = liveLocatedRef.current.get(itemId);
+      if (located === undefined) continue;
+      if (liveFiredRef.current.has(itemId)) continue;
+      liveFiredRef.current.add(itemId);
+      runLive({ kind: "proposed", itemId, target: located.shot, now: Date.now() });
     }
   };
 
@@ -5377,22 +5483,7 @@ function SessionState({
           L10 那边 AI 自己推过来的提议也要走，两处各做一遍就是两份「跳到哪」。次序在
           `runLive` 里原样照抄。
         */
-        const paint = target.paint;
-        // 正文那一族切一份当时的整章正文下来（判定层算 `span` 用的就是这一份，草稿优先）；
-        // 别的族不画在正文上，没有这一份可切。理由写在 `LiveShot` 上。
-        const chapterId = paint.of === "manuscript" ? paint.span.chapterId : null;
-        const chapter =
-          chapterId === null ? undefined : chaptersRef.current.find((item) => item.id === chapterId);
-        runLive({
-          kind: "picked",
-          itemId: target.itemId,
-          target: {
-            target,
-            chapterText:
-              chapterId === null ? null : (draftsRef.current[chapterId] ?? chapter?.text ?? ""),
-          },
-          now: Date.now(),
-        });
+        runLive({ kind: "picked", itemId: target.itemId, target: shotOf(target), now: Date.now() });
       },
       clearChangePreview: () => runLive({ kind: "dismiss" }),
       liveTarget,
@@ -5432,6 +5523,26 @@ function SessionState({
       },
       clearPendingAsk: () => setPendingAsk(null),
       noteCollabActivity: () => setCollabActivity((seen) => seen + 1),
+      noteProposalArrived: (itemId) => {
+        if (liveArrivedRef.current.has(itemId)) return;
+        liveArrivedRef.current.add(itemId);
+        fireReadyProposals();
+      },
+      noteProposalLocated: (itemId, target) => {
+        /*
+          同一条重新定位（作者改了字、提议漂了）要**再送一次**：状态机那一支会把它合到
+          原来那一条上、位置不动、并在正亮着时闪一下。所以这里比的是**那一份变没变**，
+          不是「送过没有」——面板每次重读都会把整批原样报一遍，只按「送过没有」判的话
+          真的改了也送不出去，按「每次都送」判的话没改也会一直闪。
+        */
+        const sig =
+          target === null ? "-" : `${target.kind}|${JSON.stringify(target.paint)}`;
+        const had = liveLocatedRef.current.get(itemId);
+        if (had !== undefined && had.sig === sig) return;
+        liveLocatedRef.current.set(itemId, { shot: target === null ? null : shotOf(target), sig });
+        liveFiredRef.current.delete(itemId);
+        fireReadyProposals();
+      },
       noteChangeDecision: () => setChangeDecisionCount((seen) => seen + 1),
       requestSelection,
       pinThread,

@@ -233,6 +233,18 @@ export type CollabThreadProps = {
    */
   onCollabActivity?: () => void;
   /**
+   * 一条提议**刚生出来**，id 是这个（L10）。按段流上出现的顺序报，一条只报一次。
+   *
+   * 和上面那个无参的 `onCollabActivity` 分开，是因为它们回答的是两个问题：那一个说
+   * 「旁边那一格该重读了」，这一个说「第 N 条提议到了，就是它」。live 要的是后者——
+   * 排队顺序只有这一头知道（面板一次读回来一批，读的顺序是 set / position，不是产生
+   * 顺序）。
+   *
+   * **不拿 `renderProposedItem` 被调用当这个信号**：那是渲染，同一条会调很多次
+   * （`l0-frontend-baseline.md` §3.1 最后一句）。
+   */
+  onProposed?: (itemId: string) => void;
+  /**
    * 提议状态该重读的时刻（B4，D25）：外面把「协作活动计数 + 做了决定的计数」加起来传进来，涨了导航条就重读一遍
    * 这一条的提议状态（琥珀点、小卡上的结果行）。不传 = 0，只在挂载时读一次。
    */
@@ -358,6 +370,7 @@ function PinnedThread({
   pendingAsk = null,
   onPendingAskSent,
   onCollabActivity,
+  onProposed,
   proposalVersion = 0,
   renderProposedItem,
   transcriptHidden = false,
@@ -736,6 +749,35 @@ function PinnedThread({
     if (seen === null) return;
     if (settled > seen.settled || (seen.running && !running)) onCollabActivity?.();
   }, [liveRounds, running, onCollabActivity]);
+
+  /**
+   * 段流上新冒出来的 `proposedItemId`，按出现顺序往上报一次（L10）。
+   *
+   * 认的同样是**活的那几轮**（`liveRounds`）：库里读回来的历史重挂一次就报一遍，
+   * 那是假的「刚到」——而 live 照它跳，作者一打开旧脉络就会被历史提议拽着走。
+   *
+   * `seen` 只增不减、按 id 记：同一条在段流里出现多次（重渲染、轮次重算）只报第一次。
+   */
+  const seenProposals = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    const ids: string[] = [];
+    for (const round of liveRounds) {
+      for (const tool of round.tools) {
+        if (tool.proposedItemId !== null) ids.push(tool.proposedItemId);
+      }
+    }
+    const seen = seenProposals.current;
+    if (seen === null) {
+      // 挂载那一刻已经在段流里的，是历史，不报。
+      seenProposals.current = new Set(ids);
+      return;
+    }
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      onProposed?.(id);
+    }
+  }, [liveRounds, onProposed]);
 
   /**
    * 不停用这一格的那种失败（流断了、模型超时……）交给最后一轮画：「无响应」+ 那句话 + 「重试」（D15）。停用的那种
