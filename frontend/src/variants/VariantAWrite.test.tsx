@@ -1649,7 +1649,8 @@ describe("上下文清单 · 写作简报那四块", () => {
     openNextRound();
     goToChapter("青绫纸");
 
-    expect(hintOf("此刻在场与称谓")).toMatch(/^\d+ 人$/);
+    // **认的是那个字**，不是「有没有量词」：改回「人」这一条就红（CONTROL 2026-09-19 点名要的）。
+    expect(hintOf("此刻在场与称谓")).toMatch(/^\d+ 张$/);
     expect(hintOf("节拍进度")).toMatch(/^\d+ 拍$/);
     // 没给量词的那几区照旧「N 项」——这一改只动了给了量词的块。
     expect(hintOf("关联设定与关系")).toMatch(/^\d+ 项$/);
@@ -1667,13 +1668,13 @@ describe("上下文清单 · 写作简报那四块", () => {
     openNextRound();
     goToChapter("青绫纸");
 
-    const before = Number(hintOf("此刻在场与称谓").replace(" 人", ""));
+    const before = Number(hintOf("此刻在场与称谓").replace(" 张", ""));
     expect(before).toBeGreaterThan(1);
 
     const box = within(section("此刻在场与称谓")).getAllByRole("checkbox")[0];
     fireEvent.click(box);
 
-    expect(Number(hintOf("此刻在场与称谓").replace(" 人", ""))).toBe(before - 1);
+    expect(Number(hintOf("此刻在场与称谓").replace(" 张", ""))).toBe(before - 1);
   });
 
   it("「前情提要」在清单上、**默认勾着**，排在「关联正文」前面", () => {

@@ -135,6 +135,23 @@ stays on the two ports owned by that test world (`58afade`). Fonts must remain s
 by default for the author's development server and is disabled only in E2E with
 `VITE_AGENTATION=off`.
 
+### 在真浏览器里自查时，这两条让人白跑一趟（2026-09-19 各踩了一次）
+
+**一、`querySelector("[role='region']")` 读不到那些区。** 清单那几块是
+`<section aria-label="…">`，role 是**隐式**的——DOM 上根本没有 `role` 属性，所以属性选择器
+读出来是空数组。那一次差点把它当成「这一块没了」写进自查报告。要用 Testing Library /
+Playwright 的 `getByRole`（它们按可及性树算隐式 role），或者退一步按 `section[aria-label]` 选。
+
+同一个坑对 `[role='complementary']` 也成立：侧栏是 `<aside aria-label="统一侧边栏">`。
+
+**二、`startSampleWorld()` 里对话是停用的，底栏那个对话框根本不渲染。** 样例包没配模型，
+右栏是「对话暂时停用 / 还没配模型」，于是白胶囊、收起钮、以及挂在轮次上的「上下文」清单
+全都不存在。凡是要看对话框或清单的自查，用 **`startGatedWorld()`**（`lib/world.ts`，那一套
+配了一个脚本模型，框是活的）。
+
+清单还多一层：**它挂在某一轮上**，所以即使在 gated 世界里也要先真发一句、放行那个闸，
+清单那几区才出得来。空对话时不渲染是已知行为（注释记在 `VariantAWrite.tsx` 画清单那一处）。
+
 ### The empty package is the discriminating fixture, not the sample one
 
 Every affordance in this app used to be a local mutation. Once the write chain
