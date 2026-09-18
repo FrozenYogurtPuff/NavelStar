@@ -1456,6 +1456,8 @@ function SessionState({
   const [live, setLive] = useState<LiveState<LiveShot>>(() => liveInit<LiveShot>(true));
   /** 同一 tick 里连着两下（比如换章那一下紧跟着点开另一条）都要落在最新那一份上。 */
   const liveRef = useRef(live);
+  /** live 自己选中的那一拍（见 `runLive` 里收摊那一段）。作者自己选的不记在这里。 */
+  const liveBeatRef = useRef<string | null>(null);
   const changePreviewSequenceRef = useRef(0);
   /**
    * 往 live 那台状态机里送一件事，再把它交代的动作做掉。
@@ -1476,6 +1478,21 @@ function SessionState({
     const step = liveReduce(liveRef.current, event);
     liveRef.current = step.state;
     setLive(step.state);
+    /*
+      **live 自己选中的那一拍，收摊的时候收回去。**
+
+      节拍那几类的落点会选中那一拍（下面 `setBeatId(place.beatId)`）。作者点一下熄掉
+      之后，这一拍要是还选着，创作页当场进「节拍模式」——满屏的调范围界面，而作者刚
+      做的动作是「不看了」。真浏览器里撞上过：熄掉之后再点侧栏另一条，点不着，被节拍
+      模式那一层挡住。
+
+      **只收 live 自己选的那一个**（记在 `liveBeatRef` 里，且现在选着的还是它）：作者
+      自己在树上点的那一拍不归这里管，那是他的选择。
+    */
+    if (liveShowing(step.state) === null && liveBeatRef.current !== null) {
+      if (beatId === liveBeatRef.current) setBeatId(null);
+      liveBeatRef.current = null;
+    }
     for (const effect of step.effects) {
       if (effect.kind !== "reveal") continue;
       changePreviewSequenceRef.current += 1;
@@ -1498,10 +1515,21 @@ function SessionState({
       if (place.chapterId !== null && place.chapterId !== chapterId) {
         goToChapter(place.chapterId);
         setParagraph(null);
+        // 换了章：上一章那一拍在这一章里不成立，收掉。
+        setBeatId(null);
+        liveBeatRef.current = null;
       }
-      // 节拍那几类要把那一拍选中，正文色带和树上那一行才指着同一处；不指名的那几类
-      // （`beatId` 为 null）把上一条留下的选中收掉。
-      setBeatId(place.beatId);
+      /*
+        节拍那几类要把那一拍选中，树上那一行和正文色带才指着同一处。
+
+        **不指名的那几类什么都不做**，不是 `setBeatId(null)`：作者自己在树上选着一拍
+        的时候点开一条改章名，那一下会把他的选择顺手清掉——和这个功能无关的一件事。
+        live 自己选的那一个记在 `liveBeatRef` 里，收摊时按它收（见上面）。
+      */
+      if (place.beatId !== null) {
+        setBeatId(place.beatId);
+        liveBeatRef.current = place.beatId;
+      }
       setSurface("write");
     }
   };

@@ -444,6 +444,42 @@ describe("节拍行上的影子", () => {
     expect(beatsOf("c3").some((one) => one.id === "b5")).toBe(true);
   });
 
+  it("熄掉之后 live 自己选的那一拍跟着收回去——不然当场弹出节拍模式盖住屏幕", () => {
+    openAtC3();
+    const one = item({
+      id: "br3",
+      kind: "beat.remove",
+      target: { beatId: "b5" },
+      payload: { beatId: "b5" },
+      base: { chapterId: "c3", title: "未拆的信" },
+    });
+    pick(one);
+    expect(session().beatId).toBe("b5");
+
+    // 再点一下就是熄掉。
+    pick(one);
+    expect(session().liveLocked).toBe(false);
+    expect(session().beatId).toBeNull();
+    // 节拍模式没有趁机弹出来（它是 `selectedBeat !== null` 才开的那一套）。
+    expect(structure().innerHTML).not.toContain("opacity-35");
+  });
+
+  it("作者自己选的那一拍不归 live 收", () => {
+    openAtC3();
+    act(() => session().setBeatId("b4"));
+    const one = item({
+      id: "br4",
+      kind: "chapter.rename",
+      target: { chapterId: "c3" },
+      payload: { chapterId: "c3", title: "青绫" },
+      base: { title: "青绫纸" },
+    });
+    // 改章名那一类的落点不指名节拍（`beatId` 为 null），所以 live 没选过任何一拍。
+    pick(one);
+    pick(one);
+    expect(session().beatId).toBe("b4");
+  });
+
   it("选中那一拍之后节拍模式让位，树没被淡掉——不然影子等于没画", () => {
     openAtC3();
     pick(
