@@ -812,6 +812,24 @@ def test_round_carries_its_own_focus(seeded: Path, monkeypatch) -> None:
     ]
 
 
+def test_dispatch_wires_summary_generator_into_read_chapter_tool(seeded: Path, monkeypatch) -> None:
+    model = TestModel(call_tools=["read_chapter"], custom_output_text="回答")
+    calls: list[dict[str, str]] = []
+
+    def wired_generator(_model):
+        async def generate(**kwargs):
+            calls.append(kwargs)
+            return "摘要"
+        return generate
+
+    monkeypatch.setattr(model, "gen_tool_args", lambda _tool_def: {"chapter_id": "c1"})
+    monkeypatch.setattr(agent_module, "configured_model", lambda: model)
+    monkeypatch.setattr(agent_module, "_summary_generator", wired_generator)
+    status, _stream = run_agui_dispatch(seeded, "summary-wire", "summary-wire-run", "查章节")
+    assert status == 200
+    assert calls and calls[0]["chapter_id"] == "c1"
+
+
 def test_dispatch_invalid_description_target_is_visible_and_recorded(seeded: Path, monkeypatch) -> None:
     model = TestModel(call_tools=["propose_description_change"])
 
