@@ -536,30 +536,6 @@ def propose_material_tool(
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_material", args, result)
 
-
-def propose_material_add_tool(
-    ctx: RunContext[AgentDeps], title: str, body: str, use_when: str,
-    after_id: str | None = None, rationale: str = "",
-) -> dict[str, Any]:
-    """作者要新添一张资料卡时使用。只写入变更清单，不修改作品。"""
-    args = {"title": title, "body": body, "use_when": use_when, "after_id": after_id, "rationale": rationale}
-    try:
-        result = propose_material_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, title, body, use_when, after_id, rationale)
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_material", args, result)
-
-
-def propose_material_edit_tool(ctx: RunContext[AgentDeps], id: str, body: str | None = None, use_when: str | None = None, rationale: str = "") -> dict[str, Any]:
-    """作者要改某张资料卡的正文或使用提示时使用；只写入变更清单，不修改作品。"""
-    args = {"id": id, "body": body, "use_when": use_when, "rationale": rationale}
-    try:
-        result = propose_material_edit(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, body, use_when, rationale)
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_material", args, result)
-
-
 def propose_text_change_tool(
     ctx: RunContext[AgentDeps], chapter_id: str, anchored_text: str, new_text: str, rationale: str,
     after_paragraph: int | None = None,
@@ -587,7 +563,6 @@ def propose_text_change_tool(
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_text_change", args, result)
 
-
 def propose_description_change_tool(
     ctx: RunContext[AgentDeps], target: dict[str, Any], new_description: str, rationale: str,
     at: str | None = None,
@@ -613,7 +588,6 @@ def propose_description_change_tool(
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_description_change", args, result)
-
 
 def propose_time_point_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, parent_id: str | None,
@@ -648,49 +622,6 @@ def propose_time_point_tool(
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_time_point", args, result)
 
-
-def propose_time_point_add_tool(ctx: RunContext[AgentDeps], parent_id: str | None, after_id: str | None, title: str, description: str | None = None, rationale: str = "") -> dict[str, Any]:
-    """提议新增时刻；parent_id 缺省为顶层，after_id 缺省为最前，只写入变更清单，不修改作品。"""
-    from .agent_tools import propose_time_point_add
-    args = {
-        "parent_id": parent_id, "after_id": after_id, "title": title,
-        "description": description, "rationale": rationale,
-    }
-    return ctx.deps.call("propose_time_point", args, propose_time_point_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, parent_id, after_id, title, description, rationale))
-
-
-def propose_time_point_move_tool(ctx: RunContext[AgentDeps], id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
-    """提议移动时刻到指定父级和兄弟位置，只写入变更清单，不修改作品。"""
-    from .agent_tools import propose_time_point_move
-    args = {"id": id, "parent_id": parent_id, "after_id": after_id, "rationale": rationale}
-    return ctx.deps.call("propose_time_point", args, propose_time_point_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, parent_id, after_id, rationale))
-
-
-def propose_time_point_rename_tool(ctx: RunContext[AgentDeps], id: str, title: str | None = None, description: str | None = None, rationale: str = "") -> dict[str, Any]:
-    """提议修改时刻标题或描述，只写入变更清单，不修改作品。
-
-    标题和描述至少填写一项；填错会作为工具错误结果返回并记入本轮，模型可以据此重提，
-    不会让整轮对话在工具调用处失败。
-    """
-    from .agent_tools import propose_time_point_rename
-    args = {"id": id, "title": title, "description": description, "rationale": rationale}
-    try:
-        result = propose_time_point_rename(
-            ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id,
-            id, title, description, rationale,
-        )
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_time_point", args, result)
-
-
-def propose_time_point_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
-    """提议删除时刻，只写入变更清单，不修改作品。"""
-    from .agent_tools import propose_time_point_remove
-    args = {"id": id, "rationale": rationale}
-    return ctx.deps.call("propose_time_point", args, propose_time_point_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
-
-
 def propose_card_existence_tool(ctx: RunContext[AgentDeps], id: str, exists_from: str | None = None, exists_until: str | None = None, rationale: str = "") -> dict[str, Any]:
     """提议设置卡片存在时间范围，只写入变更清单，不修改作品。
 
@@ -714,7 +645,6 @@ def propose_card_existence_tool(ctx: RunContext[AgentDeps], id: str, exists_from
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_card_existence", args, result)
 
-
 def propose_plan_node_add_tool(ctx: RunContext[AgentDeps], line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
     """提议新增计划节点；只写入变更清单，不修改作品。"""
     args = {
@@ -723,18 +653,15 @@ def propose_plan_node_add_tool(ctx: RunContext[AgentDeps], line_id: str, parent_
     }
     return ctx.deps.call("propose_plan_node_add", args, propose_plan_node_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, line_id, parent_id, after_id, title, body, rationale))
 
-
 def propose_plan_node_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
     """提议删除计划节点及其整棵子树；只写入变更清单，不修改作品。"""
     args = {"id": id, "rationale": rationale}
     return ctx.deps.call("propose_plan_node_remove", args, propose_plan_node_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
 
-
 def propose_plan_node_move_tool(ctx: RunContext[AgentDeps], id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
     """提议在同一父节点下移动计划节点；不改变父节点或故事线。"""
     args = {"id": id, "after_id": after_id, "rationale": rationale}
     return ctx.deps.call("propose_plan_node_move", args, propose_plan_node_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, after_id, rationale))
-
 
 def propose_relation_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, a_id: str | None,
@@ -758,30 +685,9 @@ def propose_relation_tool(
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_relation", args, result)
 
-
-def propose_relation_add_tool(ctx: RunContext[AgentDeps], a_id: str, b_id: str, type: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:
-    """提议新增关系卡；两端必须是不同的概念卡 id。"""
-    args = {
-        "a_id": a_id, "b_id": b_id, "type": type, "description": description,
-        "rationale": rationale, "directed": directed,
-    }
-    try:
-        result = propose_relation_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, a_id, b_id, type, description, rationale, directed)
-    except InvalidTarget as exc:
-        result = {"error": "invalid_target", "message": str(exc)}
-    return ctx.deps.call("propose_relation", args, result)
-
-
-def propose_relation_remove_tool(ctx: RunContext[AgentDeps], id: str, rationale: str) -> dict[str, Any]:
-    """提议删除关系卡；只写入变更清单，不修改作品。"""
-    args = {"id": id, "rationale": rationale}
-    return ctx.deps.call("propose_relation", args, propose_relation_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale))
-
-
 def configured_model() -> Any | None:
     """Return the configured model object; absence is a normal disabled state."""
     return _configured_model()
-
 
 def _derived_from_item_id(payload: dict[str, Any]) -> str | None:
     forwarded = payload.get("forwardedProps")
@@ -792,7 +698,6 @@ def _derived_from_item_id(payload: dict[str, Any]) -> str | None:
         raise ValueError("forwardedProps.derivedFromItemId must be a non-empty string")
     return item_id
 
-
 def _chosen_direction_id(payload: dict[str, Any]) -> str | None:
     forwarded = payload.get("forwardedProps")
     if not isinstance(forwarded, dict) or "chosenDirectionId" not in forwarded:
@@ -802,7 +707,6 @@ def _chosen_direction_id(payload: dict[str, Any]) -> str | None:
         raise ValueError("forwardedProps.chosenDirectionId must be a non-empty string")
     return direction_id
 
-
 def _context_text(payload: dict[str, Any]) -> str:
     forwarded = payload.get("forwardedProps")
     if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
@@ -810,7 +714,6 @@ def _context_text(payload: dict[str, Any]) -> str:
     # AG-UI state is deliberately not a fallback: adopting it would require
     # maintaining bidirectional STATE_SNAPSHOT/STATE_DELTA synchronization.
     return ""
-
 
 def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     target = item["target"]
@@ -851,7 +754,6 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     names = [labels[str(value)] for value in ids if value is not None and str(value) in labels]
     return "、".join(names) if names else "目标名称未知"
 
-
 def _current_payload_text(payload: dict[str, Any]) -> str | None:
     for key in ("text", "description", "title", "body", "useWhen"):
         value = payload.get(key)
@@ -864,7 +766,6 @@ def _current_payload_text(payload: dict[str, Any]) -> str | None:
         if parts:
             return "；".join(parts)[:80]
     return None
-
 
 def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> str | None:
     items = list_thread_items(package, thread_id, limit=20)
@@ -896,7 +797,6 @@ def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> st
         lines.append("｜".join(fields))
     return "这条对话最近的提议结局（最多 20 条，按创建顺序）：\n" + "\n".join(lines)
 
-
 def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
     messages = payload.get("messages")
     if not isinstance(messages, list):
@@ -908,7 +808,6 @@ def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
     content = latest.get("content", "")
     return latest, content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
 
-
 def _summary_generator(model: Any) -> Any:
     async def generate(*, chapter_id: str, chapter_title: str, chapter_text: str) -> str:
         return await generate_chapter_summary(
@@ -916,7 +815,6 @@ def _summary_generator(model: Any) -> Any:
         )
 
     return generate
-
 
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
                   focus: dict[str, Any]) -> Any:

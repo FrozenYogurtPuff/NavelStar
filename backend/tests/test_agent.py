@@ -1197,8 +1197,8 @@ def test_time_point_rename_wrapper_returns_invalid_target_without_appending(seed
         thread_id="bad-rename", round_id="bad-rename",
     )
     before = len(list_items(seeded))
-    result = agent_module.propose_time_point_rename_tool(
-        cast(Any, SimpleNamespace(deps=deps)), "t1", rationale="漏填测试",
+    result = _time_point_rename(
+        deps, "t1", rationale="漏填测试",
     )
     assert result == {
         "error": "invalid_target",
@@ -1230,8 +1230,8 @@ def test_propose_wrappers_only_catch_invalid_target(monkeypatch, seeded: Path) -
         thread_id="value-rename", round_id="value-rename",
     )
     with pytest.raises(ValueError, match="下游普通值错误"):
-        agent_module.propose_time_point_rename_tool(
-            cast(Any, SimpleNamespace(deps=rename_deps)), "t1", title="改标题", rationale="因为",
+        _time_point_rename(
+            rename_deps, "t1", title="改标题", rationale="因为",
         )
     assert rename_deps.tool_calls == []
 
@@ -1789,6 +1789,13 @@ def test_t7_merged_tools_require_id_for_non_add_actions(seeded: Path) -> None:
     assert [result["error"] for result in (material, time_point, relation)] == ["invalid_target"] * 3
 
 
+def test_t7_material_edit_missing_id_is_rejected_without_append(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="t7-material-id", round_id="t7-material-id")
+    result = agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", None, None, "正文", None, None, "理由")
+    assert result["error"] == "invalid_target"
+    assert len(list_items(seeded)) == 0
+
+
 def test_t7_material_edit_keeps_unset_fields_and_time_move_keeps_parent_and_first_position(seeded: Path) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
@@ -1811,6 +1818,28 @@ def test_t7_relation_remove_requires_relation_id_not_endpoints(seeded: Path) -> 
     )
     result = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", None, "k1", "k2", None, None, None, "r")
     assert result["error"] == "invalid_target"
+
+
+def test_t7_relation_add_and_remove_use_distinct_kinds(seeded: Path) -> None:
+    work = load_work(seeded)
+    a_id, b_id = work["concepts"][0]["id"], work["concepts"][1]["id"]
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="rel", round_id="r1")
+    added = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, a_id, b_id, "关联", "说明", False, "理由")
+    relation_id = added["item"]["payload"]["id"]
+    removed = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", relation_id, None, None, None, None, None, "理由")
+    assert added["item"]["kind"] == "relation.add"
+    assert removed["item"]["kind"] == "relation.remove"
+
+
+def test_t7_time_point_actions_keep_their_kinds(seeded: Path) -> None:
+    work = load_work(seeded)
+    time_id = work["timeNodes"][0]["id"]
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="tp", round_id="r1")
+    added = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, None, None, "新时刻", "说明", "理由")
+    moved = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", time_id, "parent", None, None, None, "理由")
+    edited = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", time_id, None, None, "新名", None, "理由")
+    removed = agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", time_id, None, None, None, None, "理由")
+    assert [item["item"]["kind"] for item in (added, moved, edited, removed)] == ["time.point.add", "time.point.move", "time.point.rename", "time.point.remove"]
 
 
 def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, monkeypatch) -> None:
@@ -2730,11 +2759,35 @@ def test_identical_writing_rule_text_shares_variant_group(seeded: Path) -> None:
     assert items[0]["variantGroup"] == items[1]["variantGroup"]
 
 
+def _material_add(deps: agent_module.AgentDeps, title: str, body: str, use_when: str, after_id: str | None = None, rationale: str = "") -> dict[str, Any]:
+    return agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, title, body, use_when, after_id, rationale)
+
+
+def _material_edit(deps: agent_module.AgentDeps, id: str, body: str | None = None, use_when: str | None = None, rationale: str = "") -> dict[str, Any]:
+    return agent_module.propose_material_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id, None, body, use_when, None, rationale)
+
+
+def _time_point_add(deps: agent_module.AgentDeps, parent_id: str | None, after_id: str | None, title: str, description: str | None = None, rationale: str = "") -> dict[str, Any]:
+    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, parent_id, after_id, title, description, rationale)
+
+
+def _time_point_move(deps: agent_module.AgentDeps, id: str, parent_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
+    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "move", id, parent_id, after_id, None, None, rationale)
+
+
+def _time_point_rename(deps: agent_module.AgentDeps, id: str, title: str | None = None, description: str | None = None, rationale: str = "") -> dict[str, Any]:
+    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "edit", id, None, None, title, description, rationale)
+
+
+def _time_point_remove(deps: agent_module.AgentDeps, id: str, rationale: str) -> dict[str, Any]:
+    return agent_module.propose_time_point_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", id, None, None, None, None, rationale)
+
+
 def test_material_edit_proposal_captures_before_and_does_not_write(seeded: Path) -> None:
     work = load_work(seeded)
     material = work["materials"][0]
     deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id="r1")
-    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body="新正文", use_when="新提示", rationale="改")
+    result = _material_edit(deps, material["id"], body="新正文", use_when="新提示", rationale="改")
     assert load_work(seeded) == work
     item = result["item"]
     assert item["kind"] == "material.edit"
@@ -2746,10 +2799,10 @@ def test_material_edit_payload_after_preserves_selected_fields_and_rejects_empty
     cases = [({"body": "新正文"}, "新正文", None), ({"useWhen": "新提示"}, None, "新提示"), ({"body": "新正文", "useWhen": "新提示"}, "新正文", "新提示")]
     for index, (expected, body, use_when) in enumerate(cases):
         deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="after", round_id=f"r{index}")
-        result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body=body, use_when=use_when, rationale="改")
+        result = _material_edit(deps, material["id"], body=body, use_when=use_when, rationale="改")
         assert result["item"]["payload"]["after"] == expected
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="after", round_id="empty")
-    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], rationale="改")
+    result = _material_edit(deps, material["id"], rationale="改")
     assert result["error"] == "invalid_target"
     assert len(list_items(seeded)) == 3
 
@@ -2759,7 +2812,7 @@ def test_material_edit_variant_groups_include_changed_fields(seeded: Path) -> No
     material = work["materials"][0]
     def propose(round_id: str, body: str | None, use_when: str | None) -> str:
         deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="fields", round_id=round_id)
-        return agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body=body, use_when=use_when, rationale="改")["item"]["variantGroup"]
+        return _material_edit(deps, material["id"], body=body, use_when=use_when, rationale="改")["item"]["variantGroup"]
     body_only = propose("b1", "正文", None)
     use_only = propose("u1", None, "提示")
     body_only_again = propose("b2", "正文2", None)
@@ -2796,7 +2849,7 @@ def test_material_edit_different_materials_do_not_share_variant_group(seeded: Pa
     groups = []
     for material in materials:
         deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id=material["id"])
-        groups.append(agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body="改", rationale="改")["item"]["variantGroup"])
+        groups.append(_material_edit(deps, material["id"], body="改", rationale="改")["item"]["variantGroup"])
     assert groups[0] != groups[1]
 
 
@@ -2805,14 +2858,14 @@ def test_material_edit_same_material_shares_variant_group(seeded: Path) -> None:
     material = work["materials"][0]
     for round_id, body in (("r1", "甲"), ("r2", "乙")):
         deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id=round_id)
-        agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), material["id"], body=body, rationale="改")
+        _material_edit(deps, material["id"], body=body, rationale="改")
     items = list_items(seeded)
     assert items[-1]["variantGroup"] == items[-2]["variantGroup"]
 
 
 def test_material_edit_missing_material_is_honest_and_does_not_append(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="mat", round_id="r1")
-    result = agent_module.propose_material_edit_tool(cast(Any, SimpleNamespace(deps=deps)), "missing", body="新", rationale="改")
+    result = _material_edit(deps, "missing", body="新", rationale="改")
     assert result["error"] == "invalid_target"
     assert list_items(seeded) == []
 
@@ -2821,10 +2874,10 @@ def test_material_add_uses_one_minted_id_everywhere(seeded: Path, monkeypatch) -
     values = iter(("m-1", "m-2"))
     monkeypatch.setattr(agent_tools_module, "_new_ulid", lambda: next(values))
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="r1")
-    first = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题", "正文", "提示", rationale="r")
+    first = _material_add(deps, "标题", "正文", "提示", rationale="r")
     item = first["item"]
     assert item["target"]["materialId"] == item["payload"]["materialId"] == item["base"]["materialId"] == "m-1"
-    second = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题2", "正文", "提示", rationale="r")
+    second = _material_add(deps, "标题2", "正文", "提示", rationale="r")
     assert second["item"]["payload"]["materialId"] == "m-2"
 
 
@@ -2835,7 +2888,7 @@ def test_material_add_payload_is_persisted_without_writing_work(seeded: Path, mo
     anchor = work["materials"][0]["id"]
     monkeypatch.setattr(agent_tools_module, "_new_ulid", lambda: "minted-material-id")
     deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="a1")
-    result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), "标题", "正文", "使用提示", anchor, "理由")
+    result = _material_add(deps, "标题", "正文", "使用提示", anchor, "理由")
     expected = {"materialId": "minted-material-id", "title": "标题", "body": "正文", "useWhen": "使用提示", "afterId": anchor}
     assert result["item"]["kind"] == "material.add"
     assert result["item"]["payload"] == expected
@@ -2884,7 +2937,7 @@ def test_material_add_application_rejects_invalid_shape(seeded: Path, case: str)
 def test_material_add_refuses_invalid_target_without_proposal(seeded: Path, title: str, after_id: str | None) -> None:
     work = load_work(seeded)
     deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id="a1")
-    result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), title, "正文", "提示", after_id, "理由")
+    result = _material_add(deps, title, "正文", "提示", after_id, "理由")
     assert result["error"] == "invalid_target"
     assert result["message"]
     assert list_items(seeded) == []
@@ -2908,7 +2961,7 @@ def test_material_add_variant_groups_normalize_title_and_separate_titles(seeded:
     groups = []
     for index, title in enumerate((" 标题 一 ", "标题 一", "标题\t 一", "标题二")):
         deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="add", round_id=f"a{index}")
-        result = agent_module.propose_material_add_tool(cast(Any, SimpleNamespace(deps=deps)), title, "正文", "提示", rationale="理由")
+        result = _material_add(deps, title, "正文", "提示", rationale="理由")
         groups.append(result["item"]["variantGroup"])
     assert groups[0] == groups[1] == groups[2]
     assert groups[0] != groups[3]
