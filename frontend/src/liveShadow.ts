@@ -99,9 +99,7 @@ export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
  * 一条提议 → 这一组列表上该画的影子。
  *
  * `target` 为 `null`（没在看任何一条、或者定位不住）一律不画。`nameOf` 查的是**这一行
- * 现在叫什么**：挪动那几类的绿影画的是同一条记录，名字该跟着真实那一份走，不从提议里
- * 另抄一份（抄的那一份在作者刚改过名时就是旧的）。查不到才退回判定层给的那一格——新添
- * 那几类的对象还不在书里，只有提议里那个名字。
+ * 现在叫什么**，绿影上写谁的名字见 `ghostTitle`。
  */
 export function liveShadowOf(
   target: LiveTarget | null,
@@ -154,14 +152,37 @@ function fieldsShadow(
   if (from !== null) rows[subject] = { of: "removed", into: null, moved };
   const ghosts: LiveGhost[] = [];
   if (to !== null && inGroup(to, group)) {
-    ghosts.push({
-      afterId: afterIdOf(to),
-      title: nameOf(subject) ?? valueOf(after, "title") ?? "",
-      note: "",
-      moved,
-    });
+    ghosts.push({ afterId: afterIdOf(to), title: ghostTitle(subject, after, moved, nameOf), note: "", moved });
   }
   return { rows, ghosts };
+}
+
+/**
+ * 绿影上写谁的名字。**分岔看的是「这一行是不是书里已有的那一条」，不是「哪个先查得到」。**
+ *
+ * - **挪动**（两头都有位置）：画的就是书里那一条记录，名字跟着真实那一份走。
+ * - **新添**（只有新位置）：这一条还不在书里，名字只有提议里那一格。
+ *
+ * 写成 `nameOf(subject) ?? valueOf(after, "title")` 一句、靠「谁先查得到」分，两边碰巧
+ * 都对，可它靠的是一个没人守的巧合：**挪动那几类的判定结果里压根没有名字这一格**——
+ * `chapter.move` / `beat.move` 摆的是「所在卷」「排在谁后面」两行，`time.point.move` /
+ * `plan.node.move` 只摆真的变了的那几格（`facesOf` 只收 `before !== after` 的字段）。
+ * 换句话说，那一句里的 `valueOf(after, "title")` 在挪动这一支上永远是 `null`，把两项
+ * 对调过来跑，448 条一条都不会红——它是一次**等价变异**，不是没被守住。守住这一点的是
+ * 下面「挪动那几类的 after 里没有名字这一格」那条测试。
+ *
+ * 反过来那一半是真的会咬：新添那几类**不查 id 撞没撞**（`assessChapterAdd` 判的是卷和
+ * 落点，`chapterId` 在不在书里一个字都没问），先问书就会把「新添〈乙〉」的绿影写成书里
+ * 那一行的名字〈甲〉——屏幕上多出一行叫〈甲〉的新章，而提议里没有这个名字。
+ */
+function ghostTitle(
+  subject: string,
+  after: Fields,
+  moved: boolean,
+  nameOf: (id: string) => string | undefined,
+): string {
+  if (moved) return nameOf(subject) ?? valueOf(after, "title") ?? "";
+  return valueOf(after, "title") ?? nameOf(subject) ?? "";
 }
 
 /**

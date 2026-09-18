@@ -301,6 +301,32 @@ describe("章节列表六类", () => {
     expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "", moved: false }]);
   });
 
+  it("新添：id 撞上书里已有的一章，绿影上仍是提议里那个名字", () => {
+    /*
+      新添那几类**不查 id 撞没撞**（`assessChapterAdd` 判的是卷在不在、落点在不在，
+      `chapterId` 在不在书里一个字都没问），所以撞得上。撞上时先去书里查名字，屏幕上
+      就会多出一行叫「青绫纸」的新章——而提议说的是新添一章「过渡」。
+    */
+    const target = targetOf(
+      item({
+        kind: "chapter.add",
+        target: { volumeId: "v2", afterId: "c7" },
+        payload: {
+          chapterId: "c3",
+          volumeId: "v2",
+          afterId: "c7",
+          title: "过渡",
+          text: "夜里没有人说话。",
+          outline: "把南市那条线收一收。",
+        },
+      }),
+      chapterWork(),
+    );
+    const shadow = liveShadowOf(target, inVolume("v2"), chapterNameOf);
+    expect(chapterNameOf("c3")).toBe("青绫纸");
+    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "", moved: false }]);
+  });
+
   it("删除：原行红影，不从列表里拿掉，也不画绿影", () => {
     const target = targetOf(
       item({
@@ -335,6 +361,32 @@ describe("章节列表六类", () => {
     expect(to.ghosts).toEqual([{ afterId: "c7", title: "青绫纸", note: "", moved: true }]);
     // 红影按行 id 发，卷二这一组里没有 c3 这一行，画不到它头上。
     expect(to.rows).toEqual({ c3: { of: "removed", into: null, moved: true } });
+  });
+
+  it("挪动：作者刚给这一章改过名，绿影上是新名字——提议里根本没有名字这一格", () => {
+    /*
+      「绿影上写谁的名字」那一支（`ghostTitle`）分岔看的是挪动还是新添，不是「谁先查
+      得到」。守住挪动那一半的是**下面第二条断言**：挪动那几类的判定结果里压根没有名字
+      这一格，所以提议里没有第二份名字可抄。把这条断言删掉，`ghostTitle` 里两项的先后
+      就变成一个没人守的巧合——那时再往挪动那一族塞一格 `title`（比如照 `base` 摆一行
+      「名字」），绿影上就会出现作者已经改掉的旧名字，而一条测试都不会红。
+    */
+    const renamed = (id: string): string | undefined => (id === "c3" ? "甲" : CHAPTER_TITLES[id]);
+    const target = targetOf(
+      item({
+        kind: "chapter.move",
+        target: { chapterId: "c3" },
+        payload: { chapterId: "c3", volumeId: "v2", afterId: "c7" },
+        // 提议那一刻它还叫「乙」——作者之后改成了「甲」。
+        base: { volumeId: "v1", siblings: ["c1", "c2", "c3"], title: "乙" },
+      }),
+      chapterWork(),
+    );
+    if (target.paint.of !== "fields") throw new Error("夹具坏了：挪章该是字段族");
+    expect(Object.keys(target.paint.after)).toEqual(["volumeId", "afterId"]);
+
+    const to = liveShadowOf(target, inVolume("v2"), renamed);
+    expect(to.ghosts).toEqual([{ afterId: "c7", title: "甲", note: "", moved: true }]);
   });
 
   it("拆：被拆的那一行标出来，切出来的新行排在它后面画绿影", () => {
