@@ -246,8 +246,15 @@ describe("章树上的影子", () => {
     pick(moveItem);
     await settleWrites();
 
-    expect(chapterRow("c3").dataset.liveMark).toBe("removed");
+    const was = chapterRow("c3");
+    expect(was.dataset.liveMark).toBe("removed");
+    /*
+      一次挪动要读成一次挪动。真浏览器里看过一版把它说成「要删掉」+「提议新增」——
+      作者读到的是「删一章再建一章」，而提议里那一章一直是同一条记录。
+    */
+    expect(within(was).getByText("挪走")).toBeInTheDocument();
     expect(ghosts()).toEqual(["青绫纸"]);
+    expect(screen.getByText("挪到这里")).toBeInTheDocument();
     /*
       真实顺序一格没动，**两头都要看**：
       - `planWork` 上那一串 id（作品这一侧）；

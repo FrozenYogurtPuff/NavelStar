@@ -45,6 +45,7 @@ export function liveMarkLabel(mark: LiveRowMark | undefined): string | undefined
   if (mark === undefined) return undefined;
   switch (mark.of) {
     case "removed":
+      if (mark.moved) return "挪走";
       return mark.into === null ? "要删掉" : `并进「${mark.into}」`;
     case "focus":
       return "动这一行";
@@ -135,7 +136,9 @@ export function LiveGhostRow({ ghost, indent }: { ghost: LiveGhost; indent: stri
     >
       <span className="min-w-0 flex-1 truncate">{ghost.title}</span>
       {ghost.note !== "" && <span className="shrink-0 text-[12px] opacity-70">{ghost.note}</span>}
-      <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px]">提议新增</span>
+      <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px]">
+        {ghost.moved ? "挪到这里" : "提议新增"}
+      </span>
     </div>
   );
 }

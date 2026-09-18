@@ -298,7 +298,7 @@ describe("章节列表六类", () => {
     const shadow = liveShadowOf(target, inVolume("v2"), chapterNameOf);
     expect(shadow.rows).toEqual({});
     // 书里还没有 c9，名字只能从提议那一格来。
-    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "" }]);
+    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "", moved: false }]);
   });
 
   it("删除：原行红影，不从列表里拿掉，也不画绿影", () => {
@@ -312,7 +312,7 @@ describe("章节列表六类", () => {
       chapterWork(),
     );
     const shadow = liveShadowOf(target, inVolume("v1"), chapterNameOf);
-    expect(shadow.rows).toEqual({ c3: { of: "removed", into: null } });
+    expect(shadow.rows).toEqual({ c3: { of: "removed", into: null, moved: false } });
     expect(shadow.ghosts).toEqual([]);
   });
 
@@ -327,13 +327,14 @@ describe("章节列表六类", () => {
       chapterWork(),
     );
     const from = liveShadowOf(target, inVolume("v1"), chapterNameOf);
-    expect(from.rows).toEqual({ c3: { of: "removed", into: null } });
+    // 挪动：两头都有位置，所以是「挪走」，不是「删掉」——下游那句话按它分。
+    expect(from.rows).toEqual({ c3: { of: "removed", into: null, moved: true } });
     expect(from.ghosts).toEqual([]);
 
     const to = liveShadowOf(target, inVolume("v2"), chapterNameOf);
-    expect(to.ghosts).toEqual([{ afterId: "c7", title: "青绫纸", note: "" }]);
+    expect(to.ghosts).toEqual([{ afterId: "c7", title: "青绫纸", note: "", moved: true }]);
     // 红影按行 id 发，卷二这一组里没有 c3 这一行，画不到它头上。
-    expect(to.rows).toEqual({ c3: { of: "removed", into: null } });
+    expect(to.rows).toEqual({ c3: { of: "removed", into: null, moved: true } });
   });
 
   it("拆：被拆的那一行标出来，切出来的新行排在它后面画绿影", () => {
@@ -351,7 +352,7 @@ describe("章节列表六类", () => {
     expect(shadow.ghosts).toEqual([]);
     expect(shadow.rows["sA"]).toEqual({ of: "focus" });
     expect(shadow.rows["sB"]).toMatchObject({ of: "removed" });
-    expect(shadow.rows["sB"]).not.toEqual({ of: "removed", into: null });
+    expect(shadow.rows["sB"]).not.toEqual({ of: "removed", into: null, moved: false });
   });
 });
 
@@ -381,7 +382,7 @@ describe("节拍六类", () => {
     );
     const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
     expect(shadow.rows).toEqual({});
-    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "火光", note: "" }]);
+    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "火光", note: "", moved: false }]);
   });
 
   it("删除：原行红影", () => {
@@ -395,7 +396,7 @@ describe("节拍六类", () => {
       beatWork(),
     );
     const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
-    expect(shadow.rows).toEqual({ b5: { of: "removed", into: null } });
+    expect(shadow.rows).toEqual({ b5: { of: "removed", into: null, moved: false } });
     expect(shadow.ghosts).toEqual([]);
   });
 
@@ -410,8 +411,8 @@ describe("节拍六类", () => {
       beatWork(),
     );
     const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
-    expect(shadow.rows).toEqual({ b4: { of: "removed", into: null } });
-    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "雨停", note: "" }]);
+    expect(shadow.rows).toEqual({ b4: { of: "removed", into: null, moved: true } });
+    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "雨停", note: "", moved: true }]);
   });
 
   it("改范围：那一行上逐字 diff，位置不动", () => {
@@ -542,9 +543,9 @@ describe("ghostsAfter", () => {
   const shadow = {
     rows: {},
     ghosts: [
-      { afterId: "c7", title: "甲", note: "" },
-      { afterId: null, title: "乙", note: "" },
-      { afterId: "c7", title: "丙", note: "" },
+      { afterId: "c7", title: "甲", note: "", moved: false },
+      { afterId: null, title: "乙", note: "", moved: false },
+      { afterId: "c7", title: "丙", note: "", moved: false },
     ],
   };
 

@@ -51,8 +51,12 @@ export type LiveRowMark =
    *
    * **这一行照旧画在原地**，只是罩一层红——不从真实列表里拿掉（prd：真实数据不随
    * 显示改变）。`into` 是「并进〈谁〉」那一句里的那个名字，只有合并那两类有。
+   *
+   * `moved` 是「它是挪走，不是删掉」。分得开这两件事是因为下游要说的话不一样：真浏览器
+   * 里看过一次「挪章」——原位置写着「要删掉」、新位置写着「提议新增」，一次挪动被说成了
+   * 两件事，作者读到的是「删一章再建一章」。
    */
-  | { of: "removed"; into: string | null }
+  | { of: "removed"; into: string | null; moved: boolean }
   /** 这一行上逐字 diff：改名、改范围。 */
   | { of: "changed"; fields: readonly LiveFieldDiff[] }
   /**
@@ -67,6 +71,8 @@ export type LiveRowMark =
 export type LiveGhost = {
   afterId: string | null;
   title: string;
+  /** 这一行是**挪来**的，不是新添的。理由同 `removed` 上的 `moved`。 */
+  moved: boolean;
   /** 行尾那半截小字（拆 / 合那两类判定层给了：章是「字数 · N 个节拍」，节拍是引文）。没有就是空串。 */
   note: string;
 };
@@ -143,14 +149,16 @@ function fieldsShadow(
     return fields.length === 0 ? NO_SHADOW : { rows: { [subject]: { of: "changed", fields } }, ghosts: [] };
   }
   const rows: Record<string, LiveRowMark> = {};
-  // 挪动两头都有：原地那一行照旧画着、罩一层红，绿影另画在新位置上。
-  if (from !== null) rows[subject] = { of: "removed", into: null };
+  // 两头都有位置 = 挪动：原地那一行照旧画着、罩一层红，绿影另画在新位置上。
+  const moved = from !== null && to !== null;
+  if (from !== null) rows[subject] = { of: "removed", into: null, moved };
   const ghosts: LiveGhost[] = [];
   if (to !== null && inGroup(to, group)) {
     ghosts.push({
       afterId: afterIdOf(to),
       title: nameOf(subject) ?? valueOf(after, "title") ?? "",
       note: "",
+      moved,
     });
   }
   return { rows, ghosts };
@@ -218,13 +226,16 @@ function structureShadow(
   const afterIds = new Set(after.map((line) => line.id));
   for (const line of before) {
     // 合并那两类在这几行上带着「并进〈谁〉」——不说一句，作者看不出它们去了哪儿。
-    if (!afterIds.has(line.id)) rows[line.id] = { of: "removed", into: line.mergedInto ?? null };
+    // 拆 / 合没有「挪走」这回事：`before` 有 `after` 没有的，是真的被拿掉了。
+    if (!afterIds.has(line.id)) {
+      rows[line.id] = { of: "removed", into: line.mergedInto ?? null, moved: false };
+    }
   }
   const ghosts: LiveGhost[] = [];
   let lastReal: string | null = null;
   for (const line of after) {
     if (!beforeIds.has(line.id)) {
-      ghosts.push({ afterId: lastReal, title: line.name, note: line.note });
+      ghosts.push({ afterId: lastReal, title: line.name, note: line.note, moved: false });
       continue;
     }
     lastReal = line.id;
