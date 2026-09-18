@@ -829,6 +829,15 @@ def _user_message(payload: dict[str, Any]) -> tuple[dict[str, Any], str]:
     return latest, content if isinstance(content, str) else json.dumps(content, ensure_ascii=False)
 
 
+def _summary_generator(model: Any) -> Any:
+    async def generate(*, chapter_id: str, chapter_title: str, chapter_text: str) -> str:
+        return await generate_chapter_summary(
+            chapter_id=chapter_id, chapter_title=chapter_title, chapter_text=chapter_text, model=model,
+        )
+
+    return generate
+
+
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
                   focus: dict[str, Any]) -> Any:
     from pydantic_ai.ui.ag_ui import AGUIAdapter
@@ -900,15 +909,10 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     filtered_request = Request(request.scope, receive)
     work = load_work(package)
     round_id = str(uuid4())
-    async def summary_generator(*, chapter_id: str, chapter_text: str) -> str:
-        return await generate_chapter_summary(
-            package=package, chapter_id=chapter_id, chapter_text=chapter_text, model=model,
-        )
-
     deps = AgentDeps(
         work=work, now_time_id=now_time_id, focus=focus,
         package=package, thread_id=thread_id, round_id=round_id,
-        summary_generator=summary_generator,
+        summary_generator=_summary_generator(model),
     )
     history = load_history(package, thread_id)
     focus_line = f"当前焦点是{focus.get('kind', '未知类型')}，id 为 {focus.get('id', focus.get('chapterId', '未知'))}。"

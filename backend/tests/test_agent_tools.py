@@ -3,7 +3,7 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -298,26 +298,32 @@ async def test_chapter_summary_prompt_pins_soft_200_character_length_without_har
                 assert "约 200 字" in self.outer.prompt
                 assert "不要硬截断" in self.outer.prompt
                 yield "摘要"
-        def run_stream(self, *_args):
+        def run_stream(self, request):
+            assert "《入司》" in request
+            assert "c1" in request
             stream = self.Stream()
             stream.outer = self
             return stream
 
     monkeypatch.setattr("pydantic_ai.Agent", FakeAgent)
-    assert await generate_chapter_summary(package="unused", chapter_id="c1", chapter_text="正文", model="same") == "摘要"
+    assert await generate_chapter_summary(
+        chapter_id="c1", chapter_title="入司", chapter_text="正文", model="same",
+    ) == "摘要"
 
 
 @pytest.mark.anyio
-async def test_read_chapter_summary_is_generated_on_first_model_use_and_persisted(seeded, monkeypatch) -> None:
-    from backend import agent_tools
+async def test_read_chapter_summary_is_generated_on_first_model_use_and_persisted(seeded) -> None:
+    import backend.agent as agent_module
 
     calls: list[str] = []
-    def generate(**kwargs):
+    async def generate(**kwargs):
         calls.append(kwargs["chapter_id"])
         return "这一章的摘要。"
-    monkeypatch.setattr(agent_tools, "generate_chapter_summary", generate)
-    deps = SimpleNamespace(package=str(seeded), thread_id="summary", now_time_id=None, work=load_work(seeded))
-    result = await agent_tools.read_chapter_tool(deps, "c1")
+    deps = agent_module.AgentDeps(
+        package=str(seeded), thread_id="summary", round_id="summary", now_time_id=None,
+        focus={}, work=load_work(seeded), summary_generator=generate,
+    )
+    result = await agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1")
     assert result["chapter_summary"] == "这一章的摘要。"
     assert calls == ["c1"]
     with connect(seeded) as conn:
@@ -325,37 +331,41 @@ async def test_read_chapter_summary_is_generated_on_first_model_use_and_persiste
 
 
 @pytest.mark.anyio
-async def test_read_chapter_summary_reuses_same_version_without_regenerating(seeded, monkeypatch) -> None:
-    from backend import agent_tools
+async def test_read_chapter_summary_reuses_same_version_without_regenerating(seeded) -> None:
+    import backend.agent as agent_module
 
     calls: list[str] = []
-    def generate(**kwargs):
+    async def generate(**kwargs):
         calls.append(kwargs["chapter_id"])
         return "固定摘要。"
-    monkeypatch.setattr(agent_tools, "generate_chapter_summary", generate)
-    deps = SimpleNamespace(package=str(seeded), thread_id="summary", now_time_id=None, work=load_work(seeded))
-    assert (await agent_tools.read_chapter_tool(deps, "c1"))["chapter_summary"] == "固定摘要。"
-    assert (await agent_tools.read_chapter_tool(deps, "c1"))["chapter_summary"] == "固定摘要。"
+    deps = agent_module.AgentDeps(
+        package=str(seeded), thread_id="summary", round_id="summary", now_time_id=None,
+        focus={}, work=load_work(seeded), summary_generator=generate,
+    )
+    assert (await agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1"))["chapter_summary"] == "固定摘要。"
+    assert (await agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1"))["chapter_summary"] == "固定摘要。"
     assert calls == ["c1"]
 
 
 @pytest.mark.anyio
-async def test_read_chapter_summary_regenerates_after_chapter_version_changes(seeded, monkeypatch) -> None:
-    from backend import agent_tools
+async def test_read_chapter_summary_regenerates_after_chapter_version_changes(seeded) -> None:
+    import backend.agent as agent_module
     from backend.storage import connect
 
     calls: list[str] = []
-    def generate(**kwargs):
+    async def generate(**kwargs):
         calls.append(kwargs["chapter_id"])
         return f"摘要 {len(calls)}"
-    monkeypatch.setattr(agent_tools, "generate_chapter_summary", generate)
-    deps = SimpleNamespace(package=str(seeded), thread_id="summary", now_time_id=None, work=load_work(seeded))
-    assert (await agent_tools.read_chapter_tool(deps, "c1"))["chapter_summary"] == "摘要 1"
+    deps = agent_module.AgentDeps(
+        package=str(seeded), thread_id="summary", round_id="summary", now_time_id=None,
+        focus={}, work=load_work(seeded), summary_generator=generate,
+    )
+    assert (await agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1"))["chapter_summary"] == "摘要 1"
     with connect(seeded) as conn:
         conn.execute("UPDATE chapter SET text = text || '改', version = version + 1 WHERE id = 'c1'")
         conn.commit()
     deps.work = load_work(seeded)
-    assert (await agent_tools.read_chapter_tool(deps, "c1"))["chapter_summary"] == "摘要 2"
+    assert (await agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1"))["chapter_summary"] == "摘要 2"
     with connect(seeded) as conn:
         stored_version = conn.execute(
             "SELECT summary_of_version FROM chapter_summary WHERE chapter_id = 'c1'"
@@ -365,23 +375,25 @@ async def test_read_chapter_summary_regenerates_after_chapter_version_changes(se
 
 
 @pytest.mark.anyio
-async def test_changing_another_chapter_does_not_regenerate_this_summary(seeded, monkeypatch) -> None:
-    from backend import agent_tools
+async def test_changing_another_chapter_does_not_regenerate_this_summary(seeded) -> None:
+    import backend.agent as agent_module
     from backend.storage import connect
 
     calls: list[str] = []
-    def generate(**kwargs):
+    async def generate(**kwargs):
         calls.append(kwargs["chapter_id"])
         return f"摘要 {len(calls)}"
-    monkeypatch.setattr(agent_tools, "generate_chapter_summary", generate)
-    deps = SimpleNamespace(package=str(seeded), thread_id="summary", now_time_id=None, work=load_work(seeded))
-    await agent_tools.read_chapter_tool(deps, "c1")
+    deps = agent_module.AgentDeps(
+        package=str(seeded), thread_id="summary", round_id="summary", now_time_id=None,
+        focus={}, work=load_work(seeded), summary_generator=generate,
+    )
+    await agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1")
     with connect(seeded) as conn:
         conn.execute("UPDATE chapter SET text = text || '改', version = version + 1 WHERE id = 'c2'")
         conn.execute("UPDATE work SET revision = revision + 1")
         conn.commit()
     deps.work = load_work(seeded)
-    await agent_tools.read_chapter_tool(deps, "c1")
+    await agent_module.read_chapter_tool(cast(Any, SimpleNamespace(deps=deps)), "c1")
     assert calls == ["c1"]
 
 

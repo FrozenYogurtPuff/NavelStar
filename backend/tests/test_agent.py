@@ -1716,6 +1716,23 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
     }
 
 
+@pytest.mark.anyio
+async def test_chapter_summary_generator_uses_current_round_model_and_title(monkeypatch) -> None:
+    seen: dict[str, Any] = {}
+    model = object()
+
+    async def fake_generate(**kwargs: Any) -> str:
+        seen.update(kwargs)
+        return "摘要"
+
+    monkeypatch.setattr(agent_module, "generate_chapter_summary", fake_generate)
+    result = await agent_module._summary_generator(model)(
+        chapter_id="c1", chapter_title="入司", chapter_text="正文",
+    )
+    assert result == "摘要"
+    assert seen == {"chapter_id": "c1", "chapter_title": "入司", "chapter_text": "正文", "model": model}
+
+
 def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, monkeypatch) -> None:
     """七个工具全都要对得上，不只是被 dispatch 测试跑到的那一个。
 
@@ -1991,7 +2008,8 @@ def _unnamed_id_paths(value: Any, named: dict[str, str], path: str = "result") -
     "tool_name",
     [name for name in _registered_tool_calls() if name.startswith("read_")],
 )
-def test_every_read_tool_pairs_sample_ids_with_names(
+@pytest.mark.anyio
+async def test_every_read_tool_pairs_sample_ids_with_names(
     seeded: Path, tool_name: str,
 ) -> None:
     work = load_work(seeded)
@@ -2001,6 +2019,8 @@ def test_every_read_tool_pairs_sample_ids_with_names(
         thread_id=f"named-{tool_name}", round_id=f"named-{tool_name}",
     )
     result = function(cast(Any, SimpleNamespace(deps=deps)), **arguments)
+    if inspect.iscoroutine(result):
+        result = await result
     assert _unnamed_id_paths(result, _named_ids(work)) == []
 
 
