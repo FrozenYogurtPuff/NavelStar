@@ -871,14 +871,10 @@ function Item({
    * 什么都没画、还锁着的屏幕前，比点不动更糟。**L6 接上时这里跟着放宽就行，不必再动
    * 这张卡的别处。**
    *
-   * `plan` 这一支是 L5 放进来的：计划页那棵树上的影子这一单接好了。时间轴那一格
-   * （`planPane: "timeline"`）**还没画**，所以它暂时另挡一道——同一条理由，等它接上再拆。
+   * `plan` 这一支两格都放进来了：那棵树是 L5、时间轴是 L6，两边的影子都接好了。
    */
   const onScreen =
-    live !== null &&
-    !isUnlocatable(live) &&
-    (live.place.page === "write" ||
-      (live.place.page === "plan" && live.place.planPane === "tree"))
+    live !== null && !isUnlocatable(live) && (live.place.page === "write" || live.place.page === "plan")
       ? live
       : null;
   /**

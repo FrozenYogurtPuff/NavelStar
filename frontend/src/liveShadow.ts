@@ -32,7 +32,7 @@
  */
 
 import type { Fields, StructureLine, StructureUnit } from "./changeList";
-import type { LiveSlot, LiveTarget } from "./liveTarget";
+import type { LiveSlot, LiveSpan, LiveTarget } from "./liveTarget";
 
 /**
  * 一行上一格字段的前后。下游拿它做逐字 diff（`diff.ts` 的 `diffChars`）。
@@ -134,13 +134,16 @@ export function liveShadowOf(
  * 正文里画的一段候选。**红绿两色的口径和树上那一套一字不差**：旧的红、新的绿；
  * 只有新的画绿，只有旧的画红。
  *
- * `splitAt` 是一条界，不是一段——拆那两类要作者看的是「从这里切开」，`start === end`
- * 的一段在屏幕上量不出宽度（`getClientRects` 对塌缩的区间回空表），所以它另成一档，
- * 由渲染那一头画一条竖线。
+ * `splitAt` / `mergeAt` 是**一条界**，不是一段——拆要作者看的是「从这里切开」，合要
+ * 看的是「这几条界没了」。`start === end` 的一段在屏幕上量不出宽度（`getClientRects`
+ * 对塌缩的区间回空表），所以它们另成两档，由渲染那一头各画一条竖线。
  */
 export type LiveBand =
   | { of: "removed" | "added"; start: number; end: number }
-  | { of: "splitAt"; at: number };
+  /** 要多出来的一条界（拆），画绿。 */
+  | { of: "splitAt"; at: number }
+  /** 要消失的一条界（合），画红。和 `splitAt` 对称：多一条 / 少几条，一眼看得出。 */
+  | { of: "mergeAt"; at: number };
 
 export const NO_BANDS: readonly LiveBand[] = [];
 
@@ -161,24 +164,49 @@ export const NO_BANDS: readonly LiveBand[] = [];
  * - `beat.add`：只有新范围，画绿。没定范围的（`band.to` 为 `null`）不画——那一拍本来就
  *   还没压在正文上。
  *
- * ## 拆 / 合
+ * ## 拆 / 合：画界，不铺色
  *
- * 拆那两类只画**切点**那条界。不画「旧范围红 + 新范围绿」是试出来的：拆一拍那一刻，
- * 旧范围是 `[s,e)`、留下那一半是 `[s,offset)`、切出来那一半是 `[offset,e)`，三段并起来
- * 整段既红又绿——作者看到的是一整章被涂满，等于什么都没说。
+ * **拆画要多出来的那一条界（绿），合画要消失的那几条界（红）。** 两者对称，一眼看得出
+ * 「多一条 / 少几条」。
  *
- * **合并那两类这一单没画**，理由同上：合完之后的新范围是几拍的并集，把它画成绿、把被
- * 并掉的那几拍画成红，红整个在绿里面，屏幕上只剩一片绿。要画得有意义得先定一套「只画
- * 覆盖变了的那几段」的口径，那是另一套画法，不是这一套的延伸——记在这里，等作者看过
- * 拆那条界之后再定。
+ * 不铺色是试出来的，两边各有各的坏法：拆一拍那一刻，旧范围是 `[s,e)`、留下那一半是
+ * `[s,offset)`、切出来那一半是 `[offset,e)`，三段并起来整段既红又绿；合完之后的新范围
+ * 是几拍的并集，把它铺绿、把被并掉的那几拍铺红，红整个在绿里面，屏幕上只剩一片绿。
+ * 两种都是「一整章被涂满」，等于什么都没说。
+ *
+ * 合并那一族要消失的界在哪儿：**被并掉的那几拍各自的起点**。合 [A, B, C] 留下 A，A|B
+ * 和 B|C 两条界没了，而它们正好落在 B 和 C 的起点上。「被并掉的」= `before` 里有、
+ * `after` 里没有的那几行（同 `structureShadow` 那一段的算法，同一个判据）。
+ *
+ * **只有节拍那一族有界可画。** `chapter.merge` 合的是几章，章与章之间没有「正文里的
+ * 一个偏移」——两章是两份正文，那条界不在任何一章的字里面。所以按 `unit` 挡掉。
+ *
+ * `rangeOf` 问的是**某一拍现在压在正文哪一段**。这一层拿不到作品，和 `liveShadowOf`
+ * 的 `nameOf` 同一个路子：由渲染那一头递进来。查不到（那一拍不在书里 / 还没定范围）
+ * 就不画那一条——同「定位不住就不画」。
  */
-export function liveBandsOf(target: LiveTarget | null, chapterId: string): readonly LiveBand[] {
+export function liveBandsOf(
+  target: LiveTarget | null,
+  chapterId: string,
+  rangeOf: (beatId: string) => LiveSpan | null,
+): readonly LiveBand[] {
   if (target === null) return NO_BANDS;
   const paint = target.paint;
   if (paint.of === "structure") {
     const cut = paint.splitAt;
-    if (cut === undefined || cut.chapterId !== chapterId) return NO_BANDS;
-    return [{ of: "splitAt", at: cut.start }];
+    if (cut !== undefined) {
+      return cut.chapterId === chapterId ? [{ of: "splitAt", at: cut.start }] : NO_BANDS;
+    }
+    if (paint.unit !== "个节拍") return NO_BANDS;
+    const kept = new Set(paint.after.map((line) => line.id));
+    const bands: LiveBand[] = [];
+    for (const line of paint.before) {
+      if (kept.has(line.id)) continue;
+      const span = rangeOf(line.id);
+      if (span === null || span.chapterId !== chapterId) continue;
+      bands.push({ of: "mergeAt", at: span.start });
+    }
+    return bands;
   }
   if (paint.of !== "fields" || paint.band === undefined) return NO_BANDS;
   const bands: LiveBand[] = [];

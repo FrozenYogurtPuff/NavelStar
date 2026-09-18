@@ -103,6 +103,7 @@ import type { ChapterDeleteImpact } from "../api/writes";
 import { LiveCapsule } from "./LiveCapsule";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { ghostsAfter, liveBandsOf, liveShadowOf } from "../liveShadow";
+import type { LiveSpan } from "../liveTarget";
 import { LiveFields, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { CollabPaneSlot, useFocusComposer } from "./CollabDock";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
@@ -4752,6 +4753,25 @@ export function WriteSurface() {
       active: beat.id === session.beatId && !session.liveLocked,
     }),
   );
+  /**
+   * 某一拍现在压在正文哪一段（`liveBandsOf` 的 `rangeOf`）。
+   *
+   * **全书找，不只找这一章**：合并那一族要画的那几条界来自被并掉的那几拍，而「它们
+   * 在不在作者正打开的这一章里」得由查出来的 `chapterId` 说了算。只喂这一章的那几拍，
+   * 纯函数那一侧的认章就成了一道永远不响的闸。
+   *
+   * 还没定范围的回 `null`：那一拍没压在正文上，界也就无处可画（定位不住就不画）。
+   */
+  const beatSpanOf = (beatId: string): LiveSpan | null => {
+    for (const one of session.planWork.chapters) {
+      const beat = one.beats.find((each) => each.id === beatId);
+      if (beat === undefined) continue;
+      return beat.range === null
+        ? null
+        : { chapterId: one.id, start: beat.range.start, end: beat.range.end };
+    }
+    return null;
+  };
   const previewing = preview !== null && preview.chapterId === chapter.id;
   /**
    * live 画着东西的时候节拍模式让位。
@@ -5211,7 +5231,7 @@ export function WriteSurface() {
               色带一个字不动——`beatBands` 上面那一段说了为什么两层不能合成一层。
               这一条不在这一章、或者这一类根本没有范围可画时，`liveBandsOf` 回空表。
             */
-            liveBands={liveBandsOf(session.liveTarget, chapter.id)}
+            liveBands={liveBandsOf(session.liveTarget, chapter.id, beatSpanOf)}
             initialBeatSelection={initialBeatSelection}
             writingTarget={
               session.writingTarget?.chapterId === chapter.id

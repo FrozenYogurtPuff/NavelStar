@@ -937,3 +937,191 @@ describe("故事计划页 · 画着影子的时候写不出去", () => {
     confirm.mockRestore();
   });
 });
+
+/* ==========================================================================
+ * L6：时间轴
+ * ========================================================================== */
+
+/**
+ * 时刻那四类在**时间轴那一格**画出来，期间那一片写不动。
+ *
+ * 夹具里：`sf1`（入司之前）→ t0；`sf2`（卷一 · 青绫）→ t1 入司夜、t2 名册被点、
+ * `sf3`（青绫案发）→ t3 青绫抵司、t4 南市火后、t5 结案前夜；`sf4` 空文件夹。
+ */
+describe("时间轴上的影子", () => {
+  const renameItem = () =>
+    item({
+      id: "tpr1",
+      kind: "time.point.rename",
+      target: { id: "t1" },
+      payload: { title: "初雪那夜" },
+      base: {
+        exists: true,
+        title: "入司夜",
+        description: "沈砚第一次值夜。世界按旧例运转。",
+      },
+    });
+
+  const moveItem = () =>
+    item({
+      id: "tpm1",
+      kind: "time.point.move",
+      target: { id: "t1" },
+      payload: { parent_id: "sf3", after_id: "t3" },
+      base: { exists: true, parent_id: "sf2", after_id: null },
+    });
+
+  const removeItem = () =>
+    item({
+      id: "tpd1",
+      kind: "time.point.remove",
+      target: { id: "t2" },
+      payload: {},
+      base: { exists: true, title: "名册被点" },
+    });
+
+  const addItem = () =>
+    item({
+      id: "tpa1",
+      kind: "time.point.add",
+      target: { parent_id: "sf3", after_id: "t3" },
+      payload: { title: "初雪那夜" },
+      base: { siblings: [{ id: "t3", title: "青绫抵司" }] },
+    });
+
+  /**
+   * 真实那棵时间树的形状，逐格。**不只比条数**：挪一条和改一个名都不改条数，
+   * 只数个数的话候选悄悄写进真实树也看不出来。
+   */
+  const realTree = () =>
+    session()
+      .planWork.timeNodes.map(
+        (one) => `${one.id}/${one.parentId ?? "-"}/${one.position}/${one.title}`,
+      )
+      .sort();
+
+  const ghosts = (title: string) =>
+    Array.from(document.querySelectorAll(`[data-live-ghost="${title}"]`));
+
+  it("落点把人带到时间轴那一格，选中的是提议说的那一条", () => {
+    open("write");
+    pick(moveItem());
+    expect(session().surface).toBe("plan");
+    expect(session().planPane).toBe("timeline");
+    expect(session().timeNodeId).toBe("t1");
+  });
+
+  it("改名：那一行上逐字 diff，真实的标题一个字没改", () => {
+    open("plan");
+    const before = realTree();
+    pick(renameItem());
+    // 逐字 diff 把名字拆成好几段，所以「初雪那夜」这四个字会出现在那一行上。
+    expect(screen.getAllByText(/初雪/).length).toBeGreaterThan(0);
+    expect(realTree()).toEqual(before);
+  });
+
+  it("新添：落点后面一行绿影，真实的时刻一条没多", () => {
+    open("plan");
+    const before = realTree();
+    pick(addItem());
+    expect(ghosts("初雪那夜").length).toBeGreaterThan(0);
+    expect(realTree()).toEqual(before);
+  });
+
+  it("挪动：原位置说「挪走」，新那一层一行绿影，真实树一格没动", () => {
+    open("plan");
+    const before = realTree();
+    pick(moveItem());
+    expect(screen.getAllByText("挪走").length).toBeGreaterThan(0);
+    // 绿影上是它现在的名字（书里那一份），不是从提议里抄的。
+    expect(ghosts("入司夜").length).toBeGreaterThan(0);
+    expect(realTree()).toEqual(before);
+  });
+
+  it("删除：原行说「要删掉」，那一行还在轴上，真实树一格没动", () => {
+    open("plan");
+    const before = realTree();
+    pick(removeItem());
+    expect(screen.getAllByText("要删掉").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("名册被点").length).toBeGreaterThan(0);
+    expect(realTree()).toEqual(before);
+  });
+});
+
+describe("时间轴 · 画着影子的时候写不出去", () => {
+  const removeItem = () =>
+    item({
+      id: "tpd1",
+      kind: "time.point.remove",
+      target: { id: "t2" },
+      payload: {},
+      base: { exists: true, title: "名册被点" },
+    });
+
+  /** 判据：真实那棵树逐格没动（不只比条数，理由同上面 `realTree`）。 */
+  const shape = () =>
+    session()
+      .planWork.timeNodes.map(
+        (one) => `${one.id}/${one.parentId ?? "-"}/${one.position}/${one.title}`,
+      )
+      .sort();
+
+  it("新建时间点 / 新建文件夹：点了一笔没写出去", async () => {
+    open("plan");
+    pick(removeItem());
+    const before = shape();
+    fireEvent.click(screen.getByRole("button", { name: /新建时间点/ }));
+    fireEvent.click(screen.getByRole("button", { name: /新建文件夹/ }));
+    await settleWrites();
+    expect(shape()).toEqual(before);
+  });
+
+  it("详情页改标题与描述：敲进去一个字都不落", async () => {
+    open("plan");
+    pick(removeItem());
+    const before = shape();
+    const title = screen.getByLabelText("时间点名称") as HTMLInputElement;
+    const description = screen.getByLabelText("描述") as HTMLTextAreaElement;
+    fireEvent.change(title, { target: { value: "改掉的名字" } });
+    fireEvent.change(description, { target: { value: "改掉的描述" } });
+    await settleWrites();
+    expect(shape()).toEqual(before);
+  });
+
+  it("详情页删除：点了连确认框都不弹", async () => {
+    /*
+      **判据是确认框弹没弹**，不是「那一条还在」：这一刀先摆一个确认框，测试里把
+      `confirm` 桩成 `false` 的话，锁着和没锁着屏幕上都一样什么都没发生——那样的断言
+      拆掉闸照样绿（上一单在「删故事线」上栽过一次）。闸在确认框之前，所以问它。
+    */
+    open("plan");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    pick(removeItem());
+    fireEvent.click(screen.getByRole("button", { name: "删除" }));
+    await settleWrites();
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+
+  it("解散分组：点了一笔没写出去", async () => {
+    open("plan");
+    pick(removeItem());
+    // 选中一个文件夹，详情页才摆得出「解散分组」。
+    act(() => session().setTimeNodeId("sf3"));
+    const before = shape();
+    fireEvent.click(screen.getByRole("button", { name: "解散分组" }));
+    await settleWrites();
+    expect(shape()).toEqual(before);
+  });
+
+  it("连内容删除：点了连确认框都不弹", async () => {
+    open("plan");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
+    pick(removeItem());
+    act(() => session().setTimeNodeId("sf3"));
+    fireEvent.click(screen.getByRole("button", { name: "连内容删除" }));
+    await settleWrites();
+    expect(confirm).not.toHaveBeenCalled();
+    confirm.mockRestore();
+  });
+});

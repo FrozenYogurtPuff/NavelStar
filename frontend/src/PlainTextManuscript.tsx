@@ -562,7 +562,8 @@ export function PlainTextManuscript({
     */
     const nextLive: LiveBandVisual[] = [];
     for (const band of liveBands) {
-      if (band.of === "splitAt") {
+      // 两档「界」（拆要多出来的、合要消失的）量的都是一个点，不是一段。
+      if (band.of === "splitAt" || band.of === "mergeAt") {
         const rect = caretRect(editor, scroll, clamp(band.at, 0, rawText.length));
         if (rect !== null) nextLive.push({ band, rects: [rect] });
         continue;
@@ -1509,12 +1510,16 @@ export function PlainTextManuscript({
           标签仍然点得着（这一层不吃指针）。
       */}
       {liveVisuals.map((visual, index) =>
-        visual.band.of === "splitAt" ? (
+        visual.band.of === "splitAt" || visual.band.of === "mergeAt" ? (
+          /*
+            一条界。**两档同一个形状、只换颜色**：拆要多出来的那一条画绿，合要消失的
+            那几条画红。长得不一样的话，作者得先学两套记号才读得懂同一件事。
+          */
           <div
             key={`live-${index}`}
-            data-live-band="splitAt"
+            data-live-band={visual.band.of}
             aria-hidden="true"
-            className="pointer-events-none absolute z-[5] rounded-full bg-[#2f6b41]"
+            className={`pointer-events-none absolute z-[5] rounded-full ${visual.band.of === "splitAt" ? "bg-[#2f6b41]" : "bg-[#9d5050]"}`}
             style={{
               top: visual.rects[0].top,
               left: visual.rects[0].left - 1,

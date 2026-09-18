@@ -118,6 +118,23 @@ describe("正文上的候选色带", () => {
     expect((cut as HTMLElement).style.height).toBe(`${LINE_HEIGHT}px`);
   });
 
+  it("合并：要消失的那几条界画成红，和拆那条绿界同一个形状", () => {
+    /*
+      拆画要**多出来**的一条界（绿），合画要**消失**的那几条（红）——两者对称，
+      一眼看得出「多一条 / 少几条」。不铺色的理由写在 `liveBandsOf` 抬头里。
+    */
+    const { container } = mount([
+      { of: "mergeAt", at: 6 },
+      { of: "mergeAt", at: 12 },
+    ]);
+    const cuts = Array.from(container.querySelectorAll('[data-live-band="mergeAt"]'));
+    expect(cuts.length).toBe(2);
+    // 同一个形状：2px 宽的一条竖线，只有颜色和拆那一条不同。
+    expect((cuts[0] as HTMLElement).style.width).toBe("2px");
+    expect(cuts[0].className).toContain("bg-[#9d5050]");
+    expect(container.querySelector('[data-live-band="splitAt"]')).toBeNull();
+  });
+
   it("一段都没有的时候，正文上一层壳都不多", () => {
     const { container } = mount([]);
     expect(bandsIn(container)).toEqual([]);

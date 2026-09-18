@@ -1506,13 +1506,18 @@ function SessionState({
         那一条链画的是 `planFocusId` 那一层的孩子，不落的话作者被带到计划页、左栏的影子
         画着，中间那条链却还停在别的一层上。
 
-        时间轴那一格（`planPane: "timeline"`）**这一单还不跳**：那一片的影子还没画，
-        跳过去就是把作者带到一页什么都没有、还锁着的屏幕前。点卡那一头也还不给它入口
-        （`ChangeListPanel` 的 `onScreen` 只放 `planPane === "tree"`），两处同一条理由。
+        时间轴那一格（`planPane: "timeline"`）走同一支的另一半（L6）：`timeNodeId` 为
+        `null` 是「不动作者当前选中的那一个」（新添一个时刻，对象还不在书里），同
+        `nodeId` 那一句。
       */
       if (place.page === "plan") {
-        if (place.planPane !== "tree") continue;
         queue.flush();
+        if (place.planPane === "timeline") {
+          if (place.timeNodeId !== null) setTimeNodeId(place.timeNodeId);
+          setPlanPane("timeline");
+          setSurface("plan");
+          continue;
+        }
         setLineId(place.lineId);
         if (place.nodeId !== null) {
           setPlanFocusId(nodeById(planWork, place.nodeId)?.parentId ?? null);

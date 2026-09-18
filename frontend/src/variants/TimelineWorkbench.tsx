@@ -12,6 +12,8 @@ import {
   type CardChange,
 } from "../model";
 import { timeSubtreeIds } from "../model";
+import { ghostsAfter, liveShadowOf } from "../liveShadow";
+import { LiveFields, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
 import { Caret, Glyph, Kicker, Tag, TinyButton } from "../ui";
@@ -199,6 +201,23 @@ function TimelineList({
     setHovered(row?.dataset.rowId ?? null);
   };
 
+  /**
+   * 画着影子的时候这一片一个字都写不出去（L6）。
+   *
+   * **判据只有 `session.liveLocked` 一个**，同创作页那棵树和计划页——不在这里另立一份。
+   * 闸放在每一个写入口的处理器里，不是靠外面罩一层 `pointer-events-none`。
+   */
+  const timelineLocked = session.liveLocked;
+  /** 这一行现在叫什么。绿影上挪来的那一行照书里这一份走，不从提议里另抄。 */
+  const timeNameOf = (id: string): string | undefined =>
+    currentWork.timeNodes.find((one) => one.id === id)?.title;
+  /**
+   * 某一层兄弟上的影子。**按层现算**：时间轴是多层的，一份影子往下传会把「收进这个
+   * 文件夹」的绿影画到顶层去。
+   */
+  const shadowAt = (parentId: string | null) =>
+    liveShadowOf(session.liveTarget, { in: "timePoints", parentId }, timeNameOf);
+
   const forbidden = dragging
     ? timeSubtreeIds(currentWork.timeNodes, dragging)
     : new Set<string>();
@@ -213,6 +232,8 @@ function TimelineList({
     const id = dragging;
     endDrag();
     if (!id) return;
+    // 三个放下点（行间那道缝、行本身、文件夹）都走这一条路，所以闸只要这一道。
+    if (timelineLocked) return;
     if (target.kind === "end") {
       session.relocateTimeNode(
         id,
@@ -414,6 +435,8 @@ function TimelineList({
           <button
             type="button"
             onClick={() => {
+              // 闸在**确认框之前**：锁着的时候连问都不该问一句。
+              if (timelineLocked) return;
               if (
                 window.confirm(
                   `删除这 ${unusedIds.length} 个没有任何引用的时间点？`,
@@ -441,8 +464,16 @@ function TimelineList({
             没有符合的时间点。
           </p>
         )}
+        {/* 顶层最前那几行绿影：它前面没有真行，只有这里问得到。 */}
+        {ghostsAfter(shadowAt(null), null).map((ghost, at) => (
+          <LiveGhostRow key={`ghost-top-${at}`} ghost={ghost} indent="mx-2" />
+        ))}
         {rows.map(({ node, depth }) => {
           const selected = session.timeNodeId === node.id;
+          const mark = shadowAt(node.parentId).rows[node.id];
+          const markLabel = liveMarkLabel(mark);
+          /** 排在这一行后面的绿影（同一层的下一个位置）。 */
+          const after = ghostsAfter(shadowAt(node.parentId), node.id);
           if (node.kind === "folder") {
             const open = !collapsed.has(node.id);
             const isTarget =
@@ -479,7 +510,7 @@ function TimelineList({
                       onToggle(node.id);
                       session.setTimeNodeId(node.id);
                     }}
-                    className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold transition ${
+                    className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold transition ${liveMarkClass(mark)} ${
                       isTarget && canAccept
                         ? "bg-[#fff4dc] ring-1 ring-[#c69745]"
                         : selected
@@ -490,9 +521,27 @@ function TimelineList({
                     }`}
                   >
                     <Caret open={open} className="text-[#a79b8d]" />
-                    <span className="min-w-0 flex-1 truncate">{node.title}</span>
+                    <span className="min-w-0 flex-1 truncate">
+                      <LiveName mark={mark} title={node.title} />
+                    </span>
+                    {markLabel !== undefined && (
+                      <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">
+                        {markLabel}
+                      </span>
+                    )}
                   </button>
+                  <LiveFields mark={mark} />
                 </div>
+                {/* 这个文件夹**底下那一层**的最前。收起来的时候不画：那一层在屏幕上
+                    整个不在，一行绿影摆在收起的文件夹下面读不出它属于谁。 */}
+                {open &&
+                  ghostsAfter(shadowAt(node.id), null).map((ghost, at) => (
+                    <LiveGhostRow
+                      key={`ghost-in-${at}`}
+                      ghost={ghost}
+                      indent="mx-2 ml-8"
+                    />
+                  ))}
                 {/* An empty folder has no interior on screen, so the only thing
                     to aim at is its own row — and the 8px strip just below that
                     belongs to the *next* row, at whatever depth that sits. Drop
@@ -519,6 +568,9 @@ function TimelineList({
                     </div>
                   </div>
                 )}
+                {after.map((ghost, at) => (
+                  <LiveGhostRow key={`ghost-${node.id}-${at}`} ghost={ghost} indent="mx-2" />
+                ))}
               </Fragment>
             );
           }
@@ -566,7 +618,7 @@ function TimelineList({
                 type="button"
                 {...dragProps(node)}
                 onClick={() => session.setTimeNodeId(node.id)}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${liveMarkClass(mark)} ${
                   selected
                     ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
                     : hovered === node.id
@@ -575,15 +627,24 @@ function TimelineList({
                 }`}
               >
                 <span className="min-w-0 flex-1 truncate text-[14px] text-[#4f4842]">
-                  {node.title}
+                  <LiveName mark={mark} title={node.title} />
                 </span>
+                {markLabel !== undefined && (
+                  <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">
+                    {markLabel}
+                  </span>
+                )}
                 <span className="shrink-0 text-[12px] text-[#b0a498]">
                   {usage.nodes + usage.textRefs}节点·{usage.snapshots}快照
                   {/* 只有登场 / 退场落在这里的时刻也有人引用（「无引用」不收它），行上得看得出为什么。 */}
                   {usage.bounds > 0 ? `·${usage.bounds}登场/退场` : ""}
                 </span>
               </button>
+              <LiveFields mark={mark} />
               </div>
+              {after.map((ghost, at) => (
+                <LiveGhostRow key={`ghost-${node.id}-${at}`} ghost={ghost} indent="mx-2" />
+              ))}
             </Fragment>
           );
         })}
@@ -593,6 +654,7 @@ function TimelineList({
       <div className="flex shrink-0 flex-wrap gap-2 border-t border-[#ded5cb] px-4 py-3">
         <TinyButton
           onClick={() => {
+            if (timelineLocked) return;
             const id = session.insertTimeNode(
               "point",
               null,
@@ -607,6 +669,7 @@ function TimelineList({
         </TinyButton>
         <TinyButton
           onClick={() => {
+            if (timelineLocked) return;
             const id = session.insertTimeNode(
               "folder",
               null,
@@ -696,6 +759,14 @@ function TimelineDetail({
   node: TimeNode;
 }) {
   const session = useSession();
+  /**
+   * 画着影子的时候这一栏也写不出去（L6）。判据同 `TimelineList` 的 `timelineLocked`
+   * ——`session.liveLocked`，全仓一个；这一栏是另一个组件，拿不到那个局部量，所以在
+   * 这里自己问同一句话，不是第二份说法。
+   *
+   * `readOnly` 只是让作者一眼看出来，**真的闸是每个处理器开头那一句**。
+   */
+  const locked = session.liveLocked;
   const isFolder = node.kind === "folder";
   const usage = isFolder ? null : timePointUsage(currentWork, node.id);
   const atThisTime = isFolder ? [] : planNodesAtTime(currentWork, node.id);
@@ -722,6 +793,8 @@ function TimelineDetail({
   };
 
   const confirmDeletePoint = () => {
+    // 闸在**确认框之前**：锁着的时候连问都不该问一句。
+    if (locked) return;
     if (!usage) return;
     const lines = [
       `删除「${node.title}」？`,
@@ -753,6 +826,7 @@ function TimelineDetail({
             <div className="flex gap-1">
               <TinyButton
                 onClick={() => {
+                  if (locked) return;
                   session.dissolveFolder(node.id);
                   session.setTimeNodeId(null);
                 }}
@@ -762,6 +836,7 @@ function TimelineDetail({
               </TinyButton>
               <TinyButton
                 onClick={() => {
+                  if (locked) return;
                   if (
                     window.confirm(
                       `连同「${node.title}」里的全部时间点一起删除？这会清空它们的引用与快照。`,
@@ -788,18 +863,22 @@ function TimelineDetail({
 
         <input
           aria-label={isFolder ? "文件夹名称" : "时间点名称"}
+          readOnly={locked}
           value={node.title}
-          onChange={(event) =>
-            session.updateTimeNode(node.id, { title: event.target.value })
-          }
+          onChange={(event) => {
+            if (locked) return;
+            session.updateTimeNode(node.id, { title: event.target.value });
+          }}
           className="mt-3 w-full rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 font-serif text-[20px] text-[#2d3733] outline-none focus:border-[#c69745]"
         />
         <textarea
           aria-label="描述"
+          readOnly={locked}
           value={node.description}
-          onChange={(event) =>
-            session.updateTimeNode(node.id, { description: event.target.value })
-          }
+          onChange={(event) => {
+            if (locked) return;
+            session.updateTimeNode(node.id, { description: event.target.value });
+          }}
           placeholder={isFolder ? "这段时间是什么" : "此刻世界是什么样"}
           className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]"
         />

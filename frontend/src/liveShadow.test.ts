@@ -25,7 +25,7 @@ import {
   NO_SHADOW,
   type LiveGroup,
 } from "./liveShadow";
-import { isUnlocatable, liveTargetOf, type LiveTarget } from "./liveTarget";
+import { isUnlocatable, liveTargetOf, type LiveSpan, type LiveTarget } from "./liveTarget";
 
 /* ==========================================================================
  * 夹具：照 `liveTarget.test.ts` 那一份，同一本书
@@ -265,6 +265,27 @@ function targetOf(one: ChangeItemView, where: WorkText): LiveTarget {
 /** 章那一族现在叫什么。 */
 const chapterNameOf = (id: string): string | undefined => CHAPTER_TITLES[id];
 const beatNameOf = (id: string): string | undefined => BEAT_TITLES[id];
+
+/**
+ * 某一拍现在压在正文哪一段（`liveBandsOf` 的 `rangeOf`）。**两本夹具书合起来查**——
+ * 认章那一道闸要真的有东西可挡，就不能只喂当前这一章的那几拍。
+ */
+const beatSpanOf = (beatId: string): LiveSpan | null => {
+  const inBeatBook: Record<string, LiveSpan> = {
+    b4: { chapterId: "c3", start: 0, end: 9 },
+    b5: { chapterId: "c3", start: 11, end: 35 },
+  };
+  if (inBeatBook[beatId] !== undefined) return inBeatBook[beatId];
+  for (const one of splitBookNow.chapters) {
+    const beat = one.beats.find((each) => each.id === beatId);
+    if (beat === undefined) continue;
+    const range = beat.range;
+    return range === null || range === undefined
+      ? null
+      : { chapterId: one.id, start: range.start, end: range.end };
+  }
+  return null;
+};
 
 const inVolume = (volumeId: string | null): LiveGroup => ({ in: "chapters", volumeId });
 const inChapter = (chapterId: string): LiveGroup => ({ in: "beats", chapterId });
@@ -647,7 +668,7 @@ describe("正文候选范围", () => {
       红在前是**这一层给渲染的承诺**，不是巧合：两段叠着时绿画在红上面，露出来的那截
       红正好是「要让出去的那一段」。倒过来摆，屏幕上就只剩一片红。
     */
-    expect(liveBandsOf(target, "c3")).toEqual([
+    expect(liveBandsOf(target, "c3", beatSpanOf)).toEqual([
       { of: "removed", start: 0, end: 9 },
       { of: "added", start: 0, end: 5 },
     ]);
@@ -656,7 +677,7 @@ describe("正文候选范围", () => {
   it("改范围：作者翻到别的章就一段都不画", () => {
     const target = targetOf(rangeItem(0, 5), beatWork());
     // 范围是正文里的偏移，不认章的话这两段会画到作者正打开的任何一章上。
-    expect(liveBandsOf(target, "c1")).toEqual([]);
+    expect(liveBandsOf(target, "c1", beatSpanOf)).toEqual([]);
   });
 
   it("新添一拍带范围：只画绿", () => {
@@ -678,7 +699,7 @@ describe("正文候选范围", () => {
       }),
       beatWork(),
     );
-    expect(liveBandsOf(target, "c3")).toEqual([{ of: "added", start: 37, end: 45 }]);
+    expect(liveBandsOf(target, "c3", beatSpanOf)).toEqual([{ of: "added", start: 37, end: 45 }]);
   });
 
   it("新添一拍还没定范围：一段都不画", () => {
@@ -701,28 +722,41 @@ describe("正文候选范围", () => {
       beatWork(),
     );
     // 那一拍本来就还没压在正文上，画一段 [0,0) 的色带是替它编一个位置。
-    expect(liveBandsOf(target, "c3")).toEqual([]);
+    expect(liveBandsOf(target, "c3", beatSpanOf)).toEqual([]);
   });
 
   it("拆一拍：只画切点那条界", () => {
     const target = targetOf(splitBeatItem(), splitWork());
-    expect(liveBandsOf(target, "sB")).toEqual([{ of: "splitAt", at: 5 }]);
+    expect(liveBandsOf(target, "sB", beatSpanOf)).toEqual([{ of: "splitAt", at: 5 }]);
   });
 
   it("拆一章：同一条界，画在被拆那一章上", () => {
     const target = targetOf(splitChapterItem(), splitWork());
-    expect(liveBandsOf(target, "sA")).toEqual([{ of: "splitAt", at: 11 }]);
-    expect(liveBandsOf(target, "sB")).toEqual([]);
+    expect(liveBandsOf(target, "sA", beatSpanOf)).toEqual([{ of: "splitAt", at: 11 }]);
+    expect(liveBandsOf(target, "sB", beatSpanOf)).toEqual([]);
   });
 
-  it("合并：这一单一段都不画", () => {
+  it("合两拍：被并掉那一拍的起点画一条要消失的界，不铺色", () => {
     /*
-      不是漏了：合完之后的新范围是几拍的并集，把它画绿、把被并掉的那几拍画红，红整个
-      在绿里面，屏幕上只剩一片绿。要画得有意义得另定一套「只画覆盖变了的那几段」的
-      口径。这条测试钉住的是「这一单的选择」，等口径定了连它一起改。
+      `sA` 三拍：bA1 [0,5)、bA2 [5,9)、bA3 [11,14)。合 [bA2, bA3] 留下 bA2，没了的那
+      一条界正好落在被并掉那一拍的起点（11）上。
+
+      **不铺色**是定过的口径（`liveBandsOf` 抬头）：合完的新范围是并集，铺绿会把被并掉
+      那几拍的红整个盖住，屏幕上只剩一片绿。拆画多出来的一条界、合画消失的那几条，
+      两者对称。
     */
-    expect(liveBandsOf(targetOf(mergeBeatItem(), splitWork()), "sA")).toEqual([]);
-    expect(liveBandsOf(targetOf(mergeChapterItem(), splitWork()), "sA")).toEqual([]);
+    expect(liveBandsOf(targetOf(mergeBeatItem(), splitWork()), "sA", beatSpanOf)).toEqual([
+      { of: "mergeAt", at: 11 },
+    ]);
+  });
+
+  it("合两章：一条界都不画——章与章之间那条界不在任何一章的字里面", () => {
+    expect(liveBandsOf(targetOf(mergeChapterItem(), splitWork()), "sA", beatSpanOf)).toEqual([]);
+  });
+
+  it("合两拍：作者翻到别的章就不画", () => {
+    // 被并掉那一拍在 `sA`，认章这一道闸挡的就是这一下。
+    expect(liveBandsOf(targetOf(mergeBeatItem(), splitWork()), "sB", beatSpanOf)).toEqual([]);
   });
 
   it("没有范围这一说的那几类：一段都不画", () => {
@@ -735,11 +769,11 @@ describe("正文候选范围", () => {
       }),
       chapterWork(),
     );
-    expect(liveBandsOf(rename, "c1")).toEqual([]);
+    expect(liveBandsOf(rename, "c1", beatSpanOf)).toEqual([]);
   });
 
   it("没在看任何一条：一段都不画", () => {
-    expect(liveBandsOf(null, "c3")).toEqual([]);
+    expect(liveBandsOf(null, "c3", beatSpanOf)).toEqual([]);
   });
 });
 
