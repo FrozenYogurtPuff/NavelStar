@@ -75,12 +75,9 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   propose_beat_merge: "提议合并节拍",
   propose_beat_move: "提议挪节拍",
   propose_beat_range: "提议改节拍范围",
-  propose_description_change: "提议改描述",
   propose_time_point: "时间点提议",
-  propose_card_existence: "提议改卡片在场区间",
-  propose_plan_node_add: "提议建计划节点",
-  propose_plan_node_remove: "提议删计划节点",
-  propose_plan_node_move: "提议移计划节点",
+  propose_card: "设定卡提议",
+  propose_plan_node: "计划节点提议",
   propose_relation: "关系提议",
   /*
     方向**不是提议**（T8 设计 §7：不进变更清单、没有采纳 / 放弃、不画 diff），所以这个

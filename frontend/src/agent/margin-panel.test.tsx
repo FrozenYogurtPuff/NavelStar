@@ -383,9 +383,10 @@ describe("页边协作接进 MarginPanel", () => {
     const concept = work.concepts.find((item) => item.id === "k1");
     if (concept === undefined) throw new Error("fixture broken: 作品里没有概念卡 k1");
 
-    await askWithTool("propose_description_change", {
-      target: { kind: "concept", id: "k1" },
-      new_description: "巡夜司夜官。已认出青绫纸来自北衙内库。",
+    await askWithTool("propose_card", {
+      action: "set_description",
+      id: "k1",
+      description: "巡夜司夜官。已认出青绫纸来自北衙内库。",
       rationale: "第三章里他已经认出来了。",
     });
 
@@ -404,9 +405,10 @@ describe("页边协作接进 MarginPanel", () => {
     // 手写的那一份就变成第二种说法，测试会假红在一件没坏的事上。
     const label = relationLabel(work, relation);
 
-    await askWithTool("propose_description_change", {
-      target: { kind: "relation", id: "rel1" },
-      new_description: "沈砚由纸推出北衙内库，开始怀疑名册上有人留了记号。",
+    await askWithTool("propose_card", {
+      action: "set_description",
+      id: "rel1",
+      description: "沈砚由纸推出北衙内库，开始怀疑名册上有人留了记号。",
       rationale: "第三章末尾这条线才立起来。",
     });
 
@@ -423,9 +425,10 @@ describe("页边协作接进 MarginPanel", () => {
     const node = work.nodes.find((item) => item.id === "n2");
     if (node === undefined) throw new Error("fixture broken: 计划树里没有 n2");
 
-    await askWithTool("propose_description_change", {
-      target: { type: "plan.node", id: "n2" },
-      new_description: "让读者先看见墨点，第三十七行是谁留的先不点破。",
+    await askWithTool("propose_plan_node", {
+      action: "edit_body",
+      id: "n2",
+      body: "让读者先看见墨点，第三十七行是谁留的先不点破。",
       rationale: "这一节现在解释得太早。",
     });
 
@@ -472,7 +475,8 @@ describe("页边协作接进 MarginPanel", () => {
       "n7",
     ]);
 
-    await askWithTool("propose_plan_node_remove", {
+    await askWithTool("propose_plan_node", {
+      action: "remove",
       id: "n1",
       rationale: "这一节和下一节说的是同一件事。",
     });
@@ -493,7 +497,8 @@ describe("页边协作接进 MarginPanel", () => {
     if (node === undefined) throw new Error("fixture broken: 计划树里没有 n6");
     expect(work.nodes.filter((item) => item.parentId === "n6")).toEqual([]);
 
-    await askWithTool("propose_plan_node_remove", {
+    await askWithTool("propose_plan_node", {
+      action: "remove",
       id: "n6",
       rationale: "这一节还没写到，先撤。",
     });
@@ -507,7 +512,8 @@ describe("页边协作接进 MarginPanel", () => {
   it("章节名从这一头就接上了 —— 摘要里是「第2章 名册」，不是 c2", async () => {
     await askWithTool("propose_text_change", {
       chapter_id: "c2",
-      anchored_text: "墨点",
+      action: "replace_exact",
+      exact_text: "墨点",
       new_text: "墨点压过一层",
       rationale: "这里要让读者停一下。",
     });

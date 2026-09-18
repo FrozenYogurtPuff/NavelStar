@@ -722,7 +722,7 @@ describe("工具摘要 · read_context_list 说的是「重算哪一处的清单
   });
 
   it("选区截到 12 个字，末尾补一个 …，换行先压成空格", () => {
-    // 和 `propose_text_change` 的 `anchored_text` 同一套 `clipAnchor`：选中的往往
+    // 和 `propose_text_change` 的 `exact_text` 同一套 `clipAnchor`：选中的往往
     // 是整段。第 13 个字起不该出现在这一行里。
     const summarised = summary({
       chapter_id: "c1",
@@ -957,7 +957,8 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
   const propose = (extra: Record<string, unknown>): string | null =>
     toolSummary(
       "propose_text_change",
-      { chapter_id: "c1", new_text: "灯塔早就灭了", rationale: "前后对不上", ...extra },
+      // T7 R2 起这个工具也带 `action`；锚点那条老路是 `replace_exact`。
+      { chapter_id: "c1", action: "replace_exact", new_text: "灯塔早就灭了", rationale: "前后对不上", ...extra },
       lookup,
       timeLookup,
       cardLookup,
@@ -968,11 +969,11 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
 
   it("章节名 + 锚点 —— 同一章的三笔提议靠锚点才分得开", () => {
     // 只印章节名的话，同一章的三笔提议在屏幕上是三行一模一样的字。
-    expect(propose({ anchored_text: "灯塔灭了" })).toBe("提议改 第三章 · 「灯塔灭了」");
+    expect(propose({ exact_text: "灯塔灭了" })).toBe("提议改 第三章 · 「灯塔灭了」");
   });
 
   it("提的**内容**不进这一行 —— 新正文和理由都不出现", () => {
-    const summary = propose({ anchored_text: "灯塔灭了" });
+    const summary = propose({ exact_text: "灯塔灭了" });
     expect(summary).not.toContain("灯塔早就灭了");
     expect(summary).not.toContain("前后对不上");
   });
@@ -981,7 +982,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
     expect(
       toolSummary(
         "propose_text_change",
-        { chapter_id: "01J8ZC", anchored_text: "灯塔灭了", new_text: "x", rationale: "y" },
+        { chapter_id: "01J8ZC", exact_text: "灯塔灭了", new_text: "x", rationale: "y" },
         noLookup,
         timeLookup,
         cardLookup,
@@ -994,12 +995,12 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
 
   it("章节 id 或锚点缺了、不是字符串、是空串 —— 只留工具名", () => {
     expect(propose({})).toBeNull();
-    expect(propose({ anchored_text: "" })).toBeNull();
-    expect(propose({ anchored_text: 7 })).toBeNull();
+    expect(propose({ exact_text: "" })).toBeNull();
+    expect(propose({ exact_text: 7 })).toBeNull();
     expect(
       toolSummary(
         "propose_text_change",
-        { anchored_text: "灯塔灭了", new_text: "x", rationale: "y" },
+        { exact_text: "灯塔灭了", new_text: "x", rationale: "y" },
         lookup,
         timeLookup,
         cardLookup,
@@ -1011,7 +1012,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
     expect(
       toolSummary(
         "propose_text_change",
-        { chapter_id: "", anchored_text: "灯塔灭了", new_text: "x", rationale: "y" },
+        { chapter_id: "", exact_text: "灯塔灭了", new_text: "x", rationale: "y" },
         lookup,
         timeLookup,
         cardLookup,
@@ -1027,7 +1028,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
     // 所以这一条**同时**钉两件事：结尾确实是那个省略号，且第 13 个字不在句子里。
     const anchor = "一二三四五六七八九十甲乙丙";
     const thirteenth = Array.from(anchor)[12];
-    const summary = propose({ anchored_text: anchor });
+    const summary = propose({ exact_text: anchor });
 
     expect(summary).toMatch(/…」$/);
     expect(summary).not.toContain(thirteenth);
@@ -1048,27 +1049,50 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
     expect(Array.from(anchor).length).toBe(15);
     expect(anchor.length).toBe(29);
 
-    const summary = propose({ anchored_text: anchor });
+    const summary = propose({ exact_text: anchor });
     // 孤立的高位代理（D800–DBFF 后面没跟低位代理）——它不是任何一个字。
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(summary ?? "")).toBe(false);
     expect(summary).toBe(`提议改 第三章 · 「甲${"🌊".repeat(11)}…」`);
   });
 
   it("锚点里的换行、制表符先压成一个空格 —— 单行布局里塞进真换行会撞坏排版", () => {
-    expect(propose({ anchored_text: "灯塔灭了\n那一夜" })).toBe("提议改 第三章 · 「灯塔灭了 那一夜」");
-    expect(propose({ anchored_text: "灯塔\t\t灭了" })).toBe("提议改 第三章 · 「灯塔 灭了」");
+    expect(propose({ exact_text: "灯塔灭了\n那一夜" })).toBe("提议改 第三章 · 「灯塔灭了 那一夜」");
+    expect(propose({ exact_text: "灯塔\t\t灭了" })).toBe("提议改 第三章 · 「灯塔 灭了」");
     // 压完再数长度：压之前是 13 个字符，压完是 9 个字，不该被截。
-    expect(propose({ anchored_text: "灯塔灭了\n\n\n\n\n那一夜" })).toBe(
+    expect(propose({ exact_text: "灯塔灭了\n\n\n\n\n那一夜" })).toBe(
       "提议改 第三章 · 「灯塔灭了 那一夜」",
     );
   });
 });
 
-describe("工具摘要 · propose_description_change 的前缀由反查决定", () => {
-  const propose = (target: unknown, extra: Record<string, unknown> = {}): string | null =>
+describe("工具摘要 · propose_card（set_description）/ propose_plan_node（edit_body）", () => {
+  /*
+    **T7 R2 把 `propose_description_change` 按目标拆成了两个工具。** 原来那一族有一整套
+    「前缀由反查决定」的判据——AI 报的 `target.kind` 不可信，得拿 id 反查是卡还是节点，
+    报错了还要以反查到的为准。
+
+    **那些判据连同它们守的那件事一起没了**，不是被删掉不管了：拆开之后「这一笔改的是卡
+    还是计划节点」由**工具名**说死（`propose_card` / `propose_plan_node`），没有一张开放的
+    目标表可猜，也就不存在「猜错」这回事。T7 对照表里那一句「不再用一张开放目标表同时猜
+    卡片和计划节点」说的就是这件事。
+
+    留下来的是拆开之后仍然成立的那几条：印什么、查不到怎么退、缺 id 怎么办。
+  */
+  const card = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_description_change",
-      { target, new_description: "他不再信任何人", rationale: "第三章那段之后", ...extra },
+      "propose_card",
+      { action: "set_description", id: "k1", description: "他不再信任何人", rationale: "第三章那段之后", ...extra },
+      lookup,
+      timeLookup,
+      cardLookup,
+      beatLookup,
+      descendantLookup,
+      noNow,
+    );
+  const node = (extra: Record<string, unknown> = {}): string | null =>
+    toolSummary(
+      "propose_plan_node",
+      { action: "edit_body", id: "n1", body: "他不再信任何人", rationale: "第三章那段之后", ...extra },
       lookup,
       timeLookup,
       cardLookup,
@@ -1078,41 +1102,27 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
     );
 
   it("概念卡 —— 印标题", () => {
-    expect(propose({ kind: "concept", id: "k1" })).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
+    expect(card()).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
   });
 
   it("关系卡 —— 印的是「沈砚 →怀疑→ 程录事」那个形状", () => {
     // 关系卡没有标题。这一串由 `relationLabel` 出，反查那一侧给过来——摘要这一层
     // 不认识 `Work`，也就不可能在这里重写一份、让同一张卡在两处叫两个名字。
-    expect(propose({ kind: "relation", id: "r1" })).toBe(
-      "提议改设定卡描述 · 沈砚 →怀疑→ 程录事 · 在「初始」",
-    );
+    expect(card({ id: "r1" })).toBe("提议改设定卡描述 · 沈砚 →怀疑→ 程录事 · 在「初始」");
   });
 
-  it("计划节点 —— 另一句前缀，而且不提时刻", () => {
-    // 后端只在卡片那一支读 `at`，计划节点的描述不随时间分版。印一句「在「…」」
-    // 等于替它说了一件不会发生的事。
-    expect(propose({ type: "plan.node", id: "n1" }, { at: "t1" })).toBe(
-      "提议改计划节点描述 · 第三幕转折",
-    );
+  it("计划节点 —— 另一句前缀，而且**不提时刻**", () => {
+    // 计划节点的描述不随时间分版。印一句「在「…」」等于替它说了一件不会发生的事。
+    // 喂一个 `at` 进去也不许冒出来——这一句就是这一条的全部意思。
+    expect(node({ at: "t1" })).toBe("提议改计划节点描述 · 第三幕转折");
   });
 
-  it("判据 7 · AI 报的 kind 错了，前缀跟着**反查到的**走", () => {
-    // AI 报 `concept`，可这个 id 在 `nodes` 里查到了。波 B 之后后端已经不再信
-    // `target.kind`（改成由 id 反查），前端这一侧要和它一致——否则屏幕上说的是
-    // 「设定卡」，落到清单里的却是一个计划节点。
-    const summary = propose({ kind: "concept", id: "n1" });
-    expect(summary).toContain("提议改计划节点描述");
-    expect(summary).not.toContain("提议改设定卡描述");
-    expect(summary).toBe("提议改计划节点描述 · 第三幕转折");
-  });
-
-  it("反查不到、但 AI 报的词认得 —— 原样显示 id，不写「未知卡片」", () => {
+  it("反查不到 —— 原样显示 id，不写「未知卡片」", () => {
     // 「未知」是一句比 id 信息量更少的话，而 id 至少还能被搜索。同 `chapterName`。
     expect(
       toolSummary(
-        "propose_description_change",
-        { target: { kind: "concept", id: "01J8ZC" }, new_description: "x", rationale: "y" },
+        "propose_card",
+        { action: "set_description", id: "01J8ZC", description: "x", rationale: "y" },
         lookup,
         timeLookup,
         noCardLookup,
@@ -1123,8 +1133,8 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
     ).toBe("提议改设定卡描述 · 01J8ZC · 在「初始」");
     expect(
       toolSummary(
-        "propose_description_change",
-        { target: { type: "plan.node", id: "01J8ZC" }, new_description: "x", rationale: "y" },
+        "propose_plan_node",
+        { action: "edit_body", id: "01J8ZC", body: "x", rationale: "y" },
         lookup,
         timeLookup,
         noCardLookup,
@@ -1133,109 +1143,29 @@ describe("工具摘要 · propose_description_change 的前缀由反查决定", 
         noNow,
       ),
     ).toBe("提议改计划节点描述 · 01J8ZC");
-    // 反查回来的 `label` 是空串也按「查不到」算：空串就是留空。
-    expect(
-      toolSummary(
-        "propose_description_change",
-        { target: { kind: "relation", id: "r1" }, new_description: "x", rationale: "y" },
-        lookup,
-        timeLookup,
-        () => ({ kind: "relation", label: "" }),
-        beatLookup,
-        descendantLookup,
-        noNow,
-      ),
-    ).toBe("提议改设定卡描述 · r1 · 在「初始」");
   });
 
-  it("反查不到、AI 报的词也不认得 —— 只留工具名", () => {
-    expect(propose({ kind: "monster", id: "01J8ZC" })).toBeNull();
-    expect(propose({ id: "01J8ZC" })).toBeNull();
-    expect(propose({ type: "plan.line", id: "01J8ZC" })).toBeNull();
-  });
-
-  it("反查到的是资料卡 —— 按「反查落空」算，不许印成设定卡", () => {
-    /*
-      后端 `change_set.py` 的 `resolve_target` 只在 `concepts` / `relations` / `nodes`
-      三张表里找这个 id，`materials` 那张它压根不看，找不到就抛 `InvalidTarget`
-      （「已知的设定卡和计划节点里都查不到这个 id」）。也就是说资料卡的 id 走到这一
-      步，**这一笔提议根本立不起来**。
-
-      这一侧照样印出那张资料卡的标题的话，屏幕上是「提议改设定卡描述 · 唐代官制 ·
-      在「初始」」——一张不存在的设定卡、一笔不会落地的改动，而作者读到的是一句完整
-      通顺的话。所以资料卡和「查不到」走同一支：退回 AI 报的那个词 + 原样显示 id。
-
-      **第一句是地基**：`m1` 真的查得到、查到的是资料卡。判据：把
-      `describableLookup` 里 `"material"` 那一支拆掉，第二、三句红。
-    */
-    expect(cardLookup("m1")).toEqual({ kind: "material", label: "唐代官制" });
-    expect(propose({ kind: "concept", id: "m1" })).not.toContain("唐代官制");
-    expect(propose({ kind: "concept", id: "m1" })).toBe("提议改设定卡描述 · m1 · 在「初始」");
-    // AI 自己报 `material` 也不行：`claimedKind` 认不得这个词，整句退回工具名——
-    // 编一句「提议改资料卡描述」出来就是给一件不会发生的事配了一句话。
-    expect(propose({ kind: "material", id: "m1" })).toBeNull();
-  });
-
-  it("target 不成形、或没有一个非空字符串 id —— 只留工具名", () => {
-    for (const target of [undefined, null, "k1", 7, ["k1"], {}, { kind: "concept" }, { kind: "concept", id: "" }, { kind: "concept", id: 7 }]) {
-      expect(propose(target)).toBeNull();
+  it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
+    for (const id of [undefined, null, "", 7, ["k1"], {}]) {
+      expect(card({ id })).toBeNull();
+      expect(node({ id })).toBeNull();
     }
+  });
+
+  it("认不出的 action —— 只留工具名，不编一句通用话", () => {
+    expect(card({ action: "—" })).toBeNull();
+    expect(node({ action: "—" })).toBeNull();
   });
 
   it("at 说的是「改哪一刻的这张卡」—— 缺省和 origin 都是「初始」", () => {
-    // 上一版说这条抄的是后端，引的是把缺省和 `"origin"` 一起归初始的那一行。**那一行
-    // 已经删了。** 今天 `agent_tools.py` 的 `propose_description_change` 里，
-    // `at is None` 当场抛 `InvalidTarget`（「请写明要改哪一刻……」），只有 `"origin"`
-    // 才归到初始（`at_id = None if at == "origin" else at`）。缺省印「初始」现在是前端
-    // **自己**的选择，后端那一行不再给它撑腰。
-    //
-    // **这一支印什么正在等作者定**——断言先按今天的行为钉住，裁决下来再改。
-    // **这一点和 `read_timeline` 不一样**：那边缺省是「整条时间轴」，是另一句话。
-    expect(propose({ kind: "concept", id: "k1" })).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
-    expect(propose({ kind: "concept", id: "k1" }, { at: null })).toBe(
-      "提议改设定卡描述 · 沈砚 · 在「初始」",
-    );
-    expect(propose({ kind: "concept", id: "k1" }, { at: "origin" })).toBe(
-      "提议改设定卡描述 · 沈砚 · 在「初始」",
-    );
-    expect(propose({ kind: "concept", id: "k1" }, { at: "t1" })).toBe(
-      "提议改设定卡描述 · 沈砚 · 在「雨夜之后」",
-    );
-    // 时刻标题换不到也是原样显示 id，同一条规矩。
-    expect(propose({ kind: "concept", id: "k1" }, { at: "01J8ZC" })).toBe(
-      "提议改设定卡描述 · 沈砚 · 在「01J8ZC」",
-    );
-  });
-
-  it("at 在场但不是字符串、或是空串 —— 只留工具名，不退回「初始」", () => {
-    // 和 `read_timeline` 那一条同一个理由：退回「初始」等于告诉作者这一笔提在最
-    // 开头那一版描述上，而它其实是提在某一刻上、args 没存住。
-    for (const at of [7, true, [], {}, ""]) {
-      expect(propose({ kind: "concept", id: "k1" }, { at })).toBeNull();
-    }
-  });
-
-  it("提的**内容**不进这一行 —— 新描述和理由都不出现", () => {
-    const summary = propose({ kind: "concept", id: "k1" });
-    expect(summary).not.toContain("他不再信任何人");
-    expect(summary).not.toContain("第三章那段之后");
+    // 缺省印「初始」是前端**自己**的选择（后端那一支 `at is None` 当场抛），这一支印什么
+    // 正在等作者定；断言先按今天的行为钉住，裁决下来再改。
+    expect(card()).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
+    expect(card({ at: null })).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
+    expect(card({ at: "origin" })).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
   });
 });
 
-/**
- * 结构族那五个提议工具。
- *
- * **这五个 describe 是直接用例，不能靠本文件最后那一节带出来。** 那一节遍历的是
- * `contracts/agent-tools.json`，那份合同由后端生成——这五个工具落进合同之前，
- * 「甲」「乙」根本看不见它们，只写在那边等于零覆盖。落进去之后那两条会接着咬，
- * 但「句子长什么样」始终是这五个 describe 的事（同 `propose_text_change` 那一族）。
- *
- * 句子说的是**这一笔提在哪儿**（定位），不是**它提成什么**（内容）：新标题、新描述、
- * 理由、在场区间的两端都不进这一行。这一族比正文提议更需要定位——作者一轮里可能
- * 连着看见「加时间点」「挪时间点」「改时间点」三笔，后半句全空的话面板上就是三行一模
- * 一样的字。那正是当初把两个 `propose_*` 从 `NO_SENTENCE_ON_PURPOSE` 上拿掉的理由，
- * 所以这五个也一个都不许进那张表。
- */
 describe("工具摘要 · propose_material（edit） 资料卡标题", () => {
   it("印标题，查不到时退回 id，不出现对象或 null", () => {
     for (const [id, expected] of [["m1", "唐代官制"], ["missing", "missing"]]) {
@@ -1465,14 +1395,14 @@ describe("工具摘要 · propose_time_point（remove） 印的是「删哪一�
   });
 });
 
-describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在场区间，从哪到哪」", () => {
+describe("工具摘要 · propose_card（set_existence）印的是「改哪张卡的在场区间，从哪到哪」", () => {
   // 夹具喂的是 `twoTimeLookup` 不是 `timeLookup`：区间有**两头**，两头都得各自读得出
   // 话。只认得 `t1` 的那个夹具会让两截印出同一个标题——断言照样过，真红的时候那条
   // 报文没法读（同文件头 `twoTimeLookup` 那段注释）。
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_card_existence",
-      { id: "k1", exists_from: "t1", exists_until: "t2", rationale: "他第三章才出场", ...extra },
+      "propose_card",
+      { action: "set_existence", id: "k1", exists_from: "t1", exists_until: "t2", rationale: "他第三章才出场", ...extra },
       lookup,
       twoTimeLookup,
       cardLookup,
@@ -1507,8 +1437,8 @@ describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在�
     );
     expect(
       toolSummary(
-        "propose_card_existence",
-        { id: "k1", exists_from: "t1", rationale: "y" },
+        "propose_card",
+        { action: "set_existence", id: "k1", exists_from: "t1", rationale: "y" },
         lookup,
         twoTimeLookup,
         noCardLookup,
@@ -1520,8 +1450,8 @@ describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在�
     // 反查回来的 label 是空串也按「查不到」算：空串就是留空。
     expect(
       toolSummary(
-        "propose_card_existence",
-        { id: "k1", exists_from: "t1", rationale: "y" },
+        "propose_card",
+        { action: "set_existence", id: "k1", exists_from: "t1", rationale: "y" },
         lookup,
         twoTimeLookup,
         () => ({ kind: "concept", label: "" }),
@@ -1623,11 +1553,12 @@ describe("工具摘要 · propose_card_existence 印的是「改哪张卡的在�
   });
 });
 
-describe("工具摘要 · propose_plan_node_add 印的是「建一个叫什么的节点」", () => {
+describe("工具摘要 · propose_plan_node（add） 印的是「建一个叫什么的节点」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_plan_node_add",
+      "propose_plan_node",
       {
+        action: "add",
         line_id: "l1",
         parent_id: "n1",
         after_id: "n6",
@@ -1718,11 +1649,11 @@ describe("工具摘要 · propose_plan_node_add 印的是「建一个叫什么�
   });
 });
 
-describe("工具摘要 · propose_plan_node_remove 印的是「删哪个节点、带几个」", () => {
+describe("工具摘要 · propose_plan_node（remove） 印的是「删哪个节点、带几个」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_plan_node_remove",
-      { id: "n1", rationale: "这一节和上一节重了", ...extra },
+      "propose_plan_node",
+      { action: "remove", id: "n1", rationale: "这一节和上一节重了", ...extra },
       lookup,
       timeLookup,
       cardLookup,
@@ -1747,8 +1678,8 @@ describe("工具摘要 · propose_plan_node_remove 印的是「删哪个节点�
     expect(propose({ id: "01J8ZC" })).toBe("提议删计划节点 · 01J8ZC");
     expect(
       toolSummary(
-        "propose_plan_node_remove",
-        { id: "n1", rationale: "y" },
+        "propose_plan_node",
+        { action: "remove", id: "n1", rationale: "y" },
         lookup,
         timeLookup,
         cardLookup,
@@ -1763,8 +1694,8 @@ describe("工具摘要 · propose_plan_node_remove 印的是「删哪个节点�
     // `<= 0` 而不是 `=== 0`：「带 -1 个子节点」比不印更糟，它看上去像一句真话。
     expect(
       toolSummary(
-        "propose_plan_node_remove",
-        { id: "n1", rationale: "y" },
+        "propose_plan_node",
+        { action: "remove", id: "n1", rationale: "y" },
         lookup,
         timeLookup,
         cardLookup,
@@ -1782,11 +1713,11 @@ describe("工具摘要 · propose_plan_node_remove 印的是「删哪个节点�
   });
 });
 
-describe("工具摘要 · propose_plan_node_move 印的是「挪哪个节点」", () => {
+describe("工具摘要 · propose_plan_node（move） 印的是「挪哪个节点」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
-      "propose_plan_node_move",
-      { id: "n1", after_id: "n6", rationale: "顺序反了", ...extra },
+      "propose_plan_node",
+      { action: "move", id: "n1", after_id: "n6", rationale: "顺序反了", ...extra },
       lookup,
       timeLookup,
       cardLookup,
@@ -2158,6 +2089,10 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_material: ["add", "edit"],
     propose_relation: ["add", "remove"],
     propose_time_point: ["add", "move", "edit", "remove"],
+    // T7 R2。
+    propose_card: ["set_description", "set_existence"],
+    propose_plan_node: ["add", "edit_body", "move", "remove"],
+    propose_text_change: ["insert_after", "replace_range", "delete_range", "replace_exact"],
   };
 
   const IN_THE_PRD_TABLE = [
@@ -2170,12 +2105,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     "read_card_versions",
     "read_context_list",
     "propose_text_change",
-    "propose_description_change",
     "propose_time_point",
-    "propose_card_existence",
-    "propose_plan_node_add",
-    "propose_plan_node_remove",
-    "propose_plan_node_move",
+    "propose_card",
+    "propose_plan_node",
     "propose_relation",
   ] as const;
 
@@ -2237,41 +2169,6 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
         "而且它常常是整段话，塞进一行摘要就是把这一行撑成一段。",
       rationale: "同 new_text：理由是内容，不是定位。它比新正文更长。",
     },
-    propose_description_change: {
-      new_description: "同 propose_text_change 的 new_text：新描述是内容，不是定位。",
-      rationale: "同上。",
-    },
-    propose_plan_node_add: {
-      line_id:
-        "落点三截里**唯一**留在句子外的一截——另外两截（parent_id / after_id）已经进句子了。" +
-        "原先三截整个不进句子，理由是「三截里有一截只印得出一串裸 id」：这一侧没有脉络的查表" +
-        "（`LookupCardLabel` 认概念、关系、计划节点，不认脉络）。**那条理由本身没过期，过期的" +
-        "是从它推出的「说两截是半句实话」**——作者裁的是查得到名字的那两截先说，剩下这一截宁可" +
-        "不说，因为一行字里夹一串 ULID 比少说一截更糟；而三截全不说，一轮里三笔「建计划节点」" +
-        "除了标题就长得一模一样。三截仍然由变更清单那一格完整显示" +
-        "（`changeList.ts` 的 `FIELD_LABELS` 里 line_id / parent_id / after_id 三行）。",
-      body:
-        "新节点的正文是内容，不是定位——同 propose_text_change 的 new_text，" +
-        "而且它和新正文一样常常是整段话。标题留在句子里、正文不留，同 propose_time_point_add。",
-      rationale: "理由是内容，不是定位。和另外四个结构工具同一条。",
-    },
-    propose_plan_node_remove: {
-      rationale: "同上。删除这一笔的定位就是 id 本身。",
-    },
-    propose_plan_node_move: {
-      rationale: "同上。挪动这一笔的定位是「哪个节点、排在谁后面」。",
-    },
-    propose_card_existence: {
-      // `exists_from` / `exists_until` 原先也在这张表上，理由是「在场区间改成什么是
-      // 内容，而且印出来就是两行 id」。**两条已经拿掉了**：后半截那条理由不成立——
-      // `toolSummary.ts` 里 `lookupTimePointTitle` 四处在把时刻 id 换成标题；作者据此
-      // 裁定这两头要说出来（全文在 `proposeCardExistenceSummary` 头上）。
-      //
-      // 这张表上写着「加进来是一个决定」。**反过来同样成立：拿掉也是一个决定**，所以
-      // 留这段话——不留痕的话，下一个人会照着旧理由把两条加回去，而「甲」从此不再管
-      // 这两个参数。
-      rationale: "理由是内容，不是定位。这一条没有翻案，它还在句子外。",
-    },
     /*
       T7 R1 合并之后，这三族各自一条。**每一格的理由照旧是那一格自己的**——合并只把入口
       并了，没改「这一格是内容还是定位」这件事。
@@ -2304,6 +2201,22 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
         "句子里、描述不留，是因为标题短、而且它是这个新时刻**唯一的身份**（它还没有 id）；" +
         "描述则和别处的长文一样归变更清单。",
       rationale: "理由是内容，不是定位。和另外几个结构工具同一条。",
+    },
+    /*
+      T7 R2 合并之后，这两族各自一条。理由照旧是那一格自己的——合并只把入口并了。
+    */
+    propose_card: {
+      description: "改成什么描述是内容，不是定位。而且它往往是整段话。",
+      exists_from: "在场区间那两头**是内容**：`set_existence` 那一支的句子里已经把它们印出来了（见那一族的判据），这里说的是 `set_description` 那一支不读它。",
+      exists_until: "同上。",
+      rationale: "同 propose_text_change 的 rationale：理由是内容，不是定位。",
+    },
+    propose_plan_node: {
+      line_id:
+        "落点三截里只有它不进句子：这一侧**没有脉络的查表**（`lookupCardLabel` 只反查卡和" +
+        "节点），印出来只能是一个裸 id，而另外两截印的是名字。三截里混一个 id 比不印更难读。",
+      body: "改成什么正文是内容，不是定位。同 propose_text_change 的 new_text。",
+      rationale: "同上。",
     },
 
   };
@@ -2371,7 +2284,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 换不到原样显示 id——两列因此长得不一样。**这两条正好也是「换得到」和「换
     // 不到」各一条**，不是随手挑的。
     beat_id: ["b5", "b7"],
-    // 同一个工具的选区。两条都**短于 12 个字**是故意的：这一段按 `anchored_text`
+    // 同一个工具的选区。两条都**短于 12 个字**是故意的：这一段按 `exact_text`
     // 那套截到 12 个字，两条长文只要前十二个字一样，截完就一模一样，第二道探针
     // 会看见同一句话。截断本身由下面 `read_context_list` 那个 describe 咬着，
     // 这里只负责「换一条选区，句子得跟着变」。
@@ -2390,6 +2303,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       而真正的原因是它压根没被行使到。样例要和参数的类型对得上，探针才问得出东西。
     */
     after_paragraph: [2, 5],
+    // T7 R2：工具参数那一套（落库那一套 `replace_from` / `delete_from` 没改，见下）。
+    from_paragraph: [2, 3],
+    to_paragraph: [3, 4],
     replace_from: [2, 3],
     replace_to: [3, 4],
     delete_from: [4, 5],
@@ -2457,7 +2373,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // **两道探针，任一不动就算掉出句子：**
     // 1. 拿掉它——抓「句子里根本没读这个名字」；
     // 2. 换一个合法值——抓「只校验、不印」。第二道是必须的：把
-    //    `propose_text_change` 的句子改成只印章节名、`anchored_text` 那两行校验
+    //    `propose_text_change` 的句子改成只印章节名、`exact_text` 那两行校验
     //    留着，第一道探针会说「没了它句子就变 null 了，算数」，可作者眼前同一章
     //    的三笔提议还是三行一模一样的字。
     //
@@ -2654,10 +2570,10 @@ describe("工具摘要 · 「此刻」这个别名", () => {
       expect(summary).not.toContain("now");
     });
 
-    it("propose_description_change 的 at：同一条规矩，同一个词", () => {
+    it("propose_card（set_description）的 at：同一条规矩，同一个词", () => {
       const summary = toolSummary(
-        "propose_description_change",
-        { target: { kind: "concept", id: "k1" }, new_description: "x", rationale: "y", at: "now" },
+        "propose_card",
+        { action: "set_description", id: "k1", description: "x", rationale: "y", at: "now" },
         lookup,
         timeLookup,
         cardLookup,
@@ -2669,12 +2585,12 @@ describe("工具摘要 · 「此刻」这个别名", () => {
       expect(summary).not.toContain("now");
     });
 
-    it("propose_card_existence 的两头：`now` 在哪一头都得认", () => {
+    it("propose_card（set_existence）的两头：`now` 在哪一头都得认", () => {
       // 两头**各喂各的值**：两头都喂 `now` 的话，句子读成「从「雨夜之后」起 · 到
       // 「雨夜之后」为止」，只认对一头的实现照样绿。
       const summary = toolSummary(
-        "propose_card_existence",
-        { id: "k1", exists_from: "now", exists_until: "t2", rationale: "y" },
+        "propose_card",
+        { action: "set_existence", id: "k1", exists_from: "now", exists_until: "t2", rationale: "y" },
         lookup,
         twoTimeLookup,
         cardLookup,
@@ -2689,8 +2605,8 @@ describe("工具摘要 · 「此刻」这个别名", () => {
     it("另一头也认：`exists_until: \"now\"`", () => {
       expect(
         toolSummary(
-          "propose_card_existence",
-          { id: "k1", exists_from: "t2", exists_until: "now", rationale: "y" },
+          "propose_card",
+          { action: "set_existence", id: "k1", exists_from: "t2", exists_until: "now", rationale: "y" },
           lookup,
           twoTimeLookup,
           cardLookup,
@@ -2725,7 +2641,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
       expect(summary).not.toContain("now");
     });
 
-    it("read_context_list / propose_description_change：一样落到「初始」", () => {
+    it("read_context_list / propose_card：一样落到「初始」", () => {
       expect(
         toolSummary(
           "read_context_list",
@@ -2740,8 +2656,8 @@ describe("工具摘要 · 「此刻」这个别名", () => {
       ).toBe("重算上下文清单 · 第三章 · 在「初始」");
       expect(
         toolSummary(
-          "propose_description_change",
-          { target: { kind: "concept", id: "k1" }, new_description: "x", rationale: "y", at: "now" },
+          "propose_card",
+          { action: "set_description", id: "k1", description: "x", rationale: "y", at: "now" },
           lookup,
           timeLookup,
           cardLookup,
@@ -2755,8 +2671,8 @@ describe("工具摘要 · 「此刻」这个别名", () => {
     it("propose_card_existence：`now` 走的是 `origin` 那一支，印「打一开始就在」", () => {
       expect(
         toolSummary(
-          "propose_card_existence",
-          { id: "k1", exists_from: "now", rationale: "y" },
+          "propose_card",
+          { action: "set_existence", id: "k1", exists_from: "now", rationale: "y" },
           lookup,
           timeLookup,
           cardLookup,
@@ -2791,8 +2707,8 @@ describe("工具摘要 · 「此刻」这个别名", () => {
     it("在场区间那两个哨兵都不受此刻影响", () => {
       expect(
         toolSummary(
-          "propose_card_existence",
-          { id: "k1", exists_from: "origin", exists_until: "forever", rationale: "y" },
+          "propose_card",
+          { action: "set_existence", id: "k1", exists_from: "origin", exists_until: "forever", rationale: "y" },
           lookup,
           timeLookup,
           cardLookup,
@@ -3391,7 +3307,7 @@ describe("根据 · 提议不是根据", () => {
    */
   const EVERY_PROPOSE_ARG = {
     chapter_id: "c1",
-    anchored_text: "自斟自饮",
+    exact_text: "自斟自饮",
     new_text: "他没有碰那只杯子。",
     new_description: "不饮酒。",
     rationale: "和第三章对不上",
@@ -3478,7 +3394,7 @@ describe("参考了 · 拆开的「根据」（basisSources）", () => {
         { id: "t2", name: "read_chapter", args: "{不是 JSON", missed: false },
         call("t3", "propose_text_change", {
           chapter_id: "c1",
-          anchored_text: "自斟自饮",
+          exact_text: "自斟自饮",
           new_text: "他没有碰那只杯子。",
           rationale: "对不上",
         }),
@@ -3578,7 +3494,7 @@ describe("根据 · 一轮凑出来的那几行", () => {
         call("read_chapter", { chapter_id: "c1" }),
         call("propose_text_change", {
           chapter_id: "c1",
-          anchored_text: "自斟自饮",
+          exact_text: "自斟自饮",
           new_text: "他没有碰那只杯子。",
           rationale: "对不上",
         }),

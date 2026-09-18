@@ -21,7 +21,7 @@
  */
 
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "../beatRangeQuote";
-import { paragraphSpanLabel, paragraphTargets } from "../changeList";
+import { paragraphSpanLabel, type ParagraphSpan } from "../changeList";
 import { directionsIn } from "./directions";
 
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
@@ -290,8 +290,6 @@ export function toolSummary(
     }
     case "propose_text_change":
       return proposeTextChangeSummary(args, lookupChapterName);
-    case "propose_description_change":
-      return proposeDescriptionChangeSummary(args, lookupTimePointTitle, lookupCardLabel);
     /*
       时刻那一族（T7 R1，四个工具合成一个）。四支各说各的话，逐句照搬合并之前的原句；
       `rename` 那一支在新签名里叫 `edit`。
@@ -310,14 +308,55 @@ export function toolSummary(
           return null;
       }
     }
-    case "propose_card_existence":
-      return proposeCardExistenceSummary(args, lookupCardLabel, lookupTimePointTitle);
-    case "propose_plan_node_add":
-      return proposePlanNodeAddSummary(args, lookupCardLabel);
-    case "propose_plan_node_remove":
-      return proposePlanNodeRemoveSummary(args, lookupCardLabel, lookupPlanNodeDescendantCount);
-    case "propose_plan_node_move":
-      return proposePlanNodeMoveSummary(args, lookupCardLabel);
+    /*
+      卡面那一族（T7 R2）。`propose_card_existence` 和 `propose_description_change` 的
+      **卡片那一支**合成一个。
+
+      `set_description` 那一支的落点是 `id` + `at`（不像原来那样从一张开放的 `target` 表里
+      猜是卡还是计划节点——那正是 T7 要治的毛病）。
+    */
+    case "propose_card": {
+      const id = requiredString(args, "id");
+      if (id === null) return null;
+      const label = cardLabel(id, lookupCardLabel, SETTING_CARD_KINDS);
+      switch (requiredString(args, "action")) {
+        case "set_description": {
+          const when = proposalTimePoint(args, lookupTimePointTitle);
+          return when === null ? null : `提议改设定卡描述 · ${label} · 在「${when}」`;
+        }
+        case "set_existence":
+          return proposeCardExistenceSummary(args, lookupCardLabel, lookupTimePointTitle);
+        default:
+          return null;
+      }
+    }
+    /*
+      计划节点那一族（T7 R2，三个工具 + `propose_description_change` 的**节点那一支**
+      合成一个）。四句话逐句照搬合并之前的原句；描述那一支在新签名里叫 `edit_body`。
+    */
+    case "propose_plan_node": {
+      switch (requiredString(args, "action")) {
+        case "add":
+          return proposePlanNodeAddSummary(args, lookupCardLabel);
+        case "edit_body": {
+          const id = requiredString(args, "id");
+          /*
+            **不说时刻**：计划节点的描述不随时间分版（原来 `propose_description_change`
+            那一支就是这么写的，理由在它抬头）。印一句「在「雨夜之后」」等于替它说了一件
+            不会发生的事。
+          */
+          return id === null
+            ? null
+            : `提议改计划节点描述 · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)}`;
+        }
+        case "move":
+          return proposePlanNodeMoveSummary(args, lookupCardLabel);
+        case "remove":
+          return proposePlanNodeRemoveSummary(args, lookupCardLabel, lookupPlanNodeDescendantCount);
+        default:
+          return null;
+      }
+    }
     /*
       关系那一族（T7 R1，两个工具合成一个）。两句**故意不同**的理由没变，写在
       `proposeRelationRemoveSummary` 抬头：建的那一刻卡还不存在，只能报两端；删的是一张
@@ -1039,6 +1078,43 @@ function readContextListSummary(
  * 就是三行长文，一行也读不下去。这条界线在 `toolSummary.test.ts` 的
  * `PARAM_NOT_IN_SENTENCE` 上写死：那四个参数**故意**不进句子。
  */
+/**
+ * 改正文那一笔落在哪几段——**按工具参数那一套名字**读（T7 R2）。
+ *
+ * `action` 四支：`insert_after` / `replace_range` / `delete_range` / `replace_exact`。
+ * 前三支各对上一个段号区间，最后一支走锚点那条老路（这里回空数组）。
+ *
+ * 和 `changeList.ts` 的 `paragraphTargets` **故意分开**：那一份读的是落库的 `target`
+ * （`replace_from` / `delete_from` …），T7 说好了不改；这一份读的是模型送进来的 args。
+ * 两份共用的是**措辞**（`paragraphSpanLabel`），不是读法——措辞一份就够，读法本来就是
+ * 两套字段。
+ */
+function textChangeSpans(args: Dict): ParagraphSpan[] {
+  const int = (key: string): number | null => {
+    const value = args[key];
+    return typeof value === "number" && Number.isInteger(value) ? value : null;
+  };
+  switch (requiredString(args, "action")) {
+    case "insert_after": {
+      const index = int("after_paragraph");
+      return index === null ? [] : [{ of: "after", index }];
+    }
+    case "replace_range": {
+      const from = int("from_paragraph");
+      const to = int("to_paragraph");
+      return from === null || to === null ? [] : [{ of: "replace", from, to }];
+    }
+    case "delete_range": {
+      const from = int("from_paragraph");
+      const to = int("to_paragraph");
+      return from === null || to === null ? [] : [{ of: "delete", from, to }];
+    }
+    default:
+      // `replace_exact`（走锚点那条老路）和认不出的 action：这里不认段号。
+      return [];
+  }
+}
+
 function proposeTextChangeSummary(
   args: Dict,
   lookupChapterName: LookupChapterName,
@@ -1046,20 +1122,22 @@ function proposeTextChangeSummary(
   const chapterId = requiredString(args, "chapter_id");
   if (chapterId === null) return null;
   /*
-    **段号那一路排在前面**（T4）：新写法说的是「替换第 5–7 段」，`anchored_text` 是空的。
+    **段号那一路排在前面**（T4）：新写法说的是「替换第 5–7 段」，`exact_text` 是空的。
     先判它，不然这一支会卡在下面那个 `requiredString` 上，整条摘要变成 `null`——屏幕上
     那一步就只剩工具名。
 
     措辞借的是 `changeList.ts` 的 `paragraphSpanLabel`，和卡上那一行是**同一份**：两处
     各写一句，作者会在同一轮里看见两种说法，还以为是两笔。
+
+    **T7 R2 起，这一段读的是工具参数那一套名字**（`action` + `after_paragraph` /
+    `from_paragraph` / `to_paragraph`），不是落库那一套（`replace_from` / `delete_from` …）。
+    两套不一样是**故意的**：implement.md §12 定了「只改工具参数，落库的 `target` 一个字段
+    不改」，所以 `changeList.ts` 的 `paragraphTargets` 照旧读落库那一套，一个字没动。
+    这里另读一份，是因为这一层拿到的是模型送进来的 args。
   */
-  const spans = paragraphTargets(args as Record<string, unknown>);
+  const spans = textChangeSpans(args);
   if (spans.length > 0) {
     /*
-      **收到几种就说几种**。正常只有一种；两种以上是坏参数（判定那一侧会拒绝，见
-      `paragraphTarget`）。这一行的职责是「AI 到底调了什么」，替它藏起来一半，作者就
-      看不出这一笔是坏的。
-
       校验头也印出来，位置同老写法里那个锚点：「第 5–7 段」说的是在哪儿，那几个字说的
       是「它以为那儿现在写着什么」——对不上的时候，这两样并排摆着一眼就看出来。
     */
@@ -1067,17 +1145,12 @@ function proposeTextChangeSummary(
       const value = args[key];
       return typeof value === "string" && value !== "" ? [`「${clipAnchor(value)}」`] : [];
     };
-    /*
-      段号和锚点**同时来**也是坏参数（新写法时 `anchored_text` 该是空的）。同上：照实
-      都说出来，不替它藏。正常那两种写法各自只占其中一条，句子读起来就是
-      「提议改 第3章 · 替换第 2–3 段 · 「第二段的字。」」。
-    */
-    const parts = [...spans.map(paragraphSpanLabel), ...quote("head"), ...quote("anchored_text")];
+    const parts = [...spans.map(paragraphSpanLabel), ...quote("head"), ...quote("exact_text")];
     return `提议改 ${chapterName(chapterId, lookupChapterName)} · ${parts.join(" · ")}`;
   }
   // 印锚点而不是只印章节名：只印章节名的话，同一章的三笔提议在屏幕上是三行一模
   // 一样的字。锚点是「这一笔提在哪儿」的唯一线索。
-  const anchor = requiredString(args, "anchored_text");
+  const anchor = requiredString(args, "exact_text");
   if (anchor === null) return null;
   return `提议改 ${chapterName(chapterId, lookupChapterName)} · 「${clipAnchor(anchor)}」`;
 }
@@ -1101,81 +1174,8 @@ function clipAnchor(anchor: string): string {
   return chars.length <= ANCHOR_LIMIT ? flat : `${chars.slice(0, ANCHOR_LIMIT).join("")}…`;
 }
 
-/**
- * 前缀（设定卡 / 计划节点）由**反查到的是什么**决定，不由 AI 报的 `kind` 决定——
- * 见 `LookupCardLabel`。反查落空才退回 AI 报的那个词；两边都说不上来就只留工具名。
- *
- * **资料卡算反查落空**，见 `describableLookup`。
- */
-function proposeDescriptionChangeSummary(
-  args: Dict,
-  lookupTimePointTitle: LookupTimePointTitle,
-  lookupCardLabel: LookupCardLabel,
-): string | null {
-  const target = args["target"];
-  if (!isDict(target)) return null;
-  const id = requiredString(target, "id");
-  if (id === null) return null;
 
-  const found = describableLookup(lookupCardLabel(id));
-  const kind = found?.kind ?? claimedKind(target);
-  if (kind === null) return null;
-  // 查不到就**原样显示 id**，不写「未知卡片」——「未知」是一句比 id 信息量更少的
-  // 话，而 id 至少还能被搜索。同 `chapterName` / `timePointTitle`。
-  const label = found?.label ?? id;
 
-  // 计划节点那一支**不说时刻**：后端 `propose_description_change` 只在卡片那一支
-  // 读 `at`（`clean_target["at"]` 就写在那个 if 里），计划节点的描述不随时间分版。
-  // 印一句「在「雨夜之后」」等于替它说了一件不会发生的事。
-  if (kind === "plan.node") return `提议改计划节点描述 · ${label}`;
-
-  const when = proposalTimePoint(args, lookupTimePointTitle);
-  if (when === null) return null;
-  return `提议改设定卡描述 · ${label} · 在「${when}」`;
-}
-
-/**
- * 反查回来的东西里，**能当「描述」这条路的主语**的那一部分。
- *
- * 三件事一起挡在这里，因为它们在句子里是同一个结果（退回 AI 报的那个词 + 原样显示
- * id）：查不到（`null`）、`label` 是空串（空串就是留空，同 `chapterName` 那条规矩）、
- * 以及**查到的是一张资料卡**。
- *
- * 资料卡为什么算落空：后端 `change_set.py` 的 `resolve_target` 只在
- * `concepts` / `relations` / `nodes` 三张表里找这个 id，`materials` 那张它压根不看，
- * 找不到就抛 `InvalidTarget`（「已知的设定卡和计划节点里都查不到这个 id」）。也就是
- * 说资料卡的 id 走到这一步，**这一笔提议根本立不起来**。这一侧要是照样印出那张资料
- * 卡的标题，摘要行会说「提议改设定卡描述 · 唐代官制」——一张不存在的设定卡，一笔不会
- * 落地的改动，而作者读到的是一句完整通顺的话。退回 `claimedKind` + 原样显示 id 之后，
- * 屏幕上那一行至少和后端一样茫然。
- *
- * 返回类型**写窄**（不含 `"material"`），不是为了好看：下面 `kind === "plan.node"`
- * 的反面直接就是设定卡那一支，`"material"` 漏过去会安安静静落进设定卡那一句。
- * 判据：把这一支拆掉（让资料卡照常返回），`toolSummary.test.ts` 里「资料卡的 id 走到
- * 提议改描述这条路上 —— 按反查落空算」那条必须红。
- */
-function describableLookup(
-  looked: { kind: CardKind; label: string } | null,
-): { kind: "concept" | "relation" | "plan.node"; label: string } | null {
-  if (looked === null || looked.label === "") return null;
-  const kind = looked.kind;
-  if (kind === "material") return null;
-  return { kind, label: looked.label };
-}
-
-/**
- * AI 自己报的那个词。**只在反查落空时才轮到它**，而且只够挑一个前缀：
- * `concept`/`relation` 都归「设定卡」，`plan.node` 归「计划节点」，别的一律认不得。
- *
- * 这里**没有**「资料」那一支，而且不该有：后端这条路不认资料卡（见
- * `describableLookup`），编一个「提议改资料卡描述」出来就是给一件不会发生的事配了
- * 一句话。AI 真报了 `{"kind": "material"}`，这里认不得，整句退回工具名。
- */
-function claimedKind(target: Dict): "concept" | "relation" | "plan.node" | null {
-  if (target["type"] === "plan.node") return "plan.node";
-  const kind = target["kind"];
-  return kind === "concept" || kind === "relation" ? kind : null;
-}
 
 /**
  * `at` 是「改哪一刻的这张卡」。今天这一侧**缺省和 `"origin"` 都印「初始」**。
