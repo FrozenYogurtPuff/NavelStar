@@ -171,7 +171,6 @@ describe("正文按钮条 · 摆在哪、有哪几颗", () => {
       "章内查找",
       "复制",
       "粘贴",
-      "AI 辅助 ✦",
       "查看历史版本",
     ]);
 
@@ -372,26 +371,15 @@ describe("正文按钮条 · 查找 / ✦ / 历史版本", () => {
   });
 
   /*
-   * ~~「AI 辅助 ✦ 打开的是正文里那张同一张协作卡」：没落点就没有卡，这颗跟粘贴一样要一个光标。~~
-   * 作者 2026-09-12 撤了那张卡（「职能移交给下方的输入框」），这颗按钮改成把光标放进底栏那个
-   * 输入框。**没有光标也按得下**：第一句就是在没落点的时候按的。
+   * ~~「AI 辅助 ✦ 把光标放进底栏那个输入框」~~——**2026-09-19 作者把这颗按钮删了**
+   * （「工具栏上AI辅助按钮删除」）。它底下那条 focus 通道没有第二个调用方，一并清掉。
+   *
+   * 留一条反面的：**这颗按钮不许再回来**。上面那条「按钮条上有哪几颗」逐个列名，加回来
+   * 会红在那一条；这一条单管「按名字找不到它」，报文更直白。
    */
-  it("AI 辅助 ✦ 把光标放进底栏那个输入框，没有光标也按得下", async () => {
+  it("工具条上没有「AI 辅助 ✦」——2026-09-19 删了", () => {
     openWriteSurface();
-    const composer = await screen.findByRole("textbox", { name: "对这一章说点什么" });
-    expect(key("AI 辅助 ✦")).not.toBeDisabled();
-    expect(document.activeElement).not.toBe(composer);
-
-    fireEvent.click(key("AI 辅助 ✦"));
-    expect(document.activeElement).toBe(composer);
-    expect(screen.queryByLabelText("焦点协作")).toBeNull();
-
-    // 有光标时一样：按下去手落在输入框里，正文上不弹任何东西。
-    placeCaret(editorBox(), 3);
-    editorBox().focus();
-    fireEvent.click(key("AI 辅助 ✦"));
-    expect(document.activeElement).toBe(composer);
-    expect(screen.queryByLabelText("焦点协作")).toBeNull();
+    expect(screen.queryByRole("button", { name: "AI 辅助 ✦" })).toBeNull();
   });
 
   it("查看历史版本 开的是作品级那一个面板，不是另起一套", async () => {

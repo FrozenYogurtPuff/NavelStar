@@ -17,7 +17,6 @@ import { revealProposedItem } from "../agent/CollabRound";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { useSession } from "../session";
 import { Glyph } from "../ui";
-import { LiveModeSwitch } from "./LiveCapsule";
 
 /**
  * 协作那一格常驻：**只挂一份，换页不卸**；底部协作栏三页只有**一条**，浮在页面最上层（live mode 第一块 LB）。
@@ -94,7 +93,6 @@ type Dock = {
   /** 这一页侧栏里有没有协作格的位置（有几个）。没有（空包的创作页）就不画底栏和浮动按钮。 */
   notePaneSlot: (delta: 1 | -1) => void;
   scroll: MutableRefObject<Map<string, number>>;
-  focusComposer: () => void;
 };
 
 const DockContext = createContext<Dock | null>(null);
@@ -105,11 +103,6 @@ function useDock(): Dock {
     throw new Error("协作格的位置只能摆在 CollabDock 里面（VariantA 那一层包着三个页面）");
   }
   return dock;
-}
-
-/** 把光标放进底栏那个输入框（收着就先展开）。给创作页工具条那颗「AI 辅助 ✦」用。 */
-export function useFocusComposer(): () => void {
-  return useDock().focusComposer;
 }
 
 /**
@@ -192,17 +185,12 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   const [collapsed, setCollapsed] = useState(false);
   /** 浮动按钮拖到了哪（视口坐标）。`null` = 还没拖过，在主内容区右下角。同样只活这一次打开。 */
   const [fab, setFab] = useState<FabPosition | null>(null);
-  const [focusToken, setFocusToken] = useState(0);
   const [space, setSpace] = useState(0);
   const scroll = useRef(new Map<string, number>());
   const barRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
 
   const shown = paneSlots > 0;
-  const focusComposer = useCallback(() => {
-    setCollapsed(false);
-    setFocusToken((token) => token + 1);
-  }, []);
   const collapse = useCallback(() => setCollapsed(true), []);
   /**
    * 定位到侧栏那张卡。**走 `revealProposedItem`，不另写第二份**：找卡 + 滚过去 + 闪一下
@@ -230,14 +218,6 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
       if (composerHost.parentNode === slot) slot.removeChild(composerHost);
     };
   }, [composerHost]);
-
-  // 「AI 辅助 ✦」那一下：展开之后（这一格不再 `hidden`）才放得进光标，所以等令牌变了、这一次提交落定再放。
-  const handledFocus = useRef(focusToken);
-  useEffect(() => {
-    if (handledFocus.current === focusToken) return;
-    handledFocus.current = focusToken;
-    composerHost.querySelector<HTMLTextAreaElement>("textarea")?.focus();
-  }, [focusToken, composerHost]);
 
   /*
     底栏此刻多高 → `--collab-dock-space`。展开时量底栏自己（白胶囊 + 底下 `pb-6`，框里字多了、挂了引用条都会长）；收着、或者
@@ -268,8 +248,8 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   }, [surface, noteCollabActivity]);
 
   const dock = useMemo<Dock>(
-    () => ({ paneHost, notePaneSlot, scroll, focusComposer, revealItem }),
-    [paneHost, notePaneSlot, focusComposer, revealItem],
+    () => ({ paneHost, notePaneSlot, scroll, revealItem }),
+    [paneHost, notePaneSlot, revealItem],
   );
   return (
     <DockContext.Provider value={dock}>
@@ -341,13 +321,12 @@ export function CollabPaneSlot() {
       notePaneSlot(-1);
     };
   }, [paneHost, scroll, notePaneSlot]);
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      {/* live mode 那个全局开关的第二个入口（L9）。和设置页那一处共用同一份设置。 */}
-      <LiveModeSwitch />
-      <div ref={ref} data-collab-slot="pane" className="flex min-h-0 flex-1 flex-col" />
-    </div>
-  );
+  /*
+    ~~live mode 那个全局开关的第二个入口（L9）。~~ **2026-09-18 作者撤掉了**（原话：
+    「这个移动到设置里吧，现在在这里太丑了」）。开关只剩设置页那一处
+    （`settings/CollabPanel.tsx`）；协作栏这一格从此只放协作那一块，不再多一条横边。
+  */
+  return <div ref={ref} data-collab-slot="pane" className="flex min-h-0 flex-1 flex-col" />;
 }
 
 /**

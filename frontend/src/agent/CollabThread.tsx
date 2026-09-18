@@ -1324,6 +1324,51 @@ function Composer({
       COMPOSER_LINE_HEIGHT * COMPOSER_MAX_LINES,
     )}px`;
   }, [text, floating]);
+  /**
+   * 左上角那颗最小化摆不摆（作者 2026-09-19：「收起两个字改成移动到对话框上的时候，
+   * 左上角多一个小小的最小化按钮」）。
+   *
+   * 只有**浮在正文上那一版**才有：侧栏最底下那个后备盒子没有收起可言（同 `onCollapse`
+   * 那一段）。
+   */
+  const minimizable = floating && onCollapse !== undefined;
+  /*
+    输入框抽成一个变量，是因为它要出现在**两种壳**里：要那颗按钮时包一层 flex 行（按钮
+    在左、框在右），不要时原样摆着。
+
+    **不要时不许多包一层。** 包了的话，框的爹就从这个白盒子变成那层壳，而「两个下拉在不在
+    输入框那个盒子里」那条判据取的正是 `textarea.parentElement`——侧栏那一版当场红（真红过）。
+  */
+  const box = (
+    <textarea
+        ref={boxRef}
+        aria-label="对这一章说点什么"
+        value={text}
+        onChange={(event) => onTextChange(event.target.value)}
+        readOnly={waiting}
+        onKeyDown={(event) => {
+          if (event.key !== "Enter" || event.shiftKey) return;
+          /*
+            **输入法正在拼字的那一下不算。** 作者敲「沈砚」按回车是在选候选词，那一
+            下当成发送，他每挑一个词就发半截话出去。这一条在中文书稿里躲不掉。
+          */
+          if (event.nativeEvent.isComposing) return;
+          /*
+            送不出去的时候（空框、正在回答）也 `preventDefault`：Enter 从此**一律
+            不换行**，换行只有 Shift+Enter 一条路。少一个「有时候回车会插一行、有时
+            候会发出去」的分岔。
+          */
+          event.preventDefault();
+          submit();
+        }}
+        rows={floating ? 1 : 3}
+        placeholder="对这一章说点什么…"
+        className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none${
+          floating ? " overflow-y-auto" : ""
+        }`}
+      />
+  );
+
   return (
     <div
       className={
@@ -1383,33 +1428,32 @@ function Composer({
           </button>
         </div>
       )}
-      <textarea
-        ref={boxRef}
-        aria-label="对这一章说点什么"
-        value={text}
-        onChange={(event) => onTextChange(event.target.value)}
-        readOnly={waiting}
-        onKeyDown={(event) => {
-          if (event.key !== "Enter" || event.shiftKey) return;
-          /*
-            **输入法正在拼字的那一下不算。** 作者敲「沈砚」按回车是在选候选词，那一
-            下当成发送，他每挑一个词就发半截话出去。这一条在中文书稿里躲不掉。
-          */
-          if (event.nativeEvent.isComposing) return;
-          /*
-            送不出去的时候（空框、正在回答）也 `preventDefault`：Enter 从此**一律
-            不换行**，换行只有 Shift+Enter 一条路。少一个「有时候回车会插一行、有时
-            候会发出去」的分岔。
-          */
-          event.preventDefault();
-          submit();
-        }}
-        rows={floating ? 1 : 3}
-        placeholder="对这一章说点什么…"
-        className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none${
-          floating ? " overflow-y-auto" : ""
-        }`}
-      />
+      {/*
+        最小化那一颗摆在**输入框左边**，也就是这个白盒子的左上角（作者 2026-09-19）。
+
+        为什么不是绝对定位吊在角上：这颗盒子浮在正文上，`px-4 py-3` 那点内边距里塞不下一颗
+        20px 的钮——绝对定位过去就压在第一行字上。排进同一行、`items-start` 顶对齐，盒子长高
+        （多行、挂了引用条）时它照旧贴着左上角，而且**一个像素的高度都不多占**。
+
+        `aria-label` 仍是「收起协作栏」：读屏的人和现有判据都认这个词，换成「最小化」等于把
+        那些一起改掉，而它做的事一个字没变。
+      */}
+      {minimizable ? (
+        <div className="flex items-start gap-1.5">
+          <button
+            type="button"
+            onClick={onCollapse}
+            aria-label="收起协作栏"
+            title="收起协作栏"
+            className="mt-0.5 grid h-5 w-5 shrink-0 place-items-center rounded-md text-[13px] text-[#a0958a] transition hover:bg-[#f2efea] hover:text-[#5c554e]"
+          >
+            <Glyph name="minimize" />
+          </button>
+          {box}
+        </div>
+      ) : (
+        box
+      )}
       {/*
         底栏：~~**左边两个下拉，右边发送。**~~ 作者实测第四波说「模型和思维强度可以整合到
         文本框底栏上方…但是不需要这么复杂」——所以这里只是把那两格挪进这个白盒子，
@@ -1438,21 +1482,11 @@ function Composer({
           floating ? "mt-2" : "mt-1"
         }`}
       >
-        {floating && onCollapse !== undefined && (
-          /*
-            底栏左边本来空着（整条靠右，见上面那段），「收起」放在这里：和它收起的那一条在同一个白盒子里，按下去
-            眼睛不用离开这一栏。`mr-auto` 把它顶在最左，右边那三样位置一个都不动。
-          */
-          <button
-            type="button"
-            onClick={onCollapse}
-            aria-label="收起协作栏"
-            title="收起协作栏"
-            className="mr-auto rounded-lg px-2 py-1 text-[12px] text-[#8a7f75] transition hover:bg-[#f2efea] hover:text-[#3f4844]"
-          >
-            收起
-          </button>
-        )}
+        {/*
+          ~~「收起」那颗文字按钮本来在这一排最左（`mr-auto`）。~~ **2026-09-19 作者挪走了**
+          （「收起两个字改成移动到对话框上的时候，左上角多一个小小的最小化按钮」）——现在它
+          在这个白盒子的左上角，和输入框排在同一行的最前面。这一排从此只剩右边那三样。
+        */}
         <AgentPicker variant="inline" />
         {/*
           **看得见的只剩一个 ↑，可访问名一个字没变。** 平时叫「发送」、正在回答时叫

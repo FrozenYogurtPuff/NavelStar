@@ -621,13 +621,17 @@ describe("正文抬头 · 卷、第X章、章名各占一行", () => {
     const volume = within(header).getByText("卷一 · 青绫");
     const number = within(header).getByText("第3章");
     /*
-      次序是作者定的（「第X章字样移动到上一行。卷一下面添加一行」），所以按文档序
-      钉：卷名在号上面，号在章名上面。`DOCUMENT_POSITION_FOLLOWING` 读的正是「在它
-      后面」。
+      次序按文档序钉：卷名在号前面，号在章名上面。`DOCUMENT_POSITION_FOLLOWING` 读的
+      正是「在它后面」。
+
+      **2026-09-19 起卷名和号在同一行**（作者：「卷一·xx 第X章 可以合并成一行」）。
+      光有次序分不开「一行」和「两行」——上下两行的次序也是这个。所以另断一句：两截
+      同一个爹。拆回两行时它当场红。
     */
     const following = Node.DOCUMENT_POSITION_FOLLOWING;
     expect(volume.compareDocumentPosition(number) & following).toBeTruthy();
     expect(number.compareDocumentPosition(h1) & following).toBeTruthy();
+    expect(volume.parentElement).toBe(number.parentElement);
   });
 
   /**

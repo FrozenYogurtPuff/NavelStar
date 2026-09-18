@@ -660,6 +660,32 @@ describe("三页底部协作栏：浮在最上层、不占版面", () => {
 });
 
 describe("收起成浮动按钮、点了在底部原位恢复", () => {
+  it("那颗钮在对话框左上角：和输入框同一行、排在它前面，不在底下那一排", async () => {
+    /*
+      作者 2026-09-19：「收起两个字改成移动到对话框上的时候，左上角多一个小小的最小化
+      按钮，按完后相当于收起」。**行为一个字没变**，改的是位置和长相，所以行为那几条
+      （下面几个 it）原样留着，这一条单管摆位。
+
+      jsdom 量不出「左上角」这三个字，能量的是结构：它和输入框是**同一个爹的前后脚**，
+      而且**不在底下那一排**（发送按钮所在的那一行）。挪回底栏、或者绝对定位吊上去（爹
+      变成整个白盒子）都会红。
+    */
+    await openWithBar();
+    const button = collapseButton()!;
+    const box = composer();
+
+    expect(button.parentElement).toBe(box.parentElement);
+    const following = Node.DOCUMENT_POSITION_FOLLOWING;
+    expect(button.compareDocumentPosition(box) & following).toBeTruthy();
+
+    // 底下那一排（发送在里面）不该再有它。
+    const send = screen.getByRole("button", { name: "发送" });
+    expect(send.parentElement).not.toContainElement(button);
+
+    // 还是那颗按钮：按下去照旧收起（行为那几条在下面，这里只确认没按错东西）。
+    expect(button.textContent).not.toContain("收起");
+  });
+
   it("收起之后每一页每一格都是那颗浮动按钮：不在侧栏里、不在任何一页里，输入框藏着", async () => {
     await openWithBar();
     fireEvent.click(collapseButton()!);
@@ -723,17 +749,13 @@ describe("收起成浮动按钮、点了在底部原位恢复", () => {
     expect(collapseButton()).not.toBeNull();
   });
 
-  it("收着的时候按工具条上的「AI 辅助 ✦」：底栏展开，光标落进输入框", async () => {
-    await openWithBar();
-    fireEvent.click(collapseButton()!);
+  /*
+    ~~「收着的时候按工具条上的『AI 辅助 ✦』：底栏展开，光标落进输入框」~~——**2026-09-19
+    作者把那颗按钮删了**（「工具栏上AI辅助按钮删除」）。它是 `useFocusComposer` 唯一的
+    调用方，那条通道一并清掉了，所以这一条连同它守的行为一起没了，不是挪走了。
 
-    await act(async () => {
-      fireEvent.click(screen.getByRole("button", { name: "AI 辅助 ✦" }));
-    });
-
-    expect(composer()).toBeVisible();
-    await waitFor(() => expect(document.activeElement).toBe(composer()));
-  });
+    收着的时候怎么回来：点那颗浮动按钮（下面「浮动按钮」那一族守着）。
+  */
 });
 
 /**

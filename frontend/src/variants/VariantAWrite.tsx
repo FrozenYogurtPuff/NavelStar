@@ -113,7 +113,7 @@ import {
   liveMarkLabel,
   useRevealLiveItem,
 } from "./liveShadowUi";
-import { CollabPaneSlot, useFocusComposer, useRevealItem } from "./CollabDock";
+import { CollabPaneSlot, useRevealItem } from "./CollabDock";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
@@ -4918,24 +4918,6 @@ export function WriteSurface() {
     showMatch({ start: caret, end: caret });
   };
 
-  /**
-   * 按钮条上那颗「AI 辅助 ✦」。~~**走的就是正文里那个 ✦ 小标记按下去的那一句**
-   * （`setPanelVisibility(true)`），不是另起一套卡片。~~
-   *
-   * ~~先把查找收掉：下面 `renderSelectionPanel` 那条「查找开着的时候不弹协作卡」管的
-   * 是「又选中了一段就自动弹一张卡」——作者按 ↓ 跳命中不该被卡糊住。作者自己按这颗
-   * 按钮不是那件事，但卡确实画在那条规矩后面，不收掉查找就会按下去什么都不出来。~~
-   *
-   * 作者 2026-09-12：「取消正文中点击、或选择文本时的小圆点按钮和弹出对话框。取而代之地，职能移交给下方的输入框」。✦ 小标记和卡都撤了，这颗按钮改成**把光标放进底栏那个输入框**：引用条本来就
-   * 跟着正文当前的选区走，作者按下去接着就能打字。没有光标也按得下（不需要落点了）；查找也
-   * 不再收——那条「查找开着不弹卡」的规矩随卡一起没了。
-   *
-   * 找的是挂点里那个 `textarea`：输入框是协作那一格 portal 过来的（`CollabDock.tsx`）。底栏收着就先展开再放光标
-   * （LB：按「AI 辅助」就是要说话）。对话停用时挂点是空的，这一下什么都不做——那时侧栏里「对话暂时停用」那张告示和
-   * 「去设置里配」那颗按钮才是作者该看的。
-   */
-  const focusComposer = useFocusComposer();
-
   /** 抬头那三行里的后两行：号和名。取的是侧栏那一行用的同一个函数。 */
   const { number: chapterNumber, name: chapterName } = chapterHeading(
     session.planWork,
@@ -5032,15 +5014,15 @@ export function WriteSurface() {
         >
           <div className="flex items-start justify-between gap-5">
             <div>
-              {/* 「工作稿」那一截作者 2026-09-09 点名去掉了。分隔的那根斜杠跟着走
-                  ——只删后半截，剩下的是「卷名 /」，一根挂在半空的斜杠。 */}
-              <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
-                <span>{session.planWork.volumes.find((volume) => volume.id === chapter.volumeId)?.title}</span>
-              </div>
               {/*
-                抬头从两行拆成三行：卷名 / 第X章 / 章名。作者 2026-09-09 实测：「第X章
-                字样移动到上一行。卷一下面添加一行「第X章」，与卷一一样为淡色字迹。
-                字号略大于卷一但小于标题。」——同一个淡色 `#a0958a`，13 → 15 → 31 三档。
+                卷名和「第X章」**一行**（作者 2026-09-19：「卷一·xx 第X章 可以合并成
+                一行」）。~~2026-09-09 那一版拆成三行：卷名 / 第X章 / 章名，13 → 15 → 31
+                三档。~~ 拆开那一版的理由是让号显眼一点；作者看过实物之后改回一行。
+
+                分隔用 ` · `，和别处一样（卷名自己就写作「卷一 · 青绫」，工具摘要里串
+                多截也是这根点）。合并的代价照实说：号原来比卷名大两档（15 对 13），
+                一行里塞两个字号反而更碎，所以**整行统一 13px**——「号略大」那条随这
+                一次合并作废。
 
                 号取 `chapterHeading`，也就是**侧栏那一行用的同一个函数**（`:537`）。
                 不在这儿另写一份解析「第X章」的逻辑：那是第二把尺，两处迟早给同一章
@@ -5048,14 +5030,19 @@ export function WriteSurface() {
                 章」），侧栏一直如此，两处一致；要改成中文数字得回 `chapterHeading`
                 改，改一处两边一起动。
 
-                号是空串就**整行不画**：`chapterHeading` 的契约允许空号，画出来是一个
-                「第章」，屏幕上一句读不通的话。
+                号是空串就**连分隔一起不画**：`chapterHeading` 的契约允许空号，画出来
+                是「卷一 · 青绫 · 第章」，或者一根挂在半空的点。两截各自成段（不是拼成
+                一个字符串），判据才分得开「卷名」和「号」这两样。
               */}
-              {chapterNumber !== "" && (
-                <div className="mt-1 text-[15px] text-[#a0958a]">
-                  第{chapterNumber}章
-                </div>
-              )}
+              <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
+                <span>{session.planWork.volumes.find((volume) => volume.id === chapter.volumeId)?.title}</span>
+                {chapterNumber !== "" && (
+                  <>
+                    <span aria-hidden>·</span>
+                    <span>第{chapterNumber}章</span>
+                  </>
+                )}
+              </div>
               <div className="mt-2 flex items-baseline justify-between gap-5">
                 {/*
                   h1 里只剩名字。名字是空的（标题就写着「第一章」，后面什么都没有）
@@ -5282,7 +5269,6 @@ export function WriteSurface() {
               }
               hasCaret={selection !== null}
               onPaste={pasteAtCaret}
-              onCollab={focusComposer}
               onOpenVersions={() => {
                 // 画着影子的时候不开（L8）：还原换掉的是整部作品，理由同顶栏那三颗。
                 if (session.liveLocked) return;

@@ -115,6 +115,28 @@ function open() {
   );
 }
 
+/**
+ * 连设置页那一格一起挂。
+ *
+ * **2026-09-18 起屏幕上只剩这一处开关**：协作栏那一处作者撤掉了（「这个移动到设置里吧，
+ * 现在在这里太丑了」）。要从界面上开关它，就得把设置页那一格也挂上——直接调
+ * `setLiveModeEnabled` 也能改状态，但那样测的是 store，不是作者按得到的那颗。
+ */
+function openWithPanel() {
+  current = null;
+  seenEnabled = [];
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <Probe />
+      <VariantA />
+      <CollabPanel />
+    </SessionProvider>,
+  );
+}
+
+/** 屏幕上那颗（只剩一处，所以是 `getByLabelText` 不是 `getAllByLabelText`）。 */
+const liveBox = () => screen.getByLabelText(LIVE_MODE_LABEL) as HTMLInputElement;
+
 function item(overrides: Partial<ChangeItemView>): ChangeItemView {
   return {
     id: "i1",
@@ -230,8 +252,10 @@ describe("live mode 的全局开关", () => {
       所以 `setLiveModeEnabled` 存不成就**不重读**——手上那一份不动。
     */
     stubSettings({ live: true, putFails: true });
-    open();
+    openWithPanel();
     await waitFor(() => expect(session().liveEnabled).toBe(true));
+    // 设置页那一格要等它自己把那一份读回来才画得出这颗勾。
+    await waitFor(() => expect(liveBox().checked).toBe(true));
 
     const gets = () =>
       stubbedSent.filter(
@@ -239,8 +263,7 @@ describe("live mode 的全局开关", () => {
       ).length;
     const before = gets();
 
-    const box = screen.getAllByLabelText(LIVE_MODE_LABEL)[0] as HTMLInputElement;
-    fireEvent.click(box);
+    fireEvent.click(liveBox());
     await waitFor(() => expect(puts(stubbedSent)).toHaveLength(1));
     await act(async () => {
       await Promise.resolve();
@@ -248,7 +271,7 @@ describe("live mode 的全局开关", () => {
     });
 
     expect(currentLiveModeEnabled()).toBe(true);
-    expect((screen.getAllByLabelText(LIVE_MODE_LABEL)[0] as HTMLInputElement).checked).toBe(true);
+    expect(liveBox().checked).toBe(true);
     /*
       **还要断「没多发那一趟读」。** 只断「开关还是原样」的话，`if (!result.ok)` 那一句
       改成「存不上也重读一遍」照样绿——后端根本没改，重读拿回来的还是旧值（试过）。
@@ -259,7 +282,7 @@ describe("live mode 的全局开关", () => {
 
   it("重新打开：此刻之后的才亮，之前那一批不补亮", async () => {
     const sent = stubSettings({ live: true });
-    open();
+    openWithPanel();
     await waitFor(() => expect(session().liveEnabled).toBe(true));
 
     arrive(rename("i1", "c1", "夜巡"));
@@ -268,8 +291,8 @@ describe("live mode 的全局开关", () => {
     // 关着的这段时间里又来了一条：它连队都没排上。
     arrive(rename("i2", "c2", "名册二"));
 
-    // 在协作栏那一处打开。
-    fireEvent.click(screen.getAllByLabelText(LIVE_MODE_LABEL)[0]);
+    // 在设置页那一处打开（2026-09-18 起只剩这一处）。
+    fireEvent.click(liveBox());
     await waitFor(() => expect(session().liveEnabled).toBe(true));
 
     /*
@@ -284,80 +307,38 @@ describe("live mode 的全局开关", () => {
   });
 });
 
-describe("两处开关是同一份", () => {
-  it("在协作栏那一处改，设置页那一处跟着变", async () => {
+describe("开关只剩设置页那一处（2026-09-18 作者撤掉协作栏那一处）", () => {
+  it("协作栏里一颗都没有 —— 撤掉的是入口，不是开关本身", async () => {
+    /*
+      作者原话：「这个移动到设置里吧，现在在这里太丑了」。
+
+      **断的是「协作栏里没有」，不是「屏幕上只有一颗」**：后者在这个 render 里也绿，
+      因为这里根本没挂设置页那一格——那样把 `CollabPanel` 一起删掉它照样绿。
+      这里只挂 `VariantA`（协作栏在里面），所以这一条问的就是协作栏那一处在不在。
+    */
     stubSettings({ live: true });
-    current = null;
-    render(
-      <SessionProvider work={work} initialSurface="write">
-        <Probe />
-        <VariantA />
-        {/* 设置页那一格直接挂在旁边：两处同时在屏幕上，才问得出「是不是同一份」。 */}
-        <CollabPanel />
-      </SessionProvider>,
-    );
-    await waitFor(() => expect(screen.getAllByLabelText(LIVE_MODE_LABEL)).toHaveLength(2));
-    const boxes = () => screen.getAllByLabelText(LIVE_MODE_LABEL) as HTMLInputElement[];
-    await waitFor(() => expect(boxes().every((one) => one.checked)).toBe(true));
-
-    /*
-      **各存一份的话，改一处另一处不动，而两边都不报错。** 这里改的是协作栏那一处，
-      断的是设置页那一处也跟着关了——它们读的是同一份模块级 store。
-    */
-    fireEvent.click(boxes()[0]);
-    await waitFor(() => expect(boxes().every((one) => !one.checked)).toBe(true));
-  });
-});
-
-/**
- * 胶囊上那颗「退出」在非创作页上也要真的退出（2026-09-18，胶囊跟到三页之后）。
- *
- * 胶囊挪到三页外面那一层之后，作者会在故事计划 / 世界观页上按到这颗按钮——29 类里有
- * 12 类落在那两页。`liveExit` 是**收队列 + 落盘**两件事，两件都不许因为「人不在创作页」
- * 就少做一件：少了落盘，刷新之后 live 又自己亮起来，而作者刚做的动作是「别再管我」。
- */
-describe("非创作页上的退出", () => {
-  /** 改时刻的名字——落点在故事计划页的时间轴（夹具 `t1` 入司夜）。 */
-  const renameTime = (id: string, title: string): ChangeItemView =>
-    item({
-      id,
-      kind: "time.point.rename",
-      target: { id: "t1" },
-      payload: { title },
-      base: {
-        exists: true,
-        title: "入司夜",
-        description: "沈砚第一次值夜。世界按旧例运转。",
-      },
-    });
-
-  it("在故事计划页上点胶囊的「退出」：队列收掉，那一格也落了盘", async () => {
-    /*
-      变异点（第 3 刀）：让非创作页上的「退出」只收队列、不落盘（比如按 `surface` 分岔
-      成两条路）——`puts` 那一条当场红，而「这一屏不画了」照样绿。所以两件分开断，不能
-      只断屏幕。
-    */
-    const sent = stubSettings({ live: true });
     open();
     await waitFor(() => expect(session().liveEnabled).toBe(true));
+    expect(screen.queryAllByLabelText(LIVE_MODE_LABEL)).toHaveLength(0);
+  });
 
-    // 先让 live 把人带到故事计划页，再在那一页上按退出。
-    arrive(renameTime("i1", "初雪那夜"));
-    expect(session().surface).toBe("plan");
-    const capsule = document.querySelector("[data-live-capsule]") as HTMLElement | null;
-    expect(capsule).not.toBeNull();
+  it("设置页那一处改了，会话跟着变 —— 开关和会话读的是同一份", async () => {
+    /*
+      原来这一条叫「在协作栏那一处改，设置页那一处跟着变」，问的是两处是不是同一份 store。
+      入口只剩一处之后那个问法没了着落，但**底下那件事还在**：那一处和会话读的是不是同一份。
+      各存一份的话，勾掉之后屏幕上是关的、而 live 照样自己跳。
+    */
+    stubSettings({ live: true });
+    openWithPanel();
+    await waitFor(() => expect(session().liveEnabled).toBe(true));
+    await waitFor(() => expect(liveBox().checked).toBe(true));
 
-    fireEvent.click(
-      within(capsule as HTMLElement).getByRole("button", { name: "退出 live mode" }),
-    );
+    fireEvent.click(liveBox());
+    await waitFor(() => expect(liveBox().checked).toBe(false));
+    await waitFor(() => expect(session().liveEnabled).toBe(false));
 
-    // 一、这一屏收了：胶囊没了，新提议不再自动亮。
-    await waitFor(() => expect(document.querySelector("[data-live-capsule]")).toBeNull());
-    arrive(rename("i2", "c2", "名册二"));
+    // 关着的时候新提议不自动亮（会话真的跟着关了，不只是那颗勾变了样子）。
+    arrive(rename("i1", "c1", "夜巡"));
     expect(session().liveTarget).toBeNull();
-
-    // 二、落了盘：那一格被置成 false（和创作页上退出是同一条路）。
-    await waitFor(() => expect(puts(sent)).toHaveLength(1));
-    expect(JSON.parse(puts(sent)[0].body ?? "{}").liveModeEnabled).toBe(false);
   });
 });
