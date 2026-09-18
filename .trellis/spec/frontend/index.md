@@ -20,6 +20,7 @@ This directory contains guidelines for frontend development. Fill in each file w
 | [State Management](./state-management.md) | Local state, global state, server state | To fill |
 | [Quality Guidelines](./quality-guidelines.md) | Code standards, forbidden patterns | To fill |
 | [Type Safety](./type-safety.md) | Type patterns, validation | To fill |
+| [Live Mode](./live-mode.md) | live mode 那一族：一件事一个说法、状态机的规矩、影子的口径、判据怎么写才算数 | Active |
 
 ---
 
