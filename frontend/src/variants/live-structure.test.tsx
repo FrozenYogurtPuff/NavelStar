@@ -1558,6 +1558,20 @@ describe("写作守则", () => {
     );
   });
 
+  it("设置框不算一个页面：从创作页点进来，人还停在创作页", () => {
+    /*
+      **判据必须从别的页起步。** 从世界观页起步断言「还在世界观页」两头结论一样——
+      插一句 `setSurface("world")` 进去照样绿（CONTROL 2026-09-18 拆出来的洞）。
+      prd 那句「设置框不算一个页面」说的是：它 portal 到 body、盖在当前那一页上面，
+      框关掉之后作者还在原来那一页。
+    */
+    open("write");
+    pick(ruleItem());
+    expect(session().surface).toBe("write");
+    expect(session().settingsCategory).toBe("rules");
+    expect(screen.getByRole("dialog")).toBeTruthy();
+  });
+
   it("那一栏里把新守则画成绿影，真实的守则一条没多", () => {
     open("world");
     const before = realRules();
@@ -1582,5 +1596,180 @@ describe("写作守则", () => {
     fireEvent.click(screen.getByLabelText("删除第 1 条写作守则"));
     await settleWrites();
     expect(realRules()).toEqual(before);
+  });
+});
+
+/* ==========================================================================
+ * L7 返修：加了闸却没造出判据的那几处
+ * ========================================================================== */
+
+/**
+ * CONTROL 2026-09-18 在游离检出里核出七个洞：五道闸、点卡那一档、落格的时刻那一格，
+ * 拆掉之后全量 3411 条一条都不红。点卡那一档补在 `ChangeListPanel.test.tsx` 里
+ * （那一支住在面板上），其余六条在这里。
+ */
+describe("世界观页 · 补齐没有判据的那几道闸", () => {
+  const relationRemove = () =>
+    item({
+      id: "rr9",
+      kind: "relation.remove",
+      target: { id: "rel1" },
+      payload: {},
+      base: { exists: true, a_id: "k1", b_id: "k5", type: "怀疑" },
+    });
+
+  const materialEdit = () =>
+    item({
+      id: "me9",
+      kind: "material.edit",
+      target: { id: "m1" },
+      payload: {
+        materialId: "m1",
+        before: { useWhen: "写值夜程序、报火旧例" },
+        after: { useWhen: "写值夜程序、报火旧例与失火追责" },
+      },
+      base: { exists: true, before: { useWhen: "写值夜程序、报火旧例" } },
+    });
+
+  /** 关系逐格，**带 `directed`**：改方向不改别的格，只比 id / 两端 / 类型看不出来。 */
+  const realRelations = () =>
+    session()
+      .planWork.relations.map(
+        (one) => `${one.id}/${one.aId}/${one.bId}/${one.type}/${one.directed}`,
+      )
+      .sort();
+
+  const realMaterials = () =>
+    session()
+      .planWork.materials.map((one) => `${one.id}/${one.title}/${one.useWhen}/${one.body}`)
+      .sort();
+
+  const realConcepts = () =>
+    session()
+      .planWork.concepts.map((one) => `${one.id}/${one.title}`)
+      .sort();
+
+  it("关系类型：敲进去一个字都不落", async () => {
+    open("world");
+    pick(relationRemove());
+    const before = realRelations();
+    fireEvent.change(screen.getByLabelText("关系类型"), { target: { value: "敌对" } });
+    await settleWrites();
+    expect(realRelations()).toEqual(before);
+  });
+
+  it("关系方向：点了不翻面", async () => {
+    open("world");
+    pick(relationRemove());
+    const before = realRelations();
+    fireEvent.click(screen.getByLabelText("关系方向"));
+    await settleWrites();
+    expect(realRelations()).toEqual(before);
+  });
+
+  it("资料卡「何时参考」：敲进去一个字都不落", async () => {
+    open("world");
+    pick(materialEdit());
+    const before = realMaterials();
+    fireEvent.change(screen.getByLabelText("何时参考"), { target: { value: "改掉的提示" } });
+    await settleWrites();
+    expect(realMaterials()).toEqual(before);
+  });
+
+  it("「＋ 新建设定」：点不出一张卡来", async () => {
+    open("world");
+    pick(relationRemove());
+    const before = realConcepts();
+    fireEvent.click(screen.getByRole("button", { name: /新建设定/ }));
+    await settleWrites();
+    expect(realConcepts()).toEqual(before);
+  });
+
+  it("「删除资料」：点了连确认框都不弹", async () => {
+    /*
+      判据是**确认框弹没弹**：这一刀先摆确认框，jsdom 里 `confirm` 默认回 `undefined`，
+      不桩的话锁着和没锁着屏幕上一模一样。桩成 `true` 之后两件一起断。
+    */
+    open("world");
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    pick(materialEdit());
+    const before = realMaterials();
+    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+    await settleWrites();
+    expect(confirm).not.toHaveBeenCalled();
+    expect(realMaterials()).toEqual(before);
+    confirm.mockRestore();
+  });
+});
+
+describe("世界观页 · 落格的那一刻", () => {
+  it("提议说哪一刻就落哪一刻", () => {
+    open("world");
+    act(() => session().setWorldTimeId("t1"));
+    pick(
+      item({
+        id: "cd9",
+        kind: "card.description",
+        target: { kind: "concept", id: "k1" },
+        payload: { description: "巡夜司夜官，肩上带伤。" },
+        base: {
+          exists: true,
+          kind: "concept",
+          id: "k1",
+          at: "t3",
+          description: "巡夜司夜官，已受伤。",
+        },
+      }),
+    );
+    expect(session().worldTimeId).toBe("t3");
+  });
+
+  it("侧栏那一条说的是另一张卡时，正开着的这一张上一块都不画", () => {
+    /*
+      两支「不落在列表上」的出口（`liveValueOf` / `liveFieldsOf`）**按 `subject` 认卡**。
+      去掉那一比，作者正开着的那张卡上会出现另一张卡的描述对照，而两边都不报错
+      （CONTROL 2026-09-18 拆掉它跑全量 3418 条一条没红）。
+    */
+    open("world");
+    pick(
+      item({
+        id: "cd8",
+        kind: "card.description",
+        target: { kind: "concept", id: "k1" },
+        payload: { description: "巡夜司夜官，肩上带伤。" },
+        base: {
+          exists: true,
+          kind: "concept",
+          id: "k1",
+          at: "t3",
+          description: "巡夜司夜官，已受伤。",
+        },
+      }),
+    );
+    expect(document.querySelector("[data-live-card-text]")).not.toBeNull();
+    // 作者自己翻到另一张卡：那一条说的不是它，什么都不该画。
+    act(() => session().setConceptId("k2"));
+    expect(document.querySelector("[data-live-card-text]")).toBeNull();
+  });
+
+  it("不指定时刻的那一条：作者原来停在哪一刻，还停在哪一刻", () => {
+    /*
+      **`undefined` 和 `null` 是两回事**（`LivePlace` 上那一段）：`undefined` 是「这一条
+      不指定时刻，别动作者停的地方」，`null` 是「初始那一份」。写成 `?? null` 两者就
+      合并了——作者停在 `t1` 上点一条「改登场退场」，屏幕当场跳回初始那一版，而那一条
+      提议跟时刻毫无关系。
+    */
+    open("world");
+    act(() => session().setWorldTimeId("t1"));
+    pick(
+      item({
+        id: "ce9",
+        kind: "card.existence",
+        target: { kind: "concept", id: "k1" },
+        payload: { exists_from: "t2" },
+        base: { exists: true, kind: "concept", id: "k1", exists_from: null, exists_until: null },
+      }),
+    );
+    expect(session().worldTimeId).toBe("t1");
   });
 });

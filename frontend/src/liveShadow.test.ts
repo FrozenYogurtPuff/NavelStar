@@ -23,7 +23,9 @@ import type {
 import {
   ghostsAfter,
   liveBandsOf,
+  liveFieldsOf,
   liveShadowOf,
+  liveValueOf,
   NO_SHADOW,
   type LiveGroup,
 } from "./liveShadow";
@@ -1089,6 +1091,73 @@ describe("关系卡两类", () => {
       expect(shadow.rows["rel1"]).toEqual({ of: "removed", into: null, moved: false });
       expect(shadow.ghosts).toEqual([]);
     }
+  });
+});
+
+describe("不落在列表上的那两族：认的是哪一条记录", () => {
+  const cardWork = (): WorkText =>
+    work({
+      cardTextAt: (kind, id, at) =>
+        kind === "concept" && CARD_TITLES[id] !== undefined
+          ? at === "t3"
+            ? `${CARD_TITLES[id]}，已受伤。`
+            : `${CARD_TITLES[id]}的描述。`
+          : undefined,
+      cardExistence: (kind, id) =>
+        kind === "concept" && CARD_TITLES[id] !== undefined
+          ? { existsFrom: null, existsUntil: null }
+          : undefined,
+      // 区间的两头得是书里真有的时刻，否则判定层判「已经不在书里」。
+      timePoint: (id) => TIME_POINTS.find((one) => one.id === id),
+    });
+
+  const describeItem = () =>
+    item({
+      kind: "card.description",
+      target: { kind: "concept", id: "k1" },
+      payload: { description: "巡夜司夜官，肩上带伤。" },
+      base: { exists: true, kind: "concept", id: "k1", at: "t3", description: "沈砚，已受伤。" },
+    });
+
+  const existenceItem = () =>
+    item({
+      kind: "card.existence",
+      target: { kind: "concept", id: "k1" },
+      payload: { exists_from: "t2" },
+      base: { exists: true, kind: "concept", id: "k1", exists_from: null, exists_until: null },
+    });
+
+  it("整格字换一份：问的是这一条自己，问别人回 null", () => {
+    /*
+      **认不住这一条就会画到别人头上**：世界观页上同时只开一张卡，而侧栏那一条说的
+      可能是另一张——去掉 `subject` 这一比，正开着的那张卡上会出现另一张卡的描述
+      对照，而两边都不报错（CONTROL 2026-09-18 拆掉它跑全量 3418 条一条没红）。
+    */
+    const target = targetOf(describeItem(), cardWork());
+    expect(liveValueOf(target, "k1")).toEqual({
+      before: "沈砚，已受伤。",
+      after: "巡夜司夜官，肩上带伤。",
+    });
+    expect(liveValueOf(target, "k2")).toBeNull();
+  });
+
+  it("原地改几格字：同样只认这一条自己", () => {
+    const target = targetOf(existenceItem(), cardWork());
+    expect(liveFieldsOf(target, "k1").length).toBeGreaterThan(0);
+    expect(liveFieldsOf(target, "k2")).toEqual([]);
+  });
+
+  it("挪窝的那几类不走这两支——它们要画的是红影绿影，不是这一格前后", () => {
+    const target = targetOf(
+      item({
+        kind: "material.add",
+        target: {},
+        payload: { materialId: "m9", title: "新资料", body: "正文", useWhen: "何时", afterId: "m1" },
+      }),
+      worldWork(),
+    );
+    expect(liveFieldsOf(target, "m9")).toEqual([]);
+    expect(liveValueOf(target, "m9")).toBeNull();
   });
 });
 

@@ -522,6 +522,40 @@ describe("面板 · 点这一条就在正文上看", () => {
     expect(vi.mocked(liveTargetOf).mock.calls[0][0].id).toBe("i1");
   });
 
+  it("世界观页那几类也点得动，递上去的落点就是那一页", async () => {
+    /*
+      **点得动那一档按 `place.page` 分**（`onScreen`）。L7 之前它只放创作页那一支，
+      世界观页那几类点了什么都不会发生；放宽之后没人守——去掉那一支跑全量 3411 条
+      一条都不红（CONTROL 2026-09-18 核出来的七个洞之一）。这一条守它。
+    */
+    stub([
+      item({
+        kind: "material.edit",
+        target: { id: "m1" },
+        payload: {
+          materialId: "m1",
+          before: { body: "夜漏尽，街使巡行。" },
+          after: { body: "夜漏尽，街使巡行；火起先告左右巡。" },
+        },
+        base: { exists: true, before: { body: "夜漏尽，街使巡行。" } },
+      }),
+    ]);
+    const { seen } = mount({}, "idle", {
+      work: {
+        material: (id) =>
+          id === "m1"
+            ? { id: "m1", title: "唐代巡夜职掌摘录", useWhen: "写值夜程序", body: "夜漏尽，街使巡行。", afterId: null }
+            : undefined,
+      },
+    });
+
+    const row = await screen.findByRole("button", { name: /资料卡/ });
+    expect(row).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(row);
+    expect(seen.previewed).toHaveLength(1);
+    expect(seen.previewed[0].target.place.page).toBe("world");
+  });
+
   it("主界面上定位不到的那一条：点不动，理由摆在卡上", async () => {
     // 那一章已经不在了。判定层照旧说它的话（「目标已经找不到」），这一句说的是
     // 另一件事：主界面上为什么什么都没有。
