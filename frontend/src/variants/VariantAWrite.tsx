@@ -5,6 +5,7 @@ import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { manuscriptCharacterCount, quotedText } from "../manuscript";
+import { buildWritingBrief } from "../writingBrief";
 import {
   afterIdOf,
   chapterHeading,
@@ -3595,6 +3596,9 @@ export function ChangePreviewBanner() {
  * patched into the `Work` handed to the pure layer rather than the panel
  * quietly sending the last saved text.
  */
+/** 前面那几章各带几段结尾（T5）。 */
+const TAIL_PARAGRAPHS = 3;
+
 function useContextList(selection: ManuscriptSelection | null): ContextList {
   const session = useSession();
   const { chapter, text: chapterText } = useChapter();
@@ -3624,17 +3628,51 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
   // with no chapters holds nothing at any position. `NarrativePoint` cannot
   // spell 「不在任何位置」, so this spells it the way the session does.
   const chapterId = chapter?.id ?? "";
+  const caret = selection?.from ?? 0;
   const base = useMemo(
-    () =>
-      buildContextList(
+    () => {
+      const built = buildContextList(
         work,
         {
           at: { chapterId, beatId: session.beatId },
           selection: selected,
         },
         session.nowTimeId,
-      ),
-    [work, chapterId, session.beatId, selected, session.nowTimeId],
+        /*
+          前面那几章只带**结尾几段**（T5）。整章进整章出的毛病是「全有或全无」：前一章
+          长过预算时作者一段上文都拿不到，而接着往下写最要紧的恰恰是上一章怎么收的。
+          三段是「一个场面的收束」那个量级——两段常常只剩一句对话，四段往上就开始把
+          预算吃回去了。
+
+          **不写死在 `buildContextList` 里**：那个函数被黄金合同整份钉着（见那个选项上
+          的注释）。
+        */
+        { tailParagraphs: TAIL_PARAGRAPHS },
+      );
+      /*
+        写作简报那四块（T5）**在这里合进来**，不在 `buildContextList` 里边：那个函数被
+        `contracts/context-list-golden.json` 整份钉着（12 条 `toEqual` 比的是整个返回值），
+        而合同这一单不许碰。理由与代价写在 `writingBrief.ts` 的文件头上。
+
+        插的位置照 `contextSections` 那张表的顺序，不是往后一甩：那张表就是**送出顺序**，
+        甩在最后的话，屏幕上的次序和送出去的次序会分家。
+      */
+      const brief = buildWritingBrief(
+        work,
+        { chapterId, beatId: session.beatId },
+        session.nowTimeId,
+        { caret },
+      );
+      const byId = new Map(brief.map((section) => [section.id, section]));
+      const sections = contextSections.flatMap((slot) => {
+        const held = byId.get(slot.id);
+        if (held !== undefined) return [held];
+        const found = built.sections.find((section) => section.id === slot.id);
+        return found === undefined ? [] : [found];
+      });
+      return { ...built, sections };
+    },
+    [work, chapterId, session.beatId, selected, session.nowTimeId, caret],
   );
 
   return useMemo(

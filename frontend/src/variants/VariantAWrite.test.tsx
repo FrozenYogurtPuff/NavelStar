@@ -1457,8 +1457,8 @@ describe("写作守则 · 会话这一头", () => {
   });
 });
 
-describe("上下文清单 · 六区", () => {
-  it("lists the six sections in the order they are sent", () => {
+describe("上下文清单 · 十区", () => {
+  it("lists the ten sections in the order they are sent", () => {
     openWrite();
     openNextRound();
     // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区。
@@ -1472,13 +1472,23 @@ describe("上下文清单 · 六区", () => {
     // 样例书里一条守则都没有，这一区照样**画得出来**：六区是恒在的（同「关联资料」空着
     // 时也在），空的那一区自己会说「这一区暂时没有内容」。所以这里断的是**区在不在、次序
     // 对不对**，和它有没有内容无关。
+    /*
+      ~~六区~~ **十区**（T5）：写作简报那四块插了进来，各自挨着它要补的那一段——光标前后
+      原文挨着「当前选区」，节拍进度挨着「计划」，此刻在场挨着「设定与关系」，文风样例
+      排在最后（最占字数、默认不勾）。次序就是**送出顺序**（`contextSections`），屏幕上
+      这一排和请求体里那几段必须是同一个次序。
+    */
     expect(titles).toEqual([
       "写作守则",
       "当前选区",
+      "光标前后原文",
       "计划",
+      "节拍进度",
       "关联正文",
       "关联设定与关系",
+      "此刻在场与称谓",
       "关联资料",
+      "文风样例",
     ]);
   });
 
@@ -1514,7 +1524,80 @@ describe("上下文清单 · 六区", () => {
     budget.words = 300;
     openWrite();
     openNextRound();
-    expect(within(section("关联正文")).getByText("约 291 字")).toBeInTheDocument();
+    /*
+      ~~291（只有当前这一章）~~ → **304**（T5）：前面那几章改成只带**结尾几段**，而且
+      **前一章是保底的**——第二章那 13 字的结尾就算把总数推过 300 也带上。接着往下写最
+      要紧的恰恰是上一章怎么收的，把它挤掉之后剩下的几章反而没有落点。
+
+      这个数仍然数的是「真的会发出去的那些」，一个字没变；变的是那几章各自要花多少。
+    */
+    expect(within(section("关联正文")).getByText("约 304 字")).toBeInTheDocument();
+    // 前一章进来的是**结尾几段**，不是整章：徽章上直接写着带了几段。
+    expect(within(section("关联正文")).getByText("结尾 1 段 · 13 字")).toBeInTheDocument();
+  });
+});
+
+/**
+ * 写作简报那四块接上屏幕之后（T5）。
+ *
+ * 内容对不对由 `writingBrief.test.ts` 逐块钉；这里问的是**那一头到这一头真的接上了**：
+ * 四块在清单上摆出来了，勾着的那几块真的进了请求体，勾掉的那一块真的没进。
+ */
+describe("上下文清单 · 写作简报那四块", () => {
+  it("四块都在清单上，前三块默认勾着、文风样例默认不勾", () => {
+    openWrite();
+    openNextRound();
+    goToChapter("青绫纸");
+
+    const ticked = (title: string) =>
+      within(section(title))
+        .getAllByRole("checkbox")
+        .map((box) => (box as HTMLInputElement).checked);
+
+    expect(ticked("光标前后原文").every(Boolean)).toBe(true);
+    expect(ticked("节拍进度").every(Boolean)).toBe(true);
+    expect(ticked("此刻在场与称谓").every(Boolean)).toBe(true);
+    // 四块里唯一按整段计费的一块，默认不替作者花这笔预算。
+    expect(ticked("文风样例").some(Boolean)).toBe(false);
+  });
+
+  it("勾着的三块真的进了请求体，文风样例没进", async () => {
+    const calls = openWriteWithAgent();
+    openNextRound();
+    goToChapter("青绫纸");
+    const sent = await sentContextText(calls);
+    expect(sent).toContain("【光标前后的原文");
+    expect(sent).toContain("【这一章的节拍进度");
+    expect(sent).toContain("【此刻在场的人");
+    // 变异点（派工第 1 刀的第四块）：把默认改成勾上，这一句红。
+    expect(sent).not.toContain("【文风样例");
+  });
+
+  it("把「节拍进度」那一块勾掉，它就不进请求体了", async () => {
+    const calls = openWriteWithAgent();
+    openNextRound();
+    goToChapter("青绫纸");
+
+    const box = within(section("节拍进度")).getAllByRole("checkbox")[0];
+    fireEvent.click(box);
+    const sent = await sentContextText(calls);
+    expect(sent).not.toContain("【这一章的节拍进度");
+    // 别的三块不受牵连——勾掉一块不该把邻居一起带走。
+    expect(sent).toContain("【光标前后的原文");
+    expect(sent).toContain("【此刻在场的人");
+  });
+
+  it("把「文风样例」勾上，它就进请求体", async () => {
+    const calls = openWriteWithAgent();
+    openNextRound();
+    goToChapter("青绫纸");
+
+    within(section("文风样例"))
+      .getAllByRole("checkbox")
+      .forEach((box) => fireEvent.click(box));
+    const sent = await sentContextText(calls);
+    expect(sent).toContain("【文风样例");
+    expect(sent).toContain("不要抄它的情节");
   });
 });
 
@@ -1661,16 +1744,26 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
     // - 「写作守则」是**全书的规矩**，不是「这个位置相关的东西」——这一区里没有「从别处挑一条
     //   加进来」这回事，它整份由设置页那一栏管（协作栏里那颗「管理」就是去那儿的）。
     //
-    // 按钮仍旧是五颗：加一个区没有顺手多长出一颗来。
+    /*
+      写作简报那四块（T5）同样**故意没有按钮**：它们是照落点和此刻**算出来**的
+      ——光标落在哪一段、这一章节拍写到哪、此刻谁在台上、最近写过哪两段——没有
+      「从别处挑一条加进来」这回事。要多带一章正文、多带一张卡，走的还是原来那五颗。
+
+      按钮仍旧是五颗：加了四个区没有顺手多长出一颗来（这一句就是这一条的全部意思）。
+    */
     expect(
       Object.fromEntries(byRegion().map((region) => [region.title, region.labels.length])),
     ).toEqual({
       写作守则: 0,
       当前选区: 0,
+      光标前后原文: 0,
       计划: 2,
+      节拍进度: 0,
       关联正文: 1,
       关联设定与关系: 1,
+      此刻在场与称谓: 0,
       关联资料: 1,
+      文风样例: 0,
     });
   });
 
@@ -1831,7 +1924,15 @@ describe("上下文清单 · 手动添加", () => {
     // 而超预算的第一章照旧要列出来，于是这一条当天红在
     // 「expected [ … ] to not include '第一章 入司'」上。300 落在 291 和 304
     // 之间，把「第三章进、第二章第一个超」这个原意原封不动搬回来。
-    budget.words = 300;
+    /*
+      ~~300~~ → **130**（T5）：前面那几章改成只带结尾几段之后，全书的结尾加起来才 148 字
+      （第三章 121、第二章 13、第一章 14），300 的预算里一章都不会掉出去，这一条要的
+      「第一章还没进清单」就不成立了。
+
+      130 落在 121 和 134 之间，把原意原封不动搬回来：第三章的结尾进得来（121），第二章
+      是**第一个超预算的**——列出来但不勾，然后就此打住，第一章根本不会被列到。
+    */
+    budget.words = 130;
     const calls = openWriteWithAgent();
     openNextRound();
     goToChapter("认纸");

@@ -59,6 +59,9 @@ function blockOf(sent: string, heading: string): string {
   return heading + (next === -1 ? rest : rest.slice(0, next));
 }
 
+/** 写作简报那四块的 id（`writingBrief.ts` 造的那几段）。 */
+const BRIEF_SECTION_IDS: readonly string[] = ["passage", "beats", "cast", "voice"];
+
 describe("buildContextList · 六个区", () => {
   it("gives the six sections in the order they are sent", () => {
     const list = buildContextList(work, { at: AT_C8 }, "t5");
@@ -70,8 +73,80 @@ describe("buildContextList · 六个区", () => {
       "setting",
       "material",
     ]);
+    /*
+      ~~逐条等于 `contextSections`~~ —— T5 之后那张表管的是**十区**（写作简报那四块由
+      `writingBrief.ts` 造，理由见那个文件的头）。这一条问的仍然是同一件事：**这六区的
+      次序就是表里给它们排的次序**，所以拿表过滤掉简报那四个 id 再比。
+
+      为什么不干脆写死六个标题：写死就和表分了家，哪天有人在表里把「计划」挪到「关联
+      正文」后面，送出顺序变了而这一条还是绿的。
+    */
+    const builtIn = contextSections.filter(
+      (section) => !BRIEF_SECTION_IDS.includes(section.id),
+    );
     expect(list.sections.map((section) => section.title)).toEqual(
-      contextSections.map((section) => section.title),
+      builtIn.map((section) => section.title),
+    );
+  });
+
+  it("关联正文按段算：前面那几章只带结尾几段，不再整章进整章出", () => {
+    /*
+      T5。整章进整章出的毛病是「全有或全无」：前一章长过预算，作者一段上文都拿不到。
+      **变异点（派工第 2 刀）**：把 `tailParagraphs` 那一支拆掉、改回整章——这一条红。
+    */
+    const whole = buildContextList(work, { at: AT_C8 }, null, { wordBudget: 300 });
+    const tails = buildContextList(work, { at: AT_C8 }, null, {
+      wordBudget: 300,
+      tailParagraphs: 3,
+    });
+    const textOf = (list: ContextList, chapterId: string) =>
+      sectionOf(list, "text").entries.find((entry) => entry.id === `text:${chapterId}`);
+
+    const wholeC3 = textOf(whole, "c3");
+    const tailC3 = textOf(tails, "c3");
+    expect(wholeC3?.badge).toBe("291 字");
+    expect(tailC3?.badge).toBe("结尾 3 段 · 121 字");
+    // 真的只发结尾那几段：整章的开头不在里面了。
+    const c3 = work.chapters.find((item) => item.id === "c3")!;
+    expect(wholeC3?.detail.kind === "chapter" && wholeC3.detail.text).toBe(c3.text);
+    expect(tailC3?.detail.kind === "chapter" && tailC3.detail.text.startsWith("雨落到第三更")).toBe(
+      false,
+    );
+    expect(tailC3?.detail.kind === "chapter" && c3.text.endsWith(tailC3.detail.text)).toBe(true);
+  });
+
+  it("前一章的结尾是保底的：它自己超了预算也带上", () => {
+    /*
+      **变异点（派工第 3 刀）**：把那句保底拆掉——前一章第一个超预算，被列出来却不勾，
+      这一条红。接着往下写最要紧的就是上一章怎么收的，把它挤掉之后剩下几章反而没有落点。
+    */
+    const tiny = buildContextList(work, { at: AT_C8 }, null, {
+      wordBudget: 1,
+      tailParagraphs: 3,
+    });
+    const first = sectionOf(tiny, "text").entries.find((entry) => entry.id === "text:c3");
+    expect(first?.included).toBe(true);
+    expect(first?.reason).toBe("前一章的结尾，超预算也带上");
+    // 再往前那一章没有这份保底：预算已经花光了。
+    expect(
+      sectionOf(tiny, "text").entries.find((entry) => entry.id === "text:c2")?.included,
+    ).toBe(false);
+  });
+
+  it("写作简报那四块不由这个函数造——黄金合同钉的是这六区", () => {
+    /*
+      `contracts/context-list-golden.json` 用 `toEqual` 整份钉着这个函数的返回值。四块
+      要是哪天被顺手挪进来，那 12 条会一起红，而这一条先说清楚是怎么回事。
+
+      反过来也钉一句：那张表里**确实有**这四块（它是送出顺序表，四块得在里面排队），
+      所以「表里有、这个函数不造」两件事都要成立。
+    */
+    const list = buildContextList(work, { at: AT_C8 }, "t5");
+    expect(
+      list.sections.filter((section) => BRIEF_SECTION_IDS.includes(section.id)),
+    ).toEqual([]);
+    expect(contextSections.filter((section) => BRIEF_SECTION_IDS.includes(section.id))).toHaveLength(
+      BRIEF_SECTION_IDS.length,
     );
   });
 

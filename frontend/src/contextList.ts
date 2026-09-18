@@ -13,7 +13,7 @@ import {
   timeTitle,
   versionAt,
 } from "./model";
-import { manuscriptCharacterCount } from "./manuscript";
+import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
 import { defaultMoments } from "./pickers";
 import type {
   Chapter,
@@ -49,7 +49,18 @@ export type ContextSectionId =
   | "plan"
   | "text"
   | "setting"
-  | "material";
+  | "material"
+  /*
+    写作简报那四块（T5 / P5）。**内容由 `writingBrief.ts` 造**，不由 `buildContextList`
+    造——那个函数被 `contracts/context-list-golden.json` 整份钉着（12 条 `toEqual`），
+    往里加段就是把合同一起判红，而合同不归这一单动。id 与送出抬头写在这里，是因为
+    `ContextSectionId` 这个联合、`sendHeading` 那张表、`renderEntry` 那个 switch 都在
+    这个文件里，分两处写就会漏掉一处而编译器不说话。
+  */
+  | "passage"
+  | "beats"
+  | "cast"
+  | "voice";
 
 /**
  * The six sections, in send order. Section order is not configurable.
@@ -62,10 +73,18 @@ export type ContextSectionId =
 export const contextSections: { id: ContextSectionId; title: string }[] = [
   { id: "rule", title: "写作守则" },
   { id: "selection", title: "当前选区" },
+  // 光标前后那几段紧挨着「当前选区」：两段说的是同一件事的两个粗细。
+  { id: "passage", title: "光标前后原文" },
   { id: "plan", title: "计划" },
+  // 节拍进度挨着「计划」：都在回答「这里该发生什么、写到哪儿了」。
+  { id: "beats", title: "节拍进度" },
   { id: "text", title: "关联正文" },
   { id: "setting", title: "关联设定与关系" },
+  // 在场与称谓挨着设定：都在说人。
+  { id: "cast", title: "此刻在场与称谓" },
   { id: "material", title: "关联资料" },
+  // 文风样例排最后：四块里最占字数、也最不是非有不可的一块（默认不勾）。
+  { id: "voice", title: "文风样例" },
 ];
 
 /**
@@ -120,7 +139,16 @@ export type EntryDetail =
       moments: (string | null)[];
       versions: CardVersion[];
     }
-  | { kind: "material"; materialId: string; useWhen: string; body: string };
+  | { kind: "material"; materialId: string; useWhen: string; body: string }
+  /**
+   * 写作简报那四块里的一条（T5）。四块共用一支，因为对下游来说它们是同一件事：
+   * 一个标题加一段已经拼好的字。
+   *
+   * **不按四块各开一支**：那样 `renderEntry` 要多四个分支，而四个分支印出来的东西
+   * 一模一样——分支越多，「哪一块印错了」越难看出来。各块自己的形状（节拍一行一拍、
+   * 称谓一行一条）在 `writingBrief.ts` 里就拼好了。
+   */
+  | { kind: "brief"; briefId: "passage" | "beats" | "cast" | "voice"; text: string };
 
 export type ContextEntry = {
   /** Stable across rebuilds. Sparse overrides hang on this. */
@@ -178,6 +206,17 @@ export type ContextListOptions = {
   wordBudget?: number;
   /** How many cards or materials a section lists before 「还有 N 条」. */
   cap?: number;
+  /**
+   * 前面那几章各带**结尾多少段**（T5：「关联正文」的预算改成按段落算，不再整章进整章出）。
+   *
+   * 不给 = 照旧整章。**默认就是不给**，因为 `contracts/context-list-golden.json` 用
+   * `toEqual` 整份钉着这个函数的返回值，那 12 条用例都不带这一格——加一个默认开着的行为
+   * 就是把合同一起判红，而合同不归这一单动（理由同 `writingBrief.ts` 的文件头）。
+   * 产品那条路显式传（`VariantAWrite` 的 `useContextList`）。
+   *
+   * **当前章不受它管**：作者正写在那儿，整章都是上下文。
+   */
+  tailParagraphs?: number;
 };
 
 const DEFAULT_BUDGET = 4000;
@@ -446,6 +485,7 @@ export function buildContextList(
 ): ContextList {
   const budget = options.wordBudget ?? DEFAULT_BUDGET;
   const cap = options.cap ?? DEFAULT_CAP;
+  const tail = options.tailParagraphs;
 
   const chapter = work.chapters.find((item) => item.id === focus.at.chapterId);
   const beat =
@@ -475,7 +515,7 @@ export function buildContextList(
       ruleSection(work),
       selectionSection(work, chapter, beat?.title ?? null, selection),
       planSection(work, chain, chapter),
-      textSection(work, chapter, beat?.title ?? null, budget),
+      textSection(work, chapter, beat?.title ?? null, budget, tail),
       settingSection(work, corpus, nowId, cap),
       materialSection(work, corpus, cap),
     ],
@@ -717,6 +757,7 @@ function textSection(
   chapter: Chapter | undefined,
   beatTitle: string | null,
   budget: number,
+  tail: number | undefined,
 ): ContextSection {
   const entries: ContextEntry[] = [];
   if (!chapter) {
@@ -741,14 +782,34 @@ function textSection(
 
   let listed = 0;
   for (const item of earlier) {
-    const words = chapterWords(item);
+    /*
+      **按段算的那一路（T5）**：前面那几章不再整章进整章出，各带自己的结尾几段。
+
+      整章进整章出的毛病是「全有或全无」：前一章要是长过预算，作者就一段上文都拿不到，
+      而接着往下写最要紧的恰恰是**上一章怎么收的**。
+
+      `tail` 不给时照旧整章——那是黄金合同钉着的行为（见 `ContextListOptions`）。
+    */
+    const piece = tail === undefined ? null : tailOf(item, tail);
+    const words = piece === null ? chapterWords(item) : piece.words;
     listed += 1;
-    if (spent + words <= budget) {
-      entries.push(chapterEntry(work, item, true, null, false, "往前补足字数预算"));
+    /*
+      **前一章的结尾是保底的**：就算它自己就超了预算也带上（`listed === 1`）。这一块的
+      全部用处就是「接着上一章往下写」，把它挤掉之后，剩下那几章的结尾反而没有落点。
+    */
+    const guaranteed = piece !== null && listed === 1;
+    if (guaranteed || spent + words <= budget) {
+      entries.push(
+        chapterEntry(work, item, true, null, false, guaranteed && spent + words > budget
+          ? "前一章的结尾，超预算也带上"
+          : piece === null
+            ? "往前补足字数预算"
+            : "往前补足字数预算（只带结尾几段）", piece),
+      );
       spent += words;
       continue;
     }
-    entries.push(chapterEntry(work, item, false, null, false, "超出字数预算"));
+    entries.push(chapterEntry(work, item, false, null, false, "超出字数预算", piece));
     break;
   }
 
@@ -769,6 +830,26 @@ function textSection(
   };
 }
 
+/**
+ * 一章的**结尾几段**：正文、字数，以及带了几段。
+ *
+ * 段的切法用 `manuscriptParagraphRanges`（正文编辑器排版那一刀）——和作者在屏幕上数的
+ * 段是同一刀，也和写作简报那一块是同一刀。
+ */
+function tailOf(chapter: Chapter, paragraphs: number): { text: string; words: number; count: number } {
+  const ranges = manuscriptParagraphRanges(chapter.text);
+  const taken = ranges.slice(Math.max(0, ranges.length - paragraphs));
+  if (taken.length === 0) {
+    return { text: chapter.text, words: chapterWords(chapter), count: 0 };
+  }
+  const text = chapter.text.slice(taken[0].from, taken[taken.length - 1].to);
+  return {
+    text,
+    words: manuscriptCharacterCount(text, 0, text.length),
+    count: taken.length,
+  };
+}
+
 function chapterEntry(
   work: Work,
   chapter: Chapter,
@@ -776,15 +857,16 @@ function chapterEntry(
   beatTitle: string | null,
   current: boolean,
   reason: string,
+  piece: { text: string; words: number; count: number } | null = null,
 ): ContextEntry {
-  const words = chapterWords(chapter);
+  const words = piece === null ? chapterWords(chapter) : piece.words;
   const label = chapterLabel(work, chapter.id);
   return {
     id: `text:${chapter.id}`,
     section: "text",
     title: current ? `${label}（当前章）` : label,
     sendTitle: label,
-    badge: `${words} 字`,
+    badge: piece === null ? `${words} 字` : `结尾 ${piece.count} 段 · ${words} 字`,
     included,
     available: true,
     pinned: false,
@@ -794,7 +876,7 @@ function chapterEntry(
       kind: "chapter",
       chapterId: chapter.id,
       words,
-      text: chapter.text,
+      text: piece === null ? chapter.text : piece.text,
       current,
       beatTitle,
     },
@@ -917,6 +999,14 @@ const sendHeading: Record<ContextSectionId, string> = {
   text: "【正文】",
   setting: "【设定与关系】",
   material: "【资料】",
+  // 简报那四块。每一句抬头都把「这是什么、该怎么用」说死一次——尤其是文风样例：
+  // 不说清的话，模型很容易把样例里的情节当成已经发生的事写进去。
+  passage: "【光标前后的原文 —— 按段给，接着往下写时要接得上】",
+  beats: "【这一章的节拍进度 —— 写没写、写了多少】",
+  // 名单与称谓在这里，各人的描述在【设定与关系】那一段（按此刻那一版发）——分开是为了
+  // 不架空作者的取舍，理由写在 `writingBrief.ts` 的 `castSection` 上。
+  cast: "【此刻在场的人 —— 按此刻这一刻算；称谓照这里的写法，别自己改口】",
+  voice: "【文风样例 —— 作者自己写过的段落，学它的笔调，不要抄它的情节】",
 };
 
 const notYetHeading =
@@ -1074,6 +1164,10 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
       if (detail.text.trim()) lines.push(detail.text);
       break;
     }
+    case "brief":
+      lines.push(entry.sendTitle);
+      if (detail.text.trim()) lines.push(detail.text);
+      break;
     case "card": {
       const labelled = detail.versions.some((version) => version.order !== "");
       if (!labelled) {
