@@ -1913,14 +1913,31 @@ export async function listAllChangeItems(): Promise<Fetched<ChangeItemView[]>> {
 export async function setChangeItemStatus(
   itemId: string,
   status: ChangeStatus,
-  /**
-   * 采纳那一次带上的采纳记录（§4.4.2，形状见 `changeList.ts` 的 `Application`）。后端只校验形状、存、原样带回；
-   * 不是 `adopted` 带了它是 422。**没给就不往 body 里放这个键**：别的状态、以及没有记录可带的采纳，body 仍然只有
-   * `status` 一个键。
-   */
-  application?: Record<string, unknown>,
+  extras: {
+    /**
+     * 采纳那一次带上的采纳记录（§4.4.2，形状见 `changeList.ts` 的 `Application`）。后端只校验形状、存、原样带回；
+     * 不是 `adopted` 带了它是 422。**没给就不往 body 里放这个键**：别的状态、以及没有记录可带的采纳，body 仍然只有
+     * `status` 一个键。
+     */
+    application?: Record<string, unknown>;
+    /**
+     * 作者处理这一条时顺手写的那句为什么（P2，作者 09-18：「拒绝也可以添加理由」）。下一轮开场时，
+     * 后端把这条对话里各条提议的结局连同这句话一起喂给 AI。
+     *
+     * **没写就不往 body 里放这个键**，不是放一个空串：后端「不带这一格时原来那句不会被清掉」，
+     * 而空串是一次真的写入——它会把之前写过的那句话抹成空的。
+     */
+    outcomeNote?: string;
+  } = {},
 ): Promise<Fetched<ChangeItemView>> {
-  const body: ChangeStatusBody = application === undefined ? { status } : { status, application };
+  /*
+    **三件事要一起发，别丢。** 上一版这里是一个三元（`application === undefined ? {status} : {...}`），
+    再加一格就会变成四种写法里挑一种，而漏掉的那一格不会报错——请求发得出去、回包也是好的，
+    只是那一格没存上。所以改成逐格往上加。
+  */
+  const body: ChangeStatusBody = { status };
+  if (extras.application !== undefined) body.application = extras.application;
+  if (extras.outcomeNote !== undefined) body.outcomeNote = extras.outcomeNote;
   const answered = await request(
     `/change-items/${id(itemId)}/status`,
     "PATCH",

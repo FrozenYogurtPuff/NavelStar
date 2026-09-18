@@ -135,7 +135,6 @@ function mount(items: ChangeItemView[], onlyItemIds: string[]) {
             applyToWork={async () => true}
             flushWork={() => {}}
             saveStatus="idle"
-            onAskAgain={() => {}}
             preview={NO_PREVIEW}
             activity={0}
           />

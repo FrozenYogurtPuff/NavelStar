@@ -814,7 +814,7 @@ describe("撤回 · 发出去的是哪一个请求", () => {
   it("采纳带上采纳记录：body 是 status + application 两个键", async () => {
     const application = { kind: "node", nodeId: "n1", before: "旧", after: "新" };
     const spy = capture(200, changeItem({ application }));
-    await setChangeItemStatus("i1", "adopted", application);
+    await setChangeItemStatus("i1", "adopted", { application });
 
     expect(sent(spy)).toEqual({
       url: "/api/change-items/i1/status",
@@ -822,6 +822,43 @@ describe("撤回 · 发出去的是哪一个请求", () => {
       body: { status: "adopted", application },
       contentType: "application/json",
     });
+  });
+
+  it("放弃带上作者写的那句为什么：body 是 status + outcomeNote", async () => {
+    const spy = capture(200, changeItem({ status: "rejected", outcomeNote: "太直白了" }));
+    await setChangeItemStatus("i1", "rejected", { outcomeNote: "太直白了" });
+
+    expect(sent(spy)).toEqual({
+      url: "/api/change-items/i1/status",
+      method: "PATCH",
+      body: { status: "rejected", outcomeNote: "太直白了" },
+      contentType: "application/json",
+    });
+  });
+
+  it("三件事一起给，三件一起出去——少一件不会报错，只是那一格没存上", async () => {
+    /*
+      这一条守的是**拼 body 的那几行**。上一版那里是一个三元（有没有 `application`
+      二选一），再加一格就成了四选一，而漏掉的那一格不会报错：请求发得出去、回包也是
+      好的，只有库里那一格是空的。
+    */
+    const application = { kind: "node", nodeId: "n1", before: "旧", after: "新" };
+    const spy = capture(200, changeItem({ application, outcomeNote: "写在这里" }));
+    await setChangeItemStatus("i1", "adopted", { application, outcomeNote: "写在这里" });
+
+    expect(sent(spy).body).toEqual({ status: "adopted", application, outcomeNote: "写在这里" });
+  });
+
+  it("没写理由就整格不带，不是带一个空串", async () => {
+    /*
+      后端「不带那一格时原来那句不会被清掉」——而空串是一次**真的写入**，会把之前写过的
+      那句话抹掉。所以断言写成 `toEqual({status})`（多一个键就红），不写成
+      「`outcomeNote` 是空的」：后者在带了空串时照样绿，而那正是要防的那一种。
+    */
+    const spy = capture(200, changeItem({ status: "rejected" }));
+    await setChangeItemStatus("i1", "rejected", {});
+
+    expect(sent(spy).body).toEqual({ status: "rejected" });
   });
 
   it("时刻删除要墓碑：URL 带 ?tombstone=1，回包的 tombstoneId 交回；对账那两份照旧", async () => {

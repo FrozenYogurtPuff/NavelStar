@@ -3171,7 +3171,6 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
        * 提出来）。所以这里只交出「要说的话」，谁去说、什么时候说不在这里决定——
        * `session.askAgainAt` 负责把作者带到有那个口子的页面上去。
        */
-      onAskAgain={(text) => session.askAgainAt({ threadId, text, derivedFromItemId: null })}
       preview={preview}
       /*
        * 热刷新那根线的下半截。协作那一侧每发生一件「可能生出新条目」的事，

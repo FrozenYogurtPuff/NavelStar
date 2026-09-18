@@ -3414,8 +3414,17 @@ describe("变更清单接进 MarginPanel", () => {
     // 框。话要是被丢掉了，屏幕上照样是这个样子，所以判据落在线上。
     expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument();
 
+    /*
+      **2026-09-18 起这颗按钮先开框**（P2，作者：「基于上一条提议修改，可以添加理由」），
+      和「在此基础上继续修改」共用同一个框。不补话也能直接送出去——那一句自带原文的话
+      自己就是一个完整的请求，所以这条端到端的路一字未减，只是中间多了一下「送出去」。
+    */
     await act(async () => {
       fireEvent.click(reask);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "送出去" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
@@ -4004,8 +4013,18 @@ describe("协作与正在参考 · 三个页面都挂", () => {
     });
     expect(screen.getByText("原文已变")).toBeInTheDocument();
 
+    /*
+      这颗按钮 2026-09-18 起先开框（P2：重出那一处也能补一句为什么），框和「在此基础上
+      继续修改」是同一个。**换页发生在「送出去」那一下**，不是在开框那一下——所以上面
+      那句「作者此刻不在创作页上」要在开框之后仍然成立。
+    */
     await act(async () => {
       fireEvent.click(reask);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.queryByLabelText("章节正文")).toBeNull();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "送出去" }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 

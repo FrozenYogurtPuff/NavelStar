@@ -226,7 +226,11 @@ type Harness = {
    */
   refused: UndoApply[];
   flushes: number;
-  asked: string[];
+  /**
+   * 「让 agent 按新原文重出」/「在此基础上继续修改」交出去的那几句话，连**基于哪一条**
+   * 一起记（两处并成同一条路之后，`itemId` 是这条路上新多出来的那一格）。
+   */
+  asked: { itemId: string; text: string }[];
   /** 面板每递上来一次「点了这一条」就记一笔，含它交出去的那份整章文本。 */
   previewed: { itemId: string; target: LiveTarget }[];
   /**
@@ -317,7 +321,7 @@ function mount(
           seen.flushes += 1;
         }}
         saveStatus={status}
-        onAskAgain={(text) => seen.asked.push(text)}
+        onRefine={(itemId, text) => seen.asked.push({ itemId, text })}
         preview={preview}
         activity={activity}
         onDecision={options.onDecision}
@@ -852,18 +856,44 @@ describe("面板 · 已变的那一档留着三条出路", () => {
   });
 
   it("asks again by talking, and carries the new wording along", async () => {
-    // 「重出」不新增端点、不自己造条目——再要一版只能由 agent 再调一次写工具。
-    // 所以这条路走完，网络上不该多出任何一次写。
+    /*
+      「重出」不新增端点、不自己造条目——再要一版只能由 agent 再调一次写工具。所以这条路
+      走完，网络上不该多出任何一次写。
+
+      **2026-09-18 起这颗按钮先开框**（P2，作者：「基于上一条提议修改，可以添加理由」），
+      和「在此基础上继续修改」共用同一个框；不补话也能直接送出去，那一句自带原文的话
+      自己就是一个完整的请求。
+    */
     const sent = drifted();
     const { seen } = mount({ c1: "开头改过甲乙丙结尾。" });
 
     fireEvent.click(await screen.findByRole("button", { name: "让 agent 按新原文重出" }));
+    fireEvent.click(screen.getByRole("button", { name: "送出去" }));
 
     expect(seen.asked).toHaveLength(1);
     // 带上现在的那一段：不给新原文，agent 多半会照旧原文再提一遍一模一样的东西。
-    expect(seen.asked[0]).toContain("开头改过甲乙丙结尾。");
+    expect(seen.asked[0].text).toContain("开头改过甲乙丙结尾。");
+    // 新那一版是这一条的下一版：带着「基于哪一条」出去，两版才互相跳得过去（L7）。
+    expect(seen.asked[0].itemId).toBe("i1");
     expect(seen.applied).toHaveLength(0);
     expect(sent.every((one) => one.method === "GET")).toBe(true);
+  });
+
+  it("重出那一处也能补一句为什么：那句话接在自带原文那一句后面一起发", async () => {
+    // 作者 09-18 的原话是「基于上一条提议修改，可以添加理由」。两句要在同一轮里一起到
+    // agent 手上——分两轮发就是两次提问，第二次它已经照第一次改完了。
+    drifted();
+    const { seen } = mount({ c1: "开头改过甲乙丙结尾。" });
+
+    fireEvent.click(await screen.findByRole("button", { name: "让 agent 按新原文重出" }));
+    fireEvent.change(screen.getByLabelText("在此基础上继续修改"), {
+      target: { value: "太直白了" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "送出去" }));
+
+    expect(seen.asked).toHaveLength(1);
+    expect(seen.asked[0].text).toContain("开头改过甲乙丙结尾。");
+    expect(seen.asked[0].text.endsWith("太直白了")).toBe(true);
   });
 });
 
@@ -1985,7 +2015,7 @@ describe("面板 · 同一处只占一行", () => {
           seen.flushes += 1;
         }}
         saveStatus={saveStatus}
-        onAskAgain={(said) => seen.asked.push(said)}
+        onRefine={(itemId, said) => seen.asked.push({ itemId, text: said })}
         preview={preview}
         // 这一条链问的是「第二条对着第一条写完之后的作品算」，跟热刷新无关：
         // 这个数从头到尾不动，重读只会由链自己那几次 `reload` 带出来。
@@ -2464,9 +2494,13 @@ describe("面板 · 结构族摆出来的样子", () => {
 
     expect(await screen.findByText("已经变过 · 标题")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "让 agent 按新原文重出" }));
+    fireEvent.click(screen.getByRole("button", { name: "送出去" }));
 
     expect(seen.asked).toEqual([
-      "这一条我已经改过了，你那条提议按的是旧的。现在是：\n\n标题：名册被点\n\n请照现在的样子重新提一次。",
+      {
+        itemId: "i1",
+        text: "这一条我已经改过了，你那条提议按的是旧的。现在是：\n\n标题：名册被点\n\n请照现在的样子重新提一次。",
+      },
     ]);
   });
 });

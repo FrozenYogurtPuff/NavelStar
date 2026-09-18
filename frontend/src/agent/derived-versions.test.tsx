@@ -145,7 +145,6 @@ function mount(
         applyToWork={async () => true}
         flushWork={() => {}}
         saveStatus="idle"
-        onAskAgain={() => {}}
         onRefine={
           options.refine === false
             ? undefined

@@ -165,12 +165,6 @@ export type ChangeListPanelProps = {
    * 「写成了」的凭据——**这个方向是单向的：`adopted ⟹ 真落盘`，只会保守，不会撒谎。**
    */
   saveStatus: WriteStatus;
-  /**
-   * 往当前这根脉络里说一句话。「让 agent 按新原文重出」走的就是这条路：
-   * **不新增端点、不自己造条目**——再要一版只能由 agent 再调一次写工具
-   * （后端合同写死了）。
-   */
-  onAskAgain: (text: string) => void;
   /** 「点开这一条，在正文上看」那条路。见 `ChangePreview`。 */
   preview: ChangePreview;
   /**
@@ -253,12 +247,17 @@ export type ChangeListPanelProps = {
   /**
    * 「在此基础上继续修改」：作者在这一条卡上写了一段话，送进对话（L7）。
    *
-   * **这一层不发消息**，同 `onAskAgain`：发送口是 `runtime.thread.append`，per-thread，
+   * **这一层不发消息**：发送口是 `runtime.thread.append`，per-thread，
    * 只在 `CollabThread` 里边（裁决 Q3）。这里只交出「基于哪一条」和「作者写了什么」。
    * `itemId` 一路带到请求体的 `forwardedProps.derivedFromItemId`，后端据此把这一轮出的
    * 每一条提议都记上「由哪一版改出」。
    *
-   * 不传 = 这一格不摆那个入口（历史那一处、测试里只看卡片长相的那几处）。
+   * **「让 agent 按新原文重出」走的也是这一条**（作者 09-18：「基于上一条提议修改，可以
+   * 添加理由」——两处是同一件事，不做成两套）：那一句自带原文的话当由头接在作者写的话
+   * 前面，一起发出去，同样带上 `itemId`。所以重出的那一版和被重出的那一条是同一处的两版，
+   * 卡上互相跳得过去。
+   *
+   * 不传 = 这一格不摆那两个入口（历史那一处、测试里只看卡片长相的那几处）。
    */
   onRefine?: (itemId: string, text: string) => void;
   /**
@@ -676,7 +675,15 @@ type ItemRefine = {
   itemId: string | null;
   /** 框里写着什么。受控值，父层持有——同 `ItemEdit`，`Item` 挂不住 hook。 */
   text: string;
-  begin: (item: ChangeItemView) => void;
+  /**
+   * 这一次开框的由头：`""` = 作者自己点的「在此基础上继续修改」；非空 = 「让 agent 按
+   * 新原文重出」那一句（自带现在的原文），发的时候接在作者写的话前面。
+   *
+   * 两处共用一个框，不做成两套——作者 09-18 说的是同一件事（「基于上一条提议修改，可以
+   * 添加理由」）。框上的话跟着由头变，见 `Refine`。
+   */
+  lead: string;
+  begin: (item: ChangeItemView, lead?: string) => void;
   change: (text: string) => void;
   cancel: () => void;
   send: (item: ChangeItemView) => void;
@@ -691,8 +698,8 @@ type ItemActions = {
    * 不是一次批量写入：写作品只能走 `session.*`（规格 §6.7），而且逐条走才停得下来。
    */
   adoptTogether: (itemIds: readonly string[]) => void;
-  discard: (item: ChangeItemView) => void;
-  askAgain: (text: string) => void;
+  /** 放弃这一条。`note` 是作者顺手写的那句为什么（P2）；空串 = 没写，那一格不发。 */
+  discard: (item: ChangeItemView, note?: string) => void;
   /** 正在等结果的那一条。等着的时候不许再点第二下。 */
   busyId: string | null;
   /** 写进作品了、状态却没记上的那几条。见 `STRANDED`。 */
@@ -717,6 +724,14 @@ type ItemActions = {
   lineage: (item: ChangeItemView) => { previous: string | null; next: string | null };
   /** 滚到侧栏里另一版那张卡并闪一下。`null` = 上层没给这条路，互指那一行就不画。 */
   reveal: ((itemId: string) => void) | null;
+  /** 「放弃」那个写理由的框开在哪一条上。`null` = 没开。 */
+  rejecting: string | null;
+  /** 开那个框。 */
+  beginReject: (item: ChangeItemView) => void;
+  /** 框里那句话（受控值，父层持有）。 */
+  rejectNote: string;
+  changeRejectNote: (text: string) => void;
+  cancelReject: () => void;
   /** 「在正文上看这一条」。挂在这里，`Item` 就不必比别人多收一个 prop。 */
   preview: ChangePreview;
   /** 已采纳那一档的撤回（BU-F）。 */
@@ -892,6 +907,18 @@ function Item({
         </div>
         {note === "unwritten" && <p className={WARN_NOTE}>{UNDO_UNWRITTEN}</p>}
         {note === "unrecorded" && <p className={WARN_NOTE}>{UNDO_UNRECORDED}</p>}
+        {/*
+          作者当初写的那句为什么（P2）。**要在卡上看得见**：他回头翻这条对话时，得知道
+          自己当初说了什么——不然那句话只活在 AI 的开场清单里，写的人自己反而看不到。
+
+          和 `rationale`（agent 说的「为什么提这一条」）分两行、各带各的说明：一句是 AI
+          的理由，一句是作者的理由，混成一段读不出是谁说的。
+        */}
+        {typeof item.outcomeNote === "string" && item.outcomeNote !== "" && (
+          <p data-outcome-note="" className="mt-1 text-[12px] leading-5 text-[#81766d]">
+            你写的：{item.outcomeNote}
+          </p>
+        )}
         {item.rationale !== "" && (
           <p className="mt-1 text-[12px] leading-5 text-[#8f867d]">{item.rationale}</p>
         )}
@@ -1172,6 +1199,8 @@ function Item({
 
           <LineageLinks item={item} actions={actions} />
 
+          {actions.rejecting === item.id && <RejectNote actions={actions} />}
+
           <div className="mt-2.5 flex flex-wrap gap-2">
             {verdict.outcome === "ready" && (
               <>
@@ -1222,12 +1251,21 @@ function Item({
                     仍然应用
                   </button>
                 )}
+                {/*
+                  **和「在此基础上继续修改」共用同一个框**（作者 09-18：「基于上一条提议
+                  修改，可以添加理由」——两处是同一件事）。从前这颗按钮是一按就发；现在
+                  按下去开框，作者可以补一句为什么（「太直白了」），不补就直接送出去。
+
+                  那句自带原文的话当**由头**传进去，不是塞进框里让作者看：它长达整段原文，
+                  塞进框里作者得先划过它才能打字，还可能顺手改坏了它。
+                */}
                 <button
                   type="button"
                   className={BUTTON}
-                  disabled={busy}
+                  disabled={busy || actions.refine === null}
                   onClick={stopRow(() =>
-                    actions.askAgain(
+                    actions.refine?.begin(
+                      item,
                       verdict.detail.of === "text"
                         ? askAgainMessage(verdict.detail.current)
                         : verdict.detail.of === "structure"
@@ -1253,14 +1291,34 @@ function Item({
                 连同它依赖的那几条一起采纳
               </button>
             )}
+            {/*
+              **放弃照旧是一下点完。** 理由那一格是可选的（P2，作者 09-18：「拒绝也可以
+              添加理由」），所以它不能挡在这条路上——想说的人先点旁边那颗把框打开写一句，
+              不想说的人一下按到底，和从前一模一样。反过来做（点「放弃」先弹框）会给每一次
+              放弃都加一下点击，而绝大多数放弃是没话可说的。
+
+              框开着时这颗带上框里那句话；没开就是空串，那一格整个不发。
+            */}
             <button
               type="button"
               className={BUTTON}
               disabled={busy}
-              onClick={stopRow(() => actions.discard(item))}
+              onClick={stopRow(() =>
+                actions.discard(item, actions.rejecting === item.id ? actions.rejectNote : ""),
+              )}
             >
               放弃
             </button>
+            {actions.rejecting !== item.id && (
+              <button
+                type="button"
+                className={BUTTON}
+                disabled={busy}
+                onClick={stopRow(() => actions.beginReject(item))}
+              >
+                写一句为什么
+              </button>
+            )}
             {/*
               「在此基础上继续修改」（L7）。**框没开的时候只摆一颗按钮**：三页底部的
               协作栏里本来就有一个输入框，每张卡上再常驻一个大框，一轮提五条就是五个空
@@ -1284,6 +1342,7 @@ function Item({
           {actions.refine !== null && actions.refine.itemId === item.id && (
             <Refine item={item} refine={actions.refine} />
           )}
+
         </>
       )}
     </li>
@@ -1379,6 +1438,44 @@ function DraftIssues({ item }: { item: ChangeItemView }) {
 }
 
 /**
+ * 「放弃」时顺手写一句为什么（P2，作者 09-18：「拒绝也可以添加理由」）。
+ *
+ * 这句话不是写给作者自己看的备忘：下一轮开场时后端把这条对话里各条提议的结局连同它
+ * 一起喂给 AI（`0d7539a`），所以「太直白了」会真的改变下一版的写法。卡上也留着它
+ * ——作者回头看得见自己当初说了什么。
+ *
+ * **它不挡路**：「放弃」照旧是一下点完（那颗按钮一直在），想说话的人才点开这个框。
+ * 反过来做（点「放弃」先弹框）会给每一次放弃都加一下点击，而绝大多数放弃是没话可说的
+ * ——派工的原话也是「可选，不写照旧直接放弃」。
+ */
+function RejectNote({ actions }: { actions: ItemActions }) {
+  return (
+    <div className="mt-2" data-reject-note="">
+      <textarea
+        aria-label="放弃的理由"
+        placeholder="为什么不要？例如：太直白了（可以不写）"
+        className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
+        rows={2}
+        value={actions.rejectNote}
+        // 同别的两个框：在框里点一下是去放光标的，不是去点这一条。
+        onClick={(event) => event.stopPropagation()}
+        onChange={(event) => actions.changeRejectNote(event.target.value)}
+      />
+      {/*
+        这里**不再摆第二颗「放弃」**：真正放弃的那一下就是下面那一颗，写完直接按它。
+        框里再来一颗同名的，屏幕上就有两个「放弃」，作者得先判断按哪个才有理由带上。
+      */}
+      <div className="mt-1 flex items-center gap-2">
+        <span className="text-[12px] leading-5 text-[#9a8f84]">写完点下面的「放弃」</span>
+        <button type="button" className={BUTTON} onClick={stopRow(actions.cancelReject)}>
+          不写了
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
  * 两版互指那一行（L7，作者 2026-09-17 选定的那个样子）。
  *
  * 作者原话：新一版挂在他发「继续修改」之后 AI 的那一轮回答里，**旧卡留在原处**，不把
@@ -1435,9 +1532,19 @@ function LineageLinks({ item, actions }: { item: ChangeItemView; actions: ItemAc
  * ——所以摆的是「送出去」，不是「存下改动」，措辞上和「改一改」那个框分得开。
  */
 function Refine({ item, refine }: { item: ChangeItemView; refine: ItemRefine }) {
-  const empty = refine.text.trim() === "";
+  // 由头非空（「让 agent 按新原文重出」那一处）时，那句话自己就是一个完整的请求，
+  // 作者不补也发得出去；他自己开的框要写了字才发。
+  const empty = refine.text.trim() === "" && refine.lead === "";
+  const redo = refine.lead !== "";
   return (
     <div className="mt-2">
+      {redo && (
+        // 作者得知道这一下会替他说什么，否则「送出去」是一颗黑箱按钮。那一整段原文不摆，
+        // 摆的是它要干的事。
+        <p className="mb-1 text-[12px] leading-5 text-[#81766d]">
+          会让 agent 按现在的原文重出一版。想补一句为什么，写在下面（可以不写）。
+        </p>
+      )}
       <textarea
         aria-label="在此基础上继续修改"
         placeholder="想让它怎么改？例如：这段再收一点"
@@ -1693,7 +1800,6 @@ export function ChangeListPanel({
   applyToWork,
   flushWork,
   saveStatus,
-  onAskAgain,
   onRefine,
   onRevealItem,
   preview,
@@ -1709,8 +1815,19 @@ export function ChangeListPanel({
   const [stranded, setStranded] = useState<string[]>([]);
   const [noPoint, setNoPoint] = useState<string[]>([]);
   const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
-  /** 「在此基础上继续修改」那个框开在哪一条上、里面写着什么。`null` = 没开。 */
-  const [refining, setRefining] = useState<{ itemId: string; text: string } | null>(null);
+  /**
+   * 「在此基础上继续修改」那个框开在哪一条上、里面写着什么。`null` = 没开。
+   *
+   * `lead` 是这一次开框的**由头**：`""` 是作者自己点「在此基础上继续修改」；非空是
+   * 「让 agent 按新原文重出」那一处——那句话（带着现在的原文）要接在作者写的话前面
+   * 一起发出去。**两处共用这一个框**，不做成两套（作者 09-18 的话是同一件事：基于上一条
+   * 提议改，可以添加理由）。
+   */
+  const [refining, setRefining] = useState<
+    { itemId: string; text: string; lead: string } | null
+  >(null);
+  /** 「放弃」那个写理由的框开在哪一条上、里面写着什么。`null` = 没开。 */
+  const [rejecting, setRejecting] = useState<{ itemId: string; text: string } | null>(null);
   /** 撤回走到一半停下时各条留的那句话。见 `UndoNote`。 */
   const [undoNotes, setUndoNotes] = useState<Record<string, UndoNote>>({});
   /** 正在撤回的那一条（五步里的任何一步，含等写入落地那一段）。 */
@@ -1787,6 +1904,7 @@ export function ChangeListPanel({
     setNoPoint([]);
     setEditing(null);
     setRefining(null);
+    setRejecting(null);
     setUndoNotes({});
     setUndoingId(null);
     setTombstones({});
@@ -2095,7 +2213,7 @@ export function ChangeListPanel({
       structure: echoed.current.structure,
     });
     void (async () => {
-      const patched = await setChangeItemStatus(awaiting.itemId, "adopted", application ?? undefined);
+      const patched = await setChangeItemStatus(awaiting.itemId, "adopted", { application: application ?? undefined });
       if (!patched.ok) setFailure(patched.failure.detail);
       await reload();
       if (patched.ok) onDecision?.();
@@ -2105,9 +2223,19 @@ export function ChangeListPanel({
     })();
   }, [awaiting, saveStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const discard = (item: ChangeItemView) => {
+  /**
+   * 放弃这一条，顺带记下作者写的那句为什么（P2）。
+   *
+   * `note` 是空串 = 他没写（框开着但一个字没打，或者他本来就不想写）。**那一格整个不发**，
+   * 不发空串：后端「不带那一格时原来那句不会被清掉」，而空串是一次真的写入。
+   */
+  const discard = (item: ChangeItemView, note = "") => {
+    setRejecting(null);
     void (async () => {
-      const patched = await setChangeItemStatus(item.id, "rejected");
+      const trimmed = note.trim();
+      const patched = await setChangeItemStatus(item.id, "rejected", {
+        outcomeNote: trimmed === "" ? undefined : trimmed,
+      });
       if (!patched.ok) setFailure(patched.failure.detail);
       await reload();
       if (patched.ok) onDecision?.();
@@ -2425,16 +2553,34 @@ export function ChangeListPanel({
       : {
           itemId: refining === null ? null : refining.itemId,
           text: refining === null ? "" : refining.text,
-          begin: (item) => setRefining({ itemId: item.id, text: "" }),
+          lead: refining === null ? "" : refining.lead,
+          begin: (item, lead = "") => setRefining({ itemId: item.id, text: "", lead }),
           change: (text) =>
-            setRefining((prev) => (prev === null ? prev : { itemId: prev.itemId, text })),
+            setRefining((prev) => (prev === null ? prev : { ...prev, text })),
           cancel: () => setRefining(null),
           send: (item) => {
             if (refining === null || refining.itemId !== item.id) return;
             const text = refining.text.trim();
-            if (text === "") return;
+            /*
+              **由头和作者写的话合成一句发出去。** 「让 agent 按新原文重出」那一句自带
+              现在的原文（`askAgainMessage`），作者再补一句「太直白了」——两句要在同一轮里
+              一起到 agent 手上，分两轮发就是两次提问，第二次它已经照第一次改完了。
+
+              由头非空时**作者不写也能发**：那一句自己就是一个完整的请求（从前那颗按钮
+              本来就是一按就发）。作者自己开的框（由头是空的）照旧要写字才发得出去。
+            */
+            if (text === "" && refining.lead === "") return;
             setRefining(null);
-            onRefine(item.id, text);
+            onRefine(item.id, [refining.lead, text].filter((part) => part !== "").join("\n"));
+            /*
+              裁决 Q3 把「再要一版之后」列进了要重读的时机（从前挂在 `askAgain` 上，那条路
+              现在并进了这里）。
+
+              **它几乎一定是空跑一趟，这一点要说明白**：新一版是 agent 再调一次写工具才会
+              有的东西，一轮要等模型往返，这次重读发生在那之前。真正接得住它的是 `activity`
+              ——那条工具调用一有返回，热刷新就把新条目带上来。跟在这里是照裁决的时机表办。
+            */
+            void reload();
           },
         };
 
@@ -2459,23 +2605,17 @@ export function ChangeListPanel({
     adopt,
     adoptTogether,
     discard,
-    /**
-     * 裁决 Q3 把「再要一版之后」也列进了要重读的时机，所以这里跟一次 `reload`。
-     *
-     * **它几乎一定是空跑一趟，这一点要说明白**：重出的那一条是 agent 再调一次写工具
-     * 才会有的东西，一轮要等模型往返，这次重读发生在那之前。真正接得住它的是 `activity`
-     * ——那条工具调用一有返回，热刷新就把新条目带上来。跟在这里是照裁决的时机表办，
-     * 不是因为这一次读得到什么。
-     */
-    askAgain: (text) => {
-      onAskAgain(text);
-      void reload();
-    },
     busyId: awaiting === null ? undoingId : awaiting.itemId,
     stranded,
     noPoint,
     edit,
     refine,
+    rejecting: rejecting === null ? null : rejecting.itemId,
+    beginReject: (item) => setRejecting({ itemId: item.id, text: "" }),
+    rejectNote: rejecting === null ? "" : rejecting.text,
+    changeRejectNote: (text) =>
+      setRejecting((prev) => (prev === null ? prev : { itemId: prev.itemId, text })),
+    cancelReject: () => setRejecting(null),
     lineage,
     reveal: onRevealItem ?? null,
     preview,
