@@ -281,6 +281,68 @@ describe("提议自己流过来", () => {
     expect(screen.queryByRole("button", { name: "看第 1 版" })).not.toBeInTheDocument();
   });
 
+  it("正文那一族自己流过来：切到那一章，正文上换成带颜色的那一份", () => {
+    /*
+      prd 验收第 1 条的正身：「AI 每产生一条提议，主界面就跳到这条提议所在的页面和位置，
+      在原内容上叠加红删绿增」。
+
+      **上面几条走的都是改章名**（落点是树上一行）。正文那一族是另一条落点分支：它要
+      把人带到那一章，并且把正文整块换成预览那一份（`changePreview`）。这两族共用的
+      只有排队那一层，落点各走各的——只测一族，另一族的落点断了照样全绿。
+    */
+    open();
+    const chapters = session().planWork.chapters;
+    const target = chapters[1];
+    const anchor = target.text.slice(0, 6);
+    expect(anchor.length).toBe(6);
+
+    arriveAndLocate(
+      item({
+        id: "t1",
+        kind: "text.replace",
+        target: { chapter_id: target.id, anchor },
+        payload: { text: "换上去的那一句。" },
+        base: { exists: true, chapter_id: target.id, text: target.text },
+      }),
+    );
+
+    expect(session().surface).toBe("write");
+    expect(session().chapterId).toBe(target.id);
+    expect(showingId()).toBe("t1");
+    // 正文上那一份是**换完之后**的整章：预览里有新那一句，原来那一截没了。
+    const preview = session().changePreview;
+    expect(preview?.chapterId).toBe(target.id);
+    expect(preview?.text).toContain("换上去的那一句。");
+    expect(preview?.text.includes(anchor)).toBe(false);
+  });
+
+  it("作者按过前进之后本轮不再自动跳；新一轮开始就恢复", () => {
+    /*
+      prd 第 38 行：「作者手动后退 / 前进后本轮不再自动跳，新提议排队显示「还有 N 处
+      没看」，**下一轮恢复**」。
+
+      L11 对账时发现：`liveMode` 里放开那道闸的是 `{kind:"round"}`，而**当时全仓没有
+      一处发它**（同 `settled`）。也就是说作者按过一次前进，这一次打开里就再也不会自动
+      跳了——而屏幕上没有一处会报错。这一条钉的就是那条线。
+    */
+    open();
+    arriveAndLocate(rename("i1", "c1", "夜巡"));
+    act(() => {
+      screen.getByRole("button", { name: "下一处" }).click();
+    });
+
+    // 接管之后：新到的只排队，不抢屏幕。
+    arriveAndLocate(rename("i2", "c2", "名册二"));
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(showingId()).toBe("i1");
+    expect(nav()).toEqual({ at: 1, total: 2, unseen: 1 });
+
+    // 新的一轮开始（`CollabThread` 在 `running` 由假转真那一拍上报）。
+    act(() => session().noteRoundStart());
+    act(() => void vi.advanceTimersByTime(5000));
+    expect(showingId()).toBe("i2");
+  });
+
   it("换页不中止这一轮：人被带到创作页之后，下一条照旧自己跳", () => {
     /*
       这一轮的队伍活在会话上（LB 那个常驻协作格换页也不卸），所以跳转本身换了页

@@ -245,6 +245,16 @@ export type CollabThreadProps = {
    */
   onCollabActivity?: () => void;
   /**
+   * **新的一轮开始了**（作者刚发出一句，这一轮跑起来）——只在 `running` 由假转真的那一
+   * 拍报一次（L11 补）。
+   *
+   * 和上面那个 `onCollabActivity` 分开：那一个说的是「刚有东西可能落库了，去重读」，
+   * 这一个说的是「一轮的边界」。live 那台状态机要它来放开「作者接管了本轮」那道闸
+   * （`liveMode.ts` 的 `round`：手动前进 / 后退之后本轮不再自动跳，**下一轮恢复**）。
+   * 缺了它，作者按过一次前进，这一次打开里就再也不会自动跳了——而没有一处会报错。
+   */
+  onRoundStart?: () => void;
+  /**
    * 一条提议**刚生出来**，id 是这个（L10）。按段流上出现的顺序报，一条只报一次。
    *
    * 和上面那个无参的 `onCollabActivity` 分开，是因为它们回答的是两个问题：那一个说
@@ -382,6 +392,7 @@ function PinnedThread({
   pendingAsk = null,
   onPendingAskSent,
   onCollabActivity,
+  onRoundStart,
   onProposed,
   proposalVersion = 0,
   renderProposedItem,
@@ -598,6 +609,13 @@ function PinnedThread({
           「继续修改」那一格不会漏到下一轮普通对话上去。
         */
         params.current.derivedFromItemId = derivedFromItemId;
+        /*
+          **一轮的边界就在这一下**（L11）。不看 `running` 由假转真：那一对转换常常落在
+          同一批更新里，effect 只看得见落定之后的那一次，于是「新一轮开始了」一次都报
+          不出来（试过，判据当场红）。这里是这一格里**唯一**真的发出一轮的地方，同步、
+          漏不掉，失败的那一轮也照样算——它确实开始过。
+        */
+        onRoundStart?.();
         sentContexts.current = [...sentContexts.current, params.current.contextText];
         sentAt.current = [...sentAt.current, new Date().toISOString()];
         // 取的是 `params` 那个**活引用**里当下的焦点，也就是这一轮真的发出去的那一个，不是渲染
@@ -629,7 +647,7 @@ function PinnedThread({
           return deliver();
         });
     },
-    [onFlushWrites, runtime],
+    [onFlushWrites, runtime, onRoundStart],
   );
 
   /**

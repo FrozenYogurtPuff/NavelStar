@@ -2218,6 +2218,8 @@ function CollabTab({
          * 再从会话上落下去，不是把 runtime 提出来给两家用。
          */
         onCollabActivity={session.noteCollabActivity}
+        // 一轮的边界：live 拿它恢复自动跳（L11）。
+        onRoundStart={session.noteRoundStart}
         // 「第 N 条提议到了」——live 的排队顺序只有这一头知道（L10）。
         onProposed={session.noteProposalArrived}
         /*
@@ -2785,6 +2787,8 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       undoWork={undoWork}
       // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。
       onLocated={session.noteProposalLocated}
+      // 「这一条已经有结论了」——进和出要成一对，理由写在那个 prop 上（L11）。
+      onSettled={session.noteProposalSettled}
       /*
         「在此基础上继续修改」（L7）：卡上写的那句话进对话，并且带上「基于哪一条」。
 

@@ -4357,6 +4357,114 @@ describe("live mode · 正文上那一条", () => {
     expect(chapterWrites(calls)).toEqual([]);
   });
 
+  it("放弃手上这一条：diff 收掉、正文解锁——那张卡已经没了，屏幕上不能还锁着", async () => {
+    /*
+      prd 验收第 4 条：「显示 diff 时内容不可编辑；**应用 / 放弃 / 退出后恢复可编辑**」。
+
+      退出那条路上面那一条守着；放弃这一条走的是另一条线：卡上点「放弃」→ 状态记上 →
+      那张卡从清单上没了。**要是没有人把这件事告诉 live**，队列里那一条照旧「正在亮」，
+      正文就一直锁着、还画着一份已经被放弃的 diff，而作者手上连那张卡都没有了——只能去
+      按「退出 live mode」。
+    */
+    const calls = stubChangeList([changeItem()]);
+    const session = openWriteWithSession();
+    await showOne();
+    expect(session().liveLocked).toBe(true);
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+
+    await waitFor(() => expect(screen.getByLabelText("章节正文")).toBeInTheDocument());
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+    expect(session().liveLocked).toBe(false);
+
+    // 解锁了就是真能改（同退出那一条：光看 `liveLocked` 不算，得真写得出去）。
+    fireEvent.click(titleButton());
+    fireEvent.change(screen.getByLabelText("章标题"), { target: { value: "青绫纸改名" } });
+    fireEvent.blur(screen.getByLabelText("章标题"));
+    await waitFor(() => expect(chapterWrites(calls)).toHaveLength(1));
+  });
+
+  it("放弃一条**结构**提议：影子收掉、树解锁——正文族那道自愈闸对这一族够不着", async () => {
+    /*
+      探洞（L11）。上面那一条走的是正文族，它解锁靠的是面板里那个「亮着的那一条不再
+      `pending` 就熄掉预览」的 effect——而那个 effect 认的是 `preview.itemId`，也就是
+      `ChangePreviewTarget`，**只有正文族才有**（`session.tsx` 里 `paint.of !==
+      "manuscript"` 一律回 `null`）。
+
+      所以章、节拍、卡片那十几类走的是另一条路：它们的影子画在树上，`preview.itemId`
+      从头到尾是 `null`，那个 effect 一次都不会跑。要是没有第二条路把「这一条已经处理
+      掉了」告诉 live，作者放弃之后，树上那行影子还画着、树还锁着，而那张卡已经没了。
+    */
+    const calls = stubChangeList([
+      changeItem({
+        kind: "chapter.rename",
+        target: { chapterId: "c3" },
+        payload: { chapterId: "c3", title: "改过的章名" },
+        base: { title: "青绫纸" },
+      }),
+    ]);
+    const session = openWriteWithSession();
+
+    fireEvent.click(await screen.findByRole("button", { name: "改章名 · 青绫纸" }));
+    await waitFor(() => expect(session().liveLocked).toBe(true));
+
+    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+
+    await waitFor(() => expect(session().liveLocked).toBe(false));
+    // 解锁了就是真写得出去：章标题那条路回来了。
+    fireEvent.click(titleButton());
+    fireEvent.change(screen.getByLabelText("章标题"), { target: { value: "青绫纸改名" } });
+    fireEvent.blur(screen.getByLabelText("章标题"));
+    await waitFor(() => expect(chapterWrites(calls)).toHaveLength(1));
+  });
+
+  it("处理掉手上这一条之后，「下一处」走到下一条，不在已经处理掉的那一条上打转", async () => {
+    /*
+      探洞（L11）。`liveMode` 里「作者应用 / 放弃了这一条」那一整支（5 条单元判据）靠的是
+      `{kind:"settled"}` 这个事件——而**全仓没有一处发它**（只有测试里有）。真正让屏幕
+      解锁的是另一条路：面板那个 effect 看见亮着的这一条不再 `pending` 就 `preview.clear()`，
+      也就是 `dismiss`——它只收光标，队列里那一条照旧「还没处理」。
+
+      于是「下一处」（`neighbour` 只跳过 `settled` 的）会一头撞回那条已经被放弃的提议：
+      屏幕重新锁上、画着一份已经不存在的 diff，紧接着又被那个 effect 熄掉。作者按几次都
+      到不了下一条。
+    */
+    stubChangeList([
+      changeItem(),
+      // 第 2 条换一类，卡上的抬头才和第 1 条分得开（两条正文提议的抬头是同一句话）。
+      changeItem({
+        id: "i2",
+        setId: "s1",
+        position: 1,
+        variantGroup: "g2",
+        kind: "chapter.rename",
+        target: { chapterId: "c3" },
+        payload: { chapterId: "c3", title: "改过的章名" },
+        base: { title: "青绫纸" },
+      }),
+    ]);
+    const session = openWriteWithSession();
+    /*
+      排成「已处理的那一条排在前面」：先点第 1 条（进队列、排第 0 位），再点第 2 条
+      （排第 1 位、光标落在它身上），再按「上一处」把光标挪回第 1 条。这一步是必须的
+      ——光标要停在**待会儿被放弃的那一条**上，才走得到那条会打转的路。
+    */
+    await showOne();
+    fireEvent.click(screen.getByRole("button", { name: "改章名 · 青绫纸" }));
+    await waitFor(() => expect(session().liveNav?.total).toBe(2));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(session().liveNav?.at).toBe(1));
+
+    fireEvent.click(screen.getAllByRole("button", { name: "放弃" })[0]);
+    await waitFor(() => expect(session().liveLocked).toBe(false));
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+
+    // 落在第 2 处，不是又回到刚放弃掉的第 1 处。
+    await waitFor(() => expect(session().liveNav?.at).toBe(2));
+    expect(session().liveLocked).toBe(true);
+  });
+
   it("退出 live：diff 收掉、正文解锁、胶囊没了", async () => {
     const calls = stubChangeList([changeItem()]);
     const session = openWriteWithSession();

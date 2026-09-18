@@ -186,6 +186,18 @@ export type ChangeListPanelProps = {
     derivedFromItemId: string | null,
   ) => void;
   /**
+   * 「这一条已经有结论了」——作者应用 / 放弃过了，或者它被同组另一条顶掉了（L11 补）。
+   *
+   * **和 `onLocated` 是一对，缺了这一只 live 就只知道进不知道出**：`onLocated` 只报还
+   * 待处理的那几条，处理掉的那一条从此再也不被提起，而它还留在 live 那一队里「没处理」。
+   * 后果不是不解锁（那由别处兜着，见下），是**「下一处」会一头撞回它**——`neighbour`
+   * 只跳过已经收口的那几条，于是作者按几次都走不到下一条。
+   *
+   * 屏幕当场解锁靠的是另一条路（`preview.clear()`：亮着的这一条不再 `pending` 就熄掉），
+   * 那一条只收光标、不动队列。两件事都要做，缺一件都留一个坑。
+   */
+  onSettled?: (itemId: string) => void;
+  /**
    * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
    *
    * 作者原话：「变更清单应该是热刷新的，不要刷新按钮」。热刷新走的是事件，不是定时
@@ -1807,6 +1819,7 @@ export function ChangeListPanel({
   activity,
   onlyItemId,
   onDecision,
+  onSettled,
 }: ChangeListPanelProps) {
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
@@ -1976,11 +1989,23 @@ export function ChangeListPanel({
    */
   const onLocatedRef = useRef(onLocated);
   onLocatedRef.current = onLocated;
+  const onSettledRef = useRef(onSettled);
+  onSettledRef.current = onSettled;
   useEffect(() => {
     const report = onLocatedRef.current;
-    if (report === undefined) return;
+    const settled = onSettledRef.current;
+    if (report === undefined && settled === undefined) return;
     for (const one of Object.values(itemsBySet).flat()) {
-      if (one.status !== "pending") continue;
+      if (one.status !== "pending") {
+        /*
+          有结论的那几条逐条报上去（L11）。**每次重读都照报一遍**，不记「报过没有」：
+          状态机那一支是幂等的（已经收口的再报一次原地返回），而记一本账就得有人负责
+          换脉络时清空它。
+        */
+        settled?.(one.id);
+        continue;
+      }
+      if (report === undefined) continue;
       const located = liveTargetOf(one, work);
       /*
         「由哪一版改出」原样往上递（L7）：live 那一队据此把新一版并进原来那一处，

@@ -181,10 +181,20 @@ export function liveReduce<T>(
     case "exit":
       return { state: liveInit<T>(false), effects };
 
-    case "round":
+    case "round": {
       // 只把「本轮别自动跳」放掉。队列不清：没看过的提议还是没看过，清掉等于
       // 悄悄把它们从作者眼前拿走，而侧栏里它们还待处理着。
-      return { state: state.manual ? { ...state, manual: false } : state, effects };
+      const resumed = state.manual ? { ...state, manual: false } : state;
+      /*
+        放开那道闸之后**当场再问一次「该亮谁了」**。不问的话，上一轮排着没看的那几条
+        会一直停在原地等——`manual` 亮着的那段时间里谁都没约过下一次醒来（`reveal` 只在
+        自动跳开着的时候约），于是新一轮要是没再提出新提议，它们就再也不会自己亮。
+
+        走 `advance` 不是直接 `reveal`：最短停留那道闸照旧管着（`advance` 会在没停够时
+        改约一次醒来）。
+      */
+      return { state: advance(resumed, event.now, effects), effects };
+    }
 
     case "proposed": {
       // 退出之后新到的提议不再自动亮，也不排队——普通模式没有这条队。

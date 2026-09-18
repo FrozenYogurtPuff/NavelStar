@@ -570,6 +570,22 @@ export type Session = {
     target: LiveTarget | null,
     derivedFromItemId: string | null,
   ) => void;
+  /**
+   * 一条提议**已经有结论了**（应用 / 放弃，或者被同组另一条顶掉）——`ChangeListPanel`
+   * 逐条报（L11）。
+   *
+   * 和 `noteProposalLocated` 是一对：那一个只报还待处理的，处理掉的那一条从此没人再
+   * 提起，而它还留在这一队里「没处理」。缺了这一只，胶囊上的「下一处」会一头撞回它
+   * （`neighbour` 只跳过收了口的），作者按几次都走不到下一条。
+   */
+  noteProposalSettled: (itemId: string) => void;
+  /**
+   * **新的一轮 AI 回答开始了**（L11 补）。live 拿它放开「作者接管了本轮」那道闸：手动
+   * 前进 / 后退之后本轮不再自动跳，下一轮恢复（prd 第 38 行）。
+   *
+   * 队列一条不清——没看过的还是没看过（`liveMode.ts` 的 `round`）。
+   */
+  noteRoundStart: () => void;
   /** 作者刚对一条提议做了决定（决定已经记上）。见 `changeDecisionCount`。 */
   noteChangeDecision: () => void;
   /**
@@ -5636,6 +5652,9 @@ function SessionState({
         liveFiredRef.current.delete(itemId);
         fireReadyProposals();
       },
+      noteProposalSettled: (itemId) =>
+        runLive({ kind: "settled", itemId, now: Date.now() }),
+      noteRoundStart: () => runLive({ kind: "round", now: Date.now() }),
       noteChangeDecision: () => setChangeDecisionCount((seen) => seen + 1),
       requestSelection,
       pinThread,

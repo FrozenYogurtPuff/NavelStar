@@ -4,6 +4,7 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread } from "../test-setup";
+import { Glyph } from "../ui";
 import { VariantA } from "./VariantA";
 
 /*
@@ -768,6 +769,29 @@ describe("浮动按钮：拖到哪都行，拖不算点，点了底栏回底部�
     fireEvent.pointerUp(button, { pointerId: 8, clientX: 500 + wobble, clientY: 400 });
     fireEvent.click(button, { detail: 1 });
   }
+
+  it("图标是铅笔加星星那一个，不是随便哪个字形", async () => {
+    /*
+      作者 09-18 点名要的（prd 验收第 9 条）：「icon 为铅笔周围有一些小星星，pencil
+      sparkling representing artificial intelligence writing」。
+
+      **判据只能钉到「用的是哪一个字形」**：把 `aiWrite` 换成别的字形必红。「那幅画看
+      起来像不像一支笔」没有自动判据——形状本身由 `ui.test.tsx` 那一族和这里的笔画数
+      兜着：一根笔杆 + 一道笔尖横线（描边），加三颗星（实心）。
+    */
+    const session = await openWithBar();
+    fireEvent.click(collapseButton()!);
+    await waitFor(() => expect(fab()).not.toBeNull());
+    void session;
+
+    const drawn = fab()!.querySelector("svg");
+    const wanted = render(<Glyph name="aiWrite" />).container.querySelector("svg");
+    expect(drawn).not.toBeNull();
+    expect(drawn!.innerHTML).toBe(wanted!.innerHTML);
+    // 三颗星：少一颗、或者换成一幅没有星的画，上面那一句就不成立了——这一句是说给
+    // 读代码的人听的，说明「同一个字形」到底同的是什么。
+    expect(drawn!.querySelectorAll("g[fill] path")).toHaveLength(3);
+  });
 
   it("刚收起、还没拖过：在主内容区右下角", async () => {
     await openWithBar();
