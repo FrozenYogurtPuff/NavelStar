@@ -24,6 +24,7 @@ A local Python 3.11 FastAPI service under [`backend/`](../../../backend/). It op
 | [Error Handling](./error-handling.md) | Domain errors, status codes, the no-content-in-errors rule | Complete |
 | [Logging Guidelines](./logging-guidelines.md) | Local-only logs and what may never be logged | Complete |
 | [Quality Guidelines](./quality-guidelines.md) | Lint/test policy for write paths | Wave 2 (child 2) |
+| [Agent Tool Contracts](./agent-tools.md) | Proposal addressing, lineage, streaming persistence, prompt tests, and read-only usage statistics | Active |
 
 ## The two extension points
 
