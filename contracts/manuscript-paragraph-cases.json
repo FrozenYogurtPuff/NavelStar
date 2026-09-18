@@ -1,0 +1,17 @@
+{
+  "rule": "A single newline starts a new addressable paragraph; following whitespace-only blank lines belong to the same separator.",
+  "headLength": 12,
+  "numbering": "Paragraph addresses are 1-based; after_paragraph=0 means before the first paragraph.",
+  "errors": {
+    "headMismatch": "Do not append the proposal. Return the current paragraph head, the supplied head, and tell the agent to reread the chapter.",
+    "outOfRange": "Do not clamp. Return the chapter's actual paragraph count.",
+    "legacyAnchor": "A non-empty anchored_text must occur exactly once at proposal time; zero or multiple matches are rejected."
+  },
+  "cases": [
+    {"id": "single-newlines", "text": "第一段\n第二段\n第三段", "paragraphs": ["第一段", "第二段", "第三段"]},
+    {"id": "blank-line", "text": "第一段\n\n第二段", "paragraphs": ["第一段", "第二段"]},
+    {"id": "spaced-blank-line", "text": "第一段\n \t\n第二段", "paragraphs": ["第一段", "第二段"]},
+    {"id": "leading-trailing", "text": "\n第一段\n第二段\n", "paragraphs": ["第一段", "第二段"]},
+    {"id": "empty", "text": "", "paragraphs": []}
+  ]
+}
