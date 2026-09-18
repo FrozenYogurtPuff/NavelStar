@@ -56,6 +56,17 @@ export function LiveHit({
   ghost?: string;
 }) {
   const reveal = useRevealLiveItem();
+  /*
+    没有正亮着的那一条时退成一个不吃指针的壳。
+
+    **这一支今天不可达，标为未覆盖**（CONTROL 2026-09-18 拆掉它没红）。七处调用点全都
+    由 `session.liveTarget` 派生的条件守着：`LiveName` / `LiveFields` 要 `mark`（影子
+    是照那一条算的）、两处绿影要 `ghosts` 非空、`TensedEditor` 那两处要 `liveText` /
+    `liveFields` 有东西——没有正亮的那一条时，这一层根本不渲染。
+
+    留着是因为它保住了 DOM 的形状（`data-live-ghost` 那一格还在，有测试按「绿影前面
+    那一行是谁」认落点）；将来有谁在没守住的地方用了它，坏法是「点不动」而不是崩。
+  */
   if (reveal === null) {
     return (
       <div data-live-ghost={ghost} className={className}>

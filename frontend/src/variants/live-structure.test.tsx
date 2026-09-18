@@ -2340,6 +2340,30 @@ describe("点主界面那一处 diff，回侧栏看那张卡", () => {
     expect(flash.count).toBeGreaterThan(0);
   });
 
+  it("下一帧再定位一次：刚展开那一下版面还在变", async () => {
+    /*
+      **判据是「定位了两次」**，不是「定位过」。点下去那一刻协作栏可能刚从 FAB 展开、
+      底栏刚占回高度、侧栏刚换了滚动位置——这一帧算出来的位置下一帧就不对了。
+      去掉那一句 `requestAnimationFrame(...)`，「定位过」那几条照样绿（CONTROL
+      2026-09-18 拆出来的）。
+
+      闪一下走的是 Web Animations，每定位一次闪一次，所以数它的次数就是数定位的次数。
+    */
+    open();
+    pick(addItem());
+    await settleWrites();
+    const flash = watchFlash(plantCard("i-hit"));
+
+    fireEvent.click(document.querySelector<HTMLElement>("[data-live-ghost]") as HTMLElement);
+    expect(flash.count).toBe(1);
+
+    // 放一帧过去。**不是 `setTimeout` 估一个数**：等的就是下一帧本身。
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+    });
+    expect(flash.count).toBe(2);
+  });
+
   it("协作栏收起成 FAB 时点一下：先展开，再定位", async () => {
     open();
     pick(renameItem());
