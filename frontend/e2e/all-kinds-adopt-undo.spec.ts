@@ -9,7 +9,7 @@ import { resolvePython } from "./lib/python";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * T11-b：15 类写作提议在真浏览器里的落点。
+ * T11-b：29 类写作提议样例包；其中可应用的 15 类在真浏览器里的落点。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -223,7 +223,7 @@ async function openFixtureThread(page: Page): Promise<ReturnType<Page["getByRole
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar
     .getByRole("button", {
-      name: /请依次提出十五类写作改动，供逐类应用和撤回验收。/,
+      name: /请依次提出二十九类写作改动，供逐类应用和撤回验收。/,
     })
     .click();
   return sidebar;
@@ -232,20 +232,27 @@ async function openFixtureThread(page: Page): Promise<ReturnType<Page["getByRole
 function assertClosedKindSets(fixture: FixtureResult): void {
   const contractKinds = proposalKindsFromContract();
   const declaredKinds = PROPOSALS.map((entry) => entry.kind).sort();
-  // 总数从双读合同来，不把「15」只写成一个会和产品一起过时的魔数。
+  const allKinds = [
+    "beat.add", "beat.merge", "beat.move", "beat.range", "beat.remove", "beat.split",
+    "card.description", "card.existence", "chapter.add", "chapter.merge", "chapter.move",
+    "chapter.remove", "chapter.rename", "chapter.split", "material.add", "material.edit",
+    "plan.node.add", "plan.node.body", "plan.node.move", "plan.node.remove",
+    "relation.add", "relation.remove", "text.insert", "text.replace", "time.point.add",
+    "time.point.move", "time.point.remove", "time.point.rename", "writing.rule.add",
+  ];
   expect(declaredKinds).toEqual(contractKinds);
-  expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(contractKinds);
+  expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
   expect(fixture.items.filter((item) => item.kind === "writing.rule.add")).toHaveLength(2);
   const derived = fixture.items.find((item) => item.derivedFromItemId !== null && item.derivedFromItemId !== undefined);
   expect(derived?.kind).toBe("writing.rule.add");
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("15 类提议闭集：每一类都可应用", async ({ page, fixture }) => {
+test("29 类样例闭集：15 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);
-  await expect(sidebar.getByRole("button", { name: "应用", exact: true })).toHaveCount(PROPOSALS.length + 1);
+  await expect(sidebar.getByRole("button", { name: "应用", exact: true })).toHaveCount(fixture.items.length);
 });
 
 for (const proposal of PROPOSALS) {

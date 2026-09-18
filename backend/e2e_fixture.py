@@ -333,6 +333,55 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"tool": "propose_writing_rule", "kind": "writing.rule.add", "args": {
             "text": "T11 撤回验收期间保持样例目标独立。", "rationale": "T11 各类夹具",
         }},
+        {"tool": "propose_plan_node_add", "kind": "plan.node.add", "args": {
+            "line_id": "l1", "parent_id": None, "after_id": None,
+            "title": "T11新增计划节点", "body": "只供逐类应用与撤回。", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_plan_node_remove", "kind": "plan.node.remove", "args": {
+            "id": "n8", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_plan_node_move", "kind": "plan.node.move", "args": {
+            "id": "n6", "after_id": "n3", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_description_change", "kind": "plan.node.body", "args": {
+            "target": {"id": "n7", "type": "plan.node"},
+            "new_description": "T11 计划节点正文改写。", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_time_point_add", "kind": "time.point.add", "args": {
+            "parent_id": "sf2", "after_id": "t2", "title": "T11新增时刻",
+            "description": "只供逐类应用与撤回。", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_time_point_move", "kind": "time.point.move", "args": {
+            "id": "t5", "parent_id": "sf3", "after_id": "t3", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_time_point_rename", "kind": "time.point.rename", "args": {
+            "id": "t4", "title": "南市火后（T11）", "description": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_time_point_remove", "kind": "time.point.remove", "args": {
+            "id": "t0", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_description_change", "kind": "card.description", "args": {
+            "target": {"id": "k3", "kind": "concept"},
+            "new_description": "T11 青绫纸的设定补记。", "rationale": "T11 各类夹具", "at": "origin",
+        }},
+        {"tool": "propose_card_existence", "kind": "card.existence", "args": {
+            "id": "k4", "exists_from": "t1", "exists_until": "forever", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_relation_add", "kind": "relation.add", "args": {
+            "a_id": "k2", "b_id": "k3", "type": "关联", "description": "T11 关系新增。",
+            "directed": False, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_relation_remove", "kind": "relation.remove", "args": {
+            "id": "rel1", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_text_change", "kind": "text.replace", "args": {
+            "chapter_id": "c3", "anchored_text": "雨落到第三更才停。", "new_text": "雨落到第三更才停（T11）。",
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_text_change", "kind": "text.insert", "args": {
+            "chapter_id": "c3", "anchored_text": "", "new_text": "T11 插入的正文段落。", "rationale": "T11 各类夹具",
+            "after_paragraph": 0, "head": "",
+        }},
     ]
 
 
@@ -399,7 +448,7 @@ def create_all_kinds_fixture(
                 json_args=json.dumps(call["args"], ensure_ascii=False),
             )}
         else:
-            yield "十五类写作提议已经逐条记入清单。"
+            yield "二十九类写作提议已经逐条记入清单。"
 
     model = FunctionModel(stream_function=scripted_response)
     previous_model = _agent.configured_model
@@ -423,7 +472,7 @@ def create_all_kinds_fixture(
                     "threadId": resolved_thread_id, "runId": resolved_run_id,
                     "messages": [{
                         "id": "all-kinds-fixture-user", "role": "user",
-                        "content": "请依次提出十五类写作改动，供逐类应用和撤回验收。",
+                        "content": "请依次提出二十九类写作改动，供逐类应用和撤回验收。",
                     }],
                     "tools": [], "context": [],
                     "forwardedProps": {"contextText": "T11 all-kinds fixture context"},
