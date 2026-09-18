@@ -440,6 +440,32 @@ def test_text_proposal_rejects_reverse_range_without_append(seeded: Path) -> Non
     assert len(list_items(seeded)) == before
 
 
+@pytest.mark.parametrize(
+    ("replace_from", "replace_to", "head"),
+    [
+        (0, 1, ""),
+        (1, 999, "第一段"),
+    ],
+    ids=["lower-bound", "upper-bound"],
+)
+def test_text_proposal_rejects_replace_range_out_of_bounds_without_append(
+    seeded: Path, replace_from: int, replace_to: int, head: str,
+) -> None:
+    from backend.manuscript import save_chapter_text
+
+    save_chapter_text(str(seeded), "c1", "第一段\n第二段")
+    before = len(list_items(seeded))
+    result = propose_text_change(
+        str(seeded), "thread-paragraph", "bad-replace-range", "c1", "", "改稿", "按段定位",
+        replace_from=replace_from, replace_to=replace_to, head=head,
+    )
+    assert result == {
+        "error": "invalid_target",
+        "message": "这一章只有 2 段，先重读这一章",
+    }
+    assert len(list_items(seeded)) == before
+
+
 def test_text_proposal_rejects_multiple_or_incomplete_paragraph_actions_without_append(
     seeded: Path,
 ) -> None:

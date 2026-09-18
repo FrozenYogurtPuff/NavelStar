@@ -1,0 +1,17 @@
+{
+  "tool": "offer_directions",
+  "arguments": {
+    "directions": [
+      {"id": "string", "title": "string", "note": "string"}
+    ]
+  },
+  "rules": [
+    "directions must contain 2 or 3 entries",
+    "direction ids must be unique within the tool call",
+    "the tool records only the tool_call; it does not create a change item"
+  ],
+  "selection": {
+    "requestField": "forwardedProps.chosenDirectionId",
+    "opening": "When present, the selected direction id is included in the round opening; when absent, it is omitted."
+  }
+}

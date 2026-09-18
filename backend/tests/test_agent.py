@@ -1640,6 +1640,10 @@ def test_short_chapter_text_proposal_is_not_rejected_by_word_count(
 
 def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
     return {
+        "offer_directions": (agent_module.offer_directions_tool, {"directions": [
+            {"id": "a", "title": "方向一", "note": "说明一"},
+            {"id": "b", "title": "方向二", "note": "说明二"},
+        ]}),
         "search_text": (agent_module.search_text_tool, {"keyword": "夜"}),
         "semantic_search": (agent_module.semantic_search_tool, {"query": "夜", "limit": 3}),
         "read_appearances": (agent_module.read_appearances_tool, {"card_id_or_title": "k1", "at": None}),
@@ -1744,7 +1748,7 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 41
+    assert len(recorded) == 42
     assert sorted(observed["registered"]) == sorted(recorded), (
         f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
     )
@@ -1787,12 +1791,126 @@ def test_every_registered_tool_has_a_distinct_description() -> None:
     )
 
 
+@pytest.mark.parametrize(
+    ("directions", "expected"),
+    [
+        ([{"id": "a", "title": "方向一", "note": "说明一"}, {"id": "b", "title": "方向二", "note": "说明二"}], None),
+        ([{"id": "a", "title": "方向一", "note": "说明一"}, {"id": "b", "title": "方向二", "note": "说明二"}, {"id": "c", "title": "方向三", "note": "说明三"}], None),
+        ([{"id": "a", "title": "方向一", "note": "说明一"}], "方向数量必须是 2 到 3 个"),
+        ([{"id": "a", "title": "方向一", "note": "说明一"}, {"id": "b", "title": "方向二", "note": "说明二"}, {"id": "c", "title": "方向三", "note": "说明三"}, {"id": "d", "title": "方向四", "note": "说明四"}], "方向数量必须是 2 到 3 个"),
+    ],
+    ids=["two", "three", "one", "four"],
+)
+def test_offer_directions_validates_count(seeded: Path, directions: list[dict[str, str]], expected: str | None) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="directions", round_id="direction-round",
+    )
+    result = agent_module.offer_directions_tool(cast(Any, SimpleNamespace(deps=deps)), directions)
+    if expected is None:
+        assert result["message"] == "已提供方向"
+        assert deps.tool_calls[-1]["name"] == "offer_directions"
+    else:
+        assert result == {"error": "invalid_directions", "message": expected}
+
+
+def test_offer_directions_rejects_duplicate_ids(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="directions", round_id="direction-round",
+    )
+    result = agent_module.offer_directions_tool(cast(Any, SimpleNamespace(deps=deps)), [
+        {"id": "same", "title": "方向一", "note": "说明一"},
+        {"id": "same", "title": "方向二", "note": "说明二"},
+    ])
+    assert result == {"error": "invalid_directions", "message": "方向 id 不能重复"}
+
+
+def test_offer_directions_is_tool_call_only_and_not_a_change_item(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="directions", round_id="direction-round",
+    )
+    before = len(list_items(seeded))
+    result = agent_module.offer_directions_tool(cast(Any, SimpleNamespace(deps=deps)), [
+        {"id": "a", "title": "方向一", "note": "说明一"},
+        {"id": "b", "title": "方向二", "note": "说明二"},
+    ])
+    assert result["message"] == "已提供方向"
+    assert len(list_items(seeded)) == before
+
+
+def test_offer_directions_is_persisted_in_round_tool_calls_without_change_item(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from fastapi.responses import StreamingResponse
+    from pydantic_ai.ui.ag_ui import AGUIAdapter
+
+    async def dispatch_request(_request: Any, **kwargs: Any) -> Any:
+        deps = kwargs["deps"]
+        agent_module.offer_directions_tool(cast(Any, SimpleNamespace(deps=deps)), [
+            {"id": "a", "title": "方向一", "note": "说明一"},
+            {"id": "b", "title": "方向二", "note": "说明二"},
+        ])
+        await kwargs["on_complete"](SimpleNamespace(new_messages=list))
+        return StreamingResponse(iter([b""]), status_code=200)
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: "model")
+    monkeypatch.setattr(AGUIAdapter, "dispatch_request", dispatch_request)
+    before = len(list_items(seeded))
+    status, _stream = run_agui_dispatch(seeded, "directions", "direction-run", "写得克制一点")
+    assert status == 200
+    assert len(list_items(seeded)) == before
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        row = conn.execute(
+            "SELECT tool_name, arguments_json, result_json FROM tool_call "
+            "JOIN round ON round.id = tool_call.round_id WHERE round.thread_id=?",
+            ("directions",),
+        ).fetchone()
+    assert row is not None
+    assert row[0] == "offer_directions"
+    assert json.loads(row[1])["directions"][0]["id"] == "a"
+    assert json.loads(row[2]) == {"message": "已提供方向"}
+
+
+def test_agent_tools_contract_names_offer_directions() -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    assert contract["offer_directions"] == ["directions"]
+    directions_contract = json.loads(
+        (Path(__file__).parents[2] / "contracts" / "agent-directions.json").read_text()
+    )
+    assert directions_contract["rules"] == [
+        "directions must contain 2 or 3 entries",
+        "direction ids must be unique within the tool call",
+        "the tool records only the tool_call; it does not create a change item",
+    ]
+
+
+@pytest.mark.parametrize(
+    "prompt_sentence",
+    [
+        "开放式或改法见仁见智的请求，先调 offer_directions 给 2–3 个方向，不要直接写全文。",
+        "作者选定方向之后（这一轮开场里会写明选的是哪一个），照那个方向写，这时才提进清单。",
+        "请求已经足够具体时不要给方向，直接提。",
+    ],
+    ids=["open-request", "chosen-direction", "specific-request"],
+)
+def test_agent_system_prompt_pins_directions_first_guidance(
+    seeded: Path, prompt_sentence: str,
+) -> None:
+    agent_module._agent = None
+    prompt = "\\n".join(agent_module._get_agent()._system_prompts)
+    assert prompt_sentence in prompt
+
+
 def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
     agent_module._agent = None
     prompt = "\n".join(agent_module._get_agent()._system_prompts)
     assert "动笔前先读要改之处的前后几段" in prompt
     assert "不许声称已经修改作品" in prompt
-    assert "两到三个候选，最多三个" in prompt
+    assert "先调 offer_directions 给 2–3 个方向，不要直接写全文" in prompt
+    assert "作者选定方向之后" in prompt and "这时才提进清单" in prompt
+    assert "请求已经足够具体时不要给方向" in prompt
     assert "semantic_search" in prompt and "按意思找正文" in prompt
     assert "read_appearances" in prompt and "哪几章出现过" in prompt
     assert "此刻之后的出场会标 after_now，不许当成已经发生的事" in prompt
@@ -1964,6 +2082,7 @@ async def _capture_dispatch_messages(
     context_text: str,
     focus: dict[str, str],
     thread_id: str = "focus-thread",
+    chosen_direction_id: str | None = None,
 ) -> str:
     observed: dict[str, object] = {}
 
@@ -1974,10 +2093,13 @@ async def _capture_dispatch_messages(
     monkeypatch.setattr(agent_module, "configured_model", lambda: __import__(
         "pydantic_ai.models.function", fromlist=["FunctionModel"]
     ).FunctionModel(stream_function=stream_function))
+    forwarded_props = {"contextText": context_text}
+    if chosen_direction_id is not None:
+        forwarded_props["chosenDirectionId"] = chosen_direction_id
     body = json.dumps({
         "threadId": thread_id, "runId": "focus-run",
         "messages": [{"id": "real-u", "role": "user", "content": "真实提问"}],
-        "tools": [], "context": [], "forwardedProps": {"contextText": context_text},
+        "tools": [], "context": [], "forwardedProps": forwarded_props,
     }, ensure_ascii=False).encode()
     received = False
 
@@ -1998,6 +2120,25 @@ async def _capture_dispatch_messages(
     async for _ in response.body_iterator:
         pass
     return repr(observed["messages"])
+
+
+def test_dispatch_instructions_include_forwarded_chosen_direction(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chosen = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": "c1"},
+        chosen_direction_id="action-only",
+    ))
+    assert "作者这一轮选定的方向 id：action-only" in chosen
+
+
+def test_dispatch_instructions_omit_chosen_direction_when_not_forwarded(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    omitted = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": "c1"},
+    ))
+    assert "作者这一轮选定的方向 id" not in omitted
 
 
 def test_dispatch_instructions_include_proposal_outcomes_with_names_and_reason(
@@ -2168,7 +2309,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 41
+    assert isinstance(tools, list) and len(tools) == 42
     assert {tool.name for tool in tools} >= {
         "propose_text_change", "propose_description_change",
     }

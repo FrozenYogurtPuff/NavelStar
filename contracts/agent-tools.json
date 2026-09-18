@@ -1,4 +1,7 @@
 {
+  "offer_directions": [
+    "directions"
+  ],
   "search_text": [
     "keyword",
     "chapter_ids"

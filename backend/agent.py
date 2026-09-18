@@ -96,8 +96,9 @@ def _get_agent() -> Any:
             "动笔前看这一章相关的计划节点；写完在回答里说清这一处埋了什么 / 回收了什么；要记账就用 propose_plan_node_* 落到计划节点上。"
             "一章通常两三千字；写到接近这一章篇幅时收在让人想看下一章的地方。"
             "不硬查字数，不要因为字数拒绝提议。"
-            "开放式或改法见仁见智的请求（例如‘换个写法’、‘写得克制一点’）对同一处给两到三个候选，最多三个；"
-            "候选必须属于同一目标、同一类改动，交给变更清单让作者选择，不要把多个版本写成已经生效。"
+            "开放式或改法见仁见智的请求，先调 offer_directions 给 2–3 个方向，不要直接写全文。"
+            "作者选定方向之后（这一轮开场里会写明选的是哪一个），照那个方向写，这时才提进清单。"
+            "请求已经足够具体时不要给方向，直接提。"
             "不确定时明确说出不确定，不编造。"
         ))
         _register_tools(_agent)
@@ -112,6 +113,7 @@ def _register_tools(target: Any) -> None:
     `prd.md` §3 按名字写死的摘要句式表。默认值是函数名 `*_tool`，与前两者一比就差
     一个后缀，界面上每次调用都会掉进「未登记的工具」分支、后半句全空。
     """
+    target.tool(offer_directions_tool, name="offer_directions")
     target.tool(search_text_tool, name="search_text")
     target.tool(read_timeline_tool, name="read_timeline")
     target.tool(read_chapter_tool, name="read_chapter")
@@ -145,6 +147,20 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_description_change_tool, name="propose_description_change")
     for tool, name in ((propose_time_point_add_tool, "propose_time_point_add"), (propose_time_point_move_tool, "propose_time_point_move"), (propose_time_point_rename_tool, "propose_time_point_rename"), (propose_time_point_remove_tool, "propose_time_point_remove"), (propose_card_existence_tool, "propose_card_existence"), (propose_plan_node_add_tool, "propose_plan_node_add"), (propose_plan_node_remove_tool, "propose_plan_node_remove"), (propose_plan_node_move_tool, "propose_plan_node_move"), (propose_relation_add_tool, "propose_relation_add"), (propose_relation_remove_tool, "propose_relation_remove")):
         target.tool(tool, name=name)
+
+
+def offer_directions_tool(
+    ctx: RunContext[AgentDeps], directions: list[dict[str, str]],
+) -> dict[str, Any]:
+    """给作者 2–3 个简短改写方向；不写正文，也不创建变更清单条目。"""
+    args = {"directions": directions}
+    if not 2 <= len(directions) <= 3:
+        result = {"error": "invalid_directions", "message": "方向数量必须是 2 到 3 个"}
+    elif len({direction.get("id") for direction in directions}) != len(directions):
+        result = {"error": "invalid_directions", "message": "方向 id 不能重复"}
+    else:
+        result = {"message": "已提供方向"}
+    return ctx.deps.call("offer_directions", args, result)
 
 
 def _hit_paragraph(hit: dict[str, Any], paragraphs: list[str]) -> int | list[int] | None:
@@ -683,6 +699,16 @@ def _derived_from_item_id(payload: dict[str, Any]) -> str | None:
     return item_id
 
 
+def _chosen_direction_id(payload: dict[str, Any]) -> str | None:
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or "chosenDirectionId" not in forwarded:
+        return None
+    direction_id = forwarded["chosenDirectionId"]
+    if not isinstance(direction_id, str) or not direction_id:
+        raise ValueError("forwardedProps.chosenDirectionId must be a non-empty string")
+    return direction_id
+
+
 def _context_text(payload: dict[str, Any]) -> str:
     forwarded = payload.get("forwardedProps")
     if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
@@ -838,6 +864,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     filtered["tools"] = []
     context_text = _context_text(payload)
     try:
+        chosen_direction_id = _chosen_direction_id(payload)
         derived_item_id = validate_derived_from_item(
             package, thread_id, _derived_from_item_id(payload),
         )
@@ -869,6 +896,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     instructions = "\n".join(filter(None, [
         focus_line,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
+        f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
         outcome_text,
     ]))
     round_saved = False
