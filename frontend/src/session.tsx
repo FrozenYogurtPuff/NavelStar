@@ -6602,10 +6602,28 @@ function manualEntry(
   }
 }
 
-/** The count beside a heading, recomputed — unticking a chapter must move it. */
+/**
+ * The count beside a heading, recomputed — unticking a chapter must move it.
+ *
+ * 三支：
+ *
+ * 1. `selection` 不报数；
+ * 2. `text` 报的是字数（那一段的预算就是按字算的）；
+ * 3. **块给了量词就用块的**（`hintUnit`，今天是「人」「拍」），其余照旧「N 项」。
+ *
+ * 第 3 支是 2026-09-19 补的。在那之前这里对除 `selection`/`text` 外**一律**重算成
+ * 「N 项」，把块自己给的那句话（「4 人」「3 / 7 拍已写」）整个吃掉——那两行字从来没到过
+ * 屏幕上。但块**不能直接给那个数**：块是构建时算的，作者勾掉一个人之后它不会动，而
+ * 抬头上那个数要跟着动正是这个函数存在的理由（上面那句 `unticking a chapter must move
+ * it`）。所以块只给量词，数在这里按**还勾着、且还在**的条目现数。
+ */
 function hintFor(section: ContextSection, entries: ContextEntry[]): string {
   if (section.id === "selection") return "";
-  if (section.id !== "text") return `${entries.length} 项`;
+  if (section.id !== "text") {
+    if (section.hintUnit === undefined) return `${entries.length} 项`;
+    const ticked = entries.filter((entry) => entry.included && entry.available).length;
+    return `${ticked} ${section.hintUnit}`;
+  }
   const words = entries.reduce(
     (sum, entry) =>
       entry.included && entry.available && entry.detail.kind === "chapter"

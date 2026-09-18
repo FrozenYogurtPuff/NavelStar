@@ -1175,9 +1175,27 @@ const section = (title: string) => {
   openNextRound();
   return screen.getByRole("region", { name: title });
 };
+/**
+ * 清单上那一条。
+ *
+ * **同名的两条要分得开**：2026-09-19 把「此刻在场与称谓」拆成一人一条之后，「沈砚」在
+ * 屏幕上有两条——一条是那张设定卡（「关联设定与关系」），一条是在场名单里的他。这个
+ * 助手默认取**在场名单之外**那一条，因为这个文件里几十处 `row("沈砚")` 问的都是那张卡；
+ * 在场名单那一条由它自己那几条判据按区取（`within(section("此刻在场与称谓"))`）。
+ *
+ * 还剩两条以上就抛——**不挑第一条**：挑了的话，哪天又冒出一个同名的，这里会安静地
+ * 问错对象。
+ */
 const row = (title: string) => {
   openNextRound();
-  return screen.getByRole("group", { name: title });
+  const all = screen.getAllByRole("group", { name: title });
+  if (all.length === 1) return all[0];
+  const cast = screen.queryByRole("region", { name: "此刻在场与称谓" });
+  const outside = all.filter((one) => cast === null || !cast.contains(one));
+  if (outside.length !== 1) {
+    throw new Error(`「${title}」在屏幕上有 ${all.length} 条，去掉在场名单之后还有 ${outside.length} 条，按区取`);
+  }
+  return outside[0];
 };
 const badgeOf = (title: string) =>
   within(row(title))
@@ -1482,10 +1500,14 @@ describe("上下文清单 · 十区", () => {
       排在最后（最占字数、默认不勾）。次序就是**送出顺序**（`contextSections`），屏幕上
       这一排和请求体里那几段必须是同一个次序。
     */
+    /*
+      **「光标前后原文」2026-09-19 从面板上撤了**（作者：「这部分直接去掉吧，不用显示在
+      界面上，实际你自己带在上下文里就行了」）——**只撤了屏幕这一层**，送出去的那一段
+      一个字没少，见下面那两条。所以这里是九区，不是十区。
+    */
     expect(titles).toEqual([
       "写作守则",
       "当前选区",
-      "光标前后原文",
       "计划",
       "节拍进度",
       "关联正文",
@@ -1558,7 +1580,6 @@ describe("上下文清单 · 写作简报那四块", () => {
         .getAllByRole("checkbox")
         .map((box) => (box as HTMLInputElement).checked);
 
-    expect(ticked("光标前后原文").every(Boolean)).toBe(true);
     expect(ticked("节拍进度").every(Boolean)).toBe(true);
     expect(ticked("此刻在场与称谓").every(Boolean)).toBe(true);
     // 四块里唯一按整段计费的一块，默认不替作者花这笔预算。
@@ -1577,6 +1598,83 @@ describe("上下文清单 · 写作简报那四块", () => {
     expect(sent).not.toContain("【文风样例");
   });
 
+  /** 抬头右边那个数（「4 人」「3 拍」「6 项」）。 */
+  const hintOf = (title: string) => {
+    const heading = section(title).querySelector("div")!;
+    return (heading.textContent ?? "").replace(title, "").trim();
+  };
+
+  it("抬头那个数用**块自己的量词**，不是一律「N 项」", () => {
+    /*
+      变异点：`hintFor` 改回对除 selection/text 外一律 `${entries.length} 项`——这一条红。
+
+      在这之前块给的那句话（「4 人」「3 / 7 拍已写」）根本到不了屏幕：`hintFor` 把它整个
+      重算掉了。作者看到的就是那句「此刻在场与称谓 / 1 项」。
+    */
+    openWrite();
+    openNextRound();
+    goToChapter("青绫纸");
+
+    expect(hintOf("此刻在场与称谓")).toMatch(/^\d+ 人$/);
+    expect(hintOf("节拍进度")).toMatch(/^\d+ 拍$/);
+    // 没给量词的那几区照旧「N 项」——这一改只动了给了量词的块。
+    expect(hintOf("关联设定与关系")).toMatch(/^\d+ 项$/);
+  });
+
+  it("抬头那个数按**当前还勾着的**算 —— 勾掉一个人，它跟着少一个", () => {
+    /*
+      变异点：让块把构建时算出来的死数直接交上去（`hintFor` 原样用 `section.hint`）——
+      勾掉之后数字不动，这一条红。
+
+      `hintFor` 抬头那句 `unticking a chapter must move it` 说的就是这件事；原来那句话
+      只对「关联正文」成立（它按字数重算），别的区用的是 `entries.length`，勾掉根本不动。
+    */
+    openWrite();
+    openNextRound();
+    goToChapter("青绫纸");
+
+    const before = Number(hintOf("此刻在场与称谓").replace(" 人", ""));
+    expect(before).toBeGreaterThan(1);
+
+    const box = within(section("此刻在场与称谓")).getAllByRole("checkbox")[0];
+    fireEvent.click(box);
+
+    expect(Number(hintOf("此刻在场与称谓").replace(" 人", ""))).toBe(before - 1);
+  });
+
+  it("「光标前后原文」**面板上找不到它**（作者 2026-09-19 撤掉了这一块）", () => {
+    /*
+      变异点：把面板那一层的过滤去掉——这一条当场红。
+
+      和下面那一条是**一对**，缺一不可：这一条只问屏幕，下面那一条只问送出去的文字。
+      合成一条的话，「连送带画一起删掉」会照样绿，而作者要的是「屏幕上不画、照旧送」。
+    */
+    openWrite();
+    openNextRound();
+    goToChapter("青绫纸");
+
+    const titles = screen
+      .getAllByRole("region")
+      .map((node) => node.getAttribute("aria-label"));
+    expect(titles).not.toContain("光标前后原文");
+  });
+
+  it("「光标前后原文」**照旧送出去，内容和今天一样**", async () => {
+    /*
+      变异点：把这一段从 `list` 里真删掉（而不是只在画的时候过滤）——这一条红。
+
+      代价照实记：看不见就勾不掉了，它照样按 `PASSAGE_RADIUS` 占字数预算。这是作者要的
+      ——他要屏幕上少一块，不是模型少一块材料。
+    */
+    const calls = openWriteWithAgent();
+    openNextRound();
+    goToChapter("青绫纸");
+    const sent = await sentContextText(calls);
+    expect(sent).toContain("【光标前后的原文");
+    // 内容还是那几段：光标那一段标着，前后各有几段（`PASSAGE_RADIUS`）。
+    expect(sent).toContain("光标在这里");
+  });
+
   it("把「节拍进度」那一块勾掉，它就不进请求体了", async () => {
     const calls = openWriteWithAgent();
     openNextRound();
@@ -1585,8 +1683,9 @@ describe("上下文清单 · 写作简报那四块", () => {
     const box = within(section("节拍进度")).getAllByRole("checkbox")[0];
     fireEvent.click(box);
     const sent = await sentContextText(calls);
-    expect(sent).not.toContain("【这一章的节拍进度");
-    // 别的三块不受牵连——勾掉一块不该把邻居一起带走。
+    // 勾的是第一拍，所以整块不会消失——断的是那一拍不在了。
+    expect(sent).not.toContain("雨停（");
+    // 别的两块不受牵连——勾掉一条不该把邻居一起带走。
     expect(sent).toContain("【光标前后的原文");
     expect(sent).toContain("【此刻在场的人");
   });
@@ -1786,7 +1885,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
     ).toEqual({
       写作守则: 0,
       当前选区: 0,
-      光标前后原文: 0,
+      // 「光标前后原文」2026-09-19 从面板上撤了（照旧送出去），所以这里没有它那一行。
       计划: 2,
       节拍进度: 0,
       关联正文: 1,

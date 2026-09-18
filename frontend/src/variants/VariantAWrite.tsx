@@ -3817,7 +3817,20 @@ function ContextPanel({ list }: { list: ContextList }) {
         </TinyButton>
       </div>
 
-      {list.sections.map((section) => (
+      {/*
+        **「光标前后原文」不画在面板上，但照旧送出去**（作者 2026-09-19：「这部分直接去掉吧，
+        不用显示在界面上，实际你自己带在上下文里就行了」）。
+
+        所以过滤只发生在**画**这一层：`list` 里那一段一个字没动，`renderContextList` 照旧
+        把它拼进送出去的文字（判据分成两条，一条问面板上找不到它、一条问送出去的文字里它
+        还在）。
+
+        **代价照实说**：看不见就勾不掉了，它照样按 `PASSAGE_RADIUS` 占字数预算。这是作者
+        要的——他要的是屏幕上少一块，不是模型少一块材料。
+      */}
+      {list.sections
+        .filter((section) => section.id !== "passage")
+        .map((section) => (
         <ContextSectionBlock
           key={section.id}
           section={section}
@@ -3999,6 +4012,16 @@ function ContextRow({
   const session = useSession();
   const openPicker = usePicker();
   const card = entry.detail.kind === "card" ? entry.detail : null;
+  /*
+    这一行**念出来**叫什么。看得见的标题照旧只有名字（作者 2026-09-19 要的就是卡名）。
+
+    「此刻在场与称谓」拆成一人一条之后，同一个名字在屏幕上有两条：一条是那张设定卡
+    （「关联设定与关系」），一条是在场名单里的他。两条各自带一颗勾选、一颗「添加说明
+    文本」——**可及名字一样的话，读屏的人听到两个「选中 沈砚」，分不出哪个是哪个**，
+    而这两颗管的是两件事（发不发那张卡的描述 / 发不发这个人在名单里）。所以在场那一族
+    的可及名字上补一句限定，屏幕上一个字不多。
+  */
+  const spokenTitle = entry.section === "cast" ? `${entry.title}（此刻在场）` : entry.title;
   /**
    * 「第 N / M 处」——PRD 08-14 §150 的后半句：「在正文一侧看得到「这是第 N / M 处」」。
    *
@@ -4120,7 +4143,7 @@ function ContextRow({
           type="checkbox"
           checked={entry.included && entry.available}
           disabled={!entry.available}
-          aria-label={`选中 ${entry.title}`}
+          aria-label={`选中 ${spokenTitle}`}
           onChange={(event) =>
             session.setContextIncluded(entry.id, event.target.checked)
           }
@@ -4236,7 +4259,7 @@ function ContextRow({
                 // keeps the title — but it now carries the visible wording
                 // too, or the words next to the ✎ would be the one thing a
                 // screen reader could not hear.
-                aria-label={`为 ${entry.title} ${noteAction(entry)}`}
+                aria-label={`为 ${spokenTitle} ${noteAction(entry)}`}
                 className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
               >
                 <Glyph name="write" />

@@ -203,46 +203,52 @@ function passageSection(
 /**
  * ②节拍进度——这一章每个节拍写没写、写了多少字。
  *
- * 一行一个节拍，**一条条目**（不是一节拍一条）：作者要么要这一章的进度，要么不要，
- * 逐拍勾选没有意义，而十几行各占一条会把面板刷满。
+ * **一拍一条**（作者 2026-09-19 原话：「这节拍进度能不能老老实实写正常一点，这是个卡片！
+ * XX 节拍（多少字）不好么」）。~~原来整章打成一条，标题是「这一章 2 拍，写了 1 拍」。~~
+ * 那条汇总行一起去掉了：**写没写由字数自己说话**，0 字就是没写，不再另说一句。
  *
- * 「写没写」认的是 `range`：节拍命名之后还没落笔时 `range` 是 `null`（那是一种真状态，
- * 不是缺值），这时候说「还没写」；有区间就按区间里的字数说「写了 N 字」。
+ * 拆开之后作者能逐拍勾——他要接着写第三拍时，前两拍的字数对模型没用，勾掉就是。
+ *
+ * 「写了多少字」认的是 `range`：节拍命名之后还没落笔时 `range` 是 `null`（那是一种真状态，
+ * 不是缺值），这时候是 0 字。
  */
 function beatsSection(chapter: Chapter | undefined): ContextSection {
   if (!chapter || chapter.beats.length === 0) return emptySection("beats");
-  const lines = [...chapter.beats]
-    .sort((a, b) => a.position - b.position)
-    .map((beat) => `${beat.id} · ${beat.title} —— ${beatProgress(chapter, beat)}`);
-  const written = chapter.beats.filter((beat) => beat.range !== null).length;
+  const ordered = [...chapter.beats].sort((a, b) => a.position - b.position);
   return {
     id: "beats",
     title: TITLES.beats,
-    hint: `${written} / ${chapter.beats.length} 拍已写`,
+    hint: `${ordered.length} 拍`,
+    // 抬头那个数按**当前还勾着的**算，不是这一刻造出来的死数（见 `session.tsx` 的 `hintFor`）。
+    hintUnit: "拍",
     more: 0,
-    entries: [
-      entryOf("beats", chapter.id, {
-        /*
-          `title` 与 `sendTitle` **必须是同一句话**。屏幕上勾着的那几行标题，逐行都要能
-          在送出去的那一段里找得到——「作者确认的就是送出的」这件事有一条判据是这么钉的
-          （`margin-panel.test.tsx`「送出去的清单和屏幕上那一段，一个字不差」）。两边写
-          两句话，那一条当场红（第一版就是这么写的，真红了）。
-        */
-        title: `这一章 ${chapter.beats.length} 拍，写了 ${written} 拍`,
-        sendTitle: `这一章 ${chapter.beats.length} 拍，写了 ${written} 拍`,
-        badge: `${written} / ${chapter.beats.length}`,
+    entries: ordered.map((beat) => {
+      const words = beatWords(chapter, beat);
+      /*
+        `title` 与 `sendTitle` **必须是同一句话**。屏幕上勾着的那几行标题，逐行都要能在
+        送出去的那一段里找得到——「作者确认的就是送出的」有一条判据是这么钉的
+        （`margin-panel.test.tsx`「送出去的清单和屏幕上那一段，一个字不差」）。两边写两句
+        话，那一条当场红（拆开之前那一版就是这么写的，真红了）。
+      */
+      const title = `${beat.title}（${words} 字）`;
+      return entryOf("beats", beat.id, {
+        title,
+        sendTitle: title,
+        badge: `${words} 字`,
         reason: "这一章的节拍",
-        text: lines.join("\n"),
-      }),
-    ],
+        // 正文不进这一条：这一块回答的是「写到哪儿了」，正文由「光标前后原文」那一块给。
+        text: title,
+      });
+    }),
   };
 }
 
-function beatProgress(chapter: Chapter, beat: Beat): string {
-  if (beat.range === null) return "还没写";
-  const words = [...chapter.text.slice(beat.range.start, beat.range.end)].length;
-  return words === 0 ? "还没写" : `写了 ${words} 字`;
+/** 这一拍此刻有多少字。没落笔（`range` 是 `null`）就是 0。 */
+function beatWords(chapter: Chapter, beat: Beat): number {
+  if (beat.range === null) return 0;
+  return [...chapter.text.slice(beat.range.start, beat.range.end)].length;
 }
+
 
 /**
  * ③此刻在场与称谓——**此刻那一版**，不是初始那一版。
@@ -287,26 +293,40 @@ function castSection(work: Work, nowId: string | null): ContextSection {
     名单本身照旧有用：模型至少知道此刻台上站着谁、他们互相怎么称呼；要那个人的细节，
     「关联设定与关系」那一段里有，作者也可以自己把那张卡勾上。
   */
-  const lines = onStage.flatMap((card) => {
-    const forms = addressLines(work, card);
-    return [`${card.id} · ${card.title}`, ...forms.map((line) => `  ${line}`)];
-  });
-
   return {
     id: "cast",
     title: TITLES.cast,
     hint: `${onStage.length} 人`,
+    // 抬头那个数按**当前还勾着的**算（见 `session.tsx` 的 `hintFor`）。
+    hintUnit: "人",
     more: 0,
-    entries: [
-      entryOf("cast", "now", {
-        // 同「节拍进度」：屏幕上那一行标题要能在送出去的那一段里原样找得到。
-        title: `此刻在场 ${onStage.length} 人`,
-        sendTitle: `此刻在场 ${onStage.length} 人`,
-        badge: `${onStage.length} 人`,
+    /*
+      **一人一条**（作者 2026-09-19 看了面板：「此刻在场与称谓 / 1 项 / 此刻在场 4 人
+      这是什么奇葩东西」，他选的是「拆开，每人一条」）。~~原来四个人打成一条，标题是
+      「此刻在场 4 人」，条目 id 写死成 `cast:now`。~~
+
+      拆开之后每个人都勾得掉：这一轮只写沈砚和青绫的对手戏，把另外两个勾掉，送出去的
+      名单就只剩这两个人——而原来那一坨要么全给要么全不给。
+
+      标题就是卡名，内容是这张卡自己那几条称呼（`addressLines` 本来就是按卡分的）。
+      id 用卡 id，不再写死 `now`：勾选状态按 id 记（`overrides`），写死的话四个人共用
+      一个开关。
+    */
+    entries: onStage.map((card) =>
+      entryOf("cast", card.id, {
+        // 屏幕上那一行标题要能在送出去的那一段里原样找得到（同「节拍进度」那一条判据）。
+        title: card.title,
+        sendTitle: card.title,
+        badge: "此刻在场",
         reason: "此刻在场",
-        text: lines.join("\n"),
+        /*
+          称呼**不带卡名那一行**：卡名已经是标题了，`renderEntry` 会把标题印在前面，
+          正文里再来一遍就是同一句话说两遍。没有称呼的那张卡只剩标题，那也对——
+          「他此刻在场」本身就是这一条要说的事。
+        */
+        text: addressLines(work, card).join("\n"),
       }),
-    ],
+    ),
   };
 }
 

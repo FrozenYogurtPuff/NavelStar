@@ -183,6 +183,15 @@ export type ContextSection = {
   title: string;
   /** 「6 项」/「约 3400 字」 — the count shown beside the section heading. */
   hint: string;
+  /**
+   * 抬头那个数用哪个量词（「人」「拍」）。不给就是缺省的「项」。
+   *
+   * **给的是量词，不是那个数。** 数由 `session.tsx` 的 `hintFor` 按**当前还勾着的**条目
+   * 现算——块自己那一刻算出来的是死数，作者勾掉一个人之后它不会动，而抬头上那个数不跟着
+   * 动正是这一族原来的毛病（`hintFor` 抬头那句 `unticking a chapter must move it` 说的
+   * 就是它）。
+   */
+  hintUnit?: string;
   entries: ContextEntry[];
   /** 「还有 N 条」 — kept out by the cap, reachable through ＋添加其他. */
   more: number;
