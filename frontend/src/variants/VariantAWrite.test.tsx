@@ -1587,6 +1587,32 @@ describe("上下文清单 · 写作简报那四块", () => {
     expect(sent).toContain("【此刻在场的人");
   });
 
+  it("一份数据两种呈现：面板上只有名字，送给模型的那一份带 id", async () => {
+    /*
+      P1 定的是「对作者一律说名字，不摆编号」；而模型要靠 id 调工具。两件事不冲突——
+      **同一条条目，面板画的是标题，送出去的是 `detail.text`**（`RowExcerpt` 对
+      `brief` 这一支不画正文）。
+
+      变异点：让 `RowExcerpt` 把 `brief` 的正文也画出来——面板上当场冒出「k1 · 沈砚」，
+      这一条红。
+
+      唯一另一处看得到 id 的地方是「过程」第 1 步底下那份**送出原文**，它的定义就是
+      「一字不差地给作者看这一轮真的发了什么」（`margin-panel.test.tsx` 那一条钉着），
+      而那份里现有六段本来就全带 id。那是整份清单的口径，不是这一块自己的事。
+    */
+    const calls = openWriteWithAgent();
+    openNextRound();
+    goToChapter("青绫纸");
+
+    const shown = section("此刻在场与称谓").textContent ?? "";
+    expect(shown).toContain("此刻在场");
+    expect(shown).not.toContain("k1");
+    expect(shown).not.toContain("·");
+
+    const sent = await sentContextText(calls);
+    expect(sent).toContain("k1 · 沈砚");
+  });
+
   it("把「文风样例」勾上，它就进请求体", async () => {
     const calls = openWriteWithAgent();
     openNextRound();
