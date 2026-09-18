@@ -129,8 +129,32 @@
 - 统计样本与时间：`.trellis/tasks/09-18-ai-tools-rework/research/t7-tool-inventory.md` 的统计口径段；其中记录了 `./data/巡夜录.navelstar/collab.sqlite3`、`tool_call`、`2026-09-18 21:52:28 +0800` 与 SHA-256。
 - 只读数据库边界：`backend/collab.py` 的连接/初始化实现（不要用于活书观测）。
 
+## 新增工具：后端注册、中文名和摘要句必须一起落地
+
+### 我应该问什么
+
+把新工具注册进后端并更新 `contracts/agent-tools.json` 后，是否已经算完成？
+
+### 约定
+
+不算。工具合同是跨层入口：新增、改名或删除工具时，必须同时完成三件事：
+
+1. 后端注册与 `contracts/agent-tools.json` 的工具名、参数合同一致；
+2. 前端 `TOOL_NAMES_IN_CHINESE` 有唯一、纯中文的显示名；
+3. 前端 `toolSummary` 能生成摘要句；如果确实不应有摘要，必须显式写入带理由的豁免，并处理豁免后参数可能逃出管辖的问题。
+
+三样齐全、对应守卫全绿，才算工具落地完成。只更新后端合同会让作者在协作记录里看到英文工具名或空摘要；后端测试自身看不见这类跨层缺口。
+
+### 证据
+
+- 后端合同闭集：`backend/tests/test_agent.py:test_agent_tools_contract_names_and_params_match_registration`。
+- 中文名守卫：`frontend/src/agent/toolNames.test.ts` 的“合同里的每一个工具都查得到中文名”。
+- 摘要守卫：`frontend/src/agent/toolSummary.test.ts` 的“乙 · 合同里的每个工具，要么出得来句子，要么在「故意不出句子」名单上”。
+- 豁免绊线：同文件的“绊线 · 「故意不出句子」名单空着”。新增豁免不能只删这条测试。
+
 ## 修改前检查表
 
+- 新增、改名或删除工具时，同步后端合同、前端中文名和前端摘要句。
 - 段号、范围、`head` 在提交时核对；拒绝越界和陈旧地址，不截断。
 - 不把搜索 `_paragraphs` 与定位 `_addressable_paragraphs` 混成一个 helper。
 - 变体替代和作者明确续写分别使用 `variant_group` 与 `derived_from_item_id`。
