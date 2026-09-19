@@ -82,10 +82,11 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
             continue
         else:
             strong = not rest or rest[0].isspace() or rest[0] in ":：.．、·-—－_（(【[「『《〈\"'"
+        stripped_rest = rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"")
         title = (
-            normalize_chapter_title(line)
-            if kind == "chapter" and line.startswith("第")
-            else (rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"") or line)
+            stripped_rest
+            if kind == "chapter" and stripped_rest
+            else (normalize_chapter_title(line) if kind == "chapter" and line.startswith("第") else (stripped_rest or line))
         )
         shape = f"{kind}:{line[:1]}:{'nosep' if not strong else 'sep'}"
         unit_match = (re.match(rf"^第\s*{_NUM}\s*([{_UNITS_CHAPTER}{_UNITS_VOLUME}])", line)
@@ -130,7 +131,8 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
         forced = forced_value if forced_value is not None else ""
         if forced in {"volume", "chapter"}:
             forced_kind: str = forced
-            c = {**c, "kind": forced_kind, "accepted": True}; accepted.append(c); continue
+            forced_title = normalize_chapter_title(c["text"]) if forced_kind == "chapter" else c["title"]
+            c = {**c, "kind": forced_kind, "title": forced_title, "accepted": True}; accepted.append(c); continue
         if forced == "prose":
             rejected.append({**c, "accepted": False, "reason": "作者指定为正文"}); continue
         if has_explicit_chapter_style and c.get("fallback_chapter"):

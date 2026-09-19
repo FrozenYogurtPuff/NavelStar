@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.storage import create_package, load_work
-from backend.txt_import import split_manuscript
+from backend.txt_import import _candidate, split_manuscript
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = json.loads((ROOT / "contracts/txt-split-cases.json").read_text(encoding="utf-8"))["cases"]
@@ -182,6 +182,33 @@ def empty_package(p):
             "materials": [],
         },
     )
+
+
+def test_txt_chapter_title_strips_number_with_or_without_separator() -> None:
+    result = split_manuscript(
+        "第一章 少女只想过平静生活\n正文一\n"
+        "第六十七章好狠的自己。\n正文二\n"
+        "　　第六十三章狂赌深渊——赌神夏尔。\n正文三\n"
+        "第六十四章还有一个标题\n正文四"
+    )
+    titles = [chapter["title"] for chapter in result["chapters"]]
+
+    assert "少女只想过平静生活" in titles
+    assert "好狠的自己。" in titles
+    assert "狂赌深渊——赌神夏尔。" in titles
+
+
+def test_txt_chapter_without_title_falls_back_to_shared_normalizer() -> None:
+    result = split_manuscript("第五章\n正文")
+    assert result["chapters"][0]["title"] == ""
+    assert result["chapters"][0]["title"] != "第五章"
+
+
+def test_txt_volume_title_strips_number_without_separator() -> None:
+    compact = [_candidate(line, index) for index, line in enumerate(
+        ["第一卷 序幕", "第二卷序幕", "第三卷终幕"], 1
+    )]
+    assert [candidate["title"] for candidate in compact if candidate] == ["序幕", "序幕", "终幕"]
 
 
 # Numbered units surrender their prefix; special headings are names themselves.
