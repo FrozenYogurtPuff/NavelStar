@@ -103,6 +103,70 @@ def test_long_pseudo_heading_is_rejected():
     assert r["chapters"][0]["text"].startswith("第一章")
 
 
+def _mixed_txt_fixture_result():
+    text = """书名：前言
+作者：某某
+这是第一章之前的简介。
+第一章 少女只想过平静生活
+内容一
+59这是正文数字行
+58这也是正文数字行
+57还是正文数字行
+第二章 主动出击！
+内容二
+第三章 来日、往日与旧日
+内容三
+第四章 这是（试验）？
+内容四
+第五章 这一行非常非常非常非常非常非常长，超过三十个字符，仍然只是正文。
+7-13"""
+    return split_manuscript(text, filename="夹具.txt")
+
+
+def test_txt_split_recognizes_punctuated_explicit_chapters():
+    result = _mixed_txt_fixture_result()
+    assert len(result["chapters"]) == 4
+    assert [chapter["title"] for chapter in result["chapters"]] == [
+        "少女只想过平静生活", "主动出击！", "来日、往日与旧日", "这是（试验）？",
+    ]
+
+
+def test_txt_split_rejects_numeric_body_lines_without_empty_chapters():
+    result = _mixed_txt_fixture_result()
+    assert all(chapter["wordCount"] > 0 for chapter in result["chapters"])
+    assert not any(
+        title.startswith(("59", "58", "57", "7-13"))
+        for title in [chapter["title"] for chapter in result["chapters"]]
+    )
+
+
+def test_txt_split_keeps_the_thirty_character_limit():
+    result = _mixed_txt_fixture_result()
+    assert "超过三十个字符" in result["chapters"][-1]["text"]
+    assert not any("超过三十个字符" in chapter["title"] for chapter in result["chapters"])
+
+
+def test_txt_split_does_not_import_preamble_as_first_chapter():
+    result = _mixed_txt_fixture_result()
+    assert result["chapters"][0]["line"] == 4
+    assert any("第一个标题之前" in item["reason"] for item in result["rejected"])
+
+
+def test_numeric_only_books_keep_the_numeric_fallback_but_reject_punctuated_body_numbers():
+    text = """101 第一章
+内容一
+102 第二章
+内容二
+103 第三章
+内容三
+51正文数字！
+52正文数字！
+53正文数字！"""
+    result = split_manuscript(text, filename="纯数字.txt")
+    assert [chapter["title"] for chapter in result["chapters"]] == ["第一章", "第二章", "第三章"]
+    assert not any("正文数字" in chapter["title"] for chapter in result["chapters"])
+
+
 def empty_package(p):
     create_package(
         p,

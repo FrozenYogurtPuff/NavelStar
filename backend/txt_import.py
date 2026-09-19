@@ -55,14 +55,19 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
     line = _normal_line(raw)
     if not line or (set(line) <= set("=-*—_~＝－·．.") and len(line) >= 3):
         return None
-    if len(line) > 30 or any(c in line for c in _PUNCT):
+    if len(line) > 30:
+        return None
+    explicit_chapter_or_volume = re.match(
+        rf"^第\s*{_NUM}\s*[{_UNITS_CHAPTER}{_UNITS_VOLUME}]", line
+    ) is not None
+    if not explicit_chapter_or_volume and any(c in line for c in _PUNCT):
         return None
     patterns = [
         ("chapter", rf"^第\s*({_NUM})\s*[{_UNITS_CHAPTER}](.*)$"),
         ("volume", rf"^第\s*({_NUM})\s*[{_UNITS_VOLUME}](.*)$"),
         ("volume", rf"^[{_UNITS_VOLUME}]\s*({_NUM})(.*)$"),
         ("special", rf"^({_SPECIAL})\s*({_NUM})?(.*)$"),
-        ("chapter", rf"^({_NUM})(.*)$"),
+        ("chapter_fallback", rf"^({_NUM})(.*)$"),
     ]
     for kind, pattern in patterns:
         match = re.match(pattern, line)
@@ -85,7 +90,7 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
         shape = f"{kind}:{line[:1]}:{'nosep' if not strong else 'sep'}"
         unit_match = (re.match(rf"^第\s*{_NUM}\s*([{_UNITS_CHAPTER}{_UNITS_VOLUME}])", line)
                       or re.match(rf"^([{_UNITS_VOLUME}])\s*{_NUM}", line))
-        return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind == "special" else kind, "number": number, "title": title, "strong": strong, "shape": shape, "unit": unit_match.group(1) if unit_match else None}
+        return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind in {"special", "chapter_fallback"} else kind, "number": number, "title": title, "strong": strong, "shape": shape, "unit": unit_match.group(1) if unit_match else None, "explicit_chapter": kind == "chapter", "fallback_chapter": kind == "chapter_fallback"}
     return None
 
 
@@ -115,6 +120,7 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
                 "kind": forced, "number": None, "title": line,
                 "strong": True, "shape": f"{forced}:override",
             }
+    has_explicit_chapter_style = any(c and c.get("explicit_chapter") for c in candidates)
     weak = Counter(c["shape"] for c in candidates if c and not c["strong"])
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
@@ -127,6 +133,8 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
             c = {**c, "kind": forced_kind, "accepted": True}; accepted.append(c); continue
         if forced == "prose":
             rejected.append({**c, "accepted": False, "reason": "作者指定为正文"}); continue
+        if has_explicit_chapter_style and c.get("fallback_chapter"):
+            rejected.append({**c, "accepted": False, "reason": "本书已采用第N章写法，纯数字行按正文处理"}); continue
         if not c["strong"] and weak[c["shape"]] < 3:
             rejected.append({**c, "accepted": False, "reason": f"这种写法全书只出现 {weak[c['shape']]} 次，不像本书的章节写法"}); continue
         accepted.append({**c, "accepted": True})
