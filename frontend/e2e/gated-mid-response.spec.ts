@@ -55,8 +55,17 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
   }));
   const round = details.flatMap((thread) => thread?.rounds ?? [])
     .find((candidate) => (candidate.toolCalls ?? []).length === 2);
+  /*
+    **照旧是 `toEqual` 一张定长的表**，不是「包含」或「长度是 2」：这一条钉的就是
+    「闸前一条 + 放行后一条，落在**同一轮**里」——放宽成包含的话，第二条掉进新的一轮
+    也照样绿，而那正是这条用例要拦的事。
+
+    名字 2026-09-19 跟着 T7 R2 改了：`propose_description_change` 那个工具按目标拆并进
+    了 `propose_card` / `propose_plan_node`（后端那个同名 Python 函数还在，但模型看见的
+    工具名变了）。行为一个字没变，过期的只有这两个名字。
+  */
   expect(round?.toolCalls?.map((call) => call.name)).toEqual([
-    "propose_description_change",
-    "propose_description_change",
+    "propose_card",
+    "propose_card",
   ]);
 });

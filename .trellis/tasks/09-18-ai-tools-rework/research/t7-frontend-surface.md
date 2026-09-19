@@ -89,6 +89,20 @@ grep -rnE "<上面那串>" frontend/ --include=*.ts --include=*.tsx
 **e2e**：`frontend/e2e/gated-mid-response.spec.ts` 2 行。这一族 fe 不碰（be 的边界），
 但合并到 `propose_text_change` 所在那一批时要提醒 be 一起改。
 
+**这一句 2026-09-19 应验了，而且是以最难看的方式**：R2 把 `propose_description_change`
+拆并进 `propose_card` 之后，那条断言还写着旧名字，**红了整整一批**没人发现——R2、R3 两次
+收尾的 `npm run verify` 都是全绿的。
+
+**下次怎么防（两条，缺一不可）：**
+
+1. **每一批合并，收尾之前跑一次 `npm run e2e`，把那个数报进收尾行。**
+   `npm run verify` **不跑 e2e**（`api:check` + typecheck + `test:run` + `build`，见
+   `quality-guidelines.md` 那一节），所以单元测试全绿**拦不住**这一类——那两行根本不在
+   verify 的视野里。「verify 绿了就交」在这一族上是不够的。
+2. **写死工具名的 e2e 文件，要列进那一批自己的清单里**，和 `toolNames` / `toolSummary`
+   那几处并排写。它属于「戊类」（改名不会让 typecheck 红，只会让一条跑得很慢、又不在
+   verify 里的测试红），**最容易在派工时被整段忘掉**——这一次就是派单时没把这一句转下去。
+
 ### 顺带查出来的两处旧账（不在这一单修）
 
 1. **`toolNames.ts:89` 的注释是旧的**：它说「两个渲染口（折叠标题 `toolBlockTitle`、展开行
