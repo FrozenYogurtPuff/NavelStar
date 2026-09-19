@@ -1,0 +1,36 @@
+{
+  "globalAgent": {
+    "profileId": "string | null",
+    "profileName": "string | null",
+    "model": "string | null",
+    "reasoningEffort": "none | low | medium | high | null"
+  },
+  "getModel": {
+    "model": "string | null",
+    "profileName": "string | null",
+    "modelName": "string | null",
+    "reasoningEffort": "string | null",
+    "modelStatus": {
+      "usable": "boolean",
+      "reason": "string | null"
+    }
+  },
+  "putAgent": {
+    "request": {
+      "profileId": "string | null",
+      "profileName": "string | null",
+      "model": "string | null",
+      "reasoningEffort": "none | low | medium | high | null"
+    },
+    "legacyPackageQuery": "ignored"
+  },
+  "packageSnapshot": {
+    "agent": {
+      "profileName": "string | null",
+      "modelName": "string | null",
+      "reasoningEffort": "string | null"
+    },
+    "authority": "display and provenance only"
+  },
+  "embedding": "unchanged"
+}

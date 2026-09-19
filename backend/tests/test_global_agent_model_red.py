@@ -1,0 +1,148 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.storage import seed_package
+
+
+def _profiles_config(path: Path, profiles: list[dict]) -> None:
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "settings.json").write_text(
+        json.dumps({"version": 3, "profiles": profiles}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+
+
+def test_agent_choice_is_global_and_package_snapshot_is_only_display_record(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    first = tmp_path / "first.navelstar"
+    second = tmp_path / "second.navelstar"
+    seed_package(first)
+    seed_package(second)
+    _profiles_config(tmp_path / "config", [{
+        "id": "profile-a", "name": "甲", "baseUrl": "http://a", "enabled": True,
+        "enabledModels": ["global-model"], "availableModels": ["global-model"],
+    }])
+    one = TestClient(create_app(first))
+    two = TestClient(create_app(second))
+    assert one.put("/settings/agent?package=" + str(first), json={
+        "profileId": "profile-a", "model": "global-model", "reasoningEffort": "high",
+    }).status_code == 200
+    assert two.get("/settings/model?package=" + str(second)).json()["model"] == "global-model"
+    view = two.get("/settings/model?package=" + str(second)).json()
+    assert view["reasoningEffort"] == "high"
+    assert view["modelStatus"] == {"usable": True, "reason": None}
+    assert view["profileName"] == "甲"
+    assert view["modelName"] == "global-model"
+    package_data = json.loads((first / "settings.json").read_text(encoding="utf-8"))
+    assert package_data["agent"] == {
+        "profileName": "甲", "modelName": "global-model", "reasoningEffort": "high",
+    }
+    assert not (second / "settings.json").exists()
+
+
+def test_legacy_package_query_is_ignored_for_the_snapshot_target(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    current = tmp_path / "current.navelstar"
+    other = tmp_path / "other.navelstar"
+    seed_package(current)
+    seed_package(other)
+    _profiles_config(tmp_path / "config", [{
+        "id": "profile-a", "name": "甲", "baseUrl": "http://a", "enabled": True,
+        "enabledModels": ["chosen"], "availableModels": ["chosen"],
+    }])
+    client = TestClient(create_app(current))
+    assert client.put("/settings/agent", params={"package": str(other)}, json={
+        "profileId": "profile-a", "model": "chosen", "reasoningEffort": "low",
+    }).status_code == 200
+    assert json.loads((current / "settings.json").read_text())["agent"]["modelName"] == "chosen"
+    assert not (other / "settings.json").exists()
+
+
+def test_agent_request_ignores_legacy_package_query_and_snapshot_does_not_authorize(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    _profiles_config(tmp_path / "config", [{
+        "id": "profile-a", "name": "甲", "baseUrl": "http://a", "enabled": True,
+        "enabledModels": ["new-model"], "availableModels": ["new-model"],
+    }])
+    (package / "settings.json").write_text(json.dumps({
+        "agent": {"profileName": "旧", "model": "old-model", "reasoningEffort": "low"},
+    }), encoding="utf-8")
+    client = TestClient(create_app(package))
+    assert client.put("/settings/agent", params={"package": str(package)}, json={
+        "profileId": "profile-a", "model": "new-model", "reasoningEffort": "medium",
+    }).status_code == 200
+    # The package snapshot is not consulted after it diverges from global settings.
+    body = client.get("/settings/model", params={"package": str(package)}).json()
+    assert body["model"] == "new-model"
+    assert body["reasoningEffort"] == "medium"
+    assert body["modelStatus"]["usable"] is True
+
+
+def test_model_status_has_distinct_profile_reasons_and_unselected_wording(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    config = tmp_path / "config"
+    _profiles_config(config, [{
+        "id": "profile-a", "name": "甲", "baseUrl": "http://a", "enabled": True,
+        "enabledModels": ["selected", "ambiguous"], "availableModels": ["selected", "unchecked", "ambiguous", "disabled"],
+    }, {
+        "id": "profile-b", "name": "乙", "baseUrl": "http://b", "enabled": True,
+        "enabledModels": ["ambiguous"], "availableModels": ["ambiguous"],
+    }])
+    client = TestClient(create_app(package))
+    assert client.get("/settings/model").json()["modelStatus"]["reason"] == "还没选过模型"
+    cases = [
+        ({"profileId": "missing", "model": "selected"}, "删除"),
+        ({"profileId": "profile-a", "model": "unchecked"}, "未启用"),
+        ({"profileId": "profile-a", "model": "disabled"}, "停用"),
+        ({"profileId": "profile-a", "model": "selected"}, None),
+    ]
+    for choice, fragment in cases:
+        if choice["profileId"] == "missing":
+            raw = json.loads((config / "settings.json").read_text())
+            raw["agent"] = {**choice, "profileName": "甲", "reasoningEffort": None}
+            (config / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
+        else:
+            client.put("/settings/agent", json={**choice, "reasoningEffort": None})
+            if fragment == "停用":
+                raw = json.loads((config / "settings.json").read_text())
+                raw["profiles"][0]["enabled"] = False
+                (config / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
+        reason = client.get("/settings/model").json()["modelStatus"]["reason"]
+        if fragment == "停用":
+            raw = json.loads((config / "settings.json").read_text())
+            raw["profiles"][0]["enabled"] = True
+            (config / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
+        if fragment is None:
+            assert reason is None
+        else:
+            assert fragment in reason
+    raw = json.loads((config / "settings.json").read_text())
+    raw["agent"] = {"profileName": "甲", "model": "ambiguous", "reasoningEffort": None}
+    (config / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
+    reason = client.get("/settings/model").json()["modelStatus"]["reason"]
+    assert "多个档案" in reason
+
+
+def test_agent_selection_survives_profile_rename_by_id(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    _profiles_config(tmp_path / "config", [{
+        "id": "profile-a", "name": "旧名", "baseUrl": "http://a", "enabled": True,
+        "enabledModels": ["demo"], "availableModels": ["demo"],
+    }])
+    client = TestClient(create_app(package))
+    client.put("/settings/agent", json={"profileId": "profile-a", "model": "demo", "reasoningEffort": "low"})
+    client.patch("/settings/provider/profiles/profile-a", json={"name": "新名"})
+    body = client.get("/settings/model").json()
+    assert body["modelStatus"] == {"usable": True, "reason": None}
+    assert body["profileName"] == "新名"

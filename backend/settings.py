@@ -285,7 +285,7 @@ def _view_model(value: Any, profiles: list[dict[str, Any]]) -> str | None:
 
 def _model_status(value: Any, profiles: list[dict[str, Any]]) -> dict[str, Any]:
     if not isinstance(value, str) or not value:
-        return {"usable": False, "reason": "这本书还没有选择模型"}
+        return {"usable": False, "reason": "还没选过模型"}
     head, sep, tail = value.partition(":")
     profile = next((p for p in profiles if sep and str(p.get("id")) == head), None)
     model = tail if profile is not None else value
@@ -308,22 +308,42 @@ def _model_status(value: Any, profiles: list[dict[str, Any]]) -> dict[str, Any]:
     return {"usable": False, "reason": f"模型“{model}”所在的档案已删除"}
 
 
+def _global_agent(user: dict[str, Any]) -> dict[str, Any]:
+    raw = user.get("agent")
+    return dict(raw) if isinstance(raw, dict) else {}
+
+
+def _global_model_value(agent: dict[str, Any]) -> str | None:
+    model = agent.get("model")
+    return model if isinstance(model, str) and model else None
+
+
 def model_view(package: str | Path | None = None) -> dict[str, Any]:
     user = user_settings()
     profiles = _profile_list(user)
+    agent = _global_agent(user)
     package_data = package_settings(package)
-    raw_agent = package_data.get("agent")
-    agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
     has_package = package is not None
-    model = _view_model(agent.get("model"), profiles) if has_package else None
+    selected_model = _global_model_value(agent)
+    selected_profile = next((p for p in profiles if str(p.get("id")) == str(agent.get("profileId"))), None)
+    if selected_profile is None and isinstance(selected_model, str) and ":" in selected_model:
+        legacy_id, _, legacy_name = selected_model.partition(":")
+        selected_profile = next((p for p in profiles if str(p.get("id")) == legacy_id), None)
+        if selected_profile is not None:
+            selected_model = legacy_name
+    model = selected_model
+    if selected_profile is not None and selected_model:
+        model_status = _model_status(f"{selected_profile.get('id')}:{selected_model}", profiles)
+    else:
+        model_status = _model_status(selected_model, profiles)
+    if selected_profile is None and agent.get("profileId") and selected_model:
+        model_status = {"usable": False, "reason": "模型所在的档案已删除"}
+
     embedding = package_data.get("embedding")
     embedding_model = (
         _view_model(embedding.get("model"), profiles)
         if has_package and isinstance(embedding, dict) else None
     )
-    model_status = _model_status(agent.get("model"), profiles) if has_package else {
-        "usable": False, "reason": "还没有选择作品"
-    }
     embedding_status = (
         _model_status(embedding.get("model"), profiles)
         if has_package and isinstance(embedding, dict)
@@ -348,8 +368,10 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
     return {
         "models": flat_models,
         "model": model,
+        "profileName": selected_profile.get("name") if selected_profile is not None else agent.get("profileName"),
+        "modelName": selected_model,
         "embeddingModel": embedding_model,
-        "reasoningEffort": agent.get("reasoningEffort") if has_package else None,
+        "reasoningEffort": agent.get("reasoningEffort"),
         "configPath": str(user_settings_path()),
         "settingsRecovery": _damaged_settings_recovery(user_settings_path()),
         "profiles": views,
@@ -544,11 +566,43 @@ class EffortRetryModel(OpenAIChatModel):
             return await super()._completions_create(messages, stream, retry_settings, model_request_parameters)  # type: ignore[call-overload]
 
 
-def write_agent(package: str | Path, model: str | None, reasoning_effort: str | None) -> dict[str, Any]:
-    existing = package_settings(package)
-    profiles = _profile_list(user_settings())
-    existing.update({"version": 1, "agent": {"model": _qualified(model, profiles), "reasoningEffort": reasoning_effort}})
-    _write(package_settings_path(package), existing)
+def write_agent(package: str | Path | None = None, profile_id: str | None = None, model: str | None = None,
+                reasoning_effort: str | None = None, profile_name: str | None = None) -> dict[str, Any]:
+    user = user_settings()
+    profiles = _profile_list(user)
+    # Legacy callers supplied (package, model, reasoningEffort), while the new
+    # contract supplies (package, profileId, model, reasoningEffort).
+    if profile_id and isinstance(model, str) and model in {"none", "low", "medium", "high"} and reasoning_effort is None:
+        reasoning_effort, model, profile_id = model, profile_id, None
+    # Legacy callers supplied a qualified model as the first model value and no profileId.
+    if model and profile_id is None and ":" in model:
+        legacy_profile_id, _, legacy_model = model.partition(":")
+        profile_id, model = legacy_profile_id, legacy_model
+    if model and profile_id is None:
+        found = _find_model(model, profiles)
+        if found is not None:
+            found_profile, found_model = found
+            model = found_model
+            profile_id = str(found_profile.get("id"))
+    profile = next((p for p in profiles if str(p.get("id")) == str(profile_id)), None) if profile_id else None
+    if model and profile is None:
+        raise ModelUnavailableError("模型所在的档案已删除")
+    if model and profile is not None:
+        profile_name = str(profile.get("name", profile_name or profile_id))
+    existing = dict(user)
+    existing["agent"] = {
+        "profileId": profile_id,
+        "profileName": profile_name,
+        "model": model,
+        "reasoningEffort": reasoning_effort,
+    }
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+    if package is not None:
+        package_existing = package_settings(package)
+        package_existing.update({"version": 1, "agent": {
+            "profileName": profile_name, "modelName": model, "reasoningEffort": reasoning_effort,
+        }})
+        _write(package_settings_path(package), package_existing)
     return {"saved": True}
 
 
@@ -569,25 +623,31 @@ class ModelUnavailableError(Exception):
 
 
 def reasoning_effort(package: str | Path | None = None) -> str | None:
-    raw = package_settings(package).get("agent")
-    agent = raw if isinstance(raw, dict) else {}
+    agent = _global_agent(user_settings())
     value = agent.get("reasoningEffort")
     return value if value in {"none", "low", "medium", "high"} else None
 
 
 def configured_model(package: str | Path | None = None) -> OpenAIChatModel | None:
-    selected = package_settings(package)
-    raw_agent = selected.get("agent")
-    agent: dict[str, Any] = raw_agent if isinstance(raw_agent, dict) else {}
+    agent = _global_agent(user_settings())
     model = agent.get("model")
     profiles = _profile_list(user_settings())
-    found = _find_model(model, profiles)
+    profile_id = agent.get("profileId")
+    found = None
+    if isinstance(profile_id, str) and profile_id and isinstance(model, str) and model:
+        profile = next((p for p in profiles if str(p.get("id")) == profile_id), None)
+        found = (profile, model) if profile is not None else None
+    if found is None and not (isinstance(profile_id, str) and profile_id):
+        found = _find_model(model, profiles)
     if found is None:
-        if not isinstance(model, str) or not model: return None
-        raise ModelUnavailableError("这本书指定的模型本机没有，去设置里选")
+        if not isinstance(model, str) or not model:
+            return None
+        raise ModelUnavailableError("模型所在的档案已删除")
     provider, model_name = found
     if not provider.get("enabled", True):
         raise ModelUnavailableError(f"模型“{model_name}”所在的档案“{provider.get('name', '')}”已停用")
+    if model_name not in provider.get("enabledModels", []):
+        raise ModelUnavailableError(f"模型“{model_name}”在档案“{provider.get('name', '')}”中未启用")
     base_url = provider.get("baseUrl")
     if not isinstance(base_url, str) or not base_url:
         return None

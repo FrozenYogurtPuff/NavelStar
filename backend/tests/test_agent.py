@@ -385,7 +385,14 @@ def test_agent_chat_reports_unavailable_model_as_503(seeded: Path, monkeypatch, 
             "apiKey": "", "enabled": True, "enabledModels": ["other"],
         }],
     }), encoding="utf-8")
-    (seeded / "settings.json").write_text(json.dumps({"agent": {"model": "missing"}}), encoding="utf-8")
+    (config / "settings.json").write_text(json.dumps({
+        "version": 3,
+        "profiles": [{
+            "id": "a", "name": "档案甲", "baseUrl": "http://a/v1", "apiKey": "",
+            "enabled": True, "enabledModels": ["other"],
+        }],
+        "agent": {"profileId": "a", "profileName": "档案甲", "model": "missing"},
+    }), encoding="utf-8")
     response = TestClient(create_app(seeded), raise_server_exceptions=False).post(
         "/agent/chat",
         headers={"x-agent-thread-id": "thread-unavailable", "x-agent-focus": "{}"},
@@ -398,7 +405,7 @@ def test_agent_chat_reports_unavailable_model_as_503(seeded: Path, monkeypatch, 
     assert response.status_code == 503
     assert response.json() == {
         "error": "model_unavailable",
-        "detail": "这本书指定的模型本机没有，去设置里选",
+        "detail": "模型“missing”在档案“档案甲”中未启用",
     }
 
 

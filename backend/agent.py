@@ -912,11 +912,11 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     try:
         try:
             model = configured_model()
-        except ModelUnavailableError:
+        except ModelUnavailableError as exc:
             from fastapi.responses import JSONResponse
             return JSONResponse(status_code=503, content={
                 "error": "model_unavailable",
-                "detail": "这本书指定的模型本机没有，去设置里选",
+                "detail": str(exc),
             })
     finally:
         reset_package(package_token)

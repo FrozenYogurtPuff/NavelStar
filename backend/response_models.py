@@ -357,6 +357,8 @@ class ModelOption(ResponseModel):
 
 class ModelSettingsResponse(ResponseModel):
     model: str | None
+    profile_name: str | None
+    model_name: str | None
     embedding_model: str | None
     reasoning_effort: str | None
     config_path: str

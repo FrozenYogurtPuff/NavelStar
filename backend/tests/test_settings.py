@@ -109,7 +109,8 @@ def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) ->
     client.put("/settings/agent", json={"model": "demo", "reasoningEffort": "medium"})
     body = client.get("/settings/model").json()
     assert body["profiles"][0]["apiKey"] == {"configured": True, "hint": "…1234"}
-    assert body["model"] == "default:demo"
+    assert body["model"] == "demo"
+    assert body["profileName"] == "新档案"
     assert body["configPath"] == str(user_settings_path())
     assert "secret-key-1234" not in response.text
 
@@ -134,7 +135,7 @@ def test_model_settings_are_available_without_selected_package(tmp_path: Path, m
     assert payload["model"] is None
     assert payload["reasoningEffort"] is None
     assert payload["embeddingModel"] is None
-    assert payload["modelStatus"] == {"usable": False, "reason": "还没有选择作品"}
+    assert payload["modelStatus"] == {"usable": False, "reason": "还没选过模型"}
     assert payload["embeddingModelStatus"] == {"usable": False, "reason": "还没有选择作品"}
 
 
@@ -154,7 +155,8 @@ def test_model_settings_survive_reopening_the_app(tmp_path: Path, monkeypatch) -
     assert first.put("/settings/agent", json={"model": "a:demo", "reasoningEffort": "high"}).status_code == 200
     reopened = TestClient(create_app(package))
     body = reopened.get("/settings/model").json()
-    assert body["model"] == "a:demo"
+    assert body["model"] == "demo"
+    assert body["profileName"] == "档案甲"
     assert body["reasoningEffort"] == "high"
 
 
@@ -434,7 +436,7 @@ def test_empty_key_never_reads_environment(tmp_path: Path, monkeypatch) -> None:
     seed_package(package)
     config = tmp_path / "config"; config.mkdir()
     (config / "settings.json").write_text(json.dumps({"provider": {"profileId": "default", "baseUrl": "http://localhost/v1", "apiKey": ""}, "enabledModels": ["demo"]}), encoding="utf-8")
-    (package / "settings.json").write_text(json.dumps({"agent": {"model": "demo"}}), encoding="utf-8")
+    (config / "settings.json").write_text(json.dumps({"provider": {"profileId": "default", "baseUrl": "http://localhost/v1", "apiKey": ""}, "enabledModels": ["demo"], "agent": {"profileId": "default", "model": "demo"}}), encoding="utf-8")
     model = configured_model(package); assert model is not None and model.provider is not None
     assert model.provider.client.api_key == "-"
 
@@ -444,7 +446,7 @@ def test_unavailable_model_is_distinct(tmp_path: Path, monkeypatch) -> None:
     package = tmp_path / "book.navelstar"; seed_package(package)
     config = tmp_path / "config"; config.mkdir()
     (config / "settings.json").write_text(json.dumps({"provider": {"baseUrl": "http://localhost/v1"}, "enabledModels": ["other"]}), encoding="utf-8")
-    (package / "settings.json").write_text(json.dumps({"agent": {"model": "demo"}}), encoding="utf-8")
+    (config / "settings.json").write_text(json.dumps({"provider": {"baseUrl": "http://localhost/v1"}, "enabledModels": ["other"], "agent": {"profileId": "default", "model": "demo"}}), encoding="utf-8")
     try: configured_model(package)
     except ModelUnavailableError: return
     raise AssertionError("expected ModelUnavailableError")
@@ -619,7 +621,7 @@ def test_package_settings_are_not_backed_up_by_user_recovery(tmp_path: Path, mon
 
     assert not list(package.glob("*.backup"))
     assert json.loads(package_settings.read_text(encoding="utf-8"))["agent"] == {
-        "model": None, "reasoningEffort": None,
+        "profileName": None, "modelName": None, "reasoningEffort": None,
     }
     assert not list(config.glob("*.backup"))
 
@@ -1363,7 +1365,7 @@ def test_model_write_returns_human_error_when_model_is_not_available(
     assert response.status_code == 422
     assert response.json() == {
         "error": "model_unavailable",
-        "detail": "这本书指定的模型本机没有，去设置里选",
+        "detail": "模型所在的档案已删除" if route == "/settings/agent" else "这本书指定的模型本机没有，去设置里选",
     }
 
 

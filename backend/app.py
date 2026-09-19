@@ -335,6 +335,8 @@ class ProviderEnabledBody(StrictRequest):
 
 
 class AgentSettingsBody(StrictRequest):
+    profileId: str | None = None
+    profileName: str | None = None
     model: str | None = None
     reasoningEffort: Literal["none", "low", "medium", "high"] | None = None
 
@@ -942,7 +944,14 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.put("/settings/agent", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_agent_settings(body: AgentSettingsBody, package: str | None = None) -> dict[str, Any]:
         from .settings import write_agent
-        return write_agent(str(selected_package(package)), body.model, body.reasoningEffort)
+        selected = app.state.default_package
+        return write_agent(
+            str(selected) if selected is not None else None,
+            body.profileId,
+            body.model,
+            body.reasoningEffort,
+            body.profileName,
+        )
 
     @app.put("/settings/embedding", response_model=None, responses={200: {"model": SettingsSavedResponse}})
     def put_embedding_settings(body: EmbeddingSettingsBody, package: str | None = None) -> dict[str, Any]:
