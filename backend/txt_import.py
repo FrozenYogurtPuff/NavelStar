@@ -16,6 +16,20 @@ from .text_metrics import manuscript_character_count
 _DECOR = "【】〖〗〔〕★☆◆◇■□●○※＊*=＝-－_~〓|｜"
 _INVISIBLE = "\ufeff\u200b\u200c\u200d\u2060"
 _PUNCT = set("。，、；！？…;!? ") - {" "}
+_TITLE_PAIRS = {
+    "（": "）",
+    "(": ")",
+    "【": "】",
+    "[": "]",
+    "「": "」",
+    "『": "』",
+    "《": "》",
+    "〈": "〉",
+    "“": "”",
+    "‘": "’",
+    '"': '"',
+}
+_TITLE_SINGLE_DECOR = " \t:：.．、·-—－_"
 _UNITS_CHAPTER = "章回节话"
 _UNITS_VOLUME = "卷部集篇"
 _SPECIAL = "楔子|序章|序幕|引子|尾声|终章|后记|番外|外传|序言|前言|序"
@@ -51,6 +65,38 @@ def _normal_line(raw: str) -> str:
     return line
 
 
+def _outer_pair_encloses(value: str, opener: str, closer: str) -> bool:
+    if not value.startswith(opener) or not value.endswith(closer) or len(value) < 2:
+        return False
+    if opener == closer:
+        return value.count(opener) == 2
+    depth = 1
+    for char in value[1:-1]:
+        if char == opener:
+            depth += 1
+        elif char == closer:
+            depth -= 1
+            if depth == 0:
+                return False
+    return depth == 1
+
+
+def _strip_title_decorations(value: str) -> str:
+    value = value.strip(_TITLE_SINGLE_DECOR)
+    while True:
+        pair = next(
+            (
+                (opener, closer)
+                for opener, closer in _TITLE_PAIRS.items()
+                if _outer_pair_encloses(value, opener, closer)
+            ),
+            None,
+        )
+        if pair is None:
+            return value
+        value = value[1:-1].strip(_TITLE_SINGLE_DECOR)
+
+
 def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
     line = _normal_line(raw)
     if not line or (set(line) <= set("=-*—_~＝－·．.") and len(line) >= 3):
@@ -82,7 +128,7 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
             continue
         else:
             strong = not rest or rest[0].isspace() or rest[0] in ":：.．、·-—－_（(【[「『《〈\"'"
-        stripped_rest = rest.strip(" \t:：.．、·-—－_（）()【】[]「」『』《》〈〉\"")
+        stripped_rest = _strip_title_decorations(rest)
         title = (
             stripped_rest
             if kind == "chapter" and stripped_rest

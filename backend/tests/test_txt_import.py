@@ -211,6 +211,39 @@ def test_txt_volume_title_strips_number_without_separator() -> None:
     assert [candidate["title"] for candidate in compact if candidate] == ["序幕", "序幕", "终幕"]
 
 
+def test_txt_title_decorations_preserve_paired_body_punctuation() -> None:
+    cases = {
+        "第一章 （第一章）": "第一章",
+        "第一章 查理银行标准差事（一更）": "查理银行标准差事（一更）",
+        "第一章 Girl Bank Caper（二更）": "Girl Bank Caper（二更）",
+        "第一章 奸商系统！！！（三更": "奸商系统！！！（三更",
+        "第一章 平静中的暗潮（第五更": "平静中的暗潮（第五更",
+        "第一章 标题）": "标题）",
+        "第一章 “引号标题”": "引号标题",
+        "第一章 ‘单引号标题’": "单引号标题",
+        "第一章 「书名标题」": "书名标题",
+        "第一章 『内文标题』": "内文标题",
+        "第一章 《卷名标题》": "卷名标题",
+    }
+    for raw, expected in cases.items():
+        candidate = _candidate(raw, 1)
+        assert candidate is not None
+        assert candidate["title"] == expected, raw
+
+
+def test_txt_title_decorations_strip_only_an_outer_pair() -> None:
+    for raw in ["第一章 （第一章）", "第一章 “引号标题”", "第一章 「书名标题」"]:
+        candidate = _candidate(raw, 1)
+        assert candidate is not None
+        assert candidate["title"] not in {raw.split("章", 1)[1].strip(), ""}
+
+
+def test_txt_compact_chapter_still_strips_the_chapter_number() -> None:
+    candidate = _candidate("第六十七章好狠的自己。", 1)
+    assert candidate is not None
+    assert candidate["title"] == "好狠的自己。"
+
+
 # Numbered units surrender their prefix; special headings are names themselves.
 def test_prologue_heading_keeps_its_title() -> None:
     result = split_manuscript("序章\n正文")
