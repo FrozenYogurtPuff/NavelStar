@@ -1236,7 +1236,8 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
  * 这一轮「当前选区」那一段送出去的是哪一段字。
  *
  * 底栏输入框上方那条引用（作者 2026-09-12）印的就是它：**从清单里原样读回来**，不另算一份。
- * 清单那一格的字由 `manuscript.ts` 的 `quotedText` 填（选中的那段，或者光标所在那一段），
+ * 清单那一格的字由 `manuscript.ts` 的 `quotedText` 填（**只有真的选中一段才有字**；光标
+ * 折叠时是空串，2026-09-20 作者定的），
  * `renderEntry` 把同一格印成 `选区：…` 送出去——所以屏幕上那一条和请求体里那一段是同一个值。
  * 读不到（清单里没有这一格）就是空串，引用条不挂。
  */

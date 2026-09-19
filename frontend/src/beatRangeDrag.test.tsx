@@ -6,6 +6,7 @@ import {
   type ManuscriptBeatBand,
 } from "./PlainTextManuscript";
 import { manuscriptParagraphRanges, paragraphs } from "./manuscript";
+import { manuscriptPoint, selectManuscriptRange } from "./test-setup";
 import type {
   BeatRangeUpdate,
   BeatTextRange,
@@ -94,9 +95,29 @@ function installGeometry(layout: Layout) {
   Element.prototype.getBoundingClientRect = function () {
     return rect(0, 800);
   };
+  /*
+   * 整章的字符下标,**不是节点内的下标**。2026-09-20 起编辑器在段与段之间塞了不含文字的
+   * 占位（`paragraphGapNode`）,一章正文不再是一个文本节点,`this.startOffset` 于是变成
+   * 「在第几段里的第几个字」——桩照它去挑行,挑出来的是第 0 行,整套句柄位置全错。
+   * 走 `Range#toString().length` 算:和产品里 `rangeOffset` 同一把尺,占位不含文字,
+   * 算出来的数和从前一模一样。
+   */
+  const chapterOffset = (node: Node, offset: number) => {
+    const editor = document.querySelector('[aria-label="章节正文"]');
+    if (editor === null) return offset;
+    const probe = document.createRange();
+    probe.selectNodeContents(editor);
+    try {
+      probe.setEnd(node, offset);
+    } catch {
+      return offset;
+    }
+    return probe.toString().length;
+  };
+
   Range.prototype.getClientRects = function (this: Range) {
-    const from = this.startOffset;
-    const to = this.endOffset;
+    const from = chapterOffset(this.startContainer, this.startOffset);
+    const to = chapterOffset(this.endContainer, this.endOffset);
     return layout.lineStarts
       .map((start, index) => ({ start, end: start + LINE_LENGTH, index }))
       .filter((line) => line.start < to && line.end > from)
@@ -116,9 +137,9 @@ function installGeometry(layout: Layout) {
       Math.min(layout.lineStarts.length - 1, Math.floor(y / LINE_HEIGHT)),
     );
     const editor = document.querySelector('[aria-label="章节正文"]');
-    const node = editor?.firstChild;
-    if (node === null || node === undefined) return null;
-    return { offsetNode: node, offset: layout.lineStarts[line] };
+    if (editor === null) return null;
+    const point = manuscriptPoint(editor as HTMLElement, layout.lineStarts[line]);
+    return { offsetNode: point.node, offset: point.offset };
   };
 
   restore = [
@@ -538,14 +559,10 @@ describe("节拍范围 · 调整模式下正文里的按下", () => {
 
     exitBeatMode();
 
-    const node = editor.firstChild;
-    if (node === null) throw new Error("编辑器里没有文本节点");
     const nativeSelection = window.getSelection();
     if (nativeSelection === null) throw new Error("jsdom 没给出 Selection");
-    const range = document.createRange();
     // 跨过第 1 段和第 2 段的边界,选出来的文本里必然带一个 `\n`。
-    range.setStart(node, 2);
-    range.setEnd(node, 9);
+    const range = selectManuscriptRange(editor, 2, 9);
     nativeSelection.removeAllRanges();
     nativeSelection.addRange(range);
     fireEvent.mouseUp(editor);

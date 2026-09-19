@@ -45,6 +45,90 @@ const MANUSCRIPT_LINE_GAP = 14;
 const BEAT_LABEL_HEIGHT = 12;
 
 /*
+ * 正文的字号与行高**写在行内样式上，不走 `text-[20px] leading-[2.15]` 那两个类**。
+ * 不是风格偏好：下面那个段落占位的高度是从这两个数算出来的（`MANUSCRIPT_LINE_BOX`），
+ * 三个数必须出自同一处，否则谁改了行高，段间距就会悄悄变成别的值而没有一条测试会红。
+ * 顺带，jsdom 不认样式表、只认行内样式——「段间距 > 行间距」这一条因此能在单元测试里
+ * 读计算样式比出来，不必等真浏览器。
+ */
+const MANUSCRIPT_FONT_SIZE = 20;
+const MANUSCRIPT_LEADING = 2.15;
+/** 行盒高 = 字号 × 行高。文件头上那段注释里在真浏览器量到的 43px 就是它。 */
+const MANUSCRIPT_LINE_BOX = MANUSCRIPT_FONT_SIZE * MANUSCRIPT_LEADING;
+
+/**
+ * 段落之间比行与行之间**多出来**的那一道空隙。
+ *
+ * 作者 2026-09-20：「现在行间距与段落间距的间距相同，看不出哪一行是换行，哪一行是
+ * line wrap。」——他那本从 TXT 导进来的书**是单个 `\n` 分段**，而 `white-space: pre-wrap`
+ * 把一个 `\n` 画得和一次自动折行一模一样（两处都是 43px 一行），所以整本书没有一处看得出
+ * 段落。
+ *
+ * **取 `MANUSCRIPT_LINE_GAP`（14px），不是随手挑的数**：行与行之间真正看得见的油墨空隙
+ * 就是 14px（行盒 43 − 字形盒 29，在真浏览器里量的，见文件头）。补上同样的一道之后，
+ * 段落之间的油墨空隙是 28px，**正好是行间的两倍**——一眼分得出，又不至于把一章撑散。
+ */
+const MANUSCRIPT_PARAGRAPH_GAP = MANUSCRIPT_LINE_GAP;
+
+/**
+ * 「一个 Enter 就是新的一段」——和 `manuscript.ts` 的 `manuscriptParagraphRanges` 同一刀，
+ * 同一个正则。两处各写一刀的话，画出来的段和节拍吸附认的段迟早对不上。
+ */
+const PARAGRAPH_SEPARATOR = /\n(?:[\t ]*\n)*/g;
+
+/**
+ * 段与段之间塞的那个**不含一个字**的占位。
+ *
+ * 为什么是这个形状（在真浏览器里试过才定的）：`display:inline-block` + `width:0` +
+ * `vertical-align:top`，高度比行盒高出一道空隙。它以行内盒的身份参与那一行的行盒计算，
+ * 把行盒从 43 顶到 57，多出来的 14px 落在**这一段最后一行的下面**——正是段间距该在的
+ * 地方。
+ *
+ * **关键是它不含文字**，所以取字的三条路一条都不受影响：`innerText`、`textContent`、
+ * `Range#toString()` 三个都实测原样round-trip。也就是说
+ * `normalizeEditorText` / `rangeOffset` / `domPointAtOffset` **一个字都不用改**——正文的
+ * 偏移量换算是这个仓库里最不该被顺手动的东西，这一条绕开了它。
+ */
+function paragraphGapNode(): HTMLElement {
+  const spacer = document.createElement("span");
+  spacer.dataset.paragraphGap = "";
+  // 读屏器不该在两段之间念出一个空元素来。
+  spacer.setAttribute("aria-hidden", "true");
+  spacer.style.display = "inline-block";
+  spacer.style.width = "0";
+  spacer.style.height = `${MANUSCRIPT_LINE_BOX + MANUSCRIPT_PARAGRAPH_GAP}px`;
+  spacer.style.verticalAlign = "top";
+  return spacer;
+}
+
+/**
+ * 把一章正文铺进编辑器：**文字一个不改**，只在段与段之间塞上面那个占位。
+ *
+ * ~~`editor.textContent = text`~~ 是它替下来的那一句。
+ *
+ * 只在「单个 `\n`」那种分段上补：分段处本来就有空行的（样例那本书、作者手敲的旧稿），
+ * 空行自己已经占掉一整个行盒，段落早就看得出来，再补一道只会把正文撑散。
+ */
+function renderEditorText(editor: HTMLElement, text: string): void {
+  editor.textContent = "";
+  PARAGRAPH_SEPARATOR.lastIndex = 0;
+  let from = 0;
+  let match = PARAGRAPH_SEPARATOR.exec(text);
+  while (match !== null) {
+    if (match.index > from) {
+      editor.append(document.createTextNode(text.slice(from, match.index)));
+    }
+    if (match[0] === "\n") editor.append(paragraphGapNode());
+    editor.append(document.createTextNode(match[0]));
+    from = match.index + match[0].length;
+    match = PARAGRAPH_SEPARATOR.exec(text);
+  }
+  if (from < text.length) {
+    editor.append(document.createTextNode(text.slice(from)));
+  }
+}
+
+/*
  * `ManuscriptSelection` 原来定义在这里。2026-09-09「协作 + 正在参考上三页」之后
  * 它由 session 存着（跨页要活下来），而 session 不该反过来 import 一个正文组件，
  * 所以形状搬去了 `types.ts`，说明也在那边。这里只用，不再是它的家。
@@ -654,7 +738,7 @@ export function PlainTextManuscript({
     const chapterChanged = previousChapterRef.current !== chapterKey;
     const changedOutsideEditor = text !== lastEditorTextRef.current;
     if (chapterChanged || changedOutsideEditor) {
-      editor.textContent = text;
+      renderEditorText(editor, text);
       lastEditorTextRef.current = text;
       previousChapterRef.current = chapterKey;
       resetFocus();
@@ -1429,7 +1513,27 @@ export function PlainTextManuscript({
             aria-multiline="true"
             aria-readonly={readOnly ? true : undefined}
             spellCheck={false}
-            className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……']"
+            /*
+             * `[&>div]:mt-[var(--paragraph-gap)]` 是给**作者当场敲出来的那一段**的。
+             *
+             * 实测：在这个 `pre-wrap` 的可编辑区里按一次回车，Chrome 不是往文本里插一个
+             * `\n`，而是把后面整段裹进一个 `<div>`（这一条是 2026-09-20 在真浏览器里量
+             * 出来的，不是推的）。那一下不会重铺内容——`useLayoutEffect` 只在换章或外面
+             * 改了字时才重铺——所以刚敲出来的那一段拿不到上面那个占位。不给 `<div>` 也
+             * 补一道的话，作者按下回车之后**看不出自己分了段**，而那正是这一条要治的事。
+             *
+             * 两套机制说的是同一件事，数也是同一个（`--paragraph-gap`）。下一次重铺会把
+             * `<div>` 归一成「文本 + 占位」，不会越积越多。
+             *
+             * 字号与行高见上面 `MANUSCRIPT_FONT_SIZE` 那一段：写在 `style` 上是为了和占位
+             * 的高度同出一源。
+             */
+            style={{
+              fontSize: `${MANUSCRIPT_FONT_SIZE}px`,
+              lineHeight: MANUSCRIPT_LEADING,
+              ["--paragraph-gap" as string]: `${MANUSCRIPT_PARAGRAPH_GAP}px`,
+            }}
+            className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……'] [&>div]:mt-[var(--paragraph-gap)]"
             onPointerDown={beginInitialBeatSelection}
             onCompositionStart={() => {
               composingRef.current = true;

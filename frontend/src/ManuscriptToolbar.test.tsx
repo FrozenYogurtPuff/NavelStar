@@ -8,6 +8,7 @@ import {
 import { work } from "./fixture";
 import { SessionProvider } from "./session";
 import { VariantA } from "./variants/VariantA";
+import { selectManuscriptRange } from "./test-setup";
 
 /**
  * 正文上头那条编辑按钮条，接到真正的创作页上。
@@ -130,10 +131,7 @@ const editorBox = () => screen.getByRole("textbox", { name: "章节正文" });
 
 /** 把光标放在正文第 `offset` 个字前面，并让界面知道。 */
 function placeCaret(editor: HTMLElement, offset: number) {
-  const node = editor.firstChild ?? editor;
-  const range = document.createRange();
-  range.setStart(node, offset);
-  range.setEnd(node, offset);
+  const range = selectManuscriptRange(editor, offset, offset);
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);
@@ -142,10 +140,7 @@ function placeCaret(editor: HTMLElement, offset: number) {
 
 /** 选中 `[from, to)` 这一段，并让界面知道。 */
 function selectRange(editor: HTMLElement, from: number, to: number) {
-  const node = editor.firstChild ?? editor;
-  const range = document.createRange();
-  range.setStart(node, from);
-  range.setEnd(node, to);
+  const range = selectManuscriptRange(editor, from, to);
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);

@@ -53,22 +53,25 @@ export function paragraphIndexAt(text: string, offset: number): number {
 /**
  * 底栏引用条引用的是哪一段字——**这一轮送给 AI 的「当前选区」也是它**。
  *
- * 作者 2026-09-12：「当用户点击文本位置、或选择文本后，下方输入框上方应有小引用部分显示
- * 已经引用的文本段落」。所以两支：
+ * **只有真的选中了一段才有引用**（作者 2026-09-20：「现在只要点击文本框，底栏就会显示
+ * 从该章第一个字开始的引用。引用应该只有选择某个选区的时候才显示。普通点击不应显示引用
+ * 部分。」）。光标折叠（`selection.text` 是空串）→ 空串 → 引用条不挂、`renderEntry`
+ * 那一行 `选区：…` 也不印。**屏幕和请求体同进同退**，靠的就是这一个返回值。
  *
- * - **选中了一段** → 就是那段字，原样（和从前送的一模一样，不压空白、不裁）；
- * - **只点了一个位置**（光标，`text` 是空串）→ 光标所在的那一段，切法是上面那一刀；首尾
- *   空白去掉（段首的缩进空格不算内容）。
+ * ~~从前还有第二支：只点一个位置时印「光标所在的那一段」（作者 2026-09-12：「当用户点击
+ * 文本位置、或选择文本后，下方输入框上方应有小引用部分显示已经引用的文本段落」）。~~
+ * **2026-09-20 作者亲自撤掉了它。** 为什么会变成一件坏事：那一支拿
+ * `PARAGRAPH_BREAK`（`/\n\s*\n/`，空行分段）切段，而作者从 TXT 导进来的那本书**是单个
+ * `\n` 分段**——一刀下去切不开，「光标所在那一段」就是**整整一章**。作者看到的
+ * 「从该章第一个字开始的引用」正是它。所以这一支不是「口径变了」，是它在真实的书上从来
+ * 就没成立过。
  *
  * 没有选区 → 空串。**这个函数是唯一的一处**：`VariantAWrite` 的 `useContextList` 拿它填
  * 「当前选区」，引用条再从清单里原样读回来（`contextList.ts` 的 `selectionQuote`），屏幕
  * 上那一条和请求体里那一段因此是同一个值，不是两边各算一份。
  */
-export function quotedText(text: string, selection: ManuscriptSelection | null): string {
-  if (selection === null) return "";
-  if (selection.text !== "") return selection.text;
-  const index = paragraphIndexAt(text, selection.from);
-  return (text.split(PARAGRAPH_BREAK)[index] ?? "").trim();
+export function quotedText(selection: ManuscriptSelection | null): string {
+  return selection === null ? "" : selection.text;
 }
 
 export function paragraphs(text: string): string[] {

@@ -18,7 +18,11 @@ import type { ContextEntry } from "../contextList";
 // 判据要的就是「送出去的那一块」本身，自己在测试里另拼一份就不是同一件事了。
 import { entrySignatures } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
-import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import {
+  enterLiveThread,
+  selectManuscriptRange,
+  storedThreadWithProposals,
+} from "../test-setup";
 import { UNSAVED_BEFORE_ASK } from "../agent/CollabThread";
 // 那一栏的说明只有一份：判据照它取，不在测试里另抄一句。
 import { RULES_EXPLANATION } from "../settings/panel";
@@ -5687,10 +5691,7 @@ describe("底栏引用条：印的就是这一轮送出去的那一段", () => {
   /** 在正文里选中 `[from, to)`（相等就是一个光标），并让界面知道——走作者抬起鼠标那一条路。 */
   function selectInManuscript(from: number, to: number) {
     const editor = manuscript();
-    const node = editor.firstChild ?? editor;
-    const range = document.createRange();
-    range.setStart(node, from);
-    range.setEnd(node, to);
+    const range = selectManuscriptRange(editor, from, to);
     window.getSelection()?.removeAllRanges();
     window.getSelection()?.addRange(range);
     fireEvent.mouseUp(editor);
@@ -5726,18 +5727,54 @@ describe("底栏引用条：印的就是这一轮送出去的那一段", () => {
     ).toBeNull();
   });
 
-  it("只点一个位置：印的是光标所在那一段，这一轮送的也是它", async () => {
+  /*
+   * 作者 2026-09-20：「现在只要点击文本框，底栏就会显示从该章第一个字开始的引用。引用应该
+   * 只有选择某个选区的时候才显示。普通点击不应显示引用部分。」
+   *
+   * **分成两条，合成一条就守不住。** 上面那把尺（「印的 = 送的」）只在**有**引用的时候
+   * 问得出话；「不该有」这一侧得两头各问一次，否则「界面上藏起来、请求体里照旧带着」——
+   * 作者看不见、AI 照样收到一整章——会从这一族里整个漏出去。所以：
+   *
+   * - 下面第一条只问屏幕（引用条在不在）；
+   * - 第二条只问出到线上的那一次 `POST /agent/chat`（`选区：` 那一行在不在）。
+   *
+   * 锚点特意挑了 `铜铃声`：它**不在第一段**。撤回成「光标所在那一段」的话，印出来的是含
+   * 它的那一段（`paragraphWith`），两条都会红——不会因为恰好空串而蒙混过去。
+   */
+  it("只点一个位置：输入框上方没有引用条", async () => {
+    openWriteWithAgent();
+    await composer();
+    const caret = seedChapterText("c3").indexOf("铜铃声");
+    // 正向对照：同一个位置选中三个字，引用条是**挂得出来**的——所以下面那个 null 说的是
+    // 「折叠光标没有引用」，不是「这个夹具上引用条根本画不出来」。
+    selectInManuscript(caret, caret + 3);
+    expect(quoteOnBar()).toBe(seedChapterText("c3").slice(caret, caret + 3));
+
+    selectInManuscript(caret, caret);
+
+    expect(quoteBar()).toBeNull();
+  });
+
+  it("只点一个位置：这一轮不送「选区：」", async () => {
     const calls = openWriteWithAgent();
     await composer();
     const text = seedChapterText("c3");
     const caret = text.indexOf("铜铃声");
-    // 期望值另起一把尺算：按行找含锚点的那一行（`paragraphWith`），不走产品代码那一刀。
-    const paragraph = paragraphWith("c3", "铜铃声");
 
     selectInManuscript(caret, caret);
 
-    expect(quoteOnBar()).toBe(paragraph);
-    expect(await sentContextText(calls)).toContain(`选区：${paragraph}\n`);
+    const sent = await sentContextText(calls);
+    expect(sent).not.toContain("选区：");
+    // 「当前选区」那一格**照旧在清单上**（它印的是光标落在哪一章哪一拍，抬头
+    // 【正在写的位置】）——空掉的只有 `选区：` 那一行。断言写死这一点，免得下一个人靠
+    // 「整格删掉」去满足上面那句 `not`：那样 AI 会连「作者此刻在哪一章」都不知道。
+    expect(sent).toContain("【正在写的位置】");
+    // 另一头：真的选中一段，两样都回来。不写这一句的话，「`quotedText` 永远返回空串」
+    // 也是绿的。
+    const from = text.indexOf("铜铃声");
+    const to = from + 3;
+    selectInManuscript(from, to);
+    expect(await sentContextText(calls)).toContain(`选区：${text.slice(from, to)}\n`);
   });
 
   it("×：引用条收起，正文里的选区一起取消", async () => {
@@ -5841,23 +5878,30 @@ describe("底栏引用条：印的就是这一轮送出去的那一段", () => {
 
   /**
    * 引用条和请求体要是各算各的，最先分家的地方就是「正在写的这一份」和「载入时那一份」：
-   * 作者改了字、还没存，一边拿草稿切段、一边拿旧稿切段，印的和送的就是两段字。所以这一条先
-   * 改稿、再落光标，两头都得是改后的那一段。
+   * 作者改了字、还没存，两边各拿一份稿子去算，印的和送的就是两段字。所以这一条先改稿、
+   * 再选中**只在改后那一份里存在**的几个字，两头都得是它。
+   *
+   * ~~从前这一条落的是光标（「光标那一段按正在写的这一份算」）~~：那时候光标那一支要拿
+   * `chapterText` 现切一段，草稿和旧稿的分家才有处可发生。2026-09-20 那一支撤掉之后，引用
+   * 直接取 `selection.text`（作者在 DOM 上选中的那几个字，天然就是改后的），这条缝也就
+   * 没了。用例留着不是留一句废话——它钉的是「别再从别处取一份稿子来重算」。
    */
-  it("改过的稿子：光标那一段按正在写的这一份算，印的和送的都是改后的", async () => {
+  it("改过的稿子：选中的那几个字，印的和送的都是改后的", async () => {
     const calls = openWriteWithAgent();
     await composer();
     const editor = manuscript();
     const edited = seedChapterText("c3").replace("铜铃声", "铜铃声，一声比一声近");
     editor.textContent = edited;
     fireEvent.input(editor);
-    const caret = edited.indexOf("一声比一声近");
-    const paragraph = edited.split("\n").find((line) => line.includes("一声比一声近"));
+    const from = edited.indexOf("一声比一声近");
+    const to = from + "一声比一声近".length;
+    // 前提：这几个字在载入时那一份稿子里根本不存在——拿旧稿去算的话连位置都对不上。
+    expect(seedChapterText("c3")).not.toContain("一声比一声近");
 
-    selectInManuscript(caret, caret);
+    selectInManuscript(from, to);
 
-    expect(quoteOnBar()).toBe(paragraph);
-    expect(await sentContextText(calls)).toContain(`选区：${paragraph}\n`);
+    expect(quoteOnBar()).toBe("一声比一声近");
+    expect(await sentContextText(calls)).toContain(`选区：一声比一声近\n`);
   });
 
   /**

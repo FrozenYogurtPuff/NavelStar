@@ -51,9 +51,27 @@ function installGeometry() {
   Element.prototype.getBoundingClientRect = function () {
     return rect(0, 800);
   };
+  /*
+   * 整章的字符下标,**不是节点内的下标**——和 `beatRangeDrag.test.tsx` 里那一份同一个
+   * 理由、同一段话：2026-09-20 起编辑器在段与段之间塞了不含文字的占位,一章正文不再是
+   * 一个文本节点。走 `Range#toString().length` 算,占位不含文字,数和从前一模一样。
+   */
+  const chapterOffset = (node: Node, offset: number) => {
+    const editor = document.querySelector('[aria-label="章节正文"]');
+    if (editor === null) return offset;
+    const probe = document.createRange();
+    probe.selectNodeContents(editor);
+    try {
+      probe.setEnd(node, offset);
+    } catch {
+      return offset;
+    }
+    return probe.toString().length;
+  };
+
   Range.prototype.getClientRects = function (this: Range) {
-    const from = this.startOffset;
-    const to = this.endOffset;
+    const from = chapterOffset(this.startContainer, this.startOffset);
+    const to = chapterOffset(this.endContainer, this.endOffset);
     return LINE_STARTS.map((start, index) => ({ start, end: start + LINE_LENGTH, index }))
       .filter((line) => line.start < to && line.end > from)
       .map((line) => rect(line.index * LINE_HEIGHT, LINE_HEIGHT)) as unknown as DOMRectList;

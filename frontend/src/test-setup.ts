@@ -398,3 +398,47 @@ export function enterLiveThread(): void {
   }
   fireEvent.click(fresh);
 }
+
+/**
+ * 正文编辑器里**第 `offset` 个字符**落在哪个文本节点的第几位。
+ *
+ * ~~`editor.firstChild`~~ 是它替下来的写法。2026-09-20 起编辑器在段与段之间塞了一个不含
+ * 文字的占位（`PlainTextManuscript` 的 `paragraphGapNode`，为的是让单个 `\n` 分的段看得
+ * 出来），于是一章正文**不再是一个文本节点**——照旧拿 `firstChild` 当整章用的话，
+ * `range.setStart(node, 200)` 会在第一段那几十个字上越界抛出来。
+ *
+ * 这里**不借产品代码的 `domPointAtOffset`**：借了的话，那一处的换算错了，靠它搭出来的
+ * 选区也会跟着错到同一个地方去，测试反而看不见。这是自己走一遍 DOM 的十行。
+ */
+export function manuscriptPoint(
+  editor: HTMLElement,
+  offset: number,
+): { node: Node; offset: number } {
+  const walker = document.createTreeWalker(editor, NodeFilter.SHOW_TEXT);
+  let remaining = Math.max(0, offset);
+  let last: Node | null = null;
+  let node = walker.nextNode();
+  while (node !== null) {
+    last = node;
+    const length = node.textContent?.length ?? 0;
+    if (remaining <= length) return { node, offset: remaining };
+    remaining -= length;
+    node = walker.nextNode();
+  }
+  if (last === null) return { node: editor, offset: 0 };
+  return { node: last, offset: last.textContent?.length ?? 0 };
+}
+
+/** 在正文编辑器里按**整章的字符下标**选出 `[from, to)`。 */
+export function selectManuscriptRange(
+  editor: HTMLElement,
+  from: number,
+  to: number,
+): Range {
+  const start = manuscriptPoint(editor, from);
+  const end = manuscriptPoint(editor, to);
+  const range = document.createRange();
+  range.setStart(start.node, start.offset);
+  range.setEnd(end.node, end.offset);
+  return range;
+}

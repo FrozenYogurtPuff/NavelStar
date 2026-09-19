@@ -1,8 +1,9 @@
 {
   "//": "根 tsconfig 的 include 只有 src，e2e 因此完全在 npm run typecheck 的视野之外——verify 一个字都不用改。代价是这些文件没人类型检查，所以 npm run e2e 自己先跑一遍 tsc -p e2e/tsconfig.json。",
+  "//lib": "「DOM」「DOM.Iterable」是 2026-09-20 加的：page.evaluate(() => …) 里那段闭包**在浏览器里跑**，用的是 document / HTMLElement / getComputedStyle，展开 NodeList 还要 DOM.Iterable。在这之前整套 e2e 一处 evaluate 都没有，所以一直不需要；layout-spacing.spec.ts 要量真实排版（章名那一格的宽度、段落之间的行距），只有在页面里量得到。代价：Node 那一侧误用浏览器全局时 tsc 不再拦，那一类错 playwright 跑起来当场就抛。",
   "compilerOptions": {
     "target": "ES2022",
-    "lib": ["ES2022"],
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "module": "ESNext",
     "moduleResolution": "bundler",
     "types": ["node"],

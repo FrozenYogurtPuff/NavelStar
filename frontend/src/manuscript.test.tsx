@@ -12,6 +12,7 @@ import { SessionProvider, useSession, type Session } from "./session";
 import type { BeatTextRange } from "./types";
 import { VariantA } from "./variants/VariantA";
 import { PlainTextManuscript } from "./PlainTextManuscript";
+import { selectManuscriptRange } from "./test-setup";
 
 /**
  * 正文与节拍这一片接上写入之后的行为。
@@ -1014,10 +1015,7 @@ function withCaretGeometry(run: () => void) {
 }
 
 function placeCaret(editor: HTMLElement, offset: number) {
-  const node = editor.firstChild ?? editor;
-  const range = document.createRange();
-  range.setStart(node, offset);
-  range.setEnd(node, offset);
+  const range = selectManuscriptRange(editor, offset, offset);
   const selection = window.getSelection();
   selection?.removeAllRanges();
   selection?.addRange(range);
@@ -1132,10 +1130,7 @@ describe("正文编辑器 · 点一下、选一段，正文上不长东西", () 
     withCaretGeometry(() => {
       const seen = vi.fn();
       const editor = renderEditor(seen);
-      const node = editor.firstChild ?? editor;
-      const range = document.createRange();
-      range.setStart(node, 6);
-      range.setEnd(node, 9);
+      const range = selectManuscriptRange(editor, 6, 9);
       window.getSelection()?.removeAllRanges();
       window.getSelection()?.addRange(range);
       fireEvent.mouseUp(editor);
@@ -1144,5 +1139,70 @@ describe("正文编辑器 · 点一下、选一段，正文上不长东西", () 
       expect(anyButton()).toEqual([]);
       expect(screen.queryByLabelText("焦点协作")).toBeNull();
     });
+  });
+});
+
+/**
+ * 段落之间那道空隙（作者 2026-09-20：「现在行间距与段落间距的间距相同，看不出哪一行是
+ * 换行，哪一行是 line wrap。」）。
+ *
+ * **为什么判据是「读计算样式比」而不是量像素**：jsdom 没有排版，两行字到底隔多远这里量
+ * 不出来（真浏览器里量到的是段内 43px、跨段 57px，数记在收尾里）。能在这里守住的是那条
+ * 关系本身——占位撑出来的高度必须**大于**一行的行盒高，多出来的那一截就是段间距。写死
+ * 「57px」的话，谁把行高从 2.15 改成别的，这一条照绿，而屏幕上段落又看不出来了。
+ */
+describe("正文 · 段与段之间的空隙", () => {
+  const THREE = "第一段。\n第二段。\n第三段。";
+
+  function renderText(text: string) {
+    render(
+      <PlainTextManuscript
+        chapterKey="c1"
+        chapterTitle="第一章"
+        text={text}
+        resetSelectionToken={0}
+        beatBands={NO_BANDS}
+        onTextChange={() => undefined}
+      />,
+    );
+    return screen.getByRole("textbox", { name: "章节正文" });
+  }
+
+  const gaps = (editor: HTMLElement) =>
+    [...editor.querySelectorAll("[data-paragraph-gap]")] as HTMLElement[];
+
+  it("段间距比行间距大 —— 占位撑出来的高度高过一行的行盒", () => {
+    const editor = renderText(THREE);
+    const spacer = gaps(editor)[0];
+    expect(spacer).toBeDefined();
+
+    // 一行有多高：字号 × 行高，两个都写在编辑器的行内样式上，所以 jsdom 读得到。
+    const style = getComputedStyle(editor);
+    const lineBox =
+      Number.parseFloat(style.fontSize) * Number.parseFloat(style.lineHeight);
+    expect(lineBox).toBeGreaterThan(0);
+
+    const spacerHeight = Number.parseFloat(getComputedStyle(spacer).height);
+
+    expect(spacerHeight).toBeGreaterThan(lineBox);
+  });
+
+  it("一个 `\\n` 一道，末尾不多一道", () => {
+    const editor = renderText(THREE);
+    // 两个换行 → 两道空隙。最后一段后面没有换行，也就不该有第三道。
+    expect(gaps(editor)).toHaveLength(2);
+    // 文字一个字都没多、没少：取字的三条路里 jsdom 认的那一条。
+    expect(editor.textContent).toBe(THREE);
+  });
+
+  it("本来就有空行的地方不补 —— 空行自己已经占掉一整行", () => {
+    const editor = renderText("第一段。\n\n第二段。");
+    expect(gaps(editor)).toHaveLength(0);
+    expect(editor.textContent).toBe("第一段。\n\n第二段。");
+  });
+
+  it("读屏器不该念出这个空元素", () => {
+    const editor = renderText(THREE);
+    expect(gaps(editor)[0]).toHaveAttribute("aria-hidden", "true");
   });
 });
