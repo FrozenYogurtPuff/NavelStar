@@ -310,3 +310,20 @@ fe 用 Playwright + e2e 夹具（**没碰作者的书、没动 5174/8000**）把
 **这一处的教训**：四合一**新造出来的那一层分派**（「你要哪几样」）是合并才有的逻辑，
 旧测试里当然没有它——CONTROL 核过不是「测试被删了」（三族条数合并前后一样 2→2 / 5→5 / 1→1）。
 **合并类的单子从此要多问一句：这次合并新长出了哪层逻辑？那层有判据吗。**
+
+### T7 R3 前端跟进 `475911d` + e2e 补丁 `2994a4d` — **收下；工具合并 42 → 22 全部完成**
+
+- `475911d`：三张硬门槛表 + 「乙」那三处 + `ACTIONS` 表全部跟上；旧名字只剩注释里的**删线记号**
+  （`~~read_setting_card~~ **T7 R3 起是 read_card**` 这种），代码里一处不剩。
+  CONTROL 按 sha 跑：`verify` exit 0、121 文件 / 3621 条；两刀咬住——
+  删掉 `read_card` 中文名 → 红 3 条；记号表里 `search_manuscript` 改名 → 红 1 条
+  （正是 fe 自己预言「改名会悄悄丢 ⌕」的那一处，守卫应验）。
+- **e2e 漏了一处，CONTROL 的责任**：`frontend/e2e/gated-mid-response.spec.ts:58` 写死
+  `propose_description_change`，R2 把它拆并掉之后这条一直红着。fe 早在
+  `research/t7-frontend-surface.md` 戊那一段写过「合并到正文那一批时要提醒 be 一起改」，
+  **CONTROL 派 R2 时没转达**。`2994a4d` 改成 `propose_card` ×2 并在清单里补了防重犯的两条。
+- **收尾两关（CONTROL 自己在游离检出跑）**：`npm run verify` 121 文件 / **3621 条全绿**、
+  `schema.ts` 与合同一致；`npm run e2e` **24 passed**。
+
+**流程上的一条**：`npm run verify` **不跑 e2e**。写死工具名的 e2e 文件因此能在「全绿」的报告下
+一直红着——每一批合并收尾前必须单独跑一次 e2e。
