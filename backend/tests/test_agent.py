@@ -1857,39 +1857,71 @@ def test_t7_card_add_proposal_keeps_free_type_and_initial_fields(seeded: Path) -
     assert merged["concepts"][-1]["existsUntil"] == "t4"
 
 
-def test_proposal_payload_contract_matches_all_sixteen_backend_kinds(
+def _proposal_payload_contract() -> dict[str, Any]:
+    return json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text())
+
+
+def _all_proposal_items(
     seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
-) -> None:
+) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
     config_home = tmp_path / "isolated-config"
     config_home.mkdir()
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config_home))
     result = e2e_fixture.create_all_kinds_fixture(seeded)
-    contract = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text())
-    proposal_kinds = {
+    items = {item["kind"]: item for item in result["items"]}
+    return _proposal_payload_contract(), items
+
+
+def test_proposal_payload_contract_matches_all_thirty_backend_kinds(
+    seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
+    assert len(contract["kinds"]) == 30
+    assert set(contract["kinds"]) == set(items)
+    application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text())
+    application_proposals = {
         value["proposalKind"]
-        for value in json.loads((REPO_ROOT / "contracts/change-applications.json").read_text())["kinds"].values()
+        for value in application_contract["kinds"].values()
         if value["proposalKind"] is not None
     }
-    assert set(contract["kinds"]) == proposal_kinds
-    items = {item["kind"]: item for item in result["items"] if item["kind"] in proposal_kinds}
-    assert set(items) == proposal_kinds
-    for kind in proposal_kinds:
-        shape = contract["kinds"][kind]
-        assert set(items[kind]["payload"]) == set(shape["always"])
-        assert set(shape["nullable"]) <= set(shape["always"])
-        assert not set(shape["nullable"]) & set(shape["omittable"])
+    assert application_proposals <= set(contract["kinds"])
+    for kind, shape in contract["kinds"].items():
+        if shape["omittable"]:
+            assert set(items[kind]["payload"]) <= set(shape["always"]) | set(shape["omittable"])
+        else:
+            assert set(items[kind]["payload"]) == set(shape["always"])
 
 
-@pytest.mark.parametrize("kind", ["card.add", "card.existence"])
-def test_proposal_payload_contract_separates_nullable_and_omittable(kind: str) -> None:
-    contract = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text())
-    shape = contract["kinds"].get(kind) if kind != "card.existence" else contract["shapeExamples"][kind]
-    if kind == "card.existence":
-        assert shape["always"] == []
-        assert shape["omittable"] == ["exists_from", "exists_until"]
-    else:
-        assert shape["nullable"] == ["exists_from", "exists_until"]
-        assert shape["omittable"] == []
+def test_proposal_payload_contract_nullable_keys_are_present_as_none(
+    seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
+    assert items["card.add"]["payload"]["exists_from"] is None
+    assert items["card.add"]["payload"]["exists_until"] is None
+    for kind, shape in contract["kinds"].items():
+        payload = items[kind]["payload"]
+        for key in shape["nullable"]:
+            assert key in payload
+    assert contract["kinds"]["card.add"]["nullable"] == ["exists_from", "exists_until"]
+
+
+def test_card_existence_contract_declares_omittable_bounds(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="proposal-shape-contract", round_id="proposal-shape-contract")
+    result = _propose_card_existence(cast(Any, SimpleNamespace(deps=deps)), "k1", exists_from="t1")
+    assert result["item"]["kind"] == "card.existence"
+    shape = _proposal_payload_contract()["kinds"]["card.existence"]
+    assert shape["always"] == []
+    assert shape["omittable"] == ["exists_from", "exists_until"]
+
+
+def test_card_existence_payload_omits_unmodified_bounds(seeded: Path) -> None:
+    for kwargs, expected in [
+        ({"exists_from": "t1"}, {"exists_from"}),
+        ({"exists_until": "t4"}, {"exists_until"}),
+    ]:
+        deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="proposal-shape", round_id="proposal-shape")
+        payload = _propose_card_existence(cast(Any, SimpleNamespace(deps=deps)), "k1", **kwargs)["item"]["payload"]
+        assert set(payload) == expected
 
 
 @pytest.mark.parametrize(

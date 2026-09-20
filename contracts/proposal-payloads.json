@@ -1,24 +1,35 @@
 {
-  "why": "提议记录 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。它不同于采纳 application 的形状。",
+  "why": "清单上三十类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。",
   "kinds": {
+    "chapter.rename": {"always": ["chapterId", "title"], "nullable": [], "omittable": []},
+    "chapter.move": {"always": ["chapterId", "volumeId", "afterId"], "nullable": ["volumeId", "afterId"], "omittable": []},
+    "chapter.add": {"always": ["chapterId", "volumeId", "afterId", "title", "text", "outline"], "nullable": ["volumeId", "afterId"], "omittable": []},
+    "chapter.remove": {"always": ["chapterId"], "nullable": [], "omittable": []},
+    "chapter.split": {"always": ["chapterId", "newChapterId", "offset", "newTitle", "preview"], "nullable": [], "omittable": []},
+    "chapter.merge": {"always": ["chapterIds", "keepChapterId", "preview"], "nullable": [], "omittable": []},
     "beat.add": {"always": ["beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing"], "nullable": ["afterId", "rangeStart", "rangeEnd", "color"], "omittable": []},
     "beat.remove": {"always": ["beatId"], "nullable": [], "omittable": []},
     "beat.move": {"always": ["beatId", "chapterId", "afterId"], "nullable": ["afterId"], "omittable": []},
     "beat.range": {"always": ["beatId", "rangeStart", "rangeEnd"], "nullable": ["rangeStart", "rangeEnd"], "omittable": []},
     "beat.split": {"always": ["beatId", "newBeatId", "offset", "newTitle", "preview"], "nullable": [], "omittable": []},
     "beat.merge": {"always": ["beatIds", "keepBeatId", "preview"], "nullable": [], "omittable": []},
-    "chapter.rename": {"always": ["chapterId", "title"], "nullable": [], "omittable": []},
-    "chapter.add": {"always": ["chapterId", "volumeId", "afterId", "title", "text", "outline"], "nullable": ["volumeId", "afterId"], "omittable": []},
-    "chapter.remove": {"always": ["chapterId"], "nullable": [], "omittable": []},
-    "chapter.move": {"always": ["chapterId", "volumeId", "afterId"], "nullable": ["volumeId", "afterId"], "omittable": []},
-    "chapter.split": {"always": ["chapterId", "newChapterId", "offset", "newTitle", "preview"], "nullable": [], "omittable": []},
-    "chapter.merge": {"always": ["chapterIds", "keepChapterId", "preview"], "nullable": [], "omittable": []},
-    "material.add": {"always": ["materialId", "title", "body", "useWhen", "afterId"], "nullable": ["afterId"], "omittable": []},
     "material.edit": {"always": ["materialId", "before", "after"], "nullable": [], "omittable": []},
+    "material.add": {"always": ["materialId", "title", "body", "useWhen", "afterId"], "nullable": ["afterId"], "omittable": []},
+    "writing.rule.add": {"always": ["ruleId", "text"], "nullable": [], "omittable": []},
+    "plan.node.add": {"always": ["id", "title", "body"], "nullable": [], "omittable": []},
+    "plan.node.remove": {"always": [], "nullable": [], "omittable": []},
+    "plan.node.move": {"always": ["after_id"], "nullable": ["after_id"], "omittable": []},
+    "plan.node.body": {"always": ["description"], "nullable": [], "omittable": []},
+    "time.point.add": {"always": ["id", "title", "description"], "nullable": ["description"], "omittable": []},
+    "time.point.move": {"always": ["parent_id", "after_id"], "nullable": ["parent_id", "after_id"], "omittable": []},
+    "time.point.rename": {"always": ["title"], "nullable": [], "omittable": []},
+    "time.point.remove": {"always": [], "nullable": [], "omittable": []},
     "card.add": {"always": ["id", "title", "type", "description", "exists_from", "exists_until"], "nullable": ["exists_from", "exists_until"], "omittable": []},
-    "writing.rule.add": {"always": ["ruleId", "text"], "nullable": [], "omittable": []}
-  },
-  "shapeExamples": {
-    "card.existence": {"always": [], "nullable": [], "omittable": ["exists_from", "exists_until"]}
+    "card.description": {"always": ["description"], "nullable": [], "omittable": []},
+    "card.existence": {"always": [], "nullable": [], "omittable": ["exists_from", "exists_until"]},
+    "relation.add": {"always": ["id", "type", "description", "directed"], "nullable": [], "omittable": []},
+    "relation.remove": {"always": [], "nullable": [], "omittable": []},
+    "text.replace": {"always": ["text", "draftIssues"], "nullable": [], "omittable": []},
+    "text.insert": {"always": ["text", "draftIssues"], "nullable": [], "omittable": []}
   }
 }
