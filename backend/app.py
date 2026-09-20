@@ -862,7 +862,25 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             text_hash=body.textHash,
             overrides=body.overrides,
         )
-        return {**result, "textHash": text_hash}
+        # Keep chapter bodies in the in-process preview cache for import/reparse, but
+        # do not send manuscript text back to the browser.  The preview only needs
+        # metadata; rejected rows intentionally retain their existing shape.
+        def preview_chapter(chapter: dict[str, Any]) -> dict[str, Any]:
+            return {key: value for key, value in chapter.items() if key != "text"}
+
+        preview = {
+            **result,
+            "volumes": [
+                {
+                    **volume,
+                    "chapters": [preview_chapter(chapter) for chapter in volume["chapters"]],
+                }
+                for volume in result["volumes"]
+            ],
+            "chapters": [preview_chapter(chapter) for chapter in result["chapters"]],
+            "textHash": text_hash,
+        }
+        return preview
 
     @app.post("/import/manuscript", response_model=None, responses={200: {"model": TxtImportResponse}})
     def import_manuscript_route(body: ManuscriptImportBody, package: str | None = None) -> dict[str, Any]:

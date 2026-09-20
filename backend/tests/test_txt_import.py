@@ -322,6 +322,47 @@ def test_preview_full_text_and_hash_only_are_equivalent(tmp_path):
     assert hashed.json() == full.json()
 
 
+def test_preview_omits_text_from_flat_and_nested_chapters_but_keeps_metadata(tmp_path):
+    p = tmp_path / "preview-thin.navelstar"
+    empty_package(p)
+    text = "前置行\n第一卷 新卷\n第一章 新章\n正文甲\n第二章 旧章\n正文乙"
+    with TestClient(create_app(p)) as c:
+        response = c.post("/import/manuscript/preview", json={"text": text, "overrides": {}})
+    assert response.status_code == 200
+    payload = response.json()
+    assert all("text" not in chapter for chapter in payload["chapters"])
+    assert all(
+        "text" not in chapter
+        for volume in payload["volumes"]
+        for chapter in volume["chapters"]
+    )
+    assert [(chapter["wordCount"], chapter["firstLine"], chapter["title"], chapter["line"])
+            for chapter in payload["chapters"]] == [
+        (3, "正文甲", "新章", 3),
+        (3, "正文乙", "旧章", 5),
+    ]
+    assert payload["rejected"] == [{
+        "line": 1,
+        "raw": "前置行",
+        "text": "前置行",
+        "accepted": False,
+        "reason": "第一个标题之前的内容，默认不导入；认它做标题就会作为第一章带进来",
+    }]
+
+
+def test_import_writes_original_manuscript_body_without_preview_slimming(tmp_path):
+    p = tmp_path / "import-body.navelstar"
+    empty_package(p)
+    text = "第一章 新章\n正文甲\n含有 emoji 😀 和全角标点！\n第二章 旧章\n正文乙\n末行"
+    with TestClient(create_app(p)) as c:
+        response = c.post("/import/manuscript", json={"text": text, "overrides": {}})
+    assert response.status_code == 200
+    assert [chapter["text"] for chapter in load_work(p)["chapters"]] == [
+        "正文甲\n含有 emoji 😀 和全角标点！",
+        "正文乙\n末行",
+    ]
+
+
 def test_preview_never_creates_history_snapshot(tmp_path):
     p = tmp_path / "preview-no-history.navelstar"
     empty_package(p)
