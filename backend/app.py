@@ -179,7 +179,11 @@ from .timeline import (
     time_node_impact,
     update_time_node,
 )
-from .txt_import import import_manuscript, split_manuscript
+from .txt_import import (
+    ManuscriptPreviewCache,
+    PreviewTextMissingError,
+    import_manuscript,
+)
 from .writing_rules import create_writing_rule, delete_writing_rule, update_writing_rule
 
 
@@ -362,6 +366,20 @@ class CollaborationSettingsBody(StrictRequest):
 class ManuscriptImportBody(StrictRequest):
     text: str
     overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
+
+
+class ManuscriptPreviewBody(StrictRequest):
+    text: str | None = None
+    textHash: str | None = None
+    overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def require_text_or_hash(self) -> ManuscriptPreviewBody:
+        if self.text is None and self.textHash is None:
+            raise ValueError("text or textHash is required")
+        if self.text is not None and self.textHash is not None:
+            raise ValueError("text and textHash are mutually exclusive")
+        return self
 
 
 class WorkPatch(StrictRequest):
@@ -575,8 +593,8 @@ async def history_write_guard(request: Request) -> None:
     timezone and travel can produce surprising duplicate/missing local days.
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert")):
-        # These collaboration-only actions must not create work history.
+    if request.url.path.rstrip("/") == "/import/manuscript/preview" or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert")):
+        # Preview and collaboration-only actions must not create work history.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
         return
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
@@ -622,6 +640,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     )
     app.state.default_package = Path(default_package).expanduser() if default_package else None
     app.state.package_generation = 0
+    app.state.manuscript_preview_cache = ManuscriptPreviewCache()
 
     @app.middleware("http")
     async def add_package_generation_header(request: Request, call_next: Any) -> Response:
@@ -687,6 +706,16 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     async def constraint_handler(_: Any, exc: PackageError) -> JSONResponse:
         return JSONResponse(
             status_code=422, content={"error": "constraint_violated", "detail": str(exc)}
+        )
+
+    @app.exception_handler(PreviewTextMissingError)
+    async def preview_text_missing_handler(_: Any, __: PreviewTextMissingError) -> JSONResponse:
+        return JSONResponse(
+            status_code=404,
+            content={
+                "error": "preview_text_not_found",
+                "detail": "预览原文已不在服务进程中，请重新上传原文",
+            },
         )
 
     @app.exception_handler(ModelUnavailableError)
@@ -827,8 +856,13 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         return import_package(str(selected_package(package)), payload)
 
     @app.post("/import/manuscript/preview", response_model=None, responses={200: {"model": TxtPreviewResponse}})
-    def preview_manuscript(body: ManuscriptImportBody) -> dict[str, Any]:
-        return split_manuscript(body.text, body.overrides)
+    def preview_manuscript(body: ManuscriptPreviewBody) -> dict[str, Any]:
+        _text_hash, result = app.state.manuscript_preview_cache.preview(
+            text=body.text,
+            text_hash=body.textHash,
+            overrides=body.overrides,
+        )
+        return result
 
     @app.post("/import/manuscript", response_model=None, responses={200: {"model": TxtImportResponse}})
     def import_manuscript_route(body: ManuscriptImportBody, package: str | None = None) -> dict[str, Any]:

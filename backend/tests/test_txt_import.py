@@ -2,11 +2,18 @@ import json
 from pathlib import Path
 from typing import Any
 
+import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
 from backend.storage import create_package, load_work
-from backend.txt_import import _candidate, split_manuscript
+from backend.txt_import import (
+    ManuscriptPreviewCache,
+    PreviewTextMissingError,
+    _candidate,
+    split_manuscript,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 CASES = json.loads((ROOT / "contracts/txt-split-cases.json").read_text(encoding="utf-8"))["cases"]
@@ -298,6 +305,96 @@ def test_preview_word_count_uses_javascript_whitespace() -> None:
     result = split_manuscript("第一章\n\u3000\n\t\ufeff第二章\n正文")
     assert result["chapters"][0]["wordCount"] == 0
     assert result["chapters"][1]["wordCount"] == 2
+
+
+def test_preview_full_text_and_hash_only_are_equivalent(tmp_path):
+    p = tmp_path / "preview.navelstar"
+    empty_package(p)
+    text = "第一章 新章\n正文。\n第二章 旧章\n正文。"
+    with TestClient(create_app(p)) as c:
+        full = c.post("/import/manuscript/preview", json={"text": text, "overrides": {}})
+        hashed = c.post(
+            "/import/manuscript/preview",
+            json={"textHash": ManuscriptPreviewCache.text_hash(text), "overrides": {}},
+        )
+    assert full.status_code == hashed.status_code == 200
+    assert hashed.json() == full.json()
+
+
+def test_preview_never_creates_history_snapshot(tmp_path, monkeypatch):
+    p = tmp_path / "preview-no-history.navelstar"
+    empty_package(p)
+    calls = []
+    monkeypatch.setattr("backend.app.ensure_session_snapshot", lambda package: calls.append(package))
+    text = "第一章 新章\n正文。"
+    with TestClient(create_app(p)) as c:
+        full = c.post("/import/manuscript/preview", json={"text": text, "overrides": {}})
+        cached = c.post("/import/manuscript/preview", json={"textHash": ManuscriptPreviewCache.text_hash(text), "overrides": {}})
+        missing = c.post("/import/manuscript/preview", json={"textHash": "0" * 64, "overrides": {}})
+    assert full.status_code == cached.status_code == 200
+    assert missing.status_code == 404
+    assert calls == []
+
+
+def test_history_guard_skips_preview_with_trailing_slash(tmp_path, monkeypatch):
+    from backend.app import history_write_guard
+
+    p = tmp_path / "preview-trailing-slash.navelstar"
+    empty_package(p)
+    calls = []
+    monkeypatch.setattr("backend.app.ensure_session_snapshot", lambda package: calls.append(package))
+    app = create_app(p)
+    request = Request({"type": "http", "method": "POST", "path": "/import/manuscript/preview/", "query_string": b"", "headers": [], "scheme": "http", "server": ("test", 80), "client": ("test", 1), "app": app})
+    import asyncio
+    asyncio.run(history_write_guard(request))
+    assert calls == []
+
+
+def test_preview_hash_only_missing_text_is_explicit_client_error(tmp_path):
+    p = tmp_path / "preview-missing.navelstar"
+    empty_package(p)
+    with TestClient(create_app(p)) as c:
+        response = c.post("/import/manuscript/preview", json={"textHash": "0" * 64, "overrides": {}})
+    assert response.status_code == 404
+    assert response.json() == {
+        "error": "preview_text_not_found",
+        "detail": "预览原文已不在服务进程中，请重新上传原文",
+    }
+
+
+def test_preview_override_change_recomputes_from_cached_text(tmp_path):
+    p = tmp_path / "preview-overrides.navelstar"
+    empty_package(p)
+    text = "第一章入司\n正文。\n第二章点卯\n正文。"
+    with TestClient(create_app(p)) as c:
+        full = c.post("/import/manuscript/preview", json={"text": text, "overrides": {}})
+        changed = c.post(
+            "/import/manuscript/preview",
+            json={"textHash": ManuscriptPreviewCache.text_hash(text), "overrides": {1: "chapter", 3: "chapter"}},
+        )
+    assert changed.status_code == 200
+    assert [chapter["title"] for chapter in changed.json()["chapters"]] == ["第一章入司", "第二章点卯"]
+    assert changed.json() != full.json()
+
+
+def test_preview_cache_expires_entries_after_ttl():
+    now = [0.0]
+    cache = ManuscriptPreviewCache(capacity=2, ttl_seconds=10, clock=lambda: now[0])
+    text_hash, _ = cache.preview(text="第一章 入司\n正文", text_hash=None, overrides={})
+    now[0] = 9
+    assert cache.preview(text=None, text_hash=text_hash, overrides={})[0] == text_hash
+    now[0] = 20
+    with pytest.raises(PreviewTextMissingError):
+        cache.preview(text=None, text_hash=text_hash, overrides={})
+
+
+def test_preview_cache_evicts_least_recently_used_entry():
+    now = [0.0]
+    cache = ManuscriptPreviewCache(capacity=2, ttl_seconds=100, clock=lambda: now[0])
+    hashes = [cache.preview(text=f"第一章 {i}\n正文", text_hash=None, overrides={})[0] for i in range(3)]
+    with pytest.raises(PreviewTextMissingError):
+        cache.preview(text=None, text_hash=hashes[0], overrides={})
+    assert cache.preview(text=None, text_hash=hashes[1], overrides={})[0] == hashes[1]
 
 
 def test_preview_and_import_share_split_result_and_import_appends(tmp_path):

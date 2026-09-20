@@ -1,12 +1,16 @@
 """Pure TXT manuscript splitting shared by preview and import."""
 from __future__ import annotations
 
+import copy
+import hashlib
 import re
-from collections import Counter
-from collections.abc import Mapping
+from collections import Counter, OrderedDict
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 from secrets import token_bytes
-from time import time
+from threading import Lock
+from time import monotonic, time
 from typing import Any
 
 from .plan import _bump, _write_package
@@ -34,6 +38,98 @@ _UNITS_CHAPTER = "章回节话"
 _UNITS_VOLUME = "卷部集篇"
 _SPECIAL = "楔子|序章|序幕|引子|尾声|终章|后记|番外|外传|序言|前言|序"
 _NUM = r"[0-9０-９零〇一二两三四五六七八九十百千万]+"
+
+# A preview is short-lived editing state, not authoritative user data. Thirty-two
+# manuscripts covers several open import dialogs without letting abandoned uploads
+# retain memory indefinitely; a 15-minute sliding TTL covers normal override editing.
+PREVIEW_CACHE_CAPACITY = 32
+PREVIEW_CACHE_TTL_SECONDS = 15 * 60
+
+
+class PreviewTextMissingError(Exception):
+    """The client referred to preview text no longer present in this process."""
+
+
+@dataclass
+class _PreviewCacheEntry:
+    text: str
+    overrides: tuple[tuple[int, str], ...]
+    result: dict[str, Any]
+    expires_at: float
+
+
+class ManuscriptPreviewCache:
+    """Bounded, thread-safe process memory for TXT preview source and split results."""
+
+    def __init__(
+        self,
+        *,
+        capacity: int = PREVIEW_CACHE_CAPACITY,
+        ttl_seconds: float = PREVIEW_CACHE_TTL_SECONDS,
+        clock: Callable[[], float] = monotonic,
+    ) -> None:
+        if capacity < 1 or ttl_seconds <= 0:
+            raise ValueError("preview cache capacity and TTL must be positive")
+        self._capacity = capacity
+        self._ttl_seconds = ttl_seconds
+        self._clock = clock
+        self._entries: OrderedDict[str, _PreviewCacheEntry] = OrderedDict()
+        self._lock = Lock()
+
+    @staticmethod
+    def text_hash(text: str) -> str:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _override_key(overrides: Mapping[int, str] | None) -> tuple[tuple[int, str], ...]:
+        return tuple(sorted((int(line), kind) for line, kind in (overrides or {}).items()))
+
+    def _remove_expired(self, now: float) -> None:
+        expired = [key for key, entry in self._entries.items() if entry.expires_at <= now]
+        for key in expired:
+            del self._entries[key]
+
+    def preview(
+        self,
+        *,
+        text: str | None,
+        text_hash: str | None,
+        overrides: Mapping[int, str] | None,
+    ) -> tuple[str, dict[str, Any]]:
+        """Split uploaded text or retrieve it by hash, recomputing changed overrides."""
+        override_key = self._override_key(overrides)
+        with self._lock:
+            now = self._clock()
+            self._remove_expired(now)
+            if text is not None:
+                resolved_hash = self.text_hash(text)
+                existing = self._entries.get(resolved_hash)
+                if existing is not None and existing.overrides == override_key:
+                    result = existing.result
+                else:
+                    result = split_manuscript(text, overrides)
+                self._entries[resolved_hash] = _PreviewCacheEntry(
+                    text=text,
+                    overrides=override_key,
+                    result=result,
+                    expires_at=now + self._ttl_seconds,
+                )
+            else:
+                if text_hash is None or text_hash not in self._entries:
+                    raise PreviewTextMissingError
+                resolved_hash = text_hash
+                entry = self._entries[resolved_hash]
+                if entry.overrides != override_key:
+                    entry.result = split_manuscript(entry.text, overrides)
+                    entry.overrides = override_key
+                entry.expires_at = now + self._ttl_seconds
+                result = entry.result
+
+            self._entries.move_to_end(resolved_hash)
+            while len(self._entries) > self._capacity:
+                self._entries.popitem(last=False)
+            # Keep cached results private from callers that may decorate response data.
+            return resolved_hash, copy.deepcopy(result)
 
 
 def _number(value: str) -> int | None:
@@ -293,4 +389,9 @@ def import_manuscript(package: str | Path, text: str, overrides: Mapping[int, st
     return {"revision": revision, "volumes": len(tree["volumes"]), "chapters": len(tree["chapters"])}
 
 
-__all__ = ["import_manuscript", "split_manuscript"]
+__all__ = [
+    "ManuscriptPreviewCache",
+    "PreviewTextMissingError",
+    "import_manuscript",
+    "split_manuscript",
+]
