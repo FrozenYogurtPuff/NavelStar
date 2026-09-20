@@ -24,10 +24,11 @@ import {
  * **三页外面只挂一份**，在 `VariantA.tsx` 的 `Workbench` 里、`TopBar` 底下、各页自己
  * 那一屏上头（和底栏同一个道理，见 `CollabDock.tsx`）。
  *
- * 2026-09-18 之前它挂在创作页里（章抬头和正文之间）。29 类提议里有 **12 类**落在故事
- * 计划 / 世界观（计划节点四类、时刻四类、卡面两类、关系卡两类），跳过去之后屏幕上就
- * 没有「n/N」、点不到前进后退了——而 live mode 的全部意思就是跨页跳。真浏览器
- * 截图逐类看过，记在 `.trellis/tasks/09-14-live-mode/research/l11-acceptance.md`。
+ * 2026-09-18 之前它挂在创作页里（章抬头和正文之间）。~~29 类提议里有 **12 类**落在故事
+ * 计划 / 世界观（计划节点四类、时刻四类、卡面两类、关系卡两类）~~——这个数 2026-09-20 复现不出来（按 live 落点数到 15，按只算设定卡那一栏数到 13），先去掉；要用这个数的地方请当场数。
+ * 落在那两页的那些类跳过去之后，屏幕上就没有「n/N」、点不到前进后退了——而 live mode
+ * 的全部意思就是跨页跳。真浏览器截图逐类看过，记在
+ * `.trellis/tasks/09-14-live-mode/research/l11-acceptance.md`。
  *
  * 挂在这一层之后，「三页一致」是**结构上的**，不是三处各摆一枚再靠判据去比：只有一个
  * 挂点、一份 `session.liveNav`。要在某一页上单独改它的样子，就得先把它拆成三份——那件
@@ -69,7 +70,7 @@ import {
  *
  * 阈值怎么来的、量到什么，见下面 `FLOAT_MIN_WIDTH`。**「浮低一点、躲进抬头下面那条空带」
  * 这条路先被排除了**：空带只有创作 12px / 故事计划 1px / 世界观 2px（2026-09-20 量的），
- * 而胶囊高 34px，三页都塞不下。
+ * 而胶囊高 34px（2026-09-20 抬到 40px 之后更塞不下），三页都塞不下。
  *
  * ## 退出是两件不同的事
  *
@@ -188,7 +189,19 @@ export function LiveCapsule() {
         <button
           type="button"
           onClick={session.liveExit}
-          className="ml-1 shrink-0 rounded-full bg-[#f2eee8] px-3 py-1 text-[12px] text-[#5a5149] transition-colors hover:bg-[#e8e1d9]"
+          /*
+            **它是一个动作，要看得出能点**（作者 2026-09-20：「样子没撑起来」，那一枚上
+            他点名的就是这一颗——原来是 12px 字 + 一层浅底，读起来像一段说明文字）。
+
+            给的是一颗真按钮该有的三样：描边（和底色分开，浅底自己撑不出边界）、
+            比周围重一档的底色、以及 `font-medium`。字号从 12 抬到 13——**比胶囊本体的
+            14 小一档是故意的**：这一颗是次级动作，抢在位置那一格前面就反客为主了。
+
+            **高度是有天花板的**：胶囊整枚在 1280 档最高只能到 41px（世界观页「回到此刻」
+            挡着，`live-capsule-float.spec.ts` 量的那张表），而这一颗是胶囊里最高的那一格
+            ——它长高多少，整枚就长高多少。所以这里不给 `py-1.5`。
+          */
+          className="ml-1 shrink-0 rounded-full border border-[#d6cbbc] bg-[#efe8de] px-3 py-1 text-[13px] font-medium text-[#4f463d] transition-colors hover:border-[#c8bba8] hover:bg-[#e5dccf]"
         >
           退出 live mode
         </button>
