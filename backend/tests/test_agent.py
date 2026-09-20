@@ -1853,6 +1853,50 @@ def test_t7_card_add_proposal_keeps_free_type_and_initial_fields(seeded: Path) -
     assert merged["concepts"][-1]["existsUntil"] == "t4"
 
 
+@pytest.mark.parametrize(
+    ("exists_from", "exists_until", "expected_from", "expected_until"),
+    [
+        ("origin", "t4", None, "t4"),
+        ("t1", "forever", "t1", None),
+    ],
+    ids=["origin-is-none", "forever-is-none"],
+)
+def test_t7_card_add_normalizes_open_existence_bounds(
+    seeded: Path,
+    exists_from: str,
+    exists_until: str,
+    expected_from: str | None,
+    expected_until: str | None,
+) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-add-existence", round_id="t7-card-add-existence")
+    result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), exists_from=exists_from, exists_until=exists_until)
+    payload = result["item"]["payload"]
+    assert payload["exists_from"] == expected_from
+    assert payload["exists_until"] == expected_until
+
+
+@pytest.mark.parametrize(
+    ("exists_from", "exists_until", "expected"),
+    [
+        (None, "unchanged", "新建设定卡没有旧值"),
+        ("forever", None, '起点要清掉请写 "origin"'),
+        (None, "origin", '终点要清掉请写 "forever"'),
+    ],
+    ids=["unchanged", "forever-at-start", "origin-at-end"],
+)
+def test_t7_card_add_rejects_invalid_existence_aliases(
+    seeded: Path,
+    exists_from: str | None,
+    exists_until: str | None,
+    expected: str,
+) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-add-existence", round_id="t7-card-add-existence")
+    result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), exists_from=exists_from, exists_until=exists_until)
+    assert result["error"] == "invalid_target"
+    assert expected in result["message"]
+    assert not list_items(seeded)
+
+
 def test_t7_card_add_retraction_does_not_remove_other_cards(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="card-retract", round_id="card-retract")
     result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), title="待撤回人物", card_type="人物")

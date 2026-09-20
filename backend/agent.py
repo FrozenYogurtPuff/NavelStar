@@ -49,6 +49,7 @@ from .agent_tools import (
     read_timeline,
     read_writing_rules,
     resolve_at_alias,
+    resolve_card_existence_payload,
     search_text,
 )
 from .change_set import (
@@ -668,7 +669,11 @@ def propose_card_tool(
             if not card_type:
                 raise InvalidTarget("新建设定卡必须提供 card_type")
             card_id = _new_ulid()
-            payload = {"id": card_id, "title": title, "type": card_type, "description": description or "", "exists_from": resolved_from, "exists_until": resolved_until}
+            existence = resolve_card_existence_payload(
+                ctx.deps.package, exists_from, exists_until, ctx.deps.now_time_id,
+                reject_unchanged=True,
+            )
+            payload = {"id": card_id, "title": title, "type": card_type, "description": description or "", **existence}
             result = {"message": "已记入清单", "item": append_item(ctx.deps.package, thread_id=ctx.deps.thread_id, round_id=ctx.deps.round_id, kind="card.add", target={"kind": "concept", "id": card_id}, payload=payload, rationale=rationale, base={})}
         elif not id:
             raise InvalidTarget("卡片操作必须提供 id")

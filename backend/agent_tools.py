@@ -1483,6 +1483,44 @@ def propose_time_point_remove(package: str, thread_id: str, round_id: str, id: s
     return _append_structural(package, thread_id, round_id, "time.point.remove", {"id": id}, {}, rationale)
 
 
+def resolve_card_existence_payload(
+    package: str,
+    exists_from: str | None,
+    exists_until: str | None,
+    now_time_id: str | None = None,
+    *,
+    reject_unchanged: bool = False,
+) -> dict[str, Any]:
+    """Normalize and validate the two existence bounds for card proposals.
+
+    ``unchanged`` is meaningful only when editing an existing card.  New cards
+    have no old value to retain, so callers can opt into rejecting it.
+    """
+    if reject_unchanged and (exists_from == "unchanged" or exists_until == "unchanged"):
+        raise InvalidTarget(
+            "新建设定卡没有旧值；exists_from/exists_until 不能写 unchanged，"
+            "要么给真实时间点 id，要么不填"
+        )
+    resolved_from = resolve_at_alias(exists_from, now_time_id)
+    resolved_until = resolve_at_alias(exists_until, now_time_id)
+    if resolved_from == "forever":
+        raise InvalidTarget('在场区间起点要清掉请写 "origin"；"forever" 只用于终点')
+    if resolved_until == "origin":
+        raise InvalidTarget('在场区间终点要清掉请写 "forever"；"origin" 只用于起点')
+    nodes = {node.get("id") for node in _time_nodes(load_work(package)) if node.get("kind") == "point"}
+    for name, value in (("exists_from", resolved_from), ("exists_until", resolved_until)):
+        if value is None or value == "unchanged" or (name == "exists_from" and value == "origin") or (name == "exists_until" and value == "forever"):
+            continue
+        if value not in nodes:
+            raise InvalidTarget(f"查不到在场区间的时间点 {value}：{name} 必须是真实时间点 id")
+    payload: dict[str, Any] = {}
+    if exists_from is not None and exists_from != "unchanged":
+        payload["exists_from"] = None if resolved_from == "origin" else resolved_from
+    if exists_until is not None and exists_until != "unchanged":
+        payload["exists_until"] = None if resolved_until == "forever" else resolved_until
+    return payload
+
+
 def propose_card_existence(
     package: str, thread_id: str, round_id: str, id: str,
     exists_from: str | None, exists_until: str | None, rationale: str,
@@ -1490,23 +1528,7 @@ def propose_card_existence(
 ) -> dict[str, Any]:
     if exists_from is None and exists_until is None:
         raise InvalidTarget("这一次调用什么都没改，是不是漏填了")
-    resolved_from = resolve_at_alias(exists_from, now_time_id)
-    resolved_until = resolve_at_alias(exists_until, now_time_id)
-    if exists_from == "forever":
-        raise InvalidTarget('在场区间起点要清掉请写 "origin"；"forever" 只用于终点')
-    if resolved_until == "origin":
-        raise InvalidTarget('在场区间终点要清掉请写 "forever"；"origin" 只用于起点')
-    nodes = {node.get("id") for node in _time_nodes(load_work(package)) if node.get("kind") == "point"}
-    for name, value in (("exists_from", resolved_from), ("exists_until", resolved_until)):
-        if value is None or (name == "exists_from" and value == "origin") or (name == "exists_until" and value == "forever"):
-            continue
-        if value not in nodes:
-            raise InvalidTarget(f"查不到在场区间的时间点 {value}：{name} 必须是真实时间点 id")
-    payload = {}
-    if exists_from is not None:
-        payload["exists_from"] = None if resolved_from == "origin" else resolved_from
-    if exists_until is not None:
-        payload["exists_until"] = None if resolved_until == "forever" else resolved_until
+    payload = resolve_card_existence_payload(package, exists_from, exists_until, now_time_id)
     return _append_structural(
         package, thread_id, round_id, "card.existence", {"id": id}, payload, rationale,
     )
