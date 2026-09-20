@@ -2261,6 +2261,17 @@ export interface components {
                 [key: string]: "volume" | "chapter" | "prose";
             };
         };
+        /** ManuscriptPreviewBody */
+        ManuscriptPreviewBody: {
+            /** Text */
+            text?: string | null;
+            /** Texthash */
+            textHash?: string | null;
+            /** Overrides */
+            overrides?: {
+                [key: string]: "volume" | "chapter" | "prose";
+            };
+        };
         /** MaskedApiKey */
         MaskedApiKey: {
             /** Configured */
@@ -3403,7 +3414,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["ManuscriptImportBody"];
+                "application/json": components["schemas"]["ManuscriptPreviewBody"];
             };
         };
         responses: {
