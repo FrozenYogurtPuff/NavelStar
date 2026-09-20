@@ -1,0 +1,123 @@
+import { markClass } from "../diff";
+import type { Fields } from "../changeList";
+import { ConceptCardLayout, MaterialCardLayout } from "./CardLayout";
+import { LiveCharDiff } from "./liveShadowUi";
+
+/**
+ * 中间那一栏画**还没落库**的那张卡——用真卡片那套版式，在它之上标 diff。
+ *
+ * 作者 2026-09-20 两次：先是「卡片的新增是有左侧是有显示新增了条目，但是点击条目后中间
+ * 不显示新增出的卡片」（`87b3e7e` 补上了这条路），再是「应该界面和正常新增界面一样，
+ * 在这个基础上显示 diff，将字段插入到正确的位置」——这一份就是后者。
+ *
+ * ## 这一块里没有任何能写到库里的路径
+ *
+ * CONTROL 2026-09-20 要的是「在结构上就写不出去，不是再加一道锁」。三件事一起保证，
+ * 判据也是三条（`proposed-card.test.tsx`），缺一条就漏：
+ *
+ * 1. **这个模块不 import `session` / `api/writes`**——拿不到笔。往下看：这里只有
+ *    `markClass`、`Fields` 类型、版式件和 `LiveCharDiff`，一条通向写入链的路都没有。
+ * 2. **渲染出来的那一块里一个 `input` / `textarea` / `[contenteditable]` 都没有**
+ *    ——断的是「没有」，不是「有但 `disabled`」。这两件事作者看得出差别，判据也该看得出。
+ * 3. 版式件（`CardLayout.tsx`）**收不到回调**，所以它自己也变不出一支笔。
+ *
+ * ## 取值按**字段名**，不是按标签
+ *
+ * `paint.after` 的类型是 `Fields = Record<string, FieldView>`，**键就是 §7.1 那张表里的
+ * 字段名**（`changeList.ts:552`）。~~`87b3e7e` 里写过「反推回 `Material` 那几个字段要再
+ * 写一份『标签 → 字段』对照表，那是第二份说法」~~——**那半句是错的**，当时那一版用
+ * `Object.values(after)` 把键扔了才显得只剩标签。按键取就行，没有第二份表。
+ *
+ * ## diff 用的是同一套说法
+ *
+ * `before` 那一侧为空 = 整条是新建的，**只摆新值、不摆「（无）→」**——`bc3e270` 定的
+ * 规矩，`415f2f3` 推广到稿子那一族（新添一章 / 新资料卡 / 新添节拍 / 加进写作守则）。
+ * 这里是第六、七类，用同一套，不另起第三种长相。
+ */
+export function ProposedCard({
+  family,
+  before,
+  after,
+}: {
+  family: "material" | "concept";
+  /** 整条新建时是空的（`{}`）——那一侧一行都不摆，见抬头。 */
+  before: Fields;
+  after: Fields;
+}) {
+  const cell = (key: string) => (
+    <ProposedCell before={before[key]?.value ?? null} after={after[key]?.value ?? null} />
+  );
+  return (
+    <div
+      data-proposed-card=""
+      data-proposed-family={family}
+      className="rounded-xl border border-dashed border-[#a8cdb4] bg-[#f2faf4] px-8 py-7"
+    >
+      <div className="mb-5 flex items-center gap-2">
+        <span className="rounded bg-[#dff0e2] px-1.5 py-0.5 text-[11px] text-[#2f6b41]">
+          提议新增
+        </span>
+        <span className="text-[12px] text-[#6d8a77]">
+          还没采纳——这一份来自 AI 的提议，不在书里
+        </span>
+      </div>
+      {family === "material" ? (
+        <MaterialCardLayout
+          title={<ProposedTitle>{cell("title")}</ProposedTitle>}
+          useWhen={<div className="text-[14px] text-[#675b50]">{cell("useWhen")}</div>}
+          body={
+            <div className="min-h-[8rem] rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]">
+              {cell("body")}
+            </div>
+          }
+          footnote="资料参与检索与阅读，不会自动变成设定或故事事实。"
+        />
+      ) : (
+        <ConceptCardLayout
+          cardType={
+            <span className="inline-block w-28 rounded-full bg-emerald-700/10 px-3 py-1 text-center text-[12px] font-medium text-emerald-800">
+              {cell("cardType")}
+            </span>
+          }
+          title={<ProposedTitle>{cell("title")}</ProposedTitle>}
+          existsFrom={<span className="text-[13px] text-[#675b50]">{cell("existsFrom")}</span>}
+          existsUntil={<span className="text-[13px] text-[#675b50]">{cell("existsUntil")}</span>}
+          description={
+            <div className="min-h-[8rem] rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]">
+              {cell("description")}
+            </div>
+          }
+        />
+      )}
+    </div>
+  );
+}
+
+/** 标题那一格的字号，照真卡片那两处（`MaterialCard` / `ConceptCard` 都是 38px 衬线）。 */
+function ProposedTitle({ children }: { children: React.ReactNode }) {
+  return (
+    <div className="font-serif text-[38px] font-semibold leading-tight text-[#2d3733]">
+      {children}
+    </div>
+  );
+}
+
+/**
+ * 一格的前后。
+ *
+ * - `before` 为 `null`（整条新建，或者这一格本来就没有）：**只摆新值**，按 diff 里
+ *   「加进来的那一侧」上绿底。摆一个划着删除线的「（无）」是在说「原来有个叫（无）的值，
+ *   被改掉了」——那不是发生过的事（`bc3e270` 作者原话：「新增的内容不需要~(无)~，看着
+ *   很丑」）。
+ * - 两头都有：逐字对照，和行上那一套同一个 `LiveCharDiff`。
+ *
+ * `after` 为 `null` 是「这一格这一条没提」——整格不画，不写「（无）」：提议里没说的事，
+ * 屏幕上不该替它说。
+ */
+function ProposedCell({ before, after }: { before: string | null; after: string | null }) {
+  if (after === null) return null;
+  if (before === null) {
+    return <span className={`rounded px-1 ${markClass("added")}`}>{after}</span>;
+  }
+  return <LiveCharDiff before={before} after={after} />;
+}

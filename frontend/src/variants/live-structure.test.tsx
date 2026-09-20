@@ -2438,3 +2438,158 @@ describe("点主界面那一处 diff，回侧栏看那张卡", () => {
     expect(flash.count).toBeGreaterThan(0);
   });
 });
+
+/* ==========================================================================
+ * 设定卡那一族：绿影跟着当前那一档排序走
+ * ========================================================================== */
+
+/**
+ * 作者 2026-09-20 要的是「界面和正常新增界面一样」；CONTROL 同日给的落点口径是
+ * **「绿影摆在『这张卡采纳之后会出现的那个位置』——跟着当前那一档排序走」**。
+ *
+ * ~~摆在它那一分类那一组的末尾~~ 那一版的前提是错的：设定页有**三档排序**
+ * （按标题 / 按分类 / 按登场时间，`SettingList` 的 `sortBy`），「那一分类那一组」只在
+ * `type` 那一档存在，而作者缺省看到的是按标题排的一列。
+ *
+ * **做法是「和真实那一列跑同一个比较器」**，不是照排序再写一份摆放规则——两份规则迟早
+ * 分岔，而分岔的样子正是作者采纳完发现卡跳到了别处。
+ */
+describe("设定卡的绿影 · 跟着当前那一档排序走", () => {
+  /** 新建一张「令史」，分类「人物」，登场时间跟 `k5` 同一刻（`t3`）。 */
+  const addConcept = (title: string, cardType = "人物", existsFrom: string | null = "t3") =>
+    item({
+      id: "kc1",
+      kind: "card.add",
+      target: { kind: "concept", id: "k9" },
+      // **snake_case**，照后端 `propose_card` 的 `add` 那一支原样摆。
+      payload: {
+        id: "k9",
+        title,
+        type: cardType,
+        description: "刚立起来的一张卡。",
+        exists_from: existsFrom,
+        exists_until: null,
+      },
+      base: {},
+    });
+
+  /** 左边那一列从上往下读到的名字：真卡片按行、绿影按它那一行。 */
+  function listed(): string[] {
+    const list = document.querySelector('[data-world-list=""]');
+    if (list === null) throw new Error("左边那一列没画出来");
+    return [...list.querySelectorAll("button, [data-live-ghost]")]
+      .map((one) =>
+        one.getAttribute("data-live-ghost") ??
+        (one.querySelector("span span")?.textContent ?? "").trim(),
+      )
+      .filter((text) => text.length > 0);
+  }
+
+  const sortTo = (label: string) =>
+    fireEvent.click(screen.getByRole("button", { name: label }));
+
+  it("按标题（缺省那一档）：绿影排在标题该排的位置上", () => {
+    open("world");
+    pick(addConcept("令史"));
+    /*
+      夹具那五张按 `zh`（**拼音**）排出来是：北衙 / 程录事 / 青绫纸 / 沈砚 / 巡夜司。
+      「令史」（ling）落在「程录事」（cheng）和「青绫纸」（qing）之间——**断的是它落在
+      哪两张之间，不是「它在列里」**：只问在不在的话，摆在固定位置那一版照样绿。
+
+      名字是挑过的：头一版用「言官」（yan），它按拼音本来就排最后，和「摆在末尾」那一版
+      分不开——那样这一条就是空转。
+    */
+    const rows = listed();
+    expect(rows).toContain("令史");
+    expect(rows.indexOf("令史")).toBeGreaterThan(rows.indexOf("程录事"));
+    expect(rows.indexOf("令史")).toBeLessThan(rows.indexOf("青绫纸"));
+  });
+
+  it("换一档排序，绿影跟着换位置", () => {
+    /*
+      **这一条是这一组的命门**：同一条提议、同一份数据，只换了作者点的那一档，绿影的
+      邻居就得变。摆在固定位置的那一版在这里当场红。
+    */
+    open("world");
+    pick(addConcept("令史"));
+    const byTitle = listed();
+
+    sortTo("按登场时间");
+    const byEntrance = listed();
+    /*
+      按登场时间：「令史」的 `existsFrom` 是 `t3`，和「程录事」同一刻；其余四张都是
+      初始（`existsFrom` 为 `null`），排在前面。所以它落到**最后**，而按标题时它夹在
+      「程录事」和「青绫纸」中间——两档的邻居不一样。
+    */
+    expect(byEntrance).not.toEqual(byTitle);
+    expect(byEntrance[byEntrance.length - 1]).toBe("令史");
+    expect(byEntrance.indexOf("令史")).toBeGreaterThan(byEntrance.indexOf("程录事"));
+  });
+
+  it("按登场时间：两头都不设限的新卡，排在初始那一档的末尾", () => {
+    /*
+      **这条边角不是我挑的偏好，是采纳之后真会发生的事**：新卡是 `push` 进 `concepts`
+      的，而这一档用的 `Array.prototype.sort` 是稳定排序——同键时后进来的排在后面。
+      `pointRank(work, null)` 把「不设限」算成比任何一刻都早，所以它和其余四张同一档。
+    */
+    open("world");
+    pick(addConcept("令史", "人物", null));
+    sortTo("按登场时间");
+    const rows = listed();
+    // 初始那一档是前四张（沈砚 / 巡夜司 / 青绫纸 / 北衙），「令史」排在它们后面、
+    // 而且在 `t3` 那一刻的「程录事」前面。
+    expect(rows.indexOf("令史")).toBeGreaterThan(rows.indexOf("北衙"));
+    expect(rows.indexOf("令史")).toBeLessThan(rows.indexOf("程录事"));
+  });
+
+  it("按标题：标题和某张已有的卡一样，排在它后面", () => {
+    // 同上一条的理由：稳定排序里后进来的排在后面，采纳之后也是这个位置。
+    open("world");
+    pick(addConcept("沈砚"));
+    const rows = listed();
+    const both = rows.filter((one) => one === "沈砚");
+    expect(both).toHaveLength(2);
+    /*
+      两张都叫「沈砚」，光看名字分不出谁是谁——所以断的是**绿影那一行**排在真卡片那一行
+      后面：绿影有 `data-live-ghost`，真卡片没有。
+    */
+    const list = document.querySelector('[data-world-list=""]');
+    const nodes = [...(list?.querySelectorAll("button, [data-live-ghost]") ?? [])];
+    const ghostAt = nodes.findIndex((one) => one.getAttribute("data-live-ghost") === "沈砚");
+    const realAt = nodes.findIndex(
+      (one) =>
+        one.getAttribute("data-live-ghost") === null &&
+        (one.textContent ?? "").includes("沈砚"),
+    );
+    expect(ghostAt).toBeGreaterThan(realAt);
+  });
+
+  it("按分类：落进它自己那一分类那一组", () => {
+    open("world");
+    pick(addConcept("令史", "势力"));
+    sortTo("按分类");
+    const group = screen.getByRole("group", { name: "势力 条目" });
+    expect(within(group).getByText("令史")).toBeInTheDocument();
+    // 不该跑到别的组里去。
+    expect(
+      within(screen.getByRole("group", { name: "人物 条目" })).queryByText("令史"),
+    ).toBeNull();
+  });
+
+  it("点那条绿影：中间按**设定卡**那套版式画这张还没落库的卡", () => {
+    open("world");
+    pick(addConcept("令史"));
+    const ghost = document.querySelector<HTMLElement>('[data-live-ghost="令史"]');
+    expect(ghost, "左边那条绿影都不在，这一条问的不是那件事").not.toBeNull();
+
+    const middle = document.querySelector<HTMLElement>("[data-proposed-card]");
+    expect(middle, "中间那一栏没有画出提议中的那张卡").not.toBeNull();
+    // **两族分得开**：这一张走的是设定卡那一族的版式。
+    expect(middle?.getAttribute("data-proposed-family")).toBe("concept");
+    expect(within(middle as HTMLElement).getByText("令史")).toBeInTheDocument();
+    // 只读：一个可写的口子都没有（它还没进书里，写出去无处可落）。
+    expect((middle as HTMLElement).querySelectorAll("input, textarea")).toHaveLength(0);
+    // 真实那几张设定卡一张没多——画出来不等于落库。
+    expect(session().planWork.concepts.some((one) => one.id === "k9")).toBe(false);
+  });
+});

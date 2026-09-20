@@ -147,10 +147,20 @@ export type LiveSlot =
    * `null` 的 `afterId`，下游会以为「排在这一组的最前」是一个位置，而它其实是「这一族
    * 没有位置这回事」。
    *
-   * 卡在设定卡那一栏里按**分类**分组（`VariantA.tsx` 的「按分类」），所以带上
-   * `cardType`：下游要画的那条浅影落在它那一组的末尾。
+   * **带的是这张卡自己那几格排序键，不是一个位置**（2026-09-20 改）。~~带 `cardType`，
+   * 下游把浅影摆在它那一分类那一组的末尾。~~ 那一版的前提是错的：设定页有**三档排序**
+   * （`title` 缺省 / `type` / `entrance`，`VariantA.tsx` 的 `SettingList`），「那一分类
+   * 那一组」只在选了 `type` 那一档才存在，而作者缺省看到的是按标题排的一列。
+   *
+   * 口径由 CONTROL 2026-09-20 定：**绿影摆在「这张卡采纳之后会出现的那个位置」，跟着
+   * 当前那一档排序走**——这一块的本分是让作者先看见它会落在哪儿；摆在一个跟排序无关的
+   * 固定位置，等他采纳完发现卡跳到别处，这条绿影就白给了。
+   *
+   * 所以这里给的是那三档各自要的键：`title`（按标题）、`cardType`（按分类）、
+   * `existsFrom`（按登场时间，**是时刻 id，不是翻好的标题**——排序要拿它去
+   * `pointRank`）。位置由渲染那一头拿它和真实那一列**跑同一个比较器**现算。
    */
-  | { in: "concepts"; cardType: string }
+  | { in: "concepts"; cardType: string; title: string; existsFrom: string | null }
   /** 关系不排序，它的「位置」就是两端是谁。 */
   | { in: "relations"; aId: string; bId: string }
   /** 守则只追加，没有落点（`assessWritingRuleAdd`：这一类连「找不到」都判不出来）。 */
@@ -570,9 +580,23 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
 
     /* ---- 设定卡 ---- */
     case "cardAdd":
-      // 新建只有 `to`，同上面几条「新添」。落点是**它那一分类那一组**，不是一个槽号
-      // ——这一族没有顺序，理由写在 `LiveSlot` 的 `concepts` 那一支抬头。
-      return { from: null, to: { in: "concepts", cardType: apply.cardType } };
+      /*
+        新建只有 `to`，同上面几条「新添」。给的是**这张卡自己那几格排序键**，不是一个
+        槽号——这一族没有存下来的顺序，它排在哪儿由作者当下选的那一档排序说了算，理由
+        写在 `LiveSlot` 的 `concepts` 那一支抬头。
+
+        `existsFrom` 取的是 `apply` 上那一格（**时刻 id**），不是判定层翻好的标题：
+        按登场时间排要拿它去 `pointRank`，翻成标题就排不动了。
+      */
+      return {
+        from: null,
+        to: {
+          in: "concepts",
+          cardType: apply.cardType,
+          title: apply.title,
+          existsFrom: apply.existsFrom,
+        },
+      };
 
     /* ---- 关系 ---- */
     case "relationAdd":

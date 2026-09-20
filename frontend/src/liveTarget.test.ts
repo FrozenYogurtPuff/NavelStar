@@ -728,11 +728,16 @@ const CASES: Record<string, Case> = {
       subject: "k9",
       from: null,
       /*
-        浅影落在**它那一分类那一组**，不是某个槽号：设定卡没有顺序这一维（`Concept` 上
-        没有 `position`），所以 `LiveSlot` 的这一支没有 `afterId`。拿掉这一维，这一类在
-        主界面上就是「AI 提了、屏幕没反应」。
+        给的是**这张卡自己那几格排序键**，不是某个槽号：设定卡没有存下来的顺序
+        （`Concept` 上没有 `position`），它排在哪儿由作者当下选的那一档排序说了算，
+        所以 `LiveSlot` 的这一支没有 `afterId`、带的是那三档各要的键。
+
+        `existsFrom` 是**时刻 id**，不是判定层翻好的标题——按登场时间排要拿它去
+        `pointRank`。这一条夹具里两头都不设限，所以是 `null`。
+
+        拿掉这一维，这一类在主界面上就是「AI 提了、屏幕没反应」。
       */
-      to: { in: "concepts", cardType: "人物" },
+      to: { in: "concepts", cardType: "人物", title: "程录事", existsFrom: null },
     },
   },
 

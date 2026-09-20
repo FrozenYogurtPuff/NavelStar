@@ -127,6 +127,14 @@ export type LiveGroup =
   /** 参考资料全书一列，没有分组这一维。 */
   | { in: "materials" }
   /**
+   * 设定卡那一列。**没有分组这一维，也没有「排在谁后面」**：这一族没有存下来的顺序，
+   * 它排在哪儿由作者当下选的那一档排序说了算（设定页三档：按标题 / 按分类 / 按登场时间）。
+   *
+   * 所以这一族的绿影**不走 `ghostsAfter`**，走 `conceptGhostsOf`——那一个给的是排序键，
+   * 由渲染那一头拿它和真实那一列跑同一个比较器现算位置。理由写在 `conceptGhostsOf` 上。
+   */
+  | { in: "concepts" }
+  /**
    * 某一张概念卡上的关系那一段。
    *
    * **一条关系在两端的卡上都画**（作者要在哪一端看都看得见），所以这一组问的是「这张
@@ -379,12 +387,51 @@ function pickLayer(
 }
 
 /**
+ * 设定卡那一族的绿影：**只给排序键，不给位置**。
+ *
+ * 位置由渲染那一头现算——把这一条和真实那一列摆在一起、跑**同一个比较器**，它落在哪儿
+ * 就画在哪儿。口径由 CONTROL 2026-09-20 定：「绿影摆在『这张卡采纳之后会出现的那个
+ * 位置』——跟着当前那一档排序走」。
+ *
+ * **为什么不像别的族那样给 `afterId`**：别的族的顺序存在库里（`position`），一个 id 就
+ * 说清了位置；设定卡没有那一格，它排第几取决于作者当下点的是「按标题」「按分类」还是
+ * 「按登场时间」——那是界面状态，这一层看不见，也不该看见。
+ *
+ * **跑同一个比较器，不是在这里再排一次**：排两次就是两份说法，作者采纳完会发现卡跳到
+ * 了别处，而两边都不报错。
+ */
+export type LiveConceptGhost = LiveFaint & {
+  title: string;
+  cardType: string;
+  /** **时刻 id**，不是翻好的标题——按登场时间排要拿它去 `pointRank`。 */
+  existsFrom: string | null;
+};
+
+export function conceptGhostsOf(layers: readonly LiveLayer[]): readonly LiveConceptGhost[] {
+  const ghosts: LiveConceptGhost[] = [];
+  for (const layer of layers) {
+    const paint = layer.target.paint;
+    if (paint.of !== "fields" || paint.to === null || paint.to.in !== "concepts") continue;
+    ghosts.push({
+      title: paint.to.title,
+      cardType: paint.to.cardType,
+      existsFrom: paint.to.existsFrom,
+      faint: layer.faint,
+    });
+  }
+  return ghosts;
+}
+
+/**
  * 排在这一行后面的绿影；`rowId` 为 `null` 问的是这一组最前面那几行。
  *
  * **摆的规矩只有这一条**：两处渲染各写一遍的话，同一条提议在章树上插在第三章后面、
  * 在大纲页上插在第二章后面，而两边都画得出来。
  */
-export function ghostsAfter(shadow: LiveShadow, rowId: string | null): readonly LiveGhost[] {
+export function ghostsAfter(
+  shadow: LiveShadow,
+  rowId: string | null,
+): readonly (LiveGhost & LiveFaint)[] {
   return shadow.ghosts.filter((one) => one.afterId === rowId);
 }
 
@@ -493,6 +540,7 @@ const NAME_FIELD: Record<string, string> = {
   planNodes: "title",
   timePoints: "title",
   materials: "title",
+  concepts: "title",
   writingRules: "text",
 };
 
@@ -505,6 +553,7 @@ function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
   }
   if (slot.in === "timePoints" && group.in === "timePoints") return slot.parentId === group.parentId;
   if (slot.in === "materials" && group.in === "materials") return true;
+  if (slot.in === "concepts" && group.in === "concepts") return true;
   if (slot.in === "writingRules" && group.in === "writingRules") return true;
   // 两端都算：同一条关系在「沈砚」那张卡和「巡夜司」那张卡上各画一次。
   if (slot.in === "relations" && group.in === "relations") {

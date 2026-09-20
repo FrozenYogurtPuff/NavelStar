@@ -248,11 +248,24 @@ export function LiveFields({ mark }: { mark: (LiveRowMark & LiveFaint) | undefin
  * **它不是一行真的记录**：不可点、不进 tab 顺序、没有任何写入口。作者要改它得先采纳
  * 那一条提议（prd：应用之后才算数）。`indent` 让章行和节拍行各自对齐自己那一栏。
  */
-export function LiveGhostRow({ ghost, indent }: { ghost: LiveGhost; indent: string }) {
+export function LiveGhostRow({
+  ghost,
+  indent,
+}: {
+  ghost: LiveGhost & LiveFaint;
+  indent: string;
+}) {
+  /*
+    浅的那几层跟着浅，口径与 `liveMarkClass` 一字不差：**只动底色和描边，不动字**。
+    叠到十几层时整页都是浅底，字要是也跟着淡，作者就读不了稿子了。
+  */
+  const tone = ghost.faint
+    ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35"
+    : "border-[#a8cdb4] bg-[#dff0e2]";
   return (
     <LiveHit
       ghost={ghost.title}
-      className={`mb-1 block w-full rounded-lg border border-dashed border-[#a8cdb4] bg-[#dff0e2] py-1 text-[13px] text-[#2f6b41] ${indent}`}
+      className={`mb-1 block w-full rounded-lg border border-dashed ${tone} py-1 text-[13px] text-[#2f6b41] ${indent}`}
     >
       <div>
       {/*
