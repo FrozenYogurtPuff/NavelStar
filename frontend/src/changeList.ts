@@ -1416,11 +1416,39 @@ function facesOf(
   }
   const before: Fields = {};
   const after: Fields = {};
+  /*
+    **整条记录是新建的时候，「前」那一侧一行都不摆。**
+
+    作者 2026-09-20：「新增的内容不需要~(无)~，看着很丑。所有修改应该都可以写成 diff
+    形式。」摆一排划着删除线的「（无）」，是在说「原来有个叫（无）的值，被改掉了」
+    ——那不是发生过的事。
+
+    **和「这一个字段原来是空的」分得开，这一点要紧**：一次**移动**里 `after_id` 从
+    `null`（排在最前）变成某一条，那是真的改动，「（无）→ 名册被点」这句话是对的、
+    必须留着。所以判据在这里、在「有没有 base」这一层，不在渲染那一层按值是不是
+    `null` 猜——那样两件事就混成一件了。
+  */
+  const isNewRecord = Object.keys(base).length === 0;
   for (const [key, value] of Object.entries(overlay)) {
+    /*
+      **这条记录自己的 id 不摆在屏幕上**（作者 2026-09-20：「id 和所属脉络都是乱码，
+      可能是章的 id，但是给我的信息为0，我希望显示的是原本的章信息。id部分不重要，
+      可以删去不显示。」）。
+
+      它对作者的信息量是零：新建一条记录时那一行永远是「（无）→ 一串刚生出来的 ULID」，
+      而那串 id 是程序自己发的，作者既没法认也没法改。别的 id 字段（上级、排在谁后面）
+      指的是**别的东西**，那几个该翻成名字、不该删——这里删掉的只有「它自己是谁」。
+
+      **送给 AI 的那一份不受影响**：这个函数造的是给人看的那几行（`ChangeDetail`），
+      提议的载荷走的是另一条路。
+    */
+    if (key === "id") continue;
     const was = base[key] ?? null;
     if (was === value) continue;
     const label = labelOf(key);
-    before[key] = { label, value: renderValue(key, was, work, family) };
+    if (!isNewRecord) {
+      before[key] = { label, value: renderValue(key, was, work, family) };
+    }
     after[key] = { label, value: renderValue(key, value, work, family) };
   }
   return { of: "structural", before, after };

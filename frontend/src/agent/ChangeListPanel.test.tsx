@@ -2414,9 +2414,81 @@ describe("面板 · 结构族摆出来的样子", () => {
     expect(itemBlock("起于")).not.toContain("t3");
   });
 
-  it("新增一条时刻：「前」那一侧摆的是「（无）」，不是一排空字符串", async () => {
-    // `time.point.add` 的「前」整条都是 `null`——它本来就还不存在。渲染成空字符串，
-    // 作者看见的是三行右半边悬空的字，左边什么都没有。
+  /**
+   * 作者 2026-09-20 在提议卡上提的三条，逐条一句判据。
+   *
+   * 三类在屏幕上各长各的样子（新添 / 改动 / 删除），所以**各问一条**——只问新添那一类，
+   * 「把改动也画成绿底、不摆旧值」照样绿，而那会让作者看不出原来是什么。
+   */
+  /*
+   * ~~「卡上不再摆这条记录自己的 id」~~ 写过一条，**撤掉了：它永远不会红**。
+   *
+   * 这一族的夹具是时刻（`time.point.*`），而 `mergeTimePointAdd` 叠出来的记录里根本
+   * 没有 `id`（那一处注释写着「这一格不进合并视图」）——所以 `facesOf` 从来看不到它，
+   * 把那一跳删掉也画不出 id 来。2026-09-20 实测：变异之后那一条照绿。
+   *
+   * **真的守着它的是 `changeList.test.ts` 的「labels the plan family's own fields…」**：
+   * 计划节点那一族的 payload 里带 `id`，那一条用 `toEqual` 整份比，id 一冒出来就红
+   * （同一个变异跑过，红的是它）。一条不会红的测试比没有更糟，所以这里只留这段话。
+   */
+
+  it("改动那一类照旧两侧对照 —— 不许被新添那一条顺手改掉", async () => {
+    stub([
+      item({
+        kind: "time.point.move",
+        target: { id: "t3" },
+        payload: { parent_id: "sf2", after_id: "t2" },
+        base: { exists: true, id: "t3", parent_id: "sf3", after_id: null },
+      }),
+    ]);
+    mount({}, "idle", { work: WORK });
+
+    // 旧值还在、箭头还在：作者要看得出「原来是什么」。
+    expect(await screen.findByText("青绫案发")).toBeTruthy();
+    expect(screen.getByText("卷一 · 青绫")).toBeTruthy();
+    expect(document.body.textContent ?? "").toContain("→");
+  });
+
+  it("长字段折成五行，并且给得出展开的出口", async () => {
+    stub([
+      item({
+        kind: "time.point.add",
+        target: { parent_id: "sf4", after_id: null },
+        payload: { title: "卷二第一刻", description: "卷二从这里起头。".repeat(40) },
+        base: {},
+      }),
+    ]);
+    mount({}, "idle", { work: WORK });
+
+    await screen.findByText("卷二第一刻");
+    /*
+      **jsdom 量不出「几行」**：那边没有排版，`scrollHeight` 恒为 0，`FoldText` 判不出
+      超没超。所以这里能守的是**那一层在不在**——字段的值被那块会折叠的壳包着
+      （`[data-step-preview]` 是 `FoldText` 画出来的那一层）。壳一撤，作者就再也没有
+      「看全」的出口，而那正是这一条要拦的事；真的「只露五行」由 `FoldText` 自己那一族
+      的判据管（同一个 `THINKING_LINES`，复用的就是它）。
+    */
+    const rows = [...document.querySelectorAll("dd")];
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) {
+      expect(
+        row.querySelector("[data-step-preview]"),
+        `「${row.textContent?.slice(0, 12)}」那一行的值没有被可折叠的那一层包着`,
+      ).not.toBeNull();
+    }
+  });
+
+  it("新增一条时刻：只摆新值，**不摆「（无）→」**", async () => {
+    /*
+      ~~`time.point.add` 的「前」整条都是 `null`……所以摆「（无）」~~
+      2026-09-20 作者裁了：「新增的内容不需要~(无)~，看着很丑。所有修改应该都可以写成
+      diff 形式，会更好看一点。」——整条记录是新建的时候，「前」那一侧一行都不摆，
+      新值按 diff 里「加进来的那一侧」上绿底。
+
+      摆一个划着删除线的「（无）」，说的是「原来有个叫（无）的值，被改掉了」，那不是
+      发生过的事。**这一族在屏幕上有三类**（新添 / 改动 / 删除），三类各自的样子写在
+      `FieldRows` 里。
+    */
     stub([
       item({
         kind: "time.point.add",
@@ -2430,7 +2502,8 @@ describe("面板 · 结构族摆出来的样子", () => {
     expect(await screen.findByText("卷二第一刻")).toBeTruthy();
     expect(screen.getByText("卷二 · 未名")).toBeTruthy();
     expect(screen.getByText("卷二从这里起头。")).toBeTruthy();
-    expect(screen.getAllByText("（无）")).toHaveLength(3);
+    // 一个「（无）」都不该有：这一条是新建的，左边本来就没有东西可划掉。
+    expect(screen.queryByText("（无）")).toBeNull();
 
     // `after_id` 本来是 `null`、现在还是 `null`：没变的字段一行都不出（§8.3）。
     expect(screen.queryByText("排在谁后面")).toBeNull();

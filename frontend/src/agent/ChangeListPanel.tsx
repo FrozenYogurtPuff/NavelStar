@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { MouseEvent as ReactMouseEvent } from "react";
 import type { WriteStatus } from "../api/writeQueue";
+import { markClass } from "../diff";
+import { FoldText } from "./CollabRound";
 import {
   createHistoryVersion,
   getTombstone,
@@ -345,6 +347,26 @@ function askAgainMessage(current: string): string {
 const NO_VALUE = "（无）";
 
 /**
+ * 这一行是**新添**的吗——也就是「原来这一头根本没有值」。
+ *
+ * 两种都算：整条记录是新建的（`before` 为 `null`，目标找不到那一档除外，见 `FieldRows`
+ * 抬头），和这一个字段原来是空的（`before[key]?.value` 是 `null` 或那一行压根不在）。
+ * 新添那一行摆「（无）→」是在说一件没发生过的事。
+ */
+function isAdded(before: Fields | null, key: string): boolean {
+  if (before === null) return false;
+  /*
+    **只认「这一行根本不在」**，不认「它的值是 `null`」。
+
+    整条记录是新建的时候 `facesOf` 一行「前」都不摆（那一处写着为什么）；而一次移动里
+    `after_id` 从 `null`（排在最前）变成某一条是**真的改动**，「（无）→ 名册被点」得
+    留着。按值是不是 `null` 判，这两件事就混成一件了——2026-09-20 头一版就是这么写的，
+    「挪一条时刻」那条用例当场红。
+  */
+  return before[key] === undefined;
+}
+
+/**
  * 结构族的「前→后」：**逐字段一行**。
  *
  * 不走 `Marks`。把「把甲挪到乙后面」渲染成一句话再逐字着色，屏幕上它和「把甲改名成
@@ -360,15 +382,53 @@ function FieldRows({ before, after }: { before: Fields | null; after: Fields }) 
         <div key={key} className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
           <dt className="text-[12px] text-[#8b8177]">{field.label}</dt>
           <dd className="font-serif text-[#5a5149]">
-            {before !== null && (
-              <>
-                <span className="text-[#a79b8d] line-through">
-                  {before[key]?.value ?? NO_VALUE}
+            {/*
+              **新添的那一行只摆新值，不摆「（无）→」**（作者 2026-09-20：「新增的内容
+              不需要~(无)~，看着很丑。所有修改应该都可以写成 diff 形式，会更好看一点。」）。
+
+              这一族在屏幕上有三类，各长各的样子：
+
+              - **新添**：这一头本来就没有值（`before[key]` 不在，或者它的值是 `null`）。
+                只画新值，按 diff 里「加进来的那一侧」上绿底。摆一个划着删除线的「（无）」
+                是在说「原来有个叫（无）的值，被改掉了」——那不是发生过的事。
+              - **改动**：两头都有值。照旧「旧值 → 新值」，旧的划线。
+              - **删除**：`removed` 那一行，由 `facesOf` 造成「叫什么 → 删除」，走的是
+                「改动」这一支——它确实两头都有值。
+
+              `NO_VALUE`（「（无）」）留着给**改动**那一支里真的从「没有」变成「有」的那
+              一头用：顶层、排在最前、不设限三种都不是空串，那时候说不出来就更糟。
+            */}
+            {isAdded(before, key) ? (
+              /*
+                长字段折成五行，给一颗「展开」（作者 2026-09-20：「还有卡片中内容较长的
+                field 可以只显示五行」）。**出口是必须的**：看不到 AI 到底要写什么就得
+                点采纳，那不是让作者做决定，是让他赌。
+
+                复用「想了想」那一块的 `FoldText`，不另写一份：同一个行数、同一个出口，
+                还有它踩过的那个坑（藏着的时候量到的高是 0，会把截断撤掉）。
+                「五行」是按**渲染后的行数**算的（量 `scrollHeight / lineHeight`），
+                不是按字数——一段 200 字的正文和 200 字的标题占的行数不是一回事。
+              */
+              <FoldText measureKey={field.value ?? ""} className="leading-7">
+                <span className={`rounded px-1 ${markClass("added")}`}>
+                  {field.value ?? NO_VALUE}
                 </span>
-                <span className="mx-1.5 text-[#a79b8d]">→</span>
+              </FoldText>
+            ) : (
+              <>
+                {before !== null && (
+                  <>
+                    <span className="text-[#a79b8d] line-through">
+                      {before[key]?.value ?? NO_VALUE}
+                    </span>
+                    <span className="mx-1.5 text-[#a79b8d]">→</span>
+                  </>
+                )}
+                <FoldText measureKey={field.value ?? ""} className="leading-7">
+                  {field.value ?? NO_VALUE}
+                </FoldText>
               </>
             )}
-            {field.value ?? NO_VALUE}
           </dd>
         </div>
       ))}

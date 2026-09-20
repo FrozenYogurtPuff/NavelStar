@@ -580,7 +580,15 @@ const THINKING_LINES = 5;
  *
  * `marked`：描述那一段标 `data-step-description`，测试从屏幕上读「带上的材料」原文靠它。
  */
-function FoldText({
+/**
+ * 收着时最多露 `THINKING_LINES` 行，超了就截断 + 渐隐，给一颗「展开 / 收起」。
+ *
+ * **导出是 2026-09-20 的事**：提议卡里的长字段也要折成五行（作者：「还有卡片中内容较长的
+ * field 可以只显示五行」），而那件事和这里要的是同一件——同一个行数、同一个出口、同一套
+ * 「藏着的时候量到的不算」。另写一份的话，两处的「五行」迟早不是同一个五行，而那个坑
+ * （见下面 `measure` 里那段注释）要再踩一次。
+ */
+export function FoldText({
   measureKey,
   className,
   marked = false,

@@ -1399,11 +1399,19 @@ describe("结构族 · add 落在一个位置上，不造空记录", () => {
     });
   });
 
-  it("puts every 前 row at null when the landing spot is still there", () => {
-    // §3.4：落点还在 → `ready`，`before` 一侧所有 `value` 是 `null`。
+  it("新建的那一条：「前」一侧一行都不摆", () => {
+    /*
+      ~~§3.4：落点还在 → `ready`，`before` 一侧所有 `value` 是 `null`。~~
+      2026-09-20 作者裁了（「新增的内容不需要~(无)~，看着很丑」）：整条记录是新建的时候
+      「前」那一侧**一行都不摆**——摆一排 `null` 会在屏幕上画成一排划着删除线的「（无）」，
+      那是在说「原来有个叫（无）的值，被改掉了」。
+
+      **和「这一个字段原来是空的」分得开**：一次移动里 `after_id` 从 `null` 变成某一条
+      仍旧摆「（无）→ …」，那条判据在下面「挪一条时刻」那一族里。
+    */
     const detail = structuralDetail(assess(addItem(), timeWork()));
 
-    expect(Object.values(detail.before).map((one) => one.value)).toEqual([null, null, null]);
+    expect(detail.before).toEqual({});
     expect(detail.after.title).toEqual({ label: "标题", value: "初雪那夜" });
   });
 
@@ -1892,10 +1900,14 @@ describe("计划树族 · id 翻成名字，翻哪一张表由这一族说了算
     const detail = structuralDetail(assess(planAddItem(), treeWork()));
 
     expect(detail.after).toEqual({
-      // `id` 这一行摆的是**原样的 ULID**：合同里这条记录带着 id，而这一层没有一个
-      // 「给人看的 id」可摆。屏幕上多一行乱码是认了的代价（见回执里那一条）。
-      id: { label: "id", value: MINTED },
-      // `line_id` 同样翻不了：`WorkText` 上没有脉络这张表。所以它不在 `PLAN_ID_FIELDS`
+      /*
+        ~~`id` 这一行摆的是**原样的 ULID**……屏幕上多一行乱码是认了的代价~~
+        ——2026-09-20 作者不认这个代价：「id部分不重要，可以删去不显示」。那一行整行
+        撤掉了（`facesOf` 里 `key === "id"` 那一跳），所以这里也不该再有它。
+
+        **它只是不画，不是不发**：提议的载荷走的是另一条路，采纳时照旧按那个 id 建。
+      */
+      // `line_id` 翻不了：`WorkText` 上没有脉络这张表。所以它不在 `PLAN_ID_FIELDS`
       // 里——放进去只会让它去查计划节点表，查不到再原样摆出来，绕一圈还是这个值。
       line_id: { label: "所属脉络", value: "l1" },
       after_id: { label: "排在谁后面", value: "沈砚入巡夜司" },
