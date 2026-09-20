@@ -3490,3 +3490,148 @@ describe("提议的次序 · 一份顺序两处共用", () => {
     expect(READING_ORDER).toEqual(["a", "b", "c", "d"]);
   });
 });
+
+/**
+ * **一轮里同一类的几条合成一行**（作者 2026-09-21：「一轮 37 条感觉可以合并一下，加上
+ * 一些 toggle，比如新资料卡：A；B；C，……这个 toggle 展开后是现在的样子，按照类别来重新
+ * arrange 一下呈现方式」）。
+ *
+ * 这一族问的是四件事，每一件都是这一层唯一的判据——
+ *
+ *  1. **有类名的那 16 类才合**。另外 14 类今天在卡上连类名都没有（抬头是判定句），合起来
+ *     那一行会写成一个空类名。等作者给了名字再并进来；在那之前它们**逐条摆着**；
+ *  2. 行上是 `类名：A；B；C`，摆不下的说**还有几条**，那个数是数出来的；
+ *  3. **展开之后是今天那张卡，一格不少、一个字不改**——断的是「同一个组件、同一份
+ *     props」，不是「展开里有几个字」：后者哪天卡的内容改了不会红，而这一层本该只管
+ *     「合并别动卡」；
+ *  4. **顺序一个字没动**：一行挂在它那一类第一条的位置上（同「同一处」那一层）。
+ *     作者还说了「按照类别来重新 arrange」，那一条会推翻「agent 提的顺序就是作者该读的
+ *     顺序」，**这一单没做**，等他点头。
+ */
+describe("按类别合起来那一行", () => {
+  /** 一条新资料卡。`material.add` 是有类名的那 16 类之一（类名「新资料卡」）。 */
+  const material = (n: number, title: string) =>
+    item({
+      id: `m${n}`,
+      position: n,
+      kind: "material.add",
+      target: {},
+      payload: {
+        materialId: `mat-${n}`,
+        title,
+        body: `正文 ${n}`,
+        useWhen: "",
+        afterId: "tail",
+      },
+      base: {},
+      rationale: `因为第 ${n} 条`,
+    });
+
+  /** 一条改正文。`text.replace` 是**没有类名**的那 14 类之一。 */
+  const prose = (n: number, mark: string) =>
+    item({
+      id: `t${n}`,
+      position: n,
+      kind: "text.replace",
+      target: { chapter_id: `c${n}`, anchor: `锚点${mark}` },
+      payload: { text: `换成${mark}` },
+      base: { exists: true, chapter_id: `c${n}`, text: `锚点${mark}` },
+      rationale: `因为${mark}`,
+    });
+
+  const rows = () => [...document.querySelectorAll("li[data-category-row]")];
+  const toggle = (name: string) =>
+    within(
+      document.querySelector(`li[data-category-row="${name}"]`) as HTMLElement,
+    ).getByRole("button", { name: /^(展开|收起)这 \d+ 条$/ });
+
+  it("同一类的三条合成一行：行上是「类名：A；B；C」，默认收起", async () => {
+    stub([material(0, "沈砚"), material(1, "程录事"), material(2, "青绫纸")]);
+    mount({});
+
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    expect(rows()[0].textContent).toContain("新资料卡：沈砚；程录事；青绫纸");
+    // **默认收起**：那三张卡这一刻一张都不在屏幕上——这一行就是作者要的那块屏幕。
+    expect(screen.queryByText("因为第 0 条")).toBeNull();
+    expect(toggle("新资料卡").textContent).toContain("展开这 3 条");
+  });
+
+  it("摆不下就说还有几条，那个数是数出来的", async () => {
+    // 六条长名字：行上摆不下六个。
+    const many = ["沈砚记事", "程录事手札", "青绫纸残页", "夜巡司卷宗", "旧城舆图", "断碑拓片"];
+    stub(many.map((title, index) => material(index, title)));
+    mount({});
+
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    const line = rows()[0].textContent ?? "";
+    const shown = many.filter((title) => line.includes(title));
+    const rest = /还有 (\d+) 条/.exec(line);
+    expect(rest, "摆不下却没说还有几条").not.toBeNull();
+    // 数出来的：摆出来的 + 说还有的 = 这一类真实的条数。
+    expect(shown.length + Number(rest?.[1]), "说的数和真实条数对不上").toBe(many.length);
+    expect(shown.length).toBeGreaterThan(0);
+  });
+
+  it("展开之后是今天那张卡 —— 和它单独摆着时逐字相同", async () => {
+    // ① 先单独摆一条（同一类只有一条**不合并**，所以这就是「今天的样子」）。
+    stub([material(0, "沈砚")]);
+    mount({});
+    await screen.findByText("因为第 0 条");
+    expect(rows(), "一类只有一条也合起来了").toHaveLength(0);
+    const alone = (document.querySelector("li") as HTMLElement).outerHTML;
+
+    cleanup();
+
+    // ② 再把它摆进一个合起来的类别里，展开。
+    stub([material(0, "沈砚"), material(1, "程录事")]);
+    mount({});
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    fireEvent.click(toggle("新资料卡"));
+    const opened = await screen.findByText("因为第 0 条");
+    const card = opened.closest("li") as HTMLElement;
+
+    /*
+      **逐字比**。少递一个 prop（`timePoint`、`actions`……）、多递一个（`place`）、
+      或者换一个组件去画，这一句当场红——这正是「展开后是现在的样子」在代码里的样子。
+      比 `outerHTML` 而不是比「有没有那几个字」：后者对「少了一格」是瞎的。
+    */
+    expect(card.outerHTML, "展开里那张卡和它单独摆着时不一样").toBe(alone);
+  });
+
+  it("没有类名的那 14 类不合并：它们照旧逐条摆着，屏幕上没有空类名那种行", async () => {
+    stub([
+      material(0, "沈砚"),
+      material(1, "程录事"),
+      prose(2, "甲"),
+      prose(3, "乙"),
+      prose(4, "丙"),
+    ]);
+    mount({ c2: "锚点甲", c3: "锚点乙", c4: "锚点丙" });
+
+    /*
+      等这一轮画出来。**认的是有类名那一行**，不是某张改正文的卡：后者被合走时压根不在
+      屏幕上，于是这一句先超时 5 秒，红出来是「等不到因为甲」——而真正要说的是
+      「它不该被合走」。锚点要选一个两种情况下都在的东西。
+    */
+    await waitFor(() => expect(rows().length).toBeGreaterThan(0));
+    /*
+      **断的是「屏幕上合起来的那几行各叫什么」**，不是「有几行」：顺手把没名字的也合了，
+      这一句读出来是 `["新资料卡", ""]`——那个空串就是屏幕上开头没有主语的那一行，
+      一眼看得出坏在哪。只断条数的话，红出来是「expected 2 to be 1」，还得回去猜。
+    */
+    expect(rows().map((row) => row.getAttribute("data-category-row"))).toEqual(["新资料卡"]);
+    // 三条改正文各自还是一行：它们的理由一条不少地摆在屏幕上。
+    for (const mark of ["甲", "乙", "丙"]) {
+      expect(screen.getByText(`因为${mark}`), `改正文「${mark}」被合走了`).toBeInTheDocument();
+    }
+    /*
+      **空类名那一行绝不许出现**：顺手把没名字的也合了，行上就是「：换成甲；换成乙」
+      这种开头没有主语的话。这一句问的是每一行的类名都不是空的。
+    */
+    for (const row of rows()) {
+      expect((row.getAttribute("data-category-row") ?? "").trim(), "有一行的类名是空的").not.toBe(
+        "",
+      );
+    }
+  });
+});

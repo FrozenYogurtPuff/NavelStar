@@ -4677,14 +4677,35 @@ export function shapeOf(kind: string): ChangeKindSpec["shape"] | undefined {
  * kind 的名字**，同 `assess` / `mergeChange` 那两个驱动。
  */
 export function recordCardTitle(item: ChangeItemView, work: WorkText): string | null {
+  const parts = recordCardParts(item, work);
+  if (parts === null) return null;
+  return parts.subject === null ? parts.name : `${parts.name} · ${parts.subject}`;
+}
+
+/**
+ * 同一行标题的**两半分开**：`{name: 类名, subject: 对象名}`，别的族一律 `null`。
+ *
+ * 为什么要这一个而不是让调用方去切上面那个串：按类别合并那一层（`ChangeListPanel` 的
+ * `名字：A；B；C`）要的正是这两半——类名做那一行的抬头和归堆的键，对象名并排摆。
+ * 拿 `" · "` 去切合起来的串，对象名里出现那三个字符的那一天就会切错一刀，而**切错了
+ * 没有人会红**：屏幕上只是某一行的名字少了半截。
+ *
+ * 上面那个 `recordCardTitle` 现在拼的就是这里回的两半，所以两处**不可能分家**。
+ */
+export function recordCardParts(
+  item: ChangeItemView,
+  work: WorkText,
+): { name: string; subject: string | null } | null {
   const spec = CHANGE_KINDS.get(item.kind);
   if (spec === undefined || spec.shape !== "record") return null;
-  const subject = spec.subject(
-    item.payload as Record<string, unknown>,
-    item.base as Record<string, unknown>,
-    work,
-  );
-  return subject === null ? spec.name : `${spec.name} · ${subject}`;
+  return {
+    name: spec.name,
+    subject: spec.subject(
+      item.payload as Record<string, unknown>,
+      item.base as Record<string, unknown>,
+      work,
+    ),
+  };
 }
 
 /**
