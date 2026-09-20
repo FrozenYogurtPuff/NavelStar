@@ -1530,6 +1530,10 @@ export interface components {
         };
         /** AgentSettingsBody */
         AgentSettingsBody: {
+            /** Profileid */
+            profileId?: string | null;
+            /** Profilename */
+            profileName?: string | null;
             /** Model */
             model?: string | null;
             /** Reasoningeffort */
@@ -2325,6 +2329,10 @@ export interface components {
         ModelSettingsResponse: {
             /** Model */
             model: string | null;
+            /** Profilename */
+            profileName: string | null;
+            /** Modelname */
+            modelName: string | null;
             /** Embeddingmodel */
             embeddingModel: string | null;
             /** Reasoningeffort */
