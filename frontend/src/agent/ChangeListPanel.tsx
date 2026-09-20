@@ -1756,7 +1756,22 @@ const NOTHING_GROUPED: Grouped = { rows: new Map(), folded: new Set() };
  */
 const NAME_BUDGET = 24;
 
-function fitNames(subjects: readonly (string | null)[]): { shown: string[]; rest: number } {
+/**
+ * 导出只为**守住下面那条「按整类算」**（同 `CollabDock` 的 `clampFab`：纯函数自己一条测试）。
+ *
+ * 为什么非得在这一层守：`rest` 按整类算和按「有名字的那几条」算，**在今天的形状下结果
+ * 恒等**——16 类的 `subject` 里，id 型的一律回退到 id（`work.material(id)?.title ?? id`），
+ * title 型的只在空标题时回 `null`，而空标题后端提议那一刻就拒了。于是「同一类里混进一条
+ * 没有对象名的」今天走不到，两个公式在**任何** UI 夹具上都长得一模一样
+ * （CONTROL 2026-09-21 把它改成 `named.length` 跑了三个 sha，380 条一条没红——
+ * 那不是夹具没造对，是那一刀在界面上看不见）。
+ *
+ * 那还留着它做什么：这条规矩钉的是**那个数的口径**——「摆出来的 + 还有的 = 这一类一共
+ * 几条」。哪天有一类的 `subject` 真的能对某几条回 `null`（比如新加一类，对象名靠反查、
+ * 查不到就没有），按「有名字的那几条」算出来的数会**少报**，而作者正是拿那个数判断
+ * 「这一行底下还有多少我没看见」。少报一条，他就永远不知道那一条存在。
+ */
+export function fitNames(subjects: readonly (string | null)[]): { shown: string[]; rest: number } {
   const named = subjects.filter((one): one is string => one !== null && one !== "");
   const shown: string[] = [];
   let used = 0;
@@ -1766,8 +1781,15 @@ function fitNames(subjects: readonly (string | null)[]): { shown: string[]; rest
     shown.push(one);
     used += one.length + 1;
   }
-  // **没摆下的按整类算**，不是按「有名字的那几条」算：没有对象名的那几条（比如加进
-  // 写作守则）在行上同样看不见，作者要知道的是「这一行底下一共还有几条我没看见」。
+  /*
+    **没摆下的按整类算**（`subjects.length`），不是按「有名字的那几条」（`named.length`）：
+    没有对象名的那几条在行上同样看不见，而作者拿这个数回答的是「这一行底下一共还有几条
+    我没看见」。按 `named` 算会**少报**——少报的那几条他永远不知道存在。
+
+    ~~「比如加进写作守则」~~：那个例子是错的，整类的 `subject` 都是 `null`，走的是上面
+    `shown.length === 0` 那一支，`rest` 压根不参与。今天没有哪一类会混，理由和这个函数
+    为什么要导出写在它头上。
+  */
   return { shown, rest: subjects.length - shown.length };
 }
 

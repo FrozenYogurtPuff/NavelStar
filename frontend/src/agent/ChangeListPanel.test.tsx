@@ -10,6 +10,7 @@ import type { Concept } from "../types";
 import { VersionDiff } from "../variants/VersionDiff";
 import {
   ChangeListPanel,
+  fitNames,
   type ApplyEcho,
   type ChangeListPanelProps,
   type ChangePreview,
@@ -3633,5 +3634,41 @@ describe("按类别合起来那一行", () => {
         "",
       );
     }
+  });
+});
+
+/**
+ * 合起来那一行上「还有 N 条」的**口径**：`N` 按**整类**算，不按「有名字的那几条」算。
+ *
+ * **为什么单独在这一层守，而不是摆一份界面夹具**：两个公式在今天的形状下**结果恒等**
+ * ——16 类的 `subject` 里 id 型的一律回退到 id、title 型的只在空标题时回 `null`，而空标题
+ * 后端提议那一刻就拒了。于是「同一类里混进一条没有对象名的」今天走不到，按 `named.length`
+ * 算的那一刀在**任何** UI 夹具上都是看不见的（CONTROL 2026-09-21 在三个 sha 上各跑一遍，
+ * 380 条一条没红）。**那不是夹具没造对，是那一刀在界面上不可观测。**
+ *
+ * 钉在这里的是那个数的口径本身：哪天有一类的对象名靠反查、查不到就没有，按 `named` 算
+ * 会**少报**，而作者正是拿这个数判断「这一行底下还有多少我没看见」——少报一条，他永远
+ * 不知道那一条存在。
+ */
+describe("「还有 N 条」按整类算", () => {
+  it("一类里混进没有对象名的那几条，它们照样算进「还有」里", () => {
+    // 五条，其中两条没有对象名；名字够长，行上摆不下五个。
+    const subjects = ["沈砚记事", null, "程录事手札", "青绫纸残页", null];
+
+    const { shown, rest } = fitNames(subjects);
+
+    // 前提：真的摆不下——摆得下的话这一条问的事情不存在。
+    expect(shown.length).toBeLessThan(subjects.length);
+    // 口径：摆出来的 + 还有的 = **这一类一共几条**，null 的那两条也在里面。
+    expect(shown.length + rest, "「还有」少报了没有对象名的那几条").toBe(subjects.length);
+  });
+
+  it("一个名字都没有的那一类：摆不出名字，数还是整类的", () => {
+    // 「加进写作守则」那种：整类都没有对象名。行上走的是「类名 · N 条」那一支，
+    // 但这个函数回的数照样得是整类。
+    const { shown, rest } = fitNames([null, null, null]);
+
+    expect(shown).toEqual([]);
+    expect(rest).toBe(3);
   });
 });
