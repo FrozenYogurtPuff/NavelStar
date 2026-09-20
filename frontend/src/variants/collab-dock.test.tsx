@@ -647,6 +647,51 @@ async function openWithBar(): Promise<() => Session> {
 }
 
 describe("三页底部协作栏：浮在最上层、不占版面", () => {
+  /**
+   * **输入框到底画在哪**——按 DOM 父链问，三页各问一次。
+   *
+   * 这一条是 2026-09-21 补的，补的理由是它**本该一秒钟回答一个问题而当时没人问得出来**：
+   * 作者那天圈出「这个部分怎么又回去了」，而 portal **不改 React 的父子关系**——输入框
+   * 在底栏里还是在侧栏里，组件树看起来一模一样，只有 DOM 分得清。查那一次靠的是在真浏览
+   * 器里爬父链，本该是这里的一条断言。
+   *
+   * 和下面那条大的分开写，因为**它们红的方式不一样**：那一条走 `openWithBar()`，而那个
+   * 帮手等的是「收起协作栏」那颗按钮——那颗只长在 portal 那一支上（`onCollapse` 只在挂点
+   * 那一路递进去）。挂点一旦丢了，它红成**一次 5 秒超时**，读出来是「等不到按钮」，不是
+   * 「输入框回侧栏去了」。实测（挂点恒 `null` 的变异）：这一族 19 条全红，全是 5033–5043ms
+   * 的超时。所以这一条**不等那颗按钮**，只等输入框自己出现——两支都有输入框，于是红的是
+   * 断言本身。
+   */
+  it("三页各一条：输入框的 DOM 父链走到那个常驻挂点，不在侧栏那一格里", async () => {
+    stubBackend();
+    openWrite();
+    goToChapter("青绫纸");
+    // 只等输入框**存在**：有没有挂点它都画得出来（后备那一支见 `CollabThread.test`），
+    // 所以等到它之后，下面每一句问的都是「它画在哪」。
+    await waitFor(() => expect(composer()).toBeInTheDocument());
+
+    const hosts = new Set<HTMLElement>();
+    for (const surface of ["创作", "故事计划", "世界观"] as const) {
+      await goToSurface(surface);
+      const box = composer();
+      const host = box.closest<HTMLElement>('[data-collab-host="composer"]');
+      expect(host, `${surface}：输入框不在那个常驻挂点里`).not.toBeNull();
+      expect(
+        host?.closest("[data-collab-dock]"),
+        `${surface}：挂点自己不在底栏那一条里`,
+      ).not.toBeNull();
+      // 「回去了」的那个去处：协作那一格（侧栏里那一片）。
+      expect(
+        box.closest('[data-collab-host="pane"]'),
+        `${surface}：输入框回到侧栏那一格里去了`,
+      ).toBeNull();
+      expect(sidebar(), `${surface}：侧栏里有输入框`).not.toContainElement(box);
+      hosts.add(host as HTMLElement);
+    }
+    // 常驻的意思：三页是**同一个**节点，不是各页一个长得一样的。
+    expect(hosts.size, "三页的挂点不是同一个节点").toBe(1);
+  });
+
   it("每一页每一格都是同一条底栏：在三页外面那一层、不在任何一页的布局流里；侧栏里没有输入框", async () => {
     await openWithBar();
     const theBar = bar();

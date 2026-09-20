@@ -2066,6 +2066,34 @@ describe("Enter 送出", () => {
  * 可访问名一个字不许变：「发送」「正在回答…」是全仓十来条测试和读屏的人找它的名字。
  * 看得见的那个 ↑ 是 `aria-hidden` 的，名字只能从按钮自己的 `aria-label` 来。
  */
+describe("没有挂点的那一支（后备）", () => {
+  /**
+   * **这一支是有意留的，不是还没删干净。**
+   *
+   * `composerSlot.tsx` 上写着：挂点是「这一页给协作输入框留的位置」，`null` 就是「这一页
+   * 没有这么个位置」，那时输入框照旧画在原地。今天走这条路的是**单独挂这一格**的场合
+   * ——这一族每一条 `renderThread()` 都没有外面那层 `ComposerSlotProvider`，于是每一条都
+   * 在这条路上跑，可**没有一条说出来过**。
+   *
+   * 2026-09-21 补：那天判「输入框怎么回侧栏去了」，两种坏法的修法完全不同——挂点是 `null`
+   * （该走后备，走对了），还是挂点在、portal 没过去（真坏了）。把后备这一支钉住，下次那个
+   * 问题在这一层就有半个答案。
+   */
+  it("单独挂这一格：输入框照旧画得出来，而且不在那个常驻挂点里", async () => {
+    stubBackend();
+    renderThread();
+
+    const box = await screen.findByLabelText("对这一章说点什么");
+    // 画得出来——没有挂点不等于没有输入框。
+    expect(box).toBeInTheDocument();
+    // 而且**不是**画进了底栏那个常驻挂点：这一层压根没有那个节点。
+    expect(box.closest('[data-collab-host="composer"]')).toBeNull();
+    expect(document.querySelector("[data-collab-dock]")).toBeNull();
+    // 后备那一支也不给「收起」：收到哪儿去是底栏那一层的事（`composerSlot.tsx` 的 `onCollapse`）。
+    expect(screen.queryByRole("button", { name: "收起协作栏" })).toBeNull();
+  });
+});
+
 describe("输入框底栏 · 整条靠右，发送是一颗 ↑", () => {
   /** 一轮没跑完的对话，同「Enter 送出」那一族里那一个：流不关，`running` 一直是真。 */
   function hangingStream(threadId: string): Response {
