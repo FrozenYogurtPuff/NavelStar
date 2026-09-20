@@ -2346,6 +2346,17 @@ def test_agent_system_prompt_tells_model_to_keep_ids_out_of_author_facing_text(
     assert "id 只写在工具参数里，对作者一律说名字" in prompt
 
 
+def test_agent_system_prompt_requires_explanation_after_proposals(seeded: Path) -> None:
+    agent_module._agent = None
+    prompt = "\n".join(agent_module._get_agent()._system_prompts)
+    assert "调用完 propose_* 后" in prompt
+    assert "给作者一两句" in prompt
+    assert "本轮做了什么" in prompt
+    assert "为什么这样提" in prompt
+    assert "有没有不确定" in prompt
+    assert "不是复述工具参数" in prompt
+
+
 @pytest.mark.parametrize(
     "prompt_sentence",
     [
