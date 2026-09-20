@@ -4344,8 +4344,13 @@ describe("协作与正在参考 · 三个页面都挂", () => {
     ).toBeInTheDocument();
 
     goToSurface("世界观");
-    // D70：世界观页自己那几段照旧在上面、照旧能折，协作那一格在它们下面。
-    expect(sectionTitles(/^(条目|关系|协作|正在参考)$/)).toEqual(["条目", "关系"]);
+    /*
+      D70：世界观页自己那几段照旧在上面、照旧能折，协作那一格在它们下面。
+      ~~那几段里原来还有一节「条目」~~——2026-09-20 作者让整节撤掉（增删搬到左列），
+      所以这一页自己只剩「关系」一节。D70 要钉的是**次序**（自己的段在上、协作在下），
+      那件事一节也照样问得出来。
+    */
+    expect(sectionTitles(/^(条目|关系|协作|正在参考)$/)).toEqual(["关系"]);
     expect(collabPaneOrder("关系")).toBe("below");
     expect(nextRoundInLivePane()).toBe(true);
     expect(listSectionHeader()).toEqual([]);
@@ -4609,36 +4614,17 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
     expect(screen.queryByLabelText("正文预览")).toBeNull();
   });
 
-  it("世界观页：横幅跟过来，在这里也退得掉", async () => {
-    await previewOnWritePage();
-    goToSurface("世界观");
+  /*
+    ~~「世界观页：横幅跟过来，在这里也退得掉」~~ 和 ~~「「此刻」那块读数和横幅并存，
+    预览排在上面」~~ 两条，2026-09-20 随世界观页那块侧栏抬头一起撤掉：作者让把那一块
+    整个删了（「删除这部分」），横幅和此刻读数都长在那块抬头里，屏幕上不再有它们。
 
-    expect(sidebarHeader()).toHaveTextContent("正在应用变更清单预览");
+    **退出预览的出口没有丢，所以这不是少了一条判据**：这一页还剩「再点一下那条点亮着
+    的提议卡」那条路，它自己的守卫在 `ChangeListPanel` 那一族里（说明写在
+    `VariantAWrite.tsx` 的 `ChangePreviewBanner` 头上）。创作页的横幅一个字没动，
+    上面那几条照旧在问它。
+  */
 
-    exitPreview();
-    expect(sidebarHeader()).not.toHaveTextContent("正在应用变更清单预览");
-
-    goToSurface("创作");
-    await waitFor(() =>
-      expect(screen.getByLabelText("章节正文")).toBeInTheDocument(),
-    );
-    expect(screen.queryByLabelText("正文预览")).toBeNull();
-  });
-
-  it("「此刻」那块读数和横幅并存，预览排在上面", async () => {
-    await previewOnWritePage();
-    goToSurface("世界观");
-
-    // 两块谁也不许把谁顶掉：世界观页的抬头本来就常驻着此刻那一块。
-    const header = sidebarHeader();
-    expect(header).toHaveTextContent("正在应用变更清单预览");
-    expect(within(header).getByText("青绫抵司")).toBeInTheDocument();
-
-    // 次序：先横幅，后此刻。`compareDocumentPosition` 的 4 是「前者在后者之前」。
-    const banner = within(header).getByText(/正在应用变更清单预览/);
-    const now = within(header).getByText("青绫抵司");
-    expect(banner.compareDocumentPosition(now) & 4).toBeTruthy();
-  });
 });
 
 /**

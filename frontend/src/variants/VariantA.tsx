@@ -68,7 +68,6 @@ import {
 } from "./VariantAWrite";
 import {
   SidebarBanner,
-  SidebarHeader,
   UnifiedSidebar,
   type SidebarSection,
 } from "./UnifiedSidebar";
@@ -76,70 +75,19 @@ import {
 export const variantName = "工作台";
 
 /** 当前这一页拨到了别的时间，以及回去的那条路。 */
-type NowDrift = { title: string; back: () => void };
-
-/**
- * 当前这一页此刻正看着的别处。
+/*
+ * ~~`type NowDrift` / `useNowDrifts()`：当前这一页此刻正看着的别处，连同那条
+ * 「⚠ 当前正在查看「…」时间点的版本 / ⟳ 回到此刻」横幅。~~
  *
- * 只有侧边栏抬头一种形态在问它了——顶栏那条「此刻」横栏已经整条撤掉（作者
- * 2026-09-07：「取消 创作 和 故事计划 页顶栏的 此刻 状态条」）。~~判断留在这个
- * hook 里，是因为它同时管两页（世界观、故事计划-时间轴），而那两页各有各的
- * 抬头：写两份，早晚一份说漂了另一份说没漂。~~
+ * 2026-09-20 随世界观页那块侧栏抬头一起删掉（作者：「删除这部分」）。它只有一个
+ * 调用方（`NowSidebarBlock`），而那一块只挂在世界观页——抬头没了，这条 hook 就再也
+ * 走不到，留着就是留一段永远为假、却看着还在管事的判断（同一句话写在上面 2026-09-10
+ * 那一次上）。
  *
- * **今天只剩世界观一页。** 2026-09-10 作者把故事计划页右侧栏顶上那整块抬头裁了，
- * 原话：
- *
- * > 此刻这个板块，好像在故事计划这四个标签页里都是没用的。可以直接删掉。
- *
- * 摆给他「连抬头一起删」和「只删内容留抬头」两条之后，裁决是：
- *
- * > 选2，整块删掉，连抬头一起。首先，时间轴点击其它时间节点不会影响其它页面对吧？
- * > 那记录处于什么时刻并告警就没用。并且，时间轴左栏已经有此刻按钮回到当前时刻。
- *
- * ~~计划页-时间轴那一支~~ 跟着删掉了。删的时候把他给的两条理由都核过，都成立：
- *
- * 1. **「点其它时间节点不会影响其它页面」——真。** `session.timeNodeId` 全仓只有
- *    四处读点：`TimelineWorkbench.tsx` 的 `:443`、`:889-890`（时间轴页自己在读），
- *    和这个 hook 顶上读它的那两行（`selectedMoment`）——也就是这条告警自己，已随
- *    这一刀一起删掉。没有第五处。所以「拨到别处」这件事影响不到任何别的页面，
- *    替它喊一声就没有对应的代价可言。（`ChronologyWorkbench` 的 `openTimeNode`
- *    会**写**它，但那是「带我去时间轴看这一刻」，不是别处在读它。）
- * 2. **「时间轴左栏已经有此刻按钮」——真，而且它不只是滚动。**
- *    `TimelineWorkbench.tsx` 里 `aria-label="滚动到此刻"` / 字面「⟳ 此刻」那颗，
- *    `onClick` 是 `goToNow`，里边真的调了 `session.setTimeNodeId(nowId)`——按下去
- *    查看时间是真的拨回此刻的。回去的路没丢，只是换了个地方。
- *
- * 那一支必须删而不是留着：`useNowDrifts` 只被 `NowSidebarBlock` 调用，而
- * `NowSidebarBlock` 今天只剩世界观页一个渲染点（`surface === "world"` 才挂），
- * 与那一支要求的 `surface === "plan"` 互斥——**留着它就是留一段永远为假、却看着
- * 还在管事的判断**。
+ * **出口去哪了**：版本条那颗「回到此刻」（`VersionRail.tsx:186`）按的是同一个
+ * `setWorldTimeId`，挂在这一页的设定卡与关系卡上。详细的两条证明写在
+ * `WorldWorkbench` 撤掉抬头那一处。
  */
-function useNowDrifts(): NowDrift[] {
-  const session = useSession();
-
-  // 只报**当前这一页**看着的别处：作者手边能做的动作只有这一页的，替别处喊
-  // 一声既没有可按的按钮，那颗按钮拨的又是看不见的那一页。所以至多一条。
-  //
-  // 页名不再进句子里（作者 2026-09-07 把那句话改成了「当前正在查看「…」时刻
-  // 版本」），`NowDrift` 也就不再带 `page`——只有当前这一页会说话，说出「哪一
-  // 页」是一句废话。
-  //
-  // 2026-09-12 起那句话里的「时刻」照 08-15 PRD 那条禁令换成「…」时间点的版本；按钮跟着作者
-  // 同一天的另一条裁决叫「⟳ 回到此刻」，和世界观页版本条那颗是同一个字。
-  //
-  // `surface === "world"` 这一问今天在唯一那个调用点上恒真（`NowSidebarBlock`
-  // 只挂在世界观页）。留着不是为了挡什么，是这个 hook 的契约就是「当前这一页」：
-  // 哪天这一块又被挂到别的页上去，先出错的正是这一问，而不是屏幕上冒出一句
-  // 关于另一页的话。
-  const drift: NowDrift | null =
-    session.surface === "world" && session.worldTimeId !== session.nowTimeId
-      ? {
-          title: timeTitle(session.planWork, session.worldTimeId),
-          back: () => session.setWorldTimeId(session.nowTimeId),
-        }
-      : null;
-  return drift === null ? [] : [drift];
-}
 
 /**
  * 还原成功那条回执。**纯显示**——话从哪儿来、什么时候消失，都由 `TopBar` 决定。
@@ -280,39 +228,6 @@ function ManuscriptExportNotice({
  * 用横栏」这条排除没有了依据）。创作页没有自己的查看时间，那一栏抬头说的是当前
  * 故事时间，不是这一块。
  */
-function NowSidebarBlock() {
-  const session = useSession();
-  const drifts = useNowDrifts();
-
-  return (
-    <div>
-      <div className="flex items-center gap-2 text-[14px]">
-        <Glyph name="clock" className="text-[15px] text-[#a0958a]" />
-        <span className="font-medium text-[#4a4139]">
-          {timeTitle(session.planWork, session.nowTimeId)}
-        </span>
-      </div>
-      {drifts.length === 0 ? (
-        <p className="mt-2 text-[12px] leading-4 text-[#a1968b]">
-          各页都停在此刻。
-        </p>
-      ) : (
-        <div className="mt-2 space-y-1.5">
-          {drifts.map((drift) => (
-            <SidebarBanner
-              key={drift.title}
-              message={<>⚠ 当前正在查看「{drift.title}」时间点的版本</>}
-              actionLabel="⟳ 回到此刻"
-              actionAriaLabel="回到此刻"
-              onAction={drift.back}
-            />
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 /** 侧边栏里那种占满一行的按钮。世界观页的新建与删除用它。 */
 function SidebarRowButton({
   label,
@@ -1917,12 +1832,24 @@ function SettingList({ currentWork, query }: { currentWork: Work; query: string 
     session.setSettingView("relation");
   };
 
+  /*
+   * **画着影子的时候删不动**（判据只有 `session.liveLocked` 一个，同别处）。
+   *
+   * 这两句 2026-09-20 补上。在这之前锁在右栏那颗「删除条目」上，行上这一颗一直是没锁
+   * 的——只是那时候屏幕上还有一条上了锁的路，这个洞没人走到。作者把增删搬到行上之后
+   * （「移动到已有条目上hover有删除按钮」）**这里成了唯一的入口**，不补就是把原来有的
+   * 保护弄丢了。
+   *
+   * 闸摆在确认框**之前**：先弹框再拦，作者会以为自己删掉了。
+   */
   const removeConcept = (card: Concept) => {
+    if (session.liveLocked) return;
     if (confirmDeleteConcept(currentWork, card)) session.deleteConcept(card.id);
   };
   // No cascade to warn about: a relation is the thing that goes, and nothing
   // else goes with it.
   const removeRelation = (card: Relation) => {
+    if (session.liveLocked) return;
     if (window.confirm(`删除「${relationLabel(currentWork, card)}」？`))
       session.deleteRelation(card.id);
   };
@@ -2267,7 +2194,9 @@ function EmptySettingPane() {
     <div className="rounded-xl border border-dashed border-[#d8cfc4] px-8 py-14 text-center">
       <div className="text-[15px] font-medium text-[#6b6058]">还没有设定</div>
       <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-[#a0958a]">
-        设定是故事世界里成立的概念。用右上角的「新建设定」加第一张。
+        {/* ~~「右上角」~~：那颗按钮 2026-09-20 从右栏搬到左列了（见 `WorldWorkbench`
+            那一处）。空态这句话指着一个已经不在那儿的地方，比不给提示更糟。 */}
+        设定是故事世界里成立的概念。用左边那颗「＋ 新建」加第一张。
       </p>
     </div>
   );
@@ -2278,7 +2207,7 @@ function EmptyMaterialPane() {
     <div className="rounded-xl border border-dashed border-[#d8cfc4] px-8 py-14 text-center">
       <div className="text-[15px] font-medium text-[#6b6058]">还没有资料</div>
       <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-[#a0958a]">
-        资料是作者保留的外部材料。用右上角的「新建资料」加第一份。
+        资料是作者保留的外部材料。用左边那颗「＋ 新建」加第一份。
       </p>
     </div>
   );
@@ -2446,24 +2375,6 @@ function WorldWorkbench() {
   /** 资料卡那一列上的影子（全书一组）。 */
   const materialShadow = liveShadowOf(session.liveTarget, { in: "materials" }, worldNameOf);
 
-  const removeOpenCard = () => {
-    if (worldLocked) return;
-    if (session.settingView === "relation" && relation) {
-      if (window.confirm(`删除「${relationLabel(currentWork, relation)}」？`))
-        session.deleteRelation(relation.id);
-      return;
-    }
-    if (concept && confirmDeleteConcept(currentWork, concept))
-      session.deleteConcept(concept.id);
-  };
-
-  const removeOpenMaterial = () => {
-    if (worldLocked) return;
-    if (material === undefined) return;
-    if (window.confirm(`删除资料「${material.title}」？`))
-      session.deleteMaterial(material.id);
-  };
-
   // 右边那一栏正开着一张概念卡时，关系区才有主语。这个判断必须和下面决定画
   // `ConceptCard` 的那个三元一致 —— 不一致就会出现「侧边栏在讲某张卡的关系，
   // 而那张卡并不在屏幕上」。
@@ -2472,53 +2383,19 @@ function WorldWorkbench() {
     !(session.settingView === "relation" && relation !== undefined) &&
     concept !== undefined;
 
-  const worldSections: SidebarSection[] = [
-    {
-      id: "world-actions",
-      title: "条目",
-      hint:
-        session.worldPane === "setting"
-          ? "原来在页顶横栏右边的增删。删除针对右边正开着的那一条。"
-          : "原来在页顶横栏右边的增删。删除针对右边正开着的那一份资料。",
-      body:
-        session.worldPane === "setting" ? (
-          <div className="space-y-1.5">
-            <SidebarRowButton
-              label="＋ 新建设定"
-              tone="primary"
-              onClick={() => {
-                if (worldLocked) return;
-                session.setWorldPane("setting");
-                session.setConceptId(session.insertConcept());
-              }}
-            />
-            <SidebarRowButton
-              label="删除条目"
-              tone="danger"
-              onClick={removeOpenCard}
-            />
-          </div>
-        ) : (
-          <div className="space-y-1.5">
-            <SidebarRowButton
-              label="＋ 新建资料"
-              tone="primary"
-              onClick={() => {
-                if (worldLocked) return;
-                session.setMaterialId(session.insertMaterial());
-              }}
-            />
-            {material !== undefined && (
-              <SidebarRowButton
-                label="删除资料"
-                tone="danger"
-                onClick={removeOpenMaterial}
-              />
-            )}
-          </div>
-        ),
-    },
-  ];
+  /*
+    ~~右栏那一节「条目」（`id: "world-actions"`，里面是「＋ 新建设定 / 删除条目」两颗
+    整行按钮，hint 写着「原来在页顶横栏右边的增删。删除针对右边正开着的那一条。」）~~
+    2026-09-20 整节撤掉。作者原话：「条目删除，下面添加设定和删除设定移动到最左侧的
+    侧边栏。即，最左侧侧边栏添加「+ 新建」。移动到已有条目上hover有删除按钮，参考现在
+    创作页中侧边栏的设计。」
+
+    **删除的语义跟着变了，这一点要说清**：那两颗按钮删的是**右边正开着的那一条**
+    （`removeOpenCard` / `removeOpenMaterial`，一并删掉了）；现在删的是**鼠标指着的
+    那一条**。两者在「指着的正好就是开着的那一条」时结果一样，所以判据必须挑一条
+    **不是**正开着的去删，否则分不出来（判据在 `world-entries.test.tsx`）。
+  */
+  const worldSections: SidebarSection[] = [];
 
   // 标注 6：关系区从概念卡里搬到这里。没有概念卡时整段不出现 —— 一个空的
   // 「关系 0」会让作者以为这张卡没有关系，而实际上根本没有「这张卡」。
@@ -2560,18 +2437,60 @@ function WorldWorkbench() {
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
             〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
-        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6 pb-[calc(1.5rem+var(--collab-dock-space,0px))]"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div><div className="mt-7 flex items-center justify-end"><TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton></div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark); return <Fragment key={item.id}><button type="button" onClick={() => session.setMaterialId(item.id)} className={`group flex w-full items-start gap-3 rounded-xl px-3 py-3 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span><Glyph name="arrow" className="text-[#bdb1a5] opacity-0 group-hover:opacity-100" /></button>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside><section className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
+        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6 pb-[calc(1.5rem+var(--collab-dock-space,0px))]"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
+                「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加
+                「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的那一条」，
+                不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。
+                两侧各建各的，按当前这一格是设定还是资料分。
+              */}
+              <div className="mt-7 flex items-center justify-between gap-2">
+                <TinyButton
+                  aria-label={session.worldPane === "setting" ? "新建设定" : "新建资料"}
+                  className="h-7 rounded-lg px-2 text-[#927044]"
+                  onClick={() => {
+                    if (worldLocked) return;
+                    if (session.worldPane === "setting") {
+                      session.setWorldPane("setting");
+                      session.setConceptId(session.insertConcept());
+                    } else {
+                      session.setMaterialId(session.insertMaterial());
+                    }
+                  }}
+                >
+                  ＋ 新建
+                </TinyButton>
+                <TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton>
+              </div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div data-world-list="" className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark); return <Fragment key={item.id}>{/*
+                    删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
+                    已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
+                    （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟
+                    节点**不是子节点（按钮套按钮 DOM 里不成立），平时 `opacity-0`、指到
+                    这一行才实，`focus-visible` 那一支管键盘。
+
+                    `group` 因此从那颗按钮身上挪到外面这一层：× 和 ↗ 都在按钮外面，
+                    指到它们时整行照样要亮着。
+                  */}<div className="group relative"><button type="button" onClick={() => session.setMaterialId(item.id)} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside><section className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
       </div>
-      <UnifiedSidebar
-        header={
-          <SidebarHeader kicker="此刻">
-            <ChangePreviewBanner />
-            <NowSidebarBlock />
-          </SidebarHeader>
-        }
-        sections={worldSections}
-        pane={<CollabPaneSlot />}
-      />
+      {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
+          `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉
+          （「删除这部分」）——和故事计划页 2026-09-10 那一次（「选2，整块删掉，连抬头
+          一起」，见 `:1766`）是同一句话、同一个办法。`header` 本来就是可选的，不给就
+          一个字都不画。
+
+          **删之前把两条出口各证了一遍**，因为这一块上挂着的正是这两条：
+
+          1. **「回到此刻」没丢。** 版本条上那颗（`VersionRail.tsx:186`，
+             `aria-label="回到此刻"`）调的是 `onView(nowId)`，而这一页两张卡递进去的
+             `onView` 就是 `session.setWorldTimeId`（设定卡 `:1835`、关系卡 `:2199`）
+             ——和这块抬头里那条漂移横幅按的是同一个 setter。
+             **一处窄口照实记**：资料卡（`MaterialCard`）没有版本条；但 `Material`
+             （`types.ts:377`）根本没有时间版本字段，那一侧本来就没有可回的东西，
+             撤掉这块抬头在资料那一侧不损失任何出口。
+          2. **「退出预览」没丢。** 这一页的横幅跟着这块抬头一起没了，出口还剩
+             「再点一下那条点亮着的提议卡」→ `toggleChangePreview` 的头一支
+             `setChangePreview(null)`；提议卡长在协作里、三页都挂。这条路和它的守卫
+             写在 `VariantAWrite.tsx:3698` 那一段上，创作页的横幅（`:1668`）不受影响。 */}
+      <UnifiedSidebar sections={worldSections} pane={<CollabPaneSlot />} />
     </div>
   );
 }

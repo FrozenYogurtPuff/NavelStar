@@ -101,7 +101,12 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   //    还是不是旧描述」，而只有作者自己敲进去的那一句才让「旧」这个字有确切所指。
   //    理由的全文在 `e2e/README.md`。
   await page.getByRole("button", { name: "世界观" }).click();
-  await page.getByRole("button", { name: "＋ 新建设定" }).click();
+  /*
+    ~~右栏那一节「条目」里的「＋ 新建设定」~~：2026-09-20 作者让增删搬到最左那一列
+    （「最左侧侧边栏添加「+ 新建」」）。屏幕上那颗现在写着「＋ 新建」，可及名字按当前
+    这一格分成「新建设定」/「新建资料」——这里要的是设定那一格。
+  */
+  await page.getByRole("button", { name: "新建设定" }).click();
 
   const cardTitleInput = page.getByRole("textbox", { name: "设定标题" });
   await expect(cardTitleInput).toBeVisible();

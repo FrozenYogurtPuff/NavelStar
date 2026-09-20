@@ -68,6 +68,20 @@ function openMaterials(seed: Work = work) {
 
 const body = () => screen.getByLabelText("资料正文") as HTMLTextAreaElement;
 const title = () => screen.getByLabelText("资料标题") as HTMLInputElement;
+
+/**
+ * 删掉列表里叫这个名字的那一份资料。
+ *
+ * ~~从前是右栏那一颗「删除资料」，删的是**右边正开着的那一份**~~——2026-09-20 作者让
+ * 增删搬到最左那一列（「移动到已有条目上hover有删除按钮」），于是删除长在**每一行自己
+ * 身上**，删的是**指着的那一行**。不传名字时删的是这一屏默认开着的那一份，好让下面那几条
+ * 「删了之后发什么请求」原样问得出来；「指着的 ≠ 开着的」那件事另有一条专门问
+ * （`删的是指着的那一份 —— 开着的那一份不受影响`）。
+ */
+const removeMaterial = (name?: string) =>
+  fireEvent.click(
+    screen.getByRole("button", { name: `删除 ${name ?? title().value}` }),
+  );
 const useWhen = () => screen.getByLabelText("何时参考") as HTMLInputElement;
 
 /**
@@ -78,8 +92,22 @@ const useWhen = () => screen.getByLabelText("何时参考") as HTMLInputElement;
  * 明说要的是**左边那一份**。
  */
 const listed = () =>
-  within(screen.getAllByRole("complementary")[0])
-    .getAllByRole("button")
+  /*
+   * **只数列表里那些行**（`[data-world-list]`），不是左栏里所有的按钮。
+   *
+   * ~~从前是 `getAllByRole("button")` 扫整个左栏~~：那时候左栏里除了行就只有一颗筛选
+   * 按钮，多数一颗还对得上。2026-09-20 左栏多了「＋ 新建」、每一行又多了一颗 ×，
+   * 这把尺当场就不准了——删一行数目会掉 2，而不是 1。
+   *
+   * 行是**没有 `aria-label`** 的那些：× 的可及名字是「删除 …」，行自己的名字就是它的
+   * 文字。这一条分得开，不必给行再加一个属性。
+   */
+  [
+    ...(document
+      .querySelector("[data-world-list]")
+      ?.querySelectorAll("button") ?? []),
+  ]
+    .filter((button) => button.getAttribute("aria-label") === null)
     .map((button) => button.textContent ?? "");
 
 function probe(): () => Session {
@@ -179,7 +207,7 @@ describe("资料 · editing reaches the package", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     openMaterials();
     const removed = title().value;
-    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+    removeMaterial();
 
     await waitFor(() => expect(writes(calls, "DELETE")).toHaveLength(1));
     expect(writes(calls, "DELETE")[0].url).toBe("/api/materials/m1");
@@ -219,7 +247,7 @@ describe("资料 · editing reaches the package", () => {
     });
     expect(touching()).toEqual([]);
 
-    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+    removeMaterial();
     await waitFor(() => expect(touching()).toHaveLength(2));
 
     expect(touching().map((call) => call.method)).toEqual(["PATCH", "DELETE"]);
@@ -231,7 +259,7 @@ describe("资料 · editing reaches the package", () => {
     vi.stubGlobal("confirm", vi.fn(() => false));
     openMaterials();
     const kept = title().value;
-    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+    removeMaterial();
 
     expect(title().value).toBe(kept);
 
@@ -301,7 +329,7 @@ describe("资料 · when the write does not land", () => {
     vi.stubGlobal("confirm", vi.fn(() => true));
     openMaterials();
     const before = listed();
-    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+    removeMaterial();
     expect(listed()).toHaveLength(before.length - 1);
 
     await waitFor(() => expect(writes(calls, "DELETE")).toHaveLength(1));

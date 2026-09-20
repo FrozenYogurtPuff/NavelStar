@@ -1496,7 +1496,13 @@ describe("关系卡上的影子", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     pick(removeItem());
     const before = realRelations();
-    fireEvent.click(screen.getByRole("button", { name: "删除条目" }));
+    /*
+      ~~右栏那颗「删除条目」~~ 2026-09-20 搬到了每一行自己身上（作者让增删移到最左
+      那一列）。闸没变：判据仍然只有 `session.liveLocked` 一个，摆在确认框之前。
+    */
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^删除 / })[0],
+    );
     await settleWrites();
     expect(confirm).not.toHaveBeenCalled();
     expect(realRelations()).toEqual(before);
@@ -1770,7 +1776,9 @@ describe("世界观页 · 补齐没有判据的那几道闸", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     pick(materialEdit());
     const before = realMaterials();
-    fireEvent.click(screen.getByRole("button", { name: "删除资料" }));
+    fireEvent.click(
+      screen.getAllByRole("button", { name: /^删除 / })[0],
+    );
     await settleWrites();
     expect(confirm).not.toHaveBeenCalled();
     expect(realMaterials()).toEqual(before);

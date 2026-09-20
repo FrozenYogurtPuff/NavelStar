@@ -356,57 +356,21 @@ describe("world page: dragging the cursor along the rail", () => {
   });
 });
 
-describe("world page: deleting the open card", () => {
-  const removeOpen = () =>
-    fireEvent.click(screen.getByRole("button", { name: "删除条目" }));
-
-  it("sits next to 新建设定 rather than in the card's heading", () => {
-    openWorld();
-    const remove = screen.getByRole("button", { name: "删除条目" });
-    const add = screen.getByRole("button", { name: "＋ 新建设定" });
-
-    // 加和减是同一张清单上的一对,放在一起。
-    expect(remove.parentElement).toBe(add.parentElement);
-    // 抬头里那个走了,不然两处都能删同一张卡。
-    expect(screen.queryByRole("button", { name: "删除" })).toBeNull();
-  });
-
-  it("says how many relations go with a concept", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    openWorld();
-    removeOpen();
-
-    // 沈砚 参与两条关系，作者有权在按下去之前知道。
-    expect(confirm.mock.calls[0][0]).toContain("2 条关系");
-    expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
-    confirm.mockRestore();
-  });
-
-  it("takes the relations with it once confirmed", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    openWorld();
-    removeOpen();
-
-    expect(screen.getByLabelText("设定标题")).not.toHaveValue("沈砚");
-    confirm.mockRestore();
-  });
-
-  it("deletes the relation instead when a relation is what is open", () => {
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
-    openWorld();
-    fireEvent.click(screen.getByRole("button", { name: /打开关系 怀疑 程录事/ }));
-    removeOpen();
-
-    // 关系没有连带失效的东西,不该借用概念那句话。
-    expect(confirm.mock.calls[0][0]).not.toContain("条关系");
-    // 删掉之后落回概念卡,沈砚 还在。
-    expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
-    expect(
-      screen.queryByRole("button", { name: /打开关系 怀疑 程录事/ }),
-    ).toBeNull();
-    confirm.mockRestore();
-  });
-});
+/*
+ * ~~`describe("world page: deleting the open card")`~~ 2026-09-20 整组撤掉。
+ *
+ * 那一组问的是右栏「条目」那一节里的「删除条目」——作者让把整节搬到左列
+ * （「条目删除，下面添加设定和删除设定移动到最左侧的侧边栏」），那颗按钮没有了。
+ *
+ * **删除的语义也跟着变了**：它删的是「右边正开着的那一条」，现在删的是「鼠标指着的
+ * 那一条」。两者在「指着的正好就是开着的那一条」时结果一样，所以下面那一组里专门有
+ * 一条挑**不是**正开着的去删，并断言开着的那一条没受影响——不这么写就分不出这两种
+ * 语义。
+ *
+ * 原来那一组里「一条概念带走几条关系」「关系不借用概念那句话」两件事没有丢：下面
+ * 那一组各有一条在问（`says how many relations a concept takes with it, as the card
+ * does` / `does not talk about relations when what goes is a relation`）。
+ */
 
 describe("world page: deleting from the list", () => {
   const aside = () => within(document.querySelector("aside")!);
@@ -434,6 +398,28 @@ describe("world page: deleting from the list", () => {
     removeFromList("程录事");
 
     expect(listed("程录事")).toBe(false);
+    confirm.mockRestore();
+  });
+
+  /**
+   * **删的是指着的那一条，不是开着的那一条。**
+   *
+   * 2026-09-20 之前删除长在右栏，删的是右边正开着的那一张卡；作者让它搬到每一行
+   * 自己身上之后，删的是鼠标指着的那一行。两种语义在「指着的正好就是开着的那一条」
+   * 时给出同样的结果——所以这一条**必须挑一条不是正开着的去删**，而且两头都要问：
+   * 那一条走了，开着的那一条还在。少问后半句的话，「删错成开着的那一条」照样绿。
+   */
+  it("删的是指着的那一条 —— 开着的那一条不受影响", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    // 打开的是 沈砚（`openWorld` 的落点），删的是另一条 程录事。
+    expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
+
+    removeFromList("程录事");
+
+    expect(listed("程录事")).toBe(false);
+    expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚");
+    expect(listed("沈砚")).toBe(true);
     confirm.mockRestore();
   });
 
@@ -816,64 +802,49 @@ describe("此刻: one clock, and each page's own viewing time", () => {
    * 回来——只是照它现在摆的地方去问。抬头是**按「此刻」这两个字找**到的：那一块
    * 要是没了，这里当场抛，不会退化成「随便找个还在的元素」。
    */
-  const nowBlock = () =>
-    within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByText(
-      "此刻",
-    ).parentElement!;
-
-  it("names the moment the manuscript is at, read-only, in the sidebar", () => {
+  /*
+   * ~~`nowBlock()`：侧栏抬头里那一块「此刻」~~ 2026-09-20 随那块抬头一起没了
+   * （作者：「删除这部分」）。靠它问话的四条跟着改写或撤掉：
+   *
+   * - ~~names the moment the manuscript is at, read-only, in the sidebar~~
+   * - ~~starts the world page wherever the caret is, not at a fixed moment~~
+   * - ~~says so in the sidebar once the world page is dialed away~~
+   * - ~~侧栏提醒里那颗「回到……」和版本条那颗是同一个字~~
+   *
+   * **它们问的三件事没有丢，只是都落到版本条上问**（版本条这一单一个字没动）：
+   * 「这一页此刻停在哪一刻」「拨走之后怎么回来」都由下面两条接着问；至于「两颗
+   * 按钮同一个字」——侧栏那一颗没了，屏幕上只剩版本条那一颗，**这件事本身不存在了**，
+   * 不是漏测。
+   */
+  it("世界观页默认停在光标那一刻", () => {
     openWorld();
-    // 光标在第三章,此刻是青绫抵司。侧边栏抬头说出来,世界观页默认就停在那里。
-    expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
+    // 光标在第三章，此刻是青绫抵司。
     expect(viewing()).toBe("青绫抵司");
   });
 
-  it("starts the world page wherever the caret is, not at a fixed moment", () => {
+  it("光标挪到别的章，这一页跟着挪", () => {
     openWrite();
-    // 光标挪到第二章,它钉在「名册被点」。「·」开头的那一个才是结构树里的
-    // 章行——页边面板此刻也提到「名册被点」。
+    // 「·」开头的那一个才是结构树里的章行。
     fireEvent.click(screen.getByRole("button", { name: /^·\s*2\s*名册/ }));
     goTo("世界观");
 
-    expect(within(nowBlock()).getByText("名册被点")).toBeInTheDocument();
     expect(viewing()).toBe("名册被点");
   });
 
-  it("says so in the sidebar once the world page is dialed away", () => {
+  it("拨走之后，版本条那颗「回到此刻」把它拨回来", () => {
     openWorld();
     view("结案前夜");
+    expect(viewing()).toBe("结案前夜");
 
-    expect(nowBlock()).toHaveTextContent("当前正在查看「结案前夜」时间点的版本");
-    // 拨动的是查看时间,此刻本身没有跟着走——它没有反向写入的口子。
-    expect(within(nowBlock()).getByText("青绫抵司")).toBeInTheDocument();
+    /*
+     * 这一条现在是「回到此刻」在这一页上**唯一**的出口（侧栏那一颗随抬头一起撤了），
+     * 所以它同时替那一块把守：这条路断了，作者拨走之后就回不来了。
+     */
+    fireEvent.click(screen.getByLabelText("回到此刻"));
 
-    fireEvent.click(within(nowBlock()).getByLabelText("回到此刻"));
     expect(viewing()).toBe("青绫抵司");
-    expect(within(nowBlock()).queryByLabelText("回到此刻")).toBeNull();
-  });
-
-  /**
-   * 作者 2026-09-12：问「屏幕上有两颗『回到现在』的按钮，功能一样、字不一样。要不要统一？」，
-   * 选「都叫『⟳ 回到此刻』」。
-   *
-   * 尺是世界观页版本条上那一颗（它本来就叫这个，这一单没动它）：侧栏提醒里那颗得和它一字不差
-   * ——看得见的字、读屏念的名字都算。**不写死那几个字**：哪天要一起改名，改尺那一颗、这一颗
-   * 跟着改就还是绿的；只改其中一颗，这一条当场红。
-   */
-  it("侧栏提醒里那颗「回到……」和版本条那颗是同一个字", () => {
-    openWorld();
-    view("结案前夜");
-
-    // 版本条那一颗：版本条最上面那一行里的按钮。「上一个更新版本」往上两层就是版本条本身，
-    // 先确认拿到的这一层真的包着「版本轴」，别取错了一块。
-    const railRoot = screen.getByLabelText("上一个更新版本").parentElement!.parentElement!;
-    expect(railRoot).toContainElement(rail());
-    const ruler = within(railRoot).getAllByRole("button")[0];
-    const banner = within(nowBlock()).getByRole("button");
-
-    expect(ruler.textContent?.trim()).not.toBe("");
-    expect(banner.textContent).toBe(ruler.textContent);
-    expect(banner.getAttribute("aria-label")).toBe(ruler.getAttribute("aria-label"));
+    // 回到此刻之后那颗按钮自己失效——它不该还能再按一次。
+    expect(screen.getByLabelText("回到此刻")).toBeDisabled();
   });
 
   it("leaves the write page where the caret put it", () => {
@@ -976,5 +947,114 @@ describe("版本对照横栏的箭头", () => {
     expect(bar.textContent).not.toMatch(/[▸▾⌄⌵⌃]/);
     // 「不含那个字符」光靠把箭头删掉也能满足，所以还要它真在那儿。
     expect(bar.querySelector("svg")).not.toBeNull();
+  });
+});
+
+/**
+ * 增删从右栏搬到最左那一列（作者 2026-09-20：「条目删除，下面添加设定和删除设定移动到
+ * 最左侧的侧边栏。即，最左侧侧边栏添加「+ 新建」。移动到已有条目上hover有删除按钮，
+ * 参考现在创作页中侧边栏的设计。」）。
+ *
+ * 设定与资料**两侧各一套**：两边各有各的列表、各建各的东西，只测一边的话另一边可以
+ * 整个没有而这一组照绿。
+ */
+describe("世界观页 · 增删搬到最左那一列", () => {
+  const leftColumn = () =>
+    within(document.querySelector("[data-world-list]")!.closest("aside")!);
+  const rightSidebar = () =>
+    within(screen.getByRole("complementary", { name: "统一侧边栏" }));
+
+  it("右栏上再没有「条目」那一节，连那句 hint 也没有", () => {
+    openWorld();
+
+    /*
+     * 两样都查。只查标题的话，一个「标题改了、内容还在」的实现照样绿；那句 hint 里
+     * 写着旧的删除语义（「删除针对右边正开着的那一条」），留在屏幕上会直接骗人。
+     */
+    expect(rightSidebar().queryByText("条目")).toBeNull();
+    expect(rightSidebar().queryByText(/删除针对右边正开着的/)).toBeNull();
+    // 反向对照：这一栏本身还在，「关系」那一节照旧（不是整条侧栏没了）。
+    // 「关系」在这一栏里出现不止一次（段标题 + 段里那几行），所以问的是「至少还有」。
+    expect(rightSidebar().getAllByText("关系").length).toBeGreaterThan(0);
+  });
+
+  it("设定：左列有「＋ 新建」，点了真的新建**并选中**", () => {
+    openWorld();
+    // 数「每一行自己那颗删除」——设定那一侧的行没有可及名字可认，这颗有。
+    const names = () =>
+      leftColumn()
+        .getAllByRole("button", { name: /^删除 / })
+        .map((one) => (one.getAttribute("aria-label") ?? "").replace("删除 ", ""));
+    const before = names();
+
+    fireEvent.click(leftColumn().getByRole("button", { name: "新建设定" }));
+
+    expect(names()).toHaveLength(before.length + 1);
+    /*
+     * **建完要选中它**。右边那一栏画的是「正开着的那一条」——不选中的话，作者按完
+     * 这颗按钮屏幕中间一个字都不会变，他会以为没建出来，然后再按几次。
+     *
+     * 判据写成「开着的那一条**不是原先任何一条**」，不写死新卡的种子文案：种子换个
+     * 写法（从空串变成「新的设定」之类）这一条不该红——它问的是「选中的是不是刚建的
+     * 那一条」。
+     */
+    const open = (screen.getByLabelText("设定标题") as HTMLInputElement).value;
+    expect(before).not.toContain(open);
+  });
+
+  it("资料：左列有「＋ 新建」，点了真的新建并选中", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
+    const names = () =>
+      leftColumn()
+        .getAllByRole("button", { name: /^删除 / })
+        .map((one) => (one.getAttribute("aria-label") ?? "").replace("删除 ", ""));
+    const before = names();
+
+    fireEvent.click(leftColumn().getByRole("button", { name: "新建资料" }));
+
+    expect(names()).toHaveLength(before.length + 1);
+    const open = (screen.getByLabelText("资料标题") as HTMLInputElement).value;
+    expect(before).not.toContain(open);
+  });
+
+  it("资料：每一行自己带删除，删的是那一行 —— 开着的那一份不受影响", () => {
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
+
+    const open = (screen.getByLabelText("资料标题") as HTMLInputElement).value;
+    const other = leftColumn()
+      .getAllByRole("button", { name: /^删除 / })
+      .map((one) => (one.getAttribute("aria-label") ?? "").replace("删除 ", ""))
+      .find((name) => name !== open);
+    expect(other, "夹具里只有一份资料，分不出「指着的」和「开着的」").toBeDefined();
+
+    fireEvent.click(
+      leftColumn().getByRole("button", { name: `删除 ${other as string}` }),
+    );
+
+    // 那一份走了，开着的那一份还在——两头都问，少一头就分不出「删错成开着的那一条」。
+    expect(
+      leftColumn().queryByRole("button", { name: `删除 ${other as string}` }),
+    ).toBeNull();
+    expect(screen.getByLabelText("资料标题")).toHaveValue(open);
+    confirm.mockRestore();
+  });
+
+  it("那颗删除是 **hover 才出现**的，不是一直显示", () => {
+    openWorld();
+    fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
+    const remove = leftColumn().getAllByRole("button", { name: /^删除 / })[0];
+
+    /*
+     * jsdom 不算 `:hover`，所以这里读的是类名——照实说这是一条读类名的判据。
+     * 钉的是那一对：平时 `opacity-0`，指到这一行（`group-hover`）才实，另加
+     * `focus-visible` 那一支管键盘（只靠 hover 的话，Tab 走过来的人面对的是一颗
+     * 看不见的按钮）。改成一直显示，这一条当场红。
+     */
+    expect(remove.className).toMatch(/\bopacity-0\b/);
+    expect(remove.className).toMatch(/group-hover:opacity-100/);
+    expect(remove.className).toMatch(/focus-visible:opacity-100/);
   });
 });
