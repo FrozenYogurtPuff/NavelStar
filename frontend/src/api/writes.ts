@@ -2266,10 +2266,24 @@ export type ManuscriptDraft = {
  * `line` 与 `volumeIndex` 是**可选的**：整份稿子一个标题都没认出来时，后端把全文
  * 当成一章、拿文件名做标题（`txt_import.py` 那条 `if not accepted:`），那一章既没
  * 有行号也没有卷。要求它们存在，那条真实分支会被判成「形状不对」。
+ *
+ * ## ~~`text`~~ 2026-09-20 起没有这一格
+ *
+ * be 的 `2766088` 把整段正文从预览回包里摘了（下行 4.55 MB → 85 KB，量出来的）：
+ * 画那棵树只用 `title` / `line` / `wordCount` / `firstLine`，**正文一处都没读**。
+ *
+ * **手写的类型不会因此报错，而且 `schema.ts` 也看不见**——后端把 `chapters` 声明成
+ * 不透明的 `list[dict[str, object]]`，OpenAPI 里根本没有这一层。所以这一格留在这里
+ * 就是一句谎：类型说必填的字符串，运行时是 `undefined`，下一个写 `chapter.text` 的人
+ * 会拿到空值还以为拿到了正文。
+ *
+ * **而且它当时已经把屏幕弄坏了**：下面 `isPreviewChapter` 是**运行时**守卫，它要求
+ * `text` 是字符串——后端不发之后每一次预览都过不了这道闸，作者看到的是
+ * 「TXT 预览的响应形状不对。」，不是那棵树。真后端回包核实过：章节键只剩
+ * `firstLine / line / title / volumeIndex / wordCount`。
  */
 export type PreviewChapter = {
   title: string;
-  text: string;
   firstLine: string;
   wordCount: number;
   line?: number;
@@ -2312,9 +2326,13 @@ export type ManuscriptImported = {
 };
 
 function isPreviewChapter(value: unknown): value is PreviewChapter {
+  /*
+    **不要求 `text`**（2026-09-20）。它是运行时那道闸，`PreviewChapter` 上那一格只管
+    编译期——后端 `2766088` 不发正文之后，这里每一次都判「形状不对」，屏幕上那棵树整个
+    不画。理由与那一格的去留写在 `PreviewChapter` 抬头。
+  */
   return (
     typeof field(value, "title") === "string" &&
-    typeof field(value, "text") === "string" &&
     typeof field(value, "firstLine") === "string" &&
     typeof field(value, "wordCount") === "number"
   );

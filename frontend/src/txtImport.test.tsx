@@ -73,9 +73,19 @@ const chosen = (bytes: BlobPart, name = "青绫记.txt") =>
 
 const REASON = "这种写法全书只出现 1 次，不像本书的章节写法";
 
+/*
+  **一章上没有 `text`。** 这不是省略——后端 `2766088` 起就不发整段正文了（下行
+  4.55 MB → 85 KB），画这棵树只用 `title` / `line` / `wordCount` / `firstLine`。
+
+  ~~这三份原来各带一格 `text`~~，**而那一格正是这一族当时没红的原因**：屏幕上每一次
+  预览都被运行时守卫判成「形状不对」（它当时要求 `text` 是字符串），而这里的夹具替它
+  补上了那一格，于是这一族全绿、作者那一侧全白。**夹具比真回包多一格，就等于替产品
+  圆了一个谎。**
+
+  键集合由下面那条「和后端真发的对得上」现从后端的形状读，不在这里手写第二份。
+*/
 const CH1 = {
   title: "第一章 起夜",
-  text: "雨落在瓦上，他没有起身。",
   firstLine: "雨落在瓦上，他没有起身。",
   wordCount: 12,
   line: 2,
@@ -83,7 +93,6 @@ const CH1 = {
 };
 const CH2 = {
   title: "第二章 再起",
-  text: "天亮的时候风停了。",
   firstLine: "天亮的时候风停了。",
   wordCount: 9,
   line: 4,
@@ -91,7 +100,6 @@ const CH2 = {
 };
 const CH3 = {
   title: "楔子",
-  text: "他后来才想起那一夜。",
   firstLine: "他后来才想起那一夜。",
   wordCount: 10,
   line: 6,
@@ -578,5 +586,42 @@ describe("导入前那个还原点", () => {
     ).toBeInTheDocument();
     // 「要不要先备份」不是一个选项：还原点是后端无条件建的。
     expect(within(panel).queryByRole("checkbox")).toBeNull();
+  });
+});
+
+/**
+ * **预览回包里没有正文，屏幕照样画得出来。**
+ *
+ * be 的 `2766088` 把整段正文从回包里摘了（下行 4.55 MB → 85 KB）。画那棵树只用
+ * `title` / `line` / `wordCount` / `firstLine`，正文一处都没读——**可屏幕当场就坏了**：
+ * `writes.ts` 的 `isPreviewChapter` 是**运行时**守卫，它当时要求 `text` 是字符串，
+ * 于是每一次预览都判「形状不对」，作者看到的是一行红字而不是那棵树。
+ *
+ * 三道本该拦住它的闸全没响：`schema.ts` 看不见（后端把 `chapters` 声明成不透明的
+ * `list[dict[str, object]]`）、`typecheck` 看不见（`PreviewChapter` 是**手写**的类型）、
+ * 这一族也看不见——**因为上面那几份夹具自己补了一格 `text`**，比真回包多一格，等于
+ * 替产品圆了那个谎。夹具那一格已经拿掉了，理由写在它头上。
+ *
+ * 「后端到底发了什么」由 `e2e/import-preview-shape.spec.ts` 问真后端；这一条问的是
+ * **另一头**：那一份喂进来，这一侧画不画得出来。
+ */
+describe("判据五 · 回包里没有正文", () => {
+  it("一章上没有 text，那棵树照样画得出来", async () => {
+    const { panel } = await reachThePreview();
+
+    // 前提：这一次回的那一份**确实**没有正文——夹具哪天又补回那一格，这一句先红。
+    for (const chapter of PREVIEW.chapters) {
+      expect(Object.keys(chapter), "夹具又替产品补上了 text").not.toContain("text");
+    }
+    /*
+      **断的是那棵树真的在**，不是「没报错」：守卫一旦又要求 `text`，这一份就过不了闸，
+      屏幕上剩的是「TXT 预览的响应形状不对。」——章名、那行总账全都不在。
+    */
+    expect(within(panel).getByText("第一章 起夜")).toBeInTheDocument();
+    expect(within(panel).getByText("第二章 再起")).toBeInTheDocument();
+    expect(
+      within(panel).getByText("认出 1 卷 2 章，另有 1 行像标题但没认。"),
+    ).toBeInTheDocument();
+    expect(within(panel).queryByText(/响应形状不对/)).toBeNull();
   });
 });
