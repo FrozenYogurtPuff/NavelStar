@@ -27,6 +27,8 @@ export function VolumesSurface() {
   const outlineTarget = session.outlineTarget;
   /** 正画着的那一条（L2 的落点）。大纲页**不自动跳**，只就地画（prd「范围细则」）。 */
   const liveTarget = session.liveTarget;
+  /** 影子那一族收的是分层，不是单独一条。见 `session.liveLayers`。 */
+  const liveLayers = session.liveLayers;
   /** 这一行现在叫什么。挪动那几类的绿影画的是同一条记录，名字跟着真实那一份走。 */
   const nameOf = (id: string): string | undefined =>
     work.chapters.find((one) => one.id === id)?.title;
@@ -336,7 +338,7 @@ export function VolumesSurface() {
             上会长成两个样子。
           */
           const shadow = liveShadowOf(
-            liveTarget,
+            liveLayers,
             { in: "chapters", volumeId: volume?.id ?? null },
             nameOf,
           );

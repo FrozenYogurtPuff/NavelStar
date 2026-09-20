@@ -288,6 +288,98 @@ describe("提议自己流过来", () => {
     });
   });
 
+  /**
+   * **本轮走过的那几处留在屏幕上**（作者 2026-09-20：「应该保持前 T-1 个 step 和最新的
+   * T step 同时显示」）。
+   *
+   * 这一组问的是**哪几处算走过的、按什么次序给**；「浅怎么叠」是影子那一层的事，判据在
+   * `liveShadow.test.ts` 的「叠加 · 前面走过的那几处留在屏幕上」。
+   */
+  describe("叠加 · 屏幕上同时画着哪几层", () => {
+    const ids = () => session().liveLayers.map((one) => one.target.itemId);
+    const faints = () => session().liveLayers.map((one) => one.faint);
+
+    /** 走到第 T 处：前 T-1 条都亮过一遍。 */
+    function walkTo(count: number) {
+      for (let step = 1; step < count; step += 1) {
+        act(() => session().liveStep(1));
+      }
+    }
+
+    it("走到第 3 处时，前两处仍在层里，而且只有当前这一处不是浅的", () => {
+      open();
+      arriveAndLocate(rename("i1", "c1", "一"), 0);
+      arriveAndLocate(rename("i2", "c2", "二"), 1);
+      arriveAndLocate(rename("i3", "c3", "三"), 2);
+      walkTo(3);
+
+      expect(showingId()).toBe("i3");
+      // **次序就是队列的次序**（= 卡片从上往下那一份），当前这一条排在最后。
+      expect(ids()).toEqual(["i1", "i2", "i3"]);
+      expect(faints()).toEqual([true, true, false]);
+    });
+
+    it("还没走到的那几处不在层里 —— 叠的是「走过的」，不是「队列里全部」", () => {
+      /*
+        只按「在队列里」给的话，AI 刚提完一轮、作者一处都还没看，屏幕上就先铺满了几十条
+        浅影。作者说的是「前 T-1 个 step」，走过才算。
+      */
+      open();
+      arriveAndLocate(rename("i1", "c1", "一"), 0);
+      arriveAndLocate(rename("i2", "c2", "二"), 1);
+      arriveAndLocate(rename("i3", "c3", "三"), 2);
+
+      expect(showingId()).toBe("i1");
+      expect(ids()).toEqual(["i1"]);
+    });
+
+    it("按「上一处」退回去看：排在后面的那几处照样留着", () => {
+      /*
+        **判据是「亮过」，不是「排在当前这一条前面」。** 按下标切的话，作者往回翻一处，
+        他刚看过的那几处会凭空消失一片。
+      */
+      open();
+      arriveAndLocate(rename("i1", "c1", "一"), 0);
+      arriveAndLocate(rename("i2", "c2", "二"), 1);
+      walkTo(2);
+      expect(showingId()).toBe("i2");
+
+      act(() => session().liveStep(-1));
+      expect(showingId()).toBe("i1");
+      expect(ids()).toEqual(["i1", "i2"]);
+      expect(faints()).toEqual([false, true]);
+    });
+
+    it("采纳其中一处：它退出屏幕，其余不受影响", () => {
+      open();
+      arriveAndLocate(rename("i1", "c1", "一"), 0);
+      arriveAndLocate(rename("i2", "c2", "二"), 1);
+      walkTo(2);
+      expect(ids()).toEqual(["i1", "i2"]);
+
+      // 处理掉第一处：它没有 diff 可画了，不留浅影（CONTROL 的口径）。
+      act(() => session().noteProposalSettled("i1"));
+      expect(ids()).toEqual(["i2"]);
+      expect(showingId()).toBe("i2");
+    });
+
+    it("新一轮开始：层清空，不把上一轮的浅影带过来", () => {
+      open();
+      arriveAndLocate(rename("i1", "c1", "一"), 0);
+      arriveAndLocate(rename("i2", "c2", "二"), 1);
+      walkTo(2);
+      expect(ids()).toEqual(["i1", "i2"]);
+
+      /*
+        **清空走的是 `enable`**（`liveInit` 从头开始），和「重新打开 live mode」同一条路
+        ——累加的范围是「本轮」，这是 CONTROL 定的口径。`round` 那一支只恢复自动跳、
+        不清队列，所以这里扳的是前者。
+      */
+      act(() => session().liveExit());
+      expect(ids()).toEqual([]);
+    });
+  });
+
   it("同一条又来一次：合到原来那一条上，不排第二次", () => {
     open();
     const one = rename("i1", "c1", "夜巡");

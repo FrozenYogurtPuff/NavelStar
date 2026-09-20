@@ -77,10 +77,34 @@ export type LiveGhost = {
   note: string;
 };
 
+/**
+ * **浅不浅**：本轮已经走过的那几处画得很浅，正看着的这一处画正常
+ * （作者 2026-09-20：「前面的 T-1 个 step 可以是颜色非常浅的 diff，最后一个 step 是
+ * 正常的 diff 显示」）。
+ *
+ * 这一格只说**哪一层**，不说浅到什么程度——具体多浅是渲染那一头的事（`liveShadowUi`），
+ * 判据问的也是关系（浅的那一层不透明度必须低于正常那一层），不是某个写死的数值。
+ */
+export type LiveFaint = { faint: boolean };
+
+/**
+ * 屏幕上同时画着的一层。`faint` 为真 = 本轮已经走过的那几处之一。
+ *
+ * **次序承重**：这一串按队列的次序给（= 卡片从上往下那一份），而且**正看着的那一条排在
+ * 最后**——同一行同时落在两层里时后写的赢，于是它的记号盖在浅影上面。
+ */
+export type LiveLayer = { target: LiveTarget; faint: boolean };
+
+/** 一层自己算出来的记号，还没说浅不浅。 */
+type RawShadow = {
+  rows: Record<string, LiveRowMark>;
+  ghosts: LiveGhost[];
+};
+
 export type LiveShadow = {
   /** 按行 id。没有记号的行不在表里。 */
-  rows: Readonly<Record<string, LiveRowMark>>;
-  ghosts: readonly LiveGhost[];
+  rows: Readonly<Record<string, LiveRowMark & LiveFaint>>;
+  ghosts: readonly (LiveGhost & LiveFaint)[];
 };
 
 /**
@@ -115,6 +139,9 @@ export type LiveGroup =
 
 export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
 
+/** 一层自己那一份的空值。和 `NO_SHADOW` 分开，因为它还没说浅不浅。 */
+const NO_RAW: RawShadow = { rows: {}, ghosts: [] };
+
 /**
  * 一条提议 → 这一组列表上该画的影子。
  *
@@ -122,11 +149,40 @@ export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
  * 现在叫什么**，绿影上写谁的名字见 `ghostTitle`。
  */
 export function liveShadowOf(
-  target: LiveTarget | null,
+  layers: readonly LiveLayer[],
   group: LiveGroup,
   nameOf: (id: string) => string | undefined,
 ): LiveShadow {
-  if (target === null) return NO_SHADOW;
+  if (layers.length === 0) return NO_SHADOW;
+  const rows: Record<string, LiveRowMark & LiveFaint> = {};
+  const ghosts: (LiveGhost & LiveFaint)[] = [];
+  for (const layer of layers) {
+    const one = oneShadowOf(layer.target, group, nameOf);
+    /*
+      **同一行落在两层里时，浅的不许盖住正常的。**
+
+      判据是 `faint`，**不是先后**：层按队列次序给（= 卡片从上往下那一份），而正看着的
+      那一条在那一份里排第几不一定——作者按「上一处」退回去看时它就排在前面。按先后判的
+      那一版当场把「退回去看」那条判红了。
+
+      浅盖浅：后写的赢（两处都只是「本轮动过」，没有谁更要紧）。
+    */
+    for (const [id, mark] of Object.entries(one.rows)) {
+      const held = rows[id];
+      if (held !== undefined && !held.faint && layer.faint) continue;
+      rows[id] = { ...mark, faint: layer.faint };
+    }
+    for (const ghost of one.ghosts) ghosts.push({ ...ghost, faint: layer.faint });
+  }
+  return { rows, ghosts };
+}
+
+/** 一层自己那一份。层与层怎么叠是上面那一个的事。 */
+function oneShadowOf(
+  target: LiveTarget,
+  group: LiveGroup,
+  nameOf: (id: string) => string | undefined,
+): RawShadow {
   const paint = target.paint;
   if (paint.of === "structure") {
     return structureShadow(paint.subject, paint.unit, paint.before, paint.after, group);
@@ -135,7 +191,7 @@ export function liveShadowOf(
     return fieldsShadow(paint.subject, paint.before, paint.after, paint.from, paint.to, group, nameOf);
   }
   // 正文那两类（`manuscript`）和一整格字那两类（`value`）不落在列表上。
-  return NO_SHADOW;
+  return { rows: {}, ghosts: [] };
 }
 
 /* ==========================================================================
@@ -157,7 +213,7 @@ export type LiveBand =
   /** 要消失的一条界（合），画红。和 `splitAt` 对称：多一条 / 少几条，一眼看得出。 */
   | { of: "mergeAt"; at: number };
 
-export const NO_BANDS: readonly LiveBand[] = [];
+export const NO_BANDS: readonly (LiveBand & LiveFaint)[] = [];
 
 /**
  * 一条提议 → **这一章正文**上该画的候选范围。
@@ -198,11 +254,28 @@ export const NO_BANDS: readonly LiveBand[] = [];
  * 就不画那一条——同「定位不住就不画」。
  */
 export function liveBandsOf(
-  target: LiveTarget | null,
+  layers: readonly LiveLayer[],
+  chapterId: string,
+  rangeOf: (beatId: string) => LiveSpan | null,
+): readonly (LiveBand & LiveFaint)[] {
+  /*
+    **逐层算、按序接起来**：浅的在前、正看着的那一条在最后，于是它的色带画在浅影上面
+    （同 `liveShadowOf` 那一段，也是「后写的赢」）。层内红先绿后那条承诺一个字没改。
+  */
+  const all: (LiveBand & LiveFaint)[] = [];
+  for (const layer of layers) {
+    for (const band of oneBandsOf(layer.target, chapterId, rangeOf)) {
+      all.push({ ...band, faint: layer.faint });
+    }
+  }
+  return all;
+}
+
+function oneBandsOf(
+  target: LiveTarget,
   chapterId: string,
   rangeOf: (beatId: string) => LiveSpan | null,
 ): readonly LiveBand[] {
-  if (target === null) return NO_BANDS;
   const paint = target.paint;
   if (paint.of === "structure") {
     const cut = paint.splitAt;
@@ -238,7 +311,7 @@ export function liveBandsOf(
  * 不落在列表上的那两族：原地改几格字、整格字换一份
  * ========================================================================== */
 
-export const NO_FIELDS: readonly LiveFieldDiff[] = [];
+export const NO_FIELDS: readonly (LiveFieldDiff & LiveFaint)[] = [];
 
 /**
  * 一条提议在**某一条记录自己身上**改了哪几格。
@@ -248,14 +321,22 @@ export const NO_FIELDS: readonly LiveFieldDiff[] = [];
  * 挪窝的那几类回空表——它们要画的是红影绿影，不是这一格前后。
  */
 export function liveFieldsOf(
-  target: LiveTarget | null,
+  layers: readonly LiveLayer[],
   subject: string,
-): readonly LiveFieldDiff[] {
-  if (target === null) return NO_FIELDS;
-  const paint = target.paint;
-  if (paint.of !== "fields" || paint.subject !== subject) return NO_FIELDS;
-  if (paint.from !== null || paint.to !== null) return NO_FIELDS;
-  return fieldDiffs(paint.before, paint.after);
+): readonly (LiveFieldDiff & LiveFaint)[] {
+  /*
+    **一条记录身上只画一层**，不叠：这几格是「这一格从什么改成什么」，同一格叠两份
+    前后，读出来是一句自相矛盾的话（「甲→乙」压着「甲→丙」）。
+
+    取**最后一层**里说得上话的那一条——层按队列次序给、正看着的那一条在最后，所以
+    作者正在看的那一处赢。它只在浅那几层里出现时，照浅的画：那张卡本轮被动过，
+    屏幕上得留着这件事（浅的判据就是这么来的）。
+  */
+  const hit = pickLayer(layers, subject, "fields");
+  if (hit === null) return NO_FIELDS;
+  const paint = hit.target.paint;
+  if (paint.of !== "fields" || paint.from !== null || paint.to !== null) return NO_FIELDS;
+  return fieldDiffs(paint.before, paint.after).map((one) => ({ ...one, faint: hit.faint }));
 }
 
 /**
@@ -265,13 +346,36 @@ export function liveFieldsOf(
  * 对照，不是行上的一串红绿（`LivePaint` 的 `value` 那一支说了同一件事）。
  */
 export function liveValueOf(
-  target: LiveTarget | null,
+  layers: readonly LiveLayer[],
   subject: string,
-): { before: string; after: string } | null {
-  if (target === null) return null;
-  const paint = target.paint;
-  if (paint.of !== "value" || paint.subject !== subject) return null;
-  return { before: paint.before, after: paint.after };
+): ({ before: string; after: string } & LiveFaint) | null {
+  // 同 `liveFieldsOf`：一整块正文上只画一层。
+  const hit = pickLayer(layers, subject, "value");
+  if (hit === null) return null;
+  const paint = hit.target.paint;
+  if (paint.of !== "value") return null;
+  return { before: paint.before, after: paint.after, faint: hit.faint };
+}
+
+/**
+ * 这一条记录身上该画哪一层。
+ *
+ * **正看着的那一层优先**，其次才是浅的里面最后那一条——判据是 `faint` 不是先后，理由与
+ * `liveShadowOf` 那一段一字不差（作者退回去看时，当前那一层不在末尾）。
+ */
+function pickLayer(
+  layers: readonly LiveLayer[],
+  subject: string,
+  of: "fields" | "value",
+): LiveLayer | null {
+  let faintHit: LiveLayer | null = null;
+  for (const layer of layers) {
+    const paint = layer.target.paint;
+    if (paint.of !== of || paint.subject !== subject) continue;
+    if (!layer.faint) return layer;
+    faintHit = layer;
+  }
+  return faintHit;
 }
 
 /**
@@ -296,11 +400,11 @@ function fieldsShadow(
   to: LiveSlot | null,
   group: LiveGroup,
   nameOf: (id: string) => string | undefined,
-): LiveShadow {
+): RawShadow {
   // 两头都没有位置 = 没挪窝，改的是这一行自己的某几格字。
   if (from === null && to === null) {
     const fields = fieldDiffs(before, after);
-    return fields.length === 0 ? NO_SHADOW : { rows: { [subject]: { of: "changed", fields } }, ghosts: [] };
+    return fields.length === 0 ? NO_RAW : { rows: { [subject]: { of: "changed", fields } }, ghosts: [] };
   }
   const rows: Record<string, LiveRowMark> = {};
   // 两头都有位置 = 挪动：原地那一行照旧画着、罩一层红，绿影另画在新位置上。
@@ -447,8 +551,8 @@ function structureShadow(
   before: readonly StructureLine[],
   after: readonly StructureLine[],
   group: LiveGroup,
-): LiveShadow {
-  if (!matchesUnit(unit, group)) return NO_SHADOW;
+): RawShadow {
+  if (!matchesUnit(unit, group)) return NO_RAW;
   const rows: Record<string, LiveRowMark> = {};
   const beforeIds = new Set(before.map((line) => line.id));
   const afterIds = new Set(after.map((line) => line.id));

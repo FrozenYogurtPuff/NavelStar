@@ -216,7 +216,7 @@ function TimelineList({
    * 文件夹」的绿影画到顶层去。
    */
   const shadowAt = (parentId: string | null) =>
-    liveShadowOf(session.liveTarget, { in: "timePoints", parentId }, timeNameOf);
+    liveShadowOf(session.liveLayers, { in: "timePoints", parentId }, timeNameOf);
 
   const forbidden = dragging
     ? timeSubtreeIds(currentWork.timeNodes, dragging)

@@ -40,7 +40,7 @@ export function RelationSection({
    * 而同一条关系在两端的卡上都要画得出来。
    */
   const shadow = liveShadowOf(
-    session.liveTarget,
+    session.liveLayers,
     { in: "relations", cardId: concept.id },
     (id) => currentWork.concepts.find((one) => one.id === id)?.title,
   );

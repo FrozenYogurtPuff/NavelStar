@@ -449,6 +449,29 @@ export function liveShowing<T>(state: LiveState<T>): LiveQueued<T> | null {
 }
 
 /**
+ * **本轮已经走过、还没处理掉的那几处**——当前这一条不在里面（作者 2026-09-20：「比如我
+ * 添加了五个设定卡片，在 T step 中看不到前 T-1 个 step 的内容。应该保持前 T-1 个 step
+ * 和最新的 T step 同时显示，前面的 T-1 个 step 可以是颜色非常浅的 diff，最后一个 step
+ * 是正常的 diff 显示。」）。
+ *
+ * **判据是「亮过」（`revealedAt !== null`），不是「排在当前这一条前面」**：作者按「上一处」
+ * 退回去看时，排在他后面的那几处是**已经走过**的，照样该留在屏幕上；按下标切的话它们会
+ * 凭空消失一片。
+ *
+ * **次序就是队列的次序**（= 卡片从上往下那一份，见 `LiveQueued.rank`），不在这里另排：
+ * 浅影的排布和卡片的排布必须是同一份，理由和队列那一段一字不差。
+ *
+ * 已经应用 / 放弃的那几条**不在里面**：它们没有 diff 可画了（CONTROL 的口径：按现有规矩
+ * 退出屏幕，不留浅影）。
+ */
+export function liveTrail<T>(state: LiveState<T>): readonly LiveQueued<T>[] {
+  const current = liveShowing(state);
+  return state.queue.filter(
+    (one) => !one.settled && one.revealedAt !== null && one !== current,
+  );
+}
+
+/**
  * 胶囊上那句「第 n / N 处」。
  *
  * `total` 数的是**这一轮一共提了几处**，已经应用 / 放弃掉的照旧算在里面：作者处理掉

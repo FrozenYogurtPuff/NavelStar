@@ -12,7 +12,7 @@ import type { ReactNode } from "react";
  */
 
 import { diffChars, markClass } from "../diff";
-import type { LiveGhost, LiveRowMark } from "../liveShadow";
+import type { LiveFaint, LiveGhost, LiveRowMark } from "../liveShadow";
 import { useSession } from "../session";
 import { useRevealItem } from "./CollabDock";
 
@@ -109,17 +109,43 @@ export function LiveHit({
  * 只往外层加几个类。红影那一档特意不用 `opacity`：淡下去像「这一行没启用」，而它说的
  * 是「这一行要被拿掉」。
  */
-export function liveMarkClass(mark: LiveRowMark | undefined): string {
+export function liveMarkClass(mark: (LiveRowMark & LiveFaint) | undefined): string {
   if (mark === undefined) return "";
+  const tone = mark.faint ? FAINT_TONE : FULL_TONE;
   switch (mark.of) {
     case "removed":
-      return "bg-[#f6e0e0] ring-1 ring-[#e3bcbc]";
+      return tone.removed;
     case "focus":
-      return "bg-[#fdf7ec] ring-1 ring-[#d8b775]";
+      return tone.focus;
     case "changed":
-      return "bg-[#fdf7ec] ring-1 ring-[#e6d3ae]";
+      return tone.changed;
   }
 }
+
+/** 正看着的那一处：原样，一个字没改。 */
+const FULL_TONE = {
+  removed: "bg-[#f6e0e0] ring-1 ring-[#e3bcbc]",
+  focus: "bg-[#fdf7ec] ring-1 ring-[#d8b775]",
+  changed: "bg-[#fdf7ec] ring-1 ring-[#e6d3ae]",
+} as const;
+
+/**
+ * 本轮已经走过的那几处：**很浅**（作者 2026-09-20：「前面的 T-1 个 step 可以是颜色
+ * 非常浅的 diff」）。
+ *
+ * **浅只落在底色和描边上，一个字都不碰。** 这一条是承重的，不是审美：作者那本书一章
+ * 一万多字、一轮可能几十条提议，叠到十几层时整页都是浅底——**字要是也跟着淡，他就读不了
+ * 稿子了**（CONTROL 2026-09-20 点名要当心的正是这件事）。所以这里用的是底色的 alpha
+ * （`/30`、`/40`），不是 `opacity-*`：`opacity` 会把这一行连字一起淡掉。
+ *
+ * 同理不动逐字 diff 那几段的颜色（`markClass`）：那是「改了哪几个字」，浅到看不见就等于
+ * 没画。浅与不浅靠底色分，一眼就分得开。
+ */
+const FAINT_TONE = {
+  removed: "bg-[#f6e0e0]/30 ring-1 ring-[#e3bcbc]/40",
+  focus: "bg-[#fdf7ec]/40 ring-1 ring-[#d8b775]/40",
+  changed: "bg-[#fdf7ec]/40 ring-1 ring-[#e6d3ae]/40",
+} as const;
 
 /**
  * 行尾那一句短话：那个色块说的是什么。
@@ -130,7 +156,7 @@ export function liveMarkClass(mark: LiveRowMark | undefined): string {
  * **改名那一档回 `undefined`**：名字上那串红绿自己就是那句话，再写一句「提议改这一行」
  * 是同一件事说两遍。
  */
-export function liveMarkLabel(mark: LiveRowMark | undefined): string | undefined {
+export function liveMarkLabel(mark: (LiveRowMark & LiveFaint) | undefined): string | undefined {
   if (mark === undefined) return undefined;
   switch (mark.of) {
     case "removed":
@@ -149,7 +175,7 @@ export function liveMarkLabel(mark: LiveRowMark | undefined): string | undefined
  * 逐字用 `diffChars`，和正文上那一份同一个函数——改名是一行字，长不到要上下对照那一
  * 步（`diffLayout` 那条判据是给整段正文的）。
  */
-export function LiveName({ mark, title }: { mark: LiveRowMark | undefined; title: string }) {
+export function LiveName({ mark, title }: { mark: (LiveRowMark & LiveFaint) | undefined; title: string }) {
   /*
     **没有影子的时候一层壳都不加。** 包一个 `<span>` 看着没差别，DOM 里却多了一层：
     `volumes.test.tsx` 数的就是章名那一格有几个孩子（写了章纲两格、没写一格），多一层
@@ -197,7 +223,7 @@ export function LiveCharDiff({ before, after }: { before: string; after: string 
  * 和 `LiveName` 分开，因为名字那一格画在行上原来放名字的地方，剩下的只能另起一行。
  * 名字那一格在这里跳过，不然同一格会画两遍。
  */
-export function LiveFields({ mark }: { mark: LiveRowMark | undefined }) {
+export function LiveFields({ mark }: { mark: (LiveRowMark & LiveFaint) | undefined }) {
   if (mark === undefined || mark.of !== "changed") return null;
   const rest = mark.fields.filter((one) => one.key !== "title");
   if (rest.length === 0) return null;

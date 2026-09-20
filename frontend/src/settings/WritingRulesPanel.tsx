@@ -42,7 +42,7 @@ export function WritingRulesPanel() {
    * 这一栏上的影子。守则只追加，没有落点（`LiveSlot` 的 `writingRules` 那一支），
    * 所以绿影一律落在「这一组最前」那一格上。
    */
-  const shadow = liveShadowOf(session.liveTarget, { in: "writingRules" }, () => undefined);
+  const shadow = liveShadowOf(session.liveLayers, { in: "writingRules" }, () => undefined);
   /** 正在新增的那一行；`null` = 没在新增（「＋ 新增一条」还没按）。 */
   const [draft, setDraft] = useState<string | null>(null);
 

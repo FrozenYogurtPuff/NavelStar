@@ -127,6 +127,7 @@ import {
   type StoryTime,
 } from "./model";
 import type { LiveTarget } from "./liveTarget";
+import type { LiveLayer } from "./liveShadow";
 import type { SettingsCategoryId } from "./settings/panel";
 import {
   currentLiveModeEnabled,
@@ -139,6 +140,7 @@ import {
   livePosition,
   liveReduce,
   liveShowing,
+  liveTrail,
   liveVersions,
   liveUnseenCount,
   type LiveEvent,
@@ -515,6 +517,14 @@ export type Session = {
    * （`liveShadow.ts`）。`null` = 没在看任何一条。
    */
   liveTarget: LiveTarget | null;
+  /**
+   * **屏幕上同时画着的那几层**，按队列的次序（= 卡片从上往下那一份），**正看着的那一条
+   * 排在最后**：本轮已经走过的那几处画得很浅，它画正常。
+   *
+   * 影子那一族（`liveShadow.ts` 的四个助手）收的是它，不是 `liveTarget`——要画的从来
+   * 不止一层。`liveTarget` 留着给别的用途（锁不锁、正文预览是哪一条）。
+   */
+  liveLayers: readonly LiveLayer[];
   /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
   clearChangePreview: () => void;
   /**
@@ -1838,6 +1848,31 @@ function SessionState({
    * 那件事只有渲染那一头知道（章树一卷一组、节拍行一章一组、大纲页又是另一棵）。
    */
   const liveTarget = liveShown === null ? null : liveShown.target.target;
+  /**
+   * **屏幕上同时画着的那几层**：本轮已经走过的那几处（浅）+ 正看着的这一处（正常）。
+   *
+   * 作者 2026-09-20：「应该保持前 T-1 个 step 和最新的 T step 同时显示，前面的 T-1 个
+   * step 可以是颜色非常浅的 diff，最后一个 step 是正常的 diff 显示。」
+   *
+   * **次序就是队列的次序**——也就是卡片从上往下那一份（`LiveQueued.rank`）。这一层不另排：
+   * 浅影的排布和卡片的排布必须是同一份，理由和队列那一段一字不差。
+   *
+   * **当前这一条就摆在它自己那一格上，不挪到末尾。** 头一版把它挪到末尾，为的是让它的
+   * 记号盖住浅影（「后写的赢」）——那一版当场红在「按上一处退回去看」上：作者往回翻一处，
+   * 层的次序就成了 `i2 i1`，而卡片是 `i1 i2`。**谁盖住谁**改由 `liveShadow.ts` 那一头按
+   * `faint` 判（浅的不许盖住正常的），和次序无关。
+   *
+   * 给的仍是整份 `LiveTarget`，不在这里算影子：影子要按「画的是哪一组」算，而那件事只有
+   * 渲染那一头知道（章树一卷一组、节拍行一章一组、大纲页又是另一棵）。
+   */
+  const liveLayers = useMemo<readonly LiveLayer[]>(() => {
+    const shown = liveShowing(live);
+    return live.queue.flatMap((one) =>
+      one.settled || (one.revealedAt === null && one !== shown)
+        ? []
+        : [{ target: one.target.target, faint: one !== shown }],
+    );
+  }, [live]);
   const liveNav = useMemo(() => {
     const position = livePosition(live);
     return position === null
@@ -5613,6 +5648,7 @@ function SessionState({
       },
       clearChangePreview: () => runLive({ kind: "dismiss" }),
       liveTarget,
+      liveLayers,
       liveEnabled: live.enabled,
       liveLocked: liveIsLocked(live),
       liveNav,
@@ -6286,6 +6322,7 @@ function SessionState({
       writingTarget,
       changePreview,
       live,
+      liveLayers,
       liveNav,
       liveVersionNav,
       pendingAsk,

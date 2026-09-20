@@ -322,8 +322,8 @@ export function TensedEditor({
    * `place.worldTimeId`（`session.tsx` 那一段），所以这里的 `viewingId` 就是那一刻，
    * 不必也不该在这一层再挑一次时刻。
    */
-  const liveText = liveValueOf(session.liveTarget, id);
-  const liveFields = liveFieldsOf(session.liveTarget, id);
+  const liveText = liveValueOf(session.liveLayers, id);
+  const liveFields = liveFieldsOf(session.liveLayers, id);
 
   const inForce = versionAt(currentWork, card, viewingId);
   const own = viewingId !== null && viewingId in card.snapshots;

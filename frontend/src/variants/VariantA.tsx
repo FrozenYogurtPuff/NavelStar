@@ -46,7 +46,7 @@ import {
   stashRestoreNotice,
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
-import { ghostsAfter, liveShadowOf, NO_SHADOW, type LiveRowMark, type LiveShadow } from "../liveShadow";
+import { ghostsAfter, liveShadowOf, NO_SHADOW, type LiveFaint, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
 import { LiveFields, LiveGhostCard, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { useSession } from "../session";
@@ -972,12 +972,12 @@ function NodeTree({
   */
   const nameOf = (id: string): string | undefined => nodeById(currentWork, id)?.title;
   const mine = liveShadowOf(
-    session.liveTarget,
+    session.liveLayers,
     { in: "planNodes", lineId: node.lineId, parentId: node.parentId },
     nameOf,
   );
   const below = liveShadowOf(
-    session.liveTarget,
+    session.liveLayers,
     { in: "planNodes", lineId: node.lineId, parentId: node.id },
     nameOf,
   );
@@ -1134,7 +1134,7 @@ function NodeCard({
   selected: boolean;
   dragging?: boolean;
   /** live 正画着的那一条在这张卡上的记号（红影 / 逐字 diff / 「就是这一行」）。 */
-  mark?: LiveRowMark;
+  mark?: LiveRowMark & LiveFaint;
   onSelect: () => void;
   onDrill: () => void;
   onDelete?: () => void;
@@ -1591,7 +1591,7 @@ function PlanWorkbench() {
   const nodeNameOf = (id: string): string | undefined => nodeById(currentWork, id)?.title;
   /** 某一根脉络**顶层**那一组的影子。顶层最前那一行绿影只有这里问得到——它前面没有真行。 */
   const rootShadowOf = (lineId: string) =>
-    liveShadowOf(session.liveTarget, { in: "planNodes", lineId, parentId: null }, nodeNameOf);
+    liveShadowOf(session.liveLayers, { in: "planNodes", lineId, parentId: null }, nodeNameOf);
   const goToLayer = (node?: PlanNode) => {
     if (node) {
       session.setPlanFocus(node.parentId);
@@ -1676,7 +1676,7 @@ function PlanWorkbench() {
           于是屏幕上必须有话说清楚**为什么什么都没发生**——否则静默的空操作和
           悄悄失败的写入，在作者眼里是同一个样子。 */}
       {activeLineId === null && <p className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#f7f3ee] px-3 py-2 text-[12px] leading-5 text-[#a0958a]">这个包还没有故事线，插入位按下去不会有节点落下来。先在左边〔新建故事线〕建一条。</p>}
-      <NodeChain currentWork={currentWork} nodes={currentNodes} shadow={liveShadowOf(session.liveTarget, { in: "planNodes", lineId: shownLineId, parentId: focusNode?.id ?? null }, nodeNameOf)} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
+      <NodeChain currentWork={currentWork} nodes={currentNodes} shadow={liveShadowOf(session.liveLayers, { in: "planNodes", lineId: shownLineId, parentId: focusNode?.id ?? null }, nodeNameOf)} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div></>}</div>
       {/* ~~这台侧边栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
@@ -2108,7 +2108,7 @@ function RelationCard({
    * 作者一跳过来看到的是一张没有任何记号的卡。
    */
   const mark = liveShadowOf(
-    session.liveTarget,
+    session.liveLayers,
     { in: "relations", cardId: relation.aId },
     (id) => currentWork.concepts.find((one) => one.id === id)?.title,
   ).rows[relation.id];
@@ -2425,7 +2425,7 @@ function WorldWorkbench() {
     currentWork.concepts.find((one) => one.id === id)?.title ??
     currentWork.materials.find((one) => one.id === id)?.title;
   /** 资料卡那一列上的影子（全书一组）。 */
-  const materialShadow = liveShadowOf(session.liveTarget, { in: "materials" }, worldNameOf);
+  const materialShadow = liveShadowOf(session.liveLayers, { in: "materials" }, worldNameOf);
   /*
     正看着的这一条是不是「往资料里新添一张卡」。
 

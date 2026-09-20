@@ -28,6 +28,8 @@ import {
   liveValueOf,
   NO_SHADOW,
   type LiveGroup,
+  type LiveLayer,
+  type LiveShadow,
 } from "./liveShadow";
 import { isUnlocatable, liveTargetOf, type LiveSpan, type LiveTarget } from "./liveTarget";
 
@@ -298,6 +300,15 @@ const inChapter = (chapterId: string): LiveGroup => ({ in: "beats", chapterId })
  * 章那六类
  * ========================================================================== */
 
+/**
+ * 把一条落点包成**一层**：这一族多数用例问的是「一条提议该画什么」，那就是
+ * 「正看着的这一条」（`faint: false`）。叠加本身由「叠加：前面走过的那几处留在屏幕上」
+ * 那一组专门问，那里自己拼多层。
+ */
+function shown(target: LiveTarget | null): readonly LiveLayer[] {
+  return target === null ? [] : [{ target, faint: false }];
+}
+
 describe("章节列表六类", () => {
   it("改名：那一行上逐字 diff，不动位置", () => {
     const target = targetOf(
@@ -309,9 +320,10 @@ describe("章节列表六类", () => {
       }),
       chapterWork(),
     );
-    const shadow = liveShadowOf(target, inVolume("v1"), chapterNameOf);
+    const shadow = liveShadowOf(shown(target), inVolume("v1"), chapterNameOf);
     expect(shadow.ghosts).toEqual([]);
     expect(shadow.rows["c1"]).toEqual({
+      faint: false,
       of: "changed",
       fields: [{ key: "title", label: "名字", before: "入司", after: "夜巡" }],
     });
@@ -333,10 +345,10 @@ describe("章节列表六类", () => {
       }),
       chapterWork(),
     );
-    const shadow = liveShadowOf(target, inVolume("v2"), chapterNameOf);
+    const shadow = liveShadowOf(shown(target), inVolume("v2"), chapterNameOf);
     expect(shadow.rows).toEqual({});
     // 书里还没有 c9，名字只能从提议那一格来。
-    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "", moved: false }]);
+    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "", moved: false, faint: false }]);
   });
 
   it("新添：id 撞上书里已有的一章，绿影上仍是提议里那个名字", () => {
@@ -360,9 +372,9 @@ describe("章节列表六类", () => {
       }),
       chapterWork(),
     );
-    const shadow = liveShadowOf(target, inVolume("v2"), chapterNameOf);
+    const shadow = liveShadowOf(shown(target), inVolume("v2"), chapterNameOf);
     expect(chapterNameOf("c3")).toBe("青绫纸");
-    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "", moved: false }]);
+    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "", moved: false, faint: false }]);
   });
 
   it("删除：原行红影，不从列表里拿掉，也不画绿影", () => {
@@ -375,8 +387,8 @@ describe("章节列表六类", () => {
       }),
       chapterWork(),
     );
-    const shadow = liveShadowOf(target, inVolume("v1"), chapterNameOf);
-    expect(shadow.rows).toEqual({ c3: { of: "removed", into: null, moved: false } });
+    const shadow = liveShadowOf(shown(target), inVolume("v1"), chapterNameOf);
+    expect(shadow.rows).toEqual({ c3: { of: "removed", into: null, moved: false, faint: false } });
     expect(shadow.ghosts).toEqual([]);
   });
 
@@ -390,15 +402,15 @@ describe("章节列表六类", () => {
       }),
       chapterWork(),
     );
-    const from = liveShadowOf(target, inVolume("v1"), chapterNameOf);
+    const from = liveShadowOf(shown(target), inVolume("v1"), chapterNameOf);
     // 挪动：两头都有位置，所以是「挪走」，不是「删掉」——下游那句话按它分。
-    expect(from.rows).toEqual({ c3: { of: "removed", into: null, moved: true } });
+    expect(from.rows).toEqual({ c3: { of: "removed", into: null, moved: true, faint: false } });
     expect(from.ghosts).toEqual([]);
 
-    const to = liveShadowOf(target, inVolume("v2"), chapterNameOf);
-    expect(to.ghosts).toEqual([{ afterId: "c7", title: "青绫纸", note: "", moved: true }]);
+    const to = liveShadowOf(shown(target), inVolume("v2"), chapterNameOf);
+    expect(to.ghosts).toEqual([{ afterId: "c7", title: "青绫纸", note: "", moved: true, faint: false }]);
     // 红影按行 id 发，卷二这一组里没有 c3 这一行，画不到它头上。
-    expect(to.rows).toEqual({ c3: { of: "removed", into: null, moved: true } });
+    expect(to.rows).toEqual({ c3: { of: "removed", into: null, moved: true, faint: false } });
   });
 
   it("挪动：作者刚给这一章改过名，绿影上是新名字——提议里根本没有名字这一格", () => {
@@ -423,14 +435,14 @@ describe("章节列表六类", () => {
     if (target.paint.of !== "fields") throw new Error("夹具坏了：挪章该是字段族");
     expect(Object.keys(target.paint.after)).toEqual(["volumeId", "afterId"]);
 
-    const to = liveShadowOf(target, inVolume("v2"), renamed);
-    expect(to.ghosts).toEqual([{ afterId: "c7", title: "甲", note: "", moved: true }]);
+    const to = liveShadowOf(shown(target), inVolume("v2"), renamed);
+    expect(to.ghosts).toEqual([{ afterId: "c7", title: "甲", note: "", moved: true, faint: false }]);
   });
 
   it("拆：被拆的那一行标出来，切出来的新行排在它后面画绿影", () => {
     const target = targetOf(splitChapterItem(), splitWork());
-    const shadow = liveShadowOf(target, inVolume(null), splitNameOf);
-    expect(shadow.rows["sA"]).toEqual({ of: "focus" });
+    const shadow = liveShadowOf(shown(target), inVolume(null), splitNameOf);
+    expect(shadow.rows["sA"]).toEqual({ of: "focus", faint: false });
     expect(shadow.ghosts).toHaveLength(1);
     expect(shadow.ghosts[0].afterId).toBe("sA");
     expect(shadow.ghosts[0].title).toBe("火起");
@@ -438,11 +450,11 @@ describe("章节列表六类", () => {
 
   it("合：被并掉的那一行红影并说去了哪儿，留下的那一行标出来", () => {
     const target = targetOf(mergeChapterItem(), splitWork());
-    const shadow = liveShadowOf(target, inVolume(null), splitNameOf);
+    const shadow = liveShadowOf(shown(target), inVolume(null), splitNameOf);
     expect(shadow.ghosts).toEqual([]);
-    expect(shadow.rows["sA"]).toEqual({ of: "focus" });
+    expect(shadow.rows["sA"]).toEqual({ of: "focus", faint: false });
     expect(shadow.rows["sB"]).toMatchObject({ of: "removed" });
-    expect(shadow.rows["sB"]).not.toEqual({ of: "removed", into: null, moved: false });
+    expect(shadow.rows["sB"]).not.toEqual({ of: "removed", into: null, moved: false, faint: false });
   });
 });
 
@@ -470,9 +482,9 @@ describe("节拍六类", () => {
       }),
       beatWork(),
     );
-    const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
+    const shadow = liveShadowOf(shown(target), inChapter("c3"), beatNameOf);
     expect(shadow.rows).toEqual({});
-    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "火光", note: "", moved: false }]);
+    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "火光", note: "", moved: false, faint: false }]);
   });
 
   it("删除：原行红影", () => {
@@ -485,8 +497,8 @@ describe("节拍六类", () => {
       }),
       beatWork(),
     );
-    const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
-    expect(shadow.rows).toEqual({ b5: { of: "removed", into: null, moved: false } });
+    const shadow = liveShadowOf(shown(target), inChapter("c3"), beatNameOf);
+    expect(shadow.rows).toEqual({ b5: { of: "removed", into: null, moved: false, faint: false } });
     expect(shadow.ghosts).toEqual([]);
   });
 
@@ -500,9 +512,9 @@ describe("节拍六类", () => {
       }),
       beatWork(),
     );
-    const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
-    expect(shadow.rows).toEqual({ b4: { of: "removed", into: null, moved: true } });
-    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "雨停", note: "", moved: true }]);
+    const shadow = liveShadowOf(shown(target), inChapter("c3"), beatNameOf);
+    expect(shadow.rows).toEqual({ b4: { of: "removed", into: null, moved: true, faint: false } });
+    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "雨停", note: "", moved: true, faint: false }]);
   });
 
   it("改范围：那一行上逐字 diff，位置不动", () => {
@@ -515,7 +527,7 @@ describe("节拍六类", () => {
       }),
       beatWork(),
     );
-    const shadow = liveShadowOf(target, inChapter("c3"), beatNameOf);
+    const shadow = liveShadowOf(shown(target), inChapter("c3"), beatNameOf);
     expect(shadow.ghosts).toEqual([]);
     const mark = shadow.rows["b5"];
     expect(mark?.of).toBe("changed");
@@ -528,8 +540,8 @@ describe("节拍六类", () => {
 
   it("拆：被拆的那一拍标出来，切出来的新拍排在它后面", () => {
     const target = targetOf(splitBeatItem(), splitWork());
-    const shadow = liveShadowOf(target, inChapter("sB"), splitNameOf);
-    expect(shadow.rows["bB1"]).toEqual({ of: "focus" });
+    const shadow = liveShadowOf(shown(target), inChapter("sB"), splitNameOf);
+    expect(shadow.rows["bB1"]).toEqual({ of: "focus", faint: false });
     expect(shadow.ghosts).toHaveLength(1);
     expect(shadow.ghosts[0].afterId).toBe("bB1");
     expect(shadow.ghosts[0].title).toBe("二段");
@@ -537,9 +549,9 @@ describe("节拍六类", () => {
 
   it("合：被并掉的那一拍红影，留下的那一拍标出来", () => {
     const target = targetOf(mergeBeatItem(), splitWork());
-    const shadow = liveShadowOf(target, inChapter("sA"), splitNameOf);
+    const shadow = liveShadowOf(shown(target), inChapter("sA"), splitNameOf);
     expect(shadow.ghosts).toEqual([]);
-    expect(shadow.rows["bA2"]).toEqual({ of: "focus" });
+    expect(shadow.rows["bA2"]).toEqual({ of: "focus", faint: false });
     expect(shadow.rows["bA3"]).toMatchObject({ of: "removed" });
   });
 });
@@ -559,9 +571,9 @@ describe("组", () => {
       }),
       chapterWork(),
     );
-    expect(liveShadowOf(target, inVolume("v1"), chapterNameOf).ghosts).toEqual([]);
-    expect(liveShadowOf(target, inVolume(null), chapterNameOf).ghosts).toEqual([]);
-    expect(liveShadowOf(target, inVolume("v2"), chapterNameOf).ghosts).toHaveLength(1);
+    expect(liveShadowOf(shown(target), inVolume("v1"), chapterNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(shown(target), inVolume(null), chapterNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(shown(target), inVolume("v2"), chapterNameOf).ghosts).toHaveLength(1);
   });
 
   it("节拍那一族的绿影不画到章那一组上，反过来也一样", () => {
@@ -583,20 +595,20 @@ describe("组", () => {
       }),
       beatWork(),
     );
-    expect(liveShadowOf(beatAdd, inVolume("v1"), beatNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(shown(beatAdd), inVolume("v1"), beatNameOf).ghosts).toEqual([]);
     // 「c3」既是章 id 也是节拍那一组的组名，正好试一下两边没串。
-    expect(liveShadowOf(beatAdd, inVolume(null), beatNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(shown(beatAdd), inVolume(null), beatNameOf).ghosts).toEqual([]);
   });
 
   it("拆节拍那一份不画到章那一棵树上（量词对不上）", () => {
     const target = targetOf(splitBeatItem(), splitWork());
-    expect(liveShadowOf(target, inVolume(null), splitNameOf)).toEqual(NO_SHADOW);
-    expect(liveShadowOf(target, inChapter("sB"), splitNameOf).ghosts).toHaveLength(1);
+    expect(liveShadowOf(shown(target), inVolume(null), splitNameOf)).toEqual(NO_SHADOW);
+    expect(liveShadowOf(shown(target), inChapter("sB"), splitNameOf).ghosts).toHaveLength(1);
   });
 
   it("拆章那一份不画到节拍那一截上", () => {
     const target = targetOf(splitChapterItem(), splitWork());
-    expect(liveShadowOf(target, inChapter("sA"), splitNameOf)).toEqual(NO_SHADOW);
+    expect(liveShadowOf(shown(target), inChapter("sA"), splitNameOf)).toEqual(NO_SHADOW);
   });
 });
 
@@ -606,7 +618,7 @@ describe("组", () => {
 
 describe("不画", () => {
   it("没在看任何一条：什么都不画", () => {
-    expect(liveShadowOf(null, inVolume("v1"), chapterNameOf)).toEqual(NO_SHADOW);
+    expect(liveShadowOf(shown(null), inVolume("v1"), chapterNameOf)).toEqual(NO_SHADOW);
   });
 
   it("正文那两类不落在列表上", () => {
@@ -620,8 +632,8 @@ describe("不画", () => {
       }),
       work({ chapters: { c1: text } }),
     );
-    expect(liveShadowOf(target, inVolume("v1"), chapterNameOf)).toEqual(NO_SHADOW);
-    expect(liveShadowOf(target, inChapter("c1"), chapterNameOf)).toEqual(NO_SHADOW);
+    expect(liveShadowOf(shown(target), inVolume("v1"), chapterNameOf)).toEqual(NO_SHADOW);
+    expect(liveShadowOf(shown(target), inChapter("c1"), chapterNameOf)).toEqual(NO_SHADOW);
   });
 });
 
@@ -630,12 +642,13 @@ describe("不画", () => {
  * ========================================================================== */
 
 describe("ghostsAfter", () => {
-  const shadow = {
+  // `faint` 这一族不关心，一律给「正看着的那一层」。
+  const shadow: LiveShadow = {
     rows: {},
     ghosts: [
-      { afterId: "c7", title: "甲", note: "", moved: false },
-      { afterId: null, title: "乙", note: "", moved: false },
-      { afterId: "c7", title: "丙", note: "", moved: false },
+      { afterId: "c7", title: "甲", note: "", moved: false, faint: false },
+      { afterId: null, title: "乙", note: "", moved: false, faint: false },
+      { afterId: "c7", title: "丙", note: "", moved: false, faint: false },
     ],
   };
 
@@ -672,16 +685,16 @@ describe("正文候选范围", () => {
       红在前是**这一层给渲染的承诺**，不是巧合：两段叠着时绿画在红上面，露出来的那截
       红正好是「要让出去的那一段」。倒过来摆，屏幕上就只剩一片红。
     */
-    expect(liveBandsOf(target, "c3", beatSpanOf)).toEqual([
-      { of: "removed", start: 0, end: 9 },
-      { of: "added", start: 0, end: 5 },
+    expect(liveBandsOf(shown(target), "c3", beatSpanOf)).toEqual([
+      { of: "removed", start: 0, end: 9, faint: false },
+      { of: "added", start: 0, end: 5, faint: false },
     ]);
   });
 
   it("改范围：作者翻到别的章就一段都不画", () => {
     const target = targetOf(rangeItem(0, 5), beatWork());
     // 范围是正文里的偏移，不认章的话这两段会画到作者正打开的任何一章上。
-    expect(liveBandsOf(target, "c1", beatSpanOf)).toEqual([]);
+    expect(liveBandsOf(shown(target), "c1", beatSpanOf)).toEqual([]);
   });
 
   it("新添一拍带范围：只画绿", () => {
@@ -703,7 +716,7 @@ describe("正文候选范围", () => {
       }),
       beatWork(),
     );
-    expect(liveBandsOf(target, "c3", beatSpanOf)).toEqual([{ of: "added", start: 37, end: 45 }]);
+    expect(liveBandsOf(shown(target), "c3", beatSpanOf)).toEqual([{ of: "added", start: 37, end: 45, faint: false }]);
   });
 
   it("新添一拍还没定范围：一段都不画", () => {
@@ -726,18 +739,18 @@ describe("正文候选范围", () => {
       beatWork(),
     );
     // 那一拍本来就还没压在正文上，画一段 [0,0) 的色带是替它编一个位置。
-    expect(liveBandsOf(target, "c3", beatSpanOf)).toEqual([]);
+    expect(liveBandsOf(shown(target), "c3", beatSpanOf)).toEqual([]);
   });
 
   it("拆一拍：只画切点那条界", () => {
     const target = targetOf(splitBeatItem(), splitWork());
-    expect(liveBandsOf(target, "sB", beatSpanOf)).toEqual([{ of: "splitAt", at: 5 }]);
+    expect(liveBandsOf(shown(target), "sB", beatSpanOf)).toEqual([{ of: "splitAt", at: 5, faint: false }]);
   });
 
   it("拆一章：同一条界，画在被拆那一章上", () => {
     const target = targetOf(splitChapterItem(), splitWork());
-    expect(liveBandsOf(target, "sA", beatSpanOf)).toEqual([{ of: "splitAt", at: 11 }]);
-    expect(liveBandsOf(target, "sB", beatSpanOf)).toEqual([]);
+    expect(liveBandsOf(shown(target), "sA", beatSpanOf)).toEqual([{ of: "splitAt", at: 11, faint: false }]);
+    expect(liveBandsOf(shown(target), "sB", beatSpanOf)).toEqual([]);
   });
 
   it("合两拍：被并掉那一拍的起点画一条要消失的界，不铺色", () => {
@@ -749,18 +762,18 @@ describe("正文候选范围", () => {
       那几拍的红整个盖住，屏幕上只剩一片绿。拆画多出来的一条界、合画消失的那几条，
       两者对称。
     */
-    expect(liveBandsOf(targetOf(mergeBeatItem(), splitWork()), "sA", beatSpanOf)).toEqual([
-      { of: "mergeAt", at: 11 },
+    expect(liveBandsOf(shown(targetOf(mergeBeatItem(), splitWork())), "sA", beatSpanOf)).toEqual([
+      { of: "mergeAt", at: 11, faint: false },
     ]);
   });
 
   it("合两章：一条界都不画——章与章之间那条界不在任何一章的字里面", () => {
-    expect(liveBandsOf(targetOf(mergeChapterItem(), splitWork()), "sA", beatSpanOf)).toEqual([]);
+    expect(liveBandsOf(shown(targetOf(mergeChapterItem(), splitWork())), "sA", beatSpanOf)).toEqual([]);
   });
 
   it("合两拍：作者翻到别的章就不画", () => {
     // 被并掉那一拍在 `sA`，认章这一道闸挡的就是这一下。
-    expect(liveBandsOf(targetOf(mergeBeatItem(), splitWork()), "sB", beatSpanOf)).toEqual([]);
+    expect(liveBandsOf(shown(targetOf(mergeBeatItem(), splitWork())), "sB", beatSpanOf)).toEqual([]);
   });
 
   it("没有范围这一说的那几类：一段都不画", () => {
@@ -773,11 +786,11 @@ describe("正文候选范围", () => {
       }),
       chapterWork(),
     );
-    expect(liveBandsOf(rename, "c1", beatSpanOf)).toEqual([]);
+    expect(liveBandsOf(shown(rename), "c1", beatSpanOf)).toEqual([]);
   });
 
   it("没在看任何一条：一段都不画", () => {
-    expect(liveBandsOf(null, "c3", beatSpanOf)).toEqual([]);
+    expect(liveBandsOf(shown(null), "c3", beatSpanOf)).toEqual([]);
   });
 });
 
@@ -838,16 +851,16 @@ describe("计划节点四类", () => {
       }),
       treeWork(),
     );
-    expect(liveShadowOf(target, inLine("l1", null), treeNameOf).ghosts).toEqual([
-      { afterId: "n1", title: "新节点", note: "", moved: false },
+    expect(liveShadowOf(shown(target), inLine("l1", null), treeNameOf).ghosts).toEqual([
+      { afterId: "n1", title: "新节点", note: "", moved: false, faint: false },
     ]);
     /*
       **两维都要比。** 只比 `parentId` 的话，`l2` 那一根的顶层（`parentId` 同样是 `null`）
       也会画上一行绿影——作者在另一根脉络上看见一个凭空多出来的节点。
     */
-    expect(liveShadowOf(target, inLine("l2", null), treeNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(shown(target), inLine("l2", null), treeNameOf).ghosts).toEqual([]);
     // 只比 `lineId` 的话，`n1` 底下那一层也会画。
-    expect(liveShadowOf(target, inLine("l1", "n1"), treeNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(shown(target), inLine("l1", "n1"), treeNameOf).ghosts).toEqual([]);
   });
 
   it("挪动：原位置红影 + 新位置绿影，绿影上是它现在的名字", () => {
@@ -860,9 +873,9 @@ describe("计划节点四类", () => {
       }),
       treeWork(),
     );
-    const shadow = liveShadowOf(target, inLine("l1", null), treeNameOf);
-    expect(shadow.rows).toEqual({ n4: { of: "removed", into: null, moved: true } });
-    expect(shadow.ghosts).toEqual([{ afterId: "n1", title: "当众揭穿", note: "", moved: true }]);
+    const shadow = liveShadowOf(shown(target), inLine("l1", null), treeNameOf);
+    expect(shadow.rows).toEqual({ n4: { of: "removed", into: null, moved: true, faint: false } });
+    expect(shadow.ghosts).toEqual([{ afterId: "n1", title: "当众揭穿", note: "", moved: true, faint: false }]);
   });
 
   it("删除：原行红影，不画绿影——那一行还在树上", () => {
@@ -875,8 +888,8 @@ describe("计划节点四类", () => {
       }),
       treeWork(),
     );
-    const shadow = liveShadowOf(target, inLine("l1", null), treeNameOf);
-    expect(shadow.rows).toEqual({ n2: { of: "removed", into: null, moved: false } });
+    const shadow = liveShadowOf(shown(target), inLine("l1", null), treeNameOf);
+    expect(shadow.rows).toEqual({ n2: { of: "removed", into: null, moved: false, faint: false } });
     expect(shadow.ghosts).toEqual([]);
   });
 
@@ -890,7 +903,7 @@ describe("计划节点四类", () => {
       }),
       treeWork(),
     );
-    expect(liveShadowOf(target, inLine("l1", null), treeNameOf)).toEqual(NO_SHADOW);
+    expect(liveShadowOf(shown(target), inLine("l1", null), treeNameOf)).toEqual(NO_SHADOW);
   });
 });
 
@@ -905,10 +918,10 @@ describe("时刻四类", () => {
       }),
       treeWork(),
     );
-    expect(liveShadowOf(target, underPoint("p1"), treeNameOf).ghosts).toEqual([
-      { afterId: "t3", title: "初雪那夜", note: "", moved: false },
+    expect(liveShadowOf(shown(target), underPoint("p1"), treeNameOf).ghosts).toEqual([
+      { afterId: "t3", title: "初雪那夜", note: "", moved: false, faint: false },
     ]);
-    expect(liveShadowOf(target, underPoint(null), treeNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(shown(target), underPoint(null), treeNameOf).ghosts).toEqual([]);
   });
 
   it("挪动：跨层挪，红影在原来那一层、绿影在新那一层", () => {
@@ -921,12 +934,12 @@ describe("时刻四类", () => {
       }),
       treeWork(),
     );
-    const from = liveShadowOf(target, underPoint(null), treeNameOf);
-    expect(from.rows).toEqual({ t1: { of: "removed", into: null, moved: true } });
+    const from = liveShadowOf(shown(target), underPoint(null), treeNameOf);
+    expect(from.rows).toEqual({ t1: { of: "removed", into: null, moved: true, faint: false } });
     expect(from.ghosts).toEqual([]);
 
-    const to = liveShadowOf(target, underPoint("p1"), treeNameOf);
-    expect(to.ghosts).toEqual([{ afterId: "t3", title: "那一夜", note: "", moved: true }]);
+    const to = liveShadowOf(shown(target), underPoint("p1"), treeNameOf);
+    expect(to.ghosts).toEqual([{ afterId: "t3", title: "那一夜", note: "", moved: true, faint: false }]);
   });
 
   it("删除：原行红影，不画绿影", () => {
@@ -939,8 +952,8 @@ describe("时刻四类", () => {
       }),
       treeWork(),
     );
-    const shadow = liveShadowOf(target, underPoint(null), treeNameOf);
-    expect(shadow.rows).toEqual({ t2: { of: "removed", into: null, moved: false } });
+    const shadow = liveShadowOf(shown(target), underPoint(null), treeNameOf);
+    expect(shadow.rows).toEqual({ t2: { of: "removed", into: null, moved: false, faint: false } });
     expect(shadow.ghosts).toEqual([]);
   });
 
@@ -954,9 +967,10 @@ describe("时刻四类", () => {
       }),
       treeWork(),
     );
-    const shadow = liveShadowOf(target, underPoint(null), treeNameOf);
+    const shadow = liveShadowOf(shown(target), underPoint(null), treeNameOf);
     expect(shadow.ghosts).toEqual([]);
     expect(shadow.rows["t1"]).toEqual({
+      faint: false,
       of: "changed",
       fields: [{ key: "title", label: "标题", before: "那一夜", after: "初雪那夜" }],
     });
@@ -1012,9 +1026,10 @@ describe("资料卡两类", () => {
       }),
       worldWork(),
     );
-    const shadow = liveShadowOf(target, { in: "materials" }, worldNameOf);
+    const shadow = liveShadowOf(shown(target), { in: "materials" }, worldNameOf);
     expect(shadow.ghosts).toEqual([]);
     expect(shadow.rows["m1"]).toEqual({
+      faint: false,
       of: "changed",
       fields: [
         {
@@ -1042,9 +1057,9 @@ describe("资料卡两类", () => {
       }),
       worldWork(),
     );
-    const shadow = liveShadowOf(target, { in: "materials" }, worldNameOf);
+    const shadow = liveShadowOf(shown(target), { in: "materials" }, worldNameOf);
     expect(shadow.rows).toEqual({});
-    expect(shadow.ghosts).toEqual([{ afterId: "m1", title: "新资料", note: "", moved: false }]);
+    expect(shadow.ghosts).toEqual([{ afterId: "m1", title: "新资料", note: "", moved: false, faint: false }]);
   });
 });
 
@@ -1062,18 +1077,18 @@ describe("关系卡两类", () => {
       判定层那两格给的是 **id**（`a_id: "k1"`），不是名字——照抄上去屏幕上会出现一行
       「k1 隶属 k2」。所以绿影上那两个名字是去书里查的。
     */
-    const expected = [{ afterId: null, title: "沈砚 —隶属→ 巡夜司", note: "", moved: false }];
-    expect(liveShadowOf(target, { in: "relations", cardId: "k1" }, worldNameOf).ghosts).toEqual(
+    const expected = [{ afterId: null, title: "沈砚 —隶属→ 巡夜司", note: "", moved: false, faint: false }];
+    expect(liveShadowOf(shown(target), { in: "relations", cardId: "k1" }, worldNameOf).ghosts).toEqual(
       expected,
     );
-    expect(liveShadowOf(target, { in: "relations", cardId: "k2" }, worldNameOf).ghosts).toEqual(
+    expect(liveShadowOf(shown(target), { in: "relations", cardId: "k2" }, worldNameOf).ghosts).toEqual(
       expected,
     );
   });
 
   it("新建：不沾边的那张卡上一行都不画", () => {
     const target = targetOf(addItem(), worldWork());
-    expect(liveShadowOf(target, { in: "relations", cardId: "k5" }, worldNameOf).ghosts).toEqual([]);
+    expect(liveShadowOf(shown(target), { in: "relations", cardId: "k5" }, worldNameOf).ghosts).toEqual([]);
   });
 
   it("删除：两端的卡上都画红影，不画绿影", () => {
@@ -1087,8 +1102,8 @@ describe("关系卡两类", () => {
       worldWork(),
     );
     for (const cardId of ["k1", "k5"]) {
-      const shadow = liveShadowOf(target, { in: "relations", cardId }, worldNameOf);
-      expect(shadow.rows["rel1"]).toEqual({ of: "removed", into: null, moved: false });
+      const shadow = liveShadowOf(shown(target), { in: "relations", cardId }, worldNameOf);
+      expect(shadow.rows["rel1"]).toEqual({ of: "removed", into: null, moved: false, faint: false });
       expect(shadow.ghosts).toEqual([]);
     }
   });
@@ -1134,17 +1149,18 @@ describe("不落在列表上的那两族：认的是哪一条记录", () => {
       对照，而两边都不报错（CONTROL 2026-09-18 拆掉它跑全量 3418 条一条没红）。
     */
     const target = targetOf(describeItem(), cardWork());
-    expect(liveValueOf(target, "k1")).toEqual({
+    expect(liveValueOf(shown(target), "k1")).toEqual({
       before: "沈砚，已受伤。",
       after: "巡夜司夜官，肩上带伤。",
+      faint: false,
     });
-    expect(liveValueOf(target, "k2")).toBeNull();
+    expect(liveValueOf(shown(target), "k2")).toBeNull();
   });
 
   it("原地改几格字：同样只认这一条自己", () => {
     const target = targetOf(existenceItem(), cardWork());
-    expect(liveFieldsOf(target, "k1").length).toBeGreaterThan(0);
-    expect(liveFieldsOf(target, "k2")).toEqual([]);
+    expect(liveFieldsOf(shown(target), "k1").length).toBeGreaterThan(0);
+    expect(liveFieldsOf(shown(target), "k2")).toEqual([]);
   });
 
   it("挪窝的那几类不走这两支——它们要画的是红影绿影，不是这一格前后", () => {
@@ -1156,8 +1172,8 @@ describe("不落在列表上的那两族：认的是哪一条记录", () => {
       }),
       worldWork(),
     );
-    expect(liveFieldsOf(target, "m9")).toEqual([]);
-    expect(liveValueOf(target, "m9")).toBeNull();
+    expect(liveFieldsOf(shown(target), "m9")).toEqual([]);
+    expect(liveValueOf(shown(target), "m9")).toBeNull();
   });
 });
 
@@ -1175,8 +1191,144 @@ describe("写作守则", () => {
       守则那一族**没有 `title` 这一格**（`assessWritingRuleAdd` 摆的就是 `{ text }`）。
       一律问 `title` 的话，屏幕上是一行空白的绿影——看得见、读不出。
     */
-    expect(liveShadowOf(target, { in: "writingRules" }, worldNameOf).ghosts).toEqual([
-      { afterId: null, title: "别用比喻堆砌", note: "", moved: false },
+    expect(liveShadowOf(shown(target), { in: "writingRules" }, worldNameOf).ghosts).toEqual([
+      { afterId: null, title: "别用比喻堆砌", note: "", moved: false, faint: false },
     ]);
+  });
+});
+
+/* ==========================================================================
+ * 叠加：本轮走过的那几处留在屏幕上
+ * ========================================================================== */
+
+/**
+ * 作者 2026-09-20：「比如我添加了五个设定卡片，在 T step 中看不到前 T-1 个 step 的内容。
+ * 应该保持前 T-1 个 step 和最新的 T step 同时显示，前面的 T-1 个 step 可以是颜色非常浅的
+ * diff，最后一个 step 是正常的 diff 显示。」
+ *
+ * 这一组问的是**影子这一层怎么叠**。「哪几处算走过的」「按什么次序给」是会话那一头的事
+ * （`liveTrail` / `liveLayers`），判据在 `live-stream.test.tsx`。
+ */
+describe("叠加 · 前面走过的那几处留在屏幕上", () => {
+  /** 改 `c1` 的名字。`faint` 由调用方说。 */
+  const renameLayer = (chapterId: string, title: string, was: string, faint: boolean): LiveLayer => ({
+    target: targetOf(
+      item({
+        id: `r-${chapterId}`,
+        kind: "chapter.rename",
+        target: { chapterId },
+        payload: { chapterId, title },
+        base: { title: was },
+      }),
+      chapterWork(),
+    ),
+    faint,
+  });
+
+  it("走到第 T 处时，前面那几处仍在屏幕上", () => {
+    const shadow = liveShadowOf(
+      [renameLayer("c1", "夜巡", "入司", true), renameLayer("c2", "改名册", "名册", false)],
+      inVolume("v1"),
+      chapterNameOf,
+    );
+    /*
+      **两行都在**。只问当前那一行的话，「只显示最新一处」那一版照样绿——而那正是作者
+      报的毛病。
+    */
+    expect(Object.keys(shadow.rows).sort()).toEqual(["c1", "c2"]);
+  });
+
+  it("前面那几处是浅的，当前这一处不是 —— 断的是两者不同，不是某个写死的值", () => {
+    const shadow = liveShadowOf(
+      [renameLayer("c1", "夜巡", "入司", true), renameLayer("c2", "改名册", "名册", false)],
+      inVolume("v1"),
+      chapterNameOf,
+    );
+    expect(shadow.rows["c1"]?.faint).toBe(true);
+    expect(shadow.rows["c2"]?.faint).toBe(false);
+    /*
+      **两处一起断**。只断「前面那几处是浅的」，把 `faint` 写成恒 `true` 也绿——那时屏幕上
+      每一处都浅，作者分不出他正在看哪一处。
+    */
+  });
+
+  it("同一行落在两层里：浅的那一层盖不住正看着的那一层，**哪怕它排在后面**", () => {
+    /*
+      **「后面」这两个字是这一条的命门。** 层按队列次序给（= 卡片从上往下那一份），而
+      正看着的那一条在那一份里排第几**不一定**——作者按「上一处」退回去看时，它排在前面，
+      浅的那几层排在它后面。
+
+      所以谁盖住谁只能按 `faint` 判，不能按先后判。头一版这条用例把浅的那一层摆在**前面**，
+      于是「按先后」和「按 faint」给出同一个结果——把那条规矩整句删掉，这一组照样全绿
+      （实跑过）。摆成浅的在后，它才咬得住。
+    */
+    const shadow = liveShadowOf(
+      [renameLayer("c1", "夜巡", "入司", false), renameLayer("c1", "旧提法", "入司", true)],
+      inVolume("v1"),
+      chapterNameOf,
+    );
+    expect(shadow.rows["c1"]?.faint).toBe(false);
+    const mark = shadow.rows["c1"];
+    if (mark?.of !== "changed") throw new Error("该是改名那一档");
+    expect(mark.fields[0]?.after).toBe("夜巡");
+  });
+
+  it("一条记录身上：浅的那一层同样盖不住正看着的那一层", () => {
+    // 同上，`liveFieldsOf` / `liveValueOf` 那一支走的是 `pickLayer`，判据也是 `faint`。
+    const fields = liveFieldsOf(
+      [renameLayer("c1", "夜巡", "入司", false), renameLayer("c1", "旧提法", "入司", true)],
+      "c1",
+    );
+    expect(fields.map((one) => [one.after, one.faint])).toEqual([["夜巡", false]]);
+  });
+
+  it("绿影也分层：浅的那几行跟着浅", () => {
+    const added = (chapterId: string, faint: boolean): LiveLayer => ({
+      target: targetOf(
+        item({
+          id: `a-${chapterId}`,
+          kind: "chapter.add",
+          target: { volumeId: "v1", afterId: "c1" },
+          payload: {
+            chapterId,
+            volumeId: "v1",
+            afterId: "c1",
+            title: `新章${chapterId}`,
+            text: "",
+            outline: "",
+          },
+          base: {},
+        }),
+        chapterWork(),
+      ),
+      faint,
+    });
+    const shadow = liveShadowOf([added("c8", true), added("c9", false)], inVolume("v1"), chapterNameOf);
+    expect(shadow.ghosts.map((one) => [one.title, one.faint])).toEqual([
+      ["新章c8", true],
+      ["新章c9", false],
+    ]);
+  });
+
+  it("一层都没有：一个记号都不画", () => {
+    expect(liveShadowOf([], inVolume("v1"), chapterNameOf)).toEqual(NO_SHADOW);
+  });
+
+  it("一条记录身上只画一层，取最后那一层 —— 同一格不叠两份前后", () => {
+    /*
+      这几格是「这一格从什么改成什么」。同一格叠两份前后，读出来是一句自相矛盾的话
+      （「甲→乙」压着「甲→丙」）。所以这一支取最后一层，不折叠。
+    */
+    const fields = liveFieldsOf(
+      [renameLayer("c1", "旧提法", "入司", true), renameLayer("c1", "夜巡", "入司", false)],
+      "c1",
+    );
+    expect(fields.map((one) => [one.after, one.faint])).toEqual([["夜巡", false]]);
+  });
+
+  it("那张卡只在浅的那几层里出现：照浅的画，不是不画", () => {
+    // 本轮动过它，屏幕上就得留着这件事——那正是「叠加」的意思。
+    const fields = liveFieldsOf([renameLayer("c1", "夜巡", "入司", true)], "c1");
+    expect(fields.map((one) => [one.after, one.faint])).toEqual([["夜巡", true]]);
   });
 });

@@ -635,6 +635,8 @@ function StructureTree({
    * 正画着的那一条提议（L2 的落点）。影子按「画的是哪一组」现算，见 `liveShadow.ts`。
    */
   const liveTarget = session.liveTarget;
+  /** 影子那一族收的是分层（浅的那几处 + 正看着的这一处），不是单独一条。 */
+  const liveLayers = session.liveLayers;
   /**
    * 画着影子的时候这棵树上一个字都写不出去。
    *
@@ -805,7 +807,7 @@ function StructureTree({
             底下都画一行（`liveShadow.ts` 抬头）。
           */
           const shadow = liveShadowOf(
-            liveTarget,
+            liveLayers,
             { in: "chapters", volumeId: bucket.volume?.id ?? null },
             nameOf,
           );
@@ -892,7 +894,7 @@ function StructureTree({
                 这一章那一组节拍的影子。**一章一组**：节拍的「排在谁后面」只在它自己那
                 一章里说得通，不认组的话别的章的绿影会画到这一章底下来。
               */
-              const beatShadow = liveShadowOf(liveTarget, { in: "beats", chapterId: item.id }, nameOf);
+              const beatShadow = liveShadowOf(liveLayers, { in: "beats", chapterId: item.id }, nameOf);
               const itemText = session.drafts[item.id] ?? item.text;
               const itemCount = manuscriptCharacterCount(
                 itemText,
@@ -5566,7 +5568,7 @@ export function WriteSurface() {
               色带一个字不动——`beatBands` 上面那一段说了为什么两层不能合成一层。
               这一条不在这一章、或者这一类根本没有范围可画时，`liveBandsOf` 回空表。
             */
-            liveBands={liveBandsOf(session.liveTarget, chapter.id, beatSpanOf)}
+            liveBands={liveBandsOf(session.liveLayers, chapter.id, beatSpanOf)}
             // 点一下正文上那一段候选 → 回侧栏看那张卡（L7x）。
             onLiveBandClick={revealLive ?? undefined}
             initialBeatSelection={initialBeatSelection}
