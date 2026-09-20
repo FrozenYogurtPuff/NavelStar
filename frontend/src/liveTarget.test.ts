@@ -389,7 +389,8 @@ const atTimeline = (timeNodeId: string | null): LivePlace => ({
   planPane: "timeline",
   timeNodeId,
 });
-const atConcept = (conceptId: string, worldTimeId?: string | null): LivePlace => ({
+/** `conceptId` 为 `null` 是「不动作者当前选中的那张卡」——新建那一类（`card.add`）就是它。 */
+const atConcept = (conceptId: string | null, worldTimeId?: string | null): LivePlace => ({
   page: "world",
   worldPane: "setting",
   settingView: "concept",
@@ -702,6 +703,39 @@ const CASES: Record<string, Case> = {
     },
   },
 
+  /* ---- 设定卡 1（新建；改描述 / 改在场区间那两类在上面「卡面」那一组） ---- */
+  "card.add": {
+    item: item({
+      id: "kc1",
+      kind: "card.add",
+      target: { kind: "concept", id: "k9" },
+      // **snake_case**，照后端 `propose_card` 的 `add` 那一支原样摆（这一族只有它这样）。
+      payload: {
+        id: "k9",
+        title: "程录事",
+        type: "人物",
+        description: "巡夜司的录事，管名册。",
+        exists_from: null,
+        exists_until: null,
+      },
+      base: {},
+    }),
+    work: work(),
+    // 新卡还不在书里，落到设定卡那一栏、不动作者当前选中的那张卡（同 `material.add`）。
+    place: atConcept(null),
+    paint: {
+      of: "fields",
+      subject: "k9",
+      from: null,
+      /*
+        浅影落在**它那一分类那一组**，不是某个槽号：设定卡没有顺序这一维（`Concept` 上
+        没有 `position`），所以 `LiveSlot` 的这一支没有 `afterId`。拿掉这一维，这一类在
+        主界面上就是「AI 提了、屏幕没反应」。
+      */
+      to: { in: "concepts", cardType: "人物" },
+    },
+  },
+
   /* ---- 写作守则 1 ---- */
   "writing.rule.add": {
     item: item({
@@ -933,17 +967,17 @@ function located(one: Case) {
 }
 
 /* ==========================================================================
- * 一、29 类逐类：跳到哪、拿什么画
+ * 一、30 类逐类：跳到哪、拿什么画
  * ========================================================================== */
 
-describe("live target · 29 类一类不少", () => {
+describe("live target · 30 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
-    // 判据不是「表里有 29 行」：注册表加一类而这里忘了加，那一类在主界面上就是
+    // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
     const registry = changeKinds().map((one) => one.kind);
 
     expect(new Set(Object.keys(CASES))).toEqual(new Set(registry));
-    expect(registry).toHaveLength(29);
+    expect(registry).toHaveLength(30);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {

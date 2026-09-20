@@ -3165,6 +3165,51 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
           return true;
         }
         /*
+         * 新建设定卡（第 16 类）。**id 同上面两条「新添」**：后端提议那一刻铸好的，
+         * 这一层不重铸。
+         *
+         * **没有 `afterId` → 槽号这一道**：设定卡没有作者可见的顺序（`Concept` 上没有
+         * `position`，`POST /concepts` 也不收），所以这一支和上面两条差的正是那一道。
+         *
+         * **在场区间那两头要第二笔**：`POST /concepts` 只收 id / 标题 / 分类 / 描述，
+         * 区间走 `PATCH /cards/concept/{id}/existence`。两头都没说（提议里一律是 `null`，
+         * 那是「不设限」这个真值）就不发那一笔——发一笔把 `null` 写成 `null` 是一次空写，
+         * 在写入链上它和一次真的收窄长得一模一样。
+         *
+         * **不走 `existenceGate`**，和采纳一条 `card.existence` 那一支正相反：那道门问的
+         * 是「收窄之后有几份版本落到区间外」，而这张卡是这一刻刚建出来的，一份版本都还
+         * 没有，那个数必然是 0。把一个永远答 0 的框摆给作者，是一次纯粹的打扰。
+         *
+         * **不切光标**（§9.1 第 1 条）：作者可能正在别处写，同 `chapterAdd` 那一支。
+         */
+        if (apply.to === "cardAdd") {
+          session.insertConcept({
+            id: apply.cardId,
+            title: apply.title,
+            type: apply.cardType,
+            description: apply.description,
+          });
+          if (apply.existsFrom !== null || apply.existsUntil !== null) {
+            session.setCardExistence(apply.cardKind, apply.cardId, {
+              existsFrom: apply.existsFrom,
+              existsUntil: apply.existsUntil,
+            });
+          }
+          return true;
+        }
+        /*
+         * 撤回一条「新建设定卡」= 删掉它（§5.2）。**不带墓碑**，同 `writingRuleRemove` /
+         * `materialRemove`：撤回一条「新增」以后没有人会去复原它。
+         *
+         * **也没有确认框**：`deleteConcept` 会连带删掉两端里有它的关系卡，而撤回判定
+         * 那一层已经要求那份级联为空才给得出「撤回」那颗按钮（`assessUndo` 的 `cardAdd`
+         * 那一支）——走到这里，要删的就只有这一张卡。
+         */
+        if (apply.to === "cardRemove") {
+          session.deleteConcept(apply.cardId);
+          return true;
+        }
+        /*
          * 删章，两条路（`ChangeApply.chapterRemove` 头上）。**要不要墓碑就是分岔**：面板只在采纳时给
          * `echo.tombstone`（`ApplyEcho` 的注释）。
          *

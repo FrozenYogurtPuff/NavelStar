@@ -441,8 +441,23 @@ function Reply({
         `answerUnavailable` 那一支说的是另一件事（记录是更新的 schema 写的，这一版解不动），
         它自己有一句话，在上面。
       */}
+      {/*
+        **问的是「有没有一段真的写着字」，不是「有没有一段 text」**（CONTROL 2026-09-20
+        核出来的一处洞，`9cc6109` 那一版只问了后者）。
+
+        `rounds.ts` 的 `segmentsOf` 对空文本段是**照收不滤**的（`segments.push({kind:
+        "text", text: part.text})`），所以一个 `text: ""` 的段会同时做成两件事：兜底那一句
+        因为「有 text 段」而不出现，下面那一圈又把它画成 `<Markdown text="" />`——什么都
+        画不出来。两下一凑，屏幕还是作者抱怨的那一片空白，而且这一次连那句解释都没有。
+
+        判据放在这里、不去 `segmentsOf` 里滤空：那一层说的是「模型那一轮吐了哪几段」，
+        空段也是它吐的一段（是**实**，不是噪声，别的读者可能要数它）。这一层问的是另一
+        件事——「作者眼前有没有一句人话」。
+      */}
       {!round.answerUnavailable &&
-        !round.segments.some((segment) => segment.kind === "text") && (
+        !round.segments.some(
+          (segment) => segment.kind === "text" && segment.text.trim() !== "",
+        ) && (
           <p
             data-reply-silent=""
             className="mt-1 rounded-lg bg-[#f7f4ef] px-2 py-1.5 text-[13px] leading-5 text-[#8b8177]"

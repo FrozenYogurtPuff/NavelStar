@@ -328,6 +328,26 @@ export function toolSummary(
       猜是卡还是计划节点——那正是 T7 要治的毛病）。
     */
     case "propose_card": {
+      /*
+        **`add` 那一支在 `id` 那一问之前**，不是排版随意：新建的那一刻卡还没有 id
+        （`propose_card_tool` 的 `add` 支明写着「不接受 id」，它自己铸一个 ULID），
+        `args.id` 就是 `null`。摆在下面就会被那一句 `if (id === null) return null`
+        整支吃掉——作者在协作栏读到的是一行光秃秃的「· 工具：propose_card」。
+
+        主语是 `title`：它是这张新卡**唯一的身份**，同 `proposeTimePointAddSummary`
+        那一支（新加的那一刻也还没有 id）。`card_type` 跟在后面——它不是「改成什么」
+        那种内容，它和标题一起回答「这是一张什么卡」，而且作者在真卡片上先看见的就是
+        那颗分类胶囊（`VariantA.tsx` 的「设定类型」）。
+      */
+      if (requiredString(args, "action") === "add") {
+        const title = requiredString(args, "title");
+        const cardType = requiredString(args, "card_type");
+        // 两格缺一整句退回工具名，不编半句：后端那一刻两格都是必填
+        // （缺了当场 `InvalidTarget`），走到这里说明这条调用记的就不是一次新建。
+        return title === null || cardType === null
+          ? null
+          : `提议新建设定卡 · ${title} · 类型「${cardType}」`;
+      }
       const id = requiredString(args, "id");
       if (id === null) return null;
       const label = cardLabel(id, lookupCardLabel, SETTING_CARD_KINDS);

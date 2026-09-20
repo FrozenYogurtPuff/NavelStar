@@ -9,7 +9,7 @@ import { resolvePython } from "./lib/python";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * T11-b：29 类写作提议样例包；其中可应用的 15 类在真浏览器里的落点。
+ * T11-b：30 类写作提议样例包；其中可应用的 16 类在真浏览器里的落点。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -38,6 +38,9 @@ const PROPOSALS = [
   { kind: "writing.rule.add", title: "加进写作守则" },
   { kind: "chapter.add", title: "新添一章 · 卷外" },
   { kind: "material.add", title: "新资料卡 · T11撤回验收资料" },
+  // 第 16 类。卡上那一行标题的后半截是**这张新卡的标题**（`cardAddSubject`：卡还不存在，
+  // 查不到现名），夹具里那一条 `propose_card` 给的就是「T11新人物」。
+  { kind: "card.add", title: "新建设定卡 · T11新人物" },
 ] as const satisfies readonly ProposalCase[];
 
 const test = base.extend<{ world: World; fixture: FixtureResult }>({
@@ -195,7 +198,7 @@ const CHAPTER_VERSION_ADVANCES = new Set(["chapter.split", "chapter.merge"]);
  * 每次正向写与反向写都会推进包 `revision`，它是持久化代次，不是作者内容。
  * 实跑 401ed21 后只有拆章与合章无法恢复章 `version`：拆章保留章的正文正反各写一次，
  * version 从 0 到 2；合章保留章的正文写过一次，version 从 0 到 1，而插回的章仍是 0。
- * 所以只在这两类排除实体 `version`；拆/合节拍以及其余 11 类都逐字段比较 version。
+ * 所以只在这两类排除实体 `version`；拆/合节拍以及其余 12 类都逐字段比较 version。
  */
 function comparableWork(value: unknown, kind: string): unknown {
   if (Array.isArray(value)) return value.map((entry) => comparableWork(entry, kind));
@@ -234,7 +237,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   const declaredKinds = PROPOSALS.map((entry) => entry.kind).sort();
   const allKinds = [
     "beat.add", "beat.merge", "beat.move", "beat.range", "beat.remove", "beat.split",
-    "card.description", "card.existence", "chapter.add", "chapter.merge", "chapter.move",
+    "card.add", "card.description", "card.existence", "chapter.add", "chapter.merge", "chapter.move",
     "chapter.remove", "chapter.rename", "chapter.split", "material.add", "material.edit",
     "plan.node.add", "plan.node.body", "plan.node.move", "plan.node.remove",
     "relation.add", "relation.remove", "text.insert", "text.replace", "time.point.add",
@@ -248,7 +251,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("29 类样例闭集：15 类可应用", async ({ page, fixture }) => {
+test("30 类样例闭集：16 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);

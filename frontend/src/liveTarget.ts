@@ -2,13 +2,13 @@
  * 一条提议算成「主界面该跳到哪、该拿什么画」。
  *
  * L1（`liveMode.ts`）管的是「什么时候亮、亮多久」，它手里的 `target` 是不透明的。
- * 这一层就是那个 `target`：29 类提议每一类落在哪一页、哪一格、要选中哪个 id，以及
+ * 这一层就是那个 `target`：30 类提议每一类落在哪一页、哪一格、要选中哪个 id，以及
  * 下游画红删绿增时手里得有的那几样东西。
  *
  * ## 这一层不自己解析 payload
  *
  * 「这条提议要改谁、改前是什么、改后是什么」判定层（`changeList.ts` 的 `assess`）
- * 已经算过一遍了：`ChangeVerdict.apply` 是 28 种写法，每一种把该写的 id 都摊平在
+ * 已经算过一遍了：`ChangeVerdict.apply` 是 29 种写法，每一种把该写的 id 都摊平在
  * 字段上；`ChangeVerdict.detail` 是给作者看的前后。这一层**只从它出来的东西派生**，
  * `item.target` / `item.payload` 一格都不碰——正文那两类要的锚点位置也走判定层补出来
  * 的 `textPlacement`。
@@ -140,6 +140,17 @@ export type LiveSlot =
   | { in: "planNodes"; lineId: string; parentId: string | null; afterId: string | null }
   /** 资料卡全书一组，没有分组这一维。 */
   | { in: "materials"; afterId: string | null }
+  /**
+   * 设定卡（`card.add`）。**这一维没有 `afterId`，不是漏写**：设定卡没有作者可见的
+   * 顺序——`Concept` 上没有 `position`，`POST /concepts` 也不收，采纳记录里那一格恒
+   * `null`（理由写在 `changeList.ts` 的 `ChangeApply.cardAdd` 抬头）。摆一个永远是
+   * `null` 的 `afterId`，下游会以为「排在这一组的最前」是一个位置，而它其实是「这一族
+   * 没有位置这回事」。
+   *
+   * 卡在设定卡那一栏里按**分类**分组（`VariantA.tsx` 的「按分类」），所以带上
+   * `cardType`：下游要画的那条浅影落在它那一组的末尾。
+   */
+  | { in: "concepts"; cardType: string }
   /** 关系不排序，它的「位置」就是两端是谁。 */
   | { in: "relations"; aId: string; bId: string }
   /** 守则只追加，没有落点（`assessWritingRuleAdd`：这一类连「找不到」都判不出来）。 */
@@ -377,6 +388,22 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
       // `card.existence` 在时间轴的卡片分组里也有一份影子，但自动跳只跳这一处（prd）。
       return settingCard(apply.cardKind, apply.id);
 
+    case "cardAdd":
+      /*
+        新卡还不在书里，落到设定卡那一栏、**不动作者当前选中的那张卡**——同
+        `materialAdd` / `chapterAdd` 那两支。选中一个还不存在的 id 只会让那一页空掉；
+        浅影画在 `paint.to` 那个位置上（`{in: "concepts"}`）。
+
+        `settingCard` 收的 id 不可空，所以这一支自己摆，不走它。
+      */
+      return {
+        page: "world",
+        worldPane: "setting",
+        settingView: "concept",
+        conceptId: null,
+        relationId: null,
+      };
+
     /* ---- 关系卡（同一页、同一种卡） ---- */
     case "relationAdd":
       // 关系还不在书里，落到 a 端那张概念卡——新建关系的入口就长在它的关系那一段上。
@@ -541,6 +568,12 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     case "materialAdd":
       return { from: null, to: { in: "materials", afterId: apply.afterId } };
 
+    /* ---- 设定卡 ---- */
+    case "cardAdd":
+      // 新建只有 `to`，同上面几条「新添」。落点是**它那一分类那一组**，不是一个槽号
+      // ——这一族没有顺序，理由写在 `LiveSlot` 的 `concepts` 那一支抬头。
+      return { from: null, to: { in: "concepts", cardType: apply.cardType } };
+
     /* ---- 关系 ---- */
     case "relationAdd":
       return { from: null, to: { in: "relations", aId: apply.aId, bId: apply.bId } };
@@ -655,6 +688,10 @@ function subjectOf(apply: ChangeApply): string {
     case "materialEdit":
     case "materialAdd":
       return apply.materialId;
+    case "cardAdd":
+      // 后端提议那一刻就铸好的那个 id（`propose_card` 的 `add` 支），不是 `card` /
+      // `cardExistence` 那两支的 `apply.id`——这一支的字段名是 `cardId`。
+      return apply.cardId;
     case "writingRuleAdd":
       return apply.ruleId;
     case "beatAdd":

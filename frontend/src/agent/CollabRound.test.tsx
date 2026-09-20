@@ -906,6 +906,22 @@ describe("回复 · 正文与兜底是两件事", () => {
     expect(silent?.textContent ?? "").toContain("只提了改动");
   });
 
+  it("只有一个空正文段时，照样给那句兜底", () => {
+    /*
+      CONTROL 2026-09-20 核出来的那处洞：`rounds.ts` 的 `segmentsOf` 对空文本段**照收
+      不滤**，于是一个 `text: ""` 的段两头落空——兜底因为「有 text 段」不出现，而
+      `<Markdown text="" />` 又画不出东西，屏幕还是那一片空白。
+
+      判据问的是**作者眼前有没有一句人话**，所以既要「兜底出现了」，也要「屏幕上确实
+      没有别的正文」：只断前一句的话，把渲染那一圈整个删掉这条也绿。
+    */
+    renderRound(makeRound([text("   \n  "), call(READ_CHAPTER)]));
+
+    const silent = document.querySelector("[data-reply-silent]");
+    expect(silent, "那一段正文是空的，屏幕上却什么都不说").not.toBeNull();
+    expect(silent?.textContent ?? "").toContain("只提了改动");
+  });
+
   it("「读不出来」那一档不套用兜底 —— 那是另一件事，它自己有话说", () => {
     renderRound(makeRound([call(READ_CHAPTER)], { answerUnavailable: true }));
 

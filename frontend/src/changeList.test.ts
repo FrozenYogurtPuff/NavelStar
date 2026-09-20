@@ -2517,7 +2517,7 @@ function renameChapterItem(overrides: Partial<ChangeItemView> = {}): ChangeItemV
 /**
  * 已经接上的那几类，各给一条**立得住**的提议和一本配得上的书。
  *
- * 一类一行。下面那条「十五类」的守卫拿它和合同里的名单对，所以接上一类却忘了往这里
+ * 一类一行。下面那条「十六类」的守卫拿它和合同里的名单对，所以接上一类却忘了往这里
  * 加一行，是那一条红，不是这一条。
  */
 /** 一张资料卡现在的样子，只有被测的那几格值得写出来。 */
@@ -2623,6 +2623,49 @@ function addMaterialItem(overrides: Partial<ChangeItemView> = {}): ChangeItemVie
       afterId: "m1",
     },
     base: { exists: false, materialId: "m9" },
+    ...overrides,
+  });
+}
+
+/**
+ * 一本时间轴上有 `t1` / `t4` 两刻的书。`card.add` 这一族只拿它问一件事：在场区间指名
+ * 道姓的那一头**还在不在树上**。
+ */
+function cardAddWork(overrides: Partial<WorkText> = {}): WorkText {
+  return work({
+    timePoint: (id) =>
+      id === "t1"
+        ? { id: "t1", title: "入司夜", description: "", parentId: null, afterId: null }
+        : id === "t4"
+          ? { id: "t4", title: "南市火后", description: "", parentId: null, afterId: "t1" }
+          : undefined,
+    ...overrides,
+  });
+}
+
+/**
+ * 一条「新建一张人物卡」的提议。
+ *
+ * **payload 是 snake_case**，照后端 `propose_card_tool` 的 `add` 那一支原样摆
+ * （`{id, title, type, description, exists_from, exists_until}`）——这一族只有它这样，
+ * 照另外十五类写驼峰的话 `assess` 一格都读不到，整条判成「我暂时不认识」。
+ * `target` 是 `{kind: "concept", id}`，`base` 是 `{}`（新建，没有旧值）。
+ */
+function addCardItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "kc1",
+    variantGroup: "g-kc1",
+    kind: "card.add",
+    target: { kind: "concept", id: "k9" },
+    payload: {
+      id: "k9",
+      title: "程录事",
+      type: "人物",
+      description: "巡夜司的录事，管名册。",
+      exists_from: "t1",
+      exists_until: null,
+    },
+    base: {},
     ...overrides,
   });
 }
@@ -2961,14 +3004,15 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "beat.split": { item: splitBeatItem(), work: splitWork() },
   "chapter.merge": { item: mergeChapterItem(), work: splitWork() },
   "beat.merge": { item: mergeBeatItem(), work: splitWork() },
+  "card.add": { item: addCardItem(), work: cardAddWork() },
 };
 
 /**
  * **还没接上的那几类**（S2–S8 逐步搬空）。**S8 做完，空了。**
  *
  * 当初写成一份显式名单，而不是让那条守卫「跳过认不出来的」：跳过的话，一类接上了没接好、
- * 或者压根没接，那条守卫会安静地少查一类。名单空了之后那条守卫**不再有跳过那一支**——十五类
- * 一类不少地要求在 `WIRED` 里（见下面「十五类」那一条头上的注释）；这一格留着、并断言它是空的，
+ * 或者压根没接，那条守卫会安静地少查一类。名单空了之后那条守卫**不再有跳过那一支**——十六类
+ * 一类不少地要求在 `WIRED` 里（见下面「十六类」那一条头上的注释）；这一格留着、并断言它是空的，
  * 是不让谁以后把一类塞回来当作「先跳过」。
  */
 const NOT_WIRED_YET: readonly string[] = [];
@@ -3105,15 +3149,17 @@ describe("稿子那一族 · 改资料卡", () => {
 });
 
 describe("稿子那一族 · 加进写作守则", () => {
-  it("加进写作守则 · 前一侧空、摆全文，采纳交出的是 writingRuleAdd（带条目 id）", () => {
+  it("加进写作守则 · 前一侧一行不摆、摆全文，采纳交出的是 writingRuleAdd（带条目 id）", () => {
     const verdict = assess(addRuleItem(), work());
 
     expect(verdict.outcome).toBe("ready");
     if (verdict.outcome !== "ready") return;
     if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
-    // 新添：前一侧没有旧值可摆，面板照 `NO_VALUE` 写「（无）」。标签是「守则」不是「正文」
-    // ——这一类在 `RECORD_FIELD_LABELS_BY_KIND` 里另说一句。
-    expect(verdict.detail.before).toEqual({ text: { label: "守则", value: null } });
+    // 新添：整条是新建的，前一侧**一行都不摆**（`bc3e270` 定的规矩，`recordFaces` 的
+    // `isNewRecord`）。原来这里断的是一行 `{text: {label:"守则", value: null}}`——那是
+    // 屏幕上一行划着删除线的「（无）」，正是作者说「看着很丑」的那个。
+    // 标签是「守则」不是「正文」——这一类在 `RECORD_FIELD_LABELS_BY_KIND` 里另说一句。
+    expect(verdict.detail.before).toEqual({});
     expect(verdict.detail.after).toEqual({ text: { label: "守则", value: "别写回忆杀。" } });
     // `sourceItemId` 是**这条变更条目**的 id（`wr1`），不是守则 id：它是「AI 提的这一条」
     // 和「作者自己在守则页写的那一条」唯一的分别。
@@ -3156,19 +3202,14 @@ describe("稿子那一族 · 加进写作守则", () => {
 });
 
 describe("稿子那一族 · 新添一章", () => {
-  it("新添一章 · 四行前一侧全空，采纳交出的是 chapterAdd", () => {
+  it("新添一章 · 四行只摆新值、前一侧一行不摆，采纳交出的是 chapterAdd", () => {
     const verdict = assess(addChapterItem(), chapterAddWork());
 
     expect(verdict.outcome).toBe("ready");
     if (verdict.outcome !== "ready") return;
     if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
-    // 新添：前一侧一格旧值都没有，面板照 `NO_VALUE` 写「（无）」。
-    expect(verdict.detail.before).toEqual({
-      title: { label: "名字", value: null },
-      text: { label: "正文", value: null },
-      outline: { label: "章纲", value: null },
-      afterId: { label: "排在谁后面", value: null },
-    });
+    // 整条是新建的，前一侧**一行都不摆**（同「加进写作守则」那一条，理由写在那里）。
+    expect(verdict.detail.before).toEqual({});
     expect(verdict.detail.after).toEqual({
       title: { label: "名字", value: "过渡" },
       text: { label: "正文", value: "夜里没有人说话。" },
@@ -3307,21 +3348,152 @@ describe("稿子那一族 · 新资料卡", () => {
   });
 });
 
+describe("稿子那一族 · 新建设定卡", () => {
+  it("新建设定卡 · 五行只摆新值，顺序照真卡片，采纳交出的是 cardAdd", () => {
+    const verdict = assess(addCardItem(), cardAddWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    /*
+      **顺序也断**，不只是断内容：`toEqual` 不看键的先后，而屏幕上那五行就是按这个先后
+      画的（`FieldRows` 遍历 `Object.entries`）。顺序照**真卡片从上往下**：分类胶囊、
+      标题、登场、退场、描述（`VariantA.tsx` 的 `ConceptCard` 与 `TensedEditor`）。
+      按判定层顺手拼出来的顺序摆，作者在两处读的是同一张卡、顺序却不一样。
+    */
+    expect(Object.keys(verdict.detail.after)).toEqual([
+      "cardType",
+      "title",
+      "existsFrom",
+      "existsUntil",
+      "description",
+    ]);
+    expect(verdict.detail.after).toEqual({
+      cardType: { label: "类型", value: "人物" },
+      // 同资料卡那一条：这一族的 `title` 在章那边叫「名字」，这一类另说一句「标题」。
+      title: { label: "标题", value: "程录事" },
+      // 在场区间那两头存的是**时刻 id**，翻出来的是时刻标题。
+      existsFrom: { label: "登场时间", value: "入司夜" },
+      // `null` 是「这一头不设限」（一直到最后），是真值。
+      existsUntil: { label: "退场时间", value: null },
+      description: { label: "描述", value: "巡夜司的录事，管名册。" },
+    });
+    // **整条是新建的，前一侧一行都不摆**（`bc3e270` 定的规矩）。
+    expect(verdict.detail.before).toEqual({});
+    expect(verdict.apply).toEqual({
+      to: "cardAdd",
+      cardKind: "concept",
+      cardId: "k9",
+      cardType: "人物",
+      title: "程录事",
+      description: "巡夜司的录事，管名册。",
+      existsFrom: "t1",
+      existsUntil: null,
+      // 设定卡没有顺序这一维，这一格恒 `null`——合同的键集合里有它，所以照记。
+      afterId: null,
+    });
+  });
+
+  it("新建设定卡 · 在场区间指着一条已经不在的时刻 → 目标已经找不到", () => {
+    // **两侧一起断**：只断「不在 → missing」的话，把 `timePoint` 整个换成恒 `undefined`
+    // 也照样绿——那时候屏幕上每一条新建设定卡都是「目标已经找不到」。
+    expect(assess(addCardItem(), cardAddWork()).outcome).toBe("ready");
+
+    const gone = assess(
+      addCardItem({ payload: { ...addCardItem().payload, exists_from: "t9" } }),
+      cardAddWork(),
+    );
+    expect(gone.outcome).toBe("missing");
+    if (gone.outcome !== "missing") return;
+    if (gone.detail.of !== "structural") throw new Error("应当是字段那一族的 missing");
+    // 找不到那一档只摆「本来想建成什么样」，不编一份空的现值凑对称。
+    expect(gone.detail.after.title).toEqual({ label: "标题", value: "程录事" });
+
+    // 退场那一头同样要查：只查登场那一头的话，一条退场指着幽灵时刻的提议照样 `ready`。
+    expect(
+      assess(
+        addCardItem({ payload: { ...addCardItem().payload, exists_until: "t9" } }),
+        cardAddWork(),
+      ).outcome,
+    ).toBe("missing");
+  });
+
+  it("新建设定卡 · 两头都不设限（null）：那两行仍然摆得出来", () => {
+    const open = addCardItem({
+      payload: { ...addCardItem().payload, exists_from: null, exists_until: null },
+    });
+    const verdict = assess(open, cardAddWork());
+
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready") return;
+    if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
+    expect(verdict.detail.after.existsFrom).toEqual({ label: "登场时间", value: null });
+    expect(verdict.detail.after.existsUntil).toEqual({ label: "退场时间", value: null });
+  });
+
+  it("新建设定卡 · payload 缺一格、标题或分类只有空白 → 我暂时不认识", () => {
+    const full = addCardItem().payload as Record<string, unknown>;
+    for (const payload of [
+      { ...full, id: undefined },
+      { ...full, title: "  " },
+      { ...full, type: "  " },
+      // 描述可以是空串（卡刚建出来本来就是空的），但那个键得在。
+      { ...full, description: undefined },
+      // 在场区间那两头：`null` 是真值，**键缺了**才是形状不对。
+      { ...full, exists_from: undefined },
+      { ...full, exists_until: undefined },
+    ]) {
+      expect(assess(addCardItem({ payload }), cardAddWork()).outcome).toBe("unrecognised");
+    }
+    // 空串描述是立得住的一条。
+    expect(
+      assess(addCardItem({ payload: { ...full, description: "" } }), cardAddWork()).outcome,
+    ).toBe("ready");
+  });
+
+  it("新建设定卡 · target 自报的不是概念卡 → 我暂时不认识，不当成概念卡建下去", () => {
+    /*
+      这一条是一道真闸，不是形状检查的顺手一笔：`propose_card` 建的只有概念卡，后端
+      `_validate_application` 对这一类也单查一道 `cardKind != "concept"`。这一端要是把
+      `cardKind` 写死成常量，一条 `target.kind` 是 `relation` 的畸形提议会被**悄悄**当成
+      概念卡建下去——不报错、不留痕。
+    */
+    for (const kind of ["relation", "", undefined]) {
+      expect(
+        assess(addCardItem({ target: { kind, id: "k9" } }), cardAddWork()).outcome,
+      ).toBe("unrecognised");
+    }
+  });
+
+  it("新建设定卡 · payload 写成驼峰就读不到 —— 这一类是 snake_case", () => {
+    /*
+      这一族只有它的 payload 是 snake_case（它由 `propose_card` 的 `add` 支直接
+      `append_item` 写下，没经过 `propose_*` 那套换名）。照另外十五类写驼峰，`assess`
+      一格都读不到——这一条把那件事钉死，省得哪天有人「统一」成驼峰，线上每一条新建
+      设定卡都安静地变成「我暂时不认识」。
+    */
+    const camel = {
+      cardId: "k9",
+      title: "程录事",
+      cardType: "人物",
+      description: "巡夜司的录事，管名册。",
+      existsFrom: "t1",
+      existsUntil: null,
+    };
+    expect(assess(addCardItem({ payload: camel }), cardAddWork()).outcome).toBe("unrecognised");
+  });
+});
+
 describe("稿子那一族 · 新添节拍", () => {
-  it("新添节拍 · 五行前一侧全空，「范围」引的是那一段文字，采纳交出的是 beatAdd", () => {
-    // 做完之后 5174 上：卡上是「新添节拍 · 在青绫纸」，底下五行，左边一律「（无）」。
+  it("新添节拍 · 五行只摆新值，「范围」引的是那一段文字，采纳交出的是 beatAdd", () => {
+    // 做完之后 5174 上：卡上是「新添节拍 · 在青绫纸」，底下五行，**只有新值**，左边不摆
+    // 那一排「（无）」（原来是摆的，`card.add` 那一笔按 `bc3e270` 的规矩一起治了）。
     const verdict = assess(addBeatItem(), beatWork());
 
     expect(verdict.outcome).toBe("ready");
     if (verdict.outcome !== "ready") return;
     if (verdict.detail.of !== "structural") throw new Error("应当是字段那一族的 detail");
-    expect(verdict.detail.before).toEqual({
-      title: { label: "节拍名", value: null },
-      range: { label: "范围", value: null },
-      afterId: { label: "排在谁后面", value: null },
-      color: { label: "颜色", value: null },
-      tailFollowing: { label: "跟着正文长", value: null },
-    });
+    expect(verdict.detail.before).toEqual({});
     expect(verdict.detail.after).toEqual({
       title: { label: "节拍名", value: "火光" },
       // **不印数字**：[37,45] 在屏幕上那份正文里切出来，只有 8 个字，整段引一次。
@@ -4170,20 +4342,22 @@ describe("稿子那一族 · 卡上那一行标题", () => {
 });
 
 describe("稿子那一族 · 表接住了这一族的每一行", () => {
-  it("十五类一个都不许判成「我暂时不认识」", () => {
-    // 十五个点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
+  it("十六类一个都不许判成「我暂时不认识」", () => {
+    // 十六个点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
+    // 十五 → 十六是 `card.add` 那一笔（be `6c0cc38` 提的后端半）：**数字跟着合同走**，
+    // 合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(15);
+    expect(proposalKinds).toHaveLength(16);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
      * 合同里不在 `WIRED` 的那几类」，再对「没接上的」只问一句「注册表里没有它」、`continue`——名单空了之后那一支
      * 永远走不到，接上的也只在 `WIRED` 里有它的时候才查。改成下面两道，名单空不空都照样咬：
      *
-     * 1. `WIRED` 的 kind 集合 **==** 合同里的十五类：`WIRED` 少一行（或多一行合同里没有的），这一句红；
-     * 2. 十五类逐个查、**没有跳过那一支**：注册表里得有这一行、喂那条立得住的提议不许判「我暂时不认识」；
+     * 1. `WIRED` 的 kind 集合 **==** 合同里的十六类：`WIRED` 少一行（或多一行合同里没有的），这一句红；
+     * 2. 十六类逐个查、**没有跳过那一支**：注册表里得有这一行、喂那条立得住的提议不许判「我暂时不认识」；
      *    循环跑了几类也数出来，必须是 15——`proposalKinds` 读错了变成空数组，这一句红，不会一条都不查就绿。
      */
     expect(Object.keys(WIRED).sort()).toEqual([...proposalKinds].sort());
@@ -4200,7 +4374,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
     let checked = 0;
     for (const kind of proposalKinds) {
       const wired = WIRED[kind];
-      // 上面第 1 道已经要求十五类都在 `WIRED` 里；这里再断一次，是不让这一支悄悄长回「没有就跳过」。
+      // 上面第 1 道已经要求十六类都在 `WIRED` 里；这里再断一次，是不让这一支悄悄长回「没有就跳过」。
       expect([kind, wired !== undefined]).toEqual([kind, true]);
       if (wired === undefined) continue;
       // 注册表里有这一行，而且喂一条立得住的提议不判「我暂时不认识」。
@@ -4212,7 +4386,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(15);
+    expect(checked).toBe(16);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {

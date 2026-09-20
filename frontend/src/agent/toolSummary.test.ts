@@ -2092,8 +2092,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_material: ["add", "edit"],
     propose_relation: ["add", "remove"],
     propose_time_point: ["add", "move", "edit", "remove"],
-    // T7 R2。
-    propose_card: ["set_description", "set_existence"],
+    // T7 R2。`add` 是第 16 类 `card.add` 那一笔补的（be `6c0cc38` 加的那一支）。
+    propose_card: ["add", "set_description", "set_existence"],
     propose_plan_node: ["add", "edit_body", "move", "remove"],
     propose_text_change: ["insert_after", "replace_range", "delete_range", "replace_exact"],
     // T7 R3。
@@ -2191,8 +2191,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       T7 R2 合并之后，这两族各自一条。理由照旧是那一格自己的——合并只把入口并了。
     */
     propose_card: {
-      description: "改成什么描述是内容，不是定位。而且它往往是整段话。",
-      exists_from: "在场区间那两头**是内容**：`set_existence` 那一支的句子里已经把它们印出来了（见那一族的判据），这里说的是 `set_description` 那一支不读它。",
+      description: "改成什么描述是内容，不是定位。而且它往往是整段话。`add` 那一支同理——新卡的描述归变更清单，摘要行只报它是谁、是哪一类。",
+      exists_from: "在场区间那两头**是内容**：`set_existence` 那一支的句子里已经把它们印出来了（见那一族的判据），这里说的是另外两支（`set_description` / `add`）不读它。",
       exists_until: "同上。",
       rationale: "同 propose_text_change 的 rationale：理由是内容，不是定位。",
     },
@@ -2297,6 +2297,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 「从「—」起」，那是**拿两个假 id 当时刻用**，读起来不像话。所以这两条得写出来。
     exists_from: ["origin", "t1"],
     exists_until: ["forever", "t3"],
+    // 新建设定卡那一格分类。缺省那两个（`["—", "＝"]`）两道探针也照样咬得住，可句子会
+    // 读成「类型「—」」——真红的时候那条报文没法读。同上面几条写出真值的理由。
+    card_type: ["人物", "地点"],
     // 缺省那个 `"—"` 不是 dict，`propose_description_change` 拿到它就说不出话——
     // 而那会红在「乙」上，报成「合同里有、前端说不出话」。那是夹具的毛病，不是
     // 代码的。喂两条**在上面那棵夹具作品树里反查得到**的 target，而且两条的标签

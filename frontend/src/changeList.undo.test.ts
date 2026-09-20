@@ -1054,6 +1054,145 @@ describe("撤回 · 新资料卡", () => {
   });
 });
 
+describe("撤回 · 新建设定卡", () => {
+  const ADDED = {
+    to: "cardAdd" as const,
+    cardKind: "concept" as const,
+    cardId: "k9",
+    cardType: "人物",
+    title: "程录事",
+    description: "巡夜司的录事，管名册。",
+    existsFrom: "t1",
+    existsUntil: null,
+    afterId: null,
+  };
+
+  const card = (extra: Partial<Concept> = {}) =>
+    concept("k9", {
+      title: ADDED.title,
+      type: ADDED.cardType,
+      description: ADDED.description,
+      existsFrom: ADDED.existsFrom,
+      existsUntil: ADDED.existsUntil,
+      ...extra,
+    });
+
+  /** 采纳那一笔：书里本来只有 `k1` / `k2`，写完之后多出 `k9`。 */
+  const added = (): ChangeItemView =>
+    adopt(ADDED, work(), work({ concepts: [concept("k1"), concept("k2"), card()] }));
+
+  const now = (extra: Partial<Concept> = {}, rest: Partial<UndoWork> = {}) =>
+    work({ concepts: [concept("k1"), concept("k2"), card(extra)], ...rest });
+
+  it("新建设定卡 · 撤回：删掉那张卡", () => {
+    expect(assessUndo(added(), now())).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardRemove", cardId: "k9" },
+    });
+  });
+
+  it("新建设定卡 · 撤回：卡已经删了 → 已经修改，无法撤回", () => {
+    expect(assessUndo(added(), work())).toEqual({ outcome: "modified" });
+  });
+
+  it("新建设定卡 · 撤回：标题 / 类型 / 描述 / 在场区间任一格改过 → 已经修改", () => {
+    // 这五格是这一笔真的写下去的内容，一律「严格没变」才撤（D56）。
+    for (const changed of [
+      { title: "程录事（改）" },
+      { type: "势力" },
+      { description: "改过了。" },
+      { existsFrom: "t4" },
+      { existsUntil: "t4" },
+    ]) {
+      expect(assessUndo(added(), now(changed))).toEqual({ outcome: "modified" });
+    }
+  });
+
+  it("新建设定卡 · 撤回：作者在这张卡上另写过东西 → 已经修改", () => {
+    /*
+      快照 / 别名 / 称谓三样**不在 `description` 那一格里**：快照是按时刻分版的另一份，
+      别名与称谓直接挂在卡上。而 `deleteConcept` 把整张卡删掉，三样跟着一起没。
+
+      只比 `description` 的话，作者在「入司夜」那一刻写的一整段描述会被一次撤回安静地
+      带走——D56 说的「改过一个字就撤不回」，说的正是这个。
+    */
+    for (const written of [
+      { snapshots: { t1: "入司夜那一刻的样子。" } },
+      { aliases: ["程二"] },
+      {
+        addressForms: [
+          { speakerCardId: "k1", addresseeCardId: "k9", form: "录事", note: "" },
+        ],
+      },
+    ] as Partial<Concept>[]) {
+      expect(assessUndo(added(), now(written))).toEqual({ outcome: "modified" });
+    }
+  });
+
+  it("新建设定卡 · 撤回：有关系卡的一端落在它身上 → 级联不为空，撤不回（D58）", () => {
+    /*
+      **这一道比上面几道更要紧**：`session.deleteConcept` 会**连带删掉**两端里有它的每
+      一条关系卡，而且那是作者自己点删除时会看见确认框的一次级联。撤回这条路上没有那个
+      框（撤回那一层已经问过一次了），所以判定这一层必须要求级联为空才给得出「撤回」。
+      不查的话，撤回一条「新建设定卡」会顺手删掉作者后来建的那几条关系，不报错、不留痕。
+
+      **两端都要看**：只看 `aId` 那一头，一条指**进**这张卡的关系会被漏掉。
+    */
+    for (const tie of [
+      relation("rel1", { aId: "k9", bId: "k1" }),
+      relation("rel2", { aId: "k1", bId: "k9" }),
+    ]) {
+      expect(assessUndo(added(), now({}, { relations: [tie] }))).toEqual({ outcome: "modified" });
+    }
+    // 两端都不沾它的关系不算级联——它照样撤得回。
+    expect(
+      assessUndo(added(), now({}, { relations: [relation("rel3", { aId: "k1", bId: "k2" })] })),
+    ).toEqual({ outcome: "revertible", apply: { to: "cardRemove", cardId: "k9" } });
+  });
+
+  it("新建设定卡 · 采纳记录的键集合逐字等于后端合同", () => {
+    const recorded = applicationOf(ADDED, work(), now(), NO_RECEIPT);
+    expect(recorded).not.toBeNull();
+
+    // 键集合从合同 JSON 读，这一端不抄一份名单。
+    expect(Object.keys(recorded ?? {}).sort()).toEqual(
+      [...applicationContract.kinds["cardAdd"].fields].sort(),
+    );
+    /*
+      `afterId` 照旧记进来（合同的键集合含它），但它**恒 `null`**：设定卡没有作者可见的
+      顺序——`Concept` 上没有 `position`，`POST /concepts` 也不收。后端那一头对这一类
+      **不拿它和 payload 比**（`cardAdd` 那一支只比 `cardId` / `cardType` / `title` /
+      `cardKind`），所以它在这里是一格如实的「没有落点」，不是一个占位。
+    */
+    expect(recorded).toEqual({
+      kind: "cardAdd",
+      cardKind: "concept",
+      cardId: "k9",
+      cardType: "人物",
+      title: "程录事",
+      description: "巡夜司的录事，管名册。",
+      existsFrom: "t1",
+      existsUntil: null,
+      afterId: null,
+    });
+    expect(parseApplication(recorded)).toEqual(recorded);
+    // 可空那三格收 `null`。
+    expect(
+      parseApplication({ ...recorded, existsFrom: null, existsUntil: null, afterId: null }),
+    ).not.toBeNull();
+    // 空标题、空分类后端各单查一道 `strip()`，这一端同一道判据。
+    expect(parseApplication({ ...recorded, title: "   " })).toBeNull();
+    expect(parseApplication({ ...recorded, cardType: " " })).toBeNull();
+    expect(parseApplication({ ...recorded, description: 1 })).toBeNull();
+    /*
+      **`cardKind` 只认 `"concept"`**，不是「两种卡都行」：`propose_card` 建的只有概念卡，
+      后端 `_validate_application` 单查的也正是这一句。放宽到 `relation`，那样一条记录在
+      这一端读得进来、发到服务端当场 422。
+    */
+    expect(parseApplication({ ...recorded, cardKind: "relation" })).toBeNull();
+  });
+});
+
 /**
  * 节拍那两类用的一章正文，三段：[0,9]、[11,35]、[37,45]（UTF-16，全在 BMP 里，和字数一样）。
  */

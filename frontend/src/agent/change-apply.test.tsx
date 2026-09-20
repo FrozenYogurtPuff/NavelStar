@@ -287,6 +287,22 @@ function stubChangeList(
           const which = path.split("/relations/")[1] ?? "";
           return json({ revision: 1, deleted: [which], ...stone(which) });
         }
+        if (path.includes("/concepts/")) {
+          /*
+            设定卡：`deleted` 是它自己 **加上两端里有它的每一条关系卡**——`delete_concept`
+            在一个事务里一起清，`session.deleteConcept` 拿它逐条对账（规格 5B），对不上
+            就是 `cascade_mismatch`、整笔回滚。
+
+            撤回「新建设定卡」那一条走到这里时级联必然是空的（判定那一层要求级联为空才
+            给得出「撤回」那颗按钮），所以这里照样按真规则算，不写死成「只有它自己」
+            ——写死的话，哪天那道级联判定被拆了，这条桩会替它圆谎。
+          */
+          const which = path.split("/concepts/")[1] ?? "";
+          const ties = work.relations
+            .filter((one) => one.aId === which || one.bId === which)
+            .map((one) => one.id);
+          return json({ revision: 1, deleted: [which, ...ties], ...stone(which) });
+        }
         const which = path.split("/time-nodes/")[1] ?? "";
         return json({ ...cascadeFor(which), ...stone(which) });
       }
@@ -763,6 +779,43 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     expect(removed?.url, "DELETE /materials/m2 没有发出去").toMatch(/\/materials\/m2$/);
   });
 
+  it("新建设定卡 · 撤回：那张卡从作品里没了，DELETE /concepts/{id} 发出去、不带墓碑", async () => {
+    /*
+      夹具里 `k4`「北衙」没有任何一条关系卡的一端落在它身上，也没有快照 / 别名 / 称谓
+      ——撤回判定要求级联为空、而且作者没在这张卡上另写过东西，挑一张被关系连着的会红在
+      一个和这条测试无关的地方。五格照抄它现在的样子。
+    */
+    const k4 = work.concepts.find((one) => one.id === "k4");
+    expect(k4, "夹具里没有 k4，这条测试的前提不成立").toBeDefined();
+    const wire = await undoOne(
+      structuralItem({
+        kind: "card.add",
+        status: "adopted",
+        application: {
+          kind: "cardAdd",
+          cardKind: "concept",
+          cardId: "k4",
+          cardType: k4?.type ?? "",
+          title: k4?.title ?? "",
+          description: k4?.description ?? "",
+          existsFrom: k4?.existsFrom ?? null,
+          existsUntil: k4?.existsUntil ?? null,
+          afterId: null,
+        },
+      }),
+    );
+
+    await reverted(wire);
+    const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/concepts/k4"));
+    expect(removed?.url, "DELETE /concepts/k4 没有发出去").toMatch(/\/concepts\/k4$/);
+    // **不带墓碑**：撤回一条「新增」以后没有人会去复原它。
+    expect(removed?.url).not.toContain("tombstone");
+    // 屏幕那一侧也要断：只断线上那一笔，接线层绕过 `session` 直接发也照样绿。
+    expect(session().planWork.concepts.some((one) => one.id === "k4")).toBe(false);
+    // 撤回那条路自己已经问过一句了，这里不该再有第二个框。
+    expect(vi.mocked(window.confirm).mock.calls).toHaveLength(1);
+  });
+
   it("新添节拍 · 撤回：删掉它，走 DELETE /beats/{id}，不带墓碑", async () => {
     // 5174 上：「青绫纸」节拍栏里那个 AI 加的节拍，卡上「撤回」一按就没了。
     //
@@ -942,7 +995,7 @@ describe("采纳 · 稿子那一族：改章名", () => {
     openChangeList([renameItem()]);
 
     // 这一族的卡上，抬头是「〈类名〉 · 〈对象名〉」（§2 表「卡」那一列）。判定那句对这一族
-    // 是通用句——十五类长得一模一样——所以它退到下面一行，抬头留给「这一条在动什么」。
+    // 是通用句——十六类长得一模一样——所以它退到下面一行，抬头留给「这一条在动什么」。
     expect(
       await screen.findByText("改章名 · 青绫纸", {}, { timeout: 3000 }),
     ).toBeInTheDocument();
@@ -1201,6 +1254,110 @@ describe("采纳 · 稿子那一族：新资料卡", () => {
       ["m9", 1],
       ["m2", 2],
     ]);
+  });
+});
+
+describe("采纳 · 稿子那一族：新建设定卡", () => {
+  /**
+   * 新建一张人物卡。**payload 是 snake_case**，照后端 `propose_card` 的 `add` 那一支原样摆
+   * （这一族只有它这样）。`k9` 不在夹具里，是这一笔要建出来的那张。
+   */
+  const addItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "card.add",
+      target: { kind: "concept", id: "k9" },
+      payload: {
+        id: "k9",
+        title: "程录事",
+        type: "人物",
+        description: "巡夜司的录事，管名册。",
+        exists_from: null,
+        exists_until: null,
+      },
+      base: {},
+      ...overrides,
+    });
+
+  it("新建设定卡 · 采纳：走 POST /concepts，请求体逐字段对", async () => {
+    const wire = await adoptOne(addItem());
+
+    const sent = await sentBody(wire, "POST", "/concepts");
+    expect(sent).toEqual({
+      // **后端提议那一刻铸好的那个 id**，这一层不重铸：另铸一个，采纳绑定当场 422；
+      // 就算绕过去了，撤回也按记录里那个去删，删的是一张不存在的卡。
+      id: "k9",
+      title: "程录事",
+      type: "人物",
+      description: "巡夜司的录事，管名册。",
+    });
+    // 新建一张不许走成改一张。
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/concepts/"))).toBe(false);
+    // 两头都没说（都是 `null` = 不设限）就不发那一笔在场区间：把 `null` 写成 `null` 是一次
+    // 空写，在写入链上它和一次真的收窄长得一模一样。
+    expect(wire.some((one) => one.url.includes("/existence"))).toBe(false);
+  });
+
+  it("新建设定卡 · 采纳：那张卡真的进了作品，不只是请求发出去了", async () => {
+    /*
+      **这一条问的是屏幕，不是线上那一笔。** 只断 `POST /concepts` 的话，接线层把
+      `session.insertConcept` 那一句删掉、直接调 `writes.ts` 也照样绿——而作者的设定页上
+      一张新卡都不会出现（不进乐观链，屏幕上的字和链手上的已确认值分了叉）。
+    */
+    const wire = await adoptOne(addItem());
+    await adopted(wire, "i1");
+
+    const made = session().planWork.concepts.find((one) => one.id === "k9");
+    expect(made, "作品的 concepts 里没有这张新卡").toBeDefined();
+    expect([made?.title, made?.type, made?.description]).toEqual([
+      "程录事",
+      "人物",
+      "巡夜司的录事，管名册。",
+    ]);
+  });
+
+  it("新建设定卡 · 采纳：说了在场区间就再发一笔 PATCH existence", async () => {
+    /*
+      `POST /concepts` 收的只有 id / 标题 / 分类 / 描述（`ConceptCreate`），区间要另发一笔。
+      漏掉那一笔，作者在提议卡上读到的「登场时间：入司夜」落地就是空的，而且不报错。
+
+      **不走 `existenceGate` 那道确认框**：那道门问的是「收窄之后有几份版本落到区间外」，
+      而这张卡是这一刻刚建出来的，一份版本都还没有，那个数必然是 0。
+    */
+    const wire = await adoptOne(
+      addItem({
+        payload: { ...addItem().payload, exists_from: "t1", exists_until: "t4" },
+      }),
+    );
+
+    const sent = await sentBody(wire, "PATCH", "/cards/concept/k9/existence");
+    expect(sent).toEqual({ existsFrom: "t1", existsUntil: "t4" });
+    /*
+      采纳真的走完了——**这一句是「没被那道门挡住」的判据**：`existenceGate` 拦住的话
+      采纳链当场停下（`ChangeListPanel` 的 `adopt` 收到 `false`），条目不会变成已采纳。
+    */
+    await adopted(wire, "i1");
+  });
+
+  it("新建设定卡 · 采纳后卡上有「撤回」，记录逐字段对", async () => {
+    const wire = await adoptOne(addItem());
+    await adopted(wire, "i1");
+
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "cardAdd",
+      cardKind: "concept",
+      cardId: "k9",
+      cardType: "人物",
+      title: "程录事",
+      description: "巡夜司的录事，管名册。",
+      existsFrom: null,
+      existsUntil: null,
+      // 设定卡没有顺序这一维，这一格恒 `null`（合同的键集合含它，所以照记）。
+      afterId: null,
+    });
+    expect(
+      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+    ).toBeInTheDocument();
   });
 });
 

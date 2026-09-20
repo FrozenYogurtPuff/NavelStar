@@ -822,7 +822,8 @@ export type Session = {
    * the model for the same reason: two copies of a mechanism become two
    * mechanisms.
    */
-  insertConcept: () => string;
+  /** `seed` 只有「采纳一条新建设定卡」那条路给，理由写在实现上。 */
+  insertConcept: (seed?: Pick<Concept, "id" | "title" | "type" | "description">) => string;
   updateConcept: (id: string, patch: Partial<Pick<Concept, "title" | "type">>) => void;
   deleteConcept: (id: string) => void;
   /** 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。 */
@@ -2462,9 +2463,32 @@ function SessionState({
           ),
         };
 
-  const insertConcept = () => {
-    const id = ulid();
-    const card: Concept = { aliases: [], addressForms: [], ...blankTensed(), id, title: "新设定", type: "概念" };
+  /*
+   * `seed` 是**采纳一条「新建设定卡」**那条路递进来的那一份（`card.add`，第 16 类）：
+   * id 与标题 / 分类 / 描述都是后端提议那一刻定下的，这一层**不重铸 id**——另铸一个，
+   * 后端采纳绑定当场 422（它比 `application["cardId"] != payload["id"]`）；就算绕过去了，
+   * 撤回也按记录里那个 id 去删，删的是一张根本不存在的卡。理由与 `insertPlanNode` /
+   * `insertRelation` 末位那个 `id` 一字不差。
+   *
+   * 不给 `seed` 就是作者自己在设定页点「新建」那一条路：现铸 id、摆缺省的「新设定 /
+   * 概念」，一个字都没变。
+   *
+   * **在场区间那两头不在 `seed` 里**：`POST /concepts` 收的只有 `id / title / type /
+   * description`（`api/schema.ts` 的 `ConceptCreate`），区间要另发一笔
+   * `PATCH /cards/concept/{id}/existence`。那一笔由调用方接着发（`VariantAWrite` 的
+   * `cardAdd` 那一支），不塞进这里：塞进来就成了「建卡」这个动作有时发一笔、有时发两笔。
+   */
+  const insertConcept = (seed?: Pick<Concept, "id" | "title" | "type" | "description">) => {
+    const id = seed?.id ?? ulid();
+    const card: Concept = {
+      aliases: [],
+      addressForms: [],
+      ...blankTensed(),
+      id,
+      title: seed?.title ?? "新设定",
+      type: seed?.type ?? "概念",
+      ...(seed === undefined ? {} : { description: seed.description }),
+    };
     setConcepts([...conceptsRef.current, card]);
     cards.write({
       send: () =>

@@ -390,7 +390,7 @@ export type ChangeApply =
    * （§5.2：撤回一条新增就是删掉它）。
    *
    * 摆在 `ChangeApply` 上而不是 `UndoApply` 上，和 `writingRuleRemove` 正好相反：删章
-   * **是**十五类里的一类。两条路的分别由接线层看 `echo.tombstone` 决定，同 `timePointRemove`
+   * **是**十六类里的一类。两条路的分别由接线层看 `echo.tombstone` 决定，同 `timePointRemove`
    * 那三支：采纳要墓碑、弹删章影响确认框；撤回一条新增两样都不要。删守则不是任何一类提议，
    * 所以它只能待在 `UndoApply` 上。
    */
@@ -409,6 +409,41 @@ export type ChangeApply =
       title: string;
       body: string;
       useWhen: string;
+    }
+  /**
+   * 新建一张设定卡（第 16 类 `card.add`，be `6c0cc38` 提的那一头）。
+   *
+   * **这一类的 payload 是 snake_case，和另外十五类都不一样**：它由 `propose_card` 的
+   * `add` 那一支直接 `append_item` 写下，没经过 `propose_*` 那套换名
+   * （`agent.py` 的 `propose_card_tool`：`{id, title, type, description, exists_from,
+   * exists_until}`）。所以这一条的 `assess` 读的是 `payload.id` / `payload.type` /
+   * `payload.exists_from`——**不是** `cardId` / `cardType` / `existsFrom`。后端采纳绑定
+   * 比的也正是这几格（`change_set.py`：`application["cardId"] != payload.get("id")`、
+   * `application["cardType"] != payload.get("type")`、`title` 逐格比），两处读的必须是
+   * 同一格。照另外十五类那样写驼峰，读出来全是 `undefined`，整条判成「我暂时不认识」。
+   *
+   * `cardKind` 恒 `"concept"`：`propose_card` 建的只有概念卡（`target` 就是
+   * `{kind: "concept", id}`），后端 `_validate_application` 对这一类单查一道
+   * `application["cardKind"] != "concept"`。这一端照 `target` 读、并且只认这一个值
+   * ——写死成常量的话，一条 `target.kind` 是 `relation` 的畸形提议会被悄悄当成概念卡。
+   *
+   * **`afterId` 恒 `null`，而且这不是偷懒**：设定卡没有作者可见的顺序——`Concept` 上
+   * 没有 `position`（`api/schema.ts`），`POST /concepts` 也不收，payload 里压根没有这
+   * 一格。合同的键集合里留着它（`contracts/change-applications.json` 的 `kinds.cardAdd`，
+   * 后端 `APPLICATION_FIELDS` 同），所以记录里照记；后端那一头**不拿它和 payload 比**
+   * （`cardAdd` 那一支只比 `cardId` / `cardType` / `title` / `cardKind`）。它也因此
+   * **不上卡面**：屏幕上摆一行永远是「（无）」的「排在谁后面」，是在说一件不存在的事。
+   */
+  | {
+      to: "cardAdd";
+      cardKind: CardKind;
+      cardId: string;
+      cardType: string;
+      title: string;
+      description: string;
+      existsFrom: string | null;
+      existsUntil: string | null;
+      afterId: string | null;
     }
   /**
    * 新添节拍。**八格逐个承重**（绑定比 `beatId` / `chapterId` / `afterId` / `title` /
@@ -2542,6 +2577,19 @@ const RECORD_FIELD_LABELS = new Map<string, string>([
   ["body", "正文"],
   ["useWhen", "使用提示"],
   ["ruleId", "守则"],
+  /*
+   * 设定卡那三格（`card.add`）。字面照**真卡片上那几个 `aria-label`** 抄：
+   * 「设定类型」/「描述」（`VariantA.tsx` 的 `ConceptCard`、`TensedEditor`），去掉
+   * 「设定」两字——卡上那一行标题已经写着「新建设定卡 · 〈名字〉」了，每一行再带一遍
+   * 是同一个词说两次。
+   *
+   * `title` 不在这里：它在下面那张按 kind 分的表上，这一族的 `title` 在章那边叫「名字」。
+   */
+  ["cardType", "类型"],
+  ["description", "描述"],
+  // 在场区间那两头，字面照真卡片上那两颗按钮（`TensedEditor` 的 `aria-label`）。
+  ["existsFrom", "登场时间"],
+  ["existsUntil", "退场时间"],
 ]);
 
 /**
@@ -2561,6 +2609,9 @@ const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   ["material.add", new Map([["title", "标题"]])],
   // 节拍那一格叫「节拍名」（§2 表第 7 行写死的五行），同上：键名一个人回答不了。
   ["beat.add", new Map([["title", "节拍名"]])],
+  // 设定卡那一格，作者在卡上看到的是「设定标题」（`VariantA.tsx` 的 `aria-label`）
+  // ——同资料卡那一条，叫「标题」不叫「名字」。
+  ["card.add", new Map([["title", "标题"]])],
 ]);
 
 /**
@@ -2603,6 +2654,15 @@ const RECORD_ID_LOOKUP = new Map<string, RecordIdLookup>([
   ["beatId", (id, work) => work.beat(id)?.title],
   ["materialId", (id, work) => work.material(id)?.title],
   ["volumeId", (id, work) => work.volume(id)?.title],
+  /*
+   * 在场区间那两头（`card.add`）：存的**永远是时刻 id**，键名自己就回答得了，所以进这张
+   * 共用表、不进下面那张按 kind 分的（同 `chapterId` / `beatId`，不同于 `afterId`）。
+   *
+   * 换不到就原样摆 id，同这一族别处——那条时刻可能已经删了，`null` 在这一层是「这一头
+   * 不设限」（打一开始就在 / 一直到最后），两件事在屏幕上得分得开。
+   */
+  ["existsFrom", (id, work) => work.timePoint(id)?.title],
+  ["existsUntil", (id, work) => work.timePoint(id)?.title],
 ]);
 
 /**
@@ -2689,6 +2749,25 @@ function recordFaces(
 ): StructuralDetail {
   const beforeFields: Fields = {};
   const afterFields: Fields = {};
+  /*
+   * **整条记录是新建的时候，「前」那一侧一行都不摆**——和 `facesOf` 那一处同一条规矩、
+   * 同一个判据（`bc3e270`：作者 2026-09-20「新增的内容不需要~(无)~，看着很丑。所有修改
+   * 应该都可以写成 diff 形式」）。
+   *
+   * **那一笔只治了结构族，这一族当时漏了**：`facesOf` 加了 `isNewRecord`，`recordFaces`
+   * 没加，于是「新添一章 / 新资料卡 / 新添节拍 / 加进写作守则」四类在屏幕上照旧是一排
+   * 划着删除线的「（无）→」。`card.add` 接上时才翻出来——按那一笔自己的规矩，这四类和
+   * 第五类是同一件事，所以一起治，不是只给新来的那一类开小灶。
+   *
+   * 判据**在「有没有 base」这一层，不在渲染那一层按值是不是 `null` 猜**，理由与 `facesOf`
+   * 抬头那段一字不差：一次挪动里 `afterId` 从 `null`（排在最前）变成某一条是真的改动，
+   * 「（无）→ 名册被点」那一句必须留着。这一族的 `before` 是各条 `assess` 自己拼的，
+   * 新添那几类传的就是 `{}`（`assessChapterAdd` / `assessMaterialAdd` / `assessBeatAdd` /
+   * `assessWritingRuleAdd` / `assessCardAdd`），改动那几类传的是逐格拼好的现值。
+   *
+   * `recordMissing` 走的也是这里，但它只取 `.after`，不受影响。
+   */
+  const isNewRecord = Object.keys(before).length === 0;
   for (const [key, value] of Object.entries(after)) {
     /*
      * **「前一侧压根没有这个键」和「前一侧有、而且恰好等于后一侧」是两件事。**
@@ -2704,7 +2783,9 @@ function recordFaces(
     const was = has ? before[key] : null;
     if (has && was === value) continue;
     const label = recordLabelOf(kind, key);
-    beforeFields[key] = { label, value: renderRecordValue(kind, key, was, work) };
+    if (!isNewRecord) {
+      beforeFields[key] = { label, value: renderRecordValue(kind, key, was, work) };
+    }
     afterFields[key] = { label, value: renderRecordValue(kind, key, value, work) };
   }
   return { of: "structural", before: beforeFields, after: afterFields };
@@ -2948,8 +3029,8 @@ function assessWritingRuleAdd(
     return { outcome: "unrecognised", kind };
   }
 
-  // 「前」那一侧空着（`{}`）：这是一条**新添**，没有旧值可摆。`recordFaces` 会把那一行的
-  // 前一侧渲染成 `null`，面板照 `NO_VALUE` 写「（无）」——和新增那三类在屏幕上是同一种样子。
+  // 「前」那一侧空着（`{}`）：这是一条**新添**，没有旧值可摆。`recordFaces` 认得这一点
+  // （`isNewRecord`），前一侧一行都不摆——和新增那几类在屏幕上是同一种样子。
   return recordVerdict(kind, {}, { text }, work, null, {
     to: "writingRuleAdd",
     ruleId,
@@ -3131,6 +3212,114 @@ function assessMaterialAdd(
  * 正好相反，因为那一条动的是一张已经在书里的卡。
  */
 function materialAddSubject(
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  _work: WorkText,
+): string | null {
+  const title = str(payload, "title");
+  return title === null || title.trim() === "" ? null : title;
+}
+
+/**
+ * `card.add` —— 新建一张设定卡（第 16 类；作者 2026-09-20：「AI 为什么现在不能新建设定卡？？？
+ * 那肯定要新建设定卡啊。」）。
+ *
+ * target `{kind: "concept", id}`，base `{}`，payload **snake_case**
+ * `{id（后端铸好的）, title, type, description, exists_from, exists_until}`
+ * ——这一族只有它是 snake_case，为什么、以及为什么读错就整条判成「我暂时不认识」，
+ * 写在 `ChangeApply` 的 `cardAdd` 那一支抬头。
+ *
+ * **卡片种类读 `target.kind`，不读 `base`**，和 `assessCardDescription` / `assessCardExistence`
+ * 那两条正好相反：它们读 `base.kind`，因为那是后端按 id **反查**出来的真身，比 AI 自报的
+ * `target.kind` 可信。这一条没有真身可反查——卡还不存在，`base` 就是 `{}`。所以只剩
+ * `target`，而这一层**只认 `"concept"`**：`propose_card` 建的只有概念卡，后端
+ * `_validate_application` 对这一类也单查一道。不写死成常量，是为了让一条 `target.kind`
+ * 是 `relation` 的畸形提议判成「我暂时不认识」，而不是被悄悄当成概念卡建下去。
+ *
+ * 判：在场区间的哪一头指名道姓地指着一条**已经不在的时刻** → `missing`（同
+ * `assessCardExistence`：这一头无处可落）。`null` 是「这一头不设限」，是真值，永远成立。
+ *
+ * **「`id` 已经在了」故意不在这里拦**，口径与 `assessChapterAdd` / `assessMaterialAdd`
+ * 那两段一字不差：拦了要说的那句话（「目标已经找不到」）是错的，真的闸在后端。
+ */
+function assessCardAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "card.add";
+  const cardKind = str(target, "kind");
+  const cardId = str(payload, "id");
+  const title = str(payload, "title");
+  const cardType = str(payload, "type");
+  const description = str(payload, "description");
+  const from = optStr(payload, "exists_from");
+  const until = optStr(payload, "exists_until");
+  /*
+   * 空标题、空分类都不是一张卡：后端提议那一刻就拒了（`propose_card_tool` 的
+   * `InvalidTarget`「新建设定卡必须提供 title / card_type」），采纳记录那一头
+   * `_validate_application` 也各单查一道 `strip()`。走到这里说明形状不对。
+   *
+   * **描述可以是空串**（一张卡刚建出来本来就是空的，`POST /concepts` 的 `description`
+   * 缺省就是 `""`），但那个键得在：缺了说明这不是一条这一类的 payload。在场区间那两头
+   * 同理，走 `optStr`——`null` 是真值（不设限），不许拿 `str()` 去读，理由写在 `optStr` 上。
+   */
+  if (
+    cardKind !== "concept" ||
+    cardId === null ||
+    cardId === "" ||
+    title === null ||
+    title.trim() === "" ||
+    cardType === null ||
+    cardType.trim() === "" ||
+    description === null ||
+    from === null ||
+    until === null
+  ) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  /*
+   * 摆出来的五行，顺序就是**真卡片上从上往下的顺序**：类型（那颗胶囊）、标题、登场时间、
+   * 退场时间、描述（`VariantA.tsx` 的 `ConceptCard` 与 `TensedEditor` 那几个 `aria-label`）。
+   * 不按判定层交出来的顺序摆——作者在两处读的是同一张卡，顺序换了他得重新找一遍。
+   *
+   * **`afterId` 不在这里**：设定卡没有作者可见的顺序，理由写在 `ChangeApply` 那一支抬头。
+   */
+  const fields = {
+    cardType,
+    title,
+    existsFrom: from.value,
+    existsUntil: until.value,
+    description,
+  };
+  if (!endpointExists(from.value, work) || !endpointExists(until.value, work)) {
+    return recordMissing(kind, fields, work);
+  }
+
+  // 「前」那一侧空着（`{}`）：这是一条新建，没有旧值可摆，同 `assessChapterAdd`。
+  return recordVerdict(kind, {}, fields, work, null, {
+    to: "cardAdd",
+    cardKind,
+    cardId,
+    cardType,
+    title,
+    description,
+    existsFrom: from.value,
+    existsUntil: until.value,
+    // 恒 `null`，理由写在 `ChangeApply` 那一支抬头：这一类的 payload 里根本没有这一格。
+    afterId: null,
+  });
+}
+
+/**
+ * 新设定卡卡上那一行标题的对象名：**payload 里的那个标题**。
+ *
+ * 不查作品里的卡——这张卡还不存在，查不到「现名」。同 `materialAddSubject`，
+ * 和改设定卡描述那一条（按 id 反查现名）正好相反。
+ */
+function cardAddSubject(
   payload: Record<string, unknown>,
   _base: Record<string, unknown>,
   _work: WorkText,
@@ -4293,6 +4482,23 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       name: "新资料卡",
       subject: materialAddSubject,
       assess: assessMaterialAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "card.add",
+    {
+      shape: "record",
+      // 类名照「过程」里那个中文工具名去掉「提议」两字（`toolSummary.ts` 的
+      // `propose_card` / `add` 那一支印的是「提议新建设定卡 · …」）。
+      name: "新建设定卡",
+      subject: cardAddSubject,
+      assess: assessCardAdd,
+      /*
+        `locateNothing`，同这一族另外两条「新添」：`locate` 找的是**正文里的那一段**
+        （文本族靠它把提议钉到章正文的某几个字上）。一张还不存在的设定卡在正文里没有
+        位置可钉——它在卡片页，不在稿子里。折叠层据此记一条 skip，不抛。
+      */
       locate: locateNothing,
     },
   ],
@@ -5624,6 +5830,24 @@ export type Application =
       useWhen: string;
     }
   /**
+   * 新建设定卡。同样没有 `before`；八格逐字照后端那张表，`existsFrom` / `existsUntil` /
+   * `afterId` 三格可空。
+   *
+   * `title` / `cardType` / `description` 记的是**写进去的那一份**：撤回时拿它们和屏幕上
+   * 那张卡比，作者接手改过一个字这一条就撤不回（D56，同 `chapterAdd` 的 `text`）。
+   */
+  | {
+      kind: "cardAdd";
+      cardKind: CardKind;
+      cardId: string;
+      cardType: string;
+      title: string;
+      description: string;
+      existsFrom: string | null;
+      existsUntil: string | null;
+      afterId: string | null;
+    }
+  /**
    * 新添节拍。同样没有 `before`；八格逐字照后端那张表，`afterId` 可空，范围两格同为
    * `null` 或同为整数且 `start < end`。
    */
@@ -5889,6 +6113,26 @@ export function parseApplication(value: unknown): Application | null {
         v.title.trim() !== "" &&
         isString(v.body) &&
         isString(v.useWhen)
+        ? (v as Application)
+        : null;
+    case "cardAdd":
+      /*
+        `cardKind` **只认 `"concept"`**，不是 `isCardKind`：`propose_card` 建的只有概念卡，
+        后端 `_validate_application` 对这一类单查的也正是 `application["cardKind"] != "concept"`
+        ——这一端放宽到两种，一条 `relation` 的记录在这里读得进来、发到服务端当场 422。
+        空标题、空分类同 `chapterAdd` 那一支（后端各单查一道 `strip()`）；
+        `existsFrom` / `existsUntil` / `afterId` 三格可空。
+      */
+      return v.cardKind === "concept" &&
+        isString(v.cardId) &&
+        isString(v.title) &&
+        v.title.trim() !== "" &&
+        isString(v.cardType) &&
+        v.cardType.trim() !== "" &&
+        isString(v.description) &&
+        isStringOrNull(v.existsFrom) &&
+        isStringOrNull(v.existsUntil) &&
+        isStringOrNull(v.afterId)
         ? (v as Application)
         : null;
     case "beatAdd":
@@ -6215,6 +6459,21 @@ export function applicationOf(
         body: apply.body,
         useWhen: apply.useWhen,
       };
+    case "cardAdd":
+      // id 同 `chapterAdd`：后端提议那一刻铸好的，**不走 `receipt.createdId`**。
+      // 八格原样从 `apply` 抄——它们就是记录里那八格，后端那一头逐个比的是其中四格
+      // （`cardId` / `cardType` / `title` / `cardKind`）。
+      return {
+        kind: "cardAdd",
+        cardKind: apply.cardKind,
+        cardId: apply.cardId,
+        cardType: apply.cardType,
+        title: apply.title,
+        description: apply.description,
+        existsFrom: apply.existsFrom,
+        existsUntil: apply.existsUntil,
+        afterId: apply.afterId,
+      };
     case "beatAdd":
       // id 同 `chapterAdd`：后端提议那一刻铸好的，不走 `receipt.createdId`。八格原样从
       // `apply` 抄——它们就是 payload 那八格，后端绑定逐个比的也是这八格。
@@ -6389,7 +6648,16 @@ export type UndoApply =
    * （第 4 类 `chapter.remove`，S6 接），所以 `chapterRemove` 摆在 `ChangeApply` 上。
    * **判据是「这一类是不是一条提议」，不是「它是不是一次删除」。**
    */
-  | { to: "materialRemove"; materialId: string };
+  | { to: "materialRemove"; materialId: string }
+  /**
+   * 撤回一条「新建设定卡」= 删掉它（§5.2）。
+   *
+   * **和 `materialRemove` 同一条道理，摆在这里不摆在 `ChangeApply` 上**：十六类里没有
+   * `card.remove`——AI 提不出「把这张设定卡删了」（`propose_card` 只有 `add` /
+   * `set_description` / `set_existence` 三支）。判据是「这一类是不是一条提议」，不是
+   * 「它是不是一次删除」。
+   */
+  | { to: "cardRemove"; cardId: string };
 
 /** `GET /tombstones/{id}` 带回来的那一份（`api/writes.ts` 的 `getTombstone`）。内容由后端定义、后端解读，这里只读。 */
 export type TombstoneRead = { kind: string; targetId: string; payload: Record<string, unknown> };
@@ -6913,6 +7181,44 @@ export function assessUndo(
         return MODIFIED;
       }
       return revertible({ to: "materialRemove", materialId: id });
+    }
+    case "cardAdd": {
+      /*
+       * 判（§5.2）：卡在；**标题 / 类型 / 描述 / 在场区间两头**都还是记录里那一份；
+       * 作者没在这张卡上另写过东西（快照 / 别名 / 称谓一律为空）；**没有任何一条关系卡
+       * 的一端落在它身上**。
+       *
+       * **快照、别名、称谓三样也要问，这不是多查**：`session.deleteConcept` 把这张卡整个
+       * 删掉，那三样跟着一起没。它们不在 `description` 那一格里（快照是按时刻分版的另一
+       * 份，别名与称谓直接挂在卡上），只比 `description` 的话，作者在「入司夜」那一刻写
+       * 的一段描述会被一次撤回安静地带走——D56 说的「改过一个字就撤不回」，说的正是这个。
+       *
+       * **关系那一道是级联，比上面几道更要紧**（D58，同删章那一道）：`deleteConcept` 会
+       * **连带删掉**两端里有它的每一条关系卡，而且那是作者自己点删除时会看见确认框的
+       * 一次级联。撤回这条路上没有那个框（撤回那一层已经问过一次了），所以这一层必须
+       * 要求级联为空才给得出「撤回」那颗按钮——不查的话，撤回一条「新建设定卡」会顺手
+       * 删掉作者后来建的几条关系，不报错、不留痕。
+       *
+       * **`afterId` 不比**：设定卡没有顺序这一维（理由写在 `ChangeApply` 的 `cardAdd`
+       * 抬头），记录里那一格恒 `null`，没有可比的东西。
+       */
+      const id = application.cardId;
+      const card = now.concepts.find((one) => one.id === id);
+      if (
+        card === undefined ||
+        card.title !== application.title ||
+        card.type !== application.cardType ||
+        card.description !== application.description ||
+        card.existsFrom !== application.existsFrom ||
+        card.existsUntil !== application.existsUntil ||
+        Object.keys(card.snapshots).length > 0 ||
+        card.aliases.length > 0 ||
+        card.addressForms.length > 0
+      ) {
+        return MODIFIED;
+      }
+      const attached = now.relations.some((one) => one.aId === id || one.bId === id);
+      return attached ? MODIFIED : revertible({ to: "cardRemove", cardId: id });
     }
     case "beatAdd": {
       /*
