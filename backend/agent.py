@@ -673,7 +673,14 @@ def propose_card_tool(
                 ctx.deps.package, exists_from, exists_until, ctx.deps.now_time_id,
                 reject_unchanged=True,
             )
-            payload = {"id": card_id, "title": title, "type": card_type, "description": description or "", **existence}
+            payload = {
+                "id": card_id,
+                "title": title,
+                "type": card_type,
+                "description": description or "",
+                "exists_from": existence.get("exists_from"),
+                "exists_until": existence.get("exists_until"),
+            }
             result = {"message": "已记入清单", "item": append_item(ctx.deps.package, thread_id=ctx.deps.thread_id, round_id=ctx.deps.round_id, kind="card.add", target={"kind": "concept", "id": card_id}, payload=payload, rationale=rationale, base={})}
         elif not id:
             raise InvalidTarget("卡片操作必须提供 id")

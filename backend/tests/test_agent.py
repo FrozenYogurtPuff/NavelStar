@@ -1844,6 +1844,7 @@ def test_t7_card_add_proposal_keeps_free_type_and_initial_fields(seeded: Path) -
     result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), title="新地点", card_type="地点", description="初始说明", exists_from="t1", exists_until="t4")
     assert result["item"]["kind"] == "card.add"
     assert result["item"]["payload"] == {"id": result["item"]["target"]["id"], "title": "新地点", "type": "地点", "description": "初始说明", "exists_from": "t1", "exists_until": "t4"}
+    assert set(result["item"]["payload"]) == {"id", "title", "type", "description", "exists_from", "exists_until"}
     assert result["item"]["target"]["kind"] == "concept"
     merged, view = agent_tools_module._merged_work(load_work(seeded), str(seeded), "card-add")
     assert view["applied"] and merged["concepts"][-1]["title"] == "新地点"
@@ -1851,6 +1852,15 @@ def test_t7_card_add_proposal_keeps_free_type_and_initial_fields(seeded: Path) -
     assert merged["concepts"][-1]["description"] == "初始说明"
     assert merged["concepts"][-1]["existsFrom"] == "t1"
     assert merged["concepts"][-1]["existsUntil"] == "t4"
+
+
+def test_t7_card_add_always_includes_unbounded_existence_keys(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-add-shape", round_id="t7-card-add-shape")
+    result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)))
+    payload = result["item"]["payload"]
+    assert set(payload) == {"id", "title", "type", "description", "exists_from", "exists_until"}
+    assert payload["exists_from"] is None
+    assert payload["exists_until"] is None
 
 
 @pytest.mark.parametrize(
@@ -1895,6 +1905,12 @@ def test_t7_card_add_rejects_invalid_existence_aliases(
     assert result["error"] == "invalid_target"
     assert expected in result["message"]
     assert not list_items(seeded)
+
+
+def test_t7_card_existence_keeps_omitting_unmodified_bounds(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-existence-shape", round_id="t7-card-existence-shape")
+    result = _propose_card_existence(cast(Any, SimpleNamespace(deps=deps)), "k1", exists_from="t1")
+    assert set(result["item"]["payload"]) == {"exists_from"}
 
 
 def test_t7_card_add_retraction_does_not_remove_other_cards(seeded: Path) -> None:
