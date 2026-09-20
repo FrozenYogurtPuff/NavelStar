@@ -146,12 +146,14 @@ def _register_tools(target: Any) -> None:
 def offer_directions_tool(
     ctx: RunContext[AgentDeps], directions: list[dict[str, str]],
 ) -> dict[str, Any]:
-    """给作者 2–3 个简短改写方向；不写正文，也不创建变更清单条目。"""
+    """给作者 2–3 个简短改写方向；每项必须有唯一 id（正文文本用 text；旧记录的 title/note 仍可读）；不写正文，也不创建变更清单条目。"""
     args = {"directions": directions}
     if not 2 <= len(directions) <= 3:
         result = {"error": "invalid_directions", "message": "方向数量必须是 2 到 3 个"}
+    elif any(not direction.get("id") for direction in directions):
+        result = {"error": "invalid_directions", "message": "每个方向都必须提供唯一的 id 和 text；不要传方向字段，成功示例：{id: 'd1', text: '…'}"}
     elif len({direction.get("id") for direction in directions}) != len(directions):
-        result = {"error": "invalid_directions", "message": "方向 id 不能重复"}
+        result = {"error": "invalid_directions", "message": "方向 id 不能重复；请给每个方向不同的 id，例如 d1、d2"}
     else:
         result = {"message": "已提供方向"}
     return ctx.deps.call("offer_directions", args, result)
@@ -653,7 +655,7 @@ def propose_card_tool(
     description: str | None, exists_from: str | None, exists_until: str | None,
     rationale: str, *, title: str | None = None, card_type: str | None = None,
 ) -> dict[str, Any]:
-    """按显式时刻修改设定卡（按 id 反查），或新增正文中尚不存在的人物、地点、物件、势力等卡；分类是自由文本。参数示例：{"id": …}。先建卡，称谓/aliases 另行处理。"""
+    """按显式时刻操作设定卡（按 id 反查）：只能用 set_description、set_existence 或 add。修改已有卡必须给字符串 id；add 用于正文出现尚不存在的人物、地点、物件、势力等卡，必须给 title 和自由文本 card_type，description/存在区间可选。先建卡，称谓/aliases 另行处理。"""
     resolved_at = resolve_at_alias(at, ctx.deps.now_time_id)
     resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id) if exists_from not in (None, "unchanged", "forever") else exists_from
     resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id) if exists_until not in (None, "unchanged", "forever") else exists_until
@@ -685,7 +687,7 @@ def propose_card_tool(
                 rationale, ctx.deps.now_time_id,
             )
         else:
-            raise InvalidTarget("卡片 action 无效")
+            raise InvalidTarget("卡片 action 无效；只能用 set_description、set_existence 或 add。add 必须另给 title 和 card_type；修改已有卡必须给 id")
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_card", args, result)

@@ -100,10 +100,10 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
     assert contract["expectedCount"] == len(cases) == 30
-    assert len(frontend_kinds) == 29
-    assert "card.add" not in frontend_kinds
+    assert len(frontend_kinds) == 30
+    assert "card.add" in frontend_kinds
     assert classified == cases
-    assert frontend_kinds | {"card.add"} == cases
+    assert frontend_kinds == cases
     assert not (set(contract["sameGroup"]) & set(contract["differentGroup"]))
     assert contract["unconstructable"] == {"card.add": "new cards do not derive from an existing proposal"}
 

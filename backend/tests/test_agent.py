@@ -791,7 +791,8 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     ).FunctionModel(stream_function=stream_function))
     run_agui_dispatch(seeded, "description-doc", "run-description-doc", "问")
     description = observed["description"]
-    assert '{"id": …}' in description
+    assert '字符串 id' in description
+    assert '按显式时刻操作设定卡' in description
     assert "称谓" in description
     assert '按 id 反查' in description
 
@@ -2023,6 +2024,14 @@ def test_t7_card_set_existence_uses_merged_route(seeded: Path) -> None:
     assert result["item"]["payload"]["exists_from"] == "t1"
 
 
+def test_t7_card_unknown_action_explains_allowed_actions(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-help", round_id="t7-card-help")
+    result = agent_module.propose_card_tool(cast(Any, SimpleNamespace(deps=deps)), "create", "k1", "t1", None, None, None, "r")
+    assert "set_description" in result["message"]
+    assert "set_existence" in result["message"]
+    assert "add" in result["message"]
+
+
 def test_t7_card_actions_require_id_at_and_known_action(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-card-guards", round_id="t7-card-guards")
     context = cast(Any, SimpleNamespace(deps=deps))
@@ -2031,7 +2040,7 @@ def test_t7_card_actions_require_id_at_and_known_action(seeded: Path) -> None:
     unknown = agent_module.propose_card_tool(context, "bogus", "k1", "t1", None, "unchanged", "unchanged", "r")
     assert missing_id["message"] == "卡片操作必须提供 id"
     assert missing_at["message"] == "卡片操作必须显式提供 at"
-    assert unknown["message"] == "卡片 action 无效"
+    assert "卡片 action 无效" in unknown["message"]
 
 
 def test_t7_text_change_rejects_unknown_action_and_incomplete_range(seeded: Path) -> None:
@@ -2196,16 +2205,32 @@ def test_offer_directions_validates_count(seeded: Path, directions: list[dict[st
         assert result == {"error": "invalid_directions", "message": expected}
 
 
+def test_offer_directions_missing_ids_explains_required_shape(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
+        thread_id="directions", round_id="direction-round",
+    )
+    result = agent_module.offer_directions_tool(cast(Any, SimpleNamespace(deps=deps)), [
+        {"方向": "接着写这一章"},
+        {"方向": "只做核对"},
+    ])
+    assert result["error"] == "invalid_directions"
+    assert "id" in result["message"]
+    assert "text" in result["message"]
+
+
 def test_offer_directions_rejects_duplicate_ids(seeded: Path) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="directions", round_id="direction-round",
     )
     result = agent_module.offer_directions_tool(cast(Any, SimpleNamespace(deps=deps)), [
-        {"id": "same", "title": "方向一", "note": "说明一"},
-        {"id": "same", "title": "方向二", "note": "说明二"},
+        {"id": "same", "text": "方向一"},
+        {"id": "same", "text": "方向二"},
     ])
-    assert result == {"error": "invalid_directions", "message": "方向 id 不能重复"}
+    assert result["error"] == "invalid_directions"
+    assert "不能重复" in result["message"]
+    assert "不同的 id" in result["message"]
 
 
 def test_offer_directions_is_tool_call_only_and_not_a_change_item(seeded: Path) -> None:
