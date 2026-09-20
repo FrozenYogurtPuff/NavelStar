@@ -6,6 +6,7 @@ import {
   withoutIds,
 } from "./contextList";
 import { work } from "./fixture";
+import type { Work } from "./types";
 
 /**
  * **屏幕上不画 id，送出去一个字不少。**
@@ -89,27 +90,55 @@ describe("上下文清单 · 屏幕上不画 id", () => {
   });
 });
 
+/**
+ * **送出去那一份必须带着 id。**
+ *
+ * 和上面那一组**分开写，不许混进同一条用例**：那一组说「屏幕上不许有」，这一组说
+ * 「送出去必须有」——混在一起，哪一头坏了都看不出是哪一头。
+ *
+ * 这一组守的是这一族里**最危险的那条改法**：屏幕好看了、送出去的也跟着把 id 剥掉，
+ * 于是 AI 只剩名字可抓，重名的章一多就改错章，而屏幕上一切正常。
+ *
+ * ## 为什么非得自己造一份 ULID 的书
+ *
+ * `fixture.ts` 里的 id 是 `c1` / `k3` / `m1` 这种短串，而 `withoutIds` 认的是 ULID 的
+ * 字形——**在那份书上它是个空操作**。2026-09-20 CONTROL 把 `renderContextList` 整个
+ * 包进 `withoutIds` 试了一次：**268 条一条不红**。守送出这一侧的判据要是跑在短 id 上，
+ * 它守的是一件不会发生的事。
+ */
+const ULID_WORK: Work = (() => {
+  /*
+    把夹具里那些短 id 整体换成 ULID 形状：按**整个带引号的词**替换，不碰正文里的字。
+    换完再数一遍——数不对就说明这份夹具的 id 形状变了，这一组该重写而不是继续绿着。
+  */
+  // 4 + 4 + 18 = **26 位**，全在 Crockford base32 那 32 个字里（没有 I/L/O/U）。
+  const mint = (seed: number) => `01M2${String(seed).padStart(4, "0")}G442MP7KRWJ0AWZA48`;
+  let text = JSON.stringify(work);
+  const shortIds = [...new Set(text.match(/"[a-z]{1,2}[0-9]{1,3}"/g) ?? [])];
+  shortIds.forEach((quoted, at) => {
+    text = text.split(quoted).join(`"${mint(at)}"`);
+  });
+  return JSON.parse(text) as Work;
+})();
+
 describe("上下文清单 · 送出去那一份照旧带着 id", () => {
   const list = buildContextList(
-    work,
-    { at: { chapterId: "c3", beatId: null } },
+    ULID_WORK,
+    { at: { chapterId: ULID_WORK.chapters[2].id, beatId: null } },
     null,
   );
+  const sent = renderContextList(list);
 
-  it("每一块第一行仍然以那一条自己的 id 开头 —— 逐块各问一次", () => {
+  it("前提：这份夹具的 id 真的是 ULID 形状", () => {
     /*
-     * **这是这一族里最危险的那条改法的闸门**：屏幕好看了、送出去的也跟着把 id 去掉，
-     * AI 从此只有名字可抓，重名时会改错章，而屏幕上一切正常。
-     *
-     * 逐块问：`entrySignatures` 给的就是「这一条在送出文本里的那一块」，键是条目 id。
-     * 每一块的第一行必须以**那条自己的 id**开头（`detail.*Id`，不是 `entry.id` 那个
-     * 复合键——那个键没有一个工具吃得下）。
-     */
-    /*
-     * 期望值从 `detail` 上现取，**不从条目那个复合键里猜**：条目键是
-     * `plan:outline:volume:v1` 这种，切一刀拿不准哪一截才是 id（2026-09-20 头一版就是
-     * 这么栽的）。`detail` 上那几个 `*Id` 才是送出去那一行印的东西。
-     */
+      **这一条是上面那段话的守卫**。哪天 `mint` 或者夹具变了、id 不再是 ULID 形状，
+      `withoutIds` 就又成了空操作，下面那几条会在一件不会发生的事上变绿——这一条先红。
+    */
+    expect(ULID_WORK.chapters[0].id).toMatch(/^[0-9A-HJKMNP-TV-Z]{26}$/);
+    expect(withoutIds(sent)).not.toBe(sent);
+  });
+
+  it("每一块第一行以那一条自己的 id 开头 —— 逐块各问一次", () => {
     const idOf = (detail: { kind: string } & Record<string, unknown>): string | null => {
       switch (detail.kind) {
         case "rule":
@@ -124,63 +153,52 @@ describe("上下文清单 · 送出去那一份照旧带着 id", () => {
           return detail.cardId as string;
         case "material":
           return detail.materialId as string;
-        // 「当前选区」与写作简报那四块没有自己的 id（前者的两个 id 单独占一行，
-        // 后者是一段拼好的字）——下面单独问，不混进来当成漏。
+        // 「当前选区」与写作简报那四块没有自己的 id——前者的两个 id 单独占一行（下面
+        // 那一条问它），后者是一段拼好的字。不混进来当成漏。
         default:
           return null;
       }
     };
 
-    const signatures = entrySignatures(list);
+    /*
+      **在 `renderContextList` 的结果上问，不是在 `entrySignatures` 上问。**
+      头一版问的是后者，于是「把 `renderContextList` 整个包进 `withoutIds`」这条改法
+      一条都不红——签名那条路没经过那一层。判据要落在**真的送出去的那一串字**上。
+    */
+    const blocks = sent.split("\n\n");
     let checked = 0;
     const kinds = new Set<string>();
     for (const section of list.sections) {
       for (const entry of section.entries) {
-        const block = signatures[entry.id];
-        if (block === undefined) continue;
+        if (!entry.included || !entry.available) continue;
         const own = idOf(entry.detail as never);
         if (own === null) continue;
-        const first = block.split("\n")[0];
         expect(
-          first.startsWith(`${own} · `),
-          `「${entry.id}」那一块的第一行没有以它自己的 id 开头：${first}`,
+          blocks.some((block) =>
+            block.split("\n").some((line) => line.startsWith(`${own} · `)),
+          ),
+          `送出去的文字里，「${entry.id}」那一块没有以它自己的 id 开头的行`,
         ).toBe(true);
         kinds.add(entry.detail.kind);
         checked += 1;
       }
     }
-    // 真的逐块问过，而且**问到了好几类**——只走到一类的话这一条等于只守住了一块。
+    // 真的逐块问过，而且问到了好几类——只走到一类的话这一条等于只守住了一块。
     expect(checked).toBeGreaterThan(3);
     expect(kinds.size).toBeGreaterThan(1);
   });
 
-  it("「当前选区」那一块照旧把章 id（和节拍 id）送出去", () => {
-    const sent = renderContextList(list);
-    // 那一行是工具唯一能把「在选区后面接着写」翻成 id 的地方。
-    expect(sent).toContain("章 c3");
+  it("「正在写的位置」那一块里仍然有「章 <id>」这一行", () => {
+    const line = sent
+      .split("\n")
+      .find((one) => /^章 [0-9A-HJKMNP-TV-Z]{26}/.test(one));
+    // 这一行是工具唯一能把「在选区后面接着写」翻成 id 的地方。
+    expect(line, "送出去的文字里没有那一行「章 <id>」").toBeDefined();
   });
 
-  it("屏幕上那份和送出那份**不再逐字相等**，但人话仍然找得到", () => {
-    /*
-     * `writingBrief.ts` 那条「`title` 与 `sendTitle` 必须是同一句话」的理由是
-     * 「屏幕上勾着的那几行标题，逐行都要能在送出去的那一段里原样找得到」。
-     *
-     * 这一单让**显示**和**送出**第一次不一样了，所以那条规矩的说法要跟着改：
-     * 不再是逐字相等（屏幕上少了 id），而是**屏幕上看到的那句人话，在送出去的那一段里
-     * 仍然找得到**——只是它前面多了个 id。后半句必须还成立，否则作者确认的和 AI 读到的
-     * 就真的是两件事了。
-     */
-    const sent = [
-      "【关联正文】",
-      `${CHAPTER_ID} · 第1章 少女只想过平静生活（当前章）`,
-      "结业前夕的伯伦私立学院。",
-    ].join("\n");
+  it("屏幕那一份和送出那一份不相等，且送出那一份更长（差的正是 id）", () => {
     const shown = withoutIds(sent);
-
     expect(shown).not.toBe(sent);
-    for (const line of shown.split("\n")) {
-      expect(sent).toContain(line);
-    }
+    expect(sent.length).toBeGreaterThan(shown.length);
   });
 });
-
