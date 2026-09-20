@@ -1,6 +1,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { DEFAULT_APPEARANCE, setAppearance } from "../appearance";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread } from "../test-setup";
@@ -936,6 +937,29 @@ describe("浮动按钮：拖到哪都行，拖不算点，点了底栏回底部�
     expect(composer()).toBeVisible();
   });
 
+  /**
+   * 底栏和两栏宽度**是同一组数**。
+   *
+   * 这一条是 CONTROL 2026-09-20 点名要守住的那一处：底栏那一条从前写死
+   * `left-[232px] right-[316px]`，而两栏宽度 2026-09-20 起是作者拖出来的。写死的话，
+   * 作者一拖侧栏，底栏那个输入框就和正文错开——**屏幕上是两条边不齐，不是报错**，
+   * 没有判据的话没人会发现。
+   */
+  it("侧栏拖宽之后，底栏跟着走", async () => {
+    await openWithBar();
+    const theBar = bar();
+    expect(theBar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+
+    act(() => setAppearance({ leftWidth: 300, rightWidth: 420 }));
+
+    expect(theBar.style.left).toBe("300px");
+    expect(theBar.style.right).toBe("420px");
+    // 反过来也要钉一句：别让它只是「碰巧有个行内 left」。改回去就得跟着改回去。
+    act(() => setAppearance({ leftWidth: 200, rightWidth: 280 }));
+    expect(theBar.style.left).toBe("200px");
+    expect(theBar.style.right).toBe("280px");
+  });
+
   it("拖开之后点一下：底栏在底部原来的位置恢复，不跟着按钮走；拖过的位置再收起时还在那里", async () => {
     await openWithBar();
     const theBar = bar();
@@ -948,8 +972,16 @@ describe("浮动按钮：拖到哪都行，拖不算点，点了底栏回底部�
     expect(composer()).toBeVisible();
     expect(bar()).toBe(theBar);
     expect(theBar).toContainElement(composer());
-    // 底栏的位置只由那一层自己的类定（贴底、横铺创作页正文那一列），没有被按钮的坐标改写。
-    expect(theBar.style.left).toBe("");
+    /*
+      底栏的位置只由「贴底 + 横铺创作页正文那一列」定，**没有被按钮的坐标改写**。
+
+      `left` 从前断言的是空串——那时候左右两边写死在类里（`left-[232px] right-[316px]`）。
+      2026-09-20 起两栏宽度是作者拖出来的，这两个数从 `appearance.ts` 读，于是它们**本来
+      就该**出现在行内样式上。所以这一条改成断言它等于那一栏的宽度：既照旧拦住「跟着按钮
+      走」（按钮拖到了 -300/-400，左沿不是 232），又顺带钉住「底栏和侧栏用的是同一个数」。
+    */
+    expect(theBar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+    expect(theBar.style.right).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
     expect(theBar.style.top).toBe("");
     expect(theBar.style.transform).toBe("");
     expect(theBar.className).toMatch(/\bbottom-0\b/);

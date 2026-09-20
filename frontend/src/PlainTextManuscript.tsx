@@ -14,6 +14,12 @@ import {
   type ManuscriptParagraphRange,
 } from "./manuscript";
 import { NO_BANDS, type LiveBand } from "./liveShadow";
+import {
+  BACKGROUNDS,
+  FONTS,
+  MEASURE_WIDTH,
+  useAppearance,
+} from "./appearance";
 import type {
   BeatRangeUpdate,
   BeatTextRange,
@@ -41,34 +47,50 @@ import type {
  * 量法与原始数据在
  * `.trellis/tasks/archive/2026-09/08-30-beat-range-drag-in-adjust/research/label-gap-measure.md`。
  */
-const MANUSCRIPT_LINE_GAP = 14;
 const BEAT_LABEL_HEIGHT = 12;
 
 /*
- * 正文的字号与行高**写在行内样式上，不走 `text-[20px] leading-[2.15]` 那两个类**。
- * 不是风格偏好：下面那个段落占位的高度是从这两个数算出来的（`MANUSCRIPT_LINE_BOX`），
- * 三个数必须出自同一处，否则谁改了行高，段间距就会悄悄变成别的值而没有一条测试会红。
- * 顺带，jsdom 不认样式表、只认行内样式——「段间距 > 行间距」这一条因此能在单元测试里
- * 读计算样式比出来，不必等真浏览器。
+ * 上面那几个数都是**在 20px 这一个字号上量的**。2026-09-20 起字号是作者自己挑的
+ * （`appearance.ts` 的 `fontSize`，16–28），所以它们全部改成按字号算的比例：
+ *
+ * - `MANUSCRIPT_LEADING` 行高倍数，没动，20 × 2.15 = 43 就是量到的那个行盒；
+ * - `GLYPH_RATIO` 字形盒占字号的比例，29 / 20 = 1.45，量出来的那两个数的比；
+ * - 于是行间真空隙 = 字号 × (2.15 − 1.45) = 字号 × 0.7，在 20px 上正好还是 **14**。
+ *
+ * **不留 `const … = 14`**：留着的话作者把字号调到 28，节拍标签会照 14px 的空隙去摆，
+ * 而那里的空隙已经是 20px——标签会偏上 3px，屏幕上看着像贴着上一行。写成比例，
+ * 20px 这一档的数一个没变，别的档才跟着对。
  */
-const MANUSCRIPT_FONT_SIZE = 20;
 const MANUSCRIPT_LEADING = 2.15;
-/** 行盒高 = 字号 × 行高。文件头上那段注释里在真浏览器量到的 43px 就是它。 */
-const MANUSCRIPT_LINE_BOX = MANUSCRIPT_FONT_SIZE * MANUSCRIPT_LEADING;
+const GLYPH_RATIO = 29 / 20;
+
+/** 这个字号下，行与行之间真正看得见的那道空隙。 */
+export function manuscriptLineGap(fontSize: number): number {
+  return Math.round(fontSize * (MANUSCRIPT_LEADING - GLYPH_RATIO));
+}
+
+/** 这个字号下的行盒高。 */
+export function manuscriptLineBox(fontSize: number): number {
+  return fontSize * MANUSCRIPT_LEADING;
+}
 
 /**
  * 段落之间比行与行之间**多出来**的那一道空隙。
  *
  * 作者 2026-09-20：「现在行间距与段落间距的间距相同，看不出哪一行是换行，哪一行是
  * line wrap。」——他那本从 TXT 导进来的书**是单个 `\n` 分段**，而 `white-space: pre-wrap`
- * 把一个 `\n` 画得和一次自动折行一模一样（两处都是 43px 一行），所以整本书没有一处看得出
- * 段落。
+ * 把一个 `\n` 画得和一次自动折行一模一样，所以整本书没有一处看得出段落。
  *
- * **取 `MANUSCRIPT_LINE_GAP`（14px），不是随手挑的数**：行与行之间真正看得见的油墨空隙
- * 就是 14px（行盒 43 − 字形盒 29，在真浏览器里量的，见文件头）。补上同样的一道之后，
- * 段落之间的油墨空隙是 28px，**正好是行间的两倍**——一眼分得出，又不至于把一章撑散。
+ * **取的就是行间那道空隙本身，不是随手挑的数**：补上同样的一道之后，段落之间的油墨空隙
+ * 是它的两倍——一眼分得出，又不至于把一章撑散。字号变了它跟着变，比例不变。
+ *
+ * 正文的字号与行高**写在行内样式上**，不走 `text-[20px] leading-[2.15]` 那两个类：占位的
+ * 高度是从这两个数算出来的，三个数必须出自同一处；而且 jsdom 不认样式表、只认行内样式，
+ * 「段间距 > 行间距」那一条因此能在单元测试里读计算样式比出来。
  */
-const MANUSCRIPT_PARAGRAPH_GAP = MANUSCRIPT_LINE_GAP;
+export function manuscriptParagraphGap(fontSize: number): number {
+  return manuscriptLineGap(fontSize);
+}
 
 /**
  * 「一个 Enter 就是新的一段」——和 `manuscript.ts` 的 `manuscriptParagraphRanges` 同一刀，
@@ -89,16 +111,34 @@ const PARAGRAPH_SEPARATOR = /\n(?:[\t ]*\n)*/g;
  * `normalizeEditorText` / `rangeOffset` / `domPointAtOffset` **一个字都不用改**——正文的
  * 偏移量换算是这个仓库里最不该被顺手动的东西，这一条绕开了它。
  */
-function paragraphGapNode(): HTMLElement {
+function paragraphGapNode(fontSize: number): HTMLElement {
   const spacer = document.createElement("span");
   spacer.dataset.paragraphGap = "";
   // 读屏器不该在两段之间念出一个空元素来。
   spacer.setAttribute("aria-hidden", "true");
   spacer.style.display = "inline-block";
   spacer.style.width = "0";
-  spacer.style.height = `${MANUSCRIPT_LINE_BOX + MANUSCRIPT_PARAGRAPH_GAP}px`;
+  spacer.style.height = paragraphGapHeight(fontSize);
   spacer.style.verticalAlign = "top";
   return spacer;
+}
+
+/** 占位该多高：这个字号的行盒，加上要多出来的那一道。 */
+function paragraphGapHeight(fontSize: number): string {
+  return `${manuscriptLineBox(fontSize) + manuscriptParagraphGap(fontSize)}px`;
+}
+
+/**
+ * 字号改了，**已经铺在屏幕上的那些占位要跟着改高**——而且只改它们的高，不重铺内容。
+ *
+ * 重铺一遍当然也对，但那会把光标丢掉（`renderEditorText` 之后要 `resetFocus`）。作者在
+ * 正文里写着字、顺手把字号调大一档，光标不该因此跑掉。
+ */
+function retuneParagraphGaps(editor: HTMLElement, fontSize: number): void {
+  const height = paragraphGapHeight(fontSize);
+  editor.querySelectorAll<HTMLElement>("[data-paragraph-gap]").forEach((one) => {
+    one.style.height = height;
+  });
 }
 
 /**
@@ -109,7 +149,7 @@ function paragraphGapNode(): HTMLElement {
  * 只在「单个 `\n`」那种分段上补：分段处本来就有空行的（样例那本书、作者手敲的旧稿），
  * 空行自己已经占掉一整个行盒，段落早就看得出来，再补一道只会把正文撑散。
  */
-function renderEditorText(editor: HTMLElement, text: string): void {
+function renderEditorText(editor: HTMLElement, text: string, fontSize: number): void {
   editor.textContent = "";
   PARAGRAPH_SEPARATOR.lastIndex = 0;
   let from = 0;
@@ -118,7 +158,7 @@ function renderEditorText(editor: HTMLElement, text: string): void {
     if (match.index > from) {
       editor.append(document.createTextNode(text.slice(from, match.index)));
     }
-    if (match[0] === "\n") editor.append(paragraphGapNode());
+    if (match[0] === "\n") editor.append(paragraphGapNode(fontSize));
     editor.append(document.createTextNode(match[0]));
     from = match.index + match[0].length;
     match = PARAGRAPH_SEPARATOR.exec(text);
@@ -549,6 +589,10 @@ export function PlainTextManuscript({
    * 「拖了一段范围」和「只是点了一下」。
    */
   const initialDragMovedRef = useRef(false);
+  /** 排版五样，跟着人走不跟着书走（`appearance.ts`）。 */
+  const appearance = useAppearance();
+  const palette =
+    BACKGROUNDS.find((one) => one.id === appearance.background) ?? BACKGROUNDS[0];
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
   const [dragging, setDragging] = useState<BeatDrag | null>(null);
@@ -738,12 +782,21 @@ export function PlainTextManuscript({
     const chapterChanged = previousChapterRef.current !== chapterKey;
     const changedOutsideEditor = text !== lastEditorTextRef.current;
     if (chapterChanged || changedOutsideEditor) {
-      renderEditorText(editor, text);
+      renderEditorText(editor, text, appearance.fontSize);
       lastEditorTextRef.current = text;
       previousChapterRef.current = chapterKey;
       resetFocus();
     }
+    // 依赖里**故意不带 `appearance.fontSize`**：字号变了不重铺（会把光标丢掉），
+    // 只由下面那个 effect 把已有占位的高度调一遍。这里读它只是为了新铺的那一份。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapterKey, resetFocus, text]);
+
+  useLayoutEffect(() => {
+    const editor = editorRef.current;
+    if (editor === null) return;
+    retuneParagraphGaps(editor, appearance.fontSize);
+  }, [appearance.fontSize, chapterKey, text]);
 
   useLayoutEffect(() => {
     measureBeatVisuals();
@@ -1434,7 +1487,10 @@ export function PlainTextManuscript({
   return (
     <div
       ref={scrollRef}
-      className="relative min-h-0 flex-1 overflow-y-auto bg-[#fffdf9]"
+      /* 正文背景 ~~`bg-[#fffdf9]`~~ 现在是作者挑的一档；`paper` 那一档就是这个色。
+         **底色和墨色是一对，一起换**——只换底色的话，选到「夜间」就是深底深字。 */
+      style={{ background: palette.background }}
+      className="relative min-h-0 flex-1 overflow-y-auto"
       onPointerDown={(event) => {
         if (!beatModeActive || initialBeatSelection) return;
         const editor = editorRef.current;
@@ -1503,7 +1559,19 @@ export function PlainTextManuscript({
             />
           </>
         )}
-        <div className="mx-auto max-w-[760px] px-14 pb-52 pt-7">
+        {/*
+          正文那一列多宽 ~~`max-w-[760px]`~~ 现在是作者挑的三档之一（作者 2026-09-20：
+          「宽度（也就是每一行首尾的 width 占正文面积的比例，可以选择宽、标准、窄）」）。
+          760 是「标准」那一档，同一个数。三档各自的理由写在 `appearance.ts` 的
+          `MEASURE_WIDTH` 上。
+
+          **底栏那个输入框也读同一个数**（`CollabDock` 的 composer 位）：这两处从来就是
+          「和正文同宽」的一对，各写一个的话，作者把正文调窄之后输入框会比正文宽出一截。
+        */}
+        <div
+          style={{ maxWidth: MEASURE_WIDTH[appearance.measure] }}
+          className="mx-auto px-14 pb-52 pt-7"
+        >
           <div
             ref={editorRef}
             contentEditable={!readOnly}
@@ -1525,15 +1593,30 @@ export function PlainTextManuscript({
              * 两套机制说的是同一件事，数也是同一个（`--paragraph-gap`）。下一次重铺会把
              * `<div>` 归一成「文本 + 占位」，不会越积越多。
              *
-             * 字号与行高见上面 `MANUSCRIPT_FONT_SIZE` 那一段：写在 `style` 上是为了和占位
-             * 的高度同出一源。
+             * 字号与行高写在 `style` 上是为了和占位的高度同出一源（见文件头那一段）。
+             *
+             * **首行缩进走 `text-indent`，一个字符都不往正文里插。** 作者要的是
+             * 「首行缩进字数」，而正文那串字是 AI 的「改第 5 段」、live diff、光标偏移
+             * 换算共同依赖的东西——往里插两个全角空格，那些定位会整体错位，而屏幕上
+             * 完全看不出来。
+             *
+             * `each-line` 这个关键字是必须的：`white-space: pre-wrap` 里一个 `\n` 只是
+             * 一次强制换行，**不是新的块**，所以光写 `text-indent: 2em` 只会缩进整篇的
+             * 第一行。`each-line` 让每一次强制换行之后都缩进，而自动折行不缩——正是
+             * 「首行缩进」这四个字的意思。2026-09-20 在真浏览器里验过：首行左沿 40px、
+             * 折行 0px、下一段首行 40px。
+             *
+             * 单位用 `em` 不用 px：作者存的是**几个字**，换字号时缩进跟着字走。
              */
             style={{
-              fontSize: `${MANUSCRIPT_FONT_SIZE}px`,
+              fontFamily: FONTS.find((one) => one.id === appearance.font)?.stack,
+              fontSize: `${appearance.fontSize}px`,
               lineHeight: MANUSCRIPT_LEADING,
-              ["--paragraph-gap" as string]: `${MANUSCRIPT_PARAGRAPH_GAP}px`,
+              color: palette.ink,
+              textIndent: appearance.indent > 0 ? `${appearance.indent}em each-line` : undefined,
+              ["--paragraph-gap" as string]: `${manuscriptParagraphGap(appearance.fontSize)}px`,
             }}
-            className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif tracking-[0.01em] text-[#302d2a] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……'] [&>div]:mt-[var(--paragraph-gap)]"
+            className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……'] [&>div]:mt-[var(--paragraph-gap)]"
             onPointerDown={beginInitialBeatSelection}
             onCompositionStart={() => {
               composingRef.current = true;
@@ -1569,7 +1652,7 @@ export function PlainTextManuscript({
               top: Math.max(
                 6,
                 visual.rects[0].top -
-                  MANUSCRIPT_LINE_GAP / 2 -
+                  manuscriptLineGap(appearance.fontSize) / 2 -
                   BEAT_LABEL_HEIGHT / 2,
               ),
               left: visual.rects[0].left - 3,

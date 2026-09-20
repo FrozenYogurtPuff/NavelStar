@@ -4453,7 +4453,10 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
   const sidebarHeader = () =>
     screen
       .getByRole("complementary", { name: "统一侧边栏" })
-      .querySelector<HTMLElement>(":scope > div")!;
+      // `:not([data-resize-handle])`：2026-09-20 起这一栏的第一个子节点是那条可拖动的
+      // 分割线（也是 `div`），不排掉的话这个助手拿到的是它，下面每一条都在一个空元素上
+      // 问「有没有横幅」，永远是「没有」。
+      .querySelector<HTMLElement>(":scope > div:not([data-resize-handle])")!;
 
   const exitPreview = () =>
     fireEvent.click(

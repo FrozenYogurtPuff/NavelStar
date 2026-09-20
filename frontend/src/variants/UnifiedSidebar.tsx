@@ -1,4 +1,6 @@
 import { useState } from "react";
+import { useAppearance } from "../appearance";
+import { ResizeHandle } from "./ResizeHandle";
 import type { ReactNode } from "react";
 
 /**
@@ -22,8 +24,13 @@ export type SidebarSection = {
   body: ReactNode;
 };
 
+/*
+  `relative` 是跟着那条可拖动的分割线补的：热区用 `absolute` 骑在这一栏的左边上，没有这
+  一层它会去找更外面那个定位祖先。`transition` 撤了——拖动时每一帧都在改宽度，留着栏会
+  追着鼠标慢半拍。（同一段话写在创作页左栏那一处。）
+*/
 const FRAME =
-  "flex min-h-0 shrink-0 flex-col border-l border-[#d8cfc4] bg-[#f7f4ef] transition";
+  "relative flex min-h-0 shrink-0 flex-col border-l border-[#d8cfc4] bg-[#f7f4ef]";
 
 function Badge({ children }: { children: ReactNode }) {
   return (
@@ -59,6 +66,7 @@ export function UnifiedSidebar({
   pane?: ReactNode;
   dimmed?: boolean;
 }) {
+  const appearance = useAppearance();
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) =>
     setShut((held) => {
@@ -101,7 +109,14 @@ export function UnifiedSidebar({
   };
 
   return (
-    <aside className={`${FRAME} w-[316px] ${dim}`} aria-label="统一侧边栏">
+    /* 宽度 ~~`w-[316px]`~~ 现在从程序设置里读；316 是 `DEFAULT_APPEARANCE.rightWidth`，
+       同一个数，只是有了第二个来源（作者 2026-09-20 要的可拖动）。 */
+    <aside
+      style={{ width: appearance.rightWidth }}
+      className={`${FRAME} ${dim}`}
+      aria-label="统一侧边栏"
+    >
+      <ResizeHandle side="right" />
       {header}
       {pane === undefined ? (
         <div className="min-h-0 flex-1 overflow-y-auto">

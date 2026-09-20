@@ -1,0 +1,307 @@
+import { useSyncExternalStore } from "react";
+
+/**
+ * 「程序设置」——**跟着人走，不跟着书走**。
+ *
+ * 作者 2026-09-20 提的两件事落在同一份状态上：左右侧栏各自多宽（「应当在与正文部分的
+ * 分割线上能够拖动」），以及正文的排版五样（字体、字号、宽度、背景色、首行缩进）。
+ *
+ * ## 为什么不存进作品包
+ *
+ * 这几样描述的是**这个人怎么看**，不是这本书是什么。存进包里的后果很具体：同一个人打开
+ * 第二本书，侧栏和字号会跳回去；把包发给别人，别人的屏幕被这台机器的宽度定死。作品内容
+ * 与程序设置分家这条线是早就划好的（`api/settings.ts` 头上那三条、design 8.3：「设置不是
+ * 作品内容」），这一份接着那条线走。
+ *
+ * ## 为什么落在 localStorage，而不是 `/settings`
+ *
+ * 后端那份全局设置（`~/.config/navelstar/settings.json`）是**模型与服务商**的家，今天正由
+ * 另一条线在改；而且它每一项都要过一遍合同（`contracts/`）。排版和栏宽是纯粹的看法，既不
+ * 需要服务端知道，也不该为它开一条合同。**代价照实记**：换一台机器、换一个浏览器档案就是
+ * 另一份，这几样不会跟过去。作者要跨机同步的时候再往上搬，那时候搬的是这一个模块，界面
+ * 一处都不用动——这也是它自己成一层的理由。
+ *
+ * ## 为什么是模块级 store 而不是 context
+ *
+ * 读它的人分散在三页：左栏在 `VariantAWrite` 的 `StructureTree`，右栏在 `UnifiedSidebar`，
+ * 底栏那一条在 `CollabDock`（它挂在三页**外面**），正文在 `PlainTextManuscript`。能同时盖住
+ * 这四处的 provider 只有根，而根上并没有一个「设置」该待的组件。同一个理由写在
+ * `settings/store.ts` 头上，这里照它。
+ */
+
+/** 正文那一列多宽：宽 / 标准 / 窄。作者原话：「每一行首尾的 width 占正文面积的比例」。 */
+export type Measure = "wide" | "standard" | "narrow";
+
+/**
+ * 三档各自的最大宽度（px）。「标准」的 760 是这一版一直在用的那个数，改宽改窄都以它为准。
+ *
+ * 一行多少个字才读得下去是有定论的：20px 的字，760px 的列里一行 38 个字。「宽」放到 900
+ * （45 字）、「窄」收到 620（31 字），三档都落在「一行 30–45 字」这个区间里——再宽眼睛
+ * 找不回行首，再窄一句话要断三次。
+ */
+export const MEASURE_WIDTH: Record<Measure, number> = {
+  wide: 900,
+  standard: 760,
+  narrow: 620,
+};
+
+export const MEASURES: readonly { id: Measure; label: string }[] = [
+  { id: "wide", label: "宽" },
+  { id: "standard", label: "标准" },
+  { id: "narrow", label: "窄" },
+];
+
+/**
+ * 可选的正文字体。**一份列表，不是自由输入**：作者敲进去的字体名这台机器上没有的话，
+ * 屏幕上会悄悄掉回默认字体，而设置面板里还写着那个名字——他会以为是别的地方坏了。
+ *
+ * 每一档都是一串回退：自托管的那一份排在最前，然后是 macOS、Windows 各自的系统字体，
+ * 最后是通用族。只写一个名字的话，换一台机器就没有这一档。
+ */
+export const FONTS = [
+  {
+    id: "serif",
+    label: "宋体",
+    stack: '"Noto Serif SC", "Songti SC", "SimSun", "STSong", serif',
+  },
+  {
+    id: "sans",
+    label: "黑体",
+    stack: '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Heiti SC", sans-serif',
+  },
+  {
+    id: "kai",
+    label: "楷体",
+    stack: '"Kaiti SC", "STKaiti", "KaiTi", "Noto Serif SC", serif',
+  },
+  {
+    id: "fangsong",
+    label: "仿宋",
+    stack: '"FangSong", "STFangsong", "Noto Serif SC", serif',
+  },
+] as const;
+
+export type FontId = (typeof FONTS)[number]["id"];
+
+/**
+ * 正文背景。**每一档连着墨色一起给**：只换底色的话，作者选到深色那一档就是深底深字，
+ * 一个字都看不见。给几个预设而不是取色盘，也是同一个理由——取色盘里选得出「黑底黑字」。
+ */
+export const BACKGROUNDS = [
+  { id: "paper", label: "纸白", background: "#fffdf9", ink: "#302d2a" },
+  { id: "plain", label: "纯白", background: "#ffffff", ink: "#2b2926" },
+  { id: "rice", label: "米黄", background: "#f7f0e2", ink: "#33302a" },
+  { id: "eye", label: "豆绿", background: "#e9f0e6", ink: "#2c332b" },
+  { id: "night", label: "夜间", background: "#2c2b29", ink: "#ded7cc" },
+] as const;
+
+export type BackgroundId = (typeof BACKGROUNDS)[number]["id"];
+
+/** 可选字号。给档位不给输入框：正文字号是**这一版的行高、段间距、节拍标签都跟着走的那个数**。 */
+export const FONT_SIZES: readonly number[] = [16, 18, 20, 22, 24, 28];
+
+/** 首行缩进几个字。中文正文的惯例是 2，**默认仍旧是 0**（作者：「现在默认是0」）。 */
+export const INDENTS: readonly number[] = [0, 1, 2, 3, 4];
+
+export type Appearance = {
+  /** 左边章树多宽（px）。 */
+  leftWidth: number;
+  /** 右边侧栏多宽（px）。 */
+  rightWidth: number;
+  font: FontId;
+  fontSize: number;
+  measure: Measure;
+  background: BackgroundId;
+  /** 首行缩进**几个字**（不是 px）：换字号时缩进跟着字走，所以存的是字数，用 `em` 画。 */
+  indent: number;
+};
+
+export const DEFAULT_APPEARANCE: Appearance = {
+  leftWidth: 232,
+  rightWidth: 316,
+  font: "serif",
+  fontSize: 20,
+  measure: "standard",
+  background: "paper",
+  indent: 0,
+};
+
+/*
+ * 两栏的上下限，和「正文最少留多宽」。
+ *
+ * **左栏 [180, 420]**。下限 180 是从那一行自己的账算出来的：章节行里除了章名，还有 ▼、号、
+ * 字数、↗ ×、两头的内边距，实测一共吃掉 128px（2026-09-20 量的，写在
+ * `VariantAWrite` 那一行的注释里）。180 时章名还剩 52px，14px 的字**不到四个**——再窄就是
+ * 把作者刚要求加宽的那一格重新削没。上限 420：再宽章名那一格已经装得下整行章名，多出来的
+ * 宽度只是从正文身上拿。
+ *
+ * **右栏 [260, 560]**。下限 260：协作那一格里提议卡要并排摆「原文 / 改后」两栏（`diff.ts`
+ * 头上记着 316px 下已经很挤），260 是两栏还分得开的地板。上限 560：再宽就该考虑换布局，
+ * 不是拖宽一栏。
+ *
+ * **正文至少 520px**。这一条是动态的，压在上面两条之上：两栏各自都在自己的范围里，窗口
+ * 一窄，中间照样会被挤没。520 减掉正文那一列的 `px-14`（两边各 56）还剩 408px，20px 的字
+ * 一行 20 个——再窄一句话要断三次，那时候作者读的不是正文，是碎片。
+ */
+export const LEFT_RANGE = { min: 180, max: 420 } as const;
+export const RIGHT_RANGE = { min: 260, max: 560 } as const;
+export const MIN_MAIN_WIDTH = 520;
+
+const KEY = "navelstar.appearance.v1";
+
+let current: Appearance = DEFAULT_APPEARANCE;
+let loaded = false;
+const listeners = new Set<() => void>();
+
+function clamp(value: number, min: number, max: number): number {
+  if (!Number.isFinite(value)) return min;
+  return Math.min(max, Math.max(min, Math.round(value)));
+}
+
+/**
+ * 读回来的那一份要**逐项过筛**，不是 `{...DEFAULT, ...parsed}` 了事。
+ *
+ * localStorage 里那串字是上一版程序写的、也可能是人手改的：一个越界的宽度会把侧栏拖没，
+ * 一个不认识的字体 id 会让正文掉回默认字体而面板上还高亮着它。筛一遍的成本是这几行。
+ */
+function sanitize(raw: unknown): Appearance {
+  if (typeof raw !== "object" || raw === null) return DEFAULT_APPEARANCE;
+  const value = raw as Record<string, unknown>;
+  const pick = <T extends string>(
+    key: string,
+    allowed: readonly T[],
+    fallback: T,
+  ): T => {
+    const got = value[key];
+    return allowed.includes(got as T) ? (got as T) : fallback;
+  };
+  return {
+    leftWidth:
+      typeof value.leftWidth === "number"
+        ? clamp(value.leftWidth, LEFT_RANGE.min, LEFT_RANGE.max)
+        : DEFAULT_APPEARANCE.leftWidth,
+    rightWidth:
+      typeof value.rightWidth === "number"
+        ? clamp(value.rightWidth, RIGHT_RANGE.min, RIGHT_RANGE.max)
+        : DEFAULT_APPEARANCE.rightWidth,
+    font: pick(
+      "font",
+      FONTS.map((one) => one.id),
+      DEFAULT_APPEARANCE.font,
+    ),
+    fontSize: FONT_SIZES.includes(value.fontSize as number)
+      ? (value.fontSize as number)
+      : DEFAULT_APPEARANCE.fontSize,
+    measure: pick(
+      "measure",
+      MEASURES.map((one) => one.id),
+      DEFAULT_APPEARANCE.measure,
+    ),
+    background: pick(
+      "background",
+      BACKGROUNDS.map((one) => one.id),
+      DEFAULT_APPEARANCE.background,
+    ),
+    indent: INDENTS.includes(value.indent as number)
+      ? (value.indent as number)
+      : DEFAULT_APPEARANCE.indent,
+  };
+}
+
+function load(): void {
+  if (loaded) return;
+  loaded = true;
+  try {
+    const raw = window.localStorage.getItem(KEY);
+    if (raw !== null) current = sanitize(JSON.parse(raw));
+  } catch {
+    // 读不到（隐私模式、配额、坏掉的 JSON）就用默认值。**不报错**：作者没做错什么，
+    // 屏幕上照旧是一份能用的默认排版。
+    current = DEFAULT_APPEARANCE;
+  }
+}
+
+function save(): void {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(current));
+  } catch {
+    // 存不下就这一次不存。界面已经按新值画了，下次打开回到默认——这比在作者调字号时
+    // 弹一个他帮不上忙的错要好。
+  }
+}
+
+export function getAppearance(): Appearance {
+  load();
+  return current;
+}
+
+export function setAppearance(patch: Partial<Appearance>): void {
+  load();
+  const next = { ...current, ...patch };
+  if (
+    next.leftWidth === current.leftWidth &&
+    next.rightWidth === current.rightWidth &&
+    next.font === current.font &&
+    next.fontSize === current.fontSize &&
+    next.measure === current.measure &&
+    next.background === current.background &&
+    next.indent === current.indent
+  ) {
+    return;
+  }
+  current = next;
+  save();
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+export function useAppearance(): Appearance {
+  return useSyncExternalStore(subscribe, getAppearance, () => DEFAULT_APPEARANCE);
+}
+
+/** 只给测试：把这一份抹回默认，并且**忘掉「已经读过」**，好让下一条用例重新读一次。 */
+export function resetAppearanceStore(): void {
+  current = DEFAULT_APPEARANCE;
+  loaded = false;
+  try {
+    window.localStorage.removeItem(KEY);
+  } catch {
+    /* 读写不了就算了，`current` 已经回到默认。 */
+  }
+  listeners.forEach((listener) => listener());
+}
+
+/**
+ * 两栏宽度落到这一刻的窗口上：各自夹回自己的范围，**再**一起让出正文那 520px。
+ *
+ * 为什么不是「拖的时候夹一下」就够：窗口是会变的。先按各自范围夹，超出的部分再按
+ * 「谁更宽谁先让」从两边收——只收正在拖的那一边的话，另一边就成了一堵推不动的墙。
+ */
+export function fitWidths(
+  left: number,
+  right: number,
+  windowWidth: number,
+): { left: number; right: number } {
+  let fitLeft = clamp(left, LEFT_RANGE.min, LEFT_RANGE.max);
+  let fitRight = clamp(right, RIGHT_RANGE.min, RIGHT_RANGE.max);
+  let over = fitLeft + fitRight + MIN_MAIN_WIDTH - windowWidth;
+  while (over > 0) {
+    const leftRoom = fitLeft - LEFT_RANGE.min;
+    const rightRoom = fitRight - RIGHT_RANGE.min;
+    if (leftRoom <= 0 && rightRoom <= 0) break;
+    if (leftRoom >= rightRoom) {
+      const give = Math.min(over, leftRoom);
+      fitLeft -= give;
+      over -= give;
+    } else {
+      const give = Math.min(over, rightRoom);
+      fitRight -= give;
+      over -= give;
+    }
+  }
+  return { left: fitLeft, right: fitRight };
+}

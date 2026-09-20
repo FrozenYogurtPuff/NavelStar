@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Glyph } from "./ui";
+import { TypographyPanel } from "./TypographyPanel";
 
 /**
  * 正文上头那一条编辑按钮条。
@@ -140,11 +141,16 @@ export function ManuscriptToolbar({
   };
 
   /*
-   * 图标位是正方的：七颗一样宽，那条按钮条才读得出是一排同级的东西。28×28 比从前
-   * 那个 `px-2.5 py-1` 的文字按钮**更大**，图标化没有把可点面积换小。
+   * 图标位是正方的：一排一样宽，那条按钮条才读得出是一排同级的东西。
+   *
+   * **28 → 36（作者 2026-09-20：「现有的工具栏按钮可以扩大一点，有点太小了」）。**
+   * 36 不是随手挑的：这一行里已经有的可点方块——侧栏那两颗 ↗ 是 24、页边那些小按钮是
+   * 28——再往上一档、又不至于让这条按钮条压过正文的，就是 36。桌面上的图标按钮惯例也
+   * 落在 32–40 之间。图标跟着从 14 走到 16，不然方块变大而里面的记号还是原来那么小，
+   * 看着像按钮四周长了一圈白边。
    */
   const action =
-    "grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[14px] text-[#6f6459] ring-1 ring-transparent transition hover:bg-white hover:ring-[#e3dbd2] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:ring-transparent";
+    "grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[16px] text-[#6f6459] ring-1 ring-transparent transition hover:bg-white hover:ring-[#e3dbd2] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:ring-transparent";
 
   return (
     <div className="shrink-0 border-b border-[#ece4d9] bg-[#fffdf9] px-8 py-1.5">
@@ -211,6 +217,11 @@ export function ManuscriptToolbar({
         >
           <Glyph name="paste" />
         </button>
+        <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
+        {/* 排版设置（作者 2026-09-20）。**摆在这一段里、不摆在最右边**：它和查找、
+            复制一样是「对眼前这块正文做一件事」，而最右边那一格留给「离开这块正文」
+            的历史版本。 */}
+        <TypographyPanel buttonClassName={action} />
         <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
         {/*
           ~~「AI 辅助 ✦」：把光标放进底栏那个输入框。~~ **2026-09-19 作者删掉了**（「工具栏上

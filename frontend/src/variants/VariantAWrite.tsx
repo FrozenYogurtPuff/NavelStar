@@ -5,6 +5,8 @@ import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { manuscriptCharacterCount, quotedText } from "../manuscript";
+import { useAppearance } from "../appearance";
+import { ResizeHandle } from "./ResizeHandle";
 import { buildWritingBrief } from "../writingBrief";
 import { directionSentence } from "../agent/directions";
 import {
@@ -457,6 +459,7 @@ function StructureTree({
   onChapterCreate?: (chapterId: string) => void;
 }) {
   const session = useSession();
+  const appearance = useAppearance();
   const { chapter } = useChapter();
   /**
    * Which row in the tree below is the open one — null in a work with no
@@ -643,7 +646,21 @@ function StructureTree({
   };
 
   return (
-    <aside className="flex min-h-0 w-[232px] shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea] transition">
+    /*
+      宽度 ~~`w-[232px]`~~ 改成从那份程序设置里读（作者 2026-09-20 要的可拖动）。232 现在是
+      `DEFAULT_APPEARANCE.leftWidth`，同一个数，只是有了第二个来源。
+
+      **`relative` 是跟着分割线补的**：热区用 `absolute` 骑在这一栏的右边上，没有这一层
+      它会去找更外面那个定位祖先，然后落在整页的右边。
+
+      `transition` 撤了：拖动时每一帧都在改宽度，留着的话栏会追着鼠标慢半拍，手感像在拉
+      一根皮筋。
+    */
+    <aside
+      style={{ width: appearance.leftWidth }}
+      className="relative flex min-h-0 shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea]"
+    >
+      <ResizeHandle side="left" />
       <div
         className={`px-4 pt-4 transition ${
           dimmed ? "pointer-events-none opacity-35" : ""

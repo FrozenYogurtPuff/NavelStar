@@ -15,6 +15,7 @@ import {
 import { createPortal } from "react-dom";
 import { revealProposedItem } from "../agent/CollabRound";
 import { ComposerSlotProvider } from "../agent/composerSlot";
+import { getAppearance, useAppearance, MEASURE_WIDTH } from "../appearance";
 import { useSession } from "../session";
 import { Glyph } from "../ui";
 
@@ -155,8 +156,14 @@ function restoreScroll(root: HTMLElement, offsets: Map<string, number>) {
 export const FAB_SIZE = 44;
 /** 刚收起、还没拖过时，按钮离主内容区右边、窗口底边各多远（同原来底栏的 `pb-6`）。 */
 const FAB_MARGIN = 24;
-/** 主内容区右边就是侧栏的左边：侧栏 `w-[316px]`。 */
-const SIDEBAR_WIDTH = 316;
+/**
+ * 主内容区右边就是侧栏的左边。~~`const SIDEBAR_WIDTH = 316`~~——2026-09-20 起侧栏宽度是
+ * 作者拖出来的，读那份程序设置（`appearance.ts`）。留一个函数而不是把 `getAppearance()`
+ * 写到调用点上，是因为下面 `defaultFab` 是个纯函数、要能在测试里单独喂一个宽度。
+ */
+function sidebarWidth(): number {
+  return getAppearance().rightWidth;
+}
 /** 按下之后挪动超过这么多像素才算拖；不到就是点（手抖一下不该把一次点击吞掉）。 */
 export const DRAG_THRESHOLD = 4;
 
@@ -173,7 +180,7 @@ export function clampFab(position: FabPosition, width: number, height: number): 
 /** 还没拖过时按钮在哪：主内容区右下角（CONTROL 2026-09-17 原定那一处）。 */
 function defaultFab(width: number, height: number): FabPosition {
   return clampFab(
-    { left: width - SIDEBAR_WIDTH - FAB_MARGIN - FAB_SIZE, top: height - FAB_MARGIN - FAB_SIZE },
+    { left: width - sidebarWidth() - FAB_MARGIN - FAB_SIZE, top: height - FAB_MARGIN - FAB_SIZE },
     width,
     height,
   );
@@ -185,6 +192,7 @@ function defaultFab(width: number, height: number): FabPosition {
  */
 export function CollabDock({ body, children }: { body: ReactNode; children: ReactNode }) {
   const session = useSession();
+  const appearance = useAppearance();
   const [paneHost] = useState(() => {
     const host = document.createElement("div");
     // 和 `CollabPane` 最外一层同一套：侧栏里那个空位置是 flex 列，协作格要占满它。
@@ -285,13 +293,24 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
           ref={barRef}
           data-collab-dock=""
           hidden={!shown}
-          className="pointer-events-none absolute bottom-0 left-[232px] right-[316px] z-30"
+          /*
+            ~~`left-[232px] right-[316px]`~~：这两个数**和两栏的宽度是同一组数**，写死在
+            这里的后果是作者一拖侧栏，底栏那个输入框就和正文错开（这一处是 CONTROL
+            2026-09-20 点名要守住的）。现在两边都从 `appearance.ts` 读同一份。
+          */
+          style={{ left: appearance.leftWidth, right: appearance.rightWidth }}
+          className="pointer-events-none absolute bottom-0 z-30"
         >
           <div
             ref={slotRef}
             data-collab-slot="composer"
             hidden={collapsed}
-            className="pointer-events-none mx-auto max-w-[760px] px-14 pb-6"
+            /* ~~`max-w-[760px]`~~：和正文那一列**同宽**是这一格从一开始就有的约定
+               （文件头「里面 `mx-auto max-w-[760px] px-14` 和正文同宽」）。正文那一列
+               2026-09-20 起有宽/标准/窄三档，这里跟着读同一个数，否则作者调窄正文之后
+               输入框会比正文宽出一截。 */
+            style={{ maxWidth: MEASURE_WIDTH[appearance.measure] }}
+            className="pointer-events-none mx-auto px-14 pb-6"
           />
         </div>
         {shown && collapsed && (

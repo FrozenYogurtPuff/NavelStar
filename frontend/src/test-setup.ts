@@ -4,6 +4,7 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
 import { resetCollabSettingsStore } from "./settings/collabStore";
+import { resetAppearanceStore } from "./appearance";
 import { resetModelSettingsStore } from "./settings/store";
 import type { Tensed } from "./types";
 
@@ -274,6 +275,9 @@ beforeEach(() => {
   */
   resetModelSettingsStore();
   resetCollabSettingsStore();
+  // 排版与栏宽那一份（`appearance.ts`）落在 localStorage 上——不抹的话，一条用例调过的
+  // 字号会跟到下一条里去，而下一条根本不知道自己是在 24px 上跑的。
+  resetAppearanceStore();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>

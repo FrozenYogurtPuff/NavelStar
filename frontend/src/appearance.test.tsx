@@ -1,0 +1,516 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { beforeEach, describe, expect, it } from "vitest";
+import {
+  DEFAULT_APPEARANCE,
+  FONTS,
+  LEFT_RANGE,
+  MEASURE_WIDTH,
+  MIN_MAIN_WIDTH,
+  RIGHT_RANGE,
+  fitWidths,
+  getAppearance,
+  setAppearance,
+} from "./appearance";
+import { PlainTextManuscript } from "./PlainTextManuscript";
+import { TypographyPanel } from "./TypographyPanel";
+import { ResizeHandle } from "./variants/ResizeHandle";
+
+/**
+ * 排版那五样 + 两栏宽度（作者 2026-09-20 的第四条和第一条之二）。
+ *
+ * **每一样都问两遍**，这是这一族的形状：
+ *
+ * 1. 改了它，**正文渲染跟着变**；
+ * 2. 改了它，**取出来的字一个不变**。
+ *
+ * 第二问才是这一单真正的闸门。作者那本书 161 万字，正文那串字和它的偏移量是 AI 的
+ * 「改第 5 段」、live diff、光标换算共同依赖的东西——往里插一个字符，那些定位会整体
+ * 错位，而**屏幕上完全看不出来**。所以「首行缩进」那一条还单独再问一遍空格。
+ *
+ * jsdom 没有排版，所以第一问问的是**计算样式**（这几样都写在行内样式上，jsdom 读得到），
+ * 不是像素。真排版那一头在 `e2e/manuscript-roundtrip.spec.ts` 和
+ * `e2e/layout-spacing.spec.ts` 里。
+ */
+
+/* `never[]`，不是 `liveShadow` 的 `NO_BANDS`——那一个是**影子色带**的空表
+   （`readonly LiveBand[]`），和节拍色带不是一回事。类型对不上，`npm run test:run`
+   照样绿（运行时都是空数组），只有 typecheck 看得见。同一个写法在 `manuscript.test.tsx`
+   里就是一个本地常量。 */
+const NO_BEATS: never[] = [];
+
+const TEXT = "第一段。\n第二段。\n第三段。";
+
+function renderManuscript(text = TEXT) {
+  render(
+    <PlainTextManuscript
+      chapterKey="c1"
+      chapterTitle="第一章"
+      text={text}
+      resetSelectionToken={0}
+      beatBands={NO_BEATS}
+      onTextChange={() => undefined}
+    />,
+  );
+  return screen.getByRole("textbox", { name: "章节正文" });
+}
+
+/** 三条取字路各取一次。占位、缩进、字号都不该让它们里面任何一条多出或少掉一个字符。 */
+function readBack(editor: HTMLElement) {
+  const range = document.createRange();
+  range.selectNodeContents(editor);
+  return {
+    // jsdom 没有 `innerText`，这里拿得到的只有另外两条；第三条在 e2e 里问。
+    textContent: editor.textContent ?? "",
+    rangeText: range.toString(),
+  };
+}
+
+describe("排版设置 · 改了渲染跟着变，取出来的字一个不变", () => {
+  it("字体：正文的 font-family 换成那一档的字体栈", () => {
+    const editor = renderManuscript();
+    const before = editor.style.fontFamily;
+
+    act(() => setAppearance({ font: "kai" }));
+
+    const kai = FONTS.find((one) => one.id === "kai");
+    expect(kai).toBeDefined();
+    expect(editor.style.fontFamily).not.toBe(before);
+    // 断的是「换成了楷体那一档」，不是「变了」：只断「变了」的话，换成一个不存在的
+    // 字体名也绿。
+    expect(editor.style.fontFamily.replace(/["']/g, "")).toBe(
+      (kai as { stack: string }).stack.replace(/["']/g, ""),
+    );
+    expect(readBack(editor).textContent).toBe(TEXT);
+  });
+
+  it("字号：正文字号跟着变，段落占位也跟着长高", () => {
+    const editor = renderManuscript();
+    const gap = () =>
+      (editor.querySelector("[data-paragraph-gap]") as HTMLElement).style.height;
+    const smallFont = editor.style.fontSize;
+    const smallGap = gap();
+
+    act(() => setAppearance({ fontSize: 28 }));
+
+    expect(editor.style.fontSize).toBe("28px");
+    expect(editor.style.fontSize).not.toBe(smallFont);
+    /*
+     * 占位**必须跟着字号长高**。它撑的是行盒 + 一道空隙，而行盒 = 字号 × 行高；
+     * 高度写死在 20px 那一档上的话，作者把字号调到 28，段落之间反而比行距还窄
+     * ——这一单第三条刚治好的毛病会原样回来。
+     */
+    expect(Number.parseFloat(gap())).toBeGreaterThan(Number.parseFloat(smallGap));
+    expect(readBack(editor).textContent).toBe(TEXT);
+  });
+
+  it("字号改了**不重铺内容**：光标还在原处", () => {
+    const editor = renderManuscript();
+    const first = editor.firstChild as Text;
+
+    act(() => setAppearance({ fontSize: 24 }));
+
+    /*
+     * 重铺一遍也能把占位改高，但那会 `resetFocus()` 把光标丢掉——作者正写着字、顺手
+     * 调大一档字号，光标不该跑掉。判据落在**文本节点还是不是原来那一个**：重铺会把
+     * 它整个换掉。
+     */
+    expect(editor.firstChild).toBe(first);
+  });
+
+  it("宽度：正文那一列的 max-width 换成那一档的数", () => {
+    renderManuscript();
+    const column = screen
+      .getByRole("textbox", { name: "章节正文" })
+      .parentElement as HTMLElement;
+    expect(column.style.maxWidth).toBe(`${MEASURE_WIDTH.standard}px`);
+
+    act(() => setAppearance({ measure: "narrow" }));
+
+    expect(column.style.maxWidth).toBe(`${MEASURE_WIDTH.narrow}px`);
+    expect(MEASURE_WIDTH.narrow).toBeLessThan(MEASURE_WIDTH.standard);
+    expect(readBack(column).textContent).toBe(TEXT);
+  });
+
+  it("背景：底色和墨色一起换，没有一档是同色", () => {
+    const editor = renderManuscript();
+    const scroller = editor.closest("[class*='overflow-y-auto']") as HTMLElement;
+    const before = scroller.style.background;
+
+    act(() => setAppearance({ background: "night" }));
+
+    expect(scroller.style.background).not.toBe(before);
+    /*
+     * **墨色必须跟着换。** 只换底色的话，「夜间」那一档就是深底深字，一个字都看不见
+     * ——而这块屏幕上除了正文什么都没有，作者会以为是这一章空了。
+     */
+    expect(editor.style.color).not.toBe("");
+    expect(editor.style.color).not.toBe(scroller.style.background);
+    expect(readBack(editor).textContent).toBe(TEXT);
+  });
+
+  it("首行缩进：用 text-indent 画，**正文里一个空格都没多**", () => {
+    const editor = renderManuscript();
+    expect(editor.style.textIndent).toBe("");
+
+    act(() => setAppearance({ indent: 2 }));
+
+    /*
+     * `each-line` 不是可有可无的：`white-space: pre-wrap` 里一个 `\n` 只是一次强制
+     * 换行、不是新的块，光写 `text-indent: 2em` 只会缩进整篇的第一行。漏掉它，作者
+     * 在屏幕上看到的是「只有第一段缩进了」。
+     */
+    expect(editor.style.textIndent).toBe("2em each-line");
+
+    const got = readBack(editor);
+    expect(got.textContent).toBe(TEXT);
+    expect(got.rangeText).toBe(TEXT);
+    // 直说一遍：全角空格、半角空格、制表符，一个都不许多出来。
+    expect(got.textContent).not.toMatch(/[　 \t]/);
+    expect(got.textContent.length).toBe(TEXT.length);
+  });
+
+  it("五样一起开着，取出来的字仍旧一个不差", () => {
+    const editor = renderManuscript();
+
+    act(() =>
+      setAppearance({
+        font: "sans",
+        fontSize: 24,
+        measure: "narrow",
+        background: "night",
+        indent: 2,
+      }),
+    );
+
+    const got = readBack(editor);
+    expect(got.textContent).toBe(TEXT);
+    expect(got.rangeText).toBe(TEXT);
+    expect(got.textContent.length).toBe(TEXT.length);
+  });
+});
+
+describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
+  it("换一本书，这几样一个都不跟着换", () => {
+    setAppearance({ fontSize: 24, leftWidth: 300 });
+    // 「换一本书」在这一层就是换一个 `chapterKey` 并重挂——书的状态全在那边。
+    const { unmount } = render(
+      <PlainTextManuscript
+        chapterKey="书一:c1"
+        chapterTitle="第一章"
+        text={TEXT}
+        resetSelectionToken={0}
+        beatBands={NO_BEATS}
+        onTextChange={() => undefined}
+      />,
+    );
+    unmount();
+    render(
+      <PlainTextManuscript
+        chapterKey="书二:c9"
+        chapterTitle="另一本的某一章"
+        text="另一本书。"
+        resetSelectionToken={0}
+        beatBands={NO_BEATS}
+        onTextChange={() => undefined}
+      />,
+    );
+
+    expect(screen.getByRole("textbox", { name: "章节正文" }).style.fontSize).toBe("24px");
+    expect(getAppearance().leftWidth).toBe(300);
+  });
+
+  it("落在 localStorage 上，不在作品包里", () => {
+    setAppearance({ fontSize: 22, rightWidth: 400 });
+
+    /*
+     * 这一条钉的是**存在哪**。存进作品包的后果很具体：同一个人打开第二本书，侧栏和
+     * 字号跳回去；把包发给别人，别人的屏幕被这台机器的宽度定死。
+     *
+     * 判据读的是那一把钥匙里真的有这两个值——只断「localStorage 里有点东西」的话，
+     * 把它写成一个空对象也绿。
+     */
+    const raw = window.localStorage.getItem("navelstar.appearance.v1");
+    expect(raw).not.toBeNull();
+    const stored = JSON.parse(raw as string);
+    expect(stored.fontSize).toBe(22);
+    expect(stored.rightWidth).toBe(400);
+  });
+
+  it("改排版**不发任何请求**——它没有第二条通向作品包的路", () => {
+    /*
+     * 上面那一条问的是「存在哪把钥匙里」，这一条问的是「有没有别的出口」。两条都要：
+     * 只问钥匙的话，一个「既写 localStorage、又顺手 PUT 进作品包」的实现照样绿，而那
+     * 正是「跟着书走」最可能长出来的样子——包一存，换一本书就跳回去，发给别人就把
+     * 这台机器的宽度定死在别人屏幕上。
+     */
+    const held = globalThis.fetch;
+    const calls: string[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(`${init?.method ?? "GET"} ${String(input)}`);
+      return (held as typeof fetch)(input, init);
+    }) as typeof fetch;
+
+    try {
+      setAppearance({ fontSize: 24, leftWidth: 300, indent: 2 });
+    } finally {
+      globalThis.fetch = held;
+    }
+
+    expect(calls).toEqual([]);
+  });
+
+  it("读回来的那一份要过筛：越界的宽度、不认识的字体，都掉回默认", () => {
+    window.localStorage.setItem(
+      "navelstar.appearance.v1",
+      JSON.stringify({ leftWidth: 5000, rightWidth: -20, font: "comic", fontSize: 999 }),
+    );
+    /*
+     * localStorage 里那串字是上一版程序写的、也可能是人手改的。**逐项过筛**而不是
+     * `{...DEFAULT, ...parsed}`：一个越界的宽度会把侧栏拖没，一个不认识的字体 id 会让
+     * 正文掉回默认字体而面板上还高亮着它。
+     */
+    const held = getAppearance();
+    expect(held.leftWidth).toBe(LEFT_RANGE.max);
+    expect(held.rightWidth).toBe(RIGHT_RANGE.min);
+    expect(held.font).toBe(DEFAULT_APPEARANCE.font);
+    expect(held.fontSize).toBe(DEFAULT_APPEARANCE.fontSize);
+  });
+});
+
+describe("两栏宽度 · 上下限与正文那条底线", () => {
+  it("各自夹回自己的范围", () => {
+    const wide = fitWidths(9999, 9999, 4000);
+    expect(wide.left).toBe(LEFT_RANGE.max);
+    expect(wide.right).toBe(RIGHT_RANGE.max);
+
+    const thin = fitWidths(0, 0, 4000);
+    expect(thin.left).toBe(LEFT_RANGE.min);
+    expect(thin.right).toBe(RIGHT_RANGE.min);
+  });
+
+  it("窗口窄下来时，两边一起让，正文那 520px 保得住", () => {
+    // 1100：两边都拉到上限（420 + 560 = 980）时挤掉了正文，但**让得出来**——两边各退
+    // 一点就够 520。窗口再窄（比如 900）连两边的下限都塞不下，那是下面那一条的事。
+    const window900 = fitWidths(LEFT_RANGE.max, RIGHT_RANGE.max, 1100);
+
+    /*
+     * 这一条是动态的那一层：两栏**各自**都在自己的范围里，窗口一窄中间照样会被挤没。
+     * 所以先各自夹，再一起让；「谁更宽谁先让」是为了不让另一边变成一堵推不动的墙。
+     */
+    expect(window900.left + window900.right + MIN_MAIN_WIDTH).toBeLessThanOrEqual(1100);
+    // 两边都真的让了，不是只让一边：只收正在拖的那一边的话，另一边就成了一堵推不动的墙。
+    expect(window900.left).toBeLessThan(LEFT_RANGE.max);
+    expect(window900.right).toBeLessThan(RIGHT_RANGE.max);
+    expect(window900.left).toBeGreaterThanOrEqual(LEFT_RANGE.min);
+    expect(window900.right).toBeGreaterThanOrEqual(RIGHT_RANGE.min);
+  });
+
+  it("实在让不出来了就停在两边的下限上，不会算出负数", () => {
+    const tiny = fitWidths(400, 500, 200);
+    expect(tiny.left).toBe(LEFT_RANGE.min);
+    expect(tiny.right).toBe(RIGHT_RANGE.min);
+  });
+
+  it("默认那两个数就是从前写死在类里的那两个", () => {
+    // 232 / 316 从前写在 `w-[232px]` / `w-[316px]` 和底栏的 `left-[232px] right-[316px]`
+    // 上。改成可拖之后它们只是**默认值**——这一条钉住「默认没有顺手变过」。
+    expect(DEFAULT_APPEARANCE.leftWidth).toBe(232);
+    expect(DEFAULT_APPEARANCE.rightWidth).toBe(316);
+  });
+});
+
+describe("排版面板 · 点一下就改那一份设置", () => {
+  function openPanel() {
+    render(<TypographyPanel buttonClassName="" />);
+    fireEvent.click(screen.getByRole("button", { name: "排版设置" }));
+    return screen.getByRole("group", { name: "排版" });
+  }
+
+  it("五格都在，各自是「挑一个」", () => {
+    const panel = openPanel();
+    for (const name of ["字体", "字号", "宽度", "背景", "首行缩进"]) {
+      expect(within(panel).getByRole("group", { name })).toBeInTheDocument();
+    }
+  });
+
+  it("挑一档字号 → 那一份设置跟着变，选中的那颗报 aria-pressed", () => {
+    const panel = openPanel();
+    const sizes = within(panel).getByRole("group", { name: "字号" });
+
+    fireEvent.click(within(sizes).getByRole("button", { name: "24" }));
+
+    expect(getAppearance().fontSize).toBe(24);
+    expect(within(sizes).getByRole("button", { name: "24" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    // 选中靠 `aria-pressed` 而不是只靠底色：只有底色的话，读屏的人听不出哪一档是当前的。
+    expect(within(sizes).getByRole("button", { name: "20" })).toHaveAttribute(
+      "aria-pressed",
+      "false",
+    );
+  });
+
+  it("首行缩进默认是「无」——作者原话「现在默认是0」", () => {
+    const panel = openPanel();
+    const indents = within(panel).getByRole("group", { name: "首行缩进" });
+    expect(within(indents).getByRole("button", { name: "无" })).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    expect(DEFAULT_APPEARANCE.indent).toBe(0);
+
+    fireEvent.click(within(indents).getByRole("button", { name: "2 字" }));
+    expect(getAppearance().indent).toBe(2);
+  });
+
+  it("字体给的是一份列表，不是一个输入框", () => {
+    const panel = openPanel();
+    const fonts = within(panel).getByRole("group", { name: "字体" });
+    // 自由输入能输进一个这台机器上没有的字体名：屏幕上悄悄掉回默认，面板上却还写着它。
+    expect(within(fonts).queryByRole("textbox")).toBeNull();
+    expect(within(fonts).getAllByRole("button")).toHaveLength(FONTS.length);
+  });
+
+  it("背景给的是几个预设，不是取色盘", () => {
+    const panel = openPanel();
+    const backgrounds = within(panel).getByRole("group", { name: "背景" });
+    // 取色盘里选得出黑底黑字。
+    expect(backgrounds.querySelector("input[type='color']")).toBeNull();
+    expect(within(backgrounds).getAllByRole("button").length).toBeGreaterThan(1);
+  });
+});
+
+describe("分割线 · 按住拖得动", () => {
+  /*
+   * jsdom 的窗口默认只有 1024 宽，而 232 + 316 + 正文那条 520 的底线已经是 1068——
+   * 一上来就在「挤」的状态里，拖动会被那条底线整个吃掉（实测：往右拖 60，左栏反而从
+   * 232 掉到 188）。**那是对的行为，不是 bug**，只是它会把这一组要问的「拖动本身」
+   * 盖住。所以这里把窗口放宽，底线那一层单独在上面那一组里问。
+   */
+  beforeEach(() => {
+    Object.defineProperty(window, "innerWidth", {
+      configurable: true,
+      value: 1600,
+    });
+  });
+
+  /**
+   * jsdom 里没有 `setPointerCapture`（元素上压根没有这个方法），补一个空的。
+   * **不补的话拖动第一步就抛**，而抛在事件处理器里，测试看到的只是「宽度没变」。
+   */
+  function stubPointerCapture() {
+    const proto = Element.prototype as unknown as Record<string, unknown>;
+    const held = {
+      set: proto.setPointerCapture,
+      has: proto.hasPointerCapture,
+      release: proto.releasePointerCapture,
+    };
+    proto.setPointerCapture = () => undefined;
+    proto.hasPointerCapture = () => true;
+    proto.releasePointerCapture = () => undefined;
+    return () => {
+      proto.setPointerCapture = held.set;
+      proto.hasPointerCapture = held.has;
+      proto.releasePointerCapture = held.release;
+    };
+  }
+
+  function handle(side: "left" | "right") {
+    render(<ResizeHandle side={side} />);
+    return screen.getByRole("separator", {
+      name: side === "left" ? "调整左侧栏宽度" : "调整右侧栏宽度",
+    });
+  }
+
+  function drag(node: HTMLElement, by: number) {
+    fireEvent.pointerDown(node, { button: 0, clientX: 500, pointerId: 1 });
+    fireEvent.pointerMove(node, { clientX: 500 + by, pointerId: 1 });
+  }
+
+  it("左边那条：往右拖是变宽，往左拖是变窄", () => {
+    const undo = stubPointerCapture();
+    const node = handle("left");
+
+    drag(node, 60);
+    expect(getAppearance().leftWidth).toBe(DEFAULT_APPEARANCE.leftWidth + 60);
+
+    fireEvent.pointerUp(node, { pointerId: 1 });
+    drag(node, -40);
+    expect(getAppearance().leftWidth).toBe(DEFAULT_APPEARANCE.leftWidth + 60 - 40);
+    fireEvent.pointerUp(node, { pointerId: 1 });
+    undo();
+  });
+
+  it("右边那条：符号相反——往右拖是变窄", () => {
+    const undo = stubPointerCapture();
+    const node = handle("right");
+
+    drag(node, 40);
+
+    // 右栏在正文的**右边**：鼠标往右走，它让出去的是自己的宽度。这一条要是写反了，
+    // 拖动会朝着和手相反的方向跑，而两边都「有反应」，看着像能用。
+    expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth - 40);
+    fireEvent.pointerUp(node, { pointerId: 1 });
+    undo();
+  });
+
+  it("拖不出上下限", () => {
+    const undo = stubPointerCapture();
+    const node = handle("left");
+
+    drag(node, -9999);
+    expect(getAppearance().leftWidth).toBe(LEFT_RANGE.min);
+
+    fireEvent.pointerUp(node, { pointerId: 1 });
+    drag(node, 9999);
+    expect(getAppearance().leftWidth).toBe(LEFT_RANGE.max);
+    fireEvent.pointerUp(node, { pointerId: 1 });
+    undo();
+  });
+
+  it("拖的时候不选中文字、鼠标形状对；松手就撤掉", () => {
+    const undo = stubPointerCapture();
+    const node = handle("left");
+
+    fireEvent.pointerDown(node, { button: 0, clientX: 500, pointerId: 1 });
+
+    /*
+     * 两笔都写在 `<body>` 上，不是写在热区上：鼠标早就离开热区了，选区是在它**经过的
+     * 那些元素**上产生的，光标形状也一样——只写在热区上的话，拖到正文上方会变回文字
+     * 光标，看着像已经松手了。
+     */
+    expect(document.body.style.userSelect).toBe("none");
+    expect(document.body.style.cursor).toBe("col-resize");
+
+    fireEvent.pointerUp(node, { pointerId: 1 });
+
+    // 不撤掉的话整个应用从此选不中字，而且没有任何东西说得出为什么。
+    expect(document.body.style.userSelect).toBe("");
+    expect(document.body.style.cursor).toBe("");
+    undo();
+  });
+
+  it("键盘也够得着：方向键走小步，按住 Shift 走大步", () => {
+    const node = handle("left");
+
+    fireEvent.keyDown(node, { key: "ArrowRight" });
+    expect(getAppearance().leftWidth).toBe(DEFAULT_APPEARANCE.leftWidth + 16);
+
+    fireEvent.keyDown(node, { key: "ArrowLeft", shiftKey: true });
+    expect(getAppearance().leftWidth).toBe(DEFAULT_APPEARANCE.leftWidth + 16 - 64);
+  });
+
+  it("只认主键：右键按下不开始拖", () => {
+    const undo = stubPointerCapture();
+    const node = handle("left");
+
+    fireEvent.pointerDown(node, { button: 2, clientX: 500, pointerId: 1 });
+    fireEvent.pointerMove(node, { clientX: 600, pointerId: 1 });
+
+    // 右键按下的那一刻就会弹出菜单，然后留下一个永远收不到 `pointerup` 的拖动状态。
+    expect(getAppearance().leftWidth).toBe(DEFAULT_APPEARANCE.leftWidth);
+    expect(document.body.style.userSelect).toBe("");
+    undo();
+  });
+});
