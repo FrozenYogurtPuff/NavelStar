@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Glyph } from "../ui";
+import { withoutIds } from "../contextList";
 import { relativeTime } from "./collabOutcome";
 import { directionsOf, OFFER_DIRECTIONS } from "./directions";
 import type { ChatFailure } from "./errors";
@@ -744,13 +745,26 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
  * ~~「带上了 N 项材料」~~：原文里一条可能占好几行，数不准，不印一个猜的数。
  */
 function ContextStep({ text }: { text: string }) {
+  /*
+    ~~「一个字不改」~~ 2026-09-20 改成「**摘掉 id 之后一个字不改**」（作者：「为什么现在
+    显示的章中有乱码，这是id么，可以在上下文界面中隐藏这个」）。
+
+    摘的只有屏幕这一份：`round.contextText` 存的、送出去的那一份**一个字没动**，id 照旧
+    在每一块第一行开头——AI 调工具认 id 不认名字，拿章名去调会在重名时改错章
+    （`contextList.ts` 的 `withoutIds` 头上写着为什么不能不发）。
+
+    于是「作者确认的就是送出的」这句话的成立方式也跟着变了：不再是逐字相等，而是
+    **屏幕上看到的那句人话，在送出去的那一段里仍然找得到**，只是它前面多了个 id。
+    判据跟着改在 `margin-panel.test.tsx` 那一条上。
+  */
+  const shown = withoutIds(text);
   return (
     <>
       <StepHead glyph="filter">
         <div className="text-[#75695f]">带上了这一轮的材料</div>
       </StepHead>
-      <FoldText measureKey={text} className="whitespace-pre-wrap text-[#a0958a]" marked>
-        {text}
+      <FoldText measureKey={shown} className="whitespace-pre-wrap text-[#a0958a]" marked>
+        {shown}
       </FoldText>
     </>
   );

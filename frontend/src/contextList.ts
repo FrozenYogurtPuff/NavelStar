@@ -1152,6 +1152,41 @@ function focusIds(focus: NarrativePoint): string {
     : `章 ${focus.chapterId} · 节拍 ${focus.beatId}`;
 }
 
+/*
+ * 屏幕上那一份：**把 id 摘掉，只留人话**。
+ *
+ * 作者 2026-09-20：「章 01M2X3G442MP7KRWJ0AWZA4871 第1章 少女只想过平静生活 为什么现在
+ * 显示的章中有乱码，这是id么，可以在上下文界面中隐藏这个。」
+ *
+ * **id 不能不发**：送出去的每一块第一行都以「工具能吃的那个 id」开头（见下面
+ * `renderEntry` 抬头那一段），AI 调工具一律认 id 不认名字，拿章名去调会在重名时改错章。
+ * 所以这一层只动**画**：`renderContextList` 一个字没改，送出去的仍旧带着 id。
+ *
+ * ## 为什么只能按 id 的字形剥，不能按结构剥
+ *
+ * 显示点拿到的是**存下来的那一串字**（`round.contextText`，一轮一份），不是那份清单
+ * ——没有 `ContextList` 可以重画一遍。而那串字里块与块之间的分隔不是均匀的：
+ * `joinBlocks` 对单行条目用一个 `\n`、多行的才用两个，所以「每一块的第一行」在一串扁平
+ * 的字里认不准。
+ *
+ * **代价照实记**：这一刀认的是 ULID 的字形（`ids.ts` 那套 Crockford base32，26 位）。
+ * 包里的 id 不是 ULID 的（今天只有仓库里那份开发夹具，`c1` / `m1` 那种）剥不掉，屏幕上
+ * 照旧看得见。作者手上那本书里的 id 是真 ULID。
+ */
+const ULID = "[0-9A-HJKMNP-TV-Z]{26}";
+/** 每一块第一行开头的「`<id> · `」。 */
+const LEADING_ID = new RegExp(`^${ULID} · `);
+/** 「当前选区」那一块头上单独一行的「章 …（· 节拍 …）」。整行摘掉。 */
+const FOCUS_IDS_LINE = new RegExp(`^章 ${ULID}(?: · 节拍 ${ULID})?$`);
+
+export function withoutIds(text: string): string {
+  return text
+    .split("\n")
+    .filter((line) => !FOCUS_IDS_LINE.test(line))
+    .map((line) => line.replace(LEADING_ID, ""))
+    .join("\n");
+}
+
 /**
  * One entry, as the model reads it.
  *
