@@ -877,3 +877,43 @@ describe("一轮里的方向选项", () => {
     expect(options()).toEqual([]);
   });
 });
+
+/**
+ * 「回复」页签上正文的两件事，**分成两条判据**。
+ *
+ * 作者 2026-09-20：「回复点开现在怎么没有正文，只有 proposal 了？」——去他那本书的记录
+ * 里捞出来了（只读）：那一轮 `messages_json` 是 `[]`，`tool_call` 有 42 条。也就是模型
+ * 那一轮只调了工具、没留下正文，前端没有 `text` 段可画。
+ *
+ * **两件事必须分开问**：「有正文时画得出来」和「没有正文时别是一片空白」。合成一条的话，
+ * 哪天正文真的画丢了，兜底那句会把它盖过去——屏幕上看着「有话说」，实际正文没了。
+ */
+describe("回复 · 正文与兜底是两件事", () => {
+  it("有正文时看得见那段字", () => {
+    renderRound(makeRound([text("这一章和前面对得上。"), call(READ_CHAPTER)]));
+
+    // 断的是**内容**，不是元素在不在：元素在、字丢了，也是作者说的那件事。
+    expect(screen.getByText("这一章和前面对得上。")).toBeInTheDocument();
+    // 有正文时不该再冒出那句兜底。
+    expect(document.querySelector("[data-reply-silent]")).toBeNull();
+  });
+
+  it("一句正文都没有、只有工具时，给一句兜底，不是一片空白", () => {
+    renderRound(makeRound([call(READ_CHAPTER)]));
+
+    const silent = document.querySelector("[data-reply-silent]");
+    expect(silent, "那一轮没有正文，屏幕上却什么都不说").not.toBeNull();
+    expect(silent?.textContent ?? "").toContain("只提了改动");
+  });
+
+  it("「读不出来」那一档不套用兜底 —— 那是另一件事，它自己有话说", () => {
+    renderRound(makeRound([call(READ_CHAPTER)], { answerUnavailable: true }));
+
+    /*
+      `answerUnavailable` 说的是「记录是更新的 schema 写的，这一版解不动」，屏幕上已经
+      有一句专门的话。再叠一句「只提了改动」会把两件相反的事说成同一件。
+    */
+    expect(screen.getByText(/这一轮的回答读不出来/)).toBeInTheDocument();
+    expect(document.querySelector("[data-reply-silent]")).toBeNull();
+  });
+});

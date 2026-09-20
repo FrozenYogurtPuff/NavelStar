@@ -426,6 +426,30 @@ function Reply({
           这一轮的回答读不出来 —— 记录是更新的版本写下的。这一轮带上的材料与工具调用仍在「过程」里。
         </p>
       )}
+      {/*
+        **这一轮一句人话都没有的时候，别画成一片空白。**
+
+        作者 2026-09-20：「回复点开现在怎么没有正文，只有 proposal 了？」——去他那本书的
+        记录里捞出来了（只读）：那一轮 `messages_json` 是 `[]`，而 `tool_call` 有 42 条
+        （28 次 `propose_card`、7 次 `propose_material`、2 次 `propose_plan_node`）。
+        也就是**模型那一轮只调了工具，没有留下任何正文**，前端于是没有 `text` 段可画。
+
+        这一句是兜底，不是修：真正要改的是提示词那一侧（提完议之后得说一句人话），
+        那件事不在前端。**和「正文没画出来」是两件事**，所以判据也分成两条——
+        混成一条的话，哪天正文真的画丢了，这句兜底会把它盖过去，屏幕上看着「有话说」。
+
+        `answerUnavailable` 那一支说的是另一件事（记录是更新的 schema 写的，这一版解不动），
+        它自己有一句话，在上面。
+      */}
+      {!round.answerUnavailable &&
+        !round.segments.some((segment) => segment.kind === "text") && (
+          <p
+            data-reply-silent=""
+            className="mt-1 rounded-lg bg-[#f7f4ef] px-2 py-1.5 text-[13px] leading-5 text-[#8b8177]"
+          >
+            这一轮只提了改动，没有说明。
+          </p>
+        )}
       {round.segments.map((segment, index) =>
         segment.kind === "text" ? (
           // 位置本身就是唯一的，`key` 用下标。
