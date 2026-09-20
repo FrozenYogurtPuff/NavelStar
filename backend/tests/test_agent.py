@@ -2205,18 +2205,27 @@ def test_offer_directions_validates_count(seeded: Path, directions: list[dict[st
         assert result == {"error": "invalid_directions", "message": expected}
 
 
-def test_offer_directions_missing_ids_explains_required_shape(seeded: Path) -> None:
+def test_offer_directions_missing_title_explains_required_shape(seeded: Path) -> None:
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded),
         thread_id="directions", round_id="direction-round",
     )
     result = agent_module.offer_directions_tool(cast(Any, SimpleNamespace(deps=deps)), [
-        {"方向": "接着写这一章"},
-        {"方向": "只做核对"},
+        {"id": "d1", "note": "接着写这一章"},
+        {"id": "d2", "title": ""},
     ])
     assert result["error"] == "invalid_directions"
     assert "id" in result["message"]
-    assert "text" in result["message"]
+    assert "title" in result["message"]
+
+
+def test_offer_directions_accepts_id_title_and_optional_note(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id=None, focus={}, package=str(seeded), thread_id="directions", round_id="direction-round")
+    result = agent_module.offer_directions_tool(cast(Any, SimpleNamespace(deps=deps)), [
+        {"id": "d1", "title": "方向一", "note": "说明一"},
+        {"id": "d2", "title": "方向二"},
+    ])
+    assert result["message"] == "已提供方向"
 
 
 def test_offer_directions_rejects_duplicate_ids(seeded: Path) -> None:
@@ -2225,8 +2234,8 @@ def test_offer_directions_rejects_duplicate_ids(seeded: Path) -> None:
         thread_id="directions", round_id="direction-round",
     )
     result = agent_module.offer_directions_tool(cast(Any, SimpleNamespace(deps=deps)), [
-        {"id": "same", "text": "方向一"},
-        {"id": "same", "text": "方向二"},
+        {"id": "same", "title": "方向一"},
+        {"id": "same", "title": "方向二"},
     ])
     assert result["error"] == "invalid_directions"
     assert "不能重复" in result["message"]
@@ -2283,11 +2292,11 @@ def test_offer_directions_is_persisted_in_round_tool_calls_without_change_item(
 def test_agent_tools_contract_names_offer_directions() -> None:
     contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
     assert contract["offer_directions"] == ["directions"]
-    directions_contract = json.loads(
-        (Path(__file__).parents[2] / "contracts" / "agent-directions.json").read_text()
-    )
+    directions_contract = json.loads((Path(__file__).parents[2] / "contracts/agent-directions.json").read_text())
+    assert directions_contract["arguments"]["directions"] == [{"id": "string", "title": "string", "note": "string"}]
     assert directions_contract["rules"] == [
         "directions must contain 2 or 3 entries",
+        "each direction must include non-empty id and title; note is optional",
         "direction ids must be unique within the tool call",
         "the tool records only the tool_call; it does not create a change item",
     ]

@@ -146,12 +146,12 @@ def _register_tools(target: Any) -> None:
 def offer_directions_tool(
     ctx: RunContext[AgentDeps], directions: list[dict[str, str]],
 ) -> dict[str, Any]:
-    """给作者 2–3 个简短改写方向；每项必须有唯一 id（正文文本用 text；旧记录的 title/note 仍可读）；不写正文，也不创建变更清单条目。"""
+    """给作者 2–3 个简短改写方向；每项必须有唯一 id 和一行 title，note 可空且用一两句说明改法；不写正文，也不创建变更清单条目。"""
     args = {"directions": directions}
     if not 2 <= len(directions) <= 3:
         result = {"error": "invalid_directions", "message": "方向数量必须是 2 到 3 个"}
-    elif any(not direction.get("id") for direction in directions):
-        result = {"error": "invalid_directions", "message": "每个方向都必须提供唯一的 id 和 text；不要传方向字段，成功示例：{id: 'd1', text: '…'}"}
+    elif any(not direction.get("id") or not str(direction.get("title", "")).strip() for direction in directions):
+        result = {"error": "invalid_directions", "message": "每个方向都必须提供唯一的 id 和非空 title；note 可空。成功示例：{id: 'd1', title: '…', note: '…'}"}
     elif len({direction.get("id") for direction in directions}) != len(directions):
         result = {"error": "invalid_directions", "message": "方向 id 不能重复；请给每个方向不同的 id，例如 d1、d2"}
     else:

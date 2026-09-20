@@ -7,6 +7,7 @@
   },
   "rules": [
     "directions must contain 2 or 3 entries",
+    "each direction must include non-empty id and title; note is optional",
     "direction ids must be unique within the tool call",
     "the tool records only the tool_call; it does not create a change item"
   ],
