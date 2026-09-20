@@ -511,8 +511,15 @@ describe("全书搜索 · 点下去真的到了那一格", () => {
     const list = await screen.findByRole("list", { name: "搜索结果" });
     fireEvent.click(within(list).getByRole("button", { name: "打开卷「卷一 · 青绫」的卷纲" }));
 
-    // 到的是故事计划页的「卷与章」那一格，光标就在那一卷的卷纲框里。
-    expect(screen.getByText(/卷纲与章纲写在这里/)).toBeInTheDocument();
+    // 光标就在那一卷的卷纲框里。
+    /*
+      到的是故事计划页的「卷与章」那一格。~~从前认的是那一格抬头里那句说明~~——2026-09-20
+      作者让删掉了那句话（「删除这个描述」），所以改认那一格抬头上的**标题**。
+      顶栏上还有一颗同名的按钮（就是点它进来的），所以要排掉按钮里的那一个。
+    */
+    expect(
+      screen.getAllByText("大纲").filter((node) => node.closest("button") === null),
+    ).toHaveLength(1);
     expect(document.activeElement).toBe(
       screen.getByRole("textbox", { name: "卷纲 · 卷一 · 青绫" }),
     );

@@ -146,10 +146,14 @@ describe("创作页 → 故事计划 · 跳到那一段纲目", () => {
     openWrite();
     jumpTo("去故事计划改「第1章 入司」的章纲");
 
-    // 到的是故事计划页的「卷与章」那一格：那一格自己那句话在，别的格没有。
+    /*
+      到的是故事计划页的「卷与章」那一格。~~从前认的是那一格抬头里那句说明~~——2026-09-20
+      作者让删掉了那句话（「删除这个描述」），所以改认那一格抬头上的**标题**。
+      顶栏上还有一颗同名的按钮（就是点它进来的），所以要排掉按钮里的那一个。
+    */
     expect(
-      screen.getByText(/卷纲与章纲写在这里/),
-    ).toBeInTheDocument();
+      screen.getAllByText("大纲").filter((node) => node.closest("button") === null),
+    ).toHaveLength(1);
     expect(document.activeElement).toBe(box("章纲 · 第1章 入司"));
     expect(box("章纲 · 第1章 入司").value).toBe(work.chapters[0].outline);
   });
@@ -520,5 +524,42 @@ describe("上下文清单 · ＋ 添加大纲", () => {
       name: /^选择 第5章 火班 · /,
     });
     expect(again).toBeDisabled();
+  });
+});
+
+/**
+ * 大纲那一格的抬头：**只剩「大纲」两个字**。
+ *
+ * 作者 2026-09-20：「删除这个描述」——指的是抬头里那一行小字（「卷纲与章纲写在这里。
+ * 创作页左边那棵树只给第一行的预览，改在这一格。」）。
+ *
+ * **删的是那一句，不是那一条抬头**：小标题留着（没有它这一栏顶上就没有落款了），
+ * 也没有补一句新的说明文字顶替它。
+ */
+describe("故事计划 · 大纲 · 抬头上只剩标题", () => {
+  it("那句说明不在屏幕上了", () => {
+    openOutlinePane();
+
+    /*
+     * **按文案查**，不按 class 或结构查：换个写法、挪个地方重新写一遍，这一条照样要红。
+     * 分两句各查一次，免得有人只删半句。
+     */
+    expect(screen.queryByText(/卷纲与章纲写在这里/)).toBeNull();
+    expect(screen.queryByText(/只给第一行的预览/)).toBeNull();
+  });
+
+  it("「大纲」那个标题还在", () => {
+    openOutlinePane();
+
+    /*
+     * 反向对照。只写上面那两句 `null` 的话，「把整条抬头删掉」也是绿的——而作者要删的
+     * 只是那一句。取的是这一格自己那一条抬头里的那个标题：顶栏上还有一颗同名的按钮
+     * （刚才就是点它进来的），所以按 `heading`/`button` 的角色区分不开，这里认的是
+     * **不是按钮的那一个**。
+     */
+    const titles = screen
+      .getAllByText("大纲")
+      .filter((node) => node.closest("button") === null);
+    expect(titles).toHaveLength(1);
   });
 });

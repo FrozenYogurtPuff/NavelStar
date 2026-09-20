@@ -226,11 +226,17 @@ export function VolumesSurface() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
+      {/*
+        ~~抬头里那一行说明（「卷纲与章纲写在这里。创作页左边那棵树只给第一行的预览，
+        改在这一格。」）~~ 2026-09-20 作者让删掉（「删除这个描述」）。
+
+        **只删那一句**：「大纲」这个小标题和这一条抬头都留着——标题是这一页的名字，
+        没有它这一栏的顶上就没有落款了。内边距 `py-3` 也没动：撤掉说明之后这一条还是一条正常的
+        紧凑标签栏（在真浏览器里量的：小标题 18px + 上下各 12px + 下边框 1px =
+        **43px**），不是一块空白；**没有补一句新的说明文字**。
+      */}
       <div className="shrink-0 border-b border-[#e2d9cf] px-6 py-3">
         <Kicker className="text-[#a0958a]">大纲</Kicker>
-        <div className="mt-1 text-[13px] text-[#8b8177]">
-          卷纲与章纲写在这里。创作页左边那棵树只给第一行的预览，改在这一格。
-        </div>
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">

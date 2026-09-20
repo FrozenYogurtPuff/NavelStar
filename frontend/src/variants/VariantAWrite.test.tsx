@@ -6487,7 +6487,13 @@ describe("侧栏章节行 · 右边不留死空间", () => {
      * 处，不让位的话悬停时两串字会叠在一起。`group-focus-within` 和 `group-hover` 要
      * 成对——Tab 走到 ↗ 上时那两颗也会显形。
      */
-    expect((count as HTMLElement).className).toMatch(/group-hover:opacity-0/);
-    expect((count as HTMLElement).className).toMatch(/group-focus-within:opacity-0/);
+    expect(count.className).toMatch(/group-hover:opacity-0/);
+    /*
+     * **不许是 `group-focus-within`**（作者 2026-09-20：「章节选中但是没有hover的时候，
+     * 希望右侧也照样显示字数」）。点一下章那一行，行里那颗主按钮就取得焦点，于是
+     * `focus-within` 一直为真——那一章只要是选中的，字数就一直隐着。三态各自的实测在
+     * `e2e/layout-spacing.spec.ts`「字数那一格：选中不让位，hover 才让位」。
+     */
+    expect(count.className).not.toMatch(/focus-within/);
   });
 });

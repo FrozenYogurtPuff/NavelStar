@@ -257,8 +257,11 @@ function OutlineJump({
        * `group-*` 用户）。**章那一行不动**：作者只说了卷，章上的 ↗ 和 × 照旧指到那一行
        * 才显、`group` 类照旧在章那一行上。
        */
+      /* `focus-visible:bg-white`：这一摞是叠在行上的，键盘走到它身上时它正压着字数
+         那一格，没有底色就是两样字叠在一起。点击不触发 `focus-visible`，所以这一笔
+         不会在鼠标那条路上冒出来。 */
       className={`grid h-6 w-6 shrink-0 place-items-center rounded-md text-[#b3a89c] transition hover:bg-white hover:text-[#9a5a00]${
-        scope === "volume" ? "" : " opacity-0 focus-visible:opacity-100 group-hover:opacity-100"
+        scope === "volume" ? "" : " opacity-0 focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
       }`}
     >
       <Glyph name="arrow" />
@@ -306,7 +309,7 @@ function OutlineJump({
         type="button"
         aria-label={`删除「${title}」`}
         onClick={onDelete}
-        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100"
+        className="grid h-4 w-4 shrink-0 place-items-center rounded text-[13px] leading-none text-[#bdb1a5] opacity-0 transition hover:bg-white hover:text-[#a66060] focus-visible:bg-white focus-visible:opacity-100 group-hover:opacity-100"
       >
         <Glyph name="close" />
       </button>
@@ -1052,11 +1055,19 @@ function StructureTree({
                         是死空间——作者报的「这个章节条目右侧空出来一块，没有顶满」就是
                         它（实测：章名被截到 100px 就出省略号，而右边还空着 34px）。
 
-                        `group-focus-within` 和 `group-hover` 一对：Tab 走到 ↗ 上时那两颗
-                        也会显形，不一起让位的话两样字会叠在一起。
+                        **只认 hover，~~不认 `group-focus-within`~~**（作者 2026-09-20：
+                        「章节选中但是没有hover的时候，希望右侧也照样显示字数」）。
+                        `focus-within` 那一版错在：点一下章那一行，行里那颗主按钮就取得
+                        了焦点，于是**只要这一章是选中的，字数就一直隐着**——作者截图上
+                        选中那一行右边空着，上下几行都好好显示，就是它。
+
+                        那一版是为了「Tab 走到 ↗ 上时两样字别叠在一起」。这件事改成让
+                        那两颗在 `focus-visible` 时自带白底（见 `OutlineJump`）：键盘走到
+                        它们身上时它们盖在字数上面，读得清；而点击不会触发
+                        `focus-visible`，字数照旧在。
                       */}
                       {itemCount > 0 && mark === undefined && (
-                        <span className="text-[12px] text-[#aaa095] transition group-hover:opacity-0 group-focus-within:opacity-0">
+                        <span className="text-[12px] text-[#aaa095] transition group-hover:opacity-0">
                           {itemCount}
                         </span>
                       )}

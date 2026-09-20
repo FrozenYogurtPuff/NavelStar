@@ -431,3 +431,93 @@ test("章节行：↗ × 不越出自己那一行，相邻两行不重叠，选�
   expect(plain, "夹具里没有未选中的行").toBeDefined();
   expect(Math.round(current!.line!.height)).toBe(Math.round(plain!.line!.height));
 });
+
+/**
+ * 字数那一格的三态（作者 2026-09-20：「章节选中但是没有hover的时候，希望右侧也照样显示
+ * 字数」）。
+ *
+ * 规则是「**hover 才让位**」，不是「选中就让位」。上一版写成 `group-focus-within`，而点
+ * 一下章那一行就会让行里那颗主按钮取得焦点——于是那一章只要选中着，字数就一直隐着。
+ *
+ * 三态各问一次，**少一态就分不出这两条规则**：「选中就让位」在「未选中未 hover」和
+ * 「选中 hover」这两态上和正确实现完全一样。
+ */
+test("字数那一格：选中不让位，hover 才让位", async ({ page }) => {
+  await page.goto(world.baseURL);
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+
+  /** 某一行的字数与 ↗ 各自的不透明度。`null` = 这一行没有字数那一格。 */
+  const cell = (index: number) =>
+    page.evaluate((at: number) => {
+      const rows = [...document.querySelectorAll("[data-tree-row]")]
+        .map((one) => one.firstElementChild as HTMLElement)
+        .filter((line) => line.querySelector("button[aria-label^='删除']") !== null);
+      const line = rows[at];
+      if (line === undefined) return null;
+      const kids = [...(line.querySelector("button")?.children ?? [])] as HTMLElement[];
+      const count = kids[kids.length - 1];
+      if (!/^\d+$/.test(count.textContent ?? "")) return null;
+      const jump = line.querySelector("button[aria-label^='去故事计划改']") as HTMLElement;
+      return {
+        count: Number.parseFloat(getComputedStyle(count).opacity),
+        jump: Number.parseFloat(getComputedStyle(jump).opacity),
+        selected: line.querySelector("button")?.hasAttribute("aria-expanded") === true,
+      };
+    }, index);
+
+  // 把鼠标挪到谁都碰不到的地方，好让「未 hover」是真的未 hover。
+  await page.mouse.move(1400, 850);
+
+  // 一、未选中、未 hover → 有字数。
+  const rows = await page.evaluate(
+    () =>
+      [...document.querySelectorAll("[data-tree-row]")].filter(
+        (one) => one.querySelector("button[aria-label^='删除']") !== null,
+      ).length,
+  );
+  expect(rows).toBeGreaterThan(1);
+
+  let plainIndex = -1;
+  for (let at = 0; at < rows; at += 1) {
+    const got = await cell(at);
+    if (got !== null && !got.selected) {
+      plainIndex = at;
+      expect(got.count).toBe(1);
+      break;
+    }
+  }
+  expect(plainIndex, "没找到一行未选中又有字数的").toBeGreaterThanOrEqual(0);
+
+  // 二、选中、未 hover → **照样有字数**（这一条是新的）。
+  /*
+   * **按同一份过滤取行**：`cell()` 数的是「有删除按钮的那些行」（也就是章，不含卷），
+   * 而 `page.locator("[data-tree-row]").nth(n)` 数的是全部行——两把尺不一样，点到的会是
+   * 另一行（2026-09-20 实测踩过：点完那一行并没有变成选中）。
+   */
+  const chapterRows = page
+    .locator("[data-tree-row]")
+    .filter({ has: page.locator("button[aria-label^='删除']") });
+  const line = chapterRows.nth(plainIndex).locator("button").first();
+  await line.click();
+  await page.mouse.move(1400, 850);
+  const selected = await cell(plainIndex);
+  expect(selected, "选中之后那一行没有字数那一格了").not.toBeNull();
+  expect(selected!.selected).toBe(true);
+  expect(selected!.count).toBe(1);
+  // 对照：这一刻 ↗ 是藏着的——字数在、按钮不在，两样没有同时出现。
+  expect(selected!.jump).toBe(0);
+
+  // 三、选中、hover → 字数让位，↗ 出来。
+  await line.hover();
+  /*
+   * 等那一下淡出跑完再读。那一格带 `transition`，`getComputedStyle` 紧接着读到的是
+   * 过渡中途的值（实测读到 1）——那不是「没让位」，是问早了。
+   */
+  await expect
+    .poll(async () => (await cell(plainIndex))?.count, { timeout: 5_000 })
+    .toBe(0);
+  const hovered = await cell(plainIndex);
+  expect(hovered!.count).toBe(0);
+  expect(hovered!.jump).toBe(1);
+});
