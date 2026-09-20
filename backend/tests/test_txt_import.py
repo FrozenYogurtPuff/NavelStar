@@ -110,6 +110,13 @@ def test_long_pseudo_heading_is_rejected():
     assert r["chapters"][0]["text"].startswith("第一章")
 
 
+def test_untitled_manuscript_uses_filename_stem_or_existing_default():
+    text = "这是一篇没有章节标题的正文。"
+
+    assert split_manuscript(text, filename="我的小说.txt")["chapters"][0]["title"] == "我的小说"
+    assert split_manuscript(text)["chapters"][0]["title"] == "未命名"
+
+
 def _mixed_txt_fixture_result():
     text = """书名：前言
 作者：某某
@@ -322,6 +329,26 @@ def test_preview_full_text_and_hash_only_are_equivalent(tmp_path):
     assert hashed.json() == full.json()
 
 
+def test_preview_hash_only_reuses_text_but_resplits_with_current_filename(tmp_path):
+    p = tmp_path / "preview-filename.navelstar"
+    empty_package(p)
+    text = "这是一篇没有章节标题的正文。"
+    text_hash = ManuscriptPreviewCache.text_hash(text)
+    with TestClient(create_app(p)) as c:
+        first = c.post(
+            "/import/manuscript/preview",
+            json={"text": text, "filename": "第一本.txt", "overrides": {}},
+        )
+        second = c.post(
+            "/import/manuscript/preview",
+            json={"textHash": text_hash, "filename": "第二本.txt", "overrides": {}},
+        )
+    assert first.status_code == second.status_code == 200
+    assert first.json()["textHash"] == second.json()["textHash"] == text_hash
+    assert first.json()["chapters"][0]["title"] == "第一本"
+    assert second.json()["chapters"][0]["title"] == "第二本"
+
+
 def test_preview_omits_text_from_flat_and_nested_chapters_but_keeps_metadata(tmp_path):
     p = tmp_path / "preview-thin.navelstar"
     empty_package(p)
@@ -476,6 +503,19 @@ def test_preview_and_import_share_split_result_and_import_appends(tmp_path):
     assert w["chapters"][-1]["text"] == "正文导入。"
 
 
+def test_preview_and_import_use_the_same_filename_for_untitled_text(tmp_path):
+    p = tmp_path / "filename.navelstar"
+    empty_package(p)
+    text = "这是一篇没有章节标题的正文。"
+    payload = {"text": text, "filename": "我的小说.txt", "overrides": {}}
+    with TestClient(create_app(p)) as c:
+        preview = c.post("/import/manuscript/preview", json=payload)
+        imported = c.post("/import/manuscript", json=payload)
+    assert preview.status_code == imported.status_code == 200
+    assert preview.json()["chapters"][0]["title"] == "我的小说"
+    assert load_work(p)["chapters"][-1]["title"] == "我的小说"
+
+
 def test_import_override_is_used_for_database_write(tmp_path):
     p = tmp_path / "o.navelstar"
     empty_package(p)
@@ -529,9 +569,14 @@ def test_import_records_before_import_before_write(tmp_path, monkeypatch):
         events.append("before")
         return before(path)
     monkeypatch.setattr(m, "before_import", record_before)
-    def record_write(path: str, text: str, overrides: dict[int, str]) -> Any:
+    def record_write(
+        path: str,
+        text: str,
+        overrides: dict[int, str],
+        filename: str = "未命名.txt",
+    ) -> Any:
         events.append("write")
-        return writer(path, text, overrides)
+        return writer(path, text, overrides, filename)
     monkeypatch.setattr(m, "import_manuscript", record_write)
     with TestClient(create_app(p)) as c:
         response = c.post(

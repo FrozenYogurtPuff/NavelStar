@@ -2256,6 +2256,8 @@ export interface components {
         ManuscriptImportBody: {
             /** Text */
             text: string;
+            /** Filename */
+            filename?: string | null;
             /** Overrides */
             overrides?: {
                 [key: string]: "volume" | "chapter" | "prose";
@@ -2267,6 +2269,8 @@ export interface components {
             text?: string | null;
             /** Texthash */
             textHash?: string | null;
+            /** Filename */
+            filename?: string | null;
             /** Overrides */
             overrides?: {
                 [key: string]: "volume" | "chapter" | "prose";

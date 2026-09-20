@@ -365,12 +365,14 @@ class CollaborationSettingsBody(StrictRequest):
 
 class ManuscriptImportBody(StrictRequest):
     text: str
+    filename: str | None = None
     overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
 
 
 class ManuscriptPreviewBody(StrictRequest):
     text: str | None = None
     textHash: str | None = None
+    filename: str | None = None
     overrides: dict[int, Literal["volume", "chapter", "prose"]] = Field(default_factory=dict)
 
     @model_validator(mode="after")
@@ -861,6 +863,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             text=body.text,
             text_hash=body.textHash,
             overrides=body.overrides,
+            filename=body.filename,
         )
         # Keep chapter bodies in the in-process preview cache for import/reparse, but
         # do not send manuscript text back to the browser.  The preview only needs
@@ -886,7 +889,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def import_manuscript_route(body: ManuscriptImportBody, package: str | None = None) -> dict[str, Any]:
         target = str(selected_package(package))
         before_import(target)
-        return import_manuscript(target, body.text, body.overrides)
+        return import_manuscript(target, body.text, body.overrides, body.filename)
 
     @app.get("/settings/works-root", response_model=None, responses={200: {"model": WorksRootResponse}})
     def get_works_root() -> dict[str, Any]:

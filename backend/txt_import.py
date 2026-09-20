@@ -106,8 +106,14 @@ class ManuscriptPreviewCache:
         text: str | None,
         text_hash: str | None,
         overrides: Mapping[int, str] | None,
+        filename: str | None = None,
     ) -> tuple[str, dict[str, Any]]:
-        """Split uploaded text or retrieve it by hash, recomputing from cached source."""
+        """Split uploaded text or retrieve it by hash, recomputing from cached source.
+
+        Filename is request context rather than cached source identity: the same text
+        hash may be uploaded under a different name, and an untitled manuscript must
+        therefore be split again using the filename supplied with this request.
+        """
         with self._lock:
             now = self._clock()
             self._remove_expired(now)
@@ -138,7 +144,11 @@ class ManuscriptPreviewCache:
                 text = entry.text
                 self._entries.move_to_end(resolved_hash)
 
-            return resolved_hash, split_manuscript(text, overrides)
+            return resolved_hash, split_manuscript(
+                text,
+                overrides,
+                filename=filename or "未命名.txt",
+            )
 
 
 def _number(value: str) -> int | None:
@@ -367,14 +377,19 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
         if current_volume: current_volume["chapters"].append(chapter)
     return {"volumes": volumes, "chapters": chapters, "rejected": rejected}
 
-def import_manuscript(package: str | Path, text: str, overrides: Mapping[int, str] | None = None) -> dict[str, Any]:
+def import_manuscript(
+    package: str | Path,
+    text: str,
+    overrides: Mapping[int, str] | None = None,
+    filename: str | None = None,
+) -> dict[str, Any]:
     """Append a split manuscript in one SQLite transaction."""
     def new_ulid() -> str:
         alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
         value = (int(time() * 1000) << 80) | int.from_bytes(token_bytes(10), "big")
         return "".join(alphabet[(value >> shift) & 31] for shift in range(125, -1, -5))
 
-    tree = split_manuscript(text, overrides)
+    tree = split_manuscript(text, overrides, filename=filename or "未命名.txt")
     with _write_package(package) as conn:
         volumes = conn.execute("SELECT id FROM volume ORDER BY position").fetchall()
         chapters = [tuple(row) for row in conn.execute("SELECT id, volume_id FROM chapter ORDER BY position").fetchall()]
