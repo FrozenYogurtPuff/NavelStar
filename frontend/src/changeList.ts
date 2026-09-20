@@ -106,6 +106,27 @@ export type WorkText = {
   /** 「这条关系现在是什么样」。查不到就回 `undefined`。 */
   relation: (id: string) => RelationNow | undefined;
   /**
+   * 「这根脉络叫什么」。查不到就回 `undefined`。
+   *
+   * 2026-09-20 补的那一张（作者：「**id 和所属脉络都是乱码**，可能是章的 id，但是给我的
+   * 信息为 0」）。`bc3e270` 治了「id」那一半（卡上不摆这条记录自己的 id），**「所属脉络」
+   * 那一半他到今天还看得见一串 id**——因为这一层当时没有脉络的名字可查。
+   *
+   * **是自己一张表，不许并进 `planNode`**：脉络和节点是两族，两族恰好撞上同一个 id 时，
+   * 「先查这张、查不到再查那张」会把一根脉络显示成一个节点的标题——不报错、不留痕，
+   * 屏幕上那一行看着完全正常（理由与 `IdFamily` 抬头那一段一字不差）。
+   */
+  storyLine: (id: string) => StoryLineNow | undefined;
+  /**
+   * 「这张概念卡叫什么」。查不到就回 `undefined`。
+   *
+   * 同上一张、同一次补上：关系那一族的 `a_id` / `b_id` 存的是**概念卡** id，而这一层
+   * 原来手上只有 `cardTextAt`（给的是**描述**，不是标题），所以那两行一直摆着裸 id。
+   *
+   * **和 `relation` 是两张表**：一张查概念卡、一张查关系卡，各查各的，理由同上。
+   */
+  concept: (id: string) => ConceptNow | undefined;
+  /**
    * 稿子那一族的五张查表（AI 写作工具 `design-proposal-cards.md` §3.2）。一律
    * 「查不到回 `undefined`」，照上面 `timePoint` / `planNode` 的写法。
    *
@@ -199,6 +220,18 @@ export type MaterialNow = {
  * 理由同上面「是五张表，不是一张」那一段。
  */
 export type VolumeNow = { id: string; title: string };
+
+/**
+ * 一根脉络现在的样子。**只有名字**：这一族拿它做的唯一一件事，是把「所属脉络」那一格的
+ * id 翻成作者认得的字。
+ */
+export type StoryLineNow = { id: string; title: string };
+
+/**
+ * 一张概念卡现在的样子。**只有名字**，理由同上：关系那两端要的就是「它叫什么」。
+ * 描述不在这里——那是 `cardTextAt` 的事，两样是两个问题。
+ */
+export type ConceptNow = { id: string; title: string };
 
 /** 一条写作守则现在的样子。`enabled` 撤回「加进守则」时要问（§5.2）。 */
 export type WritingRuleNow = { id: string; text: string; enabled: boolean };
@@ -1366,9 +1399,9 @@ const FIELD_LABELS = new Map<string, string>([
  * 写法会把一个计划节点显示成一条时刻的标题：不报错、不留痕，屏幕上那一行看着完全正常，
  * 而它说的是另一样东西。
  *
- * `"relation"` 这一族一个字段都不翻：它的 `a_id` / `b_id` 存的是**概念卡**的 id，
- * 而这一层手上没有概念卡的名字（`cardTextAt` 给的是描述，不是标题）。翻不了就原样摆
- * 出来，不拿另一族的表去凑一个像模像样的答案。
+ * ~~`"relation"` 这一族一个字段都不翻：这一层手上没有概念卡的名字。~~ **2026-09-20 补上了**
+ * （`WorkText.concept`）：`a_id` / `b_id` 翻成那两张卡现在的标题。原来那条理由（`cardTextAt`
+ * 给的是描述不是标题）成立，办法是**再加一张表**，不是拿另一族的表去凑一个像模像样的答案。
  */
 type IdFamily = "time" | "plan" | "relation";
 
@@ -1378,10 +1411,20 @@ const TIME_ID_FIELDS = new Set(["parent_id", "after_id", "exists_from", "exists_
 /**
  * 计划树那一族里存**计划节点 id** 的字段。
  *
- * `line_id` 不在里面：它存的是脉络 id，而这一层没有脉络的名字可查。原样摆出来，
- * 不拿节点表去查一遍——那查不到，但「查不到就原样显示」会把这件事盖住。
+ * `line_id` **仍然不在里面**，而且这一条 2026-09-20 之后更要紧了：它存的是脉络 id，
+ * 归下面那张 `LINE_ID_FIELDS` 管。拿节点表去查它，查不到时「查不到就原样显示」会把这件事
+ * 盖住；真撞上同一个 id 时更糟——一根脉络会显示成一个节点的标题，不报错、不留痕。
  */
 const PLAN_ID_FIELDS = new Set(["parent_id", "after_id"]);
+
+/**
+ * 计划树那一族里存**脉络 id** 的字段。**和上面那张分开，不合并**——合并就等于让一张表
+ * 回答两族的 id，正是 `IdFamily` 抬头点名不许的那种写法。
+ */
+const LINE_ID_FIELDS = new Set(["line_id"]);
+
+/** 关系那一族里存**概念卡 id** 的字段：屏幕上「两端」那两行。 */
+const CARD_ID_FIELDS = new Set(["a_id", "b_id"]);
 
 /** 一族记录拿哪个字段当「它叫什么」。删除那一行的「前」显示的就是它。 */
 const NAME_FIELD: Record<IdFamily, string> = {
@@ -1417,7 +1460,18 @@ function renderValue(
     return TIME_ID_FIELDS.has(key) ? work.timePoint(value)?.title ?? value : value;
   }
   if (family === "plan") {
-    return PLAN_ID_FIELDS.has(key) ? work.planNode(value)?.title ?? value : value;
+    /*
+      **两张表，各查各的**：节点那几格查 `planNode`，「所属脉络」查 `storyLine`。
+      写成「先查节点、查不到再查脉络」的话，两族恰好撞上同一个 id 时，屏幕上那一行会
+      把一根脉络说成一个节点——理由写在 `IdFamily` 抬头。
+    */
+    if (PLAN_ID_FIELDS.has(key)) return work.planNode(value)?.title ?? value;
+    if (LINE_ID_FIELDS.has(key)) return work.storyLine(value)?.title ?? value;
+    return value;
+  }
+  if (family === "relation") {
+    // 「两端」那两行：翻成那两张概念卡现在的标题（2026-09-20 补，见 `IdFamily`）。
+    return CARD_ID_FIELDS.has(key) ? work.concept(value)?.title ?? value : value;
   }
   return value;
 }

@@ -2603,6 +2603,23 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       const volume = planWork.volumes.find((one) => one.id === id);
       return volume === undefined ? undefined : { id: volume.id, title: volume.title };
     };
+    /*
+      脉络与概念卡各一张（2026-09-20 补）。作者：「**id 和所属脉络都是乱码**」——
+      `bc3e270` 治了 id 那一半，「所属脉络」这一半到今天还是一串 id，因为判定那一层
+      当时没有这两张表可查。
+
+      **两张，不是一张**：脉络、计划节点、概念卡、关系卡是四族，各查各的。合并任何两张
+      的下场写在 `changeList.ts` 的 `IdFamily` 抬头上——撞上同一个 id 时屏幕上那一行会
+      把一样东西说成另一样，而且不报错。
+    */
+    const storyLineNow: WorkText["storyLine"] = (id) => {
+      const line = planWork.lines.find((one) => one.id === id);
+      return line === undefined ? undefined : { id: line.id, title: line.title };
+    };
+    const conceptNow: WorkText["concept"] = (id) => {
+      const card = planWork.concepts.find((one) => one.id === id);
+      return card === undefined ? undefined : { id: card.id, title: card.title };
+    };
     return {
       chapters,
       nodeBodies,
@@ -2611,6 +2628,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       cardExistence,
       planNode: planNodeNow,
       relation: relationNow,
+      storyLine: storyLineNow,
+      concept: conceptNow,
       chapter: chapterNow,
       beat: beatNow,
       material: materialNow,

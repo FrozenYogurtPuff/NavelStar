@@ -86,6 +86,8 @@ function work(overrides: Partial<WorkText> = {}): WorkText {
     cardExistence: () => undefined,
     planNode: () => undefined,
     relation: () => undefined,
+    storyLine: () => undefined,
+    concept: () => undefined,
     // 稿子那一族的四张。缺省回 `undefined`（= 查不到），理由与 `cardsAt` 一字不差：
     // 一个「安全」的兜底值会让「这一章还在不在」永远成立，`missing` 那一支就再也测不出来了。
     chapter: () => undefined,
@@ -1773,10 +1775,17 @@ const RELATIONS = [
  * 概念卡是拿 `cardTextAt` 喂的：这一层没有专门的概念查表，`conceptExists` 问的就是
  * 那一张（见它上面那段注释）。
  */
+/** 两根脉络。`l9` 不在里面——「脉络已经删了」那一档要有东西可查不到。 */
+const LINES: Record<string, string> = { l1: "主线", l2: "北衙旧案" };
+/** 三张概念卡。`k9` 不在里面，同上。 */
+const CARDS: Record<string, string> = { k1: "沈砚", k2: "巡夜司", k5: "程录事" };
+
 function treeWork(overrides: Partial<WorkText> = {}): WorkText {
   return timeWork({
     planNode: planTree(NODES),
     relation: relationTable(RELATIONS),
+    storyLine: (id) => (LINES[id] === undefined ? undefined : { id, title: LINES[id] }),
+    concept: (id) => (CARDS[id] === undefined ? undefined : { id, title: CARDS[id] }),
     cardTextAt: cardsAt({
       "concept:k1@": "巡夜司夜官。",
       "concept:k2@": "南衙下属，掌夜巡与火盗。",
@@ -1907,9 +1916,9 @@ describe("计划树族 · id 翻成名字，翻哪一张表由这一族说了算
 
         **它只是不画，不是不发**：提议的载荷走的是另一条路，采纳时照旧按那个 id 建。
       */
-      // `line_id` 翻不了：`WorkText` 上没有脉络这张表。所以它不在 `PLAN_ID_FIELDS`
-      // 里——放进去只会让它去查计划节点表，查不到再原样摆出来，绕一圈还是这个值。
-      line_id: { label: "所属脉络", value: "l1" },
+      // `line_id` **翻成脉络的标题**（2026-09-20 补上 `WorkText.storyLine` 那一张）。
+      // 它仍然不在 `PLAN_ID_FIELDS` 里——那一张查的是计划节点，两族各查各的。
+      line_id: { label: "所属脉络", value: "主线" },
       after_id: { label: "排在谁后面", value: "沈砚入巡夜司" },
       title: { label: "标题", value: "新节点" },
       body: { label: "正文", value: "正文" },
@@ -1924,10 +1933,11 @@ describe("计划树族 · id 翻成名字，翻哪一张表由这一族说了算
     const yes = structuralDetail(assess(relationAddItem(), treeWork()));
     expect(yes.after.directed).toEqual({ label: "有向", value: "是" });
     expect(yes.after.type).toEqual({ label: "关系", value: "隶属" });
-    // 两端摆的是概念卡的 id：这一层没有概念卡的标题（`cardTextAt` 给的是描述，
-    // 不是标题），翻不了就原样摆——**不许**拿描述冒充名字。
-    expect(yes.after.a_id).toEqual({ label: "两端", value: "k1" });
-    expect(yes.after.b_id).toEqual({ label: "两端", value: "k2" });
+    // 两端**翻成那两张概念卡现在的标题**（2026-09-20 补上 `WorkText.concept` 那一张）。
+    // ~~这一层没有概念卡的标题，翻不了就原样摆~~——那条理由成立，办法是**再加一张表**，
+    // 不是拿 `cardTextAt` 的描述去冒充名字。
+    expect(yes.after.a_id).toEqual({ label: "两端", value: "沈砚" });
+    expect(yes.after.b_id).toEqual({ label: "两端", value: "巡夜司" });
 
     const no = structuralDetail(
       assess(
@@ -1936,6 +1946,91 @@ describe("计划树族 · id 翻成名字，翻哪一张表由这一族说了算
       ),
     );
     expect(no.after.directed).toEqual({ label: "有向", value: "否" });
+  });
+});
+
+/**
+ * 「所属脉络」和关系那两端**翻成名字**（作者 2026-09-20：「**id 和所属脉络都是乱码**，
+ * 可能是章的 id，但是给我的信息为 0，我希望显示的是原本的章信息」）。
+ *
+ * `bc3e270` 治了「id」那一半（卡上不再摆这条记录自己的 id）；这一组是欠着的另一半
+ * ——那之后作者还一直看得见一串脉络 id。
+ */
+describe("结构族 · 那几个 id 翻成名字", () => {
+  const lineRow = (one: ChangeItemView) =>
+    structuralDetail(assess(one, treeWork())).after.line_id;
+  /**
+   * 「两端」那两行摆的是什么。
+   *
+   * **不走 `structuralDetail`**：一端查不到时整条判的是 `missing`（那是对的——落点不在
+   * 书里），而 `missing` 那一档照样摆得出「本来想建成什么样」。这一组问的是那两行的
+   * 字面，两档都要问得到。
+   */
+  const endsOf = (one: ChangeItemView) => {
+    const verdict = assess(one, treeWork());
+    if (verdict.outcome !== "ready" && verdict.outcome !== "missing") {
+      throw new Error(`夹具坏了：判成了 ${verdict.outcome}`);
+    }
+    if (verdict.detail.of !== "structural") throw new Error("不是结构族的 detail");
+    const after = verdict.detail.after;
+    return [after.a_id?.value, after.b_id?.value];
+  };
+
+  it("脉络在：那一行摆的是脉络标题，不是 id", () => {
+    expect(lineRow(planAddItem())).toEqual({ label: "所属脉络", value: "主线" });
+    // 换一根，跟着换——只断一根的话，写死一个字符串也过得去。
+    expect(lineRow(planAddItem({ target: { line_id: "l2", parent_id: null, after_id: null } })))
+      .toEqual({ label: "所属脉络", value: "北衙旧案" });
+  });
+
+  it("脉络已经删了：摆的是 id，不是空白、也不是别族同 id 的名字", () => {
+    /*
+      **三件事要分得开**，所以断的是那个 id 本身：
+      - 回空白 → 屏幕上那一行是空的，作者以为这条提议没说所属脉络；
+      - 回别族的名字 → 更糟，它看着完全正常而说的是另一样东西；
+      - 回 id → 作者至少知道「有这么一根，只是现在查不到了」。作者宁可看见 id。
+    */
+    expect(lineRow(planAddItem({ target: { line_id: "l9", parent_id: null, after_id: null } })))
+      .toEqual({ label: "所属脉络", value: "l9" });
+  });
+
+  it("脉络那张表不许接到节点那张表上 —— 两族撞同一个 id 时会说成另一样东西", () => {
+    /*
+      **这一条是这一组的命门**（`IdFamily` 抬头那段规矩的实物判据）。喂一本「`l1` 这个 id
+      在节点表里也查得到、而且叫别的名字」的书：`line_id` 那一行必须仍然是脉络那张表的
+      答案「主线」。
+
+      串族的那一版（`line_id` 去查 `planNode`）在这里报的是「一个撞名的节点」——不报错、
+      不留痕，屏幕上那一行看着完全正常。
+    */
+    const crossed = treeWork({
+      planNode: (id) =>
+        id === "l1"
+          ? { id: "l1", lineId: "l1", title: "撞了 id 的节点", body: "", parentId: null, afterId: null }
+          : planTree(NODES)(id),
+    });
+    expect(structuralDetail(assess(planAddItem(), crossed)).after.line_id).toEqual({
+      label: "所属脉络",
+      value: "主线",
+    });
+  });
+
+  it("关系两端：翻成那两张概念卡的标题；查不到那一端摆 id", () => {
+    expect(endsOf(relationAddItem())).toEqual(["沈砚", "巡夜司"]);
+    // `k9` 不在书里——那一端摆 id，另一端照旧是名字（**一端查不到不许把另一端也拖下水**）。
+    expect(
+      endsOf(relationAddItem({ target: { a_id: "k1", b_id: "k9" } })),
+    ).toEqual(["沈砚", "k9"]);
+  });
+
+  it("别族那几个 id 字段不受影响", () => {
+    /*
+      补两张表是**加**，不是改：时刻那一族的「上级 / 排在谁后面」照旧查时刻表，计划树
+      那一族的「排在谁后面」照旧查节点表。不断这一句的话，把 `LINE_ID_FIELDS` 写成
+      `["line_id", "after_id"]`（让脉络表去接管节点那一格）也过得去。
+    */
+    const plan = structuralDetail(assess(planAddItem(), treeWork())).after;
+    expect(plan.after_id).toEqual({ label: "排在谁后面", value: "沈砚入巡夜司" });
   });
 });
 

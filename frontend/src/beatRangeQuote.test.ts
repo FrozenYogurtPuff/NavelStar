@@ -89,6 +89,8 @@ function book(text: string): WorkText {
     cardExistence: () => undefined,
     planNode: () => undefined,
     relation: () => undefined,
+    storyLine: () => undefined,
+    concept: () => undefined,
     chapter: (id) =>
       id === "c3"
         ? {
