@@ -5130,27 +5130,33 @@ describe("协作输入框 · 浮在正文底栏上", () => {
   });
 
   /**
-   * 停用那一支**没有输入框**，所以它没有跟着搬——它连同「去设置里配」那颗按钮留在
-   * 侧边栏里。这一条是这次改动里最容易顺手做没的一件：改的人眼里只有输入框，而停用
-   * 态恰恰是作者唯一一条「我现在就要换一个能用的模型」的路（同一句话在
-   * `agent/modelHotRefresh.test.tsx` 第四波 B 那一族里也钉着一遍）。
+   * ~~停用那一支**没有输入框**，所以它没有跟着搬——它连同「去设置里配」那颗按钮留在
+   * 侧边栏里。~~
+   *
+   * **作者 2026-09-21 推翻**（「这个部分怎么又回去了，能不能保持下面对话协作栏的形式，
+   * 哪怕现在的模型没有正确配置」）：上面那句理由把「没有输入框」当成前提，而那个前提是
+   * 那一支自己造出来的——停用时本来可以有输入框，只是发不出去。
+   *
+   * **这一条要问的事一个字没变**，换的是答案：改的人眼里只有输入框、把「去设置里配」
+   * 顺手做没，仍旧是这次最容易发生的坏事——停用态是作者唯一一条「我现在就要换一个能用的
+   * 模型」的路。所以下面照旧钉那颗按钮，只是钉在它今天所在的地方。
    */
-  it("对话停用的时候，那张告示还在侧边栏里，正文那一列里什么都不多", async () => {
+  it("对话停用的时候，告示和「去设置里配」跟着输入框一起在底栏那一条里", async () => {
     stubChangeList([], undefined, { notConfigured: true });
     openWrite();
     await waitFor(() =>
       expect(screen.getByText("对话暂时停用")).toBeInTheDocument(),
     );
 
-    expect(sidebar()).toContainElement(screen.getByText("对话暂时停用"));
-    expect(
-      within(sidebar()).getByRole("button", { name: "去设置里配" }),
-    ).toBeInTheDocument();
-    // 停用态本来就没有输入框，底栏里也不该凭空长一个出来。
-    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
-    expect(
-      document.querySelector('[data-collab-dock] textarea[aria-label="对这一章说点什么"]'),
-    ).toBeNull();
+    const dock = document.querySelector<HTMLElement>("[data-collab-dock]");
+    expect(dock, "底栏那一条不在").not.toBeNull();
+    expect(dock).toContainElement(screen.getByText("对话暂时停用"));
+    // **这一颗是重点**：搬家最容易把它搬丢，而它正是作者点进来的目的。
+    expect(within(dock as HTMLElement).getByRole("button", { name: "去设置里配" })).toBeVisible();
+    // ~~停用态本来就没有输入框~~：现在它在，而且在同一条栏里——按不下去这件事由
+    // `agent/disabled-notice.test.tsx` 那一条断（它断的是一条请求都没出门）。
+    expect(within(dock as HTMLElement).getByLabelText("对这一章说点什么")).toBeVisible();
+    expect(sidebar()).not.toContainElement(screen.getByText("对话暂时停用"));
   });
 });
 

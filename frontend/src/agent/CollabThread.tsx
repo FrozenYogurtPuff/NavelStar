@@ -997,22 +997,21 @@ function PinnedThread({
       />
     ) : null;
   const composerProps = { text: draft, onTextChange: setDraft, waiting, deciding, notice: unsavedNotice };
-  /** 停用那一张：告示、「去设置里配」、两个下拉。画在协作这一格顶上的挂点里，没有挂点就画在原地（见 `noticeSlot`）。 */
+  /**
+   * 停用那一张的**后备版**：告示、「去设置里配」、两个下拉。
+   *
+   * **今天只有没有挂点时才走到这里**（单独挂这一格）：有挂点时停用态和能说话时一样
+   * 去底栏那一条，见下面那个三元和 `Composer` 的 `disabledReason`。
+   */
   const disabledNotice = (message: string) => (
     <>
-      <Notice title="对话暂时停用">{message}</Notice>
+      <Notice title={COLLAB_DISABLED_TITLE}>{message}</Notice>
       {/*
         入口是**增量**：它在 `Notice` 外面，不包着那句话，也不替换那句话。
         把它删掉，停用态该说的话、该藏的输入框一个都不变——所以老那条
         「没配模型时优雅停用」不会因为这个按钮的存废而红。
       */}
-      <button
-        type="button"
-        onClick={() => setSettingsOpen(true)}
-        className="self-start rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
-      >
-        去设置里配
-      </button>
+      <SettingsLink onClick={() => setSettingsOpen(true)} />
       <AgentPicker />
     </>
   );
@@ -1108,9 +1107,9 @@ function PinnedThread({
           会把两个下拉塞进一个没有输入框的地方，而**停用态恰恰是最需要这两格的时候**
           ——作者点进来就是为了换一个能用的模型。
         */}
-        {disabledMessage === null ? (
+        {composerSlot !== null ? (
           /*
-            **能说话那一支搬去了正文底栏，停用那一支没有跟着走。**
+            **有挂点：能说话、停用，两支都去底栏那一条。**
 
             作者 2026-09-10：「把这个改成在正文底栏浮动吧，就像 codex 那样」。挂点
             由正文那一列递过来（`agent/composerSlot.tsx`）：递到了就 `createPortal`
@@ -1122,41 +1121,50 @@ function PinnedThread({
             所以 `send`、`running`、上面那个 `AssistantRuntimeProvider`、
             `AgentPicker` 读的设置，一样都不用动。
 
-            停用那一支没跟着去正文底栏是有意的，不是漏了：它根本没有输入框，搬过去等于把
-            「对话暂时停用」那张告示和「去设置里配」那颗按钮从侧边栏搬到正文下沿，
-            而那两样是这一格身体的一部分（同一族守卫见
-            `agent/modelHotRefresh.test.tsx` 第四波 B）。~~所以它留在原地~~——它现在去的是
-            侧栏**这一格顶上**的挂点（`noticeSlot.tsx`，见下面 `disabledNotice`），仍在侧栏里。
+            ~~停用那一支没跟着去正文底栏是有意的，不是漏了：它根本没有输入框，搬过去等于把
+            「对话暂时停用」那张告示和「去设置里配」那颗按钮从侧边栏搬到正文下沿，而那两样是
+            这一格身体的一部分。~~
+
+            **作者 2026-09-21 推翻了这一条**（原话：「这个部分怎么又回去了，能不能保持下面
+            对话协作栏的形式，哪怕现在的模型没有正确配置」）。为什么推翻：上面那段理由把
+            「没有输入框」当成了前提，而那个前提是这一支自己造出来的——停用时**本来可以有
+            输入框**，只是发不出去。作者的模型配错那一刻，他看到的是底栏整条消失、所有东西
+            退回侧栏；**没配好不该让界面退化成另一个样子**（同他今天早些时候那句「点进来的
+            时候就不应该提示模型未配置之类的了」）。
+
+            所以现在：有挂点时**两支都在底栏那一条里**——位置、宽度、圆角、浮不浮和能说话时
+            一模一样，输入框在、但发不出去，停用的那句话和「去设置里配」都读得到、点得到
+            （`Composer` 的 `disabledReason`）。没有挂点那一支一个字没动，见下面。
           */
-          composerSlot === null ? (
-            /*
-              没有挂点（~~故事计划页、世界观页~~ LB 起三页都有；今天只剩单独挂这一格的那些测试）：引用条照样挂——
-              选区跨页还在，这一轮照样把它送出去，屏幕上就得印出来——但**不接 `onQuoteReveal`**：没有正文可滚，
-              引用那一格画成一行字，不是按钮。× 照旧能取消。判断落在「有没有挂点」上，同上面那段。
-            */
+          createPortal(
             <Composer
               {...composerProps}
               onSend={sendFromComposer}
               running={running}
+              floating={composerSlotFloating}
               quote={quote}
               onQuoteDismiss={onQuoteDismiss}
-            />
-          ) : (
-            createPortal(
-              <Composer
-                {...composerProps}
-                onSend={sendFromComposer}
-                running={running}
-                floating={composerSlotFloating}
-                quote={quote}
-                onQuoteDismiss={onQuoteDismiss}
-                // 故事计划页、世界观页也浮着，但那两页没有正文可滚：点回正文只认创作页那一个（LB）。
-                onQuoteReveal={composerSlotRevealsQuote ? onQuoteReveal : undefined}
-                onCollapse={composerSlotCollapse ?? undefined}
-              />,
-              composerSlot,
-            )
+              // 故事计划页、世界观页也浮着，但那两页没有正文可滚：点回正文只认创作页那一个（LB）。
+              onQuoteReveal={composerSlotRevealsQuote ? onQuoteReveal : undefined}
+              onCollapse={composerSlotCollapse ?? undefined}
+              disabledReason={disabledMessage}
+              onOpenSettings={() => setSettingsOpen(true)}
+            />,
+            composerSlot,
           )
+        ) : disabledMessage === null ? (
+          /*
+            没有挂点（~~故事计划页、世界观页~~ LB 起三页都有；今天只剩单独挂这一格的那些测试）：引用条照样挂——
+            选区跨页还在，这一轮照样把它送出去，屏幕上就得印出来——但**不接 `onQuoteReveal`**：没有正文可滚，
+            引用那一格画成一行字，不是按钮。× 照旧能取消。判断落在「有没有挂点」上，同上面那段。
+          */
+          <Composer
+            {...composerProps}
+            onSend={sendFromComposer}
+            running={running}
+            quote={quote}
+            onQuoteDismiss={onQuoteDismiss}
+          />
         ) : noticeSlot === null ? (
           disabledNotice(disabledMessage)
         ) : (
@@ -1167,6 +1175,9 @@ function PinnedThread({
 
             `SettingsModal` 不跟：它自己 portal 到 `body`，藏着的地方开出来照样看得见；而且配好模型那一下这一支就卸了，
             框要是长在这一支里会当场被一起卸掉。
+
+            **2026-09-21 起这一支只在没有挂点时走得到**（单独挂这一格）：有挂点时停用态在底栏那一条里，
+            不再往这个挂点里画第二份——同一句话挂在两个地方，早晚各漂各的。
           */
           createPortal(disabledNotice(disabledMessage), noticeSlot)
         )}
@@ -1255,6 +1266,8 @@ function Composer({
   onQuoteDismiss,
   onQuoteReveal,
   onCollapse,
+  disabledReason = null,
+  onOpenSettings,
 }: {
   /** 框里的字。由 `CollabThread` 拿着——没发出去的那句话也要能落回框里（见那边的 `draft`）。 */
   text: string;
@@ -1283,6 +1296,20 @@ function Composer({
    * 的字都还在（字本来就住在 `CollabThread` 的 `draft` 里）。
    */
   onCollapse?: () => void;
+  /**
+   * 对话停用着的理由；`null` 是没停用（作者 2026-09-21：「能不能保持下面对话协作栏的
+   * 形式，哪怕现在的模型没有正确配置」）。
+   *
+   * **停用不改这条栏的形状**：位置、宽度、圆角、浮不浮都和能说话时一样，变的只有
+   * 「这一下发不出去」和框上面多出来的那张告示。改形状的那一版是作者当场圈出来的那一个。
+   *
+   * **框里照旧能打字**。停用是「现在发不出去」，不是「不许想」：作者去设置里配好模型
+   * 回来，刚打的那半句还在（字住在 `CollabThread` 的 `draft` 里，这一支重渲染不动它）。
+   * 发不出去这件事由发送键自己说——它是灰的，而理由就在同一条栏里，抬眼就看得见。
+   */
+  disabledReason?: string | null;
+  /** 「去设置里配」按下去做什么。停用着却不给这颗，等于把作者点进来的目的收走。 */
+  onOpenSettings?: () => void;
 }) {
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
@@ -1291,7 +1318,10 @@ function Composer({
    * 等写入落定的那一下（`waiting`）也送不出去：连按两下不许变成两条请求（145-FE）。
    */
   // 接着哪条对话那个框悬着的时候也送不出去（`deciding`）：作者还没答，这一下不该再判一次。
-  const sendable = !running && !waiting && !deciding && text.trim() !== "";
+  // 停用着当然也送不出去（`disabledReason`）——**加在这一条上，不另起一道闸**：发送键的
+  // `disabled` 和 Enter 读的是同一个 `sendable`，另写一份迟早变成「按钮灰着、回车还能发」。
+  const sendable =
+    disabledReason === null && !running && !waiting && !deciding && text.trim() !== "";
   const submit = () => {
     if (!sendable) return;
     const trimmed = text.trim();
@@ -1402,6 +1432,20 @@ function Composer({
         才印 `选区：…`）是同一个条件，所以「屏幕上没有引用条」和「请求体里没有那一行」一起成立。
       */}
       {notice}
+      {/*
+        停用着那一张，**画在这条栏自己里面**（作者 2026-09-21）：那句话、那颗「去设置里配」
+        和框、发送键在同一个盒子里，所以「为什么按不下去」和「按不下去的那颗」在同一眼里。
+
+        摆在引用条上面、输入框上面：这一张说的是「整条现在用不了」，比「这一句引了哪一段」
+        更靠前。两个下拉不在这里另摆一份——它们本来就在下面那一排（`AgentPicker variant="inline"`），
+        而停用态恰恰是最需要它们的时候。
+      */}
+      {disabledReason !== null && (
+        <div className="mb-2 flex flex-col gap-2">
+          <Notice title={COLLAB_DISABLED_TITLE}>{disabledReason}</Notice>
+          {onOpenSettings !== undefined && <SettingsLink onClick={onOpenSettings} />}
+        </div>
+      )}
       {quote.trim() !== "" && (
         <div
           role="group"
@@ -1532,6 +1576,28 @@ function Composer({
         </button>
       </div>
     </div>
+  );
+}
+
+/**
+ * 停用那张告示的抬头。**只有这一份**：底栏那一条和没有挂点时的后备各画一张，
+ * 两处写两遍的话，改一处就有两句不一样的「暂时停用」。
+ */
+export const COLLAB_DISABLED_TITLE = "对话暂时停用";
+
+/**
+ * 「去设置里配」。停用态里通向作者**点进来的那个目的**的唯一一条路，所以它跟着告示走
+ * ——底栏那一条和后备那一支用的是同一颗，样子和字一次都不许分家。
+ */
+function SettingsLink({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="self-start rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+    >
+      去设置里配
+    </button>
   );
 }
 

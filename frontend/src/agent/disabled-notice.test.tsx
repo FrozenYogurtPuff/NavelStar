@@ -8,8 +8,28 @@ import { VariantA } from "../variants/VariantA";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
 
 /**
- * 「对话暂时停用」那张告示挂在协作这一格**顶上**，目录上也看得见（CONTROL 2026-09-17 裁决，
- * `09-14-collab-sidebar-d/prd.md` 第 179 行下面那一条）。
+ * 「对话暂时停用」那张告示**在哪、看不看得见**，以及停用时那条栏还在不在。
+ *
+ * ## 2026-09-21：告示从侧栏搬进底栏那一条，这一族跟着搬
+ *
+ * ~~挂在协作这一格**顶上**~~（CONTROL 2026-09-17 裁决，`09-14-collab-sidebar-d/prd.md`
+ * 第 179 行下面那一条）。**作者 09-21 推翻**：「这个部分怎么又回去了，能不能保持下面
+ * 对话协作栏的形式，哪怕现在的模型没有正确配置」——模型配错那一刻，底栏整条消失、
+ * 所有东西退回侧栏，界面换了个样子。现在停用态和能说话时同一条栏：输入框在、发不出去，
+ * 告示和「去设置里配」就在那条栏里。
+ *
+ * **这一族改了四条，改的是「去哪儿找」，不是「问什么」**：
+ *
+ * 1. 三条把 `within(sidebar())` 换成底栏那一条（`[data-collab-dock]`）——「停在目录上
+ *    也看得见」这件事一个字没松：底栏在两种视图外面，目录上照样看得见，还是 `toBeVisible`；
+ * 2. 两条原来断「停用时**没有**输入框」（`queryByLabelText(…)).toBeNull()`）——那正是作者
+ *    圈出来的那件事。现在改成断**输入框在、但发送键按不下去**（断的是发不出去，不是看着灰）。
+ *
+ * 没改的一条：目录空状态在停用时仍旧只说「这本书还没有过协作记录。」，不接「在下面写下
+ * 想问的」。理由变了一半——从前是「下面没有输入框」，现在是「写了也发不出去」，话还是不该
+ * 叫他去写。
+ *
+ * ---
  *
  * 开页停在目录（作者 2026-09-16「停在历史列表上，你自己点」）之后，告示还长在正在说的那一条里，跟着那一片一起被
  * `hidden` 藏住：作者打开页面、建了第一章，屏幕上一处都看不到对话为什么用不了，目录那句「在下面写下想问的」还指着
@@ -42,6 +62,8 @@ function json(status: number, body: unknown): Response {
  * `configured: true` 起手就是配好了的（探测回 400，`probeModel` 据此判成能说话）。
  */
 function stubBook({ configured: initiallyConfigured = false }: { configured?: boolean } = {}) {
+  /** 真的出门了几条**对话**请求（探测那一次不算：它的请求体是空的）。 */
+  const sent = { chat: 0 };
   const state = {
     baseUrl: initiallyConfigured ? BASE_URL : "",
     keyConfigured: initiallyConfigured,
@@ -103,7 +125,10 @@ function stubBook({ configured: initiallyConfigured = false }: { configured?: bo
       if (url.includes("/agent/threads/")) return json(200, { rounds: [] });
       if (url.includes("/agent/chat")) {
         // 空请求体那一次是探测。带请求体的对话这几条里一次都不该有。
-        if (raw !== null) return json(500, { detail: "这几条里不该有对话请求" });
+        if (raw !== null) {
+          sent.chat += 1;
+          return json(500, { detail: "这几条里不该有对话请求" });
+        }
         return configured()
           ? json(400, { detail: "request body must be non-empty JSON" })
           : json(503, { error: "model_not_configured", detail: "未配置模型" });
@@ -112,6 +137,7 @@ function stubBook({ configured: initiallyConfigured = false }: { configured?: bo
       return json(200, { revision: 1 });
     }),
   );
+  return { chatSends: () => sent.chat };
 }
 
 afterEach(() => {
@@ -120,6 +146,22 @@ afterEach(() => {
 });
 
 const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+
+/**
+ * 底栏那一条（三页外面只有这一条，`variants/CollabDock.tsx`）。
+ *
+ * 告示从 2026-09-21 起画在**这里面**，不在侧栏里。用 `within(dock())` 问，等于同时问了
+ * 两件事：那句话在不在，以及**它在不在那条栏里**——只问 `screen.getByText` 的话，它哪天
+ * 又退回侧栏，这一族照样绿，而作者看到的正是退回去的那个样子。
+ */
+function dock(): HTMLElement {
+  const found = document.querySelector<HTMLElement>("[data-collab-dock]");
+  if (found === null) throw new Error("底栏那一条不在");
+  return found;
+}
+
+/** 发送那一颗。停用时它必须在、且按不下去。 */
+const sendButton = () => screen.getByRole("button", { name: "发送" });
 
 /** 创作页，停在目录上（开页的样子，不点进任何一条）。 */
 async function openAtDirectory() {
@@ -132,17 +174,19 @@ async function openAtDirectory() {
   expect(await within(sidebar()).findByRole("group", { name: "筛选" })).toBeVisible();
 }
 
-describe("对话停用的告示挂在协作这一格顶上，目录上也看得见", () => {
-  it("没配模型、停在目录上：看得见「对话暂时停用」和「去设置里配」，点它打开项目设置并落在「模型」那一类", async () => {
+describe("对话停用的告示挂在底栏那一条里，目录上也看得见", () => {
+  it("没配模型、停在目录上：底栏那条里看得见「对话暂时停用」和「去设置里配」，点它打开项目设置并落在「模型」那一类", async () => {
     stubBook();
     await openAtDirectory();
 
-    await waitFor(() => expect(within(sidebar()).getByText("对话暂时停用")).toBeVisible());
-    expect(within(sidebar()).getByText(MODEL_NOT_CONFIGURED_SENTENCE)).toBeVisible();
+    await waitFor(() => expect(within(dock()).getByText("对话暂时停用")).toBeVisible());
+    expect(within(dock()).getByText(MODEL_NOT_CONFIGURED_SENTENCE)).toBeVisible();
+    // 侧栏里**不再**有第二份：同一句话挂两个地方，早晚各漂各的。
+    expect(within(sidebar()).queryByText("对话暂时停用")).toBeNull();
     // 还在目录上：没有谁替作者点进哪一条去。
     expect(within(sidebar()).getByRole("group", { name: "筛选" })).toBeVisible();
 
-    const go = within(sidebar()).getByRole("button", { name: "去设置里配" });
+    const go = within(dock()).getByRole("button", { name: "去设置里配" });
     expect(go).toBeVisible();
     fireEvent.click(go);
 
@@ -154,10 +198,38 @@ describe("对话停用的告示挂在协作这一格顶上，目录上也看得�
     expect(await within(dialog).findByLabelText("Base URL")).toBeInTheDocument();
   });
 
+  it("停用着：输入框就在底栏那个常驻挂点里，而且真的发不出去", async () => {
+    const book = stubBook();
+    await openAtDirectory();
+    await waitFor(() => expect(within(dock()).getByText("对话暂时停用")).toBeVisible());
+
+    const box = screen.getByLabelText("对这一章说点什么");
+    // 结构照【守卫那一笔】同一种断法：爬 DOM 父链，不问「它在不在屏幕上」。
+    const host = box.closest('[data-collab-host="composer"]');
+    expect(host, "停用时输入框不在那个常驻挂点里").not.toBeNull();
+    expect(host?.closest("[data-collab-dock]"), "挂点自己不在底栏那一条里").not.toBeNull();
+    expect(box.closest('[data-collab-host="pane"]'), "停用时输入框退回侧栏那一格了").toBeNull();
+
+    /*
+      **发不出去断的是「一条请求都没出门」**，不是按钮看着灰：按钮的 `disabled` 和 Enter
+      读的是同一个 `sendable`，可只断 `toBeDisabled` 的话，哪天 Enter 那一路绕过它，
+      这一条照样绿，而作者按回车就把话发出去了——发到一个配错的模型上。
+    */
+    fireEvent.change(box, { target: { value: "这一句不该发出去" } });
+    fireEvent.click(sendButton());
+    fireEvent.keyDown(box, { key: "Enter" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(book.chatSends(), "停用着还是把话发出去了").toBe(0);
+    expect(sendButton()).toBeDisabled();
+    // 字还在框里：发出去了才清（`Composer` 的 `submit`），没发就不该清。
+    expect(box).toHaveValue("这一句不该发出去");
+  });
+
   it("进了一条对话里：告示还是那一张，不另挂一张", async () => {
     stubBook();
     await openAtDirectory();
-    await waitFor(() => expect(within(sidebar()).getByText("对话暂时停用")).toBeVisible());
+    await waitFor(() => expect(within(dock()).getByText("对话暂时停用")).toBeVisible());
 
     enterLiveThread();
     // 真的进去了：目录抬头上那三个筛选不在了，正在说的那一条抬头上的「历史」在。
@@ -174,13 +246,21 @@ describe("对话停用的告示挂在协作这一格顶上，目录上也看得�
     expect(buttons[0]).toBeVisible();
   });
 
-  it("在设置里配好模型之后，目录上那张告示当场消失，输入框回来", async () => {
+  it("在设置里配好模型之后，那张告示当场消失，同一条栏当场能发了", async () => {
     stubBook();
     await openAtDirectory();
-    await waitFor(() => expect(within(sidebar()).getByText("对话暂时停用")).toBeVisible());
-    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+    await waitFor(() => expect(within(dock()).getByText("对话暂时停用")).toBeVisible());
+    /*
+      ~~`expect(screen.queryByLabelText("对这一章说点什么")).toBeNull()`~~ ——停用时**没有**
+      输入框，正是作者 2026-09-21 圈出来的那件事。现在问的是它在、而且**发不出去**：
+      断的是发不出去（`toBeDisabled`），不是「看起来是灰的」。
+    */
+    const box = screen.getByLabelText("对这一章说点什么");
+    expect(within(dock()).getByLabelText("对这一章说点什么")).toBe(box);
+    fireEvent.change(box, { target: { value: "停用着也让我先打一句" } });
+    expect(sendButton()).toBeDisabled();
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "去设置里配" }));
+    fireEvent.click(within(dock()).getByRole("button", { name: "去设置里配" }));
     const dialog = await screen.findByRole("dialog", { name: "项目设置" });
     fireEvent.change(await within(dialog).findByLabelText("Base URL"), {
       target: { value: BASE_URL },
@@ -197,7 +277,11 @@ describe("对话停用的告示挂在协作这一格顶上，目录上也看得�
 
     await waitFor(() => expect(screen.queryByText("对话暂时停用")).toBeNull());
     expect(screen.queryByRole("button", { name: "去设置里配" })).toBeNull();
-    expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument();
+    // 还是同一条栏、同一个框，里面那半句也还在——配好模型不该把作者刚打的字带走。
+    expect(within(dock()).getByLabelText("对这一章说点什么")).toHaveValue(
+      "停用着也让我先打一句",
+    );
+    expect(sendButton()).toBeEnabled();
   });
 });
 
@@ -216,12 +300,17 @@ describe("目录里一条记录都没有时那句话", () => {
     expect(within(sidebar()).queryByText("对话暂时停用")).toBeNull();
   });
 
-  it("对话停用：只说还没有过协作记录，不叫作者去一片没有输入框的地方写", async () => {
+  it("对话停用：只说还没有过协作记录，不叫作者去写一句发不出去的话", async () => {
     stubBook();
     await openAtDirectory();
     // 先等停用这件事真的发生了：探测回来之前，这一格还当自己能说话。
-    await waitFor(() => expect(within(sidebar()).getByText("对话暂时停用")).toBeVisible());
-    expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
+    await waitFor(() => expect(within(dock()).getByText("对话暂时停用")).toBeVisible());
+    /*
+      ~~`queryByLabelText(…)).toBeNull()`~~：从前停用时整条栏都不在，所以那句「在下面写下
+      想问的」指着一片空白。现在框在、发不出去，这句话**照旧不说**——理由换了一半：不是
+      「下面没有地方写」，是「写了也发不出去」。
+    */
+    expect(sendButton()).toBeDisabled();
 
     expect(within(sidebar()).getByText("这本书还没有过协作记录。")).toBeVisible();
     expect(sidebar().textContent ?? "").not.toContain("在下面写下想问的");
