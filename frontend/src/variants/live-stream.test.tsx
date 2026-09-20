@@ -99,12 +99,18 @@ function derived(
   return { ...rename(id, chapterId, title), derivedFromItemId: from };
 }
 
-/** 两个信号都给足：这一条才该入队。 */
-function arriveAndLocate(one: ChangeItemView) {
+/**
+ * 两个信号都给足：这一条才该入队。
+ *
+ * `rank` 是它在**卡片从上往下那一份次序**里的名次（面板 `ordered` 的下标）。缺省 0：
+ * 全给 0 就是「一律追加」，和加名次之前一模一样——这一族多数用例问的是别的事。
+ * 次序本身由「排队按卡片的次序」那一组专门问，那里逐条写明名次。
+ */
+function arriveAndLocate(one: ChangeItemView, rank = 0) {
   const target = targetOf(one);
   act(() => {
     session().noteProposalArrived(one.id);
-    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null);
+    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null, rank);
   });
 }
 
@@ -131,11 +137,11 @@ describe("提议自己流过来", () => {
 
     // 只有「读到了」：作者打开一根**旧**脉络时面板会把历史条目全读回来并逐条定位，
     // 照它们跳等于一开页面就被历史提议拽着走。
-    act(() => session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "名册二")), null));
+    act(() => session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "名册二")), null, 0));
     expect(nav()).toBeNull();
 
     // 对上了才入队，并且当场亮起来。
-    act(() => session().noteProposalLocated("i1", targetOf(one), null));
+    act(() => session().noteProposalLocated("i1", targetOf(one), null, 0));
     expect(showingId()).toBe("i1");
     expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
   });
@@ -144,7 +150,7 @@ describe("提议自己流过来", () => {
     open();
     act(() => {
       session().noteProposalArrived("i9");
-      session().noteProposalLocated("i9", null, null);
+      session().noteProposalLocated("i9", null, null, 0);
     });
     expect(nav()).toBeNull();
     expect(showingId()).toBeNull();
@@ -174,6 +180,114 @@ describe("提议自己流过来", () => {
     expect(nav()).toEqual({ at: 2, total: 2, unseen: 0 });
   });
 
+  /**
+   * **排队的次序 == 卡片从上往下的次序**（作者 2026-09-20：「live mode 显示的顺序应该和
+   * proposal 卡片从上往下看的顺序一致。后提出的 proposal 应该在对话显示的后面。」）。
+   *
+   * 名次（`rank`）由面板给——它owns那一份次序，卡片就是按它画的（`ChangeListPanel` 的
+   * `ordered`，那一头的判据在「提议的次序 · 一份顺序两处共用」）。这一头只按名次插队，
+   * **自己不排**：自己排就是第二份顺序，两处迟早分岔而且没人看得见。
+   */
+  describe("排队按卡片的次序", () => {
+    /**
+     * live 一步步走过去，把 itemId 按次序收下来。
+     *
+     * **先退到队首再走**：光标停在哪儿取决于这一批事件里谁最后亮过，而这一组问的是
+     * 「整条队列是什么次序」。不退的话走出来的是「从光标往后那一截」——头一版就是这么
+     * 写的，`i1 i2 i3` 那一条走出来是 `i2 i3`，看着像队列错了，其实是探针错了。
+     */
+    function walk(total: number): string[] {
+      for (let guard = 0; guard < total + 2; guard += 1) {
+        if (nav()?.at === 1) break;
+        act(() => session().liveStep(-1));
+      }
+      const seen: string[] = [];
+      for (let step = 0; step < total; step += 1) {
+        const now = showingId();
+        if (now !== null) seen.push(now);
+        act(() => session().liveStep(1));
+      }
+      return seen;
+    }
+
+    it("晚定位的那一条回到它自己的名次上，不掉到队尾", () => {
+      /*
+        **这是作者报的那个毛病本身。** 先报「定位不住」、面板重读后再报「定得住」，是这条
+        路上的正常时序（落点还没进作品、章还没载回来都会这样）。2026-09-20 复现过：卡片
+        是 `i1 i2 i3`，而 live 走成 **`i2 i3 i1`**——队列当时按「谁先变得可用」排。
+      */
+      open();
+      const items = [
+        rename("i1", "c1", "一"),
+        rename("i2", "c2", "二"),
+        rename("i3", "c3", "三"),
+      ];
+      act(() => {
+        for (const one of items) session().noteProposalArrived(one.id);
+      });
+      // i1 这一刻定位不住，另外两条先定住。
+      act(() => {
+        session().noteProposalLocated("i1", null, null, 0);
+        session().noteProposalLocated("i2", targetOf(items[1]), null, 1);
+        session().noteProposalLocated("i3", targetOf(items[2]), null, 2);
+      });
+      // 过一会儿 i1 也定得住了（面板重读一次）。
+      act(() => session().noteProposalLocated("i1", targetOf(items[0]), null, 0));
+
+      expect(nav()?.total).toBe(3);
+      expect(walk(3)).toEqual(["i1", "i2", "i3"]);
+    });
+
+    it("次序整份倒过来，走过去的也整份倒过来 —— 不是碰巧按到达顺序对上的", () => {
+      /*
+        **反向那一刀**：名次按 `3 2 1` 给，走过去就得是 `i3 i2 i1`。
+
+        少了这一条，「按名次排」和「按到达顺序排」在判据上分不开——上面那一条里两者
+        恰好都给出 `i1 i2 i3`。
+      */
+      open();
+      const items = [
+        rename("i1", "c1", "一"),
+        rename("i2", "c2", "二"),
+        rename("i3", "c3", "三"),
+      ];
+      arriveAndLocate(items[0], 2);
+      arriveAndLocate(items[1], 1);
+      arriveAndLocate(items[2], 0);
+
+      expect(walk(3)).toEqual(["i3", "i2", "i1"]);
+    });
+
+    it("后提出的那一条排在最后，不插到前面", () => {
+      open();
+      arriveAndLocate(rename("i1", "c1", "一"), 0);
+      arriveAndLocate(rename("i2", "c2", "二"), 1);
+      expect(nav()?.total).toBe(2);
+
+      // 又提了一条，名次在最后。
+      arriveAndLocate(rename("i3", "c3", "三"), 2);
+      expect(walk(3)).toEqual(["i1", "i2", "i3"]);
+    });
+
+    it("在正看着的那一条前面插一条：胶囊上的「第几处」跟着挪，画的还是同一处", () => {
+      /*
+        `showing` 是队列里的**下标**，不是 id。在它前面插一条，它指的就不再是同一处了
+        ——屏幕上画着 A，胶囊却说「第 2 处」而第 2 处已经是 B。两样只能一起算
+        （`insertByRank`）。
+      */
+      open();
+      arriveAndLocate(rename("i2", "c2", "二"), 1);
+      expect(showingId()).toBe("i2");
+      expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
+
+      // 名次 0 的那一条晚到，插到它前面。
+      arriveAndLocate(rename("i1", "c1", "一"), 0);
+      // 画的还是它，只是「第几处」从 1 变成 2。
+      expect(showingId()).toBe("i2");
+      expect(nav()).toEqual({ at: 2, total: 2, unseen: 1 });
+    });
+  });
+
   it("同一条又来一次：合到原来那一条上，不排第二次", () => {
     open();
     const one = rename("i1", "c1", "夜巡");
@@ -185,7 +299,7 @@ describe("提议自己流过来", () => {
       同一个 id、不同的新名字），按标题去重就会排成两条，作者被同一处拽着跳两回。
     */
     act(() =>
-      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "改成别的名字")), null),
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "改成别的名字")), null, 0),
     );
     expect(nav()?.total).toBe(1);
     expect(showingId()).toBe("i1");

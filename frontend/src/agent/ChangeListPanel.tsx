@@ -187,6 +187,17 @@ export type ChangeListPanelProps = {
     itemId: string,
     target: LiveTarget | null,
     derivedFromItemId: string | null,
+    /**
+     * 这一条在**卡片从上往下那一份次序**里排第几（`ordered` 的下标）。
+     *
+     * live 那一队按它排，不按「哪一条先变得可用」——两者不是一回事：一条先报「定位不住」、
+     * 面板重读后再报「定得住」的，按后者算会掉到队尾（2026-09-20 复现过：卡片
+     * `i1 i2 i3`，live 走成 `i2 i3 i1`）。
+     *
+     * **给名次而不是让那一侧自己排**：自己排就是第二份顺序，两处迟早分岔，而分岔了没人
+     * 看得见。这一侧本来就owns那一份次序（卡片就是按它画的），带过去最省事也最结实。
+     */
+    rank: number,
   ) => void;
   /**
    * 「这一条已经有结论了」——作者应用 / 放弃过了，或者它被同组另一条顶掉了（L11 补）。
@@ -2061,6 +2072,28 @@ export function ChangeListPanel({
    * 回调走 ref，不进依赖表：会话那个对象每次渲染都是新的，进了依赖表这一段每渲染
    * 一次就重跑一趟（送不送得出去由会话那边按「那一份变没变」判，所以不会乱亮，但白跑）。
    */
+  /**
+   * 全部条目，**按作者该读的顺序**：先按变更集（后端按 `created_at` 给），集内按
+   * `position`。
+   *
+   * **这是全仓唯一那一份「提议的次序」**，两处共用：下面那一列卡片按它从上往下画，
+   * live 那一队也按它排（作者 2026-09-20：「live mode 显示的顺序应该和 proposal 卡片
+   * 从上往下看的顺序一致」）。所以它摆在这里——报落点那一段要用它，而那一段在下面。
+   *
+   * **不是两处各排一次**：各排一次的话两边碰巧一样，哪天分了岔也看不出来，而这正是
+   * 2026-09-20 出过的事（报落点那一遍当时走的是 `Object.values(itemsBySet).flat()`，
+   * 没排序；今天集不多才没发作）。
+   *
+   * 叠加同样要它——「同一处」是一条条叠出来的副产品，顺序换了，中间态也就跟着换了（§4.2）。
+   */
+  const ordered = useMemo(
+    () =>
+      (sets ?? []).flatMap((set) =>
+        [...(itemsBySet[set.id] ?? [])].sort((left, right) => left.position - right.position),
+      ),
+    [sets, itemsBySet],
+  );
+
   const onLocatedRef = useRef(onLocated);
   onLocatedRef.current = onLocated;
   const onSettledRef = useRef(onSettled);
@@ -2069,7 +2102,17 @@ export function ChangeListPanel({
     const report = onLocatedRef.current;
     const settled = onSettledRef.current;
     if (report === undefined && settled === undefined) return;
-    for (const one of Object.values(itemsBySet).flat()) {
+    /*
+      **走的是 `ordered`，也就是卡片从上往下那一份次序**，而不是
+      ~~`Object.values(itemsBySet).flat()`~~（2026-09-20 改）。
+
+      那一版没排序：集的先后看的是对象键的次序、集内看的是接口回来的次序，而卡片那一列
+      按 `ordered` 画。**同一份数据两种次序**，今天集不多才没发作。
+
+      名次（`rank`）跟着报上去，live 那一队按它排队——一份顺序两处共用，不是两边各排一次
+      碰巧一样。理由写在 `ordered` 那一段上。
+    */
+    ordered.forEach((one, rank) => {
       if (one.status !== "pending") {
         /*
           有结论的那几条逐条报上去（L11）。**每次重读都照报一遍**，不记「报过没有」：
@@ -2077,9 +2120,9 @@ export function ChangeListPanel({
           换脉络时清空它。
         */
         settled?.(one.id);
-        continue;
+        return;
       }
-      if (report === undefined) continue;
+      if (report === undefined) return;
       const located = liveTargetOf(one, work);
       /*
         「由哪一版改出」原样往上递（L7）：live 那一队据此把新一版并进原来那一处，
@@ -2089,9 +2132,14 @@ export function ChangeListPanel({
         同一目标」自己认亲：那样认出来的是「碰巧改同一处的两条」，而不是作者真的
         点了「在此基础上继续修改」的那两条。字段没有（旧条目、旧库）就是 `null`。
       */
-      report(one.id, isUnlocatable(located) ? null : located, one.derivedFromItemId ?? null);
-    }
-  }, [itemsBySet, work]);
+      report(
+        one.id,
+        isUnlocatable(located) ? null : located,
+        one.derivedFromItemId ?? null,
+        rank,
+      );
+    });
+  }, [ordered, work]);
 
   useEffect(() => {
     const wanted = new Set<string>();
@@ -2571,20 +2619,6 @@ export function ChangeListPanel({
       .find((one) => one.id === itemId);
     if (lit === undefined || lit.status !== "pending") preview.clear();
   }, [sets, itemsBySet, preview.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  /**
-   * 全部条目，按作者该读的顺序：先按变更集，集内按 `position`。
-   *
-   * 叠加要的就是这个顺序——「同一处」是一条条叠出来的副产品，顺序换了，中间态也就
-   * 跟着换了（§4.2）。
-   */
-  const ordered = useMemo(
-    () =>
-      (sets ?? []).flatMap((set) =>
-        [...(itemsBySet[set.id] ?? [])].sort((left, right) => left.position - right.position),
-      ),
-    [sets, itemsBySet],
-  );
 
   const merged = useMemo(
     () => (ordered.length === 0 ? NOTHING_MERGED : foldRows(ordered, work)),

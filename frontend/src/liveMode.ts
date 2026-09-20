@@ -66,6 +66,18 @@ export type LiveQueued<T> = {
    * 和 `itemId` 不分家。
    */
   versions: readonly string[];
+  /**
+   * 这一处在**卡片从上往下那一份次序**里排第几（面板 `ordered` 的下标）。队列按它排。
+   *
+   * **不是「第几个变得可用」**：那两件事不一样，而按后者排就是作者 2026-09-20 报的那个
+   * 毛病——「live mode 显示的顺序应该和 proposal 卡片从上往下看的顺序一致」。一条先报
+   * 「定位不住」、面板重读后再报「定得住」的，按可用次序会掉到队尾（复现过：卡片
+   * `i1 i2 i3`，live 走成 `i2 i3 i1`）。
+   *
+   * 名次由面板给（它本来就owns那一份次序，卡片就是按它画的），这一层**不自己排**：
+   * 自己排就是第二份顺序，两处迟早分岔而且没人看得见。
+   */
+  rank: number;
   arrivedAt: number;
   /** 同一条又来一次的时刻；没更新过是 null。界面据此高亮「这一处变了」。 */
   changedAt: number | null;
@@ -78,7 +90,12 @@ export type LiveQueued<T> = {
 export type LiveState<T> = {
   /** 全局开关。点「退出」就是关掉它；持久化是 L9 的事，这一层只吃这个值。 */
   enabled: boolean;
-  /** 本轮的提议，按产生顺序。 */
+  /**
+   * 本轮的提议，**按 `rank` 排**——也就是卡片从上往下那一份次序。
+   *
+   * ~~按产生顺序~~：2026-09-20 之前这里写的是这句，而实际是「按变得可用的次序」（入队
+   * 走的是 `push`，一条晚定位的会掉到队尾）。名不副实的就是那一句，见 `LiveQueued.rank`。
+   */
   queue: readonly LiveQueued<T>[];
   /** 正在亮着的是队列里的第几条；没有就是 -1。 */
   showing: number;
@@ -107,10 +124,19 @@ export type LiveEvent<T> =
       itemId: string;
       target: T | null;
       derivedFrom: string | null;
+      /** 卡片从上往下那一份次序里的名次。见 `LiveQueued.rank`。 */
+      rank: number;
       now: number;
     }
   /** 作者在侧栏点了某一条（普通模式下的单条预览走的也是这条路）。 */
-  | { kind: "picked"; itemId: string; target: T | null; now: number }
+  | {
+      kind: "picked";
+      itemId: string;
+      target: T | null;
+      /** 同 `proposed`：卡片从上往下那一份次序里的名次。见 `LiveQueued.rank`。 */
+      rank: number;
+      now: number;
+    }
   /** 作者点了胶囊上的前进 / 后退。 */
   | { kind: "stepped"; delta: 1 | -1; now: number }
   /**
@@ -242,20 +268,25 @@ export function liveReduce<T>(
           effects.push({ kind: "highlight", itemId: event.itemId });
         }
       } else if (at < 0) {
+        /*
+          **按 `rank` 插进去，不是 `push` 到队尾。**
+
+          `push` 排出来的是「变得可用的次序」，不是作者在清单上读到的次序——那正是作者
+          2026-09-20 报的毛病。插入会挪动 `showing` 那个下标，所以两样一起算
+          （`insertByRank`）。
+        */
         next = {
           ...state,
-          queue: [
-            ...state.queue,
-            {
-              itemId: event.itemId,
-              target: event.target,
-              versions: [event.itemId],
-              arrivedAt: event.now,
-              changedAt: null,
-              revealedAt: null,
-              settled: false,
-            },
-          ],
+          ...insertByRank(state.queue, state.showing, {
+            itemId: event.itemId,
+            target: event.target,
+            versions: [event.itemId],
+            rank: event.rank,
+            arrivedAt: event.now,
+            changedAt: null,
+            revealedAt: null,
+            settled: false,
+          }),
           unlocatable: dropId(state.unlocatable, event.itemId),
         };
       } else if (state.queue[at].itemId !== event.itemId) {
@@ -296,6 +327,7 @@ export function liveReduce<T>(
           itemId: event.itemId,
           target: event.target,
           versions: [event.itemId],
+          rank: event.rank,
           arrivedAt: event.now,
           changedAt: null,
           revealedAt: null,
@@ -311,24 +343,33 @@ export function liveReduce<T>(
       }
       const at = indexOfItem(state.queue, event.itemId);
       if (at < 0) {
+        /*
+          作者点的这一条还没入队（它定位过、但那一刻没送进来）。**同样按 `rank` 插**，
+          不是 `push` 到队尾：队列的次序是作者在清单上读到的那一份，不因为「谁先被点开」
+          而变。插完再亮的是**它自己那一格**，所以拿插入后的下标，不是 `length - 1`。
+        */
+        const placed = insertByRank(state.queue, state.showing, {
+          itemId: event.itemId,
+          target: event.target,
+          versions: [event.itemId],
+          rank: event.rank,
+          arrivedAt: event.now,
+          changedAt: null,
+          revealedAt: null,
+          settled: false,
+        });
         const appended: LiveState<T> = {
           ...state,
-          queue: [
-            ...state.queue,
-            {
-              itemId: event.itemId,
-              target: event.target,
-              versions: [event.itemId],
-              arrivedAt: event.now,
-              changedAt: null,
-              revealedAt: null,
-              settled: false,
-            },
-          ],
+          ...placed,
           unlocatable: dropId(state.unlocatable, event.itemId),
         };
         return {
-          state: reveal(appended, appended.queue.length - 1, event.now, effects),
+          state: reveal(
+            appended,
+            placed.queue.findIndex((one) => one.itemId === event.itemId),
+            event.now,
+            effects,
+          ),
           effects,
         };
       }
@@ -545,6 +586,28 @@ function indexOfItem<T>(
   itemId: string,
 ): number {
   return queue.findIndex((item) => item.versions.includes(itemId));
+}
+
+/**
+ * 按 `rank` 把一条插进队列，**并把 `showing` 那个下标跟着搬**。
+ *
+ * `showing` 是队列里的下标，不是 id——在它前面插一条，它指的就不再是同一处了（屏幕上
+ * 画着 A，胶囊说「第 2 处」，而第 2 处已经变成 B）。所以这两样只能一起算，不许谁先谁后。
+ *
+ * 同名次落在一起时**后来的排在后面**（`>` 不是 `>=`）：名次由面板给，正常不会撞；真撞上
+ * 了也照「先到的在前」摆，和作者读到的一致。
+ */
+function insertByRank<T>(
+  queue: readonly LiveQueued<T>[],
+  showing: number,
+  item: LiveQueued<T>,
+): { queue: readonly LiveQueued<T>[]; showing: number } {
+  let at = queue.findIndex((each) => each.rank > item.rank);
+  if (at < 0) at = queue.length;
+  return {
+    queue: [...queue.slice(0, at), item, ...queue.slice(at)],
+    showing: showing >= at ? showing + 1 : showing,
+  };
 }
 
 function replaceAt<T>(

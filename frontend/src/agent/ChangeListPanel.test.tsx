@@ -286,6 +286,8 @@ function mount(
     undoWork?: UndoWork;
     /** 接线层替身：写进作品之后要交回什么（`ApplyEcho`），由各条测试自己说。 */
     onApply?: (apply: UndoApply, echo: ApplyEcho) => void;
+    /** 面板逐条往上报的落点 + 名次（L10）。「一份顺序两处共用」那一组要它。 */
+    onLocated?: ChangeListPanelProps["onLocated"];
   } = {},
 ) {
   const seen: Harness = {
@@ -325,6 +327,7 @@ function mount(
         preview={preview}
         activity={activity}
         onDecision={options.onDecision}
+        onLocated={options.onLocated}
       />
     );
   };
@@ -3410,5 +3413,78 @@ describe("面板 · 撤回", () => {
     expect(patched).toEqual([
       { status: "adopted", application: { kind: "relationRemove", targetId: "r1", tombstoneId: "stone-9" } },
     ]);
+  });
+});
+
+/**
+ * **一份顺序，两处共用**（作者 2026-09-20：「live mode 显示的顺序应该和 proposal 卡片
+ * 从上往下看的顺序一致。后提出的 proposal 应该在对话显示的后面。」）。
+ *
+ * 这一组守的是**面板这一头**：卡片按 `ordered` 画，报给 live 的那一遍也走 `ordered`、
+ * 并带上名次。live 那一头按名次排队，判据在 `live-stream.test.tsx`。
+ *
+ * ~~报落点那一遍走 `Object.values(itemsBySet).flat()`~~（2026-09-20 之前是这样）：**没排序**
+ * ——集的先后看对象键、集内看接口回来的次序，而卡片按 `ordered` 画。同一份数据两种次序，
+ * 今天集不多才没发作。这一组就是替它站岗的。
+ */
+describe("提议的次序 · 一份顺序两处共用", () => {
+  /**
+   * 两个集，**集内的条目故意按 `position` 倒着给**。
+   *
+   * 倒着给是这一组的命门：顺着给的话 `ordered` 和没排序的那一版**恰好一样**，
+   * 「走哪一份」就分不开了，这一组成了空转。跨集也是同理——单集时两者同样一样。
+   */
+  const SETS: ChangeSetView[] = [
+    { id: "s1", threadId: "t1", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
+    { id: "s2", threadId: "t1", roundId: "r2", createdAt: "2026-09-04T01:00:00Z", status: "pending" },
+  ];
+  const SCRAMBLED: ChangeItemView[] = [
+    item({ id: "b", setId: "s1", position: 1, payload: { text: "第二句" } }),
+    item({ id: "a", setId: "s1", position: 0, payload: { text: "第一句" } }),
+    item({ id: "d", setId: "s2", position: 1, payload: { text: "第四句" } }),
+    item({ id: "c", setId: "s2", position: 0, payload: { text: "第三句" } }),
+  ];
+  /** 作者从上往下读到的那一份：先按集（`createdAt`），集内按 `position`。 */
+  const READING_ORDER = ["a", "b", "c", "d"];
+
+  it("报给 live 的次序 == 卡片从上往下的次序，名次就是那一份次序的下标", async () => {
+    const located: { itemId: string; rank: number }[] = [];
+    stub(SCRAMBLED, SETS);
+    mount(
+      { c1: "开头锚点在这里结尾。" },
+      "idle",
+      { onLocated: (itemId, _target, _derived, rank) => located.push({ itemId, rank }) },
+    );
+
+    await waitFor(() => expect(located.length).toBeGreaterThanOrEqual(4));
+    /*
+      **逐个相等，不是「集合一样」**：这一条问的就是次序，比集合的话把整份倒过来也照样绿。
+      名次连着断：只断次序的话，那一侧改成「按报上来的先后自己编号」也过得去——而那就是
+      第二份顺序。
+    */
+    expect(located).toEqual([
+      { itemId: "a", rank: 0 },
+      { itemId: "b", rank: 1 },
+      { itemId: "c", rank: 2 },
+      { itemId: "d", rank: 3 },
+    ]);
+  });
+
+  it("卡片画出来的次序就是同一份 —— 两处不是各排一次碰巧一样", async () => {
+    stub(SCRAMBLED, SETS);
+    mount({ c1: "开头锚点在这里结尾。" });
+
+    await screen.findByText("第一句");
+    /*
+      从屏幕上读出次序：每张卡是一个 `li`，按文档序取。**断的是屏幕**，不是内部那份数组
+      ——内部对了而画出来倒着，作者看到的仍然是乱的。
+    */
+    const drawn = [...document.querySelectorAll("li")]
+      .map((one) => (one.textContent ?? ""))
+      .map((text) => ["第一句", "第二句", "第三句", "第四句"].find((mark) => text.includes(mark)))
+      .filter((mark): mark is string => mark !== undefined);
+    expect(drawn).toEqual(["第一句", "第二句", "第三句", "第四句"]);
+    // 那四句话对应的正是 `READING_ORDER` 那四条——上面一条断的是同一份次序。
+    expect(READING_ORDER).toEqual(["a", "b", "c", "d"]);
   });
 });

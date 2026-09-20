@@ -169,7 +169,7 @@ function arrive(one: ChangeItemView) {
   const target = targetOf(one);
   act(() => {
     session().noteProposalArrived(one.id);
-    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null);
+    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null, 0);
   });
 }
 

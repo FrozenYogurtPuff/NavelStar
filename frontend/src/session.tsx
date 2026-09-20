@@ -569,6 +569,8 @@ export type Session = {
     itemId: string,
     target: LiveTarget | null,
     derivedFromItemId: string | null,
+    /** 这一条在卡片从上往下那一份次序里排第几（面板的 `ordered` 下标）。 */
+    rank: number,
   ) => void;
   /**
    * 一条提议**已经有结论了**（应用 / 放弃，或者被同组另一条顶掉）——`ChangeListPanel`
@@ -1560,7 +1562,10 @@ function SessionState({
    */
   const liveArrivedRef = useRef<Set<string>>(new Set());
   const liveLocatedRef = useRef<
-    Map<string, { shot: LiveShot | null; sig: string; derivedFrom: string | null }>
+    Map<
+      string,
+      { shot: LiveShot | null; sig: string; derivedFrom: string | null; rank: number }
+    >
   >(new Map());
   const liveFiredRef = useRef<Set<string>>(new Set());
   const changePreviewSequenceRef = useRef(0);
@@ -1751,10 +1756,15 @@ function SessionState({
   };
 
   /**
-   * 到达 × 定位对上了的那几条，**按到达顺序**送进状态机。
+   * 到达 × 定位对上了的那几条，送进状态机。
    *
-   * `Set` 按插入序遍历，插入序就是 `CollabThread` 报上来的产生顺序——排队顺序因此不
-   * 依赖面板那一侧的读取顺序（它按 set / position 出，一次读回来一批）。
+   * ~~按到达顺序送，排队顺序因此不依赖面板那一侧的读取顺序。~~ **这句话 2026-09-20 作废**：
+   * 送进去的次序根本决定不了队列的次序，因为一条**晚定位**的会晚一步才送（`liveFiredRef`
+   * 一条只放行一次，那一条重新放行时前面几条早进去了）。复现过：卡片 `i1 i2 i3`，
+   * live 走成 `i2 i3 i1`——作者报的「顺序不一致」就是它。
+   *
+   * 今天队列的次序由**面板给的名次**（`rank`）说了算，状态机按它插（`insertByRank`）。
+   * 这里送的先后不再承重，`Set` 的插入序只是决定谁先被试一次。
    */
   const fireReadyProposals = () => {
     for (const itemId of liveArrivedRef.current) {
@@ -1767,6 +1777,7 @@ function SessionState({
         itemId,
         target: located.shot,
         derivedFrom: located.derivedFrom,
+        rank: located.rank,
         now: Date.now(),
       });
     }
@@ -5587,7 +5598,18 @@ function SessionState({
           L10 那边 AI 自己推过来的提议也要走，两处各做一遍就是两份「跳到哪」。次序在
           `runLive` 里原样照抄。
         */
-        runLive({ kind: "picked", itemId: target.itemId, target: shotOf(target), now: Date.now() });
+        /*
+          名次从 `liveLocatedRef` 里取——面板报落点那一遍已经带上来了。
+          **取不到就摆队尾**（`Number.MAX_SAFE_INTEGER`）：作者点的是清单上的一条，面板
+          必然报过它；真取不到说明它压根不在那一份次序里，那就不该插到别人前面去。
+        */
+        runLive({
+          kind: "picked",
+          itemId: target.itemId,
+          target: shotOf(target),
+          rank: liveLocatedRef.current.get(target.itemId)?.rank ?? Number.MAX_SAFE_INTEGER,
+          now: Date.now(),
+        });
       },
       clearChangePreview: () => runLive({ kind: "dismiss" }),
       liveTarget,
@@ -5608,7 +5630,13 @@ function SessionState({
       liveVersionPick: (itemId) => {
         const located = liveLocatedRef.current.get(itemId);
         if (located === undefined || located.shot === null) return;
-        runLive({ kind: "picked", itemId, target: located.shot, now: Date.now() });
+        runLive({
+          kind: "picked",
+          itemId,
+          target: located.shot,
+          rank: located.rank,
+          now: Date.now(),
+        });
       },
       /**
        * 胶囊上那颗「退出」。**退出 = 关掉那个全局开关**（prd 第 48 行）：刷新、换章、
@@ -5657,7 +5685,7 @@ function SessionState({
         liveArrivedRef.current.add(itemId);
         fireReadyProposals();
       },
-      noteProposalLocated: (itemId, target, derivedFromItemId) => {
+      noteProposalLocated: (itemId, target, derivedFromItemId, rank) => {
         /*
           同一条重新定位（作者改了字、提议漂了）要**再送一次**：状态机那一支会把它合到
           原来那一条上、位置不动、并在正亮着时闪一下。所以这里比的是**那一份变没变**，
@@ -5672,6 +5700,7 @@ function SessionState({
           shot: target === null ? null : shotOf(target),
           sig,
           derivedFrom: derivedFromItemId,
+          rank,
         });
         liveFiredRef.current.delete(itemId);
         fireReadyProposals();

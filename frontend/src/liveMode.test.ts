@@ -60,8 +60,20 @@ function wakes(effects: LiveEffect<Spot>[]): number[] {
   );
 }
 
-function proposed(itemId: string, now: number, where = itemId): LiveEvent<Spot> {
-  return { kind: "proposed", itemId, target: { where }, derivedFrom: null, now };
+/**
+ * `rank` 缺省给 0，**全给 0 就是「一律追加到队尾」**：`insertByRank` 找的是第一条名次
+ * **大于**它的，全相等时找不到，于是落回追加——和加名次之前一模一样。
+ *
+ * 这一族的用例问的是别的事（亮不亮、停多久、并版本），名次由下面「排队的次序」那一组
+ * 专门问，那里逐条写明名次。
+ */
+function proposed(
+  itemId: string,
+  now: number,
+  where = itemId,
+  rank = 0,
+): LiveEvent<Spot> {
+  return { kind: "proposed", itemId, target: { where }, derivedFrom: null, rank, now };
 }
 
 /** 「在此基础上继续修改」`from` 那一条改出来的新一版（L7）。 */
@@ -71,7 +83,7 @@ function derived(
   now: number,
   where = itemId,
 ): LiveEvent<Spot> {
-  return { kind: "proposed", itemId, target: { where }, derivedFrom: from, now };
+  return { kind: "proposed", itemId, target: { where }, derivedFrom: from, rank: 0, now };
 }
 
 describe("live mode · 一条到了就亮", () => {
@@ -425,7 +437,7 @@ describe("live mode · 这一处不看了", () => {
     const { state, effects } = drive([
       proposed("a", t0),
       { kind: "dismiss" },
-      { kind: "picked", itemId: "a", target: { where: "a" }, now: t0 + 500 },
+      { kind: "picked", rank: 0, itemId: "a", target: { where: "a" }, now: t0 + 500 },
     ]);
 
     expect(revealed(effects)).toEqual(["a", "a"]);
@@ -492,7 +504,7 @@ describe("live mode · 普通模式", () => {
 
   it("作者在侧栏点一条，照旧亮出来，也照旧锁住", () => {
     const { state, effects } = drive(
-      [{ kind: "picked", itemId: "a", target: { where: "正文" }, now: t0 }],
+      [{ kind: "picked", rank: 0, itemId: "a", target: { where: "正文" }, now: t0 }],
       liveInit<Spot>(false),
     );
 
@@ -506,8 +518,8 @@ describe("live mode · 普通模式", () => {
   it("普通模式下再点一条，换成新的那一条，不攒成一队", () => {
     const { state } = drive(
       [
-        { kind: "picked", itemId: "a", target: { where: "正文" }, now: t0 },
-        { kind: "picked", itemId: "b", target: { where: "章树" }, now: t0 + 10 },
+        { kind: "picked", rank: 0, itemId: "a", target: { where: "正文" }, now: t0 },
+        { kind: "picked", rank: 0, itemId: "b", target: { where: "章树" }, now: t0 + 10 },
       ],
       liveInit<Spot>(false),
     );
@@ -520,7 +532,7 @@ describe("live mode · 普通模式", () => {
     const { state, effects } = drive([
       proposed("a", t0),
       proposed("b", t0 + 100),
-      { kind: "picked", itemId: "b", target: { where: "b" }, now: t0 + 200 },
+      { kind: "picked", rank: 0, itemId: "b", target: { where: "b" }, now: t0 + 200 },
     ]);
 
     expect(revealed(effects)).toEqual(["a", "b"]);
@@ -532,7 +544,7 @@ describe("live mode · 普通模式", () => {
 describe("live mode · 定位不住的那些", () => {
   it("不进亮的那一队，不画假 diff，单独数出来", () => {
     const { state, effects } = drive([
-      { kind: "proposed", itemId: "a", target: null, derivedFrom: null, now: t0 },
+      { kind: "proposed", rank: 0, itemId: "a", target: null, derivedFrom: null, now: t0 },
       { kind: "tick", now: t0 + 20_000 },
     ]);
 
@@ -546,8 +558,8 @@ describe("live mode · 定位不住的那些", () => {
 
   it("同一条重复报定位不住，只算一处", () => {
     const { state } = drive([
-      { kind: "proposed", itemId: "a", target: null, derivedFrom: null, now: t0 },
-      { kind: "proposed", itemId: "a", target: null, derivedFrom: null, now: t0 + 100 },
+      { kind: "proposed", rank: 0, itemId: "a", target: null, derivedFrom: null, now: t0 },
+      { kind: "proposed", rank: 0, itemId: "a", target: null, derivedFrom: null, now: t0 + 100 },
     ]);
 
     expect(liveUnlocatableCount(state)).toBe(1);
@@ -555,7 +567,7 @@ describe("live mode · 定位不住的那些", () => {
 
   it("后来定得住了就照常排队亮起来，不再算在「侧栏里看」那一格", () => {
     const { state, effects } = drive([
-      { kind: "proposed", itemId: "a", target: null, derivedFrom: null, now: t0 },
+      { kind: "proposed", rank: 0, itemId: "a", target: null, derivedFrom: null, now: t0 },
       proposed("a", t0 + 100),
     ]);
 
@@ -566,7 +578,7 @@ describe("live mode · 定位不住的那些", () => {
 
   it("定位不住的那一条，作者点它也不亮", () => {
     const { state, effects } = drive([
-      { kind: "picked", itemId: "a", target: null, now: t0 },
+      { kind: "picked", rank: 0, itemId: "a", target: null, now: t0 },
     ]);
 
     expect(effects).toEqual([]);
@@ -599,7 +611,7 @@ describe("live mode · 同一处的第 1 / 2 版", () => {
   it("胶囊上切回第 1 版，画的就换回第 1 版；处数不动", () => {
     const first = drive([proposed("v1", t0), derived("v2", "v1", t0 + 1_000)]).state;
     const { state } = drive(
-      [{ kind: "picked", itemId: "v1", target: { where: "v1" }, now: t0 + 2_000 }],
+      [{ kind: "picked", rank: 0, itemId: "v1", target: { where: "v1" }, now: t0 + 2_000 }],
       first,
     );
 
@@ -622,7 +634,7 @@ describe("live mode · 同一处的第 1 / 2 版", () => {
     expect(liveVersions(two)).toEqual({ at: 2, total: 2, ids: ["v1", "v2"] });
 
     const back = drive(
-      [{ kind: "picked", itemId: "v1", target: { where: "v1" }, now: t0 + 2_000 }],
+      [{ kind: "picked", rank: 0, itemId: "v1", target: { where: "v1" }, now: t0 + 2_000 }],
       two,
     ).state;
     expect(liveVersions(back)).toEqual({ at: 1, total: 2, ids: ["v1", "v2"] });
@@ -714,13 +726,14 @@ describe("live mode · 同一处的第 1 / 2 版", () => {
     */
     const two = drive([proposed("v1", t0), derived("v2", "v1", t0 + 1_000)]).state;
     const back = drive(
-      [{ kind: "picked", itemId: "v1", target: { where: "v1" }, now: t0 + 2_000 }],
+      [{ kind: "picked", rank: 0, itemId: "v1", target: { where: "v1" }, now: t0 + 2_000 }],
       two,
     ).state;
     const { state } = drive(
       [
         {
           kind: "proposed",
+          rank: 0,
           itemId: "v2",
           target: { where: "v2 挪过了" },
           derivedFrom: "v1",
