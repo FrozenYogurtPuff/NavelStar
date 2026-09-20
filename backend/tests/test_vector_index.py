@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, ClassVar
@@ -10,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from backend.app import create_app
+from backend.semantic_search import semantic_search
 from backend.storage import create_package, load_work
 from backend.vector_index import _chunks, embed_texts, index_status, rebuild_index
 
@@ -55,6 +57,70 @@ async def _fake_embedder(texts, model, profile):
     assert model == "embed-model"
     assert profile["id"] == "p1"
     return [[float((sum(map(ord, text)) + i) % 97) for i in range(8)] for text in texts]
+
+
+def test_embed_batch_boundary_rebuild_and_search_are_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real SDK seam must preserve order across [50, 50, 20] embeddings."""
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    work = {
+        "title": "批处理边界书",
+        "volumes": [],
+        "chapters": [
+            {
+                "id": f"c{i:03d}",
+                "position": i,
+                "volumeId": None,
+                "title": f"target-{i:03d}",
+                "outline": "",
+                "text": "",
+                "beats": [],
+            }
+            for i in range(1, 121)
+        ],
+        "timeNodes": [], "lines": [], "nodes": [], "concepts": [], "relations": [], "materials": [],
+    }
+    package = tmp_path / "batch-boundary.navelstar"
+    create_package(package, work)
+    _configure(tmp_path, package)
+
+    class Item:
+        def __init__(self, index: int, embedding: list[float]) -> None:
+            self.index = index
+            self.embedding = embedding
+
+    class Result:
+        def __init__(self, data: list[Item]) -> None:
+            self.data = data
+
+    class Embeddings:
+        async def create(self, **kwargs: Any) -> Result:
+            texts = list(kwargs["input"])
+            items = []
+            for index, text in enumerate(texts):
+                match = re.search(r"target-(\d+)", text)
+                assert match is not None
+                vector = [0.0] * 121
+                vector[int(match.group(1))] = 1.0
+                items.append(Item(index, vector))
+            return Result(items)
+
+    class Client:
+        embeddings: ClassVar[Embeddings] = Embeddings()
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("backend.vector_index.AsyncOpenAI", lambda **kwargs: Client())
+    result = asyncio.run(rebuild_index(package))
+    assert result["chunks"] == 120
+    for query, expected_id in (
+        ("target-050", "c050"),       # first batch's final item (chunk 50)
+        ("target-051", "c051"),       # second batch's first item (chunk 51)
+        ("target-120", "c120"),       # final batch's final item (chunk 120)
+    ):
+        search = asyncio.run(semantic_search(package, query, 1))
+        assert search["available"] is True
+        assert search["hits"] and search["hits"][0]["id"] == expected_id
 
 
 def test_chunks_follow_shared_fields_and_paragraphs(tmp_path: Path) -> None:
