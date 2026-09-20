@@ -1,5 +1,5 @@
 {
-  "globalAgent": {
+  "agent": {
     "profileId": "string | null",
     "profileName": "string | null",
     "model": "string | null",

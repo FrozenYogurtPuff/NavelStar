@@ -176,7 +176,33 @@ def test_write_agent_preserves_colons_inside_new_signature_model_name(tmp_path: 
     body = client.get("/settings/model").json()
     assert body["model"] == model_name
     assert body["modelName"] == model_name
+    assert body["profileName"] == "档案甲"
+    assert body["reasoningEffort"] is None
     assert body["modelStatus"] == {"usable": True, "reason": None}
+    user_settings = json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))
+    assert user_settings["agent"] == {
+        "profileId": "p1",
+        "profileName": "档案甲",
+        "model": model_name,
+        "reasoningEffort": None,
+    }
+
+
+def test_model_settings_contract_matches_global_agent_storage_and_api() -> None:
+    contract_path = Path(__file__).parents[2] / "contracts" / "model-settings.json"
+    contract = json.loads(contract_path.read_text(encoding="utf-8"))
+    assert set(contract) == {"agent", "getModel", "putAgent", "packageSnapshot", "embedding"}
+    assert set(contract["agent"]) == {"profileId", "profileName", "model", "reasoningEffort"}
+    assert set(contract["getModel"]) == {
+        "model", "profileName", "modelName", "reasoningEffort", "modelStatus",
+    }
+    assert set(contract["getModel"]["modelStatus"]) == {"usable", "reason"}
+    assert set(contract["putAgent"]["request"]) == {
+        "profileId", "profileName", "model", "reasoningEffort",
+    }
+    assert contract["putAgent"]["legacyPackageQuery"] == "ignored"
+    assert contract["packageSnapshot"]["authority"] == "display and provenance only"
+    assert contract["embedding"] == "unchanged"
 
 
 def test_agent_selection_survives_profile_rename_by_id(tmp_path: Path, monkeypatch) -> None:
