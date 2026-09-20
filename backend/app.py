@@ -857,12 +857,12 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
 
     @app.post("/import/manuscript/preview", response_model=None, responses={200: {"model": TxtPreviewResponse}})
     def preview_manuscript(body: ManuscriptPreviewBody) -> dict[str, Any]:
-        _text_hash, result = app.state.manuscript_preview_cache.preview(
+        text_hash, result = app.state.manuscript_preview_cache.preview(
             text=body.text,
             text_hash=body.textHash,
             overrides=body.overrides,
         )
-        return result
+        return {**result, "textHash": text_hash}
 
     @app.post("/import/manuscript", response_model=None, responses={200: {"model": TxtImportResponse}})
     def import_manuscript_route(body: ManuscriptImportBody, package: str | None = None) -> dict[str, Any]:

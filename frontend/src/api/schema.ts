@@ -3010,6 +3010,8 @@ export interface components {
         };
         /** TxtPreviewResponse */
         TxtPreviewResponse: {
+            /** Texthash */
+            textHash: string;
             /** Volumes */
             volumes: {
                 [key: string]: unknown;

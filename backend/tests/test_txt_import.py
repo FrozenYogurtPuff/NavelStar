@@ -318,22 +318,24 @@ def test_preview_full_text_and_hash_only_are_equivalent(tmp_path):
             json={"textHash": ManuscriptPreviewCache.text_hash(text), "overrides": {}},
         )
     assert full.status_code == hashed.status_code == 200
+    assert full.json()["textHash"] == hashed.json()["textHash"] == ManuscriptPreviewCache.text_hash(text)
     assert hashed.json() == full.json()
 
 
-def test_preview_never_creates_history_snapshot(tmp_path, monkeypatch):
+def test_preview_never_creates_history_snapshot(tmp_path):
     p = tmp_path / "preview-no-history.navelstar"
     empty_package(p)
-    calls = []
-    monkeypatch.setattr("backend.app.ensure_session_snapshot", lambda package: calls.append(package))
     text = "第一章 新章\n正文。"
     with TestClient(create_app(p)) as c:
+        before = c.get("/history")
         full = c.post("/import/manuscript/preview", json={"text": text, "overrides": {}})
         cached = c.post("/import/manuscript/preview", json={"textHash": ManuscriptPreviewCache.text_hash(text), "overrides": {}})
         missing = c.post("/import/manuscript/preview", json={"textHash": "0" * 64, "overrides": {}})
+        after = c.get("/history")
+    assert before.status_code == after.status_code == 200
     assert full.status_code == cached.status_code == 200
     assert missing.status_code == 404
-    assert calls == []
+    assert after.json() == before.json()
 
 
 def test_history_guard_skips_preview_with_trailing_slash(tmp_path, monkeypatch):
@@ -395,6 +397,28 @@ def test_preview_cache_evicts_least_recently_used_entry():
     with pytest.raises(PreviewTextMissingError):
         cache.preview(text=None, text_hash=hashes[0], overrides={})
     assert cache.preview(text=None, text_hash=hashes[1], overrides={})[0] == hashes[1]
+
+
+def test_preview_cache_evicts_by_utf8_bytes_and_does_not_retain_oversized_text():
+    now = [0.0]
+    cache = ManuscriptPreviewCache(
+        max_bytes=10,
+        max_entry_bytes=8,
+        ttl_seconds=100,
+        clock=lambda: now[0],
+    )
+    first = "甲甲"  # 6 UTF-8 bytes
+    second = "乙乙"  # 6 UTF-8 bytes; the oldest entry must make room.
+    first_hash = cache.preview(text=first, text_hash=None, overrides={})[0]
+    second_hash = cache.preview(text=second, text_hash=None, overrides={})[0]
+    with pytest.raises(PreviewTextMissingError):
+        cache.preview(text=None, text_hash=first_hash, overrides={})
+    assert cache.preview(text=None, text_hash=second_hash, overrides={})[0] == second_hash
+
+    oversized = "丙" * 3  # 9 UTF-8 bytes, above the single-source limit.
+    oversized_hash = cache.preview(text=oversized, text_hash=None, overrides={})[0]
+    with pytest.raises(PreviewTextMissingError):
+        cache.preview(text=None, text_hash=oversized_hash, overrides={})
 
 
 def test_preview_and_import_share_split_result_and_import_appends(tmp_path):

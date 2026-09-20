@@ -1,7 +1,6 @@
 """Pure TXT manuscript splitting shared by preview and import."""
 from __future__ import annotations
 
-import copy
 import hashlib
 import re
 from collections import Counter, OrderedDict
@@ -39,9 +38,15 @@ _UNITS_VOLUME = "卷部集篇"
 _SPECIAL = "楔子|序章|序幕|引子|尾声|终章|后记|番外|外传|序言|前言|序"
 _NUM = r"[0-9０-９零〇一二两三四五六七八九十百千万]+"
 
-# A preview is short-lived editing state, not authoritative user data. Thirty-two
-# manuscripts covers several open import dialogs without letting abandoned uploads
-# retain memory indefinitely; a 15-minute sliding TTL covers normal override editing.
+# Preview source is short-lived editing state, not authoritative user data. The cache
+# admits at most 32 MiB of UTF-8 source across 32 entries, with no single source above
+# 8 MiB. CPython may use up to four bytes per Unicode code point, so cached source is
+# at worst about 128 MiB plus 32 small entry/hash objects. Split results are deliberately
+# not retained; this keeps the bound meaningful for this single-author desktop service.
+# An oversized upload is still previewed and hashed, but a later hash-only request must
+# ask the client to resend it. A 15-minute sliding TTL covers normal override editing.
+PREVIEW_CACHE_MAX_BYTES = 32 * 1024 * 1024
+PREVIEW_CACHE_MAX_ENTRY_BYTES = 8 * 1024 * 1024
 PREVIEW_CACHE_CAPACITY = 32
 PREVIEW_CACHE_TTL_SECONDS = 15 * 60
 
@@ -53,8 +58,7 @@ class PreviewTextMissingError(Exception):
 @dataclass
 class _PreviewCacheEntry:
     text: str
-    overrides: tuple[tuple[int, str], ...]
-    result: dict[str, Any]
+    byte_size: int
     expires_at: float
 
 
@@ -65,29 +69,36 @@ class ManuscriptPreviewCache:
         self,
         *,
         capacity: int = PREVIEW_CACHE_CAPACITY,
+        max_bytes: int = PREVIEW_CACHE_MAX_BYTES,
+        max_entry_bytes: int = PREVIEW_CACHE_MAX_ENTRY_BYTES,
         ttl_seconds: float = PREVIEW_CACHE_TTL_SECONDS,
         clock: Callable[[], float] = monotonic,
     ) -> None:
-        if capacity < 1 or ttl_seconds <= 0:
-            raise ValueError("preview cache capacity and TTL must be positive")
+        if capacity < 1 or max_bytes < 1 or max_entry_bytes < 1 or ttl_seconds <= 0:
+            raise ValueError("preview cache limits and TTL must be positive")
+        if max_entry_bytes > max_bytes:
+            raise ValueError("preview cache entry limit cannot exceed total byte limit")
         self._capacity = capacity
+        self._max_bytes = max_bytes
+        self._max_entry_bytes = max_entry_bytes
         self._ttl_seconds = ttl_seconds
         self._clock = clock
         self._entries: OrderedDict[str, _PreviewCacheEntry] = OrderedDict()
+        self._total_bytes = 0
         self._lock = Lock()
 
     @staticmethod
     def text_hash(text: str) -> str:
         return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
-    @staticmethod
-    def _override_key(overrides: Mapping[int, str] | None) -> tuple[tuple[int, str], ...]:
-        return tuple(sorted((int(line), kind) for line, kind in (overrides or {}).items()))
+    def _remove(self, text_hash: str) -> None:
+        entry = self._entries.pop(text_hash)
+        self._total_bytes -= entry.byte_size
 
     def _remove_expired(self, now: float) -> None:
         expired = [key for key, entry in self._entries.items() if entry.expires_at <= now]
         for key in expired:
-            del self._entries[key]
+            self._remove(key)
 
     def preview(
         self,
@@ -96,40 +107,38 @@ class ManuscriptPreviewCache:
         text_hash: str | None,
         overrides: Mapping[int, str] | None,
     ) -> tuple[str, dict[str, Any]]:
-        """Split uploaded text or retrieve it by hash, recomputing changed overrides."""
-        override_key = self._override_key(overrides)
+        """Split uploaded text or retrieve it by hash, recomputing from cached source."""
         with self._lock:
             now = self._clock()
             self._remove_expired(now)
             if text is not None:
                 resolved_hash = self.text_hash(text)
-                existing = self._entries.get(resolved_hash)
-                if existing is not None and existing.overrides == override_key:
-                    result = existing.result
-                else:
-                    result = split_manuscript(text, overrides)
-                self._entries[resolved_hash] = _PreviewCacheEntry(
-                    text=text,
-                    overrides=override_key,
-                    result=result,
-                    expires_at=now + self._ttl_seconds,
-                )
+                byte_size = len(text.encode("utf-8"))
+                if resolved_hash in self._entries:
+                    self._remove(resolved_hash)
+                if byte_size <= self._max_entry_bytes:
+                    self._entries[resolved_hash] = _PreviewCacheEntry(
+                        text=text,
+                        byte_size=byte_size,
+                        expires_at=now + self._ttl_seconds,
+                    )
+                    self._total_bytes += byte_size
+                    while (
+                        len(self._entries) > self._capacity
+                        or self._total_bytes > self._max_bytes
+                    ):
+                        oldest_hash = next(iter(self._entries))
+                        self._remove(oldest_hash)
             else:
                 if text_hash is None or text_hash not in self._entries:
                     raise PreviewTextMissingError
                 resolved_hash = text_hash
                 entry = self._entries[resolved_hash]
-                if entry.overrides != override_key:
-                    entry.result = split_manuscript(entry.text, overrides)
-                    entry.overrides = override_key
                 entry.expires_at = now + self._ttl_seconds
-                result = entry.result
+                text = entry.text
+                self._entries.move_to_end(resolved_hash)
 
-            self._entries.move_to_end(resolved_hash)
-            while len(self._entries) > self._capacity:
-                self._entries.popitem(last=False)
-            # Keep cached results private from callers that may decorate response data.
-            return resolved_hash, copy.deepcopy(result)
+            return resolved_hash, split_manuscript(text, overrides)
 
 
 def _number(value: str) -> int | None:

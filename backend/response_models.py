@@ -385,6 +385,7 @@ class IndexRebuildResponse(ResponseModel):
 
 
 class TxtPreviewResponse(ResponseModel):
+    text_hash: str
     volumes: list[dict[str, object]]
     chapters: list[dict[str, object]]
     rejected: list[dict[str, object]]

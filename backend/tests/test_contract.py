@@ -280,7 +280,7 @@ def test_write_responses_describe_contract_shapes(
         ("get", "/cards/{kind}/{card_id}/existence-impact"): ("CardExistenceImpact", {"snapshotsOutsideRange"}),
         ("get", "/search"): ("SearchResults", {"query", "truncated", "hits"}),
         ("get", "/search/semantic"): ("SemanticSearchResults", {"query", "available", "calibrated", "stale", "reason", "truncated", "hits"}),
-        ("post", "/import/manuscript/preview"): ("TxtPreviewResponse", {"volumes", "chapters", "rejected"}),
+        ("post", "/import/manuscript/preview"): ("TxtPreviewResponse", {"textHash", "volumes", "chapters", "rejected"}),
         ("post", "/import/manuscript"): ("TxtImportResponse", {"revision", "volumes", "chapters"}),
         ("post", "/search/index/rebuild"): ("IndexRebuildResponse", {"chunks", "reused", "embedded", "model", "profileId", "indexedRevision"}),
         ("get", "/search/index"): ("IndexStatus", {"built", "model", "profileId", "indexedRevision", "currentRevision", "chunks", "stale", "mismatch", "reason"}),
