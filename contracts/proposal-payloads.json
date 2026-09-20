@@ -1,0 +1,24 @@
+{
+  "why": "提议记录 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。它不同于采纳 application 的形状。",
+  "kinds": {
+    "beat.add": {"always": ["beatId", "chapterId", "afterId", "title", "rangeStart", "rangeEnd", "color", "tailFollowing"], "nullable": ["afterId", "rangeStart", "rangeEnd", "color"], "omittable": []},
+    "beat.remove": {"always": ["beatId"], "nullable": [], "omittable": []},
+    "beat.move": {"always": ["beatId", "chapterId", "afterId"], "nullable": ["afterId"], "omittable": []},
+    "beat.range": {"always": ["beatId", "rangeStart", "rangeEnd"], "nullable": ["rangeStart", "rangeEnd"], "omittable": []},
+    "beat.split": {"always": ["beatId", "newBeatId", "offset", "newTitle", "preview"], "nullable": [], "omittable": []},
+    "beat.merge": {"always": ["beatIds", "keepBeatId", "preview"], "nullable": [], "omittable": []},
+    "chapter.rename": {"always": ["chapterId", "title"], "nullable": [], "omittable": []},
+    "chapter.add": {"always": ["chapterId", "volumeId", "afterId", "title", "text", "outline"], "nullable": ["volumeId", "afterId"], "omittable": []},
+    "chapter.remove": {"always": ["chapterId"], "nullable": [], "omittable": []},
+    "chapter.move": {"always": ["chapterId", "volumeId", "afterId"], "nullable": ["volumeId", "afterId"], "omittable": []},
+    "chapter.split": {"always": ["chapterId", "newChapterId", "offset", "newTitle", "preview"], "nullable": [], "omittable": []},
+    "chapter.merge": {"always": ["chapterIds", "keepChapterId", "preview"], "nullable": [], "omittable": []},
+    "material.add": {"always": ["materialId", "title", "body", "useWhen", "afterId"], "nullable": ["afterId"], "omittable": []},
+    "material.edit": {"always": ["materialId", "before", "after"], "nullable": [], "omittable": []},
+    "card.add": {"always": ["id", "title", "type", "description", "exists_from", "exists_until"], "nullable": ["exists_from", "exists_until"], "omittable": []},
+    "writing.rule.add": {"always": ["ruleId", "text"], "nullable": [], "omittable": []}
+  },
+  "shapeExamples": {
+    "card.existence": {"always": [], "nullable": [], "omittable": ["exists_from", "exists_until"]}
+  }
+}
