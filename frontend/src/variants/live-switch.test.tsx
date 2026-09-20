@@ -342,3 +342,63 @@ describe("开关只剩设置页那一处（2026-09-18 作者撤掉协作栏那�
     expect(session().liveTarget).toBeNull();
   });
 });
+
+/**
+ * 胶囊够宽才浮（作者 2026-09-20：「live mode 的胶囊仍然占高度，我希望它不改变原有的
+ * 界面，是在上方float出现的，现在会将整体布局往下移动。」；CONTROL 裁的是 D 案：
+ * 够宽就浮，窄了退回今天的占一行）。
+ *
+ * **jsdom 量不出「盖没盖住谁」**（那边没有排版），所以这里守的是**形态**：宽了不占高度、
+ * 窄了占一行。真的「三页抬头零重叠」在 `e2e/live-capsule-float.spec.ts` 里量。
+ */
+describe("live 胶囊 · 够宽才浮", () => {
+  const setWidth = (width: number) => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+  };
+  const wrapper = () =>
+    document.querySelector("[data-live-capsule]")?.parentElement ?? null;
+
+  it("够宽：浮着——那一层不占高度，位置不变", () => {
+    setWidth(1440);
+    open();
+    arrive(rename("i1", "c1", "夜巡"));
+
+    const shell = wrapper();
+    expect(shell, "胶囊没亮，这一条问的不是它该问的事").not.toBeNull();
+    /*
+      「浮」在这一版的做法是**把外层压成 0 高**，不是绝对定位：位置和占一行时一模一样，
+      只是不再把下面那一屏往下推。所以判据就是那一格在不在（`data-live-capsule-float`），
+      外加它真的带着 `h-0`。
+    */
+    expect(shell).toHaveAttribute("data-live-capsule-float");
+    expect((shell as HTMLElement).className).toMatch(/\bh-0\b/);
+  });
+
+  it("窄了：退回占一行——不浮，也就不会盖住谁", () => {
+    setWidth(1024);
+    open();
+    arrive(rename("i1", "c1", "夜巡"));
+
+    const shell = wrapper();
+    expect(shell).not.toBeNull();
+    // 窄档退回今天的行为：占一行、把内容往下推。今天那样本来就能用，不是坏的。
+    expect(shell).not.toHaveAttribute("data-live-capsule-float");
+    expect((shell as HTMLElement).className).not.toMatch(/\bh-0\b/);
+    expect((shell as HTMLElement).className).toMatch(/\bpt-3\b/);
+  });
+
+  it("改窗宽会跟着换形态 —— 这是 D 案认下的那一处跳", () => {
+    setWidth(1024);
+    open();
+    arrive(rename("i1", "c1", "夜巡"));
+    expect(wrapper()).not.toHaveAttribute("data-live-capsule-float");
+
+    act(() => {
+      setWidth(1440);
+      window.dispatchEvent(new Event("resize"));
+    });
+
+    // 换页不跳（三页共用这一枚），改窗宽才跳——这一条把那个取舍钉下来。
+    expect(wrapper()).toHaveAttribute("data-live-capsule-float");
+  });
+});

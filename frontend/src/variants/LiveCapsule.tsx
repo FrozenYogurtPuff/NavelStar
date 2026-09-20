@@ -1,4 +1,10 @@
+import { useEffect, useState } from "react";
 import { useSession } from "../session";
+import {
+  CAPSULE_BODY_CLASS,
+  capsuleShellClass,
+  FLOAT_MIN_WIDTH,
+} from "./liveCapsuleLayout";
 
 /**
  * live mode 那枚 navigation 胶囊：**第几处 · 上一处 / 下一处 · 退出**。
@@ -46,11 +52,24 @@ import { useSession } from "../session";
  * 那么高的余量）；顶上没有这样一段余量，硬浮就是盖字。~~要真做成浮的，得先给三页顶部
  * 各留一段余量——那是 L4 起胶囊上另外两页时一起算的账，不在这一单里。~~
  *
- * **2026-09-18 起了另外两页，这笔账的结论是「不浮」**：三页的抬头各不一样（创作页是
- * 面包屑 + 「自动保存 · 本章历史」，故事计划是「故事线 / 大纲 / 时间轴 / 时序图」四个
- * 分页，世界观是「设定卡 / 参考资料」两个），要浮就得给三处各留一段余量、各量一遍，
- * 而三处的余量一旦不一样，胶囊在换页时就会跳。占一行是把整屏往下推同样的高度，谁的
- * 抬头都不会被盖住，换页也不跳——代价只有 live 亮着时那 40 来个像素，退出就还回去。
+ * ~~**2026-09-18 起了另外两页，这笔账的结论是「不浮」**~~——**2026-09-20 作者推翻了它**：
+ * 「live mode 的胶囊仍然占高度，我希望它不改变原有的界面，是在上方float出现的，现在会
+ * 将整体布局往下移动。」
+ *
+ * 新的结论是**按窗宽分档**（CONTROL 2026-09-20 裁的 D 案）：够宽就浮，窄了退回占一行。
+ * 理由是作者抱怨的是「整体布局被往下推」，而这个毛病**只在宽屏上真正困扰他**（他发来的
+ * 截图都是宽屏）；窄窗口退回今天的行为不是退步——今天那样本来就能用，不是坏的。
+ *
+ * 另外三条各自被否掉的理由，一并记下，省得下一个人再试一遍：
+ *
+ * - **把胶囊收窄到塞进空隙**：空隙随章名变长而缩小，等于把一个保证换成一个赌；
+ * - **按空隙动态决定浮不浮**：换页会跳，正是 2026-09-18 否掉浮层的那条理由；
+ * - **让创作页那一组横向让位**：仍然是「live 一亮，抬头就换个位置」，只是方向从竖的
+ *   换成横的。
+ *
+ * 阈值怎么来的、量到什么，见下面 `FLOAT_MIN_WIDTH`。**「浮低一点、躲进抬头下面那条空带」
+ * 这条路先被排除了**：空带只有创作 12px / 故事计划 1px / 世界观 2px（2026-09-20 量的），
+ * 而胶囊高 34px，三页都塞不下。
  *
  * ## 退出是两件不同的事
  *
@@ -59,18 +78,53 @@ import { useSession } from "../session";
  * 是**手上这一条**（`clearChangePreview`），live 还开着，队列里没看过的照旧排着。两颗
  * 按钮不同名，也不是同一件事，所以都留着。
  */
+
+/**
+ * 这一刻够不够宽。
+ *
+ * 认 `window.innerWidth` 而不是 CSS 断点：这一层要按宽度**换一种布局**（占位 / 不占位），
+ * 不只是换个样子，而那件事 React 这边得知道。
+ */
+function useWideEnough(): boolean {
+  const [wide, setWide] = useState(
+    () => typeof window !== "undefined" && window.innerWidth >= FLOAT_MIN_WIDTH,
+  );
+  useEffect(() => {
+    const onResize = () => setWide(window.innerWidth >= FLOAT_MIN_WIDTH);
+    onResize();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+  return wide;
+}
+
 export function LiveCapsule() {
   const session = useSession();
   const nav = session.liveNav;
+  const floats = useWideEnough();
   if (!session.liveEnabled || nav === null) return null;
 
+  /*
+    **浮的做法是把外层压成 0 高，不是绝对定位。**
+
+    位置和占一行时**一模一样**（还是 `TopBar` 底下、水平居中），只是这一层不再占高度，
+    于是下面那一屏不往下让——作者要的正是这个（「我希望它不改变原有的界面，是在上方
+    float出现的，现在会将整体布局往下移动」）。
+
+    不用 `absolute` 是因为那样要自己算 `top`：顶栏 68px、错误提示条有没有出现、各页抬头
+    多高——每一样变了都要跟着改一个数。压成 0 高把这些全绕开了：它还在原来那个位置上，
+    只是不再把别人推走。
+  */
   return (
-    <div className="flex shrink-0 justify-center px-10 pb-2 pt-3">
+    <div
+      data-live-capsule-float={floats ? "" : undefined}
+      className={capsuleShellClass(floats)}
+    >
       <div
         data-live-capsule=""
         role="group"
         aria-label="live mode 导航"
-        className="flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#e2d9cd] bg-white px-2 py-1 text-[13px] text-[#6b6157] shadow-[0_6px_18px_rgba(73,58,43,0.12)]"
+        className={`${CAPSULE_BODY_CLASS} ${floats ? "pointer-events-auto mt-3" : ""}`}
       >
         {/*
           **这一格永不折行、也不许被压窄**（`shrink-0 whitespace-nowrap`）。这条口径是
