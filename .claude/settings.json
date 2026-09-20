@@ -55,6 +55,16 @@
             "timeout": 30
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 .claude/hooks/commit-guard.py",
+            "timeout": 10
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
