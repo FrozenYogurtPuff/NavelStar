@@ -14,6 +14,7 @@ import {
   chapterHeading,
   // 本文件里 `chapterLabel` 已经是那行小字的名字，进口时改个名，免得两者对撞。
   chapterLabel as modelChapterLabel,
+  UNVOLUMED_TITLE,
   nodeById,
   nodeLabel,
   planAfterIdOf,
@@ -276,9 +277,29 @@ function OutlineJump({
      * 的尺寸一个都没动**：可点面积是这个仓库反复付过代价的东西，行矮下去不该拿它换。
      * `justify-between` 还在——行被纲目撑高时，两颗仍旧一上一下贴着行的两端。
      */
-    <span className="flex shrink-0 flex-col items-center justify-between self-stretch">
-      {jump}
-      {/* 平时是淡的，指到这一行才实：删章不该是一行里第二显眼的东西。
+    /*
+      **两颗横着并排，不再竖着摞**（作者 2026-09-20：「现在列高太窄了。导致x按钮
+      overflow了」）。
+
+      为什么会窄：~~竖着摞的 24 + 16 = 40px 就是章那一行的地板~~——这句话在这一摞排在
+      行里的时候成立。2026-09-20 把它挪出流、叠到行上之后（那一处的注释说了为什么），
+      它就不再撑着行了，行落回按钮自己的 29px，而这一摞还是 40px，于是 × 掉到下一行去，
+      压在下一章上面还点得着。
+
+      两条路：把行撑回 40px，或者两颗横过来。**选横过来**：
+      - 行高一个像素都不用加。作者这本书 300 章，行高每多 4px 就是一屏少看两章
+        （CONTROL 2026-09-20 点名的代价），而竖排要的是 +11px；
+      - 两颗按钮**自己的尺寸一个没动**（24 和 16）——可点面积是这个仓库反复付过代价的
+        东西，行矮下去不该拿它换；
+      - ↗ 仍旧是最右边那一颗，卷、章两行的 ↗ 右缘照旧对齐（× 排在它左边）。
+
+      ~~`justify-between self-stretch`（行被纲目撑高时两颗一上一下贴着行的两端）~~随这
+      一次作废：横排之后它们在行里竖直居中，纲目把行撑高也不会把两颗拉开。
+    */
+    <span className="flex shrink-0 items-center gap-0.5">
+      {/* × 排在 ↗ 左边：右边那一颗要和卷那一行的 ↗ 对齐。
+
+          平时是淡的，指到这一行才实：删章不该是一行里第二显眼的东西。
           `focus-visible` 那一支管键盘——只靠 `group-hover` 的话，Tab 走过来的人
           面对的是一颗看不见的按钮。 */}
       <button
@@ -289,6 +310,7 @@ function OutlineJump({
       >
         <Glyph name="close" />
       </button>
+      {jump}
     </span>
   );
 }
@@ -882,7 +904,9 @@ function StructureTree({
                       记号那几档**顶掉**「当前章 / 悬停」那一档，不和它拼在一起：两边都写
                       `bg-`，谁赢看的是生成的样式表里谁在后面，那不是这里说了算的。
                     */
-                    className={`group mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
+                    /* `relative` 是给底下那一摞 ↗ × 的：它 2026-09-20 起**叠在这一行
+                       上**、不再占位（见那一处的注释）。 */
+                    className={`group relative mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
                       dimmed ? "pointer-events-none opacity-35" : ""
                     } ${
                       mark !== undefined
@@ -1020,8 +1044,19 @@ function StructureTree({
                         字数 + 那句话 + ↗ ×」，先被挤掉的是名字（1024 的截图上「青绫纸」
                         削成了「青...」）。这一刻要说的是这一行在被动，字数不是。
                       */}
+                      {/*
+                        **指到这一行时字数让位给 ↗ ×**（2026-09-20）。两样东西叠在同一
+                        处，所以是一次原地交换，不是谁把谁挤走：行宽一个像素都不动。
+
+                        代价照实记：指着一行的时候看不见它的字数。换来的是那 24px 不再
+                        是死空间——作者报的「这个章节条目右侧空出来一块，没有顶满」就是
+                        它（实测：章名被截到 100px 就出省略号，而右边还空着 34px）。
+
+                        `group-focus-within` 和 `group-hover` 一对：Tab 走到 ↗ 上时那两颗
+                        也会显形，不一起让位的话两样字会叠在一起。
+                      */}
                       {itemCount > 0 && mark === undefined && (
-                        <span className="text-[12px] text-[#aaa095]">
+                        <span className="text-[12px] text-[#aaa095] transition group-hover:opacity-0 group-focus-within:opacity-0">
                           {itemCount}
                         </span>
                       )}
@@ -1038,6 +1073,21 @@ function StructureTree({
                         {liveMarkLabel(mark)}
                       </span>
                     )}
+                    {/*
+                      ~~↗ × 那一摞排在行里、占一格 24px 的位~~——那 24px **平时是看不见
+                      的**（两颗都 `opacity-0`，指到这一行才实），于是每一行右边都有一块
+                      谁也用不上的空地，而左边的章名已经在出省略号了。作者 2026-09-20：
+                      「这个章节条目右侧空出来一块，没有顶满，有问题啊」。
+
+                      所以改成**叠在行上**：挪出流之后那颗按钮一直铺到行的右边，章名那一
+                      格跟着多拿 28px（实测 100 → 128，14px 的字多两个）。
+
+                      原来不敢条件渲染的两条理由，叠加层都没有违反：
+                      - 「一进一出就改行宽」——它根本不在流里，行宽从头到尾不动；
+                      - 「卷、章两行的 ↗ 右缘对齐立刻作废」——`right-1` 就是卷那一行的
+                        `pr-1`，右缘照旧对齐。
+                    */}
+                    <span className="pointer-events-none absolute inset-y-0 right-1 z-10 flex [&>*]:pointer-events-auto">
                     <OutlineJump
                       scope="chapter"
                       targetId={item.id}
@@ -1056,6 +1106,7 @@ function StructureTree({
                         );
                       }}
                     />
+                    </span>
                   </div>
                   {chapter !== null && item.id === chapter.id && beatsFoldedFor !== item.id && (
                     <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
@@ -5154,7 +5205,23 @@ export function WriteSurface() {
                 一个字符串），判据才分得开「卷名」和「号」这两样。
               */}
               <div className="flex items-center gap-2 text-[13px] text-[#a0958a]">
-                <span>{session.planWork.volumes.find((volume) => volume.id === chapter.volumeId)?.title}</span>
+                {/*
+                  没有卷的那一支：印「未分卷」，**不是印一个空的**（作者 2026-09-20：
+                  「未分卷的话应该显示 未分卷·第1章」）。空的时候画出来是
+                  「· 第1章」——一根挂在半空的点，前面还空着一段，正是上面那句
+                  「号是空串就连分隔一起不画」想避免的样子，只是漏在了卷这一半。
+
+                  `??` 同时接住两种「认不到卷」：`volumeId` 是 null，和它指着一个这个
+                  包里已经没有的卷。判定和 `volumeBuckets` 那一刀一致——侧栏把这两类章
+                  收进同一个「未分卷」桶，抬头这里得给出同一个答案。
+
+                  说法取 `UNVOLUMED_TITLE`，不另写一个串：屏幕上两种说法比没有说法更糟。
+                */}
+                <span>
+                  {session.planWork.volumes.find(
+                    (volume) => volume.id === chapter.volumeId,
+                  )?.title ?? UNVOLUMED_TITLE}
+                </span>
                 {chapterNumber !== "" && (
                   <>
                     <span aria-hidden>·</span>

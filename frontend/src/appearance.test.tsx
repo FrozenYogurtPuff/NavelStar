@@ -364,6 +364,21 @@ describe("排版面板 · 点一下就改那一份设置", () => {
     expect(getAppearance().indent).toBe(2);
   });
 
+  it("面板底下**没有**那句说明（作者 2026-09-20 让删掉的那一块）", () => {
+    const panel = openPanel();
+
+    /*
+     * 作者原话：「这几样跟着你走，不跟着书走：换一本书还是这个排版。 删除这个描述，
+     * 不需要下面的这个section」。整块连同那条分隔线一起撤了。
+     *
+     * **删的是这句话，不是行为**：这几样照旧存全局、跟着人走——那一条判据在上面
+     * 「换一本书，这几样一个都不跟着换」和「改排版不发任何请求」，两条都还在、还绿。
+     * 按文案查，不按 class 查：换个写法照样要红。
+     */
+    expect(panel.textContent ?? "").not.toContain("跟着你走");
+    expect(panel.textContent ?? "").not.toContain("换一本书还是这个排版");
+  });
+
   it("字体给的是一份列表，不是一个输入框", () => {
     const panel = openPanel();
     const fonts = within(panel).getByRole("group", { name: "字体" });

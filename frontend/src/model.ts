@@ -1311,6 +1311,18 @@ export function planNodeAtCaret(
  * `title` 是 "未分卷" 的假卷，调用方就得靠比字符串来认它，而作者完全可以把一个真
  * 的卷取名叫「未分卷」。所以这件事写在类型上，不写在标题上。
  */
+/**
+ * 「未分卷」这四个字，**屏幕上只有这一处出处**。
+ *
+ * 它是一个**显示用的说法**，不是身份：认不认领得看 `VolumeBucket.volume === null`，
+ * 而不是比这个串（上面那段说的就是这件事——作者完全可以把一个真的卷取名叫「未分卷」）。
+ *
+ * 提成常量是 2026-09-20 的事：正文抬头那一行漏了「没有卷」这一支，画出来是「· 第1章」
+ * （空卷名 + 一根挂在半空的点）。补那一处的时候另造一个词的话，屏幕上就会有两种说法，
+ * 而作者原话是「未分卷的话应该显示 未分卷·第1章」——用的正是侧栏那一组的名字。
+ */
+export const UNVOLUMED_TITLE = "未分卷";
+
 export type VolumeBucket = {
   /** `null` 就是「未分卷」那一桶。 */
   volume: Volume | null;
@@ -1347,7 +1359,14 @@ export function volumeBuckets(work: Work): VolumeBucket[] {
     })),
     ...(orphans.length === 0
       ? []
-      : [{ volume: null, key: "未分卷", title: "未分卷", chapters: orphans }]),
+      : [
+          {
+            volume: null,
+            key: UNVOLUMED_TITLE,
+            title: UNVOLUMED_TITLE,
+            chapters: orphans,
+          },
+        ]),
   ];
 }
 

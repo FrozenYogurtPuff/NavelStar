@@ -270,3 +270,164 @@ test("拖动时鼠标形状对、不选中文字；松手就撤掉", async ({ pa
   expect(released.userSelect).toBe("");
   expect(released.cursor).toBe("");
 });
+
+/**
+ * 章名被截断，**当且仅当**它已经没有剩余空间可用（作者 2026-09-20：「这个章节条目右侧
+ * 空出来一块，没有顶满，有问题啊，修出问题来了」）。
+ *
+ * 作者看到的那一行是「· 23 爱吃瓜的大… 2403」：章名出了省略号，字数右边却空着一大块。
+ * 量出来那块空地是 34px，其中 24px 是 ↗ × 那一摞占的位——**而那两颗平时是看不见的**。
+ *
+ * 样例书里的章名都只有两三个字、不会截断，所以这一条自己动手造那一行：改个长名字、
+ * 灌两千多字凑出四位数的字数。不造的话它会在一个「没有截断」的前提上永远绿。
+ */
+test("章名被截断时，那一行右边没有剩下的空间", async ({ page }) => {
+  await page.goto(world.baseURL);
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByText("南市", { exact: true }).first().click();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+
+  // 抬头上那颗章名按钮点开就是输入框。
+  await page.locator("h1 button").first().click();
+  const nameBox = page.getByRole("textbox", { name: "章标题" });
+  await nameBox.fill("爱吃瓜的大西瓜和他的朋友们");
+  await nameBox.press("Enter");
+
+  const editor = page.getByRole("textbox", { name: "章节正文" });
+  await editor.click();
+  /*
+   * **先清空**：整份用例共用一个世界，上面那条「段与段之间」已经往这一章里写过字，
+   * 不清的话这里灌进去的是追加，字数不是 2403（2026-09-20 实测踩过一次）。
+   */
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.keyboard.press("Backspace");
+  // `insertText` 一次到位；一个一个敲两千多字会把这条用例拖到几分钟。
+  await page.keyboard.insertText("字".repeat(2403));
+  // 等那一行上真的出现四位数的字数——问「四位数」不问具体那个数，免得又被别处的字数干扰。
+  await expect(page.getByText(/^\d{4}$/).first()).toBeVisible();
+
+  const row = await page.evaluate((name: string) => {
+    /*
+     * 认**改过名的那一行**，不是第一行。第一行是「入司」，名字两个字，根本不会截断
+     * ——按第一行去量的话这条用例会在「没有截断」上直接绿掉（2026-09-20 实测踩过）。
+     */
+    const jump = [...document.querySelectorAll("button")].find((one) => {
+      const label = one.getAttribute("aria-label") ?? "";
+      return /去故事计划改.*的章纲$/.test(label) && label.includes(name);
+    });
+    const line = jump?.closest("[data-tree-row]")?.firstElementChild as HTMLElement | null;
+    if (line === null || line === undefined) return null;
+    const button = line.querySelector("button") as HTMLElement;
+    const kids = [...button.children] as HTMLElement[];
+    const titleCell = kids.find((k) => k.className.includes("flex-1")) as HTMLElement;
+    const inner = titleCell.firstElementChild as HTMLElement;
+    const count = kids[kids.length - 1];
+    const lineBox = line.getBoundingClientRect();
+    const style = getComputedStyle(line);
+    return {
+      clipped: inner.scrollWidth > inner.clientWidth,
+      titleWidth: Math.round(titleCell.getBoundingClientRect().width),
+      fontSize: Number.parseFloat(getComputedStyle(inner).fontSize),
+      countRight: Math.round(count.getBoundingClientRect().right),
+      // 行自己的内容右沿（去掉它的右内边距）。
+      contentRight: Math.round(lineBox.right - Number.parseFloat(style.paddingRight)),
+      buttonRight: Math.round(button.getBoundingClientRect().right),
+    };
+  }, "爱吃瓜的大西瓜");
+
+  expect(row, "没找到那一行").not.toBeNull();
+  const seen = row as NonNullable<typeof row>;
+
+  // 前提：这一行的章名**真的被截断了**。不截断的话下面那一句问的不是作者报的那件事。
+  expect(seen.clipped).toBe(true);
+
+  /*
+   * 那就不许还有空间。「有空间」写成**一个字的宽度**：省略号出现时，剩下的空地要是还能
+   * 再放下一个字，那就是白白截掉了一个字——正是作者说的「没有顶满」。
+   * 不写死像素：字号一改，「一个字」跟着改。
+   */
+  expect(seen.contentRight - seen.countRight).toBeLessThan(seen.fontSize);
+
+  // 那颗按钮一直铺到行的内容右沿：↗ × 那一摞叠在它上面，不再从它身上切走 24px。
+  expect(seen.buttonRight).toBe(seen.contentRight);
+});
+
+/**
+ * ↗ 和 × **待在自己那一行里**（作者 2026-09-20：「现在列高太窄了。导致x按钮overflow了」
+ * ——截图上 × 掉到下一行，压在下一章上面）。
+ *
+ * 这一条是上面那条的连带：把 ↗ × 那一摞挪出流之后，它不再撑着行，行落回按钮自己的高度，
+ * 而竖着摞的两颗还是 24 + 16 = 40px。治法是把两颗横过来（理由写在 `OutlineJump` 上：
+ * 行高一个像素不加——这本书 300 章，行高每多 4px 就是一屏少看两章）。
+ *
+ * 三条都写成**关系**，不写死像素：行高会随字号、纲目预览变。
+ */
+test("章节行：↗ × 不越出自己那一行，相邻两行不重叠，选中与否行高一致", async ({ page }) => {
+  await page.goto(world.baseURL);
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+
+  const rows = await page.evaluate(() => {
+    const box = (node: Element | null) => {
+      if (node === null) return null;
+      const r = node.getBoundingClientRect();
+      return { top: r.top, bottom: r.bottom, height: r.height };
+    };
+    return [...document.querySelectorAll("[data-tree-row]")]
+      .map((one) => {
+        const line = one.firstElementChild as HTMLElement;
+        const jump = line.querySelector("button[aria-label^='去故事计划改']");
+        const del = line.querySelector("button[aria-label^='删除']");
+        // 只要章那一行：卷那一行没有删除按钮。
+        if (jump === null || del === null) return null;
+        return {
+          /*
+           * 当前那一章认 `aria-expanded`（只有它那颗按钮带这个属性，用来收放节拍）。
+           * ~~`className.includes("bg-white")`~~ 认不出来：没选中的行带的是
+           * `hover:bg-white/60`，里面也有 "bg-white" 这几个字，于是每一行都被判成当前章
+           * （2026-09-20 实测踩过，`plain` 拿到 undefined）。
+           */
+          current: line.querySelector("button")?.hasAttribute("aria-expanded") === true,
+          line: box(line),
+          jump: box(jump),
+          del: box(del),
+        };
+      })
+      .filter((one) => one !== null);
+  });
+
+  expect(rows.length).toBeGreaterThan(2);
+
+  for (const row of rows) {
+    const line = row!.line!;
+    /*
+     * 两颗按钮的上下边界都落在这一行之内。**上下都要问**：只问下边界的话，一个「整个
+     * 往上跑」的摆法照样绿。
+     */
+    for (const button of [row!.jump!, row!.del!]) {
+      expect(button.bottom).toBeLessThanOrEqual(line.bottom);
+      expect(button.top).toBeGreaterThanOrEqual(line.top);
+    }
+  }
+
+  /*
+   * 相邻两行的可点区域不重叠。**量的是「这一行连同它两颗按钮」的最低处**，不是行自己的
+   * 下边界——作者报的正是「按钮压到下一行上面还点得着」，只量行框的话那件事看不见。
+   */
+  for (let at = 1; at < rows.length; at += 1) {
+    const above = rows[at - 1]!;
+    const below = rows[at]!;
+    const lowest = Math.max(above.line!.bottom, above.jump!.bottom, above.del!.bottom);
+    expect(lowest).toBeLessThanOrEqual(below.line!.top);
+  }
+
+  /*
+   * 选中的那一行和没选中的行**一样高**：不一样的话，点一下侧栏整棵树会跳一下。
+   * 夹具里第一章是当前章，所以两类都有。
+   */
+  const current = rows.find((one) => one!.current);
+  const plain = rows.find((one) => !one!.current);
+  expect(current, "夹具里没有当前章那一行").toBeDefined();
+  expect(plain, "夹具里没有未选中的行").toBeDefined();
+  expect(Math.round(current!.line!.height)).toBe(Math.round(plain!.line!.height));
+});

@@ -99,7 +99,14 @@ export function TypographyPanel({ buttonClassName }: { buttonClassName: string }
         <div
           role="group"
           aria-label="排版"
-          className="absolute left-0 top-[calc(100%+6px)] z-40 w-[320px] rounded-xl border border-[#e3dbd2] bg-white p-3 shadow-[0_12px_32px_rgba(73,58,43,0.16)]"
+          /* `pb-3.5` 比 `p-3` 多 2px：~~底下原来还有一块脚注~~（作者 2026-09-20：
+             「删除这个描述，不需要下面的这个section」），它连着那条分隔线一起撤了，
+             最后一行少了那块垫底就贴着边。**只补内边距，不补一句新的说明**。
+
+             那几样照旧跟着人走不跟着书走——撤掉的只是屏幕上这句话，理由写在
+             `appearance.ts` 头上，判据在 `appearance.test.tsx`「换一本书，这几样一个
+             都不跟着换」，两处都没动。 */
+          className="absolute left-0 top-[calc(100%+6px)] z-40 w-[320px] rounded-xl border border-[#e3dbd2] bg-white p-3 pb-3.5 shadow-[0_12px_32px_rgba(73,58,43,0.16)]"
         >
           <div className="flex flex-col gap-2.5">
             {row(
@@ -166,9 +173,6 @@ export function TypographyPanel({ buttonClassName }: { buttonClassName: string }
               ),
             )}
           </div>
-          <p className="mt-3 border-t border-[#f0eae2] pt-2 text-[12px] leading-5 text-[#a1968b]">
-            这几样跟着你走，不跟着书走：换一本书还是这个排版。
-          </p>
         </div>
       )}
     </div>

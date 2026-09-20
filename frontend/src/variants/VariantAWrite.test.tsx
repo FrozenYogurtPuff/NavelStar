@@ -12,6 +12,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
 import { markClass } from "../diff";
 import { manuscriptCharacterCount } from "../manuscript";
+import { UNVOLUMED_TITLE } from "../model";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ContextEntry } from "../contextList";
 // 真算法：上面那个 `vi.mock` 只换掉 `buildContextList`，其余照 `...actual` 透过去。
@@ -686,6 +687,84 @@ describe("正文抬头 · 卷、第X章、章名各占一行", () => {
     expect(h1.textContent).toBe("未命名");
     // 号还在——没名字不等于没号。
     expect(within(header).getByText("第1章")).toBeInTheDocument();
+  });
+
+  /**
+   * **没有卷的那一章，卷名那一格印「未分卷」，不是印一个空的。**
+   *
+   * 作者 2026-09-20：「未分卷的话应该显示 未分卷·第1章」。他看到的是「· 第1章」——
+   * 卷名那一格空着，分隔点还留着，前面还空着一段。这正是上面「号是空串就连分隔一起
+   * 不画」想避免的样子，只是漏在了卷这一半：合并成一行那一笔只想到了有卷的情形。
+   *
+   * 「未分卷」这四个字取的是**侧栏那一组的名字**（`model.ts` 的 `UNVOLUMED_TITLE`），
+   * 不另造一个词：同一件东西在屏幕上有两种说法，比没有说法更糟。
+   */
+  it("没有卷的那一章：抬头是「未分卷 · 第N章」，不是以分隔点开头", () => {
+    const orphaned: Work = {
+      ...work,
+      chapters: work.chapters.map((chapter, index) =>
+        index === 0 ? { ...chapter, volumeId: null } : chapter,
+      ),
+    };
+    render(
+      <SessionProvider work={orphaned} initialSurface="write">
+        <VariantA />
+      </SessionProvider>,
+    );
+    const { header } = manuscriptHeader();
+
+    const unvolumed = within(header).getByText(UNVOLUMED_TITLE);
+    /*
+     * 号**不写死**：把一章的 `volumeId` 抹成 null，它在叙事序里就排到所有卷后面去了
+     * （`buildNarrativeOrder` 的规矩），号跟着变。这一条问的是「卷名那一格印什么」，
+     * 不是「号是几」——写死一个号会让它红在一件它没打算问的事情上。
+     */
+    const number = within(header).getByText(/^第\d+章$/);
+    // 同一行（合并那一笔钉住的就是这件事），而且卷名在号前面。
+    expect(unvolumed.parentElement).toBe(number.parentElement);
+    expect(
+      unvolumed.compareDocumentPosition(number) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+
+    /*
+     * 再直说一遍作者看见的那个样子：**那一行不以分隔点开头**。只断「有『未分卷』三个
+     * 字」的话，一个「空格 · 未分卷 · 第1章」也绿。
+     */
+    const line = unvolumed.parentElement as HTMLElement;
+    expect((line.textContent ?? "").trim().startsWith("·")).toBe(false);
+    expect((line.textContent ?? "").trim()).toBe(
+      `${UNVOLUMED_TITLE}·${number.textContent ?? ""}`,
+    );
+  });
+
+  /**
+   * 指着一个这个包里**已经没有**的卷，和根本没有卷，是同一回事。
+   *
+   * 侧栏把这两类章收进同一个「未分卷」桶（`volumeBuckets` 那一刀），抬头这里得给出
+   * 同一个答案——不然同一章在两处显示成两件事。
+   */
+  it("卷 id 指着一个包里没有的卷：也算未分卷", () => {
+    const dangling: Work = {
+      ...work,
+      chapters: work.chapters.map((chapter, index) =>
+        index === 0 ? { ...chapter, volumeId: "卷-早就删了" } : chapter,
+      ),
+    };
+    render(
+      <SessionProvider work={dangling} initialSurface="write">
+        <VariantA />
+      </SessionProvider>,
+    );
+    const { header } = manuscriptHeader();
+    expect(within(header).getByText(UNVOLUMED_TITLE)).toBeInTheDocument();
+  });
+
+  it("有卷的那一章照旧印卷名", () => {
+    openWrite();
+    const { header } = manuscriptHeader();
+    // 反向对照：补「未分卷」那一支不许把有卷的那一支也改掉。
+    expect(within(header).getByText("卷一 · 青绫")).toBeInTheDocument();
+    expect(within(header).queryByText(UNVOLUMED_TITLE)).toBeNull();
   });
 });
 
@@ -6328,5 +6407,87 @@ describe("「上下文」卡（B9-2）", () => {
     expect(changedEntries(list, { ...basis, p1: "从前的样子" }).map((one) => one.id)).toEqual(["p1"]);
     // 判不出基准（重开、本章第一轮、跑到一半换了页）**不等于全是新增**。
     expect(changedEntries(list, null)).toEqual([]);
+  });
+});
+
+/**
+ * 侧栏章节行：**右边不留谁也用不上的空地**。
+ *
+ * 作者 2026-09-20：「这个章节条目右侧空出来一块，没有顶满，有问题啊，修出问题来了」。
+ * 量出来的样子是：章名已经在出省略号（`scrollWidth` 182 / `clientWidth` 100），而字数
+ * 右边还空着 34px——其中 24px 是 ↗ × 那一摞占的位，**而那两颗平时是看不见的**
+ * （`opacity-0`，指到这一行才实）。
+ *
+ * 治法是把那一摞挪出流、叠在行上。**这里守的是「挪出去了」这件事**；「多出来的宽度真的
+ * 给了章名」那一半 jsdom 量不出来（那边所有 rect 都是 0），在
+ * `e2e/layout-spacing.spec.ts` 里实测。
+ */
+describe("侧栏章节行 · 右边不留死空间", () => {
+  /**
+   * 第一行**章**（不是卷）。认的是那一行上有没有「去故事计划改…的章纲」——卷那一行
+   * 上写的是「卷纲」，一字之差正好把两者分开。左边那棵树今天没有可及名字，所以从按钮
+   * 往上找，不从容器往下找。
+   */
+  function chapterRow(): HTMLElement {
+    const jump = screen
+      .getAllByRole("button", { name: /去故事计划改.*的章纲$/, hidden: true })[0];
+    const row = jump.closest("[data-tree-row]");
+    if (row === null || row === undefined) throw new Error("找不到章节行");
+    return row.firstElementChild as HTMLElement;
+  }
+
+  it("↗ × 那一摞不占行里的位——它是叠上去的", () => {
+    openWrite();
+    const line = chapterRow();
+    // jsdom 不支持 `:has()`，所以从那颗 ↗ 往上找它在行里的那一层。
+    const jump = within(line).getAllByRole("button", {
+      name: /去故事计划改.*的章纲$/,
+      hidden: true,
+    })[0];
+    const stack = [...line.children].find((node) => node.contains(jump)) as
+      | HTMLElement
+      | undefined;
+    expect(stack).toBeDefined();
+
+    /*
+     * **这是一条读类名的判据，照实说。** jsdom 不认样式表，`getComputedStyle` 问不出
+     * `position`，所以只能问那个类在不在。真正量「行有没有顶满」的是 e2e 那一条；这一条
+     * 的作用是：谁把它改回排在流里（`shrink-0` 占一格），这里当场红，不必等 e2e 跑完。
+     */
+    expect((stack as HTMLElement).className).toMatch(/\babsolute\b/);
+    expect(line.className).toMatch(/\brelative\b/);
+  });
+
+  it("那颗按钮是行里唯一会长的东西", () => {
+    openWrite();
+    const line = chapterRow();
+    const inFlow = [...line.children].filter(
+      (node) => !(node as HTMLElement).className.includes("absolute"),
+    ) as HTMLElement[];
+
+    // 在流里的只剩那颗按钮（画着影子时还会多一句短话，这一屏没有影子）。
+    expect(inFlow).toHaveLength(1);
+    expect(inFlow[0].tagName).toBe("BUTTON");
+    expect(inFlow[0].className).toMatch(/\bflex-1\b/);
+  });
+
+  it("指到这一行时，字数让位给 ↗ ×（两样叠在同一处，行宽不动）", () => {
+    openWrite();
+    const line = chapterRow();
+    /*
+     * 字数是那颗按钮里**最后**一格。不能按「内容是数字」去找：章号那一格也是数字，
+     * 而且排在前面——2026-09-20 写这一条时先抓到的就是它。
+     */
+    const kids = [...(line.querySelector("button")?.children ?? [])] as HTMLElement[];
+    const count = kids[kids.length - 1];
+    expect(/^\d+$/.test(count.textContent ?? "")).toBe(true);
+
+    /*
+     * 同样是读类名（jsdom 不算 `:hover`）。钉的是**让位这件事本身**：两样东西叠在同一
+     * 处，不让位的话悬停时两串字会叠在一起。`group-focus-within` 和 `group-hover` 要
+     * 成对——Tab 走到 ↗ 上时那两颗也会显形。
+     */
+    expect((count as HTMLElement).className).toMatch(/group-hover:opacity-0/);
+    expect((count as HTMLElement).className).toMatch(/group-focus-within:opacity-0/);
   });
 });

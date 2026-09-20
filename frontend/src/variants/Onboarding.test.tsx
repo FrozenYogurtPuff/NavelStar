@@ -196,8 +196,19 @@ describe("空包开工引导", () => {
     // 点得到，且点完落回的还是这一章。
     fireEvent.click(row);
     expect(session().chapterId).toBe(created);
-    // 它落在「未分卷」那个桶里（岔路 B-甲）。
-    expect(screen.getByText("未分卷")).toBeInTheDocument();
+    /*
+     * 它落在「未分卷」那个桶里（岔路 B-甲）。
+     *
+     * **认树里那一个**，不是 `getByText("未分卷")`：2026-09-20 起正文抬头上也印这四个字
+     * （没有卷的章印「未分卷 · 第1章」，作者要的），屏幕上因此有两处，裸取会撞上
+     * 「Found multiple elements」。取的是**这一行所在的那个桶的标题**——从章那一行往上
+     * 找到它所在的那一段，桶没了就当场红，正是这条判据要说的话。
+     */
+    const bucket = row.closest("section, div[data-tree-row]")?.parentElement ?? null;
+    expect(bucket).not.toBeNull();
+    expect(
+      within(bucket as HTMLElement).getByText("未分卷"),
+    ).toBeInTheDocument();
   });
 
   /**
