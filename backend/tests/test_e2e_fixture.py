@@ -141,11 +141,12 @@ def test_t7_merged_tools_keep_their_registered_change_kinds(seed: dict[str, Any]
     assert merged <= registered
 
 
-def test_all_kinds_call_script_covers_all_29_change_list_kinds(seed: dict[str, Any]) -> None:
+def test_all_kinds_call_script_covers_all_30_change_list_kinds(seed: dict[str, Any]) -> None:
     calls = e2e_fixture._all_kinds_calls(seed)
     actual_kinds = {str(call["kind"]) for call in calls}
-    assert actual_kinds == _frontend_change_kinds()
-    assert len(calls) == 29
+    assert actual_kinds == _frontend_change_kinds() | {"card.add"}
+    assert len(calls) == 30
+    assert [call["kind"] for call in calls].count("card.add") == 1
 
 
 def test_gated_model_waits_for_release_between_two_proposals(
@@ -204,10 +205,10 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         "material.edit", "material.add", "writing.rule.add",
         "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.body",
         "time.point.add", "time.point.move", "time.point.rename", "time.point.remove",
-        "card.description", "card.existence", "relation.add", "relation.remove",
+        "card.add", "card.description", "card.existence", "relation.add", "relation.remove",
         "text.replace", "text.insert",
     }
-    assert len(expected_kinds) == 29
+    assert len(expected_kinds) == 30
     assert {item["kind"] for item in result["items"]} == expected_kinds
     assert len(result["items"]) == len(expected_kinds) + 1
     assert {item["status"] for item in result["items"]} == {"pending"}
@@ -230,7 +231,7 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         thread = thread_response.json()
     assert len(thread["rounds"]) == 2
     assert {round_item["id"] for round_item in thread["rounds"]} == set(result["round_ids"])
-    assert len(thread["rounds"][0]["toolCalls"]) == 29
+    assert len(thread["rounds"][0]["toolCalls"]) == 30
     assert len(thread["rounds"][1]["toolCalls"]) == 1
 
     by_kind = {item["kind"]: item for item in items}
@@ -240,7 +241,7 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
     assert by_kind["chapter.add"]["base"] == {}
     assert by_kind["beat.add"]["base"] == {}
     for kind, item in by_kind.items():
-        if kind not in {"chapter.add", "beat.add"}:
+        if kind not in {"chapter.add", "beat.add", "card.add"}:
             assert item["base"], kind
     for kind in ("chapter.split", "chapter.merge", "beat.split", "beat.merge"):
         assert by_kind[kind]["base"] == by_kind[kind]["payload"]["preview"]["before"]
@@ -302,7 +303,7 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
         items = client.get(
             "/change-items", params={"threadId": result["thread_id"]},
         ).json()
-        assert len(items) == 30
+        assert len(items) == 31
         by_id = {item["id"]: item for item in items}
         assert by_id[second["id"]]["derivedFromItemId"] == first["id"]
         response = client.patch(

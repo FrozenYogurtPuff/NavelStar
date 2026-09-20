@@ -55,6 +55,7 @@ def _proposal_cases() -> dict[str, Proposal]:
         "text.replace": lambda p, t, r, v: propose_text_change(p, t, r, "c1", "沈砚", f"沈砚改{v}", "r", "t1"),
         "text.insert": lambda p, t, r, v: propose_text_change(p, t, r, "c1", "", f"新增正文{v}", "r", "t1"),
         "plan.node.body": lambda p, t, r, v: propose_description_change(p, t, r, {"type": "plan.node", "id": "n1"}, f"节点正文{v}", "r"),
+        "card.add": lambda p, t, r, v: {"item": append_item(p, thread_id=t, round_id=r, kind="card.add", target={"kind": "concept", "id": f"k{v}"}, payload={"id": f"k{v}", "title": f"新人{v}", "type": "人物", "description": "", "exists_from": None, "exists_until": None}, rationale="r", base={})},
         "card.description": lambda p, t, r, v: propose_description_change(p, t, r, {"kind": "concept", "id": "k1"}, f"人物说明{v}", "r", at="origin"),
         "time.point.rename": lambda p, t, r, v: propose_time_point_rename(p, t, r, "t1", f"入司夜{v}", f"说明{v}", "r"),
         "time.point.move": lambda p, t, r, v: propose_time_point_move(p, t, r, "t2", "sf2", "t1", "r"),
@@ -98,10 +99,13 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     cases = set(_proposal_cases())
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
-    assert contract["expectedCount"] == len(frontend_kinds) == len(cases) == 29
-    assert classified == frontend_kinds == cases
+    assert contract["expectedCount"] == len(cases) == 30
+    assert len(frontend_kinds) == 29
+    assert "card.add" not in frontend_kinds
+    assert classified == cases
+    assert frontend_kinds | {"card.add"} == cases
     assert not (set(contract["sameGroup"]) & set(contract["differentGroup"]))
-    assert contract["unconstructable"] == {}
+    assert contract["unconstructable"] == {"card.add": "new cards do not derive from an existing proposal"}
 
 
 @pytest.mark.parametrize(("kind", "propose"), _proposal_cases().items(), ids=_proposal_cases())
@@ -124,6 +128,8 @@ def test_derived_versions_have_accounted_group_and_superseding_behavior(
     assert original is not None
     assert winner is not None
     expected_original_status = "superseded" if expected_same_group or kind == "writing.rule.add" else "pending"
+    if kind == "card.add":
+        expected_original_status = "superseded"
     assert original["status"] == expected_original_status
     assert winner["status"] == "adopted"
 

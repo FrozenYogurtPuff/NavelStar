@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
 from .agent_tools import (
+    _new_ulid,
     _paragraphs,
     check_draft,
     generate_chapter_summary,
@@ -53,6 +54,7 @@ from .agent_tools import (
 from .change_set import (
     InvalidDerivedFromItem,
     InvalidTarget,
+    append_item,
     derived_from_item,
     list_thread_items,
     validate_derived_from_item,
@@ -647,21 +649,29 @@ def propose_plan_node_tool(
 
 
 def propose_card_tool(
-    ctx: RunContext[AgentDeps], action: str, id: str, at: str | None,
+    ctx: RunContext[AgentDeps], action: str, id: str | None, at: str | None,
     description: str | None, exists_from: str | None, exists_until: str | None,
-    rationale: str,
+    rationale: str, *, title: str | None = None, card_type: str | None = None,
 ) -> dict[str, Any]:
-    """按显式时刻修改卡片描述或存在区间；目标必须是可由 {"id": …} 按 id 反查的卡片；exists_* 为 unchanged 表示不改该端。"""
+    """按显式时刻修改设定卡（按 id 反查），或新增正文中尚不存在的人物、地点、物件、势力等卡；分类是自由文本。参数示例：{"id": …}。先建卡，称谓/aliases 另行处理。"""
     resolved_at = resolve_at_alias(at, ctx.deps.now_time_id)
     resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id) if exists_from not in (None, "unchanged", "forever") else exists_from
     resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id) if exists_until not in (None, "unchanged", "forever") else exists_until
-    args = {"action": action, "id": id, "at": resolved_at, "description": description, "exists_from": resolved_from, "exists_until": resolved_until, "rationale": rationale}
+    args = {"action": action, "id": id, "at": resolved_at, "description": description, "exists_from": resolved_from, "exists_until": resolved_until, "title": title, "card_type": card_type, "rationale": rationale}
     try:
-        if not id:
+        if action == "add":
+            if not title:
+                raise InvalidTarget("新建设定卡必须提供 title")
+            if not card_type:
+                raise InvalidTarget("新建设定卡必须提供 card_type")
+            card_id = _new_ulid()
+            payload = {"id": card_id, "title": title, "type": card_type, "description": description or "", "exists_from": resolved_from, "exists_until": resolved_until}
+            result = {"message": "已记入清单", "item": append_item(ctx.deps.package, thread_id=ctx.deps.thread_id, round_id=ctx.deps.round_id, kind="card.add", target={"kind": "concept", "id": card_id}, payload=payload, rationale=rationale, base={})}
+        elif not id:
             raise InvalidTarget("卡片操作必须提供 id")
-        if resolved_at is None:
+        elif resolved_at is None:
             raise InvalidTarget("卡片操作必须显式提供 at")
-        if action == "set_description":
+        elif action == "set_description":
             if description is None:
                 raise InvalidTarget("设置卡片描述必须提供 description")
             result = propose_description_change(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, {"id": id}, description, rationale, resolved_at, ctx.deps.now_time_id)

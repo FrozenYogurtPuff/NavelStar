@@ -29,6 +29,10 @@
       "fields": ["after", "at", "before", "cardId", "cardKind", "hadOwnVersion", "kind"],
       "proposalKind": null
     },
+    "cardAdd": {
+      "fields": ["afterId", "cardId", "cardKind", "cardType", "description", "existsFrom", "existsUntil", "kind", "title"],
+      "proposalKind": "card.add"
+    },
     "cardExistence": {
       "fields": ["after", "before", "cardId", "cardKind", "kind"],
       "proposalKind": null

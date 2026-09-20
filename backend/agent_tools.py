@@ -318,6 +318,17 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
     kind = str(item["kind"])
     target = item["target"]
     payload = item["payload"]
+    if kind == "card.add":
+        card_id = target.get("id") or payload.get("id")
+        if not isinstance(card_id, str) or not payload.get("title") or not payload.get("type"):
+            return TransformSkip("unrecognised")
+        work.setdefault("concepts", []).append({
+            "id": card_id, "title": payload["title"], "type": payload["type"],
+            "description": payload.get("description", ""), "existsFrom": payload.get("exists_from"),
+            "existsUntil": payload.get("exists_until"), "aliases": [], "snapshots": {},
+            "addressForms": [],
+        })
+        return work
     if kind == "time.point.add":
         if "after_id" not in target or not isinstance(payload.get("title"), str) or not payload.get("title"):
             return TransformSkip("unrecognised")
@@ -406,7 +417,7 @@ def _merged_work(
         outcome: str | TransformSkip | None = None
         skip_detail: str | None = None
         kind = item["kind"]
-        supported = {"text.replace", "text.insert", "plan.node.body", "card.description", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
             skip_detail = f"这条提议的 kind（{kind}）我不认识"
@@ -422,6 +433,9 @@ def _merged_work(
                 current = str(node.get("body", ""))
             else:
                 skip_detail = f"这一条要改的计划节点（{target.get('id', target.get('node_id'))}）在当前作品里找不到"
+        elif kind == "card.add":
+            card = None
+            current = ""
         elif kind == "card.description":
             card_id = target.get("id")
             concept = next((c for c in result.get("concepts", []) if c.get("id") == card_id), None)
@@ -445,7 +459,7 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
-        if kind in supported and kind in {"time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}:
+        if kind in supported and kind in {"card.add", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}:
             structural = _merge_structural_into_work(result, item)
             if isinstance(structural, TransformSkip):
                 outcome = structural

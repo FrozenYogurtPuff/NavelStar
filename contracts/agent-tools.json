@@ -76,7 +76,9 @@
     "description",
     "exists_from",
     "exists_until",
-    "rationale"
+    "rationale",
+    "title",
+    "card_type"
   ],
   "propose_writing_rule": [
     "text",

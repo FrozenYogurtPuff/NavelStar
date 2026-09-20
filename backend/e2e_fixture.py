@@ -362,6 +362,9 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"tool": "propose_time_point", "kind": "time.point.remove", "args": {"action": "remove",
             "id": "t0", "parent_id": None, "after_id": None, "title": None, "description": None, "rationale": "T11 各类夹具",
         }},
+        {"tool": "propose_card", "kind": "card.add", "args": {
+            "action": "add", "id": None, "at": None, "title": "T11新人物", "card_type": "人物", "description": "新人物说明", "exists_from": None, "exists_until": None, "rationale": "T11 各类夹具",
+        }},
         {"tool": "propose_card", "kind": "card.description", "args": {
             "action": "set_description", "id": "k3", "at": "origin",
             "description": "T11 青绫纸的设定补记。", "exists_from": "unchanged", "exists_until": "unchanged", "rationale": "T11 各类夹具",

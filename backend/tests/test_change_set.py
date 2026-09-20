@@ -1126,6 +1126,19 @@ def test_non_adopted_status_rejects_application(seeded: Path) -> None:
         )
 
 
+def test_revert_changes_only_the_selected_card_add_item(seeded: Path) -> None:
+    from backend.change_set import append_item, revert_status
+    first = append_item(seeded, thread_id="card-revert", round_id="r", kind="card.add", target={"kind": "concept", "id": "card-a"}, payload={"id": "card-a", "title": "甲", "type": "人物", "description": "", "exists_from": None, "exists_until": None}, rationale="r", base={})
+    second = append_item(seeded, thread_id="card-revert", round_id="r", kind="card.add", target={"kind": "concept", "id": "card-b"}, payload={"id": "card-b", "title": "乙", "type": "地点", "description": "", "exists_from": None, "exists_until": None}, rationale="r", base={})
+    application = {"kind": "cardAdd", "cardKind": "concept", "cardId": "card-a", "cardType": "人物", "title": "甲", "description": "", "existsFrom": None, "existsUntil": None, "afterId": None}
+    update_status(seeded, first["id"], "adopted", application)
+    revert_status(seeded, first["id"])
+    first_item = get_item(seeded, first["id"])
+    second_item = get_item(seeded, second["id"])
+    assert first_item is not None and first_item["status"] == "reverted"
+    assert second_item is not None and second_item["status"] == "pending"
+
+
 def test_reverted_is_terminal_and_cannot_be_reopened(seeded: Path) -> None:
     item = append_item(
         seeded, thread_id="t", round_id="r", kind="chapter",

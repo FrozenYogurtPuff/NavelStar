@@ -41,6 +41,13 @@ def _propose_card_existence(ctx: Any, id: str, exists_from: str | None = None, e
     return agent_module.propose_card_tool(ctx, "set_existence", id, "origin", None, exists_from, exists_until, rationale)
 
 
+def _propose_card_add(ctx: Any, title: str | None = "新人物", card_type: str | None = "人物", description: str | None = "初始描述", exists_from: str | None = None, exists_until: str | None = None) -> dict[str, Any]:
+    return agent_module.propose_card_tool(
+        ctx, "add", None, None, description, exists_from, exists_until, "因为正文出现了新人物",
+        title=title, card_type=card_type,
+    )
+
+
 @pytest.mark.parametrize("proposal_kind", ["chapter.remove", "beat.remove"])
 def test_remove_proposal_base_matches_contract(seeded: Path, proposal_kind: str) -> None:
     work = load_work(seeded)
@@ -785,6 +792,7 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     run_agui_dispatch(seeded, "description-doc", "run-description-doc", "问")
     description = observed["description"]
     assert '{"id": …}' in description
+    assert "称谓" in description
     assert '按 id 反查' in description
 
 
@@ -1796,7 +1804,7 @@ def test_t7_r1_registers_merged_tools_and_removes_old_names() -> None:
         ("propose_relation_tool", "bogus", {"id": None, "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None}, "关系 action"),
         ("propose_time_point_tool", "bogus", {"id": None, "parent_id": None, "after_id": None, "title": None, "description": None}, "时刻 action"),
         ("propose_plan_node_tool", "bogus", {"id": None, "line_id": None, "parent_id": None, "after_id": None, "title": None, "body": None}, "计划节点 action"),
-        ("propose_card_tool", "bogus", {"id": "k1", "at": "t1", "description": None, "exists_from": "unchanged", "exists_until": "unchanged"}, "卡片 action"),
+        ("propose_card_tool", "bogus", {"id": "k1", "at": "t1", "description": None, "exists_from": "unchanged", "exists_until": "unchanged", "title": None, "card_type": None}, "卡片 action"),
         ("propose_text_change_tool", "bogus", {"chapter_id": "c1", "new_text": "新文", "after_paragraph": None, "from_paragraph": None, "to_paragraph": None, "head": None, "exact_text": None}, "正文 action"),
         ("propose_chapter_tool", "bogus", {"id": None, "volume_id": None, "after_id": None, "title": None, "text": None, "outline": None}, "章 action"),
         ("propose_chapter_structure_tool", "bogus", {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None}, "章结构 action"),
@@ -1817,6 +1825,43 @@ def test_t7_merged_tools_reject_unknown_actions(
     assert message_fragment in result["message"]
     assert deps.tool_calls[-1]["name"] in {"propose_material", "propose_relation", "propose_time_point", "propose_plan_node", "propose_card", "propose_text_change", "propose_chapter", "propose_chapter_structure", "propose_beat", "propose_beat_structure"}
     assert len(deps.tool_calls) == 1
+
+
+@pytest.mark.parametrize(("missing", "expected"), [("title", "新建设定卡必须提供 title"), ("card_type", "新建设定卡必须提供 card_type")])
+def test_t7_card_add_requires_distinguishable_required_fields(seeded: Path, missing: str, expected: str) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="card-add-required", round_id="card-add-required")
+    args: dict[str, Any] = {"title": "新人物", "card_type": "人物"}
+    args[missing] = None
+    result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), **args)
+    assert result["error"] == "invalid_target"
+    assert expected in result["message"]
+    assert len(list_items(seeded)) == 0
+
+
+def test_t7_card_add_proposal_keeps_free_type_and_initial_fields(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="card-add", round_id="card-add")
+    result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), title="新地点", card_type="地点", description="初始说明", exists_from="t1", exists_until="t4")
+    assert result["item"]["kind"] == "card.add"
+    assert result["item"]["payload"] == {"id": result["item"]["target"]["id"], "title": "新地点", "type": "地点", "description": "初始说明", "exists_from": "t1", "exists_until": "t4"}
+    assert result["item"]["target"]["kind"] == "concept"
+    merged, view = agent_tools_module._merged_work(load_work(seeded), str(seeded), "card-add")
+    assert view["applied"] and merged["concepts"][-1]["title"] == "新地点"
+    assert merged["concepts"][-1]["type"] == "地点"
+    assert merged["concepts"][-1]["description"] == "初始说明"
+    assert merged["concepts"][-1]["existsFrom"] == "t1"
+    assert merged["concepts"][-1]["existsUntil"] == "t4"
+
+
+def test_t7_card_add_retraction_does_not_remove_other_cards(seeded: Path) -> None:
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="card-retract", round_id="card-retract")
+    result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), title="待撤回人物", card_type="人物")
+    item = result["item"]
+    before = {card["id"] for card in load_work(seeded)["concepts"]}
+    merged, _ = agent_tools_module._merged_work(load_work(seeded), str(seeded), "card-retract")
+    added_id = merged["concepts"][-1]["id"]
+    assert added_id not in before
+    assert before <= {card["id"] for card in merged["concepts"]}
+    assert item["kind"] == "card.add"
 
 
 @pytest.mark.parametrize("function_name, arguments, message", [

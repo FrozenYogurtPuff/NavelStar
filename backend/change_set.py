@@ -421,7 +421,7 @@ class ChangeApplicationError(ValueError):
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
-    "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
+    "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "cardAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
 }
 
 APPLICATION_FIELDS: dict[str, frozenset[str]] = {
@@ -443,6 +443,7 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "writingRuleAdd": frozenset({"kind", "ruleId", "text"}),
     "materialEdit": frozenset({"kind", "materialId", "before", "after"}),
     "materialAdd": frozenset({"kind", "materialId", "title", "body", "useWhen", "afterId"}),
+    "cardAdd": frozenset({"kind", "cardKind", "cardId", "cardType", "title", "description", "existsFrom", "existsUntil", "afterId"}),
     "chapterRename": frozenset({"kind", "chapterId", "before", "after"}),
     "chapterMove": frozenset({"kind", "chapterId", "before", "after"}),
     "chapterAdd": frozenset({"kind", "chapterId", "volumeId", "afterId", "title", "text", "outline"}),
@@ -590,7 +591,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     string_fields = APPLICATION_FIELDS[kind] - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
-        "chapterIds", "beatIds", "volumeId",
+        "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
@@ -599,6 +600,11 @@ def _validate_application(application: Any) -> dict[str, Any]:
             raise ChangeApplicationError("bad_application")
     elif kind == "materialAdd":
         if not application["title"].strip():
+            raise ChangeApplicationError("bad_application")
+    elif kind == "cardAdd":
+        if application["cardKind"] != "concept" or not application["cardType"].strip() or not application["title"].strip():
+            raise ChangeApplicationError("bad_application")
+        if not all(_is_str(application[field]) for field in ("description",)):
             raise ChangeApplicationError("bad_application")
     elif kind == "materialEdit":
         valid = (
@@ -637,6 +643,13 @@ def _validate_application(application: Any) -> dict[str, Any]:
             application["cardKind"] in {"concept", "relation"}
             and _patch(application["before"], {"existsFrom", "existsUntil"})
             and _patch(application["after"], {"existsFrom", "existsUntil"})
+        )
+    elif kind == "cardAdd":
+        valid = (
+            application["cardKind"] == "concept"
+            and _is_optional_str(application["existsFrom"])
+            and _is_optional_str(application["existsUntil"])
+            and _is_optional_str(application["afterId"])
         )
     elif kind == "relationAdd":
         valid = isinstance(application["directed"], bool)
@@ -711,7 +724,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
 
 
 _UNSET = object()
@@ -806,6 +819,9 @@ def update_status(
                     raise ChangeApplicationError("bad_application")
             elif application["kind"] == "materialAdd":
                 if any(application[key] != payload.get(key) for key in ("materialId", "title", "body", "useWhen", "afterId")):
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "cardAdd":
+                if application["cardId"] != payload.get("id") or application["cardType"] != payload.get("type") or application["title"] != payload.get("title") or application["cardKind"] != "concept":
                     raise ChangeApplicationError("bad_application")
             elif application["kind"] == "chapterAdd":
                 if any(application[key] != payload.get(key) for key in ("chapterId", "volumeId", "afterId", "title", "text", "outline")):

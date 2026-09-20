@@ -1,6 +1,6 @@
 {
   "source": "frontend/src/changeList.ts CHANGE_KINDS",
-  "expectedCount": 29,
+  "expectedCount": 30,
   "sameGroup": [
     "text.replace",
     "text.insert",
@@ -34,5 +34,7 @@
   "differentGroup": {
     "writing.rule.add": "target.text changes with the revised rule text; variant-group identity keeps unrelated rules separate, while lineage superseding replaces only derived versions"
   },
-  "unconstructable": {}
+  "unconstructable": {
+    "card.add": "new cards do not derive from an existing proposal"
+  }
 }
