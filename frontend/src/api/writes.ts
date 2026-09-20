@@ -2250,9 +2250,23 @@ export type LineVerdict = "volume" | "chapter" | "prose";
  * 所以每次改判定都是把**原文连同全部 overrides 整个重发一次**。前端这一层因此
  * 一个字都不缓存、也没有「上次预览的结果」可以打补丁——两条路一旦各自拼 body，
  * 作者在预览里看见的就不再是他将要得到的东西，而这件事**在界面上看不出来**。
+ *
+ * ## `filename` 为什么在这里，而且**不是可选的**
+ *
+ * 后端那条路上它是可选的（`filename: str | None = None`，缺了就退到「未命名.txt」），
+ * 这一层写成必填是**故意的**：它唯一的用处是「整份稿子一个标题都没认出来」那一支
+ * ——那时后端拿文件名去掉后缀当章名（`txt_import.py` 那句 `if not accepted:`），
+ * 而作者手里那份 `我的小说.txt` 本来就带着名字，漏送一次他得到的是一章「未命名」。
+ * 写成可选，「这一次忘了带」在类型上就成了一条合法的路，而它在屏幕上的样子和真
+ * 「没名字」一模一样。
+ *
+ * **不在这一层清洗**：路径分隔符、怪字符都原样送，取最后一段、去后缀是后端那一句
+ * `filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]` 的事。前端再切一次，就有了第二套
+ * 规矩——和这个文件顶上「一行是不是标题只有后端说了算」同一个理由。
  */
 export type ManuscriptDraft = {
   text: string;
+  filename: string;
   overrides: Record<string, LineVerdict>;
 };
 
@@ -2380,7 +2394,10 @@ function isManuscriptImported(value: unknown): value is ManuscriptImported {
 
 /**
  * 切一遍看看。**只读**——后端这条路由就是 `split_manuscript(body.text,
- * body.overrides)` 一句，一个字节都不落盘。
+ * body.overrides, filename=...)` 一句，一个字节都不落盘。
+ *
+ * `draft` **整份发出去**，不在这里挑字段重拼一份：挑的那一下就是两条路分家的地方，
+ * 而下面 `importManuscript` 发的是同一个对象。
  */
 export async function previewManuscript(
   draft: ManuscriptDraft,

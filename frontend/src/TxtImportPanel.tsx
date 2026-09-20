@@ -261,7 +261,6 @@ export function TxtImportPanel({
    */
   onImported: (message: string) => void;
 }) {
-  const [fileName, setFileName] = useState<string | null>(null);
   const [draft, setDraft] = useState<ManuscriptDraft | null>(null);
   const [found, setFound] = useState<Fetched<ManuscriptPreview> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -294,21 +293,26 @@ export function TxtImportPanel({
     if (text === null) {
       // 认不出来就到此为止：不发请求，也不把上一份稿子留在屏幕上冒充这一份。
       setNotice(TXT_UNREADABLE_ENCODING);
-      setFileName(null);
       setDraft(null);
       setFound(null);
       return;
     }
     setNotice(null);
-    setFileName(file.name);
     setFound(null);
-    setDraft({ text, overrides: {} });
+    /*
+      **文件名和正文一起进 `draft`。** 它不是给屏幕看的装饰：整份稿子一个标题都没认
+      出来时，后端拿它去掉后缀当那一章的名字（`txt_import.py` 的 `if not accepted:`），
+      漏送这一格，作者导进去的是一章「未命名」。放在 `draft` 里而不是另起一个状态，
+      是为了让「预览发的」「导入发的」「屏幕上显示的」是**同一个字符串**——下面那行
+      灰字读的就是这一格。
+    */
+    setDraft({ text, filename: file.name, overrides: {} });
   };
 
   const verdict = (line: number, next: LineVerdict | null) => {
     if (draft === null) return;
-    // 原文一个字不动，只换 overrides，然后整份重发。
-    setDraft({ text: draft.text, overrides: withVerdict(draft.overrides, line, next) });
+    // 原文和文件名一个字不动，只换 overrides，然后整份重发。
+    setDraft({ ...draft, overrides: withVerdict(draft.overrides, line, next) });
   };
 
   const runImport = async () => {
@@ -364,8 +368,9 @@ export function TxtImportPanel({
             onChange={(event) => void choose(event.target.files?.[0] ?? null)}
             className="mt-3 block w-full text-[13px] text-[#5c554e] file:mr-3 file:rounded-lg file:border file:border-[#d8cfc4] file:bg-white file:px-3 file:py-1.5 file:text-[13px] file:text-[#5c554e]"
           />
-          {fileName !== null && (
-            <div className="mt-2 truncate text-[12px] text-[#a1968b]">{fileName}</div>
+          {/* 读的是 `draft.filename`——**送出去的就是这一个**，不是它的副本。 */}
+          {draft !== null && (
+            <div className="mt-2 truncate text-[12px] text-[#a1968b]">{draft.filename}</div>
           )}
         </div>
 

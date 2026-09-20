@@ -22,6 +22,7 @@ import type {
   VolumeCreateBody,
   ChapterPatchBody,
   ChapterTextBody,
+  ManuscriptDraft,
   MaterialCreateBody,
   MaterialPatch,
   PlanNodeCreateBody,
@@ -414,3 +415,29 @@ type _BeatSplitCarriesIntentOnly = Assert<
 type _ChapterMergeCarriesIdsAndKeep = Assert<Same<ChapterMergeBody, { chapterIds: string[]; keepChapterId: string }>>;
 
 type _BeatMergeCarriesIdsAndKeep = Assert<Same<BeatMergeBody, { beatIds: string[]; keepBeatId: string }>>;
+
+/*
+ * 导入 TXT 那两条路上的 `filename`——**手写的 `ManuscriptDraft` 和生成的请求体唯一
+ * 相接的那一格**（`ManuscriptDraft` 整份是手写的，理由在 `writes.ts` 它头上）。
+ *
+ * 钉的是「那一格还在，而且还是字符串」。后端两个 body 上它是 `str | None = None`
+ * （缺了退到「未命名.txt」），所以这里比的是 `NonNullable`：前端永远送一个真名字。
+ *
+ * **为什么非要有这一句**：后端哪天把它改名或拿掉，`schema.ts` 重新生成之后下面两处
+ * 索引当场编不过。没有它的话，改名那一天线上是 422（两个 body 都是 `StrictRequest`、
+ * `extra="forbid"`，多一个键就 422），拿掉那一天更坏——请求照样 200，后端悄悄退回
+ * 「未命名.txt」，作者导进去的是一章「未命名」，而屏幕上一切正常。
+ */
+type ManuscriptPreviewWire =
+  operations["preview_manuscript_import_manuscript_preview_post"]["requestBody"]["content"]["application/json"];
+
+type ManuscriptImportWire =
+  operations["import_manuscript_route_import_manuscript_post"]["requestBody"]["content"]["application/json"];
+
+type _DraftFilenameFitsThePreviewWire = Assert<
+  Same<ManuscriptDraft["filename"], NonNullable<ManuscriptPreviewWire["filename"]>>
+>;
+
+type _DraftFilenameFitsTheImportWire = Assert<
+  Same<ManuscriptDraft["filename"], NonNullable<ManuscriptImportWire["filename"]>>
+>;

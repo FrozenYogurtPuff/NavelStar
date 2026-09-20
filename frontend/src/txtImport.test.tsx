@@ -18,8 +18,9 @@ import { VariantA } from "./variants/VariantA";
  *
  * 这一格问的不是「三段式画出来了没有」，而是几件在真机上会伤到作者的事——
  *
- *  1. **预览和导入发的是同一份 `{text, overrides}`**。后端切分是纯函数，导入时漏发
- *     一次 `overrides`，作者眼前那棵树和落进包里的那一棵就分家了，而屏幕上看不出来；
+ *  1. **预览和导入发的是同一份 `{text, filename, overrides}`**。后端切分是纯函数，导入
+ *     时漏发一次 `overrides`（或者 `filename`，见判据六），作者眼前那棵树和落进包里的
+ *     那一棵就分家了，而屏幕上看不出来；
  *  2. 一份 **GBK** 的稿子必须解得出中文——中文 TXT 大量不是 UTF-8，而一屏乱码看起来
  *     像「这个程序坏了」；
  *  3. 没认的那些行必须**带着理由**摆出来，而且那个 K 是**数出来的**：这是作者能发现
@@ -153,7 +154,7 @@ const RELOADED = {
 // ---------------------------------------------------------------------------
 
 type Call = { method: string; url: string };
-type Body = { text: string; overrides: Record<string, string> };
+type Body = { text: string; filename: string; overrides: Record<string, string> };
 type Answers = {
   /** 每一次预览回什么。缺省按 `overrides` 决定回哪一份。 */
   onPreview?: (body: Body) => Response;
@@ -236,11 +237,17 @@ function choose(panel: HTMLElement, file: File) {
   });
 }
 
-/** 开面板 + 选那份 UTF-8 的稿子 + 等第一次预览画完。 */
-async function reachThePreview(answers: Answers = {}) {
+/**
+ * 开面板 + 选那份 UTF-8 的稿子 + 等第一次预览画完。
+ *
+ * `file` 能换，是因为**文件名是发出去的 body 的一格**（判据六）：换一份名字重选，
+ * 送出去的那一格必须跟着变，而缺省那一份（`青绫记.txt`）让「写死一个串」在这一族
+ * 里没有落脚点——两处断言的名字不是同一个。
+ */
+async function reachThePreview(answers: Answers = {}, file = chosen(MANUSCRIPT)) {
   const stub = stubTxt(answers);
   const panel = await openTxtPanel();
-  choose(panel, chosen(MANUSCRIPT));
+  choose(panel, file);
   await screen.findByText("第一章 起夜");
   return { ...stub, panel };
 }
@@ -289,10 +296,12 @@ describe("判据一 · 预览和导入发的是同一份 body", () => {
     // 这一条是这一单最要紧的那条：后端切分是纯函数、不存会话态，两次发的不是同一份
     // 东西，作者预览里看见的树和落进包里的那一棵就分家了。
     expect(imports[0]).toEqual(previews[1]);
-    // 而且分家最容易发生在 `overrides` 上——它是唯一一处「导入时顺手漏掉也没人察觉」
-    // 的东西。所以单独再钉一次：作者刚点的那一下必须在导入的 body 里。
+    // 而且分家最容易发生在**顺手漏掉也没人察觉**的那两格上。所以逐格再钉一次：
+    // `overrides` 是作者刚点的那一下，`filename` 是他选的那份文件的名字（漏了它，
+    // 整份稿子一个标题都没认出来时导进去的是一章「未命名」，见判据六）。
     expect(imports[0].overrides).toEqual({ "6": "chapter" });
     expect(imports[0].text).toBe(MANUSCRIPT);
+    expect(imports[0].filename).toBe("青绫记.txt");
   });
 
   it("树上「降为正文」走的是同一条路：整份重发，带着 prose", async () => {
@@ -623,5 +632,101 @@ describe("判据五 · 回包里没有正文", () => {
       within(panel).getByText("认出 1 卷 2 章，另有 1 行像标题但没认。"),
     ).toBeInTheDocument();
     expect(within(panel).queryByText(/响应形状不对/)).toBeNull();
+  });
+});
+
+/**
+ * **作者选的那份文件名一路送到后端。**
+ *
+ * 这一格挡的是屏幕上一件明摆着的坏事：拿一份**没有任何章节标题**的
+ * `我的小说.txt` 来导，整份稿子后端一个标题都没认出来，于是它把全文当一章、拿
+ * **文件名去掉后缀**当那一章的名字（`backend/txt_import.py` 的 `if not accepted:`）。
+ * 前端不送这一格，后端就退到自己那个默认值 `未命名.txt`——作者得到的是一章
+ * 「未命名」，而他手里那份文件明明有名字。
+ *
+ * **两处都要。** 预览里看见「未命名」和导入之后变成「未命名」是同一件事的两头：
+ * 后端切分是纯函数、不存会话态，两条路各自收一份 body，只补一头等于没补——而补了
+ * 一头的样子最坏：预览里章名是对的，导进去之后变了。
+ *
+ * 这一族断的是**发出去的请求**，不是屏幕：这一层没有后端，「一个标题都没认出来」
+ * 那一支是后端的判断，在这儿只能靠夹具假造——那就成了替产品圆谎。
+ * 「章名真的变成文件名」由 `e2e/import-filename.spec.ts` 问真后端 + 真界面；
+ * 这一条问的是另一头：前端到底送了什么。
+ */
+describe("判据六 · 文件名", () => {
+  it("预览那一路带着作者选的那份文件名", async () => {
+    const { previews } = await reachThePreview({}, chosen(MANUSCRIPT, "我的小说.txt"));
+
+    expect(previews).toHaveLength(1);
+    expect(previews[0].filename).toBe("我的小说.txt");
+  });
+
+  it("导入那一路也带着它，而且和预览那一次是同一个字符串", async () => {
+    const { panel, previews, imports } = await reachThePreview(
+      {},
+      chosen(MANUSCRIPT, "我的小说.txt"),
+    );
+
+    fireEvent.click(importButton(panel));
+    await waitFor(() => expect(imports).toHaveLength(1));
+
+    expect(imports[0].filename).toBe("我的小说.txt");
+    // 「两条路给出的章名一致」在真后端那边是拿这一格算出来的，所以这一层能问的是
+    // 它：两次发的是同一个串。不一致的话，预览里的章名和导进去的那一个会分家。
+    expect(imports[0].filename).toBe(previews[0].filename);
+  });
+
+  it("换一份文件重选，送出去的是新那一个名字", async () => {
+    // **这一条是给「写死一个串」守门的**：上面两条单看，把 `filename` 填成常量
+    // `"我的小说.txt"` 也全绿，而作者的每一份稿子就都叫「我的小说」了。
+    const { panel, previews } = await reachThePreview();
+
+    expect(previews[0].filename).toBe("青绫记.txt");
+
+    choose(panel, chosen(MANUSCRIPT, "另一部.txt"));
+
+    await waitFor(() => expect(previews).toHaveLength(2));
+    expect(previews[1].filename).toBe("另一部.txt");
+  });
+
+  it("名字里的路径分隔符和怪字符原样送，这一层不清洗", async () => {
+    // 取最后一段、去后缀是后端那一句 `filename.rsplit("/", 1)[-1].rsplit(".", 1)[0]`
+    // 的事。前端再切一次就有了第二套规矩，而两套规矩要到某一份真文件名上才第一次
+    // 分家——那时候作者已经把书导进去了。同「一行是不是标题只有后端说了算」。
+    const odd = "草稿/第三稿 (最终).txt";
+    const { previews } = await reachThePreview({}, chosen(MANUSCRIPT, odd));
+
+    expect(previews[0].filename).toBe(odd);
+  });
+
+  it("屏幕上那行灰字就是送出去的那个名字", async () => {
+    // 面板早先自己另存了一份 `fileName` 只为显示。两份同一个字符串迟早各漂各的，
+    // 而漂了之后作者看着「我的小说.txt」、发出去的是别的——他没法发现。
+    const { panel, previews } = await reachThePreview({}, chosen(MANUSCRIPT, "我的小说.txt"));
+
+    expect(within(panel).getByText(previews[0].filename)).toBeInTheDocument();
+  });
+
+  it("一个标题都没认出来时回来的那一章，界面照样画得出来", async () => {
+    // 这是后端那一支真回的形状：一章，**没有 `line`、没有 `volumeIndex`**（那一章
+    // 不对应稿子里任何一行）。要求它们存在的话，作者最需要看见的这一支会被判成
+    // 「形状不对」；没有行号也就没有「降为正文」——`overrides` 的键就是行号。
+    stubTxt({
+      onPreview: () =>
+        json(200, {
+          volumes: [],
+          chapters: [
+            { title: "我的小说", firstLine: "他推开门。", wordCount: 5 },
+          ],
+          rejected: [],
+        }),
+    });
+    const panel = await openTxtPanel();
+
+    choose(panel, chosen("他推开门。\n", "我的小说.txt"));
+
+    expect(await within(panel).findByText("我的小说")).toBeInTheDocument();
+    expect(within(panel).queryByText(/响应形状不对/)).toBeNull();
+    expect(within(panel).queryByRole("button", { name: /降为正文/ })).toBeNull();
   });
 });
