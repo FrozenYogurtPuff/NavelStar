@@ -76,6 +76,15 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 .claude/hooks/patrol-status.py",
+            "timeout": 10
+          }
+        ]
       }
     ]
   },
