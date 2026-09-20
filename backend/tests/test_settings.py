@@ -617,7 +617,7 @@ def test_package_settings_are_not_backed_up_by_user_recovery(tmp_path: Path, mon
     package_settings = package / "settings.json"
     package_settings.write_text("{broken", encoding="utf-8")
 
-    write_agent(package, None, None)
+    write_agent(package, None, None, None, None)
 
     assert not list(package.glob("*.backup"))
     assert json.loads(package_settings.read_text(encoding="utf-8"))["agent"] == {

@@ -132,6 +132,53 @@ def test_model_status_has_distinct_profile_reasons_and_unselected_wording(tmp_pa
     assert "多个档案" in reason
 
 
+import pytest
+
+
+@pytest.mark.parametrize("model_name", ["high", "none", "low", "medium"])
+def test_write_agent_accepts_reasoning_like_model_names_as_new_signature(
+    tmp_path: Path, monkeypatch, model_name: str,
+) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    _profiles_config(tmp_path / "config", [{
+        "id": "p1", "name": "档案甲", "baseUrl": "http://a", "enabled": True,
+        "enabledModels": [model_name], "availableModels": [model_name],
+    }])
+    client = TestClient(create_app(package))
+
+    response = client.put("/settings/agent", json={
+        "profileId": "p1", "model": model_name, "reasoningEffort": None,
+    })
+    assert response.status_code == 200
+    body = client.get("/settings/model").json()
+    assert body["model"] == model_name
+    assert body["reasoningEffort"] is None
+    assert body["modelStatus"] == {"usable": True, "reason": None}
+
+
+def test_write_agent_preserves_colons_inside_new_signature_model_name(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    model_name = "qwen3-embedding:0.6b"
+    _profiles_config(tmp_path / "config", [{
+        "id": "p1", "name": "档案甲", "baseUrl": "http://a", "enabled": True,
+        "enabledModels": [model_name], "availableModels": [model_name],
+    }])
+    client = TestClient(create_app(package))
+
+    response = client.put("/settings/agent", json={
+        "profileId": "p1", "model": model_name, "reasoningEffort": None,
+    })
+    assert response.status_code == 200
+    body = client.get("/settings/model").json()
+    assert body["model"] == model_name
+    assert body["modelName"] == model_name
+    assert body["modelStatus"] == {"usable": True, "reason": None}
+
+
 def test_agent_selection_survives_profile_rename_by_id(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     package = tmp_path / "book.navelstar"

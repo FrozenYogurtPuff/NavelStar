@@ -570,14 +570,6 @@ def write_agent(package: str | Path | None = None, profile_id: str | None = None
                 reasoning_effort: str | None = None, profile_name: str | None = None) -> dict[str, Any]:
     user = user_settings()
     profiles = _profile_list(user)
-    # Legacy callers supplied (package, model, reasoningEffort), while the new
-    # contract supplies (package, profileId, model, reasoningEffort).
-    if profile_id and isinstance(model, str) and model in {"none", "low", "medium", "high"} and reasoning_effort is None:
-        reasoning_effort, model, profile_id = model, profile_id, None
-    # Legacy callers supplied a qualified model as the first model value and no profileId.
-    if model and profile_id is None and ":" in model:
-        legacy_profile_id, _, legacy_model = model.partition(":")
-        profile_id, model = legacy_profile_id, legacy_model
     if model and profile_id is None:
         found = _find_model(model, profiles)
         if found is not None:
