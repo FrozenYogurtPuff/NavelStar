@@ -47,6 +47,7 @@ import {
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
 import { ghostsAfter, liveShadowOf, NO_SHADOW, type LiveRowMark, type LiveShadow } from "../liveShadow";
+import type { LivePaint } from "../liveTarget";
 import { LiveFields, LiveGhostCard, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { useSession } from "../session";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
@@ -2202,6 +2203,57 @@ function EmptySettingPane() {
   );
 }
 
+/**
+ * 中间那一栏画**还没落库**的那张卡（作者 2026-09-20：「现在live mode中，卡片的新增是
+ * 有左侧是有显示新增了条目，但是点击条目后中间不显示新增出的卡片。」）。
+ *
+ * ## 定位：不是「点不动」，也不是「中间不认」，是**这条路本来就没有**
+ *
+ * 绿影那一行点得动（`LiveHit` 把它渲染成 `role="button"`，可及名字「在协作栏里看这一条
+ * 提议」），但它的动作只有一个：去**右边协作栏**里定位那张提议卡。中间那一栏画的是
+ * `session.planWork` 里的卡、按 id 查——提议中的那张还没进 `planWork`，id 查不到，
+ * 于是中间保持原样。两头都没坏，是中间从来没有过「画一张提议中的卡」这件事。
+ *
+ * ## 为什么是只读的一块，不是把提议塞进 `MaterialCard`
+ *
+ * live 队列里存的是 `LiveShot = { target, chapterText }`（`types.ts`）——**提议的原始
+ * 载荷不在 session 上**。能拿到的是 `paint.after`：判定层算好的、给人看的那几行
+ * （`Fields`，每行自带 `label`）。把它反推回 `Material` 的那几个字段要再写一份
+ * 「标签 → 字段」的对照表，那就是第二份说法；而且塞进 `MaterialCard` 之后那几个输入框
+ * 会绑在一个 `planWork` 里不存在的 id 上——今天靠 `worldLocked` 挡着写不出去，哪天那条
+ * 闸换了位置就是静默写到一个不存在的卡上。
+ *
+ * 所以这里按 `after` 原样摆：**它说什么就画什么**，一行一个 `label`，只读。
+ */
+function ProposedCard({ paint }: { paint: LivePaint & { of: "fields" } }) {
+  const rows = Object.values(paint.after).filter((one) => one.value !== null);
+  return (
+    <div
+      data-proposed-card=""
+      className="rounded-xl border border-dashed border-[#a8cdb4] bg-[#f2faf4] px-8 py-7"
+    >
+      <div className="flex items-center gap-2">
+        <span className="rounded bg-[#dff0e2] px-1.5 py-0.5 text-[11px] text-[#2f6b41]">
+          提议新增
+        </span>
+        <span className="text-[12px] text-[#6d8a77]">
+          还没采纳——这一份来自 AI 的提议，不在书里
+        </span>
+      </div>
+      <dl className="mt-5 space-y-4">
+        {rows.map((row) => (
+          <div key={row.label}>
+            <dt className="text-[12px] text-[#a0958a]">{row.label}</dt>
+            <dd className="mt-1 whitespace-pre-wrap text-[14px] leading-7 text-[#3f3a34]">
+              {row.value}
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+  );
+}
+
 function EmptyMaterialPane() {
   return (
     <div className="rounded-xl border border-dashed border-[#d8cfc4] px-8 py-14 text-center">
@@ -2374,6 +2426,23 @@ function WorldWorkbench() {
     currentWork.materials.find((one) => one.id === id)?.title;
   /** 资料卡那一列上的影子（全书一组）。 */
   const materialShadow = liveShadowOf(session.liveTarget, { in: "materials" }, worldNameOf);
+  /*
+    正看着的这一条是不是「往资料里新添一张卡」。
+
+    **认的是影子算出来的绿影，不是自己再判一次 kind**：绿影那一行本来就是照同一个
+    `liveTarget` 算的（`liveShadowOf`），这里问「它有没有画出绿影」，两处说的必然是
+    同一条。自己按 `paint` 再判一次「这算不算新添」就是第二把尺。
+
+    只管资料这一格：`LiveSlot`（`liveTarget.ts`）里根本没有 `concepts` 这一维——新增
+    设定卡不产生绿影行，作者看见绿影的那一次只可能是资料。关系那一族画在右栏「关系」
+    那一节里，不在这一列。
+  */
+  const proposedCard =
+    session.worldPane === "material" &&
+    materialShadow.ghosts.length > 0 &&
+    session.liveTarget?.paint.of === "fields"
+      ? session.liveTarget.paint
+      : null;
 
   // 右边那一栏正开着一张概念卡时，关系区才有主语。这个判断必须和下面决定画
   // `ConceptCard` 的那个三元一致 —— 不一致就会出现「侧边栏在讲某张卡的关系，
@@ -2469,7 +2538,7 @@ function WorldWorkbench() {
 
                     `group` 因此从那颗按钮身上挪到外面这一层：× 和 ↗ 都在按钮外面，
                     指到它们时整行照样要亮着。
-                  */}<div className="group relative"><button type="button" onClick={() => session.setMaterialId(item.id)} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside><section className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
+                  */}<div className="group relative"><button type="button" onClick={() => session.setMaterialId(item.id)} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside><section className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : <>{proposedCard !== null ? <ProposedCard paint={proposedCard} /> : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</>}</div></section></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉

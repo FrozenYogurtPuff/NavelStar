@@ -1393,6 +1393,56 @@ describe("资料卡上的影子", () => {
     expect(realMaterials()).toEqual(before);
   });
 
+  /**
+   * 作者 2026-09-20：「现在live mode中，卡片的新增是有左侧是有显示新增了条目，但是
+   * 点击条目后中间不显示新增出的卡片。」
+   *
+   * **先把他看见的那一幕原样钉下来**：左边那条绿影在（上一条已经证明了），点它之后
+   * 中间那一栏要把这张**还没落库**的卡画出来。
+   *
+   * 判据分得开三种坏法，这是 CONTROL 点名要的：
+   * - 点了没反应 → 中间还是原来那张（`m1` 的标题）；
+   * - 点了但显示成空 → 中间一个标题框都没有；
+   * - 点了但显示成别的卡 → 标题是别人的。
+   * 所以断言直接问「中间那张卡的标题是不是提议里那个名字」，三种坏法各自落在不同的
+   * 失败信息上。
+   */
+  it("点左边那条绿影：中间显示这张提议中的卡", () => {
+    open("world");
+    pick(addItem());
+
+    const ghost = document.querySelector<HTMLElement>(
+      '[data-live-ghost="北衙内库出入册"]',
+    );
+    expect(ghost, "左边那条绿影都不在，这一条问的不是作者报的那件事").not.toBeNull();
+
+    fireEvent.click(ghost as HTMLElement);
+
+    /*
+      中间那一栏画的是**提议里那张卡**，内容来自提议而不是库里。
+      三种坏法各落在不同的断言上：
+      - 点了没反应 → 中间还是 `m1` 那张真卡（下面第一句：那张卡的输入框不该在）；
+      - 显示成空 → 「提议新增」那块不在（第二句）；
+      - 显示成别的卡 → 名字对不上（第三句）。
+    */
+    /*
+      认 `[data-proposed-card]`，不按「提议新增」那四个字找：**绿影那一行上也有这四个
+      字**（同一条提议在两处该长得像同一件事），裸找会撞上两个。
+    */
+    const middle = document.querySelector<HTMLElement>("[data-proposed-card]");
+    expect(middle, "中间那一栏没有画出提议中的那张卡").not.toBeNull();
+    expect(within(middle as HTMLElement).getByText("北衙内库出入册")).toBeInTheDocument();
+    expect(within(middle as HTMLElement).getByText("追青绫纸来路时")).toBeInTheDocument();
+    // 真卡那几个输入框让位了——这一刻中间不是 `m1`。
+    expect(screen.queryByLabelText("资料标题")).toBeNull();
+    // **只读**：提议中的卡上没有可写的口子（它还没进书里，写出去无处可落）。
+    expect(
+      (middle as HTMLElement).querySelectorAll("input, textarea"),
+    ).toHaveLength(0);
+    // 真实那几张资料一张没多——画出来不等于落库。
+    expect(session().planWork.materials.some((one) => one.id === "m9")).toBe(false);
+  });
+
   it("画着影子的时候资料那三格写不出去", async () => {
     open("world");
     pick(editItem());
