@@ -9,3 +9,8 @@ __pycache__/
 *.navelstar/
 *.sqlite3-wal
 *.sqlite3-shm
+
+# 工作树一律建在这里面，不许建到仓库外层那个文件夹里（作者 2026-09-21）。
+# 放在仓库根下是安全的：vitest 的 include 根在 frontend/、pytest 一律显式跑
+# backend/tests，两边都扫不到这里。唯一的例外是在仓库根裸跑 `pytest`——别那么跑。
+.worktree/
