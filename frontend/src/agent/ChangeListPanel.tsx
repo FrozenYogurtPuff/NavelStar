@@ -3,8 +3,6 @@ import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
   getTombstone,
-  listChangeItems,
-  listChangeSets,
   revertChangeItem,
   setChangeItemPayload,
   setChangeItemStatus,
@@ -47,6 +45,7 @@ import {
   type LiveTarget,
 } from "../liveTarget";
 import { decideCard, type CardDecision, type CardHands, type LiveDeckHandle } from "./cardDecisions";
+import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
 import { RejectNote } from "./RejectNote";
 import { CardFaces, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
@@ -242,8 +241,9 @@ export type ChangeListPanelProps = {
    * 和 §5.2 拒绝「定时存快照」）。`collabActivity` 报的是「agent 那边刚有一次工具回来
    * 了 / 刚跑完一轮」，也就是**真的可能刚生出新条目**的那几刻。
    *
-   * 只认「涨了」，不认具体的值：挂载那一刻的数当成「已经见过」，于是重挂不重读
-   * （重挂那条路自己会读一遍）。
+   * 重读认「涨了」：挂载那一刻的数当成「已经见过」，于是重挂不重读（重挂那条路自己会读一遍）。~~不认具体的值~~——清单改成
+   * 同一条对话共用一趟读之后（`changeListReads.ts`），这个数也是「要多新」的尺子：挂着的每张卡拿到的必须是**同一个数**
+   * （`ChangeListTab` 给的都是「协作活动 + 做了决定」），一趟读记着它发出去时见过的最大值，够新的才共用。
    */
   activity: number;
   /**
@@ -251,6 +251,10 @@ export type ChangeListPanelProps = {
    * （每一步走的都是同一条采纳通路）。BU-F 起撤回成功也算。不传 = 没人在听。
    *
    * 导航条的琥珀点靠它重读（B4，D25）：没记上就不喊——喊了，导航条重读回来的还是 `pending`，白读一趟。
+   *
+   * **接了它，就得让 `activity` 跟着涨 1**（`ChangeListTab`：`changeDecisionCount`）。做决定的这张卡写完自己先发一趟读，把它
+   * 算作已经看见了 +1 之后那一次（`afterWrite`），其余几张卡听到 +1 搭这一趟；接了却不涨，那个 +1 会被下一次真的动静（比如
+   * agent 刚提了一条）认领，搭上一趟看不见那一条的旧读。
    */
   onDecision?: () => void;
   /**
@@ -1986,19 +1990,10 @@ type Echoed = {
 
 const NO_ECHO: Echoed = { created: null, tombstone: null, restored: null, structure: null };
 
-/**
- * 读清单的全局序号：每一次 `load` 发请求那一刻取一个，**所有面板共用这一个计数**。
- *
- * 报给会话的每一条都带着它（`onLocated` / `onSettled` 的 `readAt`）：每张卡底下各挂一个面板、各读
- * 各的清单，会话要分得出「旧清单照旧再报一遍」和「后端真的变了」——撤回之后那一条真的回到待处理
- * （作者 2026-09-23「撤销后可以再应用」），光看报的是什么分不出来。取在发请求那一刻而不是回来那一刻：
- * 序号大的那一次，读的一定不比序号小的那一次旧。
- */
-let readSequence = 0;
-const nextRead = () => {
-  readSequence += 1;
-  return readSequence;
-};
+/*
+  ~~读清单的全局序号（`readSequence` / `nextRead`）住在这里~~：搬到了 `changeListReads.ts`——清单改成同一条对话共用一趟读，
+  号跟着那一趟走，共用的几张卡拿同一个号。
+*/
 
 /**
  * 这一份 payload 送出去，会不会真的改到什么。
@@ -2130,21 +2125,25 @@ export function ChangeListPanel({
     adopt: (_i: ChangeItemView, _a: ChangeApply) => {},
   });
 
-  const load = useCallback(async () => {
-    const readAt = nextRead();
-    const listed = await listChangeSets(threadId);
-    if (!listed.ok) return { ok: false as const, detail: listed.failure.detail };
-    const loaded = await Promise.all(
-      listed.value.map(async (set) => [set.id, await listChangeItems(set.id)] as const),
-    );
-    const next: Record<string, ChangeItemView[]> = {};
-    let detail: string | null = null;
-    for (const [setId, items] of loaded) {
-      if (items.ok) next[setId] = items.value;
-      else detail = items.failure.detail;
-    }
-    return { ok: true as const, sets: listed.value, items: next, detail, readAt };
-  }, [threadId]);
+  /**
+   * 读这条对话的清单。**同一条对话挂着的几张卡共用一趟**（`changeListReads.ts`，CONTROL 2026-09-23：一轮 37 张卡，点一下「应用」
+   * 从前就是 37 趟），`want` 说要多新：听到第几次动静（`activity`），或者刚写过、要一趟此刻之后的。
+   */
+  const load = useCallback((want: Freshness) => readChangeList(threadId, want), [threadId]);
+  /** 此刻渲染着的 `activity`（异步那几条路走到一半时，闭包里那份可能已经旧了）。 */
+  const activityNow = useRef(activity);
+  activityNow.current = activity;
+  /**
+   * 本机刚写完这条对话的清单之后那一趟读要多新。
+   *
+   * `decided`：这一笔是一次决定、而且接线层接了 `onDecision`——接线层答应过「做了决定，`activity` 涨 1」（见那个 prop），于是
+   * 这一趟算作已经看见了 +1 之后那一次动静：它本来就是在这一笔写完之后才发的。其余几张卡听到 +1 重读，搭的就是这一趟——
+   * 一次决定一趟读，不是挂着几张卡就几趟。
+   */
+  const afterWrite = (decided: boolean): Freshness => {
+    wroteChangeList(threadId);
+    return { after: "now", tag: activityNow.current + (decided && onDecision !== undefined ? 1 : 0) };
+  };
 
   useEffect(() => {
     // 换脉络就是换一份清单：旧的那次读回来时不许再写进 state。
@@ -2163,7 +2162,8 @@ export function ChangeListPanel({
     setTombstones({});
     pointed.current = new Set();
     void (async () => {
-      const result = await load();
+      // 挂上来就读一遍（重挂照旧重读）；同一刻挂上来的几张卡搭同一趟。
+      const result = await load({ since: activityNow.current, mount: true });
       if (!live) return;
       if (!result.ok) {
         setFailure(result.detail);
@@ -2180,8 +2180,8 @@ export function ChangeListPanel({
   }, [load]);
 
   /** 重读。后端会连带把同组其它条目改成 `superseded`，一次 PATCH 的回音不是全部真相。 */
-  const reload = async () => {
-    const result = await load();
+  const reload = async (want: Freshness) => {
+    const result = await load(want);
     if (!result.ok) {
       setFailure(result.detail);
       return;
@@ -2210,7 +2210,7 @@ export function ChangeListPanel({
   useEffect(() => {
     if (activity === seenActivity.current) return;
     seenActivity.current = activity;
-    void reload();
+    void reload({ since: activity });
   }, [activity]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
@@ -2521,8 +2521,10 @@ export function ChangeListPanel({
     void (async () => {
       const patched = await setChangeItemStatus(awaiting.itemId, "adopted", { application: application ?? undefined });
       if (!patched.ok) setFailure(patched.failure.detail);
-      await reload();
+      // 先把自己这一趟发出去、再报「做了决定」：其余几张卡听到那一下重读时，这一趟正在路上，它们搭它（`afterWrite`）。
+      const reading = reload(afterWrite(patched.ok));
       if (patched.ok) onDecision?.();
+      await reading;
       // 状态没记上也算没走成：作品是改了，可这一条还挂在 `pending`，链再往下走
       // 只会把这一处越描越花。停在这里，作者手上的东西是可解释的。
       finish(patched.ok);
@@ -2543,8 +2545,9 @@ export function ChangeListPanel({
         outcomeNote: trimmed === "" ? undefined : trimmed,
       });
       if (!patched.ok) setFailure(patched.failure.detail);
-      await reload();
+      const reading = reload(afterWrite(patched.ok));
       if (patched.ok) onDecision?.();
+      await reading;
     })();
   };
 
@@ -2587,6 +2590,8 @@ export function ChangeListPanel({
       if (samePayload(payload, item.payload as Record<string, unknown>)) return;
       void (async () => {
         const patched = await setChangeItemPayload(item.id, payload);
+        // 改写就地换掉本地这一条、不重读；可别的卡手上、在路上的那一份看不见这一笔，作废。
+        wroteChangeList(threadId);
         if (!patched.ok) {
           setFailure(patched.failure.detail);
           return;
@@ -2639,7 +2644,8 @@ export function ChangeListPanel({
         setUndoingId(null);
       };
 
-      const fresh = await load();
+      // 撤回判定要此刻的清单：不搭别人早先发出去的那一趟。
+      const fresh = await load({ after: "now", tag: activityNow.current });
       if (!fresh.ok) {
         setFailure(fresh.detail);
         stop(null);
@@ -2724,8 +2730,9 @@ export function ChangeListPanel({
     }
     const recorded = await revertChangeItem(itemId);
     if (!recorded.ok) noteUndo(itemId, "unrecorded");
-    await reload();
+    const reading = reload(afterWrite(recorded.ok));
     if (recorded.ok) onDecision?.();
+    await reading;
     setUndoingId(null);
   };
 
@@ -2895,7 +2902,7 @@ export function ChangeListPanel({
               有的东西，一轮要等模型往返，这次重读发生在那之前。真正接得住它的是 `activity`
               ——那条工具调用一有返回，热刷新就把新条目带上来。跟在这里是照裁决的时机表办。
             */
-            void reload();
+            void reload({ after: "now", tag: activityNow.current });
           },
         };
 
@@ -2980,7 +2987,7 @@ export function ChangeListPanel({
       <div className="rounded-xl border border-[#e1d8ce] bg-[#f7f4ef] px-3 py-2.5">
         <p className="text-[13px] font-medium text-[#3f4844]">清单没读出来</p>
         <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{failure}</p>
-        <RetryRow onRetry={() => void reload()} />
+        <RetryRow onRetry={() => void reload({ after: "now", tag: activityNow.current })} />
       </div>
     );
   }

@@ -6,6 +6,7 @@ import type { ClearedRefs } from "./api/writes";
 import { resetCollabSettingsStore } from "./settings/collabStore";
 import { resetAppearanceStore } from "./appearance";
 import { resetModelSettingsStore } from "./settings/store";
+import { forgetChangeListReads } from "./agent/changeListReads";
 import type { Tensed } from "./types";
 
 /**
@@ -289,6 +290,11 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  /*
+    清单共用那一趟读（`agent/changeListReads.ts`）也是模块级的：上一条测试在路上 / 刚读回来的那一份要是留着，下一条一挂卡就
+    搭上它，拿到的是上一条那个桩回的清单。
+  */
+  forgetChangeListReads();
   /*
     `sessionStorage` 和上面那份设置是同一类东西：**它活得比一条测试长**，不跟着
     `cleanup()` 走。今天住在里面的是打点的记忆（`agent/pointMemory.ts`）和还原回执

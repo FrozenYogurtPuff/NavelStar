@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { listChangeItems, listChangeSets, type ChangeStatus } from "../api/writes";
+import type { ChangeStatus } from "../api/writes";
+import { readChangeList } from "./changeListReads";
 
 /**
  * 这一条对话里每一条提议现在是什么状态（`条目 id → status`）。导航条拿它画琥珀色小点、写小卡上那一行结果（B4，
@@ -26,7 +27,7 @@ export function useThreadProposals(
   useEffect(() => {
     if (!enabled) return;
     let alive = true;
-    void readThreadProposals(threadId).then((read) => {
+    void readThreadProposals(threadId, version).then((read) => {
       if (alive && read !== null) setStatuses(read);
     });
     return () => {
@@ -36,17 +37,21 @@ export function useThreadProposals(
   return statuses;
 }
 
-/** 读一遍。任何一步没读回来就是 `null`，不拿半份当整份。 */
+/**
+ * 读一遍。任何一步没读回来就是 `null`，不拿半份当整份。
+ *
+ * 和提议卡共用同一趟读（`changeListReads.ts`）：`version` 就是卡上那个 `activity`（同一个数：协作活动 + 做了决定），作者点一下
+ * 「应用」，卡和导航条搭的是同一趟。
+ */
 export async function readThreadProposals(
   threadId: string,
+  version: number,
 ): Promise<ReadonlyMap<string, ChangeStatus> | null> {
-  const sets = await listChangeSets(threadId);
-  if (!sets.ok) return null;
-  const lists = await Promise.all(sets.value.map((set) => listChangeItems(set.id)));
+  const read = await readChangeList(threadId, { since: version });
+  if (!read.ok || read.detail !== null) return null;
   const statuses = new Map<string, ChangeStatus>();
-  for (const listed of lists) {
-    if (!listed.ok) return null;
-    for (const item of listed.value) statuses.set(item.id, item.status);
+  for (const items of Object.values(read.items)) {
+    for (const item of items) statuses.set(item.id, item.status);
   }
   return statuses;
 }
