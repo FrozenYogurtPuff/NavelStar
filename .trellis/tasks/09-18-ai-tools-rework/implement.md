@@ -1258,3 +1258,14 @@ CONTROL 在 `.worktree/control-gate` 真 cherry-pick 到 `be2430d` 之上，得 
 
 fe 顺带报：协作格上下文清单（`contextList.ts`）打章纲时每个字重数当前章正文——另派给 fe（`.worktree/fe-ctx-count`）。
 教训：CONTROL 派单里的软链少写一级 `../`，正确是 `ln -s ../../../frontend/node_modules node_modules`。
+
+### 09-23 上午 · 协作格上下文清单不再每字重数正文（`218a9ac`）
+
+fe 交 `ba9ca72` + `f41caf9`（后一笔补判据：当前章挪到第 3 章，结尾几段那一路才走得到）。CONTROL cherry-pick 到 `1f48ab7` 之上得 `0ae093d` / `218a9ac`。
+门槛 @ `218a9ac`：ruff 0 / mypy 0 / pytest 1437 / verify 3788 / e2e 48 —— GATE=PASS；`main` 快进。
+
+变异（CONTROL 自己重跑）：
+- A 整章字数不缓存、B 结尾不缓存：各红 1 条（`contextList.count.test.tsx`）。
+- C 整章字数缓存不比正文：四个清单测试文件里不红，**全量红 2 条**（`VariantAWrite.test.tsx` 打字后右栏字数跟着动）。
+- D 结尾缓存不比段数：全量不红——产品里段数是常量 `TAIL_PARAGRAPHS = 3`，这一支走不到，不算洞。
+- **E 结尾缓存不比正文：全量不红，是真洞**。路径：在第 3 章写（第 2 章结尾已缓存）→ 回第 2 章改结尾 → 回第 3 章，送给 AI 的上文结尾必须是改过的。今天代码对，只是没人守；补判据排给 fe。
