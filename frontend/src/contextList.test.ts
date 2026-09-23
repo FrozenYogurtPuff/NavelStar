@@ -266,6 +266,34 @@ describe("② 计划", () => {
 });
 
 describe("③ 关联正文", () => {
+  it("前一章的结尾改过之后，送出去的是改过的那一版（按章缓存的结尾不许拿旧的顶上）", () => {
+    /*
+      `tailOf` 按章记住上一次切的结尾（218a9ac 起，省得每打一个章纲字就重切一遍）。**那份缓存
+      要认的是正文本身**：作者在第 3 章写着（第 2 章的结尾已经切过、记住了），回第 2 章把结尾
+      改了，再回第 3 章——送给 AI 的上下文里第 2 章的结尾必须是改过的。
+
+      变异点：`tailOf` 里去掉 `held.text === chapter.text` 那一格（只认章 id 和段数）——这一条红。
+      上一单的字数判据守的是「没变就别重数」，这一条守的是反方向「变了就得重切」。
+    */
+    const at = { chapterId: "c3", beatId: null };
+    const before = buildContextList(work, { at }, null, { tailParagraphs: 3 });
+    const c2Before = sectionOf(before, "text").entries.find((entry) => entry.id === "text:c2");
+    expect(c2Before?.detail.kind === "chapter" && c2Before.detail.text).toBe("名册上第三十七行被墨点过。");
+
+    const edited: typeof work = {
+      ...work,
+      chapters: work.chapters.map((chapter) =>
+        chapter.id === "c2"
+          ? { ...chapter, text: `${chapter.text}\n\n墨点底下还压着一个名字，是改过的结尾。` }
+          : chapter,
+      ),
+    };
+    const after = buildContextList(edited, { at }, null, { tailParagraphs: 3 });
+    const c2After = sectionOf(after, "text").entries.find((entry) => entry.id === "text:c2");
+    expect(c2After?.detail.kind === "chapter" && c2After.detail.text).toContain("是改过的结尾");
+    expect(renderContextList(after)).toContain("墨点底下还压着一个名字，是改过的结尾。");
+  });
+
   it("always sends the current chapter, with its word count", () => {
     const list = buildContextList(work, { at: AT_C3_B5 }, "t3");
     const first = sectionOf(list, "text").entries[0];
