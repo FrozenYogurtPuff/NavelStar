@@ -390,6 +390,30 @@ describe("live mode 的全局开关", () => {
     } finally { vi.useRealTimers(); }
   });
 
+  it("记过结论的，旧面板再报一次「待处理」不算数：进入预览时它不回来", async () => {
+    /*
+      每张卡底下各挂一个面板、各读各的清单。一张卡被采纳，只有它自己那个面板先重读；别的面板
+      手里还是旧清单，作品一变就照旧清单再报一遍「它待处理」。这一份照收的话，刚处理的那一条
+      就在目录里复活了——下一次进入预览它又回到队列里、总数多一格。
+    */
+    stubSettings({ live: true });
+    openWithPanel();
+    await act(async () => { await reloadCollabSettings(); });
+    act(() => {
+      session().noteProposalLocated("a", targetOf(rename("a", "c1", "一")), null, 0);
+      session().noteProposalLocated("b", targetOf(rename("b", "c2", "二")), null, 1);
+    });
+    act(() => {
+      session().noteProposalSettled("a", "adopted", null, 0);
+      // 旧面板那一份：它还以为 a 待处理。
+      session().noteProposalLocated("a", targetOf(rename("a", "c1", "一")), null, 0);
+    });
+
+    act(() => session().toggleChangePreview(targetOf(rename("b", "c2", "二"))));
+    // 变异点：旧消息照收——这里会是 2/2。
+    expect(session().liveNav).toMatchObject({ at: 1, total: 1 });
+  });
+
   it("胶囊退出后点非首张卡：三条全回导航、选中所点那条；已处理的不复活；换对话不混进来", async () => {
     const sent = stubSettings({ live: true });
     openWithPanel();
