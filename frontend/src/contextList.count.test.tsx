@@ -1,7 +1,7 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
-import { SessionProvider } from "./session";
+import { SessionProvider, useSession, type Session } from "./session";
 import { VariantA } from "./variants/VariantA";
 
 /*
@@ -12,13 +12,17 @@ import { VariantA } from "./variants/VariantA";
   （`VolumesWorkbench.count.test.tsx`）。
 */
 const fromContextList: string[] = [];
+/** 其中从 `cutTail`（切结尾几段）那一路来的。 */
+const fromTails: string[] = [];
 vi.mock("./manuscript", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./manuscript")>();
   return {
     ...actual,
     manuscriptCharacterCount: vi.fn(
       (text: string, from: number, to: number) => {
-        if (new Error().stack?.includes("contextList.ts")) fromContextList.push(text);
+        const stack = new Error().stack ?? "";
+        if (stack.includes("contextList.ts")) fromContextList.push(text);
+        if (stack.includes("cutTail")) fromTails.push(text);
         return actual.manuscriptCharacterCount(text, from, to);
       },
     ),
@@ -37,16 +41,30 @@ function manuscriptCounts(): number {
   ).length;
 }
 
+let session: Session | null = null;
+function Probe() {
+  session = useSession();
+  return null;
+}
+
 describe("协作格上下文清单 · 打章纲不重数正文", () => {
   it("大纲页打章纲时清单照样重建，但一章正文、一段结尾都不再数", () => {
     render(
       <SessionProvider work={work} initialSurface="plan">
+        <Probe />
         <VariantA />
       </SessionProvider>,
     );
+    /*
+      当前章落在第 3 章：前面有两章，清单才会去切它们的结尾几段（`tailOf`）。停在第 1 章的话
+      那一支一次都不走，缓存拆了也照样绿。
+    */
+    act(() => session?.setChapterId("c3"));
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));
-    // 探针接通了：协作格挂着，第一次建清单时正文数过。
+    // 探针接通了：协作格挂着，第一次建清单时整章和结尾都数过。
     expect(manuscriptCounts()).toBeGreaterThan(0);
+    // 夹具里的章都短，「结尾三段」切出来常常就是整章，按内容分不出来，所以按调用栈认。
+    expect(fromTails.length).toBeGreaterThan(0);
     fromContextList.length = 0;
 
     const box = screen.getByRole("textbox", { name: "章纲 · 第2章 名册" });
