@@ -1993,7 +1993,11 @@ export async function getTombstone(tombstoneId: string): Promise<Fetched<Tombsto
   return checked(answered, isTombstoneView, "墓碑");
 }
 
-/** 记账：`adopted → reverted`（D49）。作品已经由前端写回（或复原接口复原）之后才调。 */
+/**
+ * 记账：~~`adopted → reverted`（D49）~~ `adopted → pending`（作者 2026-09-23「撤销后可以再应用」：撤回 = 回到采纳
+ * 之前；后端顺手把被这一次采纳顶掉的同组 / 上下版放回待处理，`revertedAt` 留着「撤回过」）。作品已经由前端写回（或复原
+ * 接口复原）之后才调。
+ */
 export async function revertChangeItem(itemId: string): Promise<Fetched<ChangeItemView>> {
   const answered = await request(`/change-items/${id(itemId)}/revert`, "POST");
   return checked(answered, isChangeItemView, "撤回记账");

@@ -2802,6 +2802,32 @@ def test_dispatch_instructions_include_proposal_outcomes_with_names_and_reason(
     assert all(real_id not in outcome_section for real_id in real_ids)
 
 
+def test_dispatch_reports_an_undone_adoption_as_pending(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 撤回 = 回到采纳之前（作者 2026-09-23「撤销后可以再应用」）：下一轮喂给 AI 的结局按待处理报，
+    # 不再说「采纳后已撤回」。走真撤回那一条路，不直接改库。
+    from backend.change_set import revert_status
+    item = append_item(
+        seeded, thread_id="undone", round_id="prior", kind="text.replace",
+        target={"chapter_id": "c1", "anchor": "原文"}, payload={"text": "撤回过的文本"},
+        rationale="why", base={"text": "原文"},
+    )
+    update_status(seeded, item["id"], "adopted", {
+        "kind": "chapter", "chapterId": "c1", "before": "原文", "after": "撤回过的文本",
+        "contextBefore": "", "contextAfter": "",
+    })
+    revert_status(seeded, item["id"])
+
+    rendered = asyncio.run(_capture_dispatch_messages(
+        seeded, monkeypatch, context_text="", focus={"kind": "chapter", "id": "c1"},
+        thread_id="undone",
+    ))
+
+    assert "第 1 条｜text.replace｜入司｜还在待定" in rendered
+    assert "撤回" not in rendered.split("这条对话最近的提议结局", 1)[1].split("', run_id=", 1)[0]
+
+
 def test_dispatch_omits_proposal_outcome_section_for_empty_thread(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -110,7 +110,12 @@ function stub(
               headers: { "Content-Type": "application/json" },
             });
           }
-          if (target !== undefined) target.status = "reverted";
+          // 和真后端一样（`revert_status`，作者 2026-09-23「撤销后可以再应用」）：回到待处理、采纳记录清掉。
+          if (target !== undefined) {
+            target.status = "pending";
+            target.application = null;
+            target.revertedAt = "2026-09-23T00:00:00Z";
+          }
           return json(target);
         }
         const patch = JSON.parse(String(init?.body ?? "{}"));
@@ -3122,7 +3127,7 @@ describe("面板 · 撤回", () => {
     expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
   });
 
-  it("撤回成功：先确认、再打「撤回变更前」的点、再写回，落定之后才记账；卡变「已撤回」、没有按钮、报一声", async () => {
+  it("撤回成功：先确认、再打「撤回变更前」的点、再写回，落定之后才记账；卡回到待处理（作者 2026-09-23「撤销后可以再应用」）、没有「撤回」、报一声", async () => {
     const sent = stub([adopted()]);
     const asked = confirmWith(true);
     const onDecision = vi.fn();
@@ -3144,7 +3149,8 @@ describe("面板 · 撤回", () => {
 
     setSaveStatus("saving");
     setSaveStatus("saved");
-    expect(await screen.findByText("已撤回")).toBeTruthy();
+    expect(await screen.findByText("待你处理")).toBeTruthy();
+    expect(screen.queryByText("已撤回")).toBeNull();
     expect(sent.filter(isRevert).map((one) => one.url)).toEqual(["/api/change-items/u1/revert"]);
     expect(sent.findIndex(isPoint)).toBeLessThan(sent.findIndex(isRevert));
     expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
@@ -3239,18 +3245,18 @@ describe("面板 · 撤回", () => {
 
     setSaveStatus("saving");
     setSaveStatus("saved");
-    expect(await screen.findByText("已撤回")).toBeTruthy();
+    expect(await screen.findByText("待你处理")).toBeTruthy();
     expect(sent.filter(isRevert)).toHaveLength(1);
   });
 
-  it("按下去那一刻链上已经挂着失败：那一笔照发，但不记账，说「作品已经改回去了，但清单上没记成已撤回」", async () => {
+  it("按下去那一刻链上已经挂着失败：那一笔照发，但不记账，说「作品已经改回去了，但清单上还记着已采纳」", async () => {
     const sent = stub([adopted()]);
     confirmWith(true);
     const { seen, setSaveStatus } = mount({ c1: AFTER }, "error", { undoWork: undoWorkOf({ c1: AFTER }) });
 
     fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
     await waitFor(() => expect(seen.applied).toHaveLength(1));
-    expect(await screen.findByText("作品已经改回去了，但清单上没记成已撤回")).toBeTruthy();
+    expect(await screen.findByText("作品已经改回去了，但清单上还记着已采纳")).toBeTruthy();
 
     // 链自愈了也不骑着它记账（同采纳，`STRANDED`）。
     setSaveStatus("saving");
@@ -3260,7 +3266,7 @@ describe("面板 · 撤回", () => {
     expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
   });
 
-  it("第 5 步记账回 409：「作品已经改回去了，但清单上没记成已撤回」，不再给「撤回」，也不报决定", async () => {
+  it("第 5 步记账回 409：「作品已经改回去了，但清单上还记着已采纳」，不再给「撤回」，也不报决定", async () => {
     const sent = stub([adopted()], undefined, { revertFails: true });
     confirmWith(true);
     const onDecision = vi.fn();
@@ -3274,7 +3280,7 @@ describe("面板 · 撤回", () => {
     setSaveStatus("saving");
     setSaveStatus("saved");
 
-    expect(await screen.findByText("作品已经改回去了，但清单上没记成已撤回")).toBeTruthy();
+    expect(await screen.findByText("作品已经改回去了，但清单上还记着已采纳")).toBeTruthy();
     await settle();
     expect(sent.filter(isRevert)).toHaveLength(1);
     expect(screen.getByText("已采纳")).toBeTruthy();
@@ -3301,7 +3307,7 @@ describe("面板 · 撤回", () => {
     await waitFor(() => expect(seen.applied).toHaveLength(1));
     setSaveStatus("saving");
     setSaveStatus("saved");
-    expect(await screen.findByText("已撤回")).toBeTruthy();
+    expect(await screen.findByText("待你处理")).toBeTruthy();
 
     // 测试里正文一个字没变——键要是按变更集，这一下就会沿用上一条的点。
     setSaveStatus("idle");
@@ -3311,7 +3317,7 @@ describe("面板 · 撤回", () => {
     expect(sent.filter(isPoint)).toHaveLength(2);
   });
 
-  it("删除类先读墓碑再判；复原成功：记账、「已撤回」", async () => {
+  it("删除类先读墓碑再判；复原成功：记账、回到待处理", async () => {
     const sent = stub([adopted({ application: { ...RELATION_GONE } })], undefined, {
       tombstones: { "stone-1": TOMBSTONE },
     });
@@ -3329,7 +3335,7 @@ describe("面板 · 撤回", () => {
     setSaveStatus("saving");
     setSaveStatus("saved");
 
-    expect(await screen.findByText("已撤回")).toBeTruthy();
+    expect(await screen.findByText("待你处理")).toBeTruthy();
     expect(sent.filter(isRevert)).toHaveLength(1);
   });
 

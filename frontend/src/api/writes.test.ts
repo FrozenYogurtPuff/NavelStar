@@ -940,8 +940,12 @@ describe("撤回 · 发出去的是哪一个请求", () => {
   });
 
   it("记账：POST /change-items/{id}/revert；409 的错误码原样交回", async () => {
-    const spy = capture(200, changeItem({ status: "reverted" }));
-    expect(await revertChangeItem("i1")).toMatchObject({ ok: true, value: { status: "reverted" } });
+    // 后端回的是撤回之后那一条：回到 `pending`、`revertedAt` 记着撤回过（作者 2026-09-23「撤销后可以再应用」）。
+    const spy = capture(200, changeItem({ status: "pending", revertedAt: "2026-09-23T00:00:00Z" }));
+    expect(await revertChangeItem("i1")).toMatchObject({
+      ok: true,
+      value: { status: "pending", revertedAt: "2026-09-23T00:00:00Z" },
+    });
     expect(sent(spy)).toEqual({
       url: "/api/change-items/i1/revert",
       method: "POST",

@@ -153,7 +153,10 @@ function stub(items: ChangeItemView[]): Call[] {
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
         if (target !== undefined && url.endsWith("/revert")) {
-          target.status = "reverted";
+          // 真后端（`revert_status`）：撤回 = 回到采纳之前，状态回 `pending`、采纳记录清掉。
+          target.status = "pending";
+          target.application = null;
+          target.revertedAt = "2026-09-23T00:00:00Z";
         } else if (target !== undefined && raw !== null) {
           const patch = JSON.parse(raw) as Record<string, unknown>;
           target.status = patch["status"] as ChangeItemView["status"];
@@ -440,7 +443,12 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect((asked as Session["pendingAsk"])?.text).toContain("这段再收一点");
   });
 
-  it("胶囊上撤销：和侧栏卡的撤回同一条路；撤完那一条留在原位、标「已撤回」", async () => {
+  it("胶囊上撤销：和侧栏卡的撤回同一条路；撤完它回到待处理、留在原位，两边都按待处理画，能再应用", async () => {
+    /*
+      ~~撤完那一条留在原位、标「已撤回」~~（撤回曾是终态）。作者 2026-09-23：「撤销后可以再应用，
+      这个没关系的。」撤销 = 回到采纳之前：胶囊和侧栏都照待处理的样子画，按钮是应用 / 放弃 /
+      在此基础上修改，diff 恢复成正常画法（不淡、不说「已撤回」）。
+    */
     // 撤回前先问一句（`UNDO_CONFIRM`，侧栏那一颗也问）：作者按「是」。
     const asked = vi.spyOn(window, "confirm").mockReturnValue(true);
     const calls = stub(threeInTwoRounds());
@@ -466,10 +474,31 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
       { kind: "undo" },
     );
     expect(asked).toHaveBeenCalledTimes(1);
-    await waitFor(() => expect(within(capsule()).getByText("已撤回")).toBeInTheDocument());
-    // 留在原位，总数不变；正文已经写回原样。
+    // 胶囊上：按待处理的样子给三颗（变异「撤回仍是终态」/「会话不认回到待处理」时这里一颗 `应用` 都没有）。
+    const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
+    await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
+    expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
+    expect(within(deck()).getByRole("button", { name: "在此基础上修改" })).toBeInTheDocument();
+    expect(within(deck()).queryByRole("button", { name: "撤销" })).toBeNull();
+    // 留在原位，总数不变；不说「已撤回」「已应用」，也不画淡的那一份。
     expect(position()).toBe("1/3");
-    expect(within(sidebar()).getByText("已撤回")).toBeInTheDocument();
+    expect(capsule().querySelector("[data-live-note]")).toBeNull();
+    expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).toBeNull();
+    // 侧栏那张卡也回到待处理：三张卡的抬头都又点得开了，没有「已撤回」。
+    expect(pendingHeads()).toHaveLength(3);
+    expect(within(sidebar()).queryByText("已撤回")).toBeNull();
+
+    // 再应用一次：同一条路，真的再记一次采纳。
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+    const adoptions = calls.filter(
+      (call) =>
+        call.method === "PATCH" &&
+        call.url.endsWith("/change-items/a/status") &&
+        call.body?.["status"] === "adopted",
+    );
+    expect(adoptions).toHaveLength(2);
+    expect(position()).toBe("1/3");
     asked.mockRestore();
   });
 

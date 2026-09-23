@@ -632,6 +632,12 @@ export type Session = {
     derivedFromItemId: string | null,
     /** 这一条在卡片从上往下那一份次序里排第几（面板的 `ordered` 下标）。 */
     rank: number,
+    /**
+     * 报的这一份清单是**哪一次读**读回来的（面板那一侧全局递增的读序号，发请求那一刻取）。
+     * 比已经记着的那一份旧就当旧消息扔掉——每张卡底下各挂一个面板、各读各的清单，旧清单会
+     * 照旧再报一遍。见 `noteProposalLocated` 实现里那一段。
+     */
+    readAt: number,
   ) => void;
   /**
    * 一条提议**已经有结论了**（应用 / 放弃，或者被同组另一条顶掉）——`ChangeListPanel`
@@ -644,11 +650,13 @@ export type Session = {
    */
   noteProposalSettled: (
     itemId: string,
-    /** 它现在是哪一档。不给按「已应用」算（旧调用处只报「有结论了」）。 */
-    outcome?: LiveOutcome,
+    /** 它现在是哪一档。 */
+    outcome: LiveOutcome,
     /** 已应用、对得上的那一条怎么画淡一档；别的 `null`。 */
-    applied?: LiveApplied | null,
-    rank?: number,
+    applied: LiveApplied | null,
+    rank: number,
+    /** 同 `noteProposalLocated` 的 `readAt`。 */
+    readAt: number,
   ) => void;
   /**
    * **新的一轮 AI 回答开始了**（L11 补）。live 拿它放开「作者接管了本轮」那道闸：手动
@@ -1649,6 +1657,8 @@ function SessionState({
         derivedFrom: string | null;
         rank: number;
         outcome: LiveOutcome | null;
+        /** 记下这一份的那一次读（面板的读序号）。比它旧的报告一律不认。 */
+        readAt: number;
       }
     >
   >(new Map());
@@ -5944,7 +5954,7 @@ function SessionState({
         liveArrivedRef.current.add(itemId);
         fireReadyProposals();
       },
-      noteProposalLocated: (itemId, target, derivedFromItemId, rank) => {
+      noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt) => {
         /*
           面板每次重读都会把整批原样报一遍，所以这里比的是**那一份变没变**，不是「报过没有」。
           两样分开比：
@@ -5958,13 +5968,19 @@ function SessionState({
         */
         const had = liveCardsRef.current.get(itemId);
         /*
-          **记过结论的，再报「待处理」一律当旧消息。** 每张卡底下各挂一个面板、各读各的清单：
+          **比已经记着的那一份旧的清单，报什么都不认。** 每张卡底下各挂一个面板、各读各的清单：
           一张卡在侧栏上被采纳，只有它自己那个面板先重读；别的面板手里还是旧清单，作品一变
           （那一条的改动写进了正文）就照旧清单再报一遍「它待处理」——这一份要是照收，刚处理的
-          那一条就在目录里复活了，下一次进入预览它又回到队列里。后端的状态只会从待处理走向有
-          结论（撤回之后是 `reverted`，也是终态），今天没有一条路会退回待处理。
+          那一条就在目录里复活了，下一次进入预览它又回到队列里。
+
+          ~~记过结论的，再报「待处理」一律当旧消息~~——那一版的前提是「后端的状态只会从待处理
+          走向有结论，今天没有一条路会退回待处理」。**作者 2026-09-23：「撤销后可以再应用」**：
+          撤回 = 回到采纳之前，后端把它（连同被它顶掉的同组 / 上下版）放回 `pending`。从此
+          「有结论之后又报待处理」有两种：旧清单的旧消息，和真的回到了待处理。分这两种只能看
+          **清单是哪一次读的**（`readAt`，发请求那一刻取的全局序号），不能看报的是什么。
         */
-        if (had !== undefined && had.outcome !== null) return;
+        if (had !== undefined && readAt < had.readAt) return;
+        const reopened = had !== undefined && had.outcome !== null;
         const sig =
           target === null ? "-" : `${target.kind}|${JSON.stringify(target.paint)}`;
         const shot = target === null ? null : shotOf(target);
@@ -5974,9 +5990,22 @@ function SessionState({
           derivedFrom: derivedFromItemId,
           rank,
           outcome: null,
+          readAt,
         });
         const state = liveRef.current;
         const queued = state.queue.some((one) => one.versions.includes(itemId));
+        if (queued && reopened) {
+          /*
+            **撤回之后它回到待处理，留在原位**（作者 2026-09-23：「撤销后可以再应用」）：光标不动、
+            不往下跳，只把结论清掉、按待处理的样子重新画（`decided` 带 `null`）。那一处画的是
+            另一版时不动它——这一版回到待处理不该改掉那一处正画着的那一版。
+          */
+          const slot = state.queue.find((one) => one.versions.includes(itemId));
+          if (slot?.itemId === itemId) {
+            runLive({ kind: "decided", itemId, outcome: null, target: shot, now: Date.now() });
+          }
+          return;
+        }
         if (queued) {
           if (had === undefined || had.sig !== sig) {
             if (liveArrivedRef.current.has(itemId)) {
@@ -6014,7 +6043,7 @@ function SessionState({
           if (seeded !== null) runLive({ kind: "restored", items: [seeded], now: Date.now() });
         }
       },
-      noteProposalSettled: (itemId, outcome = "adopted", applied = null, rank) => {
+      noteProposalSettled: (itemId, outcome, applied, rank, readAt) => {
         /*
           **有结论的那一条留在目录里**，记着它现在是哪一档、怎么画（作者 2026-09-23：「完成的
           卡片不自动从队列中去除」）。~~结论一落就从目录里删掉，重开时不复活~~——「不复活」
@@ -6023,6 +6052,8 @@ function SessionState({
           在这一次的队列里就原位换画法：已应用、对得上的画淡一档，别的不画、胶囊上说一句。
         */
         const had = liveCardsRef.current.get(itemId);
+        // 旧清单报的结论同样不认：撤回之后它已经回到待处理，还拿着「已采纳」那一份的面板不许把它按回去。
+        if (had !== undefined && readAt < had.readAt) return;
         const shot: LiveShot | null =
           applied === null ? null : { target: applied.target, chapterText: applied.chapterText };
         const sig = applied === null ? "-" : JSON.stringify(applied.target.paint);
@@ -6032,14 +6063,16 @@ function SessionState({
           had.sig === sig &&
           (had.shot?.chapterText ?? null) === (shot?.chapterText ?? null)
         ) {
+          had.readAt = readAt;
           return;
         }
         liveCardsRef.current.set(itemId, {
           shot,
           sig,
           derivedFrom: had?.derivedFrom ?? null,
-          rank: rank ?? had?.rank ?? Number.MAX_SAFE_INTEGER,
+          rank,
           outcome,
+          readAt,
         });
         liveArrivedRef.current.delete(itemId);
         if (liveRef.current.queue.some((one) => one.versions.includes(itemId))) {

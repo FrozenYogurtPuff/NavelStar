@@ -110,7 +110,7 @@ function arriveAndLocate(one: ChangeItemView, rank = 0) {
   const target = targetOf(one);
   act(() => {
     session().noteProposalArrived(one.id);
-    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null, rank);
+    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null, rank, 1);
   });
 }
 
@@ -144,7 +144,7 @@ describe("提议自己流过来", () => {
 
     // 只有「读到了」：作者打开一根**旧**脉络时面板会把历史条目全读回来并逐条定位，
     // 照它们跳等于一开页面就被历史提议拽着走。
-    act(() => session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "名册二")), null, 1));
+    act(() => session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "名册二")), null, 1, 1));
     expect(nav()).toBeNull();
 
     /*
@@ -152,7 +152,7 @@ describe("提议自己流过来", () => {
       2026-09-23）：这条对话里已经摆着的待处理 i2 也在这一次的队列里，总数是 2——但它不会
       自己亮，亮的是刚流到的 i1。
     */
-    act(() => session().noteProposalLocated("i1", targetOf(one), null, 0));
+    act(() => session().noteProposalLocated("i1", targetOf(one), null, 0, 1));
     expect(showingId()).toBe("i1");
     expect(nav()).toEqual({ at: 1, total: 2, unseen: 1 });
     act(() => void vi.advanceTimersByTime(20_000));
@@ -167,7 +167,7 @@ describe("提议自己流过来", () => {
     open();
     act(() => {
       session().noteProposalArrived("i9");
-      session().noteProposalLocated("i9", null, null, 0);
+      session().noteProposalLocated("i9", null, null, 0, 1);
     });
     expect(nav()).toEqual({ at: 0, total: 1, unseen: 0 });
     expect(showingId()).toBeNull();
@@ -249,12 +249,12 @@ describe("提议自己流过来", () => {
       });
       // i1 这一刻定位不住，另外两条先定住。
       act(() => {
-        session().noteProposalLocated("i1", null, null, 0);
-        session().noteProposalLocated("i2", targetOf(items[1]), null, 1);
-        session().noteProposalLocated("i3", targetOf(items[2]), null, 2);
+        session().noteProposalLocated("i1", null, null, 0, 1);
+        session().noteProposalLocated("i2", targetOf(items[1]), null, 1, 1);
+        session().noteProposalLocated("i3", targetOf(items[2]), null, 2, 1);
       });
       // 过一会儿 i1 也定得住了（面板重读一次）。
-      act(() => session().noteProposalLocated("i1", targetOf(items[0]), null, 0));
+      act(() => session().noteProposalLocated("i1", targetOf(items[0]), null, 0, 1));
 
       expect(nav()?.total).toBe(3);
       expect(walk(3)).toEqual(["i1", "i2", "i3"]);
@@ -382,7 +382,7 @@ describe("提议自己流过来", () => {
       expect(ids()).toEqual(["i1", "i2"]);
 
       // 处理掉第一处：它没有 diff 可画了，不留浅影（CONTROL 的口径）。
-      act(() => session().noteProposalSettled("i1"));
+      act(() => session().noteProposalSettled("i1", "adopted", null, 0, 1));
       expect(ids()).toEqual(["i2"]);
       expect(showingId()).toBe("i2");
     });
@@ -415,7 +415,7 @@ describe("提议自己流过来", () => {
       同一个 id、不同的新名字），按标题去重就会排成两条，作者被同一处拽着跳两回。
     */
     act(() =>
-      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "改成别的名字")), null, 0),
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "改成别的名字")), null, 0, 1),
     );
     expect(nav()?.total).toBe(1);
     expect(showingId()).toBe("i1");

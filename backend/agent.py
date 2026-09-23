@@ -894,6 +894,8 @@ def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> st
         elif status == "superseded":
             outcome = "已被同组选择取代"
         elif status == "reverted":
+            # Legacy rows only: since 2026-09-23 an undo returns the item to
+            # `pending` (author: "撤销后可以再应用"), so it reports as 还在待定.
             outcome = "采纳后已撤回"
         else:
             outcome = "已失效"

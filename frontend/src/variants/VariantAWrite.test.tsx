@@ -3311,10 +3311,12 @@ function stubChangeList(
         const target = items.find((entry) => url.includes(entry.id));
         /*
           和真后端记同样几格：状态、采纳记录（「已应用」那一份淡的就是照它画的）、作者写的
-          那句为什么；`/revert` 是撤回的记账那一下（`adopted → reverted`）。
+          那句为什么；`/revert` 是撤回的记账那一下（作者 2026-09-23 起：回到 `pending`、采纳记录清掉）。
         */
         if (target !== undefined && url.endsWith("/revert")) {
-          target.status = "reverted";
+          target.status = "pending";
+          target.application = null;
+          target.revertedAt = "2026-09-23T00:00:00Z";
         } else if (target !== undefined && raw !== null) {
           const patch = JSON.parse(raw) as Record<string, unknown>;
           target.status = patch["status"] as ChangeItemView["status"];

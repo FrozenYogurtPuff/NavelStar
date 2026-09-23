@@ -171,7 +171,7 @@ function arrive(one: ChangeItemView) {
   const target = targetOf(one);
   act(() => {
     session().noteProposalArrived(one.id);
-    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null, 0);
+    session().noteProposalLocated(one.id, target, one.derivedFromItemId ?? null, 0, 1);
   });
 }
 
@@ -285,7 +285,7 @@ describe("live mode 的全局开关", () => {
       const id = s.threadPin?.threadId;
       useEffect(() => {
         if (id === "new-thread") {
-          s.noteProposalLocated("new-item", targetOf(rename("new-item", "c1", "新")), null, 0);
+          s.noteProposalLocated("new-item", targetOf(rename("new-item", "c1", "新")), null, 0, 1);
         }
       }, [id]);
       return null;
@@ -311,17 +311,17 @@ describe("live mode 的全局开关", () => {
       重新打开之后面板才读回来的那一条，**接进这一次的队列**（总数照实），但不会自己亮：它是
       这条对话里早就摆着的，不是刚流到的。~~当场亮起来~~——那一版把它当成了新到的提议。
     */
-    act(() => session().noteProposalLocated("late", targetOf(rename("late", "c1", "迟到")), null, 0));
+    act(() => session().noteProposalLocated("late", targetOf(rename("late", "c1", "迟到")), null, 0, 1));
     expect(session().liveNav).toMatchObject({ at: 0, total: 1 });
     act(() => session().liveStep(1));
     expect(session().liveTarget?.itemId).toBe("late");
     await act(async () => { await setLiveModeEnabled(false); });
-    act(() => session().noteProposalLocated("off", targetOf(rename("off", "c2", "关闭")), null, 1));
+    act(() => session().noteProposalLocated("off", targetOf(rename("off", "c2", "关闭")), null, 1, 1));
     expect(session().liveNav).toBeNull();
     await act(async () => { await setLiveModeEnabled(true); });
     expect(session().liveNav?.total).toBe(2);
     act(() => session().pinThread({ threadId: "other-thread" }));
-    act(() => session().noteProposalLocated("history", targetOf(rename("history", "c3", "历史")), null, 0));
+    act(() => session().noteProposalLocated("history", targetOf(rename("history", "c3", "历史")), null, 0, 1));
     expect(session().liveNav).toBeNull();
   });
 
@@ -333,9 +333,9 @@ describe("live mode 的全局开关", () => {
 
     // 这三条只有面板报上来的「定位」，没有「到达」：它们是这条对话里的历史待处理。
     act(() => {
-      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "一")), null, 0);
-      session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "二")), null, 1);
-      session().noteProposalLocated("i3", targetOf(rename("i3", "c3", "三")), null, 2);
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "一")), null, 0, 1);
+      session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "二")), null, 1, 1);
+      session().noteProposalLocated("i3", targetOf(rename("i3", "c3", "三")), null, 2, 1);
     });
     /*
       **首次打开不自动跳、不出胶囊**（CONTROL 2026-09-23 第 5 条）。~~live 开着时首次加载的
@@ -367,8 +367,8 @@ describe("live mode 的全局开关", () => {
     openWithPanel();
     await act(async () => { await reloadCollabSettings(); });
     act(() => {
-      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "一")), null, 0);
-      session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "二")), null, 1);
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "一")), null, 0, 1);
+      session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "二")), null, 1, 1);
     });
     vi.useFakeTimers();
     try {
@@ -379,7 +379,7 @@ describe("live mode 的全局开关", () => {
       act(() => session().noteRoundStart());
       act(() => {
         session().noteProposalArrived("n");
-        session().noteProposalLocated("n", targetOf(rename("n", "c3", "新到")), null, 2);
+        session().noteProposalLocated("n", targetOf(rename("n", "c3", "新到")), null, 2, 1);
       });
       // 变异点：新到的另起一队 / 不收——这里不是 3。
       expect(session().liveNav?.total).toBe(3);
@@ -390,7 +390,7 @@ describe("live mode 的全局开关", () => {
     } finally { vi.useRealTimers(); }
   });
 
-  it("记过结论的，旧面板再报一次「待处理」不算数：进入预览时它不回来", async () => {
+  it("记过结论的，旧面板（更早一次读的清单）再报一次「待处理」不算数：进入预览时它不回来", async () => {
     /*
       每张卡底下各挂一个面板、各读各的清单。一张卡被采纳，只有它自己那个面板先重读；别的面板
       手里还是旧清单，作品一变就照旧清单再报一遍「它待处理」。这一份照收的话，刚处理的那一条
@@ -400,18 +400,41 @@ describe("live mode 的全局开关", () => {
     openWithPanel();
     await act(async () => { await reloadCollabSettings(); });
     act(() => {
-      session().noteProposalLocated("a", targetOf(rename("a", "c1", "一")), null, 0);
-      session().noteProposalLocated("b", targetOf(rename("b", "c2", "二")), null, 1);
+      session().noteProposalLocated("a", targetOf(rename("a", "c1", "一")), null, 0, 1);
+      session().noteProposalLocated("b", targetOf(rename("b", "c2", "二")), null, 1, 1);
     });
     act(() => {
-      session().noteProposalSettled("a", "adopted", null, 0);
+      session().noteProposalSettled("a", "adopted", null, 0, 2);
       // 旧面板那一份：它还以为 a 待处理。
-      session().noteProposalLocated("a", targetOf(rename("a", "c1", "一")), null, 0);
+      session().noteProposalLocated("a", targetOf(rename("a", "c1", "一")), null, 0, 1);
     });
 
     act(() => session().toggleChangePreview(targetOf(rename("b", "c2", "二"))));
     // 变异点：旧消息照收——这里会是 2/2。
     expect(session().liveNav).toMatchObject({ at: 1, total: 1 });
+  });
+
+  it("撤回之后真的回到待处理（更晚一次读的清单这么说）：认，进入预览时它回来", async () => {
+    /*
+      作者 2026-09-23：「撤销后可以再应用」。撤回 = 回到采纳之前，后端把它放回 `pending`。
+      「有结论之后又报待处理」从此分两种：旧清单的旧消息（上一条）和真的回来了（这一条），
+      分它们的只有「清单是哪一次读的」。改回「记过结论就一律不认」这里就是 1/1。
+    */
+    stubSettings({ live: true });
+    openWithPanel();
+    await act(async () => { await reloadCollabSettings(); });
+    act(() => {
+      session().noteProposalLocated("a", targetOf(rename("a", "c1", "一")), null, 0, 1);
+      session().noteProposalLocated("b", targetOf(rename("b", "c2", "二")), null, 1, 1);
+    });
+    act(() => session().noteProposalSettled("a", "adopted", null, 0, 2));
+    // 撤回之后面板重读（第 3 次读）：a 回到待处理。
+    act(() => session().noteProposalLocated("a", targetOf(rename("a", "c1", "一")), null, 0, 3));
+    // 还拿着第 2 次读那一份（「已采纳」）的面板再报一遍：不许把它按回去。
+    act(() => session().noteProposalSettled("a", "adopted", null, 0, 2));
+
+    act(() => session().toggleChangePreview(targetOf(rename("b", "c2", "二"))));
+    expect(session().liveNav).toMatchObject({ at: 2, total: 2 });
   });
 
   it("胶囊退出后点非首张卡：三条全回导航、选中所点那条；已处理的不复活；换对话不混进来", async () => {
@@ -420,9 +443,9 @@ describe("live mode 的全局开关", () => {
     await act(async () => { await reloadCollabSettings(); });
     await waitFor(() => expect(session().liveEnabled).toBe(true));
     act(() => {
-      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "一")), null, 0);
-      session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "二")), null, 1);
-      session().noteProposalLocated("i3", targetOf(rename("i3", "c3", "三")), null, 2);
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "一")), null, 0, 1);
+      session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "二")), null, 1, 1);
+      session().noteProposalLocated("i3", targetOf(rename("i3", "c3", "三")), null, 2, 1);
     });
     act(() => session().toggleChangePreview(targetOf(rename("i1", "c1", "一"))));
     expect(session().liveNav).toMatchObject({ at: 1, total: 3 });
@@ -441,8 +464,8 @@ describe("live mode 的全局开关", () => {
 
     // i1 有了结论（面板每次重读都会再报一遍，报两次也一样）：之后再进入，它不回来。
     act(() => {
-      session().noteProposalSettled("i1");
-      session().noteProposalSettled("i1");
+      session().noteProposalSettled("i1", "adopted", null, 0, 1);
+      session().noteProposalSettled("i1", "adopted", null, 0, 1);
     });
     act(() => session().liveExit());
     act(() => session().toggleChangePreview(targetOf(rename("i2", "c2", "二"))));
@@ -467,7 +490,7 @@ describe("live mode 的全局开关", () => {
     // 换一条对话：上一条的待处理一条都不带过来，点那边的卡也只有那边的。
     act(() => session().pinThread({ threadId: "another-thread" }));
     expect(session().liveNav).toBeNull();
-    act(() => session().noteProposalLocated("j1", targetOf(rename("j1", "c1", "别处")), null, 0));
+    act(() => session().noteProposalLocated("j1", targetOf(rename("j1", "c1", "别处")), null, 0, 1));
     expect(session().liveNav).toBeNull();
     act(() => session().toggleChangePreview(targetOf(rename("j1", "c1", "别处"))));
     expect(session().liveNav).toMatchObject({ at: 1, total: 1, unseen: 0 });

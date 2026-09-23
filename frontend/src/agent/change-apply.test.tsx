@@ -214,7 +214,11 @@ function stubChangeList(
           return json({ revision: 1, restored: extra.restoredStructure });
         }
         if (url.endsWith("/revert")) {
-          if (target !== undefined) target.status = "reverted";
+          // 真后端（`revert_status`）：回到待处理、采纳记录清掉。
+          if (target !== undefined) {
+            target.status = "pending";
+            target.application = null;
+          }
           return json(target);
         }
         if (target !== undefined) {

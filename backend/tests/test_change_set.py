@@ -1262,31 +1262,123 @@ def test_revert_changes_only_the_selected_card_add_item(seeded: Path) -> None:
     revert_status(seeded, first["id"])
     first_item = get_item(seeded, first["id"])
     second_item = get_item(seeded, second["id"])
-    assert first_item is not None and first_item["status"] == "reverted"
+    assert first_item is not None and first_item["status"] == "pending"
     assert second_item is not None and second_item["status"] == "pending"
 
 
-def test_reverted_is_terminal_and_cannot_be_reopened(seeded: Path) -> None:
+_CHAPTER_APPLICATION = {
+    "kind": "chapter", "chapterId": "c1", "before": "old", "after": "new",
+    "contextBefore": "", "contextAfter": "",
+}
+
+
+def test_revert_returns_the_item_to_pending_and_it_can_be_adopted_again(seeded: Path) -> None:
+    # 作者 2026-09-23：「撤销后可以再应用，这个没关系的。」撤回 = 回到采纳之前：当前状态回
+    # `pending`，`revertedAt` 留着当「撤回过」的记录；那份采纳记录（写进去的那一笔）清掉——
+    # 作品已经改回去了，它不再描述任何活着的写入。
+    from backend.change_set import revert_status
     item = append_item(
         seeded, thread_id="t", round_id="r", kind="chapter",
         target={"chapterId": "c1"}, payload={}, rationale="r", base={},
     )
-    application = {
-        "kind": "chapter", "chapterId": "c1", "before": "old", "after": "new",
-        "contextBefore": "", "contextAfter": "",
-    }
-    update_status(seeded, item["id"], "adopted", application)
+    update_status(seeded, item["id"], "adopted", _CHAPTER_APPLICATION)
     client = TestClient(create_app(seeded))
     direct = client.patch(f"/change-items/{item['id']}/status", json={"status": "reverted"})
     assert direct.status_code == 422
-    from backend.change_set import revert_status
+    reverted = client.post(f"/change-items/{item['id']}/revert")
+    assert reverted.status_code == 200
+    body = reverted.json()
+    assert body["status"] == "pending"
+    assert body["application"] is None
+    assert body["revertedAt"] is not None
+    again = client.patch(
+        f"/change-items/{item['id']}/status",
+        json={"status": "adopted", "application": _CHAPTER_APPLICATION},
+    )
+    assert again.status_code == 200
+    assert again.json()["status"] == "adopted"
+    assert again.json()["application"] == _CHAPTER_APPLICATION
+    # 再撤一次照样回待处理；没采纳着的再撤是 409 `not_adopted`，不是悄悄成功。
     revert_status(seeded, item["id"])
-    reverted = get_item(seeded, item["id"])
-    assert reverted is not None and reverted["application"] == application
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "pending"
+    twice = client.post(f"/change-items/{item['id']}/revert")
+    assert twice.status_code == 409
+    assert twice.json()["error"] == "not_adopted"
+
+
+def test_revert_returns_the_group_siblings_its_adoption_superseded(seeded: Path) -> None:
+    from backend.change_set import revert_status
+    chosen, sibling, dropped = (
+        append_item(
+            seeded, thread_id="t-group", round_id="r", kind="chapter",
+            target={"chapterId": "c1"}, payload={"v": index}, rationale="r", base={},
+        )
+        for index in range(3)
+    )
+    assert chosen["variantGroup"] == sibling["variantGroup"] == dropped["variantGroup"]
+    update_status(seeded, dropped["id"], "rejected")
+    update_status(seeded, chosen["id"], "adopted", _CHAPTER_APPLICATION)
+    superseded = get_item(seeded, sibling["id"])
+    assert superseded is not None and superseded["status"] == "superseded"
+
+    revert_status(seeded, chosen["id"])
+
+    back = get_item(seeded, sibling["id"])
+    assert back is not None and back["status"] == "pending", "被这一次采纳顶掉的同组那一条要一起回到待处理"
+    still_rejected = get_item(seeded, dropped["id"])
+    assert still_rejected is not None and still_rejected["status"] == "rejected", "作者自己放弃的不跟着复活"
+    client = TestClient(create_app(seeded))
+    assert client.patch(
+        f"/change-items/{sibling['id']}/status",
+        json={"status": "adopted", "application": _CHAPTER_APPLICATION},
+    ).status_code == 200
+    after = get_item(seeded, chosen["id"])
+    assert after is not None and after["status"] == "superseded", "回到待处理的那一条照常会被同组新采纳的顶掉"
+
+
+def test_revert_leaves_a_sibling_superseded_while_another_adoption_still_holds_it(seeded: Path) -> None:
+    from backend.change_set import derived_from_item, revert_status
+    sibling = append_item(
+        seeded, thread_id="t-held", round_id="r", kind="chapter",
+        target={"chapterId": "c1"}, payload={"v": 0}, rationale="r", base={},
+    )
+    chosen = append_item(
+        seeded, thread_id="t-held", round_id="r", kind="chapter",
+        target={"chapterId": "c1"}, payload={"v": 1}, rationale="r", base={},
+    )
+    with derived_from_item(sibling["id"]):
+        holder = append_item(
+            seeded, thread_id="t-held", round_id="r", kind="chapter",
+            target={"chapterId": "c2"}, payload={"v": 2}, rationale="r", base={},
+        )
+    update_status(seeded, holder["id"], "adopted", _CHAPTER_APPLICATION)
+    update_status(seeded, chosen["id"], "adopted", _CHAPTER_APPLICATION)
+
+    revert_status(seeded, chosen["id"])
+
+    held = get_item(seeded, sibling["id"])
+    assert held is not None and held["status"] == "superseded", "它的另一版还采纳着，不能回到待处理"
+
+
+def test_legacy_reverted_rows_stay_terminal(seeded: Path) -> None:
+    # 改规矩之前撤回的那几条库里还是 `reverted`：不迁、不复活，PATCH 照旧 409。
+    item = append_item(
+        seeded, thread_id="t", round_id="r", kind="chapter",
+        target={"chapterId": "c1"}, payload={}, rationale="r", base={},
+    )
+    update_status(seeded, item["id"], "adopted", _CHAPTER_APPLICATION)
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE change_item SET status='reverted' WHERE id=?", (item["id"],))
+        conn.commit()
+    from backend.change_set import revert_status
+    with pytest.raises(RuntimeError, match="already_reverted"):
+        revert_status(seeded, item["id"])
     with pytest.raises(RuntimeError, match="already_reverted"):
         update_status(seeded, item["id"], "pending")
     with pytest.raises(RuntimeError, match="already_reverted"):
-        update_status(seeded, item["id"], "adopted", application)
+        update_status(seeded, item["id"], "adopted", _CHAPTER_APPLICATION)
+    client = TestClient(create_app(seeded))
     response = client.patch(
         f"/change-items/{item['id']}/status", json={"status": "pending"}
     )

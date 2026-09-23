@@ -207,6 +207,8 @@ export type ChangeListPanelProps = {
      * 看得见。这一侧本来就owns那一份次序（卡片就是按它画的），带过去最省事也最结实。
      */
     rank: number,
+    /** 这份清单是哪一次读回来的（`nextRead`）。会话拿它认旧消息。 */
+    readAt: number,
   ) => void;
   /**
    * 「这一条已经有结论了」——作者应用 / 放弃过了，或者它被同组另一条顶掉了（L11 补）。
@@ -230,6 +232,8 @@ export type ChangeListPanelProps = {
     applied: LiveApplied | null,
     /** 同 `onLocated` 的 `rank`：卡片从上往下那一份次序。 */
     rank: number,
+    /** 同 `onLocated` 的 `readAt`。 */
+    readAt: number,
   ) => void;
   /**
    * 把一张卡登记给 live 胶囊（胶囊上批阅光标停着的那一条）。回收回登记的那一下。
@@ -717,7 +721,11 @@ const SETTLED: Record<Exclude<ChangeStatus, "pending">, string> = {
   rejected: "已放弃",
   superseded: "已被同组另一条顶掉",
   stale: "已过期",
-  // 撤回之后的终态（D45）：不能再应用，也没有任何按钮。
+  /*
+    ~~撤回之后的终态（D45）：不能再应用，也没有任何按钮。~~ 作者 2026-09-23：「撤销后可以再应用，
+    这个没关系的。」撤回之后后端把它放回 `pending`（`change_set.revert_status`），卡照待处理的样子画。
+    这一档只剩那之前撤回的老条目（库里还是 `reverted`，不迁），照旧是终态。
+  */
   reverted: "已撤回",
 };
 
@@ -739,7 +747,11 @@ const UNDO_SCOPE: Readonly<Record<string, string>> = {
 };
 const UNDO_CONFIRM = "撤回这一条？作品会改回采纳之前的样子。";
 const UNDO_UNWRITTEN = "撤回没写进去，可以再点一次";
-const UNDO_UNRECORDED = "作品已经改回去了，但清单上没记成已撤回";
+/*
+  ~~「作品已经改回去了，但清单上没记成已撤回」~~：撤回之后卡回到待处理（作者 2026-09-23），「已撤回」
+  这一档作者从此看不到，拿它说事就是一句对不上屏幕的话。卡上此刻写的是「已采纳」，照实说。
+*/
+const UNDO_UNRECORDED = "作品已经改回去了，但清单上还记着已采纳";
 
 /**
  * 一条已采纳的条目上，撤回走到一半停下时留的那句话。
@@ -2179,7 +2191,7 @@ function SetRows({
  * 正在等一次写入落地的那一条。`started` = 这一笔已经进链了。
  *
  * 两种：采纳（落定之后记 `adopted` 并带上采纳记录——`before` 是按下那一刻的作品，`apply` 是写的那一笔）；撤回（落定
- * 之后记 `reverted`；`restoring` = 这一笔是复原删除，落定之后还要看后端判的是放回去了还是「已经修改」）。
+ * 之后记账——后端把它放回 `pending`，作者 2026-09-23「撤销后可以再应用」；`restoring` = 这一笔是复原删除，落定之后还要看后端判的是放回去了还是「已经修改」）。
  */
 type Awaiting =
   | { mode: "adopt"; itemId: string; started: boolean; apply: ChangeApply; before: UndoWork }
@@ -2194,6 +2206,20 @@ type Echoed = {
 };
 
 const NO_ECHO: Echoed = { created: null, tombstone: null, restored: null, structure: null };
+
+/**
+ * 读清单的全局序号：每一次 `load` 发请求那一刻取一个，**所有面板共用这一个计数**。
+ *
+ * 报给会话的每一条都带着它（`onLocated` / `onSettled` 的 `readAt`）：每张卡底下各挂一个面板、各读
+ * 各的清单，会话要分得出「旧清单照旧再报一遍」和「后端真的变了」——撤回之后那一条真的回到待处理
+ * （作者 2026-09-23「撤销后可以再应用」），光看报的是什么分不出来。取在发请求那一刻而不是回来那一刻：
+ * 序号大的那一次，读的一定不比序号小的那一次旧。
+ */
+let readSequence = 0;
+const nextRead = () => {
+  readSequence += 1;
+  return readSequence;
+};
 
 /**
  * 这一份 payload 送出去，会不会真的改到什么。
@@ -2239,6 +2265,8 @@ export function ChangeListPanel({
 }: ChangeListPanelProps) {
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
+  /** 手上这份清单是哪一次读回来的（`nextRead`）。和 `itemsBySet` 一起写。 */
+  const [readAt, setReadAt] = useState(0);
   const [failure, setFailure] = useState<string | null>(null);
   const [awaiting, setAwaiting] = useState<Awaiting | null>(null);
   const [stranded, setStranded] = useState<string[]>([]);
@@ -2308,6 +2336,7 @@ export function ChangeListPanel({
   });
 
   const load = useCallback(async () => {
+    const readAt = nextRead();
     const listed = await listChangeSets(threadId);
     if (!listed.ok) return { ok: false as const, detail: listed.failure.detail };
     const loaded = await Promise.all(
@@ -2319,7 +2348,7 @@ export function ChangeListPanel({
       if (items.ok) next[setId] = items.value;
       else detail = items.failure.detail;
     }
-    return { ok: true as const, sets: listed.value, items: next, detail };
+    return { ok: true as const, sets: listed.value, items: next, detail, readAt };
   }, [threadId]);
 
   useEffect(() => {
@@ -2347,6 +2376,7 @@ export function ChangeListPanel({
       }
       setSets(result.sets);
       setItemsBySet(result.items);
+      setReadAt(result.readAt);
       setFailure(result.detail);
     })();
     return () => {
@@ -2363,6 +2393,7 @@ export function ChangeListPanel({
     }
     setSets(result.sets);
     setItemsBySet(result.items);
+    setReadAt(result.readAt);
     setFailure(result.detail);
   };
 
@@ -2450,7 +2481,7 @@ export function ChangeListPanel({
           状态机那一支是幂等的（已经收口的再报一次原地返回），而记一本账就得有人负责
           换脉络时清空它。
         */
-        settled?.(one.id, one.status, liveAppliedTargetOf(one, work), rank);
+        settled?.(one.id, one.status, liveAppliedTargetOf(one, work), rank, readAt);
         return;
       }
       if (report === undefined) return;
@@ -2468,9 +2499,11 @@ export function ChangeListPanel({
         isUnlocatable(located) ? null : located,
         one.derivedFromItemId ?? null,
         rank,
+        readAt,
       );
     });
-  }, [ordered, work]);
+    // `readAt` 和 `itemsBySet` 同一次提交里一起写，`ordered` 跟着变；列进来只为不漏。
+  }, [ordered, work, readAt]);
 
   useEffect(() => {
     const wanted = new Set<string>();
@@ -2800,7 +2833,7 @@ export function ChangeListPanel({
    * 5. **记账** `revert`：见 `settleUndo`。
    *
    * 按下去那一刻链上已经挂着一次没收场的失败：和采纳同一条路（`adopt` 抬头、`STRANDED`）——那一笔照发，但落没落盘
-   * 不可知，不记账；说「作品已经改回去了，但清单上没记成已撤回」，也不再给「撤回」。
+   * 不可知，不记账；说「作品已经改回去了，但清单上还记着已采纳」，也不再给「撤回」。
    */
   const undo = (item: ChangeItemView) => {
     void (async () => {
@@ -2819,6 +2852,7 @@ export function ChangeListPanel({
       }
       setSets(fresh.sets);
       setItemsBySet(fresh.items);
+      setReadAt(fresh.readAt);
       setFailure(fresh.detail);
       const now = (fresh.items[item.setId] ?? []).find((one) => one.id === item.id);
       // 读回来的清单上没有它：那一格自己会说（「不在了」或「清单没读出来」），这里不再添一句。
@@ -2879,7 +2913,7 @@ export function ChangeListPanel({
    *
    * - 没落盘：点已经打了，是真快照不是空版本；「撤回没写进去，可以再点一次」，再点凭指纹沿用同一个点（`pointOnce`）。
    * - 复原接口回 409 `already_modified`（判定之后作品又变了）：后端一处没动，仍是「已采纳」，「已经修改，无法撤回」。
-   *   落定了却没听到它回话不该发生；真发生了也不记账——没把握放回去了，就不说已撤回。
+   *   落定了却没听到它回话不该发生；真发生了也不记账——没把握放回去了，就不把它记回待处理。
    * - 记账没成（409 或别的）：作品已经改回去了，清单上还是「已采纳」——说出来（D52）。
    */
   const settleUndo = async (itemId: string, restoring: boolean, landed: boolean) => {

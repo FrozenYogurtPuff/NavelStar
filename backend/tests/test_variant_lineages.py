@@ -190,7 +190,10 @@ def test_lineage_adoption_preserves_terminal_statuses(seeded: Path) -> None:
         "text": reverted_parent["payload"]["text"],
     }
     update_status(seeded, reverted_parent["id"], "adopted", reverted_application)
-    revert_status(seeded, reverted_parent["id"])
+    # 改规矩之前撤回的那一条库里还是 `reverted`（今天撤回回到 `pending`）：老数据照旧是终态，不被连坐。
+    with sqlite3.connect(seeded / "collab.sqlite3") as conn:
+        conn.execute("UPDATE change_item SET status='reverted' WHERE id=?", (reverted_parent["id"],))
+        conn.commit()
     with derived_from_item(reverted_parent["id"]):
         reverted_child = propose_writing_rule(str(seeded), "terminal-lineage", "reverted-child", "新规三", "r")["item"]
     update_status(seeded, reverted_child["id"], "adopted")
@@ -212,18 +215,27 @@ def test_lineage_adoption_does_not_touch_unrelated_same_thread_proposal(seeded: 
     assert untouched["status"] == "pending", "不在血缘链上的同线程守则不得被连坐"
 
 
-def test_revert_keeps_superseded_items_superseded(seeded: Path) -> None:
+def test_revert_returns_the_lineage_it_superseded_to_pending(seeded: Path) -> None:
+    # ~~撤回不动被顶掉的上一版~~（撤回曾是终态）。作者 2026-09-23「撤销后可以再应用」：撤回 = 回到
+    # 采纳之前，那一次采纳顶掉的上一版 / 下一版一并回到待处理。
     first = propose_writing_rule(str(seeded), "revert-observation", "a", "守则 A", "r")["item"]
     with derived_from_item(first["id"]):
         second = propose_writing_rule(str(seeded), "revert-observation", "b", "守则 B", "r")["item"]
+    with derived_from_item(second["id"]):
+        third = propose_writing_rule(str(seeded), "revert-observation", "c", "守则 C", "r")["item"]
     application = {"kind": "writingRuleAdd", "ruleId": second["payload"]["ruleId"], "text": second["payload"]["text"]}
     update_status(seeded, second["id"], "adopted", application)
+    for superseded in (first, third):
+        before = get_item(seeded, superseded["id"])
+        assert before is not None and before["status"] == "superseded"
     revert_status(seeded, second["id"])
 
     parent = get_item(seeded, first["id"])
     reverted = get_item(seeded, second["id"])
-    assert parent is not None and parent["status"] == "superseded"
-    assert reverted is not None and reverted["status"] == "reverted"
+    child = get_item(seeded, third["id"])
+    assert parent is not None and parent["status"] == "pending"
+    assert child is not None and child["status"] == "pending"
+    assert reverted is not None and reverted["status"] == "pending"
 
 
 def test_lineage_walk_is_bounded_and_deduplicates_self_reference(

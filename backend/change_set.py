@@ -732,8 +732,12 @@ _UNSET = object()
 _MAX_LINEAGE_ITEMS = 1000
 
 
-def _supersede_lineage(conn: sqlite3.Connection, item_id: str) -> None:
-    """Supersede pending ancestors and descendants without trusting clean data."""
+def _lineage_of(conn: sqlite3.Connection, item_id: str) -> set[str]:
+    """Every item connected to ``item_id`` through ``derived_from``, itself included.
+
+    Walks both directions without trusting clean data: cycles are deduplicated
+    and the walk is bounded by ``_MAX_LINEAGE_ITEMS``.
+    """
     seen: set[str] = set()
     frontier = [item_id]
     steps = 0
@@ -752,8 +756,12 @@ def _supersede_lineage(conn: sqlite3.Connection, item_id: str) -> None:
             "SELECT id FROM change_item WHERE derived_from_item_id=?", (current,)
         ).fetchall()
         frontier.extend(str(child[0]) for child in children)
+    return seen
 
-    lineage = tuple(seen - {item_id})
+
+def _supersede_lineage(conn: sqlite3.Connection, item_id: str) -> None:
+    """Supersede pending ancestors and descendants without trusting clean data."""
+    lineage = tuple(_lineage_of(conn, item_id) - {item_id})
     if not lineage:
         return
     placeholders = ",".join("?" for _ in lineage)
@@ -782,6 +790,8 @@ def update_status(
         # `reverted` is deliberately terminal.  PATCH is the author's decision
         # endpoint and must not provide a back door around the dedicated
         # adopted -> reverted transition.
+        # Since 2026-09-23 an undo returns the item to `pending` (`revert_status`),
+        # so only legacy rows still carry `reverted`; they keep this guard.
         if row["status"] == "reverted":
             raise RuntimeError("already_reverted")
         if status == "adopted" and application is not None:
@@ -894,19 +904,66 @@ def update_status(
         conn.close()
 
 
+def _restore_superseded(conn: sqlite3.Connection, row: sqlite3.Row) -> None:
+    """Return to pending what the undone adoption superseded.
+
+    Adoption supersedes the variant-group siblings and the whole lineage
+    (``update_status``).  There is no record of *which* adoption superseded an
+    item, so this recomputes it instead: a superseded candidate goes back to
+    pending only when nothing that would supersede it is still adopted -- no
+    adopted item in its own variant group or its own lineage.  Author decisions
+    (``rejected``) and legacy ``reverted`` rows are never touched.
+    """
+    item_id = str(row["id"])
+    group_rows = conn.execute(
+        "SELECT id FROM change_item WHERE variant_group=? AND id<>?", (row["variant_group"], item_id)
+    ).fetchall()
+    candidates = {str(one[0]) for one in group_rows} | (_lineage_of(conn, item_id) - {item_id})
+    for candidate in sorted(candidates):
+        current = conn.execute(
+            "SELECT status, variant_group FROM change_item WHERE id=?", (candidate,)
+        ).fetchone()
+        if current is None or current["status"] != "superseded":
+            continue
+        holders = {
+            str(one[0])
+            for one in conn.execute(
+                "SELECT id FROM change_item WHERE variant_group=? AND id<>?",
+                (current["variant_group"], candidate),
+            ).fetchall()
+        } | (_lineage_of(conn, candidate) - {candidate})
+        placeholders = ",".join("?" for _ in holders)
+        held = bool(holders) and conn.execute(
+            f"SELECT 1 FROM change_item WHERE id IN ({placeholders}) AND status='adopted' LIMIT 1",
+            tuple(holders),
+        ).fetchone() is not None
+        if not held:
+            conn.execute("UPDATE change_item SET status='pending' WHERE id=?", (candidate,))
+
+
 def revert_status(package: str | Path, item_id: str) -> dict[str, Any]:
     conn = _open(package)
     try:
         row = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         if row is None:
             raise KeyError("change item not found")
+        # Rows written before 2026-09-23 still carry the old terminal `reverted`;
+        # they stay as they are (not migrated, not reopened).
         if row["status"] == "reverted":
             raise RuntimeError("already_reverted")
         if row["status"] != "adopted":
             raise RuntimeError("not_adopted")
         if not row["application_json"]:
             raise RuntimeError("no_application")
-        conn.execute("UPDATE change_item SET status='reverted', reverted_at=? WHERE id=?", (_now(), item_id))
+        # Undo = back to before the adoption (author 2026-09-23: "撤销后可以再应用").
+        # The item is pending again; `reverted_at` stays as the "undone once"
+        # record.  The application is dropped: the work has been written back, so
+        # it no longer describes a live write, and a re-adoption records its own.
+        conn.execute(
+            "UPDATE change_item SET status='pending', application_json=NULL, reverted_at=? WHERE id=?",
+            (_now(), item_id),
+        )
+        _restore_superseded(conn, row)
         conn.commit()
         updated = conn.execute("SELECT * FROM change_item WHERE id=?", (item_id,)).fetchone()
         assert updated is not None

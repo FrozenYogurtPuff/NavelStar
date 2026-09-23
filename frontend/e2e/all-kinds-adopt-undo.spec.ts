@@ -213,6 +213,17 @@ function comparableWork(value: unknown, kind: string): unknown {
   );
 }
 
+/** 去掉写入时刻那两格（`createdAt` / `updatedAt`）：撤回后再应用时重新建出来的那一行，时刻本来就是新的。 */
+function withoutWriteTimes(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutWriteTimes);
+  if (value === null || typeof value !== "object") return value;
+  return Object.fromEntries(
+    Object.entries(value as JsonObject)
+      .filter(([key]) => key !== "createdAt" && key !== "updatedAt")
+      .map(([key, child]) => [key, withoutWriteTimes(child)]),
+  );
+}
+
 function cardByTitle(page: Page, title: string, distinguishingText?: string) {
   const cards = page.getByText(title, { exact: true }).locator("xpath=ancestor::li[1]");
   return distinguishingText === undefined
@@ -259,7 +270,7 @@ test("30 类样例闭集：16 类可应用", async ({ page, fixture }) => {
 });
 
 for (const proposal of PROPOSALS) {
-  test(`${proposal.kind}：应用后撤回，作品逐字段回到应用前`, async ({ page, world, fixture }) => {
+  test(`${proposal.kind}：应用后撤回，作品逐字段回到应用前；撤回后能再应用`, async ({ page, world, fixture }) => {
     test.setTimeout(90_000);
     assertClosedKindSets(fixture);
     const sidebar = await openFixtureThread(page);
@@ -298,7 +309,12 @@ for (const proposal of PROPOSALS) {
     const applied = comparableWork(await readWork(world), proposal.kind);
     expect(applied, `${proposal.kind} 应用落地后作品没有变化`).not.toEqual(before);
     await undo.click();
-    await expect(sidebar.getByText("已撤回", { exact: true }), `${proposal.kind} 没有撤回成功`).toBeVisible();
+    /*
+      ~~撤回之后卡上是「已撤回」（终态）~~。作者 2026-09-23：「撤销后可以再应用，这个没关系的。」
+      撤回 = 回到采纳之前：卡回到待处理，「应用」又在。
+    */
+    await expect(apply, `${proposal.kind} 撤回之后卡上没有回到可应用`).toBeVisible();
+    await expect(sidebar.getByText("已撤回", { exact: true })).toHaveCount(0);
 
     const after = comparableWork(await readWork(world), proposal.kind);
     expect(after, `${proposal.kind} 撤回后 GET /api/work 没有回到应用前`).toEqual(before);
@@ -306,10 +322,20 @@ for (const proposal of PROPOSALS) {
       (entry) => entry.kind === proposal.kind
         && (proposal.kind !== "writing.rule.add" || entry.derivedFromItemId == null),
     );
-    expect(item?.status, `${proposal.kind} 撤回后 change item 不是 reverted`).toBe("reverted");
+    expect(item?.status, `${proposal.kind} 撤回后 change item 不是 pending`).toBe("pending");
     expect(confirmations.filter((message) => message === undoConfirmation)).toEqual([
       undoConfirmation,
     ]);
+
+    // 再应用一次：同一张卡、同一颗按钮，作品回到第一次应用之后的样子。
+    await apply.click();
+    await expect(adopted, `${proposal.kind} 撤回之后再应用没有成功`).toBeVisible();
+    const reapplied = comparableWork(await readWork(world), proposal.kind);
+    // 再建出来的那一行（守则）带的是这一次的时刻，和第一次不同是对的：只这两格不比。
+    expect(
+      withoutWriteTimes(reapplied),
+      `${proposal.kind} 撤回后再应用，作品和第一次应用之后不一样`,
+    ).toEqual(withoutWriteTimes(applied));
     expect(unexpectedConfirmations, `${proposal.kind} 弹出了不该有的确认框`).toEqual([]);
   });
 }

@@ -58,7 +58,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: resolve(SHOTS, name), fullPage: false });
 }
 
-test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用仍 2/3、淡一档 → 前进 3/3 以新正文为底 → 撤销 → 退出再点 1/2", async ({
+test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用仍 2/3、淡一档 → 前进 3/3 以新正文为底 → 撤销（回到待处理、原位）→ 再应用 → 退出再点 1/2", async ({
   page,
   world,
 }) => {
@@ -107,15 +107,31 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   expect(struck).toContain("市");
   await shot(page, "live-queue-3-next-on-new-base-3of3.png");
 
-  // 退回第 2 条，胶囊上撤销（撤回前会问一句，作者按「是」）。
+  /*
+    退回第 2 条，胶囊上撤销（撤回前会问一句，作者按「是」）。~~撤完标「已撤回」~~——作者 2026-09-23：
+    「撤销后可以再应用，这个没关系的。」撤销 = 回到采纳之前：它留在原位、回到待处理，胶囊上又是
+    应用 / 放弃 / 在此基础上修改，正文上的 diff 恢复正常画法（不淡）。
+  */
   await capsule.getByRole("button", { name: "上一处" }).click();
   await expect(position).toHaveText("2/3");
   page.once("dialog", (dialog) => void dialog.accept());
   await capsule.getByRole("button", { name: "撤销" }).click();
-  await expect(capsule.getByText("已撤回")).toBeVisible({ timeout: 15_000 });
+  const deck = capsule.getByRole("group", { name: "批阅这一条" });
+  await expect(deck.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 15_000 });
+  await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
+  await expect(deck.getByRole("button", { name: "在此基础上修改" })).toBeVisible();
   await expect(position).toHaveText("2/3");
-  await expect(sidebar.getByText("已撤回")).toBeVisible();
-  await shot(page, "live-queue-4-undone-2of3.png");
+  await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
+  await expect(page.locator("[aria-label='正文预览'] [data-faint]")).toHaveCount(0);
+  await expect(heads()).toHaveCount(3);
+  await expect(sidebar.getByText("已撤回")).toHaveCount(0);
+  await shot(page, "live-queue-4-undone-pending-2of3.png");
+
+  // 再应用一次（真后端：撤回之后 PATCH 不再回 409）。
+  await deck.getByRole("button", { name: "应用" }).click();
+  await expect(sidebar.getByText("已采纳")).toBeVisible({ timeout: 15_000 });
+  await expect(position).toHaveText("2/3");
+  await expect(capsule.getByText("已应用")).toBeVisible();
 
   // 退出，再点一张卡：重新算队列，处理过的那一条不在了。
   await capsule.getByRole("button", { name: "退出 live mode" }).click();
