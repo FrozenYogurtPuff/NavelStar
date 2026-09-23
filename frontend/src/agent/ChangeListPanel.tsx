@@ -302,6 +302,13 @@ export type ChangeListPanelProps = {
    */
   onlyItemId?: string;
   /**
+   * 一张卡都不画，只把这份清单上**每一条**的批阅入口登记给 live 胶囊（`liveDeck`）。
+   *
+   * 预览开着时的兜底（CONTROL 2026-09-23 返修 R1）：登记本来挂在卡上，卡没画出来胶囊就一颗按钮
+   * 都没有——一轮切到「过程」页签时，那一轮的回复连同卡一起卸掉。和 `onlyItemId` 不同时给。
+   */
+  deckOnly?: boolean;
+  /**
    * 「在此基础上继续修改」：作者在这一条卡上写了一段话，送进对话（L7）。
    *
    * **这一层不发消息**：发送口是 `runtime.thread.append`，per-thread，
@@ -1030,12 +1037,6 @@ function Item({
     const revealSettled = actions.revealSettled;
     return (
       <li data-fold-block="" className="rounded-xl border border-[#e8e1d9] bg-[#f4f1ea] px-4 py-3">
-        <LiveDeckSlot
-          item={item}
-          actions={actions}
-          apply={null}
-          undoable={look === "revertible"}
-        />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="text-[13px] font-medium text-[#81766d]">{SETTLED[item.status]}</p>
           {look === "revertible" && (
@@ -1201,16 +1202,6 @@ function Item({
       }`}
       onClick={onScreen === null ? undefined : () => actions.preview.toggle(onScreen)}
     >
-      <LiveDeckSlot
-        item={item}
-        actions={actions}
-        apply={
-          (verdict.outcome === "ready" || verdict.outcome === "drifted") && place === undefined
-            ? verdict.apply
-            : null
-        }
-        undoable={false}
-      />
       <div className="flex items-start gap-2">
         {onScreen === null ? (
           <p className="min-w-0 flex-1 text-[13px] font-medium text-[#3f4844]">{title}</p>
@@ -1627,11 +1618,65 @@ function DraftIssues({ item }: { item: ChangeItemView }) {
 }
 
 /**
- * 把这一张卡登记给 live 胶囊：光标停在它身上时，胶囊上那几颗批阅按钮就是它的（作者
+ * 胶囊上这一条能「应用」成什么、能不能「撤销」——**和卡上那几颗按钮同一份判定**。
+ *
+ * - 待处理：判定是 `ready` / `drifted`（且给了 `apply`）就能应用，同卡上「应用」「仍然应用」。
+ *   ~~合成那一行展开里的每一步（`place !== undefined`）一律不给~~（返修 R1 查到的）：那一格照抄的是
+ *   主界面预览的规矩——展开里摆的是**这一步自己**的中间态，拿整章改完的 `apply.text` 去画会对不上
+ *   卡上那句「前→后」，所以那几步不给「在正文里看」。**采纳不是这个规矩**：判定永远对着作者当前的作品
+ *   算（`place` 不参与），展开里那张卡上的「应用」照样按 `ready` 摆；胶囊少一颗，就是同一条在两处
+ *   能做的事不一样。接在别人后面、自己判成 `missing` 的那一步（卡上给的是「连同它依赖的那几条一起
+ *   采纳」），这里本来就是 `null`。
+ * - 已采纳：撤回判定说「撤得回」才给，同卡上那颗「撤回」；「作品已经改回去了、清单没记上」那一档不给。
+ */
+function deckFacts(
+  item: ChangeItemView,
+  work: WorkText,
+  actions: ItemActions,
+): { apply: ChangeApply | null; undoable: boolean } {
+  if (!awaitsDecision(item.status)) {
+    const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
+    const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
+    return { apply: null, undoable: look === "revertible" };
+  }
+  const verdict = assess(item, work);
+  return {
+    apply: verdict.outcome === "ready" || verdict.outcome === "drifted" ? verdict.apply : null,
+    undoable: false,
+  };
+}
+
+/**
+ * 这一份面板替胶囊登记哪几条。**登记不挂在卡上**（返修 R1）：~~`Item` 画出来才登记~~——合成那一行
+ * 默认折着、一轮切到「过程」页签，卡都没画出来，胶囊停在它身上就一颗按钮都没有。
+ *
+ * 只画一条的面板（`onlyItemId`，页边提议卡）只登记它那一条：每张卡一个面板，各登记全部就是 N×N 份判定。
+ * 整格清单与 `deckOnly` 登记清单上的每一条，不管哪一行折着。
+ */
+function DeckSlots({
+  items,
+  work,
+  actions,
+}: {
+  items: readonly ChangeItemView[];
+  work: WorkText;
+  actions: ItemActions;
+}) {
+  if (actions.liveDeck === null) return null;
+  return (
+    <>
+      {items.map((item) => (
+        <LiveDeckSlot key={item.id} item={item} actions={actions} {...deckFacts(item, work, actions)} />
+      ))}
+    </>
+  );
+}
+
+/**
+ * 把一条登记给 live 胶囊：光标停在它身上时，胶囊上那几颗批阅按钮就是它的（作者
  * 2026-09-23：「顶栏胶囊也会携带应用、拒绝、基于 xx 修改这种侧边的选项」）。
  *
- * 每一只都是一句「调 `decideCard`」，和这张卡上的按钮同一个口子。自己不画任何东西；摆成一个
- * 组件是因为已处理那一支提前 `return`，登记那一下得在两支里都跑得到。
+ * 每一只都是一句「调 `decideCard`」，和卡上的按钮同一个口子。自己不画任何东西。
  */
 function LiveDeckSlot({
   item,
@@ -2258,6 +2303,7 @@ export function ChangeListPanel({
   onLocated,
   activity,
   onlyItemId,
+  deckOnly,
   onDecision,
   onSettled,
   liveDeck,
@@ -3175,6 +3221,7 @@ export function ChangeListPanel({
     }
     return (
       <ul className="space-y-2">
+        <DeckSlots items={[one]} work={work} actions={actions} />
         <Item item={one} work={work} timePoint={timePoint} actions={actions} />
       </ul>
     );
@@ -3182,6 +3229,8 @@ export function ChangeListPanel({
 
   // 第一次还没读回来。这时候连「还没有提议」都不能说——那句话得等服务端确认过。
   if (sets === null) return null;
+
+  if (deckOnly === true) return <DeckSlots items={ordered} work={work} actions={actions} />;
 
   if (sets.length === 0) {
     return (
@@ -3193,6 +3242,7 @@ export function ChangeListPanel({
 
   return (
     <div className="space-y-3">
+      <DeckSlots items={ordered} work={work} actions={actions} />
       {sets.map((set) => (
         <SetRows
           key={set.id}

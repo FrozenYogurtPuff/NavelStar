@@ -573,10 +573,13 @@ export type Session = {
    */
   openLiveAt: (itemId: string) => void;
   /**
-   * 侧栏那张卡把自己的批阅入口登记上来（`LiveDeckSlot`）。回收回登记的那一下。
+   * 一条提议把自己的批阅入口登记上来（`LiveDeckSlot`）。回收回登记的那一下。
+   *
+   * `fallback` = 这一份是兜底的（预览开着时那个不画东西的面板，`LiveDeckHost`）：同一条卡上
+   * 也登记着的话用卡上那一份，卡没画出来才轮到它。
    */
-  registerLiveDeck: (handle: LiveDeckHandle) => () => void;
-  /** 胶囊上批阅光标停着的那一条要用的入口。那张卡还没画出来（或者没光标）是 `null`。 */
+  registerLiveDeck: (handle: LiveDeckHandle, fallback?: boolean) => () => void;
+  /** 胶囊上批阅光标停着的那一条要用的入口。没人登记它（或者没光标）是 `null`。 */
   liveDeck: LiveDeckHandle | null;
   /**
    * 点提议卡上的「让 agent 按新原文重出」：拟好的那句话交上来，作者被带到创作页的
@@ -2018,42 +2021,96 @@ function SessionState({
       : { ...position, unseen: liveUnseenCount(live), note: liveNote(live) };
   }, [live]);
   /**
-   * 侧栏里每张卡登记上来的批阅入口（`LiveDeckSlot`），按条目 id。胶囊取光标停着的那一条。
+   * 面板登记上来的批阅入口（`LiveDeckSlot`），按条目 id。胶囊取光标停着的那一条。
    *
    * 卡每渲染一次就登记一次（手里的闭包跟着面板的状态走），所以**只在「能做的事」变了的时候**
    * 让会话重画（`liveDeckShapeRef` 记着上一次的样子）；卸下那一下推迟一拍再看——同一次提交里
    * 紧跟着就会重新登记，当场重画就是一个转不停的圈。
    */
-  const liveDecksRef = useRef(new Map<string, LiveDeckHandle>());
+  /*
+    **同一条可以有两份登记，卡上那一份优先**（CONTROL 2026-09-23 返修 R1）。
+
+    ~~一条一份，谁最后登记算谁的~~：登记挂在卡上，卡没画出来（那一轮切到了「过程」页签，回复连同
+    卡一起卸掉）胶囊停在它身上就一颗按钮都没有。所以预览开着时另挂一个不画东西的面板，把这条对话
+    的每一条都登记一遍当兜底（`fallback`，见 `LiveDeckHost`）。卡在的时候仍用卡那一份：作者按了
+    胶囊上的「应用」，转圈、落盘之后那句话都该出在他看得见的那张卡上，而不是出在一个不画的面板里。
+  */
+  const liveDecksRef = useRef(new Map<string, { handle: LiveDeckHandle; fallback: boolean }[]>());
   const liveDeckShapeRef = useRef(new Map<string, string>());
   const [liveDeckVersion, setLiveDeckVersion] = useState(0);
-  const registerLiveDeck = useCallback((handle: LiveDeckHandle) => {
-    const shape = [
-      handle.busy,
-      handle.adopt !== null,
-      handle.reject !== null,
-      handle.revise !== null,
-      handle.undo !== null,
-    ].join("|");
-    liveDecksRef.current.set(handle.itemId, handle);
-    if (liveDeckShapeRef.current.get(handle.itemId) !== shape) {
-      liveDeckShapeRef.current.set(handle.itemId, shape);
-      setLiveDeckVersion((seen) => seen + 1);
-    }
-    return () => {
-      if (liveDecksRef.current.get(handle.itemId) !== handle) return;
-      liveDecksRef.current.delete(handle.itemId);
-      queueMicrotask(() => {
-        if (liveDecksRef.current.has(handle.itemId)) return;
-        liveDeckShapeRef.current.delete(handle.itemId);
-        setLiveDeckVersion((seen) => seen + 1);
-      });
-    };
+  const liveDeckOf = (itemId: string) => {
+    const entries = liveDecksRef.current.get(itemId) ?? [];
+    return entries.find((entry) => !entry.fallback) ?? entries[0] ?? null;
+  };
+  const settleLiveDeck = useCallback((itemId: string) => {
+    const entries = liveDecksRef.current.get(itemId) ?? [];
+    const chosen = entries.find((entry) => !entry.fallback) ?? entries[0] ?? null;
+    const shape =
+      chosen === null
+        ? null
+        : [
+            chosen.fallback,
+            chosen.handle.busy,
+            chosen.handle.adopt !== null,
+            chosen.handle.reject !== null,
+            chosen.handle.revise !== null,
+            chosen.handle.undo !== null,
+          ].join("|");
+    if ((liveDeckShapeRef.current.get(itemId) ?? null) === shape) return;
+    if (shape === null) liveDeckShapeRef.current.delete(itemId);
+    else liveDeckShapeRef.current.set(itemId, shape);
+    setLiveDeckVersion((seen) => seen + 1);
   }, []);
+  const registerLiveDeck = useCallback(
+    (handle: LiveDeckHandle, fallback = false) => {
+      const entry = { handle, fallback };
+      liveDecksRef.current.set(handle.itemId, [
+        ...(liveDecksRef.current.get(handle.itemId) ?? []),
+        entry,
+      ]);
+      settleLiveDeck(handle.itemId);
+      return () => {
+        const rest = (liveDecksRef.current.get(handle.itemId) ?? []).filter((one) => one !== entry);
+        if (rest.length === 0) liveDecksRef.current.delete(handle.itemId);
+        else liveDecksRef.current.set(handle.itemId, rest);
+        queueMicrotask(() => settleLiveDeck(handle.itemId));
+      };
+    },
+    [settleLiveDeck],
+  );
   const liveCursorId = liveCursor(live)?.itemId ?? null;
   // `liveDeckVersion` 只是让这一句在登记变了的时候重算一次。
   void liveDeckVersion;
-  const liveDeck = liveCursorId === null ? null : (liveDecksRef.current.get(liveCursorId) ?? null);
+  /*
+    **按下去那一刻再去登记表里取**，不是拿会话上一次画的时候那一份。卡卸掉（那一轮切到「过程」）
+    到会话重画之间有一拍，这一拍里胶囊手上还是那张已经卸掉的卡登记的入口；按下去，采纳在一个不在了的
+    面板里开了头——写进了作品，记账那一步却永远等不到（它的 state 已经没人收）。jsdom 里点得进这一拍
+    （返修 R1 的测试就是这么撞上的）；真浏览器里人手点不进，但一个不该存在的窗口不靠手慢来守。
+  */
+  const liveDeckShown = liveCursorId === null ? null : (liveDeckOf(liveCursorId)?.handle ?? null);
+  const liveDeck: LiveDeckHandle | null =
+    liveDeckShown === null
+      ? null
+      : {
+          itemId: liveDeckShown.itemId,
+          busy: liveDeckShown.busy,
+          adopt:
+            liveDeckShown.adopt === null
+              ? null
+              : () => liveDeckOf(liveDeckShown.itemId)?.handle.adopt?.(),
+          reject:
+            liveDeckShown.reject === null
+              ? null
+              : (note) => liveDeckOf(liveDeckShown.itemId)?.handle.reject?.(note),
+          revise:
+            liveDeckShown.revise === null
+              ? null
+              : (text) => liveDeckOf(liveDeckShown.itemId)?.handle.revise?.(text),
+          undo:
+            liveDeckShown.undo === null
+              ? null
+              : () => liveDeckOf(liveDeckShown.itemId)?.handle.undo?.(),
+        };
   /** 正看着的这一处有几版、画的是第几版（L7）。只有一版时是 `null`，胶囊上不摆那一格。 */
   const liveVersionNav = useMemo(() => liveVersions(live), [live]);
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);

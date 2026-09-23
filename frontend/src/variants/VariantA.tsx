@@ -75,6 +75,7 @@ import {
   ChangePreviewBanner,
   WriteSurface,
   CollabBody,
+  LiveDeckHost,
 } from "./VariantAWrite";
 import {
   SidebarBanner,
@@ -2751,6 +2752,11 @@ function Workbench() {
         live 没开、或者这一轮还没有可看的，它自己 `return null`，这一行连壳都不占。
       */}
       <LiveCapsule />
+      {/*
+        胶囊上批阅按钮的兜底登记（返修 R1）：预览开着时把这条对话每一条都登记一遍，卡画没画出来
+        （那一轮切到了「过程」）胶囊上都有按钮。不画任何东西。见 `LiveDeckHost`。
+      */}
+      <LiveDeckHost />
       {session.surface === "write" && <WriteWorkbench />}
       {session.surface === "plan" && <PlanWorkbench />}
       {session.surface === "world" && <WorldWorkbench />}

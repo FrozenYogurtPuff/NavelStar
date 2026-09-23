@@ -502,6 +502,57 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     asked.mockRestore();
   });
 
+  it("胶囊停着的那一条卡没画出来（它那一轮切到了「过程」）：应用 / 放弃 / 在此基础上修改照样在；点「应用」真的写进正文、记上，切回「回复」那张卡已采纳", async () => {
+    /*
+      CONTROL 2026-09-23 返修 R1。~~登记挂在卡上，卡画出来才有~~：一轮切到「过程」页签，回复连同
+      卡一起卸掉，胶囊停在它那一条上就一颗按钮都没有。预览开着时 `LiveDeckHost` 把这条对话每一条都
+      登记一遍兜底。拿掉那一处（只剩卡上登记），这里一颗「应用」都等不到。
+    */
+    const calls = stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[1]);
+    await waitFor(() => expect(position()).toBe("2/3"));
+    // 第 2 张卡那一轮切到「过程」：卡卸掉了，侧栏只剩另外两张。
+    fireEvent.click(within(sidebar()).getAllByRole("tab", { name: /^过程 · / })[1]);
+    await waitFor(() => expect(pendingHeads()).toHaveLength(2));
+    await act(async () => undefined);
+    expect(position()).toBe("2/3");
+
+    const deck = () => within(capsule()).getByRole("group", { name: "批阅这一条" });
+    await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeInTheDocument());
+    expect(within(deck()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
+    expect(within(deck()).getByRole("button", { name: "在此基础上修改" })).toBeInTheDocument();
+
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
+    // 真的落盘：写正文那一笔带着改过的字出了门，之后才记「已采纳」。
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (call) =>
+            call.method === "PATCH" &&
+            call.url.endsWith("/change-items/b/status") &&
+            call.body?.["status"] === "adopted",
+        ),
+      ).toBe(true),
+    );
+    const wrote = calls.findIndex(
+      (call) => call.method === "PUT" && JSON.stringify(call.body).includes("浆色怎么也仿不出来"),
+    );
+    const recorded = calls.findIndex(
+      (call) => call.method === "PATCH" && call.url.endsWith("/change-items/b/status"),
+    );
+    expect(wrote, "正文没写进去").toBeGreaterThan(-1);
+    expect(wrote).toBeLessThan(recorded);
+    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+    expect(position()).toBe("2/3");
+
+    // 切回「回复」：那张卡是已采纳。
+    fireEvent.click(within(sidebar()).getAllByRole("tab", { name: "回复" })[1]);
+    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+  });
+
   it("不在预览里时点一张已处理的卡：进入预览，队列 = 待处理 + 这一张，落在它身上", async () => {
     stub(threeInTwoRounds());
     open();

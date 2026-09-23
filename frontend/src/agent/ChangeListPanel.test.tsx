@@ -17,6 +17,7 @@ import {
 } from "./ChangeListPanel";
 import { liveTargetOf, type LiveTarget } from "../liveTarget";
 import { discardWithoutNote } from "../test-setup";
+import type { LiveDeckHandle } from "./cardDecisions";
 
 /**
  * **L2 那一层包成 `vi.fn`，真实现照跑。**
@@ -297,6 +298,8 @@ function mount(
     onApply?: (apply: UndoApply, echo: ApplyEcho) => void;
     /** 面板逐条往上报的落点 + 名次（L10）。「一份顺序两处共用」那一组要它。 */
     onLocated?: ChangeListPanelProps["onLocated"];
+    /** 胶囊的批阅入口登记到哪（返修 R1 那一组要它）。 */
+    liveDeck?: ChangeListPanelProps["liveDeck"];
   } = {},
 ) {
   const seen: Harness = {
@@ -337,6 +340,7 @@ function mount(
         activity={activity}
         onDecision={options.onDecision}
         onLocated={options.onLocated}
+        liveDeck={options.liveDeck}
       />
     );
   };
@@ -1828,6 +1832,53 @@ describe("面板 · 同一处只占一行", () => {
     expect(await screen.findByRole("button", { name: "展开这 2 次单独修改" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
     expect(screen.queryByText("先换掉这一句")).toBeNull();
+  });
+
+  it("胶囊停在合成那一行的某一步：折着、展开手里一样，和卡上那几颗按钮一致（第 1 步能应用；第 2 步接在它后面，不单独应用）", async () => {
+    /*
+      返修 R1 查的第二件事。~~展开里的每一步（`place !== undefined`）一律不给胶囊「应用」~~——那一格照抄的
+      是主界面预览的规矩（展开里摆的是这一步自己的中间态，不给「在正文里看」），而卡上的「应用」照判定摆：
+      第 1 步 `ready` 就有。改回那一格，展开之后 `a1` 的 `adopt` 是 `null`；改回「画出来才登记」，折着时两条
+      都登记不上。
+    */
+    chain();
+    const decks = new Map<string, LiveDeckHandle>();
+    mount({ c1: CHAPTER }, "idle", {
+      liveDeck: (handle) => {
+        decks.set(handle.itemId, handle);
+        return () => {
+          if (decks.get(handle.itemId) === handle) decks.delete(handle.itemId);
+        };
+      },
+    });
+    const hands = (itemId: string) => {
+      const handle = decks.get(itemId);
+      return handle === undefined
+        ? null
+        : {
+            adopt: handle.adopt !== null,
+            reject: handle.reject !== null,
+            revise: handle.revise !== null,
+            undo: handle.undo !== null,
+          };
+    };
+
+    await screen.findByRole("button", { name: "展开这 2 次单独修改" });
+    await waitFor(() => expect(decks.size).toBe(2));
+    const folded = { a1: hands("a1"), a2: hands("a2") };
+    expect(folded).toEqual({
+      a1: { adopt: true, reject: true, revise: true, undo: false },
+      a2: { adopt: false, reject: true, revise: true, undo: false },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "展开这 2 次单独修改" }));
+    const rows = screen.getAllByRole("listitem");
+    // 卡上：第 1 步有「应用」；第 2 步给的是「连同它依赖的那几条一起采纳」，没有单独的「应用」。
+    expect(within(rows[1]).getByRole("button", { name: "应用" })).toBeInTheDocument();
+    expect(within(rows[2]).queryByRole("button", { name: "应用" })).toBeNull();
+    expect(within(rows[2]).getByRole("button", { name: "连同它依赖的那几条一起采纳" })).toBeInTheDocument();
+    await act(async () => undefined);
+    expect({ a1: hands("a1"), a2: hands("a2") }).toEqual(folded);
   });
 
   it("收起这几次单独修改：这一行的顶端已在可视顶端之上，回到它开头（D59）", async () => {
@@ -3578,6 +3629,64 @@ describe("按类别合起来那一行", () => {
     // 数出来的：摆出来的 + 说还有的 = 这一类真实的条数。
     expect(shown.length + Number(rest?.[1]), "说的数和真实条数对不上").toBe(many.length);
     expect(shown.length).toBeGreaterThan(0);
+  });
+
+  it("折着的这一行里第 2 张：胶囊的批阅入口照样登记着，应用 / 放弃 / 在此基础上修改都在；按「应用」真的写进去、记上已采纳", async () => {
+    /*
+      CONTROL 2026-09-23 返修 R1：~~登记挂在卡上，`Item` 画出来才登记~~——这一行默认折着，里面一张
+      卡都不画，胶囊停在第 2 张上就一颗按钮都没有。改回「画出来才登记」这里 `m1` 登记不上。
+    */
+    // 三张各是各的一组：真后端给新资料卡按标题分组（标题不同就不同组），采纳一张不会顶掉另外两张。
+    const sent = stub(
+      [material(0, "沈砚"), material(1, "程录事"), material(2, "青绫纸")].map((one) => ({
+        ...one,
+        variantGroup: `g-${one.id}`,
+      })),
+    );
+    const decks = new Map<string, LiveDeckHandle>();
+    const { seen, setSaveStatus } = mount({}, "idle", {
+      // 三条都排在 `tail` 后面：书里得真有那一张，判定才是 `ready`。
+      work: {
+        material: (id) =>
+          id === "tail" ? { id: "tail", title: "末一张", useWhen: "", body: "", afterId: null } : undefined,
+      },
+      liveDeck: (handle) => {
+        decks.set(handle.itemId, handle);
+        return () => {
+          if (decks.get(handle.itemId) === handle) decks.delete(handle.itemId);
+        };
+      },
+    });
+
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    // 折着：第 2 张卡这一刻不在屏幕上。
+    expect(screen.queryByText("因为第 1 条")).toBeNull();
+    expect(toggle("新资料卡").textContent).toContain("展开这 3 条");
+    await waitFor(() => expect(decks.get("m1")?.adopt ?? null).not.toBeNull());
+    const second = decks.get("m1") as LiveDeckHandle;
+    expect(second.reject).not.toBeNull();
+    expect(second.revise).not.toBeNull();
+    expect(second.undo).toBeNull();
+
+    act(() => second.adopt?.());
+    await waitFor(() => expect(seen.applied).toHaveLength(1));
+    expect(seen.applied[0]).toMatchObject({ materialId: "mat-1" });
+    setSaveStatus("saving");
+    setSaveStatus("saved");
+    await waitFor(() =>
+      expect(
+        sent.some(
+          (one) =>
+            one.method === "PATCH" &&
+            one.url.endsWith("/change-items/m1/status") &&
+            JSON.parse(String(one.body))["status"] === "adopted",
+        ),
+      ).toBe(true),
+    );
+    // 展开：第 2 张那一条记成了已采纳，另外两条还待处理。
+    fireEvent.click(toggle("新资料卡"));
+    await waitFor(() => expect(screen.getAllByText("已采纳")).toHaveLength(1));
+    expect(screen.getAllByText("待你处理")).toHaveLength(2);
   });
 
   it("展开之后是今天那张卡 —— 和它单独摆着时逐字相同", async () => {

@@ -9,6 +9,7 @@ import { useAppearance } from "../appearance";
 import { ResizeHandle } from "./ResizeHandle";
 import { buildWritingBrief } from "../writingBrief";
 import { directionSentence } from "../agent/directions";
+import type { LiveDeckHandle } from "../agent/cardDecisions";
 import {
   afterIdOf,
   chapterHeading,
@@ -42,6 +43,7 @@ import {
   manualChangeCount,
   useChapter,
   useSession,
+  type Session,
 } from "../session";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
@@ -1758,9 +1760,9 @@ function CollabTab({
    * 协作这一格此刻**跑**哪一条：建起来的那一条，还没建就是上面那一枚。
    *
    * 往下传的是它（对话那一格、页边提议卡、「上下文」卡的基准）。**「跑哪一条」和「建没建」是两件
-   * 事**，这一行是全项目唯一把两者合起来的地方——下游一个字都不必分辨。
+   * 事**，`runningThreadId` 是全项目唯一把两者合起来的地方——下游一个字都不必分辨。
    */
-  const threadId = pinnedThreadId ?? draftThreadId;
+  const threadId = runningThreadId(session);
   useEffect(() => {
     const target = chapterFocus(focusId);
     if (target === null || threadId !== null) return;
@@ -2435,8 +2437,16 @@ type ChangeListTabProps = {
    *
    * 传下去之后由 `ChangeListPanel` 在读回来的清单上按 id 找那一条，**找不到要说出口**
    * （条目被撤掉了、清单还没读回来，是两句不同的话）。
+   *
+   * 不传的只有 `LiveDeckHost` 那一处（`deckOnly`）：一张卡都不画，只替胶囊登记。
    */
   onlyItemId: string;
+  deckOnly?: undefined;
+} | {
+  threadId: string | null;
+  onlyItemId?: undefined;
+  /** 见 `LiveDeckHost`。 */
+  deckOnly: true;
 };
 
 /**
@@ -2641,7 +2651,35 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
     };
 }
 
-function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
+/**
+ * live 预览开着时，把这条对话**每一条**提议的批阅入口登记给胶囊——一张卡都不画（CONTROL 2026-09-23
+ * 返修 R1）。
+ *
+ * 登记本来只挂在卡上，卡没画出来胶囊停在它身上就一颗按钮都没有：一轮切到「过程」页签，那一轮的
+ * 回复连同卡一起卸掉，而队列里还有它那几条。这一份是兜底（`registerLiveDeck(…, true)`）——卡还在的
+ * 时候胶囊用的仍是卡上那一份，转圈、落盘之后那句话出在作者看得见的地方。
+ *
+ * 只在预览开着时挂：预览开着时正文锁着，一个字都打不进去，这一份逐条判定不会跟着按键重算；也不必
+ * 在不看预览的时候多读一遍清单。和胶囊同一个挂点、同一个条件（`LiveCapsule` 的 `liveActive && nav`）。
+ */
+export function LiveDeckHost() {
+  const session = useSession();
+  // 和页边提议卡读同一条（`CollabTab` 往下传的那一个）：卡在哪条对话下面，兜底就登记哪条。
+  const threadId = runningThreadId(session);
+  if (!session.liveActive || session.liveNav === null || threadId === null) return null;
+  return <ChangeListTab threadId={threadId} deckOnly />;
+}
+
+/**
+ * 协作这一格此刻**跑**哪一条：建起来的那一条（`threadPin`），还没建就是那一枚新对话的 id
+ * （`draftThread`）。**全项目唯一把「跑哪一条」和「建没建」合起来的地方**（`CollabTab` 那一段写了为什么
+ * 两件事要分开存）；`LiveDeckHost` 读的也是它，所以兜底登记的和卡上登记的是同一条对话。
+ */
+function runningThreadId(session: Pick<Session, "threadPin" | "draftThread">): string | null {
+  return session.threadPin?.threadId ?? session.draftThread?.threadId ?? null;
+}
+
+function ChangeListTab({ onlyItemId, threadId, deckOnly }: ChangeListTabProps) {
   const session = useSession();
   /*
     「看上一版 / 看新一版」点下去滚到另一版那张卡（L7）。走协作栏那一份
@@ -2657,6 +2695,11 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
   // 这里——作者接受了这笔代价，由历史那一行上的小红点补。
   const planWork = session.planWork;
   const drafts = session.drafts;
+  const registerLiveDeck = session.registerLiveDeck;
+  const registerFallbackDeck = useCallback(
+    (handle: LiveDeckHandle) => registerLiveDeck(handle, true),
+    [registerLiveDeck],
+  );
 
   /**
    * 「点开这一条，在正文上看」那条路。
@@ -2955,14 +2998,15 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
     <ChangeListPanel
       threadId={threadId}
       onlyItemId={onlyItemId}
+      deckOnly={deckOnly}
       work={work}
       undoWork={undoWork}
       // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。
       onLocated={session.noteProposalLocated}
       // 「这一条已经有结论了」——进和出要成一对，理由写在那个 prop 上（L11）。
       onSettled={session.noteProposalSettled}
-      // 胶囊上批阅光标停着的那一条，用的就是这张卡登记上来的入口（`decideCard`）。
-      liveDeck={session.registerLiveDeck}
+      // 胶囊上批阅光标停着的那一条，用的就是这里登记上来的入口（`decideCard`）。`LiveDeckHost` 那一份是兜底。
+      liveDeck={deckOnly ? registerFallbackDeck : session.registerLiveDeck}
       // 已处理的卡上「在主界面看」：live 开着才摆。
       onRevealSettled={session.liveEnabled ? session.openLiveAt : undefined}
       /*
