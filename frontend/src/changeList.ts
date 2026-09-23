@@ -4857,7 +4857,7 @@ export function kindName(kind: string, cardKind?: string | null): string | null 
 
 /**
  * 一条提议的类名，也是「回复」里合成一行归堆的键（类名不同就是不同的堆：概念描述修改和关系描述修改分开）。只要 `kind` 和
- * `base`——那一层手上只有工具返回里的快照（`ToolTrace.proposedKind` / `proposedBase`），这两格从记下那一刻起不会变。
+ * `base`——那一层手上只有工具返回里的快照（`ToolTrace.proposedKind` / `proposedItem.base`），这两格从记下那一刻起不会变。
  */
 export function categoryNameOf(kind: string, base: Record<string, unknown>): string | null {
   return kindName(kind, str(base, "kind"));
@@ -6016,6 +6016,19 @@ export function foldChanges(items: ChangeItemView[], work: WorkText): Fold {
     });
   }
   return { spots, skipped };
+}
+
+/**
+ * 「同一处连着改了好几次」的那几串（作者 2026-09-23：「同一处改了好几次合成一行……可以。」）：每一串是同一处上叠起来的
+ * 几条的 id，按提议次序，至少两条。
+ *
+ * **就是 `foldChanges` 叠出两步以上的那几处**——「是不是同一处」只有叠加那一份说法，这里不另判一遍。所以它跟着叠加的
+ * 规矩走：只叠待处理的，候选（同组几版）、原文已变的不叠。
+ */
+export function sameSpotRuns(items: ChangeItemView[], work: WorkText): string[][] {
+  return foldChanges(items, work)
+    .spots.filter((spot) => spot.steps.length > 1)
+    .map((spot) => spot.steps.map((step) => step.itemId));
 }
 
 /**

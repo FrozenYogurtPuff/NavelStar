@@ -124,7 +124,7 @@ import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
-import { cardDescriptionKey, categoryNameOf } from "../changeList";
+import { cardDescriptionKey, categoryNameOf, sameSpotRuns } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
   SidebarBanner,
@@ -2154,6 +2154,15 @@ function CollabTab({
             conversation.threadId === pinnedThreadId ? conversation.firstQuestion : null,
         };
 
+  /*
+    「回复」里哪几条是同一处连着改的（`proposalGrouping.sameSpot`）：拿这一轮提的那几条（段流上的快照）对着屏幕上的作品叠
+    一遍。作品是 `workTextOf`，和卡上判定用的是同一份。
+  */
+  const sameSpotWork = useMemo<WorkText>(
+    () => workTextOf(session.planWork, session.drafts),
+    [session.planWork, session.drafts],
+  );
+
   return (
     <>
     <CollabPane
@@ -2372,7 +2381,9 @@ function CollabTab({
          * 让 agent 按新原文重出 / 预览这几个动作在这张卡上一个都不能少，它们没有第二
          * 个入口了。
          */
-        renderProposedItem={(itemId) => <ChangeListTab onlyItemId={itemId} threadId={threadId} />}
+        renderProposedItem={(itemId, sameSpot) => (
+          <ChangeListTab onlyItemId={itemId} sameSpot={sameSpot} threadId={threadId} />
+        )}
         /*
           同一轮同一类的几条合成一行（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些toggle，比如新资料卡：
           A；B；C，然后有一些最基本的内容，比如依据。这个toggle展开后是现在的样子」）。
@@ -2380,12 +2391,19 @@ function CollabTab({
           ~~合在整格清单里（5993520 的 `CategoryRow`）~~：整格清单 09-09 撤了，那一行作者一次都没看见过。合在
           这里——每次提议下面长卡的那一处。哪几条合、摆在哪由 `CollabRound` 说（它手上有段流）；那一行上写什么
           由这里说（要活的清单和作品），展开之后就是上面那张卡，一个 prop 都不差（`CollabRound` 的 `ProposedCard`）。
-          只合有类名的那 16 类（`categoryNameOf`），另外 14 类照旧逐条摆着，等作者给名字。
+          ~~只合有类名的那 16 类，另外 14 类照旧逐条摆着，等作者给名字~~——作者 2026-09-23 给 30 类都起了名（`categoryNameOf`）。
+
+          同一处连着改了几次（作者 2026-09-23「可以」）另成一行，同一处赢过同类（`CollabRound` 的 `groupProposals`）。哪几串
+          是同一处，拿这一轮提的那几条和屏幕上的作品（`sameSpotWork`）叠一遍（`sameSpotRuns`）。
         */
         proposalGrouping={{
           categoryOf: categoryNameOf,
           renderSummary: (itemIds) => <ChangeListTab summaryOf={itemIds} threadId={threadId} />,
           activeItemId: session.liveCursorItemId,
+          sameSpot: {
+            runsOf: (proposals) => sameSpotRuns([...proposals], sameSpotWork),
+            renderSummary: (itemIds) => <ChangeListTab sameSpotOf={itemIds} threadId={threadId} />,
+          },
         }}
         /*
           作者点了一个方向（T8）。走的是 `pendingAsk` 那条现成的路——发消息的口子只在
@@ -2455,23 +2473,38 @@ type ChangeListTabProps = {
    * 不传的只有 `LiveDeckHost` 那一处（`deckOnly`）：一张卡都不画，只替胶囊登记。
    */
   onlyItemId: string;
+  /** 「同一处」那一行展开之后画的一步：这一条在哪一串里。见 `ChangeListPanel` 的同名 prop。 */
+  sameSpot?: readonly string[];
   deckOnly?: undefined;
   summaryOf?: undefined;
+  sameSpotOf?: undefined;
 } | {
   threadId: string | null;
   onlyItemId?: undefined;
+  sameSpot?: undefined;
   /** 见 `LiveDeckHost`。 */
   deckOnly: true;
   summaryOf?: undefined;
+  sameSpotOf?: undefined;
 } | {
   threadId: string | null;
   onlyItemId?: undefined;
+  sameSpot?: undefined;
   deckOnly?: undefined;
   /**
    * 「回复」里合起来那一行折着时摆的东西（类名与名字、依据、状态句），这几条按 AI 提的次序。见 `CollabTab` 的
    * `proposalGrouping` 与 `ChangeListPanel` 的 `summaryOf`。
    */
   summaryOf: readonly string[];
+  sameSpotOf?: undefined;
+} | {
+  threadId: string | null;
+  onlyItemId?: undefined;
+  sameSpot?: undefined;
+  deckOnly?: undefined;
+  summaryOf?: undefined;
+  /** 「同一处」那一行折着时摆的「最初 → 最后」。见 `ChangeListPanel` 的同名 prop。 */
+  sameSpotOf: readonly string[];
 };
 
 /**
@@ -2705,7 +2738,14 @@ function runningThreadId(session: Pick<Session, "threadPin" | "draftThread">): s
   return session.threadPin?.threadId ?? session.draftThread?.threadId ?? null;
 }
 
-function ChangeListTab({ onlyItemId, threadId, deckOnly, summaryOf }: ChangeListTabProps) {
+function ChangeListTab({
+  onlyItemId,
+  sameSpot,
+  threadId,
+  deckOnly,
+  summaryOf,
+  sameSpotOf,
+}: ChangeListTabProps) {
   const session = useSession();
   /*
     「看上一版 / 看新一版」点下去滚到另一版那张卡（L7）。走协作栏那一份
@@ -3024,8 +3064,10 @@ function ChangeListTab({ onlyItemId, threadId, deckOnly, summaryOf }: ChangeList
     <ChangeListPanel
       threadId={threadId}
       onlyItemId={onlyItemId}
+      sameSpot={sameSpot}
       deckOnly={deckOnly}
       summaryOf={summaryOf}
+      sameSpotOf={sameSpotOf}
       work={work}
       undoWork={undoWork}
       // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。
@@ -3480,9 +3522,12 @@ function ChangeListTab({ onlyItemId, threadId, deckOnly, summaryOf }: ChangeList
         合起来那一行上的状态句（「3 条待处理 · 1 条已采纳」）要跟着作者在卡上做的决定变：那几张卡各有各的面板，
         决定落在哪一张上，只有那一张自己重读。所以这一份连「做了决定」也听（`changeDecisionCount`，导航条的
         琥珀点读的也是这两个数的和）。只画一张卡的那几份照旧只听协作活动：它们各自的决定自己会重读。
+
+        「同一处」那一行同理，而且连展开里每一步那张卡也要听（`sameSpot`）：一步是第几步、要不要「连同它依赖的那几条
+        一起采纳」，看的是**别的几步**现在还待不待处理——前一步在它自己那张卡上采纳了，这一张不重读就还当它待处理。
       */
       activity={
-        summaryOf === undefined
+        summaryOf === undefined && sameSpotOf === undefined && sameSpot === undefined
           ? session.collabActivity
           : session.collabActivity + session.changeDecisionCount
       }

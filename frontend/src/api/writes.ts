@@ -1824,7 +1824,7 @@ function isChangeSetView(value: unknown): value is ChangeSetView {
  * 键是 `description`，base 键是 `body`）。这一层认下去就等于把判定逻辑抄一份到传输层；
  * 那件事归 `changeList.ts` 的纯函数，它对着不认识的形状会走「这一条我暂时不认识」。
  */
-function isChangeItemView(value: unknown): value is ChangeItemView {
+export function isChangeItemView(value: unknown): value is ChangeItemView {
   return (
     typeof field(value, "id") === "string" &&
     typeof field(value, "setId") === "string" &&

@@ -3,6 +3,7 @@ import { Chevron, Glyph } from "../ui";
 import { withoutIds } from "../contextList";
 import { relativeTime } from "./collabOutcome";
 import { directionsOf, OFFER_DIRECTIONS } from "./directions";
+import type { ChangeItemView } from "../api/writes";
 import type { ChatFailure } from "./errors";
 import { useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
@@ -61,7 +62,7 @@ export type CollabRoundProps = {
    * 一次 `propose_*` 记下的那一条长什么样。不传 = 不画（历史那一处不传）。见 `CollabThreadProps.renderProposedItem`：
    * 这一格只知道「这里该有一张、它的 id 是这个」。
    */
-  renderProposedItem?: (itemId: string) => ReactNode;
+  renderProposedItem?: RenderProposedItem;
   /**
    * 同一轮里同一类的几条提议合成一行（见 `ProposalGrouping`）。不传 = 不合（历史那一处不传；
    * `renderProposedItem` 也没传的话本来就没有卡可合）。
@@ -108,7 +109,27 @@ export type ProposalGrouping = {
    * 上看着它，侧栏里却找不到那张卡。
    */
   readonly activeItemId: string | null;
+  /**
+   * 同一处连着改了几次（作者 2026-09-23：「同一处改了好几次合成一行……可以。」）。
+   *
+   * - `runsOf`：这一轮提的那几条（提议那一刻的快照，`ToolTrace.proposedItem`，按 AI 提的次序）里，哪几串改的是同一处
+   *   ——每串按提议次序、至少两条。和同类那一行一样**按段流算**，只多要一份作品（`changeList.ts` 的 `sameSpotRuns`，就是
+   *   叠加那一份），这一格没有，所以由外面算。
+   * - `renderSummary`：那一行折着时摆的「最初 → 最后」。
+   *
+   * 展开之后每一步还是 `renderProposedItem` 那一张卡，只多递一个参数：它在哪一串里（见 `RenderProposedItem`）。
+   */
+  readonly sameSpot: {
+    readonly runsOf: (proposals: readonly ChangeItemView[]) => readonly (readonly string[])[];
+    readonly renderSummary: (itemIds: readonly string[]) => ReactNode;
+  };
 };
+
+/**
+ * 画一次 `propose_*` 记下的那一条。`sameSpot` 只在「同一处」那一行展开之后给：这一条在哪一串里（按提议次序）——卡要
+ * 据此画**这一步自己**的「前→后」，接在别人后面的那一步还要给「连同它依赖的那几条一起采纳」。别处不给。
+ */
+export type RenderProposedItem = (itemId: string, sameSpot?: readonly string[]) => ReactNode;
 
 /** 合起来的一行：类名（键）和它底下那几条，按 AI 提的次序。 */
 export type ProposalGroup = { readonly category: string; readonly itemIds: readonly string[] };
@@ -127,12 +148,32 @@ export type ProposalGroup = { readonly category: string; readonly itemIds: reado
 export function groupProposals(
   segments: readonly RoundSegment[],
   categoryOf: ProposalGrouping["categoryOf"],
-): { rows: ReadonlyMap<string, ProposalGroup>; folded: ReadonlySet<string> } {
+  sameSpotRuns: readonly (readonly string[])[] = [],
+): {
+  rows: ReadonlyMap<string, ProposalGroup>;
+  /** 「同一处」那几行，按这一串第一条的 id 索引；值是这一串，按这一轮里出现的次序。 */
+  runs: ReadonlyMap<string, readonly string[]>;
+  folded: ReadonlySet<string>;
+} {
+  const proposed = proposedIdsOf(segments);
+  /*
+    **同一处那一层先认**：一条既落进同一处、又落进同类时，同一处赢（整格清单那一路的旧规矩，CONTROL 2026-09-23）——它合出来
+    的是一个连续的「前→后」，拆进同类那一行，作者就得在几张卡之间自己拼这一处最后长什么样。认了的那几条不再进同类的堆。
+  */
+  const runs = new Map<string, readonly string[]>();
+  const inRun = new Set<string>();
+  for (const run of sameSpotRuns) {
+    const members = proposed.filter((one) => run.includes(one) && !inRun.has(one));
+    if (members.length < 2) continue;
+    runs.set(members[0], members);
+    for (const one of members) inRun.add(one);
+  }
   const byCategory = new Map<string, string[]>();
   for (const segment of segments) {
     if (segment.kind !== "tool" || segment.tool.proposedItemId === null) continue;
+    if (inRun.has(segment.tool.proposedItemId)) continue;
     const kind = segment.tool.proposedKind;
-    const category = kind === null ? null : categoryOf(kind, segment.tool.proposedBase ?? {});
+    const category = kind === null ? null : categoryOf(kind, segment.tool.proposedItem?.base ?? {});
     if (category === null) continue;
     const ids = byCategory.get(category) ?? [];
     // 同一个 id 的段出现两次（重放），只算一次：同一张卡不该在一行里摆两遍。
@@ -146,7 +187,55 @@ export function groupProposals(
     rows.set(itemIds[0], { category, itemIds });
     for (const one of itemIds.slice(1)) folded.add(one);
   }
-  return { rows, folded };
+  for (const members of runs.values()) for (const one of members.slice(1)) folded.add(one);
+  return { rows, runs, folded };
+}
+
+/** 这一轮提了哪几条，按段流的次序；同一个 id 的段出现两次（重放）只算一次。 */
+function proposedIdsOf(segments: readonly RoundSegment[]): string[] {
+  const ids: string[] = [];
+  for (const segment of segments) {
+    if (segment.kind !== "tool" || segment.tool.proposedItemId === null) continue;
+    if (!ids.includes(segment.tool.proposedItemId)) ids.push(segment.tool.proposedItemId);
+  }
+  return ids;
+}
+
+/** 这一轮提的那几条的快照，按段流的次序、同一个 id 只算一次。没有快照的那一段（形状不对）不算。 */
+function proposedItemsOf(segments: readonly RoundSegment[]): ChangeItemView[] {
+  const items: ChangeItemView[] = [];
+  for (const segment of segments) {
+    if (segment.kind !== "tool" || segment.tool.proposedItem === null) continue;
+    if (items.some((one) => one.id === segment.tool.proposedItem?.id)) continue;
+    items.push(segment.tool.proposedItem);
+  }
+  return items;
+}
+
+/**
+ * 「同一处」那几串**认过就不散**，只会长大。
+ *
+ * `runsOf` 叠的是快照，对着的却是**现在的作品**：采纳了这一串的第一步，作品里那一句就换了，第一步自己叠不上去了，这一处
+ * 只剩后面几步、甚至一步，那一行就散了——散的那一刻，
+ * 作者展开着看的几张卡跳回各自的位置（或者被收进同类那一行、折起来），而正在跑的「连同它依赖的那几条一起采纳」挂在其中
+ * 一张卡上，卡一卸，链就断在半截（作品写了第一条、第二条没写）。所以这一轮画着的时候，认过的那一串留着；新读回来的
+ * 一串把认过的整串包进去（这一轮还在往外提）才换成新的。
+ *
+ * 只在这一轮的 `Reply` 挂着的时候记：切到「过程」再切回来是重新认一遍。
+ */
+function useStickyRuns(
+  fresh: readonly (readonly string[])[],
+  proposed: readonly string[],
+): readonly (readonly string[])[] {
+  const seen = useRef<readonly (readonly string[])[]>([]);
+  let kept = seen.current.filter((run) => run.every((one) => proposed.includes(one)));
+  for (const run of fresh) {
+    const overlapping = kept.filter((old) => old.some((one) => run.includes(one)));
+    if (!overlapping.every((old) => old.every((one) => run.includes(one)))) continue;
+    kept = [...kept.filter((old) => !overlapping.includes(old)), run];
+  }
+  seen.current = kept;
+  return kept;
 }
 
 /** 「过程」页签里的一步：相邻的几段思考算一步（D14），工具一次一步。 */
@@ -480,16 +569,19 @@ function Reply({
   onRetry,
 }: {
   round: Round;
-  renderProposedItem: ((itemId: string) => ReactNode) | undefined;
+  renderProposedItem: RenderProposedItem | undefined;
   proposalGrouping: ProposalGrouping | undefined;
   onPickDirection: ((id: string, title: string) => void) | undefined;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
-  const groups =
-    proposalGrouping === undefined || renderProposedItem === undefined
-      ? NO_GROUPS
-      : groupProposals(round.segments, proposalGrouping.categoryOf);
+  const grouping = proposalGrouping !== undefined && renderProposedItem !== undefined ? proposalGrouping : null;
+  const proposed = proposedIdsOf(round.segments);
+  const runs = useStickyRuns(
+    grouping === null ? [] : grouping.sameSpot.runsOf(proposedItemsOf(round.segments)),
+    proposed,
+  );
+  const groups = grouping === null ? NO_GROUPS : groupProposals(round.segments, grouping.categoryOf, runs);
   return (
     <div>
       {/*
@@ -563,17 +655,36 @@ function Reply({
         ) : segment.kind === "tool" &&
           segment.tool.proposedItemId !== null &&
           renderProposedItem !== undefined ? (
-          groups.folded.has(segment.tool.proposedItemId) ? null : groups.rows.has(
+          groups.folded.has(segment.tool.proposedItemId) ? null : groups.runs.has(
               segment.tool.proposedItemId,
-            ) && proposalGrouping !== undefined ? (
+            ) && grouping !== null ? (
+            /*
+              同一处连着改的那几条合成的一行，同下面同类那一行一个摆法：挂在第一条的位置上，后面几条不留位置。展开里每一步
+              是同一张卡，只多告诉它「你在这一串里」（`RenderProposedItem`）。
+            */
+            <FoldedRow
+              key={segment.tool.id}
+              itemIds={groups.runs.get(segment.tool.proposedItemId) as readonly string[]}
+              kind="sameSpot"
+              summary={grouping.sameSpot.renderSummary(
+                groups.runs.get(segment.tool.proposedItemId) as readonly string[],
+              )}
+              activeItemId={grouping.activeItemId}
+              renderProposedItem={renderProposedItem}
+            />
+          ) : groups.rows.has(segment.tool.proposedItemId) && grouping !== null ? (
             /*
               同一轮同一类的几条合成的那一行，挂在这一类第一条的位置上；后面那几条的位置上什么都不留
               （`folded`），**连那几次调用本身也不另留一排**——合了卡还剩一串工具调用，等于没合。
             */
-            <ProposalGroupRow
+            <FoldedRow
               key={segment.tool.id}
-              group={groups.rows.get(segment.tool.proposedItemId) as ProposalGroup}
-              grouping={proposalGrouping}
+              itemIds={(groups.rows.get(segment.tool.proposedItemId) as ProposalGroup).itemIds}
+              kind={{ category: (groups.rows.get(segment.tool.proposedItemId) as ProposalGroup).category }}
+              summary={grouping.renderSummary(
+                (groups.rows.get(segment.tool.proposedItemId) as ProposalGroup).itemIds,
+              )}
+              activeItemId={grouping.activeItemId}
               renderProposedItem={renderProposedItem}
             />
           ) : (
@@ -591,7 +702,7 @@ function Reply({
   );
 }
 
-const NO_GROUPS: ReturnType<typeof groupProposals> = { rows: new Map(), folded: new Set() };
+const NO_GROUPS: ReturnType<typeof groupProposals> = { rows: new Map(), runs: new Map(), folded: new Set() };
 
 /**
  * 一张提议卡在「回复」里的样子。**没合的那一张、合起来那一行展开之后的每一张，摆的都是这一个**——同一个
@@ -605,14 +716,17 @@ const NO_GROUPS: ReturnType<typeof groupProposals> = { rows: new Map(), folded: 
  */
 function ProposedCard({
   itemId,
+  sameSpot,
   renderProposedItem,
 }: {
   itemId: string;
-  renderProposedItem: (itemId: string) => ReactNode;
+  /** 「同一处」那一行展开之后才有：这一条在哪一串里。见 `RenderProposedItem`。 */
+  sameSpot?: readonly string[];
+  renderProposedItem: RenderProposedItem;
 }) {
   return (
     <div data-proposed-item-id={itemId} className="my-2.5 rounded-xl">
-      {renderProposedItem(itemId)}
+      {sameSpot === undefined ? renderProposedItem(itemId) : renderProposedItem(itemId, sameSpot)}
     </div>
   );
 }
@@ -624,25 +738,33 @@ function ProposedCard({
 const PROPOSAL_GROUP_REVEAL = "proposal-group-reveal";
 
 /**
- * 合起来的那一行（`groupProposals`）。**默认折着**：这一行就是作者要的那块屏幕——先看见「这一轮新加了
- * 哪几张资料卡」，而不是十几张卡摊在面前。
+ * 合起来的那一行（`groupProposals`）：同一轮同一类的几条（`kind` 带类名），或者同一处连着改的那几条（`"sameSpot"`）。
+ * 两种是**同一个组件**，只差折着时摆什么（`summary`，外面画）和展开那颗按钮怎么说。
+ *
+ * **默认折着**：这一行就是作者要的那块屏幕——先看见「这一轮新加了哪几张资料卡」「这一处最后改成了什么」，而不是
+ * 十几张卡摊在面前。
  *
  * 三种情形自己展开，否则作者找不到那张卡（CONTROL 2026-09-23 第 3 条）：
  *
- * - live 预览的光标落在这一行里的某一条（`grouping.activeItemId`）；
+ * - live 预览的光标落在这一行里的某一条（`activeItemId`）；
  * - 反向定位找的是这一行里的某一条（`PROPOSAL_GROUP_REVEAL`）；
  * - 作者自己点「展开」。
  *
- * 不做整类一键采纳：展开里照旧逐条（第 5 条）。
+ * 不做整类一键采纳：展开里照旧逐条（第 5 条）。同一处那一行也一样——「连同它依赖的那几条一起采纳」挂在展开里那张卡上，
+ * 不挂在这一行上。
  */
-function ProposalGroupRow({
-  group,
-  grouping,
+function FoldedRow({
+  itemIds,
+  kind,
+  summary,
+  activeItemId,
   renderProposedItem,
 }: {
-  group: ProposalGroup;
-  grouping: ProposalGrouping;
-  renderProposedItem: (itemId: string) => ReactNode;
+  itemIds: readonly string[];
+  kind: { category: string } | "sameSpot";
+  summary: ReactNode;
+  activeItemId: string | null;
+  renderProposedItem: RenderProposedItem;
 }) {
   const [open, setOpen] = useState(false);
   /**
@@ -650,23 +772,23 @@ function ProposalGroupRow({
    * 渲染——那一次渲染会把 `revealProposedItem` 挂上的「下一帧再校一次」当成上一拍的清理撤掉。
    */
   const revealing = useRef<string | null>(null);
-  // 收起那一下回到这一行开头（D59，同「同一处」那一行）；也是反向定位在这一行里找卡的那一片。
+  // 收起那一下回到这一行开头（D59）；也是反向定位在这一行里找卡的那一片。
   const { ref: shellRef, willCollapse } = useFoldAnchor<HTMLDivElement>(open);
-  const count = group.itemIds.length;
-  const members = group.itemIds.join(" ");
+  const count = itemIds.length;
+  const members = itemIds.join(" ");
+  const sameSpot = kind === "sameSpot";
 
-  const active = grouping.activeItemId;
   useEffect(() => {
-    if (active !== null && group.itemIds.includes(active)) setOpen(true);
+    if (activeItemId !== null && itemIds.includes(activeItemId)) setOpen(true);
     // 只在光标换到另一条时问一次：作者自己收起来之后，光标没动就不再把它撑开。
-  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [activeItemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     const shell = shellRef.current;
     if (shell === null) return;
     const onReveal = (event: Event) => {
       const itemId = (event as CustomEvent<string>).detail;
-      if (!group.itemIds.includes(itemId)) return;
+      if (!itemIds.includes(itemId)) return;
       revealing.current = itemId;
       setOpen(true);
     };
@@ -686,11 +808,13 @@ function ProposalGroupRow({
     <div
       ref={shellRef}
       data-fold-block=""
-      data-proposal-group={group.category}
+      // 同类那一行带类名（`data-proposal-group`），同一处那一行另一个记号——两种行数的是两件事。
+      data-proposal-group={sameSpot ? undefined : kind.category}
+      data-proposal-same-spot={sameSpot ? "" : undefined}
       data-proposal-group-members={members}
       className="my-2.5 rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3"
     >
-      {grouping.renderSummary(group.itemIds)}
+      {summary}
       <button
         type="button"
         aria-expanded={open}
@@ -701,12 +825,23 @@ function ProposalGroupRow({
         className="mt-2 flex items-center gap-2 text-[12px] text-[#8b8177] transition hover:text-[#5a5149]"
       >
         <Chevron open={open} className="text-[#a79b8d]" />
-        {open ? `收起这 ${count} 条` : `展开这 ${count} 条`}
+        {sameSpot
+          ? open
+            ? `收起这 ${count} 次单独修改`
+            : `展开这 ${count} 次单独修改`
+          : open
+            ? `收起这 ${count} 条`
+            : `展开这 ${count} 条`}
       </button>
       {open && (
         <div data-proposal-group-cards="">
-          {group.itemIds.map((itemId) => (
-            <ProposedCard key={itemId} itemId={itemId} renderProposedItem={renderProposedItem} />
+          {itemIds.map((itemId) => (
+            <ProposedCard
+              key={itemId}
+              itemId={itemId}
+              sameSpot={sameSpot ? itemIds : undefined}
+              renderProposedItem={renderProposedItem}
+            />
           ))}
         </div>
       )}
@@ -1200,7 +1335,7 @@ export function revealProposedItem(root: ParentNode, itemId: string): (() => voi
   );
   if (card === undefined) {
     /*
-      **那张卡折在合起来的某一行里**（`ProposalGroupRow`）：卡还没画出来，这里找不到。叫那一行自己展开，
+      **那张卡折在合起来的某一行里**（`FoldedRow`：同类那一行、同一处那一行）：卡还没画出来，这里找不到。叫那一行自己展开，
       它画出卡之后自己滚过去、闪一下（它才知道卡什么时候画出来）。~~找不到就什么都不动~~——那样作者在
       主界面上点了一处 diff，侧栏一动不动，那张卡藏在一行折着的里面。
     */

@@ -647,6 +647,10 @@ describe("提议记下的那一条的 id", () => {
       payload: { text: "雨还没停" },
       rationale: "上一段刚说雨大",
       base: { text: "雨停了" },
+      // 后端 `append_item` 回的整条行（`_row` 转成驼峰）：同组那两格、作者改没改过，都在。
+      variantGroup: "g-1",
+      variantIndex: 1,
+      editedByAuthor: false,
       status: "pending",
     },
   };
@@ -725,11 +729,12 @@ describe("提议记下的那一条的 id", () => {
     expect(rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
   });
 
-  it("只取 id、kind 和 base，会变的格子一概不看 —— 嵌进来那份是提议那一刻的快照", () => {
+  it("id、kind 之外只带一份整条快照（`proposedItem`）——嵌进来那份是提议那一刻的样子", () => {
     // `append_item` 里 `status` 写死是 `"pending"`，采纳、放弃、被顶掉之后这一份
     // 一个字都不会变。卡片按 id 去**活的**清单上取；这一层只负责把 id 带过去。
     // `kind` 是例外：一条提议是哪一类从记下那一刻起就不会变（「回复」里同类合成一行要它）。
-    // `base` 同理：设定卡那几类按 `base.kind` 分概念 / 关系两个类名，快照从记下那一刻起不会变。
+    // ~~`base` 单取一格~~：「回复」里「同一处连改几次」按段流算，还要 `target` / `payload`（AI 的原话）/ `variantGroup`，
+    // 于是整条快照带上（`ToolTrace.proposedItem` 写了哪几格能信、`status` 一概不读）。
     const rounds = buildRounds([
       user("提一笔"),
       assistant([toolCall("t1", "propose_text_change", "{}", proposed)]),
@@ -740,13 +745,15 @@ describe("提议记下的那一条的 id", () => {
       "id",
       "missed",
       "name",
-      "proposedBase",
+      "proposedItem",
       "proposedItemId",
       "proposedKind",
       "result",
     ]);
     expect(tool.proposedKind).toBe("text.replace");
-    expect(tool.proposedBase).toEqual({ text: "雨停了" });
+    expect(tool.proposedItem?.base).toEqual({ text: "雨停了" });
+    expect(tool.proposedItem?.target).toEqual({ chapter_id: "ch1", anchor: "雨停了" });
+    expect(tool.proposedItem?.payload).toEqual({ text: "雨还没停" });
   });
 });
 

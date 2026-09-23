@@ -19,6 +19,9 @@
  * 下测。真类型对不对得上由 `contract.ts` 在编译期盯着——那边一改名，`npm run
  * typecheck` 就红，而不是这里静默地少画几个工具。
  */
+// 提议快照的形状只认一份：清单读回来的条目用的是同一个判断（`writes.ts`）。
+import { isChangeItemView, type ChangeItemView } from "../api/writes";
+
 export type RoundMessagePart = { readonly type: string };
 
 export type RoundMessage = {
@@ -60,11 +63,20 @@ export type ToolTrace = {
    */
   readonly proposedKind: string | null;
   /**
-   * 记下的那一条的 `base`（提议那一刻的快照）；`null` 同上。同 `proposedKind` 那条理由，从记下那一刻起不会变。要它是因为
-   * 设定卡那几类（描述、在场区间）的类名按目标是概念还是关系分两个（`changeList.ts` 的 `categoryNameOf`），而那一格只认
-   * `base.kind`——后端按 id 反查出来的真身。
+   * 记下的那一条**整条快照**（提议那一刻的样子）；`null` 同上，或者返回里那一条的形状不对（`isChangeItemView`）。
+   *
+   * 只用它从记下那一刻起不变的那几格，**`status` 一概不读**（快照里永远是 `pending`，见上面 `proposedItemId`）：
+   *
+   * - `base`：设定卡那几类（描述、在场区间）的类名按目标是概念还是关系分两个（`changeList.ts` 的 `categoryNameOf`），
+   *   那一格只认 `base.kind`——后端按 id 反查出来的真身。
+   * - `target` / `payload` / `variantGroup`：「回复」里「同一处连着改了几次」按段流算（`CollabRound` 的
+   *   `ProposalGrouping.sameSpot`），看的是 AI 那一轮**提了什么**——`payload` 取 AI 的原话，作者后来「改一改」过的那一版
+   *   不在这里。~~另读一份这条对话的清单来算~~：多一趟读，还得等它回来才知道怎么摆（先摊开再收起来跳一下），而同类那一行
+   *   本来就是按段流算的。
+   *
+   * 卡上画什么、状态句、展开里每一步，照旧去活的清单上取。
    */
-  readonly proposedBase: Readonly<Record<string, unknown>> | null;
+  readonly proposedItem: Readonly<ChangeItemView> | null;
   /**
    * 这一次**什么都没读到**（工具返回里 `found: false`）。
    *
@@ -267,10 +279,10 @@ function proposedItemIdOf(result: unknown): string | null {
  * 同 `proposedItemIdOf`，取的是那一条的 `kind`。只在 id 也取得到时才给：没有 id 的那一段不画卡，也就没有
  * 什么要归堆的。为什么这一格可以信快照，见 `ToolTrace.proposedKind`。
  */
-function proposedBaseOf(result: unknown): Readonly<Record<string, unknown>> | null {
+function proposedItemOf(result: unknown): Readonly<ChangeItemView> | null {
   if (proposedItemIdOf(result) === null) return null;
-  const base = ((result as { item: { base?: unknown } }).item).base;
-  return typeof base === "object" && base !== null && !Array.isArray(base) ? (base as Record<string, unknown>) : null;
+  const item = (result as { item: unknown }).item;
+  return isChangeItemView(item) ? item : null;
 }
 
 function proposedKindOf(result: unknown): string | null {
@@ -328,7 +340,7 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
           result: renderToolValue(part.result),
           proposedItemId: proposedItemIdOf(part.result),
           proposedKind: proposedKindOf(part.result),
-          proposedBase: proposedBaseOf(part.result),
+          proposedItem: proposedItemOf(part.result),
           missed: missedLookup(part.result),
         },
       });
@@ -455,7 +467,7 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
     result: renderToolValue(call.result),
     proposedItemId: proposedItemIdOf(call.result),
     proposedKind: proposedKindOf(call.result),
-    proposedBase: proposedBaseOf(call.result),
+    proposedItem: proposedItemOf(call.result),
     missed: missedLookup(call.result),
   };
 }
@@ -499,7 +511,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
         result: renderToolValue(segment.result),
         proposedItemId: proposedItemIdOf(segment.result),
         proposedKind: proposedKindOf(segment.result),
-        proposedBase: proposedBaseOf(segment.result),
+        proposedItem: proposedItemOf(segment.result),
         missed: missedLookup(segment.result),
       },
     };

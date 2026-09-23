@@ -23,7 +23,13 @@ import { SettingsModal } from "../settings/SettingsModal";
 import { currentContinuationSettings } from "../settings/collabStore";
 import { useModelSettings } from "../settings/store";
 import { Glyph } from "../ui";
-import { CollabRound, roundSteps, type ProposalGrouping, type RoundLookups } from "./CollabRound";
+import {
+  CollabRound,
+  roundSteps,
+  type ProposalGrouping,
+  type RenderProposedItem,
+  type RoundLookups,
+} from "./CollabRound";
 import { railResultLine, roundOutcome } from "./collabOutcome";
 import { continuationFor } from "./continuation";
 import type { ChatFailure } from "./errors";
@@ -298,7 +304,7 @@ export type CollabThreadProps = {
    * 给的是 `proposedItemId`，不是嵌在工具返回里的那份 `item`：那一份是提议那一刻的
    * 快照，`status` 永远停在 `"pending"`（见 `rounds.ts` 的 `proposedItemIdOf`）。
    */
-  renderProposedItem?: (itemId: string) => ReactNode;
+  renderProposedItem?: RenderProposedItem;
   /**
    * 同一轮里同一类的几条提议合成一行（`CollabRound` 的 `ProposalGrouping`）。不传 = 不合。和
    * `renderProposedItem` 同一条界线：合成的那一行上写什么，由画卡的那一层说。

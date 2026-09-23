@@ -306,6 +306,17 @@ export type ChangeListPanelProps = {
    */
   summaryOf?: readonly string[];
   /**
+   * 和 `onlyItemId` 一起给：这一条是「回复」里「同一处」那一行展开之后的一步，这是它那一串（按提议次序）。卡据此画
+   * **这一步自己**的「前→后」（`ItemPlace`）；接在别人后面、单独判成「目标已经找不到」的那一步，还给「连同它依赖的那几条
+   * 一起采纳」。这一串此刻叠不成一处了（前面那一步已经处理掉了），就照一张普通的卡画。
+   */
+  sameSpot?: readonly string[];
+  /**
+   * 一张卡都不画，只画「回复」里「同一处」那一行**折着时**摆的东西（`SameSpotSummary`）：这一处、改了几次、最初 → 最后、
+   * 状态句。按提议次序。和上面几种不同时给。
+   */
+  sameSpotOf?: readonly string[];
+  /**
    * 「在此基础上继续修改」：作者在这一条卡上写了一段话，送进对话（L7）。
    *
    * **这一层不发消息**：发送口是 `runtime.thread.append`，per-thread，
@@ -1714,6 +1725,56 @@ function foldRows(items: ChangeItemView[], work: WorkText): Merged {
   return { rows, folded };
 }
 
+/**
+ * 「同一处」那一行展开之后，这一条是第几步、它那一步的「前→后」、轮到它之前得先采纳哪几条。
+ *
+ * 在给定的那一串上现叠一遍（`foldRows`），不信递下来的次序：前面那一步已经采纳 / 放弃了，这一串就叠不成一处，回
+ * `undefined`——这一条照一张普通的卡画，判定照旧对着作者当前的作品算。
+ */
+function placeIn(members: ChangeItemView[], itemId: string, work: WorkText): ItemPlace | undefined {
+  for (const row of foldRows(members, work).rows.values()) {
+    const index = row.parts.findIndex((part) => part.item.id === itemId);
+    if (index >= 0) return { index, step: row.parts[index].step, needs: row.parts[index].needs };
+  }
+  return undefined;
+}
+
+/**
+ * 「回复」里「同一处」那一行**折着时**摆的东西：这一处（第一条的「类名：标题名」）、改了几次、合起来的「最初 → 最后」、
+ * 一句状态。
+ *
+ * 「最初 → 最后」是叠加算出来的整段（`foldRows` 的 `spot`），**只管显示**：它没有 `apply`，采纳照旧在展开里逐条走。
+ * 这一串此刻叠不成一处了（前面那一步已经处理掉），就只摆状态句——那一行不散（`CollabRound` 的 `useStickyRuns`），展开
+ * 里那几张卡各说各的。
+ */
+function SameSpotSummary({ items, work }: { items: ChangeItemView[]; work: WorkText }) {
+  const row = [...foldRows(items, work).rows.values()].find(
+    (one) => one.parts.length === items.length,
+  );
+  const first = items[0];
+  const title = first === undefined ? null : cardTitle(first, work);
+  return (
+    <div data-same-spot-summary="">
+      {title !== null && (
+        <p className="text-[13px] font-medium leading-6 text-[#3f4844]">{title}</p>
+      )}
+      <p className="text-[12px] leading-5 text-[#81766d]">这一处被连着改了 {items.length} 次</p>
+      {row !== undefined && (
+        <div className="mt-2">
+          {/*
+           * 这一行**不退成摘要**：它没有 `apply`，点不开预览，展开里摆的又是一步一步的中间态——把它换成一句「删 3 字 ·
+           * 增 3 字」，作者就再没有任何地方能看到这一处最后长什么样了。
+           */}
+          <Faces view={row.spot} layoutKey={`same-spot:${row.parts[0].item.id}`} />
+        </div>
+      )}
+      <p data-proposal-group-status="" className="mt-1 text-[12px] leading-5 text-[#8b5716]">
+        {groupStatusSentence(items.map((item) => item.status))}
+      </p>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // 按类别合起来的那一行上写什么（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些
 // toggle，比如新资料卡：A；B；C，然后有一些最基本的内容，比如依据。这个toggle展开后是
@@ -1721,7 +1782,7 @@ function foldRows(items: ChangeItemView[], work: WorkText): Merged {
 //
 // ~~合在整格清单里（`CategoryRow` / `categoryRows`，5993520）~~：整格清单 09-09 就撤了
 // （f3a114f），产品里这个面板只以「只画一条」挂在每次提议下面，那一行作者一次都看不到。
-// 合起来这件事搬到了对话「回复」里（`CollabRound` 的 `groupProposals` / `ProposalGroupRow`），
+// 合起来这件事搬到了对话「回复」里（`CollabRound` 的 `groupProposals` / `FoldedRow`），
 // 这里只剩那一行折着时摆的东西（`summaryOf`，`GroupSummary`）。
 // ---------------------------------------------------------------------------
 
@@ -2113,8 +2174,10 @@ export function ChangeListPanel({
   onLocated,
   activity,
   onlyItemId,
+  sameSpot,
   deckOnly,
   summaryOf,
+  sameSpotOf,
   onDecision,
   onSettled,
   liveDeck,
@@ -3052,6 +3115,17 @@ export function ChangeListPanel({
     return <GroupSummary items={members} work={work} />;
   }
 
+  if (sameSpotOf !== undefined) {
+    if (sets === null) {
+      return (
+        <p className="text-[12px] leading-5 text-[#81766d]">这几条正在从变更清单里读出来…</p>
+      );
+    }
+    const listed = Object.values(itemsBySet).flat();
+    const members = sameSpotOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
+    return <SameSpotSummary items={members} work={work} />;
+  }
+
   if (onlyItemId !== undefined) {
     if (sets === null) {
       return (
@@ -3070,10 +3144,19 @@ export function ChangeListPanel({
         </p>
       );
     }
+    const listed = Object.values(itemsBySet).flat();
+    const place =
+      sameSpot === undefined
+        ? undefined
+        : placeIn(
+            sameSpot.flatMap((itemId) => listed.filter((entry) => entry.id === itemId)),
+            one.id,
+            work,
+          );
     return (
       <ul className="space-y-2">
         <DeckSlots items={[one]} work={work} actions={actions} />
-        <Item item={one} work={work} timePoint={timePoint} actions={actions} />
+        <Item item={one} work={work} timePoint={timePoint} actions={actions} place={place} />
       </ul>
     );
   }

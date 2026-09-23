@@ -25,7 +25,7 @@ function tool(id: string, name: string, args: Record<string, unknown>, extra: Pa
     result: '{"found":true}',
     proposedItemId: null,
     proposedKind: null,
-    proposedBase: null,
+    proposedItem: null,
     missed: false,
     ...extra,
   };
