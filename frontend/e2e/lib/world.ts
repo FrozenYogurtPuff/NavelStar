@@ -405,3 +405,47 @@ export function proposeDescriptionChange(
     },
   );
 }
+
+const TEXT_ROUNDS_SCRIPT = `
+import json, sys
+from backend.e2e_fixture import create_text_rounds_fixture
+
+package, thread_id, chapter_id, rounds = sys.argv[1:5]
+print(json.dumps(create_text_rounds_fixture(
+    package, thread_id=thread_id, chapter_id=chapter_id, rounds=json.loads(rounds),
+)))
+`;
+
+/**
+ * 在这一套世界的包里造**同一段对话的几轮**正文改写提议（`replace_exact`）。
+ *
+ * 同 `proposeDescriptionChange`：不是打桩，是造一个真的初始状态——走的是
+ * `backend/e2e_fixture.py` 的 `create_text_rounds_fixture`，用脚本模型真跑 `/agent/chat`，
+ * 轮次、变更集、卡片挂在底下的那几次工具调用全由产品路径写出来。回的是每一轮造出来的条目 id。
+ */
+export function proposeTextRounds(
+  world: World,
+  options: {
+    readonly threadId: string;
+    readonly chapterId: string;
+    readonly rounds: readonly (readonly { readonly exact: string; readonly text: string }[])[];
+  },
+): string[][] {
+  const out = execFileSync(
+    resolvePython(),
+    [
+      "-c",
+      TEXT_ROUNDS_SCRIPT,
+      world.packagePath,
+      options.threadId,
+      options.chapterId,
+      JSON.stringify(options.rounds),
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+      stdio: "pipe",
+    },
+  );
+  return JSON.parse(String(out).trim().split("\n").pop() ?? "[]") as string[][];
+}

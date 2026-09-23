@@ -10,6 +10,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
+import { reloadCollabSettings, setLiveModeEnabled } from "../settings/collabStore";
 import { markClass } from "../diff";
 import { manuscriptCharacterCount } from "../manuscript";
 import { UNVOLUMED_TITLE } from "../model";
@@ -20,6 +21,7 @@ import type { ContextEntry } from "../contextList";
 import { entrySignatures } from "../contextList";
 import type { Chapter, PlanNode, Work } from "../types";
 import {
+  discardWithoutNote,
   enterLiveThread,
   selectManuscriptRange,
   storedThreadWithProposals,
@@ -3216,6 +3218,14 @@ function stubChangeList(
      * 「停用那一支还留在侧边栏里没被一起搬走」得有地方问，就是这个开关。
      */
     notConfigured?: boolean;
+    liveSettings?: boolean;
+    historyThreads?: readonly {
+      threadId: string;
+      focus?: { kind: string; id: string };
+      updatedAt?: string;
+      roundCount?: number;
+      firstMessage: string;
+    }[];
   } = {},
 ): ChangeCall[] {
   const calls: ChangeCall[] = [];
@@ -3230,6 +3240,7 @@ function stubChangeList(
   ];
   // 写入的回音每次换一个 revision，和 `test-setup.ts` 那份默认桩同一个理由。
   let revision = 0;
+  let liveEnabled = true;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -3244,11 +3255,19 @@ function stubChangeList(
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
+      if (hooks.liveSettings && url.includes("/settings/collaboration")) {
+        if (method === "PUT") liveEnabled = JSON.parse(raw ?? "{}").liveModeEnabled;
+        return json({ liveModeEnabled: liveEnabled, collabNewThreadTimeoutMinutes: 30,
+          collabNewThreadOnCrossChapterTimeout: true });
+      }
       // 对话那两条：形状照 `agent/margin-panel.test.tsx` 那份桩，理由也一样——
       // 空体的那次 POST 是 `probeModel` 的探测，回 400 它才判成「配了模型」，
       // 否则整格对话会停用，连输入框都不画。
       // 这条脉络上得真有 `propose_*` 那么几轮，清单面板才长得出来——它今天唯一的
       // 入口就是那一轮底下那张卡（右栏「变更清单」那一格 2026-09-09 撤了）。
+      if (url.endsWith("/agent/threads")) {
+        return json(hooks.historyThreads ?? []);
+      }
       if (url.includes("/agent/threads/")) {
         return json(
           storedThreadWithProposals(hooks.proposedIds ?? items.map((entry) => entry.id)),
@@ -3290,16 +3309,40 @@ function stubChangeList(
       }
       if (url.includes("/change-items/")) {
         const target = items.find((entry) => url.includes(entry.id));
-        if (target !== undefined && raw !== null) {
-          target.status = JSON.parse(raw)["status"];
+        /*
+          和真后端记同样几格：状态、采纳记录（「已应用」那一份淡的就是照它画的）、作者写的
+          那句为什么；`/revert` 是撤回的记账那一下（`adopted → reverted`）。
+        */
+        if (target !== undefined && url.endsWith("/revert")) {
+          target.status = "reverted";
+        } else if (target !== undefined && raw !== null) {
+          const patch = JSON.parse(raw) as Record<string, unknown>;
+          target.status = patch["status"] as ChangeItemView["status"];
+          if (patch["application"] !== undefined) {
+            target.application = patch["application"] as ChangeItemView["application"];
+          }
+          if (typeof patch["outcomeNote"] === "string") target.outcomeNote = patch["outcomeNote"];
         }
         return json(target ?? {});
       }
       // `/change-sets/{id}/items` 两个子串都占，先判细的那一条。
       if (url.includes("/items")) {
-        return json(items.filter((entry) => url.includes(entry.setId)));
+        const answer = items.filter((entry) => url.includes(entry.setId));
+        return json(answer);
       }
-      if (url.includes("/change-sets")) return json(list);
+      if (url.includes("/change-sets")) {
+        /*
+          **只有自带对话列表的那几条（`historyThreads`）才按 `?threadId=` 过滤。**
+
+          ~~一律按 `threadId` 过滤~~（Codex 09-22 为「切到历史里另一条对话」那一条加的）：这份
+          桩里其余几十条造的变更集都写着 `threadId: "chapter:c3"`，而面板问的是开页那一刻新
+          铸的那一条（见上面 `/change-sets?threadId=` 那一段）。一律过滤之后清单是空的，卡一张
+          都画不出来——VariantAWrite 这一份当场红了 35 条，全是「找不到那颗按钮」的超时。
+        */
+        const threadId = new URL(url, "http://localhost").searchParams.get("threadId");
+        const byThread = hooks.historyThreads !== undefined && threadId !== null;
+        return json(byThread ? list.filter((set) => set.threadId === threadId) : list);
+      }
       revision += 1;
       return json({ revision });
     }),
@@ -3669,6 +3712,47 @@ describe("变更清单接进 MarginPanel", () => {
    * 起手作者停在故事计划页（`initialSurface="plan"`），说完那句话之后**他一次都没点**，
    * 人被带到创作页、停在这一条改的那一章上——这就是作者会看到的那一幕。
    */
+  it("重开集成：历史 pending 完整入队，重复重开不累积，已处理不复活", async () => {
+    const items = [2, 0, 1].map((position) => changeItem({
+      id: `reopen-${position}`, position, kind: "chapter.rename",
+      target: { chapterId: `c${position + 1}` },
+      payload: { chapterId: `c${position + 1}`, title: `重开${position}` },
+      base: { title: "旧名" },
+    }));
+    stubChangeList(items, undefined, {
+      liveSettings: true, proposedIds: ["reopen-0", "reopen-1", "reopen-2"],
+    });
+    const session = openWriteWithSession();
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "放弃" })).toHaveLength(3));
+    const position = () => screen.getByRole("group", { name: "live mode 导航" })
+      .querySelector("span.tabular-nums")?.textContent;
+    const reopen = async () => {
+      await act(async () => { await setLiveModeEnabled(false); });
+      expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+      await act(async () => { await setLiveModeEnabled(true); });
+    };
+    // 没有直接喂 session 的 proposal 信号；真实历史轮次挂真实清单面板。
+    await reopen();
+    expect(position()).toBe("1/3");
+    expect(session().liveTarget?.itemId).toBe("reopen-0");
+    fireEvent.click(screen.getByRole("button", { name: "下一处" }));
+    expect(position()).toBe("2/3");
+    expect(session().liveTarget?.itemId).toBe("reopen-1");
+    fireEvent.click(screen.getByRole("button", { name: "下一处" }));
+    expect(position()).toBe("3/3");
+    expect(session().liveTarget?.itemId).toBe("reopen-2");
+    await reopen();
+    expect(position()).toBe("1/3");
+    // 真放弃写入与清单重读，不 monkeypatch settled。
+    discardWithoutNote(screen.getAllByRole("button", { name: "放弃" })[0]);
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "放弃" })).toHaveLength(2));
+    await reopen();
+    expect(position()).toBe("1/2");
+    expect(session().liveTarget?.itemId).toBe("reopen-1");
+    await reopen();
+    expect(position()).toBe("1/2");
+  });
+
   it("agent 提出一条之后，主界面自己跳过去，作者一次都没点", async () => {
     const items: ChangeItemView[] = [];
     const sets: ChangeSetView[] = [];
@@ -3908,6 +3992,139 @@ describe("变更清单接进 MarginPanel", () => {
  * 「相关页面」是第二阶段，不在这里。
  */
 describe("变更清单 · 点一条就在正文上看", () => {
+  /** 胶囊上那一格「第几处 / 共几处」，作者眼睛看到的那一份。没画胶囊就是 `null`。 */
+  const capsulePosition = () =>
+    screen.queryByRole("group", { name: "live mode 导航" })
+      ?.querySelector("span.tabular-nums")?.textContent ?? null;
+
+  it("首次打开、live 开着：不自动跳、不出胶囊、正文不锁；点第二张卡 → 2/3，选中的就是它", async () => {
+    stubChangeList(
+      [1, 2, 3].map((n) => changeItem({
+        id: `initial-${n}`, position: n - 1, variantGroup: `initial-group-${n}`,
+        payload: { text: `初始改稿${n}` },
+      })),
+      undefined,
+      { liveSettings: true },
+    );
+    await act(async () => { await reloadCollabSettings(); });
+    const getSession = openWriteWithSession();
+
+    const rows = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    expect(rows).toHaveLength(3);
+    // 面板读回来之后再放空一拍：它报「定位」走的是 effect。
+    await act(async () => undefined);
+    /*
+      **首次打开不自动跳、不出胶囊、正文不锁**（CONTROL 2026-09-23 第 5 条）。
+      ~~首次进入已启用 live：三条 pending 立即进入 1/3 导航~~——Codex 09-22 那一版，一打开
+      页面就被历史提议拽着走、正文被锁。
+    */
+    expect(getSession().liveEnabled).toBe(true);
+    expect(getSession().liveNav).toBeNull();
+    expect(getSession().liveLocked).toBe(false);
+    expect(capsulePosition()).toBeNull();
+
+    // 作者的路径：点第二张卡。总数是这条对话全部待处理，不是 1/1。
+    fireEvent.click(rows[1]);
+    await waitFor(() => expect(capsulePosition()).toBe("2/3"));
+    expect(getSession().liveTarget?.itemId).toBe("initial-2");
+    // 再点第三张：还是那三条，不是每点一张加一个总数。
+    fireEvent.click(screen.getAllByRole("button", { name: "这一段可以照原样替换" })[2]);
+    await waitFor(() => expect(capsulePosition()).toBe("3/3"));
+  });
+
+  it("从历史目录切到另一条对话：不自动出胶囊；点那边第二张卡 → 2/3，只算那一条对话的", async () => {
+    const items = [1, 2, 3].map((n) => changeItem({
+      id: `history-switch-${n}`,
+      setId: "switch-set",
+      position: n - 1,
+      variantGroup: `history-switch-group-${n}`,
+      payload: { text: `历史改稿${n}` },
+    }));
+    const sets: ChangeSetView[] = [{
+      id: "old-thread-set",
+      threadId: "chapter:c3",
+      roundId: "old-round",
+      createdAt: "2026-09-03T00:00:00Z",
+      status: "pending",
+    }, {
+      id: "switch-set",
+      threadId: "history-thread",
+      roundId: "history-round",
+      createdAt: "2026-09-04T00:00:00Z",
+      status: "pending",
+    }];
+    stubChangeList(items, sets, {
+      liveSettings: true,
+      historyThreads: [
+        {
+          threadId: "history-thread",
+          focus: { kind: "chapter", id: "c3" },
+          updatedAt: "2026-09-05T00:00:00Z",
+          roundCount: 3,
+          firstMessage: "历史三条待处理",
+        },
+      ],
+      proposedIds: items.map((entry) => entry.id),
+    });
+    await act(async () => { await reloadCollabSettings(); });
+    const session = openWriteWithSession();
+    await waitFor(() => expect(session().liveEnabled).toBe(true));
+    fireEvent.click(screen.getByRole("button", { name: "历史" }));
+    const historyRow = await screen.findByRole("button", { name: /历史三条待处理/ });
+    fireEvent.click(historyRow);
+
+    // 这是从 CollabHistory 进入的真实 thread 切换；没有直接调用定位回调。
+    await waitFor(() => expect(session().threadPin?.threadId).toBe("history-thread"));
+    const rows = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    expect(rows).toHaveLength(3);
+    await act(async () => undefined);
+    // 换到另一条对话也不自动跳（第 5 条）：它的三条待处理是历史，不是刚到的。
+    expect(session().liveNav).toBeNull();
+    expect(capsulePosition()).toBeNull();
+
+    fireEvent.click(rows[1]);
+    await waitFor(() => expect(capsulePosition()).toBe("2/3"));
+    expect(session().liveTarget?.itemId).toBe("history-switch-2");
+    // 前进、后退仍以这条对话的三条为总数，旧对话那一组不混进来。
+    act(() => session().liveStep(1));
+    expect(capsulePosition()).toBe("3/3");
+    act(() => session().liveStep(-1));
+    expect(capsulePosition()).toBe("2/3");
+    act(() => session().liveExit());
+    expect(session().liveNav).toBeNull();
+  });
+
+  it("点胶囊退出：不发关闭设置的 PUT；再点第三张卡 → 3/3，选中的就是它", async () => {
+    const items = [1, 2, 3].map((n) => changeItem({
+      id: `reopen-${n}`, position: n - 1, variantGroup: `reopen-group-${n}`,
+      payload: { text: `浆色改稿${n}` },
+    }));
+    const calls = stubChangeList(items, undefined, { liveSettings: true });
+    await act(async () => { await reloadCollabSettings(); });
+    const session = openWriteWithSession();
+    const rows = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    expect(rows).toHaveLength(3);
+    // 不调用 noteProposalLocated：三个落点全部来自真实 ChangeListPanel 的 ordered effect。
+    fireEvent.click(rows[0]);
+    await waitFor(() => expect(capsulePosition()).toBe("1/3"));
+
+    // 关键路径：点胶囊上那颗「退出 live mode」，而不是清单的「退出预览」。
+    const settingsPuts = () => calls.filter(
+      (call) => call.method === "PUT" && call.url.includes("/settings/collaboration"),
+    );
+    fireEvent.click(screen.getByRole("button", { name: "退出 live mode" }));
+    expect(session().liveActive).toBe(false);
+    expect(capsulePosition()).toBeNull();
+    await act(async () => undefined);
+    expect(settingsPuts()).toEqual([]);
+    expect(session().liveEnabled).toBe(true);
+
+    // 退出之后点第三张：整批待处理回到导航，当前位置是 3/3，不是只剩它一条的 1/1。
+    fireEvent.click(screen.getAllByRole("button", { name: "这一段可以照原样替换" })[2]);
+    await waitFor(() => expect(capsulePosition()).toBe("3/3"));
+    expect(session().liveTarget?.itemId).toBe("reopen-3");
+  });
+
   /** 这一条落在作者眼前这一章（c3），锚点原样还在 → `ready`。 */
   const anchor = "浆色也对不上";
 
@@ -4800,7 +5017,12 @@ describe("live mode · 正文上那一条", () => {
     await showOne();
     expect(session().liveLocked).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    // 侧栏那张卡上的「放弃」（胶囊上也有一颗同名的，见 `LiveCapsule` 的批阅按钮）。
+    discardWithoutNote(
+      within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole("button", {
+        name: "放弃",
+      }),
+    );
 
     await waitFor(() => expect(screen.getByLabelText("章节正文")).toBeInTheDocument());
     expect(screen.queryByLabelText("正文预览")).toBeNull();
@@ -4837,7 +5059,12 @@ describe("live mode · 正文上那一条", () => {
     fireEvent.click(await screen.findByRole("button", { name: "改章名 · 青绫纸" }));
     await waitFor(() => expect(session().liveLocked).toBe(true));
 
-    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    // 侧栏那张卡上的「放弃」（胶囊上也有一颗同名的，见 `LiveCapsule` 的批阅按钮）。
+    discardWithoutNote(
+      within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole("button", {
+        name: "放弃",
+      }),
+    );
 
     await waitFor(() => expect(session().liveLocked).toBe(false));
     // 解锁了就是真写得出去：章标题那条路回来了。
@@ -4884,7 +5111,7 @@ describe("live mode · 正文上那一条", () => {
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(session().liveNav?.at).toBe(1));
 
-    fireEvent.click(screen.getAllByRole("button", { name: "放弃" })[0]);
+    discardWithoutNote(screen.getAllByRole("button", { name: "放弃" })[0]);
     await waitFor(() => expect(session().liveLocked).toBe(false));
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
@@ -4907,7 +5134,8 @@ describe("live mode · 正文上那一条", () => {
     expect(screen.queryByLabelText("正文预览")).toBeNull();
     expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
     expect(session().liveLocked).toBe(false);
-    expect(session().liveEnabled).toBe(false);
+    expect(session().liveActive).toBe(false);
+    expect(session().liveEnabled).toBe(true);
 
     // 解锁了就是真能改：章标题这条路回来了，改名真的发得出去。
     fireEvent.click(titleButton());
@@ -4916,7 +5144,7 @@ describe("live mode · 正文上那一条", () => {
     await waitFor(() => expect(chapterWrites(calls)).toHaveLength(1));
   });
 
-  it("退出之后点侧栏的卡，照旧是今天那样的单条预览", async () => {
+  it("退出之后点侧栏的卡，恢复 live 预览与导航", async () => {
     /*
      * 退出 live **不许**把普通模式那份单条预览一起带走：作者点一条，正文上照旧看得到
      * 那一条改完的样子，再点一下熄掉，右栏抬头那条横幅照旧是出口。
@@ -4929,8 +5157,8 @@ describe("live mode · 正文上那一条", () => {
 
     fireEvent.click(row());
     await screen.findByLabelText("正文预览");
-    // 普通模式下没有胶囊：胶囊是 live mode 的东西（prd）。
-    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    // 全局偏好未关闭，点卡恢复当前对话的 live 导航。
+    expect(screen.getByRole("group", { name: "live mode 导航" })).toBeInTheDocument();
     // 画着的时候照样锁着——「显示 diff 的内容不能打字」对两种模式是同一句话。
     expect(session().liveLocked).toBe(true);
 
@@ -4946,8 +5174,9 @@ describe("live mode · 正文上那一条", () => {
 
   it("胶囊上前进后退走队列，按到头就停在原地", async () => {
     /*
-     * 两条提议都点开过，队列里就有两条。前进 / 后退走的是 L1 那台状态机的
-     * `stepped`——处数从它算，不从数组下标算。
+     * 点开第一张，队列里就是这条对话的两条（~~两条都点开过，队列里才有两条~~——那正是作者
+     * 09-22 报的「每点一个卡片才把这个卡片加到显示列表中」，这一条原来钉的就是那个 bug）。
+     * 前进 / 后退走的是 L1 那台状态机的 `stepped`——处数从它算，不从数组下标算。
      */
     stubChangeList([
       changeItem(),
@@ -4966,7 +5195,7 @@ describe("live mode · 正文上那一条", () => {
     });
     fireEvent.click(rows[0]);
     await screen.findByLabelText("正文预览");
-    expect(capsule()).toHaveTextContent("1/1");
+    expect(capsule()).toHaveTextContent("1/2");
 
     fireEvent.click(screen.getAllByRole("button", { name: "这一段可以照原样替换" })[1]);
     await waitFor(() => expect(capsule()).toHaveTextContent("2/2"));

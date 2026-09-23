@@ -1957,8 +1957,14 @@ describe("计划树族 · id 翻成名字，翻哪一张表由这一族说了算
  * ——那之后作者还一直看得见一串脉络 id。
  */
 describe("结构族 · 那几个 id 翻成名字", () => {
-  const lineRow = (one: ChangeItemView) =>
-    structuralDetail(assess(one, treeWork())).after.line_id;
+  const lineRow = (one: ChangeItemView) => {
+    const verdict = assess(one, treeWork());
+    if (verdict.outcome === "missing") {
+      if (verdict.detail.of !== "structural") throw new Error("不是结构族的 detail");
+      return verdict.detail.after.line_id;
+    }
+    return structuralDetail(verdict).after.line_id;
+  };
   /**
    * 「两端」那两行摆的是什么。
    *
@@ -2388,6 +2394,37 @@ describe("折叠 · 这两族各自的「同一处」", () => {
     expect(fold.spots).toHaveLength(2);
     expect(structuralSpot(fold, 0).where).toEqual({ to: "timePoint", id: "n2" });
     expect(structuralSpot(fold, 1).where).toEqual({ to: "planNode", id: "n2" });
+  });
+});
+
+describe("计划树落点 · 顶层最前也必须有真实脉络", () => {
+  it("does not treat a chapter id as a valid plan story-line landing", () => {
+    const chapterId = "01M2X3G442MP7KRWJ0AWZA4871";
+    const chapter = chapterNow({ id: chapterId, title: "少女只想过平静生活" });
+    const current = treeWork({
+      chapters: { [chapterId]: "结业前夕的伯伦私立学院。" },
+      chapter: (id) => id === chapterId ? chapter : undefined,
+    });
+    expect(current.chapter(chapterId)).toEqual(chapter);
+    expect(current.storyLine(chapterId)).toBeUndefined();
+    const proposal = planAddItem({
+      target: { line_id: chapterId, parent_id: null, after_id: null },
+      base: { siblings: [] },
+    });
+    const verdict = assess(proposal, current);
+    expect(foldChanges([proposal], current).spots).toEqual([]);
+
+    expect(verdict.outcome).toBe("missing");
+    expect("apply" in verdict).toBe(false);
+  });
+
+  it("still accepts a real story-line landing at the top", () => {
+    const verdict = assess(
+      planAddItem({ target: { line_id: "l1", parent_id: null, after_id: null } }),
+      treeWork(),
+    );
+
+    expect(verdict.outcome).toBe("ready");
   });
 });
 

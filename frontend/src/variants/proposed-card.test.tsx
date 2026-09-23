@@ -168,6 +168,10 @@ describe("提议中的那张卡 · 版式与 diff", () => {
     expect(block?.textContent).toContain("写火情");
     expect(block?.textContent).toContain("夜禁三刻落锁。");
     expect(block?.textContent, "摆了真卡片上没有的那一格").not.toContain("巡夜司规矩");
+    // Expand 属于真卡片正文编辑器，不属于只读版式槽；提议卡结构上拿不到这条回调。
+    expect(
+      block?.querySelector('[aria-label="展开资料正文全屏编辑"]'),
+    ).toBeNull();
   });
 
   it("设定卡：类型在标题上面，登场 / 退场在描述上面 —— 照真卡片从上往下那一份", () => {

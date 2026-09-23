@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
@@ -5,6 +6,7 @@ import { CollabPanel } from "../settings/CollabPanel";
 import {
   currentLiveModeEnabled,
   reloadCollabSettings,
+  setLiveModeEnabled,
 } from "../settings/collabStore";
 import { LIVE_MODE_LABEL } from "../settings/panel";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -208,7 +210,7 @@ describe("live mode 的全局开关", () => {
     expect(session().liveTarget?.itemId).toBe("i1");
   });
 
-  it("退出：落盘一条把这一格置 false 的 PUT，之后新提议不再自动亮", async () => {
+  it("退出：只退出当前预览，不发关闭设置 PUT，勾选仍在且之后新提议不自动亮", async () => {
     const sent = stubSettings({ live: true });
     open();
     await waitFor(() => expect(session().liveEnabled).toBe(true));
@@ -216,13 +218,9 @@ describe("live mode 的全局开关", () => {
     expect(session().liveTarget?.itemId).toBe("i1");
 
     act(() => session().liveExit());
-    /*
-      **退出 = 关掉那个全局开关**（prd 第 48 行）。只收内存里那一队的话，刷新之后它
-      又自己亮起来——而作者刚做的动作是「别再管我」。
-    */
-    await waitFor(() => expect(puts(sent)).toHaveLength(1));
-    expect(JSON.parse(puts(sent)[0].body ?? "{}").liveModeEnabled).toBe(false);
-
+    expect(puts(sent)).toHaveLength(0);
+    expect(session().liveEnabled).toBe(true);
+    expect(session().liveActive).toBe(false);
     arrive(rename("i2", "c2", "名册二"));
     expect(session().liveTarget).toBeNull();
   });
@@ -280,30 +278,175 @@ describe("live mode 的全局开关", () => {
     expect(gets()).toBe(before);
   });
 
-  it("重新打开：此刻之后的才亮，之前那一批不补亮", async () => {
-    const sent = stubSettings({ live: true });
+  it("换 thread 的清账不吞掉子组件同次提交的 located", async () => {
+    stubSettings({ live: true });
+    function LocatedPanel() {
+      const s = useSession();
+      const id = s.threadPin?.threadId;
+      useEffect(() => {
+        if (id === "new-thread") {
+          s.noteProposalLocated("new-item", targetOf(rename("new-item", "c1", "新")), null, 0);
+        }
+      }, [id]);
+      return null;
+    }
+    render(<SessionProvider work={work} initialSurface="write"><Probe /><LocatedPanel /></SessionProvider>);
+    await act(async () => { await reloadCollabSettings(); });
+    arrive(rename("old-item", "c2", "旧"));
+    act(() => session().pinThread({ threadId: "new-thread" }));
+    expect(session().liveNav).toBeNull();
+    await act(async () => { await setLiveModeEnabled(false); });
+    await act(async () => { await setLiveModeEnabled(true); });
+    expect(session().liveTarget?.itemId).toBe("new-item");
+    expect(session().liveNav?.total).toBe(1);
+  });
+
+  it("重开后才定位的 pending 仍入队，退出及换 thread 后不补亮历史", async () => {
+    stubSettings({ live: true });
     openWithPanel();
-    await waitFor(() => expect(session().liveEnabled).toBe(true));
-
-    arrive(rename("i1", "c1", "夜巡"));
-    act(() => session().liveExit());
-    await waitFor(() => expect(puts(sent)).toHaveLength(1));
-    // 关着的这段时间里又来了一条：它连队都没排上。
-    arrive(rename("i2", "c2", "名册二"));
-
-    // 在设置页那一处打开（2026-09-18 起只剩这一处）。
-    fireEvent.click(liveBox());
-    await waitFor(() => expect(session().liveEnabled).toBe(true));
-
+    await act(async () => { await reloadCollabSettings(); });
+    await act(async () => { await setLiveModeEnabled(false); });
+    await act(async () => { await setLiveModeEnabled(true); });
     /*
-      **之前那一批不补亮**：作者关掉它的那段时间里错过的，他已经用脚投过票了；
-      重新打开时一屏弹出五处 diff 是抢屏。
+      重新打开之后面板才读回来的那一条，**接进这一次的队列**（总数照实），但不会自己亮：它是
+      这条对话里早就摆着的，不是刚流到的。~~当场亮起来~~——那一版把它当成了新到的提议。
+    */
+    act(() => session().noteProposalLocated("late", targetOf(rename("late", "c1", "迟到")), null, 0));
+    expect(session().liveNav).toMatchObject({ at: 0, total: 1 });
+    act(() => session().liveStep(1));
+    expect(session().liveTarget?.itemId).toBe("late");
+    await act(async () => { await setLiveModeEnabled(false); });
+    act(() => session().noteProposalLocated("off", targetOf(rename("off", "c2", "关闭")), null, 1));
+    expect(session().liveNav).toBeNull();
+    await act(async () => { await setLiveModeEnabled(true); });
+    expect(session().liveNav?.total).toBe(2);
+    act(() => session().pinThread({ threadId: "other-thread" }));
+    act(() => session().noteProposalLocated("history", targetOf(rename("history", "c3", "历史")), null, 0));
+    expect(session().liveNav).toBeNull();
+  });
+
+  it("首次打开不补亮；点第二张卡进入 live：三条全进导航、选中所点那条、本轮不再自动跳", async () => {
+    stubSettings({ live: true });
+    openWithPanel();
+    await act(async () => { await reloadCollabSettings(); });
+    await waitFor(() => expect(session().liveEnabled).toBe(true));
+
+    // 这三条只有面板报上来的「定位」，没有「到达」：它们是这条对话里的历史待处理。
+    act(() => {
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "一")), null, 0);
+      session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "二")), null, 1);
+      session().noteProposalLocated("i3", targetOf(rename("i3", "c3", "三")), null, 2);
+    });
+    /*
+      **首次打开不自动跳、不出胶囊**（CONTROL 2026-09-23 第 5 条）。~~live 开着时首次加载的
+      pending 定位立即形成完整导航~~——Codex 09-22 那一版，一打开就被历史提议拽着走、正文被锁。
     */
     expect(session().liveNav).toBeNull();
+    expect(session().liveLocked).toBe(false);
 
-    // 此刻之后的那一条照旧会亮。
-    arrive(rename("i3", "c3", "青绫三"));
+    vi.useFakeTimers();
+    try {
+      act(() => session().toggleChangePreview(targetOf(rename("i2", "c2", "二"))));
+      // 总数是全部，不是 1/1；选中的是所点那一条，不是第一条。
+      expect(session().liveNav).toMatchObject({ at: 2, total: 3, unseen: 2 });
+      expect(session().liveTarget?.itemId).toBe("i2");
+      // 前面那一条没被「顺路」亮一下：它不在屏幕上，也就没有浅影。
+      expect(session().liveLayers.map((one) => one.target.itemId)).toEqual(["i2"]);
+      // 作者点的是第二张：五秒之后不该被拽去第一张。
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(session().liveTarget?.itemId).toBe("i2");
+    } finally { vi.useRealTimers(); }
+
+    // 再点同一对话里另一张：还是那三条，不累积。
+    act(() => session().toggleChangePreview(targetOf(rename("i3", "c3", "三"))));
+    expect(session().liveNav).toMatchObject({ at: 3, total: 3, unseen: 1 });
+  });
+
+  it("预览开着时 AI 又提了新的：接在队尾、总数 +1；新一轮开始后它自动亮", async () => {
+    stubSettings({ live: true });
+    openWithPanel();
+    await act(async () => { await reloadCollabSettings(); });
+    act(() => {
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "一")), null, 0);
+      session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "二")), null, 1);
+    });
+    vi.useFakeTimers();
+    try {
+      act(() => session().toggleChangePreview(targetOf(rename("i1", "c1", "一"))));
+      expect(session().liveNav).toMatchObject({ at: 1, total: 2 });
+
+      // 作者在预览里又说了一句：新一轮开始，AI 提了一条新的。
+      act(() => session().noteRoundStart());
+      act(() => {
+        session().noteProposalArrived("n");
+        session().noteProposalLocated("n", targetOf(rename("n", "c3", "新到")), null, 2);
+      });
+      // 变异点：新到的另起一队 / 不收——这里不是 3。
+      expect(session().liveNav?.total).toBe(3);
+      // 自动跳的规矩照旧：当前这一处停满 5 秒，刚流到的那一条亮起来。
+      act(() => { vi.advanceTimersByTime(5000); });
+      expect(session().liveTarget?.itemId).toBe("n");
+      expect(session().liveNav).toMatchObject({ at: 3, total: 3 });
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("胶囊退出后点非首张卡：三条全回导航、选中所点那条；已处理的不复活；换对话不混进来", async () => {
+    const sent = stubSettings({ live: true });
+    openWithPanel();
+    await act(async () => { await reloadCollabSettings(); });
+    await waitFor(() => expect(session().liveEnabled).toBe(true));
+    act(() => {
+      session().noteProposalLocated("i1", targetOf(rename("i1", "c1", "一")), null, 0);
+      session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "二")), null, 1);
+      session().noteProposalLocated("i3", targetOf(rename("i3", "c3", "三")), null, 2);
+    });
+    act(() => session().toggleChangePreview(targetOf(rename("i1", "c1", "一"))));
+    expect(session().liveNav).toMatchObject({ at: 1, total: 3 });
+
+    act(() => session().liveExit());
+    // 退出只结束这一次预览：不写设置，勾照旧开着。
+    expect(puts(sent)).toHaveLength(0);
+    expect(session().liveEnabled).toBe(true);
+    expect(session().liveActive).toBe(false);
+    expect(session().liveNav).toBeNull();
+
+    act(() => session().toggleChangePreview(targetOf(rename("i3", "c3", "三"))));
+    expect(session().liveActive).toBe(true);
+    expect(session().liveNav).toMatchObject({ at: 3, total: 3, unseen: 2 });
     expect(session().liveTarget?.itemId).toBe("i3");
+
+    // i1 有了结论（面板每次重读都会再报一遍，报两次也一样）：之后再进入，它不回来。
+    act(() => {
+      session().noteProposalSettled("i1");
+      session().noteProposalSettled("i1");
+    });
+    act(() => session().liveExit());
+    act(() => session().toggleChangePreview(targetOf(rename("i2", "c2", "二"))));
+    expect(session().liveNav).toMatchObject({ at: 1, total: 2, unseen: 1 });
+    expect(session().liveTarget?.itemId).toBe("i2");
+
+    // 设置里关掉再打开：同上，全部进导航，从第一处开始走。计时器要在假时钟下挂上才推得动。
+    vi.useFakeTimers();
+    try {
+      await act(async () => { await setLiveModeEnabled(false); });
+      await act(async () => { await setLiveModeEnabled(true); });
+      expect(session().liveNav).toMatchObject({ at: 1, total: 2, unseen: 1 });
+      expect(session().liveTarget?.itemId).toBe("i2");
+      /*
+        落在第一处上，**不自己往下走**：这一批都是早就摆着的卡，不是刚流到的（`streamed`）。
+        ~~设置里打开是「开始 live」，照旧自动往下走~~——那一版把整批旧卡当成了新到的提议。
+      */
+      act(() => { vi.advanceTimersByTime(20_000); });
+      expect(session().liveTarget?.itemId).toBe("i2");
+    } finally { vi.useRealTimers(); }
+
+    // 换一条对话：上一条的待处理一条都不带过来，点那边的卡也只有那边的。
+    act(() => session().pinThread({ threadId: "another-thread" }));
+    expect(session().liveNav).toBeNull();
+    act(() => session().noteProposalLocated("j1", targetOf(rename("j1", "c1", "别处")), null, 0));
+    expect(session().liveNav).toBeNull();
+    act(() => session().toggleChangePreview(targetOf(rename("j1", "c1", "别处"))));
+    expect(session().liveNav).toMatchObject({ at: 1, total: 1, unseen: 0 });
   });
 });
 
@@ -355,8 +498,12 @@ describe("live 胶囊 · 够宽才浮", () => {
   const setWidth = (width: number) => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
   };
+  /*
+    外面那一层按它自己的标记找。~~`[data-live-capsule]` 的父元素~~：胶囊下面多了一格批阅框
+    （2026-09-23）之后，那一行和外层之间隔着一层，按层级猜会猜到中间那一层上。
+  */
   const wrapper = () =>
-    document.querySelector("[data-live-capsule]")?.parentElement ?? null;
+    document.querySelector("[data-live-capsule]")?.closest("[data-live-capsule-shell]") ?? null;
 
   it("够宽：浮着——那一层不占高度，位置不变", () => {
     setWidth(1440);

@@ -192,6 +192,19 @@ export type ChangePreviewTarget = {
   itemId: string;
   chapterId: string;
   text: string;
+  /**
+   * 红删绿增**对着哪一份画**：`text` 就是拿它和 `paint` 拼出来的（`LiveShot.chapterText`）。
+   *
+   * ~~底直接拿屏幕上此刻的正文~~（`PreviewManuscript before={正文}`）：`text` 是用快照拼的，
+   * 底却是现在的正文——同一章前面一条刚被应用、而这一条的位置没挪的时候，两边差出来的正是
+   * 刚应用的那一截，屏幕上把它画成了「要撤回」（CONTROL 2026-09-23 D）。底和拼的那一份必须
+   * 是同一份字。
+   *
+   * 已应用那一条画的是它自己的前后两版：底是把新文换回旧文的那一份（`liveAppliedTargetOf`）。
+   */
+  base: string;
+  /** 画淡一档：这一条已经应用了，画的是它自己记下的前后两版（作者 2026-09-23）。 */
+  faint: boolean;
   requestId: number;
 };
 

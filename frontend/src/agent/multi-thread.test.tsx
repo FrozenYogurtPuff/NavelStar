@@ -4,7 +4,7 @@ import type { ChangeItemView } from "../api/writes";
 import { foldChanges, type WorkText } from "../changeList";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
-import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import { discardWithoutNote, enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 
 /**
@@ -825,7 +825,7 @@ describe("没处理的提议：历史里的小红点 + 数字", () => {
 
     // ~~收起历史~~ 回到正在说的那一条（B8-3），在页边那张卡上放弃它。
     fireEvent.click(currentRow());
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "放弃" }));
+    discardWithoutNote(within(sidebar()).getByRole("button", { name: "放弃" }));
     await waitFor(() => expect(items[0].status).toBe("rejected"));
 
     const before = awaitingReads(sent);

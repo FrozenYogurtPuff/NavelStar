@@ -1,11 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { UndoWork, WorkText } from "../changeList";
 import { ChangeListPanel, type ChangeListPanelProps, type ChangePreview } from "./ChangeListPanel";
 
 /**
- * 放弃时顺手写一句为什么（P2，作者 09-18：「拒绝也可以添加理由」）。
+ * 放弃时可以写一句为什么（P2，作者 09-18：「拒绝也可以添加理由」）——**点「放弃」就开那个框**
+ * （作者 2026-09-23：「「写一句为什么」合并->放弃卡片的时候有可选对话框可以输入原因，也可以什么都
+ * 不输入直接放弃」）。~~放弃照旧一下点完，想写的人先点「写一句为什么」~~——09-18 那一版。
  *
  * 这句话不是备忘：下一轮开场时后端把这条对话里各条提议的结局连同它一起喂给 AI，所以
  * 「太直白了」会真的改变下一版的写法。于是**判据落在真发出去的那个请求体上**——这条路
@@ -139,14 +141,38 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-describe("提议卡 · 放弃时写一句为什么", () => {
+/** 框里那颗「放弃」（确认）。框没开就是 `null`。 */
+function confirmButton(): HTMLElement | null {
+  const note = document.querySelector<HTMLElement>("[data-reject-note]");
+  return note === null ? null : within(note).getByRole("button", { name: "放弃" });
+}
+
+describe("提议卡 · 放弃时的理由框", () => {
+  it("点「放弃」先开框，不是一下就放弃了；光标已经在框里", async () => {
+    const sent = mount([item()]);
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+
+    // 变异点：「放弃」照旧直接 `discard`——这里会先发出一条 PATCH、框也不会开。
+    expect(screen.getByLabelText("放弃的理由")).toHaveFocus();
+    await act(async () => undefined);
+    expect(statusBody(sent)).toBeUndefined();
+    // 框开着时外面那一颗不画：同一个名字屏幕上只出现一次，框里那颗就是确认。
+    expect(screen.getAllByRole("button", { name: "放弃" })).toHaveLength(1);
+  });
+
+  it("「写一句为什么」那颗按钮没有了", async () => {
+    mount([item()]);
+    await screen.findByRole("button", { name: "放弃" });
+    expect(screen.queryByRole("button", { name: "写一句为什么" })).toBeNull();
+  });
+
   it("写了就带着那句话出去", async () => {
     const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "写一句为什么" }));
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
     fireEvent.change(screen.getByLabelText("放弃的理由"), {
       target: { value: "太直白了" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    fireEvent.click(confirmButton()!);
 
     // 变异点：那一格不发出去——这一条红。
     await waitFor(() =>
@@ -154,7 +180,7 @@ describe("提议卡 · 放弃时写一句为什么", () => {
     );
   });
 
-  it("没写就整格不带，不是带一个空串", async () => {
+  it("框空着也放弃得了：整格不带，不是带一个空串", async () => {
     /*
       后端「不带那一格时原来那句不会被清掉」，而空串是一次真的写入。断言写成整个 body
       `toEqual({status})`（多一个键就红），不写成「那一格是空的」——后者在带了空串时
@@ -162,27 +188,71 @@ describe("提议卡 · 放弃时写一句为什么", () => {
     */
     const sent = mount([item()]);
     fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    const confirm = confirmButton()!;
+    // 变异点：空框时确认按钮不许按（`disabled`）——这一句红。
+    expect(confirm).not.toBeDisabled();
+    fireEvent.click(confirm);
 
     await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
   });
 
-  it("框开着但只打了空白，也算没写", async () => {
+  it("框里只打了空白，也算没写", async () => {
     const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "写一句为什么" }));
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
     fireEvent.change(screen.getByLabelText("放弃的理由"), { target: { value: "  \n " } });
-    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    fireEvent.click(confirmButton()!);
 
     await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
   });
 
-  it("「放弃」照旧一下点完：不点开那个框也走得通", async () => {
-    // 派工的原话是「可选，不写照旧直接放弃」。理由那一格不许挡在这条路上——反过来做
-    // （点「放弃」先弹框）会给每一次放弃都加一下点击，而绝大多数放弃是没话可说的。
+  it("⌘Enter / Ctrl+Enter 就是确认放弃；普通 Enter 是换行", async () => {
     const sent = mount([item()]);
-    const discard = await screen.findByRole("button", { name: "放弃" });
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    const box = screen.getByLabelText("放弃的理由");
+    fireEvent.change(box, { target: { value: "太直白了" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await act(async () => undefined);
+    expect(statusBody(sent)).toBeUndefined();
+
+    fireEvent.keyDown(box, { key: "Enter", metaKey: true });
+    await waitFor(() =>
+      expect(statusBody(sent)).toEqual({ status: "rejected", outcomeNote: "太直白了" }),
+    );
+  });
+
+  it("Ctrl+Enter 同样确认（不是苹果键盘）", async () => {
+    const sent = mount([item()]);
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Enter", ctrlKey: true });
+    await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
+  });
+
+  it("Esc 是取消：框收起来，什么都不发，「放弃」回到卡上", async () => {
+    const sent = mount([item()]);
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    fireEvent.change(screen.getByLabelText("放弃的理由"), {
+      target: { value: "写了一半又不想说了" },
+    });
+    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Escape" });
+
+    expect(screen.queryByLabelText("放弃的理由")).not.toBeInTheDocument();
+    await act(async () => undefined);
+    expect(statusBody(sent)).toBeUndefined();
+    expect(screen.getByRole("button", { name: "放弃" })).toBeInTheDocument();
+  });
+
+  it("点「取消」同 Esc；再点「放弃」开的是一个空框，上次写的那半句不跟着发", async () => {
+    const sent = mount([item()]);
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    fireEvent.change(screen.getByLabelText("放弃的理由"), {
+      target: { value: "写了一半又不想说了" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
     expect(screen.queryByLabelText("放弃的理由")).not.toBeInTheDocument();
 
-    fireEvent.click(discard);
+    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    expect(screen.getByLabelText("放弃的理由")).toHaveValue("");
+    fireEvent.click(confirmButton()!);
     await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
   });
 
@@ -190,28 +260,15 @@ describe("提议卡 · 放弃时写一句为什么", () => {
     // 作者回头翻这条对话时得知道自己当初说了什么——不然那句话只活在 AI 的开场清单里，
     // 写的人自己反而看不到。
     const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "写一句为什么" }));
+    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
     fireEvent.change(screen.getByLabelText("放弃的理由"), {
       target: { value: "太直白了" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    fireEvent.click(confirmButton()!);
 
     await waitFor(() => expect(statusBody(sent)).toBeDefined());
     expect(await screen.findByText("已放弃")).toBeInTheDocument();
     expect(await screen.findByText("你写的：太直白了")).toBeInTheDocument();
-  });
-
-  it("点「不写了」把框收起来，那句话不会跟着发出去", async () => {
-    const sent = mount([item()]);
-    fireEvent.click(await screen.findByRole("button", { name: "写一句为什么" }));
-    fireEvent.change(screen.getByLabelText("放弃的理由"), {
-      target: { value: "写了一半又不想说了" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "不写了" }));
-    expect(screen.queryByLabelText("放弃的理由")).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
-    await waitFor(() => expect(statusBody(sent)).toEqual({ status: "rejected" }));
   });
 
   it("库里本来就记着一句的，读回来就看得见", async () => {

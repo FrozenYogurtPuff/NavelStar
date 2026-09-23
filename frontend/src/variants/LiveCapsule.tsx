@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
+import { RejectNote } from "../agent/RejectNote";
+import type { LiveDeckHandle } from "../agent/cardDecisions";
 import { useSession } from "../session";
 import {
   CAPSULE_BODY_CLASS,
@@ -12,12 +14,14 @@ import {
  * 作者原话（prd「作者补答」）：「上面有个navigation的胶囊toast，在livemode的时候会
  * 显示，可以在这里点击前进后退，或者退出livemode。」
  *
- * ## 三个数一个都不在这里算
+ * ## 数一个都不在这里算
  *
- * 「n/N」走 `livePosition`，「还有 N 处没看」走 `liveUnseenCount`，两句都是
- * `liveMode.ts` 现成的读数（会话那一层把它们并成 `session.liveNav` 递过来）。这里**不
- * 拿数组下标当处数**：队列中途会插人、作者处理掉的那几条照旧占着位置，下标和作者看到的
- * 「第几处」一旦分家，胶囊就会在他眼皮底下跳一格。
+ * 「n/N」走 `livePosition`（会话那一层递成 `session.liveNav`）。这里**不拿数组下标当处数**：
+ * 队列中途会插人、作者处理掉的那几条照旧占着位置，下标和作者看到的「第几处」一旦分家，
+ * 胶囊就会在他眼皮底下跳一格。
+ *
+ * ~~还有一句「还有 N 处没看」走 `liveUnseenCount`~~：作者 2026-09-22 让撤了（「胶囊中还有
+ * X 处没看的提示去掉」）。那个数会话里照旧算，这里不画。
  *
  * ## 它摆在哪
  *
@@ -103,7 +107,13 @@ export function LiveCapsule() {
   const session = useSession();
   const nav = session.liveNav;
   const floats = useWideEnough();
-  if (!session.liveEnabled || nav === null) return null;
+  /** 胶囊下面开着的是哪一个框（放弃的理由 / 在此基础上修改）。 */
+  const [opened, setOpened] = useState<DeckOpened>(null);
+  // 光标挪到别的那一处，框跟着收：它说的是上一处，留着会把话记到另一张卡上。
+  const cursorItem = session.liveDeck?.itemId ?? null;
+  const at = nav?.at ?? 0;
+  useEffect(() => setOpened(null), [cursorItem, at]);
+  if (!session.liveActive || nav === null) return null;
 
   /*
     **浮的做法是把外层压成 0 高，不是绝对定位。**
@@ -118,14 +128,18 @@ export function LiveCapsule() {
   */
   return (
     <div
+      data-live-capsule-shell=""
       data-live-capsule-float={floats ? "" : undefined}
       className={capsuleShellClass(floats)}
     >
       <div
+        className={`flex max-w-full flex-col items-center gap-2 ${floats ? "pointer-events-auto mt-3" : ""}`}
+      >
+      <div
         data-live-capsule=""
         role="group"
         aria-label="live mode 导航"
-        className={`${CAPSULE_BODY_CLASS} ${floats ? "pointer-events-auto mt-3" : ""}`}
+        className={CAPSULE_BODY_CLASS}
       >
         {/*
           **这一格永不折行、也不许被压窄**（`shrink-0 whitespace-nowrap`）。这条口径是
@@ -137,8 +151,7 @@ export function LiveCapsule() {
           位置那一格也改成了 `12/16`（窄了 38px）。留着不是因为今天还挤——是因为「窄到多少
           才挤不下」取决于将来还往这一行上加什么，而真挤的那一下，被压的不该是它。
 
-          让位的是下面那句「还有 N 处没看」：它是**唯一一句在别处也看得到**的话（侧栏里
-          那些卡就摆在那儿），而这一格和前后两颗、退出那一颗都是「此刻在哪、能做什么」。
+          这一行今天是：位置、前后、版本、退出。
         */}
         <span className="shrink-0 whitespace-nowrap px-2 tabular-nums text-[#4d4540]">
           {/*
@@ -152,40 +165,29 @@ export function LiveCapsule() {
           */}
           {nav.at === 0 ? `共 ${nav.total} 处` : `${nav.at}/${nav.total}`}
         </span>
+        {/*
+          光标停着的那一处要说的一句：已应用 / 已放弃 / 已撤回 / 在侧栏里看。**待处理而且画得
+          出来的不说**（`liveNote` 回 `null`）。已应用的画得出来也说：淡一档那一份本身不说「这是
+          已经采纳了的」（作者 2026-09-23：「表示已被应用」）。
+        */}
+        {nav.note !== null && (
+          <span
+            data-live-note=""
+            className="shrink-0 whitespace-nowrap rounded-full bg-[#f2eee8] px-2 py-0.5 text-[12px] text-[#7c6f63]"
+          >
+            {nav.note}
+          </span>
+        )}
         <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />
         <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
         <VersionPicker />
+        <DeckButtons deck={session.liveDeck} opened={opened} onOpen={setOpened} />
         {/*
-          挤不下的时候**由它让位**（`min-w-0 truncate`，见上面那一段）。
-
-          **~~1024 档满编时它被截成「还有 …」~~——2026-09-18 实测作废：三档都不截。**
-          位置那一格改成 `12/16` 之后重量了一遍（headless chromium，临时端口，样例书 +
-          all-kinds 夹具，1024 / 1180 / 1440 各一次，三档逐格完全一样）：
-
-          - 位置那一格 **新 50px / 旧「第 12 / 16 处」88px**，省 38px；
-          - 两颗箭头 48、「还有 12 处没看」95、退出 105；
-          - 满编这一行（不含「版 1 2」那一格，见下）**新写法 334px / 旧写法 372px**；
-            加上那一格早先量到的 76px 也就 410px 上下。
-          - 而这一行给的宽度是**整屏**：1024 档下 `clientWidth` 就是 1024，去掉两边 `px-10`
-            还有 944px 可用。334（或 410）离 944 差得远，**所以今天没有任何一档会截**。
-
-          「版 1 2」那一格这次没量到实际值（`版 0`）：它要同一处有两版才画，而手动点侧栏
-          那两张卡走的是 `picked` 那一支，那一支不认血缘、两版各占一处（`liveMode.ts` 记着
-          的已知缺口）。那一格这一单一个字没动，沿用早先量到的 76px。
-
-          措辞不动，那是作者定的（prd 第 38 行原话就是「还有 N 处没看」），我不替他改成
-          「12 处没看」那种数字在前的写法。
-
-          让位的规矩照旧留着，理由写在上面那一段：真挤的那一下，被压的不该是位置那一格。
-          另外三种都更糟：整格藏掉 → 一整句话忽有忽无，作者会以为那几处自己没了；让
-          `n/N` 去挤 → 它被折成三行，整枚胶囊撑成一坨（改之前量到的就是这个）；谁都不让 →
-          `overflow-hidden` 切掉最右边的「退出 live mode」，那是这枚胶囊上最不能丢的一颗。
+          ~~这里原来摆着「还有 N 处没看」，挤不下的时候由它让位（`min-w-0 truncate`）~~——作者
+          2026-09-22 撤掉了那句话。那一段量宽的账（1024 / 1180 / 1440 三档、「还有 12 处没看」
+          95px）随它一起作废；**让位的规矩还在**：真挤的那一下，被压的不该是位置那一格，也不该是
+          最右边的「退出 live mode」——它是这枚胶囊上最不能丢的一颗（`shrink-0`）。
         */}
-        {nav.unseen > 0 && (
-          <span className="min-w-0 truncate px-2 text-[12px] text-[#a0958a]">
-            还有 {nav.unseen} 处没看
-          </span>
-        )}
         <button
           type="button"
           onClick={session.liveExit}
@@ -205,6 +207,8 @@ export function LiveCapsule() {
         >
           退出 live mode
         </button>
+      </div>
+      <DeckDialog deck={session.liveDeck} opened={opened} onClose={() => setOpened(null)} />
       </div>
     </div>
   );
@@ -258,8 +262,10 @@ function VersionPicker() {
         **以上是这一格自己的账，今天仍然成立；它外面那两笔 2026-09-18 都变了**：胶囊挪到
         三页外面那一层（可用宽度从正文列变成整屏，1024 档 944px），位置那一格改成 `12/16`
         （省 38px）。合起来，满编从 452 掉到 410 上下，而地方从 396 涨到 944——**三档都
-        不再截**（逐格的数记在下面「还有 N 处没看」那一段，以及
-        `.trellis/tasks/09-14-live-mode/research/l11-acceptance.md`）。
+        不再截**（逐格的数记在 `.trellis/tasks/09-14-live-mode/research/l11-acceptance.md`）。
+
+        **2026-09-22 起「还有 N 处没看」那一格撤了**（作者：「胶囊中还有 X 处没看的提示去掉」），
+        这一行比上面记的窄 95px 上下。上面的数是那时的账，照留；它们只会让余量更大，不会更小。
 
         这一格写成缩写的理由**不跟着作废**：它是为了少占一行里的位置，而不是为了躲某一档
         的截断。
@@ -325,5 +331,190 @@ function StepButton({
     >
       {glyph}
     </button>
+  );
+}
+
+type DeckOpened = "reject" | "revise" | null;
+
+/**
+ * 胶囊上的批阅按钮（作者 2026-09-23：「顶栏胶囊也会携带应用、拒绝、基于 xx 修改这种侧边的
+ * 选项，可以直接在胶囊中进行批阅」）。
+ *
+ * **每一颗都只是调侧栏那张卡登记上来的入口**（`session.liveDeck`，最终是 `decideCard`），
+ * 胶囊自己不知道怎么应用、怎么放弃——两处各写一份，迟早一处多一步一处少一步。
+ *
+ * 待处理的那一条给「应用」「放弃」「在此基础上修改」；已应用、撤得回的给「撤销」。那张卡还没
+ * 画出来（`deck` 是 `null`）就什么都不摆。
+ *
+ * **四颗都是图标 + `aria-label`，宽窄都一样**：胶囊浮起来时碰撞检查用的那个框是
+ * `CAPSULE_WIDEST`（440px）量出来的，写成字「应用 / 放弃 / 在此基础上修改」要再宽出 190px 上下，
+ * 1280 档那张「一个都不盖住」的表就得重量、阈值跟着往上挪；图标一颗 24px，三颗加起来 80px 上下，
+ * 还在那个框里。「退出 live mode」照旧整颗在（`shrink-0`），不让位。
+ */
+function DeckButtons({
+  deck,
+  opened,
+  onOpen,
+}: {
+  deck: LiveDeckHandle | null;
+  opened: DeckOpened;
+  onOpen: (next: DeckOpened) => void;
+}) {
+  if (deck === null) return null;
+  const any = deck.adopt !== null || deck.reject !== null || deck.revise !== null || deck.undo !== null;
+  if (!any) return null;
+  return (
+    <span
+      data-live-deck=""
+      role="group"
+      aria-label="批阅这一条"
+      className="flex shrink-0 items-center gap-0.5 border-l border-[#eee7de] pl-1.5"
+    >
+      {deck.adopt !== null && (
+        <DeckButton label="应用" glyph="✓" disabled={deck.busy} onClick={deck.adopt} />
+      )}
+      {/* 框开着时这一颗不画：框里那一颗「放弃」就是确认（同侧栏那张卡）。 */}
+      {deck.reject !== null && opened !== "reject" && (
+        <DeckButton label="放弃" glyph="✕" disabled={deck.busy} onClick={() => onOpen("reject")} />
+      )}
+      {deck.revise !== null && opened !== "revise" && (
+        <DeckButton
+          label="在此基础上修改"
+          glyph="✎"
+          disabled={deck.busy}
+          onClick={() => onOpen("revise")}
+        />
+      )}
+      {deck.undo !== null && (
+        <DeckButton label="撤销" glyph="↶" disabled={deck.busy} onClick={deck.undo} />
+      )}
+    </span>
+  );
+}
+
+function DeckButton({
+  label,
+  glyph,
+  disabled,
+  onClick,
+}: {
+  label: string;
+  glyph: string;
+  disabled: boolean;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      disabled={disabled}
+      onClick={onClick}
+      className="grid h-6 w-6 place-items-center rounded-full text-[13px] text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] disabled:opacity-40"
+    >
+      {glyph}
+    </button>
+  );
+}
+
+/**
+ * 胶囊下面弹的那个框：放弃的理由（**和侧栏卡上是同一个组件** `RejectNote`，放弃走同一条路），
+ * 或者「在此基础上修改」那一句话（发出去和在卡上发一模一样，都经 `decideCard`）。
+ */
+function DeckDialog({
+  deck,
+  opened,
+  onClose,
+}: {
+  deck: LiveDeckHandle | null;
+  opened: DeckOpened;
+  onClose: () => void;
+}) {
+  if (deck === null || opened === null) return null;
+  const reject = deck.reject;
+  const revise = deck.revise;
+  return (
+    <div
+      data-live-deck-dialog=""
+      className="w-[360px] max-w-full rounded-xl border border-[#dbd0c2] bg-white px-3 pb-3 pt-1 shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
+    >
+      {opened === "reject" && reject !== null && (
+        <RejectNote
+          disabled={deck.busy}
+          onConfirm={(note) => {
+            reject(note);
+            onClose();
+          }}
+          onCancel={onClose}
+        />
+      )}
+      {opened === "revise" && revise !== null && (
+        <ReviseBox
+          onSend={(text) => {
+            revise(text);
+            onClose();
+          }}
+          onCancel={onClose}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * 「在此基础上修改」那一句话。框里写的是**给 AI 的一句话**（「这段再收一点」），和侧栏卡上
+ * 那个框同一种话、同一条发送路（`decideCard` 的 `revise`）；没写字发不出去（理由同那个框）。
+ */
+function ReviseBox({
+  onSend,
+  onCancel,
+}: {
+  onSend: (text: string) => void;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState("");
+  const empty = text.trim() === "";
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      onCancel();
+      return;
+    }
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !empty) {
+      event.preventDefault();
+      onSend(text);
+    }
+  };
+  return (
+    <div className="mt-2">
+      <textarea
+        aria-label="在此基础上修改"
+        placeholder="想让它怎么改？例如：这段再收一点"
+        className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
+        rows={2}
+        autoFocus
+        value={text}
+        onChange={(event) => setText(event.target.value)}
+        onKeyDown={onKeyDown}
+      />
+      <div className="mt-1.5 flex gap-2">
+        <button
+          type="button"
+          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
+          disabled={empty}
+          onClick={() => onSend(text)}
+        >
+          送出去
+        </button>
+        <button
+          type="button"
+          className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+          onClick={onCancel}
+        >
+          取消
+        </button>
+      </div>
+    </div>
   );
 }

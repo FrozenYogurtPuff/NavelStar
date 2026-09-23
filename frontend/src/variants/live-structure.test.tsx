@@ -828,6 +828,8 @@ describe("锁", () => {
     act(() => session().liveExit());
     await settleWrites();
     expect(session().liveLocked).toBe(false);
+    expect(session().liveActive).toBe(false);
+    expect(session().liveEnabled).toBe(true);
 
     const before = session().planWork.chapters.length;
     const field = within(structure()).getByRole("textbox", {

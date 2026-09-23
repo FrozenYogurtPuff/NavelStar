@@ -28,10 +28,13 @@ const LANDING_TOP = 72;
 export function PreviewManuscript({
   before,
   after,
+  faint = false,
   revealToken,
 }: {
   before: string;
   after: string;
+  /** 画淡一档：这一条已经应用了，画的是它自己记下的前后两版（`markClass` 的 `faint`）。 */
+  faint?: boolean;
   /**
    * 「跳到这一处」的令牌：变一次就滚一次，落到改动的第一处上。
    *
@@ -82,7 +85,8 @@ export function PreviewManuscript({
             <span
               key={index}
               ref={index === firstMark ? firstMarkRef : undefined}
-              className={markClass(part.kind)}
+              data-faint={faint && part.kind !== "same" ? "" : undefined}
+              className={markClass(part.kind, faint)}
             >
               {part.text}
             </span>

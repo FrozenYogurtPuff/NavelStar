@@ -2688,7 +2688,12 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
   const preview: ChangePreview = {
     itemId: session.liveTarget?.itemId ?? null,
     toggle: session.toggleChangePreview,
-    clear: session.clearChangePreview,
+    /*
+      面板自己收摊（采纳走到终点、亮着的那一条不再待处理）走 `releasePreview`，**不是**横幅上
+      那颗「退出预览」：live 预览开着时处理过的那一条留在原位（作者 2026-09-23），普通模式下
+      照旧熄掉。
+    */
+    clear: session.releasePreview,
   };
 
   const work = useMemo<WorkText>(() => workTextOf(planWork, drafts), [planWork, drafts]);
@@ -2956,6 +2961,10 @@ function ChangeListTab({ onlyItemId, threadId }: ChangeListTabProps) {
       onLocated={session.noteProposalLocated}
       // 「这一条已经有结论了」——进和出要成一对，理由写在那个 prop 上（L11）。
       onSettled={session.noteProposalSettled}
+      // 胶囊上批阅光标停着的那一条，用的就是这张卡登记上来的入口（`decideCard`）。
+      liveDeck={session.registerLiveDeck}
+      // 已处理的卡上「在主界面看」：live 开着才摆。
+      onRevealSettled={session.liveEnabled ? session.openLiveAt : undefined}
       /*
         「在此基础上继续修改」（L7）：卡上写的那句话进对话，并且带上「基于哪一条」。
 
@@ -5448,8 +5457,21 @@ export function WriteSurface() {
                 值，所以这里只留下解释，不再留第二个出口。
               */}
               <Glyph name="write" className="text-[#b87819]" />
-              <strong className="font-medium text-[#69543a]">这是提议改完之后的样子</strong>
-              <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方。</span>
+              {/*
+                **已应用的那一处换一句**（作者 2026-09-23：已应用的画淡一档）：「还没有采纳，你的
+                稿子一个字都没动」这时候是反话——这一条已经写进稿子了，淡的那几个字是它改掉的地方。
+              */}
+              {preview.faint ? (
+                <>
+                  <strong className="font-medium text-[#69543a]">这一条已经采纳了</strong>
+                  <span>它已经写进你的稿子；淡色的是它当时增删的地方。</span>
+                </>
+              ) : (
+                <>
+                  <strong className="font-medium text-[#69543a]">这是提议改完之后的样子</strong>
+                  <span>还没有采纳，你的稿子一个字都没动；带颜色的是它要增删的地方。</span>
+                </>
+              )}
             </div>
           ) : beatModeActive && selectedBeat !== null ? (
             <div className={STATUS_ROW}>
@@ -5564,8 +5586,11 @@ export function WriteSurface() {
           // 整块换掉，不是盖一层——理由写在 `PreviewManuscript` 抬头里（输入法、
           // 节拍色带、以及「增」的那些字根本不在当前正文里）。
           <PreviewManuscript
-            before={text}
+            // 底是拼这一份 `text` 用的同一份字（`ChangePreviewTarget.base`），不是屏幕上此刻
+            // 的正文——两份一旦不同，差出来的那一截会被画成「要撤回」（CONTROL 2026-09-23 D）。
+            before={preview.base}
             after={preview.text}
+            faint={preview.faint}
             // 「跳到那一处」：每亮一次这个号涨一格（`session.tsx` 的 `runLive`），所以
             // 前进 / 后退回到同一条上也会重新滚一次。
             revealToken={preview.requestId}

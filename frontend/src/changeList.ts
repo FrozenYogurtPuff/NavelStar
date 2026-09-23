@@ -1652,6 +1652,10 @@ function planLandingExists(
   afterId: string | null,
   work: WorkText,
 ): boolean {
+  // 顶层最前（parent/after 都是 null）也必须先确认脉络存在。
+  // 旧的 plan.node.add 记录可能把 chapter id 当成 line_id；若这里直接放行，
+  // assess 会给出 planNodeAdd，卡片就会变成可点击但跳不到任何真实计划树。
+  if (work.storyLine(lineId) === undefined) return false;
   if (parentId !== null && work.planNode(parentId) === undefined) return false;
   if (afterId === null) return true;
   const after = work.planNode(afterId);

@@ -1,0 +1,493 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { decideCard } from "../agent/cardDecisions";
+import { RejectNote } from "../agent/RejectNote";
+import { work } from "../fixture";
+import { SessionProvider, useSession, type Session } from "../session";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+
+/*
+  **模块探针**：把真实现包成 `vi.fn`，问侧栏那张卡和胶囊各调没调它。只比结果拦不住
+  「胶囊里逐字抄了一份」——抄的那一份结果一模一样，调的却不是这一个函数。
+*/
+vi.mock("../agent/cardDecisions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agent/cardDecisions")>();
+  return { ...actual, decideCard: vi.fn(actual.decideCard) };
+});
+vi.mock("../agent/RejectNote", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agent/RejectNote")>();
+  return { ...actual, RejectNote: vi.fn(actual.RejectNote) };
+});
+
+/**
+ * live 预览的队列与胶囊上批阅（作者 2026-09-23）。
+ *
+ * 「只做待处理模式。可以理解成一个队列。当在这个胶囊中时，顶栏胶囊也会携带应用、拒绝、基于 xx
+ * 修改这种侧边的选项，可以直接在胶囊中进行批阅。完成的卡片不自动从队列中去除……但是当每次离开
+ * preview，重新进入时，会计算新的待处理队列，已经决策的卡片就会消失在队列中了。」
+ *
+ * 这一份挂的是真组合：`VariantA` + 真的协作栏和清单面板 + 真胶囊，只把网络换成桩。
+ */
+
+afterEach(() => {
+  restoreScrollProbe();
+  vi.mocked(decideCard).mockClear();
+  vi.mocked(RejectNote).mockClear();
+});
+
+const chapterText = (() => {
+  const found = work.chapters.find((item) => item.id === "c3");
+  if (found === undefined) throw new Error("fixture broken: 没有第 3 章");
+  return found.text;
+})();
+
+/** 第 3 章里的一处改写。三条互不重叠，次序就是正文里的先后。 */
+function rewrite(
+  id: string,
+  setId: string,
+  position: number,
+  anchor: string,
+  text: string,
+): ChangeItemView {
+  if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
+  return {
+    id,
+    setId,
+    position,
+    kind: "text.replace",
+    target: { chapter_id: "c3", anchor },
+    payload: { text },
+    rationale: "",
+    base: { exists: true, chapter_id: "c3", text: chapterText },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+/**
+ * 同一段对话两轮，共三条待处理：第 1 轮两条（`a`、`b`），第 2 轮一条（`c`）。
+ *
+ * `b` 改完会**变长**，把排在它后面的 `c` 往后推——判据 D 要的正是这个夹具：`c` 要是还拿
+ * 应用 `b` 之前的那份正文当底，屏幕上会把刚应用的那一截画成「要撤回」。
+ */
+function threeInTwoRounds(): ChangeItemView[] {
+  return [
+    rewrite("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边"),
+    rewrite("b", "s1", 1, "浆色也对不上", "浆色怎么也仿不出来"),
+    rewrite("c", "s2", 0, "南市方向有火光", "南边坊里有火光"),
+  ];
+}
+
+const SETS: ChangeSetView[] = [
+  { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
+  { id: "s2", threadId: "chapter:c3", roundId: "r2", createdAt: "2026-09-05T00:00:00Z", status: "pending" },
+];
+
+type Call = { url: string; method: string; body: Record<string, unknown> | null };
+
+/**
+ * 后端那一侧的桩：清单、对话、历史点、改状态、撤回。**状态和采纳记录真记下来**——「已应用」
+ * 那一份淡的是照采纳记录画的，撤回判定也读它。
+ */
+function stub(items: ChangeItemView[]): Call[] {
+  const calls: Call[] = [];
+  let revision = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      /*
+        写作品那几趟晚一拍回来，同真网络。立刻回的话写入链的「保存中 → 已保存」两次状态合成
+        一次，面板只看得到「已保存」、看不到这一笔开过头，采纳链就一直等着它开头（面板那一份
+        测试是一档一档手喂的，碰不到这件事）。
+      */
+      if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (url.includes("/settings/collaboration")) {
+        return json({
+          liveModeEnabled: true,
+          collabNewThreadTimeoutMinutes: 30,
+          collabNewThreadOnCrossChapterTimeout: true,
+        });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) {
+        return json(storedThreadWithProposals(items.map((entry) => entry.id)));
+      }
+      if (url.includes("/agent/chat")) {
+        // 空体那一趟是探测模型配没配：回 400 = 配了（同 `VariantAWrite.test` 那份桩）。
+        if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
+        // 真发了一句话（「在此基础上修改」送出去的那一句）：回一轮什么都没提的回答。
+        const threadId = (init?.headers as Record<string, string> | undefined)?.["x-agent-thread-id"];
+        return new Response(
+          [
+            { type: "RUN_STARTED", threadId, runId: "r-sent" },
+            { type: "RUN_FINISHED", threadId, runId: "r-sent" },
+          ]
+            .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+            .join(""),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        );
+      }
+      if (url.includes("/history")) {
+        return json({
+          id: `h${calls.length}`,
+          createdAt: "2026-09-23T00:00:00Z",
+          label: "应用变更前",
+          packageTitle: "巡夜录",
+          source: "before-apply",
+        });
+      }
+      if (url.includes("/change-items/")) {
+        const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
+        if (target !== undefined && url.endsWith("/revert")) {
+          target.status = "reverted";
+        } else if (target !== undefined && raw !== null) {
+          const patch = JSON.parse(raw) as Record<string, unknown>;
+          target.status = patch["status"] as ChangeItemView["status"];
+          if (patch["application"] !== undefined) {
+            target.application = patch["application"] as ChangeItemView["application"];
+          }
+          if (typeof patch["outcomeNote"] === "string") target.outcomeNote = patch["outcomeNote"];
+        }
+        return json(target ?? {});
+      }
+      if (url.includes("/items")) {
+        return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
+      }
+      if (url.includes("/change-sets")) return json(SETS);
+      revision += 1;
+      return json({ revision });
+    }),
+  );
+  return calls;
+}
+
+function open(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+      <Probe />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
+}
+
+const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+/** 胶囊上那一格「i/N」。 */
+const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
+/** 侧栏里还能点开预览的那几张（待处理的卡的抬头）。 */
+const pendingHeads = () =>
+  within(sidebar()).getAllByRole("button", { name: "这一段可以照原样替换" });
+/** 正文预览上被划掉的那几截（红删）。 */
+const struck = () =>
+  [...(screen.queryByLabelText("正文预览")?.querySelectorAll(".line-through") ?? [])].map(
+    (node) => node.textContent,
+  );
+
+/** 等清单读回来、三张卡都画出来，并且面板已经把它们报给会话。 */
+async function threeCards() {
+  await waitFor(() => expect(pendingHeads()).toHaveLength(3));
+  await act(async () => undefined);
+}
+
+describe("live 预览 · 这一次的队列：进入时算一次，处理过的留在原位", () => {
+  it("两轮共三条：点第二张 → 2/3；胶囊上应用 → 仍 2/3、画淡一档、侧栏那张变已采纳；前进 3/3 以新正文为底", async () => {
+    stub(threeInTwoRounds());
+    const session = open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[1]);
+    await waitFor(() => expect(position()).toBe("2/3"));
+    expect(session().liveTarget?.itemId).toBe("b");
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    // 侧栏那张卡变成「已采纳」：两边始终是同一份状态。
+    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+    await act(async () => undefined);
+    // 变异点：应用之后离队 / 总数减一——这里会是 2/2 或者光标跳走。
+    expect(position()).toBe("2/3");
+    expect(within(capsule()).getByText("已应用")).toBeInTheDocument();
+    // 正文上方那一句也跟着换：「还没有采纳」这时候是反话。
+    expect(screen.getByText("这一条已经采纳了")).toBeInTheDocument();
+    expect(screen.queryByText("这是提议改完之后的样子")).toBeNull();
+    // 画的是它自己记下的前后两版，淡一档；照样锁着（画的是预览，不是编辑器）。
+    expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).not.toBeNull();
+    // 划掉的是它自己改掉的那几个字（逐字比：「对」「上」两截），不是别处。
+    expect(struck().join("")).toBe("对上");
+    expect(session().liveLocked).toBe(true);
+    // 应用过的那一条，胶囊上不再给「应用」「放弃」。
+    expect(within(capsule()).queryByRole("button", { name: "应用" })).toBeNull();
+    expect(within(capsule()).queryByRole("button", { name: "放弃" })).toBeNull();
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    expect(position()).toBe("3/3");
+    expect(session().liveTarget?.itemId).toBe("c");
+    /*
+      **判据 D**：第 3 条以应用过第 2 条之后的正文为底来画。拿旧快照当底的话，第 2 条改掉的
+      那一截会被画成红删（「浆色怎么也仿不出来」被划掉）、而它原来的字画成绿增。
+    */
+    expect(screen.getByLabelText("正文预览")).toHaveTextContent("浆色怎么也仿不出来");
+    // 底就是应用过第 2 条之后的正文：变异「照旧拿快照」时底里还是「浆色也对不上」。
+    expect(session().changePreview?.base).toContain("浆色怎么也仿不出来");
+    expect(session().changePreview?.base).not.toContain("浆色也对不上");
+    expect(struck().join("")).not.toMatch(/[对仿出来怎么]/);
+    expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).toBeNull();
+
+    // 往回退，第 2 条照旧是淡的那一份。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    expect(position()).toBe("2/3");
+    expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).not.toBeNull();
+  });
+
+  it("前进经过已处理的那一条；应用排在后面的一条之后，前面那条也以新正文为底", async () => {
+    stub(threeInTwoRounds());
+    const session = open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[2]);
+    await waitFor(() => expect(position()).toBe("3/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    expect(position()).toBe("2/3");
+    expect(session().liveTarget?.itemId).toBe("b");
+    // 第 2 条的位置没挪（它在第 3 条前面），只有底变了：底里得有刚应用的那一句。
+    expect(screen.getByLabelText("正文预览")).toHaveTextContent("南边坊里有火光");
+    expect(session().changePreview?.base).toContain("南边坊里有火光");
+    expect(struck().join("")).toBe("对上");
+  });
+
+  it("胶囊上放弃：开的是同一个理由框，写的那句送到后端；那一条留在原位、标「已放弃」、不画不锁", async () => {
+    const calls = stub(threeInTwoRounds());
+    const session = open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/3"));
+    const before = vi.mocked(RejectNote).mock.calls.length;
+    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
+
+    // 胶囊底下开的框就是侧栏卡上那一个组件（模块探针数得到它这一次渲染）。
+    const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
+    expect(dialog).not.toBeNull();
+    expect(vi.mocked(RejectNote).mock.calls.length).toBeGreaterThan(before);
+    const box = within(dialog!).getByLabelText("放弃的理由");
+    expect(box).toHaveFocus();
+    fireEvent.change(box, { target: { value: "太直白了" } });
+    fireEvent.click(within(dialog!).getByRole("button", { name: "放弃" }));
+
+    await waitFor(() =>
+      expect(
+        calls.find((call) => call.method === "PATCH" && call.url.includes("/change-items/a/status"))
+          ?.body,
+      ).toEqual({ status: "rejected", outcomeNote: "太直白了" }),
+    );
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "a" }),
+      { kind: "reject", note: "太直白了" },
+    );
+    await waitFor(() => expect(within(sidebar()).getByText("已放弃")).toBeInTheDocument());
+    expect(within(sidebar()).getByText("你写的：太直白了")).toBeInTheDocument();
+    await act(async () => undefined);
+    expect(position()).toBe("1/3");
+    expect(within(capsule()).getByText("已放弃")).toBeInTheDocument();
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+    expect(session().liveLocked).toBe(false);
+  });
+
+  it("胶囊上的放弃框：空着也能放弃（不带理由那一格）；Esc 取消", async () => {
+    const calls = stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
+    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Escape" });
+    expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
+    // 还是待处理：Esc 什么都没发。
+    expect(within(capsule()).getByRole("button", { name: "放弃" })).toBeInTheDocument();
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
+    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Enter", metaKey: true });
+    await waitFor(() =>
+      expect(
+        calls.find((call) => call.method === "PATCH" && call.url.includes("/change-items/a/status"))
+          ?.body,
+      ).toEqual({ status: "rejected" }),
+    );
+  });
+
+  it("退出再进来：重新算队列，这一次里处理过的就不在了（总数 N-1）", async () => {
+    stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+    expect(position()).toBe("1/3");
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出 live mode" }));
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+
+    await waitFor(() => expect(pendingHeads()).toHaveLength(2));
+    fireEvent.click(pendingHeads()[1]);
+    // 变异点：进入时照旧把处理过的算进去——这里会是 3/3。
+    await waitFor(() => expect(position()).toBe("2/2"));
+  });
+
+  it("侧栏里处理了：胶囊上那一格马上跟着变（反过来胶囊上处理的，侧栏也变——见第一条）", async () => {
+    stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[1]);
+    await waitFor(() => expect(position()).toBe("2/3"));
+    const card = pendingHeads()[1].closest("li");
+    if (card === null) throw new Error("那一条的卡不在 li 里");
+    fireEvent.click(within(card).getByRole("button", { name: "应用" }));
+
+    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+    expect(position()).toBe("2/3");
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "b" }),
+      expect.objectContaining({ kind: "adopt" }),
+    );
+  });
+
+  it("胶囊和侧栏卡上的「应用」是同一个函数（`decideCard`），两处各算一次", async () => {
+    stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    // 侧栏卡上应用第 1 条（直接在卡上按，不开预览）。
+    const first = pendingHeads()[0].closest("li");
+    if (first === null) throw new Error("那一条的卡不在 li 里");
+    fireEvent.click(within(first).getByRole("button", { name: "应用" }));
+    // 等「已采纳」回来（不是等「少一张待处理」：改写一落进正文锚点就没了，比记账早）。
+    await within(sidebar()).findByText("已采纳", undefined, { timeout: 3000 });
+    const adopts = () =>
+      vi.mocked(decideCard).mock.calls.filter(([, , decision]) => decision.kind === "adopt");
+    expect(adopts().map(([, item]) => item.id)).toEqual(["a"]);
+
+    // 胶囊上应用第 2 条。
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/2"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    // 变异点：胶囊自己抄一份采纳（不经 `decideCard`）——这里只数得到一次。
+    await waitFor(() => expect(adopts().map(([, item]) => item.id)).toEqual(["a", "b"]));
+  });
+
+  it("胶囊上「在此基础上修改」：发出去的和在卡上发的是同一句、同一条路", async () => {
+    stub(threeInTwoRounds());
+    const session = open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[2]);
+    await waitFor(() => expect(position()).toBe("3/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "在此基础上修改" }));
+    const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
+    expect(dialog).not.toBeNull();
+    const box = within(dialog!).getByLabelText("在此基础上修改");
+    expect(within(dialog!).getByRole("button", { name: "送出去" })).toBeDisabled();
+    fireEvent.change(box, { target: { value: "这段再收一点" } });
+    fireEvent.click(within(dialog!).getByRole("button", { name: "送出去" }));
+
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "c" }),
+      { kind: "revise", text: "这段再收一点", lead: "" },
+    );
+    // 和卡上那个框送出去的一样：那句话挂到「在此基础上继续修改」那一条路上，带着是哪一条。
+    // 那句话交到对话那一侧就会被取走、发出去（`pendingAsk` 随即清空），所以在见到它的那一刻记下来。
+    let asked: Session["pendingAsk"] = null;
+    await waitFor(() => {
+      asked = session().pendingAsk;
+      expect(asked).toMatchObject({ derivedFromItemId: "c" });
+    });
+    expect((asked as Session["pendingAsk"])?.text).toContain("这段再收一点");
+  });
+
+  it("胶囊上撤销：和侧栏卡的撤回同一条路；撤完那一条留在原位、标「已撤回」", async () => {
+    // 撤回前先问一句（`UNDO_CONFIRM`，侧栏那一颗也问）：作者按「是」。
+    const asked = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const calls = stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() =>
+      expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeInTheDocument(),
+    );
+    fireEvent.click(within(capsule()).getByRole("button", { name: "撤销" }));
+
+    await waitFor(() =>
+      expect(
+        calls.some((call) => call.method === "POST" && call.url.endsWith("/change-items/a/revert")),
+      ).toBe(true),
+    );
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "a" }),
+      { kind: "undo" },
+    );
+    expect(asked).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(within(capsule()).getByText("已撤回")).toBeInTheDocument());
+    // 留在原位，总数不变；正文已经写回原样。
+    expect(position()).toBe("1/3");
+    expect(within(sidebar()).getByText("已撤回")).toBeInTheDocument();
+    asked.mockRestore();
+  });
+
+  it("不在预览里时点一张已处理的卡：进入预览，队列 = 待处理 + 这一张，落在它身上", async () => {
+    stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    // 直接在卡上应用第 2 条（不开预览）。
+    const second = pendingHeads()[1].closest("li");
+    if (second === null) throw new Error("那一条的卡不在 li 里");
+    fireEvent.click(within(second).getByRole("button", { name: "应用" }));
+    await within(sidebar()).findByText("已采纳", undefined, { timeout: 3000 });
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+
+    fireEvent.click(within(sidebar()).getByRole("button", { name: "在主界面看" }));
+    await waitFor(() => expect(position()).toBe("2/3"));
+    expect(within(capsule()).getByText("已应用")).toBeInTheDocument();
+    expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).not.toBeNull();
+  });
+});

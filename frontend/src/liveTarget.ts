@@ -42,7 +42,7 @@
 
 import type { ChangeItemView } from "./api/writes";
 import type { ChangeApply, ChangeDetail, Fields, StructureLine, StructureUnit, WorkText } from "./changeList";
-import { assess, textPlacement } from "./changeList";
+import { assess, parseApplication, textPlacement } from "./changeList";
 import type { PlanPane, SettingView, Surface, WorldPane } from "./types";
 
 /* ==========================================================================
@@ -327,6 +327,103 @@ export function liveTargetOf(item: ChangeItemView, work: WorkText): LiveTarget |
   if (paint === null) return { unlocatable: WHY.nowhere };
 
   return { itemId: item.id, kind: item.kind, place, paint, drifted: verdict.outcome === "drifted" };
+}
+
+/**
+ * 一条**已应用**的提议在主界面上怎么画「已应用」（淡一档，作者 2026-09-23：「对其中某个卡片
+ * 通过之后……在第 i 个的位置显示背景更淡的 diff，表示已被应用」）。
+ *
+ * `chapterText` 是画这一份 diff 的**底**：正文那一族是「把新文换回旧文」的那一份（等于撤回
+ * 之后的样子），`paint.span` 指的是旧文在它里面的位置——`changePreview` 照旧拿底拼出整章，
+ * 拼出来的正好是现在的正文，红删绿增画的就是这一条自己改掉的那一截。别的族是 `null`。
+ */
+export type LiveApplied = { target: LiveTarget; chapterText: string | null };
+
+/**
+ * 已应用的那一条拿它**自己记下的前后两版**（`application`）来画，不跟当前正文重新比
+ * （CONTROL 2026-09-23 B）。对不上——后来又有别的改动动过那一截——就回 `null`：宁可只在
+ * 胶囊上说「已应用」，也不画一份错位的红绿。
+ *
+ * 核对的口径**照 `assessUndo`**（撤回判定）：正文找「前文 + 新文 + 后文」整串、全章恰好一处；
+ * 节点正文、卡面描述比当前那一格是不是还等于 `after`。两处判「这一条改的东西还在不在原样」
+ * 必须是一把尺，不然卡上说「撤得回」、主界面却说「对不上」。
+ *
+ * **结构族（改名、挪动、新添、删除、拆合）今天回 `null`**：影子那一层的画法是按「还没采纳」
+ * 设计的（新添画绿影、删除罩红），采纳之后真实列表已经变了，照原样画会在真实那一行旁边
+ * 再画一行、或者红影落空。它们的淡影另起一单（交活报告里记着）。
+ */
+export function liveAppliedTargetOf(item: ChangeItemView, work: WorkText): LiveApplied | null {
+  if (item.status !== "adopted") return null;
+  const application = parseApplication(item.application);
+  if (application === null) return null;
+  const drawn = (place: LivePlace, paint: LivePaint, chapterText: string | null): LiveApplied => ({
+    target: { itemId: item.id, kind: item.kind, place, paint, drifted: false },
+    chapterText,
+  });
+  switch (application.kind) {
+    case "chapter": {
+      const text = work.chapters[application.chapterId];
+      if (text === undefined) return null;
+      const needle = application.contextBefore + application.after + application.contextAfter;
+      let start: number;
+      if (needle === "") {
+        if (text !== "") return null;
+        start = 0;
+      } else {
+        const first = text.indexOf(needle);
+        if (first < 0 || text.indexOf(needle, first + 1) >= 0) return null;
+        start = first + application.contextBefore.length;
+      }
+      const base =
+        text.slice(0, start) + application.before + text.slice(start + application.after.length);
+      return drawn(
+        write(application.chapterId, null),
+        {
+          of: "manuscript",
+          span: {
+            chapterId: application.chapterId,
+            start,
+            end: start + application.before.length,
+          },
+          text: application.after,
+          current: application.before,
+          proposed: application.after,
+        },
+        base,
+      );
+    }
+    case "node": {
+      if (work.nodeBodies[application.nodeId] !== application.after) return null;
+      const node = work.planNode(application.nodeId);
+      if (node === undefined) return null;
+      return drawn(
+        { page: "plan", planPane: "tree", lineId: node.lineId, nodeId: application.nodeId },
+        {
+          of: "value",
+          subject: application.nodeId,
+          before: application.before,
+          after: application.after,
+        },
+        null,
+      );
+    }
+    case "card": {
+      const now = work.cardTextAt(application.cardKind, application.cardId, application.at);
+      if (now !== application.after) return null;
+      return drawn(
+        settingCard(application.cardKind, application.cardId, application.at),
+        {
+          of: "value",
+          subject: application.cardId,
+          before: application.before ?? "",
+          after: application.after,
+        },
+        null,
+      );
+    }
+    default:
+      return null;
+  }
 }
 
 /* ==========================================================================

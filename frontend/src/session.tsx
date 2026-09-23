@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -131,12 +132,14 @@ import type { LiveLayer } from "./liveShadow";
 import type { SettingsCategoryId } from "./settings/panel";
 import {
   currentLiveModeEnabled,
-  setLiveModeEnabled,
   useCollabSettingsQuiet,
 } from "./settings/collabStore";
 import {
+  liveCursor,
+  liveFaint,
   liveInit,
   liveIsLocked,
+  liveNote,
   livePosition,
   liveReduce,
   liveShowing,
@@ -144,8 +147,12 @@ import {
   liveVersions,
   liveUnseenCount,
   type LiveEvent,
+  type LiveOutcome,
+  type LiveSeed,
   type LiveState,
 } from "./liveMode";
+import type { LiveDeckHandle } from "./agent/cardDecisions";
+import type { LiveApplied } from "./liveTarget";
 import { defaultMoments } from "./pickers";
 import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
 import type {
@@ -271,13 +278,17 @@ export type Session = {
    */
   changePreview: ChangePreviewTarget | null;
   /**
-   * live mode 这会儿开着没有。
+   * 设置里那个 live mode 的勾（跟人走、持久化，L9）。
    *
-   * 开着 = AI 提的每一条都往队列里排，胶囊挂在正文上头；关了 = 普通模式，点侧栏一条
-   * 才在正文上看那一条（也就是今天的单条预览）。**这一层不持久化**：作者点「退出
-   * live」只管这次打开，设置页和协作栏那个跟人走的全局开关是 L9 的事。
+   * 开着 = AI 新提的每一条都往队列里排、自动跳；点任意一张提议卡就进入 live（当前对话全部
+   * 待处理进导航）。关着 = 普通模式，点一张卡只在正文上看那一条。
    */
   liveEnabled: boolean;
+  /**
+   * 这一次预览开没开——和上面那个勾是两件事（作者 2026-09-22）。胶囊上「退出」只把它关掉；
+   * 胶囊只在它开着的时候画。
+   */
+  liveActive: boolean;
   /**
    * 正画着 diff，所以作品这会儿改不动。
    *
@@ -286,8 +297,19 @@ export type Session = {
    * 都没画却改不了字」）。各处写入口读它，自己不再算第二遍「是不是只读」。
    */
   liveLocked: boolean;
-  /** 胶囊上那三个数：第 `at` / `total` 处、还有 `unseen` 处没看。`null` = 这一轮还没有可看的。 */
-  liveNav: { at: number; total: number; unseen: number } | null;
+  /**
+   * 胶囊上那一格：第 `at` / `total` 处。`null` = 这一轮还没有可看的。
+   *
+   * `unseen`（还有几处没亮过）照旧算、照旧给，**胶囊上不画**——作者 2026-09-22：「胶囊中
+   * 还有 X 处没看的提示去掉」。
+   */
+  liveNav: {
+    at: number;
+    total: number;
+    unseen: number;
+    /** 光标停着的那一处要说的一句（已应用、已放弃、在侧栏里看……）；什么都不用说是 `null`。 */
+    note: string | null;
+  } | null;
   /** 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。 */
   liveStep: (delta: 1 | -1) => void;
   /**
@@ -304,7 +326,10 @@ export type Session = {
    * 现在给我画这一版。各写一条的话，胶囊切过去和点卡切过去迟早画出两种结果。
    */
   liveVersionPick: (itemId: string) => void;
-  /** 胶囊上的「退出」：收掉 diff、解锁、回普通模式。 */
+  /**
+   * 胶囊上的「退出」：**只结束这一次预览**——收掉 diff、解锁、拆计时器；设置里的勾不动，
+   * 不发 settings PUT（作者 2026-09-22：「设置中不要取消勾选开启 live mode」）。
+   */
   liveExit: () => void;
   /**
    * 「让 agent 按新原文重出」拟好、还没送进对话的那句话，`null` = 没有人在等着说。
@@ -525,8 +550,34 @@ export type Session = {
    * 不止一层。`liveTarget` 留着给别的用途（锁不锁、正文预览是哪一条）。
    */
   liveLayers: readonly LiveLayer[];
-  /** 熄掉。采纳走到终点、这一条从清单上消失，都走它。 */
+  /**
+   * 作者**离开**预览：侧栏横幅上那颗「退出预览」。和胶囊上的「退出」是同一件事
+   * （作者 2026-09-23：「当每次离开 preview，重新进入时，会计算新的待处理队列」）——下一次
+   * 进来重新算队列，这一次里处理过的就不在了。
+   *
+   * ~~采纳走到终点、这一条从清单上消失，都走它~~：那是面板自己收摊，不是作者离开，改走
+   * `releasePreview`。混在一起的话，在侧栏里应用一条，预览就整个关了、下次进来总数少一格。
+   */
   clearChangePreview: () => void;
+  /**
+   * 面板自己收摊：采纳走到终点、亮着的那一条不再待处理。
+   *
+   * **live 预览开着时它什么都不做**：这一次预览里处理过的那一条留在原位（作者 2026-09-23：
+   * 「完成的卡片不自动从队列中去除」），怎么画由 `noteProposalSettled` 那一路交代。普通模式下
+   * （单条预览）照旧熄掉：那份「改完之后的样子」已经是正文本身了。
+   */
+  releasePreview: () => void;
+  /**
+   * 已处理的那张卡上「在主界面看」：进入预览（没开的话），落在它身上。
+   * 队列 = 这条对话此刻的待处理 + 这一张（按它本来的次序插进去）。
+   */
+  openLiveAt: (itemId: string) => void;
+  /**
+   * 侧栏那张卡把自己的批阅入口登记上来（`LiveDeckSlot`）。回收回登记的那一下。
+   */
+  registerLiveDeck: (handle: LiveDeckHandle) => () => void;
+  /** 胶囊上批阅光标停着的那一条要用的入口。那张卡还没画出来（或者没光标）是 `null`。 */
+  liveDeck: LiveDeckHandle | null;
   /**
    * 点提议卡上的「让 agent 按新原文重出」：拟好的那句话交上来，作者被带到创作页的
    * 「协作」那一段，话在那里发出去。
@@ -587,10 +638,18 @@ export type Session = {
    * 逐条报（L11）。
    *
    * 和 `noteProposalLocated` 是一对：那一个只报还待处理的，处理掉的那一条从此没人再
-   * 提起，而它还留在这一队里「没处理」。缺了这一只，胶囊上的「下一处」会一头撞回它
-   * （`neighbour` 只跳过收了口的），作者按几次都走不到下一条。
+   * 提起。缺了这一只，这一次预览里它就一直画着待处理的红绿、还锁着作品，胶囊上也说不出
+   * 「已应用」「已放弃」（作者 2026-09-23：处理过的留在原位、换个画法）。~~「下一处」会一头
+   * 撞回它（`neighbour` 只跳过收了口的）~~——09-23 起前进后退本来就经过它。
    */
-  noteProposalSettled: (itemId: string) => void;
+  noteProposalSettled: (
+    itemId: string,
+    /** 它现在是哪一档。不给按「已应用」算（旧调用处只报「有结论了」）。 */
+    outcome?: LiveOutcome,
+    /** 已应用、对得上的那一条怎么画淡一档；别的 `null`。 */
+    applied?: LiveApplied | null,
+    rank?: number,
+  ) => void;
   /**
    * **新的一轮 AI 回答开始了**（L11 补）。live 拿它放开「作者接管了本轮」那道闸：手动
    * 前进 / 后退之后本轮不再自动跳，下一轮恢复（prd 第 38 行）。
@@ -1571,10 +1630,26 @@ function SessionState({
    * `fired` 记哪几条已经送过，免得面板每次重读都重送一遍。
    */
   const liveArrivedRef = useRef<Set<string>>(new Set());
-  const liveLocatedRef = useRef<
+  /**
+   * **这条对话里面板报上来的每一张卡**：待处理的带落点（`null` = 定位不住），有结论的带
+   * 结论和「已应用」那一份画法。进入预览那一刻就从这里算队列（待处理的全部，按名次）。
+   *
+   * ~~只记待处理的，有结论的一报上来就删掉~~：那时处理过的离队。作者 2026-09-23 之后它们
+   * 留在这一次预览的原位上，得知道它们现在怎么画。
+   *
+   * `sig` 是判定层那一份画法的指纹，用来认「这一条的提议本身变没变」（变了才算「这一处
+   * 变了」、闪一下）；底稿变了而画法没变的，走 `retarget` 悄悄换掉。
+   */
+  const liveCardsRef = useRef<
     Map<
       string,
-      { shot: LiveShot | null; sig: string; derivedFrom: string | null; rank: number }
+      {
+        shot: LiveShot | null;
+        sig: string;
+        derivedFrom: string | null;
+        rank: number;
+        outcome: LiveOutcome | null;
+      }
     >
   >(new Map());
   const liveFiredRef = useRef<Set<string>>(new Set());
@@ -1599,17 +1674,13 @@ function SessionState({
     liveRef.current = step.state;
     setLive(step.state);
     /*
-      退出把这一轮的账一起清掉：到达、定位、送过的那三份都不留，计时器也拆掉。
-
-      **这是第二道防线，今天量不出来**：「退出之后新来的不再自动亮」由状态机那一支
-      （`proposed` 开头的 `if (!state.enabled)`）守着，把这一段删掉全量照样绿（试过）。
-      留着是为了**重新打开**那一刻——`fired` 不清的话，重开之后这一批一条都送不出去，
-      队列空着。而「重新打开」今天还没有界面入口（那是 L9 的全局开关），所以这一段
-      **标为未覆盖**，不算已验证；L9 接上时连着判据一起补。
+      退出（胶囊上那一颗、或设置里关掉）清这一次预览的账：到达、送过的两份清掉，计时器
+      下面拆。**定位那一份留着**：它是「这条对话此刻还有哪些待处理」的唯一一份清单，下一次
+      点卡时要靠它把总数补齐（`restorePending`）。它自己的出口是换对话（整份清）和某一条有了
+      结论（`noteProposalSettled` 删那一条）。
     */
-    if (event.kind === "exit") {
+    if (event.kind === "exit" || (event.kind === "preference" && !event.enabled)) {
       liveArrivedRef.current = new Set();
-      liveLocatedRef.current = new Map();
       liveFiredRef.current = new Set();
     }
     if (liveWakeRef.current !== null) {
@@ -1778,19 +1849,59 @@ function SessionState({
    */
   const fireReadyProposals = () => {
     for (const itemId of liveArrivedRef.current) {
-      const located = liveLocatedRef.current.get(itemId);
-      if (located === undefined) continue;
+      const card = liveCardsRef.current.get(itemId);
+      // 还没读到，或者已经有结论了（流过来之后马上就被处理掉的那一条）：不送。
+      if (card === undefined || card.outcome !== null) continue;
       if (liveFiredRef.current.has(itemId)) continue;
       liveFiredRef.current.add(itemId);
+      /*
+        **预览没开、AI 提了新的：顺势进入预览，此刻算队列**（CONTROL 2026-09-23）。队列里是这条
+        对话此刻全部的待处理——这一条自己也在里面，紧接着的 `proposed` 把它认作这一次的到达，
+        自动跳过去。整批进来的旧卡不会自己亮（`streamed: false`）。
+      */
+      const state = liveRef.current;
+      if (state.enabled && state.active && !state.open) enterPreview(false);
       runLive({
         kind: "proposed",
         itemId,
-        target: located.shot,
-        derivedFrom: located.derivedFrom,
-        rank: located.rank,
+        target: card.shot,
+        derivedFrom: card.derivedFrom,
+        rank: card.rank,
         now: Date.now(),
       });
     }
+  };
+
+  /** 目录里的一张卡，照状态机要的形状。 */
+  const seedOf = (itemId: string): LiveSeed<LiveShot> | null => {
+    const card = liveCardsRef.current.get(itemId);
+    if (card === undefined) return null;
+    return {
+      itemId,
+      target: card.shot,
+      derivedFrom: card.derivedFrom,
+      rank: card.rank,
+      outcome: card.outcome,
+    };
+  };
+
+  /**
+   * **进入预览：此刻算队列**（作者 2026-09-23：「当每次离开 preview，重新进入时，会计算新的
+   * 待处理队列，已经决策的卡片就会消失在队列中了」）。
+   *
+   * 队列 = 这条对话里面板报上来的全部**待处理**（所有轮次，按卡片次序；`liveCardsRef` 换对话
+   * 整份清空，所以不会混进别的对话），外加 `also` 那一张——作者点的是一张已经处理过的卡时，
+   * 它按本来的次序插进去，好让他落在它身上。
+   *
+   * `manual`：作者点卡进来的是 `true`（本轮不自动跳，他在自己翻）；AI 提了新的、顺势进来的
+   * 是 `false`。
+   */
+  const enterPreview = (manual: boolean, also: string | null = null) => {
+    const items = [...liveCardsRef.current.keys()].flatMap((itemId) => {
+      const seeded = seedOf(itemId);
+      return seeded !== null && (seeded.outcome === null || itemId === also) ? [seeded] : [];
+    });
+    runLive({ kind: "entered", items, manual, now: Date.now() });
   };
 
   /**
@@ -1800,15 +1911,24 @@ function SessionState({
    * **这里只跟，不写回去**：写是两处开关自己的事（`setLiveModeEnabled`）。跟着写就是
    * 一个环——存下去 → store 变 → 这里再存一次。
    *
-   * 重新打开时走的是 `enable`，而它 `liveInit(true)` 从头开始（`liveMode.ts`）：**之前
-   * 那一批不补亮**。作者关掉它的那段时间里错过的，他已经用脚投过票了。
+   * ~~重新打开走 `enable`，从头开始：之前那一批不补亮~~——作者 2026-09-21 改了合同：
+   * 设置里关掉再打开，当前对话仍待处理的**全部**进导航，落在第一处上。重复开关不累积：
+   * 关掉那一下（`preference`）清空队列，打开时重新算。
+   *
+   * **起手那一趟读回来、和当前一致时什么都不做**：首次打开不自动跳、不出胶囊（CONTROL
+   * 2026-09-23 第 5 条）。
    */
   const settings = useCollabSettingsQuiet();
+  const [threadPin, setThreadPin] = useState<ThreadPin | null>(null);
   useEffect(() => {
     if (settings.state !== "ready") return;
     const wanted = settings.settings.liveModeEnabled;
     if (wanted === liveRef.current.enabled) return;
-    runLive(wanted ? { kind: "enable", now: Date.now() } : { kind: "exit", now: Date.now() });
+    runLive({ kind: "preference", enabled: wanted, now: Date.now() });
+    if (!wanted) return;
+    enterPreview(true);
+    // 落在第一处上（它画不出来也照样落：胶囊上说一句为什么）。
+    if (liveRef.current.queue.length > 0) runLive({ kind: "stepped", delta: 1, now: Date.now() });
     // `runLive` 每次渲染都是新的，进依赖表这一段会空转；它读的都是 ref，不会读到旧值。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
@@ -1837,6 +1957,9 @@ function SessionState({
       itemId: target.itemId,
       chapterId: paint.span.chapterId,
       text: chapterText.slice(0, paint.span.start) + paint.text + chapterText.slice(paint.span.end),
+      // 底和拼的那一份是同一份字（见 `ChangePreviewTarget.base`）。
+      base: chapterText,
+      faint: liveShown.outcome === "adopted",
       requestId: changePreviewSequenceRef.current,
     };
   }, [liveShown]);
@@ -1867,18 +1990,60 @@ function SessionState({
    */
   const liveLayers = useMemo<readonly LiveLayer[]>(() => {
     const shown = liveShowing(live);
-    return live.queue.flatMap((one) =>
-      one.settled || (one.revealedAt === null && one !== shown)
-        ? []
-        : [{ target: one.target.target, faint: one !== shown }],
-    );
+    const trail = new Set<unknown>(liveTrail(live));
+    return live.queue.flatMap((one) => {
+      if (one.target === null) return [];
+      /*
+        正看着的这一处：待处理的画正常；**已应用的画淡一档**（作者 2026-09-23：「在第 i 个的
+        位置显示背景更淡的 diff，表示已被应用」）——画的是它自己记下的前后两版。
+      */
+      if (one === shown) return [{ target: one.target.target, faint: liveFaint(live) }];
+      return trail.has(one) ? [{ target: one.target.target, faint: true }] : [];
+    });
   }, [live]);
   const liveNav = useMemo(() => {
     const position = livePosition(live);
     return position === null
       ? null
-      : { ...position, unseen: liveUnseenCount(live) };
+      : { ...position, unseen: liveUnseenCount(live), note: liveNote(live) };
   }, [live]);
+  /**
+   * 侧栏里每张卡登记上来的批阅入口（`LiveDeckSlot`），按条目 id。胶囊取光标停着的那一条。
+   *
+   * 卡每渲染一次就登记一次（手里的闭包跟着面板的状态走），所以**只在「能做的事」变了的时候**
+   * 让会话重画（`liveDeckShapeRef` 记着上一次的样子）；卸下那一下推迟一拍再看——同一次提交里
+   * 紧跟着就会重新登记，当场重画就是一个转不停的圈。
+   */
+  const liveDecksRef = useRef(new Map<string, LiveDeckHandle>());
+  const liveDeckShapeRef = useRef(new Map<string, string>());
+  const [liveDeckVersion, setLiveDeckVersion] = useState(0);
+  const registerLiveDeck = useCallback((handle: LiveDeckHandle) => {
+    const shape = [
+      handle.busy,
+      handle.adopt !== null,
+      handle.reject !== null,
+      handle.revise !== null,
+      handle.undo !== null,
+    ].join("|");
+    liveDecksRef.current.set(handle.itemId, handle);
+    if (liveDeckShapeRef.current.get(handle.itemId) !== shape) {
+      liveDeckShapeRef.current.set(handle.itemId, shape);
+      setLiveDeckVersion((seen) => seen + 1);
+    }
+    return () => {
+      if (liveDecksRef.current.get(handle.itemId) !== handle) return;
+      liveDecksRef.current.delete(handle.itemId);
+      queueMicrotask(() => {
+        if (liveDecksRef.current.has(handle.itemId)) return;
+        liveDeckShapeRef.current.delete(handle.itemId);
+        setLiveDeckVersion((seen) => seen + 1);
+      });
+    };
+  }, []);
+  const liveCursorId = liveCursor(live)?.itemId ?? null;
+  // `liveDeckVersion` 只是让这一句在登记变了的时候重算一次。
+  void liveDeckVersion;
+  const liveDeck = liveCursorId === null ? null : (liveDecksRef.current.get(liveCursorId) ?? null);
   /** 正看着的这一处有几版、画的是第几版（L7）。只有一版时是 `null`，胶囊上不摆那一格。 */
   const liveVersionNav = useMemo(() => liveVersions(live), [live]);
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
@@ -1888,8 +2053,29 @@ function SessionState({
   const pendingAskSequenceRef = useRef(0);
   const [collabActivity, setCollabActivity] = useState(0);
   const [changeDecisionCount, setChangeDecisionCount] = useState(0);
-  const [threadPin, setThreadPin] = useState<ThreadPin | null>(null);
   const [collabRevealToken, setCollabRevealToken] = useState(0);
+  const liveThreadRef = useRef<string | null>(null);
+  // 面板在 passive effect 上报定位；父级若也用 passive，会在子级报告之后误清新缓存。
+  useLayoutEffect(() => {
+    const id = threadPin?.threadId ?? null;
+    if (id === liveThreadRef.current) return;
+    liveThreadRef.current = id;
+    liveCardsRef.current.clear();
+    liveArrivedRef.current.clear();
+    liveFiredRef.current.clear();
+    /*
+      换了一条对话：上一条的预览收掉，这一条从空队列开始——**不把它的历史待处理自动补进来**
+      （首次打开 / 换对话不自动跳，CONTROL 2026-09-23 第 5 条）。作者点这一条里的任意一张卡，
+      才整批进导航。偏好开着就把预览重新开起来，这条对话里新到的提议照旧自动跳。
+    */
+    runLive({ kind: "exit", now: Date.now() });
+    // 偏好读状态机里那一份：`exit` 不动它，它和设置存储是同一个值，不另开第二个来源。
+    if (liveRef.current.enabled) {
+      runLive({ kind: "enable", now: Date.now() });
+    }
+    // 只按对话身份重置；runLive 读取 refs。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [threadPin?.threadId]);
   // 这几个要身份稳定：~~`CollabTab` 开页 mint 那一条的 effect 把 `pinThreadIfUnpinned` 写在依赖里~~
   // ——开页那个 effect ⑤-3d 没了（开页不钉任何一条）。身份稳定照旧留着：这两个都从协作那一格的回调里
   // 调，哪天有人把它写进某个依赖数组，稳定身份是那时候不出事的前提。
@@ -5634,28 +5820,68 @@ function SessionState({
           `runLive` 里原样照抄。
         */
         /*
-          名次从 `liveLocatedRef` 里取——面板报落点那一遍已经带上来了。
+          名次从 `liveCardsRef` 里取——面板报落点那一遍已经带上来了。
           **取不到就摆队尾**（`Number.MAX_SAFE_INTEGER`）：作者点的是清单上的一条，面板
           必然报过它；真取不到说明它压根不在那一份次序里，那就不该插到别人前面去。
         */
+        /*
+          **live 开着时，点一张卡就等于进入预览**（作者 2026-09-22：「当点击卡片时应该再次自动
+          进入 live mode 模式」）：预览没开（退出过、或者首次打开还没算过队列）就先算这一次的
+          队列——这条对话全部的待处理——再落在所点那一条上，i/N 里的 N 是全部。
+
+          ~~只在「退出过」之后才补齐~~（Codex 的写法，`!active || reopened`）：首次打开一条
+          对话时预览本来就开着，那一支走不进去，作者点第二张卡看到的就是 1/1——作者 09-22
+          连着报了三次的「每点一个卡片才把这个卡片加到显示列表中」。
+
+          预览已经开着就不重算：这一次的队列不变（「在当前次的队列中显示的卡片不变」）。
+        */
+        const state = liveRef.current;
+        if (state.enabled && (!state.active || !state.open)) enterPreview(true);
         runLive({
           kind: "picked",
           itemId: target.itemId,
           target: shotOf(target),
-          rank: liveLocatedRef.current.get(target.itemId)?.rank ?? Number.MAX_SAFE_INTEGER,
+          rank: liveCardsRef.current.get(target.itemId)?.rank ?? Number.MAX_SAFE_INTEGER,
           now: Date.now(),
         });
       },
-      clearChangePreview: () => runLive({ kind: "dismiss" }),
+      /*
+        横幅上那颗「退出预览」= **离开**：和胶囊上的「退出」同一件事，下一次进来重新算队列。
+        ~~它只收光标（`dismiss`）~~——那时离开和「这一处不看了」不分。
+      */
+      clearChangePreview: () => runLive({ kind: "exit", now: Date.now() }),
+      releasePreview: () => {
+        // live 预览开着：处理过的留在原位，由 `noteProposalSettled` 交代怎么画；这里不动。
+        if (liveRef.current.open) return;
+        runLive({ kind: "dismiss" });
+      },
+      openLiveAt: (itemId) => {
+        const state = liveRef.current;
+        if (!state.enabled) return;
+        if (!state.active || !state.open) enterPreview(true, itemId);
+        const card = liveCardsRef.current.get(itemId);
+        if (card === undefined) return;
+        runLive({
+          kind: "picked",
+          itemId,
+          target: card.shot,
+          rank: card.rank,
+          outcome: card.outcome,
+          now: Date.now(),
+        });
+      },
+      registerLiveDeck,
+      liveDeck,
       liveTarget,
       liveLayers,
       liveEnabled: live.enabled,
+      liveActive: live.active,
       liveLocked: liveIsLocked(live),
       liveNav,
       liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
       liveVersions: liveVersionNav,
       /*
-        落点从 `liveLocatedRef` 里取——那是面板逐条报上来的同一份，`picked` 要的
+        落点从 `liveCardsRef` 里取——那是面板逐条报上来的同一份，`picked` 要的
         `target` 就是它。**不在这里重算一遍**：重算就是第二份 `shotOf`，同一条提议
         在「点卡」和「切版本」两条路上会算出两份落点。
 
@@ -5664,8 +5890,8 @@ function SessionState({
         `unlocatable`，而它只是还没读回来。
       */
       liveVersionPick: (itemId) => {
-        const located = liveLocatedRef.current.get(itemId);
-        if (located === undefined || located.shot === null) return;
+        const located = liveCardsRef.current.get(itemId);
+        if (located === undefined || located.shot === null || located.outcome !== null) return;
         runLive({
           kind: "picked",
           itemId,
@@ -5675,16 +5901,13 @@ function SessionState({
         });
       },
       /**
-       * 胶囊上那颗「退出」。**退出 = 关掉那个全局开关**（prd 第 48 行）：刷新、换章、
-       * 下一轮都仍是普通模式，直到作者在两处开关任一处手动打开。
+       * 胶囊上那颗「退出」。**只结束这一次预览**，不写设置——~~退出 = 关掉全局开关，
+       * 所以还要落盘一条 `liveModeEnabled: false`~~（2026-09-14 定稿；作者 09-22 推翻：「点击
+       * 胶囊中退出 live mode 指的是退出预览模式，设置中不要取消勾选开启 live mode」）。
        *
-       * 所以除了收内存里那一队，还要**落盘**。两件事都做，不是二选一：不落盘就是刷新
-       * 之后又自己亮起来；不收队列就是这一屏还画着。
+       * 之后点任意一张卡重新进入（`toggleChangePreview`），不靠这里留什么记号。
        */
-      liveExit: () => {
-        runLive({ kind: "exit", now: Date.now() });
-        void setLiveModeEnabled(false);
-      },
+      liveExit: () => runLive({ kind: "exit", now: Date.now() }),
       /**
        * 「让 agent 按新原文重出」拟好的那句话，交到创作页的「协作」那一段去。
        *
@@ -5723,26 +5946,106 @@ function SessionState({
       },
       noteProposalLocated: (itemId, target, derivedFromItemId, rank) => {
         /*
-          同一条重新定位（作者改了字、提议漂了）要**再送一次**：状态机那一支会把它合到
-          原来那一条上、位置不动、并在正亮着时闪一下。所以这里比的是**那一份变没变**，
-          不是「送过没有」——面板每次重读都会把整批原样报一遍，只按「送过没有」判的话
-          真的改了也送不出去，按「每次都送」判的话没改也会一直闪。
+          面板每次重读都会把整批原样报一遍，所以这里比的是**那一份变没变**，不是「报过没有」。
+          两样分开比：
+
+          - **提议本身**（`sig`，判定层那一份画法）：变了是「这一处变了」——流过来的那一条合到
+            原来那一处上、正亮着就闪一下；
+          - **底稿**（`shot.chapterText`）：画法没变、底变了，是作品在它底下变了（同一章里另一条
+            刚被应用，而它的位置没挪）。这时悄悄换成新底（`retarget`），**不算**「这一处变了」。
+            ~~只比 `sig`，一样就原样返回~~——那样它一直拿应用之前的旧快照拼，屏幕上把刚应用
+            的那一截画成「要撤回」（CONTROL 2026-09-23 D）。
         */
+        const had = liveCardsRef.current.get(itemId);
+        /*
+          **记过结论的，再报「待处理」一律当旧消息。** 每张卡底下各挂一个面板、各读各的清单：
+          一张卡在侧栏上被采纳，只有它自己那个面板先重读；别的面板手里还是旧清单，作品一变
+          （那一条的改动写进了正文）就照旧清单再报一遍「它待处理」——这一份要是照收，刚处理的
+          那一条就在目录里复活了，下一次进入预览它又回到队列里。后端的状态只会从待处理走向有
+          结论（撤回之后是 `reverted`，也是终态），今天没有一条路会退回待处理。
+        */
+        if (had !== undefined && had.outcome !== null) return;
         const sig =
           target === null ? "-" : `${target.kind}|${JSON.stringify(target.paint)}`;
-        const had = liveLocatedRef.current.get(itemId);
-        if (had !== undefined && had.sig === sig) return;
-        liveLocatedRef.current.set(itemId, {
-          shot: target === null ? null : shotOf(target),
+        const shot = target === null ? null : shotOf(target);
+        liveCardsRef.current.set(itemId, {
+          shot,
           sig,
           derivedFrom: derivedFromItemId,
           rank,
+          outcome: null,
         });
-        liveFiredRef.current.delete(itemId);
-        fireReadyProposals();
+        const state = liveRef.current;
+        const queued = state.queue.some((one) => one.versions.includes(itemId));
+        if (queued) {
+          if (had === undefined || had.sig !== sig) {
+            if (liveArrivedRef.current.has(itemId)) {
+              runLive({
+                kind: "proposed",
+                itemId,
+                target: shot,
+                derivedFrom: derivedFromItemId,
+                rank,
+                now: Date.now(),
+              });
+            } else {
+              runLive({ kind: "retarget", itemId, target: shot });
+            }
+            return;
+          }
+          if (had.shot?.chapterText !== shot?.chapterText) {
+            runLive({ kind: "retarget", itemId, target: shot });
+          }
+          return;
+        }
+        if (had !== undefined && had.outcome === null && had.sig === sig) return;
+        if (liveArrivedRef.current.has(itemId)) {
+          liveFiredRef.current.delete(itemId);
+          fireReadyProposals();
+          return;
+        }
+        /*
+          **预览开着时晚一步读回来的待处理，接进这一次的队列**：面板分批读、重读都会晚到，不接
+          的话作者进来那一刻面板只读回了一半，总数就少了后一半。预览没开就只记在目录里——首次
+          打开一条对话不被历史提议拽着走（CONTROL 2026-09-23 第 5 条）。
+        */
+        if (state.open) {
+          const seeded = seedOf(itemId);
+          if (seeded !== null) runLive({ kind: "restored", items: [seeded], now: Date.now() });
+        }
       },
-      noteProposalSettled: (itemId) =>
-        runLive({ kind: "settled", itemId, now: Date.now() }),
+      noteProposalSettled: (itemId, outcome = "adopted", applied = null, rank) => {
+        /*
+          **有结论的那一条留在目录里**，记着它现在是哪一档、怎么画（作者 2026-09-23：「完成的
+          卡片不自动从队列中去除」）。~~结论一落就从目录里删掉，重开时不复活~~——「不复活」
+          今天由「进入预览只收待处理的」守着（`enterPreview`），不靠删。
+
+          在这一次的队列里就原位换画法：已应用、对得上的画淡一档，别的不画、胶囊上说一句。
+        */
+        const had = liveCardsRef.current.get(itemId);
+        const shot: LiveShot | null =
+          applied === null ? null : { target: applied.target, chapterText: applied.chapterText };
+        const sig = applied === null ? "-" : JSON.stringify(applied.target.paint);
+        if (
+          had !== undefined &&
+          had.outcome === outcome &&
+          had.sig === sig &&
+          (had.shot?.chapterText ?? null) === (shot?.chapterText ?? null)
+        ) {
+          return;
+        }
+        liveCardsRef.current.set(itemId, {
+          shot,
+          sig,
+          derivedFrom: had?.derivedFrom ?? null,
+          rank: rank ?? had?.rank ?? Number.MAX_SAFE_INTEGER,
+          outcome,
+        });
+        liveArrivedRef.current.delete(itemId);
+        if (liveRef.current.queue.some((one) => one.versions.includes(itemId))) {
+          runLive({ kind: "decided", itemId, outcome, target: shot, now: Date.now() });
+        }
+      },
       noteRoundStart: () => runLive({ kind: "round", now: Date.now() }),
       noteChangeDecision: () => setChangeDecisionCount((seen) => seen + 1),
       requestSelection,

@@ -16,6 +16,7 @@ import {
   type ChangePreview,
 } from "./ChangeListPanel";
 import { liveTargetOf, type LiveTarget } from "../liveTarget";
+import { discardWithoutNote } from "../test-setup";
 
 /**
  * **L2 那一层包成 `vi.fn`，真实现照跑。**
@@ -594,7 +595,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     const sent = onChapter();
     const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    discardWithoutNote(await screen.findByRole("button", { name: "放弃" }));
 
     expect(seen.previewed).toEqual([]);
     // 而这一下**确实按下去了**。少了这条，上面那句只是在说「什么也没发生」——
@@ -743,7 +744,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
-    fireEvent.click(inRow(0, "放弃"));
+    discardWithoutNote(inRow(0, "放弃"));
 
     // 「已放弃」上了屏，说明那次 PATCH + 重读已经走完；这时候才谈得上灯该不该熄。
     expect(await screen.findByText("已放弃")).toBeTruthy();
@@ -760,7 +761,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
-    fireEvent.click(inRow(1, "放弃"));
+    discardWithoutNote(inRow(1, "放弃"));
     expect(await screen.findByText("已放弃")).toBeTruthy();
 
     // 熄灯住在 effect 里，可能落在下一次提交上。多冲刷一次再断言，免得这条
@@ -787,7 +788,7 @@ describe("面板 · 点这一条就在正文上看", () => {
 
     // 服务端那边 X 已经被顶掉了；作者这一侧还什么都不知道。
     items[0].status = "superseded";
-    fireEvent.click(inRow(1, "放弃"));
+    discardWithoutNote(inRow(1, "放弃"));
 
     expect(await screen.findByText("已被同组另一条顶掉")).toBeTruthy();
     await waitFor(() => expect(seen.lit).toBeNull());
@@ -1131,7 +1132,7 @@ describe("面板 · 动手之前先留一个回得去的点", () => {
     const sent = pair();
     const { seen } = mount(chapter);
 
-    fireEvent.click((await screen.findAllByRole("button", { name: "放弃" }))[0]);
+    discardWithoutNote((await screen.findAllByRole("button", { name: "放弃" }))[0]);
     expect(await screen.findByText("已放弃")).toBeTruthy();
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
@@ -2981,7 +2982,7 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     const row = () => screen.getAllByRole("listitem")[0];
     await waitFor(() => expect(within(row()).getByText("待你处理")).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: "放弃" }));
+    discardWithoutNote(screen.getByRole("button", { name: "放弃" }));
     await waitFor(() => expect(within(row()).getByText("已放弃")).toBeInTheDocument());
     expect(within(row()).queryByText("待你处理")).toBeNull();
   });
@@ -3006,7 +3007,7 @@ describe("面板 · 做了决定报一声", () => {
     const onDecision = vi.fn();
     mount({ c1: CHAPTER }, "idle", { onDecision });
 
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    discardWithoutNote(await screen.findByRole("button", { name: "放弃" }));
     await waitFor(() => expect(onDecision).toHaveBeenCalledTimes(1));
   });
 
@@ -3046,7 +3047,7 @@ describe("面板 · 做了决定报一声", () => {
     const onDecision = vi.fn();
     mount({ c1: CHAPTER }, "idle", { onDecision });
 
-    fireEvent.click(await screen.findByRole("button", { name: "放弃" }));
+    discardWithoutNote(await screen.findByRole("button", { name: "放弃" }));
     await waitFor(() => expect(patched).toBe(1));
     // 失败那一支之后还有一次重读；等它走完再看。
     await act(async () => {

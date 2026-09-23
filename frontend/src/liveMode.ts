@@ -3,7 +3,14 @@
  *
  * 作者要的是：AI 每出一条提议，主界面就跳过去，在原内容上画红删绿增；一轮里多条
  * 严格按产生顺序逐条来，每处至少停约 5 秒；作者自己点过前进 / 后退之后，本轮就别
- * 再抢他的屏幕了，新到的排着队、告诉他「还有 N 处没看」，下一轮再恢复自动跳。
+ * 再抢他的屏幕了，新到的照样排队，下一轮再恢复自动跳。
+ *
+ * ## 偏好和「当前预览」是两件事（作者 2026-09-22 修订）
+ *
+ * `enabled` 是设置里那个勾（跟人走、持久化）；`active` 是这一次预览开没开。胶囊上的「退出」
+ * 只把后者关掉、不碰前者；之后点任意一张提议卡就重新进入（`entered` + `restored`），当前对话
+ * 全部仍待处理的那几条一起进队。~~退出 = 关掉全局开关~~（2026-09-14 定稿，09-22 作者推翻：
+ * 「点击胶囊中退出 live mode 指的是退出预览模式，设置中不要取消勾选开启 live mode」）。
  *
  * ## 为什么是一份纯函数
  *
@@ -52,7 +59,13 @@ export const LIVE_MIN_DWELL_MS = 5000;
 export type LiveQueued<T> = {
   /** **正画着的那一版**。同一处有好几版时，它是 `versions` 里的一个。 */
   itemId: string;
-  target: T;
+  /**
+   * 画什么。**`null` = 这一处画不出来**：定位不住的待处理，已放弃 / 已作废 / 已撤回的，
+   * 以及已应用但对不上、或者这一族还没有「已应用」画法的。它们照样占一个位置——这一次
+   * 预览的队列进来了几张卡，总数就是几（作者 2026-09-23）；走到那一处不画、不锁，胶囊上
+   * 说一句为什么（`liveNote`）。
+   */
+  target: T | null;
   /**
    * 这一处的各版，按产生顺序，含正画着的那一版（作者没点过「在此基础上继续修改」时
    * 就只有一条）。
@@ -81,15 +94,58 @@ export type LiveQueued<T> = {
   arrivedAt: number;
   /** 同一条又来一次的时刻；没更新过是 null。界面据此高亮「这一处变了」。 */
   changedAt: number | null;
-  /** 第一次亮起来的时刻；没亮过是 null。「还有 N 处没看」数的就是这些。 */
+  /**
+   * 第一次亮起来的时刻；没亮过是 null。「下一处没看过的是谁」按它找（`firstUnseen`），
+   * 「走过的」浅影也按它认（`liveTrail`）。
+   *
+   * ~~胶囊上「还有 N 处没看」数的就是这些~~：那句话作者 2026-09-22 让撤了（「胶囊中还有
+   * X 处没看的提示去掉」）。这一格照旧记，只是不画。
+   */
   revealedAt: number | null;
-  /** 作者已经应用 / 放弃了这一条：它不再有 diff 可画，跳转时跳过去。 */
-  settled: boolean;
+  /**
+   * 这一条现在的结论；`null` 是还待处理。
+   *
+   * ~~`settled: boolean`，处理掉的那一条跳转时跳过去~~——作者 2026-09-23：「完成的卡片不
+   * 自动从队列中去除，也就是说在当前次的队列中显示的卡片不变」。处理过的留在原位、总数
+   * 不变、前进后退照样经过它；已应用的画淡一档，别的只标一句。
+   */
+  outcome: LiveOutcome | null;
+  /**
+   * 这一处是 AI 这一次回答里**流过来**的（到达 + 定位合上）。**只有这种会被自动跳到**：
+   * 进入预览时整批算进来的那些是这条对话里早就摆着的，作者自己在翻，不是刚到的——拿它们
+   * 自动跳，一轮新回答开头屏幕就会先被拽去最早那一张旧卡。
+   */
+  streamed: boolean;
+};
+
+/** 一条提议的结论，名字照后端 `ChangeStatus`（`pending` 之外那五档）。 */
+export type LiveOutcome = "adopted" | "rejected" | "superseded" | "stale" | "reverted";
+
+/** 进入预览时算进队列的一条（`entered` / `restored` 用）。 */
+export type LiveSeed<T> = {
+  itemId: string;
+  target: T | null;
+  derivedFrom: string | null;
+  rank: number;
+  outcome: LiveOutcome | null;
 };
 
 export type LiveState<T> = {
-  /** 全局开关。点「退出」就是关掉它；持久化是 L9 的事，这一层只吃这个值。 */
+  /** 全局持久化偏好；退出当前预览不会改它。 */
   enabled: boolean;
+  /**
+   * 这一次预览开没开——和上面那个勾是两件事（作者 2026-09-22）。胶囊上「退出」只把它关掉；
+   * 关着的时候 AI 新提的不自动跳，作者点一张卡才重新开。
+   */
+  active: boolean;
+  /**
+   * 这一次预览的队列**算过没有**（作者 2026-09-23：「当每次离开 preview，重新进入时，会计算
+   * 新的待处理队列」）。进入那一刻算一次：这条对话里所有还待处理的，按卡片次序；之后只往里
+   * 加（AI 新提的接在后面），处理过的不拿掉。退出、换对话、设置里关掉，回到没算过。
+   *
+   * 首次打开页面时预览是开着的（`active`）但队列没算过：第一条流过来的提议到了才算。
+   */
+  open: boolean;
   /**
    * 本轮的提议，**按 `rank` 排**——也就是卡片从上往下那一份次序。
    *
@@ -108,9 +164,39 @@ export type LiveState<T> = {
 };
 
 export type LiveEvent<T> =
-  /** 作者在设置页或协作栏把 live mode 打开：从头开始，不继承上一次的队列。 */
+  /** 当前预览从空队列重新开起来（换对话之后）。偏好开着才送。 */
   | { kind: "enable"; now: number }
-  /** 作者点「退出」：清空队列，关掉开关。 */
+  /**
+   * 作者点了一张提议卡，**等于进入 live**（作者 2026-09-22：「当点击卡片时应该再次自动进入
+   * live mode 模式」）：当前预览开起来，但本轮不自动跳——作者正在自己挑看哪一条。
+   *
+   * ~~`reopen`~~：Codex 起的名字，只想着「退出之后再点」。CONTROL 09-23 定了首次加载后点
+   * 卡也走这一条（第 5 条），它就不止是「重开」了。
+   *
+   * 队列里放什么不在这里：紧接着的 `restored` 放当前对话全部待处理，`picked` 选中所点那条。
+   */
+  | {
+      kind: "entered";
+      items: readonly LiveSeed<T>[];
+      /**
+       * 本轮停不停自动跳。作者点卡进来的是 `true`（他在自己翻）；AI 提了新的、预览没开所以
+       * 顺势进来的是 `false`——紧跟着那一条就该自动亮。
+       */
+      manual: boolean;
+      now: number;
+    }
+  /**
+   * 进入预览之后，面板**晚一步才读回来**的那几条补进这一次的队列（面板分批读、重读都会晚到）。
+   *
+   * **只插，不跳、不闪、不改已经在队里的**：它补的是「总数」，不是一次到达。
+   */
+  | { kind: "restored"; items: readonly LiveSeed<T>[]; now: number }
+  /** 设置页主动改变持久化偏好；关闭同时结束当前预览、挡住之后的新提议。 */
+  | { kind: "preference"; enabled: boolean; now: number }
+  /**
+   * 作者点胶囊上的「退出」：**只结束当前预览**——队列清空、diff 收掉、解锁，偏好不动
+   * （作者 2026-09-22：「点击胶囊中退出 live mode 指的是退出预览模式，设置中不要取消勾选」）。
+   */
   | { kind: "exit"; now: number }
   /**
    * AI 出了一条提议。`target` 为 null = 定位不住。
@@ -135,6 +221,8 @@ export type LiveEvent<T> =
       target: T | null;
       /** 同 `proposed`：卡片从上往下那一份次序里的名次。见 `LiveQueued.rank`。 */
       rank: number;
+      /** 点的是一张已经有结论的卡（它不在这一次的队列里时，照这个结论插进去）。 */
+      outcome?: LiveOutcome | null;
       now: number;
     }
   /** 作者点了胶囊上的前进 / 后退。 */
@@ -142,15 +230,26 @@ export type LiveEvent<T> =
   /**
    * 这一处不看了：再点一次那张亮着的卡、作者自己换到别的章去、或者那一行从清单上没了。
    *
-   * 和 `exit` 分开：`exit` 是「live mode 别再管我」——开关关掉、队列清空；`dismiss`
-   * 只是把光标收回来，**队列一条不动、开关一格不动**。没看过的还是没看过，作者只是
+   * 和 `exit` 分开：`exit` 是「这一次预览到此为止」——队列清空、当前预览停掉；`dismiss`
+   * 只是把光标收回来，**队列一条不动、预览照旧开着**。没看过的还是没看过，作者只是
    * 从这一处走开了，侧栏里它们照旧待处理。
    *
    * 也**不顺势亮下一条**：作者刚做的动作就是「别看了」，紧接着弹出另一处 diff 是抢屏。
    */
   | { kind: "dismiss" }
-  /** 作者应用 / 放弃了这一条。 */
-  | { kind: "settled"; itemId: string; now: number }
+  /**
+   * 这一条的结论变了：作者（在侧栏或胶囊上）应用 / 放弃 / 撤销了它，或者同组另一版被采纳、
+   * 它被顶掉了。`target` 是它此刻该怎么画（已应用且对得上 → 淡一档的那一份；别的 → `null`）。
+   *
+   * **原位不动、光标不动、不往下跳**（作者 2026-09-23：「完成的卡片不自动从队列中去除」）。
+   * ~~应用完就放行下一条，不再等满 5 秒~~——那是「处理掉的离队」那一版的规矩。
+   */
+  | { kind: "decided"; itemId: string; outcome: LiveOutcome | null; target: T | null; now: number }
+  /**
+   * 这一条要改画另一份，别的一概不动（不记「这一处变了」、不闪）：作品在它底下变了（同一章
+   * 前面一条刚被应用），判定层给它重新定了位。见会话里 `noteProposalLocated` 那一段。
+   */
+  | { kind: "retarget"; itemId: string; target: T | null }
   /** 新一轮 AI 回答开始：恢复自动跳。 */
   | { kind: "round"; now: number }
   /** 外面约好的那一刻到了。 */
@@ -178,6 +277,8 @@ export type LiveKind = "ordinary" | "waiting" | "showing";
 export function liveInit<T>(enabled: boolean): LiveState<T> {
   return {
     enabled,
+    active: enabled,
+    open: false,
     queue: [],
     showing: -1,
     shownAt: Number.NEGATIVE_INFINITY,
@@ -194,123 +295,117 @@ export function liveReduce<T>(
   switch (event.kind) {
     case "enable":
       /*
-        重新打开是从头开始：上一次退出时手上那一队提议，作者已经用脚投过票了。
+        今天只有「换了一条对话」那一处送它，紧跟在 `exit` 后面：这一下只把预览重新开起来，
+        队列没算过（`open: false`）——这条对话里 AI **新提**的第一条到了才算，首次打开 /
+        换对话不自动补亮历史（CONTROL 2026-09-23 第 5 条）。
 
-        **`liveInit` 这一下今天是等价变异**：`exit` 已经把队列清空了（它回的也是
-        `liveInit`），关着的那段时间里新来的又被下面 `proposed` 开头那一句挡在门外，
-        所以重新打开时手上本来就没有东西可补。换成 `{ ...state, enabled: true }` 全量
-        照样绿（试过）。留着 `liveInit` 是因为它把「从头开始」写成了一句话，而不是靠
-        「反正也没东西」这个巧合——但它**不算已验证**。
+        ~~`liveInit<T>(true)`，从头开始~~：那时它还兼着「设置里重新打开」。设置那一路
+        2026-09-21 起走 `preference`。
       */
-      return { state: state.enabled ? state : liveInit<T>(true), effects };
+      return { state: { ...state, enabled: true, active: true, manual: false }, effects };
+
+    case "entered": {
+      /*
+        **进入预览：这一次的队列就是这一份，算一次。** 作者点了一张卡（「当点击卡片时应该再次
+        自动进入 live mode 模式」），或者 AI 在预览没开时提了新的、或者设置里重新打开——三处
+        都由会话把这条对话此刻的待处理整批递进来。
+
+        整批进来的这些都不会自己亮（`streamed: false`）：它们是早就摆着的卡。作者点卡进来的
+        那一次本轮还停掉自动跳（`manual`），之后流过来的新提议等 `round` 那一下再放开。
+      */
+      if (!state.enabled) return { state, effects };
+      let next: LiveState<T> = {
+        ...state,
+        active: true,
+        open: true,
+        manual: event.manual,
+        queue: [],
+        showing: -1,
+        shownAt: Number.NEGATIVE_INFINITY,
+        unlocatable: [],
+      };
+      next = seed(next, event.items, event.now, false);
+      return { state: next, effects };
+    }
+
+    case "restored":
+      if (!state.enabled || !state.open) return { state, effects };
+      return { state: seed(state, event.items, event.now, false), effects };
+
+    case "preference":
+      return {
+        state: { ...liveInit<T>(event.enabled), active: event.enabled },
+        effects,
+      };
 
     case "exit":
-      return { state: liveInit<T>(false), effects };
+      /*
+        只结束这一次预览：队列、光标、自动跳全清，偏好原样（见 `exit` 事件上那一段）。
+        下一次进入重新算队列——这一次里处理过的，下一次就不在了。
+      */
+      return { state: { ...liveInit<T>(state.enabled), active: false }, effects };
 
     case "round": {
-      // 只把「本轮别自动跳」放掉。队列不清：没看过的提议还是没看过，清掉等于
-      // 悄悄把它们从作者眼前拿走，而侧栏里它们还待处理着。
+      // 只把「本轮别自动跳」放掉。队列不清：这一次预览里的卡一张不少。
       const resumed = state.manual ? { ...state, manual: false } : state;
       /*
-        放开那道闸之后**当场再问一次「该亮谁了」**。不问的话，上一轮排着没看的那几条
-        会一直停在原地等——`manual` 亮着的那段时间里谁都没约过下一次醒来（`reveal` 只在
-        自动跳开着的时候约），于是新一轮要是没再提出新提议，它们就再也不会自己亮。
+        放开那道闸之后**当场再问一次「该亮谁了」**。不问的话，上一轮流过来、还没亮过的那几条
+        会一直停在原地等——`manual` 亮着的那段时间里谁都没约过下一次醒来。
 
-        走 `advance` 不是直接 `reveal`：最短停留那道闸照旧管着（`advance` 会在没停够时
-        改约一次醒来）。
+        走 `advance` 不是直接 `reveal`：最短停留那道闸照旧管着。
       */
       return { state: advance(resumed, event.now, effects), effects };
     }
 
     case "proposed": {
-      // 退出之后新到的提议不再自动亮，也不排队——普通模式没有这条队。
-      if (!state.enabled) return { state, effects };
-      if (event.target === null) {
-        return { state: markUnlocatable(state, event.itemId), effects };
-      }
+      // 退出之后新到的提议不再自动亮，也不排队：作者点一张卡才重新进入。
+      if (!state.enabled || !state.active) return { state, effects };
       const at = indexOfItem(state.queue, event.itemId);
-      const from =
-        at >= 0 || event.derivedFrom === null
-          ? -1
-          : indexOfItem(state.queue, event.derivedFrom);
       let next: LiveState<T>;
-      if (at < 0 && from >= 0) {
+      if (at < 0) {
         /*
-          **「在此基础上继续修改」改出来的那一版：并进原来那一处，当它的新一版。**
-
-          位置不动（`arrivedAt` 原样留着）：作者眼里这还是那一处，不是队尾新来的一处。
-          画的那一版换成新的——他刚要的就是这一版。
-
-          **作者眼下在不在这一处，决定「看没看过」怎么算**：
-
-          - 不在（在看别处、或者走开了）：这一处重新算**没看过**，自动跳该再带他回来。
-            不清的话，他写完一句「这段再收一点」、AI 答完，屏幕上一动不动——而新一版
-            明明已经到了。
-          - 就在这一处：新一版当着他的面换上去（画的那一版跟着换），再记一笔「没看过」
-            就成了胡说——胶囊会一边画着这一版一边说「还有 1 处没看」。这一档改用原地闪
-            一下（`highlight`），和「同一条又更新了」那一档同一个说法。
+          新到的一条接进这一次的队列（按名次——新一轮的卡名次靠后，自然接在队尾），**总数
+          加一**。定位不住的也占一个位置：它是一张待处理的卡，只是主界面画不出来。
         */
-        const kept = state.queue[from];
-        const watching = liveShowing(state) !== null && from === state.showing;
-        next = {
-          ...state,
-          queue: replaceAt(state.queue, from, {
-            ...kept,
-            itemId: event.itemId,
-            target: event.target,
-            versions: [...kept.versions, event.itemId],
-            changedAt: event.now,
-            revealedAt: watching ? kept.revealedAt : null,
-          }),
-          unlocatable: dropId(state.unlocatable, event.itemId),
-        };
-        if (watching) {
-          effects.push({ kind: "highlight", itemId: event.itemId });
-        }
-      } else if (at < 0) {
-        /*
-          **按 `rank` 插进去，不是 `push` 到队尾。**
-
-          `push` 排出来的是「变得可用的次序」，不是作者在清单上读到的次序——那正是作者
-          2026-09-20 报的毛病。插入会挪动 `showing` 那个下标，所以两样一起算
-          （`insertByRank`）。
-        */
-        next = {
-          ...state,
-          ...insertByRank(state.queue, state.showing, {
-            itemId: event.itemId,
-            target: event.target,
-            versions: [event.itemId],
-            rank: event.rank,
-            arrivedAt: event.now,
-            changedAt: null,
-            revealedAt: null,
-            settled: false,
-          }),
-          unlocatable: dropId(state.unlocatable, event.itemId),
-        };
+        next = enqueue(
+          state,
+          { ...event, outcome: null, streamed: true },
+          event.now,
+          effects,
+        );
+        if (event.target === null) next = markUnlocatable(next, event.itemId);
       } else if (state.queue[at].itemId !== event.itemId) {
         /*
           报上来的是这一处**没在画**的那一版（作者切回了第 1 版，而面板每次重读会把这
           一处的每一版都报一遍）。它的落点不能盖到正画着的那一版头上——那样屏幕上就是
           「卡说的是第 1 版，画的位置是第 2 版的」。这一拍什么都不做。
         */
-        return {
-          state: { ...state, unlocatable: dropId(state.unlocatable, event.itemId) },
-          effects,
-        };
+        return { state, effects };
       } else {
-        // 同一条又来一次：合到原来那一条上，不排第二次，位置也不动。
+        /*
+          同一条又来一次：合到原来那一条上，不排第二次，位置也不动。
+
+          **两种「又来一次」**：它是进入预览时整批算进来的（`streamed: false`），现在才真正
+          流到——这是它的到达，标成流过来的、可以自动跳，**不**记「这一处变了」（面板常常
+          比对话那一侧先读到它）；或者它本来就是流过来的，内容又长出来了——记一笔、正亮着
+          就闪一下。
+        */
+        const held = state.queue[at];
+        const arriving = !held.streamed;
         next = {
           ...state,
           queue: replaceAt(state.queue, at, {
-            ...state.queue[at],
+            ...held,
             target: event.target,
-            changedAt: event.now,
+            streamed: true,
+            changedAt: arriving ? held.changedAt : event.now,
           }),
-          unlocatable: dropId(state.unlocatable, event.itemId),
+          unlocatable:
+            event.target === null
+              ? addId(state.unlocatable, event.itemId)
+              : dropId(state.unlocatable, event.itemId),
         };
-        if (at === state.showing) {
+        if (!arriving && at === state.showing && event.target !== null) {
           effects.push({ kind: "highlight", itemId: event.itemId });
         }
       }
@@ -318,11 +413,11 @@ export function liveReduce<T>(
     }
 
     case "picked": {
-      if (event.target === null) {
-        return { state: markUnlocatable(state, event.itemId), effects };
-      }
       // 普通模式下这就是「单条预览」：队列里只留作者点的这一条。
-      if (!state.enabled) {
+      if (!state.enabled || !state.active) {
+        if (event.target === null) {
+          return { state: markUnlocatable(state, event.itemId), effects };
+        }
         const only: LiveQueued<T> = {
           itemId: event.itemId,
           target: event.target,
@@ -331,7 +426,8 @@ export function liveReduce<T>(
           arrivedAt: event.now,
           changedAt: null,
           revealedAt: null,
-          settled: false,
+          outcome: null,
+          streamed: false,
         };
         const seeded: LiveState<T> = {
           ...state,
@@ -344,9 +440,8 @@ export function liveReduce<T>(
       const at = indexOfItem(state.queue, event.itemId);
       if (at < 0) {
         /*
-          作者点的这一条还没入队（它定位过、但那一刻没送进来）。**同样按 `rank` 插**，
-          不是 `push` 到队尾：队列的次序是作者在清单上读到的那一份，不因为「谁先被点开」
-          而变。插完再亮的是**它自己那一格**，所以拿插入后的下标，不是 `length - 1`。
+          作者点的这一条不在这一次的队列里（面板还没报上来，或者预览开着时点了一张早就处理过
+          的卡）。**按 `rank` 插**，不是 `push` 到队尾：队列的次序是作者在清单上读到的那一份。
         */
         const placed = insertByRank(state.queue, state.showing, {
           itemId: event.itemId,
@@ -356,12 +451,16 @@ export function liveReduce<T>(
           arrivedAt: event.now,
           changedAt: null,
           revealedAt: null,
-          settled: false,
+          outcome: event.outcome ?? null,
+          streamed: false,
         });
         const appended: LiveState<T> = {
           ...state,
           ...placed,
-          unlocatable: dropId(state.unlocatable, event.itemId),
+          unlocatable:
+            event.target === null
+              ? addId(state.unlocatable, event.itemId)
+              : dropId(state.unlocatable, event.itemId),
         };
         return {
           state: reveal(
@@ -376,8 +475,7 @@ export function liveReduce<T>(
       /*
         **这条路同时是「切版本」那一下。** 作者点的可能是这一处**另一版**的卡（侧栏里
         两版并排摆着），也可能是胶囊上的「第 1 / 2 版」——两处按下去都是一句「这一处，
-        现在给我画这一版」。所以 `itemId` 跟着换：不换的话，屏幕上那一处画的还是原来
-        那一版，而作者刚点的是另一版。
+        现在给我画这一版」。所以 `itemId` 跟着换。
       */
       const refreshed: LiveState<T> = {
         ...state,
@@ -386,7 +484,6 @@ export function liveReduce<T>(
           itemId: event.itemId,
           target: event.target,
         }),
-        unlocatable: dropId(state.unlocatable, event.itemId),
       };
       return { state: reveal(refreshed, at, event.now, effects), effects };
     }
@@ -394,24 +491,42 @@ export function liveReduce<T>(
     case "stepped": {
       // 按下去就算作者接管了本轮——哪怕这一下没地方可去（已经在头 / 尾）。
       const taken: LiveState<T> = { ...state, manual: true };
-      const to = neighbour(taken.queue, taken.showing, event.delta);
-      if (to < 0) return { state: taken, effects };
+      const to = taken.showing + event.delta;
+      if (to < 0 || to >= taken.queue.length) return { state: taken, effects };
       return { state: reveal(taken, to, event.now, effects), effects };
     }
 
-    case "settled": {
+    case "decided": {
       const at = indexOfItem(state.queue, event.itemId);
-      if (at < 0 || state.queue[at].settled) return { state, effects };
-      // `showing` 是作者停在第几条这个光标，**不动**：它被处理掉了不等于作者回到
-      // 了队首。不然「应用当前这一条，再点前进」会跳回第一条去，而不是下一条。
-      // 这一条还画不画、锁不锁、拦不拦下一条，全由 `settled` 经 `liveShowing` 说了
-      // 算：同一个判据只存这一处，不在这里再置一次光标当第二道闸——两道等价的闸门
-      // 谁都以为对方守着，拆掉一道时测试还是绿的。
+      if (at < 0) return { state, effects };
+      const held = state.queue[at];
+      // 面板每次重读都会把有结论的那几条再报一遍：结论、画法都没变就原样返回。
+      if (held.outcome === event.outcome && held.target === event.target) {
+        return { state, effects };
+      }
       const marked: LiveState<T> = {
         ...state,
-        queue: replaceAt(state.queue, at, { ...state.queue[at], settled: true }),
+        queue: replaceAt(state.queue, at, {
+          ...held,
+          outcome: event.outcome,
+          target: event.target,
+        }),
       };
-      return { state: advance(marked, event.now, effects), effects };
+      // `showing` 是作者停在第几处这个光标，**不动**：「胶囊停在它身上」。
+      return { state: marked, effects };
+    }
+
+    case "retarget": {
+      const at = indexOfItem(state.queue, event.itemId);
+      if (at < 0 || state.queue[at].itemId !== event.itemId) return { state, effects };
+      if (state.queue[at].target === event.target) return { state, effects };
+      return {
+        state: {
+          ...state,
+          queue: replaceAt(state.queue, at, { ...state.queue[at], target: event.target }),
+        },
+        effects,
+      };
     }
 
     case "dismiss":
@@ -426,67 +541,121 @@ export function liveReduce<T>(
 /**
  * 三态：由队列和「正在亮的是第几条」算出来，不另存一份。
  *
- * 光标停在一条已经应用 / 放弃掉的提议上时，屏幕上没有 diff 可画——它已经没有
- * 「改动前 / 改动后」两版了——所以不算 showing，作品也跟着解锁。
+ * 光标停在一处画不出来的那一条上（已放弃、定位不住……）时屏幕上没有 diff，所以不算
+ * showing，作品也跟着解锁。
  */
 export function liveKind<T>(state: LiveState<T>): LiveKind {
   if (liveShowing(state)) return "showing";
-  if (state.enabled && firstUnseen(state.queue) >= 0) return "waiting";
+  if (state.active && firstUnseen(state.queue) >= 0) return "waiting";
   return "ordinary";
 }
 
-/** 画着 diff 就锁住作品：要改字，先应用 / 放弃，或者退出。 */
+/**
+ * 画着 diff 就锁住作品：要改字，先应用 / 放弃，或者退出。
+ *
+ * **画着「已应用」那一份淡的也锁**（CONTROL 2026-09-23 F）：画的是预览，不是编辑器。
+ */
 export function liveIsLocked<T>(state: LiveState<T>): boolean {
   return liveKind(state) === "showing";
 }
 
-/** 正画着的那一条；光标落在已处理的那条上时没有东西可画。 */
-export function liveShowing<T>(state: LiveState<T>): LiveQueued<T> | null {
-  const at = state.showing;
-  if (at < 0) return null;
-  const item = state.queue[at];
-  return item.settled ? null : item;
+/** 光标停着的那一处，画不画得出来都算。没有光标是 `null`。 */
+export function liveCursor<T>(state: LiveState<T>): LiveQueued<T> | null {
+  return state.showing < 0 ? null : (state.queue[state.showing] ?? null);
 }
 
 /**
- * **本轮已经走过、还没处理掉的那几处**——当前这一条不在里面（作者 2026-09-20：「比如我
- * 添加了五个设定卡片，在 T step 中看不到前 T-1 个 step 的内容。应该保持前 T-1 个 step
- * 和最新的 T step 同时显示，前面的 T-1 个 step 可以是颜色非常浅的 diff，最后一个 step
+ * 正画着的那一条：光标停着、而且画得出来的（`target` 不是 `null`）。
+ *
+ * 已应用、对得上的那一条也在这里——画的是它自己记下的前后两版，淡一档（`liveFaint`）。
+ */
+export function liveShowing<T>(
+  state: LiveState<T>,
+): (LiveQueued<T> & { target: T }) | null {
+  const item = liveCursor(state);
+  if (item === null || item.target === null) return null;
+  return item as LiveQueued<T> & { target: T };
+}
+
+/** 正画着的那一条是不是「已应用」那一份（画淡一档）。 */
+export function liveFaint<T>(state: LiveState<T>): boolean {
+  return liveShowing(state)?.outcome === "adopted";
+}
+
+/**
+ * 光标停着的那一处，胶囊上要说的那一句：它有结论了、或者主界面画不出来。待处理而且画得出来
+ * 的是 `null`，什么都不说。
+ *
+ * 已应用的**画得出来也说**：淡一档那一份本身不说「这是已经采纳了的」，而作者 2026-09-23
+ * 要的正是「表示已被应用」。
+ */
+export function liveNote<T>(state: LiveState<T>): string | null {
+  const item = liveCursor(state);
+  if (item === null) return null;
+  if (item.outcome !== null) return OUTCOME_NOTE[item.outcome];
+  return item.target === null ? "在侧栏里看" : null;
+}
+
+const OUTCOME_NOTE: Record<LiveOutcome, string> = {
+  adopted: "已应用",
+  rejected: "已放弃",
+  superseded: "已作废",
+  stale: "已过期",
+  reverted: "已撤回",
+};
+
+/**
+ * **当前这一处前面、已经走过、还待处理的那几处**——当前这一条不在里面（作者 2026-09-20：
+ * 「比如我添加了五个设定卡片，在 T step 中看不到前 T-1 个 step 的内容。应该保持前 T-1 个
+ * step 和最新的 T step 同时显示，前面的 T-1 个 step 可以是颜色非常浅的 diff，最后一个 step
  * 是正常的 diff 显示。」）。
  *
- * **判据是「亮过」（`revealedAt !== null`），不是「排在当前这一条前面」**：作者按「上一处」
- * 退回去看时，排在他后面的那几处是**已经走过**的，照样该留在屏幕上；按下标切的话它们会
- * 凭空消失一片。
+ * 三道判据一起：亮过（`revealedAt !== null`）、**排在当前这一处前面**、还待处理。
  *
- * **次序就是队列的次序**（= 卡片从上往下那一份，见 `LiveQueued.rank`），不在这里另排：
- * 浅影的排布和卡片的排布必须是同一份，理由和队列那一段一字不差。
+ * ~~判据只是「亮过」，不看排在前后：作者按「上一处」退回去看时，排在他后面的那几处是已经
+ * 走过的，照样该留在屏幕上。~~ 作者 2026-09-22 12:43 报这就是 bug：「live mode 回退有问题，
+ * 比如从 7/8 前进到 8/8，再退回到 7/8，8/8 的内容仍然存在」。他说的「前 T-1 个 step」
+ * 按的是**此刻站在第几处**，不是「一路走过哪些」——退回第 7 处，T 就是 7。
  *
- * 已经应用 / 放弃的那几条**不在里面**：它们没有 diff 可画了（CONTROL 的口径：按现有规矩
- * 退出屏幕，不留浅影）。
+ * 有结论的不在里面：已应用的那一份只在光标停在它身上时画（淡一档，`liveFaint`），不和
+ * 走过的浅影叠成同一个浅度——两件事画成一个样子，作者分不出哪一处是「看过了」、哪一处
+ * 是「已经改进书里了」。
+ *
+ * 没有正在看的那一处时（走开了）不按位置切，亮过的都算：那时没有「此刻站在第几处」可比。
+ *
+ * **次序就是队列的次序**（= 卡片从上往下那一份，见 `LiveQueued.rank`），不在这里另排。
  */
-export function liveTrail<T>(state: LiveState<T>): readonly LiveQueued<T>[] {
-  const current = liveShowing(state);
+export function liveTrail<T>(
+  state: LiveState<T>,
+): readonly (LiveQueued<T> & { target: T })[] {
+  const current = liveCursor(state);
+  const here = state.showing;
   return state.queue.filter(
-    (one) => !one.settled && one.revealedAt !== null && one !== current,
+    (one, index): one is LiveQueued<T> & { target: T } =>
+      one.target !== null &&
+      one.outcome === null &&
+      one.revealedAt !== null &&
+      one !== current &&
+      (here < 0 || index < here),
   );
 }
 
 /**
  * 胶囊上那句「第 n / N 处」。
  *
- * `total` 数的是**这一轮一共提了几处**，已经应用 / 放弃掉的照旧算在里面：作者处理掉
- * 一条，分母就缩一格的话，「第 2 / 3 处」会在他眼皮底下跳成「第 2 / 2 处」，看着像
- * 少提了一条。`at` 是从 1 数起的第几处，**没有正在看的那一处时是 0**（走开了、或者
- * 刚处理完手上这一条）——不是 `null`，因为「还有 N 处没看」那句话这时候仍然要说。
+ * `total` 是**这一次预览的队列有几处**——进入时算的待处理，加上之后流过来的；这一次里处理
+ * 掉的**照旧算在里面**（作者 2026-09-23：「在当前次的队列中显示的卡片不变」）。`at` 是从 1
+ * 数起的第几处，**没有光标时是 0**（走开了）——胶囊这时候照旧在，退回「共 N 处」。光标停在
+ * 画不出来的那一处上照样报它的位置：它是一张卡，只是屏幕上没有 diff。
  *
- * 队列空着回 `null`：这一轮还没有可看的，胶囊整个不画。
+ * 队列空着回 `null`：这一次还没有可看的，胶囊整个不画。
  */
 export function livePosition<T>(
   state: LiveState<T>,
 ): { at: number; total: number } | null {
   if (state.queue.length === 0) return null;
   return {
-    at: liveShowing(state) === null ? 0 : state.showing + 1,
+    at: liveCursor(state) === null ? 0 : state.showing + 1,
     total: state.queue.length,
   };
 }
@@ -512,10 +681,16 @@ export function liveVersions<T>(
   };
 }
 
-/** 胶囊上那句「还有 N 处没看」。 */
+/**
+ * 还有几处没亮过（待处理的）。
+ *
+ * ~~胶囊上那句「还有 N 处没看」~~：作者 2026-09-22 让撤了那句话，这个数照旧算、照旧放进
+ * `session.liveNav`，只是界面上不再画。
+ */
 export function liveUnseenCount<T>(state: LiveState<T>): number {
-  return state.queue.filter((item) => !item.settled && item.revealedAt === null)
-    .length;
+  return state.queue.filter(
+    (item) => item.outcome === null && item.target !== null && item.revealedAt === null,
+  ).length;
 }
 
 /** 「有 N 处在侧栏里看」：定位不住、主界面画不出来的。 */
@@ -527,19 +702,20 @@ export function liveUnlocatableCount<T>(state: LiveState<T>): number {
  * 轮到下一条了吗。
  *
  * 三道闸，顺序就是作者的三条规矩：退出了不跳；作者接管了本轮不跳；当前这一处没停
- * 够 `LIVE_MIN_DWELL_MS` 不跳（只约一次醒来）。当前这一条已经被应用 / 放弃时不算
- * 「正在看」，最短停留自然也不拦它。
+ * 够 `LIVE_MIN_DWELL_MS` 不跳（只约一次醒来）。
+ *
+ * **只跳到流过来的那几条**（`streamed`）：进入预览时整批算进来的旧卡不会自己亮。
  */
 function advance<T>(
   state: LiveState<T>,
   now: number,
   effects: LiveEffect<T>[],
 ): LiveState<T> {
-  if (!state.enabled || state.manual) return state;
+  if (!state.enabled || !state.active || state.manual) return state;
   const next = firstUnseen(state.queue);
   if (next < 0) return state;
-  // 「正在看的那一处」走 `liveShowing`：光标落在已经应用 / 放弃掉的那条上时它是
-  // null，最短停留也就不再拦下一条——作者已经处理完了，没有理由让他再等满 5 秒。
+  // 「正在看的那一处」走 `liveShowing`：光标落在画不出来的那一条上（比如刚放弃掉的）时
+  // 它是 null，最短停留也就不再拦下一条。
   const current = liveShowing(state);
   if (current) {
     const until = state.shownAt + LIVE_MIN_DWELL_MS;
@@ -551,6 +727,10 @@ function advance<T>(
   return reveal(state, next, now, effects);
 }
 
+/**
+ * 光标挪到第 `index` 处。画得出来就跳过去画（`reveal` 效果）；画不出来的只挪光标——胶囊上
+ * 报它的位置和那一句为什么，屏幕不动。
+ */
 function reveal<T>(
   state: LiveState<T>,
   index: number,
@@ -567,7 +747,9 @@ function reveal<T>(
     // `revealedAt` 排序或者算「看了多久」，才轮得到它，那时要连测试一起补。
     revealedAt: item.revealedAt ?? now,
   });
-  effects.push({ kind: "reveal", itemId: item.itemId, target: item.target });
+  if (item.target !== null) {
+    effects.push({ kind: "reveal", itemId: item.itemId, target: item.target });
+  }
   const next: LiveState<T> = { ...state, queue, showing: index, shownAt: now };
   // 后面还排着没看的，就先约一次醒来：不然安静到没有新事件时，队列会停在这里。
   if (next.enabled && !next.manual && firstUnseen(queue) >= 0) {
@@ -576,25 +758,109 @@ function reveal<T>(
   return next;
 }
 
+/** 一批卡按名次放进队列：已经在里面的（按花名册认）不动，不跳、不闪。 */
+function seed<T>(
+  state: LiveState<T>,
+  items: readonly LiveSeed<T>[],
+  now: number,
+  streamed: boolean,
+): LiveState<T> {
+  let next = state;
+  // 先低名次后高名次：同一处的新一版要等它的上一版进了队才并得进去。
+  for (const one of [...items].sort((left, right) => left.rank - right.rank)) {
+    if (indexOfItem(next.queue, one.itemId) >= 0) continue;
+    // 并进同一处时它会说一声「闪一下」；这一拍没有新到的东西，那一声不往外送。
+    next = enqueue(next, { ...one, streamed }, now, []);
+    if (one.target === null && one.outcome === null) next = markUnlocatable(next, one.itemId);
+  }
+  return next;
+}
+
+/**
+ * 一条**还不在队里**的提议放进队列：是某一处的新一版就并进那一处，否则按 `rank` 插一格。
+ *
+ * `proposed`（刚到的）、`entered` / `restored`（进入预览时整批算的）共用这一份：同一条规矩
+ * 写两遍，两条路迟早排出两种次序。**不在这里问「该亮谁了」**——那是 `proposed` 自己的事。
+ */
+function enqueue<T>(
+  state: LiveState<T>,
+  item: {
+    itemId: string;
+    target: T | null;
+    derivedFrom: string | null;
+    rank: number;
+    outcome: LiveOutcome | null;
+    streamed: boolean;
+  },
+  now: number,
+  effects: LiveEffect<T>[],
+): LiveState<T> {
+  const from =
+    item.derivedFrom === null ? -1 : indexOfItem(state.queue, item.derivedFrom);
+  if (from >= 0) {
+    /*
+      **「在此基础上继续修改」改出来的那一版：并进原来那一处，当它的新一版。**
+
+      位置不动（`arrivedAt` 原样留着）：作者眼里这还是那一处，不是队尾新来的一处。
+      画的那一版换成新的——他刚要的就是这一版。
+
+      **作者眼下在不在这一处，决定「看没看过」怎么算**：
+
+      - 不在（在看别处、或者走开了）：这一处重新算**没看过**，自动跳该再带他回来。
+      - 就在这一处：新一版当着他的面换上去（画的那一版跟着换），再记一笔「没看过」
+        就成了胡说。这一档改用原地闪一下（`highlight`）。
+    */
+    const kept = state.queue[from];
+    const watching = liveShowing(state) !== null && from === state.showing;
+    if (watching) effects.push({ kind: "highlight", itemId: item.itemId });
+    return {
+      ...state,
+      queue: replaceAt(state.queue, from, {
+        ...kept,
+        itemId: item.itemId,
+        target: item.target,
+        versions: [...kept.versions, item.itemId],
+        changedAt: now,
+        revealedAt: watching ? kept.revealedAt : null,
+        outcome: item.outcome,
+        streamed: kept.streamed || item.streamed,
+      }),
+    };
+  }
+  /*
+    **按 `rank` 插进去，不是 `push` 到队尾。**
+
+    `push` 排出来的是「变得可用的次序」，不是作者在清单上读到的次序——那正是作者
+    2026-09-20 报的毛病。插入会挪动 `showing` 那个下标，所以两样一起算
+    （`insertByRank`）。
+  */
+  return {
+    ...state,
+    ...insertByRank(state.queue, state.showing, {
+      itemId: item.itemId,
+      target: item.target,
+      versions: [item.itemId],
+      rank: item.rank,
+      arrivedAt: now,
+      changedAt: null,
+      revealedAt: null,
+      outcome: item.outcome,
+      streamed: item.streamed,
+    }),
+  };
+}
+
 function markUnlocatable<T>(state: LiveState<T>, itemId: string): LiveState<T> {
   if (state.unlocatable.includes(itemId)) return state;
   return { ...state, unlocatable: [...state.unlocatable, itemId] };
 }
 
+/** 下一处该自动亮的：流过来的、还待处理、画得出来、还没亮过。 */
 function firstUnseen<T>(queue: readonly LiveQueued<T>[]): number {
-  return queue.findIndex((item) => !item.settled && item.revealedAt === null);
-}
-
-/** 前进 / 后退落在哪一条：跳过已处理的；`showing` 是 -1 时当作在队首之前。 */
-function neighbour<T>(
-  queue: readonly LiveQueued<T>[],
-  showing: number,
-  delta: 1 | -1,
-): number {
-  for (let at = showing + delta; at >= 0 && at < queue.length; at += delta) {
-    if (!queue[at].settled) return at;
-  }
-  return -1;
+  return queue.findIndex(
+    (item) =>
+      item.streamed && item.outcome === null && item.target !== null && item.revealedAt === null,
+  );
 }
 
 /**
@@ -639,6 +905,10 @@ function replaceAt<T>(
   item: LiveQueued<T>,
 ): readonly LiveQueued<T>[] {
   return queue.map((each, at) => (at === index ? item : each));
+}
+
+function addId(ids: readonly string[], itemId: string): readonly string[] {
+  return ids.includes(itemId) ? ids : [...ids, itemId];
 }
 
 function dropId(

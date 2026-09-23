@@ -1,0 +1,154 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { expect, test as base, type Page } from "@playwright/test";
+import { CAPSULE_WIDEST } from "../src/variants/liveCapsuleLayout";
+import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp");
+
+const test = base.extend<{ world: World }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+
+// 够宽，胶囊浮着（`FLOAT_MIN_WIDTH` 1280 以上）。
+test.use({ viewport: { width: 1440, height: 900 } });
+
+const THREAD = "e2e-live-queue";
+
+/** 同一段对话两轮、共三条待处理的正文改写，都落在第 3 章「青绫纸」。 */
+function twoRoundsOfThree(world: World) {
+  return proposeTextRounds(world, {
+    threadId: THREAD,
+    chapterId: "c3",
+    rounds: [
+      [
+        { exact: "被潮气浸透一角", text: "被雨气浸透了半边" },
+        // 这一条改完会变长，把后面那一条往后推：判据 D 看的就是它。
+        { exact: "浆色也对不上", text: "浆色怎么也仿不出来" },
+      ],
+      [{ exact: "南市方向有火光", text: "南边坊里有火光" }],
+    ],
+  });
+}
+
+/** 到创作页、站到第 3 章、从历史目录进这段对话。 */
+async function openConversation(page: Page) {
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  return sidebar;
+}
+
+async function shot(page: Page, name: string) {
+  await mkdir(SHOTS, { recursive: true });
+  await page.screenshot({ path: resolve(SHOTS, name), fullPage: false });
+}
+
+test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用仍 2/3、淡一档 → 前进 3/3 以新正文为底 → 撤销 → 退出再点 1/2", async ({
+  page,
+  world,
+}) => {
+  const created = twoRoundsOfThree(world);
+  expect(created.map((round) => round.length)).toEqual([2, 1]);
+
+  await page.goto("/");
+  let sidebar = await openConversation(page);
+  const heads = () => sidebar.getByRole("button", { name: "这一段可以照原样替换" });
+  await expect(heads()).toHaveCount(3, { timeout: 30_000 });
+
+  // 作者说的「刷新之后」：live 开着，页面重新加载，再回到这段对话。
+  await page.reload();
+  sidebar = await openConversation(page);
+  await expect(heads()).toHaveCount(3, { timeout: 30_000 });
+  // 首次打开：不自动跳、不出胶囊（CONTROL 2026-09-23 第 5 条）。
+  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  await expect(capsule).toHaveCount(0);
+
+  await heads().nth(1).click();
+  const position = capsule.locator("span.tabular-nums");
+  // 作者连报三次的那个：是 2/N（N = 这段对话的全部待处理），不是 1/1。
+  await expect(position).toHaveText("2/3");
+  await expect(page.getByLabel("正文预览")).toBeVisible();
+  // 胶囊多了批阅按钮之后，照旧在碰撞检查那个框的宽度里。
+  const width = (await page.locator("[data-live-capsule]").boundingBox())?.width ?? Infinity;
+  expect(width).toBeLessThanOrEqual(CAPSULE_WIDEST);
+  await shot(page, "live-queue-1-second-card-2of3.png");
+
+  // 胶囊上应用：留在原位、总数不变、淡一档；侧栏那张卡变「已采纳」。
+  await capsule.getByRole("button", { name: "应用" }).click();
+  await expect(sidebar.getByText("已采纳")).toBeVisible({ timeout: 15_000 });
+  await expect(position).toHaveText("2/3");
+  await expect(capsule.getByText("已应用")).toBeVisible();
+  await expect(page.locator("[aria-label='正文预览'] [data-faint]").first()).toBeVisible();
+  await expect(page.getByText("这一条已经采纳了")).toBeVisible();
+  await shot(page, "live-queue-2-applied-faint-2of3.png");
+
+  // 前进到第 3 条：diff 以应用过第 2 条之后的正文为底。
+  await capsule.getByRole("button", { name: "下一处" }).click();
+  await expect(position).toHaveText("3/3");
+  const preview = page.getByLabel("正文预览");
+  await expect(preview).toContainText("浆色怎么也仿不出来");
+  const struck = (await preview.locator(".line-through").allTextContents()).join("");
+  expect(struck).not.toMatch(/[仿怎么出来]/);
+  expect(struck).toContain("市");
+  await shot(page, "live-queue-3-next-on-new-base-3of3.png");
+
+  // 退回第 2 条，胶囊上撤销（撤回前会问一句，作者按「是」）。
+  await capsule.getByRole("button", { name: "上一处" }).click();
+  await expect(position).toHaveText("2/3");
+  page.once("dialog", (dialog) => void dialog.accept());
+  await capsule.getByRole("button", { name: "撤销" }).click();
+  await expect(capsule.getByText("已撤回")).toBeVisible({ timeout: 15_000 });
+  await expect(position).toHaveText("2/3");
+  await expect(sidebar.getByText("已撤回")).toBeVisible();
+  await shot(page, "live-queue-4-undone-2of3.png");
+
+  // 退出，再点一张卡：重新算队列，处理过的那一条不在了。
+  await capsule.getByRole("button", { name: "退出 live mode" }).click();
+  await expect(capsule).toHaveCount(0);
+  await expect(heads()).toHaveCount(2);
+  await heads().first().click();
+  await expect(position).toHaveText("1/2");
+  await shot(page, "live-queue-5-reentered-1of2.png");
+});
+
+test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那一条留在原位标「已放弃」", async ({
+  page,
+  world,
+}) => {
+  twoRoundsOfThree(world);
+  await page.goto("/");
+  const sidebar = await openConversation(page);
+  const heads = () => sidebar.getByRole("button", { name: "这一段可以照原样替换" });
+  await expect(heads()).toHaveCount(3, { timeout: 30_000 });
+
+  await heads().first().click();
+  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  await expect(capsule.locator("span.tabular-nums")).toHaveText("1/3");
+  await capsule.getByRole("button", { name: "放弃" }).click();
+  const dialog = page.locator("[data-live-deck-dialog]");
+  const box = dialog.getByLabel("放弃的理由");
+  await expect(box).toBeFocused();
+  await box.fill("太直白了");
+  await shot(page, "live-queue-6-capsule-reject-dialog.png");
+  await box.press("ControlOrMeta+Enter");
+
+  await expect(sidebar.getByText("你写的：太直白了")).toBeVisible({ timeout: 15_000 });
+  await expect(capsule.locator("span.tabular-nums")).toHaveText("1/3");
+  await expect(capsule.getByText("已放弃")).toBeVisible();
+  await expect(page.getByLabel("正文预览")).toHaveCount(0);
+});

@@ -114,7 +114,14 @@ function arriveAndLocate(one: ChangeItemView, rank = 0) {
   });
 }
 
-const nav = () => session().liveNav;
+/** 胶囊上那三个数。那一句说明（`note`）另有断言，这里剥掉，免得每一条都得写一遍 `null`。 */
+const nav = () => {
+  const held = session().liveNav;
+  if (held === null) return null;
+  const { note, ...numbers } = held;
+  void note;
+  return numbers;
+};
 const showingId = () => session().liveTarget?.itemId ?? null;
 
 beforeEach(() => {
@@ -137,23 +144,38 @@ describe("提议自己流过来", () => {
 
     // 只有「读到了」：作者打开一根**旧**脉络时面板会把历史条目全读回来并逐条定位，
     // 照它们跳等于一开页面就被历史提议拽着走。
-    act(() => session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "名册二")), null, 0));
+    act(() => session().noteProposalLocated("i2", targetOf(rename("i2", "c2", "名册二")), null, 1));
     expect(nav()).toBeNull();
 
-    // 对上了才入队，并且当场亮起来。
+    /*
+      对上了才入队，并且当场亮起来。预览这时还没开，所以**顺势进入、此刻算队列**（CONTROL
+      2026-09-23）：这条对话里已经摆着的待处理 i2 也在这一次的队列里，总数是 2——但它不会
+      自己亮，亮的是刚流到的 i1。
+    */
     act(() => session().noteProposalLocated("i1", targetOf(one), null, 0));
     expect(showingId()).toBe("i1");
-    expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
+    expect(nav()).toEqual({ at: 1, total: 2, unseen: 1 });
+    act(() => void vi.advanceTimersByTime(20_000));
+    expect(showingId()).toBe("i1");
   });
 
-  it("定位不住的不入队——卡上照旧说它自己的话", () => {
+  it("定位不住的也占一格（总数照实），但不亮——走到那一处胶囊上说「在侧栏里看」", () => {
+    /*
+      ~~定位不住的不入队~~：作者 2026-09-23 要的总数是这一次队列里的卡片数，定位不住的那一张
+      也是一张待处理的卡。它不亮、不画假 diff，卡上照旧说它自己的话。
+    */
     open();
     act(() => {
       session().noteProposalArrived("i9");
       session().noteProposalLocated("i9", null, null, 0);
     });
-    expect(nav()).toBeNull();
+    expect(nav()).toEqual({ at: 0, total: 1, unseen: 0 });
     expect(showingId()).toBeNull();
+    act(() => session().liveStep(1));
+    expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
+    expect(session().liveNav?.note).toBe("在侧栏里看");
+    expect(showingId()).toBeNull();
+    expect(session().liveLocked).toBe(false);
   });
 
   it("按产生顺序跳：先到的先亮，后到的排在后面等", () => {
@@ -333,21 +355,23 @@ describe("提议自己流过来", () => {
       expect(ids()).toEqual(["i1"]);
     });
 
-    it("按「上一处」退回去看：排在后面的那几处照样留着", () => {
-      /*
-        **判据是「亮过」，不是「排在当前这一条前面」。** 按下标切的话，作者往回翻一处，
-        他刚看过的那几处会凭空消失一片。
-      */
+    it("从 8/8 后退到 7/8：未来提议的 diff 和正文内容完全消失", () => {
       open();
-      arriveAndLocate(rename("i1", "c1", "一"), 0);
-      arriveAndLocate(rename("i2", "c2", "二"), 1);
+      const first = rename("i1", "c1", "第七处");
+      const second = rename("i2", "c2", "第八处");
+      arriveAndLocate(first, 0);
+      arriveAndLocate(second, 1);
       walkTo(2);
       expect(showingId()).toBe("i2");
+      expect(ids()).toEqual(["i1", "i2"]);
+      expect(document.body.textContent).toContain("第八处");
 
       act(() => session().liveStep(-1));
       expect(showingId()).toBe("i1");
-      expect(ids()).toEqual(["i1", "i2"]);
-      expect(faints()).toEqual([false, true]);
+      expect(ids()).toEqual(["i1"]);
+      expect(faints()).toEqual([false]);
+      expect(document.body.textContent).toContain("第七处");
+      expect(document.body.textContent).not.toContain("第八处");
     });
 
     it("采纳其中一处：它退出屏幕，其余不受影响", () => {
@@ -416,18 +440,18 @@ describe("提议自己流过来", () => {
     expect(showingId()).toBeNull();
   });
 
-  it("胶囊上「还有 N 处没看」跟着队列走", () => {
+  it("胶囊只显示当前位置，不显示「还有 N 处没看」", () => {
     open();
     arriveAndLocate(rename("i1", "c1", "夜巡"));
     arriveAndLocate(rename("i2", "c2", "名册二"));
     arriveAndLocate(rename("i3", "c3", "青绫三"));
-    // 亮着第一条，剩下两条没看过。
+    // 亮着第一条，剩下两条仍由状态机记录，但胶囊不显示提示。
     expect(nav()).toEqual({ at: 1, total: 3, unseen: 2 });
-    expect(screen.getByText("还有 2 处没看")).toBeTruthy();
+    expect(screen.queryByText("还有 2 处没看")).not.toBeInTheDocument();
 
     act(() => void vi.advanceTimersByTime(5000));
     expect(nav()).toEqual({ at: 2, total: 3, unseen: 1 });
-    expect(screen.getByText("还有 1 处没看")).toBeTruthy();
+    expect(screen.queryByText("还有 1 处没看")).not.toBeInTheDocument();
   });
 
   it("同一处的新一版并进那一处：胶囊上还是一处，主界面只画一版", () => {
@@ -481,7 +505,7 @@ describe("提议自己流过来", () => {
     );
   });
 
-  it("胶囊挤不下时，让位的是「还有 N 处没看」，不是「第几处」也不是「退出」", () => {
+  it("胶囊不再为未看提示预留或渲染可缩小的格子", () => {
     /*
       1024 档量出来的账（数字与量法写在 `LiveCapsule.tsx` 那段注释里）：满编要 452px，
       而正文那一列只给 396px。谁让位不能靠碰运气——改之前浏览器挑中的是「n/N」，
@@ -499,13 +523,9 @@ describe("提议自己流过来", () => {
     expect(position?.className).toContain("shrink-0");
     expect(position?.className).toContain("whitespace-nowrap");
 
-    const unseen = screen.getByText("还有 1 处没看");
-    expect(unseen.className).toContain("truncate");
-    expect(unseen.className).toContain("min-w-0");
-    // 让位的只有它一个：退出那一颗照旧 `shrink-0`，永远整颗在。
-    expect(
-      screen.getByRole("button", { name: "退出 live mode" }).className,
-    ).toContain("shrink-0");
+    // 不再有未看提示格；退出那一颗照旧 `shrink-0`，永远整颗在。
+    expect(screen.queryByText(/还有 \d+ 处没看/)).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "退出 live mode" }).className).toContain("shrink-0");
   });
 
   it("只有一版时，胶囊上不摆「第几版」", () => {

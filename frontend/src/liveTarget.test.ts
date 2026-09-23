@@ -157,6 +157,8 @@ function treeWork(overrides: Partial<WorkText> = {}): WorkText {
     timePoint: (id) => POINTS.find((one) => one.id === id),
     planNode: (id) => NODES.find((one) => one.id === id),
     relation: (id) => RELATIONS.find((one) => one.id === id),
+    storyLine: (id) =>
+      id === "l1" ? { id, title: "主线" } : id === "l2" ? { id, title: "北衙旧案" } : undefined,
     cardExistence: (kind, id) =>
       kind === "concept" && id === "k1" ? { existsFrom: null, existsUntil: null } : undefined,
     cardTextAt: cardsAt({
@@ -1339,6 +1341,34 @@ describe("live target · 正文那两类按段号定位", () => {
     const one = spanItem({ replace_from: 2, replace_to: 3, head: "第二段" });
     liveTargetOf(one, fourWork());
     expect(vi.mocked(textPlacement)).toHaveBeenCalledWith(one, expect.anything());
+  });
+});
+
+describe("live target · 计划节点新增的脉络必须真实存在", () => {
+  it("does not make a chapter id into a clickable plan landing", () => {
+    const one = CASES["plan.node.add"].item;
+    const invalid = {
+      ...one,
+      target: {
+        ...one.target,
+        line_id: "01M2X3G442MP7KRWJ0AWZA4871",
+        parent_id: null,
+        after_id: null,
+      },
+    };
+    const chapterId = invalid.target.line_id;
+    const chapter = chapterNow({ id: chapterId, title: "少女只想过平静生活" });
+    const current = treeWork({
+      chapters: { [chapterId]: "结业前夕的伯伦私立学院。" },
+      chapter: (id) => id === chapterId ? chapter : undefined,
+    });
+    expect(current.chapter(chapterId)).toEqual(chapter);
+    expect(current.storyLine(chapterId)).toBeUndefined();
+    const located = liveTargetOf(invalid, current);
+
+    expect("place" in located).toBe(false);
+    expect(isUnlocatable(located)).toBe(true);
+    expect(isUnlocatable(located) && located.unlocatable).toBe("这一条要改的东西已经不在书里了");
   });
 });
 

@@ -47,7 +47,15 @@ import {
 } from "../changeList";
 import { draftIssueLine, draftIssuesOf } from "../draftIssues";
 import type { Structure } from "../manuscriptStructure";
-import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
+import {
+  isUnlocatable,
+  liveAppliedTargetOf,
+  liveTargetOf,
+  type LiveApplied,
+  type LiveTarget,
+} from "../liveTarget";
+import { decideCard, type CardHands, type LiveDeckHandle } from "./cardDecisions";
+import { RejectNote } from "./RejectNote";
 import { TextChange, type TextPreview } from "./changeText";
 import { useFoldAnchor } from "./foldAnchor";
 import { Chevron } from "../ui";
@@ -211,7 +219,25 @@ export type ChangeListPanelProps = {
    * 屏幕当场解锁靠的是另一条路（`preview.clear()`：亮着的这一条不再 `pending` 就熄掉），
    * 那一条只收光标、不动队列。两件事都要做，缺一件都留一个坑。
    */
-  onSettled?: (itemId: string) => void;
+  onSettled?: (
+    itemId: string,
+    /** 它现在是哪一档（`pending` 之外那五档）。 */
+    status: Exclude<ChangeStatus, "pending">,
+    /**
+     * 已应用、而且对得上的那一条在主界面上怎么画「已应用」（淡一档）；别的是 `null`。
+     * 走 `liveAppliedTargetOf`，画的是它自己记下的前后两版，不是跟当前正文重新比。
+     */
+    applied: LiveApplied | null,
+    /** 同 `onLocated` 的 `rank`：卡片从上往下那一份次序。 */
+    rank: number,
+  ) => void;
+  /**
+   * 把一张卡登记给 live 胶囊（胶囊上批阅光标停着的那一条）。回收回登记的那一下。
+   * 不给 = 胶囊上没有批阅按钮。
+   */
+  liveDeck?: (handle: LiveDeckHandle) => () => void;
+  /** 已处理的卡上「在主界面看」。不给（live 没开）就不摆那颗按钮。 */
+  onRevealSettled?: (itemId: string) => void;
   /**
    * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
    *
@@ -771,7 +797,11 @@ type ItemRefine = {
   begin: (item: ChangeItemView, lead?: string) => void;
   change: (text: string) => void;
   cancel: () => void;
-  send: (item: ChangeItemView) => void;
+  /**
+   * 把一句话（和由头）当成「在此基础上继续修改」发出去。**框里的「送出去」和胶囊上的
+   * 「在此基础上修改」都走它**（经 `decideCard`），不各拼一份。
+   */
+  submit: (item: ChangeItemView, text: string, lead: string) => void;
 };
 
 /** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
@@ -809,14 +839,28 @@ type ItemActions = {
   lineage: (item: ChangeItemView) => { previous: string | null; next: string | null };
   /** 滚到侧栏里另一版那张卡并闪一下。`null` = 上层没给这条路，互指那一行就不画。 */
   reveal: ((itemId: string) => void) | null;
-  /** 「放弃」那个写理由的框开在哪一条上。`null` = 没开。 */
+  /**
+   * 「放弃」那个写理由的框开在哪一条上。`null` = 没开。
+   *
+   * ~~框里那句话由这一层持有（`rejectNote` / `changeRejectNote`）~~：框挪进了自己的组件
+   * （`RejectNote`，胶囊上也用它），那句话它自己拿着，按「放弃」时才交出来。
+   */
   rejecting: string | null;
-  /** 开那个框。 */
+  /** 点「放弃」：开那个框（作者 2026-09-23：放弃时有一个可选的理由框）。 */
   beginReject: (item: ChangeItemView) => void;
-  /** 框里那句话（受控值，父层持有）。 */
-  rejectNote: string;
-  changeRejectNote: (text: string) => void;
   cancelReject: () => void;
+  /** 真正去做那几件事的手，按主意分派走 `decideCard`（卡和胶囊共用那一个口子）。 */
+  hands: CardHands;
+  /**
+   * 把这一张卡登记给 live 胶囊（胶囊上批阅光标停着的那一条）。回收回登记的那一下。
+   * `null` = 上层没接胶囊。
+   */
+  liveDeck: ((handle: LiveDeckHandle) => () => void) | null;
+  /**
+   * 已经有结论的那张卡上「在主界面看」那一下：进入 live 预览、落在它身上。`null` = live
+   * 没开（普通模式下已处理的卡没有东西可看）。
+   */
+  revealSettled: ((itemId: string) => void) | null;
   /** 「在正文上看这一条」。挂在这里，`Item` 就不必比别人多收一个 prop。 */
   preview: ChangePreview;
   /** 已采纳那一档的撤回（BU-F）。 */
@@ -971,8 +1015,15 @@ function Item({
     // 再改一遍。
     const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
+    const revealSettled = actions.revealSettled;
     return (
       <li data-fold-block="" className="rounded-xl border border-[#e8e1d9] bg-[#f4f1ea] px-4 py-3">
+        <LiveDeckSlot
+          item={item}
+          actions={actions}
+          apply={null}
+          undoable={look === "revertible"}
+        />
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
           <p className="text-[13px] font-medium text-[#81766d]">{SETTLED[item.status]}</p>
           {look === "revertible" && (
@@ -980,9 +1031,24 @@ function Item({
               type="button"
               className={BUTTON}
               disabled={actions.busyId !== null}
-              onClick={stopRow(() => actions.undo.run(item))}
+              onClick={stopRow(() => decideCard(actions.hands, item, { kind: "undo" }))}
             >
               撤回
+            </button>
+          )}
+          {/*
+            **已经处理过的卡也能在主界面看**（CONTROL 2026-09-23）：不在预览里时点它，进入
+            预览，队列是这条对话此刻的待处理加上这一张（按它本来的次序插进去），落在它身上
+            ——已应用的画淡一档，别的只在胶囊上说一句。live 没开时不摆：普通模式下它没有
+            东西可看。
+          */}
+          {revealSettled !== null && (
+            <button
+              type="button"
+              className={BUTTON}
+              onClick={stopRow(() => revealSettled(item.id))}
+            >
+              在主界面看
             </button>
           )}
           {look === "revertible" && UNDO_SCOPE[item.kind] !== undefined && (
@@ -1123,6 +1189,16 @@ function Item({
       }`}
       onClick={onScreen === null ? undefined : () => actions.preview.toggle(onScreen)}
     >
+      <LiveDeckSlot
+        item={item}
+        actions={actions}
+        apply={
+          (verdict.outcome === "ready" || verdict.outcome === "drifted") && place === undefined
+            ? verdict.apply
+            : null
+        }
+        undoable={false}
+      />
       <div className="flex items-start gap-2">
         {onScreen === null ? (
           <p className="min-w-0 flex-1 text-[13px] font-medium text-[#3f4844]">{title}</p>
@@ -1297,7 +1373,13 @@ function Item({
 
           <LineageLinks item={item} actions={actions} />
 
-          {actions.rejecting === item.id && <RejectNote actions={actions} />}
+          {actions.rejecting === item.id && (
+            <RejectNote
+              disabled={busy}
+              onConfirm={(note) => decideCard(actions.hands, item, { kind: "reject", note })}
+              onCancel={actions.cancelReject}
+            />
+          )}
 
           <div className="mt-2.5 flex flex-wrap gap-2">
             {verdict.outcome === "ready" && (
@@ -1306,7 +1388,9 @@ function Item({
                   type="button"
                   className={BUTTON}
                   disabled={busy}
-                  onClick={stopRow(() => actions.adopt(item, verdict.apply))}
+                  onClick={stopRow(() =>
+                    decideCard(actions.hands, item, { kind: "adopt", apply: verdict.apply }),
+                  )}
                 >
                   应用
                 </button>
@@ -1343,7 +1427,9 @@ function Item({
                     className={BUTTON}
                     disabled={busy}
                     onClick={stopRow(() => {
-                      if (verdict.apply !== null) actions.adopt(item, verdict.apply);
+                      if (verdict.apply !== null) {
+                        decideCard(actions.hands, item, { kind: "adopt", apply: verdict.apply });
+                      }
                     })}
                   >
                     仍然应用
@@ -1390,23 +1476,16 @@ function Item({
               </button>
             )}
             {/*
-              **放弃照旧是一下点完。** 理由那一格是可选的（P2，作者 09-18：「拒绝也可以
-              添加理由」），所以它不能挡在这条路上——想说的人先点旁边那颗把框打开写一句，
-              不想说的人一下按到底，和从前一模一样。反过来做（点「放弃」先弹框）会给每一次
-              放弃都加一下点击，而绝大多数放弃是没话可说的。
+              **点「放弃」先开理由框**（作者 2026-09-23：「放弃卡片的时候有可选对话框可以输入
+              原因，也可以什么都不输入直接放弃」）。框里那颗「放弃」空着也按得下去。
 
-              框开着时这颗带上框里那句话；没开就是空串，那一格整个不发。
+              ~~放弃照旧是一下点完：理由那一格是可选的，所以它不能挡在这条路上——想说的人先
+              点旁边那颗「写一句为什么」把框打开。反过来做（点「放弃」先弹框）会给每一次放弃
+              都加一下点击，而绝大多数放弃是没话可说的。~~ 09-18 那一版（P2）；作者 09-23 把
+              「写一句为什么」合并进了「放弃」。
+
+              框开着时这颗不画：同一个名字屏幕上只出现一次（框里那一颗就是确认）。
             */}
-            <button
-              type="button"
-              className={BUTTON}
-              disabled={busy}
-              onClick={stopRow(() =>
-                actions.discard(item, actions.rejecting === item.id ? actions.rejectNote : ""),
-              )}
-            >
-              放弃
-            </button>
             {actions.rejecting !== item.id && (
               <button
                 type="button"
@@ -1414,7 +1493,7 @@ function Item({
                 disabled={busy}
                 onClick={stopRow(() => actions.beginReject(item))}
               >
-                写一句为什么
+                放弃
               </button>
             )}
             {/*
@@ -1438,7 +1517,7 @@ function Item({
           </div>
 
           {actions.refine !== null && actions.refine.itemId === item.id && (
-            <Refine item={item} refine={actions.refine} />
+            <Refine item={item} refine={actions.refine} hands={actions.hands} />
           )}
 
         </>
@@ -1536,41 +1615,46 @@ function DraftIssues({ item }: { item: ChangeItemView }) {
 }
 
 /**
- * 「放弃」时顺手写一句为什么（P2，作者 09-18：「拒绝也可以添加理由」）。
+ * 把这一张卡登记给 live 胶囊：光标停在它身上时，胶囊上那几颗批阅按钮就是它的（作者
+ * 2026-09-23：「顶栏胶囊也会携带应用、拒绝、基于 xx 修改这种侧边的选项」）。
  *
- * 这句话不是写给作者自己看的备忘：下一轮开场时后端把这条对话里各条提议的结局连同它
- * 一起喂给 AI（`0d7539a`），所以「太直白了」会真的改变下一版的写法。卡上也留着它
- * ——作者回头看得见自己当初说了什么。
- *
- * **它不挡路**：「放弃」照旧是一下点完（那颗按钮一直在），想说话的人才点开这个框。
- * 反过来做（点「放弃」先弹框）会给每一次放弃都加一下点击，而绝大多数放弃是没话可说的
- * ——派工的原话也是「可选，不写照旧直接放弃」。
+ * 每一只都是一句「调 `decideCard`」，和这张卡上的按钮同一个口子。自己不画任何东西；摆成一个
+ * 组件是因为已处理那一支提前 `return`，登记那一下得在两支里都跑得到。
  */
-function RejectNote({ actions }: { actions: ItemActions }) {
-  return (
-    <div className="mt-2" data-reject-note="">
-      <textarea
-        aria-label="放弃的理由"
-        placeholder="为什么不要？例如：太直白了（可以不写）"
-        className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
-        rows={2}
-        value={actions.rejectNote}
-        // 同别的两个框：在框里点一下是去放光标的，不是去点这一条。
-        onClick={(event) => event.stopPropagation()}
-        onChange={(event) => actions.changeRejectNote(event.target.value)}
-      />
-      {/*
-        这里**不再摆第二颗「放弃」**：真正放弃的那一下就是下面那一颗，写完直接按它。
-        框里再来一颗同名的，屏幕上就有两个「放弃」，作者得先判断按哪个才有理由带上。
-      */}
-      <div className="mt-1 flex items-center gap-2">
-        <span className="text-[12px] leading-5 text-[#9a8f84]">写完点下面的「放弃」</span>
-        <button type="button" className={BUTTON} onClick={stopRow(actions.cancelReject)}>
-          不写了
-        </button>
-      </div>
-    </div>
-  );
+function LiveDeckSlot({
+  item,
+  actions,
+  apply,
+  undoable,
+}: {
+  item: ChangeItemView;
+  actions: ItemActions;
+  /** 这一条现在能应用成什么；`null` = 应用不了（有结论了，或者判定层不放行）。 */
+  apply: ChangeApply | null;
+  undoable: boolean;
+}) {
+  const register = actions.liveDeck;
+  const pending = item.status === "pending";
+  const handle: LiveDeckHandle = {
+    itemId: item.id,
+    busy: actions.busyId !== null,
+    adopt: apply === null ? null : () => decideCard(actions.hands, item, { kind: "adopt", apply }),
+    reject: pending ? (note) => decideCard(actions.hands, item, { kind: "reject", note }) : null,
+    revise:
+      pending && actions.hands.revise !== null
+        ? (text) => decideCard(actions.hands, item, { kind: "revise", text, lead: "" })
+        : null,
+    undo: undoable ? () => decideCard(actions.hands, item, { kind: "undo" }) : null,
+  };
+  // 每次渲染都换一份新的（手里的闭包跟着面板的状态走）；登记那一头按「能做的事变没变」
+  // 决定要不要让胶囊重画，不会因为这里每次都登记就转圈。
+  const handleRef = useRef(handle);
+  handleRef.current = handle;
+  useEffect(() => {
+    if (register === null) return;
+    return register(handleRef.current);
+  });
+  return null;
 }
 
 /**
@@ -1629,7 +1713,15 @@ function LineageLinks({ item, actions }: { item: ChangeItemView; actions: ItemAc
  * 框里写的是**给 AI 的一句话**（作者举的例子：「这段再收一点」），不是改这一条的内容
  * ——所以摆的是「送出去」，不是「存下改动」，措辞上和「改一改」那个框分得开。
  */
-function Refine({ item, refine }: { item: ChangeItemView; refine: ItemRefine }) {
+function Refine({
+  item,
+  refine,
+  hands,
+}: {
+  item: ChangeItemView;
+  refine: ItemRefine;
+  hands: CardHands;
+}) {
   // 由头非空（「让 agent 按新原文重出」那一处）时，那句话自己就是一个完整的请求，
   // 作者不补也发得出去；他自己开的框要写了字才发。
   const empty = refine.text.trim() === "" && refine.lead === "";
@@ -1664,7 +1756,9 @@ function Refine({ item, refine }: { item: ChangeItemView; refine: ItemRefine }) 
           type="button"
           className={BUTTON}
           disabled={empty}
-          onClick={stopRow(() => refine.send(item))}
+          onClick={stopRow(() =>
+            decideCard(hands, item, { kind: "revise", text: refine.text, lead: refine.lead }),
+          )}
         >
           送出去
         </button>
@@ -2140,6 +2234,8 @@ export function ChangeListPanel({
   onlyItemId,
   onDecision,
   onSettled,
+  liveDeck,
+  onRevealSettled,
 }: ChangeListPanelProps) {
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
@@ -2354,7 +2450,7 @@ export function ChangeListPanel({
           状态机那一支是幂等的（已经收口的再报一次原地返回），而记一本账就得有人负责
           换脉络时清空它。
         */
-        settled?.(one.id);
+        settled?.(one.id, one.status, liveAppliedTargetOf(one, work), rank);
         return;
       }
       if (report === undefined) return;
@@ -2926,9 +3022,8 @@ export function ChangeListPanel({
           change: (text) =>
             setRefining((prev) => (prev === null ? prev : { ...prev, text })),
           cancel: () => setRefining(null),
-          send: (item) => {
-            if (refining === null || refining.itemId !== item.id) return;
-            const text = refining.text.trim();
+          submit: (item, raw, lead) => {
+            const text = raw.trim();
             /*
               **由头和作者写的话合成一句发出去。** 「让 agent 按新原文重出」那一句自带
               现在的原文（`askAgainMessage`），作者再补一句「太直白了」——两句要在同一轮里
@@ -2937,9 +3032,10 @@ export function ChangeListPanel({
               由头非空时**作者不写也能发**：那一句自己就是一个完整的请求（从前那颗按钮
               本来就是一按就发）。作者自己开的框（由头是空的）照旧要写字才发得出去。
             */
-            if (text === "" && refining.lead === "") return;
-            setRefining(null);
-            onRefine(item.id, [refining.lead, text].filter((part) => part !== "").join("\n"));
+            if (text === "" && lead === "") return;
+            // 框开在这一条上就关掉（胶囊那一侧发的时候，侧栏这一格可能根本没开）。
+            setRefining((held) => (held !== null && held.itemId === item.id ? null : held));
+            onRefine(item.id, [lead, text].filter((part) => part !== "").join("\n"));
             /*
               裁决 Q3 把「再要一版之后」列进了要重读的时机（从前挂在 `askAgain` 上，那条路
               现在并进了这里）。
@@ -2980,10 +3076,15 @@ export function ChangeListPanel({
     refine,
     rejecting: rejecting === null ? null : rejecting.itemId,
     beginReject: (item) => setRejecting({ itemId: item.id, text: "" }),
-    rejectNote: rejecting === null ? "" : rejecting.text,
-    changeRejectNote: (text) =>
-      setRejecting((prev) => (prev === null ? prev : { itemId: prev.itemId, text })),
     cancelReject: () => setRejecting(null),
+    hands: {
+      adopt,
+      discard,
+      revise: refine === null ? null : refine.submit,
+      undo,
+    },
+    liveDeck: liveDeck ?? null,
+    revealSettled: onRevealSettled ?? null,
     lineage,
     reveal: onRevealItem ?? null,
     preview,

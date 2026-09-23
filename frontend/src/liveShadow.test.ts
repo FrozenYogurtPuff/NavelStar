@@ -825,6 +825,8 @@ const TIME_POINTS: TimePointNow[] = [
 
 const treeWork = (): WorkText =>
   work({
+    storyLine: (id) =>
+      id === "l1" ? { id, title: "主线" } : id === "l2" ? { id, title: "北衙旧案" } : undefined,
     planNode: (id) => PLAN_NODES.find((one) => one.id === id),
     timePoint: (id) => TIME_POINTS.find((one) => one.id === id),
     nodeBodies: { n1: "以夜试入职。" },

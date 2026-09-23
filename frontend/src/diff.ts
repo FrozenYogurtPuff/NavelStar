@@ -86,12 +86,21 @@ export function diffChars(before: string, after: string): DiffPart[] {
  * 只管**一小段**自己的长相，不管外面那个 `<p>`：版本对照是 16px/leading-8 的正
  * 文，清单那边是 15px/leading-7 的一小块，字号本来就该各是各的。
  */
-export function markClass(kind: DiffPart["kind"]): string {
+export function markClass(kind: DiffPart["kind"], faint = false): string {
+  /*
+    `faint`：**已经应用了**的那一处（作者 2026-09-23：「显示背景更淡的 diff，表示已被应用」）。
+    同一种红绿、底色压到三成左右，字也淡一档——和影子那一族的浅（`liveShadowUi` 的
+    `FAINT_TONE`，`/30`、`/40`）同一个浅法，两处看着是一回事。
+  */
   switch (kind) {
     case "added":
-      return "rounded bg-[#dff0e2] text-[#2f6b41]";
+      return faint
+        ? "rounded bg-[#dff0e2]/40 text-[#2f6b41]/70"
+        : "rounded bg-[#dff0e2] text-[#2f6b41]";
     case "removed":
-      return "rounded bg-[#f6e0e0] text-[#9c4c4c] line-through";
+      return faint
+        ? "rounded bg-[#f6e0e0]/40 text-[#9c4c4c]/60 line-through"
+        : "rounded bg-[#f6e0e0] text-[#9c4c4c] line-through";
     case "same":
       return "";
   }

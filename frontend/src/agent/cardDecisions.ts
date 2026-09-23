@@ -1,0 +1,75 @@
+import type { ChangeItemView } from "../api/writes";
+import type { ChangeApply } from "../changeList";
+
+/**
+ * 对一条提议拿的主意。
+ *
+ * **侧栏那张卡上的按钮和 live 胶囊上的按钮说的是同一件事**（作者 2026-09-23：「顶栏胶囊也会
+ * 携带应用、拒绝、基于 xx 修改这种侧边的选项，可以直接在胶囊中进行批阅」），所以两处都走
+ * 下面这一个口子，不各写一份。各写一份的下场是：侧栏那一份后来加了「先存一个历史点」，
+ * 胶囊那一份没加——在胶囊上点应用，作品照样改了，撤不回来。
+ */
+export type CardDecision =
+  | { kind: "adopt"; apply: ChangeApply }
+  /** `note` 是作者写的那句为什么；空串 = 没写，那一格不发（和从前一样）。 */
+  | { kind: "reject"; note: string }
+  /** 「在此基础上继续修改」：`text` 是作者写的那句话，`lead` 是「按新原文重出」那一句由头。 */
+  | { kind: "revise"; text: string; lead: string }
+  | { kind: "undo" };
+
+/**
+ * 真正去做这几件事的那几只手——面板顶上那一层（`ChangeListPanel` 的 `ItemActions`）持有，
+ * 这里只按主意分派。
+ */
+export type CardHands = {
+  adopt: (item: ChangeItemView, apply: ChangeApply) => void;
+  discard: (item: ChangeItemView, note?: string) => void;
+  /** `null` = 上层没接「继续修改」这条路。 */
+  revise: ((item: ChangeItemView, text: string, lead: string) => void) | null;
+  undo: (item: ChangeItemView) => void;
+};
+
+/**
+ * **批阅一条提议的唯一入口。** 卡上的「应用 / 仍然应用 / 放弃 / 送出去 / 撤回」和胶囊上的
+ * 「应用 / 放弃 / 在此基础上修改 / 撤销」都调它。
+ *
+ * 它薄到只剩一个分派，是故意的：要守的不是这几行，是「两处调的是同一个函数」这件事本身
+ * ——判据拿模块探针拦住这一个函数，问两处各调了没有（逐字抄一份的副本拦不住）。
+ */
+export function decideCard(
+  hands: CardHands,
+  item: ChangeItemView,
+  decision: CardDecision,
+): void {
+  switch (decision.kind) {
+    case "adopt":
+      hands.adopt(item, decision.apply);
+      return;
+    case "reject":
+      hands.discard(item, decision.note);
+      return;
+    case "revise":
+      hands.revise?.(item, decision.text, decision.lead);
+      return;
+    case "undo":
+      hands.undo(item);
+      return;
+  }
+}
+
+/**
+ * 胶囊上批阅光标停着的那一条要的东西。那张卡在侧栏里画出来时登记上来（`LiveDeckSlot`），
+ * 胶囊按光标所在的那一条取。
+ *
+ * 每一只都是一句「调 `decideCard`」：胶囊自己不知道怎么应用、怎么放弃。`null` = 这一条此刻
+ * 做不了这件事（有结论了就不能再应用；没采纳、或者采纳之后又被改过，就撤不回）。
+ */
+export type LiveDeckHandle = {
+  itemId: string;
+  /** 面板正等着某一条的结果：这时不许再点第二下。 */
+  busy: boolean;
+  adopt: (() => void) | null;
+  reject: ((note: string) => void) | null;
+  revise: ((text: string) => void) | null;
+  undo: (() => void) | null;
+};
