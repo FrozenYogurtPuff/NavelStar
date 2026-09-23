@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CollabRound, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
+import { CollabRound, groupProposals, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
 import type { ChatFailure } from "./errors";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
 
@@ -24,6 +24,7 @@ function tool(id: string, name: string, args: Record<string, unknown>, extra: Pa
     args: JSON.stringify(args),
     result: '{"found":true}',
     proposedItemId: null,
+    proposedKind: null,
     missed: false,
     ...extra,
   };
@@ -931,5 +932,29 @@ describe("回复 · 正文与兜底是两件事", () => {
     */
     expect(screen.getByText(/这一轮的回答读不出来/)).toBeInTheDocument();
     expect(document.querySelector("[data-reply-silent]")).toBeNull();
+  });
+});
+
+describe("哪几条合成一行（`groupProposals`，纯函数）", () => {
+  const proposed = (id: string, itemId: string, kind: string | null): RoundSegment => ({
+    kind: "tool",
+    tool: tool(id, "propose_something", {}, { proposedItemId: itemId, proposedKind: kind }),
+  });
+  const categoryOf = (kind: string) => (kind === "material.add" ? "新资料卡" : null);
+
+  it("同一类两条以上才合，挂在第一条上；同一个 id 的段出现两次只算一次；没有类名、没有 kind 的不合", () => {
+    const { rows, folded } = groupProposals(
+      [
+        proposed("a", "m1", "material.add"),
+        { kind: "text", text: "中间一句话" },
+        proposed("b", "t1", "text.replace"),
+        proposed("c", "m2", "material.add"),
+        proposed("d", "m2", "material.add"),
+        proposed("e", "x1", null),
+      ],
+      categoryOf,
+    );
+    expect([...rows.entries()]).toEqual([["m1", { category: "新资料卡", itemIds: ["m1", "m2"] }]]);
+    expect([...folded]).toEqual(["m2"]);
   });
 });

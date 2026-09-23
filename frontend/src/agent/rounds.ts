@@ -50,6 +50,16 @@ export type ToolTrace = {
    */
   readonly proposedItemId: string | null;
   /**
+   * 记下的那一条是哪一类（`text.replace`、`material.add`……）；`null` = 没记东西，或者返回里没有这一格。
+   *
+   * 「回复」里同一轮同一类的几条合成一行（作者 2026-09-21「一轮 37 条感觉可以合并一下……比如新资料卡：
+   * A；B；C」）要它当归堆的键。**上面那条「只取 id」的规矩对它不适用，理由也在那条规矩里**：快照不能信
+   * 的是会变的格子（`status`、作者改过的 `payload`），而**一条提议是哪一类，从记下的那一刻起就不会再变**
+   * ——后端没有任何一条路改 `kind`。从快照上取，一轮一画出来就知道该怎么合，不必等清单读回来、先摊开
+   * 再收起来跳一下。行上摆的名字、依据、状态照旧去活的清单上取（`ChangeListTab` 的 `summaryOf`）。
+   */
+  readonly proposedKind: string | null;
+  /**
    * 这一次**什么都没读到**（工具返回里 `found: false`）。
    *
    * 它和「失败」是两件事，所以不能并进 `hiddenFromAuthor`（`:180` 那一条的口径写死
@@ -248,6 +258,16 @@ function proposedItemIdOf(result: unknown): string | null {
 }
 
 /**
+ * 同 `proposedItemIdOf`，取的是那一条的 `kind`。只在 id 也取得到时才给：没有 id 的那一段不画卡，也就没有
+ * 什么要归堆的。为什么这一格可以信快照，见 `ToolTrace.proposedKind`。
+ */
+function proposedKindOf(result: unknown): string | null {
+  if (proposedItemIdOf(result) === null) return null;
+  const kind = ((result as { item: { kind?: unknown } }).item).kind;
+  return typeof kind === "string" && kind !== "" ? kind : null;
+}
+
+/**
  * 这一次读**什么都没读到**。见 `ToolTrace.missed`：它不是失败，只是不能当根据。
  *
  * **三条造段的路共用这一条，不写三份**——和 `hiddenFromAuthor` / `proposedItemIdOf`
@@ -295,6 +315,7 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
           args: typeof part.argsText === "string" ? part.argsText : "",
           result: renderToolValue(part.result),
           proposedItemId: proposedItemIdOf(part.result),
+          proposedKind: proposedKindOf(part.result),
           missed: missedLookup(part.result),
         },
       });
@@ -420,6 +441,7 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
     args: renderToolValue(call.args) ?? "",
     result: renderToolValue(call.result),
     proposedItemId: proposedItemIdOf(call.result),
+    proposedKind: proposedKindOf(call.result),
     missed: missedLookup(call.result),
   };
 }
@@ -462,6 +484,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
         args: renderToolValue(segment.args) ?? "",
         result: renderToolValue(segment.result),
         proposedItemId: proposedItemIdOf(segment.result),
+        proposedKind: proposedKindOf(segment.result),
         missed: missedLookup(segment.result),
       },
     };

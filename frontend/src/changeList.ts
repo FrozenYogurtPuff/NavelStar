@@ -4713,6 +4713,18 @@ export function recordCardParts(
 }
 
 /**
+ * 这一类的类名（「新资料卡」「删章」……），只看 kind。没有类名的那 14 类（抬头是判定句的文本族、结构族）
+ * 与表里没有的回 `null`。
+ *
+ * 和 `recordCardParts` 的 `name` 是**同一格**（都读 `spec.name`），只是不要条目本身：「回复」里合成一行
+ * 那一层归堆时手上只有工具返回里的 `kind`（`ToolTrace.proposedKind`），活的条目还没读回来。
+ */
+export function recordCategoryName(kind: string): string | null {
+  const spec = CHANGE_KINDS.get(kind);
+  return spec === undefined || spec.shape !== "record" ? null : spec.name;
+}
+
+/**
  * 一个结构族 kind 的 id 字段指着哪一族东西，表说了算（见 `IdFamily`）。
  * 表里没有、或者那一行不是结构族 → `null`。
  */

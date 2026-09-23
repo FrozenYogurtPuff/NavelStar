@@ -582,6 +582,14 @@ export type Session = {
   /** 胶囊上批阅光标停着的那一条要用的入口。没人登记它（或者没光标）是 `null`。 */
   liveDeck: LiveDeckHandle | null;
   /**
+   * live 预览光标此刻停着的那一条（胶囊上「第 i 处」那一条）；没在预览是 `null`。
+   *
+   * 和 `liveTarget` 不是一回事：定位不住的、已放弃的那几条光标照样会停上去（占一个位置、不画），`liveTarget`
+   * 那时是 `null`。「回复」里合起来的那一行要据此自己展开（`CollabRound` 的 `ProposalGrouping.activeItemId`）
+   * ——光标停在折着的那一行里某一条上，不管它画不画得出来，作者都得在侧栏里找得到那张卡。
+   */
+  liveCursorItemId: string | null;
+  /**
    * 点提议卡上的「让 agent 按新原文重出」：拟好的那句话交上来，作者被带到创作页的
    * 「协作」那一段，话在那里发出去。
    *
@@ -5939,6 +5947,7 @@ function SessionState({
       },
       registerLiveDeck,
       liveDeck,
+      liveCursorItemId: live.active ? liveCursorId : null,
       liveTarget,
       liveLayers,
       liveEnabled: live.enabled,

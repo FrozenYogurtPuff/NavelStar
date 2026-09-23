@@ -1,0 +1,414 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { ChangeListPanel } from "../agent/ChangeListPanel";
+import { work } from "../fixture";
+import { SessionProvider } from "../session";
+import { enterLiveThread } from "../test-setup";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+
+/*
+  **模块探针**：把真 `ChangeListPanel` 包成 `vi.fn`，问「回复」里每一张卡是拿什么 props 画的。合起来那一行展开之后
+  的卡和没合的那一张，调的必须是同一个组件、同一份 props（作者：「这个toggle展开后是现在的样子」）。
+*/
+vi.mock("../agent/ChangeListPanel", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agent/ChangeListPanel")>();
+  return { ...actual, ChangeListPanel: vi.fn(actual.ChangeListPanel) };
+});
+
+/**
+ * 「回复」里同一轮同一类的几条合成一行（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些toggle，比如新
+ * 资料卡：A；B；C，然后有一些最基本的内容，比如依据。这个toggle展开后是现在的样子，按照类别来重新arrange
+ * 一下呈现方式。」）。
+ *
+ * **从真挂载点画**：`VariantA` + 真的协作栏（`CollabThread` → `CollabRound`）+ 真的提议卡，只把网络换成桩。
+ * ~~整格清单里的 `CategoryRow`~~ 作者一行都看不到（整格清单 09-09 撤了），那里的测试不算证据。
+ */
+
+let animated: Element[] = [];
+beforeEach(() => {
+  animated = [];
+  // jsdom 没有 Web Animations：闪那一圈光晕（`flashRing`）记下是闪在谁身上，判「滚到那张卡、闪了一下」。
+  Element.prototype.animate = function animate(this: Element) {
+    animated.push(this);
+    return {} as Animation;
+  } as unknown as Element["animate"];
+});
+
+afterEach(() => {
+  restoreScrollProbe();
+  vi.mocked(ChangeListPanel).mockClear();
+  delete (Element.prototype as { animate?: unknown }).animate;
+});
+
+const chapterText = (() => {
+  const found = work.chapters.find((item) => item.id === "c3");
+  if (found === undefined) throw new Error("fixture broken: 没有第 3 章");
+  return found.text;
+})();
+
+const base = {
+  rationale: "",
+  variantIndex: 1,
+  editedByAuthor: false,
+  status: "pending" as const,
+};
+
+/** 一张新资料卡（有类名的那 16 类之一，类名「新资料卡」）。 */
+function material(id: string, setId: string, position: number, title: string, why: string): ChangeItemView {
+  return {
+    ...base,
+    id,
+    setId,
+    position,
+    kind: "material.add",
+    target: {},
+    payload: { materialId: `mat-${id}`, title, body: `${title}的正文`, useWhen: "", afterId: null },
+    rationale: why,
+    base: {},
+    variantGroup: `g-${id}`,
+  };
+}
+
+/** 一处正文改写（没有类名的那 14 类之一，不合）。 */
+function prose(id: string, setId: string, position: number): ChangeItemView {
+  return {
+    ...base,
+    id,
+    setId,
+    position,
+    kind: "text.replace",
+    target: { chapter_id: "c3", anchor: "浆色也对不上" },
+    payload: { text: "浆色怎么也仿不出来" },
+    rationale: "上一段说纸是旧的",
+    base: { exists: true, chapter_id: "c3", text: chapterText },
+    variantGroup: `g-${id}`,
+  };
+}
+
+/** 一张新设定卡（有类名，但这一轮只有它一张，不合）。 */
+function concept(id: string, setId: string, position: number): ChangeItemView {
+  return {
+    ...base,
+    id,
+    setId,
+    position,
+    kind: "card.add",
+    target: { kind: "concept", id: `k-${id}` },
+    payload: {
+      id: `k-${id}`,
+      title: "巡夜司主簿",
+      type: "人物",
+      description: "",
+      exists_from: null,
+      exists_until: null,
+    },
+    rationale: "名册要有人管",
+    base: {},
+    variantGroup: `g-${id}`,
+  };
+}
+
+const TOOL_OF: Record<string, string> = {
+  "material.add": "propose_material",
+  "text.replace": "propose_text_change",
+  "card.add": "propose_card",
+};
+
+/**
+ * 存下来的对话：每一轮按给的次序调一次提议工具，返回里带着那一条（后端 `propose_*` 就是这么回的：
+ * `{"message": …, "item": {…整条…}}`）。
+ */
+function storedThread(rounds: readonly (readonly ChangeItemView[])[]) {
+  return {
+    rounds: rounds.map((items, index) => ({
+      id: `stored-round-${index}`,
+      userMessage: `第 ${index + 1} 轮：请提几条`,
+      assistantText: "提好了。",
+      toolCalls: items.map((item) => ({
+        name: TOOL_OF[item.kind],
+        args: {},
+        result: { message: `已记入清单第 ${item.position + 1} 条`, item },
+      })),
+    })),
+  };
+}
+
+type Call = { url: string; method: string; body: Record<string, unknown> | null };
+
+function stub(rounds: readonly (readonly ChangeItemView[])[]): Call[] {
+  const calls: Call[] = [];
+  const items = rounds.flat();
+  const sets: ChangeSetView[] = rounds.map((round, index) => ({
+    id: round[0].setId,
+    threadId: "chapter:c3",
+    roundId: `r${index + 1}`,
+    createdAt: `2026-09-0${index + 1}T00:00:00Z`,
+    status: "pending",
+  }));
+  let revision = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      /*
+        写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。新资料卡是 `POST /materials`，
+        不是 PUT——只晚 PUT 的话那一笔「保存中 → 已保存」合成一次，采纳链一直等它开头。
+      */
+      if (method !== "GET") await new Promise((resolve) => setTimeout(resolve, 20));
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), {
+          status,
+          headers: { "Content-Type": "application/json" },
+        });
+      if (url.includes("/settings/collaboration")) {
+        return json({
+          liveModeEnabled: true,
+          collabNewThreadTimeoutMinutes: 30,
+          collabNewThreadOnCrossChapterTimeout: true,
+        });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) return json(storedThread(rounds));
+      if (url.includes("/agent/chat")) {
+        if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
+        return json({}, 200);
+      }
+      if (url.includes("/history")) {
+        return json({
+          id: `h${calls.length}`,
+          createdAt: "2026-09-23T00:00:00Z",
+          label: "应用变更前",
+          packageTitle: "巡夜录",
+          source: "before-apply",
+        });
+      }
+      if (url.includes("/change-items/")) {
+        const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
+        if (target !== undefined && raw !== null) {
+          const patch = JSON.parse(raw) as Record<string, unknown>;
+          target.status = patch["status"] as ChangeItemView["status"];
+          if (patch["application"] !== undefined) {
+            target.application = patch["application"] as ChangeItemView["application"];
+          }
+        }
+        return json(target ?? {});
+      }
+      if (url.includes("/items")) {
+        return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
+      }
+      if (url.includes("/change-sets")) return json(sets);
+      revision += 1;
+      return json({ revision });
+    }),
+  );
+  return calls;
+}
+
+function open() {
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+}
+
+const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+const groupRows = () => [...sidebar().querySelectorAll<HTMLElement>("[data-proposal-group]")];
+const card = (itemId: string) =>
+  sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"]`);
+const toggle = (row: HTMLElement) => within(row).getByRole("button", { name: /^(展开|收起)这 \d+ 条$/ });
+const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
+
+/** 一轮：三张新资料卡、一处正文改写、一张新设定卡。改写夹在第二、三张资料卡之间。 */
+function oneRoundOfFive() {
+  return [
+    [
+      material("m1", "s1", 0, "沈砚手札", "他随身带着，第三章要翻出来"),
+      material("m2", "s1", 1, "程录事日记", "名册那条线要有人记下来"),
+      prose("t1", "s1", 2),
+      material("m3", "s1", 3, "青绫纸样", "北衙内库的纸要有实物可查"),
+      concept("k1", "s1", 4),
+    ],
+  ];
+}
+
+describe("「回复」里同一轮同一类的几条合成一行", () => {
+  it("三张新资料卡 + 两条别的：折着时是「新资料卡：A；B；C」、三行依据、状态句；另外两条照旧单独在原位", async () => {
+    stub(oneRoundOfFive());
+    open();
+
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    const row = groupRows()[0];
+    await waitFor(() =>
+      expect(within(row).getByText("新资料卡：沈砚手札；程录事日记；青绫纸样")).toBeInTheDocument(),
+    );
+    const lines = [...row.querySelectorAll("[data-proposal-group-line]")].map((line) => line.textContent);
+    expect(lines).toEqual([
+      "沈砚手札 — 他随身带着，第三章要翻出来",
+      "程录事日记 — 名册那条线要有人记下来",
+      "青绫纸样 — 北衙内库的纸要有实物可查",
+    ]);
+    expect(row.querySelector("[data-proposal-group-status]")?.textContent).toBe("3 条待处理");
+    // 折着：三张资料卡一张都不在屏幕上。
+    expect(card("m1")).toBeNull();
+    expect(card("m2")).toBeNull();
+    expect(card("m3")).toBeNull();
+    // 另外两条照旧单独画着。
+    await waitFor(() => expect(card("t1")).not.toBeNull());
+    expect(card("k1")).not.toBeNull();
+    // 次序：那一行挂在第一张资料卡的位置上（在改写之前），没合的照旧在原位。
+    const order = [
+      ...sidebar().querySelectorAll<HTMLElement>("[data-proposal-group], [data-proposed-item-id]"),
+    ].map((one) => one.dataset.proposedItemId ?? `row:${one.dataset.proposalGroup}`);
+    expect(order).toEqual(["row:新资料卡", "t1", "k1"]);
+  });
+
+  it("展开之后是今天那几张卡：同一个组件、同一份 props，和没合的那一张一个样", async () => {
+    stub(oneRoundOfFive());
+    open();
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    await waitFor(() => expect(card("t1")).not.toBeNull());
+
+    fireEvent.click(toggle(groupRows()[0]));
+    await waitFor(() => expect(card("m3")).not.toBeNull());
+    // 展开之后按 AI 提的次序。
+    const inside = [...groupRows()[0].querySelectorAll<HTMLElement>("[data-proposed-item-id]")].map(
+      (one) => one.dataset.proposedItemId,
+    );
+    expect(inside).toEqual(["m1", "m2", "m3"]);
+
+    const propsFor = (itemId: string) => {
+      const found = vi
+        .mocked(ChangeListPanel)
+        .mock.calls.map(([props]) => props)
+        .filter((props) => props.onlyItemId === itemId);
+      if (found.length === 0) throw new Error(`没有一张卡是拿 ${itemId} 画的`);
+      return found[found.length - 1];
+    };
+    const shape = (props: ReturnType<typeof propsFor>) =>
+      Object.fromEntries(
+        Object.entries(props)
+          .filter(([key]) => key !== "onlyItemId")
+          .map(([key, value]) => [key, typeof value === "function" ? "fn" : value]),
+      );
+    // 合起来那一行里的卡和没合的那一张（`t1`），拿的是同一个组件、同一份 props（除了是哪一条）。
+    for (const itemId of ["m1", "m2", "m3"]) {
+      const inRow = shape(propsFor(itemId));
+      const alone = shape(propsFor("t1"));
+      expect(Object.keys(inRow).sort()).toEqual(Object.keys(alone).sort());
+      expect(inRow["threadId"]).toBe(alone["threadId"]);
+      expect(inRow["summaryOf"]).toBeUndefined();
+      expect(inRow["deckOnly"]).toBeUndefined();
+    }
+  });
+
+  it("展开之后那张卡和它单独摆着时逐字相同", async () => {
+    // ① 单独摆着：这一轮新资料卡只有 `m2` 一张（一类一条不合）。
+    stub([[material("m2", "s1", 0, "程录事日记", "名册那条线要有人记下来"), prose("t1", "s1", 1)]]);
+    open();
+    await waitFor(() => expect(card("m2")?.textContent ?? "").toContain("程录事日记"));
+    const alone = card("m2")?.outerHTML;
+    expect(groupRows()).toHaveLength(0);
+    document.body.innerHTML = "";
+
+    // ② 合进一行里，展开。
+    stub(oneRoundOfFive());
+    open();
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    fireEvent.click(toggle(groupRows()[0]));
+    await waitFor(() => expect(card("m2")?.textContent ?? "").toContain("程录事日记"));
+    expect(card("m2")?.outerHTML).toBe(alone);
+  });
+
+  it("一类只有一条：不合", async () => {
+    stub([[material("m1", "s1", 0, "沈砚手札", "他随身带着"), prose("t1", "s1", 1), concept("k1", "s1", 2)]]);
+    open();
+    await waitFor(() => expect(card("m1")).not.toBeNull());
+    await waitFor(() => expect(card("k1")).not.toBeNull());
+    expect(groupRows()).toHaveLength(0);
+  });
+
+  it("跨轮不合：两轮各一张新资料卡，各自单独", async () => {
+    stub([
+      [material("m1", "s1", 0, "沈砚手札", "他随身带着")],
+      [material("m2", "s2", 0, "程录事日记", "名册那条线")],
+    ]);
+    open();
+    await waitFor(() => expect(card("m1")).not.toBeNull());
+    await waitFor(() => expect(card("m2")).not.toBeNull());
+    expect(groupRows()).toHaveLength(0);
+  });
+
+  it("状态句跟着作者在卡上做的决定变：展开里应用一张 → 「2 条待处理 · 1 条已采纳」", async () => {
+    stub(oneRoundOfFive());
+    open();
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    const row = () => groupRows()[0];
+    await waitFor(() => expect(row().querySelector("[data-proposal-group-status]")?.textContent).toBe("3 条待处理"));
+    fireEvent.click(toggle(row()));
+    await waitFor(() => expect(card("m1")).not.toBeNull());
+    fireEvent.click(within(card("m1") as HTMLElement).getByRole("button", { name: "应用" }));
+    await waitFor(() =>
+      expect(row().querySelector("[data-proposal-group-status]")?.textContent).toBe("2 条待处理 · 1 条已采纳"),
+    );
+  });
+
+  it("live 预览落在合起来的第 2 张：那一行自己展开、那张卡亮着，胶囊上三颗批阅按钮在", async () => {
+    stub(oneRoundOfFive());
+    open();
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    await waitFor(() => expect(card("t1")).not.toBeNull());
+    expect(card("m2")).toBeNull();
+
+    // 点改写那一张进预览（第 3 / 5 处），往回一处就是第二张资料卡。
+    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "这一段可以照原样替换" }));
+    await waitFor(() => expect(position()).toBe("3/5"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(position()).toBe("2/5"));
+
+    // 那一行自己展开了，第二张资料卡画出来、而且是亮着的那一张。
+    await waitFor(() => expect(card("m2")).not.toBeNull());
+    expect(toggle(groupRows()[0])).toHaveAttribute("aria-expanded", "true");
+    expect(within(card("m2") as HTMLElement).getByRole("button", { pressed: true })).toBeInTheDocument();
+    const deck = within(capsule()).getByRole("group", { name: "批阅这一条" });
+    expect(within(deck).getByRole("button", { name: "应用" })).toBeInTheDocument();
+    expect(within(deck).getByRole("button", { name: "放弃" })).toBeInTheDocument();
+    expect(within(deck).getByRole("button", { name: "在此基础上修改" })).toBeInTheDocument();
+  });
+
+  it("在主界面点 diff 回侧栏：那张卡折在一行里 → 那一行展开、滚到那张卡、闪一下", async () => {
+    stub(oneRoundOfFive());
+    open();
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    await waitFor(() => expect(card("t1")).not.toBeNull());
+    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "这一段可以照原样替换" }));
+    await waitFor(() => expect(position()).toBe("3/5"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(card("m2")).not.toBeNull());
+
+    // 作者自己把那一行收起来；光标还停在第二张资料卡上。
+    fireEvent.click(toggle(groupRows()[0]));
+    await waitFor(() => expect(card("m2")).toBeNull());
+    animated = [];
+
+    // 主界面上那一处绿影就是这一条：点它回侧栏。
+    const hits = screen.getAllByRole("button", { name: "在协作栏里看这一条提议" });
+    await act(async () => {
+      fireEvent.click(hits[0]);
+    });
+    await waitFor(() => expect(card("m2")).not.toBeNull());
+    expect(toggle(groupRows()[0])).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(animated).toContain(card("m2")));
+  });
+});

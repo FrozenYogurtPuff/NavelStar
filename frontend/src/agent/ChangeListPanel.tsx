@@ -309,6 +309,11 @@ export type ChangeListPanelProps = {
    */
   deckOnly?: boolean;
   /**
+   * 一张卡都不画，只画「回复」里合起来那一行**折着时**摆的东西（`GroupSummary`）：这几条的类名与名字、依据、
+   * 状态句。按这里给的次序（AI 提的次序）。和 `onlyItemId` / `deckOnly` 不同时给。
+   */
+  summaryOf?: readonly string[];
+  /**
    * 「在此基础上继续修改」：作者在这一条卡上写了一段话，送进对话（L7）。
    *
    * **这一层不发消息**：发送口是 `runtime.thread.append`，per-thread，
@@ -1862,16 +1867,20 @@ function foldRows(items: ChangeItemView[], work: WorkText): Merged {
 }
 
 // ---------------------------------------------------------------------------
-// 按类别合起来的那一层（作者 2026-09-21：「一轮 37 条感觉可以合并一下，加上一些
-// toggle，比如新资料卡：A；B；C……这个 toggle 展开后是现在的样子，按照类别来重新
-// arrange 一下呈现方式」）
+// 按类别合起来的那一行上写什么（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些
+// toggle，比如新资料卡：A；B；C，然后有一些最基本的内容，比如依据。这个toggle展开后是
+// 现在的样子，按照类别来重新arrange一下呈现方式。」）
+//
+// ~~合在整格清单里（`CategoryRow` / `categoryRows`，5993520）~~：整格清单 09-09 就撤了
+// （f3a114f），产品里这个面板只以「只画一条」挂在每次提议下面，那一行作者一次都看不到。
+// 合起来这件事搬到了对话「回复」里（`CollabRound` 的 `groupProposals` / `ProposalGroupRow`），
+// 这里只剩那一行折着时摆的东西（`summaryOf`，`GroupSummary`）。
 // ---------------------------------------------------------------------------
 
 /**
- * 一行合起来的类别：类名、它底下那几条、行上摆得下的那几个名字。
+ * 合起来那一行的抬头要的几样：类名、那几条、行上摆得下的那几个名字。
  *
- * **只管显示**，和 `foldRows` 那一层同一条界线：这里没有任何一条路通到 `ChangeApply`，
- * 采纳照旧逐条走 `assess(item, work).apply`。
+ * **只管显示**：这里没有任何一条路通到 `ChangeApply`，采纳照旧逐条走展开之后那几张卡。
  */
 type CategoryRowData = {
   /** 类名：注册表那一行自己说的（`recordCardParts`），这一层不认识任何 kind 的名字。 */
@@ -1883,15 +1892,6 @@ type CategoryRowData = {
   /** 没摆下的还有几条。**数出来的**，不是估的。 */
   rest: number;
 };
-
-type Grouped = {
-  /** 按**这一类第一条**的 id 索引：那就是这一行该出现的位置。 */
-  rows: Map<string, CategoryRowData>;
-  /** 已经并进某一行、不再单独出现的那几条（不含每一类的第一条）。 */
-  folded: Set<string>;
-};
-
-const NOTHING_GROUPED: Grouped = { rows: new Map(), folded: new Set() };
 
 /**
  * 行上那几个名字摆到哪儿为止。
@@ -1944,47 +1944,6 @@ export function fitNames(subjects: readonly (string | null)[]): { shown: string[
   return { shown, rest: subjects.length - shown.length };
 }
 
-/**
- * 把一次提议里的条目按类别合起来。
- *
- * 三条边界，每一条都是有意的：
- *
- * - **只合有类名的那 16 类**（注册表里 `shape: "record"` 那一族）。另外 14 类今天在卡上
- *   连类名都没有（抬头是判定句），合起来那一行会写成「：A；B；C」——一个空类名。等作者
- *   给了名字再并进来。
- * - **一类只有一条就不合**：把一条藏进一个要点开的 toggle 里，作者多点一下才看得见
- *   原来就看得见的东西。
- * - **已经被「同一处」那一层合走的不再合第二次**（`skip`）：那一层合的是**落点**
- *   （同一条时刻的改名 + 挪动是一处），这一层合的是**类别**，两个维度。一条条目同时
- *   落进两者时，落点那一层赢——它合出来的是一个连续的「前→后」，拆开就没有意义了。
- *
- * **不重排**。一行挂在它那一类**第一条**的位置上，和 `foldRows` 同一条规矩：这份清单
- * 读起来仍旧是 agent 提的那个顺序（`SetRows` 抬头那一段）。作者说的「按照类别来重新
- * arrange」听起来还要连顺序一起换——**那一条今天没动**，它会推翻「agent 提的顺序就是
- * 作者该读的顺序」，得作者点头。
- */
-function categoryRows(items: ChangeItemView[], work: WorkText, skip: Merged): Grouped {
-  const byName = new Map<string, { items: ChangeItemView[]; subjects: (string | null)[] }>();
-  for (const item of items) {
-    if (skip.rows.has(item.id) || skip.folded.has(item.id)) continue;
-    const parts = recordCardParts(item, work);
-    if (parts === null) continue;
-    const group = byName.get(parts.name) ?? { items: [], subjects: [] };
-    group.items.push(item);
-    group.subjects.push(parts.subject);
-    byName.set(parts.name, group);
-  }
-
-  const rows = new Map<string, CategoryRowData>();
-  const folded = new Set<string>();
-  for (const [name, group] of byName) {
-    if (group.items.length < 2) continue;
-    rows.set(group.items[0].id, { name, items: group.items, ...fitNames(group.subjects) });
-    for (const one of group.items.slice(1)) folded.add(one.id);
-  }
-  return { rows, folded };
-}
-
 /** 合起来那一行上那句话：`新资料卡：A；B；C……还有 12 条`。 */
 function categoryHeadline(row: CategoryRowData): string {
   if (row.shown.length === 0) return `${row.name} · ${row.items.length} 条`;
@@ -1992,12 +1951,80 @@ function categoryHeadline(row: CategoryRowData): string {
   return `${row.name}：${row.shown.join("；")}${rest}`;
 }
 
+/** 折着那一行下面最多摆几行「名字 — 依据」（CONTROL 2026-09-23 第 2 条）。 */
+const SUMMARY_LINES = 5;
+
 /**
- * 一张单独的卡。**合并那一层展开之后摆的就是这一个**——同一个组件、同一份 props。
+ * 状态句里各档的说法，**按这个次序**摆：待处理的排头——作者不展开就要知道里面还有没有要他拿主意的。
+ * 和卡上那几档（`SETTLED`）说的是同一件事，只是短：这一句要挤在一行里。
+ */
+const STATUS_WORDS: readonly [ChangeStatus, string][] = [
+  ["pending", "待处理"],
+  ["adopted", "已采纳"],
+  ["rejected", "已放弃"],
+  ["superseded", "已被顶掉"],
+  ["stale", "已过期"],
+  ["reverted", "已撤回"],
+];
+
+/** 「3 条待处理 · 1 条已采纳」。一条都没有的那一档不说。 */
+export function groupStatusSentence(statuses: readonly ChangeStatus[]): string {
+  return STATUS_WORDS.flatMap(([status, word]) => {
+    const count = statuses.filter((one) => one === status).length;
+    return count === 0 ? [] : [`${count} 条${word}`];
+  }).join(" · ");
+}
+
+/**
+ * 「回复」里合起来那一行**折着时**摆的东西（CONTROL 2026-09-23 第 2 条）：
  *
- * 抽出来不是为了少打几个字：作者要的是「toggle 展开后是现在的样子」，而「现在的样子」
- * 这件事只有在两处**摆的是同一个东西**时才保得住。两处各写一遍 `<Item …/>`，哪天有人
- * 在其中一处多递一个 prop（比如 `place`），展开里那张卡就悄悄变成另一张了。
+ * - 抬头 `新资料卡：A；B；C……还有 N 条`（`fitNames` 的口径：摆出来的 + 还有的 = 这一类一共几条）；
+ * - 下面最多 5 行「名字 — 依据」，依据就是那条提议的 `rationale`，截成一行；多出来的写「还有 N 条」——
+ *   这就是作者说的「最基本的内容，比如依据」；
+ * - 一句状态（`groupStatusSentence`），不展开也知道里面还有没有要拿主意的。
+ *
+ * 读的是**活的清单**：名字可能被作者改过（`editedByAuthor`），状态更是一直在变。
+ */
+function GroupSummary({ items, work }: { items: ChangeItemView[]; work: WorkText }) {
+  const parts = items.map((item) => recordCardParts(item, work));
+  const name = parts.find((one) => one !== null)?.name ?? null;
+  const row: CategoryRowData | null =
+    name === null ? null : { name, items, ...fitNames(parts.map((one) => one?.subject ?? null)) };
+  const shown = items.slice(0, SUMMARY_LINES);
+  const more = items.length - shown.length;
+  return (
+    <div data-proposal-group-summary="">
+      {row !== null && (
+        <p className="text-[13px] font-medium leading-6 text-[#3f4844]">{categoryHeadline(row)}</p>
+      )}
+      <ul className="mt-1 space-y-0.5">
+        {shown.map((item, index) => {
+          const label = parts[index]?.subject ?? parts[index]?.name ?? "";
+          return (
+            <li
+              key={item.id}
+              data-proposal-group-line=""
+              className="truncate text-[12px] leading-5 text-[#81766d]"
+            >
+              <span className="text-[#5a5149]">{label}</span>
+              {item.rationale.trim() !== "" && <span> — {item.rationale.trim()}</span>}
+            </li>
+          );
+        })}
+      </ul>
+      {more > 0 && <p className="text-[12px] leading-5 text-[#9a8f84]">还有 {more} 条</p>}
+      <p data-proposal-group-status="" className="mt-1 text-[12px] leading-5 text-[#8b5716]">
+        {groupStatusSentence(items.map((item) => item.status))}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * 整格清单那一路上一张单独的卡。
+ *
+ * ~~合并那一层展开之后摆的就是这一个~~：按类别合起来那一层挪到对话「回复」里了（见上），那里展开之后
+ * 摆的是 `CollabRound` 的 `ProposedCard`——和没合的那一张同一个组件、同一份 props，规矩一个字没变。
  */
 function StandaloneCard({
   item,
@@ -2011,64 +2038,6 @@ function StandaloneCard({
   actions: ItemActions;
 }) {
   return <Item item={item} work={work} timePoint={timePoint} actions={actions} />;
-}
-
-/**
- * 按类别合起来的那一行。形状照「同一处」那一行（`MergedRow`）：抬头一句、一颗 toggle、
- * 展开里是那几条单独的卡。
- *
- * **默认收起**：这一行就是作者要的那块屏幕——他要先看见「这一轮新加了哪几张资料卡」，
- * 而不是 12 张卡摊在他面前。
- */
-function CategoryRow({
-  row,
-  work,
-  timePoint,
-  actions,
-}: {
-  row: CategoryRowData;
-  work: WorkText;
-  timePoint: ChangeListPanelProps["timePoint"];
-  actions: ItemActions;
-}) {
-  const [open, setOpen] = useState(false);
-  const count = row.items.length;
-  const { ref: foldRef, willCollapse } = useFoldAnchor<HTMLLIElement>(open);
-
-  return (
-    <li
-      ref={foldRef}
-      data-fold-block=""
-      data-category-row={row.name}
-      className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3"
-    >
-      <p className="text-[13px] font-medium leading-6 text-[#3f4844]">{categoryHeadline(row)}</p>
-      <button
-        type="button"
-        onClick={() => {
-          if (open) willCollapse();
-          setOpen(!open);
-        }}
-        className="mt-2 flex items-center gap-2 text-[12px] text-[#8b8177] transition hover:text-[#5a5149]"
-      >
-        <Chevron open={open} className="text-[#a79b8d]" />
-        {open ? `收起这 ${count} 条` : `展开这 ${count} 条`}
-      </button>
-      {open && (
-        <ul className="mt-2 space-y-2">
-          {row.items.map((item) => (
-            <StandaloneCard
-              key={item.id}
-              item={item}
-              work={work}
-              timePoint={timePoint}
-              actions={actions}
-            />
-          ))}
-        </ul>
-      )}
-    </li>
-  );
 }
 
 /**
@@ -2162,9 +2131,8 @@ function MergedRow({
  * 是为了让这份清单读起来仍然是 agent 提的那个顺序——作者第一次遇到这一处的地方，
  * 就是这一处该出现的地方。
  *
- * **按类别合起来那几行（`grouped`）是同一条规矩**：也挂在它那一类第一条的位置上，
- * 顺序一个字没动。算在这里而不是外面那一层，是因为它**只在一轮之内合**——作者说的
- * 是「一轮 37 条」，而跨轮那件事归「同一处」那一层（它自己数 `sets`）。
+ * ~~按类别合起来那几行（`grouped`）是同一条规矩~~：那一层挪到对话「回复」里了（`CollabRound` 的
+ * `groupProposals`）——这一路（整格清单）产品里没有挂载点，合在这里作者一行都看不到。
  */
 function SetRows({
   items,
@@ -2182,10 +2150,6 @@ function SetRows({
   const ordered = useMemo(
     () => [...items].sort((left, right) => left.position - right.position),
     [items],
-  );
-  const grouped = useMemo(
-    () => (ordered.length === 0 ? NOTHING_GROUPED : categoryRows(ordered, work, merged)),
-    [ordered, work, merged],
   );
   return (
     <ul className="space-y-2">
@@ -2205,19 +2169,6 @@ function SetRows({
           }
           // 已经并进上面某一行里去了。
           if (merged.folded.has(item.id)) return null;
-          const category = grouped.rows.get(item.id);
-          if (category !== undefined) {
-            return (
-              <CategoryRow
-                key={item.id}
-                row={category}
-                work={work}
-                timePoint={timePoint}
-                actions={actions}
-              />
-            );
-          }
-          if (grouped.folded.has(item.id)) return null;
           return (
             <StandaloneCard
               key={item.id}
@@ -2304,6 +2255,7 @@ export function ChangeListPanel({
   activity,
   onlyItemId,
   deckOnly,
+  summaryOf,
   onDecision,
   onSettled,
   liveDeck,
@@ -3201,6 +3153,18 @@ export function ChangeListPanel({
     连着看才读得懂」，那是整份清单才有的语境；这里回答的是「刚才那一次调用提了哪
     一条」。把一处合并整个搬到一次调用底下，作者会看见几条他这一次并没有提的东西。
   */
+  if (summaryOf !== undefined) {
+    if (sets === null) {
+      return (
+        <p className="text-[12px] leading-5 text-[#81766d]">这几条正在从变更清单里读出来…</p>
+      );
+    }
+    const listed = Object.values(itemsBySet).flat();
+    // 按给的次序（AI 提的次序）；清单上已经没有的那一条不摆——展开之后它那张卡自己会说「不在了」。
+    const members = summaryOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
+    return <GroupSummary items={members} work={work} />;
+  }
+
   if (onlyItemId !== undefined) {
     if (sets === null) {
       return (

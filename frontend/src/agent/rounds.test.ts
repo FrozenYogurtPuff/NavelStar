@@ -657,6 +657,7 @@ describe("提议记下的那一条的 id", () => {
       assistant([toolCall("t1", "propose_text_change", "{}", proposed)]),
     ]);
     expect(rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
+    expect(rounds[0].tools[0].proposedKind).toBe("text.replace");
   });
 
   it("判据 · 后端给了 segments 那条：取得到同一个 id", () => {
@@ -672,6 +673,7 @@ describe("提议记下的那一条的 id", () => {
     });
     if (parsed.kind !== "ok") throw new Error("fixture broken");
     expect(parsed.rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
+    expect(parsed.rounds[0].tools[0].proposedKind).toBe("text.replace");
   });
 
   it("判据 · 兜底那条（toolCalls 拼出来的）：取得到同一个 id", () => {
@@ -685,6 +687,7 @@ describe("提议记下的那一条的 id", () => {
     });
     if (parsed.kind !== "ok") throw new Error("fixture broken");
     expect(parsed.rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
+    expect(parsed.rounds[0].tools[0].proposedKind).toBe("text.replace");
   });
 
   it("没往清单里记东西的调用是 null，不是空串", () => {
@@ -722,9 +725,10 @@ describe("提议记下的那一条的 id", () => {
     expect(rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
   });
 
-  it("只取 id，别的字段一概不看 —— 嵌进来那份是提议那一刻的快照", () => {
+  it("只取 id 和 kind，会变的格子一概不看 —— 嵌进来那份是提议那一刻的快照", () => {
     // `append_item` 里 `status` 写死是 `"pending"`，采纳、放弃、被顶掉之后这一份
     // 一个字都不会变。卡片按 id 去**活的**清单上取；这一层只负责把 id 带过去。
+    // `kind` 是例外：一条提议是哪一类从记下那一刻起就不会变（「回复」里同类合成一行要它）。
     const rounds = buildRounds([
       user("提一笔"),
       assistant([toolCall("t1", "propose_text_change", "{}", proposed)]),
@@ -736,8 +740,10 @@ describe("提议记下的那一条的 id", () => {
       "missed",
       "name",
       "proposedItemId",
+      "proposedKind",
       "result",
     ]);
+    expect(tool.proposedKind).toBe("text.replace");
   });
 });
 

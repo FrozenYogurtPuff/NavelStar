@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { Glyph } from "../ui";
+import { Chevron, Glyph } from "../ui";
 import { withoutIds } from "../contextList";
 import { relativeTime } from "./collabOutcome";
 import { directionsOf, OFFER_DIRECTIONS } from "./directions";
@@ -63,6 +63,11 @@ export type CollabRoundProps = {
    */
   renderProposedItem?: (itemId: string) => ReactNode;
   /**
+   * 同一轮里同一类的几条提议合成一行（见 `ProposalGrouping`）。不传 = 不合（历史那一处不传；
+   * `renderProposedItem` 也没传的话本来就没有卡可合）。
+   */
+  proposalGrouping?: ProposalGrouping;
+  /**
    * 作者点了一个方向（T8）。不传 = 不画那几个选项（历史那一处不传，同
    * `renderProposedItem`）。
    *
@@ -81,6 +86,65 @@ export type CollabRoundProps = {
    */
   processRequest?: number | null;
 };
+
+/**
+ * 「回复」里**同一轮、同一类**的几条提议合成一行（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些
+ * toggle，比如新资料卡：A；B；C，然后有一些最基本的内容，比如依据。这个toggle展开后是现在的样子，按照
+ * 类别来重新arrange一下呈现方式。」）。
+ *
+ * 这一层只管**哪几条合、合成的那一行摆在哪、展开没展开**；那一行上写什么（类名、名字、依据、状态）
+ * 由外面画（`renderSummary`），因为那要活的清单和作品，这一格一样都没有（同 `renderProposedItem`）。
+ */
+export type ProposalGrouping = {
+  /** 一类的类名，也是归堆的键；`null` = 这一类不合（今天没有类名的那 14 类）。 */
+  readonly categoryOf: (kind: string) => string | null;
+  /** 折着的那一行上摆的东西。`itemIds` 按 AI 提的次序。 */
+  readonly renderSummary: (itemIds: readonly string[]) => ReactNode;
+  /**
+   * live 预览光标此刻停着的那一条（没在预览是 `null`）。落在某一行里，那一行自己展开——不然作者在主界面
+   * 上看着它，侧栏里却找不到那张卡。
+   */
+  readonly activeItemId: string | null;
+};
+
+/** 合起来的一行：类名（键）和它底下那几条，按 AI 提的次序。 */
+export type ProposalGroup = { readonly category: string; readonly itemIds: readonly string[] };
+
+/**
+ * 一轮的段流里，哪几条提议合成一行。
+ *
+ * - **只在这一轮之内合**：段流本来就是一轮的。
+ * - **一类只有一条不合**：把一条藏进要点开的 toggle 里，作者多点一下才看得见原来就看得见的东西。
+ * - **不重排**：一行挂在这一类**第一条**出现的位置（`rows` 按它的 id 索引），其余几条不再单独出现
+ *   （`folded`）；没合的照旧在原位。作者说的「按照类别来重新 arrange」读成「按类别合起来摆」，不把整轮
+ *   按类别重排（CONTROL 2026-09-23 第 4 条）。
+ *
+ * 导出只为让纯函数自己有一条测试；判据在真挂载点上（`variants/proposal-groups.test.tsx`）。
+ */
+export function groupProposals(
+  segments: readonly RoundSegment[],
+  categoryOf: (kind: string) => string | null,
+): { rows: ReadonlyMap<string, ProposalGroup>; folded: ReadonlySet<string> } {
+  const byCategory = new Map<string, string[]>();
+  for (const segment of segments) {
+    if (segment.kind !== "tool" || segment.tool.proposedItemId === null) continue;
+    const kind = segment.tool.proposedKind;
+    const category = kind === null ? null : categoryOf(kind);
+    if (category === null) continue;
+    const ids = byCategory.get(category) ?? [];
+    // 同一个 id 的段出现两次（重放），只算一次：同一张卡不该在一行里摆两遍。
+    if (!ids.includes(segment.tool.proposedItemId)) ids.push(segment.tool.proposedItemId);
+    byCategory.set(category, ids);
+  }
+  const rows = new Map<string, ProposalGroup>();
+  const folded = new Set<string>();
+  for (const [category, itemIds] of byCategory) {
+    if (itemIds.length < 2) continue;
+    rows.set(itemIds[0], { category, itemIds });
+    for (const one of itemIds.slice(1)) folded.add(one);
+  }
+  return { rows, folded };
+}
 
 /** 「过程」页签里的一步：相邻的几段思考算一步（D14），工具一次一步。 */
 export type ProcessStep =
@@ -138,6 +202,7 @@ export function CollabRound({
   nowTimeId,
   lookups,
   renderProposedItem,
+  proposalGrouping,
   onPickDirection,
   failure = null,
   onRetry,
@@ -260,6 +325,7 @@ export function CollabRound({
           <Reply
             round={round}
             renderProposedItem={renderProposedItem}
+            proposalGrouping={proposalGrouping}
             onPickDirection={onPickDirection}
             failure={failure}
             onRetry={onRetry}
@@ -405,16 +471,22 @@ function TabButton({
 function Reply({
   round,
   renderProposedItem,
+  proposalGrouping,
   onPickDirection,
   failure,
   onRetry,
 }: {
   round: Round;
   renderProposedItem: ((itemId: string) => ReactNode) | undefined;
+  proposalGrouping: ProposalGrouping | undefined;
   onPickDirection: ((id: string, title: string) => void) | undefined;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
+  const groups =
+    proposalGrouping === undefined || renderProposedItem === undefined
+      ? NO_GROUPS
+      : groupProposals(round.segments, proposalGrouping.categoryOf);
   return (
     <div>
       {/*
@@ -488,24 +560,153 @@ function Reply({
         ) : segment.kind === "tool" &&
           segment.tool.proposedItemId !== null &&
           renderProposedItem !== undefined ? (
-          /*
-            作者 2026-09-09 实测第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片」。卡挂在回复里它提出的
-            那个位置，不点任何东西就看得见；一轮里提了几次就画几张。
-
-            `data-proposed-item-id`：按提议 id 找这张卡的锚点（`revealProposedItem`）。`rounded-xl` 同卡本身的圆角——闪的那一圈光晕
-            画在这一层上。
-          */
-          <div
-            key={segment.tool.id}
-            data-proposed-item-id={segment.tool.proposedItemId}
-            className="my-2.5 rounded-xl"
-          >
-            {renderProposedItem(segment.tool.proposedItemId)}
-          </div>
+          groups.folded.has(segment.tool.proposedItemId) ? null : groups.rows.has(
+              segment.tool.proposedItemId,
+            ) && proposalGrouping !== undefined ? (
+            /*
+              同一轮同一类的几条合成的那一行，挂在这一类第一条的位置上；后面那几条的位置上什么都不留
+              （`folded`），**连那几次调用本身也不另留一排**——合了卡还剩一串工具调用，等于没合。
+            */
+            <ProposalGroupRow
+              key={segment.tool.id}
+              group={groups.rows.get(segment.tool.proposedItemId) as ProposalGroup}
+              grouping={proposalGrouping}
+              renderProposedItem={renderProposedItem}
+            />
+          ) : (
+            <ProposedCard
+              key={segment.tool.id}
+              itemId={segment.tool.proposedItemId}
+              renderProposedItem={renderProposedItem}
+            />
+          )
         ) : null,
       )}
       {round.running && <p className="mt-1 text-[12px] leading-5 text-[#a0958a]">正在读作品…</p>}
       {failure !== null && <FailedReply failure={failure} onRetry={onRetry} />}
+    </div>
+  );
+}
+
+const NO_GROUPS: ReturnType<typeof groupProposals> = { rows: new Map(), folded: new Set() };
+
+/**
+ * 一张提议卡在「回复」里的样子。**没合的那一张、合起来那一行展开之后的每一张，摆的都是这一个**——同一个
+ * 组件、同一份 props（作者：「这个toggle展开后是现在的样子」；这件事只有两处摆的是同一个东西时才保得住）。
+ *
+ * 作者 2026-09-09 实测第 12 条：「当工具使用了 propose* 后，直接在下方渲染卡片」。卡挂在回复里它提出的那个
+ * 位置，不点任何东西就看得见；一轮里提了几次就画几张。
+ *
+ * `data-proposed-item-id`：按提议 id 找这张卡的锚点（`revealProposedItem`）。`rounded-xl` 同卡本身的圆角——闪的
+ * 那一圈光晕画在这一层上。
+ */
+function ProposedCard({
+  itemId,
+  renderProposedItem,
+}: {
+  itemId: string;
+  renderProposedItem: (itemId: string) => ReactNode;
+}) {
+  return (
+    <div data-proposed-item-id={itemId} className="my-2.5 rounded-xl">
+      {renderProposedItem(itemId)}
+    </div>
+  );
+}
+
+/**
+ * 反向定位（主界面点 diff 回侧栏、「过程」里点那一步、两版互指……）要找的那张卡**折在某一行里**时，
+ * `revealProposedItem` 朝那一行发这个事件：那一行自己展开、画出那张卡、再滚过去闪一下。
+ */
+const PROPOSAL_GROUP_REVEAL = "proposal-group-reveal";
+
+/**
+ * 合起来的那一行（`groupProposals`）。**默认折着**：这一行就是作者要的那块屏幕——先看见「这一轮新加了
+ * 哪几张资料卡」，而不是十几张卡摊在面前。
+ *
+ * 三种情形自己展开，否则作者找不到那张卡（CONTROL 2026-09-23 第 3 条）：
+ *
+ * - live 预览的光标落在这一行里的某一条（`grouping.activeItemId`）；
+ * - 反向定位找的是这一行里的某一条（`PROPOSAL_GROUP_REVEAL`）；
+ * - 作者自己点「展开」。
+ *
+ * 不做整类一键采纳：展开里照旧逐条（第 5 条）。
+ */
+function ProposalGroupRow({
+  group,
+  grouping,
+  renderProposedItem,
+}: {
+  group: ProposalGroup;
+  grouping: ProposalGrouping;
+  renderProposedItem: (itemId: string) => ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  /**
+   * 展开是为了让谁露出来：画出来之后滚过去、闪一下，然后清掉。放在 ref 里不放 state：清掉它不该再触发一次
+   * 渲染——那一次渲染会把 `revealProposedItem` 挂上的「下一帧再校一次」当成上一拍的清理撤掉。
+   */
+  const revealing = useRef<string | null>(null);
+  // 收起那一下回到这一行开头（D59，同「同一处」那一行）；也是反向定位在这一行里找卡的那一片。
+  const { ref: shellRef, willCollapse } = useFoldAnchor<HTMLDivElement>(open);
+  const count = group.itemIds.length;
+  const members = group.itemIds.join(" ");
+
+  const active = grouping.activeItemId;
+  useEffect(() => {
+    if (active !== null && group.itemIds.includes(active)) setOpen(true);
+    // 只在光标换到另一条时问一次：作者自己收起来之后，光标没动就不再把它撑开。
+  }, [active]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (shell === null) return;
+    const onReveal = (event: Event) => {
+      const itemId = (event as CustomEvent<string>).detail;
+      if (!group.itemIds.includes(itemId)) return;
+      revealing.current = itemId;
+      setOpen(true);
+    };
+    shell.addEventListener(PROPOSAL_GROUP_REVEAL, onReveal);
+    return () => shell.removeEventListener(PROPOSAL_GROUP_REVEAL, onReveal);
+  }, [members]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useLayoutEffect(() => {
+    const itemId = revealing.current;
+    if (!open || itemId === null) return;
+    revealing.current = null;
+    const shell = shellRef.current;
+    if (shell !== null) revealProposedItem(shell, itemId);
+  }, [open]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  return (
+    <div
+      ref={shellRef}
+      data-fold-block=""
+      data-proposal-group={group.category}
+      data-proposal-group-members={members}
+      className="my-2.5 rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3"
+    >
+      {grouping.renderSummary(group.itemIds)}
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => {
+          if (open) willCollapse();
+          setOpen(!open);
+        }}
+        className="mt-2 flex items-center gap-2 text-[12px] text-[#8b8177] transition hover:text-[#5a5149]"
+      >
+        <Chevron open={open} className="text-[#a79b8d]" />
+        {open ? `收起这 ${count} 条` : `展开这 ${count} 条`}
+      </button>
+      {open && (
+        <div data-proposal-group-cards="">
+          {group.itemIds.map((itemId) => (
+            <ProposedCard key={itemId} itemId={itemId} renderProposedItem={renderProposedItem} />
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -994,7 +1195,18 @@ export function revealProposedItem(root: ParentNode, itemId: string): (() => voi
   const card = [...root.querySelectorAll<HTMLElement>("[data-proposed-item-id]")].find(
     (element) => element.dataset.proposedItemId === itemId,
   );
-  if (card === undefined) return null;
+  if (card === undefined) {
+    /*
+      **那张卡折在合起来的某一行里**（`ProposalGroupRow`）：卡还没画出来，这里找不到。叫那一行自己展开，
+      它画出卡之后自己滚过去、闪一下（它才知道卡什么时候画出来）。~~找不到就什么都不动~~——那样作者在
+      主界面上点了一处 diff，侧栏一动不动，那张卡藏在一行折着的里面。
+    */
+    const row = [...root.querySelectorAll<HTMLElement>("[data-proposal-group-members]")].find(
+      (element) => (element.dataset.proposalGroupMembers ?? "").split(" ").includes(itemId),
+    );
+    row?.dispatchEvent(new CustomEvent(PROPOSAL_GROUP_REVEAL, { detail: itemId }));
+    return null;
+  }
   scrollIntoPane(card);
   flashRing(card);
   if (typeof requestAnimationFrame !== "function") return () => {};

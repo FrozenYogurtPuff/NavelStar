@@ -124,7 +124,7 @@ import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
-import { cardDescriptionKey } from "../changeList";
+import { cardDescriptionKey, recordCategoryName } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
   SidebarBanner,
@@ -2374,6 +2374,20 @@ function CollabTab({
          */
         renderProposedItem={(itemId) => <ChangeListTab onlyItemId={itemId} threadId={threadId} />}
         /*
+          同一轮同一类的几条合成一行（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些toggle，比如新资料卡：
+          A；B；C，然后有一些最基本的内容，比如依据。这个toggle展开后是现在的样子」）。
+
+          ~~合在整格清单里（5993520 的 `CategoryRow`）~~：整格清单 09-09 撤了，那一行作者一次都没看见过。合在
+          这里——每次提议下面长卡的那一处。哪几条合、摆在哪由 `CollabRound` 说（它手上有段流）；那一行上写什么
+          由这里说（要活的清单和作品），展开之后就是上面那张卡，一个 prop 都不差（`CollabRound` 的 `ProposedCard`）。
+          只合有类名的那 16 类（`recordCategoryName`），另外 14 类照旧逐条摆着，等作者给名字。
+        */
+        proposalGrouping={{
+          categoryOf: recordCategoryName,
+          renderSummary: (itemIds) => <ChangeListTab summaryOf={itemIds} threadId={threadId} />,
+          activeItemId: session.liveCursorItemId,
+        }}
+        /*
           作者点了一个方向（T8）。走的是 `pendingAsk` 那条现成的路——发消息的口子只在
           `CollabThread` 里边（裁决 Q3），这一层只负责把「要说的话」和「选的是哪一个」
           交过去。
@@ -2442,11 +2456,22 @@ type ChangeListTabProps = {
    */
   onlyItemId: string;
   deckOnly?: undefined;
+  summaryOf?: undefined;
 } | {
   threadId: string | null;
   onlyItemId?: undefined;
   /** 见 `LiveDeckHost`。 */
   deckOnly: true;
+  summaryOf?: undefined;
+} | {
+  threadId: string | null;
+  onlyItemId?: undefined;
+  deckOnly?: undefined;
+  /**
+   * 「回复」里合起来那一行折着时摆的东西（类名与名字、依据、状态句），这几条按 AI 提的次序。见 `CollabTab` 的
+   * `proposalGrouping` 与 `ChangeListPanel` 的 `summaryOf`。
+   */
+  summaryOf: readonly string[];
 };
 
 /**
@@ -2679,7 +2704,7 @@ function runningThreadId(session: Pick<Session, "threadPin" | "draftThread">): s
   return session.threadPin?.threadId ?? session.draftThread?.threadId ?? null;
 }
 
-function ChangeListTab({ onlyItemId, threadId, deckOnly }: ChangeListTabProps) {
+function ChangeListTab({ onlyItemId, threadId, deckOnly, summaryOf }: ChangeListTabProps) {
   const session = useSession();
   /*
     「看上一版 / 看新一版」点下去滚到另一版那张卡（L7）。走协作栏那一份
@@ -2999,6 +3024,7 @@ function ChangeListTab({ onlyItemId, threadId, deckOnly }: ChangeListTabProps) {
       threadId={threadId}
       onlyItemId={onlyItemId}
       deckOnly={deckOnly}
+      summaryOf={summaryOf}
       work={work}
       undoWork={undoWork}
       // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。
@@ -3449,7 +3475,16 @@ function ChangeListTab({ onlyItemId, threadId, deckOnly }: ChangeListTabProps) {
        * 「定时刷新会在作者读到一半时把列表换掉」的理由没有变；变的是现在有真
        * 时刻可以听——不必每三秒赌一次。
        */
-      activity={session.collabActivity}
+      /*
+        合起来那一行上的状态句（「3 条待处理 · 1 条已采纳」）要跟着作者在卡上做的决定变：那几张卡各有各的面板，
+        决定落在哪一张上，只有那一张自己重读。所以这一份连「做了决定」也听（`changeDecisionCount`，导航条的
+        琥珀点读的也是这两个数的和）。只画一张卡的那几份照旧只听协作活动：它们各自的决定自己会重读。
+      */
+      activity={
+        summaryOf === undefined
+          ? session.collabActivity
+          : session.collabActivity + session.changeDecisionCount
+      }
       onDecision={session.noteChangeDecision}
     />
   );

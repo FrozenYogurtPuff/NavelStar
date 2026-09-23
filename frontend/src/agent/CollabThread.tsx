@@ -23,7 +23,7 @@ import { SettingsModal } from "../settings/SettingsModal";
 import { currentContinuationSettings } from "../settings/collabStore";
 import { useModelSettings } from "../settings/store";
 import { Glyph } from "../ui";
-import { CollabRound, roundSteps, type RoundLookups } from "./CollabRound";
+import { CollabRound, roundSteps, type ProposalGrouping, type RoundLookups } from "./CollabRound";
 import { railResultLine, roundOutcome } from "./collabOutcome";
 import { continuationFor } from "./continuation";
 import type { ChatFailure } from "./errors";
@@ -300,6 +300,11 @@ export type CollabThreadProps = {
    */
   renderProposedItem?: (itemId: string) => ReactNode;
   /**
+   * 同一轮里同一类的几条提议合成一行（`CollabRound` 的 `ProposalGrouping`）。不传 = 不合。和
+   * `renderProposedItem` 同一条界线：合成的那一行上写什么，由画卡的那一层说。
+   */
+  proposalGrouping?: ProposalGrouping;
+  /**
    * 作者点了一个方向（T8）。不传 = 那几个选项不画（历史那一处不传，同
    * `renderProposedItem`）。
    */
@@ -412,6 +417,7 @@ function PinnedThread({
   onProposed,
   proposalVersion = 0,
   renderProposedItem,
+  proposalGrouping,
   onPickDirection,
   transcriptHidden = false,
   transcriptMounted = true,
@@ -1059,6 +1065,7 @@ function PinnedThread({
                     nowTimeId={nowTimeId}
                     lookups={lookups}
                     renderProposedItem={renderProposedItem}
+                    proposalGrouping={proposalGrouping}
                     onPickDirection={onPickDirection}
                     failure={last ? roundFailure : null}
                     processRequest={processRequest?.index === index ? processRequest.token : null}
