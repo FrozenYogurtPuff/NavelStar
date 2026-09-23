@@ -480,8 +480,29 @@ function materialScore(material: Material, corpus: Corpus): number {
  * 自己抄一份。
  */
 export function chapterWords(chapter: Chapter): number {
-  return manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
+  const held = countedChapters.get(chapter.id);
+  if (held !== undefined && held.text === chapter.text) return held.words;
+  const words = manuscriptCharacterCount(chapter.text, 0, chapter.text.length);
+  countedChapters.set(chapter.id, { text: chapter.text, words });
+  return words;
 }
+
+/*
+  **按章记住上一次数的那一份正文。**
+
+  协作格的清单跟着 planWork 重建——作者在大纲页每打一个章纲字就重建一次（纲目本来就在清单
+  里，重建是对的）。每次重建把当前章数两遍、前面几章各切一次段再数一遍结尾，作者那本书
+  161 万字，一次就是几毫秒，而这些正文在大纲页上根本改不了：打章纲时每一章的正文都还是同
+  一个字符串，比一下就知道不用再数。
+
+  判据是字符串本身，不是章 id：换了一本书、或者草稿改了正文，同一个 id 对着的是另一份字，
+  比不上就重数。一章一格，不会随着按键越攒越多。
+*/
+const countedChapters = new Map<string, { text: string; words: number }>();
+const tailedChapters = new Map<
+  string,
+  { text: string; paragraphs: number; piece: { text: string; words: number; count: number } }
+>();
 
 /**
  * The default 上下文清单 at a position.
@@ -849,6 +870,17 @@ function textSection(
  * 段是同一刀，也和写作简报那一块是同一刀。
  */
 function tailOf(chapter: Chapter, paragraphs: number): { text: string; words: number; count: number } {
+  // 切段和数字都跟着正文走，正文没变就是上一次那一份（缓存的理由见 `countedChapters`）。
+  const held = tailedChapters.get(chapter.id);
+  if (held !== undefined && held.text === chapter.text && held.paragraphs === paragraphs) {
+    return held.piece;
+  }
+  const piece = cutTail(chapter, paragraphs);
+  tailedChapters.set(chapter.id, { text: chapter.text, paragraphs, piece });
+  return piece;
+}
+
+function cutTail(chapter: Chapter, paragraphs: number): { text: string; words: number; count: number } {
   const ranges = manuscriptParagraphRanges(chapter.text);
   const taken = ranges.slice(Math.max(0, ranges.length - paragraphs));
   if (taken.length === 0) {
