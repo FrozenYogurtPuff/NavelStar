@@ -1516,5 +1516,5 @@ P2 `33eaf09`、P4 `15d56ed`。
 截图 `.tmp/card-redesign/`：`1-single-pending.png`、`2-failed.png`、`3-collection-collapsed.png`、`4-collection-expanded.png`、
 `5-live-panel-previewing.png`。
 
-**没覆盖到的**：左侧导航条上的琥珀小点、历史目录的筛选仍按后端状态数（失败的算在里面）；live 面板里行的标题取自面板上报时那一份，作者
-改了标题要等下一次上报才跟上。
+**没覆盖到的**：左侧导航条上的琥珀小点、历史目录的筛选仍按后端状态数（失败的算在里面）；live 面板那张列表只在 live 状态变了时重算（`liveProgress`
+依赖 `live`），作者预览中改了某一条的标题，那一行要等胶囊下一次有动静（前进、后退、处理一条）才换成新标题。
