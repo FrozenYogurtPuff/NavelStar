@@ -490,3 +490,59 @@ export function proposeToolRounds(
   );
   return JSON.parse(String(out).trim().split("\n").pop() ?? "[]") as string[][];
 }
+
+const STACKED_ROUND_SCRIPT = `
+import json, sys
+from backend.e2e_fixture import create_tool_rounds_fixture
+from backend.manuscript import save_chapter_text
+from backend.storage import load_work
+
+package, thread_id, chapter_id, calls, landed = sys.argv[1:6]
+original = next(c for c in load_work(package)["chapters"] if c["id"] == chapter_id)["text"]
+save_chapter_text(package, chapter_id, original + "\\n\\n" + landed)
+created = create_tool_rounds_fixture(
+    package, thread_id=thread_id, chapter_id=chapter_id, rounds=[json.loads(calls)],
+)
+save_chapter_text(package, chapter_id, original)
+print(json.dumps(created))
+`;
+
+/**
+ * 一轮提议，其中后一条改的是**前一条写出来的字**——「连同它依赖的那几条一起采纳」要的那个形状。
+ *
+ * **产品路径一轮里提不出这个形状**：`propose_text_change` 只收当前正文里恰好一处的原文（「当前正文里没有这段原文，先重读
+ * 这一章」），而前一条还没采纳，它写出来的字不在正文里。作者手上真会遇到它的那条路是：先在 live 里采纳了第一条（字进了
+ * 正文）→ AI 接着那一句提第二条 → 作者又撤销了第一条（正文回到原样、第一条回到待处理）。
+ *
+ * 这里照那个结果造：提议之前把 `landed`（第一条写出来的那一句）另起一段接在这一章末尾，让第二条的原文在正文里恰好一处；
+ * 提完再把这一章写回原样。两条都是真跑 `/agent/chat` 的产品工具记下的（`create_tool_rounds_fixture`），都待处理；第二条
+ * 单独判是「目标已经找不到」，叠在第一条后面才落得下去。
+ */
+export function proposeStackedRound(
+  world: World,
+  options: {
+    readonly threadId: string;
+    readonly chapterId: string;
+    readonly calls: readonly { readonly tool: string; readonly args: Record<string, unknown> }[];
+    readonly landed: string;
+  },
+): string[] {
+  const out = execFileSync(
+    resolvePython(),
+    [
+      "-c",
+      STACKED_ROUND_SCRIPT,
+      world.packagePath,
+      options.threadId,
+      options.chapterId,
+      JSON.stringify(options.calls),
+      options.landed,
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+      stdio: "pipe",
+    },
+  );
+  return (JSON.parse(String(out).trim().split("\n").pop() ?? "[]") as string[][])[0] ?? [];
+}
