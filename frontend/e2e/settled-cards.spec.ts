@@ -87,7 +87,9 @@ test("已采纳、已放弃（带理由）的卡：完整内容、压暗；悬�
   await page.mouse.move(0, 0);
   await expect(prose).toHaveAttribute("data-dim", "");
   await expect(prose.getByText("上一段说纸是旧的，仿不出来更顺")).toBeVisible();
-  // 作品里已经是新字，卡上照旧画记下的旧 → 新。
+  // 作品里已经是新字，卡上照旧画记下的旧 → 新。收着那两行在改动太碎时只摆改完之后那一段（同摊开时的上下对照判据），完整的前→后在
+  // 卡右下那颗「展开」里——已处理的卡不再进 live，这是它们看全文的地方（作者 2026-09-23）。
+  await prose.getByRole("button", { name: "展开", exact: true }).click();
   await expect(prose.locator("[class*='bg-[#f6e0e0]']").first()).toBeVisible();
   await expect(prose.locator("[class*='bg-[#dff0e2]']").first()).toBeVisible();
   await page.mouse.move(0, 0);
