@@ -1304,3 +1304,64 @@ fe 在 `.worktree/fe-live-r1` 交 7 笔（最后 `e3e67e0`），CONTROL cherry-p
 **漏在 CONTROL 这里的一件**：`5993520`「同类合成一行 + toggle」（09-21 合）做在 `ChangeListPanel` 整格清单那一路，而产品从 09-09（`f3a114f`）起只以 `onlyItemId` 挂单卡。
 测试渲染的是整格模式，所以全绿、变异也咬，作者一行都看不到。fe 做 R1 时发现。已派 fe 在真挂载点（对话里每轮回复）重做，
 并盘点整格清单那一路里其他看不见的功能。教训写进 memory：核 UI 先从真挂载点往下追 props。
+
+## 2026-09-23 同类合成一行搬到对话「回复」里；已处理的卡画回完整内容
+
+### 合成一行（作者 09-21「一轮37条感觉可以合并一下……这个toggle展开后是现在的样子」）
+
+~~5993520 合在整格清单里（`CategoryRow` / `categoryRows`）~~：整格清单 09-09（f3a114f）就撤了，面板在产品里只以「只画一条」
+挂在每次提议下面，那一行作者一次都没看见过（fe 在 live 返修 R1 查到，CONTROL 核实）。搬到了**对话「回复」里每次提议下面长卡
+的那一处**；整格清单那一段连同它的测试删掉。
+
+CONTROL 定的（作者没细说的地方，作者可改）：只在一轮之内合、一类一条不合、只合有类名的那 16 类；折着时「类名：A；B；C……还有
+N 条」、最多 5 行「名字 — 依据」（依据 = `rationale`，截一行）、一句状态（「3 条待处理 · 1 条已采纳」）；默认折着，live 光标
+落进这一行、反向定位（主界面点 diff、「过程」里点那一步、两版互指）找的卡折在里面时自己展开；一行挂在这一类第一条的位置、
+行内按 AI 提的次序，不整轮重排；不做整类一键采纳。
+
+做法：`CollabRound` 的 `groupProposals` 按段流算哪几条合（归堆的键是工具返回里的 `kind`——从记下那一刻起不会变）、
+`ProposalGroupRow` 管展开和反向定位；那一行上写什么由画卡那一层给（`ChangeListTab` 的 `summaryOf` → `GroupSummary`，读活的
+清单，状态句也听「做了决定」）；展开之后每一张是 `ProposedCard`，和没合的那一张同一个组件、同一份 props。
+
+判据：`variants/proposal-groups.test.tsx`（真挂载点 + `ChangeListPanel` 模块探针）、`e2e/proposal-groups.spec.ts`（真后端，
+截图 `.tmp/group-redo/group-collapsed.png`、`group-expanded.png`）。
+
+**另外 14 类的类名（fe 拟，待问作者；这一单不合它们）**：
+
+| kind | 拟的类名 |
+|---|---|
+| `text.replace` | 改正文 |
+| `text.insert` | 加正文 |
+| `plan.node.body` | 改计划节点正文 |
+| `card.description` | 改设定卡描述 |
+| `card.existence` | 改登场区间 |
+| `time.point.add` | 新添时间点 |
+| `time.point.rename` | 改时间点 |
+| `time.point.move` | 挪时间点 |
+| `time.point.remove` | 删时间点 |
+| `plan.node.add` | 新添计划节点 |
+| `plan.node.move` | 挪计划节点 |
+| `plan.node.remove` | 删计划节点 |
+| `relation.add` | 新添关系 |
+| `relation.remove` | 删关系 |
+
+**整格清单那一路里产品看不见的功能（只列，这一单不改）**：
+
+| 功能 | 在哪 | 产品里看得到吗 | 建议 |
+|---|---|---|---|
+| 同一处合并（一处被连着改了 N 次 → 一行一个「前→后」，展开是每一步的中间态） | `ChangeListPanel` 的 `foldRows` / `MergedRow` | 看不到 | 搬到「回复」，做法同本单（按段流算，一行挂在第一条的位置）。一轮里对同一段改好几次时最需要它 |
+| 「连同它依赖的那几条一起采纳」 | `MergedRow` 展开里接在前一步后面、自己判成「找不到」的那一步 | 看不到 | 随上一条一起搬。今天单卡那一路里这种卡判成「目标已经找不到」，只能先手动应用前一条 |
+| 「它还没轮到 / 接在第 N 步后面」那句抬头 | `stackedHeadline`，同上 | 看不到 | 随上一条 |
+| 空态「这根脉络上还没有提议。」 | 整格清单 | 看不到（对话里是「当前无协作记录」） | 删 |
+| 按变更集 × `position` 排好的整份清单 | `SetRows` | 看不到（「回复」按段流次序，结果一样） | 上面三条搬走之后整格那一路可以删（面板砍掉一大半）；留着的理由只剩「将来要一份整本清单」 |
+| 清单顶上的计数 | — | 代码里已经没有（09-09 撤右栏那一格时一起撤了） | 无事 |
+
+### 已处理的卡画回完整内容（作者 09-23「已采纳或放弃的卡片在侧边栏现在过于简略，应该也有正常的内容显示……」）
+
+~~只摆一句「已采纳 / 已放弃」+ 撤回~~。照 CONTROL 的设计：同一套内容（抬头、依据、「前→后」、两版互指），「前→后」和待处理那张
+卡走同一个 `CardFaces`（`agent/proposalFaces.tsx`，只多一个 `faint`）；画它自己那一版（`changeList.settledShow`：已采纳且记着
+前后两版的照记录画，正文四类拿提议那一刻的快照当底，别的已采纳只画它提的那一侧）；平时压暗（卡底中性灰、字灰、红绿走
+`markClass` 的淡那一档），悬停 / 焦点落进来恢复；左上角小标签，已作废的后面「看那一版」；按钮只剩「撤回」「在主界面看」；
+放弃的写过理由才有「放弃理由：……」。
+
+判据：`variants/settled-cards.test.tsx`（真挂载点 + `CardFaces` 模块探针）、`e2e/settled-cards.spec.ts`（截图
+`.tmp/group-redo/settled-adopted.png`、`settled-rejected.png`）。
