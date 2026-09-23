@@ -47,11 +47,16 @@ test("回答到一半换页，放行后第二条提议仍在同一轮", async ({
     两条都是「概念描述修改」（k1 沈砚、k2 巡夜司，都改初始那一份），同一轮同一类，在「回复」里合成一行、默认折着
     （`FoldedRow`）。~~设定卡描述没有类名、不合~~——作者 2026-09-23 给 30 类都起了名。合进同一行本身也说明两条
     落在同一轮（跨轮不合）。进线程时 live 开着、预览落在这一轮的某一条上，两条都在这一行里，所以这一行是**自动展开**的
-    （上一单的规矩：live 预览落进哪一行，哪一行就展开），按钮是「收起这 2 条」。
+    （上一单的规矩：live 预览落进哪一行，哪一行就展开），右上角那颗是「收起」。
+
+    合成卡的抬头只有类名 + 圈数（作者 2026-09-23 晚 P2）：~~「概念描述修改：沈砚；巡夜司」~~、~~「收起这 2 条」~~。
   */
   const row = sidebar.locator('[data-proposal-group="概念描述修改"]');
-  await expect(row.getByText("概念描述修改：沈砚；巡夜司", { exact: true })).toBeVisible();
-  await expect(row.getByRole("button", { name: "收起这 2 条" })).toHaveAttribute("aria-expanded", "true");
+  await expect(row.locator("[data-collection-name]")).toHaveText("概念描述修改");
+  await expect(row.locator("[data-collection-count]")).toHaveText("2");
+  const toggle = row.locator("[data-collection-toggle]");
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+  await expect(toggle).toHaveAccessibleName("收起");
 
   await expect(page.getByText("闸前的第一条提议。", { exact: true })).toBeVisible();
   await expect(page.getByText("放行后的第二条提议。", { exact: true })).toBeVisible();

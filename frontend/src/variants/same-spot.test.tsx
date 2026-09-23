@@ -135,6 +135,11 @@ const sameSpotRows = () => [...sidebar().querySelectorAll<HTMLElement>("[data-pr
 const categoryRows = () => [...sidebar().querySelectorAll<HTMLElement>("[data-proposal-group]")];
 const card = (root: HTMLElement, itemId: string) =>
   root.querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
+/**
+ * 右上角那颗 chevron（作者 2026-09-23 晚 P2：「展开按钮改到右上角」）。~~「展开这 3 次单独修改」那一行~~：同一处那一行和同类那一行
+ * 同一个合成卡样子，名字统一成「展开这 N 条 / 收起」。
+ */
+const toggle = (row: HTMLElement) => row.querySelector<HTMLElement>("[data-collection-toggle]") as HTMLElement;
 
 describe("同一处连改几次 → 「回复」里一行「最初 → 最后」", () => {
   it("连改 3 次：一行，折着时是这一处、改了 3 次、最初 → 最后；展开是 3 步，每一步是同一张卡、画这一步自己的前→后", async () => {
@@ -149,15 +154,30 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
 
     const summary = row.querySelector<HTMLElement>("[data-same-spot-summary]") as HTMLElement;
     await waitFor(() => expect(within(summary).getByText("这一处被连着改了 3 次")).toBeInTheDocument());
-    expect(within(summary).getByText("正文修改：第3章 青绫纸")).toBeInTheDocument();
-    // 最初 → 最后：三句原文都在（划掉的那一侧），三句新文也都在（添上的那一侧）——一整段，不是三小块。
-    const faces = summary.textContent ?? "";
+    // 合成卡的抬头：类名 + 圈数（~~「正文修改：第3章 青绫纸」~~，作者 2026-09-23 晚 P2）。
+    expect(summary.querySelector("[data-collection-name]")?.textContent).toBe("正文修改");
+    expect(summary.querySelector("[data-collection-count]")?.textContent).toBe("3");
+    // 一步一行「标题 — 理由」、右端一个小状态。
+    expect(
+      [...summary.querySelectorAll("[data-proposal-group-line]")].map((line) => line.textContent),
+    ).toEqual(["第3章 青绫纸 — 第一步", "第3章 青绫纸 — 第二步", "第3章 青绫纸 — 第三步"]);
+    expect([...summary.querySelectorAll("[data-line-status]")].map((one) => one.textContent)).toEqual([
+      "待处理",
+      "待处理",
+      "待处理",
+    ]);
+    // 最初 → 最后收着只两行（同单张卡）；「展开」看完整的：三句原文都在（划掉的那一侧），三句新文也都在（添上的那一侧）——一整段，
+    // 不是三小块。
+    expect(summary.querySelector("[data-same-spot-result] [data-card-peek]")).toHaveClass("line-clamp-2");
+    fireEvent.click(within(summary).getByRole("button", { name: "展开" }));
+    const faces = summary.querySelector("[data-same-spot-result]")?.textContent ?? "";
     for (const one of ["第三更才停", "巡夜司廊下", "未拆的信", "雨才歇了", "廊檐下", "没拆的信"]) {
       expect(faces).toContain(one);
     }
     expect(row.querySelector("[data-proposal-group-status]")?.textContent).toBe("3 条待处理");
 
-    fireEvent.click(within(row).getByRole("button", { name: "展开这 3 次单独修改" }));
+    expect(toggle(row)).toHaveAccessibleName("展开这 3 条");
+    fireEvent.click(toggle(row));
     await waitFor(() => expect(card(row, "c")).not.toBeNull());
     const steps = ["a", "b", "c"].map((id) => card(row, id) as HTMLElement);
     // 同一张卡：抬头「类名：标题名」、依据、「应用」都在。
@@ -186,7 +206,7 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     open();
     await waitFor(() => expect(sameSpotRows()).toHaveLength(1));
     const row = sameSpotRows()[0];
-    fireEvent.click(within(row).getByRole("button", { name: "展开这 3 次单独修改" }));
+    fireEvent.click(toggle(row));
     await waitFor(() => expect(card(row, "a")).not.toBeNull());
     fireEvent.click(within(card(row, "a") as HTMLElement).getByRole("button", { name: "应用" }));
     await waitFor(() =>
@@ -196,7 +216,8 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     expect(sameSpotRows()).toHaveLength(1);
     expect(sameSpotRows()[0]).toBe(row);
     expect(row.dataset.proposalGroupMembers).toBe("a b c");
-    expect(within(row).getByRole("button", { name: "收起这 3 次单独修改" })).toBeInTheDocument();
+    expect(toggle(row)).toHaveAttribute("aria-expanded", "true");
+    expect(toggle(row)).toHaveAccessibleName("收起");
     expect(sidebar().querySelectorAll("[data-proposed-item-id]")).toHaveLength(3);
     expect((card(row, "a") as HTMLElement).querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
   });
@@ -207,8 +228,9 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     open();
     await waitFor(() => expect(sameSpotRows()).toHaveLength(1));
     const row = sameSpotRows()[0];
-    fireEvent.click(within(row).getByRole("button", { name: "展开这 3 次单独修改" }));
-    const fold = within(row).getByRole("button", { name: "收起这 3 次单独修改" });
+    fireEvent.click(toggle(row));
+    const fold = toggle(row);
+    expect(fold).toHaveAccessibleName("收起");
     // jsdom 不排版：这一行外面那一层当滚动区，位置由这里给。
     const pane = row.parentElement as HTMLElement;
     pane.style.overflowY = "auto";
@@ -223,7 +245,7 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
     row.getBoundingClientRect = () => ({ top: 40 }) as DOMRect;
     fireEvent.click(fold);
-    expect(within(row).getByRole("button", { name: "展开这 3 次单独修改" })).toBeInTheDocument();
+    expect(toggle(row)).toHaveAccessibleName("展开这 3 条");
     expect(scrollTop).toBe(800 - 70);
   });
 
@@ -242,9 +264,8 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     const category = categoryRows()[0];
     expect(category.dataset.proposalGroup).toBe("正文修改");
     expect(category.dataset.proposalGroupMembers).toBe("x y");
-    await waitFor(() =>
-      expect(within(category).getByText("正文修改：第3章 青绫纸 ×2")).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(category.querySelector("[data-collection-count]")?.textContent).toBe("2"));
+    expect(category.querySelector("[data-collection-name]")?.textContent).toBe("正文修改");
     // 一行挂在第一条的位置：同一处那一行在前（a 是这一轮第一条），同类那一行在后（x 是第二条）。
     expect(
       sameSpotRows()[0].compareDocumentPosition(category) & Node.DOCUMENT_POSITION_FOLLOWING,

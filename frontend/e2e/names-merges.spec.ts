@@ -68,7 +68,7 @@ async function chapterText(world: World, chapterId: string): Promise<string> {
   return work.chapters.find((one) => one.id === chapterId)?.text ?? "";
 }
 
-test("一轮三处正文修改（不同的三处）→ 合成一行「正文修改：第3章 青绫纸 ×3」", async ({ page, world }) => {
+test("一轮三处正文修改（不同的三处）→ 合成一行，抬头「正文修改」+ 圈 3", async ({ page, world }) => {
   const created = proposeToolRounds(world, {
     threadId: THREAD,
     chapterId: "c3",
@@ -84,7 +84,14 @@ test("一轮三处正文修改（不同的三处）→ 合成一行「正文修�
 
   const sidebar = await openConversation(page);
   const row = sidebar.locator('[data-proposal-group="正文修改"]');
-  await expect(row.getByText("正文修改：第3章 青绫纸 ×3", { exact: true })).toBeVisible({ timeout: 30_000 });
+  // 合成卡的抬头只有类名 + 圈数（作者 2026-09-23 晚 P2，~~「正文修改：第3章 青绫纸 ×3」~~）；名字在下面一条一行里。
+  await expect(row.locator("[data-collection-name]")).toHaveText("正文修改", { timeout: 30_000 });
+  await expect(row.locator("[data-collection-count]")).toHaveText("3");
+  await expect(row.locator("[data-proposal-group-line]")).toHaveText([
+    "第3章 青绫纸 — 雨下了一夜",
+    "第3章 青绫纸 — 上一段说纸是旧的",
+    "第3章 青绫纸 — 坊名前后要一致",
+  ]);
   await expect(row.locator("[data-proposal-group-status]")).toHaveText("3 条待处理");
   await expect(sidebar.locator("[data-proposal-same-spot]")).toHaveCount(0);
   await row.scrollIntoViewIfNeeded();
@@ -114,7 +121,9 @@ test("同一处连改三次 → 「回复」里一行「最初 → 最后」；�
   const row = sidebar.locator("[data-proposal-same-spot]");
   await expect(row).toHaveCount(1, { timeout: 30_000 });
   await expect(row.getByText("这一处被连着改了 3 次", { exact: true })).toBeVisible({ timeout: 15_000 });
-  await expect(row.getByText("正文修改：第3章 青绫纸", { exact: true })).toBeVisible();
+  // 同一处那一行照同一个合成卡样子：类名 + 圈数（~~「正文修改：第3章 青绫纸」~~）。
+  await expect(row.locator("[data-collection-name]")).toHaveText("正文修改");
+  await expect(row.locator("[data-collection-count]")).toHaveText("3");
   await expect(row.locator("[data-proposal-group-status]")).toHaveText("3 条待处理");
   // 同一处赢过同类：三条都是正文修改，没有另成一行「正文修改」；折着时一张卡都不在。
   await expect(sidebar.locator("[data-proposal-group]")).toHaveCount(0);
@@ -122,7 +131,7 @@ test("同一处连改三次 → 「回复」里一行「最初 → 最后」；�
   await row.scrollIntoViewIfNeeded();
   await shot(page, "same-spot-collapsed.png");
 
-  await row.getByRole("button", { name: "展开这 3 次单独修改" }).click();
+  await row.getByRole("button", { name: "展开这 3 条" }).click();
   await expect(row.locator("[data-proposed-item-id]")).toHaveCount(3);
   for (const why of ["开头要慢一点", "先落地点，再落人", "信在袖里，下一段才掏出来"]) {
     await expect(row.getByText(why, { exact: true })).toBeVisible();
@@ -149,7 +158,7 @@ test("连同它依赖的那几条一起采纳：第二步单独判找不到，�
   const sidebar = await openConversation(page);
   const row = sidebar.locator("[data-proposal-same-spot]");
   await expect(row).toHaveCount(1, { timeout: 30_000 });
-  await row.getByRole("button", { name: "展开这 2 次单独修改" }).click();
+  await row.getByRole("button", { name: "展开这 2 条" }).click();
   const cards = row.locator("[data-proposed-item-id]");
   await expect(cards).toHaveCount(2);
   await expect(cards.nth(1).getByText("接在上一步后面")).toBeVisible();

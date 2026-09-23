@@ -160,7 +160,8 @@ const TOGETHER = "连同它依赖的那几条一起采纳";
 async function expanded() {
   await waitFor(() => expect(sameSpotRow()).not.toBeNull());
   const row = sameSpotRow() as HTMLElement;
-  fireEvent.click(within(row).getByRole("button", { name: "展开这 2 次单独修改" }));
+  // 右上角那颗 chevron（~~「展开这 2 次单独修改」~~，作者 2026-09-23 晚 P2：同一处那一行照合成卡的样子）。
+  fireEvent.click(within(row).getByRole("button", { name: "展开这 2 条" }));
   await waitFor(() => expect(card("b")).not.toBeNull());
   return row;
 }

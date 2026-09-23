@@ -54,7 +54,7 @@ const HEAD = "第3章 青绫纸";
 /**
  * 到创作页、站到第 3 章、从历史目录进这段对话，再把第 1 轮合起来的那一行展开。
  *
- * 第 1 轮那两条同属「正文修改」，在「回复」里合成一行（「正文修改：第3章 青绫纸 ×2」）、默认折着（`FoldedRow`）；
+ * 第 1 轮那两条同属「正文修改」，在「回复」里合成一张合成卡（抬头「正文修改」+ 圈 2，~~「正文修改：第3章 青绫纸 ×2」~~）、默认折着（`FoldedRow`）；
  * ~~正文改写没有类名、不合~~——作者 2026-09-23 给 30 类都起了名。展开之后三张卡才都在侧栏上；展开是粘住的，光标离开
  * 那一行也不会自己收回去。
  */
@@ -64,7 +64,7 @@ async function openConversation(page: Page) {
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
   const row = sidebar.locator('[data-proposal-group="正文修改"]');
-  await expect(row.getByText("正文修改：第3章 青绫纸 ×2", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(row.locator("[data-collection-count]")).toHaveText("2", { timeout: 30_000 });
   await row.getByRole("button", { name: "展开这 2 条" }).click();
   return sidebar;
 }
@@ -106,7 +106,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
 
   // 胶囊上应用：留在原位、总数不变、淡一档；侧栏那张卡变「已采纳」。
   await capsule.getByRole("button", { name: "应用" }).click();
-  await expect(sidebar.getByText("已采纳", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
   await expect(position).toHaveText("2/3");
   await expect(capsule.getByText("已应用")).toBeVisible();
   await expect(page.locator("[aria-label='正文预览'] [data-faint]").first()).toBeVisible();
@@ -145,7 +145,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
 
   // 再应用一次（真后端：撤回之后 PATCH 不再回 409）。
   await deck.getByRole("button", { name: "应用" }).click();
-  await expect(sidebar.getByText("已采纳", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
   await expect(position).toHaveText("2/3");
   await expect(capsule.getByText("已应用")).toBeVisible();
 
@@ -199,7 +199,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
     .toContain("浆色怎么也仿不出来");
 
   await sidebar.getByRole("tab", { name: "回复" }).first().click();
-  await expect(sidebar.getByText("已采纳", { exact: true })).toBeVisible({ timeout: 15_000 });
+  await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
   await shot(page, "live-r1-back-to-reply-adopted.png");
 });
 

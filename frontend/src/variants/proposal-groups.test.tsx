@@ -226,7 +226,11 @@ const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏
 const groupRows = () => [...sidebar().querySelectorAll<HTMLElement>("[data-proposal-group]")];
 const card = (itemId: string) =>
   sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"]`);
-const toggle = (row: HTMLElement) => within(row).getByRole("button", { name: /^(展开|收起)这 \d+ 条$/ });
+/**
+ * 右上角那颗 chevron（作者 2026-09-23 晚 P2：「展开按钮改到右上角，点击可以展开」）。~~卡底下一行「展开这 N 条」~~。按记号取：展开之后
+ * 卡上也有「展开 / 收起」（看完整的前→后），按名字取会撞。
+ */
+const toggle = (row: HTMLElement) => row.querySelector<HTMLElement>("[data-collection-toggle]") as HTMLElement;
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
 
@@ -244,22 +248,40 @@ function oneRoundOfFive() {
 }
 
 describe("「回复」里同一轮同一类的几条合成一行", () => {
-  it("三张新资料卡 + 两条别的：折着时是「资料新增：A；B；C」、三行依据、状态句；另外两条照旧单独在原位", async () => {
+  it("三张新资料卡 + 两条别的：折着时是一张合成卡——抬头「资料新增」+ 圈 3、一条一行带分隔线和状态、状态句、背后叠两层；另外两条照旧单独在原位", async () => {
     stub(oneRoundOfFive());
     open();
 
     await waitFor(() => expect(groupRows()).toHaveLength(1));
     const row = groupRows()[0];
-    await waitFor(() =>
-      expect(within(row).getByText("资料新增：沈砚手札；程录事日记；青绫纸样")).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(row.querySelector("[data-proposal-group-summary]")).not.toBeNull());
+    /*
+      抬头只有类名和那个圈（作者 2026-09-23 晚：「标题取消显示任何item标题，直接就是资料新增，右侧一个圈6」）。~~「资料新增：沈砚手札；
+      程录事日记；青绫纸样」~~。
+    */
+    const head = row.querySelector<HTMLElement>("[data-collection-head]") as HTMLElement;
+    expect([...head.children].map((one) => one.textContent)).toEqual(["资料新增", "3"]);
+    expect(head.querySelector("[data-collection-count]")).toHaveClass("rounded-full");
+    // 一条一行「标题 — 理由」；条与条之间一道细线（作者：「每一条可以有个小的分割，能看出来是好几条」）。
     const lines = [...row.querySelectorAll("[data-proposal-group-line]")].map((line) => line.textContent);
     expect(lines).toEqual([
       "沈砚手札 — 他随身带着，第三章要翻出来",
       "程录事日记 — 名册那条线要有人记下来",
       "青绫纸样 — 北衙内库的纸要有实物可查",
     ]);
+    expect(row.querySelector("[data-collection-lines]")).toHaveClass("divide-y");
+    expect([...row.querySelectorAll("[data-line-status]")].map((one) => one.textContent)).toEqual([
+      "待处理",
+      "待处理",
+      "待处理",
+    ]);
     expect(row.querySelector("[data-proposal-group-status]")?.textContent).toBe("3 条待处理");
+    // 背后两层卡边（stack），展开那颗在卡的右上角、名字说展开几条；~~「展开这 3 条」那一行~~不在了。
+    expect(row.querySelectorAll("[data-collection-stack]")).toHaveLength(2);
+    expect(toggle(row)).toHaveAccessibleName("展开这 3 条");
+    expect(toggle(row)).toHaveClass("absolute", "right-2", "top-2");
+    expect(toggle(row).closest("[data-collection-card]")).not.toBeNull();
+    expect(within(row).queryByText(/^展开这 \d+ 条$/)).toBeNull();
     // 折着：三张资料卡一张都不在屏幕上。
     expect(card("m1")).toBeNull();
     expect(card("m2")).toBeNull();
@@ -377,9 +399,11 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("2/5"));
 
-    // 那一行自己展开了，第二张资料卡画出来、而且是亮着的那一张。
+    // 那一行自己展开了，第二张资料卡画出来、而且是亮着的那一张；展开之后不再叠。
     await waitFor(() => expect(card("m2")).not.toBeNull());
     expect(toggle(groupRows()[0])).toHaveAttribute("aria-expanded", "true");
+    expect(toggle(groupRows()[0])).toHaveAccessibleName("收起");
+    expect(groupRows()[0].querySelectorAll("[data-collection-stack]")).toHaveLength(0);
     expect(within(card("m2") as HTMLElement).getByRole("button", { pressed: true })).toBeInTheDocument();
     const deck = within(capsule()).getByRole("group", { name: "批阅这一条" });
     expect(within(deck).getByRole("button", { name: "应用" })).toBeInTheDocument();
@@ -410,5 +434,47 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     await waitFor(() => expect(card("m2")).not.toBeNull());
     expect(toggle(groupRows()[0])).toHaveAttribute("aria-expanded", "true");
     await waitFor(() => expect(animated).toContain(card("m2")));
+  });
+
+  /*
+    作者 2026-09-23 晚：「点击汇总卡片中的某个item也能展开并跳转到该item所在的卡片位置」「点击已采纳/已放弃的……可以跳转到该卡片，但是
+    不再进入live mode」。走的是反向定位那一条路（`revealProposedItem` → `PROPOSAL_GROUP_REVEAL`），不另写。
+  */
+  it("点合成卡上的一行：这一叠展开、滚到那张卡、闪一下；已处理的那一行只跳、不进 live", async () => {
+    stub(oneRoundOfFive());
+    open();
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    const row = () => groupRows()[0];
+    const line = (itemId: string) =>
+      row().querySelector<HTMLElement>(`[data-collection-line="${itemId}"]`) as HTMLElement;
+    await waitFor(() => expect(line("m1")).not.toBeNull());
+
+    // 先在卡上应用第一张，再收起来：那一行是已采纳的。
+    fireEvent.click(toggle(row()));
+    await waitFor(() => expect(card("m1")).not.toBeNull());
+    fireEvent.click(within(card("m1") as HTMLElement).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(line("m1").querySelector("[data-line-status]")?.textContent).toBe("已采纳"));
+    fireEvent.click(toggle(row()));
+    await waitFor(() => expect(card("m1")).toBeNull());
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    animated = [];
+
+    await act(async () => {
+      fireEvent.click(line("m1"));
+    });
+    await waitFor(() => expect(card("m1")).not.toBeNull());
+    expect(toggle(row())).toHaveAttribute("aria-expanded", "true");
+    await waitFor(() => expect(animated).toContain(card("m1")));
+    // 只跳：没有进入预览（胶囊不出现、正文不锁）。
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+
+    // 待处理的那一行同样只跳到卡上，进预览是点卡身那一下的事。
+    animated = [];
+    await act(async () => {
+      fireEvent.click(line("m3"));
+    });
+    await waitFor(() => expect(animated).toContain(card("m3")));
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
   });
 });

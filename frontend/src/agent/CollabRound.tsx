@@ -739,7 +739,8 @@ const PROPOSAL_GROUP_REVEAL = "proposal-group-reveal";
 
 /**
  * 合起来的那一行（`groupProposals`）：同一轮同一类的几条（`kind` 带类名），或者同一处连着改的那几条（`"sameSpot"`）。
- * 两种是**同一个组件**，只差折着时摆什么（`summary`，外面画）和展开那颗按钮怎么说。
+ * 两种是**同一个组件**，只差折着时摆什么（`summary`，外面画）。~~和展开那颗按钮怎么说~~——作者 2026-09-23 晚两种都是同一张「合成卡」：
+ * 卡面（类名 + 圈数、一条一行、状态句）由 `summary` 画，叠影和右上角那颗 chevron 在这里。
  *
  * **默认折着**：这一行就是作者要的那块屏幕——先看见「这一轮新加了哪几张资料卡」「这一处最后改成了什么」，而不是
  * 十几张卡摊在面前。
@@ -748,7 +749,8 @@ const PROPOSAL_GROUP_REVEAL = "proposal-group-reveal";
  *
  * - live 预览的光标落在这一行里的某一条（`activeItemId`）；
  * - 反向定位找的是这一行里的某一条（`PROPOSAL_GROUP_REVEAL`）；
- * - 作者自己点「展开」。
+ * - 作者自己点右上角那颗；
+ * - 作者点卡面上的某一行（走 `revealProposedItem`，同第二种）。
  *
  * 不做整类一键采纳：展开里照旧逐条（第 5 条）。同一处那一行也一样——「连同它依赖的那几条一起采纳」挂在展开里那张卡上，
  * 不挂在这一行上。
@@ -812,27 +814,50 @@ function FoldedRow({
       data-proposal-group={sameSpot ? undefined : kind.category}
       data-proposal-same-spot={sameSpot ? "" : undefined}
       data-proposal-group-members={members}
-      className="my-2.5 rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3"
+      // 折着时下面露出两层卡边（最深那层探出 8px），下边距跟着多留一截，不压到下一段。
+      className={open ? "my-2.5" : "mb-4 mt-2.5"}
     >
-      {summary}
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => {
-          if (open) willCollapse();
-          setOpen(!open);
-        }}
-        className="mt-2 flex items-center gap-2 text-[12px] text-[#8b8177] transition hover:text-[#5a5149]"
-      >
-        <Chevron open={open} className="text-[#a79b8d]" />
-        {sameSpot
-          ? open
-            ? `收起这 ${count} 次单独修改`
-            : `展开这 ${count} 次单独修改`
-          : open
-            ? `收起这 ${count} 条`
-            : `展开这 ${count} 条`}
-      </button>
+      <div className="relative">
+        {/*
+          **叠影**（作者 2026-09-23：「这个卡片背后有stack感UI，表示这是一系列卡片的collection」）：后面错开露出两层卡边，一层比一层
+          窄、低、淡，纯 CSS。只在折着时画——展开之后那几张卡就摊在下面，再叠就是在说「还有没摊开的」。
+        */}
+        {!open && (
+          <>
+            <div
+              aria-hidden="true"
+              data-collection-stack=""
+              className="absolute inset-x-4 -bottom-2 top-4 rounded-xl border border-[#e8e1d9] bg-[#f1ece4]"
+            />
+            <div
+              aria-hidden="true"
+              data-collection-stack=""
+              className="absolute inset-x-2 -bottom-1 top-2 rounded-xl border border-[#e8e1d9] bg-[#f5f1ea]"
+            />
+          </>
+        )}
+        <div data-collection-card="" className="relative rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
+          {summary}
+          {/*
+            展开那颗挪到右上角，一个 chevron（作者 2026-09-23：「展开按钮改到右上角，点击可以展开」）。~~卡底下一行「展开这 N 条 / 展开这
+            N 次单独修改」~~：字挪进 `aria-label`，两种行说法统一（「同一处」那一行照同一个合成卡样子）。
+          */}
+          <button
+            type="button"
+            data-collection-toggle=""
+            aria-expanded={open}
+            aria-label={open ? "收起" : `展开这 ${count} 条`}
+            title={open ? "收起" : `展开这 ${count} 条`}
+            onClick={() => {
+              if (open) willCollapse();
+              setOpen(!open);
+            }}
+            className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md text-[#a79b8d] transition hover:bg-[#efe8de] hover:text-[#5a5149]"
+          >
+            <Chevron open={open} />
+          </button>
+        </div>
+      </div>
       {open && (
         <div data-proposal-group-cards="">
           {itemIds.map((itemId) => (

@@ -28,7 +28,6 @@ import {
   proposedText,
   ACT_WORD,
   cardNameParts,
-  cardTitle,
   FAMILY_WORD,
   failedProposals,
   kindBadges,
@@ -1811,43 +1810,58 @@ function placeIn(members: ChangeItemView[], itemId: string, work: WorkText): Ite
 }
 
 /**
- * 「回复」里「同一处」那一行**折着时**摆的东西：这一处（第一条的「类名：标题名」）、改了几次、合起来的「最初 → 最后」、
- * 一句状态。
+ * 「回复」里「同一处」那一行**折着时**摆的东西：和同类那一行同一个合成卡样子（作者 2026-09-23 P2：「同一处合并那一行同样套这个
+ * collection 样式」）——抬头类名 + 圈数（`CollectionHead`）、「这一处被连着改了 N 次」、合起来的「最初 → 最后」、一条一行
+ * （`CollectionLines`）、一句状态。~~抬头写第一条的「类名：标题名」~~。
  *
- * 「最初 → 最后」是叠加算出来的整段（`foldRows` 的 `spot`），**只管显示**：它没有 `apply`，采纳照旧在展开里逐条走。
- * 这一串此刻叠不成一处了（前面那一步已经处理掉），就只摆状态句——那一行不散（`CollabRound` 的 `useStickyRuns`），展开
- * 里那几张卡各说各的。
+ * 「最初 → 最后」是叠加算出来的整段（`foldRows` 的 `spot`），**只管显示**：它没有 `apply`，采纳照旧在展开里逐条走。收着只两行（`CardPeek`，
+ * 同单张卡），右下「展开」就地看完整的——**它不退成摘要**：点不开预览，展开里摆的又是一步一步的中间态，这里要是只剩两行，作者就再没有
+ * 地方能看到这一处最后长什么样了。这一串此刻叠不成一处了（前面那一步已经处理掉），就不摆这一块——那一行不散（`CollabRound` 的
+ * `useStickyRuns`），展开里那几张卡各说各的。
  */
 function SameSpotSummary({
   items,
   work,
   failed,
+  reveal,
 }: {
   items: ChangeItemView[];
   work: WorkText;
   failed: ReadonlySet<string>;
+  reveal: ((itemId: string) => void) | null;
 }) {
+  const [full, setFull] = useState(false);
   const row = [...foldRows(items, work).values()].find(
     (one) => one.parts.length === items.length,
   );
   const first = items[0];
-  const title = first === undefined ? null : cardTitle(first, work);
+  const name = first === undefined ? null : (cardNameParts(first, work)?.name ?? null);
   return (
     <div data-same-spot-summary="">
-      {title !== null && (
-        <p className="text-[13px] font-medium leading-6 text-[#3f4844]">{title}</p>
-      )}
+      <CollectionHead name={name} count={items.length} />
       <p className="text-[12px] leading-5 text-[#81766d]">这一处被连着改了 {items.length} 次</p>
       {row !== undefined && (
-        <div className="mt-2">
-          {/*
-           * 这一行**不退成摘要**：它没有 `apply`，点不开预览，展开里摆的又是一步一步的中间态——把它换成一句「删 3 字 ·
-           * 增 3 字」，作者就再没有任何地方能看到这一处最后长什么样了。
-           */}
-          <Faces view={row.spot} layoutKey={`same-spot:${row.parts[0].item.id}`} />
+        <div data-same-spot-result="" className="mt-1.5">
+          {full ? (
+            <Faces view={row.spot} layoutKey={`same-spot:${row.parts[0].item.id}`} />
+          ) : (
+            <CardPeek view={{ of: "faces", faces: row.spot }} />
+          )}
+          <div className="flex justify-end">
+            <button
+              type="button"
+              data-card-expand=""
+              aria-expanded={full}
+              onClick={() => setFull(!full)}
+              className="text-[11px] text-[#9a8f84] underline decoration-[#d8cfc4] underline-offset-2 hover:text-[#5a5149]"
+            >
+              {full ? "收起" : "展开"}
+            </button>
+          </div>
         </div>
       )}
-      <p data-proposal-group-status="" className="mt-1 text-[12px] leading-5 text-[#8b5716]">
+      <CollectionLines items={items} work={work} failed={failed} reveal={reveal} />
+      <p data-proposal-group-status="" className="mt-1.5 text-[12px] leading-5 text-[#8b5716]">
         {groupStatusSentence(items.map((item) => cardStatusOf(item, failed)))}
       </p>
     </div>
@@ -1863,95 +1877,107 @@ function SameSpotSummary({
 // （f3a114f），产品里这个面板只以「只画一条」挂在每次提议下面，那一行作者一次都看不到。
 // 合起来这件事搬到了对话「回复」里（`CollabRound` 的 `groupProposals` / `FoldedRow`），
 // 这里只剩那一行折着时摆的东西（`summaryOf`，`GroupSummary`）。
+//
+// 作者 2026-09-23 晚（P2）把那一行改成一张「合成卡」：「标题取消显示任何item标题，直接就是资料新增，右侧一个圈6，同时这个卡片背后有
+// stack感UI……展开按钮改到右上角……点击汇总卡片中的某个item也能展开并跳转到该item所在的卡片位置」「这个部分每一条可以有个小的分割，
+// 能看出来是好几条」。叠影和右上角那颗在 `FoldedRow`（它管开合），这里管卡面上写什么。
+//
+// ~~`fitNames` / `categoryHeadline` / `NAME_BUDGET` / `CategoryRowData`（抬头「资料新增：A；B；C……还有 N 条」、按字数截、
+// 「摆出来的 + 还有的 = 这一类一共几条」那个口径）~~：抬头不再列任何名字，也就没有「还有几条没摆下」要数；名字全在下面一条一行里。
 // ---------------------------------------------------------------------------
 
 /**
- * 合起来那一行的抬头要的几样：类名、那几条、行上摆得下的那几个名字。
+ * 合成卡的抬头：只写类名，右边一个圆圈数字（作者 2026-09-23：「直接就是资料新增，右侧一个圈6」）。
  *
- * **只管显示**：这里没有任何一条路通到 `ChangeApply`，采纳照旧逐条走展开之后那几张卡。
+ * 圈是 CSS 画的（`rounded-full` + 描边），**不用 Unicode 圈字**：⑳ 往后就没有了，一轮三十几条的那一行画不出来；字体里也不一定有。
+ * 右边空出一格给 `FoldedRow` 摆在右上角的那颗 chevron。
  */
-type CategoryRowData = {
-  /** 类名：注册表那一行自己说的（`cardNameParts`），这一层不认识任何 kind 的名字。 */
-  name: string;
-  /** 这一类的全部条目，按提议顺序。 */
-  items: ChangeItemView[];
-  /** 行上并排摆的那几个对象名。 */
-  shown: string[];
-  /** 没摆下的还有几条。**数出来的**，不是估的。 */
-  rest: number;
+function CollectionHead({ name, count }: { name: string | null; count: number }) {
+  return (
+    <div data-collection-head="" className="flex items-center gap-2 pr-8">
+      {name !== null && (
+        <span data-collection-name="" className="text-[13px] font-medium leading-6 text-[#3f4844]">
+          {name}
+        </span>
+      )}
+      <span
+        data-collection-count=""
+        className="inline-flex h-5 min-w-5 items-center justify-center rounded-full border border-[#d6cbbd] bg-white px-1.5 text-[11px] font-medium leading-none tabular-nums text-[#6b6158]"
+      >
+        {count}
+      </span>
+    </div>
+  );
+}
+
+/** 每行右端那颗小点的颜色。旁边那个词是卡首行那个 badge 同一张表（`STATUS_WORD`）。 */
+const LINE_DOT: Record<CardStatus, string> = {
+  pending: "bg-[#d4a04c]",
+  failed: "bg-[#c98579]",
+  adopted: "bg-[#7fa98a]",
+  rejected: "bg-[#b5aca2]",
+  superseded: "bg-[#cdc5bb]",
+  stale: "bg-[#cdc5bb]",
+  reverted: "bg-[#cdc5bb]",
 };
 
 /**
- * 行上那几个名字摆到哪儿为止。
+ * 合成卡里一条一行：「标题 — 理由」截一行，条与条之间一道细线，右端一个小状态（点 + 词）。
  *
- * **不写死「摆三个」**：名字长短差很多（「第一章 起夜」对「沈砚」），按个数截，短名字
- * 那一行空半截、长名字那一行照样换行。按**字数**截是「这一行有多宽」的近似。
+ * **点一行 = 展开这一叠、滚到那一条的卡、闪一下**（作者：「点击汇总卡片中的某个item也能展开并跳转到该item所在的卡片位置」）。走 `reveal`
+ * （`onRevealItem` → `revealProposedItem`：卡折着就朝那一行发 `PROPOSAL_GROUP_REVEAL`，那一行自己展开、画出卡、再滚过去）——和主界面上
+ * 点 diff 回侧栏、两版互指是同一条路，不另写。**只跳，不进 live**：已处理的那几条是作者 09-23 说的「不再进入 live mode」；待处理的也只跳，
+ * 进预览是点卡身那一下的事。
  *
- * 这个数是近似，而且**只能是近似**：侧栏宽度是作者拖出来的（`appearance.ts` 的
- * `rightWidth`，260–560），同一份清单在两种宽度下摆得下的名字本来就不一样。真要精确，
- * 只有浏览器量得出来，而那时「还有几条」就得由浏览器回答，JS 这一侧再也算不出那个数
- * ——而那个数正是作者用来发现「还有一堆我没看见」的唯一一处。所以这里选了「算得出的
- * 近似」，不是「量得准但说不出数」。
+ * ~~最多摆 5 行、多出来的写「还有 N 条」~~：点一行才跳得到那张卡，没摆出来的那几条就跳不过去了——一条一行，全摆。
+ * ~~整行一个名字时每行只写依据~~（CONTROL 2026-09-23）：那时名字在抬头里（「第3章 青绫纸 ×3」）；抬头只剩类名之后，名字只在这一行里。
  */
-const NAME_BUDGET = 24;
-
-/**
- * 导出只为**守住下面那条「按整类算」**（同 `CollabDock` 的 `clampFab`：纯函数自己一条测试）。
- *
- * 为什么非得在这一层守：`rest` 按整类算和按「有名字的那几条」算，**在今天的形状下结果
- * 恒等**——16 类的 `subject` 里，id 型的一律回退到 id（`work.material(id)?.title ?? id`），
- * title 型的只在空标题时回 `null`，而空标题后端提议那一刻就拒了。于是「同一类里混进一条
- * 没有对象名的」今天走不到，两个公式在**任何** UI 夹具上都长得一模一样
- * （CONTROL 2026-09-21 把它改成 `named.length` 跑了三个 sha，380 条一条没红——
- * 那不是夹具没造对，是那一刀在界面上看不见）。
- *
- * 那还留着它做什么：这条规矩钉的是**那个数的口径**——「摆出来的 + 还有的 = 这一类一共
- * 几条」。哪天有一类的 `subject` 真的能对某几条回 `null`（比如新加一类，对象名靠反查、
- * 查不到就没有），按「有名字的那几条」算出来的数会**少报**，而作者正是拿那个数判断
- * 「这一行底下还有多少我没看见」。少报一条，他就永远不知道那一条存在。
- */
-export function fitNames(subjects: readonly (string | null)[]): { shown: string[]; rest: number } {
-  /*
-    **同一个标题名只摆一次，后面记「×N」**（CONTROL 2026-09-23：一轮里改同一章正文三处，合成「第3章 青绫纸 ×3」，别摆三遍）。
-    按第一次出现的次序。
-  */
-  const counts = new Map<string, number>();
-  for (const one of subjects) {
-    if (one === null || one === "") continue;
-    counts.set(one, (counts.get(one) ?? 0) + 1);
-  }
-  const shown: string[] = [];
-  let used = 0;
-  let represented = 0;
-  for (const [one, count] of counts) {
-    const label = count > 1 ? `${one} ×${count}` : one;
-    // 第一个无论多长都摆：一个名字都不摆的那一行，作者只能看见一个数。
-    if (shown.length > 0 && used + label.length + 1 > NAME_BUDGET) break;
-    shown.push(label);
-    used += label.length + 1;
-    represented += count;
-  }
-  /*
-    **没摆下的按整类算**（`subjects.length`），不是按「有名字的那几条」：没有对象名的那几条在行上同样看不见，而作者拿这个数
-    回答的是「这一行底下一共还有几条我没看见」。按有名字的算会**少报**——少报的那几条他永远不知道存在。「×N」那一个名字
-    代表了 N 条，减掉的是 N，不是 1：摆出来的 + 还有的 = 这一类一共几条，这个口径不变。
-
-    ~~「比如加进写作守则」~~：那个例子是错的，整类的 `subject` 都是 `null`，走的是上面
-    `shown.length === 0` 那一支，`rest` 压根不参与。今天没有哪一类会混，理由和这个函数
-    为什么要导出写在它头上。
-  */
-  return { shown, rest: subjects.length - represented };
+function CollectionLines({
+  items,
+  work,
+  failed,
+  reveal,
+}: {
+  items: ChangeItemView[];
+  work: WorkText;
+  failed: ReadonlySet<string>;
+  reveal: ((itemId: string) => void) | null;
+}) {
+  return (
+    <ul data-collection-lines="" className="mt-2 divide-y divide-[#ebe3d8] border-t border-[#ebe3d8]">
+      {items.map((item) => {
+        const status = cardStatusOf(item, failed);
+        const why = item.rationale.trim();
+        return (
+          <li key={item.id}>
+            <button
+              type="button"
+              data-collection-line={item.id}
+              disabled={reveal === null}
+              onClick={reveal === null ? undefined : () => reveal(item.id)}
+              className="group flex w-full items-center gap-2 py-1.5 text-left disabled:cursor-default"
+            >
+              <span
+                data-proposal-group-line=""
+                className="min-w-0 flex-1 truncate text-[12px] leading-5 text-[#81766d] group-enabled:group-hover:text-[#5a5149]"
+              >
+                <span className="text-[#5a5149]">{cardSubject(item, work)}</span>
+                {why !== "" && <span> — {why}</span>}
+              </span>
+              <span
+                data-line-status={status}
+                className="flex shrink-0 items-center gap-1 text-[11px] leading-5 text-[#9a8f84]"
+              >
+                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${LINE_DOT[status]}`} />
+                {STATUS_WORD[status]}
+              </span>
+            </button>
+          </li>
+        );
+      })}
+    </ul>
+  );
 }
-
-/** 合起来那一行上那句话：`资料新增：A；B；C……还有 12 条`、`正文修改：第3章 青绫纸 ×3`。 */
-function categoryHeadline(row: CategoryRowData): string {
-  if (row.shown.length === 0) return `${row.name} · ${row.items.length} 条`;
-  const rest = row.rest > 0 ? `……还有 ${row.rest} 条` : "";
-  return `${row.name}：${row.shown.join("；")}${rest}`;
-}
-
-/** 折着那一行下面最多摆几行「名字 — 依据」（CONTROL 2026-09-23 第 2 条）。 */
-const SUMMARY_LINES = 5;
 
 /**
  * 状态句里各档**按这个次序**摆：待处理的排头——作者不展开就要知道里面还有没有要他拿主意的；然后已采纳、已拒绝、失败（CONTROL
@@ -1976,14 +2002,12 @@ function cardStatusOf(item: ChangeItemView, failed: ReadonlySet<string>): CardSt
 }
 
 /**
- * 「回复」里合起来那一行**折着时**摆的东西（CONTROL 2026-09-23 第 2 条）：
+ * 「回复」里合起来那一行**折着时**摆的东西（作者 2026-09-23 P2）：
  *
- * - 抬头 `新资料卡：A；B；C……还有 N 条`（`fitNames` 的口径：摆出来的 + 还有的 = 这一类一共几条）；
- * - 下面最多 5 行「名字 — 依据」，依据就是那条提议的 `rationale`，截成一行；多出来的写「还有 N 条」——
- *   这就是作者说的「最基本的内容，比如依据」。**这一行底下每一条都是同一个名字**（抬头已经写成「第3章 青绫纸 ×3」）时，
- *   每行只写依据：~~三行都是「第3章 青绫纸 — 依据」~~，章名在抬头里已经有了（CONTROL 2026-09-23）。混了别的名字（一行里两章）
- *   就每行照旧「名字 — 依据」：名字是拿来对上「这一句依据说的是哪一章」的，只留一部分，剩下那几行就对不上了；
- * - 一句状态（`groupStatusSentence`），不展开也知道里面还有没有要拿主意的。
+ * - 抬头只写类名 + 圈数（`CollectionHead`）；
+ * - 下面一条一行「标题 — 理由」，条与条之间一道细线，右端一个小状态；点一行跳到那张卡（`CollectionLines`）；
+ * - 一句状态（`groupStatusSentence`），不展开也知道里面还有没有要拿主意的。~~「展开这 N 条」那一行~~：右上角那颗 chevron 接手
+ *   （`FoldedRow`）。
  *
  * 读的是**活的清单**：名字可能被作者改过（`editedByAuthor`），状态更是一直在变。
  */
@@ -1991,51 +2015,19 @@ function GroupSummary({
   items,
   work,
   failed,
+  reveal,
 }: {
   items: ChangeItemView[];
   work: WorkText;
   failed: ReadonlySet<string>;
+  reveal: ((itemId: string) => void) | null;
 }) {
-  const parts = items.map((item) => cardNameParts(item, work));
-  const name = parts.find((one) => one !== null)?.name ?? null;
-  const row: CategoryRowData | null =
-    name === null ? null : { name, items, ...fitNames(parts.map((one) => one?.subject ?? null)) };
-  const shown = items.slice(0, SUMMARY_LINES);
-  const more = items.length - shown.length;
-  const subjects = parts.map((one) => one?.subject ?? null);
-  /** 整行一个名字（抬头是「X ×N」）：每行不再重复它。 */
-  const oneName =
-    subjects.length > 1 && subjects[0] !== null && subjects.every((one) => one === subjects[0]);
+  const name = items.map((item) => cardNameParts(item, work)).find((one) => one !== null)?.name ?? null;
   return (
     <div data-proposal-group-summary="">
-      {row !== null && (
-        <p className="text-[13px] font-medium leading-6 text-[#3f4844]">{categoryHeadline(row)}</p>
-      )}
-      <ul className="mt-1 space-y-0.5">
-        {shown.map((item, index) => {
-          const label = parts[index]?.subject ?? parts[index]?.name ?? "";
-          const why = item.rationale.trim();
-          return (
-            <li
-              key={item.id}
-              data-proposal-group-line=""
-              className="truncate text-[12px] leading-5 text-[#81766d]"
-            >
-              {/* 没写依据的那一条照旧摆名字：只写依据时它会是一行空白。 */}
-              {oneName && why !== "" ? (
-                <span>{why}</span>
-              ) : (
-                <>
-                  <span className="text-[#5a5149]">{label}</span>
-                  {why !== "" && <span> — {why}</span>}
-                </>
-              )}
-            </li>
-          );
-        })}
-      </ul>
-      {more > 0 && <p className="text-[12px] leading-5 text-[#9a8f84]">还有 {more} 条</p>}
-      <p data-proposal-group-status="" className="mt-1 text-[12px] leading-5 text-[#8b5716]">
+      <CollectionHead name={name} count={items.length} />
+      <CollectionLines items={items} work={work} failed={failed} reveal={reveal} />
+      <p data-proposal-group-status="" className="mt-1.5 text-[12px] leading-5 text-[#8b5716]">
         {groupStatusSentence(items.map((item) => cardStatusOf(item, failed)))}
       </p>
     </div>
@@ -3103,7 +3095,7 @@ export function ChangeListPanel({
     const listed = Object.values(itemsBySet).flat();
     // 按给的次序（AI 提的次序）；清单上已经没有的那一条不摆——展开之后它那张卡自己会说「不在了」。
     const members = summaryOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
-    return <GroupSummary items={members} work={work} failed={failedIds} />;
+    return <GroupSummary items={members} work={work} failed={failedIds} reveal={onRevealItem ?? null} />;
   }
 
   if (sameSpotOf !== undefined) {
@@ -3114,7 +3106,7 @@ export function ChangeListPanel({
     }
     const listed = Object.values(itemsBySet).flat();
     const members = sameSpotOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
-    return <SameSpotSummary items={members} work={work} failed={failedIds} />;
+    return <SameSpotSummary items={members} work={work} failed={failedIds} reveal={onRevealItem ?? null} />;
   }
 
   if (onlyItemId !== undefined) {
