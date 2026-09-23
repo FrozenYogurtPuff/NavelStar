@@ -14,8 +14,9 @@ from uuid import uuid4
 
 from . import cards as _cards  # noqa: F401  # register card aggregate loader
 from .collab import _connect
+from .plan import PlanConstraintError, validate_plan_node_landing
 from .projection import version_at
-from .storage import load_work
+from .storage import NotFoundError, load_work, open_package
 
 ChangeStatus = Literal["pending", "adopted", "rejected", "superseded", "stale", "reverted"]
 _DERIVED_FROM_ITEM_ID: ContextVar[str | None] = ContextVar(
@@ -839,6 +840,39 @@ def update_status(
                 or application["after"] != payload.get("after")
             ):
                 raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "planNodeAdd":
+                # Strict, like every sibling branch above: a missing field is a
+                # mismatch, not a pass.  Every `plan.node.add` record since the
+                # tool landed (ec973de) carries payload {id, title, body} and
+                # target {line_id, parent_id, after_id}; a default of "whatever
+                # the application says" would wave through a record that never
+                # named its landing at all.
+                target = json.loads(row["target_json"])
+                if (
+                    application["planNodeId"] != payload.get("id")
+                    or application["lineId"] != target.get("line_id")
+                    or application["parentId"] != target.get("parent_id")
+                    or application["afterId"] != target.get("after_id")
+                    or application["title"] != payload.get("title")
+                    or application["body"] != payload.get("body")
+                ):
+                    raise ChangeApplicationError("bad_application")
+                # Re-check the landing at adoption: the story line (or the parent /
+                # previous sibling) may have been deleted after the proposal.  The
+                # frontend writes the node before it PATCHes, so on the product path
+                # `create_plan_node` refuses first; this is the second line for a
+                # PATCH that did not come through that path.  A plain read
+                # connection (like `load_work`); nothing is written here.  Only the
+                # two landing errors are an application problem -- anything else
+                # (a locked or newer package) must surface as itself, not as a 422
+                # that blames the proposal.
+                try:
+                    with open_package(package) as work_conn:
+                        validate_plan_node_landing(
+                            work_conn, str(application["lineId"]), application["parentId"], application["afterId"],
+                        )
+                except (NotFoundError, PlanConstraintError) as exc:
+                    raise ChangeApplicationError(str(exc)) from exc
         note_sql = row["outcome_note"] if outcome_note is _UNSET else outcome_note
         if status == "adopted":
             if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:

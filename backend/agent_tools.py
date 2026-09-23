@@ -33,6 +33,7 @@ from .manuscript_structure import (
     plan_chapter_split,
     utf16_len,
 )
+from .plan import PlanConstraintError, validate_plan_node_landing
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
 from .storage import (
     NotFoundError,
@@ -40,6 +41,7 @@ from .storage import (
     load_chapter_summary,
     load_work,
     normalize_chapter_title,
+    open_package,
     save_chapter_summary,
 )
 from .structural_change import merge as merge_structural
@@ -1535,6 +1537,19 @@ def propose_card_existence(
 
 
 def propose_plan_node_add(package: str, thread_id: str, round_id: str, line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
+    # Check the landing before the proposal exists: a chapter id passed as
+    # `line_id` used to become a card that could never be placed (author
+    # 2026-09-22: "判断下是工具问题还是LLM生成错误但是我们没有reject").  Only the
+    # two landing errors are the model's mistake; a locked or newer package is
+    # not, and must not be reported to it as one.
+    try:
+        with open_package(package) as conn:
+            validate_plan_node_landing(conn, line_id, parent_id, after_id)
+    except (NotFoundError, PlanConstraintError) as exc:
+        raise InvalidTarget(
+            f"新增计划节点的落点不对（{exc}）：line_id 要填故事线 id，不是章 id；"
+            "parent_id / after_id 要在同一条故事线、同一层里。先读上下文里的故事线再提。"
+        ) from exc
     return _append_structural(package, thread_id, round_id, "plan.node.add", {"line_id": line_id, "parent_id": parent_id, "after_id": after_id}, {"id": _new_ulid(), "title": title, "body": body}, rationale)
 
 

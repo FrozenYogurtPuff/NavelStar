@@ -92,6 +92,101 @@ def create_change_set_fixture(
         _agent.configured_model = previous_model
 
 
+def create_text_rounds_fixture(
+    package: str | Path,
+    *,
+    thread_id: str,
+    chapter_id: str,
+    rounds: Sequence[Sequence[Mapping[str, str]]],
+) -> list[list[str]]:
+    """Several rounds of one conversation, each proposing exact-text replacements.
+
+    The live-preview browser path (author 2026-09-23) needs one conversation that
+    already holds N pending text proposals spread over more than one round, the
+    way a real model leaves them. Like ``create_change_set_fixture`` this goes
+    through ``/agent/chat`` with a scripted model calling the product tool
+    (``propose_text_change``), so rounds, change sets and the tool calls the
+    cards hang under are all written by the product path -- nothing here writes
+    ``collab.sqlite3`` itself.
+
+    ``rounds`` is a list of rounds; each round is a list of ``{"exact": ...,
+    "text": ...}`` edits. Returns the created item ids, round by round.
+    """
+    from fastapi.testclient import TestClient
+    from pydantic_ai.models.function import DeltaToolCall, FunctionModel
+
+    def scripted_model(index: int, edits: Sequence[Mapping[str, str]]) -> Any:
+        calls = [
+            {
+                "chapter_id": chapter_id,
+                "action": "replace_exact",
+                "exact_text": edit["exact"],
+                "new_text": edit["text"],
+                "rationale": edit.get("rationale", "e2e fixture"),
+            }
+            for edit in edits
+        ]
+        cursor = 0
+
+        async def scripted_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+            nonlocal cursor
+            if cursor < len(calls):
+                args = calls[cursor]
+                cursor += 1
+                yield {0: DeltaToolCall(
+                    name="propose_text_change",
+                    json_args=json.dumps(args, ensure_ascii=False),
+                )}
+            else:
+                yield f"第 {index + 1} 轮提了 {len(calls)} 处。"
+
+        return FunctionModel(stream_function=scripted_response)
+
+    created: list[list[str]] = []
+    previous_model = _agent.configured_model
+    try:
+        with TestClient(_agent_app(str(package))) as client:
+            focus = {"kind": "chapter", "id": chapter_id}
+            for index, edits in enumerate(rounds):
+                model = scripted_model(index, edits)
+
+                def configured(model: Any = model) -> Any:
+                    return model
+
+                _agent.configured_model = configured
+                listed = client.get("/change-items", params={"threadId": thread_id}).json()
+                before = {str(item["id"]) for item in listed}
+                response = client.post(
+                    "/agent/chat",
+                    headers={
+                        "x-agent-thread-id": thread_id,
+                        "x-agent-focus": json.dumps(focus, separators=(",", ":")),
+                        "x-agent-now-time-id": "t3",
+                    },
+                    json={
+                        "threadId": thread_id, "runId": f"e2e-text-round-{index + 1}-{uuid4()}",
+                        "messages": [{
+                            "id": f"fixture-user-{index + 1}", "role": "user",
+                            "content": f"第 {index + 1} 轮：请改这几处",
+                        }],
+                        "tools": [], "context": [],
+                        "forwardedProps": {"contextText": "e2e fixture context"},
+                    },
+                )
+                if response.status_code != 200:
+                    raise RuntimeError(f"fixture agent request failed: {response.status_code}")
+                after = client.get("/change-items", params={"threadId": thread_id}).json()
+                fresh = [str(item["id"]) for item in after if str(item["id"]) not in before]
+                if len(fresh) != len(edits):
+                    raise RuntimeError(
+                        f"round {index + 1} created {len(fresh)} items, expected {len(edits)}"
+                    )
+                created.append(fresh)
+    finally:
+        _agent.configured_model = previous_model
+    return created
+
+
 def _utf16_len(value: str) -> int:
     return len(value.encode("utf-16-le")) // 2
 

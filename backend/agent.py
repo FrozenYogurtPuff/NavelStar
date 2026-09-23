@@ -626,7 +626,7 @@ def propose_plan_node_tool(
     parent_id: str | None, after_id: str | None, title: str | None,
     body: str | None, rationale: str,
 ) -> dict[str, Any]:
-    """新增、编辑正文、移动或删除计划节点；after_id 为空表示同级最前。"""
+    """新增、编辑正文、移动或删除计划节点；line_id 是 story line ID，不是 chapter ID，必须先读上下文；after_id 为空表示同级最前。"""
     args = {"action": action, "id": id, "line_id": line_id, "parent_id": parent_id, "after_id": after_id, "title": title, "body": body, "rationale": rationale}
     try:
         if action == "add":

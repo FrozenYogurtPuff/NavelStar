@@ -906,6 +906,133 @@ def test_structural_merge_view_recognises_all_new_kinds(seeded: Path) -> None:
         assert view["applied"], (kind, view)
 
 
+def test_plan_node_add_rejects_invalid_landing_targets_at_proposal_time(seeded: Path) -> None:
+    cases = [
+        ("c1", None, None, "story line"),
+        ("missing-line", None, None, "story line"),
+        ("l1", "n5", None, "same story line"),
+        ("l1", None, "n5", "same story line"),
+        ("l1", "n1", "n3", "same parent"),
+    ]
+    for line_id, parent_id, after_id, message in cases:
+        with pytest.raises(change_set_module.InvalidTarget, match=message):
+            propose_plan_node_add(str(seeded), "bad-plan-add", f"r-{line_id}-{parent_id}-{after_id}", line_id, parent_id, after_id, "新节点", "正文", "r")
+    assert list_items(seeded) == []
+
+
+def test_plan_node_add_accepts_same_line_parent_and_previous_sibling(seeded: Path) -> None:
+    result = propose_plan_node_add(str(seeded), "good-plan-add", "r", "l1", "n1", "n2", "新节点", "正文", "r")
+    assert result["item"]["target"] == {"line_id": "l1", "parent_id": "n1", "after_id": "n2"}
+    assert len(list_items(seeded)) == 1
+
+
+def test_plan_node_add_adoption_rechecks_landing_without_side_effect(seeded: Path) -> None:
+    item = append_item(
+        seeded, thread_id="adopt-plan-add", round_id="r", kind="plan.node.add",
+        target={"line_id": "l1", "parent_id": "n1", "after_id": "n3"},
+        payload={"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "title": "新节点", "body": "正文"},
+        rationale="r", base={},
+    )
+    application = {
+        "kind": "planNodeAdd", "planNodeId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "lineId": "l1", "parentId": "n1", "afterId": "n3",
+        "title": "新节点", "body": "正文",
+    }
+    with pytest.raises(change_set_module.ChangeApplicationError, match="same parent"):
+        update_status(seeded, item["id"], "adopted", application)
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "pending"
+    assert len(list_items(seeded, status="pending")) == 1
+
+
+def test_plan_node_add_adoption_is_refused_after_its_story_line_was_deleted(seeded: Path) -> None:
+    """The line existed at proposal time and was deleted before adoption."""
+    from backend.plan import delete_story_line
+
+    proposed = propose_plan_node_add(str(seeded), "line-gone", "r", "l1", None, None, "新节点", "正文", "r")
+    item = proposed["item"]
+    delete_story_line(seeded, "l1")
+    application = {
+        "kind": "planNodeAdd", "planNodeId": item["payload"]["id"],
+        "lineId": "l1", "parentId": None, "afterId": None,
+        "title": "新节点", "body": "正文",
+    }
+    with pytest.raises(change_set_module.ChangeApplicationError, match="story line"):
+        update_status(seeded, item["id"], "adopted", application)
+    stored = get_item(seeded, item["id"])
+    assert stored is not None and stored["status"] == "pending"
+
+
+def test_plan_node_add_adoption_compares_every_field_strictly(seeded: Path) -> None:
+    """A record that never named its landing is not waved through by the application."""
+    item = append_item(
+        seeded, thread_id="strict-plan-add", round_id="r", kind="plan.node.add",
+        target={}, payload={"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "title": "新节点", "body": "正文"},
+        rationale="r", base={},
+    )
+    application = {
+        "kind": "planNodeAdd", "planNodeId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "lineId": "l1", "parentId": None, "afterId": None,
+        "title": "新节点", "body": "正文",
+    }
+    with pytest.raises(change_set_module.ChangeApplicationError, match="bad_application"):
+        update_status(seeded, item["id"], "adopted", application)
+
+
+def test_plan_node_add_adoption_does_not_turn_a_storage_failure_into_a_bad_application(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the two landing errors blame the proposal; a locked package surfaces as itself."""
+    item = append_item(
+        seeded, thread_id="locked-plan-add", round_id="r", kind="plan.node.add",
+        target={"line_id": "l1", "parent_id": None, "after_id": None},
+        payload={"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "title": "新节点", "body": "正文"},
+        rationale="r", base={},
+    )
+
+    def locked(*_: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(change_set_module, "validate_plan_node_landing", locked)
+    application = {
+        "kind": "planNodeAdd", "planNodeId": "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        "lineId": "l1", "parentId": None, "afterId": None,
+        "title": "新节点", "body": "正文",
+    }
+    with pytest.raises(sqlite3.OperationalError):
+        update_status(seeded, item["id"], "adopted", application)
+
+
+def test_plan_node_add_proposal_does_not_turn_a_storage_failure_into_invalid_target(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def locked(*_: object) -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(agent_tools_module, "validate_plan_node_landing", locked)
+    with pytest.raises(sqlite3.OperationalError):
+        propose_plan_node_add(str(seeded), "locked", "r", "l1", None, None, "新节点", "正文", "r")
+
+
+def test_plan_node_add_wrong_line_tells_the_model_what_to_pass(seeded: Path) -> None:
+    with pytest.raises(change_set_module.InvalidTarget) as caught:
+        propose_plan_node_add(str(seeded), "chapter-as-line", "r", "c1", None, None, "新节点", "正文", "r")
+    message = str(caught.value)
+    assert "story line" in message
+    assert "line_id 要填故事线 id，不是章 id" in message
+
+
+def test_plan_node_add_null_line_keeps_actionable_agent_error(seeded: Path) -> None:
+    from types import SimpleNamespace
+
+    from backend.agent import AgentDeps, propose_plan_node_tool
+    from backend.storage import load_work
+
+    deps = AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="null-line", round_id="r")
+    result = propose_plan_node_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, None, None, None, "标题", "正文", "r")
+    assert result["message"] == "新增计划节点需要 line_id、title、body，且不接受 id"
+
+
 def test_relation_add_rejects_non_concept_and_same_endpoint_at_proposal_time(seeded: Path) -> None:
     with pytest.raises(change_set_module.InvalidTarget, match="概念卡"):
         propose_relation_add(str(seeded), "bad", "r", "r1", "k1", "师徒", "", "r")
@@ -1584,7 +1711,13 @@ def test_collab_and_t6_kinds_still_adopt(seeded: Path, kind: str, application: d
         payload = {"ruleId": application["ruleId"], "text": application["text"]}
     elif kind == "material.edit":
         payload = {"materialId": application["materialId"], "after": application["after"]}
-    item = append_item(seeded, thread_id="cross", round_id=kind, kind=kind, target={}, payload=payload, rationale="r", base={})
+    elif kind == "plan.node.add":
+        # The shape `propose_plan_node_add` has written since the tool landed:
+        # adoption now compares every field strictly, so a copy of the
+        # application (camelCase, no `id`) is no longer a stand-in for it.
+        payload = {"id": application["planNodeId"], "title": application["title"], "body": application["body"]}
+    target = {"line_id": "l1", "parent_id": None, "after_id": None} if kind == "plan.node.add" else {}
+    item = append_item(seeded, thread_id="cross", round_id=kind, kind=kind, target=target, payload=payload, rationale="r", base={})
     response = TestClient(create_app(seeded)).patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
     assert response.status_code == 200
 

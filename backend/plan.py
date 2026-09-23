@@ -221,17 +221,33 @@ def delete_story_line(package: str | Path, line_id: str) -> dict[str, Any]:
     return {"revision": revision, "deleted": [line_id, *node_ids, *ref_ids]}
 
 
+def validate_plan_node_landing(
+    conn: sqlite3.Connection,
+    line_id: str,
+    parent_id: str | None,
+    after_id: str | None,
+) -> None:
+    """Validate the story-line and sibling group for a plan-node insertion."""
+    _require(conn, "story_line", line_id, "story line")
+    if parent_id is not None:
+        parent = _require(conn, "plan_node", parent_id, "parent node")
+        if parent["line_id"] != line_id:
+            raise PlanConstraintError("parent and child must belong to the same story line")
+    if after_id is not None:
+        after = _require(conn, "plan_node", after_id, "previous plan node")
+        if after["line_id"] != line_id:
+            raise PlanConstraintError("after node and child must belong to the same story line")
+        if after["parent_id"] != parent_id:
+            raise PlanConstraintError("after node must belong to the same parent")
+
+
 def create_plan_node(package: str | Path, data: dict[str, Any]) -> dict[str, int]:
     node_id = _validate_id(str(data["id"]))
     line_id = str(data["lineId"])
     parent_id = data.get("parentId")
     position = int(data["position"])
     with _write_package(package) as conn:
-        _require(conn, "story_line", line_id, "story line")
-        if parent_id is not None:
-            parent = _require(conn, "plan_node", str(parent_id), "parent node")
-            if parent["line_id"] != line_id:
-                raise PlanConstraintError("parent and child must belong to the same story line")
+        validate_plan_node_landing(conn, line_id, None if parent_id is None else str(parent_id), None)
         _insert_at(
             conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id),
             node_id, position, "INSERT INTO plan_node VALUES(?,?,?,?,?,?,?)",
