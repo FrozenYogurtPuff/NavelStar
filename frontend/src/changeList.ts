@@ -2489,6 +2489,13 @@ type TextKindSpec = {
     base: Record<string, unknown>,
     work: WorkText,
   ) => TextSpot | null;
+  /**
+   * 提议那一刻那一格是什么（`base` 里那份快照；四类各存在不同的键下）。`null` = 快照里没有。
+   *
+   * 已处理的卡要画**它当初提的那一版**（`settledShow`）：拿这一份当底去判，而不是拿现在的作品——采纳之后
+   * 作品里已经是改后的样子，照现在判会画成「没变化」或「找不到」。
+   */
+  baseText: (base: Record<string, unknown>) => string | null;
 };
 
 /**
@@ -4363,15 +4370,33 @@ function beatMergeSubject(
 const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
   [
     "text.replace",
-    { shape: "text", assess: assessText(assessTextReplace), land: landTextReplaceStep, locate: locateChapter },
+    {
+      shape: "text",
+      assess: assessText(assessTextReplace),
+      land: landTextReplaceStep,
+      locate: locateChapter,
+      baseText: (base) => str(base, "text"),
+    },
   ],
   [
     "text.insert",
-    { shape: "text", assess: assessText(assessTextInsert), land: landTextInsertStep, locate: locateChapter },
+    {
+      shape: "text",
+      assess: assessText(assessTextInsert),
+      land: landTextInsertStep,
+      locate: locateChapter,
+      baseText: (base) => str(base, "text"),
+    },
   ],
   [
     "plan.node.body",
-    { shape: "text", assess: assessNodeBody, land: landNodeBodyStep, locate: locateNodeBody },
+    {
+      shape: "text",
+      assess: assessNodeBody,
+      land: landNodeBodyStep,
+      locate: locateNodeBody,
+      baseText: (base) => str(base, "body"),
+    },
   ],
   [
     "card.description",
@@ -4383,6 +4408,7 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       assess: (_target, payload, base, work) => assessCardDescription(payload, base, work),
       land: landCardDescriptionStep,
       locate: (_target, base, work) => locateCardDescription(base, work),
+      baseText: (base) => str(base, "description"),
     },
   ],
   [
@@ -4794,6 +4820,121 @@ export function assess(item: ChangeItemView, work: WorkText): ChangeVerdict {
    */
   if (spec.shape === "record") return spec.assess(target, payload, base, work, item.id);
   return spec.assess(target, payload, base, work);
+}
+
+/**
+ * 已处理的卡画什么（作者 2026-09-23：「已采纳或放弃的卡片在侧边栏现在过于简略，应该也有正常的内容显示，可以
+ * 颜色是dim的或者是灰色的表示已经应用或拒绝」）。
+ *
+ * **不拿现在的作品重新判**：采纳之后作品里已经是改后的样子，照现在判会画成「没变化」「找不到」或「已经变过」——
+ * 那是在说一件没发生过的事。按这个次序取：
+ *
+ * 1. **已采纳、有采纳记录、而且记录里记着前后两版**的（正文 / 节点正文 / 卡面描述、改章名、改资料卡）：画**它自己
+ *    记下的前后两版**（`recordedDetail`）。
+ * 2. 文本那四类：拿**提议那一刻的快照**当底（`base`，`TextKindSpec.baseText`）走同一个 `assess`——已放弃的画的就是它
+ *    当初提的那一版，没有采纳记录的老条目也一样。
+ * 3. 别的已采纳的：记录里没有「前」可画（新添、挪动、删除……），照现在的作品判只会把写进去的样子当成「现在」。只画
+ *    **它提的那一侧**（「改完之后」），不编一个「前」。
+ * 4. 别的没采纳的（放弃、被顶掉、过期、老库里的「已撤回」）：作品没被它动过，照现在的作品判就是它当初那一版。
+ *
+ * `null` = 这一条认不出来，卡上什么都不画（同待处理那一支的「我暂时不认识」）。
+ */
+export type SettledShow =
+  | { of: "detail"; detail: ChangeDetail }
+  | { of: "missing"; detail: MissingDetail }
+  | null;
+
+export function settledShow(item: ChangeItemView, work: WorkText): SettledShow {
+  if (item.status === "adopted") {
+    const application = parseApplication(item.application);
+    const recorded = application === null ? null : recordedDetail(application, work);
+    if (recorded !== null) return { of: "detail", detail: recorded };
+  }
+  const spec = CHANGE_KINDS.get(item.kind);
+  const verdict = assess(item, atProposal(item, work));
+  if (item.status === "adopted" && spec?.shape !== "text") return proposedSide(verdict);
+  switch (verdict.outcome) {
+    case "ready":
+    case "drifted":
+      return { of: "detail", detail: verdict.detail };
+    case "missing":
+      return { of: "missing", detail: verdict.detail };
+    case "ambiguous":
+      return { of: "missing", detail: { of: "text", proposed: verdict.proposed } };
+    case "unrecognised":
+      return null;
+  }
+}
+
+/** 采纳记录里记着前后两版的那几种，照记录画。别的回 `null`（记录里没有可画的「前」）。 */
+function recordedDetail(application: Application, work: WorkText): ChangeDetail | null {
+  switch (application.kind) {
+    case "chapter":
+      return textDetail(
+        application.contextBefore + application.before + application.contextAfter,
+        application.contextBefore + application.after + application.contextAfter,
+      );
+    case "node":
+      return textDetail(application.before, application.after);
+    case "card":
+      return textDetail(application.before ?? "", application.after);
+    case "chapterRename":
+      return recordFaces("chapter.rename", application.before, application.after, work);
+    case "materialEdit":
+      return recordFaces("material.edit", application.before, application.after, work);
+    default:
+      return null;
+  }
+}
+
+/** 文本那四类：把那一格换回提议那一刻的快照。别的类、或者快照 / 那一格都不在了，原样返回。 */
+function atProposal(item: ChangeItemView, work: WorkText): WorkText {
+  const spec = CHANGE_KINDS.get(item.kind);
+  if (spec === undefined || spec.shape !== "text") return work;
+  const base = item.base as Record<string, unknown>;
+  const was = spec.baseText(base);
+  if (was === null) return work;
+  const spot = spec.locate(item.target as Record<string, unknown>, base, work);
+  if (spot === null) return work;
+  const where = spot.where;
+  switch (where.to) {
+    case "chapter":
+      return { ...work, chapters: { ...work.chapters, [where.chapterId]: was } };
+    case "node":
+      return { ...work, nodeBodies: { ...work.nodeBodies, [where.nodeId]: was } };
+    case "card":
+      return {
+        ...work,
+        cardTextAt: (cardKind, id, at) =>
+          cardKind === where.cardKind && id === where.id && (at ?? null) === where.at
+            ? was
+            : work.cardTextAt(cardKind, id, at),
+      };
+    default:
+      return work;
+  }
+}
+
+/** 只要「改完之后」那一侧：`missing` 那一档的形状就是这个（它本来就只摆这一侧）。 */
+function proposedSide(verdict: ChangeVerdict): SettledShow {
+  switch (verdict.outcome) {
+    case "ready":
+    case "drifted": {
+      const detail = verdict.detail;
+      if (detail.of === "text") return { of: "missing", detail: { of: "text", proposed: detail.proposed } };
+      if (detail.of === "structural") return { of: "missing", detail: { of: "structural", after: detail.after } };
+      return {
+        of: "missing",
+        detail: { of: "structure", unit: detail.unit, after: detail.after, refsMoved: detail.refsMoved },
+      };
+    }
+    case "missing":
+      return { of: "missing", detail: verdict.detail };
+    case "ambiguous":
+      return { of: "missing", detail: { of: "text", proposed: verdict.proposed } };
+    case "unrecognised":
+      return null;
+  }
 }
 
 /**

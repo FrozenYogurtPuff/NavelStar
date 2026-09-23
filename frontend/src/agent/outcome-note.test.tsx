@@ -268,12 +268,12 @@ describe("提议卡 · 放弃时的理由框", () => {
 
     await waitFor(() => expect(statusBody(sent)).toBeDefined());
     expect(await screen.findByText("已放弃")).toBeInTheDocument();
-    expect(await screen.findByText("你写的：太直白了")).toBeInTheDocument();
+    expect(await screen.findByText("放弃理由：太直白了")).toBeInTheDocument();
   });
 
   it("库里本来就记着一句的，读回来就看得见", async () => {
     // 这一条不经过按钮：作者上次放弃时写的那句，这次打开这条对话照样在。
     mount([item({ status: "rejected", outcomeNote: "上次写的那句" })]);
-    expect(await screen.findByText("你写的：上次写的那句")).toBeInTheDocument();
+    expect(await screen.findByText("放弃理由：上次写的那句")).toBeInTheDocument();
   });
 });

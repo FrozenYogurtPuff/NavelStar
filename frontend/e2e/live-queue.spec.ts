@@ -208,7 +208,7 @@ test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那�
   await shot(page, "live-queue-6-capsule-reject-dialog.png");
   await box.press("ControlOrMeta+Enter");
 
-  await expect(sidebar.getByText("你写的：太直白了")).toBeVisible({ timeout: 15_000 });
+  await expect(sidebar.getByText("放弃理由：太直白了")).toBeVisible({ timeout: 15_000 });
   await expect(capsule.locator("span.tabular-nums")).toHaveText("1/3");
   await expect(capsule.getByText("已放弃")).toBeVisible();
   await expect(page.getByLabel("正文预览")).toHaveCount(0);

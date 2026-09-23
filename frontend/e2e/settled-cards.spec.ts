@@ -1,0 +1,109 @@
+import { mkdir } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { expect, test as base, type Locator, type Page } from "@playwright/test";
+import { proposeToolRounds, startSampleWorld, type World } from "./lib/world";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SHOTS = resolve(HERE, "../../.tmp/group-redo");
+
+const test = base.extend<{ world: World }>({
+  world: async ({}, use) => {
+    const world = await startSampleWorld();
+    try {
+      await use(world);
+    } finally {
+      await world.dispose();
+    }
+  },
+  baseURL: async ({ world }, use) => {
+    await use(world.baseURL);
+  },
+});
+
+test.use({ viewport: { width: 1440, height: 900 } });
+
+async function openConversation(page: Page) {
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  return sidebar;
+}
+
+async function shot(target: Locator, name: string) {
+  await mkdir(SHOTS, { recursive: true });
+  await target.scrollIntoViewIfNeeded();
+  await target.screenshot({ path: resolve(SHOTS, name) });
+}
+
+/**
+ * 已处理的卡画回完整内容（作者 2026-09-23：「已采纳或放弃的卡片在侧边栏现在过于简略，应该也有正常的内容显示，
+ * 可以颜色是dim的或者是灰色的表示已经应用或拒绝」）。真后端：应用一条正文改写、写着理由放弃一张新资料卡。
+ */
+test("已采纳、已放弃（带理由）的卡：完整内容、压暗；悬停恢复", async ({ page, world }) => {
+  proposeToolRounds(world, {
+    threadId: "e2e-settled-cards",
+    chapterId: "c3",
+    rounds: [
+      [
+        {
+          tool: "propose_text_change",
+          args: {
+            chapter_id: "c3",
+            action: "replace_exact",
+            exact_text: "浆色也对不上",
+            new_text: "浆色怎么也仿不出来",
+            rationale: "上一段说纸是旧的，仿不出来更顺",
+          },
+        },
+        {
+          tool: "propose_material",
+          args: {
+            action: "add",
+            id: null,
+            title: "沈砚手札",
+            body: "他随身带着的手札，记着每夜巡到哪一坊。",
+            use_when: "写到沈砚时",
+            after_id: "m2",
+            rationale: "第三章要翻出来",
+          },
+        },
+      ],
+    ],
+  });
+
+  await page.goto("/");
+  const sidebar = await openConversation(page);
+  const prose = sidebar.locator("[data-proposed-item-id]").nth(0).locator("li[data-fold-block]");
+  const material = sidebar.locator("[data-proposed-item-id]").nth(1).locator("li[data-fold-block]");
+  await expect(prose.getByRole("button", { name: "应用" })).toBeVisible({ timeout: 30_000 });
+
+  // 应用那一条正文改写。
+  await prose.getByRole("button", { name: "应用" }).click();
+  await expect(prose.locator("[data-settled-tag]")).toHaveText("已采纳", { timeout: 15_000 });
+  await expect(prose).toHaveAttribute("data-dim", "");
+  await expect(prose.getByText("上一段说纸是旧的，仿不出来更顺")).toBeVisible();
+  // 作品里已经是新字，卡上照旧画记下的旧 → 新。
+  await expect(prose.locator("[class*='bg-[#f6e0e0]']").first()).toBeVisible();
+  await expect(prose.locator("[class*='bg-[#dff0e2]']").first()).toBeVisible();
+  await page.mouse.move(0, 0);
+  await shot(prose, "settled-adopted.png");
+
+  // 写着理由放弃那张新资料卡。
+  await material.getByRole("button", { name: "放弃" }).click();
+  const box = material.getByLabel("放弃的理由");
+  await box.fill("太直白了");
+  await box.press("ControlOrMeta+Enter");
+  await expect(material.locator("[data-settled-tag]")).toHaveText("已放弃", { timeout: 15_000 });
+  await expect(material.getByText("放弃理由：太直白了")).toBeVisible();
+  await expect(material.getByText("新资料卡 · 沈砚手札")).toBeVisible();
+  await expect(material.getByText("他随身带着的手札，记着每夜巡到哪一坊。")).toBeVisible();
+  await page.mouse.move(0, 0);
+  await shot(material, "settled-rejected.png");
+
+  // 悬停恢复正常对比度。
+  await material.hover();
+  await expect(material).not.toHaveAttribute("data-dim", "");
+});

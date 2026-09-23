@@ -319,7 +319,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
       { kind: "reject", note: "太直白了" },
     );
     await waitFor(() => expect(within(sidebar()).getByText("已放弃")).toBeInTheDocument());
-    expect(within(sidebar()).getByText("你写的：太直白了")).toBeInTheDocument();
+    expect(within(sidebar()).getByText("放弃理由：太直白了")).toBeInTheDocument();
     await act(async () => undefined);
     expect(position()).toBe("1/3");
     expect(within(capsule()).getByText("已放弃")).toBeInTheDocument();

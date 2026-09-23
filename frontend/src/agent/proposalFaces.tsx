@@ -1,0 +1,355 @@
+import { useState } from "react";
+import type { MouseEvent as ReactMouseEvent } from "react";
+import {
+  type ChangeDetail,
+  type Fields,
+  type MissingDetail,
+  STRUCTURE_ROWS,
+  type StructureDetail,
+  type StructureLine,
+  type StructureUnit,
+  structureWindow,
+} from "../changeList";
+import { markClass } from "../diff";
+import { TextChange, type TextPreview } from "./changeText";
+import { FoldText } from "./CollabRound";
+
+/**
+ * 一张提议卡上「前→后」那一块的画法：正文那一族的逐字 / 对照（`TextChange`）、结构族的逐字段（`FieldRows`）、
+ * 拆 / 合那几类的前后两栏（`StructureRows`）。
+ *
+ * 从 `ChangeListPanel.tsx` 搬出来成一个模块，为的是**待处理和已处理两种卡走的是同一个画法、而且看得出来**（作者
+ * 2026-09-23：「已采纳或放弃的卡片在侧边栏现在过于简略，应该也有正常的内容显示」）：两支都调 `CardFaces`，测试拿
+ * 模块探针问两支各调没调它——同一个文件里的函数，模块探针拦不到。
+ *
+ * `faint`：已处理那张卡**压暗着**（没悬停、焦点没落进来）。字降到灰，红绿走 `markClass` 的淡那一档——和 live 胶囊
+ * 「已应用」淡画是同一组色值（`diff.ts`），不另起一套。
+ */
+
+/**
+ * 卡片里的按钮点下去，**不要连带把整条卡片也点了**。
+ *
+ * 整条卡片现在是「在正文上看这一条」的点击区。按钮压在这块区域上，不拦住冒泡就是
+ * 一下点出两件事：作者点「放弃」，这一条同时被放弃**和**加载到正文上——而它下一秒
+ * 就从清单上消失了。
+ *
+ * 逐个按钮拦，不在外面套一个容器一起拦：按钮之间的空隙、按钮那一行的空白处，
+ * 点下去仍然该是「看这一条」。套容器会把那些空隙一起变成死区。
+ */
+export function stopRow(run: () => void) {
+  return (event: ReactMouseEvent) => {
+    event.stopPropagation();
+    run();
+  };
+}
+
+/** 值那一头是「没有」：顶层、排在最前、不设限——三种都不是空字符串，得说出来。 */
+export const NO_VALUE = "（无）";
+
+/**
+ * 这一行是**新添**的吗——也就是「原来这一头根本没有值」。
+ *
+ * 两种都算：整条记录是新建的（`before` 为 `null`，目标找不到那一档除外，见 `FieldRows`
+ * 抬头），和这一个字段原来是空的（`before[key]?.value` 是 `null` 或那一行压根不在）。
+ * 新添那一行摆「（无）→」是在说一件没发生过的事。
+ */
+function isAdded(before: Fields | null, key: string): boolean {
+  if (before === null) return false;
+  /*
+    **只认「这一行根本不在」**，不认「它的值是 `null`」。
+
+    整条记录是新建的时候 `facesOf` 一行「前」都不摆（那一处写着为什么）；而一次移动里
+    `after_id` 从 `null`（排在最前）变成某一条是**真的改动**，「（无）→ 名册被点」得
+    留着。按值是不是 `null` 判，这两件事就混成一件了——2026-09-20 头一版就是这么写的，
+    「挪一条时刻」那条用例当场红。
+  */
+  return before[key] === undefined;
+}
+
+/**
+ * 结构族的「前→后」：**逐字段一行**。
+ *
+ * 不走 `Marks`。把「把甲挪到乙后面」渲染成一句话再逐字着色，屏幕上它和「把甲改名成
+ * 乙」几乎一样（设计文档 §8.1）——两件毫不相干的事看起来是同一件，那是最坏的一条路。
+ *
+ * `before` 为 `null` 是「目标已经找不到」那一档：那条记录不在了，「它现在是什么样」
+ * 没有答案，只摆这一条**本来想改成什么样**，不编一份空的现值出来凑对称。
+ */
+export function FieldRows({
+  before,
+  after,
+  faint = false,
+}: {
+  before: Fields | null;
+  after: Fields;
+  /** 已处理那张卡压暗着：值降到灰、新添那一格走淡绿（`markClass` 的 `faint`）。 */
+  faint?: boolean;
+}) {
+  return (
+    <dl className="space-y-1">
+      {Object.entries(after).map(([key, field]) => (
+        <div key={key} className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
+          <dt className="text-[12px] text-[#8b8177]">{field.label}</dt>
+          <dd className={`font-serif ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}>
+            {/*
+              **新添的那一行只摆新值，不摆「（无）→」**（作者 2026-09-20：「新增的内容
+              不需要~(无)~，看着很丑。所有修改应该都可以写成 diff 形式，会更好看一点。」）。
+
+              这一族在屏幕上有三类，各长各的样子：
+
+              - **新添**：这一头本来就没有值（`before[key]` 不在，或者它的值是 `null`）。
+                只画新值，按 diff 里「加进来的那一侧」上绿底。摆一个划着删除线的「（无）」
+                是在说「原来有个叫（无）的值，被改掉了」——那不是发生过的事。
+              - **改动**：两头都有值。照旧「旧值 → 新值」，旧的划线。
+              - **删除**：`removed` 那一行，由 `facesOf` 造成「叫什么 → 删除」，走的是
+                「改动」这一支——它确实两头都有值。
+
+              `NO_VALUE`（「（无）」）留着给**改动**那一支里真的从「没有」变成「有」的那
+              一头用：顶层、排在最前、不设限三种都不是空串，那时候说不出来就更糟。
+            */}
+            {isAdded(before, key) ? (
+              /*
+                长字段折成五行，给一颗「展开」（作者 2026-09-20：「还有卡片中内容较长的
+                field 可以只显示五行」）。**出口是必须的**：看不到 AI 到底要写什么就得
+                点采纳，那不是让作者做决定，是让他赌。
+
+                复用「想了想」那一块的 `FoldText`，不另写一份：同一个行数、同一个出口，
+                还有它踩过的那个坑（藏着的时候量到的高是 0，会把截断撤掉）。
+                「五行」是按**渲染后的行数**算的（量 `scrollHeight / lineHeight`），
+                不是按字数——一段 200 字的正文和 200 字的标题占的行数不是一回事。
+              */
+              <FoldText measureKey={field.value ?? ""} className="leading-7">
+                <span className={`rounded px-1 ${markClass("added", faint)}`}>
+                  {field.value ?? NO_VALUE}
+                </span>
+              </FoldText>
+            ) : (
+              <>
+                {before !== null && (
+                  <>
+                    <span className="text-[#a79b8d] line-through">
+                      {before[key]?.value ?? NO_VALUE}
+                    </span>
+                    <span className="mx-1.5 text-[#a79b8d]">→</span>
+                  </>
+                )}
+                <FoldText measureKey={field.value ?? ""} className="leading-7">
+                  {field.value ?? NO_VALUE}
+                </FoldText>
+              </>
+            )}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+/** 收着时栏底那一截的渐隐（同 `changeText.tsx` 长改动那一格）。 */
+const STRUCTURE_FADE = "linear-gradient(to bottom, black 70%, transparent)";
+
+/**
+ * 拆 / 合那几类卡上的一栏（`design-proposal-cards.md` §4）：标题（「现在」「改完之后」）+ 一列章 / 节拍，变了的那几行
+ * 底色轻标。收着的时候只露 `structureWindow` 给的那一窗——**以变了的那几行为中心**（CONTROL 2026-09-17 改了设计稿
+ * 字面的「露前 8 行」），窗外前后各一行「前面还有 N 章 / 后面还有 N 章」；后面还有的时候窗底渐隐。裁切一律
+ * `overflow: clip`（D37）。
+ */
+function StructureColumn({
+  label,
+  lines,
+  unit,
+  full,
+  faint,
+}: {
+  label: string;
+  lines: readonly StructureLine[];
+  unit: StructureUnit;
+  full: boolean;
+  faint: boolean;
+}) {
+  const { start, end } = full ? { start: 0, end: lines.length } : structureWindow(lines);
+  const hiddenAfter = lines.length - end;
+  return (
+    <section aria-label={label} className="min-w-0">
+      <h4 className="text-[12px] text-[#8b8177]">{label}</h4>
+      {start > 0 && (
+        <p className="text-[12px] leading-6 text-[#a79b8d]">
+          前面还有 {start} {unit}
+        </p>
+      )}
+      <ol
+        className="mt-0.5 space-y-0.5"
+        style={
+          hiddenAfter > 0 ? { overflow: "clip", WebkitMaskImage: STRUCTURE_FADE, maskImage: STRUCTURE_FADE } : undefined
+        }
+      >
+        {lines.slice(start, end).map((line) => (
+          <li
+            key={line.id}
+            data-changed={line.changed ? "true" : undefined}
+            className={`flex min-w-0 flex-wrap items-baseline gap-x-1.5 rounded px-1.5 text-[14px] leading-7 ${
+              line.changed
+                ? faint
+                  ? "bg-[#f3ecdf]/40 text-[#9a938c]"
+                  : "bg-[#f3ecdf] text-[#4a4038]"
+                : faint
+                  ? "text-[#9a938c]"
+                  : "text-[#5a5149]"
+            }`}
+          >
+            <span className="min-w-0 font-serif">{line.name}</span>
+            {line.note !== "" && <span className="text-[12px] text-[#8b8177]">· {line.note}</span>}
+            {/* 合并那两类「现在」那一栏里被并掉的那几行：「改完之后」里没有它们了，说一句去了哪儿（§4）。 */}
+            {line.mergedInto !== undefined && (
+              <span className="basis-full text-[12px] leading-5 text-[#8b8177]">并进{line.mergedInto}</span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {hiddenAfter > 0 && (
+        <p className="text-[12px] leading-6 text-[#a79b8d]">
+          后面还有 {hiddenAfter} {unit}
+        </p>
+      )}
+    </section>
+  );
+}
+
+/**
+ * 拆 / 合那几类的「前→后」：**一张卡摆完整前后结构**。上下两栏；`before` 为 `null` 是「目标已经找不到」那一档，只摆
+ * 「改完之后」（同 `FieldRows` 的理由）。引用不逐条摆，受影响时一行小字。
+ */
+export function StructureRows({
+  before,
+  after,
+  unit,
+  refsMoved,
+  faint = false,
+}: {
+  before: readonly StructureLine[] | null;
+  after: readonly StructureLine[];
+  unit: StructureUnit;
+  refsMoved: number;
+  faint?: boolean;
+}) {
+  const [full, setFull] = useState(false);
+  // 哪一栏收得住就不给「展开全文」：两栏都不到一窗，收着和摊开是同一张卡。
+  const clipped = Math.max(before?.length ?? 0, after.length) > STRUCTURE_ROWS;
+  return (
+    <div className="space-y-2">
+      {before !== null && (
+        <StructureColumn label="现在" lines={before} unit={unit} full={full} faint={faint} />
+      )}
+      <StructureColumn label="改完之后" lines={after} unit={unit} full={full} faint={faint} />
+      {refsMoved > 0 && (
+        <p className="text-[12px] leading-5 text-[#81766d]">有 {refsMoved} 处对应正文跟着挪</p>
+      )}
+      {clipped && (
+        <button
+          type="button"
+          aria-expanded={full}
+          onClick={stopRow(() => setFull(!full))}
+          className="text-[12px] text-[#a0958a] underline underline-offset-2 hover:text-[#75695f]"
+        >
+          {full ? "收回" : "展开全文"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * 一处改动的「前→后」，两族各按自己的样子摆。
+ *
+ * 判别式是 `of`，和判定层、折叠层用的是同一个——面板不靠 `item.kind` 猜这是哪一族。
+ */
+export type FacesView =
+  | { of: "text"; before: string; after: string }
+  | { of: "structural"; before: Fields; after: Fields }
+  | StructureDetail;
+
+export function Faces({
+  view,
+  layoutKey,
+  preview = null,
+  faint = false,
+}: {
+  view: FacesView;
+  /** 手动切过「逐字 / 对照」记在哪个键上（D7）。 */
+  layoutKey: string;
+  /** 「在正文里看」那条路；够不到正文的传 `null`（D5）。 */
+  preview?: TextPreview | null;
+  /** 已处理那张卡压暗着（`CardFaces`）。 */
+  faint?: boolean;
+}) {
+  if (view.of === "text") {
+    return (
+      <TextChange before={view.before} after={view.after} layoutKey={layoutKey} preview={preview} faint={faint} />
+    );
+  }
+  if (view.of === "structure") {
+    return (
+      <StructureRows
+        before={view.before}
+        after={view.after}
+        unit={view.unit}
+        refsMoved={view.refsMoved}
+        faint={faint}
+      />
+    );
+  }
+  return <FieldRows before={view.before} after={view.after} faint={faint} />;
+}
+
+/** `ready` / `drifted` 带的那份 detail 摆出来的样子。 */
+export function facesFromDetail(detail: ChangeDetail): FacesView {
+  return detail.of === "text"
+    ? { of: "text", before: detail.current, after: detail.proposed }
+    : detail;
+}
+
+
+/**
+ * 一张卡「前→后」那一块摆什么。**待处理和已处理两支都走这一个**（见文件头）。
+ *
+ * - `faces`：两头都有——判定给的 `ready` / `drifted`、合并那一行展开里的那一步、已采纳那张卡记下的前后两版。
+ * - `missing`：只摆「改完之后」那一侧——目标找不到了、或者已采纳却没有可画的「前」（`changeList.ts` 的
+ *   `settledShow` 第 3 条）。
+ */
+export type CardView =
+  | { of: "faces"; faces: FacesView; preview?: TextPreview | null }
+  | { of: "missing"; detail: MissingDetail };
+
+export function CardFaces({
+  view,
+  layoutKey,
+  faint = false,
+}: {
+  view: CardView;
+  layoutKey: string;
+  faint?: boolean;
+}) {
+  if (view.of === "faces") {
+    return <Faces view={view.faces} layoutKey={layoutKey} preview={view.preview ?? null} faint={faint} />;
+  }
+  const detail = view.detail;
+  if (detail.of === "text") {
+    return (
+      <p className={`font-serif text-[15px] leading-7 ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}>
+        {detail.proposed}
+      </p>
+    );
+  }
+  if (detail.of === "structure") {
+    return (
+      <StructureRows
+        before={null}
+        after={detail.after}
+        unit={detail.unit}
+        refsMoved={detail.refsMoved}
+        faint={faint}
+      />
+    );
+  }
+  return <FieldRows before={null} after={detail.after} faint={faint} />;
+}

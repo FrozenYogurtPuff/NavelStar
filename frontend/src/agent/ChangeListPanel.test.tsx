@@ -799,7 +799,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     items[0].status = "superseded";
     discardWithoutNote(inRow(1, "放弃"));
 
-    expect(await screen.findByText("已被同组另一条顶掉")).toBeTruthy();
+    expect(await screen.findByText("已作废")).toBeTruthy();
     await waitFor(() => expect(seen.lit).toBeNull());
   });
 
@@ -823,7 +823,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     setSaveStatus("saving");
     setSaveStatus("saved");
 
-    expect(await screen.findByText("已被同组另一条顶掉")).toBeTruthy();
+    expect(await screen.findByText("已作废")).toBeTruthy();
     await waitFor(() => expect(seen.lit).toBeNull());
   });
 });

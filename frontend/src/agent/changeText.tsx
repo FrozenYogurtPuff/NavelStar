@@ -43,12 +43,20 @@ const chosenLayout = new Map<string, DiffLayout>();
 
 /** 正文的字样，同改之前侧栏那一段（`font-serif text-[15px] leading-7`）。 */
 const PARAGRAPH = "whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-[#5a5149]";
+/**
+ * 已处理那张卡压暗时的字色（作者 2026-09-23：「可以颜色是dim的或者是灰色的表示已经应用或拒绝」）。字样一格不变，
+ * 只把字降到灰；红绿走 `markClass` 的淡那一档（和 live 胶囊「已应用」淡画同一组色值）。
+ */
+const PARAGRAPH_FAINT = "whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-[#9a938c]";
 /** 读不出行高时按这个算：`leading-7` 就是 28px。 */
 const FALLBACK_LINE_HEIGHT = 28;
 const FADE = "linear-gradient(to bottom, black 55%, transparent)";
 /** 上下对照里只轻标差异、不画删除线（BRIEF：交错看不懂正是因为删除线和新字挤在一起）。 */
 const STACK_REMOVED = "rounded bg-[#f6e0e0]";
 const STACK_ADDED = "rounded bg-[#dff0e2]";
+/** 同上两格的淡那一档：底色压到四成，同 `markClass` 的 `faint`。 */
+const STACK_REMOVED_FAINT = "rounded bg-[#f6e0e0]/40";
+const STACK_ADDED_FAINT = "rounded bg-[#dff0e2]/40";
 
 function lineHeightOf(element: Element): number {
   return Number.parseFloat(getComputedStyle(element).lineHeight) || FALLBACK_LINE_HEIGHT;
@@ -110,7 +118,15 @@ function useMeasuredLines(bodyRef: RefObject<HTMLDivElement | null>, paragraphs:
  * 一段正文，收着的时候最多露 `lines` 行、末尾渐隐；`lines` 是 `null`，或正文本来就不到那么多行，就原样、不渐隐。
  * 量的是排出来的高度，宽度一变、内容一变就重判。收着的那一格带 `data-clamp`，测试认它。
  */
-function Clamped({ lines, children }: { lines: number | null; children: ReactNode }) {
+function Clamped({
+  lines,
+  children,
+  faint = false,
+}: {
+  lines: number | null;
+  children: ReactNode;
+  faint?: boolean;
+}) {
   const innerRef = useRef<HTMLParagraphElement>(null);
   /** 收着时的高度（px）；`null` = 不用收。 */
   const [maxHeight, setMaxHeight] = useState<number | null>(null);
@@ -143,7 +159,7 @@ function Clamped({ lines, children }: { lines: number | null; children: ReactNod
           : { maxHeight, overflow: "clip", WebkitMaskImage: FADE, maskImage: FADE }
       }
     >
-      <p ref={innerRef} className={PARAGRAPH}>
+      <p ref={innerRef} className={faint ? PARAGRAPH_FAINT : PARAGRAPH}>
         {children}
       </p>
     </div>
@@ -155,10 +171,18 @@ function Clamped({ lines, children }: { lines: number | null; children: ReactNod
  * 删了什么」只该有一种长相（`ChangeListPanel.test.tsx`「着色复用现成那一套」钉着）。限高时没改的长段收成
  * 「…未改 N 字…」（`foldUnchanged`），点一下原地放回去。
  */
-function InlineDiff({ pieces, clampLines }: { pieces: readonly DiffPiece[]; clampLines: number | null }) {
+function InlineDiff({
+  pieces,
+  clampLines,
+  faint,
+}: {
+  pieces: readonly DiffPiece[];
+  clampLines: number | null;
+  faint: boolean;
+}) {
   const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
   return (
-    <Clamped lines={clampLines}>
+    <Clamped lines={clampLines} faint={faint}>
       {pieces.map((piece, index) =>
         piece.kind === "folded" && !opened.has(index) ? (
           <button
@@ -171,7 +195,7 @@ function InlineDiff({ pieces, clampLines }: { pieces: readonly DiffPiece[]; clam
             …未改 {piece.chars} 字…
           </button>
         ) : (
-          <span key={index} className={piece.kind === "folded" ? "" : markClass(piece.kind)}>
+          <span key={index} className={piece.kind === "folded" ? "" : markClass(piece.kind, faint)}>
             {piece.text}
           </span>
         ),
@@ -181,15 +205,22 @@ function InlineDiff({ pieces, clampLines }: { pieces: readonly DiffPiece[]; clam
 }
 
 /** 上下对照：小字「原文」一段、小字「修改后」一段，上下排，字号行距和逐字一样。 */
-function StackedDiff({ parts, clampLines }: { parts: readonly DiffPart[]; clampLines: number | null }) {
+function StackedDiff({
+  parts,
+  clampLines,
+  faint,
+}: {
+  parts: readonly DiffPart[];
+  clampLines: number | null;
+  faint: boolean;
+}) {
+  const removed = faint ? STACK_REMOVED_FAINT : STACK_REMOVED;
+  const added = faint ? STACK_ADDED_FAINT : STACK_ADDED;
   const side = (keep: "removed" | "added") =>
     parts
       .filter((part) => part.kind === "same" || part.kind === keep)
       .map((part, index) => (
-        <span
-          key={index}
-          className={part.kind === "removed" ? STACK_REMOVED : part.kind === "added" ? STACK_ADDED : ""}
-        >
+        <span key={index} className={part.kind === "removed" ? removed : part.kind === "added" ? added : ""}>
           {part.text}
         </span>
       ));
@@ -197,11 +228,15 @@ function StackedDiff({ parts, clampLines }: { parts: readonly DiffPart[]; clampL
     <div className="space-y-1.5">
       <div>
         <div className="text-[11px] text-[#a0958a]">原文</div>
-        <Clamped lines={clampLines}>{side("removed")}</Clamped>
+        <Clamped lines={clampLines} faint={faint}>
+          {side("removed")}
+        </Clamped>
       </div>
       <div>
         <div className="text-[11px] text-[#a0958a]">修改后</div>
-        <Clamped lines={clampLines}>{side("added")}</Clamped>
+        <Clamped lines={clampLines} faint={faint}>
+          {side("added")}
+        </Clamped>
       </div>
     </div>
   );
@@ -212,12 +247,15 @@ export function TextChange({
   after,
   layoutKey,
   preview = null,
+  faint = false,
 }: {
   before: string;
   after: string;
   /** 手动切过「逐字 / 对照」记在哪个键上：一条提议就是它的 id。 */
   layoutKey: string;
   preview?: TextPreview | null;
+  /** 已处理那张卡压暗着：字降到灰、红绿走淡那一档（`markClass` 的 `faint`）。 */
+  faint?: boolean;
 }) {
   const parts = useMemo(() => diffChars(before, after), [before, after]);
   const shape = useMemo(() => diffShape(parts), [parts]);
@@ -277,9 +315,9 @@ export function TextChange({
       {unchanged && <p className="mb-1 text-[12px] leading-5 text-[#81766d]">没有实际改动</p>}
       <div ref={bodyRef} className="relative">
         {layout === "stacked" ? (
-          <StackedDiff parts={parts} clampLines={clampLines} />
+          <StackedDiff parts={parts} clampLines={clampLines} faint={faint} />
         ) : (
-          <InlineDiff pieces={pieces} clampLines={clampLines} />
+          <InlineDiff pieces={pieces} clampLines={clampLines} faint={faint} />
         )}
       </div>
       {long && (
