@@ -1436,3 +1436,16 @@ thread + kind + target，那是同组候选。判据 `variants/same-spot.test.ts
 
 截图 `.tmp/names-merges/`：`prose-x3-collapsed.png`、`same-spot-collapsed.png`、`same-spot-expanded.png`、`adopt-together-both-adopted.png`。
 
+
+### 09-23 晚 · 类名统一、同一处合并 / 连同依赖一起采纳搬到「回复」，合进 main（`3cd8be6`）
+
+作者 09-23 给了类名规则（「改xx → xx修改」「新添xx → xx新增」「挪 → 移动」「删 → 删除」、设定卡分概念 / 关系、类名后跟标题名），
+并点头把整格清单里看不见的两件搬到「回复」。CONTROL 拟 30 类名字表（设定卡按目标分概念 / 关系；「设定卡对时间点做修改、添加」
+读成某一刻的描述修改与在场区间修改），fe 在 `.worktree/fe-names-merges` 交 7 笔，分支是 `main` 的后代，直接快进。
+- 门槛 @ `3cd8be6`：ruff 0 / mypy 0 / pytest 1450 / verify 136/3853 / e2e 56 —— GATE=PASS。
+- fe 15 刀全咬；CONTROL 另打四刀：概念新增改回旧名（6 个文件里不红，**全量红 3**，在 `kind-names.test.tsx`——CONTROL 起初漏列了这个文件）、
+  同名不合成 ×N（红 2）、同一处不合并（红 11）、一起采纳只采自己（红 6）。
+- 顺带修的产品问题 `5600495`：同组两版采纳其一后，另一版的卡一直「待你处理」且还能按「应用」（整格清单时代两版同面板天然联动，删整格后才露出）。
+  代价：每次决定，挂着的每张卡各读一遍清单——已派 fe 合并同一对话的读取（`.worktree/fe-reads`）。
+- 截图看过：「正文修改：第3章 青绫纸 ×3」下面三行都重复章名——同派 fe 去掉。
+- 未做：胶囊停不到「后一条改前一条写的字」那种卡（live 队列只收主界面定位得住的），产品里极少出现，先不做。
