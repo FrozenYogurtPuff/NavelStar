@@ -2629,7 +2629,12 @@ function WorldWorkbench() {
     }
     return (
       <div className="flex min-h-0 flex-1 overflow-hidden">
+        {/*
+          `key` 不能省：总览那一层的头一个子节点也是 `div`，不写 key React 会复用同一个 DOM
+          节点，总览的 scrollTop 就原样带进这一栏——一进单编，左边清单是滚过的。
+        */}
         <div
+          key="list-rail"
           data-testid="world-list-rail"
           className="min-h-0 w-[340px] shrink-0 overflow-y-auto bg-[#f7f3ee]"
         >
@@ -2656,6 +2661,7 @@ function WorldWorkbench() {
         底栏上方。故事计划页（`:1746`、`:1764`）和时间轴那几处本来就是这么留的，这一页是唯一的例外。
       */}
       <div
+        key="list-scroll"
         ref={materialDocumentMode.listScrollRef}
         data-testid="world-list-scroll"
         className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]"

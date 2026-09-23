@@ -220,6 +220,7 @@ describe("资料 · 文档态入口", () => {
     stubService();
     openMaterials();
     const materialTitle = title().value;
+    screen.getByTestId("world-list-scroll").scrollTop = 137;
     fireEvent.click(expand());
 
     const documentMode = screen.getByRole("region", {
@@ -238,7 +239,9 @@ describe("资料 · 文档态入口", () => {
     expect(shrink()).toHaveAttribute("title", "退出资料正文全屏编辑");
     // 总览那一层（整页一起滚）换成了「清单自己滚 + 编辑器自己滚」。
     expect(screen.queryByTestId("world-list-scroll")).toBeNull();
-    expect(screen.getByTestId("world-list-rail")).toBeInTheDocument();
+    // 进单编是换了一层：左边清单从顶上开始，不带着总览的滚动距离（同一个 DOM 节点被复用
+    // 时 scrollTop 会原样留下）。
+    expect(screen.getByTestId("world-list-rail").scrollTop).toBe(0);
     // 作者 2026-09-23：「全屏时协作栏和两边的侧边栏都应该留着」。
     expect(listed()).toEqual(["唐代巡夜职掌摘录", "青绫与笺纸笔记"].map(
       (name) => expect.stringContaining(name),
