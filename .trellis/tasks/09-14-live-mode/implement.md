@@ -204,4 +204,8 @@
 
 **判据在哪**：`liveMode.test.ts`（状态机）、`variants/live-switch.test.tsx` / `live-stream.test.tsx`（会话层）、`variants/live-deck.test.tsx`（真组合 + 模块探针）、`agent/outcome-note.test.tsx`（理由框）、`backend/tests/test_change_set.py`（落点）、`e2e/live-queue.spec.ts`（作者路径真浏览器 + 截图）。门槛数字与变异矩阵见交活报告。
 
-**没做、另派**：结构族「已应用」淡影；撤销后回到待处理再应用（后端 `reverted` 终态，需作者定）。
+**没做、另派**：结构族「已应用」淡影。~~撤销后回到待处理再应用（后端 `reverted` 终态，需作者定）~~——作者 09-23 答了「撤销后可以再应用」，返修 R4 做了（design「2026-09-23 返修」）。
+
+### 2026-09-23 返修（R1–R5）
+
+**判据在哪**：R1 `agent/ChangeListPanel.test.tsx`「折着的这一行里第 2 张……」「胶囊停在合成那一行的某一步……」、`variants/live-deck.test.tsx`「胶囊停着的那一条卡没画出来（它那一轮切到了「过程」）……」；R2 `contextList.test.ts`「前一章的结尾改过之后……」；R4 `backend/tests/test_change_set.py`（回 pending、再 PATCH 200、同组回来、别的采纳压着不回、老数据终态）、`test_variant_lineages.py`（血缘回来）、`test_agent.py`（喂给 AI 按待处理报）、`live-switch.test.tsx`（读序号两条）、`live-deck.test.tsx`（胶囊撤销后三颗、再应用）、`e2e/live-queue.spec.ts`、`e2e/all-kinds-adopt-undo.spec.ts`（16 类撤回后再应用）；R5 `live-switch.test.tsx`「退出：……不自动进入预览」。
