@@ -4,6 +4,11 @@ import { chapterLabel, volumeBuckets } from "../model";
 import { useSession } from "../session";
 import { Chevron, Kicker } from "../ui";
 import { ghostsAfter, liveShadowOf } from "../liveShadow";
+import {
+  DocumentEditorMode,
+  FullscreenIcon,
+  type DocumentEditorController,
+} from "./DocumentEditorMode";
 import { LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 
 /**
@@ -20,9 +25,22 @@ import { LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShad
  * 为什么是第四格而不是节点树里的一层：节点树那一格的轴是「线 + 计划节点」，卷与
  * 章是另一根轴（成品的装订顺序）。两根轴挤进一格，箭头就没有一个确定的落点。
  */
-export function VolumesSurface() {
+export function VolumesSurface({
+  documentMode,
+}: {
+  documentMode: DocumentEditorController;
+}) {
   const session = useSession();
+  const expandedChapterId = documentMode.documentId;
   const work = session.planWork;
+  const expandedChapter =
+    expandedChapterId === null
+      ? undefined
+      : work.chapters.find((chapter) => chapter.id === expandedChapterId);
+  const manuscriptCount = work.chapters.reduce((total, chapter) => {
+    const body = session.drafts[chapter.id] ?? chapter.text;
+    return total + manuscriptCharacterCount(body, 0, body.length);
+  }, 0);
   const buckets = volumeBuckets(work);
   const outlineTarget = session.outlineTarget;
   /** 正画着的那一条（L2 的落点）。大纲页**不自动跳**，只就地画（prd「范围细则」）。 */
@@ -104,7 +122,8 @@ export function VolumesSurface() {
    * B6 起 `App.tsx` 最外面那层改成了 `overflow-clip`，不再能被滚；本文件那一层 hidden 还在，
    * 所以这里只滚一个容器的写法照旧。
    */
-  const paneRef = useRef<HTMLDivElement | null>(null);
+  const paneRef = documentMode.listScrollRef;
+
   /**
    * 顶上留的那点空隙。
    *
@@ -226,8 +245,44 @@ export function VolumesSurface() {
   clearRef.current = session.clearOutlineTarget;
   useEffect(() => () => clearRef.current(), []);
 
+  if (expandedChapterId !== null && expandedChapter === undefined) {
+    // 共享控制会在这一帧之后安全退出；期间不把别章误画成目标章。
+    return <div className="min-h-0 flex-1 bg-[#f8f5f0]" />;
+  }
+
+  if (expandedChapter !== undefined) {
+    const chapterNumber =
+      work.chapters.findIndex((chapter) => chapter.id === expandedChapter.id) +
+      1;
+    const outlineCount = manuscriptCharacterCount(
+      expandedChapter.outline,
+      0,
+      expandedChapter.outline.length,
+    );
+    return (
+      <DocumentEditorMode
+        regionLabel={`第${chapterNumber}章章纲文档`}
+        eyebrow={`第 ${chapterNumber} 章 · 章纲`}
+        title={expandedChapter.title || "未命名章"}
+        countLabel={`章纲 ${outlineCount} 字`}
+        closeLabel={`退出第${chapterNumber}章全屏编辑`}
+        onClose={documentMode.closeDocument}
+        chapterKey={`chapter-outline:${expandedChapter.id}`}
+        chapterTitle={chapterLabel(work, expandedChapter.id)}
+        text={expandedChapter.outline}
+        editorLabel={`第${chapterNumber}章章纲`}
+        placeholder="这一章要发生什么……"
+        onTextChange={(text) => {
+          session.setOutlineText("chapter", expandedChapter.id, text);
+          documentMode.markDocumentChanged();
+        }}
+        onBlur={documentMode.flushDocumentWrites}
+      />
+    );
+  }
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
+    <div data-testid="volumes-surface" className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
       {/*
         ~~抬头里那一行说明（「卷纲与章纲写在这里。创作页左边那棵树只给第一行的预览，
         改在这一格。」）~~ 2026-09-20 作者让删掉（「删除这个描述」）。
@@ -237,8 +292,9 @@ export function VolumesSurface() {
         紧凑标签栏（在真浏览器里量的：小标题 18px + 上下各 12px + 下边框 1px =
         **43px**），不是一块空白；**没有补一句新的说明文字**。
       */}
-      <div className="shrink-0 border-b border-[#e2d9cf] px-6 py-3">
+      <div className="flex shrink-0 items-center justify-between border-b border-[#e2d9cf] px-6 py-3">
         <Kicker className="text-[#a0958a]">大纲</Kicker>
+        <div className="text-[13px] text-[#897d72]"><span className="tabular-nums">{manuscriptCount} 字</span></div>
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -318,6 +374,7 @@ export function VolumesSurface() {
 
       <div
         ref={paneRef}
+        data-testid="volumes-list-scroll"
         className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"
       >
         {buckets.length === 0 && (
@@ -406,7 +463,10 @@ export function VolumesSurface() {
                       mark === undefined ? "bg-[#faf8f4]" : liveMarkClass(mark)
                     }`}
                   >
-                    <div className="flex items-center gap-2">
+                    <div
+                      data-chapter-heading={chapter.id}
+                      className="group/chapter flex items-center gap-2"
+                    >
                       <div className="min-w-0 flex-1 truncate text-[13px] text-[#645b53]">
                         {/* 章卡片的抬头，同一行右边只有字数，没有号；号拼在这里。 */}
                         <LiveName mark={mark} title={chapterLabel(work, chapter.id)} />
@@ -433,6 +493,16 @@ export function VolumesSurface() {
                           {count}
                         </span>
                       )}
+                      <button
+                        ref={documentMode.holdExpandButton(chapter.id)}
+                        type="button"
+                        aria-label={`展开第${work.chapters.findIndex((one) => one.id === chapter.id) + 1}章全屏编辑`}
+                        title={`展开第${work.chapters.findIndex((one) => one.id === chapter.id) + 1}章全屏编辑`}
+                        onClick={() => documentMode.openDocument(chapter.id)}
+                        className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#756b62] opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819] group-focus-within/chapter:opacity-100 group-hover/chapter:opacity-100"
+                      >
+                        <FullscreenIcon mode="expand" />
+                      </button>
                       {/*
                         **删章不在这里了。** 原本只此一处，理由和「编辑只有这一处」
                         是同一条：这一格就是一章的详情面板，而「删时间点」也是摆在选

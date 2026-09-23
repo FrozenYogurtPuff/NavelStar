@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
 import { isUlid } from "./ids";
 import { SessionProvider, useSession, type Session } from "./session";
+import type { LiveTarget } from "./liveTarget";
 import type { Work } from "./types";
 import { VariantA } from "./variants/VariantA";
 
@@ -56,9 +57,23 @@ function stubService(respond: (call: Call) => Response = () => accepted()): Call
 const writes = (calls: Call[], method: string) =>
   calls.filter((call) => call.method === method && !call.url.includes("/agent/"));
 
+let observedSession: Session | null = null;
+
+function MaterialSessionProbe() {
+  observedSession = useSession();
+  return null;
+}
+
+function activeSession(): Session {
+  if (observedSession === null) throw new Error("资料页会话还没有挂载");
+  return observedSession;
+}
+
 function openMaterials(seed: Work = work) {
+  observedSession = null;
   render(
     <SessionProvider work={seed} initialSurface="world">
+      <MaterialSessionProbe />
       <VariantA />
     </SessionProvider>,
   );
@@ -83,6 +98,35 @@ const removeMaterial = (name?: string) =>
     screen.getByRole("button", { name: `删除 ${name ?? title().value}` }),
   );
 const useWhen = () => screen.getByLabelText("何时参考") as HTMLInputElement;
+const materialDocumentEditor = () =>
+  screen.getByRole("textbox", { name: "资料正文" });
+
+function writeMaterialDocument(text: string) {
+  const editor = materialDocumentEditor();
+  editor.textContent = text;
+  fireEvent.input(editor);
+}
+
+async function settleWithoutAdvancingTimers() {
+  for (let round = 0; round < 8; round += 1) {
+    await act(async () => undefined);
+  }
+}
+
+const materialLiveTarget: LiveTarget = {
+  itemId: "material-live-test",
+  kind: "material.update",
+  place: { page: "world", worldPane: "material", materialId: "m1" },
+  paint: {
+    of: "fields",
+    subject: "资料正文",
+    before: {},
+    after: {},
+    from: null,
+    to: null,
+  },
+  drifted: false,
+};
 
 /**
  * The 资料 list in the left-hand pane, by card name.
@@ -128,7 +172,222 @@ function probe(): () => Session {
 }
 
 afterEach(() => {
+  vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+describe("资料 · 文档态入口", () => {
+  const expand = () =>
+    screen.getByRole("button", { name: "展开资料正文全屏编辑" });
+  const shrink = () =>
+    screen.getByRole("button", { name: "退出资料正文全屏编辑" });
+
+  it("只给资料正文提供命名 group 下的 28×28 双箭头入口", () => {
+    stubService();
+    openMaterials();
+
+    const button = expand();
+    const group = button.closest('[data-material-body="m1"]');
+    expect(group).not.toBeNull();
+    expect(group?.className).toContain("group/material-body");
+    expect(button).toHaveAttribute("title", "展开资料正文全屏编辑");
+    expect(button.className).toContain("h-7");
+    expect(button.className).toContain("w-7");
+    expect(button.className).toContain("opacity-0");
+    expect(button.className).toContain(
+      "group-hover/material-body:opacity-100",
+    );
+    expect(button.className).toContain(
+      "group-focus-within/material-body:opacity-100",
+    );
+    expect(button.className).toContain("focus-visible:opacity-100");
+    expect(
+      Array.from(
+        button
+          .querySelector('[data-testid="fullscreen-expand-icon"]')
+          ?.querySelectorAll("path") ?? [],
+        (path) => path.getAttribute("d"),
+      ),
+    ).toEqual([
+      "M9.5 2.5h4v4M13.5 2.5 9 7",
+      "M6.5 13.5h-4v-4M2.5 13.5 7 9",
+    ]);
+    expect(title().closest('[data-material-body="m1"]')).toBeNull();
+    expect(useWhen().closest('[data-material-body="m1"]')).toBeNull();
+  });
+
+  it("展开后保留 TopBar，以共享标准文档面替换两侧栏和资料清单", () => {
+    stubService();
+    openMaterials();
+    const materialTitle = title().value;
+    fireEvent.click(expand());
+
+    const documentMode = screen.getByRole("region", {
+      name: "参考资料正文文档",
+    });
+    const editor = materialDocumentEditor();
+    expect(screen.getByRole("banner")).toBeInTheDocument();
+    expect(documentMode).toHaveAttribute("data-document-editor-mode", "");
+    expect(documentMode).toHaveTextContent("参考资料 · 正文");
+    expect(documentMode).toHaveTextContent(materialTitle);
+    expect(documentMode).toHaveTextContent(/正文 \d+ 字/);
+    expect(documentMode.className).not.toContain("fixed");
+    expect(editor).toHaveAttribute("contenteditable", "true");
+    expect(editor).toHaveFocus();
+    expect(shrink()).toBeVisible();
+    expect(shrink()).toHaveAttribute("title", "退出资料正文全屏编辑");
+    expect(screen.queryByTestId("world-list-scroll")).toBeNull();
+    expect(
+      screen.queryByRole("complementary", { name: "统一侧边栏" }),
+    ).toBeNull();
+    expect(document.querySelector("[data-world-list]")).toBeNull();
+  });
+
+  it("真实 contenteditable 只改当前 material.body，标题、何时参考和章节正文不变", async () => {
+    vi.useFakeTimers();
+    const calls = stubService();
+    openMaterials();
+    const titleBefore = title().value;
+    const useWhenBefore = useWhen().value;
+    const chapterTextBefore = activeSession().planWork.chapters.map(
+      (chapter) => chapter.text,
+    );
+    fireEvent.click(expand());
+    calls.length = 0;
+
+    writeMaterialDocument("只属于这一份资料的新正文。");
+
+    expect(
+      activeSession().planWork.materials.find((item) => item.id === "m1")?.body,
+    ).toBe("只属于这一份资料的新正文。");
+    expect(
+      activeSession().planWork.materials.find((item) => item.id === "m1")?.title,
+    ).toBe(titleBefore);
+    expect(
+      activeSession().planWork.materials.find((item) => item.id === "m1")
+        ?.useWhen,
+    ).toBe(useWhenBefore);
+    expect(
+      activeSession().planWork.chapters.map((chapter) => chapter.text),
+    ).toEqual(chapterTextBefore);
+    expect(writes(calls, "PATCH")).toEqual([]);
+
+    fireEvent.blur(materialDocumentEditor());
+    await settleWithoutAdvancingTimers();
+    expect(writes(calls, "PATCH")).toEqual([
+      {
+        url: "/api/materials/m1",
+        method: "PATCH",
+        body: { body: "只属于这一份资料的新正文。" },
+      },
+    ]);
+    expect(calls.some((call) => call.url.includes("/chapters/"))).toBe(false);
+  });
+
+  it("点收起先 flush，再恢复资料清单滚动、expand 焦点与 compact 正文值", async () => {
+    vi.useFakeTimers();
+    const calls = stubService();
+    openMaterials();
+    const list = screen.getByTestId("world-list-scroll");
+    list.scrollTop = 137;
+    const button = expand();
+    button.focus();
+    fireEvent.click(button);
+    calls.length = 0;
+
+    writeMaterialDocument("从文档面带回 compact 的正文。");
+    fireEvent.click(shrink());
+    await settleWithoutAdvancingTimers();
+
+    expect(writes(calls, "PATCH").map((call) => call.body)).toEqual([
+      { body: "从文档面带回 compact 的正文。" },
+    ]);
+    expect(screen.queryByRole("region", { name: "参考资料正文文档" })).toBeNull();
+    expect(screen.getByTestId("world-list-scroll")).toHaveProperty(
+      "scrollTop",
+      137,
+    );
+    expect(expand()).toHaveFocus();
+    expect(body()).toHaveValue("从文档面带回 compact 的正文。");
+  });
+
+  it("Escape 先 flush 并回到资料正文的 expand 按钮", async () => {
+    vi.useFakeTimers();
+    const calls = stubService();
+    openMaterials();
+    fireEvent.click(expand());
+    calls.length = 0;
+
+    writeMaterialDocument("Escape 也得保存。");
+    fireEvent.keyDown(document, { key: "Escape" });
+    await settleWithoutAdvancingTimers();
+
+    expect(writes(calls, "PATCH").map((call) => call.body)).toEqual([
+      { body: "Escape 也得保存。" },
+    ]);
+    expect(expand()).toHaveFocus();
+    expect(body()).toHaveValue("Escape 也得保存。");
+  });
+
+  it.each([
+    ["切到设定卡", "设定卡"],
+    ["离开世界观 surface", "故事计划"],
+  ])("%s 时先 flush 文档正文", async (_label, destination) => {
+    vi.useFakeTimers();
+    const calls = stubService();
+    openMaterials();
+    fireEvent.click(expand());
+    calls.length = 0;
+
+    writeMaterialDocument(`去${destination}之前保存。`);
+    fireEvent.click(screen.getByRole("button", { name: destination }));
+    await settleWithoutAdvancingTimers();
+
+    expect(writes(calls, "PATCH").map((call) => call.body)).toEqual([
+      { body: `去${destination}之前保存。` },
+    ]);
+    expect(screen.queryByRole("region", { name: "参考资料正文文档" })).toBeNull();
+  });
+
+  it("目标资料消失时先落下待写正文，再安全退出文档态", async () => {
+    vi.useFakeTimers();
+    const calls = stubService();
+    openMaterials();
+    fireEvent.click(expand());
+    calls.length = 0;
+
+    writeMaterialDocument("删除目标前最后一笔正文。");
+    act(() => activeSession().deleteMaterial("m1"));
+    await settleWithoutAdvancingTimers();
+
+    const touching = calls.filter((call) => call.url.includes("/materials/m1"));
+    expect(touching.map((call) => call.method)).toEqual(["PATCH", "DELETE"]);
+    expect(touching[0]?.body).toEqual({ body: "删除目标前最后一笔正文。" });
+    expect(screen.queryByRole("region", { name: "参考资料正文文档" })).toBeNull();
+  });
+
+  it("liveLocked 时文档正文只读，输入事件也不能改资料或发写请求", async () => {
+    const calls = stubService();
+    openMaterials();
+    fireEvent.click(expand());
+    const before = activeSession().planWork.materials.find(
+      (item) => item.id === "m1",
+    )?.body;
+    act(() => activeSession().toggleChangePreview(materialLiveTarget));
+    calls.length = 0;
+
+    const editor = materialDocumentEditor();
+    expect(editor).toHaveAttribute("contenteditable", "false");
+    expect(editor).toHaveAttribute("aria-readonly", "true");
+    writeMaterialDocument("锁住时不该写进去。");
+    fireEvent.blur(editor);
+    await settleWithoutAdvancingTimers();
+
+    expect(
+      activeSession().planWork.materials.find((item) => item.id === "m1")?.body,
+    ).toBe(before);
+    expect(writes(calls, "PATCH")).toEqual([]);
+  });
 });
 
 describe("资料 · editing reaches the package", () => {

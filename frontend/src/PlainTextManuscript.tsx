@@ -305,6 +305,14 @@ type PlainTextManuscriptProps = {
    */
   onLiveBandClick?: () => void;
   onTextChange: (text: string) => void;
+  /** 覆盖编辑面的可访问名；创作页不传时仍叫「章节正文」。 */
+  ariaLabel?: string;
+  /** 覆盖空白编辑面的提示；创作页不传时仍使用原文案。 */
+  placeholder?: string;
+  /** 离开编辑面时立即提交所属写入队列。 */
+  onBlur?: () => void;
+  /** 独立文档面挂载后把输入焦点交给编辑器。 */
+  autoFocus?: boolean;
   onSelectionChange?: (selection: ManuscriptSelection | null) => void;
   onBeatRangesDraft?: (updates: readonly BeatRangeUpdate[]) => void;
   onBeatRangesCommit?: (
@@ -341,6 +349,9 @@ type PlainTextManuscriptProps = {
    * 点它走 `reveal`，它的 × 走 `resetSelectionToken`。
    */
 };
+
+/** 可选色带不传时也必须保持同一引用，不能让量尺寸的 layout effect 每次重跑。 */
+const NO_BEAT_BANDS: readonly ManuscriptBeatBand[] = [];
 
 export function manuscriptBeatColor(index: number): string {
   return defaultBeatColor(index);
@@ -527,10 +538,14 @@ export function PlainTextManuscript({
   chapterTitle,
   text,
   resetSelectionToken,
-  beatBands = [],
+  beatBands = NO_BEAT_BANDS,
   liveBands = NO_BANDS,
   onLiveBandClick,
   onTextChange,
+  ariaLabel = "章节正文",
+  placeholder = "在这里开始写这一章……",
+  onBlur,
+  autoFocus = false,
   onSelectionChange,
   onBeatRangesDraft,
   onBeatRangesCommit,
@@ -595,6 +610,13 @@ export function PlainTextManuscript({
     BACKGROUNDS.find((one) => one.id === appearance.background) ?? BACKGROUNDS[0];
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
+  const [selectionVisuals, setSelectionVisuals] = useState<readonly RelativeRect[]>([]);
+  const savedSelectionRef = useRef<{
+    chapterKey: string;
+    text: string;
+    from: number;
+    to: number;
+  } | null>(null);
   const [dragging, setDragging] = useState<BeatDrag | null>(null);
   const [initialDragging, setInitialDragging] =
     useState<InitialBeatDrag | null>(null);
@@ -612,12 +634,36 @@ export function PlainTextManuscript({
   onWritingTargetHandledRef.current = onWritingTargetHandled;
 
   const resetFocus = useCallback(() => {
+    savedSelectionRef.current = null;
+    setSelectionVisuals([]);
     const nativeSelection = window.getSelection();
     if (nativeSelection !== null) {
       nativeSelection.removeAllRanges();
     }
     onSelectionChangeRef.current?.(null);
   }, []);
+
+  const measureSelectionVisuals = useCallback(() => {
+    const saved = savedSelectionRef.current;
+    const editor = editorRef.current;
+    const scroll = scrollRef.current;
+    if (
+      saved === null ||
+      saved.chapterKey !== chapterKey ||
+      editor === null ||
+      scroll === null
+    ) {
+      setSelectionVisuals([]);
+      return;
+    }
+    const rawText = normalizeEditorText(editor);
+    if (rawText.slice(saved.from, saved.to) !== saved.text) {
+      savedSelectionRef.current = null;
+      setSelectionVisuals([]);
+      return;
+    }
+    setSelectionVisuals(rangeRects(editor, scroll, saved.from, saved.to));
+  }, [chapterKey]);
 
   const measureBeatVisuals = useCallback(() => {
     const editor = editorRef.current;
@@ -712,7 +758,8 @@ export function PlainTextManuscript({
       nextLive.push({ band, rects });
     }
     setLiveVisuals(nextLive);
-  }, [beatBands, liveBands]);
+    measureSelectionVisuals();
+  }, [beatBands, liveBands, measureSelectionVisuals]);
 
   const syncSelection = useCallback(() => {
     // 组合期间不报选区。守在这里而不是在每个调用点：`onInput`、`onKeyUp`（组合中每敲
@@ -744,6 +791,21 @@ export function PlainTextManuscript({
     const hasTextRange = from < rawTo && rawSelectedText.trim() !== "";
     const to = hasTextRange ? rawTo : from;
     const selectedText = hasTextRange ? rawSelectedText : "";
+    if (hasTextRange) {
+      savedSelectionRef.current = {
+        chapterKey,
+        text: selectedText,
+        from,
+        to: rawTo,
+      };
+      const scroll = scrollRef.current;
+      setSelectionVisuals(
+        scroll === null ? [] : rangeRects(editor, scroll, from, rawTo),
+      );
+    } else {
+      savedSelectionRef.current = null;
+      setSelectionVisuals([]);
+    }
 
     // `paragraphIndex` 的切法搬去了 `manuscript.ts` 的 `paragraphIndexAt`（原样搬，没改）：
     // 底栏引用条上「光标所在那一段」读的是同一刀，两处各切一次迟早对不上。
@@ -757,7 +819,7 @@ export function PlainTextManuscript({
     // When the author closes the card, the same focus remains and therefore stays closed.~~
     // 作者 2026-09-12 撤了卡和小标记（「职能移交给下方的输入框」）：选中一段、点一个位置，
     // 这一层都只报上去，屏幕上的反应是底栏输入框上方那条引用，不在正文上。
-  }, []);
+  }, [chapterKey]);
 
   /**
    * 把编辑器里现在这份文本交出去，顺带把光标旁那些东西对齐一次。
@@ -791,6 +853,10 @@ export function PlainTextManuscript({
     // 只由下面那个 effect 把已有占位的高度调一遍。这里读它只是为了新铺的那一份。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapterKey, resetFocus, text]);
+
+  useLayoutEffect(() => {
+    if (autoFocus) editorRef.current?.focus({ preventScroll: true });
+  }, [autoFocus, chapterKey]);
 
   useLayoutEffect(() => {
     const editor = editorRef.current;
@@ -879,10 +945,13 @@ export function PlainTextManuscript({
   }, [reveal]);
 
   useEffect(() => {
-    const onResize = () => measureBeatVisuals();
+    const onResize = () => {
+      measureBeatVisuals();
+      measureSelectionVisuals();
+    };
     window.addEventListener("resize", onResize);
     return () => window.removeEventListener("resize", onResize);
-  }, [measureBeatVisuals]);
+  }, [measureBeatVisuals, measureSelectionVisuals]);
 
   useEffect(() => {
     if (previousResetTokenRef.current === resetSelectionToken) return;
@@ -1577,9 +1646,11 @@ export function PlainTextManuscript({
             contentEditable={!readOnly}
             suppressContentEditableWarning
             role="textbox"
-            aria-label="章节正文"
+            aria-label={ariaLabel}
+            aria-placeholder={placeholder}
             aria-multiline="true"
             aria-readonly={readOnly ? true : undefined}
+            data-placeholder={placeholder}
             spellCheck={false}
             /*
              * `[&>div]:mt-[var(--paragraph-gap)]` 是给**作者当场敲出来的那一段**的。
@@ -1616,8 +1687,9 @@ export function PlainTextManuscript({
               textIndent: appearance.indent > 0 ? `${appearance.indent}em each-line` : undefined,
               ["--paragraph-gap" as string]: `${manuscriptParagraphGap(appearance.fontSize)}px`,
             }}
-            className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-['在这里开始写这一章……'] [&>div]:mt-[var(--paragraph-gap)]"
+            className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
             onPointerDown={beginInitialBeatSelection}
+            onBlur={onBlur}
             onCompositionStart={() => {
               composingRef.current = true;
             }}
@@ -1704,6 +1776,23 @@ export function PlainTextManuscript({
         - `z-[5]` 在真实色带（3）和节拍标签（4）之上——它说的是「此刻在看的是这一条」。
           标签仍然点得着（这一层不吃指针）。
       */}
+      {selectionVisuals.length > 0 && (
+        <div data-selection-overlay aria-hidden="true" className="pointer-events-none absolute inset-0 z-[6]">
+          {selectionVisuals.map((rect, index) => (
+            <div
+              key={`selection-${index}`}
+              className="absolute rounded-[2px] bg-[#d9a84e]/35"
+              style={{
+                top: rect.top,
+                left: rect.left,
+                width: rect.width,
+                height: rect.height,
+              }}
+            />
+          ))}
+        </div>
+      )}
+
       {liveVisuals.map((visual, index) =>
         visual.band.of === "splitAt" || visual.band.of === "mergeAt" ? (
           /*

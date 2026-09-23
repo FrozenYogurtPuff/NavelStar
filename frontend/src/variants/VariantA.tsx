@@ -27,6 +27,7 @@ import {
 } from "../model";
 import { exportManuscriptText, type StoryLineDeleteImpact } from "../api/writes";
 import { HistoryPanel } from "../history/HistoryPanel";
+import { manuscriptCharacterCount } from "../manuscript";
 import {
   MANUSCRIPT_EXPORT_ACTION,
   manuscriptExportMessage,
@@ -57,6 +58,12 @@ import { Caret, Chevron, Glyph, Kicker, Plus, Rule, Tag, TinyButton } from "../u
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { CollabDock, CollabPaneSlot } from "./CollabDock";
 import { ExistenceHost } from "./ExistenceHost";
+import {
+  DocumentEditorMode,
+  FullscreenIcon,
+  type DocumentEditorController,
+  useDocumentEditorMode,
+} from "./DocumentEditorMode";
 import { LiveCapsule } from "./LiveCapsule";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
@@ -1497,6 +1504,22 @@ function confirmDeleteLine(
 function PlanWorkbench() {
   const session = useSession();
   const currentWork = session.planWork;
+  /**
+   * 章纲文档态属于整个计划工作区：只有这一层能同时撤掉主区其余内容与 UnifiedSidebar。
+   * `VolumesSurface` 仍保持同一个组件实例，所以它自己的折叠、滚动与回焦记录不会丢。
+   */
+  const [expandedChapterId, setExpandedChapterId] = useState<string | null>(
+    null,
+  );
+  const chapterDocumentMode = useDocumentEditorMode({
+    documentId: expandedChapterId,
+    onDocumentIdChange: setExpandedChapterId,
+    documentExists:
+      expandedChapterId !== null &&
+      currentWork.chapters.some((chapter) => chapter.id === expandedChapterId),
+    active: session.surface === "plan" && session.planPane === "volumes",
+    flushWrites: session.flushOutlineWrites,
+  });
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<{ nodeId: string; x: number; y: number } | null>(null);
@@ -1660,7 +1683,7 @@ function PlanWorkbench() {
         底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面：四格照旧满高。各个滚动区底边多留底栏那么高
         （`--collab-dock-space`），滚到底时最后一项落在底栏上方。
       */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
       <aside aria-label="故事线" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
       {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
           一条线」的记号，给它一个点，它就成了名单上的第 N+1 条线。 */}
@@ -1695,7 +1718,9 @@ function PlanWorkbench() {
         作为侧边栏唯一的section」（D63）——协作那一格占满这一栏；「正在参考」B8-4 之前暂时挂在它下面。
       */}
       {/* 协作那一格只挂一份、换页不卸（LB）：这里只是它在这一页侧栏里的位置（`CollabDock.tsx`）。 */}
-      <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />
+      {expandedChapterId === null && (
+        <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />
+      )}
       </div>
       {dragPreview && dragNode && createPortal(
         <div
@@ -2318,7 +2343,13 @@ function WriteErrorNotice() {
  * before this, the body was a `defaultValue` with no `onChange`, so the
  * author could type into it and lose the lot on the next reload.
  */
-function MaterialCard({ material }: { material: Material }) {
+function MaterialCard({
+  material,
+  documentMode,
+}: {
+  material: Material;
+  documentMode: DocumentEditorController;
+}) {
   const session = useSession();
   /** 画着影子的时候这三格也写不出去（L7）。判据同 `WorldWorkbench` 的 `worldLocked`。 */
   const locked = session.liveLocked;
@@ -2368,17 +2399,37 @@ function MaterialCard({ material }: { material: Material }) {
         />
       }
       body={
-        <textarea
-          aria-label="资料正文"
-          readOnly={locked}
-          value={material.body}
-          onChange={(event) => {
-            if (locked) return;
-            session.updateMaterial(material.id, { body: event.target.value });
-          }}
-          onBlur={commit}
-          className="h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]"
-        />
+        <div
+          data-material-body={material.id}
+          className="group/material-body"
+        >
+          <div className="mb-2 flex items-center justify-end gap-2">
+            <span className="text-[12px] tabular-nums text-[#a0958a]">
+              正文 {manuscriptCharacterCount(material.body, 0, material.body.length)} 字
+            </span>
+            <button
+              ref={documentMode.holdExpandButton(material.id)}
+              type="button"
+              aria-label="展开资料正文全屏编辑"
+              title="展开资料正文全屏编辑"
+              onClick={() => documentMode.openDocument(material.id)}
+              className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#756b62] opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819] group-focus-within/material-body:opacity-100 group-hover/material-body:opacity-100"
+            >
+              <FullscreenIcon mode="expand" />
+            </button>
+          </div>
+          <textarea
+            aria-label="资料正文"
+            readOnly={locked}
+            value={material.body}
+            onChange={(event) => {
+              if (locked) return;
+              session.updateMaterial(material.id, { body: event.target.value });
+            }}
+            onBlur={commit}
+            className="h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]"
+          />
+        </div>
       }
       footnote="资料参与检索与阅读，不会自动变成设定或故事事实。"
     />
@@ -2394,6 +2445,20 @@ function WorldWorkbench() {
   // deleting them all, and the state a package with no cards in it starts in.
   const concept: Concept | undefined = currentWork.concepts.find((item) => item.id === session.conceptId) ?? currentWork.concepts[0];
   const material: Material | undefined = currentWork.materials.find((item) => item.id === session.materialId) ?? currentWork.materials[0];
+  const [expandedMaterialId, setExpandedMaterialId] = useState<string | null>(
+    null,
+  );
+  const expandedMaterial =
+    expandedMaterialId === null
+      ? undefined
+      : currentWork.materials.find((item) => item.id === expandedMaterialId);
+  const materialDocumentMode = useDocumentEditorMode({
+    documentId: expandedMaterialId,
+    onDocumentIdChange: setExpandedMaterialId,
+    documentExists: expandedMaterial !== undefined,
+    active: session.surface === "world" && session.worldPane === "material",
+    flushWrites: session.flushMaterialWrites,
+  });
   const relation = currentWork.relations.find((item) => item.id === session.relationId);
   const materialMatches = currentWork.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
 
@@ -2408,6 +2473,42 @@ function WorldWorkbench() {
    * ——`session.liveLocked`，全仓一个。闸放在每一个写入口的处理器里。
    */
   const worldLocked = session.liveLocked;
+
+  if (expandedMaterialId !== null && expandedMaterial === undefined) {
+    // 共享控制会先排空资料写入再退出；这一帧不拿别的资料冒充已经消失的目标。
+    return <div className="min-h-0 flex-1 bg-[#f8f5f0]" />;
+  }
+
+  if (expandedMaterial !== undefined) {
+    const bodyCount = manuscriptCharacterCount(
+      expandedMaterial.body,
+      0,
+      expandedMaterial.body.length,
+    );
+    return (
+      <DocumentEditorMode
+        regionLabel="参考资料正文文档"
+        eyebrow="参考资料 · 正文"
+        title={expandedMaterial.title || "未命名资料"}
+        countLabel={`正文 ${bodyCount} 字`}
+        closeLabel="退出资料正文全屏编辑"
+        onClose={materialDocumentMode.closeDocument}
+        chapterKey={`material-body:${expandedMaterial.id}`}
+        chapterTitle={expandedMaterial.title || "未命名资料"}
+        text={expandedMaterial.body}
+        editorLabel="资料正文"
+        placeholder="在这里整理这份资料……"
+        readOnly={worldLocked}
+        onTextChange={(text) => {
+          if (worldLocked) return;
+          session.updateMaterial(expandedMaterial.id, { body: text });
+          materialDocumentMode.markDocumentChanged();
+        }}
+        onBlur={materialDocumentMode.flushDocumentWrites}
+      />
+    );
+  }
+
   /** 这一条现在叫什么：概念卡、资料卡合起来查。绿影上的名字照书里这一份走。 */
   const worldNameOf = (id: string): string | undefined =>
     currentWork.concepts.find((one) => one.id === id)?.title ??
@@ -2495,7 +2596,11 @@ function WorldWorkbench() {
         挪进列里之后，列自己变高、grid 跟着变高，底色一直铺到窗口底，而滚到底时最后一项照旧落在
         底栏上方。故事计划页（`:1746`、`:1764`）和时间轴那几处本来就是这么留的，这一页是唯一的例外。
       */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]">
+      <div
+        ref={materialDocumentMode.listScrollRef}
+        data-testid="world-list-scroll"
+        className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]"
+      >
         {/* 标注 4：原来这里有一条横栏（「世界之内 · 世界之外」+ 说明文字 +
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
@@ -2532,7 +2637,7 @@ function WorldWorkbench() {
 
                     `group` 因此从那颗按钮身上挪到外面这一层：× 和 ↗ 都在按钮外面，
                     指到它们时整行照样要亮着。
-                  */}<div className="group relative"><button type="button" onClick={() => session.setMaterialId(item.id)} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside><section className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} />}</div></section></div>
+                  */}<div className="group relative"><button type="button" onClick={() => session.setMaterialId(item.id)} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside><section className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉
