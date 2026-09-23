@@ -340,6 +340,12 @@ export function liveTargetOf(item: ChangeItemView, work: WorkText): LiveTarget |
 export type LiveApplied = { target: LiveTarget; chapterText: string | null };
 
 /**
+ * 一条提议在 live 面板那一行上摆什么（作者 2026-09-23 P4）：哪一类（图标跟着提议类型走）、卡上那个标题。面板报落点 / 结论时一起报上去，
+ * 和 `LiveApplied` 一样是面板交给会话的东西，所以放在这一层。
+ */
+export type LiveFace = { kind: string; title: string };
+
+/**
  * 已应用的那一条拿它**自己记下的前后两版**（`application`）来画，不跟当前正文重新比
  * （CONTROL 2026-09-23 B）。对不上——后来又有别的改动动过那一截——就回 `null`：宁可只在
  * 胶囊上说「已应用」，也不画一份错位的红绿。

@@ -127,7 +127,8 @@ import {
   withTimeOrderApplied,
   type StoryTime,
 } from "./model";
-import type { LiveTarget } from "./liveTarget";
+import type { LiveApplied, LiveFace, LiveTarget } from "./liveTarget";
+import type { CardStatus } from "./statusWords";
 import type { LiveLayer } from "./liveShadow";
 import type { SettingsCategoryId } from "./settings/panel";
 import {
@@ -143,6 +144,7 @@ import {
   livePosition,
   liveReduce,
   liveShowing,
+  liveSlotStatus,
   liveTrail,
   liveVersions,
   liveUnseenCount,
@@ -152,7 +154,6 @@ import {
   type LiveState,
 } from "./liveMode";
 import type { LiveDeckHandle } from "./agent/cardDecisions";
-import type { LiveApplied } from "./liveTarget";
 import { defaultMoments } from "./pickers";
 import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
 import type {
@@ -249,6 +250,16 @@ export type BeatSeed = {
   tailFollowing: boolean;
 };
 
+/** live 面板那张紧凑列表的一行：这一次预览队列里的一格。 */
+export type LiveProgressRow = {
+  itemId: string;
+  status: CardStatus;
+  /** 面板还没报过它是什么（不该发生：进队列之前都报过）时是 `null`，那一行只摆状态。 */
+  face: LiveFace | null;
+  /** 胶囊正停在这一格。 */
+  current: boolean;
+};
+
 export type Session = {
   surface: Surface;
   /**
@@ -310,8 +321,28 @@ export type Session = {
     /** 光标停着的那一处要说的一句（已应用、已拒绝、失败……）；什么都不用说是 `null`。 */
     note: string | null;
   } | null;
-  /** 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。 */
-  liveStep: (delta: 1 | -1) => void;
+  /**
+   * 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。
+   *
+   * 不只 ±1：live 面板上点队列里的某一行，跳过去走的也是这一步（作者 2026-09-23 P4：「点某一行 = 胶囊上跳到那一处」，同一条路、
+   * 不另写），隔几处就走几步。
+   */
+  liveStep: (delta: number) => void;
+  /**
+   * 此刻进入预览会排进队列的有几条（live 面板不在预览时那句「待处理 N 条」，作者 2026-09-23 P4）。和进入预览算队列是**同一份**
+   * （`previewSeeds`）：失败的、定位不住的不在里面，所以按下「进入 live mode」之后胶囊上的总数就是这个数。
+   */
+  livePending: number;
+  /**
+   * live 面板上那颗「进入 live mode」：此刻算队列（同点一张卡进来），落在第一条待处理上。落过去走胶囊「下一处」那一步（`stepped`），
+   * 不另写一条「跳到第 1 处」。
+   */
+  liveEnter: () => void;
+  /**
+   * 这一次预览的队列，一格一行（live 面板那张紧凑列表，作者 2026-09-23 P4）。`null` = 不在预览（和胶囊同一个条件：`liveActive` 且
+   * 有 `liveNav`）。状态走 `liveSlotStatus`，和胶囊上那一句同一个判据；数也从这里数，不另算一份。
+   */
+  liveProgress: readonly LiveProgressRow[] | null;
   /**
    * 正看着的这一处有几种改法、现在画的是哪一种（prd 第 42 行的「第 1 / 2 版」）。
    * `null` = 这一处只有一版，或者没有正在看的那一处——两种情形胶囊上都不摆这一格。
@@ -650,6 +681,8 @@ export type Session = {
      * 队列里、之后才变成失败的，照旧留在原位（「这一次的队列不变」），换成定位不住的画法。不传 = 不是。
      */
     failed?: boolean,
+    /** 这一条是哪一类、卡上标题是什么（live 面板那一行上摆的，作者 2026-09-23 P4）。不传就沿用上一次报的。 */
+    face?: LiveFace,
   ) => void;
   /**
    * 一条提议**已经有结论了**（应用 / 放弃，或者被同组另一条顶掉）——`ChangeListPanel`
@@ -669,6 +702,8 @@ export type Session = {
     rank: number,
     /** 同 `noteProposalLocated` 的 `readAt`。 */
     readAt: number,
+    /** 同 `noteProposalLocated` 的 `face`。 */
+    face?: LiveFace,
   ) => void;
   /**
    * **新的一轮 AI 回答开始了**（L11 补）。live 拿它放开「作者接管了本轮」那道闸：手动
@@ -1673,6 +1708,8 @@ function SessionState({
         readAt: number;
         /** 用不上（卡上写「失败」，`changeList.ts` 的 `failedProposals`）：不进 live 队列（作者 2026-09-23）。 */
         failed: boolean;
+        /** live 面板那一行上摆的（哪一类、标题）。 */
+        face: LiveFace | null;
       }
     >
   >(new Map());
@@ -1919,6 +1956,24 @@ function SessionState({
   };
 
   /**
+   * 此刻进入预览会排进队列的那几条：目录里的待处理（失败的、定位不住的 `seedOf` 已经挡掉）。进入预览和 live 面板上那句「待处理 N 条」
+   * 读的是这一份（作者 2026-09-23 P4），按下「进入 live mode」之后胶囊上的总数就是面板上说的那个数。
+   */
+  const previewSeeds = () =>
+    [...liveCardsRef.current.keys()].flatMap((itemId) => {
+      const seeded = seedOf(itemId);
+      return seeded !== null && seeded.outcome === null ? [seeded] : [];
+    });
+  /**
+   * 「待处理 N 条」那个数。目录（`liveCardsRef`）是一份 ref，改它不重画，所以面板每报一次、换对话清一次，这里重数一遍，变了才写。
+   */
+  const [livePending, setLivePending] = useState(0);
+  const recountLivePending = () => {
+    const count = previewSeeds().length;
+    setLivePending((seen) => (seen === count ? seen : count));
+  };
+
+  /**
    * **进入预览：此刻算队列**（作者 2026-09-23：「当每次离开 preview，重新进入时，会计算新的
    * 待处理队列，已经决策的卡片就会消失在队列中了」）。
    *
@@ -1930,11 +1985,7 @@ function SessionState({
    * 是 `false`。
    */
   const enterPreview = (manual: boolean) => {
-    const items = [...liveCardsRef.current.keys()].flatMap((itemId) => {
-      const seeded = seedOf(itemId);
-      return seeded !== null && seeded.outcome === null ? [seeded] : [];
-    });
-    runLive({ kind: "entered", items, manual, now: Date.now() });
+    runLive({ kind: "entered", items: previewSeeds(), manual, now: Date.now() });
   };
 
   /**
@@ -1960,7 +2011,7 @@ function SessionState({
     runLive({ kind: "preference", enabled: wanted, now: Date.now() });
     if (!wanted) return;
     enterPreview(true);
-    // 落在第一处上（它画不出来也照样落：胶囊上说一句为什么）。
+    // 落在第一处上。~~它画不出来也照样落：胶囊上说一句为什么~~——定位不住的 P6（作者 2026-09-24）起不进队列。
     if (liveRef.current.queue.length > 0) runLive({ kind: "stepped", delta: 1, now: Date.now() });
     // `runLive` 每次渲染都是新的，进依赖表这一段会空转；它读的都是 ref，不会读到旧值。
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2039,6 +2090,19 @@ function SessionState({
     return position === null
       ? null
       : { ...position, unseen: liveUnseenCount(live), note: liveNote(live) };
+  }, [live]);
+  /*
+    live 面板那张紧凑列表（作者 2026-09-23 P4）。**和胶囊同一个条件**（`liveActive` 且有 `liveNav`）才有；一格一行，状态走
+    `liveSlotStatus`（胶囊上那一句也读它），当前那一格就是胶囊停着的那一格（`showing`）。标题、类别从目录里取（面板报上来的）。
+  */
+  const liveProgress = useMemo<readonly LiveProgressRow[] | null>(() => {
+    if (!live.active || livePosition(live) === null) return null;
+    return live.queue.map((slot, index) => ({
+      itemId: slot.itemId,
+      status: liveSlotStatus(slot),
+      face: liveCardsRef.current.get(slot.itemId)?.face ?? null,
+      current: index === live.showing,
+    }));
   }, [live]);
   /**
    * 面板登记上来的批阅入口（`LiveDeckSlot`），按条目 id。胶囊取光标停着的那一条。
@@ -2148,6 +2212,7 @@ function SessionState({
     if (id === liveThreadRef.current) return;
     liveThreadRef.current = id;
     liveCardsRef.current.clear();
+    recountLivePending();
     liveArrivedRef.current.clear();
     liveFiredRef.current.clear();
     /*
@@ -5794,6 +5859,164 @@ function SessionState({
     return true;
   };
 
+  /**
+   * 面板报上来的一条待处理（`noteProposalLocated` 的本体）。外面那一层包着「目录变了就重数『待处理 N 条』」（live 面板，作者 2026-09-23
+   * P4）：这里各支各自早早 `return`，重数不能散在每一支里。
+   */
+  const noteLocated = (
+    itemId: string,
+    target: LiveTarget | null,
+    derivedFromItemId: string | null,
+    rank: number,
+    readAt: number,
+    failed: boolean,
+    face: LiveFace | undefined,
+  ) => {
+    /*
+      面板每次重读都会把整批原样报一遍，所以这里比的是**那一份变没变**，不是「报过没有」。
+      两样分开比：
+
+      - **提议本身**（`sig`，判定层那一份画法）：变了是「这一处变了」——流过来的那一条合到
+        原来那一处上、正亮着就闪一下；
+      - **底稿**（`shot.chapterText`）：画法没变、底变了，是作品在它底下变了（同一章里另一条
+        刚被应用，而它的位置没挪）。这时悄悄换成新底（`retarget`），**不算**「这一处变了」。
+        ~~只比 `sig`，一样就原样返回~~——那样它一直拿应用之前的旧快照拼，屏幕上把刚应用
+        的那一截画成「要撤回」（CONTROL 2026-09-23 D）。
+    */
+    const had = liveCardsRef.current.get(itemId);
+    /*
+      **比已经记着的那一份旧的清单，报什么都不认。** 每张卡底下各挂一个面板、各读各的清单：
+      一张卡在侧栏上被采纳，只有它自己那个面板先重读；别的面板手里还是旧清单，作品一变
+      （那一条的改动写进了正文）就照旧清单再报一遍「它待处理」——这一份要是照收，刚处理的
+      那一条就在目录里复活了，下一次进入预览它又回到队列里。
+
+      ~~记过结论的，再报「待处理」一律当旧消息~~——那一版的前提是「后端的状态只会从待处理
+      走向有结论，今天没有一条路会退回待处理」。**作者 2026-09-23：「撤销后可以再应用」**：
+      撤回 = 回到采纳之前，后端把它（连同被它顶掉的同组 / 上下版）放回 `pending`。从此
+      「有结论之后又报待处理」有两种：旧清单的旧消息，和真的回到了待处理。分这两种只能看
+      **清单是哪一次读的**（`readAt`，发请求那一刻取的全局序号），不能看报的是什么。
+    */
+    if (had !== undefined && readAt < had.readAt) return;
+    const reopened = had !== undefined && had.outcome !== null;
+    const sig =
+      target === null ? "-" : `${target.kind}|${JSON.stringify(target.paint)}`;
+    const shot = target === null ? null : shotOf(target);
+    liveCardsRef.current.set(itemId, {
+      shot,
+      sig,
+      derivedFrom: derivedFromItemId,
+      rank,
+      outcome: null,
+      readAt,
+      failed,
+      face: face ?? had?.face ?? null,
+    });
+    const state = liveRef.current;
+    const queued = state.queue.some((one) => one.versions.includes(itemId));
+    /*
+      失败的、定位不住的都不接进这一次的队列（不在队列里就到此为止）；**已经在里面的**走下面那几支，照原位换画法——预览中途变得定位
+      不住的那一条（作品在它底下变了）留在原位、落点换成 `null`，胶囊上说「失败」（`liveNote`，作者 2026-09-24 P6）。
+    */
+    if ((failed || shot === null) && !queued) return;
+    if (queued && reopened) {
+      /*
+        **撤回之后它回到待处理，留在原位**（作者 2026-09-23：「撤销后可以再应用」）：光标不动、
+        不往下跳，只把结论清掉、按待处理的样子重新画（`decided` 带 `null`）。那一处画的是
+        另一版时不动它——这一版回到待处理不该改掉那一处正画着的那一版。
+      */
+      const slot = state.queue.find((one) => one.versions.includes(itemId));
+      if (slot?.itemId === itemId) {
+        runLive({ kind: "decided", itemId, outcome: null, target: shot, now: Date.now() });
+      }
+      return;
+    }
+    if (queued) {
+      if (had === undefined || had.sig !== sig) {
+        if (liveArrivedRef.current.has(itemId)) {
+          runLive({
+            kind: "proposed",
+            itemId,
+            target: shot,
+            derivedFrom: derivedFromItemId,
+            rank,
+            now: Date.now(),
+          });
+        } else {
+          runLive({ kind: "retarget", itemId, target: shot });
+        }
+        return;
+      }
+      if (had.shot?.chapterText !== shot?.chapterText) {
+        runLive({ kind: "retarget", itemId, target: shot });
+      }
+      return;
+    }
+    if (had !== undefined && had.outcome === null && had.sig === sig) return;
+    if (liveArrivedRef.current.has(itemId)) {
+      liveFiredRef.current.delete(itemId);
+      fireReadyProposals();
+      return;
+    }
+    /*
+      **预览开着时晚一步读回来的待处理，接进这一次的队列**：面板分批读、重读都会晚到，不接
+      的话作者进来那一刻面板只读回了一半，总数就少了后一半。预览没开就只记在目录里——首次
+      打开一条对话不被历史提议拽着走（CONTROL 2026-09-23 第 5 条）。
+    */
+    if (state.open) {
+      const seeded = seedOf(itemId);
+      if (seeded !== null) runLive({ kind: "restored", items: [seeded], now: Date.now() });
+    }
+  };
+
+  /** 面板报上来的一条有了结论的（`noteProposalSettled` 的本体），同上。 */
+  const noteSettled = (
+    itemId: string,
+    outcome: LiveOutcome,
+    applied: LiveApplied | null,
+    rank: number,
+    readAt: number,
+    face: LiveFace | undefined,
+  ) => {
+    /*
+      **有结论的那一条留在目录里**，记着它现在是哪一档、怎么画（作者 2026-09-23：「完成的
+      卡片不自动从队列中去除」）。~~结论一落就从目录里删掉，重开时不复活~~——「不复活」
+      今天由「进入预览只收待处理的」守着（`enterPreview`），不靠删。
+
+      在这一次的队列里就原位换画法：已应用、对得上的画淡一档，别的不画、胶囊上说一句。
+    */
+    const had = liveCardsRef.current.get(itemId);
+    // 旧清单报的结论同样不认：撤回之后它已经回到待处理，还拿着「已采纳」那一份的面板不许把它按回去。
+    if (had !== undefined && readAt < had.readAt) return;
+    const shot: LiveShot | null =
+      applied === null ? null : { target: applied.target, chapterText: applied.chapterText };
+    const sig = applied === null ? "-" : JSON.stringify(applied.target.paint);
+    if (
+      had !== undefined &&
+      had.outcome === outcome &&
+      had.sig === sig &&
+      (had.shot?.chapterText ?? null) === (shot?.chapterText ?? null)
+    ) {
+      had.readAt = readAt;
+      if (face !== undefined) had.face = face;
+      return;
+    }
+    liveCardsRef.current.set(itemId, {
+      shot,
+      sig,
+      derivedFrom: had?.derivedFrom ?? null,
+      rank,
+      outcome,
+      readAt,
+      // 有了结论就不再是「用不上的待处理」。
+      failed: false,
+      face: face ?? had?.face ?? null,
+    });
+    liveArrivedRef.current.delete(itemId);
+    if (liveRef.current.queue.some((one) => one.versions.includes(itemId))) {
+      runLive({ kind: "decided", itemId, outcome, target: shot, now: Date.now() });
+    }
+  };
+
   const value = useMemo<Session>(
     () => ({
       surface,
@@ -5952,6 +6175,18 @@ function SessionState({
       liveLocked: liveIsLocked(live),
       liveNav,
       liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
+      livePending,
+      liveEnter: () => {
+        const state = liveRef.current;
+        if (!state.enabled) return;
+        if (!state.active || !state.open) enterPreview(true);
+        // 落在第一处上：从光标现在的位置走到第 0 格（刚进来是 -1，走一步），同设置里重新打开那一处。
+        const entered = liveRef.current;
+        if (entered.queue.length > 0) {
+          runLive({ kind: "stepped", delta: 0 - entered.showing, now: Date.now() });
+        }
+      },
+      liveProgress,
       liveVersions: liveVersionNav,
       /*
         落点从 `liveCardsRef` 里取——那是面板逐条报上来的同一份，`picked` 要的
@@ -6017,137 +6252,19 @@ function SessionState({
         liveArrivedRef.current.add(itemId);
         fireReadyProposals();
       },
-      noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt, failed = false) => {
-        /*
-          面板每次重读都会把整批原样报一遍，所以这里比的是**那一份变没变**，不是「报过没有」。
-          两样分开比：
-
-          - **提议本身**（`sig`，判定层那一份画法）：变了是「这一处变了」——流过来的那一条合到
-            原来那一处上、正亮着就闪一下；
-          - **底稿**（`shot.chapterText`）：画法没变、底变了，是作品在它底下变了（同一章里另一条
-            刚被应用，而它的位置没挪）。这时悄悄换成新底（`retarget`），**不算**「这一处变了」。
-            ~~只比 `sig`，一样就原样返回~~——那样它一直拿应用之前的旧快照拼，屏幕上把刚应用
-            的那一截画成「要撤回」（CONTROL 2026-09-23 D）。
-        */
-        const had = liveCardsRef.current.get(itemId);
-        /*
-          **比已经记着的那一份旧的清单，报什么都不认。** 每张卡底下各挂一个面板、各读各的清单：
-          一张卡在侧栏上被采纳，只有它自己那个面板先重读；别的面板手里还是旧清单，作品一变
-          （那一条的改动写进了正文）就照旧清单再报一遍「它待处理」——这一份要是照收，刚处理的
-          那一条就在目录里复活了，下一次进入预览它又回到队列里。
-
-          ~~记过结论的，再报「待处理」一律当旧消息~~——那一版的前提是「后端的状态只会从待处理
-          走向有结论，今天没有一条路会退回待处理」。**作者 2026-09-23：「撤销后可以再应用」**：
-          撤回 = 回到采纳之前，后端把它（连同被它顶掉的同组 / 上下版）放回 `pending`。从此
-          「有结论之后又报待处理」有两种：旧清单的旧消息，和真的回到了待处理。分这两种只能看
-          **清单是哪一次读的**（`readAt`，发请求那一刻取的全局序号），不能看报的是什么。
-        */
-        if (had !== undefined && readAt < had.readAt) return;
-        const reopened = had !== undefined && had.outcome !== null;
-        const sig =
-          target === null ? "-" : `${target.kind}|${JSON.stringify(target.paint)}`;
-        const shot = target === null ? null : shotOf(target);
-        liveCardsRef.current.set(itemId, {
-          shot,
-          sig,
-          derivedFrom: derivedFromItemId,
-          rank,
-          outcome: null,
-          readAt,
-          failed,
-        });
-        const state = liveRef.current;
-        const queued = state.queue.some((one) => one.versions.includes(itemId));
-        /*
-          失败的、定位不住的都不接进这一次的队列（不在队列里就到此为止）；**已经在里面的**走下面那几支，照原位换画法——预览中途变得定位
-          不住的那一条（作品在它底下变了）留在原位、落点换成 `null`，胶囊上说「失败」（`liveNote`，作者 2026-09-24 P6）。
-        */
-        if ((failed || shot === null) && !queued) return;
-        if (queued && reopened) {
-          /*
-            **撤回之后它回到待处理，留在原位**（作者 2026-09-23：「撤销后可以再应用」）：光标不动、
-            不往下跳，只把结论清掉、按待处理的样子重新画（`decided` 带 `null`）。那一处画的是
-            另一版时不动它——这一版回到待处理不该改掉那一处正画着的那一版。
-          */
-          const slot = state.queue.find((one) => one.versions.includes(itemId));
-          if (slot?.itemId === itemId) {
-            runLive({ kind: "decided", itemId, outcome: null, target: shot, now: Date.now() });
-          }
-          return;
-        }
-        if (queued) {
-          if (had === undefined || had.sig !== sig) {
-            if (liveArrivedRef.current.has(itemId)) {
-              runLive({
-                kind: "proposed",
-                itemId,
-                target: shot,
-                derivedFrom: derivedFromItemId,
-                rank,
-                now: Date.now(),
-              });
-            } else {
-              runLive({ kind: "retarget", itemId, target: shot });
-            }
-            return;
-          }
-          if (had.shot?.chapterText !== shot?.chapterText) {
-            runLive({ kind: "retarget", itemId, target: shot });
-          }
-          return;
-        }
-        if (had !== undefined && had.outcome === null && had.sig === sig) return;
-        if (liveArrivedRef.current.has(itemId)) {
-          liveFiredRef.current.delete(itemId);
-          fireReadyProposals();
-          return;
-        }
-        /*
-          **预览开着时晚一步读回来的待处理，接进这一次的队列**：面板分批读、重读都会晚到，不接
-          的话作者进来那一刻面板只读回了一半，总数就少了后一半。预览没开就只记在目录里——首次
-          打开一条对话不被历史提议拽着走（CONTROL 2026-09-23 第 5 条）。
-        */
-        if (state.open) {
-          const seeded = seedOf(itemId);
-          if (seeded !== null) runLive({ kind: "restored", items: [seeded], now: Date.now() });
+      noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt, failed = false, face) => {
+        // 下面几支各自早早 `return`；不管走哪一支，目录变了就重数一遍「待处理 N 条」（live 面板）。
+        try {
+          noteLocated(itemId, target, derivedFromItemId, rank, readAt, failed, face);
+        } finally {
+          recountLivePending();
         }
       },
-      noteProposalSettled: (itemId, outcome, applied, rank, readAt) => {
-        /*
-          **有结论的那一条留在目录里**，记着它现在是哪一档、怎么画（作者 2026-09-23：「完成的
-          卡片不自动从队列中去除」）。~~结论一落就从目录里删掉，重开时不复活~~——「不复活」
-          今天由「进入预览只收待处理的」守着（`enterPreview`），不靠删。
-
-          在这一次的队列里就原位换画法：已应用、对得上的画淡一档，别的不画、胶囊上说一句。
-        */
-        const had = liveCardsRef.current.get(itemId);
-        // 旧清单报的结论同样不认：撤回之后它已经回到待处理，还拿着「已采纳」那一份的面板不许把它按回去。
-        if (had !== undefined && readAt < had.readAt) return;
-        const shot: LiveShot | null =
-          applied === null ? null : { target: applied.target, chapterText: applied.chapterText };
-        const sig = applied === null ? "-" : JSON.stringify(applied.target.paint);
-        if (
-          had !== undefined &&
-          had.outcome === outcome &&
-          had.sig === sig &&
-          (had.shot?.chapterText ?? null) === (shot?.chapterText ?? null)
-        ) {
-          had.readAt = readAt;
-          return;
-        }
-        liveCardsRef.current.set(itemId, {
-          shot,
-          sig,
-          derivedFrom: had?.derivedFrom ?? null,
-          rank,
-          outcome,
-          readAt,
-          // 有了结论就不再是「用不上的待处理」。
-          failed: false,
-        });
-        liveArrivedRef.current.delete(itemId);
-        if (liveRef.current.queue.some((one) => one.versions.includes(itemId))) {
-          runLive({ kind: "decided", itemId, outcome, target: shot, now: Date.now() });
+      noteProposalSettled: (itemId, outcome, applied, rank, readAt, face) => {
+        try {
+          noteSettled(itemId, outcome, applied, rank, readAt, face);
+        } finally {
+          recountLivePending();
         }
       },
       noteRoundStart: () => runLive({ kind: "round", now: Date.now() }),
@@ -6732,6 +6849,9 @@ function SessionState({
       liveLayers,
       liveNav,
       liveVersionNav,
+      // live 面板（P4）：不在预览时那个数、预览中那张列表。漏掉哪个，面板就停在上一帧。
+      livePending,
+      liveProgress,
       pendingAsk,
       collabActivity,
       changeDecisionCount,

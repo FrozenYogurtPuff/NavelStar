@@ -46,6 +46,7 @@ import {
   liveAppliedTargetOf,
   liveTargetOf,
   type LiveApplied,
+  type LiveFace,
   type LiveTarget,
 } from "../liveTarget";
 import { decideCard, type CardDecision, type CardHands, type LiveDeckHandle } from "./cardDecisions";
@@ -207,6 +208,8 @@ export type ChangeListPanelProps = {
     readAt: number,
     /** 这一条用不上（卡上写「失败」，`failedProposals`）：会话不把它排进 live 队列。 */
     failed?: boolean,
+    /** 哪一类、卡上标题是什么：live 面板那张紧凑列表一行摆一个（作者 2026-09-23 P4）。和卡上那个标题同一个（`cardSubject`）。 */
+    face?: LiveFace,
   ) => void;
   /**
    * 「这一条已经有结论了」——作者应用 / 放弃过了，或者它被同组另一条顶掉了（L11 补）。
@@ -232,6 +235,8 @@ export type ChangeListPanelProps = {
     rank: number,
     /** 同 `onLocated` 的 `readAt`。 */
     readAt: number,
+    /** 同 `onLocated` 的 `face`。 */
+    face?: LiveFace,
   ) => void;
   /**
    * 把一张卡登记给 live 胶囊（胶囊上批阅光标停着的那一条）。回收回登记的那一下。
@@ -1192,7 +1197,7 @@ const STATUS_TONE: Readonly<Record<CardStatus, string>> = {
 };
 
 /** 提议类型 badge 打头的图标（`ui.tsx` 的 `Glyph`）：同一样东西在各处是同一个记号。 */
-const FAMILY_GLYPH: Readonly<Record<ProposalFamily, string>> = {
+export const FAMILY_GLYPH: Readonly<Record<ProposalFamily, string>> = {
   text: "write",
   outline: "outline",
   plan: "plan",
@@ -1910,8 +1915,11 @@ function CollectionHead({ name, count }: { name: string | null; count: number })
   );
 }
 
-/** 每行右端那颗小点的颜色。旁边那个词是卡首行那个 badge 同一张表（`STATUS_WORD`）。 */
-const LINE_DOT: Record<CardStatus, string> = {
+/**
+ * 每行右端那颗小点的颜色。旁边那个词是卡首行那个 badge 同一张表（`STATUS_WORD`）。live 面板那张紧凑列表的状态点也用这一张
+ * （`LiveProgressCard`）：同一档在两处一个颜色。
+ */
+export const STATUS_DOT: Record<CardStatus, string> = {
   pending: "bg-[#d4a04c]",
   failed: "bg-[#c98579]",
   adopted: "bg-[#7fa98a]",
@@ -1968,7 +1976,7 @@ function CollectionLines({
                 data-line-status={status}
                 className="flex shrink-0 items-center gap-1 text-[11px] leading-5 text-[#9a8f84]"
               >
-                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${LINE_DOT[status]}`} />
+                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[status]}`} />
                 {STATUS_WORD[status]}
               </span>
             </button>
@@ -2346,6 +2354,7 @@ export function ChangeListPanel({
       名次（`rank`）跟着报上去，live 那一队按它排队——一份顺序两处共用，不是两边各排一次
       碰巧一样。理由写在 `ordered` 那一段上。
     */
+    const faceOf = (one: ChangeItemView): LiveFace => ({ kind: one.kind, title: cardSubject(one, work) });
     ordered.forEach((one, rank) => {
       if (one.status !== "pending") {
         /*
@@ -2353,7 +2362,7 @@ export function ChangeListPanel({
           状态机那一支是幂等的（已经收口的再报一次原地返回），而记一本账就得有人负责
           换脉络时清空它。
         */
-        settled?.(one.id, one.status, liveAppliedTargetOf(one, work), rank, readAt);
+        settled?.(one.id, one.status, liveAppliedTargetOf(one, work), rank, readAt, faceOf(one));
         return;
       }
       if (report === undefined) return;
@@ -2374,6 +2383,7 @@ export function ChangeListPanel({
         readAt,
         // 失败的那几条用不上，不进 live 队列（作者 2026-09-23）：会话记着它，进入预览时不排它、流过来也不追加。
         failedIds.has(one.id),
+        faceOf(one),
       );
     });
     // `readAt` 和 `itemsBySet` 同一次提交里一起写，`ordered` 跟着变；列进来只为不漏。

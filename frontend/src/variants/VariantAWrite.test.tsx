@@ -1596,11 +1596,11 @@ describe("上下文清单 · 十区", () => {
   it("lists the ten sections in the order they are sent", () => {
     openWrite();
     openNextRound();
-    // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区。
+    // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区；紧挨着它的 live mode 进度面板（作者 2026-09-23 P4）也不是。
     const titles = screen
       .getAllByRole("region")
       .map((node) => node.getAttribute("aria-label"))
-      .filter((name) => name !== "上下文");
+      .filter((name) => name !== "上下文" && name !== "live mode 进度");
     // ~~五区~~ C1 加了「写作守则」，**排在最前**（守则管「怎么写」，先给规矩再给材料；
     // 合同 `design.md §5` 那半句已跟着改，见 `contextList.ts` 的 `contextSections`）。
     //
@@ -1983,8 +1983,8 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
   const byRegion = () =>
     screen
       .getAllByRole("region")
-      // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区。
-      .filter((region) => region.getAttribute("aria-label") !== "上下文")
+      // 「下一轮」卡自己也是一个 region（B8-4），不是清单上的一区；live mode 进度面板（P4）也不是。
+      .filter((region) => !["上下文", "live mode 进度"].includes(region.getAttribute("aria-label") ?? ""))
       .map((region) => ({
       title: region.getAttribute("aria-label") ?? "",
       labels: Array.from(

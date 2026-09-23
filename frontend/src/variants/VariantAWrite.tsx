@@ -119,6 +119,7 @@ import {
   useRevealLiveItem,
 } from "./liveShadowUi";
 import { CollabPaneSlot, useRevealItem } from "./CollabDock";
+import { LiveProgressCard } from "./LiveProgressCard";
 import { chapterFocus, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
@@ -2179,7 +2180,16 @@ function CollabTab({
       liveRoundCount={conversation.roundCount}
       liveThreadId={conversation.threadId}
       landing={landing}
-      nextRound={<NextRoundCard list={list} basis={contextBasis} />}
+      /*
+        「上下文」那一格下面紧跟着 live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section」）：两张卡同在
+        抬头下面那一格里，一起不随对话滚。
+      */
+      nextRound={
+        <>
+          <NextRoundCard list={list} basis={contextBasis} />
+          <LiveProgressCard />
+        </>
+      }
       history={
         view.kind === "live" ? null : (
         <CollabHistory

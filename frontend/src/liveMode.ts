@@ -1,4 +1,4 @@
-import { STATUS_WORD } from "./statusWords";
+import { STATUS_WORD, type CardStatus } from "./statusWords";
 
 /**
  * Live mode 的排队规则：哪一条提议什么时候亮、亮多久、什么时候不再自动跳。
@@ -228,7 +228,8 @@ export type LiveEvent<T> =
       now: number;
     }
   /** 作者点了胶囊上的前进 / 后退。 */
-  | { kind: "stepped"; delta: 1 | -1; now: number }
+  /** 胶囊上前进 / 后退是 ±1；live 面板上点队列里的某一行，隔几处走几步（作者 2026-09-23 P4）。 */
+  | { kind: "stepped"; delta: number; now: number }
   /**
    * 这一处不看了：再点一次那张亮着的卡、作者自己换到别的章去、或者那一行从清单上没了。
    *
@@ -586,8 +587,18 @@ export function liveFaint<T>(state: LiveState<T>): boolean {
 }
 
 /**
+ * 队列里这一格现在算哪一档——胶囊上那一句（`liveNote`）、live 面板那一行的状态点、「待处理 X · 已采纳 Y · 已拒绝 Z · 失败 W」那几个数
+ * 都读它（作者 2026-09-23 P4：「数字和胶囊读同一份状态」）。有结论的就是那个结论；没结论而落点是 `null` 的（预览中途变得定位不住）
+ * 是「失败」；其余是待处理。
+ */
+export function liveSlotStatus<T>(slot: LiveQueued<T>): CardStatus {
+  if (slot.outcome !== null) return slot.outcome;
+  return slot.target === null ? "failed" : "pending";
+}
+
+/**
  * 光标停着的那一处，胶囊上要说的那一句：它有结论了、或者主界面画不出来。待处理而且画得出来
- * 的是 `null`，什么都不说。
+ * 的是 `null`，什么都不说。判哪一档走 `liveSlotStatus`，和 live 面板上那一行的状态点同一个判据。
  *
  * 已应用的**画得出来也说**：淡一档那一份本身不说「这是已经采纳了的」，而作者 2026-09-23
  * 要的正是「表示已被应用」。
@@ -595,21 +606,21 @@ export function liveFaint<T>(state: LiveState<T>): boolean {
 export function liveNote<T>(state: LiveState<T>): string | null {
   const item = liveCursor(state);
   if (item === null) return null;
-  if (item.outcome !== null) return OUTCOME_NOTE[item.outcome];
-  /*
-    定位不住的那一条：~~「在侧栏里看」~~——作者 2026-09-24：「胶囊有时候出现的『在侧栏里看』是什么意思？看不懂，可以删掉。」定位不住 =
-    用不上 = 失败（P1），进入预览时本来就不排它；这里只剩**预览中途**变得定位不住的那一条（作品被改了），胶囊上说「失败」，和卡上那个
-    badge 同一个词。
-  */
-  return item.target === null ? STATUS_WORD.failed : null;
+  const status = liveSlotStatus(item);
+  return status === "pending" ? null : NOTE[status];
 }
 
 /**
- * 胶囊上有结论的那几档怎么说：和卡首行那个状态 badge 同一张词表（`statusWords.ts`，作者 2026-09-24 P6：~~已放弃~~ → 已拒绝）。
- * 已采纳在胶囊上照旧说「已应用」（作者 2026-09-23：「显示背景更淡的 diff，表示已被应用」）。
+ * 胶囊上各档怎么说：和卡首行那个状态 badge 同一张词表（`statusWords.ts`，作者 2026-09-24 P6：~~已放弃~~ → 已拒绝）。
+ *
+ * - 已采纳在胶囊上照旧说「已应用」（作者 2026-09-23：「显示背景更淡的 diff，表示已被应用」）。
+ * - 定位不住的那一条：~~「在侧栏里看」~~——作者 2026-09-24：「胶囊有时候出现的『在侧栏里看』是什么意思？看不懂，可以删掉。」定位不住 =
+ *   用不上 = 失败（P1），进入预览时本来就不排它；这里只剩**预览中途**变得定位不住的那一条（作品被改了），胶囊上说「失败」，和卡上那个
+ *   badge 同一个词。
  */
-const OUTCOME_NOTE: Record<LiveOutcome, string> = {
+const NOTE: Record<Exclude<CardStatus, "pending">, string> = {
   adopted: "已应用",
+  failed: STATUS_WORD.failed,
   rejected: STATUS_WORD.rejected,
   superseded: STATUS_WORD.superseded,
   stale: STATUS_WORD.stale,

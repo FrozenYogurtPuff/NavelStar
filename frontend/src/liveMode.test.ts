@@ -926,7 +926,7 @@ describe("live mode · 排队规则这一层是纯的", () => {
     // 扫空了下面那一句就恒真：先确认真的读到了那份源码。
     expect(source).toContain("LIVE_MIN_DWELL_MS");
 
-    expect(source.match(/^\s*import\s.*$/gm)).toEqual(['import { STATUS_WORD } from "./statusWords";']);
+    expect(source.match(/^\s*import\s.*$/gm)).toEqual(['import { STATUS_WORD, type CardStatus } from "./statusWords";']);
     const words = readFileSync(join(__dirname, "statusWords.ts"), "utf8");
     expect(words).toContain("STATUS_WORD");
     expect(words.match(/^\s*import\s/gm)).toBeNull();

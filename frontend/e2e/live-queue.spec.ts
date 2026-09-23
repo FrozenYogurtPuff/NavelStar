@@ -229,3 +229,36 @@ test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那�
   await expect(capsule.getByText("已拒绝")).toBeVisible();
   await expect(page.getByLabel("正文预览")).toHaveCount(0);
 });
+
+/*
+  live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section，提供进入live mode后，当前进度、待处理数量等
+  情况整理」，CONTROL 的读法 P4）。真浏览器里走一遍：不在预览时「待处理 3 条」+ 按钮 → 进入落在 1/3 → 面板 i/N、四个数、队列 →
+  点队列第 3 行，胶囊跳到 3/3。
+*/
+test("live 面板：待处理 3 条 → 进入 live mode 落在 1/3 → 面板第 1 / 3 处、四个数 → 点第 3 行胶囊跳到 3/3", async ({
+  page,
+  world,
+}) => {
+  twoRoundsOfThree(world);
+  await page.goto("/");
+  const sidebar = await openConversation(page);
+  await expect(sidebar.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
+
+  const panel = sidebar.getByRole("region", { name: "live mode 进度" });
+  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  await expect(capsule).toHaveCount(0);
+  await expect(panel.getByText("待处理 3 条", { exact: true })).toBeVisible();
+  await panel.getByRole("button", { name: "进入 live mode" }).click();
+
+  const position = capsule.locator("span.tabular-nums");
+  await expect(position).toHaveText("1/3");
+  await expect(panel.locator("[data-live-panel-position]")).toHaveText("第 1 / 3 处");
+  await expect(panel.locator("[data-live-panel-counts]")).toHaveText("待处理 3 · 已采纳 0 · 已拒绝 0 · 失败 0");
+  await expect(panel.locator("[data-live-queue-row]")).toHaveCount(3);
+  await expect(panel.locator('[data-live-queue-row][aria-current="step"]')).toHaveAttribute("data-live-queue-row", /.+/);
+
+  await panel.locator("[data-live-queue-row]").nth(2).click();
+  await expect(position).toHaveText("3/3");
+  await expect(panel.locator("[data-live-panel-position]")).toHaveText("第 3 / 3 处");
+  await shot(page, "live-panel-3of3.png");
+});

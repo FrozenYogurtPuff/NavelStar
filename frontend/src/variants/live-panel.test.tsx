@@ -1,0 +1,264 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { work } from "../fixture";
+import { SessionProvider, useSession, type Session } from "../session";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+
+/**
+ * live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section，提供进入live mode后，当前进度、待处理数量
+ * 等情况整理」；CONTROL 的读法 P4）。
+ *
+ * 挂的是真组合：`VariantA` + 真的协作栏、「上下文」卡、清单面板、胶囊，只把网络换成桩（桩同 `live-deck.test.tsx`：状态和采纳记录
+ * 真记下来）。
+ */
+
+afterEach(() => {
+  restoreScrollProbe();
+});
+
+const chapterText = (() => {
+  const found = work.chapters.find((item) => item.id === "c3");
+  if (found === undefined) throw new Error("fixture broken: 没有第 3 章");
+  return found.text;
+})();
+
+function rewrite(id: string, setId: string, position: number, anchor: string, text: string): ChangeItemView {
+  if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
+  return {
+    id,
+    setId,
+    position,
+    kind: "text.replace",
+    target: { chapter_id: "c3", anchor },
+    payload: { text },
+    rationale: "",
+    base: { exists: true, chapter_id: "c3", text: chapterText },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+const SETS: ChangeSetView[] = [
+  { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
+  { id: "s2", threadId: "chapter:c3", roundId: "r2", createdAt: "2026-09-05T00:00:00Z", status: "pending" },
+];
+
+/** 两轮三条，互不重叠（同 `live-deck.test.tsx`）。 */
+function threeInTwoRounds(): ChangeItemView[] {
+  return [
+    rewrite("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边"),
+    rewrite("b", "s1", 1, "浆色也对不上", "浆色怎么也仿不出来"),
+    rewrite("c", "s2", 0, "南市方向有火光", "南边坊里有火光"),
+  ];
+}
+
+function stub(items: ChangeItemView[]) {
+  let revision = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
+      if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/settings/collaboration")) {
+        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
+      if (url.includes("/agent/chat")) {
+        return raw === null ? json({ detail: "request body must be non-empty JSON" }, 400) : json({});
+      }
+      if (url.includes("/history")) {
+        return json({ id: "h1", createdAt: "2026-09-23T00:00:00Z", label: "应用变更前", packageTitle: "巡夜录", source: "before-apply" });
+      }
+      if (url.includes("/change-items/")) {
+        const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
+        if (target !== undefined && raw !== null) {
+          const patch = JSON.parse(raw) as Record<string, unknown>;
+          target.status = patch["status"] as ChangeItemView["status"];
+          if (patch["application"] !== undefined) {
+            target.application = patch["application"] as ChangeItemView["application"];
+          }
+        }
+        return json(target ?? {});
+      }
+      if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
+      if (url.includes("/change-sets")) return json(SETS);
+      revision += 1;
+      return json({ revision });
+    }),
+  );
+}
+
+function open(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+      <Probe />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
+}
+
+const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const capsule = () => screen.queryByRole("group", { name: "live mode 导航" });
+/** 胶囊上那一格「i/N」。 */
+const capsulePosition = () => capsule()?.querySelector("span.tabular-nums")?.textContent ?? null;
+const position = () => panel().querySelector("[data-live-panel-position]")?.textContent ?? null;
+const counts = () => panel().querySelector("[data-live-panel-counts]")?.textContent ?? null;
+const rows = () => [...panel().querySelectorAll<HTMLElement>("[data-live-queue-row]")];
+const currentRow = () => panel().querySelector<HTMLElement>('[data-live-queue-row][aria-current="step"]');
+
+/** 等清单读回来、卡都画出来，并且面板已经把它们报给会话。 */
+async function cards(n: number) {
+  await waitFor(() =>
+    expect(within(sidebar()).getAllByRole("button", { name: "第3章 青绫纸" })).toHaveLength(n),
+  );
+  await act(async () => undefined);
+}
+
+describe("live mode 进度面板", () => {
+  it("挂在「上下文」卡紧下面，和它同一格", async () => {
+    stub(threeInTwoRounds());
+    open();
+    await cards(3);
+    const context = screen.getByRole("region", { name: "上下文" });
+    expect(context.nextElementSibling).toBe(panel());
+    expect(panel().closest("[data-context-dock]")).not.toBeNull();
+  });
+
+  it("不在预览时：「待处理 3 条」+「进入 live mode」；按下去落在第 1 处，面板换成 i/N、四个数和队列", async () => {
+    stub(threeInTwoRounds());
+    const session = open();
+    await cards(3);
+
+    // 首次打开不进预览（CONTROL 2026-09-23 第 5 条）：胶囊不在，面板说还有几条。
+    expect(capsule()).toBeNull();
+    expect(within(panel()).getByText("待处理 3 条")).toBeInTheDocument();
+    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+
+    await waitFor(() => expect(capsulePosition()).toBe("1/3"));
+    expect(session().liveTarget?.itemId).toBe("a");
+    // 和胶囊读的是同一份：第 1 / 3 处。
+    expect(position()).toBe("第 1 / 3 处");
+    expect(counts()).toBe("待处理 3 · 已采纳 0 · 已拒绝 0 · 失败 0");
+    expect(within(panel()).queryByRole("button", { name: "进入 live mode" })).toBeNull();
+    // 队列一格一行：提议类型的图标（正文）+ 标题 + 状态，当前那一行亮着。
+    expect(rows().map((row) => row.dataset.liveQueueRow)).toEqual(["a", "b", "c"]);
+    expect(rows().map((row) => row.dataset.liveQueueFamily)).toEqual(["text", "text", "text"]);
+    expect(rows()[0].textContent).toContain("第3章 青绫纸");
+    expect(rows()[0].querySelector("[aria-hidden='true']")).not.toBeNull();
+    expect(currentRow()?.dataset.liveQueueRow).toBe("a");
+  });
+
+  it("预览中：胶囊上应用一条 → 数跟着变（仍第 1 / 3 处）；点队列第 3 行 → 胶囊跳到 3/3，再点第 1 行回到 1/3", async () => {
+    stub(threeInTwoRounds());
+    const session = open();
+    await cards(3);
+    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(capsulePosition()).toBe("1/3"));
+
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(counts()).toBe("待处理 2 · 已采纳 1 · 已拒绝 0 · 失败 0"));
+    expect(position()).toBe("第 1 / 3 处");
+    expect(capsulePosition()).toBe("1/3");
+    expect(rows()[0].querySelector("[data-live-queue-status]")?.getAttribute("data-live-queue-status")).toBe("adopted");
+    expect(rows()[0]).toHaveAccessibleName("第3章 青绫纸 · 已采纳");
+
+    fireEvent.click(rows()[2]);
+    // 变异点：点一行只改面板自己的高亮、不走胶囊那一步——胶囊还停在 1/3。
+    expect(capsulePosition()).toBe("3/3");
+    expect(session().liveTarget?.itemId).toBe("c");
+    expect(position()).toBe("第 3 / 3 处");
+    expect(currentRow()?.dataset.liveQueueRow).toBe("c");
+
+    fireEvent.click(rows()[0]);
+    expect(capsulePosition()).toBe("1/3");
+    expect(currentRow()?.dataset.liveQueueRow).toBe("a");
+  });
+
+  it("退出预览：面板回到「待处理 N 条」，处理过的不算（和再进来时的总数同一个数）", async () => {
+    stub(threeInTwoRounds());
+    open();
+    await cards(3);
+    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(capsulePosition()).toBe("1/3"));
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(counts()).toBe("待处理 2 · 已采纳 1 · 已拒绝 0 · 失败 0"));
+
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出 live mode" }));
+    await waitFor(() => expect(capsule()).toBeNull());
+    expect(within(panel()).getByText("待处理 2 条")).toBeInTheDocument();
+    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(capsulePosition()).toBe("1/2"));
+    expect(position()).toBe("第 1 / 2 处");
+  });
+
+  it("预览中途变得用不上的那一条：面板那一行是「失败」，失败那个数跟着加一（和胶囊上那一句同一个判据）", async () => {
+    // 同 `live-deck.test.tsx` P6 那一条：第 2 条要改的「浸透一角」就在第 1 条要换掉的那一截里。
+    stub([
+      rewrite("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边"),
+      rewrite("x", "s2", 0, "浸透一角", "浸透了一角"),
+    ]);
+    open();
+    await cards(2);
+    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(capsulePosition()).toBe("1/2"));
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(counts()).toBe("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 1"));
+    expect(rows()[1].querySelector("[data-live-queue-status]")?.getAttribute("data-live-queue-status")).toBe("failed");
+    expect(rows()[1]).toHaveAccessibleName("第3章 青绫纸 · 失败");
+    fireEvent.click(rows()[1]);
+    expect(capsule()?.querySelector("[data-live-note]")?.textContent).toBe("失败");
+  });
+
+  it("没有待处理的（唯一那一条用不上）：「没有待处理的提议」，不摆按钮", async () => {
+    stub([rewrite("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边"), { ...rewrite("g", "s1", 1, "浆色也对不上", "换掉"), target: { chapter_id: "c3", anchor: "这一句早就删掉了" } }]);
+    open();
+    await waitFor(() => expect(within(panel()).getByText("待处理 1 条")).toBeInTheDocument());
+    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(capsulePosition()).toBe("1/1"));
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(counts()).toBe("待处理 0 · 已采纳 1 · 已拒绝 0 · 失败 0"));
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出 live mode" }));
+    await waitFor(() => expect(capsule()).toBeNull());
+    // 剩下那一条找不到了（失败），不算待处理。
+    expect(within(panel()).getByText("没有待处理的提议")).toBeInTheDocument();
+    expect(within(panel()).queryByRole("button", { name: "进入 live mode" })).toBeNull();
+  });
+
+  it("可以收起：收着时抬头上带一句现在的样子", async () => {
+    stub(threeInTwoRounds());
+    open();
+    await cards(3);
+    const head = within(panel()).getByRole("button", { name: /^live mode/ });
+    expect(head).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(head);
+    expect(head).toHaveAttribute("aria-expanded", "false");
+    expect(head.textContent).toBe("live mode · 待处理 3 条");
+    expect(within(panel()).queryByRole("button", { name: "进入 live mode" })).toBeNull();
+  });
+});
