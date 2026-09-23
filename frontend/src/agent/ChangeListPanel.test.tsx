@@ -1976,6 +1976,8 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
 
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
+    // 三个字整个换掉，判成上下对照的那种：卡上收着的两行只摆改完之后那一段（fead9a8），前→后两头要点「展开」看。
+    for (const row of rows) fireEvent.click(within(row).getByRole("button", { name: "展开" }));
     expect(within(rows[0]).getByText("甲乙丙")).toBeTruthy();
     expect(within(rows[0]).getByText("丁戊己")).toBeTruthy();
     // 这一条就是判据：判定说「目标已经找不到」，那一档本来只给提议内容

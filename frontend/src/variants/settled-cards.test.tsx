@@ -270,7 +270,9 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
     const prose = card("a");
     // 照现在的作品判，锚点「浆色也对不上」已经找不到了——卡上要是这么判，这一处只剩新字或者一句「找不到」。
     expect(adoptedChapter3).not.toContain(OLD);
-    // 逐字或对照两种摆法都认：删掉的那几个字在红底上，加进来的在绿底上。
+    // 逐字或对照两种摆法都认：删掉的那几个字在红底上，加进来的在绿底上。收着那两行判成对照时只摆改完之后那一段（fead9a8），
+    // 完整的前→后在「展开」里——已处理的卡看全文就在这儿（作者 2026-09-23）。
+    fireEvent.click(within(prose).getByRole("button", { name: "展开" }));
     const struck = [...prose.querySelectorAll("[class*='bg-[#f6e0e0]']")].map((one) => one.textContent).join("");
     const added = [...prose.querySelectorAll("[class*='bg-[#dff0e2]']")].map((one) => one.textContent).join("");
     expect(struck).toContain("对上");
