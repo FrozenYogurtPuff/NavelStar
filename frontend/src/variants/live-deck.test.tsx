@@ -553,6 +553,32 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
   });
 
+  it("卡还在的时候，胶囊用的是卡上那一份：按胶囊上的「应用」，转圈的是侧栏那张卡", async () => {
+    /*
+      兜底那一份（`LiveDeckHost`）也登记着同一条；会话登记表按「卡优先」取。反过来（兜底优先），采纳在
+      一个不画东西的面板里走，侧栏那张卡上的按钮一下都不变灰，作者看不见它在忙。
+    */
+    stub(threeInTwoRounds());
+    open();
+    await threeCards();
+
+    fireEvent.click(pendingHeads()[1]);
+    await waitFor(() => expect(position()).toBe("2/3"));
+    const card = pendingHeads()[1].closest("li");
+    if (card === null) throw new Error("那一条的卡不在 li 里");
+    // 看「放弃」：写进正文之后判定跟着变，「应用」那一颗会直接消失，看不出忙没忙。
+    const cardReject = within(card).getByRole("button", { name: "放弃" });
+    expect(cardReject).not.toBeDisabled();
+
+    fireEvent.click(
+      within(within(capsule()).getByRole("group", { name: "批阅这一条" })).getByRole("button", {
+        name: "应用",
+      }),
+    );
+    await waitFor(() => expect(cardReject).toBeDisabled());
+    await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
+  });
+
   it("不在预览里时点一张已处理的卡：进入预览，队列 = 待处理 + 这一张，落在它身上", async () => {
     stub(threeInTwoRounds());
     open();

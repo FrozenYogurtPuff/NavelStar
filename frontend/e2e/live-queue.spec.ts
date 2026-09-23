@@ -142,6 +142,51 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await shot(page, "live-queue-5-reentered-1of2.png");
 });
 
+test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 张上照样有应用 / 放弃 / 在此基础上修改；应用真的落盘，切回「回复」那张卡已采纳", async ({
+  page,
+  world,
+}) => {
+  /*
+    CONTROL 2026-09-23 返修 R1。CONTROL 说的「合成一行、折着」在产品里走不到（整格清单 09-09 撤了，
+    `CategoryRow` 不挂）；卡没画出来的真实情形是这一种：那一轮切到「过程」，回复连同卡一起卸掉。
+  */
+  twoRoundsOfThree(world);
+  await page.goto("/");
+  const sidebar = await openConversation(page);
+  const heads = () => sidebar.getByRole("button", { name: "这一段可以照原样替换" });
+  await expect(heads()).toHaveCount(3, { timeout: 30_000 });
+
+  await heads().nth(1).click();
+  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  const position = capsule.locator("span.tabular-nums");
+  await expect(position).toHaveText("2/3");
+
+  // 第 1 轮（第 2 张卡在这一轮里）切到「过程」：这一轮的两张卡都卸掉了，侧栏只剩第 2 轮那一张。
+  await sidebar.getByRole("tab", { name: /^过程 · / }).first().click();
+  await expect(heads()).toHaveCount(1);
+  const deck = capsule.getByRole("group", { name: "批阅这一条" });
+  await expect(deck.getByRole("button", { name: "应用" })).toBeVisible();
+  await expect(deck.getByRole("button", { name: "放弃" })).toBeVisible();
+  await expect(deck.getByRole("button", { name: "在此基础上修改" })).toBeVisible();
+  await expect(position).toHaveText("2/3");
+  await shot(page, "live-r1-card-not-rendered-capsule-three-buttons.png");
+
+  await deck.getByRole("button", { name: "应用" }).click();
+  await expect(capsule.getByText("已应用")).toBeVisible({ timeout: 15_000 });
+  // 真的落盘：后端那一章的正文是改过的，那一条记成了已采纳。
+  await expect
+    .poll(async () => {
+      const response = await page.request.get(`${world.baseURL}/api/work`);
+      const work = (await response.json()) as { chapters: { id: string; text: string }[] };
+      return work.chapters.find((chapter) => chapter.id === "c3")?.text ?? "";
+    })
+    .toContain("浆色怎么也仿不出来");
+
+  await sidebar.getByRole("tab", { name: "回复" }).first().click();
+  await expect(sidebar.getByText("已采纳")).toBeVisible({ timeout: 15_000 });
+  await shot(page, "live-r1-back-to-reply-adopted.png");
+});
+
 test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那一条留在原位标「已放弃」", async ({
   page,
   world,
