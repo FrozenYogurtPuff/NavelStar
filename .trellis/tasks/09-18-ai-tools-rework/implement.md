@@ -1325,7 +1325,8 @@ N 条」、最多 5 行「名字 — 依据」（依据 = `rationale`，截一�
 判据：`variants/proposal-groups.test.tsx`（真挂载点 + `ChangeListPanel` 模块探针）、`e2e/proposal-groups.spec.ts`（真后端，
 截图 `.tmp/group-redo/group-collapsed.png`、`group-expanded.png`）。
 
-**另外 14 类的类名（fe 拟，待问作者；这一单不合它们）**：
+**另外 14 类的类名（fe 拟，待问作者；这一单不合它们）**：~~下表~~——作者 09-23 另给了口径（「对象 + 动作」，设定卡分概念 / 关系），
+30 类的最终名字见下一节「类名统一」。
 
 | kind | 拟的类名 |
 |---|---|
@@ -1344,7 +1345,8 @@ N 条」、最多 5 行「名字 — 依据」（依据 = `rationale`，截一�
 | `relation.add` | 新添关系 |
 | `relation.remove` | 删关系 |
 
-**整格清单那一路里产品看不见的功能（只列，这一单不改）**：
+**整格清单那一路里产品看不见的功能（只列，这一单不改）**：09-23 晚前三条搬到了「回复」（作者「可以」），整格那一路随后删了
+（见下一节）。
 
 | 功能 | 在哪 | 产品里看得到吗 | 建议 |
 |---|---|---|---|
@@ -1374,3 +1376,63 @@ CONTROL cherry-pick 到 `c00db7c` 之上得 `816d827 … 72ccc8a`（文档那笔
 - CONTROL 另打四刀：一类一条也合（红 14）、live 光标落进来不自动展开（红 2）、已处理卡不压暗（红 2）、已采纳拿当前作品重判（红 1）——全咬。
 - 四张真浏览器截图（`.tmp/group-redo/`）看过：折着的一行「新资料卡：A；B；C」+ 三行「名字 — 依据」+「3 条待处理」；已采纳 / 已放弃（带理由）压暗、内容完整。
 待作者：14 类类名草表；整格清单里另两件看不见的功能（同一处合并、连同依赖一起采纳）要不要搬到「回复」。
+
+## 2026-09-23 晚 · 类名统一 + 另 14 类进合成一行 + 同一处合并 / 连同依赖一起采纳搬到「回复」 + 删整格清单
+
+作者 09-23：「改xx -> xx修改，计划节点正文 -> 计划节点描述，如：计划节点描述修改；新添xx -> xx新增；挪xx -> xx移动；删xx ->
+xx删除；设定卡不应该是包含概念和关系么？所以就是 概念新增、概念描述修改，关系新增等；这些类名后应该跟上标题名，比如 概念新增：
+王小明；设定卡对时间点做修改、添加的我没写，你可以拟一下」；「同一处改了好几次合成一行……可以。」；「连同它依赖的那几条一起
+采纳……可以。」
+
+fe 在 `.worktree/fe-names-merges`（基于 `4be93b3`）：A `4c37104`、B `47399d1`、C `9307240`、e2e `951faf7`、修 `5600495`、D `b9c1aa3`。
+
+### A · 类名统一（`changeList.ts` 的 `KIND_NAMES`，改一处全改）
+
+| kind | 类名 | 标题名 |
+|---|---|---|
+| `text.replace` / `text.insert` | 正文修改 / 正文新增 | 章的 `label`（「第3章 青绫纸」） |
+| `plan.node.body` | 计划节点描述修改 | 计划节点名 |
+| `card.description` | 概念描述修改 / 关系描述修改（按 `base.kind`） | 卡名（关系「甲 → 乙」/「甲 — 乙」），改某一刻那份的加「 · 时间点名」，时间点已删只摆卡名 |
+| `card.existence` | 概念在场区间修改 / 关系在场区间修改 | 卡名 |
+| `time.point.add` / `rename` / `move` / `remove` | 时间点新增 / 修改 / 移动 / 删除 | 新名；「旧名 → 新名」（只改描述时只摆旧名）；现名（没了用 `base.title`） |
+| `plan.node.add` / `move` / `remove` | 计划节点新增 / 移动 / 删除 | 新名；现名（没了用 `base.title`） |
+| `relation.add` / `relation.remove` | 关系新增 / 关系删除 | 「甲 → 乙」 |
+| `chapter.rename` | 章名修改 | 「旧名 → 新名」（旧名取提议那一刻的 `base.title`） |
+| `material.edit` / `material.add` | 资料修改 / 资料新增 | 资料名 |
+| `writing.rule.add` | 写作守则新增 | 守则前 14 字，超出补「…」 |
+| `card.add` | 概念新增 | 新卡名 |
+| `chapter.add` / `move` / `remove` / `split` / `merge` | 章节新增 / 移动 / 删除 / 拆分 / 合并 | 新章名；`label`；**提议那一刻的章名**（采纳后章没了，抬头不跳）；`label`；「甲、乙」各带 `label` |
+| `beat.add` / `move` / `remove` / `range` / `split` / `merge` | 节拍新增 / 移动 / 删除 / 范围修改 / 拆分 / 合并 | 节拍名（合并「甲、乙」） |
+
+卡抬头「类名：标题名」，判定那句挪到下一行；合成一行「类名：A；B……还有 N 条」，同名合成「X ×N」，「还有 N 条」按整类算；30 类
+都进合成一行（设定卡描述 / 在场区间按概念、关系分两堆）；「过程」里每一步的开头读同一张表。判据 `variants/kind-names.test.tsx`。
+
+### B · 同一处合并搬到「回复」
+
+哪几条是同一处 = 叠加（`foldChanges`）叠出两步以上的那几处（`sameSpotRuns`），按段流算：拿工具结果里提议那一刻的整条条目
+（`ToolTrace.proposedItem`）对着屏幕上的作品叠。一行挂在第一条的位置，同一处赢过同类；和同类那一行同一个组件（`FoldedRow`）。
+折着：这一处、「这一处被连着改了 N 次」、最初 → 最后、状态句；展开：每一步是同一张卡，画这一步自己的前→后。认过的那一串不因
+采纳第一步而散（`useStickyRuns`）。
+
+**产品里叠得成同一处的**：正文里紧挨着的几句各改一次、同一个时间点先改名再挪动这类。同一张卡改两次描述不会——后端的组是
+thread + kind + target，那是同组候选。判据 `variants/same-spot.test.tsx`（含 D59 收起回位）、`e2e/names-merges.spec.ts`。
+
+### C · 连同它依赖的那几条一起采纳
+
+给「同一处」展开里接在前一步后面、单独判「目标已经找不到」的那一步；卡上那颗按钮和胶囊上的「应用」同一个 `decideCard`
+（`{ kind: "adoptTogether" }`）；中途停下时卡上说「一起采纳停在第 N 步：……」。判据 `variants/adopt-together.test.tsx`。
+
+**两件要知道的**：
+- 这种卡产品里少见：`propose_text_change` 只收正文里有的原文，AI 一轮提不出「第二条改第一条写出来的字」；作者会遇到它的路是
+  「live 里先采纳第一条 → AI 接着提第二条 → 又撤销第一条」。e2e 的 `proposeStackedRound` 照这个结果造。
+- 胶囊这一侧今天走不到：live 那一队只收主界面定位得住的条目（`liveMode.ts`），这一步要改的那句话还不在正文里。接上了、在面板
+  层验过；要不要让它进队是另一件事。
+
+### D · 删整格清单（`SetRows` / `MergedRow` / `StandaloneCard`）
+
+产品里唯一挂面板的 `ChangeListTab` 必给四种画法之一；一种都不给面板当场报错。`ChangeListPanel.test` 换成产品的形状（一条一个
+面板）；换完红的两条「预览着 A、采纳了 B」露出一个**产品里本来就有的洞**：单卡面板不听别的卡上的决定，被顶掉的那一版一直挂着
+「待你处理」和「应用」——`5600495` 修了（每张卡都听 `changeDecisionCount`），判据 `variants/sibling-superseded.test.tsx`。
+
+截图 `.tmp/names-merges/`：`prose-x3-collapsed.png`、`same-spot-collapsed.png`、`same-spot-expanded.png`、`adopt-together-both-adopted.png`。
+
