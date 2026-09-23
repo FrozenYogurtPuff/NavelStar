@@ -449,3 +449,44 @@ export function proposeTextRounds(
   );
   return JSON.parse(String(out).trim().split("\n").pop() ?? "[]") as string[][];
 }
+
+const TOOL_ROUNDS_SCRIPT = `
+import json, sys
+from backend.e2e_fixture import create_tool_rounds_fixture
+
+package, thread_id, chapter_id, rounds = sys.argv[1:5]
+print(json.dumps(create_tool_rounds_fixture(
+    package, thread_id=thread_id, chapter_id=chapter_id, rounds=json.loads(rounds),
+)))
+`;
+
+/**
+ * 同 `proposeTextRounds`，但每一次调用自己说调哪个提议工具、带什么参数（`{tool, args}`）——「一轮里几条同类提议」
+ * 那种夹具要混着好几种工具。走的是 `backend/e2e_fixture.py` 的 `create_tool_rounds_fixture`，同样真跑 `/agent/chat`。
+ */
+export function proposeToolRounds(
+  world: World,
+  options: {
+    readonly threadId: string;
+    readonly chapterId: string;
+    readonly rounds: readonly (readonly { readonly tool: string; readonly args: Record<string, unknown> }[])[];
+  },
+): string[][] {
+  const out = execFileSync(
+    resolvePython(),
+    [
+      "-c",
+      TOOL_ROUNDS_SCRIPT,
+      world.packagePath,
+      options.threadId,
+      options.chapterId,
+      JSON.stringify(options.rounds),
+    ],
+    {
+      cwd: REPO_ROOT,
+      env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+      stdio: "pipe",
+    },
+  );
+  return JSON.parse(String(out).trim().split("\n").pop() ?? "[]") as string[][];
+}

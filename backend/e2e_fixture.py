@@ -112,30 +112,59 @@ def create_text_rounds_fixture(
     ``rounds`` is a list of rounds; each round is a list of ``{"exact": ...,
     "text": ...}`` edits. Returns the created item ids, round by round.
     """
+    return create_tool_rounds_fixture(
+        package,
+        thread_id=thread_id,
+        chapter_id=chapter_id,
+        rounds=[
+            [
+                {
+                    "tool": "propose_text_change",
+                    "args": {
+                        "chapter_id": chapter_id,
+                        "action": "replace_exact",
+                        "exact_text": edit["exact"],
+                        "new_text": edit["text"],
+                        "rationale": edit.get("rationale", "e2e fixture"),
+                    },
+                }
+                for edit in edits
+            ]
+            for edits in rounds
+        ],
+    )
+
+
+def create_tool_rounds_fixture(
+    package: str | Path,
+    *,
+    thread_id: str,
+    chapter_id: str,
+    rounds: Sequence[Sequence[Mapping[str, Any]]],
+) -> list[list[str]]:
+    """Several rounds of one conversation, each calling product propose tools.
+
+    Same path as ``create_text_rounds_fixture`` (a scripted model through
+    ``/agent/chat``), but each call names its own tool: ``{"tool": ..., "args":
+    {...}}``.  The "same kind folds into one row" browser path (CONTROL
+    2026-09-23) needs one round holding several proposals of one kind next to a
+    couple of others, written by the product path like a real model leaves them.
+    Returns the created item ids, round by round.
+    """
     from fastapi.testclient import TestClient
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
-    def scripted_model(index: int, edits: Sequence[Mapping[str, str]]) -> Any:
-        calls = [
-            {
-                "chapter_id": chapter_id,
-                "action": "replace_exact",
-                "exact_text": edit["exact"],
-                "new_text": edit["text"],
-                "rationale": edit.get("rationale", "e2e fixture"),
-            }
-            for edit in edits
-        ]
+    def scripted_model(index: int, calls: Sequence[Mapping[str, Any]]) -> Any:
         cursor = 0
 
         async def scripted_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
             nonlocal cursor
             if cursor < len(calls):
-                args = calls[cursor]
+                call = calls[cursor]
                 cursor += 1
                 yield {0: DeltaToolCall(
-                    name="propose_text_change",
-                    json_args=json.dumps(args, ensure_ascii=False),
+                    name=str(call["tool"]),
+                    json_args=json.dumps(call["args"], ensure_ascii=False),
                 )}
             else:
                 yield f"第 {index + 1} 轮提了 {len(calls)} 处。"
@@ -147,8 +176,8 @@ def create_text_rounds_fixture(
     try:
         with TestClient(_agent_app(str(package))) as client:
             focus = {"kind": "chapter", "id": chapter_id}
-            for index, edits in enumerate(rounds):
-                model = scripted_model(index, edits)
+            for index, calls in enumerate(rounds):
+                model = scripted_model(index, calls)
 
                 def configured(model: Any = model) -> Any:
                     return model
@@ -177,9 +206,9 @@ def create_text_rounds_fixture(
                     raise RuntimeError(f"fixture agent request failed: {response.status_code}")
                 after = client.get("/change-items", params={"threadId": thread_id}).json()
                 fresh = [str(item["id"]) for item in after if str(item["id"]) not in before]
-                if len(fresh) != len(edits):
+                if len(fresh) != len(calls):
                     raise RuntimeError(
-                        f"round {index + 1} created {len(fresh)} items, expected {len(edits)}"
+                        f"round {index + 1} created {len(fresh)} items, expected {len(calls)}"
                     )
                 created.append(fresh)
     finally:
