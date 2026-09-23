@@ -558,12 +558,20 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
       兜底那一份（`LiveDeckHost`）也登记着同一条；会话登记表按「卡优先」取。反过来（兜底优先），采纳在
       一个不画东西的面板里走，侧栏那张卡上的按钮一下都不变灰，作者看不见它在忙。
     */
-    stub(threeInTwoRounds());
+    const calls = stub(threeInTwoRounds());
     open();
     await threeCards();
+    const reads = () =>
+      calls.filter((call) => call.method === "GET" && call.url.includes("/change-sets/s2/items")).length;
+    const readsBefore = reads();
 
     fireEvent.click(pendingHeads()[1]);
     await waitFor(() => expect(position()).toBe("2/3"));
+    // 等兜底那一份真的登记上：它挂上就读一遍清单，读回来才登记。没等到就点，考的只是「只有卡那一份」。
+    await waitFor(() => expect(reads()).toBeGreaterThan(readsBefore));
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
     const card = pendingHeads()[1].closest("li");
     if (card === null) throw new Error("那一条的卡不在 li 里");
     // 看「放弃」：写进正文之后判定跟着变，「应用」那一颗会直接消失，看不出忙没忙。
