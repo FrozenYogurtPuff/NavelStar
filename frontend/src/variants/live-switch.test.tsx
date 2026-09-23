@@ -210,7 +210,11 @@ describe("live mode 的全局开关", () => {
     expect(session().liveTarget?.itemId).toBe("i1");
   });
 
-  it("退出：只退出当前预览，不发关闭设置 PUT，勾选仍在且之后新提议不自动亮", async () => {
+  it("退出：只退出当前预览，不发关闭设置 PUT，勾选仍在；之后又给 AI 发了消息、它提了新的，不自动进入预览", async () => {
+    /*
+      作者 2026-09-23：「你点「退出」离开预览后，如果又给 AI 发了消息、它提了新的卡，不自动进入预览。」
+      新的一轮开始（`noteRoundStart`，发了消息）也不把它拉回来；作者点一张卡才重新进入。
+    */
     const sent = stubSettings({ live: true });
     open();
     await waitFor(() => expect(session().liveEnabled).toBe(true));
@@ -221,8 +225,11 @@ describe("live mode 的全局开关", () => {
     expect(puts(sent)).toHaveLength(0);
     expect(session().liveEnabled).toBe(true);
     expect(session().liveActive).toBe(false);
+    act(() => session().noteRoundStart());
     arrive(rename("i2", "c2", "名册二"));
     expect(session().liveTarget).toBeNull();
+    expect(session().liveActive).toBe(false);
+    expect(session().liveNav).toBeNull();
   });
 
   it("那一份已经读回来时，开机就是关着的——不先亮一下再被纠正", async () => {
