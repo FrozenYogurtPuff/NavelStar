@@ -3519,18 +3519,17 @@ function ChangeListTab({
        * 时刻可以听——不必每三秒赌一次。
        */
       /*
-        合起来那一行上的状态句（「3 条待处理 · 1 条已采纳」）要跟着作者在卡上做的决定变：那几张卡各有各的面板，
-        决定落在哪一张上，只有那一张自己重读。所以这一份连「做了决定」也听（`changeDecisionCount`，导航条的
-        琥珀点读的也是这两个数的和）。只画一张卡的那几份照旧只听协作活动：它们各自的决定自己会重读。
+        作者在**别的**卡上做了决定，这一份也要重读（`changeDecisionCount`，导航条的琥珀点读的也是这两个数的和）：
 
-        「同一处」那一行同理，而且连展开里每一步那张卡也要听（`sameSpot`）：一步是第几步、要不要「连同它依赖的那几条
-        一起采纳」，看的是**别的几步**现在还待不待处理——前一步在它自己那张卡上采纳了，这一张不重读就还当它待处理。
+        - 同组的另一版被采纳，后端当场把这一版顶成「已作废」——不重读，这张卡还挂着「待你处理」和一颗按得下去的「应用」，
+          作者点下去就把刚采纳的那一版又顶掉了（`sibling-superseded.test.tsx`）；
+        - 合起来那一行上的状态句（「3 条待处理 · 1 条已采纳」）、「同一处」展开里每一步是第几步，看的都是别的几条。
+
+        ~~只画一张卡的那几份照旧只听协作活动：它们各自的决定自己会重读~~——那句只想到了自己的决定。从前整格清单里同组几版在
+        同一个面板上，天然跟着变，面板那一层的测试也是在那一路上绿的；整格那一路删掉（CONTROL 2026-09-23 D）、测试换成产品的
+        形状（一条一个面板）才露出来。代价是一次决定，挂着的每张卡各重读一遍清单。
       */
-      activity={
-        summaryOf === undefined && sameSpotOf === undefined && sameSpot === undefined
-          ? session.collabActivity
-          : session.collabActivity + session.changeDecisionCount
-      }
+      activity={session.collabActivity + session.changeDecisionCount}
       onDecision={session.noteChangeDecision}
     />
   );
