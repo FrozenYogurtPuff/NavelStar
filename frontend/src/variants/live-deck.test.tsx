@@ -590,7 +590,11 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
   });
 
-  it("不在预览里时点一张已处理的卡：进入预览，队列 = 待处理 + 这一张，落在它身上", async () => {
+  /*
+    ~~不在预览里时点一张已处理的卡：进入预览，队列 = 待处理 + 这一张，落在它身上~~——作者 2026-09-23：「点击已采纳/已放弃的
+    卡片时可以跳转到该卡片，但是不再进入 live mode」。点它只在侧栏里滚到它、闪一下。
+  */
+  it("点一张已采纳的卡：不进入预览（胶囊不出现、正文不锁）；预览开着时点它，光标也不挪到它身上", async () => {
     stub(threeInTwoRounds());
     open();
     await threeCards();
@@ -600,11 +604,21 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     if (second === null) throw new Error("那一条的卡不在 li 里");
     fireEvent.click(within(second).getByRole("button", { name: "应用" }));
     await within(sidebar()).findByText("已采纳", undefined, { timeout: 3000 });
-    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    const settled = sidebar().querySelector<HTMLElement>("li[data-settled]");
+    if (settled === null) throw new Error("已采纳的那张卡不在");
 
-    fireEvent.click(within(sidebar()).getByRole("button", { name: "在主界面看" }));
-    await waitFor(() => expect(position()).toBe("2/3"));
-    expect(within(capsule()).getByText("已应用")).toBeInTheDocument();
-    expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).not.toBeNull();
+    fireEvent.click(settled);
+    await act(async () => undefined);
+    expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+    expect(within(sidebar()).queryByRole("button", { name: "在主界面看" })).toBeNull();
+
+    // 从一张待处理的卡进预览：这一次的队列只有待处理的两条。再点那张已采纳的——光标不动。
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/2"));
+    fireEvent.click(settled);
+    await act(async () => undefined);
+    expect(position()).toBe("1/2");
+    expect(within(capsule()).queryByText("已应用")).toBeNull();
   });
 });

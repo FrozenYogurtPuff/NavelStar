@@ -567,11 +567,7 @@ export type Session = {
    * （单条预览）照旧熄掉：那份「改完之后的样子」已经是正文本身了。
    */
   releasePreview: () => void;
-  /**
-   * 已处理的那张卡上「在主界面看」：进入预览（没开的话），落在它身上。
-   * 队列 = 这条对话此刻的待处理 + 这一张（按它本来的次序插进去）。
-   */
-  openLiveAt: (itemId: string) => void;
+  // ~~`openLiveAt`：已处理的那张卡上「在主界面看」，进入预览、落在它身上~~——作者 2026-09-23：已处理的卡不再进 live mode。
   /**
    * 一条提议把自己的批阅入口登记上来（`LiveDeckSlot`）。回收回登记的那一下。
    *
@@ -1911,16 +1907,16 @@ function SessionState({
    * 待处理队列，已经决策的卡片就会消失在队列中了」）。
    *
    * 队列 = 这条对话里面板报上来的全部**待处理**（所有轮次，按卡片次序；`liveCardsRef` 换对话
-   * 整份清空，所以不会混进别的对话），外加 `also` 那一张——作者点的是一张已经处理过的卡时，
-   * 它按本来的次序插进去，好让他落在它身上。
+   * 整份清空，所以不会混进别的对话）。~~外加 `also` 那一张——作者点的是一张已经处理过的卡时，它按本来的次序插进去~~：
+   * 作者 2026-09-23「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」，那条路（`openLiveAt`）撤了。
    *
    * `manual`：作者点卡进来的是 `true`（本轮不自动跳，他在自己翻）；AI 提了新的、顺势进来的
    * 是 `false`。
    */
-  const enterPreview = (manual: boolean, also: string | null = null) => {
+  const enterPreview = (manual: boolean) => {
     const items = [...liveCardsRef.current.keys()].flatMap((itemId) => {
       const seeded = seedOf(itemId);
-      return seeded !== null && (seeded.outcome === null || itemId === also) ? [seeded] : [];
+      return seeded !== null && seeded.outcome === null ? [seeded] : [];
     });
     runLive({ kind: "entered", items, manual, now: Date.now() });
   };
@@ -5929,21 +5925,6 @@ function SessionState({
         // live 预览开着：处理过的留在原位，由 `noteProposalSettled` 交代怎么画；这里不动。
         if (liveRef.current.open) return;
         runLive({ kind: "dismiss" });
-      },
-      openLiveAt: (itemId) => {
-        const state = liveRef.current;
-        if (!state.enabled) return;
-        if (!state.active || !state.open) enterPreview(true, itemId);
-        const card = liveCardsRef.current.get(itemId);
-        if (card === undefined) return;
-        runLive({
-          kind: "picked",
-          itemId,
-          target: card.shot,
-          rank: card.rank,
-          outcome: card.outcome,
-          now: Date.now(),
-        });
       },
       registerLiveDeck,
       liveDeck,

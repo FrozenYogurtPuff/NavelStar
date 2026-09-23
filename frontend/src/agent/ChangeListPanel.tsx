@@ -231,8 +231,7 @@ export type ChangeListPanelProps = {
    * 不给 = 胶囊上没有批阅按钮。
    */
   liveDeck?: (handle: LiveDeckHandle) => () => void;
-  /** 已处理的卡上「在主界面看」。不给（live 没开）就不摆那颗按钮。 */
-  onRevealSettled?: (itemId: string) => void;
+  // ~~`onRevealSettled`：已处理的卡上「在主界面看」~~——作者 2026-09-23：已处理的卡不再进 live mode。
   /**
    * 协作那一侧的活动计数（`session.collabActivity`）。**这个数一涨就重读一遍清单。**
    *
@@ -673,11 +672,7 @@ type ItemActions = {
    * `null` = 上层没接胶囊。
    */
   liveDeck: ((handle: LiveDeckHandle) => () => void) | null;
-  /**
-   * 已经有结论的那张卡上「在主界面看」那一下：进入 live 预览、落在它身上。`null` = live
-   * 没开（普通模式下已处理的卡没有东西可看）。
-   */
-  revealSettled: ((itemId: string) => void) | null;
+  // ~~`revealSettled`：已处理的卡上「在主界面看」，进入 live 预览~~——作者 2026-09-23 不再让已处理的卡进 live，点它走 `reveal`。
   /** 「在正文上看这一条」。挂在这里，`Item` 就不必比别人多收一个 prop。 */
   preview: ChangePreview;
   /** 已采纳那一档的撤回（BU-F）。 */
@@ -1311,8 +1306,9 @@ const DIM_NOTE = "text-[#a39d96]";
  * - **压暗**：卡底中性灰、边框浅；字降到灰，红绿走淡那一档。**鼠标悬停、或者键盘焦点落进卡里时恢复正常对比度**，方便
  *   细读。过渡只是颜色，`motion-reduce` 下不过渡。
  * - **左上角小标签**说它是哪一档；被同组另一版顶掉的，标签后面一颗「看那一版」。
- * - **按钮**：撤得回的「撤回」（撤回之后它回到待处理，这张卡换回待处理的样子）；live 开着时「在主界面看」，点卡身也是这一下。
- *   别的批阅按钮不摆。
+ * - **按钮**：撤得回的「撤回」（撤回之后它回到待处理，这张卡换回待处理的样子）。别的批阅按钮不摆。
+ * - **点它不进 live**（作者 2026-09-23：「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」）：点卡身只在
+ *   侧栏里滚到它、闪一下（`reveal`，同两版互指、主界面点 diff 回侧栏那一条路）。~~live 开着时「在主界面看」，点卡身也是这一下~~。
  */
 function SettledItem({
   item,
@@ -1331,7 +1327,6 @@ function SettledItem({
   // 再改一遍。
   const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
   const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
-  const revealSettled = actions.revealSettled;
   const reveal = actions.reveal;
   const replacedBy = item.status === "superseded" ? actions.supersededBy(item) : null;
   const show = settledShow(item, work);
@@ -1351,7 +1346,7 @@ function SettledItem({
       data-settled={status}
       data-dim={dim ? "" : undefined}
       className={`rounded-xl border border-[#e7e3dd] bg-[#f1efeb] px-4 py-3 transition-colors duration-150 motion-reduce:transition-none ${
-        revealSettled === null ? "" : "cursor-pointer"
+        reveal === null ? "" : "cursor-pointer"
       }`}
       onMouseEnter={() => setLit(true)}
       onMouseLeave={() => setLit(false)}
@@ -1360,8 +1355,8 @@ function SettledItem({
         // 焦点还在卡里（从一颗按钮挪到另一颗）不算离开。
         if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setLit(false);
       }}
-      // 点卡身和点「在主界面看」是同一下（CONTROL 2026-09-23 第 5 条）。live 没开时卡身不做事。
-      onClick={revealSettled === null ? undefined : () => revealSettled(item.id)}
+      // 点卡身：在侧栏里滚到它、闪一下，**不进 live**（作者 2026-09-23）。~~进入预览、落在它身上（`openLiveAt`）~~。
+      onClick={reveal === null ? undefined : () => reveal(item.id)}
     >
       <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
         <span
@@ -1421,15 +1416,9 @@ function SettledItem({
           </button>
         )}
         {/*
-          **已经处理过的卡也能在主界面看**（CONTROL 2026-09-23）：不在预览里时点它，进入预览，队列是这条对话此刻的待处理
-          加上这一张（按它本来的次序插进去），落在它身上——已应用的画淡一档，别的只在胶囊上说一句。live 没开时不摆：普通
-          模式下它没有东西可看。
+          ~~「在主界面看」：不在预览里时点它，进入预览，队列是待处理加上这一张，落在它身上~~——作者 2026-09-23：「点击已采纳/已放弃
+          的卡片时可以跳转到该卡片，但是不再进入 live mode」。已处理的卡看全文就在卡上看。
         */}
-        {revealSettled !== null && (
-          <button type="button" className={BUTTON} onClick={stopRow(() => revealSettled(item.id))}>
-            在主界面看
-          </button>
-        )}
         {look === "revertible" && UNDO_SCOPE[item.kind] !== undefined && (
           <p className="text-[12px] text-[#8f867d]">{UNDO_SCOPE[item.kind]}</p>
         )}
@@ -2056,7 +2045,6 @@ export function ChangeListPanel({
   onDecision,
   onSettled,
   liveDeck,
-  onRevealSettled,
 }: ChangeListPanelProps) {
   /*
     四种画法一次给一种（这一条 / `deckOnly` / `summaryOf` / `sameSpotOf`）。一种都不给就当场报错，在挂上的那一刻、读清单之前：
@@ -2984,7 +2972,6 @@ export function ChangeListPanel({
       adoptTogether,
     },
     liveDeck: liveDeck ?? null,
-    revealSettled: onRevealSettled ?? null,
     lineage,
     reveal: onRevealItem ?? null,
     supersededBy,

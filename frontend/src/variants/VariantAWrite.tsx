@@ -3069,8 +3069,7 @@ function ChangeListTab({
       onSettled={session.noteProposalSettled}
       // 胶囊上批阅光标停着的那一条，用的就是这里登记上来的入口（`decideCard`）。`LiveDeckHost` 那一份是兜底。
       liveDeck={deckOnly ? registerFallbackDeck : session.registerLiveDeck}
-      // 已处理的卡上「在主界面看」：live 开着才摆。
-      onRevealSettled={session.liveEnabled ? session.openLiveAt : undefined}
+      // ~~已处理的卡上「在主界面看」（`session.openLiveAt`）~~：作者 2026-09-23 不再让已处理的卡进 live，点它只在侧栏里滚到它。
       /*
         「在此基础上继续修改」（L7）：卡上写的那句话进对话，并且带上「基于哪一条」。
 
