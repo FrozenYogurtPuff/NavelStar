@@ -164,6 +164,11 @@ export type WorkText = {
 export type ChapterNow = {
   id: string;
   title: string;
+  /**
+   * 卡上怎么叫这一章：「第3章 青绫纸」（`model.ts` 的 `chapterLabel`，和「过程」里同一个说法）。没给就用 `title`——
+   * 这一格只管显示，判定一律不读它。
+   */
+  label?: string;
   /** `null` 是卷外那一组，是真值，不是「没查到」。 */
   volumeId: string | null;
   /** 同卷那一组里排在它前面的那一章；`null` 是排在这一组的最前。见 `chapterAfterIdOf`。 */
@@ -2565,28 +2570,10 @@ type StructuralKindSpec = {
  */
 type RecordKindSpec = {
   shape: "record";
-  /**
-   * 卡上那一行标题的前半截（§2 表「卡」那一列）：给作者看的**类名**。
-   *
-   * 这一族自己一张表，**不读 `toolNames.ts`**：那一张的键是工具名（`propose_chapter_rename`），
-   * 这一张的键是提议 kind（`chapter.rename`），两者不是一一对应的（一个工具将来提两类、
-   * 或者一类由两个工具提，都会让「按名字拼回去」当场错位），而且那份文件归后端那一侧管。
-   */
-  name: string;
-  /**
-   * 标题的后半截：这一条在动**哪一个**东西。`null` 是「这一类没有对象名」
-   * （加进写作守则就没有——守则是全书一份的一条规矩，不挂在谁身上）。
-   *
-   * 翻不出名字时**原样摆 id**，不回 `null`：`null` 在这一层的意思是「这一类本来就没有
-   * 对象名」，拿它当「查不到」用，屏幕上那两件事就分不开了（同 `renderRecordValue`）。
-   * 对象已经不在、而 `base` 里存着提议那一刻的名字（改章名的 `base.title`）就摆那一个
-   * ——卡上总得写得出是哪一章，哪怕它已经被删了。
-   */
-  subject: (
-    payload: Record<string, unknown>,
-    base: Record<string, unknown>,
-    work: WorkText,
-  ) => string | null;
+  /*
+    ~~`name`（类名）/ `subject`（对象名）两格~~：作者 2026-09-23 给了 30 类统一的命名规则，类名与标题名收进
+    `KIND_NAMES` 一张表（这一族原来那两格连同另外 14 类一起搬过去），见那一张表的抬头。
+  */
   /**
    * **比另两族多收一个 `itemId`**（这条变更条目自己的 id）。`writing.rule.add` 采纳时要把
    * 它发进 `WritingRuleCreate.sourceChangeItemId`，而 `target` / `payload` / `base` 里都没有
@@ -4169,8 +4156,9 @@ function chapterSplitSubject(
 ): string | null {
   const id = str(payload, "chapterId");
   if (id === null || id === "") return null;
-  const now = work.chapter(id)?.title;
-  if (now !== undefined) return chapterNameOf(now);
+  // 还在书里就用「第3章 青绫纸」那个说法（`ChapterNow.label`），和正文、挪章那几类同一个；不在了退回 base 里的名字。
+  const now = work.chapter(id);
+  if (now !== undefined) return now.label ?? chapterNameOf(now.title);
   const was = isChapterStructure(base) ? base.chapters.find((row) => row.id === id)?.title : undefined;
   return was === undefined ? id : chapterNameOf(was);
 }
@@ -4328,8 +4316,8 @@ function chapterMergeSubject(
   if (!isStringList(list) || list.length === 0) return null;
   return list
     .map((id) => {
-      const now = work.chapter(id)?.title;
-      if (now !== undefined) return chapterNameOf(now);
+      const now = work.chapter(id);
+      if (now !== undefined) return now.label ?? chapterNameOf(now.title);
       const was = isChapterStructure(base) ? base.chapters.find((row) => row.id === id)?.title : undefined;
       return was === undefined ? id : chapterNameOf(was);
     })
@@ -4521,8 +4509,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "chapter.rename",
     {
       shape: "record",
-      name: "改章名",
-      subject: chapterRenameSubject,
       assess: assessChapterRename,
       locate: locateNothing,
     },
@@ -4531,8 +4517,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "material.edit",
     {
       shape: "record",
-      name: "改资料卡",
-      subject: materialEditSubject,
       assess: assessMaterialEdit,
       locate: locateNothing,
     },
@@ -4541,9 +4525,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "writing.rule.add",
     {
       shape: "record",
-      name: "加进写作守则",
-      // 守则不挂在任何东西底下，没有「哪一个」可说——卡上那一行就只有类名。
-      subject: () => null,
       assess: assessWritingRuleAdd,
       locate: locateNothing,
     },
@@ -4553,8 +4534,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     {
       shape: "record",
       // 类名照「过程」里那个中文工具名去掉「提议」两字（`toolNames.ts`「提议新添一章」）。
-      name: "新添一章",
-      subject: chapterAddSubject,
       assess: assessChapterAdd,
       locate: locateNothing,
     },
@@ -4563,8 +4542,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "material.add",
     {
       shape: "record",
-      name: "新资料卡",
-      subject: materialAddSubject,
       assess: assessMaterialAdd,
       locate: locateNothing,
     },
@@ -4573,10 +4550,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "card.add",
     {
       shape: "record",
-      // 类名照「过程」里那个中文工具名去掉「提议」两字（`toolSummary.ts` 的
-      // `propose_card` / `add` 那一支印的是「提议新建设定卡 · …」）。
-      name: "新建设定卡",
-      subject: cardAddSubject,
       assess: assessCardAdd,
       /*
         `locateNothing`，同这一族另外两条「新添」：`locate` 找的是**正文里的那一段**
@@ -4590,8 +4563,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "beat.add",
     {
       shape: "record",
-      name: "新添节拍",
-      subject: beatAddSubject,
       assess: assessBeatAdd,
       locate: locateNothing,
     },
@@ -4600,8 +4571,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "beat.range",
     {
       shape: "record",
-      name: "改节拍范围",
-      subject: beatRangeSubject,
       assess: assessBeatRange,
       locate: locateNothing,
     },
@@ -4610,8 +4579,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "chapter.move",
     {
       shape: "record",
-      name: "挪章",
-      subject: chapterMoveSubject,
       assess: assessChapterMove,
       locate: locateNothing,
     },
@@ -4620,8 +4587,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "beat.move",
     {
       shape: "record",
-      name: "挪节拍",
-      subject: beatMoveSubject,
       assess: assessBeatMove,
       locate: locateNothing,
     },
@@ -4630,8 +4595,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "chapter.remove",
     {
       shape: "record",
-      name: "删章",
-      subject: removeSubject("chapterId"),
       assess: assessChapterRemove,
       locate: locateNothing,
     },
@@ -4640,8 +4603,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "beat.remove",
     {
       shape: "record",
-      name: "删节拍",
-      subject: removeSubject("beatId"),
       assess: assessBeatRemove,
       locate: locateNothing,
     },
@@ -4649,8 +4610,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "chapter.split",
     {
       shape: "record",
-      name: "拆章",
-      subject: chapterSplitSubject,
       assess: assessChapterSplit,
       locate: locateNothing,
     },
@@ -4659,8 +4618,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "beat.split",
     {
       shape: "record",
-      name: "拆节拍",
-      subject: beatSplitSubject,
       assess: assessBeatSplit,
       locate: locateNothing,
     },
@@ -4669,8 +4626,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "chapter.merge",
     {
       shape: "record",
-      name: "合并章",
-      subject: chapterMergeSubject,
       assess: assessChapterMerge,
       locate: locateNothing,
     },
@@ -4679,8 +4634,6 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     "beat.merge",
     {
       shape: "record",
-      name: "合并节拍",
-      subject: beatMergeSubject,
       assess: assessBeatMerge,
       locate: locateNothing,
     },
@@ -4696,58 +4649,250 @@ export function shapeOf(kind: string): ChangeKindSpec["shape"] | undefined {
 }
 
 /**
- * 稿子那一族卡上那一行标题：`「〈类名〉 · 〈对象名〉」`（§2 表「卡」那一列）。
- * 别的族一律 `null`——它们的卡面一个字不改。
+ * 30 类提议的**类名**与**标题名**。卡的抬头「类名：标题名」、「回复」里合起来那一行、「过程」里那一步，全从这一张取。
  *
- * **为什么这一族要多一行、而别的族不要**：判定那句话（`headline`）对这一族是**通用句**
- * ——「这一条可以照原样应用」十五类长得一模一样。拿它当抬头，作者在一列卡里分不出哪张
- * 在动什么。文本族不同：它们的抬头下面紧跟着的就是那一段正文，一眼看得出说的是哪儿。
+ * 作者 2026-09-23：「改xx -> xx修改，计划节点正文 -> 计划节点描述，如：计划节点描述修改；新添xx -> xx新增；挪xx -> xx移动；
+ * 删xx -> xx删除；设定卡不应该是包含概念和关系么？所以就是 概念新增、概念描述修改，关系新增等；这些类名后应该跟上标题名，
+ * 比如 概念新增：王小明；设定卡对时间点做修改、添加的我没写，你可以拟一下」。拟法是 CONTROL 09-23 那张表：「设定卡」那几类
+ * 按目标是概念还是关系分成两个名字；「对时间点做修改、添加」读成某一刻的描述（标题名后加「 · 时间点名」）和在场区间。
  *
- * 类名与对象名都由注册表那一行自己说（`name` / `subject`），**这个函数体里不出现任何
- * kind 的名字**，同 `assess` / `mergeChange` 那两个驱动。
+ * **只此一张**（CONTROL 定）：作者可能还会改，改这里一处全改。~~稿子那一族的 `name` / `subject` 两格、另外 14 类没有类名~~
+ * ——那两格搬到这里来了，14 类也补上了。
+ *
+ * 标题名翻不出名字时摆 id，不回 `null`：`null` 在这里的意思是「这一类本来就没有标题名」，拿它当「查不到」用，两件事就分不开了。
  */
-export function recordCardTitle(item: ChangeItemView, work: WorkText): string | null {
-  const parts = recordCardParts(item, work);
-  if (parts === null) return null;
-  return parts.subject === null ? parts.name : `${parts.name} · ${parts.subject}`;
+type CardSides = { readonly concept: string; readonly relation: string };
+type ProposalFacts = {
+  readonly target: Record<string, unknown>;
+  readonly payload: Record<string, unknown>;
+  readonly base: Record<string, unknown>;
+};
+type KindNaming = {
+  /** 类名。设定卡那几类按目标（`base.kind`，后端反查出来的真身，同判定那一层）分两个名字。 */
+  readonly name: string | CardSides;
+  /** 标题名：类名后面那一截，这一条在动哪一个东西。 */
+  readonly title: (facts: ProposalFacts, work: WorkText) => string | null;
+};
+
+/** 一章在卡上叫什么：「第3章 青绫纸」（`ChapterNow.label`，和「过程」里同一个说法）；查不到退回 `base` 里的名字或 id。 */
+function chapterName(id: string | null, work: WorkText, fallback: string | null = null): string {
+  if (id === null) return fallback ?? "";
+  const now = work.chapter(id);
+  if (now !== undefined) return now.label ?? (now.title === "" ? UNNAMED_CHAPTER : now.title);
+  return fallback ?? id;
+}
+
+/** 一张概念卡叫什么。 */
+function conceptName(id: string | null, work: WorkText): string {
+  if (id === null) return "";
+  return work.concept(id)?.title ?? id;
+}
+
+/** 一条关系叫什么：「甲 → 乙」，无向用「甲 — 乙」。 */
+function relationName(aId: string | null, bId: string | null, directed: boolean, work: WorkText): string {
+  return `${conceptName(aId, work)} ${directed ? "→" : "—"} ${conceptName(bId, work)}`;
+}
+
+/** 设定卡那几类（描述 / 在场区间）：`base.kind` 是概念还是关系，id 在 `base.id`。 */
+function cardName(base: Record<string, unknown>, work: WorkText): string {
+  const id = str(base, "id");
+  if (str(base, "kind") !== "relation") return conceptName(id, work);
+  const now = id === null ? undefined : work.relation(id);
+  return now === undefined ? (id ?? "") : relationName(now.aId, now.bId, now.directed, work);
+}
+
+function timePointName(id: string | null, work: WorkText, fallback: string | null): string {
+  if (id === null) return fallback ?? "";
+  return work.timePoint(id)?.title ?? fallback ?? id;
+}
+
+function planNodeName(id: string | null, work: WorkText, fallback: string | null): string {
+  if (id === null) return fallback ?? "";
+  return work.planNode(id)?.title ?? fallback ?? id;
+}
+
+/** 「旧名 → 新名」；新名没给（只改了说明）就只摆旧名。 */
+function renamed(before: string, after: string | null): string {
+  return after === null || after === before ? before : `${before} → ${after}`;
+}
+
+/** 守则的前十几个字。 */
+const RULE_TITLE_CHARS = 14;
+
+const KIND_NAMES = new Map<string, KindNaming>([
+  ["text.replace", { name: "正文修改", title: ({ target }, work) => chapterName(str(target, "chapter_id"), work) }],
+  ["text.insert", { name: "正文新增", title: ({ target }, work) => chapterName(str(target, "chapter_id"), work) }],
+  [
+    "plan.node.body",
+    {
+      name: "计划节点描述修改",
+      title: ({ target, base }, work) =>
+        planNodeName(str(target, "id") ?? str(target, "node_id"), work, str(base, "title")),
+    },
+  ],
+  [
+    "card.description",
+    {
+      name: { concept: "概念描述修改", relation: "关系描述修改" },
+      // 改的是某一刻的那份描述：后面加「 · 时间点名」（作者：「设定卡对时间点做修改……你可以拟一下」）。
+      title: ({ base }, work) => {
+        const at = str(base, "at");
+        const name = cardName(base, work);
+        // 那一刻已经不在时间轴上：不摆它的 id（卡上判定那句另有说法），只摆卡名。
+        const moment = at === null ? undefined : work.timePoint(at)?.title;
+        return moment === undefined ? name : `${name} · ${moment}`;
+      },
+    },
+  ],
+  [
+    "card.existence",
+    {
+      name: { concept: "概念在场区间修改", relation: "关系在场区间修改" },
+      // 不写区间：区间在卡上（CONTROL 定）。
+      title: ({ base }, work) => cardName(base, work),
+    },
+  ],
+  ["time.point.add", { name: "时间点新增", title: ({ payload }) => str(payload, "title") ?? "" }],
+  [
+    "time.point.rename",
+    {
+      name: "时间点修改",
+      // 旧名同上：取提议那一刻的。
+      title: ({ target, payload, base }, work) =>
+        renamed(str(base, "title") ?? timePointName(str(target, "id"), work, null), str(payload, "title")),
+    },
+  ],
+  [
+    "time.point.move",
+    { name: "时间点移动", title: ({ target, base }, work) => timePointName(str(target, "id"), work, str(base, "title")) },
+  ],
+  [
+    "time.point.remove",
+    { name: "时间点删除", title: ({ target, base }, work) => timePointName(str(target, "id"), work, str(base, "title")) },
+  ],
+  ["plan.node.add", { name: "计划节点新增", title: ({ payload }) => str(payload, "title") ?? "" }],
+  [
+    "plan.node.move",
+    { name: "计划节点移动", title: ({ target, base }, work) => planNodeName(str(target, "id"), work, str(base, "title")) },
+  ],
+  [
+    "plan.node.remove",
+    { name: "计划节点删除", title: ({ target, base }, work) => planNodeName(str(target, "id"), work, str(base, "title")) },
+  ],
+  [
+    "relation.add",
+    {
+      name: "关系新增",
+      title: ({ target, payload }, work) =>
+        relationName(str(target, "a_id"), str(target, "b_id"), payload["directed"] === true, work),
+    },
+  ],
+  [
+    "relation.remove",
+    {
+      name: "关系删除",
+      title: ({ target, base }, work) => {
+        const id = str(target, "id");
+        const now = id === null ? undefined : work.relation(id);
+        if (now !== undefined) return relationName(now.aId, now.bId, now.directed, work);
+        return relationName(str(base, "a_id"), str(base, "b_id"), base["directed"] === true, work);
+      },
+    },
+  ],
+  [
+    "chapter.rename",
+    {
+      name: "章名修改",
+      // 旧名取提议那一刻的（`base.title`）：采纳之后作品里已经是新名，拿现名当「旧」就成了「新 → 新」。
+      title: ({ payload, base }, work) =>
+        renamed(str(base, "title") ?? chapterRenameSubject(payload, base, work) ?? "", str(payload, "title")),
+    },
+  ],
+  ["material.edit", { name: "资料修改", title: ({ payload, base }, work) => materialEditSubject(payload, base, work) }],
+  ["material.add", { name: "资料新增", title: ({ payload, base }, work) => materialAddSubject(payload, base, work) }],
+  [
+    "writing.rule.add",
+    {
+      name: "写作守则新增",
+      title: ({ payload }) => {
+        const text = (str(payload, "text") ?? "").trim();
+        return text.length > RULE_TITLE_CHARS ? `${text.slice(0, RULE_TITLE_CHARS)}…` : text;
+      },
+    },
+  ],
+  // 只落在概念那一栏：`propose_card` 的 add 那一支写死 `target.kind = "concept"`，后端采纳也只收概念（`change_set.py`）。
+  ["card.add", { name: "概念新增", title: ({ payload, base }, work) => cardAddSubject(payload, base, work) }],
+  ["chapter.add", { name: "章节新增", title: ({ payload }) => str(payload, "title") ?? "" }],
+  ["chapter.move", { name: "章节移动", title: ({ payload }, work) => chapterName(str(payload, "chapterId"), work) }],
+  [
+    "chapter.remove",
+    {
+      name: "章节删除",
+      // 取提议那一刻的章名（`base.title`），不从作品里查：删掉之后查不到，采纳前后抬头不该跟着跳（同节拍删除）。
+      title: ({ payload, base }) => removeSubject("chapterId")(payload, base),
+    },
+  ],
+  ["chapter.split", { name: "章节拆分", title: ({ payload, base }, work) => chapterSplitSubject(payload, base, work) }],
+  ["chapter.merge", { name: "章节合并", title: ({ payload, base }, work) => chapterMergeSubject(payload, base, work) }],
+  ["beat.add", { name: "节拍新增", title: ({ payload }) => str(payload, "title") ?? "" }],
+  ["beat.move", { name: "节拍移动", title: ({ payload, base }, work) => beatMoveSubject(payload, base, work) }],
+  ["beat.remove", { name: "节拍删除", title: ({ payload, base }) => removeSubject("beatId")(payload, base) }],
+  ["beat.range", { name: "节拍范围修改", title: ({ payload, base }, work) => beatRangeSubject(payload, base, work) }],
+  ["beat.split", { name: "节拍拆分", title: ({ payload, base }, work) => beatSplitSubject(payload, base, work) }],
+  ["beat.merge", { name: "节拍合并", title: ({ payload, base }, work) => beatMergeSubject(payload, base, work) }],
+]);
+
+/**
+ * 这一类叫什么。`cardKind` 只对设定卡那几类有用（`"concept"` / `"relation"`），别的类不看它；设定卡那几类没给就按概念算。
+ * 表里没有的回 `null`。
+ *
+ * 「过程」里那一步（`toolSummary.ts`）手上只有工具参数，用这一个；手上有条目的用 `categoryNameOf`。
+ */
+export function kindName(kind: string, cardKind?: string | null): string | null {
+  const naming = KIND_NAMES.get(kind);
+  if (naming === undefined) return null;
+  if (typeof naming.name === "string") return naming.name;
+  return cardKind === "relation" ? naming.name.relation : naming.name.concept;
 }
 
 /**
- * 同一行标题的**两半分开**：`{name: 类名, subject: 对象名}`，别的族一律 `null`。
- *
- * 为什么要这一个而不是让调用方去切上面那个串：按类别合并那一层（`ChangeListPanel` 的
- * `名字：A；B；C`）要的正是这两半——类名做那一行的抬头和归堆的键，对象名并排摆。
- * 拿 `" · "` 去切合起来的串，对象名里出现那三个字符的那一天就会切错一刀，而**切错了
- * 没有人会红**：屏幕上只是某一行的名字少了半截。
- *
- * 上面那个 `recordCardTitle` 现在拼的就是这里回的两半，所以两处**不可能分家**。
+ * 一条提议的类名，也是「回复」里合成一行归堆的键（类名不同就是不同的堆：概念描述修改和关系描述修改分开）。只要 `kind` 和
+ * `base`——那一层手上只有工具返回里的快照（`ToolTrace.proposedKind` / `proposedBase`），这两格从记下那一刻起不会变。
  */
-export function recordCardParts(
+export function categoryNameOf(kind: string, base: Record<string, unknown>): string | null {
+  return kindName(kind, str(base, "kind"));
+}
+
+/**
+ * 卡的抬头的**两半**：`{name: 类名, subject: 标题名}`；表里没有的 kind 回 `null`（卡上照旧只摆判定句）。
+ *
+ * 为什么要两半而不是一整串：合成一行那一层（`名字：A；B；C`）要的正是这两半——类名做抬头和归堆的键，标题名并排摆。
+ */
+export function cardNameParts(
   item: ChangeItemView,
   work: WorkText,
 ): { name: string; subject: string | null } | null {
-  const spec = CHANGE_KINDS.get(item.kind);
-  if (spec === undefined || spec.shape !== "record") return null;
-  return {
-    name: spec.name,
-    subject: spec.subject(
-      item.payload as Record<string, unknown>,
-      item.base as Record<string, unknown>,
-      work,
-    ),
+  const naming = KIND_NAMES.get(item.kind);
+  if (naming === undefined) return null;
+  const base = item.base as Record<string, unknown>;
+  const name = categoryNameOf(item.kind, base) as string;
+  const facts: ProposalFacts = {
+    target: item.target as Record<string, unknown>,
+    payload: item.payload as Record<string, unknown>,
+    base,
   };
+  const subject = naming.title(facts, work);
+  return { name, subject: subject === null || subject === "" ? null : subject };
 }
 
 /**
- * 这一类的类名（「新资料卡」「删章」……），只看 kind。没有类名的那 14 类（抬头是判定句的文本族、结构族）
- * 与表里没有的回 `null`。
- *
- * 和 `recordCardParts` 的 `name` 是**同一格**（都读 `spec.name`），只是不要条目本身：「回复」里合成一行
- * 那一层归堆时手上只有工具返回里的 `kind`（`ToolTrace.proposedKind`），活的条目还没读回来。
+ * 卡的抬头：「类名：标题名」（作者 2026-09-23：「这些类名后应该跟上标题名，比如 概念新增：王小明」）。没有标题名就只摆类名。
+ * ~~「〈类名〉 · 〈对象名〉」，只有稿子那一族有~~——30 类都有了；判定那句（`headline`）挪到抬头下面一行，不丢。
  */
-export function recordCategoryName(kind: string): string | null {
-  const spec = CHANGE_KINDS.get(kind);
-  return spec === undefined || spec.shape !== "record" ? null : spec.name;
+export function cardTitle(item: ChangeItemView, work: WorkText): string | null {
+  const parts = cardNameParts(item, work);
+  if (parts === null) return null;
+  return parts.subject === null ? parts.name : `${parts.name}：${parts.subject}`;
 }
 
 /**

@@ -490,8 +490,12 @@ describe("面板 · 点这一条就在正文上看", () => {
       }),
     ]);
 
-  /** 屏幕上那一条的抬头，也就是能按下去的那个点击目标。 */
-  const head = () => screen.getByRole("button", { name: "这一段可以照原样替换" });
+  /**
+   * 屏幕上那一条的抬头，也就是能按下去的那个点击目标。抬头是「类名：标题名」（`cardTitle`）；夹具作品里查不到
+   * `c1` 那一章，标题名摆 id。~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面一行了。
+   */
+  const HEAD = "正文修改：c1";
+  const head = () => screen.getByRole("button", { name: HEAD });
 
   it("hands the whole chapter up when the row is clicked — twice to turn it back off", async () => {
     // 作者的原话：「点击预览时，可以**加载到**正文和相关页面上，不仅仅停留在
@@ -569,7 +573,7 @@ describe("面板 · 点这一条就在正文上看", () => {
       },
     });
 
-    const row = await screen.findByRole("button", { name: /资料卡/ });
+    const row = await screen.findByRole("button", { name: "资料修改：唐代巡夜职掌摘录" });
     expect(row).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(row);
     expect(seen.previewed).toHaveLength(1);
@@ -749,7 +753,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     twoVariants();
     const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
-    const heads = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    const heads = await screen.findAllByRole("button", { name: HEAD });
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
@@ -766,7 +770,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     twoVariants();
     const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
-    const heads = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    const heads = await screen.findAllByRole("button", { name: HEAD });
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
@@ -791,7 +795,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     const items = twoVariants();
     const { seen } = mount({ c1: "开头甲乙丙结尾。" });
 
-    const heads = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    const heads = await screen.findAllByRole("button", { name: HEAD });
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
@@ -814,7 +818,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     twoVariants();
     const { seen, setSaveStatus } = mount({ c1: "开头甲乙丙结尾。" });
 
-    const heads = await screen.findAllByRole("button", { name: "这一段可以照原样替换" });
+    const heads = await screen.findAllByRole("button", { name: HEAD });
     fireEvent.click(heads[0]);
     expect(seen.lit).toBe("i1");
 
@@ -3584,7 +3588,8 @@ describe("「还有 N 条」按整类算", () => {
   });
 
   it("一个名字都没有的那一类：摆不出名字，数还是整类的", () => {
-    // 「加进写作守则」那种：整类都没有对象名。行上走的是「类名 · N 条」那一支，
+    // 整类都没有标题名的那种（~~「加进写作守则」那种~~——写作守则新增今天的标题名是守则的前 14 个字；
+    // 标题名为空串时 `cardNameParts` 回 `null`，同样走到这里）。行上走的是「类名 · N 条」那一支，
     // 但这个函数回的数照样得是整类。
     const { shown, rest } = fitNames([null, null, null]);
 

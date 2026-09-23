@@ -98,7 +98,7 @@ test("已采纳、已放弃（带理由）的卡：完整内容、压暗；悬�
   await box.press("ControlOrMeta+Enter");
   await expect(material.locator("[data-settled-tag]")).toHaveText("已放弃", { timeout: 15_000 });
   await expect(material.getByText("放弃理由：太直白了")).toBeVisible();
-  await expect(material.getByText("新资料卡 · 沈砚手札")).toBeVisible();
+  await expect(material.getByText("资料新增：沈砚手札", { exact: true })).toBeVisible();
   await expect(material.getByText("他随身带着的手札，记着每夜巡到哪一坊。")).toBeVisible();
   await page.mouse.move(0, 0);
   await shot(material, "settled-rejected.png");

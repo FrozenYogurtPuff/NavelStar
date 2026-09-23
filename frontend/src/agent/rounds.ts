@@ -60,6 +60,12 @@ export type ToolTrace = {
    */
   readonly proposedKind: string | null;
   /**
+   * 记下的那一条的 `base`（提议那一刻的快照）；`null` 同上。同 `proposedKind` 那条理由，从记下那一刻起不会变。要它是因为
+   * 设定卡那几类（描述、在场区间）的类名按目标是概念还是关系分两个（`changeList.ts` 的 `categoryNameOf`），而那一格只认
+   * `base.kind`——后端按 id 反查出来的真身。
+   */
+  readonly proposedBase: Readonly<Record<string, unknown>> | null;
+  /**
    * 这一次**什么都没读到**（工具返回里 `found: false`）。
    *
    * 它和「失败」是两件事，所以不能并进 `hiddenFromAuthor`（`:180` 那一条的口径写死
@@ -261,6 +267,12 @@ function proposedItemIdOf(result: unknown): string | null {
  * 同 `proposedItemIdOf`，取的是那一条的 `kind`。只在 id 也取得到时才给：没有 id 的那一段不画卡，也就没有
  * 什么要归堆的。为什么这一格可以信快照，见 `ToolTrace.proposedKind`。
  */
+function proposedBaseOf(result: unknown): Readonly<Record<string, unknown>> | null {
+  if (proposedItemIdOf(result) === null) return null;
+  const base = ((result as { item: { base?: unknown } }).item).base;
+  return typeof base === "object" && base !== null && !Array.isArray(base) ? (base as Record<string, unknown>) : null;
+}
+
 function proposedKindOf(result: unknown): string | null {
   if (proposedItemIdOf(result) === null) return null;
   const kind = ((result as { item: { kind?: unknown } }).item).kind;
@@ -316,6 +328,7 @@ function segmentsOf(message: RoundMessage): RoundSegment[] {
           result: renderToolValue(part.result),
           proposedItemId: proposedItemIdOf(part.result),
           proposedKind: proposedKindOf(part.result),
+          proposedBase: proposedBaseOf(part.result),
           missed: missedLookup(part.result),
         },
       });
@@ -442,6 +455,7 @@ function storedToolTrace(value: unknown, index: number): ToolTrace | null {
     result: renderToolValue(call.result),
     proposedItemId: proposedItemIdOf(call.result),
     proposedKind: proposedKindOf(call.result),
+    proposedBase: proposedBaseOf(call.result),
     missed: missedLookup(call.result),
   };
 }
@@ -485,6 +499,7 @@ function storedSegment(value: unknown, index: number): RoundSegment | null {
         result: renderToolValue(segment.result),
         proposedItemId: proposedItemIdOf(segment.result),
         proposedKind: proposedKindOf(segment.result),
+        proposedBase: proposedBaseOf(segment.result),
         missed: missedLookup(segment.result),
       },
     };

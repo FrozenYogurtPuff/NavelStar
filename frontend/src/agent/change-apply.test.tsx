@@ -995,13 +995,13 @@ describe("采纳 · 稿子那一族：改章名", () => {
     ).toBeInTheDocument();
   });
 
-  it("改章名 · 卡上那一行是「改章名 · 青绫纸」，判定那句退到它下面", async () => {
+  it("章名修改 · 卡上那一行是「章名修改：青绫纸 → 夜巡」，判定那句退到它下面", async () => {
     openChangeList([renameItem()]);
 
-    // 这一族的卡上，抬头是「〈类名〉 · 〈对象名〉」（§2 表「卡」那一列）。判定那句对这一族
-    // 是通用句——十六类长得一模一样——所以它退到下面一行，抬头留给「这一条在动什么」。
+    // 卡的抬头是「类名：标题名」（`cardTitle`，作者 2026-09-23）；章名修改的标题名是「旧名 → 新名」。
+    // 判定那句是通用句——三十类里一大半长得一模一样——所以它退到下面一行，抬头留给「这一条在动什么」。
     expect(
-      await screen.findByText("改章名 · 青绫纸", {}, { timeout: 3000 }),
+      await screen.findByText("章名修改：青绫纸 → 夜巡", {}, { timeout: 3000 }),
     ).toBeInTheDocument();
     // 判定那句还在，只是换了位置：两件事都要说，不是拿一件换掉另一件。
     expect(screen.getByText("这一条可以照原样应用")).toBeInTheDocument();
@@ -1726,7 +1726,7 @@ describe("采纳 · 稿子那一族：删章", () => {
 
   it("删章 · 采纳：走 DELETE /chapters/{id}?tombstone=1，并弹了删章影响确认框；按取消一个 DELETE 都不发", async () => {
     /*
-     * 5174 上：卡上「删章 · 火班」，点「应用」先弹那个「删除「第5章 火班」？会受影响：……」的框——和在侧栏那一章上
+     * 5174 上：卡上「章节删除：火班」（提议那一刻的章名，采纳前后不跳），点「应用」先弹那个「删除「第5章 火班」？会受影响：……」的框——和在侧栏那一章上
      * 点删除是同一个框、同一句话。按取消：卡上照旧是「应用」，作品一个字没动；再点「应用」、按确定，这一章才删掉。
      *
      * 按取消之前已经出门的只有两条读 / 存档：「应用变更前」那个历史点（`ensurePoint` 抬头写明的那个洞，同登场区间
@@ -1734,7 +1734,7 @@ describe("采纳 · 稿子那一族：删章", () => {
      */
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
     const wire = openChangeList([removeItem()]);
-    expect(await screen.findByText("删章 · 火班", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("章节删除：火班", {}, { timeout: 3000 })).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1), { timeout: 3000 });
@@ -1857,7 +1857,7 @@ describe("采纳 · 稿子那一族：删节拍", () => {
     // 5174 上：点「应用」不弹框，「青绫纸」节拍栏里「未拆的信」没了，卡上「已采纳」旁边有「撤回」。
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList([removeItem()], { tombstones: { "stone-b5": b5Stone() } });
-    expect(await screen.findByText("删节拍 · 未拆的信", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("节拍删除：未拆的信", {}, { timeout: 3000 })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
     await adopted(wire, "i1");
 
@@ -2317,11 +2317,11 @@ describe("采纳 · 稿子那一族：拆章", () => {
   };
 
   it("拆章 · 采纳：走 POST /chapters/{id}/split，请求体逐字段对；采纳记录抄回包，卡上有「撤回」", async () => {
-    // 5174 上：卡上「拆章 · 雨夜」，点「应用」，侧栏「拆章卷」多出「火起」排在「雨夜」后面，卡上「已采纳」旁边有「撤回」。
+    // 5174 上：卡上「章节拆分：第N章 雨夜」，点「应用」，侧栏「拆章卷」多出「火起」排在「雨夜」后面，卡上「已采纳」旁边有「撤回」。
     const book = splitBook();
     const response = responseOf(book);
     const wire = openChangeList([splitItem(book)], { split: response }, book, "雨夜");
-    expect(await screen.findByText("拆章 · 雨夜", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText(/^章节拆分：第\d+章 雨夜$/, {}, { timeout: 3000 })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
     await adopted(wire, "i1");
 
@@ -2417,7 +2417,7 @@ describe("采纳 · 稿子那一族：拆章", () => {
     expect(ordered.findIndex((one) => one.id === "sA")).toBe(11);
     const item = splitItem(book);
     openChangeList([item], {}, book, "雨夜");
-    await screen.findByText("拆章 · 雨夜", {}, { timeout: 3000 });
+    await screen.findByText(/^章节拆分：第\d+章 雨夜$/, {}, { timeout: 3000 });
     const row = rowOf(item.rationale);
     const now = within(row).getByRole("region", { name: "现在" });
     const next = within(row).getByRole("region", { name: "改完之后" });
@@ -2518,13 +2518,13 @@ describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
 
   it("合并章 · 一张卡摆完整前后结构，采纳走 POST /chapters/merge、记录抄回包；已采纳旁边「撤回会把这几章拆回原样」", async () => {
     /*
-     * 5174 上：卡上「合并章 · 雨夜、两段」。「现在」那一栏：雨夜 / 两段（行尾一行小字「并进雨夜」）/ 空章；「改完之后」那一栏：
+     * 5174 上：卡上「章节合并：第N章 雨夜、第M章 两段」。「现在」那一栏：雨夜 / 两段（行尾一行小字「并进雨夜」）/ 空章；「改完之后」那一栏：
      * 雨夜 / 空章，没有两段。点「应用」，侧栏「拆章卷」剩 雨夜 / 空章，卡上「已采纳」旁边是「撤回」和一句「撤回会把这几章
      * 拆回原样」。
      */
     const response = { revision: 2, before: chapterBefore, after: chapterAfter };
     const wire = openChangeList([chapterItem()], { merge: response }, book, "雨夜");
-    expect(await screen.findByText("合并章 · 雨夜、两段", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText(/^章节合并：第\d+章 雨夜、第\d+章 两段$/, {}, { timeout: 3000 })).toBeInTheDocument();
     const row = rowOf(chapterItem().rationale);
     const now = within(row).getByRole("region", { name: "现在" });
     const next = within(row).getByRole("region", { name: "改完之后" });
@@ -2577,8 +2577,8 @@ describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
     expect(within(beatRow).queryByText(/撤回会把/)).toBeNull();
   });
 
-  it("合并节拍 · 没动过：「撤回」旁边「撤回会把这几个节拍拆回原样」；面板撤回走 restore-structure，「火」回来", async () => {
-    // 5174 上：已采纳的「合并节拍 · 信、火」点「撤回」，节拍栏回到 雨 / 信 / 火。
+  it("节拍合并 · 没动过：「撤回」旁边「撤回会把这几个节拍拆回原样」；面板撤回走 restore-structure，「火」回来", async () => {
+    // 5174 上：已采纳的「节拍合并：信、火」点「撤回」，节拍栏回到 雨 / 信 / 火。
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList(
       [beatItem({ status: "adopted", application: beatApplication })],

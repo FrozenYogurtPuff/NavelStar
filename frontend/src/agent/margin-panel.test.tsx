@@ -392,10 +392,10 @@ describe("页边协作接进 MarginPanel", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText(`提议改设定卡描述 · ${concept.title} · 在「初始」`),
+        screen.getByText(`概念描述修改 · ${concept.title} · 在「初始」`),
       ).toBeInTheDocument(),
     );
-    expect(screen.queryByText(/提议改设定卡描述 · k1/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/概念描述修改 · k1/)).not.toBeInTheDocument();
   });
 
   it("关系卡的标签从这一头就接上了 —— 摘要里是那一串，不是 rel1", async () => {
@@ -413,15 +413,18 @@ describe("页边协作接进 MarginPanel", () => {
     });
 
     await waitFor(() =>
-      expect(screen.getByText(`提议改设定卡描述 · ${label} · 在「初始」`)).toBeInTheDocument(),
+      expect(screen.getByText(`关系描述修改 · ${label} · 在「初始」`)).toBeInTheDocument(),
     );
-    expect(screen.queryByText(/提议改设定卡描述 · rel1/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/关系描述修改 · rel1/)).not.toBeInTheDocument();
+    // 类名跟着反查回来的 `kind` 走（`KIND_NAMES` 的 `card.description` 分概念 / 关系两个名字）：
+    // 反查那一侧要是把关系写成 `"concept"`，名字照样对得上，只有类名会变成「概念描述修改」。
+    expect(screen.queryByText(/概念描述修改/)).not.toBeInTheDocument();
   });
 
   it("计划节点的标题从这一头就接上了 —— 而且前缀跟着**查到的是什么**走", async () => {
     // 这一条比另外四条多断一件事：**前缀**。反查回来的 `kind` 要是全被写成
     // `"concept"`，名字照样对得上（还是「名册第三十七行」），只有前缀会从
-    // 「提议改计划节点描述」变成「提议改设定卡描述」——只断名字的话这一条会绿。
+    // 「计划节点描述修改」变成「概念描述修改」——只断名字的话这一条会绿。
     const node = work.nodes.find((item) => item.id === "n2");
     if (node === undefined) throw new Error("fixture broken: 计划树里没有 n2");
 
@@ -433,12 +436,12 @@ describe("页边协作接进 MarginPanel", () => {
     });
 
     await waitFor(() =>
-      expect(screen.getByText(`提议改计划节点描述 · ${node.title}`)).toBeInTheDocument(),
+      expect(screen.getByText(`计划节点描述修改 · ${node.title}`)).toBeInTheDocument(),
     );
-    expect(screen.queryByText(/提议改计划节点描述 · n2/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/计划节点描述修改 · n2/)).not.toBeInTheDocument();
     // 前缀那一半：查到的是计划节点，就不许印成设定卡。
     expect(
-      screen.queryByText(new RegExp(`提议改设定卡描述 · ${node.title}`)),
+      screen.queryByText(new RegExp(`概念描述修改 · ${node.title}`)),
     ).not.toBeInTheDocument();
   });
 
@@ -483,7 +486,7 @@ describe("页边协作接进 MarginPanel", () => {
 
     await waitFor(() =>
       expect(
-        screen.getByText(`提议删计划节点 · ${node.title}（带 2 个子节点）`),
+        screen.getByText(`计划节点删除 · ${node.title}（带 2 个子节点）`),
       ).toBeInTheDocument(),
     );
     expect(screen.queryByText(/（带 3 个子节点）/)).not.toBeInTheDocument();
@@ -504,7 +507,7 @@ describe("页边协作接进 MarginPanel", () => {
     });
 
     await waitFor(() =>
-      expect(screen.getByText(`提议删计划节点 · ${node.title}`)).toBeInTheDocument(),
+      expect(screen.getByText(`计划节点删除 · ${node.title}`)).toBeInTheDocument(),
     );
     expect(screen.queryByText(/带 0 个子节点/)).not.toBeInTheDocument();
   });
@@ -522,9 +525,9 @@ describe("页边协作接进 MarginPanel", () => {
     // 来（那时 c2 就叫「第二章 名册」），号归系统管之后由 `lookupChapterName`
     // 走 `chapterLabel` 拼——所以这里写死「第2章 名册」，不去读 `chapter.title`。
     await waitFor(() =>
-      expect(screen.getByText("提议改 第2章 名册 · 「墨点」")).toBeInTheDocument(),
+      expect(screen.getByText("正文修改 · 第2章 名册 · 「墨点」")).toBeInTheDocument(),
     );
-    expect(screen.queryByText(/提议改 c2/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/正文修改 · c2/)).not.toBeInTheDocument();
   });
 
   /*

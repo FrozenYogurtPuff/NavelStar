@@ -57,14 +57,14 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   read_context_list: "重算上下文清单",
   // 提议的那几个。动词跟摘要句一致：加 / 挪 / 改 / 删 / 建 / 移，各是各的。
   propose_writing_rule: "提议加写作守则",
-  propose_material: "资料卡提议",
+  propose_material: "资料提议",
   propose_text_change: "提议改正文",
   propose_chapter: "章提议",
   propose_chapter_structure: "章结构提议",
   propose_beat: "节拍提议",
   propose_beat_structure: "节拍结构提议",
   propose_time_point: "时间点提议",
-  propose_card: "设定卡提议",
+  propose_card: "概念 / 关系提议",
   propose_plan_node: "计划节点提议",
   propose_relation: "关系提议",
   /*

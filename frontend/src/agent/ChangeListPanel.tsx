@@ -28,8 +28,8 @@ import {
   parseApplication,
   paragraphTargetLabel,
   proposedText,
-  recordCardParts,
-  recordCardTitle,
+  cardNameParts,
+  cardTitle,
   settledShow,
   type TombstoneRead,
   type UndoApply,
@@ -884,7 +884,7 @@ function Item({
    * 这一族的 `apply.to` 不是 `"chapter"`，所以 `onScreen` 恒为 `null`，抬头那一处永远走
    * 普通 `<p>` 那一支——这一行不会跑进那颗预览按钮里去当它的可及名字。
    */
-  const recordLine = recordCardTitle(item, work);
+  const recordLine = cardTitle(item, work);
   const title = (
     <>
       {recordLine ?? (stacked ? stackedHeadline(place.index) : headline(verdict))}
@@ -1318,7 +1318,7 @@ function SettledItem({
       : show.of === "detail"
         ? { of: "faces", faces: facesFromDetail(show.detail) }
         : { of: "missing", detail: show.detail };
-  const recordLine = recordCardTitle(item, work);
+  const recordLine = cardTitle(item, work);
   /** 段号那一路的落点话（T4），同待处理那张卡。 */
   const paragraphLabel = paragraphTargetLabel(item);
   const outcomeNote = typeof item.outcomeNote === "string" && item.outcomeNote !== "" ? item.outcomeNote : null;
@@ -1731,7 +1731,7 @@ function foldRows(items: ChangeItemView[], work: WorkText): Merged {
  * **只管显示**：这里没有任何一条路通到 `ChangeApply`，采纳照旧逐条走展开之后那几张卡。
  */
 type CategoryRowData = {
-  /** 类名：注册表那一行自己说的（`recordCardParts`），这一层不认识任何 kind 的名字。 */
+  /** 类名：注册表那一行自己说的（`cardNameParts`），这一层不认识任何 kind 的名字。 */
   name: string;
   /** 这一类的全部条目，按提议顺序。 */
   items: ChangeItemView[];
@@ -1771,28 +1771,39 @@ const NAME_BUDGET = 24;
  * 「这一行底下还有多少我没看见」。少报一条，他就永远不知道那一条存在。
  */
 export function fitNames(subjects: readonly (string | null)[]): { shown: string[]; rest: number } {
-  const named = subjects.filter((one): one is string => one !== null && one !== "");
+  /*
+    **同一个标题名只摆一次，后面记「×N」**（CONTROL 2026-09-23：一轮里改同一章正文三处，合成「第3章 青绫纸 ×3」，别摆三遍）。
+    按第一次出现的次序。
+  */
+  const counts = new Map<string, number>();
+  for (const one of subjects) {
+    if (one === null || one === "") continue;
+    counts.set(one, (counts.get(one) ?? 0) + 1);
+  }
   const shown: string[] = [];
   let used = 0;
-  for (const one of named) {
+  let represented = 0;
+  for (const [one, count] of counts) {
+    const label = count > 1 ? `${one} ×${count}` : one;
     // 第一个无论多长都摆：一个名字都不摆的那一行，作者只能看见一个数。
-    if (shown.length > 0 && used + one.length + 1 > NAME_BUDGET) break;
-    shown.push(one);
-    used += one.length + 1;
+    if (shown.length > 0 && used + label.length + 1 > NAME_BUDGET) break;
+    shown.push(label);
+    used += label.length + 1;
+    represented += count;
   }
   /*
-    **没摆下的按整类算**（`subjects.length`），不是按「有名字的那几条」（`named.length`）：
-    没有对象名的那几条在行上同样看不见，而作者拿这个数回答的是「这一行底下一共还有几条
-    我没看见」。按 `named` 算会**少报**——少报的那几条他永远不知道存在。
+    **没摆下的按整类算**（`subjects.length`），不是按「有名字的那几条」：没有对象名的那几条在行上同样看不见，而作者拿这个数
+    回答的是「这一行底下一共还有几条我没看见」。按有名字的算会**少报**——少报的那几条他永远不知道存在。「×N」那一个名字
+    代表了 N 条，减掉的是 N，不是 1：摆出来的 + 还有的 = 这一类一共几条，这个口径不变。
 
     ~~「比如加进写作守则」~~：那个例子是错的，整类的 `subject` 都是 `null`，走的是上面
     `shown.length === 0` 那一支，`rest` 压根不参与。今天没有哪一类会混，理由和这个函数
     为什么要导出写在它头上。
   */
-  return { shown, rest: subjects.length - shown.length };
+  return { shown, rest: subjects.length - represented };
 }
 
-/** 合起来那一行上那句话：`新资料卡：A；B；C……还有 12 条`。 */
+/** 合起来那一行上那句话：`资料新增：A；B；C……还有 12 条`、`正文修改：第3章 青绫纸 ×3`。 */
 function categoryHeadline(row: CategoryRowData): string {
   if (row.shown.length === 0) return `${row.name} · ${row.items.length} 条`;
   const rest = row.rest > 0 ? `……还有 ${row.rest} 条` : "";
@@ -1834,7 +1845,7 @@ export function groupStatusSentence(statuses: readonly ChangeStatus[]): string {
  * 读的是**活的清单**：名字可能被作者改过（`editedByAuthor`），状态更是一直在变。
  */
 function GroupSummary({ items, work }: { items: ChangeItemView[]; work: WorkText }) {
-  const parts = items.map((item) => recordCardParts(item, work));
+  const parts = items.map((item) => cardNameParts(item, work));
   const name = parts.find((one) => one !== null)?.name ?? null;
   const row: CategoryRowData | null =
     name === null ? null : { name, items, ...fitNames(parts.map((one) => one?.subject ?? null)) };

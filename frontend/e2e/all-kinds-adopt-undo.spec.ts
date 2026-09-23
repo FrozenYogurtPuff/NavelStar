@@ -19,29 +19,42 @@ import { startSampleWorld, type World } from "./lib/world";
 
 type ProposalCase = {
   readonly kind: string;
-  readonly title?: string;
+  readonly title?: string | RegExp;
 };
 
+/*
+  卡上那一行是「类名：标题名」（`changeList.ts` 的 `KIND_NAMES` / `cardTitle`，作者 2026-09-23）。几处标题名的取法：
+  - 章名修改：「旧名 → 新名」，旧名取提议那一刻的 `base.title`；
+  - 章节移动 / 拆分 / 合并：章还在就摆它的 `label`（「第N章 名字」）——样例书卷一六章、卷二两章，认纸是第 8 章。
+    采纳之后号会变（挪走），撤回之后回来；卡按标题找是惰性的，撤回后再找那一下拿到的还是这一个号；
+  - 章节删除：提议那一刻记下的章名（`base.title`），不带号——采纳后章没了、号也跟着没了，抬头不该跳；
+  - 节拍新增 / 章节新增：新东西自己的名字（payload 的 `title`），不再是「在〈章〉」/ 卷名；
+  - 写作守则新增：守则的前 14 个字，超出补「…」。两条守则的标题名因此不同，那条区分文字留着不碍事。
+*/
 const PROPOSALS = [
-  { kind: "chapter.rename", title: "改章名 · 对质" },
-  { kind: "chapter.move", title: "挪章 · 认纸" },
-  { kind: "chapter.remove", title: "删章 · 旧档重启" },
-  { kind: "chapter.split", title: "拆章 · 青绫纸" },
+  { kind: "chapter.rename", title: "章名修改：对质 → 对质（T11）" },
+  { kind: "chapter.move", title: "章节移动：第8章 认纸" },
+  { kind: "chapter.remove", title: "章节删除：旧档重启" },
+  { kind: "chapter.split", title: "章节拆分：第3章 青绫纸" },
   { kind: "chapter.merge" },
-  { kind: "beat.add", title: "新添节拍 · 在入司" },
-  { kind: "beat.remove", title: "删节拍 · 旧档" },
-  { kind: "beat.move", title: "挪节拍 · 名册" },
-  { kind: "beat.range", title: "改节拍范围 · 夜试" },
-  { kind: "beat.split", title: "拆节拍 · 南市火光" },
+  { kind: "beat.add", title: "节拍新增：T11新增节拍" },
+  { kind: "beat.remove", title: "节拍删除：旧档" },
+  { kind: "beat.move", title: "节拍移动：名册" },
+  { kind: "beat.range", title: "节拍范围修改：夜试" },
+  { kind: "beat.split", title: "节拍拆分：南市火光" },
   { kind: "beat.merge" },
-  { kind: "material.edit", title: "改资料卡 · 唐代巡夜职掌摘录" },
-  { kind: "writing.rule.add", title: "加进写作守则" },
-  { kind: "chapter.add", title: "新添一章 · 卷外" },
-  { kind: "material.add", title: "新资料卡 · T11撤回验收资料" },
-  // 第 16 类。卡上那一行标题的后半截是**这张新卡的标题**（`cardAddSubject`：卡还不存在，
-  // 查不到现名），夹具里那一条 `propose_card` 给的就是「T11新人物」。
-  { kind: "card.add", title: "新建设定卡 · T11新人物" },
+  { kind: "material.edit", title: "资料修改：唐代巡夜职掌摘录" },
+  { kind: "writing.rule.add", title: "写作守则新增：T11 撤回验收期间保持样例…" },
+  { kind: "chapter.add", title: "章节新增：T11样例新增章" },
+  { kind: "material.add", title: "资料新增：T11撤回验收资料" },
+  // 第 16 类。标题名是**这张新卡的标题**（`cardAddSubject`：卡还不存在，查不到现名），夹具里那一条
+  // `propose_card` 给的就是「T11新人物」。
+  { kind: "card.add", title: "概念新增：T11新人物" },
 ] as const satisfies readonly ProposalCase[];
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 const test = base.extend<{ world: World; fixture: FixtureResult }>({
   world: async ({}, use) => {
@@ -161,7 +174,7 @@ async function visibleTitle(
   fixture: FixtureResult,
   proposal: ProposalCase,
   work: JsonObject,
-): Promise<string> {
+): Promise<string | RegExp> {
   if (proposal.title !== undefined) return proposal.title;
   const item = (await changeItems(world, fixture)).find(
     (entry) => entry.kind === proposal.kind
@@ -172,11 +185,13 @@ async function visibleTitle(
   const chapters = Array.isArray(work["chapters"]) ? (work["chapters"] as JsonObject[]) : [];
   if (proposal.kind === "chapter.merge") {
     const ids = strings(item.payload["chapterIds"], "chapterIds");
+    // 卡上一章叫「第3章 青绫纸」（`ChapterNow.label`）：第几章是按全书叙事顺序排出来的，这里不另算一遍，只认「第N章 名字」。
     const names = ids.map((id) => {
       const chapter = chapters.find((entry) => entry["id"] === id);
-      return typeof chapter?.["title"] === "string" ? chapter["title"] : id;
+      const title = typeof chapter?.["title"] === "string" ? chapter["title"] : id;
+      return `第\\d+章 ${escapeRegExp(title)}`;
     });
-    return `合并章 · ${names.join("、")}`;
+    return new RegExp(`^章节合并：${names.join("、")}$`);
   }
   if (proposal.kind === "beat.merge") {
     const ids = strings(item.payload["beatIds"], "beatIds");
@@ -187,7 +202,7 @@ async function visibleTitle(
       const beat = beats.find((entry) => entry["id"] === id);
       return typeof beat?.["title"] === "string" ? beat["title"] : id;
     });
-    return `合并节拍 · ${names.join("、")}`;
+    return `节拍合并：${names.join("、")}`;
   }
   throw new Error(`${proposal.kind} has no visible-title rule`);
 }
@@ -224,7 +239,7 @@ function withoutWriteTimes(value: unknown): unknown {
   );
 }
 
-function cardByTitle(page: Page, title: string, distinguishingText?: string) {
+function cardByTitle(page: Page, title: string | RegExp, distinguishingText?: string) {
   const cards = page.getByText(title, { exact: true }).locator("xpath=ancestor::li[1]");
   return distinguishingText === undefined
     ? cards

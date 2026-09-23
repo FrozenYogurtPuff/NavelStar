@@ -21,7 +21,7 @@ import {
   foldChanges,
   mergeChange,
   proposedText,
-  recordCardTitle,
+  cardTitle,
   STRUCTURE_ROWS,
   structureWindow,
   type StructureLine,
@@ -3618,7 +3618,7 @@ describe("稿子那一族 · 新建设定卡", () => {
 
 describe("稿子那一族 · 新添节拍", () => {
   it("新添节拍 · 五行只摆新值，「范围」引的是那一段文字，采纳交出的是 beatAdd", () => {
-    // 做完之后 5174 上：卡上是「新添节拍 · 在青绫纸」，底下五行，**只有新值**，左边不摆
+    // 做完之后 5174 上：卡上是「节拍新增：火光」，底下五行，**只有新值**，左边不摆
     // 那一排「（无）」（原来是摆的，`card.add` 那一笔按 `bc3e270` 的规矩一起治了）。
     const verdict = assess(addBeatItem(), beatWork());
 
@@ -3733,7 +3733,7 @@ describe("稿子那一族 · 新添节拍", () => {
 
 describe("稿子那一族 · 改节拍范围", () => {
   it("改节拍范围 · 「范围」一行旧 → 新，两侧都是引文；采纳交出的是 beatRange", () => {
-    // 5174 上：卡上是「改节拍范围 · 未拆的信」，一行
+    // 5174 上：卡上是「节拍范围修改：未拆的信」，一行
     // 「范围：从「信是用旧年的青绫」到「在北衙内库里有。」 → 「可火光已经亮了。」」。
     const verdict = assess(rangeBeatItem(), beatWork());
 
@@ -3841,7 +3841,7 @@ describe("稿子那一族 · 改节拍范围", () => {
 
 describe("稿子那一族 · 挪章", () => {
   it("挪章 · 两行「所在卷」「排在谁后面」，前一侧是现在的卷与前一章；采纳交出的是 chapterMove", () => {
-    // 做完之后 5174 上：卡上是「挪章 · 青绫纸」，底下两行
+    // 做完之后 5174 上：卡上是「章节移动：第3章 青绫纸」，底下两行
     // 「所在卷：卷一 · 青绫 → 卷二 · 未名」「排在谁后面：名册 → 旧档重启」。
     const verdict = assess(moveChapterItem(), chapterMoveWork());
 
@@ -3862,7 +3862,7 @@ describe("稿子那一族 · 挪章", () => {
   });
 
   it("挪章 · 两行一律照摆：同卷里挪「所在卷」两侧一样，挪到卷外最前「排在谁后面」两侧都空", () => {
-    // 5174 上：「挪章 · 入司」——「所在卷：卷一 · 青绫 → 卷一 · 青绫」「排在谁后面：（无） → 名册」。
+    // 5174 上：「章节移动：第1章 入司」——「所在卷：卷一 · 青绫 → 卷一 · 青绫」「排在谁后面：（无） → 名册」。
     const within = assess(
       moveChapterItem({ payload: { chapterId: "c1", volumeId: "v1", afterId: "c2" } }),
       chapterMoveWork(),
@@ -3872,7 +3872,7 @@ describe("稿子那一族 · 挪章", () => {
     expect(within.detail.before["volumeId"]).toEqual({ label: "所在卷", value: "卷一 · 青绫" });
     expect(within.detail.after["volumeId"]).toEqual({ label: "所在卷", value: "卷一 · 青绫" });
 
-    // 卷外那一组写「卷外」（和「过程」里「提议挪章 · … · 到卷外」同一个词），不是「（无）」。
+    // 卷外那一组写「卷外」（和「过程」里「章节移动 · … · 到卷外」同一个词），不是「（无）」。
     const outside = assess(
       moveChapterItem({ payload: { chapterId: "c7", volumeId: null, afterId: null } }),
       chapterMoveWork(),
@@ -3948,7 +3948,7 @@ describe("稿子那一族 · 挪章", () => {
 
 describe("稿子那一族 · 挪节拍", () => {
   it("挪节拍 · 一行「排在谁后面」，前一侧是它现在前面那一个；采纳交出的是 beatMove", () => {
-    // 做完之后 5174 上：卡上是「挪节拍 · 雨停」，一行「排在谁后面：（无） → 未拆的信」。
+    // 做完之后 5174 上：卡上是「节拍移动：雨停」，一行「排在谁后面：（无） → 未拆的信」。
     const verdict = assess(moveBeatItem(), beatMoveWork());
 
     expect(verdict.outcome).toBe("ready");
@@ -4002,7 +4002,7 @@ describe("稿子那一族 · 挪节拍", () => {
 
 describe("稿子那一族 · 删章", () => {
   it("删章 · 卡上一行「章：整章 → 删除」，采纳交出的是 chapterRemove", () => {
-    // 做完之后 5174 上：卡上是「删章 · 青绫纸」，底下一行「章　~~整章~~ → 删除」，有「应用」。
+    // 做完之后 5174 上：卡上是「章节删除：青绫纸」，底下一行「章　~~整章~~ → 删除」，有「应用」。
     // 连带删掉几个节拍、几处对应正文**不在卡上**，按「应用」时弹的那个删章确认框里说。
     const verdict = assess(removeChapterItem(), chapterWork());
 
@@ -4047,7 +4047,7 @@ describe("稿子那一族 · 删章", () => {
 
 describe("稿子那一族 · 删节拍", () => {
   it("删节拍 · 卡上一行「节拍：整条 → 删除」，采纳交出的是 beatRemove", () => {
-    // 5174 上：卡上是「删节拍 · 未拆的信」，底下一行「节拍　~~整条~~ → 删除」。
+    // 5174 上：卡上是「节拍删除：未拆的信」，底下一行「节拍　~~整条~~ → 删除」。
     const verdict = assess(removeBeatItem(), beatWork());
 
     expect(verdict.outcome).toBe("ready");
@@ -4079,7 +4079,7 @@ describe("稿子那一族 · 删节拍", () => {
 describe("稿子那一族 · 拆章", () => {
   it("拆章 · 一张卡摆完整前后结构", () => {
     /*
-     * 5174 上：卡上「拆章 · 雨夜」，底下两栏。「现在」：雨夜（10 字）· 3 个节拍 / 两段 / 空章，雨夜那一行底色轻标；
+     * 5174 上：卡上「章节拆分：雨夜」，底下两栏。「现在」：雨夜（10 字）· 3 个节拍 / 两段 / 空章，雨夜那一行底色轻标；
      * 「改完之后」：雨夜（7 字）· 2 个节拍 / 火起（3 字）· 1 个节拍 / 两段 / 空章，前两行轻标；一行小字「有 2 处对应正文
      * 跟着挪」。**整卷那一组都在**，不是只画变了的那一章——作者要看出新章落在谁和谁中间。
      */
@@ -4180,7 +4180,7 @@ describe("稿子那一族 · 拆章", () => {
 
 describe("稿子那一族 · 拆节拍", () => {
   it("拆节拍 · 一张卡摆完整前后结构：引文用 quoteBeatRange，范围变的那几行标出来", () => {
-    // 5174 上：卡上「拆节拍 · 两段一起」。「现在」：两段一起 ·「一段。 二段。」（轻标）；「改完之后」：两段一起 ·「一段。 」、
+    // 5174 上：卡上「节拍拆分：两段一起」。「现在」：两段一起 ·「一段。 二段。」（轻标）；「改完之后」：两段一起 ·「一段。 」、
     // 二段 ·「二段。」，两行都轻标；一行小字「有 1 处对应正文跟着挪」。
     const verdict = assess(splitBeatItem(), splitWork());
     expect(verdict.outcome).toBe("ready");
@@ -4217,7 +4217,7 @@ describe("稿子那一族 · 合并章", () => {
 
   it("合并章 · 一张卡摆完整前后结构：被并掉的章在「现在」栏标出、「改完之后」栏没有", () => {
     /*
-     * 5174 上：卡上「合并章 · 雨夜、两段」，两栏。「现在」：雨夜（10 字）· 3 个节拍 / 两段（6 字）· 1 个节拍，底下一行小字
+     * 5174 上：卡上「章节合并：雨夜、两段」，两栏。「现在」：雨夜（10 字）· 3 个节拍 / 两段（6 字）· 1 个节拍，底下一行小字
      * 「并进雨夜」/ 空章，前两行轻标；「改完之后」：雨夜（16 字）· 4 个节拍（轻标）/ 空章——**两段那一行没有了**；一行小字
      * 「有 2 处对应正文跟着挪」。
      */
@@ -4295,7 +4295,7 @@ describe("稿子那一族 · 合并节拍", () => {
 
   it("合并节拍 · 一张卡摆完整前后结构：被并掉的节拍在「现在」栏标出、「改完之后」栏没有", () => {
     /*
-     * 5174 上：卡上「合并节拍 · 信、火」。「现在」：雨 ·「雨夜。」/ 信 ·「信到了。」（轻标）/ 火 ·「火起。」（轻标，底下一行
+     * 5174 上：卡上「节拍合并：信、火」。「现在」：雨 ·「雨夜。」/ 信 ·「信到了。」（轻标）/ 火 ·「火起。」（轻标，底下一行
      * 「并进信」）；「改完之后」：雨 ·「雨夜。」/ 信 ·「信到了。 火起。」（轻标）；一行小字「有 2 处对应正文跟着挪」。
      */
     const verdict = assess(mergeBeatItem(), splitWork());
@@ -4352,39 +4352,50 @@ describe("稿子那一族 · 合并节拍", () => {
   });
 });
 
-describe("稿子那一族 · 卡上那一行标题", () => {
-  it("删章 / 删节拍 · 抬头是 base 里的名字：已经删了也写得出；base 没有名字就摆 id", () => {
-    // 章已经不在了，卡上照样是「删章 · 青绫纸」——不从作品里查（查不到）。
-    expect(recordCardTitle(removeChapterItem(), chapterWork({ chapter: () => undefined }))).toBe(
-      "删章 · 青绫纸",
+describe("卡上那一行标题「类名：标题名」", () => {
+  it("章节删除 / 节拍删除 · 标题名只取提议那一刻的名字（base），采纳前后不跳；base 没有名字就摆 id", () => {
+    // 章已经不在了，卡上照样是「章节删除：青绫纸」——base 里提议那一刻的名字。
+    expect(cardTitle(removeChapterItem(), chapterWork({ chapter: () => undefined }))).toBe(
+      "章节删除：青绫纸",
     );
-    // 作者后来改过名：抬头仍是提议那一刻的名字（base），说的是 AI 当时要删的那一章。
+    // 作者后来改过名、或者章还在（有「第3章」那个说法）：抬头照样是提议那一刻的名字——删掉之后查不到现名，采纳前后
+    // 抬头不该跟着从「第3章 青绫纸」跳成「青绫纸」。
     expect(
-      recordCardTitle(
+      cardTitle(
         removeChapterItem(),
         chapterWork({ chapter: () => chapterNow({ id: "c1", title: "夜巡" }) }),
       ),
-    ).toBe("删章 · 青绫纸");
-    expect(recordCardTitle(removeBeatItem(), beatWork({ beat: () => undefined }))).toBe(
-      "删节拍 · 未拆的信",
+    ).toBe("章节删除：青绫纸");
+    expect(
+      cardTitle(
+        removeChapterItem(),
+        chapterWork({ chapter: () => chapterNow({ id: "c1", title: "青绫纸", label: "第3章 青绫纸" }) }),
+      ),
+    ).toBe("章节删除：青绫纸");
+    // 节拍删除照旧只取 base 里的名字。
+    expect(cardTitle(removeBeatItem(), beatWork({ beat: () => undefined }))).toBe(
+      "节拍删除：未拆的信",
     );
-    // S0-a 之前提的旧条目，base 里没有名字：摆 id，不是一片空白。
-    expect(recordCardTitle(removeChapterItem({ base: { chapterId: "c1", siblings: [] } }), chapterWork())).toBe(
-      "删章 · c1",
-    );
-    expect(recordCardTitle(removeBeatItem({ base: {} }), beatWork())).toBe("删节拍 · b5");
+    // S0-a 之前提的旧条目，base 里没有名字、章也不在了：摆 id，不是一片空白。
+    expect(
+      cardTitle(
+        removeChapterItem({ base: { chapterId: "c1", siblings: [] } }),
+        chapterWork({ chapter: () => undefined }),
+      ),
+    ).toBe("章节删除：c1");
+    expect(cardTitle(removeBeatItem({ base: {} }), beatWork())).toBe("节拍删除：b5");
   });
 
-  it("拆章 / 拆节拍 · 抬头是现在的名字；已经不在就退回 base 里那一份", () => {
-    expect(recordCardTitle(splitChapterItem(), splitWork())).toBe("拆章 · 雨夜");
-    expect(recordCardTitle(splitBeatItem(), splitWork())).toBe("拆节拍 · 两段一起");
+  it("章节拆分 / 节拍拆分 · 标题名是现在的名字；已经不在就退回 base 里那一份", () => {
+    expect(cardTitle(splitChapterItem(), splitWork())).toBe("章节拆分：雨夜");
+    expect(cardTitle(splitBeatItem(), splitWork())).toBe("节拍拆分：两段一起");
     const gone = { ...splitBookNow, chapters: splitBookNow.chapters.filter((one) => one.id !== "sA") };
-    expect(recordCardTitle(splitChapterItem(), splitWork(gone))).toBe("拆章 · 雨夜");
+    expect(cardTitle(splitChapterItem(), splitWork(gone))).toBe("章节拆分：雨夜");
   });
 
-  it("合并章 / 合并节拍 · 抬头是参与者按先后用「、」连起来；不在的退回 base 里的名字", () => {
-    expect(recordCardTitle(mergeChapterItem(), splitWork())).toBe("合并章 · 雨夜、两段");
-    expect(recordCardTitle(mergeBeatItem(), splitWork())).toBe("合并节拍 · 信、火");
+  it("章节合并 / 节拍合并 · 标题名是参与者按先后用「、」连起来；不在的退回 base 里的名字", () => {
+    expect(cardTitle(mergeChapterItem(), splitWork())).toBe("章节合并：雨夜、两段");
+    expect(cardTitle(mergeBeatItem(), splitWork())).toBe("节拍合并：信、火");
     // 两段已经不在：这一格退回 base 里那一份名字，雨夜照旧是现名。
     const renamed: Work = {
       ...splitBookNow,
@@ -4392,84 +4403,108 @@ describe("稿子那一族 · 卡上那一行标题", () => {
         .filter((one) => one.id !== "sB")
         .map((one) => (one.id === "sA" ? { ...one, title: "雨夜（改）" } : one)),
     };
-    expect(recordCardTitle(mergeChapterItem(), splitWork(renamed))).toBe("合并章 · 雨夜（改）、两段");
+    expect(cardTitle(mergeChapterItem(), splitWork(renamed))).toBe("章节合并：雨夜（改）、两段");
   });
 
-  it("卡上那一行是「〈类名〉 · 〈对象名〉」，三类都有", () => {
-    expect(recordCardTitle(renameChapterItem(), chapterWork())).toBe("改章名 · 青绫纸");
-    expect(recordCardTitle(editMaterialItem(), materialWork())).toBe("改资料卡 · 巡夜司规矩");
-    // 守则不挂在任何东西底下，没有「哪一个」可说——这一行就只有类名。
-    expect(recordCardTitle(addRuleItem(), work())).toBe("加进写作守则");
+  it("卡上那一行是「类名：标题名」，三类都有", () => {
+    expect(cardTitle(renameChapterItem(), chapterWork())).toBe("章名修改：青绫纸 → 夜巡");
+    expect(cardTitle(editMaterialItem(), materialWork())).toBe("资料修改：巡夜司规矩");
+    // ~~守则没有「哪一个」可说，这一行就只有类名~~：标题名是守则的前 14 个字。
+    expect(cardTitle(addRuleItem(), work())).toBe("写作守则新增：别写回忆杀。");
   });
 
-  it("对象名取的是现名；对象已经不在，也写得出是哪一个", () => {
-    // 章还在：摆的是**它现在叫什么**，不是提议那一刻那个——作者要认的是他屏幕上那一章。
+  it("写作守则新增 · 标题名是守则的前 14 个字，超出补「…」；没有字就只摆类名", () => {
+    const long = addRuleItem({
+      payload: { ruleId: "r1", text: "  写对话时不要让人物互相复述对方刚说过的话。  " },
+    });
+    expect(cardTitle(long, work())).toBe("写作守则新增：写对话时不要让人物互相复述对…");
+    // 正好 14 个字：不补「…」。
+    const exact = addRuleItem({ payload: { ruleId: "r1", text: "一二三四五六七八九十甲乙丙丁" } });
+    expect(cardTitle(exact, work())).toBe("写作守则新增：一二三四五六七八九十甲乙丙丁");
+    expect(cardTitle(addRuleItem({ payload: { ruleId: "r1", text: "   " } }), work())).toBe("写作守则新增");
+  });
+
+  it("章名修改 · 标题名是「旧名 → 新名」，旧名取提议那一刻的（base）；对象已经不在，也写得出是哪一个", () => {
+    // ~~章还在：摆的是它现在叫什么~~：旧名取 `base.title`——采纳之后作品里已经是新名，拿现名当「旧」
+    // 就成了「夜巡 → 夜巡」。
     const renamed = chapterWork({
       chapter: (id) => (id === "c1" ? chapterNow({ id: "c1", title: "青绫纸（改）" }) : undefined),
     });
-    expect(recordCardTitle(renameChapterItem(), renamed)).toBe("改章名 · 青绫纸（改）");
+    expect(cardTitle(renameChapterItem(), renamed)).toBe("章名修改：青绫纸 → 夜巡");
+    const adopted = chapterWork({
+      chapter: (id) => (id === "c1" ? chapterNow({ id: "c1", title: "夜巡" }) : undefined),
+    });
+    expect(cardTitle(renameChapterItem(), adopted)).toBe("章名修改：青绫纸 → 夜巡");
 
-    // 章删了：退回提议那一刻的名字（`base.title`），不是一片空白、也不是一串 id。
-    expect(recordCardTitle(renameChapterItem(), chapterWork({ chapter: () => undefined }))).toBe(
-      "改章名 · 青绫纸",
+    // 章删了：旧名照样是提议那一刻的名字（`base.title`），不是一片空白、也不是一串 id。
+    expect(cardTitle(renameChapterItem(), chapterWork({ chapter: () => undefined }))).toBe(
+      "章名修改：青绫纸 → 夜巡",
+    );
+    // base 里没有旧名（旧条目）：退回现名，再退回 id。
+    expect(cardTitle(renameChapterItem({ base: {} }), chapterWork())).toBe("章名修改：青绫纸 → 夜巡");
+    expect(cardTitle(renameChapterItem({ base: {} }), chapterWork({ chapter: () => undefined }))).toBe(
+      "章名修改：c1 → 夜巡",
     );
     // 资料卡的 `base` 里没有标题，翻不出就**原样摆 id**（§3.3），不回 `null`。
-    expect(recordCardTitle(editMaterialItem(), materialWork({ material: () => undefined }))).toBe(
-      "改资料卡 · m1",
+    expect(cardTitle(editMaterialItem(), materialWork({ material: () => undefined }))).toBe(
+      "资料修改：m1",
     );
   });
 
-  it("新添一章 · 抬头是卷名；卷外那一组写「卷外」", () => {
-    expect(recordCardTitle(addChapterItem(), chapterAddWork())).toBe("新添一章 · 卷二 · 未名");
-
-    // 卷外那一组写「卷外」，和「过程」里那句「提议新添一章 · 到卷外 · …」同一个词
-    // （`toolSummary.ts`）——两处同一句话，作者不必学两套。**不写「未分卷」**：那是侧栏
-    // 那棵树的桶名，那个桶还会把指着已删卷的章一起收进去，不是同一组。
+  it("章节新增 · 标题名是新章的名字（payload.title），不再是卷名", () => {
+    // ~~「新添一章 · 卷二 · 未名」、卷外写「卷外」~~：作者 2026-09-23 的规则是「类名：标题名」，标题名是这一章自己。
+    // 卷写在卡上「所在卷」那一格，和「过程」里那句「章节新增 · 到卷外 · …」（`toolSummary.ts`）。
+    expect(cardTitle(addChapterItem(), chapterAddWork())).toBe("章节新增：过渡");
     const outside = addChapterItem({
       payload: { ...addChapterItem().payload, volumeId: null },
     });
-    expect(recordCardTitle(outside, chapterAddWork())).toBe("新添一章 · 卷外");
-
-    // 卷已经删了：原样摆 id，不是一片空白（`base` 是 `{}`，没有卷名可退回）。
-    const gone = addChapterItem({
-      payload: { ...addChapterItem().payload, volumeId: "v404" },
+    expect(cardTitle(outside, chapterAddWork())).toBe("章节新增：过渡");
+    // 没给名字：只摆类名，不摆一个空的「：」。
+    const untitled = addChapterItem({
+      payload: { ...addChapterItem().payload, title: "" },
     });
-    expect(recordCardTitle(gone, chapterAddWork())).toBe("新添一章 · v404");
+    expect(cardTitle(untitled, chapterAddWork())).toBe("章节新增");
   });
 
-  it("新资料卡 · 抬头是 payload 里那个标题（卡还不存在，查不到「现名」）", () => {
-    expect(recordCardTitle(addMaterialItem(), materialWork())).toBe("新资料卡 · 南市火情备忘");
+  it("资料新增 · 标题名是 payload 里那个标题（卡还不存在，查不到「现名」）", () => {
+    expect(cardTitle(addMaterialItem(), materialWork())).toBe("资料新增：南市火情备忘");
   });
 
-  it("新添节拍 · 抬头是「在〈章名〉」；章已经删了就摆 id", () => {
-    expect(recordCardTitle(addBeatItem(), beatWork())).toBe("新添节拍 · 在青绫纸");
-    // `base` 是 `{}`，没有章名可退回。
-    expect(recordCardTitle(addBeatItem(), beatWork({ chapter: () => undefined }))).toBe(
-      "新添节拍 · 在c3",
+  it("节拍新增 · 标题名是新节拍的名字（payload.title），章已经删了也一样", () => {
+    // ~~「新添节拍 · 在青绫纸」~~：标题名是这个节拍自己。
+    expect(cardTitle(addBeatItem(), beatWork())).toBe("节拍新增：火光");
+    expect(cardTitle(addBeatItem(), beatWork({ chapter: () => undefined }))).toBe("节拍新增：火光");
+  });
+
+  it("节拍范围修改 · 标题名是节拍现在的名字；节拍已经删了就摆 id", () => {
+    expect(cardTitle(rangeBeatItem(), beatWork())).toBe("节拍范围修改：未拆的信");
+    expect(cardTitle(rangeBeatItem(), beatWork({ beat: () => undefined }))).toBe(
+      "节拍范围修改：b5",
     );
   });
 
-  it("改节拍范围 · 抬头是节拍现在的名字；节拍已经删了就摆 id", () => {
-    expect(recordCardTitle(rangeBeatItem(), beatWork())).toBe("改节拍范围 · 未拆的信");
-    expect(recordCardTitle(rangeBeatItem(), beatWork({ beat: () => undefined }))).toBe(
-      "改节拍范围 · b5",
+  it("章节移动 / 节拍移动 · 标题名是现在的名字；已经不在就摆 id", () => {
+    expect(cardTitle(moveChapterItem(), chapterMoveWork())).toBe("章节移动：青绫纸");
+    expect(cardTitle(moveChapterItem(), chapterMoveWork({ chapter: () => undefined }))).toBe(
+      "章节移动：c3",
+    );
+    expect(cardTitle(moveBeatItem(), beatMoveWork())).toBe("节拍移动：雨停");
+    expect(cardTitle(moveBeatItem(), beatMoveWork({ beat: () => undefined }))).toBe(
+      "节拍移动：b4",
     );
   });
 
-  it("挪章 / 挪节拍 · 抬头是现在的名字；已经不在就摆 id", () => {
-    expect(recordCardTitle(moveChapterItem(), chapterMoveWork())).toBe("挪章 · 青绫纸");
-    expect(recordCardTitle(moveChapterItem(), chapterMoveWork({ chapter: () => undefined }))).toBe(
-      "挪章 · c3",
+  it("文本族也有这一行：「正文修改：第N章 名字」；没有 label 摆章名，章不在摆 id", () => {
+    // ~~别的族没有这一行~~：作者 2026-09-23 给 30 类都起了名，文本族的判定那句同样退到抬头下面。
+    expect(cardTitle(item(), work())).toBe("正文修改：c1");
+    const withLabel = work({
+      chapter: (id) => (id === "c1" ? chapterNow({ id: "c1", title: "青绫纸", label: "第3章 青绫纸" }) : undefined),
+    });
+    expect(cardTitle(item(), withLabel)).toBe("正文修改：第3章 青绫纸");
+    expect(cardTitle(item(), chapterWork())).toBe("正文修改：青绫纸");
+    expect(cardTitle(item({ kind: "text.insert", target: { chapter_id: "c1" } }), withLabel)).toBe(
+      "正文新增：第3章 青绫纸",
     );
-    expect(recordCardTitle(moveBeatItem(), beatMoveWork())).toBe("挪节拍 · 雨停");
-    expect(recordCardTitle(moveBeatItem(), beatMoveWork({ beat: () => undefined }))).toBe(
-      "挪节拍 · b4",
-    );
-  });
-
-  it("别的族没有这一行", () => {
-    // 文本族的抬头下面紧跟着就是那一段正文，一眼看得出说的是哪儿；它们的卡面一个字不改。
-    expect(recordCardTitle(item(), work())).toBeNull();
   });
 });
 

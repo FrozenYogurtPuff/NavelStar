@@ -55,7 +55,7 @@ const base = {
   status: "pending" as const,
 };
 
-/** 一张新资料卡（有类名的那 16 类之一，类名「新资料卡」）。 */
+/** 一张新资料卡（类名「资料新增」）。 */
 function material(id: string, setId: string, position: number, title: string, why: string): ChangeItemView {
   return {
     ...base,
@@ -71,7 +71,7 @@ function material(id: string, setId: string, position: number, title: string, wh
   };
 }
 
-/** 一处正文改写（没有类名的那 14 类之一，不合）。 */
+/** 一处正文改写（类名「正文修改」；~~没有类名的那 14 类之一~~，这一轮只有它一条，不合）。 */
 function prose(id: string, setId: string, position: number): ChangeItemView {
   return {
     ...base,
@@ -87,7 +87,7 @@ function prose(id: string, setId: string, position: number): ChangeItemView {
   };
 }
 
-/** 一张新设定卡（有类名，但这一轮只有它一张，不合）。 */
+/** 一张新设定卡（类名「概念新增」，但这一轮只有它一张，不合）。 */
 function concept(id: string, setId: string, position: number): ChangeItemView {
   return {
     ...base,
@@ -244,14 +244,14 @@ function oneRoundOfFive() {
 }
 
 describe("「回复」里同一轮同一类的几条合成一行", () => {
-  it("三张新资料卡 + 两条别的：折着时是「新资料卡：A；B；C」、三行依据、状态句；另外两条照旧单独在原位", async () => {
+  it("三张新资料卡 + 两条别的：折着时是「资料新增：A；B；C」、三行依据、状态句；另外两条照旧单独在原位", async () => {
     stub(oneRoundOfFive());
     open();
 
     await waitFor(() => expect(groupRows()).toHaveLength(1));
     const row = groupRows()[0];
     await waitFor(() =>
-      expect(within(row).getByText("新资料卡：沈砚手札；程录事日记；青绫纸样")).toBeInTheDocument(),
+      expect(within(row).getByText("资料新增：沈砚手札；程录事日记；青绫纸样")).toBeInTheDocument(),
     );
     const lines = [...row.querySelectorAll("[data-proposal-group-line]")].map((line) => line.textContent);
     expect(lines).toEqual([
@@ -271,7 +271,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     const order = [
       ...sidebar().querySelectorAll<HTMLElement>("[data-proposal-group], [data-proposed-item-id]"),
     ].map((one) => one.dataset.proposedItemId ?? `row:${one.dataset.proposalGroup}`);
-    expect(order).toEqual(["row:新资料卡", "t1", "k1"]);
+    expect(order).toEqual(["row:资料新增", "t1", "k1"]);
   });
 
   it("展开之后是今天那几张卡：同一个组件、同一份 props，和没合的那一张一个样", async () => {
@@ -372,7 +372,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     expect(card("m2")).toBeNull();
 
     // 点改写那一张进预览（第 3 / 5 处），往回一处就是第二张资料卡。
-    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "这一段可以照原样替换" }));
+    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "正文修改：第3章 青绫纸" }));
     await waitFor(() => expect(position()).toBe("3/5"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("2/5"));
@@ -392,7 +392,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     open();
     await waitFor(() => expect(groupRows()).toHaveLength(1));
     await waitFor(() => expect(card("t1")).not.toBeNull());
-    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "这一段可以照原样替换" }));
+    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "正文修改：第3章 青绫纸" }));
     await waitFor(() => expect(position()).toBe("3/5"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(card("m2")).not.toBeNull());

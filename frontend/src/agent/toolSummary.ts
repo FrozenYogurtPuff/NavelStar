@@ -21,7 +21,16 @@
  */
 
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "../beatRangeQuote";
-import { paragraphSpanLabel, type ParagraphSpan } from "../changeList";
+import { kindName, paragraphSpanLabel, type ParagraphSpan } from "../changeList";
+
+/**
+ * 「过程」里那一步的开头：这一条提议的**类名**，和卡上那一行抬头同一张表（`changeList.ts` 的 `KIND_NAMES`）。~~「提议新建设定卡」
+ * 「提议改章名」……各写各的~~：作者 2026-09-23 给了 30 类统一的命名，同一件事在卡上和「过程」里得叫同一个名字（CONTROL 定），
+ * 改名只改那一张表。`cardKind` 只对设定卡那几类有用。
+ */
+function named(kind: string, cardKind?: string | null): string {
+  return kindName(kind, cardKind) ?? kind;
+}
 import { directionsIn } from "./directions";
 
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
@@ -214,19 +223,19 @@ export function toolSummary(
       switch (requiredString(args, "action")) {
         case "add": {
           const after = afterOf();
-          return after === null ? null : `提议新添一章 · 到${volumeOf()} · ${after}`;
+          return after === null ? null : `${named("chapter.add")} · 到${volumeOf()} · ${after}`;
         }
         case "rename":
-          return id === null ? null : `提议改章名 · ${chapterName(id, lookupChapterName)}`;
+          return id === null ? null : `${named("chapter.rename")} · ${chapterName(id, lookupChapterName)}`;
         case "move": {
           if (id === null) return null;
           const after = afterOf();
           return after === null
             ? null
-            : `提议挪章 · ${chapterName(id, lookupChapterName)} · 到${volumeOf()} · ${after}`;
+            : `${named("chapter.move")} · ${chapterName(id, lookupChapterName)} · 到${volumeOf()} · ${after}`;
         }
         case "remove":
-          return id === null ? null : `提议删章 · ${chapterName(id, lookupChapterName)}`;
+          return id === null ? null : `${named("chapter.remove")} · ${chapterName(id, lookupChapterName)}`;
         default:
           return null;
       }
@@ -250,23 +259,23 @@ export function toolSummary(
           const after = afterOf();
           if (after === null) return null;
           const range = typeof args.range_text === "string" ? quoteBeatRange(args.range_text) : BEAT_RANGE_UNSET;
-          return `提议新添节拍 · 在${chapterName(chapterId, lookupChapterName)} · ${after} · ${range}`;
+          return `${named("beat.add")} · 在${chapterName(chapterId, lookupChapterName)} · ${after} · ${range}`;
         }
         case "move": {
           if (id === null) return null;
           const after = afterOf();
           return after === null
             ? null
-            : `提议挪节拍 · ${beatName(id, lookupBeatTitle)} · ${after}${rationaleOf()}`;
+            : `${named("beat.move")} · ${beatName(id, lookupBeatTitle)} · ${after}${rationaleOf()}`;
         }
         case "set_range": {
           if (id === null) return null;
           // 引法与提议卡上「范围」那一行是**同一个函数**（`beatRangeQuote.ts`）；这里说的是动作，所以前面是「改为」。
           const range = typeof args.range_text === "string" ? `改为${quoteBeatRange(args.range_text)}` : "清掉范围";
-          return `提议改节拍范围 · ${beatName(id, lookupBeatTitle)} · ${range}${rationaleOf()}`;
+          return `${named("beat.range")} · ${beatName(id, lookupBeatTitle)} · ${range}${rationaleOf()}`;
         }
         case "remove":
-          return id === null ? null : `提议删节拍 · ${beatName(id, lookupBeatTitle)}`;
+          return id === null ? null : `${named("beat.remove")} · ${beatName(id, lookupBeatTitle)}`;
         default:
           return null;
       }
@@ -274,7 +283,7 @@ export function toolSummary(
     case "propose_beat_structure":
       return structureSummary(args, "节拍", (x) => beatName(x, lookupBeatTitle));
     case "propose_writing_rule":
-      return typeof args.text === "string" && args.text ? `提议把「${args.text.slice(0, 12)}」加进写作守则` : "提议加写作守则";
+      return typeof args.text === "string" && args.text ? `${named("writing.rule.add")} · 「${args.text.slice(0, 12)}」` : named("writing.rule.add");
     /*
       资料卡那一族（T7 R1，`propose_material_add` + `propose_material_edit` 合成一个）。
       **句子按 `action` 分开印**，两句都照合并之前原样搬过来：屏幕上「提议新添资料卡」和
@@ -288,14 +297,14 @@ export function toolSummary(
         const useWhen = typeof args.use_when === "string" ? ` · 使用提示「${args.use_when.slice(0, 8)}」` : "";
         const after = typeof args.after_id === "string" ? ` · 接在 ${args.after_id} 后` : "";
         const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
-        return `提议新添资料卡「${title}」${body}${useWhen}${after}${rationale}`;
+        return `${named("material.add")} · 「${title}」${body}${useWhen}${after}${rationale}`;
       }
       if (action === "edit") {
         const id = typeof args.id === "string" ? args.id : "资料卡";
         const label = typeof args.id === "string" ? cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS) : "资料卡";
         const fields = [typeof args.body === "string" ? `正文「${args.body.slice(0, 8)}」` : "", typeof args.use_when === "string" ? `使用提示「${args.use_when.slice(0, 8)}」` : ""].filter(Boolean).join("、") || "内容";
         const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
-        return `提议改资料卡 · ${label}（${id}） · ${fields}${rationale}`;
+        return `${named("material.edit")} · ${label}（${id}） · ${fields}${rationale}`;
       }
       // 认不出的 action：**不编一句通用话**（同本文件抬头那条规矩），只显示工具名。
       return null;
@@ -313,9 +322,9 @@ export function toolSummary(
         case "move":
           return proposeTimePointMoveSummary(args, lookupTimePointTitle);
         case "edit":
-          return echoTimePointSummary(args, lookupTimePointTitle, "提议改时间点 · ");
+          return echoTimePointSummary(args, lookupTimePointTitle, `${named("time.point.rename")} · `);
         case "remove":
-          return echoTimePointSummary(args, lookupTimePointTitle, "提议删时间点 · ");
+          return echoTimePointSummary(args, lookupTimePointTitle, `${named("time.point.remove")} · `);
         default:
           return null;
       }
@@ -346,7 +355,7 @@ export function toolSummary(
         // （缺了当场 `InvalidTarget`），走到这里说明这条调用记的就不是一次新建。
         return title === null || cardType === null
           ? null
-          : `提议新建设定卡 · ${title} · 类型「${cardType}」`;
+          : `${named("card.add")} · ${title} · 类型「${cardType}」`;
       }
       const id = requiredString(args, "id");
       if (id === null) return null;
@@ -354,7 +363,7 @@ export function toolSummary(
       switch (requiredString(args, "action")) {
         case "set_description": {
           const when = proposalTimePoint(args, lookupTimePointTitle);
-          return when === null ? null : `提议改设定卡描述 · ${label} · 在「${when}」`;
+          return when === null ? null : `${named("card.description", lookupCardLabel(id)?.kind)} · ${label} · 在「${when}」`;
         }
         case "set_existence":
           return proposeCardExistenceSummary(args, lookupCardLabel, lookupTimePointTitle);
@@ -379,7 +388,7 @@ export function toolSummary(
           */
           return id === null
             ? null
-            : `提议改计划节点描述 · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)}`;
+            : `${named("plan.node.body")} · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)}`;
         }
         case "move":
           return proposePlanNodeMoveSummary(args, lookupCardLabel);
@@ -822,12 +831,12 @@ function structureSummary(
       // 拆：只认一个目标，从哪儿起拆由 `split_at_text` 说。
       const at = requiredString(args, "split_at_text");
       if (ids.length === 0 || at === null) return null;
-      return `提议拆${word} · ${nameOf(ids[0])} · 从「${at.slice(0, 8)}」起`;
+      return `${named(word === "章" ? "chapter.split" : "beat.split")} · ${nameOf(ids[0])} · 从「${at.slice(0, 8)}」起`;
     }
     case "merge": {
       const keep = requiredString(args, "keep_id");
       if (keep === null) return null;
-      return `提议合并${word} · ${ids.map(nameOf).join("、")} · 保留${nameOf(keep)}`;
+      return `${named(word === "章" ? "chapter.merge" : "beat.merge")} · ${ids.map(nameOf).join("、")} · 保留${nameOf(keep)}`;
     }
     default:
       return null;
@@ -1231,13 +1240,13 @@ function proposeTextChangeSummary(
       return typeof value === "string" && value !== "" ? [`「${clipAnchor(value)}」`] : [];
     };
     const parts = [...spans.map(paragraphSpanLabel), ...quote("head"), ...quote("exact_text")];
-    return `提议改 ${chapterName(chapterId, lookupChapterName)} · ${parts.join(" · ")}`;
+    return `${named(args.action === "insert_after" ? "text.insert" : "text.replace")} · ${chapterName(chapterId, lookupChapterName)} · ${parts.join(" · ")}`;
   }
   // 印锚点而不是只印章节名：只印章节名的话，同一章的三笔提议在屏幕上是三行一模
   // 一样的字。锚点是「这一笔提在哪儿」的唯一线索。
   const anchor = requiredString(args, "exact_text");
   if (anchor === null) return null;
-  return `提议改 ${chapterName(chapterId, lookupChapterName)} · 「${clipAnchor(anchor)}」`;
+  return `${named("text.replace")} · ${chapterName(chapterId, lookupChapterName)} · 「${clipAnchor(anchor)}」`;
 }
 
 /** 锚点最多印几个字。 */
@@ -1369,7 +1378,7 @@ function proposeTimePointAddSummary(
   if (under === null) return null;
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
-  return `提议加时间点 · ${title} · ${under} · ${after}`;
+  return `${named("time.point.add")} · ${title} · ${under} · ${after}`;
 }
 
 /**
@@ -1387,7 +1396,7 @@ function proposeTimePointMoveSummary(
   if (under === null) return null;
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
-  return `提议挪时间点 · ${label(timePointId)} · ${under} · ${after}`;
+  return `${named("time.point.move")} · ${label(timePointId)} · ${under} · ${after}`;
 }
 
 /**
@@ -1464,7 +1473,7 @@ function proposeCardExistenceSummary(
   const parts = [cardLabel(id, lookupCardLabel)];
   if (from !== "") parts.push(from);
   if (until !== "") parts.push(until);
-  return `提议改卡片在场区间 · ${parts.join(" · ")}`;
+  return `${named("card.existence", lookupCardLabel(id)?.kind)} · ${parts.join(" · ")}`;
 }
 
 /**
@@ -1532,7 +1541,7 @@ function proposePlanNodeAddSummary(args: Dict, lookupCardLabel: LookupCardLabel)
   if (under === null) return null;
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
-  return `提议建计划节点 · ${title} · ${under} · ${after}`;
+  return `${named("plan.node.add")} · ${title} · ${under} · ${after}`;
 }
 
 /**
@@ -1554,7 +1563,7 @@ function proposePlanNodeRemoveSummary(
 ): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
-  const head = `提议删计划节点 · ${cardLabel(id, lookupCardLabel)}`;
+  const head = `${named("plan.node.remove")} · ${cardLabel(id, lookupCardLabel)}`;
   const descendants = lookupPlanNodeDescendantCount(id);
   if (descendants === null || descendants <= 0) return head;
   return `${head}（带 ${descendants} 个子节点）`;
@@ -1581,7 +1590,7 @@ function proposePlanNodeMoveSummary(args: Dict, lookupCardLabel: LookupCardLabel
   const label = (nodeId: string): string => cardLabel(nodeId, lookupCardLabel);
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
-  return `提议移计划节点 · ${label(id)} · ${after}`;
+  return `${named("plan.node.move")} · ${label(id)} · ${after}`;
 }
 
 /**
@@ -1600,7 +1609,7 @@ function proposeRelationAddSummary(args: Dict, lookupCardLabel: LookupCardLabel)
   if (aId === null) return null;
   const bId = requiredString(args, "b_id");
   if (bId === null) return null;
-  return `提议建关系 · ${cardLabel(aId, lookupCardLabel)} ↔ ${cardLabel(bId, lookupCardLabel)}`;
+  return `${named("relation.add")} · ${cardLabel(aId, lookupCardLabel)} ↔ ${cardLabel(bId, lookupCardLabel)}`;
 }
 
 /**
@@ -1611,7 +1620,7 @@ function proposeRelationAddSummary(args: Dict, lookupCardLabel: LookupCardLabel)
 function proposeRelationRemoveSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
-  return `提议删关系 · ${cardLabel(id, lookupCardLabel)}`;
+  return `${named("relation.remove")} · ${cardLabel(id, lookupCardLabel)}`;
 }
 
 /**

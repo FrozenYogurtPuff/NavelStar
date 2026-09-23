@@ -972,7 +972,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
 
   it("章节名 + 锚点 —— 同一章的三笔提议靠锚点才分得开", () => {
     // 只印章节名的话，同一章的三笔提议在屏幕上是三行一模一样的字。
-    expect(propose({ exact_text: "灯塔灭了" })).toBe("提议改 第三章 · 「灯塔灭了」");
+    expect(propose({ exact_text: "灯塔灭了" })).toBe("正文修改 · 第三章 · 「灯塔灭了」");
   });
 
   it("提的**内容**不进这一行 —— 新正文和理由都不出现", () => {
@@ -993,7 +993,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
         descendantLookup,
         noNow,
       ),
-    ).toBe("提议改 01J8ZC · 「灯塔灭了」");
+    ).toBe("正文修改 · 01J8ZC · 「灯塔灭了」");
   });
 
   it("章节 id 或锚点缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1037,7 +1037,7 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
     expect(summary).not.toContain(thirteenth);
     // 省略号是**一个字符** `…`（U+2026），不是三个点。
     expect(summary).not.toContain("...");
-    expect(summary).toBe("提议改 第三章 · 「一二三四五六七八九十甲乙…」");
+    expect(summary).toBe("正文修改 · 第三章 · 「一二三四五六七八九十甲乙…」");
   });
 
   it("截断按「字」数，不按 UTF-16 —— 截出来的最后一个字不许是半个", () => {
@@ -1055,15 +1055,15 @@ describe("工具摘要 · propose_text_change 印的是「提在哪儿」", () =
     const summary = propose({ exact_text: anchor });
     // 孤立的高位代理（D800–DBFF 后面没跟低位代理）——它不是任何一个字。
     expect(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/.test(summary ?? "")).toBe(false);
-    expect(summary).toBe(`提议改 第三章 · 「甲${"🌊".repeat(11)}…」`);
+    expect(summary).toBe(`正文修改 · 第三章 · 「甲${"🌊".repeat(11)}…」`);
   });
 
   it("锚点里的换行、制表符先压成一个空格 —— 单行布局里塞进真换行会撞坏排版", () => {
-    expect(propose({ exact_text: "灯塔灭了\n那一夜" })).toBe("提议改 第三章 · 「灯塔灭了 那一夜」");
-    expect(propose({ exact_text: "灯塔\t\t灭了" })).toBe("提议改 第三章 · 「灯塔 灭了」");
+    expect(propose({ exact_text: "灯塔灭了\n那一夜" })).toBe("正文修改 · 第三章 · 「灯塔灭了 那一夜」");
+    expect(propose({ exact_text: "灯塔\t\t灭了" })).toBe("正文修改 · 第三章 · 「灯塔 灭了」");
     // 压完再数长度：压之前是 13 个字符，压完是 9 个字，不该被截。
     expect(propose({ exact_text: "灯塔灭了\n\n\n\n\n那一夜" })).toBe(
-      "提议改 第三章 · 「灯塔灭了 那一夜」",
+      "正文修改 · 第三章 · 「灯塔灭了 那一夜」",
     );
   });
 });
@@ -1105,19 +1105,19 @@ describe("工具摘要 · propose_card（set_description）/ propose_plan_node�
     );
 
   it("概念卡 —— 印标题", () => {
-    expect(card()).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
+    expect(card()).toBe("概念描述修改 · 沈砚 · 在「初始」");
   });
 
   it("关系卡 —— 印的是「沈砚 →怀疑→ 程录事」那个形状", () => {
     // 关系卡没有标题。这一串由 `relationLabel` 出，反查那一侧给过来——摘要这一层
     // 不认识 `Work`，也就不可能在这里重写一份、让同一张卡在两处叫两个名字。
-    expect(card({ id: "r1" })).toBe("提议改设定卡描述 · 沈砚 →怀疑→ 程录事 · 在「初始」");
+    expect(card({ id: "r1" })).toBe("关系描述修改 · 沈砚 →怀疑→ 程录事 · 在「初始」");
   });
 
   it("计划节点 —— 另一句前缀，而且**不提时刻**", () => {
     // 计划节点的描述不随时间分版。印一句「在「…」」等于替它说了一件不会发生的事。
     // 喂一个 `at` 进去也不许冒出来——这一句就是这一条的全部意思。
-    expect(node({ at: "t1" })).toBe("提议改计划节点描述 · 第三幕转折");
+    expect(node({ at: "t1" })).toBe("计划节点描述修改 · 第三幕转折");
   });
 
   it("反查不到 —— 原样显示 id，不写「未知卡片」", () => {
@@ -1133,7 +1133,7 @@ describe("工具摘要 · propose_card（set_description）/ propose_plan_node�
         noDescendantLookup,
         noNow,
       ),
-    ).toBe("提议改设定卡描述 · 01J8ZC · 在「初始」");
+    ).toBe("概念描述修改 · 01J8ZC · 在「初始」");
     expect(
       toolSummary(
         "propose_plan_node",
@@ -1145,7 +1145,7 @@ describe("工具摘要 · propose_card（set_description）/ propose_plan_node�
         noDescendantLookup,
         noNow,
       ),
-    ).toBe("提议改计划节点描述 · 01J8ZC");
+    ).toBe("计划节点描述修改 · 01J8ZC");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1163,9 +1163,9 @@ describe("工具摘要 · propose_card（set_description）/ propose_plan_node�
   it("at 说的是「改哪一刻的这张卡」—— 缺省和 origin 都是「初始」", () => {
     // 缺省印「初始」是前端**自己**的选择（后端那一支 `at is None` 当场抛），这一支印什么
     // 正在等作者定；断言先按今天的行为钉住，裁决下来再改。
-    expect(card()).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
-    expect(card({ at: null })).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
-    expect(card({ at: "origin" })).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
+    expect(card()).toBe("概念描述修改 · 沈砚 · 在「初始」");
+    expect(card({ at: null })).toBe("概念描述修改 · 沈砚 · 在「初始」");
+    expect(card({ at: "origin" })).toBe("概念描述修改 · 沈砚 · 在「初始」");
   });
 });
 
@@ -1195,41 +1195,41 @@ describe("工具摘要 · propose_time_point（add） 印的是「加在哪儿�
 
   it("新标题 + 挂在谁下面 + 排在谁后面 —— 一轮里三笔「加时间点」靠这两截才分得开", () => {
     expect(propose({ parent_id: "t1", after_id: "t2" })).toBe(
-      "提议加时间点 · 新的一刻 · 在「雨夜之后」下 · 排在「灯塔熄灭」之后",
+      "时间点新增 · 新的一刻 · 在「雨夜之后」下 · 排在「灯塔熄灭」之后",
     );
   });
 
   it("时刻标题换不到就原样显示 id —— 和 read_chapter / read_timeline 同一条规矩", () => {
     // 「未知时刻」是一句比 id 信息量更少的话，而 id 至少还能被搜索。
     expect(propose({ parent_id: "01J8ZC", after_id: "01J8ZD" })).toBe(
-      "提议加时间点 · 新的一刻 · 在「01J8ZC」下 · 排在「01J8ZD」之后",
+      "时间点新增 · 新的一刻 · 在「01J8ZC」下 · 排在「01J8ZD」之后",
     );
   });
 
   it("parent_id 缺省或 null —— 那是「挂在顶层」，不是残缺的 args", () => {
-    expect(propose({ after_id: "t2" })).toBe("提议加时间点 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后");
+    expect(propose({ after_id: "t2" })).toBe("时间点新增 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后");
     expect(propose({ parent_id: null, after_id: "t2" })).toBe(
-      "提议加时间点 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后",
+      "时间点新增 · 新的一刻 · 在顶层 · 排在「灯塔熄灭」之后",
     );
   });
 
   it("after_id 缺省或 null —— 那是「排在最前」，不是残缺的 args", () => {
-    expect(propose({ parent_id: "t1" })).toBe("提议加时间点 · 新的一刻 · 在「雨夜之后」下 · 排在最前");
+    expect(propose({ parent_id: "t1" })).toBe("时间点新增 · 新的一刻 · 在「雨夜之后」下 · 排在最前");
     expect(propose({ parent_id: "t1", after_id: null })).toBe(
-      "提议加时间点 · 新的一刻 · 在「雨夜之后」下 · 排在最前",
+      "时间点新增 · 新的一刻 · 在「雨夜之后」下 · 排在最前",
     );
     // 两个都缺省：顶层最前，一句话里两截缺省互不干扰。
-    expect(propose()).toBe("提议加时间点 · 新的一刻 · 在顶层 · 排在最前");
+    expect(propose()).toBe("时间点新增 · 新的一刻 · 在顶层 · 排在最前");
   });
 
   it("origin 落在 parent_id 上是「初始」，不是三个英文字母", () => {
     expect(propose({ parent_id: "origin", after_id: "origin" })).toBe(
-      "提议加时间点 · 新的一刻 · 在「初始」下 · 排在「初始」之后",
+      "时间点新增 · 新的一刻 · 在「初始」下 · 排在「初始」之后",
     );
   });
 
   it("title 缺了、不是字符串、是空串 —— 只留工具名", () => {
-    // 新加的那一刻还没有 id，`title` 就是这句话的主语；主语没了印「提议加时间点 · 」
+    // 新加的那一刻还没有 id，`title` 就是这句话的主语；主语没了印「时间点新增 · 」
     // 和编一句话一样是假装知道。
     for (const title of [undefined, null, "", 7, ["新的一刻"], {}]) {
       expect(
@@ -1279,23 +1279,23 @@ describe("工具摘要 · propose_time_point（move） 印的是「从哪儿挪�
   it("挪的是已经存在的一刻 —— 主语是它的**旧标题**", () => {
     // 这个工具压根没有 `title` 参数：它不改名，只改位置。
     expect(propose({ parent_id: "t2", after_id: "origin" })).toBe(
-      "提议挪时间点 · 雨夜之后 · 到「灯塔熄灭」下 · 排在「初始」之后",
+      "时间点移动 · 雨夜之后 · 到「灯塔熄灭」下 · 排在「初始」之后",
     );
   });
 
   it("三个槽的标题换不到都原样显示 id", () => {
     expect(propose({ id: "01J8ZC", parent_id: "01J8ZD", after_id: "01J8ZE" })).toBe(
-      "提议挪时间点 · 01J8ZC · 到「01J8ZD」下 · 排在「01J8ZE」之后",
+      "时间点移动 · 01J8ZC · 到「01J8ZD」下 · 排在「01J8ZE」之后",
     );
   });
 
   it("parent_id / after_id 缺省 —— 挪到顶层、排在最前", () => {
-    expect(propose()).toBe("提议挪时间点 · 雨夜之后 · 到顶层 · 排在最前");
+    expect(propose()).toBe("时间点移动 · 雨夜之后 · 到顶层 · 排在最前");
     expect(propose({ parent_id: null, after_id: null })).toBe(
-      "提议挪时间点 · 雨夜之后 · 到顶层 · 排在最前",
+      "时间点移动 · 雨夜之后 · 到顶层 · 排在最前",
     );
-    expect(propose({ after_id: "t2" })).toBe("提议挪时间点 · 雨夜之后 · 到顶层 · 排在「灯塔熄灭」之后");
-    expect(propose({ parent_id: "t2" })).toBe("提议挪时间点 · 雨夜之后 · 到「灯塔熄灭」下 · 排在最前");
+    expect(propose({ after_id: "t2" })).toBe("时间点移动 · 雨夜之后 · 到顶层 · 排在「灯塔熄灭」之后");
+    expect(propose({ parent_id: "t2" })).toBe("时间点移动 · 雨夜之后 · 到「灯塔熄灭」下 · 排在最前");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1315,7 +1315,7 @@ describe("工具摘要 · propose_time_point（move） 印的是「从哪儿挪�
     // ULID 的字母表是 Crockford base32（`ids.ts`），全大写。大写的 ORIGIN 是一个
     // 合法形状的 id，它必须走查表那一支。
     expect(propose({ id: "ORIGIN", parent_id: "ORIGIN" })).toBe(
-      "提议挪时间点 · ORIGIN · 到「ORIGIN」下 · 排在最前",
+      "时间点移动 · ORIGIN · 到「ORIGIN」下 · 排在最前",
     );
   });
 
@@ -1341,18 +1341,18 @@ describe("工具摘要 · propose_time_point（edit） 印的是「改哪一刻�
     // 印新名字会让面板和时间轴对不上：提议还没落地，作者眼前的时间轴上还是旧名字，
     // 摘要行却已经在说新的，他找不到那一刻在哪儿。
     const summary = propose();
-    expect(summary).toBe("提议改时间点 · 雨夜之后");
+    expect(summary).toBe("时间点修改 · 雨夜之后");
     expect(summary).not.toContain("灯塔重燃之夜");
     expect(summary).not.toContain("他终于回到灯塔");
     expect(summary).not.toContain("名字太含糊");
   });
 
   it("旧标题换不到就原样显示 id", () => {
-    expect(propose({ id: "01J8ZC" })).toBe("提议改时间点 · 01J8ZC");
+    expect(propose({ id: "01J8ZC" })).toBe("时间点修改 · 01J8ZC");
   });
 
   it("origin 是「初始」", () => {
-    expect(propose({ id: "origin" })).toBe("提议改时间点 · 初始");
+    expect(propose({ id: "origin" })).toBe("时间点修改 · 初始");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1377,18 +1377,18 @@ describe("工具摘要 · propose_time_point（remove） 印的是「删哪一�
 
   it("印被删那一刻的标题 —— 删和改是两句不同的话", () => {
     const summary = propose();
-    expect(summary).toBe("提议删时间点 · 雨夜之后");
+    expect(summary).toBe("时间点删除 · 雨夜之后");
     // 「删」和「改」共用一条实现，前缀要是串了，作者看见的是一笔性质完全不同的提议。
-    expect(summary).not.toContain("提议改时间点");
+    expect(summary).not.toContain("时间点修改");
     expect(summary).not.toContain("这一刻是多余的");
   });
 
   it("标题换不到就原样显示 id", () => {
-    expect(propose({ id: "01J8ZC" })).toBe("提议删时间点 · 01J8ZC");
+    expect(propose({ id: "01J8ZC" })).toBe("时间点删除 · 01J8ZC");
   });
 
   it("origin 是「初始」", () => {
-    expect(propose({ id: "origin" })).toBe("提议删时间点 · 初始");
+    expect(propose({ id: "origin" })).toBe("时间点删除 · 初始");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1415,28 +1415,29 @@ describe("工具摘要 · propose_card（set_existence）印的是「改哪张�
     );
 
   it("卡名由 id 反查而来 —— 概念卡", () => {
-    expect(propose()).toBe("提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起 · 到「灯塔熄灭」为止");
+    expect(propose()).toBe("概念在场区间修改 · 沈砚 · 从「雨夜之后」起 · 到「灯塔熄灭」为止");
   });
 
   it("关系卡印的是「沈砚 →怀疑→ 程录事」那个形状", () => {
     // 关系卡没有标题，这一串由反查那一侧给过来——摘要这一层不认识 `Work`，
     // 也就不可能在这里重写一份、让同一张卡在两处叫两个名字。
     expect(propose({ id: "r1" })).toBe(
-      "提议改卡片在场区间 · 沈砚 →怀疑→ 程录事 · 从「雨夜之后」起 · 到「灯塔熄灭」为止",
+      "关系在场区间修改 · 沈砚 →怀疑→ 程录事 · 从「雨夜之后」起 · 到「灯塔熄灭」为止",
     );
   });
 
-  it("**不按 kind 分支** —— 这个工具是按 id 寻址的，一句话管所有卡", () => {
-    // 反查回来的是个计划节点也照样是这一句：分支只会凭空多出一个说法，而后端那一侧
-    // 根本没有第二种在场区间。
+  it("只按「是不是关系」分两个类名 —— 别的 kind 一律落「概念」那一句", () => {
+    // ~~**不按 kind 分支**，一句话管所有卡~~：作者 2026-09-23 把「设定卡」拆成概念 / 关系两个类名（`KIND_NAMES`
+    // 的 `card.existence`），只有反查回来是关系的才换成「关系在场区间修改」。反查回来是个计划节点也照样是概念那一句：
+    // 再多分一支只会凭空多出一个说法，而后端那一侧根本没有第二种在场区间。
     expect(propose({ id: "n1" })).toBe(
-      "提议改卡片在场区间 · 第三幕转折 · 从「雨夜之后」起 · 到「灯塔熄灭」为止",
+      "概念在场区间修改 · 第三幕转折 · 从「雨夜之后」起 · 到「灯塔熄灭」为止",
     );
   });
 
   it("反查不到就原样显示 id，不写「未知卡片」", () => {
     expect(propose({ id: "01J8ZC" })).toBe(
-      "提议改卡片在场区间 · 01J8ZC · 从「雨夜之后」起 · 到「灯塔熄灭」为止",
+      "概念在场区间修改 · 01J8ZC · 从「雨夜之后」起 · 到「灯塔熄灭」为止",
     );
     expect(
       toolSummary(
@@ -1449,7 +1450,7 @@ describe("工具摘要 · propose_card（set_existence）印的是「改哪张�
         noDescendantLookup,
         noNow,
       ),
-    ).toBe("提议改卡片在场区间 · k1 · 从「雨夜之后」起");
+    ).toBe("概念在场区间修改 · k1 · 从「雨夜之后」起");
     // 反查回来的 label 是空串也按「查不到」算：空串就是留空。
     expect(
       toolSummary(
@@ -1462,7 +1463,7 @@ describe("工具摘要 · propose_card（set_existence）印的是「改哪张�
         descendantLookup,
         noNow,
       ),
-    ).toBe("提议改卡片在场区间 · k1 · 从「雨夜之后」起");
+    ).toBe("概念在场区间修改 · k1 · 从「雨夜之后」起");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1475,27 +1476,27 @@ describe("工具摘要 · propose_card（set_existence）印的是「改哪张�
     // 「初始」是时间轴那一族的词，那边说的是「哪一刻」；这里说的是「有没有下界」。
     // 作者选中的那一屏上写的就是「打一开始就在」，所以这里不复用 `timePointLabel`。
     const summary = propose({ exists_from: "origin" });
-    expect(summary).toBe("提议改卡片在场区间 · 沈砚 · 打一开始就在 · 到「灯塔熄灭」为止");
+    expect(summary).toBe("概念在场区间修改 · 沈砚 · 打一开始就在 · 到「灯塔熄灭」为止");
     expect(summary).not.toContain("初始");
     expect(summary).not.toContain("origin");
   });
 
   it("上界是 forever —— 印「一直到最后」，不把那个英文词印到作者眼前", () => {
     const summary = propose({ exists_until: "forever" });
-    expect(summary).toBe("提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起 · 一直到最后");
+    expect(summary).toBe("概念在场区间修改 · 沈砚 · 从「雨夜之后」起 · 一直到最后");
     expect(summary).not.toContain("forever");
   });
 
   it("两头都没有边 —— 「打一开始就在 · 一直到最后」", () => {
     expect(propose({ exists_from: "origin", exists_until: "forever" })).toBe(
-      "提议改卡片在场区间 · 沈砚 · 打一开始就在 · 一直到最后",
+      "概念在场区间修改 · 沈砚 · 打一开始就在 · 一直到最后",
     );
   });
 
   it("时刻标题换不到就原样显示 id，不写「未知时刻」", () => {
     // 同这个文件里另外四处：「未知」是一句比 id 信息量更少的话，而 id 至少还能搜。
     const summary = propose({ exists_from: "01J8ZC", exists_until: "01J8ZD" });
-    expect(summary).toBe("提议改卡片在场区间 · 沈砚 · 从「01J8ZC」起 · 到「01J8ZD」为止");
+    expect(summary).toBe("概念在场区间修改 · 沈砚 · 从「01J8ZC」起 · 到「01J8ZD」为止");
     expect(summary).not.toContain("未知");
   });
 
@@ -1504,20 +1505,20 @@ describe("工具摘要 · propose_card（set_existence）印的是「改哪张�
     // 被记下来，前端见不到。这里钉的是**真漏过来时的既有规矩**，不是给它开的分支：
     // 别照着这一条去加「用反了」的特判。
     expect(propose({ exists_from: "forever", exists_until: "origin" })).toBe(
-      "提议改卡片在场区间 · 沈砚 · 从「forever」起 · 到「origin」为止",
+      "概念在场区间修改 · 沈砚 · 从「forever」起 · 到「origin」为止",
     );
   });
 
   it("那一头没说 —— 那一段整个不出现，**不当成哨兵**", () => {
     // `null` 是「这次没提这一头」，后端会把那一头原样不动。印「打一开始就在」就是
     // 替它说了一件它没说的话。
-    expect(propose({ exists_from: null })).toBe("提议改卡片在场区间 · 沈砚 · 到「灯塔熄灭」为止");
+    expect(propose({ exists_from: null })).toBe("概念在场区间修改 · 沈砚 · 到「灯塔熄灭」为止");
     expect(propose({ exists_from: undefined })).toBe(
-      "提议改卡片在场区间 · 沈砚 · 到「灯塔熄灭」为止",
+      "概念在场区间修改 · 沈砚 · 到「灯塔熄灭」为止",
     );
-    expect(propose({ exists_until: null })).toBe("提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起");
+    expect(propose({ exists_until: null })).toBe("概念在场区间修改 · 沈砚 · 从「雨夜之后」起");
     expect(propose({ exists_until: undefined })).toBe(
-      "提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起",
+      "概念在场区间修改 · 沈砚 · 从「雨夜之后」起",
     );
   });
 
@@ -1525,9 +1526,9 @@ describe("工具摘要 · propose_card（set_existence）印的是「改哪张�
     // 卡名那一半照样说得出话，同 `read_timeline` 缺 `at` 退回「读取时间轴」。
     // 后端这一种会当场退回、不记账，线上大概率见不到；但这是个纯函数，喂什么都得
     // 有个说法。
-    expect(propose({ exists_from: null, exists_until: null })).toBe("提议改卡片在场区间 · 沈砚");
+    expect(propose({ exists_from: null, exists_until: null })).toBe("概念在场区间修改 · 沈砚");
     expect(propose({ exists_from: undefined, exists_until: undefined })).toBe(
-      "提议改卡片在场区间 · 沈砚",
+      "概念在场区间修改 · 沈砚",
     );
   });
 
@@ -1580,13 +1581,13 @@ describe("工具摘要 · propose_plan_node（add） 印的是「建一个叫什
 
   it("主语是 title —— 新节点这一刻还没有 id", () => {
     expect(propose()).toBe(
-      "提议建计划节点 · 青绫辨伪 · 在「第三幕转折」下 · 排在「当众揭穿」之后",
+      "计划节点新增 · 青绫辨伪 · 在「第三幕转折」下 · 排在「当众揭穿」之后",
     );
   });
 
   it("上级、排在谁后面 —— 反查不到就原样显示 id，同 propose_time_point_add", () => {
     expect(propose({ parent_id: "01J8ZC", after_id: "01J8ZD" })).toBe(
-      "提议建计划节点 · 青绫辨伪 · 在「01J8ZC」下 · 排在「01J8ZD」之后",
+      "计划节点新增 · 青绫辨伪 · 在「01J8ZC」下 · 排在「01J8ZD」之后",
     );
   });
 
@@ -1595,23 +1596,23 @@ describe("工具摘要 · propose_plan_node（add） 印的是「建一个叫什
     // 整棵树的顶上，它挂在那条脉络下面的最外一层；写「顶层」会让人以为它跑到脉络
     // 外面去了。作者裁的就是这两个词。
     expect(propose({ parent_id: undefined })).toBe(
-      "提议建计划节点 · 青绫辨伪 · 在最外层 · 排在「当众揭穿」之后",
+      "计划节点新增 · 青绫辨伪 · 在最外层 · 排在「当众揭穿」之后",
     );
     expect(propose({ parent_id: null })).toBe(
-      "提议建计划节点 · 青绫辨伪 · 在最外层 · 排在「当众揭穿」之后",
+      "计划节点新增 · 青绫辨伪 · 在最外层 · 排在「当众揭穿」之后",
     );
   });
 
   it("after_id 缺省或 null —— 那是「排在最前」，不是残缺的 args", () => {
     expect(propose({ after_id: undefined })).toBe(
-      "提议建计划节点 · 青绫辨伪 · 在「第三幕转折」下 · 排在最前",
+      "计划节点新增 · 青绫辨伪 · 在「第三幕转折」下 · 排在最前",
     );
     expect(propose({ after_id: null })).toBe(
-      "提议建计划节点 · 青绫辨伪 · 在「第三幕转折」下 · 排在最前",
+      "计划节点新增 · 青绫辨伪 · 在「第三幕转折」下 · 排在最前",
     );
     // 两个都缺省：最外层、最前，一句话里两截缺省互不干扰。
     expect(propose({ parent_id: undefined, after_id: undefined })).toBe(
-      "提议建计划节点 · 青绫辨伪 · 在最外层 · 排在最前",
+      "计划节点新增 · 青绫辨伪 · 在最外层 · 排在最前",
     );
   });
 
@@ -1667,18 +1668,18 @@ describe("工具摘要 · propose_plan_node（remove） 印的是「删哪个节
 
   it("标题由 id 反查，后面跟一块「带 N 个子节点」", () => {
     const summary = propose();
-    expect(summary).toBe("提议删计划节点 · 第三幕转折（带 2 个子节点）");
+    expect(summary).toBe("计划节点删除 · 第三幕转折（带 2 个子节点）");
     expect(summary).not.toContain("这一节和上一节重了");
   });
 
   it("N === 0 —— 整块括号不印，叶子后面不缀「带 0 个子节点」", () => {
     // 这半句存在的理由只有一个：警告这一删会连带整棵子树。没有连带可警告的时候它
     // 就该消失，否则每一个叶子后面都挂着一句噪音。
-    expect(propose({ id: "n6" })).toBe("提议删计划节点 · 当众揭穿");
+    expect(propose({ id: "n6" })).toBe("计划节点删除 · 当众揭穿");
   });
 
   it("查不到数 —— 也不印括号；标题照旧退回 id", () => {
-    expect(propose({ id: "01J8ZC" })).toBe("提议删计划节点 · 01J8ZC");
+    expect(propose({ id: "01J8ZC" })).toBe("计划节点删除 · 01J8ZC");
     expect(
       toolSummary(
         "propose_plan_node",
@@ -1690,7 +1691,7 @@ describe("工具摘要 · propose_plan_node（remove） 印的是「删哪个节
         noDescendantLookup,
         noNow,
       ),
-    ).toBe("提议删计划节点 · 第三幕转折");
+    ).toBe("计划节点删除 · 第三幕转折");
   });
 
   it("负数也不印 —— 接线那侧要是把 `- 1` 减多了，宁可整块不印", () => {
@@ -1706,7 +1707,7 @@ describe("工具摘要 · propose_plan_node（remove） 印的是「删哪个节
         () => -1,
         noNow,
       ),
-    ).toBe("提议删计划节点 · 第三幕转折");
+    ).toBe("计划节点删除 · 第三幕转折");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -1730,11 +1731,11 @@ describe("工具摘要 · propose_plan_node（move） 印的是「挪哪个节�
     );
 
   it("主语是节点现在的标题 —— 这个工具没有 title 参数", () => {
-    expect(propose()).toBe("提议移计划节点 · 第三幕转折 · 排在「当众揭穿」之后");
+    expect(propose()).toBe("计划节点移动 · 第三幕转折 · 排在「当众揭穿」之后");
   });
 
   it("标题反查不到就原样显示 id", () => {
-    expect(propose({ id: "01J8ZC" })).toBe("提议移计划节点 · 01J8ZC · 排在「当众揭穿」之后");
+    expect(propose({ id: "01J8ZC" })).toBe("计划节点移动 · 01J8ZC · 排在「当众揭穿」之后");
   });
 
   it("没有「在「谁」下」那一截 —— 这个工具的合同里压根没有 parent_id", () => {
@@ -1742,13 +1743,13 @@ describe("工具摘要 · propose_plan_node（move） 印的是「挪哪个节�
     // 发生的事说话。就算 args 里混进一个 parent_id，句子也不许多长出一截。
     expect(propose()).not.toContain("」下");
     expect(propose({ parent_id: "n6" })).toBe(
-      "提议移计划节点 · 第三幕转折 · 排在「当众揭穿」之后",
+      "计划节点移动 · 第三幕转折 · 排在「当众揭穿」之后",
     );
   });
 
   it("after_id 缺省或 null —— 那是「排在最前」，不是残缺的 args", () => {
-    expect(propose({ after_id: undefined })).toBe("提议移计划节点 · 第三幕转折 · 排在最前");
-    expect(propose({ after_id: null })).toBe("提议移计划节点 · 第三幕转折 · 排在最前");
+    expect(propose({ after_id: undefined })).toBe("计划节点移动 · 第三幕转折 · 排在最前");
+    expect(propose({ after_id: null })).toBe("计划节点移动 · 第三幕转折 · 排在最前");
   });
 
   it("after_id 在场但不成形 —— 只留工具名，不退回「排在最前」", () => {
@@ -1807,13 +1808,13 @@ describe("工具摘要 · propose_relation（add） 报的是「哪两端」", (
     // 和 propose_relation_remove 那一句**故意不同**，别把两边统一：删的那一张卡在
     // 别处已经有名字了，建的这一张还没有。在这里拿 type 拼一个「沈砚 →怀疑→ 程录事」
     // 出来，等于赶在提议落地之前先造了同一张卡的第二种说法。
-    expect(propose()).toBe("提议建关系 · 沈砚 ↔ 程录事");
+    expect(propose()).toBe("关系新增 · 沈砚 ↔ 程录事");
     expect(propose()).not.toContain("→怀疑→");
   });
 
   it("哪一端反查不到就原样显示 id", () => {
-    expect(propose({ a_id: "01J8ZC" })).toBe("提议建关系 · 01J8ZC ↔ 程录事");
-    expect(propose({ b_id: "01J8ZD" })).toBe("提议建关系 · 沈砚 ↔ 01J8ZD");
+    expect(propose({ a_id: "01J8ZC" })).toBe("关系新增 · 01J8ZC ↔ 程录事");
+    expect(propose({ b_id: "01J8ZD" })).toBe("关系新增 · 沈砚 ↔ 01J8ZD");
   });
 
   it("两端任缺一个 —— 只留工具名", () => {
@@ -1847,7 +1848,7 @@ describe("工具摘要 · propose_relation（remove） 印的是「删哪一张�
   it("印的是这张卡现在的名字 —— 同一张卡在两处不叫两个名字", () => {
     // 「沈砚 →怀疑→ 程录事」这一串由反查那一侧（`model.ts` 的 `relationLabel`）给
     // 过来，摘要这一层不认识 `Work`，也就不可能在这里重写一份。
-    expect(propose()).toBe("提议删关系 · 沈砚 →怀疑→ 程录事");
+    expect(propose()).toBe("关系删除 · 沈砚 →怀疑→ 程录事");
     expect(propose()).not.toContain("这条线后来废了");
   });
 
@@ -1856,7 +1857,7 @@ describe("工具摘要 · propose_relation（remove） 印的是「删哪一张�
   });
 
   it("反查不到就退回只留 id，不写「未知关系」", () => {
-    expect(propose({ id: "01J8ZC" })).toBe("提议删关系 · 01J8ZC");
+    expect(propose({ id: "01J8ZC" })).toBe("关系删除 · 01J8ZC");
     expect(
       toolSummary(
         "propose_relation",
@@ -1868,7 +1869,7 @@ describe("工具摘要 · propose_relation（remove） 印的是「删哪一张�
         noDescendantLookup,
         noNow,
       ),
-    ).toBe("提议删关系 · r1");
+    ).toBe("关系删除 · r1");
   });
 
   it("id 缺了、不是字符串、是空串 —— 只留工具名", () => {
@@ -2273,7 +2274,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     paragraph_end: [9, 10],
     at: ["t1", "t2"],
     // 结构族那五个工具的槽。**三个时刻槽故意给三组互不相同的值**：给同一组的话，
-    // `propose_time_point_move` 的完整句子会是「提议挪时间点 · 雨夜之后 · 到「雨夜
+    // `propose_time_point_move` 的完整句子会是「时间点移动 · 雨夜之后 · 到「雨夜
     // 之后」下 · 排在「雨夜之后」之后」——两道探针照样咬得住（拿掉和换值都仍然
     // 让句子变），可真红的时候那条报文没法读。
     //
@@ -2290,7 +2291,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // AI 的那两个词，原样进 args，句子里印成「打一开始就在」/「一直到最后」。
     //
     // **两个槽的任何一列都不和 `id` 那一列的同一列撞值**（`id` 是 `["t1", "t2"]`）：
-    // 撞上的话完整句子读成「提议改卡片在场区间 · t2 · … · 到「t2」为止」，两道探针
+    // 撞上的话完整句子读成「概念在场区间修改 · t2 · … · 到「t2」为止」，两道探针
     // 照样咬得住，可真红的时候那条报文没法读。同上面三个时刻槽、`b_id` 那两条理由。
     //
     // 换成缺省那两个 `["—", "＝"]` 也是绿的——它们会走「换不到就原样显示 id」印成
@@ -2329,7 +2330,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 不到」各一条。
     a_id: ["k1", "k2"],
     // 另一端第一列喂 `k5`（反查得到「程录事」），第二列才换回 `k1`。**两端第一列
-    // 不能是同一张卡**：那样完整句子读成「提议建关系 · 沈砚 ↔ 沈砚」，两道探针照样
+    // 不能是同一张卡**：那样完整句子读成「关系新增 · 沈砚 ↔ 沈砚」，两道探针照样
     // 咬得住，可真红的时候那条报文没法读。同上面三个时刻槽那条理由。
     b_id: ["k5", "k1"],
     /*
@@ -2627,7 +2628,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
         descendantLookup,
         nowT1,
       );
-      expect(summary).toBe("提议改设定卡描述 · 沈砚 · 在「雨夜之后」");
+      expect(summary).toBe("概念描述修改 · 沈砚 · 在「雨夜之后」");
       expect(summary).not.toContain("now");
     });
 
@@ -2644,7 +2645,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
         descendantLookup,
         nowT1,
       );
-      expect(summary).toBe("提议改卡片在场区间 · 沈砚 · 从「雨夜之后」起 · 到「灯塔熄灭」为止");
+      expect(summary).toBe("概念在场区间修改 · 沈砚 · 从「雨夜之后」起 · 到「灯塔熄灭」为止");
       expect(summary).not.toContain("now");
     });
 
@@ -2660,7 +2661,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
           descendantLookup,
           nowT1,
         ),
-      ).toBe("提议改卡片在场区间 · 沈砚 · 从「灯塔熄灭」起 · 到「雨夜之后」为止");
+      ).toBe("概念在场区间修改 · 沈砚 · 从「灯塔熄灭」起 · 到「雨夜之后」为止");
     });
   });
 
@@ -2711,7 +2712,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
           descendantLookup,
           noNow,
         ),
-      ).toBe("提议改设定卡描述 · 沈砚 · 在「初始」");
+      ).toBe("概念描述修改 · 沈砚 · 在「初始」");
     });
 
     it("propose_card_existence：`now` 走的是 `origin` 那一支，印「打一开始就在」", () => {
@@ -2726,7 +2727,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
           descendantLookup,
           noNow,
         ),
-      ).toBe("提议改卡片在场区间 · 沈砚 · 打一开始就在");
+      ).toBe("概念在场区间修改 · 沈砚 · 打一开始就在");
     });
   });
 
@@ -2762,7 +2763,7 @@ describe("工具摘要 · 「此刻」这个别名", () => {
           descendantLookup,
           nowT1,
         ),
-      ).toBe("提议改卡片在场区间 · 沈砚 · 打一开始就在 · 一直到最后");
+      ).toBe("概念在场区间修改 · 沈砚 · 打一开始就在 · 一直到最后");
     });
 
     it("真时刻 id 原样不动 —— 只有 `now` 那一个词会被换", () => {
@@ -2823,7 +2824,7 @@ describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
         descendantLookup,
         noNow,
       ),
-    ).toBe("提议拆章 · 第三章 · 从「一二三四五六七八」起");
+    ).toBe("章节拆分 · 第三章 · 从「一二三四五六七八」起");
   });
 
   it("propose_chapter_structure（split）：查不到章名时退回 chapter_id", () => {
@@ -2838,7 +2839,7 @@ describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
         descendantLookup,
         noNow,
       ),
-    ).toBe("提议拆章 · missing · 从「一二三四五六七八」起");
+    ).toBe("章节拆分 · missing · 从「一二三四五六七八」起");
   });
 
   it("propose_beat_structure（split）：查得到节拍名，并只保留 at_text 前 8 个字", () => {
@@ -2853,23 +2854,23 @@ describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
         descendantLookup,
         noNow,
       ),
-    ).toBe("提议拆节拍 · 未拆的信 · 从「一二三四五六七八」起");
+    ).toBe("节拍拆分 · 未拆的信 · 从「一二三四五六七八」起");
   });
 
   it("propose_chapter_structure（merge）：三个章按参数顺序显示，并标出中间的保留章", () => {
-    expect(toolSummary("propose_chapter_structure", { action: "merge", ids: ["c1", "c2", "c3"], keep_id: "c2", rationale: "r" }, mergeChapterLookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("提议合并章 · 第三章、第二章、第一章 · 保留第二章");
+    expect(toolSummary("propose_chapter_structure", { action: "merge", ids: ["c1", "c2", "c3"], keep_id: "c2", rationale: "r" }, mergeChapterLookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("章节合并 · 第三章、第二章、第一章 · 保留第二章");
   });
 
   it("propose_chapter_structure（merge）：查不到章名时退回 id", () => {
-    expect(toolSummary("propose_chapter_structure", { action: "merge", ids: ["x", "y", "z"], keep_id: "y", rationale: "r" }, () => null, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("提议合并章 · x、y、z · 保留y");
+    expect(toolSummary("propose_chapter_structure", { action: "merge", ids: ["x", "y", "z"], keep_id: "y", rationale: "r" }, () => null, timeLookup, cardLookup, beatLookup, descendantLookup, noNow)).toBe("章节合并 · x、y、z · 保留y");
   });
 
   it("propose_beat_structure（merge）：三个节拍按参数顺序显示，并标出中间的保留节拍", () => {
-    expect(toolSummary("propose_beat_structure", { action: "merge", ids: ["b1", "b2", "b3"], keep_id: "b2", rationale: "r" }, lookup, timeLookup, cardLookup, mergeBeatLookup, descendantLookup, noNow)).toBe("提议合并节拍 · 夜试、未拆的信、第三拍 · 保留未拆的信");
+    expect(toolSummary("propose_beat_structure", { action: "merge", ids: ["b1", "b2", "b3"], keep_id: "b2", rationale: "r" }, lookup, timeLookup, cardLookup, mergeBeatLookup, descendantLookup, noNow)).toBe("节拍合并 · 夜试、未拆的信、第三拍 · 保留未拆的信");
   });
 
   it("propose_beat_structure（merge）：查不到节拍名时退回 id", () => {
-    expect(toolSummary("propose_beat_structure", { action: "merge", ids: ["x", "y", "z"], keep_id: "y", rationale: "r" }, lookup, timeLookup, cardLookup, noBeatLookup, descendantLookup, noNow)).toBe("提议合并节拍 · x、y、z · 保留y");
+    expect(toolSummary("propose_beat_structure", { action: "merge", ids: ["x", "y", "z"], keep_id: "y", rationale: "r" }, lookup, timeLookup, cardLookup, noBeatLookup, descendantLookup, noNow)).toBe("节拍合并 · x、y、z · 保留y");
   });
 
   it("propose_beat_structure（split）：查不到节拍名时退回 beat_id", () => {
@@ -2884,7 +2885,7 @@ describe("工具摘要 · 拆章 / 拆节拍的定位句", () => {
         descendantLookup,
         noNow,
       ),
-    ).toBe("提议拆节拍 · missing · 从「一二三四五六七八」起");
+    ).toBe("节拍拆分 · missing · 从「一二三四五六七八」起");
   });
 });
 

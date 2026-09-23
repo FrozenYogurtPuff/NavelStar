@@ -96,8 +96,11 @@ export type CollabRoundProps = {
  * 由外面画（`renderSummary`），因为那要活的清单和作品，这一格一样都没有（同 `renderProposedItem`）。
  */
 export type ProposalGrouping = {
-  /** 一类的类名，也是归堆的键；`null` = 这一类不合（今天没有类名的那 14 类）。 */
-  readonly categoryOf: (kind: string) => string | null;
+  /**
+   * 一类的类名，也是归堆的键；`null` = 这一类不合。收 `kind` 和 `base`：设定卡那几类按目标是概念还是关系分两个类名（作者
+   * 2026-09-23），类名不同就是不同的堆。~~只收 kind、没有类名的那 14 类不合~~——30 类都有类名了。
+   */
+  readonly categoryOf: (kind: string, base: Readonly<Record<string, unknown>>) => string | null;
   /** 折着的那一行上摆的东西。`itemIds` 按 AI 提的次序。 */
   readonly renderSummary: (itemIds: readonly string[]) => ReactNode;
   /**
@@ -123,13 +126,13 @@ export type ProposalGroup = { readonly category: string; readonly itemIds: reado
  */
 export function groupProposals(
   segments: readonly RoundSegment[],
-  categoryOf: (kind: string) => string | null,
+  categoryOf: ProposalGrouping["categoryOf"],
 ): { rows: ReadonlyMap<string, ProposalGroup>; folded: ReadonlySet<string> } {
   const byCategory = new Map<string, string[]>();
   for (const segment of segments) {
     if (segment.kind !== "tool" || segment.tool.proposedItemId === null) continue;
     const kind = segment.tool.proposedKind;
-    const category = kind === null ? null : categoryOf(kind);
+    const category = kind === null ? null : categoryOf(kind, segment.tool.proposedBase ?? {});
     if (category === null) continue;
     const ids = byCategory.get(category) ?? [];
     // 同一个 id 的段出现两次（重放），只算一次：同一张卡不该在一行里摆两遍。

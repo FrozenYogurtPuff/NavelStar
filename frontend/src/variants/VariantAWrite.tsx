@@ -124,7 +124,7 @@ import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
-import { cardDescriptionKey, recordCategoryName } from "../changeList";
+import { cardDescriptionKey, categoryNameOf } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
   SidebarBanner,
@@ -2380,10 +2380,10 @@ function CollabTab({
           ~~合在整格清单里（5993520 的 `CategoryRow`）~~：整格清单 09-09 撤了，那一行作者一次都没看见过。合在
           这里——每次提议下面长卡的那一处。哪几条合、摆在哪由 `CollabRound` 说（它手上有段流）；那一行上写什么
           由这里说（要活的清单和作品），展开之后就是上面那张卡，一个 prop 都不差（`CollabRound` 的 `ProposedCard`）。
-          只合有类名的那 16 类（`recordCategoryName`），另外 14 类照旧逐条摆着，等作者给名字。
+          只合有类名的那 16 类（`categoryNameOf`），另外 14 类照旧逐条摆着，等作者给名字。
         */
         proposalGrouping={{
-          categoryOf: recordCategoryName,
+          categoryOf: categoryNameOf,
           renderSummary: (itemIds) => <ChangeListTab summaryOf={itemIds} threadId={threadId} />,
           activeItemId: session.liveCursorItemId,
         }}
@@ -2580,6 +2580,7 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
       return {
         id: item.id,
         title: item.title,
+        label: modelChapterLabel(planWork, item.id),
         volumeId: item.volumeId,
         afterId: chapterAfterIdOf(planWork.chapters, item.id),
         siblings: chapterSiblings(planWork.chapters, item.volumeId).map((one) => one.id),

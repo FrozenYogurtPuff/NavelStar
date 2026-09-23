@@ -205,9 +205,12 @@ const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏
 const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
 /** 胶囊上那一格「i/N」。 */
 const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
-/** 侧栏里还能点开预览的那几张（待处理的卡的抬头）。 */
+/**
+ * 侧栏里还能点开预览的那几张（待处理的卡的抬头）。抬头是「类名：标题名」（`cardTitle`），标题名是章的 `label`；
+ * 已处理的卡抬头是 `<p>`，不是按钮，数不进来。~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面一行了。
+ */
 const pendingHeads = () =>
-  within(sidebar()).getAllByRole("button", { name: "这一段可以照原样替换" });
+  within(sidebar()).getAllByRole("button", { name: "正文修改：第3章 青绫纸" });
 /** 正文预览上被划掉的那几截（红删）。 */
 const struck = () =>
   [...(screen.queryByLabelText("正文预览")?.querySelectorAll(".line-through") ?? [])].map(

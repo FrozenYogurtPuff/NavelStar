@@ -725,10 +725,11 @@ describe("提议记下的那一条的 id", () => {
     expect(rounds[0].tools[0].proposedItemId).toBe(proposed.item.id);
   });
 
-  it("只取 id 和 kind，会变的格子一概不看 —— 嵌进来那份是提议那一刻的快照", () => {
+  it("只取 id、kind 和 base，会变的格子一概不看 —— 嵌进来那份是提议那一刻的快照", () => {
     // `append_item` 里 `status` 写死是 `"pending"`，采纳、放弃、被顶掉之后这一份
     // 一个字都不会变。卡片按 id 去**活的**清单上取；这一层只负责把 id 带过去。
     // `kind` 是例外：一条提议是哪一类从记下那一刻起就不会变（「回复」里同类合成一行要它）。
+    // `base` 同理：设定卡那几类按 `base.kind` 分概念 / 关系两个类名，快照从记下那一刻起不会变。
     const rounds = buildRounds([
       user("提一笔"),
       assistant([toolCall("t1", "propose_text_change", "{}", proposed)]),
@@ -739,11 +740,13 @@ describe("提议记下的那一条的 id", () => {
       "id",
       "missed",
       "name",
+      "proposedBase",
       "proposedItemId",
       "proposedKind",
       "result",
     ]);
     expect(tool.proposedKind).toBe("text.replace");
+    expect(tool.proposedBase).toEqual({ text: "雨停了" });
   });
 });
 

@@ -253,8 +253,8 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
     await ready();
     const rename = card("n");
     expect(tag(rename)).toBe("已采纳");
-    // 对象名（改章名 · 这一章现在的名字）。
-    expect(within(rename).getByText("改章名 · 名册（新）")).toBeInTheDocument();
+    // 抬头「类名：标题名」（章名修改的标题名是「旧名 → 新名」，旧名取提议那一刻的 base）。
+    expect(within(rename).getByText("章名修改：名册 → 名册（新）")).toBeInTheDocument();
     // 前→后：旧名划掉、→、新名。
     expect(within(rename).getByText("名册")).toHaveClass("line-through");
     expect(within(rename).getByText("名册（新）", { selector: "dd *" })).toBeInTheDocument();
@@ -281,14 +281,14 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
     await ready();
     const material = card("m");
     expect(tag(material)).toBe("已放弃");
-    expect(within(material).getByText("新资料卡 · 沈砚手札")).toBeInTheDocument();
+    expect(within(material).getByText("资料新增：沈砚手札")).toBeInTheDocument();
     expect(within(material).getByText("第三章要翻出来")).toBeInTheDocument();
     // 它当初提的那一版：标题 / 正文 / 使用提示那几格。
     expect(within(material).getByText("他随身带着的手札。")).toBeInTheDocument();
     expect(within(material).getByText("放弃理由：太直白了")).toBeInTheDocument();
 
     const concept = card("k");
-    expect(within(concept).getByText("新建设定卡 · 巡夜司主簿")).toBeInTheDocument();
+    expect(within(concept).getByText("概念新增：巡夜司主簿")).toBeInTheDocument();
     expect(within(concept).getByText("管名册的人。")).toBeInTheDocument();
     expect(concept.querySelector("[data-outcome-note]")).toBeNull();
   });

@@ -44,12 +44,27 @@ function twoRoundsOfThree(world: World) {
   });
 }
 
-/** 到创作页、站到第 3 章、从历史目录进这段对话。 */
+/**
+ * 待处理那几张卡的抬头，也就是能点开预览的那颗按钮：「类名：标题名」（`cardTitle`），标题名是第 3 章的 `label`。
+ * ~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面一行了。已处理的卡抬头不是按钮，数不进来。
+ */
+const HEAD = "正文修改：第3章 青绫纸";
+
+/**
+ * 到创作页、站到第 3 章、从历史目录进这段对话，再把第 1 轮合起来的那一行展开。
+ *
+ * 第 1 轮那两条同属「正文修改」，在「回复」里合成一行（「正文修改：第3章 青绫纸 ×2」）、默认折着（`ProposalGroupRow`）；
+ * ~~正文改写没有类名、不合~~——作者 2026-09-23 给 30 类都起了名。展开之后三张卡才都在侧栏上；展开是粘住的，光标离开
+ * 那一行也不会自己收回去。
+ */
 async function openConversation(page: Page) {
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  const row = sidebar.locator('[data-proposal-group="正文修改"]');
+  await expect(row.getByText("正文修改：第3章 青绫纸 ×2", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await row.getByRole("button", { name: "展开这 2 条" }).click();
   return sidebar;
 }
 
@@ -67,7 +82,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
 
   await page.goto("/");
   let sidebar = await openConversation(page);
-  const heads = () => sidebar.getByRole("button", { name: "这一段可以照原样替换" });
+  const heads = () => sidebar.getByRole("button", { name: HEAD });
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   // 作者说的「刷新之后」：live 开着，页面重新加载，再回到这段对话。
@@ -90,7 +105,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
 
   // 胶囊上应用：留在原位、总数不变、淡一档；侧栏那张卡变「已采纳」。
   await capsule.getByRole("button", { name: "应用" }).click();
-  await expect(sidebar.getByText("已采纳")).toBeVisible({ timeout: 15_000 });
+  await expect(sidebar.getByText("已采纳", { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(position).toHaveText("2/3");
   await expect(capsule.getByText("已应用")).toBeVisible();
   await expect(page.locator("[aria-label='正文预览'] [data-faint]").first()).toBeVisible();
@@ -129,7 +144,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
 
   // 再应用一次（真后端：撤回之后 PATCH 不再回 409）。
   await deck.getByRole("button", { name: "应用" }).click();
-  await expect(sidebar.getByText("已采纳")).toBeVisible({ timeout: 15_000 });
+  await expect(sidebar.getByText("已采纳", { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(position).toHaveText("2/3");
   await expect(capsule.getByText("已应用")).toBeVisible();
 
@@ -153,7 +168,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   twoRoundsOfThree(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
-  const heads = () => sidebar.getByRole("button", { name: "这一段可以照原样替换" });
+  const heads = () => sidebar.getByRole("button", { name: HEAD });
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   await heads().nth(1).click();
@@ -183,7 +198,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
     .toContain("浆色怎么也仿不出来");
 
   await sidebar.getByRole("tab", { name: "回复" }).first().click();
-  await expect(sidebar.getByText("已采纳")).toBeVisible({ timeout: 15_000 });
+  await expect(sidebar.getByText("已采纳", { exact: true })).toBeVisible({ timeout: 15_000 });
   await shot(page, "live-r1-back-to-reply-adopted.png");
 });
 
@@ -194,7 +209,7 @@ test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那�
   twoRoundsOfThree(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
-  const heads = () => sidebar.getByRole("button", { name: "这一段可以照原样替换" });
+  const heads = () => sidebar.getByRole("button", { name: HEAD });
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   await heads().first().click();
