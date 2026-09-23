@@ -216,7 +216,7 @@ describe("资料 · 文档态入口", () => {
     expect(useWhen().closest('[data-material-body="m1"]')).toBeNull();
   });
 
-  it("展开后保留 TopBar，以共享标准文档面替换两侧栏和资料清单", () => {
+  it("展开后中间换成共享标准文档面，TopBar、资料清单、统一侧边栏与协作格都留着", () => {
     stubService();
     openMaterials();
     const materialTitle = title().value;
@@ -236,11 +236,51 @@ describe("资料 · 文档态入口", () => {
     expect(editor).toHaveFocus();
     expect(shrink()).toBeVisible();
     expect(shrink()).toHaveAttribute("title", "退出资料正文全屏编辑");
+    // 总览那一层（整页一起滚）换成了「清单自己滚 + 编辑器自己滚」。
     expect(screen.queryByTestId("world-list-scroll")).toBeNull();
-    expect(
-      screen.queryByRole("complementary", { name: "统一侧边栏" }),
-    ).toBeNull();
-    expect(document.querySelector("[data-world-list]")).toBeNull();
+    expect(screen.getByTestId("world-list-rail")).toBeInTheDocument();
+    // 作者 2026-09-23：「全屏时协作栏和两边的侧边栏都应该留着」。
+    expect(listed()).toEqual(["唐代巡夜职掌摘录", "青绫与笺纸笔记"].map(
+      (name) => expect.stringContaining(name),
+    ));
+    const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
+    expect(sidebar.querySelector('[data-collab-slot="pane"]')).not.toBeNull();
+    // 正文卡（右边那一格的总览版）不在：中间只有这一份文档。
+    expect(screen.queryByLabelText("资料标题")).toBeNull();
+  });
+
+  it("单编模式里在清单点另一份资料：先落下这一份的正文，再换成那一份接着编", async () => {
+    vi.useFakeTimers();
+    const calls = stubService();
+    openMaterials();
+    fireEvent.click(expand());
+    calls.length = 0;
+
+    writeMaterialDocument("换资料之前必须落盘。");
+    expect(writes(calls, "PATCH")).toEqual([]);
+    // `fireEvent.click` 不挪焦点：编辑器不失焦，失焦那一次排空替不了换资料这一次。
+    const row = [
+      ...(document.querySelector("[data-world-list]")?.querySelectorAll("button") ?? []),
+    ].find((button) => button.textContent?.includes("青绫与笺纸笔记"));
+    if (row === undefined) throw new Error("清单里没有 m2");
+    fireEvent.click(row);
+    await settleWithoutAdvancingTimers();
+
+    expect(writes(calls, "PATCH")).toEqual([
+      {
+        url: "/api/materials/m1",
+        method: "PATCH",
+        body: { body: "换资料之前必须落盘。" },
+      },
+    ]);
+    const documentMode = screen.getByRole("region", { name: "参考资料正文文档" });
+    expect(documentMode).toHaveTextContent("青绫与笺纸笔记");
+    expect(materialDocumentEditor()).toHaveFocus();
+    expect(activeSession().materialId).toBe("m2");
+
+    fireEvent.click(shrink());
+    expect(expand()).toHaveFocus();
+    expect(title()).toHaveValue("青绫与笺纸笔记");
   });
 
   it("真实 contenteditable 只改当前 material.body，标题、何时参考和章节正文不变", async () => {

@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { PlainTextManuscript } from "../PlainTextManuscript";
 import { SessionProvider, useSession } from "../session";
+import { DocumentEditorMode } from "./DocumentEditorMode";
 import { VariantA } from "./VariantA";
 
 let observedSession: ReturnType<typeof useSession> | null = null;
@@ -115,7 +116,7 @@ describe("VolumesSurface · 章纲文档态", () => {
     expect(first).not.toHaveTextContent("展开");
   });
 
-  it("点击第2章后只渲染第2章的真实文档编辑面，TopBar 保留而清单与侧栏离开 DOM", () => {
+  it("点击第2章后中间换成第2章的真实文档编辑面，TopBar、卷与章快速道、统一侧边栏与协作格都留着", () => {
     openOutlinePane();
     fireEvent.click(expandButton(2));
 
@@ -155,14 +156,22 @@ describe("VolumesSurface · 章纲文档态", () => {
       screen.queryByRole("textbox", { name: "章纲 · 第2章 名册" }),
     ).toBeNull();
     expect(screen.queryByRole("textbox", { name: "章纲 · 第1章 入司" })).toBeNull();
-    expect(screen.queryByRole("complementary", { name: "卷与章" })).toBeNull();
-    expect(
-      screen.queryByRole("complementary", { name: "统一侧边栏" }),
-    ).toBeNull();
-    expect(screen.queryByText("卷一 · 青绫", { exact: true })).toBeNull();
+    expect(screen.queryByTestId("volumes-list-scroll")).toBeNull();
     expect(
       screen.queryByRole("button", { name: "展开第1章全屏编辑" }),
     ).toBeNull();
+    // 作者 2026-09-23：「全屏时协作栏和两边的侧边栏都应该留着」。
+    const rail = screen.getByRole("complementary", { name: "卷与章" });
+    expect(
+      within(rail).getByRole("button", { name: "第2章 名册" }),
+    ).toHaveAttribute("aria-current", "true");
+    expect(
+      within(rail).getByRole("button", { name: "第1章 入司" }),
+    ).not.toHaveAttribute("aria-current");
+    const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
+    expect(sidebar.querySelector('[data-collab-slot="pane"]')).not.toBeNull();
+    // 全书字数只在总览的抬头上画。
+    expect(screen.queryByText(/^\d+ 字$/)).toBeNull();
   });
 
   it("真实 contenteditable 输入只改 planWork 的章纲，不碰正文草稿或正文写接口", async () => {
@@ -258,6 +267,137 @@ describe("VolumesSurface · 章纲文档态", () => {
     }
   });
 
+  it("单编模式里在快速道点另一章：先落下这一章的章纲，再换成那一章接着编", async () => {
+    vi.useFakeTimers();
+    try {
+      openOutlinePane();
+      fireEvent.click(expandButton(2));
+      vi.mocked(globalThis.fetch).mockClear();
+
+      writeOutline(documentEditor(2), "换章之前必须落盘的章纲。");
+      expect(sentWrites()).toEqual([]);
+      // `fireEvent.click` 不挪焦点：编辑器不失焦，失焦那一次排空替不了切章这一次。
+      fireEvent.click(
+        within(screen.getByRole("complementary", { name: "卷与章" })).getByRole(
+          "button",
+          { name: "第3章 青绫纸" },
+        ),
+      );
+      await settleWithoutAdvancingTimers();
+
+      expectOnlyChapterTwoOutlineWrite("换章之前必须落盘的章纲。");
+      expect(screen.queryByRole("region", { name: "第2章章纲文档" })).toBeNull();
+      expect(
+        screen.getByRole("region", { name: "第3章章纲文档" }),
+      ).toBeInTheDocument();
+      expect(documentEditor(3)).toHaveFocus();
+      const rail = screen.getByRole("complementary", { name: "卷与章" });
+      expect(
+        within(rail).getByRole("button", { name: "第3章 青绫纸" }),
+      ).toHaveAttribute("aria-current", "true");
+      expect(
+        within(rail).getByRole("button", { name: "第2章 名册" }),
+      ).not.toHaveAttribute("aria-current");
+      expect(
+        session().planWork.chapters.find((chapter) => chapter.id === "c3")
+          ?.outline,
+      ).not.toBe("换章之前必须落盘的章纲。");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("换过章再缩小：折着的那一卷展开，焦点回到最后编的那一章，列表把它滚到中间", async () => {
+    openOutlinePane();
+    const volumeTwo = screen.getByRole("button", { name: /卷二 · 未名/, expanded: true });
+    fireEvent.click(volumeTwo);
+    expect(screen.queryByRole("button", { name: "展开第7章全屏编辑" })).toBeNull();
+    const pane = screen.getByTestId("volumes-list-scroll");
+    pane.scrollTop = 137;
+    fireEvent.click(expandButton(2));
+
+    fireEvent.click(
+      within(screen.getByRole("complementary", { name: "卷与章" })).getByRole(
+        "button",
+        { name: "第7章 旧档重启" },
+      ),
+    );
+    expect(screen.getByRole("region", { name: "第7章章纲文档" })).toBeInTheDocument();
+
+    // jsdom 没有排版：给那一格和那颗按钮各一个位置，才量得出「滚到哪」。
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        if (this.dataset.testid === "volumes-list-scroll") {
+          return DOMRect.fromRect({ x: 0, y: 100, width: 600, height: 600 });
+        }
+        if (this.getAttribute("aria-label") === "展开第7章全屏编辑") {
+          return DOMRect.fromRect({ x: 0, y: 1000, width: 28, height: 28 });
+        }
+        return DOMRect.fromRect({ x: 0, y: 0, width: 0, height: 0 });
+      });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "退出第7章全屏编辑" }));
+    } finally {
+      rect.mockRestore();
+    }
+
+    expect(expandButton(7)).toHaveFocus();
+    // 137（点开前的位置）+ 1000 - 100（按钮在这一格里的位置）- (600 - 28) / 2（居中）
+    expect(screen.getByTestId("volumes-list-scroll").scrollTop).toBe(751);
+  });
+
+  it("卷纲也有单编模式：输入只写那一卷的卷纲，快速道能在卷纲与章纲之间换", async () => {
+    vi.useFakeTimers();
+    try {
+      openOutlinePane();
+      fireEvent.click(
+        screen.getByRole("button", { name: "展开卷一 · 青绫卷纲全屏编辑" }),
+      );
+      const region = screen.getByRole("region", { name: "卷一 · 青绫卷纲文档" });
+      expect(region).toHaveTextContent("卷纲");
+      const editor = screen.getByRole("textbox", { name: "卷一 · 青绫卷纲" });
+      expect(editor).toHaveFocus();
+      const rail = screen.getByRole("complementary", { name: "卷与章" });
+      // 上面一排卷胶囊和下面那棵树里的卷名同名；「正开着」标在树里那一行上。
+      expect(
+        within(rail)
+          .getAllByRole("button", { name: "卷一 · 青绫" })
+          .filter((button) => button.getAttribute("aria-current") === "true"),
+      ).toHaveLength(1);
+      vi.mocked(globalThis.fetch).mockClear();
+
+      writeOutline(editor, "这一卷收在认纸那一夜。");
+      expect(
+        session().planWork.volumes.find((volume) => volume.id === "v1")?.outline,
+      ).toBe("这一卷收在认纸那一夜。");
+      fireEvent.click(within(rail).getByRole("button", { name: "第1章 入司" }));
+      await settleWithoutAdvancingTimers();
+
+      // 协作格挂着，它自己会发请求；这里只数纲目那两条写接口。
+      expect(
+        sentWrites().filter(({ url }) => /^\/api\/(volumes|chapters)\//.test(url)),
+      ).toEqual([
+        {
+          method: "PUT",
+          url: "/api/volumes/v1/outline",
+          body: { text: "这一卷收在认纸那一夜。" },
+        },
+      ]);
+      expect(screen.getByRole("region", { name: "第1章章纲文档" })).toBeInTheDocument();
+
+      // 点的是胶囊那一颗：胶囊在单编模式里一样是「换到那一卷」。
+      fireEvent.click(within(rail).getAllByRole("button", { name: "卷二 · 未名" })[0]);
+      expect(screen.getByRole("region", { name: "卷二 · 未名卷纲文档" })).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "退出卷二 · 未名卷纲全屏编辑" }));
+      expect(
+        screen.getByRole("button", { name: "展开卷二 · 未名卷纲全屏编辑" }),
+      ).toHaveFocus();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("目标章在文档态消失时安全退出，并在 DELETE 前 flush 待写章纲", async () => {
     openOutlinePane();
     fireEvent.click(expandButton(2));
@@ -342,5 +482,36 @@ describe("PlainTextManuscript · 通用化 props 的默认值", () => {
     const editor = screen.getByRole("textbox", { name: "章节正文" });
     expect(editor).toHaveAttribute("aria-placeholder", "在这里开始写这一章……");
     expect(editor).toHaveAttribute("data-placeholder", "在这里开始写这一章……");
+  });
+});
+
+describe("DocumentEditorMode · 编辑区可以整块换掉", () => {
+  it("给了 body 就不画编辑器，抬头与收起照旧", () => {
+    const onClose = vi.fn();
+    render(
+      <DocumentEditorMode
+        regionLabel="第2章章纲文档"
+        eyebrow="第 2 章 · 章纲"
+        title="名册"
+        countLabel="章纲 0 字"
+        closeLabel="退出第2章全屏编辑"
+        onClose={onClose}
+        chapterKey="chapter-outline:c2"
+        chapterTitle="第2章 名册"
+        text="不该被画出来的章纲"
+        editorLabel="第2章章纲"
+        placeholder=""
+        onTextChange={() => undefined}
+        onBlur={() => undefined}
+        body={<div data-testid="replacement">预览</div>}
+      />,
+    );
+
+    const region = screen.getByRole("region", { name: "第2章章纲文档" });
+    expect(within(region).getByTestId("replacement")).toBeInTheDocument();
+    expect(screen.queryByRole("textbox", { name: "第2章章纲" })).toBeNull();
+    expect(region).not.toHaveTextContent("不该被画出来的章纲");
+    fireEvent.click(screen.getByRole("button", { name: "退出第2章全屏编辑" }));
+    expect(onClose).toHaveBeenCalledTimes(1);
   });
 });

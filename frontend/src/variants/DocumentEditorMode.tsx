@@ -1,4 +1,5 @@
 import {
+  type ReactNode,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -43,6 +44,13 @@ export type DocumentEditorController = {
   listScrollRef: RefObject<HTMLDivElement | null>;
   holdExpandButton: (id: string) => RefCallback<HTMLButtonElement>;
   openDocument: (id: string) => void;
+  /**
+   * 单编模式里换一篇接着编（侧栏点另一章 / 卷 / 资料）。**先排空这一篇的写入再换**：
+   * 指针点侧栏时编辑器失焦也会排空一次，但键盘、读屏、程序触发的点击不经过失焦，
+   * 这一句是唯一守着那几条路的闸门。不在单编模式里时什么都不做——总览里侧栏点下去是
+   * 滚动，不是打开。
+   */
+  switchDocument: (id: string) => void;
   markDocumentChanged: () => void;
   flushDocumentWrites: () => void;
   closeDocument: () => void;
@@ -51,7 +59,8 @@ export type DocumentEditorController = {
 /**
  * 清单与独立文档态之间只有这一套往返控制。
  *
- * 章纲与资料正文都会暂时用文档替换整片工作区；Escape、换 pane、目标被删和组件卸载
+ * 单编模式（作者 2026-09-23：「全屏=单章/卷编辑模式，缩小后是总览编辑模式」）只换掉中间
+ * 那一块，两侧栏与协作栏都在原位，侧栏还能换篇（`switchDocument`）；Escape、换 pane、目标被删和组件卸载
  * 都必须先排空各自的写入队列。把这些控制留在两个页面里各写一遍，最容易漏掉的恰好
  * 是作者没有按「收起」、而是从别处离开的那些路，所以它们和滚动/回焦一起收在这里。
  */
@@ -76,6 +85,8 @@ export function useDocumentEditorMode({
   const documentIdRef = useRef(documentId);
   const flushWritesRef = useRef(flushWrites);
   const documentNeedsFlushRef = useRef(false);
+  /** 从总览点开的是哪一篇。缩小时拿它判「中途换没换过」，两种情形复原的规矩不同。 */
+  const openedIdRef = useRef<string | null>(null);
 
   documentIdRef.current = documentId;
   flushWritesRef.current = flushWrites;
@@ -93,6 +104,7 @@ export function useDocumentEditorMode({
     (id: string) => {
       listScrollTopRef.current = listScrollRef.current?.scrollTop ?? 0;
       returnFocusIdRef.current = id;
+      openedIdRef.current = id;
       // 即使正文没改，进入前那个 compact 字段也可能还有一笔等在同一条队列里。
       documentNeedsFlushRef.current = true;
       onDocumentIdChange(id);
@@ -109,6 +121,19 @@ export function useDocumentEditorMode({
     documentNeedsFlushRef.current = false;
     flushWritesRef.current();
   }, []);
+
+  const switchDocument = useCallback(
+    (id: string) => {
+      const current = documentIdRef.current;
+      if (current === null || current === id) return;
+      flushDocumentWrites();
+      returnFocusIdRef.current = id;
+      // 同 `openDocument`：新那一篇进来时也当作可能有一笔在队列里。
+      documentNeedsFlushRef.current = true;
+      onDocumentIdChange(id);
+    },
+    [flushDocumentWrites, onDocumentIdChange],
+  );
 
   const closeDocument = useCallback(() => {
     if (documentIdRef.current === null) return;
@@ -141,13 +166,30 @@ export function useDocumentEditorMode({
     }
     if (!hadDocumentOpenRef.current) return;
     hadDocumentOpenRef.current = false;
-    if (listScrollRef.current !== null) {
-      listScrollRef.current.scrollTop = listScrollTopRef.current;
-    }
+    const pane = listScrollRef.current;
     const id = returnFocusIdRef.current;
-    if (id !== null) {
-      expandButtonsRef.current.get(id)?.focus({ preventScroll: true });
+    const button = id === null ? undefined : expandButtonsRef.current.get(id);
+    if (pane !== null) {
+      pane.scrollTop = listScrollTopRef.current;
+      /*
+        单编里换过篇：点开前那个滚动位置对着的是**第一篇**，焦点却要回到**最后编的那一篇**
+        的展开按钮上——只还原滚动，焦点就落在屏幕外面。所以换过篇时改成把那一颗按钮滚进
+        这一格的中间。自己算 `scrollTop`，不用 `scrollIntoView`（后者会连带滚动外面那几层
+        `overflow: hidden`，见 `VolumesWorkbench` 的 `paneRef` 那一段）。
+      */
+      if (button !== undefined && id !== openedIdRef.current) {
+        const rect = button.getBoundingClientRect();
+        const paneRect = pane.getBoundingClientRect();
+        pane.scrollTop = Math.max(
+          0,
+          rect.top -
+            paneRect.top +
+            pane.scrollTop -
+            (paneRect.height - rect.height) / 2,
+        );
+      }
     }
+    button?.focus({ preventScroll: true });
   }, [documentId]);
 
   /*
@@ -167,6 +209,7 @@ export function useDocumentEditorMode({
     listScrollRef,
     holdExpandButton,
     openDocument,
+    switchDocument,
     markDocumentChanged,
     flushDocumentWrites,
     closeDocument,
@@ -188,6 +231,7 @@ export function DocumentEditorMode({
   onTextChange,
   onBlur,
   readOnly = false,
+  body,
 }: {
   regionLabel: string;
   eyebrow: string;
@@ -203,12 +247,17 @@ export function DocumentEditorMode({
   onTextChange: (text: string) => void;
   onBlur: () => void;
   readOnly?: boolean;
+  /**
+   * 编辑区那一块整个换掉（抬头和收起照旧）。给「预览一条提议」留的位置：diff 要整块替换
+   * 编辑器、不能盖在 contenteditable 上面，理由同 `PreviewManuscript` 抬头。不传就是编辑器。
+   */
+  body?: ReactNode;
 }) {
   return (
     <section
       aria-label={regionLabel}
       data-document-editor-mode=""
-      className="flex min-h-0 flex-1 flex-col overflow-hidden bg-[#f8f1e5]"
+      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#f8f1e5]"
     >
       <div className="flex shrink-0 items-center gap-5 border-b border-[#dfd2c2] bg-[#fbf6ec] px-8 py-4">
         <div className="min-w-0 flex-1">
@@ -232,6 +281,7 @@ export function DocumentEditorMode({
           <FullscreenIcon mode="shrink" />
         </button>
       </div>
+      {body ?? (
       <PlainTextManuscript
         chapterKey={chapterKey}
         chapterTitle={chapterTitle}
@@ -244,6 +294,7 @@ export function DocumentEditorMode({
         onTextChange={onTextChange}
         onBlur={onBlur}
       />
+      )}
     </section>
   );
 }

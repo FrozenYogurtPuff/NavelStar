@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { manuscriptCharacterCount } from "../manuscript";
 import { chapterLabel, volumeBuckets } from "../model";
+import type { Chapter, Volume, Work } from "../types";
 import { useSession } from "../session";
 import { Chevron, Kicker } from "../ui";
 import { ghostsAfter, liveShadowOf } from "../liveShadow";
@@ -10,6 +11,39 @@ import {
   type DocumentEditorController,
 } from "./DocumentEditorMode";
 import { LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+
+/**
+ * 单编模式开着的是哪一篇：`chapter:<章 id>` 或 `volume:<卷 id>`。
+ *
+ * 两种 id 各有各的来源，拼上前缀才不会撞——章 id 和卷 id 哪天恰好同名，裸 id 会让
+ * 「这一篇还在不在」答错。
+ */
+export type OutlineDocument =
+  | { scope: "chapter"; chapter: Chapter }
+  | { scope: "volume"; volume: Volume };
+
+export function outlineDocumentKey(scope: "chapter" | "volume", id: string): string {
+  return `${scope}:${id}`;
+}
+
+export function outlineDocumentOf(
+  work: Pick<Work, "chapters" | "volumes">,
+  key: string | null,
+): OutlineDocument | undefined {
+  if (key === null) return undefined;
+  const at = key.indexOf(":");
+  const scope = key.slice(0, at);
+  const id = key.slice(at + 1);
+  if (scope === "chapter") {
+    const chapter = work.chapters.find((one) => one.id === id);
+    return chapter === undefined ? undefined : { scope, chapter };
+  }
+  if (scope === "volume") {
+    const volume = work.volumes.find((one) => one.id === id);
+    return volume === undefined ? undefined : { scope, volume };
+  }
+  return undefined;
+}
 
 /**
  * 故事计划的第四格：卷与章的纲目，作者在这里写。
@@ -31,16 +65,33 @@ export function VolumesSurface({
   documentMode: DocumentEditorController;
 }) {
   const session = useSession();
-  const expandedChapterId = documentMode.documentId;
+  /** 单编模式开着的那一篇；`null` 是总览。 */
+  const documentKey = documentMode.documentId;
   const work = session.planWork;
-  const expandedChapter =
-    expandedChapterId === null
-      ? undefined
-      : work.chapters.find((chapter) => chapter.id === expandedChapterId);
-  const manuscriptCount = work.chapters.reduce((total, chapter) => {
+  const openDocument = outlineDocumentOf(work, documentKey);
+
+  /**
+   * 每一章正文的字数，按章记住上一次数的那一份。
+   *
+   * 这一格每打一个字都重渲染一遍（章纲、卷纲都在这里写），而作者那本书 161 万字：每次
+   * 渲染把全书重数一遍，是每个按键 3ms 起跳（node 里量的，开发模式再乘 2–8）。正文在
+   * 这一格里根本改不了，打章纲时每一章的正文都是同一个字符串，比一下就知道不用再数。
+   * 抬头那个「全书 N 字」和每张章卡片右边那个数读的都是这一份。
+   */
+  const countsRef = useRef(new Map<string, { body: string; count: number }>());
+  const chapterCount = (chapter: Chapter): number => {
     const body = session.drafts[chapter.id] ?? chapter.text;
-    return total + manuscriptCharacterCount(body, 0, body.length);
-  }, 0);
+    const held = countsRef.current.get(chapter.id);
+    if (held !== undefined && held.body === body) return held.count;
+    const count = manuscriptCharacterCount(body, 0, body.length);
+    countsRef.current.set(chapter.id, { body, count });
+    return count;
+  };
+  /** 全书字数只在总览的抬头上画；单编模式不画，也就不数。 */
+  const manuscriptCount =
+    documentKey === null
+      ? work.chapters.reduce((total, chapter) => total + chapterCount(chapter), 0)
+      : null;
   const buckets = volumeBuckets(work);
   const outlineTarget = session.outlineTarget;
   /** 正画着的那一条（L2 的落点）。大纲页**不自动跳**，只就地画（prd「范围细则」）。 */
@@ -245,41 +296,99 @@ export function VolumesSurface({
   clearRef.current = session.clearOutlineTarget;
   useEffect(() => () => clearRef.current(), []);
 
-  if (expandedChapterId !== null && expandedChapter === undefined) {
+  /*
+    单编模式（作者 2026-09-23：「全屏=单章/卷编辑模式，缩小后是总览编辑模式」）只换掉右边
+    这一块：左边那条快速道、页面外的统一侧边栏与底部协作栏都在原位。
+  */
+  let documentPane: ReactNode = null;
+  if (documentKey !== null && openDocument === undefined) {
     // 共享控制会在这一帧之后安全退出；期间不把别章误画成目标章。
-    return <div className="min-h-0 flex-1 bg-[#f8f5f0]" />;
-  }
-
-  if (expandedChapter !== undefined) {
+    documentPane = <div className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
+  } else if (openDocument?.scope === "chapter") {
+    const chapter = openDocument.chapter;
     const chapterNumber =
-      work.chapters.findIndex((chapter) => chapter.id === expandedChapter.id) +
-      1;
+      work.chapters.findIndex((one) => one.id === chapter.id) + 1;
     const outlineCount = manuscriptCharacterCount(
-      expandedChapter.outline,
+      chapter.outline,
       0,
-      expandedChapter.outline.length,
+      chapter.outline.length,
     );
-    return (
+    documentPane = (
       <DocumentEditorMode
         regionLabel={`第${chapterNumber}章章纲文档`}
         eyebrow={`第 ${chapterNumber} 章 · 章纲`}
-        title={expandedChapter.title || "未命名章"}
+        title={chapter.title || "未命名章"}
         countLabel={`章纲 ${outlineCount} 字`}
         closeLabel={`退出第${chapterNumber}章全屏编辑`}
         onClose={documentMode.closeDocument}
-        chapterKey={`chapter-outline:${expandedChapter.id}`}
-        chapterTitle={chapterLabel(work, expandedChapter.id)}
-        text={expandedChapter.outline}
+        chapterKey={`chapter-outline:${chapter.id}`}
+        chapterTitle={chapterLabel(work, chapter.id)}
+        text={chapter.outline}
         editorLabel={`第${chapterNumber}章章纲`}
         placeholder="这一章要发生什么……"
         onTextChange={(text) => {
-          session.setOutlineText("chapter", expandedChapter.id, text);
+          session.setOutlineText("chapter", chapter.id, text);
+          documentMode.markDocumentChanged();
+        }}
+        onBlur={documentMode.flushDocumentWrites}
+      />
+    );
+  } else if (openDocument?.scope === "volume") {
+    const volume = openDocument.volume;
+    const outlineCount = manuscriptCharacterCount(
+      volume.outline,
+      0,
+      volume.outline.length,
+    );
+    documentPane = (
+      <DocumentEditorMode
+        regionLabel={`${volume.title}卷纲文档`}
+        eyebrow="卷纲"
+        title={volume.title || "未命名卷"}
+        countLabel={`卷纲 ${outlineCount} 字`}
+        closeLabel={`退出${volume.title}卷纲全屏编辑`}
+        onClose={documentMode.closeDocument}
+        chapterKey={`volume-outline:${volume.id}`}
+        chapterTitle={volume.title || "未命名卷"}
+        text={volume.outline}
+        editorLabel={`${volume.title}卷纲`}
+        placeholder="这一卷从哪里起、收在哪里……"
+        onTextChange={(text) => {
+          session.setOutlineText("volume", volume.id, text);
           documentMode.markDocumentChanged();
         }}
         onBlur={documentMode.flushDocumentWrites}
       />
     );
   }
+
+  /** 快速道上哪一行是单编模式正开着的那一篇。总览里没有「选中」，一行都不算。 */
+  const isOpen = (scope: "chapter" | "volume", id: string) =>
+    documentKey === outlineDocumentKey(scope, id);
+  /**
+   * 快速道点一卷：总览里滚过去；单编模式里换到那一卷的卷纲接着编。
+   * 「未分卷」没有卷纲可编，单编模式里这一行不响应（按钮 `disabled`）。
+   */
+  const pickVolume = (bucketKey: string, volume: Volume | null) => {
+    if (documentKey === null) {
+      goToRow(`volume:${bucketKey}`, bucketKey);
+      return;
+    }
+    if (volume === null) return;
+    documentMode.switchDocument(outlineDocumentKey("volume", volume.id));
+  };
+  /**
+   * 快速道点一章：总览里滚过去；单编模式里换到那一章。**那一卷顺手展开**——缩小回总览时
+   * 焦点要回到这一章的展开按钮上，折着的卷里那颗按钮不在 DOM 里。
+   */
+  const pickChapter = (bucketKey: string, chapterId: string) => {
+    if (documentKey === null) {
+      goToRow(`chapter:${chapterId}`, bucketKey);
+      return;
+    }
+    expand(bucketKey);
+    documentMode.switchDocument(outlineDocumentKey("chapter", chapterId));
+  };
 
   return (
     <div data-testid="volumes-surface" className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
@@ -294,7 +403,9 @@ export function VolumesSurface({
       */}
       <div className="flex shrink-0 items-center justify-between border-b border-[#e2d9cf] px-6 py-3">
         <Kicker className="text-[#a0958a]">大纲</Kicker>
-        <div className="text-[13px] text-[#897d72]"><span className="tabular-nums">{manuscriptCount} 字</span></div>
+        {manuscriptCount !== null && (
+          <div className="text-[13px] text-[#897d72]"><span className="tabular-nums">{manuscriptCount} 字</span></div>
+        )}
       </div>
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -323,10 +434,9 @@ export function VolumesSurface({
               <button
                 key={bucket.key}
                 type="button"
-                onClick={() =>
-                  goToRow(`volume:${bucket.key}`, bucket.key)
-                }
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${collapsed.has(bucket.key) ? "bg-white/50 text-[#a99f95] ring-1 ring-[#e9e3db] hover:ring-[#c8b9a8]" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}
+                disabled={documentKey !== null && bucket.volume === null}
+                onClick={() => pickVolume(bucket.key, bucket.volume)}
+                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${collapsed.has(bucket.key) ? "bg-white/50 text-[#a99f95] ring-1 ring-[#e9e3db] hover:ring-[#c8b9a8]" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}
               >
                 <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
                 {bucket.title}
@@ -340,8 +450,14 @@ export function VolumesSurface({
                 <span className="h-2 w-2 shrink-0 rounded-full bg-[#d79a35]" />
                 <button
                   type="button"
-                  onClick={() => goToRow(`volume:${bucket.key}`, bucket.key)}
-                  className="min-w-0 flex-1 truncate text-left transition hover:text-[#9a5a00]"
+                  aria-current={
+                    bucket.volume !== null && isOpen("volume", bucket.volume.id)
+                      ? "true"
+                      : undefined
+                  }
+                  disabled={documentKey !== null && bucket.volume === null}
+                  onClick={() => pickVolume(bucket.key, bucket.volume)}
+                  className={`min-w-0 flex-1 truncate rounded-md text-left transition hover:text-[#9a5a00] disabled:cursor-default disabled:hover:text-inherit ${bucket.volume !== null && isOpen("volume", bucket.volume.id) ? "bg-white px-2 py-0.5 shadow-sm ring-1 ring-[#ded4c9]" : ""}`}
                 >
                   {bucket.title}
                 </button>
@@ -353,10 +469,9 @@ export function VolumesSurface({
                 <button
                   key={chapter.id}
                   type="button"
-                  onClick={() =>
-                    goToRow(`chapter:${chapter.id}`, bucket.key)
-                  }
-                  className="block w-full truncate rounded-md px-2 py-1 text-left text-[13px] text-[#7b7168] transition hover:bg-white/70 hover:text-[#4f4842]"
+                  aria-current={isOpen("chapter", chapter.id) ? "true" : undefined}
+                  onClick={() => pickChapter(bucket.key, chapter.id)}
+                  className={`block w-full truncate rounded-md px-2 py-1 text-left text-[13px] transition ${isOpen("chapter", chapter.id) ? "bg-white font-medium text-[#4f4842] shadow-sm ring-1 ring-[#ded4c9]" : "text-[#7b7168] hover:bg-white/70 hover:text-[#4f4842]"}`}
                 >
                   {/* 这一行整行只有一个名字，旁边没有画号的格子，所以号拼在里边
                       （`chapterLabel`）。空名的章在这里从前是一颗**点不出内容的空
@@ -372,6 +487,7 @@ export function VolumesSurface({
         </aside>
       )}
 
+      {documentPane ?? (
       <div
         ref={paneRef}
         data-testid="volumes-list-scroll"
@@ -410,11 +526,15 @@ export function VolumesSurface({
               **「N 章」留在按钮里、不折进去**：折起来之后这一行是这一卷屏幕上剩下
               的全部，而「这里面有几章」正是折起来的人唯一还想知道的事。
             */}
+            <div
+              data-volume-heading={bucket.key}
+              className="group/volume flex items-center gap-2"
+            >
             <button
               type="button"
               aria-expanded={!folded}
               onClick={() => toggle(bucket.key)}
-              className="flex w-full items-center gap-2 text-left"
+              className="flex min-w-0 flex-1 items-center gap-2 text-left"
             >
               <Chevron open={!folded} className="text-[#c0b4a6]" />
               <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#d79a35]" />
@@ -425,6 +545,27 @@ export function VolumesSurface({
                 {bucket.chapters.length} 章
               </span>
             </button>
+            {/* 卷纲的单编入口（作者 2026-09-23：卷纲也要全屏——「要。」）。摆在折叠开关外面：
+                按钮套按钮在 DOM 里不成立，而折着的卷照样能直接进它的卷纲。「未分卷」没有卷纲。 */}
+            {volume !== null && (
+              <button
+                ref={documentMode.holdExpandButton(
+                  outlineDocumentKey("volume", volume.id),
+                )}
+                type="button"
+                aria-label={`展开${volume.title}卷纲全屏编辑`}
+                title={`展开${volume.title}卷纲全屏编辑`}
+                onClick={() =>
+                  documentMode.openDocument(
+                    outlineDocumentKey("volume", volume.id),
+                  )
+                }
+                className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#756b62] opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819] group-focus-within/volume:opacity-100 group-hover/volume:opacity-100"
+              >
+                <FullscreenIcon mode="expand" />
+              </button>
+            )}
+            </div>
 
             {/* 「未分卷」是一个虚构的分组、不是一个卷，它没有卷纲可写。 */}
             {!folded && volume !== null && (
@@ -451,8 +592,7 @@ export function VolumesSurface({
                 <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-3" />
               ))}
               {bucket.chapters.map((chapter) => {
-                const body = session.drafts[chapter.id] ?? chapter.text;
-                const count = manuscriptCharacterCount(body, 0, body.length);
+                const count = chapterCount(chapter);
                 const mark = shadow.rows[chapter.id];
                 return (
                   <div key={chapter.id} data-outline-row={chapter.id}>
@@ -494,11 +634,17 @@ export function VolumesSurface({
                         </span>
                       )}
                       <button
-                        ref={documentMode.holdExpandButton(chapter.id)}
+                        ref={documentMode.holdExpandButton(
+                          outlineDocumentKey("chapter", chapter.id),
+                        )}
                         type="button"
                         aria-label={`展开第${work.chapters.findIndex((one) => one.id === chapter.id) + 1}章全屏编辑`}
                         title={`展开第${work.chapters.findIndex((one) => one.id === chapter.id) + 1}章全屏编辑`}
-                        onClick={() => documentMode.openDocument(chapter.id)}
+                        onClick={() =>
+                          documentMode.openDocument(
+                            outlineDocumentKey("chapter", chapter.id),
+                          )
+                        }
                         className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#756b62] opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819] group-focus-within/chapter:opacity-100 group-hover/chapter:opacity-100"
                       >
                         <FullscreenIcon mode="expand" />
@@ -553,6 +699,7 @@ export function VolumesSurface({
           );
         })}
       </div>
+      )}
       </div>
     </div>
   );

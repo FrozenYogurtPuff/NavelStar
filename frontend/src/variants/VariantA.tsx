@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   ancestorsOf,
@@ -70,7 +70,7 @@ import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
-import { VolumesSurface } from "./VolumesWorkbench";
+import { VolumesSurface, outlineDocumentOf } from "./VolumesWorkbench";
 import {
   ChangePreviewBanner,
   WriteSurface,
@@ -1505,18 +1505,18 @@ function PlanWorkbench() {
   const session = useSession();
   const currentWork = session.planWork;
   /**
-   * 章纲文档态属于整个计划工作区：只有这一层能同时撤掉主区其余内容与 UnifiedSidebar。
-   * `VolumesSurface` 仍保持同一个组件实例，所以它自己的折叠、滚动与回焦记录不会丢。
+   * 章纲 / 卷纲的单编模式（`outlineDocumentKey` 那种 `chapter:` / `volume:` 键）。
+   *
+   * 状态放在这一层而不是 `VolumesSurface` 里：换 pane 时 `VolumesSurface` 会卸掉，而「换
+   * pane 前先排空、再退出」要一个活得比它久的持有者。~~这一层原来还负责进单编时撤掉
+   * `UnifiedSidebar`~~——作者 2026-09-23：「全屏时协作栏和两边的侧边栏都应该留着」。
    */
-  const [expandedChapterId, setExpandedChapterId] = useState<string | null>(
-    null,
-  );
+  const [outlineDocument, setOutlineDocument] = useState<string | null>(null);
   const chapterDocumentMode = useDocumentEditorMode({
-    documentId: expandedChapterId,
-    onDocumentIdChange: setExpandedChapterId,
+    documentId: outlineDocument,
+    onDocumentIdChange: setOutlineDocument,
     documentExists:
-      expandedChapterId !== null &&
-      currentWork.chapters.some((chapter) => chapter.id === expandedChapterId),
+      outlineDocumentOf(currentWork, outlineDocument) !== undefined,
     active: session.surface === "plan" && session.planPane === "volumes",
     flushWrites: session.flushOutlineWrites,
   });
@@ -1718,9 +1718,7 @@ function PlanWorkbench() {
         作为侧边栏唯一的section」（D63）——协作那一格占满这一栏；「正在参考」B8-4 之前暂时挂在它下面。
       */}
       {/* 协作那一格只挂一份、换页不卸（LB）：这里只是它在这一页侧栏里的位置（`CollabDock.tsx`）。 */}
-      {expandedChapterId === null && (
-        <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />
-      )}
+      <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />
       </div>
       {dragPreview && dragNode && createPortal(
         <div
@@ -2474,41 +2472,6 @@ function WorldWorkbench() {
    */
   const worldLocked = session.liveLocked;
 
-  if (expandedMaterialId !== null && expandedMaterial === undefined) {
-    // 共享控制会先排空资料写入再退出；这一帧不拿别的资料冒充已经消失的目标。
-    return <div className="min-h-0 flex-1 bg-[#f8f5f0]" />;
-  }
-
-  if (expandedMaterial !== undefined) {
-    const bodyCount = manuscriptCharacterCount(
-      expandedMaterial.body,
-      0,
-      expandedMaterial.body.length,
-    );
-    return (
-      <DocumentEditorMode
-        regionLabel="参考资料正文文档"
-        eyebrow="参考资料 · 正文"
-        title={expandedMaterial.title || "未命名资料"}
-        countLabel={`正文 ${bodyCount} 字`}
-        closeLabel="退出资料正文全屏编辑"
-        onClose={materialDocumentMode.closeDocument}
-        chapterKey={`material-body:${expandedMaterial.id}`}
-        chapterTitle={expandedMaterial.title || "未命名资料"}
-        text={expandedMaterial.body}
-        editorLabel="资料正文"
-        placeholder="在这里整理这份资料……"
-        readOnly={worldLocked}
-        onTextChange={(text) => {
-          if (worldLocked) return;
-          session.updateMaterial(expandedMaterial.id, { body: text });
-          materialDocumentMode.markDocumentChanged();
-        }}
-        onBlur={materialDocumentMode.flushDocumentWrites}
-      />
-    );
-  }
-
   /** 这一条现在叫什么：概念卡、资料卡合起来查。绿影上的名字照书里这一份走。 */
   const worldNameOf = (id: string): string | undefined =>
     currentWork.concepts.find((one) => one.id === id)?.title ??
@@ -2582,6 +2545,102 @@ function WorldWorkbench() {
   // 协作那一格排在它们下面、占满剩下的高度，不带「协作」标头（D70，CONTROL 2026-09-15 照推荐定）。「正在参考」B8-4
   // 之前暂时挂在最下面。
 
+  /**
+   * 左边那一栏（搜索、新建、清单）。总览与单编模式共用同一份：单编模式里点另一份资料就
+   * 换到那一份接着编（`switchDocument`，先排空这一份的写入），不是回到总览。
+   */
+  const listAside = (
+    <aside className="min-h-full border-r border-[#d8cfc4] p-6 pb-[calc(1.5rem+var(--collab-dock-space,0px))]"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
+                「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加
+                「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的那一条」，
+                不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。
+                两侧各建各的，按当前这一格是设定还是资料分。
+              */}
+              <div className="mt-7 flex items-center justify-between gap-2">
+                <TinyButton
+                  aria-label={session.worldPane === "setting" ? "新建设定" : "新建资料"}
+                  className="h-7 rounded-lg px-2 text-[#927044]"
+                  onClick={() => {
+                    if (worldLocked) return;
+                    if (session.worldPane === "setting") {
+                      session.setWorldPane("setting");
+                      session.setConceptId(session.insertConcept());
+                    } else {
+                      const created = session.insertMaterial();
+                      session.setMaterialId(created);
+                      // 单编模式里建完就接着编新那一份（总览里这一句什么都不做）。
+                      materialDocumentMode.switchDocument(created);
+                    }
+                  }}
+                >
+                  ＋ 新建
+                </TinyButton>
+                <TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton>
+              </div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div data-world-list="" className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark); return <Fragment key={item.id}>{/*
+                    删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
+                    已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
+                    （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟
+                    节点**不是子节点（按钮套按钮 DOM 里不成立），平时 `opacity-0`、指到
+                    这一行才实，`focus-visible` 那一支管键盘。
+
+                    `group` 因此从那颗按钮身上挪到外面这一层：× 和 ↗ 都在按钮外面，
+                    指到它们时整行照样要亮着。
+                  */}<div className="group relative"><button type="button" onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside>
+  );
+
+  /*
+    资料正文的单编模式（作者 2026-09-23：「全屏时协作栏和两边的侧边栏都应该留着」——那句
+    说的是章纲，资料这边照同一个读法）。只换掉中间那一块：左边清单自己滚、正文编辑器自己
+    滚，右边统一侧边栏与底部协作栏在原位。总览是整页一起滚，所以两种模式的外层不是同一个。
+  */
+  if (expandedMaterialId !== null) {
+    let documentPane: ReactNode;
+    if (expandedMaterial === undefined) {
+      // 共享控制会先排空资料写入再退出；这一帧不拿别的资料冒充已经消失的目标。
+      documentPane = <div className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
+    } else {
+      const bodyCount = manuscriptCharacterCount(
+        expandedMaterial.body,
+        0,
+        expandedMaterial.body.length,
+      );
+      documentPane = (
+        <DocumentEditorMode
+          regionLabel="参考资料正文文档"
+          eyebrow="参考资料 · 正文"
+          title={expandedMaterial.title || "未命名资料"}
+          countLabel={`正文 ${bodyCount} 字`}
+          closeLabel="退出资料正文全屏编辑"
+          onClose={materialDocumentMode.closeDocument}
+          chapterKey={`material-body:${expandedMaterial.id}`}
+          chapterTitle={expandedMaterial.title || "未命名资料"}
+          text={expandedMaterial.body}
+          editorLabel="资料正文"
+          placeholder="在这里整理这份资料……"
+          readOnly={worldLocked}
+          onTextChange={(text) => {
+            if (worldLocked) return;
+            session.updateMaterial(expandedMaterial.id, { body: text });
+            materialDocumentMode.markDocumentChanged();
+          }}
+          onBlur={materialDocumentMode.flushDocumentWrites}
+        />
+      );
+    }
+    return (
+      <div className="flex min-h-0 flex-1 overflow-hidden">
+        <div
+          data-testid="world-list-rail"
+          className="min-h-0 w-[340px] shrink-0 overflow-y-auto bg-[#f7f3ee]"
+        >
+          {listAside}
+        </div>
+        {documentPane}
+        <UnifiedSidebar sections={worldSections} pane={<CollabPaneSlot />} />
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1 overflow-hidden">
       {/*
@@ -2605,39 +2664,7 @@ function WorldWorkbench() {
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
             〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
-        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><aside className="border-r border-[#d8cfc4] p-6 pb-[calc(1.5rem+var(--collab-dock-space,0px))]"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
-                「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加
-                「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的那一条」，
-                不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。
-                两侧各建各的，按当前这一格是设定还是资料分。
-              */}
-              <div className="mt-7 flex items-center justify-between gap-2">
-                <TinyButton
-                  aria-label={session.worldPane === "setting" ? "新建设定" : "新建资料"}
-                  className="h-7 rounded-lg px-2 text-[#927044]"
-                  onClick={() => {
-                    if (worldLocked) return;
-                    if (session.worldPane === "setting") {
-                      session.setWorldPane("setting");
-                      session.setConceptId(session.insertConcept());
-                    } else {
-                      session.setMaterialId(session.insertMaterial());
-                    }
-                  }}
-                >
-                  ＋ 新建
-                </TinyButton>
-                <TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton>
-              </div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div data-world-list="" className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark); return <Fragment key={item.id}>{/*
-                    删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
-                    已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
-                    （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟
-                    节点**不是子节点（按钮套按钮 DOM 里不成立），平时 `opacity-0`、指到
-                    这一行才实，`focus-visible` 那一支管键盘。
-
-                    `group` 因此从那颗按钮身上挪到外面这一层：× 和 ↗ 都在按钮外面，
-                    指到它们时整行照样要亮着。
-                  */}<div className="group relative"><button type="button" onClick={() => session.setMaterialId(item.id)} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside><section className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div>
+        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0">{listAside}<section className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉
