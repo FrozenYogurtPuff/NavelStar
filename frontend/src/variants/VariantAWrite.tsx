@@ -2268,18 +2268,11 @@ function CollabTab({
         focus={focus}
         contextText={renderContextList(list)}
         /*
-          前情提要那一格勾着没有（T9-b）。**它不进 `contextText`**——那一块的正文由后端按
-          预算拼（每章摘要不下发给前端，设计 §9），前端送的只有这个布尔。
-
-          现算、不缓存：和 `contextText` 一样每次渲染都从当下这份清单读，作者刚勾掉的那一下
-          就跟着变。清单里没有这一格时（造不出来的极端情形）按 `false` 走——宁可不带，
-          也不替作者做主。
+          送不送「前情提要」（T9-b）：**恒为 `true`**。那一块的正文由后端按预算拼（每章摘要不下发给前端，设计 §9），前端送的
+          只有这个布尔。~~跟着清单里那一格的勾~~——作者 2026-09-23 让面板上那一格删掉（「上下文中『前情提要 1 项 / 前情提要 ·
+          前面几章的摘要』删除」），没说不要前情提要；那一格没了，作者也就没有关掉它的入口，照旧带。
         */
-        includeRecap={
-          list.sections
-            .find((section) => section.id === "recap")
-            ?.entries.some((entry) => entry.included && entry.available) ?? false
-        }
+        includeRecap={true}
         nowTimeId={nowTimeId}
         lookupChapterName={lookupChapterName}
         lookupTimePointTitle={lookupTimePointTitle}

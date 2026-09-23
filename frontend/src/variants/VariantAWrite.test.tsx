@@ -1623,8 +1623,7 @@ describe("上下文清单 · 十区", () => {
       "当前选区",
       "计划",
       "节拍进度",
-      // 前情提要排在「关联正文」前面：都在说前面发生过什么，摘要粗、正文细（T9-b）。
-      "前情提要",
+      // ~~「前情提要」~~：作者 2026-09-23 让面板上那一格删掉（送照旧，见下面「includeRecap 恒为 true」）。
       "关联正文",
       "关联设定与关系",
       "此刻在场与称谓",
@@ -1762,54 +1761,31 @@ describe("上下文清单 · 写作简报那四块", () => {
     expect(Number(hintOf("此刻在场与称谓").replace(" 张", ""))).toBe(before - 1);
   });
 
-  it("「前情提要」在清单上、**默认勾着**，排在「关联正文」前面", () => {
-    /*
-      变异点：把 `DEFAULT_ON.recap` 改成 `false`——这一条红。
-
-      位置也一起钉：它和「关联正文」都在说「前面发生过什么」，摘要是粗的、正文是细的，
-      先粗后细。不钉的话这一格会随手飘到别处去。
-    */
+  /*
+    ~~「前情提要」在清单上、默认勾着 / 这一格不画内容 / 勾着送 true、勾掉送 false~~：作者 2026-09-23「上下文中『前情提要 1 项 /
+    前情提要 · 前面几章的摘要』删除」。只删面板上那一格——送给 AI 的照旧（那一块的正文后端按预算拼，前端只送这个布尔）。
+  */
+  it("面板上没有「前情提要」那一格", () => {
+    // 变异点：把 `recapSection()` 加回 `buildWritingBrief`——这一条红。
     openWrite();
     openNextRound();
     goToChapter("青绫纸");
-
-    const box = within(section("前情提要")).getAllByRole("checkbox")[0] as HTMLInputElement;
-    expect(box.checked).toBe(true);
-
-    const titles = screen
-      .getAllByRole("region")
-      .map((node) => node.getAttribute("aria-label"));
-    expect(titles.indexOf("前情提要")).toBe(titles.indexOf("关联正文") - 1);
+    const titles = screen.getAllByRole("region").map((node) => node.getAttribute("aria-label"));
+    expect(titles).not.toContain("前情提要");
+    expect(screen.queryByText(/前情提要 · 前面几章的摘要/)).toBeNull();
+    expect(screen.queryByText(/^前情提要/)).toBeNull();
   });
 
-  it("「前情提要」这一格**不画内容、不报几章** —— 内容不在前端手上", () => {
+  it("送出去的 `includeRecap` 恒为 `true`——面板上那一格没了，前情提要照旧带", async () => {
     /*
-      每章摘要按合同不下发给前端（设计 §9），而且用到才生成。所以这一格只有一行标题，
-      屏幕上不该出现任何一章的摘要正文，也不该出现「带了 N 章」这种前端算不出来的数。
-    */
-    openWrite();
-    openNextRound();
-    goToChapter("青绫纸");
+      变异点：写回「跟着清单里那一格的勾」——那一格没了，找不到就是 false，这一条红。
 
-    const block = section("前情提要");
-    expect(within(block).getByText(/前情提要 · 前面几章的摘要/)).toBeInTheDocument();
-    expect(block.textContent ?? "").not.toMatch(/带了 \d+ 章|前 \d+ 章/);
-  });
-
-  it("勾着就送 `includeRecap: true`，勾掉就送 `false`", async () => {
-    /*
-      变异点：勾掉了还送 `true`（比如写死成常量）——这一条红。
-
-      断的是**请求体里那一格**，不是屏幕上那颗勾：作者的取舍要真的到得了后端，而这一块的
-      正文不走 `contextText`，这个布尔是它唯一的通道。
+      断的是**请求体里那一格**：这一块的正文不走 `contextText`，这个布尔是它唯一的通道。
     */
     const calls = openWriteWithAgent();
     openNextRound();
     goToChapter("青绫纸");
     expect(await sentIncludeRecap(calls)).toBe(true);
-
-    fireEvent.click(within(section("前情提要")).getAllByRole("checkbox")[0]);
-    expect(await sentIncludeRecap(calls)).toBe(false);
   });
 
   it("「前情提要」不进 `contextText` —— 那一块的正文由后端拼", async () => {
@@ -2054,8 +2030,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
       // 「光标前后原文」2026-09-19 从面板上撤了（照旧送出去），所以这里没有它那一行。
       计划: 2,
       节拍进度: 0,
-      // 前情提要这一格也**故意没有按钮**：带哪几章由后端按预算定，没有「从别处挑一条加进来」。
-      前情提要: 0,
+      // ~~前情提要: 0~~——那一格 2026-09-23 从面板上撤了（作者）。
       关联正文: 1,
       关联设定与关系: 1,
       此刻在场与称谓: 0,

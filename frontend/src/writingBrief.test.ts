@@ -277,7 +277,7 @@ describe("写作简报 · 空包与没有章的时候", () => {
     expect(cast.entries.length).toBeGreaterThan(0);
   });
 
-  it("简报这几块，次序钉死 —— 文风样例整块没了，前情提要排在最后一个造", () => {
+  it("简报这几块，次序钉死 —— 文风样例整块没了，前情提要那一格也没了", () => {
     /*
       变异点：把 `voiceSection` 加回 `buildWritingBrief`——这一条红。
 
@@ -285,6 +285,7 @@ describe("写作简报 · 空包与没有章的时候", () => {
       它整个不见。下面那一条另问「送出去的文字里也没有它」。
     */
     const built = buildWritingBrief(sample, { chapterId: "c3", beatId: null }, "t3");
-    expect(built.map((section) => section.id)).toEqual(["passage", "beats", "cast", "recap"]);
+    // ~~第四块「前情提要」~~：作者 2026-09-23 让面板上那一格删掉；送不送由 `includeRecap` 恒为 true 管（`VariantAWrite.test.tsx`）。
+    expect(built.map((section) => section.id)).toEqual(["passage", "beats", "cast"]);
   });
 });

@@ -59,8 +59,7 @@ export type ContextSectionId =
   */
   | "passage"
   | "beats"
-  | "cast"
-  | "recap";
+  | "cast";
 
 /**
  * The six sections, in send order. Section order is not configurable.
@@ -78,11 +77,7 @@ export const contextSections: { id: ContextSectionId; title: string }[] = [
   { id: "plan", title: "计划" },
   // 节拍进度挨着「计划」：都在回答「这里该发生什么、写到哪儿了」。
   { id: "beats", title: "节拍进度" },
-  /*
-    前情提要排在「关联正文」前面：两段都在说「前面发生过什么」，摘要是粗的、正文是细的，
-    先粗后细。**这一格在面板上的位置就这么定死**，别让它飘（T9-b）。
-  */
-  { id: "recap", title: "前情提要" },
+  // ~~`{ id: "recap", title: "前情提要" }`~~：那一格 2026-09-23 从面板上撤了（作者），见 `writingBrief.ts` 的 `buildWritingBrief`。
   { id: "text", title: "关联正文" },
   { id: "setting", title: "关联设定与关系" },
   // 在场与称谓挨着设定：都在说人。
@@ -151,7 +146,7 @@ export type EntryDetail =
    * 一模一样——分支越多，「哪一块印错了」越难看出来。各块自己的形状（节拍一行一拍、
    * 称谓一行一条）在 `writingBrief.ts` 里就拼好了。
    */
-  | { kind: "brief"; briefId: "passage" | "beats" | "cast" | "recap"; text: string };
+  | { kind: "brief"; briefId: "passage" | "beats" | "cast"; text: string };
 
 export type ContextEntry = {
   /** Stable across rebuilds. Sparse overrides hang on this. */
@@ -1055,15 +1050,6 @@ const sendHeading: Record<ContextSectionId, string> = {
   // 名单与称谓在这里，各人的描述在【设定与关系】那一段（按此刻那一版发）——分开是为了
   // 不架空作者的取舍，理由写在 `writingBrief.ts` 的 `castSection` 上。
   cast: "【此刻在场的人 —— 按此刻这一刻算；称谓照这里的写法，别自己改口】",
-  /*
-    **这一句永远用不上**，留着只是为了这张表按类型是齐的。
-
-    前情提要那一块的正文**不由前端拼**（T9 设计 §9）：每章摘要按合同不下发给前端
-    （`test_author_visible_work_does_not_expose_model_only_chapter_summary`），而且是「用到才
-    生成」——生成要模型，那只在后端有。前端只送一个旗标（`forwardedProps.includeRecap`），
-    后端收到 `true` 才按字数预算拼这一块。所以 `renderContextList` 把这一段整个跳过。
-  */
-  recap: "【前情提要】",
 };
 
 const notYetHeading =
@@ -1091,14 +1077,7 @@ const endedHeading =
  */
 export function renderContextList(list: ContextList): string {
   const blocks = list.sections.flatMap((section) => {
-    /*
-      **前情提要整段不进这份文字**（T9-b）。它在面板上有一格、作者勾得掉，但那一块的正文
-      由后端按预算拼——前端手上既没有摘要，也没有它们的长度。作者的取舍靠
-      `forwardedProps.includeRecap` 那个旗标送过去，不靠这份文字。
-
-      这一句和那一格的 `sendHeading` 是一对：那一句留着是为了表按类型齐全，永远印不出来。
-    */
-    if (section.id === "recap") return [];
+    // ~~`if (section.id === "recap") return [];`~~：前情提要那一格撤了（2026-09-23），这份文字里本来就没有它。
     const entries = section.entries.filter(
       (entry) => entry.included && entry.available,
     );

@@ -15,13 +15,12 @@ import type { Beat, Chapter, Concept, Work } from "./types";
  * | 光标前后原文 | 光标那一段，前后各几段（**按段，不按整章**） | 勾 |
  * | 节拍进度 | 这一章每个节拍写没写、写了多少字 | 勾 |
  * | 此刻在场与称谓 | 此刻站得住的人物卡 + 他们互相怎么称呼 | 勾 |
- * | 前情提要 | 前面几章的摘要（内容由后端按预算拼，T9-b） | 勾 |
+ * | ~~前情提要~~ | ~~前面几章的摘要~~——2026-09-23 面板上撤了，照旧送（`includeRecap` 恒为 `true`） | — |
  *
  * ~~| 文风样例 | 作者自己写过的两段 | **不勾** |~~ **2026-09-19 作者整块取消了**
  * （「文风样例 取消掉吧」）。`find_style_examples` 那个工具没动——那是 AI 自己要用时调的。
  *
- * 四块**全部默认勾上**：前三块加起来只有几行，前情提要那一块前端连内容都拿不到（送的
- * 只是一个旗标）。原来那句「文风样例默认不勾，因为它最占字数」随那一块一起作废。
+ * 三块**全部默认勾上**：加起来只有几行。原来那句「文风样例默认不勾，因为它最占字数」随那一块一起作废。
  *
  * ## 为什么不写进 `buildContextList`
  *
@@ -62,16 +61,15 @@ export const BRIEF_ORDER: { id: BriefSectionId; after: string }[] = [
   { id: "passage", after: "selection" },
   { id: "beats", after: "plan" },
   { id: "cast", after: "setting" },
-  { id: "recap", after: "beats" },
+  // ~~`{ id: "recap", after: "beats" }`~~：前情提要那一格 2026-09-23 从面板上撤了，见下面 `buildWritingBrief`。
 ];
 
-export type BriefSectionId = "passage" | "beats" | "cast" | "recap";
+export type BriefSectionId = "passage" | "beats" | "cast";
 
 const TITLES: Record<BriefSectionId, string> = {
   passage: "光标前后原文",
   beats: "节拍进度",
   cast: "此刻在场与称谓",
-  recap: "前情提要",
 };
 
 /** 每一块默认勾不勾。 */
@@ -79,8 +77,6 @@ const DEFAULT_ON: Record<BriefSectionId, boolean> = {
   passage: true,
   beats: true,
   cast: true,
-  // 默认勾上，同上面三块（T9-b）。带哪几章由后端按预算定，前端只送这个勾。
-  recap: true,
 };
 
 /**
@@ -102,7 +98,12 @@ export function buildWritingBrief(
     passageSection(chapter, caret, budget),
     beatsSection(chapter),
     castSection(work, nowId),
-    recapSection(),
+    /*
+      ~~`recapSection()`：「前情提要 1 项 / 前情提要 · 前面几章的摘要」那一格~~——作者 2026-09-23：「上下文中『前情提要 1 项 /
+      前情提要 · 前面几章的摘要』删除」。**只删面板上这一格**：那一块的正文本来就不进送出去的文字（后端按预算拼），作者也没说不要
+      前情提要，所以 `forwardedProps.includeRecap` 恒为 `true`（`VariantAWrite.tsx` 接线处），后端照旧带。从前那一格的勾是作者
+      关掉它的唯一入口，今天没有入口了。
+    */
   ];
 }
 
@@ -236,50 +237,6 @@ function beatsSection(chapter: Chapter | undefined): ContextSection {
         text: title,
       });
     }),
-  };
-}
-
-/**
- * ④前情提要——前面几章的摘要（T9-b，设计见
- * `.trellis/tasks/09-18-ai-tools-rework/design-t9-chapter-summaries.md` §9）。
- *
- * AI 续写第 12 章时要知道前面 11 章发生了什么。摘要由后端「用到才生成、按章版本判过期」，
- * 这一格只管一件事：**让作者决定这一轮送不送**。
- *
- * ## 为什么它永远没有内容可画
- *
- * 每章摘要**按合同不下发给前端**（后端那条 `test_author_visible_work_does_not_expose_
- * model_only_chapter_summary` 守着 `/work` 不带它），而且是用到才生成——生成要模型，那只在
- * 后端有。所以前端手上既没有摘要、也没有它们的长度：**不画内容，也不报带了几章**（带几章
- * 是后端按字数预算当场定的）。这是设计，不是缺口。
- *
- * ## 为什么是一条条目，不是零条目
- *
- * 面板的勾选**按条目走**（`entryOf` 那一句 `included: parts.included ?? DEFAULT_ON[id]`），
- * 没有块级开关。零条目就是作者关不掉它。所以出一条，标题写清这是什么，勾掉这一条就是不送。
- *
- * ## 它怎么送出去
- *
- * **不进 `contextText`**（`renderContextList` 把这一段整个跳过，那边有一段注释说了为什么），
- * 走的是 `forwardedProps.includeRecap` 那个布尔——勾着 `true`、勾掉 `false`。名字是 CONTROL
- * 定死的，两边照这个写。
- */
-function recapSection(): ContextSection {
-  return {
-    id: "recap",
-    title: TITLES.recap,
-    hint: "1 项",
-    more: 0,
-    entries: [
-      entryOf("recap", "all", {
-        title: "前情提要 · 前面几章的摘要",
-        sendTitle: "前情提要 · 前面几章的摘要",
-        badge: "由 AI 那一侧按预算带",
-        reason: "接着往下写要知道前面发生过什么",
-        // 空的：内容不在前端手上，见这个函数抬头。
-        text: "",
-      }),
-    ],
   };
 }
 

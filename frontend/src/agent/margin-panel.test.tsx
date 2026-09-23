@@ -141,16 +141,10 @@ function checkedTitles(): string[] {
       return box !== null && (box as HTMLInputElement).checked;
     })
     .map((row) => row.getAttribute("aria-label") ?? "")
-    .filter((title) => !title.includes("→"))
-    /*
-      **「前情提要」那一条例外**（T9-b）：它在面板上有一格、作者勾得掉，但它**不进
-      `contextText`**——那一块的正文由后端按预算拼（每章摘要按合同不下发给前端），
-      前端送的只有 `forwardedProps.includeRecap` 那个布尔。
-
-      所以「勾着的每一行都要在送出的那一段里找得到」这条规矩对它不成立。**它不是没人管**：
-      它自己那两条判据（默认勾上、勾掉之后旗标变 false）在 `VariantAWrite.test.tsx` 里。
-    */
-    .filter((title) => !title.startsWith("前情提要"));
+    .filter((title) => !title.includes("→"));
+  /*
+    ~~「前情提要」那一条例外（勾着却不进 `contextText`）~~：那一格 2026-09-23 从面板上撤了（作者），不再有这个例外。
+  */
 }
 
 async function ask(text: string) {
