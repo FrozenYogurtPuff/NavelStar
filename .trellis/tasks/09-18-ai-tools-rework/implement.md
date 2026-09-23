@@ -1457,3 +1457,64 @@ fe 在 `.worktree/fe-reads` 交 `06db4b2` / `e078086`；CONTROL cherry-pick 到 
 - 一次「应用」、一轮挂 10 张卡：清单 GET 12 → 1。只有「够新」的读才共用（每次读带要反映到第几次动静），本机写过就作废手上那份。
 - CONTROL 另打两刀：搭车不看够不够新（全量红 9，真挂载点上也咬）、合成行每行都带章名（红 1）。
 - fe 的读法「混了两章时每行都留名字」比 CONTROL 的按行判好，照 fe。
+
+## 2026-09-24 · 侧栏提议卡与合成卡改版 + live mode 进度面板 + 删前情提要那一格 + 胶囊删「在侧栏里看」
+
+作者 09-23 晚（带一张合成卡截图）：「这个部分每一条可以有个小的分割……标题取消显示任何item标题，直接就是资料新增，右侧一个圈6，同时这个
+卡片背后有stack感UI……展开按钮改到右上角……点击汇总卡片中的某个item也能展开并跳转到该item所在的卡片位置。理由可以写到卡片外面，类似
+正文……目标已经找不到、主界面上画不出来……这些描述太啰嗦抽象，直接删除。这种无法被利用的情况，应该直接让卡片变色……然后状态改为失败
+（而不是待处理）……点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入live mode……在上下文下方添加一个live mode面板的section……
+侧边卡片的预览面积进一步缩小……状态badge改成多标签式的……卡片首行应当是三个badge……上下文中「前情提要」删除。」09-24 追加：「胶囊有时候
+出现的『在侧栏里看』是什么意思？看不懂，可以删掉。」
+
+fe 在 `.worktree/fe-card-redesign`（基于 `d7a757f`）：P5 `899b9d7`、P3 `1536b74`、P1+P6 `2a85524`、修 `fead9a8`（+ 测试 `8611704` / `d204150`）、
+P2 `33eaf09`、P4 `15d56ed`。
+
+### P1 · 单张提议卡（`ChangeListPanel` 的 `CardFrame`：待处理 / 失败 / 已处理同一个框）
+
+- 理由在卡外、卡正上方，同回复正文的字号颜色；卡首行三个 badge：状态 / 提议类型（带 Glyph）/ 修改类型；第二行标题单独一行，不写
+  「类名：」；修改的字段收着只两行（`CardPeek`，`line-clamp-2`），右下「展开」看完整的前→后；判定句全删，「原文已变」留成按钮旁一个
+  极短的小字；按钮紧凑一行。
+- 30 类 kind → (提议类型, 修改类型) 一张表 `changeList.ts` 的 `KIND_BADGES`，和类名表 `KIND_NAMES` 放在一处（测试钉两张表同一组 kind）。
+  提议类型：正文 / 大纲 / 计划节点 / 设定卡 / 参考资料 / 时间线 / 写作守则；修改类型：新增 / 修改 / 删除 / 移动 / 拆分 / 合并。
+- 状态词一张表 `statusWords.ts`：待处理 / 已采纳 / 已拒绝（~~已放弃~~）/ 失败 / 已作废 / 已过期 / 已撤回。卡 badge、合成卡状态句与每行、
+  胶囊、live 面板都读它。
+- **失败**（`failedProposals`）：待处理里判 missing / unrecognised 的，「同一处」里等前一步的那一步除外；灰暗、写「失败」、不摆任何按钮
+  （胶囊上也不摆）；不进 live 队列；不算待处理（合成卡状态句、历史红点 `awaitingByThread`、live 面板那个数）。后端状态不动。
+  正在落的那一条不算（采纳写进正文、状态记上之前它对着新正文判「找不到」）。
+- **和 CONTROL 读法的出入**：ambiguous（「有 N 处一样」）没算失败——它有「就用这一处」那条路，指一处就能应用；算成失败就得拿掉那颗按钮。
+  它照旧不进 live 队列（定位不住，见 P6）。
+- 收着的两行：改动判成上下对照（`diffLayout`）的只摆改完之后那一段、新字标淡绿（`fead9a8`）；逐字交错整段重写读不出来（e2e 里看到过）。
+
+### P2 · 合成卡（`CollabRound` 的 `FoldedRow` + `ChangeListPanel` 的 `GroupSummary` / `SameSpotSummary`）
+
+抬头只写类名 + CSS 圆圈数字（`CollectionHead`）；折着时背后叠两层卡边；右上角 chevron（`aria-label`「展开这 N 条」/「收起」）；一条一行
+「标题 — 理由」、条间细线、右端状态点 + 词（`CollectionLines`）；点一行走 `onRevealItem` → `revealProposedItem`（折着就发
+`PROPOSAL_GROUP_REVEAL`），只跳、不进 live；状态句照留。同一处那一行同一个样子（外加「这一处被连着改了 N 次」和两行的「最初 → 最后」）。
+~~`fitNames` / 「还有 N 条」/ 同名「×N」/ 整行一个名字时每行只写依据~~：抬头不再列名字，这些都跟着没了。
+
+### P3 · 已处理的卡不再进 live
+
+点已处理的卡只滚到它、闪一下；撤掉「在主界面看」和 `openLiveAt`（`enterPreview` 的 `also`）。「本轮全部」残留 grep 过（`本轮全部` /
+`roundAll` / `round-all` / `allOfRound` / `这一轮全部` / `queueMode` / `liveScope` / `scope: "round"`），没有。
+
+### P4 · live mode 进度面板（`variants/LiveProgressCard.tsx`）
+
+「上下文」卡紧下面一格，同样子、可收起；live 关着不画。不在预览：「待处理 N 条」+「进入 live mode」（N = `livePending`，和进入预览算队列
+同一份 `previewSeeds`），N = 0 写「没有待处理的提议」；预览中：「第 i / N 处」（`liveNav`）、「待处理 X · 已采纳 Y · 已拒绝 Z · 失败 W」、
+队列一格一行（图标 + 标题 + 状态点，当前高亮），点一行走 `liveStep`（`stepped` 的 `delta` 放宽成整数）。每格算哪一档走 `liveSlotStatus`，
+胶囊那一句 `liveNote` 也改读它。
+
+### P5 · 上下文里删「前情提要」那一格
+
+面板上不再显示；`forwardedProps.includeRecap` 恒为 `true`，后端照旧按预算拼。
+
+### P6 · 胶囊删「在侧栏里看」
+
+定位不住的待处理不进队列（`seedOf` / `fireReadyProposals` / `noteLocated`）；预览中途变得定位不住的那一条留在原位，胶囊上写「失败」。
+
+截图 `.tmp/card-redesign/`：`1-single-pending.png`、`2-failed.png`、`3-collection-collapsed.png`、`4-collection-expanded.png`、
+`5-live-panel-previewing.png`。
+
+**没覆盖到的**：左侧导航条上的琥珀小点、历史目录的筛选仍按后端状态数（失败的算在里面）；live 面板里行的标题取自面板上报时那一份，作者
+改了标题要等下一次上报才跟上。
