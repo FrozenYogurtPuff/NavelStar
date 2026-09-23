@@ -1365,3 +1365,12 @@ N 条」、最多 5 行「名字 — 依据」（依据 = `rationale`，截一�
 
 判据：`variants/settled-cards.test.tsx`（真挂载点 + `CardFaces` 模块探针）、`e2e/settled-cards.spec.ts`（截图
 `.tmp/group-redo/settled-adopted.png`、`settled-rejected.png`）。
+
+### 09-23 傍晚 · 同类合成一行（真挂载点）+ 已处理卡画回完整内容，合进 main（`72ccc8a`）
+
+fe 在 `.worktree/fe-group-redo` 交 `f513928` / `4b2d2b8` / `51e4c78` / `6f48136`；中途 fe 的 Claude 进程重启过一次（后台门槛被杀，重跑）。
+CONTROL cherry-pick 到 `c00db7c` 之上得 `816d827 … 72ccc8a`（文档那笔与 CONTROL 的追加冲突，两段都留；代码与 `6f48136` 一字不差）。
+- 门槛 @ `72ccc8a`：ruff 0 / mypy 0 / pytest 1450 / verify 132/3840 / e2e 53 —— GATE=PASS；`main` 快进。
+- CONTROL 另打四刀：一类一条也合（红 14）、live 光标落进来不自动展开（红 2）、已处理卡不压暗（红 2）、已采纳拿当前作品重判（红 1）——全咬。
+- 四张真浏览器截图（`.tmp/group-redo/`）看过：折着的一行「新资料卡：A；B；C」+ 三行「名字 — 依据」+「3 条待处理」；已采纳 / 已放弃（带理由）压暗、内容完整。
+待作者：14 类类名草表；整格清单里另两件看不见的功能（同一处合并、连同依赖一起采纳）要不要搬到「回复」。
