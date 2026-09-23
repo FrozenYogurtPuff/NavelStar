@@ -267,7 +267,7 @@ describe("提议卡 · 放弃时的理由框", () => {
     fireEvent.click(confirmButton()!);
 
     await waitFor(() => expect(statusBody(sent)).toBeDefined());
-    expect(await screen.findByText("已放弃")).toBeInTheDocument();
+    expect(await screen.findByText("已拒绝")).toBeInTheDocument();
     expect(await screen.findByText("放弃理由：太直白了")).toBeInTheDocument();
   });
 

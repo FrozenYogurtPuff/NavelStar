@@ -1,0 +1,208 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { work } from "../fixture";
+import { SessionProvider } from "../session";
+import { enterLiveThread } from "../test-setup";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+
+/**
+ * 侧栏提议卡改版（作者 2026-09-23 晚，CONTROL 的读法 P1）：
+ *
+ * 「理由可以写到卡片外面，类似正文……才是卡片」「目标已经找不到、主界面上画不出来……这些描述太啰嗦抽象，直接删除。这种无法被利用的
+ * 情况，应该直接让卡片变色，如和采纳、放弃一个颜色，然后状态改为失败（而不是待处理）」「状态badge改成多标签式的……卡片首行应当是三个
+ * badge」「提议类型的 badge 开头加对应 icon」「侧边卡片的预览面积进一步缩小……修改字段（显示前两行）」。
+ *
+ * 从真挂载点画：`VariantA` + 真的协作栏 + 真的提议卡，只把网络换成桩。
+ */
+
+afterEach(() => {
+  restoreScrollProbe();
+});
+
+const chapter3 = (() => {
+  const found = work.chapters.find((one) => one.id === "c3");
+  if (found === undefined) throw new Error("fixture broken: 没有第 3 章");
+  return found.text;
+})();
+
+function prose(id: string, position: number, anchor: string, text: string, rationale: string, base = chapter3): ChangeItemView {
+  return {
+    id,
+    setId: "s1",
+    position,
+    kind: "text.replace",
+    target: { chapter_id: "c3", anchor },
+    payload: { text },
+    rationale,
+    base: { exists: true, chapter_id: "c3", text: base },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+function stub(items: ChangeItemView[]) {
+  const sets: ChangeSetView[] = [
+    { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-01T00:00:00Z", status: "pending" },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      // 写作品那几趟晚一拍回来，同真网络（`proposal-groups.test.tsx` 那份桩写了为什么）。
+      if (method !== "GET") await new Promise((resolve) => setTimeout(resolve, 20));
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/settings/collaboration")) {
+        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) {
+        return json({
+          rounds: [
+            {
+              id: "stored-round-0",
+              userMessage: "第 1 轮",
+              assistantText: "提好了。",
+              toolCalls: items.map((item) => ({
+                name: "propose_text_change",
+                args: {},
+                result: { message: "已记入清单", item },
+              })),
+            },
+          ],
+        });
+      }
+      if (url.includes("/agent/chat")) {
+        return raw === null ? json({ detail: "request body must be non-empty JSON" }, 400) : json({});
+      }
+      if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
+      if (url.includes("/change-sets")) return json(sets);
+      return json({ revision: 1 });
+    }),
+  );
+}
+
+function open() {
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+}
+
+const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+const card = (itemId: string) =>
+  sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
+const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
+
+/** 这一轮只有一条，不合成一行，卡直接摆着。 */
+async function oneCard(item: ChangeItemView) {
+  stub([item]);
+  open();
+  await waitFor(() => expect(card(item.id)).not.toBeNull());
+  return card(item.id) as HTMLElement;
+}
+
+describe("单张提议卡", () => {
+  it("首行三个 badge：状态 / 提议类型（带图标）/ 修改类型；理由在卡外；修改的字段只两行；判定句不见了", async () => {
+    const one = await oneCard(prose("a", 0, "雨落到第三更才停", "雨一直下到天亮", "开头要慢一点。"));
+
+    const badges = [...(one.querySelector("[data-card-badges]")?.children ?? [])] as HTMLElement[];
+    expect(badges.slice(0, 3).map((badge) => badge.textContent)).toEqual(["待处理", "✎正文", "修改"]);
+    expect(badges[0]).toHaveAttribute("data-status-badge", "pending");
+    expect(badges[1]).toHaveAttribute("data-family-badge", "text");
+    // 图标是 `Glyph`（`aria-hidden` 那一层），打头。
+    expect(badges[1].firstElementChild).toHaveAttribute("aria-hidden", "true");
+    expect(badges[2]).toHaveAttribute("data-act-badge", "edit");
+
+    // 理由在卡的正上方、卡框外面。
+    const why = within(one).getByText("开头要慢一点。");
+    expect(why).toHaveAttribute("data-card-rationale");
+    expect(one.querySelector("[data-card]")).not.toContainElement(why);
+    expect(why.compareDocumentPosition(one.querySelector("[data-card]") as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 修改的字段只两行：收着那一块是 `line-clamp-2`。
+    expect(one.querySelector("[data-card-peek]")).toHaveClass("line-clamp-2");
+    // 判定句一句都没有。
+    for (const sentence of ["这一段可以照原样替换", "这一条可以照原样应用", "目标已经找不到", "待你处理"]) {
+      expect(within(one).queryByText(sentence)).toBeNull();
+    }
+    expect(within(one).queryByText(/主界面上画不出来/)).toBeNull();
+    // 应用 / 放弃这些照旧在一行里。
+    expect(within(one).getByRole("button", { name: "应用" })).toBeInTheDocument();
+    expect(within(one).getByRole("button", { name: "放弃" })).toBeInTheDocument();
+  });
+
+  it("原文已变（drifted）不算失败：状态待处理，按钮旁一句「原文已变」，照旧能「仍然应用」", async () => {
+    // 提议那一刻这一段是另一个样子（作者后来改过同一段）：判定是 drifted。
+    const earlier = chapter3.replace("沈砚站在巡夜司廊下", "沈砚站在廊下");
+    const one = await oneCard(prose("d", 0, "被潮气浸透一角", "被雨气浸透了半边", "雨下了一夜。", earlier));
+    expect(within(one).getByText("原文已变")).toBeInTheDocument();
+    expect(one.querySelector("[data-status-badge]")?.textContent).toBe("待处理");
+    expect(within(one).getByRole("button", { name: "仍然应用" })).toBeInTheDocument();
+    expect(one).not.toHaveAttribute("data-dim");
+  });
+});
+
+describe("用不上的那一条：失败", () => {
+  /** 一轮两条正文修改：一条照原样替换得上，另一条要改的那句已经不在书里了（missing）。 */
+  const pair = () => [
+    prose("ok", 0, "雨落到第三更才停", "雨一直下到天亮", "开头要慢一点。"),
+    prose("gone", 1, "这一句早就删掉了", "换成这一句", "这一句后来不在了。"),
+  ];
+
+  it("卡上写「失败」、灰暗，不摆应用 / 放弃；合成那一行的状态句里不算待处理", async () => {
+    stub(pair());
+    open();
+    const row = await waitFor(() => {
+      const found = sidebar().querySelector<HTMLElement>('[data-proposal-group="正文修改"]');
+      if (found === null) throw new Error("那一行还没出来");
+      return found;
+    });
+    await waitFor(() =>
+      expect(row.querySelector("[data-proposal-group-status]")?.textContent).toBe("1 条待处理 · 1 条失败"),
+    );
+    fireEvent.click(within(row).getByRole("button", { name: /^展开这 2 条$/ }));
+    await waitFor(() => expect(card("gone")).not.toBeNull());
+    const gone = card("gone") as HTMLElement;
+    expect(gone.querySelector("[data-status-badge]")?.textContent).toBe("失败");
+    expect(gone).toHaveAttribute("data-card-status", "failed");
+    // 和已采纳、已拒绝同一套灰暗配色：平时压暗。
+    expect(gone).toHaveAttribute("data-dim");
+    expect(within(gone).queryByRole("button", { name: "应用" })).toBeNull();
+    expect(within(gone).queryByRole("button", { name: "放弃" })).toBeNull();
+    // 提议的那一句照给。
+    expect(within(gone).getByText("换成这一句")).toBeInTheDocument();
+  });
+
+  it("不进 live 队列：点那一条待处理的进预览，这一次的队列只有 1 条", async () => {
+    stub(pair());
+    open();
+    const row = await waitFor(() => {
+      const found = sidebar().querySelector<HTMLElement>('[data-proposal-group="正文修改"]');
+      if (found === null) throw new Error("那一行还没出来");
+      return found;
+    });
+    fireEvent.click(within(row).getByRole("button", { name: /^展开这 2 条$/ }));
+    await waitFor(() => expect(card("gone")).not.toBeNull());
+    await act(async () => undefined);
+    fireEvent.click(within(card("ok") as HTMLElement).getByRole("button", { name: "第3章 青绫纸" }));
+    await waitFor(() => expect(position()).toBe("1/1"));
+    // 点失败的那一张：不进预览、光标不动（它不在队列里）。
+    fireEvent.click(card("gone") as HTMLElement);
+    await act(async () => undefined);
+    expect(position()).toBe("1/1");
+  });
+});

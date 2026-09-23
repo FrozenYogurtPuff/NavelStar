@@ -23,7 +23,8 @@ type ProposalCase = {
 };
 
 /*
-  卡上那一行是「类名：标题名」（`changeList.ts` 的 `KIND_NAMES` / `cardTitle`，作者 2026-09-23）。几处标题名的取法：
+  卡上标题行只写**标题名**（作者 2026-09-23 那一版：~~「类名：标题名」~~，类名由首行 badge 说；`changeList.ts` 的 `KIND_NAMES`）。
+  几处标题名的取法：
   - 章名修改：「旧名 → 新名」，旧名取提议那一刻的 `base.title`；
   - 章节移动 / 拆分 / 合并：章还在就摆它的 `label`（「第N章 名字」）——样例书卷一六章、卷二两章，认纸是第 8 章。
     采纳之后号会变（挪走），撤回之后回来；卡按标题找是惰性的，撤回后再找那一下拿到的还是这一个号；
@@ -32,24 +33,24 @@ type ProposalCase = {
   - 写作守则新增：守则的前 14 个字，超出补「…」。两条守则的标题名因此不同，那条区分文字留着不碍事。
 */
 const PROPOSALS = [
-  { kind: "chapter.rename", title: "章名修改：对质 → 对质（T11）" },
-  { kind: "chapter.move", title: "章节移动：第8章 认纸" },
-  { kind: "chapter.remove", title: "章节删除：旧档重启" },
-  { kind: "chapter.split", title: "章节拆分：第3章 青绫纸" },
+  { kind: "chapter.rename", title: "对质 → 对质（T11）" },
+  { kind: "chapter.move", title: "第8章 认纸" },
+  { kind: "chapter.remove", title: "旧档重启" },
+  { kind: "chapter.split", title: "第3章 青绫纸" },
   { kind: "chapter.merge" },
-  { kind: "beat.add", title: "节拍新增：T11新增节拍" },
-  { kind: "beat.remove", title: "节拍删除：旧档" },
-  { kind: "beat.move", title: "节拍移动：名册" },
-  { kind: "beat.range", title: "节拍范围修改：夜试" },
-  { kind: "beat.split", title: "节拍拆分：南市火光" },
+  { kind: "beat.add", title: "T11新增节拍" },
+  { kind: "beat.remove", title: "旧档" },
+  { kind: "beat.move", title: "名册" },
+  { kind: "beat.range", title: "夜试" },
+  { kind: "beat.split", title: "南市火光" },
   { kind: "beat.merge" },
-  { kind: "material.edit", title: "资料修改：唐代巡夜职掌摘录" },
-  { kind: "writing.rule.add", title: "写作守则新增：T11 撤回验收期间保持样例…" },
-  { kind: "chapter.add", title: "章节新增：T11样例新增章" },
-  { kind: "material.add", title: "资料新增：T11撤回验收资料" },
+  { kind: "material.edit", title: "唐代巡夜职掌摘录" },
+  { kind: "writing.rule.add", title: "T11 撤回验收期间保持样例…" },
+  { kind: "chapter.add", title: "T11样例新增章" },
+  { kind: "material.add", title: "T11撤回验收资料" },
   // 第 16 类。标题名是**这张新卡的标题**（`cardAddSubject`：卡还不存在，查不到现名），夹具里那一条
   // `propose_card` 给的就是「T11新人物」。
-  { kind: "card.add", title: "概念新增：T11新人物" },
+  { kind: "card.add", title: "T11新人物" },
 ] as const satisfies readonly ProposalCase[];
 
 function escapeRegExp(text: string): string {
@@ -191,7 +192,7 @@ async function visibleTitle(
       const title = typeof chapter?.["title"] === "string" ? chapter["title"] : id;
       return `第\\d+章 ${escapeRegExp(title)}`;
     });
-    return new RegExp(`^章节合并：${names.join("、")}$`);
+    return new RegExp(`^${names.join("、")}$`);
   }
   if (proposal.kind === "beat.merge") {
     const ids = strings(item.payload["beatIds"], "beatIds");
@@ -202,7 +203,7 @@ async function visibleTitle(
       const beat = beats.find((entry) => entry["id"] === id);
       return typeof beat?.["title"] === "string" ? beat["title"] : id;
     });
-    return `节拍合并：${names.join("、")}`;
+    return names.join("、");
   }
   throw new Error(`${proposal.kind} has no visible-title rule`);
 }
@@ -239,11 +240,21 @@ function withoutWriteTimes(value: unknown): unknown {
   );
 }
 
-function cardByTitle(page: Page, title: string | RegExp, distinguishingText?: string) {
-  const cards = page.getByText(title, { exact: true }).locator("xpath=ancestor::li[1]");
-  return distinguishingText === undefined
+/**
+ * 按「这一类 + 标题行」找卡。~~按「类名：标题名」那一整行找~~——作者 2026-09-23 那一版卡上标题行只写名字（类名由首行 badge 说），
+ * 一轮三十类里名字会重（「第3章 青绫纸」既是拆章那一张、也是正文那几张），所以先按卡自己带的 `data-card-kind` 挑类，再认标题行。
+ */
+/**
+ * 按「类 + 标题」找卡；标题重名（两条写作守则前 14 个字一样）时再按**卡外那段理由**认。~~按 `hasText` 认一串「T11 各类夹具守则」~~——
+ * 那串字是理由和它后面那几个字碰巧挨在一起凑出来的，理由挪到卡外之后（作者 2026-09-23）就凑不上了。
+ */
+function cardByTitle(page: Page, kind: string, title: string | RegExp, rationale?: string) {
+  const cards = page
+    .locator(`li[data-card-kind="${kind}"]`)
+    .filter({ has: page.locator("[data-card-title]").getByText(title, { exact: true }) });
+  return rationale === undefined
     ? cards
-    : cards.filter({ hasText: distinguishingText }).first();
+    : cards.filter({ has: page.locator("[data-card-rationale]").getByText(rationale, { exact: true }) }).first();
 }
 
 async function openFixtureThread(page: Page): Promise<ReturnType<Page["getByRole"]>> {
@@ -307,8 +318,10 @@ for (const proposal of PROPOSALS) {
     const title = await visibleTitle(world, fixture, proposal, rawBefore);
     const card = cardByTitle(
       page,
+      proposal.kind,
       title,
-      proposal.kind === "writing.rule.add" ? "T11 各类夹具守则" : undefined,
+      // 第一版（夹具里另有一条「在此基础上修改」出来的第二版，理由是「T11 同一处第二版」）。
+      proposal.kind === "writing.rule.add" ? "T11 各类夹具" : undefined,
     );
     await expect(card, `${proposal.kind} 的卡片没有按可见标题出现`).toBeVisible();
 

@@ -614,7 +614,7 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     await waitFor(() => expect(within(live()).getByText("前半句，后半句。")).toBeVisible());
   });
 
-  it("B3：进目录的时候那一条在别处被放弃了——点「当前」回来，页边提议卡重读了清单，看到的是「已放弃」", async () => {
+  it("B3：进目录的时候那一条在别处被放弃了——点「当前」回来，页边提议卡重读了清单，看到的是「已拒绝」", async () => {
     const items = [pendingCardItem()];
     stubBackend({
       // ⑤-3c 起开页什么都不自动认，所以这条对话得在目录里有一行，作者才点得进去（原来靠
@@ -634,7 +634,7 @@ describe("离开正在说的那一条时它也在（B8-3）", () => {
     items[0].status = "rejected";
     fireEvent.click(await waitFor(() => currentRow()));
 
-    await waitFor(() => expect(within(live()).getByText("已放弃")).toBeInTheDocument());
+    await waitFor(() => expect(within(live()).getByText("已拒绝")).toBeInTheDocument());
     expect(within(live()).queryByRole("button", { name: "应用" })).toBeNull();
   });
 

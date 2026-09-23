@@ -83,6 +83,8 @@ test("已采纳、已放弃（带理由）的卡：完整内容、压暗；悬�
   // 应用那一条正文改写。
   await prose.getByRole("button", { name: "应用" }).click();
   await expect(prose.locator("[data-settled-tag]")).toHaveText("已采纳", { timeout: 15_000 });
+  // 鼠标还停在刚按的那颗「应用」那儿，也就是这张卡上——悬停本来就恢复对比度（末尾那一段问的就是它）。先挪开再看压暗。
+  await page.mouse.move(0, 0);
   await expect(prose).toHaveAttribute("data-dim", "");
   await expect(prose.getByText("上一段说纸是旧的，仿不出来更顺")).toBeVisible();
   // 作品里已经是新字，卡上照旧画记下的旧 → 新。
@@ -96,9 +98,9 @@ test("已采纳、已放弃（带理由）的卡：完整内容、压暗；悬�
   const box = material.getByLabel("放弃的理由");
   await box.fill("太直白了");
   await box.press("ControlOrMeta+Enter");
-  await expect(material.locator("[data-settled-tag]")).toHaveText("已放弃", { timeout: 15_000 });
+  await expect(material.locator("[data-settled-tag]")).toHaveText("已拒绝", { timeout: 15_000 });
   await expect(material.getByText("放弃理由：太直白了")).toBeVisible();
-  await expect(material.getByText("资料新增：沈砚手札", { exact: true })).toBeVisible();
+  await expect(material.locator("[data-card-title]", { hasText: /^沈砚手札$/ })).toBeVisible();
   await expect(material.getByText("他随身带着的手札，记着每夜巡到哪一坊。")).toBeVisible();
   await page.mouse.move(0, 0);
   await shot(material, "settled-rejected.png");

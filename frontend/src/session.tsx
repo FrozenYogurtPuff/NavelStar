@@ -307,7 +307,7 @@ export type Session = {
     at: number;
     total: number;
     unseen: number;
-    /** 光标停着的那一处要说的一句（已应用、已放弃、在侧栏里看……）；什么都不用说是 `null`。 */
+    /** 光标停着的那一处要说的一句（已应用、已拒绝、失败……）；什么都不用说是 `null`。 */
     note: string | null;
   } | null;
   /** 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。 */
@@ -645,6 +645,11 @@ export type Session = {
      * 照旧再报一遍。见 `noteProposalLocated` 实现里那一段。
      */
     readAt: number,
+    /**
+     * 用不上（卡上写「失败」）：记在目录里，但**不进 live 队列**——进入预览时不排它，流过来也不追加（作者 2026-09-23）。已经在这一次
+     * 队列里、之后才变成失败的，照旧留在原位（「这一次的队列不变」），换成定位不住的画法。不传 = 不是。
+     */
+    failed?: boolean,
   ) => void;
   /**
    * 一条提议**已经有结论了**（应用 / 放弃，或者被同组另一条顶掉）——`ChangeListPanel`
@@ -1666,6 +1671,8 @@ function SessionState({
         outcome: LiveOutcome | null;
         /** 记下这一份的那一次读（面板的读序号）。比它旧的报告一律不认。 */
         readAt: number;
+        /** 用不上（卡上写「失败」，`changeList.ts` 的 `failedProposals`）：不进 live 队列（作者 2026-09-23）。 */
+        failed: boolean;
       }
     >
   >(new Map());
@@ -1867,8 +1874,11 @@ function SessionState({
   const fireReadyProposals = () => {
     for (const itemId of liveArrivedRef.current) {
       const card = liveCardsRef.current.get(itemId);
-      // 还没读到，或者已经有结论了（流过来之后马上就被处理掉的那一条）：不送。
-      if (card === undefined || card.outcome !== null) continue;
+      /*
+        还没读到，或者已经有结论了（流过来之后马上就被处理掉的那一条），或者用不上（失败），或者主界面上定位不住：不送。
+        定位不住的**不记「送过」**（`continue` 在 `add` 前面）：「有 N 处一样」的那一条作者在卡上指了一处、落点有了，面板再报一遍它就接进来。
+      */
+      if (card === undefined || card.outcome !== null || card.failed || card.shot === null) continue;
       if (liveFiredRef.current.has(itemId)) continue;
       liveFiredRef.current.add(itemId);
       /*
@@ -1892,7 +1902,13 @@ function SessionState({
   /** 目录里的一张卡，照状态机要的形状。 */
   const seedOf = (itemId: string): LiveSeed<LiveShot> | null => {
     const card = liveCardsRef.current.get(itemId);
-    if (card === undefined) return null;
+    /*
+      失败的那几条不进这一次的队列（作者 2026-09-23：「状态改为失败（而不是待处理）」）。**定位不住的也不进**（作者 2026-09-24 P6）：
+      ~~它也占一格，光标走到那儿胶囊上说「在侧栏里看」~~——作者看不懂那句，删了。主界面上画不出来的那一格作者在胶囊上什么也看不到，
+      只剩一句解释；不排它，这一句也就不用说了。卡上那一档照 P1（找不到 / 认不出的写「失败」；「有 N 处一样」、拆 / 合对不上的仍是待处理，
+      在卡上处理）。
+    */
+    if (card === undefined || card.failed || card.shot === null) return null;
     return {
       itemId,
       target: card.shot,
@@ -6001,7 +6017,7 @@ function SessionState({
         liveArrivedRef.current.add(itemId);
         fireReadyProposals();
       },
-      noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt) => {
+      noteProposalLocated: (itemId, target, derivedFromItemId, rank, readAt, failed = false) => {
         /*
           面板每次重读都会把整批原样报一遍，所以这里比的是**那一份变没变**，不是「报过没有」。
           两样分开比：
@@ -6038,9 +6054,15 @@ function SessionState({
           rank,
           outcome: null,
           readAt,
+          failed,
         });
         const state = liveRef.current;
         const queued = state.queue.some((one) => one.versions.includes(itemId));
+        /*
+          失败的、定位不住的都不接进这一次的队列（不在队列里就到此为止）；**已经在里面的**走下面那几支，照原位换画法——预览中途变得定位
+          不住的那一条（作品在它底下变了）留在原位、落点换成 `null`，胶囊上说「失败」（`liveNote`，作者 2026-09-24 P6）。
+        */
+        if ((failed || shot === null) && !queued) return;
         if (queued && reopened) {
           /*
             **撤回之后它回到待处理，留在原位**（作者 2026-09-23：「撤销后可以再应用」）：光标不动、
@@ -6120,6 +6142,8 @@ function SessionState({
           rank,
           outcome,
           readAt,
+          // 有了结论就不再是「用不上的待处理」。
+          failed: false,
         });
         liveArrivedRef.current.delete(itemId);
         if (liveRef.current.queue.some((one) => one.versions.includes(itemId))) {

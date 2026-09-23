@@ -37,8 +37,8 @@ describe("一轮的提议结果", () => {
     expect(railResultLine(outcome, false)).toBe("提议 2 处 · 部分采纳");
   });
 
-  it("全是作者放弃的 → 已放弃", () => {
-    expect(railResultLine(roundOutcome(["a"], statuses({ a: "rejected" })), false)).toBe("提议 1 处 · 已放弃");
+  it("全是作者放弃的 → 已拒绝", () => {
+    expect(railResultLine(roundOutcome(["a"], statuses({ a: "rejected" })), false)).toBe("提议 1 处 · 已拒绝");
   });
 
   it("一条没采纳、但有被顶掉 / 过期的 → 未采纳，不替作者说「已放弃」", () => {

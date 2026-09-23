@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
@@ -26,8 +26,13 @@ import {
   parseApplication,
   paragraphTargetLabel,
   proposedText,
+  ACT_WORD,
   cardNameParts,
   cardTitle,
+  FAMILY_WORD,
+  failedProposals,
+  kindBadges,
+  type ProposalFamily,
   settledShow,
   type TombstoneRead,
   type UndoApply,
@@ -46,10 +51,11 @@ import {
 } from "../liveTarget";
 import { decideCard, type CardDecision, type CardHands, type LiveDeckHandle } from "./cardDecisions";
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
+import { STATUS_WORD, type CardStatus } from "../statusWords";
 import { RejectNote } from "./RejectNote";
-import { CardFaces, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
+import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
-import { Chevron } from "../ui";
+import { Chevron, Glyph } from "../ui";
 import { pointStillFits, rememberPoint, workFingerprint } from "./pointMemory";
 
 /**
@@ -200,6 +206,8 @@ export type ChangeListPanelProps = {
     rank: number,
     /** 这份清单是哪一次读回来的（`nextRead`）。会话拿它认旧消息。 */
     readAt: number,
+    /** 这一条用不上（卡上写「失败」，`failedProposals`）：会话不把它排进 live 队列。 */
+    failed?: boolean,
   ) => void;
   /**
    * 「这一条已经有结论了」——作者应用 / 放弃过了，或者它被同组另一条顶掉了（L11 补）。
@@ -368,19 +376,20 @@ function headline(verdict: ChangeVerdict): string {
 }
 
 /**
- * 合并那一处里，接在别人后面的那一条该说的话（§4.7）。**措辞同样只在这里组装。**
+ * 「同一处」里接在别人后面、自己单独判「找不到」的那一步，按钮旁那一句（§4.7）。**判定本身一个字都没改**：`assess` 照样回答
+ * `missing`，采纳照样对着作者当前的作品算；这里换的只是说给作者听的那一句。
  *
- * 这一条的 `assess` 一定是 `missing`：它要改的那句话是**上一条写出来的**，作者
- * 当前的作品里还没有。照 `headline` 那句「目标已经找不到」说出去，作者会以为这条
- * 提议烂了——它其实好好的，只是还没轮到它。
- *
- * **判定本身一个字都没改**：`assess` 照样回答 `missing`，采纳照样对着作者当前的
- * 作品算。这里换的只是说给作者听的那一句。
+ * ~~「这一条是接着上面那一条改出来的：它要改的那句话，要等上面那一条先被采纳才会出现。」~~——作者 2026-09-23 嫌卡上的判定句
+ * 「太啰嗦抽象」，只留一句极短的。
  */
-function stackedHeadline(index: number): string {
-  return index === 1
-    ? "这一条是接着上面那一条改出来的：它要改的那句话，要等上面那一条先被采纳才会出现。"
-    : `这一条是接着上面那 ${index} 条改出来的：它要改的那句话，要等前面那几条先被采纳才会出现。`;
+function stackedNote(index: number): string {
+  return index === 1 ? "接在上一步后面" : `接在前 ${index} 步后面`;
+}
+
+/** 卡第二行：这一条动的那个东西的名字（标题名；没有就退到类名）。~~「类名：标题名」~~——类名由首行后两个 badge 说。 */
+function cardSubject(item: ChangeItemView, work: WorkText): string {
+  const parts = cardNameParts(item, work);
+  return parts?.subject ?? parts?.name ?? item.kind;
 }
 
 /**
@@ -462,6 +471,13 @@ function Occurrence({
 const BUTTON =
   "rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
 
+/**
+ * 卡上那一行按钮：比 `BUTTON` 收一档（作者 2026-09-23：「侧边卡片的预览面积进一步缩小」），应用 / 放弃 / 改一改 / 在此基础上修改
+ * 在一张侧栏卡的宽度里排得成一行。
+ */
+const CARD_BUTTON =
+  "rounded-md border border-[#d8cfc4] bg-white px-2 py-0.5 text-[12px] leading-5 text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40";
+
 
 /**
  * 一条卡底下那句「这里有事要交代」的长相。三处用它：落差、`STRANDED`、`NO_POINT`。
@@ -499,29 +515,10 @@ function RetryRow({ onRetry }: { onRetry: () => void }) {
   );
 }
 
-/**
- * 已经收了口的那几档。
- *
- * 收口之后就不再算判定了：`assess` 回答的是「现在应用它会怎样」，对一条已经采纳过
- * 的条目问这个只会得到胡话——正文早被这一条自己改过，锚点自然找不到了，屏幕上就会
- * 出现「已采纳」底下写着「目标已经找不到」。
- */
-const SETTLED: Record<Exclude<ChangeStatus, "pending">, string> = {
-  adopted: "已采纳",
-  rejected: "已放弃",
-  /*
-    ~~「已被同组另一条顶掉」~~：那一句是卡上只剩一句话时的说法。已处理的卡画回完整内容之后（作者 2026-09-23）
-    这一格是左上角一个小标签，挤不下一整句；「顶掉它的那一版」由标签后面那颗「看那一版」指过去（CONTROL 定）。
-  */
-  superseded: "已作废",
-  stale: "已过期",
-  /*
-    ~~撤回之后的终态（D45）：不能再应用，也没有任何按钮。~~ 作者 2026-09-23：「撤销后可以再应用，
-    这个没关系的。」撤回之后后端把它放回 `pending`（`change_set.revert_status`），卡照待处理的样子画。
-    这一档只剩那之前撤回的老条目（库里还是 `reverted`，不迁），照旧是终态。
-  */
-  reverted: "已撤回",
-};
+/*
+  ~~`SETTLED`：已经收了口的那几档说什么（已采纳 / 已放弃 / 已作废 / 已过期 / 已撤回）~~——并进了卡首行第一个 badge 的 `STATUS_WORD`
+  （待处理和别的几档同一个位置、同一种样式；已放弃改叫已拒绝，作者 2026-09-23）。
+*/
 
 /**
  * 撤回的几句话（design D3 修订那一串，§4.2.3、§4.2.5）。**措辞只在这里组装。**
@@ -624,6 +621,8 @@ type ItemActions = {
    * 面板上，可这一份只画点下去的那一张。所以停下的理由要跟着这一句说出来。
    */
   togetherStop: { card: string; text: string } | null;
+  /** 这份清单里判成「失败」的那几条（`failedProposals`）。卡上写「失败」、灰暗、不摆应用 / 放弃。 */
+  failed: ReadonlySet<string>;
   /** 放弃这一条。`note` 是作者顺手写的那句为什么（P2）；空串 = 没写，那一格不发。 */
   discard: (item: ChangeItemView, note?: string) => void;
   /** 正在等结果的那一条。等着的时候不许再点第二下。 */
@@ -797,15 +796,17 @@ type ItemPlace = {
 };
 
 /**
- * 一条条目在屏幕上的样子。判定已经算好，这里只是把它说出来、把出路摆出来。
+ * 一条**待处理**条目的卡（含判成「失败」的那几条）。判定已经算好，这里只是把它说出来、把出路摆出来。
  *
- * 「已变」那一档摆的是**三条**（父设计 §4.3）：仍然应用 / 放弃 / 让 agent 按新原文
- * 重出。少一条就是替作者砍掉一个选项——尤其是第三条，没有它作者只能在「照旧原文
- * 硬写进去」和「白丢一条提议」之间二选一。
+ * 作者 2026-09-23 改的样子（`CardFrame`）：理由写在卡外面、像回复里的一句话；卡首行三个 badge（审核状态 / 提议类型 / 修改类型）；
+ * 第二行是这一条动的那个东西的名字；第三块是修改的那个字段，只两行，右下「展开」就地看完整的前→后；按钮排成紧凑的一行。
+ * ~~判定句（「这一段可以照原样替换」「目标已经找不到」「主界面上画不出来 · ……」）~~——作者：「这些描述太啰嗦抽象，直接删除」。
  *
- * 合并那一处展开之后，里面每一条走的还是这一个组件、这一套按钮（§4.6：**决定的
- * 粒度一条都不变**）。`place` 只多给它两样东西：这一步自己的「前→后」，和「它接在
- * 谁后面」——前者让展开里的 diff 说的是这一步真正做的事，后者让 §4.7 那句话说得出口。
+ * - **失败**（`failedProposals`：找不到 / 认不出，又不是「同一处」里在等前一步的那一步）：和已处理的卡同一套灰暗配色，状态写「失败」，
+ *   不摆应用 / 放弃；点卡身只在侧栏里滚到它（同已处理的卡），不进 live。
+ * - 「已变」那一档摆**三条**出路（父设计 §4.3）：仍然应用 / 放弃 / 让 agent 按新原文重出，按钮旁一句极短的「原文已变」。
+ * - 合并那一处展开之后，里面每一条走的还是这一个组件、这一套按钮（§4.6：**决定的粒度一条都不变**）。`place` 只多给它两样东西：
+ *   这一步自己的「前→后」，和「它接在谁后面」。
  */
 function Item({
   item,
@@ -820,8 +821,7 @@ function Item({
   actions: ItemActions;
   place?: ItemPlace;
 }) {
-  // 「还等着拿主意」读的是 `awaitsDecision`——历史里那几颗小红点数的是同一句，红点上的
-  // 数就是这里画成能点的卡有几张（2026-09-12）。
+  // 「还等着拿主意」读的是 `awaitsDecision`；已处理的走另一个组件（同一个卡框）。
   if (!awaitsDecision(item.status)) {
     return <SettledItem item={item} work={work} actions={actions} />;
   }
@@ -829,16 +829,12 @@ function Item({
   // **判定永远对着作者当前的作品算**，展开里那几条也一样（§二 命门）。`place` 从头到尾
   // 没有参与这一句，也没有参与下面任何一个 `actions.adopt(item, verdict.apply)`。
   const verdict = assess(item, work);
-  /**
-   * 「它还没轮到」——只在合并那一处的展开里、只对**接在别人后面**的那几条说，
-   * 而且只在判定确实是 `missing` 的时候说（§4.7）。
-   *
-   * 判定不是 `missing` 就照 `headline` 说：那说明这一条自己也站得住（比如作者刚好
-   * 把上一条已经手写进去了），这时候还说「等前面那条」就是错的。
-   */
+  /** 接在「同一处」前一步后面、自己单独判「找不到」的那一步：它在等，不是失败（§4.7）。 */
   const together = togetherOf(item, place, verdict);
-  /** 接在前面几步后面、自己还落不下去：抬头下面那句换成「接着上面那一条改出来的」（`stackedHeadline`）。 */
-  const verdictLine = together === null ? headline(verdict) : stackedHeadline(together.itemIds.length - 1);
+  const failed = together === null && actions.failed.has(item.id);
+  /** 判「找不到」、没判成失败、又不在「同一处」那一行里（没有 `place`）：叠加认得它在等同一处的前一步。 */
+  const waiting =
+    !failed && together === null && (verdict.outcome === "missing" || verdict.outcome === "unrecognised");
   const anchor =
     typeof (item.target as Record<string, unknown>)["anchor"] === "string"
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
@@ -851,416 +847,313 @@ function Item({
   /** agent 的原话。`null` 是「这一族没有一个可以就地改的字符串」——见下面那个按钮。 */
   const rewrite = proposedText(item.kind, item.payload as Record<string, unknown>);
   /**
-   * 这一条能不能加载到正文上，能的话拿哪一份去加载。
-   *
-   * 先过一道局部变量再判 `to`：`verdict.apply` 在 `ready | drifted` 这个联合上
-   * 收窄不下来（两支各有各的 `apply`），编译器不肯把 `verdict.apply.to === "chapter"`
-   * 的结果记在 `verdict` 上。
-   *
-   * `place !== undefined` 那一档不给：展开里每一条摆的是**这一步自己**的中间态，
-   * 而 `apply.text` 是整章改完的样子。点开它，正文上会出现一份跳过了前面几步的
-   * 结果，和这一条上面写着的「前→后」对不上。
-   */
-  const apply =
-    verdict.outcome === "ready" || verdict.outcome === "drifted" ? verdict.apply : null;
-  /**
    * 这一条主界面上认得吗、认得的话落在哪儿——**整份问 L2**（`liveTargetOf`）。
    *
-   * `place !== undefined` 那一档照旧不给（理由见上面 `apply` 那一段：展开里摆的是这一步
-   * 自己的中间态）。
+   * `place !== undefined` 那一档不给：展开里每一条摆的是**这一步自己**的中间态，而预览画的是整章改完的样子，点开它正文上会出现
+   * 一份跳过了前面几步的结果。失败的那几条也不给：它们用不上，不进 live（作者 2026-09-23）。
    */
-  const live = place === undefined ? liveTargetOf(item, work) : null;
-  /**
-   * 点得动的那一档：**落在创作页和故事计划页那两支**。
-   *
-   * 判的是 `place.page`，不是 kind——章那六类、节拍那六类、正文那两类落 `write`，计划
-   * 节点那四类和时刻那四类落 `plan`。世界观页与设置框那几族（`world` / `settings`）
-   * **今天主界面上一处也画不出来**（L6），仍旧点不动：让它们也点得动，作者会被带到一页
-   * 什么都没画、还锁着的屏幕前，比点不动更糟。**L6 接上时这里跟着放宽就行，不必再动
-   * 这张卡的别处。**
-   *
-   * `plan` 两格是 L5 / L6，`world` 两格与设置框里的守则是 L7——**四页都接上了**，
-   * 所以这里不再按页挡。`liveTargetOf` 认不出来的那一档（30 类之外）本来就走
-   * `isUnlocatable`，和这一句是两回事。
-   */
+  const live = place === undefined && !failed ? liveTargetOf(item, work) : null;
   const onScreen = live !== null && !isUnlocatable(live) ? live : null;
-  /**
-   * 主界面上定位不到时那句话（L2 的七种之一）。
-   *
-   * 摆在抬头那一段的最后一行——判定层自己那句「目标已经找不到」照旧留在抬头上，说的是
-   * 「这一条还能不能采纳」；这一句说的是另一件事：**主界面上为什么什么都没有**。两句
-   * 话不重复，措辞也具体得多（「这一条要改的那一章已经不在了」对「目标已经找不到」）。
-   *
-   * 不等作者点了才说：点不动的卡按定义点不出这句话来，而作者要问的正是「为什么点不
-   * 动 / 为什么屏幕上没动静」。
-   */
-  const offScreenWhy = live !== null && isUnlocatable(live) ? live.unlocatable : null;
   const previewing = onScreen !== null && actions.preview.itemId === item.id;
+  const reveal = actions.reveal;
 
+  /** 修改的那个字段：收着时两行（`CardPeek`），展开是完整的前→后（`CardFaces`）。 */
+  const view: CardView | null =
+    place !== undefined && verdict.outcome !== "ambiguous"
+      ? { of: "faces", faces: place.step }
+      : verdict.outcome === "ready" || verdict.outcome === "drifted"
+        ? {
+            of: "faces",
+            faces: facesFromDetail(verdict.detail),
+            // 「在正文里看」只在长改动上出（D5）；能加载到正文上的那一档才有。
+            preview:
+              onScreen === null ? null : { previewing, toggle: () => actions.preview.toggle(onScreen) },
+          }
+        : verdict.outcome === "missing"
+          ? { of: "missing", detail: verdict.detail }
+          : verdict.outcome === "ambiguous"
+            ? { of: "missing", detail: { of: "text", proposed: verdict.proposed } }
+            : null;
+
+  const titleText = cardSubject(item, work);
   /**
-   * 抬头那一句。能预览的时候它就是那个可聚焦的点击目标。
-   *
-   * **它自己不挂 `onClick`。** 点击（鼠标点，或者键盘 Enter/空格之后浏览器补发的
-   * 那一下）会冒泡到 `<li>`，`<li>` 上那个处理器就够了；这里再挂一个，一次点击会
-   * 触发两遍——亮起来又立刻熄掉。
-   *
-   * 也不给 `<li>` 加 `role="button"`：那一条里本来就装着好几个真按钮，嵌在按钮里的
-   * 按钮是无效结构。这是仓里 `ContextRow` 已经走通的那条路——外面是普通容器，
-   * 里面挑一处真 `<button>` 当入口。
+   * 标题那一行。能预览的时候它就是那个可聚焦的点击目标（外面那个 `<li>` 上挂着点击；这里再挂一个，一次点击会触发两遍）。
+   * 也不给 `<li>` 加 `role="button"`：那一条里本来就装着好几个真按钮，嵌在按钮里的按钮是无效结构。
    */
-  /**
-   * 稿子那一族卡上那一行「〈类名〉 · 〈对象名〉」（§2 表「卡」那一列）。别的族是 `null`，
-   * 卡面一个字不改。
-   *
-   * **这一行当抬头，判定那句退到它下面**：判定那句对这一族是通用句——「这一条可以照原样
-   * 应用」十六类长得一模一样，拿它当抬头，作者在一列卡里分不出哪张在动什么。文本族不动，
-   * 因为它们的抬头下面紧跟着就是那一段正文，一眼看得出说的是哪儿。
-   *
-   * 这一族的 `apply.to` 不是 `"chapter"`，所以 `onScreen` 恒为 `null`，抬头那一处永远走
-   * 普通 `<p>` 那一支——这一行不会跑进那颗预览按钮里去当它的可及名字。
-   */
-  const recordLine = cardTitle(item, work);
-  const title = (
+  const title =
+    onScreen === null ? (
+      <p data-card-title="">{titleText}</p>
+    ) : (
+      <button type="button" data-card-title="" aria-pressed={previewing} className="text-left">
+        {titleText}
+      </button>
+    );
+
+  if (failed) {
+    return (
+      <CardFrame
+        item={item}
+        status="failed"
+        quiet
+        title={<p data-card-title="">{titleText}</p>}
+        view={view}
+        layoutKey={item.id}
+        onCardClick={reveal === null ? undefined : () => reveal(item.id)}
+        notes={<LineageLinks item={item} actions={actions} />}
+      />
+    );
+  }
+
+  const details = (
     <>
-      {recordLine ?? verdictLine}
-      {item.editedByAuthor && (
-        // 改过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。
-        <span className="ml-2 rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
-          作者已改
-        </span>
+      {/*
+        落点：展开之后才摆（作者 2026-09-23：卡上只留理由、状态、修改的字段）。段号那一路说「替换第 5–7 段」「在第 3 段后插入」（T4）；
+        老写法的 `text.insert` 照旧说「将追加到本章末尾」。
+      */}
+      {paragraphLabel !== null && (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
+        <p className="mt-2 text-[12px] leading-5 text-[#81766d]">{paragraphLabel}</p>
+      )}
+      {paragraphLabel === null &&
+        item.kind === "text.insert" &&
+        (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
+          <p className="mt-2 text-[12px] leading-5 text-[#81766d]">将追加到本章末尾</p>
+        )}
+    </>
+  );
+
+  const notes = (
+    <>
+      {/*
+        落差（改的是另一刻的那份描述，采纳完屏幕上不会立刻变）**一直摆着**，不收进「展开」：不说，作者会以为这一条没生效、再改一遍。
+      */}
+      {gap !== null && <p className={WARN_NOTE}>{gap}</p>}
+      <DraftIssues item={item} />
+      {actions.stranded.includes(item.id) && <p className={WARN_NOTE}>{STRANDED}</p>}
+      {actions.noPoint.includes(item.id) && <p className={WARN_NOTE}>{NO_POINT}</p>}
+      {actions.togetherStop !== null && actions.togetherStop.card === item.id && (
+        <p className={WARN_NOTE}>{actions.togetherStop.text}</p>
+      )}
+      <LineageLinks item={item} actions={actions} />
+      {verdict.outcome === "ambiguous" && (
+        // 目标不止一处：列出各处让作者指（**不猜**）。这是一次决定，不收进「展开」里。
+        <ul className="mt-2 space-y-1.5">
+          {verdict.occurrences.map((occurrence) => (
+            <li key={occurrence.index}>
+              <Occurrence before={occurrence.before} hit={anchor} after={occurrence.after} />
+              <button
+                type="button"
+                className={`${BUTTON} mt-1`}
+                disabled={busy}
+                onClick={stopRow(() => {
+                  // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义就是不替他猜。
+                  const picked = applyAtOccurrence(item, work, occurrence.index);
+                  if (picked !== null) actions.adopt(item, picked);
+                })}
+              >
+                就用这一处
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {actions.rejecting === item.id && (
+        <RejectNote
+          disabled={busy}
+          onConfirm={(note) => decideCard(actions.hands, item, { kind: "reject", note })}
+          onCancel={actions.cancelReject}
+        />
       )}
     </>
   );
 
-  return (
-    <li
-      data-fold-block=""
-      className={`overflow-clip rounded-xl border px-4 py-3 ${
-        previewing ? "border-[#d8b775] bg-[#fdf7ec]" : "border-[#e8e1d9] bg-[#faf7f1]"
-      }`}
-      onClick={onScreen === null ? undefined : () => actions.preview.toggle(onScreen)}
-    >
-      <div className="flex items-start gap-2">
-        {onScreen === null ? (
-          <p className="min-w-0 flex-1 text-[13px] font-medium text-[#3f4844]">{title}</p>
-        ) : (
-          <button
-            type="button"
-            aria-pressed={previewing}
-            className="min-w-0 flex-1 text-left text-[13px] font-medium text-[#3f4844]"
-          >
-            {title}
-          </button>
-        )}
-        {/* 待定的卡抬头挂「待你处理」（prd「提议卡」）：和导航条上的琥珀色小点、历史里的红点说的是同一件事。 */}
-        <span className="shrink-0 whitespace-nowrap rounded-full bg-[#f6ead6] px-2 py-0.5 text-[11px] font-medium text-[#8b5716]">
-          待你处理
-        </span>
-      </div>
-      {/*
-        稿子那一族：抬头让给了「〈类名〉 · 〈对象名〉」，判定那句挪到这里。别的族这一段
-        不画——它们的判定那句还在抬头上，画了就是同一句话说两遍。
-      */}
-      {recordLine !== null && (
-        <p className="mt-0.5 text-[12px] leading-5 text-[#8f867d]">
-          {verdictLine}
-        </p>
-      )}
-      {item.rationale !== "" && (
-        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">{item.rationale}</p>
-      )}
-      {/*
-        主界面上定位不到时那一句（见上面 `offScreenWhy`）。摆在抬头那一段的最后——
-        作者的眼睛已经在这里了，而这句话回答的正是「为什么屏幕上没动静」。
-        底下那一段「前→后」照旧画：定位不到的是主界面，卡上这一条该说什么还说什么。
-      */}
-      {offScreenWhy !== null && (
-        <p className="mt-1 text-[12px] leading-5 text-[#9a8f84]">主界面上画不出来 · {offScreenWhy}</p>
-      )}
-
-      {editing ? (
-        <div className="mt-2">
-          <textarea
-            aria-label="改写这一条提议"
-            className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 font-serif text-[15px] leading-7 text-[#5a5149]"
-            rows={3}
-            value={actions.edit.text}
-            // 在框里点一下是去放光标的，不是去点这一条。不拦住，作者每挪一次光标
-            // 正文就翻一次预览。
-            onClick={(event) => event.stopPropagation()}
-            onChange={(event) => actions.edit.change(event.target.value)}
-          />
-          <div className="mt-1.5 flex gap-2">
+  const footer = (
+    <>
+      <div className="mt-2 flex flex-wrap items-center gap-1.5">
+        {verdict.outcome === "ready" && (
+          <>
             <button
               type="button"
-              className={BUTTON}
-              onClick={stopRow(() => actions.edit.save(item))}
-            >
-              存下改动
-            </button>
-            <button type="button" className={BUTTON} onClick={stopRow(actions.edit.cancel)}>
-              取消
-            </button>
-          </div>
-        </div>
-      ) : (
-        <>
-          {/*
-            **落点写在卡上**：作者只看见一段新文字时，不知道它会落在哪儿。
-
-            两句话各管一路：段号那一路说「替换第 5–7 段」「在第 3 段后插入」「删除第 9
-            段」（T4）；老写法的 `text.insert` 照旧说「将追加到本章末尾」——它的落点是
-            本章末尾，`target` 里根本没有第二个位置字段。
-          */}
-          {paragraphLabel !== null &&
-            (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-              <p className="mt-2 text-[12px] leading-5 text-[#81766d]">{paragraphLabel}</p>
-            )}
-
-          {paragraphLabel === null &&
-            item.kind === "text.insert" &&
-            (verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-              <p className="mt-2 text-[12px] leading-5 text-[#81766d]">将追加到本章末尾</p>
-            )}
-
-          {gap !== null && (
-            <p className={WARN_NOTE}>{gap}</p>
-          )}
-
-          <div className="mt-2">
-            {/*
-             * 展开里这一条的「前→后」来自叠加的那一步（§4.4）：`before` 是**上一步之后
-             * 的中间态**，不是作者当前的作品。这一条要改的那句话本来就是上一条写出来的，
-             * 拿作者当前的作品去比只会得到一片「全是新增」，等于什么都没说。
-             *
-             * `ambiguous` 那一档不走这条路：那一档摆的不是 diff，是**让作者指哪一处**，
-             * 是一次决定。显示可以合并，决定不合并（§4.6）。
-             */}
-            {place !== undefined && verdict.outcome !== "ambiguous" ? (
-              <CardFaces view={{ of: "faces", faces: place.step }} layoutKey={item.id} />
-            ) : (
-              <>
-                {(verdict.outcome === "ready" || verdict.outcome === "drifted") && (
-                  /*
-                   * ~~逐字 diff 有地方看了，这里就只留一句摘要（§六）；只在能预览的那一档退成摘要~~——B3 推翻
-                   * （D4）：侧栏卡上一律整段「前→后」。能加载到正文上的那一档（`onScreen`）另给「在正文里看」，
-                   * 只在长改动上出（D5）。「前→后」用的是**这一段**的 `current` / `proposed`，不是 `apply.text`
-                   * 那份整章：整章比出来会把作者自己写的别处一起算进去。
-                   *
-                   * 走 `CardFaces`，**和已处理那张卡同一个画法**（`SettledItem`）。
-                   */
-                  <CardFaces
-                    view={{
-                      of: "faces",
-                      faces: facesFromDetail(verdict.detail),
-                      preview:
-                        onScreen === null
-                          ? null
-                          : { previewing, toggle: () => actions.preview.toggle(onScreen) },
-                    }}
-                    layoutKey={item.id}
-                  />
-                )}
-                {verdict.outcome === "missing" && (
-                  <CardFaces view={{ of: "missing", detail: verdict.detail }} layoutKey={item.id} />
-                )}
-              </>
-            )}
-            {verdict.outcome === "ambiguous" && (
-              <ul className="space-y-1.5">
-                {verdict.occurrences.map((occurrence) => (
-                  <li key={occurrence.index}>
-                    <Occurrence
-                      before={occurrence.before}
-                      hit={anchor}
-                      after={occurrence.after}
-                    />
-                    <button
-                      type="button"
-                      className={`${BUTTON} mt-1`}
-                      disabled={busy}
-                      onClick={stopRow(() => {
-                        // 落点是作者指的这一处，不是算出来的——这条路存在的全部意义
-                        // 就是不替他猜。
-                        const picked = applyAtOccurrence(item, work, occurrence.index);
-                        if (picked !== null) actions.adopt(item, picked);
-                      })}
-                    >
-                      就用这一处
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <DraftIssues item={item} />
-
-          {actions.stranded.includes(item.id) && (
-            <p className={WARN_NOTE}>{STRANDED}</p>
-          )}
-
-          {actions.noPoint.includes(item.id) && (
-            <p className={WARN_NOTE}>{NO_POINT}</p>
-          )}
-
-          {actions.togetherStop !== null && actions.togetherStop.card === item.id && (
-            <p className={WARN_NOTE}>{actions.togetherStop.text}</p>
-          )}
-
-          <LineageLinks item={item} actions={actions} />
-
-          {actions.rejecting === item.id && (
-            <RejectNote
+              className={CARD_BUTTON}
               disabled={busy}
-              onConfirm={(note) => decideCard(actions.hands, item, { kind: "reject", note })}
-              onCancel={actions.cancelReject}
-            />
-          )}
-
-          <div className="mt-2.5 flex flex-wrap gap-2">
-            {verdict.outcome === "ready" && (
-              <>
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy}
-                  onClick={stopRow(() =>
-                    decideCard(actions.hands, item, { kind: "adopt", apply: verdict.apply }),
-                  )}
-                >
-                  应用
-                </button>
-                {/*
-                  * 从 agent 的**原话**开始改，不是从判定算出来的整段。两者不是
-                  * 一回事：`proposed` 是换完之后整段的样子。
-                  *
-                  * 拿不到原话就**不摆这条路**：结构族的 payload 是几个字段一起说的
-                  * 一件事，没有「那一个字符串」可以给作者改（见 `changeList.ts` 的
-                  * `PROPOSED_KEY`）。摆一个开出来是空的编辑框，作者存下去写回的会是
-                  * 半条提议。
-                  */}
-                {rewrite !== null && (
-                  <button
-                    type="button"
-                    className={BUTTON}
-                    disabled={busy}
-                    onClick={stopRow(() => actions.edit.begin(item, rewrite))}
-                  >
-                    改一改
-                  </button>
-                )}
-              </>
-            )}
-            {verdict.outcome === "drifted" && (
-              <>
-                {/*
-                  `apply` 为 `null` 就不摆「仍然应用」：拆章 / 拆节拍判出原文已变不给采纳（`design.md §6.1.8` 第 2 条，
-                  `ChangeVerdict` 的 `drifted` 那一支写着为什么）。「让 agent 按新原文重出」照旧有。
-                */}
-                {verdict.apply !== null && (
-                  <button
-                    type="button"
-                    className={BUTTON}
-                    disabled={busy}
-                    onClick={stopRow(() => {
-                      if (verdict.apply !== null) {
-                        decideCard(actions.hands, item, { kind: "adopt", apply: verdict.apply });
-                      }
-                    })}
-                  >
-                    仍然应用
-                  </button>
-                )}
-                {/*
-                  **和「在此基础上继续修改」共用同一个框**（作者 09-18：「基于上一条提议
-                  修改，可以添加理由」——两处是同一件事）。从前这颗按钮是一按就发；现在
-                  按下去开框，作者可以补一句为什么（「太直白了」），不补就直接送出去。
-
-                  那句自带原文的话当**由头**传进去，不是塞进框里让作者看：它长达整段原文，
-                  塞进框里作者得先划过它才能打字，还可能顺手改坏了它。
-                */}
-                <button
-                  type="button"
-                  className={BUTTON}
-                  disabled={busy || actions.refine === null}
-                  onClick={stopRow(() =>
-                    actions.refine?.begin(
-                      item,
-                      verdict.detail.of === "text"
-                        ? askAgainMessage(verdict.detail.current)
-                        : verdict.detail.of === "structure"
-                          ? ASK_AGAIN_STRUCTURE
-                          : askAgainFields(verdict.detail.before),
-                    ),
-                  )}
-                >
-                  让 agent 按新原文重出
-                </button>
-              </>
-            )}
-            {together !== null && (
-              // §4.7。这不是一次批量写入：`adoptTogether` 按提议顺序逐条走**同一条**
-              // 采纳通路，中途一条不成就停下。作者当然也可以自己先采纳上一条，然后
-              // 这一条就变成 `ready` 了——这个按钮只是把那几下并成一下。
-              // 走 `decideCard`：胶囊停在这张卡上时，「应用」就是这一下（`deckFacts`）。
+              onClick={stopRow(() => decideCard(actions.hands, item, { kind: "adopt", apply: verdict.apply }))}
+            >
+              应用
+            </button>
+            {/*
+              从 agent 的**原话**开始改，不是从判定算出来的整段。拿不到原话就**不摆这条路**：结构族的 payload 是几个字段一起说的
+              一件事，没有「那一个字符串」可以给作者改（`changeList.ts` 的 `PROPOSED_KEY`）。
+            */}
+            {rewrite !== null && (
               <button
                 type="button"
-                className={BUTTON}
+                className={CARD_BUTTON}
                 disabled={busy}
-                onClick={stopRow(() => decideCard(actions.hands, item, together))}
+                onClick={stopRow(() => actions.edit.begin(item, rewrite))}
               >
-                连同它依赖的那几条一起采纳
+                改一改
+              </button>
+            )}
+          </>
+        )}
+        {verdict.outcome === "drifted" && (
+          <>
+            {/* 「原文已变」只留这么一句极短的（CONTROL 2026-09-23）：它还能用，只是要作者看一眼。 */}
+            <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
+              原文已变
+            </span>
+            {/*
+              `apply` 为 `null` 就不摆「仍然应用」：拆章 / 拆节拍判出原文已变不给采纳（`design.md §6.1.8` 第 2 条）。
+            */}
+            {verdict.apply !== null && (
+              <button
+                type="button"
+                className={CARD_BUTTON}
+                disabled={busy}
+                onClick={stopRow(() => {
+                  if (verdict.apply !== null) {
+                    decideCard(actions.hands, item, { kind: "adopt", apply: verdict.apply });
+                  }
+                })}
+              >
+                仍然应用
               </button>
             )}
             {/*
-              **点「放弃」先开理由框**（作者 2026-09-23：「放弃卡片的时候有可选对话框可以输入
-              原因，也可以什么都不输入直接放弃」）。框里那颗「放弃」空着也按得下去。
-
-              ~~放弃照旧是一下点完：理由那一格是可选的，所以它不能挡在这条路上——想说的人先
-              点旁边那颗「写一句为什么」把框打开。反过来做（点「放弃」先弹框）会给每一次放弃
-              都加一下点击，而绝大多数放弃是没话可说的。~~ 09-18 那一版（P2）；作者 09-23 把
-              「写一句为什么」合并进了「放弃」。
-
-              框开着时这颗不画：同一个名字屏幕上只出现一次（框里那一颗就是确认）。
+              和「在此基础上继续修改」共用同一个框（作者 09-18）；那句自带原文的话当**由头**传进去，不塞进框里让作者看。
             */}
-            {actions.rejecting !== item.id && (
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={busy}
-                onClick={stopRow(() => actions.beginReject(item))}
-              >
-                放弃
-              </button>
-            )}
-            {/*
-              「在此基础上继续修改」（L7）。**框没开的时候只摆一颗按钮**：三页底部的
-              协作栏里本来就有一个输入框，每张卡上再常驻一个大框，一轮提五条就是五个空
-              框，作者会分不清该往哪个里写。
-
-              框开着时这颗按钮不再画（下面那一段接手），不然同一件事有两个入口，一个开
-              框一个送出。
-            */}
-            {actions.refine !== null && actions.refine.itemId !== item.id && (
-              <button
-                type="button"
-                className={BUTTON}
-                disabled={busy}
-                onClick={stopRow(() => actions.refine?.begin(item))}
-              >
-                在此基础上继续修改
-              </button>
-            )}
-          </div>
-
-          {actions.refine !== null && actions.refine.itemId === item.id && (
-            <Refine item={item} refine={actions.refine} hands={actions.hands} />
-          )}
-
-        </>
+            <button
+              type="button"
+              className={CARD_BUTTON}
+              disabled={busy || actions.refine === null}
+              onClick={stopRow(() =>
+                actions.refine?.begin(
+                  item,
+                  verdict.detail.of === "text"
+                    ? askAgainMessage(verdict.detail.current)
+                    : verdict.detail.of === "structure"
+                      ? ASK_AGAIN_STRUCTURE
+                      : askAgainFields(verdict.detail.before),
+                ),
+              )}
+            >
+              让 agent 按新原文重出
+            </button>
+          </>
+        )}
+        {together !== null && (
+          // §4.7。这不是一次批量写入：`adoptTogether` 按提议顺序逐条走**同一条**采纳通路，中途一条不成就停下。走 `decideCard`：
+          // 胶囊停在这张卡上时，「应用」就是这一下（`deckFacts`）。
+          <>
+            <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
+              {stackedNote(together.itemIds.length - 1)}
+            </span>
+            <button
+              type="button"
+              className={CARD_BUTTON}
+              disabled={busy}
+              onClick={stopRow(() => decideCard(actions.hands, item, together))}
+            >
+              连同它依赖的那几条一起采纳
+            </button>
+          </>
+        )}
+        {waiting && (
+          <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
+            等同一处的前一步
+          </span>
+        )}
+        {verdict.outcome === "ambiguous" && (
+          <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
+            有 {verdict.occurrences.length} 处一样，指一处
+          </span>
+        )}
+        {/*
+          **点「放弃」先开理由框**（作者 2026-09-23）。框开着时这颗不画：同一个名字屏幕上只出现一次（框里那一颗就是确认）。
+        */}
+        {actions.rejecting !== item.id && (
+          <button type="button" className={CARD_BUTTON} disabled={busy} onClick={stopRow(() => actions.beginReject(item))}>
+            放弃
+          </button>
+        )}
+        {/*
+          「在此基础上修改」（L7）。框没开的时候只摆一颗按钮；框开着时这颗不画，下面那一段接手。~~「在此基础上继续修改」~~——和胶囊上
+          同一个词（CONTROL 2026-09-23），短一点，一行摆得下。
+        */}
+        {actions.refine !== null && actions.refine.itemId !== item.id && (
+          <button
+            type="button"
+            className={CARD_BUTTON}
+            disabled={busy}
+            onClick={stopRow(() => actions.refine?.begin(item))}
+          >
+            在此基础上修改
+          </button>
+        )}
+      </div>
+      {actions.refine !== null && actions.refine.itemId === item.id && (
+        <Refine item={item} refine={actions.refine} hands={actions.hands} />
       )}
-    </li>
+    </>
+  );
+
+  if (editing) {
+    return (
+      <CardFrame
+        item={item}
+        status="pending"
+        title={title}
+        badgesExtra={<AuthorEdited item={item} />}
+        view={null}
+        layoutKey={item.id}
+        highlighted={previewing}
+        onCardClick={onScreen === null ? undefined : () => actions.preview.toggle(onScreen)}
+        notes={
+          <div className="mt-2">
+            <textarea
+              aria-label="改写这一条提议"
+              className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 font-serif text-[15px] leading-7 text-[#5a5149]"
+              rows={3}
+              value={actions.edit.text}
+              // 在框里点一下是去放光标的，不是去点这一条。不拦住，作者每挪一次光标正文就翻一次预览。
+              onClick={(event) => event.stopPropagation()}
+              onChange={(event) => actions.edit.change(event.target.value)}
+            />
+            <div className="mt-1.5 flex gap-1.5">
+              <button type="button" className={BUTTON} onClick={stopRow(() => actions.edit.save(item))}>
+                存下改动
+              </button>
+              <button type="button" className={BUTTON} onClick={stopRow(actions.edit.cancel)}>
+                取消
+              </button>
+            </div>
+          </div>
+        }
+      />
+    );
+  }
+
+  return (
+    <CardFrame
+      item={item}
+      status="pending"
+      title={title}
+      badgesExtra={<AuthorEdited item={item} />}
+      view={view}
+      layoutKey={item.id}
+      highlighted={previewing}
+      onCardClick={onScreen === null ? undefined : () => actions.preview.toggle(onScreen)}
+      details={details}
+      notes={notes}
+      footer={footer}
+    />
+  );
+}
+
+/** 作者「改一改」过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。摆在首行 badge 后面。 */
+function AuthorEdited({ item }: { item: ChangeItemView }) {
+  if (!item.editedByAuthor) return null;
+  return (
+    <span className="rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">作者已改</span>
   );
 }
 
@@ -1279,10 +1172,19 @@ type MergedRowData = {
 };
 
 /**
- * 已处理那几档左上角小标签的底色与字色：都在灰阶里，已采纳带一点点绿灰，别的纯灰（CONTROL 2026-09-23 第 4 条：
- * 「别用鲜艳色」）。
+ * 卡首行第一个 badge：审核状态。**待处理和别的几档同一个位置、同一种样式**（作者 2026-09-23：「目前待你处理的badge位置和已采纳、
+ * 已放弃的badge布局位置不一样，待你处理参考后二者的布局改」）。~~待你处理~~ → 待处理，~~已放弃~~ → 已拒绝；用不上的那几条是
+ * 「失败」（`failedProposals`，显示层的判定，后端仍是 `pending`）。
  */
-const SETTLED_TAG: Record<Exclude<ChangeStatus, "pending">, string> = {
+// 状态词表（`CardStatus` / `STATUS_WORD`）搬到了 `statusWords.ts`：胶囊（`liveMode.ts`）也读同一张（作者 2026-09-24 P6）。
+
+/**
+ * 状态 badge 的底色与字色：待处理暖黄（和导航条上的琥珀点、历史里的红点说的是同一件事）；别的都在灰阶里，已采纳带一点点绿灰，
+ * 失败带一点点红灰（CONTROL 2026-09-23：「别用鲜艳色」）。
+ */
+const STATUS_TONE: Readonly<Record<CardStatus, string>> = {
+  pending: "bg-[#f6ead6] text-[#8b5716]",
+  failed: "bg-[#ece4e2] text-[#86615c]",
   adopted: "bg-[#e6ebe5] text-[#5d6d5e]",
   rejected: "bg-[#e9e6e2] text-[#7d766f]",
   superseded: "bg-[#e9e6e2] text-[#7d766f]",
@@ -1290,25 +1192,192 @@ const SETTLED_TAG: Record<Exclude<ChangeStatus, "pending">, string> = {
   reverted: "bg-[#e9e6e2] text-[#7d766f]",
 };
 
-/** 压暗时的字色：比待处理那张卡的正文、抬头、小字各低一档。 */
-const DIM_TITLE = "text-[#8c8680]";
-const DIM_NOTE = "text-[#a39d96]";
+/** 提议类型 badge 打头的图标（`ui.tsx` 的 `Glyph`）：同一样东西在各处是同一个记号。 */
+const FAMILY_GLYPH: Readonly<Record<ProposalFamily, string>> = {
+  text: "write",
+  outline: "outline",
+  plan: "plan",
+  card: "card",
+  material: "book",
+  time: "clock",
+  rule: "rule",
+};
+
+const PILL = "inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium";
 
 /**
- * 一张**已处理**的卡（已采纳 / 已放弃 / 已作废 / 已过期 / 老库里的已撤回）。
+ * 卡首行那三个 badge，**顺序钉死**：审核状态 / 提议类型（带图标）/ 修改类型（作者 2026-09-23：「卡片首行应当是三个badge」）。
+ * 后两个读 `changeList.ts` 的 `kindBadges`（和类名表放在一处）。
+ */
+function CardBadges({
+  status,
+  kind,
+  faint,
+  children,
+}: {
+  status: CardStatus;
+  kind: string;
+  faint: boolean;
+  children?: ReactNode;
+}) {
+  const badges = kindBadges(kind);
+  const quietText = faint ? "text-[#9a938c]" : "text-[#6f665e]";
+  return (
+    <div data-card-badges="" className="flex flex-wrap items-center gap-1.5">
+      <span
+        data-status-badge={status}
+        data-settled-tag={status === "pending" ? undefined : ""}
+        className={`${PILL} ${STATUS_TONE[status]}`}
+      >
+        {STATUS_WORD[status]}
+      </span>
+      {badges !== null && (
+        <span data-family-badge={badges.family} className={`${PILL} gap-1 border border-[#e2dbd2] bg-white/60 ${quietText}`}>
+          <Glyph name={FAMILY_GLYPH[badges.family]} className="text-[11px]" />
+          {FAMILY_WORD[badges.family]}
+        </span>
+      )}
+      {badges !== null && (
+        <span data-act-badge={badges.act} className={`${PILL} border border-[#e2dbd2] ${quietText}`}>
+          {ACT_WORD[badges.act]}
+        </span>
+      )}
+      {children}
+    </div>
+  );
+}
+
+/** 压暗时的字色：比待处理那张卡的抬头低一档。 */
+const DIM_TITLE = "text-[#8c8680]";
+
+/**
+ * 一张提议卡的框：待处理、失败、已处理三种**同一个框**（作者 2026-09-23 那一版）。
  *
- * 作者 2026-09-23：「已采纳或放弃的卡片在侧边栏现在过于简略，应该也有正常的内容显示，可以颜色是dim的或者是灰色的
- * 表示已经应用或拒绝，具体实现你来设计」。~~只摆一句「已采纳」+ 撤回~~，内容全没了。现在（CONTROL 2026-09-23 的设计）：
+ * - **理由在卡外面**，卡的正上方，和回复里的话同一个字号颜色，不带「依据」字样（作者：「理由可以写到卡片外面，类似正文……才是卡片」）。
+ * - 卡首行三个 badge（`CardBadges`），第二行是这一条动的那个东西的名字（单独一行、粗一点；**不再写「资料新增：」那几个字**，由后两个
+ *   badge 说）。
+ * - 修改的那个字段**只两行**（`CardPeek`），右下「展开」就地看完整的前→后（`CardFaces`）——已处理的卡不再能进 live 看，这是它们看全文的
+ *   唯一地方。`details` 也只在展开之后摆。
+ * - `quiet`：已处理、失败那两种，卡底中性灰、字灰、红绿淡一档；**鼠标悬停或键盘焦点落进卡里时恢复正常对比度**，方便细读（同 09-23
+ *   已处理卡那一版的规矩）。
+ */
+function CardFrame({
+  item,
+  status,
+  quiet = false,
+  title,
+  badgesExtra,
+  view,
+  layoutKey,
+  details,
+  notes,
+  footer,
+  onCardClick,
+  highlighted = false,
+}: {
+  item: ChangeItemView;
+  status: CardStatus;
+  quiet?: boolean;
+  title: ReactNode;
+  badgesExtra?: ReactNode;
+  view: CardView | null;
+  layoutKey: string;
+  details?: ReactNode;
+  notes?: ReactNode;
+  footer?: ReactNode;
+  onCardClick?: () => void;
+  highlighted?: boolean;
+}) {
+  const [lit, setLit] = useState(false);
+  const [open, setOpen] = useState(false);
+  const faint = quiet && !lit;
+  const why = item.rationale.trim();
+  const expandable = view !== null || (details !== undefined && details !== null);
+  return (
+    <li
+      data-fold-block=""
+      // 这一张是哪一类：标题行只写名字之后（作者 2026-09-23），一轮三十类里标题重名的卡靠它分（e2e 按「类 + 标题」找卡）。
+      data-card-kind={item.kind}
+      data-card-status={status}
+      data-settled={awaitsDecision(item.status) ? undefined : item.status}
+      data-dim={faint ? "" : undefined}
+      className={onCardClick === undefined ? undefined : "cursor-pointer"}
+      onClick={onCardClick}
+      onMouseEnter={quiet ? () => setLit(true) : undefined}
+      onMouseLeave={quiet ? () => setLit(false) : undefined}
+      onFocus={quiet ? () => setLit(true) : undefined}
+      onBlur={
+        quiet
+          ? (event) => {
+              // 焦点还在卡里（从一颗按钮挪到另一颗）不算离开。
+              if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setLit(false);
+            }
+          : undefined
+      }
+    >
+      {why !== "" && (
+        <p data-card-rationale="" className="mb-1.5 text-[13px] leading-6 text-[#3f3934]">
+          {why}
+        </p>
+      )}
+      <div
+        data-card=""
+        className={`overflow-clip rounded-xl border px-3.5 py-2.5 transition-colors duration-150 motion-reduce:transition-none ${
+          quiet
+            ? "border-[#e7e3dd] bg-[#f1efeb]"
+            : highlighted
+              ? "border-[#d8b775] bg-[#fdf7ec]"
+              : "border-[#e8e1d9] bg-[#faf7f1]"
+        }`}
+      >
+        <CardBadges status={status} kind={item.kind} faint={faint}>
+          {badgesExtra}
+        </CardBadges>
+        <div className={`mt-1.5 text-[13px] font-medium leading-5 ${faint ? DIM_TITLE : "text-[#3f4844]"}`}>{title}</div>
+        {view !== null &&
+          (open ? (
+            <div className="mt-2">
+              <CardFaces view={view} layoutKey={layoutKey} faint={faint} />
+            </div>
+          ) : (
+            <div className="mt-1">
+              <CardPeek view={view} faint={faint} />
+            </div>
+          ))}
+        {open && details}
+        {expandable && (
+          <div className="flex justify-end">
+            <button
+              type="button"
+              data-card-expand=""
+              aria-expanded={open}
+              onClick={stopRow(() => setOpen(!open))}
+              className={`text-[11px] underline decoration-[#d8cfc4] underline-offset-2 ${
+                faint ? "text-[#b3aba3]" : "text-[#9a8f84] hover:text-[#5a5149]"
+              }`}
+            >
+              {open ? "收起" : "展开"}
+            </button>
+          </div>
+        )}
+        {notes}
+        {footer}
+      </div>
+    </li>
+  );
+}
+
+/**
+ * 一张**已处理**的卡（已采纳 / 已拒绝 / 已作废 / 已过期 / 老库里的已撤回）。
  *
- * - **同一套内容**：抬头（类名 · 对象名）、依据、「前→后」那一块、两版互指那一行。「前→后」走 `CardFaces`——**和待处理
- *   那张卡同一个画法**，只多一个 `faint`（`proposalFaces.tsx` 文件头写了为什么搬成一个模块）。
- * - **画的是它自己那一版，不拿现在的作品重判**（`settledShow`）：已采纳的画记下的前后两版，已放弃的画它当初提的那一版。
- * - **压暗**：卡底中性灰、边框浅；字降到灰，红绿走淡那一档。**鼠标悬停、或者键盘焦点落进卡里时恢复正常对比度**，方便
- *   细读。过渡只是颜色，`motion-reduce` 下不过渡。
- * - **左上角小标签**说它是哪一档；被同组另一版顶掉的，标签后面一颗「看那一版」。
+ * 作者 2026-09-23：「已采纳或放弃的卡片在侧边栏现在过于简略，应该也有正常的内容显示，可以颜色是dim的或者是灰色的」——和待处理的卡**同一个
+ * 卡框**（`CardFrame`，`quiet`），画的是**它自己那一版**，不拿现在的作品重判（`settledShow`）：已采纳的画记下的前后两版，已拒绝的画它
+ * 当初提的那一版。
+ *
+ * - 首行三个 badge；被同组另一版顶掉的，badge 后面一颗「看那一版」。
  * - **按钮**：撤得回的「撤回」（撤回之后它回到待处理，这张卡换回待处理的样子）。别的批阅按钮不摆。
- * - **点它不进 live**（作者 2026-09-23：「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」）：点卡身只在
- *   侧栏里滚到它、闪一下（`reveal`，同两版互指、主界面点 diff 回侧栏那一条路）。~~live 开着时「在主界面看」，点卡身也是这一下~~。
+ * - **点它不进 live**（作者 2026-09-23：「点击已采纳/已放弃的卡片时可以跳转到该卡片，但是不再进入 live mode」）：点卡身只在侧栏里滚到它、
+ *   闪一下（`reveal`，同两版互指、主界面点 diff 回侧栏那一条路）。~~live 开着时「在主界面看」，点卡身也是这一下~~。
  */
 function SettledItem({
   item,
@@ -1321,10 +1390,7 @@ function SettledItem({
 }) {
   // 走到这里的都不是 `pending`（`Item` 按 `awaitsDecision` 分的岔）。
   const status = item.status as Exclude<ChangeStatus, "pending">;
-  const [lit, setLit] = useState(false);
-  const dim = !lit;
-  // 只有「已采纳」有撤回（D2）。「作品已经改回去了、清单没记上」那一档不再问判定：按钮一摆出来，再点就是把作品
-  // 再改一遍。
+  // 只有「已采纳」有撤回（D2）。「作品已经改回去了、清单没记上」那一档不再问判定：按钮一摆出来，再点就是把作品再改一遍。
   const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
   const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
   const reveal = actions.reveal;
@@ -1336,36 +1402,17 @@ function SettledItem({
       : show.of === "detail"
         ? { of: "faces", faces: facesFromDetail(show.detail) }
         : { of: "missing", detail: show.detail };
-  const recordLine = cardTitle(item, work);
-  /** 段号那一路的落点话（T4），同待处理那张卡。 */
+  /** 段号那一路的落点话（T4），同待处理那张卡（展开之后才摆）。 */
   const paragraphLabel = paragraphTargetLabel(item);
   const outcomeNote = typeof item.outcomeNote === "string" && item.outcomeNote !== "" ? item.outcomeNote : null;
   return (
-    <li
-      data-fold-block=""
-      data-settled={status}
-      data-dim={dim ? "" : undefined}
-      className={`rounded-xl border border-[#e7e3dd] bg-[#f1efeb] px-4 py-3 transition-colors duration-150 motion-reduce:transition-none ${
-        reveal === null ? "" : "cursor-pointer"
-      }`}
-      onMouseEnter={() => setLit(true)}
-      onMouseLeave={() => setLit(false)}
-      onFocus={() => setLit(true)}
-      onBlur={(event) => {
-        // 焦点还在卡里（从一颗按钮挪到另一颗）不算离开。
-        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setLit(false);
-      }}
-      // 点卡身：在侧栏里滚到它、闪一下，**不进 live**（作者 2026-09-23）。~~进入预览、落在它身上（`openLiveAt`）~~。
-      onClick={reveal === null ? undefined : () => reveal(item.id)}
-    >
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span
-          data-settled-tag=""
-          className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium ${SETTLED_TAG[status]}`}
-        >
-          {SETTLED[status]}
-        </span>
-        {replacedBy !== null && reveal !== null && (
+    <CardFrame
+      item={item}
+      status={status}
+      quiet
+      title={<p data-card-title="">{cardSubject(item, work)}</p>}
+      badgesExtra={
+        replacedBy !== null && reveal !== null ? (
           <button
             type="button"
             data-lineage="replaced-by"
@@ -1374,59 +1421,60 @@ function SettledItem({
           >
             看那一版
           </button>
-        )}
-        {recordLine !== null && (
-          <p className={`min-w-0 basis-full text-[13px] font-medium ${dim ? DIM_TITLE : "text-[#3f4844]"}`}>
-            {recordLine}
-          </p>
-        )}
-      </div>
-      {item.rationale !== "" && (
-        <p className={`mt-1 text-[12px] leading-5 ${dim ? DIM_NOTE : "text-[#81766d]"}`}>{item.rationale}</p>
-      )}
-      {/*
-        作者当初写的那句为什么（P2）。**要在卡上看得见**：他回头翻这条对话时，得知道自己当初说了什么。和 `rationale`
-        （AI 说的「为什么提这一条」）分两行、各带各的说明。放弃的那一张叫「放弃理由」（CONTROL 2026-09-23 第 5 条）；
-        没写就不摆这一行。
-      */}
-      {outcomeNote !== null && (
-        <p data-outcome-note="" className={`mt-1 text-[12px] leading-5 ${dim ? DIM_NOTE : "text-[#81766d]"}`}>
-          {item.status === "rejected" ? "放弃理由：" : "你写的："}
-          {outcomeNote}
-        </p>
-      )}
-      {paragraphLabel !== null && (
-        <p className={`mt-2 text-[12px] leading-5 ${dim ? DIM_NOTE : "text-[#81766d]"}`}>{paragraphLabel}</p>
-      )}
-      {view !== null && (
-        <div className="mt-2">
-          <CardFaces view={view} layoutKey={item.id} faint={dim} />
-        </div>
-      )}
-      <LineageLinks item={item} actions={actions} />
-      <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1">
-        {look === "revertible" && (
-          <button
-            type="button"
-            className={BUTTON}
-            disabled={actions.busyId !== null}
-            onClick={stopRow(() => decideCard(actions.hands, item, { kind: "undo" }))}
-          >
-            撤回
-          </button>
-        )}
-        {/*
-          ~~「在主界面看」：不在预览里时点它，进入预览，队列是待处理加上这一张，落在它身上~~——作者 2026-09-23：「点击已采纳/已放弃
-          的卡片时可以跳转到该卡片，但是不再进入 live mode」。已处理的卡看全文就在卡上看。
-        */}
-        {look === "revertible" && UNDO_SCOPE[item.kind] !== undefined && (
-          <p className="text-[12px] text-[#8f867d]">{UNDO_SCOPE[item.kind]}</p>
-        )}
-        {look === "modified" && <p className="text-[12px] text-[#8f867d]">{UNDO_MODIFIED}</p>}
-      </div>
-      {note === "unwritten" && <p className={WARN_NOTE}>{UNDO_UNWRITTEN}</p>}
-      {note === "unrecorded" && <p className={WARN_NOTE}>{UNDO_UNRECORDED}</p>}
-    </li>
+        ) : undefined
+      }
+      view={view}
+      layoutKey={item.id}
+      // 点卡身：在侧栏里滚到它、闪一下，**不进 live**（作者 2026-09-23）。~~进入预览、落在它身上（`openLiveAt`）~~。
+      onCardClick={reveal === null ? undefined : () => reveal(item.id)}
+      details={
+        paragraphLabel !== null ? (
+          <p className="mt-2 text-[12px] leading-5 text-[#8f867d]">{paragraphLabel}</p>
+        ) : undefined
+      }
+      notes={
+        <>
+          {/*
+            作者当初写的那句为什么（P2）。**要在卡上看得见**：他回头翻这条对话时，得知道自己当初说了什么。没写就不摆这一行。
+          */}
+          {outcomeNote !== null && (
+            <p data-outcome-note="" className="mt-1 text-[12px] leading-5 text-[#8f867d]">
+              {item.status === "rejected" ? "放弃理由：" : "你写的："}
+              {outcomeNote}
+            </p>
+          )}
+          <LineageLinks item={item} actions={actions} />
+        </>
+      }
+      footer={
+        <>
+          {(look === "revertible" || look === "modified") && (
+            <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+              {look === "revertible" && (
+                <button
+                  type="button"
+                  className={CARD_BUTTON}
+                  disabled={actions.busyId !== null}
+                  onClick={stopRow(() => decideCard(actions.hands, item, { kind: "undo" }))}
+                >
+                  撤回
+                </button>
+              )}
+              {/*
+                ~~「在主界面看」：不在预览里时点它，进入预览，队列是待处理加上这一张，落在它身上~~——作者 2026-09-23：「点击已采纳/已放弃
+                的卡片时可以跳转到该卡片，但是不再进入 live mode」。已处理的卡看全文就在卡上「展开」。
+              */}
+              {look === "revertible" && UNDO_SCOPE[item.kind] !== undefined && (
+                <p className="text-[12px] text-[#8f867d]">{UNDO_SCOPE[item.kind]}</p>
+              )}
+              {look === "modified" && <p className="text-[12px] text-[#8f867d]">{UNDO_MODIFIED}</p>}
+            </div>
+          )}
+          {note === "unwritten" && <p className={WARN_NOTE}>{UNDO_UNWRITTEN}</p>}
+          {note === "unrecorded" && <p className={WARN_NOTE}>{UNDO_UNRECORDED}</p>}
+        </>
+      }
+    />
   );
 }
 
@@ -1568,7 +1616,11 @@ function LiveDeckSlot({
   undoable: boolean;
 }) {
   const register = actions.liveDeck;
-  const pending = item.status === "pending";
+  /*
+    失败的那一条（找不到 / 认不出）卡上一颗按钮都没有（作者 2026-09-23 P1），胶囊停在它身上也一样：预览中途变得用不上的那一条胶囊上
+    写「失败」（P6），旁边再摆「放弃」「在此基础上修改」就是两处说法不一。
+  */
+  const pending = item.status === "pending" && !actions.failed.has(item.id);
   const handle: LiveDeckHandle = {
     itemId: item.id,
     busy: actions.busyId !== null,
@@ -1766,7 +1818,15 @@ function placeIn(members: ChangeItemView[], itemId: string, work: WorkText): Ite
  * 这一串此刻叠不成一处了（前面那一步已经处理掉），就只摆状态句——那一行不散（`CollabRound` 的 `useStickyRuns`），展开
  * 里那几张卡各说各的。
  */
-function SameSpotSummary({ items, work }: { items: ChangeItemView[]; work: WorkText }) {
+function SameSpotSummary({
+  items,
+  work,
+  failed,
+}: {
+  items: ChangeItemView[];
+  work: WorkText;
+  failed: ReadonlySet<string>;
+}) {
   const row = [...foldRows(items, work).values()].find(
     (one) => one.parts.length === items.length,
   );
@@ -1788,7 +1848,7 @@ function SameSpotSummary({ items, work }: { items: ChangeItemView[]; work: WorkT
         </div>
       )}
       <p data-proposal-group-status="" className="mt-1 text-[12px] leading-5 text-[#8b5716]">
-        {groupStatusSentence(items.map((item) => item.status))}
+        {groupStatusSentence(items.map((item) => cardStatusOf(item, failed)))}
       </p>
     </div>
   );
@@ -1894,24 +1954,25 @@ function categoryHeadline(row: CategoryRowData): string {
 const SUMMARY_LINES = 5;
 
 /**
- * 状态句里各档的说法，**按这个次序**摆：待处理的排头——作者不展开就要知道里面还有没有要他拿主意的。
- * 和卡上那几档（`SETTLED`）说的是同一件事，只是短：这一句要挤在一行里。
+ * 状态句里各档**按这个次序**摆：待处理的排头——作者不展开就要知道里面还有没有要他拿主意的；然后已采纳、已拒绝、失败（CONTROL
+ * 2026-09-23 那四个词）。说法和卡首行那个 badge 是同一张表（`STATUS_WORD`）。~~「已放弃」「已被顶掉」~~。
  */
-const STATUS_WORDS: readonly [ChangeStatus, string][] = [
-  ["pending", "待处理"],
-  ["adopted", "已采纳"],
-  ["rejected", "已放弃"],
-  ["superseded", "已被顶掉"],
-  ["stale", "已过期"],
-  ["reverted", "已撤回"],
-];
+const STATUS_ORDER: readonly CardStatus[] = ["pending", "adopted", "rejected", "failed", "superseded", "stale", "reverted"];
 
-/** 「3 条待处理 · 1 条已采纳」。一条都没有的那一档不说。 */
-export function groupStatusSentence(statuses: readonly ChangeStatus[]): string {
-  return STATUS_WORDS.flatMap(([status, word]) => {
+/**
+ * 「3 条待处理 · 1 条已采纳 · 1 条失败」。一条都没有的那一档不说。收的是卡上显示的状态：失败的那几条后端仍是 `pending`，这里**不算
+ * 待处理**（作者 2026-09-23）。
+ */
+export function groupStatusSentence(statuses: readonly CardStatus[]): string {
+  return STATUS_ORDER.flatMap((status) => {
     const count = statuses.filter((one) => one === status).length;
-    return count === 0 ? [] : [`${count} 条${word}`];
+    return count === 0 ? [] : [`${count} 条${STATUS_WORD[status]}`];
   }).join(" · ");
+}
+
+/** 这一条卡上显示的状态：后端的状态，待处理里用不上的那几条是「失败」。 */
+function cardStatusOf(item: ChangeItemView, failed: ReadonlySet<string>): CardStatus {
+  return item.status === "pending" && failed.has(item.id) ? "failed" : item.status;
 }
 
 /**
@@ -1926,7 +1987,15 @@ export function groupStatusSentence(statuses: readonly ChangeStatus[]): string {
  *
  * 读的是**活的清单**：名字可能被作者改过（`editedByAuthor`），状态更是一直在变。
  */
-function GroupSummary({ items, work }: { items: ChangeItemView[]; work: WorkText }) {
+function GroupSummary({
+  items,
+  work,
+  failed,
+}: {
+  items: ChangeItemView[];
+  work: WorkText;
+  failed: ReadonlySet<string>;
+}) {
   const parts = items.map((item) => cardNameParts(item, work));
   const name = parts.find((one) => one !== null)?.name ?? null;
   const row: CategoryRowData | null =
@@ -1967,7 +2036,7 @@ function GroupSummary({ items, work }: { items: ChangeItemView[]; work: WorkText
       </ul>
       {more > 0 && <p className="text-[12px] leading-5 text-[#9a8f84]">还有 {more} 条</p>}
       <p data-proposal-group-status="" className="mt-1 text-[12px] leading-5 text-[#8b5716]">
-        {groupStatusSentence(items.map((item) => item.status))}
+        {groupStatusSentence(items.map((item) => cardStatusOf(item, failed)))}
       </p>
     </div>
   );
@@ -2252,6 +2321,20 @@ export function ChangeListPanel({
       ),
     [sets, itemsBySet],
   );
+  /**
+   * 这份清单里判成「失败」的那几条（`failedProposals`：待处理、找不到 / 认不出、又不是「同一处」里在等前一步的那一步）。卡上写「失败」、
+   * 灰暗、不摆应用 / 放弃；报给 live 时当「定位不住」，不进队列；合成那一行的状态句里单算（作者 2026-09-23）。
+   */
+  const busyItem = awaiting === null ? undoingId : awaiting.itemId;
+  const failedIds = useMemo(() => {
+    const failed = failedProposals(ordered, work);
+    /*
+      **正在落的那一条不算**：采纳写进正文之后、状态记上之前，它对着新正文判「找不到」（它要改的那句已经被它自己换掉了）——那一刻卡
+      闪成「失败」、按钮全没，作者看见的是自己刚点的那一条坏了。
+    */
+    if (busyItem !== null) failed.delete(busyItem);
+    return failed;
+  }, [ordered, work, busyItem]);
 
   const onLocatedRef = useRef(onLocated);
   onLocatedRef.current = onLocated;
@@ -2293,10 +2376,12 @@ export function ChangeListPanel({
       */
       report(
         one.id,
-        isUnlocatable(located) ? null : located,
+        isUnlocatable(located) || failedIds.has(one.id) ? null : located,
         one.derivedFromItemId ?? null,
         rank,
         readAt,
+        // 失败的那几条用不上，不进 live 队列（作者 2026-09-23）：会话记着它，进入预览时不排它、流过来也不追加。
+        failedIds.has(one.id),
       );
     });
     // `readAt` 和 `itemsBySet` 同一次提交里一起写，`ordered` 跟着变；列进来只为不漏。
@@ -2955,6 +3040,7 @@ export function ChangeListPanel({
   const actions: ItemActions = {
     adopt,
     togetherStop,
+    failed: failedIds,
     discard,
     busyId: awaiting === null ? undoingId : awaiting.itemId,
     stranded,
@@ -3017,7 +3103,7 @@ export function ChangeListPanel({
     const listed = Object.values(itemsBySet).flat();
     // 按给的次序（AI 提的次序）；清单上已经没有的那一条不摆——展开之后它那张卡自己会说「不在了」。
     const members = summaryOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
-    return <GroupSummary items={members} work={work} />;
+    return <GroupSummary items={members} work={work} failed={failedIds} />;
   }
 
   if (sameSpotOf !== undefined) {
@@ -3028,7 +3114,7 @@ export function ChangeListPanel({
     }
     const listed = Object.values(itemsBySet).flat();
     const members = sameSpotOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
-    return <SameSpotSummary items={members} work={work} />;
+    return <SameSpotSummary items={members} work={work} failed={failedIds} />;
   }
 
   if (onlyItemId !== undefined) {

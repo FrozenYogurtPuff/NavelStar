@@ -6,6 +6,7 @@ import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
+import { kindName } from "../changeList";
 
 /**
  * 30 类提议统一的类名（作者 2026-09-23：「改xx -> xx修改……新添xx -> xx新增，挪xx -> xx移动，删xx -> xx删除，设定卡不应该是包含
@@ -153,36 +154,41 @@ const card = (itemId: string) =>
   sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
 const rows = () => [...sidebar().querySelectorAll<HTMLElement>("[data-proposal-group]")];
 
-describe("卡的抬头统一成「类名：标题名」", () => {
-  it("一张新建概念的卡抬头是「概念新增：王小明」", async () => {
+/*
+  ~~卡的抬头统一成「类名：标题名」~~——作者 2026-09-23 下一版：单张卡首行三个 badge（审核状态 / 提议类型 / 修改类型），第二行只写标题名；
+  「标题现在冒号做 line break，上一行是修改提议类型，下一行才是具体的 item title」。类名表照留：合成卡抬头、「过程」页、胶囊还在用。
+*/
+describe("单张卡：首行三个 badge，第二行是标题名", () => {
+  it("一张新建概念的卡：「待处理 / 设定卡 / 新增」，标题行「王小明」", async () => {
     stub([[newConcept]]);
     open();
     await waitFor(() => expect(card("k")).not.toBeNull());
-    expect(within(card("k") as HTMLElement).getByText("概念新增：王小明")).toBeInTheDocument();
+    const one = card("k") as HTMLElement;
+    const badges = [...(one.querySelector("[data-card-badges]")?.children ?? [])];
+    expect(badges.slice(0, 3).map((badge) => badge.textContent)).toEqual(["待处理", "设定卡", "新增"]);
+    expect(within(one).getByText("王小明", { selector: "[data-card-title]" })).toBeInTheDocument();
+    expect(within(one).queryByText(/概念新增：/)).toBeNull();
   });
 
-  it("正文修改：抬头「正文修改：第3章 青绫纸」，判定那句挪到下一行、不丢", async () => {
+  it("正文修改：标题行「第3章 青绫纸」是那颗能点开预览的按钮，判定句没了", async () => {
     stub([[prose("t", "s1", 0, "雨落到第三更才停", "雨一直下到天亮")]]);
     open();
     await waitFor(() => expect(card("t")).not.toBeNull());
     const one = card("t") as HTMLElement;
-    const title = within(one).getByRole("button", { name: "正文修改：第3章 青绫纸" });
-    const verdict = within(one).getByText("这一段可以照原样替换");
-    // 判定那句在抬头**下面**：文档序在后，而且不在抬头那颗按钮里。
-    expect(title.compareDocumentPosition(verdict) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(title).not.toContainElement(verdict);
+    expect(within(one).getByRole("button", { name: "第3章 青绫纸" })).toBeInTheDocument();
+    // ~~「这一段可以照原样替换」~~：作者 2026-09-23「这些描述太啰嗦抽象，直接删除」。
+    expect(within(one).queryByText("这一段可以照原样替换")).toBeNull();
   });
 
-  it("「过程」里那一步的开头和卡上的类名是同一个名字", async () => {
+  it("「过程」里那一步的开头是这一类的类名（同一张类名表）", async () => {
     stub([[newConcept]]);
     open();
     await waitFor(() => expect(card("k")).not.toBeNull());
-    const cardName = (within(card("k") as HTMLElement).getByText(/^概念新增：/).textContent ?? "").split("：")[0];
     fireEvent.click(within(sidebar()).getByRole("tab", { name: /^过程 · / }));
     const step = await within(sidebar()).findByText(/王小明 · 类型「人物」/);
     const stepName = (step.textContent ?? "").split(" · ")[0].trim();
+    expect(stepName).toBe(kindName("card.add", "concept"));
     expect(stepName).toBe("概念新增");
-    expect(stepName).toBe(cardName);
   });
 });
 

@@ -159,21 +159,31 @@ describe("提议自己流过来", () => {
     expect(showingId()).toBe("i1");
   });
 
-  it("定位不住的也占一格（总数照实），但不亮——走到那一处胶囊上说「在侧栏里看」", () => {
+  it("定位不住的不进队列；预览中途变得定位不住的那一条留在原位，胶囊上说「失败」", () => {
     /*
-      ~~定位不住的不入队~~：作者 2026-09-23 要的总数是这一次队列里的卡片数，定位不住的那一张
-      也是一张待处理的卡。它不亮、不画假 diff，卡上照旧说它自己的话。
+      ~~定位不住的也占一格（总数照实），走到那一处胶囊上说「在侧栏里看」~~——作者 2026-09-24：「胶囊有时候出现的『在侧栏里看』是
+      什么意思？看不懂，可以删掉。」定位不住 = 用不上，按 P1 是失败、不进队列（P6）。
     */
     open();
     act(() => {
       session().noteProposalArrived("i9");
       session().noteProposalLocated("i9", null, null, 0, 1);
     });
-    expect(nav()).toEqual({ at: 0, total: 1, unseen: 0 });
+    // 没流进来：预览没被它拽开，也没有一格。
+    expect(nav()).toBeNull();
     expect(showingId()).toBeNull();
-    act(() => session().liveStep(1));
+
+    // 一条对得上的流过来：这一次的队列只有它。
+    const one = rename("i1", "c1", "夜巡");
+    arriveAndLocate(one, 1);
+    expect(showingId()).toBe("i1");
     expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
-    expect(session().liveNav?.note).toBe("在侧栏里看");
+    expect(session().liveNav?.note).toBeNull();
+
+    // 作品在它底下变了，它这会儿定位不住：原位留着、不画，胶囊上说「失败」——和卡上那个 badge 同一个词。
+    act(() => session().noteProposalLocated("i1", null, null, 1, 2, true));
+    expect(nav()).toEqual({ at: 1, total: 1, unseen: 0 });
+    expect(session().liveNav?.note).toBe("失败");
     expect(showingId()).toBeNull();
     expect(session().liveLocked).toBe(false);
   });

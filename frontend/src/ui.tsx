@@ -61,6 +61,14 @@ const glyphs: Record<string, string> = {
    * 那张图：一个 `↳` 打头，后面是引号括起来的那段字。别处没有用 `↳` 的地方，不和谁撞义。
    */
   quote: "↳",
+  /*
+   * 提议卡首行「提议类型」那个 badge 打头的记号（作者 2026-09-23：「提议类型的 badge 开头加对应 icon，提升观感」）。七类里四类
+   * 借已有的——正文 `write`（✎，同「创作」）、计划节点 `plan`（⌘，同「故事计划」）、参考资料 `book`（▥）、时间线 `clock`（◷，同
+   * 「过程」里读时间轴那一步）——同一样东西在各处是同一个记号。剩下三个这里补：大纲（章、节拍）一叠横线 `☰`；写作守则 `§`（条款的
+   * 记号）；设定卡画出来（见下面 `card`），字符里没有一张卡片。
+   */
+  outline: "☰",
+  rule: "§",
 };
 
 /*
@@ -105,6 +113,16 @@ const drawnGlyphs: Record<string, ReactNode> = {
         <circle cx="4.2" cy="11.9" r="1.4" />
         <circle cx="1.5" cy="14.8" r="0.9" />
       </g>
+    </svg>
+  ),
+  /*
+   * 设定卡（提议类型 badge）：一张横放的卡片，上面两道字行。描边、`currentColor`、`1em` 见方，粗细同 `world`。字符里的 ▭ ▯ 在不同
+   * 字体里宽窄差一倍，站在 ✎ ⌘ 旁边不像一家。
+   */
+  card: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" className="h-[1em] w-[1em]">
+      <rect x="1.6" y="3.2" width="12.8" height="9.6" rx="1.6" />
+      <path d="M4.2 6.6h7.6M4.2 9.4h4.8" strokeLinecap="round" />
     </svg>
   ),
   world: (

@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
-import { CardFaces } from "../agent/proposalFaces";
+import { CardFaces, CardPeek } from "../agent/proposalFaces";
 import { work as fixtureWork } from "../fixture";
 import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
@@ -15,7 +15,7 @@ import { VariantA } from "./VariantA";
 */
 vi.mock("../agent/proposalFaces", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../agent/proposalFaces")>();
-  return { ...actual, CardFaces: vi.fn(actual.CardFaces) };
+  return { ...actual, CardFaces: vi.fn(actual.CardFaces), CardPeek: vi.fn(actual.CardPeek) };
 });
 
 /**
@@ -28,6 +28,7 @@ vi.mock("../agent/proposalFaces", async (importOriginal) => {
 afterEach(() => {
   restoreScrollProbe();
   vi.mocked(CardFaces).mockClear();
+  vi.mocked(CardPeek).mockClear();
   vi.restoreAllMocks();
 });
 
@@ -245,7 +246,7 @@ async function ready() {
   stub(all());
   open();
   await waitFor(() => expect(tag(card("a"))).toBe("已采纳"));
-  await waitFor(() => expect(tag(card("k"))).toBe("已放弃"));
+  await waitFor(() => expect(tag(card("k"))).toBe("已拒绝"));
 }
 
 describe("已处理的卡：完整内容、画它自己那一版、压暗", () => {
@@ -253,10 +254,12 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
     await ready();
     const rename = card("n");
     expect(tag(rename)).toBe("已采纳");
-    // 抬头「类名：标题名」（章名修改的标题名是「旧名 → 新名」，旧名取提议那一刻的 base）。
-    expect(within(rename).getByText("章名修改：名册 → 名册（新）")).toBeInTheDocument();
-    // 前→后：旧名划掉、→、新名。
-    expect(within(rename).getByText("名册")).toHaveClass("line-through");
+    // 标题行（章名修改的标题名是「旧名 → 新名」，旧名取提议那一刻的 base）。~~「章名修改：……」~~：类名由首行 badge 说（作者 2026-09-23）。
+    expect(within(rename).getByText("名册 → 名册（新）", { selector: "[data-card-title]" })).toBeInTheDocument();
+    // 收着的两行里：旧名划掉、新名。
+    expect(within(rename).getByText("名册", { selector: "[data-card-peek] *" })).toHaveClass("line-through");
+    // 展开：逐字段那一份，旧 → 新。
+    fireEvent.click(within(rename).getByRole("button", { name: "展开" }));
     expect(within(rename).getByText("名册（新）", { selector: "dd *" })).toBeInTheDocument();
     // 依据原文。
     expect(within(rename).getByText("这一章讲的是新名册")).toBeInTheDocument();
@@ -280,15 +283,15 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
   it("已放弃：同样的内容，外加作者写过的理由；没写理由的那一张没有那一行", async () => {
     await ready();
     const material = card("m");
-    expect(tag(material)).toBe("已放弃");
-    expect(within(material).getByText("资料新增：沈砚手札")).toBeInTheDocument();
+    expect(tag(material)).toBe("已拒绝");
+    expect(within(material).getByText("沈砚手札", { selector: "[data-card-title]" })).toBeInTheDocument();
     expect(within(material).getByText("第三章要翻出来")).toBeInTheDocument();
     // 它当初提的那一版：标题 / 正文 / 使用提示那几格。
     expect(within(material).getByText("他随身带着的手札。")).toBeInTheDocument();
     expect(within(material).getByText("放弃理由：太直白了")).toBeInTheDocument();
 
     const concept = card("k");
-    expect(within(concept).getByText("概念新增：巡夜司主簿")).toBeInTheDocument();
+    expect(within(concept).getByText("巡夜司主簿", { selector: "[data-card-title]" })).toBeInTheDocument();
     expect(within(concept).getByText("管名册的人。")).toBeInTheDocument();
     expect(concept.querySelector("[data-outcome-note]")).toBeNull();
   });
@@ -316,8 +319,18 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
     expect(card("p")).not.toHaveAttribute("data-dim");
   });
 
-  it("已处理和待处理的「前→后」是同一个画法（模块探针）：只差一个 faint", async () => {
+  it("已处理和待处理的「前→后」是同一个画法（模块探针）：收着是同一个 `CardPeek`、展开是同一个 `CardFaces`，只差一个 faint", async () => {
     await ready();
+    // 收着（作者 2026-09-23：修改的字段只两行）：两种卡都走 `CardPeek`。
+    const peeks = vi.mocked(CardPeek).mock.calls.map(([props]) => props);
+    const settledPeek = peeks.filter((props) => props.faint === true);
+    const pendingPeek = peeks.filter((props) => (props.faint ?? false) === false);
+    expect(settledPeek.length).toBeGreaterThan(0);
+    expect(pendingPeek.length).toBeGreaterThan(0);
+
+    // 展开：两种卡都走 `CardFaces`。
+    fireEvent.click(within(card("m")).getByRole("button", { name: "展开" }));
+    fireEvent.click(within(card("p")).getByRole("button", { name: "展开" }));
     const calls = vi.mocked(CardFaces).mock.calls.map(([props]) => props);
     const settled = calls.filter((props) => props.layoutKey === "m");
     const pending = calls.filter((props) => props.layoutKey === "p");
@@ -334,7 +347,7 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
     await waitFor(() => expect(tag(card("a"))).toBeNull(), { timeout: 3000 });
     const back = card("a");
     expect(back).not.toHaveAttribute("data-dim");
-    expect(within(back).getByText("待你处理")).toBeInTheDocument();
+    expect(within(back).getByText("待处理")).toBeInTheDocument();
     expect(within(back).getByRole("button", { name: "应用" })).toBeInTheDocument();
     expect(within(back).getByRole("button", { name: "放弃" })).toBeInTheDocument();
   });

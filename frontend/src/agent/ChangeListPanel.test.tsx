@@ -448,6 +448,14 @@ function rowText(index = 0): string {
 }
 
 /**
+ * 把卡上的「展开」都点开。作者 2026-09-23 那一版卡收着只摆理由、三个 badge、标题和修改的字段前两行；落点、字段逐行、逐字 / 对照、
+ * 长改动的「展开全文」都在「展开」之后（`CardFrame`）。
+ */
+async function expandCards() {
+  for (const button of await screen.findAllByRole("button", { name: "展开" })) fireEvent.click(button);
+}
+
+/**
  * 无痕窗口、或作者在浏览器里关掉了站点数据：`sessionStorage` **取用本身就抛**，
  * 不是回 null。回来的那个函数把它装回去。
  *
@@ -556,10 +564,10 @@ describe("面板 · 点这一条就在正文上看", () => {
     ]);
 
   /**
-   * 屏幕上那一条的抬头，也就是能按下去的那个点击目标。抬头是「类名：标题名」（`cardTitle`）；夹具作品里查不到
-   * `c1` 那一章，标题名摆 id。~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面一行了。
+   * 屏幕上那一条的标题，也就是能按下去的那个点击目标：这一条动的那个东西的名字（夹具作品里查不到 `c1` 那一章，摆 id）。
+   * ~~「类名：标题名」~~——作者 2026-09-23：类名由首行两个 badge 说，标题行只写名字。
    */
-  const HEAD = "正文修改：c1";
+  const HEAD = "c1";
   const head = () => screen.getByRole("button", { name: HEAD });
 
   it("hands the whole chapter up when the row is clicked — twice to turn it back off", async () => {
@@ -638,16 +646,18 @@ describe("面板 · 点这一条就在正文上看", () => {
       },
     });
 
-    const row = await screen.findByRole("button", { name: "资料修改：唐代巡夜职掌摘录" });
+    const row = await screen.findByRole("button", { name: "唐代巡夜职掌摘录" });
     expect(row).toHaveAttribute("aria-pressed", "false");
     fireEvent.click(row);
     expect(seen.previewed).toHaveLength(1);
     expect(seen.previewed[0].target.place.page).toBe("world");
   });
 
-  it("主界面上定位不到的那一条：点不动，理由摆在卡上", async () => {
-    // 那一章已经不在了。判定层照旧说它的话（「目标已经找不到」），这一句说的是
-    // 另一件事：主界面上为什么什么都没有。
+  it("用不上的那一条（改的那一章已经不在了）：卡上写「失败」、点不动", async () => {
+    /*
+      ~~「主界面上画不出来 · 这一条要改的东西已经不在书里了」摆在卡上~~——作者 2026-09-23：「这些描述太啰嗦抽象，直接删除。这种无法被
+      利用的情况，应该直接让卡片变色……然后状态改为失败」。
+    */
     stub([
       item({
         kind: "chapter.rename",
@@ -658,12 +668,12 @@ describe("面板 · 点这一条就在正文上看", () => {
     ]);
     const { seen } = mount({});
 
-    const why = await screen.findByText(/主界面上画不出来/);
-    expect(why.textContent).toContain("这一条要改的东西已经不在书里了");
-
-    // 抬头不是一颗按钮（点不动），整行点下去也不往上递。
-    expect(screen.queryByRole("button", { name: "目标已经找不到" })).toBeNull();
-    fireEvent.click(screen.getByText("目标已经找不到"));
+    const status = await screen.findByText("失败");
+    expect(status).toHaveAttribute("data-status-badge", "failed");
+    expect(screen.queryByText(/主界面上画不出来/)).toBeNull();
+    // 标题不是一颗按钮（点不动），整张卡点下去也不往上递。
+    expect(screen.queryByRole("button", { name: "入司 → 夜巡" })).toBeNull();
+    fireEvent.click(screen.getByText("入司 → 夜巡"));
     expect(seen.previewed).toEqual([]);
   });
 
@@ -812,7 +822,7 @@ describe("面板 · 点这一条就在正文上看", () => {
 
   it("blows the preview out when the author gives that very row up", async () => {
     // 作者报的就是这一条：「变更清单条目点击放弃后，diff 预览不会自动退出」。
-    // 放弃**不让条目消失**——它原地退成「已放弃」（`SETTLED` 那张表），所以
+    // 放弃**不让条目消失**——它原地退成「已拒绝」（~~已放弃~~，`statusWords.ts` 那张表），所以
     // 「从清单上消失了才熄」这条判断永远够不着它，而 `discard` 又不经过 `finish`。
     // 正文上于是留着一份作者刚刚亲手扔掉的稿子，侧边栏里再没有一行能关掉它。
     twoVariants();
@@ -824,8 +834,8 @@ describe("面板 · 点这一条就在正文上看", () => {
 
     discardWithoutNote(inRow(0, "放弃"));
 
-    // 「已放弃」上了屏，说明那次 PATCH + 重读已经走完；这时候才谈得上灯该不该熄。
-    expect(await screen.findByText("已放弃")).toBeTruthy();
+    // 「已拒绝」上了屏，说明那次 PATCH + 重读已经走完；这时候才谈得上灯该不该熄。
+    expect(await screen.findByText("已拒绝")).toBeTruthy();
     await waitFor(() => expect(seen.lit).toBeNull());
   });
 
@@ -840,7 +850,7 @@ describe("面板 · 点这一条就在正文上看", () => {
     expect(seen.lit).toBe("i1");
 
     discardWithoutNote(inRow(1, "放弃"));
-    expect(await screen.findByText("已放弃")).toBeTruthy();
+    expect(await screen.findByText("已拒绝")).toBeTruthy();
 
     // 熄灯住在 effect 里，可能落在下一次提交上。多冲刷一次再断言，免得这条
     // 「没熄」是靠早看了一格换来的。
@@ -911,7 +921,8 @@ describe("面板 · 措辞只说到这一段", () => {
       c1: "第一段，作者又添了半句。\n第二段有锚点在这里，收尾。",
     });
 
-    expect(await screen.findByText("这一段可以照原样替换")).toBeTruthy();
+    // ~~「这一段可以照原样替换」~~（判定句删了，作者 2026-09-23）；要守的是下面那两句：卡上不替判定把话说满。
+    expect(await screen.findByText("待处理")).toBeTruthy();
     expect(container.textContent).not.toContain("本章");
     expect(container.textContent).not.toContain("整章");
   });
@@ -1211,7 +1222,7 @@ describe("面板 · 动手之前先留一个回得去的点", () => {
     const { seen } = mount(chapter);
 
     discardWithoutNote((await screen.findAllByRole("button", { name: "放弃" }))[0]);
-    expect(await screen.findByText("已放弃")).toBeTruthy();
+    expect(await screen.findByText("已拒绝")).toBeTruthy();
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }));
     await waitFor(() => expect(seen.applied).toHaveLength(1));
@@ -1474,6 +1485,8 @@ describe("面板 · 落点和落差都得说出来", () => {
     ]);
     mount({ c1: "开头。" });
 
+    // 落点那句收在「展开」里（作者 2026-09-23：卡上只留理由、状态、修改的字段）。
+    await expandCards();
     expect(await screen.findByText("将追加到本章末尾")).toBeTruthy();
   });
 
@@ -1492,7 +1505,8 @@ describe("面板 · 落点和落差都得说出来", () => {
     ]);
     mount({ c1: "开头。" });
 
-    expect(await screen.findByText("目标已经找不到")).toBeTruthy();
+    expect(await screen.findByText("失败")).toBeTruthy();
+    await expandCards();
     expect(screen.queryByText("将追加到本章末尾")).toBeNull();
   });
 
@@ -1556,7 +1570,7 @@ describe("面板 · 落点和落差都得说出来", () => {
       timePoint: standingAt(T3, { "concept:k9": "别人的覆盖。" }),
     });
 
-    expect(await screen.findByText("这一段可以照原样替换")).toBeTruthy();
+    expect(await screen.findByText("待处理")).toBeTruthy();
     expect(screen.queryByText(NOTE)).toBeNull();
   });
 
@@ -1570,7 +1584,7 @@ describe("面板 · 落点和落差都得说出来", () => {
       timePoint: standingAt(T3, { "concept:k1": "第三章那一刻的描述。" }),
     });
 
-    expect(await screen.findByText("这一段可以照原样替换")).toBeTruthy();
+    expect(await screen.findByText("待处理")).toBeTruthy();
     expect(screen.queryByText(NOTE)).toBeNull();
     // 连另一句也不许出：这一档的正确答案是**一句都没有**，不是换一句说。
     expect(screen.queryByText(/屏幕上不会立刻变/)).toBeNull();
@@ -1755,7 +1769,9 @@ describe("面板 · 把判定说出来", () => {
     stub([item({ base: { exists: true, chapter_id: "c1", text: twice } })]);
     mount({ c1: twice });
 
-    expect(await screen.findByText("目标不止一处")).toBeTruthy();
+    // ~~「目标不止一处」~~：判定句删了，按钮旁一句极短的，下面照旧列出各处让作者指（**不猜**，也不算失败）。
+    expect(await screen.findByText("有 2 处一样，指一处")).toBeTruthy();
+    expect(screen.getByText("待处理")).toBeTruthy();
     expect(screen.getAllByText("锚点在这里")).toHaveLength(2);
   });
 
@@ -1769,7 +1785,7 @@ describe("面板 · 把判定说出来", () => {
     stub([item({ base: { exists: true, chapter_id: "c1", text: twice } })]);
     const { seen } = mount({ c1: twice });
 
-    expect(await screen.findByText("目标不止一处")).toBeTruthy();
+    expect(await screen.findByText("有 2 处一样，指一处")).toBeTruthy();
     const picks = screen.getAllByRole("button", { name: "就用这一处" });
     expect(picks).toHaveLength(2);
     fireEvent.click(picks[1]);
@@ -1789,16 +1805,21 @@ describe("面板 · 把判定说出来", () => {
     stub([item({ base: { exists: true, chapter_id: "c1", text: "从前有锚点在这里。" } })]);
     mount({ c1: "整段删掉了。" });
 
-    expect(await screen.findByText("目标已经找不到")).toBeTruthy();
-    // 提议内容照给，作者自行安放——面板不替他指一个落点。
+    // ~~「目标已经找不到」~~ → 卡上写「失败」（作者 2026-09-23），不摆应用 / 放弃。
+    expect(await screen.findByText("失败")).toBeTruthy();
+    // 提议内容照给——面板不替他指一个落点。
     expect(screen.getByText("换成这一句")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "放弃" })).toBeNull();
   });
 
   it("says so plainly instead of guessing at a kind it does not know", async () => {
     stub([item({ kind: "plan.node.move", target: { id: "n1" }, payload: {} })]);
     mount({});
 
-    expect(await screen.findByText("这一条我暂时不认识")).toBeTruthy();
+    // ~~「这一条我暂时不认识」~~ → 「失败」：不认识也不猜。
+    expect(await screen.findByText("失败")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
   });
 
   it("reads the items in the order the agent proposed them", async () => {
@@ -1812,7 +1833,7 @@ describe("面板 · 把判定说出来", () => {
     await waitFor(() => expect(screen.getAllByRole("listitem").length).toBeGreaterThan(1));
     const rows = screen.getAllByRole("listitem");
     expect(rows[0].textContent).toContain("原文已变"); // position 0，锚点还在
-    expect(rows[1].textContent).toContain("目标已经找不到"); // position 1，锚点没了
+    expect(rows[1].textContent).toContain("失败"); // position 1，锚点没了
   });
 });
 
@@ -1971,14 +1992,13 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
 
     await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
-    expect(
-      within(rows[1]).getByText(
-        "这一条是接着上面那一条改出来的：它要改的那句话，要等上面那一条先被采纳才会出现。",
-      ),
-    ).toBeTruthy();
-    expect(within(rows[1]).queryByText("目标已经找不到")).toBeNull();
-    // 第一条没有接在谁后面，它照旧说自己那一句。
-    expect(within(rows[0]).getByText("这一段可以照原样替换")).toBeTruthy();
+    // ~~「这一条是接着上面那一条改出来的：……」~~——作者 2026-09-23 嫌判定句啰嗦，只留一句极短的；也不算「失败」。
+    expect(within(rows[1]).getByText("接在上一步后面")).toBeTruthy();
+    expect(within(rows[1]).getByText("待处理")).toBeTruthy();
+    expect(within(rows[1]).queryByText("失败")).toBeNull();
+    // 第一条没有接在谁后面：照常能应用，没有那一句。
+    expect(within(rows[0]).getByRole("button", { name: "应用" })).toBeTruthy();
+    expect(within(rows[0]).queryByText("接在上一步后面")).toBeNull();
   });
 
   it("keeps every decision at the same grain it had before", async () => {
@@ -2389,6 +2409,9 @@ describe("面板 · 结构族摆出来的样子", () => {
   const WORK: Partial<WorkText> = { timePoint: timeline(MOMENTS) };
 
   /** 那一条条目自己那一块的文字。「屏幕上没有裸 id」要问它，问整页会把页头也算进去。 */
+  /*
+    字段逐行（`FieldRows`）在卡的「展开」里（作者 2026-09-23：收着只两行）。下面几条问的都是逐行那一份，挂上之后先展开。
+  */
   function itemBlock(label: string): string {
     const block = screen.getByText(label).closest("li");
     expect(block).not.toBeNull();
@@ -2407,6 +2430,7 @@ describe("面板 · 结构族摆出来的样子", () => {
       }),
     ]);
     mount({}, "idle", { work: WORK });
+    await expandCards();
 
     expect(await screen.findByText("标题")).toBeTruthy();
     expect(screen.getByText("入司夜")).toBeTruthy();
@@ -2434,6 +2458,7 @@ describe("面板 · 结构族摆出来的样子", () => {
       }),
     ]);
     mount({}, "idle", { work: WORK });
+    await expandCards();
 
     expect(await screen.findByText("上级")).toBeTruthy();
     expect(screen.getByText("青绫案发")).toBeTruthy(); // 前：sf3
@@ -2460,10 +2485,12 @@ describe("面板 · 结构族摆出来的样子", () => {
       }),
     ]);
     mount({}, "idle", { work: WORK });
+    await expandCards();
 
     expect(await screen.findByText("整条")).toBeTruthy();
-    expect(screen.getByText("南市火后")).toBeTruthy();
-    expect(screen.getByText("删除")).toBeTruthy();
+    expect(screen.getAllByText("南市火后").length).toBeGreaterThan(0);
+    // 「删除」两处：首行的修改类型 badge，和逐行里那一格的值。要的是后面那一格。
+    expect(screen.getAllByText("删除").filter((one) => !one.hasAttribute("data-act-badge"))).toHaveLength(1);
     expect(screen.queryByText("标题")).toBeNull();
   });
 
@@ -2479,6 +2506,7 @@ describe("面板 · 结构族摆出来的样子", () => {
     mount({}, "idle", {
       work: { ...WORK, cardExistence: () => ({ existsFrom: null, existsUntil: null }) },
     });
+    await expandCards();
 
     expect(await screen.findByText("起于")).toBeTruthy();
     expect(screen.getByText("（无）")).toBeTruthy(); // 前：从头就在
@@ -2515,6 +2543,7 @@ describe("面板 · 结构族摆出来的样子", () => {
       }),
     ]);
     mount({}, "idle", { work: WORK });
+    await expandCards();
 
     // 旧值还在、箭头还在：作者要看得出「原来是什么」。
     expect(await screen.findByText("青绫案发")).toBeTruthy();
@@ -2532,8 +2561,9 @@ describe("面板 · 结构族摆出来的样子", () => {
       }),
     ]);
     mount({}, "idle", { work: WORK });
+    await expandCards();
 
-    await screen.findByText("卷二第一刻");
+    await screen.findAllByText("卷二第一刻");
     /*
       **jsdom 量不出「几行」**：那边没有排版，`scrollHeight` 恒为 0，`FoldText` 判不出
       超没超。所以这里能守的是**那一层在不在**——字段的值被那块会折叠的壳包着
@@ -2571,8 +2601,10 @@ describe("面板 · 结构族摆出来的样子", () => {
       }),
     ]);
     mount({}, "idle", { work: WORK });
+    await expandCards();
 
-    expect(await screen.findByText("卷二第一刻")).toBeTruthy();
+    // 「卷二第一刻」标题行一份、字段里一份。
+    expect((await screen.findAllByText("卷二第一刻")).length).toBeGreaterThan(0);
     expect(screen.getByText("卷二 · 未名")).toBeTruthy();
     expect(screen.getByText("卷二从这里起头。")).toBeTruthy();
     // 一个「（无）」都不该有：这一条是新建的，左边本来就没有东西可划掉。
@@ -2595,14 +2627,16 @@ describe("面板 · 结构族摆出来的样子", () => {
     ]);
     mount({}, "idle", { work: WORK });
 
-    expect(await screen.findByText("目标已经找不到")).toBeTruthy();
+    // ~~「目标已经找不到」~~ → 「失败」：不摆应用，也不摆放弃（作者 2026-09-23，CONTROL 定）。
+    expect(await screen.findByText("失败")).toBeTruthy();
+    await expandCards();
     expect(screen.getByText("标题")).toBeTruthy();
     expect(screen.getByText("改不到的新名")).toBeTruthy();
 
     expect(screen.queryByText("→")).toBeNull();
     expect(screen.queryByText("曾经有过")).toBeNull();
     expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
-    expect(screen.getByRole("button", { name: "放弃" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "放弃" })).toBeNull();
   });
 
   it("落点已经不在了：翻不出标题就把 id 原样摆着，不摆成「（无）」", async () => {
@@ -2618,8 +2652,9 @@ describe("面板 · 结构族摆出来的样子", () => {
     ]);
     mount({}, "idle", { work: WORK });
 
-    expect(await screen.findByText("目标已经找不到")).toBeTruthy();
-    expect(screen.getByText("孤悬一刻")).toBeTruthy();
+    expect(await screen.findByText("失败")).toBeTruthy();
+    await expandCards();
+    expect(screen.getAllByText("孤悬一刻").length).toBeGreaterThan(0);
     expect(screen.getByText("sf404")).toBeTruthy();
     expect(screen.queryByText("（无）")).toBeNull();
     expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
@@ -2638,7 +2673,8 @@ describe("面板 · 结构族摆出来的样子", () => {
     ]);
     const { seen } = mount({}, "idle", { work: WORK });
 
-    expect(await screen.findByText("已经变过 · 标题")).toBeTruthy();
+    // ~~「已经变过 · 标题」~~ → 按钮旁一句极短的「原文已变」（CONTROL 2026-09-23），三条出路照旧。
+    expect(await screen.findByText("原文已变")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "让 agent 按新原文重出" }));
     fireEvent.click(screen.getByRole("button", { name: "送出去" }));
 
@@ -2825,16 +2861,21 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     return mount({}, "idle", { work: { nodeBodies: { n1: before } } });
   }
 
+  /** 「逐字 / 对照」、长改动的摘要与「展开全文」都在卡的「展开」里（作者 2026-09-23：收着只两行）。挂上之后先展开。 */
+  const expanded = async () => fireEvent.click(await screen.findByRole("button", { name: "展开" }));
+
   const layoutGroup = () => screen.getByRole("group", { name: "显示方式" });
   const pressedLayout = () => within(layoutGroup()).getByRole("button", { pressed: true }).textContent;
 
   it("只换一个词 → 逐字；作者给的反例 → 上下对照（判据接到了侧栏卡上）", async () => {
     replaceInChapter("b3-one-word", "应声下去", "应声退下");
+    await expanded();
     await waitFor(() => expect(pressedLayout()).toBe("逐字"));
     expect(screen.queryByText("原文")).toBeNull();
     cleanup();
 
     replaceInChapter("b3-counterexample", "北衙与南衙心照谁都不宣的界限", "两衙之间谁都不提的那条线");
+    await expanded();
     await waitFor(() => expect(pressedLayout()).toBe("对照"));
     expect(screen.getByText("原文")).toBeInTheDocument();
     expect(screen.getByText("修改后")).toBeInTheDocument();
@@ -2842,6 +2883,7 @@ describe("面板 · 「前→后」照原型 D 画", () => {
 
   it("切过「逐字 / 对照」的那张卡，重挂之后还是作者选的那个（D7）；切的那一下不点亮正文预览", async () => {
     const { seen } = replaceInChapter("b3-remember", "应声下去", "应声退下");
+    await expanded();
     await waitFor(() => expect(pressedLayout()).toBe("逐字"));
 
     fireEvent.click(within(layoutGroup()).getByRole("button", { name: "对照" }));
@@ -2850,11 +2892,13 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     cleanup();
 
     replaceInChapter("b3-remember", "应声下去", "应声退下");
+    await expanded();
     await waitFor(() => expect(pressedLayout()).toBe("对照"));
   });
 
   it("不是长改动：整张摊开，什么都不加", async () => {
     replaceInChapter("b3-short", "应声下去", "应声退下");
+    await expanded();
     await waitFor(() => expect(pressedLayout()).toBe("逐字"));
     expect(screen.queryByRole("button", { name: "展开全文" })).toBeNull();
     expect(screen.queryByRole("button", { name: "在正文里看" })).toBeNull();
@@ -2863,16 +2907,19 @@ describe("面板 · 「前→后」照原型 D 画", () => {
 
   it("改动正好 200 字不算长，201 字算长——界线从判定一路接到了卡上", async () => {
     replaceInChapter("b3-edge-200", run(100, 0x4e00), run(100, 0x5e00));
+    await expanded();
     await waitFor(() => expect(rowText()).toContain(run(100, 0x5e00)));
     expect(screen.queryByRole("button", { name: "展开全文" })).toBeNull();
     cleanup();
 
     replaceInChapter("b3-edge-201", run(100, 0x4e00), run(101, 0x5e00));
+    await expanded();
     expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
   });
 
   it("长改动：顶上一行摘要；「在正文里看」点一下递一次预览（不连带整行再点一次）；「展开全文」能来回", async () => {
     const { seen } = replaceInChapter("b3-long", run(150, 0x4e00), run(150, 0x5e00));
+    await expanded();
 
     expect(await screen.findByText("改动 300 字 · 原文 155 字 → 修改后 155 字")).toBeInTheDocument();
 
@@ -2891,6 +2938,7 @@ describe("面板 · 「前→后」照原型 D 画", () => {
 
   it("长改动「收回」：卡顶已在可视顶端之上，放回可视顶端下方 10px（D59）", async () => {
     replaceInChapter("b3-long-fold", run(150, 0x4e00), run(150, 0x5e00));
+    await expanded();
     fireEvent.click(await screen.findByRole("button", { name: "展开全文" }));
     const back = screen.getByRole("button", { name: "收回" });
     // 回到的是整张卡的开头，不是正文那一截：卡自己标了 data-fold-block。
@@ -2917,6 +2965,7 @@ describe("面板 · 「前→后」照原型 D 画", () => {
 
   it("够不到正文的长改动（计划节点正文）只有「展开全文」，没有「在正文里看」（D5）", async () => {
     replaceNodeBody("b3-node-long", run(150, 0x4e00), run(150, 0x5e00));
+    await expanded();
     expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "在正文里看" })).toBeNull();
   });
@@ -2924,6 +2973,7 @@ describe("面板 · 「前→后」照原型 D 画", () => {
   it("长的纯续写：没改的长段收成「…未改 N 字…」，点一下原地放回去，也不点亮正文预览", async () => {
     const kept = run(60, 0x4e00);
     const { seen } = replaceInChapter("b3-fold", kept, `${kept}${run(250, 0x5e00)}`);
+    await expanded();
 
     // 改动前面那一段没改的是「开头」+ 60 字 = 62 字，靠着改动留 12 字，收起 50 字。
     const folded = await screen.findByRole("button", { name: "展开没改的 50 字" });
@@ -2939,11 +2989,13 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => height });
     try {
       replaceInChapter("b3-lines-13", "应声下去", "应声退下");
+      await expanded();
       expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
       cleanup();
 
       height = 12 * 28;
       replaceInChapter("b3-lines-12", "应声下去", "应声退下");
+      await expanded();
       await waitFor(() => expect(pressedLayout()).toBe("逐字"));
       expect(screen.queryByRole("button", { name: "展开全文" })).toBeNull();
     } finally {
@@ -2960,6 +3012,7 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => 280 });
     try {
       replaceInChapter("b3-clamp", run(150, 0x4e00), run(150, 0x5e00));
+      await expanded();
       await screen.findByRole("button", { name: "展开全文" });
 
       const row = screen.getAllByRole("listitem")[0];
@@ -3002,6 +3055,7 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => height });
     try {
       replaceInChapter("b3-hidden", run(150, 0x4e00), run(150, 0x5e00));
+      await expanded();
       await screen.findByRole("button", { name: "展开全文" });
       const row = screen.getAllByRole("listitem")[0];
       expect(row.querySelectorAll("[data-clamp]")).toHaveLength(2);
@@ -3046,6 +3100,7 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get: () => height });
     try {
       replaceInChapter("b3-hidden-lines", "应声下去", "应声退下");
+      await expanded();
       expect(await screen.findByRole("button", { name: "展开全文" })).toBeInTheDocument();
       const row = screen.getAllByRole("listitem")[0];
 
@@ -3063,14 +3118,22 @@ describe("面板 · 「前→后」照原型 D 画", () => {
     }
   });
 
-  it("待定的卡抬头挂「待你处理」；收了口的就不挂", async () => {
+  it("待定的卡首行第一个 badge 是「待处理」；收了口的同一个位置换成「已拒绝」", async () => {
+    /*
+      ~~「待你处理」挂在右上、「已放弃」在左上~~——作者 2026-09-23：「待你处理的badge位置和已采纳、已放弃的badge布局位置不一样，待你处理
+      参考后二者的布局改」。同一个位置（首行第一个）、同一种样式，词换成「待处理 / 已拒绝」。
+    */
     replaceInChapter("b3-badge", "应声下去", "应声退下");
     const row = () => screen.getAllByRole("listitem")[0];
-    await waitFor(() => expect(within(row()).getByText("待你处理")).toBeInTheDocument());
+    const first = () => row().querySelector("[data-card-badges]")?.firstElementChild ?? null;
+    await waitFor(() => expect(first()?.textContent).toBe("待处理"));
+    const pendingClass = first()?.className.replace(/bg-\S+|text-\[#\w+\]/g, "").trim();
 
     discardWithoutNote(screen.getByRole("button", { name: "放弃" }));
-    await waitFor(() => expect(within(row()).getByText("已放弃")).toBeInTheDocument());
-    expect(within(row()).queryByText("待你处理")).toBeNull();
+    await waitFor(() => expect(first()?.textContent).toBe("已拒绝"));
+    expect(within(row()).queryByText("待处理")).toBeNull();
+    // 同一种样式：去掉底色字色，剩下的那一串一样。
+    expect(first()?.className.replace(/bg-\S+|text-\[#\w+\]/g, "").trim()).toBe(pendingClass);
   });
 });
 
@@ -3150,6 +3213,17 @@ describe("面板 · 做了决定报一声", () => {
  * 大多数条用一章正文：「开头丁戊己结尾。」是采纳之后的样子，采纳记录说那一处原来是「甲乙丙」。
  */
 describe("面板 · 撤回", () => {
+  /**
+   * 卡回到待处理（作者 2026-09-23「撤销后可以再应用」）：不再是已处理的样子（`data-settled` 没了）。这里的 `applyToWork` 只记一笔、
+   * **不真的把作品改回去**，所以那一条回到待处理之后对着没变的作品判「找不到」，首行显示「失败」——那是这个替身的样子，不是撤回的样子；
+   * 这一条要守的是「它不再是已处理的那张卡」。
+   */
+  const backToPending = async () => {
+    await waitFor(() => expect(screen.getAllByRole("listitem")[0]).not.toHaveAttribute("data-settled"));
+    expect(["pending", "failed"]).toContain(
+      screen.getAllByRole("listitem")[0].getAttribute("data-card-status"),
+    );
+  };
   const AFTER = "开头丁戊己结尾。";
   const BEFORE = "开头甲乙丙结尾。";
   const RECORD = {
@@ -3230,7 +3304,7 @@ describe("面板 · 撤回", () => {
 
     setSaveStatus("saving");
     setSaveStatus("saved");
-    expect(await screen.findByText("待你处理")).toBeTruthy();
+    await backToPending();
     expect(screen.queryByText("已撤回")).toBeNull();
     expect(sent.filter(isRevert).map((one) => one.url)).toEqual(["/api/change-items/u1/revert"]);
     expect(sent.findIndex(isPoint)).toBeLessThan(sent.findIndex(isRevert));
@@ -3326,7 +3400,7 @@ describe("面板 · 撤回", () => {
 
     setSaveStatus("saving");
     setSaveStatus("saved");
-    expect(await screen.findByText("待你处理")).toBeTruthy();
+    await backToPending();
     expect(sent.filter(isRevert)).toHaveLength(1);
   });
 
@@ -3388,7 +3462,7 @@ describe("面板 · 撤回", () => {
     await waitFor(() => expect(seen.applied).toHaveLength(1));
     setSaveStatus("saving");
     setSaveStatus("saved");
-    expect(await screen.findByText("待你处理")).toBeTruthy();
+    await backToPending();
 
     // 测试里正文一个字没变——键要是按变更集，这一下就会沿用上一条的点。
     setSaveStatus("idle");
@@ -3416,7 +3490,7 @@ describe("面板 · 撤回", () => {
     setSaveStatus("saving");
     setSaveStatus("saved");
 
-    expect(await screen.findByText("待你处理")).toBeTruthy();
+    await backToPending();
     expect(sent.filter(isRevert)).toHaveLength(1);
   });
 

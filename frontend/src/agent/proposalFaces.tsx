@@ -10,7 +10,7 @@ import {
   type StructureUnit,
   structureWindow,
 } from "../changeList";
-import { markClass } from "../diff";
+import { diffChars, foldUnchanged, markClass } from "../diff";
 import { TextChange, type TextPreview } from "./changeText";
 import { FoldText } from "./CollabRound";
 
@@ -353,3 +353,75 @@ export function CardFaces({
   }
   return <FieldRows before={null} after={detail.after} faint={faint} />;
 }
+
+/**
+ * 卡上「修改的那个字段」**收着时**的样子：只两行（`line-clamp-2`），右下那颗「展开」才摊开成 `CardFaces`（作者 2026-09-23：「侧边
+ * 卡片的预览面积进一步缩小，现在只显示理由……、状态badge、修改字段（显示前两行）（如果正文就是正文前两行）」）。
+ *
+ * - 正文类：逐字着色的那一段，淡红淡绿照留；长长一截没改的折成「…」（`foldUnchanged`），不然改动落在第三行以后，两行里看不见改了什么。
+ * - 结构类：「字段：新值」一格一格接着写；改动那几格旧值划掉在前。
+ * - 拆 / 合：改完之后那几章 / 几个节拍的名字。
+ *
+ * 只管显示：摊开之后看全文、切「逐字 / 对照」都在 `CardFaces` 里。
+ */
+export function CardPeek({ view, faint = false }: { view: CardView; faint?: boolean }) {
+  return (
+    <p
+      data-card-peek=""
+      className={`line-clamp-2 font-serif text-[14px] leading-6 ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}
+    >
+      {peekOf(view, faint)}
+    </p>
+  );
+}
+
+function peekOf(view: CardView, faint: boolean) {
+  if (view.of === "missing") {
+    const detail = view.detail;
+    if (detail.of === "text") return detail.proposed;
+    if (detail.of === "structure") return structurePeek(detail.after);
+    return fieldsPeek(null, detail.after, faint);
+  }
+  const faces = view.faces;
+  // 两头一字不差：照摆原文，作者看到的是「这一条什么也没说」，不是「这一条没有实际改动」。
+  if (faces.of === "text" && faces.before === faces.after) return "没有实际改动";
+  if (faces.of === "text") {
+    return foldUnchanged(diffChars(faces.before, faces.after)).map((part, index) =>
+      part.kind === "folded" ? (
+        <span key={index} className="text-[#b3a99e]">
+          …
+        </span>
+      ) : part.kind === "same" ? (
+        <span key={index}>{part.text}</span>
+      ) : (
+        <span key={index} className={markClass(part.kind, faint)}>
+          {part.text}
+        </span>
+      ),
+    );
+  }
+  if (faces.of === "structure") return structurePeek(faces.after);
+  return fieldsPeek(faces.before, faces.after, faint);
+}
+
+function structurePeek(after: readonly StructureLine[]) {
+  const changed = after.filter((line) => line.changed);
+  return (changed.length > 0 ? changed : after).map((line) => line.name).join("、");
+}
+
+function fieldsPeek(before: Fields | null, after: Fields, faint: boolean) {
+  return Object.entries(after).map(([key, field], index) => {
+    const old = before?.[key]?.value;
+    const changed = before !== null && before[key] !== undefined && old !== field.value;
+    return (
+      <span key={key}>
+        {index > 0 && <span className="text-[#b3a99e]"> · </span>}
+        <span className="text-[12px] text-[#8b8177]">{field.label}：</span>
+        {changed && <span className={markClass("removed", faint)}>{old ?? NO_VALUE}</span>}
+        {changed && " "}
+        <span className={before === null || changed ? markClass("added", faint) : undefined}>{field.value ?? NO_VALUE}</span>
+      </span>
+    );
+  });
+}
+

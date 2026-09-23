@@ -152,7 +152,7 @@ test("连同它依赖的那几条一起采纳：第二步单独判找不到，�
   await row.getByRole("button", { name: "展开这 2 次单独修改" }).click();
   const cards = row.locator("[data-proposed-item-id]");
   await expect(cards).toHaveCount(2);
-  await expect(cards.nth(1).getByText(/^这一条是接着上面那一条改出来的/)).toBeVisible();
+  await expect(cards.nth(1).getByText("接在上一步后面")).toBeVisible();
   await expect(cards.nth(0).getByRole("button", { name: "连同它依赖的那几条一起采纳" })).toHaveCount(0);
 
   await cards.nth(1).getByRole("button", { name: "连同它依赖的那几条一起采纳" }).click();

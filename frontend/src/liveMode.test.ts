@@ -260,12 +260,12 @@ describe("live mode · 作者应用 / 放弃了这一条：留在原位", () => 
     expect(liveIsLocked(state)).toBe(true);
   });
 
-  it("放弃的那一条：不画、不锁，胶囊上说「已放弃」", () => {
+  it("放弃的那一条：不画、不锁，胶囊上说「已拒绝」", () => {
     const { state } = drive([proposed("a", t0), decided("a", t0 + 500, "rejected")]);
 
     expect(liveShowing(state)).toBeNull();
     expect(liveIsLocked(state)).toBe(false);
-    expect(liveNote(state)).toBe("已放弃");
+    expect(liveNote(state)).toBe("已拒绝");
     expect(livePosition(state)).toEqual({ at: 1, total: 1 });
   });
 
@@ -366,7 +366,7 @@ describe("live mode · 作者自己点了前进 / 后退", () => {
     // 变异点：`stepped` 照旧跳过有结论的，这里落到 "c"。
     expect(liveCursor(state)?.itemId).toBe("b");
     expect(livePosition(state)).toEqual({ at: 2, total: 3 });
-    expect(liveNote(state)).toBe("已放弃");
+    expect(liveNote(state)).toBe("已拒绝");
   });
 
   it("下一轮只放开自动跳，不清队列：没看过的那些还排在原处", () => {
@@ -695,7 +695,10 @@ describe("live mode · 定位不住的那些", () => {
   it("占一个位置（总数照实），但不亮、不画假 diff，单独数出来", () => {
     /*
       ~~不进队列~~：作者 2026-09-23 要的总数是「队列里的卡片数」，定位不住的那一张也是一张
-      待处理的卡。它占一个位置，走到那一处胶囊上说「在侧栏里看」，屏幕不动。
+      待处理的卡。它占一个位置，~~走到那一处胶囊上说「在侧栏里看」~~，屏幕不动。
+
+      作者 2026-09-24（P6）起**会话不再送**定位不住的进来（进入预览不排它、流过来也不追加，`session.tsx` 守着，`live-stream.test.tsx`
+      那一条问）；这里问的是状态机本身：真有人送进来，它不亮、不画假 diff。胶囊上那一句是「失败」。
     */
     const { state, effects } = drive([
       { kind: "proposed", rank: 0, itemId: "a", target: null, derivedFrom: null, now: t0 },
@@ -720,7 +723,7 @@ describe("live mode · 定位不住的那些", () => {
     expect(liveUnlocatableCount(state)).toBe(1);
   });
 
-  it("后来定得住了就照常排队亮起来，不再算在「侧栏里看」那一格", () => {
+  it("后来定得住了就照常排队亮起来，不再算在定位不住的那一格", () => {
     const { state, effects } = drive([
       { kind: "proposed", rank: 0, itemId: "a", target: null, derivedFrom: null, now: t0 },
       proposed("a", t0 + 100),
@@ -731,7 +734,7 @@ describe("live mode · 定位不住的那些", () => {
     expect(liveUnseenCount(state)).toBe(0);
   });
 
-  it("定位不住的那一条，作者点它也不亮：光标落上去，胶囊说「在侧栏里看」", () => {
+  it("定位不住的那一条，作者点它也不亮：光标落上去，胶囊说「失败」（~~在侧栏里看~~，作者 2026-09-24）", () => {
     const { state, effects } = drive([
       { kind: "picked", rank: 0, itemId: "a", target: null, now: t0 },
     ]);
@@ -739,7 +742,7 @@ describe("live mode · 定位不住的那些", () => {
     expect(effects).toEqual([]);
     expect(liveUnlocatableCount(state)).toBe(1);
     expect(liveKind(state)).toBe("ordinary");
-    expect(liveNote(state)).toBe("在侧栏里看");
+    expect(liveNote(state)).toBe("失败");
   });
 });
 
@@ -915,11 +918,19 @@ describe("live mode · 同一处的第 1 / 2 版", () => {
 describe("live mode · 排队规则这一层是纯的", () => {
   const source = readFileSync(join(__dirname, "liveMode.ts"), "utf8");
 
-  it("模块里一个 import 都没有", () => {
+  /*
+    ~~模块里一个 import 都没有~~——作者 2026-09-24（P6）要胶囊上那句话和卡首行的状态 badge 同一张词表（「失败」「已拒绝」……），那张表
+    放在 `statusWords.ts`。**只许引它一个，而它自己一个 import 都没有**：纯是传下去的，往这里（或往那张表里）接一个组件照样红。
+  */
+  it("模块里只 import 那一张状态词表，而那张表自己一个 import 都没有", () => {
     // 扫空了下面那一句就恒真：先确认真的读到了那份源码。
     expect(source).toContain("LIVE_MIN_DWELL_MS");
 
-    expect(source.match(/^\s*import\s/gm)).toBeNull();
+    expect(source.match(/^\s*import\s.*$/gm)).toEqual(['import { STATUS_WORD } from "./statusWords";']);
+    const words = readFileSync(join(__dirname, "statusWords.ts"), "utf8");
+    expect(words).toContain("STATUS_WORD");
+    expect(words.match(/^\s*import\s/gm)).toBeNull();
+    expect(words).not.toMatch(/Date\.now|performance\.now|new Date\b|setTimeout|setInterval|requestAnimationFrame/);
   });
 
   it("不读钟、不起定时器", () => {

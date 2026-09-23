@@ -115,17 +115,18 @@ test("一轮三张新资料卡合成一行：折着看得到名字、依据、�
   await expect(row.locator("[data-proposal-group-status]")).toHaveText("3 条待处理");
   // 折着：那三张卡不在；改写、新设定卡、另一轮那一张资料卡照旧单独画着。
   await expect(row.locator("[data-proposed-item-id]")).toHaveCount(0);
-  await expect(sidebar.getByRole("button", { name: "正文修改：第3章 青绫纸" })).toBeVisible();
-  await expect(sidebar.getByText("概念新增：巡夜司主簿", { exact: true })).toBeVisible();
-  await expect(sidebar.getByText("资料新增：北衙旧档", { exact: true })).toBeVisible();
+  // 卡上标题单独一行、不带「类名：」（作者 2026-09-23：类名挪到首行的 badge 上）。
+  await expect(sidebar.getByRole("button", { name: "第3章 青绫纸", exact: true })).toBeVisible();
+  await expect(sidebar.locator("[data-card-title]", { hasText: /^巡夜司主簿$/ })).toBeVisible();
+  await expect(sidebar.locator("[data-card-title]", { hasText: /^北衙旧档$/ })).toBeVisible();
   await row.scrollIntoViewIfNeeded();
   await shot(page, "group-collapsed.png");
 
   await row.getByRole("button", { name: "展开这 3 条" }).click();
   await expect(row.locator("[data-proposed-item-id]")).toHaveCount(3);
-  await expect(row.getByText("资料新增：沈砚手札", { exact: true })).toBeVisible();
-  await expect(row.getByText("资料新增：程录事日记", { exact: true })).toBeVisible();
-  await expect(row.getByText("资料新增：青绫纸样", { exact: true })).toBeVisible();
+  await expect(row.locator("[data-card-title]", { hasText: /^沈砚手札$/ })).toBeVisible();
+  await expect(row.locator("[data-card-title]", { hasText: /^程录事日记$/ })).toBeVisible();
+  await expect(row.locator("[data-card-title]", { hasText: /^青绫纸样$/ })).toBeVisible();
   await row.scrollIntoViewIfNeeded();
   await shot(page, "group-expanded.png");
 

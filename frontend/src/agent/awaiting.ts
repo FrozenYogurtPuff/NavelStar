@@ -32,11 +32,16 @@ import { awaitsDecision } from "../changeList";
 export function awaitingByThread(
   sets: readonly ChangeSetView[],
   items: readonly ChangeItemView[],
+  /**
+   * 待处理里判成「失败」的那几条（`changeList.ts` 的 `failedProposals`，要作品才判得出，由画历史的那一层递进来）。**不算没处理**：
+   * 卡上写「失败」、没有能点的按钮，红点替它亮就是让作者去找一张他什么都做不了的卡（作者 2026-09-23）。
+   */
+  failed: ReadonlySet<string> = new Set(),
 ): Map<string, number> {
   const threadOfSet = new Map(sets.map((set) => [set.id, set.threadId]));
   const counts = new Map<string, number>();
   for (const item of items) {
-    if (!awaitsDecision(item.status)) continue;
+    if (!awaitsDecision(item.status) || failed.has(item.id)) continue;
     const threadId = threadOfSet.get(item.setId);
     if (threadId === undefined) continue;
     counts.set(threadId, (counts.get(threadId) ?? 0) + 1);

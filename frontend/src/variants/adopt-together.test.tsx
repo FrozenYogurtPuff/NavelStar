@@ -182,7 +182,9 @@ describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂�
     expect(within(a).queryByRole("button", { name: TOGETHER })).toBeNull();
     expect(within(a).getByRole("button", { name: "应用" })).toBeInTheDocument();
     // 第二步：判定是「目标已经找不到」，卡上说的是「接着上面那一条改出来的」，没有「应用」，有这一颗。
-    expect(within(b).getByText(/^这一条是接着上面那一条改出来的/)).toBeInTheDocument();
+    // ~~「这一条是接着上面那一条改出来的：……」~~ → 按钮旁一句极短的（作者 2026-09-23 嫌判定句啰嗦）；它在等，不是「失败」。
+    expect(within(b).getByText("接在上一步后面")).toBeInTheDocument();
+    expect(within(b).getByText("待处理")).toBeInTheDocument();
     expect(within(b).queryByRole("button", { name: "应用" })).toBeNull();
 
     fireEvent.click(within(b).getByRole("button", { name: TOGETHER }));

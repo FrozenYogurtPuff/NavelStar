@@ -86,14 +86,14 @@ export function roundOutcome(
   return { state, proposals, pending };
 }
 
-/** 收了口的那几种结果，在导航条小卡上怎么说。文案沿用变更清单那一格（「已采纳」「已放弃」）。 */
+/** 收了口的那几种结果，在导航条小卡上怎么说。文案沿用提议卡首行那个状态 badge（「已采纳」「已拒绝」，~~已放弃~~，作者 2026-09-23）。 */
 export const SETTLED_OUTCOME_LABEL: Readonly<
   Record<Exclude<RoundOutcomeState, "none" | "pending" | "unknown">, string>
 > = {
   adopted: "已采纳",
   reverted: "已撤回",
   partial: "部分采纳",
-  rejected: "已放弃",
+  rejected: "已拒绝",
   notAdopted: "未采纳",
 };
 

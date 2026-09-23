@@ -210,7 +210,7 @@ const position = () => capsule().querySelector("span.tabular-nums")?.textContent
  * 已处理的卡抬头是 `<p>`，不是按钮，数不进来。~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面一行了。
  */
 const pendingHeads = () =>
-  within(sidebar()).getAllByRole("button", { name: "正文修改：第3章 青绫纸" });
+  within(sidebar()).getAllByRole("button", { name: "第3章 青绫纸" });
 /** 正文预览上被划掉的那几截（红删）。 */
 const struck = () =>
   [...(screen.queryByLabelText("正文预览")?.querySelectorAll(".line-through") ?? [])].map(
@@ -291,7 +291,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(struck().join("")).toBe("对上");
   });
 
-  it("胶囊上放弃：开的是同一个理由框，写的那句送到后端；那一条留在原位、标「已放弃」、不画不锁", async () => {
+  it("胶囊上放弃：开的是同一个理由框，写的那句送到后端；那一条留在原位、标「已拒绝」（~~已放弃~~）、不画不锁", async () => {
     const calls = stub(threeInTwoRounds());
     const session = open();
     await threeCards();
@@ -321,11 +321,11 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
       expect.objectContaining({ id: "a" }),
       { kind: "reject", note: "太直白了" },
     );
-    await waitFor(() => expect(within(sidebar()).getByText("已放弃")).toBeInTheDocument());
+    await waitFor(() => expect(within(sidebar()).getByText("已拒绝")).toBeInTheDocument());
     expect(within(sidebar()).getByText("放弃理由：太直白了")).toBeInTheDocument();
     await act(async () => undefined);
     expect(position()).toBe("1/3");
-    expect(within(capsule()).getByText("已放弃")).toBeInTheDocument();
+    expect(within(capsule()).getByText("已拒绝")).toBeInTheDocument();
     expect(screen.queryByLabelText("正文预览")).toBeNull();
     expect(session().liveLocked).toBe(false);
   });
@@ -620,5 +620,42 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     await act(async () => undefined);
     expect(position()).toBe("1/2");
     expect(within(capsule()).queryByText("已应用")).toBeNull();
+  });
+
+  /*
+    作者 2026-09-24（P6）：「胶囊有时候出现的『在侧栏里看』是什么意思？看不懂，可以删掉。」定位不住 = 用不上 = 失败（P1），进入预览
+    时不排它；**预览中途**变得用不上的那一条留在原位，胶囊上说「失败」——和卡首行那个 badge 同一个词。
+  */
+  it("预览中途变得用不上的那一条：胶囊上写「失败」，不给应用 / 放弃；侧栏那张卡也是失败", async () => {
+    // 两轮各一条，第 2 条要改的「浸透一角」就在第 1 条要换掉的那一截里：第 1 条一应用，第 2 条就找不到了。
+    stub([
+      rewrite("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边"),
+      rewrite("x", "s2", 0, "浸透一角", "浸透了一角"),
+    ]);
+    const session = open();
+    await waitFor(() => expect(pendingHeads()).toHaveLength(2));
+    await act(async () => undefined);
+
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/2"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+    await waitFor(() =>
+      expect(
+        sidebar().querySelector('[data-proposed-item-id="x"] li[data-fold-block]'),
+      ).toHaveAttribute("data-card-status", "failed"),
+    );
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    // 位置照旧（它还在这一次的队列里，总数不变），画不出来、不锁。
+    expect(position()).toBe("2/2");
+    expect(capsule().querySelector("[data-live-note]")?.textContent).toBe("失败");
+    expect(within(capsule()).queryByText(/在侧栏里看/)).toBeNull();
+    expect(session().liveTarget).toBeNull();
+    expect(session().liveLocked).toBe(false);
+    // 卡上一颗按钮都没有，胶囊上也不摆。
+    for (const name of ["应用", "放弃", "在此基础上修改"]) {
+      expect(within(capsule()).queryByRole("button", { name })).toBeNull();
+    }
   });
 });

@@ -45,10 +45,11 @@ function twoRoundsOfThree(world: World) {
 }
 
 /**
- * 待处理那几张卡的抬头，也就是能点开预览的那颗按钮：「类名：标题名」（`cardTitle`），标题名是第 3 章的 `label`。
+ * 待处理那几张卡的抬头，也就是能点开预览的那颗按钮：标题名（第 3 章的 `label`）。~~「类名：标题名」~~——作者 2026-09-23 把类名挪到了
+ * 首行的 badge 上，标题单独一行。
  * ~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面一行了。已处理的卡抬头不是按钮，数不进来。
  */
-const HEAD = "正文修改：第3章 青绫纸";
+const HEAD = "第3章 青绫纸";
 
 /**
  * 到创作页、站到第 3 章、从历史目录进这段对话，再把第 1 轮合起来的那一行展开。
@@ -82,7 +83,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
 
   await page.goto("/");
   let sidebar = await openConversation(page);
-  const heads = () => sidebar.getByRole("button", { name: HEAD });
+  const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   // 作者说的「刷新之后」：live 开着，页面重新加载，再回到这段对话。
@@ -168,7 +169,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   twoRoundsOfThree(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
-  const heads = () => sidebar.getByRole("button", { name: HEAD });
+  const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   await heads().nth(1).click();
@@ -202,14 +203,14 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   await shot(page, "live-r1-back-to-reply-adopted.png");
 });
 
-test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那一条留在原位标「已放弃」", async ({
+test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那一条留在原位标「已拒绝」", async ({
   page,
   world,
 }) => {
   twoRoundsOfThree(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
-  const heads = () => sidebar.getByRole("button", { name: HEAD });
+  const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
   await expect(heads()).toHaveCount(3, { timeout: 30_000 });
 
   await heads().first().click();
@@ -225,6 +226,6 @@ test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那�
 
   await expect(sidebar.getByText("放弃理由：太直白了")).toBeVisible({ timeout: 15_000 });
   await expect(capsule.locator("span.tabular-nums")).toHaveText("1/3");
-  await expect(capsule.getByText("已放弃")).toBeVisible();
+  await expect(capsule.getByText("已拒绝")).toBeVisible();
   await expect(page.getByLabel("正文预览")).toHaveCount(0);
 });

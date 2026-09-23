@@ -720,8 +720,9 @@ describe("页边协作接进 MarginPanel", () => {
     const { origin } = k1Texts();
     openChangeList("青绫纸", { description: origin, at: null });
 
-    expect(await screen.findByText("这一段可以照原样替换")).toBeInTheDocument();
-    expect(screen.queryByText("目标已经找不到")).not.toBeInTheDocument();
+    // ~~「这一段可以照原样替换」「目标已经找不到」~~（判定句删了，作者 2026-09-23）：判得出是 ready = 摆得出「应用」、不是「失败」。
+    expect(await screen.findByRole("button", { name: "应用" })).toBeInTheDocument();
+    expect(screen.queryByText("失败")).not.toBeInTheDocument();
   });
 
   it("比的是那一刻在场的那一份 —— 不是永远拿初始那一份去比", async () => {
@@ -735,7 +736,8 @@ describe("页边协作接进 MarginPanel", () => {
     const { atT3 } = k1Texts();
     openChangeList("青绫纸", { description: atT3, at: "t3" });
 
-    expect(await screen.findByText("这一段可以照原样替换")).toBeInTheDocument();
-    expect(screen.queryByText("已经变过 · 描述")).not.toBeInTheDocument();
+    // ~~「这一段可以照原样替换」/「已经变过 · 描述」~~ → ready 摆「应用」，没有「原文已变」那一句。
+    expect(await screen.findByRole("button", { name: "应用" })).toBeInTheDocument();
+    expect(screen.queryByText("原文已变")).not.toBeInTheDocument();
   });
 });

@@ -162,7 +162,8 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     const steps = ["a", "b", "c"].map((id) => card(row, id) as HTMLElement);
     // 同一张卡：抬头「类名：标题名」、依据、「应用」都在。
     for (const [index, step] of steps.entries()) {
-      expect(within(step).getByText("正文修改：第3章 青绫纸")).toBeInTheDocument();
+      // 标题行只写名字（~~「正文修改：第3章 青绫纸」~~，类名由首行 badge 说，作者 2026-09-23）。
+      expect(within(step).getByText("第3章 青绫纸", { selector: "[data-card-title]" })).toBeInTheDocument();
       expect(within(step).getByText(["第一步", "第二步", "第三步"][index])).toBeInTheDocument();
       expect(within(step).getByRole("button", { name: "应用" })).toBeInTheDocument();
     }
@@ -170,6 +171,8 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
       每一步摆的是**这一步自己**的「前→后」，「前」是上一步叠完之后的中间态（`FoldStep`）：第二步的「前」里第一句已经是第一步
       改出来的样子、原文那一句不在了；第二步自己把第二句换掉；第三句它不碰，新旧都不在它上面。
     */
+    // 完整的前→后在卡的「展开」里（收着那两行是逐字交错的）。
+    fireEvent.click(within(steps[1]).getByRole("button", { name: "展开" }));
     expect(steps[1].textContent).toContain("雨才歇了");
     expect(steps[1].textContent).not.toContain("第三更才停");
     expect(steps[1].textContent).toContain("巡夜司廊下");

@@ -1,4 +1,4 @@
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { UndoWork, WorkText } from "../changeList";
@@ -201,9 +201,12 @@ describe("提议卡 · 段号那一路的落点话（T4）", () => {
       />,
     );
   };
+  /** 落点那句在卡的「展开」里（作者 2026-09-23：收着只摆理由、状态、修改的字段）。 */
+  const expand = async () => fireEvent.click(await screen.findByRole("button", { name: "展开" }));
 
   it("替换：卡上写「替换第 2–3 段」", async () => {
     mountOne(withTarget({ replace_from: 2, replace_to: 3, head: "第二段", anchor: "" }));
+    await expand();
     expect(await screen.findByText("替换第 2–3 段")).toBeInTheDocument();
   });
 
@@ -211,6 +214,7 @@ describe("提议卡 · 段号那一路的落点话（T4）", () => {
     mountOne(
       withTarget({ after_paragraph: 2, head: "第二段", anchor: "" }, "text.insert"),
     );
+    await expand();
     expect(await screen.findByText("在第 2 段后插入")).toBeInTheDocument();
     // 两句话是两路，段号那一路不许再说老话——说了作者会以为它要追加到末尾。
     expect(screen.queryByText("将追加到本章末尾")).not.toBeInTheDocument();
@@ -218,12 +222,14 @@ describe("提议卡 · 段号那一路的落点话（T4）", () => {
 
   it("删除：卡上写「删除第 4 段」", async () => {
     mountOne(withTarget({ delete_from: 4, delete_to: 4, head: "第四段", anchor: "" }));
+    await expand();
     expect(await screen.findByText("删除第 4 段")).toBeInTheDocument();
   });
 
   it("老条目照旧：只有 anchor 的那一条不摆段号那句话", async () => {
     mountOne(withTarget({ anchor: "第三段的字。" }));
-    await screen.findByText("待你处理");
+    await screen.findByText("待处理");
+    await expand();
     expect(screen.queryByText(/^替换第|^删除第|^在第 \d+ 段后插入$/)).not.toBeInTheDocument();
   });
 });
@@ -249,7 +255,7 @@ describe("提议卡 · 草稿检查的提醒", () => {
   it("一条问题都没有时，整块不出现——不摆「没有问题」的空壳", async () => {
     mount([item()], ["i1"]);
     // 卡自己画出来了（不是还没读回来），只是没有这一块。
-    await screen.findByText("待你处理");
+    await screen.findByText("待处理");
     // 变异点：拿掉「一条都没有就整块不画」那一句——`blocks()` 变 1，这一条红。
     expect(blocks()).toBe(0);
     expect(lines()).toEqual([]);

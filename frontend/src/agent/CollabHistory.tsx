@@ -93,6 +93,11 @@ export type CurrentThread = {
 
 export type CollabHistoryProps = {
   /**
+   * 全书待处理里判成「失败」的那几条（`changeList.ts` 的 `failedProposals`，要作品才判得出）。红点不替它们亮（作者 2026-09-23：
+   * 失败的不算待处理）。不传 = 一条都不算失败。
+   */
+  failedOf?: (items: readonly ChangeItemView[]) => ReadonlySet<string>;
+  /**
    * 眼下那条活脉络。目录里的同一条会被标成「当前」，点它是回到活的那一格——同一条脉络当场
    * 有两份摊在眼前，作者分不清哪份是真的。（这一句是调度端定的，不是作者说的。）
    *
@@ -312,6 +317,7 @@ function NotYet({ children, onBackToLive }: { children: ReactNode; onBackToLive:
 // ---------------------------------------------------------------------------
 
 export function CollabHistory({
+  failedOf,
   current,
   chatDisabled,
   filter,
@@ -362,8 +368,12 @@ export function CollabHistory({
 
   const loaded = proposals === null || proposals === "failed" ? null : proposals;
   const awaiting = useMemo(
-    () => (loaded === null ? NO_AWAITING : awaitingByThread(loaded.sets, loaded.items)),
-    [loaded],
+    () =>
+      loaded === null
+        ? NO_AWAITING
+        : awaitingByThread(loaded.sets, loaded.items, failedOf?.(loaded.items) ?? new Set()),
+    // `failedOf` 每次渲染都是新的（它闭着作品）：进依赖表就是每渲染一次重数一遍，红点的数跟着作品变本来就该这样。
+    [loaded, failedOf],
   );
   /*
     ~~`itemsById`（全书条目按 id，只读卡拿它认自己现在是什么状态）~~——只读那一片删掉之后

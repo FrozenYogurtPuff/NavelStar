@@ -3442,11 +3442,10 @@ function changeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
 }
 
 /**
- * `changeItem()` 那一条画在侧栏上的抬头，也就是能按下去点开预览的那颗按钮的名字：「类名：标题名」（`cardTitle`），
- * 标题名是 c3 的 `label`（`workTextOf` 走 `chapterLabel`）。~~名字是判定那句「这一段可以照原样替换」~~——那句挪到抬头下面
- * 一行了，还在，只是不再是按钮的名字。
+ * `changeItem()` 那一条画在侧栏上的标题，也就是能按下去点开预览的那颗按钮的名字：这一条动的那个东西的名字，c3 的 `label`
+ * （`workTextOf` 走 `chapterLabel`）。~~「类名：标题名」~~——作者 2026-09-23：类名由卡首行两个 badge 说，标题行只写名字。
  */
-const PROSE_HEAD = "正文修改：第3章 青绫纸";
+const PROSE_HEAD = "第3章 青绫纸";
 
 describe("变更清单接进 MarginPanel", () => {
   /**
@@ -3550,10 +3549,8 @@ describe("变更清单接进 MarginPanel", () => {
     expect(drafted.includes(anchor)).toBe(false);
     act(() => session().setDraftText("c3", drafted));
 
-    await waitFor(() =>
-      expect(screen.getByText("目标已经找不到")).toBeInTheDocument(),
-    );
-    expect(screen.queryByText("这一段可以照原样替换")).toBeNull();
+    // ~~「目标已经找不到」~~ → 卡上写「失败」（作者 2026-09-23）：用不上，没有「应用」。
+    await waitFor(() => expect(screen.getByText("失败")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
   });
 
@@ -5040,7 +5037,7 @@ describe("live mode · 正文上那一条", () => {
     ]);
     const session = openWriteWithSession();
 
-    fireEvent.click(await screen.findByRole("button", { name: "章名修改：青绫纸 → 改过的章名" }));
+    fireEvent.click(await screen.findByRole("button", { name: "青绫纸 → 改过的章名" }));
     await waitFor(() => expect(session().liveLocked).toBe(true));
 
     // 侧栏那张卡上的「放弃」（胶囊上也有一颗同名的，见 `LiveCapsule` 的批阅按钮）。
@@ -5090,7 +5087,7 @@ describe("live mode · 正文上那一条", () => {
       ——光标要停在**待会儿被放弃的那一条**上，才走得到那条会打转的路。
     */
     await showOne();
-    fireEvent.click(screen.getByRole("button", { name: "章名修改：青绫纸 → 改过的章名" }));
+    fireEvent.click(screen.getByRole("button", { name: "青绫纸 → 改过的章名" }));
     await waitFor(() => expect(session().liveNav?.total).toBe(2));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(session().liveNav?.at).toBe(1));
@@ -5210,7 +5207,7 @@ describe("live mode · 正文上那一条", () => {
     expect(capsule()).not.toHaveTextContent("第 0");
   });
 
-  it("定位不住的那一条点不动，也画不出 diff——理由就在那张卡上", async () => {
+  it("定位不住的那一条点不动，也画不出 diff——卡上写「失败」", async () => {
     /*
      * 正文那两类「定位不住」的三种（章不在了、锚点一处都没命中、命中好几处）在判定层
      * 就没有 `apply`，卡上本来就点不动——**这条路上够不着 live**。所以这一单里那句理由
@@ -5221,12 +5218,10 @@ describe("live mode · 正文上那一条", () => {
     const session = openWriteWithSession();
     await screen.findByRole("button", { name: PROSE_HEAD });
 
-    // 作者把锚点那一句改掉：这一条就地变成「目标已经找不到」。
+    // 作者把锚点那一句改掉：这一条就地变成「失败」（~~「目标已经找不到」~~，作者 2026-09-23）。
     const drafted = seedChapterText("c3").replace("浆色也对不上", "颜色也对不上");
     act(() => session().setDraftText("c3", drafted));
-    await waitFor(() =>
-      expect(screen.getByText("目标已经找不到")).toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.getByText("失败")).toBeInTheDocument());
 
     expect(
       screen.queryByRole("button", { name: PROSE_HEAD }),
@@ -5237,7 +5232,7 @@ describe("live mode · 正文上那一条", () => {
       按的那一下——整条卡（`<li>`，点开预览的处理器就挂在它身上）。定位不住的那一条
       即使被点了，也不许跳、不许画。
     */
-    const card = screen.getByText("目标已经找不到").closest("li");
+    const card = screen.getByText("失败").closest("li");
     expect(card).not.toBeNull();
     fireEvent.click(card!);
 

@@ -1,3 +1,5 @@
+import { STATUS_WORD } from "./statusWords";
+
 /**
  * Live mode 的排队规则：哪一条提议什么时候亮、亮多久、什么时候不再自动跳。
  *
@@ -39,7 +41,7 @@
  * 次，只记一笔 `changedAt` 供界面高亮「这一处变了」。
  *
  * 定位不住的（`target` 算不出来）不进队列、不亮、不画假 diff，单独记在 `unlocatable`
- * 里，界面照现有的话说「有 N 处在侧栏里看」。
+ * 里。~~界面照现有的话说「有 N 处……」~~——作者 2026-09-24 删了那句话；定位不住的就是「失败」（P1），不进队列。
  */
 
 /**
@@ -365,7 +367,8 @@ export function liveReduce<T>(
       if (at < 0) {
         /*
           新到的一条接进这一次的队列（按名次——新一轮的卡名次靠后，自然接在队尾），**总数
-          加一**。定位不住的也占一个位置：它是一张待处理的卡，只是主界面画不出来。
+          加一**。~~定位不住的也占一个位置：它是一张待处理的卡，只是主界面画不出来~~——作者 2026-09-24（P6）起会话不再送定位不住的
+          进来（`session.tsx` 的 `fireReadyProposals` / `seedOf`）；这一支留着，状态机本身不挑。
         */
         next = enqueue(
           state,
@@ -593,15 +596,24 @@ export function liveNote<T>(state: LiveState<T>): string | null {
   const item = liveCursor(state);
   if (item === null) return null;
   if (item.outcome !== null) return OUTCOME_NOTE[item.outcome];
-  return item.target === null ? "在侧栏里看" : null;
+  /*
+    定位不住的那一条：~~「在侧栏里看」~~——作者 2026-09-24：「胶囊有时候出现的『在侧栏里看』是什么意思？看不懂，可以删掉。」定位不住 =
+    用不上 = 失败（P1），进入预览时本来就不排它；这里只剩**预览中途**变得定位不住的那一条（作品被改了），胶囊上说「失败」，和卡上那个
+    badge 同一个词。
+  */
+  return item.target === null ? STATUS_WORD.failed : null;
 }
 
+/**
+ * 胶囊上有结论的那几档怎么说：和卡首行那个状态 badge 同一张词表（`statusWords.ts`，作者 2026-09-24 P6：~~已放弃~~ → 已拒绝）。
+ * 已采纳在胶囊上照旧说「已应用」（作者 2026-09-23：「显示背景更淡的 diff，表示已被应用」）。
+ */
 const OUTCOME_NOTE: Record<LiveOutcome, string> = {
   adopted: "已应用",
-  rejected: "已放弃",
-  superseded: "已作废",
-  stale: "已过期",
-  reverted: "已撤回",
+  rejected: STATUS_WORD.rejected,
+  superseded: STATUS_WORD.superseded,
+  stale: STATUS_WORD.stale,
+  reverted: STATUS_WORD.reverted,
 };
 
 /**
@@ -693,7 +705,7 @@ export function liveUnseenCount<T>(state: LiveState<T>): number {
   ).length;
 }
 
-/** 「有 N 处在侧栏里看」：定位不住、主界面画不出来的。 */
+/** 定位不住、主界面画不出来的有几处（~~「有 N 处……」那句话~~ 2026-09-24 删了，产品里没有人再读这个数）。 */
 export function liveUnlocatableCount<T>(state: LiveState<T>): number {
   return state.unlocatable.length;
 }

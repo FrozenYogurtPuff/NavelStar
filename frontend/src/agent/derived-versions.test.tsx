@@ -179,7 +179,7 @@ describe("提议卡 · 在此基础上继续修改", () => {
     const { seen } = mount([item()], ["v1"]);
     await screen.findByText("第 1 版的改法");
 
-    fireEvent.click(screen.getByRole("button", { name: "在此基础上继续修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "在此基础上修改" }));
     fireEvent.change(screen.getByLabelText("在此基础上继续修改"), {
       target: { value: "这段再收一点" },
     });
@@ -195,7 +195,7 @@ describe("提议卡 · 在此基础上继续修改", () => {
     const { seen } = mount([item()], ["v1"]);
     await screen.findByText("第 1 版的改法");
 
-    fireEvent.click(screen.getByRole("button", { name: "在此基础上继续修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "在此基础上修改" }));
     fireEvent.change(screen.getByLabelText("在此基础上继续修改"), {
       target: { value: "这段再收一点" },
     });
@@ -203,7 +203,7 @@ describe("提议卡 · 在此基础上继续修改", () => {
 
     expect(seen.refined).toHaveLength(1);
     expect(screen.queryByLabelText("在此基础上继续修改")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "在此基础上继续修改" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "在此基础上修改" })).toBeInTheDocument();
   });
 
   it("一个字没写就按不下去，空白也不算写了字", async () => {
@@ -212,7 +212,7 @@ describe("提议卡 · 在此基础上继续修改", () => {
     const { seen } = mount([item()], ["v1"]);
     await screen.findByText("第 1 版的改法");
 
-    fireEvent.click(screen.getByRole("button", { name: "在此基础上继续修改" }));
+    fireEvent.click(screen.getByRole("button", { name: "在此基础上修改" }));
     expect(screen.getByRole("button", { name: "送出去" })).toBeDisabled();
 
     fireEvent.change(screen.getByLabelText("在此基础上继续修改"), {
@@ -237,7 +237,7 @@ describe("提议卡 · 在此基础上继续修改", () => {
         expect(screen.queryByText("这一条正在从变更清单里读出来…")).not.toBeInTheDocument(),
       );
       expect(
-        screen.queryByRole("button", { name: "在此基础上继续修改" }),
+        screen.queryByRole("button", { name: "在此基础上修改" }),
       ).not.toBeInTheDocument();
       unmount();
     }
@@ -248,7 +248,7 @@ describe("提议卡 · 在此基础上继续修改", () => {
     await screen.findByText("第 1 版的改法");
 
     // 摆一颗按不出任何结果的按钮，比没有这颗按钮更糟。
-    expect(screen.queryByRole("button", { name: "在此基础上继续修改" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "在此基础上修改" })).not.toBeInTheDocument();
     expect(seen.refined).toEqual([]);
   });
 });

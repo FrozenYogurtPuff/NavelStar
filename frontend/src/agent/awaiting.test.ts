@@ -45,3 +45,17 @@ describe("每一条对话还有几张没处理的提议卡", () => {
     expect(counts.size).toBe(0);
   });
 });
+
+describe("判成「失败」的那几条不算没处理（作者 2026-09-23）", () => {
+  it("红点只数还能拿主意的：失败的那一条不替它亮", () => {
+    const counts = awaitingByThread(
+      [set("sa", "chapter:c3~a")],
+      [item("a1", "sa", "pending"), item("a2", "sa", "pending")],
+      new Set(["a2"]),
+    );
+    expect(counts.get("chapter:c3~a")).toBe(1);
+    // 全是失败的：这一行没有红点。
+    expect(awaitingByThread([set("sa", "chapter:c3~a")], [item("a2", "sa", "pending")], new Set(["a2"])).has("chapter:c3~a")).toBe(false);
+  });
+});
+

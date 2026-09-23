@@ -372,7 +372,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     expect(card("m2")).toBeNull();
 
     // 点改写那一张进预览（第 3 / 5 处），往回一处就是第二张资料卡。
-    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "正文修改：第3章 青绫纸" }));
+    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "第3章 青绫纸" }));
     await waitFor(() => expect(position()).toBe("3/5"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("2/5"));
@@ -392,7 +392,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     open();
     await waitFor(() => expect(groupRows()).toHaveLength(1));
     await waitFor(() => expect(card("t1")).not.toBeNull());
-    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "正文修改：第3章 青绫纸" }));
+    fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "第3章 青绫纸" }));
     await waitFor(() => expect(position()).toBe("3/5"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(card("m2")).not.toBeNull());

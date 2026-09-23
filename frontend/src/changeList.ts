@@ -4843,6 +4843,80 @@ const KIND_NAMES = new Map<string, KindNaming>([
 ]);
 
 /**
+ * 提议卡首行那两个 badge：**提议类型**（动的是哪一族东西）和**修改类型**（怎么动）（作者 2026-09-23：「状态badge改成多标签式的，
+ * 除了现在的审核状态……还有提议类型（计划节点、参考资料、设定卡、大纲等），修改类型（新增、删除、修改等）。卡片首行应当是三个
+ * badge」）。
+ *
+ * **和上面那张类名表放在一处、按同一组 kind 对齐**（`kind-badges` 那条测试钉着两张表的键一样）：类名表照留——合成卡抬头、「过程」
+ * 页、胶囊还在用它；单张卡上不再写类名，由这两个 badge 说。
+ */
+export type ProposalFamily = "text" | "outline" | "plan" | "card" | "material" | "time" | "rule";
+export type ChangeAct = "add" | "edit" | "remove" | "move" | "split" | "merge";
+
+/** 提议类型在屏幕上的字。章、节拍都算「大纲」（CONTROL 2026-09-23）。 */
+export const FAMILY_WORD: Readonly<Record<ProposalFamily, string>> = {
+  text: "正文",
+  outline: "大纲",
+  plan: "计划节点",
+  card: "设定卡",
+  material: "参考资料",
+  time: "时间线",
+  rule: "写作守则",
+};
+
+/** 修改类型在屏幕上的字。节拍范围、改名、改描述、改在场区间都算「修改」。 */
+export const ACT_WORD: Readonly<Record<ChangeAct, string>> = {
+  add: "新增",
+  edit: "修改",
+  remove: "删除",
+  move: "移动",
+  split: "拆分",
+  merge: "合并",
+};
+
+const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly act: ChangeAct }>([
+  ["text.replace", { family: "text", act: "edit" }],
+  ["text.insert", { family: "text", act: "add" }],
+  ["plan.node.body", { family: "plan", act: "edit" }],
+  ["card.description", { family: "card", act: "edit" }],
+  ["card.existence", { family: "card", act: "edit" }],
+  ["time.point.add", { family: "time", act: "add" }],
+  ["time.point.rename", { family: "time", act: "edit" }],
+  ["time.point.move", { family: "time", act: "move" }],
+  ["time.point.remove", { family: "time", act: "remove" }],
+  ["plan.node.add", { family: "plan", act: "add" }],
+  ["plan.node.move", { family: "plan", act: "move" }],
+  ["plan.node.remove", { family: "plan", act: "remove" }],
+  ["relation.add", { family: "card", act: "add" }],
+  ["relation.remove", { family: "card", act: "remove" }],
+  ["chapter.rename", { family: "outline", act: "edit" }],
+  ["material.edit", { family: "material", act: "edit" }],
+  ["material.add", { family: "material", act: "add" }],
+  ["writing.rule.add", { family: "rule", act: "add" }],
+  ["card.add", { family: "card", act: "add" }],
+  ["chapter.add", { family: "outline", act: "add" }],
+  ["chapter.move", { family: "outline", act: "move" }],
+  ["chapter.remove", { family: "outline", act: "remove" }],
+  ["chapter.split", { family: "outline", act: "split" }],
+  ["chapter.merge", { family: "outline", act: "merge" }],
+  ["beat.add", { family: "outline", act: "add" }],
+  ["beat.move", { family: "outline", act: "move" }],
+  ["beat.remove", { family: "outline", act: "remove" }],
+  ["beat.range", { family: "outline", act: "edit" }],
+  ["beat.split", { family: "outline", act: "split" }],
+  ["beat.merge", { family: "outline", act: "merge" }],
+]);
+
+/** 这一类的两个 badge。表里没有的回 `null`（卡上就不摆那两个）。 */
+export function kindBadges(kind: string): { family: ProposalFamily; act: ChangeAct } | null {
+  return KIND_BADGES.get(kind) ?? null;
+}
+
+/** 两张表各有哪几类（测试对齐用：类名表和 badge 表必须是同一组 kind）。 */
+export const NAMED_KINDS: readonly string[] = [...KIND_NAMES.keys()];
+export const BADGED_KINDS: readonly string[] = [...KIND_BADGES.keys()];
+
+/**
  * 这一类叫什么。`cardKind` 只对设定卡那几类有用（`"concept"` / `"relation"`），别的类不看它；设定卡那几类没给就按概念算。
  * 表里没有的回 `null`。
  *
@@ -6029,6 +6103,44 @@ export function sameSpotRuns(items: ChangeItemView[], work: WorkText): string[][
   return foldChanges(items, work)
     .spots.filter((spot) => spot.steps.length > 1)
     .map((spot) => spot.steps.map((step) => step.itemId));
+}
+
+/**
+ * 待处理里**用不上**的那几条：判定是「目标已经找不到」「这一条我暂时不认识」（`missing` / `unrecognised`）。
+ *
+ * 作者 2026-09-23：「这种无法被利用的情况，应该直接让卡片变色，如和采纳、放弃一个颜色，然后状态改为失败（而不是待处理）」。
+ * **显示层的判定，后端状态不动**（仍是 `pending`）。它们不算待处理：卡上写「失败」、灰暗、不摆应用 / 放弃，不进 live 队列，
+ * 不进各处的待处理计数（合成卡状态句、历史红点、live 面板）。
+ *
+ * 不算失败的：
+ * - 原文已变（`drifted`）：还能「仍然应用 / 让 agent 按新原文重出」。
+ * - 目标不止一处（`ambiguous`）：作者指一处就能用（「就用这一处」）。~~CONTROL 的读法把它也算进失败~~——那会把一条作者一下就能
+ *   用上的路关掉，和「无法被利用」对不上，这一处照作者的原话读。
+ * - 「同一处」里接在前一步后面的那一步：它单独判「找不到」，是在**等**前一步（「连同它依赖的那几条一起采纳」）。按变更集（一轮
+ *   一个）叠一遍认出来，同「回复」里那一行。
+ */
+export function failedProposals(items: readonly ChangeItemView[], work: WorkText): Set<string> {
+  const bySet = new Map<string, ChangeItemView[]>();
+  for (const item of items) {
+    if (item.status !== "pending") continue;
+    bySet.set(item.setId, [...(bySet.get(item.setId) ?? []), item]);
+  }
+  const waiting = new Set<string>();
+  for (const members of bySet.values()) {
+    const inOrder = [...members].sort((left, right) => left.position - right.position);
+    for (const spot of foldChanges(inOrder, work).spots) {
+      for (const step of spot.steps.slice(1)) waiting.add(step.itemId);
+    }
+  }
+  const failed = new Set<string>();
+  for (const members of bySet.values()) {
+    for (const item of members) {
+      if (waiting.has(item.id)) continue;
+      const outcome = assess(item, work).outcome;
+      if (outcome === "missing" || outcome === "unrecognised") failed.add(item.id);
+    }
+  }
+  return failed;
 }
 
 /**

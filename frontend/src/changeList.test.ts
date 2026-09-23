@@ -22,6 +22,10 @@ import {
   mergeChange,
   proposedText,
   cardTitle,
+  BADGED_KINDS,
+  failedProposals,
+  kindBadges,
+  NAMED_KINDS,
   STRUCTURE_ROWS,
   structureWindow,
   type StructureLine,
@@ -4571,3 +4575,77 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
     }
   });
 });
+
+/**
+ * 卡首行后两个 badge（提议类型 / 修改类型，作者 2026-09-23）的那张表和类名表**是同一组 kind**：一张多一类、少一类，那一类的卡上就少
+ * 两个 badge，或者合成卡抬头没有类名，而且不报错。
+ */
+describe("提议类型 / 修改类型那张表", () => {
+  it("和类名表、和 30 类的注册表是同一组 kind", () => {
+    expect([...BADGED_KINDS].sort()).toEqual([...NAMED_KINDS].sort());
+    expect([...BADGED_KINDS].sort()).toEqual(changeKinds().map((one) => one.kind).sort());
+  });
+
+  it("几类在屏幕上怎么说：正文修改 / 新建概念 / 节拍范围 / 删章", () => {
+    expect(kindBadges("text.replace")).toEqual({ family: "text", act: "edit" });
+    expect(kindBadges("card.add")).toEqual({ family: "card", act: "add" });
+    expect(kindBadges("relation.remove")).toEqual({ family: "card", act: "remove" });
+    expect(kindBadges("beat.range")).toEqual({ family: "outline", act: "edit" });
+    expect(kindBadges("chapter.remove")).toEqual({ family: "outline", act: "remove" });
+    expect(kindBadges("time.point.move")).toEqual({ family: "time", act: "move" });
+    expect(kindBadges("没有这一类")).toBeNull();
+  });
+});
+
+/**
+ * 待处理里「用不上」的那几条（`failedProposals`）：卡上写「失败」、不进待处理计数、不进 live 队列（作者 2026-09-23）。
+ */
+describe("哪几条算失败", () => {
+  const CHAPTER = "开头甲乙丙结尾。";
+  const w = () => work({ chapters: { c1: CHAPTER } });
+  const text = (id: string, anchor: string, payload: string, position = 0, base = CHAPTER) =>
+    item({
+      id,
+      position,
+      variantGroup: `g-${id}`,
+      target: { chapter_id: "c1", anchor },
+      payload: { text: payload },
+      base: { exists: true, chapter_id: "c1", text: base },
+    });
+
+  it("找不到（missing）、认不出（unrecognised）算失败", () => {
+    const failed = failedProposals(
+      [text("gone", "早删了的一句", "新的一句"), item({ id: "odd", kind: "没有这一类", variantGroup: "g-odd" })],
+      w(),
+    );
+    expect([...failed].sort()).toEqual(["gone", "odd"]);
+  });
+
+  it("照原样用得上（ready）、原文已变（drifted）、目标不止一处（ambiguous）都不算", () => {
+    const failed = failedProposals(
+      [
+        text("ok", "甲乙丙", "丁戊己", 0),
+        // 提议那一刻这一段是另一个样子：drifted。
+        text("drift", "甲乙丙", "庚辛壬", 1, "开头甲乙丙收尾。"),
+      ],
+      w(),
+    );
+    expect(failed.size).toBe(0);
+    const twice = "甲乙。甲乙。";
+    expect(failedProposals([text("two", "甲乙", "丙丁", 0, twice)], work({ chapters: { c1: twice } })).size).toBe(0);
+  });
+
+  it("同一处里接在前一步后面、单独判「找不到」的那一步不算（它在等前一步）", () => {
+    const failed = failedProposals(
+      [text("a1", "甲乙丙", "丁戊己", 0), text("a2", "丁戊己", "庚辛壬", 1)],
+      w(),
+    );
+    expect(failed.size).toBe(0);
+  });
+
+  it("已经有结论的一条都不算（它们不是待处理）", () => {
+    const failed = failedProposals([{ ...text("gone", "早删了的一句", "新的一句"), status: "adopted" }], w());
+    expect(failed.size).toBe(0);
+  });
+});
+

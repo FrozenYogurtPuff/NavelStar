@@ -995,16 +995,18 @@ describe("采纳 · 稿子那一族：改章名", () => {
     ).toBeInTheDocument();
   });
 
-  it("章名修改 · 卡上那一行是「章名修改：青绫纸 → 夜巡」，判定那句退到它下面", async () => {
+  it("章名修改 · 卡首行「待处理 / 大纲 / 修改」，标题行「青绫纸 → 夜巡」，没有判定句", async () => {
     openChangeList([renameItem()]);
 
-    // 卡的抬头是「类名：标题名」（`cardTitle`，作者 2026-09-23）；章名修改的标题名是「旧名 → 新名」。
-    // 判定那句是通用句——三十类里一大半长得一模一样——所以它退到下面一行，抬头留给「这一条在动什么」。
-    expect(
-      await screen.findByText("章名修改：青绫纸 → 夜巡", {}, { timeout: 3000 }),
-    ).toBeInTheDocument();
-    // 判定那句还在，只是换了位置：两件事都要说，不是拿一件换掉另一件。
-    expect(screen.getByText("这一条可以照原样应用")).toBeInTheDocument();
+    /*
+      作者 2026-09-23 那一版卡：~~抬头「类名：标题名」、判定那句退到下面一行~~——类名由首行后两个 badge 说（大纲 / 修改），标题行只写
+      「这一条在动什么」（章名修改的标题名是「旧名 → 新名」）；判定句「太啰嗦抽象，直接删除」。
+    */
+    const title = await screen.findByText("青绫纸 → 夜巡", {}, { timeout: 3000 });
+    const card = title.closest("li") as HTMLElement;
+    const badges = [...(card.querySelector("[data-card-badges]")?.children ?? [])].map((one) => one.textContent);
+    expect(badges.slice(0, 3)).toEqual(["待处理", "☰大纲", "修改"]);
+    expect(screen.queryByText("这一条可以照原样应用")).toBeNull();
   });
 });
 
@@ -1153,7 +1155,7 @@ describe("采纳 · 稿子那一族：新添一章", () => {
     ]);
 
     expect(
-      await screen.findByText("目标已经找不到", {}, { timeout: 3000 }),
+      await screen.findByText("失败", {}, { timeout: 3000 }),
     ).toBeInTheDocument();
     // `missing` 那一档一颗「应用」都没有，所以线上不该有这一笔。
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
@@ -1575,7 +1577,7 @@ describe("采纳 · 稿子那一族：挪章", () => {
       moveItem({ payload: { chapterId: "c3", volumeId: "v2", afterId: "c1" } }),
     ]);
 
-    expect(await screen.findByText("目标已经找不到", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("失败", {}, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
     expect(wire.some((one) => one.method === "PUT" && one.url.includes("/location"))).toBe(false);
   });
@@ -1638,7 +1640,7 @@ describe("采纳 · 稿子那一族：挪节拍", () => {
       moveItem({ payload: { beatId: "b4", chapterId: "c3", afterId: "b1" } }),
     ]);
 
-    expect(await screen.findByText("目标已经找不到", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("失败", {}, { timeout: 3000 })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
     expect(wire.some((one) => one.method === "PUT" && one.url.includes("/beats/order"))).toBe(false);
   });
@@ -1734,7 +1736,8 @@ describe("采纳 · 稿子那一族：删章", () => {
      */
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
     const wire = openChangeList([removeItem()]);
-    expect(await screen.findByText("章节删除：火班", {}, { timeout: 3000 })).toBeInTheDocument();
+    // 标题行只写名字（~~「章节删除：火班」~~，类名由首行 badge 说）：提议那一刻的章名，采纳前后不跳。
+    expect(await screen.findByText("火班", { selector: "[data-card-title]" }, { timeout: 3000 })).toBeInTheDocument();
 
     fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1), { timeout: 3000 });
@@ -1857,7 +1860,7 @@ describe("采纳 · 稿子那一族：删节拍", () => {
     // 5174 上：点「应用」不弹框，「青绫纸」节拍栏里「未拆的信」没了，卡上「已采纳」旁边有「撤回」。
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList([removeItem()], { tombstones: { "stone-b5": b5Stone() } });
-    expect(await screen.findByText("节拍删除：未拆的信", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("未拆的信", { selector: "[data-card-title]" }, { timeout: 3000 })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
     await adopted(wire, "i1");
 
@@ -2010,11 +2013,15 @@ describe("采纳 · 落点已经不在了的那一支", () => {
     // 不是一个按下去什么都不发生的按钮。
     const wire = openChangeList([addAt(null, "t404")]);
 
-    expect(await screen.findByText("目标已经找不到")).toBeInTheDocument();
+    // ~~「目标已经找不到」~~ → 卡上写「失败」（作者 2026-09-23）。
+    expect(await screen.findByText("失败")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
     expect(screen.queryByRole("button", { name: "仍然应用" })).toBeNull();
-    // 「放弃」还在——这一条仍然是作者处理得掉的，只是不能照原样落下去。
-    expect(screen.getByRole("button", { name: "放弃" })).toBeInTheDocument();
+    /*
+      ~~「放弃」还在——这一条仍然是作者处理得掉的~~：用不上的那几条卡上写「失败」、不摆应用 / 放弃（CONTROL 2026-09-23 读作者那句「这种
+      无法被利用的情况，应该直接让卡片变色……状态改为失败」）；它也不算待处理，不进红点和 live 队列，放着不碍事。
+    */
+    expect(screen.queryByRole("button", { name: "放弃" })).toBeNull();
 
     await act(async () => {
       await new Promise((done) => setTimeout(done, 0));
@@ -2036,7 +2043,8 @@ describe("采纳 · 落点已经不在了的那一支", () => {
       }),
     ]);
 
-    expect(await screen.findByText("目标已经找不到")).toBeInTheDocument();
+    // ~~「目标已经找不到」~~ → 卡上写「失败」（作者 2026-09-23）。
+    expect(await screen.findByText("失败")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
     await act(async () => {
       await new Promise((done) => setTimeout(done, 0));
@@ -2217,7 +2225,7 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
     // 建之前：那条节点还不存在，第二条落不下去，采纳按钮压根不亮。
     await screen.findByText(first.rationale);
     const later = rowOf(second.rationale);
-    expect(within(later).getByText("目标已经找不到")).toBeInTheDocument();
+    expect(within(later).getByText("失败")).toBeInTheDocument();
     expect(within(later).queryByRole("button", { name: "应用" })).toBeNull();
 
     fireEvent.click(within(rowOf(first.rationale)).getByRole("button", { name: "应用" }));
@@ -2269,7 +2277,7 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
 
     await screen.findByText(first.rationale);
     const later = rowOf(second.rationale);
-    expect(within(later).getByText("目标已经找不到")).toBeInTheDocument();
+    expect(within(later).getByText("失败")).toBeInTheDocument();
     expect(within(later).queryByRole("button", { name: "应用" })).toBeNull();
 
     fireEvent.click(within(rowOf(first.rationale)).getByRole("button", { name: "应用" }));
@@ -2321,7 +2329,7 @@ describe("采纳 · 稿子那一族：拆章", () => {
     const book = splitBook();
     const response = responseOf(book);
     const wire = openChangeList([splitItem(book)], { split: response }, book, "雨夜");
-    expect(await screen.findByText(/^章节拆分：第\d+章 雨夜$/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText(/^第\d+章 雨夜$/, { selector: "[data-card-title]" }, { timeout: 3000 })).toBeInTheDocument();
     fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
     await adopted(wire, "i1");
 
@@ -2417,8 +2425,10 @@ describe("采纳 · 稿子那一族：拆章", () => {
     expect(ordered.findIndex((one) => one.id === "sA")).toBe(11);
     const item = splitItem(book);
     openChangeList([item], {}, book, "雨夜");
-    await screen.findByText(/^章节拆分：第\d+章 雨夜$/, {}, { timeout: 3000 });
+    await screen.findByText(/^第\d+章 雨夜$/, { selector: "[data-card-title]" }, { timeout: 3000 });
     const row = rowOf(item.rationale);
+    // 完整的前后结构在卡的「展开」里（作者 2026-09-23：收着只两行）。
+    fireEvent.click(within(row).getByRole("button", { name: "展开" }));
     const now = within(row).getByRole("region", { name: "现在" });
     const next = within(row).getByRole("region", { name: "改完之后" });
     expect(within(now).getByText("雨夜")).toBeInTheDocument();
@@ -2524,8 +2534,10 @@ describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
      */
     const response = { revision: 2, before: chapterBefore, after: chapterAfter };
     const wire = openChangeList([chapterItem()], { merge: response }, book, "雨夜");
-    expect(await screen.findByText(/^章节合并：第\d+章 雨夜、第\d+章 两段$/, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText(/^第\d+章 雨夜、第\d+章 两段$/, { selector: "[data-card-title]" }, { timeout: 3000 })).toBeInTheDocument();
     const row = rowOf(chapterItem().rationale);
+    // 完整的前后结构在卡的「展开」里（作者 2026-09-23：收着只两行）。
+    fireEvent.click(within(row).getByRole("button", { name: "展开" }));
     const now = within(row).getByRole("region", { name: "现在" });
     const next = within(row).getByRole("region", { name: "改完之后" });
     expect(within(now).getByText("两段").closest("li")).toHaveTextContent("并进雨夜");

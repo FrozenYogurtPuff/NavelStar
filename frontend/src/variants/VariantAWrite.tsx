@@ -106,7 +106,7 @@ import {
   type ChangeListPanelProps,
   type ChangePreview,
 } from "../agent/ChangeListPanel";
-import type { ChapterDeleteImpact } from "../api/writes";
+import type { ChangeItemView, ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { ghostsAfter, liveBandsOf, liveShadowOf } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
@@ -124,7 +124,7 @@ import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
 import { LANDING_MARGIN } from "../agent/roundTracking";
-import { cardDescriptionKey, categoryNameOf, sameSpotRuns } from "../changeList";
+import { cardDescriptionKey, categoryNameOf, failedProposals, sameSpotRuns } from "../changeList";
 import type { UndoApply, UndoWork, WorkText } from "../changeList";
 import {
   SidebarBanner,
@@ -2162,6 +2162,11 @@ function CollabTab({
     () => workTextOf(session.planWork, session.drafts),
     [session.planWork, session.drafts],
   );
+  /** 全书待处理里哪几条判成「失败」（历史红点不替它们亮）。跟着作品变才重算。 */
+  const failedOf = useCallback(
+    (items: readonly ChangeItemView[]) => failedProposals(items, sameSpotWork),
+    [sameSpotWork],
+  );
 
   return (
     <>
@@ -2185,6 +2190,8 @@ function CollabTab({
             滚到哪儿记在外面（`directoryMemory`），重挂没有别的代价。
           */
           key={session.surface}
+          // 红点不替「失败」的那几条亮（作者 2026-09-23）：判失败要作品，这一层有（同「回复」里算同一处那一份）。
+          failedOf={failedOf}
           newThread={newThread}
           directoryMemory={directoryMemory}
           onDirectoryMemory={setDirectoryMemory}
