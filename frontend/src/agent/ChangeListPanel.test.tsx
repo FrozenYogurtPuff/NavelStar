@@ -3,7 +3,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WriteStatus } from "../api/writeQueue";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
-import type { UndoApply, UndoWork, WorkText } from "../changeList";
+import { sameSpotRuns, type UndoApply, type UndoWork, type WorkText } from "../changeList";
 import { markClass } from "../diff";
 import { emptyWork } from "../fixture";
 import type { Concept } from "../types";
@@ -11,6 +11,7 @@ import { VersionDiff } from "../variants/VersionDiff";
 import {
   ChangeListPanel,
   fitNames,
+  NO_MODE,
   type ApplyEcho,
   type ChangeListPanelProps,
   type ChangePreview,
@@ -43,6 +44,14 @@ vi.mock("../liveTarget", async (importOriginal) => {
 
 type Sent = { url: string; method: string; body: string | null };
 
+/**
+ * 最近一次 `stub` 给的清单。`mount` 不指定画哪一条时，照产品的样子**一条一个面板**（`ChangeListTab onlyItemId`，每次
+ * `propose_*` 下面一张卡），按变更集、集内按 `position` 摆——要知道有哪几条，就从这里读。
+ *
+ * ~~不指定就是整格清单~~：整格那一路 CONTROL 2026-09-23 D 删了（产品里没有挂载点）。
+ */
+let stubbed: { items: ChangeItemView[]; sets: ChangeSetView[] } = { items: [], sets: [] };
+
 function stub(
   items: ChangeItemView[],
   sets?: ChangeSetView[],
@@ -58,6 +67,7 @@ function stub(
   const list: ChangeSetView[] = sets ?? [
     { id: "s1", threadId: "t1", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
   ];
+  stubbed = { items, sets: list };
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -283,8 +293,16 @@ function mount(
   options: {
     work?: Partial<WorkText>;
     timePoint?: ChangeListPanelProps["timePoint"];
-    /** 只画清单上这一条（页边协作里 `propose_*` 下面那张卡走的就是这一支）。 */
+    /**
+     * 只画清单上这一条（页边协作里 `propose_*` 下面那张卡走的就是这一支）。不给就一条一个面板（见 `stubbed`）。
+     */
     onlyItemId?: string;
+    /** 这几条是「回复」里「同一处」那一行展开之后的几步（`ChangeListPanel` 的 `sameSpot`），递给其中每一条的面板。 */
+    sameSpot?: readonly string[];
+    /** 只画「同一处」那一行折着时摆的东西（`sameSpotOf`）。 */
+    sameSpotOf?: readonly string[];
+    /** 一张卡都不画，只替胶囊登记（`deckOnly`，`LiveDeckHost` 那一份兜底）。 */
+    deckOnly?: boolean;
     /**
      * 收窄登场区间那道门上作者按了取消：`applyToWork` 回 `false`，**作品一个字
      * 没动**。这一支记的是 `seen.refused`，不是 `seen.applied`。
@@ -311,13 +329,55 @@ function mount(
     previewed: [],
     lit: null,
   };
-  // 预览是有状态的，得住在一个组件里：`rerender` 换档的时候亮着的那一条要留着。
+  /*
+    画哪几份面板：指定了哪一种画法就一份；没指定就照产品一条一个（按变更集、集内按 `position`），每份只画它那一条。
+    挂的那一刻定下来：之后新提的条目在产品里是另一次 `propose_*`、另一张卡，不是这几份面板里多出一行。
+  */
+  const setOrder = new Map(stubbed.sets.map((set, index) => [set.id, index]));
+  const cards =
+    options.onlyItemId !== undefined
+      ? [options.onlyItemId]
+      : [...stubbed.items]
+          .sort(
+            (left, right) =>
+              (setOrder.get(left.setId) ?? 0) - (setOrder.get(right.setId) ?? 0) ||
+              left.position - right.position,
+          )
+          .map((one) => one.id);
+  const modes: {
+    key: string;
+    onlyItemId?: string;
+    sameSpot?: readonly string[];
+    sameSpotOf?: readonly string[];
+    deckOnly?: boolean;
+  }[] =
+    options.sameSpotOf !== undefined
+      ? [{ key: "same-spot-summary", sameSpotOf: options.sameSpotOf }]
+      : options.deckOnly === true
+        ? [{ key: "deck", deckOnly: true }]
+        : cards.map((itemId) => ({
+            key: itemId,
+            onlyItemId: itemId,
+            sameSpot: options.sameSpot?.includes(itemId) === true ? options.sameSpot : undefined,
+          }));
+  // 预览是有状态的，得住在一个组件里：`rerender` 换档的时候亮着的那一条要留着。几张卡共用这一份（产品里是会话上那一份）。
   const Panel = ({ status, activity }: { status: WriteStatus; activity: number }) => {
     const preview = usePreviewStub(seen);
+    /*
+      照产品的接线（`ChangeListTab` 的 `activity` = 协作活动 + 做了决定的次数）：哪一张卡上做了决定，每一张都重读——同组
+      另一版被顶掉、「同一处」里前一步被采纳，别的卡才看得见。
+    */
+    const [decisions, setDecisions] = useState(0);
     return (
+      <>
+        {modes.map((mode) => (
       <ChangeListPanel
+        key={mode.key}
         threadId="t1"
-        onlyItemId={options.onlyItemId}
+        onlyItemId={mode.onlyItemId}
+        sameSpot={mode.sameSpot}
+        sameSpotOf={mode.sameSpotOf}
+        deckOnly={mode.deckOnly}
         work={work({ chapters, ...options.work })}
         undoWork={options.undoWork ?? NO_UNDO_WORK}
         timePoint={options.timePoint ?? NO_TIME}
@@ -337,11 +397,16 @@ function mount(
         saveStatus={status}
         onRefine={(itemId, text) => seen.asked.push({ itemId, text })}
         preview={preview}
-        activity={activity}
-        onDecision={options.onDecision}
+        activity={activity + decisions}
+        onDecision={() => {
+          setDecisions((seen) => seen + 1);
+          options.onDecision?.();
+        }}
         onLocated={options.onLocated}
         liveDeck={options.liveDeck}
       />
+        ))}
+      </>
     );
   };
   // 两个都得记着：换档的时候不能把活动计数摔回 0，涨计数的时候也不能把档位摔回 idle。
@@ -1751,7 +1816,14 @@ describe("面板 · 把判定说出来", () => {
   });
 });
 
-describe("面板 · 同一处只占一行", () => {
+describe("面板 · 同一处（「回复」里那一行折着时、展开里每一步）", () => {
+  /*
+    ~~「同一处只占一行」：整格清单里同一处合成一行（`MergedRow`）、默认折着、收起回位（D59）~~——整格那一路 CONTROL 2026-09-23 D
+    删了，那一行搬到了「回复」里（`CollabRound` 的 `FoldedRow`）。那一层的几件事在真挂载点上问（`variants/same-spot.test.tsx`：
+    合成一行、默认折着、两处不合、同一处赢过同类、收起回位）；这里留下的是面板这一层的事——折着时那一行的「最初 → 最后」
+    （`sameSpotOf`），展开里每一步那张卡（`onlyItemId` + `sameSpot`），以及「合并的是显示，不是决定」（判据 7）。
+  */
+
   /** 作者当前的作品。 */
   const CHAPTER = "开头甲乙丙结尾。";
 
@@ -1761,50 +1833,36 @@ describe("面板 · 同一处只占一行", () => {
    *
    * 两条的 `base.text` 都是**提议时**那一版（`change_set.proposal_base` 的
    * docstring 写着 "at proposal time, never at adoption"），所以 A2 的 base 里根本
-   * 没有「丁戊己」——这不是造出来的巧合，是同一轮里后一条必然的样子。
+   * 没有「丁戊己」。产品里 AI 一轮提不出这个形状（`propose_text_change` 只收正文里有的原文）；作者会遇到它的那条路是
+   * 「先采纳 A1 → AI 接着提 A2 → 又撤销 A1」。
    */
-  const chain = () =>
-    stub([
-      item({
-        id: "a1",
-        position: 0,
-        variantGroup: "g1",
-        target: { chapter_id: "c1", anchor: "甲乙丙" },
-        payload: { text: "丁戊己" },
-        rationale: "先换掉这一句",
-        base: { exists: true, chapter_id: "c1", text: CHAPTER },
-      }),
-      item({
-        id: "a2",
-        position: 1,
-        variantGroup: "g2",
-        target: { chapter_id: "c1", anchor: "丁戊己" },
-        payload: { text: "庚辛壬" },
-        rationale: "再润一次",
-        base: { exists: true, chapter_id: "c1", text: CHAPTER },
-      }),
-    ]);
+  const chainItems = () => [
+    item({
+      id: "a1",
+      position: 0,
+      variantGroup: "g1",
+      target: { chapter_id: "c1", anchor: "甲乙丙" },
+      payload: { text: "丁戊己" },
+      rationale: "先换掉这一句",
+      base: { exists: true, chapter_id: "c1", text: CHAPTER },
+    }),
+    item({
+      id: "a2",
+      position: 1,
+      variantGroup: "g2",
+      target: { chapter_id: "c1", anchor: "丁戊己" },
+      payload: { text: "庚辛壬" },
+      rationale: "再润一次",
+      base: { exists: true, chapter_id: "c1", text: CHAPTER },
+    }),
+  ];
+  const chain = () => stub(chainItems());
+  const RUN = ["a1", "a2"] as const;
 
-  it("folds two edits to the same spot into one row with one 前→后", async () => {
-    // §4.3。作者眼里那是**一处**被改了，不是两条各改各的——摊成两行，他得自己
-    // 在脑子里把它们叠起来才知道这一段最后长什么样。
-    chain();
-    mount({ c1: CHAPTER });
-
-    expect(await screen.findByText("这一处被连着改了 2 次")).toBeTruthy();
-    expect(screen.getAllByRole("listitem")).toHaveLength(1);
-
-    // 一个「前→后」：从作者现在那一句，到两刀都落完之后那一句。
-    expect(screen.getByText("甲乙丙")).toBeTruthy();
-    expect(screen.getByText("庚辛壬")).toBeTruthy();
-    // 中间那一版不该出现在这一行上：它既不是作者现在有的，也不是他将会得到的。
-    expect(screen.queryByText("丁戊己")).toBeNull();
-  });
-
-  it("leaves two separate spots as two rows", async () => {
-    // 反面。「同一处」是叠出来的副产品，不是「同一章」「长得像」——两处互不相干的
-    // 改动合成一行，作者就会以为中间那一段也被动过。
-    stub([
+  it("叠加认得出这是一处：两刀同一处 → 一串；两处各一刀 → 没有", () => {
+    // 「同一处」是叠出来的副产品，不是「同一章」「长得像」——两处互不相干的改动合成一行，作者就会以为中间那一段也被动过。
+    expect(sameSpotRuns(chainItems(), work({ chapters: { c1: CHAPTER } }))).toEqual([["a1", "a2"]]);
+    const apart = [
       item({
         id: "b1",
         position: 0,
@@ -1820,41 +1878,40 @@ describe("面板 · 同一处只占一行", () => {
         payload: { text: "癸子丑" },
         base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间庚辛壬结尾。" },
       }),
-    ]);
-    mount({ c1: "开头甲乙丙中间庚辛壬结尾。" });
-
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
-    expect(screen.queryByText(/这一处被连着改了/)).toBeNull();
-    expect(screen.getAllByRole("button", { name: "应用" })).toHaveLength(2);
+    ];
+    expect(sameSpotRuns(apart, work({ chapters: { c1: "开头甲乙丙中间庚辛壬结尾。" } }))).toEqual([]);
   });
 
-  it("starts collapsed — the merged row is the screen the author asked for", async () => {
-    // 默认展开等于把刚合起来的两条又炸回两行，合并也就白做了。
+  it("折着时那一行：一个「前→后」，从作者现在那一句到两刀都落完之后；一颗批阅按钮都没有", async () => {
+    // §4.3。作者眼里那是**一处**被改了，不是两条各改各的——摊成两行，他得自己在脑子里把它们叠起来才知道这一段最后长什么样。
     chain();
-    mount({ c1: CHAPTER });
+    mount({ c1: CHAPTER }, "idle", { sameSpotOf: [...RUN] });
 
-    expect(await screen.findByRole("button", { name: "展开这 2 次单独修改" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
-    expect(screen.queryByText("先换掉这一句")).toBeNull();
+    expect(await screen.findByText("这一处被连着改了 2 次")).toBeTruthy();
+    expect(screen.getByText("甲乙丙")).toBeTruthy();
+    expect(screen.getByText("庚辛壬")).toBeTruthy();
+    // 中间那一版不该出现在这一行上：它既不是作者现在有的，也不是他将会得到的。
+    expect(screen.queryByText("丁戊己")).toBeNull();
+    // §4.6：合并那一行自己不摆任何采纳按钮——那会造出一个「一次点掉两条」的新粒度。
+    for (const name of ["应用", "仍然应用", "放弃", "连同它依赖的那几条一起采纳"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
   });
 
-  it("胶囊停在合成那一行的某一步：折着、展开手里一样，和卡上那几颗按钮一致（第 1 步能应用；第 2 步接在它后面，不单独应用）", async () => {
+  it("胶囊：折着（兜底登记）、展开（卡上登记）手里一样，和卡上那几颗按钮一致（第 1 步能应用；第 2 步的「应用」是连同依赖一起采纳）", async () => {
     /*
-      返修 R1 查的第二件事。~~展开里的每一步（`place !== undefined`）一律不给胶囊「应用」~~——那一格照抄的
-      是主界面预览的规矩（展开里摆的是这一步自己的中间态，不给「在正文里看」），而卡上的「应用」照判定摆：
-      第 1 步 `ready` 就有。改回那一格，展开之后 `a1` 的 `adopt` 是 `null`；改回「画出来才登记」，折着时两条
-      都登记不上。
+      返修 R1 查的第二件事。~~展开里的每一步（`place !== undefined`）一律不给胶囊「应用」~~——那一格照抄的是主界面预览的规矩；
+      卡上的「应用」照判定摆，第 1 步 `ready` 就有。第 2 步单独判「找不到」，胶囊上的「应用」就是卡上那颗「连同它依赖的那几条
+      一起采纳」（CONTROL 2026-09-23 C），~~没有~~。折着时卡没画出来，登记的是兜底那一份（`deckOnly`），它得按同一轮叠一遍才
+      知道第 2 步接在谁后面，不然折着、展开手里不一样。
     */
-    chain();
     const decks = new Map<string, LiveDeckHandle>();
-    mount({ c1: CHAPTER }, "idle", {
-      liveDeck: (handle) => {
-        decks.set(handle.itemId, handle);
-        return () => {
-          if (decks.get(handle.itemId) === handle) decks.delete(handle.itemId);
-        };
-      },
-    });
+    const liveDeck = (handle: LiveDeckHandle) => {
+      decks.set(handle.itemId, handle);
+      return () => {
+        if (decks.get(handle.itemId) === handle) decks.delete(handle.itemId);
+      };
+    };
     const hands = (itemId: string) => {
       const handle = decks.get(itemId);
       return handle === undefined
@@ -1867,100 +1924,74 @@ describe("面板 · 同一处只占一行", () => {
           };
     };
 
-    await screen.findByRole("button", { name: "展开这 2 次单独修改" });
+    chain();
+    const folded = mount({ c1: CHAPTER }, "idle", { deckOnly: true, liveDeck });
     await waitFor(() => expect(decks.size).toBe(2));
-    const folded = { a1: hands("a1"), a2: hands("a2") };
-    expect(folded).toEqual({
+    const fromFallback = { a1: hands("a1"), a2: hands("a2") };
+    expect(fromFallback).toEqual({
       a1: { adopt: true, reject: true, revise: true, undo: false },
-      a2: { adopt: false, reject: true, revise: true, undo: false },
+      a2: { adopt: true, reject: true, revise: true, undo: false },
     });
+    folded.unmount();
+    expect(decks.size).toBe(0);
 
-    fireEvent.click(screen.getByRole("button", { name: "展开这 2 次单独修改" }));
+    chain();
+    mount({ c1: CHAPTER }, "idle", { sameSpot: [...RUN], liveDeck });
+    await waitFor(() => expect(decks.size).toBe(2));
     const rows = screen.getAllByRole("listitem");
     // 卡上：第 1 步有「应用」；第 2 步给的是「连同它依赖的那几条一起采纳」，没有单独的「应用」。
-    expect(within(rows[1]).getByRole("button", { name: "应用" })).toBeInTheDocument();
-    expect(within(rows[2]).queryByRole("button", { name: "应用" })).toBeNull();
-    expect(within(rows[2]).getByRole("button", { name: "连同它依赖的那几条一起采纳" })).toBeInTheDocument();
+    expect(within(rows[0]).getByRole("button", { name: "应用" })).toBeInTheDocument();
+    expect(within(rows[1]).queryByRole("button", { name: "应用" })).toBeNull();
+    expect(within(rows[1]).getByRole("button", { name: "连同它依赖的那几条一起采纳" })).toBeInTheDocument();
     await act(async () => undefined);
-    expect({ a1: hands("a1"), a2: hands("a2") }).toEqual(folded);
-  });
-
-  it("收起这几次单独修改：这一行的顶端已在可视顶端之上，回到它开头（D59）", async () => {
-    chain();
-    mount({ c1: CHAPTER });
-    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
-    const fold = screen.getByRole("button", { name: "收起这 2 次单独修改" });
-    const merged = fold.closest("[data-fold-block]") as HTMLElement;
-    expect(merged.textContent).toContain("这一处被连着改了 2 次");
-    // jsdom 不排版：这一行外面那一层当滚动区，位置由这里给。
-    const pane = merged.parentElement as HTMLElement;
-    pane.style.overflowY = "auto";
-    let scrollTop = 800;
-    Object.defineProperty(pane, "scrollTop", {
-      configurable: true,
-      get: () => scrollTop,
-      set: (value: number) => {
-        scrollTop = value;
-      },
-    });
-    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
-    merged.getBoundingClientRect = () => ({ top: 40 }) as DOMRect;
-    fireEvent.click(fold);
-    expect(screen.getByRole("button", { name: "展开这 2 次单独修改" })).toBeInTheDocument();
-    expect(scrollTop).toBe(800 - 70);
+    expect({ a1: hands("a1"), a2: hands("a2") }).toEqual(fromFallback);
   });
 
   it("feeds each expanded step the state the step before it left behind", async () => {
     // §4.4。展开里第二条的「前」是**上一步之后的中间态**（「丁戊己」），不是作者
     // 当前作品里的那一句。喂错了它就只剩一片「全是新增」——等于什么都没说。
     chain();
-    mount({ c1: CHAPTER });
+    mount({ c1: CHAPTER }, "idle", { sameSpot: [...RUN] });
 
-    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
-
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
-    expect(rows).toHaveLength(3); // 合并那一行 + 里面两条
-
-    expect(within(rows[1]).getByText("甲乙丙")).toBeTruthy();
-    expect(within(rows[1]).getByText("丁戊己")).toBeTruthy();
+    expect(within(rows[0]).getByText("甲乙丙")).toBeTruthy();
+    expect(within(rows[0]).getByText("丁戊己")).toBeTruthy();
     // 这一条就是判据：判定说「目标已经找不到」，那一档本来只给提议内容
     //（「庚辛壬」），「丁戊己」只可能来自上一步的中间态。
-    expect(within(rows[2]).getByText("丁戊己")).toBeTruthy();
-    expect(within(rows[2]).getByText("庚辛壬")).toBeTruthy();
+    expect(within(rows[1]).getByText("丁戊己")).toBeTruthy();
+    expect(within(rows[1]).getByText("庚辛壬")).toBeTruthy();
   });
 
   it("says the later step is waiting its turn instead of calling it lost", async () => {
     // §4.7 的措辞。A2 的锚点是 A1 写出来的那句话，`assess` 照实回答 `missing`——
     // 但照 `headline` 那句「目标已经找不到」说出去，作者会以为这条提议烂了。
     chain();
-    mount({ c1: CHAPTER });
+    mount({ c1: CHAPTER }, "idle", { sameSpot: [...RUN] });
 
-    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
-
     expect(
-      within(rows[2]).getByText(
+      within(rows[1]).getByText(
         "这一条是接着上面那一条改出来的：它要改的那句话，要等上面那一条先被采纳才会出现。",
       ),
     ).toBeTruthy();
-    expect(within(rows[2]).queryByText("目标已经找不到")).toBeNull();
+    expect(within(rows[1]).queryByText("目标已经找不到")).toBeNull();
     // 第一条没有接在谁后面，它照旧说自己那一句。
-    expect(within(rows[1]).getByText("这一段可以照原样替换")).toBeTruthy();
+    expect(within(rows[0]).getByText("这一段可以照原样替换")).toBeTruthy();
   });
 
   it("keeps every decision at the same grain it had before", async () => {
     // §4.6。合并的是显示，不是决定：展开里每一条还是那一条，出路一个不多一个不少。
-    // 合并那一行自己不摆任何采纳按钮——那会造出一个「一次点掉两条」的新粒度。
     chain();
-    mount({ c1: CHAPTER });
+    mount({ c1: CHAPTER }, "idle", { sameSpot: [...RUN] });
 
-    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
-
-    expect(within(rows[1]).getByRole("button", { name: "应用" })).toBeTruthy();
-    expect(within(rows[1]).getByRole("button", { name: "改一改" })).toBeTruthy();
+    expect(within(rows[0]).getByRole("button", { name: "应用" })).toBeTruthy();
+    expect(within(rows[0]).getByRole("button", { name: "改一改" })).toBeTruthy();
+    expect(within(rows[0]).getByRole("button", { name: "放弃" })).toBeTruthy();
     expect(within(rows[1]).getByRole("button", { name: "放弃" })).toBeTruthy();
-    expect(within(rows[2]).getByRole("button", { name: "放弃" })).toBeTruthy();
     // 两条都还在，各自的理由也都还在。
     expect(screen.getByText("先换掉这一句")).toBeTruthy();
     expect(screen.getByText("再润一次")).toBeTruthy();
@@ -1972,10 +2003,9 @@ describe("面板 · 同一处只占一行", () => {
     // 从叠加结果里取「写什么」，这里写进去的就会是「开头庚辛壬结尾。」——作者只点了
     // 第一条，第二条的改动却被静默地一起写了下去。
     chain();
-    const { seen } = mount({ c1: CHAPTER });
+    const { seen } = mount({ c1: CHAPTER }, "idle", { sameSpot: [...RUN] });
 
-    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
-    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
     await waitFor(() =>
       expect(seen.applied).toEqual([
@@ -1987,11 +2017,9 @@ describe("面板 · 同一处只占一行", () => {
 
   /**
    * 同一处被连着改两刀，**而且后一刀单独也落得下去**：A1 把「甲乙」换成「丁戊」，
-   * A2 把紧挨着的「丙」换成「己」。两条的区间相邻，面板上因此是一处；但「丙」在
+   * A2 把紧挨着的「丙」换成「己」。两条的区间相邻，叠加算作一处；但「丙」在
    * 作者当前的作品里本来就有，所以 A2 自己那一档是 `ready`——作者可以只点它。
-   *
-   * 上面 `chain()` 那个夹具里的 A2 是 `missing`，单独根本按不下去，「只采纳 A2」
-   * 就无从谈起。判据 7 要的是这一屏。
+   * 这也是产品里真会遇到的那个形状（两条的原文都在正文里）。
    */
   const abutting = () =>
     stub([
@@ -2022,18 +2050,17 @@ describe("面板 · 同一处只占一行", () => {
     // 静默落了地。这一档不会自己红——作品当场看起来好好的，只有作者第二天发现里面
     // 多了一段他没采纳过的话。所以这条断言得盯着**写进去的那串字**。
     abutting();
-    const { seen } = mount({ c1: CHAPTER });
+    const { seen } = mount({ c1: CHAPTER }, "idle", { sameSpot: ["d1", "d2"] });
 
-    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
+    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
     const rows = screen.getAllByRole("listitem");
-
     // 作者在 A2 这一条上按下的那个「把它写进作品」的按钮。判定对着作者的作品算时
     // 它是「应用」；改成对着合并视图算，同一个动作会挪到「仍然应用」那一档
     //（合并视图里这一段已经不是 `base.text` 那一版了，判定于是说「已变」）。
     // 两档都认，变异才没法靠换一句措辞从这条断言底下溜走。
     const adopt =
-      within(rows[2]).queryByRole("button", { name: "应用" }) ??
-      within(rows[2]).getByRole("button", { name: "仍然应用" });
+      within(rows[1]).queryByRole("button", { name: "应用" }) ??
+      within(rows[1]).getByRole("button", { name: "仍然应用" });
     fireEvent.click(adopt);
 
     await waitFor(() =>
@@ -2045,7 +2072,7 @@ describe("面板 · 同一处只占一行", () => {
   });
 
   /**
-   * 挂一次面板，而且**把写下去的东西真的写回作品**。
+   * 挂**点下去的那一张卡**（第 2 步：`onlyItemId` + 它那一串），而且**把写下去的东西真的写回作品**。
    *
    * 上面那个 `mount` 的 `applyToWork` 只记一笔就完事，作者的作品从头到尾一个字没
    * 变——而 §4.7 那条链存在的全部理由就是「第二条的判定要对着第一条写完之后的作品
@@ -2068,6 +2095,8 @@ describe("面板 · 同一处只占一行", () => {
     return (
       <ChangeListPanel
         threadId="t1"
+        onlyItemId="a2"
+        sameSpot={RUN}
         work={work({ chapters: text })}
         undoWork={NO_UNDO_WORK}
         timePoint={NO_TIME}
@@ -2120,16 +2149,15 @@ describe("面板 · 同一处只占一行", () => {
     });
   };
 
+  const TOGETHER = "连同它依赖的那几条一起采纳";
+
   it("adopts the whole chain one item at a time, through the very same path", async () => {
     // §4.7。「一起采纳」按提议顺序逐条走**现有**的采纳通路，不新造一条批量写入的路
     //（写作品只能走 `session.*`，规格 §6.7）。
     const sent = chain();
     const live = mountLive({ c1: CHAPTER });
 
-    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "连同它依赖的那几条一起采纳" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: TOGETHER }));
 
     await waitFor(() => expect(live.seen.applied).toHaveLength(1));
     await landed(live);
@@ -2148,22 +2176,21 @@ describe("面板 · 同一处只占一行", () => {
         .filter((one) => one.method === "PATCH")
         .map((one) => `${one.url.split("/change-items/")[1]} ${one.body}`),
     ).toEqual(['a1/status {"status":"adopted"}', 'a2/status {"status":"adopted"}']);
-    // 一个变更集只打一个点——「一起采纳」不是十条就十个点。
+    // 一个变更集只打一个点——「一起采纳」不是十条就十个点（`pointed` 那道门是承重的，见 `onlyItemId` 头上那一段）。
     expect(
       sent.filter((one) => one.method === "POST" && one.url.includes("/history")),
     ).toHaveLength(1);
+    // 一路走完，不留「停在哪一步」那句话。
+    expect(screen.queryByText(/^一起采纳停在第/)).toBeNull();
   });
 
-  it("stops the chain where it broke instead of pushing on", async () => {
+  it("stops the chain where it broke instead of pushing on — and says where", async () => {
     // 中途一条不成就停下。硬走下去，第二条会落在一份「第一条没写成」的作品上——
     // 那正是它的锚点不存在的地方，结果不是写错就是白丢一条。
     const sent = chain();
     const live = mountLive({ c1: CHAPTER });
 
-    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "连同它依赖的那几条一起采纳" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: TOGETHER }));
 
     await waitFor(() => expect(live.seen.applied).toHaveLength(1));
     live.setSaveStatus("saving");
@@ -2174,45 +2201,26 @@ describe("面板 · 同一处只占一行", () => {
 
     expect(live.seen.applied).toHaveLength(1); // 第二条根本没动手
     expect(sent.filter((one) => one.method === "PATCH")).toHaveLength(0);
+    expect(
+      screen.getByText("一起采纳停在第 1 步：这一步没有写进作品、也没有记成已采纳。第 2 步没有写。"),
+    ).toBeInTheDocument();
   });
 
   it("does not start the chain at all when the before-apply point could not be saved", async () => {
     // 第一条就没走成。历史点是为「回得去」而存在的，存不下还照样往下走，等于把那扇
     // 门关上了还告诉作者门开着——一次点两条只会把它关得更死。
-    stub(
-      [
-        item({
-          id: "a1",
-          position: 0,
-          variantGroup: "g1",
-          target: { chapter_id: "c1", anchor: "甲乙丙" },
-          payload: { text: "丁戊己" },
-          base: { exists: true, chapter_id: "c1", text: CHAPTER },
-        }),
-        item({
-          id: "a2",
-          position: 1,
-          variantGroup: "g2",
-          target: { chapter_id: "c1", anchor: "丁戊己" },
-          payload: { text: "庚辛壬" },
-          base: { exists: true, chapter_id: "c1", text: CHAPTER },
-        }),
-      ],
-      undefined,
-      { historyFails: true },
-    );
+    stub(chainItems(), undefined, { historyFails: true });
     const live = mountLive({ c1: CHAPTER });
 
-    fireEvent.click(await screen.findByRole("button", { name: "展开这 2 次单独修改" }));
-    fireEvent.click(
-      screen.getByRole("button", { name: "连同它依赖的那几条一起采纳" }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: TOGETHER }));
 
     await act(async () => {
       await new Promise((done) => setTimeout(done, 0));
     });
     expect(live.seen.applied).toHaveLength(0);
     expect(live.seen.flushes).toBe(0);
+    // 第 1 步那句「历史点没存下来」记在这一份面板上，可这一份只画第 2 步那张卡——停下那句话得把事说出来。
+    expect(await screen.findByText(/^一起采纳停在第 1 步：/)).toBeInTheDocument();
   });
 });
 
@@ -2226,6 +2234,10 @@ describe("面板 · 协作那边一有动静，它自己再读一遍", () => {
     //
     // 这里喂的是 props，所以它证明的是「给了信号我会重读」。**「线真的接上了」不在
     // 这一层**：`VariantAWrite.test.tsx` 那边两格都真挂着，问的是同一件事的另一半。
+    //
+    // ~~agent 又提了一条，这一格重读之后多出一行~~：整格清单那一路删了（CONTROL 2026-09-23 D），这一格只画它那一条；新提的
+    // 那一条在产品里是另一次 `propose_*`、「回复」里另一张卡。重读要让这一张看见的，是**它自己**在服务端变了——被同组另一版
+    // 顶掉、过期、被别的窗口处理掉。
     const items = [
       item({
         id: "i1",
@@ -2239,24 +2251,18 @@ describe("面板 · 协作那边一有动静，它自己再读一遍", () => {
     const { bumpActivity } = mount({ c1: "开头甲乙丙中间癸子丑结尾。" });
 
     await waitFor(() => expect(rowText()).toContain("丁戊己"));
-    expect(screen.queryByText("庚辛壬")).toBeNull();
+    expect(screen.getByRole("button", { name: "应用" })).toBeInTheDocument();
 
-    // agent 又提了一条。屏幕上这份清单是上一次读回来的，它不会自己知道。
-    items.push(
-      item({
-        id: "i2",
-        position: 1,
-        target: { chapter_id: "c1", anchor: "癸子丑" },
-        payload: { text: "庚辛壬" },
-        base: { exists: true, chapter_id: "c1", text: "开头甲乙丙中间癸子丑结尾。" },
-      }),
-    );
+    // 服务端那边它已经被顶掉了。屏幕上这一张是上一次读回来的，它不会自己知道。
+    items[0].status = "superseded";
+    await act(async () => undefined);
+    expect(screen.getByRole("button", { name: "应用" })).toBeInTheDocument();
 
     // 协作那一侧报了一件事。**作者一颗按钮都没点。**
     bumpActivity();
 
-    await waitFor(() => expect(screen.getAllByRole("listitem")).toHaveLength(2));
-    expect(rowText(1)).toContain("庚辛壬");
+    expect(await screen.findByText("已作废")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
   });
 
   it("keeps no refresh button anywhere on the normal screen", async () => {
@@ -2750,13 +2756,33 @@ describe("面板 · 只画一条（页边协作里那张卡）", () => {
     expect(view.container.textContent).not.toBe("");
   });
 
-  /** 不点名的时候整格照旧 —— 新加的这一支不许把原来那条路截了。 */
-  it("不点名就还是整格清单", async () => {
-    stub([item({ id: "i1", rationale: "第一条的理由" }), item({ id: "i2", rationale: "第二条的理由" })]);
-    mount({ c1: "锚点在这里" });
-
-    expect(await screen.findByText("第一条的理由")).toBeTruthy();
-    expect(screen.getByText("第二条的理由")).toBeTruthy();
+  /*
+    ~~不点名的时候整格照旧 —— 新加的这一支不许把原来那条路截了~~：整格那一路 CONTROL 2026-09-23 D 删了（产品里没有挂载点）。
+    现在反过来：一种画法都不给，挂上那一刻就报错，不留一条什么都不画的路。
+  */
+  it("一种画法都不给：挂上那一刻就报错，一条请求都不发", () => {
+    const sent = stub([item({ id: "i1" })]);
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(() =>
+        render(
+          <ChangeListPanel
+            threadId="t1"
+            work={work({ chapters: { c1: "锚点在这里" } })}
+            undoWork={NO_UNDO_WORK}
+            timePoint={NO_TIME}
+            applyToWork={async () => true}
+            flushWork={() => {}}
+            saveStatus="idle"
+            preview={{ itemId: null, toggle: () => {}, clear: () => {} }}
+            activity={0}
+          />,
+        ),
+      ).toThrow(NO_MODE);
+    } finally {
+      quiet.mockRestore();
+    }
+    expect(sent).toEqual([]);
   });
 });
 
@@ -3515,10 +3541,14 @@ describe("提议的次序 · 一份顺序两处共用", () => {
   it("报给 live 的次序 == 卡片从上往下的次序，名次就是那一份次序的下标", async () => {
     const located: { itemId: string; rank: number }[] = [];
     stub(SCRAMBLED, SETS);
+    /*
+      挂**一张**卡（`onlyItemId`）：每张卡的面板读的都是整条对话的清单，报上去的也是整份次序（会话那一侧幂等）。~~不指定就是
+      整格清单、一份面板~~——那一路删了；一条一个面板的话四份各报一遍，这一条要问的「次序、名次」看不清。
+    */
     mount(
       { c1: "开头锚点在这里结尾。" },
       "idle",
-      { onLocated: (itemId, _target, _derived, rank) => located.push({ itemId, rank }) },
+      { onlyItemId: "c", onLocated: (itemId, _target, _derived, rank) => located.push({ itemId, rank }) },
     );
 
     await waitFor(() => expect(located.length).toBeGreaterThanOrEqual(4));

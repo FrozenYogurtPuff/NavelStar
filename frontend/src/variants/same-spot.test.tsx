@@ -198,6 +198,32 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     expect((card(row, "a") as HTMLElement).querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
   });
 
+  it("收起这几次单独修改：这一行的顶端已在可视顶端之上，回到它开头（D59）", async () => {
+    // ~~整格清单里那一行（`MergedRow`）的同一条判据~~：那一路删了（CONTROL 2026-09-23 D），这一行搬到了「回复」里（`FoldedRow`）。
+    stub(chain);
+    open();
+    await waitFor(() => expect(sameSpotRows()).toHaveLength(1));
+    const row = sameSpotRows()[0];
+    fireEvent.click(within(row).getByRole("button", { name: "展开这 3 次单独修改" }));
+    const fold = within(row).getByRole("button", { name: "收起这 3 次单独修改" });
+    // jsdom 不排版：这一行外面那一层当滚动区，位置由这里给。
+    const pane = row.parentElement as HTMLElement;
+    pane.style.overflowY = "auto";
+    let scrollTop = 800;
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+      },
+    });
+    pane.getBoundingClientRect = () => ({ top: 100 }) as DOMRect;
+    row.getBoundingClientRect = () => ({ top: 40 }) as DOMRect;
+    fireEvent.click(fold);
+    expect(within(row).getByRole("button", { name: "展开这 3 次单独修改" })).toBeInTheDocument();
+    expect(scrollTop).toBe(800 - 70);
+  });
+
   it("同一处赢过同类：同一处 3 条 + 别处 2 条正文修改 → 一行同一处（3 次）+ 一行「正文修改」（2 条）", async () => {
     stub([
       chain[0],

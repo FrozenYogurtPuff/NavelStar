@@ -285,12 +285,9 @@ export type ChangeListPanelProps = {
    *
    * 一条读不回来 / 找不到的时候**要说出来**，见下面那两句话。
    *
-   * **可选，但今天没有一个产品调用方走「不传」那条路。** 右栏「变更清单」那一段
-   * 2026-09-09 撤了（作者：「协作清单都撤掉」），上面的 `ChangeListTab` 因此把自己的
-   * 同名 prop 收成了必填。整格清单那一路（下面 `if (onlyItemId !== undefined)` 之后
-   * 的全部）现在只剩 `ChangeListPanel.test.tsx` 在走。**没有跟着删**：那是这一层的
-   * 主路径，删掉等于把这个组件砍掉一大半，那是另一张单子；留着的话，哪天要一份整本
-   * 的清单（导出、审阅、别的原型）它还在。
+   * **可选，因为画法有四种，一次给一种**（这一条 / `deckOnly` / `summaryOf` / `sameSpotOf`）；一种都不给，面板当场报错。
+   * ~~不传就是整格清单~~：右栏「变更清单」那一段 2026-09-09 撤了（作者：「协作清单都撤掉」），整格那一路从此只剩测试在走，
+   * CONTROL 2026-09-23 D 把它删了（理由写在面板末尾那一段）。产品唯一的调用方 `ChangeListTab` 在类型上必给一种。
    */
   onlyItemId?: string;
   /**
@@ -1268,7 +1265,7 @@ function Item({
   );
 }
 
-/** 合并那一处里的一条：条目自己、它那一步的「前→后」、以及排在它前面的那几条。 */
+/** 「同一处」里的一条：条目自己、它那一步的「前→后」、以及排在它前面的那几条。 */
 type MergedPart = {
   item: ChangeItemView;
   step: FoldStep;
@@ -1276,34 +1273,12 @@ type MergedPart = {
   needs: readonly string[];
 };
 
-/** 屏幕上那一行「同一处」。`spot` 是叠加算出来的整段「前→后」。 */
+/** 叠出来的一处「同一处」。`spot` 是叠加算出来的整段「前→后」。 */
 type MergedRowData = {
   spot: FoldSpot;
   parts: MergedPart[];
-  /** 这几条来自几次提议。>1 时要说出来。 */
-  sets: number;
 };
 
-/** 这一份清单叠出来的全部「同一处」。 */
-type Merged = {
-  /** 按**这一处第一条**的 id 索引：那就是这一行该出现的位置。 */
-  rows: Map<string, MergedRowData>;
-  /** 已经并进某一行里去、不再单独出现的那几条（不含每一行的第一条）。 */
-  folded: Set<string>;
-};
-
-const NOTHING_MERGED: Merged = { rows: new Map(), folded: new Set() };
-
-/**
- * 把清单叠成「同一处」（§4.1 / §4.2）。
- *
- * **只管显示。** 这里没有任何一条路能通到 `ChangeApply`：`foldChanges` 回的
- * `FoldSpot` 里只有文本，采纳照旧走 `assess(item, work).apply`。想拿叠加的结果去写
- * 作品，类型上就走不通——那正是「合并的是显示，不是决定」（§二）在代码里的样子。
- *
- * 只有**两条以上**才成一行。一条也叠得出一个 `spot`，但那就是它自己，摊成合并行
- * 只会多一层「展开」挡在作者和这一条之间。
- */
 /**
  * 已处理那几档左上角小标签的底色与字色：都在灰阶里，已采纳带一点点绿灰，别的纯灰（CONTROL 2026-09-23 第 4 条：
  * 「别用鲜艳色」）。
@@ -1552,25 +1527,30 @@ function deckFacts(
  * 默认折着、一轮切到「过程」页签，卡都没画出来，胶囊停在它身上就一颗按钮都没有。
  *
  * 只画一条的面板（`onlyItemId`，页边提议卡）只登记它那一条：每张卡一个面板，各登记全部就是 N×N 份判定。
- * 整格清单与 `deckOnly` 登记清单上的每一条，不管哪一行折着。
+ * `deckOnly` 登记清单上的每一条，不管哪一行折着。~~整格清单~~那一路删了。
  */
 function DeckSlots({
   items,
   work,
   actions,
-  place,
+  placeOf,
 }: {
   items: readonly ChangeItemView[];
   work: WorkText;
   actions: ItemActions;
-  /** 只画一条、而那一条是「同一处」那一行展开里的一步时，它是第几步（同 `Item` 的 `place`）。 */
-  place?: ItemPlace;
+  /** 这一条在「同一处」里是第几步（同 `Item` 的 `place`）；不在任何一处里是 `undefined`。 */
+  placeOf: (itemId: string) => ItemPlace | undefined;
 }) {
   if (actions.liveDeck === null) return null;
   return (
     <>
       {items.map((item) => (
-        <LiveDeckSlot key={item.id} item={item} actions={actions} {...deckFacts(item, work, actions, place)} />
+        <LiveDeckSlot
+          key={item.id}
+          item={item}
+          actions={actions}
+          {...deckFacts(item, work, actions, placeOf(item.id))}
+        />
       ))}
     </>
   );
@@ -1731,11 +1711,23 @@ function Refine({
   );
 }
 
-function foldRows(items: ChangeItemView[], work: WorkText): Merged {
+/**
+ * 把给的这几条叠成「同一处」（§4.1 / §4.2），按**这一处第一条**的 id 索引。
+ *
+ * **只管显示。** 这里没有任何一条路能通到 `ChangeApply`：`foldChanges` 回的
+ * `FoldSpot` 里只有文本，采纳照旧走 `assess(item, work).apply`。想拿叠加的结果去写
+ * 作品，类型上就走不通——那正是「合并的是显示，不是决定」（§二）在代码里的样子。
+ *
+ * 只有**两条以上**才成一处。一条也叠得出一个 `spot`，但那就是它自己。
+ *
+ * ~~整格清单拿它排每一行、`folded` 记哪几条不再单独出现~~：整格那一路删了（见 `ChangeListPanel` 末尾），摆在哪一行由
+ * 「回复」那一层说（`CollabRound` 的 `groupProposals`）；这里只剩「同一处」那一行折着时的「最初 → 最后」（`SameSpotSummary`）
+ * 和展开里每一步是第几步（`placeIn`）。
+ */
+function foldRows(items: ChangeItemView[], work: WorkText): Map<string, MergedRowData> {
   const spots = foldChanges(items, work).spots;
   const byId = new Map(items.map((one) => [one.id, one]));
   const rows = new Map<string, MergedRowData>();
-  const folded = new Set<string>();
 
   for (const spot of spots) {
     if (spot.steps.length < 2) continue;
@@ -1744,7 +1736,7 @@ function foldRows(items: ChangeItemView[], work: WorkText): Merged {
     for (const step of spot.steps) {
       const one = byId.get(step.itemId);
       // 叠加只认它收到的那几条，所以这一支不该发生；真发生了也不猜——整处不合并，
-      // 每一条各自还是一行，作者一条都不会少看。
+      // 每一条各自还是一张卡，作者一条都不会少看。
       if (one === undefined) {
         parts.length = 0;
         break;
@@ -1753,16 +1745,10 @@ function foldRows(items: ChangeItemView[], work: WorkText): Merged {
       needs.push(step.itemId);
     }
     if (parts.length < 2) continue;
-    const head = parts[0].item.id;
-    rows.set(head, {
-      spot,
-      parts,
-      sets: new Set(parts.map((part) => part.item.setId)).size,
-    });
-    for (const part of parts) if (part.item.id !== head) folded.add(part.item.id);
+    rows.set(parts[0].item.id, { spot, parts });
   }
 
-  return { rows, folded };
+  return rows;
 }
 
 /**
@@ -1772,7 +1758,7 @@ function foldRows(items: ChangeItemView[], work: WorkText): Merged {
  * `undefined`——这一条照一张普通的卡画，判定照旧对着作者当前的作品算。
  */
 function placeIn(members: ChangeItemView[], itemId: string, work: WorkText): ItemPlace | undefined {
-  for (const row of foldRows(members, work).rows.values()) {
+  for (const row of foldRows(members, work).values()) {
     const index = row.parts.findIndex((part) => part.item.id === itemId);
     if (index >= 0) return { index, step: row.parts[index].step, needs: row.parts[index].needs };
   }
@@ -1788,7 +1774,7 @@ function placeIn(members: ChangeItemView[], itemId: string, work: WorkText): Ite
  * 里那几张卡各说各的。
  */
 function SameSpotSummary({ items, work }: { items: ChangeItemView[]; work: WorkText }) {
-  const row = [...foldRows(items, work).rows.values()].find(
+  const row = [...foldRows(items, work).values()].find(
     (one) => one.parts.length === items.length,
   );
   const first = items[0];
@@ -1981,169 +1967,6 @@ function GroupSummary({ items, work }: { items: ChangeItemView[]; work: WorkText
 }
 
 /**
- * 整格清单那一路上一张单独的卡。
- *
- * ~~合并那一层展开之后摆的就是这一个~~：按类别合起来那一层挪到对话「回复」里了（见上），那里展开之后
- * 摆的是 `CollabRound` 的 `ProposedCard`——和没合的那一张同一个组件、同一份 props，规矩一个字没变。
- */
-function StandaloneCard({
-  item,
-  work,
-  timePoint,
-  actions,
-}: {
-  item: ChangeItemView;
-  work: WorkText;
-  timePoint: ChangeListPanelProps["timePoint"];
-  actions: ItemActions;
-}) {
-  return <Item item={item} work={work} timePoint={timePoint} actions={actions} />;
-}
-
-/**
- * 同一处被连着改了好几次 —— 面板上就是**一行**，一个「前→后」（§4.3）。
- *
- * 展开里是那几次单独修改，每一次自己的「前→后」（§4.4），每一次仍然是一条能单独
- * 决定的条目（§4.6）。
- *
- * **默认收起。** 合并那一行**就是**作者要的那块屏幕：他要看的是「这一处最后长什么
- * 样」，不是「它是由哪几笔拼出来的」。默认展开等于把刚合起来的 N 条又炸回 N 行，
- * 合并也就白做了。`VersionDiff` 默认展开是另一回事——它收起来之后**什么都不剩**，
- * 那个按钮底下就是它存在的全部理由；这一行收起来之后手里还有整段「前→后」。
- */
-function MergedRow({
-  row,
-  work,
-  timePoint,
-  actions,
-}: {
-  row: MergedRowData;
-  work: WorkText;
-  timePoint: ChangeListPanelProps["timePoint"];
-  actions: ItemActions;
-}) {
-  const [open, setOpen] = useState(false);
-  const count = row.parts.length;
-  // 收起这几次单独修改时回到这一行的开头（D59）。
-  const { ref: foldRef, willCollapse } = useFoldAnchor<HTMLLIElement>(open);
-
-  return (
-    <li ref={foldRef} data-fold-block="" className="rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
-      <p className="text-[13px] font-medium text-[#3f4844]">
-        这一处被连着改了 {count} 次
-      </p>
-      {row.sets > 1 && (
-        // 跨轮的合并要说一声：作者手上那份清单是按轮读的，不说他会以为这一行里
-        // 的每一条都是这一轮提的。
-        <p className="mt-1 text-[12px] leading-5 text-[#81766d]">
-          跨了 {row.sets} 次提议
-        </p>
-      )}
-
-      <div className="mt-2">
-        {/*
-         * 这一行**不退成摘要**。摘要之所以够用，是因为逐字那一份搬到了正文上；
-         * 合并这一行没有那个去处——它没有 `apply`（`foldRows` 的注释：叠加只管
-         * 显示，通不到 `ChangeApply`），点不开预览，展开里摆的又是一步一步的
-         * 中间态，不是这一整段的「前→后」。把它换成一句「删 3 字 · 增 3 字」，
-         * 作者就再没有任何地方能看到这一处最后长什么样了。
-         */}
-        <Faces view={row.spot} layoutKey={`merged:${row.parts[0].item.id}`} />
-      </div>
-
-      <button
-        type="button"
-        onClick={() => {
-          if (open) willCollapse();
-          setOpen(!open);
-        }}
-        className="mt-2 flex items-center gap-2 text-[12px] text-[#8b8177] transition hover:text-[#5a5149]"
-      >
-        <Chevron open={open} className="text-[#a79b8d]" />
-        {open ? `收起这 ${count} 次单独修改` : `展开这 ${count} 次单独修改`}
-      </button>
-
-      {open && (
-        <ul className="mt-2 space-y-2">
-          {row.parts.map((part, index) => (
-            <Item
-              key={part.item.id}
-              item={part.item}
-              work={work}
-              timePoint={timePoint}
-              actions={actions}
-              place={{ index, step: part.step, needs: part.needs }}
-            />
-          ))}
-        </ul>
-      )}
-    </li>
-  );
-}
-
-/**
- * 一次提议里的全部条目。
- *
- * 条目按 `position` 排：agent 提的顺序就是作者该读的顺序，后端不保证返回顺序。
- *
- * 合并那几行由 `merged` 说了算，这一层只负责把它摆在**该摆的位置上**：一处合并
- * 挂在它第一条的位置上，后面那几条不再单独出现。挂在第一条那里而不是最后一条，
- * 是为了让这份清单读起来仍然是 agent 提的那个顺序——作者第一次遇到这一处的地方，
- * 就是这一处该出现的地方。
- *
- * ~~按类别合起来那几行（`grouped`）是同一条规矩~~：那一层挪到对话「回复」里了（`CollabRound` 的
- * `groupProposals`）——这一路（整格清单）产品里没有挂载点，合在这里作者一行都看不到。
- */
-function SetRows({
-  items,
-  work,
-  timePoint,
-  actions,
-  merged,
-}: {
-  items: ChangeItemView[];
-  work: WorkText;
-  timePoint: ChangeListPanelProps["timePoint"];
-  actions: ItemActions;
-  merged: Merged;
-}) {
-  const ordered = useMemo(
-    () => [...items].sort((left, right) => left.position - right.position),
-    [items],
-  );
-  return (
-    <ul className="space-y-2">
-      {ordered
-        .map((item) => {
-          const row = merged.rows.get(item.id);
-          if (row !== undefined) {
-            return (
-              <MergedRow
-                key={item.id}
-                row={row}
-                work={work}
-                timePoint={timePoint}
-                actions={actions}
-              />
-            );
-          }
-          // 已经并进上面某一行里去了。
-          if (merged.folded.has(item.id)) return null;
-          return (
-            <StandaloneCard
-              key={item.id}
-              item={item}
-              work={work}
-              timePoint={timePoint}
-              actions={actions}
-            />
-          );
-        })}
-    </ul>
-  );
-}
-
-/**
  * 正在等一次写入落地的那一条。`started` = 这一笔已经进链了。
  *
  * 两种：采纳（落定之后记 `adopted` 并带上采纳记录——`before` 是按下那一刻的作品，`apply` 是写的那一笔）；撤回（落定
@@ -2200,6 +2023,9 @@ function samePayload(
   return JSON.stringify(next) === JSON.stringify(current);
 }
 
+/** 一种画法都没给（见 `ChangeListPanel` 开头）。导出给测试对这一句。 */
+export const NO_MODE = "ChangeListPanel 要一种画法：onlyItemId / deckOnly / summaryOf / sameSpotOf";
+
 export function ChangeListPanel({
   threadId,
   work,
@@ -2223,6 +2049,13 @@ export function ChangeListPanel({
   liveDeck,
   onRevealSettled,
 }: ChangeListPanelProps) {
+  /*
+    四种画法一次给一种（这一条 / `deckOnly` / `summaryOf` / `sameSpotOf`）。一种都不给就当场报错，在挂上的那一刻、读清单之前：
+    ~~不给就是整格清单~~那一路删了（见末尾那一段），留一条静悄悄什么都不画的路，比报错更难发现。
+  */
+  if (onlyItemId === undefined && deckOnly !== true && summaryOf === undefined && sameSpotOf === undefined) {
+    throw new Error(NO_MODE);
+  }
   const [sets, setSets] = useState<ChangeSetView[] | null>(null);
   const [itemsBySet, setItemsBySet] = useState<Record<string, ChangeItemView[]>>({});
   /** 手上这份清单是哪一次读回来的（`nextRead`）。和 `itemsBySet` 一起写。 */
@@ -2947,10 +2780,23 @@ export function ChangeListPanel({
     if (lit === undefined || lit.status !== "pending") preview.clear();
   }, [sets, itemsBySet, preview.itemId]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const merged = useMemo(
-    () => (ordered.length === 0 ? NOTHING_MERGED : foldRows(ordered, work)),
-    [ordered, work],
-  );
+  /**
+   * 兜底登记（`deckOnly`）时每一条在「同一处」里是第几步：按变更集（一轮一个）各叠一遍，和「回复」里那一行认的是同一件事。
+   * 胶囊上「应用」是什么要看它（`deckFacts`）——折着时卡没画出来，登记的是这一份；展开之后是卡上那一份，两份得一样。
+   */
+  const deckPlaces = useMemo(() => {
+    const places = new Map<string, ItemPlace>();
+    if (deckOnly !== true) return places;
+    for (const items of Object.values(itemsBySet)) {
+      const inOrder = [...items].sort((left, right) => left.position - right.position);
+      for (const row of foldRows(inOrder, work).values()) {
+        row.parts.forEach((part, index) => {
+          places.set(part.item.id, { index, step: part.step, needs: part.needs });
+        });
+      }
+    }
+    return places;
+  }, [deckOnly, itemsBySet, work]);
 
   /**
    * 「连同它依赖的那几条一起采纳」（§4.7）。
@@ -3151,9 +2997,8 @@ export function ChangeListPanel({
     读失败那一档不在这里：它走上面 `failure` 那一支，屏幕上是「清单没读出来」加一个
     重试——那句话对这一路一样成立，而且它比「不在了」更准确。
 
-    **合并显示（`merged`）在这一路上不参与。** 合并回答的是「这几条改的是同一处，
-    连着看才读得懂」，那是整份清单才有的语境；这里回答的是「刚才那一次调用提了哪
-    一条」。把一处合并整个搬到一次调用底下，作者会看见几条他这一次并没有提的东西。
+    ~~**合并显示（`merged`）在这一路上不参与。**~~ 「同一处」搬到「回复」之后（CONTROL 2026-09-23 B），哪几条是一串由画那一轮的
+    那一层说，递下来的是 `sameSpot`（这一条在哪一串里）：这一张照旧只画它自己，只是画**这一步自己**的「前→后」。
   */
   if (summaryOf !== undefined) {
     if (sets === null) {
@@ -3207,7 +3052,7 @@ export function ChangeListPanel({
           );
     return (
       <ul className="space-y-2">
-        <DeckSlots items={[one]} work={work} actions={actions} place={place} />
+        <DeckSlots items={[one]} work={work} actions={actions} placeOf={() => place} />
         <Item item={one} work={work} timePoint={timePoint} actions={actions} place={place} />
       </ul>
     );
@@ -3216,29 +3061,15 @@ export function ChangeListPanel({
   // 第一次还没读回来。这时候连「还没有提议」都不能说——那句话得等服务端确认过。
   if (sets === null) return null;
 
-  if (deckOnly === true) return <DeckSlots items={ordered} work={work} actions={actions} />;
-
-  if (sets.length === 0) {
-    return (
-      <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
-        这根脉络上还没有提议。
-      </p>
-    );
+  if (deckOnly === true) {
+    return <DeckSlots items={ordered} work={work} actions={actions} placeOf={(itemId) => deckPlaces.get(itemId)} />;
   }
 
-  return (
-    <div className="space-y-3">
-      <DeckSlots items={ordered} work={work} actions={actions} />
-      {sets.map((set) => (
-        <SetRows
-          key={set.id}
-          items={itemsBySet[set.id] ?? []}
-          work={work}
-          timePoint={timePoint}
-          actions={actions}
-          merged={merged}
-        />
-      ))}
-    </div>
-  );
+  /*
+    ~~整格清单那一路：按变更集一组一组摆出整份清单（`SetRows`），同一处合成一行（`MergedRow`），一条都没有时说「这根脉络上
+    还没有提议」~~——CONTROL 2026-09-23 D 删掉。右栏「变更清单」2026-09-09 撤了之后这一路就没有产品挂载点（唯一的调用方
+    `ChangeListTab` 在类型上必给一种画法），只剩测试在走；它上面的功能（同一处合并、连同它依赖的那几条一起采纳）搬到了「回复」
+    里（`CollabRound` 的 `FoldedRow` + 上面的 `sameSpot` / `sameSpotOf`）。
+  */
+  throw new Error(NO_MODE);
 }
