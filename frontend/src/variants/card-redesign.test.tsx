@@ -4,6 +4,7 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
+import { CardPeek } from "../agent/proposalFaces";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -204,5 +205,26 @@ describe("用不上的那一条：失败", () => {
     fireEvent.click(card("gone") as HTMLElement);
     await act(async () => undefined);
     expect(position()).toBe("1/1");
+  });
+});
+
+describe("收着那两行（`CardPeek`）", () => {
+  const peek = (before: string, after: string) => {
+    const { container } = render(<CardPeek view={{ of: "faces", faces: { of: "text", before, after } }} />);
+    return container.querySelector("[data-card-peek]") as HTMLElement;
+  };
+
+  it("小改：逐字着色，删的和添的都在", () => {
+    const one = peek("雨落到第三更才停。", "雨落到五更才停。");
+    expect(one.textContent).toContain("第三");
+    expect(one.textContent).toContain("五");
+    expect(one.querySelector(".line-through")).not.toBeNull();
+  });
+
+  it("整段重写（摊开时是上下对照的那种）：只摆改完之后那一段，新旧字不交错", () => {
+    // e2e 真浏览器里看到过：逐字交错成「巡夜司夜官。三年闸前曾在北衙抄档，对外从不的第一条提起议。」，一句都读不出来。
+    const one = peek("巡夜司夜官。三年前曾在北衙抄档，对外从不提起。", "闸前的第一条提议。");
+    expect(one.textContent).toBe("闸前的第一条提议。");
+    expect(one.querySelector(".line-through")).toBeNull();
   });
 });
