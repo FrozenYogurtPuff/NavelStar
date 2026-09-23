@@ -1,0 +1,289 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChangeListPanel } from "../agent/ChangeListPanel";
+import { decideCard, type LiveDeckHandle } from "../agent/cardDecisions";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import type { UndoWork } from "../changeList";
+import { work } from "../fixture";
+import { SessionProvider } from "../session";
+import { enterLiveThread } from "../test-setup";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+import { workTextOf } from "./VariantAWrite";
+
+// 模块探针：卡上那颗按钮、胶囊上的「应用」各调没调**这一个** `decideCard`（逐字抄一份的副本拦不住，见 `cardDecisions.ts`）。
+vi.mock("../agent/cardDecisions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agent/cardDecisions")>();
+  return { ...actual, decideCard: vi.fn(actual.decideCard) };
+});
+
+/**
+ * 「连同它依赖的那几条一起采纳」搬到「回复」（作者 2026-09-23：「可以。」）：「同一处」那一行展开里，接在前一步后面、单独判成
+ * 「目标已经找不到」的那一张卡上给这颗按钮；按提议次序逐条走同一条采纳通路，中途一条不成就停下、说清停在哪一步。胶囊上
+ * 停在这种卡时，「应用」就是这一下。
+ */
+
+beforeEach(() => {
+  vi.mocked(decideCard).mockClear();
+});
+
+afterEach(() => {
+  restoreScrollProbe();
+});
+
+const chapter3 = (() => {
+  const found = work.chapters.find((one) => one.id === "c3");
+  if (found === undefined) throw new Error("fixture broken: 没有第 3 章");
+  return found.text;
+})();
+
+const OPENING = "雨落到第三更才停。";
+const FIRST = "三更过后，雨才歇了。";
+const SECOND = "三更过后，雨才歇了，檐下还在滴水。";
+if (!chapter3.startsWith(OPENING)) throw new Error("fixture broken: 第 3 章开头变了");
+
+const common = { variantIndex: 1, editedByAuthor: false, status: "pending" as const, setId: "s1" };
+
+/**
+ * 两步：第一步把开头那句换掉；第二步改的是**第一步写出来的那句**——作者先采纳了第一步、AI 接着提了第二步、作者又撤销了
+ * 第一步，手上就是这两条（产品工具一轮里提不出这个形状，见 `e2e/lib/world.ts` 的 `proposeStackedRound`）。
+ */
+function pair(): ChangeItemView[] {
+  return [
+    {
+      ...common,
+      id: "a",
+      position: 0,
+      kind: "text.replace",
+      target: { chapter_id: "c3", anchor: OPENING },
+      payload: { text: FIRST },
+      rationale: "开头要慢一点",
+      base: { exists: true, chapter_id: "c3", text: chapter3 },
+      variantGroup: "g-a",
+    },
+    {
+      ...common,
+      id: "b",
+      position: 1,
+      kind: "text.replace",
+      target: { chapter_id: "c3", anchor: FIRST },
+      payload: { text: SECOND },
+      rationale: "补一个声音",
+      base: { exists: true, chapter_id: "c3", text: chapter3.replace(OPENING, FIRST) },
+      variantGroup: "g-b",
+    },
+  ];
+}
+
+type Sent = { url: string; method: string; body: string | null };
+
+function stub(items: ChangeItemView[], options: { textWriteFails?: boolean } = {}): Sent[] {
+  const sent: Sent[] = [];
+  const sets: ChangeSetView[] = [
+    { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-01T00:00:00Z", status: "pending" },
+  ];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      sent.push({ url, method, body: raw });
+      // 写作品那几趟晚一拍回来，同真网络（`proposal-groups.test.tsx` 那份桩写了为什么）。
+      if (method !== "GET") await new Promise((resolve) => setTimeout(resolve, 20));
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/settings/collaboration")) {
+        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) {
+        return json({
+          rounds: [
+            {
+              id: "stored-round-0",
+              userMessage: "第 1 轮",
+              assistantText: "提好了。",
+              toolCalls: pair().map((item) => ({
+                name: "propose_text_change",
+                args: {},
+                result: { message: "已记入清单", item },
+              })),
+            },
+          ],
+        });
+      }
+      if (url.includes("/agent/chat")) {
+        return raw === null ? json({ detail: "request body must be non-empty JSON" }, 400) : json({});
+      }
+      if (url.includes("/history")) {
+        return json({ id: "h1", createdAt: "2026-09-23T00:00:00Z", label: "应用变更前", packageTitle: "巡夜录", source: "before-apply" });
+      }
+      if (url.endsWith("/chapters/c3/text") && options.textWriteFails === true) {
+        return json({ error: "internal", detail: "写不进去" }, 500);
+      }
+      if (url.includes("/change-items/")) {
+        const target = items.find((entry) => url.includes(`/change-items/${entry.id}/`));
+        if (target !== undefined && raw !== null) {
+          const patch = JSON.parse(raw) as Record<string, unknown>;
+          target.status = patch["status"] as ChangeItemView["status"];
+        }
+        return json(target ?? {});
+      }
+      if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
+      if (url.includes("/change-sets")) return json(sets);
+      return json({ revision: 1 });
+    }),
+  );
+  return sent;
+}
+
+function open() {
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+}
+
+const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+const sameSpotRow = () => sidebar().querySelector<HTMLElement>("[data-proposal-same-spot]");
+const card = (itemId: string) =>
+  sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
+const TOGETHER = "连同它依赖的那几条一起采纳";
+
+async function expanded() {
+  await waitFor(() => expect(sameSpotRow()).not.toBeNull());
+  const row = sameSpotRow() as HTMLElement;
+  fireEvent.click(within(row).getByRole("button", { name: "展开这 2 次单独修改" }));
+  await waitFor(() => expect(card("b")).not.toBeNull());
+  return row;
+}
+
+const textWrites = (sent: Sent[]) =>
+  sent.filter((one) => one.method === "PUT" && one.url.endsWith("/chapters/c3/text"));
+const statusPatches = (sent: Sent[]) =>
+  sent
+    .filter((one) => one.method === "PATCH" && one.url.includes("/change-items/"))
+    .map((one) => one.url.replace(/^.*\/change-items\/([^/]+)\/.*$/, "$1"));
+
+describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂载点）", () => {
+  it("第二步单独判「找不到」、卡上有这颗按钮（第一步没有）；点了按提议次序两条都落盘、都已采纳", async () => {
+    const sent = stub(pair());
+    open();
+    await expanded();
+    const a = card("a") as HTMLElement;
+    const b = card("b") as HTMLElement;
+    expect(within(a).queryByRole("button", { name: TOGETHER })).toBeNull();
+    expect(within(a).getByRole("button", { name: "应用" })).toBeInTheDocument();
+    // 第二步：判定是「目标已经找不到」，卡上说的是「接着上面那一条改出来的」，没有「应用」，有这一颗。
+    expect(within(b).getByText(/^这一条是接着上面那一条改出来的/)).toBeInTheDocument();
+    expect(within(b).queryByRole("button", { name: "应用" })).toBeNull();
+
+    fireEvent.click(within(b).getByRole("button", { name: TOGETHER }));
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "b" }),
+      { kind: "adoptTogether", itemIds: ["a", "b"] },
+    );
+
+    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]), { timeout: 5000 });
+    // 先写第一步、再写第二步：最后落进正文的是第二步写出来的那一句。
+    const writes = textWrites(sent).map((one) => JSON.parse(one.body ?? "{}")["text"] as string);
+    expect(writes.length).toBeGreaterThanOrEqual(2);
+    expect(writes[writes.length - 1].startsWith(SECOND)).toBe(true);
+    await waitFor(() =>
+      expect(sameSpotRow()?.querySelector("[data-proposal-group-status]")?.textContent).toBe("2 条已采纳"),
+    );
+    expect(card("a")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
+    expect(card("b")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
+  });
+
+  it("第一步没写进去：停下，第二步不写，卡上说停在第 1 步", async () => {
+    const sent = stub(pair(), { textWriteFails: true });
+    open();
+    await expanded();
+    fireEvent.click(within(card("b") as HTMLElement).getByRole("button", { name: TOGETHER }));
+
+    await waitFor(
+      () =>
+        expect(
+          within(card("b") as HTMLElement).getByText(
+            "一起采纳停在第 1 步：这一步没有写进作品、也没有记成已采纳。第 2 步没有写。",
+          ),
+        ).toBeInTheDocument(),
+      { timeout: 5000 },
+    );
+    // 一条都没记成已采纳；正文那一笔只试过第一步（写失败），第二步的字从没发出去。
+    expect(statusPatches(sent)).toEqual([]);
+    expect(textWrites(sent).length).toBeGreaterThan(0);
+    for (const one of textWrites(sent)) expect(one.body ?? "").not.toContain("檐下还在滴水");
+  });
+});
+
+/*
+  胶囊上的「应用」（C 的另一半）：胶囊调的是面板登记上来的那只 `LiveDeckHandle.adopt`（`session.tsx` 的 `liveDeck`）。
+
+  **真挂载点上胶囊停不到这种卡**：live 那一队只收主界面上定位得住的条目（`liveMode.ts`「定位不住的不进队列」），而这一步
+  要改的那句话还不在正文里。所以这一段在「只画一条」的面板这一层验——产品给每张卡挂的就是这一层（`ChangeListTab` →
+  `ChangeListPanel onlyItemId`，`liveDeck` 就是 `session.registerLiveDeck`），只是外面没包 `VariantA`。
+*/
+describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 decideCard）", () => {
+  const NO_UNDO_WORK: UndoWork = {
+    chapterTexts: {},
+    chapters: [],
+    timeNodes: [],
+    lines: [],
+    nodes: [],
+    concepts: [],
+    relations: [],
+    volumes: [],
+    materials: [],
+    writingRules: [],
+  };
+
+  it("登记给胶囊的那一只 adopt 调的是 decideCard，主意和卡上那颗按钮一模一样", async () => {
+    stub(pair());
+    const handles = new Map<string, LiveDeckHandle>();
+    render(
+      <ChangeListPanel
+        threadId="chapter:c3"
+        onlyItemId="b"
+        sameSpot={["a", "b"]}
+        work={workTextOf(work, {})}
+        undoWork={NO_UNDO_WORK}
+        timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
+        applyToWork={async () => true}
+        flushWork={() => {}}
+        saveStatus="idle"
+        activity={0}
+        preview={{ itemId: null, toggle: () => {}, clear: () => {} }}
+        liveDeck={(handle) => {
+          handles.set(handle.itemId, handle);
+          return () => {};
+        }}
+      />,
+    );
+    await screen.findByRole("button", { name: TOGETHER });
+    const handle = handles.get("b");
+    expect(handle?.adopt).not.toBeNull();
+
+    handle?.adopt?.();
+    expect(vi.mocked(decideCard)).toHaveBeenCalledTimes(1);
+    const fromCapsule = vi.mocked(decideCard).mock.calls[0];
+    expect(fromCapsule[1]).toMatchObject({ id: "b" });
+    expect(fromCapsule[2]).toEqual({ kind: "adoptTogether", itemIds: ["a", "b"] });
+
+    vi.mocked(decideCard).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: TOGETHER }));
+    const fromCard = vi.mocked(decideCard).mock.calls[0];
+    expect(fromCard[2]).toEqual(fromCapsule[2]);
+    // 两处递的是同一双手：主意分派给的是同一个面板。
+    expect(fromCard[0]).toBe(fromCapsule[0]);
+  });
+});

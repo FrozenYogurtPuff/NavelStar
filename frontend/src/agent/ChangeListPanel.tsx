@@ -46,7 +46,7 @@ import {
   type LiveApplied,
   type LiveTarget,
 } from "../liveTarget";
-import { decideCard, type CardHands, type LiveDeckHandle } from "./cardDecisions";
+import { decideCard, type CardDecision, type CardHands, type LiveDeckHandle } from "./cardDecisions";
 import { RejectNote } from "./RejectNote";
 import { CardFaces, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
@@ -384,6 +384,27 @@ function stackedHeadline(index: number): string {
 }
 
 /**
+ * 「连同它依赖的那几条一起采纳」这一下：只给「同一处」那一行展开里、**接在别人后面**、而且自己单独判成「目标已经找不到」
+ * 的那一步（§4.7）——它要改的那句话是前面几步写出来的。判定不是 `missing` 就不给：那说明它自己也站得住，照 `headline`
+ * 那条路走。卡上那颗按钮和胶囊上的「应用」读的都是这一句（`Item`、`deckFacts`），两处给不给永远一致。
+ */
+function togetherOf(
+  item: ChangeItemView,
+  place: ItemPlace | undefined,
+  verdict: ChangeVerdict,
+): Extract<CardDecision, { kind: "adoptTogether" }> | null {
+  if (place === undefined || place.index === 0 || verdict.outcome !== "missing") return null;
+  return { kind: "adoptTogether", itemIds: [...place.needs, item.id] };
+}
+
+/** 「一起采纳」停下时那句话。`at` / `total` 从 1 数，是这一串里的第几步。 */
+function togetherStopped(at: number, total: number, why: string): string {
+  const rest =
+    at === total ? "" : at + 1 === total ? `第 ${total} 步没有写。` : `第 ${at + 1}–${total} 步没有写。`;
+  return `一起采纳停在第 ${at} 步：${why}。${rest}`;
+}
+
+/**
  * 「让 agent 按新原文重出」发出去的那句话。
  *
  * 带上现在的那一段：agent 手上那份 `base` 已经旧了，只说一句「重提」，它多半会
@@ -592,12 +613,17 @@ type ItemRefine = {
 /** 作者对一条条目能做的事。执行归面板顶上那一层，这里只是把按钮摆出来。 */
 type ItemActions = {
   adopt: (item: ChangeItemView, apply: ChangeApply) => void;
+  /*
+    ~~`adoptTogether` 在这里单列一只~~：「连同它依赖的那几条一起采纳」卡上那颗按钮和胶囊上的「应用」要走同一个口子
+    （CONTROL 2026-09-23 C），搬进 `hands`、经 `decideCard` 分派（`{ kind: "adoptTogether" }`）。
+  */
   /**
-   * 按提议顺序逐条走**同一条**采纳通路，中途一条不成就停下（§4.7）。
+   * 「一起采纳」上一次停在哪儿：挂在点下去的那张卡上（`card`），一句话说清停在第几步、为什么。重新点一次、或者一路走完就清掉。
    *
-   * 不是一次批量写入：写作品只能走 `session.*`（规格 §6.7），而且逐条走才停得下来。
+   * 链是在点下去那张卡的面板里跑的，前面几步的卡各有各的面板——停在第 1 步的那几句（`NO_POINT`、`STRANDED`）记在这一份
+   * 面板上，可这一份只画点下去的那一张。所以停下的理由要跟着这一句说出来。
    */
-  adoptTogether: (itemIds: readonly string[]) => void;
+  togetherStop: { card: string; text: string } | null;
   /** 放弃这一条。`note` 是作者顺手写的那句为什么（P2）；空串 = 没写，那一格不发。 */
   discard: (item: ChangeItemView, note?: string) => void;
   /** 正在等结果的那一条。等着的时候不许再点第二下。 */
@@ -814,7 +840,9 @@ function Item({
    * 判定不是 `missing` 就照 `headline` 说：那说明这一条自己也站得住（比如作者刚好
    * 把上一条已经手写进去了），这时候还说「等前面那条」就是错的。
    */
-  const stacked = place !== undefined && place.index > 0 && verdict.outcome === "missing";
+  const together = togetherOf(item, place, verdict);
+  /** 接在前面几步后面、自己还落不下去：抬头下面那句换成「接着上面那一条改出来的」（`stackedHeadline`）。 */
+  const verdictLine = together === null ? headline(verdict) : stackedHeadline(together.itemIds.length - 1);
   const anchor =
     typeof (item.target as Record<string, unknown>)["anchor"] === "string"
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
@@ -898,7 +926,7 @@ function Item({
   const recordLine = cardTitle(item, work);
   const title = (
     <>
-      {recordLine ?? (stacked ? stackedHeadline(place.index) : headline(verdict))}
+      {recordLine ?? verdictLine}
       {item.editedByAuthor && (
         // 改过的那一条要留个记号：屏幕上这句话已经不是 agent 原样提的了。
         <span className="ml-2 rounded bg-[#ece5da] px-1.5 py-0.5 text-[11px] font-normal text-[#81766d]">
@@ -939,7 +967,7 @@ function Item({
       */}
       {recordLine !== null && (
         <p className="mt-0.5 text-[12px] leading-5 text-[#8f867d]">
-          {stacked ? stackedHeadline(place.index) : headline(verdict)}
+          {verdictLine}
         </p>
       )}
       {item.rationale !== "" && (
@@ -1080,6 +1108,10 @@ function Item({
             <p className={WARN_NOTE}>{NO_POINT}</p>
           )}
 
+          {actions.togetherStop !== null && actions.togetherStop.card === item.id && (
+            <p className={WARN_NOTE}>{actions.togetherStop.text}</p>
+          )}
+
           <LineageLinks item={item} actions={actions} />
 
           {actions.rejecting === item.id && (
@@ -1171,15 +1203,16 @@ function Item({
                 </button>
               </>
             )}
-            {stacked && (
+            {together !== null && (
               // §4.7。这不是一次批量写入：`adoptTogether` 按提议顺序逐条走**同一条**
               // 采纳通路，中途一条不成就停下。作者当然也可以自己先采纳上一条，然后
               // 这一条就变成 `ready` 了——这个按钮只是把那几下并成一下。
+              // 走 `decideCard`：胶囊停在这张卡上时，「应用」就是这一下（`deckFacts`）。
               <button
                 type="button"
                 className={BUTTON}
                 disabled={busy}
-                onClick={stopRow(() => actions.adoptTogether([...place.needs, item.id]))}
+                onClick={stopRow(() => decideCard(actions.hands, item, together))}
               >
                 连同它依赖的那几条一起采纳
               </button>
@@ -1489,25 +1522,29 @@ function DraftIssues({ item }: { item: ChangeItemView }) {
  *   主界面预览的规矩——展开里摆的是**这一步自己**的中间态，拿整章改完的 `apply.text` 去画会对不上
  *   卡上那句「前→后」，所以那几步不给「在正文里看」。**采纳不是这个规矩**：判定永远对着作者当前的作品
  *   算（`place` 不参与），展开里那张卡上的「应用」照样按 `ready` 摆；胶囊少一颗，就是同一条在两处
- *   能做的事不一样。接在别人后面、自己判成 `missing` 的那一步（卡上给的是「连同它依赖的那几条一起
- *   采纳」），这里本来就是 `null`。
+ *   能做的事不一样。
+ * - 接在别人后面、自己判成 `missing` 的那一步：「应用」就是卡上那颗「连同它依赖的那几条一起采纳」（CONTROL 2026-09-23 C：
+ *   「胶囊上停在这种卡时，『应用』就是这一下」），同一句 `togetherOf`、同一个 `decideCard`。~~这一步这里本来就是 `null`~~。
+ *   **今天胶囊停不到这种卡上**：live 那一队只收主界面上定位得住的条目（`liveMode.ts`「定位不住的不进队列」），而这一步要改
+ *   的那句话还不在正文里。接上是为了哪天它进了队，两处能做的事照旧一样。
  * - 已采纳：撤回判定说「撤得回」才给，同卡上那颗「撤回」；「作品已经改回去了、清单没记上」那一档不给。
  */
 function deckFacts(
   item: ChangeItemView,
   work: WorkText,
   actions: ItemActions,
-): { apply: ChangeApply | null; undoable: boolean } {
+  place: ItemPlace | undefined,
+): { adopt: CardDecision | null; undoable: boolean } {
   if (!awaitsDecision(item.status)) {
     const note = item.status === "adopted" ? actions.undo.note(item.id) : null;
     const look = item.status === "adopted" && note !== "unrecorded" ? actions.undo.look(item) : null;
-    return { apply: null, undoable: look === "revertible" };
+    return { adopt: null, undoable: look === "revertible" };
   }
   const verdict = assess(item, work);
-  return {
-    apply: verdict.outcome === "ready" || verdict.outcome === "drifted" ? verdict.apply : null,
-    undoable: false,
-  };
+  if ((verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null) {
+    return { adopt: { kind: "adopt", apply: verdict.apply }, undoable: false };
+  }
+  return { adopt: togetherOf(item, place, verdict), undoable: false };
 }
 
 /**
@@ -1521,16 +1558,19 @@ function DeckSlots({
   items,
   work,
   actions,
+  place,
 }: {
   items: readonly ChangeItemView[];
   work: WorkText;
   actions: ItemActions;
+  /** 只画一条、而那一条是「同一处」那一行展开里的一步时，它是第几步（同 `Item` 的 `place`）。 */
+  place?: ItemPlace;
 }) {
   if (actions.liveDeck === null) return null;
   return (
     <>
       {items.map((item) => (
-        <LiveDeckSlot key={item.id} item={item} actions={actions} {...deckFacts(item, work, actions)} />
+        <LiveDeckSlot key={item.id} item={item} actions={actions} {...deckFacts(item, work, actions, place)} />
       ))}
     </>
   );
@@ -1545,13 +1585,13 @@ function DeckSlots({
 function LiveDeckSlot({
   item,
   actions,
-  apply,
+  adopt,
   undoable,
 }: {
   item: ChangeItemView;
   actions: ItemActions;
-  /** 这一条现在能应用成什么；`null` = 应用不了（有结论了，或者判定层不放行）。 */
-  apply: ChangeApply | null;
+  /** 胶囊上「应用」是哪一种主意（照原样应用，或者连同它依赖的那几条一起采纳）；`null` = 应用不了。 */
+  adopt: CardDecision | null;
   undoable: boolean;
 }) {
   const register = actions.liveDeck;
@@ -1559,7 +1599,7 @@ function LiveDeckSlot({
   const handle: LiveDeckHandle = {
     itemId: item.id,
     busy: actions.busyId !== null,
-    adopt: apply === null ? null : () => decideCard(actions.hands, item, { kind: "adopt", apply }),
+    adopt: adopt === null ? null : () => decideCard(actions.hands, item, adopt),
     reject: pending ? (note) => decideCard(actions.hands, item, { kind: "reject", note }) : null,
     revise:
       pending && actions.hands.revise !== null
@@ -2225,6 +2265,8 @@ export function ChangeListPanel({
    * 走到任何一个终点都叫一次 `finish`，等着的那一步才知道该往下走还是就此停下。
    */
   const landed = useRef<((ok: boolean) => void) | null>(null);
+  /** 「一起采纳」停在哪儿（`ItemActions.togetherStop`）。 */
+  const [togetherStop, setTogetherStop] = useState<{ card: string; text: string } | null>(null);
   const finish = (ok: boolean) => {
     // 采纳走到任何一个终点，预览都该熄掉——成了，那份「改完之后的样子」已经是正文
     // 本身，再摆一份逐字着色就是拿它和它自己比；没成，屏幕上留着一份**没有发生**的
@@ -2928,23 +2970,32 @@ export function ChangeListPanel({
    * 挡在外面了（`foldChanges` 跳过 `variants` 和 `drifted`），压根进不了这条链。
    */
   const adoptTogether = (itemIds: readonly string[]) => {
+    // 点下去的是最后那一条（它自己）；停下那句话挂在它的卡上。
+    const card = itemIds[itemIds.length - 1];
+    if (card === undefined) return;
+    setTogetherStop(null);
+    const stop = (index: number, why: string) =>
+      setTogetherStop({ card, text: togetherStopped(index + 1, itemIds.length, why) });
     void (async () => {
-      for (const itemId of itemIds) {
+      for (const [index, itemId] of itemIds.entries()) {
         const one = Object.values(latest.current.itemsBySet)
           .flat()
           .find((entry) => entry.id === itemId);
         // 认不出、或者已经不是 pending（作者自己刚点过、或者被顶掉了）：停。
-        if (one === undefined || one.status !== "pending") return;
+        if (one === undefined) return stop(index, "这一条已经不在变更清单上了");
+        if (one.status !== "pending") return stop(index, "这一条已经处理过了");
         const verdict = assess(one, latest.current.work);
-        if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") return;
+        if (verdict.outcome !== "ready" && verdict.outcome !== "drifted") {
+          return stop(index, headline(verdict));
+        }
         // 不给采纳的那种 `drifted`（拆分两类）：停，同认不出。
         const apply = verdict.apply;
-        if (apply === null) return;
+        if (apply === null) return stop(index, headline(verdict));
         const ok = await new Promise<boolean>((resolve) => {
           landed.current = resolve;
           latest.current.adopt(one, apply);
         });
-        if (!ok) return;
+        if (!ok) return stop(index, "这一步没有写进作品、也没有记成已采纳");
       }
     })();
   };
@@ -3048,7 +3099,7 @@ export function ChangeListPanel({
 
   const actions: ItemActions = {
     adopt,
-    adoptTogether,
+    togetherStop,
     discard,
     busyId: awaiting === null ? undoingId : awaiting.itemId,
     stranded,
@@ -3063,6 +3114,7 @@ export function ChangeListPanel({
       discard,
       revise: refine === null ? null : refine.submit,
       undo,
+      adoptTogether,
     },
     liveDeck: liveDeck ?? null,
     revealSettled: onRevealSettled ?? null,
@@ -3155,7 +3207,7 @@ export function ChangeListPanel({
           );
     return (
       <ul className="space-y-2">
-        <DeckSlots items={[one]} work={work} actions={actions} />
+        <DeckSlots items={[one]} work={work} actions={actions} place={place} />
         <Item item={one} work={work} timePoint={timePoint} actions={actions} place={place} />
       </ul>
     );

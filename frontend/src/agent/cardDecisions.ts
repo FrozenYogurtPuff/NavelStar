@@ -15,7 +15,13 @@ export type CardDecision =
   | { kind: "reject"; note: string }
   /** 「在此基础上继续修改」：`text` 是作者写的那句话，`lead` 是「按新原文重出」那一句由头。 */
   | { kind: "revise"; text: string; lead: string }
-  | { kind: "undo" };
+  | { kind: "undo" }
+  /**
+   * 「连同它依赖的那几条一起采纳」：「同一处」那一行里接在别人后面、自己单独判成「目标已经找不到」的那一步（它要改的那句话
+   * 是前一步写出来的）。`itemIds` 按提议次序，最后一条是它自己。逐条走同一条采纳通路，中途一条不成就停下、说清停在哪一步
+   * （`CardHands.adoptTogether`）。卡上那颗按钮和胶囊上的「应用」都是这一个。
+   */
+  | { kind: "adoptTogether"; itemIds: readonly string[] };
 
 /**
  * 真正去做这几件事的那几只手——面板顶上那一层（`ChangeListPanel` 的 `ItemActions`）持有，
@@ -27,11 +33,12 @@ export type CardHands = {
   /** `null` = 上层没接「继续修改」这条路。 */
   revise: ((item: ChangeItemView, text: string, lead: string) => void) | null;
   undo: (item: ChangeItemView) => void;
+  adoptTogether: (itemIds: readonly string[]) => void;
 };
 
 /**
- * **批阅一条提议的唯一入口。** 卡上的「应用 / 仍然应用 / 放弃 / 送出去 / 撤回」和胶囊上的
- * 「应用 / 放弃 / 在此基础上修改 / 撤销」都调它。
+ * **批阅一条提议的唯一入口。** 卡上的「应用 / 仍然应用 / 放弃 / 送出去 / 撤回 / 连同它依赖的那几条一起采纳」和
+ * 胶囊上的「应用 / 放弃 / 在此基础上修改 / 撤销」都调它。
  *
  * 它薄到只剩一个分派，是故意的：要守的不是这几行，是「两处调的是同一个函数」这件事本身
  * ——判据拿模块探针拦住这一个函数，问两处各调了没有（逐字抄一份的副本拦不住）。
@@ -53,6 +60,9 @@ export function decideCard(
       return;
     case "undo":
       hands.undo(item);
+      return;
+    case "adoptTogether":
+      hands.adoptTogether(decision.itemIds);
       return;
   }
 }
