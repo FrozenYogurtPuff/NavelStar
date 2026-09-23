@@ -1241,3 +1241,20 @@ blob 哈希一致，提交后 `git diff 74d6a3c HEAD` 为空。③④⑤ 仍留�
 
 硬判据：`b16cc81` 那六刀改完要原样重跑、全部还咬得住；新加一刀「单编模式下切章前那一章的写入必须落盘」。
 顺带：大纲页「全书 N 字」每个按键重数 161 万字，缓存住。
+
+### 09-23 上午 · 单章 / 单卷 / 单份资料编辑合进 main（`5416347`）
+
+fe 在 `.worktree/fe-single-mode` 交 `2224edf`（功能）+ `b81bbb4`（它自己变异时抓到的真 bug：总览与单编两种外层首个子节点都是 `div`，
+React 复用同一 DOM 节点，总览的滚动距离带进单编左栏；加 key 重挂）。分支基于 `b16cc81`，不是 `main` 的后代——
+CONTROL 在 `.worktree/control-gate` 真 cherry-pick 到 `be2430d` 之上，得 `b7fe300` / `5416347`，与 `b81bbb4` 只差那份日志。
+
+- 门槛 @ `5416347`：ruff 0 / mypy 0 / pytest 1437 / verify 3787（+6，全是新测试）/ api:check / e2e 48 —— GATE=PASS。
+- 九刀全咬：原六刀（收起不落盘 5 条红、Escape 2、卸载 1、焦点 7、滚动 3、资料 live 锁 1）+ 切篇前不落盘 3 + 章纲单编撤右栏 1 + 点侧栏不换篇 4。
+- 门槛与快进分两次调用；`git merge --ff-only`，Codex 的 21 个未提交文件没被碰到。
+
+作者裁定里「live diff 在单编里预览」**拆出去另派**：今天没有任何一类提议会改已有章纲 / 卷纲（29 类里带 outline 的只有 chapterAdd），
+先得有「改章纲 / 改卷纲」这类提议（后端工具 + change_set 校验 + 判定层 + liveTarget 落点 + 写入锁）。单编的编辑区已留 `body` 位整块替换。
+「手动缩小后不再拽回单编」只在本次 live 期间有效。
+
+fe 顺带报：协作格上下文清单（`contextList.ts`）打章纲时每个字重数当前章正文——另派给 fe（`.worktree/fe-ctx-count`）。
+教训：CONTROL 派单里的软链少写一级 `../`，正确是 `ln -s ../../../frontend/node_modules node_modules`。
