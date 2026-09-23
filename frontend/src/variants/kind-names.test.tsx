@@ -28,20 +28,30 @@ type Call = { tool: string; args: Record<string, unknown>; item: ChangeItemView 
 
 const common = { rationale: "因为", variantIndex: 1, editedByAuthor: false, status: "pending" as const };
 
-function prose(id: string, setId: string, position: number, anchor: string, text: string): Call {
-  if (chapter3.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
+function prose(
+  id: string,
+  setId: string,
+  position: number,
+  anchor: string,
+  text: string,
+  rationale = common.rationale,
+  chapterId = "c3",
+): Call {
+  const chapterText = work.chapters.find((one) => one.id === chapterId)?.text ?? "";
+  if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
   return {
     tool: "propose_text_change",
-    args: { chapter_id: "c3", action: "replace_exact", exact_text: anchor, new_text: text },
+    args: { chapter_id: chapterId, action: "replace_exact", exact_text: anchor, new_text: text },
     item: {
       ...common,
+      rationale,
       id,
       setId,
       position,
       kind: "text.replace",
-      target: { chapter_id: "c3", anchor },
+      target: { chapter_id: chapterId, anchor },
       payload: { text },
-      base: { exists: true, chapter_id: "c3", text: chapter3 },
+      base: { exists: true, chapter_id: chapterId, text: chapterText },
       variantGroup: `g-${id}`,
     },
   };
@@ -191,6 +201,49 @@ describe("另外 14 类也进合成一行", () => {
     expect(row.dataset.proposalGroup).toBe("正文修改");
     await waitFor(() => expect(within(row).getByText("正文修改：第3章 青绫纸 ×3")).toBeInTheDocument());
     expect(row.querySelector("[data-proposal-group-status]")?.textContent).toBe("3 条待处理");
+  });
+
+  /*
+    合成那一行底下那几行（CONTROL 2026-09-23）：~~三行都是「第3章 青绫纸 — 依据」~~，章名在抬头「×3」里已经有了——整行一个名字时
+    每行只写依据；混了别的名字（一行里两章），每行照旧「名字 — 依据」，名字是拿来对上「这一句依据说的是哪一章」的。
+  */
+  const lines = (row: HTMLElement) =>
+    [...row.querySelectorAll<HTMLElement>("[data-proposal-group-line]")].map((line) => line.textContent);
+
+  it("三条同一章：三行都不带章名，只写依据", async () => {
+    stub([
+      [
+        prose("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边", "雨下了一夜"),
+        prose("b", "s1", 1, "浆色也对不上", "浆色怎么也仿不出来", "上一段说纸是旧的"),
+        prose("c", "s1", 2, "南市方向有火光", "南边坊里有火光", "坊名前后要一致"),
+      ],
+    ]);
+    open();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    const row = rows()[0];
+    await waitFor(() => expect(within(row).getByText("正文修改：第3章 青绫纸 ×3")).toBeInTheDocument());
+    expect(lines(row)).toEqual(["雨下了一夜", "上一段说纸是旧的", "坊名前后要一致"]);
+  });
+
+  it("两章混在一行：每行照旧「名字 — 依据」", async () => {
+    stub([
+      [
+        prose("a", "s1", 0, "被潮气浸透一角", "被雨气浸透了半边", "雨下了一夜"),
+        prose("m", "s1", 1, "被墨点过", "被人用墨涂过", "名册要有涂改的痕迹", "c2"),
+        prose("c", "s1", 2, "南市方向有火光", "南边坊里有火光", "坊名前后要一致"),
+      ],
+    ]);
+    open();
+    await waitFor(() => expect(rows()).toHaveLength(1));
+    const row = rows()[0];
+    await waitFor(() =>
+      expect(within(row).getByText("正文修改：第3章 青绫纸 ×2；第2章 名册")).toBeInTheDocument(),
+    );
+    expect(lines(row)).toEqual([
+      "第3章 青绫纸 — 雨下了一夜",
+      "第2章 名册 — 名册要有涂改的痕迹",
+      "第3章 青绫纸 — 坊名前后要一致",
+    ]);
   });
 
   it("设定卡描述：概念两条 + 关系两条 → 两行（类名不同就是不同的堆）", async () => {

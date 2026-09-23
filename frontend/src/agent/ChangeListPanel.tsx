@@ -1930,7 +1930,9 @@ export function groupStatusSentence(statuses: readonly ChangeStatus[]): string {
  *
  * - 抬头 `新资料卡：A；B；C……还有 N 条`（`fitNames` 的口径：摆出来的 + 还有的 = 这一类一共几条）；
  * - 下面最多 5 行「名字 — 依据」，依据就是那条提议的 `rationale`，截成一行；多出来的写「还有 N 条」——
- *   这就是作者说的「最基本的内容，比如依据」；
+ *   这就是作者说的「最基本的内容，比如依据」。**这一行底下每一条都是同一个名字**（抬头已经写成「第3章 青绫纸 ×3」）时，
+ *   每行只写依据：~~三行都是「第3章 青绫纸 — 依据」~~，章名在抬头里已经有了（CONTROL 2026-09-23）。混了别的名字（一行里两章）
+ *   就每行照旧「名字 — 依据」：名字是拿来对上「这一句依据说的是哪一章」的，只留一部分，剩下那几行就对不上了；
  * - 一句状态（`groupStatusSentence`），不展开也知道里面还有没有要拿主意的。
  *
  * 读的是**活的清单**：名字可能被作者改过（`editedByAuthor`），状态更是一直在变。
@@ -1942,6 +1944,10 @@ function GroupSummary({ items, work }: { items: ChangeItemView[]; work: WorkText
     name === null ? null : { name, items, ...fitNames(parts.map((one) => one?.subject ?? null)) };
   const shown = items.slice(0, SUMMARY_LINES);
   const more = items.length - shown.length;
+  const subjects = parts.map((one) => one?.subject ?? null);
+  /** 整行一个名字（抬头是「X ×N」）：每行不再重复它。 */
+  const oneName =
+    subjects.length > 1 && subjects[0] !== null && subjects.every((one) => one === subjects[0]);
   return (
     <div data-proposal-group-summary="">
       {row !== null && (
@@ -1950,14 +1956,22 @@ function GroupSummary({ items, work }: { items: ChangeItemView[]; work: WorkText
       <ul className="mt-1 space-y-0.5">
         {shown.map((item, index) => {
           const label = parts[index]?.subject ?? parts[index]?.name ?? "";
+          const why = item.rationale.trim();
           return (
             <li
               key={item.id}
               data-proposal-group-line=""
               className="truncate text-[12px] leading-5 text-[#81766d]"
             >
-              <span className="text-[#5a5149]">{label}</span>
-              {item.rationale.trim() !== "" && <span> — {item.rationale.trim()}</span>}
+              {/* 没写依据的那一条照旧摆名字：只写依据时它会是一行空白。 */}
+              {oneName && why !== "" ? (
+                <span>{why}</span>
+              ) : (
+                <>
+                  <span className="text-[#5a5149]">{label}</span>
+                  {why !== "" && <span> — {why}</span>}
+                </>
+              )}
             </li>
           );
         })}
