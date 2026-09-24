@@ -49,7 +49,7 @@ import {
 } from "../history/restoreNotice";
 import { conceptGhostsOf, ghostsAfter, liveShadowOf, NO_SHADOW, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
-import { LiveFields, LiveGhostCard, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { LiveFields, LiveGhostCapsule, LiveGhostCard, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { MaterialCardLayout } from "./CardLayout";
 import { ProposedCard } from "./ProposedCard";
 import { useSession } from "../session";
@@ -70,7 +70,7 @@ import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
-import { VolumesSurface, outlineDocumentOf } from "./VolumesWorkbench";
+import { VolumesSurface, outlineDocumentKey, outlineDocumentOf } from "./VolumesWorkbench";
 import {
   ChangePreviewBanner,
   WriteSurface,
@@ -1513,14 +1513,57 @@ function PlanWorkbench() {
    * `UnifiedSidebar`~~——作者 2026-09-23：「全屏时协作栏和两边的侧边栏都应该留着」。
    */
   const [outlineDocument, setOutlineDocument] = useState<string | null>(null);
+  /**
+   * live 正看着的那一条要开哪一篇单编（章纲 / 卷纲修改，提议卡 fe-newkinds）；`null` = 这一条不是纲。`liveTarget.ts` 的落点说了
+   * 「想开哪一篇」，开不开在这里定（作者这一次 live 里缩小过就不开，`session.liveOutlineOverview`）。
+   */
+  const livePlace = session.liveTarget?.place;
+  const liveOutlineKey =
+    livePlace !== undefined && livePlace.page === "plan" && livePlace.planPane === "volumes" && livePlace.outline !== null
+      ? outlineDocumentKey(livePlace.outline.scope, livePlace.outline.id)
+      : null;
+  /** 渲染这一拍的 `liveOutlineKey`：单编被关掉的那一下拿它判「是不是作者看着一条纲的时候自己缩小的」。 */
+  const liveOutlineKeyRef = useRef(liveOutlineKey);
+  liveOutlineKeyRef.current = liveOutlineKey;
   const chapterDocumentMode = useDocumentEditorMode({
     documentId: outlineDocument,
-    onDocumentIdChange: setOutlineDocument,
+    onDocumentIdChange: (id) => {
+      /*
+        作者看着一条章纲 / 卷纲修改的时候自己缩小回总览（收起那一颗、Esc）：这一次 live 里尊重他，下一条纲不再拽回单编（09-23
+        定的口径）。live 自己走开时收回单编那一下不算——那时正看着的已经不是纲（`liveOutlineKey` 是 `null`），见下面那个 effect；
+        换页那一下（`useDocumentEditorMode` 的 `active` 落回 `false`）同理。
+      */
+      if (id === null && liveOutlineKeyRef.current !== null) session.noteLiveOutlineOverview();
+      setOutlineDocument(id);
+    },
     documentExists:
       outlineDocumentOf(currentWork, outlineDocument) !== undefined,
     active: session.surface === "plan" && session.planPane === "volumes",
     flushWrites: session.flushOutlineWrites,
   });
+  /**
+   * live 替作者开的那一篇、和开之前停在哪一篇。**走开就还原**（派单：「退出 / 走开恢复」）：下一条不是纲、或者退出了 live，
+   * 单编还开着 live 开的那一篇，就退回开之前那一篇（之前在总览就收起）。作者中途自己换了篇，那是他的选择，不动。
+   */
+  const liveOpenedRef = useRef<{ key: string; before: string | null } | null>(null);
+  useEffect(() => {
+    if (liveOutlineKey !== null) {
+      if (session.liveOutlineOverview || outlineDocument === liveOutlineKey) return;
+      // 连着看两篇纲：「之前」还是第一次开之前那一篇（`null` 是真值——之前在总览——不能拿 `??` 兜）。
+      const held = liveOpenedRef.current;
+      liveOpenedRef.current = { key: liveOutlineKey, before: held === null ? outlineDocument : held.before };
+      if (outlineDocument === null) chapterDocumentMode.openDocument(liveOutlineKey);
+      else chapterDocumentMode.switchDocument(liveOutlineKey);
+      return;
+    }
+    const opened = liveOpenedRef.current;
+    if (opened === null) return;
+    liveOpenedRef.current = null;
+    if (outlineDocument !== opened.key) return;
+    if (opened.before === null) chapterDocumentMode.closeDocument();
+    else chapterDocumentMode.switchDocument(opened.before);
+    // 只由「正看着哪一篇纲」和「作者缩小过没有」驱动；`outlineDocument` 在里面读的是这一拍的值。
+  }, [liveOutlineKey, session.liveOutlineOverview]); // eslint-disable-line react-hooks/exhaustive-deps
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragSlot, setDragSlot] = useState<number | null>(null);
   const [dragPreview, setDragPreview] = useState<{ nodeId: string; x: number; y: number } | null>(null);
@@ -1570,6 +1613,13 @@ function PlanWorkbench() {
       return "bg-white text-[#756b62] ring-2 ring-[#c8b9a8]";
     return "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]";
   };
+  /**
+   * 线那一栏该画的影子（提议卡 fe-newkinds：故事线四类）。**同一份算法**（`liveShadow.ts`），和章树、大纲页那几处一样：原位的胶囊
+   * 罩红 / 改名逐字，新位置插一颗绿影胶囊。
+   */
+  const lineShadow = liveShadowOf(session.liveLayers, { in: "storyLines" }, (id) =>
+    currentWork.lines.find((one) => one.id === id)?.title,
+  );
   const goToLine = (lineId: string) => {
     session.setLineId(lineId);
     session.setPlanFocus(null);
@@ -1689,7 +1739,13 @@ function PlanWorkbench() {
       {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
           一条线」的记号，给它一个点，它就成了名单上的第 N+1 条线。 */}
       <button type="button" aria-pressed={railLineId === null} onClick={() => setRailFilter(null)} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${capsuleTone(null)}`}>全部</button>
-      {currentWork.lines.map((line) => <button key={line.id} type="button" aria-pressed={railLineId === line.id} onClick={() => { setRailFilter(line.id); goToLine(line.id); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${capsuleTone(line.id)}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} />{line.title}</button>)}</div>
+      {/* 排在最前面的绿影（`afterId` 为 null）：摆在「全部」后面、第一条线前面。 */}
+      {ghostsAfter(lineShadow, null).map((ghost, at) => <LiveGhostCapsule key={`line-ghost-front-${at}`} ghost={ghost} />)}
+      {currentWork.lines.map((line) => {
+        const mark = lineShadow.rows[line.id];
+        /* 有影子时换掉胶囊自己的底色和描边（两套底色摆在一个元素上，谁赢由样式表的先后说了算，不由这里说）。 */
+        return <Fragment key={line.id}><button type="button" data-live-mark={mark?.of} aria-pressed={railLineId === line.id} onClick={() => { setRailFilter(line.id); goToLine(line.id); }} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${mark === undefined ? capsuleTone(line.id) : `${liveMarkClass(mark)} text-[#756b62]`}`}><span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: line.color }} /><LiveName mark={mark} title={line.title} />{liveMarkLabel(mark) !== undefined && <span className="rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{liveMarkLabel(mark)}</span>}</button>{ghostsAfter(lineShadow, line.id).map((ghost, at) => <LiveGhostCapsule key={`line-ghost-${line.id}-${at}`} ghost={ghost} />)}</Fragment>;
+      })}</div>
       {/* 建线的常驻入口（AC3）。同一个控件也摆在空包的结构树里，见 `Onboarding.tsx`。 */}
       <NewStoryLineField className="mb-4" />
       {shownLines.map((line) => <section key={line.id} className="mb-7"><div className="group mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]"><span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: line.color }} /><span className="min-w-0 truncate">{line.title}</span><span className="text-[11px] font-normal text-[#aaa095]">{currentWork.nodes.filter((node) => node.lineId === line.id).length}</span>

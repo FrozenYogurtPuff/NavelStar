@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { diffChars, markClass } from "../diff";
 import { manuscriptCharacterCount } from "../manuscript";
 import { chapterLabel, volumeBuckets } from "../model";
 import type { Chapter, Volume, Work } from "../types";
@@ -10,7 +11,27 @@ import {
   FullscreenIcon,
   type DocumentEditorController,
 } from "./DocumentEditorMode";
-import { LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { LiveGhostCapsule, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { PreviewManuscript } from "./PreviewManuscript";
+
+/**
+ * 总览里那一行的章纲 / 卷纲换成 diff（提议卡 fe-newkinds）：live 正看着这一篇纲的修改、作者又缩小回了总览（这一次 live 里不再拽回
+ * 单编），那一行照样画红删绿增——和单编里那一份（`PreviewManuscript`）同一套颜色（`diff.ts` 的 `markClass`）、同一个逐字函数。
+ *
+ * **整块换掉那个框，不是盖一层**，理由同 `PreviewManuscript` 抬头；也就打不进字——预览里敲的字没有地方接得住，派单要的是
+ * 「章纲编辑锁住」。
+ */
+function OutlineDiff({ before, after, className }: { before: string; after: string; className: string }) {
+  return (
+    <div data-live-outline="" className={`whitespace-pre-wrap ${className}`}>
+      {diffChars(before, after).map((part, at) => (
+        <span key={at} className={markClass(part.kind)}>
+          {part.text}
+        </span>
+      ))}
+    </div>
+  );
+}
 
 /**
  * 单编模式开着的是哪一篇：`chapter:<章 id>` 或 `volume:<卷 id>`。
@@ -43,6 +64,15 @@ export function outlineDocumentOf(
     return volume === undefined ? undefined : { scope, volume };
   }
   return undefined;
+}
+
+/**
+ * 单编里那一篇正被 live 看着（章纲 / 卷纲修改，提议卡 fe-newkinds）：编辑区整块换成 diff、锁住编辑（`DocumentEditorMode` 留给
+ * 「预览一条提议」的 `body` / `readOnly`）。diff 用的是正文那一套（`PreviewManuscript`），同一份字号、同一份红绿。
+ */
+function outlinePreview(preview: { before: string; after: string } | null): { body?: ReactNode; readOnly?: boolean } {
+  if (preview === null) return {};
+  return { body: <PreviewManuscript before={preview.before} after={preview.after} />, readOnly: true };
 }
 
 /**
@@ -101,6 +131,26 @@ export function VolumesSurface({
   /** 这一行现在叫什么。挪动那几类的绿影画的是同一条记录，名字跟着真实那一份走。 */
   const nameOf = (id: string): string | undefined =>
     work.chapters.find((one) => one.id === id)?.title;
+  /**
+   * 快速道上卷的影子（提议卡 fe-newkinds：卷那四类）。同一份算法（`liveShadow.ts`）：原位的卷罩红 / 改名逐字，新位置插一行绿影。
+   * 画在左边那条快速道上（胶囊那一排和下面按卷分的那几段抬头），那是派单说的落点。
+   */
+  const volumeShadow = liveShadowOf(liveLayers, { in: "volumes" }, (id) =>
+    work.volumes.find((one) => one.id === id)?.title,
+  );
+  /**
+   * live 正看着的那一条章纲 / 卷纲修改：哪一篇、改前改后（`LivePaint` 的 `value` 那一支）。单编里整块换成 diff，总览里那一行也换，
+   * 两处都打不进字（章纲编辑锁住）。`null` = 这一条不是纲。
+   */
+  const liveOutline = (() => {
+    if (liveTarget === null) return null;
+    const place = liveTarget.place;
+    if (place.page !== "plan" || place.planPane !== "volumes" || place.outline === null) return null;
+    if (liveTarget.paint.of !== "value") return null;
+    return { ...place.outline, before: liveTarget.paint.before, after: liveTarget.paint.after };
+  })();
+  const liveOutlineOf = (scope: "chapter" | "volume", id: string) =>
+    liveOutline !== null && liveOutline.scope === scope && liveOutline.id === id ? liveOutline : null;
 
   /**
    * 那些编辑框，按 `scope:id` 索引 —— 跳过来的那一次要滚到哪一行、把光标放进谁，
@@ -331,6 +381,7 @@ export function VolumesSurface({
           documentMode.markDocumentChanged();
         }}
         onBlur={documentMode.flushDocumentWrites}
+        {...outlinePreview(liveOutlineOf("chapter", chapter.id))}
       />
     );
   } else if (openDocument?.scope === "volume") {
@@ -358,6 +409,7 @@ export function VolumesSurface({
           documentMode.markDocumentChanged();
         }}
         onBlur={documentMode.flushDocumentWrites}
+        {...outlinePreview(liveOutlineOf("volume", volume.id))}
       />
     );
   }
@@ -430,23 +482,48 @@ export function VolumesSurface({
         >
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <Kicker className="mr-1 text-[#a0958a]">卷</Kicker>
-            {buckets.map((bucket) => (
-              <button
-                key={bucket.key}
-                type="button"
-                disabled={documentKey !== null && bucket.volume === null}
-                onClick={() => pickVolume(bucket.key, bucket.volume)}
-                className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${collapsed.has(bucket.key) ? "bg-white/50 text-[#a99f95] ring-1 ring-[#e9e3db] hover:ring-[#c8b9a8]" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}
-              >
-                <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
-                {bucket.title}
-              </button>
+            {/* 排在最前面的绿影（`afterId` 为 null）：第一卷前面。 */}
+            {ghostsAfter(volumeShadow, null).map((ghost, at) => (
+              <LiveGhostCapsule key={`volume-ghost-front-${at}`} ghost={ghost} />
             ))}
+            {buckets.map((bucket) => {
+              const mark = bucket.volume === null ? undefined : volumeShadow.rows[bucket.volume.id];
+              return (
+                <Fragment key={bucket.key}>
+                  <button
+                    type="button"
+                    data-live-mark={mark?.of}
+                    disabled={documentKey !== null && bucket.volume === null}
+                    onClick={() => pickVolume(bucket.key, bucket.volume)}
+                    className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition disabled:cursor-default disabled:opacity-50 ${mark !== undefined ? `${liveMarkClass(mark)} text-[#756b62]` : collapsed.has(bucket.key) ? "bg-white/50 text-[#a99f95] ring-1 ring-[#e9e3db] hover:ring-[#c8b9a8]" : "bg-white text-[#756b62] ring-1 ring-[#e4ddd5] hover:ring-[#c8b9a8]"}`}
+                  >
+                    <span className="h-1.5 w-1.5 rounded-full bg-[#d79a35]" />
+                    <LiveName mark={mark} title={bucket.title} />
+                    {liveMarkLabel(mark) !== undefined && (
+                      <span className="rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{liveMarkLabel(mark)}</span>
+                    )}
+                  </button>
+                  {bucket.volume !== null &&
+                    ghostsAfter(volumeShadow, bucket.volume.id).map((ghost, at) => (
+                      <LiveGhostCapsule key={`volume-ghost-${bucket.key}-${at}`} ghost={ghost} />
+                    ))}
+                </Fragment>
+              );
+            })}
           </div>
 
-          {buckets.map((bucket) => (
-            <section key={bucket.key} className="mb-7">
-              <div className="mb-2.5 flex items-center gap-2 px-1 text-[13px] font-semibold text-[#504840]">
+          {ghostsAfter(volumeShadow, null).map((ghost, at) => (
+            <LiveGhostRow key={`volume-row-ghost-front-${at}`} ghost={ghost} indent="px-2" />
+          ))}
+          {buckets.map((bucket) => {
+            const mark = bucket.volume === null ? undefined : volumeShadow.rows[bucket.volume.id];
+            return (
+            <Fragment key={bucket.key}>
+            <section className="mb-7">
+              <div
+                data-live-mark={mark?.of}
+                className={`mb-2.5 flex items-center gap-2 rounded-md px-1 text-[13px] font-semibold text-[#504840] ${liveMarkClass(mark)}`}
+              >
                 <span className="h-2 w-2 shrink-0 rounded-full bg-[#d79a35]" />
                 <button
                   type="button"
@@ -459,8 +536,13 @@ export function VolumesSurface({
                   onClick={() => pickVolume(bucket.key, bucket.volume)}
                   className={`min-w-0 flex-1 truncate rounded-md text-left transition hover:text-[#9a5a00] disabled:cursor-default disabled:hover:text-inherit ${bucket.volume !== null && isOpen("volume", bucket.volume.id) ? "bg-white px-2 py-0.5 shadow-sm ring-1 ring-[#ded4c9]" : ""}`}
                 >
-                  {bucket.title}
+                  <LiveName mark={mark} title={bucket.title} />
                 </button>
+                {liveMarkLabel(mark) !== undefined && (
+                  <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] font-normal text-[#7d7268]">
+                    {liveMarkLabel(mark)}
+                  </span>
+                )}
                 <span className="shrink-0 text-[11px] font-normal text-[#aaa095]">
                   {bucket.chapters.length}
                 </span>
@@ -483,7 +565,13 @@ export function VolumesSurface({
                 <p className="px-2 text-[12px] text-[#a0958a]">还没有章。</p>
               )}
             </section>
-          ))}
+            {bucket.volume !== null &&
+              ghostsAfter(volumeShadow, bucket.volume.id).map((ghost, at) => (
+                <LiveGhostRow key={`volume-row-ghost-${bucket.key}-${at}`} ghost={ghost} indent="px-2" />
+              ))}
+            </Fragment>
+            );
+          })}
         </aside>
       )}
 
@@ -568,7 +656,14 @@ export function VolumesSurface({
             </div>
 
             {/* 「未分卷」是一个虚构的分组、不是一个卷，它没有卷纲可写。 */}
-            {!folded && volume !== null && (
+            {!folded && volume !== null && liveOutlineOf("volume", volume.id) !== null && (
+              <OutlineDiff
+                before={liveOutlineOf("volume", volume.id)?.before ?? ""}
+                after={liveOutlineOf("volume", volume.id)?.after ?? ""}
+                className="mt-3 min-h-24 w-full rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-6 text-[#5f554c]"
+              />
+            )}
+            {!folded && volume !== null && liveOutlineOf("volume", volume.id) === null && (
               <textarea
                 ref={holdBox(`volume:${volume.id}`)}
                 aria-label={`卷纲 · ${volume.title}`}
@@ -667,6 +762,13 @@ export function VolumesSurface({
                     </div>
                     {/* `aria-label` 读屏念出来是一句孤零零的话，旁边没有号可借；
                         章名为空时 `chapter.title` 会让它念成「章纲 · 」然后没了。 */}
+                    {liveOutlineOf("chapter", chapter.id) !== null ? (
+                      <OutlineDiff
+                        before={liveOutlineOf("chapter", chapter.id)?.before ?? ""}
+                        after={liveOutlineOf("chapter", chapter.id)?.after ?? ""}
+                        className="mt-2 min-h-20 w-full rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c]"
+                      />
+                    ) : (
                     <textarea
                       ref={holdBox(`chapter:${chapter.id}`)}
                       aria-label={`章纲 · ${chapterLabel(work, chapter.id)}`}
@@ -682,6 +784,7 @@ export function VolumesSurface({
                       placeholder="这一章要发生什么……"
                       className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
                     />
+                    )}
                   </div>
                   {/* 排在这一章后面的绿影。 */}
                   {ghostsAfter(shadow, chapter.id).map((ghost, at) => (

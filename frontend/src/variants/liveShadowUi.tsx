@@ -312,3 +312,26 @@ export function LiveGhostCard({ ghost }: { ghost: LiveGhost }) {
     </LiveHit>
   );
 }
+
+/**
+ * 新位置那一颗绿影胶囊：故事计划页线那一栏、大纲页快速道上那一排胶囊的形状（提议卡 fe-newkinds）。
+ *
+ * 和 `LiveGhostRow` / `LiveGhostCard` 是**同一件事的第三个形状**——胶囊要排在真实的胶囊中间、和它们一样高，摆成一整行就把
+ * 那一排撑散了。红绿两色、「挪到这里 / 提议新增」那句话、以及「不可点、不进 tab 顺序、没有任何写入口」三样一字不差：同一条
+ * 提议在几处该长得像同一件事。新添的线带着提议里那一格颜色（`LiveGhost.color`），和真实的胶囊一样在名字前面摆一个点。
+ */
+export function LiveGhostCapsule({ ghost }: { ghost: LiveGhost & LiveFaint }) {
+  const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  return (
+    <LiveHit
+      ghost={ghost.title}
+      className={`inline-flex items-center gap-1.5 rounded-full border border-dashed ${tone} px-3 py-1.5 text-[12px] text-[#2f6b41]`}
+    >
+      {ghost.color !== undefined && (
+        <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: ghost.color }} />
+      )}
+      {ghost.title}
+      <span className="rounded bg-white/70 px-1 text-[11px]">{ghost.moved ? "挪到这里" : "提议新增"}</span>
+    </LiveHit>
+  );
+}

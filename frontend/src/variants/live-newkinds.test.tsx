@@ -1,0 +1,279 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView } from "../api/writes";
+import { work } from "../fixture";
+import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
+import { SessionProvider, useSession, type Session } from "../session";
+import { reloadCollabSettings } from "../settings/collabStore";
+import type { Work } from "../types";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+import { workTextOf } from "./VariantAWrite";
+
+/**
+ * Live 预览里的提议卡 fe-newkinds 那十类（派单第 3 条）：
+ *
+ * - 章纲 / 卷纲修改：**默认用单编（全屏）看**——切到故事计划页的大纲那一格、开那一章 / 那一卷的单编，编辑区换成 diff、章纲
+ *   改不动；作者这一次 live 里自己缩小回总览了，下一条纲不再拽回单编，总览里那一行照样画 diff；走开（下一条不是纲、退出 live）
+ *   单编还原。
+ * - 故事线、卷：影子画在对应的列表上——线在故事计划页线那一栏的胶囊上，卷在大纲页左边那条快速道上。
+ *
+ * 从 `session` 那一头进去（同 `live-structure.test.tsx`）：落点是真的 `liveTargetOf`、影子是真的 `liveShadow.ts`、屏幕是真的
+ * `VariantA`；live 开着（设置里那个勾），队列走 `noteProposalLocated` + `toggleChangePreview`，同 `live-switch.test.tsx`。
+ */
+
+afterEach(() => {
+  restoreScrollProbe();
+  vi.unstubAllGlobals();
+});
+
+const book: Work = {
+  ...work,
+  lines: [...work.lines, { id: "l3", position: work.lines.length, title: "空线", color: "#5b8def" }],
+  volumes: [...work.volumes, { id: "v3", position: work.volumes.length, title: "空卷", outline: "" }],
+};
+
+function stubLiveOn() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/settings/collaboration")) {
+        return new Response(
+          JSON.stringify({ collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: false, liveModeEnabled: true }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    }),
+  );
+}
+
+let current: Session | null = null;
+function Probe() {
+  current = useSession();
+  return null;
+}
+function session(): Session {
+  if (current === null) throw new Error("还没挂上");
+  return current;
+}
+
+async function open() {
+  current = null;
+  stubLiveOn();
+  render(
+    <SessionProvider work={book} initialSurface="write">
+      <Probe />
+      <VariantA />
+    </SessionProvider>,
+  );
+  await act(async () => {
+    await reloadCollabSettings();
+  });
+  await waitFor(() => expect(session().liveEnabled).toBe(true));
+}
+
+function item(id: string, one: Pick<ChangeItemView, "kind" | "target" | "payload" | "base">): ChangeItemView {
+  return {
+    id,
+    setId: "s1",
+    position: 0,
+    rationale: "因为",
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+    ...one,
+  };
+}
+
+function targetOf(one: ChangeItemView): LiveTarget {
+  const target = liveTargetOf(one, workTextOf(session().planWork, session().drafts));
+  if (isUnlocatable(target)) throw new Error(`夹具坏了：定位不住（${target.unlocatable}）`);
+  return target;
+}
+
+/** 这几条排进 live 队列（面板报上来的「定位」），再点第一条进预览。 */
+function queue(items: ChangeItemView[]) {
+  act(() => {
+    items.forEach((one, index) => session().noteProposalLocated(one.id, targetOf(one), null, index, 1));
+  });
+  act(() => session().toggleChangePreview(targetOf(items[0])));
+}
+
+const outline = (id: string, chapterId: string, text: string) =>
+  item(id, {
+    kind: "chapter.outline",
+    target: { chapter_id: chapterId },
+    payload: { outline: text },
+    base: { exists: true, chapter_id: chapterId, outline: book.chapters.find((one) => one.id === chapterId)?.outline ?? "" },
+  });
+
+describe("live · 章纲 / 卷纲修改：默认全屏单编看 diff", () => {
+  it("进 live 自动到故事计划页大纲那一格、开那一章的单编，编辑区是 diff，章纲改不动", async () => {
+    await open();
+    queue([outline("o1", "c3", "沈砚认出了青绫纸。")]);
+
+    await waitFor(() => expect(session().surface).toBe("plan"));
+    expect(session().planPane).toBe("volumes");
+    const pane = await screen.findByRole("region", { name: "第3章章纲文档" });
+    // 编辑区整块换成 diff：绿的是这一条要加的字；编辑器（那个可打字的框）不在了。
+    const added = within(pane).getByText("沈砚认出了青绫纸。");
+    expect(added.className).toContain("bg-[#dff0e2]");
+    expect(within(pane).queryByRole("textbox")).toBeNull();
+  });
+
+  it("作者自己缩小回总览：这一次 live 里下一条纲不再拽回单编，总览里那一行画 diff；退出 live 就不再画", async () => {
+    await open();
+    queue([outline("o1", "c3", "沈砚认出了青绫纸。"), outline("o2", "c2", "名册上多了一个名字。")]);
+    const pane = await screen.findByRole("region", { name: "第3章章纲文档" });
+    fireEvent.click(within(pane).getByRole("button", { name: "退出第3章全屏编辑" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "第3章章纲文档" })).toBeNull());
+    expect(session().liveOutlineOverview).toBe(true);
+    // 总览里第 3 章那一行：框换成 diff。
+    const row3 = document.querySelector<HTMLElement>('[data-outline-row="c3"]');
+    expect(row3?.querySelector("[data-live-outline]")?.textContent).toBe("沈砚认出了青绫纸。");
+
+    act(() => session().liveStep(1));
+    await waitFor(() => expect(session().liveTarget?.itemId).toBe("o2"));
+    // 不拽回单编：第 2 章的单编没开，总览里那一行画 diff。
+    expect(screen.queryByRole("region", { name: "第2章章纲文档" })).toBeNull();
+    await waitFor(() =>
+      expect(
+        document.querySelector<HTMLElement>('[data-outline-row="c2"] [data-live-outline]')?.textContent,
+      ).toContain("名册上多了一个名字。"),
+    );
+
+    act(() => session().liveExit());
+    await waitFor(() => expect(document.querySelector("[data-live-outline]")).toBeNull());
+    expect(session().liveOutlineOverview).toBe(false);
+  });
+
+  it("走开就还原：下一条不是纲，live 开的单编收起来", async () => {
+    await open();
+    queue([
+      outline("o1", "c3", "沈砚认出了青绫纸。"),
+      item("v1r", {
+        kind: "volume.rename",
+        target: { volumeId: "v2" },
+        payload: { volumeId: "v2", title: "卷二 · 旧档" },
+        base: { exists: true, title: "卷二 · 未名" },
+      }),
+    ]);
+    await screen.findByRole("region", { name: "第3章章纲文档" });
+    act(() => session().liveStep(1));
+    await waitFor(() => expect(session().liveTarget?.itemId).toBe("v1r"));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "第3章章纲文档" })).toBeNull());
+    // 走开不算「作者缩小过」。
+    expect(session().liveOutlineOverview).toBe(false);
+  });
+
+  it("卷纲修改同样开那一卷的单编、编辑区是 diff", async () => {
+    await open();
+    queue([
+      item("vo", {
+        kind: "volume.outline",
+        target: { volume_id: "v2" },
+        payload: { outline: "旧档重启那一年。" },
+        base: { exists: true, volume_id: "v2", outline: "" },
+      }),
+    ]);
+    const pane = await screen.findByRole("region", { name: "卷二 · 未名卷纲文档" });
+    expect(within(pane).getByText("旧档重启那一年。").className).toContain("bg-[#dff0e2]");
+    expect(within(pane).queryByRole("textbox")).toBeNull();
+  });
+});
+
+describe("live · 故事线的影子画在故事计划页线那一栏", () => {
+  const lines = () => screen.getByRole("complementary", { name: "故事线" });
+
+  it("故事线新增：落到计划页，主线后面插一颗绿影胶囊（带提议里的颜色）", async () => {
+    await open();
+    queue([
+      item("la", {
+        kind: "story_line.add",
+        target: { after_id: "l1" },
+        payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5LNE", title: "南市火案", color: "#d9822b" },
+        base: { siblings: ["l1", "l2", "l3"] },
+      }),
+    ]);
+    await waitFor(() => expect(session().surface).toBe("plan"));
+    expect(session().planPane).toBe("tree");
+    const ghost = await within(lines()).findByText("南市火案");
+    const capsule = ghost.closest<HTMLElement>("[data-live-ghost]");
+    expect(capsule?.dataset.liveGhost).toBe("南市火案");
+    // 排在「主线」那一颗后面。
+    expect(capsule?.previousElementSibling?.textContent).toContain("主线");
+    expect(within(capsule as HTMLElement).getByText("提议新增")).toBeInTheDocument();
+    // 名字前面那个点是提议里的颜色（`#d9822b`）。
+    const dot = [...(capsule as HTMLElement).querySelectorAll<HTMLElement>("span")].find(
+      (one) => one.style.backgroundColor !== "",
+    );
+    expect(dot?.style.backgroundColor).toBe("rgb(217, 130, 43)");
+  });
+
+  it("故事线删除：那一颗胶囊罩红、写着「要删掉」；改名：逐字 diff", async () => {
+    await open();
+    queue([
+      item("ld", {
+        kind: "story_line.remove",
+        target: { id: "l3" },
+        payload: {},
+        base: { exists: true, title: "空线", color: "#5b8def", position: 2 },
+      }),
+      item("lr", {
+        kind: "story_line.rename",
+        target: { id: "l2" },
+        payload: { title: "北衙旧档" },
+        base: { exists: true, title: "北衙旧案" },
+      }),
+    ]);
+    await waitFor(() => expect(lines().querySelector('[data-live-mark="removed"]')?.textContent).toContain("空线"));
+    expect(lines().querySelector('[data-live-mark="removed"]')?.textContent).toContain("要删掉");
+    act(() => session().liveStep(1));
+    await waitFor(() => expect(lines().querySelector('[data-live-mark="changed"]')).not.toBeNull());
+    // 逐字：「案」划掉（红），「档」加上（绿）。
+    const changed = lines().querySelector<HTMLElement>('[data-live-mark="changed"]') as HTMLElement;
+    expect(within(changed).getByText("案").className).toContain("line-through");
+    expect(within(changed).getByText("档").className).toContain("bg-[#dff0e2]");
+  });
+});
+
+describe("live · 卷的影子画在大纲页的快速道上", () => {
+  const lane = () => screen.getByRole("complementary", { name: "卷与章" });
+
+  it("卷新增：落到大纲页（停在总览），快速道上「卷一」后面一颗绿影胶囊", async () => {
+    await open();
+    queue([
+      item("va", {
+        kind: "volume.add",
+        target: { afterId: "v1" },
+        payload: { volumeId: "01ARZ3NDEKTSV4RRFFQ69G5VOL", afterId: "v1", title: "卷三 · 南市", outline: "" },
+        base: { siblings: ["v1", "v2", "v3"] },
+      }),
+    ]);
+    await waitFor(() => expect(session().planPane).toBe("volumes"));
+    await waitFor(() => expect(lane().querySelectorAll('[data-live-ghost="卷三 · 南市"]').length).toBeGreaterThan(0));
+    const capsule = lane().querySelector<HTMLElement>('[data-live-ghost="卷三 · 南市"]');
+    expect(capsule?.previousElementSibling?.textContent).toContain("卷一 · 青绫");
+    // 停在总览：没有开任何单编。
+    expect(document.querySelector("[data-document-editor-mode]")).toBeNull();
+  });
+
+  it("卷移动：原位那一卷罩红写「挪走」，新位置一颗「挪到这里」", async () => {
+    await open();
+    queue([
+      item("vm", {
+        kind: "volume.move",
+        target: { volumeId: "v3" },
+        payload: { volumeId: "v3", afterId: null },
+        base: { siblings: ["v1", "v2", "v3"] },
+      }),
+    ]);
+    await waitFor(() => expect(lane().querySelector('[data-live-mark="removed"]')).not.toBeNull());
+    expect(lane().querySelector('[data-live-mark="removed"]')?.textContent).toContain("挪走");
+    const moved = lane().querySelector<HTMLElement>('[data-live-ghost="空卷"]');
+    expect(moved?.textContent).toContain("挪到这里");
+  });
+});

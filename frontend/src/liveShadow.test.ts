@@ -1349,3 +1349,89 @@ describe("叠加 · 前面走过的那几处留在屏幕上", () => {
     expect(fields.map((one) => [one.after, one.faint])).toEqual([["夜巡", true]]);
   });
 });
+
+/* ==========================================================================
+ * 提议卡 fe-newkinds：故事线、卷（全书各一列，没有分组这一维）
+ * ========================================================================== */
+
+describe("故事线、卷", () => {
+  const lineNameOf = (id: string): string | undefined => ({ l1: "主线", l2: "北衙旧案" })[id];
+  const volumeNameOf = (id: string): string | undefined => ({ v1: "卷一 · 青绫", v2: "卷二 · 未名" })[id];
+  const lines: LiveGroup = { in: "storyLines" };
+  const volumes: LiveGroup = { in: "volumes" };
+
+  it("故事线新增：主线后面一行绿影，带提议里那一格颜色；卷那一列一行都不画", () => {
+    const target = targetOf(
+      item({
+        kind: "story_line.add",
+        target: { after_id: "l1" },
+        payload: { id: "l9", title: "南市火案", color: "#d9822b" },
+        base: { siblings: ["l1", "l2"] },
+      }),
+      treeWork(),
+    );
+    expect(liveShadowOf(shown(target), lines, lineNameOf)).toEqual({
+      rows: {},
+      ghosts: [{ afterId: "l1", title: "南市火案", note: "", moved: false, color: "#d9822b", faint: false }],
+    });
+    expect(liveShadowOf(shown(target), volumes, volumeNameOf)).toEqual({ rows: {}, ghosts: [] });
+  });
+
+  it("故事线移动：原位罩红（挪走），最前面一行「挪到这里」，挪来的那一条不带颜色格", () => {
+    const target = targetOf(
+      item({ kind: "story_line.move", target: { id: "l2" }, payload: { after_id: null }, base: { siblings: ["l1", "l2"] } }),
+      treeWork(),
+    );
+    expect(liveShadowOf(shown(target), lines, lineNameOf)).toEqual({
+      rows: { l2: { of: "removed", into: null, moved: true, faint: false } },
+      ghosts: [{ afterId: null, title: "北衙旧案", note: "", moved: true, faint: false }],
+    });
+  });
+
+  it("故事线修改：那一行上线名逐字 diff；删除：那一行罩红", () => {
+    const renamed = targetOf(
+      item({ kind: "story_line.rename", target: { id: "l2" }, payload: { title: "北衙旧档" }, base: { exists: true, title: "北衙旧案" } }),
+      treeWork(),
+    );
+    expect(liveShadowOf(shown(renamed), lines, lineNameOf).rows.l2).toEqual({
+      of: "changed",
+      fields: [{ key: "title", label: "线名", before: "北衙旧案", after: "北衙旧档" }],
+      faint: false,
+    });
+    const removed = targetOf(
+      item({ kind: "story_line.remove", target: { id: "l2" }, payload: {}, base: { exists: true, title: "北衙旧案", color: "#5b8def", position: 1 } }),
+      treeWork(),
+    );
+    expect(liveShadowOf(shown(removed), lines, lineNameOf).rows.l2).toEqual({
+      of: "removed",
+      into: null,
+      moved: false,
+      faint: false,
+    });
+  });
+
+  it("卷新增：卷一后面一行绿影；卷移动：原位罩红、新位置一行「挪到这里」；线那一列一行都不画", () => {
+    const added = targetOf(
+      item({
+        kind: "volume.add",
+        target: { afterId: "v1" },
+        payload: { volumeId: "v9", afterId: "v1", title: "卷三 · 南市", outline: "" },
+        base: { siblings: ["v1", "v2"] },
+      }),
+      chapterWork(),
+    );
+    expect(liveShadowOf(shown(added), volumes, volumeNameOf)).toEqual({
+      rows: {},
+      ghosts: [{ afterId: "v1", title: "卷三 · 南市", note: "", moved: false, faint: false }],
+    });
+    expect(liveShadowOf(shown(added), lines, lineNameOf)).toEqual({ rows: {}, ghosts: [] });
+    const moved = targetOf(
+      item({ kind: "volume.move", target: { volumeId: "v2" }, payload: { volumeId: "v2", afterId: null }, base: { siblings: ["v1", "v2"] } }),
+      chapterWork(),
+    );
+    expect(liveShadowOf(shown(moved), volumes, volumeNameOf)).toEqual({
+      rows: { v2: { of: "removed", into: null, moved: true, faint: false } },
+      ghosts: [{ afterId: null, title: "卷二 · 未名", note: "", moved: true, faint: false }],
+    });
+  });
+});

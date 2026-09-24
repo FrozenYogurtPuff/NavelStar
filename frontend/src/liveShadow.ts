@@ -75,6 +75,11 @@ export type LiveGhost = {
   moved: boolean;
   /** 行尾那半截小字（拆 / 合那两类判定层给了：章是「字数 · N 个节拍」，节拍是引文）。没有就是空串。 */
   note: string;
+  /**
+   * 新添一条故事线那一颗绿影胶囊前面的颜色点（提议卡 fe-newkinds）：提议里那一格 `color`。只有「故事线新增」有；挪来的线、别的族
+   * 都不带这一格（挪来的那一条在原位置那颗胶囊上本来就带着它自己的颜色）。
+   */
+  color?: string;
 };
 
 /**
@@ -143,7 +148,13 @@ export type LiveGroup =
    */
   | { in: "relations"; cardId: string }
   /** 写作守则只追加，全书一列。 */
-  | { in: "writingRules" };
+  | { in: "writingRules" }
+  /**
+   * 故事线、卷（提议卡 fe-newkinds）：全书各一列，没有分组这一维（同参考资料）。线画在故事计划页线那一栏的胶囊上，卷画在大纲页
+   * 左边那条快速道上。
+   */
+  | { in: "storyLines" }
+  | { in: "volumes" };
 
 export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
 
@@ -459,7 +470,14 @@ function fieldsShadow(
   if (from !== null) rows[subject] = { of: "removed", into: null, moved };
   const ghosts: LiveGhost[] = [];
   if (to !== null && inGroup(to, group)) {
-    ghosts.push({ afterId: afterIdOf(to), title: ghostTitle(subject, after, to, moved, nameOf), note: "", moved });
+    const color = to.in === "storyLines" && !moved ? valueOf(after, "color") : null;
+    ghosts.push({
+      afterId: afterIdOf(to),
+      title: ghostTitle(subject, after, to, moved, nameOf),
+      note: "",
+      moved,
+      ...(color === null ? {} : { color }),
+    });
   }
   return { rows, ghosts };
 }
@@ -542,6 +560,8 @@ const NAME_FIELD: Record<string, string> = {
   materials: "title",
   concepts: "title",
   writingRules: "text",
+  storyLines: "title",
+  volumes: "title",
 };
 
 function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
@@ -555,6 +575,8 @@ function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
   if (slot.in === "materials" && group.in === "materials") return true;
   if (slot.in === "concepts" && group.in === "concepts") return true;
   if (slot.in === "writingRules" && group.in === "writingRules") return true;
+  if (slot.in === "storyLines" && group.in === "storyLines") return true;
+  if (slot.in === "volumes" && group.in === "volumes") return true;
   // 两端都算：同一条关系在「沈砚」那张卡和「巡夜司」那张卡上各画一次。
   if (slot.in === "relations" && group.in === "relations") {
     return slot.aId === group.cardId || slot.bId === group.cardId;
@@ -571,7 +593,9 @@ function afterIdOf(slot: LiveSlot): string | null {
     slot.in === "beats" ||
     slot.in === "planNodes" ||
     slot.in === "timePoints" ||
-    slot.in === "materials"
+    slot.in === "materials" ||
+    slot.in === "storyLines" ||
+    slot.in === "volumes"
     ? slot.afterId
     : null;
 }

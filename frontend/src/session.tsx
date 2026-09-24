@@ -306,6 +306,16 @@ export type Session = {
    */
   liveActive: boolean;
   /**
+   * 作者**这一次**预览里自己把章纲 / 卷纲的单编缩小回总览过（提议卡 fe-newkinds）。
+   *
+   * 看一条章纲 / 卷纲修改时默认用单编（全屏）看（作者 09-23：「在切换到章纲/卷纲编辑diff预览的时候默认用全屏方式预览」）；
+   * 作者缩小回总览了，这一次 live 里就尊重他，下一条章纲不再拽回单编（09-23 定的口径），总览里那一行照样画 diff。**记在会话
+   * 上、不记在大纲那一格里**：live 跳到别的页再回来，那一格卸掉又挂上，这件事得还在。预览一关就清（`liveActive` 落回 `false`）。
+   */
+  liveOutlineOverview: boolean;
+  /** 作者在一条章纲 / 卷纲修改的单编上按了缩小（或 Esc）。见 `liveOutlineOverview`。 */
+  noteLiveOutlineOverview: () => void;
+  /**
    * 正画着 diff，所以作品这会儿改不动。
    *
    * **它就是 `liveIsLocked(live)`，全仓只有这一个判据**（`liveMode.ts` 抬头写了为什么
@@ -1699,6 +1709,11 @@ function SessionState({
   const [live, setLive] = useState<LiveState<LiveShot>>(() =>
     liveInit<LiveShot>(currentLiveModeEnabled()),
   );
+  /** 见 `Session.liveOutlineOverview`。预览一关就清：下一次进来，章纲那一条照旧先用单编看。 */
+  const [liveOutlineOverview, setLiveOutlineOverview] = useState(false);
+  useEffect(() => {
+    if (!live.active) setLiveOutlineOverview(false);
+  }, [live.active]);
   /** 同一 tick 里连着两下（比如换章那一下紧跟着点开另一条）都要落在最新那一份上。 */
   const liveRef = useRef(live);
   /** live 自己选中的那一拍（见 `runLive` 里收摊那一段）。作者自己选的不记在这里。 */
@@ -6339,6 +6354,8 @@ function SessionState({
       liveLayers,
       liveEnabled: live.enabled,
       liveActive: live.active,
+      liveOutlineOverview,
+      noteLiveOutlineOverview: () => setLiveOutlineOverview(true),
       liveLocked: liveIsLocked(live),
       liveNav,
       liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
@@ -7021,6 +7038,7 @@ function SessionState({
       changePreview,
       live,
       liveLayers,
+      liveOutlineOverview,
       liveNav,
       liveVersionNav,
       // 胶囊上那几颗批阅按钮：登记晚于进入预览那一拍到时，靠它让各处拿到新的一份（见 `liveDeck` 上那一段）。
