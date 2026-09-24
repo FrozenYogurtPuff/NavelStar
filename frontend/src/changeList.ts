@@ -185,6 +185,11 @@ export type ChapterNow = {
   beats: string[];
   /** 有没有引用的任何一端落在这一章。同上。 */
   hasTextRefs: boolean;
+  /**
+   * 这一章现在的章纲（提议卡 fe-newkinds 的 `chapter.outline` 要比它）。**屏幕上那一份**——作者刚在大纲页敲进去、还压在合并器
+   * 里的也算，同 `chapters` 那张正文表的口径。空串就是「还没写」（`Chapter.outline`）。
+   */
+  outline: string;
 };
 
 /**
@@ -218,19 +223,43 @@ export type MaterialNow = {
 };
 
 /**
- * 一卷现在的样子。**只有名字**：这一族今天拿它做两件事——把「所在卷」那一格的 id 翻成
- * 卷名，以及回答「这一卷还在不在」（`chapter.add` 判 `missing`）。
+ * 一卷现在的样子。~~**只有名字**~~：这一族原来拿它做两件事——把「所在卷」那一格的 id 翻成卷名，以及回答「这一卷还在不在」
+ * （`chapter.add` 判 `missing`）；提议卡 fe-newkinds 接上卷那四类和卷纲之后，多要卷纲、全书卷的先后和卷里有几章。
  *
  * 卷内那一组章的先后**不在这里**：那是 `ChapterNow.siblings` 的事。两张表各答各的，
  * 理由同上面「是五张表，不是一张」那一段。
  */
-export type VolumeNow = { id: string; title: string };
+export type VolumeNow = {
+  id: string;
+  title: string;
+  /** 卷纲，屏幕上那一份（同 `ChapterNow.outline`）。`volume.outline` 比它。 */
+  outline: string;
+  /** 全书卷那一组里排在它前面的那一卷；`null` 是排在最前。换算只有 `model.ts` 一份（`afterIdByPosition`）。 */
+  afterId: string | null;
+  /** 全书卷的完整顺序，含它自己。`volume.move` 的请求体要的就是这一串。 */
+  siblings: string[];
+  /** 这一卷里现在有几章。删卷只删空卷（后端 `delete_volume`），`volume.remove` 与撤回「卷新增」都要问它。 */
+  chapterCount: number;
+};
 
 /**
- * 一根脉络现在的样子。**只有名字**：这一族拿它做的唯一一件事，是把「所属脉络」那一格的
- * id 翻成作者认得的字。
+ * 一根脉络现在的样子。~~**只有名字**~~：原来拿它做的唯一一件事，是把「所属脉络」那一格的 id 翻成作者认得的字；提议卡
+ * fe-newkinds 接上故事线那四类之后，多要颜色、全书线的先后和线下有几个节点。
  */
-export type StoryLineNow = { id: string; title: string };
+export type StoryLineNow = {
+  id: string;
+  title: string;
+  color: string;
+  /** 全书线那一组里排在它前面的那一条；`null` 是排在最前。 */
+  afterId: string | null;
+  /** 全书线的完整顺序，含它自己。`story_line.move` 的请求体要的就是这一串。 */
+  siblings: string[];
+  /**
+   * 这条线下现在挂着几个计划节点。**删线会连节点一起删**（后端 `delete_story_line`），所以 `story_line.remove` 线下有节点
+   * 就不给采纳、撤回「故事线新增」线下挂了节点就撤不回（be 接口说明 §2）。
+   */
+  nodeCount: number;
+};
 
 /**
  * 一张概念卡现在的样子。**只有名字**，理由同上：关系那两端要的就是「它叫什么」。
@@ -549,7 +578,32 @@ export type ChangeApply =
    * 留下的那一个。写入口 `POST /chapters/merge` / `POST /beats/merge` 收的就是这两格。预览那两份结构同拆分，不在这里。
    */
   | { to: "chapterMerge"; chapterIds: string[]; keepChapterId: string }
-  | { to: "beatMerge"; beatIds: string[]; keepBeatId: string };
+  | { to: "beatMerge"; beatIds: string[]; keepBeatId: string }
+  /*
+   * 提议卡 fe-newkinds 的十类（be 接口说明 §1、§2）。键名照各自的 payload：**故事线一族蛇形**（同 `plan.node.*`），**卷一族
+   * 驼峰**（同 `chapter.*`），章纲 / 卷纲蛇形——但这里是这一端的写法，一律驼峰；读 payload 的那一步在各条 `assess` 里。
+   *
+   * 挪动、新增存的都是 `afterId`，不是槽号 / 整组顺序：判定层没有兄弟顺序，也不许有（同 `chapterMove` 那一段）。换成槽号、
+   * 拼整组顺序是接线层采纳那一刻的事。
+   */
+  /** 改一章的章纲 / 一卷的卷纲。`outline` 就是 payload 那一格（作者可能改过），写的是整段。 */
+  | { to: "chapterOutline"; chapterId: string; outline: string }
+  | { to: "volumeOutline"; volumeId: string; outline: string }
+  /** 新添一条故事线。`id` 是后端提议那一刻铸好的，接线层照着建、不重铸（同 `chapterAdd`）；`afterId` 为 `null` 是排在最前。 */
+  | { to: "storyLineAdd"; id: string; afterId: string | null; title: string; color: string }
+  | { to: "storyLineRename"; id: string; title: string }
+  | { to: "storyLineMove"; id: string; afterId: string | null }
+  /**
+   * 删一条故事线。两条路走到它：采纳一条「故事线删除」、撤回一条「故事线新增」。**只在线下没有计划节点时才给**（判定那一层
+   * 管）：`DELETE /story-lines/{id}` 会连节点一起删，那不是这一条提议说的事。
+   */
+  | { to: "storyLineRemove"; id: string }
+  /** 新添一卷。卷纲不空时接线层另发一笔卷纲（`POST /volumes` 不带它，be 接口说明 §2）。 */
+  | { to: "volumeAdd"; volumeId: string; afterId: string | null; title: string; outline: string }
+  | { to: "volumeRename"; volumeId: string; title: string }
+  | { to: "volumeMove"; volumeId: string; afterId: string | null }
+  /** 删一卷（采纳「卷删除」、撤回「卷新增」）。只删空卷，理由同 `storyLineRemove`。 */
+  | { to: "volumeRemove"; volumeId: string };
 
 /**
  * 一张资料卡上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
@@ -673,6 +727,12 @@ export type ChangeVerdict =
       detail: ChangeDetail;
       changedField: string | null;
       apply: ChangeApply | null;
+      /**
+       * **不给采纳的理由，一句人话**（提议卡 fe-newkinds）。只和 `apply: null` 一起出现：删线时线下现在挂着计划节点、删卷时卷里
+       * 现在还有章——提议那一刻是空的，后来挂上了。卡上说的就是这一句（`headline`），不是后端 422 的原文；live 定位不住时
+       * 也说它（`liveTarget.ts`）。没有它的 `apply: null` 仍是拆 / 合那四类，照旧说「原文已变」。
+       */
+      why?: string;
     }
   | { outcome: "unrecognised"; kind: string };
 
@@ -2664,6 +2724,16 @@ const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   // 设定卡那一格，作者在卡上看到的是「设定标题」（`VariantA.tsx` 的 `aria-label`）
   // ——同资料卡那一条，叫「标题」不叫「名字」。
   ["card.add", new Map([["title", "标题"]])],
+  /*
+   * 提议卡 fe-newkinds：卷那几类的名字叫「卷名」、纲叫「卷纲」（共用表里 `outline` 是「章纲」——键名一个人回答不了）；故事线的
+   * 名字叫「线名」。删除那两类那一行的标签是「故事线」「卷」（`lineId` / `volumeId`，见 `assessOwnerRemove`）。
+   */
+  ["volume.add", new Map([["title", "卷名"], ["outline", "卷纲"]])],
+  ["volume.rename", new Map([["title", "卷名"]])],
+  ["volume.remove", new Map([["volumeId", "卷"]])],
+  ["story_line.add", new Map([["title", "线名"]])],
+  ["story_line.rename", new Map([["title", "线名"]])],
+  ["story_line.remove", new Map([["lineId", "故事线"]])],
 ]);
 
 /**
@@ -2758,6 +2828,11 @@ const RECORD_ID_LOOKUP_BY_KIND = new Map<string, Map<string, RecordIdLookup>>([
       ["afterId", (id, work) => work.beat(id)?.title],
     ]),
   ],
+  // 提议卡 fe-newkinds：线与卷的落点各是各的族。
+  ["story_line.add", new Map<string, RecordIdLookup>([["afterId", (id, work) => work.storyLine(id)?.title]])],
+  ["story_line.move", new Map<string, RecordIdLookup>([["afterId", (id, work) => work.storyLine(id)?.title]])],
+  ["volume.add", new Map<string, RecordIdLookup>([["afterId", (id, work) => work.volume(id)?.title]])],
+  ["volume.move", new Map<string, RecordIdLookup>([["afterId", (id, work) => work.volume(id)?.title]])],
 ]);
 
 /**
@@ -4339,6 +4414,322 @@ function beatMergeSubject(
     .join("、");
 }
 
+/* ==========================================================================
+ * 章纲 / 卷纲、故事线、卷（提议卡 fe-newkinds；be 接口说明 §1–§3）
+ * ========================================================================== */
+
+/**
+ * 改纲那两类（`chapter.outline` / `volume.outline`）。
+ *
+ * target `{chapter_id}` / `{volume_id}`（蛇形，照原单），payload `{outline}`（作者可改），base `{exists, chapter_id | volume_id,
+ * outline}`（提议那一刻的纲）。
+ *
+ * 判：那一章 / 那一卷不在 → `missing`；现在的纲 ≠ `base.outline` → `drifted`（「已经变过 · 章纲」），照给采纳——那是作者看过
+ * 之后的决定，同 `chapter.rename`。
+ *
+ * **detail 是文本那一形**（`current` / `proposed` 两段字），不是字段行：卡上两行要的是改后的纲上逐字的淡红淡绿（CONTROL 定），
+ * 纲是一段话，不是一格值。所以这两类的「前→后」走 `TextChange`，和正文那一族同一套画法。
+ */
+function assessOutline(
+  scope: "chapter" | "volume",
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = scope === "chapter" ? "chapter.outline" : "volume.outline";
+  const id = str(target, scope === "chapter" ? "chapter_id" : "volume_id");
+  const proposed = str(payload, "outline");
+  const was = str(base, "outline");
+  if (id === null || id === "" || proposed === null || was === null) return { outcome: "unrecognised", kind };
+  const now = scope === "chapter" ? work.chapter(id)?.outline : work.volume(id)?.outline;
+  if (now === undefined) return textMissing(proposed);
+  const detail = textDetail(now, proposed);
+  const apply: ChangeApply =
+    scope === "chapter"
+      ? { to: "chapterOutline", chapterId: id, outline: proposed }
+      : { to: "volumeOutline", volumeId: id, outline: proposed };
+  if (now === was) return { outcome: "ready", detail, apply };
+  return { outcome: "drifted", detail, changedField: scope === "chapter" ? "章纲" : "卷纲", apply };
+}
+
+/** 一卷叫什么；查不到退回给的名字，再退回 id。 */
+function volumeName(id: string | null, work: WorkText, fallback: string | null = null): string {
+  if (id === null) return fallback ?? "";
+  return work.volume(id)?.title ?? fallback ?? id;
+}
+
+/** 一条故事线叫什么；查不到退回给的名字，再退回 id。 */
+function storyLineName(id: string | null, work: WorkText, fallback: string | null = null): string {
+  if (id === null) return fallback ?? "";
+  return work.storyLine(id)?.title ?? fallback ?? id;
+}
+
+/**
+ * 新添一条线 / 一卷那两类的收尾：落点非空而查不到 → `missing`；否则 `ready`，「前」那一侧空着（这是一条新添，同
+ * `assessChapterAdd`）。**「id 已经在了」不在这里拦**，理由同 `assessChapterAdd` 那一段：真的闸在后端（同一个 id 第二次 POST
+ * 回 409）。
+ */
+function ownerAddVerdict(
+  kind: string,
+  fields: Record<string, unknown>,
+  afterId: string | null,
+  landed: (id: string) => boolean,
+  work: WorkText,
+  apply: ChangeApply,
+): ChangeVerdict {
+  if (afterId !== null && !landed(afterId)) return recordMissing(kind, fields, work);
+  return recordVerdict(kind, {}, fields, work, null, apply);
+}
+
+/**
+ * `story_line.add` —— 新添一条故事线。target `{after_id}`（`null` = 排在最前），payload `{id（后端铸好的）, title, color}`，
+ * base `{siblings}`。判：落点非空而那条线不在 → `missing`。**不比 base**：别的线挪过不妨碍这一条落下，落点说的是「排在谁后面」。
+ */
+function assessStoryLineAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "story_line.add";
+  const id = str(payload, "id");
+  const title = str(payload, "title");
+  const color = str(payload, "color");
+  const after = optStr(target, "after_id");
+  if (id === null || id === "" || title === null || title.trim() === "" || color === null || after === null) {
+    return { outcome: "unrecognised", kind };
+  }
+  return ownerAddVerdict(
+    kind,
+    { title, color, afterId: after.value },
+    after.value,
+    (lineId) => work.storyLine(lineId) !== undefined,
+    work,
+    { to: "storyLineAdd", id, afterId: after.value, title, color },
+  );
+}
+
+/**
+ * `volume.add` —— 新添一卷。payload `{volumeId（后端铸好的）, afterId, title, outline}`，target `{afterId}`，base `{siblings}`。
+ * 判同 `story_line.add`。卷纲是空串就不摆那一行：一行空着的「卷纲」读起来像是要把卷纲清空。
+ */
+function assessVolumeAdd(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "volume.add";
+  const volumeId = str(payload, "volumeId");
+  const title = str(payload, "title");
+  const outline = str(payload, "outline");
+  const after = optStr(payload, "afterId");
+  if (volumeId === null || volumeId === "" || title === null || title.trim() === "" || outline === null || after === null) {
+    return { outcome: "unrecognised", kind };
+  }
+  const fields: Record<string, unknown> =
+    outline === "" ? { title, afterId: after.value } : { title, outline, afterId: after.value };
+  return ownerAddVerdict(
+    kind,
+    fields,
+    after.value,
+    (id) => work.volume(id) !== undefined,
+    work,
+    { to: "volumeAdd", volumeId, afterId: after.value, title, outline },
+  );
+}
+
+/**
+ * 改名那两类（`story_line.rename` / `volume.rename`），同 `chapter.rename`：那一条不在 → `missing`；现名 ≠ `base.title` →
+ * `drifted`（「已经变过 · 线名 / 卷名」），照给采纳。
+ */
+function assessOwnerRename(
+  kind: "story_line.rename" | "volume.rename",
+  id: string | null,
+  title: string | null,
+  base: Record<string, unknown>,
+  now: string | undefined,
+  work: WorkText,
+  apply: (id: string, title: string) => ChangeApply,
+): ChangeVerdict {
+  if (id === null || id === "" || title === null || title.trim() === "") return { outcome: "unrecognised", kind };
+  const was = str(base, "title");
+  if (was === null || now === undefined) return recordMissing(kind, { title }, work);
+  const drift = was === now ? null : recordLabelOf(kind, "title");
+  return recordVerdict(kind, { title: now }, { title }, work, drift, apply(id, title));
+}
+
+function assessStoryLineRename(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  return assessOwnerRename(
+    "story_line.rename",
+    id,
+    str(payload, "title"),
+    base,
+    id === null ? undefined : work.storyLine(id)?.title,
+    work,
+    (lineId, title) => ({ to: "storyLineRename", id: lineId, title }),
+  );
+}
+
+function assessVolumeRename(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(payload, "volumeId");
+  return assessOwnerRename(
+    "volume.rename",
+    id,
+    str(payload, "title"),
+    base,
+    id === null ? undefined : work.volume(id)?.title,
+    work,
+    (volumeId, title) => ({ to: "volumeRename", volumeId, title }),
+  );
+}
+
+/**
+ * 挪动那两类（`story_line.move` / `volume.move`），同 `chapter.move` **不比 base**：只判落不落得下——那一条不在、落点非空而
+ * 不在（或者就是它自己）→ `missing`。卡：「排在谁后面」一行，前一侧是它现在前面那一个，照摆不滤（理由同 `assessBeatMove`）。
+ */
+function assessOwnerMove(
+  kind: "story_line.move" | "volume.move",
+  id: string | null,
+  after: { value: string | null } | null,
+  now: { afterId: string | null } | undefined,
+  landed: (id: string) => boolean,
+  work: WorkText,
+  apply: (id: string, afterId: string | null) => ChangeApply,
+): ChangeVerdict {
+  if (id === null || id === "" || after === null) return { outcome: "unrecognised", kind };
+  const side = (afterId: string | null): Fields => ({
+    afterId: { label: recordLabelOf(kind, "afterId"), value: renderRecordValue(kind, "afterId", afterId, work) },
+  });
+  const landingGone = after.value !== null && (after.value === id || !landed(after.value));
+  if (now === undefined || landingGone) {
+    return { outcome: "missing", detail: { of: "structural", after: side(after.value) } };
+  }
+  return recordOutcome(
+    { of: "structural", before: side(now.afterId), after: side(after.value) },
+    null,
+    apply(id, after.value),
+  );
+}
+
+function assessStoryLineMove(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  return assessOwnerMove(
+    "story_line.move",
+    id,
+    optStr(payload, "after_id"),
+    id === null ? undefined : work.storyLine(id),
+    (lineId) => work.storyLine(lineId) !== undefined,
+    work,
+    (lineId, afterId) => ({ to: "storyLineMove", id: lineId, afterId }),
+  );
+}
+
+function assessVolumeMove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(payload, "volumeId");
+  return assessOwnerMove(
+    "volume.move",
+    id,
+    optStr(payload, "afterId"),
+    id === null ? undefined : work.volume(id),
+    (volumeId) => work.volume(volumeId) !== undefined,
+    work,
+    (volumeId, afterId) => ({ to: "volumeMove", volumeId, afterId }),
+  );
+}
+
+/**
+ * 删一条线 / 一卷那两类。那一条不在 → `missing`。**里头现在有东西 → `drifted`、不给采纳**（`apply: null` + `why`）：删线会连
+ * 线下的计划节点一起删、删卷后端只删空卷（be 接口说明 §2「采纳前线下有节点就判不能采纳」）。提议那一刻是空的（后端提议时就
+ * 拒了不空的），是后来挂上的。卡上说的是 `why` 那一句人话，不是 422 的原文。
+ *
+ * 卡：一行「故事线 / 卷　~~〈名字〉~~ → 删除」（CONTROL：删除摆名字），同章节删除那一行的样子。
+ */
+function assessOwnerRemove(
+  kind: "story_line.remove" | "volume.remove",
+  key: "lineId" | "volumeId",
+  id: string | null,
+  name: string,
+  held: number | undefined,
+  why: (count: number) => string,
+  apply: (id: string) => ChangeApply,
+): ChangeVerdict {
+  if (id === null || id === "") return { outcome: "unrecognised", kind };
+  const label = recordLabelOf(kind, key);
+  const after: Fields = { [key]: { label, value: REMOVED } };
+  if (held === undefined) return { outcome: "missing", detail: { of: "structural", after } };
+  const detail: StructuralDetail = { of: "structural", before: { [key]: { label, value: name } }, after };
+  if (held > 0) return { outcome: "drifted", detail, changedField: null, apply: null, why: why(held) };
+  return recordOutcome(detail, null, apply(id));
+}
+
+/** 删线不给采纳时卡上那一句。 */
+export const LINE_HAS_NODES = (count: number): string =>
+  `这条故事线下现在挂着 ${count} 个计划节点，删线会把它们一起删掉；先把节点挪到别的线上或删掉，再来采纳`;
+/** 删卷不给采纳时卡上那一句。 */
+export const VOLUME_HAS_CHAPTERS = (count: number): string =>
+  `这一卷里现在还有 ${count} 章，卷只能空着的时候删；先把章移到别的卷，再来采纳`;
+
+function assessStoryLineRemove(
+  target: Record<string, unknown>,
+  _payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(target, "id");
+  const now = id === null ? undefined : work.storyLine(id);
+  return assessOwnerRemove(
+    "story_line.remove",
+    "lineId",
+    id,
+    now?.title ?? str(base, "title") ?? id ?? "",
+    now?.nodeCount,
+    LINE_HAS_NODES,
+    (lineId) => ({ to: "storyLineRemove", id: lineId }),
+  );
+}
+
+function assessVolumeRemove(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const id = str(payload, "volumeId");
+  const now = id === null ? undefined : work.volume(id);
+  return assessOwnerRemove(
+    "volume.remove",
+    "volumeId",
+    id,
+    now?.title ?? str(base, "title") ?? id ?? "",
+    now?.chapterCount,
+    VOLUME_HAS_CHAPTERS,
+    (volumeId) => ({ to: "volumeRemove", volumeId }),
+  );
+}
+
 /**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
  *
@@ -4638,6 +5029,90 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: locateNothing,
     },
   ],
+  /*
+   * 提议卡 fe-newkinds 的十类，一律稿子那一族（`record`）：它们不进合并视图（同 `chapter.*`），`locate` 一律 `locateNothing`。
+   * 章纲 / 卷纲虽然是一段字，也不进文本族——文本族的 `locate` 找的是**正文里的那一段**，纲不在正文里。
+   */
+  [
+    "chapter.outline",
+    {
+      shape: "record",
+      assess: (target, payload, base, work) => assessOutline("chapter", target, payload, base, work),
+      locate: locateNothing,
+    },
+  ],
+  [
+    "volume.outline",
+    {
+      shape: "record",
+      assess: (target, payload, base, work) => assessOutline("volume", target, payload, base, work),
+      locate: locateNothing,
+    },
+  ],
+  [
+    "story_line.add",
+    {
+      shape: "record",
+      assess: assessStoryLineAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "story_line.rename",
+    {
+      shape: "record",
+      assess: assessStoryLineRename,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "story_line.move",
+    {
+      shape: "record",
+      assess: assessStoryLineMove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "story_line.remove",
+    {
+      shape: "record",
+      assess: assessStoryLineRemove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "volume.add",
+    {
+      shape: "record",
+      assess: assessVolumeAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "volume.rename",
+    {
+      shape: "record",
+      assess: assessVolumeRename,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "volume.move",
+    {
+      shape: "record",
+      assess: assessVolumeMove,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "volume.remove",
+    {
+      shape: "record",
+      assess: assessVolumeRemove,
+      locate: locateNothing,
+    },
+  ],
 ]);
 
 /**
@@ -4840,6 +5315,32 @@ const KIND_NAMES = new Map<string, KindNaming>([
   ["beat.range", { name: "节拍范围修改", title: ({ payload, base }, work) => beatRangeSubject(payload, base, work) }],
   ["beat.split", { name: "节拍拆分", title: ({ payload, base }, work) => beatSplitSubject(payload, base, work) }],
   ["beat.merge", { name: "节拍合并", title: ({ payload, base }, work) => beatMergeSubject(payload, base, work) }],
+  // 提议卡 fe-newkinds（be 接口说明 §3 那张表）。改名照 `chapter.rename`：「旧名 → 新名」，旧名取提议那一刻的（`base.title`）。
+  ["chapter.outline", { name: "章纲修改", title: ({ target }, work) => chapterName(str(target, "chapter_id"), work) }],
+  ["volume.outline", { name: "卷纲修改", title: ({ target }, work) => volumeName(str(target, "volume_id"), work) }],
+  ["story_line.add", { name: "故事线新增", title: ({ payload }) => str(payload, "title") ?? "" }],
+  [
+    "story_line.rename",
+    {
+      name: "故事线修改",
+      title: ({ target, payload, base }, work) =>
+        renamed(str(base, "title") ?? storyLineName(str(target, "id"), work), str(payload, "title")),
+    },
+  ],
+  ["story_line.move", { name: "故事线移动", title: ({ target }, work) => storyLineName(str(target, "id"), work) }],
+  // 删除取提议那一刻的名字（`base.title`），不从作品里查：删掉之后查不到，采纳前后抬头不该跟着跳（同章节删除）。
+  ["story_line.remove", { name: "故事线删除", title: ({ target, base }) => str(base, "title") ?? str(target, "id") ?? "" }],
+  ["volume.add", { name: "卷新增", title: ({ payload }) => str(payload, "title") ?? "" }],
+  [
+    "volume.rename",
+    {
+      name: "卷修改",
+      title: ({ payload, base }, work) =>
+        renamed(str(base, "title") ?? volumeName(str(payload, "volumeId"), work), str(payload, "title")),
+    },
+  ],
+  ["volume.move", { name: "卷移动", title: ({ payload }, work) => volumeName(str(payload, "volumeId"), work) }],
+  ["volume.remove", { name: "卷删除", title: ({ payload, base }) => str(base, "title") ?? str(payload, "volumeId") ?? "" }],
 ]);
 
 /**
@@ -4850,7 +5351,7 @@ const KIND_NAMES = new Map<string, KindNaming>([
  * **和上面那张类名表放在一处、按同一组 kind 对齐**（`kind-badges` 那条测试钉着两张表的键一样）：类名表照留——合成卡抬头、「过程」
  * 页、胶囊还在用它；单张卡上不再写类名，由这两个 badge 说。
  */
-export type ProposalFamily = "text" | "outline" | "plan" | "card" | "material" | "time" | "rule";
+export type ProposalFamily = "text" | "outline" | "plan" | "storyline" | "card" | "material" | "time" | "rule";
 export type ChangeAct = "add" | "edit" | "remove" | "move" | "split" | "merge";
 
 /** 提议类型在屏幕上的字。章、节拍都算「大纲」（CONTROL 2026-09-23）。 */
@@ -4858,6 +5359,8 @@ export const FAMILY_WORD: Readonly<Record<ProposalFamily, string>> = {
   text: "正文",
   outline: "大纲",
   plan: "计划节点",
+  // 提议卡 fe-newkinds：故事线四类单成一类（be 接口说明 §3）；卷四类和章纲 / 卷纲归「大纲」。
+  storyline: "故事线",
   card: "设定卡",
   material: "参考资料",
   time: "时间线",
@@ -4905,6 +5408,16 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["beat.range", { family: "outline", act: "edit" }],
   ["beat.split", { family: "outline", act: "split" }],
   ["beat.merge", { family: "outline", act: "merge" }],
+  ["chapter.outline", { family: "outline", act: "edit" }],
+  ["volume.outline", { family: "outline", act: "edit" }],
+  ["story_line.add", { family: "storyline", act: "add" }],
+  ["story_line.rename", { family: "storyline", act: "edit" }],
+  ["story_line.move", { family: "storyline", act: "move" }],
+  ["story_line.remove", { family: "storyline", act: "remove" }],
+  ["volume.add", { family: "outline", act: "add" }],
+  ["volume.rename", { family: "outline", act: "edit" }],
+  ["volume.move", { family: "outline", act: "move" }],
+  ["volume.remove", { family: "outline", act: "remove" }],
 ]);
 
 /** 这一类的两个 badge。表里没有的回 `null`（卡上就不摆那两个）。 */
@@ -5101,6 +5614,14 @@ function recordedDetail(application: Application, work: WorkText): ChangeDetail 
       return recordFaces("chapter.rename", application.before, application.after, work);
     case "materialEdit":
       return recordFaces("material.edit", application.before, application.after, work);
+    // 提议卡 fe-newkinds：改纲那两类记着前后两段字，画成逐字；改名那两类同 `chapterRename`。
+    case "chapterOutline":
+    case "volumeOutline":
+      return textDetail(application.before, application.after);
+    case "storyLineRename":
+      return recordFaces("story_line.rename", application.before, application.after, work);
+    case "volumeRename":
+      return recordFaces("volume.rename", application.before, application.after, work);
     default:
       return null;
   }
@@ -6185,12 +6706,16 @@ export type UndoWork = {
     "id" | "timePointId" | "title" | "volumeId" | "position" | "beats" | "outline"
   >[];
   timeNodes: readonly TimeNode[];
-  lines: readonly Pick<StoryLine, "id">[];
+  /** 故事线。提议卡 fe-newkinds 起要整条（名字、颜色、先后）：撤回线那四类要比这几格。 */
+  lines: readonly StoryLine[];
   nodes: readonly PlanNode[];
   concepts: readonly Concept[];
   relations: readonly Relation[];
-  /** 卷。只用来判「这一章的卷还在不在」，所以只要 id。 */
-  volumes: readonly Pick<Volume, "id">[];
+  /**
+   * 卷。~~只用来判「这一章的卷还在不在」，所以只要 id。~~ 提议卡 fe-newkinds 起要整条：撤回卷那四类和卷纲修改要比名字、卷纲、
+   * 先后。卷纲是屏幕上那一份（`planWork` 已经合并了合并器里压着的那一笔）。
+   */
+  volumes: readonly Volume[];
   materials: readonly Material[];
   writingRules: readonly WritingRule[];
 };
@@ -6432,7 +6957,27 @@ export type Application =
       keepBeatId: string;
       before: BeatStructure;
       after: BeatStructure;
-    };
+    }
+  /*
+   * 提议卡 fe-newkinds 的十类（be 接口说明 §2 那张表）。键集合**逐字照后端 `APPLICATION_FIELDS`**，核它的是
+   * `contracts/change-applications.json`。
+   *
+   * 改纲两类：`before` / `after` 各是一整段字（后端 `_is_str`）。`before` 是按下采纳那一刻的纲，`after` 是 payload 那一份。
+   */
+  | { kind: "chapterOutline"; chapterId: string; before: string; after: string }
+  | { kind: "volumeOutline"; volumeId: string; before: string; after: string }
+  /** 新添一条线：没有 `before`（同 `chapterAdd`）。`afterId` 是 target 里那一格，后端拿它和 `target.after_id` 比。 */
+  | { kind: "storyLineAdd"; lineId: string; afterId: string | null; title: string; color: string }
+  /** 改名两类：两侧各**恰好**一个 `title`（后端 `_exact_keys`），同 `chapterRename`。 */
+  | { kind: "storyLineRename"; lineId: string; before: { title: string }; after: { title: string } }
+  /** 挪动两类：两侧各**恰好** `{siblings}`，全书那一组完整的顺序、不重复、含它自己（后端 `_beat_siblings`）。 */
+  | { kind: "storyLineMove"; lineId: string; before: { siblings: string[] }; after: { siblings: string[] } }
+  /** 删一条线：删之前它的名字、颜色和它排第几（`position` ≥ 0 的整数），撤回照这几格重建。 */
+  | { kind: "storyLineRemove"; lineId: string; title: string; color: string; position: number }
+  | { kind: "volumeAdd"; volumeId: string; afterId: string | null; title: string; outline: string }
+  | { kind: "volumeRename"; volumeId: string; before: { title: string }; after: { title: string } }
+  | { kind: "volumeMove"; volumeId: string; before: { siblings: string[] }; after: { siblings: string[] } }
+  | { kind: "volumeRemove"; volumeId: string; title: string; outline: string; position: number };
 
 /** 挪章记录两侧那一格：哪一卷（`null` = 卷外那一组）+ 那一组完整的顺序。 */
 type ChapterGroup = { volumeId: string | null; siblings: string[] };
@@ -6735,10 +7280,64 @@ export function parseApplication(value: unknown): Application | null {
         ? (v as Application)
         : null;
     }
+    // 提议卡 fe-newkinds 的十类。判据逐条照后端 `_validate_application` 那几支。
+    case "chapterOutline":
+      return isString(v.chapterId) && isString(v.before) && isString(v.after) ? (v as Application) : null;
+    case "volumeOutline":
+      return isString(v.volumeId) && isString(v.before) && isString(v.after) ? (v as Application) : null;
+    case "storyLineAdd":
+      // 颜色是 `#rrggbb`（后端 `re.fullmatch`），名字去空白后不空。
+      return isString(v.lineId) &&
+        isStringOrNull(v.afterId) &&
+        isString(v.title) &&
+        v.title.trim() !== "" &&
+        isString(v.color) &&
+        /^#[0-9a-fA-F]{6}$/.test(v.color)
+        ? (v as Application)
+        : null;
+    case "storyLineRename":
+    case "volumeRename": {
+      const owner = v.kind === "storyLineRename" ? v.lineId : v.volumeId;
+      return isString(owner) &&
+        isExact(v.before, ["title"], isString) &&
+        isExact(v.after, ["title"], isString) &&
+        (v.after as { title: string }).title.trim() !== ""
+        ? (v as Application)
+        : null;
+    }
+    case "storyLineMove":
+    case "volumeMove": {
+      const owner = v.kind === "storyLineMove" ? v.lineId : v.volumeId;
+      const order = (side: unknown): boolean =>
+        isString(owner) &&
+        isExact(side, ["siblings"], () => true) &&
+        isSiblingList((side as Record<string, unknown>).siblings, owner);
+      return order(v.before) && order(v.after) ? (v as Application) : null;
+    }
+    case "storyLineRemove":
+      return isString(v.lineId) && isString(v.title) && isString(v.color) && isSlot(v.position)
+        ? (v as Application)
+        : null;
+    case "volumeAdd":
+      return isString(v.volumeId) &&
+        isStringOrNull(v.afterId) &&
+        isString(v.title) &&
+        v.title.trim() !== "" &&
+        isString(v.outline)
+        ? (v as Application)
+        : null;
+    case "volumeRemove":
+      return isString(v.volumeId) && isString(v.title) && isString(v.outline) && isSlot(v.position)
+        ? (v as Application)
+        : null;
     default:
       return null;
   }
 }
+
+/** 删线 / 删卷记录里的 `position`：≥ 0 的整数（后端 `_is_int(position) and position >= 0`）。 */
+const isSlot = (value: unknown): value is number =>
+  typeof value === "number" && Number.isInteger(value) && value >= 0;
 
 /** 合并记录里那两格：≥ 2 个不重复的 id，留下的那一个在里面（后端 `_validate_application` 同这几道）。 */
 function isMergeIds(list: unknown, keepId: unknown): keepId is string {
@@ -7116,7 +7715,79 @@ export function applicationOf(
         after: change.after,
       };
     }
+    /*
+     * 提议卡 fe-newkinds 的十类。「前」一律取**按下采纳那一刻**的作品（`before`），不是 `base`——同 `chapterRename`：那是提议
+     * 那一刻的，中间作者可能又动过。「后」是 payload 那一份（后端绑定比的正是它），挪动那两类是写完之后那一组的先后。
+     */
+    case "chapterOutline": {
+      const chapter = before.chapters.find((one) => one.id === apply.chapterId);
+      if (chapter === undefined) return null;
+      return { kind: "chapterOutline", chapterId: apply.chapterId, before: chapter.outline, after: apply.outline };
+    }
+    case "volumeOutline": {
+      const volume = before.volumes.find((one) => one.id === apply.volumeId);
+      if (volume === undefined) return null;
+      return { kind: "volumeOutline", volumeId: apply.volumeId, before: volume.outline, after: apply.outline };
+    }
+    // id 同 `chapterAdd`：后端提议那一刻铸好的，不走 `receipt.createdId`。四格原样从 `apply` 抄。
+    case "storyLineAdd":
+      return { kind: "storyLineAdd", lineId: apply.id, afterId: apply.afterId, title: apply.title, color: apply.color };
+    case "storyLineRename": {
+      const line = before.lines.find((one) => one.id === apply.id);
+      if (line === undefined) return null;
+      return { kind: "storyLineRename", lineId: apply.id, before: { title: line.title }, after: { title: apply.title } };
+    }
+    case "storyLineMove": {
+      // 同 `chapterMove`：写完之后那一组里没有它，说明这一笔没落下去，记不下来。
+      const was = ids(byPosition(before.lines));
+      const now = ids(byPosition(after.lines));
+      if (!was.includes(apply.id) || !now.includes(apply.id)) return null;
+      return { kind: "storyLineMove", lineId: apply.id, before: { siblings: was }, after: { siblings: now } };
+    }
+    case "storyLineRemove": {
+      const order = byPosition(before.lines);
+      const at = order.findIndex((one) => one.id === apply.id);
+      if (at < 0) return null;
+      const line = order[at];
+      return { kind: "storyLineRemove", lineId: line.id, title: line.title, color: line.color, position: at };
+    }
+    case "volumeAdd":
+      return {
+        kind: "volumeAdd",
+        volumeId: apply.volumeId,
+        afterId: apply.afterId,
+        title: apply.title,
+        outline: apply.outline,
+      };
+    case "volumeRename": {
+      const volume = before.volumes.find((one) => one.id === apply.volumeId);
+      if (volume === undefined) return null;
+      return {
+        kind: "volumeRename",
+        volumeId: apply.volumeId,
+        before: { title: volume.title },
+        after: { title: apply.title },
+      };
+    }
+    case "volumeMove": {
+      const was = ids(byPosition(before.volumes));
+      const now = ids(byPosition(after.volumes));
+      if (!was.includes(apply.volumeId) || !now.includes(apply.volumeId)) return null;
+      return { kind: "volumeMove", volumeId: apply.volumeId, before: { siblings: was }, after: { siblings: now } };
+    }
+    case "volumeRemove": {
+      const order = byPosition(before.volumes);
+      const at = order.findIndex((one) => one.id === apply.volumeId);
+      if (at < 0) return null;
+      const volume = order[at];
+      return { kind: "volumeRemove", volumeId: volume.id, title: volume.title, outline: volume.outline, position: at };
+    }
   }
+}
+
+/** 全书一组、按 `position` 排的那两张平表（线、卷）的先后。数组本身的先后不作数（同节拍按 `position` 排）。 */
+function byPosition<T extends { position: number }>(rows: readonly T[]): T[] {
+  return [...rows].sort((a, b) => a.position - b.position);
 }
 
 /**
@@ -7159,14 +7830,37 @@ export type UndoApply =
    * `set_description` / `set_existence` 三支）。判据是「这一类是不是一条提议」，不是
    * 「它是不是一次删除」。
    */
-  | { to: "cardRemove"; cardId: string };
+  | { to: "cardRemove"; cardId: string }
+  /**
+   * 撤回一条「故事线删除」/「卷删除」= 照采纳记录重建（be 接口说明 §2）。**只在撤回里出现**：十类里的新增走的是
+   * `storyLineAdd` / `volumeAdd`（给的是 `afterId`），这一支给的是记录里的槽号——删之前它排第几，就插回第几。
+   */
+  | { to: "storyLineRestore"; id: string; position: number; title: string; color: string }
+  | { to: "volumeRestore"; volumeId: string; position: number; title: string; outline: string };
 
 /** `GET /tombstones/{id}` 带回来的那一份（`api/writes.ts` 的 `getTombstone`）。内容由后端定义、后端解读，这里只读。 */
 export type TombstoneRead = { kind: string; targetId: string; payload: Record<string, unknown> };
 
-export type UndoVerdict = { outcome: "revertible"; apply: UndoApply } | { outcome: "modified" };
+export type UndoVerdict =
+  | { outcome: "revertible"; apply: UndoApply }
+  /**
+   * `why`：撤不回的**理由，一句人话**（提议卡 fe-newkinds）——撤回会连带删掉作者后来挂上去的东西、或者那一组的成员变了排不
+   * 回去。卡上摆它，不摆笼统的「已经修改，无法撤回」。没有它就是那一句（D56：采纳之后那一处动过一点就撤不回）。
+   */
+  | { outcome: "modified"; why?: string };
 
 const MODIFIED: UndoVerdict = { outcome: "modified" };
+const modified = (why: string): UndoVerdict => ({ outcome: "modified", why });
+
+/** 撤回「故事线新增」撤不回时那一句：删这条线会把后来挂上的节点一起删掉。 */
+export const LINE_ADD_HAS_NODES = (count: number): string =>
+  `这条故事线下已经挂了 ${count} 个计划节点，撤回要删掉这条线、会把它们一起删掉，所以不能撤回`;
+/** 撤回「卷新增」撤不回时那一句：卷里有章就删不掉。 */
+export const VOLUME_ADD_HAS_CHAPTERS = (count: number): string =>
+  `这一卷里已经有 ${count} 章了，撤回要删掉这一卷；先把章移到别的卷，才能撤回`;
+/** 撤回挪动那两类时，那一组的成员和采纳那时不一样了：排不回原来的顺序。 */
+export const ORDER_MEMBERS_CHANGED = (what: "故事线" | "卷"): string =>
+  `${what}的数目和采纳那时不一样了，排不回原来的顺序，所以不能撤回`;
 const revertible = (apply: UndoApply): UndoVerdict => ({ outcome: "revertible", apply });
 
 function sameList(a: readonly string[], b: readonly string[]): boolean {
@@ -7918,5 +8612,113 @@ export function assessUndo(
         ? revertible({ to: "restoreStructure", itemId: item.id, after: application.after })
         : MODIFIED;
     }
+    /*
+     * 提议卡 fe-newkinds 的十类（be 接口说明 §2 撤回那一列）。一律「严格没变」才撤（D56）；撤回会连带删掉作者后来挂上去的
+     * 东西、或者那一组成员变了的，说出为什么（`modified(why)`）。
+     */
+    case "chapterOutline": {
+      const chapter = now.chapters.find((one) => one.id === application.chapterId);
+      return chapter !== undefined && chapter.outline === application.after
+        ? revertible({ to: "chapterOutline", chapterId: application.chapterId, outline: application.before })
+        : MODIFIED;
+    }
+    case "volumeOutline": {
+      const volume = now.volumes.find((one) => one.id === application.volumeId);
+      return volume !== undefined && volume.outline === application.after
+        ? revertible({ to: "volumeOutline", volumeId: application.volumeId, outline: application.before })
+        : MODIFIED;
+    }
+    case "storyLineAdd": {
+      const line = now.lines.find((one) => one.id === application.lineId);
+      if (line === undefined || line.title !== application.title || line.color !== application.color) return MODIFIED;
+      // `DELETE /story-lines/{id}` 会连线下的节点一起删：挂上了就撤不回（be 接口说明 §2）。
+      const nodes = now.nodes.filter((node) => node.lineId === line.id).length;
+      return nodes > 0 ? modified(LINE_ADD_HAS_NODES(nodes)) : revertible({ to: "storyLineRemove", id: line.id });
+    }
+    case "storyLineRename": {
+      const line = now.lines.find((one) => one.id === application.lineId);
+      return line !== undefined && line.title === application.after.title
+        ? revertible({ to: "storyLineRename", id: line.id, title: application.before.title })
+        : MODIFIED;
+    }
+    case "storyLineMove":
+      return undoOrder(
+        application.lineId,
+        application.before.siblings,
+        application.after.siblings,
+        ids(byPosition(now.lines)),
+        "故事线",
+        (afterId) => ({ to: "storyLineMove", id: application.lineId, afterId }),
+      );
+    case "storyLineRemove": {
+      // 重建要那个 id 还空着、那一格还插得进去（后端 `_insert_at`：0 ≤ position ≤ 现有几条）。
+      if (now.lines.some((one) => one.id === application.lineId)) return MODIFIED;
+      if (application.position > now.lines.length) return MODIFIED;
+      return revertible({
+        to: "storyLineRestore",
+        id: application.lineId,
+        position: application.position,
+        title: application.title,
+        color: application.color,
+      });
+    }
+    case "volumeAdd": {
+      const volume = now.volumes.find((one) => one.id === application.volumeId);
+      if (volume === undefined || volume.title !== application.title || volume.outline !== application.outline) {
+        return MODIFIED;
+      }
+      // 后端只删空卷（`delete_volume`）：卷里有章了就撤不回（be 接口说明 §2）。
+      const chapters = now.chapters.filter((chapter) => chapter.volumeId === volume.id).length;
+      return chapters > 0
+        ? modified(VOLUME_ADD_HAS_CHAPTERS(chapters))
+        : revertible({ to: "volumeRemove", volumeId: volume.id });
+    }
+    case "volumeRename": {
+      const volume = now.volumes.find((one) => one.id === application.volumeId);
+      return volume !== undefined && volume.title === application.after.title
+        ? revertible({ to: "volumeRename", volumeId: volume.id, title: application.before.title })
+        : MODIFIED;
+    }
+    case "volumeMove":
+      return undoOrder(
+        application.volumeId,
+        application.before.siblings,
+        application.after.siblings,
+        ids(byPosition(now.volumes)),
+        "卷",
+        (afterId) => ({ to: "volumeMove", volumeId: application.volumeId, afterId }),
+      );
+    case "volumeRemove": {
+      if (now.volumes.some((one) => one.id === application.volumeId)) return MODIFIED;
+      if (application.position > now.volumes.length) return MODIFIED;
+      return revertible({
+        to: "volumeRestore",
+        volumeId: application.volumeId,
+        position: application.position,
+        title: application.title,
+        outline: application.outline,
+      });
+    }
   }
+}
+
+/**
+ * 撤回挪动那两类（线、卷）：现在的先后 == 记录里写完之后那一份才撤（D56）；那一组的成员变了（有线 / 有卷新添、删掉了）就排不回
+ * 原来那一份，说出来（be 接口说明 §2「线的集合变了就撤不回」）。
+ *
+ * 写回走同一支挪动，`afterId` 取记录里 `before.siblings` 上它前面那一个——挪动只改它自己一个的位置，其余的相对先后没变，所以
+ * 插回那一格就是原来那一整串（同 `chapterMove` 的撤回）。
+ */
+function undoOrder(
+  id: string,
+  before: readonly string[],
+  after: readonly string[],
+  now: readonly string[],
+  what: "故事线" | "卷",
+  apply: (afterId: string | null) => UndoApply,
+): UndoVerdict {
+  const members = (list: readonly string[]) => [...list].sort().join(" ");
+  if (members(now) !== members(after) || members(before) !== members(after)) return modified(ORDER_MEMBERS_CHANGED(what));
+  if (!sameList(now, after)) return MODIFIED;
+  return revertible(apply(previousOf(before, id)));
 }

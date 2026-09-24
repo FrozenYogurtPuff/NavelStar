@@ -39,6 +39,11 @@ import {
   patchBeat as patchBeatWrite,
   patchChapter as patchChapterWrite,
   createStoryLine as sendCreateStoryLine,
+  deleteVolume as deleteVolumeWrite,
+  reorderStoryLines as reorderStoryLinesWrite,
+  reorderVolumes as reorderVolumesWrite,
+  updateStoryLine as updateStoryLineWrite,
+  updateVolume as updateVolumeWrite,
   patchCardExistence,
   patchConcept,
   patchMaterial,
@@ -827,6 +832,17 @@ export type Session = {
    */
   createVolume: (title: string) => string | null;
   /**
+   * 提议卡 fe-newkinds 那七个写入口：采纳 / 撤回「故事线新增 / 修改 / 移动」「卷新增 / 修改 / 移动 / 删除」（「故事线删除」
+   * 走现成的 `deleteStoryLine`）。id 与槽号由调用方给，建完不切过去；理由写在各自的实现头上。
+   */
+  addStoryLine: (spec: { id: string; position: number; title: string; color: string }) => void;
+  renameStoryLine: (lineId: string, title: string) => void;
+  reorderStoryLines: (orderedIds: readonly string[]) => void;
+  addVolume: (spec: { id: string; position: number; title: string; outline: string }) => void;
+  renameVolume: (volumeId: string, title: string) => void;
+  reorderVolumes: (orderedIds: readonly string[]) => void;
+  deleteVolume: (volumeId: string) => void;
+  /**
    * 改一章的名字。空标题（`trim` 之后什么都不剩）**在这里就挡掉**：一个请求都不发，
    * 名字也不动。后端 `update_chapter` 里有同一道，两道都要——服务端那道是底线，这
    * 一道是不让作者眼睁睁看着抬头先变成空白、再被一次失败弹回来。
@@ -1190,6 +1206,31 @@ const copyPlanNode = (node: PlanNode): PlanNode => ({
  */
 /** 卷只有平的四格，浅拷就够。和 `copyChapter` 并排，好让写入链那一槽的已确认值不和屏幕上那份共用对象。 */
 const copyVolume = (volume: Volume): Volume => ({ ...volume });
+
+/**
+ * 全书一组、按 `position` 排的那两张平表（故事线、卷）里插一行：落在 `row.position` 那一格，后面的顺延，全组重编号。
+ * **照后端 `_insert_at` 的规矩摆**（`POST /story-lines`、`POST /volumes` 都是它）——本地这一份和「现在重开一次这个包会读到
+ * 什么」得是同一张。已经有同一个 id 的先拿掉（写入链回滚之后再插一次不会多出一行）。
+ */
+function placeInOrder<T extends { id: string; position: number }>(held: readonly T[], row: T): T[] {
+  const ordered = [...held].filter((one) => one.id !== row.id).sort((a, b) => a.position - b.position);
+  ordered.splice(Math.max(0, Math.min(row.position, ordered.length)), 0, row);
+  return ordered.map((one, position) => ({ ...one, position }));
+}
+
+/**
+ * 同一张平表照一份**完整**的新顺序重排、重编号（`PUT /story-lines/order`、`PUT /volumes/order` 发出去的就是这一份）。
+ * 顺序里没点名的行（不该有：服务端要求每一行恰好出现一次）照原先后接在末尾，不丢。
+ */
+function reorderById<T extends { id: string; position: number }>(held: readonly T[], order: readonly string[]): T[] {
+  const byId = new Map(held.map((one) => [one.id, one]));
+  const named = order.flatMap((id) => {
+    const one = byId.get(id);
+    return one === undefined ? [] : [one];
+  });
+  const rest = [...held].filter((one) => !order.includes(one.id)).sort((a, b) => a.position - b.position);
+  return [...named, ...rest].map((one, position) => ({ ...one, position }));
+}
 
 const copyChapter = (chapter: Chapter): Chapter => ({
   ...chapter,
@@ -1802,7 +1843,15 @@ function SessionState({
           setSurface("plan");
           continue;
         }
-        setLineId(place.lineId);
+        if (place.planPane === "volumes") {
+          // 大纲那一格（提议卡 fe-newkinds）：卷那几类画在快速道上；章纲 / 卷纲要开的那一篇单编由那一格自己读 `liveTarget`
+          // 决定开不开（作者这一次 live 里缩小过就不再拽回去）。
+          setPlanPane("volumes");
+          setSurface("plan");
+          continue;
+        }
+        // `lineId` 为 `null` = 不动作者当前选中的那条线（新添一条线，对象还不在书里），同 `nodeId` 那一句。
+        if (place.lineId !== null) setLineId(place.lineId);
         if (place.nodeId !== null) {
           setPlanFocusId(nodeById(planWork, place.nodeId)?.parentId ?? null);
           setNodeId(place.nodeId);
@@ -3878,6 +3927,123 @@ function SessionState({
       describe: { scope: "卷章", subject: title, action: "create" },
     });
     return id;
+  };
+
+  /**
+   * 采纳「故事线新增」、撤回「故事线删除」建的那一条线（提议卡 fe-newkinds）。**和 `createStoryLine` 是两条路**，三处不同：
+   * id 由外面给（后端提议那一刻铸好的，或撤回记录里那一个——另铸一个，采纳绑定当场 422，撤回也删不到它）、落点是确切的槽、
+   * 建完**不切过去**（作者可能正在别处写，同 `addChapter`）。
+   *
+   * `position` 是槽号，后端 `create_story_line` 按它插入、其后顺延（`_insert_at`），本地照同一个规矩摆（`placeInOrder`）。
+   * 「排在谁后面」换成槽号是接线层的事——会话这一层不认识那个词（同 `addChapter`）。
+   */
+  const addStoryLine = (spec: { id: string; position: number; title: string; color: string }): void => {
+    const line: StoryLine = { id: spec.id, position: spec.position, title: spec.title, color: spec.color };
+    setStoryLines(placeInOrder(storyLinesRef.current, line));
+    storyLineSlot.write({
+      // 四个字段全是必填（后端 `StoryLineCreate`），逐个点名，理由同 `createStoryLine`。
+      send: () =>
+        sendCreateStoryLine({ id: line.id, position: line.position, title: line.title, color: line.color }),
+      confirm: (held) => placeInOrder(held, { ...line }),
+      describe: { scope: "故事线", subject: line.title, action: "create" },
+    });
+  };
+
+  /**
+   * 给一条故事线改名（采纳 / 撤回「故事线修改」）。**名字原样发**，不去首尾空白：采纳绑定比的是
+   * `application.after.title == payload.title`（后端 `_check_ordered_owner_application`），这一端动一个字，库里存下的就不是
+   * 采纳记录里那一份。空名挡掉（后端提议那一刻已经拒过，这一道是底线）。
+   */
+  const renameStoryLine = (targetLineId: string, title: string): void => {
+    if (title.trim() === "") return;
+    if (!storyLinesRef.current.some((line) => line.id === targetLineId)) return;
+    setStoryLines(storyLinesRef.current.map((line) => (line.id === targetLineId ? { ...line, title } : line)));
+    storyLineSlot.write({
+      send: () => updateStoryLineWrite(targetLineId, { title }),
+      confirm: (held) => held.map((line) => (line.id === targetLineId ? { ...line, title } : line)),
+      describe: { scope: "故事线", subject: title, action: "update" },
+    });
+  };
+
+  /**
+   * 全书故事线换一份完整的新顺序（采纳 / 撤回「故事线移动」）。顺序由接线层从「排在谁后面」现拼（同 `relocateChapter`）。
+   * 先 `queue.flush()`：服务端拿**已存的**那一组校验「每一条恰好一次」，合并器里压着的先发出去，两边才对着同一份。
+   */
+  const reorderStoryLines = (orderedIds: readonly string[]): void => {
+    const order = [...orderedIds];
+    const moved = storyLinesRef.current.find((line, index) => order[index] !== line.id);
+    queue.flush();
+    setStoryLines(reorderById(storyLinesRef.current, order));
+    storyLineSlot.write({
+      send: () => reorderStoryLinesWrite({ lineIds: order }),
+      confirm: (held) => reorderById(held, order),
+      describe: { scope: "故事线", subject: moved?.title ?? "故事线顺序", action: "move" },
+    });
+  };
+
+  /**
+   * 采纳「卷新增」、撤回「卷删除」建的那一卷。**和 `createVolume` 是两条路**，理由同 `addStoryLine`：id 由外面给、落点是确切的槽、
+   * 不切过去。
+   *
+   * **分两笔写**（be 接口说明 §2）：`POST /volumes` 的请求体键集合被 `contract.ts` 的 `_VolumeCreateBodyKeys` 钉死成三格、不带
+   * 卷纲，所以卷纲不空再走一笔 `PUT /volumes/{id}/outline`（`setOutlineText`，同一条链、排在建卷之后发）。
+   */
+  const addVolume = (spec: { id: string; position: number; title: string; outline: string }): void => {
+    const volume: Volume = { id: spec.id, position: spec.position, title: spec.title, outline: "" };
+    setVolumes(placeInOrder(volumesRef.current, copyVolume(volume)));
+    volumeSlot.write({
+      send: () => sendCreateVolume({ id: volume.id, position: volume.position, title: volume.title }),
+      confirm: (held) => placeInOrder(held, copyVolume(volume)),
+      describe: { scope: "卷章", subject: volume.title, action: "create" },
+    });
+    if (spec.outline !== "") setOutlineText("volume", volume.id, spec.outline);
+  };
+
+  /** 给一卷改名（采纳 / 撤回「卷修改」）。名字原样发，理由同 `renameStoryLine`。 */
+  const renameVolume = (targetVolumeId: string, title: string): void => {
+    if (title.trim() === "") return;
+    if (!volumesRef.current.some((volume) => volume.id === targetVolumeId)) return;
+    setVolumes(volumesRef.current.map((volume) => (volume.id === targetVolumeId ? { ...volume, title } : volume)));
+    volumeSlot.write({
+      send: () => updateVolumeWrite(targetVolumeId, { title }),
+      confirm: (held) => held.map((volume) => (volume.id === targetVolumeId ? { ...volume, title } : volume)),
+      describe: { scope: "卷章", subject: title, action: "update" },
+    });
+  };
+
+  /** 全书卷换一份完整的新顺序（采纳 / 撤回「卷移动」）。同 `reorderStoryLines`。 */
+  const reorderVolumes = (orderedIds: readonly string[]): void => {
+    const order = [...orderedIds];
+    const moved = volumesRef.current.find((volume, index) => order[index] !== volume.id);
+    queue.flush();
+    setVolumes(reorderById(volumesRef.current, order));
+    volumeSlot.write({
+      send: () => reorderVolumesWrite({ volumeIds: order }),
+      confirm: (held) => reorderById(held, order),
+      describe: { scope: "卷章", subject: moved?.title ?? "卷的顺序", action: "move" },
+    });
+  };
+
+  /**
+   * 删一卷（采纳「卷删除」、撤回「卷新增」）。**只删空卷**：卷里还有章，服务端回 422（`delete_volume`），这里先挡——判定那一层
+   * 已经不给这两种情形采纳 / 撤回，这一道是底线，一个请求都不发。先 `queue.flush()`，同 `reorderVolumes`。
+   */
+  const deleteVolume = (targetVolumeId: string): void => {
+    const doomed = volumesRef.current.find((volume) => volume.id === targetVolumeId);
+    if (doomed === undefined) return;
+    if (chaptersRef.current.some((chapter) => chapter.volumeId === targetVolumeId)) return;
+    queue.flush();
+    const without = (held: readonly Volume[]) =>
+      reorderById(
+        held.filter((volume) => volume.id !== targetVolumeId),
+        [...held].sort((a, b) => a.position - b.position).map((volume) => volume.id).filter((id) => id !== targetVolumeId),
+      );
+    setVolumes(without(volumesRef.current));
+    volumeSlot.write({
+      send: () => deleteVolumeWrite(targetVolumeId),
+      confirm: (held) => without(held),
+      describe: { scope: "卷章", subject: doomed.title, action: "delete" },
+    });
   };
 
   /**
@@ -6338,6 +6504,13 @@ function SessionState({
       createChapter,
       addChapter,
       createVolume,
+      addStoryLine,
+      renameStoryLine,
+      reorderStoryLines,
+      addVolume,
+      renameVolume,
+      reorderVolumes,
+      deleteVolume,
       renameChapter,
       relocateChapter,
       deleteChapter,

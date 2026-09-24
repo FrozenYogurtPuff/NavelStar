@@ -304,6 +304,18 @@ function stubChangeList(
           const which = path.split("/relations/")[1] ?? "";
           return json({ revision: 1, deleted: [which], ...stone(which) });
         }
+        if (path.includes("/story-lines/")) {
+          // 删线（提议卡 fe-newkinds）：`deleted` 是线 + 线下的节点 + 节点上的对应正文（`delete_story_line`）。这几条用例只删
+          // 空线，所以就它自己——照真规则算、不写死，理由同下面设定卡那一支。
+          const which = path.split("/story-lines/")[1] ?? "";
+          const nodes = work.nodes.filter((one) => one.lineId === which);
+          return json({
+            revision: 1,
+            deleted: [which, ...nodes.map((one) => one.id), ...nodes.flatMap((one) => one.textRefs.map((ref) => ref.id))],
+          });
+        }
+        // 删卷（提议卡 fe-newkinds）：只删空卷，回包只有 `{revision}`（`delete_volume`）。
+        if (path.includes("/volumes/")) return json({ revision: 1 });
         if (path.includes("/concepts/")) {
           /*
             设定卡：`deleted` 是它自己 **加上两端里有它的每一条关系卡**——`delete_concept`
@@ -2768,5 +2780,325 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
     expect(await screen.findByText("撤回没写进去，可以再点一次", {}, { timeout: 3000 })).toBeInTheDocument();
     expect(wire.some(isRevert)).toBe(false);
     expect(screen.getByRole("button", { name: "撤回" })).toBeEnabled();
+  });
+});
+
+/**
+ * **提议卡 fe-newkinds 的十类**（章纲 / 卷纲、故事线、卷），真挂载点：从 `VariantA` 进来、跑真的 `SessionProvider`，断的是真的
+ * 发出去的那几条 HTTP（接口说明 §2 那张表：采纳写哪条路由、撤回写回哪条）和采纳记录的形状。
+ *
+ * 样例书（`fixture.ts`）的两根线底下都挂着计划节点、两卷里都有章，删线 / 删卷采纳得了的那一种要一根空线、一卷空卷，所以这一组
+ * 另拼一本书：样例书加一根「空线」`l3`、一卷「空卷」`v3`。
+ */
+describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const book: Work = {
+    ...work,
+    lines: [...work.lines, { id: "l3", position: work.lines.length, title: "空线", color: "#5b8def" }],
+    volumes: [...work.volumes, { id: "v3", position: work.volumes.length, title: "空卷", outline: "" }],
+  };
+  const MINTED_LINE = "01ARZ3NDEKTSV4RRFFQ69G5LNE";
+  const MINTED_VOLUME = "01ARZ3NDEKTSV4RRFFQ69G5VOL";
+
+  type Row = {
+    name: string;
+    item: ChangeItemView;
+    /** 采纳时写作品的那几条（方法 + 路径 + 请求体），按发出去的先后。 */
+    writes: [string, string, Record<string, unknown>][];
+    application: Record<string, unknown>;
+  };
+  const rows: Row[] = [
+    {
+      name: "章纲修改",
+      item: structuralItem({
+        kind: "chapter.outline",
+        target: { chapter_id: "c3" },
+        payload: { outline: "沈砚认出了青绫纸。" },
+        base: { exists: true, chapter_id: "c3", outline: "" },
+      }),
+      writes: [["PUT", "/chapters/c3/outline", { text: "沈砚认出了青绫纸。" }]],
+      application: { kind: "chapterOutline", chapterId: "c3", before: "", after: "沈砚认出了青绫纸。" },
+    },
+    {
+      name: "卷纲修改",
+      item: structuralItem({
+        kind: "volume.outline",
+        target: { volume_id: "v2" },
+        payload: { outline: "旧档重启那一年。" },
+        base: { exists: true, volume_id: "v2", outline: "" },
+      }),
+      writes: [["PUT", "/volumes/v2/outline", { text: "旧档重启那一年。" }]],
+      application: { kind: "volumeOutline", volumeId: "v2", before: "", after: "旧档重启那一年。" },
+    },
+    {
+      name: "故事线新增",
+      item: structuralItem({
+        kind: "story_line.add",
+        target: { after_id: "l1" },
+        payload: { id: MINTED_LINE, title: "南市火案", color: "#d9822b" },
+        base: { siblings: ["l1", "l2", "l3"] },
+      }),
+      // 排在主线后面 = 第 1 格（后端 `_insert_at` 插入、其后顺延）。
+      writes: [["POST", "/story-lines", { id: MINTED_LINE, position: 1, title: "南市火案", color: "#d9822b" }]],
+      application: { kind: "storyLineAdd", lineId: MINTED_LINE, afterId: "l1", title: "南市火案", color: "#d9822b" },
+    },
+    {
+      name: "故事线修改",
+      item: structuralItem({
+        kind: "story_line.rename",
+        target: { id: "l2" },
+        payload: { title: "北衙旧档" },
+        base: { exists: true, title: "北衙旧案" },
+      }),
+      writes: [["PATCH", "/story-lines/l2", { title: "北衙旧档" }]],
+      application: { kind: "storyLineRename", lineId: "l2", before: { title: "北衙旧案" }, after: { title: "北衙旧档" } },
+    },
+    {
+      name: "故事线移动",
+      item: structuralItem({
+        kind: "story_line.move",
+        target: { id: "l3" },
+        payload: { after_id: null },
+        base: { siblings: ["l1", "l2", "l3"] },
+      }),
+      writes: [["PUT", "/story-lines/order", { lineIds: ["l3", "l1", "l2"] }]],
+      application: {
+        kind: "storyLineMove",
+        lineId: "l3",
+        before: { siblings: ["l1", "l2", "l3"] },
+        after: { siblings: ["l3", "l1", "l2"] },
+      },
+    },
+    {
+      name: "故事线删除",
+      item: structuralItem({
+        kind: "story_line.remove",
+        target: { id: "l3" },
+        payload: {},
+        base: { exists: true, title: "空线", color: "#5b8def", position: 2 },
+      }),
+      writes: [["DELETE", "/story-lines/l3", {}]],
+      application: { kind: "storyLineRemove", lineId: "l3", title: "空线", color: "#5b8def", position: 2 },
+    },
+    {
+      name: "卷新增",
+      item: structuralItem({
+        kind: "volume.add",
+        target: { afterId: "v1" },
+        payload: { volumeId: MINTED_VOLUME, afterId: "v1", title: "卷三 · 南市", outline: "南市那一年。" },
+        base: { siblings: ["v1", "v2", "v3"] },
+      }),
+      // 分两笔：建卷不带卷纲（`POST /volumes` 的键集合钉死三格），卷纲不空再写一笔。
+      writes: [
+        ["POST", "/volumes", { id: MINTED_VOLUME, position: 1, title: "卷三 · 南市" }],
+        ["PUT", `/volumes/${MINTED_VOLUME}/outline`, { text: "南市那一年。" }],
+      ],
+      application: { kind: "volumeAdd", volumeId: MINTED_VOLUME, afterId: "v1", title: "卷三 · 南市", outline: "南市那一年。" },
+    },
+    {
+      name: "卷修改",
+      item: structuralItem({
+        kind: "volume.rename",
+        target: { volumeId: "v2" },
+        payload: { volumeId: "v2", title: "卷二 · 旧档" },
+        base: { exists: true, title: "卷二 · 未名" },
+      }),
+      writes: [["PATCH", "/volumes/v2", { title: "卷二 · 旧档" }]],
+      application: { kind: "volumeRename", volumeId: "v2", before: { title: "卷二 · 未名" }, after: { title: "卷二 · 旧档" } },
+    },
+    {
+      name: "卷移动",
+      item: structuralItem({
+        kind: "volume.move",
+        target: { volumeId: "v3" },
+        payload: { volumeId: "v3", afterId: null },
+        base: { siblings: ["v1", "v2", "v3"] },
+      }),
+      writes: [["PUT", "/volumes/order", { volumeIds: ["v3", "v1", "v2"] }]],
+      application: {
+        kind: "volumeMove",
+        volumeId: "v3",
+        before: { siblings: ["v1", "v2", "v3"] },
+        after: { siblings: ["v3", "v1", "v2"] },
+      },
+    },
+    {
+      name: "卷删除",
+      item: structuralItem({
+        kind: "volume.remove",
+        target: { volumeId: "v3" },
+        payload: { volumeId: "v3" },
+        base: { exists: true, title: "空卷", outline: "", position: 2 },
+      }),
+      writes: [["DELETE", "/volumes/v3", {}]],
+      application: { kind: "volumeRemove", volumeId: "v3", title: "空卷", outline: "", position: 2 },
+    },
+  ];
+
+  const sentTo = (wire: Wire[], method: string, path: string) =>
+    wire.findIndex((one) => one.method === method && new URL(one.url, "http://x").pathname.endsWith(path));
+
+  it.each(rows)("$name · 采纳：先写作品（照接口说明那几条路由），再 PATCH 记 adopted，采纳记录逐格对", async (row) => {
+    const wire = openChangeList([row.item], {}, book);
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await adopted(wire, "i1");
+
+    let last = -1;
+    for (const [method, path, body] of row.writes) {
+      const at = sentTo(wire, method, path);
+      expect(at, `${method} ${path} 没有发出去`).toBeGreaterThan(last);
+      if (method !== "DELETE") expect(JSON.parse(wire[at].body ?? "{}")).toEqual(body);
+      last = at;
+    }
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    // 写作品的每一笔都在记 adopted 之前出门。
+    expect(sentTo(wire, "PATCH", "/change-items/i1/status")).toBeGreaterThan(last);
+    expect(status).toEqual({ status: "adopted", application: row.application });
+  });
+
+  it.each(rows)("$name · 撤回：先写回（照记录），再 POST …/revert", async (row) => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    // 采纳之后的那本书：把这一行的采纳写进去，再挂一条带着记录的已采纳条目。
+    const after: Work = afterAdopting(row.application);
+    const wire = openChangeList([{ ...row.item, status: "adopted", application: row.application }], {}, after);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    const undo = undoWrite(row.application);
+    const at = sentTo(wire, undo[0], undo[1]);
+    expect(at, `${undo[0]} ${undo[1]} 没有发出去`).toBeGreaterThan(-1);
+    if (undo[0] !== "DELETE") expect(JSON.parse(wire[at].body ?? "{}")).toEqual(undo[2]);
+    expect(at).toBeLessThan(wire.findIndex(isRevert));
+  });
+
+  /** 采纳那一笔写完之后的书（撤回那一组从这里开始）。 */
+  function afterAdopting(application: Record<string, unknown>): Work {
+    const lineAt = (id: string, title: string, color: string, position: number) => ({ id, title, color, position });
+    switch (application.kind) {
+      case "chapterOutline":
+        return { ...book, chapters: book.chapters.map((one) => (one.id === "c3" ? { ...one, outline: String(application.after) } : one)) };
+      case "volumeOutline":
+        return { ...book, volumes: book.volumes.map((one) => (one.id === "v2" ? { ...one, outline: String(application.after) } : one)) };
+      case "storyLineAdd":
+        return {
+          ...book,
+          lines: [book.lines[0], lineAt(MINTED_LINE, "南市火案", "#d9822b", 1), ...book.lines.slice(1)].map((one, position) => ({ ...one, position })),
+        };
+      case "storyLineRename":
+        return { ...book, lines: book.lines.map((one) => (one.id === "l2" ? { ...one, title: "北衙旧档" } : one)) };
+      case "storyLineMove":
+        return { ...book, lines: ["l3", "l1", "l2"].map((id, position) => ({ ...book.lines.find((one) => one.id === id)!, position })) };
+      case "storyLineRemove":
+        return { ...book, lines: book.lines.filter((one) => one.id !== "l3") };
+      case "volumeAdd":
+        return {
+          ...book,
+          volumes: [book.volumes[0], { id: MINTED_VOLUME, position: 1, title: "卷三 · 南市", outline: "南市那一年。" }, ...book.volumes.slice(1)].map(
+            (one, position) => ({ ...one, position }),
+          ),
+        };
+      case "volumeRename":
+        return { ...book, volumes: book.volumes.map((one) => (one.id === "v2" ? { ...one, title: "卷二 · 旧档" } : one)) };
+      case "volumeMove":
+        return { ...book, volumes: ["v3", "v1", "v2"].map((id, position) => ({ ...book.volumes.find((one) => one.id === id)!, position })) };
+      case "volumeRemove":
+        return { ...book, volumes: book.volumes.filter((one) => one.id !== "v3") };
+      default:
+        throw new Error(`没有这一种：${String(application.kind)}`);
+    }
+  }
+
+  /** 撤回那一笔写的是哪条路由（接口说明 §2「撤回时写」那一列）。 */
+  function undoWrite(application: Record<string, unknown>): [string, string, Record<string, unknown>] {
+    switch (application.kind) {
+      case "chapterOutline":
+        return ["PUT", "/chapters/c3/outline", { text: "" }];
+      case "volumeOutline":
+        return ["PUT", "/volumes/v2/outline", { text: "" }];
+      case "storyLineAdd":
+        return ["DELETE", `/story-lines/${MINTED_LINE}`, {}];
+      case "storyLineRename":
+        return ["PATCH", "/story-lines/l2", { title: "北衙旧案" }];
+      case "storyLineMove":
+        return ["PUT", "/story-lines/order", { lineIds: ["l1", "l2", "l3"] }];
+      case "storyLineRemove":
+        return ["POST", "/story-lines", { id: "l3", position: 2, title: "空线", color: "#5b8def" }];
+      case "volumeAdd":
+        return ["DELETE", `/volumes/${MINTED_VOLUME}`, {}];
+      case "volumeRename":
+        return ["PATCH", "/volumes/v2", { title: "卷二 · 未名" }];
+      case "volumeMove":
+        return ["PUT", "/volumes/order", { volumeIds: ["v1", "v2", "v3"] }];
+      case "volumeRemove":
+        return ["POST", "/volumes", { id: "v3", position: 2, title: "空卷" }];
+      default:
+        throw new Error(`没有这一种：${String(application.kind)}`);
+    }
+  }
+
+  it("故事线删除 · 线下挂着计划节点：卡上说为什么、不给「应用」，一笔写都不发", async () => {
+    // 主线 l1 下挂着好几个节点（样例书）。
+    const wire = openChangeList(
+      [
+        structuralItem({
+          kind: "story_line.remove",
+          target: { id: "l1" },
+          payload: {},
+          base: { exists: true, title: "主线", color: "#b45309", position: 0 },
+        }),
+      ],
+      {},
+      book,
+    );
+    const nodes = work.nodes.filter((one) => one.lineId === "l1").length;
+    expect(
+      await screen.findByText(`这条故事线下现在挂着 ${nodes} 个计划节点，删线会把它们一起删掉；先把节点挪到别的线上或删掉，再来采纳`, {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(wire.some((one) => one.url.includes("/story-lines") && one.method !== "GET")).toBe(false);
+  });
+
+  it("卷删除 · 卷里还有章：卡上说为什么、不给「应用」，一笔写都不发", async () => {
+    const wire = openChangeList(
+      [
+        structuralItem({
+          kind: "volume.remove",
+          target: { volumeId: "v2" },
+          payload: { volumeId: "v2" },
+          base: { exists: true, title: "卷二 · 未名", outline: "", position: 1 },
+        }),
+      ],
+      {},
+      book,
+    );
+    const chapters = work.chapters.filter((one) => one.volumeId === "v2").length;
+    expect(
+      await screen.findByText(`这一卷里现在还有 ${chapters} 章，卷只能空着的时候删；先把章移到别的卷，再来采纳`, {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 0));
+    });
+    expect(wire.some((one) => one.url.includes("/volumes") && one.method !== "GET")).toBe(false);
+  });
+
+  it("故事线新增 · 撤回：线下已经挂了节点 → 卡上说撤不回的理由，没有「撤回」", async () => {
+    const application = { kind: "storyLineAdd", lineId: MINTED_LINE, afterId: "l1", title: "南市火案", color: "#d9822b" };
+    const after = afterAdopting(application);
+    const hung: Work = {
+      ...after,
+      nodes: [...after.nodes, { ...after.nodes[0], id: "n-new", lineId: MINTED_LINE, parentId: null, position: 0, textRefs: [] }],
+    };
+    openChangeList([{ ...rows[2].item, status: "adopted", application }], {}, hung);
+    expect(
+      await screen.findByText("这条故事线下已经挂了 1 个计划节点，撤回要删掉这条线、会把它们一起删掉，所以不能撤回", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
   });
 });

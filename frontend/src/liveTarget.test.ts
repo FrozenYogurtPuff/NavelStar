@@ -158,7 +158,16 @@ function treeWork(overrides: Partial<WorkText> = {}): WorkText {
     planNode: (id) => NODES.find((one) => one.id === id),
     relation: (id) => RELATIONS.find((one) => one.id === id),
     storyLine: (id) =>
-      id === "l1" ? { id, title: "主线" } : id === "l2" ? { id, title: "北衙旧案" } : undefined,
+      id === "l1" || id === "l2"
+        ? {
+            id,
+            title: id === "l1" ? "主线" : "北衙旧案",
+            color: "#5b8def",
+            afterId: id === "l1" ? null : "l1",
+            siblings: ["l1", "l2"],
+            nodeCount: 0,
+          }
+        : undefined,
     cardExistence: (kind, id) =>
       kind === "concept" && id === "k1" ? { existsFrom: null, existsUntil: null } : undefined,
     cardTextAt: cardsAt({
@@ -185,6 +194,7 @@ function chapterNow(one: Partial<ChapterNow> & { id: string; title: string }): C
     hasBeats: false,
     hasTextRefs: false,
     beats: [],
+    outline: "",
     ...one,
   };
 }
@@ -192,7 +202,10 @@ function chapterNow(one: Partial<ChapterNow> & { id: string; title: string }): C
 function volumeNow(id: string): VolumeNow | undefined {
   const table: Record<string, string> = { v1: "卷一 · 青绫", v2: "卷二 · 未名" };
   const title = table[id];
-  return title === undefined ? undefined : { id, title };
+  if (title === undefined) return undefined;
+  const order = Object.keys(table);
+  const at = order.indexOf(id);
+  return { id, title, outline: "", afterId: at <= 0 ? null : order[at - 1], siblings: order, chapterCount: 0 };
 }
 
 /** 两卷：卷一 [c1 入司, c2 名册, c3 青绫纸]，卷二 [c7 旧档重启, c8 认纸]。 */
@@ -955,6 +968,142 @@ const CASES: Record<string, Case> = {
     place: atWrite("sA", "bA2"),
     paint: { of: "structure", subject: "bA2", unit: "个节拍" },
   },
+
+  /* ---- 提议卡 fe-newkinds：章纲 / 卷纲落大纲页、默认开那一篇的单编 ---- */
+  "chapter.outline": {
+    item: item({
+      id: "co1",
+      kind: "chapter.outline",
+      target: { chapter_id: "c1" },
+      payload: { outline: "沈砚第一次值夜。" },
+      base: { exists: true, chapter_id: "c1", outline: "" },
+    }),
+    work: chapterWork(),
+    place: { page: "plan", planPane: "volumes", outline: { scope: "chapter", id: "c1" } },
+    paint: { of: "value", subject: "c1", before: "", after: "沈砚第一次值夜。" },
+  },
+  "volume.outline": {
+    item: item({
+      id: "vo1",
+      kind: "volume.outline",
+      target: { volume_id: "v1" },
+      payload: { outline: "巡夜司这一年。" },
+      base: { exists: true, volume_id: "v1", outline: "" },
+    }),
+    work: chapterWork(),
+    place: { page: "plan", planPane: "volumes", outline: { scope: "volume", id: "v1" } },
+    paint: { of: "value", subject: "v1", before: "", after: "巡夜司这一年。" },
+  },
+
+  /* ---- 故事线：故事计划页的线那一栏；新添那一条不动当前选中的线 ---- */
+  "story_line.add": {
+    item: item({
+      id: "sla1",
+      kind: "story_line.add",
+      target: { after_id: "l1" },
+      payload: { id: MINTED, title: "南市火案", color: "#d9822b" },
+      base: { siblings: ["l1", "l2"] },
+    }),
+    work: treeWork(),
+    place: { page: "plan", planPane: "tree", lineId: null, nodeId: null },
+    paint: { of: "fields", subject: MINTED, from: null, to: { in: "storyLines", afterId: "l1" } },
+  },
+  "story_line.rename": {
+    item: item({
+      id: "slr1",
+      kind: "story_line.rename",
+      target: { id: "l2" },
+      payload: { title: "北衙旧档" },
+      base: { exists: true, title: "北衙旧案" },
+    }),
+    work: treeWork(),
+    place: { page: "plan", planPane: "tree", lineId: "l2", nodeId: null },
+    paint: { of: "fields", subject: "l2", from: null, to: null },
+  },
+  "story_line.move": {
+    item: item({
+      id: "slm1",
+      kind: "story_line.move",
+      target: { id: "l2" },
+      payload: { after_id: null },
+      base: { siblings: ["l1", "l2"] },
+    }),
+    work: treeWork(),
+    place: { page: "plan", planPane: "tree", lineId: "l2", nodeId: null },
+    paint: {
+      of: "fields",
+      subject: "l2",
+      from: { in: "storyLines", afterId: "l1" },
+      to: { in: "storyLines", afterId: null },
+    },
+  },
+  "story_line.remove": {
+    item: item({
+      id: "sld1",
+      kind: "story_line.remove",
+      target: { id: "l2" },
+      payload: {},
+      base: { exists: true, title: "北衙旧案", color: "#5b8def", position: 1 },
+    }),
+    work: treeWork(),
+    place: { page: "plan", planPane: "tree", lineId: "l2", nodeId: null },
+    paint: { of: "fields", subject: "l2", from: { in: "storyLines", afterId: "l1" }, to: null },
+  },
+
+  /* ---- 卷：大纲页的快速道，停在总览 ---- */
+  "volume.add": {
+    item: item({
+      id: "va1",
+      kind: "volume.add",
+      target: { afterId: "v1" },
+      payload: { volumeId: "v9", afterId: "v1", title: "卷三 · 南市", outline: "" },
+      base: { siblings: ["v1", "v2"] },
+    }),
+    work: chapterWork(),
+    place: { page: "plan", planPane: "volumes", outline: null },
+    paint: { of: "fields", subject: "v9", from: null, to: { in: "volumes", afterId: "v1" } },
+  },
+  "volume.rename": {
+    item: item({
+      id: "vr1",
+      kind: "volume.rename",
+      target: { volumeId: "v2" },
+      payload: { volumeId: "v2", title: "卷二 · 旧档" },
+      base: { exists: true, title: "卷二 · 未名" },
+    }),
+    work: chapterWork(),
+    place: { page: "plan", planPane: "volumes", outline: null },
+    paint: { of: "fields", subject: "v2", from: null, to: null },
+  },
+  "volume.move": {
+    item: item({
+      id: "vm1",
+      kind: "volume.move",
+      target: { volumeId: "v2" },
+      payload: { volumeId: "v2", afterId: null },
+      base: { siblings: ["v1", "v2"] },
+    }),
+    work: chapterWork(),
+    place: { page: "plan", planPane: "volumes", outline: null },
+    paint: {
+      of: "fields",
+      subject: "v2",
+      from: { in: "volumes", afterId: "v1" },
+      to: { in: "volumes", afterId: null },
+    },
+  },
+  "volume.remove": {
+    item: item({
+      id: "vd1",
+      kind: "volume.remove",
+      target: { volumeId: "v2" },
+      payload: { volumeId: "v2" },
+      base: { exists: true, title: "卷二 · 未名", outline: "", position: 1 },
+    }),
+    work: chapterWork(),
+    place: { page: "plan", planPane: "volumes", outline: null },
+    paint: { of: "fields", subject: "v2", from: { in: "volumes", afterId: "v1" }, to: null },
+  },
 };
 
 /**
@@ -979,14 +1128,15 @@ function located(one: Case) {
  * 一、30 类逐类：跳到哪、拿什么画
  * ========================================================================== */
 
-describe("live target · 30 类一类不少", () => {
+describe("live target · 40 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
     const registry = changeKinds().map((one) => one.kind);
 
     expect(new Set(Object.keys(CASES))).toEqual(new Set(registry));
-    expect(registry).toHaveLength(30);
+    // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。
+    expect(registry).toHaveLength(40);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {

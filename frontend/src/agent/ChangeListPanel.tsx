@@ -383,6 +383,8 @@ function headline(verdict: ChangeVerdict): string {
     case "ambiguous":
       return "目标不止一处";
     case "drifted":
+      // 不给采纳、带着一句理由的那一种（删线时线下有节点、删卷时卷里有章，提议卡 fe-newkinds）：说那一句人话。
+      if (verdict.why !== undefined) return verdict.why;
       return verdict.changedField === null
         ? "原文已变"
         : `已经变过 · ${verdict.changedField}`;
@@ -701,6 +703,11 @@ type ItemActions = {
     look: (item: ChangeItemView) => "revertible" | "modified" | null;
     /** 撤回走到一半停下时留的那句话。 */
     note: (itemId: string) => UndoNote | null;
+    /**
+     * 撤不回的**理由**（`assessUndo` 给的那一句，提议卡 fe-newkinds）：撤回会连带删掉后来挂上去的东西、或者那一组成员变了。
+     * `null` = 没有专门的理由，卡上照旧说「已经修改，无法撤回」。
+     */
+    why: (item: ChangeItemView) => string | null;
     run: (item: ChangeItemView) => void;
   };
 };
@@ -1023,7 +1030,17 @@ function Item({
             )}
           </>
         )}
-        {verdict.outcome === "drifted" && (
+        {verdict.outcome === "drifted" && verdict.why !== undefined && (
+          /*
+            不给采纳、带着一句理由的那一种（删线时线下有节点、删卷时卷里有章，提议卡 fe-newkinds）：**说那一句人话**，不说「原文已变」
+            ——作者要知道的是「为什么不能用、先做什么」，不是后端 422 的原文。也不摆「仍然应用」（没有可应用的）和「让 agent 按新
+            原文重出」（线下的节点、卷里的章还在，重出还是这一句）；「放弃」照旧在。整行占满（`basis-full`），句子长。
+          */
+          <span data-card-hint="" className="basis-full text-[12px] leading-5 text-[#9c4c4c]">
+            {verdict.why}
+          </span>
+        )}
+        {verdict.outcome === "drifted" && verdict.why === undefined && (
           <>
             {/* 「原文已变」只留这么一句极短的（CONTROL 2026-09-23）：它还能用，只是要作者看一眼。 */}
             <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
@@ -1225,6 +1242,7 @@ export const FAMILY_GLYPH: Readonly<Record<ProposalFamily, string>> = {
   text: "write",
   outline: "outline",
   plan: "plan",
+  storyline: "storyline",
   card: "card",
   material: "book",
   time: "clock",
@@ -1495,7 +1513,9 @@ function SettledItem({
               {look === "revertible" && UNDO_SCOPE[item.kind] !== undefined && (
                 <p className="text-[12px] text-[#8f867d]">{UNDO_SCOPE[item.kind]}</p>
               )}
-              {look === "modified" && <p className="text-[12px] text-[#8f867d]">{UNDO_MODIFIED}</p>}
+              {look === "modified" && (
+                <p className="text-[12px] text-[#8f867d]">{actions.undo.why(item) ?? UNDO_MODIFIED}</p>
+              )}
             </div>
           )}
           {note === "unwritten" && <p className={WARN_NOTE}>{UNDO_UNWRITTEN}</p>}
@@ -2916,6 +2936,15 @@ export function ChangeListPanel({
     return assessUndo(item, undoWork, tombstone).outcome;
   };
 
+  /** 撤不回时那一句专门的理由（`assessUndo` 给的 `why`）。和 `undoLook` 问的是同一个判定，只是要那一句话。 */
+  const undoWhy = (item: ChangeItemView): string | null => {
+    const application = parseApplication(item.application);
+    const tombstone =
+      application !== null && "tombstoneId" in application ? (tombstones[application.tombstoneId] ?? null) : null;
+    const verdict = assessUndo(item, undoWork, tombstone);
+    return verdict.outcome === "modified" ? (verdict.why ?? null) : null;
+  };
+
   /**
    * 预览只能亮在**还是 `pending` 的那一条**上。不在清单上了要熄，还在清单上但已经
    * 收了口（放弃 / 被同组顶掉 / 过期 / 采纳）也要熄。
@@ -3147,6 +3176,7 @@ export function ChangeListPanel({
     undo: {
       look: undoLook,
       note: (itemId) => undoNotes[itemId] ?? null,
+      why: undoWhy,
       run: undo,
     },
   };

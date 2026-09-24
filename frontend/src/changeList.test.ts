@@ -31,11 +31,15 @@ import {
   type StructureLine,
   transform,
   withProposedText,
+  FAMILY_WORD,
+  LINE_HAS_NODES,
+  VOLUME_HAS_CHAPTERS,
   type BeatNow,
   type ChapterNow,
   type MaterialNow,
   type PlanNodeNow,
   type RelationNow,
+  type StoryLineNow,
   type TimePointNow,
   type VolumeNow,
   type WorkText,
@@ -1784,11 +1788,20 @@ const LINES: Record<string, string> = { l1: "主线", l2: "北衙旧案" };
 /** 三张概念卡。`k9` 不在里面，同上。 */
 const CARDS: Record<string, string> = { k1: "沈砚", k2: "巡夜司", k5: "程录事" };
 
+/** 一张「线 id → 线名」表查成 `StoryLineNow`：表的先后就是线的先后，颜色一律界面那一色，线下没有节点。 */
+function lineNow(table: Record<string, string>, id: string): StoryLineNow | undefined {
+  const title = table[id];
+  if (title === undefined) return undefined;
+  const order = Object.keys(table);
+  const at = order.indexOf(id);
+  return { id, title, color: "#5b8def", afterId: at <= 0 ? null : order[at - 1], siblings: order, nodeCount: 0 };
+}
+
 function treeWork(overrides: Partial<WorkText> = {}): WorkText {
   return timeWork({
     planNode: planTree(NODES),
     relation: relationTable(RELATIONS),
-    storyLine: (id) => (LINES[id] === undefined ? undefined : { id, title: LINES[id] }),
+    storyLine: (id) => lineNow(LINES, id),
     concept: (id) => (CARDS[id] === undefined ? undefined : { id, title: CARDS[id] }),
     cardTextAt: cardsAt({
       "concept:k1@": "巡夜司夜官。",
@@ -2624,6 +2637,7 @@ function chapterNow(one: Partial<ChapterNow> & { id: string; title: string }): C
     hasBeats: false,
     hasTextRefs: false,
     beats: [],
+    outline: "",
     ...one,
   };
 }
@@ -2703,7 +2717,10 @@ function addRuleItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
 function volumeNow(id: string): VolumeNow | undefined {
   const table: Record<string, string> = { v1: "卷一 · 青绫", v2: "卷二 · 未名" };
   const title = table[id];
-  return title === undefined ? undefined : { id, title };
+  if (title === undefined) return undefined;
+  const order = Object.keys(table);
+  const at = order.indexOf(id);
+  return { id, title, outline: "", afterId: at <= 0 ? null : order[at - 1], siblings: order, chapterCount: 0 };
 }
 
 /**
@@ -3124,6 +3141,181 @@ function mergeBeatItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView 
 
 const words = (text: string) => manuscriptCharacterCount(text, 0, text.length);
 
+/* ---- 提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类的夹具（be 接口说明 §1 的形状） ---- */
+
+/** 两根线：l1 主线、l2 北衙旧案。`nodes` 说哪根线下挂着几个计划节点。 */
+function lineWork(nodes: Record<string, number> = {}, overrides: Partial<WorkText> = {}): WorkText {
+  const titles: Record<string, string> = { l1: "主线", l2: "北衙旧案" };
+  const order = Object.keys(titles);
+  return work({
+    storyLine: (id) => {
+      const title = titles[id];
+      if (title === undefined) return undefined;
+      const at = order.indexOf(id);
+      return {
+        id,
+        title,
+        color: "#5b8def",
+        afterId: at <= 0 ? null : order[at - 1],
+        siblings: order,
+        nodeCount: nodes[id] ?? 0,
+      };
+    },
+    ...overrides,
+  });
+}
+
+/** 两卷：v1 卷一、v2 卷二。`chapters` 说哪一卷里有几章，`outlines` 是各卷现在的卷纲。 */
+function volumeWork(
+  chapters: Record<string, number> = {},
+  outlines: Record<string, string> = {},
+  overrides: Partial<WorkText> = {},
+): WorkText {
+  const titles: Record<string, string> = { v1: "卷一", v2: "卷二" };
+  const order = Object.keys(titles);
+  return work({
+    volume: (id) => {
+      const title = titles[id];
+      if (title === undefined) return undefined;
+      const at = order.indexOf(id);
+      return {
+        id,
+        title,
+        outline: outlines[id] ?? "",
+        afterId: at <= 0 ? null : order[at - 1],
+        siblings: order,
+        chapterCount: chapters[id] ?? 0,
+      };
+    },
+    ...overrides,
+  });
+}
+
+/** 一本只有 `c1`「青绫纸」的书，章纲是 `outline`。 */
+function outlineWork(outline: string): WorkText {
+  return work({ chapter: (id) => (id === "c1" ? chapterNow({ id: "c1", title: "青绫纸", outline }) : undefined) });
+}
+
+function chapterOutlineItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "co1",
+    variantGroup: "g-co1",
+    kind: "chapter.outline",
+    target: { chapter_id: "c1" },
+    payload: { outline: "沈砚第一次值夜。" },
+    base: { exists: true, chapter_id: "c1", outline: "" },
+    ...overrides,
+  });
+}
+
+function volumeOutlineItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "vo1",
+    variantGroup: "g-vo1",
+    kind: "volume.outline",
+    target: { volume_id: "v1" },
+    payload: { outline: "巡夜司这一年。" },
+    base: { exists: true, volume_id: "v1", outline: "" },
+    ...overrides,
+  });
+}
+
+function addLineItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "sla1",
+    variantGroup: "g-sla1",
+    kind: "story_line.add",
+    target: { after_id: "l1" },
+    payload: { id: "l9", title: "南市火案", color: "#d9822b" },
+    base: { siblings: ["l1", "l2"] },
+    ...overrides,
+  });
+}
+
+function renameLineItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "slr1",
+    variantGroup: "g-slr1",
+    kind: "story_line.rename",
+    target: { id: "l2" },
+    payload: { title: "北衙旧档" },
+    base: { exists: true, title: "北衙旧案" },
+    ...overrides,
+  });
+}
+
+function moveLineItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "slm1",
+    variantGroup: "g-slm1",
+    kind: "story_line.move",
+    target: { id: "l2" },
+    payload: { after_id: null },
+    base: { siblings: ["l1", "l2"] },
+    ...overrides,
+  });
+}
+
+function removeLineItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "sld1",
+    variantGroup: "g-sld1",
+    kind: "story_line.remove",
+    target: { id: "l2" },
+    payload: {},
+    base: { exists: true, title: "北衙旧案", color: "#5b8def", position: 1 },
+    ...overrides,
+  });
+}
+
+function addVolumeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "va1",
+    variantGroup: "g-va1",
+    kind: "volume.add",
+    target: { afterId: "v1" },
+    payload: { volumeId: "v9", afterId: "v1", title: "卷三", outline: "南市那一年。" },
+    base: { siblings: ["v1", "v2"] },
+    ...overrides,
+  });
+}
+
+function renameVolumeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "vr1",
+    variantGroup: "g-vr1",
+    kind: "volume.rename",
+    target: { volumeId: "v2" },
+    payload: { volumeId: "v2", title: "卷二 · 旧档" },
+    base: { exists: true, title: "卷二" },
+    ...overrides,
+  });
+}
+
+function moveVolumeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "vm1",
+    variantGroup: "g-vm1",
+    kind: "volume.move",
+    target: { volumeId: "v2" },
+    payload: { volumeId: "v2", afterId: null },
+    base: { siblings: ["v1", "v2"] },
+    ...overrides,
+  });
+}
+
+function removeVolumeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "vd1",
+    variantGroup: "g-vd1",
+    kind: "volume.remove",
+    target: { volumeId: "v2" },
+    payload: { volumeId: "v2" },
+    base: { exists: true, title: "卷二", outline: "", position: 1 },
+    ...overrides,
+  });
+}
+
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
   "material.edit": { item: editMaterialItem(), work: materialWork() },
@@ -3141,6 +3333,17 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.merge": { item: mergeChapterItem(), work: splitWork() },
   "beat.merge": { item: mergeBeatItem(), work: splitWork() },
   "card.add": { item: addCardItem(), work: cardAddWork() },
+  // 提议卡 fe-newkinds 的十类（十六 → 二十六）。
+  "chapter.outline": { item: chapterOutlineItem(), work: outlineWork("") },
+  "volume.outline": { item: volumeOutlineItem(), work: volumeWork() },
+  "story_line.add": { item: addLineItem(), work: lineWork() },
+  "story_line.rename": { item: renameLineItem(), work: lineWork() },
+  "story_line.move": { item: moveLineItem(), work: lineWork() },
+  "story_line.remove": { item: removeLineItem(), work: lineWork() },
+  "volume.add": { item: addVolumeItem(), work: volumeWork() },
+  "volume.rename": { item: renameVolumeItem(), work: volumeWork() },
+  "volume.move": { item: moveVolumeItem(), work: volumeWork() },
+  "volume.remove": { item: removeVolumeItem(), work: volumeWork() },
 };
 
 /**
@@ -4513,14 +4716,14 @@ describe("卡上那一行标题「类名：标题名」", () => {
 });
 
 describe("稿子那一族 · 表接住了这一族的每一行", () => {
-  it("十六类一个都不许判成「我暂时不认识」", () => {
-    // 十六个点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
-    // 十五 → 十六是 `card.add` 那一笔（be `6c0cc38` 提的后端半）：**数字跟着合同走**，
-    // 合同里 `proposalKind` 非空的有几个，这里就是几个。
+  it("二十六类一个都不许判成「我暂时不认识」", () => {
+    // 点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
+    // 十五 → 十六是 `card.add` 那一笔（be `6c0cc38` 提的后端半）；十六 → 二十六是提议卡 fe-newkinds（章纲 / 卷纲、故事线、
+    // 卷那十类，be `86f834c`）。**数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(16);
+    expect(proposalKinds).toHaveLength(26);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -4557,7 +4760,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(16);
+    expect(checked).toBe(26);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {
@@ -4649,3 +4852,224 @@ describe("哪几条算失败", () => {
   });
 });
 
+
+/* ==========================================================================
+ * 提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类（be 接口说明 §1–§3）
+ * ========================================================================== */
+
+describe("提议卡 fe-newkinds · 章纲 / 卷纲", () => {
+  it("章纲修改 · 卡上是改前改后两段字（逐字红绿那一形），采纳交出 chapterOutline", () => {
+    expect(assess(chapterOutlineItem(), outlineWork(""))).toEqual({
+      outcome: "ready",
+      detail: { of: "text", current: "", proposed: "沈砚第一次值夜。" },
+      apply: { to: "chapterOutline", chapterId: "c1", outline: "沈砚第一次值夜。" },
+    });
+  });
+
+  it("章纲修改 · 提议之后作者改过章纲：已经变过 · 章纲，照给采纳，「前」是现在那一份", () => {
+    const verdict = assess(chapterOutlineItem(), outlineWork("他自己写的。"));
+    expect(verdict).toEqual({
+      outcome: "drifted",
+      detail: { of: "text", current: "他自己写的。", proposed: "沈砚第一次值夜。" },
+      changedField: "章纲",
+      apply: { to: "chapterOutline", chapterId: "c1", outline: "沈砚第一次值夜。" },
+    });
+  });
+
+  it("章纲修改 · 那一章不在了：目标已经找不到，只摆提议的那一段", () => {
+    expect(assess(chapterOutlineItem(), work())).toEqual({
+      outcome: "missing",
+      detail: { of: "text", proposed: "沈砚第一次值夜。" },
+    });
+  });
+
+  it("卷纲修改 · 交出 volumeOutline；卷纲改过 → 已经变过 · 卷纲；卷不在 → 找不到", () => {
+    expect(assess(volumeOutlineItem(), volumeWork())).toMatchObject({
+      outcome: "ready",
+      apply: { to: "volumeOutline", volumeId: "v1", outline: "巡夜司这一年。" },
+    });
+    expect(assess(volumeOutlineItem(), volumeWork({}, { v1: "作者写的。" }))).toMatchObject({
+      outcome: "drifted",
+      changedField: "卷纲",
+      detail: { of: "text", current: "作者写的。", proposed: "巡夜司这一年。" },
+    });
+    expect(assess(volumeOutlineItem({ target: { volume_id: "v7" } }), volumeWork()).outcome).toBe("missing");
+  });
+});
+
+describe("提议卡 fe-newkinds · 故事线", () => {
+  it("故事线新增 · 卡上是线名、颜色、排在谁后面；采纳交出 storyLineAdd，id 用提议里铸好的那一个", () => {
+    expect(assess(addLineItem(), lineWork())).toEqual({
+      outcome: "ready",
+      detail: {
+        of: "structural",
+        before: {},
+        after: {
+          title: { label: "线名", value: "南市火案" },
+          color: { label: "颜色", value: "#d9822b" },
+          afterId: { label: "排在谁后面", value: "主线" },
+        },
+      },
+      apply: { to: "storyLineAdd", id: "l9", afterId: "l1", title: "南市火案", color: "#d9822b" },
+    });
+  });
+
+  it("故事线新增 · 落点那条线已经不在：目标已经找不到；排在最前是真的落点", () => {
+    expect(assess(addLineItem({ target: { after_id: "l7" } }), lineWork()).outcome).toBe("missing");
+    expect(assess(addLineItem({ target: { after_id: null } }), lineWork())).toMatchObject({
+      outcome: "ready",
+      apply: { afterId: null },
+    });
+  });
+
+  it("故事线修改 · 旧名 → 新名；线被作者改过名 → 已经变过 · 线名；线不在 → 找不到", () => {
+    expect(assess(renameLineItem(), lineWork())).toEqual({
+      outcome: "ready",
+      detail: {
+        of: "structural",
+        before: { title: { label: "线名", value: "北衙旧案" } },
+        after: { title: { label: "线名", value: "北衙旧档" } },
+      },
+      apply: { to: "storyLineRename", id: "l2", title: "北衙旧档" },
+    });
+    expect(assess(renameLineItem({ base: { exists: true, title: "别的名字" } }), lineWork())).toMatchObject({
+      outcome: "drifted",
+      changedField: "线名",
+    });
+    expect(assess(renameLineItem({ target: { id: "l7" } }), lineWork()).outcome).toBe("missing");
+  });
+
+  it("故事线移动 · 排在谁后面：主线 → 最前；落点就是它自己、或已经不在 → 找不到", () => {
+    expect(assess(moveLineItem(), lineWork())).toEqual({
+      outcome: "ready",
+      detail: {
+        of: "structural",
+        before: { afterId: { label: "排在谁后面", value: "主线" } },
+        after: { afterId: { label: "排在谁后面", value: null } },
+      },
+      apply: { to: "storyLineMove", id: "l2", afterId: null },
+    });
+    expect(assess(moveLineItem({ payload: { after_id: "l2" } }), lineWork()).outcome).toBe("missing");
+    expect(assess(moveLineItem({ payload: { after_id: "l7" } }), lineWork()).outcome).toBe("missing");
+  });
+
+  it("故事线删除 · 线下没有节点：给采纳；线下挂着节点：不给采纳，卡上说为什么（不是 422 原文）", () => {
+    expect(assess(removeLineItem(), lineWork())).toEqual({
+      outcome: "ready",
+      detail: {
+        of: "structural",
+        before: { lineId: { label: "故事线", value: "北衙旧案" } },
+        after: { lineId: { label: "故事线", value: "删除" } },
+      },
+      apply: { to: "storyLineRemove", id: "l2" },
+    });
+    expect(assess(removeLineItem(), lineWork({ l2: 3 }))).toEqual({
+      outcome: "drifted",
+      detail: {
+        of: "structural",
+        before: { lineId: { label: "故事线", value: "北衙旧案" } },
+        after: { lineId: { label: "故事线", value: "删除" } },
+      },
+      changedField: null,
+      apply: null,
+      why: LINE_HAS_NODES(3),
+    });
+    expect(LINE_HAS_NODES(3)).toContain("3 个计划节点");
+  });
+});
+
+describe("提议卡 fe-newkinds · 卷", () => {
+  it("卷新增 · 卡上是卷名、卷纲、排在谁后面；采纳交出 volumeAdd（卷纲原样带着）", () => {
+    expect(assess(addVolumeItem(), volumeWork())).toEqual({
+      outcome: "ready",
+      detail: {
+        of: "structural",
+        before: {},
+        after: {
+          title: { label: "卷名", value: "卷三" },
+          outline: { label: "卷纲", value: "南市那一年。" },
+          afterId: { label: "排在谁后面", value: "卷一" },
+        },
+      },
+      apply: { to: "volumeAdd", volumeId: "v9", afterId: "v1", title: "卷三", outline: "南市那一年。" },
+    });
+  });
+
+  it("卷新增 · 卷纲是空的就不摆那一行（一行空着的卷纲读起来像要清空它）；落点那一卷不在 → 找不到", () => {
+    const verdict = assess(
+      addVolumeItem({ payload: { volumeId: "v9", afterId: "v1", title: "卷三", outline: "" } }),
+      volumeWork(),
+    );
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") return;
+    expect(Object.keys(verdict.detail.after)).toEqual(["title", "afterId"]);
+    expect(
+      assess(addVolumeItem({ payload: { volumeId: "v9", afterId: "v7", title: "卷三", outline: "" } }), volumeWork())
+        .outcome,
+    ).toBe("missing");
+  });
+
+  it("卷修改 · 旧名 → 新名，交出 volumeRename；卷名改过 → 已经变过 · 卷名", () => {
+    expect(assess(renameVolumeItem(), volumeWork())).toMatchObject({
+      outcome: "ready",
+      apply: { to: "volumeRename", volumeId: "v2", title: "卷二 · 旧档" },
+    });
+    expect(assess(renameVolumeItem({ base: { exists: true, title: "别的卷名" } }), volumeWork())).toMatchObject({
+      outcome: "drifted",
+      changedField: "卷名",
+    });
+  });
+
+  it("卷移动 · 交出 volumeMove；落点就是它自己 → 找不到", () => {
+    expect(assess(moveVolumeItem(), volumeWork())).toMatchObject({
+      outcome: "ready",
+      apply: { to: "volumeMove", volumeId: "v2", afterId: null },
+    });
+    expect(
+      assess(moveVolumeItem({ payload: { volumeId: "v2", afterId: "v2" } }), volumeWork()).outcome,
+    ).toBe("missing");
+  });
+
+  it("卷删除 · 空卷给采纳；卷里有章：不给采纳，卡上说为什么", () => {
+    expect(assess(removeVolumeItem(), volumeWork())).toMatchObject({
+      outcome: "ready",
+      apply: { to: "volumeRemove", volumeId: "v2" },
+    });
+    expect(assess(removeVolumeItem(), volumeWork({ v2: 2 }))).toMatchObject({
+      outcome: "drifted",
+      apply: null,
+      why: VOLUME_HAS_CHAPTERS(2),
+    });
+    expect(VOLUME_HAS_CHAPTERS(2)).toContain("2 章");
+    expect(assess(removeVolumeItem({ payload: { volumeId: "v7" } }), volumeWork()).outcome).toBe("missing");
+  });
+});
+
+describe("提议卡 fe-newkinds · 抬头与两个 badge", () => {
+  const both = (): WorkText =>
+    work({
+      chapter: (id) => (id === "c1" ? chapterNow({ id: "c1", title: "青绫纸" }) : undefined),
+      volume: volumeWork().volume,
+      storyLine: lineWork().storyLine,
+    });
+  const rows: [ChangeItemView, string, string, string][] = [
+    [chapterOutlineItem(), "章纲修改：青绫纸", "outline", "edit"],
+    [volumeOutlineItem(), "卷纲修改：卷一", "outline", "edit"],
+    [addLineItem(), "故事线新增：南市火案", "storyline", "add"],
+    [renameLineItem(), "故事线修改：北衙旧案 → 北衙旧档", "storyline", "edit"],
+    [moveLineItem(), "故事线移动：北衙旧案", "storyline", "move"],
+    [removeLineItem(), "故事线删除：北衙旧案", "storyline", "remove"],
+    [addVolumeItem(), "卷新增：卷三", "outline", "add"],
+    [renameVolumeItem(), "卷修改：卷二 → 卷二 · 旧档", "outline", "edit"],
+    [moveVolumeItem(), "卷移动：卷二", "outline", "move"],
+    [removeVolumeItem(), "卷删除：卷二", "outline", "remove"],
+  ];
+  it.each(rows)("%# %s", (one, title, family, act) => {
+    expect(cardTitle(one, both())).toBe(title);
+    expect(kindBadges(one.kind)).toEqual({ family, act });
+  });
+
+  it("故事线是一类新的提议类型，屏幕上的字就叫「故事线」", () => {
+    expect(FAMILY_WORD.storyline).toBe("故事线");
+  });
+});

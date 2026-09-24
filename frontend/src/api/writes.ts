@@ -3,8 +3,10 @@ import type {
   Chapter,
   Material,
   PlanNode,
+  StoryLine,
   TextRef,
   TimeNode,
+  Volume,
   WritingRule,
 } from "../types";
 import { isBeatStructure, isChapterStructure } from "../manuscriptStructure";
@@ -55,9 +57,14 @@ import type { components, operations } from "./schema";
  *
  * | Route | Why it is not wired |
  * | --- | --- |
- * | `PATCH /story-lines`, `PUT /story-lines/order` | No surface renames, recolours or reorders a line. `POST` left this table when 空包开工引导 wired 建线 (`createStoryLine`), and `DELETE` left it when 计划页左栏 grew 删线 (`deleteStoryLine`) — the ledger's own rule, applied twice |
  * | `GET /time-nodes/{id}/delete-impact` | The four things it counts — plan nodes, 对应正文, chapters pinned to the moment, card snapshots — are all reachable in the client now that `cards-into-the-package` has landed, and `timePointUsage` already computes the same numbers. It computes them *synchronously*, which is what `window.confirm` needs and an awaited round trip cannot give; a bulk 「全部删除」 would also turn into N round trips. The server's own count is not left unchecked — it comes back as `cleared` on the DELETE and is reconciled against there, one step later than the confirm |
  * | `GET /concepts/{id}/delete-impact` | Same shape of reason: it feeds the 「连带失效 N 条关系」 confirm, on a surface this line must not touch (spec §7) |
+ *
+ * ~~`PATCH /story-lines`, `PUT /story-lines/order` — no surface renames, recolours or reorders a line~~: they left
+ * the table with 提议卡 fe-newkinds, together with the three volume routes that arrived in the same backend step
+ * (`PATCH /volumes/{id}`, `PUT /volumes/order`, `DELETE /volumes/{id}`). Adopting and undoing a 「故事线修改 / 移动」
+ * or a 「卷修改 / 移动 / 删除」 is their only caller (`updateStoryLine` / `reorderStoryLines` / `updateVolume` /
+ * `reorderVolumes` / `deleteVolume`) — the ledger's own rule, applied a third time.
  *
  * The third `delete-impact` route, `GET /chapters/{id}/delete-impact`, is
  * **not** in that table and is the time-node row read backwards: three of its
@@ -1236,6 +1243,31 @@ export function createStoryLine(
   return send("/story-lines", "POST", body);
 }
 
+export type StoryLinePatchBody = Patch<
+  "patch_story_line_story_lines__line_id__patch",
+  StoryLine
+>;
+export type StoryLineOrderBody = Body<"put_story_line_order_story_lines_order_put">;
+
+/**
+ * 改一条故事线（采纳 / 撤回「故事线修改」）。后端 `StoryLinePatch` 收 `title` / `color` 两格、都可缺；这一端只发
+ * `title`——提议只改名。键集合由 `contract.ts` 的 `_StoryLinePatchKeys` 钉着。
+ */
+export function updateStoryLine(
+  lineId: string,
+  body: StoryLinePatchBody,
+): Promise<WriteResult> {
+  return send(`/story-lines/${id(lineId)}`, "PATCH", body);
+}
+
+/**
+ * 全书故事线的**完整**新顺序（采纳 / 撤回「故事线移动」）。服务端 `_set_order` 要每条线恰好出现一次，只发挪动的那一条
+ * 是 422——同 `reorderPlanNodes` 头上那句：整组顺序，不是「挪到第几格」。
+ */
+export function reorderStoryLines(body: StoryLineOrderBody): Promise<WriteResult> {
+  return send("/story-lines/order", "PUT", body);
+}
+
 export type ChapterCreateBody = Body<"post_chapter_chapters_post">;
 
 /**
@@ -1266,6 +1298,35 @@ export type VolumeCreateBody = Body<"post_volume_volumes_post">;
  */
 export function createVolume(body: VolumeCreateBody): Promise<WriteResult> {
   return send("/volumes", "POST", body);
+}
+
+export type VolumePatchBody = Patch<"patch_volume_volumes__volume_id__patch", Volume>;
+export type VolumeOrderBody = Body<"put_volume_order_volumes_order_put">;
+
+/**
+ * 给一卷改名（采纳 / 撤回「卷修改」；be fe-newkinds 那一步新开的路由）。服务端去首尾空白、去完为空回 422。
+ * 键集合由 `contract.ts` 的 `_VolumePatchKeys` 钉着。
+ */
+export function updateVolume(
+  volumeId: string,
+  body: VolumePatchBody,
+): Promise<WriteResult> {
+  return send(`/volumes/${id(volumeId)}`, "PATCH", body);
+}
+
+/** 全书卷的**完整**新顺序（采纳 / 撤回「卷移动」），理由同 `reorderStoryLines`。 */
+export function reorderVolumes(body: VolumeOrderBody): Promise<WriteResult> {
+  return send("/volumes/order", "PUT", body);
+}
+
+/**
+ * 删一卷（采纳「卷删除」、撤回「卷新增」）。**只删空卷**：卷里还有章，服务端回 422 `constraint_violated`
+ * （外键会把那几章的卷置空、撞上卷外那一组的序号）。所以判定那一层先问卷里有没有章，有就不给采纳 / 撤回。
+ *
+ * 回包只有 `{revision}`，不是 `DeletionResult`：没有级联要对账——空卷删掉就是它自己。
+ */
+export function deleteVolume(volumeId: string): Promise<WriteResult> {
+  return send(`/volumes/${id(volumeId)}`, "DELETE");
 }
 
 export type ChapterPatchBody = Patch<

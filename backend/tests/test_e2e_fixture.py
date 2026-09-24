@@ -122,7 +122,7 @@ def _thread_list(package: Path) -> list[dict[str, Any]]:
 def _frontend_change_kinds() -> set[str]:
     source = (REPO_ROOT / "frontend" / "src" / "changeList.ts").read_text(encoding="utf-8")
     block = source.split("const CHANGE_KINDS =", 1)[1].split("export function shapeOf", 1)[0]
-    return set(re.findall(r'^\s+"([a-z.]+)",$', block, re.MULTILINE))
+    return set(re.findall(r'^\s+"([a-z_.]+)",$', block, re.MULTILINE))
 
 
 def test_t7_merged_tools_keep_their_registered_change_kinds(seed: dict[str, Any]) -> None:

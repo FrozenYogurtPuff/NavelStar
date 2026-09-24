@@ -20,6 +20,8 @@ import type {
   ChapterMergeBody,
   ChapterSplitBody,
   VolumeCreateBody,
+  VolumeOrderBody,
+  VolumePatchBody,
   ChapterPatchBody,
   ChapterTextBody,
   ManuscriptDraft,
@@ -29,6 +31,8 @@ import type {
   PlanNodeOrderBody,
   PlanNodePatchBody,
   StoryLineCreateBody,
+  StoryLineOrderBody,
+  StoryLinePatchBody,
   TextRefCreateBody,
   TextRefPatchBody,
   TimeNodeCreateBody,
@@ -295,6 +299,12 @@ type _BeatPatchKeys = Assert<
  * 个调用点在半年后发现自己少发了一个字段。
  */
 type _ChapterPatchKeys = Assert<Same<keyof ChapterPatchBody, "title">>;
+/**
+ * 故事线、卷的补丁（提议卡 fe-newkinds）。线今天改得动名字和颜色两格（颜色这一端没有入口，提议只改名）；卷只有名字
+ * ——后端哪天往 `VolumePatch` 里加一格卷纲，红在这里：卷纲另有 `PUT /volumes/{id}/outline` 那一条路。
+ */
+type _StoryLinePatchKeys = Assert<Same<keyof StoryLinePatchBody, "title" | "color">>;
+type _VolumePatchKeys = Assert<Same<keyof VolumePatchBody, "title">>;
 type _PlanNodePatchKeys = Assert<
   Same<keyof PlanNodePatchBody, "title" | "body" | "timePointId">
 >;
@@ -394,6 +404,9 @@ type _ChapterLocationCarriesVolumeAndWholeOrder = Assert<
 >;
 
 type _BeatOrderCarriesTheWholeChapter = Assert<Same<BeatOrderBody, { beatIds: string[] }>>;
+/** 全书线 / 全书卷的完整顺序：一个 id 列表，恰好这一个键（同上面节拍那一条）。 */
+type _StoryLineOrderCarriesEveryLine = Assert<Same<StoryLineOrderBody, { lineIds: string[] }>>;
+type _VolumeOrderCarriesEveryVolume = Assert<Same<VolumeOrderBody, { volumeIds: string[] }>>;
 
 /*
  * 提议卡 S7 接上的两条拆分：意图三格，恰好这三个键（后端 `ChapterSplitBody` / `BeatSplitBody` 是 `StrictRequest`，多一个键

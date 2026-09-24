@@ -84,6 +84,7 @@ function chapterNow(one: Partial<ChapterNow> & { id: string; title: string }): C
     hasBeats: false,
     hasTextRefs: false,
     beats: [],
+    outline: "",
     ...one,
   };
 }
@@ -91,7 +92,10 @@ function chapterNow(one: Partial<ChapterNow> & { id: string; title: string }): C
 function volumeNow(id: string): VolumeNow | undefined {
   const table: Record<string, string> = { v1: "卷一 · 青绫", v2: "卷二 · 未名" };
   const title = table[id];
-  return title === undefined ? undefined : { id, title };
+  if (title === undefined) return undefined;
+  const order = Object.keys(table);
+  const at = order.indexOf(id);
+  return { id, title, outline: "", afterId: at <= 0 ? null : order[at - 1], siblings: order, chapterCount: 0 };
 }
 
 const CHAPTER_TITLES: Record<string, string> = {
@@ -826,7 +830,16 @@ const TIME_POINTS: TimePointNow[] = [
 const treeWork = (): WorkText =>
   work({
     storyLine: (id) =>
-      id === "l1" ? { id, title: "主线" } : id === "l2" ? { id, title: "北衙旧案" } : undefined,
+      id === "l1" || id === "l2"
+        ? {
+            id,
+            title: id === "l1" ? "主线" : "北衙旧案",
+            color: "#5b8def",
+            afterId: id === "l1" ? null : "l1",
+            siblings: ["l1", "l2"],
+            nodeCount: 0,
+          }
+        : undefined,
     planNode: (id) => PLAN_NODES.find((one) => one.id === id),
     timePoint: (id) => TIME_POINTS.find((one) => one.id === id),
     nodeBodies: { n1: "以夜试入职。" },

@@ -2646,6 +2646,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
             (ref) => ref.from.chapterId === item.id || ref.to.chapterId === item.id,
           ),
         ),
+        // `planWork` 上的章纲已经合并了合并器里压着的那一笔（`session.tsx` 的 `planWork`），就是屏幕上那一份。
+        outline: item.outline,
       };
     };
     const beatNow: WorkText["beat"] = (id) => {
@@ -2690,7 +2692,16 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
     // （`chapter.add` 判 missing）。卷内那一组章的先后在 `chapterNow.siblings` 上，不在这里。
     const volumeNow: WorkText["volume"] = (id) => {
       const volume = planWork.volumes.find((one) => one.id === id);
-      return volume === undefined ? undefined : { id: volume.id, title: volume.title };
+      if (volume === undefined) return undefined;
+      return {
+        id: volume.id,
+        title: volume.title,
+        // 提议卡 fe-newkinds 补的四格：卷纲（屏幕上那一份，同章纲）、全书卷的先后（换算只有 `model.ts` 那一份）、卷里几章。
+        outline: volume.outline,
+        afterId: afterIdByPosition(planWork.volumes, volume.id),
+        siblings: [...planWork.volumes].sort((a, b) => a.position - b.position).map((one) => one.id),
+        chapterCount: planWork.chapters.filter((chapter) => chapter.volumeId === volume.id).length,
+      };
     };
     /*
       脉络与概念卡各一张（2026-09-20 补）。作者：「**id 和所属脉络都是乱码**」——
@@ -2703,7 +2714,16 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
     */
     const storyLineNow: WorkText["storyLine"] = (id) => {
       const line = planWork.lines.find((one) => one.id === id);
-      return line === undefined ? undefined : { id: line.id, title: line.title };
+      if (line === undefined) return undefined;
+      return {
+        id: line.id,
+        title: line.title,
+        // 提议卡 fe-newkinds 补的四格：颜色、全书线的先后、线下几个计划节点（删线连节点一起删，判定要问它）。
+        color: line.color,
+        afterId: afterIdByPosition(planWork.lines, line.id),
+        siblings: [...planWork.lines].sort((a, b) => a.position - b.position).map((one) => one.id),
+        nodeCount: planWork.nodes.filter((node) => node.lineId === line.id).length,
+      };
     };
     const conceptNow: WorkText["concept"] = (id) => {
       const card = planWork.concepts.find((one) => one.id === id);
@@ -3065,6 +3085,27 @@ function ChangeListTab({
     }
     const order = [...rest].sort((a, b) => a.position - b.position).map((one) => one.id);
     order.splice(slot, 0, beatId);
+    return order;
+  };
+
+  /**
+   * 挪线 / 挪卷那一笔要发的**全书那一组的新顺序**（`PUT /story-lines/order` 的 `lineIds`、`PUT /volumes/order` 的
+   * `volumeIds`）：现在的顺序去掉它、插在 `afterId` 后面（提议卡 fe-newkinds）。理由同 `beatOrderFor`——服务端 `_set_order` 要
+   * 每一行恰好一次，提议之后添过、删过的只有当前作品上才有。
+   *
+   * 和上面两个不同，落不下去**回 `null`、不抛**：采纳（`assessOwnerMove` 判过）和撤回（`undoOrder` 判过成员没变）两条路都先
+   * 判了，走到这里还落不下，是判定之后那一刻刚被删掉——`applyToWork` 回 `false`，一个请求都不发。
+   */
+  const orderAfter = (
+    rows: readonly { id: string; position: number }[],
+    id: string,
+    afterId: string | null,
+  ): string[] | null => {
+    const rest = rows.filter((one) => one.id !== id);
+    const slot = rest.length === rows.length ? null : positionAfterByPosition(rest, afterId);
+    if (slot === null) return null;
+    const order = [...rest].sort((a, b) => a.position - b.position).map((one) => one.id);
+    order.splice(slot, 0, id);
     return order;
   };
 
@@ -3490,6 +3531,76 @@ function ChangeListTab({
             { beatIds: [...apply.beatIds], keepBeatId: apply.keepBeatId },
             (change) => echo.structure?.(change),
           );
+        }
+
+        /*
+         * 提议卡 fe-newkinds 的十类，加撤回里才有的两支（重建删掉的线 / 卷）。全走 `session.*`（规格 §6.7）；「排在谁后面」
+         * 换槽号、拼整组顺序在这一层做一次（`slotAfter` / `orderAfter`），会话那一层只认槽号和完整顺序（同 `addChapter` /
+         * `relocateChapter` 的分工）。落点那一条已经不在（判定之后刚被删）回 `false`：一个请求都不发，采纳当场停下。
+         *
+         * 章纲 / 卷纲走现成的 `setOutlineText`（合并器；`settleWork` 会把它推出去并等它落定）。删线走现成的 `deleteStoryLine`，
+         * 问作者那一下恒 `true`：判定那一层只在线下**没有**节点时才给这一支，没有东西要连带删，框里说不出一件后果。
+         */
+        if (apply.to === "chapterOutline") {
+          session.setOutlineText("chapter", apply.chapterId, apply.outline);
+          return true;
+        }
+        if (apply.to === "volumeOutline") {
+          session.setOutlineText("volume", apply.volumeId, apply.outline);
+          return true;
+        }
+        if (apply.to === "storyLineAdd") {
+          const position = positionAfterByPosition(planWork.lines, apply.afterId);
+          if (position === null) return false;
+          session.addStoryLine({ id: apply.id, position, title: apply.title, color: apply.color });
+          return true;
+        }
+        if (apply.to === "storyLineRestore") {
+          session.addStoryLine({ id: apply.id, position: apply.position, title: apply.title, color: apply.color });
+          return true;
+        }
+        if (apply.to === "storyLineRename") {
+          session.renameStoryLine(apply.id, apply.title);
+          return true;
+        }
+        if (apply.to === "storyLineMove") {
+          const order = orderAfter(planWork.lines, apply.id, apply.afterId);
+          if (order === null) return false;
+          session.reorderStoryLines(order);
+          return true;
+        }
+        if (apply.to === "storyLineRemove") {
+          await session.deleteStoryLine(apply.id, () => true);
+          return true;
+        }
+        if (apply.to === "volumeAdd") {
+          const position = positionAfterByPosition(planWork.volumes, apply.afterId);
+          if (position === null) return false;
+          session.addVolume({ id: apply.volumeId, position, title: apply.title, outline: apply.outline });
+          return true;
+        }
+        if (apply.to === "volumeRestore") {
+          session.addVolume({
+            id: apply.volumeId,
+            position: apply.position,
+            title: apply.title,
+            outline: apply.outline,
+          });
+          return true;
+        }
+        if (apply.to === "volumeRename") {
+          session.renameVolume(apply.volumeId, apply.title);
+          return true;
+        }
+        if (apply.to === "volumeMove") {
+          const order = orderAfter(planWork.volumes, apply.volumeId, apply.afterId);
+          if (order === null) return false;
+          session.reorderVolumes(order);
+          return true;
+        }
+        if (apply.to === "volumeRemove") {
+          session.deleteVolume(apply.volumeId);
+          return true;
         }
 
         // 关系那两条。

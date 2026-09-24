@@ -125,6 +125,20 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M4.2 6.6h7.6M4.2 9.4h4.8" strokeLinecap="round" />
     </svg>
   ),
+  /*
+   * 故事线（提议类型 badge，提议卡 fe-newkinds：故事线四类单成一类）。一条起伏的线、两头各一个节点——计划页上一条线就是一串节点
+   * 挂在同一根线上。字符里的 〰 ∿ 在不同字体里粗细差得远、有的还是彩色，站在 ✎ ⌘ 旁边不像一家，所以画：描边、`currentColor`、
+   * `1em` 见方，粗细同 `card`；两头的节点实心（描边的小圆在 11px 里糊成一个点，同 `thought`）。
+   */
+  storyline: (
+    <svg viewBox="0 0 16 16" fill="none" className="h-[1em] w-[1em]">
+      <path d="M2.6 11.2C5.2 11.2 5.4 4.8 8 4.8s2.8 6.4 5.4 6.4" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" />
+      <g fill="currentColor">
+        <circle cx="2.4" cy="11.2" r="1.5" />
+        <circle cx="13.6" cy="11.2" r="1.5" />
+      </g>
+    </svg>
+  ),
   world: (
     <svg
       viewBox="0 0 16 16"

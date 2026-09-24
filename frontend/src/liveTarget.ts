@@ -79,10 +79,25 @@ export type LivePlace =
   | {
       page: Extract<Surface, "plan">;
       planPane: Extract<PlanPane, "tree">;
-      /** `setLineId`。脉络一定在——判定层放行的那一刻它就在。 */
-      lineId: string;
+      /**
+       * `setLineId`。~~脉络一定在——判定层放行的那一刻它就在。~~ 提议卡 fe-newkinds 起可以是 `null`：「故事线新增」那一条的
+       * 线还不在书里，落到故事线那一栏、**不动作者当前选中的那条线**（同 `nodeId` 为 `null` 那一句）。别的类仍是一条在书里的线。
+       */
+      lineId: string | null;
       /** `setNodeId` */
       nodeId: string | null;
+    }
+  /**
+   * 故事计划的「大纲」那一格（`planPane: "volumes"`，提议卡 fe-newkinds）：卷那四类画在左边那条快速道上；章纲 / 卷纲那两类
+   * **默认用单编模式看**（作者 09-23：「在切换到章纲/卷纲编辑diff预览的时候默认用全屏方式预览」），`outline` 说开哪一篇。
+   *
+   * `outline` 为 `null` = 停在总览（卷那几类）。作者在这一次 live 里自己缩小回总览过，就不再拽回单编——那是下游（会话记着）
+   * 的事，这一层只说「这一条想开哪一篇」。
+   */
+  | {
+      page: Extract<Surface, "plan">;
+      planPane: Extract<PlanPane, "volumes">;
+      outline: { scope: "chapter" | "volume"; id: string } | null;
     }
   | {
       page: Extract<Surface, "plan">;
@@ -164,7 +179,10 @@ export type LiveSlot =
   /** 关系不排序，它的「位置」就是两端是谁。 */
   | { in: "relations"; aId: string; bId: string }
   /** 守则只追加，没有落点（`assessWritingRuleAdd`：这一类连「找不到」都判不出来）。 */
-  | { in: "writingRules" };
+  | { in: "writingRules" }
+  /** 故事线、卷（提议卡 fe-newkinds）：全书各一组，没有分组这一维（同资料卡）。 */
+  | { in: "storyLines"; afterId: string | null }
+  | { in: "volumes"; afterId: string | null };
 
 /**
  * 下游要画的东西，四族。
@@ -319,7 +337,8 @@ export function liveTargetOf(item: ChangeItemView, work: WorkText): LiveTarget |
   // 拆 / 合：结构和 base 对不上，判定层连采纳都不给（`apply === null` 只从
   // `structureVerdict` 那一支来），这里也不给目标。
   const apply = verdict.apply;
-  if (apply === null) return { unlocatable: WHY.drifted };
+  // 不给采纳、带着一句理由的那一种（删线时线下有节点、删卷时卷里有章）：说那一句，不说拆 / 合那句。
+  if (apply === null) return { unlocatable: verdict.outcome === "drifted" && verdict.why !== undefined ? verdict.why : WHY.drifted };
 
   const place = placeOf(apply, work);
   if (place === null) return { unlocatable: WHY.nowhere };
@@ -562,6 +581,28 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
       return beatPlace(apply.beatId, work);
     case "beatMerge":
       return beatPlace(apply.keepBeatId, work);
+
+    /* ---- 章纲 / 卷纲：大纲页，默认开那一篇的单编（提议卡 fe-newkinds） ---- */
+    case "chapterOutline":
+      return { page: "plan", planPane: "volumes", outline: { scope: "chapter", id: apply.chapterId } };
+    case "volumeOutline":
+      return { page: "plan", planPane: "volumes", outline: { scope: "volume", id: apply.volumeId } };
+
+    /* ---- 卷：大纲页的快速道，停在总览 ---- */
+    case "volumeAdd":
+    case "volumeRename":
+    case "volumeMove":
+    case "volumeRemove":
+      return { page: "plan", planPane: "volumes", outline: null };
+
+    /* ---- 故事线：故事计划页的线那一栏 ---- */
+    case "storyLineAdd":
+      // 新线还不在书里，不动作者当前选中的那条线；绿影画在 `paint.to` 那个位置上。
+      return { page: "plan", planPane: "tree", lineId: null, nodeId: null };
+    case "storyLineRename":
+    case "storyLineMove":
+    case "storyLineRemove":
+      return { page: "plan", planPane: "tree", lineId: apply.id, nodeId: null };
   }
 }
 
@@ -720,6 +761,37 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     case "chapterMerge":
     case "beatMerge":
       return NOWHERE;
+
+    /* ---- 故事线、卷（提议卡 fe-newkinds）：全书各一组，原位置去书里查 ---- */
+    case "chapterOutline":
+    case "volumeOutline":
+    case "storyLineRename":
+    case "volumeRename":
+      return NOWHERE;
+    case "storyLineAdd":
+      return { from: null, to: { in: "storyLines", afterId: apply.afterId } };
+    case "storyLineMove": {
+      const now = work.storyLine(apply.id);
+      if (now === undefined) return null;
+      return { from: { in: "storyLines", afterId: now.afterId }, to: { in: "storyLines", afterId: apply.afterId } };
+    }
+    case "storyLineRemove": {
+      const now = work.storyLine(apply.id);
+      if (now === undefined) return null;
+      return { from: { in: "storyLines", afterId: now.afterId }, to: null };
+    }
+    case "volumeAdd":
+      return { from: null, to: { in: "volumes", afterId: apply.afterId } };
+    case "volumeMove": {
+      const now = work.volume(apply.volumeId);
+      if (now === undefined) return null;
+      return { from: { in: "volumes", afterId: now.afterId }, to: { in: "volumes", afterId: apply.afterId } };
+    }
+    case "volumeRemove": {
+      const now = work.volume(apply.volumeId);
+      if (now === undefined) return null;
+      return { from: { in: "volumes", afterId: now.afterId }, to: null };
+    }
   }
 }
 
@@ -828,6 +900,19 @@ function subjectOf(apply: ChangeApply): string {
       return apply.beatId;
     case "beatMerge":
       return apply.keepBeatId;
+    case "chapterOutline":
+      return apply.chapterId;
+    case "storyLineAdd":
+    case "storyLineRename":
+    case "storyLineMove":
+    case "storyLineRemove":
+      return apply.id;
+    case "volumeOutline":
+    case "volumeAdd":
+    case "volumeRename":
+    case "volumeMove":
+    case "volumeRemove":
+      return apply.volumeId;
   }
 }
 

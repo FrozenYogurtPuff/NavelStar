@@ -102,6 +102,7 @@ function book(text: string): WorkText {
             hasBeats: true,
             beats: ["b4"],
             hasTextRefs: false,
+            outline: "",
           }
         : undefined,
     beat: (id) => (id === "b4" ? beatNow({ id: "b4", title: "雨停" }) : undefined),

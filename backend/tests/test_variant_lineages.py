@@ -127,7 +127,7 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     contract = _lineage_contract()
     source = (root / "frontend" / "src" / "changeList.ts").read_text()
     block = source.split("const CHANGE_KINDS =", 1)[1].split("export function shapeOf", 1)[0]
-    frontend_kinds = set(re.findall(r'^\s+"([a-z.]+)",$', block, re.MULTILINE))
+    frontend_kinds = set(re.findall(r'^\s+"([a-z_.]+)",$', block, re.MULTILINE))
     cases = set(_proposal_cases())
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 

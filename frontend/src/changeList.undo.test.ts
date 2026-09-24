@@ -3,14 +3,17 @@ import type { ChangeItemView } from "./api/writes";
 import {
   applicationOf,
   assessUndo,
+  LINE_ADD_HAS_NODES,
+  ORDER_MEMBERS_CHANGED,
   parseApplication,
+  VOLUME_ADD_HAS_CHAPTERS,
   type Application,
   type ApplyReceipt,
   type ChangeApply,
   type TombstoneRead,
   type UndoWork,
 } from "./changeList";
-import type { Beat, Concept, Material, PlanNode, Relation, TimeNode, Work, WritingRule } from "./types";
+import type { Beat, Concept, Material, PlanNode, Relation, StoryLine, TimeNode, Volume, Work, WritingRule } from "./types";
 import {
   beatOfRow,
   beatStructureNow,
@@ -113,6 +116,15 @@ const relation = (id: string, extra: Partial<Relation> = {}): Relation => ({
   ...extra,
 });
 
+/** 一卷：名字就是 id，卷纲空着。 */
+const volumeRow = (id: string, position: number, overrides: Partial<Volume> = {}): Volume => ({
+  id,
+  position,
+  title: id,
+  outline: "",
+  ...overrides,
+});
+
 /** 一章，只有被测的那几个字段值得写出来。 */
 const chapterRow = (
   id: string,
@@ -166,7 +178,7 @@ function work(overrides: Partial<UndoWork> = {}): UndoWork {
     chapterTexts: {},
     chapters: [chapterRow("c1")],
     timeNodes: [],
-    lines: [{ id: "l1" }],
+    lines: [{ id: "l1", position: 0, title: "主线", color: "#5b8def" }],
     nodes: [],
     concepts: [concept("k1"), concept("k2")],
     relations: [],
@@ -607,7 +619,7 @@ describe("撤回 · 删章（读墓碑；后端 validate_chapter 再判一遍）
    */
   const after = (rest: Partial<UndoWork> = {}): UndoWork =>
     work({
-      volumes: [{ id: "v1" }, { id: "v2" }],
+      volumes: [volumeRow("v1", 0), volumeRow("v2", 1)],
       chapters: [
         chapterRow("c1", { volumeId: "v1", position: 0 }),
         chapterRow("c3", { volumeId: "v1", position: 1, beats: [beatRow("b30")] }),
@@ -663,7 +675,7 @@ describe("撤回 · 删章（读墓碑；后端 validate_chapter 再判一遍）
     });
     expect(assessUndo(removed, occupied, stone())).toEqual({ outcome: "modified" });
     // 原卷没了。
-    expect(assessUndo(removed, after({ volumes: [{ id: "v2" }] }), stone())).toEqual({ outcome: "modified" });
+    expect(assessUndo(removed, after({ volumes: [volumeRow("v2", 1)] }), stone())).toEqual({ outcome: "modified" });
     // 引用另一端的章没了（`c7` 在卷二，卷一那一组一格没动）。
     const noC7 = after();
     expect(assessUndo(removed, { ...noC7, chapters: noC7.chapters.slice(0, 2) }, stone())).toEqual({
@@ -680,7 +692,7 @@ describe("撤回 · 删章（读墓碑；后端 validate_chapter 再判一遍）
     const cases: [string, UndoWork][] = [
       ["chapter ids are no longer absent", withChapters([...base.chapters, chapterRow("c2")])],
       ["beat ids are no longer absent", withChapters([c1, c3, { ...c7, beats: [...c7.beats, beatRow("b20", { position: 1 })] }])],
-      ["chapter volume is missing", { ...base, volumes: [{ id: "v2" }] }],
+      ["chapter volume is missing", { ...base, volumes: [volumeRow("v2", 1)] }],
       ["sibling order changed", withChapters([{ ...c1, position: 1 }, { ...c3, position: 0 }, c7])],
       ["chapter time point is missing", { ...base, timeNodes: [time("t2", null, 0)] }],
       [
@@ -1399,7 +1411,7 @@ describe("撤回 · 挪章", () => {
   /** 两卷的书。卷一 [c1, c2, c3]、卷二 [c7, c8]，卷外那一组空着。 */
   const shelf = (layout: Record<string, string[]>): UndoWork =>
     work({
-      volumes: [{ id: "v1" }, { id: "v2" }],
+      volumes: [volumeRow("v1", 0), volumeRow("v2", 1)],
       chapters: Object.entries(layout).flatMap(([volumeId, order]) =>
         order.map((id, position) =>
           chapterRow(id, { volumeId: volumeId === "卷外" ? null : volumeId, position }),
@@ -1460,7 +1472,7 @@ describe("撤回 · 挪章", () => {
       outcome: "modified",
     });
     // 卷一删了（章都挪走了）：原组那一串空着也比得上，写回去是往一个不存在的卷里放章。
-    const noV1 = { ...shelf({ v2: ["c7", "c3", "c8"], 卷外: ["c1", "c2"] }), volumes: [{ id: "v2" }] };
+    const noV1 = { ...shelf({ v2: ["c7", "c3", "c8"], 卷外: ["c1", "c2"] }), volumes: [volumeRow("v2", 1)] };
     const lonely = adopt(
       { to: "chapterMove", chapterId: "c3", volumeId: "v2", afterId: "c7" },
       shelf({ v1: ["c3"], v2: ["c7", "c8"] }),
@@ -2299,5 +2311,223 @@ describe("撤回 · 合并章 / 合并节拍（照后端 restore_chapter_merge /
     };
     expect(beatStructureNow(undoWorkOf(reborn), "sA", ["bA2"])).toEqual(beatAfter);
     expect(assessUndo(beatItem, undoWorkOf(reborn))).toEqual({ outcome: "modified" });
+  });
+});
+
+/* ==========================================================================
+ * 提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类的采纳记录与撤回（be 接口说明 §2）
+ * ========================================================================== */
+
+const lineRow = (id: string, position: number, extra: Partial<StoryLine> = {}): StoryLine => ({
+  id,
+  position,
+  title: id,
+  color: "#5b8def",
+  ...extra,
+});
+
+describe("提议卡 fe-newkinds · 采纳记录", () => {
+  const lines = (order: string[], extra: Record<string, Partial<StoryLine>> = {}): StoryLine[] =>
+    order.map((id, position) => lineRow(id, position, extra[id]));
+  const volumes = (order: string[], extra: Record<string, Partial<Volume>> = {}): Volume[] =>
+    order.map((id, position) => volumeRow(id, position, extra[id]));
+
+  const rows: { name: string; apply: ChangeApply; before: UndoWork; after: UndoWork; recorded: Application }[] = [
+    {
+      name: "章纲修改",
+      apply: { to: "chapterOutline", chapterId: "c1", outline: "新纲" },
+      before: work({ chapters: [chapterRow("c1", { outline: "旧纲" })] }),
+      after: work({ chapters: [chapterRow("c1", { outline: "新纲" })] }),
+      recorded: { kind: "chapterOutline", chapterId: "c1", before: "旧纲", after: "新纲" },
+    },
+    {
+      name: "卷纲修改",
+      apply: { to: "volumeOutline", volumeId: "v1", outline: "新卷纲" },
+      before: work({ volumes: volumes(["v1"], { v1: { outline: "" } }) }),
+      after: work({ volumes: volumes(["v1"], { v1: { outline: "新卷纲" } }) }),
+      recorded: { kind: "volumeOutline", volumeId: "v1", before: "", after: "新卷纲" },
+    },
+    {
+      name: "故事线新增",
+      apply: { to: "storyLineAdd", id: "l9", afterId: "l1", title: "南市", color: "#d9822b" },
+      before: work({ lines: lines(["l1", "l2"]) }),
+      after: work({ lines: lines(["l1", "l9", "l2"], { l9: { title: "南市", color: "#d9822b" } }) }),
+      recorded: { kind: "storyLineAdd", lineId: "l9", afterId: "l1", title: "南市", color: "#d9822b" },
+    },
+    {
+      name: "故事线修改",
+      apply: { to: "storyLineRename", id: "l2", title: "新名" },
+      before: work({ lines: lines(["l1", "l2"], { l2: { title: "旧名" } }) }),
+      after: work({ lines: lines(["l1", "l2"], { l2: { title: "新名" } }) }),
+      recorded: { kind: "storyLineRename", lineId: "l2", before: { title: "旧名" }, after: { title: "新名" } },
+    },
+    {
+      name: "故事线移动",
+      apply: { to: "storyLineMove", id: "l2", afterId: null },
+      before: work({ lines: lines(["l1", "l2", "l3"]) }),
+      after: work({ lines: lines(["l2", "l1", "l3"]) }),
+      recorded: { kind: "storyLineMove", lineId: "l2", before: { siblings: ["l1", "l2", "l3"] }, after: { siblings: ["l2", "l1", "l3"] } },
+    },
+    {
+      name: "故事线删除",
+      apply: { to: "storyLineRemove", id: "l2" },
+      before: work({ lines: lines(["l1", "l2"], { l2: { title: "北衙", color: "#aa3344" } }) }),
+      after: work({ lines: lines(["l1"]) }),
+      recorded: { kind: "storyLineRemove", lineId: "l2", title: "北衙", color: "#aa3344", position: 1 },
+    },
+    {
+      name: "卷新增",
+      apply: { to: "volumeAdd", volumeId: "v9", afterId: "v1", title: "卷三", outline: "纲" },
+      before: work({ volumes: volumes(["v1"]) }),
+      after: work({ volumes: volumes(["v1", "v9"], { v9: { title: "卷三", outline: "纲" } }) }),
+      recorded: { kind: "volumeAdd", volumeId: "v9", afterId: "v1", title: "卷三", outline: "纲" },
+    },
+    {
+      name: "卷修改",
+      apply: { to: "volumeRename", volumeId: "v1", title: "新卷名" },
+      before: work({ volumes: volumes(["v1"], { v1: { title: "旧卷名" } }) }),
+      after: work({ volumes: volumes(["v1"], { v1: { title: "新卷名" } }) }),
+      recorded: { kind: "volumeRename", volumeId: "v1", before: { title: "旧卷名" }, after: { title: "新卷名" } },
+    },
+    {
+      name: "卷移动",
+      apply: { to: "volumeMove", volumeId: "v2", afterId: null },
+      before: work({ volumes: volumes(["v1", "v2"]) }),
+      after: work({ volumes: volumes(["v2", "v1"]) }),
+      recorded: { kind: "volumeMove", volumeId: "v2", before: { siblings: ["v1", "v2"] }, after: { siblings: ["v2", "v1"] } },
+    },
+    {
+      name: "卷删除",
+      apply: { to: "volumeRemove", volumeId: "v2" },
+      before: work({ volumes: volumes(["v1", "v2"], { v2: { title: "卷二", outline: "卷二的纲" } }) }),
+      after: work({ volumes: volumes(["v1"]) }),
+      recorded: { kind: "volumeRemove", volumeId: "v2", title: "卷二", outline: "卷二的纲", position: 1 },
+    },
+  ];
+
+  it.each(rows)("$name · 记录逐格对、键集合逐字等于后端合同、读得回来", ({ apply, before, after, recorded }) => {
+    const got = applicationOf(apply, before, after, NO_RECEIPT);
+    expect(got).toEqual(recorded);
+    expect(Object.keys(got ?? {}).sort()).toEqual([...applicationContract.kinds[recorded.kind].fields].sort());
+    expect(parseApplication(got)).toEqual(recorded);
+  });
+
+  it("读回时照后端那几道判：颜色不是 #rrggbb、改名改成空、挪动那一组丢了它自己、位置是负数，都读不回来", () => {
+    expect(parseApplication({ kind: "storyLineAdd", lineId: "l9", afterId: null, title: "南市", color: "red" })).toBeNull();
+    expect(
+      parseApplication({ kind: "volumeRename", volumeId: "v1", before: { title: "a" }, after: { title: "  " } }),
+    ).toBeNull();
+    expect(
+      parseApplication({ kind: "storyLineMove", lineId: "l2", before: { siblings: ["l1", "l2"] }, after: { siblings: ["l1"] } }),
+    ).toBeNull();
+    expect(
+      parseApplication({ kind: "volumeRemove", volumeId: "v2", title: "卷二", outline: "", position: -1 }),
+    ).toBeNull();
+  });
+});
+
+describe("提议卡 fe-newkinds · 撤回", () => {
+  it("章纲 / 卷纲：没动过就写回采纳之前那一份；作者又改过 → 已经修改，无法撤回", () => {
+    const chapter = item({ kind: "chapterOutline", chapterId: "c1", before: "旧纲", after: "新纲" });
+    expect(assessUndo(chapter, work({ chapters: [chapterRow("c1", { outline: "新纲" })] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "chapterOutline", chapterId: "c1", outline: "旧纲" },
+    });
+    expect(assessUndo(chapter, work({ chapters: [chapterRow("c1", { outline: "新纲，又改了" })] }))).toEqual({
+      outcome: "modified",
+    });
+    const volume = item({ kind: "volumeOutline", volumeId: "v1", before: "", after: "新卷纲" });
+    expect(assessUndo(volume, work({ volumes: [volumeRow("v1", 0, { outline: "新卷纲" })] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "volumeOutline", volumeId: "v1", outline: "" },
+    });
+  });
+
+  it("故事线新增：线下没挂节点 → 删掉它；挂了节点 → 撤不回，说为什么", () => {
+    const added = item({ kind: "storyLineAdd", lineId: "l9", afterId: "l1", title: "南市", color: "#d9822b" });
+    const now = (nodes: PlanNode[]) =>
+      work({ lines: [lineRow("l1", 0), lineRow("l9", 1, { title: "南市", color: "#d9822b" })], nodes });
+    expect(assessUndo(added, now([]))).toEqual({ outcome: "revertible", apply: { to: "storyLineRemove", id: "l9" } });
+    expect(assessUndo(added, now([plan("n1", null, 0, { lineId: "l9" }), plan("n2", null, 1, { lineId: "l9" })]))).toEqual({
+      outcome: "modified",
+      why: LINE_ADD_HAS_NODES(2),
+    });
+    // 线改过名：已经修改（D56），不说节点那一句。
+    expect(assessUndo(added, work({ lines: [lineRow("l9", 0, { title: "别名", color: "#d9822b" })] }))).toEqual({
+      outcome: "modified",
+    });
+  });
+
+  it("故事线修改 / 移动：没动过就写回；移动那一组的成员变了 → 撤不回，说为什么", () => {
+    const renamed = item({ kind: "storyLineRename", lineId: "l2", before: { title: "旧名" }, after: { title: "新名" } });
+    expect(assessUndo(renamed, work({ lines: [lineRow("l2", 0, { title: "新名" })] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "storyLineRename", id: "l2", title: "旧名" },
+    });
+    const moved = item({
+      kind: "storyLineMove",
+      lineId: "l2",
+      before: { siblings: ["l1", "l2", "l3"] },
+      after: { siblings: ["l2", "l1", "l3"] },
+    });
+    const order = (ids: string[]) => work({ lines: ids.map((id, position) => lineRow(id, position)) });
+    // 写回的是「排在 l1 后面」——插回去正好是原来那一整串。
+    expect(assessUndo(moved, order(["l2", "l1", "l3"]))).toEqual({
+      outcome: "revertible",
+      apply: { to: "storyLineMove", id: "l2", afterId: "l1" },
+    });
+    expect(assessUndo(moved, order(["l1", "l2", "l3"]))).toEqual({ outcome: "modified" });
+    expect(assessUndo(moved, order(["l2", "l1", "l3", "l4"]))).toEqual({
+      outcome: "modified",
+      why: ORDER_MEMBERS_CHANGED("故事线"),
+    });
+  });
+
+  it("故事线删除：那个 id 还空着、那一格还插得进去 → 照记录重建；否则撤不回", () => {
+    const removed = item({ kind: "storyLineRemove", lineId: "l2", title: "北衙", color: "#aa3344", position: 1 });
+    expect(assessUndo(removed, work({ lines: [lineRow("l1", 0)] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "storyLineRestore", id: "l2", position: 1, title: "北衙", color: "#aa3344" },
+    });
+    expect(assessUndo(removed, work({ lines: [lineRow("l1", 0), lineRow("l2", 1)] }))).toEqual({ outcome: "modified" });
+    expect(assessUndo(removed, work({ lines: [] }))).toEqual({ outcome: "modified" });
+  });
+
+  it("卷新增：空卷 → 删掉它；卷里有章了 → 撤不回，说为什么；卷纲被改过 → 已经修改", () => {
+    const added = item({ kind: "volumeAdd", volumeId: "v9", afterId: null, title: "卷三", outline: "纲" });
+    const volume = volumeRow("v9", 0, { title: "卷三", outline: "纲" });
+    expect(assessUndo(added, work({ volumes: [volume], chapters: [] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "volumeRemove", volumeId: "v9" },
+    });
+    expect(assessUndo(added, work({ volumes: [volume], chapters: [chapterRow("c1", { volumeId: "v9" })] }))).toEqual({
+      outcome: "modified",
+      why: VOLUME_ADD_HAS_CHAPTERS(1),
+    });
+    expect(assessUndo(added, work({ volumes: [{ ...volume, outline: "改过" }], chapters: [] }))).toEqual({
+      outcome: "modified",
+    });
+  });
+
+  it("卷修改 / 移动 / 删除：同线那三类", () => {
+    const renamed = item({ kind: "volumeRename", volumeId: "v1", before: { title: "旧" }, after: { title: "新" } });
+    expect(assessUndo(renamed, work({ volumes: [volumeRow("v1", 0, { title: "新" })] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "volumeRename", volumeId: "v1", title: "旧" },
+    });
+    const moved = item({ kind: "volumeMove", volumeId: "v2", before: { siblings: ["v1", "v2"] }, after: { siblings: ["v2", "v1"] } });
+    expect(assessUndo(moved, work({ volumes: [volumeRow("v2", 0), volumeRow("v1", 1)] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "volumeMove", volumeId: "v2", afterId: "v1" },
+    });
+    expect(assessUndo(moved, work({ volumes: [volumeRow("v2", 0)] }))).toEqual({
+      outcome: "modified",
+      why: ORDER_MEMBERS_CHANGED("卷"),
+    });
+    const removed = item({ kind: "volumeRemove", volumeId: "v2", title: "卷二", outline: "纲", position: 1 });
+    expect(assessUndo(removed, work({ volumes: [volumeRow("v1", 0)] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "volumeRestore", volumeId: "v2", position: 1, title: "卷二", outline: "纲" },
+    });
   });
 });
