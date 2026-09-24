@@ -1559,3 +1559,15 @@ fe 先在真浏览器复现五条进入路：第一条折在合成卡里（只�
 （基于 `5d82576`）。`FoldedRow`：~~往下错开~~ → 两层往右上错开 4px / 8px、一层比一层浅和窄，主卡与两层带层次阴影（暖棕
 `rgba(73,58,43,…)`）；只在折着时画；两层不挡点击、压在主卡下面；错开的 8px 在格子里让出来（260px 不出横向滚动，代价是开合时外框跳 8px）。
 项目没有暗色模式。判据 `variants/proposal-groups.test.tsx`、`same-spot.test.tsx`、`e2e/collection-stack.spec.ts`；截图 `.tmp/stack-topright/`。
+
+### 09-24 下午 · 合成卡叠影挪到右上角 + 阴影，合进 main（`8fb3042`）
+
+作者 09-24：「合并状态的时候右上角可加一些堆叠效果和阴影」。fe 在 `.worktree/fe-stack` 交 3 笔（main 后代，直接快进）。
+- 门槛 @ `8fb3042`：ruff 0 / mypy 0 / pytest 1450 / verify 141/3888 / e2e 64 —— GATE=PASS。
+- fe 四刀全咬（其中「8px 预留拆掉」第一轮 e2e 不红：溢出落在侧栏自己 12px 内边距里，fe 自己收紧成量 `data-fold-block` 的边界后红）。
+- CONTROL 另打一刀：展开后仍画叠影（红 3）。截图看过。
+- 已知代价：折着时预留 8px，展开 / 收起那一下外框跳 8px。
+
+同时：be（Pi，`/new` 新会话，gpt-5.6-sol）在 `.worktree/be-agent-fix` 查「点了方向后下一轮 400」和补「列出全部章节」工具。
+CONTROL 已排除：第 1 轮存档完整、离线拼出的第一次请求合法、EffortRetryModel 不改消息、AG-UI 不走前端工具挂起、未知工具名有 retry-prompt 补位；
+非流式真模型重放两次都在第一次请求超时，没走到第二步——交 be 按流式路径重放定位。
