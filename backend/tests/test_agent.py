@@ -2954,6 +2954,14 @@ def test_agent_system_prompt_pins_large_scope_discovery_guidance(seeded: Path) -
     ) in prompt
 
 
+def test_agent_system_prompt_pins_no_trial_and_error_proposals(seeded: Path) -> None:
+    # 作者 09-24 那一轮，模型为写章纲拿 propose_chapter / propose_plan_node 连试 9 次。
+    # 这里只钉文字；报错里真的列出合法值由 test_propose_action_errors.py 钉。
+    agent_module._agent = None
+    prompt = "\n".join(agent_module._get_agent()._system_prompts)
+    assert "不许拿 propose_* 试参数——参数不确定先看工具说明或报错里列出的合法值。" in prompt
+
+
 def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
     agent_module._agent = None
     prompt = "\n".join(agent_module._get_agent()._system_prompts)
