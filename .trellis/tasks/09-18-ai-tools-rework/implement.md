@@ -1646,3 +1646,15 @@ fe 在 `.worktree/fe-fold-expanded` 交 3 笔（main 后代，直接快进）：
   另查出：这本书前 200 章段落是单换行，`read_chapter` 按空行切（每章 1 段）而按段号改正文按单换行切（约 90 段）——读和改的段号对不上。
   已派 be（`.worktree/be-outline`）：chapter.outline / volume.outline 提议 + 工具报错列合法值 + list_story_lines + 切段一致 + 提示不许拿提议工具试参数；前端那一半（卡片、单编全屏 diff 预览）等 be 定下接口再派 fe。
   作者确认：说的章纲就是作者自己写的那一格，不是只给模型看的每章摘要（`chapter_summary` 表）。
+
+### 09-24 深夜 · be 的四件工具修正合进 main（`23be08c`）；作者新加六条；压测把负载推到 200+
+
+- 合进 main（cherry-pick 到 601eadd）：`c4c4611` read_chapter 与按段号改正文同一种切法（书副本第 1 章 1 段 → 92 段；索引 / 关键词搜索切块不动，语义命中换算成可寻址段）；
+  `79e07de` action 无效时列出全部合法 action 和各自要填的参数；`3045dbd` list_story_lines、书里没有故事线时直说；`b863c9b` 系统提示不许拿 propose_* 试参数；
+  `23be08c` 前端「过程」认得 list_story_lines（第一轮 CONTROL 核验时 READERS 合同测试红，be 补的）。
+- 门槛 @ `23be08c`：ruff 0 / mypy 0 / pytest 1522 / verify 141/3899 / e2e 66 —— GATE=PASS。CONTROL 一刀：read_chapter 改回按空行切（红 6）。
+- 第一轮门槛（`565a960`）被负载拖垮：load 188–227、e2e 16 分钟、3 条假红；原因是 fe 压测开了三份全量 verify + be 的门槛叠加。已叫停，规定压测最多一份全量 verify 当背景负载。
+- CONTROL 整理并给作者看了 main 上 23 个工具的名字 / 参数 / 说明：109 个参数 0 个有说明；10 个 action 参数都没列枚举；
+  缺改已有章纲 / 卷纲、故事线、卷的工具。作者随后加六条：资料卡改叫参考资料、AI 支持故事线操作、支持卷操作（含章移进卷）、系统提示补大局观与参数说明、
+  去掉写给程序员的话、改章纲卷纲。已并进 be 这一单（`order-be-outline-add`）：story_line / volume 新 kind（remove 只许空线 / 空卷）、每个参数写说明、action 改枚举、系统提示总览；
+  前端那一半等 be 定下全部新 kind 的接口后派 fe。`7ba00e9`（propose_outline 后端 + 合同）已提交，等前端一起合。
