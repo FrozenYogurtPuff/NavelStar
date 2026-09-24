@@ -1546,7 +1546,7 @@ describe("SessionProvider · 拆章 / 拆节拍", () => {
     const spy = structureStub({ split: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } } });
     const session = liveHeld(book);
     act(() => session().setDraftText("sA", `${SA_TEXT}补`));
-    let queued = false;
+    let queued: boolean | WriteRefusal = false;
     act(() => {
       queued = session().splitChapter("sA", { newChapterId: "sN", offset: 11, newTitle: "火起" }, () => {});
     });
@@ -1560,8 +1560,11 @@ describe("SessionProvider · 拆章 / 拆节拍", () => {
     expect(textAt).toBeLessThan(splitAt);
     expect(calls[textAt].body).toEqual({ text: `${SA_TEXT}补` });
     expect(calls[splitAt].body).toEqual({ newChapterId: "sN", offset: 11, newTitle: "火起" });
-    // 本地已经没有这一章：什么都不发，回 false。
-    expect(session().splitChapter("nope", { newChapterId: "x", offset: 1, newTitle: "x" }, () => {})).toBe(false);
+    // 本地已经没有这一章：什么都不发，~~回 false~~ 交回「没写」和为什么（fe-frozen2：`false` 在面板上是「作者取消」，卡上一句不说）。
+    expect(session().splitChapter("nope", { newChapterId: "x", offset: 1, newTitle: "x" }, () => {})).toEqual({
+      why: "这一章已经不在了",
+      wait: false,
+    });
   });
 
   it("拆章 · 采纳后落地：新章出现在原章后面、节拍分到两章、引用挂对；钉的覆盖换成回包那一份", async () => {
@@ -1997,7 +2000,7 @@ describe("SessionProvider · 合并章 / 合并节拍", () => {
     const spy = mergeStub({ chapters: { status: 200, body: { revision: 5, before: chapterBefore, after: chapterAfter } } });
     const session = liveHeld(book);
     act(() => session().setDraftText("sB", `${SB_TEXT}补`));
-    let queued = false;
+    let queued: boolean | WriteRefusal = false;
     act(() => {
       queued = session().mergeChapters({ chapterIds: ["sA", "sB"], keepChapterId: "sA" }, () => {});
     });
@@ -2013,9 +2016,12 @@ describe("SessionProvider · 合并章 / 合并节拍", () => {
     // 两格恰好这两个键；`chapterIds` 的先后原样（后端按它拼正文、判相邻，采纳绑定比有序全等）。
     expect(calls[mergeAt].body).toEqual({ chapterIds: ["sA", "sB"], keepChapterId: "sA" });
     expect(Object.keys(calls[mergeAt].body as object).sort()).toEqual(["chapterIds", "keepChapterId"]);
-    // 参与的章本地有一章已经不在：什么都不发，回 false。
+    // 参与的章本地有一章已经不在：什么都不发，~~回 false~~ 交回「没写」和为什么（同上）。
     const before = traffic(spy).length;
-    expect(session().mergeChapters({ chapterIds: ["sA", "nope"], keepChapterId: "sA" }, () => {})).toBe(false);
+    expect(session().mergeChapters({ chapterIds: ["sA", "nope"], keepChapterId: "sA" }, () => {})).toEqual({
+      why: "要合并的那几章里有一章已经不在了",
+      wait: false,
+    });
     expect(traffic(spy)).toHaveLength(before);
   });
 

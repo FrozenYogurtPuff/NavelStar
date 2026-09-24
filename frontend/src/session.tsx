@@ -119,6 +119,7 @@ import {
   moveTimeNode,
   nodeById,
   normalizeChapterTitle,
+  UNNAMED_CHAPTER,
   planNodeNumberLabel,
   relocateChapterIn,
   removeNodeSubtree,
@@ -1017,20 +1018,20 @@ export type Session = {
     chapterId: string,
     body: ChapterSplitBody,
     onLanded: (change: ChapterStructureChange) => void,
-  ) => boolean;
+  ) => boolean | WriteRefusal;
   /** 采纳一条「拆节拍」提议。同 `splitChapter`，冻结的是节拍所在那一章。 */
   splitBeat: (
     beatId: string,
     body: BeatSplitBody,
     onLanded: (change: BeatStructureChange) => void,
-  ) => boolean;
+  ) => boolean | WriteRefusal;
   /**
    * 采纳一条「合并章」提议（提议卡 S8）：同 `splitChapter`，`POST /chapters/merge`。请求在路上时**参与的几章全部冻结**
    * （不只是留下的那一章）。回 `false` = 参与的章本地有一章已经不在，什么都没发。
    */
-  mergeChapters: (body: ChapterMergeBody, onLanded: (change: ChapterStructureChange) => void) => boolean;
+  mergeChapters: (body: ChapterMergeBody, onLanded: (change: ChapterStructureChange) => void) => boolean | WriteRefusal;
   /** 采纳一条「合并节拍」提议。同 `splitBeat`，冻结的是 `beatIds[0]` 所在那一章（后端同样按它取章）。 */
-  mergeBeats: (body: BeatMergeBody, onLanded: (change: BeatStructureChange) => void) => boolean;
+  mergeBeats: (body: BeatMergeBody, onLanded: (change: BeatStructureChange) => void) => boolean | WriteRefusal;
   /**
    * 撤回拆 / 合（§5.4）：`POST /change-items/{id}/restore-structure`，回包 `restored` 落进本地（`after` 有、`restored`
    * 没有的删掉）。409 `already_modified` 同 `restoreRemoved`：不是保存失败，`onOutcome("modified")`。
@@ -1039,7 +1040,7 @@ export type Session = {
     itemId: string,
     after: Structure,
     onOutcome: (outcome: "restored" | "modified") => void,
-  ) => void;
+  ) => WriteRefusal | undefined;
 
   /**
    * 资料 — the first slice that actually reached disk (parent design 3.4
@@ -4136,6 +4137,9 @@ function SessionState({
     if (title === "") return refuse("章名改不回「没有名字」");
     const current = chaptersRef.current;
     if (!current.some((chapter) => chapter.id === targetChapterId)) return refuse("这一章已经不在了");
+    // 章级拆 / 合在路上：落地会把章名盖回回包里那个（`chapterShapedRefusal`），途中改的名字屏幕上退回、那一笔照发。
+    const splitting = chapterShapedRefusal(targetChapterId);
+    if (splitting !== undefined) return splitting;
     setChapters(
       current.map((chapter) =>
         chapter.id === targetChapterId ? { ...chapter, title } : chapter,
@@ -4177,6 +4181,10 @@ function SessionState({
   ): WriteRefusal | undefined => {
     const chapter = chaptersRef.current.find((item) => item.id === targetChapterId);
     if (chapter === undefined) return refuse("这一章已经不在了");
+    // 挪出去、挪进来那两卷里有章级拆 / 合在路上：落地照回包的 `siblings` 重排那一卷，途中挪的位置退回；这一笔带的整组也缺
+    // 拆出来的新章（`chapterShapedRefusal`）。
+    const splitting = chapterShapedRefusal(targetChapterId, [chapter.volumeId, volumeId]);
+    if (splitting !== undefined) return splitting;
     queue.flush();
     const order = [...orderedSiblingIds];
     setChapters(relocateChapterIn(chaptersRef.current, targetChapterId, volumeId, order));
@@ -5526,11 +5534,40 @@ function SessionState({
    * 冻着的那几章各自在做什么，给作者的那半句（`WriteRefusal.why`，fe-frozen）。和 `frozenChapters` 分开记：那一份是创作页抬头
    * 那一行（「正在拆这一章…」，省略号结尾、说的是进行中），这一份要接「，等它存好再应用。」。
    */
-  const frozenWhyRef = useRef<Record<string, string>>({});
+  const frozenWhyRef = useRef<Record<string, { why: string; chapterShaped: boolean }>>({});
   /** 这一章冻着就回「没写」（等它存好就好）；没冻回 `undefined`。 */
   const frozenRefusal = (targetChapterId: string): WriteRefusal | undefined => {
     if (!isFrozen(targetChapterId)) return undefined;
-    return refuse(frozenWhyRef.current[targetChapterId] ?? "这一章正在拆分 / 合并", true);
+    return refuse(frozenWhyRef.current[targetChapterId]?.why ?? "这一章正在拆分 / 合并", true);
+  };
+  /** 几章里头一个冻着的那一章的「没写」（拆 / 合入口用：参与的任何一章冻着就不开第二笔）。 */
+  const firstFrozenRefusal = (ids: readonly string[]): WriteRefusal | undefined => {
+    for (const id of ids) {
+      const frozen = frozenRefusal(id);
+      if (frozen !== undefined) return frozen;
+    }
+    return undefined;
+  };
+  /**
+   * **章级**的拆 / 合（及撤回）在路上时，这一章的名字和它那一卷的先后会被落地整个盖掉（`landChapters`：按 id 覆盖章名、
+   * 所在卷，这一卷的顺序照回包的 `siblings` 排）——途中改的章名、挪的位置，屏幕上退回旧的，那一笔却照样发出去（fe-frozen2 B）。
+   * 节拍那两种落地不动章表，不在这里。
+   *
+   * - 这一章自己在章级那一笔里：回它自己那一句（「这一章正在拆分」）；
+   * - `volumeIds` 里哪一卷有一章在章级那一笔里（挪章：挪出去、挪进来的那两卷，落地都会重排）：「「雨夜」那一章正在拆分」。
+   */
+  const chapterShapedRefusal = (
+    targetChapterId: string,
+    volumeIds: readonly (string | null)[] = [],
+  ): WriteRefusal | undefined => {
+    const own = frozenWhyRef.current[targetChapterId];
+    if (own?.chapterShaped === true) return refuse(own.why, true);
+    for (const chapter of chaptersRef.current) {
+      const held = frozenWhyRef.current[chapter.id];
+      if (held?.chapterShaped !== true || !volumeIds.includes(chapter.volumeId)) continue;
+      return refuse(held.why.replace(/^这一章/, `「${chapter.title === "" ? UNNAMED_CHAPTER : chapter.title}」那一章`), true);
+    }
+    return undefined;
   };
   /** 同上，按节拍找它所在的那一章。 */
   const beatFrozenRefusal = (targetBeatId: string): WriteRefusal | undefined => {
@@ -5540,9 +5577,25 @@ function SessionState({
     return holder === undefined ? undefined : frozenRefusal(holder[0]);
   };
   const beatFrozen = (targetBeatId: string): boolean => beatFrozenRefusal(targetBeatId) !== undefined;
-  const freezeChapters = (ids: readonly string[], note: string, why: string) => {
+  /**
+   * **一章同时只许一笔拆 / 合在路上**（fe-frozen2 B）。冻结表是「章 id → 一句话」，不计次数：两笔重叠时先落定的那一笔
+   * `thawChapters` 就把章放开了，后一笔还在路上——那段时间正文收得进来，草稿是整章旧正文加新字，后一笔落地之后它照整章存
+   * 回去（修之前实跑：拆节拍在路上时再拆章，拆节拍落地后采纳一条正文改动，拆出来的前半截被整章盖掉，「火起。」两章各一份）。
+   *
+   * 治法选**入口不开第二笔**（`splitChapter` / `splitBeat` / `mergeChapters` / `mergeBeats` / `restoreStructure` 看见参与的
+   * 任何一章冻着就交回「没写」），~~按次数记、全部落定才解冻~~：第二笔是照第一笔落地**之前**的结构判出来、算出来的（拆点、
+   * 整组先后、`before`），计次只是让两笔都落下去，落下去的第二笔本身就是对着旧结构算的。等第一笔存好再点，判定层照那时的结构
+   * 重判。
+   *
+   * `chapterShaped`：这一笔落地会不会盖章表（章级拆 / 合与它们的撤回会；节拍那两种不会）——改章名、挪章只在它为真时才拦
+   * （`chapterShapedRefusal`）。
+   */
+  const freezeChapters = (ids: readonly string[], note: string, why: string, chapterShaped: boolean) => {
     frozenRef.current = { ...frozenRef.current, ...Object.fromEntries(ids.map((id) => [id, note])) };
-    frozenWhyRef.current = { ...frozenWhyRef.current, ...Object.fromEntries(ids.map((id) => [id, why])) };
+    frozenWhyRef.current = {
+      ...frozenWhyRef.current,
+      ...Object.fromEntries(ids.map((id) => [id, { why, chapterShaped }])),
+    };
     setFrozenChapters(frozenRef.current);
   };
   const thawChapters = (ids: readonly string[]) => {
@@ -5613,12 +5666,16 @@ function SessionState({
     targetChapterId: string,
     body: ChapterSplitBody,
     onLanded: (change: ChapterStructureChange) => void,
-  ): boolean => {
+  ): boolean | WriteRefusal => {
     const chapter = chaptersRef.current.find((item) => item.id === targetChapterId);
-    if (chapter === undefined) return false;
+    // ~~`return false`~~：`false` 在面板上是「作者取消了」，卡上一句话都不说（fe-frozen2 B 顺带）。
+    if (chapter === undefined) return refuse("这一章已经不在了");
+    // 这一章已经在另一笔拆 / 合里：不开第二笔（fe-frozen2 B，理由写在 `freezeChapters` 上）。
+    const frozen = frozenRefusal(targetChapterId);
+    if (frozen !== undefined) return frozen;
     queue.flush();
     const since = editMarks();
-    freezeChapters([targetChapterId], "正在拆这一章…", "这一章正在拆分");
+    freezeChapters([targetChapterId], "正在拆这一章…", "这一章正在拆分", true);
     let change: ChapterStructureChange | null = null;
     queue.write({
       send: async () => {
@@ -5642,15 +5699,17 @@ function SessionState({
     targetBeatId: string,
     body: BeatSplitBody,
     onLanded: (change: BeatStructureChange) => void,
-  ): boolean => {
+  ): boolean | WriteRefusal => {
     const holder = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
       beats.some((beat) => beat.id === targetBeatId),
     );
-    if (holder === undefined) return false;
+    if (holder === undefined) return refuse("这个节拍已经不在了");
     const [holderId] = holder;
+    const frozen = frozenRefusal(holderId);
+    if (frozen !== undefined) return frozen;
     queue.flush();
     const since = editMarks();
-    freezeChapters([holderId], "正在拆这个节拍…", "这一章里正在拆节拍");
+    freezeChapters([holderId], "正在拆这个节拍…", "这一章里正在拆节拍", false);
     let change: BeatStructureChange | null = null;
     queue.write({
       send: async () => {
@@ -5681,13 +5740,17 @@ function SessionState({
   const mergeChapters = (
     body: ChapterMergeBody,
     onLanded: (change: ChapterStructureChange) => void,
-  ): boolean => {
+  ): boolean | WriteRefusal => {
     const participants = [...body.chapterIds];
-    if (participants.some((id) => !chaptersRef.current.some((item) => item.id === id))) return false;
+    if (participants.some((id) => !chaptersRef.current.some((item) => item.id === id))) {
+      return refuse("要合并的那几章里有一章已经不在了");
+    }
+    const frozen = firstFrozenRefusal(participants);
+    if (frozen !== undefined) return frozen;
     const kept = chaptersRef.current.find((item) => item.id === body.keepChapterId);
     queue.flush();
     const since = editMarks();
-    freezeChapters(participants, "正在合并这几章…", "这一章正在合并");
+    freezeChapters(participants, "正在合并这几章…", "这一章正在合并", true);
     let change: ChapterStructureChange | null = null;
     queue.write({
       send: async () => {
@@ -5708,16 +5771,18 @@ function SessionState({
   };
 
   /** 合并几个节拍的采纳。同 `splitBeat`：冻结的是 `beatIds[0]` 现在所在那一章（`merge_beats` 同样按它取章）。 */
-  const mergeBeats = (body: BeatMergeBody, onLanded: (change: BeatStructureChange) => void): boolean => {
+  const mergeBeats = (body: BeatMergeBody, onLanded: (change: BeatStructureChange) => void): boolean | WriteRefusal => {
     const [first] = body.beatIds;
     const holder = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
       beats.some((beat) => beat.id === first),
     );
-    if (holder === undefined) return false;
+    if (holder === undefined) return refuse("这个节拍已经不在了");
     const [holderId] = holder;
+    const frozen = frozenRefusal(holderId);
+    if (frozen !== undefined) return frozen;
     queue.flush();
     const since = editMarks();
-    freezeChapters([holderId], "正在合并这几个节拍…", "这一章里正在合并节拍");
+    freezeChapters([holderId], "正在合并这几个节拍…", "这一章里正在合并节拍", false);
     let change: BeatStructureChange | null = null;
     queue.write({
       send: async () => {
@@ -5746,11 +5811,13 @@ function SessionState({
     itemId: string,
     after: Structure,
     onOutcome: (outcome: "restored" | "modified") => void,
-  ) => {
+  ): WriteRefusal | undefined => {
+    const participants = isChapterShaped(after) ? after.chapters.map((row) => row.id) : [after.chapterId];
+    const frozen = firstFrozenRefusal(participants);
+    if (frozen !== undefined) return frozen;
     queue.flush();
     const since = editMarks();
-    const participants = isChapterShaped(after) ? after.chapters.map((row) => row.id) : [after.chapterId];
-    freezeChapters(participants, "正在撤回…", "这一章正在撤回上一次拆分 / 合并");
+    freezeChapters(participants, "正在撤回…", "这一章正在撤回上一次拆分 / 合并", isChapterShaped(after));
     let restored: Structure | null = null;
     queue.write({
       send: async () => {

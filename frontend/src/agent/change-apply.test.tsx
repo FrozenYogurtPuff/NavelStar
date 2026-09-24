@@ -160,6 +160,11 @@ function stubChangeList(
      * 要同一轮、带整条快照（`CollabRound` 按快照的段流算），fe-frozen2 A1 给这一格。
      */
     thread?: unknown;
+    /**
+     * 拆 / 合那几条（`POST …/split`、`…/merge`）按网址各回各的、各压各的（fe-frozen2 B：同一章两次拆 / 合重叠）。交回
+     * `undefined` 就照上面 `split` / `merge` / `gate` 那一套。
+     */
+    structureReply?: (url: string) => { gate?: Promise<void>; body: unknown } | undefined;
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
@@ -280,6 +285,13 @@ function stubChangeList(
             status: "pending",
           },
         ]);
+      }
+      if (method === "POST" && (url.endsWith("/split") || url.endsWith("/merge"))) {
+        const own = extra.structureReply?.(url);
+        if (own !== undefined) {
+          if (own.gate !== undefined) await own.gate;
+          return json(own.body);
+        }
       }
       if (method === "POST" && url.endsWith("/split")) {
         if (extra.gate !== undefined) await extra.gate;
@@ -3907,5 +3919,196 @@ describe("fe-frozen2 A2 · 五种冻结原因各说各的：拆 / 合 / 撤回�
       release();
       await gate;
     });
+  });
+});
+
+describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改章名、挪章都不开，说为什么", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const book = splitBook();
+  const beatBefore = beatStructureNow(manuscriptOf(book), "sA", ["bA2"]) as BeatStructure;
+  const beatAfter = plannedBeatSplit(beatBefore, "bA2", 7, "bA2b", "后半");
+  const chBefore = chapterStructureOf(book, "sA");
+  const chAfter = plannedChapterSplit(chBefore, 11, "sN", "火起");
+  // 每条测试现造：桩记账时直接改条目对象的 `status`，共享一份的话上一条采纳过，下一条就只剩「已采纳」。
+  const beatSplit = (): ChangeItemView => structuralItem({
+    id: "oa",
+    rationale: "先拆节拍",
+    kind: "beat.split",
+    target: { beatId: "bA2" },
+    payload: { beatId: "bA2", newBeatId: "bA2b", offset: 7, newTitle: "后半", preview: { before: beatBefore, after: beatAfter } },
+    base: beatBefore,
+    variantGroup: "g-oa",
+  });
+  const chapterSplit = (): ChangeItemView => structuralItem({
+    id: "ob",
+    rationale: "拆这一章",
+    kind: "chapter.split",
+    target: { chapterId: "sA" },
+    payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before: chBefore, after: chAfter } },
+    base: chBefore,
+    variantGroup: "g-ob",
+    position: 1,
+  });
+  const gated = () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { gate, release: () => act(async () => {
+      release();
+      await gate;
+      await new Promise((done) => setTimeout(done, 50));
+    }) };
+  };
+  const sent = (wire: Wire[], method: string, path: string) =>
+    wire.some((one) => one.method === method && new URL(one.url, "http://x").pathname.endsWith(path));
+  /*
+    **每次现找那一行**：`within(rowOf(…))` 在调用那一刻就把那个 `<li>` 绑死了，卡随后重挂一次（清单读回来、判定换了），绑着
+    的是一个已经摘下来的旧节点，`findBy…` 等满也等不到。
+  */
+  const press = async (rationale: string, name: string) =>
+    fireEvent.click(await waitFor(() => within(rowOf(rationale)).getByRole("button", { name }), { timeout: 3000 }));
+  const says = (rationale: string, text: string) =>
+    waitFor(() => expect(within(rowOf(rationale)).getByText(text)).toBeInTheDocument(), { timeout: 3000 });
+
+  /*
+    修之前实跑（同一轮三张卡：拆「信」这个节拍、拆「雨夜」、改「雨夜」的正文）：拆节拍在路上时点拆章，照样放上链、冻结表被
+    覆盖成「正在拆这一章…」；拆节拍一落地就把「雨夜」解冻了——拆章还在路上。这时采纳正文那张：草稿是**整章**旧正文加新字
+    （「雨夜。\n\n信来了。\n\n火起。」），拆章落地之后那一笔 `PUT /chapters/sA/text` 照整章发出去——拆出来的前半截被整章盖掉，
+    「火起。」在「雨夜」和新章「火起」里各一份；三张卡都记了已采纳。
+  */
+  it("拆节拍在路上时点拆章：拆章那张说「这一章里正在拆节拍，等它存好再应用。」，一笔不发；拆节拍存好之后正文照常写、没有整章覆盖", async () => {
+    const a = gated();
+    const text: ChangeItemView = {
+      id: "tt",
+      setId: "s1",
+      position: 2,
+      kind: "text.replace",
+      target: { chapter_id: "sA", anchor: "信到了。" },
+      payload: { text: "信来了。" },
+      rationale: "信换个说法",
+      base: { exists: true, chapter_id: "sA", text: SA_TEXT },
+      variantGroup: "g-tt",
+      variantIndex: 1,
+      editedByAuthor: false,
+      status: "pending",
+    };
+    const wire = openChangeList(
+      [beatSplit(), chapterSplit(), text],
+      {
+        structureReply: (url) =>
+          url.includes("/beats/")
+            ? { gate: a.gate, body: { revision: 2, before: beatBefore, after: beatAfter } }
+            : { body: { revision: 3, before: chBefore, after: chAfter } },
+      },
+      book,
+      "雨夜",
+    );
+    await screen.findByText(text.rationale, {}, { timeout: 3000 });
+    await press("先拆节拍", "应用");
+    await waitFor(() => expect(sent(wire, "POST", "/beats/bA2/split")).toBe(true), { timeout: 3000 });
+
+    await press("拆这一章", "应用");
+    await says("拆这一章", "这一章里正在拆节拍，等它存好再应用。");
+
+    await a.release();
+    await adopted(wire, "oa");
+    expect(session().frozenChapters["sA"]).toBeUndefined();
+    await press("信换个说法", "应用");
+    await adopted(wire, "tt");
+    // 拆章那一笔从头到尾没发；「雨夜」没被拆，也就没有哪一半被整章盖回去。
+    expect(sent(wire, "POST", "/chapters/sA/split")).toBe(false);
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/ob/status"))).toBe(false);
+    expect(session().planWork.chapters.some((one) => one.id === "sN")).toBe(false);
+  });
+
+  /*
+    修之前实跑：拆章在路上时采纳改章名，本地先改成「夜雨」；拆章落地（`landChapters` 按 id 覆盖章名）把它盖回「雨夜」，之后那一笔
+    `PATCH /chapters/sA {"title":"夜雨"}` 照发——盘上「夜雨」、屏幕「雨夜」，卡记已采纳。
+  */
+  it("拆章在路上时改章名：卡上「这一章正在拆分，等它存好再应用。」，不发 PATCH；存好之后再点照常改", async () => {
+    const b = gated();
+    const rename = structuralItem({
+      id: "rn",
+      rationale: "换个章名",
+      kind: "chapter.rename",
+      target: { chapterId: "sA" },
+      payload: { chapterId: "sA", title: "夜雨" },
+      base: { title: "雨夜" },
+      variantGroup: "g-rn",
+      position: 1,
+    });
+    const wire = openChangeList([chapterSplit(), rename], { structureReply: () => ({ gate: b.gate, body: { revision: 2, before: chBefore, after: chAfter } }) }, book, "雨夜");
+    await screen.findByText("换个章名", {}, { timeout: 3000 });
+    await press("拆这一章", "应用");
+    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true), { timeout: 3000 });
+
+    await press("换个章名", "应用");
+    await says("换个章名", "这一章正在拆分，等它存好再应用。");
+    await b.release();
+    await adopted(wire, "ob");
+    expect(sent(wire, "PATCH", "/chapters/sA")).toBe(false);
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/rn/status"))).toBe(false);
+
+    await press("换个章名", "应用");
+    await adopted(wire, "rn");
+    expect(await sentBody(wire, "PATCH", "/chapters/sA")).toEqual({ title: "夜雨" });
+    expect(session().planWork.chapters.find((one) => one.id === "sA")?.title).toBe("夜雨");
+  });
+
+  /*
+    修之前实跑：拆「雨夜」在路上时把同一卷的「空章」挪到最前，本地先排成 空章 / 雨夜 / 两段；拆章落地照回包的 `siblings` 重排这一卷，
+    退回 雨夜 / 火起 / 两段 / 空章；之后那一笔 `PUT /chapters/sC/location` 带的整组是挪的那一刻算的 `["sC","sA","sB"]`——缺了拆出来的
+    「火起」（真后端「完整的一组」那道校验会拒）。
+  */
+  it("拆「雨夜」在路上时挪同一卷的另一章：卡上「「雨夜」那一章正在拆分，等它存好再应用。」，不发 PUT location", async () => {
+    const b = gated();
+    const move = structuralItem({
+      id: "mv",
+      rationale: "空章放最前",
+      kind: "chapter.move",
+      target: { chapterId: "sC" },
+      payload: { chapterId: "sC", volumeId: "vs", afterId: null },
+      base: { volumeId: "vs", siblings: ["sA", "sB", "sC"] },
+      variantGroup: "g-mv",
+      position: 1,
+    });
+    const wire = openChangeList([chapterSplit(), move], { structureReply: () => ({ gate: b.gate, body: { revision: 2, before: chBefore, after: chAfter } }) }, book, "雨夜");
+    await screen.findByText("空章放最前", {}, { timeout: 3000 });
+    await press("拆这一章", "应用");
+    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true), { timeout: 3000 });
+
+    await press("空章放最前", "应用");
+    await says("空章放最前", "「雨夜」那一章正在拆分，等它存好再应用。");
+    await b.release();
+    await adopted(wire, "ob");
+    expect(sent(wire, "PUT", "/chapters/sC/location")).toBe(false);
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/mv/status"))).toBe(false);
+  });
+
+  it("拆节拍在路上时改章名照常写：节拍那两种落地不动章表，不拦", async () => {
+    const a = gated();
+    const rename = structuralItem({
+      id: "rn",
+      rationale: "换个章名",
+      kind: "chapter.rename",
+      target: { chapterId: "sA" },
+      payload: { chapterId: "sA", title: "夜雨" },
+      base: { title: "雨夜" },
+      variantGroup: "g-rn",
+      position: 1,
+    });
+    const wire = openChangeList([beatSplit(), rename], { structureReply: () => ({ gate: a.gate, body: { revision: 2, before: beatBefore, after: beatAfter } }) }, book, "雨夜");
+    await screen.findByText("换个章名", {}, { timeout: 3000 });
+    await press("先拆节拍", "应用");
+    await waitFor(() => expect(sent(wire, "POST", "/beats/bA2/split")).toBe(true), { timeout: 3000 });
+    await press("换个章名", "应用");
+    await a.release();
+    await adopted(wire, "rn");
+    expect(await sentBody(wire, "PATCH", "/chapters/sA")).toEqual({ title: "夜雨" });
+    expect(within(rowOf("换个章名")).queryByText(/正在拆/)).toBeNull();
   });
 });

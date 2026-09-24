@@ -3199,8 +3199,8 @@ function ChangeListTab({
         }
         // 拆 / 合那几类的撤回（提议卡 S7）：交给 `restore-structure`，结局同样经 `echo.restored` 交回。
         if (apply.to === "restoreStructure") {
-          session.restoreStructure(apply.itemId, apply.after, (outcome) => echo.restored?.(outcome));
-          return true;
+          // 参与的那几章已经在另一笔拆 / 合里：不开这一笔，「没写」原样往上交（fe-frozen2 B）。
+          return session.restoreStructure(apply.itemId, apply.after, (outcome) => echo.restored?.(outcome)) ?? true;
         }
 
         // 结构族那五条，走的还是 `session.*`——理由和上面三条一模一样。
