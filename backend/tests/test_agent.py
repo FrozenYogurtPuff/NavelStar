@@ -5,6 +5,7 @@ import asyncio
 import inspect
 import json
 import sqlite3
+from datetime import UTC, datetime
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -14,12 +15,14 @@ from fastapi.testclient import TestClient
 from pydantic_ai.messages import (
     ModelRequest,
     ModelResponse,
+    RetryPromptPart,
     TextPart,
     ThinkingPart,
     ToolCallPart,
     ToolReturnPart,
     UserPromptPart,
 )
+from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 from pydantic_ai.models.test import TestModel
 
 import backend.agent as agent_module
@@ -34,6 +37,278 @@ from backend.storage import load_work, save_chapter_summary
 from .conftest import run_agui_dispatch
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
+
+
+def _tool_ids(messages: list[Any]) -> tuple[set[str], set[str]]:
+    calls: set[str] = set()
+    returns: set[str] = set()
+    for message in messages:
+        for part in message.parts:
+            call_id = getattr(part, "tool_call_id", None)
+            if not isinstance(call_id, str):
+                continue
+            if getattr(part, "part_kind", None) == "tool-call":
+                calls.add(call_id)
+            elif getattr(part, "part_kind", None) in {"tool-return", "retry-prompt"}:
+                returns.add(call_id)
+    return calls, returns
+
+
+def _assert_tool_call_is_immediately_answered(messages: list[Any], call_id: str) -> None:
+    response_index = next(
+        index for index, message in enumerate(messages)
+        if any(getattr(part, "tool_call_id", None) == call_id for part in message.parts)
+    )
+    following = messages[response_index + 1]
+    assert isinstance(following, ModelRequest)
+    following_ids = [
+        getattr(part, "tool_call_id", None)
+        for part in following.parts
+        if getattr(part, "part_kind", None) in {"tool-return", "retry-prompt"}
+    ]
+    assert following.parts[0].part_kind in {"tool-return", "retry-prompt"}, (
+        f"{call_id} 后第一项必须是 tool response，实际为 {following.parts[0].part_kind}；"
+        "否则 OpenAI 兼容服务会把夹在中间的 system/user 消息判成返回不足"
+    )
+    assert call_id in following_ids
+
+
+def test_dispatch_replays_offer_directions_with_adjacent_tool_return(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """第二轮真实 AGUI 路径不得把 system prompt 插到调用与返回之间。"""
+    captured: list[list[Any]] = []
+    turn = 0
+    first_call_id = "timeline-before-direction-choice"
+
+    async def stream_function(messages: Any, _agent_info: Any):
+        nonlocal turn
+        turn += 1
+        captured.append(list(messages))
+        if turn == 1:
+            yield "先查资料"
+            yield {
+                0: DeltaToolCall(name="read_timeline", json_args="{}", tool_call_id=first_call_id),
+                1: DeltaToolCall(
+                    name="read_context_list", json_args='{"chapter_id":"c1"}',
+                    tool_call_id="context-before-direction-choice",
+                ),
+                2: DeltaToolCall(
+                    name="search_manuscript", json_args='{"query":"巡夜","mode":"keyword"}',
+                    tool_call_id="search-before-direction-choice",
+                ),
+                3: DeltaToolCall(
+                    name="read_writing_rules", json_args="{}",
+                    tool_call_id="rules-before-direction-choice",
+                ),
+            }
+        elif turn == 2:
+            yield {
+                0: DeltaToolCall(
+                    name="search_manuscript", json_args='{"query":"沈砚","mode":"keyword"}',
+                    tool_call_id="second-search-before-direction-choice",
+                ),
+                1: DeltaToolCall(
+                    name="search_manuscript", json_args='{"query":"第三章","mode":"keyword"}',
+                    tool_call_id="third-search-before-direction-choice",
+                ),
+                2: DeltaToolCall(
+                    name="read_plan_node", json_args='{"title_or_id":"n1"}',
+                    tool_call_id="plan-before-direction-choice",
+                ),
+            }
+        elif turn == 3:
+            yield {0: DeltaToolCall(
+                name="offer_directions",
+                json_args=json.dumps({"directions": [
+                    {"id": "D-A", "title": "只做最早十章"},
+                    {"id": "D-B", "title": "按人物线索展开"},
+                ]}),
+                tool_call_id="offer-before-direction-choice",
+            )}
+        else:
+            yield "已按方向继续"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: FunctionModel(stream_function=stream_function))
+    status, _ = run_agui_dispatch(seeded, "offer-thread", "offer-1", "开放请求")
+    assert status == 200
+    status, _ = run_agui_dispatch(seeded, "offer-thread", "offer-2", "按 D-A 继续")
+    assert status == 200
+    assert len(captured) == 5
+    _assert_tool_call_is_immediately_answered(captured[4], first_call_id)
+
+
+def test_dispatch_cleans_orphan_tool_call_before_model_request(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Malformed persisted history is sanitized at the production dispatch boundary."""
+    orphan_call_id = "offer-orphan-call-400"
+    orphan_return_id = "offer-orphan-return-400"
+    out_of_order_id = "return-before-call-400"
+    duplicate_id = "duplicate-call-id-400"
+    interrupted_id = "user-before-return-400"
+    complete_id = "complete-tool-pair"
+    retry_id = "complete-retry-pair"
+    save_round(
+        seeded, thread_id="malformed-thread", round_id="old-round", focus={},
+        user_message="旧请求", context_text="",
+        messages=[
+            ModelRequest(parts=[
+                ToolReturnPart(tool_name="read_timeline", content={}, tool_call_id=out_of_order_id),
+            ]),
+            ModelResponse(parts=[
+                TextPart(content="这段合法回复必须保留"),
+                ToolCallPart(
+                    tool_name="offer_directions", args={"directions": []},
+                    tool_call_id=orphan_call_id,
+                ),
+                ToolCallPart(tool_name="read_timeline", args={}, tool_call_id=out_of_order_id),
+                ToolCallPart(tool_name="read_timeline", args={}, tool_call_id=duplicate_id),
+                ToolCallPart(tool_name="read_timeline", args={}, tool_call_id=duplicate_id),
+                ToolCallPart(tool_name="read_timeline", args={}, tool_call_id=interrupted_id),
+                ToolCallPart(tool_name="read_timeline", args={}, tool_call_id=complete_id),
+                ToolCallPart(tool_name="read_timeline", args={}, tool_call_id=retry_id),
+            ]),
+            ModelRequest(parts=[
+                ToolReturnPart(tool_name="read_timeline", content={}, tool_call_id=complete_id),
+                ToolReturnPart(tool_name="read_timeline", content={}, tool_call_id=duplicate_id),
+                RetryPromptPart(
+                    content="参数无效", tool_name="read_timeline", tool_call_id=retry_id,
+                ),
+                UserPromptPart("这条用户消息错误地早于一个工具返回"),
+                ToolReturnPart(tool_name="read_timeline", content={}, tool_call_id=interrupted_id),
+                ToolReturnPart(
+                    tool_name="read_timeline", content={}, tool_call_id=orphan_return_id,
+                ),
+            ]),
+        ],
+        tool_calls=[],
+    )
+    captured: list[list[Any]] = []
+
+    async def stream_function(messages: Any, _agent_info: Any):
+        captured.append(list(messages))
+        yield "安全继续"
+
+    monkeypatch.setattr(
+        agent_module,
+        "configured_model",
+        lambda: FunctionModel(stream_function=stream_function),
+    )
+    status, _ = run_agui_dispatch(seeded, "malformed-thread", "new-round", "继续")
+    assert status == 200
+    assert captured
+    calls, returns = _tool_ids(captured[0])
+    assert orphan_call_id not in calls
+    assert orphan_return_id not in returns
+    assert out_of_order_id not in calls | returns
+    assert duplicate_id not in calls | returns
+    assert interrupted_id not in calls | returns
+    assert calls == returns == {complete_id, retry_id}
+    _assert_tool_call_is_immediately_answered(captured[0], complete_id)
+    _assert_tool_call_is_immediately_answered(captured[0], retry_id)
+    assert any(
+        isinstance(part, TextPart) and part.content == "这段合法回复必须保留"
+        for message in captured[0]
+        for part in message.parts
+    )
+
+
+def test_dispatch_restores_prompt_before_late_persisted_user_part(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A later user part must not suppress restoration ahead of a tool-call response."""
+    call_id = "late-user-part"
+    save_round(
+        seeded, thread_id="late-user-thread", round_id="old-round", focus={},
+        user_message="应恢复到最前", context_text="",
+        messages=[
+            ModelResponse(parts=[ToolCallPart(
+                tool_name="read_timeline", args={}, tool_call_id=call_id,
+            )]),
+            ModelRequest(parts=[
+                ToolReturnPart(tool_name="read_timeline", content={}, tool_call_id=call_id),
+                UserPromptPart("已有但太晚"),
+            ]),
+            ModelResponse(parts=[TextPart(content="旧回答")]),
+        ],
+        tool_calls=[],
+    )
+    captured: list[list[Any]] = []
+
+    async def stream_function(messages: Any, _agent_info: Any):
+        captured.append(list(messages))
+        yield "安全继续"
+
+    monkeypatch.setattr(
+        agent_module,
+        "configured_model",
+        lambda: FunctionModel(stream_function=stream_function),
+    )
+    status, _ = run_agui_dispatch(seeded, "late-user-thread", "new-round", "继续")
+    assert status == 200
+    assert len(captured) == 1
+    first = captured[0][0]
+    assert isinstance(first, ModelRequest)
+    assert any(
+        isinstance(part, UserPromptPart) and part.content == "应恢复到最前"
+        for part in first.parts
+    )
+    _assert_tool_call_is_immediately_answered(captured[0], call_id)
+
+
+def test_load_history_restores_each_round_without_duplicating_leading_user_prompt(
+    seeded: Path,
+) -> None:
+    timestamp = datetime(2025, 1, 2, 3, 4, 5, tzinfo=UTC)
+    save_round(
+        seeded, thread_id="history-boundaries", round_id="r1", focus={},
+        user_message="第一问", context_text="",
+        messages=[ModelResponse(
+            parts=[TextPart(content="第一答")], timestamp=timestamp,
+            run_id="run-1", conversation_id="history-boundaries",
+        )],
+        tool_calls=[],
+    )
+    save_round(
+        seeded, thread_id="history-boundaries", round_id="r2", focus={},
+        user_message="空轮问题", context_text="", messages=[], tool_calls=[],
+    )
+    existing_request = ModelRequest(
+        parts=[UserPromptPart("旧格式已有问题", timestamp=timestamp)],
+        timestamp=timestamp, run_id="run-3", conversation_id="history-boundaries",
+    )
+    save_round(
+        seeded, thread_id="history-boundaries", round_id="r3", focus={},
+        user_message="不得重复", context_text="",
+        messages=[existing_request, ModelResponse(
+            parts=[TextPart(content="第三答")], timestamp=timestamp,
+            run_id="run-3", conversation_id="history-boundaries",
+        )],
+        tool_calls=[],
+    )
+
+    history = load_history(seeded, "history-boundaries")
+    assert len(history) == 5
+    first = history[0]
+    assert isinstance(first, ModelRequest)
+    assert first.timestamp == timestamp
+    assert first.run_id == "run-1"
+    assert first.conversation_id == "history-boundaries"
+    assert [part.content for part in first.parts if isinstance(part, UserPromptPart)] == ["第一问"]
+    empty_round = history[2]
+    assert isinstance(empty_round, ModelRequest)
+    assert [
+        part.content for part in empty_round.parts if isinstance(part, UserPromptPart)
+    ] == ["空轮问题"]
+    assert history[3] == existing_request
+    all_user_prompts = [
+        part.content
+        for message in history
+        for part in message.parts
+        if isinstance(part, UserPromptPart)
+    ]
+    assert all_user_prompts == ["第一问", "空轮问题", "旧格式已有问题"]
 
 
 def _propose_card_description(ctx: Any, target: dict[str, Any], description: str, rationale: str, at: str | None = None) -> dict[str, Any]:
@@ -3124,7 +3399,10 @@ def test_collaboration_records_are_outside_work_database(tmp_path: Path) -> None
     package.mkdir()
     save_round(package, thread_id="t", round_id="r", focus={"id": "c"}, user_message="q",
                context_text="context", messages=[], tool_calls=[{"name": "x", "arguments": {}, "result": {"ok": True}}])
-    assert load_history(package, "t") == []
+    history = load_history(package, "t")
+    assert len(history) == 1
+    assert isinstance(history[0], ModelRequest)
+    assert [part.content for part in history[0].parts if isinstance(part, UserPromptPart)] == ["q"]
     with sqlite3.connect(package / "collab.sqlite3") as conn:
         assert {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")} >= {
             "thread", "round", "context_snapshot", "tool_call",

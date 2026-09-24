@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -206,17 +207,110 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
     return {"threadId": thread["id"], "focus": focus, "rounds": result}
 
 
+def _clean_tool_history(messages: list[Any]) -> list[Any]:
+    """Drop tool exchanges that are not complete and adjacent before replay.
+
+    A partially persisted/cancelled stream can leave a ``tool-call`` without its
+    matching return. OpenAI-compatible APIs also reject a return that precedes
+    its call, a duplicate id, or a system/user part inserted before the returns.
+    This last-mile guard keeps only one-to-one exchanges whose tool response is
+    in the immediately following request and precedes every non-tool part there.
+    """
+    from pydantic_ai.messages import ModelRequest, ModelResponse
+
+    response_kinds = {"tool-return", "retry-prompt"}
+    calls: dict[str, list[tuple[int, int]]] = {}
+    returns: dict[str, list[tuple[int, int]]] = {}
+    for message_index, message in enumerate(messages):
+        for part_index, part in enumerate(getattr(message, "parts", [])):
+            call_id = getattr(part, "tool_call_id", None)
+            if not isinstance(call_id, str):
+                continue
+            part_kind = getattr(part, "part_kind", None)
+            if part_kind == "tool-call":
+                calls.setdefault(call_id, []).append((message_index, part_index))
+            elif part_kind in response_kinds:
+                returns.setdefault(call_id, []).append((message_index, part_index))
+
+    complete: set[str] = set()
+    for call_id, call_positions in calls.items():
+        return_positions = returns.get(call_id, [])
+        if len(call_positions) != 1 or len(return_positions) != 1:
+            continue
+        call_message_index, _ = call_positions[0]
+        return_message_index, return_part_index = return_positions[0]
+        if return_message_index != call_message_index + 1:
+            continue
+        return_message = messages[return_message_index]
+        if not isinstance(return_message, ModelRequest):
+            continue
+        preceding_parts = return_message.parts[:return_part_index]
+        if any(getattr(part, "part_kind", None) not in response_kinds for part in preceding_parts):
+            continue
+        complete.add(call_id)
+
+    cleaned: list[Any] = []
+    guarded_kinds = {"tool-call", *response_kinds}
+    for message in messages:
+        original_parts = getattr(message, "parts", [])
+        parts = [
+            part for part in original_parts
+            if not (
+                getattr(part, "part_kind", None) in guarded_kinds
+                and isinstance(getattr(part, "tool_call_id", None), str)
+                and part.tool_call_id not in complete
+            )
+        ]
+        if isinstance(message, (ModelRequest, ModelResponse)) and not parts:
+            continue
+        cleaned.append(replace(message, parts=parts) if len(parts) != len(original_parts) else message)
+    return cleaned
+
+
+def _restore_user_prompt(messages: list[Any], user_message: str) -> list[Any]:
+    """Put the persisted author turn back before its model response.
+
+    AG-UI's ``result.new_messages()`` starts at the first model response, while
+    the author message is stored in ``round.user_message``.  If replay starts
+    with that response, AG-UI's server-owned ``ReinjectSystemPrompt`` prepends
+    the system prompt to the following tool-return request, placing a ``system``
+    message between an assistant tool call and its required ``tool`` messages.
+    """
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    first = messages[0] if messages else None
+    if isinstance(first, ModelRequest) and any(
+        isinstance(part, UserPromptPart) for part in first.parts
+    ):
+        return messages
+    timestamp = getattr(first, "timestamp", None)
+    part = (
+        UserPromptPart(user_message, timestamp=timestamp)
+        if isinstance(timestamp, datetime)
+        else UserPromptPart(user_message)
+    )
+    request = ModelRequest(
+        parts=[part],
+        timestamp=timestamp if isinstance(timestamp, datetime) else None,
+        run_id=getattr(first, "run_id", None),
+        conversation_id=getattr(first, "conversation_id", None),
+    )
+    return [request, *messages]
+
+
 def load_history(package: str | Path, thread_id: str) -> list[Any]:
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     with _connect(package) as conn:
         rows = conn.execute(
-            "SELECT messages_json FROM round WHERE thread_id=? ORDER BY created_at",
+            "SELECT user_message, messages_json FROM round WHERE thread_id=? ORDER BY created_at, rowid",
             (thread_id,),
         ).fetchall()
     messages: list[Any] = []
     try:
         for row in rows:
-            messages.extend(ModelMessagesTypeAdapter.validate_json(row[0]))
+            round_messages = list(ModelMessagesTypeAdapter.validate_json(row["messages_json"]))
+            round_messages = _clean_tool_history(round_messages)
+            messages.extend(_restore_user_prompt(round_messages, str(row["user_message"])))
     except ValueError as exc:
         raise InvalidCollaborationHistoryError(
             "协作历史无法读取；请保留作品包并联系支持人员"
