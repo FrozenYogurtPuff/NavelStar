@@ -1594,3 +1594,14 @@ fe 接手 be 没提交的那一份（`refs/control/be-listchapters-wip`，be 的
 - `search_manuscript` 截断时带 `remaining`（给不准时 `remaining_exact=false`，「至少」）和一句 `truncation_note`。
 - 「过程」里叫「读章节目录」，摘要带页码（「第 51–100 章」），底下说共几章、还有几章、下一页从第几章起。
 - 作者那本书的副本：300 章、0 卷、0 章纲；缺省 50 一页，翻 6 页。
+
+### 09-24 下午 · AI 能读全书章节目录（`list_chapters`），合进 main（`3e8d12f`）
+
+作者 09-24：「现在工具调用章节列表好像会被截断？那后面的章节还能看到，还能请求么」。事实：AI 没有列目录的工具，只能靠搜索命中凑章节 id。
+be（Pi）做到一半额度打满，fe 从快照 `refs/control/be-listchapters-wip` 接手：补了合同缺的 `volume_id`、未知卷不再回空页、「过程」里叫「读章节目录」。
+- 分页：默认 50、上限 100，返回 total / remaining / next_offset，截断时明说下一页怎么取；搜索截断说还剩几条。
+- 作者那本长书副本：300 章、0 卷、都没有章纲，默认要翻 6 页。
+- 门槛 @ `3e8d12f`（cherry-pick 到 ab6abf5，文档冲突两段都留）：ruff 0 / mypy 0 / pytest 1466 / verify 141/3897 / e2e 64 —— GATE=PASS。
+- CONTROL 一刀：截断时不给下一页（红 2）。旧 be 工作树 `be-agent-fix` 核对与快照一致后删除。
+- 作者 09-24 把 be 换成新开的 Claude Code；首单：8000 不再被 `.worktree` 改动触发重载 + 重启后记住作者的书（`.worktree/be-reload`）。
+  CONTROL 更正：09-23/24 巡检报的 8000「200→409」多半是这类重载丢了选中的书，不是作者关书。
