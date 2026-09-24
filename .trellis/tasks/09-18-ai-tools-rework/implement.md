@@ -1626,3 +1626,11 @@ fe 在 `.worktree/fe-fold-expanded`（基于 `3e61ccf`）。`FoldedRow` 展开�
 展开的卡在同一个外框里；表头只剩类名 + 圈数 + 收起（`renderSummary(itemIds, headerOnly)` → `summaryHeaderOnly`），同一处那张多留
 「这一处被连着改了 N 次」。折着不变。开合是同一个元素换样子，表头面板不重挂、不另读清单。判据 `proposal-groups.test.tsx`、
 `same-spot.test.tsx`、`e2e/collection-stack.spec.ts`；截图 `.tmp/fold-expanded/`。
+
+### 09-24 晚 · 合成卡展开时是一个整体、只留表头，合进 main（`6a41480`）
+
+作者 09-24 页面标注：「资料新增目前视觉上和下方展开物分不清界限……可以改为全宽。并且在展开时，上方综述卡片只显示卡片表头」。
+fe 在 `.worktree/fe-fold-expanded` 交 3 笔（main 后代，直接快进）：展开时一个外框包住全宽表头 + 展开的卡，表头只剩类名 / 圈数 / 收起；折着不变；切换不重挂、不重读清单。
+- 门槛 @ `6a41480`：ruff 0 / mypy 0 / pytest 1471 / verify 141/3898 / e2e 66 —— GATE=PASS。fe 五刀全咬（「在外框里找卡」那条 e2e 的洞 fe 自己补了）。
+- CONTROL 一刀：展开时照旧画汇总和状态句（红 4）。截图看过。
+- `adopt-together.test.tsx`「登记给胶囊的那一只 adopt…」满负载下红过两次（fe、CONTROL 各一次，单跑 3/3 绿）——已派 fe 治（`.worktree/fe-flake`）。
