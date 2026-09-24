@@ -4525,7 +4525,8 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
       // 采纳记录只记这一条写的那一处：「前」取的是重判那一刻（已经带着续的那一句），~~按下那一刻~~的话「前后」一比，续的那一句
       // 也算进这一条里，撤回会连作者的字一起撤掉。
       const application = statusBody(wire)?.["application"] as Record<string, unknown>;
-      expect(JSON.stringify(application)).not.toContain("作者续的一句。");
+      // 不带句号断：记录按前后两份逐字裁掉公共的头尾，句尾那个「。」和原文共用，会被裁掉。
+      expect(JSON.stringify(application)).not.toContain("作者续的一句");
     } else await says(STALE);
   });
 
