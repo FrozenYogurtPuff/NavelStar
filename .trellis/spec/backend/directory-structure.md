@@ -42,6 +42,8 @@ Python files and functions are snake_case. JSON keys stay camelCase because they
 
 Without a package argument, startup (the `reopen_last_package` lifespan, so every `uvicorn --reload` restart too) reopens the user settings' `lastPackage`, which `POST /packages/select` writes. It reopens only a package still under the works root **and already at `CURRENT_SCHEMA_VERSION`**, probed read-only by `package_schema_version`: an older package would be migrated on first read, and that write is the author's to start by selecting it. A record whose package is gone is cleared. This runs at startup, never at import, so pytest collection cannot touch the author's settings. `backend/tests/test_startup_reopens_last_package.py` holds the three cases.
 
+The package generation (`X-NavelStar-Package-Generation`) is saved next to `lastPackage` as `packageGeneration` and read back at that same startup, so it never restarts at 0: a reopened package keeps the number its open tabs hold, and a tab from before a restart can never match a later selection. The last two tests in that file hold both halves.
+
 ```bash
 python3 -m backend path/to/作品.navelstar --port 8000
 curl -s http://127.0.0.1:8000/work

@@ -7,7 +7,7 @@ from backend.tests.conftest import _settings_guard_failure
 
 
 def test_autouse_environment_isolates_production_settings_path(tmp_path: Path) -> None:
-    save_last_package("fixture-probe.navelstar")
+    save_last_package("fixture-probe.navelstar", 1)
     assert user_settings_path() == tmp_path / "config" / "settings.json"
 
 

@@ -154,6 +154,7 @@ from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
 from .settings import (
     ModelUnavailableError,
     clear_last_package,
+    last_package_generation,
     save_last_package,
     save_works_root,
     user_settings,
@@ -663,6 +664,9 @@ async def reopen_last_package(app: FastAPI) -> AsyncIterator[None]:
     read or clear the author's settings.
     """
     if app.state.default_package is None:
+        # Generations stay monotonic across restarts: the reopened package keeps
+        # the one open tabs hold, and a tab from before can never match a later pick.
+        app.state.package_generation = last_package_generation()
         app.state.default_package = startup_package()
     yield
 
@@ -879,10 +883,11 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         if candidate.parent != root:
             raise HTTPException(status_code=400, detail="package name escapes works root")
         package_db_path(candidate)
-        save_last_package(name)
+        generation = app.state.package_generation + 1
+        save_last_package(name, generation)
         app.state.default_package = candidate
-        app.state.package_generation += 1
-        return {"name": name, "generation": app.state.package_generation}
+        app.state.package_generation = generation
+        return {"name": name, "generation": generation}
 
     @app.post("/packages/import", response_model=None)
     async def import_current_package(request: Request, package: str | None = None) -> dict[str, Any]:

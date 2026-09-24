@@ -80,11 +80,23 @@ def save_works_root(value: str) -> dict[str, Any]:
     return works_root_setting()
 
 
-def save_last_package(name: str) -> None:
-    """Persist the package name selected from the configured works root."""
+def save_last_package(name: str, generation: int) -> None:
+    """Persist the package name selected from the configured works root.
+
+    The selection's generation goes with it: a restart that reopens this
+    package keeps the number the open tabs hold, and a later selection counts
+    on from it instead of from 0.
+    """
     existing = user_settings()
     existing["lastPackage"] = name
+    existing["packageGeneration"] = generation
     _write(user_settings_path(), _canonical_settings(existing, _profile_list(existing)))
+
+
+def last_package_generation() -> int:
+    """The generation of the last selection, or 0 when none was recorded."""
+    stored = user_settings().get("packageGeneration")
+    return stored if isinstance(stored, int) and not isinstance(stored, bool) and stored >= 0 else 0
 
 
 def clear_last_package() -> None:

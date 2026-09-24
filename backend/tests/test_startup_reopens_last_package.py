@@ -106,3 +106,42 @@ def test_a_restart_forgets_a_book_that_is_gone(tmp_path: Path) -> None:
     assert response.json()["error"] == "no_package_selected"
     assert "lastPackage" not in user_settings()
     assert not (root / "gone.navelstar").exists()
+
+
+GENERATION = "X-NavelStar-Package-Generation"
+
+
+def test_a_restart_keeps_the_generation_so_the_open_tab_can_still_write(tmp_path: Path) -> None:
+    root = _works(tmp_path)
+    create_package(root / "one.navelstar", {**sample_seed(), "title": "第一部"})
+    create_package(root / "two.navelstar", {**sample_seed(), "title": "第二部"})
+    with TestClient(create_app()) as client:
+        client.post("/packages/select", json={"name": "one.navelstar"})
+        held = client.post("/packages/select", json={"name": "two.navelstar"}).headers[GENERATION]
+
+    with TestClient(create_app()) as client:
+        assert client.get("/work").headers[GENERATION] == held
+        write = client.patch("/work", json={"title": "改名"}, headers={GENERATION: held})
+        title = client.get("/work").json()["title"]
+
+    assert write.status_code == 200
+    assert title == "改名"
+
+
+def test_a_generation_from_before_a_restart_never_matches_a_later_selection(tmp_path: Path) -> None:
+    root = _works(tmp_path)
+    create_package(root / "one.navelstar", {**sample_seed(), "title": "第一部"})
+    create_package(root / "two.navelstar", {**sample_seed(), "title": "第二部"})
+    with TestClient(create_app()) as client:
+        stale = client.post("/packages/select", json={"name": "one.navelstar"}).headers[GENERATION]
+        client.post("/packages/select", json={"name": "two.navelstar"})
+
+    with TestClient(create_app()) as client:
+        # A tab still holding 第一部 from before the restart; the author reopens 第二部.
+        assert client.post("/packages/select", json={"name": "two.navelstar"}).status_code == 200
+        write = client.patch("/work", json={"title": "不应落盘"}, headers={GENERATION: stale})
+        title = client.get("/work").json()["title"]
+
+    assert write.status_code == 409
+    assert write.json()["error"] == "package_switched"
+    assert title == "第二部"
