@@ -801,9 +801,13 @@ def test_read_chapter_supports_frontend_paragraph_ranges_and_missing() -> None:
 
 def test_empty_chapter_has_no_fake_paragraph_but_whitespace_is_addressable() -> None:
     assert read_chapter({"chapters": [{"id": "c", "text": ""}]}, "c", None)["paragraphs"] == []
-    whitespace = read_chapter({"chapters": [{"id": "c", "text": "\n"}]}, "c", None, (0, 1))
-    assert whitespace["found"] is True
-    assert whitespace["paragraphs"] == ["\n"]
+    # A lone newline is only a separator (contracts/manuscript-paragraph-cases.json,
+    # "leading-trailing"): propose_text_change counts 0 paragraphs, so reading must too.
+    newline = read_chapter({"chapters": [{"id": "c", "text": "\n"}]}, "c", None, (0, 1))
+    assert newline["found"] is True
+    assert newline["paragraphs"] == [] and newline["total"] == 0
+    spaces = read_chapter({"chapters": [{"id": "c", "text": "  "}]}, "c", None, (0, 1))
+    assert spaces["paragraphs"] == ["  "] and spaces["total"] == 1
 
 
 def test_setting_card_projects_and_exposes_not_yet_context(seeded) -> None:

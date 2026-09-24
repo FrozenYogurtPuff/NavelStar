@@ -567,6 +567,22 @@ def _addressable_paragraphs(text: str) -> list[str]:
     return [part for part in re.split(r"\n(?:[\t ]*\n)*", text) if part]
 
 
+def _search_chunk_spans(text: str) -> list[tuple[int, int]]:
+    """Half-open addressable-paragraph range covered by each `_paragraphs` chunk.
+
+    The index and keyword search keep their blank-line chunks; numbers shown to
+    the model are addressable paragraphs, the ones `propose_text_change` edits.
+    A chunk holds no blank line, so its own addressable split is its share.
+    """
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for chunk in _paragraphs(text):
+        end = start + len(_addressable_paragraphs(chunk))
+        spans.append((start, end))
+        start = end
+    return spans
+
+
 def _beat_for_paragraph(chapter: Mapping[str, Any], paragraph: str) -> dict[str, Any] | None:
     text = str(chapter.get("text", ""))
     start = text.find(paragraph)
@@ -668,7 +684,8 @@ def read_chapter(
                 if isinstance(endpoint, Mapping) and endpoint.get("chapterId", endpoint.get("chapter_id")) == resolved_chapter_id:
                     referenced[str(node.get("id"))] = {"id": node.get("id"), "title": node.get("title", "")}
     referenced_list, referenced_total, _, _ = _bounded(list(referenced.values()))
-    paragraphs = _paragraphs(str(chapter.get("text", "")))
+    # Numbered the way propose_text_change addresses paragraphs, not by search chunks.
+    paragraphs = _addressable_paragraphs(str(chapter.get("text", "")))
     if paragraph_range is None:
         truncated = len(paragraphs) > MAX_CHAPTER_PARAGRAPHS
         selected = paragraphs[:MAX_CHAPTER_PARAGRAPHS]

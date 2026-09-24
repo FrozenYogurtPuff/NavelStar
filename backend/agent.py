@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 from .agent_tools import (
     _new_ulid,
     _paragraphs,
+    _search_chunk_spans,
     check_draft,
     generate_chapter_summary,
     propose_beat_add,
@@ -216,7 +217,9 @@ def _semantic_search_result(ctx: RunContext[AgentDeps], query: str, chapter_ids:
         chapter = chapters.get(chapter_id)
         if chapter is None:
             continue
-        paragraphs = _paragraphs(str(chapter.get("text", "")))
+        text = str(chapter.get("text", ""))
+        paragraphs = _paragraphs(text)
+        spans = _search_chunk_spans(text)
         paragraph_index = _hit_paragraph(hit, paragraphs)
         if paragraph_index is None:
             if stale and hit.get("field") == "text":
@@ -224,7 +227,8 @@ def _semantic_search_result(ctx: RunContext[AgentDeps], query: str, chapter_ids:
             continue
         indices = paragraph_index if isinstance(paragraph_index, list) else [paragraph_index]
         for index in indices:
-            hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
+            start, end = spans[index]
+            hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_start": start, "paragraph_end": end, "score": hit.get("score"), "excerpt": paragraphs[index]})
     selected = hits[:max(0, limit)]
     if fallback_total is not None and fallback_remaining is not None:
         total = fallback_total
@@ -314,7 +318,9 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
         chapter = next((c for c in ctx.deps.work.get("chapters", []) if str(c.get("id")) == str(hit.get("id"))), None)
         if chapter is None:
             continue
-        paragraphs = _paragraphs(str(chapter.get("text", "")))
+        text = str(chapter.get("text", ""))
+        paragraphs = _paragraphs(text)
+        spans = _search_chunk_spans(text)
         paragraph_index = _hit_paragraph(hit, paragraphs)
         if paragraph_index is None:
             if mode == "stale" and hit.get("field") == "text":
@@ -326,7 +332,8 @@ def find_style_examples_tool(ctx: RunContext[AgentDeps], query: str, viewpoint_c
         for index in indices:
             if terms and not any(term and term in paragraphs[index] for term in terms):
                 continue
-            hits.append({"chapter_id": str(hit["id"]), "chapter_title": chapter.get("title", ""), "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
+            start, end = spans[index]
+            hits.append({"chapter_id": str(hit["id"]), "chapter_title": chapter.get("title", ""), "paragraph_start": start, "paragraph_end": end, "score": hit.get("score"), "excerpt": paragraphs[index]})
     if mode == "unavailable":
         hits = []
     output = {"found": bool(hits), "mode": mode, "hits": hits[:limit], "reason": semantic_reason or result.get("reason") or ("索引过期，以下结果来自旧索引" if mode == "stale" else ("按意思搜索不可用" if mode == "unavailable" else "使用语义索引"))}
@@ -348,7 +355,7 @@ def read_timeline_tool(
 
 
 async def read_chapter_tool(ctx: RunContext[AgentDeps], chapter_id: str, paragraph_start: int | None = None, paragraph_end: int | None = None) -> dict[str, Any]:
-    """读取章节段落并按需附上只给模型看的摘要。"""
+    """读取章节段落并按需附上只给模型看的摘要。一个换行就是一段（空行不算一段）；paragraph_start / paragraph_end 是 0 起的半开区间，paragraphs[i] 是第 paragraph_start+i+1 段，total 是全章段数。propose_text_change 的 after_paragraph / from_paragraph / to_paragraph 用的就是这套段号（1 起）。"""
     if paragraph_start is None and paragraph_end is None:
         paragraph_range = None
     else:

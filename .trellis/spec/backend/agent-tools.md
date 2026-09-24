@@ -33,6 +33,11 @@
 
 两边必须以同一份跨层合同校准：`contracts/manuscript-paragraph-cases.json`。修改任一实现时，先跑合同用例，再检查搜索和向量索引的既有测试；不能用“看起来都是段落”的直觉替换其中一个 helper。
 
+**给模型看的段号只有一套：可寻址段落。** `read_chapter` 按 `_addressable_paragraphs` 出段落（`paragraphs[i]` 是第 `paragraph_start+i+1` 段，和 `propose_text_change` 的段号同一套）；语义命中（`search_manuscript` 的 semantic、`find_style_examples`）仍按索引块找，回给模型的 `paragraph_start/end` 用 `_search_chunk_spans` 换算成可寻址段落的半开区间。作者的书单换行分段、没有空行：`read_chapter` 曾借用搜索切块，300 章里有 200 章回 `total: 1`，模型读到的“第 1 段”是整章，按段号改却要数单换行（2026-09-24）。
+
+- 判据：`backend/tests/test_read_chapter_paragraph_numbering.py`——单换行 / 空行 / 混合三种正文，读到的第 k 段拿去 `replace_range` 必须通过 head 校验；语义命中的区间读回来正好是那一块；`_search_chunk_spans` 在小字母表上穷举，块与可寻址段落首尾相接、不重不漏。
+- 关键词搜索的命中和索引切块照旧是空行块（单换行分段的书里一块就是整章）。
+
 ### 证据
 
 - 定位实现与调用：`backend/agent_tools.py` 的 `_addressable_paragraphs` 及 `propose_text_change` 段落分支。
