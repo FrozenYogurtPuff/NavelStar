@@ -1436,7 +1436,7 @@ describe("资料卡上的影子", () => {
     expect(within(middle as HTMLElement).getByText("北衙内库出入册")).toBeInTheDocument();
     expect(within(middle as HTMLElement).getByText("追青绫纸来路时")).toBeInTheDocument();
     // 真卡那几个输入框让位了——这一刻中间不是 `m1`。
-    expect(screen.queryByLabelText("资料标题")).toBeNull();
+    expect(screen.queryByLabelText("参考资料标题")).toBeNull();
     // **只读**：提议中的卡上没有可写的口子（它还没进书里，写出去无处可落）。
     expect(
       (middle as HTMLElement).querySelectorAll("input, textarea"),
@@ -1449,17 +1449,17 @@ describe("资料卡上的影子", () => {
     open("world");
     pick(editItem());
     const before = realMaterials();
-    fireEvent.change(screen.getByLabelText("资料标题"), { target: { value: "改掉的标题" } });
-    fireEvent.change(screen.getByLabelText("资料正文"), { target: { value: "改掉的正文" } });
+    fireEvent.change(screen.getByLabelText("参考资料标题"), { target: { value: "改掉的标题" } });
+    fireEvent.change(screen.getByLabelText("参考资料正文"), { target: { value: "改掉的正文" } });
     await settleWrites();
     expect(realMaterials()).toEqual(before);
   });
 
-  it("画着影子的时候「＋ 新建资料」点不出一张卡来", async () => {
+  it("画着影子的时候「＋ 新建参考资料」点不出一张卡来", async () => {
     open("world");
     pick(editItem());
     const before = realMaterials();
-    fireEvent.click(screen.getByRole("button", { name: /新建资料/ }));
+    fireEvent.click(screen.getByRole("button", { name: /新建参考资料/ }));
     await settleWrites();
     expect(realMaterials()).toEqual(before);
   });

@@ -48,7 +48,7 @@ export const SEARCH_TRUNCATED_NOTICE = "还有更多，没全列——把词写�
  * 作者刚打开搜索框、一个字还没敲，就被告知找不到——那是句假话。
  */
 export const SEARCH_IDLE_HINT =
-  "正文、卷纲与章纲、计划节点、设定、关系、资料，一起找。";
+  "正文、卷纲与章纲、计划节点、设定、关系、参考资料，一起找。";
 
 /** 搜了、真没有。这一句只有在词非空的时候才说得出口。 */
 export function searchNothingFoundMessage(query: string): string {
@@ -206,7 +206,7 @@ const KIND_LABELS: Record<SearchHitKind, string> = {
   planNode: "计划节点",
   concept: "设定",
   relation: "关系",
-  material: "资料",
+  material: "参考资料",
 };
 
 export function hitKindLabel(kind: SearchHitKind): string {
@@ -229,7 +229,7 @@ const FIELD_LABELS: Record<SearchHitKind, Record<string, string>> = {
   planNode: { title: "节点名", body: "正文" },
   concept: { title: "卡名", description: "说明", snapshot: "说明" },
   relation: { description: "说明", snapshot: "说明" },
-  material: { title: "资料名", useWhen: "什么时候用", body: "正文" },
+  material: { title: "参考资料名", useWhen: "什么时候用", body: "正文" },
 };
 
 export function hitFieldLabel(kind: SearchHitKind, field: string): string {

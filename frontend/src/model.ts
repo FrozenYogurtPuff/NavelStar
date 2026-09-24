@@ -1563,7 +1563,7 @@ export const surfaces: { id: Surface; label: string }[] = [
 
 export const worldPanes: { id: WorldPane; label: string }[] = [
   { id: "setting", label: "设定" },
-  { id: "material", label: "资料" },
+  { id: "material", label: "参考资料" },
 ];
 
 export const contextTone: Record<ContextItem["kind"], string> = {
@@ -1571,7 +1571,7 @@ export const contextTone: Record<ContextItem["kind"], string> = {
   neighbor: "邻近",
   retrieval: "全书",
   setting: "设定",
-  material: "资料",
+  material: "参考资料",
   plan: "计划",
 };
 
@@ -1866,7 +1866,7 @@ function slotAfterInGroup(
  * 一组**按 `position` 排的**东西里，紧挨在它前面的那个；`null` 是排在最前，
  * 不在这一组里也是 `null`。
  *
- * 节拍（一组就是一章）和资料卡（全书一组）共用这一个：两者的「同一组」都不必再多说
+ * 节拍（一组就是一章）和参考资料（全书一组）共用这一个：两者的「同一组」都不必再多说
  * 一维，**取那一组是调用方的事**——和 `afterIdOf` / `planAfterIdOf` 各自把自己那一组
  * 取出来递进去是同一条分工。章不走这一个，它那一组要按 `volumeId` 分（`chapterSiblings`）。
  */
@@ -1880,7 +1880,7 @@ export function afterIdByPosition(
 /**
  * 上面那一个的**反方向**：一组按 `position` 排的东西里，要落在 `afterId` 之后是第几个槽。
  *
- * 资料卡（全书一组）和节拍（一组就是一章）共用这一个，分组仍旧是调用方的事——同
+ * 参考资料（全书一组）和节拍（一组就是一章）共用这一个，分组仍旧是调用方的事——同
  * `afterIdByPosition` 那一段。章不走这一个，它那一组要按 `volumeId` 分
  * （`chapterPositionAfter`）。
  *

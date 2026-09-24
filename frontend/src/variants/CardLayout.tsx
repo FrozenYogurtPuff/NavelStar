@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { Tag } from "../ui";
 
 /**
- * 资料卡与设定卡的**版式**：哪几格、按什么先后、各自什么字号间距。
+ * 参考资料与设定卡的**版式**：哪几格、按什么先后、各自什么字号间距。
  *
  * ## 为什么把它抽出来
  *
@@ -30,7 +30,7 @@ import { Tag } from "../ui";
  * 这件事因此不靠任何一张顺序表——没有表，也就没有第二张表。
  */
 
-/** 资料卡：标题 / 何时参考 / 正文。先后照 `MaterialCard` 原样。 */
+/** 参考资料：标题 / 何时参考 / 正文。先后照 `MaterialCard` 原样。 */
 export function MaterialCardLayout({
   title,
   useWhen,

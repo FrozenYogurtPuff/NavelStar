@@ -82,7 +82,7 @@ export const contextSections: { id: ContextSectionId; title: string }[] = [
   { id: "setting", title: "关联设定与关系" },
   // 在场与称谓挨着设定：都在说人。
   { id: "cast", title: "此刻在场与称谓" },
-  { id: "material", title: "关联资料" },
+  { id: "material", title: "关联参考资料" },
 ];
 
 /**
@@ -1017,7 +1017,7 @@ function materialSection(
 
   return {
     id: "material",
-    title: "关联资料",
+    title: "关联参考资料",
     hint: `${entries.length} 项`,
     more: Math.max(0, ranked.length - entries.length),
     entries,
@@ -1037,7 +1037,7 @@ const sendHeading: Record<ContextSectionId, string> = {
   plan: "【这一段的安排 —— 是尚未写进正文的计划，不是已发生的正文】",
   text: "【正文】",
   setting: "【设定与关系】",
-  material: "【资料】",
+  material: "【参考资料】",
   /*
     简报那几块。每一句抬头都把「这是什么、该怎么用」说死一次。
 

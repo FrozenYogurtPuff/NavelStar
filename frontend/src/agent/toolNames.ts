@@ -32,8 +32,8 @@
  * 是一条会红的测试，不是一个要靠人记得的约定。
  */
 /*
-  **T7 合并之后，这张表写的是「族名」**（`资料卡提议`），不是「这一次干了什么」
-  （`提议新添资料卡`）。
+  **T7 合并之后，这张表写的是「族名」**（`参考资料提议`），不是「这一次干了什么」
+  （`提议新添参考资料`）。
 
   因为屏幕上这一句和摘要**二选一**（`CollabRound.tsx` 的 `const line = summary ??
   toolDisplayName(...)`）：摘要出得来就只印摘要，这一句只在摘要出不来时露面——而那种时候
@@ -56,12 +56,12 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   read_chapter: "读取章节",
   read_card: "读取设定卡",
   read_plan_node: "读取计划节点",
-  read_material: "读取资料卡",
+  read_material: "读取参考资料",
   read_timeline: "读取时间点",
   read_context_list: "重算上下文清单",
   // 提议的那几个。动词跟摘要句一致：加 / 挪 / 改 / 删 / 建 / 移，各是各的。
   propose_writing_rule: "提议加写作守则",
-  propose_material: "资料提议",
+  propose_material: "参考资料提议",
   propose_text_change: "提议改正文",
   propose_chapter: "章提议",
   propose_outline: "章纲 / 卷纲提议",

@@ -130,7 +130,7 @@ export type WorkText = {
    * 稿子那一族的五张查表（AI 写作工具 `design-proposal-cards.md` §3.2）。一律
    * 「查不到回 `undefined`」，照上面 `timePoint` / `planNode` 的写法。
    *
-   * **和上面几张一样是五张表，不是一张**：章、节拍、资料卡、守则、卷各有各的 id 空间，
+   * **和上面几张一样是五张表，不是一张**：章、节拍、参考资料、守则、卷各有各的 id 空间，
    * 「先查章，查不到再查节拍」那种写法会把一条节拍显示成一章的标题——不报错、不留痕。
    *
    * `volume` 是 S3 补上的。S1 那会儿这一族没有哪一类要摆「所在卷」那一行，所以
@@ -212,13 +212,13 @@ export type BeatNow = {
   siblings: string[];
 };
 
-/** 一张资料卡现在的样子。 */
+/** 一份参考资料现在的样子。 */
 export type MaterialNow = {
   id: string;
   title: string;
   useWhen: string;
   body: string;
-  /** 资料卡只有一组，没有分组一说；`null` 是排在最前。 */
+  /** 参考资料只有一组，没有分组一说；`null` 是排在最前。 */
   afterId: string | null;
 };
 
@@ -415,7 +415,7 @@ export type ChangeApply =
    */
   | { to: "chapterRename"; chapterId: string; title: string }
   /**
-   * 改一张资料卡。`patch` **原样是 `payload.after`**，只含真的要改的那几个键——后端采纳
+   * 改一份参考资料。`patch` **原样是 `payload.after`**，只含真的要改的那几个键——后端采纳
    * 绑定比的就是 `application["after"] == payload["after"]`（`change_set.py` 的
    * `update_status`），补全成两个键那一笔当场 422。就算绕过去了，补全在屏幕上也会长成
    * 「一条只改使用提示的提议，把作者写的正文也重写了一遍」。
@@ -463,10 +463,10 @@ export type ChangeApply =
    */
   | { to: "chapterRemove"; id: string }
   /**
-   * 新资料卡。五格同样逐个承重（绑定比 `materialId` / `title` / `body` / `useWhen` /
+   * 新参考资料。五格同样逐个承重（绑定比 `materialId` / `title` / `body` / `useWhen` /
    * `afterId`），`materialId` 是后端铸好的，理由与 `chapterAdd` 一字不差。
    *
-   * `afterId` → 槽号的换算走 `model.ts` 的 `positionAfterByPosition`：资料卡全书一组、
+   * `afterId` → 槽号的换算走 `model.ts` 的 `positionAfterByPosition`：参考资料全书一组、
    * 按 `position` 排，没有分组这一维。
    */
   | {
@@ -606,7 +606,7 @@ export type ChangeApply =
   | { to: "volumeRemove"; volumeId: string };
 
 /**
- * 一张资料卡上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
+ * 一份参考资料上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
  * `fields` 收窄，后端 `_validate_application` 要求两侧的键都 ⊆ `{body, useWhen}`）。
  *
  * **两个键都可缺**：一条提议只改其中一格是常态，缺的那一格的意思是「这一格不写」，
@@ -2663,7 +2663,7 @@ type RecordKindSpec = {
 type ChangeKindSpec = TextKindSpec | StructuralKindSpec | RecordKindSpec;
 
 /* ==========================================================================
- * 稿子那一族：章、节拍、资料卡、守则（`design-proposal-cards.md` §3）
+ * 稿子那一族：章、节拍、参考资料、守则（`design-proposal-cards.md` §3）
  * ========================================================================== */
 
 /**
@@ -2685,7 +2685,7 @@ const RECORD_FIELD_LABELS = new Map<string, string>([
   ["range", "范围"],
   ["color", "颜色"],
   ["tailFollowing", "跟着正文长"],
-  ["materialId", "资料卡"],
+  ["materialId", "参考资料"],
   ["body", "正文"],
   ["useWhen", "使用提示"],
   ["ruleId", "守则"],
@@ -2714,7 +2714,7 @@ const RECORD_FIELD_LABELS = new Map<string, string>([
 const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   ["writing.rule.add", new Map([["text", "守则"]])],
   /*
-   * 资料卡那一格，作者在资料页上看到的就是「标题」；章那边同一个 `title` 键叫「名字」
+   * 参考资料那一格，作者在资料页上看到的就是「标题」；章那边同一个 `title` 键叫「名字」
    * （§2 表第 3 行与第 14 行各自写死的那四行）。**键名一个人回答不了这一行该叫什么**，
    * 同上面 `text` 那一条。
    */
@@ -2722,7 +2722,7 @@ const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   // 节拍那一格叫「节拍名」（§2 表第 7 行写死的五行），同上：键名一个人回答不了。
   ["beat.add", new Map([["title", "节拍名"]])],
   // 设定卡那一格，作者在卡上看到的是「设定标题」（`VariantA.tsx` 的 `aria-label`）
-  // ——同资料卡那一条，叫「标题」不叫「名字」。
+  // ——同参考资料那一条，叫「标题」不叫「名字」。
   ["card.add", new Map([["title", "标题"]])],
   /*
    * 提议卡 fe-newkinds：卷那几类的名字叫「卷名」、纲叫「卷纲」（共用表里 `outline` 是「章纲」——键名一个人回答不了）；故事线的
@@ -2766,7 +2766,7 @@ function recordLabelOf(kind: string, key: string): string {
  * 正是这一步（`WorkText.volume` 同一笔补）。
  *
  * **`afterId` 仍然不在这张表里，不是漏的**：它在 `chapter.*` 里存的是章 id、在 `beat.*`
- * 里存的是节拍 id、在 `material.*` 里存的是资料卡 id——**键名一个人回答不了**，正是
+ * 里存的是节拍 id、在 `material.*` 里存的是参考资料 id——**键名一个人回答不了**，正是
  * `IdFamily` 那一段说的毛病。所以它按 kind 分岔，在下面那张表里。
  */
 type RecordIdLookup = (id: string, work: WorkText) => string | undefined;
@@ -2791,7 +2791,7 @@ const RECORD_ID_LOOKUP = new Map<string, RecordIdLookup>([
  * 同一个键名在两类里指着**两族东西**的那几格，按 kind 各说各的（同
  * `RECORD_FIELD_LABELS_BY_KIND`）。
  *
- * 今天只有 `afterId`：`chapter.add` 的落点是一章，`material.add` 的落点是一张资料卡，
+ * 今天只有 `afterId`：`chapter.add` 的落点是一章，`material.add` 的落点是一份参考资料，
  * `beat.add` 的落点是一个节拍。
  * 这一类没提这个键、或者表里根本没有这一类，就退回上面那张按字段名的共用表；两张都答不出
  * 才原样摆 id（见 `renderRecordValue`）。
@@ -2877,7 +2877,7 @@ function recordFaces(
    * 应该都可以写成 diff 形式」）。
    *
    * **那一笔只治了结构族，这一族当时漏了**：`facesOf` 加了 `isNewRecord`，`recordFaces`
-   * 没加，于是「新添一章 / 新资料卡 / 新添节拍 / 加进写作守则」四类在屏幕上照旧是一排
+   * 没加，于是「新添一章 / 新参考资料 / 新添节拍 / 加进写作守则」四类在屏幕上照旧是一排
    * 划着删除线的「（无）→」。`card.add` 接上时才翻出来——按那一笔自己的规矩，这四类和
    * 第五类是同一件事，所以一起治，不是只给新来的那一类开小灶。
    *
@@ -2894,7 +2894,7 @@ function recordFaces(
     /*
      * **「前一侧压根没有这个键」和「前一侧有、而且恰好等于后一侧」是两件事。**
      *
-     * 后者才是「只摆真的变了的那几行」要滤掉的（改章名、改资料卡：两侧的键集合一样宽）。
+     * 后者才是「只摆真的变了的那几行」要滤掉的（改章名、改参考资料：两侧的键集合一样宽）。
      * 前者是**新添**那几类——`before` 整个是 `{}`，那几行一律照摆。
      *
      * 拿 `before[key] ?? null` 一兜，两件事就撞成同一个值：`chapter.add` 的
@@ -3030,7 +3030,7 @@ function chapterRenameSubject(
 }
 
 /**
- * `payload` / `base` 上那一侧的资料卡改动（`{body?, useWhen?}`）。
+ * `payload` / `base` 上那一侧的参考资料改动（`{body?, useWhen?}`）。
  *
  * 形状照后端 `_validate_application` 收：键 ⊆ `{body, useWhen}`、值都是字符串。多一个键
  * 或者有一格不是字符串，回 `null`——那是一份后端根本存不下的记录，读成好的只会让采纳那
@@ -3053,7 +3053,7 @@ function materialSide(
 }
 
 /**
- * `material.edit` —— 改一张资料卡的正文 / 使用提示（`design.md §6.1.1` 第 13 类）。
+ * `material.edit` —— 改一份参考资料的正文 / 使用提示（`design.md §6.1.1` 第 13 类）。
  *
  * payload `{materialId, before: {body, useWhen}（提议那一刻的现值，两格都有）,
  * after: {只含要改的键}}`，base `{materialId, before}`。
@@ -3075,7 +3075,7 @@ function assessMaterialEdit(
   const kind = "material.edit";
   const materialId = str(payload, "materialId");
   const after = materialSide(payload, "after");
-  // 一条什么都不改的提议不是一次改资料卡——后端提议那一刻就拒了（`InvalidTarget`
+  // 一条什么都不改的提议不是一次改参考资料——后端提议那一刻就拒了（`InvalidTarget`
   // 「至少要改正文或使用提示」）；走到这里说明形状不对。
   if (materialId === null || materialId === "" || after === null || Object.keys(after).length === 0) {
     return { outcome: "unrecognised", kind };
@@ -3105,7 +3105,7 @@ function assessMaterialEdit(
   );
 }
 
-/** 改资料卡卡上那一行标题的对象名：这张卡现在叫什么。查不到就摆 id（`base` 里没有标题）。 */
+/** 「参考资料修改」那张卡上那一行标题的对象名：这份参考资料现在叫什么。查不到就摆 id（`base` 里没有标题）。 */
 function materialEditSubject(
   payload: Record<string, unknown>,
   _base: Record<string, unknown>,
@@ -3275,12 +3275,12 @@ function chapterAddSubject(
 }
 
 /**
- * `material.add` —— 新添一张资料卡（`design.md` E3，§2 表第 14 行）。
+ * `material.add` —— 新添一份参考资料（`design.md` E3，§2 表第 14 行）。
  *
  * payload `{materialId（后端铸好的）, title, body, useWhen, afterId（`null` = 排在最前）}`，
  * base `{exists: false, materialId}`。
  *
- * 判：`afterId` 非空而查不到那张卡 → `missing`。**资料卡全书一组**，没有「在不在同一组」
+ * 判：`afterId` 非空而查不到那张卡 → `missing`。**参考资料全书一组**，没有「在不在同一组」
  * 这一问——和上面 `chapter.add` 要多查一道卷，差别正在这里。
  *
  * 「`materialId` 已经在了」同样不在这里拦，理由与 `assessChapterAdd` 那一段一字不差。
@@ -3297,7 +3297,7 @@ function assessMaterialAdd(
   const body = str(payload, "body");
   const useWhen = str(payload, "useWhen");
   const after = optStr(payload, "afterId");
-  // 空标题不是一张资料卡：后端提议那一刻就拒了（`InvalidTarget`「资料卡标题不能为空」），
+  // 空标题不是一份参考资料：后端提议那一刻就拒了（`InvalidTarget`「参考资料标题不能为空」），
   // `_validate_application` 对这一类也单查一道 `title.strip()`。正文与使用提示可以是空串。
   if (
     materialId === null ||
@@ -3328,9 +3328,9 @@ function assessMaterialAdd(
 }
 
 /**
- * 新资料卡卡上那一行标题的对象名：**payload 里的那个标题**。
+ * 「参考资料新增」那张卡上那一行标题的对象名：**payload 里的那个标题**。
  *
- * 不查 `work.material`：这张卡还不存在，查不到「现名」——和改资料卡那一条（`subject` 取现名）
+ * 不查 `work.material`：这张卡还不存在，查不到「现名」——和改参考资料那一条（`subject` 取现名）
  * 正好相反，因为那一条动的是一张已经在书里的卡。
  */
 function materialAddSubject(
@@ -5297,8 +5297,8 @@ const KIND_NAMES = new Map<string, KindNaming>([
         renamed(str(base, "title") ?? chapterRenameSubject(payload, base, work) ?? "", str(payload, "title")),
     },
   ],
-  ["material.edit", { name: "资料修改", title: ({ payload, base }, work) => materialEditSubject(payload, base, work) }],
-  ["material.add", { name: "资料新增", title: ({ payload, base }, work) => materialAddSubject(payload, base, work) }],
+  ["material.edit", { name: "参考资料修改", title: ({ payload, base }, work) => materialEditSubject(payload, base, work) }],
+  ["material.add", { name: "参考资料新增", title: ({ payload, base }, work) => materialAddSubject(payload, base, work) }],
   [
     "writing.rule.add",
     {
@@ -5575,7 +5575,7 @@ export function assess(item: ChangeItemView, work: WorkText): ChangeVerdict {
  * **不拿现在的作品重新判**：采纳之后作品里已经是改后的样子，照现在判会画成「没变化」「找不到」或「已经变过」——
  * 那是在说一件没发生过的事。按这个次序取：
  *
- * 1. **已采纳、有采纳记录、而且记录里记着前后两版**的（正文 / 节点正文 / 卡面描述、改章名、改资料卡）：画**它自己
+ * 1. **已采纳、有采纳记录、而且记录里记着前后两版**的（正文 / 节点正文 / 卡面描述、改章名、改参考资料）：画**它自己
  *    记下的前后两版**（`recordedDetail`）。
  * 2. 文本那四类：拿**提议那一刻的快照**当底（`base`，`TextKindSpec.baseText`）走同一个 `assess`——已放弃的画的就是它
  *    当初提的那一版，没有采纳记录的老条目也一样。
@@ -6825,7 +6825,7 @@ export type Application =
    */
   | { kind: "chapterRename"; chapterId: string; before: { title: string }; after: { title: string } }
   /**
-   * 改资料卡。`before` / `after` 的**键集合一样**，就是这一条真的要改的那几个键
+   * 改参考资料。`before` / `after` 的**键集合一样**，就是这一条真的要改的那几个键
    * ——`before` 是按下采纳那一刻作品上这几格的值（不是 `payload.before`，那是提议那一刻的）。
    *
    * 后端 `_validate_application` 对这两侧要的是**键 ⊆ `{body, useWhen}`**（不是「恰好」），
@@ -6861,7 +6861,7 @@ export type Application =
       text: string;
       outline: string;
     }
-  /** 新资料卡。同样没有 `before`；五格逐字照后端那张表，`afterId` 可空。 */
+  /** 新参考资料。同样没有 `before`；五格逐字照后端那张表，`afterId` 可空。 */
   | {
       kind: "materialAdd";
       materialId: string;
@@ -7828,10 +7828,10 @@ export type UndoApply =
    */
   | { to: "writingRuleRemove"; ruleId: string }
   /**
-   * 撤回一条「新资料卡」= 删掉它（§5.2）。
+   * 撤回一条「新参考资料」= 删掉它（§5.2）。
    *
    * **和删章不一样，这一支只在撤回里出现**，所以它在这里、而不是在 `ChangeApply` 上：
-   * 十五类里没有 `material.remove`——AI 提不出「把这张资料卡删了」。删章有那一类
+   * 十五类里没有 `material.remove`——AI 提不出「把这份参考资料删了」。删章有那一类
    * （第 4 类 `chapter.remove`，S6 接），所以 `chapterRemove` 摆在 `ChangeApply` 上。
    * **判据是「这一类是不是一条提议」，不是「它是不是一次删除」。**
    */
@@ -8374,7 +8374,7 @@ export function assessUndo(
        *
        * **「排在谁后面」不比**，和「新添一章」的「位置不比」对齐（CONTROL 2026-09-17 裁决；
        * 两处原来写的都是「四格全等」，划线留痕在 §2 表第 14 行与 §5.2）。理由：别人在它前后
-       * 插一张卡就会改掉它的 `afterId`，而**删掉它不会误伤任何东西**——资料卡没有级联可查，
+       * 插一张卡就会改掉它的 `afterId`，而**删掉它不会误伤任何东西**——参考资料没有级联可查，
        * 位置也不是这一笔写下去的内容。比位置只会让一条本来好好的撤回莫名其妙撤不回。
        *
        * 记录里 `afterId` 那一格**照旧记**（合同的键集合含它，后端采纳绑定也比它），只是撤回

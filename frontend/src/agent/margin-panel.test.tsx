@@ -451,9 +451,9 @@ describe("页边协作接进 MarginPanel", () => {
     await askWithTool("read_material", { title_or_id: "m1" });
 
     await waitFor(() =>
-      expect(screen.getByText(`读取资料卡 · ${material.title}`)).toBeInTheDocument(),
+      expect(screen.getByText(`读取参考资料 · ${material.title}`)).toBeInTheDocument(),
     );
-    expect(screen.queryByText(/读取资料卡 · m1/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/读取参考资料 · m1/)).not.toBeInTheDocument();
   });
 
   it("「带 N 个子节点」里那个数是整棵子树的后代数 —— 不含自己", async () => {

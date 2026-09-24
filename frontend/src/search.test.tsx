@@ -86,7 +86,7 @@ const HITS: SearchHit[] = [
 const HIT_LABELS = [
   "打开章「第三章 青绫纸」的正文",
   "打开设定「沈砚」在「青绫抵司」那一刻的说明",
-  "打开资料「青绫与笺纸笔记」的正文",
+  "打开参考资料「青绫与笺纸笔记」的正文",
 ];
 
 const found = (query: string, hits: SearchHit[], truncated = false): SearchResults => ({
@@ -141,7 +141,7 @@ const SEMANTIC_HITS: SemanticSearchHit[] = [
 /** 上面那三条读出来各是什么。顺序就是 `SEMANTIC_HITS` 的顺序。 */
 const SEMANTIC_LABELS = [
   "打开章「第三章 青绫纸」的正文",
-  "打开资料「青绫与笺纸笔记」的正文",
+  "打开参考资料「青绫与笺纸笔记」的正文",
   "打开设定「沈砚」在「青绫抵司」那一刻的说明",
 ];
 
@@ -274,7 +274,7 @@ function openSearch() {
 }
 
 function typeQuery(query: string) {
-  fireEvent.change(screen.getByPlaceholderText("搜正文、计划、设定、资料"), {
+  fireEvent.change(screen.getByPlaceholderText("搜正文、计划、设定、参考资料"), {
     target: { value: query },
   });
 }
@@ -524,7 +524,7 @@ describe("全书搜索 · 点下去真的到了那一格", () => {
       screen.getByRole("textbox", { name: "卷纲 · 卷一 · 青绫" }),
     );
     // 面板收起来了——而且是卸掉，不是藏起来。
-    expect(screen.queryByPlaceholderText("搜正文、计划、设定、资料")).not.toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("搜正文、计划、设定、参考资料")).not.toBeInTheDocument();
   });
 
   it("点一条跳不过去的，面板不关，而且明说这一条点了没反应", async () => {
@@ -548,7 +548,7 @@ describe("全书搜索 · 点下去真的到了那一格", () => {
     // 关掉面板再让作者对着一个没有任何变化的页面猜刚才那一下算不算数，比多说一句话
     // 糟得多。
     expect(screen.getByText(SEARCH_STRANDED_NOTICE)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText("搜正文、计划、设定、资料")).toBeInTheDocument();
+    expect(screen.getByPlaceholderText("搜正文、计划、设定、参考资料")).toBeInTheDocument();
   });
 });
 

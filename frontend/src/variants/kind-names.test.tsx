@@ -194,7 +194,7 @@ describe("单张卡：首行三个 badge，第二行是标题名", () => {
 
 /**
  * 合成卡的抬头（作者 2026-09-23 晚 P2）：只写类名 + 圈数。~~「正文修改：第3章 青绫纸 ×3」~~——「标题取消显示任何item标题，直接就是
- * 资料新增，右侧一个圈6」。
+ * 参考资料新增，右侧一个圈6」。
  */
 const head = (row: HTMLElement) => ({
   name: row.querySelector("[data-collection-name]")?.textContent ?? null,

@@ -1977,9 +1977,9 @@ function CollabTab({
   // 那是后端提议路径上的事（那边撞名会拒绝这一笔），这里只是印一行字，为了印一行字
   // 把整句话吞掉是赔本的。两处规矩不一样是故意的。
   //
-  // 资料卡是第四支（124-FE 补的）。它不是给「提议改描述」用的——后端那条路根本不认
-  // 资料卡，摘要那一侧按「反查落空」处理。它是给**读**那一族用的：`read_material`
-  // 这一支从此真的查得到，而另外三支拿到一张资料卡的 id 会认出这是别族、退回原样
+  // 参考资料是第四支（124-FE 补的）。它不是给「提议改描述」用的——后端那条路根本不认
+  // 参考资料，摘要那一侧按「反查落空」处理。它是给**读**那一族用的：`read_material`
+  // 这一支从此真的查得到，而另外三支拿到一份参考资料的 id 会认出这是别族、退回原样
   // 显示（族过滤在 `toolSummary.ts` 的 `SETTING_CARD_KINDS` 那一段）。少了这一支，
   // 那四条族过滤全都只剩「查不到」一种走法，等于四段没人守的死码。
   const planWork = session.planWork;
@@ -2395,7 +2395,7 @@ function CollabTab({
           <ChangeListTab onlyItemId={itemId} sameSpot={sameSpot} threadId={threadId} />
         )}
         /*
-          同一轮同一类的几条合成一行（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些toggle，比如新资料卡：
+          同一轮同一类的几条合成一行（作者 2026-09-21：「一轮37条感觉可以合并一下，加上一些toggle，比如新~~资料卡~~参考资料（作者 09-24 改的名）：
           A；B；C，然后有一些最基本的内容，比如依据。这个toggle展开后是现在的样子」）。
 
           ~~合在整格清单里（5993520 的 `CategoryRow`）~~：整格清单 09-09 撤了，那一行作者一次都没看见过。合在
@@ -2991,7 +2991,7 @@ function ChangeListTab({
     return slot;
   };
 
-  /** 资料卡那一组：**全书一组**，按 `position` 排，没有分组这一维。同上那条不变量。 */
+  /** 参考资料那一组：**全书一组**，按 `position` 排，没有分组这一维。同上那条不变量。 */
   const materialSlotFor = (afterId: string | null): number => {
     const slot = positionAfterByPosition(planWork.materials, afterId);
     if (slot === null) {
@@ -3308,7 +3308,7 @@ function ChangeListTab({
           session.renameChapter(apply.chapterId, apply.title);
           return true;
         }
-        // 改资料卡。**`apply.patch` 原样递下去，不补全另一个键**：它就是 `payload.after`，
+        // 改参考资料。**`apply.patch` 原样递下去，不补全另一个键**：它就是 `payload.after`，
         // 而后端采纳绑定比的是 `application["after"] == payload["after"]`，补全那一笔当场
         // 422。`updateMaterial` 收的正是一份补丁（没给的键不写），两处的语义本来就对得上。
         if (apply.to === "materialEdit") {
@@ -3337,7 +3337,7 @@ function ChangeListTab({
          * 撤回也按记录里那个 id 去删，删的是一条根本不存在的东西。
          *
          * **`afterId` → 槽号的换算只在这一层做一次**，而且各走各的入口：章按卷分组
-         * （`chapterSlotFor`），资料卡全书一组（`materialSlotFor`）。判定层与面板全程只认
+         * （`chapterSlotFor`），参考资料全书一组（`materialSlotFor`）。判定层与面板全程只认
          * 「排在谁后面」。
          */
         if (apply.to === "chapterAdd") {
@@ -4415,7 +4415,7 @@ function ContextSectionBlock({
             <AddButton label="＋ 添加设定" onClick={() => onAdd("setting")} />
           )}
           {section.id === "material" && (
-            <AddButton label="＋ 添加资料" onClick={() => onAdd("material")} />
+            <AddButton label="＋ 添加参考资料" onClick={() => onAdd("material")} />
           )}
         </div>
       )}
@@ -4983,8 +4983,8 @@ function AddPicker({
     }));
     return (
       <TreePicker
-        title="添加资料"
-        placeholder="搜索资料…"
+        title="添加参考资料"
+        placeholder="搜索参考资料…"
         rows={rows}
         unavailable={{
           ids: new Set(

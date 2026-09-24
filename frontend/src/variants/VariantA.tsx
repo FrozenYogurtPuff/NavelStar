@@ -2323,9 +2323,9 @@ function EmptySettingPane() {
 function EmptyMaterialPane() {
   return (
     <div className="rounded-xl border border-dashed border-[#d8cfc4] px-8 py-14 text-center">
-      <div className="text-[15px] font-medium text-[#6b6058]">还没有资料</div>
+      <div className="text-[15px] font-medium text-[#6b6058]">还没有参考资料</div>
       <p className="mx-auto mt-2 max-w-[380px] text-[13px] leading-6 text-[#a0958a]">
-        资料是作者保留的外部材料。用左边那颗「＋ 新建」加第一份。
+        参考资料是作者保留的外部材料。用左边那颗「＋ 新建」加第一份。
       </p>
     </div>
   );
@@ -2427,7 +2427,7 @@ function MaterialCard({
     <MaterialCardLayout
       title={
         <input
-          aria-label="资料标题"
+          aria-label="参考资料标题"
           readOnly={locked}
           value={material.title}
           onChange={(event) => {
@@ -2465,8 +2465,8 @@ function MaterialCard({
             <button
               ref={documentMode.holdExpandButton(material.id)}
               type="button"
-              aria-label="展开资料正文全屏编辑"
-              title="展开资料正文全屏编辑"
+              aria-label="展开参考资料正文全屏编辑"
+              title="展开参考资料正文全屏编辑"
               onClick={() => documentMode.openDocument(material.id)}
               className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#756b62] opacity-0 transition hover:bg-white focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819] group-focus-within/material-body:opacity-100 group-hover/material-body:opacity-100"
             >
@@ -2474,7 +2474,7 @@ function MaterialCard({
             </button>
           </div>
           <textarea
-            aria-label="资料正文"
+            aria-label="参考资料正文"
             readOnly={locked}
             value={material.body}
             onChange={(event) => {
@@ -2486,7 +2486,7 @@ function MaterialCard({
           />
         </div>
       }
-      footnote="资料参与检索与阅读，不会自动变成设定或故事事实。"
+      footnote="参考资料参与检索与阅读，不会自动变成设定或故事事实。"
     />
   );
 }
@@ -2529,11 +2529,11 @@ function WorldWorkbench() {
    */
   const worldLocked = session.liveLocked;
 
-  /** 这一条现在叫什么：概念卡、资料卡合起来查。绿影上的名字照书里这一份走。 */
+  /** 这一条现在叫什么：概念卡、参考资料合起来查。绿影上的名字照书里这一份走。 */
   const worldNameOf = (id: string): string | undefined =>
     currentWork.concepts.find((one) => one.id === id)?.title ??
     currentWork.materials.find((one) => one.id === id)?.title;
-  /** 资料卡那一列上的影子（全书一组）。 */
+  /** 参考资料那一列上的影子（全书一组）。 */
   const materialShadow = liveShadowOf(session.liveLayers, { in: "materials" }, worldNameOf);
   /*
     正看着的这一条是不是「新添一张卡」——**两族各问一次**。
@@ -2607,7 +2607,7 @@ function WorldWorkbench() {
    * 换到那一份接着编（`switchDocument`，先排空这一份的写入），不是回到总览。
    */
   const listAside = (
-    <aside className="min-h-full border-r border-[#d8cfc4] p-6 pb-[calc(1.5rem+var(--collab-dock-space,0px))]"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
+    <aside className="min-h-full border-r border-[#d8cfc4] p-6 pb-[calc(1.5rem+var(--collab-dock-space,0px))]"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与参考资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
                 「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加
                 「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的那一条」，
                 不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。
@@ -2615,7 +2615,7 @@ function WorldWorkbench() {
               */}
               <div className="mt-7 flex items-center justify-between gap-2">
                 <TinyButton
-                  aria-label={session.worldPane === "setting" ? "新建设定" : "新建资料"}
+                  aria-label={session.worldPane === "setting" ? "新建设定" : "新建参考资料"}
                   className="h-7 rounded-lg px-2 text-[#927044]"
                   onClick={() => {
                     if (worldLocked) return;
@@ -2665,15 +2665,15 @@ function WorldWorkbench() {
         <DocumentEditorMode
           regionLabel="参考资料正文文档"
           eyebrow="参考资料 · 正文"
-          title={expandedMaterial.title || "未命名资料"}
+          title={expandedMaterial.title || "未命名参考资料"}
           countLabel={`正文 ${bodyCount} 字`}
-          closeLabel="退出资料正文全屏编辑"
+          closeLabel="退出参考资料正文全屏编辑"
           onClose={materialDocumentMode.closeDocument}
           chapterKey={`material-body:${expandedMaterial.id}`}
-          chapterTitle={expandedMaterial.title || "未命名资料"}
+          chapterTitle={expandedMaterial.title || "未命名参考资料"}
           text={expandedMaterial.body}
-          editorLabel="资料正文"
-          placeholder="在这里整理这份资料……"
+          editorLabel="参考资料正文"
+          placeholder="在这里整理这份参考资料……"
           readOnly={worldLocked}
           onTextChange={(text) => {
             if (worldLocked) return;
@@ -2741,7 +2741,7 @@ function WorldWorkbench() {
              `aria-label="回到此刻"`）调的是 `onView(nowId)`，而这一页两张卡递进去的
              `onView` 就是 `session.setWorldTimeId`（设定卡 `:1835`、关系卡 `:2199`）
              ——和这块抬头里那条漂移横幅按的是同一个 setter。
-             **一处窄口照实记**：资料卡（`MaterialCard`）没有版本条；但 `Material`
+             **一处窄口照实记**：参考资料（`MaterialCard`）没有版本条；但 `Material`
              （`types.ts:377`）根本没有时间版本字段，那一侧本来就没有可回的东西，
              撤掉这块抬头在资料那一侧不损失任何出口。
           2. **「退出预览」没丢。** 这一页的横幅跟着这块抬头一起没了，出口还剩

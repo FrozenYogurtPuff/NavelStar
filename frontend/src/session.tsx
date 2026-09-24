@@ -228,8 +228,8 @@ export type ChapterSeed = {
 };
 
 /**
- * 采纳一条「新资料卡」提议时那张卡的每一格（§2 表第 14 行）。`id` 同 `ChapterSeed`。
- * `position` 是全书那一组里的槽号（资料卡不分组），由 `positionAfterByPosition` 换出来。
+ * 采纳一条「新参考资料」提议时那张卡的每一格（§2 表第 14 行）。`id` 同 `ChapterSeed`。
+ * `position` 是全书那一组里的槽号（参考资料不分组），由 `positionAfterByPosition` 换出来。
  */
 export type MaterialSeed = {
   id: string;
@@ -1050,7 +1050,7 @@ export type Session = {
    */
   /**
    * 不带参数就是资料页那颗「新建」：自己铸 id、写死「新资料」、落在末尾——**行为一个字
-   * 没变**。带参数是采纳「新资料卡」那条路（§2 表第 14 行）：id、四格内容、落点全由调用方
+   * 没变**。带参数是采纳「新参考资料」那条路（§2 表第 14 行）：id、四格内容、落点全由调用方
    * 给。加参数而不是另写一条，同 `insertWritingRule` 那一条的理由——两条路只差「谁说了算」，
    * 另写一条要把 `queue.flush()`、乐观改、`materialSlot.write`、回滚对账整套照抄一遍。
    */
@@ -4917,7 +4917,7 @@ function SessionState({
         ? {
             id,
             position: materialsRef.current.length,
-            title: "新资料",
+            title: "新参考资料",
             useWhen: "",
             body: "",
           }
@@ -4946,7 +4946,7 @@ function SessionState({
     materialSlot.write({
       send: () => createMaterial(material),
       confirm: (held) => place(held),
-      describe: { scope: "资料", subject: material.title, action: "create" },
+      describe: { scope: "参考资料", subject: material.title, action: "create" },
     });
     return id;
   };
@@ -4963,7 +4963,7 @@ function SessionState({
       send: (merged) => patchMaterial(id, merged),
       confirm: (held, merged) =>
         held.map((item) => (item.id === id ? { ...item, ...merged } : item)),
-      describe: { scope: "资料", subject: materialLabel(id), action: "update" },
+      describe: { scope: "参考资料", subject: materialLabel(id), action: "update" },
     });
   };
 
@@ -4980,7 +4980,7 @@ function SessionState({
     materialSlot.write({
       send: () => deleteMaterialWrite(id),
       confirm: (held) => renumbered(held.filter((item) => item.id !== id)),
-      describe: { scope: "资料", subject: name, action: "delete" },
+      describe: { scope: "参考资料", subject: name, action: "delete" },
     });
   };
 

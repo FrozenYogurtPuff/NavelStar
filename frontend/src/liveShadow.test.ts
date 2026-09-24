@@ -1066,7 +1066,7 @@ describe("资料卡两类", () => {
         target: {},
         payload: {
           materialId: "m9",
-          title: "新资料",
+          title: "新参考资料",
           body: "正文",
           useWhen: "什么时候",
           afterId: "m1",
@@ -1076,7 +1076,7 @@ describe("资料卡两类", () => {
     );
     const shadow = liveShadowOf(shown(target), { in: "materials" }, worldNameOf);
     expect(shadow.rows).toEqual({});
-    expect(shadow.ghosts).toEqual([{ afterId: "m1", title: "新资料", note: "", moved: false, faint: false }]);
+    expect(shadow.ghosts).toEqual([{ afterId: "m1", title: "新参考资料", note: "", moved: false, faint: false }]);
   });
 });
 
@@ -1185,7 +1185,7 @@ describe("不落在列表上的那两族：认的是哪一条记录", () => {
       item({
         kind: "material.add",
         target: {},
-        payload: { materialId: "m9", title: "新资料", body: "正文", useWhen: "何时", afterId: "m1" },
+        payload: { materialId: "m9", title: "新参考资料", body: "正文", useWhen: "何时", afterId: "m1" },
       }),
       worldWork(),
     );

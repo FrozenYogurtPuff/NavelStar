@@ -31,7 +31,7 @@ import { LiveCharDiff } from "./liveShadowUi";
  * ## diff 用的是同一套说法
  *
  * `before` 那一侧为空 = 整条是新建的，**只摆新值、不摆「（无）→」**——`bc3e270` 定的
- * 规矩，`415f2f3` 推广到稿子那一族（新添一章 / 新资料卡 / 新添节拍 / 加进写作守则）。
+ * 规矩，`415f2f3` 推广到稿子那一族（新添一章 / 新参考资料 / 新添节拍 / 加进写作守则）。
  * 这里是第六、七类，用同一套，不另起第三种长相。
  */
 export function ProposedCard({
@@ -70,7 +70,7 @@ export function ProposedCard({
               {cell("body")}
             </div>
           }
-          footnote="资料参与检索与阅读，不会自动变成设定或故事事实。"
+          footnote="参考资料参与检索与阅读，不会自动变成设定或故事事实。"
         />
       ) : (
         <ConceptCardLayout

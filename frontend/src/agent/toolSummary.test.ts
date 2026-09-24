@@ -614,7 +614,7 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
       一种好」：那半句是对的，但它只说明两侧要**一起**改，从来不说明错位可以留着。
       错位那一条现在写在下面 `四支各认各的族` 里。
     */
-    expect(summary("read_material", { title_or_id: "m1" })).toBe("读取资料卡 · 唐代官制");
+    expect(summary("read_material", { title_or_id: "m1" })).toBe("读取参考资料 · 唐代官制");
   });
 
   it("三支都是「查不到就原样退回」，不是「查不到就留空」", () => {
@@ -629,7 +629,7 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
     expect(summary("read_plan_node", { title_or_id: "入司这一段" })).toBe(
       "读取计划节点 · 入司这一段",
     );
-    expect(summary("read_material", { title_or_id: "漕运图" })).toBe("读取资料卡 · 漕运图");
+    expect(summary("read_material", { title_or_id: "漕运图" })).toBe("读取参考资料 · 漕运图");
   });
 
   it("四支各认各的族 —— 别族的 id 当查不到，退回原样显示那个词", () => {
@@ -639,7 +639,7 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
       `materials`。**四支查不到的时候都不抛**——回一个 `found: False` 的 dict，而不抛
       就一定被记进本轮，`CollabThread` 照着 args 把这一行印出来。于是「后端那一次其实
       什么都没找到」在屏幕上唯一的痕迹就是这一行；它印出一张**别族**卡现在的标题
-      （`read_material` 报了 `k1` → 「读取资料卡 · 沈砚」），比印一串 id 更糟——它看
+      （`read_material` 报了 `k1` → 「读取参考资料 · 沈砚」），比印一串 id 更糟——它看
       起来像查到了。
 
       **每一行的第一句是这条用例的地基**：喂进去的 id 必须真的查得到、而且查到的是
@@ -654,8 +654,8 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
       ["read_card", "m1", "material", "唐代官制", "读取设定卡 · m1"],
       ["read_plan_node", "k1", "concept", "沈砚", "读取计划节点 · k1"],
       ["read_plan_node", "m1", "material", "唐代官制", "读取计划节点 · m1"],
-      ["read_material", "k1", "concept", "沈砚", "读取资料卡 · k1"],
-      ["read_material", "n1", "plan.node", "第三幕转折", "读取资料卡 · n1"],
+      ["read_material", "k1", "concept", "沈砚", "读取参考资料 · k1"],
+      ["read_material", "n1", "plan.node", "第三幕转折", "读取参考资料 · n1"],
     ] as const) {
       // `read_card` 的那一格叫 `id`，另两支仍是 `title_or_id`（T7 R3 没动它们）。
       const args = name === "read_card" ? { id } : { title_or_id: id };
@@ -673,7 +673,7 @@ describe("工具摘要 · 卡 / 计划节点 / 资料那三行走反查", () => 
       "读取设定卡 · 沈砚 →怀疑→ 程录事",
     );
     expect(summary("read_plan_node", { title_or_id: "n6" })).toBe("读取计划节点 · 当众揭穿");
-    expect(summary("read_material", { title_or_id: "m1" })).toBe("读取资料卡 · 唐代官制");
+    expect(summary("read_material", { title_or_id: "m1" })).toBe("读取参考资料 · 唐代官制");
   });
 
   it("title_or_id 缺了、不是字符串、或是空串 —— 只留工具名", () => {
@@ -879,7 +879,7 @@ describe("工具摘要 · 判据 5 · 摘要不是 JSON", () => {
       ["search_manuscript", { query: "灯塔", chapter_ids: ["c1", "c2", "c3"] }, "在 3 章里搜索「灯塔」"],
       ["read_card", { id: "沈砚" }, "读取设定卡 · 沈砚"],
       ["read_plan_node", { title_or_id: "第三幕转折" }, "读取计划节点 · 第三幕转折"],
-      ["read_material", { title_or_id: "灯塔史料" }, "读取资料卡 · 灯塔史料"],
+      ["read_material", { title_or_id: "灯塔史料" }, "读取参考资料 · 灯塔史料"],
     ];
     for (const [name, args, expected] of cases) {
       const summary = toolSummary(
@@ -2204,7 +2204,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       不是定位」那一类。
     */
     propose_material: {
-      title: "新资料",
+      title: "新参考资料",
       body: "正文",
       use_when: "提示",
       after_id: "m1",
@@ -3086,8 +3086,8 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
     expect(basis("read_plan_node", { title_or_id: "n1" })).toBe("第三幕转折（计划节点）");
   });
 
-  it("read_material —— `{标题}（资料）`", () => {
-    expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（资料）");
+  it("read_material —— `{标题}（参考资料）`", () => {
+    expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（参考资料）");
   });
 
   it("**id 要走反查换成标题**，不许原样回显", () => {
@@ -3107,7 +3107,7 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
       "沈砚 →怀疑→ 程录事（设定卡）",
     );
     // ~~资料那一支反查不到，退回原值——见下一条。~~ 它现在也查得到了。
-    expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（资料）");
+    expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（参考资料）");
   });
 
   it("反查不到就原样印 —— 同 `chapterName` / `timePointTitle` 那条规矩", () => {
@@ -3133,7 +3133,7 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
       单里定——写成用例是为了**这个限制一旦被悄悄改掉，这里会红**。~~
 
       那张查表 124-FE 补了，所以「注定查不到」这条前提没了，原来那条用例连同它断的
-      `第三幕转折（资料）` 一起作废——那个输出正是这一单要治的病：后端 `read_material`
+      `第三幕转折（参考资料）` 一起作废——那个输出正是这一单要治的病：后端 `read_material`
       去 `materials` 里找 `n1`，**什么都没找到、而且不抛**，屏幕上却印着一个计划节点
       现在的标题。
 
@@ -3147,8 +3147,8 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
       ["read_card", "m1", "material", "唐代官制", "m1（设定卡）"],
       ["read_card", "m1", "material", "唐代官制", "m1（设定卡）"],
       ["read_plan_node", "k1", "concept", "沈砚", "k1（计划节点）"],
-      ["read_material", "k1", "concept", "沈砚", "k1（资料）"],
-      ["read_material", "n1", "plan.node", "第三幕转折", "n1（资料）"],
+      ["read_material", "k1", "concept", "沈砚", "k1（参考资料）"],
+      ["read_material", "n1", "plan.node", "第三幕转折", "n1（参考资料）"],
     ] as const) {
       const args = name === "read_card" ? { id } : { title_or_id: id };
       expect(cardLookup(id)).toEqual({ kind: otherKind, label: otherLabel });
@@ -3164,12 +3164,12 @@ describe("根据 · 卡 / 计划节点 / 资料那四行走反查", () => {
     );
     expect(basis("read_card", { id: "k1" })).toBe("沈砚（设定卡）");
     expect(basis("read_plan_node", { title_or_id: "n6" })).toBe("当众揭穿（计划节点）");
-    expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（资料）");
+    expect(basis("read_material", { title_or_id: "m1" })).toBe("唐代官制（参考资料）");
   });
 
   it("查不到的词照旧原样印 —— 族过滤没吃掉这一支", () => {
     // 「漕运图」不在 `cardLookup` 里（查表里的标签一个都不能拿来当查不到的词）。
-    expect(basis("read_material", { title_or_id: "漕运图" })).toBe("漕运图（资料）");
+    expect(basis("read_material", { title_or_id: "漕运图" })).toBe("漕运图（参考资料）");
     expect(basis("read_card", { id: "老鸦" })).toBe("老鸦（设定卡）");
   });
 
@@ -3225,7 +3225,7 @@ describe("同一次调用，摘要行和「根据」行说的是同一张卡", (
     // ~~资料那一支的代价见上面 `read_material —— 接线是活的`：`cardLabel` 不看 `kind`，
     // 报了概念卡的 id 就拿概念卡的标题回来。**两侧错得一模一样**，正是这里要的。~~
     // 那笔代价 124-FE 还了：资料卡有自己的一族，喂它自己的 id 就换它自己的标题。
-    { tool: "read_material", id: "m1", param: "title_or_id", inSummary: "读取资料卡 · 唐代官制", inBasis: "唐代官制（资料）" },
+    { tool: "read_material", id: "m1", param: "title_or_id", inSummary: "读取参考资料 · 唐代官制", inBasis: "唐代官制（参考资料）" },
   ];
 
   it("卡族四支一支不少 —— 表空了 `it.each` 会静悄悄地一条都不跑", () => {
@@ -3310,8 +3310,8 @@ describe("同一次调用，摘要行和「根据」行说的是同一张卡", (
       id: "k1",
       param: "title_or_id",
       otherLabel: "沈砚",
-      inSummary: "读取资料卡 · k1",
-      inBasis: "k1（资料）",
+      inSummary: "读取参考资料 · k1",
+      inBasis: "k1（参考资料）",
     },
   ];
 

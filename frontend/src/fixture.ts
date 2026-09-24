@@ -608,6 +608,6 @@ export const kindLabel: Record<Work["context"][number]["kind"], string> = {
   neighbor: "邻近",
   retrieval: "全书",
   setting: "设定",
-  material: "资料",
+  material: "参考资料",
   plan: "计划",
 };

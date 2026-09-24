@@ -126,7 +126,7 @@ describe("VolumesSurface · 章纲文档态", () => {
     const editor = documentEditor(2);
 
     expect(screen.getByRole("banner")).toBeInTheDocument();
-    // 章纲与资料正文都必须落到同一个共享文档态骨架，不能各复制一份 header/退出控制。
+    // 章纲与参考资料正文都必须落到同一个共享文档态骨架，不能各复制一份 header/退出控制。
     expect(document).toHaveAttribute("data-document-editor-mode", "");
     expect(document).toHaveTextContent("第 2 章 · 章纲");
     expect(document).toHaveTextContent("名册");

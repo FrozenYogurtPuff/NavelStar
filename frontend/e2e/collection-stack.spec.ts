@@ -42,7 +42,7 @@ async function collectionRow(page: Page, world: World) {
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
   await sidebar.getByRole("button", { name: /第 1 轮/ }).first().click();
-  const row = sidebar.locator('[data-proposal-group="资料新增"]');
+  const row = sidebar.locator('[data-proposal-group="参考资料新增"]');
   await expect(row.locator("[data-collection-count]")).toHaveText("3", { timeout: 30_000 });
   await row.scrollIntoViewIfNeeded();
   return { sidebar, row };
@@ -84,9 +84,9 @@ test("折着：两层卡边往右上错开（后面那层更远），chevron 和
   expect(back.y).toBeGreaterThanOrEqual(shell.y - 0.5);
 
   // chevron、每一行都在最上面。
-  expect(await topmostAt(page, '[data-proposal-group="资料新增"] [data-collection-toggle]')).toBe("yes");
+  expect(await topmostAt(page, '[data-proposal-group="参考资料新增"] [data-collection-toggle]')).toBe("yes");
   for (let index = 0; index < 3; index += 1) {
-    expect(await topmostAt(page, '[data-proposal-group="资料新增"] [data-collection-line]', index)).toBe("yes");
+    expect(await topmostAt(page, '[data-proposal-group="参考资料新增"] [data-collection-line]', index)).toBe("yes");
   }
 
   await row.locator("[data-collection-toggle]").click();
@@ -162,7 +162,7 @@ test("展开：表头贴满外框内宽，展开的三张卡都在同一个外�
   });
   expect(outside).toEqual([]);
   // 表头只剩类名、圈数、收起。
-  await expect(row.locator("[data-collection-name]")).toHaveText("资料新增");
+  await expect(row.locator("[data-collection-name]")).toHaveText("参考资料新增");
   await expect(row.locator("[data-collection-count]")).toHaveText("3");
   await expect(row.getByRole("button", { name: "收起", exact: true })).toBeVisible();
   await expect(row.locator("[data-proposal-group-line]")).toHaveCount(0);

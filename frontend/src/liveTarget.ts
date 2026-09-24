@@ -61,7 +61,7 @@ import type { PlanPane, SettingView, Surface, WorldPane } from "./types";
  * `PlanPane` 改了名字，这里编译期就红，而不是运行期跳到一个不存在的格子里。
  *
  * **id 为 `null` = 不动作者当前的选中**。两种情形会这样：
- * - 新添那几类（新章、新节拍、新节点、新时刻、新资料卡）——对象还不在书里，选中一个
+ * - 新添那几类（新章、新节拍、新节点、新时刻、新参考资料）——对象还不在书里，选中一个
  *   不存在的 id 只会让那一页空掉；绿影画在 `paint` 的 `to` 那个位置上；
  * - 这一条与那一格无关（比如改章名不必选中某个节拍）。
  *
@@ -153,7 +153,7 @@ export type LiveSlot =
   | { in: "beats"; chapterId: string; afterId: string | null }
   | { in: "timePoints"; parentId: string | null; afterId: string | null }
   | { in: "planNodes"; lineId: string; parentId: string | null; afterId: string | null }
-  /** 资料卡全书一组，没有分组这一维。 */
+  /** 参考资料全书一组，没有分组这一维。 */
   | { in: "materials"; afterId: string | null }
   /**
    * 设定卡（`card.add`）。**这一维没有 `afterId`，不是漏写**：设定卡没有作者可见的
@@ -180,7 +180,7 @@ export type LiveSlot =
   | { in: "relations"; aId: string; bId: string }
   /** 守则只追加，没有落点（`assessWritingRuleAdd`：这一类连「找不到」都判不出来）。 */
   | { in: "writingRules" }
-  /** 故事线、卷（提议卡 fe-newkinds）：全书各一组，没有分组这一维（同资料卡）。 */
+  /** 故事线、卷（提议卡 fe-newkinds）：全书各一组，没有分组这一维（同参考资料）。 */
   | { in: "storyLines"; afterId: string | null }
   | { in: "volumes"; afterId: string | null };
 
@@ -214,7 +214,7 @@ export type LivePaint =
    * 卡上和主界面共用；`from` / `to` 是**给机器用的**位置，下游拿它画原位置红影、新位置
    * 绿影。两样都要：只有前者画不出影子，只有后者说不清改了什么。
    *
-   * 原地改动（改名、改描述、改在场区间、改资料卡）两头都是 `null`——它没挪窝。
+   * 原地改动（改名、改描述、改在场区间、改参考资料）两头都是 `null`——它没挪窝。
    * 新添只有 `to`，删除只有 `from`。
    */
   | {
@@ -543,7 +543,7 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
     case "relationRemove":
       return settingCard("relation", apply.id);
 
-    /* ---- 资料卡 ---- */
+    /* ---- 参考资料 ---- */
     case "materialEdit":
       return { page: "world", worldPane: "material", materialId: apply.materialId };
     case "materialAdd":
@@ -718,7 +718,7 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
       };
     }
 
-    /* ---- 资料卡 ---- */
+    /* ---- 参考资料 ---- */
     case "materialAdd":
       return { from: null, to: { in: "materials", afterId: apply.afterId } };
 

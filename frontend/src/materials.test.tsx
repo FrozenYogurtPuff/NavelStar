@@ -81,8 +81,8 @@ function openMaterials(seed: Work = work) {
   fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
 }
 
-const body = () => screen.getByLabelText("资料正文") as HTMLTextAreaElement;
-const title = () => screen.getByLabelText("资料标题") as HTMLInputElement;
+const body = () => screen.getByLabelText("参考资料正文") as HTMLTextAreaElement;
+const title = () => screen.getByLabelText("参考资料标题") as HTMLInputElement;
 
 /**
  * 删掉列表里叫这个名字的那一份资料。
@@ -99,7 +99,7 @@ const removeMaterial = (name?: string) =>
   );
 const useWhen = () => screen.getByLabelText("何时参考") as HTMLInputElement;
 const materialDocumentEditor = () =>
-  screen.getByRole("textbox", { name: "资料正文" });
+  screen.getByRole("textbox", { name: "参考资料正文" });
 
 function writeMaterialDocument(text: string) {
   const editor = materialDocumentEditor();
@@ -119,7 +119,7 @@ const materialLiveTarget: LiveTarget = {
   place: { page: "world", worldPane: "material", materialId: "m1" },
   paint: {
     of: "fields",
-    subject: "资料正文",
+    subject: "参考资料正文",
     before: {},
     after: {},
     from: null,
@@ -178,11 +178,11 @@ afterEach(() => {
 
 describe("资料 · 文档态入口", () => {
   const expand = () =>
-    screen.getByRole("button", { name: "展开资料正文全屏编辑" });
+    screen.getByRole("button", { name: "展开参考资料正文全屏编辑" });
   const shrink = () =>
-    screen.getByRole("button", { name: "退出资料正文全屏编辑" });
+    screen.getByRole("button", { name: "退出参考资料正文全屏编辑" });
 
-  it("只给资料正文提供命名 group 下的 28×28 双箭头入口", () => {
+  it("只给参考资料正文提供命名 group 下的 28×28 双箭头入口", () => {
     stubService();
     openMaterials();
 
@@ -190,7 +190,7 @@ describe("资料 · 文档态入口", () => {
     const group = button.closest('[data-material-body="m1"]');
     expect(group).not.toBeNull();
     expect(group?.className).toContain("group/material-body");
-    expect(button).toHaveAttribute("title", "展开资料正文全屏编辑");
+    expect(button).toHaveAttribute("title", "展开参考资料正文全屏编辑");
     expect(button.className).toContain("h-7");
     expect(button.className).toContain("w-7");
     expect(button.className).toContain("opacity-0");
@@ -236,7 +236,7 @@ describe("资料 · 文档态入口", () => {
     expect(editor).toHaveAttribute("contenteditable", "true");
     expect(editor).toHaveFocus();
     expect(shrink()).toBeVisible();
-    expect(shrink()).toHaveAttribute("title", "退出资料正文全屏编辑");
+    expect(shrink()).toHaveAttribute("title", "退出参考资料正文全屏编辑");
     // 总览那一层（整页一起滚）换成了「清单自己滚 + 编辑器自己滚」。
     expect(screen.queryByTestId("world-list-scroll")).toBeNull();
     // 进单编是换了一层：左边清单从顶上开始，不带着总览的滚动距离（同一个 DOM 节点被复用
@@ -249,7 +249,7 @@ describe("资料 · 文档态入口", () => {
     const sidebar = screen.getByRole("complementary", { name: "统一侧边栏" });
     expect(sidebar.querySelector('[data-collab-slot="pane"]')).not.toBeNull();
     // 正文卡（右边那一格的总览版）不在：中间只有这一份文档。
-    expect(screen.queryByLabelText("资料标题")).toBeNull();
+    expect(screen.queryByLabelText("参考资料标题")).toBeNull();
   });
 
   it("单编模式里在清单点另一份资料：先落下这一份的正文，再换成那一份接着编", async () => {
@@ -354,7 +354,7 @@ describe("资料 · 文档态入口", () => {
     expect(body()).toHaveValue("从文档面带回 compact 的正文。");
   });
 
-  it("Escape 先 flush 并回到资料正文的 expand 按钮", async () => {
+  it("Escape 先 flush 并回到参考资料正文的 expand 按钮", async () => {
     vi.useFakeTimers();
     const calls = stubService();
     openMaterials();
@@ -486,9 +486,9 @@ describe("资料 · editing reaches the package", () => {
     const calls = stubService();
     openMaterials();
     const before = work.materials.length;
-    fireEvent.click(screen.getByRole("button", { name: /新建资料/ }));
+    fireEvent.click(screen.getByRole("button", { name: /新建参考资料/ }));
 
-    expect(title()).toHaveValue("新资料");
+    expect(title()).toHaveValue("新参考资料");
     await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
     const [post] = writes(calls, "POST");
     expect(post.url).toBe("/api/materials");
@@ -614,7 +614,7 @@ describe("资料 · when the write does not land", () => {
     );
     openMaterials();
     const before = listed().length;
-    fireEvent.click(screen.getByRole("button", { name: /新建资料/ }));
+    fireEvent.click(screen.getByRole("button", { name: /新建参考资料/ }));
     expect(listed()).toHaveLength(before + 1);
 
     await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
@@ -726,7 +726,7 @@ describe("资料 · a package with none", () => {
   it("says the pane is empty instead of crashing on a card that is not there", () => {
     stubService();
     openMaterials(empty);
-    expect(screen.getByText("还没有资料")).toBeInTheDocument();
+    expect(screen.getByText("还没有参考资料")).toBeInTheDocument();
     // Nothing is open, so there is nothing to delete.
     expect(screen.queryByRole("button", { name: "删除资料" })).toBeNull();
   });
@@ -734,8 +734,8 @@ describe("资料 · a package with none", () => {
   it("takes the first card from there", async () => {
     const calls = stubService();
     openMaterials(empty);
-    fireEvent.click(screen.getByRole("button", { name: /新建资料/ }));
-    expect(title()).toHaveValue("新资料");
+    fireEvent.click(screen.getByRole("button", { name: /新建参考资料/ }));
+    expect(title()).toHaveValue("新参考资料");
     await waitFor(() => expect(writes(calls, "POST")).toHaveLength(1));
     expect(writes(calls, "POST")[0].body?.position).toBe(0);
   });

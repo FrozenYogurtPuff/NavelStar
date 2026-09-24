@@ -864,7 +864,7 @@ describe("顶栏二级项 · 版图切换", () => {
 
   /** 世界观页左边那一列——设定/资料那两颗原来就钉在这里面。 */
   const worldLeftColumn = () =>
-    screen.getByPlaceholderText("搜索设定与资料").closest("aside")!;
+    screen.getByPlaceholderText("搜索设定与参考资料").closest("aside")!;
 
   it("计划页上是作者定的四个名字和顺序，旧名字一个都不剩", () => {
     openPlan();
@@ -921,10 +921,10 @@ describe("顶栏二级项 · 版图切换", () => {
   it("点「参考资料」，换掉的是屏幕上那一格", () => {
     openPlan();
     goTo("世界观");
-    expect(screen.queryByLabelText("资料正文")).toBeNull();
+    expect(screen.queryByLabelText("参考资料正文")).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
-    expect(screen.getByLabelText("资料正文")).toBeInTheDocument();
+    expect(screen.getByLabelText("参考资料正文")).toBeInTheDocument();
   });
 
   it("创作页没有版图，那一行整条不出现", () => {

@@ -55,7 +55,7 @@ const base = {
   status: "pending" as const,
 };
 
-/** 一张新资料卡（类名「资料新增」）。 */
+/** 一张新资料卡（类名「参考资料新增」）。 */
 function material(id: string, setId: string, position: number, title: string, why: string): ChangeItemView {
   return {
     ...base,
@@ -248,7 +248,7 @@ function oneRoundOfFive() {
 }
 
 describe("「回复」里同一轮同一类的几条合成一行", () => {
-  it("三张新资料卡 + 两条别的：折着时是一张合成卡——抬头「资料新增」+ 圈 3、一条一行带分隔线和状态、状态句、背后叠两层；另外两条照旧单独在原位", async () => {
+  it("三张新资料卡 + 两条别的：折着时是一张合成卡——抬头「参考资料新增」+ 圈 3、一条一行带分隔线和状态、状态句、背后叠两层；另外两条照旧单独在原位", async () => {
     stub(oneRoundOfFive());
     open();
 
@@ -256,11 +256,11 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     const row = groupRows()[0];
     await waitFor(() => expect(row.querySelector("[data-proposal-group-summary]")).not.toBeNull());
     /*
-      抬头只有类名和那个圈（作者 2026-09-23 晚：「标题取消显示任何item标题，直接就是资料新增，右侧一个圈6」）。~~「资料新增：沈砚手札；
+      抬头只有类名和那个圈（作者 2026-09-23 晚：「标题取消显示任何item标题，直接就是参考资料新增，右侧一个圈6」）。~~「参考资料新增：沈砚手札；
       程录事日记；青绫纸样」~~。
     */
     const head = row.querySelector<HTMLElement>("[data-collection-head]") as HTMLElement;
-    expect([...head.children].map((one) => one.textContent)).toEqual(["资料新增", "3"]);
+    expect([...head.children].map((one) => one.textContent)).toEqual(["参考资料新增", "3"]);
     expect(head.querySelector("[data-collection-count]")).toHaveClass("rounded-full");
     // 一条一行「标题 — 理由」；条与条之间一道细线（作者：「每一条可以有个小的分割，能看出来是好几条」）。
     const lines = [...row.querySelectorAll("[data-proposal-group-line]")].map((line) => line.textContent);
@@ -293,7 +293,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     const order = [
       ...sidebar().querySelectorAll<HTMLElement>("[data-proposal-group], [data-proposed-item-id]"),
     ].map((one) => one.dataset.proposedItemId ?? `row:${one.dataset.proposalGroup}`);
-    expect(order).toEqual(["row:资料新增", "t1", "k1"]);
+    expect(order).toEqual(["row:参考资料新增", "t1", "k1"]);
   });
 
   /*
@@ -343,7 +343,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
   });
 
   /*
-    作者 2026-09-24：「资料新增目前视觉上和下方展开物分不清界限，无法看出是一体的，可以改为全宽。并且在展开时，上方综述卡片只显示卡片
+    作者 2026-09-24：「参考资料新增目前视觉上和下方展开物分不清界限，无法看出是一体的，可以改为全宽。并且在展开时，上方综述卡片只显示卡片
     表头，不显示现在的归纳条目和X条已采纳·X条已拒绝。」宽度那一半（表头贴满外框内宽）jsdom 量不出，在 `e2e/collection-stack.spec.ts`。
   */
   it("展开之后是一个整体：表头只剩类名、圈数、收起；汇总行和状态句不在 DOM 里；展开的卡都在同一个外框里", async () => {
@@ -358,7 +358,7 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     fireEvent.click(toggle(row()));
     await waitFor(() => expect(card("m3")).not.toBeNull());
     // 表头还在：类名、圈数、收起那颗。
-    expect(row().querySelector("[data-collection-name]")?.textContent).toBe("资料新增");
+    expect(row().querySelector("[data-collection-name]")?.textContent).toBe("参考资料新增");
     expect(row().querySelector("[data-collection-count]")?.textContent).toBe("3");
     expect(toggle(row())).toHaveAccessibleName("收起");
     // 汇总和状态句不画。

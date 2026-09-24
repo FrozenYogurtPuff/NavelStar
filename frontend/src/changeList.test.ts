@@ -4615,7 +4615,7 @@ describe("卡上那一行标题「类名：标题名」", () => {
 
   it("卡上那一行是「类名：标题名」，三类都有", () => {
     expect(cardTitle(renameChapterItem(), chapterWork())).toBe("章名修改：青绫纸 → 夜巡");
-    expect(cardTitle(editMaterialItem(), materialWork())).toBe("资料修改：巡夜司规矩");
+    expect(cardTitle(editMaterialItem(), materialWork())).toBe("参考资料修改：巡夜司规矩");
     // ~~守则没有「哪一个」可说，这一行就只有类名~~：标题名是守则的前 14 个字。
     expect(cardTitle(addRuleItem(), work())).toBe("写作守则新增：别写回忆杀。");
   });
@@ -4654,7 +4654,7 @@ describe("卡上那一行标题「类名：标题名」", () => {
     );
     // 资料卡的 `base` 里没有标题，翻不出就**原样摆 id**（§3.3），不回 `null`。
     expect(cardTitle(editMaterialItem(), materialWork({ material: () => undefined }))).toBe(
-      "资料修改：m1",
+      "参考资料修改：m1",
     );
   });
 
@@ -4673,8 +4673,8 @@ describe("卡上那一行标题「类名：标题名」", () => {
     expect(cardTitle(untitled, chapterAddWork())).toBe("章节新增");
   });
 
-  it("资料新增 · 标题名是 payload 里那个标题（卡还不存在，查不到「现名」）", () => {
-    expect(cardTitle(addMaterialItem(), materialWork())).toBe("资料新增：南市火情备忘");
+  it("参考资料新增 · 标题名是 payload 里那个标题（卡还不存在，查不到「现名」）", () => {
+    expect(cardTitle(addMaterialItem(), materialWork())).toBe("参考资料新增：南市火情备忘");
   });
 
   it("节拍新增 · 标题名是新节拍的名字（payload.title），章已经删了也一样", () => {

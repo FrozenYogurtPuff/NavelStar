@@ -104,10 +104,10 @@ test("一轮三张新资料卡合成一行：折着看得到名字、依据、�
 
   await page.goto("/");
   const sidebar = await openConversation(page);
-  const row = sidebar.locator('[data-proposal-group="资料新增"]');
+  const row = sidebar.locator('[data-proposal-group="参考资料新增"]');
   await expect(row).toHaveCount(1, { timeout: 30_000 });
   // 合成卡（作者 2026-09-23 晚 P2）：抬头只有类名 + 圈数，~~「资料新增：沈砚手札；程录事日记；青绫纸样」~~。
-  await expect(row.locator("[data-collection-name]")).toHaveText("资料新增", { timeout: 15_000 });
+  await expect(row.locator("[data-collection-name]")).toHaveText("参考资料新增", { timeout: 15_000 });
   await expect(row.locator("[data-collection-count]")).toHaveText("3");
   await expect(row.locator("[data-proposal-group-line]")).toHaveText([
     "沈砚手札 — 他随身带着，第三章要翻出来",

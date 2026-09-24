@@ -1011,10 +1011,10 @@ describe("世界观页 · 增删搬到最左那一列", () => {
         .map((one) => (one.getAttribute("aria-label") ?? "").replace("删除 ", ""));
     const before = names();
 
-    fireEvent.click(leftColumn().getByRole("button", { name: "新建资料" }));
+    fireEvent.click(leftColumn().getByRole("button", { name: "新建参考资料" }));
 
     expect(names()).toHaveLength(before.length + 1);
-    const open = (screen.getByLabelText("资料标题") as HTMLInputElement).value;
+    const open = (screen.getByLabelText("参考资料标题") as HTMLInputElement).value;
     expect(before).not.toContain(open);
   });
 
@@ -1023,7 +1023,7 @@ describe("世界观页 · 增删搬到最左那一列", () => {
     openWorld();
     fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
 
-    const open = (screen.getByLabelText("资料标题") as HTMLInputElement).value;
+    const open = (screen.getByLabelText("参考资料标题") as HTMLInputElement).value;
     const other = leftColumn()
       .getAllByRole("button", { name: /^删除 / })
       .map((one) => (one.getAttribute("aria-label") ?? "").replace("删除 ", ""))
@@ -1038,7 +1038,7 @@ describe("世界观页 · 增删搬到最左那一列", () => {
     expect(
       leftColumn().queryByRole("button", { name: `删除 ${other as string}` }),
     ).toBeNull();
-    expect(screen.getByLabelText("资料标题")).toHaveValue(open);
+    expect(screen.getByLabelText("参考资料标题")).toHaveValue(open);
     confirm.mockRestore();
   });
 

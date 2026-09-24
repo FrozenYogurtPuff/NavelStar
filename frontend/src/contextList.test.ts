@@ -453,7 +453,7 @@ describe("④ 关联设定与关系", () => {
   });
 });
 
-describe("⑤ 关联资料", () => {
+describe("⑤ 关联参考资料", () => {
   it("has the same shape as the setting section", () => {
     const list = buildContextList(work, { at: AT_C8 }, "t5");
     const material = sectionOf(list, "material");
@@ -554,7 +554,7 @@ describe("① 写作守则", () => {
   });
 
   it("写作守则 · 一条都没有时，这一节是空的，送出去的文本里没有这个小标题", () => {
-    // 空的一节仍然在 `sections` 里（六节恒在，同关联资料那一节），但 `renderContextList`
+    // 空的一节仍然在 `sections` 里（六节恒在，同关联参考资料那一节），但 `renderContextList`
     // 不印空壳。
     const list = buildContextList(work, { at: AT_C1 }, "t1");
     expect(sectionOf(list, "rule").entries).toEqual([]);
@@ -583,7 +583,7 @@ describe("送出文本", () => {
       "这一段的安排",
       "【正文】",
       "【设定与关系】",
-      "【资料】",
+      "【参考资料】",
     ];
     const places = order.map((heading) => sent.indexOf(heading));
     expect(places.every((place) => place >= 0)).toBe(true);

@@ -60,7 +60,7 @@ export type LookupTimePointTitle = (timePointId: string) => string | null;
  * 撞名（同一个 id 既是概念又是关系）在这里不报错、也不「不敢替你选」：那是后端
  * 提议路径上的事。这里只是印一行字，为了印一行字把整句话吞掉是赔本的。
  *
- * **资料卡是第四种**（`design.md` §4.3 只写了三种，那是 124-FE 之前的账）。加它进来
+ * **参考资料是第四种**（`design.md` §4.3 只写了三种，那是 124-FE 之前的账）。加它进来
  * 不是为了让 `read_material` 好看一点，是为了让 `kind` 这一栏有**四支读工具各自的族**
  * 可分：在这之前「查到了」等于「印它的标题」，于是一次 `read_material` 报了概念卡的
  * id，屏幕上会印出那张概念卡的标题——而后端那一次其实什么都没找到。理由整段写在
@@ -80,7 +80,7 @@ export type LookupCardLabel = (id: string) => { kind: CardKind; label: string } 
  * 一个 `found: False` 的 dict。不抛就一定被记进本轮，`CollabThread.tsx:776` 照着 args
  * 把那一行印出来。于是「后端那一次其实什么都没找到」这件事，在屏幕上唯一的痕迹就是
  * 这一行；它要是印着一张**别族**卡的现在的标题（`read_material` 报了概念卡 `k1`，
- * 印出「读取资料卡 · 沈砚」），作者读到的是一件没发生的事——比印一串 id 更糟，因为
+ * 印出「读取参考资料 · 沈砚」），作者读到的是一件没发生的事——比印一串 id 更糟，因为
  * 它看起来像查到了。
  *
  * 所以这一侧照着后端的分表走：反查回来的 `kind` 不在这一支的族里，就**当查不到**，
@@ -201,7 +201,7 @@ export function toolSummary(
     case "read_plan_node":
       return cardTitleSummary(args, lookupCardLabel, "读取计划节点 · ", PLAN_NODE_KINDS);
     case "read_material":
-      return cardTitleSummary(args, lookupCardLabel, "读取资料卡 · ", MATERIAL_KINDS);
+      return cardTitleSummary(args, lookupCardLabel, "读取参考资料 · ", MATERIAL_KINDS);
     case "read_timeline":
       return readTimelineSummary(args, lookupTimePointTitle);
     case "read_context_list":
@@ -326,14 +326,14 @@ export function toolSummary(
     case "propose_writing_rule":
       return typeof args.text === "string" && args.text ? `${named("writing.rule.add")} · 「${args.text.slice(0, 12)}」` : named("writing.rule.add");
     /*
-      资料卡那一族（T7 R1，`propose_material_add` + `propose_material_edit` 合成一个）。
-      **句子按 `action` 分开印**，两句都照合并之前原样搬过来：屏幕上「提议新添资料卡」和
-      「提议改资料卡」是两件事，只按工具名印一句的话作者分不出这一笔加了一张还是改了一张。
+      参考资料那一族（T7 R1，`propose_material_add` + `propose_material_edit` 合成一个）。
+      **句子按 `action` 分开印**，两句都照合并之前原样搬过来：屏幕上「提议新添参考资料」和
+      「提议改参考资料」是两件事，只按工具名印一句的话作者分不出这一笔加了一张还是改了一张。
     */
     case "propose_material": {
       const action = requiredString(args, "action");
       if (action === "add") {
-        const title = typeof args.title === "string" ? args.title : "资料卡";
+        const title = typeof args.title === "string" ? args.title : "参考资料";
         const body = typeof args.body === "string" ? ` · 正文「${args.body.slice(0, 8)}」` : "";
         const useWhen = typeof args.use_when === "string" ? ` · 使用提示「${args.use_when.slice(0, 8)}」` : "";
         const after = typeof args.after_id === "string" ? ` · 接在 ${args.after_id} 后` : "";
@@ -341,8 +341,8 @@ export function toolSummary(
         return `${named("material.add")} · 「${title}」${body}${useWhen}${after}${rationale}`;
       }
       if (action === "edit") {
-        const id = typeof args.id === "string" ? args.id : "资料卡";
-        const label = typeof args.id === "string" ? cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS) : "资料卡";
+        const id = typeof args.id === "string" ? args.id : "参考资料";
+        const label = typeof args.id === "string" ? cardLabel(args.id, lookupCardLabel, MATERIAL_KINDS) : "参考资料";
         const fields = [typeof args.body === "string" ? `正文「${args.body.slice(0, 8)}」` : "", typeof args.use_when === "string" ? `使用提示「${args.use_when.slice(0, 8)}」` : ""].filter(Boolean).join("、") || "内容";
         const rationale = typeof args.rationale === "string" ? ` · 理由「${args.rationale.slice(0, 12)}」` : "";
         return `${named("material.edit")} · ${label}（${id}） · ${fields}${rationale}`;
@@ -550,7 +550,7 @@ function basisPart(
     case "read_plan_node":
       return cardBasis(args, lookupCardLabel, "计划节点", PLAN_NODE_KINDS);
     case "read_material":
-      return cardBasis(args, lookupCardLabel, "资料", MATERIAL_KINDS);
+      return cardBasis(args, lookupCardLabel, "参考资料", MATERIAL_KINDS);
     /*
       出场、别名这两支**读的也是一张卡**，所以「参考了」里就该出现那张卡——和
       `read_setting_card` 指的是同一样东西，类别词也照旧是「设定卡」，这里没有新造任何说法。
@@ -635,7 +635,7 @@ function paragraphClause(first: number, last: number): string {
  * **只改其中一侧，那条就红。**
  *
  * ~~`read_material` 这一支**注定查不到**：`LookupCardLabel` 只认概念、关系、计划节点
- * 三种（见它自己那一段，照 `design.md` §4.3），不认资料卡。于是资料那一行退回原值。
+ * 三种（见它自己那一段，照 `design.md` §4.3），不认参考资料。于是资料那一行退回原值。
  * 好在这个参数叫 `title_or_id`，模型多半直接写标题，退回原值通常仍然是个人话；
  * 真写了 id 就会露出一串 ULID。补不补第六张查表是另一件事，不在这一单里定。~~
  * 那张表已经补了：`LookupCardLabel` 认第四种 `"material"`，接线在
@@ -1569,16 +1569,16 @@ function proposeCardExistenceSummary(
  *
  * ~~读那一族（`cardTitleSummary` / `cardBasis`）后来也接了进来，它们喂的是
  * `title_or_id` 而不是纯 id——**「不看 `kind`」这条对它们同样是有意的**：前缀已经由
- * 工具名定死了（`读取资料卡 · `），`kind` 在句子里没有第二个落脚点。代价写在
+ * 工具名定死了（`读取参考资料 · `），`kind` 在句子里没有第二个落脚点。代价写在
  * `cardTitleSummary` 那一段的 ⚠️ 里：`read_material` 报了一张概念卡的 id，这里会拿
  * 概念卡的标题回去。~~
  * 那笔账这一单还了，而且是反着还的：读那四支**必须**给 `kinds`。理由不在句子里，
  * 在后端——那四支查的是三张不同的表，别族的 id 在它们那儿是**查不到**（见
  * `SETTING_CARD_KINDS` 那一段）。「前缀已经由工具名定死了」这半句原先当成了不看
- * `kind` 的理由，其实它正好是反过来的：前缀写死成「读取资料卡 · 」，后面再拿一张
+ * `kind` 的理由，其实它正好是反过来的：前缀写死成「读取参考资料 · 」，后面再拿一张
  * 概念卡的标题填进去，这一行就成了一句**言之凿凿的假话**。
  *
- * 族外和查不到走同一支（退回 `id`），不另外编一句「不是资料卡」：屏幕上这一行是说
+ * 族外和查不到走同一支（退回 `id`），不另外编一句「不是参考资料」：屏幕上这一行是说
  * 「这一次读的是什么」，不是一条报错；而原样退回的那个词至少还能被搜索。
  */
 function cardLabel(
@@ -1706,7 +1706,7 @@ function proposeRelationRemoveSummary(args: Dict, lookupCardLabel: LookupCardLab
 
 /**
  * 卡 / 计划节点 / 资料 / 卡版本那四支摘要行共用的头：`读取设定卡 · 沈砚`、
- * `读取计划节点 · 第三幕转折`、`读取资料卡 · 唐代官制`、`读取设定卡版本 · 沈砚`。
+ * `读取计划节点 · 第三幕转折`、`读取参考资料 · 唐代官制`、`读取设定卡版本 · 沈砚`。
  *
  * **走 `cardLabel`，不原样回显 `title_or_id`。** 这一支原先叫 `echoSummary`，名副
  * 其实地把 `title_or_id` 原样印出来——模型报标题的那几次看着没事，报 id 的那几次
@@ -1722,7 +1722,7 @@ function proposeRelationRemoveSummary(args: Dict, lookupCardLabel: LookupCardLab
  *
  * ~~⚠️ `cardLabel` **只按 id 查、不看 `kind`**（见它自己那一段）。于是一次
  * `read_material` 要是把 `title_or_id` 报成一张概念卡的 id，这里会印成
- * `读取资料卡 · 沈砚`。这个错位不是这一支引入的——「根据」那一侧一直就是这样
+ * `读取参考资料 · 沈砚`。这个错位不是这一支引入的——「根据」那一侧一直就是这样
  * （`cardBasis` 同样不看 `kind`），而两侧一致比两侧各错一种好。按 `kind` 过滤是
  * 另一条路，没走：`LookupCardLabel` 根本没有「资料」这一种，过滤等于让
  * `read_material` 这一支退化成永远不查——那就既没治错位，又把这一支的接线变成

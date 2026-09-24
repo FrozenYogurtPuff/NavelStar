@@ -98,7 +98,7 @@ test("章纲展开按钮真实 hover 可见；单编模式只换中间，两侧�
   ).toBeVisible();
 });
 
-test("资料正文展开按钮与共享文档态在真浏览器中完整往返", async ({
+test("参考资料正文展开按钮与共享文档态在真浏览器中完整往返", async ({
   page,
 }) => {
   await page.goto(world.baseURL);
@@ -107,7 +107,7 @@ test("资料正文展开按钮与共享文档态在真浏览器中完整往返",
 
   const bodyGroup = page.locator('[data-material-body="m1"]');
   const expand = page.getByRole("button", {
-    name: "展开资料正文全屏编辑",
+    name: "展开参考资料正文全屏编辑",
   });
   await expect(bodyGroup).toBeVisible();
   await expect(expand).toHaveCSS("opacity", "0");
@@ -126,9 +126,9 @@ test("资料正文展开按钮与共享文档态在真浏览器中完整往返",
   ).toEqual({ width: 28, height: 28 });
 
   await expand.click();
-  const editor = page.getByRole("textbox", { name: "资料正文" });
+  const editor = page.getByRole("textbox", { name: "参考资料正文" });
   const shrink = page.getByRole("button", {
-    name: "退出资料正文全屏编辑",
+    name: "退出参考资料正文全屏编辑",
   });
   await expect(page.getByRole("banner")).toBeInViewport();
   await expect(editor).toBeVisible();
@@ -149,7 +149,7 @@ test("资料正文展开按钮与共享文档态在真浏览器中完整往返",
   });
   await shrink.click();
 
-  const compact = page.getByRole("textbox", { name: "资料正文" });
+  const compact = page.getByRole("textbox", { name: "参考资料正文" });
   await expect(compact).toHaveValue("真浏览器里从资料文档态写回来的正文。");
   await expect(expand).toBeFocused();
 });

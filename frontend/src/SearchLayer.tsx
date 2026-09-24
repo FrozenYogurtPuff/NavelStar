@@ -145,7 +145,7 @@ function SearchPanel() {
             autoFocus
             value={query}
             onChange={(event) => setQuery(event.target.value)}
-            placeholder="搜正文、计划、设定、资料"
+            placeholder="搜正文、计划、设定、参考资料"
             className="min-w-0 flex-1 bg-transparent text-[16px] text-[#3f3934] outline-none"
           />
           <span className="rounded-md bg-[#f0ece6] px-2 py-1 text-[12px] text-[#9e9388]">

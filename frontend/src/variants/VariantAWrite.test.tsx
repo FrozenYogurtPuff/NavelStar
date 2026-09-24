@@ -57,7 +57,7 @@ const outlineWords = (text: string) =>
   manuscriptCharacterCount(text, 0, text.length);
 
 /**
- * 整段「关联资料」换成手捏的几条，直接喂给渲染层。
+ * 整段「关联参考资料」换成手捏的几条，直接喂给渲染层。
  *
  * 「`reason` 是空串、`detail.useWhen` 却有字」这个组合真实数据里出不来——两端都是
  * 同一句 `material.useWhen ? \`用于…\` : ""` 算出来的，有 `useWhen` 就一定有
@@ -1604,7 +1604,7 @@ describe("上下文清单 · 十区", () => {
     // ~~五区~~ C1 加了「写作守则」，**排在最前**（守则管「怎么写」，先给规矩再给材料；
     // 合同 `design.md §5` 那半句已跟着改，见 `contextList.ts` 的 `contextSections`）。
     //
-    // 样例书里一条守则都没有，这一区照样**画得出来**：六区是恒在的（同「关联资料」空着
+    // 样例书里一条守则都没有，这一区照样**画得出来**：六区是恒在的（同「关联参考资料」空着
     // 时也在），空的那一区自己会说「这一区暂时没有内容」。所以这里断的是**区在不在、次序
     // 对不对**，和它有没有内容无关。
     /*
@@ -1627,7 +1627,7 @@ describe("上下文清单 · 十区", () => {
       "关联正文",
       "关联设定与关系",
       "此刻在场与称谓",
-      "关联资料",
+      "关联参考资料",
     ]);
   });
 
@@ -2034,7 +2034,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
       关联正文: 1,
       关联设定与关系: 1,
       此刻在场与称谓: 0,
-      关联资料: 1,
+      关联参考资料: 1,
     });
   });
 
@@ -2072,7 +2072,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
     });
 
     // 五个抬头各不相同（「添加计划节点」「添加卷纲与章纲」「添加哪一章正文」「添加
-    // 设定与关系」「添加资料」），共同的只有开头那个动词。**按钮上写一个词、点开
+    // 设定与关系」「添加参考资料」），共同的只有开头那个动词。**按钮上写一个词、点开
     // 是另一个词**，是这一族最容易漏掉的那半边——112 那一单当天的形态就是它：屏幕
     // 上写着「＋ 加入大纲」，点开的框抬头写着「添加卷纲与章纲」。
     expect(
@@ -2266,12 +2266,12 @@ describe("上下文清单 · 手动添加", () => {
     );
     expect(titlesIn("计划").at(-1)).toBe("主线 · 3 当众揭穿");
 
-    fireEvent.click(screen.getByRole("button", { name: "＋ 添加资料" }));
-    const material = screen.getByRole("dialog", { name: "添加资料" });
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加参考资料" }));
+    const material = screen.getByRole("dialog", { name: "添加参考资料" });
     fireEvent.click(
       within(material).getByRole("button", { name: "选择 唐代巡夜职掌摘录" }),
     );
-    expect(titlesIn("关联资料").at(-1)).toBe("唐代巡夜职掌摘录");
+    expect(titlesIn("关联参考资料").at(-1)).toBe("唐代巡夜职掌摘录");
   });
 
   it("carries the author's own line into the sent text", async () => {
@@ -2346,16 +2346,16 @@ describe("上下文清单 · 已添加的不再给选", () => {
   }
 
   function addedMaterialRow(): HTMLElement {
-    fireEvent.click(screen.getByRole("button", { name: "＋ 添加资料" }));
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加参考资料" }));
     fireEvent.click(
       within(
-        screen.getByRole("dialog", { name: "添加资料" }),
+        screen.getByRole("dialog", { name: "添加参考资料" }),
       ).getByRole("button", { name: "选择 唐代巡夜职掌摘录" }),
     );
 
-    fireEvent.click(screen.getByRole("button", { name: "＋ 添加资料" }));
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加参考资料" }));
     return within(
-      screen.getByRole("dialog", { name: "添加资料" }),
+      screen.getByRole("dialog", { name: "添加参考资料" }),
     ).getByRole("button", { name: "选择 唐代巡夜职掌摘录 · 已添加" });
   }
 
@@ -2405,7 +2405,7 @@ describe("上下文清单 · 已添加的不再给选", () => {
     fireEvent.click(material);
 
     expect(
-      titlesIn("关联资料").filter((title) => title === "唐代巡夜职掌摘录"),
+      titlesIn("关联参考资料").filter((title) => title === "唐代巡夜职掌摘录"),
     ).toHaveLength(1);
   });
 
@@ -2505,9 +2505,9 @@ describe("上下文清单 · 资料条目为什么在这里", () => {
   it("作者手工加进来的资料卡，行上显示的还是「用于…」", () => {
     openWrite();
     openNextRound();
-    fireEvent.click(screen.getByRole("button", { name: "＋ 添加资料" }));
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加参考资料" }));
     fireEvent.click(
-      within(screen.getByRole("dialog", { name: "添加资料" })).getByRole(
+      within(screen.getByRole("dialog", { name: "添加参考资料" })).getByRole(
         "button",
         { name: "选择 唐代巡夜职掌摘录" },
       ),
@@ -2743,7 +2743,7 @@ describe("上下文清单 · 送出", () => {
       "【这一段的安排",
       "【正文】",
       "【设定与关系】",
-      "【资料】",
+      "【参考资料】",
     ].map((heading) => text.indexOf(heading));
 
     expect(order.every((at) => at >= 0)).toBe(true);
