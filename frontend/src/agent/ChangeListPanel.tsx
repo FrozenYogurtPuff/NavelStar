@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
@@ -2796,7 +2796,18 @@ export function ChangeListPanel({
     },
   };
 
-  useEffect(() => {
+  /*
+    **在提交阶段同步抄（`useLayoutEffect`），不等被动 effect。** ~~`useEffect`~~：按钮（「连同它依赖的那几条一起采纳」、胶囊上那一只）
+    和它读的这一份清单是**同一次提交**画出来的，而被动 effect 要等提交之后调度器另排的那一拍才跑——点击落在这两拍中间，`adoptTogether`
+    读到的是上一次（挂上来那一刻是空的）清单，链当场停在「这一条已经不在变更清单上了」，一笔都不写。
+
+    全量 verify 里那条「一起采纳……两条都落盘」三次偶发红（`expected [] to deeply equal ['a', 'b']`）就是它：测试看见按钮就点
+    （`waitFor` 靠 MutationObserver，是微任务），负载下 React 那一拍被动 effect 被挤到后面。`adopt-together.test.tsx` 的「一起采纳 ·
+    按钮一出现就点（同一拍）」守它：卡 b 那颗按钮一插进 DOM 就在同一拍点，换回 `useEffect` 当场红，红的就是那一句。
+
+    layout effect 在提交里、浏览器能派发下一个事件之前就跑完，所以屏幕上看得见这颗按钮的任何时刻，这一份都已经是它那一次渲染的。
+  */
+  useLayoutEffect(() => {
     latest.current = { work, undoWork, itemsBySet, saveStatus, applyToWork, settleWork, adopt };
   });
 

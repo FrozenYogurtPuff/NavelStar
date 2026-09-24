@@ -238,6 +238,43 @@ describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂�
   });
 });
 
+describe("一起采纳 · 按钮一出现就点（同一拍）", () => {
+  /*
+    全量 verify 里「第二步单独判……两条都落盘」三次偶发红，签名是 `expected [] to deeply equal ['a', 'b']`——一条状态 PATCH 都没发。
+    ~~判断是整条链在负载下 5 秒走不完~~：量过，负载到 74 整条链也只要 150–330 毫秒（全量 verify 里面那一次 183 毫秒）；链根本没
+    开始走。
+
+    它等的那件事：面板把清单抄进 `latest.current`（「一起采纳」读的就是它）是**提交之后的被动 effect**，而这颗按钮是那次提交画
+    出来的。测试看见按钮就点（`waitFor` 靠 MutationObserver，微任务），负载下被动 effect 被挤到后面——点下去那一刻清单还是空的，链停在
+    「这一条已经不在变更清单上了」。产品竞态，不是测试写法：改在 `ChangeListPanel`（`useLayoutEffect`）。
+
+    这一条把那一拍钉死：卡 b 那颗按钮**一插进 DOM 就在同一拍点**（MutationObserver 的回调里点，被动 effect 还没轮到）。
+  */
+  it("链照样按提议次序走完，两条都记已采纳，不停在「这一条已经不在变更清单上了」", async () => {
+    const sent = stub(pair());
+    open();
+    await waitFor(() => expect(sameSpotRow()).not.toBeNull());
+    let clicked = false;
+    const observer = new MutationObserver(() => {
+      if (clicked) return;
+      const b = card("b");
+      const together = b === null ? null : within(b).queryByRole("button", { name: TOGETHER });
+      if (together === null) return;
+      clicked = true;
+      together.click();
+    });
+    observer.observe(document.body, { childList: true, subtree: true });
+    try {
+      fireEvent.click(within(sameSpotRow() as HTMLElement).getByRole("button", { name: "展开这 2 条" }));
+      await waitFor(() => expect(clicked).toBe(true));
+    } finally {
+      observer.disconnect();
+    }
+    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]), { timeout: 5000 });
+    expect(card("b")?.textContent ?? "").not.toContain("一起采纳停在");
+  });
+});
+
 describe("一起采纳 · 写入回包早于下一帧渲染", () => {
   /*
     写那几趟同轮就回（fe-writeq）：从前面板要先看见「保存中」、再看见「已保存」才让链往下走，两次状态并成一次渲染时链停在
