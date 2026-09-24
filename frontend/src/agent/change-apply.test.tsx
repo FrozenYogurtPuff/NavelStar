@@ -22,6 +22,7 @@ import {
   chapterStructureOf,
   manuscriptOf,
   plannedBeatMerge,
+  plannedBeatSplit,
   plannedChapterMerge,
   plannedChapterSplit,
   SA_TEXT,
@@ -134,7 +135,7 @@ function stubChangeList(
     restored?: Record<string, unknown>;
     /** `POST /chapters/{id}/split` / `POST /beats/{id}/split` 的回包（提议卡 S7）。 */
     split?: unknown;
-    /** 给了就压住拆分那一条的回包，直到测试放行（「请求在路上」那一段）。 */
+    /** 给了就压住拆分那一条的回包，直到测试放行（「请求在路上」那一段）。合并、复原结构那两条同样压。 */
     gate?: Promise<void>;
     /** `POST …/restore-structure` 回包里的 `restored`。 */
     restoredStructure?: Structure;
@@ -247,6 +248,8 @@ function stubChangeList(
           });
         }
         if (url.endsWith("/restore-structure")) {
+          // 撤回拆 / 合在路上那一段（fe-frozen2 A2）：给了 `gate` 同样压住。
+          if (extra.gate !== undefined) await extra.gate;
           return json({ revision: 1, restored: extra.restoredStructure });
         }
         if (url.endsWith("/revert")) {
@@ -3754,5 +3757,155 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
       await new Promise((done) => setTimeout(done, 400));
     });
     expect(wire.some((one) => one.method === "PATCH" && /\/(chapters\/c1|story-lines\/l1|volumes\/v1)$/.test(new URL(one.url, "http://x").pathname))).toBe(false);
+  });
+});
+
+describe("fe-frozen2 A2 · 五种冻结原因各说各的：拆 / 合 / 撤回拆合在路上时采纳这一章的正文改动", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /*
+    CONTROL 核 fe-frozen 时那一刀：把合并章那一句冻结原因改成「这一章正在拆分」，0 红——五种里只有拆分那一句被断言过。这里
+    五种各造一次「在路上」（回包压着），同一轮另一张卡改「雨夜」的正文，点它的「应用」，卡上是各自那一句。每一行的原因改一个字，
+    红在自己那一行。
+  */
+  const book = splitBook();
+  const chapterSplitBefore = chapterStructureOf(book, "sA");
+  const chapterSplitAfter = plannedChapterSplit(chapterSplitBefore, 11, "sN", "火起");
+  const beatSplitBefore = beatStructureNow(manuscriptOf(book), "sA", ["bA2"]) as BeatStructure;
+  const beatSplitAfter = plannedBeatSplit(beatSplitBefore, "bA2", 7, "bA2b", "后半");
+  const chapterMergeBefore = chapterStructureNow(manuscriptOf(book), ["sA", "sB"]) as ChapterStructure;
+  const chapterMergeAfter = plannedChapterMerge(chapterMergeBefore, ["sA", "sB"], "sA");
+  const beatMergeBefore = beatStructureNow(manuscriptOf(book), "sA", ["bA2", "bA3"]) as BeatStructure;
+  const beatMergeAfter = plannedBeatMerge(beatMergeBefore, ["bA2", "bA3"], "bA2");
+  /** 拆章采纳之后的书（撤回拆章那一行从这里开始）：「雨夜」只剩前两段。 */
+  const splitLanded: Work = {
+    ...book,
+    chapters: landChapters(book.chapters, chapterSplitBefore, chapterSplitAfter),
+    nodes: landTextRefs(book.nodes, chapterSplitAfter),
+  };
+  const OP_WHY = "第三章末尾这一处该动一下。";
+  const textOnSA = (text: string): ChangeItemView => ({
+    id: "f1",
+    setId: "s1",
+    position: 1,
+    kind: "text.replace",
+    target: { chapter_id: "sA", anchor: "信到了。" },
+    payload: { text: "信来了。" },
+    rationale: "冻着的时候点",
+    base: { exists: true, chapter_id: "sA", text },
+    variantGroup: "g-f1",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  });
+
+  const rows: {
+    name: string;
+    op: ChangeItemView;
+    extra: Parameters<typeof stubChangeList>[1];
+    at: Work;
+    press: "应用" | "撤回";
+    sentence: string;
+  }[] = [
+    {
+      name: "拆分这一章",
+      op: structuralItem({
+        kind: "chapter.split",
+        target: { chapterId: "sA" },
+        payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before: chapterSplitBefore, after: chapterSplitAfter } },
+        base: chapterSplitBefore,
+      }),
+      extra: { split: { revision: 2, before: chapterSplitBefore, after: chapterSplitAfter } },
+      at: book,
+      press: "应用",
+      sentence: "这一章正在拆分，等它存好再应用。",
+    },
+    {
+      name: "合并这几章",
+      op: structuralItem({
+        kind: "chapter.merge",
+        target: { chapterIds: ["sA", "sB"] },
+        payload: { chapterIds: ["sA", "sB"], keepChapterId: "sA", preview: { before: chapterMergeBefore, after: chapterMergeAfter } },
+        base: chapterMergeBefore,
+      }),
+      extra: { merge: { revision: 2, before: chapterMergeBefore, after: chapterMergeAfter } },
+      at: book,
+      press: "应用",
+      sentence: "这一章正在合并，等它存好再应用。",
+    },
+    {
+      name: "拆这一章里的节拍",
+      op: structuralItem({
+        kind: "beat.split",
+        target: { beatId: "bA2" },
+        payload: { beatId: "bA2", newBeatId: "bA2b", offset: 7, newTitle: "后半", preview: { before: beatSplitBefore, after: beatSplitAfter } },
+        base: beatSplitBefore,
+      }),
+      extra: { split: { revision: 2, before: beatSplitBefore, after: beatSplitAfter } },
+      at: book,
+      press: "应用",
+      sentence: "这一章里正在拆节拍，等它存好再应用。",
+    },
+    {
+      name: "合并这一章里的节拍",
+      op: structuralItem({
+        kind: "beat.merge",
+        target: { beatIds: ["bA2", "bA3"] },
+        payload: { beatIds: ["bA2", "bA3"], keepBeatId: "bA2", preview: { before: beatMergeBefore, after: beatMergeAfter } },
+        base: beatMergeBefore,
+      }),
+      extra: { merge: { revision: 2, before: beatMergeBefore, after: beatMergeAfter } },
+      at: book,
+      press: "应用",
+      sentence: "这一章里正在合并节拍，等它存好再应用。",
+    },
+    {
+      name: "撤回上一次拆分",
+      op: structuralItem({
+        kind: "chapter.split",
+        target: { chapterId: "sA" },
+        payload: { chapterId: "sA", newChapterId: "sN", offset: 11, newTitle: "火起", preview: { before: chapterSplitBefore, after: chapterSplitAfter } },
+        base: chapterSplitBefore,
+        status: "adopted",
+        application: {
+          kind: "chapterSplit",
+          chapterId: "sA",
+          newChapterId: "sN",
+          offset: 11,
+          newTitle: "火起",
+          before: chapterSplitBefore,
+          after: chapterSplitAfter,
+        },
+      }),
+      extra: { restoredStructure: chapterSplitBefore },
+      at: splitLanded,
+      press: "撤回",
+      sentence: "这一章正在撤回上一次拆分 / 合并，等它存好再应用。",
+    },
+  ];
+
+  it.each(rows)("$name 在路上：卡上是「$sentence」", async ({ op, extra, at, press, sentence }) => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const sATextNow = at.chapters.find((one) => one.id === "sA")?.text ?? "";
+    const text = textOnSA(sATextNow);
+    const wire = openChangeList([op, text], { ...extra, gate }, at, "雨夜");
+    await screen.findByText(text.rationale, {}, { timeout: 3000 });
+    fireEvent.click(await within(rowOf(OP_WHY)).findByRole("button", { name: press }, { timeout: 3000 }));
+    await waitFor(() => expect(session().frozenChapters["sA"]).toBeDefined(), { timeout: 3000 });
+
+    fireEvent.click(await within(rowOf(text.rationale)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    expect(await within(rowOf(text.rationale)).findByText(sentence, {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/f1"))).toBe(false);
+
+    await act(async () => {
+      release();
+      await gate;
+    });
   });
 });
