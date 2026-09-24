@@ -401,7 +401,7 @@ def read_plan_node_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[st
 
 
 def read_material_tool(ctx: RunContext[AgentDeps], title_or_id: str) -> dict[str, Any]:
-    """读取资料卡的正文与使用提示，资料卡不随时间变化。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
+    """读取一份参考资料的正文与使用提示。参考资料是不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_material", args, read_material(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
@@ -461,7 +461,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "set_description": "要填 id、at、description；at 写 now、origin 或时间点 id",
         "set_existence": "要填 id、at；exists_from、exists_until 至少改一端，不改的那端写 unchanged",
     }),
-    "propose_material": ("资料卡", {
+    "propose_material": ("参考资料", {
         "add": "要填 title、body、use_when；不给 id；after_id 为空放在最前",
         "edit": "要填 id；body、use_when 至少给一个",
     }),
@@ -813,18 +813,18 @@ def propose_material_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, title: str | None,
     body: str | None, use_when: str | None, after_id: str | None, rationale: str,
 ) -> dict[str, Any]:
-    """新增或编辑资料卡；after_id 为空表示放在最前。"""
+    """新增或编辑参考资料。参考资料是不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。设定卡用 propose_card。after_id 为空表示放在最前。"""
     args = {"action": action, "id": id, "title": title, "body": body, "use_when": use_when, "after_id": after_id, "rationale": rationale}
     try:
         if action == "add":
             if id is not None:
-                raise InvalidTarget("新增资料卡不接受 id")
+                raise InvalidTarget("新增参考资料不接受 id")
             if title is None or body is None or use_when is None:
-                raise InvalidTarget("新增资料卡需要 title、body、use_when")
+                raise InvalidTarget("新增参考资料需要 title、body、use_when")
             result = propose_material_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, title, body, use_when, after_id, rationale)
         elif action == "edit":
             if id is None:
-                raise InvalidTarget("编辑资料卡必须提供 id")
+                raise InvalidTarget("编辑参考资料必须提供 id")
             result = propose_material_edit(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, body, use_when, rationale)
         else:
             raise _invalid_action("propose_material", action)

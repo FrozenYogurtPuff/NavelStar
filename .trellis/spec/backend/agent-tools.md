@@ -239,6 +239,12 @@
 
 - `backend/tests/test_propose_action_errors.py`：测试里独立写一份合法表，逐工具给非法 action，解析「action（…）」段，action 集合必须相等、每个必填参数按整词出现在自己那段；注册后的工具说明同样逐个查；卡片先查 action；章的 text / outline 只在 add。
 
+## 叫「参考资料」，不叫「资料卡」
+
+作者 2026-09-24：「资料卡 改名叫 参考资料，不要用卡字，以免造成误判」。模型看得到的字（系统提示、工具说明、报错、查不到时的回包）一律说「参考资料」：不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。工具名 `read_material` / `propose_material` 与 kind `material.*` 是标识符，不改。上下文清单的分组名「关联资料」本来就不带「卡」，它和前端共用 `contracts/context-list-golden.json`，没动。
+
+- 判据：`backend/tests/test_reference_material_wording.py`——口径是 `backend/*.py`（不含 tests/）的字符串字面量（tokenize 的 STRING，含 docstring、f-string），注释不算。
+
 ## 故事线：能列出来；一条都没有时直说
 
 `list_story_lines`（无参数）列出故事线的 id、标题、各挂几个计划节点，`propose_plan_node` add 要的 `line_id` 从这里取。书里一条故事线都没有时，`propose_plan_node` add 在要 `line_id` 之前先回 `NO_STORY_LINES`（照界面原词让模型转告作者点〔新建故事线〕），不再让模型去找一个不存在的 line_id；落点不对的报错指向 `list_story_lines`。目前没有「新建故事线」的提议。

@@ -1095,14 +1095,14 @@ def read_material(
         matches = [item for item in materials if item.get("title") == title_or_id]
     if len(matches) > 1:
         return _ambiguous(
-            f"资料卡「{title_or_id}」",
+            f"参考资料「{title_or_id}」",
             [{"id": item["id"], "title": item.get("title", ""),
               "use_when": item.get("useWhen", item.get("use_when", ""))} for item in matches],
             work,
             now_time_id,
         )
     if not matches:
-        return _not_found(f"资料卡「{title_or_id}」", work, now_time_id,
+        return _not_found(f"参考资料「{title_or_id}」", work, now_time_id,
                           ("materials",), title_or_id)
     material = matches[0]
     return {**_now(work, now_time_id), "found": True, "id": material["id"], "title": material.get("title", ""),
@@ -1329,12 +1329,12 @@ def propose_material_add(
     package: str, thread_id: str, round_id: str, title: str, body: str,
     use_when: str, after_id: str | None, rationale: str,
 ) -> dict[str, Any]:
-    """只暂存新资料卡；采纳时使用这里铸好的 id，不由前端重铸。"""
+    """只暂存新参考资料；采纳时使用这里铸好的 id，不由前端重铸。"""
     if not title.strip():
-        raise InvalidTarget("资料卡标题不能为空")
+        raise InvalidTarget("参考资料标题不能为空")
     work = load_work(package)
     if after_id is not None and not any(item.get("id") == after_id for item in _items(work, "materials")):
-        raise InvalidTarget("找不到指定的前一张资料卡")
+        raise InvalidTarget("找不到指定的前一份参考资料")
     material_id = _new_ulid()
     payload = {"materialId": material_id, "title": title, "body": body, "useWhen": use_when, "afterId": after_id}
     item = append_item(
@@ -1351,7 +1351,7 @@ def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, 
     work = load_work(package)
     material = next((item for item in _items(work, "materials") if item.get("id") == id), None)
     if material is None:
-        raise InvalidTarget(f"找不到资料卡「{id}」")
+        raise InvalidTarget(f"找不到参考资料「{id}」")
     before = {"body": material.get("body", ""), "useWhen": material.get("useWhen", material.get("use_when", ""))}
     after = {key: value for key, value in (("body", body), ("useWhen", use_when)) if value is not None}
     fields = tuple(sorted(after))

@@ -2081,7 +2081,7 @@ def test_t7_r1_registers_merged_tools_and_removes_old_names() -> None:
 @pytest.mark.parametrize(
     ("function_name", "action", "arguments", "message_fragment"),
     [
-        ("propose_material_tool", "bogus", {"id": None, "title": None, "body": None, "use_when": None, "after_id": None}, "资料卡 action"),
+        ("propose_material_tool", "bogus", {"id": None, "title": None, "body": None, "use_when": None, "after_id": None}, "参考资料 action"),
         ("propose_relation_tool", "bogus", {"id": None, "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None}, "关系 action"),
         ("propose_time_point_tool", "bogus", {"id": None, "parent_id": None, "after_id": None, "title": None, "description": None}, "时刻 action"),
         ("propose_plan_node_tool", "bogus", {"id": None, "line_id": None, "parent_id": None, "after_id": None, "title": None, "body": None}, "计划节点 action"),
@@ -2607,7 +2607,7 @@ def test_t7_r3_structure_required_messages(seeded: Path, function_name: str, arg
 
 
 @pytest.mark.parametrize("function_name, action, arguments, message", [
-    ("propose_material_tool", "edit", {"id": None, "title": None, "body": "body", "use_when": None, "after_id": None}, "编辑资料卡必须提供 id"),
+    ("propose_material_tool", "edit", {"id": None, "title": None, "body": "body", "use_when": None, "after_id": None}, "编辑参考资料必须提供 id"),
     ("propose_relation_tool", "remove", {"id": None, "a_id": "k1", "b_id": "k2", "relation_type": None, "description": None, "directed": None}, "删除关系必须提供 id"),
     ("propose_time_point_tool", "move", {"id": None, "parent_id": "sf2", "after_id": None, "title": None, "description": None}, "移动时刻必须提供 id"),
 ])
@@ -3482,7 +3482,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
         "list_chapters", "propose_text_change", "propose_card",
     }
     assert all(tool.description for tool in tools)
-    assert any("新增或编辑资料卡" in tool.description for tool in tools if tool.name == "propose_material")
+    assert any("新增或编辑参考资料" in tool.description for tool in tools if tool.name == "propose_material")
 
 
 def test_malformed_agent_bodies_are_client_errors(seeded: Path, monkeypatch) -> None:
