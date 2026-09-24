@@ -2110,6 +2110,12 @@ function SessionState({
    * 卡每渲染一次就登记一次（手里的闭包跟着面板的状态走），所以**只在「能做的事」变了的时候**
    * 让会话重画（`liveDeckShapeRef` 记着上一次的样子）；卸下那一下推迟一拍再看——同一次提交里
    * 紧跟着就会重新登记，当场重画就是一个转不停的圈。
+   *
+   * **登记那一下也推迟一拍再看**（2026-09-24）。~~登记当场 settle~~：一次提交里 React 先把所有面板的旧登记卸掉、再按树序
+   * 一个个登记，兜底那一份（`LiveDeckHost`）排在卡前面——它登记的那一刻，同一条卡上那一份已经卸了、还没回来，当场 settle
+   * 看到的是「只剩兜底」，记成一次变化；卡紧跟着回来又是一次。那时候这两次只是让会话白重画两遍；胶囊跟上登记之后（`liveDeck`
+   * 进了 `value` 的依赖表）每重画一遍，各处面板重登记一遍、又报两次，就是转不停的圈。推迟到这一次提交整个做完再看，看到的
+   * 就是登完的样子。
    */
   /*
     **同一条可以有两份登记，卡上那一份优先**（CONTROL 2026-09-23 返修 R1）。
@@ -2152,7 +2158,7 @@ function SessionState({
         ...(liveDecksRef.current.get(handle.itemId) ?? []),
         entry,
       ]);
-      settleLiveDeck(handle.itemId);
+      queueMicrotask(() => settleLiveDeck(handle.itemId));
       return () => {
         const rest = (liveDecksRef.current.get(handle.itemId) ?? []).filter((one) => one !== entry);
         if (rest.length === 0) liveDecksRef.current.delete(handle.itemId);
@@ -2163,38 +2169,32 @@ function SessionState({
     [settleLiveDeck],
   );
   const liveCursorId = liveCursor(live)?.itemId ?? null;
-  // `liveDeckVersion` 只是让这一句在登记变了的时候重算一次。
-  void liveDeckVersion;
   /*
     **按下去那一刻再去登记表里取**，不是拿会话上一次画的时候那一份。卡卸掉（那一轮切到「过程」）
     到会话重画之间有一拍，这一拍里胶囊手上还是那张已经卸掉的卡登记的入口；按下去，采纳在一个不在了的
     面板里开了头——写进了作品，记账那一步却永远等不到（它的 state 已经没人收）。jsdom 里点得进这一拍
     （返修 R1 的测试就是这么撞上的）；真浏览器里人手点不进，但一个不该存在的窗口不靠手慢来守。
+
+    **胶囊上摆哪几颗，跟着登记表走**：光标换了、或者登记表里「能做的事」变了（`liveDeckVersion`）就重算，并且它是下面 `value`
+    那张依赖表里的一项。~~`void liveDeckVersion`，只让会话重画时顺手重算这一句~~——会话是重画了，可 `value` 的依赖表里没有它，
+    各处拿到的还是上一份 `value`：胶囊停着的那一条的登记**晚于进入预览那一拍**到（卡折在合成卡里、进入之后那一行才自己展开；
+    或者那一轮切到了「过程」，只有进入之后才挂上的兜底登记），胶囊就一直是进入那一拍的空手，直到别的什么变了（前进后退一处）才
+    跟上。作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策按钮」。
   */
-  const liveDeckShown = liveCursorId === null ? null : (liveDeckOf(liveCursorId)?.handle ?? null);
-  const liveDeck: LiveDeckHandle | null =
-    liveDeckShown === null
-      ? null
-      : {
-          itemId: liveDeckShown.itemId,
-          busy: liveDeckShown.busy,
-          adopt:
-            liveDeckShown.adopt === null
-              ? null
-              : () => liveDeckOf(liveDeckShown.itemId)?.handle.adopt?.(),
-          reject:
-            liveDeckShown.reject === null
-              ? null
-              : (note) => liveDeckOf(liveDeckShown.itemId)?.handle.reject?.(note),
-          revise:
-            liveDeckShown.revise === null
-              ? null
-              : (text) => liveDeckOf(liveDeckShown.itemId)?.handle.revise?.(text),
-          undo:
-            liveDeckShown.undo === null
-              ? null
-              : () => liveDeckOf(liveDeckShown.itemId)?.handle.undo?.(),
-        };
+  const liveDeck = useMemo<LiveDeckHandle | null>(() => {
+    const shown = liveCursorId === null ? null : (liveDeckOf(liveCursorId)?.handle ?? null);
+    if (shown === null) return null;
+    return {
+      itemId: shown.itemId,
+      busy: shown.busy,
+      adopt: shown.adopt === null ? null : () => liveDeckOf(shown.itemId)?.handle.adopt?.(),
+      reject: shown.reject === null ? null : (note) => liveDeckOf(shown.itemId)?.handle.reject?.(note),
+      revise: shown.revise === null ? null : (text) => liveDeckOf(shown.itemId)?.handle.revise?.(text),
+      undo: shown.undo === null ? null : () => liveDeckOf(shown.itemId)?.handle.undo?.(),
+    };
+    // `liveDeckOf` 只读 ref（登记表），每次渲染一份新的；登记表变没变由 `liveDeckVersion` 说。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [liveCursorId, liveDeckVersion]);
   /** 正看着的这一处有几版、画的是第几版（L7）。只有一版时是 `null`，胶囊上不摆那一格。 */
   const liveVersionNav = useMemo(() => liveVersions(live), [live]);
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
@@ -6849,6 +6849,8 @@ function SessionState({
       liveLayers,
       liveNav,
       liveVersionNav,
+      // 胶囊上那几颗批阅按钮：登记晚于进入预览那一拍到时，靠它让各处拿到新的一份（见 `liveDeck` 上那一段）。
+      liveDeck,
       // live 面板（P4）：不在预览时那个数、预览中那张列表。漏掉哪个，面板就停在上一帧。
       livePending,
       liveProgress,

@@ -1,0 +1,121 @@
+import { expect, test as base, type Page } from "@playwright/test";
+import { proposeTextRounds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
+
+/*
+  第一次进入 live mode，胶囊停在第一条上要有批阅按钮（作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策
+  按钮，请核实。」）。真浏览器、真后端，五条「第一次进入」的路各走一遍：进入后 500ms 内应用 / 放弃 / 在此基础上修改三颗都在。
+
+  出事的是 c、e：进入那一刻第一条的卡还没画出来（折在合成卡里 / 那一轮切到了「过程」），它的登记晚于进入那一拍到；胶囊一直是
+  进入那一拍的空手，前进后退一处才跟上（`session.tsx` 的 `liveDeck` 不在 `value` 的依赖表里）。a、b、d 是对照。
+*/
+
+function worldFixture(start: () => Promise<World>) {
+  return base.extend<{ world: World }>({
+    world: async ({}, use) => {
+      const world = await start();
+      try {
+        await use(world);
+      } finally {
+        await world.dispose();
+      }
+    },
+    baseURL: async ({ world }, use) => {
+      await use(world.baseURL);
+    },
+  });
+}
+const test = worldFixture(startSampleWorld);
+const gated = worldFixture(startGatedWorld);
+test.use({ viewport: { width: 1440, height: 900 } });
+gated.use({ viewport: { width: 1440, height: 900 } });
+
+const A = { exact: "被潮气浸透一角", text: "被雨气浸透了半边" };
+const B = { exact: "浆色也对不上", text: "浆色怎么也仿不出来" };
+const C = { exact: "南市方向有火光", text: "南边坊里有火光" };
+const HEAD = "第3章 青绫纸";
+
+async function openConversation(page: Page) {
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  return sidebar;
+}
+
+/** 作者说的「第一次进入」：页面刷新之后，这条对话还没进过预览。 */
+async function freshConversation(page: Page, ready: (sidebar: ReturnType<Page["getByRole"]>) => Promise<void>) {
+  await page.goto("/");
+  await ready(await openConversation(page));
+  await page.reload();
+  const sidebar = await openConversation(page);
+  await ready(sidebar);
+  await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
+  return sidebar;
+}
+
+/** 进入后 500ms 内，胶囊停在 `at` 上、批阅那一组三颗都在。 */
+async function deckWithin500ms(page: Page, at: string) {
+  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  await expect(capsule.locator("span.tabular-nums")).toHaveText(at, { timeout: 500 });
+  const deck = capsule.getByRole("group", { name: "批阅这一条" });
+  for (const name of ["应用", "放弃", "在此基础上修改"]) {
+    await expect(deck.getByRole("button", { name, exact: true })).toBeVisible({ timeout: 500 });
+  }
+}
+
+const enterFromPanel = (sidebar: ReturnType<Page["getByRole"]>) =>
+  sidebar.getByRole("region", { name: "live mode 进度" }).getByRole("button", { name: "进入 live mode" }).click();
+
+test("a · 卡摊着：刷新后点侧栏第一张待处理的卡", async ({ page, world }) => {
+  proposeTextRounds(world, { threadId: "e2e-first-a", chapterId: "c3", rounds: [[A], [B], [C]] });
+  const sidebar = await freshConversation(page, async (s) => {
+    await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
+  });
+  await sidebar.getByRole("button", { name: HEAD, exact: true }).first().click();
+  await deckWithin500ms(page, "1/3");
+});
+
+test("b · 卡摊着：刷新后点 live 面板的「进入 live mode」", async ({ page, world }) => {
+  proposeTextRounds(world, { threadId: "e2e-first-b", chapterId: "c3", rounds: [[A], [B], [C]] });
+  const sidebar = await freshConversation(page, async (s) => {
+    await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
+  });
+  await enterFromPanel(sidebar);
+  await deckWithin500ms(page, "1/3");
+});
+
+test("c · 第一条折在合成卡里（卡没画出来，只有兜底登记）：从 live 面板进入", async ({ page, world }) => {
+  proposeTextRounds(world, { threadId: "e2e-first-c", chapterId: "c3", rounds: [[A, B], [C]] });
+  const sidebar = await freshConversation(page, async (s) => {
+    await expect(s.locator('[data-proposal-group="正文修改"] [data-collection-count]')).toHaveText("2", { timeout: 30_000 });
+    await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(1, { timeout: 30_000 });
+  });
+  await enterFromPanel(sidebar);
+  await deckWithin500ms(page, "1/3");
+});
+
+test("e · 第一条那一轮切到「过程」（卡卸掉了）：从 live 面板进入", async ({ page, world }) => {
+  proposeTextRounds(world, { threadId: "e2e-first-e", chapterId: "c3", rounds: [[A], [B], [C]] });
+  const sidebar = await freshConversation(page, async (s) => {
+    await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
+  });
+  await sidebar.getByRole("tab", { name: /^过程 · / }).first().click();
+  await expect(sidebar.getByRole("button", { name: HEAD, exact: true })).toHaveCount(2);
+  await enterFromPanel(sidebar);
+  await deckWithin500ms(page, "1/3");
+});
+
+gated("d · AI 流式提出第一条，live 开着，自动进入预览", async ({ page, world }) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作" }).click();
+  await page.getByRole("textbox", { name: "对这一章说点什么" }).fill("请分两步处理这一段");
+  await page.getByRole("button", { name: "发送" }).click();
+  try {
+    // 第一条落库之后闸住第二条：这一刻预览里只有它。胶囊从它流到那一刻起出现，量那之后的 500ms。
+    await world.waitForGate!();
+    await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible({ timeout: 15_000 });
+    await deckWithin500ms(page, "1/1");
+  } finally {
+    world.releaseGate!();
+  }
+});
