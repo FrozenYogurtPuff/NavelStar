@@ -114,8 +114,11 @@
 
 例如“不要因为字数拒绝提议”：后端行为是**不增加硬字数校验**，这不能由字符串存在性断言代替；提示词行为则是模型被告知不要自行按字数退缩，需由 `backend/tests/test_agent.py:test_agent_system_prompt_pins_safe_proposal_guidance` 钉住。新增提示时同时检查相应工具/服务行为测试，不能把文案测试当成行为证明。
 
+系统提示分两段：第一段 `SYSTEM_OVERVIEW` 是大局观（这个助手做什么；卷 / 章 / 节拍，故事线 / 计划节点，时间轴 / 此刻，设定卡 / 参考资料 / 写作守则，各一句「常见长什么样、怎么用」；几种常见做法），不超过 1500 字、不抄工具说明；第二段是行为规矩。总览里提到的做法只能用这一版真有的工具。
+
 ### 证据
 
+- 总览：`backend/tests/test_system_prompt_overview.py`，每个概念钉整句解释（不是关键词），外加位置、长度、提到的工具都真实存在。
 - 参数化提示测试：`backend/tests/test_agent.py:test_agent_system_prompt_pins_directions_first_guidance`、`test_agent_system_prompt_pins_safe_proposal_guidance`、`test_agent_system_prompt_pins_serialized_rhythm_and_foreshadowing_guidance`。
 - 行为与提议守卫：`backend/tests/test_change_set.py` 的正文段落地址/范围拒绝测试，以及 `backend/tests/test_agent.py` 的工具行为测试。
 
