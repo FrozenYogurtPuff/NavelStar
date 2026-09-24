@@ -834,6 +834,7 @@ function TopBar() {
             currentPackage={session.planWork.packageName}
             saveStatus={session.saveStatus}
             flushAllWrites={session.flushAllWrites}
+            settleWrites={session.settleWrites}
             retryWrite={session.retryWrite}
             onClose={() => setTransferOpen(false)}
             onImported={afterImport}

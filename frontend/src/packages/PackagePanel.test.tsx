@@ -1,4 +1,5 @@
-import type { ComponentProps } from "react";
+import { useState, type ComponentProps } from "react";
+import type { WriteStatus } from "../api/writeQueue";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { rememberPackageGeneration } from "../api/client";
@@ -115,6 +116,7 @@ function openPanel(over: Partial<Props> = {}) {
     currentPackage: CURRENT,
     saveStatus: "idle",
     flushAllWrites: () => {},
+    settleWrites: () => null,
     retryWrite: null,
     onClose: () => {},
     onImported,
@@ -314,8 +316,18 @@ describe("切之前先把写入链推出去", () => {
    * 过去」是真会发生的一种，也正是这道重问存在的理由。
    */
   it("排空落回来是 error 就停下说话，一条切换请求都不发", async () => {
+    // fe-frozen ④ 起新建那条路等的是写入链自己的落定（`settleWrites`），不再看档位跳变：~~`rerender({ saveStatus: "error" })`
+    // 推着走~~。规矩没变——途中失败的，不管能不能重发都停。
     const calls = stubPackages();
-    const { rerender, onSwitched } = openPanel({ saveStatus: "saving" });
+    let land: (ok: boolean) => void = () => {};
+    const { rerender, onSwitched } = openPanel({
+      saveStatus: "saving",
+      retryWrite: vi.fn(),
+      settleWrites: () =>
+        new Promise<boolean>((resolve) => {
+          land = resolve;
+        }),
+    });
     await screen.findByRole("radio", { name: "第二部" });
 
     fireEvent.change(screen.getByLabelText(CREATE_LABEL), {
@@ -328,11 +340,13 @@ describe("切之前先把写入链推出去", () => {
         calls.filter((call) => call.method === "POST" && call.url === "/api/packages"),
       ).toHaveLength(1),
     );
-    // 还压在排空里。
+    // 还压在排空里：盖着「正在保存…」。
+    expect(await screen.findByText(SWITCH_SAVING)).toBeInTheDocument();
     expect(selects(calls)).toHaveLength(0);
 
     // 途中失败的：不管能不能重发都停（见 `leaveGate`）。
-    rerender({ saveStatus: "error", retryWrite: vi.fn() });
+    rerender({ saveStatus: "error" });
+    land(false);
 
     expect(await screen.findByRole("alert")).toHaveTextContent(SWITCH_BLOCKED);
     expect(selects(calls)).toHaveLength(0);
@@ -341,7 +355,14 @@ describe("切之前先把写入链推出去", () => {
 
   it("排空落回来是干净的，这才把切换请求发出去", async () => {
     const calls = stubPackages();
-    const { rerender, onSwitched } = openPanel({ saveStatus: "saving" });
+    let land: (ok: boolean) => void = () => {};
+    const { rerender, onSwitched } = openPanel({
+      saveStatus: "saving",
+      settleWrites: () =>
+        new Promise<boolean>((resolve) => {
+          land = resolve;
+        }),
+    });
     await screen.findByRole("radio", { name: "第二部" });
 
     fireEvent.change(screen.getByLabelText(CREATE_LABEL), {
@@ -356,6 +377,9 @@ describe("切之前先把写入链推出去", () => {
     expect(selects(calls)).toHaveLength(0);
 
     rerender({ saveStatus: "idle" });
+    // 档位落回来还不算：等的是链交回的那一下。
+    expect(selects(calls)).toHaveLength(0);
+    land(true);
 
     await waitFor(() => expect(selects(calls)).toHaveLength(1));
     await waitFor(() =>
@@ -466,6 +490,70 @@ describe("新建", () => {
     // 按钮活过来了，换个名字可以再试。
     expect(screen.getByRole("button", { name: CREATE_ACTION })).toBeEnabled();
   });
+});
+
+/*
+  fe-frozen ④（`library.ts` 的 `leaveGate` 抬头那一段）。新建之后紧跟的那次切换是在 `await createPackage` 之后才开始的——不在
+  作者那一次点击里，React 不保证先画出「保存中」那一拍：推出去的那一笔要是在下一次渲染之前就失败收场，两档并成一次，
+  这一格只见到 `error`、没等过（`waited` 是假），回滚型的失败（没有可重发的）就被当成按下之前的旧失败，照走不停——横条
+  跟着这一部一起没了。
+
+  探针：父组件在一次推写入里连着把档位设成 `saving` 再设成 `error`（同一拍里两次 setState，React 并成一次渲染），
+  `retryWrite` 始终是 `null`；`settleWrites` 交回的是写入链自己说的「这几笔里有失败」（`false`）。
+*/
+function MergedFailureHost({ onSwitched }: { onSwitched: (message: string) => void }) {
+  const [saveStatus, setSaveStatus] = useState<WriteStatus>("idle");
+  const failInOneRender = () => {
+    setSaveStatus("saving");
+    setSaveStatus("error");
+  };
+  return (
+    <PackagePanel
+      workTitle="巡夜录"
+      currentPackage={CURRENT}
+      saveStatus={saveStatus}
+      flushAllWrites={failInOneRender}
+      settleWrites={() => {
+        failInOneRender();
+        return Promise.resolve(false);
+      }}
+      retryWrite={null}
+      onClose={() => {}}
+      onImported={() => {}}
+      onSwitched={onSwitched}
+    />
+  );
+}
+
+describe("新建之后紧跟的切换：途中失败看写入链自己的落定，不看档位跳没跳过「保存中」", () => {
+  const createThird = async () => {
+    await screen.findByRole("radio", { name: "第二部" });
+    fireEvent.change(screen.getByLabelText(CREATE_LABEL), { target: { value: "第三部" } });
+    fireEvent.click(screen.getByRole("button", { name: CREATE_ACTION }));
+  };
+
+  it("两档并成一次渲染、途中一次回滚型失败：切换被拦下并说明，横条那句留在这本书里", async () => {
+    const calls = stubPackages();
+    const onSwitched = vi.fn();
+    render(<MergedFailureHost onSwitched={onSwitched} />);
+    await createThird();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(SWITCH_BLOCKED);
+    // 回滚型：没有可重发的，那颗「重试保存」不摆（横条那句说清退回了什么）。
+    expect(screen.queryByRole("button", { name: RETRY_SAVE_ACTION })).toBeNull();
+    expect(selects(calls)).toHaveLength(0);
+    expect(onSwitched).not.toHaveBeenCalled();
+  });
+
+  it("链上什么都没有（`settleWrites` 交回 null）：不凭空多等，直接切", async () => {
+    const calls = stubPackages();
+    const { onSwitched } = openPanel({ settleWrites: () => null });
+    await createThird();
+
+    await waitFor(() => expect(selects(calls)).toHaveLength(1));
+    await waitFor(() => expect(onSwitched).toHaveBeenCalled());
+  });
+
 });
 
 describe("切换失败", () => {

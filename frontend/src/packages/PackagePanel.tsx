@@ -173,16 +173,18 @@ function SwitchConfirmDialog({
  * promise）。真的排空了这件事，这一侧唯一看得到的证据就是 `saveStatus` 从 `saving`
  * 落回来——所以第一拍只能是「等」，等在一个 effect 里看那个 prop 变。
  *
- * `created` 记的是这次切换是不是紧跟在一次新建后面：两条路走的是同一段代码，只有
- * 最后那句横幅上的话不一样。
+ * `created` 记的是这次切换是不是紧跟在一次新建后面：~~两条路走的是同一段代码，只有
+ * 最后那句横幅上的话不一样~~——fe-frozen ④ 起新建那一路第一拍不同：`settling` 等的是 `settleWrites()` 交回的落定
+ * （它是一个可以 await 的东西了），不看 `saveStatus` 跳没跳过 `saving`。理由在 `beginSwitch`。
  */
-type Switching = { phase: "draining" | "sending"; to: string; created: boolean };
+type Switching = { phase: "draining" | "settling" | "sending"; to: string; created: boolean };
 
 export function PackagePanel({
   workTitle,
   currentPackage,
   saveStatus,
   flushAllWrites,
+  settleWrites,
   retryWrite,
   onClose,
   onImported,
@@ -201,6 +203,13 @@ export function PackagePanel({
   saveStatus: WriteStatus;
   /** 把合并器里等着的写入现在就推出去。见 `session.flushAllWrites` 的注释。 */
   flushAllWrites: () => void;
+  /**
+   * 推出去**并且等它落定**（`session.settleWrites` → `writeQueue.settle`）：兑现 `true` = 这一刻链上挂着的全部进了包、途中一次失败
+   * 都没有；`false` = 有失败（或者还压着一笔失败了等重发的）；链上、合并器里什么都没有时同步交回 `null`。
+   *
+   * 只有**新建之后紧跟的那次切换**用它（fe-frozen ④，见 `beginSwitch`）。
+   */
+  settleWrites: () => Promise<boolean> | null;
   /**
    * 失败横条上那颗「重试保存」调的东西（`session.retryWrite`），**没得重试时是 `null`**。
    *
@@ -248,6 +257,14 @@ export function PackagePanel({
   const [switchBlocked, setSwitchBlocked] = useState(false);
   /** 这一次切换已经等过一次 `saving` 没有（见 `leaveGate`：途中失败的一律停）。每次按下清零。 */
   const waitedRef = useRef(false);
+  /** 新建之后那一次正在等的落定是第几次切换的（`beginSwitch`）。换了一次、或者面板关了，等回来的那一下作废。 */
+  const settleToken = useRef(0);
+  useEffect(
+    () => () => {
+      settleToken.current += 1;
+    },
+    [],
+  );
 
   /**
    * 一次切换正在飞。新建那条路也算——它建完立刻切，中间那段时间按钮同样不许再按。
@@ -321,6 +338,38 @@ export function PackagePanel({
   const beginSwitch = (to: string, created: boolean) => {
     setSwitchBlocked(false);
     waitedRef.current = false;
+    settleToken.current += 1;
+    if (created) {
+      /*
+        **新建之后紧跟的那一次：等写入链自己的落定，不看档位跳没跳过 `saving`**（fe-frozen ④，CONTROL 2026-09-25）。
+
+        ~~同一段排空（`flushAllWrites` + 下面那个 effect 问 `leaveGate`）~~：这一下是在 `await createPackage` 之后才调的，不在作者
+        的点击里，React 不保证先画出 `saving` 那一拍——推出去的那一笔在下一次渲染之前就失败收场，两档并成一次，`waited` 是假，
+        回滚型的失败就被当成按下之前的旧失败，照走不停，横条跟着这一部一起没了（`leaveGate` 抬头那一段）。`settle` 的答案不靠
+        渲染：途中一次失败就是 `false`（`failures` 前后一比）。
+
+        落定是失败：**拦下、留在这本书里、说明**（`SWITCH_BLOCKED`，横条那句还在屏幕上），和显式切换「途中失败的一律停」是同一条
+        规矩；~~切过去、让横条跟到新那一部~~——那句话说的是这一部的一笔，挂到另一部上是对不上号的话，重试也重在已经换掉的世界。
+        `settle` 自己也管着另外两条：压着一笔失败了等重发的（keep）→ `false` → 停；按下之前就回滚过的旧失败 → 链是空的 →
+        `null` → 走——和 `leaveGate` 的两条一样。
+
+        显式切换那一路不改：`flushAllWrites()` 和进入排空在同一次点击里，下一次渲染一定先见到 `saving`，`waited` 靠得住。
+      */
+      const token = settleToken.current;
+      const settling = settleWrites();
+      setSwitching({ phase: "settling", to, created });
+      void (async () => {
+        const landed = settling === null ? true : await settling;
+        if (token !== settleToken.current) return;
+        if (!landed) {
+          setSwitchBlocked(true);
+          setSwitching(null);
+          return;
+        }
+        setSwitching((held) => (held === null || held.phase !== "settling" ? held : { ...held, phase: "sending" }));
+      })();
+      return;
+    }
     flushAllWrites();
     setSwitching({ phase: "draining", to, created });
   };
@@ -511,7 +560,7 @@ export function PackagePanel({
         )}
 
         {/* 切过去之前还有改动在保存：盖住这块面板等链见底，存完自动切过去。和退出那一层同一族。 */}
-        {switching !== null && switching.phase === "draining" && saveStatus === "saving" && (
+        {switching !== null && switching.phase !== "sending" && saveStatus === "saving" && (
           <LeaveSavingOverlay message={SWITCH_SAVING} contained />
         )}
 
