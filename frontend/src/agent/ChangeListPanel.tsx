@@ -39,6 +39,7 @@ import {
   withProposedText,
   type WorkText,
 } from "../changeList";
+import type { WriteRefusal } from "../session";
 import { draftIssueLine, draftIssuesOf } from "../draftIssues";
 import type { Structure } from "../manuscriptStructure";
 import {
@@ -154,8 +155,12 @@ export type ChangeListPanelProps = {
    *
    * BU-F 起撤回那一笔也走它（`UndoApply`：多出「删掉那一刻的快照」「复原删除」两支），并多收一个 `echo`：写进去之后
    * 才知道的东西由接线层交回来，见 `ApplyEcho`。
+   *
+   * 回 `WriteRefusal` = 会话那一层看见某个条件、**一笔都没往链上放**（这一章正在拆 / 合、那一条已经不在了……，fe-frozen）：
+   * 和 `false` 一样到此为止——不等落定、不发 PATCH / `…/revert`——另在卡上说为什么（`refusedSentence`）。**不许把它当
+   * `true`**：链上挂着别的一笔时，`settleWork` 等的是那一笔，它落地就兑现 `true`，一个字没写也记成已采纳。
    */
-  applyToWork: (apply: UndoApply, echo: ApplyEcho) => Promise<boolean>;
+  applyToWork: (apply: UndoApply, echo: ApplyEcho) => Promise<boolean | WriteRefusal>;
   /**
    * 撤回判定要看的整张作品（`changeList.ts` 的 `UndoWork`）：整组兄弟的先后、有没有孩子、钉在时刻上的东西——`work`
    * 是逐个对象查一眼的那一份，回答不了这些。采纳也拿它算采纳记录：按下那一刻一份、写落定之后一份（§4.4.2）。
@@ -569,7 +574,7 @@ const UNDO_UNRECORDED = "作品已经改回去了，但清单上还记着已采�
  * - `unwritten`：点没打成、或写没落盘——作品没动，按钮还在，再点一次；
  * - `unrecorded`：作品已经改回去了、记账没成（D52）——**不再给按钮**，再点就是把作品再改一遍。
  */
-type UndoNote = "modified" | "unwritten" | "unrecorded";
+type UndoNote = "modified" | "unwritten" | "unrecorded" | { refused: string };
 
 /**
  * 就地改写一条提议。
@@ -651,6 +656,8 @@ type ItemActions = {
   noPoint: readonly string[];
   /** 写入落定了、没落盘的那几条。见 `UNSAVED`。 */
   unsaved: readonly string[];
+  /** 会话那一层一笔没写的那几条 → 卡上那一句（`refusedSentence`）。 */
+  refused: Readonly<Record<string, string>>;
   edit: ItemEdit;
   /**
    * 「在此基础上继续修改」（L7）。`null` = 上层没接这条路，卡上不摆这个入口。
@@ -749,6 +756,16 @@ const NO_POINT =
  * 组装）。和「一起采纳」停在某一步时那半句是同一句话（`adoptTogether`）。
  */
 const UNSAVED = "这一条没有写进作品、也没有记成已采纳。";
+
+/**
+ * 会话那一层一笔没写（`WriteRefusal`，fe-frozen）时卡上那一句。前半句是会话给的「此刻是什么情形」，后半句这里按采纳 / 撤回补：
+ * 等一会儿就好的（冻结）说「等它存好再应用 / 撤回」（CONTROL 2026-09-25 给的大意），等也没用的照 `UNSAVED` 那样说清没写。
+ * 卡回到可以再点的样子——等它存好再点，照判定层那时的结果走。
+ */
+export function refusedSentence(refusal: WriteRefusal, verb: "应用" | "撤回"): string {
+  if (refusal.wait) return `${refusal.why}，等它存好再${verb}。`;
+  return verb === "应用" ? `${refusal.why}，这一条没有写进作品、也没有记成已采纳。` : `${refusal.why}，撤回没有写进去。`;
+}
 
 /**
  * 这一条改的是哪一张卡。认不出就是 `null`。
@@ -933,7 +950,16 @@ function Item({
         view={view}
         layoutKey={item.id}
         onCardClick={reveal === null ? undefined : () => reveal(item.id)}
-        notes={<LineageLinks item={item} actions={actions} />}
+        notes={
+          <>
+            {/*
+              刚按下「应用」、写之前目标没了（fe-frozen 清点表那几行竞态）：卡按此刻的作品重判成了失败，那一下为什么没写
+              照样说一句——作者按的是这一张，答复就在这一张上。
+            */}
+            {actions.refused[item.id] !== undefined && <p className={WARN_NOTE}>{actions.refused[item.id]}</p>}
+            <LineageLinks item={item} actions={actions} />
+          </>
+        }
       />
     );
   }
@@ -965,6 +991,7 @@ function Item({
       {actions.stranded.includes(item.id) && <p className={WARN_NOTE}>{STRANDED}</p>}
       {actions.noPoint.includes(item.id) && <p className={WARN_NOTE}>{NO_POINT}</p>}
       {actions.unsaved.includes(item.id) && <p className={WARN_NOTE}>{UNSAVED}</p>}
+      {actions.refused[item.id] !== undefined && <p className={WARN_NOTE}>{actions.refused[item.id]}</p>}
       {actions.togetherStop !== null && actions.togetherStop.card === item.id && (
         <p className={WARN_NOTE}>{actions.togetherStop.text}</p>
       )}
@@ -1520,6 +1547,7 @@ function SettledItem({
           )}
           {note === "unwritten" && <p className={WARN_NOTE}>{UNDO_UNWRITTEN}</p>}
           {note === "unrecorded" && <p className={WARN_NOTE}>{UNDO_UNRECORDED}</p>}
+          {typeof note === "object" && note !== null && <p className={WARN_NOTE}>{note.refused}</p>}
         </>
       }
     />
@@ -2205,6 +2233,7 @@ export function ChangeListPanel({
   const [stranded, setStranded] = useState<string[]>([]);
   const [noPoint, setNoPoint] = useState<string[]>([]);
   const [unsaved, setUnsaved] = useState<string[]>([]);
+  const [refused, setRefused] = useState<Record<string, string>>({});
   const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
   /**
    * 「在此基础上继续修改」那个框开在哪一条上、里面写着什么。`null` = 没开。
@@ -2238,10 +2267,11 @@ export function ChangeListPanel({
    * 采纳整条（写落定、记状态、重读）没有一个 promise 可等——`settleWork` 只管到写落定那一步，所以这里补一个：`adopt`
    * 走到任何一个终点都叫一次 `finish`，等着的那一步才知道该往下走还是就此停下。
    */
-  const landed = useRef<((ok: boolean) => void) | null>(null);
+  const landed = useRef<((ok: boolean, why?: string) => void) | null>(null);
   /** 「一起采纳」停在哪儿（`ItemActions.togetherStop`）。 */
   const [togetherStop, setTogetherStop] = useState<{ card: string; text: string } | null>(null);
-  const finish = (ok: boolean) => {
+  /** `why`：没走成时「一起采纳」停下那句话里的理由（会话那一层一笔没写时有，见 `adopt`）；没给就是那句通用的。 */
+  const finish = (ok: boolean, why?: string) => {
     // 采纳走到任何一个终点，预览都该熄掉——成了，那份「改完之后的样子」已经是正文
     // 本身，再摆一份逐字着色就是拿它和它自己比；没成，屏幕上留着一份**没有发生**的
     // 正文，那比什么都不显示更糟。挂在 `finish` 上是因为它恰好就是「所有终点」的
@@ -2249,7 +2279,7 @@ export function ChangeListPanel({
     preview.clear();
     const resolve = landed.current;
     landed.current = null;
-    if (resolve !== null) resolve(ok);
+    if (resolve !== null) resolve(ok, why);
   };
   /**
    * 渲染时抄一份最新的。链是一条跨了好几次往返的异步流程，闭包里那份 `work` 在它
@@ -2302,6 +2332,7 @@ export function ChangeListPanel({
     setStranded([]);
     setNoPoint([]);
     setUnsaved([]);
+    setRefused({});
     setEditing(null);
     setRefining(null);
     setRejecting(null);
@@ -2622,6 +2653,12 @@ export function ChangeListPanel({
    */
   const adopt = (item: ChangeItemView, apply: ChangeApply) => {
     setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
+    setRefused((prev) => {
+      if (prev[item.id] === undefined) return prev;
+      const next = { ...prev };
+      delete next[item.id];
+      return next;
+    });
     void (async () => {
       // 三个终点各叫一次 `finish`：链要么接着走，要么当场停下，不许挂在半空。
       if (!(await ensurePoint(item))) {
@@ -2645,8 +2682,15 @@ export function ChangeListPanel({
       // 写进作品这一步现在可能要问作者一句（收窄登场区间那道门）。作者按取消，
       // 作品一个字没动，采纳就该当场停下：不 flush、不记 `adopted`、条目留
       // `pending`。**点已经打过了**——见 `ensurePoint` 抬头里那个说明白的洞。
-      if (!(await applyToWork(apply, echo))) {
+      const applied = await applyToWork(apply, echo);
+      if (applied === false) {
         finish(false);
+        return;
+      }
+      // 会话那一层一笔没写（fe-frozen）：同上当场停下，**不等落定**——链上挂着的是别人的那一笔，它落地说明不了这一条；卡上说为什么。
+      if (applied !== true) {
+        setRefused((prev) => ({ ...prev, [item.id]: refusedSentence(applied, "应用") }));
+        finish(false, applied.wait ? `${applied.why}，等它存好再应用` : applied.why);
         return;
       }
       const settling = settleWork();
@@ -2894,8 +2938,14 @@ export function ChangeListPanel({
           }
         : {};
       const chainFailed = latest.current.saveStatus === "error";
-      if (!(await latest.current.applyToWork(verdict.apply, echo))) {
+      const applied = await latest.current.applyToWork(verdict.apply, echo);
+      if (applied === false) {
         stop(null);
+        return;
+      }
+      // 会话那一层一笔没写（fe-frozen）：不等落定、不发 `…/revert`，仍是「已采纳」，卡上说为什么；按钮还在，等它存好再点。
+      if (applied !== true) {
+        stop({ refused: refusedSentence(applied, "撤回") });
         return;
       }
       const settling = latest.current.settleWork();
@@ -3052,11 +3102,11 @@ export function ChangeListPanel({
         // 不给采纳的那种 `drifted`（拆分两类）：停，同认不出。
         const apply = verdict.apply;
         if (apply === null) return stop(index, headline(verdict));
-        const ok = await new Promise<boolean>((resolve) => {
-          landed.current = resolve;
+        const outcome = await new Promise<{ ok: boolean; why?: string }>((resolve) => {
+          landed.current = (ok, why) => resolve({ ok, why });
           latest.current.adopt(one, apply);
         });
-        if (!ok) return stop(index, "这一步没有写进作品、也没有记成已采纳");
+        if (!outcome.ok) return stop(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳");
       }
     })();
   };
@@ -3167,6 +3217,7 @@ export function ChangeListPanel({
     stranded,
     noPoint,
     unsaved,
+    refused,
     edit,
     refine,
     rejecting: rejecting === null ? null : rejecting.itemId,

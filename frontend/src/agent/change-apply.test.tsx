@@ -144,6 +144,11 @@ function stubChangeList(
     replies?: "next-turn" | "same-turn";
     /** 给了、而且对这一趟回真，这一趟就回 500（写入失败那一档）。 */
     failWrite?: (method: string, url: string) => boolean;
+    /**
+     * 给了就压住打历史点那一趟（`POST /history`，采纳前的「应用变更前」、撤回前的「撤回变更前」）的回包，直到测试放行
+     * （fe-frozen：判定之后、写之前那段空档，竞态那几行在这里把目标删掉）。
+     */
+    historyGate?: Promise<void>;
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
@@ -183,6 +188,7 @@ function stubChangeList(
       // 删章那道确认框之前的预检（`fetchChapterDeleteImpact`）。四个数故意各不相同，框上那几行认得出是它们。
       if (url.includes("/delete-impact")) return json(CHAPTER_IMPACT);
       if (url.includes("/history")) {
+        if (method === "POST" && extra.historyGate !== undefined) await extra.historyGate;
         // 撤回前那一份是 `before-revert`（「撤回变更前」）；回包照请求里的 source 回。
         const source = JSON.parse(body ?? "{}")["source"] ?? "before-apply";
         return json({
@@ -2407,6 +2413,213 @@ describe("采纳 · 稿子那一族：拆章", () => {
     expect(screen.getByRole("textbox", { name: "章节正文" }).getAttribute("contenteditable")).toBe("true");
   });
 
+  /*
+    fe-frozen ①（fe-writeq 报告第 9 条，那时只读了代码）。同一轮里一张拆「雨夜」的卡、一张改「雨夜」正文的卡——两张卡是两个
+    面板，前一张在等回包时后一张的「应用」照样按得下。拆章那一笔在路上，「雨夜」冻着，`setDraftText` 一个字不收就回来了；
+    ~~`applyToWork` 照回 `true`，`settleWork` 等的是链上那一笔拆章，它落地就兑现 `true`~~——正文一个字没写，记成已采纳
+    （修之前实跑：PATCH …/t1/status 发了 `adopted`，还带一份「到了 → 是半夜到的」的采纳记录；一条 PUT 正文都没有）。
+  */
+  it("拆章在路上时采纳这一章的正文改动：一个字不写、不记已采纳，卡上说为什么、「应用」回来；存好之后再点照判定层走", async () => {
+    const book = splitBook();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const text: ChangeItemView = {
+      id: "t1",
+      setId: "s1",
+      position: 1,
+      kind: "text.replace",
+      target: { chapter_id: "sA", anchor: "信到了。" },
+      payload: { text: "信是半夜到的。" },
+      rationale: "信要晚一点到",
+      base: { exists: true, chapter_id: "sA", text: SA_TEXT },
+      variantGroup: "g-t1",
+      variantIndex: 1,
+      editedByAuthor: false,
+      status: "pending",
+    };
+    const wire = openChangeList([splitItem(book), text], { split: responseOf(book), gate }, book, "雨夜");
+    await screen.findByText(text.rationale, {}, { timeout: 3000 });
+    fireEvent.click(await within(rowOf("第三章末尾这一处该动一下。")).findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
+      timeout: 3000,
+    });
+    expect(session().frozenChapters["sA"]).toBeDefined();
+
+    // 拆章还压着：点正文那一张的「应用」。
+    fireEvent.click(within(rowOf(text.rationale)).getByRole("button", { name: "应用" }));
+    expect(
+      await within(rowOf(text.rationale)).findByText("这一章正在拆分，等它存好再应用。", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await adopted(wire, "i1");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+    });
+    // 正文一个字没写、这一条没记已采纳。
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/t1"))).toBe(false);
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/sA/text"))).toBe(false);
+    expect(session().drafts["sA"] ?? session().planWork.chapters.find((one) => one.id === "sA")?.text).toBe("雨夜。\n\n信到了。\n\n");
+    const row = rowOf(text.rationale);
+    expect(within(row).queryByText("已采纳")).toBeNull();
+
+    // 存好之后「应用」回来、按得下，再点照判定层的结果走：「信到了。」还在拆完的前半截里，照样写进去、记已采纳。
+    const again = await within(row).findByRole("button", { name: "应用" }, { timeout: 3000 });
+    expect((again as HTMLButtonElement).disabled).toBe(false);
+    fireEvent.click(again);
+    await adopted(wire, "t1");
+    expect(session().drafts["sA"] ?? session().planWork.chapters.find((one) => one.id === "sA")?.text).toContain("信是半夜到的。");
+  });
+
+  /*
+    fe-frozen ③ 冻结那几行（清点表：`insertBeat` / `setBeatRange` / `deleteBeat` / `reorderBeats` / `setOutlineText`，同上面
+    `setDraftText` 那一条）。拆「雨夜」那一笔压着，同一轮另一张卡动的是「雨夜」上的节拍 / 章纲：会话那一层一个字不收，采纳当场
+    停下、卡上说为什么、不记已采纳；拆章落地之后那一条也没被它「顺带」记成已采纳。
+  */
+  const SPLIT_WHY = "第三章末尾这一处该动一下。";
+  const onSA = (kind: string, fields: Partial<ChangeItemView>): ChangeItemView =>
+    structuralItem({ id: "f1", kind, rationale: "冻着的时候点", variantGroup: "g-f1", position: 1, ...fields });
+  const frozenRows: { name: string; item: ChangeItemView }[] = [
+    {
+      name: "新添节拍（insertBeat）",
+      item: onSA("beat.add", {
+        target: { chapterId: "sA", afterId: "bA1" },
+        payload: {
+          beatId: "bN",
+          chapterId: "sA",
+          afterId: "bA1",
+          title: "雷",
+          rangeStart: null,
+          rangeEnd: null,
+          color: "#64748b",
+          tailFollowing: false,
+        },
+        base: {},
+      }),
+    },
+    {
+      name: "改节拍范围（setBeatRange）",
+      item: onSA("beat.range", {
+        target: { beatId: "bA2" },
+        payload: { beatId: "bA2", rangeStart: 5, rangeEnd: 8 },
+        base: { chapterId: "sA", rangeStart: 5, rangeEnd: 9 },
+      }),
+    },
+    {
+      name: "删节拍（deleteBeat）",
+      item: onSA("beat.remove", {
+        target: { beatId: "bA2" },
+        payload: { beatId: "bA2" },
+        base: { chapterId: "sA", title: "信" },
+      }),
+    },
+    {
+      name: "挪节拍（reorderBeats）",
+      item: onSA("beat.move", {
+        target: { beatId: "bA1" },
+        payload: { beatId: "bA1", chapterId: "sA", afterId: "bA2" },
+        base: { chapterId: "sA", siblings: ["bA1", "bA2", "bA3"] },
+      }),
+    },
+    {
+      name: "章纲修改（setOutlineText）",
+      item: onSA("chapter.outline", {
+        target: { chapter_id: "sA" },
+        payload: { outline: "雨夜里信到了。" },
+        base: { exists: true, chapter_id: "sA", outline: "" },
+      }),
+    },
+  ];
+
+  it.each(frozenRows)("拆章在路上时采纳「雨夜」的$name：卡上说「等它存好再应用」，不记已采纳", async ({ item }) => {
+    const book = splitBook();
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const wire = openChangeList([splitItem(book), item], { split: responseOf(book), gate }, book, "雨夜");
+    await screen.findByText(item.rationale, {}, { timeout: 3000 });
+    fireEvent.click(await within(rowOf(SPLIT_WHY)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
+      timeout: 3000,
+    });
+
+    fireEvent.click(await within(rowOf(item.rationale)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    expect(
+      await within(rowOf(item.rationale)).findByText("这一章正在拆分，等它存好再应用。", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await adopted(wire, "i1");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+    });
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/f1"))).toBe(false);
+    expect(within(rowOf(item.rationale)).queryByText("已采纳")).toBeNull();
+  });
+
+  it("撤回那一侧同理：拆章在路上时撤回「雨夜」上一条已采纳的改节拍范围，卡上说「等它存好再撤回」，不发 …/revert", async () => {
+    // 采纳之后的书：「信」已经是 [5,8]。拆章的卡照这本书现算（范围不影响从「火起。」拆开）。
+    const base = splitBook();
+    const book: Work = {
+      ...base,
+      chapters: base.chapters.map((one) =>
+        one.id === "sA"
+          ? { ...one, beats: one.beats.map((beat) => (beat.id === "bA2" ? { ...beat, range: { start: 5, end: 8 } } : beat)) }
+          : one,
+      ),
+    };
+    const adoptedRange = onSA("beat.range", {
+      target: { beatId: "bA2" },
+      payload: { beatId: "bA2", rangeStart: 5, rangeEnd: 8 },
+      base: { chapterId: "sA", rangeStart: 5, rangeEnd: 9 },
+      status: "adopted",
+      application: {
+        kind: "beatRange",
+        beatId: "bA2",
+        before: { rangeStart: 5, rangeEnd: 9 },
+        after: { rangeStart: 5, rangeEnd: 8 },
+      },
+    });
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const wire = openChangeList([splitItem(book), adoptedRange], { split: responseOf(book), gate }, book, "雨夜");
+    await screen.findByText(adoptedRange.rationale, {}, { timeout: 3000 });
+    fireEvent.click(await within(rowOf(SPLIT_WHY)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
+      timeout: 3000,
+    });
+
+    fireEvent.click(await within(rowOf(adoptedRange.rationale)).findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    expect(
+      await within(rowOf(adoptedRange.rationale)).findByText("这一章正在拆分，等它存好再撤回。", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/bA2"))).toBe(false);
+
+    await act(async () => {
+      release();
+      await gate;
+    });
+    await adopted(wire, "i1");
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+    });
+    expect(wire.some((one) => one.url.endsWith("/change-items/f1/revert"))).toBe(false);
+    // 仍是「已采纳」，「撤回」还在：等它存好再点。
+    expect(within(rowOf(adoptedRange.rationale)).getByRole("button", { name: "撤回" })).toBeInTheDocument();
+  });
+
   it("拆章 · 原文已变的卡上没有采纳按钮", async () => {
     // 5174 上：AI 提议之后作者在「雨夜」里补过一个字，卡上「原文已变」，只有「让 agent 按新原文重出」和「放弃」。
     const book = splitBook();
@@ -3127,5 +3340,285 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
       await screen.findByText("这条故事线下已经挂了 1 个计划节点，撤回要删掉这条线、会把它们一起删掉，所以不能撤回", {}, { timeout: 3000 }),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
+  });
+});
+
+describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 …/revert，卡上说为什么", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /*
+    清点表里「判定时在、写的时候不在了」那几行（竞态），和不靠竞态的「挪进自己的子树」。采纳按下去之后、写之前有一段空档：先打
+    「应用变更前」那个历史点（`ensurePoint`，一次往返）。桩把那一趟压住，这段时间里从会话那一层把目标删掉（真的删，走的是作者
+    自己删的那条路），再放行——`applyToWork` 拿着按下那一刻判出来的 `apply` 去写，会话那一层找不到它。
+
+    **链上另挂一笔作者别处没存的字**（c1 的正文，压在合并器里）：从前这些入口光杆 `return`、`applyToWork` 照回 `true`，
+    `settleWork` 等的就是这一笔，它落地就记成已采纳——修之前的样子要在这里现形。没有它，`settleWork` 交回 `null`（链是空的），
+    那条路本来就算「没写」，守不住这里要守的东西。
+  */
+  const RATIONALE = "第三章末尾这一处该动一下。";
+  const C5_TEXT = "火班这一夜无事。";
+  /** 光章 c5「火班」配上一段正文；外加一条空线 l3、一卷空卷 v3（删它们时桩回的账对得上，不会引出回滚横条）。 */
+  const book: Work = {
+    ...work,
+    chapters: work.chapters.map((one) => (one.id === "c5" ? { ...one, text: C5_TEXT } : one)),
+    lines: [...work.lines, { id: "l3", position: work.lines.length, title: "空线", color: "#5b8def" }],
+    volumes: [...work.volumes, { id: "v3", position: work.volumes.length, title: "空卷", outline: "" }],
+  };
+  const statusPatched = (wire: Wire[]) =>
+    wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/i1/status"));
+  const historyPosted = (wire: Wire[]) => wire.some((one) => one.method === "POST" && one.url.includes("/history"));
+  /** 作者在 c1 上敲的字，压在合并器里没发。 */
+  const typeElsewhere = () =>
+    act(() => {
+      session().setDraftText("c1", "作者在别处敲的一句，还压在合并器里。");
+    });
+
+  const rows: { name: string; item: ChangeItemView; vanish: () => unknown; why: string }[] = [
+    {
+      name: "正文（setDraftText：章不在了）",
+      item: structuralItem({
+        kind: "text.replace",
+        target: { chapter_id: "c5", anchor: "无事" },
+        payload: { text: "有事" },
+        base: { exists: true, chapter_id: "c5", text: C5_TEXT },
+      }),
+      vanish: () => session().deleteChapter("c5", () => true),
+      why: "这一章已经不在了",
+    },
+    {
+      name: "删时间点（deleteTimeNode）",
+      item: structuralItem({
+        kind: "time.point.remove",
+        target: { id: "t4" },
+        payload: {},
+        base: { exists: true, id: "t4", title: "南市火后" },
+      }),
+      vanish: () => session().deleteTimeNode("t4"),
+      why: "这个时间点已经不在了",
+    },
+    {
+      name: "挪时间点（relocateTimeNode：它不在了）",
+      item: structuralItem({
+        kind: "time.point.move",
+        target: { id: "t3" },
+        payload: { parent_id: "sf2", after_id: "t2" },
+        base: { exists: true, id: "t3", parent_id: "sf3", after_id: null },
+      }),
+      vanish: () => session().deleteTimeNode("t3"),
+      why: "这个时间点已经不在了",
+    },
+    {
+      // 不靠竞态：`sf3`「青绫案发」就在 `sf2` 底下。判定那一层只查文件夹在不在（`landingExists`），这张卡是「可应用」。
+      name: "挪时间点（relocateTimeNode：要挪进的文件夹在它自己底下）",
+      item: structuralItem({
+        kind: "time.point.move",
+        target: { id: "sf2" },
+        payload: { parent_id: "sf3", after_id: null },
+        base: { exists: true, id: "sf2", parent_id: null, after_id: "sf1" },
+      }),
+      vanish: () => undefined,
+      why: "要挪进的那个文件夹现在在它自己底下，挪不进去",
+    },
+    {
+      name: "删计划节点（deletePlanNode）",
+      item: structuralItem({
+        kind: "plan.node.remove",
+        target: { id: "n6" },
+        payload: {},
+        base: { exists: true, id: "n6", title: "当众揭穿" },
+      }),
+      vanish: () => session().deletePlanNode("n6"),
+      why: "这条计划节点已经不在了",
+    },
+    {
+      name: "挪计划节点（reorderPlanNode）",
+      item: structuralItem({
+        kind: "plan.node.move",
+        target: { id: "n1" },
+        payload: { after_id: "n3" },
+        base: { exists: true, id: "n1", parent_id: null, after_id: null },
+      }),
+      vanish: () => session().deletePlanNode("n1"),
+      why: "这条计划节点已经不在了",
+    },
+    {
+      name: "改章名（renameChapter：章不在了）",
+      item: structuralItem({
+        kind: "chapter.rename",
+        target: { chapterId: "c5" },
+        payload: { chapterId: "c5", title: "火班之夜" },
+        base: { title: "火班" },
+      }),
+      vanish: () => session().deleteChapter("c5", () => true),
+      why: "这一章已经不在了",
+    },
+    {
+      name: "挪章（relocateChapter）",
+      item: structuralItem({
+        kind: "chapter.move",
+        target: { chapterId: "c5" },
+        payload: { chapterId: "c5", volumeId: "v2", afterId: "c7" },
+        base: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
+      }),
+      vanish: () => session().deleteChapter("c5", () => true),
+      why: "这一章已经不在了",
+    },
+    {
+      name: "删故事线（deleteStoryLine）",
+      item: structuralItem({
+        kind: "story_line.remove",
+        target: { id: "l3" },
+        payload: {},
+        base: { exists: true, title: "空线", color: "#5b8def", position: 2 },
+      }),
+      vanish: () => session().deleteStoryLine("l3", () => true),
+      why: "这条故事线已经不在了",
+    },
+    {
+      name: "改线名（renameStoryLine：线不在了）",
+      item: structuralItem({
+        kind: "story_line.rename",
+        target: { id: "l3" },
+        payload: { title: "空线（改）" },
+        base: { exists: true, title: "空线" },
+      }),
+      vanish: () => session().deleteStoryLine("l3", () => true),
+      why: "这条故事线已经不在了",
+    },
+    {
+      name: "改卷名（renameVolume：卷不在了）",
+      item: structuralItem({
+        kind: "volume.rename",
+        target: { volumeId: "v3" },
+        payload: { volumeId: "v3", title: "空卷（改）" },
+        base: { exists: true, title: "空卷" },
+      }),
+      vanish: () => session().deleteVolume("v3"),
+      why: "这一卷已经不在了",
+    },
+    {
+      name: "删卷（deleteVolume：卷不在了）",
+      item: structuralItem({
+        kind: "volume.remove",
+        target: { volumeId: "v3" },
+        payload: { volumeId: "v3" },
+        base: { exists: true, title: "空卷", outline: "", position: 2 },
+      }),
+      vanish: () => session().deleteVolume("v3"),
+      why: "这一卷已经不在了",
+    },
+    {
+      name: "删卷（deleteVolume：卷里有章了）",
+      item: structuralItem({
+        kind: "volume.remove",
+        target: { volumeId: "v3" },
+        payload: { volumeId: "v3" },
+        base: { exists: true, title: "空卷", outline: "", position: 2 },
+      }),
+      vanish: () => session().relocateChapter("c5", "v3", ["c5"]),
+      why: "这一卷里现在有 1 章，卷只能空着的时候删",
+    },
+    {
+      name: "改节拍范围（setBeatRange：节拍不在了）",
+      item: structuralItem({
+        kind: "beat.range",
+        target: { beatId: "b6" },
+        payload: { beatId: "b6", rangeStart: 105, rangeEnd: 293 },
+        base: { chapterId: "c3", rangeStart: 105, rangeEnd: 303 },
+      }),
+      vanish: () => session().deleteBeat("b6"),
+      why: "这个节拍已经不在了",
+    },
+    {
+      name: "删节拍（deleteBeat：节拍不在了）",
+      item: structuralItem({
+        kind: "beat.remove",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5" },
+        base: { chapterId: "c3", title: "未拆的信" },
+      }),
+      vanish: () => session().deleteBeat("b5"),
+      why: "这个节拍已经不在了",
+    },
+  ];
+
+  it.each(rows)("采纳 · $name：卡上说为什么，不记已采纳（链上挂着别的一笔也一样）", async ({ item, vanish, why }) => {
+    let release: () => void = () => {};
+    const historyGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const wire = openChangeList([item], { historyGate }, book);
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await waitFor(() => expect(historyPosted(wire)).toBe(true), { timeout: 3000 });
+
+    await act(async () => {
+      await vanish();
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    typeElsewhere();
+    await act(async () => {
+      release();
+      await historyGate;
+    });
+
+    expect(
+      await within(rowOf(RATIONALE)).findByText(`${why}，这一条没有写进作品、也没有记成已采纳。`, {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    // 等过合并器那 300 毫秒：c1 那一笔自己落了盘，这一条照样没记。
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 400));
+    });
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c1/text"))).toBe(true);
+    expect(statusPatched(wire)).toBe(false);
+  });
+
+  it("撤回 · 新添一章（deleteChapter：章不在了——从前这一支连它回的 false 都扔掉）：卡上说为什么，不发 …/revert", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let release: () => void = () => {};
+    const historyGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const item = structuralItem({
+      kind: "chapter.add",
+      status: "adopted",
+      application: { kind: "chapterAdd", chapterId: "c5", volumeId: "v1", afterId: "c4", title: "火班", text: "", outline: "" },
+    });
+    const wire = openChangeList([item], { historyGate }, work);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    await waitFor(() => expect(historyPosted(wire)).toBe(true), { timeout: 3000 });
+
+    await act(async () => {
+      await session().deleteChapter("c5", () => true);
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    typeElsewhere();
+    await act(async () => {
+      release();
+      await historyGate;
+    });
+
+    expect(
+      await within(rowOf(RATIONALE)).findByText("这一章已经不在了，撤回没有写进去。", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 400));
+    });
+    expect(wire.some((one) => one.url.endsWith("/change-items/i1/revert"))).toBe(false);
+  });
+
+  it("改名三个入口：名字规整之后是空的，一笔不发、交回「没写」和为什么", async () => {
+    // 采纳走不到这几支（判定层、后端提议那一关都挡空名）；撤回「改章名」、采纳之前没有名字那一种判定层现在也挡
+    // （`CHAPTER_WAS_UNNAMED`）。这里直接问会话那一层：它是最后那道闸，光杆 `return` 就又是「没写却记成写了」。
+    const wire = openChangeList([structuralItem({ kind: "time.point.remove", target: { id: "t4" }, payload: {}, base: { exists: true, id: "t4", title: "南市火后" } })], {}, book);
+    await screen.findByRole("button", { name: "应用" }, { timeout: 3000 });
+    expect(session().renameChapter("c1", "第三章")).toEqual({ why: "章名改不回「没有名字」", wait: false });
+    expect(session().renameStoryLine("l1", "  ")).toEqual({ why: "线名改不成空的", wait: false });
+    expect(session().renameVolume("v1", " ")).toEqual({ why: "卷名改不成空的", wait: false });
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 400));
+    });
+    expect(wire.some((one) => one.method === "PATCH" && /\/(chapters\/c1|story-lines\/l1|volumes\/v1)$/.test(new URL(one.url, "http://x").pathname))).toBe(false);
   });
 });

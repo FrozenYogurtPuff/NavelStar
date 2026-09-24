@@ -3160,13 +3160,16 @@ function ChangeListTab({
         // 先问一句「改完之后有几份版本落在登场区间外」，作者可能在那道门上按取消。
         // 其余各支立刻 `true`，没有等待可言。
         //
+        // fe-frozen 起还可能回 `WriteRefusal`：会话那一层看见某个条件、一笔都没往链上放（这一章冻着、那一条已经不在了……），
+        // 各支把它原样交回去（`session.x(...) ?? true`），**不许吞掉再回 `true`**——链上挂着别的一笔时，面板会拿那一笔的落定当
+        // 这一条写成了。
+        //
         // BU-F：写进去之后才知道的东西经 `echo` 交回面板（新增类建出来的 id、删除类的墓碑 id、复原的结局）。面板
         // 给了 `echo.tombstone` 才要墓碑——采纳的删除要，撤回一条「新增」时的删除不要（`ApplyEcho` 的注释）。
         const tombstoneWrite = () =>
           echo.tombstone === undefined ? {} : { tombstone: true, onTombstone: echo.tombstone };
         if (apply.to === "chapter") {
-          session.setDraftText(apply.chapterId, apply.text);
-          return true;
+          return session.setDraftText(apply.chapterId, apply.text) ?? true;
         }
         if (apply.to === "node") {
           session.updateNode(apply.nodeId, { body: apply.body });
@@ -3209,8 +3212,7 @@ function ChangeListTab({
           return true;
         }
         if (apply.to === "timePointRemove") {
-          session.deleteTimeNode(apply.id, tombstoneWrite());
-          return true;
+          return session.deleteTimeNode(apply.id, tombstoneWrite()) ?? true;
         }
         // 落点二：从变更清单采纳 agent 提的那一笔。**和作者自己去点卡片上那颗
         // 「登场时间」是同一道门**（`ExistenceHost`）——两条路的后果一模一样，
@@ -3228,12 +3230,13 @@ function ChangeListTab({
         if (apply.to === "timePointMove") {
           // 「落点还在不在」不在这一层判——见 `slotFor` 的注释：那道门在判定那一层，
           // 这一层要么算得出槽号，要么不变量已经断了。
-          session.relocateTimeNode(
-            apply.id,
-            apply.parentId,
-            slotFor(apply.parentId, apply.afterId),
+          return (
+            session.relocateTimeNode(
+              apply.id,
+              apply.parentId,
+              slotFor(apply.parentId, apply.afterId),
+            ) ?? true
           );
-          return true;
         }
         // 新建再补内容：`insertTimeNode` 同步给回新 id（`session.tsx`），所以标题和
         // 描述能立刻写上去，不用等一轮往返。
@@ -3277,8 +3280,7 @@ function ChangeListTab({
           // **走 `deletePlanNode`，不自己发 DELETE。** 它先 `queue.flush()`：这棵子树上
           // 可能还压着没发出去的标题 / 正文编辑，不先发就成了「先删后写」，那一笔回来
           // 是 404——顺序不对，不是内容不对。
-          session.deletePlanNode(apply.id, tombstoneWrite());
-          return true;
+          return session.deletePlanNode(apply.id, tombstoneWrite()) ?? true;
         }
         if (apply.to === "planNodeMove") {
           // 这一族的移动不换爹，所以落点那一层就是这条节点自己现在的脉络与上级——
@@ -3293,11 +3295,12 @@ function ChangeListTab({
           // `reorderPlanNode` 收的槽号是**对着挪动之前那份名单**算的，被挪的那一条仍然
           // 在组里（`moveSiblingNode` 自己减那个 1）。`planPositionAfter` 给的正是这个
           // 口径——改成先把它拿掉再算，一组三个就只剩三个槽，往后挪会少挪一格。
-          session.reorderPlanNode(
-            apply.id,
-            planSlotFor(node.lineId, node.parentId, apply.afterId),
+          return (
+            session.reorderPlanNode(
+              apply.id,
+              planSlotFor(node.lineId, node.parentId, apply.afterId),
+            ) ?? true
           );
-          return true;
         }
 
         // 稿子那一族。**走 `session.renameChapter`，不自己发 `PATCH`**（规格 §6.7）：
@@ -3305,8 +3308,7 @@ function ChangeListTab({
         // 是三十次写入），还会再规整一次标题——payload 里那个已经是规整过的，所以那一次
         // 是空操作，写进去的字和 payload 一字不差。
         if (apply.to === "chapterRename") {
-          session.renameChapter(apply.chapterId, apply.title);
-          return true;
+          return session.renameChapter(apply.chapterId, apply.title) ?? true;
         }
         // 改参考资料。**`apply.patch` 原样递下去，不补全另一个键**：它就是 `payload.after`，
         // 而后端采纳绑定比的是 `application["after"] == payload["after"]`，补全那一笔当场
@@ -3432,8 +3434,8 @@ function ChangeListTab({
          */
         if (apply.to === "chapterRemove") {
           if (echo.tombstone === undefined) {
-            await session.deleteChapter(apply.id, () => true);
-            return true;
+            // ~~`await …; return true;`~~：章已经不在时它回的「没写」被扔掉了（fe-frozen 清点表）。
+            return await session.deleteChapter(apply.id, () => true);
           }
           return await session.deleteChapter(
             apply.id,
@@ -3455,26 +3457,25 @@ function ChangeListTab({
          * 道理）。
          */
         if (apply.to === "beatAdd") {
-          session.insertBeat({
-            chapterId: apply.chapterId,
-            id: apply.beatId,
-            position: beatSlotFor(apply.chapterId, apply.afterId),
-            title: apply.title,
-            range: beatRangeOf(apply.rangeStart, apply.rangeEnd),
-            color: apply.color,
-            tailFollowing: apply.tailFollowing,
-          });
-          return true;
+          return (
+            session.insertBeat({
+              chapterId: apply.chapterId,
+              id: apply.beatId,
+              position: beatSlotFor(apply.chapterId, apply.afterId),
+              title: apply.title,
+              range: beatRangeOf(apply.rangeStart, apply.rangeEnd),
+              color: apply.color,
+              tailFollowing: apply.tailFollowing,
+            }) ?? true
+          );
         }
         if (apply.to === "beatRange") {
-          session.setBeatRange(apply.beatId, beatRangeOf(apply.rangeStart, apply.rangeEnd));
-          return true;
+          return session.setBeatRange(apply.beatId, beatRangeOf(apply.rangeStart, apply.rangeEnd)) ?? true;
         }
         // 删节拍，两条路：采纳一条「删节拍」带墓碑（S6）；撤回「新添节拍」= 删掉它，不带（同
         // `chapterRemove`）。`tombstoneWrite()` 在撤回那条路上本来就是空的。没有确认框：删节拍不连带删别的。
         if (apply.to === "beatRemove") {
-          session.deleteBeat(apply.id, tombstoneWrite());
-          return true;
+          return session.deleteBeat(apply.id, tombstoneWrite()) ?? true;
         }
         /*
          * 挪动那两类（S5），采纳与撤回同一条路。**整组的新顺序在这一层从当前作品现拼**
@@ -3482,19 +3483,21 @@ function ChangeListTab({
          * 判定层与面板全程只认「排在谁后面」。都不切光标（§9.1 第 1 条的同一个道理）。
          */
         if (apply.to === "chapterMove") {
-          session.relocateChapter(
-            apply.chapterId,
-            apply.volumeId,
-            chapterOrderFor(apply.chapterId, apply.volumeId, apply.afterId),
+          return (
+            session.relocateChapter(
+              apply.chapterId,
+              apply.volumeId,
+              chapterOrderFor(apply.chapterId, apply.volumeId, apply.afterId),
+            ) ?? true
           );
-          return true;
         }
         if (apply.to === "beatMove") {
-          session.reorderBeats(
-            apply.chapterId,
-            beatOrderFor(apply.chapterId, apply.beatId, apply.afterId),
+          return (
+            session.reorderBeats(
+              apply.chapterId,
+              beatOrderFor(apply.chapterId, apply.beatId, apply.afterId),
+            ) ?? true
           );
-          return true;
         }
 
         /*
@@ -3542,12 +3545,10 @@ function ChangeListTab({
          * 问作者那一下恒 `true`：判定那一层只在线下**没有**节点时才给这一支，没有东西要连带删，框里说不出一件后果。
          */
         if (apply.to === "chapterOutline") {
-          session.setOutlineText("chapter", apply.chapterId, apply.outline);
-          return true;
+          return session.setOutlineText("chapter", apply.chapterId, apply.outline) ?? true;
         }
         if (apply.to === "volumeOutline") {
-          session.setOutlineText("volume", apply.volumeId, apply.outline);
-          return true;
+          return session.setOutlineText("volume", apply.volumeId, apply.outline) ?? true;
         }
         if (apply.to === "storyLineAdd") {
           const position = positionAfterByPosition(planWork.lines, apply.afterId);
@@ -3560,8 +3561,7 @@ function ChangeListTab({
           return true;
         }
         if (apply.to === "storyLineRename") {
-          session.renameStoryLine(apply.id, apply.title);
-          return true;
+          return session.renameStoryLine(apply.id, apply.title) ?? true;
         }
         if (apply.to === "storyLineMove") {
           const order = orderAfter(planWork.lines, apply.id, apply.afterId);
@@ -3570,8 +3570,7 @@ function ChangeListTab({
           return true;
         }
         if (apply.to === "storyLineRemove") {
-          await session.deleteStoryLine(apply.id, () => true);
-          return true;
+          return await session.deleteStoryLine(apply.id, () => true);
         }
         if (apply.to === "volumeAdd") {
           const position = positionAfterByPosition(planWork.volumes, apply.afterId);
@@ -3589,8 +3588,7 @@ function ChangeListTab({
           return true;
         }
         if (apply.to === "volumeRename") {
-          session.renameVolume(apply.volumeId, apply.title);
-          return true;
+          return session.renameVolume(apply.volumeId, apply.title) ?? true;
         }
         if (apply.to === "volumeMove") {
           const order = orderAfter(planWork.volumes, apply.volumeId, apply.afterId);
@@ -3599,8 +3597,7 @@ function ChangeListTab({
           return true;
         }
         if (apply.to === "volumeRemove") {
-          session.deleteVolume(apply.volumeId);
-          return true;
+          return session.deleteVolume(apply.volumeId) ?? true;
         }
 
         // 关系那两条。

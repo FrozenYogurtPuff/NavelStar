@@ -1,7 +1,7 @@
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { emptyWork, work } from "./fixture";
-import { SessionProvider, useSession, type Session } from "./session";
+import { SessionProvider, useSession, type Session, type WriteRefusal } from "./session";
 import type {
   PlanPane,
   SettingView,
@@ -1126,7 +1126,7 @@ describe("SessionProvider · 撤回：墓碑与复原", () => {
     const before = shape();
 
     const stones: (string | null)[] = [];
-    let queued = false;
+    let queued: boolean | WriteRefusal = false;
     await act(async () => {
       queued = await session().deleteChapter("c3", () => true, {
         tombstone: true,
@@ -1304,7 +1304,7 @@ describe("SessionProvider · 撤回：墓碑与复原", () => {
     );
     const session = liveHeld(work);
     const before = session().planWork.chapters;
-    let queued = true;
+    let queued: boolean | WriteRefusal = true;
     await act(async () => {
       queued = await session().deleteChapter("c3", () => false, { tombstone: true });
     });

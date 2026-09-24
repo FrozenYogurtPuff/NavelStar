@@ -566,7 +566,7 @@ export type Session = {
   /** 跳到了、滚过了。消费者吃掉这一号之后调它，跟 `clearWritingTarget` 同一个意思。 */
   clearOutlineTarget: () => void;
   /** 改一段卷纲 / 章纲。空串就是「还没写」。 */
-  setOutlineText: (scope: "volume" | "chapter", id: string, text: string) => void;
+  setOutlineText: (scope: "volume" | "chapter", id: string, text: string) => WriteRefusal | undefined;
   /**
    * 纲目那一栏失焦即提交，理由同 `flushMaterialWrites` / `flushCardWrites`：离开
    * 一个框是一次落库，不是一句「等定时器」的许诺。第三个名字，同一条链。
@@ -823,7 +823,7 @@ export type Session = {
   deleteStoryLine: (
     lineId: string,
     ask: (impact: StoryLineDeleteImpact | null) => boolean,
-  ) => Promise<void>;
+  ) => Promise<boolean | WriteRefusal>;
   /**
    * 建一章，落在**调用方指定的那一卷**的末尾；`volumeId: null` 是「未分卷」那一组。落点的
    * 来由和它的代价写在实现头上。
@@ -846,18 +846,18 @@ export type Session = {
    * 走现成的 `deleteStoryLine`）。id 与槽号由调用方给，建完不切过去；理由写在各自的实现头上。
    */
   addStoryLine: (spec: { id: string; position: number; title: string; color: string }) => void;
-  renameStoryLine: (lineId: string, title: string) => void;
+  renameStoryLine: (lineId: string, title: string) => WriteRefusal | undefined;
   reorderStoryLines: (orderedIds: readonly string[]) => void;
   addVolume: (spec: { id: string; position: number; title: string; outline: string }) => void;
-  renameVolume: (volumeId: string, title: string) => void;
+  renameVolume: (volumeId: string, title: string) => WriteRefusal | undefined;
   reorderVolumes: (orderedIds: readonly string[]) => void;
-  deleteVolume: (volumeId: string) => void;
+  deleteVolume: (volumeId: string) => WriteRefusal | undefined;
   /**
    * 改一章的名字。空标题（`trim` 之后什么都不剩）**在这里就挡掉**：一个请求都不发，
    * 名字也不动。后端 `update_chapter` 里有同一道，两道都要——服务端那道是底线，这
    * 一道是不让作者眼睁睁看着抬头先变成空白、再被一次失败弹回来。
    */
-  renameChapter: (chapterId: string, title: string) => void;
+  renameChapter: (chapterId: string, title: string) => WriteRefusal | undefined;
   /**
    * 挪一章（采纳 / 撤回「挪章」提议）：落进 `volumeId` 那一组，那一组的完整新顺序是
    * `orderedSiblingIds`（含它自己），原样走 `PUT /chapters/{id}/location`。顺序由调用方从
@@ -867,7 +867,7 @@ export type Session = {
     chapterId: string,
     volumeId: string | null,
     orderedSiblingIds: readonly string[],
-  ) => void;
+  ) => WriteRefusal | undefined;
   /**
    * 删一章。四步，顺序不许换：先把等在防抖里的正文 / 章纲发出去，再 `await` 一次
    * 预检拿那四个数，拿到才问作者，作者点头才发 `DELETE`。
@@ -887,7 +887,7 @@ export type Session = {
     chapterId: string,
     ask: (impact: ChapterDeleteImpact | null) => boolean,
     option?: TombstoneWrite,
-  ) => Promise<boolean>;
+  ) => Promise<boolean | WriteRefusal>;
   /**
    * 末位那个 `id` 是给**采纳 agent 提议**这一条路用的：提议在后端生成的那一刻就把
    * 新节点的 ULID 铸好了，同一轮里后面几条提议（「把刚才那个节点的正文改成…」）
@@ -901,8 +901,8 @@ export type Session = {
     id?: string,
   ) => string;
   ensureChildAndDrill: (nodeId: string) => string;
-  reorderPlanNode: (nodeId: string, targetSlot: number) => void;
-  deletePlanNode: (nodeId: string, option?: TombstoneWrite) => void;
+  reorderPlanNode: (nodeId: string, targetSlot: number) => WriteRefusal | undefined;
+  deletePlanNode: (nodeId: string, option?: TombstoneWrite) => WriteRefusal | undefined;
   updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>) => void;
   addTextRef: (nodeId: string, span: NarrativeSpan) => string;
   updateTextRef: (nodeId: string, refId: string, patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>) => void;
@@ -919,7 +919,7 @@ export type Session = {
     chapterId: string,
     text: string,
     edits?: readonly TextEdit[],
-  ) => void;
+  ) => WriteRefusal | undefined;
   setBeatRanges: (updates: readonly BeatRangeUpdate[]) => void;
   addBeat: (chapterId: string, title: string) => string | null;
   renameBeat: (chapterId: string, beatId: string, title: string) => void;
@@ -930,21 +930,21 @@ export type Session = {
    *
    * 不回 id：那一个本来就是调用方给的（同 `addChapter`）。
    */
-  insertBeat: (spec: BeatSeed) => void;
+  insertBeat: (spec: BeatSeed) => WriteRefusal | undefined;
   /**
    * **单个节拍**的范围，走 `PATCH /beats/{id}`（采纳「改节拍范围」与撤回它）。和
    * `setBeatRanges` 不是同一件事，理由写在实现头上。
    */
-  setBeatRange: (beatId: string, range: BeatTextRange | null) => void;
+  setBeatRange: (beatId: string, range: BeatTextRange | null) => WriteRefusal | undefined;
   /**
    * 删一个节拍。撤回「新添节拍」不带墓碑；采纳「删节拍」带（`option` 同 `deleteTimeNode`）。
    */
-  deleteBeat: (beatId: string, option?: TombstoneWrite) => void;
+  deleteBeat: (beatId: string, option?: TombstoneWrite) => WriteRefusal | undefined;
   /**
    * 一章里节拍的完整新顺序（采纳 / 撤回「挪节拍」提议），原样走
    * `PUT /chapters/{id}/beats/order`。`beatIds` 必须恰好是本章全部节拍——由调用方从当前作品现拼。
    */
-  reorderBeats: (chapterId: string, beatIds: readonly string[]) => void;
+  reorderBeats: (chapterId: string, beatIds: readonly string[]) => WriteRefusal | undefined;
   /**
    * 包被整个换掉之后（全局历史版本的「还原」），把新包读回来接上。
    *
@@ -965,9 +965,9 @@ export type Session = {
     id?: string | null,
   ) => string;
   updateTimeNode: (id: string, patch: Partial<Pick<TimeNode, "title" | "description">>) => void;
-  relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => void;
+  relocateTimeNode: (id: string, targetParentId: string | null, targetPosition: number) => WriteRefusal | undefined;
   dissolveFolder: (id: string) => void;
-  deleteTimeNode: (id: string, option?: TombstoneWrite) => void;
+  deleteTimeNode: (id: string, option?: TombstoneWrite) => WriteRefusal | undefined;
 
   /**
    * Concepts and relations share one set of writes. `project()` exists once in
@@ -1189,6 +1189,22 @@ type CardState = { concepts: Concept[]; relations: Relation[] };
  * 把后端记下的墓碑 id 交给 `onTombstone`（回包里没有就是 `null`）。不传就和从前一模一样。
  */
 export type TombstoneWrite = { tombstone?: boolean; onTombstone?: (tombstoneId: string | null) => void };
+
+/**
+ * 写入口看见某个条件、**一笔都没往写入链上放**就回来了——为什么（fe-frozen，CONTROL 2026-09-25）。
+ *
+ * 从前这些地方是一个光杆 `return;`。作者自己打字、拖动时那样没事（屏幕上本来就没变），可提议卡的采纳 / 撤回拿「写入链落定」
+ * 当「写成了」的凭据（`ChangeListPanel` 的 `settleWork`）：链上只要还挂着别的一笔——拆 / 合那一笔（它正是这一章冻着的原因）、
+ * 作者别处还没存的字——那一笔落地就兑现 `true`，于是**一个字没写也记成已采纳**。所以这些入口把「没写」和为什么交回去，接线层
+ * （`VariantAWrite` 的 `applyToWork`）原样往上交，面板不发 PATCH / `…/revert`、在卡上说这一句。
+ *
+ * - `why`：给作者看的那半句，说**此刻**是什么情形（「这一章正在拆分」「这个节拍已经不在了」）。后半句由面板按采纳 / 撤回补。
+ * - `wait`：等一会儿就会好（冻结：拆 / 合存好就解冻）——面板说「等它存好再应用」；`false` 是等也没用。
+ *
+ * 作者自己在界面上操作时调用方照旧不看这个返回值（签名从 `void` 放宽成它，没有调用点要改）。
+ */
+export type WriteRefusal = { readonly why: string; readonly wait: boolean };
+const refuse = (why: string, wait = false): WriteRefusal => ({ why, wait });
 
 const copyTensed = <T extends Tensed>(card: T): T => ({
   ...card,
@@ -2735,7 +2751,7 @@ function SessionState({
   ) => {
     const held = timeNodesRef.current;
     const node = held.find((item) => item.id === id);
-    if (node === undefined) return;
+    if (node === undefined) return refuse("这个时间点已经不在了");
     const moved = moveTimeNode(held, id, targetParentId, targetPosition);
     /**
      * `moveTimeNode` 对「父级不是文件夹」「挪进自己的子树」是**原样返回**，服务端
@@ -2746,7 +2762,13 @@ function SessionState({
      * 所以这一判不会把一次正当的重排当成被拒。
      */
     const placed = moved.find((item) => item.id === id);
-    if (placed === undefined || placed.parentId !== targetParentId) return;
+    if (placed === undefined || placed.parentId !== targetParentId) {
+      // 挪没挪过去还是拿结果判（规则只在 `moveTimeNode` 一处）；这里只替作者说出是哪一种。
+      const parent = targetParentId === null ? undefined : held.find((item) => item.id === targetParentId);
+      if (parent === undefined) return refuse("要挪进的那个文件夹已经不在了");
+      if (parent.kind !== "folder") return refuse("要挪进的那一格不是文件夹");
+      return refuse("要挪进的那个文件夹现在在它自己底下，挪不进去");
+    }
     setTimeNodes(moved);
     /**
      * **目标父级 + 该父级下的完整新顺序**一起给。移动跨 parent，所以它不是纯重排：
@@ -3643,15 +3665,15 @@ function SessionState({
   const deleteStoryLine = async (
     targetLineId: string,
     ask: (impact: StoryLineDeleteImpact | null) => boolean,
-  ): Promise<void> => {
+  ): Promise<boolean | WriteRefusal> => {
     const doomed = storyLinesRef.current.find(
       (line) => line.id === targetLineId,
     );
-    if (doomed === undefined) return;
+    if (doomed === undefined) return refuse("这条故事线已经不在了");
     queue.flush();
 
     const load = await fetchStoryLineDeleteImpact(targetLineId);
-    if (!ask(load.ok ? load.value : null)) return;
+    if (!ask(load.ok ? load.value : null)) return false;
 
     const heldLines = storyLinesRef.current;
     const heldNodes = nodesRef.current;
@@ -3729,6 +3751,7 @@ function SessionState({
       },
       describe: { scope: "故事线", subject: doomed.title, action: "delete" },
     });
+    return true;
   };
 
   /**
@@ -3969,9 +3992,9 @@ function SessionState({
    * `application.after.title == payload.title`（后端 `_check_ordered_owner_application`），这一端动一个字，库里存下的就不是
    * 采纳记录里那一份。空名挡掉（后端提议那一刻已经拒过，这一道是底线）。
    */
-  const renameStoryLine = (targetLineId: string, title: string): void => {
-    if (title.trim() === "") return;
-    if (!storyLinesRef.current.some((line) => line.id === targetLineId)) return;
+  const renameStoryLine = (targetLineId: string, title: string): WriteRefusal | undefined => {
+    if (title.trim() === "") return refuse("线名改不成空的");
+    if (!storyLinesRef.current.some((line) => line.id === targetLineId)) return refuse("这条故事线已经不在了");
     setStoryLines(storyLinesRef.current.map((line) => (line.id === targetLineId ? { ...line, title } : line)));
     storyLineSlot.write({
       send: () => updateStoryLineWrite(targetLineId, { title }),
@@ -4015,9 +4038,9 @@ function SessionState({
   };
 
   /** 给一卷改名（采纳 / 撤回「卷修改」）。名字原样发，理由同 `renameStoryLine`。 */
-  const renameVolume = (targetVolumeId: string, title: string): void => {
-    if (title.trim() === "") return;
-    if (!volumesRef.current.some((volume) => volume.id === targetVolumeId)) return;
+  const renameVolume = (targetVolumeId: string, title: string): WriteRefusal | undefined => {
+    if (title.trim() === "") return refuse("卷名改不成空的");
+    if (!volumesRef.current.some((volume) => volume.id === targetVolumeId)) return refuse("这一卷已经不在了");
     setVolumes(volumesRef.current.map((volume) => (volume.id === targetVolumeId ? { ...volume, title } : volume)));
     volumeSlot.write({
       send: () => updateVolumeWrite(targetVolumeId, { title }),
@@ -4043,10 +4066,11 @@ function SessionState({
    * 删一卷（采纳「卷删除」、撤回「卷新增」）。**只删空卷**：卷里还有章，服务端回 422（`delete_volume`），这里先挡——判定那一层
    * 已经不给这两种情形采纳 / 撤回，这一道是底线，一个请求都不发。先 `queue.flush()`，同 `reorderVolumes`。
    */
-  const deleteVolume = (targetVolumeId: string): void => {
+  const deleteVolume = (targetVolumeId: string): WriteRefusal | undefined => {
     const doomed = volumesRef.current.find((volume) => volume.id === targetVolumeId);
-    if (doomed === undefined) return;
-    if (chaptersRef.current.some((chapter) => chapter.volumeId === targetVolumeId)) return;
+    if (doomed === undefined) return refuse("这一卷已经不在了");
+    const held = chaptersRef.current.filter((chapter) => chapter.volumeId === targetVolumeId).length;
+    if (held > 0) return refuse(`这一卷里现在有 ${held} 章，卷只能空着的时候删`);
     queue.flush();
     const without = (held: readonly Volume[]) =>
       reorderById(
@@ -4107,11 +4131,11 @@ function SessionState({
    * 到 `chapter.version`（`manuscript.py` 的 `update_chapter`）。本地跟着推一格，
    * 下一次存正文就会拿着一个服务端没见过的号去撞乐观锁。
    */
-  const renameChapter = (targetChapterId: string, rawTitle: string): void => {
+  const renameChapter = (targetChapterId: string, rawTitle: string): WriteRefusal | undefined => {
     const title = normalizeChapterTitle(rawTitle);
-    if (title === "") return;
+    if (title === "") return refuse("章名改不回「没有名字」");
     const current = chaptersRef.current;
-    if (!current.some((chapter) => chapter.id === targetChapterId)) return;
+    if (!current.some((chapter) => chapter.id === targetChapterId)) return refuse("这一章已经不在了");
     setChapters(
       current.map((chapter) =>
         chapter.id === targetChapterId ? { ...chapter, title } : chapter,
@@ -4150,9 +4174,9 @@ function SessionState({
     targetChapterId: string,
     volumeId: string | null,
     orderedSiblingIds: readonly string[],
-  ): void => {
+  ): WriteRefusal | undefined => {
     const chapter = chaptersRef.current.find((item) => item.id === targetChapterId);
-    if (chapter === undefined) return;
+    if (chapter === undefined) return refuse("这一章已经不在了");
     queue.flush();
     const order = [...orderedSiblingIds];
     setChapters(relocateChapterIn(chaptersRef.current, targetChapterId, volumeId, order));
@@ -4186,11 +4210,12 @@ function SessionState({
     targetChapterId: string,
     ask: (impact: ChapterDeleteImpact | null) => boolean,
     option: TombstoneWrite = {},
-  ): Promise<boolean> => {
+  ): Promise<boolean | WriteRefusal> => {
     const doomed = chaptersRef.current.find(
       (chapter) => chapter.id === targetChapterId,
     );
-    if (doomed === undefined) return false;
+    // 章不在了不是「作者取消」：~~同回 `false`~~，撤回那条路拿 `false` 当不了「没写」（它不看这个值，fe-frozen 清点表）。
+    if (doomed === undefined) return refuse("这一章已经不在了");
     queue.flush();
 
     const load = await fetchChapterDeleteImpact(targetChapterId);
@@ -4347,9 +4372,9 @@ function SessionState({
     return childNodes[0].id;
   };
 
-  const reorderPlanNode = (targetNodeId: string, targetSlot: number) => {
+  const reorderPlanNode = (targetNodeId: string, targetSlot: number): WriteRefusal | undefined => {
     const target = nodesRef.current.find((node) => node.id === targetNodeId);
-    if (!target) return;
+    if (!target) return refuse("这条计划节点已经不在了");
     const moved = moveSiblingNode(nodesRef.current, targetNodeId, targetSlot);
     setPlanNodes(moved);
     /**
@@ -4387,9 +4412,9 @@ function SessionState({
     });
   };
 
-  const deletePlanNode = (targetNodeId: string, option: TombstoneWrite = {}) => {
+  const deletePlanNode = (targetNodeId: string, option: TombstoneWrite = {}): WriteRefusal | undefined => {
     const target = nodesRef.current.find((node) => node.id === targetNodeId);
-    if (!target) return;
+    if (!target) return refuse("这条计划节点已经不在了");
     // 这棵子树上可能还压着没发出去的标题 / 正文编辑。不先发就成了「先删后写」，
     // 那一笔回来是 404——顺序不对，不是内容不对（规格 2.4，同 `deleteMaterial`）。
     queue.flush();
@@ -4509,7 +4534,10 @@ function SessionState({
     text: string,
   ) => {
     const slotKey = scope === "volume" ? "volumes" : "chapters";
-    if (scope === "chapter" && isFrozen(targetId)) return;
+    if (scope === "chapter") {
+      const frozen = frozenRefusal(targetId);
+      if (frozen !== undefined) return frozen;
+    }
     if (scope === "chapter") {
       outlineEditsRef.current = {
         ...outlineEditsRef.current,
@@ -5268,9 +5296,9 @@ function SessionState({
    * see, open, nor delete — and one that would come back to life if the id
    * were ever handed out again.
    */
-  const deleteTimeNode = (id: string, option: TombstoneWrite = {}) => {
+  const deleteTimeNode = (id: string, option: TombstoneWrite = {}): WriteRefusal | undefined => {
     const held = timeNodesRef.current;
-    if (!held.some((node) => node.id === id)) return;
+    if (!held.some((node) => node.id === id)) return refuse("这个时间点已经不在了");
     /**
      * 这棵子树上可能还压着没发出去的标题 / 描述编辑。不先发就成了「先删后写」，
      * 那一笔回来是 404——顺序不对，不是内容不对（规格 2.4，同 `deletePlanNode`）。
@@ -5494,18 +5522,38 @@ function SessionState({
    * 解冻挂在写入链的 `settled` 上：成了、失败回滚了、排到时 epoch 对不上没发，都要放开。
    */
   const isFrozen = (targetChapterId: string): boolean => frozenRef.current[targetChapterId] !== undefined;
-  const beatFrozen = (targetBeatId: string): boolean =>
-    Object.entries(beatsByChapterRef.current).some(
+  /**
+   * 冻着的那几章各自在做什么，给作者的那半句（`WriteRefusal.why`，fe-frozen）。和 `frozenChapters` 分开记：那一份是创作页抬头
+   * 那一行（「正在拆这一章…」，省略号结尾、说的是进行中），这一份要接「，等它存好再应用。」。
+   */
+  const frozenWhyRef = useRef<Record<string, string>>({});
+  /** 这一章冻着就回「没写」（等它存好就好）；没冻回 `undefined`。 */
+  const frozenRefusal = (targetChapterId: string): WriteRefusal | undefined => {
+    if (!isFrozen(targetChapterId)) return undefined;
+    return refuse(frozenWhyRef.current[targetChapterId] ?? "这一章正在拆分 / 合并", true);
+  };
+  /** 同上，按节拍找它所在的那一章。 */
+  const beatFrozenRefusal = (targetBeatId: string): WriteRefusal | undefined => {
+    const holder = Object.entries(beatsByChapterRef.current).find(
       ([holderId, beats]) => isFrozen(holderId) && beats.some((beat) => beat.id === targetBeatId),
     );
-  const freezeChapters = (ids: readonly string[], note: string) => {
+    return holder === undefined ? undefined : frozenRefusal(holder[0]);
+  };
+  const beatFrozen = (targetBeatId: string): boolean => beatFrozenRefusal(targetBeatId) !== undefined;
+  const freezeChapters = (ids: readonly string[], note: string, why: string) => {
     frozenRef.current = { ...frozenRef.current, ...Object.fromEntries(ids.map((id) => [id, note])) };
+    frozenWhyRef.current = { ...frozenWhyRef.current, ...Object.fromEntries(ids.map((id) => [id, why])) };
     setFrozenChapters(frozenRef.current);
   };
   const thawChapters = (ids: readonly string[]) => {
     const next = { ...frozenRef.current };
-    for (const id of ids) delete next[id];
+    const nextWhy = { ...frozenWhyRef.current };
+    for (const id of ids) {
+      delete next[id];
+      delete nextWhy[id];
+    }
     frozenRef.current = next;
+    frozenWhyRef.current = nextWhy;
     setFrozenChapters(next);
   };
 
@@ -5570,7 +5618,7 @@ function SessionState({
     if (chapter === undefined) return false;
     queue.flush();
     const since = editMarks();
-    freezeChapters([targetChapterId], "正在拆这一章…");
+    freezeChapters([targetChapterId], "正在拆这一章…", "这一章正在拆分");
     let change: ChapterStructureChange | null = null;
     queue.write({
       send: async () => {
@@ -5602,7 +5650,7 @@ function SessionState({
     const [holderId] = holder;
     queue.flush();
     const since = editMarks();
-    freezeChapters([holderId], "正在拆这个节拍…");
+    freezeChapters([holderId], "正在拆这个节拍…", "这一章里正在拆节拍");
     let change: BeatStructureChange | null = null;
     queue.write({
       send: async () => {
@@ -5639,7 +5687,7 @@ function SessionState({
     const kept = chaptersRef.current.find((item) => item.id === body.keepChapterId);
     queue.flush();
     const since = editMarks();
-    freezeChapters(participants, "正在合并这几章…");
+    freezeChapters(participants, "正在合并这几章…", "这一章正在合并");
     let change: ChapterStructureChange | null = null;
     queue.write({
       send: async () => {
@@ -5669,7 +5717,7 @@ function SessionState({
     const [holderId] = holder;
     queue.flush();
     const since = editMarks();
-    freezeChapters([holderId], "正在合并这几个节拍…");
+    freezeChapters([holderId], "正在合并这几个节拍…", "这一章里正在合并节拍");
     let change: BeatStructureChange | null = null;
     queue.write({
       send: async () => {
@@ -5702,7 +5750,7 @@ function SessionState({
     queue.flush();
     const since = editMarks();
     const participants = isChapterShaped(after) ? after.chapters.map((row) => row.id) : [after.chapterId];
-    freezeChapters(participants, "正在撤回…");
+    freezeChapters(participants, "正在撤回…", "这一章正在撤回上一次拆分 / 合并");
     let restored: Structure | null = null;
     queue.write({
       send: async () => {
@@ -6586,8 +6634,9 @@ function SessionState({
       timeNodeId,
       setTimeNodeId,
       setDraftText: (targetChapterId, text, edits) => {
-        // 拆 / 合在路上：这一章冻结，打进来的字不收（见 `freezeChapters`）。
-        if (isFrozen(targetChapterId)) return;
+        // 拆 / 合在路上：这一章冻结，打进来的字不收（见 `freezeChapters`）。采纳那条路要知道这一笔没写（`WriteRefusal`）。
+        const frozen = frozenRefusal(targetChapterId);
+        if (frozen !== undefined) return frozen;
         const chapter = chaptersRef.current.find(
           (item) => item.id === targetChapterId,
         );
@@ -6678,6 +6727,12 @@ function SessionState({
         // 正文与它带着挪动的那组范围是同一个 job：打字让末尾跟随的节拍一路长长，
         // 两者分开发就会有一瞬间「范围超出已存正文」——服务端会当场判越界。
         writeManuscript(targetChapterId, true);
+        /*
+          章不在本地那一份里（比如删掉之后、撤回的复原还在路上）：草稿照记——复原落地时 `landChapterRows` 要留住这几个字
+          （`session.test.tsx`「删章 · 撤回：往返期间在这一章上敲的字还在」）——可 `writeManuscript` 在「章不在」那一句就
+          回来了，这一刻一笔没发。作者打字不看这个返回值；采纳那条路要知道（fe-frozen 清点表）。
+        */
+        return chapter === undefined ? refuse("这一章已经不在了") : undefined;
       },
       setBeatRanges: (updates) => {
         if (updates.length === 0) return;
@@ -6885,7 +6940,8 @@ function SessionState({
        * 对着同一份。
        */
       insertBeat: (spec) => {
-        if (isFrozen(spec.chapterId)) return;
+        const frozen = frozenRefusal(spec.chapterId);
+        if (frozen !== undefined) return frozen;
         queue.flush();
         const beat: Beat = {
           id: spec.id,
@@ -6944,11 +7000,13 @@ function SessionState({
        * 已确认值对一次账、把对不上的章重排一次整组范围——和作者拖范围没存住是同一条路，不另开。
        */
       setBeatRange: (targetBeatId, range) => {
-        if (beatFrozen(targetBeatId)) return;
+        const frozen = beatFrozenRefusal(targetBeatId);
+        if (frozen !== undefined) return frozen;
         queue.flush();
         const change = (beat: Beat) => ({ ...beat, range });
-        if (!patchBeat(targetBeatId, change)) return;
+        if (!patchBeat(targetBeatId, change)) return refuse("这个节拍已经不在了");
         writeBeatPatch(targetBeatId, { range }, change);
+        return undefined;
       },
       /**
        * 删一个节拍。两个调用点：撤回一条「新添节拍」（§5.2，不带墓碑）、采纳一条「删节拍」
@@ -6960,11 +7018,12 @@ function SessionState({
        * 压着的范围没发出去，墓碑里记的就是旧范围，撤回放回去的也是旧的。
        */
       deleteBeat: (targetBeatId, option = {}) => {
-        if (beatFrozen(targetBeatId)) return;
+        const frozen = beatFrozenRefusal(targetBeatId);
+        if (frozen !== undefined) return frozen;
         const found = Object.entries(beatsByChapterRef.current).find(([, beats]) =>
           beats.some((beat) => beat.id === targetBeatId),
         );
-        if (found === undefined) return;
+        if (found === undefined) return refuse("这个节拍已经不在了");
         const [holderId, beats] = found;
         queue.flush();
         const name = beatLabel(targetBeatId);
@@ -7002,7 +7061,8 @@ function SessionState({
        * 已存的节拍校验这一组是不是全的。不动选中：挪动不删任何节拍。
        */
       reorderBeats: (targetChapterId, beatIds) => {
-        if (isFrozen(targetChapterId)) return;
+        const frozen = frozenRefusal(targetChapterId);
+        if (frozen !== undefined) return frozen;
         const order = [...beatIds];
         const rank = new Map(order.map((id, position) => [id, position] as const));
         const reorder = (held: readonly Beat[]): Beat[] =>
