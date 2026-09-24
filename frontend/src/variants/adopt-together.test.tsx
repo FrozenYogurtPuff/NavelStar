@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChangeListPanel } from "../agent/ChangeListPanel";
 import { decideCard, type LiveDeckHandle } from "../agent/cardDecisions";
@@ -275,10 +275,20 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
       />,
     );
     await screen.findByRole("button", { name: TOGETHER });
-    const handle = handles.get("b");
-    expect(handle?.adopt).not.toBeNull();
+    /*
+      **卡上那颗按钮画出来，和它登记给胶囊，是两拍**：按钮在那一次提交里就进了 DOM，登记在那次提交之后才跑的 effect 里（`LiveDeckSlot`）。
+      `findByRole` 看见按钮就回来（它盯的是 DOM 变化），testing-library 再垫一个 `setTimeout(0)`；React 那一拍 effect 排在调度器
+      自己的任务里，平时抢在前面，满负载时两者先后会翻——那时表里还没有 `b`（或者还是上一次提交登记的那一只）。~~取到就用、
+      `expect(handle?.adopt).not.toBeNull()`~~：`undefined` 也过得了这一句，`adopt?.()` 什么都不调，红在下面「调了 1 次」上。
 
-    handle?.adopt?.();
+      所以等登记**真到了**再取：表里的 `b` 带着一只能调的 `adopt`；再让 React 把手上的活做完（`act`），表里那一只就是眼前这张卡
+      同一次提交登记的——下面「两处递的是同一双手」比的才是同一次渲染的手。
+    */
+    await waitFor(() => expect(handles.get("b")?.adopt).toEqual(expect.any(Function)));
+    await act(async () => undefined);
+    const handle = handles.get("b") as LiveDeckHandle;
+
+    handle.adopt?.();
     expect(vi.mocked(decideCard)).toHaveBeenCalledTimes(1);
     const fromCapsule = vi.mocked(decideCard).mock.calls[0];
     expect(fromCapsule[1]).toMatchObject({ id: "b" });
