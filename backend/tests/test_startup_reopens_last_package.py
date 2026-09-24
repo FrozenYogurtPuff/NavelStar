@@ -1,0 +1,108 @@
+"""A restart reopens the book the author had open, and only when that is safe.
+
+`uvicorn --reload` restarts the process whenever a watched file changes; the
+selected package lived only in process memory, so every restart dropped it and
+`/work` answered 409 until the author picked the book again. A restart here is
+a fresh `create_app()` entered as a context manager, which runs its startup the
+way uvicorn does.
+"""
+from __future__ import annotations
+
+import shutil
+import sqlite3
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+
+from backend.app import create_app
+from backend.settings import user_settings
+from backend.storage import CURRENT_SCHEMA_VERSION, create_package, sample_seed
+
+
+def _works(tmp_path: Path) -> Path:
+    # conftest points NAVELSTAR_WORKS_HOME / NAVELSTAR_CONFIG_HOME into tmp_path.
+    root = tmp_path / "works"
+    root.mkdir()
+    return root
+
+
+def _select(name: str) -> None:
+    with TestClient(create_app()) as client:
+        assert client.post("/packages/select", json={"name": name}).status_code == 200
+
+
+def _back_to_previous_schema(package: Path) -> None:
+    """Make a fresh package look like one written by the previous build."""
+    assert CURRENT_SCHEMA_VERSION == 8, "rewrite this for the new latest migration"
+    conn = sqlite3.connect(package / "work.sqlite3")
+    with conn:
+        conn.execute("DROP TABLE chapter_summary")
+        conn.execute("DELETE FROM schema_migration WHERE version=8")
+        conn.execute("UPDATE work SET schema_version=7 WHERE id=1")
+    conn.close()
+
+
+def _snapshot(package: Path) -> dict[str, bytes | None]:
+    return {
+        str(path.relative_to(package)): path.read_bytes() if path.is_file() else None
+        for path in sorted(package.rglob("*"))
+    }
+
+
+def test_a_restart_reopens_the_book_the_author_selected(tmp_path: Path) -> None:
+    root = _works(tmp_path)
+    create_package(root / "one.navelstar", {**sample_seed(), "title": "第一部"})
+    create_package(root / "two.navelstar", {**sample_seed(), "title": "第二部"})
+    _select("two.navelstar")
+
+    with TestClient(create_app()) as client:
+        work = client.get("/work")
+        listed = client.get("/packages").json()
+
+    assert work.status_code == 200
+    assert work.json()["title"] == "第二部"
+    assert listed["current"] == "two.navelstar"
+
+
+def test_a_restart_leaves_a_book_that_needs_migration_for_the_author_to_open(tmp_path: Path) -> None:
+    root = _works(tmp_path)
+    old = root / "old.navelstar"
+    create_package(old, {**sample_seed(), "title": "旧书"})
+    _back_to_previous_schema(old)
+    _select("old.navelstar")
+    before = _snapshot(old)
+
+    with TestClient(create_app()) as client:
+        refused = client.get("/work")
+
+    assert refused.status_code == 409
+    assert refused.json()["error"] == "no_package_selected"
+    assert _snapshot(old) == before
+    assert user_settings()["lastPackage"] == "old.navelstar"
+
+    # Opening it is the author's step, and it is the one that migrates the book.
+    with TestClient(create_app()) as client:
+        assert client.post("/packages/select", json={"name": "old.navelstar"}).status_code == 200
+        assert client.get("/work").status_code == 200
+    assert _snapshot(old) != before
+
+    # Once it is current, a restart reopens it like any other book.
+    with TestClient(create_app()) as client:
+        work = client.get("/work")
+    assert work.status_code == 200
+    assert work.json()["title"] == "旧书"
+
+
+def test_a_restart_forgets_a_book_that_is_gone(tmp_path: Path) -> None:
+    root = _works(tmp_path)
+    create_package(root / "gone.navelstar", sample_seed())
+    _select("gone.navelstar")
+    shutil.rmtree(root / "gone.navelstar")
+
+    with TestClient(create_app()) as client:
+        response = client.get("/work")
+
+    assert response.status_code == 409
+    assert response.json()["error"] == "no_package_selected"
+    assert "lastPackage" not in user_settings()
+    assert not (root / "gone.navelstar").exists()

@@ -40,6 +40,8 @@ Python files and functions are snake_case. JSON keys stay camelCase because they
 
 `create_app(default_package)` holds the default package as **runtime app state**, not a module-level constant, and `GET /work?package=/path/书.navelstar` selects another package per request (design 2.1). Storage functions always take the package path as an argument. `backend/tests/test_package.py::test_the_open_package_is_a_runtime_argument_not_a_global` holds this.
 
+Without a package argument, startup (the `reopen_last_package` lifespan, so every `uvicorn --reload` restart too) reopens the user settings' `lastPackage`, which `POST /packages/select` writes. It reopens only a package still under the works root **and already at `CURRENT_SCHEMA_VERSION`**, probed read-only by `package_schema_version`: an older package would be migrated on first read, and that write is the author's to start by selecting it. A record whose package is gone is cleared. This runs at startup, never at import, so pytest collection cannot touch the author's settings. `backend/tests/test_startup_reopens_last_package.py` holds the three cases.
+
 ```bash
 python3 -m backend path/to/作品.navelstar --port 8000
 curl -s http://127.0.0.1:8000/work

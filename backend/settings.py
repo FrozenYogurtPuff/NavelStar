@@ -87,6 +87,14 @@ def save_last_package(name: str) -> None:
     _write(user_settings_path(), _canonical_settings(existing, _profile_list(existing)))
 
 
+def clear_last_package() -> None:
+    """Forget the last selected package; a missing record is left untouched."""
+    existing = user_settings()
+    if existing.pop("lastPackage", None) is None:
+        return
+    _write(user_settings_path(), _canonical_settings(existing, _profile_list(existing)))
+
+
 def package_settings_path(package: str | Path) -> Path:
     return Path(package).expanduser() / "settings.json"
 

@@ -377,6 +377,19 @@ def load_package_detail(package_path: str | Path) -> dict[str, Any]:
     }
 
 
+def package_schema_version(package_path: str | Path) -> int:
+    """Read a package's schema version without migrating, writing or creating anything."""
+    root = _package_root(package_path)
+    db_path = root / DB_FILENAME
+    if not root.is_dir() or not db_path.is_file():
+        raise PackageNotFoundError("no readable package database")
+    with _readonly_database(db_path) as conn:
+        row = conn.execute("SELECT schema_version FROM work WHERE id=1").fetchone()
+    if row is None:
+        raise PackageError("package has no work record")
+    return int(row[0])
+
+
 def connect(package_path: str | Path) -> sqlite3.Connection:
     """Open an existing package, migrating it forward if needed."""
     conn = _open_connection(package_db_path(package_path))

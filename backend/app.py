@@ -7,6 +7,8 @@ import json
 import logging
 import os
 import sqlite3
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Any, Literal, cast
 from urllib.parse import quote
@@ -151,6 +153,7 @@ from .response_models import (
 from .search import DEFAULT_SEARCH_LIMIT, MAX_SEARCH_RESULTS, search_work
 from .settings import (
     ModelUnavailableError,
+    clear_last_package,
     save_last_package,
     save_works_root,
     user_settings,
@@ -158,6 +161,7 @@ from .settings import (
     works_root_setting,
 )
 from .storage import (
+    CURRENT_SCHEMA_VERSION,
     PACKAGE_SUFFIX,
     FutureSchemaError,
     NotFoundError,
@@ -167,6 +171,7 @@ from .storage import (
     load_package_detail,
     load_work,
     package_db_path,
+    package_schema_version,
 )
 from .timeline import (
     DuplicateTimeNodeError,
@@ -616,10 +621,13 @@ class NoPackageSelectedError(Exception):
     """The process is running without a currently selected work package."""
 
 
-def startup_package(explicit: str | Path | None = None) -> Path | None:
-    """Resolve an explicit package or the last package saved under works root."""
-    if explicit is not None:
-        return Path(explicit).expanduser()
+def startup_package() -> Path | None:
+    """Resolve the last package saved under works root, if it can open unattended.
+
+    A package at an older schema is left for the author to select: opening it
+    migrates it, and that write is theirs to start. A record whose package is
+    gone is cleared.
+    """
     stored = user_settings().get("lastPackage")
     if not isinstance(stored, str) or not stored:
         return None
@@ -627,11 +635,36 @@ def startup_package(explicit: str | Path | None = None) -> Path | None:
     candidate = (root / stored).resolve()
     if candidate.parent != root:
         return None
+    log = logging.getLogger(__name__)
     try:
-        package_db_path(candidate)
-    except PackageError:
+        version = package_schema_version(candidate)
+    except PackageNotFoundError:
+        clear_last_package()
+        log.info("startup: last package is gone; cleared the record")
+        return None
+    except (PackageError, OSError, sqlite3.Error) as exc:
+        log.warning("startup: last package not reopened reason=%s", type(exc).__name__)
+        return None
+    if version != CURRENT_SCHEMA_VERSION:
+        log.info(
+            "startup: last package not reopened schema_version=%s current=%s",
+            version,
+            CURRENT_SCHEMA_VERSION,
+        )
         return None
     return candidate
+
+
+@asynccontextmanager
+async def reopen_last_package(app: FastAPI) -> AsyncIterator[None]:
+    """Runs at server startup, including every `uvicorn --reload` restart.
+
+    Not at import: importing this module (pytest collection does) must never
+    read or clear the author's settings.
+    """
+    if app.state.default_package is None:
+        app.state.default_package = startup_package()
+    yield
 
 
 def create_app(default_package: str | Path | None = None) -> FastAPI:
@@ -639,6 +672,7 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         title="NavelStar Backend",
         version="0.1.0",
         dependencies=[Depends(package_generation_guard), Depends(history_write_guard)],
+        lifespan=reopen_last_package,
     )
     app.state.default_package = Path(default_package).expanduser() if default_package else None
     app.state.package_generation = 0
@@ -1604,7 +1638,7 @@ def main() -> None:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", default=8000, type=int)
     args = parser.parse_args()
-    uvicorn.run(create_app(startup_package(args.package)), host=args.host, port=args.port)
+    uvicorn.run(create_app(args.package), host=args.host, port=args.port)
 
 
 app = create_app()
