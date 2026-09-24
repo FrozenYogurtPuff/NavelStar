@@ -814,48 +814,61 @@ function FoldedRow({
       data-proposal-group={sameSpot ? undefined : kind.category}
       data-proposal-same-spot={sameSpot ? "" : undefined}
       data-proposal-group-members={members}
-      // 折着时下面露出两层卡边（最深那层探出 8px），下边距跟着多留一截，不压到下一段。
-      className={open ? "my-2.5" : "mb-4 mt-2.5"}
+      className="my-2.5"
     >
-      <div className="relative">
-        {/*
-          **叠影**（作者 2026-09-23：「这个卡片背后有stack感UI，表示这是一系列卡片的collection」）：后面错开露出两层卡边，一层比一层
-          窄、低、淡，纯 CSS。只在折着时画——展开之后那几张卡就摊在下面，再叠就是在说「还有没摊开的」。
-        */}
-        {!open && (
-          <>
-            <div
-              aria-hidden="true"
-              data-collection-stack=""
-              className="absolute inset-x-4 -bottom-2 top-4 rounded-xl border border-[#e8e1d9] bg-[#f1ece4]"
-            />
-            <div
-              aria-hidden="true"
-              data-collection-stack=""
-              className="absolute inset-x-2 -bottom-1 top-2 rounded-xl border border-[#e8e1d9] bg-[#f5f1ea]"
-            />
-          </>
-        )}
-        <div data-collection-card="" className="relative rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3">
-          {summary}
-          {/*
-            展开那颗挪到右上角，一个 chevron（作者 2026-09-23：「展开按钮改到右上角，点击可以展开」）。~~卡底下一行「展开这 N 条 / 展开这
-            N 次单独修改」~~：字挪进 `aria-label`，两种行说法统一（「同一处」那一行照同一个合成卡样子）。
-          */}
-          <button
-            type="button"
-            data-collection-toggle=""
-            aria-expanded={open}
-            aria-label={open ? "收起" : `展开这 ${count} 条`}
-            title={open ? "收起" : `展开这 ${count} 条`}
-            onClick={() => {
-              if (open) willCollapse();
-              setOpen(!open);
-            }}
-            className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md text-[#a79b8d] transition hover:bg-[#efe8de] hover:text-[#5a5149]"
+      {/*
+        **叠影从右上角露出来**（作者 2026-09-24：「合并状态的时候右上角可加一些堆叠效果和阴影，提示这是很多张卡片的堆叠」）。
+        ~~往下错开、从卡片底边露出两层卡边~~（2026-09-23 那一版）。
+
+        - 只在折着时画：展开之后摆的是真卡片，这一格就是一张普通的外框，不再暗示一叠、也不带阴影。
+        - 后面两层往右上错开：第一层右移、上移 4px，第二层 8px；一层比一层浅（底色、描边都退一档），也窄、矮一点（左边、底边往里收），
+          露出来的只有右上那一角。两层都 `pointer-events-none`，排在主卡前面（主卡 `relative`、后画，压在它们上面）——右上角那颗
+          chevron 和每一行照旧点得到。
+        - **错开的那 8px 在这一格里面让出来**（折着时 `pt-2 pr-2`）：侧栏拖到最窄（260px）也不会被叠影撑出横向滚动条。
+        - 阴影有层次：主卡最实，后面两层一层比一层淡；颜色照仓里既有的暖棕 `rgba(73,58,43,…)`。项目没有暗色模式，不另配一套。
+      */}
+      <div className={open ? "relative" : "relative pr-2 pt-2"}>
+        <div className="relative">
+          {!open && (
+            <>
+              <div
+                aria-hidden="true"
+                data-collection-stack="back"
+                className="pointer-events-none absolute -right-2 -top-2 bottom-3 left-4 rounded-xl border border-[#eee7de] bg-[#f5f1ea] shadow-[0_1px_3px_rgba(73,58,43,0.05)]"
+              />
+              <div
+                aria-hidden="true"
+                data-collection-stack="front"
+                className="pointer-events-none absolute -right-1 -top-1 bottom-1.5 left-2 rounded-xl border border-[#e8e1d9] bg-[#f1ece4] shadow-[0_1px_3px_rgba(73,58,43,0.08)]"
+              />
+            </>
+          )}
+          <div
+            data-collection-card=""
+            className={`relative rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3 ${
+              open ? "" : "shadow-[0_1px_2px_rgba(73,58,43,0.08),0_4px_12px_-4px_rgba(73,58,43,0.16)]"
+            }`}
           >
-            <Chevron open={open} />
-          </button>
+            {summary}
+            {/*
+              展开那颗挪到右上角，一个 chevron（作者 2026-09-23：「展开按钮改到右上角，点击可以展开」）。~~卡底下一行「展开这 N 条 / 展开这
+              N 次单独修改」~~：字挪进 `aria-label`，两种行说法统一（「同一处」那一行照同一个合成卡样子）。
+            */}
+            <button
+              type="button"
+              data-collection-toggle=""
+              aria-expanded={open}
+              aria-label={open ? "收起" : `展开这 ${count} 条`}
+              title={open ? "收起" : `展开这 ${count} 条`}
+              onClick={() => {
+                if (open) willCollapse();
+                setOpen(!open);
+              }}
+              className="absolute right-2 top-2 flex h-7 w-7 items-center justify-center rounded-md text-[#a79b8d] transition hover:bg-[#efe8de] hover:text-[#5a5149]"
+            >
+              <Chevron open={open} />
+            </button>
+          </div>
         </div>
       </div>
       {open && (

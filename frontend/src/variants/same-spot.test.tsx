@@ -177,8 +177,14 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     expect(row.querySelector("[data-proposal-group-status]")?.textContent).toBe("3 条待处理");
 
     expect(toggle(row)).toHaveAccessibleName("展开这 3 条");
+    // 同一处那一行同样是一叠：叠影从右上角露出来（作者 2026-09-24），展开之后没有。
+    const layers = [...row.querySelectorAll<HTMLElement>("[data-collection-stack]")];
+    expect(layers).toHaveLength(2);
+    expect(layers[0]).toHaveClass("-right-2", "-top-2");
+    expect(layers[1]).toHaveClass("-right-1", "-top-1");
     fireEvent.click(toggle(row));
     await waitFor(() => expect(card(row, "c")).not.toBeNull());
+    expect(row.querySelectorAll("[data-collection-stack]")).toHaveLength(0);
     const steps = ["a", "b", "c"].map((id) => card(row, id) as HTMLElement);
     // 同一张卡：抬头「类名：标题名」、依据、「应用」都在。
     for (const [index, step] of steps.entries()) {

@@ -296,6 +296,52 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     expect(order).toEqual(["row:资料新增", "t1", "k1"]);
   });
 
+  /*
+    作者 2026-09-24：「合并状态的时候右上角可加一些堆叠效果和阴影，提示这是很多张卡片的堆叠」。~~往下错开、从卡片底边露出两层~~。
+    jsdom 不排版，问的是那一组类：两层都往右上错开（`-right-*` `-top-*`，一层比一层远），不往下（没有 `-bottom-*`）；不挡点击；排在
+    主卡前面（主卡后画、压在上面，chevron 在主卡里）。真浏览器里量位置、量点不点得到、量 260px 下有没有横向滚动：
+    `e2e/collection-stack.spec.ts`。
+  */
+  it("折着时叠影从右上角露出来、带阴影，chevron 在最上面点得到；展开之后是一张普通外框，没有叠影也没有阴影", async () => {
+    stub(oneRoundOfFive());
+    open();
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    const row = () => groupRows()[0];
+    await waitFor(() => expect(row().querySelector("[data-proposal-group-summary]")).not.toBeNull());
+
+    const layers = [...row().querySelectorAll<HTMLElement>("[data-collection-stack]")];
+    expect(layers.map((layer) => layer.dataset.collectionStack)).toEqual(["back", "front"]);
+    // 往右上错开，后面那层更远。
+    expect(layers[0]).toHaveClass("-right-2", "-top-2");
+    expect(layers[1]).toHaveClass("-right-1", "-top-1");
+    for (const layer of layers) {
+      expect([...layer.classList].some((name) => name.startsWith("-bottom-"))).toBe(false);
+      expect(layer).toHaveClass("pointer-events-none");
+      expect(layer).toHaveAttribute("aria-hidden", "true");
+      expect([...layer.classList].some((name) => name.startsWith("shadow-"))).toBe(true);
+    }
+    // 后面那层更浅：底色退一档（#f5f1ea 比前面那层的 #f1ece4 浅）。
+    expect(layers[0]).toHaveClass("bg-[#f5f1ea]");
+    expect(layers[1]).toHaveClass("bg-[#f1ece4]");
+    // 主卡排在两层后面（后画、压在上面），自己带阴影；错开的那 8px 在这一格里面让出来。
+    const main = row().querySelector<HTMLElement>("[data-collection-card]") as HTMLElement;
+    for (const layer of layers) {
+      expect(layer.compareDocumentPosition(main) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect([...main.classList].some((name) => name.startsWith("shadow-"))).toBe(true);
+    expect(main.parentElement?.parentElement).toHaveClass("pr-2", "pt-2");
+    // chevron 在主卡里，点得到。
+    expect(main).toContainElement(toggle(row()));
+    fireEvent.click(toggle(row()));
+    await waitFor(() => expect(card("m1")).not.toBeNull());
+
+    // 展开：没有叠影、主卡不带阴影、不再让那 8px。
+    expect(row().querySelectorAll("[data-collection-stack]")).toHaveLength(0);
+    const flat = row().querySelector<HTMLElement>("[data-collection-card]") as HTMLElement;
+    expect([...flat.classList].some((name) => name.startsWith("shadow-"))).toBe(false);
+    expect(flat.parentElement?.parentElement).not.toHaveClass("pr-2");
+  });
+
   it("展开之后是今天那几张卡：同一个组件、同一份 props，和没合的那一张一个样", async () => {
     stub(oneRoundOfFive());
     open();
