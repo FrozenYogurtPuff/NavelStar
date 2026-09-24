@@ -309,6 +309,11 @@ function mount(
      * 没动**。这一支记的是 `seen.refused`，不是 `seen.applied`。
      */
     applyRefused?: boolean;
+    /**
+     * `applyToWork` 回了 `true`，链上、合并器里却什么都没有：`settleWork` 同步交回 `null`（比如改章名时那一章已经不在了，
+     * `renameChapter` 找不到它直接 return）。
+     */
+    wroteNothing?: boolean;
     /** 作者做了决定且记上了（导航条的琥珀点靠它重读，B4 / D25）。 */
     onDecision?: () => void;
     /** 撤回判定那一侧的作品。不给就是 `NO_UNDO_WORK`。 */
@@ -396,6 +401,7 @@ function mount(
         }}
         settleWork={() => {
           seen.flushes += 1;
+          if (options.wroteNothing === true) return null;
           return new Promise<boolean>((resolve) => waiting.push(resolve));
         }}
         saveStatus={status}
@@ -1058,8 +1064,23 @@ describe("面板 · 清单不许撒谎", () => {
     expect(seen.applied).toHaveLength(1); // 作品那一笔照发
     expect(patches(sent)).toHaveLength(0); // 状态一个字都没记
     expect(screen.queryByText("已采纳")).toBeNull();
-    // 仍是 pending：出路还在，作者可以再点一次。
-    expect(screen.getByRole("button", { name: "应用" })).toBeTruthy();
+    // 仍是 pending：出路还在，作者可以再点一次。卡上说清这一条落在哪儿（为什么没存上是横条那一句）。
+    expect(await screen.findByText("这一条没有写进作品、也没有记成已采纳。")).toBeTruthy();
+    await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled());
+  });
+
+  it("applyToWork 回了 true、链上却什么都没有：不当它落了盘，不记 adopted", async () => {
+    // `settleWork` 交回 `null` 只能是这一笔什么都没往链上放（`ChangeListPanel` 的 `awaitWrite`）。当成落盘了，就是在
+    // 作品一个字没动的时候记 `adopted`。
+    const sent = ready();
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" }, "idle", { wroteNothing: true });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(await screen.findByText("这一条没有写进作品、也没有记成已采纳。")).toBeTruthy();
+    expect(seen.applied).toHaveLength(1);
+    expect(seen.flushes).toBe(1);
+    expect(patches(sent)).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
   });
 
   it("will not ride a healed chain when the failure was already there", async () => {

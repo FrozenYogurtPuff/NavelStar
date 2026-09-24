@@ -165,7 +165,8 @@ export type ChangeListPanelProps = {
   undoWork: UndoWork;
   /**
    * 让上面那一笔立刻发出去，**并且等它落定**（`session.settleWrites` → `writeQueue.settle`）。兑现 `true` = 这一刻链上
-   * 挂着的那几笔全部进了包、期间一次失败都没有；`false` = 有失败；没东西可等时同步交回 `null`（算落定了）。
+   * 挂着的那几笔全部进了包、期间一次失败都没有；`false` = 有失败；链上、合并器里什么都没有时同步交回 `null`——在这里
+   * 算**没写**，见 `awaitWrite`。
    *
    * 采纳、撤回拿它当「写成了」的凭据——**这个方向是单向的：`adopted ⟹ 真落盘`，只会保守，不会撒谎。**
    *
@@ -734,8 +735,8 @@ const NO_POINT =
   "采纳前要先存一个「应用变更前」的历史点，这一步没成功，所以这一条没有写进作品、也没有记成已采纳。可以再点一次。";
 
 /**
- * 采纳那一笔写入落定了、但没落盘（`settleWork` 交回 `false`）。卡回到待处理，「应用」还在（CONTROL 2026-09-24：
- * 「卡上说清失败，不能永远 busy」）。
+ * 采纳那一笔写入落定了、但没落盘（`settleWork` 交回 `false`），或者根本没往链上放东西（交回 `null`，见 `awaitWrite`）。卡回到
+ * 待处理，「应用」还在（CONTROL 2026-09-24：「卡上说清失败，不能永远 busy」）。
  *
  * **只说这一条落在哪儿，不说为什么**：为什么没存上、能不能重试，是失败横条那一句（§4.1，措辞只在 `writeQueue` 那一处
  * 组装）。和「一起采纳」停在某一步时那半句是同一句话（`adoptTogether`）。
@@ -2642,12 +2643,21 @@ export function ChangeListPanel({
   /**
    * 等 `settleWork` 交回来的那一下，写进 `awaiting`，交给下面那个 effect。采纳、撤回共用。
    *
+   * **`null` 算没写。** `applyToWork` 刚回来、这一笔的写入还挂在链上——`applyToWork` 里要等的只有写之前那几步（登场区间
+   * 那道门、删章之前那次预检），每一支都是最后才把写放上链、当场回 `true`。所以这一刻链上、合并器里什么都没有，只能是
+   * 这一笔**什么都没往链上放**：比如改章名时那一章已经不在了，`renameChapter` 找不到它直接 return。当成落盘了就是在
+   * 作品一个字没动的时候记 `adopted`；从前（看 `saving` 那一版）是永远等不到 `saving`、卡一直 busy。
+   *
+   * **它兜不住的一种，明说在这里**：`setDraftText` 碰到正在拆 / 合、被冻住的那一章也是直接 return，可冻住只发生在拆 / 合
+   * 那一笔还在链上的时候——这一刻交回的不是 `null`，是等那一笔落地的承诺，落地了就兑现 `true`，于是正文一个字没写也记
+   * `adopted`。看 `saving` 那一版一样（那一笔让它见到了 `saving`）。没在这一单改，报给了调度端。
+   *
    * 只认自己这一条：落定之前脉络换了（`awaiting` 被清成 `null`）、或者已经轮到别的一条，这一下作废——那张卡上已经没有在等的
    * 东西了。
    */
   const awaitWrite = (itemId: string, settling: Promise<boolean> | null) => {
     void (async () => {
-      const wrote = settling === null ? true : await settling;
+      const wrote = settling === null ? false : await settling;
       setAwaiting((prev) => (prev !== null && prev.itemId === itemId && prev.wrote === null ? { ...prev, wrote } : prev));
     })();
   };
