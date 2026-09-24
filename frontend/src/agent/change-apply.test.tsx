@@ -2693,18 +2693,44 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
   const statusPatched = (wire: Wire[]) =>
     wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/i1"));
 
-  it("采纳一条：写落定之后记 adopted，采纳记录的「后」是写完的样子，卡上换成「撤回」", async () => {
+  it("采纳一条：写落定之后记 adopted（带采纳记录），卡上换成「撤回」", async () => {
     const wire = openChangeList([renameItem()], { replies: "same-turn" });
     fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
 
     await adopted(wire, "i1");
-    // 「后」要从写完之后那一次渲染里取：写落定的那一刻 React 还没渲染，就地取会拿到按下之前的作品。
     const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
     expect(status).toEqual({
       status: "adopted",
       application: { kind: "chapterRename", chapterId: "c3", before: { title: "青绫纸" }, after: { title: "夜巡" } },
     });
     expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeEnabled();
+  });
+
+  it("采纳挪章：采纳记录的「后」是写完之后那一次渲染里的作品，不是落定那一刻还没渲染的那份", async () => {
+    // 采纳记录里真去读「写完之后的作品」的只有挪章 / 挪节拍 / 挪时刻 / 挪计划节点这几类（`applicationOf`）；改章名、改正文
+    // 的「后」直接取自这一笔本身，上面那一条咬不到这件事。回包同轮就回，写落定的那一刻 React 还没把挪完的卷二渲染出来——
+    // 就地取，卷二那一组就还是挪之前的 [c7, c8]。
+    const wire = openChangeList(
+      [
+        structuralItem({
+          kind: "chapter.move",
+          target: { chapterId: "c3" },
+          payload: { chapterId: "c3", volumeId: "v2", afterId: "c7" },
+          base: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
+        }),
+      ],
+      { replies: "same-turn" },
+    );
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+
+    await adopted(wire, "i1");
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "chapterMove",
+      chapterId: "c3",
+      before: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "c5", "c6"] },
+      after: { volumeId: "v2", siblings: ["c7", "c3", "c8"] },
+    });
   });
 
   it("撤回：写落定之后记账（POST …/revert），重读之后卡上不再是「已采纳」", async () => {
