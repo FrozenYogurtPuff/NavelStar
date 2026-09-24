@@ -768,6 +768,15 @@ const UNSAVED = "这一条没有写进作品、也没有记成已采纳。";
  * 等一会儿就好的（冻结）说「等它存好再应用 / 撤回」（CONTROL 2026-09-25 给的大意），等也没用的照 `UNSAVED` 那样说清没写。
  * 卡回到可以再点的样子——等它存好再点，照判定层那时的结果走。
  */
+/**
+ * `applyToWork` 自己抛了（fe-frozen2 D）。接线层那几个算槽号 / 整组先后的函数（`slotFor`、`chapterOrderFor`……）落点找不到就抛
+ * ——判定层本该先挡住，可撤回那条路判定之后要等「撤回变更前」那个点打完，读的是那时最新的作品：落点在这段空档里没了，就抛。
+ * 从前它抛在 `void (async …)()` 里，`finish` / `stop` 一次都不叫：卡一直 busy，「一起采纳」在等 `landed`，永远等不到。
+ * 这几处抛都在往链上放任何一笔之前（算槽号是参数），所以当「没写」收场；说不出更具体的原因，就只说是这一步出了意外。
+ */
+const ADOPT_THREW: WriteRefusal = { why: "写进作品那一步出了意外", wait: false };
+const UNDO_THREW: WriteRefusal = { why: "写回作品那一步出了意外", wait: false };
+
 /** 等写入落定的途中作品被整个换掉了（fe-frozen2 C）：那一笔作废。前半句同 `WriteRefusal.why`，后半句照 `refusedSentence`。 */
 const WORLD_REPLACED: WriteRefusal = { why: "作品刚被整个换过一次（还原或导入）", wait: false };
 
@@ -2695,7 +2704,12 @@ export function ChangeListPanel({
       // `pending`。**点已经打过了**——见 `ensurePoint` 抬头里那个说明白的洞。
       // 写之前那一刻作品被换过几次（fe-frozen2 C）：落定是 `false` 时比一比，分得出是不是等的途中世界换了。
       const generation = latest.current.workGeneration;
-      const applied = await applyToWork(apply, echo);
+      let applied: boolean | WriteRefusal;
+      try {
+        applied = await applyToWork(apply, echo);
+      } catch {
+        applied = ADOPT_THREW;
+      }
       if (applied === false) {
         finish(false);
         return;
@@ -2959,7 +2973,12 @@ export function ChangeListPanel({
         : {};
       const chainFailed = latest.current.saveStatus === "error";
       const generation = latest.current.workGeneration;
-      const applied = await latest.current.applyToWork(verdict.apply, echo);
+      let applied: boolean | WriteRefusal;
+      try {
+        applied = await latest.current.applyToWork(verdict.apply, echo);
+      } catch {
+        applied = UNDO_THREW;
+      }
       if (applied === false) {
         stop(null);
         return;

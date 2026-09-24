@@ -4256,3 +4256,61 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
     expect(wire.some((one) => one.url.endsWith("/change-items/i1/revert"))).toBe(false);
   });
 });
+
+describe("fe-frozen2 D · 撤回那条路上接线层算槽号时抛了：卡上说一句，不卡在 busy", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /*
+    接线层 `slotFor` / `chapterOrderFor` 那几个函数落点找不到就抛（「判定那一层本该先挡住」）。采纳读的是点击那一刻的作品
+    （`applyToWork` 是那一次渲染的闭包），真路径上抛不出来；**撤回读的是最新的**（`latest.current.applyToWork`），而它在判定之后
+    要等「撤回变更前」那个点打完——这段空档里落点没了，就抛。从前抛在 `void (async …)()` 里，`stop` 一次都不叫，卡一直 busy。
+
+    造法：「南市火后」之后的「结案前夜」（t5）采纳时被挪进了「卷一 · 青绫」、排在「名册被点」后面；撤回要把它挪回「青绫案发」、
+    排在「南市火后」（t4）后面。压住打点那一趟，这时把 t4 删掉——`slotFor("sf3", "t4")` 找不到落点。
+  */
+  it("撤回挪时间点：打点那一趟压着时它要排在后面的那一条被删了——卡上「写回作品那一步出了意外，撤回没有写进去。」，不发 …/revert", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    let release: () => void = () => {};
+    const historyGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const book: Work = {
+      ...work,
+      timeNodes: work.timeNodes.map((node) =>
+        node.id === "t5" ? { ...node, parentId: "sf2", position: 2 } : node.id === "sf3" ? { ...node, position: 3 } : node,
+      ),
+    };
+    const item = structuralItem({
+      kind: "time.point.move",
+      status: "adopted",
+      application: {
+        kind: "timePointMove",
+        timeNodeId: "t5",
+        before: { parentId: "sf3", siblings: ["t3", "t4", "t5"] },
+        after: { parentId: "sf2", siblings: ["t1", "t2", "t5", "sf3"] },
+      },
+    });
+    const wire = openChangeList([item], { historyGate }, book);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
+      timeout: 3000,
+    });
+    await act(async () => {
+      session().deleteTimeNode("t4");
+      await new Promise((done) => setTimeout(done, 20));
+    });
+    await act(async () => {
+      release();
+      await historyGate;
+    });
+
+    await waitFor(
+      () => expect(within(rowOf(item.rationale)).getByText("写回作品那一步出了意外，撤回没有写进去。")).toBeInTheDocument(),
+      { timeout: 3000 },
+    );
+    expect(wire.some((one) => one.url.endsWith("/change-items/i1/revert"))).toBe(false);
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/time-nodes/t5/location"))).toBe(false);
+  });
+});

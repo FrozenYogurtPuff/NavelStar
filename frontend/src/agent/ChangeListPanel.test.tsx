@@ -1083,6 +1083,26 @@ describe("面板 · 清单不许撒谎", () => {
     expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
   });
 
+  it("applyToWork 自己抛了：不叫 finish 就卡死——现在当「没写」收场，卡上说一句、「应用」回来、不记 adopted", async () => {
+    /*
+      fe-frozen2 D。接线层算槽号的那几个函数（`slotFor`、`chapterOrderFor`……）落点找不到就抛；从前抛在 `void (async …)()` 里，
+      `finish` 一次都不叫，卡一直 busy。真挂载点上撤回那一侧造得出真的抛（`change-apply.test.tsx`「fe-frozen2 D」）；采纳这一侧
+      读的是点击那一刻的作品、真路径上抛不出来，这里让它抛。
+    */
+    const sent = ready();
+    const { seen } = mount({ c1: "开头甲乙丙结尾。" }, "idle", {
+      onApply: () => {
+        throw new Error("落点已经不在了");
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    expect(await screen.findByText("写进作品那一步出了意外，这一条没有写进作品、也没有记成已采纳。")).toBeTruthy();
+    expect(seen.flushes).toBe(0);
+    expect(patches(sent)).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
+  });
+
   it("will not ride a healed chain when the failure was already there", async () => {
     // 判据 12。按下去那一刻链上就挂着一次没收场的失败：这一笔的结果不可知。
     // 而 `writeQueue.handleSuccess` 会在下一笔成功时把 `failed` 清掉、接着报
@@ -2287,6 +2307,25 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
     expect(live.seen.flushes).toBe(0);
     // 第 1 步那句「历史点没存下来」记在这一份面板上，可这一份只画第 2 步那张卡——停下那句话得把事说出来。
     expect(await screen.findByText(/^一起采纳停在第 1 步：/)).toBeInTheDocument();
+  });
+
+  it("一起采纳走到一步 applyToWork 抛了：链停下说是哪一步、后面没写，不卡在等（fe-frozen2 D）", async () => {
+    const sent = chain();
+    mount({ c1: CHAPTER }, "idle", {
+      sameSpot: [...RUN],
+      onApply: () => {
+        throw new Error("落点已经不在了");
+      },
+    });
+    const rows = await waitFor(() => {
+      const found = screen.getAllByRole("listitem");
+      expect(found).toHaveLength(2);
+      return found;
+    });
+    fireEvent.click(within(rows[1]).getByRole("button", { name: "连同它依赖的那几条一起采纳" }));
+    expect(await screen.findByText("一起采纳停在第 1 步：写进作品那一步出了意外。第 2 步没有写。")).toBeTruthy();
+    expect(sent.filter((one) => one.method === "PATCH")).toHaveLength(0);
+    expect(within(screen.getAllByRole("listitem")[0]).getByRole("button", { name: "应用" })).toBeEnabled();
   });
 });
 
