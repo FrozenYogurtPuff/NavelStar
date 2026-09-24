@@ -556,6 +556,50 @@ describe("新建之后紧跟的切换：途中失败看写入链自己的落定�
 
 });
 
+/*
+  fe-stale ③（fe-frozen2 C 的连带影响）。新建之后等写入链落定的途中作品被整个换过一次（还原、导入之后重读）：在途的作废、排着的
+  不发，`settleWrites` 交回 `false`；可保存状态被那一下清成了 `idle`，~~拦下的那句只在 `error` 时才画~~——安静地不切、一句话都没有。
+  探针：父组件在推写入的那一下把「换过几次」加一（`workGeneration`），交回 `false`，档位一直是 `idle`。
+*/
+function ReplacedMidwayHost({ onSwitched }: { onSwitched: (message: string) => void }) {
+  const [generation, setGeneration] = useState(0);
+  return (
+    <PackagePanel
+      workTitle="巡夜录"
+      currentPackage={CURRENT}
+      saveStatus="idle"
+      flushAllWrites={() => {}}
+      settleWrites={() => {
+        setGeneration((held) => held + 1);
+        return Promise.resolve(false);
+      }}
+      workGeneration={generation}
+      retryWrite={null}
+      onClose={() => {}}
+      onImported={() => {}}
+      onSwitched={onSwitched}
+    />
+  );
+}
+
+describe("新建之后紧跟的切换：等的途中这本书被整个换过一次", () => {
+  it("拦下、说清是怎么回事、名单里那一部已经建好；不发切换", async () => {
+    const calls = stubPackages();
+    const onSwitched = vi.fn();
+    render(<ReplacedMidwayHost onSwitched={onSwitched} />);
+    await screen.findByRole("radio", { name: "第二部" });
+    fireEvent.change(screen.getByLabelText(CREATE_LABEL), { target: { value: "第三部" } });
+    fireEvent.click(screen.getByRole("button", { name: CREATE_ACTION }));
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "没有切过去：新建的这会儿，这本书被整个换过一次（还原或导入）。「第三部」已经建好，在上面的名单里，看一眼这本书再切过去。",
+    );
+    expect(screen.queryByRole("button", { name: RETRY_SAVE_ACTION })).toBeNull();
+    expect(selects(calls)).toHaveLength(0);
+    expect(onSwitched).not.toHaveBeenCalled();
+  });
+});
+
 describe("切换失败", () => {
   it("盘上没有这一部了：给下一步，而且点明作品没有变", async () => {
     stubPackages({

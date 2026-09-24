@@ -835,6 +835,7 @@ function TopBar() {
             saveStatus={session.saveStatus}
             flushAllWrites={session.flushAllWrites}
             settleWrites={session.settleWrites}
+            workGeneration={session.workGeneration}
             retryWrite={session.retryWrite}
             onClose={() => setTransferOpen(false)}
             onImported={afterImport}

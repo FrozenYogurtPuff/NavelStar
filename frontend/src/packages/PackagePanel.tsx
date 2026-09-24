@@ -23,6 +23,7 @@ import {
   switchConfirmPrompt,
   switchedNotice,
   switchFailureMessage,
+  switchReplacedNotice,
 } from "./library";
 import { LeaveBlockedNotice, LeaveSavingOverlay } from "./LeaveNotice";
 import { CreatePackageField, RosterList, useRoster } from "./PackageRoster";
@@ -185,6 +186,7 @@ export function PackagePanel({
   saveStatus,
   flushAllWrites,
   settleWrites,
+  workGeneration = 0,
   retryWrite,
   onClose,
   onImported,
@@ -210,6 +212,11 @@ export function PackagePanel({
    * 只有**新建之后紧跟的那次切换**用它（fe-frozen ④，见 `beginSwitch`）。
    */
   settleWrites: () => Promise<boolean> | null;
+  /**
+   * 作品被整个换过几次（`session.workGeneration`）。新建之后那一次等到的落定是 `false` 时拿它分：途中换过一次世界（fe-stale ③），
+   * 说的是 `switchReplacedNotice`，不是「有改动没保存成功」。不给就当它从没换过。
+   */
+  workGeneration?: number;
   /**
    * 失败横条上那颗「重试保存」调的东西（`session.retryWrite`），**没得重试时是 `null`**。
    *
@@ -259,6 +266,17 @@ export function PackagePanel({
   const waitedRef = useRef(false);
   /** 新建之后那一次正在等的落定是第几次切换的（`beginSwitch`）。换了一次、或者面板关了，等回来的那一下作废。 */
   const settleToken = useRef(0);
+  /** 此刻作品被换过几次（每次渲染抄一份）：开始等的那一刻记下来。 */
+  const generationRef = useRef(workGeneration);
+  generationRef.current = workGeneration;
+  /**
+   * 新建之后那一次等到的落定是 `false`：切的是哪一部、开始等时作品被换过几次。**画哪一句在渲染里比**（拿此刻的 `workGeneration`）：
+   * 落定那一下可能跑在换世界之后那次渲染之前，那时在回调里比，比到的还是旧数。
+   */
+  const [createdUnsettled, setCreatedUnsettled] = useState<{ to: string; generation: number } | null>(null);
+  /** 途中换过一次世界（fe-stale ③）：没切过去的那一部。 */
+  const switchReplaced =
+    createdUnsettled !== null && createdUnsettled.generation !== workGeneration ? createdUnsettled.to : null;
   useEffect(
     () => () => {
       settleToken.current += 1;
@@ -337,6 +355,7 @@ export function PackagePanel({
    */
   const beginSwitch = (to: string, created: boolean) => {
     setSwitchBlocked(false);
+    setCreatedUnsettled(null);
     waitedRef.current = false;
     settleToken.current += 1;
     if (created) {
@@ -356,13 +375,16 @@ export function PackagePanel({
         显式切换那一路不改：`flushAllWrites()` 和进入排空在同一次点击里，下一次渲染一定先见到 `saving`，`waited` 靠得住。
       */
       const token = settleToken.current;
+      const generation = generationRef.current;
       const settling = settleWrites();
       setSwitching({ phase: "settling", to, created });
       void (async () => {
         const landed = settling === null ? true : await settling;
         if (token !== settleToken.current) return;
         if (!landed) {
-          setSwitchBlocked(true);
+          // 途中换过一次世界（fe-stale ③）要说是这件事——保存状态被那一下清成了 `idle`，「有改动没保存成功」那句不画。哪一句由
+          // 渲染比（`switchReplaced`）；没换过就是途中失败，照旧那一句。
+          setCreatedUnsettled({ to, generation });
           setSwitching(null);
           return;
         }
@@ -487,12 +509,23 @@ export function PackagePanel({
               {switching === null ? SWITCH_ACTION : "正在切换…"}
             </button>
           </div>
-          {switchBlocked && saveStatus === "error" && (
+          {switchReplaced !== null && (
+            <LeaveBlockedNotice
+              className="mt-3"
+              message={switchReplacedNotice(switchReplaced)}
+              retryWrite={null}
+              onDismiss={() => setCreatedUnsettled(null)}
+            />
+          )}
+          {(switchBlocked || (createdUnsettled !== null && switchReplaced === null)) && saveStatus === "error" && (
             <LeaveBlockedNotice
               className="mt-3"
               message={SWITCH_BLOCKED}
               retryWrite={retryWrite}
-              onDismiss={() => setSwitchBlocked(false)}
+              onDismiss={() => {
+                setSwitchBlocked(false);
+                setCreatedUnsettled(null);
+              }}
             />
           )}
 
