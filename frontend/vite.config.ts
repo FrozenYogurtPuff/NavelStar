@@ -15,6 +15,13 @@ export default defineConfig({
     // 只放行 contracts/，不是 ".."：开得比需要的宽，是下一个人误以为「这里本来
     // 就什么都能读」的起点。给了数组就替换默认值，所以 "." 必须留着。
     fs: { allow: [".", "../contracts"] },
+    // 在这个 frontend/ 里跑一次 `npm run e2e`，playwright 就把 html 报告写进
+    // playwright-report/；vite 见 root 里的 .html 变了就整页刷新，开着的页面跟着
+    // 刷掉（5174 的日志里 159 次 page reload，157 次是它）。test-results/ vite
+    // 默认就不盯，这里补上报告那一份。给的列表是追加在默认值后面，不是替换。
+    //
+    // .worktree/ 在 root 之外，本来就不在盯的范围里，不用排除。
+    watch: { ignored: ["**/playwright-report/**"] },
     port: 5173,
     strictPort: true,
     proxy: {
