@@ -9,7 +9,8 @@ import { resolvePython } from "./lib/python";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * T11-b：30 类写作提议样例包；其中可应用的 16 类在真浏览器里的落点。
+ * T11-b：~~30 类写作提议样例包；其中可应用的 16 类~~ 40 类写作提议样例包；其中可应用的 26 类在真浏览器里的落点（30 → 40、
+ * 16 → 26 是提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -51,6 +52,21 @@ const PROPOSALS = [
   // 第 16 类。标题名是**这张新卡的标题**（`cardAddSubject`：卡还不存在，查不到现名），夹具里那一条
   // `propose_card` 给的就是「T11新人物」。
   { kind: "card.add", title: "T11新人物" },
+  /*
+    提议卡 fe-newkinds 那十类（夹具 `backend/e2e_fixture.py` 调用表末尾那十条）。新增、删除的标题名是夹具写死的名字；改纲、改名、
+    挪动落在样例书的章 / 前两条线 / 前两卷上，标题名照真实作品现算（`visibleTitle`），不绑样例书今天的名字。
+  */
+  { kind: "chapter.outline" },
+  { kind: "volume.outline" },
+  { kind: "story_line.add", title: "T11样例故事线" },
+  { kind: "story_line.rename" },
+  { kind: "story_line.move" },
+  // 删除取提议那一刻记下的名字（`base.title`）：夹具先建的那一条空线、那一卷空卷。
+  { kind: "story_line.remove", title: "T11待删的线" },
+  { kind: "volume.add", title: "T11样例卷" },
+  { kind: "volume.rename" },
+  { kind: "volume.move" },
+  { kind: "volume.remove", title: "T11待删的卷" },
 ] as const satisfies readonly ProposalCase[];
 
 function escapeRegExp(text: string): string {
@@ -194,6 +210,28 @@ async function visibleTitle(
     });
     return new RegExp(`^${names.join("、")}$`);
   }
+  /*
+    提议卡 fe-newkinds 那几类的标题名（`changeList.ts` 的 `KIND_NAMES`）：章纲修改是那一章的「第N章 名字」；卷纲修改、卷移动是
+    卷名；故事线移动是线名；两类改名是「旧名 → 新名」（旧名取提议那一刻的，夹具提议之后没人动过，就是现名）。
+  */
+  const lines = Array.isArray(work["lines"]) ? (work["lines"] as JsonObject[]) : [];
+  const volumes = Array.isArray(work["volumes"]) ? (work["volumes"] as JsonObject[]) : [];
+  const titleIn = (rows: JsonObject[], id: unknown): string => {
+    const row = rows.find((entry) => entry["id"] === id);
+    return typeof row?.["title"] === "string" ? row["title"] : String(id);
+  };
+  if (proposal.kind === "chapter.outline") {
+    return new RegExp(`^第\\d+章 ${escapeRegExp(titleIn(chapters, item.target["chapter_id"]))}$`);
+  }
+  if (proposal.kind === "volume.outline") return titleIn(volumes, item.target["volume_id"]);
+  if (proposal.kind === "volume.move") return titleIn(volumes, item.payload["volumeId"]);
+  if (proposal.kind === "volume.rename") {
+    return `${titleIn(volumes, item.payload["volumeId"])} → ${String(item.payload["title"])}`;
+  }
+  if (proposal.kind === "story_line.move") return titleIn(lines, item.target["id"]);
+  if (proposal.kind === "story_line.rename") {
+    return `${titleIn(lines, item.target["id"])} → ${String(item.payload["title"])}`;
+  }
   if (proposal.kind === "beat.merge") {
     const ids = strings(item.payload["beatIds"], "beatIds");
     const beats = chapters.flatMap((chapter) =>
@@ -279,7 +317,10 @@ function assertClosedKindSets(fixture: FixtureResult): void {
     "plan.node.add", "plan.node.body", "plan.node.move", "plan.node.remove",
     "relation.add", "relation.remove", "text.insert", "text.replace", "time.point.add",
     "time.point.move", "time.point.remove", "time.point.rename", "writing.rule.add",
-  ];
+    // 提议卡 fe-newkinds 那十类。
+    "chapter.outline", "story_line.add", "story_line.move", "story_line.remove", "story_line.rename",
+    "volume.add", "volume.move", "volume.outline", "volume.remove", "volume.rename",
+  ].sort();
   expect(declaredKinds).toEqual(contractKinds);
   expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
   expect(fixture.items.filter((item) => item.kind === "writing.rule.add")).toHaveLength(2);
@@ -288,7 +329,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("30 类样例闭集：16 类可应用", async ({ page, fixture }) => {
+test("40 类样例闭集：26 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);
