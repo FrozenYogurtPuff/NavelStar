@@ -195,6 +195,9 @@ export type WriteQueue = {
    * 全部进包——期间**一次失败都没有**、而且**没有哪一槽还压着 keep 失败**，才是 `true`。承诺不会
    * reject：链本身不 reject（见 `submit` 的 `catch`）。
    *
+   * 等的途中世界换过（`resetConfirmed`：还原、换回、导入之后重读）也是 `false`：在途的那几笔作废了、排着的不会再发，一笔都说
+   * 不上「进了包」（fe-frozen2 C）。
+   *
    * **没东西可等时同步交回 `null`**：合并器是空的、链上没有在飞的、也没有哪一槽压着 keep 失败——
    * 屏幕上的每一个字都已经在包里了。这时候不许凭空多等一拍。
    *
@@ -531,6 +534,12 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
    * 后一笔成功，`failed` 最后是假的。
    */
   let failures = 0;
+  /**
+   * 换过几次世界（`resetConfirmed`）。只增不减，`settle` 同样前后一比：那一下之后在途的回来时 epoch 对不上、既不 confirm 也
+   * **不算失败**，排着没发的到点直接不发——只比 `failures` 的话，等的那几笔一笔都没进包也兑现 `true`（fe-frozen2 C：采纳那条路
+   * 照记已采纳，修之前实跑）。
+   */
+  let resets = 0;
 
   const handleFailure = (
     failure: WriteFailure,
@@ -793,8 +802,9 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
     const keeping = () => slots.some((slot) => slot.keepFailed);
     if (pending.size === 0 && outstanding === 0 && !keeping()) return null;
     const before = failures;
+    const resetsBefore = resets;
     flushPending();
-    return chain.then(() => failures === before && !keeping());
+    return chain.then(() => failures === before && resets === resetsBefore && !keeping());
   };
 
   const queue: WriteQueue = {
@@ -814,8 +824,9 @@ export function useWriteQueue(handlers: WriteQueueHandlers): WriteQueue {
      */
     resetConfirmed: () => {
       // 一：在途作废。排在这之前发出去、还没回来的那些，回来时 epoch 已经对不上，
-      // 于是既不 confirm 也不触发回滚——它们算的是另一个包里的事。
+      // 于是既不 confirm 也不触发回滚——它们算的是另一个包里的事。**正在等它们的 `settle` 要知道**：记一次（`resets`）。
       epoch += 1;
+      resets += 1;
       // 二：合并器清空。压在防抖里的是**旧包的内容**，让它到点自己发出去，就是拿
       // 还原前的字覆盖作者刚还原出来的包。
       pending.clear();

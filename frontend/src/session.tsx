@@ -540,6 +540,12 @@ export type Session = {
    * 在抬头说一句。
    */
   frozenChapters: Record<string, string>;
+  /**
+   * 作品被整个换过几次（`reloadWork`：全局历史还原、本章历史换回、导入之后重读，那一下 `resetConfirmed` 作废了在途与排着的
+   * 写入）。提议卡的采纳 / 撤回拿它分「这一笔没写进去，是因为世界换了」：按下那一刻记一个数，落定是 `false` 时它变了，就这样
+   * 说（fe-frozen2 C）——那一刻失败横条已经跟着旧世界收掉了，卡上不说就没有一处说。
+   */
+  workGeneration: number;
   planWork: Work;
   /**
    * 此刻 — which story time applies where the author is writing. Derived from
@@ -2493,6 +2499,8 @@ function SessionState({
   const [heldDrafts, setHeldDrafts] = useState<Record<string, true>>({});
   /** 见 `Session.frozenChapters`。读它的判断走 ref（同一 tick 里可能刚冻上）。 */
   const [frozenChapters, setFrozenChapters] = useState<Record<string, string>>({});
+  /** 见 `Session.workGeneration`。 */
+  const [workGeneration, setWorkGeneration] = useState(0);
   const frozenRef = useRef<Record<string, string>>({});
   /**
    * Beats arrive already placed. The backend stores paragraph-aligned ranges
@@ -6114,6 +6122,7 @@ function SessionState({
     setChapterTimePoints({});
 
     queue.resetConfirmed();
+    setWorkGeneration((held) => held + 1);
 
     /**
      * 十个槽一个不落。**漏掉哪一个，那一片的已确认值就还停在还原前**，下一次不
@@ -6352,6 +6361,7 @@ function SessionState({
       drafts,
       heldDrafts,
       frozenChapters,
+      workGeneration,
       outlineTarget,
       planWork,
       nowTimeId,
@@ -7205,6 +7215,7 @@ function SessionState({
       drafts,
       heldDrafts,
       frozenChapters,
+      workGeneration,
       planWork,
       nowTimeId,
       planFocusId,

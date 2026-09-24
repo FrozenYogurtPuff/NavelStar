@@ -165,6 +165,10 @@ function stubChangeList(
      * `undefined` 就照上面 `split` / `merge` / `gate` 那一套。
      */
     structureReply?: (url: string) => { gate?: Promise<void>; body: unknown } | undefined;
+    /** `GET /api/work` 回哪一本（`session.reloadWork()`——换世界那几条路——要读它，fe-frozen2 C）。 */
+    reloaded?: Work;
+    /** 写（GET 以外）按方法 + 网址压住，直到测试放行（fe-frozen2 C）。交回 `undefined` 就照常回。 */
+    writeGate?: (method: string, url: string) => Promise<void> | undefined;
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
@@ -186,6 +190,13 @@ function stubChangeList(
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
+      if (method === "GET" && new URL(url, "http://x").pathname === "/api/work" && extra.reloaded !== undefined) {
+        return json(extra.reloaded);
+      }
+      if (method !== "GET") {
+        const held = extra.writeGate?.(method, url);
+        if (held !== undefined) await held;
+      }
       if (extra.failWrite?.(method, url) === true) {
         return new Response(JSON.stringify({ error: "internal", detail: "写不进去" }), {
           status: 500,
@@ -4110,5 +4121,138 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
     await adopted(wire, "rn");
     expect(await sentBody(wire, "PATCH", "/chapters/sA")).toEqual({ title: "夜雨" });
     expect(within(rowOf("换个章名")).queryByText(/正在拆/)).toBeNull();
+  });
+});
+
+describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换回 / 导入）：那一笔作废，不记已采纳、不记撤回", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /*
+    换世界那几条路（全局历史还原、本章历史换回、导入、TXT 导入）都在会话开着的时候调 `session.reloadWork()`，它在里面
+    `queue.resetConfirmed()`：在途的回来时 epoch 对不上、既不 confirm 也不算失败；排在后面还没发的到点直接不发。~~`settle` 只比
+    失败次数~~——它交回 `true`，采纳那条路照记已采纳，作品里却没有这一笔（修之前实跑：PATCH …/status adopted 照发）。
+    这里直接调 `reloadWork()`：那几条路调的就是它，面板那一侧（还原框、导入框）和这里要问的事无关。切书那条路切之前先等链落定
+    （`PackagePanel`），和采纳重不了叠。
+  */
+  const OPENING = "雨落到第三更才停。";
+  const c3Text = work.chapters.find((one) => one.id === "c3")?.text ?? "";
+  const textItem = (): ChangeItemView => ({
+    id: "i1",
+    setId: "s1",
+    position: 0,
+    kind: "text.replace",
+    target: { chapter_id: "c3", anchor: OPENING },
+    payload: { text: "三更过后，雨才歇了。" },
+    rationale: "开头要慢一点",
+    base: { exists: true, chapter_id: "c3", text: c3Text },
+    variantGroup: "g1",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  });
+  const REPLACED = "作品刚被整个换过一次（还原或导入），这一条没有写进作品、也没有记成已采纳。";
+  const gated = () => {
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { gate, release };
+  };
+  const says = (rationale: string, text: string) =>
+    waitFor(() => expect(within(rowOf(rationale)).getByText(text)).toBeInTheDocument(), { timeout: 3000 });
+  const statusPatched = (wire: Wire[], id = "i1") =>
+    wire.some((one) => one.method === "PATCH" && one.url.includes(`/change-items/${id}/status`));
+
+  it("采纳那一笔已经发出去、回包还没到时换世界：卡上说作品被换过，不记已采纳", async () => {
+    const held = gated();
+    const wire = openChangeList([textItem()], {
+      reloaded: work,
+      writeGate: (method, url) => (method === "PUT" && url.includes("/chapters/c3/text") ? held.gate : undefined),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await waitFor(() => expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c3/text"))).toBe(true), {
+      timeout: 3000,
+    });
+    await act(async () => {
+      expect(await session().reloadWork()).toBe(true);
+    });
+    await act(async () => {
+      held.release();
+      await held.gate;
+    });
+    await says("开头要慢一点", REPLACED);
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 100));
+    });
+    expect(statusPatched(wire)).toBe(false);
+  });
+
+  it("采纳那一笔还排在别人后面没发时换世界：它到点不发了，卡上说作品被换过，不记已采纳", async () => {
+    const held = gated();
+    const wire = openChangeList([textItem()], {
+      reloaded: work,
+      writeGate: (method, url) => (method === "PUT" && url.includes("/chapters/c1/text") ? held.gate : undefined),
+    });
+    await screen.findByRole("button", { name: "应用" }, { timeout: 3000 });
+    // 作者别处的一笔先上链、回包压着：采纳那一笔排在它后面。
+    act(() => {
+      session().setDraftText("c1", "作者在别处敲的一句。");
+      session().flushAllWrites();
+    });
+    await waitFor(() => expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c1/text"))).toBe(true), {
+      timeout: 3000,
+    });
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 50));
+    });
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c3/text"))).toBe(false);
+    await act(async () => {
+      expect(await session().reloadWork()).toBe(true);
+    });
+    await act(async () => {
+      held.release();
+      await held.gate;
+    });
+    await says("开头要慢一点", REPLACED);
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 100));
+    });
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c3/text"))).toBe(false);
+    expect(statusPatched(wire)).toBe(false);
+  });
+
+  it("撤回那一笔在路上时换世界：卡上说作品被换过、撤回没写进去，不发 …/revert", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const held = gated();
+    const item = structuralItem({
+      kind: "beat.range",
+      status: "adopted",
+      application: {
+        kind: "beatRange",
+        beatId: "b6",
+        before: { rangeStart: 105, rangeEnd: 293 },
+        after: { rangeStart: 105, rangeEnd: 303 },
+      },
+    });
+    const wire = openChangeList([item], {
+      reloaded: work,
+      writeGate: (method, url) => (method === "PATCH" && url.includes("/beats/b6") ? held.gate : undefined),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    await waitFor(() => expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/b6"))).toBe(true), {
+      timeout: 3000,
+    });
+    await act(async () => {
+      expect(await session().reloadWork()).toBe(true);
+    });
+    await act(async () => {
+      held.release();
+      await held.gate;
+    });
+    await says(item.rationale, "作品刚被整个换过一次（还原或导入），撤回没有写进去。");
+    expect(wire.some((one) => one.url.endsWith("/change-items/i1/revert"))).toBe(false);
   });
 });

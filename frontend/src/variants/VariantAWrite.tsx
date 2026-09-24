@@ -3621,6 +3621,7 @@ function ChangeListTab({
       // 一次全发、一起等。~~`flushWork={() => session.flushCardWrites()}` 只发不等~~：面板从前靠看 `saveStatus` 的
       // 中间帧推断写完了，回包抢在渲染前面时永远等不到（fe-writeq）。
       settleWork={() => session.settleWrites()}
+      workGeneration={session.workGeneration}
       saveStatus={session.saveStatus}
       /*
        * 「让 agent 按新原文重出」。

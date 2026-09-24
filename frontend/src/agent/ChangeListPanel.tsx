@@ -181,6 +181,12 @@ export type ChangeListPanelProps = {
    */
   settleWork: () => Promise<boolean> | null;
   /**
+   * 作品被整个换过几次（`session.workGeneration`，fe-frozen2 C）。`settleWork` 交回 `false` 时拿它分：按下那一刻记的数和此刻
+   * 不一样，就是等的途中世界换了（还原、换回、导入之后重读）——在途的作废、排着的不发，失败横条跟着旧世界收掉了，卡上说
+   * 「作品刚被整个换过一次」。不给就当它从没换过。
+   */
+  workGeneration?: number;
+  /**
    * 写入链现在这一档。**只在按下那一刻读一次**：链上已经挂着一次没收场的失败，这一笔落没落盘就不可知了（`STRANDED`）。
    * 「写完了没有」不看它，看 `settleWork`。
    */
@@ -762,6 +768,9 @@ const UNSAVED = "这一条没有写进作品、也没有记成已采纳。";
  * 等一会儿就好的（冻结）说「等它存好再应用 / 撤回」（CONTROL 2026-09-25 给的大意），等也没用的照 `UNSAVED` 那样说清没写。
  * 卡回到可以再点的样子——等它存好再点，照判定层那时的结果走。
  */
+/** 等写入落定的途中作品被整个换掉了（fe-frozen2 C）：那一笔作废。前半句同 `WriteRefusal.why`，后半句照 `refusedSentence`。 */
+const WORLD_REPLACED: WriteRefusal = { why: "作品刚被整个换过一次（还原或导入）", wait: false };
+
 export function refusedSentence(refusal: WriteRefusal, verb: "应用" | "撤回"): string {
   if (refusal.wait) return `${refusal.why}，等它存好再${verb}。`;
   return verb === "应用" ? `${refusal.why}，这一条没有写进作品、也没有记成已采纳。` : `${refusal.why}，撤回没有写进去。`;
@@ -2150,8 +2159,8 @@ function CollectionBody({
  * 的那种先后。`wrote` 这一笔排在上层改作品的那几笔 `setState` 后面，接手的那一次渲染里它们一定都在。
  */
 type Awaiting =
-  | { mode: "adopt"; itemId: string; wrote: boolean | null; apply: ChangeApply; before: UndoWork }
-  | { mode: "undo"; itemId: string; wrote: boolean | null; restoring: boolean };
+  | { mode: "adopt"; itemId: string; wrote: boolean | null; apply: ChangeApply; before: UndoWork; generation: number }
+  | { mode: "undo"; itemId: string; wrote: boolean | null; restoring: boolean; generation: number };
 
 /** 接线层经 `ApplyEcho` 交回来的那几样。每一笔开头清空。 */
 type Echoed = {
@@ -2201,6 +2210,7 @@ export function ChangeListPanel({
   timePoint,
   applyToWork,
   settleWork,
+  workGeneration = 0,
   saveStatus,
   onRefine,
   onRevealItem,
@@ -2297,6 +2307,7 @@ export function ChangeListPanel({
     undoWork,
     itemsBySet,
     saveStatus,
+    workGeneration,
     applyToWork,
     settleWork,
     adopt: (_i: ChangeItemView, _a: ChangeApply) => {},
@@ -2682,6 +2693,8 @@ export function ChangeListPanel({
       // 写进作品这一步现在可能要问作者一句（收窄登场区间那道门）。作者按取消，
       // 作品一个字没动，采纳就该当场停下：不 flush、不记 `adopted`、条目留
       // `pending`。**点已经打过了**——见 `ensurePoint` 抬头里那个说明白的洞。
+      // 写之前那一刻作品被换过几次（fe-frozen2 C）：落定是 `false` 时比一比，分得出是不是等的途中世界换了。
+      const generation = latest.current.workGeneration;
       const applied = await applyToWork(apply, echo);
       if (applied === false) {
         finish(false);
@@ -2699,7 +2712,7 @@ export function ChangeListPanel({
         finish(false);
         return;
       }
-      setAwaiting({ mode: "adopt", itemId: item.id, wrote: null, apply, before });
+      setAwaiting({ mode: "adopt", itemId: item.id, wrote: null, apply, before, generation });
       awaitWrite(item.id, settling);
     })();
   };
@@ -2731,13 +2744,19 @@ export function ChangeListPanel({
     if (awaiting === null || awaiting.wrote === null) return;
     setAwaiting(null);
     if (awaiting.mode === "undo") {
-      void settleUndo(awaiting.itemId, awaiting.restoring, awaiting.wrote);
+      void settleUndo(awaiting.itemId, awaiting.restoring, awaiting.wrote, awaiting.generation);
       return;
     }
     if (!awaiting.wrote) {
       // 写失败：不发 PATCH，条目留在 `pending`。为什么没存上是横条那一句（规格 §4.1：措辞只在一处组装）；卡上只说这一条
       // 落在哪儿（`UNSAVED`）。
       const itemId = awaiting.itemId;
+      // 等的途中世界换了（fe-frozen2 C）：横条已经跟着旧世界收掉，卡上说是这件事。
+      if (awaiting.generation !== workGeneration) {
+        setRefused((prev) => ({ ...prev, [itemId]: refusedSentence(WORLD_REPLACED, "应用") }));
+        finish(false, WORLD_REPLACED.why);
+        return;
+      }
       setUnsaved((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
       finish(false);
       return;
@@ -2853,7 +2872,7 @@ export function ChangeListPanel({
     layout effect 在提交里、浏览器能派发下一个事件之前就跑完，所以屏幕上看得见这颗按钮的任何时刻，这一份都已经是它那一次渲染的。
   */
   useLayoutEffect(() => {
-    latest.current = { work, undoWork, itemsBySet, saveStatus, applyToWork, settleWork, adopt };
+    latest.current = { work, undoWork, itemsBySet, saveStatus, workGeneration, applyToWork, settleWork, adopt };
   });
 
   const noteUndo = (itemId: string, note: UndoNote | null) =>
@@ -2939,6 +2958,7 @@ export function ChangeListPanel({
           }
         : {};
       const chainFailed = latest.current.saveStatus === "error";
+      const generation = latest.current.workGeneration;
       const applied = await latest.current.applyToWork(verdict.apply, echo);
       if (applied === false) {
         stop(null);
@@ -2954,7 +2974,7 @@ export function ChangeListPanel({
         stop("unrecorded");
         return;
       }
-      setAwaiting({ mode: "undo", itemId: item.id, wrote: null, restoring });
+      setAwaiting({ mode: "undo", itemId: item.id, wrote: null, restoring, generation });
       awaitWrite(item.id, settling);
     })();
   };
@@ -2967,9 +2987,10 @@ export function ChangeListPanel({
    *   落定了却没听到它回话不该发生；真发生了也不记账——没把握放回去了，就不把它记回待处理。
    * - 记账没成（409 或别的）：作品已经改回去了，清单上还是「已采纳」——说出来（D52）。
    */
-  const settleUndo = async (itemId: string, restoring: boolean, landed: boolean) => {
+  const settleUndo = async (itemId: string, restoring: boolean, landed: boolean, generation: number) => {
     if (!landed) {
-      noteUndo(itemId, "unwritten");
+      // 等的途中世界换了（fe-frozen2 C）：同采纳那一侧，说是这件事。
+      noteUndo(itemId, generation !== workGeneration ? { refused: refusedSentence(WORLD_REPLACED, "撤回") } : "unwritten");
       setUndoingId(null);
       return;
     }
