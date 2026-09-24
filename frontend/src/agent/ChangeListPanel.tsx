@@ -777,6 +777,39 @@ const UNSAVED = "这一条没有写进作品、也没有记成已采纳。";
 const ADOPT_THREW: WriteRefusal = { why: "写进作品那一步出了意外", wait: false };
 const UNDO_THREW: WriteRefusal = { why: "写回作品那一步出了意外", wait: false };
 
+/**
+ * 按下「应用」到真正写之间作品被改过，重判下来这一条不能照原样写了（fe-stale）。
+ */
+const STALE: WriteRefusal = { why: "按下「应用」之后这一处又被改过了", wait: false };
+const STALE_SENTENCE = "按下「应用」之后这一处又被改过了，这一条没有写进作品、也没有记成已采纳。看一眼再应用。";
+
+/**
+ * **写之前对着最新的作品重判一次**（fe-stale，CONTROL 2026-09-25）。采纳按下去之后要先打「应用变更前」那个历史点（一次往返），
+ * 这段空档里作品可能被别处改过（另一张卡、作者自己）。~~用按下那一刻判出来的 `apply`~~——正文那几类的 `apply` 带的是按那一刻
+ * 正文算好的**整章**，写进去就把空档里改的字盖掉；挪动那几类槽号、整组先后照那一刻的作品算，落错位置、或者整组缺一章被后端拒
+ * （修之前实跑，见 `change-apply.test.tsx`「fe-stale」那一组）。
+ *
+ * 交回这一刻该写的 `apply`；`null` = 不能照原样写了，停下说一句（`STALE_SENTENCE`），卡回到它此刻的样子：
+ *
+ * - 此刻判成 `ready`：用此刻判出来的那一份（整章正文按此刻的正文重算）。
+ * - 此刻判成能采纳的 `drifted`：**只在按下那一刻也是 `drifted` 时照写**——作者对着「原文已变」按的是「仍然应用」，此刻还是原文已变，
+ *   他知道。按下那一刻是 `ready`、空档里才变的，他没看见这一变，停下让他看一眼（卡上此刻摆的就是「原文已变」和「仍然应用」）。
+ * - 此刻判成 `ambiguous`：按下那一刻也是、而且那一章正文从那一刻到现在一个字没变，照作者指的那一处写（`applyAtOccurrence`
+ *   按下时算好的那一份，就是传进来的 `apply`）；变过就停——作者指的是那时候的第几处。
+ * - 其余（目标没了、认不出、拆 / 合那种不给采纳的 `drifted`）：停。
+ */
+function applyNow(item: ChangeItemView, clicked: WorkText, apply: ChangeApply, now: WorkText): ChangeApply | null {
+  const fresh = assess(item, now);
+  if (fresh.outcome === "ready") return fresh.apply;
+  const then = assess(item, clicked);
+  if (fresh.outcome === "drifted") return then.outcome === "drifted" ? fresh.apply : null;
+  if (fresh.outcome === "ambiguous" && then.outcome === "ambiguous") {
+    const chapterId = (item.target as Record<string, unknown>)["chapter_id"];
+    return typeof chapterId === "string" && clicked.chapters[chapterId] === now.chapters[chapterId] ? apply : null;
+  }
+  return null;
+}
+
 /** 等写入落定的途中作品被整个换掉了（fe-frozen2 C）：那一笔作废。前半句同 `WriteRefusal.why`，后半句照 `refusedSentence`。 */
 const WORLD_REPLACED: WriteRefusal = { why: "作品刚被整个换过一次（还原或导入）", wait: false };
 
@@ -2685,8 +2718,15 @@ export function ChangeListPanel({
         finish(false);
         return;
       }
-      // 采纳记录的「前」：按下那一刻的作品（这一次渲染的 `undoWork`）。「后」等写落定之后再取，见下面那个 effect。
-      const before = undoWork;
+      // 写之前对着最新的作品重判（fe-stale，见 `applyNow`）：~~按下那一刻的 `apply`~~。
+      const writing = applyNow(item, work, apply, latest.current.work);
+      if (writing === null) {
+        setRefused((prev) => ({ ...prev, [item.id]: STALE_SENTENCE }));
+        finish(false, STALE.why);
+        return;
+      }
+      // 采纳记录的「前」：重判这一刻的作品（~~按下那一刻的 `undoWork`~~——空档里的改动不是这一条写的）。「后」等写落定之后再取。
+      const before = latest.current.undoWork;
       echoed.current = { ...NO_ECHO };
       const echo: ApplyEcho = {
         created: (id) => {
@@ -2706,7 +2746,8 @@ export function ChangeListPanel({
       const generation = latest.current.workGeneration;
       let applied: boolean | WriteRefusal;
       try {
-        applied = await applyToWork(apply, echo);
+        // 最新那一次渲染的接线层（槽号、整组先后照此刻的作品算），同撤回那条路。~~按下那一刻那次渲染的闭包~~。
+        applied = await latest.current.applyToWork(writing, echo);
       } catch {
         applied = ADOPT_THREW;
       }
@@ -2726,7 +2767,7 @@ export function ChangeListPanel({
         finish(false);
         return;
       }
-      setAwaiting({ mode: "adopt", itemId: item.id, wrote: null, apply, before, generation });
+      setAwaiting({ mode: "adopt", itemId: item.id, wrote: null, apply: writing, before, generation });
       awaitWrite(item.id, settling);
     })();
   };
