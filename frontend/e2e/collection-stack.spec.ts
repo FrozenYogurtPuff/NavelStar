@@ -77,6 +77,11 @@ test("折着：两层卡边往右上错开（后面那层更远），chevron 和
   // 露出来的只是右上那一角：两层的底边都在主卡底边之上，左边在主卡左边之右。
   expect(back.y + back.height).toBeLessThan(main.y + main.height);
   expect(front.x).toBeGreaterThan(main.x);
+  // 错开的那 8px 在这一格里面让出来：最远那层不出这一格（`data-fold-block`）的右边、上边。
+  const shell = await row.boundingBox();
+  if (shell === null) throw new Error("这一格不在屏幕上");
+  expect(right(back)).toBeLessThanOrEqual(right(shell) + 0.5);
+  expect(back.y).toBeGreaterThanOrEqual(shell.y - 0.5);
 
   // chevron、每一行都在最上面。
   expect(await topmostAt(page, '[data-proposal-group="资料新增"] [data-collection-toggle]')).toBe("yes");
@@ -99,9 +104,12 @@ test("侧栏拖到最窄 260px：折着的合成卡连同叠影都在侧栏里�
   const pane = sidebar.locator('[data-collab-scroll="live"]');
   const [scrollWidth, clientWidth] = await pane.evaluate((el) => [el.scrollWidth, el.clientWidth]);
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
-  // 叠影最右那一层的右边也在滚动区里面。
+  /*
+    叠影最右那一层不出这一格（`data-fold-block`，也就是对话那一栏的内容宽）。~~只量「在滚动区里」~~：滚动区两边各有 12px 内边距，
+    叠影不让出那 8px、直接探进内边距里也不出横向滚动条——那样量不出「别撑出容器」（变异里拿掉 `pr-2 pt-2` 时这里照绿过）。
+  */
   const back = await row.locator('[data-collection-stack="back"]').boundingBox();
-  const paneBox = await pane.boundingBox();
-  if (back === null || paneBox === null) throw new Error("量不到");
-  expect(back.x + back.width).toBeLessThanOrEqual(paneBox.x + paneBox.width);
+  const shell = await row.boundingBox();
+  if (back === null || shell === null) throw new Error("量不到");
+  expect(back.x + back.width).toBeLessThanOrEqual(shell.x + shell.width + 0.5);
 });
