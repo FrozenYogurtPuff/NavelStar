@@ -4520,8 +4520,42 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     const last = puts[puts.length - 1] ?? "";
     const text = session().drafts["c3"] ?? session().planWork.chapters.find((one) => one.id === "c3")?.text ?? "";
     expect(text).toContain("作者续的一句。");
-    if (statusBody(wire) !== null) expect(text).toContain("三更过后，雨才歇了。");
-    else await says(STALE);
+    if (statusBody(wire) !== null) {
+      expect(text).toContain("三更过后，雨才歇了。");
+      // 采纳记录只记这一条写的那一处：「前」取的是重判那一刻（已经带着续的那一句），~~按下那一刻~~的话「前后」一比，续的那一句
+      // 也算进这一条里，撤回会连作者的字一起撤掉。
+      const application = statusBody(wire)?.["application"] as Record<string, unknown>;
+      expect(JSON.stringify(application)).not.toContain("作者续的一句。");
+    } else await says(STALE);
+  });
+
+  it("原文不止一处 · 作者指了其中一处，打点时这一章正文变了：作者指的是那时候的第几处，停下，不写", async () => {
+    const h = hold();
+    const TWICE = "火起。\n\n火起。";
+    const twice: Work = {
+      ...work,
+      chapters: work.chapters.map((one) => (one.id === "c5" ? { ...one, text: TWICE } : one)),
+    };
+    const item = structuralItem({
+      kind: "text.replace",
+      target: { chapter_id: "c5", anchor: "火起。" },
+      payload: { text: "火灭了。" },
+      base: { exists: true, chapter_id: "c5", text: TWICE },
+    });
+    const wire = openChangeList([item], { historyGate: h.historyGate }, twice);
+    fireEvent.click((await screen.findAllByRole("button", { name: "就用这一处" }, { timeout: 3000 }))[1]);
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
+      timeout: 3000,
+    });
+    await change(() => session().setDraftText("c5", `火起。\n\n前面插进来一段。\n\n火起。`));
+    await h.release();
+    await says(STALE);
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 400));
+    });
+    expect(statusBody(wire)).toBeNull();
+    const text = session().drafts["c5"] ?? "";
+    expect(text).toBe("火起。\n\n前面插进来一段。\n\n火起。");
   });
 
   it("节拍范围 · 压着打点时作者在章首加了一句（范围跟着往后挪）：不按点击那一刻的绝对位置写，停下说为什么", async () => {
