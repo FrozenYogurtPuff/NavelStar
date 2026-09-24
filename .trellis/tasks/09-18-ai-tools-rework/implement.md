@@ -1552,3 +1552,10 @@ fe 先在真浏览器复现五条进入路：第一条折在合成卡里（只�
 以前没抓到：现有测试都是先进预览再切页签 / 从别的卡退回，没有一条是「进入那一刻第一条的卡还没画出来」。
 - 门槛 @ `c9844f5`：ruff 0 / mypy 0 / pytest 1450 / verify 141/3887 / e2e 62 —— GATE=PASS；直接快进。
 - CONTROL 另打两刀：value 依赖表拿掉 liveDeck（红 4）、liveDeck 不跟登记版本重算（红 5），都咬在 `capsule-first-entry.test.tsx`。
+
+## 2026-09-24 · 合成卡折着时叠影挪到右上角 + 阴影
+
+作者 09-24：「现在协作中的合并卡片，合并状态的时候右上角可加一些堆叠效果和阴影，提示这是很多张卡片的堆叠」。fe 在 `.worktree/fe-stack`
+（基于 `5d82576`）。`FoldedRow`：~~往下错开~~ → 两层往右上错开 4px / 8px、一层比一层浅和窄，主卡与两层带层次阴影（暖棕
+`rgba(73,58,43,…)`）；只在折着时画；两层不挡点击、压在主卡下面；错开的 8px 在格子里让出来（260px 不出横向滚动，代价是开合时外框跳 8px）。
+项目没有暗色模式。判据 `variants/proposal-groups.test.tsx`、`same-spot.test.tsx`、`e2e/collection-stack.spec.ts`；截图 `.tmp/stack-topright/`。
