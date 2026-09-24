@@ -266,6 +266,20 @@ describe("撤回 · 改章名", () => {
     const item = renamed("青绫纸", "夜巡");
     expect(assessUndo(item, work({ chapters: [] }))).toEqual({ outcome: "modified" });
   });
+
+  it("改章名 · 撤回：采纳之前这一章没有名字 → 撤不回，说为什么（写回空名会话那一层、后端都不收，按了必失败）", () => {
+    // 旧包迁移出来的空名章（`renameChapter` 头上那一段）。fe-frozen 清点表：从前这里给「撤回」，按下去 `renameChapter`
+    // 光杆 `return`，链上挂着别的一笔时就记成已撤回；没挂着就永远「撤回没写进去，可以再点一次」。
+    const item = renamed("", "夜巡");
+    expect(assessUndo(item, work({ chapters: [chapterRow("c1", { title: "夜巡" })] }))).toEqual({
+      outcome: "modified",
+      why: "这一章采纳之前没有名字，章名改不回「没有名字」，所以不能撤回",
+    });
+    // 光杆章号规整完也是空名（「第三章」）：同一件事。
+    expect(assessUndo(renamed("第三章", "夜巡"), work({ chapters: [chapterRow("c1", { title: "夜巡" })] })).outcome).toBe(
+      "modified",
+    );
+  });
 });
 
 describe("采纳记录 · 键集合", () => {

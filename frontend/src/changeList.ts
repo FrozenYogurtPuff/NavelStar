@@ -14,7 +14,7 @@ import {
   type ManuscriptNow,
   type Structure,
 } from "./manuscriptStructure";
-import { chapterSiblings, planSiblings, timeSiblings, UNNAMED_CHAPTER } from "./model";
+import { chapterSiblings, normalizeChapterTitle, planSiblings, timeSiblings, UNNAMED_CHAPTER } from "./model";
 import type {
   Chapter,
   Concept,
@@ -7873,6 +7873,8 @@ export const LINE_ADD_HAS_NODES = (count: number): string =>
 export const VOLUME_ADD_HAS_CHAPTERS = (count: number): string =>
   `这一卷里已经有 ${count} 章了，撤回要删掉这一卷；先把章移到别的卷，才能撤回`;
 /** 撤回挪动那两类时，那一组的成员和采纳那时不一样了：排不回原来的顺序。 */
+/** 撤回「改章名」、而采纳之前这一章没有名字时，卡上那一句。 */
+export const CHAPTER_WAS_UNNAMED = "这一章采纳之前没有名字，章名改不回「没有名字」，所以不能撤回";
 export const ORDER_MEMBERS_CHANGED = (what: "故事线" | "卷"): string =>
   `${what}的数目和采纳那时不一样了，排不回原来的顺序，所以不能撤回`;
 const revertible = (apply: UndoApply): UndoVerdict => ({ outcome: "revertible", apply });
@@ -8287,13 +8289,15 @@ export function assessUndo(
       // 判（第 1 类 ⑦）：章在，且**现名就是采纳那一刻写进去的那个**。作者后来自己又改过
       // 一个字，这一条就撤不回——一律「严格没变」才撤（D56），不做部分复原。
       const chapter = now.chapters.find((one) => one.id === application.chapterId);
-      return chapter !== undefined && chapter.title === application.after.title
-        ? revertible({
-            to: "chapterRename",
-            chapterId: application.chapterId,
-            title: application.before.title,
-          })
-        : MODIFIED;
+      if (chapter === undefined || chapter.title !== application.after.title) return MODIFIED;
+      // 采纳之前这一章没有名字（旧包迁移出来的空名）：写回去是空名，会话那一层不收、后端也不收（`renameChapter`
+      // 头上那一段），按下去永远写不进去——判定这一层就说，不摆一颗按了必失败的「撤回」（fe-frozen 清点表）。
+      if (normalizeChapterTitle(application.before.title) === "") return modified(CHAPTER_WAS_UNNAMED);
+      return revertible({
+        to: "chapterRename",
+        chapterId: application.chapterId,
+        title: application.before.title,
+      });
     }
     case "materialEdit": {
       // 判（第 13 类 ⑦）：卡在，且**这一笔写进去的每一格现在还是写进去时那个值**。
