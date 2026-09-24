@@ -1634,3 +1634,15 @@ fe 在 `.worktree/fe-fold-expanded` 交 3 笔（main 后代，直接快进）：
 - 门槛 @ `6a41480`：ruff 0 / mypy 0 / pytest 1471 / verify 141/3898 / e2e 66 —— GATE=PASS。fe 五刀全咬（「在外框里找卡」那条 e2e 的洞 fe 自己补了）。
 - CONTROL 一刀：展开时照旧画汇总和状态句（红 4）。截图看过。
 - `adopt-together.test.tsx`「登记给胶囊的那一只 adopt…」满负载下红过两次（fe、CONTROL 各一次，单跑 3/3 绿）——已派 fe 治（`.worktree/fe-flake`）。
+
+### 09-24 晚 · 治一条满负载会红的测试（`8596239`）；AI 写不进章纲的分析与派单
+
+- `8596239`（fe，只改 `adopt-together.test.tsx`）：卡上按钮画出来和它登记给胶囊是两拍，测试改成等登记真到了再取；fe 用 30ms 延迟探针造出竞态，原写法稳定红、新写法绿。
+  门槛：vitest 3898 全绿；e2e 第一次红 1 条（`names-merges.spec.ts:144` 连同依赖一起采纳，11.9s，当时负载 60–70，fe 在后台跑三份全量）——单跑两次 3/3 绿，改动只碰单元测试，判负载假红，快进。
+  fe 报：满负载下真正反复红的是 `agent/change-apply.test.tsx`（三轮全量红 7 次），已派 fe 治（`.worktree/fe-flake2`）。
+- 作者问「为什么 AI 无法写入章纲」。读《魔女》最新两轮（0a4169ae、e559e028）：第二轮 9 次尝试写章纲全失败，最后改提一张资料卡。
+  根因：**没有改已有章 / 卷章纲的工具**（`chapter.outline` / `volume.outline` 是作者在故事计划页写的那一格；propose_chapter 的 outline 只在新增章时用）。
+  加重因素：propose_chapter 非法 action 报错不列合法值；计划节点必须挂故事线而这本书没有、也没有列 / 建故事线的工具；上下文清单把章纲画成「计划 · 章纲 · 第1章…」，模型拿去当计划节点名查；模型拿 propose_* 试参数。
+  另查出：这本书前 200 章段落是单换行，`read_chapter` 按空行切（每章 1 段）而按段号改正文按单换行切（约 90 段）——读和改的段号对不上。
+  已派 be（`.worktree/be-outline`）：chapter.outline / volume.outline 提议 + 工具报错列合法值 + list_story_lines + 切段一致 + 提示不许拿提议工具试参数；前端那一半（卡片、单编全屏 diff 预览）等 be 定下接口再派 fe。
+  作者确认：说的章纲就是作者自己写的那一格，不是只给模型看的每章摘要（`chapter_summary` 表）。
