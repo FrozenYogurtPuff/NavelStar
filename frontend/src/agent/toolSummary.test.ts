@@ -2442,8 +2442,19 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     for (const name of IN_THE_PRD_TABLE) {
       expect(Object.keys(contract), `${name} 在 prd §3 的句式表上，却不在合同里`).toContain(name);
     }
+    /*
+      **没有参数的工具要点名**（2026-09-24，`list_story_lines`）。合同由后端测试从模型 schema 生成，空名单只可能是它真没参数；
+      可一个本来有参数的工具名单掉成空的，下面「甲」对它就整个空转——所以照旧要非空，只放过这里点了名的。
+    */
+    const NO_PARAMETERS = ["list_story_lines"];
     for (const [name, params] of Object.entries(contract)) {
-      expect(Array.isArray(params) && params.length > 0, `${name} 在合同里没有参数名单`).toBe(true);
+      expect(
+        Array.isArray(params) && (params.length > 0 || NO_PARAMETERS.includes(name)),
+        `${name} 在合同里没有参数名单`,
+      ).toBe(true);
+    }
+    for (const name of NO_PARAMETERS) {
+      expect(contract[name], `${name} 点名说没有参数，可合同里它有参数或者不在了`).toEqual([]);
     }
   });
 

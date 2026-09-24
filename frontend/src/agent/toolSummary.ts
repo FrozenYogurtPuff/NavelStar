@@ -161,6 +161,9 @@ export function toolSummary(
       return searchManuscriptSummary(args);
     case "list_chapters":
       return listChaptersSummary(args, lookupChapterName);
+    // 没有参数：一次调用读的总是全书那一份，句子也就只有这一句（2026-09-24）。
+    case "list_story_lines":
+      return "读了全书的故事线目录";
     case "check_draft":
       return `检查了「${args.chapter_id || "当前章"}」的草稿（${typeof args.draft_text === "string" ? args.draft_text.slice(0, 8) : "无正文"} · ${args.at || "此刻"} · ${JSON.stringify(args.card_ids ?? null)}）`;
     case "read_writing_rules":
@@ -531,6 +534,8 @@ function basisPart(
     */
     case "list_chapters":
       return plain(listChaptersBasis(args, lookupChapterName));
+    case "list_story_lines":
+      return { main: "故事线目录", kind: null };
     case "read_context_list":
       // 清单那一份**整份就是一样东西**，不按焦点拆：作者要核的是「这一轮送出去的
       // 是哪一份」，而那一份原文就摆在下面的抽屉里（`本轮上下文清单`），这一行只

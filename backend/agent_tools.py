@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import copy
 import re
+from collections import Counter
 from collections.abc import Mapping, Sequence
 from secrets import token_bytes
 from time import time
@@ -1064,6 +1065,26 @@ def read_plan_node(
             "text_refs": refs, "message": _plan_node_message(work, node, now_time_id), "view": view}
 
 
+NO_STORY_LINES = (
+    "这本书还没有故事线，计划节点得挂在故事线上，现在提不了。"
+    "照实告诉作者：在计划页左边点〔新建故事线〕建一条，再让你提。"
+)
+
+
+def list_story_lines(work: Mapping[str, Any]) -> dict[str, Any]:
+    """Story lines in plan order, with how many plan nodes hang on each."""
+    lines = sorted(_items(work, "lines"), key=lambda line: int(line.get("position", 0)))
+    counts = Counter(str(node.get("lineId", node.get("line_id"))) for node in _items(work, "nodes"))
+    entries = [
+        {"id": line.get("id"), "title": line.get("title", ""), "plan_node_count": counts[str(line.get("id"))]}
+        for line in lines
+    ]
+    result: dict[str, Any] = {"lines": entries, "total": len(entries)}
+    if not entries:
+        result["message"] = NO_STORY_LINES
+    return result
+
+
 def read_material(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
 ) -> dict[str, Any]:
@@ -1566,7 +1587,7 @@ def propose_plan_node_add(package: str, thread_id: str, round_id: str, line_id: 
     except (NotFoundError, PlanConstraintError) as exc:
         raise InvalidTarget(
             f"新增计划节点的落点不对（{exc}）：line_id 要填故事线 id，不是章 id；"
-            "parent_id / after_id 要在同一条故事线、同一层里。先读上下文里的故事线再提。"
+            "parent_id / after_id 要在同一条故事线、同一层里。先用 list_story_lines 查故事线 id 再提。"
         ) from exc
     return _append_structural(package, thread_id, round_id, "plan.node.add", {"line_id": line_id, "parent_id": parent_id, "after_id": after_id}, {"id": _new_ulid(), "title": title, "body": body}, rationale)
 

@@ -12,12 +12,14 @@ if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
 from .agent_tools import (
+    NO_STORY_LINES,
     TEXT_PROPOSAL_HEAD_LENGTH,
     _new_ulid,
     _paragraphs,
     _search_chunk_spans,
     check_draft,
     generate_chapter_summary,
+    list_story_lines,
     propose_beat_add,
     propose_beat_merge,
     propose_beat_move,
@@ -128,6 +130,7 @@ def _register_tools(target: Any) -> None:
     target.tool(offer_directions_tool, name="offer_directions")
     target.tool(search_manuscript_tool, name="search_manuscript")
     target.tool(list_chapters_tool, name="list_chapters")
+    target.tool(list_story_lines_tool, name="list_story_lines")
     target.tool(read_timeline_tool, name="read_timeline")
     target.tool(read_chapter_tool, name="read_chapter")
     target.tool(read_card_tool, name="read_card")
@@ -441,7 +444,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "merge": "ids 放至少两个相邻的节拍、按先后排；要填 keep_id，是 ids 里留下的那一个",
     }),
     "propose_plan_node": ("计划节点", {
-        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前",
+        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id，先用 list_story_lines 查；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前",
         "edit_body": "要填 id、body",
         "move": "要填 id；after_id 为空排在同级最前",
         "remove": "要填 id",
@@ -799,6 +802,11 @@ def list_chapters_tool(
 
 
 
+def list_story_lines_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
+    """列出全书的故事线：id、标题、各挂着几个计划节点。新增计划节点要的 line_id 从这里取，它不是章 id。"""
+    return ctx.deps.call("list_story_lines", {}, list_story_lines(ctx.deps.work))
+
+
 @_lists_actions("propose_material")
 def propose_material_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, title: str | None,
@@ -880,6 +888,9 @@ def propose_plan_node_tool(
     args = {"action": action, "id": id, "line_id": line_id, "parent_id": parent_id, "after_id": after_id, "title": title, "body": body, "rationale": rationale}
     try:
         if action == "add":
+            # Before asking for a line_id: a book with no story line cannot supply one.
+            if not ctx.deps.work.get("lines"):
+                raise InvalidTarget(NO_STORY_LINES)
             if id is not None or line_id is None or title is None or body is None:
                 raise InvalidTarget("新增计划节点需要 line_id、title、body，且不接受 id")
             result = propose_plan_node_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, line_id, parent_id, after_id, title, body, rationale)

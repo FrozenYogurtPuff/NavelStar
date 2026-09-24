@@ -239,6 +239,13 @@
 
 - `backend/tests/test_propose_action_errors.py`：测试里独立写一份合法表，逐工具给非法 action，解析「action（…）」段，action 集合必须相等、每个必填参数按整词出现在自己那段；注册后的工具说明同样逐个查；卡片先查 action；章的 text / outline 只在 add。
 
+## 故事线：能列出来；一条都没有时直说
+
+`list_story_lines`（无参数）列出故事线的 id、标题、各挂几个计划节点，`propose_plan_node` add 要的 `line_id` 从这里取。书里一条故事线都没有时，`propose_plan_node` add 在要 `line_id` 之前先回 `NO_STORY_LINES`（照界面原词让模型转告作者点〔新建故事线〕），不再让模型去找一个不存在的 line_id；落点不对的报错指向 `list_story_lines`。目前没有「新建故事线」的提议。
+
+- 判据：`backend/tests/test_story_lines.py`。
+- 前端「合同里每个工具参数名单非空」那条守卫点名放过 `list_story_lines`（`toolSummary.test.ts` 的 `NO_PARAMETERS`）；再加无参数工具要在那里点名。
+
 ## 全族参数口径：id、首位语义与显式时刻
 
 ### 我应该问什么
