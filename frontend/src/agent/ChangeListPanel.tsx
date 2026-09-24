@@ -329,6 +329,12 @@ export type ChangeListPanelProps = {
    */
   sameSpotOf?: readonly string[];
   /**
+   * 和 `summaryOf` / `sameSpotOf` 一起给：那一行展开着，只画表头——类名 + 圈数（同一处那一张多一句「这一处被连着改了 N 次」）。
+   * 每条一行的汇总、「最初 → 最后」、状态句都不画：展开的卡自己就说明了（作者 2026-09-24：「在展开时，上方综述卡片只显示卡片表头，
+   * 不显示现在的归纳条目和X条已采纳·X条已拒绝」）。
+   */
+  summaryHeaderOnly?: boolean;
+  /**
    * 「在此基础上继续修改」：作者在这一条卡上写了一段话，送进对话（L7）。
    *
    * **这一层不发消息**：发送口是 `runtime.thread.append`，per-thread，
@@ -1829,11 +1835,14 @@ function SameSpotSummary({
   work,
   failed,
   reveal,
+  headerOnly,
 }: {
   items: ChangeItemView[];
   work: WorkText;
   failed: ReadonlySet<string>;
   reveal: ((itemId: string) => void) | null;
+  /** 展开着：只留表头和「这一处被连着改了 N 次」（见 `ChangeListPanel` 的 `summaryHeaderOnly`）。 */
+  headerOnly: boolean;
 }) {
   const [full, setFull] = useState(false);
   const row = [...foldRows(items, work).values()].find(
@@ -1845,7 +1854,7 @@ function SameSpotSummary({
     <div data-same-spot-summary="">
       <CollectionHead name={name} count={items.length} />
       <p className="text-[12px] leading-5 text-[#81766d]">这一处被连着改了 {items.length} 次</p>
-      {row !== undefined && (
+      {!headerOnly && row !== undefined && (
         <div data-same-spot-result="" className="mt-1.5">
           {full ? (
             <Faces view={row.spot} layoutKey={`same-spot:${row.parts[0].item.id}`} />
@@ -1865,10 +1874,7 @@ function SameSpotSummary({
           </div>
         </div>
       )}
-      <CollectionLines items={items} work={work} failed={failed} reveal={reveal} />
-      <p data-proposal-group-status="" className="mt-1.5 text-[12px] leading-5 text-[#8b5716]">
-        {groupStatusSentence(items.map((item) => cardStatusOf(item, failed)))}
-      </p>
+      {!headerOnly && <CollectionBody items={items} work={work} failed={failed} reveal={reveal} />}
     </div>
   );
 }
@@ -2024,21 +2030,45 @@ function GroupSummary({
   work,
   failed,
   reveal,
+  headerOnly,
+}: {
+  items: ChangeItemView[];
+  work: WorkText;
+  failed: ReadonlySet<string>;
+  reveal: ((itemId: string) => void) | null;
+  /** 展开着：只留表头（见 `ChangeListPanel` 的 `summaryHeaderOnly`）。 */
+  headerOnly: boolean;
+}) {
+  const name = items.map((item) => cardNameParts(item, work)).find((one) => one !== null)?.name ?? null;
+  return (
+    <div data-proposal-group-summary="">
+      <CollectionHead name={name} count={items.length} />
+      {!headerOnly && <CollectionBody items={items} work={work} failed={failed} reveal={reveal} />}
+    </div>
+  );
+}
+
+/**
+ * 合成卡折着时表头下面那一块：一条一行（`CollectionLines`）+ 一句状态。展开着不画（`headerOnly`）——展开的卡自己就说明了。
+ */
+function CollectionBody({
+  items,
+  work,
+  failed,
+  reveal,
 }: {
   items: ChangeItemView[];
   work: WorkText;
   failed: ReadonlySet<string>;
   reveal: ((itemId: string) => void) | null;
 }) {
-  const name = items.map((item) => cardNameParts(item, work)).find((one) => one !== null)?.name ?? null;
   return (
-    <div data-proposal-group-summary="">
-      <CollectionHead name={name} count={items.length} />
+    <>
       <CollectionLines items={items} work={work} failed={failed} reveal={reveal} />
       <p data-proposal-group-status="" className="mt-1.5 text-[12px] leading-5 text-[#8b5716]">
         {groupStatusSentence(items.map((item) => cardStatusOf(item, failed)))}
       </p>
-    </div>
+    </>
   );
 }
 
@@ -2111,6 +2141,7 @@ export function ChangeListPanel({
   deckOnly,
   summaryOf,
   sameSpotOf,
+  summaryHeaderOnly = false,
   onDecision,
   onSettled,
   liveDeck,
@@ -3105,7 +3136,15 @@ export function ChangeListPanel({
     const listed = Object.values(itemsBySet).flat();
     // 按给的次序（AI 提的次序）；清单上已经没有的那一条不摆——展开之后它那张卡自己会说「不在了」。
     const members = summaryOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
-    return <GroupSummary items={members} work={work} failed={failedIds} reveal={onRevealItem ?? null} />;
+    return (
+      <GroupSummary
+        items={members}
+        work={work}
+        failed={failedIds}
+        reveal={onRevealItem ?? null}
+        headerOnly={summaryHeaderOnly}
+      />
+    );
   }
 
   if (sameSpotOf !== undefined) {
@@ -3116,7 +3155,15 @@ export function ChangeListPanel({
     }
     const listed = Object.values(itemsBySet).flat();
     const members = sameSpotOf.flatMap((itemId) => listed.filter((one) => one.id === itemId));
-    return <SameSpotSummary items={members} work={work} failed={failedIds} reveal={onRevealItem ?? null} />;
+    return (
+      <SameSpotSummary
+        items={members}
+        work={work}
+        failed={failedIds}
+        reveal={onRevealItem ?? null}
+        headerOnly={summaryHeaderOnly}
+      />
+    );
   }
 
   if (onlyItemId !== undefined) {

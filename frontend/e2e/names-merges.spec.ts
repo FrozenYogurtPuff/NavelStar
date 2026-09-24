@@ -165,13 +165,16 @@ test("连同它依赖的那几条一起采纳：第二步单独判找不到，�
   await expect(cards.nth(0).getByRole("button", { name: "连同它依赖的那几条一起采纳" })).toHaveCount(0);
 
   await cards.nth(1).getByRole("button", { name: "连同它依赖的那几条一起采纳" }).click();
-  await expect(row.locator("[data-proposal-group-status]")).toHaveText("2 条已采纳", { timeout: 30_000 });
+  await expect(cards.nth(1).locator("[data-settled-tag]")).toHaveText("已采纳", { timeout: 30_000 });
   await expect(cards.nth(0).locator("[data-settled-tag]")).toHaveText("已采纳");
-  await expect(cards.nth(1).locator("[data-settled-tag]")).toHaveText("已采纳");
   expect(await statusOf(world, created[0])).toBe("adopted");
   expect(await statusOf(world, created[1])).toBe("adopted");
   const after = await chapterText(world, "c3");
   expect(after.startsWith(second)).toBe(true);
   await toTop(row);
   await shot(page, "adopt-together-both-adopted.png");
+  // 展开着只画表头（作者 2026-09-24）；收起来，状态句是「2 条已采纳」。
+  await expect(row.locator("[data-proposal-group-status]")).toHaveCount(0);
+  await row.getByRole("button", { name: "收起", exact: true }).click();
+  await expect(row.locator("[data-proposal-group-status]")).toHaveText("2 条已采纳");
 });

@@ -342,6 +342,44 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     expect(flat.parentElement?.parentElement).not.toHaveClass("pr-2");
   });
 
+  /*
+    作者 2026-09-24：「资料新增目前视觉上和下方展开物分不清界限，无法看出是一体的，可以改为全宽。并且在展开时，上方综述卡片只显示卡片
+    表头，不显示现在的归纳条目和X条已采纳·X条已拒绝。」宽度那一半（表头贴满外框内宽）jsdom 量不出，在 `e2e/collection-stack.spec.ts`。
+  */
+  it("展开之后是一个整体：表头只剩类名、圈数、收起；汇总行和状态句不在 DOM 里；展开的卡都在同一个外框里", async () => {
+    stub(oneRoundOfFive());
+    open();
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    const row = () => groupRows()[0];
+    // 折着：汇总行和状态句都在（改成「折着也不画」这里红）。
+    await waitFor(() => expect(row().querySelectorAll("[data-proposal-group-line]")).toHaveLength(3));
+    expect(row().querySelector("[data-proposal-group-status]")?.textContent).toBe("3 条待处理");
+
+    fireEvent.click(toggle(row()));
+    await waitFor(() => expect(card("m3")).not.toBeNull());
+    // 表头还在：类名、圈数、收起那颗。
+    expect(row().querySelector("[data-collection-name]")?.textContent).toBe("资料新增");
+    expect(row().querySelector("[data-collection-count]")?.textContent).toBe("3");
+    expect(toggle(row())).toHaveAccessibleName("收起");
+    // 汇总和状态句不画。
+    expect(row().querySelectorAll("[data-proposal-group-line]")).toHaveLength(0);
+    expect(row().querySelector("[data-collection-lines]")).toBeNull();
+    expect(row().querySelector("[data-proposal-group-status]")).toBeNull();
+    // 展开的三张卡都在合成卡那一个外框里，表头是这个外框顶上那一条（外框的第一个孩子里，排在卡前面）。
+    const frame = row().querySelector<HTMLElement>("[data-collection-frame]") as HTMLElement;
+    for (const itemId of ["m1", "m2", "m3"]) expect(frame).toContainElement(card(itemId));
+    const header = row().querySelector<HTMLElement>("[data-collection-card]") as HTMLElement;
+    expect(frame).toContainElement(header);
+    expect(frame.firstElementChild).toContainElement(header);
+    expect(header.compareDocumentPosition(card("m1") as HTMLElement) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+
+    // 收起来：汇总和状态句回来。
+    fireEvent.click(toggle(row()));
+    await waitFor(() => expect(card("m1")).toBeNull());
+    expect(row().querySelectorAll("[data-proposal-group-line]")).toHaveLength(3);
+    expect(row().querySelector("[data-proposal-group-status]")?.textContent).toBe("3 条待处理");
+  });
+
   it("展开之后是今天那几张卡：同一个组件、同一份 props，和没合的那一张一个样", async () => {
     stub(oneRoundOfFive());
     open();
@@ -427,6 +465,10 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     fireEvent.click(toggle(row()));
     await waitFor(() => expect(card("m1")).not.toBeNull());
     fireEvent.click(within(card("m1") as HTMLElement).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(card("m1")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳"));
+    // 展开着只画表头、不画状态句（作者 2026-09-24：「在展开时，上方综述卡片只显示卡片表头」），收起来再看那一句。
+    expect(row().querySelector("[data-proposal-group-status]")).toBeNull();
+    fireEvent.click(toggle(row()));
     await waitFor(() =>
       expect(row().querySelector("[data-proposal-group-status]")?.textContent).toBe("2 条待处理 · 1 条已采纳"),
     );
@@ -495,13 +537,14 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
       row().querySelector<HTMLElement>(`[data-collection-line="${itemId}"]`) as HTMLElement;
     await waitFor(() => expect(line("m1")).not.toBeNull());
 
-    // 先在卡上应用第一张，再收起来：那一行是已采纳的。
+    // 先在卡上应用第一张，再收起来：那一行是已采纳的（展开着只画表头、没有那几行，收起来才看得到）。
     fireEvent.click(toggle(row()));
     await waitFor(() => expect(card("m1")).not.toBeNull());
     fireEvent.click(within(card("m1") as HTMLElement).getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(line("m1").querySelector("[data-line-status]")?.textContent).toBe("已采纳"));
+    await waitFor(() => expect(card("m1")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳"));
     fireEvent.click(toggle(row()));
     await waitFor(() => expect(card("m1")).toBeNull());
+    await waitFor(() => expect(line("m1").querySelector("[data-line-status]")?.textContent).toBe("已采纳"));
     expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
     animated = [];
 
@@ -515,7 +558,13 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
     expect(screen.queryByLabelText("正文预览")).toBeNull();
 
-    // 待处理的那一行同样只跳到卡上，进预览是点卡身那一下的事。
+    // 待处理的那一行同样只跳到卡上，进预览是点卡身那一下的事。展开着没有那几行（只留表头），先收起来再点。
+    // 先让「下一帧再定位一次」那一下过去（`CollabDock` 的 `revealItem`）：它要是落在收起之后，会找不到卡、把这一行又展开。
+    await act(async () => {
+      await new Promise((resolve) => requestAnimationFrame(() => resolve(undefined)));
+    });
+    fireEvent.click(toggle(row()));
+    await waitFor(() => expect(card("m3")).toBeNull());
     animated = [];
     await act(async () => {
       fireEvent.click(line("m3"));

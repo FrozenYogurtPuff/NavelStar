@@ -170,7 +170,13 @@ describe("一次决定，挂着的卡共用一趟清单读", () => {
 
     // 十张卡都听「做了决定」重读，搭的是采纳那一张写完之后发的那一趟。
     expect(listGets(sent).length - before).toBe(1);
-    // 那一趟读回来的，十张卡都用上了：合起来那一行的状态句也跟着变。
+    /*
+      那一趟读回来的，十张卡都用上了：合起来那一行的状态句也跟着变。展开着只画表头、不画状态句（作者 2026-09-24），收起来再看——收起
+      只是换个样子，**不另读一趟**（表头那个面板没卸、没重挂）。
+    */
+    fireEvent.click(within(row).getByRole("button", { name: "收起" }));
+    await quiet();
     expect(row.querySelector("[data-proposal-group-status]")?.textContent).toBe("9 条待处理 · 1 条已采纳");
+    expect(listGets(sent).length - before).toBe(1);
   });
 });

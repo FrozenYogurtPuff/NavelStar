@@ -132,24 +132,26 @@ test("一轮三张新资料卡合成一行：折着看得到名字、依据、�
   await row.scrollIntoViewIfNeeded();
   await shot(page, "group-expanded.png");
 
-  // 展开里逐条批阅照旧；应用一张，折着那一行的状态句跟着变（真后端）。
+  // 展开里逐条批阅照旧；应用一张（真后端）。展开着只画表头（作者 2026-09-24），状态句收起来再看。
   const first = row.locator("[data-proposed-item-id]").first();
   await first.getByRole("button", { name: "应用" }).click();
-  await expect(row.locator("[data-proposal-group-status]")).toHaveText("2 条待处理 · 1 条已采纳", {
-    timeout: 15_000,
-  });
+  await expect(first.locator("[data-settled-tag]")).toHaveText("已采纳", { timeout: 15_000 });
+  await expect(row.locator("[data-proposal-group-status]")).toHaveCount(0);
 
   /*
-    点合成卡上的一行（作者 2026-09-23 晚：「点击汇总卡片中的某个item也能展开并跳转到该item所在的卡片位置」）：收起来，点第三行 → 这一叠
-    展开、那张卡滚进侧栏的可视范围。再点刚采纳的那一行：只跳，不进 live（胶囊不出现）。
+    点合成卡上的一行（作者 2026-09-23 晚：「点击汇总卡片中的某个item也能展开并跳转到该item所在的卡片位置」）：收起来——状态句跟着变了
+    ——点第三行 → 这一叠展开、那张卡滚进侧栏的可视范围。再收起、点刚采纳的那一行：只跳，不进 live（胶囊不出现）。
   */
   await row.getByRole("button", { name: "收起", exact: true }).click();
   await expect(row.locator("[data-proposed-item-id]")).toHaveCount(0);
+  await expect(row.locator("[data-proposal-group-status]")).toHaveText("2 条待处理 · 1 条已采纳");
   await row.locator('[data-collection-line]').nth(2).click();
   await expect(row.locator("[data-proposed-item-id]")).toHaveCount(3);
   const third = row.locator("[data-proposed-item-id]").nth(2);
   await expect(third.locator("[data-card-title]")).toHaveText("青绫纸样");
   await expect(third).toBeInViewport();
+  await row.getByRole("button", { name: "收起", exact: true }).click();
+  await expect(row.locator("[data-proposed-item-id]")).toHaveCount(0);
   await row.locator("[data-collection-line]").first().click();
   await expect(row.locator("[data-proposed-item-id]").first()).toBeInViewport();
   await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(0);

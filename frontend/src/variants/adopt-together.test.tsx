@@ -200,11 +200,13 @@ describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂�
     const writes = textWrites(sent).map((one) => JSON.parse(one.body ?? "{}")["text"] as string);
     expect(writes.length).toBeGreaterThanOrEqual(2);
     expect(writes[writes.length - 1].startsWith(SECOND)).toBe(true);
+    await waitFor(() => expect(card("b")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳"));
+    expect(card("a")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
+    // 展开着只画表头、不画状态句（作者 2026-09-24：「在展开时，上方综述卡片只显示卡片表头」），收起来再看那一句。
+    fireEvent.click(within(sameSpotRow() as HTMLElement).getByRole("button", { name: "收起" }));
     await waitFor(() =>
       expect(sameSpotRow()?.querySelector("[data-proposal-group-status]")?.textContent).toBe("2 条已采纳"),
     );
-    expect(card("a")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
-    expect(card("b")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
   });
 
   it("第一步没写进去：停下，第二步不写，卡上说停在第 1 步", async () => {

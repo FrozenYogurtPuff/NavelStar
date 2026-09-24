@@ -102,8 +102,11 @@ export type ProposalGrouping = {
    * 2026-09-23），类名不同就是不同的堆。~~只收 kind、没有类名的那 14 类不合~~——30 类都有类名了。
    */
   readonly categoryOf: (kind: string, base: Readonly<Record<string, unknown>>) => string | null;
-  /** 折着的那一行上摆的东西。`itemIds` 按 AI 提的次序。 */
-  readonly renderSummary: (itemIds: readonly string[]) => ReactNode;
+  /**
+   * 合成卡那一格上摆的东西。`itemIds` 按 AI 提的次序。`headerOnly`：展开着，只要表头（类名 + 圈数）——每条一行的汇总和状态句
+   * 展开的卡自己就说明了（作者 2026-09-24：「在展开时，上方综述卡片只显示卡片表头，不显示现在的归纳条目和X条已采纳·X条已拒绝」）。
+   */
+  readonly renderSummary: (itemIds: readonly string[], headerOnly: boolean) => ReactNode;
   /**
    * live 预览光标此刻停着的那一条（没在预览是 `null`）。落在某一行里，那一行自己展开——不然作者在主界面
    * 上看着它，侧栏里却找不到那张卡。
@@ -115,13 +118,13 @@ export type ProposalGrouping = {
    * - `runsOf`：这一轮提的那几条（提议那一刻的快照，`ToolTrace.proposedItem`，按 AI 提的次序）里，哪几串改的是同一处
    *   ——每串按提议次序、至少两条。和同类那一行一样**按段流算**，只多要一份作品（`changeList.ts` 的 `sameSpotRuns`，就是
    *   叠加那一份），这一格没有，所以由外面算。
-   * - `renderSummary`：那一行折着时摆的「最初 → 最后」。
+   * - `renderSummary`：那一行折着时摆的「最初 → 最后」；`headerOnly` 同上（展开着只留表头和「这一处被连着改了 N 次」）。
    *
    * 展开之后每一步还是 `renderProposedItem` 那一张卡，只多递一个参数：它在哪一串里（见 `RenderProposedItem`）。
    */
   readonly sameSpot: {
     readonly runsOf: (proposals: readonly ChangeItemView[]) => readonly (readonly string[])[];
-    readonly renderSummary: (itemIds: readonly string[]) => ReactNode;
+    readonly renderSummary: (itemIds: readonly string[], headerOnly: boolean) => ReactNode;
   };
 };
 
@@ -666,9 +669,12 @@ function Reply({
               key={segment.tool.id}
               itemIds={groups.runs.get(segment.tool.proposedItemId) as readonly string[]}
               kind="sameSpot"
-              summary={grouping.sameSpot.renderSummary(
-                groups.runs.get(segment.tool.proposedItemId) as readonly string[],
-              )}
+              renderSummary={(headerOnly) =>
+                grouping.sameSpot.renderSummary(
+                  groups.runs.get(segment.tool.proposedItemId as string) as readonly string[],
+                  headerOnly,
+                )
+              }
               activeItemId={grouping.activeItemId}
               renderProposedItem={renderProposedItem}
             />
@@ -681,9 +687,12 @@ function Reply({
               key={segment.tool.id}
               itemIds={(groups.rows.get(segment.tool.proposedItemId) as ProposalGroup).itemIds}
               kind={{ category: (groups.rows.get(segment.tool.proposedItemId) as ProposalGroup).category }}
-              summary={grouping.renderSummary(
-                (groups.rows.get(segment.tool.proposedItemId) as ProposalGroup).itemIds,
-              )}
+              renderSummary={(headerOnly) =>
+                grouping.renderSummary(
+                  (groups.rows.get(segment.tool.proposedItemId as string) as ProposalGroup).itemIds,
+                  headerOnly,
+                )
+              }
               activeItemId={grouping.activeItemId}
               renderProposedItem={renderProposedItem}
             />
@@ -758,13 +767,14 @@ const PROPOSAL_GROUP_REVEAL = "proposal-group-reveal";
 function FoldedRow({
   itemIds,
   kind,
-  summary,
+  renderSummary,
   activeItemId,
   renderProposedItem,
 }: {
   itemIds: readonly string[];
   kind: { category: string } | "sameSpot";
-  summary: ReactNode;
+  /** 表头那一格的内容，外面画。`headerOnly` = 展开着（只要表头）。 */
+  renderSummary: (headerOnly: boolean) => ReactNode;
   activeItemId: string | null;
   renderProposedItem: RenderProposedItem;
 }) {
@@ -826,8 +836,24 @@ function FoldedRow({
           chevron 和每一行照旧点得到。
         - **错开的那 8px 在这一格里面让出来**（折着时 `pt-2 pr-2`）：侧栏拖到最窄（260px）也不会被叠影撑出横向滚动条。
         - 阴影有层次：主卡最实，后面两层一层比一层淡；颜色照仓里既有的暖棕 `rgba(73,58,43,…)`。项目没有暗色模式，不另配一套。
+
+        **展开之后是一个整体**（作者 2026-09-24：「资料新增目前视觉上和下方展开物分不清界限，无法看出是一体的，可以改为全宽。并且在
+        展开时，上方综述卡片只显示卡片表头」）：这一格变成一个外框（`data-collection-frame`），表头是它顶上贴满左右的一条、底下一道
+        分隔线，展开的那几张卡在同一个外框里、表头下面依次排开。~~表头是一张独立的小卡、展开的卡摆在它外面~~——作者分不出下面那几张
+        是不是它的。表头只剩类名 + 圈数（同一处那一张多一句「这一处被连着改了 N 次」）和收起那颗，汇总和状态句不画（`renderSummary`
+        的 `headerOnly`）。
+
+        折着、展开**是同一个元素换样子**，不是两棵树：表头那一格（`renderSummary` 画的那个面板）在两种状态下待在树的同一个位置，
+        开合不把它卸了重挂（重挂一次就是清单再读一趟）。
       */}
-      <div className={open ? "relative" : "relative pr-2 pt-2"}>
+      <div
+        data-collection-frame=""
+        className={
+          open
+            ? "relative rounded-xl border border-[#e8e1d9] bg-[#fdfbf7]"
+            : "relative pr-2 pt-2"
+        }
+      >
         <div className="relative">
           {!open && (
             <>
@@ -845,11 +871,13 @@ function FoldedRow({
           )}
           <div
             data-collection-card=""
-            className={`relative rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3 ${
-              open ? "" : "shadow-[0_1px_2px_rgba(73,58,43,0.08),0_4px_12px_-4px_rgba(73,58,43,0.16)]"
-            }`}
+            className={
+              open
+                ? "relative rounded-t-xl border-b border-[#e8e1d9] bg-[#faf7f1] px-4 py-3"
+                : "relative rounded-xl border border-[#e8e1d9] bg-[#faf7f1] px-4 py-3 shadow-[0_1px_2px_rgba(73,58,43,0.08),0_4px_12px_-4px_rgba(73,58,43,0.16)]"
+            }
           >
-            {summary}
+            {renderSummary(open)}
             {/*
               展开那颗挪到右上角，一个 chevron（作者 2026-09-23：「展开按钮改到右上角，点击可以展开」）。~~卡底下一行「展开这 N 条 / 展开这
               N 次单独修改」~~：字挪进 `aria-label`，两种行说法统一（「同一处」那一行照同一个合成卡样子）。
@@ -870,19 +898,19 @@ function FoldedRow({
             </button>
           </div>
         </div>
+        {open && (
+          <div data-proposal-group-cards="" className="px-3">
+            {itemIds.map((itemId) => (
+              <ProposedCard
+                key={itemId}
+                itemId={itemId}
+                sameSpot={sameSpot ? itemIds : undefined}
+                renderProposedItem={renderProposedItem}
+              />
+            ))}
+          </div>
+        )}
       </div>
-      {open && (
-        <div data-proposal-group-cards="">
-          {itemIds.map((itemId) => (
-            <ProposedCard
-              key={itemId}
-              itemId={itemId}
-              sameSpot={sameSpot ? itemIds : undefined}
-              renderProposedItem={renderProposedItem}
-            />
-          ))}
-        </div>
-      )}
     </div>
   );
 }

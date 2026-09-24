@@ -113,3 +113,61 @@ test("侧栏拖到最窄 260px：折着的合成卡连同叠影都在侧栏里�
   if (back === null || shell === null) throw new Error("量不到");
   expect(back.x + back.width).toBeLessThanOrEqual(shell.x + shell.width + 0.5);
 });
+
+/*
+  展开之后是一个整体（作者 2026-09-24：「资料新增目前视觉上和下方展开物分不清界限，无法看出是一体的，可以改为全宽。并且在展开时，上方综述
+  卡片只显示卡片表头」）：表头贴满外框内宽，展开的卡都在同一个外框里；汇总行和状态句不画。
+*/
+async function expandedFrame(page: Page, world: World, width: number | null) {
+  if (width !== null) {
+    await page.addInitScript((w) => {
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: w }));
+    }, width);
+  }
+  const { sidebar, row } = await collectionRow(page, world);
+  await row.locator("[data-collection-toggle]").click();
+  await expect(row.locator("[data-proposed-item-id]")).toHaveCount(3);
+  return { sidebar, row, frame: row.locator("[data-collection-frame]") };
+}
+
+test("展开：表头贴满外框内宽，展开的三张卡都在同一个外框里；汇总行和状态句不画", async ({ page, world }) => {
+  const { row, frame } = await expandedFrame(page, world, null);
+  // 表头宽 = 外框内宽（外框只有 1px 描边、没有内边距）。
+  const [headerWidth, frameInner] = await frame.evaluate((el) => {
+    const header = el.querySelector("[data-collection-card]") as HTMLElement;
+    return [header.getBoundingClientRect().width, el.clientWidth];
+  });
+  expect(Math.abs(headerWidth - frameInner)).toBeLessThanOrEqual(0.5);
+  /*
+    展开的卡在外框里面。先等三张卡都读回来、画完（刚展开那一拍卡还是「正在从变更清单里读出来…」一行字，矮；读回来才长高），再**同一拍**
+    量外框和卡——分两次量的话，外框量的是卡长高之前的样子。
+  */
+  await expect(row.locator("[data-proposed-item-id] [data-card-title]")).toHaveCount(3);
+  const outside = await frame.evaluate((el) => {
+    const outer = el.getBoundingClientRect();
+    return [...el.querySelectorAll("[data-proposed-item-id]")].flatMap((card, index) => {
+      const box = card.getBoundingClientRect();
+      const inside =
+        box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5 && box.bottom <= outer.bottom + 0.5 && box.top >= outer.top - 0.5;
+      return inside ? [] : [`第 ${index + 1} 张卡 ${JSON.stringify(box)} 不在外框 ${JSON.stringify(outer)} 里`];
+    });
+  });
+  expect(outside).toEqual([]);
+  // 表头只剩类名、圈数、收起。
+  await expect(row.locator("[data-collection-name]")).toHaveText("资料新增");
+  await expect(row.locator("[data-collection-count]")).toHaveText("3");
+  await expect(row.getByRole("button", { name: "收起", exact: true })).toBeVisible();
+  await expect(row.locator("[data-proposal-group-line]")).toHaveCount(0);
+  await expect(row.locator("[data-proposal-group-status]")).toHaveCount(0);
+});
+
+test("侧栏 260px 展开着：不出横向滚动条，外框不出这一格", async ({ page, world }) => {
+  const { sidebar, row, frame } = await expandedFrame(page, world, 260);
+  const pane = sidebar.locator('[data-collab-scroll="live"]');
+  const [scrollWidth, clientWidth] = await pane.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
+  const frameBox = await frame.boundingBox();
+  const shell = await row.boundingBox();
+  if (frameBox === null || shell === null) throw new Error("量不到");
+  expect(frameBox.x + frameBox.width).toBeLessThanOrEqual(shell.x + shell.width + 0.5);
+});

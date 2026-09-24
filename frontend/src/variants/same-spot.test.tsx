@@ -185,6 +185,17 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     fireEvent.click(toggle(row));
     await waitFor(() => expect(card(row, "c")).not.toBeNull());
     expect(row.querySelectorAll("[data-collection-stack]")).toHaveLength(0);
+    /*
+      展开之后只留表头（作者 2026-09-24）：类名、圈数、「这一处被连着改了 3 次」在；「最初 → 最后」那一块、一步一行、状态句都不画；
+      三步都在同一个外框里。
+    */
+    expect(within(summary).getByText("这一处被连着改了 3 次")).toBeInTheDocument();
+    expect(summary.querySelector("[data-collection-name]")?.textContent).toBe("正文修改");
+    expect(summary.querySelector("[data-same-spot-result]")).toBeNull();
+    expect(summary.querySelectorAll("[data-proposal-group-line]")).toHaveLength(0);
+    expect(row.querySelector("[data-proposal-group-status]")).toBeNull();
+    const frame = row.querySelector<HTMLElement>("[data-collection-frame]") as HTMLElement;
+    for (const id of ["a", "b", "c"]) expect(frame).toContainElement(card(row, id));
     const steps = ["a", "b", "c"].map((id) => card(row, id) as HTMLElement);
     // 同一张卡：抬头「类名：标题名」、依据、「应用」都在。
     for (const [index, step] of steps.entries()) {
@@ -216,7 +227,7 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     await waitFor(() => expect(card(row, "a")).not.toBeNull());
     fireEvent.click(within(card(row, "a") as HTMLElement).getByRole("button", { name: "应用" }));
     await waitFor(() =>
-      expect(row.querySelector("[data-proposal-group-status]")?.textContent).toBe("2 条待处理 · 1 条已采纳"),
+      expect((card(row, "a") as HTMLElement).querySelector("[data-settled-tag]")?.textContent).toBe("已采纳"),
     );
     // 作品里第一句换了，叠加里第一步已经叠不上去——这一行照旧是那三条，没有散成「两次」加一张单摆的卡。
     expect(sameSpotRows()).toHaveLength(1);
@@ -226,6 +237,12 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     expect(toggle(row)).toHaveAccessibleName("收起");
     expect(sidebar().querySelectorAll("[data-proposed-item-id]")).toHaveLength(3);
     expect((card(row, "a") as HTMLElement).querySelector("[data-settled-tag]")?.textContent).toBe("已采纳");
+    // 展开着只画表头、不画状态句（作者 2026-09-24：「在展开时，上方综述卡片只显示卡片表头」），收起来再看那一句。
+    expect(row.querySelector("[data-proposal-group-status]")).toBeNull();
+    fireEvent.click(toggle(row));
+    await waitFor(() =>
+      expect(row.querySelector("[data-proposal-group-status]")?.textContent).toBe("2 条待处理 · 1 条已采纳"),
+    );
   });
 
   it("收起这几次单独修改：这一行的顶端已在可视顶端之上，回到它开头（D59）", async () => {

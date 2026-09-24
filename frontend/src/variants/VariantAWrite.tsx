@@ -2408,11 +2408,15 @@ function CollabTab({
         */
         proposalGrouping={{
           categoryOf: categoryNameOf,
-          renderSummary: (itemIds) => <ChangeListTab summaryOf={itemIds} threadId={threadId} />,
+          renderSummary: (itemIds, headerOnly) => (
+            <ChangeListTab summaryOf={itemIds} summaryHeaderOnly={headerOnly} threadId={threadId} />
+          ),
           activeItemId: session.liveCursorItemId,
           sameSpot: {
             runsOf: (proposals) => sameSpotRuns([...proposals], sameSpotWork),
-            renderSummary: (itemIds) => <ChangeListTab sameSpotOf={itemIds} threadId={threadId} />,
+            renderSummary: (itemIds, headerOnly) => (
+              <ChangeListTab sameSpotOf={itemIds} summaryHeaderOnly={headerOnly} threadId={threadId} />
+            ),
           },
         }}
         /*
@@ -2488,6 +2492,7 @@ type ChangeListTabProps = {
   deckOnly?: undefined;
   summaryOf?: undefined;
   sameSpotOf?: undefined;
+  summaryHeaderOnly?: undefined;
 } | {
   threadId: string | null;
   onlyItemId?: undefined;
@@ -2496,6 +2501,7 @@ type ChangeListTabProps = {
   deckOnly: true;
   summaryOf?: undefined;
   sameSpotOf?: undefined;
+  summaryHeaderOnly?: undefined;
 } | {
   threadId: string | null;
   onlyItemId?: undefined;
@@ -2507,6 +2513,8 @@ type ChangeListTabProps = {
    */
   summaryOf: readonly string[];
   sameSpotOf?: undefined;
+  /** 那一行展开着：只画表头（见 `ChangeListPanel` 的同名 prop）。 */
+  summaryHeaderOnly?: boolean;
 } | {
   threadId: string | null;
   onlyItemId?: undefined;
@@ -2515,6 +2523,8 @@ type ChangeListTabProps = {
   summaryOf?: undefined;
   /** 「同一处」那一行折着时摆的「最初 → 最后」。见 `ChangeListPanel` 的同名 prop。 */
   sameSpotOf: readonly string[];
+  /** 同上。 */
+  summaryHeaderOnly?: boolean;
 };
 
 /**
@@ -2755,6 +2765,7 @@ function ChangeListTab({
   deckOnly,
   summaryOf,
   sameSpotOf,
+  summaryHeaderOnly,
 }: ChangeListTabProps) {
   const session = useSession();
   /*
@@ -3078,6 +3089,7 @@ function ChangeListTab({
       deckOnly={deckOnly}
       summaryOf={summaryOf}
       sameSpotOf={sameSpotOf}
+      summaryHeaderOnly={summaryHeaderOnly}
       work={work}
       undoWork={undoWork}
       // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。
