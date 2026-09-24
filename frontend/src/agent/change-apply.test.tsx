@@ -3039,6 +3039,33 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
     }
   }
 
+  /*
+    上面那一组的「卷删除」删的是一卷空卷纲的空卷：重建时卷纲写不写回，书都一样，那一行咬不住（变异：撤回重建传 `outline: ""`，
+    全绿）。这一条删的卷带着卷纲——重建是 `POST /volumes`（只收 id / 位置 / 卷名），卷纲要另一笔 `PUT …/outline` 写回去。
+  */
+  it("卷删除 · 撤回：那一卷原来带着卷纲，重建之后卷纲也写回去，两笔都在 …/revert 之前", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const outline = "留给南市那一年。";
+    const application = { kind: "volumeRemove", volumeId: "v3", title: "空卷", outline, position: 2 };
+    const item = structuralItem({
+      kind: "volume.remove",
+      target: { volumeId: "v3" },
+      payload: { volumeId: "v3" },
+      base: { exists: true, title: "空卷", outline, position: 2 },
+    });
+    const wire = openChangeList([{ ...item, status: "adopted", application }], {}, afterAdopting(application));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    const rebuilt = sentTo(wire, "POST", "/volumes");
+    expect(rebuilt, "那一卷没有重建").toBeGreaterThan(-1);
+    expect(JSON.parse(wire[rebuilt].body ?? "{}")).toEqual({ id: "v3", position: 2, title: "空卷" });
+    const written = sentTo(wire, "PUT", "/volumes/v3/outline");
+    expect(written, "卷纲没有写回").toBeGreaterThan(rebuilt);
+    expect(JSON.parse(wire[written].body ?? "{}")).toEqual({ text: outline });
+    expect(written).toBeLessThan(wire.findIndex(isRevert));
+  });
+
   it("故事线删除 · 线下挂着计划节点：卡上说为什么、不给「应用」，一笔写都不发", async () => {
     // 主线 l1 下挂着好几个节点（样例书）。
     const wire = openChangeList(
