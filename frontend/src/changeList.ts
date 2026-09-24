@@ -2828,11 +2828,6 @@ const RECORD_ID_LOOKUP_BY_KIND = new Map<string, Map<string, RecordIdLookup>>([
       ["afterId", (id, work) => work.beat(id)?.title],
     ]),
   ],
-  // 提议卡 fe-newkinds：线与卷的落点各是各的族。
-  ["story_line.add", new Map<string, RecordIdLookup>([["afterId", (id, work) => work.storyLine(id)?.title]])],
-  ["story_line.move", new Map<string, RecordIdLookup>([["afterId", (id, work) => work.storyLine(id)?.title]])],
-  ["volume.add", new Map<string, RecordIdLookup>([["afterId", (id, work) => work.volume(id)?.title]])],
-  ["volume.move", new Map<string, RecordIdLookup>([["afterId", (id, work) => work.volume(id)?.title]])],
 ]);
 
 /**
@@ -4466,20 +4461,33 @@ function storyLineName(id: string | null, work: WorkText, fallback: string | nul
 }
 
 /**
- * 新添一条线 / 一卷那两类的收尾：落点非空而查不到 → `missing`；否则 `ready`，「前」那一侧空着（这是一条新添，同
- * `assessChapterAdd`）。**「id 已经在了」不在这里拦**，理由同 `assessChapterAdd` 那一段：真的闸在后端（同一个 id 第二次 POST
- * 回 409）。
+ * 线 / 卷排在哪儿，卡上那一行的说法：「排到　主线 后面」「排到　最前面」（CONTROL 定的卡片口径「移动：排到 X 后面」，和「过程」
+ * 里那一步 `toolSummary.ts` 的「排到「X」后面 / 排到最前」同一种说法）。
+ *
+ * **不沿用章那边「排在谁后面：（无）」**：那一格的 `null` 在屏幕上摆成「（无）」，作者要自己想到「（无）」就是「最前」；这四类是
+ * 新接的，照 CONTROL 的口径直接说出来。章、节拍那几类没动（改它们是另一件事）。
+ */
+const PLACE_LABEL = "排到";
+const AT_FRONT = "最前面";
+function ownerPlace(afterId: string | null, name: (id: string) => string): FieldView {
+  return { label: PLACE_LABEL, value: afterId === null ? AT_FRONT : `${name(afterId)} 后面` };
+}
+
+/**
+ * 新添一条线 / 一卷那两类的收尾：落点非空而查不到 → `missing`（只摆「改完之后」）；否则 `ready`，「前」那一侧空着（这是一条
+ * 新添，同 `assessChapterAdd`）。**「id 已经在了」不在这里拦**，理由同 `assessChapterAdd` 那一段：真的闸在后端（同一个 id 第二次
+ * POST 回 409）。
+ *
+ * 字段行在这里拼、不走 `recordFaces`：落点那一行要说「排到 X 后面」（`ownerPlace`），`recordFaces` 只会把 id 翻成名字。
  */
 function ownerAddVerdict(
-  kind: string,
-  fields: Record<string, unknown>,
+  after: Fields,
   afterId: string | null,
   landed: (id: string) => boolean,
-  work: WorkText,
   apply: ChangeApply,
 ): ChangeVerdict {
-  if (afterId !== null && !landed(afterId)) return recordMissing(kind, fields, work);
-  return recordVerdict(kind, {}, fields, work, null, apply);
+  if (afterId !== null && !landed(afterId)) return { outcome: "missing", detail: { of: "structural", after } };
+  return { outcome: "ready", detail: { of: "structural", before: {}, after }, apply };
 }
 
 /**
@@ -4501,11 +4509,13 @@ function assessStoryLineAdd(
     return { outcome: "unrecognised", kind };
   }
   return ownerAddVerdict(
-    kind,
-    { title, color, afterId: after.value },
+    {
+      title: { label: recordLabelOf(kind, "title"), value: title },
+      color: { label: recordLabelOf(kind, "color"), value: color },
+      afterId: ownerPlace(after.value, (lineId) => storyLineName(lineId, work)),
+    },
     after.value,
     (lineId) => work.storyLine(lineId) !== undefined,
-    work,
     { to: "storyLineAdd", id, afterId: after.value, title, color },
   );
 }
@@ -4528,14 +4538,19 @@ function assessVolumeAdd(
   if (volumeId === null || volumeId === "" || title === null || title.trim() === "" || outline === null || after === null) {
     return { outcome: "unrecognised", kind };
   }
-  const fields: Record<string, unknown> =
-    outline === "" ? { title, afterId: after.value } : { title, outline, afterId: after.value };
+  const place = ownerPlace(after.value, (id) => volumeName(id, work));
+  const fields: Fields =
+    outline === ""
+      ? { title: { label: recordLabelOf(kind, "title"), value: title }, afterId: place }
+      : {
+          title: { label: recordLabelOf(kind, "title"), value: title },
+          outline: { label: recordLabelOf(kind, "outline"), value: outline },
+          afterId: place,
+        };
   return ownerAddVerdict(
-    kind,
     fields,
     after.value,
     (id) => work.volume(id) !== undefined,
-    work,
     { to: "volumeAdd", volumeId, afterId: after.value, title, outline },
   );
 }
@@ -4598,7 +4613,8 @@ function assessVolumeRename(
 
 /**
  * 挪动那两类（`story_line.move` / `volume.move`），同 `chapter.move` **不比 base**：只判落不落得下——那一条不在、落点非空而
- * 不在（或者就是它自己）→ `missing`。卡：「排在谁后面」一行，前一侧是它现在前面那一个，照摆不滤（理由同 `assessBeatMove`）。
+ * 不在（或者就是它自己）→ `missing`。卡：「排到」一行（`ownerPlace`：「主线 后面」→「最前面」），前一侧是它现在排在哪儿，照摆
+ * 不滤（理由同 `assessBeatMove`）。
  */
 function assessOwnerMove(
   kind: "story_line.move" | "volume.move",
@@ -4606,13 +4622,11 @@ function assessOwnerMove(
   after: { value: string | null } | null,
   now: { afterId: string | null } | undefined,
   landed: (id: string) => boolean,
-  work: WorkText,
+  name: (id: string) => string,
   apply: (id: string, afterId: string | null) => ChangeApply,
 ): ChangeVerdict {
   if (id === null || id === "" || after === null) return { outcome: "unrecognised", kind };
-  const side = (afterId: string | null): Fields => ({
-    afterId: { label: recordLabelOf(kind, "afterId"), value: renderRecordValue(kind, "afterId", afterId, work) },
-  });
+  const side = (afterId: string | null): Fields => ({ afterId: ownerPlace(afterId, name) });
   const landingGone = after.value !== null && (after.value === id || !landed(after.value));
   if (now === undefined || landingGone) {
     return { outcome: "missing", detail: { of: "structural", after: side(after.value) } };
@@ -4637,7 +4651,7 @@ function assessStoryLineMove(
     optStr(payload, "after_id"),
     id === null ? undefined : work.storyLine(id),
     (lineId) => work.storyLine(lineId) !== undefined,
-    work,
+    (lineId) => storyLineName(lineId, work),
     (lineId, afterId) => ({ to: "storyLineMove", id: lineId, afterId }),
   );
 }
@@ -4655,7 +4669,7 @@ function assessVolumeMove(
     optStr(payload, "afterId"),
     id === null ? undefined : work.volume(id),
     (volumeId) => work.volume(volumeId) !== undefined,
-    work,
+    (volumeId) => volumeName(volumeId, work),
     (volumeId, afterId) => ({ to: "volumeMove", volumeId, afterId }),
   );
 }

@@ -4898,7 +4898,7 @@ describe("提议卡 fe-newkinds · 章纲 / 卷纲", () => {
 });
 
 describe("提议卡 fe-newkinds · 故事线", () => {
-  it("故事线新增 · 卡上是线名、颜色、排在谁后面；采纳交出 storyLineAdd，id 用提议里铸好的那一个", () => {
+  it("故事线新增 · 卡上是线名、颜色、排到哪儿；采纳交出 storyLineAdd，id 用提议里铸好的那一个", () => {
     expect(assess(addLineItem(), lineWork())).toEqual({
       outcome: "ready",
       detail: {
@@ -4907,7 +4907,7 @@ describe("提议卡 fe-newkinds · 故事线", () => {
         after: {
           title: { label: "线名", value: "南市火案" },
           color: { label: "颜色", value: "#d9822b" },
-          afterId: { label: "排在谁后面", value: "主线" },
+          afterId: { label: "排到", value: "主线 后面" },
         },
       },
       apply: { to: "storyLineAdd", id: "l9", afterId: "l1", title: "南市火案", color: "#d9822b" },
@@ -4939,13 +4939,13 @@ describe("提议卡 fe-newkinds · 故事线", () => {
     expect(assess(renameLineItem({ target: { id: "l7" } }), lineWork()).outcome).toBe("missing");
   });
 
-  it("故事线移动 · 排在谁后面：主线 → 最前；落点就是它自己、或已经不在 → 找不到", () => {
+  it("故事线移动 · 排到：主线 后面 → 最前面；落点就是它自己、或已经不在 → 找不到", () => {
     expect(assess(moveLineItem(), lineWork())).toEqual({
       outcome: "ready",
       detail: {
         of: "structural",
-        before: { afterId: { label: "排在谁后面", value: "主线" } },
-        after: { afterId: { label: "排在谁后面", value: null } },
+        before: { afterId: { label: "排到", value: "主线 后面" } },
+        after: { afterId: { label: "排到", value: "最前面" } },
       },
       apply: { to: "storyLineMove", id: "l2", afterId: null },
     });
@@ -4979,7 +4979,7 @@ describe("提议卡 fe-newkinds · 故事线", () => {
 });
 
 describe("提议卡 fe-newkinds · 卷", () => {
-  it("卷新增 · 卡上是卷名、卷纲、排在谁后面；采纳交出 volumeAdd（卷纲原样带着）", () => {
+  it("卷新增 · 卡上是卷名、卷纲、排到哪儿；采纳交出 volumeAdd（卷纲原样带着）", () => {
     expect(assess(addVolumeItem(), volumeWork())).toEqual({
       outcome: "ready",
       detail: {
@@ -4988,7 +4988,7 @@ describe("提议卡 fe-newkinds · 卷", () => {
         after: {
           title: { label: "卷名", value: "卷三" },
           outline: { label: "卷纲", value: "南市那一年。" },
-          afterId: { label: "排在谁后面", value: "卷一" },
+          afterId: { label: "排到", value: "卷一 后面" },
         },
       },
       apply: { to: "volumeAdd", volumeId: "v9", afterId: "v1", title: "卷三", outline: "南市那一年。" },

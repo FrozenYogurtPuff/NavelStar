@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { MouseEvent as ReactMouseEvent } from "react";
+import type { MouseEvent as ReactMouseEvent, ReactNode } from "react";
 import {
   type ChangeDetail,
   type Fields,
@@ -45,6 +45,25 @@ export function stopRow(run: () => void) {
 
 /** 值那一头是「没有」：顶层、排在最前、不设限——三种都不是空字符串，得说出来。 */
 export const NO_VALUE = "（无）";
+
+/**
+ * 一格字段值画成什么。**「颜色」那一格**（节拍新增、故事线新增的 `color`）值是 `#rrggbb` 时，字前面摆一个那种颜色的点（提议卡
+ * fe-newkinds：「故事线新增：名字（和颜色）」）——光摆一串十六进制，作者看不出是什么颜色。别的格原样。
+ */
+function fieldValue(key: string, value: string | null): ReactNode {
+  if (key !== "color" || value === null || !/^#[0-9a-fA-F]{6}$/.test(value)) return value ?? NO_VALUE;
+  return (
+    <>
+      <span
+        aria-hidden="true"
+        data-color-swatch=""
+        className="mr-1 inline-block h-2 w-2 rounded-full align-middle"
+        style={{ backgroundColor: value }}
+      />
+      {value}
+    </>
+  );
+}
 
 /**
  * 这一行是**新添**的吗——也就是「原来这一头根本没有值」。
@@ -120,7 +139,7 @@ export function FieldRows({
               */
               <FoldText measureKey={field.value ?? ""} className="leading-7">
                 <span className={`rounded px-1 ${markClass("added", faint)}`}>
-                  {field.value ?? NO_VALUE}
+                  {fieldValue(key, field.value)}
                 </span>
               </FoldText>
             ) : (
@@ -128,13 +147,13 @@ export function FieldRows({
                 {before !== null && (
                   <>
                     <span className="text-[#a79b8d] line-through">
-                      {before[key]?.value ?? NO_VALUE}
+                      {fieldValue(key, before[key]?.value ?? null)}
                     </span>
                     <span className="mx-1.5 text-[#a79b8d]">→</span>
                   </>
                 )}
                 <FoldText measureKey={field.value ?? ""} className="leading-7">
-                  {field.value ?? NO_VALUE}
+                  {fieldValue(key, field.value)}
                 </FoldText>
               </>
             )}
@@ -429,9 +448,9 @@ function fieldsPeek(before: Fields | null, after: Fields, faint: boolean) {
       <span key={key}>
         {index > 0 && <span className="text-[#b3a99e]"> · </span>}
         <span className="text-[12px] text-[#8b8177]">{field.label}：</span>
-        {changed && <span className={markClass("removed", faint)}>{old ?? NO_VALUE}</span>}
+        {changed && <span className={markClass("removed", faint)}>{fieldValue(key, old ?? null)}</span>}
         {changed && " "}
-        <span className={before === null || changed ? markClass("added", faint) : undefined}>{field.value ?? NO_VALUE}</span>
+        <span className={before === null || changed ? markClass("added", faint) : undefined}>{fieldValue(key, field.value)}</span>
       </span>
     );
   });
