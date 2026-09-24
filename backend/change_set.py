@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from collections.abc import Mapping
 from contextlib import contextmanager
@@ -39,6 +40,18 @@ STRUCTURE_PROPOSAL_KINDS: frozenset[str] = frozenset(
         "beat.merge",
     }
 )
+
+
+# change kind -> (work collection, target key); the application names the owner in camelCase.
+OUTLINE_KINDS: dict[str, tuple[str, str]] = {
+    "chapter.outline": ("chapters", "chapter_id"),
+    "volume.outline": ("volumes", "volume_id"),
+}
+_OUTLINE_APPLICATIONS: dict[str, tuple[str, str, str]] = {
+    # application kind -> (application id field, target key, work table)
+    "chapterOutline": ("chapterId", "chapter_id", "chapter"),
+    "volumeOutline": ("volumeId", "volume_id", "volume"),
+}
 
 
 class PayloadNotEditable(Exception):
@@ -306,6 +319,10 @@ def append_item(
             group_target = {"volumeId": target.get("volumeId"), "title": " ".join(str(payload.get("title", "")).split())}
         elif kind == "beat.add":
             group_target = {"chapterId": target.get("chapterId"), "title": " ".join(str(payload.get("title", "")).split())}
+        elif kind in {"story_line.add", "volume.add"}:
+            # Two new lines (volumes) proposed after the same one are not alternatives;
+            # two with the same name are.
+            group_target = {"title": " ".join(str(payload.get("title", "")).split())}
         elif kind in {"chapter.rename", "chapter.move", "chapter.remove", "chapter.split", "beat.move", "beat.range", "beat.remove", "beat.split"}:
             group_target = {"beatId": target.get("beatId")} if kind.startswith("beat.") else {"chapterId": target.get("chapterId")}
         elif kind == "chapter.merge":
@@ -423,6 +440,9 @@ _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
     "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "cardAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
+    "chapterOutline", "volumeOutline",
+    "storyLineAdd", "storyLineRename", "storyLineMove", "storyLineRemove",
+    "volumeAdd", "volumeRename", "volumeMove", "volumeRemove",
 }
 
 APPLICATION_FIELDS: dict[str, frozenset[str]] = {
@@ -455,6 +475,16 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "chapterMerge": frozenset({"kind", "chapterIds", "keepChapterId", "before", "after"}),
     "beatSplit": frozenset({"kind", "beatId", "newBeatId", "offset", "newTitle", "before", "after"}),
     "beatMerge": frozenset({"kind", "beatIds", "keepBeatId", "before", "after"}),
+    "chapterOutline": frozenset({"kind", "chapterId", "before", "after"}),
+    "volumeOutline": frozenset({"kind", "volumeId", "before", "after"}),
+    "storyLineAdd": frozenset({"kind", "lineId", "afterId", "title", "color"}),
+    "storyLineRename": frozenset({"kind", "lineId", "before", "after"}),
+    "storyLineMove": frozenset({"kind", "lineId", "before", "after"}),
+    "storyLineRemove": frozenset({"kind", "lineId", "title", "color", "position"}),
+    "volumeAdd": frozenset({"kind", "volumeId", "afterId", "title", "outline"}),
+    "volumeRename": frozenset({"kind", "volumeId", "before", "after"}),
+    "volumeMove": frozenset({"kind", "volumeId", "before", "after"}),
+    "volumeRemove": frozenset({"kind", "volumeId", "title", "outline", "position"}),
 }
 
 
@@ -592,7 +622,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     string_fields = APPLICATION_FIELDS[kind] - {
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
-        "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil",
+        "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil", "position",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
@@ -626,7 +656,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
         raise ChangeApplicationError("bad_application")
 
     valid = True
-    if kind in {"chapter", "node"}:
+    if kind in {"chapter", "node", "chapterOutline", "volumeOutline"}:
         valid = _is_str(application["before"]) and _is_str(application["after"])
     elif kind == "card":
         valid = (
@@ -662,6 +692,22 @@ def _validate_application(application: Any) -> dict[str, Any]:
         valid = _siblings(application["before"], parent=False) and _siblings(
             application["after"], parent=False
         )
+    elif kind in {"storyLineRename", "volumeRename"}:
+        valid = all(
+            _exact_keys(application[side], {"title"}) and _is_str(application[side]["title"])
+            for side in ("before", "after")
+        ) and bool(application["after"]["title"].strip()) and _is_str(application["lineId" if kind == "storyLineRename" else "volumeId"])
+    elif kind in {"storyLineMove", "volumeMove"}:
+        owner = application["lineId" if kind == "storyLineMove" else "volumeId"]
+        valid = _is_str(owner) and _beat_siblings(application["before"], owner) and _beat_siblings(application["after"], owner)
+    elif kind == "storyLineAdd":
+        valid = bool(application["title"].strip()) and re.fullmatch(r"#[0-9a-fA-F]{6}", application["color"]) is not None
+    elif kind in {"storyLineRemove", "volumeRemove"}:
+        valid = _is_int(application["position"]) and application["position"] >= 0
+        if kind == "volumeRemove":
+            valid = valid and _is_str(application["volumeId"])
+    elif kind == "volumeAdd":
+        valid = _is_str(application["volumeId"]) and bool(application["title"].strip())
     elif kind == "chapterRename":
         valid = _exact_keys(application["before"], {"title"}) and _exact_keys(application["after"], {"title"}) and _is_str(application["before"]["title"]) and _is_str(application["after"]["title"])
     elif kind == "chapterMove":
@@ -725,7 +771,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add"}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove"}
 
 
 _UNSET = object()
@@ -770,6 +816,58 @@ def _supersede_lineage(conn: sqlite3.Connection, item_id: str) -> None:
         f"WHERE id IN ({placeholders}) AND status NOT IN ('adopted','rejected','reverted')",
         lineage,
     )
+
+
+# application kind -> (application id field, target key, work table, missing error)
+_ORDERED_OWNER_APPLICATIONS: dict[str, tuple[str, str, str, str]] = {
+    "storyLineAdd": ("lineId", "", "story_line", "story_line_missing"),
+    "storyLineRename": ("lineId", "id", "story_line", "story_line_missing"),
+    "storyLineMove": ("lineId", "id", "story_line", "story_line_missing"),
+    "storyLineRemove": ("lineId", "id", "story_line", "story_line_missing"),
+    "volumeAdd": ("volumeId", "", "volume", "volume_missing"),
+    "volumeRename": ("volumeId", "volumeId", "volume", "volume_missing"),
+    "volumeMove": ("volumeId", "volumeId", "volume", "volume_missing"),
+    "volumeRemove": ("volumeId", "volumeId", "volume", "volume_missing"),
+}
+
+
+def _placed_after(siblings: list[str], owner: str, after_id: Any) -> bool:
+    index = siblings.index(owner)
+    return index == 0 if after_id is None else index > 0 and siblings[index - 1] == after_id
+
+
+def _check_ordered_owner_application(
+    package: str | Path, application: Mapping[str, Any], payload: Mapping[str, Any], target: Mapping[str, Any],
+) -> None:
+    """Story lines and volumes: every field against the proposal, and the owner still there.
+
+    The frontend writes before it PATCHes, so an add or remove says nothing here about
+    whether the row exists yet (its write may still be queued); a rename or move needs
+    the row, and a PATCH for one that is gone is refused like `outline_target_missing`.
+    """
+    kind = str(application["kind"])
+    id_field, target_key, table, missing = _ORDERED_OWNER_APPLICATIONS[kind]
+    owner = application[id_field]
+    if kind == "storyLineAdd":
+        matches = (owner == payload.get("id") and application["afterId"] == target.get("after_id")
+                   and application["title"] == payload.get("title") and application["color"] == payload.get("color"))
+    elif kind == "volumeAdd":
+        matches = all(application[key] == payload.get(key) for key in ("volumeId", "afterId", "title", "outline"))
+    elif kind in {"storyLineRename", "volumeRename"}:
+        matches = owner == target.get(target_key) and application["after"]["title"] == payload.get("title")
+    elif kind == "storyLineMove":
+        matches = owner == target.get(target_key) and _placed_after(application["after"]["siblings"], owner, payload.get("after_id"))
+    elif kind == "volumeMove":
+        matches = owner == target.get(target_key) and _placed_after(application["after"]["siblings"], owner, payload.get("afterId"))
+    else:
+        matches = owner == target.get(target_key)
+    if not matches:
+        raise ChangeApplicationError("bad_application")
+    if kind in {"storyLineRename", "storyLineMove", "volumeRename", "volumeMove"}:
+        with open_package(package) as work_conn:
+            found = work_conn.execute(f"SELECT 1 FROM {table} WHERE id=?", (owner,)).fetchone()
+        if found is None:
+            raise ChangeApplicationError(missing)
 
 
 def update_status(
@@ -850,6 +948,22 @@ def update_status(
                 or application["after"] != payload.get("after")
             ):
                 raise ChangeApplicationError("bad_application")
+            elif application["kind"] in _OUTLINE_APPLICATIONS:
+                id_field, target_key, table = _OUTLINE_APPLICATIONS[application["kind"]]
+                target = json.loads(row["target_json"])
+                if application[id_field] != target.get(target_key) or application["after"] != payload.get("outline"):
+                    raise ChangeApplicationError("bad_application")
+                # The chapter / volume may have been deleted after the proposal.  The
+                # frontend's own write refuses first on the product path; this is the
+                # second line for a PATCH that did not come through it.  Read only.
+                with open_package(package) as work_conn:
+                    owner = work_conn.execute(
+                        f"SELECT 1 FROM {table} WHERE id=?", (application[id_field],),
+                    ).fetchone()
+                if owner is None:
+                    raise ChangeApplicationError("outline_target_missing")
+            elif application["kind"] in _ORDERED_OWNER_APPLICATIONS:
+                _check_ordered_owner_application(package, application, payload, json.loads(row["target_json"]))
             elif application["kind"] == "planNodeAdd":
                 # Strict, like every sibling branch above: a missing field is a
                 # mismatch, not a pass.  Every `plan.node.add` record since the
@@ -1005,6 +1119,13 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
         if chapter is None:
             return {"exists": False, "chapter_id": chapter_id}
         return {"exists": True, "chapter_id": chapter_id, "text": chapter.get("text", "")}
+    if kind in OUTLINE_KINDS:
+        collection, key = OUTLINE_KINDS[kind]
+        owner_id = str(target[key])
+        owner = next((item for item in work.get(collection, []) if item.get("id") == owner_id), None)
+        if owner is None:
+            return {"exists": False, key: owner_id, "outline": None}
+        return {"exists": True, key: owner_id, "outline": str(owner.get("outline", ""))}
     if kind == "card.description":
         actual_kind, card = resolve_target(work, target.get("id"))
         if actual_kind == "plan.node":

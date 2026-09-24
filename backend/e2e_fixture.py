@@ -311,12 +311,20 @@ def _adjacent_chapter_pair(
     ), candidates[0])
 
 
+# 删线、删卷只对空的开放，种子书里的线和卷都不空：create_all_kinds_fixture 先建这一条空线、
+# 这一卷空卷，调用表里的删除就指向它们（纯种子上生成调用表时它们还不存在，只是 id）。
+EMPTY_STORY_LINE_ID = "01M3T11000000000000000000A"
+EMPTY_VOLUME_ID = "01M3T11000000000000000000B"
+
+
 def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
     chapters = [item for item in work.get("chapters", []) if isinstance(item, Mapping)]
     volumes = [item for item in work.get("volumes", []) if isinstance(item, Mapping)]
     materials = [item for item in work.get("materials", []) if isinstance(item, Mapping)]
-    if len(chapters) < 6 or not volumes or len(materials) < 2:
-        raise RuntimeError("all-kinds fixture needs the seeded chapters, volumes, and materials")
+    lines = sorted((item for item in work.get("lines", []) if isinstance(item, Mapping)), key=lambda line: int(line.get("position", 0)))
+    volumes = sorted(volumes, key=lambda volume: int(volume.get("position", 0)))
+    if len(chapters) < 6 or len(volumes) < 2 or len(materials) < 2 or len(lines) < 2:
+        raise RuntimeError("all-kinds fixture needs the seeded chapters, two volumes, materials, and two story lines")
 
     split_chapter, chapter_at, split_beat, beat_at, merge_beats = (
         _chapter_and_beat_split_targets(chapters)
@@ -511,6 +519,42 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "chapter_id": "c3", "action": "insert_after", "exact_text": None, "new_text": "T11 插入的正文段落。", "rationale": "T11 各类夹具",
             "after_paragraph": 0, "head": "",
         }},
+        # 改章纲 / 卷纲（2026-09-24）。那一章没有别的结构提议碰它，采纳撤回互不牵连。
+        {"tool": "propose_outline", "kind": "chapter.outline", "args": {
+            "scope": "chapter", "id": str(add_beat_chapter["id"]), "outline": "T11样例章纲", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_outline", "kind": "volume.outline", "args": {
+            "scope": "volume", "id": str(volumes[0]["id"]), "outline": "T11样例卷纲", "rationale": "T11 各类夹具",
+        }},
+        # 故事线与卷（2026-09-24）。改名、挪动落在前两条线 / 前两卷上，删除落在上面那条空线、那卷空卷上。
+        {"tool": "propose_story_line", "kind": "story_line.add", "args": {
+            "action": "add", "id": None, "title": "T11样例故事线", "color": None, "after_id": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_story_line", "kind": "story_line.rename", "args": {
+            "action": "rename", "id": str(lines[0]["id"]), "title": f"{lines[0]['title']}（T11）", "color": None, "after_id": None,
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_story_line", "kind": "story_line.move", "args": {
+            "action": "move", "id": str(lines[0]["id"]), "title": None, "color": None, "after_id": str(lines[1]["id"]),
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_story_line", "kind": "story_line.remove", "args": {
+            "action": "remove", "id": EMPTY_STORY_LINE_ID, "title": None, "color": None, "after_id": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_volume", "kind": "volume.add", "args": {
+            "action": "add", "id": None, "title": "T11样例卷", "outline": "T11样例卷纲", "after_id": None, "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_volume", "kind": "volume.rename", "args": {
+            "action": "rename", "id": str(volumes[0]["id"]), "title": f"{volumes[0]['title']}（T11）", "outline": None, "after_id": None,
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_volume", "kind": "volume.move", "args": {
+            "action": "move", "id": str(volumes[0]["id"]), "title": None, "outline": None, "after_id": str(volumes[1]["id"]),
+            "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_volume", "kind": "volume.remove", "args": {
+            "action": "remove", "id": EMPTY_VOLUME_ID, "title": None, "outline": None, "after_id": None, "rationale": "T11 各类夹具",
+        }},
     ]
 
 
@@ -550,8 +594,15 @@ def create_all_kinds_fixture(
     from fastapi.testclient import TestClient
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
 
+    from .manuscript import create_volume
+    from .plan import create_story_line
     from .storage import load_work
 
+    work = load_work(resolved_package)
+    if not any(line.get("id") == EMPTY_STORY_LINE_ID for line in work.get("lines", [])):
+        create_story_line(resolved_package, {"id": EMPTY_STORY_LINE_ID, "position": len(work.get("lines", [])), "title": "T11待删的线", "color": "#5b8def"})
+    if not any(volume.get("id") == EMPTY_VOLUME_ID for volume in work.get("volumes", [])):
+        create_volume(str(resolved_package), {"id": EMPTY_VOLUME_ID, "position": len(work.get("volumes", [])), "title": "T11待删的卷"})
     work = load_work(resolved_package)
     chapters = [item for item in work.get("chapters", []) if isinstance(item, Mapping)]
     if not chapters:

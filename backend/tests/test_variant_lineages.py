@@ -27,16 +27,19 @@ from backend.agent_tools import (
     propose_description_change,
     propose_material_add,
     propose_material_edit,
+    propose_outline,
     propose_plan_node_add,
     propose_plan_node_move,
     propose_plan_node_remove,
     propose_relation_add,
     propose_relation_remove,
+    propose_story_line,
     propose_text_change,
     propose_time_point_add,
     propose_time_point_move,
     propose_time_point_remove,
     propose_time_point_rename,
+    propose_volume,
     propose_writing_rule,
 )
 from backend.change_set import (
@@ -46,8 +49,27 @@ from backend.change_set import (
     revert_status,
     update_status,
 )
+from backend.manuscript import create_volume
+from backend.plan import create_story_line
+from backend.storage import load_work
 
 Proposal = Callable[[str, str, str, int], dict[str, Any]]
+
+EMPTY_LINE = "01M3T11000000000000000000A"
+EMPTY_VOLUME = "01M3T11000000000000000000B"
+
+
+def _empty_line(package: str) -> str:
+    """Removal is only for an empty story line, and the sample has none."""
+    if not any(line["id"] == EMPTY_LINE for line in load_work(package)["lines"]):
+        create_story_line(package, {"id": EMPTY_LINE, "position": 0, "title": "空线", "color": "#5b8def"})
+    return EMPTY_LINE
+
+
+def _empty_volume(package: str) -> str:
+    if not any(volume["id"] == EMPTY_VOLUME for volume in load_work(package)["volumes"]):
+        create_volume(package, {"id": EMPTY_VOLUME, "position": 0, "title": "空卷"})
+    return EMPTY_VOLUME
 
 
 def _proposal_cases() -> dict[str, Proposal]:
@@ -82,6 +104,16 @@ def _proposal_cases() -> dict[str, Proposal]:
         "beat.split": lambda p, t, r, v: propose_beat_split(p, t, r, "b6", "「报。」", f"拆出节拍{v}", "r"),
         "chapter.merge": lambda p, t, r, v: propose_chapter_merge(p, t, r, ["c1", "c2"], "c2", "r"),
         "beat.merge": lambda p, t, r, v: propose_beat_merge(p, t, r, ["b4", "b5"], "b5", "r"),
+        "chapter.outline": lambda p, t, r, v: propose_outline(p, t, r, "chapter", "c1", f"章纲{v}", "r"),
+        "volume.outline": lambda p, t, r, v: propose_outline(p, t, r, "volume", "v1", f"卷纲{v}", "r"),
+        "story_line.add": lambda p, t, r, v: propose_story_line(p, t, r, "add", None, "新线", None, None, "r"),
+        "story_line.rename": lambda p, t, r, v: propose_story_line(p, t, r, "rename", "l1", f"主线{v}", None, None, "r"),
+        "story_line.move": lambda p, t, r, v: propose_story_line(p, t, r, "move", "l1", None, None, "l2", "r"),
+        "story_line.remove": lambda p, t, r, v: propose_story_line(p, t, r, "remove", _empty_line(p), None, None, None, "r"),
+        "volume.add": lambda p, t, r, v: propose_volume(p, t, r, "add", None, "新卷", "", None, "r"),
+        "volume.rename": lambda p, t, r, v: propose_volume(p, t, r, "rename", "v1", f"卷一{v}", None, None, "r"),
+        "volume.move": lambda p, t, r, v: propose_volume(p, t, r, "move", "v1", None, None, "v2", "r"),
+        "volume.remove": lambda p, t, r, v: propose_volume(p, t, r, "remove", _empty_volume(p), None, None, None, "r"),
     }
 
 
@@ -99,8 +131,8 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     cases = set(_proposal_cases())
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
-    assert contract["expectedCount"] == len(cases) == 30
-    assert len(frontend_kinds) == 30
+    assert contract["expectedCount"] == len(cases) == 40
+    assert len(frontend_kinds) == 40
     assert "card.add" in frontend_kinds
     assert classified == cases
     assert frontend_kinds == cases

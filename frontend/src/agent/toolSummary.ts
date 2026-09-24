@@ -218,6 +218,41 @@ export function toolSummary(
 
       四句话逐句照搬合并之前的原句，只把参数名换成新签名那一套（`chapter_id` → `id`）。
     */
+    /*
+      改已有章节的章纲 / 卷的卷纲（2026-09-24）。**按 `scope` 分两句**：改一章的纲和改一卷的纲是两件事，类名各是各的，
+      走 `named`，和卡上那一行抬头同一张表。纲本身是内容，由变更清单完整显示，不进这一句。`scope` 认不出来就说不出话，
+      不替模型猜它想改哪一种。
+    */
+    /*
+      故事线、卷（2026-09-24）。**按 `action` 分四句**，同章那一族：新增说名字，改名说「原名 → 新名」，挪动说排到谁后面，删除说删的是哪一个。
+      类名走 `named`。线 / 卷的名字借 `chapterName` 那一条查（查不到退回 id）；颜色、卷纲是内容，不进这一句。
+    */
+    case "propose_story_line":
+    case "propose_volume": {
+      const family = name === "propose_story_line" ? "story_line" : "volume";
+      const title = typeof args.title === "string" && args.title !== "" ? args.title : null;
+      const id = typeof args.id === "string" && args.id !== "" ? chapterName(args.id, lookupChapterName) : null;
+      switch (args.action) {
+        case "add":
+          return title === null ? null : `${named(`${family}.add`)} · 「${title}」`;
+        case "rename":
+          return title === null || id === null ? null : `${named(`${family}.rename`)} · 「${id}」→「${title}」`;
+        case "move": {
+          if (id === null) return null;
+          const after = typeof args.after_id === "string" && args.after_id !== "" ? `排到「${chapterName(args.after_id, lookupChapterName)}」后面` : "排到最前";
+          return `${named(`${family}.move`)} · 「${id}」${after}`;
+        }
+        case "remove":
+          return id === null ? null : `${named(`${family}.remove`)} · 「${id}」`;
+        default:
+          return null;
+      }
+    }
+    case "propose_outline": {
+      const kind = args.scope === "chapter" ? "chapter.outline" : args.scope === "volume" ? "volume.outline" : null;
+      if (kind === null || typeof args.id !== "string" || args.id === "") return null;
+      return `${named(kind)} · 「${chapterName(args.id, lookupChapterName)}」`;
+    }
     case "propose_chapter": {
       const id = requiredString(args, "id");
       const volumeOf = () =>

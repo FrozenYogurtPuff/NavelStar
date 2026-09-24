@@ -1,5 +1,5 @@
 {
-  "why": "清单上三十类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。",
+  "why": "清单上四十类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。",
   "kinds": {
     "chapter.rename": {"always": ["chapterId", "title"], "nullable": [], "omittable": []},
     "chapter.move": {"always": ["chapterId", "volumeId", "afterId"], "nullable": ["volumeId", "afterId"], "omittable": []},
@@ -30,6 +30,16 @@
     "relation.add": {"always": ["id", "type", "description", "directed"], "nullable": [], "omittable": []},
     "relation.remove": {"always": [], "nullable": [], "omittable": []},
     "text.replace": {"always": ["text", "draftIssues"], "nullable": [], "omittable": []},
-    "text.insert": {"always": ["text", "draftIssues"], "nullable": [], "omittable": []}
+    "text.insert": {"always": ["text", "draftIssues"], "nullable": [], "omittable": []},
+    "chapter.outline": {"always": ["outline"], "nullable": [], "omittable": []},
+    "volume.outline": {"always": ["outline"], "nullable": [], "omittable": []},
+    "story_line.add": {"always": ["id", "title", "color"], "nullable": [], "omittable": []},
+    "story_line.rename": {"always": ["title"], "nullable": [], "omittable": []},
+    "story_line.move": {"always": ["after_id"], "nullable": ["after_id"], "omittable": []},
+    "story_line.remove": {"always": [], "nullable": [], "omittable": []},
+    "volume.add": {"always": ["volumeId", "afterId", "title", "outline"], "nullable": ["afterId"], "omittable": []},
+    "volume.rename": {"always": ["volumeId", "title"], "nullable": [], "omittable": []},
+    "volume.move": {"always": ["volumeId", "afterId"], "nullable": ["afterId"], "omittable": []},
+    "volume.remove": {"always": ["volumeId"], "nullable": [], "omittable": []}
   }
 }

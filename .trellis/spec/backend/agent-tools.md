@@ -59,13 +59,13 @@
 2. 作者明确从某一条提议继续推导的新版本，用 `derived_from_item_id` 链；
 3. 采纳时两条关系都要按各自契约处理，不能把其中一条伪装成另一条。
 
-当前 29 个 change kind 中，28 类靠同组归并；`writing.rule.add` 依赖血缘语义。不要为了让守则复用通用 `_group` 而改 `_group`：同一根脉络里可能有两条互不相干的守则建议，它们文本不同、理由不同，却不应仅因为共享线程/工具路径而互相作废。守则的血缘关系才表达“这一条是从那一条继续改写”，而不是“所有同类提议都是同一替代组”。
+当前 32 个 change kind 中（`card.add` 另算，见合同的 unconstructable），30 类靠同组归并；`writing.rule.add` 依赖血缘语义。不要为了让守则复用通用 `_group` 而改 `_group`：同一根脉络里可能有两条互不相干的守则建议，它们文本不同、理由不同，却不应仅因为共享线程/工具路径而互相作废。守则的血缘关系才表达“这一条是从那一条继续改写”，而不是“所有同类提议都是同一替代组”。
 
 ### 证据
 
 - 分组与守则特殊处理：`backend/change_set.py:218-249`、`backend/change_set.py:294-330`。
 - 血缘 contextvar：`backend/change_set.py:261-267`。
-- 全量分类闭集与 29 类断言：`backend/tests/test_variant_lineages.py:test_lineage_contract_exactly_matches_frontend_change_kinds`。
+- 全量分类闭集与 32 类断言：`backend/tests/test_variant_lineages.py:test_lineage_contract_exactly_matches_frontend_change_kinds`。
 - 每类同组/血缘行为：`backend/tests/test_variant_lineages.py:test_derived_versions_have_accounted_group_and_superseding_behavior`、`test_writing_rule_lineage_supersedes_parent_when_child_is_adopted`。
 - 分类合同：`contracts/change-item-lineage.json`（若变更分类，必须同步该合同和测试）。
 
@@ -168,7 +168,7 @@
 
 ### 判据在哪；拆了会红在哪
 
-- 合并工具仍产出原 kind：`backend/tests/test_e2e_fixture.py:test_t7_merged_tools_keep_their_registered_change_kinds`；全 29 类闭集由 `test_all_kinds_call_script_covers_all_29_change_list_kinds` 钉住。
+- 合并工具仍产出原 kind：`backend/tests/test_e2e_fixture.py:test_t7_merged_tools_keep_their_registered_change_kinds`；全 32 类闭集由 `test_all_kinds_call_script_covers_all_change_list_kinds` 钉住。
 - 正文 action 到旧 target 字段的映射：`backend/tests/test_agent.py:test_t7_text_change_action_preserves_legacy_target_fields`。
 - 把 action 名写进 kind、把正文 `from_paragraph` 直接存成同名 target，或删掉旧 target 字段，会在这些判据红，而不是等前端渲染时才发现。
 
@@ -255,6 +255,66 @@
 作者 2026-09-24：「资料卡 改名叫 参考资料，不要用卡字，以免造成误判」。模型看得到的字（系统提示、工具说明、报错、查不到时的回包）一律说「参考资料」：不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。工具名 `read_material` / `propose_material` 与 kind `material.*` 是标识符，不改。上下文清单的分组名「关联资料」本来就不带「卡」，它和前端共用 `contracts/context-list-golden.json`，没动。
 
 - 判据：`backend/tests/test_reference_material_wording.py`——口径是 `backend/*.py`（不含 tests/）的字符串字面量（tokenize 的 STRING，含 docstring、f-string），注释不算。
+
+## 新 kind：章纲 / 卷纲、故事线、卷（2026-09-24，后端先写好，与前端一起落）
+
+### 我应该问什么
+
+作者要 AI 改章纲卷纲、搭故事线、分卷，模型用哪个工具？提议、采纳、撤回各记下什么？前端补哪几张表？
+
+### 工具
+
+- `propose_outline(scope, id, outline, rationale)`：`scope` 是 `chapter` / `volume`；`outline` 是整份新纲，整份替换；和现在一样时拒绝；给了另一种的 id 会直说「是卷不是章」。`read_chapter` 回包带这一章的 `outline`，`list_chapters` 回包带 `volumes`（全书每一卷，含空卷：id、卷名、几章、卷纲）。
+- `propose_story_line(action, id, title, color, after_id, rationale)`：add / rename / move / remove。add 不给 color 就按 `STORY_LINE_COLORS` 以现有线的条数轮流取（第一个 `#5b8def` 是界面新建线的默认色）。**remove 只对下面一个计划节点都没有的线开放**，否则报「还挂着 N 个计划节点」。
+- `propose_volume(action, id, title, outline, after_id, rationale)`：add / rename / move / remove。**remove 只对一章都没有的卷开放**，否则报「这一卷里还有 N 章，先用 propose_chapter 的 move 挪出去」。章移进 / 移出卷用 `propose_chapter` 的 move 带 `volume_id`。
+- 后端新路由：`PATCH /volumes/{id}` `{title}`、`PUT /volumes/order` `{volumeIds}`、`DELETE /volumes/{id}`（卷里还有章时 422 `constraint_violated`）。`POST /volumes` 不收卷纲（前端 `contract.ts` 钉死了它的键集合），带卷纲的新增分两笔写。
+
+### 提议记录（kind / target / payload / base）
+
+| kind | target | payload | base（提议那一刻） |
+|---|---|---|---|
+| `chapter.outline` | `{chapter_id}` | `{outline}`（作者可改） | `{exists, chapter_id, outline}` |
+| `volume.outline` | `{volume_id}` | `{outline}`（作者可改） | `{exists, volume_id, outline}` |
+| `story_line.add` | `{after_id}` | `{id, title, color}` | `{siblings: [线 id…]}` |
+| `story_line.rename` | `{id}` | `{title}` | `{exists, title}` |
+| `story_line.move` | `{id}` | `{after_id}` | `{siblings: [线 id…]}` |
+| `story_line.remove` | `{id}` | `{}` | `{exists, title, color, position}` |
+| `volume.add` | `{afterId}` | `{volumeId, afterId, title, outline}` | `{siblings: [卷 id…]}` |
+| `volume.rename` | `{volumeId}` | `{volumeId, title}` | `{exists, title}` |
+| `volume.move` | `{volumeId}` | `{volumeId, afterId}` | `{siblings: [卷 id…]}` |
+| `volume.remove` | `{volumeId}` | `{volumeId}` | `{exists, title, outline, position}` |
+
+键名：故事线照 `plan.node.*` 用蛇形，卷照 `chapter.*` 用驼峰，章纲卷纲照原单用蛇形。同组：add 按标题归组（同名的两条互为替代），其余按 target 归组；全部进 `change-kind-lineages.json` 的 sameGroup。
+
+### 采纳记录（application）与前端怎么写、怎么撤
+
+| application kind | 键 | 采纳时前端写 | 撤回时前端写 |
+|---|---|---|---|
+| `chapterOutline` | `chapterId, before, after`（字符串） | `PUT /chapters/{id}/outline {text: after}` | 同一路由写回 `before` |
+| `volumeOutline` | `volumeId, before, after` | `PUT /volumes/{id}/outline` | 同上 |
+| `storyLineAdd` | `lineId, afterId, title, color` | `POST /story-lines {id, position, title, color}` | `DELETE /story-lines/{id}`——**线下已经挂了计划节点就判撤不回**（这条路由会连节点一起删） |
+| `storyLineRename` | `lineId, before{title}, after{title}` | `PATCH /story-lines/{id} {title}` | 写回 `before.title` |
+| `storyLineMove` | `lineId, before{siblings}, after{siblings}` | `PUT /story-lines/order {lineIds}` | 写回 `before.siblings`（线的集合变了就撤不回） |
+| `storyLineRemove` | `lineId, title, color, position` | `DELETE /story-lines/{id}`——**采纳前线下有节点就判不能采纳** | `POST /story-lines` 照记录重建 |
+| `volumeAdd` | `volumeId, afterId, title, outline` | `POST /volumes {id, position, title}`，卷纲不空再 `PUT /volumes/{id}/outline` | `DELETE /volumes/{id}`（卷里有章了就撤不回，路由也会 422） |
+| `volumeRename` | `volumeId, before{title}, after{title}` | `PATCH /volumes/{id} {title}` | 写回 `before.title` |
+| `volumeMove` | `volumeId, before{siblings}, after{siblings}` | `PUT /volumes/order {volumeIds}` | 写回 `before.siblings` |
+| `volumeRemove` | `volumeId, title, outline, position` | `DELETE /volumes/{id}`（有章 422） | `POST /volumes` 照记录重建，卷纲不空再 `PUT` 卷纲 |
+
+写完再 `PATCH /change-items/{id}/status {status: adopted, application}`；撤回写完再 `POST /change-items/{id}/revert`（回到 pending）。后端逐格核：键集合闭合、类型、id 等于 target / payload、after 等于 payload、move 的 `after.siblings` 里它正排在 payload 的 after 后面；改名、挪动、改纲时目标已经不在回 422（`outline_target_missing` / `story_line_missing` / `volume_missing`）。**不核「作品里现在的值 == after」**：前端写入走合并器，PATCH 到时写入可能还在排队。
+
+结局行（下一轮开场）：新增写标题，其余写线名 / 卷名 / 章名。
+
+### 前端要补（CONTROL 定的类名建议）
+
+- `changeList.ts` 的 `CHANGE_KINDS` 加这 10 类（后端 `test_lineage_contract_exactly_matches_frontend_change_kinds`、`test_all_kinds_call_script_covers_all_change_list_kinds` 比的就是它，现在是 30 对 40 的红）；`WIRED` 与「十六类」那条（合同里带 proposalKind 的现在是 26 个）；类名表：故事线新增 / 改名 / 移动 / 删除 → 提议类型「故事线」；卷新增 / 改名 / 移动 / 删除、章纲修改 / 卷纲修改 → 「大纲」。
+- 采纳 / 撤回照上表；`all-kinds-adopt-undo` e2e 会逐类走这 10 类（fixture 先建一条「T11待删的线」、一卷「T11待删的卷」给删除用）。
+- live 模式里章纲 / 卷纲的 diff 默认全屏预览（作者 09-23）。
+
+### 判据在哪；拆了会红在哪
+
+- `backend/tests/test_propose_outline.py`、`test_propose_story_line.py`、`test_propose_volume.py`：经注册表取工具（撤掉注册就 KeyError）；按前端的写法采纳、撤回；逐格校验的坏记录各 422；删除的前置条件；目标不在了 422；没分卷的书建卷后把第 1–3 章挪进去次序对；`list_chapters` 列出空卷。
+- 跨层闭集：`contracts/change-applications.json`、`proposal-payloads.json`、`change-kind-lineages.json`、`agent-tools.json`，全类型 fixture（`e2e_fixture._all_kinds_calls` 末十条）。
 
 ## 故事线：能列出来；一条都没有时直说
 

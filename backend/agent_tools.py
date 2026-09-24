@@ -708,6 +708,7 @@ def read_chapter(
     return {
         **_now(work, now_time_id), "found": True, "chapter_id": resolved_chapter_id,
         "chapter_title": chapter.get("title", ""),
+        "outline": str(chapter.get("outline", "")),
         "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
         "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
         "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])], "truncated": truncated,
@@ -1356,6 +1357,162 @@ def propose_material_edit(package: str, thread_id: str, round_id: str, id: str, 
     after = {key: value for key, value in (("body", body), ("useWhen", use_when)) if value is not None}
     fields = tuple(sorted(after))
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="material.edit", target={"materialId": id, "fields": fields}, payload={"materialId": id, "before": before, "after": after}, rationale=rationale, base={"materialId": id, "before": before})
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+# 提议新建故事线没给颜色时，按现有线的条数轮流取。第一个是界面上新建线的默认色。
+STORY_LINE_COLORS = ["#5b8def", "#b45309", "#0f766e", "#7c3aed", "#be123c", "#15803d"]
+_HEX_COLOR = re.compile(r"#[0-9a-fA-F]{6}")
+
+
+def _ordered(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
+    return sorted(_items(work, key), key=lambda row: int(row.get("position", 0)))
+
+
+def _order_after(ids: list[str], moving: str, after_id: str | None) -> list[str]:
+    rest = [item for item in ids if item != moving]
+    rest.insert(0 if after_id is None else rest.index(after_id) + 1, moving)
+    return rest
+
+
+def _find(rows: list[Mapping[str, Any]], row_id: str | None) -> Mapping[str, Any] | None:
+    return next((row for row in rows if row.get("id") == row_id), None)
+
+
+def propose_story_line(
+    package: str, thread_id: str, round_id: str, action: str, id: str | None,
+    title: str | None, color: str | None, after_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    """Add, rename, reorder or remove a story line; removing one is only for an empty line."""
+    work = load_work(package)
+    lines = _ordered(work, "lines")
+    ids = [str(line["id"]) for line in lines]
+    if action == "add":
+        if id is not None:
+            raise InvalidTarget("新增故事线不接受 id")
+        if title is None or not title.strip():
+            raise InvalidTarget("故事线标题不能为空")
+        if after_id is not None and after_id not in ids:
+            raise InvalidTarget(f"找不到要排在它后面的故事线「{after_id}」，用 list_story_lines 查")
+        if color is not None and not _HEX_COLOR.fullmatch(color):
+            raise InvalidTarget("color 要写成 #RRGGBB，如 #5b8def；不给就按调色板轮流分配")
+        chosen = color if color is not None else STORY_LINE_COLORS[len(lines) % len(STORY_LINE_COLORS)]
+        kind, target = "story_line.add", {"after_id": after_id}
+        payload: dict[str, Any] = {"id": _new_ulid(), "title": title.strip(), "color": chosen}
+        base: dict[str, Any] = {"siblings": ids}
+    else:
+        line = _find(lines, id)
+        if id is None or line is None:
+            raise InvalidTarget(f"找不到这条故事线「{id}」，用 list_story_lines 查")
+        target = {"id": id}
+        if action == "rename":
+            if title is None or not title.strip():
+                raise InvalidTarget("故事线标题不能为空")
+            if title.strip() == line.get("title"):
+                raise InvalidTarget("故事线标题没有变化")
+            kind, payload, base = "story_line.rename", {"title": title.strip()}, {"exists": True, "title": line.get("title", "")}
+        elif action == "move":
+            if after_id == id:
+                raise InvalidTarget("故事线不能排在自己后面")
+            if after_id is not None and after_id not in ids:
+                raise InvalidTarget(f"找不到要排在它后面的故事线「{after_id}」，用 list_story_lines 查")
+            if _order_after(ids, id, after_id) == ids:
+                raise InvalidTarget("挪完顺序没有变化")
+            kind, payload, base = "story_line.move", {"after_id": after_id}, {"siblings": ids}
+        elif action == "remove":
+            nodes = sum(1 for node in _items(work, "nodes") if node.get("lineId", node.get("line_id")) == id)
+            if nodes:
+                raise InvalidTarget(
+                    f"这条故事线下面还挂着 {nodes} 个计划节点，删线会连它们一起删掉。"
+                    "先用 propose_plan_node 的 remove 删掉这些节点（或请作者挪到别的线上），再删线"
+                )
+            kind, payload = "story_line.remove", {}
+            base = {"exists": True, "title": line.get("title", ""), "color": line.get("color", ""), "position": int(line.get("position", 0))}
+        else:
+            raise InvalidTarget(f"故事线 action「{action}」不认识")
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind=kind, target=target, payload=payload, rationale=rationale, base=base)
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+def propose_volume(
+    package: str, thread_id: str, round_id: str, action: str, id: str | None,
+    title: str | None, outline: str | None, after_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    """Add, rename, reorder or remove a volume; removing one is only for an empty volume."""
+    work = load_work(package)
+    volumes = _ordered(work, "volumes")
+    ids = [str(volume["id"]) for volume in volumes]
+    if action == "add":
+        if id is not None:
+            raise InvalidTarget("新增卷不接受 id")
+        if title is None or not title.strip():
+            raise InvalidTarget("卷名不能为空")
+        if after_id is not None and after_id not in ids:
+            raise InvalidTarget(f"找不到要排在它后面的卷「{after_id}」，卷 id 在 list_chapters 回包的 volumes 里")
+        volume_id = _new_ulid()
+        kind, target = "volume.add", {"afterId": after_id}
+        payload: dict[str, Any] = {"volumeId": volume_id, "afterId": after_id, "title": title.strip(), "outline": outline or ""}
+        base: dict[str, Any] = {"siblings": ids}
+    else:
+        volume = _find(volumes, id)
+        if id is None or volume is None:
+            raise InvalidTarget(f"找不到这一卷「{id}」，卷 id 在 list_chapters 回包的 volumes 里")
+        target = {"volumeId": id}
+        if action == "rename":
+            if title is None or not title.strip():
+                raise InvalidTarget("卷名不能为空")
+            if title.strip() == volume.get("title"):
+                raise InvalidTarget("卷名没有变化")
+            kind, payload, base = "volume.rename", {"volumeId": id, "title": title.strip()}, {"exists": True, "title": volume.get("title", "")}
+        elif action == "move":
+            if after_id == id:
+                raise InvalidTarget("卷不能排在自己后面")
+            if after_id is not None and after_id not in ids:
+                raise InvalidTarget(f"找不到要排在它后面的卷「{after_id}」，卷 id 在 list_chapters 回包的 volumes 里")
+            if _order_after(ids, id, after_id) == ids:
+                raise InvalidTarget("挪完顺序没有变化")
+            kind, payload, base = "volume.move", {"volumeId": id, "afterId": after_id}, {"siblings": ids}
+        elif action == "remove":
+            chapters = sum(1 for chapter in _items(work, "chapters") if chapter.get("volumeId") == id)
+            if chapters:
+                raise InvalidTarget(f"这一卷里还有 {chapters} 章，删卷之前先用 propose_chapter 的 move 把这些章挪出去")
+            kind, payload = "volume.remove", {"volumeId": id}
+            base = {"exists": True, "title": volume.get("title", ""), "outline": volume.get("outline", ""), "position": int(volume.get("position", 0))}
+        else:
+            raise InvalidTarget(f"卷 action「{action}」不认识")
+    item = append_item(package, thread_id=thread_id, round_id=round_id, kind=kind, target=target, payload=payload, rationale=rationale, base=base)
+    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+
+
+# scope -> (work collection, 名字, change kind, target key)
+OUTLINE_SCOPES: dict[str, tuple[str, str, str, str]] = {
+    "chapter": ("chapters", "章", "chapter.outline", "chapter_id"),
+    "volume": ("volumes", "卷", "volume.outline", "volume_id"),
+}
+
+
+def propose_outline(
+    package: str, thread_id: str, round_id: str, scope: str, id: str, outline: str, rationale: str,
+) -> dict[str, Any]:
+    """Replace an existing chapter's or volume's outline; adding a chapter carries its own."""
+    if scope not in OUTLINE_SCOPES:
+        raise InvalidTarget(f"scope 只能是 chapter（改章纲）或 volume（改卷纲），「{scope}」不认识")
+    work = load_work(package)
+    collection, label, kind, target_key = OUTLINE_SCOPES[scope]
+    owner = next((row for row in _items(work, collection) if row.get("id") == id), None)
+    if owner is None:
+        other = "volume" if scope == "chapter" else "chapter"
+        other_collection, other_label, _, _ = OUTLINE_SCOPES[other]
+        if any(row.get("id") == id for row in _items(work, other_collection)):
+            raise InvalidTarget(f"「{id}」是{other_label}不是{label}：改{other_label}纲 scope 要写 {other}")
+        raise InvalidTarget(f"找不到这一{label}「{id}」：章 id 和卷 id 都在 list_chapters 的回包里（卷在 volumes 里）")
+    if outline == str(owner.get("outline", "")):
+        raise InvalidTarget(f"{label}纲没有变化")
+    target = {target_key: id}
+    item = append_item(
+        package, thread_id=thread_id, round_id=round_id, kind=kind, target=target,
+        payload={"outline": outline}, rationale=rationale, base=proposal_base(package, kind, target),
+    )
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 

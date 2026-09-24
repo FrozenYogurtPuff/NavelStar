@@ -1968,6 +1968,9 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "search_manuscript": (agent_module.search_manuscript_tool, {"query": "夜", "mode": "keyword", "chapter_ids": None, "limit": 8}),
         "list_chapters": (agent_module.list_chapters_tool, {"volume_id": None, "offset": 0, "limit": 3}),
         "list_story_lines": (agent_module.list_story_lines_tool, {}),
+        "propose_outline": (agent_module.propose_outline_tool, {"scope": "chapter", "id": "c1", "outline": "新章纲", "rationale": "r"}),
+        "propose_story_line": (agent_module.propose_story_line_tool, {"action": "rename", "id": "l1", "title": "新主线", "color": None, "after_id": None, "rationale": "r"}),
+        "propose_volume": (agent_module.propose_volume_tool, {"action": "rename", "id": "v1", "title": "新卷名", "outline": None, "after_id": None, "rationale": "r"}),
         "find_style_examples": (agent_module.find_style_examples_tool, {"query": "夜", "limit": 3}),
         "read_chapter": (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
         "read_card": (agent_module.read_card_tool, {"id": "k1", "at": "t1", "include": ["current"], "version_at_ids": None}),
@@ -2150,11 +2153,11 @@ def _all_proposal_items(
     return _proposal_payload_contract(), items
 
 
-def test_proposal_payload_contract_matches_all_thirty_backend_kinds(
+def test_proposal_payload_contract_matches_all_backend_kinds(
     seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
-    assert len(contract["kinds"]) == 30
+    assert len(contract["kinds"]) == 40
     assert set(contract["kinds"]) == set(items)
     application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text())
     application_proposals = {
@@ -2415,8 +2418,10 @@ def test_list_chapters_paginates_sixty_chapters_in_narrative_order() -> None:
     assert [row["id"] for row in middle["items"]] == [f"c{index:02d}" for index in range(25, 50)]
     assert [row["id"] for row in last["items"]] == [f"c{index:02d}" for index in range(50, 60)]
     assert set(first) == {
-        "items", "total", "offset", "limit", "remaining", "next_offset", "truncated", "pagination_note",
+        "items", "volumes", "total", "offset", "limit", "remaining", "next_offset", "truncated", "pagination_note",
     }
+    # The volume catalog is the whole book in volume order, on every page.
+    assert [volume["id"] for volume in first["volumes"]] == ["v1", "v2"] == [volume["id"] for volume in last["volumes"]]
     assert first["total"] == 60 and first["offset"] == 0 and first["limit"] == 25
     assert first["remaining"] == 35 and first["next_offset"] == 25
     assert first["truncated"] is True
@@ -2766,9 +2771,9 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 24
+    assert len(recorded) == 27
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这二十四个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这二十七个名字写死了工具名和参数"
     )
 
 
@@ -3478,7 +3483,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 24
+    assert isinstance(tools, list) and len(tools) == 27
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }

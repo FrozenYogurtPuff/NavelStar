@@ -69,8 +69,11 @@ from .manuscript import (
     create_chapter,
     create_volume,
     delete_chapter,
+    delete_volume,
     relocate_chapter,
+    reorder_volumes,
     update_chapter,
+    update_volume,
 )
 from .manuscript_export import export_manuscript_text
 from .manuscript_structure import merge_beats, merge_chapters, split_beat, split_chapter
@@ -240,6 +243,14 @@ class VolumeCreate(StrictRequest):
     id: str
     position: int = Field(ge=0)
     title: str
+
+
+class VolumePatch(StrictRequest):
+    title: str
+
+
+class VolumeOrder(StrictRequest):
+    volumeIds: list[str]
 
 
 class ChapterPatch(StrictRequest):
@@ -1421,6 +1432,18 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     @app.post("/volumes", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_volume(body: VolumeCreate, package: str | None = None) -> dict[str, int]:
         return create_volume(str(selected_package(package)), body.model_dump())
+
+    @app.patch("/volumes/{volume_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_volume(volume_id: str, body: VolumePatch, package: str | None = None) -> dict[str, int]:
+        return update_volume(str(selected_package(package)), volume_id, body.title)
+
+    @app.put("/volumes/order", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_volume_order(body: VolumeOrder, package: str | None = None) -> dict[str, int]:
+        return reorder_volumes(str(selected_package(package)), body.volumeIds)
+
+    @app.delete("/volumes/{volume_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def remove_volume(volume_id: str, package: str | None = None) -> dict[str, int]:
+        return delete_volume(str(selected_package(package)), volume_id)
 
     @app.post("/chapters", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_chapter(body: ChapterCreate, package: str | None = None) -> dict[str, int]:

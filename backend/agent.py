@@ -38,12 +38,15 @@ from .agent_tools import (
     propose_description_change,
     propose_material_add,
     propose_material_edit,
+    propose_outline,
     propose_plan_node_add,
     propose_plan_node_move,
     propose_plan_node_remove,
     propose_relation_add,
     propose_relation_remove,
+    propose_story_line,
     propose_text_change,
+    propose_volume,
     propose_writing_rule,
     read_aliases_terms,
     read_card_versions,
@@ -127,8 +130,10 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 
 常见的几种做法：
 - 通读或拆书：先 list_chapters 列目录，再按需 read_chapter；大范围的事不要只看一章就下结论。
-- 搭计划：先 list_story_lines 看有哪些故事线；一条都没有就照实告诉作者先建一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。
-- 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，读写作守则，再用 propose_text_change 提正文。"""
+- 搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。
+- 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，读写作守则，再用 propose_text_change 提正文。
+- 补章纲、卷纲：先 list_chapters 找出没有章纲的章（卷纲在回包的 volumes 里），read_chapter 读正文，再用 propose_outline 一章一章地提。
+- 分卷：用 propose_volume 建卷、改名、排序，再用 propose_chapter 的 move 带 volume_id 把章挪进卷。"""
 
 _agent: Any | None = None
 
@@ -143,6 +148,7 @@ def _get_agent() -> Any:
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
             "不许拿 propose_* 试参数——参数不确定先看工具说明或报错里列出的合法值。"
+            "改已有章节 / 卷的章纲、卷纲用 propose_outline；propose_chapter 的 outline 只在新增章节时用。"
             "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；read_writing_rules：动笔之前先查全书写作守则，守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
@@ -188,6 +194,9 @@ def _register_tools(target: Any) -> None:
     target.tool(propose_writing_rule_tool, name="propose_writing_rule")
     target.tool(propose_material_tool, name="propose_material")
     target.tool(propose_chapter_tool, name="propose_chapter")
+    target.tool(propose_outline_tool, name="propose_outline")
+    target.tool(propose_story_line_tool, name="propose_story_line")
+    target.tool(propose_volume_tool, name="propose_volume")
     target.tool(propose_chapter_structure_tool, name="propose_chapter_structure")
     target.tool(propose_beat_tool, name="propose_beat")
     target.tool(propose_beat_structure_tool, name="propose_beat_structure")
@@ -547,6 +556,18 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "add": "要填 a_id、b_id、relation_type、description；a_id、b_id 是两张概念卡的 id；不给 id；directed 可选",
         "remove": "要填 id，是关系 id，不用 a_id、b_id 推断",
     }),
+    "propose_story_line": ("故事线", {
+        "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前",
+        "rename": "要填 id、title",
+        "move": "要填 id；after_id 为空排在最前",
+        "remove": "要填 id；只有这条线下面一个计划节点都没有时才能删",
+    }),
+    "propose_volume": ("卷", {
+        "add": "要填 title；不给 id；outline 可选，是新卷的卷纲；after_id 为空排在最前",
+        "rename": "要填 id、title",
+        "move": "要填 id；after_id 为空排在最前",
+        "remove": "要填 id；只有卷里一章都没有时才能删，先用 propose_chapter 的 move 把章挪出去",
+    }),
     "propose_text_change": ("正文", {
         "insert_after": f"要填 after_paragraph、head、new_text；after_paragraph 为 0 表示插在最前，head 是第 after_paragraph 段开头 {_HEAD} 个字，为 0 时给空串",
         "replace_range": f"要填 from_paragraph、to_paragraph、head、new_text；段号 1 起、含两端，head 是第 from_paragraph 段开头 {_HEAD} 个字",
@@ -589,14 +610,14 @@ def propose_chapter_tool(
     outline: Annotated[str | None, Field(description="add 用：新章的章纲（这一章要写什么），可空。")],
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """提议新增、改名、移动或删除章节，只记进变更清单。move 带 volume_id 就是把章移进另一卷，volume_id 不填就是移到不分卷的那一组。text、outline 只在 add 新增章节时用。"""
+    """提议新增、改名、移动或删除章节，只记进变更清单。move 带 volume_id 就是把章移进另一卷，volume_id 不填就是移到不分卷的那一组。text、outline 只在 add 新增章节时用；改已有章节的章纲用 propose_outline。"""
     args = {"action": action, "id": id, "volume_id": volume_id, "after_id": after_id, "title": title, "text": text, "outline": outline, "rationale": rationale}
     try:
         if action not in PROPOSE_ACTIONS["propose_chapter"][1]:
             raise _invalid_action("propose_chapter", action)
         # Empty strings are how a model leaves a nullable slot alone; only real content is a request.
         if action != "add" and outline:
-            raise InvalidTarget("outline 只在 add 新增章节时用；已有章节的章纲目前提不了，照实告诉作者")
+            raise InvalidTarget("outline 只在 add 新增章节时用；改已有章节的章纲用 propose_outline")
         if action != "add" and text:
             raise InvalidTarget("text 只在 add 新增章节时用；改已有章节的正文用 propose_text_change")
         if action == "add":
@@ -624,6 +645,68 @@ def propose_chapter_tool(
     except InvalidTarget as exc:
         result = _proposal_error(exc)
     return ctx.deps.call("propose_chapter", args, result)
+
+
+def propose_outline_tool(
+    ctx: RunContext[AgentDeps],
+    scope: Annotated[str, _choices("改哪一种纲：chapter 章纲；volume 卷纲。", ["chapter", "volume"])],
+    id: Annotated[str, Field(description="scope 为 chapter 时是章 id，为 volume 时是卷 id；两种都在 list_chapters 的回包里。")],
+    outline: Annotated[str, Field(description="改完之后的整份纲，整份替换、不是追加。改之前先读现在的：章纲在 read_chapter 回包的 outline 里，卷纲在 list_chapters 回包的 volumes 里。")],
+    rationale: Rationale,
+) -> dict[str, Any]:
+    """提议改已有章节的章纲或卷的卷纲，只记进变更清单。章纲写这一章要写什么，卷纲写这一卷要讲什么。新增章节时的章纲用 propose_chapter 的 add，新建卷时的卷纲用 propose_volume 的 add。"""
+    args = {"scope": scope, "id": id, "outline": outline, "rationale": rationale}
+    try:
+        result = propose_outline(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, scope, id, outline, rationale)
+    except InvalidTarget as exc:
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_outline", args, result)
+
+
+@_lists_actions("propose_story_line")
+def propose_story_line_tool(
+    ctx: RunContext[AgentDeps],
+    action: Annotated[str, _choices("要做哪一种：add 新建一条故事线；rename 改名；move 挪位置；remove 删掉一条空线。", list(PROPOSE_ACTIONS["propose_story_line"][1]))],
+    id: Annotated[str | None, Field(description="rename / move / remove 用：故事线 id（用 list_story_lines 查）；add 时不填。")],
+    title: Annotated[str | None, Field(description="add / rename 用：故事线的名字，如主线、一条感情线、一桩旧案。")],
+    color: Annotated[str | None, Field(description="add 用：这条线在界面上的颜色，#RRGGBB；不填按调色板轮流分配。")],
+    after_id: Annotated[str | None, Field(description="add / move 用：排在哪条故事线后面；不填排在最前。")],
+    rationale: Rationale,
+) -> dict[str, Any]:
+    """提议新建、改名、挪动或删除故事线，只记进变更清单。故事线是贯穿全书的一条情节线，计划节点都挂在故事线上；书里一条线都没有时，先提一条。删线只对下面一个计划节点都没有的线开放。"""
+    args = {"action": action, "id": id, "title": title, "color": color, "after_id": after_id, "rationale": rationale}
+    try:
+        if action not in PROPOSE_ACTIONS["propose_story_line"][1]:
+            raise _invalid_action("propose_story_line", action)
+        if action != "add" and not id:
+            raise InvalidTarget("改名、挪动、删除故事线都要给 id，用 list_story_lines 查")
+        result = propose_story_line(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, action, id, title, color, after_id, rationale)
+    except InvalidTarget as exc:
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_story_line", args, result)
+
+
+@_lists_actions("propose_volume")
+def propose_volume_tool(
+    ctx: RunContext[AgentDeps],
+    action: Annotated[str, _choices("要做哪一种：add 新建一卷；rename 改卷名；move 挪位置；remove 删掉一卷空卷。", list(PROPOSE_ACTIONS["propose_volume"][1]))],
+    id: Annotated[str | None, Field(description="rename / move / remove 用：卷 id（在 list_chapters 回包的 volumes 里）；add 时不填。")],
+    title: Annotated[str | None, Field(description="add / rename 用：卷名，如「卷一 · 青绫」。")],
+    outline: Annotated[str | None, Field(description="add 用：新卷的卷纲（这一卷要讲什么），可空。改已有卷的卷纲用 propose_outline。")],
+    after_id: Annotated[str | None, Field(description="add / move 用：排在哪一卷后面；不填排在最前。")],
+    rationale: Rationale,
+) -> dict[str, Any]:
+    """提议新建、改名、挪动或删除卷，只记进变更清单。卷把章分成几大段；把章移进或移出卷用 propose_chapter 的 move（带 volume_id）。删卷只对一章都没有的卷开放。"""
+    args = {"action": action, "id": id, "title": title, "outline": outline, "after_id": after_id, "rationale": rationale}
+    try:
+        if action not in PROPOSE_ACTIONS["propose_volume"][1]:
+            raise _invalid_action("propose_volume", action)
+        if action != "add" and not id:
+            raise InvalidTarget("改名、挪动、删除卷都要给 id，卷 id 在 list_chapters 回包的 volumes 里")
+        result = propose_volume(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, action, id, title, outline, after_id, rationale)
+    except InvalidTarget as exc:
+        result = _proposal_error(exc)
+    return ctx.deps.call("propose_volume", args, result)
 
 
 @_lists_actions("propose_chapter_structure")
@@ -810,7 +893,7 @@ def list_chapters_tool(
     offset: Annotated[int, Field(description="从第几章开始列，0 起；翻页时照回包的 next_offset 填。")] = 0,
     limit: Annotated[int, Field(description="这一页最多列几章，1 到 100，默认 50。")] = CHAPTER_CATALOG_DEFAULT_LIMIT,
 ) -> dict[str, Any]:
-    """按卷序和章序分页列出章节目录：每章的 id、所在卷、字数、有没有章纲。回包 truncated 为真时照 pagination_note 翻页。"""
+    """按卷序和章序分页列出章节目录：每章的 id、所在卷、字数、有没有章纲。回包的 volumes 是全书每一卷（空卷也在）：id、卷名、几章、卷纲。回包 truncated 为真时照 pagination_note 翻页。"""
     args = {"volume_id": volume_id, "offset": offset, "limit": limit}
     if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
         result: dict[str, Any] = {"error": "invalid_target", "message": "章节目录 offset 必须是非负整数"}
@@ -879,8 +962,20 @@ def list_chapters_tool(
             pagination_note = f"没有更多章节；当前范围共 {total} 章。"
         else:
             pagination_note = f"已返回当前范围全部 {total} 章。"
+        # Every volume, even an empty one: a volume with no chapter never shows up in `items`,
+        # and its id is what propose_volume / propose_outline / propose_chapter move need.
+        volume_rows = sorted(ctx.deps.work.get("volumes", []), key=lambda volume: int(volume.get("position", 0)))
         result = {
             "items": items,
+            "volumes": [
+                {
+                    "id": str(volume.get("id")),
+                    "title": str(volume.get("title", "")),
+                    "chapter_count": sum(1 for chapter in ctx.deps.work.get("chapters", []) if chapter.get("volumeId") == volume.get("id")),
+                    "outline": str(volume.get("outline", "")),
+                }
+                for volume in volume_rows
+            ],
             "total": total,
             "offset": offset,
             "limit": limit,
@@ -1210,7 +1305,7 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     target = item["target"]
     payload = item["payload"]
     kind = str(item["kind"])
-    if kind in {"chapter.add", "beat.add", "material.add", "plan.node.add", "time.point.add"}:
+    if kind in {"chapter.add", "beat.add", "material.add", "plan.node.add", "time.point.add", "story_line.add", "volume.add"}:
         return str(payload.get("title") or "未命名新增项")
     if kind == "writing.rule.add":
         return f"写作守则「{str(payload.get('text', ''))[:24]}」"
@@ -1225,6 +1320,10 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     for section in ("nodes", "concepts", "materials", "timeNodes"):
         for row in work.get(section, []):
             labels[str(row.get("id"))] = str(row.get("title") or "目标名称未知")
+    for volume in work.get("volumes", []):
+        labels[str(volume.get("id"))] = str(volume.get("title") or "未命名卷")
+    for line in work.get("lines", []):
+        labels[str(line.get("id"))] = str(line.get("title") or "未命名故事线")
     for relation in work.get("relations", []):
         left = concepts.get(str(relation.get("aId")), "未知卡片")
         right = concepts.get(str(relation.get("bId")), "未知卡片")
@@ -1240,13 +1339,15 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
         ids = target.get("beatIds") or [target.get("beatId", payload.get("beatId"))]
     elif kind.startswith("material."):
         ids = [target.get("materialId", payload.get("materialId"))]
+    elif kind.startswith("volume."):
+        ids = [target.get("volume_id", target.get("volumeId"))]
     else:
         ids = [target.get("id", payload.get("id"))]
     names = [labels[str(value)] for value in ids if value is not None and str(value) in labels]
     return "、".join(names) if names else "目标名称未知"
 
 def _current_payload_text(payload: dict[str, Any]) -> str | None:
-    for key in ("text", "description", "title", "body", "useWhen"):
+    for key in ("text", "description", "title", "body", "useWhen", "outline"):
         value = payload.get(key)
         if isinstance(value, str) and value:
             return value.replace("\n", " ")[:80]

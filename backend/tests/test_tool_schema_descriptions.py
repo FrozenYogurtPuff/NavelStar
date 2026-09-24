@@ -17,6 +17,7 @@ FOR_PROGRAMMERS = ("落库", "旧字段", "target", "兼容", "合同", "落表"
 
 OTHER_CHOICES: dict[tuple[str, str], set[str]] = {
     ("search_manuscript", "mode"): {"keyword", "semantic"},
+    ("propose_outline", "scope"): {"chapter", "volume"},
 }
 INCLUDE = {"current", "versions", "appearances", "aliases_terms"}
 

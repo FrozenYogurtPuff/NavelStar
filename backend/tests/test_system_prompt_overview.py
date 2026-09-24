@@ -26,8 +26,10 @@ EXPLAINED = {
 
 WORKFLOWS = [
     "通读或拆书：先 list_chapters 列目录，再按需 read_chapter；大范围的事不要只看一章就下结论。",
-    "搭计划：先 list_story_lines 看有哪些故事线；一条都没有就照实告诉作者先建一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。",
+    "搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。",
     "续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，读写作守则，再用 propose_text_change 提正文。",
+    "补章纲、卷纲：先 list_chapters 找出没有章纲的章（卷纲在回包的 volumes 里），read_chapter 读正文，再用 propose_outline 一章一章地提。",
+    "分卷：用 propose_volume 建卷、改名、排序，再用 propose_chapter 的 move 带 volume_id 把章挪进卷。",
 ]
 
 
@@ -61,4 +63,7 @@ def test_prompt_names_tools_that_exist() -> None:
     prompt = "\n".join(_prompts())
     assert "semantic_search" not in prompt
     mentioned = {name for name in registered if name in prompt}
-    assert {"list_chapters", "list_story_lines", "read_chapter", "propose_plan_node", "propose_text_change"} <= mentioned
+    assert {
+        "list_chapters", "list_story_lines", "read_chapter", "propose_plan_node", "propose_text_change",
+        "propose_story_line", "propose_outline", "propose_volume", "propose_chapter",
+    } <= mentioned

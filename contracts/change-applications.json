@@ -53,6 +53,10 @@
       "fields": ["after", "before", "chapterId", "kind"],
       "proposalKind": "chapter.move"
     },
+    "chapterOutline": {
+      "fields": ["after", "before", "chapterId", "kind"],
+      "proposalKind": "chapter.outline"
+    },
     "chapterRemove": {
       "fields": ["kind", "targetId", "tombstoneId"],
       "proposalKind": "chapter.remove"
@@ -97,6 +101,22 @@
       "fields": ["kind", "targetId", "tombstoneId"],
       "proposalKind": null
     },
+    "storyLineAdd": {
+      "fields": ["afterId", "color", "kind", "lineId", "title"],
+      "proposalKind": "story_line.add"
+    },
+    "storyLineMove": {
+      "fields": ["after", "before", "kind", "lineId"],
+      "proposalKind": "story_line.move"
+    },
+    "storyLineRemove": {
+      "fields": ["color", "kind", "lineId", "position", "title"],
+      "proposalKind": "story_line.remove"
+    },
+    "storyLineRename": {
+      "fields": ["after", "before", "kind", "lineId"],
+      "proposalKind": "story_line.rename"
+    },
     "timePointAdd": {
       "fields": ["afterId", "description", "kind", "parentId", "timeNodeId", "title"],
       "proposalKind": null
@@ -112,6 +132,26 @@
     "timePointRemove": {
       "fields": ["kind", "targetId", "tombstoneId"],
       "proposalKind": null
+    },
+    "volumeAdd": {
+      "fields": ["afterId", "kind", "outline", "title", "volumeId"],
+      "proposalKind": "volume.add"
+    },
+    "volumeMove": {
+      "fields": ["after", "before", "kind", "volumeId"],
+      "proposalKind": "volume.move"
+    },
+    "volumeOutline": {
+      "fields": ["after", "before", "kind", "volumeId"],
+      "proposalKind": "volume.outline"
+    },
+    "volumeRemove": {
+      "fields": ["kind", "outline", "position", "title", "volumeId"],
+      "proposalKind": "volume.remove"
+    },
+    "volumeRename": {
+      "fields": ["after", "before", "kind", "volumeId"],
+      "proposalKind": "volume.rename"
     },
     "writingRuleAdd": {
       "fields": ["kind", "ruleId", "text"],

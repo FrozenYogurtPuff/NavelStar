@@ -109,6 +109,28 @@
     "outline",
     "rationale"
   ],
+  "propose_outline": [
+    "scope",
+    "id",
+    "outline",
+    "rationale"
+  ],
+  "propose_story_line": [
+    "action",
+    "id",
+    "title",
+    "color",
+    "after_id",
+    "rationale"
+  ],
+  "propose_volume": [
+    "action",
+    "id",
+    "title",
+    "outline",
+    "after_id",
+    "rationale"
+  ],
   "propose_chapter_structure": [
     "action",
     "ids",

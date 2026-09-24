@@ -2139,6 +2139,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_chapter_structure: ["split", "merge"],
     propose_beat: ["add", "move", "set_range", "remove"],
     propose_beat_structure: ["split", "merge"],
+    // 故事线、卷（2026-09-24）。
+    propose_story_line: ["add", "rename", "move", "remove"],
+    propose_volume: ["add", "rename", "move", "remove"],
     /*
       `search_manuscript` 的 `mode` 不是 `action`，但**作用一样**：一格参数分出两句话。
       这张表按「哪一格分支」用，所以它也进来——不然「乙」只会按 `mode` 的缺省样例试一次，
@@ -2258,6 +2261,18 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     search_manuscript: {
       chapter_ids: "语义那一支的范围由工具内部处理，摘要只报查询词（关键词那一支印得出来，所以这一格在「甲」里是过得去的，这条豁免只为语义那一支留着）。",
       limit: "限制数量不是作者要读的定位。",
+    },
+    propose_outline: {
+      outline: "纲是内容，由变更清单完整显示。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    propose_story_line: {
+      color: "颜色是内容，不放进短摘要。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    propose_volume: {
+      outline: "卷纲是内容，由变更清单完整显示。",
+      rationale: "理由是内容，不放进短摘要。",
     },
     propose_chapter: {
       volume_id: "卷是定位，但 rename / remove 两支根本不读它。",
@@ -2407,6 +2422,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     volume_id: ["v1", "v2"],
     offset: [25, 50],
     limit: [25, 10],
+    // `propose_outline` 那一格：只认 chapter / volume，缺省样例两列都认不出，句子一句都说不出来。
+    scope: ["chapter", "volume"],
   };
   const FALLBACK_SAMPLES = ["—", "＝"] as const;
 

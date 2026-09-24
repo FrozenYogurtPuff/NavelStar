@@ -205,6 +205,9 @@ def test_write_responses_describe_contract_shapes(
             "HistoryRestoreImpact", {"packageTitle", "createdAt", "integrityOk"}
         ),
         ("post", "/volumes"): ("RevisionResponse", {"revision"}),
+        ("patch", "/volumes/{volume_id}"): ("RevisionResponse", {"revision"}),
+        ("put", "/volumes/order"): ("RevisionResponse", {"revision"}),
+        ("delete", "/volumes/{volume_id}"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters"): ("RevisionResponse", {"revision"}),
         ("post", "/chapters/merge"): ("ChapterStructureChange", {"revision", "before", "after"}),
         ("post", "/chapters/{chapter_id}/split"): ("ChapterStructureChange", {"revision", "before", "after"}),

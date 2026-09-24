@@ -55,6 +55,12 @@ LEGAL: dict[str, dict[str, set[str]]] = {
     "propose_beat_structure": {
         "split": {"ids", "split_at_text", "new_title"}, "merge": {"ids", "keep_id"},
     },
+    "propose_story_line": {
+        "add": {"title"}, "rename": {"id", "title"}, "move": {"id"}, "remove": {"id"},
+    },
+    "propose_volume": {
+        "add": {"title"}, "rename": {"id", "title"}, "move": {"id"}, "remove": {"id"},
+    },
 }
 
 # Every parameter left empty: the action is the only thing wrong with the call.
@@ -69,6 +75,8 @@ EMPTY: dict[str, dict[str, Any]] = {
     "propose_text_change": {"chapter_id": "c1", "new_text": ""},
     "propose_chapter_structure": {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None},
     "propose_beat_structure": {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None},
+    "propose_story_line": {"id": None, "title": None, "color": None, "after_id": None},
+    "propose_volume": {"id": None, "title": None, "outline": None, "after_id": None},
 }
 
 

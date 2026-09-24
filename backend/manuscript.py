@@ -89,7 +89,7 @@ def _create_volume_conn(conn: sqlite3.Connection, data: dict[str, Any]) -> None:
     _insert_at(
         conn, "volume", "1=1", (), volume_id, int(data["position"]),
         "INSERT INTO volume(id,position,title,outline) VALUES(?,?,?,?)",
-        (volume_id, int(data["position"]), str(data["title"]), ""),
+        (volume_id, int(data["position"]), str(data["title"]), str(data.get("outline") or "")),
     )
 
 
@@ -255,6 +255,40 @@ def create_volume(package_path: str, data: dict[str, Any]) -> dict[str, int]:
         _create_volume_conn(
             conn, {**data, "id": volume_id, "position": position, "title": title}
         )
+        revision = _bump(conn)
+    return {"revision": revision}
+
+
+def update_volume(package_path: str, volume_id: str, title: str) -> dict[str, int]:
+    """Rename a volume; the title is trimmed and must not be blank."""
+    title = title.strip()
+    if not title:
+        raise PlanConstraintError("volume title must not be blank")
+    with _write_package(package_path) as conn:
+        _volume(conn, volume_id)
+        conn.execute("UPDATE volume SET title = ? WHERE id = ?", (title, volume_id))
+        revision = _bump(conn)
+    return {"revision": revision}
+
+
+def reorder_volumes(package_path: str, volume_ids: list[str]) -> dict[str, int]:
+    """Put every volume in the given order; the list must name each volume once."""
+    with _write_package(package_path) as conn:
+        _set_order(conn, "volume", "1=1", (), volume_ids)
+        revision = _bump(conn)
+    return {"revision": revision}
+
+
+def delete_volume(package_path: str, volume_id: str) -> dict[str, int]:
+    """Delete an empty volume. A volume that still holds chapters is refused: the schema
+    would set their volume to null and collide with the volume-less chapters' positions."""
+    with _write_package(package_path) as conn:
+        _volume(conn, volume_id)
+        chapters = conn.execute("SELECT COUNT(*) FROM chapter WHERE volume_id = ?", (volume_id,)).fetchone()[0]
+        if chapters:
+            raise PlanConstraintError("volume still holds chapters; move them out first")
+        conn.execute("DELETE FROM volume WHERE id = ?", (volume_id,))
+        _set_order(conn, "volume", "1=1", (), _ordered_ids(conn, "volume"))
         revision = _bump(conn)
     return {"revision": revision}
 
