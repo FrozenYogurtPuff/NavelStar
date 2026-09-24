@@ -137,6 +137,13 @@ function stubChangeList(
     restoredStructure?: Structure;
     /** `POST /chapters/merge` / `POST /beats/merge` 的回包（提议卡 S8）。 */
     merge?: unknown;
+    /**
+     * 写（GET 以外）那几趟什么时候回话。缺省 `"next-turn"`：隔一轮，见下面桩里那段。`"same-turn"`：同轮就回——回包抢在
+     * React 下一次渲染之前落地，「写入回包早于下一帧渲染」那一组用它。
+     */
+    replies?: "next-turn" | "same-turn";
+    /** 给了、而且对这一趟回真，这一趟就回 500（写入失败那一档）。 */
+    failWrite?: (method: string, url: string) => boolean;
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
@@ -147,17 +154,23 @@ function stubChangeList(
       const method = init?.method ?? "GET";
       const body = init?.body === undefined || init.body === null ? null : String(init.body);
       wire.push({ url, method, body });
-      // **隔一轮再回话。** 真的服务端不会在发请求的那一个微任务里就把话说完，而
-      // `ChangeListPanel` 的收口正压在这个差上：它要先看见保存状态转到「保存中」，再
-      // 看见它回到「已保存」，才敢把这一条记成 `adopted`。桩要是同轮就回，React 把两次
-      // 状态并成一次渲染，面板只看得到「已保存」，于是**永远停在等**——采纳不收口、
-      // 面板一直 busy，下一条的「应用」点下去一声不响。
-      await new Promise((done) => setTimeout(done, 0));
+      // **隔一轮再回话**，同真的服务端：它不会在发请求的那一个微任务里就把话说完。
+      //
+      // ~~面板的收口压在这个差上~~（从前它要先看见保存状态转到「保存中」、再看见它回到「已保存」，桩同轮就回，React 把
+      // 两次状态并成一次渲染，面板**永远停在等**）——现在它等的是写入链自己交回来的落定（`settleWork`），不再看保存状态的
+      // 中间帧。同轮回话那一档由「写入回包早于下一帧渲染」那一组专门守（`replies: "same-turn"`）。
+      if (extra.replies !== "same-turn" || method === "GET") await new Promise((done) => setTimeout(done, 0));
       const json = (value: unknown) =>
         new Response(JSON.stringify(value), {
           status: 200,
           headers: { "Content-Type": "application/json" },
         });
+      if (extra.failWrite?.(method, url) === true) {
+        return new Response(JSON.stringify({ error: "internal", detail: "写不进去" }), {
+          status: 500,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
       // 清单面板只从「协作」里 `propose_*` 底下那张卡长出来，所以这条脉络上得真有
       // 那么一轮。见 `storedThreadWithProposals`。
       if (url.includes("/agent/threads/")) {
@@ -344,7 +357,7 @@ function rowOf(rationale: string): HTMLElement {
  * 等这一条**真的收口**。
  *
  * 采纳是异步的：`ChangeListPanel` 的 `adopt` 把改动交给 `applyToWork` 之后只记下「在等
- * 这一条」，要等保存状态先转到「保存中」、再回到「已保存」，才把它 PATCH 成 `adopted`
+ * 这一条」，要等写入链交回「落定了」（`settleWork`），才把它 PATCH 成 `adopted`
  * 并把面板放开。中间面板是 busy 的——第二条的「应用」点下去**一声不响，什么都不发**。
  *
  * 所以链式那两条只能等在这一句上，不能等一个 `setTimeout(0)`：光是新节点的标题与正文
@@ -2631,5 +2644,103 @@ describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
       ["sB", 0],
       ["sC", 3],
     ]);
+  });
+});
+
+/**
+ * **写入回包早于下一帧渲染**（fe-writeq，CONTROL 2026-09-24 批的产品竞态）。
+ *
+ * 从前面板靠看保存状态的两帧推断「写完了」：先见到「保存中」、再见到「已保存」才收口。写那一趟要是在 React 下一次渲染
+ * 之前就回来了（本机后端、机器一忙，两件事谁先谁后浏览器不保证），两次状态并成一次渲染，面板只看得到「已保存」、永远
+ * 等不到「保存中」——采纳不记 `adopted`、撤回不记账，卡一直 busy，后面的「应用」点下去一声不响。
+ *
+ * 这一组让写那几趟**同轮就回**（`replies: "same-turn"`），把那个先后钉死在会出事的一侧。面板现在等的是写入链自己交回来的
+ * 落定（`settleWork` → `writeQueue.settle`），这一组要绿；换回看中间帧，这一组整组红。「一起采纳」那条链在
+ * `variants/adopt-together.test.tsx` 里同一个口子。
+ */
+describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /** 把夹具里的 `c3`「青绫纸」改名叫「夜巡」。回滚型的写：失败时侧栏那一行退回原名。 */
+  const renameItem = (): ChangeItemView =>
+    structuralItem({
+      kind: "chapter.rename",
+      target: { chapterId: "c3" },
+      payload: { chapterId: "c3", title: "夜巡" },
+      base: { title: "青绫纸" },
+    });
+
+  /** 采纳过的「改卡片描述」：那一刻原来没有自己的版本，撤回就是删掉那一份快照（D44，上面「撤回」那一组的第一条）。 */
+  const adoptedDescription = (): ChangeItemView =>
+    structuralItem({
+      kind: "card.description",
+      status: "adopted",
+      application: {
+        kind: "card",
+        cardKind: "concept",
+        cardId: "k1",
+        at: "t3",
+        hadOwnVersion: false,
+        before: null,
+        after: work.concepts.find((card) => card.id === "k1")?.snapshots["t3"],
+      },
+    });
+  const isSnapshotDelete = (method: string, url: string) =>
+    method === "DELETE" && url.endsWith("/cards/concept/k1/snapshots/t3");
+  const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+  const statusPatched = (wire: Wire[]) =>
+    wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/i1"));
+
+  it("采纳一条：写落定之后记 adopted，采纳记录的「后」是写完的样子，卡上换成「撤回」", async () => {
+    const wire = openChangeList([renameItem()], { replies: "same-turn" });
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+
+    await adopted(wire, "i1");
+    // 「后」要从写完之后那一次渲染里取：写落定的那一刻 React 还没渲染，就地取会拿到按下之前的作品。
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status).toEqual({
+      status: "adopted",
+      application: { kind: "chapterRename", chapterId: "c3", before: { title: "青绫纸" }, after: { title: "夜巡" } },
+    });
+    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeEnabled();
+  });
+
+  it("撤回：写落定之后记账（POST …/revert），重读之后卡上不再是「已采纳」", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList([adoptedDescription()], { replies: "same-turn" });
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    const removed = wire.findIndex((one) => isSnapshotDelete(one.method, one.url));
+    expect(removed).toBeGreaterThan(-1);
+    expect(removed).toBeLessThan(wire.findIndex(isRevert));
+    // 记账之后那一趟重读回来，卡跟着换成待处理那一档：「撤回」那颗按钮没了。
+    await waitFor(() => expect(screen.queryByRole("button", { name: "撤回" })).toBeNull(), { timeout: 3000 });
+  });
+
+  it("采纳那一笔写失败：卡上说清没写进去、没记成已采纳，「应用」还能点——不许一直 busy", async () => {
+    const wire = openChangeList([renameItem()], {
+      replies: "same-turn",
+      failWrite: (method, url) => method === "PATCH" && url.endsWith("/chapters/c3"),
+    });
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+
+    expect(
+      await screen.findByText("这一条没有写进作品、也没有记成已采纳。", {}, { timeout: 3000 }),
+    ).toBeInTheDocument();
+    expect(statusPatched(wire)).toBe(false);
+    expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
+  });
+
+  it("撤回那一笔写失败：卡上说「撤回没写进去，可以再点一次」，不记账，「撤回」还能点", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const wire = openChangeList([adoptedDescription()], { replies: "same-turn", failWrite: isSnapshotDelete });
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+
+    expect(await screen.findByText("撤回没写进去，可以再点一次", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(wire.some(isRevert)).toBe(false);
+    expect(screen.getByRole("button", { name: "撤回" })).toBeEnabled();
   });
 });

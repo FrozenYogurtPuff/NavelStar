@@ -2311,9 +2311,9 @@ function CollabTab({
           // 它）。但它是**整条链的档位**，不是这一笔的完成信号：一条链、所有
           // 槽共用，`saved` 说的是「链空了且当下没挂着失败」，可能是别人那一笔落
           // 的；这一刻本来就没有待写入时，档位早就停在 `saved`/`idle`，等它等于
-          // 没等。`ChangeListPanel` 那边要靠「先见 `saving` 再见落定」才敢用它，
-          // 而那需要跨几次 render 去看档位跳变——这个回调是在 `send` 里同步调的，
-          // 没有那个余地。改掉的只是这一句依据，下面这个判断照旧：
+          // 没等。~~`ChangeListPanel` 那边要靠「先见 `saving` 再见落定」才敢用它~~——
+          // 那一处也换成了 `settle`（fe-writeq）：跨几次 render 看档位跳变，回包抢在渲染
+          // 前面时两档并成一次，永远见不到 `saving`。改掉的只是这一句依据，下面这个判断照旧：
           //
           // ~~**这里有一个竞态，不是没有**：flush 发出去的 PUT 与下面这一轮
           // 协作请求是两条并行的路，服务端先处理哪一条没有保证。极端情况下工具
@@ -3509,12 +3509,10 @@ function ChangeListTab({
         session.deleteRelation(apply.id, tombstoneWrite());
         return true;
       }}
-      flushWork={() => {
-        // `flushCardWrites` 和 `flushMaterialWrites` 是同一个 `queue.flush`
-        // （`session.tsx:2465` 与 `:2920`）——写入链只有一条，选定一个就够（裁决 Q8）。
-        // 上面三条路分别压在章正文、计划树、卡片三个槽里，一次 flush 全发。
-        session.flushCardWrites();
-      }}
+      // 推出去并且等落定（`writeQueue.settle`）。写入链只有一条，上面那几条路分别压在章正文、计划树、卡片几个槽里，
+      // 一次全发、一起等。~~`flushWork={() => session.flushCardWrites()}` 只发不等~~：面板从前靠看 `saveStatus` 的
+      // 中间帧推断写完了，回包抢在渲染前面时永远等不到（fe-writeq）。
+      settleWork={() => session.settleWrites()}
       saveStatus={session.saveStatus}
       /*
        * 「让 agent 按新原文重出」。

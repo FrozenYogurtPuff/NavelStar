@@ -122,7 +122,7 @@ function mount(items: ChangeItemView[]) {
       undoWork={NO_UNDO_WORK}
       timePoint={NO_TIME}
       applyToWork={async () => true}
-      flushWork={() => {}}
+      settleWork={() => null}
       saveStatus="idle"
       preview={NO_PREVIEW}
       activity={0}

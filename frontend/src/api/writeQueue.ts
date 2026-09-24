@@ -198,7 +198,9 @@ export type WriteQueue = {
    * **没东西可等时同步交回 `null`**：合并器是空的、链上没有在飞的、也没有哪一槽压着 keep 失败——
    * 屏幕上的每一个字都已经在包里了。这时候不许凭空多等一拍。
    *
-   * 只给「下一步要读包」的调用点用：发起协作之前（`CollabThread` 的 `onFlushWrites`，145-FE）。
+   * 给「要知道那几笔落没落盘」的调用点用：发起协作之前（`CollabThread` 的 `onFlushWrites`，145-FE）；提议卡的采纳、撤回
+   * （`ChangeListPanel` 的 `settleWork`，fe-writeq——从前那一处看 `saveStatus` 先见 `saving` 再见落定，回包抢在渲染前面时
+   * 永远等不到）。
    * **`flush()` 的签名没改**：它的调用点有的在失焦里、有的在测试的 `act(() => …)` 里，交回一个承诺
    * 在那里反而改了语义（`act` 拿到承诺就当成异步那一种），而它们想说的本来就是「我写完了」，不等。
    */

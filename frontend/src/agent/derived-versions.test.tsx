@@ -145,7 +145,7 @@ function mount(
         undoWork={NO_UNDO_WORK}
         timePoint={NO_TIME}
         applyToWork={async () => true}
-        flushWork={() => {}}
+        settleWork={() => null}
         saveStatus="idle"
         onRefine={
           options.refine === false

@@ -244,6 +244,7 @@ type Harness = {
    * 取消掉的那一笔一个字都没写进去，混进同一格会让「作品没动」在测试里问不出来。
    */
   refused: UndoApply[];
+  /** `settleWork` 被调了几次（推出去并等落定）。 */
   flushes: number;
   /**
    * 「让 agent 按新原文重出」/「在此基础上继续修改」交出去的那几句话，连**基于哪一条**
@@ -283,8 +284,9 @@ function usePreviewStub(seen: Harness): ChangePreview {
 /**
  * 挂一次面板。写作品的那三个口子由外面给，面板只说写什么（规格 §6.7）。
  *
- * `setSaveStatus` 就是替写入链走那几档：面板没有单笔完成 promise 可等，它读的是
- * 链的那一档，所以测试也从那一档喂。
+ * `setSaveStatus` 就是替写入链走那几档，**连同落定那一下**：`settleWork` 交回的承诺挂着，走到 `saved` 兑现 `true`、
+ * 走到 `error` 兑现 `false`——真的写入链（`writeQueue.settle`）也是链见底的那一刻兑现、档位跟着落回。面板只在按下那一刻
+ * 读一次档位（`STRANDED` 那道闸），「写完了没有」认的是承诺。
  */
 function mount(
   chapters: Record<string, string>,
@@ -332,6 +334,8 @@ function mount(
     画哪几份面板：指定了哪一种画法就一份；没指定就照产品一条一个（按变更集、集内按 `position`），每份只画它那一条。
     挂的那一刻定下来：之后新提的条目在产品里是另一次 `propose_*`、另一张卡，不是这几份面板里多出一行。
   */
+  /** 还没兑现的 `settleWork`。见 `setSaveStatus`。 */
+  let waiting: ((wrote: boolean) => void)[] = [];
   const setOrder = new Map(stubbed.sets.map((set, index) => [set.id, index]));
   const cards =
     options.onlyItemId !== undefined
@@ -390,8 +394,9 @@ function mount(
           options.onApply?.(apply, echo);
           return true;
         }}
-        flushWork={() => {
+        settleWork={() => {
           seen.flushes += 1;
+          return new Promise<boolean>((resolve) => waiting.push(resolve));
         }}
         saveStatus={status}
         onRefine={(itemId, text) => seen.asked.push({ itemId, text })}
@@ -418,6 +423,11 @@ function mount(
     seen,
     setSaveStatus: (next: WriteStatus) => {
       status = next;
+      if (next === "saved" || next === "error") {
+        const landed = waiting;
+        waiting = [];
+        for (const resolve of landed) resolve(next === "saved");
+      }
       draw();
     },
     /**
@@ -2102,17 +2112,19 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
    * 变——而 §4.7 那条链存在的全部理由就是「第二条的判定要对着第一条写完之后的作品
    * 算」。用那个 helper 去测这条链，等于先把要测的东西抹掉了。
    *
-   * 写入链那两档仍然由测试自己扳（和 `mount` 同一套理由）：面板认的是那一档的跳变，
-   * 一步跨过去它就永远等不到。
+   * 写入链那两档仍然由测试自己扳（和 `mount` 同一套：走到 `saved` / `error` 就兑现 `settleWork` 交回的那一下）。
+   * ~~面板认的是那一档的跳变，一步跨过去它就永远等不到~~：面板现在认的是落定那一下，不看跳变（fe-writeq）。
    */
   function Live({
     chapters,
     seen,
     saveStatus,
+    settleWork,
   }: {
     chapters: Record<string, string>;
     seen: Harness;
     saveStatus: WriteStatus;
+    settleWork: () => Promise<boolean>;
   }) {
     const [text, setText] = useState(chapters);
     const preview = usePreviewStub(seen);
@@ -2131,8 +2143,9 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
           }
           return true;
         }}
-        flushWork={() => {
+        settleWork={() => {
           seen.flushes += 1;
+          return settleWork();
         }}
         saveStatus={saveStatus}
         onRefine={(itemId, said) => seen.asked.push({ itemId, text: said })}
@@ -2155,12 +2168,20 @@ describe("面板 · 同一处（「回复」里那一行折着时、展开里每
       previewed: [],
       lit: null,
     };
-    const view = render(<Live chapters={chapters} seen={seen} saveStatus="idle" />);
+    let waiting: ((wrote: boolean) => void)[] = [];
+    const settleWork = () => new Promise<boolean>((resolve) => waiting.push(resolve));
+    const view = render(<Live chapters={chapters} seen={seen} saveStatus="idle" settleWork={settleWork} />);
     return {
       ...view,
       seen,
-      setSaveStatus: (status: WriteStatus) =>
-        view.rerender(<Live chapters={chapters} seen={seen} saveStatus={status} />),
+      setSaveStatus: (status: WriteStatus) => {
+        if (status === "saved" || status === "error") {
+          const landed = waiting;
+          waiting = [];
+          for (const resolve of landed) resolve(status === "saved");
+        }
+        view.rerender(<Live chapters={chapters} seen={seen} saveStatus={status} settleWork={settleWork} />);
+      },
     };
   }
 
@@ -2812,7 +2833,7 @@ describe("面板 · 只画一条（页边协作里那张卡）", () => {
             undoWork={NO_UNDO_WORK}
             timePoint={NO_TIME}
             applyToWork={async () => true}
-            flushWork={() => {}}
+            settleWork={() => null}
             saveStatus="idle"
             preview={{ itemId: null, toggle: () => {}, clear: () => {} }}
             activity={0}

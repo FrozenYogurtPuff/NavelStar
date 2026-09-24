@@ -135,7 +135,7 @@ function mount(items: ChangeItemView[], onlyItemIds: string[]) {
             undoWork={NO_UNDO_WORK}
             timePoint={NO_TIME}
             applyToWork={async () => true}
-            flushWork={() => {}}
+            settleWork={() => null}
             saveStatus="idle"
             preview={NO_PREVIEW}
             activity={0}
@@ -194,7 +194,7 @@ describe("提议卡 · 段号那一路的落点话（T4）", () => {
         undoWork={NO_UNDO_WORK}
         timePoint={NO_TIME}
         applyToWork={async () => true}
-        flushWork={() => {}}
+        settleWork={() => null}
         saveStatus="idle"
         preview={NO_PREVIEW}
         activity={0}

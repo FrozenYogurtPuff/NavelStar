@@ -77,7 +77,14 @@ function pair(): ChangeItemView[] {
 
 type Sent = { url: string; method: string; body: string | null };
 
-function stub(items: ChangeItemView[], options: { textWriteFails?: boolean } = {}): Sent[] {
+function stub(
+  items: ChangeItemView[],
+  options: {
+    textWriteFails?: boolean;
+    /** 写作品那几趟同轮就回：回包抢在 React 下一次渲染之前落地（`change-apply.test.tsx` 里「写入回包早于下一帧渲染」那一组）。 */
+    sameTurn?: boolean;
+  } = {},
+): Sent[] {
   const sent: Sent[] = [];
   const sets: ChangeSetView[] = [
     { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-01T00:00:00Z", status: "pending" },
@@ -90,7 +97,7 @@ function stub(items: ChangeItemView[], options: { textWriteFails?: boolean } = {
       const raw = init?.body === undefined || init.body === null ? null : String(init.body);
       sent.push({ url, method, body: raw });
       // 写作品那几趟晚一拍回来，同真网络（`proposal-groups.test.tsx` 那份桩写了为什么）。
-      if (method !== "GET") await new Promise((resolve) => setTimeout(resolve, 20));
+      if (method !== "GET" && options.sameTurn !== true) await new Promise((resolve) => setTimeout(resolve, 20));
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
       if (url.includes("/settings/collaboration")) {
@@ -231,6 +238,43 @@ describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂�
   });
 });
 
+describe("一起采纳 · 写入回包早于下一帧渲染", () => {
+  /*
+    写那几趟同轮就回（fe-writeq）：从前面板要先看见「保存中」、再看见「已保存」才让链往下走，两次状态并成一次渲染时链停在
+    第 1 步、卡一直 busy。现在每一步等的是写入链交回来的落定（`settleWork`）。
+  */
+  it("两条照样按次序都落盘、都已采纳", async () => {
+    const sent = stub(pair(), { sameTurn: true });
+    open();
+    await expanded();
+    fireEvent.click(within(card("b") as HTMLElement).getByRole("button", { name: TOGETHER }));
+
+    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]), { timeout: 5000 });
+    const writes = textWrites(sent).map((one) => JSON.parse(one.body ?? "{}")["text"] as string);
+    expect(writes[writes.length - 1].startsWith(SECOND)).toBe(true);
+    await waitFor(() => expect(card("b")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳"));
+  });
+
+  it("第一步写失败：照样停在第 1 步、说清楚，不许挂在半空", async () => {
+    const sent = stub(pair(), { sameTurn: true, textWriteFails: true });
+    open();
+    await expanded();
+    fireEvent.click(within(card("b") as HTMLElement).getByRole("button", { name: TOGETHER }));
+
+    await waitFor(
+      () =>
+        expect(
+          within(card("b") as HTMLElement).getByText(
+            "一起采纳停在第 1 步：这一步没有写进作品、也没有记成已采纳。第 2 步没有写。",
+          ),
+        ).toBeInTheDocument(),
+      { timeout: 5000 },
+    );
+    expect(statusPatches(sent)).toEqual([]);
+    for (const one of textWrites(sent)) expect(one.body ?? "").not.toContain("檐下还在滴水");
+  });
+});
+
 /*
   胶囊上的「应用」（C 的另一半）：胶囊调的是面板登记上来的那只 `LiveDeckHandle.adopt`（`session.tsx` 的 `liveDeck`）。
 
@@ -264,7 +308,8 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
         undoWork={NO_UNDO_WORK}
         timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
         applyToWork={async () => true}
-        flushWork={() => {}}
+        // 这一条只问分派给了谁：写永远不落定，链停在第一步，不往下发 PATCH。
+        settleWork={() => new Promise<boolean>(() => {})}
         saveStatus="idle"
         activity={0}
         preview={{ itemId: null, toggle: () => {}, clear: () => {} }}

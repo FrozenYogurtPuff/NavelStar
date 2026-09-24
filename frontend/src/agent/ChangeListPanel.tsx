@@ -150,7 +150,7 @@ export type ChangeListPanelProps = {
    *
    * 回 `false` = **这一笔没有写进去**，采纳到此为止。目前只有一种情形会回它：
    * 收窄登场区间那道门上作者按了取消（`ExistenceHost`）。回 `true` 不代表已经
-   * 落盘——落没落盘看的还是 `saveStatus`，见 `adopt`。
+   * 落盘——落没落盘看的是 `settleWork` 交回来的那一下，见 `adopt`。
    *
    * BU-F 起撤回那一笔也走它（`UndoApply`：多出「删掉那一刻的快照」「复原删除」两支），并多收一个 `echo`：写进去之后
    * 才知道的东西由接线层交回来，见 `ApplyEcho`。
@@ -164,14 +164,19 @@ export type ChangeListPanelProps = {
    */
   undoWork: UndoWork;
   /**
-   * 让上面那一笔立刻发出去。`flushCardWrites` 与 `flushMaterialWrites` 是同一个
-   * `queue.flush`，选定一个就够（裁决 Q8）。
+   * 让上面那一笔立刻发出去，**并且等它落定**（`session.settleWrites` → `writeQueue.settle`）。兑现 `true` = 这一刻链上
+   * 挂着的那几笔全部进了包、期间一次失败都没有；`false` = 有失败；没东西可等时同步交回 `null`（算落定了）。
+   *
+   * 采纳、撤回拿它当「写成了」的凭据——**这个方向是单向的：`adopted ⟹ 真落盘`，只会保守，不会撒谎。**
+   *
+   * ~~`flushWork: () => void` 只发不等，落没落盘看 `saveStatus` 先见 `saving` 再见落定~~：写那一趟要是在 React 下一次
+   * 渲染之前就回来了，两次状态并成一次渲染，永远见不到 `saving`，采纳 / 撤回停在半空、卡一直 busy（fe-writeq，
+   * CONTROL 2026-09-24；`change-apply.test.tsx`「写入回包早于下一帧渲染」那一组）。
    */
-  flushWork: () => void;
+  settleWork: () => Promise<boolean> | null;
   /**
-   * 写入链现在这一档。`saved` 蕴含刚才那一笔真落了盘（`writeQueue.ts:442` 同步
-   * 置 `saving`，`:464` 要求链空且没挂着失败才敢说 `saved`），所以采纳能拿它当
-   * 「写成了」的凭据——**这个方向是单向的：`adopted ⟹ 真落盘`，只会保守，不会撒谎。**
+   * 写入链现在这一档。**只在按下那一刻读一次**：链上已经挂着一次没收场的失败，这一笔落没落盘就不可知了（`STRANDED`）。
+   * 「写完了没有」不看它，看 `settleWork`。
    */
   saveStatus: WriteStatus;
   /** 「点开这一条，在正文上看」那条路。见 `ChangePreview`。 */
@@ -490,7 +495,7 @@ const CARD_BUTTON =
 
 
 /**
- * 一条卡底下那句「这里有事要交代」的长相。三处用它：落差、`STRANDED`、`NO_POINT`。
+ * 一条卡底下那句「这里有事要交代」的长相。落差、`STRANDED`、`NO_POINT`、`UNSAVED` 都用它。
  *
  * 和它并排的还有一句中性的小字（「将追加到本章末尾」，`text-[#81766d]`）——那是
  * 交代去向，不是提醒。分成两种颜色就是为了让作者一眼看出哪一句需要他做点什么。
@@ -641,6 +646,8 @@ type ItemActions = {
   stranded: readonly string[];
   /** 因为历史点没存下来而**根本没动手**的那几条。见 `NO_POINT`。 */
   noPoint: readonly string[];
+  /** 写入落定了、没落盘的那几条。见 `UNSAVED`。 */
+  unsaved: readonly string[];
   edit: ItemEdit;
   /**
    * 「在此基础上继续修改」（L7）。`null` = 上层没接这条路，卡上不摆这个入口。
@@ -725,6 +732,15 @@ const STRANDED =
  */
 const NO_POINT =
   "采纳前要先存一个「应用变更前」的历史点，这一步没成功，所以这一条没有写进作品、也没有记成已采纳。可以再点一次。";
+
+/**
+ * 采纳那一笔写入落定了、但没落盘（`settleWork` 交回 `false`）。卡回到待处理，「应用」还在（CONTROL 2026-09-24：
+ * 「卡上说清失败，不能永远 busy」）。
+ *
+ * **只说这一条落在哪儿，不说为什么**：为什么没存上、能不能重试，是失败横条那一句（§4.1，措辞只在 `writeQueue` 那一处
+ * 组装）。和「一起采纳」停在某一步时那半句是同一句话（`adoptTogether`）。
+ */
+const UNSAVED = "这一条没有写进作品、也没有记成已采纳。";
 
 /**
  * 这一条改的是哪一张卡。认不出就是 `null`。
@@ -940,6 +956,7 @@ function Item({
       <DraftIssues item={item} />
       {actions.stranded.includes(item.id) && <p className={WARN_NOTE}>{STRANDED}</p>}
       {actions.noPoint.includes(item.id) && <p className={WARN_NOTE}>{NO_POINT}</p>}
+      {actions.unsaved.includes(item.id) && <p className={WARN_NOTE}>{UNSAVED}</p>}
       {actions.togetherStop !== null && actions.togetherStop.card === item.id && (
         <p className={WARN_NOTE}>{actions.togetherStop.text}</p>
       )}
@@ -2073,14 +2090,19 @@ function CollectionBody({
 }
 
 /**
- * 正在等一次写入落地的那一条。`started` = 这一笔已经进链了。
+ * 正在等一次写入落地的那一条。`wrote` = `settleWork` 交回来的那一下：`null` 还在等，`true` 落盘了，`false` 没落盘。
+ * ~~`started` = 这一笔已经进链了（先见 `saving` 才算数）~~：不再看保存状态的中间帧，见 `settleWork`。
  *
  * 两种：采纳（落定之后记 `adopted` 并带上采纳记录——`before` 是按下那一刻的作品，`apply` 是写的那一笔）；撤回（落定
  * 之后记账——后端把它放回 `pending`，作者 2026-09-23「撤销后可以再应用」；`restoring` = 这一笔是复原删除，落定之后还要看后端判的是放回去了还是「已经修改」）。
+ *
+ * **落定之后那一步为什么还要借一次渲染**（`wrote` 写进 state、由 effect 接手，而不是 `await` 完就地往下走）：采纳记录的
+ * 「后」是写完之后的作品（`undoWork`），而写落定的那一刻 React 可能还没把它渲染出来——回包抢在渲染前面，正是这一单要治
+ * 的那种先后。`wrote` 这一笔排在上层改作品的那几笔 `setState` 后面，接手的那一次渲染里它们一定都在。
  */
 type Awaiting =
-  | { mode: "adopt"; itemId: string; started: boolean; apply: ChangeApply; before: UndoWork }
-  | { mode: "undo"; itemId: string; started: boolean; restoring: boolean };
+  | { mode: "adopt"; itemId: string; wrote: boolean | null; apply: ChangeApply; before: UndoWork }
+  | { mode: "undo"; itemId: string; wrote: boolean | null; restoring: boolean };
 
 /** 接线层经 `ApplyEcho` 交回来的那几样。每一笔开头清空。 */
 type Echoed = {
@@ -2129,7 +2151,7 @@ export function ChangeListPanel({
   undoWork,
   timePoint,
   applyToWork,
-  flushWork,
+  settleWork,
   saveStatus,
   onRefine,
   onRevealItem,
@@ -2161,6 +2183,7 @@ export function ChangeListPanel({
   const [awaiting, setAwaiting] = useState<Awaiting | null>(null);
   const [stranded, setStranded] = useState<string[]>([]);
   const [noPoint, setNoPoint] = useState<string[]>([]);
+  const [unsaved, setUnsaved] = useState<string[]>([]);
   const [editing, setEditing] = useState<{ itemId: string; text: string } | null>(null);
   /**
    * 「在此基础上继续修改」那个框开在哪一条上、里面写着什么。`null` = 没开。
@@ -2191,7 +2214,7 @@ export function ChangeListPanel({
   /**
    * 「一起采纳」那条链正等着的那一条走完了没有（§4.7）。`null` = 没有人在等。
    *
-   * 采纳本来就没有单笔完成 promise 可等（写入链是乐观的），所以这里补一个：`adopt`
+   * 采纳整条（写落定、记状态、重读）没有一个 promise 可等——`settleWork` 只管到写落定那一步，所以这里补一个：`adopt`
    * 走到任何一个终点都叫一次 `finish`，等着的那一步才知道该往下走还是就此停下。
    */
   const landed = useRef<((ok: boolean) => void) | null>(null);
@@ -2224,6 +2247,7 @@ export function ChangeListPanel({
     itemsBySet,
     saveStatus,
     applyToWork,
+    settleWork,
     adopt: (_i: ChangeItemView, _a: ChangeApply) => {},
   });
 
@@ -2256,6 +2280,7 @@ export function ChangeListPanel({
     setAwaiting(null);
     setStranded([]);
     setNoPoint([]);
+    setUnsaved([]);
     setEditing(null);
     setRefining(null);
     setRejecting(null);
@@ -2565,15 +2590,17 @@ export function ChangeListPanel({
   /**
    * 采纳。**先写作品，落盘了才记 `adopted`**——清单不许撒谎。
    *
-   * 写入链是乐观的、没有单笔完成信号，所以这里不 `await` 一个不存在的 promise，
-   * 而是等 `saveStatus` 落定（下面那个 effect）。
+   * 写入链是乐观的，`applyToWork` 回来不等于落了盘；等的是 `settleWork` 交回来的那一下（写入链自己的落定信号），
+   * 落定之后由下面那个 effect 接手。~~等 `saveStatus` 先见 `saving` 再见落定~~：回包抢在渲染前面时永远见不到
+   * `saving`，见 `settleWork`。
    *
    * 按下去那一刻链上就已经是 `error` 的，走的是另一条路：作品那一笔照发，但状态
    * 不记。**不能等它「自愈」**——`writeQueue` 的 `handleSuccess` 会在下一笔成功时
-   * 把 `failed` 清掉、接着报 `saved`，骑着那一档记 `adopted` 等于拿别人的成功给
+   * 把 `failed` 清掉，这一刻之后的落定就会报「全成了」，骑着它记 `adopted` 等于拿别人的成功给
    * 这一笔担保。见 `STRANDED`。
    */
   const adopt = (item: ChangeItemView, apply: ChangeApply) => {
+    setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
     void (async () => {
       // 三个终点各叫一次 `finish`：链要么接着走，要么当场停下，不许挂在半空。
       if (!(await ensurePoint(item))) {
@@ -2601,32 +2628,42 @@ export function ChangeListPanel({
         finish(false);
         return;
       }
-      flushWork();
+      const settling = settleWork();
       if (saveStatus === "error") {
         setStranded((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
         finish(false);
         return;
       }
-      setAwaiting({ mode: "adopt", itemId: item.id, started: false, apply, before });
+      setAwaiting({ mode: "adopt", itemId: item.id, wrote: null, apply, before });
+      awaitWrite(item.id, settling);
+    })();
+  };
+
+  /**
+   * 等 `settleWork` 交回来的那一下，写进 `awaiting`，交给下面那个 effect。采纳、撤回共用。
+   *
+   * 只认自己这一条：落定之前脉络换了（`awaiting` 被清成 `null`）、或者已经轮到别的一条，这一下作废——那张卡上已经没有在等的
+   * 东西了。
+   */
+  const awaitWrite = (itemId: string, settling: Promise<boolean> | null) => {
+    void (async () => {
+      const wrote = settling === null ? true : await settling;
+      setAwaiting((prev) => (prev !== null && prev.itemId === itemId && prev.wrote === null ? { ...prev, wrote } : prev));
     })();
   };
 
   useEffect(() => {
-    if (awaiting === null) return;
-    if (saveStatus === "saving") {
-      // 这一笔进链了。在此之前看到的 `saved` 是上一次写入留下的，不算数。
-      if (!awaiting.started) setAwaiting({ ...awaiting, started: true });
-      return;
-    }
-    if (!awaiting.started) return;
+    if (awaiting === null || awaiting.wrote === null) return;
     setAwaiting(null);
     if (awaiting.mode === "undo") {
-      void settleUndo(awaiting.itemId, awaiting.restoring, saveStatus === "saved");
+      void settleUndo(awaiting.itemId, awaiting.restoring, awaiting.wrote);
       return;
     }
-    if (saveStatus !== "saved") {
-      // 写失败：不发 PATCH，条目留在 `pending`。横条已经把原因说清楚了，
-      // 这里不再拼第二句（规格 §4.1：措辞只在一处组装）。
+    if (!awaiting.wrote) {
+      // 写失败：不发 PATCH，条目留在 `pending`。为什么没存上是横条那一句（规格 §4.1：措辞只在一处组装）；卡上只说这一条
+      // 落在哪儿（`UNSAVED`）。
+      const itemId = awaiting.itemId;
+      setUnsaved((prev) => (prev.includes(itemId) ? prev : [...prev, itemId]));
       finish(false);
       return;
     }
@@ -2649,7 +2686,7 @@ export function ChangeListPanel({
       // 只会把这一处越描越花。停在这里，作者手上的东西是可解释的。
       finish(patched.ok);
     })();
-  }, [awaiting, saveStatus]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [awaiting]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * 放弃这一条，顺带记下作者写的那句为什么（P2）。
@@ -2730,7 +2767,7 @@ export function ChangeListPanel({
   };
 
   useEffect(() => {
-    latest.current = { work, undoWork, itemsBySet, saveStatus, applyToWork, adopt };
+    latest.current = { work, undoWork, itemsBySet, saveStatus, applyToWork, settleWork, adopt };
   });
 
   const noteUndo = (itemId: string, note: UndoNote | null) =>
@@ -2748,8 +2785,8 @@ export function ChangeListPanel({
    *    的作品判（`assessUndo`，读的是 `latest`——前面那几次往返期间作者可能又动过）。不成立 →「已经修改，无法撤回」。
    * 2. **确认**（D57）。取消 → 什么都不发生。
    * 3. **打「撤回变更前」的点**：`pointOnce`，键按条目。打不成 → 停，一个字不写。
-   * 4. **反向写回**（删除类是复原）：`applyToWork`；然后和采纳一样等 `saveStatus` 先见 `saving` 再见落定。登场区间
-   *    那道门被取消 → 到此为止，仍是「已采纳」。
+   * 4. **反向写回**（删除类是复原）：`applyToWork`；然后和采纳一样等 `settleWork` 交回落定（~~等 `saveStatus` 先见
+   *    `saving` 再见落定~~，见 `settleWork`）。登场区间那道门被取消 → 到此为止，仍是「已采纳」。
    * 5. **记账** `revert`：见 `settleUndo`。
    *
    * 按下去那一刻链上已经挂着一次没收场的失败：和采纳同一条路（`adopt` 抬头、`STRANDED`）——那一笔照发，但落没落盘
@@ -2820,12 +2857,13 @@ export function ChangeListPanel({
         stop(null);
         return;
       }
-      flushWork();
+      const settling = latest.current.settleWork();
       if (chainFailed) {
         stop("unrecorded");
         return;
       }
-      setAwaiting({ mode: "undo", itemId: item.id, started: false, restoring });
+      setAwaiting({ mode: "undo", itemId: item.id, wrote: null, restoring });
+      awaitWrite(item.id, settling);
     })();
   };
 
@@ -3078,6 +3116,7 @@ export function ChangeListPanel({
     busyId: awaiting === null ? undoingId : awaiting.itemId,
     stranded,
     noPoint,
+    unsaved,
     edit,
     refine,
     rejecting: rejecting === null ? null : rejecting.itemId,
