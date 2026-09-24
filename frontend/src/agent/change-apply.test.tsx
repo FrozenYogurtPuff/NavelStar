@@ -50,6 +50,9 @@ import {
 
 type Wire = { url: string; method: string; body: string | null };
 
+/** 「同一处」那一行里、接在前一步后面那张卡上的按钮（`adopt-together.test.tsx` 同一个字）。 */
+const TOGETHER = "连同它依赖的那几条一起采纳";
+
 /** `GET /chapters/{id}/delete-impact` 回的四个数。 */
 const CHAPTER_IMPACT = { textRefs: 2, planNodes: 1, beats: 0, threads: 4 };
 
@@ -149,6 +152,13 @@ function stubChangeList(
      * （fe-frozen：判定之后、写之前那段空档，竞态那几行在这里把目标删掉）。
      */
     historyGate?: Promise<void>;
+    /** 给了就压住这一条记账那一趟（`PATCH /change-items/{itemId}/status`）的回包，直到测试放行（fe-frozen2 A1）。 */
+    statusGate?: { itemId: string; gate: Promise<void> };
+    /**
+     * 对话里那几轮（`GET /agent/threads/{id}`）。缺省每条各占一轮、快照只有 id（`storedThreadWithProposals`）；「同一处」那一行
+     * 要同一轮、带整条快照（`CollabRound` 按快照的段流算），fe-frozen2 A1 给这一格。
+     */
+    thread?: unknown;
   } = {},
 ): Wire[] {
   const wire: Wire[] = [];
@@ -179,7 +189,7 @@ function stubChangeList(
       // 清单面板只从「协作」里 `propose_*` 底下那张卡长出来，所以这条脉络上得真有
       // 那么一轮。见 `storedThreadWithProposals`。
       if (url.includes("/agent/threads/")) {
-        return json(storedThreadWithProposals(items.map((item) => item.id)));
+        return json(extra.thread ?? storedThreadWithProposals(items.map((item) => item.id)));
       }
       // 收窄登场区间那道门在 PATCH 之前先问一次（`ExistenceHost`）。回 0 = 没有
       // 版本会落到区间外 = 不弹框直接写，这几条测试问的还是「哪条路由发出去了」。
@@ -210,6 +220,13 @@ function stubChangeList(
         return json(found[1]);
       }
       if (url.includes("/change-items/")) {
+        if (
+          method === "PATCH" &&
+          extra.statusGate !== undefined &&
+          url.includes(`/change-items/${extra.statusGate.itemId}/status`)
+        ) {
+          await extra.statusGate.gate;
+        }
         const target = items.find((entry) => url.includes(entry.id));
         if (url.endsWith("/restore-removed")) {
           // 复原放回了什么由后端说。九组一组都不许缺（`isRestoreRemovedResponse`）；没点名的组空着。
@@ -2618,6 +2635,123 @@ describe("采纳 · 稿子那一族：拆章", () => {
     expect(wire.some((one) => one.url.endsWith("/change-items/f1/revert"))).toBe(false);
     // 仍是「已采纳」，「撤回」还在：等它存好再点。
     expect(within(rowOf(adoptedRange.rationale)).getByRole("button", { name: "撤回" })).toBeInTheDocument();
+  });
+
+  /*
+    fe-frozen2 A1（CONTROL 核 fe-frozen 时那一刀：删掉「会话那一层一笔没写」那一支的 `finish`，四个文件 0 红）。「一起采纳」
+    走到一步落在冻着的章上：那一支不叫 `finish`，链在等 `landed` 永远等不到——卡死。
+
+    造法：同一处三步（「信到了。」→「信来了。」→「信送来。」→「信寄来。」，等长替换，拆点偏移不变）；另一张拆「雨夜」的卡，底稿是
+    **第 1 步写完之后**的正文——一开始它判成原文已变、没有「应用」，第 1 步写进去它才站得住。压住第 1 步记账那一趟，这时点
+    拆章（回包也压着，「雨夜」冻上），再放行第 1 步：链往下走到第 2 步，正好撞上冻着的章。
+  */
+  it("一起采纳的第 2 步落在正在拆分的那一章上：链停下说为什么，第 3 步没写；拆分存好之后从第 2 步接着点", async () => {
+    const base = splitBook();
+    const withText = (text: string): Work => ({
+      ...base,
+      chapters: base.chapters.map((one) => (one.id === "sA" ? { ...one, text } : one)),
+    });
+    const T0 = SA_TEXT;
+    const T1 = SA_TEXT.replace("信到了。", "信来了。");
+    const T2 = T1.replace("来了", "送来");
+    const T3 = T2.replace("送来", "寄来");
+    const afterFirst = withText(T1);
+    const step = (id: string, position: number, anchor: string, text: string, baseText: string, why: string): ChangeItemView => ({
+      id,
+      setId: "s1",
+      position,
+      kind: "text.replace",
+      target: { chapter_id: "sA", anchor },
+      payload: { text },
+      rationale: why,
+      base: { exists: true, chapter_id: "sA", text: baseText },
+      variantGroup: `g-${id}`,
+      variantIndex: 1,
+      editedByAuthor: false,
+      status: "pending",
+    });
+    const k1 = step("k1", 1, "信到了。", "信来了。", T0, "信先到");
+    const k2 = step("k2", 2, "来了", "送来", T1, "信是人送来的");
+    const k3 = step("k3", 3, "送来", "寄来", T2, "信是寄来的");
+    const splitCard = splitItem(afterFirst);
+    let releaseSplit: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      releaseSplit = resolve;
+    });
+    let releaseFirst: () => void = () => {};
+    const firstRecorded = new Promise<void>((resolve) => {
+      releaseFirst = resolve;
+    });
+    const thread = {
+      rounds: [
+        {
+          id: "stored-round-0",
+          userMessage: "第 1 轮：这一章再动几处",
+          assistantText: "提好了。",
+          toolCalls: [splitCard, k1, k2, k3].map((item) => ({
+            name: "propose_text_change",
+            args: {},
+            result: { message: "已记入清单", item },
+          })),
+        },
+      ],
+    };
+    const wire = openChangeList(
+      [splitCard, k1, k2, k3],
+      { split: responseOf(afterFirst), gate, statusGate: { itemId: "k1", gate: firstRecorded }, thread },
+      base,
+      "雨夜",
+    );
+    const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+    const card = (itemId: string) =>
+      sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
+    const statusOf = (id: string) => wire.some((one) => one.method === "PATCH" && one.url.includes(`/change-items/${id}/status`));
+
+    await waitFor(() => expect(sidebar().querySelector("[data-proposal-same-spot]")).not.toBeNull(), { timeout: 3000 });
+    fireEvent.click(
+      within(sidebar().querySelector<HTMLElement>("[data-proposal-same-spot]") as HTMLElement).getByRole("button", {
+        name: "展开这 3 条",
+      }),
+    );
+    await waitFor(() => expect(card("k3")).not.toBeNull(), { timeout: 3000 });
+    // 拆章那张一开始站不住（它的底稿是第 1 步之后的正文）。
+    expect(within(rowOf(SPLIT_WHY)).queryByRole("button", { name: "应用" })).toBeNull();
+
+    fireEvent.click(within(card("k3") as HTMLElement).getByRole("button", { name: TOGETHER }));
+    // 第 1 步写进去了、记账那一趟压着：拆章那张站住了，点它（回包压着，「雨夜」冻上）。
+    await waitFor(() => expect(statusOf("k1")).toBe(true), { timeout: 3000 });
+    fireEvent.click(await within(rowOf(SPLIT_WHY)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
+      timeout: 3000,
+    });
+    expect(session().frozenChapters["sA"]).toBeDefined();
+
+    await act(async () => {
+      releaseFirst();
+      await firstRecorded;
+    });
+    expect(
+      await within(card("k3") as HTMLElement).findByText(
+        "一起采纳停在第 2 步：这一章正在拆分，等它存好再应用。第 3 步没有写。",
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeInTheDocument();
+    expect(statusOf("k2")).toBe(false);
+    expect(statusOf("k3")).toBe(false);
+    expect(session().changePreview).toBeNull();
+
+    // 拆分存好：从第 2 步接着点（第 1 步已经采纳，第 3 步那颗「一起采纳」现在只连着第 2 步）。
+    await act(async () => {
+      releaseSplit();
+      await gate;
+    });
+    await adopted(wire, "i1");
+    await waitFor(() => expect(session().frozenChapters["sA"]).toBeUndefined(), { timeout: 3000 });
+    fireEvent.click(await within(card("k3") as HTMLElement).findByRole("button", { name: TOGETHER }, { timeout: 3000 }));
+    await adopted(wire, "k2");
+    await adopted(wire, "k3");
+    expect(session().drafts["sA"] ?? session().planWork.chapters.find((one) => one.id === "sA")?.text).toContain("信寄来。");
   });
 
   it("拆章 · 原文已变的卡上没有采纳按钮", async () => {
