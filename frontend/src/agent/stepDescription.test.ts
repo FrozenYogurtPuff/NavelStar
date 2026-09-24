@@ -80,6 +80,19 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("list_chapters", bad)).toBe("章节目录 limit 必须是 1 到 100 的整数");
   });
 
+  it("读故事线：先说共几条，一条一行（标题，几个计划节点）；一条都没有就说没有，不印说给模型的那句", () => {
+    const result = json({
+      lines: [
+        { id: "l1", title: "主线", plan_node_count: 6 },
+        { id: "l2", title: "北衙旧案", plan_node_count: 0 },
+      ],
+      total: 2,
+    });
+    expect(stepDescription("list_story_lines", result)).toBe("共 2 条故事线\n主线（6 个计划节点）\n北衙旧案（0 个计划节点）");
+    const none = json({ lines: [], total: 0, message: "这本书还没有故事线，……再让你提。" });
+    expect(stepDescription("list_story_lines", none)).toBe("这本书还没有故事线");
+  });
+
   it("读设定卡：标题、此刻的说明（尚未出现也说一句）、关系", () => {
     const result = json({
       found: true,

@@ -267,6 +267,21 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
       remaining > 0 ? `……还有 ${remaining} 章没列出来${next === null ? "" : `（下一页从第 ${next + 1} 章起）`}` : null,
     ]);
   },
+  /*
+    故事线（2026-09-24）：先说一共几条，再一条一行（标题，挂着几个计划节点）。一条都没有就说没有——后端那句 `message`
+    是说给模型听的（「……再让你提」），不印给作者。
+  */
+  list_story_lines(result) {
+    const rows = list(result.lines).map((line) => {
+      if (!isObject(line)) return null;
+      const title = str(line.title) ?? str(line.id);
+      if (title === null) return null;
+      return typeof line.plan_node_count === "number" ? `${title}（${line.plan_node_count} 个计划节点）` : title;
+    });
+    const total = typeof result.total === "number" ? result.total : null;
+    if (total === 0) return "这本书还没有故事线";
+    return joined([total === null ? null : `共 ${total} 条故事线`, ...rows]);
+  },
   read_timeline(result) {
     const now = titleOf(result.now);
     const nodes = list(result.timeline).map((node) => {
