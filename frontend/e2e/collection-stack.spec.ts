@@ -143,9 +143,17 @@ test("展开：表头贴满外框内宽，展开的三张卡都在同一个外�
     量外框和卡——分两次量的话，外框量的是卡长高之前的样子。
   */
   await expect(row.locator("[data-proposed-item-id] [data-card-title]")).toHaveCount(3);
-  const outside = await frame.evaluate((el) => {
-    const outer = el.getBoundingClientRect();
-    return [...el.querySelectorAll("[data-proposed-item-id]")].flatMap((card, index) => {
+  /*
+    卡从**这一行**里找，不从外框里找：~~`frame.querySelectorAll`~~——卡要是被摆到外框外面，从外框里一张都找不到，「没有一张在外面」
+    照样成立（变异里把卡挪出外框时这里照绿过）。先断言找到的是三张，再逐张问在不在外框里。
+  */
+  const outside = await row.evaluate((shell) => {
+    const frameElement = shell.querySelector("[data-collection-frame]");
+    if (frameElement === null) return ["没有外框"];
+    const outer = frameElement.getBoundingClientRect();
+    const cards = [...shell.querySelectorAll("[data-proposed-item-id]")];
+    if (cards.length !== 3) return [`找到 ${cards.length} 张卡，不是 3 张`];
+    return cards.flatMap((card, index) => {
       const box = card.getBoundingClientRect();
       const inside =
         box.left >= outer.left - 0.5 && box.right <= outer.right + 0.5 && box.bottom <= outer.bottom + 0.5 && box.top >= outer.top - 0.5;
