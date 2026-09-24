@@ -239,6 +239,14 @@
 
 - `backend/tests/test_propose_action_errors.py`：测试里独立写一份合法表，逐工具给非法 action，解析「action（…）」段，action 集合必须相等、每个必填参数按整词出现在自己那段；注册后的工具说明同样逐个查；卡片先查 action；章的 text / outline 只在 add。
 
+## 工具说明写给模型：每个参数一句话，选项列在 schema 里
+
+每个工具的每个参数都用 `Annotated[..., Field(description=...)]` 写一句中文：这一格干什么、从哪取 id、不填是什么意思。几个 action 类参数（`action`、`search_manuscript.mode`、`read_card.include` 的每一项）在 schema 里挂 `enum`，action 的 enum 从 `PROPOSE_ACTIONS` 生成。工具说明与参数说明里不写给程序员的话（落库、旧字段、target、兼容……）。
+
+**enum 只展示、不校验，不用 `Literal`**：pydantic 校验失败走 pydantic-ai 的工具重试，默认 1 次，连错两次整轮回答中断（`exceeded max retries count of 1`，2026-09-24 实测），而且那两次到不了工具，不记账、也看不到列全合法值的报错。非法值由工具自己照 `PROPOSE_ACTIONS` 报。
+
+- 判据：`backend/tests/test_tool_schema_descriptions.py`——导出注册后的 schema，109+ 个参数说明全非空；带 action 的工具正好是那十个、enum 等于合法表；非法 action 仍能通过 schema 校验进到工具；说明里没有写给程序员的词。
+
 ## 叫「参考资料」，不叫「资料卡」
 
 作者 2026-09-24：「资料卡 改名叫 参考资料，不要用卡字，以免造成误判」。模型看得到的字（系统提示、工具说明、报错、查不到时的回包）一律说「参考资料」：不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。工具名 `read_material` / `propose_material` 与 kind `material.*` 是标识符，不改。上下文清单的分组名「关联资料」本来就不带「卡」，它和前端共用 `contracts/context-list-golden.json`，没动。

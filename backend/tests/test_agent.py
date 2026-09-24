@@ -1069,10 +1069,11 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
     ).FunctionModel(stream_function=stream_function))
     run_agui_dispatch(seeded, "description-doc", "run-description-doc", "问")
     description = observed["description"]
-    assert '字符串 id' in description
-    assert '按显式时刻操作设定卡' in description
-    assert "称谓" in description
-    assert '按 id 反查' in description
+    assert (
+        "设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，"
+        "所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。"
+    ) in description
+    assert "称谓和别名不在这里改。" in description
 
 
 def test_round_carries_its_own_focus(seeded: Path, monkeypatch) -> None:
