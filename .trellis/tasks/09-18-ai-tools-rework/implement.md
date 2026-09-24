@@ -1571,3 +1571,15 @@ fe 先在真浏览器复现五条进入路：第一条折在合成卡里（只�
 同时：be（Pi，`/new` 新会话，gpt-5.6-sol）在 `.worktree/be-agent-fix` 查「点了方向后下一轮 400」和补「列出全部章节」工具。
 CONTROL 已排除：第 1 轮存档完整、离线拼出的第一次请求合法、EffortRetryModel 不改消息、AG-UI 不走前端工具挂起、未知工具名有 retry-prompt 补位；
 非流式真模型重放两次都在第一次请求超时，没走到第二步——交 be 按流式路径重放定位。
+
+### 09-24 下午 · 「点了方向后下一轮 400」修好合进 main（`080dee9`）
+
+根因（be 查到，CONTROL 在真书历史上复核）：AG-UI 存下的每一轮从模型第一次回复开始，作者那句话只存在 `round.user_message`；
+下一轮 `load_history` 直接拼接，历史第一条是 assistant(tool_calls)，而 `AGUIAdapter` 挂的 `ReinjectSystemPrompt(replace_existing=True)`
+把系统提示补到第一条 ModelRequest——恰好是工具结果那条——于是 system 插在 tool_calls 和 tool 之间，DeepSeek 回 400。
+CONTROL 早先用 `_map_messages` 离线拼消息判「请求合法」是错的：绕开了适配器那层改写（教训进 memory）。
+- 修：`load_history` 把每轮的 `user_message` 补回该轮最前（`_restore_user_prompt`）+ `_clean_tool_history` 兜底去掉不完整 / 不相邻的工具往来。
+- 真书副本走 `AGUIAdapter.run_stream` + 截获探针：修前 `sys ass sys too…`（unmatched 1 处），修后 `sys sys use ass too…`（无）。
+- 门槛 @ `080dee9`（cherry-pick bad507e 到 844d5a3）：ruff 0 / mypy 0 / pytest 1454 / verify 141/3888 / e2e 64 —— GATE=PASS；8000 15:41 重载。
+- CONTROL 两刀：不补回作者的话（红 5）、不清理（红 1）。
+- be 的 Codex 额度 15:31 打满（3.5 小时后恢复）；「列出全部章节」工具做了一半，存成 `refs/control/be-listchapters-wip`，转给 fe 在 `.worktree/fe-listchapters` 接着做。
