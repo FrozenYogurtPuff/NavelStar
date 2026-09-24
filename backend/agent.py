@@ -3,14 +3,16 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, TypeVar
 from uuid import uuid4
 
 if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
 from .agent_tools import (
+    TEXT_PROPOSAL_HEAD_LENGTH,
     _new_ulid,
     _paragraphs,
     _search_chunk_spans,
@@ -411,14 +413,104 @@ def _proposal_error(exc: InvalidTarget) -> dict[str, str]:
     return {"error": "invalid_target", "message": str(exc)}
 
 
+_HEAD = TEXT_PROPOSAL_HEAD_LENGTH
+
+# 每个带 action 的 propose 工具：合法 action 与各自要填的参数。工具说明和「action 无效」
+# 的报错都从这一张出，不各写一份。作者 09-24 那一轮，模型为写章纲拿 propose_chapter 试了
+# edit / update / set_outline / edit_outline，每次只回「章 action 无效」，不知道哪样才对。
+# 说明文字里不用全角括号：报错里是「action（参数）」一段一段列的。
+PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
+    "propose_chapter": ("章", {
+        "add": "要填 title；不给 id；volume_id、after_id 定落点，after_id 为空排在卷首；text、outline 可选，只在 add 时用",
+        "rename": "要填 id、title",
+        "move": "要填 id；volume_id、after_id 定落点，after_id 为空排在卷首",
+        "remove": "要填 id",
+    }),
+    "propose_chapter_structure": ("章结构", {
+        "split": "ids 只放要拆的那一章；要填 split_at_text、new_title，split_at_text 是正文里恰好出现一次、从段首开始的原文，新章从这里起",
+        "merge": "ids 放至少两个相邻的章、按先后排；要填 keep_id，是 ids 里留下的那一章",
+    }),
+    "propose_beat": ("节拍", {
+        "add": "要填 chapter_id、title；不给 id；after_id 为空排在最前；range_text、color、tail_following 可选",
+        "move": "要填 id；after_id 为空排在最前",
+        "set_range": "要填 id、range_text；range_text 是正文里恰好出现一次、从段首到段尾的原文，给 null 清掉范围",
+        "remove": "要填 id",
+    }),
+    "propose_beat_structure": ("节拍结构", {
+        "split": "ids 只放要拆的那一个节拍；要填 split_at_text、new_title，split_at_text 是正文里恰好出现一次、从段首开始的原文",
+        "merge": "ids 放至少两个相邻的节拍、按先后排；要填 keep_id，是 ids 里留下的那一个",
+    }),
+    "propose_plan_node": ("计划节点", {
+        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前",
+        "edit_body": "要填 id、body",
+        "move": "要填 id；after_id 为空排在同级最前",
+        "remove": "要填 id",
+    }),
+    "propose_time_point": ("时刻", {
+        "add": "要填 title；不给 id；parent_id、after_id 定落点，after_id 为空排在最前；description 可选",
+        "move": "要填 id；parent_id、after_id 定落点",
+        "edit": "要填 id，title、description 至少给一个",
+        "remove": "要填 id",
+    }),
+    "propose_card": ("卡片", {
+        "add": "要填 title、card_type；card_type 是自由文本，如人物、地点；不给 id；description、exists_from、exists_until 可选",
+        "set_description": "要填 id、at、description；at 写 now、origin 或时间点 id",
+        "set_existence": "要填 id、at；exists_from、exists_until 至少改一端，不改的那端写 unchanged",
+    }),
+    "propose_material": ("资料卡", {
+        "add": "要填 title、body、use_when；不给 id；after_id 为空放在最前",
+        "edit": "要填 id；body、use_when 至少给一个",
+    }),
+    "propose_relation": ("关系", {
+        "add": "要填 a_id、b_id、relation_type、description；a_id、b_id 是两张概念卡的 id；不给 id；directed 可选",
+        "remove": "要填 id，是关系 id，不用 a_id、b_id 推断",
+    }),
+    "propose_text_change": ("正文", {
+        "insert_after": f"要填 after_paragraph、head、new_text；after_paragraph 为 0 表示插在最前，head 是第 after_paragraph 段开头 {_HEAD} 个字，为 0 时给空串",
+        "replace_range": f"要填 from_paragraph、to_paragraph、head、new_text；段号 1 起、含两端，head 是第 from_paragraph 段开头 {_HEAD} 个字",
+        "delete_range": f"要填 from_paragraph、to_paragraph、head；head 是第 from_paragraph 段开头 {_HEAD} 个字",
+        "replace_exact": "要填 exact_text、new_text；exact_text 是正文里恰好出现一次的原文",
+    }),
+}
+
+
+def _invalid_action(tool: str, action: str) -> InvalidTarget:
+    family, actions = PROPOSE_ACTIONS[tool]
+    listed = "；".join(f"{name}（{need}）" for name, need in actions.items())
+    return InvalidTarget(
+        f"{family} action 无效：「{action}」不认识。合法的 action 只有这几种，括号里是各自要填的参数：{listed}"
+    )
+
+
+_Tool = TypeVar("_Tool", bound=Callable[..., Any])
+
+
+def _lists_actions(tool: str) -> Callable[[_Tool], _Tool]:
+    """Append the legal actions to the docstring pydantic-ai sends as the tool description."""
+    def decorate(function: _Tool) -> _Tool:
+        _family, actions = PROPOSE_ACTIONS[tool]
+        lines = "\n".join(f"- {name}：{need}" for name, need in actions.items())
+        function.__doc__ = f"{function.__doc__}\n\naction 只能是下面几种，参数不确定先看这里：\n{lines}"
+        return function
+    return decorate
+
+
+@_lists_actions("propose_chapter")
 def propose_chapter_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, volume_id: str | None,
     after_id: str | None, title: str | None, text: str | None, outline: str | None,
     rationale: str,
 ) -> dict[str, Any]:
-    """新增、改名、移动或删除章节；id 与时刻/落点均显式传入。"""
+    """新增、改名、移动或删除章节；id 与落点均显式传入。text、outline 只在 add 新增章节时用。"""
     args = {"action": action, "id": id, "volume_id": volume_id, "after_id": after_id, "title": title, "text": text, "outline": outline, "rationale": rationale}
     try:
+        if action not in PROPOSE_ACTIONS["propose_chapter"][1]:
+            raise _invalid_action("propose_chapter", action)
+        # Empty strings are how a model leaves a nullable slot alone; only real content is a request.
+        if action != "add" and outline:
+            raise InvalidTarget("outline 只在 add 新增章节时用；已有章节的章纲目前提不了，照实告诉作者")
+        if action != "add" and text:
+            raise InvalidTarget("text 只在 add 新增章节时用；改已有章节的正文用 propose_text_change")
         if action == "add":
             if id is not None:
                 raise InvalidTarget("新增章节不接受 id")
@@ -440,12 +532,13 @@ def propose_chapter_tool(
                 raise InvalidTarget("删除章节必须提供 id")
             result = propose_chapter_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
         else:
-            raise InvalidTarget("章 action 无效")
+            raise _invalid_action("propose_chapter", action)
     except InvalidTarget as exc:
         result = _proposal_error(exc)
     return ctx.deps.call("propose_chapter", args, result)
 
 
+@_lists_actions("propose_chapter_structure")
 def propose_chapter_structure_tool(
     ctx: RunContext[AgentDeps], action: str, ids: list[str], split_at_text: str | None,
     new_title: str | None, keep_id: str | None, rationale: str,
@@ -462,12 +555,13 @@ def propose_chapter_structure_tool(
                 raise InvalidTarget("合章必须提供至少两个 ids 和 keep_id")
             result = propose_chapter_merge(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, ids, keep_id, rationale)
         else:
-            raise InvalidTarget("章结构 action 无效")
+            raise _invalid_action("propose_chapter_structure", action)
     except InvalidTarget as exc:
         result = _proposal_error(exc)
     return ctx.deps.call("propose_chapter_structure", args, result)
 
 
+@_lists_actions("propose_beat")
 def propose_beat_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, chapter_id: str | None,
     after_id: str | None, title: str | None, range_text: str | None, color: str | None,
@@ -495,12 +589,13 @@ def propose_beat_tool(
                 raise InvalidTarget("删除节拍必须提供 id")
             result = propose_beat_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
         else:
-            raise InvalidTarget("节拍 action 无效")
+            raise _invalid_action("propose_beat", action)
     except InvalidTarget as exc:
         result = _proposal_error(exc)
     return ctx.deps.call("propose_beat", args, result)
 
 
+@_lists_actions("propose_beat_structure")
 def propose_beat_structure_tool(
     ctx: RunContext[AgentDeps], action: str, ids: list[str], split_at_text: str | None,
     new_title: str | None, keep_id: str | None, rationale: str,
@@ -517,7 +612,7 @@ def propose_beat_structure_tool(
                 raise InvalidTarget("合节拍必须提供至少两个 ids 和 keep_id")
             result = propose_beat_merge(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, ids, keep_id, rationale)
         else:
-            raise InvalidTarget("节拍结构 action 无效")
+            raise _invalid_action("propose_beat_structure", action)
     except InvalidTarget as exc:
         result = _proposal_error(exc)
     return ctx.deps.call("propose_beat_structure", args, result)
@@ -704,6 +799,7 @@ def list_chapters_tool(
 
 
 
+@_lists_actions("propose_material")
 def propose_material_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, title: str | None,
     body: str | None, use_when: str | None, after_id: str | None, rationale: str,
@@ -722,11 +818,12 @@ def propose_material_tool(
                 raise InvalidTarget("编辑资料卡必须提供 id")
             result = propose_material_edit(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, body, use_when, rationale)
         else:
-            raise InvalidTarget("资料卡 action 必须是 add 或 edit")
+            raise _invalid_action("propose_material", action)
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_material", args, result)
 
+@_lists_actions("propose_text_change")
 def propose_text_change_tool(
     ctx: RunContext[AgentDeps], chapter_id: str, action: str, new_text: str,
     rationale: str, after_paragraph: int | None = None,
@@ -741,8 +838,8 @@ def propose_text_change_tool(
         "head": head, "exact_text": exact_text,
     }
     try:
-        if action not in {"insert_after", "replace_range", "delete_range", "replace_exact"}:
-            raise InvalidTarget("正文 action 必须是 insert_after、replace_range、delete_range 或 replace_exact")
+        if action not in PROPOSE_ACTIONS["propose_text_change"][1]:
+            raise _invalid_action("propose_text_change", action)
         if action == "insert_after":
             anchored_text = ""
             result = propose_text_change(
@@ -773,6 +870,7 @@ def propose_text_change_tool(
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_text_change", args, result)
 
+@_lists_actions("propose_plan_node")
 def propose_plan_node_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, line_id: str | None,
     parent_id: str | None, after_id: str | None, title: str | None,
@@ -798,12 +896,13 @@ def propose_plan_node_tool(
                 raise InvalidTarget("删除计划节点必须提供 id")
             result = propose_plan_node_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
         else:
-            raise InvalidTarget("计划节点 action 无效")
+            raise _invalid_action("propose_plan_node", action)
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_plan_node", args, result)
 
 
+@_lists_actions("propose_card")
 def propose_card_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, at: str | None,
     description: str | None, exists_from: str | None, exists_until: str | None,
@@ -815,6 +914,8 @@ def propose_card_tool(
     resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id) if exists_until not in (None, "unchanged", "forever") else exists_until
     args = {"action": action, "id": id, "at": resolved_at, "description": description, "exists_from": resolved_from, "exists_until": resolved_until, "title": title, "card_type": card_type, "rationale": rationale}
     try:
+        if action not in PROPOSE_ACTIONS["propose_card"][1]:
+            raise _invalid_action("propose_card", action)
         if action == "add":
             if not title:
                 raise InvalidTarget("新建设定卡必须提供 title")
@@ -852,12 +953,13 @@ def propose_card_tool(
                 rationale, ctx.deps.now_time_id,
             )
         else:
-            raise InvalidTarget("卡片 action 无效；只能用 set_description、set_existence 或 add。add 必须另给 title 和 card_type；修改已有卡必须给 id")
+            raise _invalid_action("propose_card", action)
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_card", args, result)
 
 
+@_lists_actions("propose_time_point")
 def propose_time_point_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, parent_id: str | None,
     after_id: str | None, title: str | None, description: str | None, rationale: str,
@@ -886,11 +988,12 @@ def propose_time_point_tool(
             from .agent_tools import propose_time_point_remove
             result = propose_time_point_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
         else:
-            raise InvalidTarget("时刻 action 必须是 add、move、edit 或 remove")
+            raise _invalid_action("propose_time_point", action)
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_time_point", args, result)
 
+@_lists_actions("propose_relation")
 def propose_relation_tool(
     ctx: RunContext[AgentDeps], action: str, id: str | None, a_id: str | None,
     b_id: str | None, relation_type: str | None, description: str | None,
@@ -908,7 +1011,7 @@ def propose_relation_tool(
                 raise InvalidTarget("删除关系必须提供 id")
             result = propose_relation_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
         else:
-            raise InvalidTarget("关系 action 必须是 add 或 remove")
+            raise _invalid_action("propose_relation", action)
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_relation", args, result)

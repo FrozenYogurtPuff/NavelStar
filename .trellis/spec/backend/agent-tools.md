@@ -221,6 +221,24 @@
 - appearances 的“卡存在但正文无命中”与“卡不存在”保持不同回包：`test_t7_read_card_appearances_distinguishes_no_hits_from_missing_card`。
 - 摘掉 `versions` 分支会红在 `test_t7_read_card_returns_exactly_the_requested_section[versions]`；拆掉白名单会红在 `test_t7_read_card_rejects_unknown_include_with_message`。
 
+## action 无效：报错里列全合法 action 和各自要填的参数
+
+### 我应该问什么
+
+模型给了一个不存在的 action，它能从这次回包里知道该怎么改，还是只能再猜一次？
+
+### 约定
+
+带 action 的 propose 工具（章、章结构、节拍、节拍结构、计划节点、时刻、卡片、资料卡、关系、正文）共用 `backend/agent.py` 的 `PROPOSE_ACTIONS` 一张表：action 无效时报「X action 无效：「…」不认识」，后面按「action（要填的参数）」逐段列全；同一张表经 `_lists_actions` 追加进工具说明（pydantic-ai 拿 docstring 当 description）。action 最先校验，排在「必须给 id」之类检查前面。`propose_chapter` 的 `text` / `outline` 只在 add 时用，其他 action 传非空值直接报错（空串当没传）。
+
+不用 `Literal` 限定 action：pydantic 校验失败走 pydantic-ai 的重试，默认 1 次，第二次再错整轮回答中断，而且不记进 `tool_call` 表。
+
+来历：2026-09-24 作者的书 round e559e028，模型为写章纲拿 propose_chapter 试了 edit / update / set_outline / edit_outline，每次只回「章 action 无效」。
+
+### 判据在哪；拆了会红在哪
+
+- `backend/tests/test_propose_action_errors.py`：测试里独立写一份合法表，逐工具给非法 action，解析「action（…）」段，action 集合必须相等、每个必填参数按整词出现在自己那段；注册后的工具说明同样逐个查；卡片先查 action；章的 text / outline 只在 add。
+
 ## 全族参数口径：id、首位语义与显式时刻
 
 ### 我应该问什么

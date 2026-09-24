@@ -1,0 +1,152 @@
+"""An invalid action tells the model every legal action and what each one needs.
+
+2026-09-24, 《魔女小姐的速通手册》 round e559e028: to write chapter outlines the
+model tried propose_chapter with edit / update / set_outline / edit_outline and
+got 「章 action 无效」 each time, with no list of what would have worked.
+propose_text_change already listed its actions; that is the shape every
+action-bearing propose tool now answers with.
+"""
+from __future__ import annotations
+
+import re
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+
+from backend import agent as agent_module
+from backend.change_set import list_items
+from backend.storage import load_work
+
+# Written out here, not imported: this table is what the test holds the tools to.
+LEGAL: dict[str, dict[str, set[str]]] = {
+    "propose_chapter": {
+        "add": {"title"}, "rename": {"id", "title"}, "move": {"id"}, "remove": {"id"},
+    },
+    "propose_beat": {
+        "add": {"chapter_id", "title"}, "move": {"id"}, "set_range": {"id", "range_text"}, "remove": {"id"},
+    },
+    "propose_plan_node": {
+        "add": {"line_id", "title", "body"}, "edit_body": {"id", "body"}, "move": {"id"}, "remove": {"id"},
+    },
+    "propose_time_point": {
+        "add": {"title"}, "move": {"id"}, "edit": {"id", "title", "description"}, "remove": {"id"},
+    },
+    "propose_card": {
+        "add": {"title", "card_type"}, "set_description": {"id", "at", "description"},
+        "set_existence": {"id", "at", "exists_from", "exists_until"},
+    },
+    "propose_material": {
+        "add": {"title", "body", "use_when"}, "edit": {"id", "body", "use_when"},
+    },
+    "propose_relation": {
+        "add": {"a_id", "b_id", "relation_type", "description"}, "remove": {"id"},
+    },
+    "propose_text_change": {
+        "insert_after": {"after_paragraph", "head", "new_text"},
+        "replace_range": {"from_paragraph", "to_paragraph", "head", "new_text"},
+        "delete_range": {"from_paragraph", "to_paragraph", "head"},
+        "replace_exact": {"exact_text", "new_text"},
+    },
+    "propose_chapter_structure": {
+        "split": {"ids", "split_at_text", "new_title"}, "merge": {"ids", "keep_id"},
+    },
+    "propose_beat_structure": {
+        "split": {"ids", "split_at_text", "new_title"}, "merge": {"ids", "keep_id"},
+    },
+}
+
+# Every parameter left empty: the action is the only thing wrong with the call.
+EMPTY: dict[str, dict[str, Any]] = {
+    "propose_chapter": {"id": None, "volume_id": None, "after_id": None, "title": None, "text": None, "outline": None},
+    "propose_beat": {"id": None, "chapter_id": None, "after_id": None, "title": None, "range_text": None, "color": None, "tail_following": None},
+    "propose_plan_node": {"id": None, "line_id": None, "parent_id": None, "after_id": None, "title": None, "body": None},
+    "propose_time_point": {"id": None, "parent_id": None, "after_id": None, "title": None, "description": None},
+    "propose_card": {"id": None, "at": None, "description": None, "exists_from": None, "exists_until": None},
+    "propose_material": {"id": None, "title": None, "body": None, "use_when": None, "after_id": None},
+    "propose_relation": {"id": None, "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None},
+    "propose_text_change": {"chapter_id": "c1", "new_text": ""},
+    "propose_chapter_structure": {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None},
+    "propose_beat_structure": {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None},
+}
+
+
+def _ctx(seeded: Path, thread: str) -> Any:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id=thread, round_id=thread,
+    )
+    return cast(Any, SimpleNamespace(deps=deps))
+
+
+def _mentions(text: str, parameter: str) -> bool:
+    # Whole parameter names only: `id` must not be found inside `chapter_id`.
+    return re.search(rf"(?<![A-Za-z_]){re.escape(parameter)}(?![A-Za-z_])", text) is not None
+
+
+def _listed_actions(message: str) -> dict[str, str]:
+    return dict(re.findall(r"([a-z_]+)（([^（）]*)）", message))
+
+
+@pytest.mark.parametrize("tool", sorted(LEGAL))
+@pytest.mark.parametrize("action", ["edit_outline", "set_outline"])
+def test_invalid_action_lists_every_legal_action_with_its_parameters(
+    seeded: Path, tool: str, action: str,
+) -> None:
+    ctx = _ctx(seeded, f"bad-action-{tool}")
+    result = getattr(agent_module, f"{tool}_tool")(ctx, action=action, rationale="r", **EMPTY[tool])
+
+    assert result["error"] == "invalid_target"
+    message = result["message"]
+    assert f"「{action}」" in message
+    listed = _listed_actions(message)
+    assert set(listed) == set(LEGAL[tool]), message
+    for legal_action, parameters in LEGAL[tool].items():
+        missing = {name for name in parameters if not _mentions(listed[legal_action], name)}
+        assert not missing, f"{tool} {legal_action} 没说要填 {missing}：{message}"
+    assert list_items(seeded) == []
+    assert ctx.deps.tool_calls[-1]["name"] == tool
+
+
+@pytest.mark.parametrize("tool", sorted(LEGAL))
+def test_registered_description_names_every_legal_action(tool: str) -> None:
+    agent_module._agent = None
+    description = agent_module._get_agent()._function_toolset.tools[tool].description
+    for legal_action, parameters in LEGAL[tool].items():
+        assert _mentions(description, legal_action), f"{tool} 的说明里没有 {legal_action}"
+        for name in parameters:
+            assert _mentions(description, name), f"{tool} 的说明里没有 {name}"
+
+
+def test_card_checks_the_action_before_asking_for_id(seeded: Path) -> None:
+    # Before: an unknown action with no id was answered 「卡片操作必须提供 id」.
+    result = agent_module.propose_card_tool(
+        _ctx(seeded, "card-order"), "edit", None, None, "新描述", None, None, "r",
+    )
+    assert "「edit」" in result["message"]
+    assert set(_listed_actions(result["message"])) == set(LEGAL["propose_card"])
+
+
+@pytest.mark.parametrize("field", ["outline", "text"])
+@pytest.mark.parametrize("action", ["rename", "move", "remove"])
+def test_chapter_text_and_outline_are_add_only(seeded: Path, field: str, action: str) -> None:
+    # Before: rename + outline without title was answered 「改名章节必须提供 title」,
+    # which sent the model after a title it never meant to change.
+    arguments: dict[str, Any] = {**EMPTY["propose_chapter"], "id": "c1", field: "新写的内容"}
+    result = agent_module.propose_chapter_tool(
+        _ctx(seeded, f"add-only-{action}-{field}"), action=action, rationale="r", **arguments,
+    )
+    assert result["error"] == "invalid_target"
+    assert f"{field} 只在 add" in result["message"]
+    assert list_items(seeded) == []
+
+
+def test_empty_text_and_outline_on_other_actions_are_not_an_error(seeded: Path) -> None:
+    # Models fill every nullable slot; an empty string is "not given", not a request.
+    arguments = {**EMPTY["propose_chapter"], "id": "c1", "title": "新名", "text": "", "outline": ""}
+    result = agent_module.propose_chapter_tool(
+        _ctx(seeded, "empty-slots"), action="rename", rationale="r", **arguments,
+    )
+    assert "error" not in result, result
+    assert result["item"]["kind"] == "chapter.rename"

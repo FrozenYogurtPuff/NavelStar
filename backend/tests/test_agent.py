@@ -2672,7 +2672,8 @@ def test_t7_text_change_rejects_unknown_action_and_incomplete_range(seeded: Path
     context = cast(Any, SimpleNamespace(deps=deps))
     unknown = agent_module.propose_text_change_tool(context, "c1", "bogus", "新文", "r")
     incomplete = agent_module.propose_text_change_tool(context, "c1", "replace_range", "新文", "r", from_paragraph=1)
-    assert unknown["message"].startswith("正文 action 必须是")
+    # Every legal action with its parameters: test_propose_action_errors.py.
+    assert unknown["message"].startswith("正文 action 无效：「bogus」")
     assert incomplete["message"]
 
 
