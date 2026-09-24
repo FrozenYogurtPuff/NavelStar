@@ -1605,3 +1605,16 @@ be（Pi）做到一半额度打满，fe 从快照 `refs/control/be-listchapters-
 - CONTROL 一刀：截断时不给下一页（红 2）。旧 be 工作树 `be-agent-fix` 核对与快照一致后删除。
 - 作者 09-24 把 be 换成新开的 Claude Code；首单：8000 不再被 `.worktree` 改动触发重载 + 重启后记住作者的书（`.worktree/be-reload`）。
   CONTROL 更正：09-23/24 巡检报的 8000「200→409」多半是这类重载丢了选中的书，不是作者关书。
+
+### 09-24 傍晚 · 重启后记住作者的书 + 代次不归零，合进 main（`b47209b`）；巡检漏报 be 的修正
+
+新 be（Claude Code，作者 09-24 重开，herdr 名 `nsr-be`）首单。根因：uvicorn 加载模块级 `app = create_app()`，从不读 `lastPackage`；
+`/packages/select` 早就把书名记进全局设置，只是 `--reload` 重启后没人读回来。
+- `94d843c` 启动（lifespan）时读回上次的书：书在、schema 一致才自动选；要迁移的不选（迁移会写书），书不在清记录。读 schema 走只读副本。
+- `1208160`（be 自己提的，收下）代次跟着存：否则重启后代次归 0，旧标签页手上的代次可能恰好对上，写入落进另一本书（be 在 main 上复现：200、落进另一本）。
+- `b47209b` vite 忽略 `playwright-report/`：5174 的 159 次整页刷新里 157 次是主检出 frontend/ 下跑 e2e 写的报告；`.worktree` 不在 vite root 里、不触发。
+- 门槛 @ `b47209b`：ruff 0 / mypy 0 / pytest 1471 / verify 141/3897 / e2e 64 —— GATE=PASS。CONTROL 两刀：要迁移的也自动开（红 1）、代次不读回（红 2）。
+- 合进去后 8000 自重载、自己打开《魔女小姐的速通手册》，/work 200。第 2 件（`--reload-dir backend` 重启 8000）已放行 be 去做。
+
+**巡检漏报**：探针按 `nsr-{who}` 查状态，CONTROL 给 be 挂的名字是 `be` → 一直记成 gone，be 交活一小时没报。已改名 `nsr-be`；
+探针改成三个名字都试，并加盯 `fe-*` / `be-*` 分支上的新提交（原来只盯 main）。探针 16:42 重启，ppid=1。
