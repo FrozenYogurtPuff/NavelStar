@@ -1583,3 +1583,14 @@ CONTROL 早先用 `_map_messages` 离线拼消息判「请求合法」是错的�
 - 门槛 @ `080dee9`（cherry-pick bad507e 到 844d5a3）：ruff 0 / mypy 0 / pytest 1454 / verify 141/3888 / e2e 64 —— GATE=PASS；8000 15:41 重载。
 - CONTROL 两刀：不补回作者的话（红 5）、不清理（红 1）。
 - be 的 Codex 额度 15:31 打满（3.5 小时后恢复）；「列出全部章节」工具做了一半，存成 `refs/control/be-listchapters-wip`，转给 fe 在 `.worktree/fe-listchapters` 接着做。
+
+## 2026-09-24 · list_chapters（AI 读全书卷 → 章目录）+ search_manuscript 截断说剩几条
+
+作者 09-24：「现在工具调用章节列表好像会被截断？那后面的章节还能看到，还能请求么」。AI 原来没有列章节的工具，只能靠搜索命中凑章节 id。
+fe 接手 be 没提交的那一份（`refs/control/be-listchapters-wip`，be 的 Codex 额度打满），在 `.worktree/fe-listchapters`（基于 `080dee9`）补完。
+
+- `list_chapters(volume_id=None, offset=0, limit=50)`：卷序 → 章序，每章 id / 标题 / 卷 / 字数 / 有没有章纲；`total` / `remaining` /
+  `next_offset` / `pagination_note`，不静默截断；认不出的卷明说。系统提示：要知道有哪些章节先用它，truncated=true 时按提示翻页。
+- `search_manuscript` 截断时带 `remaining`（给不准时 `remaining_exact=false`，「至少」）和一句 `truncation_note`。
+- 「过程」里叫「读章节目录」，摘要带页码（「第 51–100 章」），底下说共几章、还有几章、下一页从第几章起。
+- 作者那本书的副本：300 章、0 卷、0 章纲；缺省 50 一页，翻 6 页。
