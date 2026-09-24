@@ -158,6 +158,29 @@ describe("一轮 · 两个页签", () => {
     ).toEqual(["带上的材料", "读章节"]);
   });
 
+  it("读章节目录那一步：印中文那一句（~~英文原名~~只在提示里），底下是共几章、一章一行、还有几章", () => {
+    // 2026-09-24：作者「现在工具调用章节列表好像会被截断？那后面的章节还能看到，还能请求么」——AI 多了一个 `list_chapters`。
+    const catalog = tool("t-cat", "list_chapters", { volume_id: null, offset: 0, limit: 2 }, {
+      result: JSON.stringify({
+        items: [
+          { id: "c1", title: "入司", volume_id: "v1", volume_title: "卷一", position: 0, word_count: 14, has_outline: true },
+          { id: "c2", title: "名册", volume_id: "v1", volume_title: "卷一", position: 1, word_count: 13, has_outline: false },
+        ],
+        total: 3, offset: 0, limit: 2, remaining: 1, next_offset: 2, truncated: true,
+        pagination_note: "还有 1 章未返回；请用 offset=2、limit=2 再调用 list_chapters。",
+      }),
+    });
+    renderRound(makeRound([call(catalog), text("一共三章。")]));
+    fireEvent.click(processTab());
+    const line = screen.getByText("读章节目录 · 全书 · 第 1–2 章");
+    expect(line).toHaveAttribute("title", "list_chapters");
+    expect(screen.queryByText("list_chapters")).toBeNull();
+    const step = line.closest("li") as HTMLElement;
+    expect(step.textContent).toContain("共 3 章");
+    expect(step.textContent).toContain("卷一 · 入司（14 字，有章纲）");
+    expect(step.textContent).toContain("……还有 1 章没列出来（下一页从第 3 章起）");
+  });
+
   it("相邻的思考并成一步；被工具或正文隔开的另起一步（D14、判据 2-bis）", () => {
     const round = makeRound([
       thinking("先看看第三章写到哪了"),

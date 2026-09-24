@@ -1206,6 +1206,8 @@ function ContextStep({ text }: { text: string }) {
  */
 export const GLYPH_BY_TOOL: Readonly<Record<string, string>> = {
   search_manuscript: "search",
+  // 章节目录用大纲那一枚（☰，同卡首行「大纲」那个 badge）：它列的就是卷 → 章那一份纲目。
+  list_chapters: "outline",
   read_chapter: "file",
   read_timeline: "clock",
   read_context_list: "filter",

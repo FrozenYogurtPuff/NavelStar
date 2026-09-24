@@ -523,7 +523,9 @@ def search_text(
     """Find keyword-containing paragraphs, optionally limited to chapters."""
     work, view = _merged_work(work, package, thread_id)
     allowed = set(chapter_ids) if chapter_ids is not None else None
+    selected_limit = max(0, limit)
     hits: list[dict[str, Any]] = []
+    total = 0
     for chapter in _items(work, "chapters"):
         chapter_id = str(chapter["id"])
         if allowed is not None and chapter_id not in allowed:
@@ -531,25 +533,24 @@ def search_text(
         text = str(chapter.get("text", ""))
         for paragraph in _paragraphs(text):
             if keyword and keyword in paragraph:
-                hits.append({
-                    "chapter_id": chapter_id,
-                    "chapter_title": chapter.get("title", ""),
-                    "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
-                    "beat": _beat_for_paragraph(chapter, paragraph),
-                    "paragraph": paragraph,
-                })
-                if len(hits) > max(0, limit):
-                    break
-        if len(hits) > max(0, limit):
-            break
-    if not hits:
+                total += 1
+                if len(hits) < selected_limit:
+                    hits.append({
+                        "chapter_id": chapter_id,
+                        "chapter_title": chapter.get("title", ""),
+                        "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
+                        "beat": _beat_for_paragraph(chapter, paragraph),
+                        "paragraph": paragraph,
+                    })
+    if total == 0:
         result = _not_found(f"正文关键词「{keyword}」", work, now_time_id,
                             ("chapters",), keyword)
         result["view"] = view
         return result
-    truncated = len(hits) > limit
+    remaining = total - len(hits)
     return {**_now(work, now_time_id), "found": True, "keyword": keyword,
-            "hits": hits[:max(0, limit)], "truncated": truncated, "view": view}
+            "hits": hits, "total": total, "remaining": remaining,
+            "truncated": remaining > 0, "view": view}
 
 
 def _paragraphs(text: str) -> list[str]:

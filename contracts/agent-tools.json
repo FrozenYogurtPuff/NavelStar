@@ -8,6 +8,11 @@
     "chapter_ids",
     "limit"
   ],
+  "list_chapters": [
+    "volume_id",
+    "offset",
+    "limit"
+  ],
   "read_timeline": [
     "at"
   ],

@@ -97,6 +97,7 @@ def _get_agent() -> Any:
             "清单里的东西要作者逐条采纳才会落进作品，不许声称已经修改作品（如‘我已经改好了’）。"
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
             "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；read_writing_rules：动笔之前先查全书写作守则，守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。semantic_search 会返回 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
             "看这一章对应的计划节点；理由写一句话。涉及事实、范围不明或上下文不足时必须调工具，"
@@ -123,6 +124,7 @@ def _register_tools(target: Any) -> None:
     """
     target.tool(offer_directions_tool, name="offer_directions")
     target.tool(search_manuscript_tool, name="search_manuscript")
+    target.tool(list_chapters_tool, name="list_chapters")
     target.tool(read_timeline_tool, name="read_timeline")
     target.tool(read_chapter_tool, name="read_chapter")
     target.tool(read_card_tool, name="read_card")
@@ -179,6 +181,9 @@ def _semantic_search_result(ctx: RunContext[AgentDeps], query: str, chapter_ids:
     """按意思搜索正文；索引过期时保留旧索引结果并标记 stale，不假装它包含最近改动。"""
     result = asyncio.run(semantic_search(ctx.deps.package, query, max(SEMANTIC_CORE_MIN_LIMIT, limit * SEMANTIC_CORE_LIMIT_MULTIPLIER)))
     semantic_hits = result.get("hits", [])
+    source_truncated = bool(result.get("truncated"))
+    fallback_total: int | None = None
+    fallback_remaining: int | None = None
     stale = bool(result.get("stale"))
     if result.get("available") and not stale:
         mode, reason = "semantic", ("没有和这句话意思相近的内容" if not semantic_hits else "使用新鲜的语义索引")
@@ -189,10 +194,15 @@ def _semantic_search_result(ctx: RunContext[AgentDeps], query: str, chapter_ids:
         if not query or not keyword.get("found"):
             mode, reason, semantic_hits = "unavailable", "语义索引不可用，关键词搜索也没有命中", []
         else:
-            mode, reason, semantic_hits = "keyword_fallback", ("语义索引已过期，改用关键词搜索" if stale else "语义索引不可用，改用关键词搜索"), [
+            mode = "keyword_fallback"
+            reason = "语义索引已过期，改用关键词搜索" if stale else "语义索引不可用，改用关键词搜索"
+            semantic_hits = [
                 {"kind": "chapter", "id": hit["chapter_id"], "field": "text", "score": None, "excerpt": hit["paragraph"], "chapter_title": hit.get("chapter_title", "")}
                 for hit in keyword.get("hits", [])
             ]
+            fallback_total = int(keyword.get("total", len(semantic_hits)))
+            fallback_remaining = int(keyword.get("remaining", max(0, fallback_total - len(semantic_hits))))
+            source_truncated = bool(keyword.get("truncated"))
     result = {**result, "mode": mode, "reason": reason, "hits": semantic_hits}
     allowed = set(chapter_ids) if chapter_ids is not None else None
     chapters = {str(ch.get("id")): ch for ch in ctx.deps.work.get("chapters", [])}
@@ -215,8 +225,24 @@ def _semantic_search_result(ctx: RunContext[AgentDeps], query: str, chapter_ids:
         indices = paragraph_index if isinstance(paragraph_index, list) else [paragraph_index]
         for index in indices:
             hits.append({"chapter_id": chapter_id, "chapter_title": chapter.get("title", ""), "paragraph_start": index, "paragraph_end": index + 1, "score": hit.get("score"), "excerpt": paragraphs[index]})
-    filtered = {**result, "hits": hits[:max(0, limit)], "truncated": bool(result.get("truncated")) or len(hits) > max(0, limit)}
-    return filtered
+    selected = hits[:max(0, limit)]
+    if fallback_total is not None and fallback_remaining is not None:
+        total = fallback_total
+        remaining = fallback_remaining
+        remaining_exact = True
+    else:
+        known_remaining = max(0, len(hits) - len(selected))
+        remaining = max(1, known_remaining) if source_truncated else known_remaining
+        total = len(selected) + remaining
+        remaining_exact = not source_truncated
+    return {
+        **result,
+        "hits": selected,
+        "total": total,
+        "remaining": remaining,
+        "remaining_exact": remaining_exact,
+        "truncated": remaining > 0,
+    }
 
 
 def check_draft_tool(ctx: RunContext[AgentDeps], chapter_id: str, draft_text: str, at: str | None = None, card_ids: list[str] | None = None) -> dict[str, Any]:
@@ -517,10 +543,35 @@ def read_card_tool(
     return ctx.deps.call("read_card", args, result)
 
 
+CHAPTER_CATALOG_DEFAULT_LIMIT = 50
+CHAPTER_CATALOG_MAX_LIMIT = 100
+
+
+def _search_truncation_note(result: dict[str, Any], limit: int) -> tuple[int, bool, str]:
+    raw_remaining = result.get("remaining")
+    raw_total = result.get("total")
+    returned = len(result.get("hits", []))
+    if isinstance(raw_remaining, int) and not isinstance(raw_remaining, bool) and raw_remaining > 0:
+        remaining = raw_remaining
+        exact = result.get("remaining_exact") is not False
+    elif isinstance(raw_total, int) and not isinstance(raw_total, bool) and raw_total > returned:
+        remaining = raw_total - returned
+        exact = True
+    else:
+        remaining = 1
+        exact = False
+    qualifier = "" if exact else "至少 "
+    note = (
+        f"还有 {qualifier}{remaining} 条命中未返回；可提高 limit（当前为 {limit}）或换关键词、"
+        "缩小 chapter_ids 范围继续检索；不能把当前结果当成全书完整命中。"
+    )
+    return remaining, exact, note
+
+
 def search_manuscript_tool(
     ctx: RunContext[AgentDeps], query: str, mode: str, chapter_ids: list[str] | None = None, limit: int = 8,
 ) -> dict[str, Any]:
-    """以关键词或语义搜索正文；mode 必须明确。"""
+    """以关键词或语义搜索正文；mode 必须明确；truncated 为真时按提示缩小范围继续查。"""
     args = {"query": query, "mode": mode, "chapter_ids": chapter_ids, "limit": limit}
     if mode == "keyword":
         result = {**search_text(ctx.deps.work, query, ctx.deps.now_time_id, chapter_ids, limit, package=ctx.deps.package, thread_id=ctx.deps.thread_id), "mode": "keyword"}
@@ -528,7 +579,101 @@ def search_manuscript_tool(
         result = _semantic_search_result(ctx, query, chapter_ids, limit)
     else:
         result = {"error": "invalid_target", "message": "搜索 mode 必须是 keyword 或 semantic"}
+    if result.get("truncated") is True:
+        remaining, exact, note = _search_truncation_note(result, limit)
+        result = {
+            **result,
+            "remaining": remaining,
+            "remaining_exact": exact,
+            "truncation_note": note,
+        }
     return ctx.deps.call("search_manuscript", args, result)
+
+
+def list_chapters_tool(
+    ctx: RunContext[AgentDeps], volume_id: str | None = None, offset: int = 0,
+    limit: int = CHAPTER_CATALOG_DEFAULT_LIMIT,
+) -> dict[str, Any]:
+    """按卷序和章序分页列目录；每章含所在卷、字数、章纲标记，truncated 时照 pagination_note 翻页。"""
+    args = {"volume_id": volume_id, "offset": offset, "limit": limit}
+    if not isinstance(offset, int) or isinstance(offset, bool) or offset < 0:
+        result: dict[str, Any] = {"error": "invalid_target", "message": "章节目录 offset 必须是非负整数"}
+    elif not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= CHAPTER_CATALOG_MAX_LIMIT:
+        result = {
+            "error": "invalid_target",
+            "message": f"章节目录 limit 必须是 1 到 {CHAPTER_CATALOG_MAX_LIMIT} 的整数",
+        }
+    elif volume_id is not None and volume_id not in {
+        str(volume.get("id")) for volume in ctx.deps.work.get("volumes", [])
+    }:
+        # 认不出的卷不回一页空目录：那会让模型以为「这一卷没有章」。说清楚认不出、怎么看全书。
+        result = {
+            "error": "invalid_target",
+            "message": f"没有 id 为 {volume_id} 的卷；不传 volume_id 可以列全书目录。",
+        }
+    else:
+        volumes = {
+            str(volume.get("id")): volume
+            for volume in ctx.deps.work.get("volumes", [])
+        }
+
+        def narrative_key(chapter: dict[str, Any]) -> tuple[int, int, str, int, str]:
+            chapter_volume_id = str(chapter.get("volumeId"))
+            volume = volumes.get(chapter_volume_id)
+            if volume is None:
+                return (1, 0, "", int(chapter.get("position", 0)), str(chapter.get("id")))
+            return (
+                0,
+                int(volume.get("position", 0)),
+                chapter_volume_id,
+                int(chapter.get("position", 0)),
+                str(chapter.get("id")),
+            )
+
+        chapters = [
+            chapter
+            for chapter in ctx.deps.work.get("chapters", [])
+            if volume_id is None or str(chapter.get("volumeId")) == volume_id
+        ]
+        chapters.sort(key=narrative_key)
+        selected = chapters[offset:offset + limit]
+        items = []
+        for chapter in selected:
+            chapter_volume_id = chapter.get("volumeId")
+            volume = volumes.get(str(chapter_volume_id))
+            items.append({
+                "id": str(chapter.get("id")),
+                "title": str(chapter.get("title", "")),
+                "volume_id": chapter_volume_id,
+                "volume_title": str(volume.get("title", "")) if volume is not None else None,
+                "position": chapter.get("position"),
+                "word_count": chapter.get("wordCount"),
+                "has_outline": bool(str(chapter.get("outline", "")).strip()),
+            })
+        total = len(chapters)
+        consumed = offset + len(items)
+        remaining = max(0, total - consumed)
+        next_offset = consumed if remaining > 0 else None
+        if next_offset is not None:
+            pagination_note = (
+                f"还有 {remaining} 章未返回；请用 offset={next_offset}、limit={limit} "
+                "再调用 list_chapters。"
+            )
+        elif offset >= total > 0:
+            pagination_note = f"没有更多章节；当前范围共 {total} 章。"
+        else:
+            pagination_note = f"已返回当前范围全部 {total} 章。"
+        result = {
+            "items": items,
+            "total": total,
+            "offset": offset,
+            "limit": limit,
+            "remaining": remaining,
+            "next_offset": next_offset,
+            "truncated": next_offset is not None,
+            "pagination_note": pagination_note,
+        }
+    return ctx.deps.call("list_chapters", args, result)
 
 
 

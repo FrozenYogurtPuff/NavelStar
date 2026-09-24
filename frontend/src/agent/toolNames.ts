@@ -46,6 +46,8 @@
 export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   // 读的那几个。
   search_manuscript: "搜索正文",
+  // 「对象 + 动作」的叫法同「读写作守则」（CONTROL 2026-09-24）：它读的是全书卷 → 章那一份目录，不是某一章的正文。
+  list_chapters: "读章节目录",
   check_draft: "检查草稿",
   read_writing_rules: "读写作守则",
   find_style_examples: "找文风样本",

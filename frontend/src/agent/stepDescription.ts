@@ -160,6 +160,16 @@ function aliasesTermsBody(result: Json): string | null {
 }
 
 /**
+ * 搜索截断时那一行（2026-09-24）。后端给得出还有几条就说几条（`remaining`；`remaining_exact` 为假时是「至少」），给不出照旧
+ * ~~「……还有更多命中」~~那句——那句只说了「有」，作者要知道的是「还有多少」。
+ */
+function moreHitsLine(result: Json): string | null {
+  if (result.truncated !== true) return null;
+  if (typeof result.remaining !== "number" || result.remaining <= 0) return "……还有更多命中";
+  return `……还有${result.remaining_exact === false ? "至少 " : " "}${result.remaining} 条命中没返回`;
+}
+
+/**
  * 认得的读工具：各自挑几样写成人话。
  *
  * **合同里每一个读工具都该在这张表里**（读工具 = 合同上既不以 `propose_` 打头、也不是
@@ -189,18 +199,14 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
   search_manuscript(result) {
     const semantic = semanticHits(result);
     if (semantic.length > 0) {
-      return joined([
-        semanticModeLine(result, false),
-        ...semantic,
-        result.truncated === true ? "……还有更多命中" : null,
-      ]);
+      return joined([semanticModeLine(result, false), ...semantic, moreHitsLine(result)]);
     }
     const hits = list(result.hits).map((hit) =>
       isObject(hit) && str(hit.paragraph) !== null
         ? `${str(hit.chapter_title) ?? str(hit.chapter_id) ?? "某一章"}：${str(hit.paragraph)}`
         : null,
     );
-    const keyword = joined([...hits, result.truncated === true ? "……还有更多命中" : null]);
+    const keyword = joined([...hits, moreHitsLine(result)]);
     // 关键词那一套也没挑出东西：可能是语义那一支一条没命中，那一行模式说明仍然要说。
     return keyword ?? semanticModeLine(result, true);
   },
@@ -234,6 +240,32 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
   read_material(result) {
     const useWhen = str(result.use_when);
     return joined([str(result.title), useWhen === null ? null : `用在：${useWhen}`, str(result.body)]);
+  },
+  /*
+    章节目录（2026-09-24）：先说一共几章，再一章一行（卷 · 章名 · 字数 · 有没有章纲），这一页之后还有的话说还有几章、下一页从第几章起
+    ——作者问的正是「后面的章节还能看到、还能请求么」，这一行就是回答。参数坏了（后端回 `error`）照印它那句话。
+  */
+  list_chapters(result) {
+    if (str(result.error) !== null) return str(result.message);
+    const rows = list(result.items).map((item) => {
+      if (!isObject(item)) return null;
+      const title = str(item.title) ?? str(item.id);
+      if (title === null) return null;
+      const facts = [
+        typeof item.word_count === "number" ? `${item.word_count} 字` : null,
+        item.has_outline === true ? "有章纲" : null,
+      ].filter((fact): fact is string => fact !== null);
+      const volume = str(item.volume_title);
+      return `${volume === null ? "" : `${volume} · `}${title}${facts.length === 0 ? "" : `（${facts.join("，")}）`}`;
+    });
+    const total = typeof result.total === "number" ? result.total : null;
+    const remaining = typeof result.remaining === "number" ? result.remaining : 0;
+    const next = typeof result.next_offset === "number" ? result.next_offset : null;
+    return joined([
+      total === null ? null : `共 ${total} 章`,
+      ...rows,
+      remaining > 0 ? `……还有 ${remaining} 章没列出来${next === null ? "" : `（下一页从第 ${next + 1} 章起）`}` : null,
+    ]);
   },
   read_timeline(result) {
     const now = titleOf(result.now);

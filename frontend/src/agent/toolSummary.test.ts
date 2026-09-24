@@ -295,6 +295,43 @@ describe("工具摘要 · read_chapter 的区间换算", () => {
   });
 });
 
+describe("工具摘要 · list_chapters 说的是「看哪一份目录、第几章到第几章」", () => {
+  /** 产品里那个 `lookupChapterName` 也认卷 id（`VariantAWrite.tsx`）：这里 `v1` 换得到卷名。 */
+  const volumeLookup = (id: string): string | null => (id === "v1" ? "卷一 · 青绫" : null);
+  const say = (args: Record<string, unknown>) =>
+    toolSummary("list_chapters", args, volumeLookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+  const basis = (args: Record<string, unknown>) =>
+    basisLine("list_chapters", args, volumeLookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("全书第一页：缺省 offset 0、limit 50（同后端）", () => {
+    expect(say({})).toBe("读章节目录 · 全书 · 第 1–50 章");
+    expect(say({ volume_id: null, offset: 0, limit: 50 })).toBe("读章节目录 · 全书 · 第 1–50 章");
+  });
+
+  it("翻页：第几章到第几章跟着 offset / limit 走——作者核「它是不是只看了第一页」就看这一截", () => {
+    expect(say({ volume_id: null, offset: 50, limit: 50 })).toBe("读章节目录 · 全书 · 第 51–100 章");
+    expect(say({ offset: 25, limit: 25 })).toBe("读章节目录 · 全书 · 第 26–50 章");
+  });
+
+  it("某一卷：印卷名；换不到原样印 id", () => {
+    expect(say({ volume_id: "v1", offset: 0, limit: 20 })).toBe("读章节目录 · 「卷一 · 青绫」 · 第 1–20 章");
+    expect(say({ volume_id: "v9" })).toBe("读章节目录 · 「v9」 · 第 1–50 章");
+  });
+
+  it("参数坏了说不出话，不编一句", () => {
+    expect(say({ offset: "三" })).toBeNull();
+    expect(say({ offset: -1 })).toBeNull();
+    expect(say({ limit: 0 })).toBeNull();
+    expect(say({ volume_id: 3 })).toBeNull();
+  });
+
+  it("「参考了」那一排：全书目录 / 某一卷的目录，不印页码（翻三页是同一样东西）", () => {
+    expect(basis({ offset: 0, limit: 50 })).toBe("全书章节目录");
+    expect(basis({ offset: 50, limit: 50 })).toBe("全书章节目录");
+    expect(basis({ volume_id: "v1" })).toBe("「卷一 · 青绫」章节目录");
+  });
+});
+
 describe("工具摘要 · read_timeline 的四种 args", () => {
   // 对应 `prd.md` §3 里 `read_timeline` 那张表的四行，一行一条。
 
@@ -2362,6 +2399,14 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       ],
       [{ id: "d9", title: "改成对话推进", note: "整段改成对白。" }],
     ],
+    /*
+      `list_chapters` 那三格（2026-09-24）。翻页的两格是**数字**：缺省样例 `"—"` 喂进去，句子直接说不出话（页码算不出来），「乙」
+      会报成「合同里有、前端说不出话」——那是夹具的毛病。两列取不同的值，第二道探针换过去页码一定跟着变。`limit` 另外两个用它的
+      工具（`search_manuscript` / `find_style_examples`）在豁免表上，这两个数对它们没有影响。
+    */
+    volume_id: ["v1", "v2"],
+    offset: [25, 50],
+    limit: [25, 10],
   };
   const FALLBACK_SAMPLES = ["—", "＝"] as const;
 

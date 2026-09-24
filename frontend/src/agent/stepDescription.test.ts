@@ -41,6 +41,45 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("search_manuscript", result)).toBe("青绫纸：北衙内库用纸。\n对质：北衙的人来了。\n……还有更多命中");
   });
 
+  it("搜正文被截断：后端给得出还有几条就说几条；给不准的说「至少」", () => {
+    const hit = { chapter_id: "c3", chapter_title: "青绫纸", paragraph: "北衙内库用纸。" };
+    expect(
+      stepDescription("search_manuscript", json({ found: true, hits: [hit], truncated: true, total: 4, remaining: 3, remaining_exact: true })),
+    ).toBe("青绫纸：北衙内库用纸。\n……还有 3 条命中没返回");
+    expect(
+      stepDescription("search_manuscript", json({ found: true, hits: [hit], truncated: true, remaining: 1, remaining_exact: false })),
+    ).toBe("青绫纸：北衙内库用纸。\n……还有至少 1 条命中没返回");
+  });
+
+  it("读章节目录：先说共几章，一章一行（卷 · 章名（字数，有章纲）），后面还有的说还有几章、下一页从第几章起", () => {
+    const result = json({
+      items: [
+        { id: "c1", title: "入司", volume_id: "v1", volume_title: "卷一 · 青绫", position: 0, word_count: 14, has_outline: true },
+        { id: "c2", title: "名册", volume_id: "v1", volume_title: "卷一 · 青绫", position: 1, word_count: 13, has_outline: false },
+      ],
+      total: 60,
+      offset: 0,
+      limit: 2,
+      remaining: 58,
+      next_offset: 2,
+      truncated: true,
+      pagination_note: "还有 58 章未返回；请用 offset=2、limit=2 再调用 list_chapters。",
+    });
+    expect(stepDescription("list_chapters", result)).toBe(
+      "共 60 章\n卷一 · 青绫 · 入司（14 字，有章纲）\n卷一 · 青绫 · 名册（13 字）\n……还有 58 章没列出来（下一页从第 3 章起）",
+    );
+  });
+
+  it("读章节目录最后一页：不说「还有」；参数坏了印后端那句话", () => {
+    const last = json({
+      items: [{ id: "c60", title: "终章", volume_id: null, volume_title: null, position: 59, word_count: 900, has_outline: false }],
+      total: 60, offset: 59, limit: 50, remaining: 0, next_offset: null, truncated: false,
+    });
+    expect(stepDescription("list_chapters", last)).toBe("共 60 章\n终章（900 字）");
+    const bad = json({ error: "invalid_target", message: "章节目录 limit 必须是 1 到 100 的整数" });
+    expect(stepDescription("list_chapters", bad)).toBe("章节目录 limit 必须是 1 到 100 的整数");
+  });
+
   it("读设定卡：标题、此刻的说明（尚未出现也说一句）、关系", () => {
     const result = json({
       found: true,

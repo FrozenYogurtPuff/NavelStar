@@ -32,6 +32,7 @@ function named(kind: string, cardKind?: string | null): string {
   return kindName(kind, cardKind) ?? kind;
 }
 import { directionsIn } from "./directions";
+import { TOOL_NAMES_IN_CHINESE } from "./toolNames";
 
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
 export type LookupChapterName = (chapterId: string) => string | null;
@@ -158,6 +159,8 @@ export function toolSummary(
     */
     case "search_manuscript":
       return searchManuscriptSummary(args);
+    case "list_chapters":
+      return listChaptersSummary(args, lookupChapterName);
     case "check_draft":
       return `检查了「${args.chapter_id || "当前章"}」的草稿（${typeof args.draft_text === "string" ? args.draft_text.slice(0, 8) : "无正文"} · ${args.at || "此刻"} · ${JSON.stringify(args.card_ids ?? null)}）`;
     case "read_writing_rules":
@@ -521,6 +524,13 @@ function basisPart(
       return plain(timelineBasis(args, lookupTimePointTitle));
     case "search_manuscript":
       return plain(searchBasis(args));
+    /*
+      章节目录（2026-09-24）。「参考了」那一排说这一轮看过哪一份目录：全书的，还是某一卷的。**不印页码**——翻了三页是三次调用，
+      三个标签写着同一样东西会被下面的去重收成一个（`collectBasis`），这正是要的：作者读到的是「它看过全书目录」，第几页由「过程」
+      里那条摘要说。
+    */
+    case "list_chapters":
+      return plain(listChaptersBasis(args, lookupChapterName));
     case "read_context_list":
       // 清单那一份**整份就是一样东西**，不按焦点拆：作者要核的是「这一轮送出去的
       // 是哪一份」，而那一份原文就摆在下面的抽屉里（`本轮上下文清单`），这一行只
@@ -841,6 +851,37 @@ function structureSummary(
     default:
       return null;
   }
+}
+
+/**
+ * `list_chapters` 那一行（2026-09-24，作者：「现在工具调用章节列表好像会被截断？那后面的章节还能看到，还能请求么」）。
+ *
+ * 三格都进句子：看的是全书还是哪一卷（`volume_id` 走 `lookupChapterName`——产品里那一个也认卷 id，换不到原样显示 id），这一页是
+ * 第几章到第几章（`offset` / `limit`，后端缺省 0 / 50，同 `backend/agent.py` 的 `CHAPTER_CATALOG_DEFAULT_LIMIT`）。页码是作者核
+ * 「它是不是只看了第一页」的唯一依据，所以不省。说的是**要的**那一段，不是回来了几章：回来多少在「过程」底下那几行里（`READERS`）。
+ */
+const CHAPTER_CATALOG_DEFAULT_LIMIT = 50;
+
+function listChaptersSummary(args: Dict, lookupChapterName: LookupChapterName): string | null {
+  const scope = listChaptersScope(args, lookupChapterName);
+  if (scope === null) return null;
+  const offset = args["offset"] ?? 0;
+  const limit = args["limit"] ?? CHAPTER_CATALOG_DEFAULT_LIMIT;
+  if (typeof offset !== "number" || typeof limit !== "number" || offset < 0 || limit < 1) return null;
+  return `${TOOL_NAMES_IN_CHINESE.list_chapters} · ${scope} · 第 ${offset + 1}–${offset + limit} 章`;
+}
+
+/** 看的是哪一份目录：`全书`，或者 `「卷名」`。`volume_id` 给了个不是字符串的东西就说不出话（`null`）。 */
+function listChaptersScope(args: Dict, lookupChapterName: LookupChapterName): string | null {
+  const volumeId = args["volume_id"];
+  if (volumeId === null || volumeId === undefined) return "全书";
+  if (typeof volumeId !== "string" || volumeId === "") return null;
+  return `「${chapterName(volumeId, lookupChapterName)}」`;
+}
+
+function listChaptersBasis(args: Dict, lookupChapterName: LookupChapterName): string | null {
+  const scope = listChaptersScope(args, lookupChapterName);
+  return scope === null ? null : `${scope}章节目录`;
 }
 
 function searchManuscriptSummary(args: Dict): string | null {

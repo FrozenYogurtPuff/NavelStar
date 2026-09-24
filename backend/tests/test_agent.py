@@ -1965,6 +1965,7 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
             {"id": "b", "title": "方向二", "note": "说明二"},
         ]}),
         "search_manuscript": (agent_module.search_manuscript_tool, {"query": "夜", "mode": "keyword", "chapter_ids": None, "limit": 8}),
+        "list_chapters": (agent_module.list_chapters_tool, {"volume_id": None, "offset": 0, "limit": 3}),
         "find_style_examples": (agent_module.find_style_examples_tool, {"query": "夜", "limit": 3}),
         "read_chapter": (agent_module.read_chapter_tool, {"chapter_id": "c1"}),
         "read_card": (agent_module.read_card_tool, {"id": "k1", "at": "t1", "include": ["current"], "version_at_ids": None}),
@@ -2348,6 +2349,233 @@ def test_t7_read_card_combines_includes_and_search_mode_is_explicit(seeded: Path
     assert keyword["mode"] == "keyword"
 
 
+def test_list_chapters_registered_entry_runs_catalog_behavior() -> None:
+    class Registry:
+        def __init__(self) -> None:
+            self.functions: dict[str, Any] = {}
+
+        def tool(self, function: Any, *, name: str) -> None:
+            self.functions[name] = function
+
+    work = {
+        "volumes": [{"id": "v1", "position": 0, "title": "第一卷"}],
+        "chapters": [{
+            "id": "c1", "volumeId": "v1", "position": 0, "title": "第一章",
+            "wordCount": 12, "outline": "章纲",
+        }],
+    }
+    deps = agent_module.AgentDeps(
+        work=work, now_time_id=None, focus={}, package="unused",
+        thread_id="chapter-catalog-registration", round_id="chapter-catalog-registration",
+    )
+    registry = Registry()
+    agent_module._register_tools(registry)
+
+    result = registry.functions["list_chapters"](
+        cast(Any, SimpleNamespace(deps=deps)), volume_id=None, offset=0, limit=50,
+    )
+
+    assert result["items"] == [{
+        "id": "c1", "title": "第一章", "volume_id": "v1", "volume_title": "第一卷",
+        "position": 0, "word_count": 12, "has_outline": True,
+    }]
+    assert deps.tool_calls[-1]["name"] == "list_chapters"
+
+
+def test_list_chapters_paginates_sixty_chapters_in_narrative_order() -> None:
+    volumes = [
+        {"id": "v2", "position": 1, "title": "第二卷"},
+        {"id": "v1", "position": 0, "title": "第一卷"},
+    ]
+    chapters = [
+        {
+            "id": f"c{index:02d}",
+            "volumeId": "v1" if index < 30 else "v2",
+            "position": index % 30,
+            "title": f"第 {index + 1} 章",
+            "wordCount": 1000 + index,
+            "outline": "有章纲" if index % 2 == 0 else "",
+        }
+        for index in reversed(range(60))
+    ]
+    deps = agent_module.AgentDeps(
+        work={"volumes": volumes, "chapters": chapters}, now_time_id=None, focus={}, package="unused",
+        thread_id="chapter-catalog", round_id="chapter-catalog",
+    )
+    context = cast(Any, SimpleNamespace(deps=deps))
+
+    first = agent_module.list_chapters_tool(context, volume_id=None, offset=0, limit=25)
+    middle = agent_module.list_chapters_tool(context, volume_id=None, offset=25, limit=25)
+    last = agent_module.list_chapters_tool(context, volume_id=None, offset=50, limit=25)
+    after_last = agent_module.list_chapters_tool(context, volume_id=None, offset=60, limit=25)
+
+    assert [row["id"] for row in first["items"]] == [f"c{index:02d}" for index in range(25)]
+    assert [row["id"] for row in middle["items"]] == [f"c{index:02d}" for index in range(25, 50)]
+    assert [row["id"] for row in last["items"]] == [f"c{index:02d}" for index in range(50, 60)]
+    assert set(first) == {
+        "items", "total", "offset", "limit", "remaining", "next_offset", "truncated", "pagination_note",
+    }
+    assert first["total"] == 60 and first["offset"] == 0 and first["limit"] == 25
+    assert first["remaining"] == 35 and first["next_offset"] == 25
+    assert first["truncated"] is True
+    assert first["pagination_note"] == (
+        "还有 35 章未返回；请用 offset=25、limit=25 再调用 list_chapters。"
+    )
+    assert middle["total"] == 60 and middle["remaining"] == 10
+    assert middle["next_offset"] == 50 and middle["truncated"] is True
+    assert last["total"] == 60 and last["remaining"] == 0
+    assert last["next_offset"] is None and last["truncated"] is False
+    assert after_last["items"] == [] and after_last["total"] == 60
+    assert after_last["remaining"] == 0 and after_last["next_offset"] is None
+    assert first["items"][0] == {
+        "id": "c00", "title": "第 1 章", "volume_id": "v1", "volume_title": "第一卷",
+        "position": 0, "word_count": 1000, "has_outline": True,
+    }
+    assert middle["items"][5]["id"] == "c30"
+    assert middle["items"][5]["volume_title"] == "第二卷"
+    assert middle["items"][5]["has_outline"] is True
+    assert [call["arguments"] for call in deps.tool_calls] == [
+        {"volume_id": None, "offset": 0, "limit": 25},
+        {"volume_id": None, "offset": 25, "limit": 25},
+        {"volume_id": None, "offset": 50, "limit": 25},
+        {"volume_id": None, "offset": 60, "limit": 25},
+    ]
+
+
+def test_list_chapters_can_filter_one_volume_before_pagination() -> None:
+    work = {
+        "volumes": [
+            {"id": "v1", "position": 0, "title": "第一卷"},
+            {"id": "v2", "position": 1, "title": "第二卷"},
+        ],
+        "chapters": [
+            {"id": "c2", "volumeId": "v2", "position": 0, "title": "乙", "wordCount": 2, "outline": ""},
+            {"id": "c1", "volumeId": "v1", "position": 0, "title": "甲", "wordCount": 1, "outline": "纲"},
+            {"id": "c3", "volumeId": "v2", "position": 1, "title": "丙", "wordCount": 3, "outline": "纲"},
+        ],
+    }
+    deps = agent_module.AgentDeps(
+        work=work, now_time_id=None, focus={}, package="unused",
+        thread_id="chapter-catalog-volume", round_id="chapter-catalog-volume",
+    )
+    result = agent_module.list_chapters_tool(
+        cast(Any, SimpleNamespace(deps=deps)), volume_id="v2", offset=0, limit=1,
+    )
+
+    assert [row["id"] for row in result["items"]] == ["c2"]
+    assert result["total"] == 2 and result["remaining"] == 1
+    assert result["next_offset"] == 1 and result["truncated"] is True
+
+
+def test_list_chapters_unknown_volume_is_an_error_not_an_empty_page() -> None:
+    """认不出的卷回一页空目录，模型会以为「这一卷没有章」；要明说认不出、怎么看全书。"""
+    work = {
+        "volumes": [{"id": "v1", "position": 0, "title": "第一卷"}],
+        "chapters": [{"id": "c1", "volumeId": "v1", "position": 0, "title": "甲", "wordCount": 1, "outline": ""}],
+    }
+    deps = agent_module.AgentDeps(
+        work=work, now_time_id=None, focus={}, package="unused",
+        thread_id="chapter-catalog-unknown-volume", round_id="chapter-catalog-unknown-volume",
+    )
+    result = agent_module.list_chapters_tool(
+        cast(Any, SimpleNamespace(deps=deps)), volume_id="v9", offset=0, limit=10,
+    )
+    assert result == {
+        "error": "invalid_target",
+        "message": "没有 id 为 v9 的卷；不传 volume_id 可以列全书目录。",
+    }
+
+
+@pytest.mark.parametrize(
+    ("offset", "limit", "message"),
+    [
+        (-1, 3, "章节目录 offset 必须是非负整数"),
+        (cast(Any, 1.5), 3, "章节目录 offset 必须是非负整数"),
+        (0, 0, "章节目录 limit 必须是 1 到 100 的整数"),
+        (0, 101, "章节目录 limit 必须是 1 到 100 的整数"),
+        (0, cast(Any, True), "章节目录 limit 必须是 1 到 100 的整数"),
+    ],
+)
+def test_list_chapters_rejects_invalid_page(
+    seeded: Path, offset: int, limit: int, message: str,
+) -> None:
+    deps = agent_module.AgentDeps(
+        work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
+        thread_id="chapter-catalog-invalid", round_id="chapter-catalog-invalid",
+    )
+    result = agent_module.list_chapters_tool(
+        cast(Any, SimpleNamespace(deps=deps)), volume_id=None, offset=offset, limit=limit,
+    )
+    assert result == {"error": "invalid_target", "message": message}
+    assert deps.tool_calls == [{
+        "name": "list_chapters",
+        "arguments": {"volume_id": None, "offset": offset, "limit": limit},
+        "result": result,
+    }]
+
+
+def test_search_manuscript_keyword_truncation_reports_exact_remaining_count(tmp_path: Path) -> None:
+    work = {
+        "chapters": [{
+            "id": "c1", "title": "第一章", "text": "命中一\n\n命中二\n\n命中三\n\n命中四",
+        }],
+    }
+    deps = agent_module.AgentDeps(
+        work=work, now_time_id=None, focus={}, package=str(tmp_path / "unused"),
+        thread_id="search-keyword-truncated", round_id="search-keyword-truncated",
+    )
+    result = agent_module.search_manuscript_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "命中", "keyword", None, 1,
+    )
+
+    assert len(result["hits"]) == 1
+    assert result["total"] == 4 and result["remaining"] == 3
+    assert result["truncated"] is True
+    assert result["truncation_note"] == (
+        "还有 3 条命中未返回；可提高 limit（当前为 1）或换关键词、缩小 chapter_ids 范围继续检索；"
+        "不能把当前结果当成全书完整命中。"
+    )
+
+
+def test_search_manuscript_semantic_truncation_reports_exact_remaining_count(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    work = {
+        "chapters": [
+            {"id": f"c{index}", "title": f"第 {index + 1} 章", "text": f"命中{index}"}
+            for index in range(5)
+        ],
+    }
+    deps = agent_module.AgentDeps(
+        work=work, now_time_id=None, focus={}, package="unused",
+        thread_id="search-semantic-truncated", round_id="search-semantic-truncated",
+    )
+
+    async def fake_semantic_search(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "available": True,
+            "stale": False,
+            "truncated": False,
+            "hits": [
+                {"kind": "chapter", "id": f"c{index}", "field": "text", "score": 1 - index / 10, "excerpt": f"命中{index}"}
+                for index in range(5)
+            ],
+        }
+
+    monkeypatch.setattr(agent_module, "semantic_search", fake_semantic_search)
+    result = agent_module.search_manuscript_tool(
+        cast(Any, SimpleNamespace(deps=deps)), "命中", "semantic", None, 2,
+    )
+
+    assert len(result["hits"]) == 2
+    assert result["total"] == 5 and result["remaining"] == 3
+    assert result["truncated"] is True
+    assert result["truncation_note"] == (
+        "还有 3 条命中未返回；可提高 limit（当前为 2）或换关键词、缩小 chapter_ids 范围继续检索；"
+        "不能把当前结果当成全书完整命中。"
+    )
+
+
 def test_t7_search_manuscript_semantic_uses_semantic_route(monkeypatch, seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-semantic", round_id="t7-semantic")
     context = cast(Any, SimpleNamespace(deps=deps))
@@ -2502,7 +2730,7 @@ def test_t7_time_point_actions_keep_their_kinds(seeded: Path) -> None:
 
 
 def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, monkeypatch) -> None:
-    """七个工具全都要对得上，不只是被 dispatch 测试跑到的那一个。
+    """所有工具都要对得上，不只是被 dispatch 测试跑到的那一个。
 
     左边是模型看见的注册名（`ToolCallPart.tool_name` 就是它），从生产 agent 真发一轮
     取；右边是包装函数写进 `tool_call` 表的名字，逐个真调一次取。两边都不抄常量。
@@ -2535,9 +2763,9 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 22
+    assert len(recorded) == 23
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；prd.md §3 按这二十个名字写死了摘要句式"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这二十三个名字写死了工具名和参数"
     )
 
 
@@ -2713,6 +2941,15 @@ def test_agent_system_prompt_pins_directions_first_guidance(
     agent_module._agent = None
     prompt = "\\n".join(agent_module._get_agent()._system_prompts)
     assert prompt_sentence in prompt
+
+
+def test_agent_system_prompt_pins_large_scope_discovery_guidance(seeded: Path) -> None:
+    agent_module._agent = None
+    prompt = "\n".join(agent_module._get_agent()._system_prompts)
+    assert (
+        "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；"
+        "任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
+    ) in prompt
 
 
 def test_agent_system_prompt_pins_safe_proposal_guidance(seeded: Path) -> None:
@@ -3230,9 +3467,9 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 22
+    assert isinstance(tools, list) and len(tools) == 23
     assert {tool.name for tool in tools} >= {
-        "propose_text_change", "propose_card",
+        "list_chapters", "propose_text_change", "propose_card",
     }
     assert all(tool.description for tool in tools)
     assert any("新增或编辑资料卡" in tool.description for tool in tools if tool.name == "propose_material")
