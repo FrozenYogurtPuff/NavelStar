@@ -221,6 +221,35 @@ describe("收着那两行（`CardPeek`）", () => {
     expect(one.querySelector(".line-through")).not.toBeNull();
   });
 
+  /*
+    fe-peek（B 方案，给作者看的样品，作者选了才合）：两行窗口对准**第一处改动**。~~一律从开头摆~~——改动落在第三行以后，两行里全是
+    没改的开头，看不到红绿（章纲卡，fe-newkinds 截图 1b）。开头那段没改的不到 32 个字（改动本来就在前两行里）不动；再长就收成
+    「…」，只留改动前最多 12 个字，那几个字里有句读就从句读后面起——窗口从改动所在的那一句开头起。
+  */
+  const PREFIX = "沈砚进巡夜司第一天拿到名册，逐页对人头，发现夜巡的班次对不上。巡夜司的规矩他都背熟了。";
+
+  it("两行窗口 · 改动就在前两行里：从开头摆，不加「…」", () => {
+    const one = peek("沈砚进巡夜司第一天拿到名册。他没声张。", "沈砚进巡夜司第一天拿到名册。他记下了。");
+    expect(one.textContent?.startsWith("沈砚进巡夜司第一天拿到名册。")).toBe(true);
+    expect(one.textContent).not.toContain("…");
+  });
+
+  it("两行窗口 · 改动在后面（逐字那一支）：开头收成「…」，从改动所在那一句起，红绿照旧", () => {
+    const one = peek(`${PREFIX}他没声张。`, `${PREFIX}他拍案而起。`);
+    expect(one.textContent?.startsWith("…他")).toBe(true);
+    expect(one.textContent).not.toContain("沈砚进巡夜司");
+    expect(one.querySelector(".line-through")?.textContent).toBe("没声张");
+    expect(one.querySelector(".bg-\\[\\#dff0e2\\]")?.textContent).toBe("拍案而起");
+  });
+
+  it("两行窗口 · 改动在后面（改得碎、上下对照那一支）：开头收成「…」，从改动所在那一句起，只摆改完之后那一段", () => {
+    const one = peek(`${PREFIX}他没声张，只记下缺的那三个名字。`, `${PREFIX}他在名册末页发现一行被刮去的名字，决定当夜去北衙对质。`);
+    expect(one.textContent?.startsWith("…他")).toBe(true);
+    expect(one.textContent).not.toContain("沈砚进巡夜司");
+    expect(one.textContent).toContain("决定当夜去北衙对质");
+    expect(one.querySelector(".line-through")).toBeNull();
+  });
+
   it("整段重写（摊开时是上下对照的那种）：只摆改完之后那一段，新旧字不交错", () => {
     // e2e 真浏览器里看到过：逐字交错成「巡夜司夜官。三年闸前曾在北衙抄档，对外从不的第一条提起议。」，一句都读不出来。
     const one = peek("巡夜司夜官。三年前曾在北衙抄档，对外从不提起。", "闸前的第一条提议。");

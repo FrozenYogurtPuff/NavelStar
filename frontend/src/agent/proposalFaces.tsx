@@ -10,7 +10,7 @@ import {
   type StructureUnit,
   structureWindow,
 } from "../changeList";
-import { diffChars, diffLayout, foldUnchanged, markClass } from "../diff";
+import { alignPeekLead, diffChars, diffLayout, foldLeadOnly, foldUnchanged, markClass } from "../diff";
 import { TextChange, type TextPreview } from "./changeText";
 import { FoldText } from "./CollabRound";
 
@@ -409,15 +409,20 @@ function peekOf(view: CardView, faint: boolean) {
   if (faces.of === "text") {
     const parts = diffChars(faces.before, faces.after);
     if (diffLayout(parts) === "stacked") {
-      return parts
-        .filter((part) => part.kind !== "removed")
-        .map((part, index) => (
+      // 窗口同样对准第一处改动（fe-peek）：开头那一截没改的收成「…」，从改动所在那一句起；中间几截照摆。
+      return alignPeekLead(foldLeadOnly(parts.filter((part) => part.kind !== "removed"))).map((part, index) =>
+        part.kind === "folded" ? (
+          <span key={index} className="text-[#b3a99e]">
+            …
+          </span>
+        ) : (
           <span key={index} className={part.kind === "added" ? markClass("added", faint) : undefined}>
             {part.text}
           </span>
-        ));
+        ),
+      );
     }
-    return foldUnchanged(parts).map((part, index) =>
+    return alignPeekLead(foldUnchanged(parts)).map((part, index) =>
       part.kind === "folded" ? (
         <span key={index} className="text-[#b3a99e]">
           …

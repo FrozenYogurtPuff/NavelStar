@@ -308,6 +308,55 @@ export function foldUnchanged(parts: readonly DiffPart[]): DiffPiece[] {
   return pieces;
 }
 
+/** 句读：卡片两行窗口从它后面起（`alignPeekLead`）。 */
+const PEEK_BREAKS = new Set(["。", "！", "？", "；", "\n"]);
+/** 句读后面紧跟的收尾引号算在前一句里（「……。」之后才是下一句）。 */
+const PEEK_CLOSERS = new Set(["」", "』", "”", "’", "）"]);
+
+/**
+ * 只折开头那一段没改的（规矩同 `foldUnchanged` 的开头那一段：靠改动那一边留 `FOLD_CONTEXT` 个字，藏得下 `FOLD_MIN_HIDDEN` 个字
+ * 才收）。卡片两行预览「上下对照」那一支用（fe-peek）：那一支只摆改完之后那一段，中间几截没改的照摆——折成「…」就把那一段切碎了。
+ */
+export function foldLeadOnly(parts: readonly DiffPart[]): DiffPiece[] {
+  const [first, ...rest] = parts;
+  if (first === undefined || first.kind !== "same" || rest.length === 0) return [...parts];
+  const chars = [...first.text];
+  const hidden = chars.length - FOLD_CONTEXT;
+  if (hidden < FOLD_MIN_HIDDEN) return [...parts];
+  return [
+    { kind: "folded", text: chars.slice(0, hidden).join(""), chars: hidden },
+    { kind: "same", text: chars.slice(hidden).join("") },
+    ...rest,
+  ];
+}
+
+/**
+ * 卡片两行预览的窗口起点（B 方案，fe-peek，给作者看的样品）：开头收成「…」之后留下的那几个字里有句读，就从最后一个句读后面起——
+ * 窗口从改动所在的那一句开头起，~~从句子中间某个字起~~（「…夜司的规矩他都背熟了。他没声张」→「…他没声张」）。
+ *
+ * 为什么是「那一句」不是「那一行」：卡上的行是排出来的（侧栏宽窄不同，一行十几到二十几个字），在这里量不到；句读在字里，量得到。
+ * 留下的那几个字最多 `FOLD_CONTEXT` 个，所以改动一定落在两行里；没有句读就照留那几个字（改动前是一整句长句，从句中起总比看不见强）。
+ * 开头没折（改动本来就在前两行里）原样不动。
+ */
+export function alignPeekLead(pieces: readonly DiffPiece[]): DiffPiece[] {
+  const [head, kept, ...rest] = pieces;
+  if (head?.kind !== "folded" || kept === undefined || kept.kind !== "same") return [...pieces];
+  const chars = [...kept.text];
+  let start = 0;
+  chars.forEach((char, index) => {
+    if (PEEK_BREAKS.has(char)) start = index + 1;
+  });
+  while (start < chars.length && PEEK_CLOSERS.has(chars[start] ?? "")) start += 1;
+  if (start === 0) return [...pieces];
+  const moved = chars.slice(0, start).join("");
+  const stays = chars.slice(start).join("");
+  return [
+    { kind: "folded", text: head.text + moved, chars: head.chars + start },
+    ...(stays === "" ? [] : [{ kind: "same" as const, text: stays }]),
+    ...rest,
+  ];
+}
+
 /**
  * 长改动的卡顶上那一行：「改动 523 字 · 原文 480 字 → 修改后 610 字」；新建的没有原文，只说新增多少。
  *
