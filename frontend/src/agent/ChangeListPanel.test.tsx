@@ -3359,6 +3359,27 @@ describe("面板 · 撤回", () => {
     expect(screen.getAllByText("已采纳")).toHaveLength(2);
   });
 
+  it("撤回时 applyToWork 抛了：当「没写」收场，卡上说一句，不发 …/revert，不卡在 busy（fe-frozen2 D 那道兜底）", async () => {
+    /*
+      fe-stale-undo 起撤回写回之前对着最新的作品重判，真挂载点上「落点在打点空档里没了」先被重判挡住，走不到接线层抛。这一道兜底
+      还在（接线层那几个算槽号的函数照样会抛），在这里直接让它抛。
+    */
+    const sent = stub([adopted()]);
+    confirmWith(true);
+    mount({ c1: AFTER }, "idle", {
+      undoWork: undoWorkOf({ c1: AFTER }),
+      onApply: () => {
+        throw new Error("落点已经不在了");
+      },
+    });
+
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    expect(await screen.findByText("写回作品那一步出了意外，撤回没有写进去。")).toBeTruthy();
+    await settle();
+    expect(sent.filter(isRevert)).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "撤回" })).toBeEnabled();
+  });
+
   it("采纳之后那一处又改过：「已经修改，无法撤回」，没有按钮", async () => {
     stub([adopted()]);
     mount({ c1: "开头丁戊庚结尾。" }, "idle", { undoWork: undoWorkOf({ c1: "开头丁戊庚结尾。" }) });

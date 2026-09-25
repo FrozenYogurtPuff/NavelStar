@@ -782,6 +782,11 @@ const UNDO_THREW: WriteRefusal = { why: "写回作品那一步出了意外", wai
  */
 const STALE: WriteRefusal = { why: "按下「应用」之后这一处又被改过了", wait: false };
 const STALE_SENTENCE = "按下「应用」之后这一处又被改过了，这一条没有写进作品、也没有记成已采纳。看一眼再应用。";
+/**
+ * 撤回那一侧同一件事（fe-stale-undo）：判定做在打「撤回变更前」那个点之前，那一次往返里作品被改过，写回之前重判判成撤不回了。
+ * 仍是「已采纳」，卡此刻摆的是「已经修改，无法撤回」。
+ */
+const UNDO_STALE_SENTENCE = "按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。";
 
 /**
  * **写之前对着最新的作品重判一次**（fe-stale，CONTROL 2026-09-25）。采纳按下去之后要先打「应用变更前」那个历史点（一次往返），
@@ -3009,8 +3014,22 @@ export function ChangeListPanel({
         return;
       }
 
+      /*
+        **写回之前对着最新的作品再判一次**（fe-stale-undo，同采纳那一侧的 `applyNow`）。上面那一判做在打点之前，~~写回用它给的
+        apply~~：正文撤回那一份是按判定那一刻的正文算好的整章，打点那一趟里作者在这一章敲的字会被盖掉；改名、改纲整格写回，
+        作者刚改的那一格被撤没；挪动那几类落点变了就落到接线层抛（「出了意外」那一句，见 `UNDO_THREW`）。此刻能撤就用此刻判出来的
+        写回去（正文按此刻的正文重算）；撤不回就停，仍是「已采纳」，卡上说是这件事。条目与墓碑还是上面读回来的那一份——它们在
+        这段空档里不会变（撤回是这一张卡上唯一在走的一件事）。
+      */
+      const rejudged = assessUndo(now, latest.current.undoWork, tombstone);
+      if (rejudged.outcome !== "revertible") {
+        stop({ refused: UNDO_STALE_SENTENCE });
+        return;
+      }
+      const writing = rejudged.apply;
+
       // 复原删除与复原结构（拆 / 合的撤回）落定之后都要看后端判的是放回去了、还是「已经修改」。
-      const restoring = verdict.apply.to === "restoreRemoved" || verdict.apply.to === "restoreStructure";
+      const restoring = writing.to === "restoreRemoved" || writing.to === "restoreStructure";
       echoed.current = { ...NO_ECHO };
       const echo: ApplyEcho = restoring
         ? {
@@ -3023,7 +3042,7 @@ export function ChangeListPanel({
       const generation = latest.current.workGeneration;
       let applied: boolean | WriteRefusal;
       try {
-        applied = await latest.current.applyToWork(verdict.apply, echo);
+        applied = await latest.current.applyToWork(writing, echo);
       } catch {
         applied = UNDO_THREW;
       }

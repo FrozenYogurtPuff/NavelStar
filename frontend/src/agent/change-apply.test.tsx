@@ -3773,6 +3773,7 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
     { name: "deleteVolume：卷里有章", call: () => session().deleteVolume("v1"), why: "这一卷里现在有 6 章，卷只能空着的时候删" },
     { name: "setBeatRange：节拍不在了", call: () => session().setBeatRange("gone", null), why: "这个节拍已经不在了" },
     { name: "deleteBeat：节拍不在了", call: () => session().deleteBeat("gone"), why: "这个节拍已经不在了" },
+    { name: "deleteChapter：章不在了", call: () => session().deleteChapter("gone", () => true), why: "这一章已经不在了" },
   ])("会话那一层的每一道 · $name：交回「没写」和整句理由，一笔不发", async ({ call, why }) => {
     const wire = openChangeList([structuralItem({ kind: "time.point.remove", target: { id: "t4" }, payload: {}, base: { exists: true, id: "t4", title: "南市火后" } })], {}, book);
     await screen.findByRole("button", { name: "应用" }, { timeout: 3000 });
@@ -3813,9 +3814,13 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
       await historyGate;
     });
 
-    expect(
-      await within(rowOf(RATIONALE)).findByText("这一章已经不在了，撤回没有写进去。", {}, { timeout: 3000 }),
-    ).toBeInTheDocument();
+    // fe-stale-undo 起撤回写回之前对着最新的作品重判：章在打点那段空档里没了，重判先挡住，~~卡上是会话给的「这一章已经不在了，
+    // 撤回没有写进去。」~~。会话那一道（`deleteChapter` 章不在了）在下面「会话那一层的每一道」里直接咬。
+    await waitFor(
+      () =>
+        expect(within(rowOf(RATIONALE)).getByText("按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。")).toBeInTheDocument(),
+      { timeout: 3000 },
+    );
     await act(async () => {
       await new Promise((done) => setTimeout(done, 400));
     });
@@ -4360,8 +4365,11 @@ describe("fe-frozen2 D · 撤回那条路上接线层算槽号时抛了：卡上
       await historyGate;
     });
 
+    // fe-stale-undo 起撤回写回之前重判，落点没了先被挡住、说清原因：~~「写回作品那一步出了意外，撤回没有写进去。」~~（接线层抛那一道
+    // 兜底改在面板单测里直接让它抛，`ChangeListPanel.test.tsx`「撤回时 applyToWork 抛了」）。
     await waitFor(
-      () => expect(within(rowOf(item.rationale)).getByText("写回作品那一步出了意外，撤回没有写进去。")).toBeInTheDocument(),
+      () =>
+        expect(within(rowOf(item.rationale)).getByText("按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。")).toBeInTheDocument(),
       { timeout: 3000 },
     );
     expect(wire.some((one) => one.url.endsWith("/change-items/i1/revert"))).toBe(false);
@@ -4706,5 +4714,204 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     const text = session().drafts["c3"] ?? session().planWork.chapters.find((one) => one.id === "c3")?.text ?? "";
     expect(text).toContain(SECOND);
     expect(text).toContain("作者续的一句。");
+  });
+});
+
+describe("fe-stale-undo · 按下「撤回」到真正写回之间作品变了：写回之前对着最新的作品重判", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  /*
+    撤回先判（`assessUndo`）、再问、再打「撤回变更前」那个点（一次往返），然后才写回。~~写回用的是打点之前判出来的 apply~~——
+    正文撤回那一份是按判定那一刻的正文算好的**整章**，打点那段空档里作者在这一章敲的字会被盖掉；改名、改纲那种整格写回，作者
+    空档里刚改的那一格被撤没；挪动那几类落点变了就落到接线层抛（fe-frozen2 D 的兜底，卡上只说「出了意外」）。这里把打点那一趟
+    压住，趁这时从会话那一层改作品，再放行。
+  */
+  const UNDO_STALE = "按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。";
+  const hold = () => {
+    let release: () => void = () => {};
+    const historyGate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return {
+      historyGate,
+      release: () =>
+        act(async () => {
+          release();
+          await historyGate;
+          await new Promise((done) => setTimeout(done, 20));
+        }),
+    };
+  };
+  const change = (run: () => unknown) =>
+    act(async () => {
+      await run();
+      await new Promise((done) => setTimeout(done, 30));
+    });
+  const pressUndo = async (wire: Wire[]) => {
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
+      timeout: 3000,
+    });
+  };
+  const reverted = (wire: Wire[]) => wire.some((one) => one.url.endsWith("/change-items/i1/revert"));
+  const says = (text: string) =>
+    waitFor(() => expect(within(rowOf("第三章末尾这一处该动一下。")).getByText(text)).toBeInTheDocument(), { timeout: 3000 });
+  const settle = () =>
+    act(async () => {
+      await new Promise((done) => setTimeout(done, 400));
+    });
+  const c3Text = work.chapters.find((one) => one.id === "c3")?.text ?? "";
+  const OPENING = "雨落到第三更才停。";
+  const FIRST = "三更过后，雨才歇了。";
+
+  it("正文 · 打点时作者在这一章末尾续了一句：写回的是此刻的正文去掉这一处，续的那一句还在", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const h = hold();
+    const adoptedText = c3Text.replace(OPENING, FIRST);
+    const book: Work = {
+      ...work,
+      chapters: work.chapters.map((one) => (one.id === "c3" ? { ...one, text: adoptedText } : one)),
+    };
+    const item = structuralItem({
+      kind: "text.replace",
+      target: { chapter_id: "c3", anchor: OPENING },
+      payload: { text: FIRST },
+      base: { exists: true, chapter_id: "c3", text: c3Text },
+      status: "adopted",
+      application: {
+        kind: "chapter",
+        chapterId: "c3",
+        before: "雨落到第三更才停",
+        after: "三更过后，雨才歇了",
+        contextBefore: "",
+        contextAfter: "。沈砚站在巡夜司",
+      },
+    });
+    const wire = openChangeList([item], { historyGate: h.historyGate }, book);
+    await pressUndo(wire);
+    await change(() => session().setDraftText("c3", `${adoptedText}作者续的一句。`));
+    await h.release();
+    await waitFor(() => expect(reverted(wire)).toBe(true), { timeout: 3000 });
+    const text = session().drafts["c3"] ?? session().planWork.chapters.find((one) => one.id === "c3")?.text ?? "";
+    expect(text.startsWith(OPENING)).toBe(true);
+    expect(text).toContain("作者续的一句");
+  });
+
+  it("挪时间点 · 打点时它原来排在后面的那一条被删了：停下说为什么，不写回、不发 …/revert", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const h = hold();
+    const book: Work = {
+      ...work,
+      timeNodes: work.timeNodes.map((node) =>
+        node.id === "t5" ? { ...node, parentId: "sf2", position: 2 } : node.id === "sf3" ? { ...node, position: 3 } : node,
+      ),
+    };
+    const item = structuralItem({
+      kind: "time.point.move",
+      status: "adopted",
+      application: {
+        kind: "timePointMove",
+        timeNodeId: "t5",
+        before: { parentId: "sf3", siblings: ["t3", "t4", "t5"] },
+        after: { parentId: "sf2", siblings: ["t1", "t2", "t5", "sf3"] },
+      },
+    });
+    const wire = openChangeList([item], { historyGate: h.historyGate }, book);
+    await pressUndo(wire);
+    await change(() => session().deleteTimeNode("t4"));
+    await h.release();
+    await says(UNDO_STALE);
+    await settle();
+    expect(reverted(wire)).toBe(false);
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/time-nodes/t5/location"))).toBe(false);
+  });
+
+  it("挪章 · 打点时它原来排在后面的那一章被删了：停下说为什么，不写回、不发 …/revert", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const h = hold();
+    // 卷一另放一章光章「空着的一章」（cZ，没有节拍、没人引用：删它时桩回的账对得上）；采纳时把「火班」（c5）从它后面挪进了卷二。
+    const book: Work = {
+      ...work,
+      chapters: [
+        ...work.chapters.map((one) =>
+          one.id === "c5"
+            ? { ...one, volumeId: "v2", position: 1 }
+            : one.id === "c8"
+              ? { ...one, position: 2 }
+              : one.id === "c6"
+                ? { ...one, position: 5 }
+                : one,
+        ),
+        { id: "cZ", volumeId: "v1", position: 4, title: "空着的一章", text: "", outline: "", wordCount: 0, version: 0, timePointId: null, beats: [] },
+      ],
+    };
+    const item = structuralItem({
+      kind: "chapter.move",
+      status: "adopted",
+      application: {
+        kind: "chapterMove",
+        chapterId: "c5",
+        before: { volumeId: "v1", siblings: ["c1", "c2", "c3", "c4", "cZ", "c5", "c6"] },
+        after: { volumeId: "v2", siblings: ["c7", "c5", "c8"] },
+      },
+    });
+    const wire = openChangeList([item], { historyGate: h.historyGate }, book);
+    await pressUndo(wire);
+    await change(() => session().deleteChapter("cZ", () => true));
+    await h.release();
+    await says(UNDO_STALE);
+    await settle();
+    expect(reverted(wire)).toBe(false);
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c5/location"))).toBe(false);
+  });
+
+  it("改章名 · 打点时作者又把这一章改了个名：停下说为什么，作者刚改的名字还在，不发 …/revert", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const h = hold();
+    const book: Work = {
+      ...work,
+      chapters: work.chapters.map((one) => (one.id === "c3" ? { ...one, title: "夜巡" } : one)),
+    };
+    const item = structuralItem({
+      kind: "chapter.rename",
+      status: "adopted",
+      application: { kind: "chapterRename", chapterId: "c3", before: { title: "青绫纸" }, after: { title: "夜巡" } },
+    });
+    const wire = openChangeList([item], { historyGate: h.historyGate }, book, "夜巡");
+    await pressUndo(wire);
+    await change(() => session().renameChapter("c3", "夜巡行"));
+    await h.release();
+    await says(UNDO_STALE);
+    await settle();
+    expect(reverted(wire)).toBe(false);
+    expect(session().planWork.chapters.find((one) => one.id === "c3")?.title).toBe("夜巡行");
+    expect(wire.some((one) => one.method === "PATCH" && one.url.endsWith("/chapters/c3") && (one.body ?? "").includes("青绫纸"))).toBe(false);
+  });
+
+  it("改章纲 · 打点时作者又改了这一章的章纲：停下说为什么，作者刚写的章纲还在，不发 …/revert", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const h = hold();
+    const book: Work = {
+      ...work,
+      chapters: work.chapters.map((one) => (one.id === "c3" ? { ...one, outline: "沈砚认出了青绫纸。" } : one)),
+    };
+    const item = structuralItem({
+      kind: "chapter.outline",
+      target: { chapter_id: "c3" },
+      payload: { outline: "沈砚认出了青绫纸。" },
+      base: { exists: true, chapter_id: "c3", outline: "" },
+      status: "adopted",
+      application: { kind: "chapterOutline", chapterId: "c3", before: "", after: "沈砚认出了青绫纸。" },
+    });
+    const wire = openChangeList([item], { historyGate: h.historyGate }, book);
+    await pressUndo(wire);
+    await change(() => session().setOutlineText("chapter", "c3", "沈砚认出了青绫纸，又放下了。"));
+    await h.release();
+    await says(UNDO_STALE);
+    await settle();
+    expect(reverted(wire)).toBe(false);
+    expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c3/outline") && (one.body ?? "").includes('"text":""'))).toBe(false);
   });
 });
