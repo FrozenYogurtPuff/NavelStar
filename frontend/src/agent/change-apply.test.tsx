@@ -4329,7 +4329,7 @@ describe("fe-frozen2 D · 撤回那条路上接线层算槽号时抛了：卡上
     造法：「南市火后」之后的「结案前夜」（t5）采纳时被挪进了「卷一 · 青绫」、排在「名册被点」后面；撤回要把它挪回「青绫案发」、
     排在「南市火后」（t4）后面。压住打点那一趟，这时把 t4 删掉——`slotFor("sf3", "t4")` 找不到落点。
   */
-  it("撤回挪时间点：打点那一趟压着时它要排在后面的那一条被删了——卡上「写回作品那一步出了意外，撤回没有写进去。」，不发 …/revert", async () => {
+  it("撤回挪时间点：打点那一趟压着时它要排在后面的那一条被删了——写回之前的重判先挡住、说清原因（~~「写回作品那一步出了意外」~~），不发 …/revert", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     let release: () => void = () => {};
     const historyGate = new Promise<void>((resolve) => {
