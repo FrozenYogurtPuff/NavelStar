@@ -312,17 +312,27 @@ export function foldUnchanged(parts: readonly DiffPart[]): DiffPiece[] {
 const PEEK_BREAKS = new Set(["。", "！", "？", "；", "\n"]);
 /** 句读后面紧跟的收尾引号算在前一句里（「……。」之后才是下一句）。 */
 const PEEK_CLOSERS = new Set(["」", "』", "”", "’", "）"]);
+/** 窗口不从这几个字起：「…，可三年前」读着像少了半句（没有句读可对时，起点跳过它们）。 */
+const PEEK_SOFT = new Set(["，", "、", "：", ",", " "]);
 
 /**
- * 只折开头那一段没改的（规矩同 `foldUnchanged` 的开头那一段：靠改动那一边留 `FOLD_CONTEXT` 个字，藏得下 `FOLD_MIN_HIDDEN` 个字
- * 才收）。卡片两行预览「上下对照」那一支用（fe-peek）：那一支只摆改完之后那一段，中间几截没改的照摆——折成「…」就把那一段切碎了。
+ * 卡片两行预览：开头那段没改的超过这么多字才收成「…」（fe-peek）。~~同 `foldUnchanged` 的口子（留 12、藏得下 20，即 32 字）~~——
+ * 那是摊开之后的口子；收着的卡只有两行，侧栏拖到最窄时一行约 14 个字，开头没改的 29 个字就把改动挤到了第三行（真浏览器截图里
+ * 看到的）。开头不超过 20 个字，改动从第 21 个字以内起，最窄时也落在第二行里。
  */
-export function foldLeadOnly(parts: readonly DiffPart[]): DiffPiece[] {
+export const PEEK_FOLD_AFTER = 20;
+
+/**
+ * 卡片两行预览只折开头那一段没改的（fe-peek）：超过 `PEEK_FOLD_AFTER` 个字就收成「…」，靠改动那一边留 `FOLD_CONTEXT` 个字
+ * （起点再由 `alignPeekLead` 对到句首）。其余各段原样——「逐字」那一支再交给 `foldUnchanged` 折中间几截，「上下对照」那一支只摆改完
+ * 之后那一段、中间几截照摆（折成「…」就把那一段切碎了）。
+ */
+export function foldPeekLead(parts: readonly DiffPart[]): DiffPiece[] {
   const [first, ...rest] = parts;
   if (first === undefined || first.kind !== "same" || rest.length === 0) return [...parts];
   const chars = [...first.text];
+  if (chars.length <= PEEK_FOLD_AFTER) return [...parts];
   const hidden = chars.length - FOLD_CONTEXT;
-  if (hidden < FOLD_MIN_HIDDEN) return [...parts];
   return [
     { kind: "folded", text: chars.slice(0, hidden).join(""), chars: hidden },
     { kind: "same", text: chars.slice(hidden).join("") },
@@ -347,6 +357,7 @@ export function alignPeekLead(pieces: readonly DiffPiece[]): DiffPiece[] {
     if (PEEK_BREAKS.has(char)) start = index + 1;
   });
   while (start < chars.length && PEEK_CLOSERS.has(chars[start] ?? "")) start += 1;
+  while (start < chars.length && PEEK_SOFT.has(chars[start] ?? "")) start += 1;
   if (start === 0) return [...pieces];
   const moved = chars.slice(0, start).join("");
   const stays = chars.slice(start).join("");

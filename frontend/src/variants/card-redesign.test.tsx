@@ -242,6 +242,20 @@ describe("收着那两行（`CardPeek`）", () => {
     expect(one.querySelector(".bg-\\[\\#dff0e2\\]")?.textContent).toBe("拍案而起");
   });
 
+  it("两行窗口 · 改动前那几个字里没有句读：照留，但不从逗号起", () => {
+    const head = "信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时";
+    const one = peek(`${head}摸过同样的一批。`, `${head}见过一模一样的一批。`);
+    expect(one.textContent?.startsWith("…可三年前他在北衙抄档时")).toBe(true);
+  });
+
+  it("两行窗口 · 开头没改的二十几个字（摊开时的口子不折）：两行里也折——侧栏最窄一行约 14 个字，不折改动就落到第三行", () => {
+    // 真浏览器截图里撞到的那一段：开头 29 个字没改，改动从第 30 个字起。~~照摊开时的口子（留 12、藏得下 20 才折）~~ 不折，两行里看不到它。
+    const head = "「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光。";
+    const one = peek(`${head}按旧例，该报火班，不该报我们。」`, `${head}照老规矩这事归火班管，轮不到咱们。」`);
+    expect(one.textContent?.startsWith("…")).toBe(true);
+    expect(one.textContent).not.toContain("「大人。」");
+  });
+
   it("两行窗口 · 改动在后面（改得碎、上下对照那一支）：开头收成「…」，从改动所在那一句起，只摆改完之后那一段", () => {
     const one = peek(`${PREFIX}他没声张，只记下缺的那三个名字。`, `${PREFIX}他在名册末页发现一行被刮去的名字，决定当夜去北衙对质。`);
     expect(one.textContent?.startsWith("…他")).toBe(true);
