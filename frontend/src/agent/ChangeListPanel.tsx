@@ -1008,6 +1008,13 @@ function Item({
               照样说一句——作者按的是这一张，答复就在这一张上。
             */}
             {actions.refused[item.id] !== undefined && <p className={WARN_NOTE}>{actions.refused[item.id]}</p>}
+            {/*
+              「一起采纳」停下那一句挂在按下去的那一张上。它等的那一步在空档里被改掉了，这一张跟着判成失败（fe-stale-undo ⓪）：
+              ~~只在待处理那种卡上摆~~——链停了，话却看不见。
+            */}
+            {actions.togetherStop !== null && actions.togetherStop.card === item.id && (
+              <p className={WARN_NOTE}>{actions.togetherStop.text}</p>
+            )}
             <LineageLinks item={item} actions={actions} />
           </>
         }

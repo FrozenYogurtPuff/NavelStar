@@ -4530,6 +4530,75 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     } else await says(STALE);
   });
 
+  /*
+    fe-stale-undo ⓪（CONTROL 核 fe-stale 时那一刀：重判停下那一支 `finish(false, STALE.why)` 改成 `finish(false)`，0 红——上面那条
+    一起采纳重判是 ready、照写，走不到停下）。「一起采纳」只有第 1 步要等打点，第 2 步起前后没有空档，所以停得下的是第 1 步：
+    打点压着时作者把第 1 步要改的那一句改掉了。
+  */
+  it("一起采纳 · 第 1 步打点时作者把它要改的那一句改掉了：链停在第 1 步说为什么，第 2 步没写、没发 PATCH", async () => {
+    const h = hold();
+    const OPENING = "雨落到第三更才停。";
+    const FIRST = "三更过后，雨才歇了。";
+    const SECOND = "三更过后，雨才歇了，檐下还在滴水。";
+    const step = (id: string, position: number, anchor: string, text: string, base: string, why: string): ChangeItemView => ({
+      id,
+      setId: "s1",
+      position,
+      kind: "text.replace",
+      target: { chapter_id: "c3", anchor },
+      payload: { text },
+      rationale: why,
+      base: { exists: true, chapter_id: "c3", text: base },
+      variantGroup: `g-${id}`,
+      variantIndex: 1,
+      editedByAuthor: false,
+      status: "pending",
+    });
+    const a = step("sa", 0, OPENING, FIRST, c3Text, "开头要慢一点");
+    const b = step("sb", 1, FIRST, SECOND, c3Text.replace(OPENING, FIRST), "补一个声音");
+    const thread = {
+      rounds: [
+        {
+          id: "stored-round-0",
+          userMessage: "第 1 轮",
+          assistantText: "提好了。",
+          toolCalls: [a, b].map((item) => ({ name: "propose_text_change", args: {}, result: { message: "已记入清单", item } })),
+        },
+      ],
+    };
+    const wire = openChangeList([a, b], { historyGate: h.historyGate, thread });
+    const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+    const card = (itemId: string) =>
+      sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
+    await waitFor(() => expect(sidebar().querySelector("[data-proposal-same-spot]")).not.toBeNull(), { timeout: 3000 });
+    fireEvent.click(
+      within(sidebar().querySelector<HTMLElement>("[data-proposal-same-spot]") as HTMLElement).getByRole("button", {
+        name: "展开这 2 条",
+      }),
+    );
+    await waitFor(() => expect(card("sb")).not.toBeNull(), { timeout: 3000 });
+    fireEvent.click(within(card("sb") as HTMLElement).getByRole("button", { name: TOGETHER }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
+      timeout: 3000,
+    });
+    await change(() => session().setDraftText("c3", c3Text.replace(OPENING, "雨一直没停。")));
+    await h.release();
+    await waitFor(
+      () =>
+        expect(
+          within(card("sb") as HTMLElement).getByText("一起采纳停在第 1 步：按下「应用」之后这一处又被改过了。第 2 步没有写。"),
+        ).toBeInTheDocument(),
+      { timeout: 3000 },
+    );
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, 400));
+    });
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/"))).toBe(false);
+    const text = session().drafts["c3"] ?? session().planWork.chapters.find((one) => one.id === "c3")?.text ?? "";
+    expect(text).not.toContain(SECOND);
+    expect(text).toContain("雨一直没停。");
+  });
+
   it("原文不止一处 · 作者指了其中一处，打点时这一章正文变了：作者指的是那时候的第几处，停下，不写", async () => {
     const h = hold();
     const TWICE = "火起。\n\n火起。";
