@@ -1831,3 +1831,11 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   提了范围之后返回 message 末尾加提醒（本轮清单 + 已有节拍算空段 / 重叠，按 read_chapter 同一套段号；没有带范围的节拍时不提醒）；`read_chapter` 回包加 `beat_coverage`（派单外，CONTROL 收下）。
   系统提示合计 2105 → 2351 字（首段 1015 → 1261，上限 1500）。
 - 门槛 @ `5573ce6`：ruff 0 / mypy 0 / pytest 1652 / verify 4172 / e2e 76 —— GATE=PASS。CONTROL 重打「拿掉提醒」红 4。等空闲 2 分钟后快进，8000 重载。
+
+### 09-27 · 节拍 live 预览跳到开头、标签画 diff；章下节拍按正文顺序，合进 main（`77fccb6`）
+
+- 作者：「节拍的 live mode 切换时，正文部分跳转到 beat 所在的开头，并且也要显示现在节拍的那个行上小字标题，也是在 diff的背景色和颜色里」「章节下的节拍显示顺序调整，永远按照正文中的顺序显示」。
+- fe-beat-live 两笔（18fc966 / 0f501b2）cherry-pick 到 1e9c163 → 77fccb6。正文里节拍小字标题逐类画 diff（新增 / 新起点绿、删除红带删除线、起点挪走旧位置淡红、原地改淡绿、拆分切点绿、合并被并掉的画删除），切过去滚到节拍开头（顶上往下 72px，同一条只滚一次）；
+  第一版用折叠 Range 量位置，jsdom 全绿、真 Chrome 行首回零矩形——改量开头那个字，加常驻 e2e `live-beat.spec.ts`。章下节拍按范围起点排（左树、上下文节拍进度），没范围的排最后，position 不动。
+- 门槛 @ `77fccb6`：ruff 0 / mypy 0 / pytest 1652 / verify 149 文件 4189 条 / e2e 77 —— GATE=PASS。fe 11 刀全红；CONTROL 一刀「有范围的也按 position 排」红 3。
+- CONTROL 定：节拍先后一律以正文为准——选择器、叙事次序也换（`order-fe-beat-order2`，先查真书有没有会翻的登场 / 退场）；beat.move 只对没范围的节拍开放（前端预览不画挪动影子 + 卡上说明；后端 `order-be-beat-move` 拒有范围的 move）。
