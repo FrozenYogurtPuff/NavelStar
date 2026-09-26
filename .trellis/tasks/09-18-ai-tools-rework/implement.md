@@ -1818,3 +1818,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 下一单 be（`order-be-partial-round`）：中断时 round 存 `[]` → 改存已跑出的消息，下一轮 AI 看得见自己提过的。
 - 09-27 续 · `5ba7eb9`（fe-beat-family 2ffd657 cherry-pick 到 551b898）：作者「节拍proposal的badge也改成节拍，不要还叫大纲」。新提议类型 `beat`「节拍」（画出来的三根竖条图标），六类 beat.* 归它；章结构、章纲 / 卷纲、卷仍「大纲」。
   门槛 pytest 1633 / verify 4172 / e2e 76 —— GATE=PASS；fe 4 刀全红；CONTROL 重打「beat.add 改回大纲」红 2。fe 那边 e2e 第一轮 proposal-groups:98 在 CONTROL 同时跑 e2e 的负载下超时，单跑 2 次过、整套重跑 76 过。
+- 09-27 续 · `15ffa64`（be-partial-round e9fa6ca cherry-pick 到 eadc5f8）：一轮中途断掉（工具异常 / 模型报错 / 连接断）时存下已跑出的消息，不再存 `[]`。
+  `dispatch` 定 `run_id=round_id`，外套 `capture_run_messages()`，finally 里从本轮第一条模型回复切起存（和跑完时 `new_messages()` 同一条线，逐字节比对）；孤儿调用由 `_clean_tool_history` 去掉。
+  下一轮用真 `OpenAIChatModel` 在 httpx 传输层截请求核过：调用后紧跟 tool 返回、合法、不 RUN_ERROR。门槛 pytest 1639 / verify 4172 / e2e 76 —— GATE=PASS；CONTROL 重打「改回存 []」红 4。等空闲 2 分钟后快进，8000 重载。
+  **延后**：并行一批里有一个抛异常时，同批尚未被 pydantic-ai 收下的结果被丢弃，但线程里的 append_item 可能已写进清单（清单有、历史里没返回）；撞号修掉后只剩别的意外异常触发。补法：存 round 时拿 tool_call 表补返回。
