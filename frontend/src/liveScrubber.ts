@@ -11,8 +11,12 @@ import type { Work } from "./types";
 export type LiveSection = { readonly key: string; readonly label: string };
 
 /**
- * 一条的落点归哪一段。**同一章的正文、节拍、章纲算一段**（章纲落在故事计划的大纲那一格，也还是那一章）；不在哪一章里的按它落的那一栏
- * 分（故事线、时间轴、设定卡、参考资料、写作守则），卷那几类按那一卷。
+ * 一条的落点归哪一段。**同一章的正文、节拍、章的结构类算一段**（都落在创作页那一章）；不在哪一章里的按它落的那一栏分（大纲、故事线、
+ * 时间轴、设定卡、参考资料、写作守则）。
+ *
+ * **落在故事计划·大纲的一律是「大纲」那一段**：章纲修改、卷纲修改、卷的结构类、总览。~~章纲算那一章（章纲落在大纲那一格，也还是那
+ * 一章）、卷纲和卷那几类按那一卷~~——作者 2026-09-26：「现在大纲修改在滚动条中没有被正确聚类为大纲，而是分开的，并且显示的是章节
+ * 名字」。作者看这条拖动条认的是「在哪儿看」：几条章纲都是在大纲那一格里看的，按章拆开、写章名，就像是散在各章正文里。
  */
 export function sectionOf(place: LivePlace, work: Work): LiveSection {
   const chapter = (id: string): LiveSection => ({ key: `chapter:${id}`, label: chapterLabel(work, id) });
@@ -20,12 +24,8 @@ export function sectionOf(place: LivePlace, work: Work): LiveSection {
     case "write":
       return place.chapterId === null ? { key: "write", label: "正文" } : chapter(place.chapterId);
     case "plan":
-      if (place.planPane === "volumes") {
-        if (place.outline === null) return { key: "plan:volumes", label: "大纲" };
-        if (place.outline.scope === "chapter") return chapter(place.outline.id);
-        const volume = work.volumes.find((one) => one.id === place.outline?.id);
-        return { key: `volume:${place.outline.id}`, label: volume?.title ?? "卷" };
-      }
+      // 大纲那一格：章纲 / 卷纲 / 卷那几类 / 总览都是这一段（见上面）。
+      if (place.planPane === "volumes") return { key: "plan:volumes", label: "大纲" };
       if (place.planPane === "tree") return { key: "plan:tree", label: "故事线" };
       return { key: "plan:timeline", label: "时间轴" };
     case "world":

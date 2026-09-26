@@ -54,6 +54,38 @@ function rewrite(
   };
 }
 
+/** 章纲 / 卷纲修改（落在故事计划·大纲那一格）。底是书里现在那一份纲。 */
+function outlineEdit(
+  id: string,
+  setId: string,
+  position: number,
+  scope: "chapter" | "volume",
+  targetId: string,
+  text: string,
+): ChangeItemView {
+  const current =
+    scope === "chapter"
+      ? (work.chapters.find((one) => one.id === targetId)?.outline ?? "")
+      : (work.volumes.find((one) => one.id === targetId)?.outline ?? "");
+  return {
+    id,
+    setId,
+    position,
+    kind: scope === "chapter" ? "chapter.outline" : "volume.outline",
+    target: scope === "chapter" ? { chapter_id: targetId } : { volume_id: targetId },
+    payload: { outline: text },
+    rationale: "",
+    base:
+      scope === "chapter"
+        ? { exists: true, chapter_id: targetId, outline: current }
+        : { exists: true, volume_id: targetId, outline: current },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
 const SETS: ChangeSetView[] = [
   { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
   { id: "s2", threadId: "chapter:c3", roundId: "r2", createdAt: "2026-09-05T00:00:00Z", status: "pending" },
@@ -379,6 +411,51 @@ describe("live 胶囊的拖动条", () => {
     fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(count().textContent).toBe("1/6"));
     expect(scrubber()).toBeNull();
+  });
+
+  /*
+    作者 2026-09-26：「现在大纲修改在滚动条中没有被正确聚类为大纲，而是分开的，并且显示的是章节名字」。落在故事计划·大纲那一格的
+    （章纲、卷纲）一律是「大纲」那一段，~~章纲按章分、段名是章名，卷纲按卷~~。
+  */
+  it("连着 3 条不同章的章纲修改 + 1 条卷纲修改：一段，段名、底下那一行都是「大纲」", async () => {
+    stub([
+      outlineEdit("o1", "s1", 0, "chapter", "c1", "沈砚入司那晚的试炼。"),
+      outlineEdit("o2", "s1", 1, "chapter", "c2", "名册第三十七行。"),
+      outlineEdit("o3", "s1", 2, "chapter", "c3", "沈砚认出了青绫纸。"),
+      outlineEdit("vo", "s1", 3, "volume", "v1", "卷一收在南衙认账。"),
+    ]);
+    const session = open();
+    await enter(4);
+    expect(session().liveProgress?.map((row) => row.itemId)).toEqual(["o1", "o2", "o3", "vo"]);
+    fireEvent.mouseEnter(count());
+    const segments = [...(scrubber() as HTMLElement).querySelectorAll<HTMLElement>("[data-live-scrub-segment]")];
+    expect(segments.map((one) => [one.dataset.liveScrubSegment, one.title])).toEqual([["0", "大纲"]]);
+    expect(scrubber()?.querySelector("[data-live-scrub-label]")?.textContent).toBe("大纲");
+    // 拖到卷纲那一条：还是「大纲」，不写卷名。
+    fireEvent.keyDown(track(), { key: "End" });
+    expect(count().textContent).toBe("4/4");
+    expect(scrubber()?.querySelector("[data-live-scrub-label]")?.textContent).toBe("大纲");
+  });
+
+  it("章纲修改夹在两条正文修改中间：三段，章名 / 大纲 / 章名", async () => {
+    stub([
+      rewrite("a", "s1", 0, "c3", "被潮气浸透一角", "被雨气浸透了半边"),
+      outlineEdit("o", "s1", 1, "chapter", "c3", "沈砚认出了青绫纸。"),
+      rewrite("b", "s1", 2, "c3", "南市方向有火光", "南边坊里有火光"),
+    ]);
+    const session = open();
+    await enter(3);
+    expect(session().liveProgress?.map((row) => row.itemId)).toEqual(["a", "o", "b"]);
+    fireEvent.mouseEnter(count());
+    const segments = [...(scrubber() as HTMLElement).querySelectorAll<HTMLElement>("[data-live-scrub-segment]")];
+    expect(segments.map((one) => [one.dataset.liveScrubSegment, one.title])).toEqual([
+      ["0", "第3章 青绫纸"],
+      ["1", "大纲"],
+      ["2", "第3章 青绫纸"],
+    ]);
+    fireEvent.keyDown(track(), { key: "ArrowRight" });
+    expect(count().textContent).toBe("2/3");
+    expect(scrubber()?.querySelector("[data-live-scrub-label]")?.textContent).toBe("大纲");
   });
 
   it("只有一条：鼠标停在计数上也不出（没得拖）", async () => {

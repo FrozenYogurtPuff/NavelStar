@@ -12,19 +12,20 @@ import { scrubIndexAt, scrubSegments, sectionOf, type LiveSection } from "./live
 const chapter = (id: string): LiveSection => ({ key: `chapter:${id}`, label: id });
 
 describe("sectionOf：一条归哪一段", () => {
-  it("正文、节拍、章纲落在同一章，是同一段；卷纲按卷；别的按那一栏", () => {
+  /*
+    ~~「正文、节拍、章纲落在同一章，是同一段；卷纲按卷」~~——作者 2026-09-26：「现在大纲修改在滚动条中没有被正确聚类为大纲，而是分开
+    的，并且显示的是章节名字」。章纲 / 卷纲 / 卷那几类都落在故事计划·大纲那一格，一律是「大纲」那一段。
+  */
+  it("正文、节拍落在同一章，是同一段；落在大纲那一格的（章纲、卷纲、卷、总览）都是「大纲」；别的按那一栏", () => {
     const text = sectionOf({ page: "write", chapterId: "c3", beatId: null }, work);
     const beat = sectionOf({ page: "write", chapterId: "c3", beatId: "b5" }, work);
-    const outline = sectionOf(
-      { page: "plan", planPane: "volumes", outline: { scope: "chapter", id: "c3" } },
-      work,
-    );
     expect(text).toEqual({ key: "chapter:c3", label: "第3章 青绫纸" });
     expect(beat).toEqual(text);
-    expect(outline).toEqual(text);
-    expect(
-      sectionOf({ page: "plan", planPane: "volumes", outline: { scope: "volume", id: "v1" } }, work),
-    ).toEqual({ key: "volume:v1", label: "卷一 · 青绫" });
+    const outline = { key: "plan:volumes", label: "大纲" };
+    expect(sectionOf({ page: "plan", planPane: "volumes", outline: { scope: "chapter", id: "c3" } }, work)).toEqual(outline);
+    expect(sectionOf({ page: "plan", planPane: "volumes", outline: { scope: "chapter", id: "c1" } }, work)).toEqual(outline);
+    expect(sectionOf({ page: "plan", planPane: "volumes", outline: { scope: "volume", id: "v1" } }, work)).toEqual(outline);
+    expect(sectionOf({ page: "plan", planPane: "volumes", outline: null }, work)).toEqual(outline);
     expect(sectionOf({ page: "plan", planPane: "tree", lineId: null, nodeId: null }, work).label).toBe("故事线");
     expect(sectionOf({ page: "world", worldPane: "material", materialId: null }, work).label).toBe("参考资料");
   });
@@ -39,6 +40,24 @@ describe("scrubSegments：挨着的同一章并成一段", () => {
       { start: 2, end: 5, section: b },
       { start: 5, end: 6, section: a },
     ]);
+  });
+
+  it("连着 3 条不同章的章纲修改 + 1 条卷纲修改：一段「大纲」", () => {
+    const places = [
+      { page: "plan", planPane: "volumes", outline: { scope: "chapter", id: "c1" } },
+      { page: "plan", planPane: "volumes", outline: { scope: "chapter", id: "c2" } },
+      { page: "plan", planPane: "volumes", outline: { scope: "chapter", id: "c3" } },
+      { page: "plan", planPane: "volumes", outline: { scope: "volume", id: "v1" } },
+    ] as const;
+    const segments = scrubSegments(places.map((place) => sectionOf(place, work)));
+    expect(segments.map((one) => [one.start, one.end, one.section?.label])).toEqual([[0, 4, "大纲"]]);
+  });
+
+  it("章纲修改夹在两条正文修改中间：三段，章名 / 大纲 / 章名", () => {
+    const text = { page: "write", chapterId: "c3", beatId: null } as const;
+    const places = [text, { page: "plan", planPane: "volumes", outline: { scope: "chapter", id: "c3" } } as const, text];
+    const segments = scrubSegments(places.map((place) => sectionOf(place, work)));
+    expect(segments.map((one) => one.section?.label)).toEqual(["第3章 青绫纸", "大纲", "第3章 青绫纸"]);
   });
 
   it("认不出落点的那几条跟着前一条；打头就认不出的跟着后面第一条认得出的", () => {
