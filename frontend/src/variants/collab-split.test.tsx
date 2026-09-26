@@ -4,7 +4,11 @@ import { getAppearance, reloadAppearanceStore } from "../appearance";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { enterLiveThread } from "../test-setup";
-import { COLLAB_SPLIT_MIN_BOTTOM, COLLAB_SPLIT_MIN_TOP } from "./ResizeHandle";
+import {
+  COLLAB_SPLIT_MIN_BOTTOM,
+  COLLAB_SPLIT_MIN_TOP,
+  COLLAB_SPLIT_MIN_TOP_WITH_LIVE,
+} from "./ResizeHandle";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -16,7 +20,11 @@ import { VariantA } from "./VariantA";
  * （`layout`），拖出来的上限读的是那一格的行内样式和存下的那一份程序设置。
  */
 
+/** 设置里 live mode 开没开（开着时协作格上半最上面是 live mode 面板）。每条测试开头可以改。 */
+let liveModeEnabled = true;
+
 beforeEach(() => {
+  liveModeEnabled = true;
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -25,7 +33,7 @@ beforeEach(() => {
       const json = (value: unknown, status = 200) =>
         new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
       if (url.includes("/settings/collaboration")) {
-        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+        return json({ liveModeEnabled, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
       }
       if (url.endsWith("/agent/threads")) return json([]);
       if (url.includes("/agent/threads/")) return json({ rounds: [] });
@@ -121,18 +129,49 @@ describe("协作那一格 · 上下两半的分割线", () => {
     expect(getAppearance().collabSplit).toBe(0.1875);
   });
 
-  it("拖过两头停住：上半不矮于抬头那一行（52px），对话不矮于一张卡（220px）", () => {
+  /*
+    上半的下限要保证两张卡的抬头露着。live mode 面板 2026-09-26 起排在最上面（作者：「右侧上栏中 live mode 放在上面，上下文 放在
+    下面」），所以面板在时下限量的是上下文卡抬头那一行的下沿（量不到时两张都收着的那个数，95px）；面板不在时上下文卡那一行，52px。
+  */
+  it("拖过两头停住：live mode 面板在时上半不矮于两行抬头（量不到时 95px），对话不矮于一张卡（220px）", async () => {
     open();
+    await screen.findByRole("region", { name: "live mode 进度" });
     layout(200);
     drag(1000);
     // 800 - 抬头 50 - 对话至少 220 = 530。
     expect(getAppearance().collabSplit).toBe((VIEW_HEIGHT - HEADER - COLLAB_SPLIT_MIN_BOTTOM) / VIEW_HEIGHT);
     release();
     drag(-1000);
-    expect(getAppearance().collabSplit).toBe(COLLAB_SPLIT_MIN_TOP / VIEW_HEIGHT);
+    // 比例存四位小数：95 / 800 = 0.11875 存成 0.1188。
+    expect(getAppearance().collabSplit).toBe(Math.round((COLLAB_SPLIT_MIN_TOP_WITH_LIVE / VIEW_HEIGHT) * 10000) / 10000);
     release();
     // 窗口之后变矮时的兜底也在样式里：上半不矮于 52px、不高于「整片减去抬头和一张卡」。
     expect(dock().style.maxHeight).toMatch(/^max\(52px, min\([\d.]+%, (calc\()?100% - 270px\)?\)\)$/);
+  });
+
+  it("live mode 面板在：下限跟着上下文卡抬头那一行走（面板摊开着，那一行排得低，下限就高）", async () => {
+    open();
+    await screen.findByRole("region", { name: "live mode 进度" });
+    layout(300);
+    // 上半那一格顶在 150；上下文卡抬头那一行的下沿在 150 + 140（面板摊开着排在它上面）。
+    const head = dock().querySelector<HTMLElement>("[data-next-round] > button");
+    if (head === null) throw new Error("上下文卡的抬头不在");
+    head.getBoundingClientRect = () => ({ top: 256, bottom: 290, left: 0, right: 316, width: 316, height: 34, x: 0, y: 256 }) as DOMRect;
+    drag(-1000);
+    expect(getAppearance().collabSplit).toBe((140 + 4) / VIEW_HEIGHT);
+    release();
+  });
+
+  it("live mode 在设置里关着（面板不画）：上半只要上下文卡那一行抬头露着，52px", async () => {
+    liveModeEnabled = false;
+    open();
+    // 设置读回来之后面板还是不在。
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(screen.queryByRole("region", { name: "live mode 进度" })).toBeNull();
+    layout(200);
+    drag(-1000);
+    expect(getAppearance().collabSplit).toBe(COLLAB_SPLIT_MIN_TOP / VIEW_HEIGHT);
+    release();
   });
 
   it("键盘：↓ 长 16px、Shift+↓ 长 64px，↑ 反之", () => {

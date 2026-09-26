@@ -12,7 +12,8 @@ import { ReviseBox } from "./LiveCapsule";
  * live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section，提供进入live mode后，当前进度、待处理数量
  * 等情况整理」）。
  *
- * 挂在协作格抬头下面那一格里、「上下文」卡紧下面（`CollabPane` 的 `nextRound`，同样不随对话滚），样子照「上下文」那一格：同一个框、
+ * 挂在协作格抬头下面那一格里、「上下文」卡紧**上面**（作者 2026-09-26：「右侧上栏中 live mode 放在上面，上下文 放在 下面」；~~紧下面~~）
+ * （`CollabPane` 的 `nextRound`，同样不随对话滚），样子照「上下文」那一格：同一个框、
  * 同一种抬头、同一颗朝下 / 朝上的箭头，可以收起。live mode 在设置里关着时整格不画——那时候没有预览可进。
  *
  * - **不在预览时**：「待处理 N 条」+「进入 live mode」（此刻算队列、落在第一条上，`session.liveEnter`）。N 就是进入预览会排进队列的
@@ -44,7 +45,8 @@ export function LiveProgressCard() {
     <section
       data-live-panel=""
       aria-label="live mode 进度"
-      className="mt-2 rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]"
+      // ~~`mt-2`~~：它排在上下文卡上面了（作者 09-26），两张卡之间的距离由外面那一层的 `gap-2` 管。
+      className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]"
     >
       <button
         type="button"

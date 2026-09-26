@@ -2181,14 +2181,18 @@ function CollabTab({
       liveThreadId={conversation.threadId}
       landing={landing}
       /*
-        「上下文」那一格下面紧跟着 live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section」）：两张卡同在
-        抬头下面那一格里，一起不随对话滚。
+        live mode 进度面板在上、「上下文」那一格在下（作者 2026-09-26：「右侧上栏中 live mode 放在上面，上下文 放在 下面」）。
+        ~~「上下文」那一格下面紧跟着 live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section」）~~。
+        两张卡同在抬头下面那一格里，一起不随对话滚。
+
+        间距交给外面这一层的 `gap-2`，不挂在哪一张卡自己身上：live mode 在设置里关着时面板整个不画（`LiveProgressCard` 回 `null`），
+        上下文卡就是最上面那一张——卡上自带一截 `mt-2` 的话，那时顶上会空出一条边。
       */
       nextRound={
-        <>
-          <NextRoundCard list={list} basis={contextBasis} />
+        <div className="flex flex-col gap-2">
           <LiveProgressCard />
-        </>
+          <NextRoundCard list={list} basis={contextBasis} />
+        </div>
       }
       history={
         view.kind === "live" ? null : (

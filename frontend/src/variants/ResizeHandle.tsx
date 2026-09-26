@@ -120,8 +120,13 @@ export function ResizeHandle({ side }: { side: "left" | "right" }) {
  *
  * 拖的是**上半的高度上限**（`appearance.collabSplit`，按这一格的比例存）：往下拖上半能长高、对话变矮，往上拖反之。两头停住的地方：
  *
- * - 上半至少 `COLLAB_SPLIT_MIN_TOP`：上下文卡的抬头那一行（「上下文 · N 项」和那颗箭头）整行露着——再矮就连「这里有东西、点开能看」
- *   都读不出来了。
+ * - 上半至少露出两张卡的抬头——再矮就连「这里有东西、点开能看」都读不出来了：
+ *   - live mode 面板在（设置里开着）时：它排在最上面（作者 2026-09-26：「右侧上栏中 live mode 放在上面，上下文 放在 下面」），下限是
+ *     **量出来的**：上下文卡「上下文 · N 项」那一行的下沿（再多 4px 露出它的边）。面板摊开着，那一截就排在两行抬头中间，下限跟着它
+ *     高——作者要拖得更矮，先把面板收起来（真浏览器量的：面板收着时是 95px，摊开着、不在预览时 144px，预览中 226px 起，队列越长越高）。
+ *     ~~定死 96px~~：只在面板收着时两行都露着，面板默认是摊开的，那时 96px 里上下文那一行整个看不见（截图里看到的）。
+ *     量不到（没排版）时退回 `COLLAB_SPLIT_MIN_TOP_WITH_LIVE`（两张都收着时的那个数）。
+ *   - 面板不在时 `COLLAB_SPLIT_MIN_TOP`：上下文卡那一行抬头整行露着。~~只有这一档~~（上下文卡原来在最上面）。
  * - 对话至少 `COLLAB_SPLIT_MIN_BOTTOM`：一张提议卡（抬头、两行预览、一排按钮）整张放得下——对话那一片再矮，作者在里面什么都做不了。
  *
  * 上半的内容比拖出来的高度矮时（卡折着、面板收着），**线停在内容底下**，不往下拖出一片空白：这一格量的是上限（`max-height`），内容
@@ -130,6 +135,7 @@ export function ResizeHandle({ side }: { side: "left" | "right" }) {
  * 双击：回到默认（最多一半，`collabSplit = null`）。
  */
 export const COLLAB_SPLIT_MIN_TOP = 52;
+export const COLLAB_SPLIT_MIN_TOP_WITH_LIVE = 95;
 export const COLLAB_SPLIT_MIN_BOTTOM = 220;
 
 export function CollabSplitHandle({
@@ -152,12 +158,25 @@ export function CollabSplitHandle({
     return { viewHeight: outer.height, top: inner.top - outer.top, height: inner.height };
   };
 
+  /**
+   * 上半的下限（见上面）：面板在就是上下文卡抬头那一行的下沿（这一格滚到顶时量），不在就是 `COLLAB_SPLIT_MIN_TOP`。
+   */
+  const minTop = () => {
+    const box = dock.current;
+    if (box === null || box.querySelector("[data-live-panel]") === null) return COLLAB_SPLIT_MIN_TOP;
+    const head = box.querySelector<HTMLElement>("[data-next-round] > button");
+    if (head === null) return COLLAB_SPLIT_MIN_TOP_WITH_LIVE;
+    const bottom = head.getBoundingClientRect().bottom - box.getBoundingClientRect().top + box.scrollTop;
+    return bottom > 0 ? Math.max(COLLAB_SPLIT_MIN_TOP_WITH_LIVE, Math.ceil(bottom) + 4) : COLLAB_SPLIT_MIN_TOP_WITH_LIVE;
+  };
+
   /** 把上半的上限设成 `height`（px），夹在两头之间，按比例存进程序设置。 */
   const apply = (height: number) => {
     const now = measure();
     if (now === null) return;
-    const max = Math.max(COLLAB_SPLIT_MIN_TOP, now.viewHeight - now.top - COLLAB_SPLIT_MIN_BOTTOM);
-    const clamped = Math.min(Math.max(height, COLLAB_SPLIT_MIN_TOP), max);
+    const min = minTop();
+    const max = Math.max(min, now.viewHeight - now.top - COLLAB_SPLIT_MIN_BOTTOM);
+    const clamped = Math.min(Math.max(height, min), max);
     setAppearance({ collabSplit: Math.round((clamped / now.viewHeight) * 10000) / 10000 });
   };
 

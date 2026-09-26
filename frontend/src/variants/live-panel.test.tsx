@@ -141,13 +141,19 @@ async function cards(n: number) {
 }
 
 describe("live mode 进度面板", () => {
-  it("挂在「上下文」卡紧下面，和它同一格", async () => {
+  /*
+    ~~「挂在「上下文」卡紧下面」~~——作者 2026-09-26：「右侧上栏中 live mode 放在上面，上下文 放在 下面」。
+  */
+  it("挂在「上下文」卡紧上面，和它同一格；两张卡中间没有别的", async () => {
     stub(threeInTwoRounds());
     open();
     await cards(3);
     const context = screen.getByRole("region", { name: "上下文" });
-    expect(context.nextElementSibling).toBe(panel());
-    expect(panel().closest("[data-context-dock]")).not.toBeNull();
+    expect(panel().nextElementSibling).toBe(context);
+    expect(panel().compareDocumentPosition(context) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const dock = panel().closest("[data-context-dock]");
+    expect(dock).not.toBeNull();
+    expect(context.closest("[data-context-dock]")).toBe(dock);
   });
 
   it("不在预览时：「待处理 3 条」+「进入 live mode」；按下去落在第 1 处，面板换成 i/N、四个数和队列", async () => {
