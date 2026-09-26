@@ -161,12 +161,13 @@ def test_parallel_proposals_in_one_model_reply_all_land_and_the_round_finishes(
         if turn == 1:
             yield {0: propose("beat-first", "开场")}
         elif turn == 2:
+            # 栅栏到这一批才装：装早了，第一次回复那一条会一个人等满超时、把栅栏弄坏，这一批就不碰头了。
+            _meet_after(monkeypatch, READ_POSITION, parallel)
             yield {index: propose(f"beat-{index}", f"节拍{index}") for index in range(parallel)}
         else:
             yield "节拍都记进清单了"
 
     monkeypatch.setattr(agent_module, "configured_model", lambda: FunctionModel(stream_function=stream_function))
-    _meet_after(monkeypatch, READ_POSITION, parallel)
     status, stream = run_agui_dispatch(seeded, "beats-thread", "beats-run", "帮我分析这一章，建立节拍")
     assert status == 200
     assert "RUN_ERROR" not in stream, stream[stream.find("RUN_ERROR"):][:300]
