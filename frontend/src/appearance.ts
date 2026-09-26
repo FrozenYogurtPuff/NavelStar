@@ -114,6 +114,14 @@ export type Appearance = {
   background: BackgroundId;
   /** 首行缩进**几个字**（不是 px）：换字号时缩进跟着字走，所以存的是字数，用 `em` 画。 */
   indent: number;
+  /**
+   * 协作那一格上半（上下文卡 + live mode 面板）最多占这一格多高，**按这一格的比例**存（作者 2026-09-26：「这个上半部分和下半部分的栏
+   * 之间的分割线，也变成可以上下拖拽调整高度的」）。`null` = 默认，最多一半（作者 2026-09-17 定的）。
+   *
+   * 存比例不存 px：同一个人会在不同高的窗口里开，拖出来的「上半占多少」跟着窗口走才是他拖的那个意思；px 在矮窗口里会把对话挤没。
+   * 两头的像素下限（上半露出抬头、对话留出一张卡）在拖的时候量着夹，见 `CollabSplitHandle`。
+   */
+  collabSplit: number | null;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -124,6 +132,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   measure: "standard",
   background: "paper",
   indent: 0,
+  collabSplit: null,
 };
 
 /*
@@ -146,6 +155,8 @@ export const DEFAULT_APPEARANCE: Appearance = {
 export const LEFT_RANGE = { min: 180, max: 420 } as const;
 export const RIGHT_RANGE = { min: 260, max: 560 } as const;
 export const MIN_MAIN_WIDTH = 520;
+/** `collabSplit` 读回来时认的范围（比例）。越界的当坏数据，回到默认——真正的像素上下限在拖的时候量着夹。 */
+export const COLLAB_SPLIT_RANGE = { min: 0.05, max: 0.95 } as const;
 
 const KEY = "navelstar.appearance.v1";
 
@@ -205,6 +216,13 @@ function sanitize(raw: unknown): Appearance {
     indent: INDENTS.includes(value.indent as number)
       ? (value.indent as number)
       : DEFAULT_APPEARANCE.indent,
+    collabSplit:
+      typeof value.collabSplit === "number" &&
+      Number.isFinite(value.collabSplit) &&
+      value.collabSplit >= COLLAB_SPLIT_RANGE.min &&
+      value.collabSplit <= COLLAB_SPLIT_RANGE.max
+        ? value.collabSplit
+        : DEFAULT_APPEARANCE.collabSplit,
   };
 }
 
@@ -245,7 +263,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.fontSize === current.fontSize &&
     next.measure === current.measure &&
     next.background === current.background &&
-    next.indent === current.indent
+    next.indent === current.indent &&
+    next.collabSplit === current.collabSplit
   ) {
     return;
   }
@@ -272,6 +291,16 @@ export function resetAppearanceStore(): void {
   } catch {
     /* 读写不了就算了，`current` 已经回到默认。 */
   }
+  listeners.forEach((listener) => listener());
+}
+
+/**
+ * 只给测试：忘掉「已经读过」，**但不抹 localStorage**——等于刷新一次页面，下一次读从存下的那一份重来。判「重开之后还是拖过的
+ * 那样」要它：只看内存里那一份的话，没存下去也照样对。
+ */
+export function reloadAppearanceStore(): void {
+  current = DEFAULT_APPEARANCE;
+  loaded = false;
   listeners.forEach((listener) => listener());
 }
 

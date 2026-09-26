@@ -7,6 +7,15 @@ import {
   useComposerSlotRevealsQuote,
 } from "./composerSlot";
 import { NoticeSlotProvider } from "./noticeSlot";
+import { useAppearance } from "../appearance";
+import {
+  COLLAB_SPLIT_MIN_BOTTOM,
+  COLLAB_SPLIT_MIN_TOP,
+  CollabSplitHandle,
+} from "../variants/ResizeHandle";
+
+/** 正在说的那一条抬头（「‹ 历史 · 章名 · ＋ 新对话」）大约多高：上半那一格 `max-height` 百分比兜底时要把它让出来（量过约 49px）。 */
+const COLLAB_HEADER_ROOM = 50;
 
 /**
  * 侧栏里的协作这一格（B8-3，`design.md` §13.2；D60、D63、D66、D68、D69；作者 2026-09-15 第 4、5 条）。
@@ -131,6 +140,10 @@ export function CollabPane({
   const [paneSlot, setPaneSlot] = useState<HTMLElement | null>(null);
   const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
   const liveRef = useRef<HTMLDivElement>(null);
+  /** 正在说的那一条整片、和上半那一格：分割线拖的时候量它们（`CollabSplitHandle`）。 */
+  const viewRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const split = useAppearance().collabSplit;
   const liveTop = useRef(0);
   const contentRef = useRef<HTMLDivElement>(null);
   /**
@@ -227,7 +240,7 @@ export function CollabPane({
         data-collab-notice
         className="flex shrink-0 flex-col gap-3 border-b border-[#e6ddd2] px-3 py-3 empty:hidden"
       />
-      <div hidden={!isLive} data-collab-view="live" className="flex min-h-0 flex-1 flex-col">
+      <div ref={viewRef} hidden={!isLive} data-collab-view="live" className="flex min-h-0 flex-1 flex-col">
         <header className="flex shrink-0 items-center gap-1.5 border-b border-[#e6ddd2] px-2 py-1.5">
           <button
             type="button"
@@ -260,7 +273,8 @@ export function CollabPane({
           「上下文」卡：和抬头一样**不随对话滚**（作者 2026-09-17：「上下文·X项的部分和顶栏一起 float，容器最高可占
           整个侧栏的50%（展开时），留剩下50%给协作内容部分」）。
 
-          - **最高一半**：`max-h-[50%]` 量的是这一片（`data-collab-view="live"`）的高度，也就是**协作这一格**——创作页、
+          - **默认最高一半，分割线可以拖**（作者 2026-09-26：「这个上半部分和下半部分的栏之间的分割线，也变成可以上下拖拽调整高度
+            的」，见下面 `CollabSplitHandle`；拖出来的比例存进程序设置，三页同一格、刷新重开都在）。默认那一半：`max-h-[50%]` 量的是这一片（`data-collab-view="live"`）的高度，也就是**协作这一格**——创作页、
             故事计划页上它就是整条侧栏；世界观页上那一页自己那几段在上面，这一格只占剩下的（`UnifiedSidebar` 的
             `pane`），卡跟着只占这一格的一半，不会把那一页挤没。百分比要有确定高度的祖先才算数，这条链上每一层都是
             `flex min-h-0 flex-1 flex-col`（`VariantA` 根上 `h-full` 起，到 `UnifiedSidebar` 的 `pane` 那一格），所以
@@ -286,11 +300,32 @@ export function CollabPane({
         */}
         {nextRound !== undefined && (
           <div
+            ref={dockRef}
             data-collab-scroll="context"
             data-context-dock
-            className="relative z-10 max-h-[50%] shrink-0 overflow-y-auto border-b border-[#e6ddd2] px-3 py-3 shadow-[0_4px_10px_-4px_rgba(73,58,43,0.18)]"
+            data-collab-split={split ?? undefined}
+            /*
+              **高度上限可以拖**（作者 2026-09-26，下面那条 `CollabSplitHandle`）。没拖过是默认的「最多一半」（`max-h-[50%]`，作者
+              2026-09-17）；拖过就是存下的那个比例，外面再兜两道：上半不矮于抬头那一行、对话不矮于一张卡（拖的时候已经量着夹过，这两道
+              管的是**之后窗口变矮**——比例还是那个比例，像素跟着缩，对话那一片不能因此被挤没）。`calc(100% - …)` 里多让出的那一截是
+              正在说的那一条抬头（「‹ 历史 · 章名 · ＋ 新对话」那一行，量过约 49px）：百分比对的是整片，抬头也在里面。
+            */
+            className={`relative z-10 ${split === null ? "max-h-[50%]" : ""} shrink-0 overflow-y-auto border-b border-[#e6ddd2] px-3 py-3 shadow-[0_4px_10px_-4px_rgba(73,58,43,0.18)]`}
+            style={
+              split === null
+                ? undefined
+                : {
+                    maxHeight: `max(${COLLAB_SPLIT_MIN_TOP}px, min(${Math.round(split * 10000) / 100}%, calc(100% - ${COLLAB_SPLIT_MIN_BOTTOM + COLLAB_HEADER_ROOM}px)))`,
+                  }
+            }
           >
             {nextRound}
+          </div>
+        )}
+        {nextRound !== undefined && (
+          // 分割线那一条把手：零高，骑在上面那一格的 `border-b` 上（热区上下各探出 4px），不占对话那一片的地方。
+          <div className="relative z-20 h-0 shrink-0">
+            <CollabSplitHandle view={viewRef} dock={dockRef} />
           </div>
         )}
         <div

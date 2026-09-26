@@ -1,0 +1,181 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { getAppearance, reloadAppearanceStore } from "../appearance";
+import { work } from "../fixture";
+import { SessionProvider } from "../session";
+import { enterLiveThread } from "../test-setup";
+import { COLLAB_SPLIT_MIN_BOTTOM, COLLAB_SPLIT_MIN_TOP } from "./ResizeHandle";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+
+/**
+ * 协作那一格上下两半之间的分割线可以上下拖（作者 2026-09-26：「这个上半部分和下半部分的栏之间的分割线，也变成可以上下拖拽调整
+ * 高度的」）。上半是上下文卡 + live mode 面板，下半是对话。
+ *
+ * 挂的是真组合（`VariantA` 里三页共用的那一格协作），网络换成最小的桩。jsdom 不排版：这一片和上半那一格的尺寸由每条测试自己给
+ * （`layout`），拖出来的上限读的是那一格的行内样式和存下的那一份程序设置。
+ */
+
+beforeEach(() => {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/settings/collaboration")) {
+        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) return json({ rounds: [] });
+      if (url.includes("/agent/chat") && raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
+      if (url.includes("/change-sets")) return json([]);
+      return json({ revision: 1 });
+    }),
+  );
+});
+
+afterEach(() => {
+  restoreScrollProbe();
+});
+
+function open() {
+  const view = render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+  return view;
+}
+
+/** 上半那一格（上下文卡 + live mode 面板）。 */
+const dock = () => {
+  const found = document.querySelector<HTMLElement>("[data-context-dock]");
+  if (found === null) throw new Error("上半那一格不在");
+  return found;
+};
+/** 正在说的那一条整片：比例按它的高度算。 */
+const pane = () => {
+  const found = dock().closest<HTMLElement>('[data-collab-view="live"]');
+  if (found === null) throw new Error("正在说的那一条不在");
+  return found;
+};
+const handle = () => screen.getByRole("separator", { name: "调整上下文与对话的分界" });
+
+const VIEW_HEIGHT = 800;
+/** 抬头（「‹ 历史 · 章名 · ＋ 新对话」）那一行，上半从它底下起。 */
+const HEADER = 50;
+
+/** 给这一片和上半那一格尺寸：整片 800 高、上半从 50 起、此刻 `height` 高。 */
+function layout(height: number) {
+  const rect = (top: number, h: number) =>
+    ({ top, bottom: top + h, left: 0, right: 316, width: 316, height: h, x: 0, y: top }) as DOMRect;
+  pane().getBoundingClientRect = () => rect(100, VIEW_HEIGHT);
+  dock().getBoundingClientRect = () => rect(100 + HEADER, height);
+}
+
+function drag(by: number, from = 400) {
+  fireEvent.pointerDown(handle(), { button: 0, clientY: from, pointerId: 1 });
+  fireEvent.pointerMove(handle(), { clientY: from + by, pointerId: 1 });
+}
+const release = () => fireEvent.pointerUp(handle(), { pointerId: 1 });
+
+/** 上半那一格行内 `max-height` 里那个百分比（`max(52px, min(37.5%, …))` 里的 37.5）。没拖过是 `null`。 */
+const percent = () => {
+  const matched = /min\(([\d.]+)%/.exec(dock().style.maxHeight);
+  return matched === null ? null : Number(matched[1]);
+};
+
+describe("协作那一格 · 上下两半的分割线", () => {
+  it("没拖过：默认最多一半（`max-h-[50%]`），分割线上是一条能拖的把手", () => {
+    open();
+    expect(dock().className).toContain("max-h-[50%]");
+    expect(dock().style.maxHeight).toBe("");
+    expect(handle()).toHaveAttribute("aria-orientation", "horizontal");
+    expect(handle().className).toContain("cursor-row-resize");
+    expect(getAppearance().collabSplit).toBeNull();
+  });
+
+  it("往下拖上半变高、往上拖变矮：上限跟着手走（按这一格的比例存），对话那一片就是剩下的", () => {
+    open();
+    layout(200);
+    drag(100);
+    // 200 + 100 = 300，整片 800：37.5%。
+    expect(getAppearance().collabSplit).toBe(0.375);
+    expect(percent()).toBe(37.5);
+    expect(dock().className).not.toContain("max-h-[50%]");
+    expect(dock().dataset.collabSplit).toBe("0.375");
+    // 同一下里再往上：200 - 50 = 150 → 18.75%。
+    fireEvent.pointerMove(handle(), { clientY: 350, pointerId: 1 });
+    expect(getAppearance().collabSplit).toBe(0.1875);
+    expect(percent()).toBe(18.75);
+    release();
+    // 松手之后再动鼠标，不算拖。
+    fireEvent.pointerMove(handle(), { clientY: 700, pointerId: 1 });
+    expect(getAppearance().collabSplit).toBe(0.1875);
+  });
+
+  it("拖过两头停住：上半不矮于抬头那一行（52px），对话不矮于一张卡（220px）", () => {
+    open();
+    layout(200);
+    drag(1000);
+    // 800 - 抬头 50 - 对话至少 220 = 530。
+    expect(getAppearance().collabSplit).toBe((VIEW_HEIGHT - HEADER - COLLAB_SPLIT_MIN_BOTTOM) / VIEW_HEIGHT);
+    release();
+    drag(-1000);
+    expect(getAppearance().collabSplit).toBe(COLLAB_SPLIT_MIN_TOP / VIEW_HEIGHT);
+    release();
+    // 窗口之后变矮时的兜底也在样式里：上半不矮于 52px、不高于「整片减去抬头和一张卡」。
+    expect(dock().style.maxHeight).toMatch(/^max\(52px, min\([\d.]+%, (calc\()?100% - 270px\)?\)\)$/);
+  });
+
+  it("键盘：↓ 长 16px、Shift+↓ 长 64px，↑ 反之", () => {
+    open();
+    layout(200);
+    fireEvent.keyDown(handle(), { key: "ArrowDown" });
+    expect(getAppearance().collabSplit).toBe(216 / VIEW_HEIGHT);
+    fireEvent.keyDown(handle(), { key: "ArrowUp", shiftKey: true });
+    expect(getAppearance().collabSplit).toBe(136 / VIEW_HEIGHT);
+  });
+
+  it("拖过的高度存进程序设置：重开（从存下的那一份重读、重挂）还是那样；换到另外两页，同一格同一个高度", () => {
+    const first = open();
+    layout(200);
+    drag(100);
+    release();
+    expect(getAppearance().collabSplit).toBe(0.375);
+    first.unmount();
+
+    // 刷新：内存里那一份忘掉，从 localStorage 重读。
+    act(() => reloadAppearanceStore());
+    open();
+    expect(getAppearance().collabSplit).toBe(0.375);
+    expect(percent()).toBe(37.5);
+
+    for (const page of ["故事计划", "世界观"]) {
+      fireEvent.click(screen.getByRole("button", { name: page }));
+      expect(percent()).toBe(37.5);
+    }
+  });
+
+  it("双击分割线：回到默认（最多一半），存下的那一份也回到默认", () => {
+    open();
+    layout(200);
+    drag(100);
+    release();
+    expect(percent()).toBe(37.5);
+
+    fireEvent.doubleClick(handle());
+    expect(getAppearance().collabSplit).toBeNull();
+    expect(dock().className).toContain("max-h-[50%]");
+    expect(dock().style.maxHeight).toBe("");
+    act(() => reloadAppearanceStore());
+    expect(getAppearance().collabSplit).toBeNull();
+  });
+});
