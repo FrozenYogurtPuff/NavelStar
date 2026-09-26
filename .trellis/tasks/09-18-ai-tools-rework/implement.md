@@ -1806,3 +1806,13 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-26 夜续 · `be00871`（fe-swap，从 2c60be2 快进）：作者「右侧上栏中 live mode 放在上面，上下文 放在 下面」（09-23「上下文下方添加 live mode 面板」作废，删线留注）。
   分割线上半下限改为量出来：面板在时 = 上下文卡抬头下沿 + 4px（不预览摊开 144px、预览中 226px 起、面板收起 95px），live 关着照旧 52px。
   门槛 pytest 1629 / verify 4170 / e2e 76 —— GATE=PASS；fe 4 刀全红；CONTROL 重打「改回上下文在上」红 1。
+
+### 09-27 · 并行提议撞「UNIQUE constraint failed: change_item.set_id, change_item.position」，合进 main（`683a031`）
+
+- 作者：「帮我看一下最新一次协作，为什么还会 UNIQUE constraint failed…」，屏幕上「这一轮没有说完：UNIQUE constraint failed: change_item.set_id, change_item.position」。
+- CONTROL 读《从魔法少女开始独断万古》collab（immutable）：round `7c59eaab…`（「帮我分析这一章，建立节拍」）4 次 propose_beat 进了清单（position 0–3），messages_json 是 `[]`；8000 日志无异常（流已 200，走 RUN_ERROR）。
+  根因：`append_item` 先 `SELECT MAX(position)+1` 再 INSERT、不加锁，pydantic-ai 并发执行同一回复里的多个工具调用 → 撞号 → 整轮中断。git 历史里没修过。
+- be 两笔（06d84e7 / 683a031）：`append_item` 一开头 `BEGIN IMMEDIATE`，建清单、读 variant_index / position、插入同一把写锁；DEFERRED 不行（`database is locked`）。
+  4 条测试（已有清单并发 8 条 / 首批并发 8 条 / 同组备选并发 / 入口 AG-UI + FunctionModel 并行 6 条 propose_beat）；栅栏复现、修前 3 次都红。
+- 门槛 @ `683a031`：ruff 0 / mypy 0 / pytest 1633 / verify 4170 / e2e 76 —— GATE=PASS。CONTROL 重打「拿掉锁」红 4（RUN_ERROR 就是作者那句）。等后台空闲 2 分钟后快进，8000 重载。
+- 下一单 be（`order-be-partial-round`）：中断时 round 存 `[]` → 改存已跑出的消息，下一轮 AI 看得见自己提过的。
