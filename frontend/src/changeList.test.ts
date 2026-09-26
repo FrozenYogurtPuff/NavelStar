@@ -17,6 +17,7 @@ import type { Work } from "./types";
 import {
   applyAtOccurrence,
   assess,
+  beatAddShownAfter,
   BEAT_MOVE_PINNED,
   beatMoveNote,
   changeKinds,
@@ -3822,6 +3823,44 @@ describe("稿子那一族 · 新建设定卡", () => {
       existsUntil: null,
     };
     expect(assess(addCardItem({ payload: camel }), cardAddWork()).outcome).toBe("unrecognised");
+  });
+});
+
+/**
+ * 新添一拍「排在谁后面」：**采纳之后它在列表上排在谁后面**（调度员 09-27：前端按正文起点摆，后端不改 `afterId`）。卡上那一格和
+ * live 预览里树上的绿影问的是同一个函数（`beatAddShownAfter`）；采纳写下去的照旧是提议里的 `afterId`。
+ *
+ * `beatWork` 那一章：雨停 [0,9)、未拆的信 [11,35)，第三段 [37,45) 空着。
+ */
+describe("稿子那一族 · 新添节拍 · 排在谁后面按正文位置", () => {
+  const add = (payload: Record<string, unknown>) =>
+    addBeatItem({ payload: { ...(addBeatItem().payload as Record<string, unknown>), ...payload } });
+
+  it("有范围、模型给的 afterId 和正文对不上：卡上那一格摆正文里它前面那一拍；采纳照旧写提议里的 afterId", () => {
+    // 压着第三段（正文最后），模型却说排在雨停后面。
+    const verdict = assess(add({ afterId: "b4" }), beatWork());
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error("应当是 ready 的字段族");
+    expect(verdict.detail.after["afterId"]).toEqual({ label: "排在谁后面", value: "未拆的信" });
+    expect(verdict.apply).toMatchObject({ to: "beatAdd", afterId: "b4" });
+    expect(beatAddShownAfter(beatWork(), "c3", "b4", 37, 45)).toBe("b5");
+  });
+
+  it("有范围、正文里它最靠前：排在这一章最前（null），不管 afterId 指着谁", () => {
+    // 雨停挪到第三段、未拆的信照旧在第二段，第一段空出来给新拍。
+    const book = beatWork({}, { b4: { rangeStart: 37, rangeEnd: 45 } });
+    expect(beatAddShownAfter(book, "c3", "b5", 0, 9)).toBeNull();
+  });
+
+  it("没定范围：排在这一章所有有范围的后面，彼此照 afterId 插进去的那一格", () => {
+    // 未拆的信没定范围：显示是「雨停、未拆的信」（有范围的在前）。
+    const book = beatWork({}, { b5: { rangeStart: null, rangeEnd: null } });
+    // 插在最前（position 最小）：没范围的那几拍里它排第一，前面是有范围的最后一拍雨停——不是「最前」。
+    expect(beatAddShownAfter(book, "c3", null, null, null)).toBe("b4");
+    // 插在未拆的信后面：没范围的那几拍里排在它后面。
+    expect(beatAddShownAfter(book, "c3", "b5", null, null)).toBe("b5");
+    // 插在雨停后面（position 在未拆的信前面）：没范围的那几拍里排第一，前面照样是雨停。
+    expect(beatAddShownAfter(book, "c3", "b4", null, null)).toBe("b4");
   });
 });
 

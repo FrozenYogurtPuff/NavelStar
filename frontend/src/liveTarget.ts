@@ -42,7 +42,7 @@
 
 import type { ChangeItemView } from "./api/writes";
 import type { ChangeApply, ChangeDetail, Fields, StructureLine, StructureUnit, WorkText } from "./changeList";
-import { assess, beatMoveShows, parseApplication, textPlacement } from "./changeList";
+import { assess, beatAddShownAfter, beatMoveShows, parseApplication, textPlacement } from "./changeList";
 import type { PlanPane, SettingView, Surface, WorldPane } from "./types";
 
 /* ==========================================================================
@@ -666,7 +666,19 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
 
     /* ---- 节拍 ---- */
     case "beatAdd":
-      return { from: null, to: { in: "beats", chapterId: apply.chapterId, afterId: apply.afterId } };
+      /*
+        绿影摆在**采纳之后它在列表上的位置**（`beatAddShownAfter`，和卡上「排在谁后面」那一格同一个函数）。~~照提议里的
+        `afterId`~~：章下节拍按正文位置显示（作者 09-27），有范围的新拍采纳完出现在正文起点那一处，模型给的 `afterId` 和它对不上时，
+        预览摆在一处、采纳后出现在另一处（调度员 09-27 定：前端按正文起点摆）。
+      */
+      return {
+        from: null,
+        to: {
+          in: "beats",
+          chapterId: apply.chapterId,
+          afterId: beatAddShownAfter(work, apply.chapterId, apply.afterId, apply.rangeStart, apply.rangeEnd),
+        },
+      };
     case "beatRemove": {
       const now = work.beat(apply.id);
       if (now === undefined) return null;

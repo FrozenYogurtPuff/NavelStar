@@ -14,7 +14,7 @@ import {
   type ManuscriptNow,
   type Structure,
 } from "./manuscriptStructure";
-import { chapterSiblings, normalizeChapterTitle, planSiblings, timeSiblings, UNNAMED_CHAPTER } from "./model";
+import { beatsInTextOrder, chapterSiblings, normalizeChapterTitle, planSiblings, timeSiblings, UNNAMED_CHAPTER } from "./model";
 import type {
   Chapter,
   Concept,
@@ -3581,10 +3581,14 @@ function assessBeatAdd(
   const text = work.chapters[chapterId];
   // 五行的顺序就是屏幕上的：节拍名、范围、排在谁后面、颜色、跟着正文长（§2 表第 7 行）。
   // 「在哪一章」不在这里——它是卡上那一行标题的后半截（见 `beatAddSubject`）。
+  //
+  // 「排在谁后面」摆的是**采纳之后它在列表上排在谁后面**（`beatAddShownAfter`），~~不是提议里那个 `afterId`~~：章下节拍按正文
+  // 位置显示（作者 09-27），有范围的新拍落在哪儿由范围说了算，模型给的 `afterId` 和它对不上时，照摆 `afterId` 就是卡上说一处、
+  // 树上预览画一处、采纳完又出现在第三处（调度员 09-27 定：按正文起点摆）。采纳写下去的照旧是提议里的 `afterId`（见下面 `apply`）。
   const fields = {
     title,
     range: rangeFace(text, range),
-    afterId: after.value,
+    afterId: beatAddShownAfter(work, chapterId, after.value, range.rangeStart, range.rangeEnd),
     color,
     tailFollowing,
   };
@@ -3612,6 +3616,44 @@ function assessBeatAdd(
     color,
     tailFollowing,
   });
+}
+
+/**
+ * 新添的这一拍**采纳之后在列表上排在谁后面**（`null` = 这一章最前）。卡上「排在谁后面」那一格、live 预览里树上那一行绿影
+ * （`liveTarget.ts` 的 `slotsOf`）都问它，两处不各算一份。
+ *
+ * 章下节拍按正文里的起点排（`beatsInTextOrder`，作者 2026-09-27）：**把新拍和这一章现有的节拍放在一起过一遍同一个函数**，排出来
+ * 它前面是谁就是谁——
+ *
+ * - 有范围的：落在起点比它早的最后一拍后面，和模型给的 `afterId` 无关（调度员 09-27 定：前端按正文起点摆，后端不改 `afterId`）；
+ * - 没定范围的：排在这一章所有有范围的后面、彼此照 `position`。它的 `position` 是采纳时照 `afterId` 插进去的那一格（`afterId`
+ *   那一拍后面、下一拍前面），所以这里给它 `afterId` 那一拍的号 + 0.5。
+ *
+ * 章不在（判定层当 `missing`）就原样交回 `afterId`。
+ */
+export function beatAddShownAfter(
+  work: WorkText,
+  chapterId: string,
+  afterId: string | null,
+  rangeStart: number | null,
+  rangeEnd: number | null,
+): string | null {
+  const chapter = work.chapter(chapterId);
+  if (chapter === undefined) return afterId;
+  const spanOf = (start: number | null, end: number | null) => (start === null || end === null ? null : { start, end });
+  // `ChapterNow.beats` 是照 `position` 排好的一串 id，下标就是次序。
+  const rows = chapter.beats.flatMap((id, position) => {
+    const beat = work.beat(id);
+    return beat === undefined ? [] : [{ id, position, range: spanOf(beat.rangeStart, beat.rangeEnd) }];
+  });
+  const born = {
+    id: null,
+    position: (afterId === null ? -1 : chapter.beats.indexOf(afterId)) + 0.5,
+    range: spanOf(rangeStart, rangeEnd),
+  };
+  const shown = beatsInTextOrder([...rows, born]);
+  const at = shown.indexOf(born);
+  return at <= 0 ? null : shown[at - 1].id;
 }
 
 /**
