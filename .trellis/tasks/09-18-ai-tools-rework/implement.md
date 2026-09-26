@@ -1751,3 +1751,11 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 门槛 @ `cf2ed1b`：ruff 0 / mypy 0 / pytest 1617 / verify 143 文件 4114 条 / e2e 76 —— GATE=PASS。
 - CONTROL 一刀：「！」「？」不算句末（只认句号）→ **0 红**，代码对、缺测试，派 fe 补一条。
 - 补测试 `c6bbfe7`（fe-peek-punct，从 4331bf2 开，快进）：前一句以「！」「？」收尾时照样从改动那一句的句首起。CONTROL 那一刀重打红 2；门槛 @ `c6bbfe7`：ruff 0 / mypy 0 / pytest 1617 / verify 4116 / e2e 76 —— GATE=PASS。
+
+### 09-26 · 新建作品时输入的名字写进作品标题，合进 main（`b007259`）
+
+- 作者：「点击新建作品，输入作品名后，作品名没应用」。根因：`create_package_route` 只把名字当文件夹名，`create_package` 不带 seed 时标题写「未命名」——从 5093d4d 起就这样，不是回退。
+- be（Claude，09-26 /clear 后重挂 `nsr-be`）一笔：seed 带 `{"title": body.name.strip()}`；文件夹名照旧（首尾空白保留，标题去掉，和顶栏改名一致）。前端没动（顶栏、书架都读作品标题）。
+  隔离临时后端真跑：新建 → 选中 → `GET /work` 标题即输入的名字。已建好的书不回改（作者那本已手动改过）。
+- 门槛 @ `b007259`：ruff 0 / mypy 0 / pytest 1619 / verify 4116 / e2e 76 —— GATE=PASS。CONTROL 重打 be 的一刀（seed 改回不带标题）红 2。快进后 8000 同秒重载，书自动重开。
+- 顺带澄清：8000 日志里 230 次 `POST /agent/chat 400` 是前端 `probeModel` 的探测（配了模型时空请求体按设计回 400），不是对话失败；新章的 thread 404 是还没有过一轮。
