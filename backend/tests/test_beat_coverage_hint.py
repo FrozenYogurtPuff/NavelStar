@@ -110,3 +110,10 @@ def test_read_chapter_says_which_paragraphs_existing_beats_leave_open(tmp_path: 
     assert read["beat_coverage"] == "已有节拍盖到第 1 段；第 2–3 段还空着，没有归进任何节拍。"
     empty = _book(tmp_path / "empty", [])
     assert asyncio.run(agent_module.read_chapter_tool(_ctx(empty), "c1"))["beat_coverage"] is None
+
+
+def test_no_reminder_when_no_beat_in_the_chapter_has_a_range_left(tmp_path: Path) -> None:
+    # 删掉这一章唯一标了范围的节拍：那是把节拍清空，不是划出了空隙，不提醒。
+    ctx = _ctx(_book(tmp_path, [{"id": "k1", "title": "开场", "range": {"start": 0, "end": 3}}]))
+    removed = agent_module.propose_beat_tool(ctx, "remove", "k1", None, None, None, None, None, None, "重划")
+    assert removed["message"] == "已记入清单第 1 条"
