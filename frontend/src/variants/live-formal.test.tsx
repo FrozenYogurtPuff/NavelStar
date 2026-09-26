@@ -217,7 +217,21 @@ function describeCard(id: string, setId: string): ChangeItemView {
 }
 
 const editor = () => screen.getByRole("textbox", { name: "章节正文" });
-const selected = () => window.getSelection()?.toString() ?? "";
+/**
+ * 正式页面上罩着的那一截（`data-formal-landing` 那一层，「起:止」）落在正文里是哪几个字。量矩形 jsdom 做不到，那一层照样挂着、
+ * 带着范围——范围对不对这里问，画出来的样子截图里看。
+ */
+const landed = (session: () => Session) => {
+  const range = document.querySelector("[data-formal-landing]")?.getAttribute("data-formal-landing") ?? null;
+  if (range === null) return null;
+  const [from, to] = range.split(":").map(Number);
+  return (session().drafts["c3"] ?? "").slice(from, to);
+};
+/** 作者的选区没被动过：原生选区是空的、会话上也没有一份（底栏引用条不冒出来）。 */
+const selectionUntouched = (session: () => Session) => {
+  expect(window.getSelection()?.toString() ?? "").toBe("");
+  expect(session().selection).toBeNull();
+};
 
 describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
   it("正文类：胶囊上 ✓ → 创作页那一章的正式编辑器（不画预览 diff、不锁）、改完的那一截被选中；胶囊还在、仍 2/3；按 › 接着看下一条的预览", async () => {
@@ -245,7 +259,9 @@ describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
       改动落点：改完之后**真改了的那几个字**被选中（采纳记录里的前后两版掐掉了没变的头尾：「浆色也对不上」→「浆色怎么也仿不出来」
       记的是「也对不上」→「怎么也仿不出来」）。真浏览器里还会滚进视野，jsdom 不排版量不到，截图里看。
     */
-    await waitFor(() => expect(selected()).toBe("怎么也仿不出来"));
+    await waitFor(() => expect(landed(session)).toBe("怎么也仿不出来"));
+    // 只罩一层、滚进视野，不替作者选东西（~~选中那一截~~：那会变成作者的选区，下一句话当上下文带出去）。
+    selectionUntouched(session);
     // live 不退出：胶囊还在，停在这一条上。
     expect(position()).toBe("2/3");
     expect(within(capsule()).getByText("已应用")).toBeInTheDocument();
@@ -253,6 +269,7 @@ describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
     expect(position()).toBe("3/3");
     expect(session().liveFormalPlace).toBeNull();
+    expect(document.querySelector("[data-formal-landing]")).toBeNull();
     expect(session().liveTarget?.itemId).toBe("c");
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
   });
@@ -265,8 +282,12 @@ describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(session().liveFormalPlace).toMatchObject({ page: "write", chapterId: "c3" }));
     expect(screen.queryByLabelText("正文预览")).toBeNull();
-    await waitFor(() => expect(selected()).toBe("雨气浸透了半边"));
+    await waitFor(() => expect(landed(session)).toBe("雨气浸透了半边"));
+    selectionUntouched(session);
     expect(position()).toBe("1/3");
+    // 正式页面不锁：作者接着改字，改完那一截的位置就对不上了——那一层撤掉，不罩在错的字上。
+    act(() => session().setDraftText("c3", `补一句。${session().drafts["c3"] ?? ""}`));
+    await waitFor(() => expect(document.querySelector("[data-formal-landing]")).toBeNull());
   });
 
   it("设定卡类：切到世界观页那张卡，卡上是采纳之后的描述、不画 diff", async () => {
@@ -319,6 +340,6 @@ describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
     await waitFor(() => expect(position()).toBe("2/3"));
     expect(session().liveFormalPlace).toMatchObject({ page: "write", chapterId: "c3" });
     expect(screen.queryByLabelText("正文预览")).toBeNull();
-    await waitFor(() => expect(selected()).toBe("怎么也仿不出来"));
+    await waitFor(() => expect(landed(session)).toBe("怎么也仿不出来"));
   });
 });

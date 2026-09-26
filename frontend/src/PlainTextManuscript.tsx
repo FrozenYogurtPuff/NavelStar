@@ -329,6 +329,16 @@ type PlainTextManuscriptProps = {
   writingTarget?: WritingTarget | null;
   onWritingTargetHandled?: () => void;
   reveal?: ManuscriptReveal | null;
+  /**
+   * live 里 ✓ 写成之后切到正式页面时，**改完的那一截**在哪（作者 2026-09-26：「应该将当前页切换到最近审批确认的这个条目的正式
+   * 页面」）：滚进视野、罩一层淡黄，**不动选区**。
+   *
+   * ~~走 `reveal`（选中那一截）~~：选中就是作者的选区——底栏引用条当场冒出那几个字，走开到下一条还挂着，下一句话会把它当「当前
+   * 选区」一起带给 AI（真浏览器截图里看到的）。落点只是给作者看一眼，不该替他选东西。
+   *
+   * 作者在这一页上一动字，偏移就对不上了：那一层随即撤掉（量的时候比对这一号到来那一刻的正文）。
+   */
+  landing?: ManuscriptReveal | null;
   /*
    * ~~`openPanelToken`：「在当前位置打开协作卡」的一次性请求。形状照 `resetSelectionToken`：
    * **变一次就做一次**，不是一份「卡该开着」的状态——卡开着没开着仍然是这一层自己的事（作者
@@ -557,6 +567,7 @@ export function PlainTextManuscript({
   onInitialBeatSelectionCancel,
   writingTarget = null,
   reveal = null,
+  landing = null,
   onWritingTargetHandled,
   readOnly = false,
 }: PlainTextManuscriptProps) {
@@ -611,6 +622,10 @@ export function PlainTextManuscript({
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
   const [selectionVisuals, setSelectionVisuals] = useState<readonly RelativeRect[]>([]);
+  /** 正式页面上改完的那一截（`landing`）：范围和量到的矩形。`null` = 没有，或者作者动过字、对不上了。 */
+  const [landingVisual, setLandingVisual] = useState<{ from: number; to: number; rects: readonly RelativeRect[] } | null>(null);
+  /** 这一号 `landing` 到来那一刻的正文：之后量的时候正文不是它了（作者动过字），那一层就撤掉。 */
+  const landingBaseRef = useRef<{ requestId: number; text: string } | null>(null);
   const savedSelectionRef = useRef<{
     chapterKey: string;
     text: string;
@@ -671,9 +686,26 @@ export function PlainTextManuscript({
     if (editor === null || scroll === null) {
       setBeatVisuals([]);
       setLiveVisuals([]);
+      setLandingVisual(null);
       return;
     }
     const rawText = normalizeEditorText(editor);
+    // 正式页面上改完的那一截（`landing`）：和候选那一层同一趟量。
+    if (landing === null) {
+      landingBaseRef.current = null;
+      setLandingVisual(null);
+    } else {
+      if (landingBaseRef.current?.requestId !== landing.requestId) {
+        landingBaseRef.current = { requestId: landing.requestId, text: rawText };
+      }
+      if (landingBaseRef.current.text !== rawText) {
+        setLandingVisual(null);
+      } else {
+        const from = clamp(Math.min(landing.start, landing.end), 0, rawText.length);
+        const to = clamp(Math.max(landing.start, landing.end), from, rawText.length);
+        setLandingVisual({ from, to, rects: rangeRects(editor, scroll, from, to) });
+      }
+    }
     const paragraphs = manuscriptParagraphRanges(rawText);
     const scrollRect = scroll.getBoundingClientRect();
     const editorRect = editor.getBoundingClientRect();
@@ -759,7 +791,7 @@ export function PlainTextManuscript({
     }
     setLiveVisuals(nextLive);
     measureSelectionVisuals();
-  }, [beatBands, liveBands, measureSelectionVisuals]);
+  }, [beatBands, liveBands, landing, measureSelectionVisuals]);
 
   const syncSelection = useCallback(() => {
     // 组合期间不报选区。守在这里而不是在每个调用点：`onInput`、`onKeyUp`（组合中每敲
@@ -943,6 +975,35 @@ export function PlainTextManuscript({
       );
     }
   }, [reveal]);
+
+  /**
+   * 正式页面上改完的那一截：每一号滚一次，只在看不见的时候滚（同 `reveal` 那一段的口径），**不碰选区**。
+   */
+  const handledLandingRef = useRef<number | null>(null);
+  useEffect(() => {
+    if (landing === null || handledLandingRef.current === landing.requestId) return;
+    const editor = editorRef.current;
+    const scroll = scrollRef.current;
+    if (editor === null || scroll === null) return;
+    handledLandingRef.current = landing.requestId;
+    const rawText = normalizeEditorText(editor);
+    const from = clamp(Math.min(landing.start, landing.end), 0, rawText.length);
+    const to = clamp(Math.max(landing.start, landing.end), from, rawText.length);
+    const startPoint = domPointAtOffset(editor, from);
+    const endPoint = domPointAtOffset(editor, to);
+    const range = document.createRange();
+    try {
+      range.setStart(startPoint.node, startPoint.offset);
+      range.setEnd(endPoint.node, endPoint.offset);
+    } catch {
+      return;
+    }
+    const rect = range.getBoundingClientRect();
+    const scrollRect = scroll.getBoundingClientRect();
+    if (rect.height > 0 && (rect.top < scrollRect.top || rect.bottom > scrollRect.bottom)) {
+      scroll.scrollTop = Math.max(0, rect.top - scrollRect.top + scroll.scrollTop - 72);
+    }
+  }, [landing]);
 
   useEffect(() => {
     const onResize = () => {
@@ -1776,6 +1837,25 @@ export function PlainTextManuscript({
         - `z-[5]` 在真实色带（3）和节拍标签（4）之上——它说的是「此刻在看的是这一条」。
           标签仍然点得着（这一层不吃指针）。
       */}
+      {landingVisual !== null && (
+        /*
+          正式页面上改完的那一截（`landing`）：一层淡黄，颜色同选区（`index.css` 的 `::selection`），读起来就是「指着这儿」，
+          但它不是选区。在选区那一层底下。量不到矩形（jsdom、字还没排完）时照样挂着这一格，只是一块都不画。
+        */
+        <div
+          data-formal-landing={`${landingVisual.from}:${landingVisual.to}`}
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 z-[5]"
+        >
+          {landingVisual.rects.map((rect, index) => (
+            <div
+              key={`landing-${index}`}
+              className="absolute rounded-[3px] bg-[#f4dba4]/80"
+              style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }}
+            />
+          ))}
+        </div>
+      )}
       {selectionVisuals.length > 0 && (
         <div data-selection-overlay aria-hidden="true" className="pointer-events-none absolute inset-0 z-[6]">
           {selectionVisuals.map((rect, index) => (
