@@ -265,6 +265,21 @@ def test_unnumbered_line_held_by_length_is_listed_in_preview_and_can_be_promoted
     assert promoted["rejected"] == []
 
 
+def test_lines_held_by_length_do_not_vote_on_the_books_heading_style():
+    # 太长的行只是为了让作者看得见，不算进「全书用的是哪种写法」：
+    # 一句 60 字以外、以「第一章」开头的正文，不能让全书的纯数字标题被当成「本书已采用第N章写法」的正文；
+    long_prose = "第一章" + "那" * 60
+    numbered = split_manuscript(f"1 入司\n内容一\n{long_prose}\n2 点卯\n内容二\n3 夜巡\n内容三")
+    assert [c["title"] for c in numbered["chapters"]] == ["入司", "点卯", "夜巡"]
+    # 一行太长的「十三……」也不能替两行不带分隔的「十一入司」「十二点卯」凑够三次。
+    compact = split_manuscript(f"十一入司\n内容一\n十二点卯\n内容二\n十三{'长' * 40}\n内容三")
+    assert compact["chapters"][0]["title"] == "未命名"
+    assert [row["reason"] for row in compact["rejected"]][:2] == [
+        "这种写法全书只出现 2 次，不像本书的章节写法",
+        "这种写法全书只出现 2 次，不像本书的章节写法",
+    ]
+
+
 def test_txt_split_does_not_import_preamble_as_first_chapter():
     result = _mixed_txt_fixture_result()
     assert result["chapters"][0]["line"] == 4
