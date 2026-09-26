@@ -1841,3 +1841,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - CONTROL 定：节拍先后一律以正文为准——选择器、叙事次序也换（`order-fe-beat-order2`，先查真书有没有会翻的登场 / 退场）；beat.move 只对没范围的节拍开放（前端预览不画挪动影子 + 卡上说明；后端 `order-be-beat-move` 拒有范围的 move）。
 - 09-27 续 · `f2b87c5`（be-beat-move 1eb6bf8 cherry-pick 到 e03c225）：`propose_beat` move 碰到有范围的节拍直接拒（「这个节拍标了正文范围，先后按它在正文里的位置排，挪动不会改变先后；要调先后，用 set_range 改它的范围。」），没范围的照旧；三处说明跟着改。
   清单里指向有范围节拍的老 beat.move 采纳不出错（只改 position，界面看不出，前端卡上说明）。门槛 pytest 1655 / verify 4189 / e2e 77 —— GATE=PASS；CONTROL 重打「拿掉有范围就拒」红 1。等空闲 2 分钟后快进，8000 重载。
+- 09-27 续 · `a47564b`（fe-beat-order2 四笔 cherry-pick 到 2bd5944）：选择树（pickers.ts）、叙事次序（buildNarrativeOrder）、时间线叙事轴章下节拍的列都用 `beatsInTextOrder`；有范围节拍的 beat.move 预览不画挪动影子、卡上常驻「这一拍按正文位置排，挪动不会改变它显示的位置；要调先后请改范围」（`beatMoveShows` 一处判）。
+  真书副本：只《从魔法少女开始独断万古》「我等这一刻，望眼欲穿」一章 4 拍 position 与正文相反（就是 09-26 中断那一轮 after_id 全空的产物），无引用、无判断翻转。fe 更正：叙事次序不管登场 / 退场（那挂在时间点上），管正文引用盖不盖得住光标处、叙事轴落点、编年引用先后。
+  门槛 pytest 1655 / verify 4199 / e2e 77 —— GATE=PASS；CONTROL 一刀「选择树改回按 position」红 1。
+  待派：有范围的 beat.add 预览绿影照 afterId 摆，采纳后按正文位置显示——CONTROL 定前端绿影按正文起点摆。
+- 09-27 巡检误推：patrol v5 的 `_queued_count` 取项目目录最新 jsonl（常是 CONTROL 自己的会话）、enqueue / dequeue 都算一单，给 fe 推了一句假的「队列里还排着 1 单」；已告诉 fe 忽略。改读 fe 自己的会话后账仍对不上（enqueue 47 / dequeue 21 / remove 23），**停用自动推**，停住一律只报。
