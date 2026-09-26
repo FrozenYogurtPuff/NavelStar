@@ -256,6 +256,12 @@ export type LiveShot = {
  * 为什么、以及为什么还留着，写在 `VariantAWrite` 的 `useCollabReveal` 头上。
  */
 /**
+ * live 里按 ✓ 写成之后，正文那一族在正式页面上要选中、滚进视野的那一截（改完之后的新字在整章里的位置）。一次性请求，带号，
+ * 形状照 `WritingTarget`：消费者记住吃过哪一号。
+ */
+export type FormalLanding = { chapterId: string; start: number; end: number; requestId: number };
+
+/**
  * 一句拟好的话（`PendingAskTarget`）那一轮的结局：发出去、那一轮跑完是 `ok`；没发出去（写入没存上）或者那一轮失败是
  * `ok: false`，`why` 是给作者看的那半句。live 面板多选「✎」逐条发、前一轮回完才发下一轮，靠它知道「回完了没有、成没成」。
  */

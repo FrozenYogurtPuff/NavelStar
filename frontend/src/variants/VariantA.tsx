@@ -1515,7 +1515,8 @@ function PlanWorkbench() {
    * live 正看着的那一条要开哪一篇单编（章纲 / 卷纲修改，提议卡 fe-newkinds）；`null` = 这一条不是纲。`liveTarget.ts` 的落点说了
    * 「想开哪一篇」，开不开在这里定（作者这一次 live 里缩小过就不开，`session.liveOutlineOverview`）。
    */
-  const livePlace = session.liveTarget?.place;
+  // ✓ 写成之后的正式页面（`liveFormalPlace`）照样开着那一篇，只是不画 diff——那一篇就是采纳后的正式章纲 / 卷纲。
+  const livePlace = session.liveTarget?.place ?? session.liveFormalPlace ?? undefined;
   const liveOutlineKey =
     livePlace !== undefined && livePlace.page === "plan" && livePlace.planPane === "volumes" && livePlace.outline !== null
       ? outlineDocumentKey(livePlace.outline.scope, livePlace.outline.id)

@@ -5232,6 +5232,21 @@ export function WriteSurface() {
    * 一次性请求，带号；这一屏记着吃过哪一号。**起点是挂上来那一刻会话上的那一号**：作者在故事
    * 计划页上按过 ×，走回创作页不该再清一遍（那时正文里本来就没有选区），更不该回放一次滚动。
    */
+  /*
+    live 里按 ✓ 写成之后切到正式页面（作者 2026-09-26）：把改完之后的那一截选中、滚进视野，走的是同一条 `showMatch`。
+    **从 0 起算，不从挂上来那一刻的那一号起**：切过去常常就是从别的页换到这一页，这一屏正是带着这一号挂上来的；不吃就等于没切。
+    回放旧的那一下由会话管——正式页面一收（光标走开），那一号就清掉。
+  */
+  const handledFormalLandingRef = useRef(0);
+  useEffect(() => {
+    const landing = session.formalLanding;
+    if (landing === null || landing.requestId === handledFormalLandingRef.current) return;
+    if (chapter === null || landing.chapterId !== chapter.id) return;
+    handledFormalLandingRef.current = landing.requestId;
+    showMatch({ start: landing.start, end: landing.end });
+    // 只跟着请求和这一章走。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session.formalLanding, chapter?.id]);
   const handledSelectionRequestRef = useRef(session.selectionRequest?.requestId ?? 0);
   useEffect(() => {
     const request = session.selectionRequest;

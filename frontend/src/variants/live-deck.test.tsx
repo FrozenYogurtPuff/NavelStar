@@ -224,7 +224,7 @@ async function threeCards() {
 }
 
 describe("live 预览 · 这一次的队列：进入时算一次，处理过的留在原位", () => {
-  it("两轮共三条：点第二张 → 2/3；胶囊上应用 → 仍 2/3、画淡一档、侧栏那张变已采纳；前进 3/3 以新正文为底", async () => {
+  it("两轮共三条：点第二张 → 2/3；胶囊上应用 → 仍 2/3、切到正式页面、侧栏那张变已采纳；前进 3/3 以新正文为底；退回 2/3 画淡一档", async () => {
     stub(threeInTwoRounds());
     const session = open();
     await threeCards();
@@ -240,14 +240,16 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     // 变异点：应用之后离队 / 总数减一——这里会是 2/2 或者光标跳走。
     expect(position()).toBe("2/3");
     expect(within(capsule()).getByText("已应用")).toBeInTheDocument();
-    // 正文上方那一句也跟着换：「还没有采纳」这时候是反话。
-    expect(screen.getByText("这一条已经采纳了")).toBeInTheDocument();
-    expect(screen.queryByText("这是提议改完之后的样子")).toBeNull();
-    // 画的是它自己记下的前后两版，淡一档；照样锁着（画的是预览，不是编辑器）。
-    expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).not.toBeNull();
-    // 划掉的是它自己改掉的那几个字（逐字比：「对」「上」两截），不是别处。
-    expect(struck().join("")).toBe("对上");
-    expect(session().liveLocked).toBe(true);
+    /*
+      ~~正文上方那一句换成「这一条已经采纳了」、画它自己记下的前后两版（淡一档）、照样锁着~~——作者 2026-09-26：「live mode中点击✓后，
+      应该将当前页切换到最近审批确认的这个条目的正式页面」。胶囊上 ✓ 写成之后，主界面是**正式页面**：真的编辑器、改完之后的字、
+      不画 diff、不锁。淡一档那一份退到「走开再回来看它」的时候（本条最后）。
+    */
+    expect(screen.queryByLabelText("正文预览")).toBeNull();
+    expect(screen.queryByText("这一条已经采纳了")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "章节正文" })).toHaveTextContent("浆色怎么也仿不出来");
+    expect(session().liveLocked).toBe(false);
+    expect(session().liveFormalPlace).toMatchObject({ page: "write", chapterId: "c3" });
     // 应用过的那一条，胶囊上不再给「应用」「放弃」。
     expect(within(capsule()).queryByRole("button", { name: "应用" })).toBeNull();
     expect(within(capsule()).queryByRole("button", { name: "放弃" })).toBeNull();
@@ -266,10 +268,18 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(struck().join("")).not.toMatch(/[对仿出来怎么]/);
     expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).toBeNull();
 
-    // 往回退，第 2 条照旧是淡的那一份。
+    // 往回退：第 2 条画淡的那一份（正式页面只在刚按完 ✓ 那一下；走开再回来看它，就是「已应用」的样子）。
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     expect(position()).toBe("2/3");
+    // 正文上方那一句也跟着换：「还没有采纳」这时候是反话。
+    expect(screen.getByText("这一条已经采纳了")).toBeInTheDocument();
+    expect(screen.queryByText("这是提议改完之后的样子")).toBeNull();
+    // 画的是它自己记下的前后两版，淡一档；照样锁着（画的是预览，不是编辑器）。
     expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).not.toBeNull();
+    // 划掉的是它自己改掉的那几个字（逐字比：「对」「上」两截），不是别处。
+    expect(struck().join("")).toBe("对上");
+    expect(session().liveLocked).toBe(true);
+    expect(session().liveFormalPlace).toBeNull();
   });
 
   it("前进经过已处理的那一条；应用排在后面的一条之后，前面那条也以新正文为底", async () => {

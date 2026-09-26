@@ -133,7 +133,7 @@ import {
   withTimeOrderApplied,
   type StoryTime,
 } from "./model";
-import type { LiveApplied, LiveFace, LiveTarget } from "./liveTarget";
+import type { LiveApplied, LiveFace, LivePlace, LiveTarget } from "./liveTarget";
 import { sectionOf, type LiveSection } from "./liveScrubber";
 import type { CardStatus } from "./statusWords";
 import type { LiveLayer } from "./liveShadow";
@@ -185,6 +185,7 @@ import type {
   NarrativeSpan,
   OutlineTarget,
   AskOutcome,
+  FormalLanding,
   PendingAskTarget,
   PlanNode,
   PlanPane,
@@ -329,8 +330,20 @@ export type Session = {
    * **它就是 `liveIsLocked(live)`，全仓只有这一个判据**（`liveMode.ts` 抬头写了为什么
    * 锁不另立一个状态：两份说法迟早分家，分家的结果是「画着 diff 却能打字」或者「什么
    * 都没画却改不了字」）。各处写入口读它，自己不再算第二遍「是不是只读」。
+   *
+   * 唯一的例外跟着「什么都没画」走：✓ 写成之后光标停在那一条的正式页面上（`liveFormalPlace`）时一笔 diff 都不画，也就不锁。
    */
   liveLocked: boolean;
+  /**
+   * ✓ 写成之后正显示的那一条的**正式页面**在哪（作者 2026-09-26：「live mode中点击✓后，应该将当前页切换到最近审批确认的这个
+   * 条目的正式页面」）；没在显示是 `null`。这时候光标停在它身上，但 `liveTarget` / `changePreview` / `liveLayers` 都是空的——主界面
+   * 就是改完之后真的那一处。光标一走开（›、‹、点面板上一行）就回到普通的预览。
+   *
+   * 读它的只有「要按落点开东西」的那几处（章纲 / 卷纲的单编）：画 diff 的地方读 `liveTarget`，这时候什么都不画。
+   */
+  liveFormalPlace: LivePlace | null;
+  /** 正文那一族切到正式页面时，要选中、滚进视野的那一截（`FormalLanding`）。创作页正文吃掉它。 */
+  formalLanding: FormalLanding | null;
   /**
    * 胶囊上那一格：第 `at` / `total` 处。`null` = 这一轮还没有可看的。
    *
@@ -1820,6 +1833,165 @@ function SessionState({
   const liveFiredRef = useRef<Set<string>>(new Set());
   const changePreviewSequenceRef = useRef(0);
   /**
+   * 带作者去一条落点那一处：换页、落格、选中那一章 / 那个节点 / 那张卡。live 亮一条时的「跳过去」（`reveal` 效果）走它；
+   * ✓ 写成之后切到那一条的正式页面（`showLiveFormal`，作者 2026-09-26）也走它——同一个落点只有一种去法。
+   */
+  const landAt = (place: LivePlace) => {
+    /*
+      故事计划页那棵树（L5）。次序同创作页那一支：**先把压在合并器里的字发出去**，
+      再落格子，最后才换页。
+
+      `nodeId` 为 `null` = 这一条不动作者当前选中的那一个（新添那一类，对象还不在书
+      里）——同 `place.chapterId` 那一段。选中一个节点时**连着把上一层也落准**：中间
+      那一条链画的是 `planFocusId` 那一层的孩子，不落的话作者被带到计划页、左栏的影子
+      画着，中间那条链却还停在别的一层上。
+
+      时间轴那一格（`planPane: "timeline"`）走同一支的另一半（L6）：`timeNodeId` 为
+      `null` 是「不动作者当前选中的那一个」（新添一个时刻，对象还不在书里），同
+      `nodeId` 那一句。
+    */
+    if (place.page === "plan") {
+      queue.flush();
+      if (place.planPane === "timeline") {
+        if (place.timeNodeId !== null) setTimeNodeId(place.timeNodeId);
+        setPlanPane("timeline");
+        setSurface("plan");
+        return;
+      }
+      if (place.planPane === "volumes") {
+        // 大纲那一格（提议卡 fe-newkinds）：卷那几类画在快速道上；章纲 / 卷纲要开的那一篇单编由那一格自己读 `liveTarget`
+        // 决定开不开（作者这一次 live 里缩小过就不再拽回去）。
+        setPlanPane("volumes");
+        setSurface("plan");
+        return;
+      }
+      // `lineId` 为 `null` = 不动作者当前选中的那条线（新添一条线，对象还不在书里），同 `nodeId` 那一句。
+      if (place.lineId !== null) setLineId(place.lineId);
+      if (place.nodeId !== null) {
+        setPlanFocusId(nodeById(planWork, place.nodeId)?.parentId ?? null);
+        setNodeId(place.nodeId);
+      }
+      setPlanPane("tree");
+      setSurface("plan");
+      return;
+    }
+    /*
+      世界观页（L7）。落格的次序照前两页那一套。
+
+      **时刻那一格落的是提议说的那一刻，不是作者现在停的那一刻**（`LivePlace` 上那
+      一段，判定 Q5）：一张卡的描述改的是「t3 那一版」，跳过去还停在此刻，作者对着的
+      就是另一版的字，而屏幕上写着这是那条提议。`undefined` 是「这一条不指定时刻，
+      别动作者停的地方」，和 `null`（初始那一份）是两回事，所以用 `in` 判。
+
+      设置框里的守则（`page === "settings"`）还差一个「打开设置并落到某一栏」的会话
+      入口，下一步补；这里先照旧不跳。
+    */
+    if (place.page === "world") {
+      queue.flush();
+      setWorldPane(place.worldPane);
+      if (place.worldPane === "setting") {
+        setSettingView(place.settingView);
+        if (place.conceptId !== null) setConceptId(place.conceptId);
+        if (place.relationId !== null) setRelationId(place.relationId);
+        if ("worldTimeId" in place && place.worldTimeId !== undefined) {
+          setWorldTimeId(place.worldTimeId);
+        }
+      } else if (place.materialId !== null) {
+        setMaterialId(place.materialId);
+      }
+      setSurface("world");
+      return;
+    }
+    /*
+      设置框里的写作守则（L7）。**不换 `surface`**：设置框不算一个页面（prd）——它
+      portal 到 body、盖在当前那一页上面，跳过去 = 打开它并落到这一栏；框关掉之后
+      作者还停在原来那一页。
+    */
+    if (place.page === "settings") {
+      queue.flush();
+      setSettingsCategory(place.category);
+      return;
+    }
+    if (place.page !== "write") return;
+    /*
+      次序照 `openWritingAt` 那一套，理由一字未改：先把压在合并器里作者刚敲的那几个
+      字发出去（正文那块马上要被整块换掉），再跳章，最后才把作者带到创作页上——
+      这一句就是「跨页面落点」，提议改完的样子在正文上，作者得被带到有正文的那一页。
+    */
+    queue.flush();
+    // `chapterId` 为 null = 这一条不动作者当前选中的那一章（新添一章那几类，
+    // 对象还不在书里）——见 `LivePlace`。
+    if (place.chapterId !== null && place.chapterId !== chapterId) {
+      goToChapter(place.chapterId);
+      setParagraph(null);
+      // 换了章：上一章那一拍在这一章里不成立，收掉。
+      setBeatId(null);
+      liveBeatRef.current = null;
+    }
+    /*
+      节拍那几类要把那一拍选中，树上那一行和正文色带才指着同一处。
+
+      **不指名的那几类什么都不做**，不是 `setBeatId(null)`：作者自己在树上选着一拍
+      的时候点开一条改章名，那一下会把他的选择顺手清掉——和这个功能无关的一件事。
+      live 自己选的那一个记在 `liveBeatRef` 里，收摊时按它收（见上面）。
+    */
+    if (place.beatId !== null) {
+      setBeatId(place.beatId);
+      liveBeatRef.current = place.beatId;
+    }
+    setSurface("write");
+  };
+
+  /** 队列里某一条亮着时的落点；画不出来（`target` 是 `null`）或者不在队里是 `null`。 */
+  const liveSlotPlace = (itemId: string): LivePlace | null =>
+    liveRef.current.queue.find((one) => one.itemId === itemId)?.target?.target.place ?? null;
+  /**
+   * 作者在 live 里按了 ✓（胶囊、面板、多选批量）的那一条：**写成之后**切到它的正式页面（作者 2026-09-26：「live mode中点击✓后，
+   * 应该将当前页切换到最近审批确认的这个条目的正式页面」）。写成 = 面板报上来它已采纳（`noteProposalSettled`）；没写成、停下的
+   * 那一条永远报不上来，也就不切——卡上照旧说为什么。
+   *
+   * 只记最近按的那一条：先按 A、没写成，再按 B，写成的是 B 就切到 B；A 后来从别处被采纳也不再切过去。
+   */
+  const liveFormalWantRef = useRef<{ itemId: string; place: LivePlace | null } | null>(null);
+  const wantLiveFormal = (itemId: string, place: LivePlace | null = liveSlotPlace(itemId)) => {
+    const slot = liveRef.current.queue.find((one) => one.itemId === itemId);
+    // 批量那一路报「走完了」时，最后那一条多半已经报过采纳了：当场切。
+    if (slot?.outcome === "adopted") {
+      showLiveFormal(itemId, place);
+      return;
+    }
+    liveFormalWantRef.current = { itemId, place };
+  };
+  /**
+   * 切到那一条的正式页面：光标挪到它身上（不在的话，同 `liveJump`）、带作者去它那一处（`landAt`，落点同它亮着时那一处），这一处
+   * 不画 diff、不锁（`formalNow`）；正文那一族再把改完之后的那一截选中、滚进视野（`formalLanding`）。
+   *
+   * 落点先认队列里那一格此刻的（写成之后换成了「已应用」那一份，正文那一族才有改完之后的位置），画不出来的族（结构类）用按 ✓
+   * 那一刻记下的。
+   */
+  const showLiveFormal = (itemId: string, fallback: LivePlace | null) => {
+    liveFormalWantRef.current = null;
+    const state = liveRef.current;
+    const index = state.queue.findIndex((one) => one.itemId === itemId);
+    if (!state.active || index < 0) return;
+    const target = state.queue[index].target?.target ?? null;
+    const place = target?.place ?? fallback;
+    if (place === null) return;
+    setLiveFormal({ itemId, place });
+    if (state.showing !== index) runLive({ kind: "stepped", delta: index - state.showing, now: Date.now() });
+    landAt(place);
+    const paint = target?.paint;
+    if (paint !== undefined && paint.of === "manuscript") {
+      setFormalLanding({
+        chapterId: paint.span.chapterId,
+        start: paint.span.start,
+        end: paint.span.start + paint.text.length,
+        requestId: ++formalLandingSequenceRef.current,
+      });
+    }
+  };
+
+  /**
    * 往 live 那台状态机里送一件事，再把它交代的动作做掉。
    *
    * **动作只有跳过去这一件。** 收起 overlay、解锁正文不在这里——它们是从状态渲染出来
@@ -1883,110 +2055,7 @@ function SessionState({
       }
       if (effect.kind !== "reveal") continue;
       changePreviewSequenceRef.current += 1;
-      const place = effect.target.target.place;
-      /*
-        故事计划页那棵树（L5）。次序同创作页那一支：**先把压在合并器里的字发出去**，
-        再落格子，最后才换页。
-
-        `nodeId` 为 `null` = 这一条不动作者当前选中的那一个（新添那一类，对象还不在书
-        里）——同 `place.chapterId` 那一段。选中一个节点时**连着把上一层也落准**：中间
-        那一条链画的是 `planFocusId` 那一层的孩子，不落的话作者被带到计划页、左栏的影子
-        画着，中间那条链却还停在别的一层上。
-
-        时间轴那一格（`planPane: "timeline"`）走同一支的另一半（L6）：`timeNodeId` 为
-        `null` 是「不动作者当前选中的那一个」（新添一个时刻，对象还不在书里），同
-        `nodeId` 那一句。
-      */
-      if (place.page === "plan") {
-        queue.flush();
-        if (place.planPane === "timeline") {
-          if (place.timeNodeId !== null) setTimeNodeId(place.timeNodeId);
-          setPlanPane("timeline");
-          setSurface("plan");
-          continue;
-        }
-        if (place.planPane === "volumes") {
-          // 大纲那一格（提议卡 fe-newkinds）：卷那几类画在快速道上；章纲 / 卷纲要开的那一篇单编由那一格自己读 `liveTarget`
-          // 决定开不开（作者这一次 live 里缩小过就不再拽回去）。
-          setPlanPane("volumes");
-          setSurface("plan");
-          continue;
-        }
-        // `lineId` 为 `null` = 不动作者当前选中的那条线（新添一条线，对象还不在书里），同 `nodeId` 那一句。
-        if (place.lineId !== null) setLineId(place.lineId);
-        if (place.nodeId !== null) {
-          setPlanFocusId(nodeById(planWork, place.nodeId)?.parentId ?? null);
-          setNodeId(place.nodeId);
-        }
-        setPlanPane("tree");
-        setSurface("plan");
-        continue;
-      }
-      /*
-        世界观页（L7）。落格的次序照前两页那一套。
-
-        **时刻那一格落的是提议说的那一刻，不是作者现在停的那一刻**（`LivePlace` 上那
-        一段，判定 Q5）：一张卡的描述改的是「t3 那一版」，跳过去还停在此刻，作者对着的
-        就是另一版的字，而屏幕上写着这是那条提议。`undefined` 是「这一条不指定时刻，
-        别动作者停的地方」，和 `null`（初始那一份）是两回事，所以用 `in` 判。
-
-        设置框里的守则（`page === "settings"`）还差一个「打开设置并落到某一栏」的会话
-        入口，下一步补；这里先照旧不跳。
-      */
-      if (place.page === "world") {
-        queue.flush();
-        setWorldPane(place.worldPane);
-        if (place.worldPane === "setting") {
-          setSettingView(place.settingView);
-          if (place.conceptId !== null) setConceptId(place.conceptId);
-          if (place.relationId !== null) setRelationId(place.relationId);
-          if ("worldTimeId" in place && place.worldTimeId !== undefined) {
-            setWorldTimeId(place.worldTimeId);
-          }
-        } else if (place.materialId !== null) {
-          setMaterialId(place.materialId);
-        }
-        setSurface("world");
-        continue;
-      }
-      /*
-        设置框里的写作守则（L7）。**不换 `surface`**：设置框不算一个页面（prd）——它
-        portal 到 body、盖在当前那一页上面，跳过去 = 打开它并落到这一栏；框关掉之后
-        作者还停在原来那一页。
-      */
-      if (place.page === "settings") {
-        queue.flush();
-        setSettingsCategory(place.category);
-        continue;
-      }
-      if (place.page !== "write") continue;
-      /*
-        次序照 `openWritingAt` 那一套，理由一字未改：先把压在合并器里作者刚敲的那几个
-        字发出去（正文那块马上要被整块换掉），再跳章，最后才把作者带到创作页上——
-        这一句就是「跨页面落点」，提议改完的样子在正文上，作者得被带到有正文的那一页。
-      */
-      queue.flush();
-      // `chapterId` 为 null = 这一条不动作者当前选中的那一章（新添一章那几类，
-      // 对象还不在书里）——见 `LivePlace`。
-      if (place.chapterId !== null && place.chapterId !== chapterId) {
-        goToChapter(place.chapterId);
-        setParagraph(null);
-        // 换了章：上一章那一拍在这一章里不成立，收掉。
-        setBeatId(null);
-        liveBeatRef.current = null;
-      }
-      /*
-        节拍那几类要把那一拍选中，树上那一行和正文色带才指着同一处。
-
-        **不指名的那几类什么都不做**，不是 `setBeatId(null)`：作者自己在树上选着一拍
-        的时候点开一条改章名，那一下会把他的选择顺手清掉——和这个功能无关的一件事。
-        live 自己选的那一个记在 `liveBeatRef` 里，收摊时按它收（见上面）。
-      */
-      if (place.beatId !== null) {
-        setBeatId(place.beatId);
-        liveBeatRef.current = place.beatId;
-      }
-      setSurface("write");
+      landAt(effect.target.target.place);
     }
   };
 
@@ -2129,8 +2198,30 @@ function SessionState({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [settings]);
 
-  /** 正画着的那一条。下面几处只读它，不各自记一份。 */
-  const liveShown = liveShowing(live);
+  /**
+   * ✓ 写成之后正显示「正式页面」的那一条，和那一处在哪（见 `Session.liveFormalPlace`）。光标停在它身上才算数（`formalNow`），
+   * 走开就清（下面那个 effect）。
+   */
+  const [liveFormal, setLiveFormal] = useState<{ itemId: string; place: LivePlace } | null>(null);
+  /**
+   * 此刻是不是正显示着正式页面：光标还停在那一条上、它还是已采纳、live 还开着。撤销了（回到待处理）就回到普通的预览——
+   * 「撤销 = 回到采纳之前」，diff 照待处理的样子画。
+   */
+  const formalNow =
+    liveFormal !== null &&
+    live.active &&
+    liveCursor(live)?.itemId === liveFormal.itemId &&
+    liveCursor(live)?.outcome === "adopted";
+  const [formalLanding, setFormalLanding] = useState<FormalLanding | null>(null);
+  useEffect(() => {
+    if (liveFormal === null || formalNow) return;
+    setLiveFormal(null);
+    // 那一截的选中请求跟着收：正文重挂（换页再回来）时不再回放一次。
+    setFormalLanding(null);
+  }, [liveFormal, formalNow]);
+  const formalLandingSequenceRef = useRef(0);
+  /** 正画着的那一条。下面几处只读它，不各自记一份。**正式页面上什么都不画**：那时它是 `null`。 */
+  const liveShown = formalNow ? null : liveShowing(live);
   /**
    * 「正在正文上看的那一条」——**从 live 队列算出来的，不是另一份状态**。
    *
@@ -2185,6 +2276,8 @@ function SessionState({
    * 渲染那一头知道（章树一卷一组、节拍行一章一组、大纲页又是另一棵）。
    */
   const liveLayers = useMemo<readonly LiveLayer[]>(() => {
+    // 正式页面：不带预览 diff 的样子，前面几处的浅影也不画（作者要看的是「改完之后真的那一处」）。
+    if (formalNow) return [];
     const shown = liveShowing(live);
     const trail = new Set<unknown>(liveTrail(live));
     return live.queue.flatMap((one) => {
@@ -2196,7 +2289,7 @@ function SessionState({
       if (one === shown) return [{ target: one.target.target, faint: liveFaint(live) }];
       return trail.has(one) ? [{ target: one.target.target, faint: true }] : [];
     });
-  }, [live]);
+  }, [live, formalNow]);
   const liveNav = useMemo(() => {
     const position = livePosition(live);
     return position === null
@@ -2299,14 +2392,30 @@ function SessionState({
   const wrapLiveDeck = (shown: LiveDeckHandle): LiveDeckHandle => ({
     itemId: shown.itemId,
     busy: shown.busy,
-    adopt: shown.adopt === null ? null : () => liveDeckOf(shown.itemId)?.handle.adopt?.(),
+    // 胶囊 / 面板上的 ✓：写成之后切到它的正式页面（作者 2026-09-26，`wantLiveFormal`）。侧栏卡上的「应用」不走这里，不切。
+    adopt:
+      shown.adopt === null
+        ? null
+        : () => {
+            wantLiveFormal(shown.itemId);
+            liveDeckOf(shown.itemId)?.handle.adopt?.();
+          },
     reject: shown.reject === null ? null : (note) => liveDeckOf(shown.itemId)?.handle.reject?.(note),
     revise: shown.revise === null ? null : (text) => liveDeckOf(shown.itemId)?.handle.revise?.(text),
     undo: shown.undo === null ? null : () => liveDeckOf(shown.itemId)?.handle.undo?.(),
+    // 多选批量 ✓：走完 / 停下时切到**最后一条写成的**那一条（作者：「最近审批确认的这个条目」）。落点在开跑之前记下：写成之后
+    // 有的族（结构类）画不出「已应用」，那时队列里那一格就没有落点了。
     adoptTogether:
       shown.adoptTogether === null
         ? null
-        : (itemIds, onEnd) => liveDeckOf(shown.itemId)?.handle.adoptTogether?.(itemIds, onEnd),
+        : (itemIds, onEnd) => {
+            const places = new Map(itemIds.map((itemId) => [itemId, liveSlotPlace(itemId)]));
+            liveDeckOf(shown.itemId)?.handle.adoptTogether?.(itemIds, (end) => {
+              const last = end.written[end.written.length - 1];
+              if (last !== undefined) wantLiveFormal(last, places.get(last) ?? null);
+              onEnd(end);
+            });
+          },
   });
   const liveDeck = useMemo<LiveDeckHandle | null>(() => {
     const shown = liveCursorId === null ? null : (liveDeckOf(liveCursorId)?.handle ?? null);
@@ -6531,7 +6640,9 @@ function SessionState({
       liveActive: live.active,
       liveOutlineOverview,
       noteLiveOutlineOverview: () => setLiveOutlineOverview(true),
-      liveLocked: liveIsLocked(live),
+      liveLocked: liveIsLocked(live) && !formalNow,
+      liveFormalPlace: formalNow && liveFormal !== null ? liveFormal.place : null,
+      formalLanding,
       liveNav,
       liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
       liveJump: (index) => {
@@ -6644,6 +6755,15 @@ function SessionState({
           noteSettled(itemId, outcome, applied, rank, readAt, face);
         } finally {
           recountLivePending();
+        }
+        // 作者按了 ✓ 的那一条写成了（队列里那一格记成了已采纳）：切到它的正式页面（`wantLiveFormal`）。
+        const want = liveFormalWantRef.current;
+        if (
+          want !== null &&
+          want.itemId === itemId &&
+          liveRef.current.queue.find((one) => one.itemId === itemId)?.outcome === "adopted"
+        ) {
+          showLiveFormal(itemId, want.place);
         }
       },
       noteRoundStart: () => runLive({ kind: "round", now: Date.now() }),
@@ -7253,6 +7373,9 @@ function SessionState({
       // live 面板（P4）：不在预览时那个数、预览中那张列表。漏掉哪个，面板就停在上一帧。
       livePending,
       liveProgressShown,
+      liveFormal,
+      formalNow,
+      formalLanding,
       pendingAsk,
       collabActivity,
       changeDecisionCount,
