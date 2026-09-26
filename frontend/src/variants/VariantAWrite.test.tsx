@@ -4498,16 +4498,8 @@ describe("协作与正在参考 · 三个页面都挂", () => {
         .querySelectorAll<HTMLElement>(":scope > div > section > button[aria-expanded]"),
     ).filter((header) => within(header).queryByText(/^变更清单$/) !== null);
 
-  /** 协作那一格（正在说的那一条）在某一段标题条的上面还是下面（B8-3：它不是一段，没有标题条，D63、D70）。 */
-  const collabPaneOrder = (title: string) => {
-    const aside = screen.getByRole("complementary", { name: "统一侧边栏" });
-    const pane = aside.querySelector('[data-collab-view="live"]');
-    const header = Array.from(
-      aside.querySelectorAll<HTMLElement>(":scope > div > section > button[aria-expanded]"),
-    ).find((item) => within(item).queryByText(title) !== null);
-    if (pane === null || header === undefined) throw new Error(`协作那一格或「${title}」不在`);
-    return pane.compareDocumentPosition(header) & Node.DOCUMENT_POSITION_FOLLOWING ? "above" : "below";
-  };
+  // ~~`collabPaneOrder`：协作那一格在某一段标题条的上面还是下面（D70）~~——2026-09-26 起哪一页的侧栏都没有自己的段了（世界观页的
+  // 「关系」挪去了中间那一栏），没有次序可问。
 
   /** 「下一轮」卡在协作那一格正在说的那一条里（B8-4，D64）。 */
   const nextRoundInLivePane = () => {
@@ -4543,13 +4535,12 @@ describe("协作与正在参考 · 三个页面都挂", () => {
 
     goToSurface("世界观");
     /*
-      D70：世界观页自己那几段照旧在上面、照旧能折，协作那一格在它们下面。
-      ~~那几段里原来还有一节「条目」~~——2026-09-20 作者让整节撤掉（增删搬到左列），
-      所以这一页自己只剩「关系」一节。D70 要钉的是**次序**（自己的段在上、协作在下），
-      那件事一节也照样问得出来。
+      ~~D70：世界观页自己那几段照旧在上面、照旧能折，协作那一格在它们下面。~~
+      ~~那几段里原来还有一节「条目」~~——2026-09-20 作者让整节撤掉（增删搬到左列）；剩下的「关系」一节 2026-09-26 也挪去了
+      中间那一栏（作者：「这个部分移动到中间区域的下方显示。在右侧边栏中删除。」）。所以这一页的侧栏和另外两页一样，只有协作
+      那一格。
     */
-    expect(sectionTitles(/^(条目|关系|协作|正在参考)$/)).toEqual(["关系"]);
-    expect(collabPaneOrder("关系")).toBe("below");
+    expect(sectionTitles(/^(条目|关系|协作|正在参考)$/)).toEqual([]);
     expect(nextRoundInLivePane()).toBe(true);
     expect(listSectionHeader()).toEqual([]);
     expect(
