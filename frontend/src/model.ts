@@ -1,4 +1,5 @@
 import type {
+  Beat,
   Chapter,
   Concept,
   Relation,
@@ -1483,6 +1484,25 @@ export const UNNAMED_CHAPTER = "未命名";
  *
  * 章本身不在书里时 `chapterHeading` 交回的是「已失效的章」，这里原样透出去。
  */
+/**
+ * 一章的节拍**按它们在正文里的起点**排，最早的在前（作者 2026-09-27：「章节下的节拍显示顺序调整，永远按照正文中的顺序显示，最早的
+ * 文本区域显示第一个节拍，最晚的显示最后一个」）。没有范围的（起了名还没落笔）排在最后，彼此照原来的先后（`position`）。起点相同
+ * 的（不该有，范围不许叠）也照 `position`，好让次序每次都一样。
+ *
+ * **只管显示的次序**：存下的 `position` 一个都不动。叙事次序（`buildNarrativeOrder`——登场 / 退场、此刻这些「谁先谁后」的比较）和
+ * 挑位置的那棵选择树（`pickers.ts`）照旧按 `position`：两者得是同一个次序，比较才和作者挑的对得上；要不要一起换，交给调度员定。
+ */
+export function beatsInTextOrder<T extends Pick<Beat, "position" | "range">>(beats: readonly T[]): T[] {
+  return [...beats].sort((a, b) => {
+    const left = a.range?.start ?? null;
+    const right = b.range?.start ?? null;
+    if (left !== null && right !== null && left !== right) return left - right;
+    if (left !== null && right === null) return -1;
+    if (left === null && right !== null) return 1;
+    return a.position - b.position;
+  });
+}
+
 export function chapterLabel(work: Work, id: string): string {
   const { number, name } = chapterHeading(work, id);
   return [

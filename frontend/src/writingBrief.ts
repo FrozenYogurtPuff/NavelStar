@@ -1,5 +1,5 @@
 import { manuscriptParagraphRanges } from "./manuscript";
-import { project } from "./model";
+import { beatsInTextOrder, project } from "./model";
 import type { ContextEntry, ContextSection } from "./contextList";
 import type { Beat, Chapter, Concept, Work } from "./types";
 
@@ -211,7 +211,8 @@ function passageSection(
  */
 function beatsSection(chapter: Chapter | undefined): ContextSection {
   if (!chapter || chapter.beats.length === 0) return emptySection("beats");
-  const ordered = [...chapter.beats].sort((a, b) => a.position - b.position);
+  // 按正文里的次序（作者 2026-09-27：「章节下的节拍显示顺序……永远按照正文中的顺序显示」）。~~按 `position`~~。
+  const ordered = beatsInTextOrder(chapter.beats);
   return {
     id: "beats",
     title: TITLES.beats,

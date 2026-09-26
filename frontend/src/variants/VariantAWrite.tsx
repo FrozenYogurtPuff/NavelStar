@@ -37,6 +37,7 @@ import {
   chapterPositionAfter,
   chapterSiblings,
   positionAfterByPosition,
+  beatsInTextOrder,
 } from "../model";
 import {
   applyContextOverrides,
@@ -1130,7 +1131,11 @@ function StructureTree({
                       {ghostsAfter(beatShadow, null).map((ghost, at) => (
                         <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="pl-2 pr-1" />
                       ))}
-                      {chapter.beats.map((beat, beatIndex) => {
+                      {/*
+                        按正文里的次序摆（作者 2026-09-27：「章节下的节拍显示顺序调整，永远按照正文中的顺序显示，最早的文本区域显示第一个
+                        节拍，最晚的显示最后一个」）；没定范围的排在最后。只是摆的次序，存下的 `position` 不动（`beatsInTextOrder`）。
+                      */}
+                      {beatsInTextOrder(chapter.beats).map((beat) => {
                         const active = session.beatId === beat.id;
                         /** 这一拍上要画什么（没有影子就是 undefined）。 */
                         const beatMark = beatShadow.rows[beat.id];

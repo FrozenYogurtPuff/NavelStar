@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { work } from "./fixture";
 import {
+  beatsInTextOrder,
   cardsAppearingAt,
   cardsChangingAt,
   cardsEndingAt,
@@ -149,6 +150,29 @@ function tensed(overrides: Partial<Tensed>): Tensed {
 }
 
 // --- narrative order --------------------------------------------------------
+
+describe("beatsInTextOrder：章下节拍按正文里的次序摆（作者 2026-09-27）", () => {
+  const beat = (id: string, position: number, start: number | null) => ({
+    id,
+    position,
+    range: start === null ? null : { start, end: start + 5 },
+  });
+
+  it("按范围起点排，不按 position；没范围的排最后、彼此照 position", () => {
+    const beats = [beat("c", 0, 40), beat("x", 1, null), beat("b", 2, 20), beat("a", 3, 0), beat("y", 4, null)];
+    expect(beatsInTextOrder(beats).map((one) => one.id)).toEqual(["a", "b", "c", "x", "y"]);
+  });
+
+  it("只排显示的那一份：交回新数组，原来那一份（和里面每一拍的 position）一个不动", () => {
+    const beats = [beat("c", 0, 40), beat("a", 1, 0)];
+    const shown = beatsInTextOrder(beats);
+    expect(shown).not.toBe(beats);
+    expect(beats.map((one) => [one.id, one.position])).toEqual([
+      ["c", 0],
+      ["a", 1],
+    ]);
+  });
+});
 
 describe("narrativeIndex", () => {
   it("orders chapters by volume, then by their order inside the volume", () => {

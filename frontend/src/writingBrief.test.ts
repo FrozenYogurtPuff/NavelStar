@@ -121,6 +121,33 @@ describe("写作简报 · 节拍进度", () => {
     expect(titles(beats)).toContain("还没写的一拍（0 字）");
   });
 
+  it("按正文里的次序列，不按存下的 position；没落笔的那一拍排最后（作者 2026-09-27）", () => {
+    // 三拍的 position 和正文次序倒过来，再加一拍没范围、position 排第一。
+    const [b4, b5, b6] = chapter3.beats;
+    const reordered: Work = {
+      ...sample,
+      chapters: sample.chapters.map((item) =>
+        item.id === "c3"
+          ? {
+              ...item,
+              beats: [
+                { ...b6, position: 1 },
+                { ...b4, id: "b9", title: "还没写的一拍", range: null, position: 0 },
+                { ...b5, position: 2 },
+                { ...b4, position: 3 },
+              ],
+            }
+          : item,
+      ),
+    };
+    expect(titles(brief(reordered, C3, "t3", 0).beats)).toEqual([
+      "雨停（37 字）",
+      "未拆的信（64 字）",
+      "南市火光（198 字）",
+      "还没写的一拍（0 字）",
+    ]);
+  });
+
   it("屏幕上那一行标题，送出去的那一段里原样找得到", () => {
     // 「作者确认的就是送出的」：勾着的每一行标题都要在送出文本里（同 margin-panel 那一条）。
     const beats = brief(sample, C3, "t3", 0).beats;
