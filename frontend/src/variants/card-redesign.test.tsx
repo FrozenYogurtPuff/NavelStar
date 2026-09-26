@@ -264,6 +264,24 @@ describe("收着那两行（`CardPeek`）", () => {
     expect(one.textContent?.startsWith("…沈砚没有立刻回话，他在想")).toBe(true);
   });
 
+  /*
+    句末不只句号（CONTROL 核 fe-peek 时那一刀：`PEEK_SENTENCE_ENDS` 去掉「！」「？」只留句号，全绿）。前一句以「！」「？」收尾，窗口照样
+    从改动那一句的句首起；不认它们的话，这一整段成了一句、离改动超过 20 个字，窗口退到前一句里的逗号之后，把前一句也带了进来。
+  */
+  it("两行窗口 · 前一句以「！」收尾：从改动那一句的句首起", () => {
+    const head = "伍长在廊下喊了一声，南市起火了！沈砚放下灯笼，转身去";
+    const one = peek(`${head}找火班。`, `${head}北衙报信。`);
+    expect(one.textContent?.startsWith("…沈砚放下灯笼，转身去")).toBe(true);
+    expect(one.textContent).not.toContain("起火了");
+  });
+
+  it("两行窗口 · 前一句以「？」收尾：从改动那一句的句首起", () => {
+    const head = "沈砚问伍长，那封信是谁送来的？伍长摇头，只说是夜里";
+    const one = peek(`${head}递进来的。`, `${head}从门缝塞进来的。`);
+    expect(one.textContent?.startsWith("…伍长摇头，只说是夜里")).toBe(true);
+    expect(one.textContent).not.toContain("谁送来的");
+  });
+
   it("两行窗口 · 那一句太长、从句首摆两行看不到改动：退到句中离改动 20 个字以内最靠前的那个逗号之后", () => {
     // 这一句从头到改动 36 个字（「便」前后都有，算在没改的里；两行摆不下）；第一个逗号之后离改动 18 个字，是 20 个字以内最靠前的那个，
     // 从那儿起。第二个逗号贴着改动，~~取最近的那个~~就只剩改动本身。
