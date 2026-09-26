@@ -264,6 +264,25 @@ describe("live 胶囊的拖动条", () => {
     expect(count().textContent).toBe("6/6");
   });
 
+  it("画面还没重画就来了好几下 pointermove（快拖时一帧里常有）：落在最后那一下的那一格，不叠过头", async () => {
+    stub(sixInThreeChapters());
+    const session = open();
+    await enter(6);
+    fireEvent.mouseEnter(count());
+    const bar = trackAt(6);
+    fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: xOf(0) });
+    const move = (p: number) =>
+      bar.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: xOf(p), bubbles: true }));
+    // 三下都在同一个 act 里：React 攒着一起画，处理第二、三下时画面上还是 1/6。
+    act(() => {
+      move(1);
+      move(2);
+      move(4);
+    });
+    expect(count().textContent).toBe("5/6");
+    expect(session().liveDeck?.itemId).toBe("e");
+  });
+
   it("点条上某一格直接跳过去", async () => {
     stub(sixInThreeChapters());
     const session = open();
