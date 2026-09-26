@@ -274,6 +274,24 @@ describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
   });
 
+  it("按完 ✓ 马上走开（同一拍按 ›）：写成之后不把作者拽回那一条", async () => {
+    const items = three();
+    stub(items);
+    const session = open();
+    await enter(3);
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    expect(position()).toBe("2/3");
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:pending", "c:pending"]));
+    // 写成的回报（面板重读清单、报「已采纳」）要再晚一点：等它到了再看。
+    await waitFor(() => expect(panel().querySelector('[data-live-queue-status="adopted"]')).not.toBeNull());
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(position()).toBe("2/3");
+    expect(session().liveFormalPlace).toBeNull();
+    expect(session().liveTarget?.itemId).toBe("b");
+    expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
+  });
+
   it("面板上的 ✓ 一样切过去（同一个入口）", async () => {
     const items = three();
     stub(items);

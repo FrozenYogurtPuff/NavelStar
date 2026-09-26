@@ -1951,16 +1951,27 @@ function SessionState({
    * 那一条永远报不上来，也就不切——卡上照旧说为什么。
    *
    * 只记最近按的那一条：先按 A、没写成，再按 B，写成的是 B 就切到 B；A 后来从别处被采纳也不再切过去。
+   *
+   * **按下去之后作者自己走开了就不切**：记下按的那一刻光标停在哪一条（`cursorAt`），写成的时候光标已经不在那儿（按了 ›、点了面板
+   * 上别的一行）就作罢——写成要一两次往返，作者不等它、接着往下看，那一下不该把他拽回去（全量 verify 负载下撞上过：按完 ✓ 紧跟
+   * 着按 ›，写成的回报晚到一拍，光标被拽回第 1 处）。
    */
-  const liveFormalWantRef = useRef<{ itemId: string; place: LivePlace | null } | null>(null);
-  const wantLiveFormal = (itemId: string, place: LivePlace | null = liveSlotPlace(itemId)) => {
+  const liveFormalWantRef = useRef<{ itemId: string; place: LivePlace | null; cursorAt: string | null } | null>(
+    null,
+  );
+  const liveCursorNow = () => liveCursor(liveRef.current)?.itemId ?? null;
+  const wantLiveFormal = (
+    itemId: string,
+    place: LivePlace | null = liveSlotPlace(itemId),
+    cursorAt: string | null = liveCursorNow(),
+  ) => {
     const slot = liveRef.current.queue.find((one) => one.itemId === itemId);
-    // 批量那一路报「走完了」时，最后那一条多半已经报过采纳了：当场切。
+    // 批量那一路报「走完了」时，最后那一条多半已经报过采纳了：当场切（光标还在按下去那一刻的地方才切）。
     if (slot?.outcome === "adopted") {
-      showLiveFormal(itemId, place);
+      if (liveCursorNow() === cursorAt) showLiveFormal(itemId, place);
       return;
     }
-    liveFormalWantRef.current = { itemId, place };
+    liveFormalWantRef.current = { itemId, place, cursorAt };
   };
   /**
    * 切到那一条的正式页面：光标挪到它身上（不在的话，同 `liveJump`）、带作者去它那一处（`landAt`，落点同它亮着时那一处），这一处
@@ -2410,9 +2421,11 @@ function SessionState({
         ? null
         : (itemIds, onEnd) => {
             const places = new Map(itemIds.map((itemId) => [itemId, liveSlotPlace(itemId)]));
+            // 按下去那一刻光标停在哪：批量走完时作者已经走开了就不切（见 `wantLiveFormal`）。
+            const cursorAt = liveCursor(liveRef.current)?.itemId ?? null;
             liveDeckOf(shown.itemId)?.handle.adoptTogether?.(itemIds, (end) => {
               const last = end.written[end.written.length - 1];
-              if (last !== undefined) wantLiveFormal(last, places.get(last) ?? null);
+              if (last !== undefined) wantLiveFormal(last, places.get(last) ?? null, cursorAt);
               onEnd(end);
             });
           },
@@ -6763,7 +6776,9 @@ function SessionState({
           want.itemId === itemId &&
           liveRef.current.queue.find((one) => one.itemId === itemId)?.outcome === "adopted"
         ) {
-          showLiveFormal(itemId, want.place);
+          // 作者按完之后自己走开了：作罢，不拽回去（见 `wantLiveFormal`）。
+          if (liveCursor(liveRef.current)?.itemId === want.cursorAt) showLiveFormal(itemId, want.place);
+          else liveFormalWantRef.current = null;
         }
       },
       noteRoundStart: () => runLive({ kind: "round", now: Date.now() }),
