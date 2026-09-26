@@ -1444,6 +1444,23 @@ def _summary_generator(model: Any) -> Any:
 
     return generate
 
+def _this_round_messages(messages: list[Any], run_id: str) -> list[Any]:
+    """这一轮跑到断掉为止的消息，切法和跑完时的 `result.new_messages()` 一样。
+
+    `capture_run_messages` 给的是整份历史加这一轮。AG-UI 从历史续跑：作者这一句是历史末尾那条请求，
+    会被打上这一轮的 run_id，却不算新消息（`_restore_user_prompt` 从 `round.user_message` 补回）。
+    所以从这一轮的第一条模型回复切起。模型一开口就断时 pydantic-ai 留一条空回复，什么都没说就不算。
+    """
+    from pydantic_ai.messages import ModelResponse
+
+    start = next(
+        (index for index, message in enumerate(messages)
+         if isinstance(message, ModelResponse) and message.run_id == run_id),
+        None,
+    )
+    return [] if start is None else [message for message in messages[start:] if message.parts]
+
+
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
                   focus: dict[str, Any]) -> Any:
     from pydantic_ai.ui.ag_ui import AGUIAdapter
@@ -1558,7 +1575,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         response = await AGUIAdapter.dispatch_request(
             filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
             instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
-            model_settings=model_settings,
+            model_settings=model_settings, run_id=round_id,
         )
     # Starlette's streaming response exposes the body iterator here; keep the
     # dependency-integration seam searchable for upgrades.
@@ -1567,13 +1584,21 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         return response
 
     async def scoped_body():
-        try:
-            with derived_from_item(derived_item_id):
-                async for chunk in original_body:
-                    yield chunk
-        finally:
-            if deps.tool_calls and not round_saved:
-                persist_round([])
+        # 一轮中途断掉（工具抛异常、模型报错、连接断）时 on_complete 不来。~~原来这里存 `[]`~~：清单里
+        # 有了条目、round 却没有消息，下一轮 AI 看不到这几条是自己提的（作者 09-26「建立节拍」那一轮）。
+        # 现在存到断掉为止已经跑出来的消息；没等到返回的工具调用由 load_history 的 `_clean_tool_history` 清。
+        from pydantic_ai import capture_run_messages
+
+        with capture_run_messages() as run_messages:
+            try:
+                with derived_from_item(derived_item_id):
+                    async for chunk in original_body:
+                        yield chunk
+            finally:
+                if not round_saved:
+                    partial = _this_round_messages(run_messages, round_id)
+                    if deps.tool_calls or partial:
+                        persist_round(partial)
 
     response.body_iterator = scoped_body()  # type: ignore[attr-defined]
     return response
