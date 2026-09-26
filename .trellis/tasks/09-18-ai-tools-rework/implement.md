@@ -1822,3 +1822,12 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   `dispatch` 定 `run_id=round_id`，外套 `capture_run_messages()`，finally 里从本轮第一条模型回复切起存（和跑完时 `new_messages()` 同一条线，逐字节比对）；孤儿调用由 `_clean_tool_history` 去掉。
   下一轮用真 `OpenAIChatModel` 在 httpx 传输层截请求核过：调用后紧跟 tool 返回、合法、不 RUN_ERROR。门槛 pytest 1639 / verify 4172 / e2e 76 —— GATE=PASS；CONTROL 重打「改回存 []」红 4。等空闲 2 分钟后快进，8000 重载。
   **延后**：并行一批里有一个抛异常时，同批尚未被 pydantic-ai 收下的结果被丢弃，但线程里的 append_item 可能已写进清单（清单有、历史里没返回）；撞号修掉后只剩别的意外异常触发。补法：存 round 时拿 tool_call 表补返回。
+
+### 09-27 · 划节拍首尾相接、铺满整章，合进 main（`5573ce6`）
+
+- 作者：「现在给一章划分节拍的时候，AI提议有可能会有空缺，可以微调提示词让它上下之间不要留空隙，从开始到结尾占满」。
+- be 两笔（5a729e2 / 5573ce6）：系统提示「常见做法」加「给一章划节拍」（先 read_chapter → 从第一段按先后提 → 相邻首尾相接、不留没归属的段落、第一个从第一段起、最后一个到最后一段 → 已有节拍的章按 beat_coverage 只补空缺）；
+  `propose_beat` 的 range_text / after_id 说明改写（after_id 只认已落进作品的节拍，一次划整章时都不填；界面按正文先后显示）；
+  提了范围之后返回 message 末尾加提醒（本轮清单 + 已有节拍算空段 / 重叠，按 read_chapter 同一套段号；没有带范围的节拍时不提醒）；`read_chapter` 回包加 `beat_coverage`（派单外，CONTROL 收下）。
+  系统提示合计 2105 → 2351 字（首段 1015 → 1261，上限 1500）。
+- 门槛 @ `5573ce6`：ruff 0 / mypy 0 / pytest 1652 / verify 4172 / e2e 76 —— GATE=PASS。CONTROL 重打「拿掉提醒」红 4。等空闲 2 分钟后快进，8000 重载。
