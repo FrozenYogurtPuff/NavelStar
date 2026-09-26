@@ -309,6 +309,10 @@ def append_item(
 ) -> dict[str, Any]:
     conn = _open(package)
     try:
+        # 一次模型回复里的多个 propose_* 会被并发执行（同步工具进线程池）。建清单、读两个 MAX、插入之间
+        # 要是有别的写入者插进来，两条会拿到同一个 position，第二条撞 UNIQUE(set_id, position)，整轮中断
+        # （作者 09-27）。BEGIN IMMEDIATE 一开头就拿写锁，别的线程在这里排队（sqlite3 默认忙等 5 秒）。
+        conn.execute("BEGIN IMMEDIATE")
         set_id = _ensure_change_set_in_connection(conn, thread_id=thread_id, round_id=round_id)
         group_target = target
         if kind == "writing.rule.add":
