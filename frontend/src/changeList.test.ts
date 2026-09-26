@@ -4793,7 +4793,8 @@ describe("提议类型 / 修改类型那张表", () => {
     expect(kindBadges("text.replace")).toEqual({ family: "text", act: "edit" });
     expect(kindBadges("card.add")).toEqual({ family: "card", act: "add" });
     expect(kindBadges("relation.remove")).toEqual({ family: "card", act: "remove" });
-    expect(kindBadges("beat.range")).toEqual({ family: "outline", act: "edit" });
+    // ~~节拍算「大纲」~~——作者 2026-09-27：「节拍proposal的badge也改成节拍，不要还叫大纲」。
+    expect(kindBadges("beat.range")).toEqual({ family: "beat", act: "edit" });
     expect(kindBadges("chapter.remove")).toEqual({ family: "outline", act: "remove" });
     expect(kindBadges("time.point.move")).toEqual({ family: "time", act: "move" });
     expect(kindBadges("没有这一类")).toBeNull();
@@ -5071,5 +5072,31 @@ describe("提议卡 fe-newkinds · 抬头与两个 badge", () => {
 
   it("故事线是一类新的提议类型，屏幕上的字就叫「故事线」", () => {
     expect(FAMILY_WORD.storyline).toBe("故事线");
+  });
+
+  /*
+    作者 2026-09-27：「节拍proposal的badge也改成节拍，不要还叫大纲」。节拍六类单成一类；章的结构类、章纲 / 卷纲、卷仍是「大纲」。
+  */
+  it("节拍六类是「节拍」；章的结构类、章纲 / 卷纲、卷仍是「大纲」", () => {
+    expect(FAMILY_WORD.beat).toBe("节拍");
+    const beats = ["beat.add", "beat.move", "beat.remove", "beat.range", "beat.split", "beat.merge"];
+    expect(beats.map((kind) => kindBadges(kind)?.family)).toEqual(beats.map(() => "beat"));
+    const outline = [
+      "chapter.rename",
+      "chapter.add",
+      "chapter.move",
+      "chapter.remove",
+      "chapter.split",
+      "chapter.merge",
+      "chapter.outline",
+      "volume.outline",
+      "volume.add",
+      "volume.rename",
+      "volume.move",
+      "volume.remove",
+    ];
+    expect(outline.map((kind) => kindBadges(kind)?.family)).toEqual(outline.map(() => "outline"));
+    // 表里别的 kind 一条都不是「节拍」：节拍这一类恰好就是这六条。
+    expect([...BADGED_KINDS].filter((kind) => kindBadges(kind)?.family === "beat").sort()).toEqual([...beats].sort());
   });
 });

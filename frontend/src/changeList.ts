@@ -5365,13 +5365,17 @@ const KIND_NAMES = new Map<string, KindNaming>([
  * **和上面那张类名表放在一处、按同一组 kind 对齐**（`kind-badges` 那条测试钉着两张表的键一样）：类名表照留——合成卡抬头、「过程」
  * 页、胶囊还在用它；单张卡上不再写类名，由这两个 badge 说。
  */
-export type ProposalFamily = "text" | "outline" | "plan" | "storyline" | "card" | "material" | "time" | "rule";
+export type ProposalFamily = "text" | "outline" | "beat" | "plan" | "storyline" | "card" | "material" | "time" | "rule";
 export type ChangeAct = "add" | "edit" | "remove" | "move" | "split" | "merge";
 
-/** 提议类型在屏幕上的字。章、节拍都算「大纲」（CONTROL 2026-09-23）。 */
+/**
+ * 提议类型在屏幕上的字。章的结构类、章纲 / 卷纲、卷算「大纲」；节拍六类单成「节拍」（作者 2026-09-27：「节拍proposal的badge也改成
+ * 节拍，不要还叫大纲」）。~~章、节拍都算「大纲」（CONTROL 2026-09-23）~~。
+ */
 export const FAMILY_WORD: Readonly<Record<ProposalFamily, string>> = {
   text: "正文",
   outline: "大纲",
+  beat: "节拍",
   plan: "计划节点",
   // 提议卡 fe-newkinds：故事线四类单成一类（be 接口说明 §3）；卷四类和章纲 / 卷纲归「大纲」。
   storyline: "故事线",
@@ -5416,12 +5420,12 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["chapter.remove", { family: "outline", act: "remove" }],
   ["chapter.split", { family: "outline", act: "split" }],
   ["chapter.merge", { family: "outline", act: "merge" }],
-  ["beat.add", { family: "outline", act: "add" }],
-  ["beat.move", { family: "outline", act: "move" }],
-  ["beat.remove", { family: "outline", act: "remove" }],
-  ["beat.range", { family: "outline", act: "edit" }],
-  ["beat.split", { family: "outline", act: "split" }],
-  ["beat.merge", { family: "outline", act: "merge" }],
+  ["beat.add", { family: "beat", act: "add" }],
+  ["beat.move", { family: "beat", act: "move" }],
+  ["beat.remove", { family: "beat", act: "remove" }],
+  ["beat.range", { family: "beat", act: "edit" }],
+  ["beat.split", { family: "beat", act: "split" }],
+  ["beat.merge", { family: "beat", act: "merge" }],
   ["chapter.outline", { family: "outline", act: "edit" }],
   ["volume.outline", { family: "outline", act: "edit" }],
   ["story_line.add", { family: "storyline", act: "add" }],

@@ -116,6 +116,64 @@ async function oneCard(item: ChangeItemView) {
   return card(item.id) as HTMLElement;
 }
 
+/** 在第 3 章「雨停」后面新添一拍（结构族，形状同 `change-apply.test.tsx` 的 `addItem`）。 */
+function beatAdd(id: string, position: number): ChangeItemView {
+  return {
+    id,
+    setId: "s1",
+    position,
+    kind: "beat.add",
+    target: { chapterId: "c3", afterId: "b4" },
+    payload: { beatId: "b9", chapterId: "c3", afterId: "b4", title: "旧纸", rangeStart: 39, rangeEnd: 103, color: "#b45309", tailFollowing: true },
+    rationale: "",
+    base: {},
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+/** 给第 3 章改名（章的结构类）。 */
+function chapterRename(id: string, position: number): ChangeItemView {
+  return {
+    id,
+    setId: "s1",
+    position,
+    kind: "chapter.rename",
+    target: { chapterId: "c3" },
+    payload: { chapterId: "c3", title: "青绫纸 · 一" },
+    rationale: "",
+    base: { title: "青绫纸" },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+describe("提议类型 badge · 节拍单成一类", () => {
+  /*
+    作者 2026-09-27：「节拍proposal的badge也改成节拍，不要还叫大纲」。~~节拍、章都是「☰大纲」~~。
+  */
+  it("节拍新增卡：badge 是「节拍」，打头一个画出来的图标；章改名卡照旧是「☰大纲」", async () => {
+    stub([beatAdd("bn", 0), chapterRename("rn", 1)]);
+    open();
+    await waitFor(() => expect(card("bn")).not.toBeNull());
+    await waitFor(() => expect(card("rn")).not.toBeNull());
+
+    const family = (itemId: string) => (card(itemId) as HTMLElement).querySelector<HTMLElement>("[data-family-badge]");
+    expect(family("bn")).toHaveAttribute("data-family-badge", "beat");
+    expect(family("bn")?.textContent).toBe("节拍");
+    const icon = family("bn")?.firstElementChild;
+    expect(icon).toHaveAttribute("aria-hidden", "true");
+    expect(icon?.querySelector("svg")).not.toBeNull();
+
+    expect(family("rn")).toHaveAttribute("data-family-badge", "outline");
+    expect(family("rn")?.textContent).toBe("☰大纲");
+  });
+});
+
 describe("单张提议卡", () => {
   it("首行三个 badge：状态 / 提议类型（带图标）/ 修改类型；理由在卡外；修改的字段只两行；判定句不见了", async () => {
     const one = await oneCard(prose("a", 0, "雨落到第三更才停", "雨一直下到天亮", "开头要慢一点。"));

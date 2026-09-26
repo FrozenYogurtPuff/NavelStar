@@ -1337,6 +1337,7 @@ const STATUS_TONE: Readonly<Record<CardStatus, string>> = {
 export const FAMILY_GLYPH: Readonly<Record<ProposalFamily, string>> = {
   text: "write",
   outline: "outline",
+  beat: "beat",
   plan: "plan",
   storyline: "storyline",
   card: "card",
