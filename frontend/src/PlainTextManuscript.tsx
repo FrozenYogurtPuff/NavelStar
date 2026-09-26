@@ -1839,18 +1839,20 @@ export function PlainTextManuscript({
       */}
       {landingVisual !== null && (
         /*
-          正式页面上改完的那一截（`landing`）：一层淡黄，颜色同选区（`index.css` 的 `::selection`），读起来就是「指着这儿」，
+          正式页面上改完的那一截（`landing`）：一层淡黄（颜色同选区，`index.css` 的 `::selection`；`multiply` 只染底、字照旧是深的），读起来就是「指着这儿」，
           但它不是选区。在选区那一层底下。量不到矩形（jsdom、字还没排完）时照样挂着这一格，只是一块都不画。
         */
         <div
           data-formal-landing={`${landingVisual.from}:${landingVisual.to}`}
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 z-[5]"
+          // `multiply` 挂在这一格上、不挂在里面那几块上：这一格带 `z-index`，自成一个层叠上下文，里面的块只会跟这一格（透明）混，
+          // 盖在字上就是一块实色（真浏览器截图里看到过）。
+          className="pointer-events-none absolute inset-0 z-[5] mix-blend-multiply"
         >
           {landingVisual.rects.map((rect, index) => (
             <div
               key={`landing-${index}`}
-              className="absolute rounded-[3px] bg-[#f4dba4]/80"
+              className="absolute rounded-[3px] bg-[#f4dba4]"
               style={{ top: rect.top, left: rect.left, width: rect.width, height: rect.height }}
             />
           ))}
