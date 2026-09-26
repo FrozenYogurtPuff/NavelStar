@@ -6496,16 +6496,28 @@ describe("「上下文」卡（B9-2）", () => {
     }
   });
 
-  it("和上一轮比变了的那几条，折叠态里画成完整卡片；判不出基准就不画", () => {
+  /*
+    ~~「和上一轮比变了的那几条，折叠态里画成完整卡片；判不出基准就不画」~~——作者 2026-09-26 撤了那条规矩：「收缩状态永远只显示…
+    一行一样的东西，卡片不再显示，不然太占地方。」变了的那几条只在摘要行里、名字后面带一个小圆点。
+  */
+  it("有变了的条目时，折叠态里也只有摘要行、没有卡片；变了的名字后面一个小圆点，判不出基准就一个都没有", () => {
     stubChangeList([]);
     const session = openWriteWithSession();
+    const marks = () => card().querySelectorAll("[data-context-changed-mark]");
+    /** 折叠态里除了抬头那颗开关，每一块都得是一行摘要。 */
+    const onlySummaryLines = () => {
+      const body = card().querySelector("[data-context-summary]")?.parentElement;
+      if (body === null || body === undefined) throw new Error("折叠态一行摘要都没有");
+      expect([...body.children].every((child) => child.matches("p[data-context-summary]"))).toBe(true);
+      expect(card().querySelectorAll("[data-context-entry]")).toHaveLength(0);
+    };
 
-    // 没有基准（本章第一轮、或刚重开）：下半段不存在。**不许把整张清单当成「全是新增」铺开。**
-    expect(card().querySelector("[data-context-changed]")).toBeNull();
+    // 没有基准（本章第一轮、或刚重开）：一个圆点都没有。**不许把整张清单当成「全是新增」。**
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+    onlySummaryLines();
+    expect(marks()).toHaveLength(0);
 
     // 自己钉一条脉络：开页钉的是一条 mint 出来的空对话（⑤-3c），id 每次都不一样，这条判据问的不是它。
-    // `chapterId` 下面 `noteContextSent` 还要用——B9-2 的基准按「上一轮和这一轮同章」算，
-    // 那件事和钉子带不带章无关（钉子 ⑤-3b 起不带章了）。
     const chapterId = session().chapterId;
     if (chapterId === null) throw new Error("创作页没有停在某一章上");
     const threadId = "t-b9-2";
@@ -6514,17 +6526,23 @@ describe("「上下文」卡（B9-2）", () => {
     });
 
     // 植一份「上一轮真的发出去的那一份」：里面一条现在的条目都没有，所以现在这些全算新增。
-    const rows = () => card().querySelectorAll("[data-context-changed] [data-context-entry]");
     act(() => {
       session().noteContextSent(threadId, chapterId, { "no-such-entry": "从前的样子" });
     });
-    expect(rows().length).toBeGreaterThan(0);
+    // 全是新增：摘要行里每一个名字后面都有圆点——而且仍然只有摘要行，一张卡都没有（~~原来这里画成完整卡片~~）。
+    onlySummaryLines();
+    const names = card().querySelectorAll("[data-context-summary] button[aria-label^='在上下文里查看']");
+    expect(names.length).toBeGreaterThan(0);
+    expect(marks()).toHaveLength(names.length);
+    for (const mark of marks()) {
+      expect(mark.previousElementSibling?.getAttribute("aria-label")).toMatch(/^在上下文里查看 /);
+    }
 
     // 基准是别的章的那一轮：不算数（作者：「且都为本章」）。
     act(() => {
       session().noteContextSent(threadId, "别的章", { "no-such-entry": "从前的样子" });
     });
-    expect(card().querySelector("[data-context-changed]")).toBeNull();
+    expect(marks()).toHaveLength(0);
   });
 
   it("旧名字「下一轮会带上」不再出现在屏幕上", () => {

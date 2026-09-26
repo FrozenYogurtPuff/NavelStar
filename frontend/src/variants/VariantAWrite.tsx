@@ -3759,12 +3759,15 @@ export function CollabBody() {
  *   显示完整的条目名，如关联设定与关系（5条）：后面应该有完整的五条名字，不能只写两三条就……。」
  *   ~~放不下由 CSS 收成省略号~~——那正是作者看到的「只写两三条」：一行 `truncate` 把后面几条全吞了。
  *   一个名字尽量不从中间断开（`inline-block`：整颗挪到下一行），只有它自己比一行还宽时才在它里面断（`break-words`）。
- * - **下半段**：和上一轮比**变了的那几条**，画成摊开后的完整卡片（`ContextRow` 原样，能勾能改）。没有变化、或者
- *   判不出基准时，这一段不存在。
+ * - ~~**下半段**：和上一轮比**变了的那几条**，画成摊开后的完整卡片（`ContextRow` 原样，能勾能改）。没有变化、或者
+ *   判不出基准时，这一段不存在。~~ **作者 2026-09-26 撤掉了这一段**：「现在上下文修改的话也不在收缩状态显示卡片，收缩状态
+ *   永远只显示现在的『当前选区（1 条）：第1章 …』『光标前后原文（3 条）：…』等一行一样的东西，卡片不再显示，不然太占地方。」
+ *   所以折叠态**只有上半段**。变了的那几条只在它们那一行里、名字后面带一个小圆点（`data-context-changed-mark`）：不占第二行，
+ *   摊开或点那个名字就看得到整张卡。
  *
  * 「变化」的基准是 `basis`：这一条脉络**上一次已经完成**的那一轮真的发出去的那一份，且那一轮与现在同为本章
- * （怎么挑、什么时候记，见 `CollabTab` 里 `sentPending` 那一段）。**`basis` 为 `null` 时下半段留空**——判不出基准
- * （重开应用、本章第一轮、跑到一半换了页）不等于「全是新增」，把整张清单铺开就是在撒谎。
+ * （怎么挑、什么时候记，见 `CollabTab` 里 `sentPending` 那一段）。**`basis` 为 `null` 时一个圆点都不画**——判不出基准
+ * （重开应用、本章第一轮、跑到一半换了页）不等于「全是新增」，满屏圆点就是在撒谎。
  *
  * 摊开：就是原来「正在参考」那一格（`ContextPanel` 原样），能改的照旧能改；发出去的仍然就是这一份（`CollabTab` 头上
  * 「作者确认的就是送出的」那一段照旧）。收起走 D59（`useFoldAnchor`）。
@@ -3785,7 +3788,6 @@ function NextRoundCard({
   const fold = useFoldAnchor<HTMLElement>(open);
   /** 点了折叠态里的某一条：摊开之后要滚到它。摊开这一拍它还没挂上，所以记下来等下一拍。 */
   const [revealing, setRevealing] = useState<string | null>(null);
-  const [noting, setNoting] = useState<string | null>(null);
   /**
    * 「管理」点开的那个设置框（写作守则那一栏）。
    *
@@ -3796,7 +3798,7 @@ function NextRoundCard({
   const [rulesOpen, setRulesOpen] = useState(false);
   const count = sendableCount(list);
   const summaries = sectionSummaries(list);
-  const changed = changedEntries(list, basis);
+  const changed = new Set(changedEntries(list, basis).map((entry) => entry.id));
 
   useEffect(() => {
     if (!open || revealing === null) return;
@@ -3836,7 +3838,7 @@ function NextRoundCard({
         */}
         <DrawerCaret open={open} className="text-[11px] text-[#a79b8d]" />
       </button>
-      {!open && (summaries.length > 0 || changed.length > 0) && (
+      {!open && summaries.length > 0 && (
         <div className="-mt-1 px-3 pb-2">
           {summaries.map((summary) => (
             <p
@@ -3897,28 +3899,25 @@ function NextRoundCard({
                   >
                     {entry.title}
                   </button>
+                  {changed.has(entry.id) && (
+                    // 和上一轮比新增或改过：名字后面一个小圆点，不占行（作者 09-26：收起态「卡片不再显示，不然太占地方」）。
+                    <span
+                      data-context-changed-mark=""
+                      title="和上一轮比新增或改过"
+                      className="ml-0.5 inline-block h-1.5 w-1.5 rounded-full bg-[#c98a3a] align-middle"
+                    >
+                      <span className="sr-only">（和上一轮比有变化）</span>
+                    </span>
+                  )}
                 </span>
               ))}
             </p>
           ))}
-          {changed.length > 0 && (
-            <div className="mt-2 space-y-1.5" data-context-changed>
-              {/*
-                作者第 4 条的末句：变了的那几条，折叠态里也要是「展开后的完整卡片状态」，位置在上面那几行摘要之下。
-                所以这里画的就是摊开时那一格里的同一个 `ContextRow`——不另画一个「像那张卡」的简版，两处画法一分家，
-                作者在折叠态勾掉的那一下就可能和摊开之后看到的不是一回事。
-              */}
-              {changed.map((entry) => (
-                <ContextRow
-                  key={entry.id}
-                  entry={entry}
-                  at={list.focus}
-                  noting={noting === entry.id}
-                  setNoting={setNoting}
-                />
-              ))}
-            </div>
-          )}
+          {/*
+            ~~`changed.length > 0` 时这里还有一段 `data-context-changed`：变了的那几条画成摊开后的完整 `ContextRow`（作者 09-16 第 4 条
+            末句「变化新增或改变的部分在折叠状态时仍然显示展开后的完整卡片状态」）。~~ 作者 2026-09-26 撤了：「收缩状态永远只显示
+            …一行一样的东西，卡片不再显示，不然太占地方。」
+          */}
         </div>
       )}
       {open && (
