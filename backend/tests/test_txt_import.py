@@ -280,6 +280,64 @@ def test_lines_held_by_length_do_not_vote_on_the_books_heading_style():
     ]
 
 
+# 标题全不带分隔的书（「第一章甲」），正文里的「第一节课……」和标题是同一种写法，写法统计放它过去；
+# 按单位频次分卷那一步又把少见的「节」判成了卷，编号闸门只拿卷和卷比，查不到（09-26 be-import-long 报的风险）。
+PROSE_LESSON_SHORT = "第一节课上完的时候，她看见了窗外的江思。"
+PROSE_LESSON_LONG = "第四节课是体育课，本身也是上不上都无所谓，加上她还有灾策局的特殊请假。"
+COMPACT_TITLES = ["标题一", "标题二", "标题三", "标题四", "标题五", "标题六", "标题七", "标题八"]
+
+
+def _compact_book_with_lessons(after: dict[int, list[str]]) -> str:
+    lines: list[str] = []
+    for index, number in enumerate("一二三四五六七八", 1):
+        lines += [f"第{number}章标题{number}", f"内容{number}", *after.get(index, [])]
+    return "\n".join(lines)
+
+
+def test_prose_lessons_side_by_side_in_a_compact_book_are_not_volumes():
+    assert (len(PROSE_LESSON_SHORT), len(PROSE_LESSON_LONG)) == (20, 35)
+    result = split_manuscript(_compact_book_with_lessons({5: [PROSE_LESSON_SHORT, PROSE_LESSON_LONG]}))
+    assert result["volumes"] == []
+    assert [c["title"] for c in result["chapters"]] == COMPACT_TITLES
+    assert result["chapters"][4]["text"] == f"内容五\n{PROSE_LESSON_SHORT}\n{PROSE_LESSON_LONG}"
+    assert [(row["line"], row["reason"]) for row in result["rejected"]] == [
+        (11, "编号回退后又接回原序列，视为正文引用"),
+        (12, "编号回退后又接回原序列，视为正文引用"),
+    ]
+
+
+def test_prose_lessons_in_different_chapters_of_a_compact_book_are_not_volumes():
+    result = split_manuscript(_compact_book_with_lessons({3: [PROSE_LESSON_SHORT], 6: [PROSE_LESSON_LONG]}))
+    assert result["volumes"] == []
+    assert [c["title"] for c in result["chapters"]] == COMPACT_TITLES
+    assert [(row["line"], row["reason"]) for row in result["rejected"]] == [
+        (7, "编号回退后又接回原序列，视为正文引用"),
+        (14, "编号回退后又接回原序列，视为正文引用"),
+    ]
+
+
+def _volume_outline(result: dict[str, Any]) -> list[tuple[str, list[str]]]:
+    return [(v["title"], [c["title"] for c in v["chapters"]]) for v in result["volumes"]]
+
+
+def test_book_with_volumes_and_chapters_keeps_its_volumes():
+    result = split_manuscript(
+        "第一卷 青绫\n第一章 入司\n内容一\n第二章 点卯\n内容二\n"
+        "第二卷 长街\n第三章 夜奔\n内容三\n第四章 归司\n内容四"
+    )
+    assert _volume_outline(result) == [("青绫", ["入司", "点卯"]), ("长街", ["夜奔", "归司"])]
+    assert [c["title"] for c in result["chapters"]] == ["入司", "点卯", "夜奔", "归司"]
+
+
+def test_book_whose_volumes_are_written_as_chapters_keeps_them_with_or_without_separator():
+    # 「章」当卷、「节」当章的书（契约用例 AI 那种），带分隔和不带分隔都一样：「章」先出现，它是卷。
+    for text in [
+        "第一章 旧档\n第一节 入司\n内容一\n第二节 名册\n内容二\n第二章 新档\n第三节 点卯\n内容三",
+        "第一章旧档\n第一节入司\n内容一\n第二节名册\n内容二\n第二章新档\n第三节点卯\n内容三",
+    ]:
+        assert _volume_outline(split_manuscript(text)) == [("旧档", ["入司", "名册"]), ("新档", ["点卯"])], text
+
+
 def test_txt_split_does_not_import_preamble_as_first_chapter():
     result = _mixed_txt_fixture_result()
     assert result["chapters"][0]["line"] == 4

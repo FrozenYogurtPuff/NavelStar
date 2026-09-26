@@ -340,6 +340,16 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
             unit_chapter = unit_less if unit_volume == unit_more else unit_more
         else:
             unit_volume, unit_chapter = unit_less, unit_more
+            # 卷在它管的章之前：少见的那种单位第一次出现在另一种之后，它就不是卷——多半是正文里的
+            # 「第一节课……」夹在「第N章」之间。不分，留给下面的编号闸门去认。
+            def first_line(unit: str) -> int:
+                return min(
+                    c["line"]
+                    for c in accepted
+                    if c.get("unit") == unit and overrides.get(c["line"]) not in {"volume", "chapter"}
+                )
+            if first_line(unit_volume) > first_line(unit_chapter):
+                return
         for candidate in accepted:
             if overrides.get(candidate["line"]) in {"volume", "chapter"}:
                 continue
@@ -350,6 +360,13 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
 
     reclassify_by_unit_frequency()
     # reject a quoted chapter number only when a later candidate reconnects upward
+    # 前后邻居只取全书主用的那种单位（章里夹着的「第一节课」拿去和「第N章」的序列比）：两句挨着的
+    # 别种单位的行不能互相当邻居，把对方遮过去。
+    main_unit: dict[str, str | None] = {}
+    for kind in ("chapter", "volume"):
+        units = Counter(c.get("unit") for c in accepted if c["kind"] == kind and c["number"] is not None)
+        if units:
+            main_unit[kind] = units.most_common(1)[0][0]
     for i, c in enumerate(accepted):
         if c["number"] is None: continue
         def volume_of(j: int) -> int:
@@ -359,8 +376,14 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
 
         def same(j: int, scope: int | None = here) -> bool:
             return scope is None or volume_of(j) == scope
-        prev = next((accepted[j] for j in range(i - 1, -1, -1) if accepted[j]["kind"] == c["kind"] and accepted[j]["number"] is not None and same(j)), None)
-        nxt = next((accepted[j] for j in range(i + 1, len(accepted)) if accepted[j]["kind"] == c["kind"] and accepted[j]["number"] is not None and same(j)), None)
+
+        this_kind: str = c["kind"]
+
+        def in_sequence(j: int, kind: str = this_kind) -> bool:
+            y = accepted[j]
+            return y["kind"] == kind and y["number"] is not None and y.get("unit") == main_unit[kind] and same(j)
+        prev = next((accepted[j] for j in range(i - 1, -1, -1) if in_sequence(j)), None)
+        nxt = next((accepted[j] for j in range(i + 1, len(accepted)) if in_sequence(j)), None)
         if c["line"] in overrides and overrides[c["line"]] in {"volume", "chapter"}:
             continue
         if prev and nxt and c["number"] <= prev["number"] < nxt["number"]:
