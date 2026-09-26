@@ -1750,3 +1750,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - fe 纠正我问作者时的前提：「A = 照现在」只对一半——小改动的逐字那一支原来就折了开头，真正看不到红绿的是走上下对照的章纲卡和大段改写的正文卡。
 - 门槛 @ `cf2ed1b`：ruff 0 / mypy 0 / pytest 1617 / verify 143 文件 4114 条 / e2e 76 —— GATE=PASS。
 - CONTROL 一刀：「！」「？」不算句末（只认句号）→ **0 红**，代码对、缺测试，派 fe 补一条。
+- 补测试 `c6bbfe7`（fe-peek-punct，从 4331bf2 开，快进）：前一句以「！」「？」收尾时照样从改动那一句的句首起。CONTROL 那一刀重打红 2；门槛 @ `c6bbfe7`：ruff 0 / mypy 0 / pytest 1617 / verify 4116 / e2e 76 —— GATE=PASS。
