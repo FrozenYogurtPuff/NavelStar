@@ -114,12 +114,16 @@ function arriveAndLocate(one: ChangeItemView, rank = 0) {
   });
 }
 
-/** 胶囊上那三个数。那一句说明（`note`）另有断言，这里剥掉，免得每一条都得写一遍 `null`。 */
+/**
+ * 胶囊上那三个数。那一句说明（`note`）另有断言，这里剥掉，免得每一条都得写一遍 `null`；「全部处理完」（`done`，作者 09-27）同理，
+ * 它的判据在 `liveMode.test.ts` 的「全部处理完」那一组和 `live-capsule-done.test.tsx`。
+ */
 const nav = () => {
   const held = session().liveNav;
   if (held === null) return null;
-  const { note, ...numbers } = held;
+  const { note, done, ...numbers } = held;
   void note;
+  void done;
   return numbers;
 };
 const showingId = () => session().liveTarget?.itemId ?? null;
