@@ -6,7 +6,7 @@ import {
   defaultChapterExpansion,
   type ChronologyAxis,
 } from "./chronology";
-import { pointRank } from "./model";
+import { narrativeIndex, pointRank } from "./model";
 import type { Work } from "./types";
 
 const scoped = (parts: Partial<Work>): Work => ({ ...work, ...parts });
@@ -174,6 +174,34 @@ describe("chronologyAxis · chapter mode", () => {
       "卷一 · 青绫",
       "卷二 · 未名",
     ]);
+  });
+
+  it("章展开成节拍时，列照正文里的先后排（调度员 09-27），不照 position；没定范围的在最后", () => {
+    // 第 3 章三拍 position 和正文相反，再加一拍没定范围的（position 最小）。
+    const book = scoped({
+      chapters: work.chapters.map((chapter) => {
+        if (chapter.id !== "c3") return chapter;
+        const [b4, b5, b6] = chapter.beats;
+        return {
+          ...chapter,
+          beats: [
+            { ...b6, position: 1 },
+            { ...b4, id: "b9", title: "还没写的一拍", range: null, position: 0 },
+            { ...b5, position: 2 },
+            { ...b4, position: 3 },
+          ],
+        };
+      }),
+    });
+    const axis = chronologyAxis(book, "chapter", { expanded: new Set(["v1", "v2", "c3"]) });
+    const beats = axis.columns.filter((one) => one.kind === "beat").map((one) => one.id);
+    expect(beats).toEqual(["c3:b4", "c3:b5", "c3:b6", "c3:b9"]);
+    // 轴上的列就是叙述先后：和 `narrativeIndex` 一个次序。
+    const slots = beats.map((id) => {
+      const [chapterId, beatId] = id.split(":");
+      return narrativeIndex(book, { chapterId, beatId });
+    });
+    expect(slots).toEqual([...slots].sort((a, b) => a - b));
   });
 
   it("gives a chapter two marks when its beats disagree", () => {

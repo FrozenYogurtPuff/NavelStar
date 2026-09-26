@@ -1,4 +1,5 @@
 import {
+  beatsInTextOrder,
   chapterLabel,
   childrenOf,
   currentStoryTime,
@@ -148,7 +149,13 @@ function marksOwnedByNode(work: Work, node: PlanNode): ChartMark[] {
   return marks;
 }
 
-/** Narrative positions a chart column stands for, in order. */
+/**
+ * Narrative positions a chart column stands for, in order.
+ *
+ * 节拍的先后照正文（`beatsInTextOrder`，和 `buildNarrativeOrder` 同一个函数）。~~从前按 `position`~~：叙事次序 09-27 换成正文
+ * 顺序以后，这里再按 `position` 摆，轴上的列就不是叙述先后了——`nodeTraces` 靠「列本来就按叙述顺序排」让整章那一处落在这一章最早
+ * 的那一列，列一乱，线就连到正文里靠后的那一拍上去。
+ */
 function positionsUnder(
   work: Work,
   kind: "volume" | "chapter" | "beat",
@@ -164,9 +171,7 @@ function positionsUnder(
       : work.chapters.filter((chapter) => chapter.volumeId === id);
   return chapters.flatMap<NarrativePoint>((chapter) =>
     chapter.beats.length > 0
-      ? [...chapter.beats]
-          .sort((a, b) => a.position - b.position)
-          .map((beat) => ({ chapterId: chapter.id, beatId: beat.id }))
+      ? beatsInTextOrder(chapter.beats).map((beat) => ({ chapterId: chapter.id, beatId: beat.id }))
       : [{ chapterId: chapter.id, beatId: null }],
   );
 }
@@ -272,7 +277,8 @@ export function chronologyAxis(
   const emitChapter = (chapterId: string, depth: number) => {
     const chapter = work.chapters.find((item) => item.id === chapterId);
     if (!chapter) return;
-    const beats = [...chapter.beats].sort((a, b) => a.position - b.position);
+    // 章下节拍的列按正文里的先后（见 `positionsUnder`）。
+    const beats = beatsInTextOrder(chapter.beats);
     emitNarrative(
       "chapter",
       chapter.id,
