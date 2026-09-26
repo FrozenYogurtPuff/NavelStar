@@ -140,7 +140,12 @@ const orderCache = new WeakMap<Work, NarrativeOrder>();
 
 /**
  * Flattens the whole work into one linear sequence of slots:
- * volumes -> their chapters (in `work.chapters` order) -> each chapter's beats.
+ * volumes -> their chapters (in `work.chapters` order) -> each chapter's beats,
+ * in text order (`beatsInTextOrder`: by where each starts in the chapter, the
+ * ones with no range yet last). ~~Beats used to go by `position`~~ — the author
+ * wants beats in the order the text has them (2026-09-27), and a comparison that
+ * disagreed with the order everything lists them in would say 「A 在 B 之前」
+ * about two beats shown the other way round.
  * Chapters that belong to no known volume are appended last, in their existing
  * order, so the sequence stays total and deterministic.
  *
@@ -167,12 +172,10 @@ export function buildNarrativeOrder(work: Work): NarrativeOrder {
     chapterOrder.set(chapter.id, ordinal);
     index.set(chapter.id, slot);
     slot += 1;
-    [...chapter.beats]
-      .sort((a, b) => a.position - b.position)
-      .forEach((beat) => {
-        index.set(`${chapter.id}:${beat.id}`, slot);
-        slot += 1;
-      });
+    beatsInTextOrder(chapter.beats).forEach((beat) => {
+      index.set(`${chapter.id}:${beat.id}`, slot);
+      slot += 1;
+    });
     chapterSpan.set(chapter.id, [start, slot - 1]);
   });
 
@@ -1468,6 +1471,32 @@ export function normalizeChapterTitle(raw: string): string {
 export const UNNAMED_CHAPTER = "未命名";
 
 /**
+ * 一章的节拍**按它们在正文里的起点**排，最早的在前（作者 2026-09-27：「章节下的节拍显示顺序调整，永远按照正文中的顺序显示，最早的
+ * 文本区域显示第一个节拍，最晚的显示最后一个」）。没有范围的（起了名还没落笔）排在最后，彼此照原来的先后（`position`）。起点相同
+ * 的（不该有，范围不许叠）也照 `position`，好让次序每次都一样。
+ *
+ * **只管次序**：存下的 `position` 一个都不动。
+ *
+ * ~~叙事次序（`buildNarrativeOrder`——登场 / 退场、此刻这些「谁先谁后」的比较）和挑位置的那棵选择树（`pickers.ts`）照旧按
+ * `position`~~：调度员 09-27 定了一起换——节拍就是正文里的一段，先后以正文为准。现在列节拍的地方（左侧树、上下文、写作说明）、
+ * 叙事次序、挑位置的选择树、时间线的叙事轴都走这一个函数，**别在别处再抄一份比较**：选择树列出来的先后和比较用的先后必须是同一个，
+ * 作者挑的「从这一拍到那一拍」才和比较对得上。
+ *
+ * 删线那句里「登场 / 退场」说错了：卡的登场 / 退场挂在**时间点**上（`pointRank` / `standingAt`），和节拍的先后无关。叙事次序
+ * 管的是计划节点的正文引用盖不盖得住某一处（`spanCovers`——光标所在处的此刻、沿用的时间点）、时间线叙事轴上的落点和编年里引用的先后。
+ */
+export function beatsInTextOrder<T extends Pick<Beat, "position" | "range">>(beats: readonly T[]): T[] {
+  return [...beats].sort((a, b) => {
+    const left = a.range?.start ?? null;
+    const right = b.range?.start ?? null;
+    if (left !== null && right !== null && left !== right) return left - right;
+    if (left !== null && right === null) return -1;
+    if (left === null && right !== null) return 1;
+    return a.position - b.position;
+  });
+}
+
+/**
  * 一章写成一行字：「第3章 青绫纸」。
  *
  * 号和名是两个字段（`chapterHeading`），屏幕上大多数地方也是分开画的——侧栏一行两
@@ -1484,25 +1513,6 @@ export const UNNAMED_CHAPTER = "未命名";
  *
  * 章本身不在书里时 `chapterHeading` 交回的是「已失效的章」，这里原样透出去。
  */
-/**
- * 一章的节拍**按它们在正文里的起点**排，最早的在前（作者 2026-09-27：「章节下的节拍显示顺序调整，永远按照正文中的顺序显示，最早的
- * 文本区域显示第一个节拍，最晚的显示最后一个」）。没有范围的（起了名还没落笔）排在最后，彼此照原来的先后（`position`）。起点相同
- * 的（不该有，范围不许叠）也照 `position`，好让次序每次都一样。
- *
- * **只管显示的次序**：存下的 `position` 一个都不动。叙事次序（`buildNarrativeOrder`——登场 / 退场、此刻这些「谁先谁后」的比较）和
- * 挑位置的那棵选择树（`pickers.ts`）照旧按 `position`：两者得是同一个次序，比较才和作者挑的对得上；要不要一起换，交给调度员定。
- */
-export function beatsInTextOrder<T extends Pick<Beat, "position" | "range">>(beats: readonly T[]): T[] {
-  return [...beats].sort((a, b) => {
-    const left = a.range?.start ?? null;
-    const right = b.range?.start ?? null;
-    if (left !== null && right !== null && left !== right) return left - right;
-    if (left !== null && right === null) return -1;
-    if (left === null && right !== null) return 1;
-    return a.position - b.position;
-  });
-}
-
 export function chapterLabel(work: Work, id: string): string {
   const { number, name } = chapterHeading(work, id);
   return [

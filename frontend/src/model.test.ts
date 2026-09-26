@@ -193,7 +193,7 @@ describe("narrativeIndex", () => {
     expect(b2).toBeLessThan(c2);
   });
 
-  it("orders beats by their own position, not by array order", () => {
+  it("orders beats with no range yet by their own position, not by array order", () => {
     const shuffled = scoped({
       chapters: [
         chapter({
@@ -209,6 +209,36 @@ describe("narrativeIndex", () => {
     expect(
       narrativeIndex(shuffled, { chapterId: "cx", beatId: "early" }),
     ).toBeLessThan(narrativeIndex(shuffled, { chapterId: "cx", beatId: "late" }));
+  });
+
+  it("orders beats by where they start in the text, not by position; the ones with no range yet go after all of them", () => {
+    // 调度员 09-27：节拍就是正文里的一段，先后以正文为准。position 和正文相反，再加一拍没定范围的。
+    const book = scoped({
+      chapters: [
+        chapter({
+          id: "cx",
+          beats: [
+            beat({ id: "late", position: 0, range: { start: 200, end: 300 } }),
+            beat({ id: "early", position: 1, range: { start: 0, end: 100 } }),
+            beat({ id: "open", position: 2, range: null }),
+            beat({ id: "middle", position: 3, range: { start: 100, end: 200 } }),
+          ],
+        }),
+      ],
+      volumes: [volume("v1")],
+    });
+    const at = (beatId: string) => narrativeIndex(book, { chapterId: "cx", beatId });
+    // 一对拍的先后：position 说 late 在 early 前面，正文说反过来。
+    expect(at("early")).toBeLessThan(at("late"));
+    expect(["early", "middle", "late", "open"].map(at)).toEqual([1, 2, 3, 4]);
+    // 一段「从 early 到 middle」的正文引用：按正文只盖住这两拍；按 position 会把夹在中间的 open 也算进去。
+    const span = {
+      from: { chapterId: "cx", beatId: "early" },
+      to: { chapterId: "cx", beatId: "middle" },
+    };
+    expect(spanCovers(book, span, { chapterId: "cx", beatId: "middle" })).toBe(true);
+    expect(spanCovers(book, span, { chapterId: "cx", beatId: "open" })).toBe(false);
+    expect(spanCovers(book, span, { chapterId: "cx", beatId: "late" })).toBe(false);
   });
 
   it("appends chapters with no known volume instead of dropping them", () => {

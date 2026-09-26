@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
 import {
   chapterPickerRows,
@@ -8,8 +8,14 @@ import {
   rowIdFromPoint,
   timePickerRows,
 } from "./pickers";
-import { narrativeIndex } from "./model";
+import { beatsInTextOrder, narrativeIndex } from "./model";
 import type { Tensed, Work } from "./types";
+
+// 选择树章下节拍的次序要和左侧树**同一个函数**（`beatsInTextOrder`），不是一份长得一样的副本：包一层探针，问它调没调。
+vi.mock("./model", async (importOriginal) => {
+  const real = await importOriginal<typeof import("./model")>();
+  return { ...real, beatsInTextOrder: vi.fn(real.beatsInTextOrder) };
+});
 
 const scoped = (parts: Partial<Work>): Work => ({ ...work, ...parts });
 const row = (rows: ReturnType<typeof chapterPickerRows>, label: string) =>
@@ -39,6 +45,34 @@ describe("chapterPickerRows", () => {
       .filter((item) => item.hint === "整章")
       .map((item) => narrativeIndex(work, { chapterId: item.id, beatId: null }));
     expect(chapters).toEqual([...chapters].sort((a, b) => a - b));
+  });
+
+  it("lists a chapter's beats in text order, through the one function the 卷与章 tree uses", () => {
+    // 第 3 章三拍 position 和正文相反，再加一拍没定范围的（position 最小）。
+    const book = scoped({
+      chapters: work.chapters.map((chapter) => {
+        if (chapter.id !== "c3") return chapter;
+        const [b4, b5, b6] = chapter.beats;
+        return {
+          ...chapter,
+          beats: [
+            { ...b6, position: 1 },
+            { ...b4, id: "b9", title: "还没写的一拍", range: null, position: 0 },
+            { ...b5, position: 2 },
+            { ...b4, position: 3 },
+          ],
+        };
+      }),
+    });
+    vi.mocked(beatsInTextOrder).mockClear();
+    const beats = chapterPickerRows(book)
+      .filter((item) => item.id.startsWith("c3:"))
+      .map((item) => item.id.slice("c3:".length));
+    expect(beats).toEqual(["b4", "b5", "b6", "b9"]);
+    const slots = beats.map((beatId) => narrativeIndex(book, { chapterId: "c3", beatId }));
+    expect(slots).toEqual([...slots].sort((a, b) => a - b));
+    const c3 = book.chapters.find((chapter) => chapter.id === "c3");
+    expect(vi.mocked(beatsInTextOrder)).toHaveBeenCalledWith(c3?.beats);
   });
 
   it("says how a chapter row differs from a beat row", () => {

@@ -1,4 +1,5 @@
 import {
+  beatsInTextOrder,
   chapterLabel,
   standingAt,
   timeNodesInFolder,
@@ -81,6 +82,10 @@ export function rowIdFromPoint(point: NarrativePoint): string {
  * 卷 → 章 → 节拍, in the same order as buildNarrativeOrder so the picker and
  * every position comparison agree. A volume is not a narrative position, so it
  * groups but cannot be picked.
+ *
+ * 节拍按正文里的起点排（`beatsInTextOrder`，和左侧「卷与章」树同一个函数）。~~从前按
+ * `position`~~：左侧树 09-27 改成正文顺序以后，这里再按 `position` 就是同一章的几拍在两处
+ * 摆的先后不一样，作者在这里挑「从这一拍到那一拍」时看到的上下和树里对不上。
  */
 export function chapterPickerRows(work: Work): PickerRow[] {
   const rows: PickerRow[] = [];
@@ -88,7 +93,7 @@ export function chapterPickerRows(work: Work): PickerRow[] {
   const pushChapter = (chapterId: string, depth: number) => {
     const chapter = work.chapters.find((item) => item.id === chapterId);
     if (!chapter) return;
-    const beats = [...chapter.beats].sort((a, b) => a.position - b.position);
+    const beats = beatsInTextOrder(chapter.beats);
     rows.push({
       id: chapter.id,
       // 这棵树一行只画一个 `label`，`TreePicker` 那边没有另开一格放号，所以号拼在
