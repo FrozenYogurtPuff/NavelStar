@@ -134,6 +134,7 @@ import {
   type StoryTime,
 } from "./model";
 import type { LiveApplied, LiveFace, LiveTarget } from "./liveTarget";
+import { sectionOf, type LiveSection } from "./liveScrubber";
 import type { CardStatus } from "./statusWords";
 import type { LiveLayer } from "./liveShadow";
 import type { SettingsCategoryId } from "./settings/panel";
@@ -260,6 +261,11 @@ export type BeatSeed = {
 export type LiveProgressRow = {
   itemId: string;
   status: CardStatus;
+  /**
+   * 这一格落在哪一章（或哪一栏）——胶囊上的拖动条按它分段（`liveScrubber.ts` 的 `sectionOf`）。画不出来的那几格（`target` 是
+   * `null`）是 `null`，拖动条让它跟着前一格。
+   */
+  section: LiveSection | null;
   /** 面板还没报过它是什么（不该发生：进队列之前都报过）时是 `null`，那一行只摆状态。 */
   face: LiveFace | null;
   /** 胶囊正停在这一格。 */
@@ -344,6 +350,11 @@ export type Session = {
    * 不另写），隔几处就走几步。
    */
   liveStep: (delta: number) => void;
+  /**
+   * 胶囊下面那条拖动条：跳到队列里第 `index` 条（从 0 数）。走的还是 `liveStep` 那一步（`stepped`），只是**步数按此刻的光标现算**
+   * （`liveRef`，同 `liveEnter`）——拖得快时一帧里能来好几下，拿画面上那一份 `liveNav.at` 去减会是上一拍的数，几下叠起来就跳过头。
+   */
+  liveJump: (index: number) => void;
   /**
    * 此刻进入预览会排进队列的有几条（live 面板不在预览时那句「待处理 N 条」，作者 2026-09-23 P4）。和进入预览算队列是**同一份**
    * （`previewSeeds`）：失败的、定位不住的不在里面，所以按下「进入 live mode」之后胶囊上的总数就是这个数。
@@ -2190,6 +2201,8 @@ function SessionState({
       status: liveSlotStatus(slot),
       face: liveCardsRef.current.get(slot.itemId)?.face ?? null,
       current: index === live.showing,
+      // 落在哪一章在下面 `liveProgressShown` 里补（要查 `planWork`）。
+      section: null,
     }));
   }, [live]);
   /**
@@ -2611,6 +2624,17 @@ function SessionState({
       outlines,
     ],
   );
+  /**
+   * `liveProgress` 每一格补上它落在哪一章（拖动条分段用）。另起一格而不写进上面那一份：章名要查 `planWork`，而它声明在那一份
+   * 后面。
+   */
+  const liveProgressShown = useMemo<readonly LiveProgressRow[] | null>(() => {
+    if (liveProgress === null) return null;
+    return liveProgress.map((row, index) => {
+      const shot = live.queue[index]?.target ?? null;
+      return { ...row, section: shot === null ? null : sectionOf(shot.target.place, planWork) };
+    });
+  }, [liveProgress, live, planWork]);
 
   /**
    * 此刻 is read off where the caret is. A work with no chapters has nowhere
@@ -6484,6 +6508,11 @@ function SessionState({
       liveLocked: liveIsLocked(live),
       liveNav,
       liveStep: (delta) => runLive({ kind: "stepped", delta, now: Date.now() }),
+      liveJump: (index) => {
+        const state = liveRef.current;
+        if (index === state.showing || index < 0 || index >= state.queue.length) return;
+        runLive({ kind: "stepped", delta: index - state.showing, now: Date.now() });
+      },
       livePending,
       liveEnter: () => {
         const state = liveRef.current;
@@ -6495,7 +6524,7 @@ function SessionState({
           runLive({ kind: "stepped", delta: 0 - entered.showing, now: Date.now() });
         }
       },
-      liveProgress,
+      liveProgress: liveProgressShown,
       liveVersions: liveVersionNav,
       /*
         落点从 `liveCardsRef` 里取——那是面板逐条报上来的同一份，`picked` 要的
@@ -7182,7 +7211,7 @@ function SessionState({
       liveDeck,
       // live 面板（P4）：不在预览时那个数、预览中那张列表。漏掉哪个，面板就停在上一帧。
       livePending,
-      liveProgress,
+      liveProgressShown,
       pendingAsk,
       collabActivity,
       changeDecisionCount,

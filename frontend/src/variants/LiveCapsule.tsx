@@ -1,7 +1,8 @@
-import { useEffect, useState, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
 import { RejectNote } from "../agent/RejectNote";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
-import { useSession } from "../session";
+import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
+import { useSession, type LiveProgressRow } from "../session";
 import {
   CAPSULE_BODY_CLASS,
   capsuleShellClass,
@@ -113,7 +114,10 @@ export function LiveCapsule() {
   const cursorItem = session.liveDeck?.itemId ?? null;
   const at = nav?.at ?? 0;
   useEffect(() => setOpened(null), [cursorItem, at]);
+  const scrub = useScrubberHover(session.liveActive && nav !== null);
   if (!session.liveActive || nav === null) return null;
+  // 只有一条不出拖动条：没得拖。批阅框开着时也不出——它和框摆在同一块地方。
+  const scrubbable = nav.total > 1 && opened === null;
 
   /*
     **浮的做法是把外层压成 0 高，不是绝对定位。**
@@ -133,7 +137,7 @@ export function LiveCapsule() {
       className={capsuleShellClass(floats)}
     >
       <div
-        className={`flex max-w-full flex-col items-center gap-2 ${floats ? "pointer-events-auto mt-3" : ""}`}
+        className={`relative flex max-w-full flex-col items-center gap-2 ${floats ? "pointer-events-auto mt-3" : ""}`}
       >
       <div
         data-live-capsule=""
@@ -151,9 +155,19 @@ export function LiveCapsule() {
           位置那一格也改成了 `12/16`（窄了 38px）。留着不是因为今天还挤——是因为「窄到多少
           才挤不下」取决于将来还往这一行上加什么，而真挤的那一下，被压的不该是它。
 
-          这一行今天是：位置、前后、版本、退出。
+          这一行今天是：上一处、位置、下一处、版本、退出。
         */}
-        <span className="shrink-0 whitespace-nowrap px-2 tabular-nums text-[#4d4540]">
+        {/*
+          「‹ 1/27 ›」（作者 09-26：「1/27 ‹ › 改成 ‹ 1/27 ›」）：上一处在计数左边、下一处在右边。~~计数在前、两颗箭头跟在后面~~。
+        */}
+        <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />
+        <span
+          ref={scrub.countRef}
+          data-live-count=""
+          onMouseEnter={scrub.enterCount}
+          onMouseLeave={scrub.leaveCount}
+          className="shrink-0 cursor-default whitespace-nowrap px-1.5 tabular-nums text-[#4d4540]"
+        >
           {/*
             **写成 `7/14`，不写「7/14」**（作者 2026-09-18 原话：「胶囊那个改成：
             A/B，比如一共14处这是第7处就是7/14」）。斜杠两边不留空格，「第」「处」两个字
@@ -165,6 +179,7 @@ export function LiveCapsule() {
           */}
           {nav.at === 0 ? `共 ${nav.total} 处` : `${nav.at}/${nav.total}`}
         </span>
+        <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
         {/*
           光标停着的那一处要说的一句：已应用 / 已拒绝 / 已撤回 / 失败（~~在侧栏里看~~，作者 2026-09-24）。**待处理而且画得
           出来的不说**（`liveNote` 回 `null`）。已应用的画得出来也说：淡一档那一份本身不说「这是
@@ -178,8 +193,6 @@ export function LiveCapsule() {
             {nav.note}
           </span>
         )}
-        <StepButton label="上一处" glyph="‹" onClick={() => session.liveStep(-1)} />
-        <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
         <VersionPicker />
         <DeckButtons deck={session.liveDeck} opened={opened} onOpen={setOpened} />
         {/*
@@ -209,6 +222,214 @@ export function LiveCapsule() {
         </button>
       </div>
       <DeckDialog deck={session.liveDeck} opened={opened} onClose={() => setOpened(null)} />
+      {scrubbable && scrub.open && (
+        <Scrubber
+          at={nav.at}
+          rows={session.liveProgress ?? []}
+          onJump={session.liveJump}
+          hover={scrub}
+        />
+      )}
+      </div>
+    </div>
+  );
+}
+
+/** 鼠标离开计数和拖动条之后，隔这么久才收起（在两者之间挪过去那一下不收）。 */
+export const SCRUB_CLOSE_MS = 250;
+
+type ScrubHover = ReturnType<typeof useScrubberHover>;
+
+/**
+ * 拖动条什么时候出、什么时候收（作者 09-26：「hover 在 1/27 上下方出现一个滚动条」）：鼠标停在计数上就出；离开计数和拖动条
+ * `SCRUB_CLOSE_MS` 之后收；**拖动期间不收**（拖出去一截、鼠标早离开了计数也照样开着），松手时鼠标不在两者之上才开始计时。
+ */
+function useScrubberHover(shown: boolean) {
+  const [open, setOpen] = useState(false);
+  const countRef = useRef<HTMLSpanElement | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const dragging = useRef(false);
+  const cancel = () => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+  };
+  const later = () => {
+    cancel();
+    timer.current = setTimeout(() => {
+      timer.current = null;
+      if (!dragging.current) setOpen(false);
+    }, SCRUB_CLOSE_MS);
+  };
+  useEffect(() => cancel, []);
+  // 胶囊收起时（退出 live）一并收：计数被拿掉的那一下浏览器不报「离开」，留着 `open` 下次进来条会自己弹出来。
+  useEffect(() => {
+    if (shown) return;
+    cancel();
+    dragging.current = false;
+    setOpen(false);
+  }, [shown]);
+  return {
+    open,
+    countRef,
+    barRef,
+    enterCount: () => {
+      cancel();
+      setOpen(true);
+    },
+    leaveCount: () => {
+      if (!dragging.current) later();
+    },
+    enterBar: cancel,
+    leaveBar: () => {
+      if (!dragging.current) later();
+    },
+    dragStart: () => {
+      dragging.current = true;
+      cancel();
+    },
+    /** 松手：鼠标此刻不在计数、也不在拖动条上，才开始计时收起。 */
+    dragEnd: (clientX: number, clientY: number) => {
+      dragging.current = false;
+      const under = typeof document.elementFromPoint === "function" ? document.elementFromPoint(clientX, clientY) : null;
+      const inside = (node: HTMLElement | null) => node !== null && under !== null && node.contains(under);
+      if (!inside(countRef.current) && !inside(barRef.current)) later();
+    },
+  };
+}
+
+/**
+ * 胶囊下面那条拖动条：一格一条，按章分段（`scrubSegments`：挨着的同一章并成一段，段与段之间留一道细缝），滑块停在当前那一条。
+ * 拖动 / 点一下就跳到那一条（`scrubIndexAt`：到每一章章首有轻的吸附和阻尼）；拿到焦点后 ←/→ 一条一条走、Home/End 到头尾。
+ * 底下一行小字说当前这一条落在哪一章——章名不往条上挤。
+ */
+function Scrubber({
+  at,
+  rows,
+  onJump,
+  hover,
+}: {
+  at: number;
+  rows: readonly LiveProgressRow[];
+  onJump: (index: number) => void;
+  hover: ScrubHover;
+}) {
+  const total = rows.length;
+  const segments = scrubSegments(rows.map((row) => row.section));
+  const starts = segments.map((segment) => segment.start);
+  const current = at - 1;
+  const trackRef = useRef<HTMLDivElement | null>(null);
+  /**
+   * 正拖着的那一下：哪根指针、最后跳到了第几条。阻尼按「最后跳到的」算，不按画面上的 `current`——拖得快时画面可能还是上一拍。
+   */
+  const drag = useRef<{ pointer: number; at: number } | null>(null);
+  const indexAt = (clientX: number, from: number) => {
+    const rect = trackRef.current?.getBoundingClientRect();
+    if (rect === undefined) return from;
+    return scrubIndexAt({ x: clientX - rect.left, width: rect.width, total, starts, from });
+  };
+  const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    // 不 `preventDefault`：按下去照常把焦点给这一条（之后 ←/→ 接着走），选不中字靠 `select-none`。
+    event.currentTarget.setPointerCapture?.(event.pointerId);
+    hover.dragStart();
+    const to = indexAt(event.clientX, current);
+    drag.current = { pointer: event.pointerId, at: to };
+    onJump(to);
+  };
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    const held = drag.current;
+    if (held === null || held.pointer !== event.pointerId) return;
+    const to = indexAt(event.clientX, held.at);
+    if (to === held.at) return;
+    held.at = to;
+    onJump(to);
+  };
+  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (drag.current === null || drag.current.pointer !== event.pointerId) return;
+    drag.current = null;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId) === true) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    hover.dragEnd(event.clientX, event.clientY);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    const to =
+      event.key === "ArrowLeft"
+        ? Math.max(current - 1, 0)
+        : event.key === "ArrowRight"
+          ? Math.min(current + 1, total - 1)
+          : event.key === "Home"
+            ? 0
+            : event.key === "End"
+              ? total - 1
+              : null;
+    if (to === null) return;
+    event.preventDefault();
+    if (to !== current) onJump(to);
+  };
+  const here = segments.find((segment) => current >= segment.start && current < segment.end) ?? null;
+  const label = (section: LiveSection | null) => section?.label ?? "";
+  return (
+    <div
+      ref={hover.barRef}
+      data-live-scrubber=""
+      onMouseEnter={hover.enterBar}
+      onMouseLeave={hover.leaveBar}
+      /*
+        **定宽、以胶囊的中线为轴**，贴在胶囊正下方。胶囊整枚是居中摆的，宽窄会变（计数从「9/27」到「10/27」、多出一句「已应用」、
+        「版」那一格出没），但中线不动——条挂在中线上，拖的时候格子就不会在指针底下挪位置。
+        ~~对准计数那一格居中~~：计数在胶囊左边，条往左伸出去一百来像素，像是从别处掉下来的（头一轮截图）。
+        ~~和胶囊一样宽~~：拖到下一条、胶囊一变宽，整条跟着伸缩，指针底下换了一格。
+      */
+      className="absolute left-1/2 top-[calc(100%+0.25rem)] z-50 w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border border-[#dbd0c2] bg-white px-3 pb-1.5 pt-2.5 shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
+    >
+      <div
+        ref={trackRef}
+        data-live-scrubber-track=""
+        role="slider"
+        tabIndex={0}
+        aria-label="拖动切换到第几处"
+        aria-valuemin={1}
+        aria-valuemax={total}
+        aria-valuenow={Math.max(at, 1)}
+        aria-valuetext={at === 0 ? `共 ${total} 处` : `${at}/${total}${here?.section ? ` · ${here.section.label}` : ""}`}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={onPointerUp}
+        onPointerCancel={onPointerUp}
+        onKeyDown={onKeyDown}
+        className="relative h-5 cursor-pointer touch-none select-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-[#e5c9a0]"
+      >
+        {segments.map((segment) => (
+          <span
+            key={segment.start}
+            data-live-scrub-segment={segment.start}
+            title={label(segment.section)}
+            className={`absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full ${
+              segment === here ? "bg-[#d8c3a5]" : "bg-[#ece5dc]"
+            }`}
+            style={{
+              // 段与段之间留一道 2px 的细缝：每段左右各让 1px。
+              left: `calc(${(segment.start / total) * 100}% + 1px)`,
+              width: `calc(${((segment.end - segment.start) / total) * 100}% - 2px)`,
+            }}
+          />
+        ))}
+        {current >= 0 && (
+          <span
+            data-live-scrub-thumb={current}
+            aria-hidden
+            className="absolute top-1/2 h-3.5 w-3.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-[#c2a883] bg-white shadow-[0_1px_4px_rgba(73,58,43,0.25)]"
+            style={{ left: `${((current + 0.5) / total) * 100}%` }}
+          />
+        )}
+      </div>
+      <div className="mt-0.5 flex justify-between gap-2 text-[11px] leading-4 text-[#a0958a]">
+        <span data-live-scrub-label="" className="min-w-0 truncate">
+          {label(here?.section ?? null)}
+        </span>
+        <span className="shrink-0 tabular-nums">{at === 0 ? `共 ${total} 处` : `${at}/${total}`}</span>
       </div>
     </div>
   );

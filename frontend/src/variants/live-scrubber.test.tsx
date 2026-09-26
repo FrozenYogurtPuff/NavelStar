@@ -1,0 +1,349 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { work } from "../fixture";
+import { SessionProvider, useSession, type Session } from "../session";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import { SCRUB_CLOSE_MS } from "./LiveCapsule";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+
+/**
+ * live 胶囊的「‹ 1/6 ›」和悬停出来的拖动条（作者 09-26：「1/27 ‹ › 改成 ‹ 1/27 › 然后hover在1/27上下方出现一个滚动条，可以拖拽
+ * 滚动条快速切换条目，到每个章节的部分要有一定吸附和阻尼感但是不宜过高」）。
+ *
+ * 挂的是真组合（`VariantA` + 协作栏 + live 面板 + 胶囊），网络换成桩，桩同 `live-panel.test.tsx`。队列六条、落在三章：
+ * 第 3 章三条、第 1 章两条、第 2 章一条——拖动条分三段，章首是第 0、3、5 条。
+ *
+ * jsdom 不排版：拖动条那一截的横向位置由每条测试自己给（`trackAt`），一格 50px。
+ */
+
+afterEach(() => {
+  restoreScrollProbe();
+});
+
+const textOf = (chapterId: string) => {
+  const found = work.chapters.find((item) => item.id === chapterId);
+  if (found === undefined) throw new Error(`fixture broken: 没有 ${chapterId}`);
+  return found.text;
+};
+
+function rewrite(
+  id: string,
+  setId: string,
+  position: number,
+  chapterId: string,
+  anchor: string,
+  text: string,
+): ChangeItemView {
+  const base = textOf(chapterId);
+  if (base.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
+  return {
+    id,
+    setId,
+    position,
+    kind: "text.replace",
+    target: { chapter_id: chapterId, anchor },
+    payload: { text },
+    rationale: "",
+    base: { exists: true, chapter_id: chapterId, text: base },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+const SETS: ChangeSetView[] = [
+  { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
+  { id: "s2", threadId: "chapter:c3", roundId: "r2", createdAt: "2026-09-05T00:00:00Z", status: "pending" },
+  { id: "s3", threadId: "chapter:c3", roundId: "r3", createdAt: "2026-09-06T00:00:00Z", status: "pending" },
+];
+
+/** 六条三章，互不重叠。 */
+function sixInThreeChapters(): ChangeItemView[] {
+  return [
+    rewrite("a", "s1", 0, "c3", "被潮气浸透一角", "被雨气浸透了半边"),
+    rewrite("b", "s1", 1, "c3", "浆色也对不上", "浆色怎么也仿不出来"),
+    rewrite("c", "s1", 2, "c3", "南市方向有火光", "南边坊里有火光"),
+    rewrite("d", "s2", 0, "c1", "那个晚上", "那一夜"),
+    rewrite("e", "s2", 1, "c1", "没有月亮", "不见月色"),
+    rewrite("f", "s3", 0, "c2", "被墨点过", "被墨涂过"),
+  ];
+}
+
+function stub(items: ChangeItemView[]) {
+  let revision = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/settings/collaboration")) {
+        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
+      if (url.includes("/agent/chat")) {
+        return raw === null ? json({ detail: "request body must be non-empty JSON" }, 400) : json({});
+      }
+      if (url.includes("/history")) {
+        return json({ id: "h1", createdAt: "2026-09-23T00:00:00Z", label: "应用变更前", packageTitle: "巡夜录", source: "before-apply" });
+      }
+      if (url.includes("/change-items/")) {
+        const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
+        return json(target ?? {});
+      }
+      if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
+      if (url.includes("/change-sets")) return json(SETS);
+      revision += 1;
+      return json({ revision });
+    }),
+  );
+}
+
+function open(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+      <Probe />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
+}
+
+const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const capsule = () => {
+  const found = screen.queryByRole("group", { name: "live mode 导航" });
+  if (found === null) throw new Error("胶囊不在");
+  return found;
+};
+const count = () => {
+  const found = capsule().querySelector<HTMLElement>("[data-live-count]");
+  if (found === null) throw new Error("胶囊上没有计数那一格");
+  return found;
+};
+const scrubber = () => document.querySelector<HTMLElement>("[data-live-scrubber]");
+const track = () => screen.getByRole("slider", { name: "拖动切换到第几处" });
+
+/** 进 live mode，停在第 1 处。 */
+async function enter(n: number): Promise<void> {
+  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await act(async () => undefined);
+  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  await waitFor(() => expect(count().textContent).toBe(`1/${n}`));
+}
+
+const TRACK_LEFT = 100;
+const CELL = 50;
+
+/** 给拖动条那一截一个横向位置（jsdom 不排版）：左端 100px，一格 50px。 */
+function trackAt(total: number): HTMLElement {
+  const bar = track();
+  bar.getBoundingClientRect = () =>
+    ({ left: TRACK_LEFT, top: 0, right: TRACK_LEFT + total * CELL, bottom: 20, width: total * CELL, height: 20, x: TRACK_LEFT, y: 0 }) as DOMRect;
+  return bar;
+}
+
+/** 第 `p` 条（第 i 格的正中是 i）的横向坐标。 */
+const xOf = (p: number) => TRACK_LEFT + (p + 0.5) * CELL;
+
+const wait = (ms: number) => act(() => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+
+describe("live 胶囊：「‹ 1/N ›」", () => {
+  it("上一处在计数左边、下一处在右边，三个挨着", async () => {
+    stub(sixInThreeChapters());
+    open();
+    await enter(6);
+    const kids = [...capsule().children];
+    const prev = within(capsule()).getByRole("button", { name: "上一处" });
+    const next = within(capsule()).getByRole("button", { name: "下一处" });
+    expect(kids.indexOf(prev)).toBe(0);
+    expect(kids.indexOf(count())).toBe(1);
+    expect(kids.indexOf(next)).toBe(2);
+    expect(`${prev.textContent}${count().textContent}${next.textContent}`).toBe("‹1/6›");
+  });
+});
+
+describe("live 胶囊的拖动条", () => {
+  it("鼠标停在计数上才出；离开计数一小会儿收起；从计数挪到拖动条上不收", async () => {
+    stub(sixInThreeChapters());
+    open();
+    await enter(6);
+    expect(scrubber()).toBeNull();
+
+    fireEvent.mouseEnter(count());
+    expect(scrubber()).not.toBeNull();
+    // 离开计数、这一小会儿里挪到拖动条上：不收。
+    fireEvent.mouseLeave(count());
+    expect(scrubber()).not.toBeNull();
+    fireEvent.mouseEnter(scrubber() as HTMLElement);
+    await wait(SCRUB_CLOSE_MS + 150);
+    expect(scrubber()).not.toBeNull();
+
+    // 离开拖动条：一小会儿之后收起。
+    fireEvent.mouseLeave(scrubber() as HTMLElement);
+    expect(scrubber()).not.toBeNull();
+    await waitFor(() => expect(scrubber()).toBeNull());
+  });
+
+  it("分三段、段首是每一章的第一条；底下一行说当前这一条在哪一章", async () => {
+    stub(sixInThreeChapters());
+    const session = open();
+    await enter(6);
+    expect(session().liveProgress?.map((row) => row.itemId)).toEqual(["a", "b", "c", "d", "e", "f"]);
+    fireEvent.mouseEnter(count());
+    const segments = [...(scrubber() as HTMLElement).querySelectorAll<HTMLElement>("[data-live-scrub-segment]")];
+    expect(segments.map((one) => [one.dataset.liveScrubSegment, one.title])).toEqual([
+      ["0", "第3章 青绫纸"],
+      ["3", "第1章 入司"],
+      ["5", "第2章 名册"],
+    ]);
+    expect(scrubber()?.querySelector("[data-live-scrub-label]")?.textContent).toBe("第3章 青绫纸");
+  });
+
+  it("拖到第 k 格：计数、胶囊停着的那一条、主界面那一章都换成第 k 条；拖动期间鼠标离开也不收，松手后才收", async () => {
+    stub(sixInThreeChapters());
+    const session = open();
+    await enter(6);
+    fireEvent.mouseEnter(count());
+    const bar = trackAt(6);
+
+    fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: xOf(1) });
+    expect(count().textContent).toBe("2/6");
+    expect(session().liveTarget?.itemId).toBe("b");
+
+    // 拖着出了计数和拖动条：不收。
+    fireEvent.mouseLeave(count());
+    fireEvent.mouseLeave(scrubber() as HTMLElement);
+    await wait(SCRUB_CLOSE_MS + 150);
+    expect(scrubber()).not.toBeNull();
+
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: xOf(4) });
+    expect(count().textContent).toBe("5/6");
+    expect(session().liveTarget?.itemId).toBe("e");
+    expect(session().liveDeck?.itemId).toBe("e");
+    expect(session().chapterId).toBe("c1");
+    expect(track()).toHaveAttribute("aria-valuenow", "5");
+    expect(scrubber()?.querySelector("[data-live-scrub-thumb]")?.getAttribute("data-live-scrub-thumb")).toBe("4");
+    expect(scrubber()?.querySelector("[data-live-scrub-label]")?.textContent).toBe("第1章 入司");
+
+    // 一下拖回头：只看手指在哪。
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: xOf(0) });
+    expect(count().textContent).toBe("1/6");
+    expect(session().liveTarget?.itemId).toBe("a");
+    expect(session().chapterId).toBe("c3");
+
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: xOf(5) });
+    fireEvent.pointerUp(bar, { pointerId: 1, clientX: xOf(5) });
+    expect(count().textContent).toBe("6/6");
+    expect(session().liveDeck?.itemId).toBe("f");
+    expect(session().chapterId).toBe("c2");
+    await waitFor(() => expect(scrubber()).toBeNull());
+
+    // 松手以后再划过去，不算拖。
+    fireEvent.mouseEnter(count());
+    fireEvent.pointerMove(trackAt(6), { pointerId: 1, clientX: xOf(2) });
+    expect(count().textContent).toBe("6/6");
+  });
+
+  it("点条上某一格直接跳过去", async () => {
+    stub(sixInThreeChapters());
+    const session = open();
+    await enter(6);
+    fireEvent.mouseEnter(count());
+    const bar = trackAt(6);
+    fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: xOf(2) });
+    fireEvent.pointerUp(bar, { pointerId: 1, clientX: xOf(2) });
+    expect(count().textContent).toBe("3/6");
+    expect(session().liveDeck?.itemId).toBe("c");
+  });
+
+  it("吸附：从前一章拖到离第 1 章章首那一格还差 4px 处松手，落在章首；差 10px 不吸", async () => {
+    stub(sixInThreeChapters());
+    const session = open();
+    await enter(6);
+    fireEvent.mouseEnter(count());
+    const bar = trackAt(6);
+    // 第 3 条（第 1 章章首）那一格左边在 100 + 3×50 = 250。
+    const edge = TRACK_LEFT + 3 * CELL;
+    fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: xOf(1) });
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: edge - 10 });
+    expect(count().textContent).toBe("3/6");
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: edge - 4 });
+    fireEvent.pointerUp(bar, { pointerId: 1, clientX: edge - 4 });
+    expect(count().textContent).toBe("4/6");
+    expect(session().liveDeck?.itemId).toBe("d");
+  });
+
+  it("阻尼：停在章首之后，往回拖出它那一格 7px 还拽着，拖出 12px 才走", async () => {
+    stub(sixInThreeChapters());
+    open();
+    await enter(6);
+    fireEvent.mouseEnter(count());
+    const bar = trackAt(6);
+    const edge = TRACK_LEFT + 3 * CELL;
+    fireEvent.pointerDown(bar, { pointerId: 1, button: 0, clientX: xOf(3) });
+    expect(count().textContent).toBe("4/6");
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: edge - 7 });
+    expect(count().textContent).toBe("4/6");
+    fireEvent.pointerMove(bar, { pointerId: 1, clientX: edge - 12 });
+    expect(count().textContent).toBe("3/6");
+  });
+
+  it("拿到焦点后 ←/→ 一条一条走，Home / End 到头尾", async () => {
+    stub(sixInThreeChapters());
+    const session = open();
+    await enter(6);
+    fireEvent.mouseEnter(count());
+    fireEvent.keyDown(track(), { key: "ArrowRight" });
+    expect(count().textContent).toBe("2/6");
+    fireEvent.keyDown(track(), { key: "End" });
+    expect(count().textContent).toBe("6/6");
+    fireEvent.keyDown(track(), { key: "ArrowRight" });
+    expect(count().textContent).toBe("6/6");
+    fireEvent.keyDown(track(), { key: "ArrowLeft" });
+    expect(count().textContent).toBe("5/6");
+    fireEvent.keyDown(track(), { key: "Home" });
+    expect(count().textContent).toBe("1/6");
+    expect(session().liveDeck?.itemId).toBe("a");
+  });
+
+  it("开着的时候退出 live，再进来不自己弹出来（计数被拿掉那一下浏览器不报「离开」）", async () => {
+    stub(sixInThreeChapters());
+    open();
+    await enter(6);
+    fireEvent.mouseEnter(count());
+    expect(scrubber()).not.toBeNull();
+    fireEvent.click(within(capsule()).getByRole("button", { name: "退出 live mode" }));
+    await waitFor(() => expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull());
+    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(count().textContent).toBe("1/6"));
+    expect(scrubber()).toBeNull();
+  });
+
+  it("只有一条：鼠标停在计数上也不出（没得拖）", async () => {
+    stub([rewrite("a", "s1", 0, "c3", "被潮气浸透一角", "被雨气浸透了半边")]);
+    open();
+    await enter(1);
+    fireEvent.mouseEnter(count());
+    expect(scrubber()).toBeNull();
+  });
+});
