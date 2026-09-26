@@ -132,7 +132,8 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 - 通读或拆书：先 list_chapters 列目录（全书的卷和卷纲在回包的 volumes 里），再按需 read_chapter；要补章纲就读完一章、用 propose_outline 提这一章的章纲；大范围的事不要只看一章就下结论。
 - 搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。
 - 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，读写作守则，再用 propose_text_change 提正文。
-- 分卷：用 propose_volume 建卷（也能改名、排序），再用 propose_chapter 的 move 带 volume_id 把章移进去。"""
+- 分卷：用 propose_volume 建卷（也能改名、排序），再用 propose_chapter 的 move 带 volume_id 把章移进去。
+- 给一章划节拍：先 read_chapter 读完整章，再从第一段开始按正文先后逐个用 propose_beat 提。相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。每个节拍的 range_text 从它第一段的段首抄到最后一段的段尾。章里已经有节拍时，按 read_chapter 回包里的 beat_coverage 只给还空着的段落补节拍，或用 set_range 调已有节拍的范围；提完看返回里的提醒，还有空着的就接着补。"""
 
 _agent: Any | None = None
 
@@ -742,14 +743,14 @@ def propose_beat_tool(
     action: Annotated[str, _choices("要做哪一种：add 新增节拍；move 挪位置；set_range 改它覆盖的正文范围；remove 删掉。", list(PROPOSE_ACTIONS["propose_beat"][1]))],
     id: Annotated[str | None, Field(description="move / set_range / remove 用：节拍 id；add 时不填。")],
     chapter_id: Annotated[str | None, Field(description="add 用：节拍所在的章 id。")],
-    after_id: Annotated[str | None, Field(description="add / move 用：排在同一章里哪个节拍后面；不填排在最前。")],
+    after_id: Annotated[str | None, Field(description="add / move 用：排在同一章里哪个已有节拍后面，只能填这一章已经有的节拍 id；本轮刚提、还没采纳的节拍填不了。不填排在最前。节拍在界面上按它盖的正文先后显示，一次划整章时新节拍都不填。")],
     title: Annotated[str | None, Field(description="add 用：节拍标题，一句话说清这一段在这一章里起什么作用。")],
-    range_text: Annotated[str | None, Field(description="add / set_range 用：节拍覆盖的那段正文原文，必须在这一章里恰好出现一次，从段首开始、到段尾结束。set_range 时给 null 表示清掉范围；add 时可不填。")],
+    range_text: Annotated[str | None, Field(description="add / set_range 用：节拍覆盖的那段正文原文，从它第一段的段首抄到最后一段的段尾，必须在这一章里恰好出现一次。一次划整章时按正文先后提：相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。set_range 时给 null 表示清掉范围；add 时可不填，但划整章时每个节拍都要填。")],
     color: Annotated[str | None, Field(description="add 用：节拍的颜色，#RRGGBB；不填用灰色。")],
     tail_following: Annotated[bool | None, Field(description="add 用：为真时，作者接着往下写的正文会自动算进这个节拍（只对最后一个有范围的节拍有意义）。不填为假。")],
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """提议新增、移动、改范围或删除节拍，只记进变更清单。节拍是一章里的节奏段落，每个节拍标出一段连续的正文。"""
+    """提议新增、移动、改范围或删除节拍，只记进变更清单。节拍是一章里的节奏段落，每个节拍标出一段连续的正文。提了范围之后，这一章要是还有空着或重叠的段落，返回里会提醒是第几段，照着补齐。"""
     args = {"action": action, "id": id, "chapter_id": chapter_id, "after_id": after_id, "title": title, "range_text": range_text, "color": color, "tail_following": tail_following, "rationale": rationale}
     try:
         if action == "add":

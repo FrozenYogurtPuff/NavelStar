@@ -29,6 +29,8 @@ WORKFLOWS = [
     "搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。",
     "续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，读写作守则，再用 propose_text_change 提正文。",
     "分卷：用 propose_volume 建卷（也能改名、排序），再用 propose_chapter 的 move 带 volume_id 把章移进去。",
+    # 作者 09-27：「给一章划分节拍的时候，AI提议有可能会有空缺……上下之间不要留空隙，从开始到结尾占满」。
+    "给一章划节拍：先 read_chapter 读完整章，再从第一段开始按正文先后逐个用 propose_beat 提。相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。每个节拍的 range_text 从它第一段的段首抄到最后一段的段尾。章里已经有节拍时，按 read_chapter 回包里的 beat_coverage 只给还空着的段落补节拍，或用 set_range 调已有节拍的范围；提完看返回里的提醒，还有空着的就接着补。",
 ]
 
 

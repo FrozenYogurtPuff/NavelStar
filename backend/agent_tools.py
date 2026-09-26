@@ -17,6 +17,7 @@ from typing import Any, cast
 from .change_set import (
     InvalidTarget,
     append_item,
+    list_items,
     list_pending_thread_items,
     proposal_base,
     resolve_target,
@@ -568,6 +569,95 @@ def _addressable_paragraphs(text: str) -> list[str]:
     return [part for part in re.split(r"\n(?:[\t ]*\n)*", text) if part]
 
 
+def _paragraph_spans(text: str) -> list[tuple[int, int]]:
+    """UTF-16 [start, end) of each paragraph, numbered the way `read_chapter` shows them."""
+    spans: list[tuple[int, int]] = []
+    offset = 0
+    for piece in re.split(r"(\n(?:[\t ]*\n)*)", text):
+        size = utf16_len(piece)
+        if piece and not piece.startswith("\n"):
+            spans.append((offset, offset + size))
+        offset += size
+    return spans
+
+
+def _paragraph_runs(numbers: list[int]) -> str:
+    """[2, 3, 5] → 「第 2–3 段、第 5 段」。"""
+    runs: list[list[int]] = []
+    for number in numbers:
+        if runs and number == runs[-1][-1] + 1:
+            runs[-1].append(number)
+        else:
+            runs.append([number])
+    return "、".join(f"第 {run[0]} 段" if len(run) == 1 else f"第 {run[0]}–{run[-1]} 段" for run in runs)
+
+
+BeatSpan = tuple[str, Mapping[str, Any] | None]
+
+
+def _beat_owners(text: str, beats: Sequence[BeatSpan]) -> list[tuple[str, ...]]:
+    """Titles of the beats covering each paragraph, paragraph numbers as read_chapter shows them."""
+    return [
+        tuple(title for title, rng in beats if rng and rng["start"] < end and rng["end"] > start)
+        for start, end in _paragraph_spans(text)
+    ]
+
+
+def _beat_gaps(owners: list[tuple[str, ...]]) -> str | None:
+    """节拍之间还空着、或者重叠的段落，一句人话；从章首到章尾铺满、互不重叠时是 None。"""
+    parts: list[str] = []
+    empty = [number for number, titles in enumerate(owners, start=1) if not titles]
+    if empty:
+        parts.append(f"{_paragraph_runs(empty)}还空着，没有归进任何节拍")
+    shared: dict[tuple[str, ...], list[int]] = {}
+    for number, titles in enumerate(owners, start=1):
+        if len(titles) > 1:
+            shared.setdefault(titles, []).append(number)
+    for titles, numbers in shared.items():
+        parts.append(f"{_paragraph_runs(numbers)}同时在{''.join(f'「{title}」' for title in titles)}里")
+    return "；".join(parts) + "。" if parts else None
+
+
+def _beat_coverage(chapter: Mapping[str, Any]) -> str | None:
+    """read_chapter 的 beat_coverage：已有节拍盖到哪几段、还空着哪几段。没有标了范围的节拍时是 None。"""
+    beats = [(str(beat.get("title", "")), beat.get("range")) for beat in chapter.get("beats", [])]
+    owners = _beat_owners(str(chapter.get("text", "")), beats)
+    covered = [number for number, titles in enumerate(owners, start=1) if titles]
+    if not covered:
+        return None
+    gaps = _beat_gaps(owners)
+    return f"已有节拍盖到{_paragraph_runs(covered)}；{gaps}" if gaps else f"已有节拍盖到{_paragraph_runs(covered)}，没有空着的段落。"
+
+
+def _round_beats(package: str, round_id: str, chapter: Mapping[str, Any]) -> list[BeatSpan]:
+    """这一章已有的节拍，叠上本轮清单里对它提的新增、改范围、删除。"""
+    beats: dict[str, BeatSpan] = {
+        str(beat["id"]): (str(beat.get("title", "")), beat.get("range")) for beat in chapter.get("beats", [])
+    }
+    for item in list_items(package, round_id, status="pending"):
+        payload = item["payload"]
+        beat_id = str(payload.get("beatId"))
+        rng = None if payload.get("rangeStart") is None else {"start": payload["rangeStart"], "end": payload["rangeEnd"]}
+        if item["kind"] == "beat.add" and payload.get("chapterId") == chapter["id"]:
+            beats[beat_id] = (str(payload.get("title", "")), rng)
+        elif item["kind"] == "beat.range" and beat_id in beats:
+            beats[beat_id] = (beats[beat_id][0], rng)
+        elif item["kind"] == "beat.remove":
+            beats.pop(beat_id, None)
+    return list(beats.values())
+
+
+def _recorded_beat(item: Mapping[str, Any], package: str, round_id: str, chapter: Mapping[str, Any]) -> dict[str, Any]:
+    """提了节拍范围之后的回话：这一章要是还有空着或重叠的段落，加一句提醒，让模型自己补。"""
+    message = f"已记入清单第 {item['position'] + 1} 条"
+    beats = _round_beats(package, round_id, chapter)
+    # 一个标了范围的节拍都没有时不谈铺没铺满：那是还没开始划，不是划出了空隙。
+    gaps = _beat_gaps(_beat_owners(str(chapter.get("text", "")), beats)) if any(rng for _, rng in beats) else None
+    if gaps:
+        message += f"。提醒：连同这一章已有的节拍和本轮已经提的，{gaps}"
+    return {"message": message, "item": item}
+
+
 def _search_chunk_spans(text: str) -> list[tuple[int, int]]:
     """Half-open addressable-paragraph range covered by each `_paragraphs` chunk.
 
@@ -711,7 +801,8 @@ def read_chapter(
         "outline": str(chapter.get("outline", "")),
         "time": _time_shape_from(work, chapter, "timePointId", "time_point_id"),
         "paragraph_range": range_value, "total": len(paragraphs), "paragraphs": selected,
-        "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])], "truncated": truncated,
+        "beats": [_beat_shape(beat) for beat in chapter.get("beats", [])],
+        "beat_coverage": _beat_coverage(chapter), "truncated": truncated,
         "referenced_by_plan_nodes": referenced_list,
         "referenced_by_plan_nodes_total": referenced_total,
         "referenced_by_plan_nodes_note": _bounded_note(referenced_total, len(referenced_list)), "view": view,
@@ -1260,7 +1351,9 @@ def propose_beat_remove(package: str, thread_id: str, round_id: str, beat_id: st
     chapter, beat = _beat(package, beat_id)
     payload = {"beatId": beat_id}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.remove", target={"beatId": beat_id}, payload=payload, rationale=rationale, base={"chapterId": chapter["id"], "title": beat.get("title", "")})
-    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+    if not beat.get("range"):
+        return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+    return _recorded_beat(item, package, round_id, chapter)
 
 
 def propose_chapter_move(package: str, thread_id: str, round_id: str, chapter_id: str, volume_id: str | None, after_id: str | None, rationale: str) -> dict[str, Any]:
@@ -1324,7 +1417,7 @@ def propose_beat_range(package: str, thread_id: str, round_id: str, beat_id: str
     payload = {"beatId": beat_id, "rangeStart": start, "rangeEnd": end}
     base = {"chapterId": chapter["id"], "rangeStart": old.get("start"), "rangeEnd": old.get("end")}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.range", target={"beatId": beat_id}, payload=payload, rationale=rationale, base=base)
-    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+    return _recorded_beat(item, package, round_id, chapter)
 
 def propose_material_add(
     package: str, thread_id: str, round_id: str, title: str, body: str,
@@ -1661,7 +1754,9 @@ def propose_beat_add(package: str, thread_id: str, round_id: str, chapter_id: st
     beat_id = _new_ulid()
     payload = {"beatId": beat_id, "chapterId": chapter_id, "afterId": after_id, "title": title, "rangeStart": start, "rangeEnd": end, "color": color, "tailFollowing": tail_following}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="beat.add", target={"chapterId": chapter_id, "afterId": after_id}, payload=payload, rationale=rationale, base={})
-    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+    if range_text is None:
+        return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+    return _recorded_beat(item, package, round_id, chapter)
 
 
 def propose_time_point_add(package: str, thread_id: str, round_id: str, parent_id: str | None, after_id: str | None, title: str, description: str | None, rationale: str) -> dict[str, Any]:
