@@ -1816,3 +1816,5 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   4 条测试（已有清单并发 8 条 / 首批并发 8 条 / 同组备选并发 / 入口 AG-UI + FunctionModel 并行 6 条 propose_beat）；栅栏复现、修前 3 次都红。
 - 门槛 @ `683a031`：ruff 0 / mypy 0 / pytest 1633 / verify 4170 / e2e 76 —— GATE=PASS。CONTROL 重打「拿掉锁」红 4（RUN_ERROR 就是作者那句）。等后台空闲 2 分钟后快进，8000 重载。
 - 下一单 be（`order-be-partial-round`）：中断时 round 存 `[]` → 改存已跑出的消息，下一轮 AI 看得见自己提过的。
+- 09-27 续 · `5ba7eb9`（fe-beat-family 2ffd657 cherry-pick 到 551b898）：作者「节拍proposal的badge也改成节拍，不要还叫大纲」。新提议类型 `beat`「节拍」（画出来的三根竖条图标），六类 beat.* 归它；章结构、章纲 / 卷纲、卷仍「大纲」。
+  门槛 pytest 1633 / verify 4172 / e2e 76 —— GATE=PASS；fe 4 刀全红；CONTROL 重打「beat.add 改回大纲」红 2。fe 那边 e2e 第一轮 proposal-groups:98 在 CONTROL 同时跑 e2e 的负载下超时，单跑 2 次过、整套重跑 76 过。
