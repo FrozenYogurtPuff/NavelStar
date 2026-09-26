@@ -597,6 +597,18 @@ export function liveSlotStatus<T>(slot: LiveQueued<T>): CardStatus {
 }
 
 /**
+ * 这一次 live 的队列里**一条待处理的都不剩了**——胶囊变绿、「退出 live mode」成为最醒目的那一颗（作者 2026-09-27：「live mode
+ * 全部完成后，胶囊颜色可以变绿色表示已经可以结束」）。
+ *
+ * 「待处理」就是 live 面板上「待处理 X」那个数的口径：逐格问 `liveSlotStatus`，是 `pending` 的才算，**不另起一套**。所以已采纳、
+ * 已拒绝、失败（预览中途变得定位不住的，本来就没法再应用）都算处理完；撤销一条（结论清回 `null`、回到待处理）、AI 新提的一条进了
+ * 这次队列，它就又是 `false`。队列是空的不算：没有东西可完成。
+ */
+export function liveAllHandled<T>(state: LiveState<T>): boolean {
+  return state.queue.length > 0 && state.queue.every((slot) => liveSlotStatus(slot) !== "pending");
+}
+
+/**
  * 光标停着的那一处，胶囊上要说的那一句：它有结论了、或者主界面画不出来。待处理而且画得出来
  * 的是 `null`，什么都不说。判哪一档走 `liveSlotStatus`，和 live 面板上那一行的状态点同一个判据。
  *

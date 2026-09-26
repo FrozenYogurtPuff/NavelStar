@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  liveAllHandled,
   liveCursor,
   liveFaint,
   liveInit,
@@ -11,6 +12,7 @@ import {
   livePosition,
   liveReduce,
   liveShowing,
+  liveSlotStatus,
   liveUnlocatableCount,
   liveUnseenCount,
   liveVersions,
@@ -743,6 +745,54 @@ describe("live mode · 定位不住的那些", () => {
     expect(liveUnlocatableCount(state)).toBe(1);
     expect(liveKind(state)).toBe("ordinary");
     expect(liveNote(state)).toBe("失败");
+  });
+});
+
+/**
+ * 这一次的队列里一条待处理的都不剩了——胶囊变绿（作者 2026-09-27：「live mode 全部完成后，胶囊颜色可以变绿色表示已经可以结束」）。
+ * 口径同 live 面板「待处理 X」那个数：逐格问 `liveSlotStatus`。
+ */
+describe("live mode · 全部处理完", () => {
+  it("还有一条待处理：不算完；最后一条有了结论（已应用 / 已拒绝）：算完", () => {
+    const one = drive([proposed("a", t0), proposed("b", t0 + 100), decided("a", t0 + 500)]);
+    expect(liveAllHandled(one.state)).toBe(false);
+
+    const both = drive([decided("b", t0 + 900, "rejected")], one.state);
+    expect(liveAllHandled(both.state)).toBe(true);
+  });
+
+  it("失败的那一条（预览中途变得定位不住、没法再应用）算处理完", () => {
+    const { state } = drive([
+      proposed("a", t0),
+      proposed("b", t0 + 100),
+      { kind: "retarget", itemId: "b", target: null },
+      decided("a", t0 + 500),
+    ]);
+    // b 还在队里，算「失败」——不是被挪出了队列才显得处理完。
+    expect(state.queue.map((slot) => [slot.itemId, liveSlotStatus(slot)])).toEqual([
+      ["a", "adopted"],
+      ["b", "failed"],
+    ]);
+    expect(liveAllHandled(state)).toBe(true);
+  });
+
+  it("撤销一条（结论清回待处理）：又不算完", () => {
+    const done = drive([proposed("a", t0), decided("a", t0 + 500, "adopted", { where: "a 已应用" })]);
+    expect(liveAllHandled(done.state)).toBe(true);
+    const undone = drive([decided("a", t0 + 900, null, { where: "a" })], done.state);
+    expect(liveAllHandled(undone.state)).toBe(false);
+  });
+
+  it("全处理完之后 AI 又提了一条、进了这次队列：又不算完", () => {
+    const done = drive([proposed("a", t0), decided("a", t0 + 500, "rejected")]);
+    expect(liveAllHandled(done.state)).toBe(true);
+    const more = drive([proposed("b", t0 + 900)], done.state);
+    expect(more.state.queue.map((slot) => slot.itemId)).toEqual(["a", "b"]);
+    expect(liveAllHandled(more.state)).toBe(false);
+  });
+
+  it("队列是空的不算完（没有东西可完成）", () => {
+    expect(liveAllHandled(liveInit<Spot>(true))).toBe(false);
   });
 });
 

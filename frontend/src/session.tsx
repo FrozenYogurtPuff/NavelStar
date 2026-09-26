@@ -143,6 +143,7 @@ import {
   useCollabSettingsQuiet,
 } from "./settings/collabStore";
 import {
+  liveAllHandled,
   liveCursor,
   liveFaint,
   liveInit,
@@ -356,6 +357,11 @@ export type Session = {
     unseen: number;
     /** 光标停着的那一处要说的一句（已应用、已拒绝、失败……）；什么都不用说是 `null`。 */
     note: string | null;
+    /**
+     * 这一次的队列里一条待处理的都不剩了（`liveAllHandled`）：胶囊换成「完成」的样子（作者 2026-09-27）。和 live 面板上「待处理 X」
+     * 那个数同一个口径（都问 `liveSlotStatus`）：X 是 0 的时候它就是 `true`。
+     */
+    done: boolean;
   } | null;
   /**
    * 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。
@@ -2305,7 +2311,7 @@ function SessionState({
     const position = livePosition(live);
     return position === null
       ? null
-      : { ...position, unseen: liveUnseenCount(live), note: liveNote(live) };
+      : { ...position, unseen: liveUnseenCount(live), note: liveNote(live), done: liveAllHandled(live) };
   }, [live]);
   /*
     live 面板那张紧凑列表（作者 2026-09-23 P4）。**和胶囊同一个条件**（`liveActive` 且有 `liveNav`）才有；一格一行，状态走

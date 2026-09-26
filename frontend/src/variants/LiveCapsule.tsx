@@ -5,7 +5,10 @@ import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
 import {
   CAPSULE_BODY_CLASS,
+  CAPSULE_DONE_BODY_CLASS,
   capsuleShellClass,
+  EXIT_BUTTON_CLASS,
+  EXIT_BUTTON_DONE_CLASS,
   FLOAT_MIN_WIDTH,
 } from "./liveCapsuleLayout";
 
@@ -141,9 +144,14 @@ export function LiveCapsule() {
       >
       <div
         data-live-capsule=""
+        /*
+          一条待处理的都不剩了（`liveNav.done`，和 live 面板「待处理 X」同一个口径）：整枚换成「完成」的绿，退出那一颗成为最醒目的
+          （作者 2026-09-27）。撤销一条、AI 又提了新的进了这次队列，就又回到平常的样子。颜色见 `liveCapsuleLayout.ts`。
+        */
+        data-live-done={nav.done ? "" : undefined}
         role="group"
         aria-label="live mode 导航"
-        className={CAPSULE_BODY_CLASS}
+        className={nav.done ? CAPSULE_DONE_BODY_CLASS : CAPSULE_BODY_CLASS}
       >
         {/*
           **这一格永不折行、也不许被压窄**（`shrink-0 whitespace-nowrap`）。这条口径是
@@ -188,7 +196,10 @@ export function LiveCapsule() {
         {nav.note !== null && (
           <span
             data-live-note=""
-            className="shrink-0 whitespace-nowrap rounded-full bg-[#f2eee8] px-2 py-0.5 text-[12px] text-[#7c6f63]"
+            // 全部处理完那一枚是淡绿底：这颗小签的米色压在上面发灰，换成白底（只换底色，大小不动）。
+            className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] text-[#7c6f63] ${
+              nav.done ? "bg-white/80" : "bg-[#f2eee8]"
+            }`}
           >
             {nav.note}
           </span>
@@ -215,8 +226,11 @@ export function LiveCapsule() {
             **高度是有天花板的**：胶囊整枚在 1280 档最高只能到 41px（世界观页「回到此刻」
             挡着，`live-capsule-float.spec.ts` 量的那张表），而这一颗是胶囊里最高的那一格
             ——它长高多少，整枚就长高多少。所以这里不给 `py-1.5`。
+
+            全部处理完之后它换成实心绿（`EXIT_BUTTON_DONE_CLASS`，作者 2026-09-27）：那时候它就是下一步该按的那一颗。两份类都在
+            `liveCapsuleLayout.ts`，只差颜色。
           */
-          className="ml-1 shrink-0 rounded-full border border-[#d6cbbc] bg-[#efe8de] px-3 py-1 text-[13px] font-medium text-[#4f463d] transition-colors hover:border-[#c8bba8] hover:bg-[#e5dccf]"
+          className={nav.done ? EXIT_BUTTON_DONE_CLASS : EXIT_BUTTON_CLASS}
         >
           退出 live mode
         </button>

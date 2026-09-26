@@ -1,0 +1,180 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { work } from "../fixture";
+import { SessionProvider } from "../session";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import {
+  CAPSULE_BODY_CLASS,
+  CAPSULE_DONE_BODY_CLASS,
+  EXIT_BUTTON_CLASS,
+  EXIT_BUTTON_DONE_CLASS,
+} from "./liveCapsuleLayout";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+
+/**
+ * 这一次 live 全部处理完，胶囊变绿（作者 2026-09-27：「live mode 全部完成后，胶囊颜色可以变绿色表示已经可以结束」）。
+ *
+ * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩，桩同 `live-deck.test.tsx`：状态、采纳记录、
+ * 撤回都真记下来。
+ */
+
+afterEach(() => {
+  restoreScrollProbe();
+  vi.restoreAllMocks();
+});
+
+const chapterText = (() => {
+  const found = work.chapters.find((item) => item.id === "c3");
+  if (found === undefined) throw new Error("fixture broken: 没有第 3 章");
+  return found.text;
+})();
+
+function rewrite(id: string, position: number, anchor: string, text: string): ChangeItemView {
+  if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
+  return {
+    id,
+    setId: "s1",
+    position,
+    kind: "text.replace",
+    target: { chapter_id: "c3", anchor },
+    payload: { text },
+    rationale: "",
+    base: { exists: true, chapter_id: "c3", text: chapterText },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+/** 一轮两条，互不重叠。 */
+function two(): ChangeItemView[] {
+  return [
+    rewrite("a", 0, "被潮气浸透一角", "被雨气浸透了半边"),
+    rewrite("b", 1, "浆色也对不上", "浆色怎么也仿不出来"),
+  ];
+}
+
+const SETS: ChangeSetView[] = [
+  { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
+];
+
+function stub(items: ChangeItemView[]) {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
+      if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/settings/collaboration")) {
+        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
+      // 空体那一趟是探测模型配没配：回 400 = 配了。
+      if (url.includes("/agent/chat")) return json({ detail: "request body must be non-empty JSON" }, 400);
+      if (url.includes("/history")) {
+        return json({ id: "h1", createdAt: "2026-09-27T00:00:00Z", label: "应用变更前", packageTitle: "巡夜录", source: "before-apply" });
+      }
+      if (url.includes("/change-items/")) {
+        const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
+        if (target !== undefined && url.endsWith("/revert")) {
+          // 真后端（`revert_status`）：撤回 = 回到采纳之前，状态回 `pending`、采纳记录清掉。
+          target.status = "pending";
+          target.application = null;
+          target.revertedAt = "2026-09-27T00:00:00Z";
+        } else if (target !== undefined && raw !== null) {
+          const patch = JSON.parse(raw) as Record<string, unknown>;
+          target.status = patch["status"] as ChangeItemView["status"];
+          if (patch["application"] !== undefined) {
+            target.application = patch["application"] as ChangeItemView["application"];
+          }
+          if (typeof patch["outcomeNote"] === "string") target.outcomeNote = patch["outcomeNote"];
+        }
+        return json(target ?? {});
+      }
+      if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
+      if (url.includes("/change-sets")) return json(SETS);
+      return json({ revision: 1 });
+    }),
+  );
+}
+
+function open() {
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+}
+
+const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
+const exitButton = () => within(capsule()).getByRole("button", { name: "退出 live mode" });
+const done = () => capsule().dataset.liveDone !== undefined;
+
+async function enter(n: number) {
+  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await act(async () => undefined);
+  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  await waitFor(() => expect(position()).toBe(`1/${n}`));
+  await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
+}
+
+/** 平常那一枚：没有「完成」记号，胶囊和退出钮都是平常那一份类。 */
+function expectOrdinary() {
+  expect(done()).toBe(false);
+  expect(capsule().className).toBe(CAPSULE_BODY_CLASS);
+  expect(exitButton().className).toBe(EXIT_BUTTON_CLASS);
+}
+
+describe("live 胶囊 · 全部处理完变绿（作者 09-27）", () => {
+  it("第一条应用了、还有一条待处理：平常样子；最后一条放弃之后：完成样子（绿、退出钮实心）；撤销第一条回到待处理：样子撤掉", async () => {
+    // 撤回前那一句确认（`UNDO_CONFIRM`）：作者按「是」。
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    stub(two());
+    open();
+    await enter(2);
+    expectOrdinary();
+
+    // 第 1 处：应用。还剩第 2 处待处理——不算完。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeInTheDocument());
+    expectOrdinary();
+
+    // 第 2 处：放弃（理由框空着直接放弃）。这是最后一条待处理的。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    await waitFor(() => expect(position()).toBe("2/2"));
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "放弃" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
+    const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
+    if (dialog === null) throw new Error("胶囊底下没开放弃的理由框");
+    fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
+
+    await waitFor(() => expect(done()).toBe(true));
+    expect(capsule().className).toBe(CAPSULE_DONE_BODY_CLASS);
+    expect(exitButton().className).toBe(EXIT_BUTTON_DONE_CLASS);
+    // 和 live 面板「待处理 X」同一个口径：这时候面板上那个数是 0。
+    expect(within(panel()).getByText(/待处理\s*0/)).toBeInTheDocument();
+
+    // 退回第 1 处、撤销：它回到待处理，胶囊回到平常样子。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(position()).toBe("1/2"));
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "撤销" }));
+    await waitFor(() => expect(done()).toBe(false));
+    expectOrdinary();
+  });
+});

@@ -87,7 +87,39 @@ export const CAPSULE_WIDEST = 440;
  * 是页面上真的那一枚了。
  */
 export const CAPSULE_BODY_CLASS =
-  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#dbd0c2] bg-white px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(73,58,43,0.18)]";
+  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#dbd0c2] bg-white px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(73,58,43,0.18)] transition-colors duration-300 motion-reduce:transition-none";
+
+/**
+ * 「全部处理完」那一枚（作者 2026-09-27：「live mode 全部完成后，胶囊颜色可以变绿色表示已经可以结束」；判据是会话的
+ * `liveNav.done`）。
+ *
+ * **只换颜色，形一格不动**：除了 `border` / `bg` / 投影那三格，和上面 `CAPSULE_BODY_CLASS` 逐字一样——胶囊纵向只剩 1px 余量
+ * （上面那张表），换色时长高一点就盖住世界观页的「回到此刻」。
+ *
+ * 颜色和正文 diff 的新增绿同一色系（`diff.ts` 的 `markClass("added")`：底 `#dff0e2`、字 `#2f6b41`），但要读成「完成了」，
+ * 不是又一处「新增」，所以比新增那一档**更淡**、不刺眼：
+ *
+ * | 格 | 平常 | 全部处理完 |
+ * |---|---|---|
+ * | 底 | `#ffffff` | `#eef7f0`（新增底 `#dff0e2` 再淡一档） |
+ * | 描边 | `#dbd0c2` | `#b7d9bf` |
+ * | 投影 | `rgba(73,58,43,0.18)` | `rgba(47,107,65,0.2)`（新增字色 `#2f6b41` 那一色） |
+ *
+ * 底色的切换带一段 300ms 的淡入淡出（`transition-colors`，减少动态效果时不动）：最后一条一处理完就整枚闪成绿的，读起来像出了事。
+ */
+export const CAPSULE_DONE_BODY_CLASS =
+  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#b7d9bf] bg-[#eef7f0] px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(47,107,65,0.2)] transition-colors duration-300 motion-reduce:transition-none";
+
+/**
+ * 「退出 live mode」那一颗。平常是次级动作（浅底 + 描边，见 `LiveCapsule.tsx` 那一颗上的注释）；**全部处理完之后它就是作者下一步
+ * 该按的那一颗**，顺势成为整枚里最醒目的：实心的新增字色 `#2f6b41` 底、白字，悬停深一档 `#275a37`。
+ *
+ * 同 `CAPSULE_DONE_BODY_CLASS`：两份只差颜色那几格，大小、内边距、字号一格不动（它是胶囊里最高的一格，长高就是整枚长高）。
+ */
+export const EXIT_BUTTON_CLASS =
+  "ml-1 shrink-0 rounded-full border border-[#d6cbbc] bg-[#efe8de] px-3 py-1 text-[13px] font-medium text-[#4f463d] transition-colors hover:border-[#c8bba8] hover:bg-[#e5dccf]";
+export const EXIT_BUTTON_DONE_CLASS =
+  "ml-1 shrink-0 rounded-full border border-[#2f6b41] bg-[#2f6b41] px-3 py-1 text-[13px] font-medium text-white transition-colors hover:border-[#275a37] hover:bg-[#275a37]";
 
 /**
  * 胶囊外面那一层：浮着 / 占一行两种。
