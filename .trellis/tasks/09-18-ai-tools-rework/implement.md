@@ -1839,3 +1839,5 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   第一版用折叠 Range 量位置，jsdom 全绿、真 Chrome 行首回零矩形——改量开头那个字，加常驻 e2e `live-beat.spec.ts`。章下节拍按范围起点排（左树、上下文节拍进度），没范围的排最后，position 不动。
 - 门槛 @ `77fccb6`：ruff 0 / mypy 0 / pytest 1652 / verify 149 文件 4189 条 / e2e 77 —— GATE=PASS。fe 11 刀全红；CONTROL 一刀「有范围的也按 position 排」红 3。
 - CONTROL 定：节拍先后一律以正文为准——选择器、叙事次序也换（`order-fe-beat-order2`，先查真书有没有会翻的登场 / 退场）；beat.move 只对没范围的节拍开放（前端预览不画挪动影子 + 卡上说明；后端 `order-be-beat-move` 拒有范围的 move）。
+- 09-27 续 · `f2b87c5`（be-beat-move 1eb6bf8 cherry-pick 到 e03c225）：`propose_beat` move 碰到有范围的节拍直接拒（「这个节拍标了正文范围，先后按它在正文里的位置排，挪动不会改变先后；要调先后，用 set_range 改它的范围。」），没范围的照旧；三处说明跟着改。
+  清单里指向有范围节拍的老 beat.move 采纳不出错（只改 position，界面看不出，前端卡上说明）。门槛 pytest 1655 / verify 4189 / e2e 77 —— GATE=PASS；CONTROL 重打「拿掉有范围就拒」红 1。等空闲 2 分钟后快进，8000 重载。
