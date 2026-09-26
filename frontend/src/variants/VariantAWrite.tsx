@@ -2340,6 +2340,8 @@ function CollabTab({
         saveFailing={session.saveStatus === "error"}
         pendingAsk={pendingAsk}
         onPendingAskSent={onPendingAskSent}
+        // 那一句那一轮的结局交回会话：live 面板多选「✎」逐条发、等前一轮回完（`session.waitForAsk`）。
+        onPendingAskDone={session.notePendingAskDone}
         /*
          * 「刚才这一轮里发生了一件可能生出新条目的事」——这一头接住，随手往
          * 会话上记一笔，读清单的那一头看着那个数自己重读。

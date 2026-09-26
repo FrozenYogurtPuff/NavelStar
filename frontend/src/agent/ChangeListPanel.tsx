@@ -50,7 +50,13 @@ import {
   type LiveFace,
   type LiveTarget,
 } from "../liveTarget";
-import { decideCard, type CardDecision, type CardHands, type LiveDeckHandle } from "./cardDecisions";
+import {
+  decideCard,
+  type CardDecision,
+  type CardHands,
+  type LiveDeckHandle,
+  type TogetherEnd,
+} from "./cardDecisions";
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
 import { STATUS_WORD, type CardStatus } from "../statusWords";
 import { RejectNote } from "./RejectNote";
@@ -1762,6 +1768,8 @@ function LiveDeckSlot({
   const pending = item.status === "pending" && !actions.failed.has(item.id);
   const handle: LiveDeckHandle = {
     itemId: item.id,
+    adoptTogether: (itemIds, onEnd) =>
+      decideCard(actions.hands, item, { kind: "adoptTogether", itemIds, onEnd }),
     busy: actions.busyId !== null,
     adopt: adopt === null ? null : () => decideCard(actions.hands, item, adopt),
     reject: pending ? (note) => decideCard(actions.hands, item, { kind: "reject", note }) : null,
@@ -3188,13 +3196,21 @@ export function ChangeListPanel({
    * 的是半截。真正的分叉（同一处有多个候选、原文被作者改过）在叠加那一层就已经被
    * 挡在外面了（`foldChanges` 跳过 `variants` 和 `drifted`），压根进不了这条链。
    */
-  const adoptTogether = (itemIds: readonly string[]) => {
+  const adoptTogether = (itemIds: readonly string[], onEnd?: (end: TogetherEnd) => void) => {
     // 点下去的是最后那一条（它自己）；停下那句话挂在它的卡上。
     const card = itemIds[itemIds.length - 1];
     if (card === undefined) return;
     setTogetherStop(null);
-    const stop = (index: number, why: string) =>
-      setTogetherStop({ card, text: togetherStopped(index + 1, itemIds.length, why) });
+    /** 这一趟真写成的那几条（按次序）。停下时交回去：写成的不回滚，调的人要说得出前面写了几条。 */
+    const written: string[] = [];
+    /*
+      live 面板的多选「✓」带着 `onEnd` 来（作者 2026-09-26）：停下那句话由面板说（它知道「选中的第几条」），不挂在最后那一条的卡上
+      ——那一条多半只是选中的最后一条，不是「点下去的那一条」。
+    */
+    const stop = (index: number, why: string) => {
+      if (onEnd !== undefined) onEnd({ written, stop: { index, why } });
+      else setTogetherStop({ card, text: togetherStopped(index + 1, itemIds.length, why) });
+    };
     void (async () => {
       for (const [index, itemId] of itemIds.entries()) {
         const one = Object.values(latest.current.itemsBySet)
@@ -3215,7 +3231,9 @@ export function ChangeListPanel({
           latest.current.adopt(one, apply);
         });
         if (!outcome.ok) return stop(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳");
+        written.push(itemId);
       }
+      onEnd?.({ written, stop: null });
     })();
   };
 

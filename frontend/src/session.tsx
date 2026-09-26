@@ -184,6 +184,7 @@ import type {
   NarrativePoint,
   NarrativeSpan,
   OutlineTarget,
+  AskOutcome,
   PendingAskTarget,
   PlanNode,
   PlanPane,
@@ -642,6 +643,11 @@ export type Session = {
   /** 胶囊上批阅光标停着的那一条要用的入口。没人登记它（或者没光标）是 `null`。 */
   liveDeck: LiveDeckHandle | null;
   /**
+   * 某一条此刻登记着的批阅入口（live 面板多选那几下，作者 09-26）。每一只都是按下去那一刻再去登记表里取（同 `liveDeck`）。
+   * 没人登记它是 `null`。
+   */
+  liveDeckFor: (itemId: string) => LiveDeckHandle | null;
+  /**
    * live 预览光标此刻停着的那一条（胶囊上「第 i 处」那一条）；没在预览是 `null`。
    *
    * 和 `liveTarget` 不是一回事：定位不住的、已放弃的那几条光标照样会停上去（占一个位置、不画），`liveTarget`
@@ -662,6 +668,13 @@ export type Session = {
   askAgainAt: (target: Omit<PendingAskTarget, "requestId">) => void;
   /** 发出去了。收话那一头发完同步调它，跟 `clearWritingTarget` 同一个意思。 */
   clearPendingAsk: () => void;
+  /**
+   * 等一句「在此基础上修改」（`derivedFromItemId` 是这一条）那一轮的结局（`AskOutcome`）。live 面板多选「✎」逐条发、前一轮回完
+   * 再发下一轮（作者 09-26）。**要在拟话之前挂上**：拟话那一拍之后的下一拍就可能发出去。
+   */
+  waitForAsk: (derivedFromItemId: string) => Promise<AskOutcome>;
+  /** 收话那一头（`CollabThread`）报：`requestId` 那一句的那一轮结束了（或者根本没发出去）。见 `waitForAsk`。 */
+  notePendingAskDone: (requestId: number, outcome: AskOutcome) => void;
   /** 这一条脉络刚跑完一轮：把它发出去的那一份清单记下来，盖掉上一份。见 `sentContext`。 */
   noteContextSent: (
     threadId: string,
@@ -2282,23 +2295,32 @@ function SessionState({
     或者那一轮切到了「过程」，只有进入之后才挂上的兜底登记），胶囊就一直是进入那一拍的空手，直到别的什么变了（前进后退一处）才
     跟上。作者 2026-09-24：「第一次进入livemode的时候，第一条的胶囊上经常没有决策按钮」。
   */
+  /** 登记表里某一条那一份，包成「按下去那一刻再去登记表里取」的样子（理由见上面）。胶囊和 live 面板多选共用。 */
+  const wrapLiveDeck = (shown: LiveDeckHandle): LiveDeckHandle => ({
+    itemId: shown.itemId,
+    busy: shown.busy,
+    adopt: shown.adopt === null ? null : () => liveDeckOf(shown.itemId)?.handle.adopt?.(),
+    reject: shown.reject === null ? null : (note) => liveDeckOf(shown.itemId)?.handle.reject?.(note),
+    revise: shown.revise === null ? null : (text) => liveDeckOf(shown.itemId)?.handle.revise?.(text),
+    undo: shown.undo === null ? null : () => liveDeckOf(shown.itemId)?.handle.undo?.(),
+    adoptTogether:
+      shown.adoptTogether === null
+        ? null
+        : (itemIds, onEnd) => liveDeckOf(shown.itemId)?.handle.adoptTogether?.(itemIds, onEnd),
+  });
   const liveDeck = useMemo<LiveDeckHandle | null>(() => {
     const shown = liveCursorId === null ? null : (liveDeckOf(liveCursorId)?.handle ?? null);
-    if (shown === null) return null;
-    return {
-      itemId: shown.itemId,
-      busy: shown.busy,
-      adopt: shown.adopt === null ? null : () => liveDeckOf(shown.itemId)?.handle.adopt?.(),
-      reject: shown.reject === null ? null : (note) => liveDeckOf(shown.itemId)?.handle.reject?.(note),
-      revise: shown.revise === null ? null : (text) => liveDeckOf(shown.itemId)?.handle.revise?.(text),
-      undo: shown.undo === null ? null : () => liveDeckOf(shown.itemId)?.handle.undo?.(),
-    };
+    return shown === null ? null : wrapLiveDeck(shown);
     // `liveDeckOf` 只读 ref（登记表），每次渲染一份新的；登记表变没变由 `liveDeckVersion` 说。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [liveCursorId, liveDeckVersion]);
   /** 正看着的这一处有几版、画的是第几版（L7）。只有一版时是 `null`，胶囊上不摆那一格。 */
   const liveVersionNav = useMemo(() => liveVersions(live), [live]);
   const [pendingAsk, setPendingAsk] = useState<PendingAskTarget | null>(null);
+  /** 每一句拟好的话是替哪一条提议拟的（`requestId` → `derivedFromItemId`）。`notePendingAskDone` 拿它找是谁在等。 */
+  const askForRef = useRef(new Map<number, string | null>());
+  /** 等着某一条「在此基础上修改」那一轮结局的人（`waitForAsk`），按条目 id，先来先兑现。 */
+  const askWaitersRef = useRef(new Map<string, ((outcome: AskOutcome) => void)[]>());
   const [sentContext, setSentContext] = useState<
     Record<string, { chapterId: string; entries: Record<string, string> }>
   >({});
@@ -6498,6 +6520,10 @@ function SessionState({
       },
       registerLiveDeck,
       liveDeck,
+      liveDeckFor: (itemId) => {
+        const shown = liveDeckOf(itemId)?.handle ?? null;
+        return shown === null ? null : wrapLiveDeck(shown);
+      },
       liveCursorItemId: live.active ? liveCursorId : null,
       liveTarget,
       liveLayers,
@@ -6574,16 +6600,31 @@ function SessionState({
        * 那一章。这里只负责把话和它是对着哪根脉络拟的一起交过去。
        */
       askAgainAt: (target) => {
-        setPendingAsk({
-          ...target,
-          requestId: ++pendingAskSequenceRef.current,
-        });
+        const requestId = ++pendingAskSequenceRef.current;
+        askForRef.current.set(requestId, target.derivedFromItemId);
+        setPendingAsk({ ...target, requestId });
         // 拟好的话要送进对话，「协作」折着就摊开（从前这一下由 `useCollabReveal` 从
         // `pendingAsk.requestId` 派生；2026-09-12 底栏发送也要摊开，两条路并成一个计数）。
         setCollabRevealToken((seen) => seen + 1);
         setSurface("write");
       },
       clearPendingAsk: () => setPendingAsk(null),
+      waitForAsk: (derivedFromItemId) =>
+        new Promise<AskOutcome>((resolve) => {
+          askWaitersRef.current.set(derivedFromItemId, [
+            ...(askWaitersRef.current.get(derivedFromItemId) ?? []),
+            resolve,
+          ]);
+        }),
+      notePendingAskDone: (requestId, outcome) => {
+        const itemId = askForRef.current.get(requestId) ?? null;
+        askForRef.current.delete(requestId);
+        if (itemId === null) return;
+        const [first, ...rest] = askWaitersRef.current.get(itemId) ?? [];
+        if (rest.length === 0) askWaitersRef.current.delete(itemId);
+        else askWaitersRef.current.set(itemId, rest);
+        first?.(outcome);
+      },
       noteCollabActivity: () => setCollabActivity((seen) => seen + 1),
       noteProposalArrived: (itemId) => {
         if (liveArrivedRef.current.has(itemId)) return;

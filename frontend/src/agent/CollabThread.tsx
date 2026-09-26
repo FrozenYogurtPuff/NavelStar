@@ -6,7 +6,8 @@ import {
   useRef,
   useState,
 } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, SetStateAction } from "react";
+import type { AskOutcome } from "../types";
 import { createPortal } from "react-dom";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
@@ -244,6 +245,11 @@ export type CollabThreadProps = {
    */
   onPendingAskSent?: () => void;
   /**
+   * 上面那句话那一轮的结局（`AskOutcome`）：那一轮跑完、或者失败、或者根本没发出去，报一次，带着 `PendingAsk.id`。
+   * live 面板多选「✎」逐条发、前一轮回完再发下一轮听的就是它（作者 2026-09-26）。不传表示没人在听。
+   */
+  onPendingAskDone?: (id: number, outcome: AskOutcome) => void;
+  /**
    * 「刚才这一轮里发生了一件可能生出新东西的事」。不传表示没人在听。
    *
    * 时机有两个，都是**真的可能刚有新条目落库**的那一刻：某次工具调用有了返回
@@ -418,6 +424,7 @@ function PinnedThread({
   saveFailing = true,
   pendingAsk = null,
   onPendingAskSent,
+  onPendingAskDone,
   onCollabActivity,
   onRoundStart,
   onProposed,
@@ -436,7 +443,34 @@ function PinnedThread({
   onQuoteReveal,
   threadId,
 }: CollabThreadProps & { focus: AgentFocus; threadId: string }) {
-  const [failure, setFailure] = useState<ChatFailure | null>(null);
+  const [failure, setFailureState] = useState<ChatFailure | null>(null);
+  /**
+   * 正在跑的那一句拟好的话（`pendingAsk`）：哪一号、它那一轮开跑了没有。那一轮一停、或者一失败就报结局（`onPendingAskDone`），
+   * 然后清掉。报的时候推迟一拍：流断在半路时 `onError` 可能紧跟在「停了」之后才到，先报就会把失败的一轮报成成了。
+   *
+   * **失败那一下单独报，不等「停了」**：请求一上来就回 500 时，runtime 根本不进「在跑」（`isRunning` 一次都不是真），只看「开跑过
+   * 又停了」就一直等不到。
+   */
+  const askInFlight = useRef<{ id: number; started: boolean } | null>(null);
+  const onPendingAskDoneRef = useRef(onPendingAskDone);
+  onPendingAskDoneRef.current = onPendingAskDone;
+  /**
+   * 失败的同步那一份。一轮停下的那一下（下面 `read`）要当场知道这一轮失败没有；state 那一份要等下一次渲染才看得见。
+   * **所有写都走下面这个 `setFailure`**，两份不许分家。
+   */
+  const failureRef = useRef<ChatFailure | null>(null);
+  const setFailure = useCallback((next: SetStateAction<ChatFailure | null>) => {
+    failureRef.current = typeof next === "function" ? next(failureRef.current) : next;
+    setFailureState(failureRef.current);
+    const flight = askInFlight.current;
+    const failed = failureRef.current;
+    if (failed === null || flight === null) return;
+    askInFlight.current = null;
+    setTimeout(() => onPendingAskDoneRef.current?.(flight.id, { ok: false, why: failed.message }), 0);
+  }, []);
+  const reportAsk = useCallback((id: number, outcome: AskOutcome) => {
+    onPendingAskDoneRef.current?.(id, outcome);
+  }, []);
   const [probe, setProbe] = useState<ModelProbe | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [stored, setStored] = useState<StoredThread | null>(null);
@@ -460,8 +494,12 @@ function PinnedThread({
     alive.current = true;
     return () => {
       alive.current = false;
+      // 那一轮还没停这一格就卸了（换了一条对话）：结局报不出来了，照「没成」报，别让等它的人一直等。
+      const flight = askInFlight.current;
+      askInFlight.current = null;
+      if (flight !== null) reportAsk(flight.id, { ok: false, why: "对话那一格被换掉了，这一轮没等到回完" });
     };
-  }, []);
+  }, [reportAsk]);
 
   /**
    * 每一轮发出去时的焦点 / 此刻 / 清单。是一个活的对象而不是 props 的快照：
@@ -592,6 +630,19 @@ function PinnedThread({
       const state = runtime.thread.getState();
       setMessages(state.messages);
       setRunning(state.isRunning);
+      // 拟好的那句话那一轮：开跑记一笔，停下报结局（见 `askInFlight`）。
+      const flight = askInFlight.current;
+      if (flight === null) return;
+      if (state.isRunning) {
+        flight.started = true;
+        return;
+      }
+      if (!flight.started) return;
+      askInFlight.current = null;
+      setTimeout(() => {
+        const failed = failureRef.current;
+        reportAsk(flight.id, failed === null ? { ok: true } : { ok: false, why: failed.message });
+      }, 0);
     };
     read();
     return runtime.thread.subscribe(read);
@@ -767,6 +818,8 @@ function PinnedThread({
       // 记账和发送同一拍。见上面那段：分开写会一次都发不出去。
       if (sentAskId.current === ask.id) return;
       sentAskId.current = ask.id;
+      // 先记下「这一号在跑」，再发：发出去那一下 runtime 就会报「开跑了」，晚记一步就漏看。
+      askInFlight.current = { id: ask.id, started: false };
       const result = send(ask.text, {
         derivedFromItemId: ask.derivedFromItemId,
         chosenDirectionId: ask.chosenDirectionId,
@@ -775,12 +828,16 @@ function PinnedThread({
       // 没发出去（写入没存上，或者正卡在上一次的等待里）：这句话落回输入框，不许丢。上层那一份已经
       // 清掉了（上一行），框就是它唯一还在的地方。框里本来有字就接在后面，不盖掉作者自己打的。
       void Promise.resolve(result).then((sent) => {
-        if (sent || !alive.current) return;
+        if (sent) return;
+        // 没发出去：这一号不会有一轮了，照「没成」报。
+        if (askInFlight.current?.id === ask.id) askInFlight.current = null;
+        reportAsk(ask.id, { ok: false, why: "没发出去：正文的改动还没存上" });
+        if (!alive.current) return;
         setDraft((current) => (current.trim() === "" ? ask.text : `${current}\n${ask.text}`));
       });
     }, 0);
     return () => clearTimeout(timer);
-  }, [pendingAsk, threadId, send, onPendingAskSent]);
+  }, [pendingAsk, threadId, send, onPendingAskSent, reportAsk]);
 
   const liveRounds = useMemo(
     () => buildRounds(messages, sentContexts.current, sentAt.current, sentFocus.current),

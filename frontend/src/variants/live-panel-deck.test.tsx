@@ -1,0 +1,477 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView, ChangeSetView } from "../api/writes";
+import { decideCard } from "../agent/cardDecisions";
+import { work } from "../fixture";
+import { SessionProvider, useSession, type Session } from "../session";
+import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+
+/*
+  **模块探针**：把真实现包成 `vi.fn`，问面板和胶囊各调没调它（同 `live-deck.test.tsx`）。只比结果拦不住「面板里逐字抄了一份」。
+*/
+vi.mock("../agent/cardDecisions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../agent/cardDecisions")>();
+  return { ...actual, decideCard: vi.fn(actual.decideCard) };
+});
+
+/**
+ * 右侧栏 live mode 面板上的批阅（作者 2026-09-26）：
+ * 「右侧边栏 live mode 的右上区域也可以添加 ✓ ✕ ✎ 按钮，还可以添加多选，点击多选按钮后可以在条目列表左侧出现选择框，可以多选后进行
+ * 审核操作」「添加多选和全选，全选点亮后再点是取消全选（全不选）」「✎ 在多选时也可以用，一次可以改多条吧，如果现在没实现改为发多条
+ * 要求即可」。
+ *
+ * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩，桩同 `live-deck.test.tsx`：状态、采纳记录、理由
+ * 真记下来。
+ */
+
+afterEach(() => {
+  restoreScrollProbe();
+  vi.mocked(decideCard).mockClear();
+});
+
+const chapterText = (() => {
+  const found = work.chapters.find((item) => item.id === "c3");
+  if (found === undefined) throw new Error("fixture broken: 没有第 3 章");
+  return found.text;
+})();
+
+function rewrite(id: string, setId: string, anchor: string, text: string): ChangeItemView {
+  if (chapterText.split(anchor).length !== 2) throw new Error(`锚点不是恰好一处：${anchor}`);
+  return {
+    id,
+    setId,
+    position: 0,
+    kind: "text.replace",
+    target: { chapter_id: "c3", anchor },
+    payload: { text },
+    rationale: "",
+    base: { exists: true, chapter_id: "c3", text: chapterText },
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+const SETS: ChangeSetView[] = [
+  { id: "s1", threadId: "chapter:c3", roundId: "r1", createdAt: "2026-09-04T00:00:00Z", status: "pending" },
+  { id: "s2", threadId: "chapter:c3", roundId: "r2", createdAt: "2026-09-05T00:00:00Z", status: "pending" },
+  { id: "s3", threadId: "chapter:c3", roundId: "r3", createdAt: "2026-09-06T00:00:00Z", status: "pending" },
+];
+
+/** 三轮三条，互不重叠：第 1、2、3 处。 */
+function three(): ChangeItemView[] {
+  return [
+    rewrite("a", "s1", "被潮气浸透一角", "被雨气浸透了半边"),
+    rewrite("b", "s2", "浆色也对不上", "浆色怎么也仿不出来"),
+    rewrite("c", "s3", "南市方向有火光", "南边坊里有火光"),
+  ];
+}
+
+type Call = { url: string; method: string; body: Record<string, unknown> | null };
+
+const CHAT_FAILED = "模型那一头出错了";
+
+/**
+ * 一轮失败时库里漏出一个没人接的 rejection（`@assistant-ui/core` 的 `ThreadRuntime.append` 把运行的错误在一个没人接的 `.catch` 里
+ * 又抛了一遍；来历见 `CollabThread.test.tsx` 的 `absorbRunRejection`，这里照抄那一手）。只接住**那一条**并数清楚，别的原样交还
+ * 给 vitest。
+ */
+function absorbRunRejection() {
+  const expected = `HTTP 500: ${JSON.stringify({ detail: CHAT_FAILED })}`;
+  const original = process.listeners("unhandledRejection");
+  const absorbed: unknown[] = [];
+  const listener = (reason: unknown, promise: Promise<unknown>) => {
+    if (reason instanceof Error && reason.message === expected) {
+      absorbed.push(reason);
+      return;
+    }
+    for (const forward of original) forward(reason, promise);
+  };
+  process.removeAllListeners("unhandledRejection");
+  process.on("unhandledRejection", listener);
+  return {
+    absorbed,
+    restore() {
+      process.off("unhandledRejection", listener);
+      for (const forward of original) process.on("unhandledRejection", forward);
+    },
+  };
+}
+
+/**
+ * 后端桩。`chatFailsAt`：第几次**真发一句话**的 `/agent/chat` 回 500（从 1 数）；不给就都成。
+ */
+function stub(items: ChangeItemView[], chatFailsAt: number | null = null): Call[] {
+  const calls: Call[] = [];
+  let revision = 0;
+  let chats = 0;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      const raw = init?.body === undefined || init.body === null ? null : String(init.body);
+      calls.push({ url, method, body: raw === null ? null : JSON.parse(raw) });
+      // 写作品那几趟晚一拍回来，同真网络（`live-deck.test.tsx` 那份桩写了为什么）。
+      if (method === "PUT") await new Promise((resolve) => setTimeout(resolve, 20));
+      const json = (value: unknown, status = 200) =>
+        new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
+      if (url.includes("/settings/collaboration")) {
+        return json({ liveModeEnabled: true, collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: true });
+      }
+      if (url.endsWith("/agent/threads")) return json([]);
+      if (url.includes("/agent/threads/")) return json(storedThreadWithProposals(items.map((entry) => entry.id)));
+      if (url.includes("/agent/chat")) {
+        // 空体那一趟是探测模型配没配：回 400 = 配了。
+        if (raw === null) return json({ detail: "request body must be non-empty JSON" }, 400);
+        chats += 1;
+        if (chats === chatFailsAt) return json({ detail: CHAT_FAILED }, 500);
+        const threadId = (init?.headers as Record<string, string> | undefined)?.["x-agent-thread-id"];
+        // 晚一点回完：批量「✎」要等前一轮回完才发下一轮，这一段就是它要等的那一段。
+        await new Promise((resolve) => setTimeout(resolve, 30));
+        return new Response(
+          [
+            { type: "RUN_STARTED", threadId, runId: `r-${chats}` },
+            { type: "RUN_FINISHED", threadId, runId: `r-${chats}` },
+          ]
+            .map((event) => `data: ${JSON.stringify(event)}\n\n`)
+            .join(""),
+          { status: 200, headers: { "Content-Type": "text/event-stream" } },
+        );
+      }
+      if (url.includes("/history")) {
+        return json({ id: `h${calls.length}`, createdAt: "2026-09-23T00:00:00Z", label: "应用变更前", packageTitle: "巡夜录", source: "before-apply" });
+      }
+      if (url.includes("/change-items/")) {
+        const target = items.find((entry) => url.includes(`/change-items/${entry.id}`));
+        if (target !== undefined && raw !== null) {
+          const patch = JSON.parse(raw) as Record<string, unknown>;
+          target.status = patch["status"] as ChangeItemView["status"];
+          if (patch["application"] !== undefined) {
+            target.application = patch["application"] as ChangeItemView["application"];
+          }
+          if (typeof patch["outcomeNote"] === "string") target.outcomeNote = patch["outcomeNote"];
+        }
+        return json(target ?? {});
+      }
+      if (url.includes("/items")) return json(items.filter((entry) => url.includes(`/change-sets/${entry.setId}/`)));
+      if (url.includes("/change-sets")) return json(SETS);
+      revision += 1;
+      return json({ revision });
+    }),
+  );
+  return calls;
+}
+
+function open(): () => Session {
+  let captured: Session | null = null;
+  function Probe() {
+    captured = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={work} initialSurface="write">
+      <VariantA />
+      <Probe />
+    </SessionProvider>,
+  );
+  const structure = screen.getAllByRole("complementary")[0];
+  const row = within(structure).getByText("青绫纸").closest("button");
+  if (row === null) throw new Error("章名不在一颗按钮里");
+  fireEvent.click(row);
+  enterLiveThread();
+  return () => {
+    if (captured === null) throw new Error("session missing");
+    return captured;
+  };
+}
+
+const panel = () => screen.getByRole("region", { name: "live mode 进度" });
+const capsule = () => screen.getByRole("group", { name: "live mode 导航" });
+const position = () => capsule().querySelector("span.tabular-nums")?.textContent ?? null;
+const deck = () => within(panel()).getByRole("group", { name: /^批阅/ });
+const pill = (name: "多选" | "全选") => within(panel()).getByRole("button", { name });
+const pick = (at: number) => within(panel()).getByRole("checkbox", { name: `选中第 ${at} 处` });
+const picks = () => within(panel()).queryAllByRole("checkbox");
+const batchNote = () => panel().querySelector("[data-live-batch-note]")?.textContent ?? null;
+/** 面板上开着的那个框（放弃的理由 / 在此基础上修改）。 */
+const dialog = () => {
+  const found = panel().querySelector<HTMLElement>("[data-live-panel-dialog]");
+  if (found === null) throw new Error("面板上没有开着的框");
+  return within(found);
+};
+const statusOf = (items: ChangeItemView[]) => items.map((item) => `${item.id}:${item.status}`);
+const patches = (calls: Call[]) =>
+  calls.filter((call) => call.method === "PATCH" && call.url.includes("/change-items/"));
+/** 真发了一句话的那几趟 `/agent/chat`：（引用的哪一条，最后那句话）。 */
+const chats = (calls: Call[]) =>
+  calls
+    .filter((call) => call.url.includes("/agent/chat") && call.body !== null)
+    .map((call) => {
+      const body = call.body as { forwardedProps?: Record<string, unknown>; messages?: { role: string; content: unknown }[] };
+      const last = [...(body.messages ?? [])].reverse().find((message) => message.role === "user");
+      const content = last?.content;
+      const text = typeof content === "string" ? content : JSON.stringify(content);
+      return { derivedFromItemId: body.forwardedProps?.["derivedFromItemId"] ?? null, text };
+    });
+
+/** 进 live mode，停在第 1 处。 */
+async function enter(n: number) {
+  await waitFor(() => expect(within(panel()).getByText(`待处理 ${n} 条`)).toBeInTheDocument());
+  await act(async () => undefined);
+  fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+  await waitFor(() => expect(position()).toBe(`1/${n}`));
+  // 登记晚一拍到（`LiveDeckHost` / 卡），等面板上 ✓ 能按。
+  await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
+}
+
+describe("live 面板 · ✓ ✕ ✎ 平时作用于当前那一条", () => {
+  it("面板上的 ✓ 和胶囊上的 ✓ 是同一个入口（decideCard 两处都调到）：面板按 → 第 1 处采纳；前进一处，胶囊按 → 第 2 处采纳", async () => {
+    const items = three();
+    stub(items);
+    const session = open();
+    await enter(3);
+
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "a" }),
+      expect.objectContaining({ kind: "adopt" }),
+    );
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:pending", "c:pending"]));
+    expect(session().drafts["c3"] ?? "").toContain("被雨气浸透了半边");
+
+    vi.mocked(decideCard).mockClear();
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    expect(position()).toBe("2/3");
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "b" }),
+      expect.objectContaining({ kind: "adopt" }),
+    );
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "c:pending"]));
+  });
+
+  it("面板上的 ✕：弹理由框，理由跟着那一条的 PATCH 走（同胶囊，走 decideCard）", async () => {
+    const items = three();
+    const calls = stub(items);
+    open();
+    await enter(3);
+
+    fireEvent.click(within(deck()).getByRole("button", { name: "放弃" }));
+    const box = dialog().getByRole("textbox");
+    fireEvent.change(box, { target: { value: "太直白了" } });
+    fireEvent.click(dialog().getByRole("button", { name: "放弃" }));
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "a" }),
+      { kind: "reject", note: "太直白了" },
+    );
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:rejected", "b:pending", "c:pending"]));
+    expect(patches(calls).map((call) => [call.url.split("/change-items/")[1]?.split(/[/?]/)[0], call.body?.["outcomeNote"]])).toEqual([
+      ["a", "太直白了"],
+    ]);
+  });
+
+  it("面板上的 ✎：弹框，发出去的那一轮引用的是当前那一条（同胶囊，走 decideCard）", async () => {
+    const calls = stub(three());
+    open();
+    await enter(3);
+
+    fireEvent.click(within(deck()).getByRole("button", { name: "在此基础上修改" }));
+    fireEvent.change(dialog().getByLabelText("在此基础上修改"), { target: { value: "这段再收一点" } });
+    fireEvent.click(dialog().getByRole("button", { name: "送出去" }));
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ id: "a" }),
+      { kind: "revise", text: "这段再收一点", lead: "" },
+    );
+    await waitFor(() => expect(chats(calls)).toHaveLength(1));
+    expect(chats(calls)[0]).toEqual({ derivedFromItemId: "a", text: expect.stringContaining("这段再收一点") });
+  });
+});
+
+describe("live 面板 · 多选、全选", () => {
+  it("点「多选」每一行左边出选择框，✓ ✕ ✎ 没选中时按不下去；再点一次收起、选择清空", async () => {
+    stub(three());
+    open();
+    await enter(3);
+    expect(picks()).toHaveLength(0);
+
+    fireEvent.click(pill("多选"));
+    expect(pill("多选")).toHaveAttribute("aria-pressed", "true");
+    expect(picks()).toHaveLength(3);
+    for (const button of within(deck()).getAllByRole("button")) expect(button).toBeDisabled();
+    fireEvent.click(pick(2));
+    expect(within(deck()).getByRole("button", { name: "应用选中的 1 条" })).toBeEnabled();
+    expect(within(deck()).getByRole("button", { name: "放弃选中的 1 条" })).toBeEnabled();
+    expect(within(deck()).getByRole("button", { name: "在此基础上修改选中的 1 条" })).toBeEnabled();
+
+    fireEvent.click(pill("多选"));
+    expect(picks()).toHaveLength(0);
+    fireEvent.click(pill("多选"));
+    expect(picks().filter((box) => (box as HTMLInputElement).checked)).toHaveLength(0);
+  });
+
+  it("全选：亮 = 全选中；亮着再点 = 全不选；手动全勾 → 全选跟着亮，取消任一条它就熄", async () => {
+    stub(three());
+    open();
+    await enter(3);
+    fireEvent.click(pill("多选"));
+    const checked = () => picks().filter((box) => (box as HTMLInputElement).checked).length;
+
+    fireEvent.click(pill("全选"));
+    expect(pill("全选")).toHaveAttribute("aria-pressed", "true");
+    expect(checked()).toBe(3);
+    fireEvent.click(pill("全选"));
+    expect(pill("全选")).toHaveAttribute("aria-pressed", "false");
+    expect(checked()).toBe(0);
+
+    fireEvent.click(pick(1));
+    fireEvent.click(pick(2));
+    expect(pill("全选")).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(pick(3));
+    expect(pill("全选")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(pick(2));
+    expect(pill("全选")).toHaveAttribute("aria-pressed", "false");
+  });
+
+  it("决策过的那一条选不了：选择框按不下去，全选也不算它", async () => {
+    const items = three();
+    stub(items);
+    open();
+    await enter(3);
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:pending", "c:pending"]));
+    await waitFor(() => expect(panel().querySelector('[data-live-queue-status="adopted"]')).not.toBeNull());
+
+    fireEvent.click(pill("多选"));
+    expect(pick(1)).toBeDisabled();
+    fireEvent.click(pill("全选"));
+    expect(picks().map((box) => (box as HTMLInputElement).checked)).toEqual([false, true, true]);
+    expect(pill("全选")).toHaveAttribute("aria-pressed", "true");
+  });
+});
+
+describe("live 面板 · 多选之后批阅", () => {
+  it("选 3 条点 ✓：按提议次序逐条采纳，作品真变；走的是「一起采纳」那一条通路", async () => {
+    const items = three();
+    const calls = stub(items);
+    const session = open();
+    await enter(3);
+    fireEvent.click(pill("多选"));
+    fireEvent.click(pill("全选"));
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用选中的 3 条" }));
+
+    expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.anything(),
+      expect.objectContaining({ kind: "adoptTogether", itemIds: ["a", "b", "c"] }),
+    );
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "c:adopted"]));
+    // 按次序：PATCH 的次序就是 a、b、c。
+    expect(
+      patches(calls).map((call) => call.url.split("/change-items/")[1]?.split(/[/?]/)[0]),
+    ).toEqual(["a", "b", "c"]);
+    const text = session().drafts["c3"] ?? "";
+    for (const written of ["被雨气浸透了半边", "浆色怎么也仿不出来", "南边坊里有火光"]) {
+      expect(text).toContain(written);
+    }
+    await waitFor(() => expect(batchNote()).toBe("批量采纳：选中的 3 条都写进了作品。"));
+  });
+
+  it("中间一条写不成：停在那一条、后面那条没写、已经写成的不回滚；面板上那句话", async () => {
+    // `x` 要改的「浸透一角」就在 `a` 要换掉的那一截里：`a` 一写，`x` 就找不到了（同 `live-panel.test.tsx` 那个夹具）。
+    const items = [
+      rewrite("a", "s1", "被潮气浸透一角", "被雨气浸透了半边"),
+      rewrite("x", "s2", "浸透一角", "浸透了一角"),
+      rewrite("c", "s3", "南市方向有火光", "南边坊里有火光"),
+    ];
+    stub(items);
+    const session = open();
+    await enter(3);
+    fireEvent.click(pill("多选"));
+    fireEvent.click(pill("全选"));
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用选中的 3 条" }));
+
+    await waitFor(() => expect(batchNote()).not.toBeNull());
+    expect(batchNote()).toBe(
+      "批量采纳停在选中的第 2 / 3 条（第 2 处）：目标已经找不到。后面 1 条没有写。已经写进作品的 1 条不回滚。",
+    );
+    expect(statusOf(items)).toEqual(["a:adopted", "x:pending", "c:pending"]);
+    expect(session().drafts["c3"] ?? "").not.toContain("南边坊里有火光");
+  });
+
+  it("✕ 多选：一个理由框，理由套到选中的每一条（PATCH 里逐条带着）", async () => {
+    const items = three();
+    const calls = stub(items);
+    open();
+    await enter(3);
+    fireEvent.click(pill("多选"));
+    fireEvent.click(pick(1));
+    fireEvent.click(pick(3));
+    fireEvent.click(within(deck()).getByRole("button", { name: "放弃选中的 2 条" }));
+    expect(within(panel()).getByText("理由会套到选中的 2 条上。")).toBeInTheDocument();
+    fireEvent.change(dialog().getByRole("textbox"), { target: { value: "这两处都不改" } });
+    fireEvent.click(dialog().getByRole("button", { name: "放弃" }));
+
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:rejected", "b:pending", "c:rejected"]));
+    expect(
+      patches(calls).map((call) => [call.url.split("/change-items/")[1]?.split(/[/?]/)[0], call.body?.["status"], call.body?.["outcomeNote"]]),
+    ).toEqual([
+      ["a", "rejected", "这两处都不改"],
+      ["c", "rejected", "这两处都不改"],
+    ]);
+  });
+
+  it("✎ 多选：作者写一次，按次序逐条各发一轮（引用各自那一条、正文同一句），前一轮回完才发下一轮", async () => {
+    const calls = stub(three());
+    open();
+    await enter(3);
+    fireEvent.click(pill("多选"));
+    fireEvent.click(pill("全选"));
+    fireEvent.click(within(deck()).getByRole("button", { name: "在此基础上修改选中的 3 条" }));
+    fireEvent.change(dialog().getByLabelText("在此基础上修改"), { target: { value: "再收一点" } });
+    fireEvent.click(dialog().getByRole("button", { name: "送出去" }));
+
+    // 第一轮还没回完：只发了一次。
+    await waitFor(() => expect(chats(calls)).toHaveLength(1));
+    expect(chats(calls)).toHaveLength(1);
+    await waitFor(() => expect(batchNote()).toBe("批量修改：选中的 3 条都发出去了，各自回完了。"), { timeout: 3000 });
+    expect(chats(calls)).toEqual([
+      { derivedFromItemId: "a", text: "（批量修改 1/3）再收一点" },
+      { derivedFromItemId: "b", text: "（批量修改 2/3）再收一点" },
+      { derivedFromItemId: "c", text: "（批量修改 3/3）再收一点" },
+    ]);
+  });
+
+  it("✎ 多选：第 2 轮失败 → 第 3 轮不发，面板上说清停在第几条、后面几条没发", async () => {
+    const leak = absorbRunRejection();
+    try {
+      const calls = stub(three(), 2);
+      open();
+      await enter(3);
+      fireEvent.click(pill("多选"));
+      fireEvent.click(pill("全选"));
+      fireEvent.click(within(deck()).getByRole("button", { name: "在此基础上修改选中的 3 条" }));
+      fireEvent.change(dialog().getByLabelText("在此基础上修改"), { target: { value: "再收一点" } });
+      fireEvent.click(dialog().getByRole("button", { name: "送出去" }));
+
+      await waitFor(() => expect(batchNote()).not.toBeNull(), { timeout: 3000 });
+      // 放空一会儿：第 3 轮要是会发，这段时间里就发出去了。
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 150)));
+      expect(chats(calls).map((chat) => chat.derivedFromItemId)).toEqual(["a", "b"]);
+      expect(batchNote()).toBe(
+        "批量修改停在选中的第 2 / 3 条（第 2 处）：模型那一头出错了。后面 1 条没有发。已经发出的 1 条照旧。",
+      );
+      await waitFor(() => expect(leak.absorbed).toHaveLength(1));
+    } finally {
+      leak.restore();
+    }
+  });
+});

@@ -255,6 +255,12 @@ export type LiveShot = {
  * 段要被摊开一次，而作者随后自己收起来不该被同一次指令再摊开）；那条路今天走不到，
  * 为什么、以及为什么还留着，写在 `VariantAWrite` 的 `useCollabReveal` 头上。
  */
+/**
+ * 一句拟好的话（`PendingAskTarget`）那一轮的结局：发出去、那一轮跑完是 `ok`；没发出去（写入没存上）或者那一轮失败是
+ * `ok: false`，`why` 是给作者看的那半句。live 面板多选「✎」逐条发、前一轮回完才发下一轮，靠它知道「回完了没有、成没成」。
+ */
+export type AskOutcome = { ok: true } | { ok: false; why: string };
+
 export type PendingAskTarget = {
   threadId: string;
   text: string;

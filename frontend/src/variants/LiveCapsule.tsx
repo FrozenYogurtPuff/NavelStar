@@ -687,7 +687,7 @@ function DeckDialog({
  * 「在此基础上修改」那一句话。框里写的是**给 AI 的一句话**（「这段再收一点」），和侧栏卡上
  * 那个框同一种话、同一条发送路（`decideCard` 的 `revise`）；没写字发不出去（理由同那个框）。
  */
-function ReviseBox({
+export function ReviseBox({
   onSend,
   onCancel,
 }: {

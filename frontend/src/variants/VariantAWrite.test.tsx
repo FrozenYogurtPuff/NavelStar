@@ -3725,8 +3725,11 @@ describe("变更清单接进 MarginPanel", () => {
     await reopen();
     expect(position()).toBe("1/3");
     // 真放弃写入与清单重读，不 monkeypatch settled。
-    discardWithoutNote(screen.getAllByRole("button", { name: "放弃" })[0]);
-    await waitFor(() => expect(screen.getAllByRole("button", { name: "放弃" })).toHaveLength(2));
+    // 卡上那几颗「放弃」（live 面板上 2026-09-26 起也有一颗同名的，作用于胶囊停着的那一条，不数它）。
+    const cardDiscards = () =>
+      screen.getAllByRole("button", { name: "放弃" }).filter((button) => button.closest("[data-live-panel]") === null);
+    discardWithoutNote(cardDiscards()[0]);
+    await waitFor(() => expect(cardDiscards()).toHaveLength(2));
     await reopen();
     expect(position()).toBe("1/2");
     expect(session().liveTarget?.itemId).toBe("reopen-1");
@@ -4989,11 +4992,11 @@ describe("live mode · 正文上那一条", () => {
     await showOne();
     expect(session().liveLocked).toBe(true);
 
-    // 侧栏那张卡上的「放弃」（胶囊上也有一颗同名的，见 `LiveCapsule` 的批阅按钮）。
+    // 侧栏那张卡上的「放弃」（胶囊上也有一颗同名的，见 `LiveCapsule` 的批阅按钮；侧栏里 live 面板上 2026-09-26 起也有一颗，不算它）。
     discardWithoutNote(
-      within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole("button", {
-        name: "放弃",
-      }),
+      within(screen.getByRole("complementary", { name: "统一侧边栏" }))
+        .getAllByRole("button", { name: "放弃" })
+        .filter((button) => button.closest("[data-live-panel]") === null)[0],
     );
 
     await waitFor(() => expect(screen.getByLabelText("章节正文")).toBeInTheDocument());
@@ -5031,11 +5034,11 @@ describe("live mode · 正文上那一条", () => {
     fireEvent.click(await screen.findByRole("button", { name: "青绫纸 → 改过的章名" }));
     await waitFor(() => expect(session().liveLocked).toBe(true));
 
-    // 侧栏那张卡上的「放弃」（胶囊上也有一颗同名的，见 `LiveCapsule` 的批阅按钮）。
+    // 侧栏那张卡上的「放弃」（胶囊上也有一颗同名的，见 `LiveCapsule` 的批阅按钮；侧栏里 live 面板上 2026-09-26 起也有一颗，不算它）。
     discardWithoutNote(
-      within(screen.getByRole("complementary", { name: "统一侧边栏" })).getByRole("button", {
-        name: "放弃",
-      }),
+      within(screen.getByRole("complementary", { name: "统一侧边栏" }))
+        .getAllByRole("button", { name: "放弃" })
+        .filter((button) => button.closest("[data-live-panel]") === null)[0],
     );
 
     await waitFor(() => expect(session().liveLocked).toBe(false));

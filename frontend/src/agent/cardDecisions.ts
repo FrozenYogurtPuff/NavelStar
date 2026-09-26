@@ -20,8 +20,20 @@ export type CardDecision =
    * 「连同它依赖的那几条一起采纳」：「同一处」那一行里接在别人后面、自己单独判成「目标已经找不到」的那一步（它要改的那句话
    * 是前一步写出来的）。`itemIds` 按提议次序，最后一条是它自己。逐条走同一条采纳通路，中途一条不成就停下、说清停在哪一步
    * （`CardHands.adoptTogether`）。卡上那颗按钮和胶囊上的「应用」都是这一个。
+   *
+   * live 面板的多选「✓」也走它（作者 2026-09-26：「可以多选后进行审核操作」）：`itemIds` 是选中的那几条、按提议次序。
+   * 带 `onEnd` 时停下那句话不挂在卡上，交给调的人自己说（面板上那一句），写完 / 停下都回报一次。
    */
-  | { kind: "adoptTogether"; itemIds: readonly string[] };
+  | { kind: "adoptTogether"; itemIds: readonly string[]; onEnd?: (end: TogetherEnd) => void };
+
+/**
+ * 「一起采纳」走完或停下时交回的那一份。`written` 是真写进作品、记成已采纳的那几条（按次序）；`stop` 是停在
+ * `itemIds` 的第几条（从 0 数）、为什么，走完了是 `null`。停下之前写成的不回滚。
+ */
+export type TogetherEnd = {
+  written: readonly string[];
+  stop: { index: number; why: string } | null;
+};
 
 /**
  * 真正去做这几件事的那几只手——面板顶上那一层（`ChangeListPanel` 的 `ItemActions`）持有，
@@ -33,7 +45,7 @@ export type CardHands = {
   /** `null` = 上层没接「继续修改」这条路。 */
   revise: ((item: ChangeItemView, text: string, lead: string) => void) | null;
   undo: (item: ChangeItemView) => void;
-  adoptTogether: (itemIds: readonly string[]) => void;
+  adoptTogether: (itemIds: readonly string[], onEnd?: (end: TogetherEnd) => void) => void;
 };
 
 /**
@@ -62,7 +74,7 @@ export function decideCard(
       hands.undo(item);
       return;
     case "adoptTogether":
-      hands.adoptTogether(decision.itemIds);
+      hands.adoptTogether(decision.itemIds, decision.onEnd);
       return;
   }
 }
@@ -82,4 +94,10 @@ export type LiveDeckHandle = {
   reject: ((note: string) => void) | null;
   revise: ((text: string) => void) | null;
   undo: (() => void) | null;
+  /**
+   * 按次序逐条采纳 `itemIds`（live 面板的多选「✓」）：就是「连同它依赖的那几条一起采纳」那一条通路（`adoptTogether`），同一套落定、
+   * 重判、冻结规矩，走完 / 停下回报 `onEnd`。登记它的那个面板手上有这一段对话的整份清单，所以随便哪一条的登记都能用。
+   * `null` = 那个面板没接这条路。
+   */
+  adoptTogether: ((itemIds: readonly string[], onEnd: (end: TogetherEnd) => void) => void) | null;
 };
