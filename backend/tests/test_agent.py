@@ -2003,7 +2003,8 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "propose_material": (agent_module.propose_material_tool, {"action": "edit", "id": "m1", "title": None, "body": "改", "use_when": None, "after_id": None, "rationale": "r"}),
         "propose_chapter": (agent_module.propose_chapter_tool, {"action": "rename", "id": "c1", "volume_id": None, "after_id": None, "title": "新章名", "text": None, "outline": None, "rationale": "r"}),
         "propose_chapter_structure": (agent_module.propose_chapter_structure_tool, {"action": "merge", "ids": ["c1", "c2"], "split_at_text": None, "new_title": None, "keep_id": "c2", "rationale": "r"}),
-        "propose_beat": (agent_module.propose_beat_tool, {"action": "move", "id": "b1", "chapter_id": None, "after_id": "b2", "title": None, "range_text": None, "color": None, "tail_following": None, "rationale": "r"}),
+        # move 只收没定范围的节拍（b1 有范围、b2 没有），见 test_beat_move_ranged.py。
+        "propose_beat": (agent_module.propose_beat_tool, {"action": "move", "id": "b2", "chapter_id": None, "after_id": None, "title": None, "range_text": None, "color": None, "tail_following": None, "rationale": "r"}),
         "propose_beat_structure": (agent_module.propose_beat_structure_tool, {"action": "merge", "ids": ["b4", "b5"], "split_at_text": None, "new_title": None, "keep_id": "b5", "rationale": "r"}),
     }
 
@@ -4425,7 +4426,8 @@ def test_beat_move_rejects_after_id_in_other_chapter(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     other = "01J00000000000000000000008"
     assert client.post("/chapters/c2/beats", json={"id": other, "position": 0, "title": "他章节拍"}).status_code == 200
-    result = _beat_move_tool(cast(Any, _proposal_deps(seeded)), "b1", other, "r")
+    # b2 没定范围：有范围的 b1 会先被「挪不动」那一句拦下，测不到落点这一道。
+    result = _beat_move_tool(cast(Any, _proposal_deps(seeded)), "b2", other, "r")
     assert result["error"] == "invalid_target"
     assert result["message"] == "落点不在本章或就是当前节拍"
     assert list_items(seeded) == []

@@ -523,7 +523,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
     }),
     "propose_beat": ("节拍", {
         "add": "要填 chapter_id、title；不给 id；after_id 为空排在最前；range_text、color、tail_following 可选",
-        "move": "要填 id；after_id 为空排在最前",
+        "move": "要填 id；只对没定范围的节拍，有范围的节拍按正文位置排、挪不动，要调先后用 set_range；after_id 为空排在最前",
         "set_range": "要填 id、range_text；range_text 是正文里恰好出现一次、从段首到段尾的原文，给 null 清掉范围",
         "remove": "要填 id",
     }),
@@ -740,10 +740,10 @@ def propose_chapter_structure_tool(
 @_lists_actions("propose_beat")
 def propose_beat_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增节拍；move 挪位置；set_range 改它覆盖的正文范围；remove 删掉。", list(PROPOSE_ACTIONS["propose_beat"][1]))],
+    action: Annotated[str, _choices("要做哪一种：add 新增节拍；move 挪位置（只对没定范围的节拍）；set_range 改它覆盖的正文范围；remove 删掉。", list(PROPOSE_ACTIONS["propose_beat"][1]))],
     id: Annotated[str | None, Field(description="move / set_range / remove 用：节拍 id；add 时不填。")],
     chapter_id: Annotated[str | None, Field(description="add 用：节拍所在的章 id。")],
-    after_id: Annotated[str | None, Field(description="add / move 用：排在同一章里哪个已有节拍后面，只能填这一章已经有的节拍 id；本轮刚提、还没采纳的节拍填不了。不填排在最前。节拍在界面上按它盖的正文先后显示，一次划整章时新节拍都不填。")],
+    after_id: Annotated[str | None, Field(description="add / move 用：排在同一章里哪个已有节拍后面，只能填这一章已经有的节拍 id；本轮刚提、还没采纳的节拍填不了。不填排在最前。节拍在界面上按它盖的正文先后显示，一次划整章时新节拍都不填。有范围的节拍按它在正文里的位置排，move 只对没定范围的节拍有用；要调有范围节拍的先后，用 set_range 改它的范围。")],
     title: Annotated[str | None, Field(description="add 用：节拍标题，一句话说清这一段在这一章里起什么作用。")],
     range_text: Annotated[str | None, Field(description="add / set_range 用：节拍覆盖的那段正文原文，从它第一段的段首抄到最后一段的段尾，必须在这一章里恰好出现一次。一次划整章时按正文先后提：相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。set_range 时给 null 表示清掉范围；add 时可不填，但划整章时每个节拍都要填。")],
     color: Annotated[str | None, Field(description="add 用：节拍的颜色，#RRGGBB；不填用灰色。")],

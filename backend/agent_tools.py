@@ -1384,6 +1384,10 @@ def _beat(package: str, beat_id: str) -> tuple[dict[str, Any], dict[str, Any]]:
 
 def propose_beat_move(package: str, thread_id: str, round_id: str, beat_id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
     chapter, _beat_row = _beat(package, beat_id)
+    # 界面上节拍按正文范围起点排（作者 09-27「永远按照正文中的顺序显示」）：有范围的挪了 position
+    # 什么都不变，提了、采纳了都白费。
+    if _beat_row.get("range"):
+        raise InvalidTarget("这个节拍标了正文范围，先后按它在正文里的位置排，挪动不会改变先后；要调先后，用 set_range 改它的范围。")
     beats = chapter.get("beats", [])
     ids = [b["id"] for b in beats]
     if after_id is not None and (after_id not in ids or after_id == beat_id):

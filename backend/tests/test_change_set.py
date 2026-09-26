@@ -1914,16 +1914,17 @@ def test_t5_beat_move_dotted_proposal_adopts_with_camel_application(seeded: Path
     assert client.post("/chapters/c1/beats", json={"id": new_id, "position": 1, "title": "下一拍"}).status_code == 200
     before = next(c for c in load_work(seeded)["chapters"] if c["id"] == "c1")
     order = [b["id"] for b in before["beats"]]
-    item = propose_beat_move(str(seeded), "t5-3", "move", "b1", new_id, "r")["item"]
+    # move 只收没定范围的节拍：挪 b2（没范围）到 b1 后面，b1 有范围挪不动。
+    item = propose_beat_move(str(seeded), "t5-3", "move", "b2", "b1", "r")["item"]
     assert item["kind"] == "beat.move"
     assert item["base"] == {"chapterId": "c1", "siblings": order}
-    after = [x for x in order if x != "b1"]
-    after.insert(after.index(new_id) + 1, "b1")
+    after = [x for x in order if x != "b2"]
+    after.insert(after.index("b1") + 1, "b2")
     response = client.put("/chapters/c1/beats/order", json={"beatIds": after})
     assert response.status_code == 200, response.json()
     chapter = next(c for c in load_work(seeded)["chapters"] if c["id"] == "c1")
     assert [b["id"] for b in chapter["beats"]] == after
-    application = {"kind": "beatMove", "beatId": "b1", "chapterId": "c1", "before": {"siblings": order}, "after": {"siblings": after}}
+    application = {"kind": "beatMove", "beatId": "b2", "chapterId": "c1", "before": {"siblings": order}, "after": {"siblings": after}}
     response = client.patch(f"/change-items/{item['id']}/status", json={"status": "adopted", "application": application})
     assert response.status_code == 200, response.json()
     assert response.json()["application"] == application

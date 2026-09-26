@@ -97,7 +97,7 @@ def _proposal_cases() -> dict[str, Proposal]:
         "beat.add": lambda p, t, r, v: propose_beat_add(p, t, r, "c1", "b1", "新增节拍", None, None, bool(v - 1), "r"),
         "beat.range": lambda p, t, r, v: propose_beat_range(p, t, r, "b6", None if v == 1 else "可火光已经亮了。", "r"),
         "chapter.move": lambda p, t, r, v: propose_chapter_move(p, t, r, "c1", "v2", "c7", "r"),
-        "beat.move": lambda p, t, r, v: propose_beat_move(p, t, r, "b1", "b2", "r"),
+        "beat.move": lambda p, t, r, v: propose_beat_move(p, t, r, "b2", None, "r"),  # 只收没定范围的节拍
         "chapter.remove": lambda p, t, r, v: propose_chapter_remove(p, t, r, "c1", "r"),
         "beat.remove": lambda p, t, r, v: propose_beat_remove(p, t, r, "b1", "r"),
         "chapter.split": lambda p, t, r, v: propose_chapter_split(p, t, r, "c3", "信是用旧年的青绫纸封的。", f"拆出章{v}", "r"),
