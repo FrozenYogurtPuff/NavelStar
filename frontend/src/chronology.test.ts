@@ -7,7 +7,7 @@ import {
   type ChronologyAxis,
 } from "./chronology";
 import { narrativeIndex, pointRank } from "./model";
-import type { Work } from "./types";
+import type { PlanNode, Work } from "./types";
 
 const scoped = (parts: Partial<Work>): Work => ({ ...work, ...parts });
 
@@ -202,6 +202,41 @@ describe("chronologyAxis · chapter mode", () => {
       return narrativeIndex(book, { chapterId, beatId });
     });
     expect(slots).toEqual([...slots].sort((a, b) => a - b));
+  });
+
+  it("收起的一章里两拍落在同一个时间、都是写明的：点的颜色取正文里靠前那一拍的来源（照正文先后走，不照 position）", () => {
+    // 第 3 章：雨停在正文最前、position 最后；南市火光在正文最后、position 最前。两个节点各挂一拍，都写 t2，在两条线上。
+    const pinnedAt = (id: string, lineId: string, beatId: string): PlanNode => ({
+      id,
+      lineId,
+      parentId: null,
+      position: 0,
+      title: id,
+      body: "",
+      timePointId: null,
+      textRefs: [
+        {
+          id: `${id}-ref`,
+          position: 0,
+          from: { chapterId: "c3", beatId },
+          to: { chapterId: "c3", beatId },
+          timePointId: "t2",
+        },
+      ],
+    });
+    const book = scoped({
+      chapters: work.chapters.map((chapter) => {
+        if (chapter.id !== "c3") return chapter;
+        const [b4, b5, b6] = chapter.beats;
+        return { ...chapter, beats: [{ ...b6, position: 0 }, { ...b5, position: 1 }, { ...b4, position: 2 }] };
+      }),
+      nodes: [pinnedAt("na", "l1", "b4"), pinnedAt("nb", "l2", "b6")],
+    });
+    const axis = chronologyAxis(book, "chapter", { expanded: new Set(["v1", "v2"]) });
+    const mark = column(axis, "青绫纸").marks.find((one) => one.timePointId === "t2");
+    expect(mark?.tier).toBe("explicit");
+    // 同一格同一档，先到的那个定颜色：先到的得是正文里靠前的雨停（l1）。
+    expect(mark?.lineId).toBe("l1");
   });
 
   it("gives a chapter two marks when its beats disagree", () => {
