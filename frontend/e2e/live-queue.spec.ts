@@ -74,7 +74,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: resolve(SHOTS, name), fullPage: false });
 }
 
-test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用仍 2/3、淡一档 → 前进 3/3 以新正文为底 → 撤销（回到待处理、原位）→ 再应用 → 退出再点 1/2", async ({
+test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用仍 2/3、切到正式页面 → 前进 3/3 以新正文为底 → 退回 2/3 淡一档 → 撤销（回到待处理、原位）→ 再应用 → 退出再点 1/2", async ({
   page,
   world,
 }) => {
@@ -104,14 +104,19 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   expect(width).toBeLessThanOrEqual(CAPSULE_WIDEST);
   await shot(page, "live-queue-1-second-card-2of3.png");
 
-  // 胶囊上应用：留在原位、总数不变、淡一档；侧栏那张卡变「已采纳」。
+  /*
+    胶囊上应用：留在原位、总数不变；侧栏那张卡变「已采纳」。~~主界面画淡一档~~——作者 2026-09-26：「live mode中点击✓后，应该将
+    当前页切换到最近审批确认的这个条目的正式页面」：写成之后是**正式页面**（真的编辑器、改完之后的字、改完的那一截罩一层淡黄），
+    不画预览 diff。淡一档那一份留给「走开再回来看它」（下面退回第 2 条那一下）。
+  */
   await capsule.getByRole("button", { name: "应用" }).click();
   await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
   await expect(position).toHaveText("2/3");
   await expect(capsule.getByText("已应用")).toBeVisible();
-  await expect(page.locator("[aria-label='正文预览'] [data-faint]").first()).toBeVisible();
-  await expect(page.getByText("这一条已经采纳了")).toBeVisible();
-  await shot(page, "live-queue-2-applied-faint-2of3.png");
+  await expect(page.getByLabel("正文预览")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toContainText("浆色怎么也仿不出来");
+  await expect(page.locator("[data-formal-landing] > div").first()).toBeVisible();
+  await shot(page, "live-queue-2-applied-formal-page-2of3.png");
 
   // 前进到第 3 条：diff 以应用过第 2 条之后的正文为底。
   await capsule.getByRole("button", { name: "下一处" }).click();
@@ -130,6 +135,10 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   */
   await capsule.getByRole("button", { name: "上一处" }).click();
   await expect(position).toHaveText("2/3");
+  // 走开再回来看它：已应用的那一份淡一档（不是正式页面了）。
+  await expect(page.locator("[aria-label='正文预览'] [data-faint]").first()).toBeVisible();
+  await expect(page.getByText("这一条已经采纳了")).toBeVisible();
+  await shot(page, "live-queue-3b-back-applied-faint-2of3.png");
   page.once("dialog", (dialog) => void dialog.accept());
   await capsule.getByRole("button", { name: "撤销" }).click();
   const deck = capsule.getByRole("group", { name: "批阅这一条" });
