@@ -37,7 +37,25 @@ def patrol_alive() -> bool:
         return False
 
 
+CONTROL_SESSION = "522e7809-2598-4d2c-a7b5-81c9e358253e"
+
+
+def is_control_session() -> bool:
+    """只在 CONTROL 自己的会话里跑。钩子登记在项目的 `.claude/settings.json`，fe / be 也在这个检出里开会话，
+    每一轮都会跑它、把已读指针往前推——09-27 fe 查出来：两条事件在 fe 那边被标成已读，CONTROL 这边就看不到了。
+    钩子的 stdin 是一段 JSON，里面有 `session_id`；读不到就当不是（宁可少报一轮，别替别人吃掉事件）。"""
+    import json
+
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except (OSError, ValueError):
+        return False
+    return payload.get("session_id") == CONTROL_SESSION
+
+
 def main() -> None:
+    if not is_control_session():
+        return
     if not LOG.exists():
         return
     try:
