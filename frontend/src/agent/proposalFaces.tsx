@@ -10,7 +10,7 @@ import {
   type StructureUnit,
   structureWindow,
 } from "../changeList";
-import { alignPeekLead, diffChars, diffLayout, foldPeekLead, foldUnchanged, markClass } from "../diff";
+import { diffChars, diffLayout, foldPeekLead, foldUnchanged, markClass } from "../diff";
 import { TextChange, type TextPreview } from "./changeText";
 import { FoldText } from "./CollabRound";
 
@@ -410,7 +410,7 @@ function peekOf(view: CardView, faint: boolean) {
     const parts = diffChars(faces.before, faces.after);
     if (diffLayout(parts) === "stacked") {
       // 窗口同样对准第一处改动（fe-peek）：开头那一截没改的收成「…」，从改动所在那一句起；中间几截照摆。
-      return alignPeekLead(foldPeekLead(parts.filter((part) => part.kind !== "removed"))).map((part, index) =>
+      return foldPeekLead(parts.filter((part) => part.kind !== "removed")).map((part, index) =>
         part.kind === "folded" ? (
           <span key={index} className="text-[#b3a99e]">
             …
@@ -424,8 +424,12 @@ function peekOf(view: CardView, faint: boolean) {
     }
     // 开头那一截按两行的口子折（`foldPeekLead`），后面几截照摊开时的口子（`foldUnchanged`）。
     const [lead, ...rest] = foldPeekLead(parts);
-    const pieces = lead?.kind === "folded" ? [lead, rest[0], ...foldUnchanged(parts.slice(1))] : foldUnchanged(parts);
-    return alignPeekLead(pieces.filter((piece) => piece !== undefined)).map((part, index) =>
+    const kept = rest[0];
+    const pieces =
+      lead?.kind !== "folded"
+        ? foldUnchanged(parts)
+        : [lead, ...(kept !== undefined && kept.kind === "same" ? [kept] : []), ...foldUnchanged(parts.slice(1))];
+    return pieces.map((part, index) =>
       part.kind === "folded" ? (
         <span key={index} className="text-[#b3a99e]">
           …

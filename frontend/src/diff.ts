@@ -308,62 +308,90 @@ export function foldUnchanged(parts: readonly DiffPart[]): DiffPiece[] {
   return pieces;
 }
 
-/** 句读：卡片两行窗口从它后面起（`alignPeekLead`）。 */
-const PEEK_BREAKS = new Set(["。", "！", "？", "；", "\n"]);
-/** 句读后面紧跟的收尾引号算在前一句里（「……。」之后才是下一句）。 */
-const PEEK_CLOSERS = new Set(["」", "』", "”", "’", "）"]);
-/** 窗口不从这几个字起：「…，可三年前」读着像少了半句（没有句读可对时，起点跳过它们）。 */
-const PEEK_SOFT = new Set(["，", "、", "：", ",", " "]);
+/** 一句话在这几个字后面结束（「……」照这个算：两个「…」连着，后面那个之后才是下一句）。 */
+const PEEK_SENTENCE_ENDS = new Set(["。", "！", "？", "…", "!", "?", "\n"]);
+/** 句末后面紧跟的收尾引号 / 括号算在前一句里（「……。」之后才是下一句）。 */
+const PEEK_CLOSERS = new Set(["」", "』", "”", "’", "）", ")"]);
+/** 开引号：改动落在一段对白里，这段对白整段当一句，从它的开引号起（作者「从有 diff 的那一句开始显示」）。 */
+const PEEK_OPENERS = new Set(["「", "『", "“", "‘", "（", "("]);
+/** 一句太长时退到的地方：它后面起。 */
+const PEEK_CLAUSE_ENDS = new Set(["，", "、", "；", "：", ",", ";", ":"]);
 
 /**
- * 卡片两行预览：开头那段没改的超过这么多字才收成「…」（fe-peek）。~~同 `foldUnchanged` 的口子（留 12、藏得下 20，即 32 字）~~——
- * 那是摊开之后的口子；收着的卡只有两行，侧栏拖到最窄时一行约 14 个字，开头没改的 29 个字就把改动挤到了第三行（真浏览器截图里
- * 看到的）。开头不超过 20 个字，改动从第 21 个字以内起，最窄时也落在第二行里。
+ * 卡片两行预览：窗口起点离改动不能超过这么多字，开头没改的不超过这么多字也不折（fe-peek）。~~同 `foldUnchanged` 的口子（留 12、
+ * 藏得下 20，即 32 字）~~——那是摊开之后的口子；收着的卡只有两行，侧栏拖到最窄时一行约 14 个字（真浏览器截图里量的），两行 28 个
+ * 字；起点离改动 20 个字以内，改动从两行的第 21 个字以内起，最窄时也露得出来。
  */
 export const PEEK_FOLD_AFTER = 20;
 
 /**
- * 卡片两行预览只折开头那一段没改的（fe-peek）：超过 `PEEK_FOLD_AFTER` 个字就收成「…」，靠改动那一边留 `FOLD_CONTEXT` 个字
- * （起点再由 `alignPeekLead` 对到句首）。其余各段原样——「逐字」那一支再交给 `foldUnchanged` 折中间几截，「上下对照」那一支只摆改完
- * 之后那一段、中间几截照摆（折成「…」就把那一段切碎了）。
+ * 窗口从哪个字起（`chars` 是开头那一段没改的字，改动紧接在它后面）。作者 09-26：「选 B，但是从有 diff 的那一句开始显示，不要直接显示
+ * 结尾啊」。~~只留改动前最多 12 个字，12 个字里有句读才从它后面起~~——句首离改动十几二十个字时，窗口从句子中间起。
+ *
+ * 由大到小，头一个离改动不超过 `PEEK_FOLD_AFTER` 个字的就是：
+ *
+ * 1. 改动所在那一句的句首：引号外面最后一个句末之后（紧跟的收尾引号算在前一句）；那一句是对白就从它的开引号起。
+ * 2. 改动落在一段对白里（开引号还没合上）：从那个开引号起——对白里的几句当一整句（「南市方向有火光。按旧例……」改了后半句，
+ *    窗口从「南市……」起，不从「按旧例」起、看着像直接跳到段尾）。
+ * 3. 那一句 / 那段对白太长：退到改动之前最近的一个句末之后（对白里的那一句）。
+ * 4. 还是太长：退到这一句里一个逗号 / 顿号 / 分号 / 冒号之后——离改动不超过 `PEEK_FOLD_AFTER` 个字的那几个里取**最靠前**的一个
+ *    （~~最近的那一个~~：逗号正贴着改动时窗口只剩改动本身，一个字的上文都没有；取最靠前那个，同样保证改动在两行里，又尽量从这一句
+ *    靠前的地方起）。
+ * 5. 都没有：留改动前 `FOLD_CONTEXT` 个字。
+ */
+function peekStart(chars: readonly string[]): number {
+  const change = chars.length;
+  const fits = (at: number) => change - at <= PEEK_FOLD_AFTER;
+  const afterClosers = (at: number) => {
+    let next = at;
+    while (next < change && PEEK_CLOSERS.has(chars[next] ?? "")) next += 1;
+    return next;
+  };
+  // 引号外面最后一个句末、还没合上的开引号（最外层那个）、改动之前最近的句末与分句。
+  let outerEnd = 0;
+  let depth = 0;
+  let openAt = -1;
+  let lastEnd = 0;
+  const clauses: number[] = [];
+  chars.forEach((char, index) => {
+    if (PEEK_OPENERS.has(char)) {
+      if (depth === 0) openAt = index;
+      depth += 1;
+    } else if (PEEK_CLOSERS.has(char)) {
+      depth = Math.max(0, depth - 1);
+      if (depth === 0) openAt = -1;
+    }
+    if (PEEK_SENTENCE_ENDS.has(char)) {
+      lastEnd = index + 1;
+      if (depth === 0) outerEnd = index + 1;
+    }
+    if (PEEK_CLAUSE_ENDS.has(char)) clauses.push(index + 1);
+  });
+  const sentence = afterClosers(outerEnd);
+  if (fits(sentence)) return sentence;
+  if (openAt !== -1 && openAt >= sentence && fits(openAt)) return openAt;
+  const inner = afterClosers(lastEnd);
+  if (inner > sentence && fits(inner)) return inner;
+  const clause = clauses.find((at) => at > Math.max(sentence, inner) && fits(at));
+  if (clause !== undefined) return clause;
+  return change - FOLD_CONTEXT;
+}
+
+/**
+ * 卡片两行预览只折开头那一段没改的（fe-peek）：超过 `PEEK_FOLD_AFTER` 个字就把窗口起点（`peekStart`）之前的收成「…」。其余各段
+ * 原样——「逐字」那一支再交给 `foldUnchanged` 折中间几截，「上下对照」那一支只摆改完之后那一段、中间几截照摆（折成「…」就把那一段
+ * 切碎了）。开头不超过 `PEEK_FOLD_AFTER` 个字（改动本来就在前两行里）原样从开头摆。
  */
 export function foldPeekLead(parts: readonly DiffPart[]): DiffPiece[] {
   const [first, ...rest] = parts;
   if (first === undefined || first.kind !== "same" || rest.length === 0) return [...parts];
   const chars = [...first.text];
   if (chars.length <= PEEK_FOLD_AFTER) return [...parts];
-  const hidden = chars.length - FOLD_CONTEXT;
+  const start = peekStart(chars);
+  if (start <= 0) return [...parts];
   return [
-    { kind: "folded", text: chars.slice(0, hidden).join(""), chars: hidden },
-    { kind: "same", text: chars.slice(hidden).join("") },
-    ...rest,
-  ];
-}
-
-/**
- * 卡片两行预览的窗口起点（B 方案，fe-peek，给作者看的样品）：开头收成「…」之后留下的那几个字里有句读，就从最后一个句读后面起——
- * 窗口从改动所在的那一句开头起，~~从句子中间某个字起~~（「…夜司的规矩他都背熟了。他没声张」→「…他没声张」）。
- *
- * 为什么是「那一句」不是「那一行」：卡上的行是排出来的（侧栏宽窄不同，一行十几到二十几个字），在这里量不到；句读在字里，量得到。
- * 留下的那几个字最多 `FOLD_CONTEXT` 个，所以改动一定落在两行里；没有句读就照留那几个字（改动前是一整句长句，从句中起总比看不见强）。
- * 开头没折（改动本来就在前两行里）原样不动。
- */
-export function alignPeekLead(pieces: readonly DiffPiece[]): DiffPiece[] {
-  const [head, kept, ...rest] = pieces;
-  if (head?.kind !== "folded" || kept === undefined || kept.kind !== "same") return [...pieces];
-  const chars = [...kept.text];
-  let start = 0;
-  chars.forEach((char, index) => {
-    if (PEEK_BREAKS.has(char)) start = index + 1;
-  });
-  while (start < chars.length && PEEK_CLOSERS.has(chars[start] ?? "")) start += 1;
-  while (start < chars.length && PEEK_SOFT.has(chars[start] ?? "")) start += 1;
-  if (start === 0) return [...pieces];
-  const moved = chars.slice(0, start).join("");
-  const stays = chars.slice(start).join("");
-  return [
-    { kind: "folded", text: head.text + moved, chars: head.chars + start },
-    ...(stays === "" ? [] : [{ kind: "same" as const, text: stays }]),
+    { kind: "folded", text: chars.slice(0, start).join(""), chars: start },
+    ...(start < chars.length ? [{ kind: "same" as const, text: chars.slice(start).join("") }] : []),
     ...rest,
   ];
 }
