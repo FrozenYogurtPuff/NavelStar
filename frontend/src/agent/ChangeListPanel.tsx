@@ -16,6 +16,7 @@ import {
   assess,
   assessUndo,
   awaitsDecision,
+  beatMoveNote,
   cardDescriptionKey,
   type ChangeApply,
   type ChangeVerdict,
@@ -955,6 +956,8 @@ function Item({
   const busy = actions.busyId !== null;
   const editing = actions.edit.itemId === item.id;
   const gap = cardGapNote(cardSpotOf(item), timePoint);
+  /** 挪一拍有范围的节拍：采纳完它在列表上不会挪（按正文位置排），事先说一句（调度员 09-27）。 */
+  const pinned = beatMoveNote(item.kind, item.payload as Record<string, unknown>, work);
   /** 段号那一路的落点话（T4）。老条目没有段号，这里是 `null`。 */
   const paragraphLabel = paragraphTargetLabel(item);
   /** agent 的原话。`null` 是「这一族没有一个可以就地改的字符串」——见下面那个按钮。 */
@@ -1056,6 +1059,12 @@ function Item({
         落差（改的是另一刻的那份描述，采纳完屏幕上不会立刻变）**一直摆着**，不收进「展开」：不说，作者会以为这一条没生效、再改一遍。
       */}
       {gap !== null && <p className={WARN_NOTE}>{gap}</p>}
+      {/* 同上一句，也一直摆着：不说，作者采纳完看它没挪，会以为没生效。不是警告，用灰字（同段号那一句）。 */}
+      {pinned !== null && (
+        <p data-card-note="beat-move-pinned" className="mt-2 text-[12px] leading-5 text-[#81766d]">
+          {pinned}
+        </p>
+      )}
       <DraftIssues item={item} />
       {actions.stranded.includes(item.id) && <p className={WARN_NOTE}>{STRANDED}</p>}
       {actions.noPoint.includes(item.id) && <p className={WARN_NOTE}>{NO_POINT}</p>}

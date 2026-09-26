@@ -42,7 +42,7 @@
 
 import type { ChangeItemView } from "./api/writes";
 import type { ChangeApply, ChangeDetail, Fields, StructureLine, StructureUnit, WorkText } from "./changeList";
-import { assess, parseApplication, textPlacement } from "./changeList";
+import { assess, beatMoveShows, parseApplication, textPlacement } from "./changeList";
 import type { PlanPane, SettingView, Surface, WorldPane } from "./types";
 
 /* ==========================================================================
@@ -226,6 +226,11 @@ export type LivePaint =
       to: LiveSlot | null;
       /** 节拍那两类另带正文里的色带范围。两头 `null` 是「还没定范围」，是真值。 */
       band?: { from: LiveSpan | null; to: LiveSpan | null };
+      /**
+       * 挪的是一拍**有范围的**节拍（`beat.move`）：它按正文位置排，采纳完在列表上不会挪（`changeList.ts` 的 `beatMoveShows`）。
+       * 列表上不画「原位红 + 新位置绿」的挪动影子，只标出是哪一行；`from` / `to` 照旧给（那是提议说的，不是屏幕上会发生的）。
+       */
+      pinned?: true;
     }
   /**
    * 拆 / 合四类：整份前后结构。
@@ -849,7 +854,15 @@ function paintOf(
     from: slots.from,
     to: slots.to,
     ...band(apply, work),
+    ...pinned(apply, work),
   };
+}
+
+/** 挪一拍有范围的节拍：列表上看不出挪动（见 `LivePaint` 的 `pinned`）。判据只有 `beatMoveShows` 一份。 */
+function pinned(apply: ChangeApply, work: WorkText): { pinned?: true } {
+  if (apply.to !== "beatMove") return {};
+  const beat = work.beat(apply.beatId);
+  return beat !== undefined && !beatMoveShows(beat) ? { pinned: true } : {};
 }
 
 /** 这一条改的是哪一条记录。删除那几类画红影要按它找行，新添那几类是还没出生的那个 id。 */

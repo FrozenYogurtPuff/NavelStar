@@ -510,7 +510,26 @@ describe("节拍六类", () => {
     expect(shadow.ghosts).toEqual([]);
   });
 
-  it("挪动：原位置红影 + 新位置绿影", () => {
+  it("挪动没定范围的那一拍：原位置红影 + 新位置绿影", () => {
+    const unplaced: Record<string, BeatNow> = {
+      b4: beatNow({ id: "b4", title: "雨停", rangeStart: null, rangeEnd: null }),
+      b5: beatNow({ id: "b5", title: "未拆的信", rangeStart: 11, rangeEnd: 35, afterId: "b4" }),
+    };
+    const target = targetOf(
+      item({
+        kind: "beat.move",
+        target: { beatId: "b4" },
+        payload: { beatId: "b4", chapterId: "c3", afterId: "b5" },
+        base: { chapterId: "c3", siblings: ["b4", "b5"] },
+      }),
+      beatWork({ beat: (id) => unplaced[id] }),
+    );
+    const shadow = liveShadowOf(shown(target), inChapter("c3"), beatNameOf);
+    expect(shadow.rows).toEqual({ b4: { of: "removed", into: null, moved: true, faint: false } });
+    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "雨停", note: "", moved: true, faint: false }]);
+  });
+
+  it("挪动有范围的那一拍（调度员 09-27）：它按正文位置排、采纳完不会挪——不画原位红 + 新位置绿，只标出是哪一行", () => {
     const target = targetOf(
       item({
         kind: "beat.move",
@@ -521,8 +540,10 @@ describe("节拍六类", () => {
       beatWork(),
     );
     const shadow = liveShadowOf(shown(target), inChapter("c3"), beatNameOf);
-    expect(shadow.rows).toEqual({ b4: { of: "removed", into: null, moved: true, faint: false } });
-    expect(shadow.ghosts).toEqual([{ afterId: "b5", title: "雨停", note: "", moved: true, faint: false }]);
+    expect(shadow.rows).toEqual({ b4: { of: "focus", faint: false } });
+    expect(shadow.ghosts).toEqual([]);
+    // 别的章那一组什么都不画。
+    expect(liveShadowOf(shown(target), inChapter("c1"), beatNameOf)).toEqual({ rows: {}, ghosts: [] });
   });
 
   it("改范围：那一行上逐字 diff，位置不动", () => {

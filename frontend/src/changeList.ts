@@ -3843,6 +3843,35 @@ function assessBeatMove(
   );
 }
 
+/**
+ * 挪一个节拍（`beat.move`，只改 `position`）在屏幕上看不看得出来。
+ *
+ * 章下节拍按正文里的起点排（`model.ts` 的 `beatsInTextOrder`，作者 09-27「永远按照正文中的顺序显示」）：**有范围的那一拍摆在哪儿
+ * 由范围说了算**，`position` 改了它也不挪；只有还没定范围的那几拍（排在有范围的后面、彼此照 `position`）挪了看得出来。
+ *
+ * 卡上那句话（`beatMoveNote`）和 live 预览画不画挪动影子（`liveTarget.ts` 的 `pinned`）都问这一个，**别在两处各判一遍**：两处说法
+ * 一不一样，作者就会在卡上读到「不会动」、树上却看见它挪了。
+ */
+export function beatMoveShows(beat: Pick<BeatNow, "rangeStart">): boolean {
+  return beat.rangeStart === null;
+}
+
+/** 有范围的那一拍的挪节拍卡上那一句（调度员 09-27 给的原句）。 */
+export const BEAT_MOVE_PINNED = "这一拍按正文位置排，挪动不会改变它显示的位置；要调先后请改范围";
+
+/**
+ * 挪节拍卡上要不要挂那一句、挂哪一句：那一拍有范围 → `BEAT_MOVE_PINNED`。别的类、查不到那一拍、那一拍没定范围 → `null`。
+ *
+ * 和 `cardGapNote` 同一个道理：采纳完屏幕上不会变的，事先说一句；**当且仅当真的不会变才说**。
+ */
+export function beatMoveNote(kind: string, payload: Record<string, unknown>, work: WorkText): string | null {
+  if (kind !== "beat.move") return null;
+  const beatId = str(payload, "beatId");
+  if (beatId === null || beatId === "") return null;
+  const beat = work.beat(beatId);
+  return beat === undefined || beatMoveShows(beat) ? null : BEAT_MOVE_PINNED;
+}
+
 /** 挪节拍卡上那一行标题的对象名：这个节拍现在叫什么。查不到就摆 id。 */
 function beatMoveSubject(
   payload: Record<string, unknown>,

@@ -370,12 +370,33 @@ describe("节拍行上的影子", () => {
     expect(beatsOf("c3").some((one) => one.id === "b5")).toBe(true);
   });
 
-  it("挪动：原位置红影 + 新位置绿影，真实顺序一格没动", () => {
+  it("挪动没定范围的那一拍：原位置红影 + 新位置绿影，真实顺序一格没动", () => {
+    // 第 1 章：夜试 [0,647)、名册（没定范围）。把名册挪到最前。
+    open();
+    act(() => session().setChapterId("c1"));
+    const order = beatsOf("c1").map((one) => one.id);
+    expect(beatsOf("c1").find((one) => one.id === "b2")?.range).toBeNull();
+    pick(
+      item({
+        id: "bm1",
+        kind: "beat.move",
+        target: { beatId: "b2" },
+        payload: { beatId: "b2", chapterId: "c1", afterId: null },
+        base: { chapterId: "c1", siblings: order },
+      }),
+    );
+
+    expect(beatRow("b2").dataset.liveMark).toBe("removed");
+    expect(ghosts()).toEqual(["名册"]);
+    expect(beatsOf("c1").map((one) => one.id)).toEqual(order);
+  });
+
+  it("挪动有范围的那一拍（调度员 09-27）：树上没有挪动影子，只标出那一行；真实顺序一格没动", () => {
     openAtC3();
     const order = beatsOf("c3").map((one) => one.id);
     pick(
       item({
-        id: "bm1",
+        id: "bm2",
         kind: "beat.move",
         target: { beatId: "b4" },
         payload: { beatId: "b4", chapterId: "c3", afterId: "b5" },
@@ -383,8 +404,9 @@ describe("节拍行上的影子", () => {
       }),
     );
 
-    expect(beatRow("b4").dataset.liveMark).toBe("removed");
-    expect(ghosts()).toEqual(["雨停"]);
+    expect(beatRow("b4").dataset.liveMark).toBe("focus");
+    expect(ghosts()).toEqual([]);
+    expect(structure().querySelectorAll('[data-live-mark="removed"]')).toHaveLength(0);
     expect(beatsOf("c3").map((one) => one.id)).toEqual(order);
   });
 

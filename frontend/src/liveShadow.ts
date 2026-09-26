@@ -207,6 +207,7 @@ function oneShadowOf(
     return structureShadow(paint.subject, paint.unit, paint.before, paint.after, group);
   }
   if (paint.of === "fields") {
+    if (paint.pinned === true) return pinnedShadow(paint.subject, paint.from, group);
     return fieldsShadow(paint.subject, paint.before, paint.after, paint.from, paint.to, group, nameOf);
   }
   // 正文那两类（`manuscript`）和一整格字那两类（`value`）不落在列表上。
@@ -622,6 +623,16 @@ function fieldsShadow(
     });
   }
   return { rows, ghosts };
+}
+
+/**
+ * 挪一拍有范围的节拍（`LivePaint` 的 `pinned`）：它按正文位置排，采纳完在列表上不会挪，所以**不画「原位红 + 新位置绿」**——画了就是
+ * 预览一件不会发生的事。只把那一行标成「就是这一行」（`focus`，同拆 / 合里被动的那一行），作者看得见这张卡说的是哪一拍；为什么
+ * 不挪，卡上那一句说（`changeList.ts` 的 `BEAT_MOVE_PINNED`）。
+ */
+function pinnedShadow(subject: string, from: LiveSlot | null, group: LiveGroup): RawShadow {
+  if (from === null || !inGroup(from, group)) return NO_RAW;
+  return { rows: { [subject]: { of: "focus" } }, ghosts: [] };
 }
 
 /**

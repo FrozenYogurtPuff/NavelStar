@@ -17,6 +17,8 @@ import type { Work } from "./types";
 import {
   applyAtOccurrence,
   assess,
+  BEAT_MOVE_PINNED,
+  beatMoveNote,
   changeKinds,
   foldChanges,
   mergeChange,
@@ -4204,6 +4206,22 @@ describe("稿子那一族 · 挪节拍", () => {
         "unrecognised",
       ]);
     }
+  });
+});
+
+describe("稿子那一族 · 挪节拍 · 有范围的那一拍挪了看不出来（调度员 09-27）", () => {
+  it("那一拍有范围 → 卡上说那一句（一字不差）；没定范围 → 不说；别的类、查不到那一拍 → 不说", () => {
+    expect(BEAT_MOVE_PINNED).toBe("这一拍按正文位置排，挪动不会改变它显示的位置；要调先后请改范围");
+    const payload = moveBeatItem().payload as Record<string, unknown>;
+    const placed = beatMoveWork({
+      beat: (id) =>
+        id === "b4" ? beatNow({ id: "b4", title: "雨停", rangeStart: 0, rangeEnd: 37, siblings: ["b4", "b5", "b6"] }) : undefined,
+    });
+    expect(beatMoveNote("beat.move", payload, placed)).toBe(BEAT_MOVE_PINNED);
+    // `beatMoveWork` 里那几拍都没定范围。
+    expect(beatMoveNote("beat.move", payload, beatMoveWork())).toBeNull();
+    expect(beatMoveNote("beat.remove", { beatId: "b4" }, placed)).toBeNull();
+    expect(beatMoveNote("beat.move", { ...payload, beatId: "b404" }, placed)).toBeNull();
   });
 });
 
