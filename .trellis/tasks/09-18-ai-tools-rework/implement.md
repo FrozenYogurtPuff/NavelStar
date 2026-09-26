@@ -1849,3 +1849,5 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-27 续 · `f393081`（fe-capsule-done 两笔 cherry-pick 到 86b90ca）：作者「live mode 全部完成后，胶囊颜色可以变绿色表示已经可以结束」。`liveAllHandled`（逐格问 `liveSlotStatus`，和面板「待处理 X」同口径；失败算处理完、空队列不算）；
   完成时胶囊底 `#eef7f0` / 描边 `#b7d9bf`，退出钮实心 `#2f6b41` 白字；撤销或新进一条回到平常。右侧面板不加绿。门槛 pytest 1655 / verify 4205 / e2e 77 —— GATE=PASS；fe 8 刀全红；CONTROL 重打「全处理完不变绿」红 5。
 - 09-27 巡检钩子：`.claude/hooks/patrol-status.py` 登记在项目 settings，fe / be 的会话也跑它、替 CONTROL 推走已读指针（fe 查出来的）——`86b90ca` 改为只认 CONTROL 的 session_id。
+- 09-27 续 · `4254f08`（fe-add-shadow，从 6dfbc5d 快进）：新添一拍的 live 预览绿影、卡上「排在谁后面」都用 `beatAddShownAfter`（新拍连同现有节拍交给 `beatsInTextOrder` 排）——有范围按正文起点、没范围排有范围之后彼此照 position；采纳照旧写提议的 afterId（后端不改）。
+  真组合：afterId 指正文最后一拍，预览「雨停、+旧纸、南市火光、未拆的信」，采纳后树里同序。门槛 pytest 1655 / verify 4209 / e2e 77 —— GATE=PASS；fe 6 刀全红；CONTROL 重打「绿影改回照 afterId」红 1。
