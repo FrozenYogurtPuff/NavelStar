@@ -13,7 +13,14 @@ import {
   paragraphIndexAt,
   type ManuscriptParagraphRange,
 } from "./manuscript";
-import { NO_BANDS, type LiveBand } from "./liveShadow";
+import {
+  NO_BANDS,
+  NO_BEAT_LABELS,
+  type LiveBand,
+  type LiveBeatLabel,
+  type LiveFaint,
+} from "./liveShadow";
+import { markClass } from "./diff";
 import {
   BACKGROUNDS,
   FONTS,
@@ -298,6 +305,17 @@ type PlainTextManuscriptProps = {
    */
   liveBands?: readonly LiveBand[];
   /**
+   * live 正画着的节拍提议在这一章正文里**节拍标签**上的 diff（`liveShadow.ts` 的 `liveBeatLabelsOf`，作者 2026-09-27：「也要显示
+   * 现在节拍的那个行上小字标题，也是在 diff 的背景色和颜色里」）。书里已有的那一行按记号换样子；书里还没有的那一行（`added`）在
+   * `at` 那一处另画一行。缺省值同 `liveBands`，是模块级的空表（理由见那一段）。
+   */
+  liveBeatLabels?: readonly (LiveBeatLabel & LiveFaint)[];
+  /**
+   * 切到一条节拍提议时正文滚到哪儿（`liveBeatAnchorOf`，作者 2026-09-27：「正文部分跳转到 beat 所在的开头」）。`key` 变一次滚一次
+   * ——同一条停着不动时作者自己滚开了，不把他拽回来。
+   */
+  liveAnchor?: { key: string; at: number } | null;
+  /**
    * 点了候选色带 / 那条界之后做什么（L7x：回侧栏看那张卡）。
    *
    * **是一个回调，不是这一层自己去找卡**：这一层不知道协作栏在哪、也不该知道
@@ -424,6 +442,36 @@ function rangeRects(
  * 回的那个矩形宽度是 0，会被那边 `width > 2` 那道筛子滤掉——一条界本来就没有宽度，
  * 要的是它的高度和左边那一条线的位置。
  */
+/**
+ * 书里已有的那一行节拍标签画成什么样（颜色一律照正文 diff 那一套，`diff.ts` 的 `markClass`）：要删掉的红底删除线；起点挪走了、留在
+ * 旧位置的淡红；原地改了终点 / 次序的淡绿（作者那一单的说法：「旧位置淡红、新位置淡绿之类」）。
+ */
+function labelMarkClass(mark: Exclude<LiveBeatLabel, { of: "added" }> & LiveFaint): string {
+  switch (mark.of) {
+    case "removed":
+      return markClass("removed", mark.faint);
+    case "movedFrom":
+      return markClass("removed", true);
+    case "changed":
+      return markClass("added", true);
+  }
+}
+
+/**
+ * 正文里 `at` 那一处**开头那个字**的位置。节拍标签、切过去时滚到的那一处都用它。
+ *
+ * ~~`caretRect`（折叠的 Range）~~：节拍的开头一律在段首，而 Chrome 对折叠在行首的 Range 常常回一个全零的矩形——真浏览器里量不到，
+ * 标签画不出来、也滚不过去（jsdom 里桩出来的矩形看不出这件事）。量开头那一个字就稳了；`at` 已经在正文末尾、后面没有字时才退回
+ * `caretRect`。
+ */
+function startRect(editor: HTMLElement, scroll: HTMLElement, at: number, length: number): RelativeRect | null {
+  if (at < length) {
+    const rects = rangeRects(editor, scroll, at, at + 1);
+    if (rects.length > 0) return rects[0];
+  }
+  return caretRect(editor, scroll, at);
+}
+
 function caretRect(
   editor: HTMLElement,
   scroll: HTMLElement,
@@ -550,6 +598,8 @@ export function PlainTextManuscript({
   resetSelectionToken,
   beatBands = NO_BEAT_BANDS,
   liveBands = NO_BANDS,
+  liveBeatLabels = NO_BEAT_LABELS,
+  liveAnchor = null,
   onLiveBandClick,
   onTextChange,
   ariaLabel = "章节正文",
@@ -621,6 +671,10 @@ export function PlainTextManuscript({
     BACKGROUNDS.find((one) => one.id === appearance.background) ?? BACKGROUNDS[0];
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
+  /** 书里还没有、另画的那几行节拍标签（`liveBeatLabels` 里的 `added`）和量到的位置。 */
+  const [liveLabelVisuals, setLiveLabelVisuals] = useState<
+    readonly { label: Extract<LiveBeatLabel, { of: "added" }> & LiveFaint; rect: RelativeRect }[]
+  >([]);
   const [selectionVisuals, setSelectionVisuals] = useState<readonly RelativeRect[]>([]);
   /** 正式页面上改完的那一截（`landing`）：范围和量到的矩形。`null` = 没有，或者作者动过字、对不上了。 */
   const [landingVisual, setLandingVisual] = useState<{ from: number; to: number; rects: readonly RelativeRect[] } | null>(null);
@@ -790,8 +844,17 @@ export function PlainTextManuscript({
       nextLive.push({ band, rects });
     }
     setLiveVisuals(nextLive);
+
+    // 书里还没有的那几行节拍标签：量它开头那个字的位置，摆法同真标签（见下面节拍标签那一段）。
+    const nextLabels: { label: Extract<LiveBeatLabel, { of: "added" }> & LiveFaint; rect: RelativeRect }[] = [];
+    for (const label of liveBeatLabels) {
+      if (label.of !== "added") continue;
+      const rect = startRect(editor, scroll, clamp(label.at, 0, rawText.length), rawText.length);
+      if (rect !== null) nextLabels.push({ label, rect });
+    }
+    setLiveLabelVisuals(nextLabels);
     measureSelectionVisuals();
-  }, [beatBands, liveBands, landing, measureSelectionVisuals]);
+  }, [beatBands, liveBands, liveBeatLabels, landing, measureSelectionVisuals]);
 
   const syncSelection = useCallback(() => {
     // 组合期间不报选区。守在这里而不是在每个调用点：`onInput`、`onKeyUp`（组合中每敲
@@ -979,6 +1042,37 @@ export function PlainTextManuscript({
   /**
    * 正式页面上改完的那一截：每一号滚一次，只在看不见的时候滚（同 `reveal` 那一段的口径），**不碰选区**。
    */
+  /**
+   * 书里已有的那几行节拍标签上的 diff 记号，按节拍 id。同一拍叠了几层时后写的赢（正看着的那一条排在最后，同色带那一层）。
+   */
+  const labelMarks = new Map<string, Exclude<LiveBeatLabel, { of: "added" }> & LiveFaint>();
+  for (const label of liveBeatLabels) if (label.of !== "added") labelMarks.set(label.beatId, label);
+
+  /**
+   * 切到一条节拍提议：正文滚到那一拍的开头（`liveAnchor`），开头那一行摆在滚动区顶上往下 72px（同 `reveal` 滚过去那一下的留白）。
+   * **不管看不看得见都滚**：作者要的是「跳到 beat 所在的开头」，不是「看不见才挪」。每个 `key` 滚一次；量不到位置（还没排版）时
+   * 先不记这一号，下一次重画再试。
+   */
+  const handledAnchorRef = useRef<string | null>(null);
+  useEffect(() => {
+    // 眼下没有要对准的（看的不是节拍那几类、或者不在这一章）：记的那一号清掉，绕一圈回到同一条时照样再滚一次。
+    if (liveAnchor === null) {
+      handledAnchorRef.current = null;
+      return;
+    }
+    if (handledAnchorRef.current === liveAnchor.key) return;
+    const editor = editorRef.current;
+    const scroll = scrollRef.current;
+    if (editor === null || scroll === null) return;
+    const length = normalizeEditorText(editor).length;
+    const rect = startRect(editor, scroll, clamp(liveAnchor.at, 0, length), length);
+    if (rect === null) return;
+    handledAnchorRef.current = liveAnchor.key;
+    scroll.scrollTop = Math.max(0, rect.top - 72);
+    // 对准的是正文里哪一处，记在滚动区上（判据读它：jsdom 不排版，滚到的像素说明不了对准的是哪儿）。
+    scroll.dataset.liveAnchorAt = String(liveAnchor.at);
+  }, [liveAnchor, text]);
+
   const handledLandingRef = useRef<number | null>(null);
   useEffect(() => {
     if (landing === null || handledLandingRef.current === landing.requestId) return;
@@ -1772,11 +1866,14 @@ export function PlainTextManuscript({
       </div>
 
       {!beatModeActive &&
-        beatVisuals.map((visual) => (
+        beatVisuals.map((visual) => {
+          const mark = labelMarks.get(visual.id);
+          return (
           <button
             type="button"
             key={`label-${visual.id}`}
             aria-label={`调整节拍「${visual.title}」的正文范围`}
+            data-live-beat-label={mark?.of}
             className="absolute z-[4] flex items-center gap-2 rounded-md px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em] outline-none transition hover:bg-white/85 hover:shadow-sm focus-visible:ring-2 focus-visible:ring-[#b87819]/40"
             style={{
               // 在行间空隙里居中：空隙中点是 `rects[0].top − 空隙/2`，
@@ -1789,7 +1886,8 @@ export function PlainTextManuscript({
                   BEAT_LABEL_HEIGHT / 2,
               ),
               left: visual.rects[0].left - 3,
-              color: `color-mix(in srgb, ${visual.color} 68%, #8d847a)`,
+              // 画着 diff 的那一行字色交给 `markClass`（行内样式会压过类）。
+              color: mark === undefined ? `color-mix(in srgb, ${visual.color} 68%, #8d847a)` : undefined,
             }}
             onPointerDown={(event) => {
               event.preventDefault();
@@ -1801,8 +1899,31 @@ export function PlainTextManuscript({
               className="h-px w-4 opacity-65"
               style={{ background: visual.color }}
             />
-            <span>{visual.title}</span>
+            <span className={mark === undefined ? undefined : `px-1 ${labelMarkClass(mark)}`}>{visual.title}</span>
           </button>
+          );
+        })}
+
+      {/*
+        live 正看着一条节拍提议时，书里**还没有**的那一行标签（新添的那一拍、拆出来的那一拍、起点挪到的新位置）：摆法同上面的真标签
+        （行间空隙里、贴着那一拍开头那个字），样子是正文 diff 的新增色（`markClass`）。不能点——那一拍还没采纳，调它的范围无从谈起。
+      */}
+      {!beatModeActive &&
+        liveLabelVisuals.map(({ label, rect }, index) => (
+          <span
+            key={`live-label-${index}`}
+            data-live-beat-label="added"
+            data-live-beat-label-at={label.at}
+            aria-hidden="true"
+            className="pointer-events-none absolute z-[4] flex items-center gap-2 px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em]"
+            style={{
+              top: Math.max(6, rect.top - manuscriptLineGap(appearance.fontSize) / 2 - BEAT_LABEL_HEIGHT / 2),
+              left: rect.left - 3,
+            }}
+          >
+            <span className={`h-px w-4 ${label.faint ? "bg-[#2f6b41]/40" : "bg-[#2f6b41]"}`} />
+            <span className={`px-1 ${markClass("added", label.faint)}`}>{label.title}</span>
+          </span>
         ))}
 
       {beatModeActive &&

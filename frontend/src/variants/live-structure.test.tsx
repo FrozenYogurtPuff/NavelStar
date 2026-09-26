@@ -530,6 +530,102 @@ describe("节拍行上的影子", () => {
  * 大纲页那一份
  * ========================================================================== */
 
+/*
+  作者 2026-09-27：「节拍的 live mode 切换时，正文部分跳转到 beat 所在的开头，并且也要显示现在节拍的那个行上小字标题，也是在 diff 的
+  背景色和颜色里。」
+
+  jsdom 不排版：量字位置那一路（`Range` 的矩形）在这一组里桩成「每一处都在滚动区顶上往下 500px、高 20px」，好让标签画得出来、滚动
+  算得出一个数。对准的是正文里哪一处，读滚动区上的 `data-live-anchor-at`。
+*/
+describe("正文里节拍那一行小字标题 · 画 diff、切过去滚到开头", () => {
+  const rect = { top: 500, bottom: 520, left: 60, right: 160, width: 100, height: 20, x: 60, y: 500 } as DOMRect;
+  let restore: (() => void) | null = null;
+  function layout() {
+    const proto = Range.prototype as unknown as Record<string, unknown>;
+    const held = { box: proto.getBoundingClientRect, rects: proto.getClientRects };
+    proto.getBoundingClientRect = () => rect;
+    proto.getClientRects = () => [rect];
+    restore = () => {
+      proto.getBoundingClientRect = held.box;
+      proto.getClientRects = held.rects;
+    };
+  }
+  afterEach(() => {
+    restore?.();
+    restore = null;
+  });
+
+  function openAtC3() {
+    open();
+    act(() => session().setChapterId("c3"));
+    layout();
+  }
+  const scroller = () => document.querySelector<HTMLElement>("[data-live-anchor-at]");
+  /** 书里那一拍的标签（按名字认那颗按钮）。 */
+  const realLabel = (title: string) => screen.getByRole("button", { name: `调整节拍「${title}」的正文范围` });
+
+  it("新添一拍：新范围开头另画一行绿标签（正文 diff 的新增色）；正文滚到新范围开头", async () => {
+    openAtC3();
+    pick(
+      item({
+        id: "ba1",
+        kind: "beat.add",
+        target: { chapterId: "c3", afterId: "b5" },
+        payload: { beatId: "b9", chapterId: "c3", afterId: "b5", title: "火光", rangeStart: 96, rangeEnd: 220, color: "#64748b", tailFollowing: false },
+        base: {},
+      }),
+    );
+    await waitFor(() => expect(document.querySelector('[data-live-beat-label="added"]')).not.toBeNull());
+    const ghost = document.querySelector<HTMLElement>('[data-live-beat-label="added"]') as HTMLElement;
+    expect(ghost.dataset.liveBeatLabelAt).toBe("96");
+    expect(ghost.textContent).toBe("火光");
+    expect(ghost.lastElementChild?.className).toContain("bg-[#dff0e2]");
+    // 滚到新范围开头：那一处在滚动区顶上往下 500，摆到往下 72 的地方。
+    await waitFor(() => expect(scroller()?.dataset.liveAnchorAt).toBe("96"));
+    expect(scroller()?.scrollTop).toBe(500 - 72);
+  });
+
+  it("删除一拍：书里那一行标签画删除（红底删除线）；正文滚到它的开头", async () => {
+    openAtC3();
+    pick(
+      item({
+        id: "br1",
+        kind: "beat.remove",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5" },
+        base: { chapterId: "c3", title: "未拆的信" },
+      }),
+    );
+    await waitFor(() => expect(realLabel("未拆的信")).toHaveAttribute("data-live-beat-label", "removed"));
+    const title = realLabel("未拆的信").lastElementChild as HTMLElement;
+    expect(title.className).toContain("line-through");
+    expect(title.className).toContain("bg-[#f6e0e0]");
+    // 别的拍不画。
+    expect(realLabel("雨停")).not.toHaveAttribute("data-live-beat-label");
+    const b5 = session().planWork.chapters.find((one) => one.id === "c3")?.beats.find((one) => one.id === "b5");
+    await waitFor(() => expect(scroller()?.dataset.liveAnchorAt).toBe(String(b5?.range?.start)));
+  });
+
+  it("改范围挪了起点：书里那一行（旧位置）淡红，新起点另画一行绿的；滚到新起点", async () => {
+    openAtC3();
+    pick(
+      item({
+        id: "bg1",
+        kind: "beat.range",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5", rangeStart: 96, rangeEnd: 150 },
+        base: { chapterId: "c3", rangeStart: 28, rangeEnd: 96 },
+      }),
+    );
+    await waitFor(() => expect(realLabel("未拆的信")).toHaveAttribute("data-live-beat-label", "movedFrom"));
+    expect((realLabel("未拆的信").lastElementChild as HTMLElement).className).toContain("bg-[#f6e0e0]/40");
+    const ghost = document.querySelector<HTMLElement>('[data-live-beat-label="added"]');
+    expect(ghost?.dataset.liveBeatLabelAt).toBe("96");
+    expect(ghost?.textContent).toBe("未拆的信");
+    await waitFor(() => expect(scroller()?.dataset.liveAnchorAt).toBe("96"));
+  });
+});
+
 describe("大纲页", () => {
   /**
    * 章那几类**自动跳的只有创作页那一处**（prd「范围细则」），所以点开之后作者人在

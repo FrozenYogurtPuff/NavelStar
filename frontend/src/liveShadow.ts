@@ -327,6 +327,148 @@ function oneBandsOf(
 }
 
 /* ==========================================================================
+ * 正文里节拍那一行小字标题：跟着画 diff，切过去时滚到节拍开头
+ * ========================================================================== */
+
+/*
+  作者 2026-09-27：「节拍的 live mode 切换时，正文部分跳转到 beat 所在的开头，并且也要显示现在节拍的那个行上小字标题，也是在 diff
+  的背景色和颜色里。」
+
+  正文里每一拍开头那一行小字（「— 雨停」，`PlainTextManuscript` 的节拍标签）是**照作品里现在的样子**画的——提议里要新添的那一拍
+  还不在书里，那一行根本不存在；要删掉的那一拍标签照旧画着，看不出它要没了。这一层算两件事：
+
+  - **标签怎么画**（`liveBeatLabelsOf`）：已经在书里的那一拍，给它的标签一个记号（删掉 = 红底删除线；起点挪走了的旧位置 = 淡红；
+    原地改了范围终点 / 只挪了次序 = 「改了」那一档）；书里还没有的那一行（新添、拆出来的那一拍、起点挪到的新位置），另画一行绿的。
+    颜色一律照正文 diff 那一套（`diff.ts` 的 `markClass`：新增绿、删除红带删除线）和树上影子的「改了」那一档，不另造。
+  - **滚到哪儿**（`liveBeatAnchorOf`）：这一拍在正文里的开头（见下面逐类）。
+*/
+
+/** 一行节拍标签上的 diff。`beatId` 那几档改的是书里已有的那一行；`added` 是书里还没有、另画的一行，摆在正文 `at` 那一处。 */
+export type LiveBeatLabel =
+  | { of: "added"; at: number; title: string }
+  | { of: "removed"; beatId: string }
+  /** 起点挪走了：书里那一行留在旧位置，画淡红。新位置另有一行 `added`。 */
+  | { of: "movedFrom"; beatId: string }
+  /** 起点没动，改的是终点或次序：那一行原地画「改了」。 */
+  | { of: "changed"; beatId: string };
+
+export const NO_BEAT_LABELS: readonly (LiveBeatLabel & LiveFaint)[] = [];
+
+const BEAT_KINDS = new Set(["beat.add", "beat.range", "beat.move", "beat.remove", "beat.split", "beat.merge"]);
+
+/**
+ * 画着的那几层（`liveLayers`）→ **这一章**正文里节拍标签上该画的 diff。逐层算、按序接起来，浅的那几层带 `faint`（同 `liveBandsOf`）。
+ *
+ * `rangeOf` 问某一拍现在压在正文哪一段、`titleOf` 问它现在叫什么——这一层拿不到作品，由渲染那一头递进来（同 `liveBandsOf`）。
+ */
+export function liveBeatLabelsOf(
+  layers: readonly LiveLayer[],
+  chapterId: string,
+  rangeOf: (beatId: string) => LiveSpan | null,
+  titleOf: (beatId: string) => string | undefined,
+): readonly (LiveBeatLabel & LiveFaint)[] {
+  const all: (LiveBeatLabel & LiveFaint)[] = [];
+  for (const layer of layers) {
+    for (const label of oneBeatLabelsOf(layer.target, chapterId, rangeOf, titleOf)) {
+      all.push({ ...label, faint: layer.faint });
+    }
+  }
+  // 什么都不画时交回同一个空表：正文那一层拿它当量矩形那一趟的依赖，每次一个新空数组它就每次重量一遍。
+  return all.length === 0 ? NO_BEAT_LABELS : all;
+}
+
+function oneBeatLabelsOf(
+  target: LiveTarget,
+  chapterId: string,
+  rangeOf: (beatId: string) => LiveSpan | null,
+  titleOf: (beatId: string) => string | undefined,
+): readonly LiveBeatLabel[] {
+  if (!BEAT_KINDS.has(target.kind)) return [];
+  const paint = target.paint;
+  const here = (beatId: string) => rangeOf(beatId)?.chapterId === chapterId;
+  if (paint.of === "structure") {
+    const before = new Set(paint.before.map((line) => line.id));
+    const after = new Set(paint.after.map((line) => line.id));
+    // 拆：切出来的那一拍（改完之后才有的那一行）在切点另画一行绿的。
+    const cut = paint.splitAt;
+    if (cut !== undefined) {
+      if (cut.chapterId !== chapterId) return [];
+      const born = paint.after.find((line) => !before.has(line.id));
+      return born === undefined ? [] : [{ of: "added", at: cut.start, title: born.name }];
+    }
+    // 合：被并掉的那几拍（改完之后没了的那几行），标签画删除。
+    return paint.before
+      .filter((line) => !after.has(line.id) && here(line.id))
+      .map((line) => ({ of: "removed" as const, beatId: line.id }));
+  }
+  if (paint.of !== "fields") return [];
+  const subject = paint.subject;
+  if (target.kind === "beat.remove") return here(subject) ? [{ of: "removed", beatId: subject }] : [];
+  if (target.kind === "beat.move") return here(subject) ? [{ of: "changed", beatId: subject }] : [];
+  const band = paint.band;
+  if (band === undefined) return [];
+  if (target.kind === "beat.add") {
+    const to = band.to;
+    // 没定范围的那一拍不压在正文上，正文里没有它那一行。
+    if (to === null || to.chapterId !== chapterId) return [];
+    const title = paint.after["title"]?.value ?? "";
+    return [{ of: "added", at: to.start, title }];
+  }
+  // beat.range
+  const from = band.from;
+  const to = band.to;
+  if (to === null || to.chapterId !== chapterId) {
+    // 改成没有范围：书里那一行要没了，画删除。
+    return from !== null && from.chapterId === chapterId ? [{ of: "removed", beatId: subject }] : [];
+  }
+  if (from === null || from.chapterId !== chapterId) {
+    // 原来没有范围：书里没有那一行，新起点另画一行绿的。
+    return [{ of: "added", at: to.start, title: titleOf(subject) ?? "" }];
+  }
+  if (from.start === to.start) return [{ of: "changed", beatId: subject }];
+  return [
+    { of: "movedFrom", beatId: subject },
+    { of: "added", at: to.start, title: titleOf(subject) ?? "" },
+  ];
+}
+
+/**
+ * 切到一条节拍提议时，这一章正文要滚到哪儿（正文里的偏移）；不是节拍那几类、不落在这一章、或者没有范围可对准时是 `null`（不滚）。
+ *
+ * - 新添 / 改范围：**新范围的开头**（改成没有范围的，退到原范围的开头）；
+ * - 删除、只挪次序：这一拍现在的开头；
+ * - 拆：切开的那一处；
+ * - 合：合完之后那一段的开头——被合的那几拍里最靠前的起点。
+ *
+ * 没有范围的那一拍（新添时没定范围、原来就没压在正文上）：`null`，正文不动——那一拍不在正文里，对不准任何一处；它在树上那一行照样
+ * 有影子。
+ */
+export function liveBeatAnchorOf(
+  target: LiveTarget | null,
+  chapterId: string,
+  rangeOf: (beatId: string) => LiveSpan | null,
+): number | null {
+  if (target === null || !BEAT_KINDS.has(target.kind)) return null;
+  const paint = target.paint;
+  const inChapter = (span: LiveSpan | null) => (span !== null && span.chapterId === chapterId ? span.start : null);
+  if (paint.of === "structure") {
+    if (paint.splitAt !== undefined) return inChapter(paint.splitAt);
+    // `before` 是这一章的**全部**节拍（整份前后结构）：只看留下的那一拍（`subject`）和被并掉的那几拍（改完之后没了的那几行）。
+    const after = new Set(paint.after.map((line) => line.id));
+    const merged = [paint.subject, ...paint.before.filter((line) => !after.has(line.id)).map((line) => line.id)];
+    const starts = merged
+      .map((beatId) => inChapter(rangeOf(beatId)))
+      .filter((start): start is number => start !== null);
+    return starts.length === 0 ? null : Math.min(...starts);
+  }
+  if (paint.of !== "fields") return null;
+  if (target.kind === "beat.remove" || target.kind === "beat.move") return inChapter(rangeOf(paint.subject));
+  const band = paint.band;
+  if (band === undefined) return null;
+  return inChapter(band.to) ?? inChapter(band.from);
+}
+
+/* ==========================================================================
  * 不落在列表上的那两族：原地改几格字、整格字换一份
  * ========================================================================== */
 

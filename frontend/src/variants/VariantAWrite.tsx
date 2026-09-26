@@ -108,7 +108,7 @@ import {
 } from "../agent/ChangeListPanel";
 import type { ChangeItemView, ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
-import { ghostsAfter, liveBandsOf, liveShadowOf } from "../liveShadow";
+import { ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveShadowOf } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
 import {
   LiveFields,
@@ -5388,6 +5388,20 @@ export function WriteSurface() {
     }
     return null;
   };
+  /** 某一拍现在叫什么（正文里另画的那一行标签要写它的名字）。 */
+  const beatTitleOf = (beatId: string): string | undefined => {
+    for (const one of session.planWork.chapters) {
+      const beat = one.beats.find((each) => each.id === beatId);
+      if (beat !== undefined) return beat.title;
+    }
+    return undefined;
+  };
+  /** 正看着的那一条是节拍那几类、落在这一章：正文滚到那一拍的开头。换一条就是换一个 `key`。 */
+  const liveBeatAnchorAt = liveBeatAnchorOf(session.liveTarget, chapter.id, beatSpanOf);
+  const liveBeatAnchor =
+    liveBeatAnchorAt === null || session.liveTarget === null
+      ? null
+      : { key: `${session.liveTarget.itemId}:${liveBeatAnchorAt}`, at: liveBeatAnchorAt };
   const previewing = preview !== null && preview.chapterId === chapter.id;
   /**
    * live 画着东西的时候节拍模式让位。
@@ -5870,6 +5884,9 @@ export function WriteSurface() {
               这一条不在这一章、或者这一类根本没有范围可画时，`liveBandsOf` 回空表。
             */
             liveBands={liveBandsOf(session.liveLayers, chapter.id, beatSpanOf)}
+            // 节拍那几类：正文里那一行小字标题跟着画 diff，切过去时滚到那一拍的开头（作者 2026-09-27）。
+            liveBeatLabels={liveBeatLabelsOf(session.liveLayers, chapter.id, beatSpanOf, beatTitleOf)}
+            liveAnchor={liveBeatAnchor}
             // 点一下正文上那一段候选 → 回侧栏看那张卡（L7x）。
             onLiveBandClick={revealLive ?? undefined}
             initialBeatSelection={initialBeatSelection}

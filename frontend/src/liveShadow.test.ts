@@ -23,6 +23,8 @@ import type {
 import {
   ghostsAfter,
   liveBandsOf,
+  liveBeatAnchorOf,
+  liveBeatLabelsOf,
   liveFieldsOf,
   liveShadowOf,
   liveValueOf,
@@ -797,6 +799,122 @@ describe("正文候选范围", () => {
 
   it("没在看任何一条：一段都不画", () => {
     expect(liveBandsOf(shown(null), "c3", beatSpanOf)).toEqual([]);
+  });
+});
+
+/* ==========================================================================
+ * 正文里节拍那一行小字标题的 diff、切过去滚到哪儿
+ * ========================================================================== */
+
+/**
+ * 作者 2026-09-27：「节拍的 live mode 切换时，正文部分跳转到 beat 所在的开头，并且也要显示现在节拍的那个行上小字标题，也是在 diff
+ * 的背景色和颜色里。」夹具同上一组：「青绫纸」那一章 b4「雨停」[0,9)、b5「未拆的信」[11,35)。
+ */
+describe("正文节拍标签 · diff 与滚到哪儿", () => {
+  const addItem = (rangeStart: number | null, rangeEnd: number | null) =>
+    item({
+      kind: "beat.add",
+      target: { chapterId: "c3", afterId: "b5" },
+      payload: { beatId: "b9", chapterId: "c3", afterId: "b5", title: "火光", rangeStart, rangeEnd, color: "#64748b", tailFollowing: false },
+      base: {},
+    });
+  const rangeItem = (beatId: "b4" | "b5", rangeStart: number, rangeEnd: number) =>
+    item({
+      kind: "beat.range",
+      target: { beatId },
+      payload: { beatId, rangeStart, rangeEnd },
+      base:
+        beatId === "b4"
+          ? { beatId, chapterId: "c3", rangeStart: 0, rangeEnd: 9 }
+          : { beatId, chapterId: "c3", rangeStart: 11, rangeEnd: 35 },
+    });
+  const labels = (target: LiveTarget, chapterId = "c3") => liveBeatLabelsOf(shown(target), chapterId, beatSpanOf, beatNameOf);
+
+  it("新添（带范围）：新范围开头另画一行绿标签，写新那一拍的名字；滚到新范围开头", () => {
+    const target = targetOf(addItem(37, 45), beatWork());
+    expect(labels(target)).toEqual([{ of: "added", at: 37, title: "火光", faint: false }]);
+    expect(liveBeatAnchorOf(target, "c3", beatSpanOf)).toBe(37);
+    // 别的章：不画、不滚。
+    expect(labels(target, "c1")).toEqual([]);
+    expect(liveBeatAnchorOf(target, "c1", beatSpanOf)).toBeNull();
+  });
+
+  it("新添（没定范围）：正文里没有它那一行，不画；也对不准哪儿，不滚", () => {
+    const target = targetOf(addItem(null, null), beatWork());
+    expect(labels(target)).toEqual([]);
+    expect(liveBeatAnchorOf(target, "c3", beatSpanOf)).toBeNull();
+  });
+
+  it("改范围、起点挪了：书里那一行（旧位置）画淡红，新起点另画一行绿的；滚到新范围开头", () => {
+    const target = targetOf(rangeItem("b5", 37, 45), beatWork());
+    expect(labels(target)).toEqual([
+      { of: "movedFrom", beatId: "b5", faint: false },
+      { of: "added", at: 37, title: "未拆的信", faint: false },
+    ]);
+    expect(liveBeatAnchorOf(target, "c3", beatSpanOf)).toBe(37);
+  });
+
+  it("改范围、起点没动（只改终点）：那一行原地画「改了」；滚到开头", () => {
+    const target = targetOf(rangeItem("b4", 0, 5), beatWork());
+    expect(labels(target)).toEqual([{ of: "changed", beatId: "b4", faint: false }]);
+    expect(liveBeatAnchorOf(target, "c3", beatSpanOf)).toBe(0);
+  });
+
+  it("删除：那一行画删除；滚到它现在的开头", () => {
+    const target = targetOf(
+      item({ kind: "beat.remove", target: { beatId: "b5" }, payload: { beatId: "b5" }, base: { chapterId: "c3", title: "未拆的信" } }),
+      beatWork(),
+    );
+    expect(labels(target)).toEqual([{ of: "removed", beatId: "b5", faint: false }]);
+    expect(liveBeatAnchorOf(target, "c3", beatSpanOf)).toBe(11);
+  });
+
+  it("只挪次序：那一行原地画「改了」；滚到它现在的开头", () => {
+    const target = targetOf(
+      item({
+        kind: "beat.move",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5", chapterId: "c3", afterId: null },
+        base: { chapterId: "c3", siblings: ["b4", "b5"] },
+      }),
+      beatWork(),
+    );
+    expect(labels(target)).toEqual([{ of: "changed", beatId: "b5", faint: false }]);
+    expect(liveBeatAnchorOf(target, "c3", beatSpanOf)).toBe(11);
+  });
+
+  it("拆：切点另画一行绿的，写切出来那一拍的名字；滚到切点", () => {
+    const target = targetOf(splitBeatItem(), splitWork());
+    expect(liveBeatLabelsOf(shown(target), "sB", beatSpanOf, splitNameOf)).toEqual([
+      { of: "added", at: 5, title: "二段", faint: false },
+    ]);
+    expect(liveBeatAnchorOf(target, "sB", beatSpanOf)).toBe(5);
+  });
+
+  it("合：被并掉那一拍的标签画删除；滚到合完那一段的开头（留下那一拍和被并掉那几拍里最早的起点，不是这一章第一拍）", () => {
+    // `sA`：bA1 [0,5)、bA2 [5,9)、bA3 [11,14)；合 [bA2, bA3] 留下 bA2。
+    const target = targetOf(mergeBeatItem(), splitWork());
+    expect(liveBeatLabelsOf(shown(target), "sA", beatSpanOf, splitNameOf)).toEqual([
+      { of: "removed", beatId: "bA3", faint: false },
+    ]);
+    expect(liveBeatAnchorOf(target, "sA", beatSpanOf)).toBe(5);
+  });
+
+  it("不是节拍那几类：不画、不滚", () => {
+    const rename = targetOf(
+      item({ kind: "chapter.rename", target: { chapterId: "c1" }, payload: { chapterId: "c1", title: "夜巡" }, base: { title: "入司" } }),
+      chapterWork(),
+    );
+    expect(liveBeatLabelsOf(shown(rename), "c1", beatSpanOf, beatNameOf)).toEqual([]);
+    expect(liveBeatAnchorOf(rename, "c1", beatSpanOf)).toBeNull();
+    expect(liveBeatAnchorOf(null, "c3", beatSpanOf)).toBeNull();
+  });
+
+  it("走过的那几处带 faint（同色带那一层）", () => {
+    const target = targetOf(addItem(37, 45), beatWork());
+    expect(liveBeatLabelsOf([{ target, faint: true }], "c3", beatSpanOf, beatNameOf)).toEqual([
+      { of: "added", at: 37, title: "火光", faint: true },
+    ]);
   });
 });
 
