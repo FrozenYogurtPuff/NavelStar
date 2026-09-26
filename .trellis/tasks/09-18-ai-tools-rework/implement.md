@@ -1846,3 +1846,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   门槛 pytest 1655 / verify 4199 / e2e 77 —— GATE=PASS；CONTROL 一刀「选择树改回按 position」红 1。
   待派：有范围的 beat.add 预览绿影照 afterId 摆，采纳后按正文位置显示——CONTROL 定前端绿影按正文起点摆。
 - 09-27 巡检误推：patrol v5 的 `_queued_count` 取项目目录最新 jsonl（常是 CONTROL 自己的会话）、enqueue / dequeue 都算一单，给 fe 推了一句假的「队列里还排着 1 单」；已告诉 fe 忽略。改读 fe 自己的会话后账仍对不上（enqueue 47 / dequeue 21 / remove 23），**停用自动推**，停住一律只报。
+- 09-27 续 · `f393081`（fe-capsule-done 两笔 cherry-pick 到 86b90ca）：作者「live mode 全部完成后，胶囊颜色可以变绿色表示已经可以结束」。`liveAllHandled`（逐格问 `liveSlotStatus`，和面板「待处理 X」同口径；失败算处理完、空队列不算）；
+  完成时胶囊底 `#eef7f0` / 描边 `#b7d9bf`，退出钮实心 `#2f6b41` 白字；撤销或新进一条回到平常。右侧面板不加绿。门槛 pytest 1655 / verify 4205 / e2e 77 —— GATE=PASS；fe 8 刀全红；CONTROL 重打「全处理完不变绿」红 5。
+- 09-27 巡检钩子：`.claude/hooks/patrol-status.py` 登记在项目 settings，fe / be 的会话也跑它、替 CONTROL 推走已读指针（fe 查出来的）——`86b90ca` 改为只认 CONTROL 的 session_id。
