@@ -108,6 +108,10 @@ def test_long_pseudo_heading_is_rejected():
     r = split_manuscript(CASES["AD"]["text"])
     assert r["chapters"][0]["title"] == "未命名"
     assert r["chapters"][0]["text"].startswith("第一章")
+    # 挡下来也要看得见：作者认它做标题的那颗按钮长在「没认的行」里。
+    assert [(row["line"], row["reason"]) for row in r["rejected"]] == [
+        (1, "这一行 62 个字，太长，不像标题（超过 60 字的不自动认）"),
+    ]
 
 
 def test_untitled_manuscript_uses_filename_stem_or_existing_default():
@@ -132,7 +136,7 @@ def _mixed_txt_fixture_result():
 内容三
 第四章 这是（试验）？
 内容四
-第五章 这一行非常非常非常非常非常非常长，超过三十个字符，仍然只是正文。
+第五章 这一行非常非常非常非常非常非常长，比真的标题长得多，超过六十个字符，写到这里还没有写完，再多写几个字，所以仍然只是正文。
 7-13"""
     return split_manuscript(text, filename="夹具.txt")
 
@@ -154,10 +158,111 @@ def test_txt_split_rejects_numeric_body_lines_without_empty_chapters():
     )
 
 
-def test_txt_split_keeps_the_thirty_character_limit():
+# ~~明写了「第N章」的行也守 30 字，超过就当正文（`test_txt_split_keeps_the_thirty_character_limit`，
+# 夹具那一行原来是 36 字的「……超过三十个字符，仍然只是正文。」）。~~
+# 作者 09-26 导入《从魔法少女开始独断万古》少了 15 章：「第一百三十三章：一开始就用黑色形态不就好了？（五千字双更求月票」
+# 这种带「求月票」尾巴的真标题超过 30 字，连同它的正文并进了上一章。明写行的上限放宽到 60 字；这一条守的仍是
+# 「太长就不当标题」，只是线挪到了 60，夹具那一行跟着加长到线外。31–60 字的明写行怎么认、怎么挡，见下面
+# `test_long_explicit_chapter_heading_is_its_own_chapter` 那几条。
+def test_txt_split_keeps_a_length_limit_on_explicit_headings():
     result = _mixed_txt_fixture_result()
-    assert "超过三十个字符" in result["chapters"][-1]["text"]
-    assert not any("超过三十个字符" in chapter["title"] for chapter in result["chapters"])
+    assert "超过六十个字符" in result["chapters"][-1]["text"]
+    assert not any("超过六十个字符" in chapter["title"] for chapter in result["chapters"])
+
+
+# 作者 09-26 导入《从魔法少女开始独断万古》：392 个「第N章」只认出 377 个，没认的 15 行全超过 30 字，
+# 连同正文一起并进了上一章（书里第 129 章正文里就含「第一百三十三章」那一行），预览里连「没认」都不显示。
+LONG_EXPLICIT = "第一百三十三章：一开始就用黑色形态不就好了？（五千字双更求月票"
+
+
+def test_long_explicit_chapter_heading_is_its_own_chapter(tmp_path):
+    assert len(LONG_EXPLICIT) == 31
+    text = (
+        "第一百三十一章 甲\n内容一\n第一百三十二章 乙\n内容二\n"
+        f"{LONG_EXPLICIT}\n内容三\n第一百三十四章 丁\n内容四"
+    )
+    p = tmp_path / "long-explicit.navelstar"
+    empty_package(p)
+    with TestClient(create_app(p)) as c:
+        response = c.post("/import/manuscript", json={"text": text, "overrides": {}})
+    assert response.status_code == 200
+    assert [(chapter["title"], chapter["text"]) for chapter in load_work(p)["chapters"]] == [
+        ("甲", "内容一"),
+        ("乙", "内容二"),
+        ("一开始就用黑色形态不就好了？（五千字双更求月票", "内容三"),
+        ("丁", "内容四"),
+    ]
+
+
+def test_explicit_heading_limit_is_sixty_characters():
+    def split_with_third(heading: str) -> dict[str, Any]:
+        return split_manuscript(f"第一章 甲\n内容一\n第二章 乙\n内容二\n{heading}\n内容三\n第四章 丁\n内容四")
+
+    at_limit = "第三章 " + "长" * 56
+    over_limit = at_limit + "长"
+    assert (len(at_limit), len(over_limit)) == (60, 61)
+    assert [c["title"] for c in split_with_third(at_limit)["chapters"]] == ["甲", "乙", "长" * 56, "丁"]
+    over = split_with_third(over_limit)
+    assert [c["title"] for c in over["chapters"]] == ["甲", "乙", "丁"]
+    assert [(row["line"], row["reason"]) for row in over["rejected"]] == [
+        (5, "这一行 61 个字，太长，不像标题（超过 60 字的不自动认）"),
+    ]
+
+
+# 放宽的只有长度这一道。正文里以「第N章」开头的长句照旧由全书写法统计、编号连续那两道挡——
+# 下面两条各钉一道：理由对不上，就是挡住它的换了一道闸。
+PROSE_OPENING_WITH_A_CHAPTER = (
+    "第三章的时候他就已经知道了，那扇门后面藏着的根本不是什么宝物，而是一段谁也不愿意提起的旧事……"
+)
+
+
+def test_long_prose_opening_with_a_chapter_number_is_held_by_heading_shape():
+    assert len(PROSE_OPENING_WITH_A_CHAPTER) == 47
+    text = (
+        "第一章 甲\n内容一\n第二章 乙\n内容二\n第三章 丙\n内容三\n第四章 丁\n内容四\n"
+        f"{PROSE_OPENING_WITH_A_CHAPTER}\n内容四续\n第五章 戊\n内容五"
+    )
+    result = split_manuscript(text)
+    assert [c["title"] for c in result["chapters"]] == ["甲", "乙", "丙", "丁", "戊"]
+    assert result["chapters"][3]["text"] == f"内容四\n{PROSE_OPENING_WITH_A_CHAPTER}\n内容四续"
+    assert [(row["line"], row["reason"]) for row in result["rejected"]] == [
+        (9, "这种写法全书只出现 1 次，不像本书的章节写法"),
+    ]
+
+
+def test_long_prose_opening_with_a_chapter_number_is_held_by_numbering():
+    # 全书标题都不带分隔（「第一章甲」），这句和它们是同一种写法，写法统计放它过去；
+    # 挡住它的是编号：夹在第四章和第五章之间的「第二章」是回头引用。
+    prose = PROSE_OPENING_WITH_A_CHAPTER.replace("第三章", "第二章")
+    text = (
+        "第一章甲\n内容一\n第二章乙\n内容二\n第三章丙\n内容三\n第四章丁\n内容四\n"
+        f"{prose}\n第五章戊\n内容五"
+    )
+    result = split_manuscript(text)
+    assert [c["title"] for c in result["chapters"]] == ["甲", "乙", "丙", "丁", "戊"]
+    assert [(row["line"], row["reason"]) for row in result["rejected"]] == [
+        (9, "编号回退后又接回原序列，视为正文引用"),
+    ]
+
+
+# 被长度挡掉的行不能悄悄消失：进「没认的行」、带理由，作者认它就是标题。
+LONG_UNNUMBERED = "番外 那一年长街尽头的司门前站着一个很久很久都没有动过的程序员老鸦"
+
+
+def test_unnumbered_line_held_by_length_is_listed_in_preview_and_can_be_promoted(tmp_path):
+    assert len(LONG_UNNUMBERED) == 33
+    text = f"第一章 甲\n内容一\n第二章 乙\n内容二\n{LONG_UNNUMBERED}\n那年的事\n第三章 丙\n内容三"
+    p = tmp_path / "long-unnumbered.navelstar"
+    empty_package(p)
+    with TestClient(create_app(p)) as c:
+        preview = c.post("/import/manuscript/preview", json={"text": text, "overrides": {}}).json()
+        promoted = c.post("/import/manuscript/preview", json={"text": text, "overrides": {"5": "chapter"}}).json()
+    assert [c["title"] for c in preview["chapters"]] == ["甲", "乙", "丙"]
+    assert [(row["line"], row["text"], row["reason"]) for row in preview["rejected"]] == [
+        (5, LONG_UNNUMBERED, "这一行 33 个字，太长，不像标题（超过 30 字的不自动认）"),
+    ]
+    assert [c["title"] for c in promoted["chapters"]] == ["甲", "乙", LONG_UNNUMBERED, "丙"]
+    assert promoted["rejected"] == []
 
 
 def test_txt_split_does_not_import_preamble_as_first_chapter():

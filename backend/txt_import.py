@@ -37,6 +37,11 @@ _UNITS_CHAPTER = "章回节话"
 _UNITS_VOLUME = "卷部集篇"
 _SPECIAL = "楔子|序章|序幕|引子|尾声|终章|后记|番外|外传|序言|前言|序"
 _NUM = r"[0-9０-９零〇一二两三四五六七八九十百千万]+"
+# 一行超过这么多字就不自动当标题（仍进 rejected，作者可以手动认）。明写了「第N章 / 第N卷」的行
+# 放宽：连载标题常带「（五千字双更求月票）」这种尾巴，作者 09-26 那本书的真标题最长 37 字。
+# 60 留了余量；正文里以「第N章」开头的长句不靠这条线挡，靠下面的写法统计和编号连续。
+_TITLE_MAX = 30
+_EXPLICIT_TITLE_MAX = 60
 
 # Preview source is short-lived editing state, not authoritative user data. The cache
 # admits at most 32 MiB of UTF-8 source across 32 entries, with no single source above
@@ -216,13 +221,12 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
     line = _normal_line(raw)
     if not line or (set(line) <= set("=-*—_~＝－·．.") and len(line) >= 3):
         return None
-    if len(line) > 30:
-        return None
     explicit_chapter_or_volume = re.match(
         rf"^第\s*{_NUM}\s*[{_UNITS_CHAPTER}{_UNITS_VOLUME}]", line
     ) is not None
     if not explicit_chapter_or_volume and any(c in line for c in _PUNCT):
         return None
+    length_limit = _EXPLICIT_TITLE_MAX if explicit_chapter_or_volume else _TITLE_MAX
     patterns = [
         ("chapter", rf"^第\s*({_NUM})\s*[{_UNITS_CHAPTER}](.*)$"),
         ("volume", rf"^第\s*({_NUM})\s*[{_UNITS_VOLUME}](.*)$"),
@@ -252,8 +256,12 @@ def _candidate(raw: str, line_no: int) -> dict[str, Any] | None:
         shape = f"{kind}:{line[:1]}:{'nosep' if not strong else 'sep'}"
         unit_match = (re.match(rf"^第\s*{_NUM}\s*([{_UNITS_CHAPTER}{_UNITS_VOLUME}])", line)
                       or re.match(rf"^([{_UNITS_VOLUME}])\s*{_NUM}", line))
-        return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind in {"special", "chapter_fallback"} else kind, "number": number, "title": title, "strong": strong, "shape": shape, "unit": unit_match.group(1) if unit_match else None, "explicit_chapter": kind == "chapter", "fallback_chapter": kind == "chapter_fallback"}
+        return {"line": line_no, "raw": raw, "text": line, "kind": "chapter" if kind in {"special", "chapter_fallback"} else kind, "number": number, "title": title, "strong": strong, "shape": shape, "unit": unit_match.group(1) if unit_match else None, "explicit_chapter": kind == "chapter", "fallback_chapter": kind == "chapter_fallback", "length_limit": length_limit}
     return None
+
+
+def _too_long(c: dict[str, Any]) -> bool:
+    return "length_limit" in c and len(c["text"]) > c["length_limit"]
 
 
 def _body(lines: list[str]) -> str:
@@ -282,8 +290,9 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
                 "kind": forced, "number": None, "title": line,
                 "strong": True, "shape": f"{forced}:override",
             }
-    has_explicit_chapter_style = any(c and c.get("explicit_chapter") for c in candidates)
-    weak = Counter(c["shape"] for c in candidates if c and not c["strong"])
+    # 太长的候选只为了在预览里看得见，不参与认定全书写法。
+    has_explicit_chapter_style = any(c and c.get("explicit_chapter") and not _too_long(c) for c in candidates)
+    weak = Counter(c["shape"] for c in candidates if c and not c["strong"] and not _too_long(c))
     accepted: list[dict[str, Any]] = []
     rejected: list[dict[str, Any]] = []
     for c in candidates:
@@ -296,6 +305,8 @@ def split_manuscript(text: str, overrides: Mapping[int, str] | None = None, file
             c = {**c, "kind": forced_kind, "title": forced_title, "accepted": True}; accepted.append(c); continue
         if forced == "prose":
             rejected.append({**c, "accepted": False, "reason": "作者指定为正文"}); continue
+        if _too_long(c):
+            rejected.append({**c, "accepted": False, "reason": f"这一行 {len(c['text'])} 个字，太长，不像标题（超过 {c['length_limit']} 字的不自动认）"}); continue
         if has_explicit_chapter_style and c.get("fallback_chapter"):
             rejected.append({**c, "accepted": False, "reason": "本书已采用第N章写法，纯数字行按正文处理"}); continue
         if not c["strong"] and weak[c["shape"]] < 3:
