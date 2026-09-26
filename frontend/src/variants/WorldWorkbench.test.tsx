@@ -973,9 +973,9 @@ describe("世界观页 · 增删搬到最左那一列", () => {
      */
     expect(rightSidebar().queryByText("条目")).toBeNull();
     expect(rightSidebar().queryByText(/删除针对右边正开着的/)).toBeNull();
-    // 反向对照：这一栏本身还在，「关系」那一节照旧（不是整条侧栏没了）。
-    // 「关系」在这一栏里出现不止一次（段标题 + 段里那几行），所以问的是「至少还有」。
-    expect(rightSidebar().getAllByText("关系").length).toBeGreaterThan(0);
+    // 反向对照：这一栏本身还在（不是整条侧栏没了）。~~「关系」那一节照旧~~——2026-09-26 它挪去了中间那一栏（见
+    // 「世界观页 · 关系区在中间那一栏」），这里改问协作那一格。
+    expect(screen.getByRole("complementary", { name: "统一侧边栏" }).querySelector("[data-collab-view]")).not.toBeNull();
   });
 
   it("设定：左列有「＋ 新建」，点了真的新建**并选中**", () => {
@@ -1056,5 +1056,45 @@ describe("世界观页 · 增删搬到最左那一列", () => {
     expect(remove.className).toMatch(/\bopacity-0\b/);
     expect(remove.className).toMatch(/group-hover:opacity-100/);
     expect(remove.className).toMatch(/focus-visible:opacity-100/);
+  });
+});
+
+/**
+ * 关系区挪到中间那一栏、设定卡下面（作者 2026-09-26，Agentation 标注在右栏那一格上：「这个部分移动到中间区域的下方显示。在右侧
+ * 边栏中删除。」）。
+ */
+describe("世界观页 · 关系区在中间那一栏", () => {
+  const main = () => {
+    const found = document.querySelector<HTMLElement>("[data-world-main]");
+    if (found === null) throw new Error("世界观页中间那一栏不在");
+    return found;
+  };
+  const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+
+  it("右栏里没有「关系」；中间那一栏设定卡下面有，条目、数目、新建都在", () => {
+    openWorld();
+    expect(within(sidebar()).queryByText("关系")).toBeNull();
+    expect(within(sidebar()).queryByRole("button", { name: /^打开关系/ })).toBeNull();
+    expect(within(sidebar()).queryByRole("button", { name: "＋ 新建关系" })).toBeNull();
+
+    const title = within(main()).getByLabelText("设定标题");
+    const rows = within(main()).getAllByRole("button", { name: /^打开关系/ });
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(
+      expect.arrayContaining(["打开关系 怀疑 程录事", "打开关系 隶属 巡夜司"]),
+    );
+    // 在卡的**下面**：设定标题那一格排在每一条关系前头。
+    for (const row of rows) {
+      expect(title.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    const heading = within(main()).getByText("关系").parentElement;
+    expect(heading?.textContent).toBe(`关系${rows.length}＋ 新建关系`);
+  });
+
+  it("点一条关系照旧打开那张关系卡；关系卡上不列关系区", () => {
+    openWorld();
+    fireEvent.click(within(main()).getByRole("button", { name: "打开关系 怀疑 程录事" }));
+    expect(within(main()).getByLabelText("关系类型")).toHaveValue("怀疑");
+    expect(within(main()).queryByRole("button", { name: /^打开关系/ })).toBeNull();
+    expect(within(sidebar()).queryByText("关系")).toBeNull();
   });
 });

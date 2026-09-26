@@ -77,11 +77,7 @@ import {
   CollabBody,
   LiveDeckHost,
 } from "./VariantAWrite";
-import {
-  SidebarBanner,
-  UnifiedSidebar,
-  type SidebarSection,
-} from "./UnifiedSidebar";
+import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 
 export const variantName = "工作台";
 
@@ -2546,7 +2542,7 @@ function WorldWorkbench() {
 
     ~~只管资料这一格：`LiveSlot` 里根本没有 `concepts` 这一维。~~ **2026-09-20 起有了**
     （`card.add` 那一笔补的），所以设定卡那一族一起接上，两族共用同一套只读版式。
-    关系那一族画在右栏「关系」那一节里，不在这一列。
+    关系那一族画在「关系」那一段里（~~右栏~~ 2026-09-26 起在这一列、设定卡下面，见下面 `RelationSection` 那一处）。
   */
   const proposedPaint =
     session.liveTarget?.paint.of === "fields" ? session.liveTarget.paint : null;
@@ -2561,14 +2557,6 @@ function WorldWorkbench() {
       ? proposedPaint
       : null;
 
-  // 右边那一栏正开着一张概念卡时，关系区才有主语。这个判断必须和下面决定画
-  // `ConceptCard` 的那个三元一致 —— 不一致就会出现「侧边栏在讲某张卡的关系，
-  // 而那张卡并不在屏幕上」。
-  const showingConcept =
-    session.worldPane === "setting" &&
-    !(session.settingView === "relation" && relation !== undefined) &&
-    concept !== undefined;
-
   /*
     ~~右栏那一节「条目」（`id: "world-actions"`，里面是「＋ 新建设定 / 删除条目」两颗
     整行按钮，hint 写着「原来在页顶横栏右边的增删。删除针对右边正开着的那一条。」）~~
@@ -2581,28 +2569,17 @@ function WorldWorkbench() {
     那一条**。两者在「指着的正好就是开着的那一条」时结果一样，所以判据必须挑一条
     **不是**正开着的去删，否则分不出来（判据在 `world-entries.test.tsx`）。
   */
-  const worldSections: SidebarSection[] = [];
+  /*
+    ~~标注 6：关系区从概念卡里搬到右栏（`id: "world-relations"`，一段能折的「关系 N」），没有概念卡时整段不出现。~~
+    2026-09-26 作者又把它挪回中间：「这个部分移动到中间区域的下方显示。在右侧边栏中删除。」（Agentation 标注在右栏那一格
+    `max-h-[45%]` 上）。现在画在中间那一栏、设定卡**下面**（`RelationSection`，下面 `ConceptCard` 那一处），右栏只剩协作那一格。
 
-  // 标注 6：关系区从概念卡里搬到这里。没有概念卡时整段不出现 —— 一个空的
-  // 「关系 0」会让作者以为这张卡没有关系，而实际上根本没有「这张卡」。
-  if (showingConcept && concept !== undefined) {
-    worldSections.push({
-      id: "world-relations",
-      title: "关系",
-      badge: relationsOf(currentWork, concept.id).length,
-      body: (
-        <RelationSection
-          currentWork={currentWork}
-          concept={concept}
-          viewingId={session.worldTimeId}
-        />
-      ),
-    });
-  }
-
-  // 作者 2026-09-15 第 4 条：「将协作作为侧边栏唯一的section」。这一页自己的几段（操作、关系）照旧在上面、照旧能折；
-  // 协作那一格排在它们下面、占满剩下的高度，不带「协作」标头（D70，CONTROL 2026-09-15 照推荐定）。「正在参考」B8-4
-  // 之前暂时挂在最下面。
+    「没有概念卡时整段不出现」照旧，而且不用再单独判：它和 `ConceptCard` 长在同一个分支里，卡不画它就不画——原来那一句
+    「这个判断必须和决定画 `ConceptCard` 的三元一致」从一条要人守的约定变成了结构。顺带一处：新添一张卡的预览
+    （`proposedCard`）占着中间时，原来右栏照样列着开着那张卡的关系，现在不列——那张卡此刻不在屏幕上。
+  */
+  // 作者 2026-09-15 第 4 条：「将协作作为侧边栏唯一的section」。~~这一页自己的几段（操作、关系）照旧在上面、照旧能折~~（「操作」
+  // 2026-09-20 撤了，「关系」2026-09-26 挪去了中间）；协作那一格占满这一栏，不带「协作」标头（D70）。
 
   /**
    * 左边那一栏（搜索、新建、清单）。总览与单编模式共用同一份：单编模式里点另一份资料就
@@ -2700,7 +2677,7 @@ function WorldWorkbench() {
           {listAside}
         </div>
         {documentPane}
-        <UnifiedSidebar sections={worldSections} pane={<CollabPaneSlot />} />
+        <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />
       </div>
     );
   }
@@ -2729,7 +2706,7 @@ function WorldWorkbench() {
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
             〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
-        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0">{listAside}<section className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <ConceptCard currentWork={currentWork} concept={concept} />) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div>
+        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0">{listAside}<section data-world-main="" className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉
@@ -2750,7 +2727,7 @@ function WorldWorkbench() {
              「再点一下那条点亮着的提议卡」→ `toggleChangePreview` 的头一支
              `setChangePreview(null)`；提议卡长在协作里、三页都挂。这条路和它的守卫
              写在 `VariantAWrite.tsx:3698` 那一段上，创作页的横幅（`:1668`）不受影响。 */}
-      <UnifiedSidebar sections={worldSections} pane={<CollabPaneSlot />} />
+      <UnifiedSidebar sections={[]} pane={<CollabPaneSlot />} />
     </div>
   );
 }
