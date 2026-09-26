@@ -53,6 +53,32 @@ def test_create_and_list_packages_are_root_bounded(tmp_path: Path, monkeypatch) 
     assert [detail["name"] for detail in listed["details"]] == listed["packages"]
 
 
+def test_created_package_is_titled_with_the_name_the_author_typed(tmp_path: Path, monkeypatch) -> None:
+    # 作者 09-26：「点击新建作品，输入作品名后，作品名没应用」——名字只拿去当了文件夹名，
+    # 作品里记的一直是「未命名」，顶栏和书架印的都是后者。
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    created = client.post("/packages", json={"name": "从魔法少女开始独断万古"})
+    assert created.json() == {"name": "从魔法少女开始独断万古.navelstar"}
+    selected = client.post("/packages/select", json={"name": "从魔法少女开始独断万古.navelstar"})
+    assert selected.status_code == 200
+    assert client.get("/work").json()["title"] == "从魔法少女开始独断万古"
+    assert client.get("/packages").json()["details"][0]["title"] == "从魔法少女开始独断万古"
+
+
+def test_created_package_title_drops_surrounding_spaces_but_folder_keeps_them(
+    tmp_path: Path, monkeypatch
+) -> None:
+    # 文件夹名照 `validate_package_name`（前后空格不挡、不去，见前端 `packageNameProblem`）；
+    # 作品标题去掉首尾空白，和顶栏改名 `setWorkTitle` 的 trim 同一条规矩。
+    root = tmp_path / "works"
+    client = client_for(root, monkeypatch)
+    created = client.post("/packages", json={"name": "  巡夜录 "})
+    assert created.json() == {"name": "  巡夜录 .navelstar"}
+    assert client.post("/packages/select", json={"name": "  巡夜录 .navelstar"}).status_code == 200
+    assert client.get("/work").json()["title"] == "巡夜录"
+
+
 def test_package_details_match_work_word_count_and_preserve_order(tmp_path: Path, monkeypatch) -> None:
     root = tmp_path / "works"
     client = client_for(root, monkeypatch)

@@ -845,7 +845,9 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
         if candidate.parent != root:
             raise HTTPException(status_code=400, detail="package name escapes works root")
         root.mkdir(parents=True, exist_ok=True)
-        create_package(candidate)
+        # 作者打的名字也是作品标题：不带 seed 的话标题是「未命名」，顶栏和书架印的都是它。
+        # 文件夹名照 `validate_package_name` 原样用；标题去掉首尾空白（同顶栏改名）。
+        create_package(candidate, {"title": body.name.strip()})
         return {"name": candidate.name}
 
     @app.get("/packages", response_model=None, responses={200: {"model": PackageListResponse}})
