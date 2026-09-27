@@ -242,4 +242,43 @@ describe("审批完自动跳下一条待审批的", () => {
     expect(position()).toBe("2/2");
     expect(formal(session)).toBeNull();
   });
+
+  it("多选批量没选上光标停着的那一条（它还待处理）：批完不跳，光标还在它身上", async () => {
+    const items = five();
+    stub(items);
+    const session = open();
+    await enter(5);
+    fireEvent.click(within(panel()).getByRole("button", { name: "多选" }));
+    fireEvent.click(within(panel()).getByRole("checkbox", { name: "选中第 2 处" }));
+    fireEvent.click(within(panel()).getByRole("checkbox", { name: "选中第 3 处" }));
+    fireEvent.click(within(within(panel()).getByRole("group", { name: /^批阅/ })).getByRole("button", { name: "应用选中的 2 条" }));
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:pending", "b:adopted", "c:adopted", "d:pending", "e:pending"]));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(position()).toBe("1/5");
+    expect(session().liveTarget?.itemId).toBe("a");
+    expect(formal(session)).toBeNull();
+  });
+
+  it("✓✓ 中途停下（后面那一条写不成）：不跳下一条，照旧切到最后写成的那一条的正式页面", async () => {
+    // `x` 要改的「浸透一角」就在 `b` 要换掉的那一截里：`b` 一写，`x` 就找不到了。
+    const items = [
+      rewrite("a", "s1", "雨落到第三更才停", "雨下到三更才歇"),
+      rewrite("b", "s2", "被潮气浸透一角", "被雨气浸透了半边"),
+      rewrite("x", "s3", "浸透一角", "浸透了一角"),
+      rewrite("d", "s4", "南市方向有火光", "南边坊里有火光"),
+    ];
+    stub(items);
+    const session = open();
+    await enter(4);
+    await step("2/4");
+    await step("3/4");
+    await step("4/4");
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "一次同意到这一条" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "一次同意到这一条" }));
+    await waitFor(() => expect(document.querySelector("[data-live-check-all-note]")).not.toBeNull());
+    expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "x:pending", "d:pending"]);
+    // 停在最后写成的第 2 处的正式页面（~~跳到下一条待处理的~~ 只在走完时）。
+    await waitFor(() => expect(formal(session)).toMatchObject({ page: "write", chapterId: "c3" }));
+    expect(position()).toBe("2/4");
+  });
 });
