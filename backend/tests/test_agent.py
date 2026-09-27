@@ -2030,7 +2030,7 @@ def test_t7_r2_registers_merged_tools_and_removes_old_names() -> None:
     class Registry:
         def __init__(self) -> None:
             self.names: list[str] = []
-        def tool(self, _function: Any, *, name: str) -> None:
+        def tool(self, _function: Any, *, name: str, sequential: bool = False) -> None:
             self.names.append(name)
 
     registry = Registry()
@@ -2069,7 +2069,7 @@ def test_t7_r1_registers_merged_tools_and_removes_old_names() -> None:
     class Registry:
         def __init__(self) -> None:
             self.names: list[str] = []
-        def tool(self, _function: Any, *, name: str) -> None:
+        def tool(self, _function: Any, *, name: str, sequential: bool = False) -> None:
             self.names.append(name)
 
     registry = Registry()
@@ -2360,7 +2360,7 @@ def test_list_chapters_registered_entry_runs_catalog_behavior() -> None:
         def __init__(self) -> None:
             self.functions: dict[str, Any] = {}
 
-        def tool(self, function: Any, *, name: str) -> None:
+        def tool(self, function: Any, *, name: str, sequential: bool = False) -> None:
             self.functions[name] = function
 
     work = {
@@ -2783,7 +2783,7 @@ def test_every_registered_tool_has_a_model_visible_docstring() -> None:
         def __init__(self) -> None:
             self.functions: list[tuple[str, Any]] = []
 
-        def tool(self, function: Any, *, name: str) -> None:
+        def tool(self, function: Any, *, name: str, sequential: bool = False) -> None:
             self.functions.append((name, function))
 
     registry = Registry()
@@ -2800,7 +2800,7 @@ def test_every_registered_tool_has_a_distinct_description() -> None:
         def __init__(self) -> None:
             self.descriptions: list[tuple[str, str]] = []
 
-        def tool(self, function: Any, *, name: str) -> None:
+        def tool(self, function: Any, *, name: str, sequential: bool = False) -> None:
             self.descriptions.append((name, inspect.getdoc(function) or ""))
 
     registry = Registry()

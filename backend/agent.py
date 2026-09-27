@@ -188,20 +188,23 @@ def _register_tools(target: Any) -> None:
     target.tool(read_writing_rules_tool, name="read_writing_rules")
     target.tool(check_draft_tool, name="check_draft")
     target.tool(find_style_examples_tool, name="find_style_examples")
-    target.tool(propose_text_change_tool, name="propose_text_change")
-    target.tool(propose_plan_node_tool, name="propose_plan_node")
-    target.tool(propose_card_tool, name="propose_card")
-    target.tool(propose_writing_rule_tool, name="propose_writing_rule")
-    target.tool(propose_material_tool, name="propose_material")
-    target.tool(propose_chapter_tool, name="propose_chapter")
-    target.tool(propose_outline_tool, name="propose_outline")
-    target.tool(propose_story_line_tool, name="propose_story_line")
-    target.tool(propose_volume_tool, name="propose_volume")
-    target.tool(propose_chapter_structure_tool, name="propose_chapter_structure")
-    target.tool(propose_beat_tool, name="propose_beat")
-    target.tool(propose_beat_structure_tool, name="propose_beat_structure")
+    # 写清单的 propose_* 各自单独、按回复里的先后跑（作者 09-27：live 队列「为什么不按照输出的顺序显示」）。
+    # 清单序号是拿 append_item 写锁的先后，并发执行时就成了抢锁顺序。pydantic-ai 的 sequential 工具是
+    # 一道栅栏：前面的跑完它才开始、它跑完后面的才开始；相邻的只读工具照样并行。
+    target.tool(propose_text_change_tool, name="propose_text_change", sequential=True)
+    target.tool(propose_plan_node_tool, name="propose_plan_node", sequential=True)
+    target.tool(propose_card_tool, name="propose_card", sequential=True)
+    target.tool(propose_writing_rule_tool, name="propose_writing_rule", sequential=True)
+    target.tool(propose_material_tool, name="propose_material", sequential=True)
+    target.tool(propose_chapter_tool, name="propose_chapter", sequential=True)
+    target.tool(propose_outline_tool, name="propose_outline", sequential=True)
+    target.tool(propose_story_line_tool, name="propose_story_line", sequential=True)
+    target.tool(propose_volume_tool, name="propose_volume", sequential=True)
+    target.tool(propose_chapter_structure_tool, name="propose_chapter_structure", sequential=True)
+    target.tool(propose_beat_tool, name="propose_beat", sequential=True)
+    target.tool(propose_beat_structure_tool, name="propose_beat_structure", sequential=True)
     for tool, name in ((propose_time_point_tool, "propose_time_point"), (propose_relation_tool, "propose_relation")):
-        target.tool(tool, name=name)
+        target.tool(tool, name=name, sequential=True)
 
 
 def offer_directions_tool(
