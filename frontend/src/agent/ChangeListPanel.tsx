@@ -252,6 +252,12 @@ export type ChangeListPanelProps = {
    * 屏幕当场解锁靠的是另一条路（`preview.clear()`：亮着的这一条不再 `pending` 就熄掉），
    * 那一条只收光标、不动队列。两件事都要做，缺一件都留一个坑。
    */
+  /**
+   * 这个面板**开始 / 结束**落定某一条（采纳：写进作品到记成已采纳；放弃：记成已拒绝）时各报一次：`kind` 为 `null` 是结束（落定了、没
+   * 落成、面板卸了）。会话拿它认「这一条正在落定」——那一拍各个面板对着新正文重判它、报「定位不住」，不能照收（见会话里
+   * `noteLocated` 那一段）。只有做这件事的那个面板报，别的面板不提这一条。
+   */
+  onSettling?: (itemId: string, kind: "adopt" | "reject" | null) => void;
   onSettled?: (
     itemId: string,
     /** 它现在是哪一档（`pending` 之外那五档）。 */
@@ -669,6 +675,11 @@ type ItemActions = {
   discard: (item: ChangeItemView, note?: string) => void;
   /** 正在等结果的那一条。等着的时候不许再点第二下。 */
   busyId: string | null;
+  /**
+   * 按下去到落定之间的那一条、正在做的那一件（采纳 / 放弃）。胶囊、live 面板上那一颗按钮照它转圈（`LiveDeckHandle.working`）。
+   * 采纳读 `adopting`（按下去到 `finish`）；放弃读 `discarding`（放弃那一趟 PATCH 加重读）。
+   */
+  settling: { itemId: string; kind: "adopt" | "reject" } | null;
   /** 写进作品了、状态却没记上的那几条。见 `STRANDED`。 */
   stranded: readonly string[];
   /** 因为历史点没存下来而**根本没动手**的那几条。见 `NO_POINT`。 */
@@ -1784,8 +1795,9 @@ function LiveDeckSlot({
   const pending = item.status === "pending" && !actions.failed.has(item.id);
   const handle: LiveDeckHandle = {
     itemId: item.id,
-    adoptTogether: (itemIds, onEnd) =>
-      decideCard(actions.hands, item, { kind: "adoptTogether", itemIds, onEnd }),
+    working: actions.settling?.itemId === item.id ? actions.settling.kind : null,
+    adoptTogether: (itemIds, onEnd, onStep) =>
+      decideCard(actions.hands, item, { kind: "adoptTogether", itemIds, onEnd, onStep }),
     busy: actions.busyId !== null,
     adopt: adopt === null ? null : () => decideCard(actions.hands, item, adopt),
     reject: pending ? (note) => decideCard(actions.hands, item, { kind: "reject", note }) : null,
@@ -2306,6 +2318,7 @@ export function ChangeListPanel({
   summaryHeaderOnly = false,
   onDecision,
   onSettled,
+  onSettling,
   liveDeck,
 }: ChangeListPanelProps) {
   /*
@@ -2339,6 +2352,15 @@ export function ChangeListPanel({
   >(null);
   /** 「放弃」那个写理由的框开在哪一条上、里面写着什么。`null` = 没开。 */
   const [rejecting, setRejecting] = useState<{ itemId: string; text: string } | null>(null);
+  /**
+   * 正在采纳的那一条：按下去那一刻起（打点、写进正文、等落定、记状态、重读），到 `finish` 为止。见 `ItemActions.settling`。
+   *
+   * 不能等 `awaiting`：它要等写进正文之后才有，而写进正文那一刻正文就换了——这一条对着新正文判「找不到」，别的卡跟着报「定位不住」，
+   * 胶囊闪成失败、按钮全没（fe-apply-loading 在判据里撞见的）。
+   */
+  const [adopting, setAdopting] = useState<string | null>(null);
+  /** 正在放弃的那一条（那一趟 PATCH 加重读还没回来）。见 `ItemActions.settling`。 */
+  const [discarding, setDiscarding] = useState<string | null>(null);
   /** 撤回走到一半停下时各条留的那句话。见 `UndoNote`。 */
   const [undoNotes, setUndoNotes] = useState<Record<string, UndoNote>>({});
   /** 正在撤回的那一条（五步里的任何一步，含等写入落地那一段）。 */
@@ -2368,6 +2390,7 @@ export function ChangeListPanel({
     // 正文，那比什么都不显示更糟。挂在 `finish` 上是因为它恰好就是「所有终点」的
     // 那一个汇合处（三条早退 + 写入落定之后那一次）。
     preview.clear();
+    setAdopting(null);
     const resolve = landed.current;
     landed.current = null;
     if (resolve !== null) resolve(ok, why);
@@ -2421,6 +2444,7 @@ export function ChangeListPanel({
     setItemsBySet({});
     setFailure(null);
     setAwaiting(null);
+    setAdopting(null);
     setStranded([]);
     setNoPoint([]);
     setUnsaved([]);
@@ -2523,7 +2547,22 @@ export function ChangeListPanel({
    * 这份清单里判成「失败」的那几条（`failedProposals`：待处理、找不到 / 认不出、又不是「同一处」里在等前一步的那一步）。卡上写「失败」、
    * 灰暗、不摆应用 / 放弃；报给 live 时当「定位不住」，不进队列；合成那一行的状态句里单算（作者 2026-09-23）。
    */
-  const busyItem = awaiting === null ? undoingId : awaiting.itemId;
+  const busyItem = adopting ?? (awaiting === null ? undoingId : awaiting.itemId);
+  /** 正在落定的那一条、那一件（见 `ItemActions.settling`）。 */
+  const settling: { itemId: string; kind: "adopt" | "reject" } | null =
+    adopting !== null
+      ? { itemId: adopting, kind: "adopt" }
+      : discarding !== null
+        ? { itemId: discarding, kind: "reject" }
+        : null;
+  const onSettlingRef = useRef(onSettling);
+  onSettlingRef.current = onSettling;
+  const settlingKey = settling === null ? null : `${settling.kind}:${settling.itemId}`;
+  useEffect(() => {
+    if (settling === null) return;
+    onSettlingRef.current?.(settling.itemId, settling.kind);
+    return () => onSettlingRef.current?.(settling.itemId, null);
+  }, [settlingKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const failedIds = useMemo(() => {
     const failed = failedProposals(ordered, work);
     /*
@@ -2742,6 +2781,7 @@ export function ChangeListPanel({
    * 这一笔担保。见 `STRANDED`。
    */
   const adopt = (item: ChangeItemView, apply: ChangeApply) => {
+    setAdopting(item.id);
     setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
     setRefused((prev) => {
       if (prev[item.id] === undefined) return prev;
@@ -2882,15 +2922,21 @@ export function ChangeListPanel({
    */
   const discard = (item: ChangeItemView, note = "") => {
     setRejecting(null);
+    // 按下去到落定（记下、重读回来）之间，胶囊 / live 面板上那一颗「放弃」转圈（`settling`）。
+    setDiscarding(item.id);
     void (async () => {
-      const trimmed = note.trim();
-      const patched = await setChangeItemStatus(item.id, "rejected", {
-        outcomeNote: trimmed === "" ? undefined : trimmed,
-      });
-      if (!patched.ok) setFailure(patched.failure.detail);
-      const reading = reload(afterWrite(patched.ok));
-      if (patched.ok) onDecision?.();
-      await reading;
+      try {
+        const trimmed = note.trim();
+        const patched = await setChangeItemStatus(item.id, "rejected", {
+          outcomeNote: trimmed === "" ? undefined : trimmed,
+        });
+        if (!patched.ok) setFailure(patched.failure.detail);
+        const reading = reload(afterWrite(patched.ok));
+        if (patched.ok) onDecision?.();
+        await reading;
+      } finally {
+        setDiscarding((held) => (held === item.id ? null : held));
+      }
     })();
   };
 
@@ -3213,7 +3259,11 @@ export function ChangeListPanel({
    * 的是半截。真正的分叉（同一处有多个候选、原文被作者改过）在叠加那一层就已经被
    * 挡在外面了（`foldChanges` 跳过 `variants` 和 `drifted`），压根进不了这条链。
    */
-  const adoptTogether = (itemIds: readonly string[], onEnd?: (end: TogetherEnd) => void) => {
+  const adoptTogether = (
+    itemIds: readonly string[],
+    onEnd?: (end: TogetherEnd) => void,
+    onStep?: (written: number) => void,
+  ) => {
     // 点下去的是最后那一条（它自己）；停下那句话挂在它的卡上。
     const card = itemIds[itemIds.length - 1];
     if (card === undefined) return;
@@ -3249,6 +3299,8 @@ export function ChangeListPanel({
         });
         if (!outcome.ok) return stop(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳");
         written.push(itemId);
+        // 写成一条报一次：胶囊下面「正在应用 3 / 7」照它走（作者 2026-09-28）。
+        onStep?.(written.length);
       }
       onEnd?.({ written, stop: null });
     })();
@@ -3356,7 +3408,8 @@ export function ChangeListPanel({
     togetherStop,
     failed: failedIds,
     discard,
-    busyId: awaiting === null ? undoingId : awaiting.itemId,
+    busyId: busyItem,
+    settling,
     stranded,
     noPoint,
     unsaved,

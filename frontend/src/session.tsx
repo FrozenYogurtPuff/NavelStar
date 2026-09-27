@@ -418,6 +418,23 @@ export type Session = {
    */
   liveExit: () => void;
   /**
+   * 一趟「一起采纳」（胶囊 ✓✓、live 面板多选 ✓）正在走：已经写成几条 / 一共几条（作者 2026-09-28：「全部应用按钮，应该在loading动画
+   * （如胶囊下方出现一个正在应用的转圈icon）时显示进度」）。胶囊下面照它画「正在应用 3 / 7」；走完 / 停下就回 `null`。
+   */
+  liveApplying: { done: number; total: number } | null;
+  /**
+   * 胶囊下面那一句：一趟「一起采纳」停下时停在哪、为什么（`batchStopNote`），或者没开始的那一句。**胶囊 ✓✓ 和 live 面板多选 ✓ 共用
+   * 这一处**——两路的进度都画在胶囊下面，停下时那一行换成这一句。全部写成就不留话（跳到下一条待处理的，那一下就是回音）。
+   * 作者点 × 收起、下一趟开跑、退出 live 时清掉。
+   */
+  liveBatchNote: string | null;
+  setLiveBatchNote: (note: string | null) => void;
+  /**
+   * 某一个面板开始 / 结束落定某一条（`kind` 为 `null` 是结束）。会话据此不认那一拍报上来的「定位不住」：采纳时正文先写进去、状态后记，
+   * 那一拍它对着新正文判「找不到」，照收的话胶囊会闪成失败、按钮全没（作者 2026-09-28 要的是转圈）。
+   */
+  noteLiveSettling: (itemId: string, kind: "adopt" | "reject" | null) => void;
+  /**
    * 「让 agent 按新原文重出」拟好、还没送进对话的那句话，`null` = 没有人在等着说。
    * 见 `PendingAskTarget`——那里写了它为什么非上到这一层不可。
    *
@@ -2402,6 +2419,12 @@ function SessionState({
   */
   const liveDecksRef = useRef(new Map<string, { handle: LiveDeckHandle; fallback: boolean }[]>());
   const liveDeckShapeRef = useRef(new Map<string, string>());
+  /** 哪几条正在落定（采纳 / 放弃）：做这件事的那个面板报上来的（`noteLiveSettling`）。见 `noteLocated` 里那一段。 */
+  const liveSettlingRef = useRef(new Map<string, "adopt" | "reject">());
+  /** 见 `Session.liveApplying`。 */
+  const [liveApplying, setLiveApplying] = useState<{ done: number; total: number } | null>(null);
+  /** 见 `Session.liveBatchNote`。 */
+  const [liveBatchNote, setLiveBatchNote] = useState<string | null>(null);
   const [liveDeckVersion, setLiveDeckVersion] = useState(0);
   const liveDeckOf = (itemId: string) => {
     const entries = liveDecksRef.current.get(itemId) ?? [];
@@ -2416,6 +2439,7 @@ function SessionState({
         : [
             chosen.fallback,
             chosen.handle.busy,
+            chosen.handle.working,
             chosen.handle.adopt !== null,
             chosen.handle.reject !== null,
             chosen.handle.revise !== null,
@@ -2460,6 +2484,7 @@ function SessionState({
   const wrapLiveDeck = (shown: LiveDeckHandle): LiveDeckHandle => ({
     itemId: shown.itemId,
     busy: shown.busy,
+    working: shown.working,
     /*
       胶囊 / 面板上的 ✓ ✕：记下之后跳到下一条待处理的，一条都不剩才停下（作者 2026-09-27，`afterDecision`）。~~写成之后切到它的正式页面
       （作者 2026-09-26，`wantLiveFormal`）~~——那一下现在只在没有下一条时发生。侧栏卡上的「应用」「放弃」不走这里，不跳。
@@ -2494,7 +2519,15 @@ function SessionState({
             const places = new Map(itemIds.map((itemId) => [itemId, liveSlotPlace(itemId)]));
             // 按下去那一刻光标停在哪：批量走完 / 停下时作者已经走开了就不跳、不切（见 `afterDecision`）。
             const cursorAt = liveCursor(liveRef.current)?.itemId ?? null;
-            liveDeckOf(shown.itemId)?.handle.adoptTogether?.(itemIds, (end) => {
+            // 此刻登记着的那一只（同 ✓ ✕）；没有就什么都不做——「正在应用」那一行不能起了头又没人收。
+            const run = liveDeckOf(shown.itemId)?.handle.adoptTogether ?? null;
+            if (run === null) return;
+            // 胶囊下面「正在应用 0 / n」起跑；上一趟留下的那一句收掉（作者 2026-09-28）。
+            setLiveBatchNote(null);
+            setLiveApplying({ done: 0, total: itemIds.length });
+            const onStep = (written: number) => setLiveApplying({ done: written, total: itemIds.length });
+            run(itemIds, (end) => {
+              setLiveApplying(null);
               if (end.stop !== null) {
                 liveAfterRef.current = null;
                 const state = liveRef.current;
@@ -2507,7 +2540,7 @@ function SessionState({
                 if (last !== undefined) afterDecision(last, "adopted", { place: places.get(last) ?? null, cursorAt });
               }
               onEnd(end);
-            });
+            }, onStep);
           },
   });
   const liveDeck = useMemo<LiveDeckHandle | null>(() => {
@@ -6461,6 +6494,16 @@ function SessionState({
       **清单是哪一次读的**（`readAt`，发请求那一刻取的全局序号），不能看报的是什么。
     */
     if (had !== undefined && readAt < had.readAt) return;
+    /*
+      **正在落定的那一条报「定位不住」不认**：采纳时正文先写进去、状态后记，这一拍各个面板对着新正文重判它，判成「找不到」（它要改的
+      那句已经被它自己换掉了）。照收的话 live 那一队把它当成预览中途变得用不上的那一条：胶囊变灰、说「失败」、按钮全没——正好是作者
+      按下 ✓ 等它落定、该看见转圈的那一段（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画」）。
+      「正在落定」是做这件事的那个面板自己报上来的（`noteLiveSettling`，开始 / 结束各一次）；每张卡、兜底那一份各有一个面板、各自报
+      整份清单，只在做事的那个面板里跳过挡不住别的面板，所以挡在这里。~~看登记表里那一条的入口（`working`）~~：登记每渲染一次卸了
+      再挂，别的面板报「定位不住」的那一拍常常正落在卸和挂之间，登记表里只剩兜底那一份，读不到。它落定之后照「已采纳」报
+      （`noteProposalSettled`）；没落成的，那个面板报「结束」，下一次重读照常报。
+    */
+    if ((failed || target === null) && liveSettlingRef.current.has(itemId)) return;
     const reopened = had !== undefined && had.outcome !== null;
     const sig =
       target === null ? "-" : `${target.kind}|${JSON.stringify(target.paint)}`;
@@ -6795,7 +6838,18 @@ function SessionState({
        *
        * 之后点任意一张卡重新进入（`toggleChangePreview`），不靠这里留什么记号。
        */
-      liveExit: () => runLive({ kind: "exit", now: Date.now() }),
+      liveExit: () => {
+        setLiveBatchNote(null);
+        setLiveApplying(null);
+        runLive({ kind: "exit", now: Date.now() });
+      },
+      liveApplying,
+      liveBatchNote,
+      setLiveBatchNote,
+      noteLiveSettling: (itemId, kind) => {
+        if (kind === null) liveSettlingRef.current.delete(itemId);
+        else liveSettlingRef.current.set(itemId, kind);
+      },
       /**
        * 「让 agent 按新原文重出」拟好的那句话，交到创作页的「协作」那一段去。
        *
@@ -7486,6 +7540,8 @@ function SessionState({
       changeDecisionCount,
       cardOrder,
       noteCardOrder,
+      liveApplying,
+      liveBatchNote,
       threadPin,
       collabRevealToken,
       selectionRequest,

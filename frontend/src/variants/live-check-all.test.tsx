@@ -188,10 +188,12 @@ describe("胶囊 ✓✓ · 一次同意到这一条", () => {
 
     const before = patched(calls).length;
     fireEvent.click(checkAll());
-    await waitFor(() => expect(note()).toBe("一次同意：第 1–4 处里待处理的 3 条都写进了作品。"));
-    expect(statusOf(items)).toEqual(["a:adopted", "b:rejected", "c:adopted", "d:adopted", "e:pending"]);
-    // 写完跳到下一条待处理的：第 5 处。
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:rejected", "c:adopted", "d:adopted", "e:pending"]));
+    // 写完跳到下一条待处理的：第 5 处。全部写成不留话（作者 2026-09-28：「全部完成就消失」；~~「一次同意：第 1–4 处里待处理的 3 条都
+    // 写进了作品。」~~），「正在应用」那一行也没了。
     await waitFor(() => expect(position()).toBe("5/5"));
+    expect(note()).toBeNull();
+    expect(document.querySelector("[data-live-applying]")).toBeNull();
     expect(patched(calls).slice(before)).toEqual(["a", "c", "d"]);
     const text = session().drafts["c3"] ?? "";
     for (const written of ["雨下到三更才歇", "浆色怎么也仿不出来", "南边坊里有火光"]) expect(text).toContain(written);

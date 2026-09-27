@@ -3152,6 +3152,8 @@ function ChangeListTab({
       onLocated={session.noteProposalLocated}
       // 「这一条已经有结论了」——进和出要成一对，理由写在那个 prop 上（L11）。
       onSettled={session.noteProposalSettled}
+      // 「这一条正在落定」开始 / 结束：会话据此不认那一拍报上来的「定位不住」（胶囊不闪成失败，按钮照样转圈）。
+      onSettling={session.noteLiveSettling}
       // 胶囊上批阅光标停着的那一条，用的就是这里登记上来的入口（`decideCard`）。`LiveDeckHost` 那一份是兜底。
       liveDeck={deckOnly ? registerFallbackDeck : session.registerLiveDeck}
       // ~~已处理的卡上「在主界面看」（`session.openLiveAt`）~~：作者 2026-09-23 不再让已处理的卡进 live，点它只在侧栏里滚到它。

@@ -3,7 +3,7 @@ import { RejectNote } from "../agent/RejectNote";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
-import { Glyph } from "../ui";
+import { Glyph, Spinner } from "../ui";
 import { adoptInOrder, batchStopNote } from "./liveBatch";
 import type { CardStatus } from "../statusWords";
 import {
@@ -122,13 +122,13 @@ export function LiveCapsule() {
   const cursorItem = session.liveDeck?.itemId ?? null;
   const at = nav?.at ?? 0;
   useEffect(() => setOpened(null), [cursorItem, at]);
-  /**
-   * ✓✓「一次同意到这一条」走完 / 停下时那一句，摆在胶囊下面（`checkAllNote`）。**不跟着光标收**：走完会跳到下一条待处理的、停下会跳到
-   * 停下的那一条，光标都会挪——跟着收的话那一句一出来就没了。作者自己收（×）、再按一次 ✓✓、退出 live 时才没。
-   */
-  const [checkAllNote, setCheckAllNote] = useState<string | null>(null);
-  /** ✓✓ 那一趟正在走：走着的时候它按不下去（同面板多选 ✓ 的 `running`）。 */
-  const [checkAllRunning, setCheckAllRunning] = useState(false);
+  /*
+    ~~✓✓ 那一句、那一趟走没走完，胶囊自己记（`checkAllNote` / `checkAllRunning`）~~：live 面板多选 ✓ 的进度也画在胶囊下面（作者
+    2026-09-28），两路共用会话上那一份——正在走的进度 `session.liveApplying`、停下那一句 `session.liveBatchNote`。那一句**不跟着光标收**：
+    停下会跳到停下的那一条，光标会挪——跟着收的话那一句一出来就没了。作者自己收（×）、下一趟开跑、退出 live 时才没。
+  */
+  const batchNote = session.liveBatchNote;
+  const applying = session.liveApplying;
   const scrub = useScrubberHover(session.liveActive && nav !== null);
   if (!session.liveActive || nav === null) return null;
   // 只有一条不出拖动条：没得拖。批阅框开着时也不出——它和框摆在同一块地方。
@@ -150,30 +150,26 @@ export function LiveCapsule() {
     const ids = checkAllIds;
     const placeOf = (itemId: string) => rows.findIndex((row) => row.itemId === itemId) + 1;
     setOpened(null);
-    setCheckAllNote(null);
-    setCheckAllRunning(true);
-    // 同面板多选 ✓ 那一个入口（`adoptInOrder`）：同一套落定 / 重判 / 冻结 / 停下规矩。走完跳到下一条待处理的（一条都不剩才停在最后写成
-    // 那一条的正式页面）；中途停下跳到停下的那一条（会话那一层 `wrapLiveDeck`）。
+    /*
+      同面板多选 ✓ 那一个入口（`adoptInOrder`）：同一套落定 / 重判 / 冻结 / 停下规矩；进度（「正在应用 3 / 7」）由会话那一层记、画在
+      胶囊下面。走完跳到下一条待处理的（一条都不剩才停在最后写成那一条的正式页面），**不留话**——跳过去那一下就是回音（作者 2026-09-28：
+      「全部完成就消失」；~~「一次同意：第 1–N 处里待处理的 K 条都写进了作品。」~~）；中途停下跳到停下的那一条，那一行换成停下那一句。
+    */
     const started = adoptInOrder(session.liveDeckFor, ids, ({ written, stop }) => {
-      setCheckAllRunning(false);
-      setCheckAllNote(
-        stop === null
-          ? `一次同意：${range}里待处理的 ${ids.length} 条都写进了作品。`
-          : batchStopNote({
-              lead: "一次同意停在",
-              verb: "采纳",
-              index: stop.index,
-              total: ids.length,
-              place: placeOf(ids[stop.index]),
-              why: stop.why,
-              done: written.length,
-            }),
+      if (stop === null) return;
+      session.setLiveBatchNote(
+        batchStopNote({
+          lead: "一次同意停在",
+          verb: "采纳",
+          index: stop.index,
+          total: ids.length,
+          place: placeOf(ids[stop.index]),
+          why: stop.why,
+          done: written.length,
+        }),
       );
     });
-    if (!started) {
-      setCheckAllRunning(false);
-      setCheckAllNote("一次同意没开始：这几条此刻采纳不了。");
-    }
+    if (!started) session.setLiveBatchNote("一次同意没开始：这几条此刻采纳不了。");
   };
 
   /*
@@ -265,13 +261,17 @@ export function LiveCapsule() {
           opened={opened}
           onOpen={(next) => {
             // 开了批阅框就收起 ✓✓ 那一句：两块摆在同一个地方。
-            if (next !== null) setCheckAllNote(null);
+            if (next !== null) session.setLiveBatchNote(null);
             setOpened(next);
           }}
           checkAll={{
             count: checkAllIds.length,
             title: checkAllTitle,
-            disabled: checkAllIds.length === 0 || checkAllRunning || (session.liveDeck?.busy ?? false),
+            disabled:
+              checkAllIds.length === 0 ||
+              applying !== null ||
+              (session.liveDeck?.busy ?? false) ||
+              (session.liveDeck?.working ?? null) !== null,
             onClick: checkAll,
           }}
         />
@@ -306,22 +306,43 @@ export function LiveCapsule() {
       </div>
       <DeckDialog deck={session.liveDeck} opened={opened} onClose={() => setOpened(null)} />
       {/* ✓✓ 那一句。拖动条开着时先让开（两块摆在同一个地方），拖动条收了再露出来。 */}
-      {checkAllNote !== null && !(scrubbable && scrub.open) && (
-        <div
-          data-live-check-all-note=""
-          className="flex w-[360px] max-w-full items-start gap-2 rounded-xl border border-[#dbd0c2] bg-white px-3 py-2 shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
-        >
-          <p className="min-w-0 flex-1 text-[12px] leading-5 text-[#5a5149]">{checkAllNote}</p>
-          <button
-            type="button"
-            aria-label="收起这句话"
-            onClick={() => setCheckAllNote(null)}
-            className="shrink-0 rounded-full px-1 text-[13px] leading-5 text-[#a0958a] transition-colors hover:text-[#5a5149]"
+      {/*
+        胶囊下面那一行（拖动条开着时先让开，两块摆在同一个地方）：一趟「一起采纳」正在走时是进度——转圈 + 「正在应用 3 / 7」（已经写成
+        几条 / 一共几条，每写成一条更新；作者 2026-09-28：「全部应用按钮，应该在loading动画（如胶囊下方出现一个正在应用的转圈icon）时显示
+        进度」）；停下时换成停下那一句；全部写成就什么都不留。
+      */}
+      {!(scrubbable && scrub.open) &&
+        (applying !== null ? (
+          <div
+            data-live-applying=""
+            role="status"
+            className="flex items-center gap-2 rounded-xl border border-[#dbd0c2] bg-white px-3 py-2 text-[12px] leading-5 text-[#5a5149] shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
           >
-            ×
-          </button>
-        </div>
-      )}
+            <span className="text-[13px] text-[#8b7a66]">
+              <Spinner />
+            </span>
+            <span data-live-applying-text="">
+              正在应用 {applying.done} / {applying.total}
+            </span>
+          </div>
+        ) : (
+          batchNote !== null && (
+            <div
+              data-live-check-all-note=""
+              className="flex w-[360px] max-w-full items-start gap-2 rounded-xl border border-[#dbd0c2] bg-white px-3 py-2 shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
+            >
+              <p className="min-w-0 flex-1 text-[12px] leading-5 text-[#5a5149]">{batchNote}</p>
+              <button
+                type="button"
+                aria-label="收起这句话"
+                onClick={() => session.setLiveBatchNote(null)}
+                className="shrink-0 rounded-full px-1 text-[13px] leading-5 text-[#a0958a] transition-colors hover:text-[#5a5149]"
+              >
+                ×
+              </button>
+            </div>
+          )
+        ))}
       {scrubbable && scrub.open && (
         <Scrubber
           at={nav.at}
@@ -719,12 +740,18 @@ function DeckButtons({
   checkAll: { count: number; title: string; disabled: boolean; onClick: () => void };
 }) {
   if (deck === null) return null;
-  const any = deck.adopt !== null || deck.reject !== null || deck.revise !== null || deck.undo !== null;
+  const any =
+    deck.adopt !== null || deck.reject !== null || deck.revise !== null || deck.undo !== null || deck.working !== null;
   /*
     光标停着的这一条自己没有可做的（已拒绝的那一条就是这样）时，前面还有待处理的，✓✓ 照样摆出来——它说的是「到这一条为止」，不是
     「这一条」。一条待处理的都没有，这一组就整个不画（一颗灰掉的 ✓✓ 独自站着，是一句没用的话）。
   */
   if (!any && checkAll.count === 0) return null;
+  /*
+    按下去到落定之间（`deck.working`：这一条正在采纳 / 放弃），那一颗转圈、其余几颗灰掉不能连点（作者 2026-09-28：「点击审批按钮应用时，
+    应该有加载动画」）；`busy` 是面板手上另有一件没完（撤回之类），同样都按不下去。
+  */
+  const locked = deck.busy || deck.working !== null;
   return (
     <span
       data-live-deck=""
@@ -732,8 +759,15 @@ function DeckButtons({
       aria-label="批阅这一条"
       className="flex shrink-0 items-center gap-0.5 border-l border-[#eee7de] pl-1.5"
     >
-      {deck.adopt !== null && (
-        <DeckButton label="应用" glyph="✓" disabled={deck.busy} onClick={deck.adopt} />
+      {/* 正在采纳的那一条（`working`）：「应用」照样摆着、转圈——写进作品那一拍它判不成「可应用」，入口是空的，按钮却不该跟着消失。 */}
+      {(deck.adopt !== null || deck.working === "adopt") && (
+        <DeckButton
+          label="应用"
+          glyph="✓"
+          disabled={locked}
+          loading={deck.working === "adopt"}
+          onClick={() => deck.adopt?.()}
+        />
       )}
       {/*
         紧跟在 ✓ 后面（光标停着的这一条已经有结论、没有 ✓ 时，它就排头一颗）。名字固定（「一次同意到这一条」），悬停提示说范围和
@@ -747,19 +781,25 @@ function DeckButtons({
         onClick={checkAll.onClick}
       />
       {/* 框开着时这一颗不画：框里那一颗「放弃」就是确认（同侧栏那张卡）。 */}
-      {deck.reject !== null && opened !== "reject" && (
-        <DeckButton label="放弃" glyph="✕" disabled={deck.busy} onClick={() => onOpen("reject")} />
+      {(deck.reject !== null || deck.working === "reject") && opened !== "reject" && (
+        <DeckButton
+          label="放弃"
+          glyph="✕"
+          disabled={locked}
+          loading={deck.working === "reject"}
+          onClick={() => onOpen("reject")}
+        />
       )}
       {deck.revise !== null && opened !== "revise" && (
         <DeckButton
           label="在此基础上修改"
           glyph="✎"
-          disabled={deck.busy}
+          disabled={locked}
           onClick={() => onOpen("revise")}
         />
       )}
       {deck.undo !== null && (
-        <DeckButton label="撤销" glyph="↶" disabled={deck.busy} onClick={deck.undo} />
+        <DeckButton label="撤销" glyph="↶" disabled={locked} onClick={deck.undo} />
       )}
     </span>
   );
@@ -770,6 +810,7 @@ function DeckButton({
   title = label,
   glyph,
   disabled,
+  loading = false,
   onClick,
 }: {
   label: string;
@@ -777,18 +818,22 @@ function DeckButton({
   title?: string;
   glyph: ReactNode;
   disabled: boolean;
+  /** 按下去到落定之间：图标换成转圈（`Spinner`，减少动态效果时是静态的「…」），`aria-busy`。 */
+  loading?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       aria-label={label}
+      aria-busy={loading ? true : undefined}
       title={title}
       disabled={disabled}
       onClick={onClick}
-      className="grid h-6 w-6 place-items-center rounded-full text-[13px] text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] disabled:opacity-40"
+      // 转圈的那一颗也按不下去，但不跟着淡下去：淡了转圈就看不清了。
+      className={`grid h-6 w-6 place-items-center rounded-full text-[13px] text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] ${loading ? "disabled:opacity-100" : "disabled:opacity-40"}`}
     >
-      {glyph}
+      {loading ? <Spinner /> : glyph}
     </button>
   );
 }

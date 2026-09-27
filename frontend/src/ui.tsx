@@ -175,6 +175,35 @@ const drawnGlyphs: Record<string, ReactNode> = {
   ),
 };
 
+/**
+ * 「正在做」那一颗转圈（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画」）：胶囊 / live 面板上按下去那一颗按钮、胶囊下面
+ * 「正在应用 3 / 7」那一行。描边、`currentColor`、`1em` 见方，粗细同 `aiWrite` 那支笔（1.4），缺一角的圆绕着转。
+ *
+ * **减少动态效果时不转**：系统设了 `prefers-reduced-motion`，转圈藏掉，换一个静态的「…」——有事在做这件事照样说得出来，只是不动。
+ * 两样都 `aria-hidden`：「正在做」由按钮上的 `aria-busy` / 那一行的文字说。
+ */
+export function Spinner() {
+  return (
+    <>
+      <svg
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.4"
+        strokeLinecap="round"
+        aria-hidden="true"
+        data-spinner=""
+        className="h-[1em] w-[1em] motion-safe:animate-spin motion-reduce:hidden"
+      >
+        <path d="M8 1.8a6.2 6.2 0 1 1-6.2 6.2" />
+      </svg>
+      <span aria-hidden="true" className="hidden motion-reduce:inline">
+        …
+      </span>
+    </>
+  );
+}
+
 export function Glyph({
   name,
   className = "",

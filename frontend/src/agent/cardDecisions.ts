@@ -23,8 +23,16 @@ export type CardDecision =
    *
    * live 面板的多选「✓」也走它（作者 2026-09-26：「可以多选后进行审核操作」）：`itemIds` 是选中的那几条、按提议次序。
    * 带 `onEnd` 时停下那句话不挂在卡上，交给调的人自己说（面板上那一句），写完 / 停下都回报一次。
+   *
+   * `onStep`：每写成一条（写进作品、记成已采纳）回报一次**一共写成了几条**——胶囊下面「正在应用 3 / 7」照它走（作者 2026-09-28：
+   * 「全部应用按钮，应该在loading动画……时显示进度」）。
    */
-  | { kind: "adoptTogether"; itemIds: readonly string[]; onEnd?: (end: TogetherEnd) => void };
+  | {
+      kind: "adoptTogether";
+      itemIds: readonly string[];
+      onEnd?: (end: TogetherEnd) => void;
+      onStep?: (written: number) => void;
+    };
 
 /**
  * 「一起采纳」走完或停下时交回的那一份。`written` 是真写进作品、记成已采纳的那几条（按次序）；`stop` 是停在
@@ -45,7 +53,11 @@ export type CardHands = {
   /** `null` = 上层没接「继续修改」这条路。 */
   revise: ((item: ChangeItemView, text: string, lead: string) => void) | null;
   undo: (item: ChangeItemView) => void;
-  adoptTogether: (itemIds: readonly string[], onEnd?: (end: TogetherEnd) => void) => void;
+  adoptTogether: (
+    itemIds: readonly string[],
+    onEnd?: (end: TogetherEnd) => void,
+    onStep?: (written: number) => void,
+  ) => void;
 };
 
 /**
@@ -74,7 +86,7 @@ export function decideCard(
       hands.undo(item);
       return;
     case "adoptTogether":
-      hands.adoptTogether(decision.itemIds, decision.onEnd);
+      hands.adoptTogether(decision.itemIds, decision.onEnd, decision.onStep);
       return;
   }
 }
@@ -90,14 +102,24 @@ export type LiveDeckHandle = {
   itemId: string;
   /** 面板正等着某一条的结果：这时不许再点第二下。 */
   busy: boolean;
+  /**
+   * **这一条**按下去到落定之间正在做的那一件：采纳（写进作品、记成已采纳）或者放弃（记成已拒绝）；没在做是 `null`。胶囊 / live 面板
+   * 上那一颗按钮照它变成加载态、其余几颗灰掉（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画」）。
+   *
+   * 和 `busy` 分开：`busy` 是「这个面板手上有一件没完」（不管是哪一条、哪一件），这一格说的是这一条、哪一颗。放弃那一路不占 `busy`
+   * （它只发一趟 PATCH、不走采纳链），只在这一格里。
+   */
+  working: "adopt" | "reject" | null;
   adopt: (() => void) | null;
   reject: ((note: string) => void) | null;
   revise: ((text: string) => void) | null;
   undo: (() => void) | null;
   /**
    * 按次序逐条采纳 `itemIds`（live 面板的多选「✓」）：就是「连同它依赖的那几条一起采纳」那一条通路（`adoptTogether`），同一套落定、
-   * 重判、冻结规矩，走完 / 停下回报 `onEnd`。登记它的那个面板手上有这一段对话的整份清单，所以随便哪一条的登记都能用。
-   * `null` = 那个面板没接这条路。
+   * 重判、冻结规矩，走完 / 停下回报 `onEnd`，每写成一条回报 `onStep`（一共写成了几条）。登记它的那个面板手上有这一段对话的整份
+   * 清单，所以随便哪一条的登记都能用。`null` = 那个面板没接这条路。
    */
-  adoptTogether: ((itemIds: readonly string[], onEnd: (end: TogetherEnd) => void) => void) | null;
+  adoptTogether:
+    | ((itemIds: readonly string[], onEnd: (end: TogetherEnd) => void, onStep?: (written: number) => void) => void)
+    | null;
 };

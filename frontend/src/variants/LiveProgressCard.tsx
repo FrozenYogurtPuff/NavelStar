@@ -5,7 +5,7 @@ import { RejectNote } from "../agent/RejectNote";
 import { kindBadges } from "../changeList";
 import { useSession, type LiveProgressRow } from "../session";
 import { STATUS_WORD, type CardStatus } from "../statusWords";
-import { DrawerCaret, Glyph } from "../ui";
+import { DrawerCaret, Glyph, Spinner } from "../ui";
 import { ReviseBox } from "./LiveCapsule";
 import { adoptInOrder, batchStopNote } from "./liveBatch";
 
@@ -168,11 +168,10 @@ function Progress({
     const ids = chosen;
     const end = ({ written, stop }: TogetherEnd) => {
       setRunning(false);
-      setBatchNote(
-        stop === null
-          ? `批量采纳：选中的 ${ids.length} 条都写进了作品。`
-          : stopped("采纳", stop.index, stop.why, written.length),
-      );
+      const note = stop === null ? `批量采纳：选中的 ${ids.length} 条都写进了作品。` : stopped("采纳", stop.index, stop.why, written.length);
+      setBatchNote(note);
+      // 进度画在胶囊下面（会话那一层，作者 2026-09-28）：停下时那一行换成停下那一句；写完不留话（跳到下一条待处理的就是回音）。
+      if (stop !== null) session.setLiveBatchNote(note);
     };
     setBatchNote(null);
     // 起跑走 `adoptInOrder`（胶囊上的 ✓✓ 走的也是它）：头一条那张卡登记的「一起采纳」。
@@ -219,7 +218,8 @@ function Progress({
     setBatchNote(`批量修改：选中的 ${ids.length} 条都发出去了，各自回完了。`);
   };
 
-  const busy = running || (deck?.busy ?? false);
+  // 按下去到落定之间（`deck.working`）三颗都按不下去，按的那一颗转圈（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画」）。
+  const busy = running || (deck?.busy ?? false) || (deck?.working ?? null) !== null;
   const none = chosen.length === 0;
   const can = selecting
     ? { adopt: !none && !running, reject: !none && !running, revise: !none && !running }
@@ -250,12 +250,14 @@ function Progress({
             label={selecting ? `应用${suffix}` : "应用"}
             glyph="✓"
             disabled={!can.adopt}
+            loading={!selecting && deck?.working === "adopt"}
             onClick={() => (selecting ? adoptChosen() : deck?.adopt?.())}
           />
           <PanelButton
             label={selecting ? `放弃${suffix}` : "放弃"}
             glyph="✕"
             disabled={!can.reject}
+            loading={!selecting && deck?.working === "reject"}
             onClick={() => setDialog(dialog === "reject" ? null : "reject")}
           />
           <PanelButton
@@ -391,23 +393,28 @@ function PanelButton({
   label,
   glyph,
   disabled,
+  loading = false,
   onClick,
 }: {
   label: string;
   glyph: string;
   disabled: boolean;
+  /** 按下去到落定之间：图标换成转圈（同胶囊那一颗，`Spinner`），`aria-busy`。 */
+  loading?: boolean;
   onClick: () => void;
 }) {
   return (
     <button
       type="button"
       aria-label={label}
+      aria-busy={loading ? true : undefined}
       title={label}
       disabled={disabled}
       onClick={onClick}
-      className="grid h-6 w-6 place-items-center rounded-full text-[13px] text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] disabled:opacity-35 disabled:hover:bg-transparent"
+      // 转圈的那一颗也按不下去，但不跟着淡下去（同胶囊那一颗）。
+      className={`grid h-6 w-6 place-items-center rounded-full text-[13px] text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] disabled:hover:bg-transparent ${loading ? "disabled:opacity-100" : "disabled:opacity-35"}`}
     >
-      {glyph}
+      {loading ? <Spinner /> : glyph}
     </button>
   );
 }
