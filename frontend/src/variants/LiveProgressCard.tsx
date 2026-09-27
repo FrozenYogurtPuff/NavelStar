@@ -218,11 +218,16 @@ function Progress({
     setBatchNote(`批量修改：选中的 ${ids.length} 条都发出去了，各自回完了。`);
   };
 
+  /*
+    一趟「一起采纳」正在走（这里的多选 ✓，或者胶囊上的 ✓✓——`session.liveApplying`）：全都按不下去。那条链跑在头一条那张卡的面板里，
+    光标这一条的入口常常是另一张卡登记的，它自己的 `busy` 不知道那边在跑，要在这里拦。
+  */
+  const batching = running || session.liveApplying !== null;
   // 按下去到落定之间（`deck.working`）三颗都按不下去，按的那一颗转圈（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画」）。
-  const busy = running || (deck?.busy ?? false) || (deck?.working ?? null) !== null;
+  const busy = batching || (deck?.busy ?? false) || (deck?.working ?? null) !== null;
   const none = chosen.length === 0;
   const can = selecting
-    ? { adopt: !none && !running, reject: !none && !running, revise: !none && !running }
+    ? { adopt: !none && !batching, reject: !none && !batching, revise: !none && !batching }
     : {
         adopt: deck?.adopt != null && !busy,
         reject: deck?.reject != null && !busy,

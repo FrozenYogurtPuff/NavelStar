@@ -258,6 +258,7 @@ export function LiveCapsule() {
         <VersionPicker />
         <DeckButtons
           deck={session.liveDeck}
+          applying={applying !== null}
           opened={opened}
           onOpen={(next) => {
             // 开了批阅框就收起 ✓✓ 那一句：两块摆在同一个地方。
@@ -729,11 +730,17 @@ type DeckOpened = "reject" | "revise" | null;
  */
 function DeckButtons({
   deck,
+  applying,
   opened,
   onOpen,
   checkAll,
 }: {
   deck: LiveDeckHandle | null;
+  /**
+   * 一趟「一起采纳」正在走（`session.liveApplying`，胶囊 ✓✓ 或面板多选 ✓）。那条链跑在头一条那张卡的面板里，光标这一条的入口常常是
+   * 另一张卡登记的，`deck.busy` 不知道那边在跑——不拦的话走着的时候 ✓ ✕ ✎ 还亮着、按得下去。
+   */
+  applying: boolean;
   opened: DeckOpened;
   onOpen: (next: DeckOpened) => void;
   /** ✓✓「一次同意到这一条」：范围、条数、提示都在胶囊那一层算好（见那一段），这里只摆。 */
@@ -749,9 +756,9 @@ function DeckButtons({
   if (!any && checkAll.count === 0) return null;
   /*
     按下去到落定之间（`deck.working`：这一条正在采纳 / 放弃），那一颗转圈、其余几颗灰掉不能连点（作者 2026-09-28：「点击审批按钮应用时，
-    应该有加载动画」）；`busy` 是面板手上另有一件没完（撤回之类），同样都按不下去。
+    应该有加载动画」）；`busy` 是面板手上另有一件没完（撤回之类）、`applying` 是一趟「一起采纳」正在走，同样都按不下去。
   */
-  const locked = deck.busy || deck.working !== null;
+  const locked = deck.busy || deck.working !== null || applying;
   return (
     <span
       data-live-deck=""
