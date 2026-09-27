@@ -274,6 +274,11 @@ describe("✓✓ / 批量的进度", () => {
     }
     // 走到第 3 条：「正在应用 3 / 7」，前三条记成已采纳，后面的还没动；光标没被拽走。
     expect(applying()).toBe("正在应用 3 / 7");
+    // 走着的时候胶囊和面板上的批阅按钮一颗都按不下去（光标这一条的入口是另一张卡登记的，它自己不知道那边在跑）。
+    expect(deckState(capsuleDeck()).enabled).toEqual([]);
+    expect(deckState(panelDeck()).enabled).not.toContain("应用");
+    expect(deckState(panelDeck()).enabled).not.toContain("放弃");
+    expect(deckState(panelDeck()).enabled).not.toContain("在此基础上修改");
     expect(statusOf(items).slice(0, 4)).toEqual(["a:adopted", "b:adopted", "c:adopted", "d:pending"]);
     expect(position()).toBe("7/8");
     for (const done of [4, 5, 6]) {
@@ -303,6 +308,7 @@ describe("✓✓ / 批量的进度", () => {
     fireEvent.click(within(panelDeck()).getByRole("button", { name: "应用选中的 3 条" }));
 
     await waitFor(() => expect(applying()).toBe("正在应用 0 / 3"));
+    expect(deckState(capsuleDeck()).enabled).toEqual([]);
     for (const done of [1, 2]) {
       await releaseOne(gate);
       await waitFor(() => expect(applying()).toBe(`正在应用 ${done} / 3`));

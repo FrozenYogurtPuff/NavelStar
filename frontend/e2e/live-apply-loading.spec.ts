@@ -64,6 +64,8 @@ type Seen = {
   progress: string[];
   /** 胶囊上那组批阅按钮带转圈时的样子：哪几颗转、哪几颗按得下去（去掉相邻重复）。 */
   decks: { busy: string[]; enabled: string[] }[];
+  /** 「正在应用」那一行在的时候，胶囊上那组批阅按钮里按得下去的那几颗（去掉相邻重复）。 */
+  batchEnabled: string[][];
   /** 转圈那一颗（`[data-spinner]`）和它旁边那个「…」此刻的计算样式（去重）。 */
   motion: { svg: string; animation: string; dots: string }[];
 };
@@ -71,7 +73,7 @@ type Seen = {
 /** 挂上记录器（见文件头）。之后每次 `seen` 取的是从挂上到此刻记下的全部。 */
 async function watch(page: Page) {
   await page.evaluate(() => {
-    const seen: Seen = { progress: [], decks: [], motion: [] };
+    const seen: Seen = { progress: [], decks: [], batchEnabled: [], motion: [] };
     (window as unknown as { __seen: Seen }).__seen = seen;
     const last = <T,>(list: T[]) => (list.length === 0 ? null : JSON.stringify(list[list.length - 1]));
     const look = () => {
@@ -83,6 +85,10 @@ async function watch(page: Page) {
       const deck = document.querySelector('[role="group"][aria-label="live mode 导航"] [role="group"][aria-label="批阅这一条"]');
       const buttons = deck === null ? [] : Array.from(deck.querySelectorAll("button"));
       const busy = buttons.filter((one) => one.getAttribute("aria-busy") === "true").map((one) => one.getAttribute("aria-label") ?? "");
+      if (line !== null) {
+        const enabled = buttons.filter((one) => !one.disabled).map((one) => one.getAttribute("aria-label") ?? "");
+        if (last(seen.batchEnabled) !== JSON.stringify(enabled)) seen.batchEnabled.push(enabled);
+      }
       if (busy.length > 0) {
         const state = { busy, enabled: buttons.filter((one) => !one.disabled).map((one) => one.getAttribute("aria-label") ?? "") };
         if (last(seen.decks) !== JSON.stringify(state)) seen.decks.push(state);
@@ -155,6 +161,8 @@ test("作者的路径：✓ 按下去那一颗转圈、别的按不下去，写�
   // 那一行一条一条往上走过：0 / 3 → 1 / 3 → 2 / 3（第 3 条写成那一下和「走完」是同一拍，直接收掉）。
   const batch = await seen(page);
   expect(batch.progress).toEqual(["正在应用 0 / 3", "正在应用 1 / 3", "正在应用 2 / 3"]);
+  // 走着的每一拍，胶囊上那组批阅按钮一颗都按不下去。
+  expect(batch.batchEnabled).toEqual([[]]);
 });
 
 test("减少动态效果（prefers-reduced-motion）：转圈不转、藏掉，换成静态的「…」；✓✓ 的进度照样一条条走", async ({ page, world }) => {
