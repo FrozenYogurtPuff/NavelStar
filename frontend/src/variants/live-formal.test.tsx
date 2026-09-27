@@ -308,6 +308,35 @@ describe("live mode · 批阅完跳下一条待处理的；一条都不剩才停
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
   });
 
+  it("最后一条待处理的按完 ✓ 马上退回一条已处理的：写成之后不把作者拽去那一条的正式页面", async () => {
+    /*
+      走开检查（`afterDecision` 的 `cursorAt`）真正独自起作用的就是这一种：光标挪去的那一条**不是待处理的**，「光标那一条还待处理就
+      不动」那一道挡不住；一条都不剩了，写成之后本该切到正式页面——作者已经走开了，就不切。上一条（走到一条待处理的上）两道都挡，
+      拆掉这一道看不出来。
+    */
+    const items = three();
+    stub(items);
+    const session = open();
+    await enter(3);
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("2/3"));
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("3/3"));
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
+
+    // 第 3 处是最后一条待处理的：按 ✓，同一拍退回已采纳的第 2 处。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    expect(position()).toBe("2/3");
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "c:adopted"]));
+    await waitFor(() => expect(panel().querySelectorAll('[data-live-queue-status="adopted"]')).toHaveLength(3));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(position()).toBe("2/3");
+    expect(session().liveFormalPlace).toBeNull();
+    expect(session().liveTarget?.itemId).toBe("b");
+  });
+
   it("面板上的 ✓ 一样（同一个入口）：跳到下一条；最后一条停在正式页面；正式页面上作者一改字，落点那一层撤掉", async () => {
     const items = three();
     stub(items);
