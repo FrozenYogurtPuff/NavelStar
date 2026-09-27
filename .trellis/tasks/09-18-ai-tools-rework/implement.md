@@ -1862,3 +1862,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-27 晚续 · `fa1b90c`（fe-queue-order 4830252 / 2278cd6 cherry-pick 到 b58e02d）：live 队列（胶囊 i/N、拖动条、右侧面板列表、多选批量次序）照协作栏卡片从上往下的先后（CollabRound 的 `cardOrderOf` 上报、`proposalsInCardOrder` 排；合成一行整串摆第一条位置）；集内缺一条卡片先后就整集退回 position。
   真书副本真浏览器：改前第 1 处「立人设」、「铺垫：教室里的战力争论」第 5；改后第 1 处就是它，38 张卡与队列同序。边界：刷新后协作栏没挂出来时还拿不到卡片先后，退回 position（be-seq 之后新轮次 position 本就等于输出顺序）。
   门槛 pytest 1658 / verify 4217 / e2e 77 —— GATE=PASS；fe 6 刀全红；CONTROL 重打「集内改回按 position」红 4。
+- 09-27 夜 · `5cc32f5`（fe-check-all 四笔，从 2acc41a 快进）：作者「胶囊上 ✓ 后面再加一个 重叠的 ✓ icon按钮…表示从开始到现在的都一次性同意。同时显示已同意的条目时…整个badge变绿」。
+  ✓✓（画出来的两勾）：第 1 处到当前处里待处理的按队列先后走 `adoptInOrder`（同面板多选 ✓），停下句共用 `batchStopNote`，走完切到最后写成的；K=0 灰；停在已拒绝条目时前面还有待处理照样摆。
+  停在已采纳条目：整枚用完成配色（`CAPSULE_DONE_BODY_CLASS`），不摆「已应用」小签；退出钮只在全部处理完时实心；已拒绝 / 失败照旧（白底 + 米色「已拒绝」小签，待作者定要不要改）。
+  门槛 pytest 1658 / verify 4222 / e2e 77 —— GATE=PASS；fe 11 刀全红；CONTROL 重打「✓✓ 只同意当前一条」红 2。
