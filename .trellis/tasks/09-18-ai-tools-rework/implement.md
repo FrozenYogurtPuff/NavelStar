@@ -1859,3 +1859,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - `937da1f`（be-seq，从 844d6e2 快进）：14 个 propose_* 注册 `sequential=True`（pydantic-ai 2.34：栅栏语义，只读工具段内仍并行），position = 输出顺序；写锁留作第二道防线。
   门槛 pytest 1658 / verify 4209 / e2e 77 —— GATE=PASS；CONTROL 重打「拿掉 sequential」红 2。等空闲 2 分钟后快进，8000 重载。
 - 前端 fe-queue-order（live 队列照卡片列表的先后）在收尾，老数据那一轮靠它立刻对。
+- 09-27 晚续 · `fa1b90c`（fe-queue-order 4830252 / 2278cd6 cherry-pick 到 b58e02d）：live 队列（胶囊 i/N、拖动条、右侧面板列表、多选批量次序）照协作栏卡片从上往下的先后（CollabRound 的 `cardOrderOf` 上报、`proposalsInCardOrder` 排；合成一行整串摆第一条位置）；集内缺一条卡片先后就整集退回 position。
+  真书副本真浏览器：改前第 1 处「立人设」、「铺垫：教室里的战力争论」第 5；改后第 1 处就是它，38 张卡与队列同序。边界：刷新后协作栏没挂出来时还拿不到卡片先后，退回 position（be-seq 之后新轮次 position 本就等于输出顺序）。
+  门槛 pytest 1658 / verify 4217 / e2e 77 —— GATE=PASS；fe 6 刀全红；CONTROL 重打「集内改回按 position」红 4。
