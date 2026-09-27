@@ -239,7 +239,10 @@ test("胶囊上放弃：同一个理由框，写的那句跟着送出去；跳�
   await expect(capsule.locator("span.tabular-nums")).toHaveText("2/3", { timeout: 15_000 });
   await capsule.getByRole("button", { name: "上一处" }).click();
   await expect(capsule.locator("span.tabular-nums")).toHaveText("1/3");
-  await expect(capsule.getByText("已拒绝")).toBeVisible();
+  // 已拒绝：整枚淡红、读屏说「已拒绝」（~~胶囊上一颗「已拒绝」小签~~，作者 2026-09-27：「不再显示状态小签」）。
+  await expect(capsule).toHaveAttribute("data-live-tone", "rejected");
+  await expect(capsule.locator("[data-live-status]")).toHaveText("已拒绝");
+  await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
   await expect(page.getByLabel("正文预览")).toHaveCount(0);
 });
 

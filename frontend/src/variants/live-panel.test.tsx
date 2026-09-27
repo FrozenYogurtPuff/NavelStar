@@ -239,7 +239,9 @@ describe("live mode 进度面板", () => {
     expect(rows()[1].querySelector("[data-live-queue-status]")?.getAttribute("data-live-queue-status")).toBe("failed");
     expect(rows()[1]).toHaveAccessibleName("第3章 青绫纸 · 失败");
     fireEvent.click(rows()[1]);
-    expect(capsule()?.querySelector("[data-live-note]")?.textContent).toBe("失败");
+    // 读屏说「失败」（~~胶囊上一颗「失败」小签~~，作者 09-27：不再显示状态小签，状态由整枚胶囊的配色说）。
+    expect(capsule()?.querySelector("[data-live-status]")?.textContent).toBe("失败");
+    expect(capsule()?.querySelector("[data-live-note]")).toBeNull();
   });
 
   it("没有待处理的（唯一那一条用不上）：「没有待处理的提议」，不摆按钮", async () => {

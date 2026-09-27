@@ -328,10 +328,11 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(within(sidebar()).getByText("放弃理由：太直白了")).toBeInTheDocument();
     // 记下之后跳到下一条待处理的（作者 2026-09-27，同 ✓）。~~留在 1/3~~。
     await waitFor(() => expect(position()).toBe("2/3"));
-    // 那一条留在原位（总数不变）：退回去看，它标着「已拒绝」、不画不锁。
+    // 那一条留在原位（总数不变）：退回去看，它是已拒绝的（胶囊整枚淡红、读屏说「已拒绝」，~~标一颗「已拒绝」小签~~，作者 09-27）、不画不锁。
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     expect(position()).toBe("1/3");
-    expect(within(capsule()).getByText("已拒绝")).toBeInTheDocument();
+    expect(capsule()).toHaveAttribute("data-live-tone", "rejected");
+    expect(capsule().querySelector("[data-live-status]")?.textContent).toBe("已拒绝");
     expect(screen.queryByLabelText("正文预览")).toBeNull();
     expect(session().liveLocked).toBe(false);
   });
@@ -660,7 +661,9 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
     // 位置照旧（它还在这一次的队列里，总数不变），画不出来、不锁。
     expect(position()).toBe("2/2");
-    expect(capsule().querySelector("[data-live-note]")?.textContent).toBe("失败");
+    // 读屏说「失败」（~~胶囊上一颗「失败」小签~~，作者 09-27：不再显示状态小签）；两条都有了结论，胶囊是全部处理完那一套。
+    expect(capsule().querySelector("[data-live-status]")?.textContent).toBe("失败");
+    expect(capsule().querySelector("[data-live-note]")).toBeNull();
     expect(within(capsule()).queryByText(/在侧栏里看/)).toBeNull();
     expect(session().liveTarget).toBeNull();
     expect(session().liveLocked).toBe(false);

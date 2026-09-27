@@ -145,7 +145,7 @@ import {
 import {
   liveAllHandled,
   liveCursor,
-  liveCursorAdopted,
+  liveCursorStatus,
   liveNextPending,
   liveFaint,
   liveInit,
@@ -365,10 +365,11 @@ export type Session = {
      */
     done: boolean;
     /**
-     * 光标停着的那一处已采纳（`liveCursorAdopted`）：胶囊整枚换成完成配色，不另摆「已应用」小签（作者 2026-09-27：「显示已同意的条目时
-     * badge不是添加一个新的「已应用的小气泡」，而是整个badge变绿」）。退出钮变实心绿只看 `done`。
+     * 光标停着的那一处的状态（`liveCursorStatus`），没有光标是 `null`。胶囊按它整枚换色、不摆状态小签（作者 2026-09-27：「显示已同意的
+     * 条目时badge不是添加一个新的「已应用的小气泡」，而是整个badge变绿」「已拒绝的也是显示成淡红色的，失效显示成淡灰色的，不再显示状态
+     * 小签」）。~~`adopted: boolean`~~——只认已采纳那一版，下午扩成四种。退出钮变实心绿只看 `done`。
      */
-    adopted: boolean;
+    status: CardStatus | null;
   } | null;
   /**
    * 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。
@@ -2365,7 +2366,7 @@ function SessionState({
     const position = livePosition(live);
     return position === null
       ? null
-      : { ...position, unseen: liveUnseenCount(live), note: liveNote(live), done: liveAllHandled(live), adopted: liveCursorAdopted(live) };
+      : { ...position, unseen: liveUnseenCount(live), note: liveNote(live), done: liveAllHandled(live), status: liveCursorStatus(live) };
   }, [live]);
   /*
     live 面板那张紧凑列表（作者 2026-09-23 P4）。**和胶囊同一个条件**（`liveActive` 且有 `liveNav`）才有；一格一行，状态走

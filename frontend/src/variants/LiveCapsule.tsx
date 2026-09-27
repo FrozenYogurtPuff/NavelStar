@@ -5,9 +5,12 @@ import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
 import { Glyph } from "../ui";
 import { adoptInOrder, batchStopNote } from "./liveBatch";
+import type { CardStatus } from "../statusWords";
 import {
   CAPSULE_BODY_CLASS,
   CAPSULE_DONE_BODY_CLASS,
+  CAPSULE_FAILED_BODY_CLASS,
+  CAPSULE_REJECTED_BODY_CLASS,
   capsuleShellClass,
   EXIT_BUTTON_CLASS,
   EXIT_BUTTON_DONE_CLASS,
@@ -130,6 +133,7 @@ export function LiveCapsule() {
   if (!session.liveActive || nav === null) return null;
   // 只有一条不出拖动条：没得拖。批阅框开着时也不出——它和框摆在同一块地方。
   const scrubbable = nav.total > 1 && opened === null;
+  const tone = capsuleTone(nav.done, nav.status);
 
   /*
     ✓✓「一次同意到这一条」（作者 2026-09-27：「✓ 后面再加一个 重叠的 ✓ icon按钮……表示从开始到现在的都一次性同意」）：队列里第 1 处
@@ -199,14 +203,16 @@ export function LiveCapsule() {
         */
         data-live-done={nav.done ? "" : undefined}
         /*
-          光标停着的那一条已采纳：同一套完成配色（作者 2026-09-27：「显示已同意的条目时badge不是添加一个新的「已应用的小气泡」，而是
-          整个badge变绿，就像全局完成时候的那个badge背景变绿一样」），不另摆「已应用」小签（`liveNote` 对它回 `null`）。退出钮不跟着变
-          ——它变实心绿只在全部处理完时（下面）。
+          **按光标停着的那一条的状态整枚换色，不摆状态小签**（作者 2026-09-27：「显示已同意的条目时badge不是添加一个新的「已应用的小
+          气泡」，而是整个badge变绿，就像全局完成时候的那个badge背景变绿一样」「已拒绝的也是显示成淡红色的，失效显示成淡灰色的，不再显示
+          状态小签」）：已采纳完成绿、已拒绝淡红、失效淡灰、待处理平常白；全部处理完时一律完成那一套（「可以结束了」优先）。退出钮只在全部
+          处理完时变实心。哪一种配色见 `capsuleTone`，颜色见 `liveCapsuleLayout.ts`。
         */
-        data-live-adopted={nav.adopted ? "" : undefined}
+        data-live-adopted={nav.status === "adopted" ? "" : undefined}
+        data-live-tone={tone}
         role="group"
         aria-label="live mode 导航"
-        className={nav.done || nav.adopted ? CAPSULE_DONE_BODY_CLASS : CAPSULE_BODY_CLASS}
+        className={TONE_CLASS[tone]}
       >
         {/*
           **这一格永不折行、也不许被压窄**（`shrink-0 whitespace-nowrap`）。这条口径是
@@ -244,18 +250,11 @@ export function LiveCapsule() {
         </span>
         <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
         {/*
-          光标停着的那一处要说的一句：已拒绝 / 已撤回 / 失败（~~在侧栏里看~~，作者 2026-09-24）。**待处理而且画得
-          出来的不说**（`liveNote` 回 `null`）。~~已应用的画得出来也说：淡一档那一份本身不说「这是
-          已经采纳了的」（作者 2026-09-23：「表示已被应用」）~~——作者 2026-09-27 改成整枚胶囊变绿（`nav.adopted`，见上），不再摆这颗小签。
+          ~~光标停着的那一处要说的一句，摆成一颗小签（`data-live-note`）：已应用 / 已拒绝 / 失败~~——作者 2026-09-27：「不再显示状态小签」，
+          状态由整枚胶囊的配色说（见上）。**读屏照样要知道**：那个词留成一段看不见的文字（`sr-only`），读屏读得到、屏幕上不占位。
         */}
         {nav.note !== null && (
-          <span
-            data-live-note=""
-            // 全部处理完那一枚是淡绿底：这颗小签的米色压在上面发灰，换成白底（只换底色，大小不动）。
-            className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] text-[#7c6f63] ${
-              nav.done || nav.adopted ? "bg-white/80" : "bg-[#f2eee8]"
-            }`}
-          >
+          <span data-live-status="" className="sr-only">
             {nav.note}
           </span>
         )}
@@ -334,6 +333,39 @@ export function LiveCapsule() {
     </div>
   );
 }
+
+/** 胶囊整枚用哪一套配色。 */
+export type CapsuleTone = "plain" | "done" | "adopted" | "rejected" | "failed";
+
+/**
+ * 按光标停着的那一条的状态挑配色（作者 2026-09-27，见胶囊本体那一段）：**全部处理完优先**（「可以结束了」）；已采纳完成绿（同一套
+ * 常量）；已拒绝淡红；失败，以及被顶掉 / 过期 / 旧的撤回这几档「这一条用不上了」，淡灰；待处理、没有光标，平常白。
+ */
+export function capsuleTone(done: boolean, status: CardStatus | null): CapsuleTone {
+  if (done) return "done";
+  switch (status) {
+    case "adopted":
+      return "adopted";
+    case "rejected":
+      return "rejected";
+    case "failed":
+    case "superseded":
+    case "stale":
+    case "reverted":
+      return "failed";
+    default:
+      return "plain";
+  }
+}
+
+/** 每一套配色对应的那一串类（都在 `liveCapsuleLayout.ts`，只差颜色那几格）。已采纳和全部处理完是同一套绿。 */
+const TONE_CLASS: Record<CapsuleTone, string> = {
+  plain: CAPSULE_BODY_CLASS,
+  done: CAPSULE_DONE_BODY_CLASS,
+  adopted: CAPSULE_DONE_BODY_CLASS,
+  rejected: CAPSULE_REJECTED_BODY_CLASS,
+  failed: CAPSULE_FAILED_BODY_CLASS,
+};
 
 /** 鼠标离开计数和拖动条之后，隔这么久才收起（在两者之间挪过去那一下不收）。 */
 export const SCRUB_CLOSE_MS = 250;

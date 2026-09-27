@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   liveAllHandled,
   liveCursor,
-  liveCursorAdopted,
+  liveCursorStatus,
   liveFaint,
   liveInit,
   liveNextPending,
@@ -238,7 +238,7 @@ describe("live mode · 同一条提议又更新了", () => {
  * 光标跳走」那一版的规矩，下面四条原来钉的就是它。
  */
 describe("live mode · 作者应用 / 放弃了这一条：留在原位", () => {
-  it("应用之后停在原处：总数不变、不往下跳；胶囊整枚变绿（`liveCursorAdopted`），~~说「已应用」~~不再摆那颗小签", () => {
+  it("应用之后停在原处（状态机这一层不跳，跳是会话那一层批阅之后的事）：总数不变；光标那一条的状态是已采纳（胶囊整枚变绿），那个词只留给读屏", () => {
     const { state, effects } = drive([
       proposed("a", t0),
       proposed("b", t0 + 100),
@@ -249,18 +249,20 @@ describe("live mode · 作者应用 / 放弃了这一条：留在原位", () => 
     expect(revealed(effects)).toEqual(["a"]);
     expect(liveCursor(state)?.itemId).toBe("a");
     expect(livePosition(state)).toEqual({ at: 1, total: 2 });
-    // 作者 2026-09-27：「显示已同意的条目时badge不是添加一个新的「已应用的小气泡」，而是整个badge变绿」。
-    expect(liveNote(state)).toBeNull();
-    expect(liveCursorAdopted(state)).toBe(true);
+    // 作者 2026-09-27：「显示已同意的条目时badge不是添加一个新的「已应用的小气泡」，而是整个badge变绿」——配色看 `liveCursorStatus`，
+    // 那个词（`liveNote`）只留给读屏。
+    expect(liveCursorStatus(state)).toBe("adopted");
+    expect(liveNote(state)).toBe("已应用");
   });
 
-  it("停在已拒绝的那一条：照旧说「已拒绝」、不算「停在已采纳的上」；停在待处理的：两样都没有", () => {
+  it("停在已拒绝的：状态是已拒绝、读屏说「已拒绝」；停在待处理的：状态待处理、什么都不说；没有光标：null", () => {
     const rejected = drive([proposed("a", t0), decided("a", t0 + 500, "rejected")]);
+    expect(liveCursorStatus(rejected.state)).toBe("rejected");
     expect(liveNote(rejected.state)).toBe("已拒绝");
-    expect(liveCursorAdopted(rejected.state)).toBe(false);
     const pending = drive([proposed("a", t0)]);
+    expect(liveCursorStatus(pending.state)).toBe("pending");
     expect(liveNote(pending.state)).toBeNull();
-    expect(liveCursorAdopted(pending.state)).toBe(false);
+    expect(liveCursorStatus(liveInit<Spot>(true))).toBeNull();
   });
 
   it("已应用、画得出来的那一份：原位画淡一档，照样锁住作品", () => {

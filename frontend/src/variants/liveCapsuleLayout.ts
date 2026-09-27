@@ -91,7 +91,7 @@ export const CAPSULE_BODY_CLASS =
 
 /**
  * 「全部处理完」那一枚（作者 2026-09-27：「live mode 全部完成后，胶囊颜色可以变绿色表示已经可以结束」；判据是会话的
- * `liveNav.done`）。**停在一条已采纳的条目上时也用这一套**（`liveNav.adopted`，作者 2026-09-27：「显示已同意的条目时badge不是添加一个
+ * `liveNav.done`）。**停在一条已采纳的条目上时也用这一套**（`liveNav.status` 是已采纳，作者 2026-09-27：「显示已同意的条目时badge不是添加一个
  * 新的「已应用的小气泡」，而是整个badge变绿，就像全局完成时候的那个badge背景变绿一样」）——同一组常量，不另起一套；那时退出钮照旧
  * 平常样子（`EXIT_BUTTON_DONE_CLASS` 只给全部处理完）。
  *
@@ -111,6 +111,33 @@ export const CAPSULE_BODY_CLASS =
  */
 export const CAPSULE_DONE_BODY_CLASS =
   "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#b7d9bf] bg-[#eef7f0] px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(47,107,65,0.2)] transition-colors duration-300 motion-reduce:transition-none";
+
+/**
+ * 停在一条**已拒绝**的条目上（还没全部处理完）：整枚淡红（作者 2026-09-27：「已拒绝的也是显示成淡红色的，失效显示成淡灰色的，不再显示
+ * 状态小签」）。和正文 diff 的删除色同一色系（`diff.ts` 的 `markClass("removed")`：底 `#f6e0e0`、字 `#9c4c4c`），比删除那一档更淡，
+ * 读成「这一条放弃了」，不是警告。形同 `CAPSULE_BODY_CLASS`，只换颜色那三格：
+ *
+ * | 格 | 取值 |
+ * |---|---|
+ * | 底 | `#fbf2f2`（删除底 `#f6e0e0` 再淡一档） |
+ * | 描边 | `#e9c9c9` |
+ * | 投影 | `rgba(156,76,76,0.16)`（删除字色 `#9c4c4c` 那一色） |
+ */
+export const CAPSULE_REJECTED_BODY_CLASS =
+  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#e9c9c9] bg-[#fbf2f2] px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(156,76,76,0.16)] transition-colors duration-300 motion-reduce:transition-none";
+
+/**
+ * 停在一条**失效**的条目上（失败：定位不住 / 目标没了；另外被顶掉、过期、旧的撤回那几档也归这一套）：整枚淡灰（作者 2026-09-27，同上）。
+ * 灰取纸面那一路的暖灰，和胶囊平常的暖白、米色描边一家，不用冷灰：
+ *
+ * | 格 | 取值 |
+ * |---|---|
+ * | 底 | `#f2f1ef` |
+ * | 描边 | `#d8d3cc` |
+ * | 投影 | `rgba(73,58,43,0.12)`（平常那一份 0.18 的投影再淡一档） |
+ */
+export const CAPSULE_FAILED_BODY_CLASS =
+  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#d8d3cc] bg-[#f2f1ef] px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(73,58,43,0.12)] transition-colors duration-300 motion-reduce:transition-none";
 
 /**
  * 「退出 live mode」那一颗。平常是次级动作（浅底 + 描边，见 `LiveCapsule.tsx` 那一颗上的注释）；**全部处理完之后它就是作者下一步

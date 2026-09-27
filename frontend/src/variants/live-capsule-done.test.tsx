@@ -7,6 +7,7 @@ import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import {
   CAPSULE_BODY_CLASS,
   CAPSULE_DONE_BODY_CLASS,
+  CAPSULE_REJECTED_BODY_CLASS,
   EXIT_BUTTON_CLASS,
   EXIT_BUTTON_DONE_CLASS,
 } from "./liveCapsuleLayout";
@@ -154,8 +155,9 @@ function expectAdoptedHere() {
   expect(done()).toBe(false);
   expect(capsule()).toHaveAttribute("data-live-adopted", "");
   expect(capsule().className).toBe(CAPSULE_DONE_BODY_CLASS);
-  expect(within(capsule()).queryByText("已应用")).toBeNull();
+  // 没有「已应用」那颗小签；那个词只留给读屏（屏幕上看不见的那一段，作者 09-27 下午：状态由配色说）。
   expect(capsule().querySelector("[data-live-note]")).toBeNull();
+  expect(capsule().querySelector("[data-live-status]")?.textContent).toBe("已应用");
   expect(exitButton().className).toBe(EXIT_BUTTON_CLASS);
 }
 
@@ -207,7 +209,7 @@ describe("live 胶囊 · 全部处理完变绿（作者 09-27）", () => {
 });
 
 describe("live 胶囊 · 停在已同意的条目上整枚变绿（作者 09-27）", () => {
-  it("停在已采纳的：完成配色、没有「已应用」小签、退出钮照旧；挪到待处理的：回到平常；停在已拒绝的：「已拒绝」小签还在、不变绿", async () => {
+  it("停在已采纳的：完成配色、没有「已应用」小签、退出钮照旧；挪到待处理的：回到平常；停在已拒绝的：淡红、没有小签（~~「已拒绝」小签还在、不变绿~~，作者 09-27 下午改）", async () => {
     stub(three());
     open();
     await enter(3);
@@ -231,8 +233,12 @@ describe("live 胶囊 · 停在已同意的条目上整枚变绿（作者 09-27�
     fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
     await waitFor(() => expect(position()).toBe("3/3"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
-    await waitFor(() => expect(capsule().querySelector("[data-live-note]")?.textContent).toBe("已拒绝"));
-    expectOrdinary();
+    // ~~「已拒绝」小签还在、不变绿~~：作者 2026-09-27 下午——「已拒绝的也是显示成淡红色的……不再显示状态小签」。
+    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-tone", "rejected"));
+    expect(capsule().className).toBe(CAPSULE_REJECTED_BODY_CLASS);
+    expect(capsule().querySelector("[data-live-note]")).toBeNull();
+    expect(capsule().querySelector("[data-live-status]")?.textContent).toBe("已拒绝");
+    expect(exitButton().className).toBe(EXIT_BUTTON_CLASS);
 
     // 退回第 1 处：又是完成配色。
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
