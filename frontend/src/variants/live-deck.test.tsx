@@ -239,7 +239,8 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     await act(async () => undefined);
     // 变异点：应用之后离队 / 总数减一——这里会是 2/2 或者光标跳走。
     expect(position()).toBe("2/3");
-    expect(within(capsule()).getByText("已应用")).toBeInTheDocument();
+    // ~~胶囊上说「已应用」~~：作者 2026-09-27 改成整枚胶囊变绿、不摆那颗小签（`data-live-adopted`，见 `live-capsule-done.test.tsx`）。
+    expect(capsule()).toHaveAttribute("data-live-adopted", "");
     /*
       ~~正文上方那一句换成「这一条已经采纳了」、画它自己记下的前后两版（淡一档）、照样锁着~~——作者 2026-09-26：「live mode中点击✓后，
       应该将当前页切换到最近审批确认的这个条目的正式页面」。胶囊上 ✓ 写成之后，主界面是**正式页面**：真的编辑器、改完之后的字、
@@ -290,7 +291,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(pendingHeads()[2]);
     await waitFor(() => expect(position()).toBe("3/3"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-adopted", ""));
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     expect(position()).toBe("2/3");
@@ -371,7 +372,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-adopted", ""));
     expect(position()).toBe("1/3");
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "退出 live mode" }));
@@ -394,7 +395,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     if (card === null) throw new Error("那一条的卡不在 li 里");
     fireEvent.click(within(card).getByRole("button", { name: "应用" }));
 
-    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-adopted", ""));
     expect(position()).toBe("2/3");
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
       expect.anything(),
@@ -558,7 +559,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     );
     expect(wrote, "正文没写进去").toBeGreaterThan(-1);
     expect(wrote).toBeLessThan(recorded);
-    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-adopted", ""));
     expect(position()).toBe("2/3");
 
     // 切回「回复」：那张卡是已采纳。
@@ -629,7 +630,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(settled);
     await act(async () => undefined);
     expect(position()).toBe("1/2");
-    expect(within(capsule()).queryByText("已应用")).toBeNull();
+    expect(capsule()).not.toHaveAttribute("data-live-adopted");
   });
 
   /*
@@ -649,7 +650,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/2"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(within(capsule()).getByText("已应用")).toBeInTheDocument());
+    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-adopted", ""));
     await waitFor(() =>
       expect(
         sidebar().querySelector('[data-proposed-item-id="x"] li[data-fold-block]'),

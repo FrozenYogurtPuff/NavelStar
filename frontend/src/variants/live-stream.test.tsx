@@ -115,15 +115,16 @@ function arriveAndLocate(one: ChangeItemView, rank = 0) {
 }
 
 /**
- * 胶囊上那三个数。那一句说明（`note`）另有断言，这里剥掉，免得每一条都得写一遍 `null`；「全部处理完」（`done`，作者 09-27）同理，
- * 它的判据在 `liveMode.test.ts` 的「全部处理完」那一组和 `live-capsule-done.test.tsx`。
+ * 胶囊上那三个数。那一句说明（`note`）另有断言，这里剥掉，免得每一条都得写一遍 `null`；「全部处理完」（`done`，作者 09-27）、「停在已采纳的
+ * 条目上」（`adopted`，同日）同理，它们的判据在 `liveMode.test.ts` 和 `live-capsule-done.test.tsx`。
  */
 const nav = () => {
   const held = session().liveNav;
   if (held === null) return null;
-  const { note, done, ...numbers } = held;
+  const { note, done, adopted, ...numbers } = held;
   void note;
   void done;
+  void adopted;
   return numbers;
 };
 const showingId = () => session().liveTarget?.itemId ?? null;

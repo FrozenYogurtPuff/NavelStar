@@ -49,6 +49,11 @@ function rewrite(id: string, position: number, anchor: string, text: string): Ch
   };
 }
 
+/** 一轮三条，互不重叠：第 3 条留着待处理，好让「停在已拒绝的那一条」时还没全部处理完。 */
+function three(): ChangeItemView[] {
+  return [...two(), rewrite("c", 2, "远处隐约的铜铃声", "远处隐隐的铜铃")];
+}
+
 /** 一轮两条，互不重叠。 */
 function two(): ChangeItemView[] {
   return [
@@ -136,7 +141,21 @@ async function enter(n: number) {
 /** 平常那一枚：没有「完成」记号，胶囊和退出钮都是平常那一份类。 */
 function expectOrdinary() {
   expect(done()).toBe(false);
+  expect(capsule()).not.toHaveAttribute("data-live-adopted");
   expect(capsule().className).toBe(CAPSULE_BODY_CLASS);
+  expect(exitButton().className).toBe(EXIT_BUTTON_CLASS);
+}
+
+/**
+ * 停在一条已采纳的条目上（还没全部处理完）：整枚胶囊是完成那一套配色、没有「已应用」那颗小签；退出钮照旧平常样子（作者 2026-09-27：
+ * 「显示已同意的条目时badge不是添加一个新的「已应用的小气泡」，而是整个badge变绿，就像全局完成时候的那个badge背景变绿一样」）。
+ */
+function expectAdoptedHere() {
+  expect(done()).toBe(false);
+  expect(capsule()).toHaveAttribute("data-live-adopted", "");
+  expect(capsule().className).toBe(CAPSULE_DONE_BODY_CLASS);
+  expect(within(capsule()).queryByText("已应用")).toBeNull();
+  expect(capsule().querySelector("[data-live-note]")).toBeNull();
   expect(exitButton().className).toBe(EXIT_BUTTON_CLASS);
 }
 
@@ -149,14 +168,15 @@ describe("live 胶囊 · 全部处理完变绿（作者 09-27）", () => {
     await enter(2);
     expectOrdinary();
 
-    // 第 1 处：应用。还剩第 2 处待处理——不算完。
+    // 第 1 处：应用。还剩第 2 处待处理——不算完；但光标停在这一条已采纳的上面，整枚是完成配色、退出钮照旧（作者 09-27，见下一组）。
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeInTheDocument());
-    expectOrdinary();
+    expectAdoptedHere();
 
-    // 第 2 处：放弃（理由框空着直接放弃）。这是最后一条待处理的。
+    // 第 2 处（待处理）：平常样子。然后放弃（理由框空着直接放弃）——这是最后一条待处理的。
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
     await waitFor(() => expect(position()).toBe("2/2"));
+    expectOrdinary();
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "放弃" })).toBeEnabled());
     fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
     const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
@@ -169,12 +189,45 @@ describe("live 胶囊 · 全部处理完变绿（作者 09-27）", () => {
     // 和 live 面板「待处理 X」同一个口径：这时候面板上那个数是 0。
     expect(within(panel()).getByText(/待处理\s*0/)).toBeInTheDocument();
 
-    // 退回第 1 处、撤销：它回到待处理，胶囊回到平常样子。
+    // 退回第 1 处（已采纳、全部处理完）：照「全部处理完」那一套，退出钮实心。
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("1/2"));
+    expect(capsule().className).toBe(CAPSULE_DONE_BODY_CLASS);
+    expect(exitButton().className).toBe(EXIT_BUTTON_DONE_CLASS);
+    // 撤销：它回到待处理，胶囊回到平常样子。
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeEnabled());
     fireEvent.click(within(capsule()).getByRole("button", { name: "撤销" }));
     await waitFor(() => expect(done()).toBe(false));
     expectOrdinary();
+  });
+});
+
+describe("live 胶囊 · 停在已同意的条目上整枚变绿（作者 09-27）", () => {
+  it("停在已采纳的：完成配色、没有「已应用」小签、退出钮照旧；挪到待处理的：回到平常；停在已拒绝的：「已拒绝」小签还在、不变绿", async () => {
+    stub(three());
+    open();
+    await enter(3);
+
+    // 第 1 处应用：停在它上面。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeInTheDocument());
+    expectAdoptedHere();
+
+    // 第 2 处（待处理）：回到平常。放弃它、停在它上面：「已拒绝」小签还在，不变绿（第 3 处还待处理，没全部处理完）。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    await waitFor(() => expect(position()).toBe("2/3"));
+    expectOrdinary();
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "放弃" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
+    const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
+    if (dialog === null) throw new Error("胶囊底下没开放弃的理由框");
+    fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(capsule().querySelector("[data-live-note]")?.textContent).toBe("已拒绝"));
+    expectOrdinary();
+
+    // 退回第 1 处：又是完成配色。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(position()).toBe("1/3"));
+    expectAdoptedHere();
   });
 });

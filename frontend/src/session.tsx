@@ -145,6 +145,7 @@ import {
 import {
   liveAllHandled,
   liveCursor,
+  liveCursorAdopted,
   liveFaint,
   liveInit,
   liveIsLocked,
@@ -362,6 +363,11 @@ export type Session = {
      * 那个数同一个口径（都问 `liveSlotStatus`）：X 是 0 的时候它就是 `true`。
      */
     done: boolean;
+    /**
+     * 光标停着的那一处已采纳（`liveCursorAdopted`）：胶囊整枚换成完成配色，不另摆「已应用」小签（作者 2026-09-27：「显示已同意的条目时
+     * badge不是添加一个新的「已应用的小气泡」，而是整个badge变绿」）。退出钮变实心绿只看 `done`。
+     */
+    adopted: boolean;
   } | null;
   /**
    * 胶囊上的「‹ 上一处」「下一处 ›」。按到头也算作者接管本轮（`liveMode.ts` 的 `stepped`）。
@@ -2322,7 +2328,7 @@ function SessionState({
     const position = livePosition(live);
     return position === null
       ? null
-      : { ...position, unseen: liveUnseenCount(live), note: liveNote(live), done: liveAllHandled(live) };
+      : { ...position, unseen: liveUnseenCount(live), note: liveNote(live), done: liveAllHandled(live), adopted: liveCursorAdopted(live) };
   }, [live]);
   /*
     live 面板那张紧凑列表（作者 2026-09-23 P4）。**和胶囊同一个条件**（`liveActive` 且有 `liveNav`）才有；一格一行，状态走

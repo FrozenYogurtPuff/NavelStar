@@ -198,9 +198,15 @@ export function LiveCapsule() {
           （作者 2026-09-27）。撤销一条、AI 又提了新的进了这次队列，就又回到平常的样子。颜色见 `liveCapsuleLayout.ts`。
         */
         data-live-done={nav.done ? "" : undefined}
+        /*
+          光标停着的那一条已采纳：同一套完成配色（作者 2026-09-27：「显示已同意的条目时badge不是添加一个新的「已应用的小气泡」，而是
+          整个badge变绿，就像全局完成时候的那个badge背景变绿一样」），不另摆「已应用」小签（`liveNote` 对它回 `null`）。退出钮不跟着变
+          ——它变实心绿只在全部处理完时（下面）。
+        */
+        data-live-adopted={nav.adopted ? "" : undefined}
         role="group"
         aria-label="live mode 导航"
-        className={nav.done ? CAPSULE_DONE_BODY_CLASS : CAPSULE_BODY_CLASS}
+        className={nav.done || nav.adopted ? CAPSULE_DONE_BODY_CLASS : CAPSULE_BODY_CLASS}
       >
         {/*
           **这一格永不折行、也不许被压窄**（`shrink-0 whitespace-nowrap`）。这条口径是
@@ -238,16 +244,16 @@ export function LiveCapsule() {
         </span>
         <StepButton label="下一处" glyph="›" onClick={() => session.liveStep(1)} />
         {/*
-          光标停着的那一处要说的一句：已应用 / 已拒绝 / 已撤回 / 失败（~~在侧栏里看~~，作者 2026-09-24）。**待处理而且画得
-          出来的不说**（`liveNote` 回 `null`）。已应用的画得出来也说：淡一档那一份本身不说「这是
-          已经采纳了的」（作者 2026-09-23：「表示已被应用」）。
+          光标停着的那一处要说的一句：已拒绝 / 已撤回 / 失败（~~在侧栏里看~~，作者 2026-09-24）。**待处理而且画得
+          出来的不说**（`liveNote` 回 `null`）。~~已应用的画得出来也说：淡一档那一份本身不说「这是
+          已经采纳了的」（作者 2026-09-23：「表示已被应用」）~~——作者 2026-09-27 改成整枚胶囊变绿（`nav.adopted`，见上），不再摆这颗小签。
         */}
         {nav.note !== null && (
           <span
             data-live-note=""
             // 全部处理完那一枚是淡绿底：这颗小签的米色压在上面发灰，换成白底（只换底色，大小不动）。
             className={`shrink-0 whitespace-nowrap rounded-full px-2 py-0.5 text-[12px] text-[#7c6f63] ${
-              nav.done ? "bg-white/80" : "bg-[#f2eee8]"
+              nav.done || nav.adopted ? "bg-white/80" : "bg-[#f2eee8]"
             }`}
           >
             {nav.note}

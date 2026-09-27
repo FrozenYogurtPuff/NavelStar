@@ -264,7 +264,8 @@ describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
     selectionUntouched(session);
     // live 不退出：胶囊还在，停在这一条上。
     expect(position()).toBe("2/3");
-    expect(within(capsule()).getByText("已应用")).toBeInTheDocument();
+    // ~~胶囊上说「已应用」~~：作者 2026-09-27 改成整枚胶囊变绿、不摆那颗小签（`data-live-adopted`，见 `live-capsule-done.test.tsx`）。
+    expect(capsule()).toHaveAttribute("data-live-adopted", "");
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
     expect(position()).toBe("3/3");

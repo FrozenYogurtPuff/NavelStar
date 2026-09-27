@@ -612,26 +612,36 @@ export function liveAllHandled<T>(state: LiveState<T>): boolean {
  * 光标停着的那一处，胶囊上要说的那一句：它有结论了、或者主界面画不出来。待处理而且画得出来
  * 的是 `null`，什么都不说。判哪一档走 `liveSlotStatus`，和 live 面板上那一行的状态点同一个判据。
  *
- * 已应用的**画得出来也说**：淡一档那一份本身不说「这是已经采纳了的」，而作者 2026-09-23
- * 要的正是「表示已被应用」。
+ * **已采纳的也不说**（作者 2026-09-27：「显示已同意的条目时badge不是添加一个新的「已应用的小气泡」，而是整个badge变绿，就像全局
+ * 完成时候的那个badge背景变绿一样」）：那一条由整枚胶囊换成完成配色来说（`liveCursorAdopted`）。~~已应用的**画得出来也说**：淡一档
+ * 那一份本身不说「这是已经采纳了的」，而作者 2026-09-23 要的正是「表示已被应用」~~——「表示已被应用」这件事还在，换了个说法。
  */
 export function liveNote<T>(state: LiveState<T>): string | null {
   const item = liveCursor(state);
   if (item === null) return null;
   const status = liveSlotStatus(item);
-  return status === "pending" ? null : NOTE[status];
+  return status === "pending" || status === "adopted" ? null : NOTE[status];
+}
+
+/**
+ * 光标停着的那一处**已采纳**：胶囊整枚换成完成配色（`liveCapsuleLayout.ts` 的 `CAPSULE_DONE_BODY_CLASS`，和全部处理完同一套），不另摆
+ * 「已应用」那颗小签（作者 2026-09-27，见 `liveNote`）。已拒绝、失败的照旧由 `liveNote` 说一句，不变绿（作者这次只说了已同意的）。
+ */
+export function liveCursorAdopted<T>(state: LiveState<T>): boolean {
+  const item = liveCursor(state);
+  return item !== null && liveSlotStatus(item) === "adopted";
 }
 
 /**
  * 胶囊上各档怎么说：和卡首行那个状态 badge 同一张词表（`statusWords.ts`，作者 2026-09-24 P6：~~已放弃~~ → 已拒绝）。
  *
- * - 已采纳在胶囊上照旧说「已应用」（作者 2026-09-23：「显示背景更淡的 diff，表示已被应用」）。
+ * - ~~已采纳在胶囊上照旧说「已应用」（作者 2026-09-23：「显示背景更淡的 diff，表示已被应用」）~~：作者 2026-09-27 改成整枚胶囊变绿，
+ *   这一档不再说（见 `liveNote`、`liveCursorAdopted`），所以不在这张表里。
  * - 定位不住的那一条：~~「在侧栏里看」~~——作者 2026-09-24：「胶囊有时候出现的『在侧栏里看』是什么意思？看不懂，可以删掉。」定位不住 =
  *   用不上 = 失败（P1），进入预览时本来就不排它；这里只剩**预览中途**变得定位不住的那一条（作品被改了），胶囊上说「失败」，和卡上那个
  *   badge 同一个词。
  */
-const NOTE: Record<Exclude<CardStatus, "pending">, string> = {
-  adopted: "已应用",
+const NOTE: Record<Exclude<CardStatus, "pending" | "adopted">, string> = {
   failed: STATUS_WORD.failed,
   rejected: STATUS_WORD.rejected,
   superseded: STATUS_WORD.superseded,
