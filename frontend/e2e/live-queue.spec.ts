@@ -112,7 +112,9 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await capsule.getByRole("button", { name: "应用" }).click();
   await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
   await expect(position).toHaveText("2/3");
-  await expect(capsule.getByText("已应用")).toBeVisible();
+  // ~~胶囊上说「已应用」~~：作者 2026-09-27 改成停在已采纳的条目上整枚胶囊变绿、不摆那颗小签（`data-live-adopted`）。
+  await expect(capsule).toHaveAttribute("data-live-adopted", "");
+  await expect(capsule.getByText("已应用")).toHaveCount(0);
   await expect(page.getByLabel("正文预览")).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "章节正文" })).toContainText("浆色怎么也仿不出来");
   await expect(page.locator("[data-formal-landing] > div").first()).toBeVisible();
@@ -156,7 +158,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await deck.getByRole("button", { name: "应用" }).click();
   await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
   await expect(position).toHaveText("2/3");
-  await expect(capsule.getByText("已应用")).toBeVisible();
+  await expect(capsule).toHaveAttribute("data-live-adopted", "");
 
   // 退出，再点一张卡：重新算队列，处理过的那一条不在了。
   await capsule.getByRole("button", { name: "退出 live mode" }).click();
@@ -197,7 +199,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   await shot(page, "live-r1-card-not-rendered-capsule-three-buttons.png");
 
   await deck.getByRole("button", { name: "应用" }).click();
-  await expect(capsule.getByText("已应用")).toBeVisible({ timeout: 15_000 });
+  await expect(capsule).toHaveAttribute("data-live-adopted", "", { timeout: 15_000 });
   // 真的落盘：后端那一章的正文是改过的，那一条记成了已采纳。
   await expect
     .poll(async () => {
