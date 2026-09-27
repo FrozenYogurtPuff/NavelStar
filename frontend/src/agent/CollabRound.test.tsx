@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { CollabRound, groupProposals, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
+import { cardOrderOf, CollabRound, groupProposals, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
 import type { ChatFailure } from "./errors";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
 
@@ -980,5 +980,48 @@ describe("哪几条合成一行（`groupProposals`，纯函数）", () => {
     );
     expect([...rows.entries()]).toEqual([["m1", { category: "新资料卡", itemIds: ["m1", "m2"] }]]);
     expect([...folded]).toEqual(["m2"]);
+  });
+});
+
+/**
+ * 卡片从上往下的先后（`cardOrderOf`）：live 队列照它排（作者 2026-09-27：「live mode队列为什么不按照输出的顺序显示？」）。它得和
+ * `Reply` 的摆法一模一样——按段流走，合成那一行挂在它第一条的位置整串排出，后面那几条的位置不留。
+ */
+describe("卡片从上往下的先后（`cardOrderOf`，纯函数）", () => {
+  const proposed = (id: string, itemId: string, kind: string | null): RoundSegment => ({
+    kind: "tool",
+    tool: tool(id, "propose_something", {}, { proposedItemId: itemId, proposedKind: kind }),
+  });
+  const categoryOf = (kind: string) => (kind === "material.add" ? "新资料卡" : null);
+
+  it("没合的照段流；合成的那一行在它第一条的位置整串排出，后面那几条不再占位；重放的段只算一次；不是提议的段不算", () => {
+    const segments: RoundSegment[] = [
+      { kind: "text", text: "先说一句" },
+      proposed("a", "t1", "text.replace"),
+      proposed("b", "m1", "material.add"),
+      { kind: "tool", tool: tool("r", "read_chapter", {}) },
+      proposed("c", "t2", "text.replace"),
+      proposed("d", "m2", "material.add"),
+      proposed("e", "m2", "material.add"),
+      proposed("f", "t3", "text.replace"),
+    ];
+    const groups = groupProposals(segments, categoryOf);
+    // 段流里是 t1 m1 t2 m2 t3；资料卡那两条合成一行挂在 m1 的位置上。
+    expect(cardOrderOf(segments, groups)).toEqual(["t1", "m1", "m2", "t2", "t3"]);
+  });
+
+  it("同一处那一行同样挂在第一条的位置整串排出", () => {
+    const segments: RoundSegment[] = [
+      proposed("a", "t1", "text.replace"),
+      proposed("b", "t2", "text.replace"),
+      proposed("c", "t3", "text.replace"),
+    ];
+    const groups = groupProposals(segments, () => null, [["t1", "t3"]]);
+    expect(cardOrderOf(segments, groups)).toEqual(["t1", "t3", "t2"]);
+  });
+
+  it("什么都不合的时候就是段流里提议的先后", () => {
+    const segments: RoundSegment[] = [proposed("a", "c", "text.replace"), proposed("b", "a", "text.replace"), proposed("c", "b", null)];
+    expect(cardOrderOf(segments, groupProposals(segments, () => null))).toEqual(["c", "a", "b"]);
   });
 });

@@ -2376,6 +2376,8 @@ function CollabTab({
         onRoundStart={session.noteRoundStart}
         // 「第 N 条提议到了」——live 的排队顺序只有这一头知道（L10）。
         onProposed={session.noteProposalArrived}
+        // 每一轮的卡从上往下按什么先后画（回复里调用的先后）：live 队列照它排，不照落库的 `position`（作者 09-27）。
+        onCardOrder={session.noteCardOrder}
         /*
          * 导航条读提议状态的重读时机（B4，D25）：agent 刚有动静（上面那根线）或作者刚在卡上做了决定（下面
          * `ChangeListTab` 的 `onDecision`），两个数加起来一涨就重读。
@@ -3144,6 +3146,8 @@ function ChangeListTab({
       summaryHeaderOnly={summaryHeaderOnly}
       work={work}
       undoWork={undoWork}
+      // 集内的先后照协作栏里卡片的先后排（`proposalsInCardOrder`），名次跟着报给 live 那一队。
+      cardOrder={session.cardOrder}
       // 「这一条读到了、落点是这个」——live 那一队的另一半（L10）。
       onLocated={session.noteProposalLocated}
       // 「这一条已经有结论了」——进和出要成一对，理由写在那个 prop 上（L11）。

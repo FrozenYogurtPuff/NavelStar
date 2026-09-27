@@ -469,6 +469,17 @@ export type Session = {
    */
   changeDecisionCount: number;
   /**
+   * 协作栏里提议卡**从上往下按什么先后画**：条目 id → 它在那一轮里排第几（`CollabRound` 的 `cardOrderOf`，每一轮画完报一次）。
+   *
+   * live 队列照它排（作者 2026-09-27：「live mode队列为什么不按照输出的顺序显示？」）：清单面板排 `ordered` 时，一个变更集里的条目
+   * 都有这一格就照它排，缺一条就退回 `position`（老数据、回复没存下来的中断轮）。~~只按 `position`~~——那是后端落库的先后，一轮里
+   * 并发执行的几次提议抢锁落库，和回复里的先后对不上（真书上一轮 38 条节拍，回复里第 1 条落库排第 5）。
+   *
+   * 只增不减：协作那一片卸掉（折起来、换到历史）时卡不画了，已经报过的先后照旧算数。
+   */
+  cardOrder: ReadonlyMap<string, number>;
+  noteCardOrder: (itemIds: readonly string[]) => void;
+  /**
    * 此刻正在说哪一条对话（作者 2026-09-12：「一章可有多条，手动开新的」；2026-09-16 ⑤ 起
    * 对话不再属于任何章，这枚钉子也就**不带章**了）。
    *
@@ -2455,6 +2466,16 @@ function SessionState({
   const pendingAskSequenceRef = useRef(0);
   const [collabActivity, setCollabActivity] = useState(0);
   const [changeDecisionCount, setChangeDecisionCount] = useState(0);
+  const [cardOrder, setCardOrder] = useState<ReadonlyMap<string, number>>(() => new Map());
+  /** 一轮的卡报上来：先后没变就不换那一份（换了会让每个清单面板重排、重报一遍）。 */
+  const noteCardOrder = useCallback((itemIds: readonly string[]) => {
+    setCardOrder((held) => {
+      if (itemIds.every((id, at) => held.get(id) === at)) return held;
+      const next = new Map(held);
+      itemIds.forEach((id, at) => next.set(id, at));
+      return next;
+    });
+  }, []);
   const [collabRevealToken, setCollabRevealToken] = useState(0);
   const liveThreadRef = useRef<string | null>(null);
   // 面板在 passive effect 上报定位；父级若也用 passive，会在子级报告之后误清新缓存。
@@ -6510,6 +6531,8 @@ function SessionState({
         setSentContext((was) => ({ ...was, [threadId]: { chapterId, entries } })),
       collabActivity,
       changeDecisionCount,
+      cardOrder,
+      noteCardOrder,
       threadPin,
       collabRevealToken,
       selectionRequest,
@@ -7400,6 +7423,8 @@ function SessionState({
       pendingAsk,
       collabActivity,
       changeDecisionCount,
+      cardOrder,
+      noteCardOrder,
       threadPin,
       collabRevealToken,
       selectionRequest,

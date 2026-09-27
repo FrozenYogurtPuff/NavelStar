@@ -287,6 +287,8 @@ export type CollabThreadProps = {
    * （`l0-frontend-baseline.md` §3.1 最后一句）。
    */
   onProposed?: (itemId: string) => void;
+  /** 每一轮的卡从上往下按什么先后画（`CollabRound` 的 `onCardOrder`，原样往上递）。live 队列照它排。 */
+  onCardOrder?: (itemIds: readonly string[]) => void;
   /**
    * 提议状态该重读的时刻（B4，D25）：外面把「协作活动计数 + 做了决定的计数」加起来传进来，涨了导航条就重读一遍
    * 这一条的提议状态（琥珀点、小卡上的结果行）。不传 = 0，只在挂载时读一次。
@@ -428,6 +430,7 @@ function PinnedThread({
   onCollabActivity,
   onRoundStart,
   onProposed,
+  onCardOrder,
   proposalVersion = 0,
   renderProposedItem,
   proposalGrouping,
@@ -1132,6 +1135,7 @@ function PinnedThread({
                     onPickDirection={onPickDirection}
                     failure={last ? roundFailure : null}
                     processRequest={processRequest?.index === index ? processRequest.token : null}
+                    onCardOrder={onCardOrder}
                     onRetry={
                       last && roundFailure !== null
                         ? () => {

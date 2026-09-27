@@ -16,6 +16,7 @@ import {
   assess,
   assessUndo,
   awaitsDecision,
+  proposalsInCardOrder,
   beatMoveNote,
   cardDescriptionKey,
   type ChangeApply,
@@ -213,6 +214,11 @@ export type ChangeListPanelProps = {
    * 走 `liveTargetOf` 而不是照 `apply` 自己凑一份：这一层本来就是这么给每张卡算落点的
    * （下面 `live`），凑第二份的下场是卡上说改这一处、主界面画到另一处。
    */
+  /**
+   * 协作栏里卡片从上往下的先后（会话的 `cardOrder`）。`ordered` 照它排集内的先后（`proposalsInCardOrder`）；不给 = 空表，集内按
+   * `position`。
+   */
+  cardOrder?: ReadonlyMap<string, number>;
   onLocated?: (
     itemId: string,
     target: LiveTarget | null,
@@ -2275,6 +2281,8 @@ function samePayload(
 /** 一种画法都没给（见 `ChangeListPanel` 开头）。导出给测试对这一句。 */
 export const NO_MODE = "ChangeListPanel 要一种画法：onlyItemId / deckOnly / summaryOf / sameSpotOf";
 
+const NO_CARD_ORDER: ReadonlyMap<string, number> = new Map();
+
 export function ChangeListPanel({
   threadId,
   work,
@@ -2287,6 +2295,7 @@ export function ChangeListPanel({
   onRefine,
   onRevealItem,
   preview,
+  cardOrder = NO_CARD_ORDER,
   onLocated,
   activity,
   onlyItemId,
@@ -2492,8 +2501,9 @@ export function ChangeListPanel({
    * 一次就重跑一趟（送不送得出去由会话那边按「那一份变没变」判，所以不会乱亮，但白跑）。
    */
   /**
-   * 全部条目，**按作者该读的顺序**：先按变更集（后端按 `created_at` 给），集内按
-   * `position`。
+   * 全部条目，**按作者该读的顺序**：先按变更集（后端按 `created_at` 给），集内按**协作栏里卡片从上往下的先后**（`cardOrder`，
+   * 拿不到退回 `position`，见 `proposalsInCardOrder`）。~~集内按 `position`~~——作者 2026-09-27：「live mode队列为什么不按照输出的顺序
+   * 显示？」
    *
    * **这是全仓唯一那一份「提议的次序」**，两处共用：下面那一列卡片按它从上往下画，
    * live 那一队也按它排（作者 2026-09-20：「live mode 显示的顺序应该和 proposal 卡片
@@ -2506,11 +2516,8 @@ export function ChangeListPanel({
    * 叠加同样要它——「同一处」是一条条叠出来的副产品，顺序换了，中间态也就跟着换了（§4.2）。
    */
   const ordered = useMemo(
-    () =>
-      (sets ?? []).flatMap((set) =>
-        [...(itemsBySet[set.id] ?? [])].sort((left, right) => left.position - right.position),
-      ),
-    [sets, itemsBySet],
+    () => proposalsInCardOrder(sets ?? [], itemsBySet, cardOrder),
+    [sets, itemsBySet, cardOrder],
   );
   /**
    * 这份清单里判成「失败」的那几条（`failedProposals`：待处理、找不到 / 认不出、又不是「同一处」里在等前一步的那一步）。卡上写「失败」、

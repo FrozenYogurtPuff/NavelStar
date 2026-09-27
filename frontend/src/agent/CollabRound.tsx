@@ -86,6 +86,12 @@ export type CollabRoundProps = {
    * 导航条要这一轮切到「过程」的一次性令牌：每点一次换一个新数，同一轮连点两次也切得动。`null` = 没要过。
    */
   processRequest?: number | null;
+  /**
+   * 这一轮的卡**从上往下按什么先后画**（`cardOrderOf`：回复里工具调用的先后，合成那一行在它第一条的位置整串摆出）。live 队列照它排
+   * （作者 2026-09-27：「live mode队列为什么不按照输出的顺序显示？」）——清单条目的 `position` 是后端落库的先后，并发执行时和
+   * 回复里的先后对不上。变了才报。
+   */
+  onCardOrder?: (itemIds: readonly string[]) => void;
 };
 
 /**
@@ -192,6 +198,32 @@ export function groupProposals(
   }
   for (const members of runs.values()) for (const one of members.slice(1)) folded.add(one);
   return { rows, runs, folded };
+}
+
+/**
+ * 这一轮的提议卡在「回复」里**从上往下的先后**——`Reply` 怎么摆，这里就怎么数：
+ *
+ * - 按段流走（回复里工具调用的先后）；
+ * - 合成的那一行（同类、同一处）挂在它第一条的位置上，展开之后那几张按这一串的次序摆，所以在这里整串排出；后面那几条的位置上
+ *   什么都不留（`folded`），跳过；
+ * - 同一个 id 的段出现两次（重放）只算一次。
+ *
+ * live 队列按它排（`onCardOrder` → 会话的 `cardOrder` → 清单面板的 `ordered`），胶囊的 i/N、拖动条、live 面板那一列、多选批量都读那
+ * 一条队列——卡片列表和队列是同一个先后，不是各排一次碰巧一样。
+ */
+export function cardOrderOf(segments: readonly RoundSegment[], groups: ReturnType<typeof groupProposals>): string[] {
+  const order: string[] = [];
+  const push = (id: string) => {
+    if (!order.includes(id)) order.push(id);
+  };
+  for (const segment of segments) {
+    if (segment.kind !== "tool" || segment.tool.proposedItemId === null) continue;
+    const id = segment.tool.proposedItemId;
+    if (groups.folded.has(id)) continue;
+    const members = groups.runs.get(id) ?? groups.rows.get(id)?.itemIds ?? [id];
+    members.forEach(push);
+  }
+  return order;
 }
 
 /** 这一轮提了哪几条，按段流的次序；同一个 id 的段出现两次（重放）只算一次。 */
@@ -303,8 +335,29 @@ export function CollabRound({
   onRetry,
   flashing = false,
   processRequest = null,
+  onCardOrder,
 }: CollabRoundProps) {
   const [tab, setTab] = useState<RoundTab>("reply");
+  /*
+    同类、同一处合成哪几行——**提到这一层算**（~~在 `Reply` 里算~~）：卡片的先后要报上去给 live 队列（`onCardOrder`），而「回复」页签
+    没开着（作者切到了「过程」）时 `Reply` 不挂，那一轮就报不上来。算法原样，`Reply` 拿这一份画。
+  */
+  const grouping = proposalGrouping !== undefined && renderProposedItem !== undefined ? proposalGrouping : null;
+  const proposed = proposedIdsOf(round.segments);
+  const runs = useStickyRuns(
+    grouping === null ? [] : grouping.sameSpot.runsOf(proposedItemsOf(round.segments)),
+    proposed,
+  );
+  const groups = grouping === null ? NO_GROUPS : groupProposals(round.segments, grouping.categoryOf, runs);
+  /** 这一轮的卡从上往下的先后。不画卡（没传 `renderProposedItem`）就没有这一份。 */
+  const cardOrder = renderProposedItem === undefined ? [] : cardOrderOf(round.segments, groups);
+  const cardOrderKey = cardOrder.join("\n");
+  const onCardOrderRef = useRef(onCardOrder);
+  onCardOrderRef.current = onCardOrder;
+  useEffect(() => {
+    if (cardOrder.length > 0) onCardOrderRef.current?.(cardOrder);
+    // 按内容比（`cardOrderKey`），不按数组身份：每次渲染都是一个新数组。
+  }, [cardOrderKey]); // eslint-disable-line react-hooks/exhaustive-deps
   /** 「参考了」点中的那一步（工具调用 id）。切到「过程」、滚到它、高亮它。 */
   const [focusedTool, setFocusedTool] = useState<string | null>(null);
   /**
@@ -420,7 +473,8 @@ export function CollabRound({
           <Reply
             round={round}
             renderProposedItem={renderProposedItem}
-            proposalGrouping={proposalGrouping}
+            grouping={grouping}
+            groups={groups}
             onPickDirection={onPickDirection}
             failure={failure}
             onRetry={onRetry}
@@ -566,25 +620,22 @@ function TabButton({
 function Reply({
   round,
   renderProposedItem,
-  proposalGrouping,
+  grouping,
+  groups,
   onPickDirection,
   failure,
   onRetry,
 }: {
   round: Round;
   renderProposedItem: RenderProposedItem | undefined;
-  proposalGrouping: ProposalGrouping | undefined;
+  /** 合成那一层的参数；不合（没传 `proposalGrouping` 或不画卡）是 `null`。 */
+  grouping: ProposalGrouping | null;
+  /** 合成哪几行。`CollabRound` 那一层算好递下来（它还要拿同一份去数卡片的先后，见 `cardOrderOf`）。 */
+  groups: ReturnType<typeof groupProposals>;
   onPickDirection: ((id: string, title: string) => void) | undefined;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
-  const grouping = proposalGrouping !== undefined && renderProposedItem !== undefined ? proposalGrouping : null;
-  const proposed = proposedIdsOf(round.segments);
-  const runs = useStickyRuns(
-    grouping === null ? [] : grouping.sameSpot.runsOf(proposedItemsOf(round.segments)),
-    proposed,
-  );
-  const groups = grouping === null ? NO_GROUPS : groupProposals(round.segments, grouping.categoryOf, runs);
   return (
     <div>
       {/*

@@ -17,6 +17,7 @@ import type { Work } from "./types";
 import {
   applyAtOccurrence,
   assess,
+  proposalsInCardOrder,
   beatAddShownAfter,
   BEAT_MOVE_PINNED,
   beatMoveNote,
@@ -5155,5 +5156,44 @@ describe("提议卡 fe-newkinds · 抬头与两个 badge", () => {
     expect(outline.map((kind) => kindBadges(kind)?.family)).toEqual(outline.map(() => "outline"));
     // 表里别的 kind 一条都不是「节拍」：节拍这一类恰好就是这六条。
     expect([...BADGED_KINDS].filter((kind) => kindBadges(kind)?.family === "beat").sort()).toEqual([...beats].sort());
+  });
+});
+
+/**
+ * 清单面板的 `ordered`：集按后端给的先后，集内按协作栏里卡片的先后（作者 2026-09-27：「live mode队列为什么不按照输出的顺序
+ * 显示？」）。拿不到卡片先后的那一集整集退回 `position`。
+ */
+describe("提议的先后（`proposalsInCardOrder`）", () => {
+  const one = (id: string, position: number) => ({ id, position });
+  const sets = [{ id: "s1" }, { id: "s2" }];
+  const itemsBySet = {
+    s1: [one("a", 0), one("b", 1), one("c", 2)],
+    s2: [one("x", 0), one("y", 1)],
+  };
+  const ids = (items: readonly { id: string }[]) => items.map((item) => item.id);
+
+  it("集内每一条都有卡片先后：照卡片的先后，不照 position；集照后端给的先后", () => {
+    const cardOrder = new Map([
+      ["c", 0],
+      ["a", 1],
+      ["b", 2],
+      ["y", 0],
+      ["x", 1],
+    ]);
+    expect(ids(proposalsInCardOrder(sets, itemsBySet, cardOrder))).toEqual(["c", "a", "b", "y", "x"]);
+  });
+
+  it("一集里缺一条卡片先后：这一集整集退回 position，别的集照旧按卡片先后", () => {
+    const cardOrder = new Map([
+      ["c", 0],
+      ["a", 1],
+      ["y", 0],
+      ["x", 1],
+    ]);
+    expect(ids(proposalsInCardOrder(sets, itemsBySet, cardOrder))).toEqual(["a", "b", "c", "y", "x"]);
+  });
+
+  it("一条卡片先后都没有：全按 position（老数据）", () => {
+    expect(ids(proposalsInCardOrder(sets, itemsBySet, new Map()))).toEqual(["a", "b", "c", "x", "y"]);
   });
 });

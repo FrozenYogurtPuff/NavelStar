@@ -481,8 +481,14 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     await waitFor(() => expect(card("t1")).not.toBeNull());
     expect(card("m2")).toBeNull();
 
-    // 点改写那一张进预览（第 3 / 5 处），往回一处就是第二张资料卡。
+    /*
+      点改写那一张进预览：它是**第 4 / 5 处**——队列照协作栏里卡片从上往下的先后排（作者 2026-09-27：「live mode队列为什么不按照输出
+      的顺序显示？」），三张资料卡合成一行挂在第一张的位置上，改写排在那一行后面。~~第 3 / 5 处~~ 是照 `position` 数的。往回两处
+      就是第二张资料卡（往回一处是第三张）。
+    */
     fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "第3章 青绫纸" }));
+    await waitFor(() => expect(position()).toBe("4/5"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("3/5"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("2/5"));
@@ -504,9 +510,13 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     open();
     await waitFor(() => expect(groupRows()).toHaveLength(1));
     await waitFor(() => expect(card("t1")).not.toBeNull());
+    // 改写是第 4 / 5 处（卡片先后：资料卡那一行、改写、设定卡，见上一条）；往回两处是第二张资料卡。
     fireEvent.click(within(card("t1") as HTMLElement).getByRole("button", { name: "第3章 青绫纸" }));
+    await waitFor(() => expect(position()).toBe("4/5"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("3/5"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(position()).toBe("2/5"));
     await waitFor(() => expect(card("m2")).not.toBeNull());
 
     // 作者自己把那一行收起来；光标还停在第二张资料卡上。

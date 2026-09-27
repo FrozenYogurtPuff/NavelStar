@@ -6716,6 +6716,35 @@ export function sameSpotRuns(items: ChangeItemView[], work: WorkText): string[][
 }
 
 /**
+ * 全部条目，**按作者该读的顺序**：先按变更集（后端按 `created_at` 给，一轮一个集），集内按**协作栏里卡片从上往下的先后**
+ * （`cardOrder`：`CollabRound` 的 `cardOrderOf`，回复里工具调用的先后、合成那一行整串摆在它第一条的位置）。
+ *
+ * **集内缺一条就整集退回 `position`**：老数据、回复没存下来的中断轮拿不到调用次序；只排一半、另一半按 `position` 插进去，排出来的
+ * 既不是回复里的先后、也不是落库的先后。先后相同的（不该有）再比 `position`，好让次序每次都一样。
+ *
+ * ~~集内只按 `position`~~：那是后端落库的先后。一轮里并发执行的几次提议抢锁落库，和回复里的先后对不上——作者 2026-09-27：
+ * 「明明现在节拍的proposal第一条是铺垫：教室里的战力争论。为什么这条反而会变成live mode队列中的第三条？」（真书上那一轮 38 条
+ * 节拍，回复里第 1 条落库排第 5）。
+ *
+ * 清单面板的 `ordered` 就是它——卡片 id 的名次、live 那一队、「同一处」的叠加次序都从那一份来（见那一段）。
+ */
+export function proposalsInCardOrder<T extends { id: string; position: number }>(
+  sets: readonly { id: string }[],
+  itemsBySet: Readonly<Record<string, readonly T[]>>,
+  cardOrder: ReadonlyMap<string, number>,
+): T[] {
+  return sets.flatMap((set) => {
+    const items = itemsBySet[set.id] ?? [];
+    const known = items.every((one) => cardOrder.has(one.id));
+    return [...items].sort((left, right) =>
+      known
+        ? (cardOrder.get(left.id) as number) - (cardOrder.get(right.id) as number) || left.position - right.position
+        : left.position - right.position,
+    );
+  });
+}
+
+/**
  * 待处理里**用不上**的那几条：判定是「目标已经找不到」「这一条我暂时不认识」（`missing` / `unrecognised`）。
  *
  * 作者 2026-09-23：「这种无法被利用的情况，应该直接让卡片变色，如和采纳、放弃一个颜色，然后状态改为失败（而不是待处理）」。
