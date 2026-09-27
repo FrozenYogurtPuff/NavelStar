@@ -1851,3 +1851,11 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-27 巡检钩子：`.claude/hooks/patrol-status.py` 登记在项目 settings，fe / be 的会话也跑它、替 CONTROL 推走已读指针（fe 查出来的）——`86b90ca` 改为只认 CONTROL 的 session_id。
 - 09-27 续 · `4254f08`（fe-add-shadow，从 6dfbc5d 快进）：新添一拍的 live 预览绿影、卡上「排在谁后面」都用 `beatAddShownAfter`（新拍连同现有节拍交给 `beatsInTextOrder` 排）——有范围按正文起点、没范围排有范围之后彼此照 position；采纳照旧写提议的 afterId（后端不改）。
   真组合：afterId 指正文最后一拍，预览「雨停、+旧纸、南市火光、未拆的信」，采纳后树里同序。门槛 pytest 1655 / verify 4209 / e2e 77 —— GATE=PASS；fe 6 刀全红；CONTROL 重打「绿影改回照 afterId」红 1。
+
+### 09-27 晚 · live 队列不按 AI 输出顺序（节拍第一条排到第五），后端 + 前端两单
+
+- 作者：「明明现在节拍的proposal第一条是铺垫：教室里的战力争论。为什么这条反而会变成live mode队列中的第三条？换言之，live mode队列为什么不按照输出的顺序显示？」
+- CONTROL 读《从魔法少女开始独断万古》round `4e7d10b9…`（「重新划分前五章的节拍」）：回复里 propose_beat 第 0 个是「铺垫：教室里的战力争论」，清单 position 里它是 4——be-unique 后不撞号了，但并发执行、抢锁顺序决定 position；卡片列表照回复里调用先后画，live 队列照 position，所以对不上。
+- `937da1f`（be-seq，从 844d6e2 快进）：14 个 propose_* 注册 `sequential=True`（pydantic-ai 2.34：栅栏语义，只读工具段内仍并行），position = 输出顺序；写锁留作第二道防线。
+  门槛 pytest 1658 / verify 4209 / e2e 77 —— GATE=PASS；CONTROL 重打「拿掉 sequential」红 2。等空闲 2 分钟后快进，8000 重载。
+- 前端 fe-queue-order（live 队列照卡片列表的先后）在收尾，老数据那一轮靠它立刻对。
