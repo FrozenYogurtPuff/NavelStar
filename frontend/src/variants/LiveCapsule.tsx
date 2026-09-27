@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { RejectNote } from "../agent/RejectNote";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
+import { Glyph } from "../ui";
+import { adoptInOrder, batchStopNote } from "./liveBatch";
 import {
   CAPSULE_BODY_CLASS,
   CAPSULE_DONE_BODY_CLASS,
@@ -117,10 +119,57 @@ export function LiveCapsule() {
   const cursorItem = session.liveDeck?.itemId ?? null;
   const at = nav?.at ?? 0;
   useEffect(() => setOpened(null), [cursorItem, at]);
+  /**
+   * ✓✓「一次同意到这一条」走完 / 停下时那一句，摆在胶囊下面（`checkAllNote`）。**不跟着光标收**：走完会切到最后一条写成的那一条，
+   * 光标就挪了——跟着收的话那一句一出来就没了。作者自己收（×）、再按一次 ✓✓、退出 live 时才没。
+   */
+  const [checkAllNote, setCheckAllNote] = useState<string | null>(null);
+  /** ✓✓ 那一趟正在走：走着的时候它按不下去（同面板多选 ✓ 的 `running`）。 */
+  const [checkAllRunning, setCheckAllRunning] = useState(false);
   const scrub = useScrubberHover(session.liveActive && nav !== null);
   if (!session.liveActive || nav === null) return null;
   // 只有一条不出拖动条：没得拖。批阅框开着时也不出——它和框摆在同一块地方。
   const scrubbable = nav.total > 1 && opened === null;
+
+  /*
+    ✓✓「一次同意到这一条」（作者 2026-09-27：「✓ 后面再加一个 重叠的 ✓ icon按钮……表示从开始到现在的都一次性同意」）：队列里第 1 处
+    到光标停着的这一处（含）之间**还待处理**的那几条，按队列先后逐条采纳；已决策的跳过。「待处理」照队列那一格的状态
+    （`liveProgress` 的 `status`，和面板「待处理 X」同一个口径）。光标没停在哪一处（`at` 是 0）就是一条都没有。
+  */
+  const rows = session.liveProgress ?? [];
+  const upTo = rows.slice(0, nav.at);
+  const checkAllIds = upTo.filter((row) => row.status === "pending").map((row) => row.itemId);
+  const range = nav.at <= 1 ? "第 1 处" : `第 1–${nav.at} 处`;
+  const checkAllTitle =
+    checkAllIds.length === 0 ? "这之前没有待处理的了" : `同意${range}里还待处理的 ${checkAllIds.length} 条`;
+  const checkAll = () => {
+    const ids = checkAllIds;
+    const placeOf = (itemId: string) => rows.findIndex((row) => row.itemId === itemId) + 1;
+    setOpened(null);
+    setCheckAllNote(null);
+    setCheckAllRunning(true);
+    // 同面板多选 ✓ 那一个入口（`adoptInOrder`）：同一套落定 / 重判 / 冻结 / 停下规矩；走完切到最后一条写成的那一条的正式页面。
+    const started = adoptInOrder(session.liveDeckFor, ids, ({ written, stop }) => {
+      setCheckAllRunning(false);
+      setCheckAllNote(
+        stop === null
+          ? `一次同意：${range}里待处理的 ${ids.length} 条都写进了作品。`
+          : batchStopNote({
+              lead: "一次同意停在",
+              verb: "采纳",
+              index: stop.index,
+              total: ids.length,
+              place: placeOf(ids[stop.index]),
+              why: stop.why,
+              done: written.length,
+            }),
+      );
+    });
+    if (!started) {
+      setCheckAllRunning(false);
+      setCheckAllNote("一次同意没开始：这几条此刻采纳不了。");
+    }
+  };
 
   /*
     **浮的做法是把外层压成 0 高，不是绝对定位。**
@@ -205,7 +254,21 @@ export function LiveCapsule() {
           </span>
         )}
         <VersionPicker />
-        <DeckButtons deck={session.liveDeck} opened={opened} onOpen={setOpened} />
+        <DeckButtons
+          deck={session.liveDeck}
+          opened={opened}
+          onOpen={(next) => {
+            // 开了批阅框就收起 ✓✓ 那一句：两块摆在同一个地方。
+            if (next !== null) setCheckAllNote(null);
+            setOpened(next);
+          }}
+          checkAll={{
+            count: checkAllIds.length,
+            title: checkAllTitle,
+            disabled: checkAllIds.length === 0 || checkAllRunning || (session.liveDeck?.busy ?? false),
+            onClick: checkAll,
+          }}
+        />
         {/*
           ~~这里原来摆着「还有 N 处没看」，挤不下的时候由它让位（`min-w-0 truncate`）~~——作者
           2026-09-22 撤掉了那句话。那一段量宽的账（1024 / 1180 / 1440 三档、「还有 12 处没看」
@@ -236,6 +299,23 @@ export function LiveCapsule() {
         </button>
       </div>
       <DeckDialog deck={session.liveDeck} opened={opened} onClose={() => setOpened(null)} />
+      {/* ✓✓ 那一句。拖动条开着时先让开（两块摆在同一个地方），拖动条收了再露出来。 */}
+      {checkAllNote !== null && !(scrubbable && scrub.open) && (
+        <div
+          data-live-check-all-note=""
+          className="flex w-[360px] max-w-full items-start gap-2 rounded-xl border border-[#dbd0c2] bg-white px-3 py-2 shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
+        >
+          <p className="min-w-0 flex-1 text-[12px] leading-5 text-[#5a5149]">{checkAllNote}</p>
+          <button
+            type="button"
+            aria-label="收起这句话"
+            onClick={() => setCheckAllNote(null)}
+            className="shrink-0 rounded-full px-1 text-[13px] leading-5 text-[#a0958a] transition-colors hover:text-[#5a5149]"
+          >
+            ×
+          </button>
+        </div>
+      )}
       {scrubbable && scrub.open && (
         <Scrubber
           at={nav.at}
@@ -591,10 +671,13 @@ function DeckButtons({
   deck,
   opened,
   onOpen,
+  checkAll,
 }: {
   deck: LiveDeckHandle | null;
   opened: DeckOpened;
   onOpen: (next: DeckOpened) => void;
+  /** ✓✓「一次同意到这一条」：范围、条数、提示都在胶囊那一层算好（见那一段），这里只摆。 */
+  checkAll: { count: number; title: string; disabled: boolean; onClick: () => void };
 }) {
   if (deck === null) return null;
   const any = deck.adopt !== null || deck.reject !== null || deck.revise !== null || deck.undo !== null;
@@ -609,6 +692,17 @@ function DeckButtons({
       {deck.adopt !== null && (
         <DeckButton label="应用" glyph="✓" disabled={deck.busy} onClick={deck.adopt} />
       )}
+      {/*
+        紧跟在 ✓ 后面（光标停着的这一条已经有结论、没有 ✓ 时，它就排头一颗）。名字固定（「一次同意到这一条」），悬停提示说范围和
+        条数；一条都没有时灰掉，提示「这之前没有待处理的了」。**不弹确认框**（CONTROL 09-27 定：每一条事后都能撤回）。
+      */}
+      <DeckButton
+        label="一次同意到这一条"
+        title={checkAll.title}
+        glyph={<Glyph name="checkAll" />}
+        disabled={checkAll.disabled}
+        onClick={checkAll.onClick}
+      />
       {/* 框开着时这一颗不画：框里那一颗「放弃」就是确认（同侧栏那张卡）。 */}
       {deck.reject !== null && opened !== "reject" && (
         <DeckButton label="放弃" glyph="✕" disabled={deck.busy} onClick={() => onOpen("reject")} />
@@ -630,12 +724,15 @@ function DeckButtons({
 
 function DeckButton({
   label,
+  title = label,
   glyph,
   disabled,
   onClick,
 }: {
   label: string;
-  glyph: string;
+  /** 悬停提示。不给就是名字本身。 */
+  title?: string;
+  glyph: ReactNode;
   disabled: boolean;
   onClick: () => void;
 }) {
@@ -643,7 +740,7 @@ function DeckButton({
     <button
       type="button"
       aria-label={label}
-      title={label}
+      title={title}
       disabled={disabled}
       onClick={onClick}
       className="grid h-6 w-6 place-items-center rounded-full text-[13px] text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] disabled:opacity-40"

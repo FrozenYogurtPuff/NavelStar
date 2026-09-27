@@ -149,6 +149,17 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M3.4 12.4V7.6M8 12.4V3.6M12.6 12.4V9.2" />
     </svg>
   ),
+  /*
+   * 「一次同意到这一条」（胶囊上紧跟在 ✓ 后面，作者 2026-09-27：「✓ 后面再加一个 重叠的 ✓ icon按钮（也就是 icon上有多个 ✓），表示从
+   * 开始到现在的都一次性同意」）。两个勾叠在一起、往右错开：后一个的短笔压在前一个的长笔上。字符拼的 ✓✓ 在不同字体里挨得远近不一、
+   * 有的还要占两格宽，所以画：描边、`currentColor`、`1em` 见方，粗细同 `aiWrite` 那支笔（1.4）；端头、拐角都圆，和旁边字符的 ✓ 站在一起不打架。
+   */
+  checkAll: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className="h-[1em] w-[1em]">
+      <path d="M0.9 8.6l2.6 2.7 5.2-6.6" />
+      <path d="M5.6 8.6l2.6 2.7 5.2-6.6" />
+    </svg>
+  ),
   world: (
     <svg
       viewBox="0 0 16 16"

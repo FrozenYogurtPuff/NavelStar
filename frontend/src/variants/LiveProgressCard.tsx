@@ -7,6 +7,7 @@ import { useSession, type LiveProgressRow } from "../session";
 import { STATUS_WORD, type CardStatus } from "../statusWords";
 import { DrawerCaret, Glyph } from "../ui";
 import { ReviseBox } from "./LiveCapsule";
+import { adoptInOrder, batchStopNote } from "./liveBatch";
 
 /**
  * live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section，提供进入live mode后，当前进度、待处理数量
@@ -100,8 +101,6 @@ const SOMETIMES: readonly CardStatus[] = ["superseded", "stale", "reverted"];
 /** 面板上开着的那个框：放弃的理由，或者「在此基础上修改」那一句话。 */
 type PanelDialog = "reject" | "revise" | null;
 
-/** 理由、报错那半句收尾的句号去掉：拼进整句时由这里补。 */
-const clause = (why: string) => why.replace(/[。.]+$/, "");
 
 function Progress({
   where,
@@ -142,17 +141,20 @@ function Progress({
   /** 第几处（从 1 数，同「第 i / N 处」）。 */
   const placeOf = (itemId: string) => rows.findIndex((row) => row.itemId === itemId) + 1;
 
-  /** 批量停下那一句。`index` 从 0 数，是选中的第几条；`done` 是停下之前已经做成的几条。 */
-  const stopped = (verb: "采纳" | "修改", index: number, why: string, done: number) => {
-    const total = chosen.length;
-    const rest = total - (index + 1);
-    const undone = verb === "采纳" ? "没有写" : "没有发";
-    return [
-      `批量${verb}停在选中的第 ${index + 1} / ${total} 条（第 ${placeOf(chosen[index])} 处）：${clause(why)}。`,
-      rest > 0 ? `后面 ${rest} 条${undone}。` : "",
-      done > 0 ? (verb === "采纳" ? `已经写进作品的 ${done} 条不回滚。` : `已经发出的 ${done} 条照旧。`) : "",
-    ].join("");
-  };
+  /**
+   * 批量停下那一句。`index` 从 0 数，是选中的第几条；`done` 是停下之前已经做成的几条。句子怎么拼在 `liveBatch.ts`（胶囊上的 ✓✓ 说
+   * 同一种话），这里只给开头那半句。
+   */
+  const stopped = (verb: "采纳" | "修改", index: number, why: string, done: number) =>
+    batchStopNote({
+      lead: `批量${verb}停在选中的`,
+      verb,
+      index,
+      total: chosen.length,
+      place: placeOf(chosen[index]),
+      why,
+      done,
+    });
 
   /**
    * 多选「✓」：选中的那几条**按提议次序逐条采纳**，走「连同它依赖的那几条一起采纳」那一条通路（`adoptTogether`，同一套落定 /
@@ -173,13 +175,12 @@ function Progress({
       );
     };
     setBatchNote(null);
-    const together = ids.length === 0 ? null : (session.liveDeckFor(ids[0])?.adoptTogether ?? null);
-    if (together === null) {
-      setBatchNote("批量采纳没开始：这几条此刻采纳不了。");
-      return;
-    }
+    // 起跑走 `adoptInOrder`（胶囊上的 ✓✓ 走的也是它）：头一条那张卡登记的「一起采纳」。
     setRunning(true);
-    together(ids, end);
+    if (!adoptInOrder(session.liveDeckFor, ids, end)) {
+      setRunning(false);
+      setBatchNote("批量采纳没开始：这几条此刻采纳不了。");
+    }
   };
 
   /** 多选「✕」：一个理由框，理由套到选中的每一条，逐条放弃（每一条走它自己那一只 `reject`，同胶囊）。 */
