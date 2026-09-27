@@ -229,7 +229,7 @@ async function enter(n: number) {
 }
 
 describe("live 面板 · ✓ ✕ ✎ 平时作用于当前那一条", () => {
-  it("面板上的 ✓ 和胶囊上的 ✓ 是同一个入口（decideCard 两处都调到）：面板按 → 第 1 处采纳；前进一处，胶囊按 → 第 2 处采纳", async () => {
+  it("面板上的 ✓ 和胶囊上的 ✓ 是同一个入口（decideCard 两处都调到）：面板按 → 第 1 处采纳、跳到第 2 处；胶囊按 → 第 2 处采纳", async () => {
     const items = three();
     stub(items);
     const session = open();
@@ -245,8 +245,8 @@ describe("live 面板 · ✓ ✕ ✎ 平时作用于当前那一条", () => {
     expect(session().drafts["c3"] ?? "").toContain("被雨气浸透了半边");
 
     vi.mocked(decideCard).mockClear();
-    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
-    expect(position()).toBe("2/3");
+    // 记下之后自己跳到下一条待处理的（作者 2026-09-27）；~~前进一处~~。
+    await waitFor(() => expect(position()).toBe("2/3"));
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(

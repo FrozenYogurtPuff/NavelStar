@@ -168,12 +168,16 @@ describe("live 胶囊 · 全部处理完变绿（作者 09-27）", () => {
     await enter(2);
     expectOrdinary();
 
-    // 第 1 处：应用。还剩第 2 处待处理——不算完；但光标停在这一条已采纳的上面，整枚是完成配色、退出钮照旧（作者 09-27，见下一组）。
+    // 第 1 处：应用。还剩第 2 处待处理——不算完；记下之后跳到第 2 处（作者 09-27），那一条待处理：平常样子。
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("2/2"));
+    expectOrdinary();
+    // 退回第 1 处：停在这一条已采纳的上面，整枚是完成配色、退出钮照旧（作者 09-27，见下一组）。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeInTheDocument());
     expectAdoptedHere();
 
-    // 第 2 处（待处理）：平常样子。然后放弃（理由框空着直接放弃）——这是最后一条待处理的。
+    // 第 2 处：放弃（理由框空着直接放弃）——这是最后一条待处理的；没有下一条了，停在它身上。
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
     await waitFor(() => expect(position()).toBe("2/2"));
     expectOrdinary();
@@ -208,20 +212,25 @@ describe("live 胶囊 · 停在已同意的条目上整枚变绿（作者 09-27�
     open();
     await enter(3);
 
-    // 第 1 处应用：停在它上面。
+    // 第 1 处应用：记下之后跳到第 2 处（作者 09-27）；退回去停在它上面。
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("2/3"));
+    // 第 2 处（待处理）：平常。
+    expectOrdinary();
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeInTheDocument());
     expectAdoptedHere();
 
-    // 第 2 处（待处理）：回到平常。放弃它、停在它上面：「已拒绝」小签还在，不变绿（第 3 处还待处理，没全部处理完）。
+    // 回第 2 处放弃它（跳到第 3 处），再退回去停在它上面：「已拒绝」小签还在，不变绿（第 3 处还待处理，没全部处理完）。
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
     await waitFor(() => expect(position()).toBe("2/3"));
-    expectOrdinary();
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "放弃" })).toBeEnabled());
     fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
     const dialog = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
     if (dialog === null) throw new Error("胶囊底下没开放弃的理由框");
     fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
+    await waitFor(() => expect(position()).toBe("3/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(capsule().querySelector("[data-live-note]")?.textContent).toBe("已拒绝"));
     expectOrdinary();
 

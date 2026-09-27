@@ -74,7 +74,7 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: resolve(SHOTS, name), fullPage: false });
 }
 
-test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用仍 2/3、切到正式页面 → 前进 3/3 以新正文为底 → 退回 2/3 淡一档 → 撤销（回到待处理、原位）→ 再应用 → 退出再点 1/2", async ({
+test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊上应用、自己跳到下一条待处理的 3/3，以新正文为底 → 退回 2/3 淡一档 → 撤销（回到待处理、原位）→ 再应用又跳到 3/3 → 退出再点 1/2", async ({
   page,
   world,
 }) => {
@@ -105,24 +105,14 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await shot(page, "live-queue-1-second-card-2of3.png");
 
   /*
-    胶囊上应用：留在原位、总数不变；侧栏那张卡变「已采纳」。~~主界面画淡一档~~——作者 2026-09-26：「live mode中点击✓后，应该将
-    当前页切换到最近审批确认的这个条目的正式页面」：写成之后是**正式页面**（真的编辑器、改完之后的字、改完的那一截罩一层淡黄），
-    不画预览 diff。淡一档那一份留给「走开再回来看它」（下面退回第 2 条那一下）。
+    胶囊上应用：总数不变；侧栏那张卡变「已采纳」；**记下之后自己跳到下一条待处理的**（作者 2026-09-27：「胶囊上审批当前条目后会自动
+    跳转到下一个需要审批的条目」）。~~切到这一条的正式页面、留在 2/3~~（作者 2026-09-26）——正式页面只在没有下一条时才停，见本文件
+    最后那一条。第 3 条的 diff 以应用过第 2 条之后的正文为底。
   */
   await capsule.getByRole("button", { name: "应用" }).click();
   await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
-  await expect(position).toHaveText("2/3");
-  // ~~胶囊上说「已应用」~~：作者 2026-09-27 改成停在已采纳的条目上整枚胶囊变绿、不摆那颗小签（`data-live-adopted`）。
-  await expect(capsule).toHaveAttribute("data-live-adopted", "");
-  await expect(capsule.getByText("已应用")).toHaveCount(0);
-  await expect(page.getByLabel("正文预览")).toHaveCount(0);
-  await expect(page.getByRole("textbox", { name: "章节正文" })).toContainText("浆色怎么也仿不出来");
-  await expect(page.locator("[data-formal-landing] > div").first()).toBeVisible();
-  await shot(page, "live-queue-2-applied-formal-page-2of3.png");
-
-  // 前进到第 3 条：diff 以应用过第 2 条之后的正文为底。
-  await capsule.getByRole("button", { name: "下一处" }).click();
-  await expect(position).toHaveText("3/3");
+  await expect(position).toHaveText("3/3", { timeout: 15_000 });
+  await shot(page, "live-queue-2-applied-jumped-3of3.png");
   const preview = page.getByLabel("正文预览");
   await expect(preview).toContainText("浆色怎么也仿不出来");
   const struck = (await preview.locator(".line-through").allTextContents()).join("");
@@ -137,8 +127,10 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   */
   await capsule.getByRole("button", { name: "上一处" }).click();
   await expect(position).toHaveText("2/3");
-  // 走开再回来看它：已应用的那一份淡一档（不是正式页面了）。
+  // 走开再回来看它：已应用的那一份淡一档；停在已采纳的条目上胶囊整枚变绿、不摆「已应用」小签（作者 2026-09-27，`data-live-adopted`）。
   await expect(page.locator("[aria-label='正文预览'] [data-faint]").first()).toBeVisible();
+  await expect(capsule).toHaveAttribute("data-live-adopted", "");
+  await expect(capsule.locator("[data-live-note]")).toHaveCount(0);
   await expect(page.getByText("这一条已经采纳了")).toBeVisible();
   await shot(page, "live-queue-3b-back-applied-faint-2of3.png");
   page.once("dialog", (dialog) => void dialog.accept());
@@ -154,11 +146,10 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   await expect(sidebar.getByText("已撤回")).toHaveCount(0);
   await shot(page, "live-queue-4-undone-pending-2of3.png");
 
-  // 再应用一次（真后端：撤回之后 PATCH 不再回 409）。
+  // 再应用一次（真后端：撤回之后 PATCH 不再回 409）：又跳到下一条待处理的 3/3。
   await deck.getByRole("button", { name: "应用" }).click();
   await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
-  await expect(position).toHaveText("2/3");
-  await expect(capsule).toHaveAttribute("data-live-adopted", "");
+  await expect(position).toHaveText("3/3", { timeout: 15_000 });
 
   // 退出，再点一张卡：重新算队列，处理过的那一条不在了。
   await capsule.getByRole("button", { name: "退出 live mode" }).click();
@@ -199,7 +190,8 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
   await shot(page, "live-r1-card-not-rendered-capsule-three-buttons.png");
 
   await deck.getByRole("button", { name: "应用" }).click();
-  await expect(capsule).toHaveAttribute("data-live-adopted", "", { timeout: 15_000 });
+  // 记下之后跳到下一条待处理的（作者 2026-09-27）。
+  await expect(position).toHaveText("3/3", { timeout: 15_000 });
   // 真的落盘：后端那一章的正文是改过的，那一条记成了已采纳。
   await expect
     .poll(async () => {
@@ -210,11 +202,18 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
     .toContain("浆色怎么也仿不出来");
 
   await sidebar.getByRole("tab", { name: "回复" }).first().click();
+  /*
+    切回「回复」时那一行合成卡是折着的：光标已经跳到第 2 轮那一条上了（作者 2026-09-27：审批完跳下一条待审批的），不再是这一行里的
+    那一条，这一行就不自己展开。展开它再看那张卡。
+  */
+  const row = sidebar.locator('[data-proposal-group="正文修改"]');
+  const unfold = row.getByRole("button", { name: "展开这 2 条" });
+  if (await unfold.isVisible()) await unfold.click();
   await expect(sidebar.locator("[data-settled-tag]", { hasText: /^已采纳$/ })).toBeVisible({ timeout: 15_000 });
   await shot(page, "live-r1-back-to-reply-adopted.png");
 });
 
-test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那一条留在原位标「已拒绝」", async ({
+test("胶囊上放弃：同一个理由框，写的那句跟着送出去；跳到下一条待处理的；那一条留在原位标「已拒绝」", async ({
   page,
   world,
 }) => {
@@ -236,9 +235,41 @@ test("胶囊上放弃：同一个理由框，写的那句跟着送出去；那�
   await box.press("ControlOrMeta+Enter");
 
   await expect(sidebar.getByText("放弃理由：太直白了")).toBeVisible({ timeout: 15_000 });
+  // 记下之后跳到下一条待处理的（作者 2026-09-27）；退回去，那一条留在原位标「已拒绝」、不画预览。
+  await expect(capsule.locator("span.tabular-nums")).toHaveText("2/3", { timeout: 15_000 });
+  await capsule.getByRole("button", { name: "上一处" }).click();
   await expect(capsule.locator("span.tabular-nums")).toHaveText("1/3");
   await expect(capsule.getByText("已拒绝")).toBeVisible();
   await expect(page.getByLabel("正文预览")).toHaveCount(0);
+});
+
+test("最后一条待处理的 ✓：没有下一条了，停在它的正式页面（真的编辑器、改完的那一截罩一层淡黄），胶囊是全部处理完那一套", async ({
+  page,
+  world,
+}) => {
+  proposeTextRounds(world, {
+    threadId: "e2e-live-queue-last",
+    chapterId: "c3",
+    rounds: [[{ exact: "浆色也对不上", text: "浆色怎么也仿不出来" }]],
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  const head = sidebar.getByRole("button", { name: HEAD, exact: true });
+  await expect(head).toHaveCount(1, { timeout: 30_000 });
+  await head.click();
+  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  await expect(capsule.locator("span.tabular-nums")).toHaveText("1/1");
+  await capsule.getByRole("button", { name: "应用" }).click();
+
+  await expect(capsule).toHaveAttribute("data-live-done", "", { timeout: 15_000 });
+  await expect(capsule.locator("span.tabular-nums")).toHaveText("1/1");
+  await expect(page.getByLabel("正文预览")).toHaveCount(0);
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toContainText("浆色怎么也仿不出来");
+  await expect(page.locator("[data-formal-landing] > div").first()).toBeVisible();
+  await shot(page, "live-queue-7-last-applied-formal-page-1of1.png");
 });
 
 /*

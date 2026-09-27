@@ -3725,9 +3725,14 @@ describe("变更清单接进 MarginPanel", () => {
     await reopen();
     expect(position()).toBe("1/3");
     // 真放弃写入与清单重读，不 monkeypatch settled。
-    // 卡上那几颗「放弃」（live 面板上 2026-09-26 起也有一颗同名的，作用于胶囊停着的那一条，不数它）。
+    /*
+      卡上那几颗「放弃」（live 面板上 2026-09-26 起也有一颗同名的，作用于胶囊停着的那一条，不数它；胶囊上那一颗同理——它走的是 live
+      里批阅那条路，放弃之后会跳到下一条待处理的（作者 2026-09-27），这一条问的是卡上那条路）。
+    */
     const cardDiscards = () =>
-      screen.getAllByRole("button", { name: "放弃" }).filter((button) => button.closest("[data-live-panel]") === null);
+      screen
+        .getAllByRole("button", { name: "放弃" })
+        .filter((button) => button.closest("[data-live-panel]") === null && button.closest("[data-live-capsule]") === null);
     discardWithoutNote(cardDiscards()[0]);
     await waitFor(() => expect(cardDiscards()).toHaveLength(2));
     await reopen();
@@ -5086,7 +5091,15 @@ describe("live mode · 正文上那一条", () => {
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(session().liveNav?.at).toBe(1));
 
-    discardWithoutNote(screen.getAllByRole("button", { name: "放弃" })[0]);
+    /*
+      放弃的是**卡上**那一颗：这一条探的就是卡上那条路（胶囊上那一颗走 live 批阅那条路，放弃之后自己跳到下一条待处理的，作者
+      2026-09-27——那一条路另有判据，见 `live-auto-next.test.tsx`）。
+    */
+    discardWithoutNote(
+      screen
+        .getAllByRole("button", { name: "放弃" })
+        .filter((button) => button.closest("[data-live-panel]") === null && button.closest("[data-live-capsule]") === null)[0],
+    );
     await waitFor(() => expect(session().liveLocked).toBe(false));
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));

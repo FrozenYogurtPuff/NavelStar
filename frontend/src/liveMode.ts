@@ -597,6 +597,24 @@ export function liveSlotStatus<T>(slot: LiveQueued<T>): CardStatus {
 }
 
 /**
+ * 批阅完光标停着的这一条之后，**下一条要审批的**在队列里哪一格（作者 2026-09-27：「胶囊上审批当前条目后会自动跳转到下一个需要审批的
+ * 条目」）：光标之后第一条待处理的；后面没有了就绕回队列里第一条待处理的；一条都没有了是 `null`（停下）。光标自己那一格不算。
+ *
+ * 「待处理」照 `liveSlotStatus`（和 live 面板「待处理 X」、`liveAllHandled` 同一个口径）：已采纳、已拒绝、失败的都跳过。光标没停在
+ * 哪一处时从队首找起。
+ */
+export function liveNextPending<T>(state: LiveState<T>): number | null {
+  const count = state.queue.length;
+  const from = state.showing < 0 ? -1 : state.showing;
+  const steps = from < 0 ? count : count - 1;
+  for (let step = 1; step <= steps; step += 1) {
+    const at = (from + step) % count;
+    if (liveSlotStatus(state.queue[at]) === "pending") return at;
+  }
+  return null;
+}
+
+/**
  * 这一次 live 的队列里**一条待处理的都不剩了**——胶囊变绿、「退出 live mode」成为最醒目的那一颗（作者 2026-09-27：「live mode
  * 全部完成后，胶囊颜色可以变绿色表示已经可以结束」）。
  *

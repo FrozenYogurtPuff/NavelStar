@@ -170,6 +170,10 @@ describe("胶囊 ✓✓ · 一次同意到这一条", () => {
     if (dialog === null) throw new Error("胶囊底下没开放弃的理由框");
     fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
     await waitFor(() => expect(statusOf(items)).toContain("b:rejected"));
+    // 放弃之后跳到下一条待处理的（作者 2026-09-27）：第 3 处。退回已拒绝的第 2 处看 ✓✓。
+    await waitFor(() => expect(position()).toBe("3/5"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(position()).toBe("2/5"));
     // 停在已拒绝的这一条：它自己没什么可做的，但前面第 1 处还待处理——✓✓ 照样在、能按。
     await waitFor(() => expect(checkAll()).toBeEnabled());
     expect(checkAll()).toHaveAttribute("title", "同意第 1–2 处里还待处理的 1 条");
@@ -186,6 +190,8 @@ describe("胶囊 ✓✓ · 一次同意到这一条", () => {
     fireEvent.click(checkAll());
     await waitFor(() => expect(note()).toBe("一次同意：第 1–4 处里待处理的 3 条都写进了作品。"));
     expect(statusOf(items)).toEqual(["a:adopted", "b:rejected", "c:adopted", "d:adopted", "e:pending"]);
+    // 写完跳到下一条待处理的：第 5 处。
+    await waitFor(() => expect(position()).toBe("5/5"));
     expect(patched(calls).slice(before)).toEqual(["a", "c", "d"]);
     const text = session().drafts["c3"] ?? "";
     for (const written of ["雨下到三更才歇", "浆色怎么也仿不出来", "南边坊里有火光"]) expect(text).toContain(written);
@@ -223,8 +229,10 @@ describe("胶囊 ✓✓ · 一次同意到这一条", () => {
     stub(five());
     open();
     await enter(5);
-    // 第 1 处先用 ✓ 采纳掉：第 1–1 处里一条待处理的都不剩。
+    // 第 1 处先用 ✓ 采纳掉（记下之后跳到第 2 处），退回去：第 1–1 处里一条待处理的都不剩。
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("2/5"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeInTheDocument());
     await waitFor(() => expect(checkAll()).toBeDisabled());
     expect(checkAll()).toHaveAttribute("title", "这之前没有待处理的了");

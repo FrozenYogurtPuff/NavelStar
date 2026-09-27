@@ -17,8 +17,11 @@ vi.mock("../agent/cardDecisions", async (importOriginal) => {
 });
 
 /**
- * live mode 里 ✓ 写成之后，主界面切到那一条的**正式页面**（作者 2026-09-26：「live mode中点击✓后，应该将当前页切换到最近审批确认的
- * 这个条目的正式页面」）：改动真正落在的那一处、不带预览 diff；live 不退出，胶囊还在，按 › 接着看下一条的预览。
+ * live mode 里批阅完一条：**跳到下一条待处理的**（作者 2026-09-27：「胶囊上审批当前条目后会自动跳转到下一个需要审批的条目」）；
+ * 一条都不剩了才停下——✓ 那一路停在最后写成那一条的**正式页面**（作者 2026-09-26：「live mode中点击✓后，应该将当前页切换到最近审批
+ * 确认的这个条目的正式页面」）：改动真正落在的那一处、不带预览 diff；live 不退出，胶囊还在。
+ *
+ * ~~✓ 写成之后一律切到正式页面、停在原处~~：CONTROL 问了这和「自动跳」撞不撞，作者 09-27 选直接跳下一条，正式页面只在没有下一条时。
  *
  * 挂的是真组合，桩同 `live-panel-deck.test.tsx`（那一份照抄过来，多一个「某一条的状态写不进去」）。
  */
@@ -233,49 +236,61 @@ const selectionUntouched = (session: () => Session) => {
   expect(session().selection).toBeNull();
 };
 
-describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
-  it("正文类：胶囊上 ✓ → 创作页那一章的正式编辑器（不画预览 diff、不锁）、改完的那一截被选中；胶囊还在、仍 2/3；按 › 接着看下一条的预览", async () => {
+describe("live mode · 批阅完跳下一条待处理的；一条都不剩才停在正式页面", () => {
+  it("正文类：胶囊上 ✓ → 跳到下一条的预览；最后一条 ✓ → 没有下一条了，停在它的正式页面（不画预览 diff、不锁、落点罩着），胶囊完成绿；按 ‹ 回到上一条的预览", async () => {
     const items = three();
     stub(items);
     const session = open();
     await enter(3);
-    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
-    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
 
+    // 第 1 处 ✓：跳到第 2 处的预览（~~切到第 1 处的正式页面、停在 1/3~~）。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("2/3"));
+    expect(statusOf(items)).toEqual(["a:adopted", "b:pending", "c:pending"]);
+    expect(session().liveTarget?.itemId).toBe("b");
+    expect(session().liveFormalPlace).toBeNull();
+    expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
+
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("3/3"));
+    expect(session().liveTarget?.itemId).toBe("c");
+
+    // 最后一条待处理的：没有下一条了，停在它的正式页面。
+    await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(session().liveFormalPlace).not.toBeNull());
-    expect(statusOf(items)).toEqual(["a:pending", "b:adopted", "c:pending"]);
+    expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "c:adopted"]);
     expect(session().surface).toBe("write");
     expect(session().chapterId).toBe("c3");
     // 不带预览 diff：没有「正文预览」那一块、没有那一句横幅，是真的编辑器、字是改完之后的。
     expect(screen.queryByLabelText("正文预览")).toBeNull();
     expect(screen.queryByText("这一条已经采纳了")).toBeNull();
-    expect(editor()).toHaveTextContent("浆色怎么也仿不出来");
+    expect(editor()).toHaveTextContent("南边坊里有火光");
     expect(session().liveTarget).toBeNull();
     expect(session().liveLayers).toEqual([]);
     expect(session().liveLocked).toBe(false);
     /*
-      改动落点：改完之后**真改了的那几个字**被选中（采纳记录里的前后两版掐掉了没变的头尾：「浆色也对不上」→「浆色怎么也仿不出来」
-      记的是「也对不上」→「怎么也仿不出来」）。真浏览器里还会滚进视野，jsdom 不排版量不到，截图里看。
+      改动落点：改完之后**真改了的那几个字**罩着（采纳记录里的前后两版掐掉了没变的头尾：「南市方向有火光」→「南边坊里有火光」
+      记的是「市方向」→「边坊里」）。真浏览器里还会滚进视野，jsdom 不排版量不到，截图里看。
     */
-    await waitFor(() => expect(landed(session)).toBe("怎么也仿不出来"));
+    await waitFor(() => expect(landed(session)).toBe("边坊里"));
     // 只罩一层、滚进视野，不替作者选东西（~~选中那一截~~：那会变成作者的选区，下一句话当上下文带出去）。
     selectionUntouched(session);
-    // live 不退出：胶囊还在，停在这一条上。
-    expect(position()).toBe("2/3");
-    // ~~胶囊上说「已应用」~~：作者 2026-09-27 改成整枚胶囊变绿、不摆那颗小签（`data-live-adopted`，见 `live-capsule-done.test.tsx`）。
-    expect(capsule()).toHaveAttribute("data-live-adopted", "");
-
-    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    // live 不退出：胶囊还在，停在这一条上，全部处理完那一套。
     expect(position()).toBe("3/3");
+    expect(capsule()).toHaveAttribute("data-live-done", "");
+
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    expect(position()).toBe("2/3");
     expect(session().liveFormalPlace).toBeNull();
     expect(document.querySelector("[data-formal-landing]")).toBeNull();
-    expect(session().liveTarget?.itemId).toBe("c");
+    expect(session().liveTarget?.itemId).toBe("b");
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
   });
 
-  it("按完 ✓ 马上走开（同一拍按 ›）：写成之后不把作者拽回那一条", async () => {
+  it("按完 ✓ 马上走开（同一拍按 ›）：写成之后不把作者拽回那一条，也不再自动跳", async () => {
     const items = three();
     stub(items);
     const session = open();
@@ -293,35 +308,44 @@ describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
     expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
   });
 
-  it("面板上的 ✓ 一样切过去（同一个入口）", async () => {
+  it("面板上的 ✓ 一样（同一个入口）：跳到下一条；最后一条停在正式页面；正式页面上作者一改字，落点那一层撤掉", async () => {
     const items = three();
     stub(items);
     const session = open();
     await enter(3);
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("2/3"));
+    expect(session().liveFormalPlace).toBeNull();
+    await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("3/3"));
+    await waitFor(() => expect(within(deck()).getByRole("button", { name: "应用" })).toBeEnabled());
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(session().liveFormalPlace).toMatchObject({ page: "write", chapterId: "c3" }));
     expect(screen.queryByLabelText("正文预览")).toBeNull();
-    await waitFor(() => expect(landed(session)).toBe("雨气浸透了半边"));
+    await waitFor(() => expect(landed(session)).toBe("边坊里"));
     selectionUntouched(session);
-    expect(position()).toBe("1/3");
+    expect(position()).toBe("3/3");
     // 正式页面不锁：作者接着改字，改完那一截的位置就对不上了——那一层撤掉，不罩在错的字上。
     act(() => session().setDraftText("c3", `补一句。${session().drafts["c3"] ?? ""}`));
     await waitFor(() => expect(document.querySelector("[data-formal-landing]")).toBeNull());
   });
 
-  it("设定卡类：切到世界观页那张卡，卡上是采纳之后的描述、不画 diff", async () => {
+  it("设定卡类：最后一条待处理的是设定卡，✓ 之后停在世界观页那张卡，卡上是采纳之后的描述、不画 diff", async () => {
     const items = [rewrite("a", "s1", "被潮气浸透一角", "被雨气浸透了半边"), describeCard("k", "s2")];
     stub(items);
     const session = open();
     await enter(2);
-    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
+    // 第 1 处（正文）✓：跳到第 2 处（设定卡）的预览，落到世界观页。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("2/2"));
     await waitFor(() => expect(session().surface).toBe("world"));
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
     expect(session().liveTarget?.itemId).toBe("k");
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(session().liveFormalPlace).toMatchObject({ page: "world", worldPane: "setting", conceptId: "k1" }));
-    expect(statusOf(items)).toEqual(["a:pending", "k:adopted"]);
+    expect(statusOf(items)).toEqual(["a:adopted", "k:adopted"]);
     expect(session().surface).toBe("world");
     expect(session().conceptId).toBe("k1");
     expect(session().liveTarget).toBeNull();
@@ -346,7 +370,7 @@ describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
     expect(session().liveTarget?.itemId).toBe("a");
   });
 
-  it("多选批量 ✓：切到最后一条写成的那一条（光标跟过去）", async () => {
+  it("多选批量 ✓ 后面还有待处理的：跳到下一条待处理的，不停在正式页面", async () => {
     const items = three();
     stub(items);
     const session = open();
@@ -356,9 +380,24 @@ describe("live mode · ✓ 写成之后切到那一条的正式页面", () => {
     fireEvent.click(pick(2));
     fireEvent.click(within(deck()).getByRole("button", { name: "应用选中的 2 条" }));
     await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "c:pending"]));
-    await waitFor(() => expect(position()).toBe("2/3"));
+    await waitFor(() => expect(position()).toBe("3/3"));
+    expect(session().liveTarget?.itemId).toBe("c");
+    expect(session().liveFormalPlace).toBeNull();
+    expect(screen.getByLabelText("正文预览")).toBeInTheDocument();
+  });
+
+  it("多选批量 ✓ 一条都不剩了：停在最后一条写成的那一条的正式页面（光标跟过去）", async () => {
+    const items = three();
+    stub(items);
+    const session = open();
+    await enter(3);
+    fireEvent.click(pill("多选"));
+    fireEvent.click(pill("全选"));
+    fireEvent.click(within(deck()).getByRole("button", { name: "应用选中的 3 条" }));
+    await waitFor(() => expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "c:adopted"]));
+    await waitFor(() => expect(position()).toBe("3/3"));
     expect(session().liveFormalPlace).toMatchObject({ page: "write", chapterId: "c3" });
     expect(screen.queryByLabelText("正文预览")).toBeNull();
-    await waitFor(() => expect(landed(session)).toBe("怎么也仿不出来"));
+    await waitFor(() => expect(landed(session)).toBe("边坊里"));
   });
 });

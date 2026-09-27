@@ -146,6 +146,7 @@ import {
   liveAllHandled,
   liveCursor,
   liveCursorAdopted,
+  liveNextPending,
   liveFaint,
   liveInit,
   liveIsLocked,
@@ -1969,32 +1970,68 @@ function SessionState({
   const liveSlotPlace = (itemId: string): LivePlace | null =>
     liveRef.current.queue.find((one) => one.itemId === itemId)?.target?.target.place ?? null;
   /**
-   * 作者在 live 里按了 ✓（胶囊、面板、多选批量）的那一条：**写成之后**切到它的正式页面（作者 2026-09-26：「live mode中点击✓后，
-   * 应该将当前页切换到最近审批确认的这个条目的正式页面」）。写成 = 面板报上来它已采纳（`noteProposalSettled`）；没写成、停下的
-   * 那一条永远报不上来，也就不切——卡上照旧说为什么。
+   * 作者在 live 里批阅了一条（胶囊、面板上的 ✓ ✕、胶囊 ✓✓、面板多选批量）：**记下来之后**跳到下一条待处理的（作者 2026-09-27：
+   * 「胶囊上审批当前条目后会自动跳转到下一个需要审批的条目」）——光标之后第一条待处理的，后面没有了绕回第一条待处理的
+   * （`liveNextPending`）。**一条都不剩了才停下**：✓ 那一路停在最后写成那一条的正式页面（`showLiveFormal`，不画 diff、正文落点罩淡黄），
+   * ✕ 那一路停在它身上；胶囊这时是「全部处理完」那一套。
    *
-   * 只记最近按的那一条：先按 A、没写成，再按 B，写成的是 B 就切到 B；A 后来从别处被采纳也不再切过去。
+   * ~~✓ 写成之后切到它的正式页面~~（作者 2026-09-26：「live mode中点击✓后，应该将当前页切换到最近审批确认的这个条目的正式页面」）：
+   * CONTROL 问了这和「自动跳下一条」撞不撞，作者 09-27 选直接跳下一条待审批——正式页面只在没有下一条的时候才停。
    *
-   * **按下去之后作者自己走开了就不切**：记下按的那一刻光标停在哪一条（`cursorAt`），写成的时候光标已经不在那儿（按了 ›、点了面板
-   * 上别的一行）就作罢——写成要一两次往返，作者不等它、接着往下看，那一下不该把他拽回去（全量 verify 负载下撞上过：按完 ✓ 紧跟
-   * 着按 ›，写成的回报晚到一拍，光标被拽回第 1 处）。
+   * 记下来 = 面板报上来它有了那个结论（`noteProposalSettled`）；没写成、停下的那一条永远报不上来，也就不跳——卡上照旧说为什么。
+   * 只记最近按的那一条：先按 A、没写成，再按 B，写成的是 B 就照 B 走；A 后来从别处被采纳也不再跟着走。
+   *
+   * **按下去之后作者自己走开了就不跳、也不切**：记下按的那一刻光标停在哪一条（`cursorAt`），落定的时候光标已经不在那儿（按了 ›、点了
+   * 面板上别的一行）就作罢——落定要一两次往返，作者不等它、接着往下看，那一下不该把他拽走（全量 verify 负载下撞上过：按完 ✓ 紧跟
+   * 着按 ›，写成的回报晚到一拍，光标被拽回第 1 处，a276a21）。
+   *
+   * `jump` 为 `false` 是多选批量中途停下的那一种：不跳下一条，照旧切到最后写成那一条的正式页面（面板上那一句说停在哪、为什么）。
    */
-  const liveFormalWantRef = useRef<{ itemId: string; place: LivePlace | null; cursorAt: string | null } | null>(
-    null,
-  );
+  type AfterDecision = {
+    itemId: string;
+    outcome: "adopted" | "rejected";
+    place: LivePlace | null;
+    cursorAt: string | null;
+    jump: boolean;
+  };
+  const liveAfterRef = useRef<AfterDecision | null>(null);
   const liveCursorNow = () => liveCursor(liveRef.current)?.itemId ?? null;
-  const wantLiveFormal = (
+  const afterDecision = (
     itemId: string,
-    place: LivePlace | null = liveSlotPlace(itemId),
-    cursorAt: string | null = liveCursorNow(),
+    outcome: "adopted" | "rejected",
+    {
+      place = liveSlotPlace(itemId),
+      cursorAt = liveCursorNow(),
+      jump = true,
+    }: { place?: LivePlace | null; cursorAt?: string | null; jump?: boolean } = {},
   ) => {
+    const want: AfterDecision = { itemId, outcome, place, cursorAt, jump };
     const slot = liveRef.current.queue.find((one) => one.itemId === itemId);
-    // 批量那一路报「走完了」时，最后那一条多半已经报过采纳了：当场切（光标还在按下去那一刻的地方才切）。
-    if (slot?.outcome === "adopted") {
-      if (liveCursorNow() === cursorAt) showLiveFormal(itemId, place);
+    // 批量那一路报「走完了」时，最后那一条多半已经报过采纳了：当场走。
+    if (slot?.outcome === outcome) {
+      landAfterDecision(want);
       return;
     }
-    liveFormalWantRef.current = { itemId, place, cursorAt };
+    liveAfterRef.current = want;
+  };
+  /** 落定了：照 `afterDecision` 那一段走一步。 */
+  const landAfterDecision = (want: AfterDecision) => {
+    liveAfterRef.current = null;
+    if (liveCursorNow() !== want.cursorAt) return;
+    const state = liveRef.current;
+    if (want.jump) {
+      /*
+        光标停着的那一条还待处理（多选批量没选上它）：它自己就是下一条要审批的，不动。只有它也有了结论才往下跳。
+      */
+      const here = liveCursor(state);
+      if (here !== null && liveSlotStatus(here) === "pending") return;
+      const next = liveNextPending(state);
+      if (next !== null) {
+        runLive({ kind: "stepped", delta: next - state.showing, now: Date.now() });
+        return;
+      }
+    }
+    if (want.outcome === "adopted") showLiveFormal(want.itemId, want.place);
   };
   /**
    * 切到那一条的正式页面：光标挪到它身上（不在的话，同 `liveJump`）、带作者去它那一处（`landAt`，落点同它亮着时那一处），这一处
@@ -2004,7 +2041,7 @@ function SessionState({
    * 那一刻记下的。
    */
   const showLiveFormal = (itemId: string, fallback: LivePlace | null) => {
-    liveFormalWantRef.current = null;
+    liveAfterRef.current = null;
     const state = liveRef.current;
     const index = state.queue.findIndex((one) => one.itemId === itemId);
     if (!state.active || index < 0) return;
@@ -2426,29 +2463,43 @@ function SessionState({
   const wrapLiveDeck = (shown: LiveDeckHandle): LiveDeckHandle => ({
     itemId: shown.itemId,
     busy: shown.busy,
-    // 胶囊 / 面板上的 ✓：写成之后切到它的正式页面（作者 2026-09-26，`wantLiveFormal`）。侧栏卡上的「应用」不走这里，不切。
+    /*
+      胶囊 / 面板上的 ✓ ✕：记下之后跳到下一条待处理的，一条都不剩才停下（作者 2026-09-27，`afterDecision`）。~~写成之后切到它的正式页面
+      （作者 2026-09-26，`wantLiveFormal`）~~——那一下现在只在没有下一条时发生。侧栏卡上的「应用」「放弃」不走这里，不跳。
+    */
     adopt:
       shown.adopt === null
         ? null
         : () => {
-            wantLiveFormal(shown.itemId);
+            afterDecision(shown.itemId, "adopted");
             liveDeckOf(shown.itemId)?.handle.adopt?.();
           },
-    reject: shown.reject === null ? null : (note) => liveDeckOf(shown.itemId)?.handle.reject?.(note),
+    reject:
+      shown.reject === null
+        ? null
+        : (note) => {
+            afterDecision(shown.itemId, "rejected");
+            liveDeckOf(shown.itemId)?.handle.reject?.(note);
+          },
     revise: shown.revise === null ? null : (text) => liveDeckOf(shown.itemId)?.handle.revise?.(text),
     undo: shown.undo === null ? null : () => liveDeckOf(shown.itemId)?.handle.undo?.(),
-    // 多选批量 ✓：走完 / 停下时切到**最后一条写成的**那一条（作者：「最近审批确认的这个条目」）。落点在开跑之前记下：写成之后
-    // 有的族（结构类）画不出「已应用」，那时队列里那一格就没有落点了。
+    /*
+      多选批量 ✓、胶囊 ✓✓：走完之后跳到下一条待处理的，一条都不剩才停在**最后一条写成的**那一条的正式页面（作者 2026-09-27，
+      `afterDecision`）；**中途停下**时不跳，照旧切到最后写成的那一条（~~走完 / 停下都切过去~~，作者：「最近审批确认的这个条目」）。
+      落点在开跑之前记下：写成之后有的族（结构类）画不出「已应用」，那时队列里那一格就没有落点了。
+    */
     adoptTogether:
       shown.adoptTogether === null
         ? null
         : (itemIds, onEnd) => {
             const places = new Map(itemIds.map((itemId) => [itemId, liveSlotPlace(itemId)]));
-            // 按下去那一刻光标停在哪：批量走完时作者已经走开了就不切（见 `wantLiveFormal`）。
+            // 按下去那一刻光标停在哪：批量走完时作者已经走开了就不跳、不切（见 `afterDecision`）。
             const cursorAt = liveCursor(liveRef.current)?.itemId ?? null;
             liveDeckOf(shown.itemId)?.handle.adoptTogether?.(itemIds, (end) => {
               const last = end.written[end.written.length - 1];
-              if (last !== undefined) wantLiveFormal(last, places.get(last) ?? null, cursorAt);
+              if (last !== undefined) {
+                afterDecision(last, "adopted", { place: places.get(last) ?? null, cursorAt, jump: end.stop === null });
+              }
               onEnd(end);
             });
           },
@@ -6804,16 +6855,14 @@ function SessionState({
         } finally {
           recountLivePending();
         }
-        // 作者按了 ✓ 的那一条写成了（队列里那一格记成了已采纳）：切到它的正式页面（`wantLiveFormal`）。
-        const want = liveFormalWantRef.current;
+        // 作者在 live 里批阅的那一条落定了（队列里那一格记成了那个结论）：跳下一条待处理的，一条都不剩才停下（`afterDecision`）。
+        const want = liveAfterRef.current;
         if (
           want !== null &&
           want.itemId === itemId &&
-          liveRef.current.queue.find((one) => one.itemId === itemId)?.outcome === "adopted"
+          liveRef.current.queue.find((one) => one.itemId === itemId)?.outcome === want.outcome
         ) {
-          // 作者按完之后自己走开了：作罢，不拽回去（见 `wantLiveFormal`）。
-          if (liveCursor(liveRef.current)?.itemId === want.cursorAt) showLiveFormal(itemId, want.place);
-          else liveFormalWantRef.current = null;
+          landAfterDecision(want);
         }
       },
       noteRoundStart: () => runLive({ kind: "round", now: Date.now() }),

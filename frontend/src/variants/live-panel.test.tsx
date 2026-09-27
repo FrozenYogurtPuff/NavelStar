@@ -180,7 +180,7 @@ describe("live mode 进度面板", () => {
     expect(currentRow()?.dataset.liveQueueRow).toBe("a");
   });
 
-  it("预览中：胶囊上应用一条 → 数跟着变（仍第 1 / 3 处）；点队列第 3 行 → 胶囊跳到 3/3，再点第 1 行回到 1/3", async () => {
+  it("预览中：胶囊上应用一条 → 数跟着变、跳到下一条待处理的第 2 / 3 处；点队列第 3 行 → 胶囊跳到 3/3，再点第 1 行回到 1/3", async () => {
     stub(threeInTwoRounds());
     const session = open();
     await cards(3);
@@ -189,8 +189,9 @@ describe("live mode 进度面板", () => {
 
     fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
     await waitFor(() => expect(counts()).toBe("待处理 2 · 已采纳 1 · 已拒绝 0 · 失败 0"));
-    expect(position()).toBe("第 1 / 3 处");
-    expect(capsulePosition()).toBe("1/3");
+    // 记下之后跳到下一条待处理的（作者 2026-09-27：「胶囊上审批当前条目后会自动跳转到下一个需要审批的条目」）；~~仍第 1 / 3 处~~。
+    await waitFor(() => expect(capsulePosition()).toBe("2/3"));
+    expect(position()).toBe("第 2 / 3 处");
     expect(rows()[0].querySelector("[data-live-queue-status]")?.getAttribute("data-live-queue-status")).toBe("adopted");
     expect(rows()[0]).toHaveAccessibleName("第3章 青绫纸 · 已采纳");
 

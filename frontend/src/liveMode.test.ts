@@ -7,6 +7,7 @@ import {
   liveCursorAdopted,
   liveFaint,
   liveInit,
+  liveNextPending,
   liveNote,
   liveIsLocked,
   liveKind,
@@ -757,6 +758,41 @@ describe("live mode · 定位不住的那些", () => {
     expect(liveUnlocatableCount(state)).toBe(1);
     expect(liveKind(state)).toBe("ordinary");
     expect(liveNote(state)).toBe("失败");
+  });
+});
+
+/**
+ * 批阅完之后跳去哪一格（作者 2026-09-27：「胶囊上审批当前条目后会自动跳转到下一个需要审批的条目」）：光标之后第一条待处理的，后面没有
+ * 了绕回第一条待处理的，一条都没有是 `null`。
+ */
+describe("live mode · 下一条待审批的（`liveNextPending`）", () => {
+  // 五条流过来，第 1 条亮着（光标在第 0 格）。
+  const five = () => drive(["a", "b", "c", "d", "e"].map((id, index) => proposed(id, t0 + index * 10)));
+  const at = (state: LiveState<Spot>, index: number) =>
+    drive([{ kind: "stepped", delta: index - state.showing, now: t0 + 10_000 }], state).state;
+
+  it("光标之后第一条待处理的；已采纳 / 已拒绝的跳过", () => {
+    const { state } = drive([decided("b", t0 + 500), decided("c", t0 + 600, "rejected")], five().state);
+    expect(liveNextPending(at(state, 1))).toBe(3);
+    expect(liveNextPending(at(state, 0))).toBe(3);
+  });
+
+  it("后面没有待处理的了：绕回队首第一条待处理的；光标自己那一格不算", () => {
+    const { state } = drive([decided("b", t0 + 500), decided("c", t0 + 600), decided("d", t0 + 700)], five().state);
+    expect(liveNextPending(at(state, 4))).toBe(0);
+    // 只剩光标自己那一格待处理：不算它，没有下一条。
+    const alone = drive([decided("a", t0 + 800)], state).state;
+    expect(liveNextPending(at(alone, 4))).toBeNull();
+  });
+
+  it("定位不住（失败）的那一格不算待处理", () => {
+    const { state } = drive([{ kind: "retarget", itemId: "b", target: null }], five().state);
+    expect(liveNextPending(at(state, 0))).toBe(2);
+  });
+
+  it("一条待处理的都没有：null", () => {
+    const { state } = drive(["a", "b", "c", "d", "e"].map((id, index) => decided(id, t0 + 500 + index)), five().state);
+    expect(liveNextPending(state)).toBeNull();
   });
 });
 

@@ -224,7 +224,7 @@ async function threeCards() {
 }
 
 describe("live 预览 · 这一次的队列：进入时算一次，处理过的留在原位", () => {
-  it("两轮共三条：点第二张 → 2/3；胶囊上应用 → 仍 2/3、切到正式页面、侧栏那张变已采纳；前进 3/3 以新正文为底；退回 2/3 画淡一档", async () => {
+  it("两轮共三条：点第二张 → 2/3；胶囊上应用 → 侧栏那张变已采纳、跳到下一条待处理的 3/3，以新正文为底；退回 2/3 画淡一档", async () => {
     stub(threeInTwoRounds());
     const session = open();
     await threeCards();
@@ -236,28 +236,14 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
     // 侧栏那张卡变成「已采纳」：两边始终是同一份状态。
     await waitFor(() => expect(within(sidebar()).getByText("已采纳")).toBeInTheDocument());
-    await act(async () => undefined);
-    // 变异点：应用之后离队 / 总数减一——这里会是 2/2 或者光标跳走。
-    expect(position()).toBe("2/3");
-    // ~~胶囊上说「已应用」~~：作者 2026-09-27 改成整枚胶囊变绿、不摆那颗小签（`data-live-adopted`，见 `live-capsule-done.test.tsx`）。
-    expect(capsule()).toHaveAttribute("data-live-adopted", "");
     /*
-      ~~正文上方那一句换成「这一条已经采纳了」、画它自己记下的前后两版（淡一档）、照样锁着~~——作者 2026-09-26：「live mode中点击✓后，
-      应该将当前页切换到最近审批确认的这个条目的正式页面」。胶囊上 ✓ 写成之后，主界面是**正式页面**：真的编辑器、改完之后的字、
-      不画 diff、不锁。淡一档那一份退到「走开再回来看它」的时候（本条最后）。
+      记下之后跳到下一条待处理的（作者 2026-09-27：「胶囊上审批当前条目后会自动跳转到下一个需要审批的条目」）。~~仍 2/3、切到它的
+      正式页面~~（作者 2026-09-26）——正式页面只在没有下一条时才停，见 `live-formal.test.tsx`。总数不变（处理过的不离队）：变异「应用之后
+      离队 / 总数减一」时这里是 2/2。
     */
-    expect(screen.queryByLabelText("正文预览")).toBeNull();
-    expect(screen.queryByText("这一条已经采纳了")).toBeNull();
-    expect(screen.getByRole("textbox", { name: "章节正文" })).toHaveTextContent("浆色怎么也仿不出来");
-    expect(session().liveLocked).toBe(false);
-    expect(session().liveFormalPlace).toMatchObject({ page: "write", chapterId: "c3" });
-    // 应用过的那一条，胶囊上不再给「应用」「放弃」。
-    expect(within(capsule()).queryByRole("button", { name: "应用" })).toBeNull();
-    expect(within(capsule()).queryByRole("button", { name: "放弃" })).toBeNull();
-
-    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
-    expect(position()).toBe("3/3");
+    await waitFor(() => expect(position()).toBe("3/3"));
     expect(session().liveTarget?.itemId).toBe("c");
+    expect(session().liveFormalPlace).toBeNull();
     /*
       **判据 D**：第 3 条以应用过第 2 条之后的正文为底来画。拿旧快照当底的话，第 2 条改掉的
       那一截会被画成红删（「浆色怎么也仿不出来」被划掉）、而它原来的字画成绿增。
@@ -269,9 +255,14 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(struck().join("")).not.toMatch(/[对仿出来怎么]/);
     expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).toBeNull();
 
-    // 往回退：第 2 条画淡的那一份（正式页面只在刚按完 ✓ 那一下；走开再回来看它，就是「已应用」的样子）。
+    // 往回退：第 2 条画淡的那一份（走开再回来看它，就是「已应用」的样子）。
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     expect(position()).toBe("2/3");
+    // ~~胶囊上说「已应用」~~：作者 2026-09-27 改成整枚胶囊变绿、不摆那颗小签（`data-live-adopted`，见 `live-capsule-done.test.tsx`）。
+    expect(capsule()).toHaveAttribute("data-live-adopted", "");
+    // 应用过的那一条，胶囊上不再给「应用」「放弃」。
+    expect(within(capsule()).queryByRole("button", { name: "应用" })).toBeNull();
+    expect(within(capsule()).queryByRole("button", { name: "放弃" })).toBeNull();
     // 正文上方那一句也跟着换：「还没有采纳」这时候是反话。
     expect(screen.getByText("这一条已经采纳了")).toBeInTheDocument();
     expect(screen.queryByText("这是提议改完之后的样子")).toBeNull();
@@ -283,7 +274,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(session().liveFormalPlace).toBeNull();
   });
 
-  it("前进经过已处理的那一条；应用排在后面的一条之后，前面那条也以新正文为底", async () => {
+  it("应用排在后面的一条之后（绕回第 1 处），前面那条也以新正文为底", async () => {
     stub(threeInTwoRounds());
     const session = open();
     await threeCards();
@@ -291,9 +282,10 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(pendingHeads()[2]);
     await waitFor(() => expect(position()).toBe("3/3"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-adopted", ""));
+    // 最后一处之后没有了：绕回第一条待处理的（第 1 处）。
+    await waitFor(() => expect(position()).toBe("1/3"));
 
-    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "下一处" }));
     expect(position()).toBe("2/3");
     expect(session().liveTarget?.itemId).toBe("b");
     // 第 2 条的位置没挪（它在第 3 条前面），只有底变了：底里得有刚应用的那一句。
@@ -302,7 +294,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(struck().join("")).toBe("对上");
   });
 
-  it("胶囊上放弃：开的是同一个理由框，写的那句送到后端；那一条留在原位、标「已拒绝」（~~已放弃~~）、不画不锁", async () => {
+  it("胶囊上放弃：开的是同一个理由框，写的那句送到后端；跳到下一条待处理的；那一条留在原位、标「已拒绝」（~~已放弃~~）、不画不锁", async () => {
     const calls = stub(threeInTwoRounds());
     const session = open();
     await threeCards();
@@ -334,7 +326,10 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     );
     await waitFor(() => expect(within(sidebar()).getByText("已拒绝")).toBeInTheDocument());
     expect(within(sidebar()).getByText("放弃理由：太直白了")).toBeInTheDocument();
-    await act(async () => undefined);
+    // 记下之后跳到下一条待处理的（作者 2026-09-27，同 ✓）。~~留在 1/3~~。
+    await waitFor(() => expect(position()).toBe("2/3"));
+    // 那一条留在原位（总数不变）：退回去看，它标着「已拒绝」、不画不锁。
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     expect(position()).toBe("1/3");
     expect(within(capsule()).getByText("已拒绝")).toBeInTheDocument();
     expect(screen.queryByLabelText("正文预览")).toBeNull();
@@ -372,8 +367,8 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
-    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-adopted", ""));
-    expect(position()).toBe("1/3");
+    // 记下之后跳到下一条待处理的（作者 2026-09-27）。
+    await waitFor(() => expect(position()).toBe("2/3"));
 
     fireEvent.click(within(capsule()).getByRole("button", { name: "退出 live mode" }));
     expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
@@ -472,6 +467,10 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
     fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    // 记下之后跳到下一条待处理的（作者 2026-09-27）；退回第 1 处去撤。
+    await waitFor(() => expect(position()).toBe("2/3"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    await waitFor(() => expect(position()).toBe("1/3"));
     await waitFor(() =>
       expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeInTheDocument(),
     );
@@ -512,7 +511,8 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
         call.body?.["status"] === "adopted",
     );
     expect(adoptions).toHaveLength(2);
-    expect(position()).toBe("1/3");
+    // 再应用也是批阅：记下之后跳到下一条待处理的（作者 2026-09-27）。
+    await waitFor(() => expect(position()).toBe("2/3"));
     asked.mockRestore();
   });
 
@@ -559,8 +559,8 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     );
     expect(wrote, "正文没写进去").toBeGreaterThan(-1);
     expect(wrote).toBeLessThan(recorded);
-    await waitFor(() => expect(capsule()).toHaveAttribute("data-live-adopted", ""));
-    expect(position()).toBe("2/3");
+    // 记下之后跳到下一条待处理的（作者 2026-09-27）。
+    await waitFor(() => expect(position()).toBe("3/3"));
 
     // 切回「回复」：那张卡是已采纳。
     fireEvent.click(within(sidebar()).getAllByRole("tab", { name: "回复" })[1]);
