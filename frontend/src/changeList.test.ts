@@ -5184,9 +5184,10 @@ describe("提议的先后（`proposalsInCardOrder`）", () => {
   });
 
   it("一集里缺一条卡片先后：这一集整集退回 position，别的集照旧按卡片先后", () => {
+    // 缺的是 a；认得的 c、b 两条照卡片先后是 c 在 b 前面——整集退回 position 就得是 a、b、c，只排认得的那几条会排出 c 在 b 前面。
     const cardOrder = new Map([
       ["c", 0],
-      ["a", 1],
+      ["b", 1],
       ["y", 0],
       ["x", 1],
     ]);
