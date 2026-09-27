@@ -62,8 +62,8 @@ async function enterLive(page: Page, n: number) {
 type Seen = {
   /** 胶囊下面那一行出现过的每一句（去掉相邻重复）。 */
   progress: string[];
-  /** 胶囊上那组批阅按钮带转圈时的样子：哪几颗转、哪几颗按得下去（去掉相邻重复）。 */
-  decks: { busy: string[]; enabled: string[] }[];
+  /** 胶囊上那组批阅按钮带转圈时的样子：哪几颗转、哪几颗按得下去，那一刻胶囊是什么底色（`data-live-tone`）（去掉相邻重复）。 */
+  decks: { busy: string[]; enabled: string[]; tone: string | null }[];
   /** 「正在应用」那一行在的时候，胶囊上那组批阅按钮里按得下去的那几颗（去掉相邻重复）。 */
   batchEnabled: string[][];
   /** 转圈那一颗（`[data-spinner]`）和它旁边那个「…」此刻的计算样式（去重）。 */
@@ -82,7 +82,8 @@ async function watch(page: Page) {
         const text = (line.textContent ?? "").replace(/\s+/g, " ").trim();
         if (last(seen.progress) !== JSON.stringify(text)) seen.progress.push(text);
       }
-      const deck = document.querySelector('[role="group"][aria-label="live mode 导航"] [role="group"][aria-label="批阅这一条"]');
+      const capsule = document.querySelector('[role="group"][aria-label="live mode 导航"]');
+      const deck = capsule === null ? null : capsule.querySelector('[role="group"][aria-label="批阅这一条"]');
       const buttons = deck === null ? [] : Array.from(deck.querySelectorAll("button"));
       const busy = buttons.filter((one) => one.getAttribute("aria-busy") === "true").map((one) => one.getAttribute("aria-label") ?? "");
       if (line !== null) {
@@ -90,7 +91,11 @@ async function watch(page: Page) {
         if (last(seen.batchEnabled) !== JSON.stringify(enabled)) seen.batchEnabled.push(enabled);
       }
       if (busy.length > 0) {
-        const state = { busy, enabled: buttons.filter((one) => !one.disabled).map((one) => one.getAttribute("aria-label") ?? "") };
+        const state = {
+          busy,
+          enabled: buttons.filter((one) => !one.disabled).map((one) => one.getAttribute("aria-label") ?? ""),
+          tone: capsule?.getAttribute("data-live-tone") ?? null,
+        };
         if (last(seen.decks) !== JSON.stringify(state)) seen.decks.push(state);
       }
       for (const svg of Array.from(document.querySelectorAll("[data-spinner]"))) {
@@ -127,9 +132,10 @@ test("作者的路径：✓ 按下去那一颗转圈、别的按不下去，写�
   await capsule.getByRole("button", { name: "应用", exact: true }).click();
   await expect(count).toHaveText("2/5", { timeout: 15_000 });
   const single = await seen(page);
-  // 每一拍都是这样：转的只有「应用」，一颗都按不下去（没有哪一拍转着圈、别的还能点）。
+  // 每一拍都是这样：转的只有「应用」，一颗都按不下去（没有哪一拍转着圈、别的还能点）；胶囊是平常的底色——正文先写进去、状态后记上，
+  // 中间那一拍它对着新正文判「找不到」，不许跟着闪成失败的淡灰。
   expect(single.decks.length).toBeGreaterThan(0);
-  for (const one of single.decks) expect(one).toEqual({ busy: ["应用"], enabled: [] });
+  for (const one of single.decks) expect(one).toEqual({ busy: ["应用"], enabled: [], tone: "plain" });
   // 转着（不是减少动态效果）：`spin` 在动，「…」藏着。
   expect(single.motion.length).toBeGreaterThan(0);
   for (const one of single.motion) {

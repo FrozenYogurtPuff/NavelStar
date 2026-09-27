@@ -197,6 +197,9 @@ describe("审批按钮的加载态", () => {
 
     await waitFor(() => expect(gate.waiting()).toBe(1));
     expect(deckState(capsuleDeck())).toEqual({ busy: ["应用"], enabled: [] });
+    // 正文已经写进去、状态还没记上：这一拍它对着新正文判「找不到」，胶囊不许跟着闪成失败的淡灰（读屏那一段也不说「失败」）。
+    expect(capsule().getAttribute("data-live-tone")).toBe("plain");
+    expect(capsule().querySelector("[data-live-status]")?.textContent ?? null).not.toBe("失败");
     // 面板上那一颗是同一份入口：一样转、一样按不下去。
     expect(deckState(panelDeck()).busy).toEqual(["应用"]);
     expect(deckState(panelDeck()).enabled).not.toContain("应用");
@@ -241,6 +244,7 @@ describe("审批按钮的加载态", () => {
     fireEvent.click(within(panelDeck()).getByRole("button", { name: "应用" }));
 
     await waitFor(() => expect(gate.waiting()).toBe(1));
+    expect(capsule().getAttribute("data-live-tone")).toBe("plain");
     expect(deckState(panelDeck()).busy).toEqual(["应用"]);
     expect(deckState(panelDeck()).enabled).not.toContain("应用");
     expect(deckState(panelDeck()).enabled).not.toContain("放弃");
