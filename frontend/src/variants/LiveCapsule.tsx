@@ -687,7 +687,11 @@ function DeckButtons({
 }) {
   if (deck === null) return null;
   const any = deck.adopt !== null || deck.reject !== null || deck.revise !== null || deck.undo !== null;
-  if (!any) return null;
+  /*
+    光标停着的这一条自己没有可做的（已拒绝的那一条就是这样）时，前面还有待处理的，✓✓ 照样摆出来——它说的是「到这一条为止」，不是
+    「这一条」。一条待处理的都没有，这一组就整个不画（一颗灰掉的 ✓✓ 独自站着，是一句没用的话）。
+  */
+  if (!any && checkAll.count === 0) return null;
   return (
     <span
       data-live-deck=""

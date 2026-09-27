@@ -170,6 +170,9 @@ describe("胶囊 ✓✓ · 一次同意到这一条", () => {
     if (dialog === null) throw new Error("胶囊底下没开放弃的理由框");
     fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
     await waitFor(() => expect(statusOf(items)).toContain("b:rejected"));
+    // 停在已拒绝的这一条：它自己没什么可做的，但前面第 1 处还待处理——✓✓ 照样在、能按。
+    await waitFor(() => expect(checkAll()).toBeEnabled());
+    expect(checkAll()).toHaveAttribute("title", "同意第 1–2 处里还待处理的 1 条");
 
     await step("3/5");
     await step("4/5");
