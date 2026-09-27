@@ -1986,14 +1986,13 @@ function SessionState({
    * 面板上别的一行）就作罢——落定要一两次往返，作者不等它、接着往下看，那一下不该把他拽走（全量 verify 负载下撞上过：按完 ✓ 紧跟
    * 着按 ›，写成的回报晚到一拍，光标被拽回第 1 处，a276a21）。
    *
-   * `jump` 为 `false` 是多选批量中途停下的那一种：不跳下一条，照旧切到最后写成那一条的正式页面（面板上那一句说停在哪、为什么）。
+   * 批量（✓✓、多选）**中途停下**不走这一段，见 `adoptTogether` 那一支：跳到停下的那一条。
    */
   type AfterDecision = {
     itemId: string;
     outcome: "adopted" | "rejected";
     place: LivePlace | null;
     cursorAt: string | null;
-    jump: boolean;
   };
   const liveAfterRef = useRef<AfterDecision | null>(null);
   const liveCursorNow = () => liveCursor(liveRef.current)?.itemId ?? null;
@@ -2003,10 +2002,9 @@ function SessionState({
     {
       place = liveSlotPlace(itemId),
       cursorAt = liveCursorNow(),
-      jump = true,
-    }: { place?: LivePlace | null; cursorAt?: string | null; jump?: boolean } = {},
+    }: { place?: LivePlace | null; cursorAt?: string | null } = {},
   ) => {
-    const want: AfterDecision = { itemId, outcome, place, cursorAt, jump };
+    const want: AfterDecision = { itemId, outcome, place, cursorAt };
     const slot = liveRef.current.queue.find((one) => one.itemId === itemId);
     // 批量那一路报「走完了」时，最后那一条多半已经报过采纳了：当场走。
     if (slot?.outcome === outcome) {
@@ -2020,17 +2018,15 @@ function SessionState({
     liveAfterRef.current = null;
     if (liveCursorNow() !== want.cursorAt) return;
     const state = liveRef.current;
-    if (want.jump) {
-      /*
-        光标停着的那一条还待处理（多选批量没选上它）：它自己就是下一条要审批的，不动。只有它也有了结论才往下跳。
-      */
-      const here = liveCursor(state);
-      if (here !== null && liveSlotStatus(here) === "pending") return;
-      const next = liveNextPending(state);
-      if (next !== null) {
-        runLive({ kind: "stepped", delta: next - state.showing, now: Date.now() });
-        return;
-      }
+    /*
+      光标停着的那一条还待处理（多选批量没选上它）：它自己就是下一条要审批的，不动。只有它也有了结论才往下跳。
+    */
+    const here = liveCursor(state);
+    if (here !== null && liveSlotStatus(here) === "pending") return;
+    const next = liveNextPending(state);
+    if (next !== null) {
+      runLive({ kind: "stepped", delta: next - state.showing, now: Date.now() });
+      return;
     }
     if (want.outcome === "adopted") showLiveFormal(want.itemId, want.place);
   };
@@ -2486,7 +2482,9 @@ function SessionState({
     undo: shown.undo === null ? null : () => liveDeckOf(shown.itemId)?.handle.undo?.(),
     /*
       多选批量 ✓、胶囊 ✓✓：走完之后跳到下一条待处理的，一条都不剩才停在**最后一条写成的**那一条的正式页面（作者 2026-09-27，
-      `afterDecision`）；**中途停下**时不跳，照旧切到最后写成的那一条（~~走完 / 停下都切过去~~，作者：「最近审批确认的这个条目」）。
+      `afterDecision`）。**中途停下**时跳到**停下的那一条**：它没写成、还待处理，就是下一条要审批的——显示它的预览，停下那一句（面板上
+      / 胶囊下面）照旧摆着（CONTROL 09-28 定）。~~中途停下时不跳，照旧切到最后写成的那一条的正式页面~~（~~走完 / 停下都切过去~~，作者：
+      「最近审批确认的这个条目」）——那样作者看着的是已经写好的那一条，要审的那一条还得自己去找。
       落点在开跑之前记下：写成之后有的族（结构类）画不出「已应用」，那时队列里那一格就没有落点了。
     */
     adoptTogether:
@@ -2494,12 +2492,19 @@ function SessionState({
         ? null
         : (itemIds, onEnd) => {
             const places = new Map(itemIds.map((itemId) => [itemId, liveSlotPlace(itemId)]));
-            // 按下去那一刻光标停在哪：批量走完时作者已经走开了就不跳、不切（见 `afterDecision`）。
+            // 按下去那一刻光标停在哪：批量走完 / 停下时作者已经走开了就不跳、不切（见 `afterDecision`）。
             const cursorAt = liveCursor(liveRef.current)?.itemId ?? null;
             liveDeckOf(shown.itemId)?.handle.adoptTogether?.(itemIds, (end) => {
-              const last = end.written[end.written.length - 1];
-              if (last !== undefined) {
-                afterDecision(last, "adopted", { place: places.get(last) ?? null, cursorAt, jump: end.stop === null });
+              if (end.stop !== null) {
+                liveAfterRef.current = null;
+                const state = liveRef.current;
+                const at = state.queue.findIndex((one) => one.itemId === itemIds[end.stop?.index ?? -1]);
+                if (liveCursorNow() === cursorAt && at >= 0 && at !== state.showing) {
+                  runLive({ kind: "stepped", delta: at - state.showing, now: Date.now() });
+                }
+              } else {
+                const last = end.written[end.written.length - 1];
+                if (last !== undefined) afterDecision(last, "adopted", { place: places.get(last) ?? null, cursorAt });
               }
               onEnd(end);
             });

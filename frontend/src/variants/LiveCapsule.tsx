@@ -123,8 +123,8 @@ export function LiveCapsule() {
   const at = nav?.at ?? 0;
   useEffect(() => setOpened(null), [cursorItem, at]);
   /**
-   * ✓✓「一次同意到这一条」走完 / 停下时那一句，摆在胶囊下面（`checkAllNote`）。**不跟着光标收**：走完会切到最后一条写成的那一条，
-   * 光标就挪了——跟着收的话那一句一出来就没了。作者自己收（×）、再按一次 ✓✓、退出 live 时才没。
+   * ✓✓「一次同意到这一条」走完 / 停下时那一句，摆在胶囊下面（`checkAllNote`）。**不跟着光标收**：走完会跳到下一条待处理的、停下会跳到
+   * 停下的那一条，光标都会挪——跟着收的话那一句一出来就没了。作者自己收（×）、再按一次 ✓✓、退出 live 时才没。
    */
   const [checkAllNote, setCheckAllNote] = useState<string | null>(null);
   /** ✓✓ 那一趟正在走：走着的时候它按不下去（同面板多选 ✓ 的 `running`）。 */
@@ -152,7 +152,8 @@ export function LiveCapsule() {
     setOpened(null);
     setCheckAllNote(null);
     setCheckAllRunning(true);
-    // 同面板多选 ✓ 那一个入口（`adoptInOrder`）：同一套落定 / 重判 / 冻结 / 停下规矩；走完切到最后一条写成的那一条的正式页面。
+    // 同面板多选 ✓ 那一个入口（`adoptInOrder`）：同一套落定 / 重判 / 冻结 / 停下规矩。走完跳到下一条待处理的（一条都不剩才停在最后写成
+    // 那一条的正式页面）；中途停下跳到停下的那一条（会话那一层 `wrapLiveDeck`）。
     const started = adoptInOrder(session.liveDeckFor, ids, ({ written, stop }) => {
       setCheckAllRunning(false);
       setCheckAllNote(

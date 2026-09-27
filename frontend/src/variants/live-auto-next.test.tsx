@@ -259,7 +259,7 @@ describe("审批完自动跳下一条待审批的", () => {
     expect(formal(session)).toBeNull();
   });
 
-  it("✓✓ 中途停下（后面那一条写不成）：不跳下一条，照旧切到最后写成的那一条的正式页面", async () => {
+  it("✓✓ 中途停下（后面那一条写不成）：光标跳到停下的那一条、显示它的预览，停下那一句照旧摆着；不切最后写成那一条的正式页面", async () => {
     // `x` 要改的「浸透一角」就在 `b` 要换掉的那一截里：`b` 一写，`x` 就找不到了。
     const items = [
       rewrite("a", "s1", "雨落到第三更才停", "雨下到三更才歇"),
@@ -277,8 +277,16 @@ describe("审批完自动跳下一条待审批的", () => {
     fireEvent.click(within(capsule()).getByRole("button", { name: "一次同意到这一条" }));
     await waitFor(() => expect(document.querySelector("[data-live-check-all-note]")).not.toBeNull());
     expect(statusOf(items)).toEqual(["a:adopted", "b:adopted", "x:pending", "d:pending"]);
-    // 停在最后写成的第 2 处的正式页面（~~跳到下一条待处理的~~ 只在走完时）。
-    await waitFor(() => expect(formal(session)).toMatchObject({ page: "write", chapterId: "c3" }));
-    expect(position()).toBe("2/4");
+    /*
+      跳到停下的那一条（第 3 处）：它没写成，就是下一条要审批的（CONTROL 09-28 定）。~~停在最后写成的第 2 处的正式页面~~——作者看着
+      写好的那一条，要审的那一条还得自己找。
+    */
+    await waitFor(() => expect(position()).toBe("3/4"));
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    expect(position()).toBe("3/4");
+    expect(formal(session)).toBeNull();
+    expect(document.querySelector("[data-formal-landing]")).toBeNull();
+    // 停下那一句照旧摆着。
+    expect(document.querySelector("[data-live-check-all-note]")?.textContent).toContain("一次同意停在第 3 / 4 条（第 3 处）");
   });
 });
