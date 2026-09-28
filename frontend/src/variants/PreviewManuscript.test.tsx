@@ -1,7 +1,9 @@
-import { render, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
+import { setAppearance } from "../appearance";
 import { emptyWork } from "../fixture";
-import { markClass } from "../diff";
+import { diffChars, markClass } from "../diff";
+import { PlainTextManuscript } from "../PlainTextManuscript";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VersionDiff } from "./VersionDiff";
@@ -163,5 +165,81 @@ describe("正文预览 · 跳到改动那一处", () => {
     render(<PreviewManuscript before={before} after={before} revealToken={1} />);
 
     expect(probe.written).toEqual([]);
+  });
+});
+
+/**
+ * diff 视图和平时正文**读同一份排版**（作者 2026-09-28：「diff 应该跟随显示设置的调整改变呈现」）：「字」面板那六样各自调过之后，
+ * 同一段字在编辑器里和在预览里，字体、字号、行高、墨色、首行缩进、段距、列宽、底色逐项一样。
+ *
+ * 断的是**两边相等**，外加几项写明的值（不然两边一起退回写死的样子也相等）；段落占位按单个 `\n` 分段插、高度和编辑器那一个一样。
+ */
+describe("正文预览 · 排版跟着「字」走", () => {
+  const TEXT = "第一段写得长一些。\n第二段。\n第三段。\n\n隔了一个空行的第四段。";
+  const AFTER_TEXT = "第一段写得短些。\n第二段。\n第三段。\n\n隔了一个空行的第四段。";
+
+  function both() {
+    render(
+      <PlainTextManuscript
+        chapterKey="c1"
+        chapterTitle="第一章"
+        text={TEXT}
+        resetSelectionToken={0}
+        beatBands={[]}
+        onTextChange={() => undefined}
+      />,
+    );
+    render(<PreviewManuscript before={TEXT} after={AFTER_TEXT} />);
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    const article = screen.getByLabelText("正文预览");
+    return { editor, article };
+  }
+  /** 一块正文从里到外那三层：字那一层、列那一层（max-width）、滚动那一层（底色）。 */
+  const layers = (text: HTMLElement) => {
+    const column = text.parentElement as HTMLElement;
+    // 滚动那一层：往上第一个自己带着底色的。
+    let surface: HTMLElement | null = column;
+    while (surface !== null && surface.style.background === "") surface = surface.parentElement;
+    return {
+      fontFamily: text.style.fontFamily,
+      fontSize: text.style.fontSize,
+      lineHeight: text.style.lineHeight,
+      color: text.style.color,
+      textIndent: text.style.textIndent,
+      paragraphGap: text.style.getPropertyValue("--paragraph-gap"),
+      gaps: [...text.querySelectorAll<HTMLElement>("[data-paragraph-gap]")].map((one) => one.style.cssText),
+      maxWidth: column.style.maxWidth,
+      background: surface?.style.background ?? "(没有)",
+    };
+  };
+
+  it("字号 24、首行缩进 2、段距窄、宽度宽、楷体、夜间：预览和正文逐项一样", () => {
+    act(() =>
+      setAppearance({ fontSize: 24, indent: 2, paragraphSpacing: "narrow", measure: "wide", font: "kai", background: "night" }),
+    );
+    const { editor, article } = both();
+    const seen = layers(article);
+    expect(seen).toEqual(layers(editor));
+    expect(seen.fontSize).toBe("24px");
+    expect(seen.textIndent).toBe("2em each-line");
+    expect(seen.paragraphGap).toBe("4px");
+    expect(seen.maxWidth).toBe("900px");
+    // 单个 `\n` 分段的那两处有占位，空行分段那一处没有——和编辑器同一刀。
+    expect(seen.gaps).toHaveLength(2);
+    // 占位不含字：预览里的字一个不多，就是删的、增的、没动的依次连起来那一串。
+    expect(article.textContent).toBe(diffChars(TEXT, AFTER_TEXT).map((part) => part.text).join(""));
+  });
+
+  it("什么都没调（默认）：预览和正文也一样——默认那一档不是另一份写死的值", () => {
+    const { editor, article } = both();
+    expect(layers(article)).toEqual(layers(editor));
+    expect(layers(article).fontSize).toBe("20px");
+  });
+
+  it("调了之后预览当场跟着变（不用重开）", () => {
+    const { article } = both();
+    act(() => setAppearance({ fontSize: 28, paragraphSpacing: "standard" }));
+    expect(article.style.fontSize).toBe("28px");
+    expect(article.style.getPropertyValue("--paragraph-gap")).toBe("10px");
   });
 });

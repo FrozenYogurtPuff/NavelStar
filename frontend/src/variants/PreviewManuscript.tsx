@@ -1,5 +1,7 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { useAppearance } from "../appearance";
 import { diffChars, markClass } from "../diff";
+import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
 
 /**
  * 滚过去之后，改动那一处离正文顶上留多少。
@@ -21,9 +23,11 @@ const LANDING_TOP = 72;
  * **它不可编辑。** 作者在预览里敲的字没有任何地方接得住——退出预览就没了，
  * 采纳走的又是 `ChangeApply` 里那份文本。与其让它看起来能改，不如根本不给。
  *
- * 字号行距是从正文那块**照抄**的（`PlainTextManuscript` 的编辑区），不是侧边栏
- * 那套更小更淡的。差一档就穿帮：作者点开预览的瞬间整章缩水变浅，「加载到正文上」
- * 立刻变成「又一个面板」。颜色则仍旧走 `markClass`，全仓只有 `diff.ts` 一处写它。
+ * **排版和正文读同一份**（`PlainTextManuscript` 的 `manuscriptLook`：「字」面板那六样——字体、字号、宽度、背景、首行缩进、段距），
+ * 单个 `\n` 分段处也插同样的占位（`paragraphGapOffsets` / `paragraphGapStyle`）。差一档就穿帮：作者点开预览的瞬间整章换了字号、
+ * 宽度、底色，「加载到正文上」立刻变成「又一个面板」（作者 2026-09-28：「diff 应该跟随显示设置的调整改变呈现」）。
+ * ~~字号行距是从正文那块**照抄**的（`font-serif text-[20px] leading-[2.15]`、`max-w-[760px]`、写死的底色墨色）~~——照抄的是
+ * 「字」面板出现之前的那一份，作者调过的哪一样都不跟。颜色则仍旧走 `markClass`，全仓只有 `diff.ts` 一处写它。
  */
 export function PreviewManuscript({
   before,
@@ -47,6 +51,7 @@ export function PreviewManuscript({
   const scrollRef = useRef<HTMLDivElement>(null);
   const firstMarkRef = useRef<HTMLElement | null>(null);
   const handledRef = useRef<number | undefined>(undefined);
+  const look = manuscriptLook(useAppearance());
 
   /*
     滚到改动的第一处。
@@ -73,13 +78,36 @@ export function PreviewManuscript({
   const parts = diffChars(before, after);
   /** 第一块带颜色的字是第几块。整章一处没改（`before === after`）时是 -1，那时也没得滚。 */
   const firstMark = parts.findIndex((part) => part.kind !== "same");
+  /*
+    段落占位插在哪：按**屏幕上铺开的那一串**（删的、增的、没动的依次连起来）算，那才是这里 `pre-wrap` 真正排的字——同编辑器按它
+    自己那一串算。占位插在那个 `\n` 前面，落在哪一块色里就插在那一块里面（它宽 0、不含字，不改颜色，也不改取出来的字）。
+  */
+  const gapAt = paragraphGapOffsets(parts.map((part) => part.text).join(""));
+  let next = 0;
+  let offset = 0;
+  const pieces = parts.map((part) => {
+    const start = offset;
+    offset += part.text.length;
+    const inside: ReactNode[] = [];
+    let from = 0;
+    while (next < gapAt.length && gapAt[next] < offset) {
+      const at = gapAt[next] - start;
+      if (at > from) inside.push(part.text.slice(from, at));
+      inside.push(<span key={`gap-${gapAt[next]}`} data-paragraph-gap="" aria-hidden="true" style={look.gap} />);
+      from = at;
+      next += 1;
+    }
+    inside.push(part.text.slice(from));
+    return inside;
+  });
 
   return (
-    <div ref={scrollRef} className="relative min-h-0 flex-1 overflow-y-auto bg-[#fffdf9]">
-      <div className="mx-auto min-h-full max-w-[760px] px-14 pb-52 pt-7">
+    <div ref={scrollRef} style={look.surface} className="relative min-h-0 flex-1 overflow-y-auto">
+      <div style={look.column} className="mx-auto min-h-full px-14 pb-52 pt-7">
         <article
           aria-label="正文预览"
-          className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 font-serif text-[20px] leading-[2.15] tracking-[0.01em] text-[#302d2a]"
+          style={look.text}
+          className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em]"
         >
           {parts.map((part, index) => (
             <span
@@ -88,7 +116,7 @@ export function PreviewManuscript({
               data-faint={faint && part.kind !== "same" ? "" : undefined}
               className={markClass(part.kind, faint)}
             >
-              {part.text}
+              {pieces[index]}
             </span>
           ))}
         </article>

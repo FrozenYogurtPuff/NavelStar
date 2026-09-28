@@ -4,6 +4,7 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type CSSProperties,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import {
@@ -27,6 +28,7 @@ import {
   MEASURE_WIDTH,
   PARAGRAPH_SPACING_SHARE,
   useAppearance,
+  type Appearance,
   type ParagraphSpacing,
 } from "./appearance";
 import type {
@@ -128,16 +130,77 @@ function paragraphGapNode(fontSize: number, spacing: ParagraphSpacing): HTMLElem
   spacer.dataset.paragraphGap = "";
   // 读屏器不该在两段之间念出一个空元素来。
   spacer.setAttribute("aria-hidden", "true");
-  spacer.style.display = "inline-block";
-  spacer.style.width = "0";
-  spacer.style.height = paragraphGapHeight(fontSize, spacing);
-  spacer.style.verticalAlign = "top";
+  const style = paragraphGapStyle(fontSize, spacing);
+  spacer.style.display = style.display;
+  spacer.style.width = style.width;
+  spacer.style.height = style.height;
+  spacer.style.verticalAlign = style.verticalAlign;
   return spacer;
+}
+
+/**
+ * 占位的样子（形状的来历见 `paragraphGapNode` 抬头）。编辑器那一个（`paragraphGapNode`）和 diff 视图那一个
+ * （`PreviewManuscript`）**读这同一份**：两处各写一份的话，段距在正文里改了、预览里还是旧的。
+ */
+export function paragraphGapStyle(
+  fontSize: number,
+  spacing: ParagraphSpacing,
+): { display: string; width: string; height: string; verticalAlign: string } {
+  return { display: "inline-block", width: "0", height: paragraphGapHeight(fontSize, spacing), verticalAlign: "top" };
 }
 
 /** 占位该多高：这个字号的行盒，加上要多出来的那一道（段距那一档）。 */
 function paragraphGapHeight(fontSize: number, spacing: ParagraphSpacing): string {
   return `${manuscriptLineBox(fontSize) + manuscriptParagraphGap(fontSize, spacing)}px`;
+}
+
+/**
+ * 这一段字里哪几处要补占位：**单个 `\n` 分段**的那几个 `\n` 的下标（同 `renderEditorText`，同一个 `PARAGRAPH_SEPARATOR`）。
+ * diff 视图（`PreviewManuscript`）拿它在同样的地方插同样的占位——不插的话，单个 `\n` 分段的书（作者那本）一进预览段落就挤成一片。
+ */
+export function paragraphGapOffsets(text: string): number[] {
+  const at: number[] = [];
+  PARAGRAPH_SEPARATOR.lastIndex = 0;
+  let match = PARAGRAPH_SEPARATOR.exec(text);
+  while (match !== null) {
+    if (match[0] === "\n") at.push(match.index);
+    match = PARAGRAPH_SEPARATOR.exec(text);
+  }
+  return at;
+}
+
+/**
+ * 正文那一套排版（「字」面板六项：字体、字号、宽度、背景、首行缩进、段距）落到样式上是哪几格。
+ *
+ * **编辑器和 diff 视图读这同一份**（作者 2026-09-28：「diff 应该跟随显示设置的调整改变呈现」）：live 预览时正文区整块换成
+ * `PreviewManuscript`，~~它的字号行距是从正文那块照抄的（`font-serif text-[20px] leading-[2.15]`、`max-w-[760px]`、写死的底色墨色）~~
+ * ——照抄的是「字」面板出现之前的那一份，作者调了字号、宽度、背景，一进预览就全回到默认，整章像换了一本书。
+ *
+ * - `surface`：滚动那一层的底色；
+ * - `column`：正文那一列的最大宽度；
+ * - `text`：字体、字号、行高、墨色、首行缩进，和段距（`--paragraph-gap`，给作者当场敲出来的那一段，见编辑器那一格）；
+ * - `gap`：单个 `\n` 分段处那个占位（`paragraphGapStyle`）。
+ */
+export function manuscriptLook(appearance: Appearance): {
+  surface: CSSProperties;
+  column: CSSProperties;
+  text: CSSProperties;
+  gap: ReturnType<typeof paragraphGapStyle>;
+} {
+  const palette = BACKGROUNDS.find((one) => one.id === appearance.background) ?? BACKGROUNDS[0];
+  return {
+    surface: { background: palette.background },
+    column: { maxWidth: MEASURE_WIDTH[appearance.measure] },
+    text: {
+      fontFamily: FONTS.find((one) => one.id === appearance.font)?.stack,
+      fontSize: `${appearance.fontSize}px`,
+      lineHeight: MANUSCRIPT_LEADING,
+      color: palette.ink,
+      textIndent: appearance.indent > 0 ? `${appearance.indent}em each-line` : undefined,
+      ["--paragraph-gap" as string]: `${manuscriptParagraphGap(appearance.fontSize, appearance.paragraphSpacing)}px`,
+    },
+    gap: paragraphGapStyle(appearance.fontSize, appearance.paragraphSpacing),
+  };
 }
 
 /**
@@ -670,10 +733,9 @@ export function PlainTextManuscript({
    * 「拖了一段范围」和「只是点了一下」。
    */
   const initialDragMovedRef = useRef(false);
-  /** 排版五样，跟着人走不跟着书走（`appearance.ts`）。 */
+  /** 排版六样，跟着人走不跟着书走（`appearance.ts`）。落到样式上是哪几格由 `manuscriptLook` 说，diff 视图读同一份。 */
   const appearance = useAppearance();
-  const palette =
-    BACKGROUNDS.find((one) => one.id === appearance.background) ?? BACKGROUNDS[0];
+  const look = manuscriptLook(appearance);
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
   /** 书里还没有、另画的那几行节拍标签（`liveBeatLabels` 里的 `added`）和量到的位置。 */
@@ -1718,7 +1780,7 @@ export function PlainTextManuscript({
       ref={scrollRef}
       /* 正文背景 ~~`bg-[#fffdf9]`~~ 现在是作者挑的一档；`paper` 那一档就是这个色。
          **底色和墨色是一对，一起换**——只换底色的话，选到「夜间」就是深底深字。 */
-      style={{ background: palette.background }}
+      style={look.surface}
       className="relative min-h-0 flex-1 overflow-y-auto"
       onPointerDown={(event) => {
         if (!beatModeActive || initialBeatSelection) return;
@@ -1798,7 +1860,7 @@ export function PlainTextManuscript({
           「和正文同宽」的一对，各写一个的话，作者把正文调窄之后输入框会比正文宽出一截。
         */}
         <div
-          style={{ maxWidth: MEASURE_WIDTH[appearance.measure] }}
+          style={look.column}
           className="mx-auto px-14 pb-52 pt-7"
         >
           <div
@@ -1838,15 +1900,10 @@ export function PlainTextManuscript({
              * 折行 0px、下一段首行 40px。
              *
              * 单位用 `em` 不用 px：作者存的是**几个字**，换字号时缩进跟着字走。
+             *
+             * 这几样的取值在 `manuscriptLook` 里，diff 视图（`PreviewManuscript`）读同一份。
              */
-            style={{
-              fontFamily: FONTS.find((one) => one.id === appearance.font)?.stack,
-              fontSize: `${appearance.fontSize}px`,
-              lineHeight: MANUSCRIPT_LEADING,
-              color: palette.ink,
-              textIndent: appearance.indent > 0 ? `${appearance.indent}em each-line` : undefined,
-              ["--paragraph-gap" as string]: `${manuscriptParagraphGap(appearance.fontSize, appearance.paragraphSpacing)}px`,
-            }}
+            style={look.text}
             className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
             onPointerDown={beginInitialBeatSelection}
             onBlur={onBlur}
