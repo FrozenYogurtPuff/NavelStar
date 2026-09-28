@@ -749,7 +749,7 @@ def propose_beat_tool(
     after_id: Annotated[str | None, Field(description="add / move 用：排在同一章里哪个已有节拍后面，只能填这一章已经有的节拍 id；本轮刚提、还没采纳的节拍填不了。不填排在最前。节拍在界面上按它盖的正文先后显示，一次划整章时新节拍都不填。有范围的节拍按它在正文里的位置排，move 只对没定范围的节拍有用；要调有范围节拍的先后，用 set_range 改它的范围。")],
     title: Annotated[str | None, Field(description="add 用：节拍标题，一句话说清这一段在这一章里起什么作用。")],
     range_text: Annotated[str | None, Field(description="add / set_range 用：节拍覆盖的那段正文原文，从它第一段的段首抄到最后一段的段尾，必须在这一章里恰好出现一次。一次划整章时按正文先后提：相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。set_range 时给 null 表示清掉范围；add 时可不填，但划整章时每个节拍都要填。")],
-    color: Annotated[str | None, Field(description="add 用：节拍的颜色，#RRGGBB；不填用灰色。")],
+    color: Annotated[str | None, Field(description="add 用：节拍的颜色，#RRGGBB；不填就从节拍调色板里随机挑一个这一章还没用过的颜色。")],
     tail_following: Annotated[bool | None, Field(description="add 用：为真时，作者接着往下写的正文会自动算进这个节拍（只对最后一个有范围的节拍有意义）。不填为假。")],
     rationale: Rationale,
 ) -> dict[str, Any]:

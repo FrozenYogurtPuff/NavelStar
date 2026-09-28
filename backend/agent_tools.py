@@ -7,6 +7,7 @@ aggregate in a later wave.
 from __future__ import annotations
 
 import copy
+import random
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
@@ -1727,6 +1728,30 @@ def _append_structural(package: str, thread_id: str, round_id: str, kind: str, t
     return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
 
 
+# 节拍调色板：和前端 `manuscript.ts` 的 DEFAULT_BEAT_COLORS 同一套、同一顺序（作者手动加节拍按下标轮用它）。
+BEAT_PALETTE: tuple[str, ...] = (
+    "#5b8def", "#3cb371", "#d49a18", "#d4679a", "#8a7ce6", "#2aa8a0", "#e07a4c", "#6b9e3a",
+)
+# 产品里是真随机；测试把它换成定住的随机源。
+_beat_color_random: Any = random.Random()
+
+
+def _pick_beat_color(package: str, round_id: str, chapter: Mapping[str, Any]) -> str:
+    """模型没给颜色时随机挑一个（作者 09-28：「继续随机颜色」）。
+
+    先避开这一章已有节拍和本轮已提的同章节拍用过的颜色；8 色都用过了，只避开本轮这一章上一条的颜色。
+    """
+    used = {str(beat.get("color", "")).lower() for beat in chapter.get("beats", [])}
+    previous: str | None = None
+    for item in list_items(package, round_id, status="pending"):
+        payload = item["payload"]
+        if item["kind"] == "beat.add" and payload.get("chapterId") == chapter["id"]:
+            previous = str(payload.get("color", "")).lower()
+            used.add(previous)
+    fresh = [color for color in BEAT_PALETTE if color not in used]
+    return str(_beat_color_random.choice(fresh or [color for color in BEAT_PALETTE if color != previous]))
+
+
 def propose_beat_add(package: str, thread_id: str, round_id: str, chapter_id: str, after_id: str | None, title: str, range_text: str | None = None, color: str | None = None, tail_following: bool = False, rationale: str = "") -> dict[str, Any]:
     chapter = _chapter(package, chapter_id)
     beats = chapter.get("beats", [])
@@ -1735,7 +1760,7 @@ def propose_beat_add(package: str, thread_id: str, round_id: str, chapter_id: st
     if not title.strip():
         raise InvalidTarget("节拍标题不能为空")
     if color is None:
-        color = "#64748b"
+        color = _pick_beat_color(package, round_id, chapter)
     if not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
         raise InvalidTarget("颜色格式无效")
     start = end = None
