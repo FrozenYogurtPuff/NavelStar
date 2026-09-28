@@ -211,7 +211,7 @@ def offer_directions_tool(
     ctx: RunContext[AgentDeps],
     directions: Annotated[list[dict[str, str]], Field(description="2 到 3 个改写方向，每项 {id, title, note}：id 在这一轮里不重复（如 d1、d2）；title 一行说清这个方向；note 可空，一两句说明怎么改。")],
 ) -> dict[str, Any]:
-    """开放式、改法见仁见智的请求，先给作者 2–3 个简短的改写方向让作者选；不写正文，也不记进变更清单。作者选定之后下一轮再照那个方向写。"""
+    """开放式、改法见仁见智的请求，先给作者 2–3 个简短的改写方向让作者选；不写正文，也不记进变更清单。作者选定之后下一轮再照那个方向写。作者也可以不选、自己写要求（界面自带这一项），所以方向给 2–3 个就够，不用凑一个「其他」。"""
     args = {"directions": directions}
     if not 2 <= len(directions) <= 3:
         result = {"error": "invalid_directions", "message": "方向数量必须是 2 到 3 个"}
@@ -1296,6 +1296,20 @@ def _chosen_direction_id(payload: dict[str, Any]) -> str | None:
         raise ValueError("forwardedProps.chosenDirectionId must be a non-empty string")
     return direction_id
 
+# 作者没选 offer_directions 给的方向，点了界面自带的「其他」、自己写了要求（作者 09-28）。前端把那段话原样当这一轮
+# 的消息发来，forwardedProps.customDirection 是 true。
+CUSTOM_DIRECTION_INSTRUCTION = (
+    "作者没有选 offer_directions 给的那几个方向，这一轮说的话就是作者自己的要求："
+    "照它直接动手（该提议就提议），不要再调 offer_directions 给方向。"
+)
+
+
+def _custom_direction(payload: dict[str, Any]) -> bool:
+    """只认 JSON 的 true；false、缺省、字符串 "true" 等一律当没有，不报错。"""
+    forwarded = payload.get("forwardedProps")
+    return isinstance(forwarded, dict) and forwarded.get("customDirection") is True
+
+
 def _context_text(payload: dict[str, Any]) -> str:
     forwarded = payload.get("forwardedProps")
     if isinstance(forwarded, dict) and isinstance(forwarded.get("contextText"), str):
@@ -1553,7 +1567,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         focus_line,
         recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
-        f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
+        # 两个都带时以「其他」为准：作者最后做的是自己写要求。
+        CUSTOM_DIRECTION_INSTRUCTION if _custom_direction(payload)
+        else f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
         outcome_text,
     ]))
     round_saved = False
