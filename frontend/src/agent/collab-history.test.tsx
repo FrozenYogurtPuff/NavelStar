@@ -5,6 +5,7 @@ import { StrictMode, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView, ChangeStatus } from "../api/writes";
 import { work } from "../fixture";
+import { STATUS_INK } from "../statusWords";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import type { Work } from "../types";
@@ -701,6 +702,12 @@ describe("历史卷宗（B5）：只按时间 / 三个筛选", () => {
     expect(marksOf(/青绫纸这一段的浆色对不上/)).toEqual(["adopted", "pending"]);
     expect(marksOf(/入司这一场再紧一点/)).toEqual(["rejected"]);
     expect(marksOf(/点卯那一段先放着/)).toEqual([]);
+    // 和提议卡那颗墨点同名的几档读同一张表（`STATUS_INK`，作者 09-28 改了颜色）：待处理亮绿、已采纳灰绿、已拒绝深灰。
+    const inkOf = (pattern: RegExp) =>
+      [...(row(pattern).querySelector("[data-round-marks]")?.children ?? [])].map((mark) => (mark as HTMLElement).style.backgroundColor);
+    const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
+    expect(inkOf(/青绫纸这一段的浆色对不上/)).toEqual([rgb(STATUS_INK.adopted), rgb(STATUS_INK.pending)]);
+    expect(inkOf(/入司这一场再紧一点/)).toEqual([rgb(STATUS_INK.rejected)]);
     expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(expect.stringContaining("3 轮"));
     expect(row(/青绫纸这一段的浆色对不上/)).toHaveAccessibleName(expect.stringMatching(/1\s*条提议没处理/));
   });

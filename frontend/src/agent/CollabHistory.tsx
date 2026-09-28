@@ -16,6 +16,7 @@ import {
   type RoundOutcomeState,
   type ThreadFilter,
 } from "./collabOutcome";
+import { STATUS_INK } from "../statusWords";
 import { Notice } from "./CollabThread";
 import type { LookupChapterName } from "./toolSummary";
 import { loadThreadList, type ThreadList, type ThreadSummary } from "./transport";
@@ -223,15 +224,21 @@ function AwaitingBadge({ count }: { count: number }) {
 
 type MarkState = Exclude<RoundOutcomeState, "none">;
 
-/** 小方块的实色，和导航条、提议卡上说同一件事的颜色同一族（原型 C 的 `DOT`）。 */
-const MARK_COLOR: Readonly<Record<MarkState, string>> = {
-  pending: "bg-[#d08a2c]",
-  adopted: "bg-[#5d9a6c]",
-  reverted: "bg-[#c4b8aa]",
-  partial: "bg-[#b59a3c]",
-  rejected: "bg-[#c4b8aa]",
-  notAdopted: "bg-[#c4b8aa]",
-  unknown: "bg-[#e6ded3]",
+/**
+ * 小方块的实色，和导航条、提议卡上说同一件事的颜色同一族（原型 C 的 `DOT`）。
+ *
+ * **和提议卡那颗墨点同名的四档读同一张表**（`STATUS_INK`）：作者 2026-09-28 把墨点改了色（待处理亮绿、已采纳灰绿、已拒绝深灰、已撤回
+ * 灰红），这一行的小方块说的是同一件事，另记一份的话待处理在卡上是绿、在这里还是橙。~~`bg-[#d08a2c]` / `bg-[#5d9a6c]` /
+ * `bg-[#c4b8aa]`~~。只有这一行才有的三档（部分采纳、有没采纳的、说不清）照旧。
+ */
+const MARK_INK: Readonly<Record<MarkState, string>> = {
+  pending: STATUS_INK.pending,
+  adopted: STATUS_INK.adopted,
+  reverted: STATUS_INK.reverted,
+  partial: "#b59a3c",
+  rejected: STATUS_INK.rejected,
+  notAdopted: "#c4b8aa",
+  unknown: "#e6ded3",
 };
 
 /**
@@ -724,7 +731,12 @@ function IndexRow({
         {marks.length > 0 && (
           <span aria-hidden="true" data-round-marks className="flex items-center gap-[3px]">
             {marks.map((state, index) => (
-              <span key={index} data-mark={state} className={`h-[7px] w-[7px] rounded-[2px] ${MARK_COLOR[state]}`} />
+              <span
+                key={index}
+                data-mark={state}
+                className="h-[7px] w-[7px] rounded-[2px]"
+                style={{ backgroundColor: MARK_INK[state] }}
+              />
             ))}
           </span>
         )}
