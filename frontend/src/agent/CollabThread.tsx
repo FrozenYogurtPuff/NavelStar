@@ -8,6 +8,7 @@ import {
 } from "react";
 import type { ReactNode, SetStateAction } from "react";
 import type { AskOutcome } from "../types";
+import type { DirectionPick } from "./directions";
 import { createPortal } from "react-dom";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
@@ -95,12 +96,12 @@ export type PendingAsk = {
    */
   derivedFromItemId: string | null;
   /**
-   * 作者点中的那个方向（T8）。`null` = 这一句不是照方向写的。
+   * 这一句是照哪个方向说的（T8，`DirectionPick`）。`null` = 这一句不是照方向写的。~~`chosenDirectionId: string | null`~~。
    *
    * 和上面那一格一起走同一条路（`send` 的第二个参数）。**两条并排已经到头**：再来第三
    * 条就该把它们并成一个口袋，理由写在 `transport.ts` 的 `RunParams` 上。
    */
-  chosenDirectionId: string | null;
+  direction: DirectionPick | null;
 };
 
 export type CollabThreadProps = {
@@ -533,7 +534,7 @@ function PinnedThread({
     contextText,
     includeRecap,
     derivedFromItemId: null,
-    chosenDirectionId: null,
+    direction: null,
   });
   params.current.threadId = threadId;
   params.current.focus = focus;
@@ -687,7 +688,7 @@ function PinnedThread({
   const send = useCallback(
     (
       text: string,
-      forwarded: { derivedFromItemId?: string | null; chosenDirectionId?: string | null } = {},
+      forwarded: { derivedFromItemId?: string | null; direction?: DirectionPick | null } = {},
     ): boolean | Promise<boolean> => {
       if (waitingRef.current) return false;
       const deliver = () => {
@@ -698,7 +699,7 @@ function PinnedThread({
           「继续修改」那一格不会漏到下一轮普通对话上去。
         */
         params.current.derivedFromItemId = forwarded.derivedFromItemId ?? null;
-        params.current.chosenDirectionId = forwarded.chosenDirectionId ?? null;
+        params.current.direction = forwarded.direction ?? null;
         /*
           **一轮的边界就在这一下**（L11）。不看 `running` 由假转真：那一对转换常常落在
           同一批更新里，effect 只看得见落定之后的那一次，于是「新一轮开始了」一次都报
@@ -825,7 +826,7 @@ function PinnedThread({
       askInFlight.current = { id: ask.id, started: false };
       const result = send(ask.text, {
         derivedFromItemId: ask.derivedFromItemId,
-        chosenDirectionId: ask.chosenDirectionId,
+        direction: ask.direction,
       });
       onPendingAskSent?.();
       // 没发出去（写入没存上，或者正卡在上一次的等待里）：这句话落回输入框，不许丢。上层那一份已经

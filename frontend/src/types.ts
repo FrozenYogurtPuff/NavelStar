@@ -3,6 +3,7 @@
  * 落点那几个 union（`Surface` / `PlanPane` / …），`import type` 两头都在编译期擦掉，
  * 不会绕成一个真的循环依赖。
  */
+import type { DirectionPick } from "./agent/directions";
 import type { LiveTarget } from "./liveTarget";
 
 export type Surface = "write" | "plan" | "world";
@@ -281,12 +282,13 @@ export type PendingAskTarget = {
    */
   derivedFromItemId: string | null;
   /**
-   * 作者点中的那个方向（T8）。`null` = 这一句不是照方向写的。
+   * 作者这一句是照哪个方向说的（T8，`DirectionPick`）。`null` = 这一句不是照方向写的。~~`chosenDirectionId: string | null`~~
+   * ——那时只有「点了 AI 给的哪一个」一种。
    *
    * 必填，理由同上面那一格：两条路拟的话在这一层长得一模一样，可选的话漏传一次就是
    * 静默地退回普通的一轮——AI 照旧自己挑方向，而屏幕上看不出差别。
    */
-  chosenDirectionId: string | null;
+  direction: DirectionPick | null;
 };
 
 /**

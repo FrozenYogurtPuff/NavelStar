@@ -27,6 +27,16 @@ export type Direction = {
   note: string;
 };
 
+/**
+ * 作者这一轮是照哪个方向说的（随这一轮的消息一起发出去，走 `forwardedProps`）。
+ *
+ * - `offered`：点了 AI 给的那几个方向里的一个。`id` 进 `forwardedProps.chosenDirectionId` 给模型认。
+ *
+ * **写成一格并集，不是并排几格 `string | null`**：作者一次只能照一个方向说——并排几格的话，「两样都带」在类型上写得出来，
+ * 发出去后端得替前端猜以哪一格为准。
+ */
+export type DirectionPick = { kind: "offered"; id: string };
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 

@@ -59,7 +59,7 @@ describe("请求真正带出去的东西", () => {
         threadId: "chapter:c1",
         focus: FOCUS,
         nowTimeId: "t3",
-        contextText: "【正在参考】\n- 设定卡 · 沈砚", includeRecap: true, derivedFromItemId: null, chosenDirectionId: null
+        contextText: "【正在参考】\n- 设定卡 · 沈砚", includeRecap: true, derivedFromItemId: null, direction: null
       },
       capture,
     );
@@ -80,7 +80,7 @@ describe("请求真正带出去的东西", () => {
         focus: FOCUS,
         nowTimeId: null,
         contextText: "", includeRecap: true,
-        derivedFromItemId: "item-1", chosenDirectionId: null
+        derivedFromItemId: "item-1", direction: null
       },
       capture,
     );
@@ -98,7 +98,7 @@ describe("请求真正带出去的东西", () => {
         nowTimeId: null,
         contextText: "", includeRecap: true,
         derivedFromItemId: null,
-        chosenDirectionId: "d2",
+        direction: { kind: "offered", id: "d2" },
       },
       capture,
     );
@@ -114,7 +114,7 @@ describe("请求真正带出去的东西", () => {
         nowTimeId: null,
         contextText: "", includeRecap: true,
         derivedFromItemId: null,
-        chosenDirectionId: null,
+        direction: null,
       },
       capture,
     );
@@ -139,7 +139,7 @@ describe("请求真正带出去的东西", () => {
         focus: FOCUS,
         nowTimeId: null,
         contextText: "", includeRecap: true,
-        derivedFromItemId: null, chosenDirectionId: null
+        derivedFromItemId: null, direction: null
       },
       capture,
     );
@@ -151,7 +151,7 @@ describe("请求真正带出去的东西", () => {
   it("焦点与脉络与此刻都在 header 上，焦点是那个稳定的写法", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
-      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", includeRecap: true, derivedFromItemId: null, chosenDirectionId: null },
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", includeRecap: true, derivedFromItemId: null, direction: null },
       capture,
     );
     const headers = capture[0].headers as Record<string, string>;
@@ -163,7 +163,7 @@ describe("请求真正带出去的东西", () => {
   it("此刻是「初始」时不带那个头", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
-      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "", includeRecap: true, derivedFromItemId: null, chosenDirectionId: null },
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "", includeRecap: true, derivedFromItemId: null, direction: null },
       capture,
     );
     expect(capture[0].headers as Record<string, string>).not.toHaveProperty(
@@ -183,7 +183,7 @@ describe("请求真正带出去的东西", () => {
       threadId: "chapter:c1",
       focus: FOCUS,
       nowTimeId: null,
-      contextText: "", includeRecap: true, derivedFromItemId: null, chosenDirectionId: null
+      contextText: "", includeRecap: true, derivedFromItemId: null, direction: null
     };
     const agent = new NavelStarAgent({
       url: AGENT_CHAT_URL,
@@ -209,7 +209,7 @@ describe("请求真正带出去的东西", () => {
       threadId: "chapter:c1",
       focus: FOCUS,
       nowTimeId: "t1",
-      contextText: "旧清单", includeRecap: true, derivedFromItemId: null, chosenDirectionId: null
+      contextText: "旧清单", includeRecap: true, derivedFromItemId: null, direction: null
     };
     const agent = new NavelStarAgent({
       url: AGENT_CHAT_URL,

@@ -453,7 +453,7 @@ describe("发起一轮之前，等写入真落盘了再发", () => {
     const calls = stubBackend();
     const onPendingAskSent = vi.fn();
     renderThread({
-      pendingAsk: { id: 7, threadId: threadIdForFocus(FOCUS), text: "按新原文再出一版。", derivedFromItemId: null, chosenDirectionId: null },
+      pendingAsk: { id: 7, threadId: threadIdForFocus(FOCUS), text: "按新原文再出一版。", derivedFromItemId: null, direction: null },
       onPendingAskSent,
       onFlushWrites: () => Promise.resolve(false),
     });
@@ -575,7 +575,7 @@ describe("别处拟好的那句话进这条脉络", () => {
     // 断言的「没发」「只发了一次」不是因为这条路本来就走不通。
     const calls = stubBackend();
     const onPendingAskSent = vi.fn();
-    renderThread({ pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: null, chosenDirectionId: null }, onPendingAskSent });
+    renderThread({ pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: null, direction: null }, onPendingAskSent });
 
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
     await settle();
@@ -618,7 +618,7 @@ describe("别处拟好的那句话进这条脉络", () => {
     */
     const calls = stubBackend();
     renderThread({
-      pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: "item-7", chosenDirectionId: null },
+      pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: "item-7", direction: null },
     });
 
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
@@ -651,7 +651,7 @@ describe("别处拟好的那句话进这条脉络", () => {
         threadId: THIS_THREAD,
         text: "按「收在动作上」这个方向写",
         derivedFromItemId: null,
-        chosenDirectionId: "d1",
+        direction: { kind: "offered", id: "d1" },
       },
     });
 
@@ -678,7 +678,7 @@ describe("别处拟好的那句话进这条脉络", () => {
     */
     const calls = stubBackend();
     const onPendingAskSent = vi.fn();
-    renderThread({ pendingAsk: { id: 1, threadId: OTHER_THREAD, text: ASK_TEXT, derivedFromItemId: null, chosenDirectionId: null }, onPendingAskSent });
+    renderThread({ pendingAsk: { id: 1, threadId: OTHER_THREAD, text: ASK_TEXT, derivedFromItemId: null, direction: null }, onPendingAskSent });
 
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await settle();
@@ -712,7 +712,7 @@ describe("别处拟好的那句话进这条脉络", () => {
     const calls = stubBackend();
     const onPendingAskSent = vi.fn();
     const { onFlushWrites } = renderThread(
-      { pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: null, chosenDirectionId: null }, onPendingAskSent },
+      { pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: null, direction: null }, onPendingAskSent },
       (node) => <StrictMode>{node}</StrictMode>,
     );
 
@@ -744,7 +744,7 @@ describe("别处拟好的那句话进这条脉络", () => {
     const warns = vi.spyOn(console, "warn").mockImplementation(() => {});
 
     const { unmount, onFlushWrites } = renderThread({
-      pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: null, chosenDirectionId: null },
+      pendingAsk: { id: 1, threadId: THIS_THREAD, text: ASK_TEXT, derivedFromItemId: null, direction: null },
       onPendingAskSent,
     });
     // 不等它落定。等了就成了另一条测试。
@@ -777,7 +777,7 @@ describe("别处拟好的那句话进这条脉络", () => {
         id: 1,
         threadId: THIS_THREAD,
         text: ASK_TEXT,
-        derivedFromItemId: null, chosenDirectionId: null
+        derivedFromItemId: null, direction: null
       });
       const [mounting, setMounting] = useState(0);
       return (
