@@ -123,7 +123,7 @@ const blocks = () => [...document.querySelectorAll<HTMLElement>("[data-direction
 const ownOf = (block: HTMLElement) => within(block).getByRole("button", { name: /^其他：我自己说$|^你选了：其他——/ });
 
 describe("「给方向」自带的「其他：我自己说」（真组合）", () => {
-  it("最后一轮那一块：2 个方向 + 「其他」；写一句点发送，出到线上的消息就是那句、customDirection 为真、没有 chosenDirectionId；之后标「你选了」、不能再选", async () => {
+  it("最后一轮那一块：2 个方向 + 「其他」；写一句点发送，出到线上的消息就是那句、customDirection 为真、没有 chosenDirectionId；之后标「你选了」，再点方向照样发（改选）", async () => {
     const calls = stub();
     open();
     await waitFor(() => expect(blocks()).toHaveLength(2));
@@ -137,10 +137,10 @@ describe("「给方向」自带的「其他：我自己说」（真组合）", (
       "其他：我自己说",
     ]);
     for (const one of lastItems) expect(one).toBeEnabled();
-    // 作者已经回过话的那一轮：照样画（也有「其他」），一项都按不下去。
+    // 作者已经回过话的那一轮：同样有「其他」，同样点得动（每一轮都点得动，T8-b）。
     const answeredItems = within(answered).getAllByRole("button");
     expect(answeredItems.map((one) => one.textContent?.trim()).at(-1)).toBe("其他：我自己说");
-    for (const one of answeredItems) expect(one).toBeDisabled();
+    for (const one of answeredItems) expect(one).toBeEnabled();
 
     fireEvent.click(ownOf(last));
     const box = within(last).getByRole("textbox", { name: "其他：我自己说" });
@@ -164,14 +164,34 @@ describe("「给方向」自带的「其他：我自己说」（真组合）", (
     expect(sent?.forwarded["customDirection"]).toBe(true);
     expect(sent?.forwarded).not.toHaveProperty("chosenDirectionId");
 
-    // 发出去之后：那一块标「你选了：其他——前一截」，整块按不下去。
+    // 发出去之后：那一块标「你选了：其他——前一截」；方向照样点得动，点了就是改选，照样发一句（~~整块按不下去~~——CONTROL 09-28
+    // 撤回：派单时把现有规矩写错了）。
     await waitFor(() => expect(ownOf(blocks()[1])).toHaveTextContent("你选了：其他——别写心理了，让他把信直接烧掉，火光照见那…"));
-    for (const one of within(blocks()[1]).getAllByRole("button")) expect(one).toBeDisabled();
-    fireEvent.click(within(blocks()[1]).getByRole("button", { name: /保留心理/ }));
     await act(async () => {
+      fireEvent.click(within(blocks()[1]).getByRole("button", { name: /保留心理/ }));
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    expect(chats(calls).length).toBe(before + 1);
+    await waitFor(() => expect(chats(calls).length).toBe(before + 2));
+    const again = chats(calls).at(-1);
+    expect(again?.text).toBe("按「保留心理」这个方向写");
+    expect(again?.forwarded["chosenDirectionId"]).toBe("d2");
+    expect(again?.forwarded).not.toHaveProperty("customDirection");
+  });
+
+  it("作者已经回过话的那一轮：方向照样点得动、照样发（每一轮都点得动，T8-b）", async () => {
+    // ~~只有最后一轮点得动~~：CONTROL 09-28 撤回（派单时把现有规矩写错了）。改回「只有最后一轮」，这一条红。
+    const calls = stub();
+    open();
+    await waitFor(() => expect(blocks()).toHaveLength(2));
+    const before = chats(calls).length;
+    await act(async () => {
+      fireEvent.click(within(blocks()[0]).getByRole("button", { name: /留一句心理/ }));
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(chats(calls).length).toBe(before + 1));
+    const sent = chats(calls).at(-1);
+    expect(sent?.text).toBe("按「留一句心理」这个方向写");
+    expect(sent?.forwarded["chosenDirectionId"]).toBe("a2");
   });
 
   it("点 AI 给的方向：出到线上的是「按『标题』这个方向写」和 chosenDirectionId，不带 customDirection", async () => {

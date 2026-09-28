@@ -814,7 +814,6 @@ describe("一轮里的方向选项", () => {
     // 变异点（第 1 刀）：有这次调用也不渲染——这一条红。
     renderRound(makeRound([text("这几个方向你挑一个："), call(DIRECTIONS)]), {
       onPickDirection: () => {},
-      directionsOpen: true,
     });
 
     expect(options()).toHaveLength(3);
@@ -829,40 +828,39 @@ describe("一轮里的方向选项", () => {
     const picked: [DirectionPick, string][] = [];
     renderRound(makeRound([call(DIRECTIONS)]), {
       onPickDirection: (pick, said) => picked.push([pick, said]),
-      directionsOpen: true,
     });
 
     fireEvent.click(screen.getByText("保留心理"));
     expect(picked).toEqual([[{ kind: "offered", id: "d2" }, "按「保留心理」这个方向写"]]);
   });
 
-  it("点过之后那一条标出来，整块锁住：别的方向和「其他」都按不下去（CONTROL 09-28）", () => {
+  it("点过之后那一条标出来，其余仍然点得动（口径：允许改选）", () => {
     /*
       变异点（第 4 刀）：点了没有任何反馈——`aria-pressed` 那一句红。
 
-      ~~其余仍然点得动（口径：允许改选）~~：CONTROL 09-28「已经选过（方向或其他）的这一块不能再选」——点下去这一句就发出去了，
-      再点一个是往一段已经往下走的对话里又塞一句（理由写在 `Directions` 上）。整块照旧不收起来——那几句话是他做判断的依据。
+      为什么不禁用：作者点错一个方向，禁用之后只能重开一轮把话再说一遍；改选的代价只是
+      再发一句话。整块也不收起来——那几句话是他做判断的依据。
+      ~~点过之后整块锁住（CONTROL 09-28）~~——CONTROL 09-28 撤回：派单时把现有规矩写错了。改回锁住，这一条红。
     */
     const picked: string[] = [];
     renderRound(makeRound([call(DIRECTIONS)]), {
       onPickDirection: (pick) => picked.push(pick.kind === "offered" ? pick.id : pick.kind),
-      directionsOpen: true,
     });
 
     const second = screen.getByRole("button", { name: /保留心理/ });
     fireEvent.click(second);
     expect(second).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("已按这个方向")).toBeInTheDocument();
+    // 别的两条没有被标上，也没有被禁用；「其他」同样点得开。
     const third = screen.getByRole("button", { name: /改成对话推进/ });
     expect(third).toHaveAttribute("aria-pressed", "false");
-    expect(third).toBeDisabled();
-    expect(screen.getByRole("button", { name: "其他：我自己说" })).toBeDisabled();
+    expect(third).not.toBeDisabled();
+    expect(screen.getByRole("button", { name: "其他：我自己说" })).not.toBeDisabled();
 
     fireEvent.click(third);
-    fireEvent.click(second);
-    expect(picked).toEqual(["d2"]);
-    expect(second).toHaveAttribute("aria-pressed", "true");
-    expect(screen.queryByRole("textbox", { name: "其他：我自己说" })).toBeNull();
+    expect(picked).toEqual(["d2", "d3"]);
+    expect(third).toHaveAttribute("aria-pressed", "true");
+    expect(second).toHaveAttribute("aria-pressed", "false");
   });
 
   it("**方向不是提议**：没有采纳 / 放弃，也不去要提议卡", () => {
@@ -876,7 +874,6 @@ describe("一轮里的方向选项", () => {
     const asked: string[] = [];
     renderRound(makeRound([call(DIRECTIONS)]), {
       onPickDirection: () => {},
-      directionsOpen: true,
       renderProposedItem: (itemId) => {
         asked.push(itemId);
         return <button type="button">应用</button>;
@@ -891,7 +888,6 @@ describe("一轮里的方向选项", () => {
   it("这一轮没有那次调用，就一个选项都不画", () => {
     renderRound(makeRound([text("这一段我改好了。"), call(READ_CHAPTER)]), {
       onPickDirection: () => {},
-      directionsOpen: true,
     });
     expect(options()).toEqual([]);
     expect(document.querySelector("[data-directions]")).toBeNull();
@@ -911,8 +907,10 @@ describe("一轮里的方向选项", () => {
 });
 
 /**
- * 「给方向」那一块自带的「其他：我自己说」（作者 2026-09-28：「用户可以输入自己想要的。这个参数不需要工具调用时提供，而是自带的」），
- * 和这一块什么时候点得动（CONTROL 09-28：只在这一轮最后一次 offer_directions 而且作者还没回时；选过就不能再选）。
+ * 「给方向」那一块自带的「其他：我自己说」（作者 2026-09-28：「用户可以输入自己想要的。这个参数不需要工具调用时提供，而是自带的」）。
+ * 改选同方向那几项：选了「其他」之后照样能点方向，点了方向之后照样能开「其他」；每一轮、每一次给的方向都点得动。
+ * ~~和这一块什么时候点得动（只在这一轮最后一次 offer_directions 而且作者还没回时；选过就不能再选）~~——CONTROL 09-28 撤回：派单时
+ * 把现有规矩写错了。
  */
 describe("「给方向」自带的「其他：我自己说」", () => {
   const TWO = tool("t-two", "offer_directions", {
@@ -934,7 +932,6 @@ describe("「给方向」自带的「其他：我自己说」", () => {
   function open(picked: [DirectionPick, string][] = [], props: Partial<Parameters<typeof CollabRound>[0]> = {}) {
     renderRound(makeRound([text("这两个方向你挑一个："), call(TWO)]), {
       onPickDirection: (pick, said) => picked.push([pick, said]),
-      directionsOpen: true,
       ...props,
     });
     return picked;
@@ -996,7 +993,8 @@ describe("「给方向」自带的「其他：我自己说」", () => {
     expect(picked).toEqual([[{ kind: "custom" }, "再短一点"]]);
   });
 
-  it("发出去之后：那一项换成「你选了：其他——前一截」，框收起，整块锁住——方向和「其他」都不能再选", () => {
+  it("发出去之后：那一项换成「你选了：其他——前一截」，框收起；方向照样点得动，点了记号就挪过去（改选）", () => {
+    // ~~整块锁住——方向和「其他」都不能再选~~：CONTROL 09-28 撤回（派单时把现有规矩写错了）。改回锁住，这一条红。
     const picked = open();
     fireEvent.click(own());
     const said = "别写心理了，让他把信直接烧掉，火光照见那一行小字。";
@@ -1005,16 +1003,34 @@ describe("「给方向」自带的「其他：我自己说」", () => {
 
     expect(own()).toHaveTextContent("你选了：其他——别写心理了，让他把信直接烧掉，火光照见那…");
     expect(own()).toHaveAttribute("aria-pressed", "true");
-    expect(own()).toBeDisabled();
     expect(box()).toBeNull();
-    for (const title of ["收在动作上", "保留心理"]) {
-      const button = screen.getByRole("button", { name: new RegExp(title) });
-      expect(button).toBeDisabled();
-      fireEvent.click(button);
-    }
+
+    const second = screen.getByRole("button", { name: /保留心理/ });
+    expect(second).toBeEnabled();
+    fireEvent.click(second);
+    expect(second).toHaveAttribute("aria-pressed", "true");
+    expect(own()).toHaveTextContent(/^其他：我自己说$/);
+    expect(own()).toHaveAttribute("aria-pressed", "false");
+    expect(picked).toEqual([
+      [{ kind: "custom" }, said],
+      [{ kind: "offered", id: "d2" }, "按「保留心理」这个方向写"],
+    ]);
+  });
+
+  it("「其他」发过一次之后再点开：框是空的，另写一句再发", () => {
+    const picked = open();
     fireEvent.click(own());
-    expect(box()).toBeNull();
-    expect(picked).toEqual([[{ kind: "custom" }, said]]);
+    fireEvent.change(box() as HTMLElement, { target: { value: "写短一点" } });
+    fireEvent.click(send());
+    fireEvent.click(own());
+    expect(box()).toHaveValue("");
+    fireEvent.change(box() as HTMLElement, { target: { value: "还是长一点吧" } });
+    fireEvent.click(send());
+    expect(own()).toHaveTextContent(/^你选了：其他——还是长一点吧$/);
+    expect(picked).toEqual([
+      [{ kind: "custom" }, "写短一点"],
+      [{ kind: "custom" }, "还是长一点吧"],
+    ]);
   });
 
   it("短的那段整句摆出来，不接「…」", () => {
@@ -1025,42 +1041,37 @@ describe("「给方向」自带的「其他：我自己说」", () => {
     expect(own()).toHaveTextContent(/^你选了：其他——写短一点$/);
   });
 
-  it("点了一个方向之后，「其他」也点不开", () => {
+  it("点了一个方向之后，照样能开「其他」、写一句发出去（改选）", () => {
+    // ~~点了一个方向之后，「其他」也点不开~~：CONTROL 09-28 撤回（派单时把现有规矩写错了）。改回锁住，这一条红。
     const picked = open();
     fireEvent.click(screen.getByRole("button", { name: /保留心理/ }));
-    expect(own()).toBeDisabled();
+    expect(own()).toBeEnabled();
     fireEvent.click(own());
-    expect(box()).toBeNull();
-    expect(picked).toEqual([[{ kind: "offered", id: "d2" }, "按「保留心理」这个方向写"]]);
-  });
-
-  it("作者已经回过话（不是最后一轮）：那一块照样画，方向和「其他」都按不下去", () => {
-    const picked = open([], { directionsOpen: false });
-    expect(items()).toEqual([
-      "收在动作上不写心理，只留动作和对话。",
-      "保留心理心理照旧，把形容词砍掉一半。",
-      "其他：我自己说",
+    fireEvent.change(box() as HTMLElement, { target: { value: "两个都不要，写成回忆" } });
+    fireEvent.click(send());
+    expect(screen.getByRole("button", { name: /保留心理/ })).toHaveAttribute("aria-pressed", "false");
+    expect(own()).toHaveAttribute("aria-pressed", "true");
+    expect(picked).toEqual([
+      [{ kind: "offered", id: "d2" }, "按「保留心理」这个方向写"],
+      [{ kind: "custom" }, "两个都不要，写成回忆"],
     ]);
-    for (const button of within(document.querySelector<HTMLElement>("[data-directions]") as HTMLElement).getAllByRole("button")) {
-      expect(button).toBeDisabled();
-      fireEvent.click(button);
-    }
-    expect(box()).toBeNull();
-    expect(picked).toEqual([]);
   });
 
-  it("一轮里给了两次方向：只有最后那一块点得动", () => {
+  it("一轮里给了两次方向：两块都点得动", () => {
+    // ~~只有最后那一块点得动~~：CONTROL 09-28 撤回（派单时把现有规矩写错了）。改回「只有最后一次」，这一条红。
     const picked: [DirectionPick, string][] = [];
     renderRound(makeRound([call(DIRECTIONS), text("换一组："), call(TWO)]), {
       onPickDirection: (pick, said) => picked.push([pick, said]),
-      directionsOpen: true,
     });
     const [first, second] = [...document.querySelectorAll<HTMLElement>("[data-directions]")];
-    for (const button of within(first).getAllByRole("button")) expect(button).toBeDisabled();
+    for (const button of within(first).getAllByRole("button")) expect(button).toBeEnabled();
     for (const button of within(second).getAllByRole("button")) expect(button).toBeEnabled();
     fireEvent.click(within(first).getByRole("button", { name: /改成对话推进/ }));
     fireEvent.click(within(second).getByRole("button", { name: /收在动作上/ }));
-    expect(picked).toEqual([[{ kind: "offered", id: "d1" }, "按「收在动作上」这个方向写"]]);
+    expect(picked).toEqual([
+      [{ kind: "offered", id: "d3" }, "按「改成对话推进」这个方向写"],
+      [{ kind: "offered", id: "d1" }, "按「收在动作上」这个方向写"],
+    ]);
   });
 });
 

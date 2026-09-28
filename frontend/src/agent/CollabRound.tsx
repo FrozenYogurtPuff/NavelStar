@@ -85,15 +85,6 @@ export type CollabRoundProps = {
    * `forwardedProps.customDirection`）和作者写的那段原样。
    */
   onPickDirection?: PickDirection;
-  /**
-   * 这一轮的「给方向」那一块此刻点不点得动（CONTROL 09-28：「只在这一轮最后一次 offer_directions 而且作者还没回时可点」）。调用方
-   * 传「这是对话里最后一轮」——作者一说话（点方向、点「其他」、还是在输入框里另说一句）就接出下一轮，这一轮从此不是最后一轮。
-   * 一轮里调了几次 `offer_directions` 的，只有最后一次那一块点得动（这一层自己认）。
-   *
-   * 缺省是**点不动**：点不动的那一块照样画（方向是作者回头对照的依据），只是按不下去；忘了传的代价是看得见的「全灰」，不是悄悄地
-   * 让一块早就回过话的旧方向又能往对话里塞一句。
-   */
-  directionsOpen?: boolean;
   /** 这一轮没回上来。只有活对话的最后一轮可能有（D15）。 */
   failure?: ChatFailure | null;
   /** 「重试」按下去调的东西。不传 = 不画「重试」（历史那一处）。 */
@@ -349,7 +340,6 @@ export function CollabRound({
   renderProposedItem,
   proposalGrouping,
   onPickDirection,
-  directionsOpen = false,
   failure = null,
   onRetry,
   flashing = false,
@@ -495,7 +485,6 @@ export function CollabRound({
             grouping={grouping}
             groups={groups}
             onPickDirection={onPickDirection}
-            directionsOpen={directionsOpen}
             failure={failure}
             onRetry={onRetry}
           />
@@ -643,7 +632,6 @@ function Reply({
   grouping,
   groups,
   onPickDirection,
-  directionsOpen,
   failure,
   onRetry,
 }: {
@@ -654,21 +642,9 @@ function Reply({
   /** 合成哪几行。`CollabRound` 那一层算好递下来（它还要拿同一份去数卡片的先后，见 `cardOrderOf`）。 */
   groups: ReturnType<typeof groupProposals>;
   onPickDirection: PickDirection | undefined;
-  /** 见 `CollabRoundProps.directionsOpen`。 */
-  directionsOpen: boolean;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
-  /*
-    这一轮里**最后一次**画得出来的 `offer_directions` 在第几段：只有它那一块点得动。认不出方向的那一次（参数坏了）整块不画，不算——
-    不然最后一次坏了，前面那一块好好的也点不动，作者眼前一个能点的都没有。
-  */
-  let lastOffer = -1;
-  round.segments.forEach((segment, index) => {
-    if (segment.kind === "tool" && segment.tool.name === OFFER_DIRECTIONS && directionsOf(segment.tool.args).length > 0) {
-      lastOffer = index;
-    }
-  });
   return (
     <div>
       {/*
@@ -738,7 +714,6 @@ function Reply({
             key={segment.tool.id}
             args={segment.tool.args}
             onPick={onPickDirection}
-            open={directionsOpen && index === lastOffer}
           />
         ) : segment.kind === "tool" &&
           segment.tool.proposedItemId !== null &&
@@ -1408,15 +1383,18 @@ function ToolStep({
  * ⌘/Ctrl+Enter 发送、Esc 收起（同 `ReviseBox`）。发出去的是**作者写的那段原样**，`direction` 是 `custom`——后端据此知道他没选那几个
  * 方向、这段话就是他的要求（`DirectionPick`）。
  *
- * ## 作者点过之后是什么样
+ * ## 作者点过之后是什么样（口径，CONTROL 让我定）
  *
- * **标出选中的那一个，整块锁住**（方向和「其他」一样；CONTROL 09-28：「已经选过（方向或其他）的这一块不能再选」）。点方向的那一项标
- * 「已按这个方向」；「其他」那一项换成「你选了：其他——<那段话的前一截>」。整块不收起来——那几句话是他做判断的依据，选完就抽走，他没法
- * 回头对照。
+ * **标出选中的那一个，其余仍然点得动**——「其他」和方向一样。三条理由：
  *
- * ~~标出选中的那一个，其余仍然点得动（口径：允许改选）~~——理由是「作者点错一个方向，禁用之后只能重开一轮把话再说一遍；改选只是
- * 再发一句话」。改了：点下去这一句就发出去、下一轮就开始了，这一块已经属于一轮**回过话**的回答；再点一个是往一段已经往下走的对话里
- * 又塞一句「按另一个方向写」，AI 那一轮是接着上一轮写的，不是换一个方向重来。想换方向，在输入框里直接说。
+ * 1. **点了必须有反馈**——这是派工点名的那一条：点下去屏幕上什么都不变，作者会以为
+ *    没点上，于是再点一次，那就是两轮。点方向的那一项标「已按这个方向」；「其他」那一项换成「你选了：其他——<那段话的前一截>」。
+ * 2. **不禁用**：作者点错一个方向的代价，禁用之后是「只能重开一轮把话再说一遍」；而
+ *    改选的代价只是再发一句话，AI 那一轮照新方向写。宁可让他改得动。选了「其他」之后照样能点方向，点了方向之后照样能开「其他」。
+ * 3. **整块不收起来**：那几句话是他做判断的依据，选完就抽走，他没法回头对照。
+ *
+ * ~~选过（方向或其他）整块锁住；只在对话最后一轮、这一轮最后一次给的方向点得动（`directionsOpen`）~~——CONTROL 09-28 撤回：派单时
+ * 把现有规矩写错了。每一轮的方向块都点得动、允许改选，是 T8-b 的设计取舍，作者这次没要求锁。
  *
  * **这个选中记号只活在这次打开里**（组件自己的 state）：那一次工具调用的记录里没有
  * 「作者选了哪个」这一格（设计 §3：不写库、不加字段），所以刷新之后没有记号。
@@ -1424,12 +1402,9 @@ function ToolStep({
 function Directions({
   args,
   onPick,
-  open,
 }: {
   args: string;
   onPick: PickDirection | undefined;
-  /** 此刻点不点得动（`CollabRoundProps.directionsOpen`，而且是这一轮最后一次给方向）。点不动的照样画，只是按不下去。 */
-  open: boolean;
 }) {
   const [picked, setPicked] = useState<{ kind: "offered"; id: string } | { kind: "custom"; text: string } | null>(null);
   /** 「其他」那个框开着没有、里面写着什么。 */
@@ -1441,12 +1416,13 @@ function Directions({
   // 不画：摆一排点了没反应的按钮，比不摆更糟。
   if (directions.length === 0 || onPick === undefined) return null;
 
-  const locked = picked !== null || !open;
   const empty = draft.trim() === "";
   const sendOwn = () => {
-    if (locked || empty) return;
+    if (empty) return;
     setPicked({ kind: "custom", text: draft });
     setWriting(false);
+    // 框清空：再点开「其他」是要另说一句（改选），不是把刚发过的那句再发一遍。
+    setDraft("");
     // 原样：作者写的就是这一轮的消息，不裁、不包一句「按……写」。
     onPick({ kind: "custom" }, draft);
   };
@@ -1477,9 +1453,7 @@ function Directions({
             type="button"
             data-direction={one.id}
             aria-pressed={on}
-            disabled={locked}
             onClick={() => {
-              if (locked) return;
               setPicked({ kind: "offered", id: one.id });
               setWriting(false);
               onPick({ kind: "offered", id: one.id }, directionSentence(one.title));
@@ -1487,7 +1461,7 @@ function Directions({
             className={`block w-full rounded-xl border px-3 py-2 text-left transition ${
               on
                 ? "border-[#d8b775] bg-[#fdf7ec]"
-                : `border-[#e8e1d9] bg-white ${locked ? "opacity-50" : "hover:border-[#d8cfc4] hover:bg-[#faf7f1]"}`
+                : "border-[#e8e1d9] bg-white hover:border-[#d8cfc4] hover:bg-[#faf7f1]"
             }`}
           >
             <span className="flex items-baseline gap-2">
@@ -1506,28 +1480,27 @@ function Directions({
           </button>
         );
       })}
-      {/* 固定的最后一项。选定之前是「其他：我自己说」（点开 / 收起那个框）；选了它之后是「你选了：其他——……」，同选了方向那一项的样子。 */}
+      {/*
+        固定的最后一项，点开 / 收起那个框。没选它时是「其他：我自己说」；选了它之后是「你选了：其他——……」，同选了方向那一项的样子——
+        照样点得开，再写一句就是改选。
+      */}
       <button
         type="button"
         data-direction-own=""
         aria-pressed={ownPicked !== null}
-        aria-expanded={locked ? undefined : writing}
-        disabled={locked}
-        onClick={() => {
-          if (locked) return;
-          setWriting((open) => !open);
-        }}
+        aria-expanded={writing}
+        onClick={() => setWriting((open) => !open)}
         className={`block w-full rounded-xl border px-3 py-2 text-left transition ${
           ownPicked !== null
             ? "border-[#d8b775] bg-[#fdf7ec]"
-            : `border-dashed border-[#e0d7cc] bg-white ${locked ? "opacity-50" : "hover:border-[#d8cfc4] hover:bg-[#faf7f1]"}`
+            : "border-dashed border-[#e0d7cc] bg-white hover:border-[#d8cfc4] hover:bg-[#faf7f1]"
         }`}
       >
         <span className="block min-w-0 text-[13px] font-medium text-[#3f4844]">
           {ownPicked === null ? OWN_DIRECTION : `你选了：其他——${ownExcerpt(ownPicked.text)}`}
         </span>
       </button>
-      {writing && !locked && (
+      {writing && (
         <div data-direction-own-box="">
           <textarea
             aria-label={OWN_DIRECTION}
