@@ -47,15 +47,15 @@ def _book(tmp_path: Path, colors: list[str]) -> Path:
     return package
 
 
-def _add(package: Path, title: str, color: str | None = None, round_id: str = "r") -> dict[str, Any]:
+def _add(package: Path, title: str, color: str | None = None, round_id: str = "r", chapter_id: str = "c1") -> dict[str, Any]:
     ctx = cast(Any, SimpleNamespace(deps=agent_module.AgentDeps(
         work=load_work(package), now_time_id="t1", focus={}, package=str(package), thread_id="t", round_id=round_id,
     )))
-    return agent_module.propose_beat_tool(ctx, "add", None, "c1", None, title, None, color, None, "配色")
+    return agent_module.propose_beat_tool(ctx, "add", None, chapter_id, None, title, None, color, None, "配色")
 
 
-def _colors(package: Path, count: int) -> list[str]:
-    return [_add(package, f"新节拍{index}")["item"]["payload"]["color"] for index in range(count)]
+def _colors(package: Path, count: int, chapter_id: str = "c1") -> list[str]:
+    return [_add(package, f"新节拍{index}", chapter_id=chapter_id)["item"]["payload"]["color"] for index in range(count)]
 
 
 def test_backend_palette_is_the_frontend_default_beat_colors() -> None:
@@ -108,3 +108,17 @@ def test_the_pick_is_really_random_not_the_first_unused(tmp_path: Path, monkeypa
         sequences.append(_colors(_book(tmp_path, []), 8))
     assert all(sorted(sequence) == sorted(BEAT_PALETTE) for sequence in sequences)
     assert sequences[0] != sequences[1]
+
+
+def test_beats_proposed_for_another_chapter_in_the_round_do_not_use_up_this_chapters_colors(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 只数本章：同一轮先给 A 章（c1）连提 8 条用满调色板，再给 B 章（c4，样本书里没有节拍）提。
+    # 要是把 A 章的算进「已用」，B 章头一条就当成调色板已用完、去避开 A 章最后那一色。
+    package = _book(tmp_path, [])
+    monkeypatch.setattr(agent_tools, "_beat_color_random", _Pick(0))
+    assert _colors(package, 8) == list(BEAT_PALETTE)
+    monkeypatch.setattr(agent_tools, "_beat_color_random", _Pick(-1))
+    chapter_b = _colors(package, 8, chapter_id="c4")
+    assert chapter_b[0] == BEAT_PALETTE[7]
+    assert sorted(chapter_b) == sorted(BEAT_PALETTE)
