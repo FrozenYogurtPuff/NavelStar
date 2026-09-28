@@ -1899,3 +1899,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-28 晚 · 作者「为什么现在ai提议的节奏，应用后不是随机颜色了？继续随机颜色」：查到 `propose_beat_add` 不给颜色就灰 `#64748b`；真书里早先几条是模型自己填的色，近几十条没填全灰。派 be-beat-color：不给就从前端同一套 8 色节拍调色板里随机挑本章没用过的，已进书的灰节拍不补。
 - 09-28 晚 · 后端 `a609212`（be-beat-color，从 36a2cbc 快进；等 8000 空闲 2 分钟后合，已重载）：`propose_beat_add` 不给颜色时 `_pick_beat_color` 从 `BEAT_PALETTE`（= 前端 `DEFAULT_BEAT_COLORS` 8 色，pytest 读前端源码守一致）随机挑，先避开本章已有节拍和本轮已提同章 beat.add 的颜色（不分大小写），8 色用完只避开本轮本章上一条；模型给的合法色照用；参数说明改成说实话；已进书的灰节拍不补。
   门槛 pytest 1674 / verify 4268 / e2e 81 —— GATE=PASS；be 6 刀全红；CONTROL 三刀：「已有色不转小写」红 1、「不随机取第一个」红 1、**「本轮别章的 beat.add 也算进来」7 条全绿**（代码对、缺测试）→ 派 be 补一条。
+  补测 `d79d256`（be 直接提在 main，只动 test_beat_color.py）：同一轮 A 章用满 8 色后给 B 章提，B 章不受影响、连提 8 条仍是整套。CONTROL 按 d79d256 重打三刀全红（别章那刀红 1）；ruff / mypy 干净，8 passed。
