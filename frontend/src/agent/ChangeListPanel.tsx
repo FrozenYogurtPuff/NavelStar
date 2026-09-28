@@ -2138,16 +2138,20 @@ function CollectionLines({
               // 淡底往两边各多出 8px（`-mx-2` + 加宽），字和表头照旧对齐；行与行之间留 2px，那道细线不贴着底色。
               className="group -mx-2 my-0.5 flex w-[calc(100%+16px)] items-center gap-2 rounded-md bg-[var(--line-tint)] px-2 py-1.5 text-left transition-colors enabled:hover:bg-[var(--line-tint-hover)] disabled:cursor-default"
             >
+              {/*
+                字色比卡面上那一版各深一档（~~`#81766d` / `#9a8f84`~~）：垫了淡底之后对比度往下掉，理由那段灰字从 4.1 掉到 3.4–3.7、状态词从
+                3.0 掉到 2.4–2.6；换成 `#6f655c` / `#7d7268` 之后在五档淡底上是 4.4–4.8 / 3.6–3.9，比原来还清楚一点。
+              */}
               <span
                 data-proposal-group-line=""
-                className="min-w-0 flex-1 truncate text-[12px] leading-5 text-[#81766d] group-enabled:group-hover:text-[#5a5149]"
+                className="min-w-0 flex-1 truncate text-[12px] leading-5 text-[#6f655c] group-enabled:group-hover:text-[#5a5149]"
               >
                 <span className="text-[#5a5149]">{cardSubject(item, work)}</span>
                 {why !== "" && <span> — {why}</span>}
               </span>
               <span
                 data-line-status={status}
-                className="flex shrink-0 items-center gap-1 text-[11px] leading-5 text-[#9a8f84]"
+                className="flex shrink-0 items-center gap-1 text-[11px] leading-5 text-[#7d7268]"
               >
                 <span
                   aria-hidden="true"
