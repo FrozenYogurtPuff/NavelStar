@@ -814,6 +814,7 @@ describe("一轮里的方向选项", () => {
     // 变异点（第 1 刀）：有这次调用也不渲染——这一条红。
     renderRound(makeRound([text("这几个方向你挑一个："), call(DIRECTIONS)]), {
       onPickDirection: () => {},
+      directionsOpen: true,
     });
 
     expect(options()).toHaveLength(3);
@@ -828,6 +829,7 @@ describe("一轮里的方向选项", () => {
     const picked: [DirectionPick, string][] = [];
     renderRound(makeRound([call(DIRECTIONS)]), {
       onPickDirection: (pick, said) => picked.push([pick, said]),
+      directionsOpen: true,
     });
 
     fireEvent.click(screen.getByText("保留心理"));
@@ -844,6 +846,7 @@ describe("一轮里的方向选项", () => {
     const picked: string[] = [];
     renderRound(makeRound([call(DIRECTIONS)]), {
       onPickDirection: (pick) => picked.push(pick.kind === "offered" ? pick.id : pick.kind),
+      directionsOpen: true,
     });
 
     const second = screen.getByRole("button", { name: /保留心理/ });
@@ -873,6 +876,7 @@ describe("一轮里的方向选项", () => {
     const asked: string[] = [];
     renderRound(makeRound([call(DIRECTIONS)]), {
       onPickDirection: () => {},
+      directionsOpen: true,
       renderProposedItem: (itemId) => {
         asked.push(itemId);
         return <button type="button">应用</button>;
@@ -887,6 +891,7 @@ describe("一轮里的方向选项", () => {
   it("这一轮没有那次调用，就一个选项都不画", () => {
     renderRound(makeRound([text("这一段我改好了。"), call(READ_CHAPTER)]), {
       onPickDirection: () => {},
+      directionsOpen: true,
     });
     expect(options()).toEqual([]);
     expect(document.querySelector("[data-directions]")).toBeNull();

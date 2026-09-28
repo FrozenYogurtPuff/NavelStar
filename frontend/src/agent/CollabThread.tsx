@@ -1134,6 +1134,8 @@ function PinnedThread({
                     renderProposedItem={renderProposedItem}
                     proposalGrouping={proposalGrouping}
                     onPickDirection={onPickDirection}
+                    // 「给方向」那一块只在最后一轮点得动：作者一说话就接出下一轮，这一轮从此回过话了（`directionsOpen`）。
+                    directionsOpen={last}
                     failure={last ? roundFailure : null}
                     processRequest={processRequest?.index === index ? processRequest.token : null}
                     onCardOrder={onCardOrder}

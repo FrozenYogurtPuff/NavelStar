@@ -85,6 +85,15 @@ export type CollabRoundProps = {
    * `forwardedProps.customDirection`）和作者写的那段原样。
    */
   onPickDirection?: PickDirection;
+  /**
+   * 这一轮的「给方向」那一块此刻点不点得动（CONTROL 09-28：「只在这一轮最后一次 offer_directions 而且作者还没回时可点」）。调用方
+   * 传「这是对话里最后一轮」——作者一说话（点方向、点「其他」、还是在输入框里另说一句）就接出下一轮，这一轮从此不是最后一轮。
+   * 一轮里调了几次 `offer_directions` 的，只有最后一次那一块点得动（这一层自己认）。
+   *
+   * 缺省是**点不动**：点不动的那一块照样画（方向是作者回头对照的依据），只是按不下去；忘了传的代价是看得见的「全灰」，不是悄悄地
+   * 让一块早就回过话的旧方向又能往对话里塞一句。
+   */
+  directionsOpen?: boolean;
   /** 这一轮没回上来。只有活对话的最后一轮可能有（D15）。 */
   failure?: ChatFailure | null;
   /** 「重试」按下去调的东西。不传 = 不画「重试」（历史那一处）。 */
@@ -340,6 +349,7 @@ export function CollabRound({
   renderProposedItem,
   proposalGrouping,
   onPickDirection,
+  directionsOpen = false,
   failure = null,
   onRetry,
   flashing = false,
@@ -485,6 +495,7 @@ export function CollabRound({
             grouping={grouping}
             groups={groups}
             onPickDirection={onPickDirection}
+            directionsOpen={directionsOpen}
             failure={failure}
             onRetry={onRetry}
           />
@@ -632,6 +643,7 @@ function Reply({
   grouping,
   groups,
   onPickDirection,
+  directionsOpen,
   failure,
   onRetry,
 }: {
@@ -642,9 +654,21 @@ function Reply({
   /** 合成哪几行。`CollabRound` 那一层算好递下来（它还要拿同一份去数卡片的先后，见 `cardOrderOf`）。 */
   groups: ReturnType<typeof groupProposals>;
   onPickDirection: PickDirection | undefined;
+  /** 见 `CollabRoundProps.directionsOpen`。 */
+  directionsOpen: boolean;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
+  /*
+    这一轮里**最后一次**画得出来的 `offer_directions` 在第几段：只有它那一块点得动。认不出方向的那一次（参数坏了）整块不画，不算——
+    不然最后一次坏了，前面那一块好好的也点不动，作者眼前一个能点的都没有。
+  */
+  let lastOffer = -1;
+  round.segments.forEach((segment, index) => {
+    if (segment.kind === "tool" && segment.tool.name === OFFER_DIRECTIONS && directionsOf(segment.tool.args).length > 0) {
+      lastOffer = index;
+    }
+  });
   return (
     <div>
       {/*
@@ -714,6 +738,7 @@ function Reply({
             key={segment.tool.id}
             args={segment.tool.args}
             onPick={onPickDirection}
+            open={directionsOpen && index === lastOffer}
           />
         ) : segment.kind === "tool" &&
           segment.tool.proposedItemId !== null &&
@@ -1399,9 +1424,12 @@ function ToolStep({
 function Directions({
   args,
   onPick,
+  open,
 }: {
   args: string;
   onPick: PickDirection | undefined;
+  /** 此刻点不点得动（`CollabRoundProps.directionsOpen`，而且是这一轮最后一次给方向）。点不动的照样画，只是按不下去。 */
+  open: boolean;
 }) {
   const [picked, setPicked] = useState<{ kind: "offered"; id: string } | { kind: "custom"; text: string } | null>(null);
   /** 「其他」那个框开着没有、里面写着什么。 */
@@ -1413,7 +1441,7 @@ function Directions({
   // 不画：摆一排点了没反应的按钮，比不摆更糟。
   if (directions.length === 0 || onPick === undefined) return null;
 
-  const locked = picked !== null;
+  const locked = picked !== null || !open;
   const empty = draft.trim() === "";
   const sendOwn = () => {
     if (locked || empty) return;
