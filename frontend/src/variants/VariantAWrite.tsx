@@ -8,7 +8,6 @@ import { manuscriptCharacterCount, quotedText } from "../manuscript";
 import { useAppearance } from "../appearance";
 import { ResizeHandle } from "./ResizeHandle";
 import { buildWritingBrief } from "../writingBrief";
-import { directionSentence } from "../agent/directions";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import {
   afterIdOf,
@@ -2433,12 +2432,12 @@ function CollabTab({
           },
         }}
         /*
-          作者点了一个方向（T8）。走的是 `pendingAsk` 那条现成的路——发消息的口子只在
+          作者在「给方向」那一块上点定了（T8）。走的是 `pendingAsk` 那条现成的路——发消息的口子只在
           `CollabThread` 里边（裁决 Q3），这一层只负责把「要说的话」和「选的是哪一个」
           交过去。
 
-          话里带标题、`direction` 带 id：前者是作者过两天回头翻这条对话时读得懂
-          的那一行，后者是模型认的那一格。
+          两样都由那一块交出来（`PickDirection`）：点方向时话里带标题、`direction` 带 id——前者是作者过两天回头翻这条对话时读得懂
+          的那一行，后者是模型认的那一格；「其他：我自己说」时话就是作者写的那段原样，`direction` 是 `custom`。
         */
         onPickDirection={
           /*
@@ -2450,12 +2449,12 @@ function CollabTab({
           */
           threadId === null
             ? undefined
-            : (id, title) =>
+            : (direction, text) =>
                 session.askAgainAt({
                   threadId,
-                  text: directionSentence(title),
+                  text,
                   derivedFromItemId: null,
-                  direction: { kind: "offered", id },
+                  direction,
                 })
         }
       />

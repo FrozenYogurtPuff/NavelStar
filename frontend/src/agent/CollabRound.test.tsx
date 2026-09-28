@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { cardOrderOf, CollabRound, groupProposals, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
+import type { DirectionPick } from "./directions";
 import type { ChatFailure } from "./errors";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
 
@@ -821,43 +822,44 @@ describe("一轮里的方向选项", () => {
     expect(screen.getByText("让两个人把这一段说出来。")).toBeInTheDocument();
   });
 
-  it("点一个：交出去的是那一条的 id 和标题", () => {
+  it("点一个：交出去的是那一条的 id 和「按『标题』这个方向写」", () => {
     // 变异点（第 2 刀）：点了不带 id——这一条红。id 是模型认的那一格，标题是作者
     // 在对话上读得懂的那一行，两样都要。
-    const picked: [string, string][] = [];
+    const picked: [DirectionPick, string][] = [];
     renderRound(makeRound([call(DIRECTIONS)]), {
-      onPickDirection: (id, title) => picked.push([id, title]),
+      onPickDirection: (pick, said) => picked.push([pick, said]),
     });
 
     fireEvent.click(screen.getByText("保留心理"));
-    expect(picked).toEqual([["d2", "保留心理"]]);
+    expect(picked).toEqual([[{ kind: "offered", id: "d2" }, "按「保留心理」这个方向写"]]);
   });
 
-  it("点过之后那一条标出来，其余仍然点得动（口径：允许改选）", () => {
+  it("点过之后那一条标出来，整块锁住：别的方向和「其他」都按不下去（CONTROL 09-28）", () => {
     /*
       变异点（第 4 刀）：点了没有任何反馈——`aria-pressed` 那一句红。
 
-      为什么不禁用：作者点错一个方向，禁用之后只能重开一轮把话再说一遍；改选的代价只是
-      再发一句话。整块也不收起来——那几句话是他做判断的依据。
+      ~~其余仍然点得动（口径：允许改选）~~：CONTROL 09-28「已经选过（方向或其他）的这一块不能再选」——点下去这一句就发出去了，
+      再点一个是往一段已经往下走的对话里又塞一句（理由写在 `Directions` 上）。整块照旧不收起来——那几句话是他做判断的依据。
     */
     const picked: string[] = [];
     renderRound(makeRound([call(DIRECTIONS)]), {
-      onPickDirection: (id) => picked.push(id),
+      onPickDirection: (pick) => picked.push(pick.kind === "offered" ? pick.id : pick.kind),
     });
 
     const second = screen.getByRole("button", { name: /保留心理/ });
     fireEvent.click(second);
     expect(second).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("已按这个方向")).toBeInTheDocument();
-    // 别的两条没有被标上，也没有被禁用。
     const third = screen.getByRole("button", { name: /改成对话推进/ });
     expect(third).toHaveAttribute("aria-pressed", "false");
-    expect(third).not.toBeDisabled();
+    expect(third).toBeDisabled();
+    expect(screen.getByRole("button", { name: "其他：我自己说" })).toBeDisabled();
 
     fireEvent.click(third);
-    expect(picked).toEqual(["d2", "d3"]);
-    expect(third).toHaveAttribute("aria-pressed", "true");
-    expect(second).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(second);
+    expect(picked).toEqual(["d2"]);
+    expect(second).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("textbox", { name: "其他：我自己说" })).toBeNull();
   });
 
   it("**方向不是提议**：没有采纳 / 放弃，也不去要提议卡", () => {

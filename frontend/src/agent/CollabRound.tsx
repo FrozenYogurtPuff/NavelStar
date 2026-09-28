@@ -1,8 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Chevron, Glyph } from "../ui";
 import { withoutIds } from "../contextList";
 import { relativeTime } from "./collabOutcome";
-import { directionsOf, OFFER_DIRECTIONS } from "./directions";
+import {
+  directionSentence,
+  directionsOf,
+  OFFER_DIRECTIONS,
+  OWN_DIRECTION,
+  OWN_DIRECTION_PLACEHOLDER,
+  ownExcerpt,
+  type PickDirection,
+} from "./directions";
 import type { ChangeItemView } from "../api/writes";
 import type { ChatFailure } from "./errors";
 import { useFoldAnchor } from "./foldAnchor";
@@ -69,13 +77,14 @@ export type CollabRoundProps = {
    */
   proposalGrouping?: ProposalGrouping;
   /**
-   * 作者点了一个方向（T8）。不传 = 不画那几个选项（历史那一处不传，同
+   * 作者在「给方向」那一块上点定了（T8）。不传 = 不画那几个选项（历史那一处不传，同
    * `renderProposedItem`）。
    *
-   * 交出去的是 id 和标题两样：id 进 `forwardedProps.chosenDirectionId` 给模型认，
-   * 标题进作者看得见的那句话（`directionSentence`）。
+   * 交出去的是选了哪个和要说的话两样（`PickDirection`）：点方向是 id（进 `forwardedProps.chosenDirectionId` 给模型认）
+   * 和「按『标题』这个方向写」（`directionSentence`，作者看得见的那句话）；「其他：我自己说」是 `custom`（进
+   * `forwardedProps.customDirection`）和作者写的那段原样。
    */
-  onPickDirection?: (id: string, title: string) => void;
+  onPickDirection?: PickDirection;
   /** 这一轮没回上来。只有活对话的最后一轮可能有（D15）。 */
   failure?: ChatFailure | null;
   /** 「重试」按下去调的东西。不传 = 不画「重试」（历史那一处）。 */
@@ -632,7 +641,7 @@ function Reply({
   grouping: ProposalGrouping | null;
   /** 合成哪几行。`CollabRound` 那一层算好递下来（它还要拿同一份去数卡片的先后，见 `cardOrderOf`）。 */
   groups: ReturnType<typeof groupProposals>;
-  onPickDirection: ((id: string, title: string) => void) | undefined;
+  onPickDirection: PickDirection | undefined;
   failure: ChatFailure | null;
   onRetry: (() => void) | undefined;
 }) {
@@ -1365,55 +1374,92 @@ function ToolStep({
 }
 
 /**
- * 那一轮给出的几个方向（T8-b）。
+ * 那一轮给出的几个方向（T8-b），后面**固定**跟一项「其他：我自己说」（作者 2026-09-28：「用户可以输入自己想要的。这个参数不需要工具
+ * 调用时提供，而是自带的」）。
  *
- * ## 作者点过之后是什么样（口径，CONTROL 让我定）
+ * ## 「其他：我自己说」
  *
- * **标出选中的那一个，其余仍然点得动。** 三条理由：
+ * 不来自工具参数、永远排在最后：AI 给几个方向，这里就是几个加一。点开是一个框（「想怎么改？直接写给它」），写了字才发得出去；
+ * ⌘/Ctrl+Enter 发送、Esc 收起（同 `ReviseBox`）。发出去的是**作者写的那段原样**，`direction` 是 `custom`——后端据此知道他没选那几个
+ * 方向、这段话就是他的要求（`DirectionPick`）。
  *
- * 1. **点了必须有反馈**——这是派工点名的那一条：点下去屏幕上什么都不变，作者会以为
- *    没点上，于是再点一次，那就是两轮。
- * 2. **不禁用**：作者点错一个方向的代价，禁用之后是「只能重开一轮把话再说一遍」；而
- *    改选的代价只是再发一句话，AI 那一轮照新方向写。宁可让他改得动。
- * 3. **整块不收起来**：那几句话是他做判断的依据，选完就抽走，他没法回头对照。
+ * ## 作者点过之后是什么样
+ *
+ * **标出选中的那一个，整块锁住**（方向和「其他」一样；CONTROL 09-28：「已经选过（方向或其他）的这一块不能再选」）。点方向的那一项标
+ * 「已按这个方向」；「其他」那一项换成「你选了：其他——<那段话的前一截>」。整块不收起来——那几句话是他做判断的依据，选完就抽走，他没法
+ * 回头对照。
+ *
+ * ~~标出选中的那一个，其余仍然点得动（口径：允许改选）~~——理由是「作者点错一个方向，禁用之后只能重开一轮把话再说一遍；改选只是
+ * 再发一句话」。改了：点下去这一句就发出去、下一轮就开始了，这一块已经属于一轮**回过话**的回答；再点一个是往一段已经往下走的对话里
+ * 又塞一句「按另一个方向写」，AI 那一轮是接着上一轮写的，不是换一个方向重来。想换方向，在输入框里直接说。
  *
  * **这个选中记号只活在这次打开里**（组件自己的 state）：那一次工具调用的记录里没有
- * 「作者选了哪个」这一格（设计 §3：不写库、不加字段），所以刷新之后没有记号——那时
- * 屏幕上仍是几个可点的方向，和从没点过一样。这是照实的：库里确实没有这件事。
+ * 「作者选了哪个」这一格（设计 §3：不写库、不加字段），所以刷新之后没有记号。
  */
 function Directions({
   args,
   onPick,
 }: {
   args: string;
-  onPick: ((id: string, title: string) => void) | undefined;
+  onPick: PickDirection | undefined;
 }) {
-  const [picked, setPicked] = useState<string | null>(null);
+  const [picked, setPicked] = useState<{ kind: "offered"; id: string } | { kind: "custom"; text: string } | null>(null);
+  /** 「其他」那个框开着没有、里面写着什么。 */
+  const [writing, setWriting] = useState(false);
+  const [draft, setDraft] = useState("");
   const directions = directionsOf(args);
   // 认不出来（参数坏了、一条合格的都没有）就整块不画——不画半个选项，理由写在
-  // `directionsOf` 上。不传 `onPick` 的那一处（历史）同样不画：摆一排点了没反应的
-  // 按钮，比不摆更糟。
+  // `directionsOf` 上。「其他」也跟着不画：AI 没给出能选的方向，这一块就不是「挑一个」。不传 `onPick` 的那一处（历史）同样
+  // 不画：摆一排点了没反应的按钮，比不摆更糟。
   if (directions.length === 0 || onPick === undefined) return null;
+
+  const locked = picked !== null;
+  const empty = draft.trim() === "";
+  const sendOwn = () => {
+    if (locked || empty) return;
+    setPicked({ kind: "custom", text: draft });
+    setWriting(false);
+    // 原样：作者写的就是这一轮的消息，不裁、不包一句「按……写」。
+    onPick({ kind: "custom" }, draft);
+  };
+  const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      // 胶囊那一侧 Esc 还关着别的东西（同 `ReviseBox`），这一下只管这个框。
+      event.stopPropagation();
+      setWriting(false);
+      return;
+    }
+    if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+      event.preventDefault();
+      sendOwn();
+    }
+  };
+  const ownPicked = picked?.kind === "custom" ? picked : null;
 
   return (
     <div data-directions="" className="my-2.5 space-y-1.5">
       <p className="text-[12px] leading-5 text-[#a0958a]">挑一个方向，我照它写全文：</p>
       {directions.map((one) => {
-        const on = picked === one.id;
+        const on = picked?.kind === "offered" && picked.id === one.id;
         return (
           <button
             key={one.id}
             type="button"
             data-direction={one.id}
             aria-pressed={on}
+            disabled={locked}
             onClick={() => {
-              setPicked(one.id);
-              onPick(one.id, one.title);
+              if (locked) return;
+              setPicked({ kind: "offered", id: one.id });
+              setWriting(false);
+              onPick({ kind: "offered", id: one.id }, directionSentence(one.title));
             }}
             className={`block w-full rounded-xl border px-3 py-2 text-left transition ${
               on
                 ? "border-[#d8b775] bg-[#fdf7ec]"
-                : "border-[#e8e1d9] bg-white hover:border-[#d8cfc4] hover:bg-[#faf7f1]"
+                : `border-[#e8e1d9] bg-white ${locked ? "opacity-50" : "hover:border-[#d8cfc4] hover:bg-[#faf7f1]"}`
             }`}
           >
             <span className="flex items-baseline gap-2">
@@ -1432,6 +1478,59 @@ function Directions({
           </button>
         );
       })}
+      {/* 固定的最后一项。选定之前是「其他：我自己说」（点开 / 收起那个框）；选了它之后是「你选了：其他——……」，同选了方向那一项的样子。 */}
+      <button
+        type="button"
+        data-direction-own=""
+        aria-pressed={ownPicked !== null}
+        aria-expanded={locked ? undefined : writing}
+        disabled={locked}
+        onClick={() => {
+          if (locked) return;
+          setWriting((open) => !open);
+        }}
+        className={`block w-full rounded-xl border px-3 py-2 text-left transition ${
+          ownPicked !== null
+            ? "border-[#d8b775] bg-[#fdf7ec]"
+            : `border-dashed border-[#e0d7cc] bg-white ${locked ? "opacity-50" : "hover:border-[#d8cfc4] hover:bg-[#faf7f1]"}`
+        }`}
+      >
+        <span className="block min-w-0 text-[13px] font-medium text-[#3f4844]">
+          {ownPicked === null ? OWN_DIRECTION : `你选了：其他——${ownExcerpt(ownPicked.text)}`}
+        </span>
+      </button>
+      {writing && !locked && (
+        <div data-direction-own-box="">
+          <textarea
+            aria-label={OWN_DIRECTION}
+            placeholder={OWN_DIRECTION_PLACEHOLDER}
+            className="w-full rounded-lg border border-[#d8cfc4] bg-white px-2 py-1.5 text-[13px] leading-6 text-[#5a5149]"
+            rows={2}
+            // 作者点开它，下一个动作就是写：光标先放进去。
+            autoFocus
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={onKeyDown}
+          />
+          <div className="mt-1.5 flex gap-2">
+            <button
+              type="button"
+              className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:opacity-40"
+              disabled={empty}
+              onClick={sendOwn}
+            >
+              发送
+            </button>
+            <button
+              type="button"
+              className="rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+              onClick={() => setWriting(false)}
+            >
+              收起
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

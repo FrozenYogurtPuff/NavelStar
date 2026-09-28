@@ -123,8 +123,15 @@ export class NavelStarAgent extends HttpAgent {
           // 布尔，永远带着：`false` 是作者的取舍，不是「没设置」。
           includeRecap,
           ...(derivedFromItemId === null ? {} : { derivedFromItemId }),
-          // 同上：没有就整格不带。后端那一侧同样按「键在不在」判。
-          ...(direction === null ? {} : { chosenDirectionId: direction.id }),
+          /*
+            同上：没有就整格不带。后端那一侧同样按「键在不在」判。点了 AI 给的方向带 `chosenDirectionId`；「其他：我自己说」带
+            `customDirection: true`、**不带** `chosenDirectionId`（两样只会有一样，`DirectionPick` 是并集）。
+          */
+          ...(direction === null
+            ? {}
+            : direction.kind === "offered"
+              ? { chosenDirectionId: direction.id }
+              : { customDirection: true }),
         },
       }),
       signal: this.abortController.signal,

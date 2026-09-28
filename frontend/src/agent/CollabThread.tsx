@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { ReactNode, SetStateAction } from "react";
 import type { AskOutcome } from "../types";
-import type { DirectionPick } from "./directions";
+import type { DirectionPick, PickDirection } from "./directions";
 import { createPortal } from "react-dom";
 import { AssistantRuntimeProvider, type ThreadMessage } from "@assistant-ui/react";
 import { useAgUiRuntime } from "@assistant-ui/react-ag-ui";
@@ -320,10 +320,10 @@ export type CollabThreadProps = {
    */
   proposalGrouping?: ProposalGrouping;
   /**
-   * 作者点了一个方向（T8）。不传 = 那几个选项不画（历史那一处不传，同
-   * `renderProposedItem`）。
+   * 作者在「给方向」那一块上点定了（T8）：选了 AI 给的哪一个，或者「其他：我自己说」写了一段（`PickDirection`）。不传 = 那一块不画
+   * （历史那一处不传，同 `renderProposedItem`）。
    */
-  onPickDirection?: (id: string, title: string) => void;
+  onPickDirection?: PickDirection;
   /**
    * 侧边栏里这一格的**对话那一片**藏起来——摊开「历史」的时候。不传就是不藏。
    *

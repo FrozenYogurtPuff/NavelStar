@@ -31,11 +31,35 @@ export type Direction = {
  * 作者这一轮是照哪个方向说的（随这一轮的消息一起发出去，走 `forwardedProps`）。
  *
  * - `offered`：点了 AI 给的那几个方向里的一个。`id` 进 `forwardedProps.chosenDirectionId` 给模型认。
+ * - `custom`：一个都没选，点了「其他：我自己说」、自己写了一段（作者 2026-09-28：「用户可以输入自己想要的。这个参数不需要工具调用时
+ *   提供，而是自带的」）。那段话原样就是这一轮的消息，`forwardedProps.customDirection` 为 `true`、不带 `chosenDirectionId`——后端
+ *   据此在开场里说「作者没选那几个方向，这一轮他说的就是他自己的要求，照它动手，别再给方向」（CONTROL 定的约定）。
  *
  * **写成一格并集，不是并排几格 `string | null`**：作者一次只能照一个方向说——并排几格的话，「两样都带」在类型上写得出来，
  * 发出去后端得替前端猜以哪一格为准。
  */
-export type DirectionPick = { kind: "offered"; id: string };
+export type DirectionPick = { kind: "offered"; id: string } | { kind: "custom" };
+
+/**
+ * 作者在这一块上点定了：选的是哪个（`pick`），这一轮要说的话（`text`）。话由这一块拼好交出去——点方向是
+ * `directionSentence(标题)`，「其他」是作者写的那段原样。
+ */
+export type PickDirection = (pick: DirectionPick, text: string) => void;
+
+/** 方向后面**固定**多出来的那一项（不来自工具参数，永远排在最后）。 */
+export const OWN_DIRECTION = "其他：我自己说";
+/** 点开「其他」那个框里的占位字。 */
+export const OWN_DIRECTION_PLACEHOLDER = "想怎么改？直接写给它";
+
+/**
+ * 发出去之后那一块上摆的「你选了：其他——……」里那一截：作者那段话的前 `max` 个字（按字数，不按 UTF-16 码元——一个表情不劈成两半），
+ * 换行和连着的空白压成一个空格；截了就接一个「…」。
+ */
+export function ownExcerpt(text: string, max = 20): string {
+  const flat = text.replace(/\s+/g, " ").trim();
+  const chars = Array.from(flat);
+  return chars.length <= max ? flat : `${chars.slice(0, max).join("")}…`;
+}
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
