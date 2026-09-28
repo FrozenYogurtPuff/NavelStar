@@ -669,6 +669,29 @@ describe("别处拟好的那句话进这条脉络", () => {
     );
   });
 
+  it("「其他：我自己说」那一句：消息就是作者写的那段原样，带 customDirection、不带 chosenDirectionId；下一轮不再带", async () => {
+    const calls = stubBackend();
+    const said = "别写心理了，\n让他把信直接烧掉。";
+    renderThread({
+      pendingAsk: { id: 1, threadId: THIS_THREAD, text: said, derivedFromItemId: null, direction: { kind: "custom" } },
+    });
+
+    await waitFor(() => expect(chats(calls)).toHaveLength(1));
+    const body = JSON.parse(String(chats(calls)[0].init?.body)) as {
+      forwardedProps: Record<string, unknown>;
+      messages: { role: string; content: unknown }[];
+    };
+    expect(body.forwardedProps.customDirection).toBe(true);
+    expect(body.forwardedProps).not.toHaveProperty("chosenDirectionId");
+    expect([...body.messages].reverse().find((message) => message.role === "user")?.content).toBe(said);
+
+    const box = screen.getByLabelText("对这一章说点什么");
+    fireEvent.change(box, { target: { value: "接着说说别的" } });
+    fireEvent.click(screen.getByRole("button", { name: "发送" }));
+    await waitFor(() => expect(chats(calls)).toHaveLength(2));
+    expect(JSON.parse(String(chats(calls)[1].init?.body)).forwardedProps).not.toHaveProperty("customDirection");
+  });
+
   it("拟给另一章的那句话，这一格一个字都不发", async () => {
     /*
       这句话里带着「这一段现在是：<那一章的原文>」。发进这条脉络就是让 agent 照它

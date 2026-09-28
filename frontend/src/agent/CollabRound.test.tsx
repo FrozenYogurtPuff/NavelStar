@@ -911,6 +911,160 @@ describe("一轮里的方向选项", () => {
 });
 
 /**
+ * 「给方向」那一块自带的「其他：我自己说」（作者 2026-09-28：「用户可以输入自己想要的。这个参数不需要工具调用时提供，而是自带的」），
+ * 和这一块什么时候点得动（CONTROL 09-28：只在这一轮最后一次 offer_directions 而且作者还没回时；选过就不能再选）。
+ */
+describe("「给方向」自带的「其他：我自己说」", () => {
+  const TWO = tool("t-two", "offer_directions", {
+    directions: [
+      { id: "d1", title: "收在动作上", note: "不写心理，只留动作和对话。" },
+      { id: "d2", title: "保留心理", note: "心理照旧，把形容词砍掉一半。" },
+    ],
+  });
+  /** 那一块里的每一项（按屏幕上的先后），取可读名。 */
+  const items = () =>
+    within(document.querySelector<HTMLElement>("[data-directions]") ?? document.body)
+      .getAllByRole("button")
+      .filter((button) => button.closest("[data-direction-own-box]") === null)
+      .map((button) => button.textContent?.replace(/\s+/g, " ").trim() ?? "");
+  const own = () => screen.getByRole("button", { name: /^其他：我自己说$|^你选了：其他——/ });
+  const box = () => screen.queryByRole("textbox", { name: "其他：我自己说" });
+  const send = () => screen.getByRole("button", { name: "发送" });
+
+  function open(picked: [DirectionPick, string][] = [], props: Partial<Parameters<typeof CollabRound>[0]> = {}) {
+    renderRound(makeRound([text("这两个方向你挑一个："), call(TWO)]), {
+      onPickDirection: (pick, said) => picked.push([pick, said]),
+      directionsOpen: true,
+      ...props,
+    });
+    return picked;
+  }
+
+  it("AI 给 2 个方向：界面上 3 项，最后一项固定是「其他：我自己说」", () => {
+    // 变异点：去掉「其他」——这一条红。
+    open();
+    expect(items()).toEqual([
+      "收在动作上不写心理，只留动作和对话。",
+      "保留心理心理照旧，把形容词砍掉一半。",
+      "其他：我自己说",
+    ]);
+  });
+
+  it("点开是一个框（占位「想怎么改？直接写给它」）；空着、只有空白都发不出去；写了字点「发送」，交出去的是 custom 和那段原样", () => {
+    const picked = open();
+    fireEvent.click(own());
+    const input = box();
+    if (input === null) throw new Error("点「其他」没开框");
+    expect(input).toHaveAttribute("placeholder", "想怎么改？直接写给它");
+    expect(own()).toHaveAttribute("aria-expanded", "true");
+
+    expect(send()).toBeDisabled();
+    fireEvent.change(input, { target: { value: "  \n  " } });
+    expect(send()).toBeDisabled();
+    fireEvent.keyDown(input, { key: "Enter", metaKey: true });
+    fireEvent.click(send());
+    expect(picked).toEqual([]);
+
+    // 原样：换行、句末的空格都不裁，不包一句「按……写」。
+    const said = "别写心理了，\n让他把信直接烧掉。 ";
+    fireEvent.change(input, { target: { value: said } });
+    expect(send()).toBeEnabled();
+    fireEvent.click(send());
+    expect(picked).toEqual([[{ kind: "custom" }, said]]);
+  });
+
+  it("Esc 收起、不发，普通 Enter 也不发（是换行）；再点开字还在，Ctrl+Enter 发送", () => {
+    const picked = open();
+    fireEvent.click(own());
+    fireEvent.change(box() as HTMLElement, { target: { value: "写短一点" } });
+    fireEvent.keyDown(box() as HTMLElement, { key: "Enter" });
+    fireEvent.keyDown(box() as HTMLElement, { key: "Escape" });
+    expect(box()).toBeNull();
+    expect(own()).toHaveAttribute("aria-expanded", "false");
+    expect(picked).toEqual([]);
+
+    fireEvent.click(own());
+    fireEvent.keyDown(box() as HTMLElement, { key: "Enter", ctrlKey: true });
+    expect(picked).toEqual([[{ kind: "custom" }, "写短一点"]]);
+  });
+
+  it("⌘+Enter 发送", () => {
+    const picked = open();
+    fireEvent.click(own());
+    fireEvent.change(box() as HTMLElement, { target: { value: "再短一点" } });
+    fireEvent.keyDown(box() as HTMLElement, { key: "Enter", metaKey: true });
+    expect(picked).toEqual([[{ kind: "custom" }, "再短一点"]]);
+  });
+
+  it("发出去之后：那一项换成「你选了：其他——前一截」，框收起，整块锁住——方向和「其他」都不能再选", () => {
+    const picked = open();
+    fireEvent.click(own());
+    const said = "别写心理了，让他把信直接烧掉，火光照见那一行小字。";
+    fireEvent.change(box() as HTMLElement, { target: { value: said } });
+    fireEvent.click(send());
+
+    expect(own()).toHaveTextContent("你选了：其他——别写心理了，让他把信直接烧掉，火光照见那…");
+    expect(own()).toHaveAttribute("aria-pressed", "true");
+    expect(own()).toBeDisabled();
+    expect(box()).toBeNull();
+    for (const title of ["收在动作上", "保留心理"]) {
+      const button = screen.getByRole("button", { name: new RegExp(title) });
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    fireEvent.click(own());
+    expect(box()).toBeNull();
+    expect(picked).toEqual([[{ kind: "custom" }, said]]);
+  });
+
+  it("短的那段整句摆出来，不接「…」", () => {
+    open();
+    fireEvent.click(own());
+    fireEvent.change(box() as HTMLElement, { target: { value: "写短一点" } });
+    fireEvent.click(send());
+    expect(own()).toHaveTextContent(/^你选了：其他——写短一点$/);
+  });
+
+  it("点了一个方向之后，「其他」也点不开", () => {
+    const picked = open();
+    fireEvent.click(screen.getByRole("button", { name: /保留心理/ }));
+    expect(own()).toBeDisabled();
+    fireEvent.click(own());
+    expect(box()).toBeNull();
+    expect(picked).toEqual([[{ kind: "offered", id: "d2" }, "按「保留心理」这个方向写"]]);
+  });
+
+  it("作者已经回过话（不是最后一轮）：那一块照样画，方向和「其他」都按不下去", () => {
+    const picked = open([], { directionsOpen: false });
+    expect(items()).toEqual([
+      "收在动作上不写心理，只留动作和对话。",
+      "保留心理心理照旧，把形容词砍掉一半。",
+      "其他：我自己说",
+    ]);
+    for (const button of within(document.querySelector<HTMLElement>("[data-directions]") as HTMLElement).getAllByRole("button")) {
+      expect(button).toBeDisabled();
+      fireEvent.click(button);
+    }
+    expect(box()).toBeNull();
+    expect(picked).toEqual([]);
+  });
+
+  it("一轮里给了两次方向：只有最后那一块点得动", () => {
+    const picked: [DirectionPick, string][] = [];
+    renderRound(makeRound([call(DIRECTIONS), text("换一组："), call(TWO)]), {
+      onPickDirection: (pick, said) => picked.push([pick, said]),
+      directionsOpen: true,
+    });
+    const [first, second] = [...document.querySelectorAll<HTMLElement>("[data-directions]")];
+    for (const button of within(first).getAllByRole("button")) expect(button).toBeDisabled();
+    for (const button of within(second).getAllByRole("button")) expect(button).toBeEnabled();
+    fireEvent.click(within(first).getByRole("button", { name: /改成对话推进/ }));
+    fireEvent.click(within(second).getByRole("button", { name: /收在动作上/ }));
+    expect(picked).toEqual([[{ kind: "offered", id: "d1" }, "按「收在动作上」这个方向写"]]);
+  });
+});
+
+/**
  * 「回复」页签上正文的两件事，**分成两条判据**。
  *
  * 作者 2026-09-20：「回复点开现在怎么没有正文，只有 proposal 了？」——去他那本书的记录

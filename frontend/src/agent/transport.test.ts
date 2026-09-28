@@ -105,6 +105,26 @@ describe("请求真正带出去的东西", () => {
     expect(JSON.parse(String(capture[0].body)).forwardedProps.chosenDirectionId).toBe("d2");
   });
 
+  it("「其他：我自己说」：带 customDirection: true，不带 chosenDirectionId", async () => {
+    // 作者 2026-09-28；两边的约定 CONTROL 定。漏了这一格不报错——这一轮照样有回答，只是后端不知道作者没选那几个方向，模型可能
+    // 又给一轮方向。
+    const capture: RequestInit[] = [];
+    await runOnce(
+      {
+        threadId: "chapter:c1",
+        focus: FOCUS,
+        nowTimeId: null,
+        contextText: "", includeRecap: true,
+        derivedFromItemId: null,
+        direction: { kind: "custom" },
+      },
+      capture,
+    );
+    const forwarded = JSON.parse(String(capture[0].body)).forwardedProps;
+    expect(forwarded.customDirection).toBe(true);
+    expect(forwarded).not.toHaveProperty("chosenDirectionId");
+  });
+
   it("没选方向的那一轮整格不带", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
@@ -121,6 +141,7 @@ describe("请求真正带出去的东西", () => {
     expect(JSON.parse(String(capture[0].body)).forwardedProps).not.toHaveProperty(
       "chosenDirectionId",
     );
+    expect(JSON.parse(String(capture[0].body)).forwardedProps).not.toHaveProperty("customDirection");
   });
 
   it("普通的一轮整格不带，不是带一个 null", async () => {
