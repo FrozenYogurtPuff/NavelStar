@@ -5,6 +5,7 @@ import {
   FONT_SIZES,
   INDENTS,
   MEASURES,
+  PARAGRAPH_SPACINGS,
   setAppearance,
   useAppearance,
 } from "./appearance";
@@ -15,11 +16,11 @@ import { Glyph } from "./ui";
  *
  * 作者 2026-09-20：「可以在一些工具栏添加一些排版设置，比如设置正文字体，字号，宽度
  * （也就是每一行首尾的 width 占正文面积的比例，可以选择宽、标准、窄），正文背景颜色，
- * 首行缩进字数（现在默认是0）等。」
+ * 首行缩进字数（现在默认是0）等。」09-28 加了第六样段距：「在「字」中加一个段落间距的控制，现在的可以算宽，再来一个标准和窄。」
  *
- * ## 五样都是**挑一个**，没有一个是自由输入
+ * ## 六样都是**挑一个**，没有一个是自由输入
  *
- * 字体是一份列表，背景是几个预设，字号、宽度、缩进都是档位。理由分别写在
+ * 字体是一份列表，背景是几个预设，字号、宽度、缩进、段距都是档位。理由分别写在
  * `appearance.ts` 的那几张表上，归总起来是同一句：自由输入能输进一个屏幕上看不出错、
  * 面板上却显示正常的值（找不到的字体名、黑底黑字、一行五个字的宽度）。
  *
@@ -89,7 +90,7 @@ export function TypographyPanel({ buttonClassName }: { buttonClassName: string }
         type="button"
         aria-expanded={open}
         aria-label="排版设置"
-        title="排版设置（字体、字号、宽度、背景、首行缩进）"
+        title="排版设置（字体、字号、宽度、背景、首行缩进、段距）"
         onClick={() => setOpen((held) => !held)}
         className={`${buttonClassName} ${open ? "bg-white ring-[#dfd2bd]" : ""}`}
       >
@@ -169,6 +170,16 @@ export function TypographyPanel({ buttonClassName }: { buttonClassName: string }
                   count === 0 ? "无" : `${count} 字`,
                   appearance.indent === count,
                   () => setAppearance({ indent: count }),
+                ),
+              ),
+            )}
+            {row(
+              "段距",
+              PARAGRAPH_SPACINGS.map((one) =>
+                choice(
+                  one.label,
+                  appearance.paragraphSpacing === one.id,
+                  () => setAppearance({ paragraphSpacing: one.id }),
                 ),
               ),
             )}

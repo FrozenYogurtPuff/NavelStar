@@ -3,12 +3,14 @@ import { beforeEach, describe, expect, it } from "vitest";
 import {
   DEFAULT_APPEARANCE,
   FONTS,
+  FONT_SIZES,
   LEFT_RANGE,
   MEASURE_WIDTH,
   MIN_MAIN_WIDTH,
   RIGHT_RANGE,
   fitWidths,
   getAppearance,
+  reloadAppearanceStore,
   setAppearance,
 } from "./appearance";
 import { PlainTextManuscript } from "./PlainTextManuscript";
@@ -169,7 +171,51 @@ describe("排版设置 · 改了渲染跟着变，取出来的字一个不变", 
     expect(got.textContent.length).toBe(TEXT.length);
   });
 
-  it("五样一起开着，取出来的字仍旧一个不差", () => {
+  it("段距：切到「窄」→ 段落占位矮下去、`--paragraph-gap` 变小；「标准」在两者之间；取出来的字一个不变", () => {
+    // 作者 2026-09-28：「在「字」中加一个段落间距的控制，现在的可以算宽，再来一个标准和窄」。
+    const editor = renderManuscript();
+    const gaps = () => [...editor.querySelectorAll<HTMLElement>("[data-paragraph-gap]")].map((one) => one.style.height);
+    const variable = () => editor.style.getPropertyValue("--paragraph-gap");
+    // 20px 字号：行盒 43，多出来的那一道「宽」14、「标准」7、「窄」4（3.5 取整）。
+    expect(gaps()).toEqual(["57px", "57px"]);
+    expect(variable()).toBe("14px");
+
+    act(() => setAppearance({ paragraphSpacing: "narrow" }));
+    expect(gaps()).toEqual(["47px", "47px"]);
+    expect(variable()).toBe("4px");
+
+    act(() => setAppearance({ paragraphSpacing: "standard" }));
+    expect(gaps()).toEqual(["50px", "50px"]);
+    expect(variable()).toBe("7px");
+
+    // 按字号比例走，不是写死 px：28px 下「窄」是 20 的四分之一（5），占位 = 行盒 60.2 + 5。
+    act(() => setAppearance({ paragraphSpacing: "narrow", fontSize: 28 }));
+    expect(variable()).toBe("5px");
+    expect(Number.parseFloat(gaps()[0])).toBeCloseTo(28 * 2.15 + 5, 5);
+
+    const got = readBack(editor);
+    expect(got.textContent).toBe(TEXT);
+    expect(got.rangeText).toBe(TEXT);
+  });
+
+  it("段距默认是「宽」，每一档字号下占位和 `--paragraph-gap` 都和加段距之前逐字一样", () => {
+    /*
+      守「默认不变」（CONTROL 定：不主动改作者眼前的排版）。期望值用**加段距之前那一版的式子**当场算（行盒 + 行间那道空隙），不借
+      `manuscriptParagraphGap`——借了的话它自己变了，这一条跟着一起变。
+    */
+    expect(DEFAULT_APPEARANCE.paragraphSpacing).toBe("wide");
+    const editor = renderManuscript();
+    for (const size of FONT_SIZES) {
+      act(() => setAppearance({ fontSize: size }));
+      const before = Math.round(size * (2.15 - 29 / 20));
+      expect(editor.style.getPropertyValue("--paragraph-gap")).toBe(`${before}px`);
+      for (const one of editor.querySelectorAll<HTMLElement>("[data-paragraph-gap]")) {
+        expect(one.style.height).toBe(`${size * 2.15 + before}px`);
+      }
+    }
+  });
+
+  it("六样一起开着，取出来的字仍旧一个不差", () => {
     const editor = renderManuscript();
 
     act(() =>
@@ -179,6 +225,7 @@ describe("排版设置 · 改了渲染跟着变，取出来的字一个不变", 
         measure: "narrow",
         background: "night",
         indent: 2,
+        paragraphSpacing: "narrow",
       }),
     );
 
@@ -275,6 +322,23 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
     expect(held.font).toBe(DEFAULT_APPEARANCE.font);
     expect(held.fontSize).toBe(DEFAULT_APPEARANCE.fontSize);
   });
+
+  it("段距存进那一份设置，刷新之后还是它；读回来不认识的值掉回「宽」", () => {
+    setAppearance({ paragraphSpacing: "narrow" });
+    expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string).paragraphSpacing).toBe("narrow");
+
+    // 刷新一次：内存那一份忘掉，从存下的那一份重读。
+    reloadAppearanceStore();
+    expect(getAppearance().paragraphSpacing).toBe("narrow");
+    const editor = renderManuscript();
+    expect(editor.style.getPropertyValue("--paragraph-gap")).toBe("4px");
+
+    for (const bad of ["huge", 3, null, "Narrow"]) {
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ paragraphSpacing: bad }));
+      reloadAppearanceStore();
+      expect(getAppearance().paragraphSpacing).toBe("wide");
+    }
+  });
 });
 
 describe("两栏宽度 · 上下限与正文那条底线", () => {
@@ -326,11 +390,23 @@ describe("排版面板 · 点一下就改那一份设置", () => {
     return screen.getByRole("group", { name: "排版" });
   }
 
-  it("五格都在，各自是「挑一个」", () => {
+  it("六格都在，各自是「挑一个」", () => {
     const panel = openPanel();
-    for (const name of ["字体", "字号", "宽度", "背景", "首行缩进"]) {
+    for (const name of ["字体", "字号", "宽度", "背景", "首行缩进", "段距"]) {
       expect(within(panel).getByRole("group", { name })).toBeInTheDocument();
     }
+  });
+
+  it("段距一行「宽 / 标准 / 窄」，默认「宽」按下；点「窄」那一份设置跟着变", () => {
+    const panel = openPanel();
+    const spacing = within(panel).getByRole("group", { name: "段距" });
+    expect(within(spacing).getAllByRole("button").map((one) => one.textContent)).toEqual(["宽", "标准", "窄"]);
+    expect(within(spacing).getByRole("button", { name: "宽" })).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(within(spacing).getByRole("button", { name: "窄" }));
+    expect(getAppearance().paragraphSpacing).toBe("narrow");
+    expect(within(spacing).getByRole("button", { name: "窄" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(spacing).getByRole("button", { name: "宽" })).toHaveAttribute("aria-pressed", "false");
   });
 
   it("挑一档字号 → 那一份设置跟着变，选中的那颗报 aria-pressed", () => {

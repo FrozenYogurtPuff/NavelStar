@@ -4,7 +4,7 @@ import { useSyncExternalStore } from "react";
  * 「程序设置」——**跟着人走，不跟着书走**。
  *
  * 作者 2026-09-20 提的两件事落在同一份状态上：左右侧栏各自多宽（「应当在与正文部分的
- * 分割线上能够拖动」），以及正文的排版五样（字体、字号、宽度、背景色、首行缩进）。
+ * 分割线上能够拖动」），以及正文的排版（字体、字号、宽度、背景色、首行缩进；09-28 加了段距）。
  *
  * ## 为什么不存进作品包
  *
@@ -103,6 +103,31 @@ export const FONT_SIZES: readonly number[] = [16, 18, 20, 22, 24, 28];
 /** 首行缩进几个字。中文正文的惯例是 2，**默认仍旧是 0**（作者：「现在默认是0」）。 */
 export const INDENTS: readonly number[] = [0, 1, 2, 3, 4];
 
+/**
+ * 段落之间多出来的那一道空隙多大：宽 / 标准 / 窄（作者 2026-09-28：「在「字」中加一个段落间距的控制，现在的可以算宽，再来一个标准和
+ * 窄」）。**默认「宽」= 改之前的样子**（CONTROL 定：不主动改作者眼前的排版）。
+ */
+export type ParagraphSpacing = "wide" | "standard" | "narrow";
+
+export const PARAGRAPH_SPACINGS: readonly { id: ParagraphSpacing; label: string }[] = [
+  { id: "wide", label: "宽" },
+  { id: "standard", label: "标准" },
+  { id: "narrow", label: "窄" },
+];
+
+/**
+ * 三档各是「宽」的几成。**存比例不存 px**：多出来的那一道本来就是按字号算的（行间那道空隙，`PlainTextManuscript` 的
+ * `manuscriptParagraphGap`），三档都是它的几成，换字号时段距跟着走——同「首行缩进存字数」一个道理。
+ *
+ * 20px 字号下：宽 14px、标准 7px、窄 4px（3.5 取整）；加上行间本来那道 14px，段与段之间看得见的空隙是 28 / 21 / 18。
+ * **「窄」不取 0**：那样段落之间和折行一样宽，作者 09-20 抱怨的「看不出哪一行是换行，哪一行是 line wrap」会原样回来。
+ */
+export const PARAGRAPH_SPACING_SHARE: Record<ParagraphSpacing, number> = {
+  wide: 1,
+  standard: 0.5,
+  narrow: 0.25,
+};
+
 export type Appearance = {
   /** 左边章树多宽（px）。 */
   leftWidth: number;
@@ -114,6 +139,8 @@ export type Appearance = {
   background: BackgroundId;
   /** 首行缩进**几个字**（不是 px）：换字号时缩进跟着字走，所以存的是字数，用 `em` 画。 */
   indent: number;
+  /** 段距那一档（`PARAGRAPH_SPACING_SHARE`）。 */
+  paragraphSpacing: ParagraphSpacing;
   /**
    * 协作那一格上半（上下文卡 + live mode 面板）最多占这一格多高，**按这一格的比例**存（作者 2026-09-26：「这个上半部分和下半部分的栏
    * 之间的分割线，也变成可以上下拖拽调整高度的」）。`null` = 默认，最多一半（作者 2026-09-17 定的）。
@@ -132,6 +159,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   measure: "standard",
   background: "paper",
   indent: 0,
+  paragraphSpacing: "wide",
   collabSplit: null,
 };
 
@@ -216,6 +244,11 @@ function sanitize(raw: unknown): Appearance {
     indent: INDENTS.includes(value.indent as number)
       ? (value.indent as number)
       : DEFAULT_APPEARANCE.indent,
+    paragraphSpacing: pick(
+      "paragraphSpacing",
+      PARAGRAPH_SPACINGS.map((one) => one.id),
+      DEFAULT_APPEARANCE.paragraphSpacing,
+    ),
     collabSplit:
       typeof value.collabSplit === "number" &&
       Number.isFinite(value.collabSplit) &&
@@ -264,6 +297,7 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.measure === current.measure &&
     next.background === current.background &&
     next.indent === current.indent &&
+    next.paragraphSpacing === current.paragraphSpacing &&
     next.collabSplit === current.collabSplit
   ) {
     return;

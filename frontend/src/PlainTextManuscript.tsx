@@ -25,7 +25,9 @@ import {
   BACKGROUNDS,
   FONTS,
   MEASURE_WIDTH,
+  PARAGRAPH_SPACING_SHARE,
   useAppearance,
+  type ParagraphSpacing,
 } from "./appearance";
 import type {
   BeatRangeUpdate,
@@ -94,9 +96,12 @@ export function manuscriptLineBox(fontSize: number): number {
  * 正文的字号与行高**写在行内样式上**，不走 `text-[20px] leading-[2.15]` 那两个类：占位的
  * 高度是从这两个数算出来的，三个数必须出自同一处；而且 jsdom 不认样式表、只认行内样式，
  * 「段间距 > 行间距」那一条因此能在单元测试里读计算样式比出来。
+ *
+ * **09-28 起分三档**（「字」里的段距，`appearance.ts` 的 `PARAGRAPH_SPACING_SHARE`）：上面说的「行间那道空隙本身」是「宽」，也是
+ * 默认——改之前就是这个数；「标准」「窄」是它的几成，照样跟着字号走。
  */
-export function manuscriptParagraphGap(fontSize: number): number {
-  return manuscriptLineGap(fontSize);
+export function manuscriptParagraphGap(fontSize: number, spacing: ParagraphSpacing = "wide"): number {
+  return Math.round(manuscriptLineGap(fontSize) * PARAGRAPH_SPACING_SHARE[spacing]);
 }
 
 /**
@@ -118,31 +123,31 @@ const PARAGRAPH_SEPARATOR = /\n(?:[\t ]*\n)*/g;
  * `normalizeEditorText` / `rangeOffset` / `domPointAtOffset` **一个字都不用改**——正文的
  * 偏移量换算是这个仓库里最不该被顺手动的东西，这一条绕开了它。
  */
-function paragraphGapNode(fontSize: number): HTMLElement {
+function paragraphGapNode(fontSize: number, spacing: ParagraphSpacing): HTMLElement {
   const spacer = document.createElement("span");
   spacer.dataset.paragraphGap = "";
   // 读屏器不该在两段之间念出一个空元素来。
   spacer.setAttribute("aria-hidden", "true");
   spacer.style.display = "inline-block";
   spacer.style.width = "0";
-  spacer.style.height = paragraphGapHeight(fontSize);
+  spacer.style.height = paragraphGapHeight(fontSize, spacing);
   spacer.style.verticalAlign = "top";
   return spacer;
 }
 
-/** 占位该多高：这个字号的行盒，加上要多出来的那一道。 */
-function paragraphGapHeight(fontSize: number): string {
-  return `${manuscriptLineBox(fontSize) + manuscriptParagraphGap(fontSize)}px`;
+/** 占位该多高：这个字号的行盒，加上要多出来的那一道（段距那一档）。 */
+function paragraphGapHeight(fontSize: number, spacing: ParagraphSpacing): string {
+  return `${manuscriptLineBox(fontSize) + manuscriptParagraphGap(fontSize, spacing)}px`;
 }
 
 /**
- * 字号改了，**已经铺在屏幕上的那些占位要跟着改高**——而且只改它们的高，不重铺内容。
+ * 字号（或段距）改了，**已经铺在屏幕上的那些占位要跟着改高**——而且只改它们的高，不重铺内容。
  *
  * 重铺一遍当然也对，但那会把光标丢掉（`renderEditorText` 之后要 `resetFocus`）。作者在
  * 正文里写着字、顺手把字号调大一档，光标不该因此跑掉。
  */
-function retuneParagraphGaps(editor: HTMLElement, fontSize: number): void {
-  const height = paragraphGapHeight(fontSize);
+function retuneParagraphGaps(editor: HTMLElement, fontSize: number, spacing: ParagraphSpacing): void {
+  const height = paragraphGapHeight(fontSize, spacing);
   editor.querySelectorAll<HTMLElement>("[data-paragraph-gap]").forEach((one) => {
     one.style.height = height;
   });
@@ -156,7 +161,7 @@ function retuneParagraphGaps(editor: HTMLElement, fontSize: number): void {
  * 只在「单个 `\n`」那种分段上补：分段处本来就有空行的（样例那本书、作者手敲的旧稿），
  * 空行自己已经占掉一整个行盒，段落早就看得出来，再补一道只会把正文撑散。
  */
-function renderEditorText(editor: HTMLElement, text: string, fontSize: number): void {
+function renderEditorText(editor: HTMLElement, text: string, fontSize: number, spacing: ParagraphSpacing): void {
   editor.textContent = "";
   PARAGRAPH_SEPARATOR.lastIndex = 0;
   let from = 0;
@@ -165,7 +170,7 @@ function renderEditorText(editor: HTMLElement, text: string, fontSize: number): 
     if (match.index > from) {
       editor.append(document.createTextNode(text.slice(from, match.index)));
     }
-    if (match[0] === "\n") editor.append(paragraphGapNode(fontSize));
+    if (match[0] === "\n") editor.append(paragraphGapNode(fontSize, spacing));
     editor.append(document.createTextNode(match[0]));
     from = match.index + match[0].length;
     match = PARAGRAPH_SEPARATOR.exec(text);
@@ -939,13 +944,13 @@ export function PlainTextManuscript({
     const chapterChanged = previousChapterRef.current !== chapterKey;
     const changedOutsideEditor = text !== lastEditorTextRef.current;
     if (chapterChanged || changedOutsideEditor) {
-      renderEditorText(editor, text, appearance.fontSize);
+      renderEditorText(editor, text, appearance.fontSize, appearance.paragraphSpacing);
       lastEditorTextRef.current = text;
       previousChapterRef.current = chapterKey;
       resetFocus();
     }
-    // 依赖里**故意不带 `appearance.fontSize`**：字号变了不重铺（会把光标丢掉），
-    // 只由下面那个 effect 把已有占位的高度调一遍。这里读它只是为了新铺的那一份。
+    // 依赖里**故意不带 `appearance.fontSize` / `paragraphSpacing`**：字号、段距变了不重铺（会把光标丢掉），
+    // 只由下面那个 effect 把已有占位的高度调一遍。这里读它们只是为了新铺的那一份。
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chapterKey, resetFocus, text]);
 
@@ -956,8 +961,8 @@ export function PlainTextManuscript({
   useLayoutEffect(() => {
     const editor = editorRef.current;
     if (editor === null) return;
-    retuneParagraphGaps(editor, appearance.fontSize);
-  }, [appearance.fontSize, chapterKey, text]);
+    retuneParagraphGaps(editor, appearance.fontSize, appearance.paragraphSpacing);
+  }, [appearance.fontSize, appearance.paragraphSpacing, chapterKey, text]);
 
   useLayoutEffect(() => {
     measureBeatVisuals();
@@ -1840,7 +1845,7 @@ export function PlainTextManuscript({
               lineHeight: MANUSCRIPT_LEADING,
               color: palette.ink,
               textIndent: appearance.indent > 0 ? `${appearance.indent}em each-line` : undefined,
-              ["--paragraph-gap" as string]: `${manuscriptParagraphGap(appearance.fontSize)}px`,
+              ["--paragraph-gap" as string]: `${manuscriptParagraphGap(appearance.fontSize, appearance.paragraphSpacing)}px`,
             }}
             className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
             onPointerDown={beginInitialBeatSelection}

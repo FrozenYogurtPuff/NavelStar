@@ -150,6 +150,63 @@ test("正文：段与段之间，比一段之内两行之间更开", async ({ pa
   expect(acrossParagraph).toBeGreaterThan(withinParagraph);
 });
 
+test("正文：「字」里的段距三档——宽 > 标准 > 窄，窄也比一段之内两行之间更开", async ({ page }) => {
+  /*
+    作者 2026-09-28：「在「字」中加一个段落间距的控制，现在的可以算宽，再来一个标准和窄」。同上一条的量法（两行一段 + 一行一段，量行
+    顶），只是每一档各量一次：从「字」面板上点那一档，不改设置里的字——作者就是这么点的。
+  */
+  await page.goto(world.baseURL);
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByText("火班", { exact: true }).first().click();
+  const editor = page.getByRole("textbox", { name: "章节正文" });
+  await expect(editor).toBeVisible();
+  await editor.click();
+  await editor.pressSequentially("远处隐约的铜铃声一阵紧过一阵，沈砚把信收进袖里，转身往南市那边看了一眼。");
+  await page.keyboard.press("Enter");
+  await editor.pressSequentially("火光已经亮了。");
+  // 换走再换回来：走「重新铺一遍」那条路（同上一条）。
+  await page.getByText("对质", { exact: true }).first().click();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+  await page.getByText("火班", { exact: true }).first().click();
+  await expect(editor).toContainText("火光已经亮了");
+
+  const measure = () =>
+    page.evaluate(() => {
+      const ed = document.querySelector("[role='textbox'][aria-label='章节正文']") as HTMLElement;
+      const range = document.createRange();
+      range.selectNodeContents(ed);
+      const tops = [
+        ...new Set(
+          [...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0).map((r) => Math.round(r.top)),
+        ),
+      ].sort((a, b) => a - b);
+      return { within: tops[1] - tops[0], across: tops[tops.length - 1] - tops[tops.length - 2], lines: tops.length };
+    });
+  const pick = async (label: string) => {
+    await page.getByRole("button", { name: "排版设置" }).click();
+    const row = page.getByRole("group", { name: "段距" });
+    await row.getByRole("button", { name: label, exact: true }).click();
+    await expect(row.getByRole("button", { name: label, exact: true })).toHaveAttribute("aria-pressed", "true");
+    await page.keyboard.press("Escape");
+    return measure();
+  };
+
+  const wide = await measure();
+  // 前提：真的是「两行 + 分段 + 一行」，同上一条。
+  expect(wide.lines).toBeGreaterThanOrEqual(3);
+  const standard = await pick("标准");
+  const narrow = await pick("窄");
+  const back = await pick("宽");
+
+  expect(wide.across).toBeGreaterThan(standard.across);
+  expect(standard.across).toBeGreaterThan(narrow.across);
+  // 窄也不许和折行一样宽：那是 09-20 刚治好的「看不出哪一行是换行」。
+  expect(narrow.across).toBeGreaterThan(narrow.within);
+  // 段内行距三档都不动；切回「宽」就是一开始那样。
+  expect(new Set([wide.within, standard.within, narrow.within]).size).toBe(1);
+  expect(back).toEqual(wide);
+});
+
 /**
  * 侧栏拖宽拖窄，**三栏和底栏一起动**（作者 2026-09-20：「左侧栏右侧栏应当在与正文部分的
  * 分割线上能够拖动」）。
