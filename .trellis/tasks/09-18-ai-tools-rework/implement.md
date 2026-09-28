@@ -1876,3 +1876,10 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   批量在跑时胶囊和面板批阅按钮一律锁（链跑在头一张卡的面板里，光标那条入口不知道——截图撞见）；按下去那一刻算「正在落定」，不认那一拍的「定位不住」，胶囊不再闪失败。
   e2e 不拦网络，页面里挂 MutationObserver 逐拍记。门槛 pytest 1658 / verify 4240 / e2e 80 —— GATE=PASS；fe 17 刀全红；CONTROL 一刀「每写成一条不报进度」红 3。
   CONTROL 定：面板多选 ✕ 不加进度行（并发、很快）；侧栏卡片上的应用 / 放弃不加转圈（单子外）。
+
+### 09-28 · 「给方向」自带「其他：我自己说」
+
+- 作者：「现在用户提供选项的工具功能添加一个额外选项：用户可以输入自己想要的。这个参数不需要工具调用时提供，而是自带的」。约定（CONTROL）：前端把作者写的话原样当消息发、`forwardedProps.customDirection: true`；后端据此在开场指令里换一句。
+- 后端 `c3ca2cd`（be-custom-direction，从 aeb7e4a 快进）：`_custom_direction` 只认 JSON true；为 true 时开场指令「作者没有选 offer_directions 给的那几个方向，这一轮说的话就是作者自己的要求：照它直接动手（该提议就提议），不要再调 offer_directions 给方向。」代替选定方向 id 那行（两者都带以它为准）；offer_directions 说明加「不用凑一个『其他』」。
+  真 OpenAIChatModel 在 httpx 层截请求断言。门槛 pytest 1667 / verify 4240 / e2e 80 —— GATE=PASS；CONTROL 重打「拿掉这一支」红 2。等空闲 2 分钟后快进，8000 重载。
+- 前端 fe-custom-direction 在收尾。
