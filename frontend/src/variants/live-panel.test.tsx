@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
+import { STATUS_INK } from "../statusWords";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
@@ -194,6 +195,11 @@ describe("live mode 进度面板", () => {
     expect(position()).toBe("第 2 / 3 处");
     expect(rows()[0].querySelector("[data-live-queue-status]")?.getAttribute("data-live-queue-status")).toBe("adopted");
     expect(rows()[0]).toHaveAccessibleName("第3章 青绫纸 · 已采纳");
+    // 那颗墨点和合成卡里同一张表（`STATUS_INK`，作者 09-28 改了颜色）：已采纳灰绿、待处理亮绿。
+    const ink = (row: HTMLElement) => row.querySelector<HTMLElement>("[data-live-queue-status]")?.style.backgroundColor;
+    const rgb = (hex: string) => `rgb(${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
+    expect(ink(rows()[0])).toBe(rgb(STATUS_INK.adopted));
+    expect(ink(rows()[1])).toBe(rgb(STATUS_INK.pending));
 
     fireEvent.click(rows()[2]);
     // 变异点：点一行只改面板自己的高亮、不走胶囊那一步——胶囊还停在 1/3。

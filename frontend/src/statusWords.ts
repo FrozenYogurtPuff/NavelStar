@@ -29,15 +29,23 @@ export const STATUS_WORD: Readonly<Record<CardStatus, string>> = {
  *
  * 写的是色值、不是 Tailwind 类名：淡底要拿同一个色值加透明度，类名拼不出来（运行时拼的 `bg-[…]` Tailwind 扫不到）。
  * ~~`STATUS_DOT`（`ChangeListPanel`，一张 `bg-[#…]` 类名表）~~ 是它替下来的。
+ *
+ * 颜色（作者 2026-09-28：「修改现在墨点和对应背景的颜色：已采纳变成灰绿色，已拒绝变成深灰色，已撤销变成灰红色，待处理变成较明亮的绿灯色」）：
+ *
+ * - 待处理 `#22c55e`：红绿灯那种绿，亮、饱和（hsl 142° 71% 45%）。~~`#d4a04c` 琥珀~~。
+ * - 已采纳 `#8da394`：灰绿，饱和度压到 11%、亮度 60%——和待处理同一个色相，靠饱和度和明暗分开，一眼看得出「已经落定了」。~~`#7fa98a`~~。
+ * - 已拒绝 `#5f5a55`：深灰，带一点这一版的暖。~~`#b5aca2` 浅灰~~。
+ * - 已撤回（作者说的「已撤销」；只剩 09-23 之前撤回的老条目）`#9e6f6b`：灰红（hsl 5° 21% 52%），比「失败」那一档暗、灰。~~`#cdc5bb`~~。
+ * - 失败 `#c98579`（hsl 9° 43% 63%）、已作废 / 已过期 `#cdc5bb`：作者没点名，照旧。
  */
 export const STATUS_INK: Readonly<Record<CardStatus, string>> = {
-  pending: "#d4a04c",
+  pending: "#22c55e",
   failed: "#c98579",
-  adopted: "#7fa98a",
-  rejected: "#b5aca2",
+  adopted: "#8da394",
+  rejected: "#5f5a55",
   superseded: "#cdc5bb",
   stale: "#cdc5bb",
-  reverted: "#cdc5bb",
+  reverted: "#9e6f6b",
 };
 
 /**
