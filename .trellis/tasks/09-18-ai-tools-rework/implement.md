@@ -1883,3 +1883,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 后端 `c3ca2cd`（be-custom-direction，从 aeb7e4a 快进）：`_custom_direction` 只认 JSON true；为 true 时开场指令「作者没有选 offer_directions 给的那几个方向，这一轮说的话就是作者自己的要求：照它直接动手（该提议就提议），不要再调 offer_directions 给方向。」代替选定方向 id 那行（两者都带以它为准）；offer_directions 说明加「不用凑一个『其他』」。
   真 OpenAIChatModel 在 httpx 层截请求断言。门槛 pytest 1667 / verify 4240 / e2e 80 —— GATE=PASS；CONTROL 重打「拿掉这一支」红 2。等空闲 2 分钟后快进，8000 重载。
 - 前端 fe-custom-direction 在收尾。
+- 09-28 续 · 前端 `2b2c0e5`（fe-custom-direction 五笔 cherry-pick 到 8022b78）：「给方向」块在 AI 的方向后固定一项「其他：我自己说」（虚线框），点开输入框、空白发不出、⌘/Ctrl+Enter 发 / Esc 收；原样发、`customDirection: true`、不带 `chosenDirectionId`；发后标「你选了：其他——前一截」。
+  `chosenDirectionId` 改成并集 `direction: DirectionPick | null`（与 custom 互斥，类型上写不出两样都带）。
+  CONTROL 派单前提写错（「照现有规矩：选过不能再选、只有最后一轮能点」——现有其实是允许改选、每轮都能点，T8-b 设计取舍）；fe 照单锁住后在报告里指出，`446db7b` 撤回恢复原口径（其他也可改选）。
+  门槛 pytest 1667 / verify 4254 / e2e 80 —— GATE=PASS；fe 13 刀全红；CONTROL 一刀「点其他打不开」咬住。
