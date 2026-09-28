@@ -198,6 +198,44 @@ describe("排版设置 · 改了渲染跟着变，取出来的字一个不变", 
     expect(got.rangeText).toBe(TEXT);
   });
 
+  it("「字」一变，节拍标签重新量：改段距、改字号之后标签跟着行走，不挂在旧高度上", () => {
+    /*
+      标签是拿 `Range.getClientRects()` 量出行的位置再绝对定位的。jsdom 不排版，这里把它桩成「此刻那一行在 `lineTop`」：改排版的同时
+      挪一下 `lineTop`（真浏览器里段距一收，段落就往上挪），标签的 `top` 必须跟着换——不重量的话它停在旧值上。
+      fe-para-spacing 在真浏览器里撞见的：改完段距，「未拆的信」吊在上一段行尾。
+    */
+    const proto = Range.prototype as unknown as { getClientRects?: () => DOMRect[] };
+    const held = proto.getClientRects;
+    let lineTop = 100;
+    proto.getClientRects = () => [new DOMRect(0, lineTop, 120, 29)];
+    try {
+      render(
+        <PlainTextManuscript
+          chapterKey="c1"
+          chapterTitle="第一章"
+          text={TEXT}
+          resetSelectionToken={0}
+          beatBands={[{ id: "b1", title: "未拆的信", range: { start: 5, end: 9 }, colorIndex: 0, active: false }]}
+          onTextChange={() => undefined}
+        />,
+      );
+      const label = screen.getByRole("button", { name: "调整节拍「未拆的信」的正文范围" });
+      // 行顶往上让半道行间空隙（20px 下 14 / 2）、再让标签自己一半高（6）。
+      expect(label.style.top).toBe(`${100 - 7 - 6}px`);
+
+      lineTop = 60;
+      act(() => setAppearance({ paragraphSpacing: "narrow" }));
+      expect(label.style.top).toBe(`${60 - 7 - 6}px`);
+
+      lineTop = 80;
+      act(() => setAppearance({ fontSize: 28 }));
+      // 28px 下行间空隙 20，让一半 10。
+      expect(label.style.top).toBe(`${80 - 10 - 6}px`);
+    } finally {
+      proto.getClientRects = held;
+    }
+  });
+
   it("段距默认是「宽」，每一档字号下占位和 `--paragraph-gap` 都和加段距之前逐字一样", () => {
     /*
       守「默认不变」（CONTROL 定：不主动改作者眼前的排版）。期望值用**加段距之前那一版的式子**当场算（行盒 + 行间那道空隙），不借

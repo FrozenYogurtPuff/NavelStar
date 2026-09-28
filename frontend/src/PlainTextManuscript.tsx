@@ -1026,9 +1026,24 @@ export function PlainTextManuscript({
     retuneParagraphGaps(editor, appearance.fontSize, appearance.paragraphSpacing);
   }, [appearance.fontSize, appearance.paragraphSpacing, chapterKey, text]);
 
+  /*
+    节拍标签、色带、选区高亮都是量出来再绝对定位的：字挪了就得重量。换章、改字、窗口缩放之外，**「字」里会改排版的那五样**（段距、
+    字号、字体、宽度、首行缩进）一变，字也整片挪了——~~只在换章、改字时量~~：那时改完段距，段落往上收了，标签还挂在原来的高度，
+    「未拆的信」吊在上一段的行尾（fe-para-spacing 在真浏览器里量出来的；字号那几样原来就这样，段距让它显眼了）。背景不改排版，不在里面。
+    排在调占位高度那一个后面：先调高、再量。
+  */
   useLayoutEffect(() => {
     measureBeatVisuals();
-  }, [chapterKey, measureBeatVisuals, text]);
+  }, [
+    chapterKey,
+    measureBeatVisuals,
+    text,
+    appearance.paragraphSpacing,
+    appearance.fontSize,
+    appearance.font,
+    appearance.measure,
+    appearance.indent,
+  ]);
 
   useEffect(() => {
     if (
