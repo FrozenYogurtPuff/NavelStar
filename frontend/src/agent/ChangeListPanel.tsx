@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import type { WriteStatus } from "../api/writeQueue";
 import {
   createHistoryVersion,
@@ -60,7 +60,7 @@ import {
   type TogetherEnd,
 } from "./cardDecisions";
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
-import { STATUS_WORD, type CardStatus } from "../statusWords";
+import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { RejectNote } from "./RejectNote";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
@@ -2086,22 +2086,17 @@ function CollectionHead({ name, count }: { name: string | null; count: number })
   );
 }
 
-/**
- * 每行右端那颗小点的颜色。旁边那个词是卡首行那个 badge 同一张表（`STATUS_WORD`）。live 面板那张紧凑列表的状态点也用这一张
- * （`LiveProgressCard`）：同一档在两处一个颜色。
- */
-export const STATUS_DOT: Record<CardStatus, string> = {
-  pending: "bg-[#d4a04c]",
-  failed: "bg-[#c98579]",
-  adopted: "bg-[#7fa98a]",
-  rejected: "bg-[#b5aca2]",
-  superseded: "bg-[#cdc5bb]",
-  stale: "bg-[#cdc5bb]",
-  reverted: "bg-[#cdc5bb]",
-};
+/*
+  ~~`STATUS_DOT`：每行右端那颗小点的颜色，一张 `bg-[#…]` 类名表~~——挪到 `statusWords.ts` 的 `STATUS_INK`，写成色值：那一行的淡底要拿同一个
+  色值加透明度（作者 2026-09-28），类名拼不出来。live 面板那张紧凑列表的状态点照旧读同一张（`LiveProgressCard`）。
+*/
 
 /**
  * 合成卡里一条一行：「标题 — 理由」截一行，条与条之间一道细线，右端一个小状态（点 + 词）。
+ *
+ * **每一行按它那颗墨点的颜色上一层淡底**（作者 2026-09-28：「收缩为合并堆叠卡片的时候，proposal item也要变背景色，以更好让用户观察。
+ * 颜色和现在墨点颜色一致，但是加一定透明度，淡色的背景即可」）：`inkTint(状态, LINE_TINT)`，悬停深一档（`LINE_TINT_HOVER`）。只在这里
+ * （折着的合成卡）上，展开之后摆的是真卡片，不上。
  *
  * **点一行 = 展开这一叠、滚到那一条的卡、闪一下**（作者：「点击汇总卡片中的某个item也能展开并跳转到该item所在的卡片位置」）。走 `reveal`
  * （`onRevealItem` → `revealProposedItem`：卡折着就朝那一行发 `PROPOSAL_GROUP_REVEAL`，那一行自己展开、画出卡、再滚过去）——和主界面上
@@ -2134,7 +2129,14 @@ function CollectionLines({
               data-collection-line={item.id}
               disabled={reveal === null}
               onClick={reveal === null ? undefined : () => reveal(item.id)}
-              className="group flex w-full items-center gap-2 py-1.5 text-left disabled:cursor-default"
+              style={
+                {
+                  "--line-tint": inkTint(status, LINE_TINT),
+                  "--line-tint-hover": inkTint(status, LINE_TINT_HOVER),
+                } as CSSProperties
+              }
+              // 淡底往两边各多出 8px（`-mx-2` + 加宽），字和表头照旧对齐；行与行之间留 2px，那道细线不贴着底色。
+              className="group -mx-2 my-0.5 flex w-[calc(100%+16px)] items-center gap-2 rounded-md bg-[var(--line-tint)] px-2 py-1.5 text-left transition-colors enabled:hover:bg-[var(--line-tint-hover)] disabled:cursor-default"
             >
               <span
                 data-proposal-group-line=""
@@ -2147,7 +2149,12 @@ function CollectionLines({
                 data-line-status={status}
                 className="flex shrink-0 items-center gap-1 text-[11px] leading-5 text-[#9a8f84]"
               >
-                <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${STATUS_DOT[status]}`} />
+                <span
+                  aria-hidden="true"
+                  data-status-ink=""
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: STATUS_INK[status] }}
+                />
                 {STATUS_WORD[status]}
               </span>
             </button>

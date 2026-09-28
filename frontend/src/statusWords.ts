@@ -21,3 +21,35 @@ export const STATUS_WORD: Readonly<Record<CardStatus, string>> = {
   // 作者 2026-09-23「撤销后可以再应用」之后撤回就回到待处理；这一档只剩那之前撤回的老条目（库里还是 `reverted`，不迁）。
   reverted: "已撤回",
 };
+
+/**
+ * 每一档那颗**墨点的颜色**——**一张表**，用墨点的地方都读它：合成卡里一条一行右端那颗（`ChangeListPanel` 的 `CollectionLines`）、
+ * live 面板那张紧凑列表（`LiveProgressCard`）。那一行的淡底色也从这里取（`inkTint`，作者 2026-09-28：「颜色和现在墨点颜色一致，但是加
+ * 一定透明度，淡色的背景即可」）——墨点改色，底色自动跟。
+ *
+ * 写的是色值、不是 Tailwind 类名：淡底要拿同一个色值加透明度，类名拼不出来（运行时拼的 `bg-[…]` Tailwind 扫不到）。
+ * ~~`STATUS_DOT`（`ChangeListPanel`，一张 `bg-[#…]` 类名表）~~ 是它替下来的。
+ */
+export const STATUS_INK: Readonly<Record<CardStatus, string>> = {
+  pending: "#d4a04c",
+  failed: "#c98579",
+  adopted: "#7fa98a",
+  rejected: "#b5aca2",
+  superseded: "#cdc5bb",
+  stale: "#cdc5bb",
+  reverted: "#cdc5bb",
+};
+
+/**
+ * 合成卡里一行的淡底：墨点色的这么多成（平时 / 悬停）。**平时 0.14**：底色退到卡面（`#faf7f1`）上只剩一层淡色，灰字（`#81766d`）照样
+ * 读得清；**悬停 0.24**：同一个颜色深一档，不另叠一层灰——叠灰的话暖色那几档会糊成土色。
+ */
+export const LINE_TINT = 0.14;
+export const LINE_TINT_HOVER = 0.24;
+
+/** 这一档墨点色加透明度（`rgba(…)`）。 */
+export function inkTint(status: CardStatus, alpha: number): string {
+  const hex = STATUS_INK[status];
+  const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16);
+  return `rgba(${channel(1)}, ${channel(3)}, ${channel(5)}, ${alpha})`;
+}

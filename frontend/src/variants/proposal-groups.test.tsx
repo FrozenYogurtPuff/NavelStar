@@ -4,6 +4,7 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { ChangeListPanel } from "../agent/ChangeListPanel";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
+import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, type CardStatus } from "../statusWords";
 import { enterLiveThread } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
@@ -581,5 +582,63 @@ describe("「回复」里同一轮同一类的几条合成一行", () => {
     });
     await waitFor(() => expect(animated).toContain(card("m3")));
     expect(screen.queryByRole("group", { name: "live mode 导航" })).toBeNull();
+  });
+});
+
+/**
+ * 合成卡里一条一行的淡底（作者 2026-09-28：「侧栏协作界面的卡片，收缩为合并堆叠卡片的时候，proposal item也要变背景色，以更好让用户观察。
+ * 颜色和现在墨点颜色一致，但是加一定透明度，淡色的背景即可」）。
+ *
+ * 判的是**和墨点同一个来源**：每一行的底色 = 它那颗墨点的色值加 `LINE_TINT` 的透明度，墨点和底色读出来是同一个 RGB；四档四个底色，
+ * 一律同一个底色就红。展开之后摆的是真卡片，这层底不上。
+ */
+describe("合成卡里一条一行按墨点色上淡底", () => {
+  /** 一处正文改写，指定锚点和状态。锚点在正文里找不到的那一条卡上是「失败」。 */
+  function rewrite(id: string, position: number, anchor: string, status: ChangeItemView["status"]): ChangeItemView {
+    return { ...prose(id, "s1", position), target: { chapter_id: "c3", anchor }, rationale: `第 ${position + 1} 处`, status };
+  }
+  const rgb = (hex: string) =>
+    `rgb(${[1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16)).join(", ")})`;
+  const channels = (color: string) => (color.match(/\d+/g) ?? []).slice(0, 3).join(",");
+
+  it("待处理 / 已采纳 / 已拒绝 / 失败各一行：每行底色是它自己墨点色加透明度，四行各不相同；展开之后单张卡上没有这层底", async () => {
+    stub([
+      [
+        rewrite("t-p", 0, "浆色也对不上", "pending"),
+        rewrite("t-a", 1, "南市方向有火光", "adopted"),
+        rewrite("t-r", 2, "被潮气浸透一角", "rejected"),
+        rewrite("t-f", 3, "这一句正文里没有", "pending"),
+      ],
+    ]);
+    open();
+    await waitFor(() => expect(groupRows()).toHaveLength(1));
+    const row = groupRows()[0];
+    await waitFor(() =>
+      expect([...row.querySelectorAll<HTMLElement>("[data-line-status]")].map((one) => one.dataset.lineStatus)).toEqual([
+        "pending",
+        "adopted",
+        "rejected",
+        "failed",
+      ]),
+    );
+
+    const tints = [...row.querySelectorAll<HTMLElement>("[data-collection-line]")].map((line) => {
+      const status = line.querySelector<HTMLElement>("[data-line-status]")?.dataset.lineStatus as CardStatus;
+      const dot = line.querySelector<HTMLElement>("[data-status-ink]") as HTMLElement;
+      // 墨点就是那一档的色值；底色是同一个色值加透明度，悬停再深一档。
+      expect(dot.style.backgroundColor).toBe(rgb(STATUS_INK[status]));
+      expect(line.style.getPropertyValue("--line-tint")).toBe(inkTint(status, LINE_TINT));
+      expect(line.style.getPropertyValue("--line-tint-hover")).toBe(inkTint(status, LINE_TINT_HOVER));
+      expect(channels(line.style.getPropertyValue("--line-tint"))).toBe(channels(dot.style.backgroundColor));
+      expect(line).toHaveClass("bg-[var(--line-tint)]");
+      return line.style.getPropertyValue("--line-tint");
+    });
+    expect(new Set(tints).size).toBe(4);
+
+    // 展开：摆的是真卡片，这层底不上（整片里一个带 `--line-tint` 的都没有）。
+    fireEvent.click(toggle(row));
+    await waitFor(() => expect(card("t-p")).not.toBeNull());
+    expect(row.querySelector("[data-collection-line]")).toBeNull();
+    expect([...row.querySelectorAll<HTMLElement>("[style]")].filter((one) => one.style.getPropertyValue("--line-tint") !== "")).toEqual([]);
   });
 });

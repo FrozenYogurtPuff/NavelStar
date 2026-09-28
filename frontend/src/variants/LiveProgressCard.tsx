@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import type { TogetherEnd } from "../agent/cardDecisions";
-import { FAMILY_GLYPH, STATUS_DOT } from "../agent/ChangeListPanel";
+import { FAMILY_GLYPH } from "../agent/ChangeListPanel";
 import { RejectNote } from "../agent/RejectNote";
 import { kindBadges } from "../changeList";
 import { useSession, type LiveProgressRow } from "../session";
-import { STATUS_WORD, type CardStatus } from "../statusWords";
+import { STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { DrawerCaret, Glyph, Spinner } from "../ui";
 import { ReviseBox } from "./LiveCapsule";
 import { adoptInOrder, batchStopNote } from "./liveBatch";
@@ -382,7 +382,9 @@ function Progress({
                   aria-hidden="true"
                   data-live-queue-status={row.status}
                   title={STATUS_WORD[row.status]}
-                  className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[row.status]}`}
+                  data-status-ink=""
+                  className="h-1.5 w-1.5 shrink-0 rounded-full"
+                  style={{ backgroundColor: STATUS_INK[row.status] }}
                 />
               </button>
             </li>
