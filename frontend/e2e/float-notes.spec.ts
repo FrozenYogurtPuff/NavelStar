@@ -166,10 +166,12 @@ test("笔记：新建 → 打两行 → 目录和标签名是第一行 → 改�
   if ((await toggle.getAttribute("aria-expanded")) === "false") await toggle.click();
   const row = context.locator(`[data-context-entry="${secondId}"]`);
   await expect(row).toBeVisible();
-  await expect(row).toContainText("笔记 · 程录事知道多少");
+  // ~~「笔记 · 程录事知道多少」，在「参考资料」那一段~~：09-30 笔记单开一段「笔记」，标题不再缀「笔记 · 」。
+  await expect(row).toContainText("程录事知道多少");
+  await expect(context.getByRole("region", { name: "笔记" }).locator(`[data-context-entry="${secondId}"]`)).toBeVisible();
   await expect(row.locator("[data-context-float]")).toContainText("来自浮窗");
   await row.scrollIntoViewIfNeeded();
-  // 围着那一行裁一块（连上面一行一起，看得出它在「参考资料」那一段里）。
+  // 围着那一行裁一块（连上面一行一起，看得出它在「笔记」那一段里）。
   const at = await box(row);
   const view = page.viewportSize()!;
   const top = Math.max(0, at.y - 150);

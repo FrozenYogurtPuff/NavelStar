@@ -2,14 +2,18 @@ import { describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
 import { manuscriptCharacterCount } from "./manuscript";
 import {
+  assembleContextList,
   buildCardEntry,
   buildContextList,
+  buildNoteEntry,
   buildOutlineEntry,
   contextSections,
+  noteSection,
   renderContextList,
   type ContextEntry,
   type ContextList,
 } from "./contextList";
+import { cardsBook } from "./cardTemplates.testkit";
 import type { Chapter, Tensed, Volume, Work } from "./types";
 
 const AT_C8 = { chapterId: "c8", beatId: null };
@@ -64,6 +68,9 @@ function blockOf(sent: string, heading: string): string {
 // ~~"recap"~~：前情提要那一格 2026-09-23 从面板上撤了（作者），送出顺序表里也没有它了。
 const BRIEF_SECTION_IDS: readonly string[] = ["passage", "beats", "cast"];
 
+/** 表里有、`buildContextList` 不造的那几段：简报那几块，外加「笔记」那一段（09-30，`assembleContextList` 合进来）。 */
+const NOT_BUILT_HERE: readonly string[] = [...BRIEF_SECTION_IDS, "note"];
+
 describe("buildContextList · 六个区", () => {
   it("gives the six sections in the order they are sent", () => {
     const list = buildContextList(work, { at: AT_C8 }, "t5");
@@ -78,13 +85,14 @@ describe("buildContextList · 六个区", () => {
     /*
       ~~逐条等于 `contextSections`~~ —— T5 之后那张表管的是**十区**（写作简报那四块由
       `writingBrief.ts` 造，理由见那个文件的头）。这一条问的仍然是同一件事：**这六区的
-      次序就是表里给它们排的次序**，所以拿表过滤掉简报那四个 id 再比。
+      次序就是表里给它们排的次序**，所以拿表过滤掉简报那几个 id 再比。09-30 起表里又多了
+      「笔记」那一段（同样不在这里造），一并过滤掉（`NOT_BUILT_HERE`）。
 
       为什么不干脆写死六个标题：写死就和表分了家，哪天有人在表里把「计划」挪到「关联
       正文」后面，送出顺序变了而这一条还是绿的。
     */
     const builtIn = contextSections.filter(
-      (section) => !BRIEF_SECTION_IDS.includes(section.id),
+      (section) => !NOT_BUILT_HERE.includes(section.id),
     );
     expect(list.sections.map((section) => section.title)).toEqual(
       builtIn.map((section) => section.title),
@@ -570,6 +578,64 @@ describe("① 写作守则", () => {
     const list = buildContextList(ruled, { at: AT_C1 }, "t1");
     expect(renderContextList(list)).toContain(
       "【写作守则 —— 全书通用，每一条都要照做】",
+    );
+  });
+});
+
+describe("笔记那一段（作者 09-30：「笔记可以被当作上下文的一部分」）", () => {
+  // 笔记从样例书现成的那一张展开再改：笔记类型以后多了字段（文件夹），这里不用跟着补。
+  const note = (id: string, body: string) => ({ ...cardsBook.notes[0], id, body });
+  const noted: Work = {
+    ...work,
+    notes: [note("nt-a", "巡夜用鼓还是用铃？\n查过两本书，都说是鼓。"), note("nt-b", "程录事知道多少")],
+  };
+
+  it("自动那一半**从不带笔记**：书里有笔记，`buildContextList` 的清单里一条笔记都没有，也没有「笔记」那一段", () => {
+    const list = buildContextList(noted, { at: AT_C8 }, "t5");
+    expect(list.sections.map((section) => section.id)).not.toContain("note");
+    expect(allEntries(list).filter((entry) => entry.detail.kind === "note")).toEqual([]);
+    expect(renderContextList(list)).not.toContain("巡夜用鼓还是用铃");
+  });
+
+  it("底子拼好（`assembleContextList`）：「笔记」那一段在、是空的、排在「关联参考资料」后面（最后一段）", () => {
+    const list = assembleContextList(buildContextList(noted, { at: AT_C8 }, "t5"), []);
+    expect(list.sections.at(-1)).toEqual(noteSection());
+    expect(noteSection().entries).toEqual([]);
+    expect(list.sections.map((section) => section.id).slice(-2)).toEqual(["material", "note"]);
+    // 次序就是表里的次序（送出顺序）。
+    expect(list.sections.map((section) => section.id)).toEqual(
+      contextSections.map((section) => section.id).filter((id) => !BRIEF_SECTION_IDS.includes(id)),
+    );
+  });
+
+  it("一张笔记一条：id `note:<id>`、段 `note`、标题就是正文第一行（不再缀「笔记 · 」）、整段正文；空笔记叫「新笔记」、勾不动", () => {
+    const entry = buildNoteEntry(noted, "nt-a", { pinned: true })!;
+    expect(entry).toMatchObject({
+      id: "note:nt-a",
+      section: "note",
+      title: "巡夜用鼓还是用铃？",
+      sendTitle: "巡夜用鼓还是用铃？",
+      pinned: true,
+      available: true,
+      detail: { kind: "note", noteId: "nt-a", body: "巡夜用鼓还是用铃？\n查过两本书，都说是鼓。" },
+    });
+    const empty = buildNoteEntry({ ...noted, notes: [note("nt-e", "")] }, "nt-e")!;
+    expect([empty.title, empty.available]).toEqual(["新笔记", false]);
+    expect(buildNoteEntry(noted, "gone")).toBeNull();
+  });
+
+  it("送出去：【笔记】一段，在【参考资料】后面；一张一块，`<id> · 标题` 再接整段正文", () => {
+    const base = assembleContextList(buildContextList(noted, { at: AT_C8 }, "t5"), []);
+    const list: ContextList = {
+      ...base,
+      sections: base.sections.map((section) =>
+        section.id === "note" ? { ...section, entries: [buildNoteEntry(noted, "nt-a")!, buildNoteEntry(noted, "nt-b")!] } : section,
+      ),
+    };
+    const sent = renderContextList(list);
+    expect(sent.indexOf("【笔记】")).toBeGreaterThan(sent.indexOf("【参考资料】"));
+    expect(blockOf(sent, "【笔记】")).toBe(
+      "【笔记】\nnt-a · 巡夜用鼓还是用铃？\n巡夜用鼓还是用铃？\n查过两本书，都说是鼓。\n\nnt-b · 程录事知道多少\n程录事知道多少",
     );
   });
 });

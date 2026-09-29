@@ -149,12 +149,45 @@
 
 **送的是正文全文**（作者 09-29：「发给AI的是正文」）。章 = 整章（**草稿优先**：`useContextList` 递给 `applyContextOverrides` 的
 `work` 已经拼进草稿——那一处换成 `session.planWork`，浮窗 / 手动加的章就读回存下的旧字，判据是 `float-context.test.tsx`
-「送的是草稿里的整章」）。手动「＋添加」没有的四种条目在 `contextList.ts`：`buildBeatEntry`（`beat:<章>:<拍>`）、`buildLineEntry`
+「送的是草稿里的整章」）。F5 带进来的四种条目在 `contextList.ts`：`buildBeatEntry`（`beat:<章>:<拍>`）、`buildLineEntry`
 （`line:<id>`，线名 + 各节点标题）、`buildTimeEntry`（`time:<id>`，说明 + 「这一刻」的反向链接摘要——**从 `cardTemplates.ts` 的
-`backlinks` 读，不另推一遍**）、`buildNoteEntry`（`note:<id>`，N2 的笔记卡；那一类的模板上只差 `context` 一格）。
+`backlinks` 读，不另推一遍**）、`buildNoteEntry`（`note:<id>`，笔记卡）。~~手动「＋添加」没有这四种~~——09-30 起手动也挑得到，见第九节。
 
 **长**：勾着的要发出去的字（`renderContextList` 的结果，`manuscriptCharacterCount` 那把尺）过 3 万，「上下文」抬头下面提醒一句
 （`VariantAWrite.tsx` 的 `sentSize` / `LONG_CONTEXT`）。只提醒，不替作者拿掉任何一条。
 
 第五节那条压舱石（`margin-panel.test.tsx`「送出去的清单和屏幕上那一段，一个字不差」）里开着两个浮窗（一个最小化），浮窗那几行也在
 它逐行钉进请求体的范围里。
+
+## 九、笔记单独一段；「＋ 添加」挑得到浮窗能开的每一类（2026-09-30）
+
+作者 09-30：「笔记可以被当作上下文的一部分……侧边协作栏的上下文 section 中应该能显示并调整笔记选取……浮窗显示的归根到底就是上下文
+中的内容类型，可以直接在上下文 section 中的对应部分中添加，来源显示为浮窗。如果现在有什么内容浮窗能够显示但是上下文中不支持（比如
+笔记），那么尽快添加相关类型在上下文中的支持。」
+
+十二类卡，除写作守则（启用的本来全在「写作守则」那一段），**浮窗开得了的，「＋ 添加」都挑得到**，落在同一段、同一个条目 id：
+
+| 卡 | 条目 id · 段 | 「＋ 添加」 | 自动那一半 |
+|---|---|---|---|
+| 章 | `text:<id>` · 关联正文 | ＋ 添加正文 | 当前章整章、往前几章结尾几段（预算内） |
+| 章纲 / 卷纲 | `plan:outline:chapter:<id>` / `plan:outline:volume:<id>` · 计划 | ＋ 添加大纲 | 当前章、当前卷的纲 |
+| 节拍 | `beat:<章>:<拍>` · 关联正文 | **＋ 添加节拍**（09-30） | 不带（「节拍进度」那一块是 `beats:<拍>`，另一样东西：写没写） |
+| 故事线 | `line:<id>` · 计划 | **＋ 添加故事线**（09-30） | 不带 |
+| 计划节点 | `plan:<id>` · 计划 | ＋ 添加计划节点 | 光标那一处的计划链 |
+| 时间点 / 时间段 | `time:<id>` · 计划 | **＋ 添加时间点**（09-30，文件夹也能挑） | 不带 |
+| 设定卡 / 关系卡 | `card:<id>` · 关联设定与关系 | ＋ 添加设定 | 相关的前 5 张 |
+| 参考资料 | `material:<id>` · 关联参考资料 | ＋ 添加参考资料 | 相关的前 5 份 |
+| 笔记 | `note:<id>` · **笔记**（09-30 单开一段；~~参考资料~~） | **＋ 添加笔记**（09-30） | **不带** |
+| 写作守则 | 不进 | 没有 | 启用的全带 |
+
+这几条是一起定的，改一条要连着想另外几条：
+
+| 规矩 | 落在哪 | 判据 |
+|---|---|---|
+| 手动挑的和浮窗开着的是**同一个条目 id、同一段**，清单上并成一行 | 新几类的「＋ 添加」挑卡，行是浮窗目录那一组（`cardDirectory.ts` 的 `cardPickerRows`），挑中的那张进哪一条**问模板**（`cardContext`，浮窗那一路用的也是它），不在面板里另拼 id | `float-context.test.tsx`「手动挑的节拍和浮窗开着的同一拍是同一个条目 id」、`it.each` 那十一条（每类一条，id + 段） |
+| 「笔记」那一段**永远在**，自动那一半永远是空的 | `contextList.ts` 的 `noteSection()`；底子怎么拼只有一份：`assembleContextList`（`useContextList` 和测试都从它拼）。`applyContextOverrides` 只往底子里已有的段里落——拼漏了这一段，手动加的、浮窗开着的笔记会悄悄没了 | `contextList.test.ts`「自动那一半从不带笔记」、`float-context.test.tsx`「书里有两张笔记、谁都没加……一张都没有」 |
+| 不在 `buildContextList` 里造（同写作简报那几块） | 黄金合同 `contracts/context-list-golden.json` 整份钉着它的返回值 | `contextList.test.ts`「六区的次序」把 `note` 算在 `NOT_BUILT_HERE` 里 |
+| 送出去是【笔记】一段，排在【参考资料】后面；一张一块：`<id> · 标题` 接整段正文；标题就是正文第一行（~~「笔记 · 」前缀~~，有了自己那一段就是重复） | `sendHeading.note`、`buildNoteEntry` | `contextList.test.ts`「送出去：【笔记】一段……」、压舱石（第五节）里手动一张 + 浮窗一张 |
+| 手动加的行勾不动时也拿得掉（空章纲、空笔记、没落进正文的节拍） | `ContextRow`：× 只看 `pinned`，不再跟着 `available` 一起藏；「添加说明」照旧只给勾得动的 | `float-context.test.tsx`「手动加一张空笔记……有 ×、点了就没了」 |
+
+抬头的数、「有点长」那一句提醒都是对整份清单算的（`sendableCount` / `sentSize`），笔记进了清单就算进去，不用另接（判据：「手动加一张……抬头的数多一」「勾着的笔记过了 3 万字……提醒一句」）。

@@ -489,7 +489,8 @@ export type ContextOverride = {
 export type ContextAddition = {
   /** The same stable id the automatic entry would have had. */
   id: string;
-  section: "plan" | "text" | "setting" | "material";
+  /** `note`：笔记自己那一段（作者 09-30），自动那一半从不往里放东西，只收手动加的和浮窗开着的。 */
+  section: "plan" | "text" | "setting" | "material" | "note";
 };
 
 export type CandidateVersion = {

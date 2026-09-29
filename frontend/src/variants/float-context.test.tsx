@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { CardRef } from "../cardRef";
+import { cardsBook } from "../cardTemplates.testkit";
 import { work } from "../fixture";
 import {
   activateTab,
@@ -133,6 +134,15 @@ function row(id: string): HTMLElement {
 
 const floatChip = (id: string) => row(id).querySelector<HTMLElement>("[data-context-float]");
 const checkbox = (id: string) => within(row(id)).getByRole("checkbox") as HTMLInputElement;
+/** 那一行落在面板的哪一段（段名）。 */
+const sectionOfRow = (id: string) => row(id).closest("section")?.getAttribute("aria-label") ?? null;
+/** 发出去的字里，一个小标题底下到下一个小标题之前的那一段。 */
+function blockAfter(sent: string, heading: string): string {
+  const from = sent.indexOf(heading);
+  if (from < 0) throw new Error(`发出去的字里没有「${heading}」`);
+  const next = sent.indexOf("\n【", from + heading.length);
+  return next < 0 ? sent.slice(from) : sent.slice(from, next);
+}
 
 async function ask(text: string): Promise<string> {
   const before = sentCount;
@@ -157,7 +167,7 @@ function start(book: Work = work) {
 }
 
 describe("右侧「上下文」里浮窗那几行", () => {
-  it("浮窗开着一张笔记（N2）：一行 `note:<id>`、打「浮窗」小签；打第一行，那一行的标题跟着变；发出去的字里它在【参考资料】那一段，是整段正文", async () => {
+  it("浮窗开着一张笔记（N2）：一行 `note:<id>`、打「浮窗」小签、**在「笔记」那一段**（不在「参考资料」）、没有 ×；打第一行，那一行的标题跟着变；发出去的字里它在【笔记】那一段，是整段正文", async () => {
     const { session } = start();
     let id = "";
     act(() => {
@@ -168,17 +178,18 @@ describe("右侧「上下文」里浮窗那几行", () => {
     openCard();
 
     expect(floatChip(`note:${id}`)).not.toBeNull();
-    expect(row(`note:${id}`).textContent).toContain("笔记 · 第二卷开头");
+    // ~~「参考资料」那一段~~：09-30 笔记单开一段（作者）。
+    expect(sectionOfRow(`note:${id}`)).toBe("笔记");
+    expect(within(row(`note:${id}`)).queryByRole("button", { name: /^移除/ })).toBeNull();
+    // ~~「笔记 · 第二卷开头」~~：有了自己那一段，标题不再缀「笔记 · 」。
+    expect(within(row(`note:${id}`)).getByText("第二卷开头")).toBeInTheDocument();
     act(() => session().updateNote(id, "改过的第一行\n青绫纸要早一点露面。"));
-    expect(row(`note:${id}`).textContent).toContain("笔记 · 改过的第一行");
+    expect(within(row(`note:${id}`)).getByText("改过的第一行")).toBeInTheDocument();
     expect(row(`note:${id}`).textContent).not.toContain("第二卷开头");
 
     const sent = await ask("看看这张笔记。");
-    const from = sent.indexOf("【参考资料】");
-    expect(from).toBeGreaterThanOrEqual(0);
-    const next = sent.indexOf("【", from + 1);
-    const materials = next < 0 ? sent.slice(from) : sent.slice(from, next);
-    expect(materials).toContain("改过的第一行\n青绫纸要早一点露面。");
+    expect(blockAfter(sent, "【笔记】")).toContain("改过的第一行\n青绫纸要早一点露面。");
+    expect(sent.includes("【参考资料】") ? blockAfter(sent, "【参考资料】") : "").not.toContain("改过的第一行");
   });
 
   it("每个窗口当前那一页各一行、打「浮窗」小签（读屏「来自浮窗」）；最小化的窗口也算；没在显示的那一页不算", () => {
@@ -314,5 +325,141 @@ describe("预算外那一章、长了提醒一句", () => {
 
     act(() => updateFloatLayout((layout) => closeTab(layout, windowId, tabsOf(windowId)[0].id)));
     expect(card().querySelector("[data-context-long]")).toBeNull();
+  });
+});
+
+/*
+  09-30（作者）：「如果现在有什么内容浮窗能够显示但是上下文中不支持（比如笔记），那么尽快添加相关类型在上下文中的支持」——浮窗开得了的每一类
+  （写作守则除外：启用的本来全在「写作守则」那一段），右侧「上下文」里都要能从「＋ 添加」挑进来，落在它该在的那一段；笔记单开一段。
+  书用 `cardsBook`（有两张笔记、有文件夹那一层时间轴）。
+*/
+
+/** 右侧「上下文」里点一颗「＋ 添加…」，在点开的框里挑那一行。 */
+function addByHand(button: string, dialog: string, pick: string) {
+  fireEvent.click(within(card()).getByRole("button", { name: button }));
+  const picker = screen.getByRole("dialog", { name: dialog });
+  fireEvent.click(within(picker).getByRole("button", { name: `选择 ${pick}` }));
+  // 设定 / 关系卡还要挑取哪几刻（默认那几刻，确定）。
+  const moments = screen.queryByRole("dialog", { name: /取哪几刻的版本$/ });
+  if (moments !== null) fireEvent.click(within(moments).getByRole("button", { name: "确定" }));
+}
+
+const pinnedIn = (id: string) => within(row(id)).queryByLabelText("手动添加") !== null;
+const removable = (id: string) => within(row(id)).queryByRole("button", { name: /^移除/ }) !== null;
+
+describe("「＋ 添加」挑得到浮窗能开的每一类（守则除外），落在对的那一段", () => {
+  // [类, 按钮, 框的抬头, 挑哪一行, 条目 id（和浮窗开着它时是同一个）, 落在哪一段]
+  const cases: [CardRef["kind"], string, string, string, string, string][] = [
+    ["chapter", "＋ 添加正文", "添加哪一章正文", "第6章 对质", "text:c6", "关联正文"],
+    ["chapterOutline", "＋ 添加大纲", "添加卷纲与章纲", "第2章 名册", "plan:outline:chapter:c2", "计划"],
+    ["volume", "＋ 添加大纲", "添加卷纲与章纲", "卷二 · 未名", "plan:outline:volume:v2", "计划"],
+    ["beat", "＋ 添加节拍", "添加节拍", "未拆的信", "beat:c3:b5", "关联正文"],
+    ["line", "＋ 添加故事线", "添加故事线", "北衙旧案", "line:l2", "计划"],
+    ["planNode", "＋ 添加计划节点", "添加计划节点", "主线 · 2.1 南市放火", "plan:n4", "计划"],
+    ["timeNode", "＋ 添加时间点", "添加时间点或时间段", "青绫抵司", "time:t3", "计划"],
+    ["concept", "＋ 添加设定", "添加设定与关系", "程录事", "card:k5", "关联设定与关系"],
+    ["relation", "＋ 添加设定", "添加设定与关系", "沈砚 →隶属→ 巡夜司", "card:rel2", "关联设定与关系"],
+    ["material", "＋ 添加参考资料", "添加参考资料", "青绫与笺纸笔记", "material:m2", "关联参考资料"],
+    ["note", "＋ 添加笔记", "添加笔记", "巡夜用鼓还是用铃？", "note:nt1", "笔记"],
+  ];
+
+  it.each(cases)("%s：「%s」→「%s」里挑「%s」→ 一行 `%s`，在「%s」那一段，📌、× 都有", (_kind, button, dialog, pick, id, section) => {
+    start(cardsBook);
+    openCard();
+    addByHand(button, dialog, pick);
+    expect(sectionOfRow(id)).toBe(section);
+    expect(pinnedIn(id)).toBe(true);
+    expect(removable(id)).toBe(true);
+  });
+
+  it("时间轴的文件夹（一段时间）也挑得到：一行「时间段 · 青绫案发」，在「计划」那一段", () => {
+    start(cardsBook);
+    openCard();
+    addByHand("＋ 添加时间点", "添加时间点或时间段", "青绫案发");
+    expect(sectionOfRow("time:sf3")).toBe("计划");
+    expect(row("time:sf3").getAttribute("aria-label")).toBe("时间段 · 青绫案发");
+  });
+
+  it("手动挑的节拍和浮窗开着的同一拍是**同一个条目 id**：并成一行，📌、×、「浮窗」都有；拿掉手动那一笔，浮窗开着它就还在", () => {
+    const { session } = start(cardsBook);
+    openCard();
+    addByHand("＋ 添加节拍", "添加节拍", "未拆的信");
+    putWindow([{ kind: "beat", id: "b5" }]);
+    expect(document.querySelectorAll('[data-context-entry^="beat:"]')).toHaveLength(1);
+    expect(pinnedIn("beat:c3:b5")).toBe(true);
+    expect(floatChip("beat:c3:b5")).not.toBeNull();
+    expect(session().contextAdditions).toEqual([{ id: "beat:c3:b5", section: "text" }]);
+    fireEvent.click(within(row("beat:c3:b5")).getByRole("button", { name: /^移除/ }));
+    expect(pinnedIn("beat:c3:b5")).toBe(false);
+    expect(floatChip("beat:c3:b5")).not.toBeNull();
+  });
+
+  it("加过的再点开那个框：那一行还在、挑不动了（说「已添加」那一句，同别的几个框）", () => {
+    start(cardsBook);
+    openCard();
+    addByHand("＋ 添加笔记", "添加笔记", "巡夜用鼓还是用铃？");
+    fireEvent.click(within(card()).getByRole("button", { name: "＋ 添加笔记" }));
+    const picker = screen.getByRole("dialog", { name: "添加笔记" });
+    const again = within(picker).getByRole("button", { name: /^选择 巡夜用鼓还是用铃？/ });
+    expect(again).toBeDisabled();
+    expect(within(picker).getByRole("button", { name: "选择 新笔记" })).toBeEnabled();
+  });
+});
+
+describe("笔记那一段：手动加的、浮窗开着的，一样东西一行；不自动带", () => {
+  const NOTE = cardsBook.notes.find((one) => one.id === "nt1")!;
+
+  it("书里有两张笔记、谁都没加、浮窗也没开：上下文里一张都没有（「笔记」那一段空着），发出去的字里没有【笔记】", async () => {
+    start(cardsBook);
+    openCard();
+    expect(document.querySelectorAll('[data-context-entry^="note:"]')).toHaveLength(0);
+    expect(within(within(card()).getByRole("region", { name: "笔记" })).getByText("这一区暂时没有内容")).toBeInTheDocument();
+    const sent = await ask("随便问一句。");
+    expect(sent).not.toContain("【笔记】");
+    expect(sent).not.toContain("巡夜用鼓还是用铃");
+  });
+
+  it("手动加一张：「笔记」段一行 📌 ×，抬头的数多一；发出去的字里【笔记】底下是整段正文；同一张又开在浮窗里：还是一行、多「浮窗」小签", async () => {
+    start(cardsBook);
+    openCard();
+    const before = count();
+    addByHand("＋ 添加笔记", "添加笔记", "巡夜用鼓还是用铃？");
+    expect(sectionOfRow("note:nt1")).toBe("笔记");
+    expect([pinnedIn("note:nt1"), removable("note:nt1")]).toEqual([true, true]);
+    expect(floatChip("note:nt1")).toBeNull();
+    expect(count()).toBe(before + 1);
+
+    const sent = await ask("看看这张笔记。");
+    expect(blockAfter(sent, "【笔记】")).toContain(`nt1 · 巡夜用鼓还是用铃？\n${NOTE.body}`);
+
+    putWindow([{ kind: "note", id: "nt1" }]);
+    expect(document.querySelectorAll('[data-context-entry="note:nt1"]')).toHaveLength(1);
+    expect([pinnedIn("note:nt1"), removable("note:nt1")]).toEqual([true, true]);
+    expect(floatChip("note:nt1")).not.toBeNull();
+    expect(count()).toBe(before + 1);
+  });
+
+  it("手动加一张**空**笔记：那一行勾不动（没有字可送），但有 ×、点了就没了——不用「重置」把别的改动一起清掉", () => {
+    const { session } = start(cardsBook);
+    openCard();
+    addByHand("＋ 添加笔记", "添加笔记", "新笔记");
+    expect(checkbox("note:nt2")).toBeDisabled();
+    expect(within(row("note:nt2")).queryByRole("button", { name: /添加说明文本$/ })).toBeNull();
+    fireEvent.click(within(row("note:nt2")).getByRole("button", { name: "移除 新笔记" }));
+    expect(rowOf("note:nt2")).toBeNull();
+    expect(session().contextAdditions).toEqual([]);
+  });
+
+  it("勾着的笔记过了 3 万字：抬头下面提醒一句（笔记也算进这一轮要发的字里）", () => {
+    const long: typeof cardsBook = {
+      ...cardsBook,
+      notes: [{ ...NOTE, id: "nt-long", body: `长笔记\n${"巡".repeat(31_000)}` }],
+    };
+    const { session } = start(long);
+    openCard();
+    expect(card().querySelector("[data-context-long]")).toBeNull();
+    act(() => session().addContextEntry({ id: "note:nt-long", section: "note" }));
+    expect(sectionOfRow("note:nt-long")).toBe("笔记");
+    expect(card().querySelector("[data-context-long]")?.textContent).toMatch(/^上下文约 3\.\d 万字，有点长/);
   });
 });

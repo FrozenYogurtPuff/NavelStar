@@ -197,6 +197,17 @@ export function directoryRows(work: Work, kinds: readonly CardKind[] = CARD_KIND
   return out;
 }
 
+/**
+ * 「＋ 添加」挑某一类卡时的行（上下文面板，作者 09-30）：**就是浮窗目录里那一组**——同一棵树、同样的名字和先后（节拍：卷 → 章 → 节拍；
+ * 时间轴：文件夹 → 时间点，文件夹本身也能挑；笔记：按最后修改时间），去掉组头、整体往外挪一层。行 id 照旧是 `refKey`，挑中的那一行用
+ * `rowCard` 认回是哪张卡。不另写一份树：目录里怎么挂的，这里就怎么挂（笔记以后有了文件夹，这里跟着就是树）。
+ */
+export function cardPickerRows(work: Work, kind: CardKind): PickerRow[] {
+  return directoryRows(work, [kind])
+    .filter((row) => row.depth > 0)
+    .map((row) => ({ ...row, depth: row.depth - 1 }));
+}
+
 /* ———————————————————————————— 连正文一起搜（`GET /search`） ———————————————————————————— */
 
 /**

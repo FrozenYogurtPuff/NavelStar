@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CardRef } from "./cardRef";
 import { cardsBook } from "./cardTemplates.testkit";
-import { buildContextList, renderContextList, type ContextEntry, type ContextList } from "./contextList";
+import { assembleContextList, buildContextList, renderContextList, type ContextEntry, type ContextList } from "./contextList";
 import { floatContextAdditions } from "./floatContext";
 import {
   activateTab,
@@ -110,8 +110,8 @@ describe("来源：哪几个窗口、哪一页算数", () => {
       [ref("relation", "rel1"), { id: "card:rel1", section: "setting" }],
       [ref("material", "m2"), { id: "material:m2", section: "material" }],
       [ref("writingRule", "r1"), null],
-      // 笔记（N2）：放在「参考资料」那一段（`buildNoteEntry`）。
-      [ref("note", "nt1"), { id: "note:nt1", section: "material" }],
+      // 笔记：落在它自己那一段「笔记」（作者 09-30；~~N2 时放在「参考资料」那一段~~）。
+      [ref("note", "nt1"), { id: "note:nt1", section: "note" }],
     ];
     for (const [card, expected] of cases) {
       const { layout } = withWindow(EMPTY_FLOAT_LAYOUT, counter(), [card]);
@@ -142,7 +142,11 @@ function listFor(
   floats: readonly ContextAddition[],
   more: { overrides?: Record<string, ContextOverride>; additions?: readonly ContextAddition[] } = {},
 ): ContextList {
-  const base = buildContextList(work, { at: { chapterId: "c3", beatId: null } }, NOW, { tailParagraphs: 3, wordBudget: 1 });
+  // 底子照产品那样拼（`assembleContextList`：合同外的「笔记」那一段也在），笔记才有段可落。简报那几块这里用不着，不给。
+  const base = assembleContextList(
+    buildContextList(work, { at: { chapterId: "c3", beatId: null } }, NOW, { tailParagraphs: 3, wordBudget: 1 }),
+    [],
+  );
   return applyContextOverrides(base, work, NOW, more.overrides ?? {}, more.additions ?? [], floats);
 }
 
@@ -326,14 +330,20 @@ describe("送什么：每张卡「最核心的正文」的全文", () => {
     expect(sent).not.toContain("初始：刚入司，归巡夜司管。");
   });
 
-  it("参考资料、笔记：整段正文", () => {
+  it("参考资料、笔记：整段正文；笔记在它自己那一段【笔记】里（排在【参考资料】后面），标题不再缀「笔记 · 」", () => {
     const material = longBook.materials.find((one) => one.id === "m2")!;
     const sent = sentWith(longBook, [
       { id: "material:m2", section: "material" },
-      { id: "note:note1", section: "material" },
+      { id: "note:note1", section: "note" },
     ]);
     expect(sent).toContain(`m2 · ${material.title} —— ${material.body}`);
-    expect(sent).toContain(`note1 · 笔记 · 第二卷开头\n${longBook.notes[0].body}`);
+    // ~~`note1 · 笔记 · 第二卷开头`~~：有了自己那一段，「笔记 · 」前缀就是重复（`buildNoteEntry`）。
+    expect(sent).toContain(`note1 · 第二卷开头\n${longBook.notes[0].body}`);
+    const notes = sent.slice(sent.indexOf("【笔记】"));
+    expect(sent.indexOf("【笔记】")).toBeGreaterThan(sent.indexOf("【参考资料】"));
+    expect(notes).toContain(longBook.notes[0].body);
+    const materials = sent.slice(sent.indexOf("【参考资料】"), sent.indexOf("【笔记】"));
+    expect(materials).not.toContain("第二卷开头");
   });
 
   it("故事线：线名 + 这条线上各节点的标题（按树的先后，各带 id），不带节点正文", () => {

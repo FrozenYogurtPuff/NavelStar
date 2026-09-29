@@ -7967,8 +7967,9 @@ function overlay(
  * or card it points at — the same property the automatic half has.
  *
  * **浮窗那一路也走这里**（`origin: "float"`，F5）：同一种东西只一个构造器，手动加的和浮窗带来的长得一样，只差没有 📌（`pinned`）、
- * 行上那句「为什么在这儿」是「浮窗里开着」。节拍 / 故事线 / 时间点 / 笔记这四种手动加不进来，只有浮窗会交来（`contextList.ts` 的
- * `build*Entry`），按 id 前缀认——它们的 id 不是「段:目标 id」那一种形状，得在按段分支之前截下。
+ * 行上那句「为什么在这儿」是「浮窗里开着」。节拍 / 故事线 / 时间点 / 笔记这四种（`contextList.ts` 的 `build*Entry`）按 id 前缀认——
+ * 它们的 id 不是「段:目标 id」那一种形状，得在按段分支之前截下。~~这四种手动加不进来，只有浮窗会交来~~：09-30 起「＋ 添加」也挑得到
+ * （`VariantAWrite.tsx` 的 `AddPicker`，条目 id 和段问模板的 `cardContext`，同浮窗那一路），走的还是下面这四行。
  */
 function manualEntry(
   work: Work,
@@ -8102,6 +8103,9 @@ function manualEntry(
         },
       };
     }
+    case "note":
+      // 这一段只收笔记，`note:` 开头的在上面按前缀截下了；别的形状的 id 记在这一段是账记歪了，不出一行（同目标找不到）。
+      return null;
   }
 }
 

@@ -64,7 +64,13 @@ export type ContextSectionId =
   */
   | "passage"
   | "beats"
-  | "cast";
+  | "cast"
+  /*
+    笔记（作者 09-30：「笔记可以被当作上下文的一部分……侧边协作栏的上下文 section 中应该能显示并调整笔记选取」）。**自动那一半从不
+    往这一段里放东西**：只收作者手动加的（📌）和浮窗里开着的（「浮窗」）。同简报那几块，不在 `buildContextList` 里造（合同钉着），
+    由 `assembleContextList` 合进来。
+  */
+  | "note";
 
 /**
  * The six sections, in send order. Section order is not configurable.
@@ -88,6 +94,8 @@ export const contextSections: { id: ContextSectionId; title: string }[] = [
   // 在场与称谓挨着设定：都在说人。
   { id: "cast", title: "此刻在场与称谓" },
   { id: "material", title: "关联参考资料" },
+  // 笔记排在参考资料后面：两样都是作者自己备下、写的时候翻的东西，笔记是草稿本，最不「定」的那一样，放最后。
+  { id: "note", title: "笔记" },
 ];
 
 /**
@@ -162,7 +170,7 @@ export type EntryDetail =
   | { kind: "line"; lineId: string; nodes: { id: string; label: string }[] }
   /** 一个时间点 / 文件夹：说明 + 「这一刻」的反向链接摘要（拼好的几行）。 */
   | { kind: "time"; timeNodeId: string; body: string }
-  /** 一张笔记（N2 的卡；这里先把条目那一支建好，那一类的模板上只差 `context` 一格）。 */
+  /** 一张笔记：整段正文（手动「＋ 添加笔记」和浮窗开着的那张走同一个构造器，`buildNoteEntry`）。 */
   | { kind: "note"; noteId: string; body: string };
 
 export type ContextEntry = {
@@ -1055,8 +1063,10 @@ function materialSection(
 
 /*
   章、章纲卷纲、计划节点、设定 / 关系卡、资料这几类，浮窗开着它们时走的是手动「＋ 添加」那几支同一个构造器（`session.tsx` 的
-  `manualEntry`：`buildCardEntry` / `buildOutlineEntry` / 章全文……），一样东西只一种写法。下面这四种手动加不进来，是浮窗带进来的新
-  条目：节拍、故事线、时间点，外加笔记（N2）。条目 id 各自带前缀（`beat:` / `line:` / `time:` / `note:`），跟别的几种不撞。
+  `manualEntry`：`buildCardEntry` / `buildOutlineEntry` / 章全文……），一样东西只一种写法。下面这四种是 F5 跟着浮窗带进来的：节拍、
+  故事线、时间点，外加笔记（N2）。~~手动加不进来~~——09-30 起「＋ 添加」也挑得到它们（作者：「如果现在有什么内容浮窗能够显示但是上下文
+  中不支持……尽快添加」），挑中的那张卡进哪一条照样问模板（`cardTemplates.ts` 的 `cardContext`），和浮窗那一路是同一个条目 id、同一个
+  构造器。条目 id 各自带前缀（`beat:` / `line:` / `time:` / `note:`），跟别的几种不撞。
 
   找不到那条就交回 `null`（同 `buildOutlineEntry`）：浮窗那一页开着一张已经被删掉的卡时，清单上不出一行指向不存在的东西。
 */
@@ -1179,16 +1189,16 @@ export function buildTimeEntry(work: Work, timeNodeId: string, extra: EntryExtra
 
 /**
  * 一张笔记（作者 09-29：「类似草稿本，参考 Apple Notes」）。那张卡（N2，`cardTemplates.ts` 的 `noteTemplate`）的 `context` 指到这里。
- * 放在「参考资料」那一段：都是作者自己备下、写的时候翻的东西。标题同那张卡（`model.ts` 的 `noteTitle`：正文第一行非空的字，空笔记
- * 叫「新笔记」）。
+ * 落在它自己那一段「笔记」（作者 09-30；~~从前塞在「参考资料」那一段~~，标题前面因此缀着「笔记 · 」好认——有了自己那一段，那个
+ * 前缀就是重复，去掉）。标题同那张卡（`model.ts` 的 `noteTitle`：正文第一行非空的字，空笔记叫「新笔记」）。
  */
 export function buildNoteEntry(work: Work, noteId: string, extra: EntryExtra = {}): ContextEntry | null {
   const note = work.notes.find((item) => item.id === noteId);
   if (note === undefined) return null;
-  const title = `笔记 · ${noteTitle(note.body)}`;
+  const title = noteTitle(note.body);
   return {
     id: `note:${note.id}`,
-    section: "material",
+    section: "note",
     title,
     sendTitle: title,
     badge: `${countWords(note.body)} 字`,
@@ -1199,6 +1209,38 @@ export function buildNoteEntry(work: Work, noteId: string, extra: EntryExtra = {
     reason: extra.reason ?? "",
     detail: { kind: "note", noteId: note.id, body: note.body },
   };
+}
+
+// ---------------------------------------------------------------------------
+// 合同外的几段，和整个底子怎么拼
+// ---------------------------------------------------------------------------
+
+/**
+ * 「笔记」那一段的底子：**永远是空的**。笔记是作者自己的草稿本，不按落点挑、也不按相关度挑——书里有十张笔记，谁都没加、浮窗也没开，
+ * 上下文里就一张都没有。进这一段的只有作者手动加的和浮窗里开着的，两样都由 `session.tsx` 的 `applyContextOverrides` 落进来。
+ *
+ * **空段也要在**：「＋ 添加笔记」挂在这一段底下（`VariantAWrite.tsx` 的 `ContextSectionBlock`），没有这一段就加不进第一张；
+ * `applyContextOverrides` 也只往底子里已有的段里落，没有这一段的话，手动加的、浮窗开着的笔记会悄悄没了。
+ */
+export function noteSection(): ContextSection {
+  return { id: "note", title: "笔记", hint: "0 项", more: 0, entries: [] };
+}
+
+/**
+ * 清单的整个底子：`buildContextList` 那六段（合同钉着）+ 合同外的几段（写作简报那几块、笔记那一段），照 `contextSections` 的先后
+ * 排好——那张表就是送出顺序，甩在最后的话屏幕上的次序和送出去的次序会分家。
+ *
+ * `useContextList` 和测试都从这里拼，别各拼一份：哪一处漏了「笔记」那一段，那一处的笔记就没有段可落。
+ */
+export function assembleContextList(built: ContextList, brief: readonly ContextSection[]): ContextList {
+  const byId = new Map([...brief, noteSection()].map((section) => [section.id, section]));
+  const sections = contextSections.flatMap((slot) => {
+    const held = byId.get(slot.id);
+    if (held !== undefined) return [held];
+    const found = built.sections.find((section) => section.id === slot.id);
+    return found === undefined ? [] : [found];
+  });
+  return { ...built, sections };
 }
 
 // ---------------------------------------------------------------------------
@@ -1215,6 +1257,7 @@ const sendHeading: Record<ContextSectionId, string> = {
   text: "【正文】",
   setting: "【设定与关系】",
   material: "【参考资料】",
+  note: "【笔记】",
   /*
     简报那几块。每一句抬头都把「这是什么、该怎么用」说死一次。
 

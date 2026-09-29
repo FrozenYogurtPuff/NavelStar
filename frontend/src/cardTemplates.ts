@@ -199,6 +199,9 @@ export type CardTemplate<E extends { readonly id: string }> = {
    * `session.tsx` 的 `manualEntry`（同手动「＋ 添加」那几支；节拍 / 故事线 / 时间点 / 笔记是 `contextList.ts` 的 `build*Entry`），
    * 送的是这张卡「最核心的正文」的全文（作者 09-29：「发给AI的是正文」）。`null` = 不进（写作守则：启用的本来全在「写作守则」
    * 那一段，停用的是作者说「先别管」）。**必填**：新加一类要自己说进不进。
+   *
+   * 手动「＋ 添加」挑节拍 / 故事线 / 时间点 / 笔记时也问这里（09-30，`VariantAWrite.tsx` 的 `AddPicker`）：手动加的和浮窗开着的是同一个
+   * 条目 id、落在同一段，清单上才并得成一行。
    */
   readonly context: (entity: E) => ContextAddition | null;
 };
@@ -924,7 +927,8 @@ const writingRuleTemplate: CardTemplate<WritingRule> = {
  * 笔记（N2，设计 §12.1；作者 09-29：「再加一个额外的笔记卡，用户可以写任意想写的内容，就是类似草稿本，参考 Apple Notes，目前只显示在
  * 浮窗里」）。整张卡就是一段正文，**整张都能改**（它「最核心的正文」就是全部）；首行非空的字当标题（`noteTitle`），空笔记叫「新笔记」。
  * 按最后修改时间倒序（`GET /work` 已经排好；本地一改就挪到最前、`updatedAt` 记成此刻——`session.updateNote`）。没有主界面落点（没有
- * `reveal`），没有推导链接，不挂在谁底下；卡上能删（同资料：先确认）。进上下文是「参考资料」那一段的 `note:<id>`（F5 留好的那一支）。
+ * `reveal`），没有推导链接，不挂在谁底下；卡上能删（同资料：先确认）。进上下文是「笔记」那一段的 `note:<id>`（作者 09-30 给笔记单开的
+ * 一段；~~从前在「参考资料」那一段~~）。
  * 目录里这一组排最上面，底下一条淡分割线再接书里的那些组（`topOfDirectory`）。
  */
 const noteTemplate: CardTemplate<Note> = {
@@ -953,7 +957,7 @@ const noteTemplate: CardTemplate<Note> = {
     },
   ],
   links: () => [],
-  context: (note) => ({ id: `note:${note.id}`, section: "material" }),
+  context: (note) => ({ id: `note:${note.id}`, section: "note" }),
   remove: {
     confirm: (note) => `删除笔记「${noteTitle(note.body)}」？`,
     write: (writers, note) => writers.deleteNote(note.id),

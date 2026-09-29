@@ -51,6 +51,7 @@ import { TreePicker } from "./TreePicker";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { SettingsModal } from "../settings/SettingsModal";
 import {
+  assembleContextList,
   buildContextList,
   contextSections,
   entrySignatures,
@@ -70,6 +71,8 @@ import {
   planNodePickerRows,
   settingPickerRows,
 } from "../pickers";
+import { cardPickerRows, rowCard } from "../cardDirectory";
+import { cardContext, type CardKind } from "../cardTemplates";
 import type {
   Chapter,
   ManuscriptSelection,
@@ -4197,12 +4200,9 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
         { tailParagraphs: TAIL_PARAGRAPHS },
       );
       /*
-        写作简报那四块（T5）**在这里合进来**，不在 `buildContextList` 里边：那个函数被
-        `contracts/context-list-golden.json` 整份钉着（12 条 `toEqual` 比的是整个返回值），
-        而合同这一单不许碰。理由与代价写在 `writingBrief.ts` 的文件头上。
-
-        插的位置照 `contextSections` 那张表的顺序，不是往后一甩：那张表就是**送出顺序**，
-        甩在最后的话，屏幕上的次序和送出去的次序会分家。
+        写作简报那几块（T5）和「笔记」那一段（09-30）**在这里合进来**，不在 `buildContextList` 里边：那个函数被
+        `contracts/context-list-golden.json` 整份钉着（12 条 `toEqual` 比的是整个返回值），而合同这一单不许碰。理由与代价写在
+        `writingBrief.ts` 的文件头上。插的位置照 `contextSections` 那张表的顺序（`assembleContextList`）。
       */
       const brief = buildWritingBrief(
         work,
@@ -4210,14 +4210,7 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
         session.nowTimeId,
         { caret },
       );
-      const byId = new Map(brief.map((section) => [section.id, section]));
-      const sections = contextSections.flatMap((slot) => {
-        const held = byId.get(slot.id);
-        if (held !== undefined) return [held];
-        const found = built.sections.find((section) => section.id === slot.id);
-        return found === undefined ? [] : [found];
-      });
-      return { ...built, sections };
+      return assembleContextList(built, brief);
     },
     [work, chapterId, session.beatId, selected, session.nowTimeId, caret],
   );
@@ -4306,13 +4299,33 @@ function noteAction(entry: ContextEntry): string {
 }
 
 /**
+ * 这四类「＋ 添加」挑的是**卡**（作者 09-30：「如果现在有什么内容浮窗能够显示但是上下文中不支持（比如笔记），那么尽快添加相关类型在
+ * 上下文中的支持」——浮窗开得了、手动挑不了的就是这四类）。行是浮窗目录里那一组（`cardPickerRows`，同一棵树），挑中的那张进哪一条、
+ * 落哪一段问模板（`cardContext`）——**和浮窗开着它时是同一个条目 id、同一段**，一张卡既手动加了又开在浮窗里，清单上才并得成一行
+ * （`applyContextOverrides` 按 id 并）。按钮上的词和框的抬头用同一个动词（「按钮的词和它点开那个框的抬头是同一个词」那条判据）。
+ */
+const CARD_PICKERS = {
+  beat: { button: "＋ 添加节拍", title: "添加节拍", placeholder: "搜索节拍…" },
+  line: { button: "＋ 添加故事线", title: "添加故事线", placeholder: "搜索故事线…" },
+  // 文件夹（一段时间）也是一张卡，也能挑：它送的是说明 + 底下那几个时间点（`buildTimeEntry`），同浮窗开着它时。
+  timeNode: { button: "＋ 添加时间点", title: "添加时间点或时间段", placeholder: "搜索时间点…" },
+  note: { button: "＋ 添加笔记", title: "添加笔记", placeholder: "搜索笔记…" },
+} as const satisfies Partial<Record<CardKind, { button: string; title: string; placeholder: string }>>;
+
+type CardPicker = keyof typeof CARD_PICKERS;
+
+function isCardPicker(section: AddSection): section is CardPicker {
+  return section in CARD_PICKERS;
+}
+
+/**
  * 哪几个 ＋添加… 自己搭树，交给 `AddPicker`。
  *
  * `outline` 不是清单上的一个区——卷纲章纲和计划节点同住「计划」那一段。它在这里
  * 是一把选择器的名字，不是一个 `ContextSection["id"]`；两者同名会让人以为清单上
- * 该有第五段。
+ * 该有第五段。挑卡的那四把（`CARD_PICKERS`）同理，名字是卡的类名，不是段名。
  */
-type AddSection = "plan" | "outline" | "setting" | "material";
+type AddSection = "plan" | "outline" | "setting" | "material" | CardPicker;
 
 function ContextPanel({ list }: { list: ContextList }) {
   const session = useSession();
@@ -4468,34 +4481,44 @@ function ContextSectionBlock({
             <>
               <AddButton label="＋ 添加计划节点" onClick={() => onAdd("plan")} />
               <AddButton label="＋ 添加大纲" onClick={() => onAdd("outline")} />
+              {/* 故事线、时间点（09-30）：它们进的也是「计划」这一段（`buildLineEntry` / `buildTimeEntry`），同浮窗开着它们时。 */}
+              <AddButton label={CARD_PICKERS.line.button} onClick={() => onAdd("line")} />
+              <AddButton label={CARD_PICKERS.timeNode.button} onClick={() => onAdd("timeNode")} />
             </>
           )}
           {section.id === "text" && (
-            <AddButton
-              label="＋ 添加正文"
-              onClick={() =>
-                openPicker({
-                  kind: "chapter",
-                  title: "添加哪一章正文",
-                  current: null,
-                  unavailable: {
-                    ids: addedChapterRowIds(session),
-                    reason: ADDED_REASON,
-                  },
-                  onPick: (point) =>
-                    session.addContextEntry({
-                      id: `text:${point.chapterId}`,
-                      section: "text",
-                    }),
-                })
-              }
-            />
+            <>
+              <AddButton
+                label="＋ 添加正文"
+                onClick={() =>
+                  openPicker({
+                    kind: "chapter",
+                    title: "添加哪一章正文",
+                    current: null,
+                    unavailable: {
+                      ids: addedChapterRowIds(session),
+                      reason: ADDED_REASON,
+                    },
+                    onPick: (point) =>
+                      session.addContextEntry({
+                        id: `text:${point.chapterId}`,
+                        section: "text",
+                      }),
+                  })
+                }
+              />
+              {/* 节拍（09-30）：送的是那一拍那一截正文（`buildBeatEntry`），落在正文这一段，同浮窗开着它时。 */}
+              <AddButton label={CARD_PICKERS.beat.button} onClick={() => onAdd("beat")} />
+            </>
           )}
           {section.id === "setting" && (
             <AddButton label="＋ 添加设定" onClick={() => onAdd("setting")} />
           )}
           {section.id === "material" && (
             <AddButton label="＋ 添加参考资料" onClick={() => onAdd("material")} />
+          )}
+          {section.id === "note" && (
+            <AddButton label={CARD_PICKERS.note.button} onClick={() => onAdd("note")} />
           )}
         </div>
       )}
@@ -4838,25 +4861,32 @@ function ContextRow({
             />
           )}
 
-          {entry.available && (
+          {/*
+            手动加的那一行（📌）**勾不动的时候也拿得掉**（09-30）：~~这一排整个跟着 `available` 藏~~——空的章纲 / 卷纲、空笔记、还没落进
+            正文的节拍，手动加进来就只剩「重置」一条路拿掉（连带把别的改动一起清掉）。说明、退回默认版本照旧只给勾得动的行：一行发不出去的
+            东西，写说明也没处送。
+          */}
+          {(entry.available || entry.pinned) && (
             <div className="mt-1 flex flex-wrap items-center justify-end gap-0.5">
-              <TinyButton
-                onClick={() => setNoting(noting ? null : entry.id)}
-                // The row is still what tells two of these apart, so the name
-                // keeps the title — but it now carries the visible wording
-                // too, or the words next to the ✎ would be the one thing a
-                // screen reader could not hear.
-                aria-label={`为 ${spokenTitle} ${noteAction(entry)}`}
-                className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
-              >
-                <Glyph name="write" />
-                {noteAction(entry)}
-              </TinyButton>
+              {entry.available && (
+                <TinyButton
+                  onClick={() => setNoting(noting ? null : entry.id)}
+                  // The row is still what tells two of these apart, so the name
+                  // keeps the title — but it now carries the visible wording
+                  // too, or the words next to the ✎ would be the one thing a
+                  // screen reader could not hear.
+                  aria-label={`为 ${spokenTitle} ${noteAction(entry)}`}
+                  className="px-1.5 py-1 text-[#9a8d81] hover:bg-[#f5f1eb]"
+                >
+                  <Glyph name="write" />
+                  {noteAction(entry)}
+                </TinyButton>
+              )}
               {/*
                 ~~「选取时间节点」那颗文字按钮本来在这一排。~~ **2026-09-19 挪到时间那一格
                 旁边**，变成只有图标的 ✎（作者原话见上面 badge 那一段）。这一排从此不再有它。
               */}
-              {reVersioned && !entry.pinned && (
+              {entry.available && reVersioned && !entry.pinned && (
                 <TinyButton
                   onClick={() => session.clearContextMoments(entry.id)}
                   aria-label={`把 ${entry.title} 的版本退回默认`}
@@ -4939,6 +4969,41 @@ function AddPicker({
   const openPicker = usePicker();
   const work = session.planWork;
   const listed = new Set(session.contextAdditions.map((entry) => entry.id));
+
+  if (isCardPicker(section)) {
+    const words = CARD_PICKERS[section];
+    const rows = cardPickerRows(work, section);
+    // 挑中的那一行 → 那张卡 → 它进哪一条（模板说，同浮窗那一路）。抬头、分格那几行认不出卡，是 `null`。
+    const additionOf = (rowId: string) => {
+      const card = rowCard(rowId);
+      return card === null ? null : cardContext(work, card);
+    };
+    return (
+      <TreePicker
+        title={words.title}
+        placeholder={words.placeholder}
+        rows={rows}
+        unavailable={{
+          ids: new Set(
+            rows
+              .filter((row) => {
+                const addition = additionOf(row.id);
+                return addition !== null && listed.has(addition.id);
+              })
+              .map((row) => row.id),
+          ),
+          reason: ADDED_REASON,
+        }}
+        selectedId={null}
+        onPick={(id) => {
+          const addition = additionOf(id);
+          if (addition !== null) session.addContextEntry(addition);
+          onClose();
+        }}
+        onClose={onClose}
+      />
+    );
+  }
 
   if (section === "plan") {
     const rows = planNodePickerRows(work);

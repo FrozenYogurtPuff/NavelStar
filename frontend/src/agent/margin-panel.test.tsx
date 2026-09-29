@@ -2,10 +2,12 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { describe, expect, it, vi } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import type { CardRef } from "../cardRef";
+import { cardsBook } from "../cardTemplates.testkit";
 import { work } from "../fixture";
 import { bindFloatLayoutBook, createWindow, minimizeWindow, openCardInTab, updateFloatLayout } from "../floatLayout";
 import { relationLabel } from "../model";
 import { SessionProvider } from "../session";
+import type { Work } from "../types";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { VariantA } from "../variants/VariantA";
 
@@ -90,9 +92,9 @@ function stubBackend(middle: Record<string, unknown>[] = []): Sent[] {
   return sent;
 }
 
-function openWrite() {
+function openWrite(book: Work = work) {
   render(
-    <SessionProvider work={work} initialSurface="write">
+    <SessionProvider work={book} initialSurface="write">
       <VariantA />
     </SessionProvider>,
   );
@@ -261,21 +263,41 @@ describe("页边协作接进 MarginPanel", () => {
     // `VariantAWrite.test.tsx` 里「上下文清单 · 手动添加 / 送出」那几条：同一条脉络
     // 里改清单再发。
     const sent = stubBackend();
+    /*
+      「笔记」那一段（09-30）也在这一条逐行钉的范围里：书里两张笔记，一张作者从「＋ 添加笔记」手动挑进来，一张开在浮窗里。两行一样
+      要一字不差进送出去的那一段——笔记那一段不进 `contextText`、或者拼进去的标题和屏幕上的不是同一句，下面那个循环红。
+    */
+    const note = (id: string, body: string) => ({ ...cardsBook.notes[0], id, body });
+    const book: Work = {
+      ...work,
+      notes: [note("nt-hand", "手动加的那张\n巡夜用鼓还是用铃？"), note("nt-float", "浮窗里那张\n程录事知道多少")],
+    };
     // 浮窗里开着的卡（F5）也是屏幕上勾着的行：一个开着的窗口、一个最小化的窗口，各开一张自动那一半不带的卡。它们一样要一字
     // 不差进送出去的那一段——浮窗那几行不进 `contextText` 的话，下面那个循环红。
     openFloatCards([
       { card: { kind: "line", id: "l2" }, minimized: false },
       { card: { kind: "timeNode", id: "t4" }, minimized: true },
+      { card: { kind: "note", id: "nt-float" }, minimized: false },
     ]);
-    openWrite();
+    openWrite(book);
     goToChapter("青绫纸");
+    checkedTitles();
+    fireEvent.click(screen.getByRole("button", { name: "＋ 添加笔记" }));
+    fireEvent.click(
+      within(screen.getByRole("dialog", { name: "添加笔记" })).getByRole("button", { name: "选择 手动加的那张" }),
+    );
     const confirmed = checkedTitles();
-    // 地基：浮窗那两行确实在屏幕上、勾着（不然这一条问的不是这件事）。
+    // 地基：浮窗那三行、手动加的那张笔记确实在屏幕上、勾着（不然这一条问的不是这件事）。
     const floating = [...document.querySelectorAll("[data-context-float]")].map(
       (chip) => chip.closest("[data-context-entry]")?.getAttribute("aria-label") ?? "",
     );
-    expect(floating).toEqual(["故事线 · 北衙旧案", "时间点 · 南市火后"]);
+    expect(floating).toEqual(["故事线 · 北衙旧案", "时间点 · 南市火后", "浮窗里那张"]);
     for (const title of floating) expect(confirmed).toContain(title);
+    const notes = within(screen.getByRole("region", { name: "笔记" }))
+      .getAllByRole("group")
+      .map((row) => row.getAttribute("aria-label"));
+    expect(notes).toEqual(["手动加的那张", "浮窗里那张"]);
+    expect(confirmed).toContain("手动加的那张");
 
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("这一章还缺什么？");
