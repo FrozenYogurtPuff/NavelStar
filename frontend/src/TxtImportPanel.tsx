@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { importManuscript, previewManuscript } from "./api/writes";
+import { useEffect, useRef, useState } from "react";
+import { extractManuscript, importManuscript, previewManuscript } from "./api/writes";
 import type {
   Fetched,
   LineVerdict,
@@ -16,6 +16,8 @@ import {
   hasMissedLines,
   ignoredPromotions,
   importActionLabel,
+  isWordFile,
+  MANUSCRIPT_ACCEPT,
   previewRows,
   previewTally,
   promoteLabel,
@@ -33,6 +35,8 @@ import {
   txtImportOutcomeMessage,
   txtPreviewFailureMessage,
   withVerdict,
+  wordReadFailureMessage,
+  WORD_READING,
   type TreeRow,
 } from "./txtImport";
 
@@ -57,6 +61,12 @@ import {
  *
  * 发预览的只有下面那个 effect，触发它的只有 `draft` 变了。「自动导入」在这个形状
  * 里根本没有落脚点：导入是作者按下确认那一下，`draft` 已经预览过了。
+ *
+ * ## Word 只多一步：先读成字
+ *
+ * 选的是 Word（`isWordFile`）就先把字节交给后端 `extractManuscript` 读成纯文本，拿回来的字连同原文件名放进同一个
+ * `draft`——之后预览、改判定、导入和 TXT 一步不差，切分规矩也是同一套（作者 2026-09-29：「解析方案可以和txt保持类似」）。
+ * TXT 那条路没动：还是前端自己解码、不经过后端读字。
  */
 
 function readBytes(file: File): Promise<ArrayBuffer | null> {
@@ -265,8 +275,15 @@ export function TxtImportPanel({
   const [found, setFound] = useState<Fetched<ManuscriptPreview> | null>(null);
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState(false);
-  /** 解不出编码、或者导入失败。预览自己的失败走 `found`。 */
+  /** 解不出编码、Word 读不出来、或者导入失败。预览自己的失败走 `found`。 */
   const [notice, setNotice] = useState<string | null>(null);
+  /** 后端正在把 Word 读成字。 */
+  const [reading, setReading] = useState(false);
+  /**
+   * 作者选的是第几份。Word 要等后端读完才有 `draft`，这几秒里作者可能又换了一份——晚回来的那一份不许盖掉后选的，
+   * 同上面那个 `live`。
+   */
+  const picked = useRef(0);
 
   /**
    * **发预览的只有这一处。** 触发它的只有 `draft` 变了——第一次选完文件，以及此后
@@ -286,9 +303,33 @@ export function TxtImportPanel({
     };
   }, [draft]);
 
+  const chooseWord = async (filename: string, bytes: ArrayBuffer, pick: number) => {
+    // 读的这几秒里，屏幕上不能留着上一份稿子冒充这一份。
+    setNotice(null);
+    setDraft(null);
+    setFound(null);
+    setReading(true);
+    const extracted = await extractManuscript(bytes, filename);
+    if (pick !== picked.current) return;
+    setReading(false);
+    if (!extracted.ok) {
+      setNotice(wordReadFailureMessage(extracted.failure));
+      return;
+    }
+    // 从这里起就是 TXT 那一条：同一个 `draft`，文件名是作者选的那一个（理由见 `choose` 里那段）。
+    setDraft({ text: extracted.value.text, filename, overrides: {} });
+  };
+
   const choose = async (file: File | null) => {
     if (file === null) return;
+    const pick = ++picked.current;
     const bytes = await readBytes(file);
+    if (bytes !== null && isWordFile(file.name, bytes)) {
+      await chooseWord(file.name, bytes, pick);
+      return;
+    }
+    // 从这一行往下是 TXT 那一条，和加 Word 之前一样；只多这一句：前一份 Word 还在读的话，那句「正在读取」该收了。
+    setReading(false);
     const text = bytes === null ? null : decodeManuscript(bytes);
     if (text === null) {
       // 认不出来就到此为止：不发请求，也不把上一份稿子留在屏幕上冒充这一份。
@@ -363,7 +404,7 @@ export function TxtImportPanel({
           </p>
           <input
             type="file"
-            accept=".txt,text/plain"
+            accept={MANUSCRIPT_ACCEPT}
             aria-label={TXT_CHOOSE_LABEL}
             onChange={(event) => void choose(event.target.files?.[0] ?? null)}
             className="mt-3 block w-full text-[13px] text-[#5c554e] file:mr-3 file:rounded-lg file:border file:border-[#d8cfc4] file:bg-white file:px-3 file:py-1.5 file:text-[13px] file:text-[#5c554e]"
@@ -371,6 +412,11 @@ export function TxtImportPanel({
           {/* 读的是 `draft.filename`——**送出去的就是这一个**，不是它的副本。 */}
           {draft !== null && (
             <div className="mt-2 truncate text-[12px] text-[#a1968b]">{draft.filename}</div>
+          )}
+          {reading && (
+            <p role="status" className="mt-2 text-[13px] text-[#8d8277]">
+              {WORD_READING}
+            </p>
           )}
         </div>
 

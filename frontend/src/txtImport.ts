@@ -73,17 +73,70 @@ function stripBom(text: string): string {
 }
 
 // ---------------------------------------------------------------------------
+// Word 文档（作者 2026-09-29：「做一个从word文档导入的功能，解析方案可以和txt保持类似。word文档包括doc、docx和wps」）
+// ---------------------------------------------------------------------------
+
+/** docx 是 zip：头四个字节 `PK\x03\x04`。 */
+const ZIP_MAGIC = [0x50, 0x4b, 0x03, 0x04];
+/** .doc（以及金山 WPS 的 .wps，同一个格式）是 OLE 复合文档：头八个字节固定。 */
+const OLE_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+const WORD_EXTENSION = /\.(docx|doc|wps)$/i;
+
+function startsWith(head: Uint8Array, magic: number[]): boolean {
+  return magic.every((byte, index) => head[index] === byte);
+}
+
+/**
+ * 这个文件要不要先交给后端读成字。
+ *
+ * **先看内容，再看后缀。** 头几个字节是 zip 或 OLE 的，不管叫什么名字都是 Word 那条路——一份 docx 被人改成了 .txt，拿
+ * `TextDecoder` 去解只会是一屏乱码或者「编码认不出来」，那句话把作者往错的方向领。反过来，后缀是 .doc / .docx / .wps 而
+ * 内容不是的（网上下的「.doc」常常其实是网页或者纯文本），也交给后端：它认不出来会说一句「这个文件不是 Word 文档……」，比
+ * 前端悄悄拿 TXT 那一套去解、作者以为自己导的是 Word 要实在。
+ *
+ * 剩下的——后缀不是 Word、内容也不是 zip / OLE——走 TXT 那条路，和加这一单之前一个字节都不差。
+ *
+ * 这里只分路，**不认格式**：是不是 Word、是哪一版、有没有密码，都是后端 `word_import.py` 按内容认的（同上面「一行是不是
+ * 章只有后端说了算」那条）。
+ */
+export function isWordFile(filename: string, bytes: ArrayBuffer): boolean {
+  const head = new Uint8Array(bytes, 0, Math.min(bytes.byteLength, OLE_MAGIC.length));
+  return startsWith(head, ZIP_MAGIC) || startsWith(head, OLE_MAGIC) || WORD_EXTENSION.test(filename);
+}
+
+/** 文件选择框收哪些。后缀给文件选择框，MIME 给不认后缀的那些（金山 WPS 的 .wps 两种 MIME 都有人发）。 */
+export const MANUSCRIPT_ACCEPT = [
+  ".txt",
+  ".doc",
+  ".docx",
+  ".wps",
+  "text/plain",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-works",
+  "application/kswps",
+].join(",");
+
+/** 把 Word 读成字那几秒说的话。大部头的 .doc 要读一两秒，这中间屏幕上不能什么都没有。 */
+export const WORD_READING = "正在读取 Word 文档…";
+
+// ---------------------------------------------------------------------------
 // 措辞
 // ---------------------------------------------------------------------------
 
-/** 菜单里那颗按钮，以及面板的标题。**只有这一份**，改名字只改这里。 */
-export const TXT_IMPORT_ACTION = "导入 TXT";
+/**
+ * 菜单里那颗按钮，以及面板的标题。**只有这一份**，改名字只改这里。
+ *
+ * ~~`"导入 TXT"`~~ → 把 Word 也说进去（2026-09-29 加了 Word 导入：按钮上只写 TXT，作者手里只有 .docx 的时候不会去点它）。
+ */
+export const TXT_IMPORT_ACTION = "导入 TXT / Word";
 
-/** 选文件那个控件说给读屏听的名字。 */
-export const TXT_CHOOSE_LABEL = "要导入的 TXT 文件";
+/** 选文件那个控件说给读屏听的名字。~~`"要导入的 TXT 文件"`~~，同上。 */
+export const TXT_CHOOSE_LABEL = "要导入的 TXT 或 Word 文件";
 
+/** ~~「选一份简体中文的 .txt 稿子。」~~，同上。 */
 export const TXT_CHOOSE_EXPLANATION =
-  "选一份简体中文的 .txt 稿子。选完先看一遍预览，确认切得对再导——这一步不会改动作品。";
+  "选一份简体中文的稿子：.txt，或者 Word 文档（.docx、.doc，WPS 存的 .wps 也行）。选完先看一遍预览，确认切得对再导——这一步不会改动作品。";
 
 /**
  * 被否掉的那些行摆在哪儿、为什么要看。
@@ -277,9 +330,30 @@ function said(detail: string): string {
  * 预览切不出来。
  *
  * 带「什么都还没导进去」：这条路由是纯函数、一个字节都不落盘，这半句说得出口。
+ *
+ * ~~「没能切分这份 TXT」~~ → 「这份稿子」：Word 读出来的字走的也是这一条，对着一份 .docx 说「这份 TXT」是句错话。
  */
 export function txtPreviewFailureMessage(failure: WriteFailure): string {
-  return `没能切分这份 TXT：${reasonOf(failure)}。什么都还没导进去。`;
+  return `没能切分这份稿子：${reasonOf(failure)}。什么都还没导进去。`;
+}
+
+/**
+ * Word 读不出来。
+ *
+ * **后端认出来、说了为什么读不了的（不是 Word、设了密码、Word 95、Works、一个字都没有、坏了），那句话原样给**——它自己
+ * 就说清了该怎么办（「在 Word / WPS 里另存为 docx 再导入」），前面再套一层「没能读取：」只会把那句要紧的挤到后半截。
+ * 认法：这一层自己起的名字只有 `unreachable`、`invalid_response` 和 `http_<状态码>`；带着别的 `error` 回来的，
+ * `detail` 就是后端写给作者的那一句（`word_import.py` 以后多一种，这里不用跟着改）。
+ *
+ * 其余照 `reasonOf` 说，同样带「什么都还没导进去」：extract 只读不写，不存历史点。
+ */
+export function wordReadFailureMessage(failure: WriteFailure): string {
+  const ours =
+    failure.kind === "unreachable" ||
+    failure.kind === "invalid_response" ||
+    /^http_\d+$/.test(failure.kind);
+  if (!ours) return failure.detail;
+  return `没能读取这份 Word 文档：${reasonOf(failure)}。什么都还没导进去。`;
 }
 
 /**

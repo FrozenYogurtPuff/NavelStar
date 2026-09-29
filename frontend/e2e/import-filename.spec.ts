@@ -74,10 +74,10 @@ test("没有章节标题的稿子：那一章的名字就是作者选的那份�
 
   await page.goto("/");
   await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "导入 TXT" }).click();
-  const panel = page.getByRole("dialog", { name: "导入 TXT" });
+  await page.getByRole("button", { name: "导入 TXT / Word" }).click();
+  const panel = page.getByRole("dialog", { name: "导入 TXT / Word" });
 
-  await panel.getByLabel("要导入的 TXT 文件").setInputFiles({
+  await panel.getByLabel("要导入的 TXT 或 Word 文件").setInputFiles({
     name: FILE_NAME,
     mimeType: "text/plain",
     buffer: Buffer.from(MANUSCRIPT, "utf-8"),

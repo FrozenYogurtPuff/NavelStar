@@ -2056,9 +2056,9 @@ describe("画着影子的时候，整本那几个入口也写不出去", () => {
     /*
       **三颗按钮各点各的，名字写死。** 头一版这里用的是 `/导入/` 这种宽正则，结果
       「导入 TXT」那一颗从没被点到——拆掉它那道闸这条照样绿（试过）。按钮上的字就是
-      `TRANSFER_TITLE`（「导出 / 导入作品包」）和 `TXT_IMPORT_ACTION`（「导入 TXT」）。
+      `TRANSFER_TITLE`（「导出 / 导入作品包」）和 `TXT_IMPORT_ACTION`（~~「导入 TXT」~~ 09-29 加了 Word 之后是「导入 TXT / Word」）。
     */
-    for (const name of ["历史版本…", "导出 / 导入作品包…", "导入 TXT"]) {
+    for (const name of ["历史版本…", "导出 / 导入作品包…", "导入 TXT / Word"]) {
       openMenu();
       fireEvent.click(screen.getByRole("button", { name }));
     }

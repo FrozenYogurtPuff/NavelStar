@@ -186,7 +186,7 @@ describe("没配生成模型：除了对话那一格，四样照常能用", () =
     );
   });
 
-  it("导入：「导入 TXT」按得下，面板打得开，选文件那一格能用", async () => {
+  it("导入：「导入 TXT / Word」按得下，面板打得开，选文件那一格能用", async () => {
     await openWriteWithoutModel();
 
     openWorkMenu();

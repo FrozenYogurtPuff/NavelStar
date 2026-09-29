@@ -2468,7 +2468,7 @@ export async function previewManuscript(
   draft: ManuscriptDraft,
 ): Promise<Fetched<ManuscriptPreview>> {
   const answered = await request("/import/manuscript/preview", "POST", draft);
-  return checked(answered, isManuscriptPreview, "TXT 预览");
+  return checked(answered, isManuscriptPreview, "稿子预览");
 }
 
 /**
@@ -2487,5 +2487,51 @@ export async function importManuscript(
   draft: ManuscriptDraft,
 ): Promise<Fetched<ManuscriptImported>> {
   const answered = await request("/import/manuscript", "POST", draft);
-  return checked(answered, isManuscriptImported, "TXT 导入");
+  return checked(answered, isManuscriptImported, "稿子导入");
+}
+
+// ---------------------------------------------------------------------------
+// Word 文档：先变成字，之后走上面那一条（作者 2026-09-29：「解析方案可以和txt保持类似」）
+// ---------------------------------------------------------------------------
+
+/**
+ * `POST /import/manuscript/extract` 回的那一份：Word 文档读成的纯文本（一段一行）。`format` 是后端按**内容**认的——金山 WPS 的
+ * .wps 和 .doc 同一个格式，也是 `doc`。
+ */
+export type ManuscriptExtracted = {
+  text: string;
+  filename: string;
+  format: "docx" | "doc";
+};
+
+function isManuscriptExtracted(value: unknown): value is ManuscriptExtracted {
+  const format = field(value, "format");
+  return (
+    typeof field(value, "text") === "string" &&
+    typeof field(value, "filename") === "string" &&
+    (format === "docx" || format === "doc")
+  );
+}
+
+/**
+ * 把作者选的 Word 文件交给后端读成字。**只读**：后端一个字节都不落盘、也不存历史点；拿回来的 `text` 连同原文件名进
+ * `ManuscriptDraft`，之后预览、改判、导入和 TXT 一步不差。
+ *
+ * 字节原样发，不包 multipart（后端按 `/packages/import` 那样读原始 body）。面板为了分路（`isWordFile` 要看头几个字节）已经
+ * 把整份读成了 `ArrayBuffer`，就发那一份，不再让 `fetch` 回头把文件读第二遍。文件名走查询串（后端 `?filename=`）：它只是
+ * 回显，不是作品包名（包名那条「一处都不许进 URL」管不到它）。
+ *
+ * 认不出、读不了的，后端回 400 和一句给作者的话（`detail`），失败那一半原样带着它（`wordReadFailureMessage`）。
+ */
+export async function extractManuscript(
+  bytes: ArrayBuffer,
+  filename: string,
+): Promise<Fetched<ManuscriptExtracted>> {
+  const answered = await answeredOf(
+    await attempt(`/import/manuscript/extract?filename=${encodeURIComponent(filename)}`, {
+      method: "POST",
+      body: bytes,
+    }),
+  );
+  return checked(answered, isManuscriptExtracted, "Word 读取");
 }

@@ -504,7 +504,7 @@ describe("失败", () => {
 
     expect(
       await within(panel).findByText(
-        "没能切分这份 TXT：服务返回了错误：切分的时候炸了。什么都还没导进去。",
+        "没能切分这份稿子：服务返回了错误：切分的时候炸了。什么都还没导进去。",
       ),
     ).toBeInTheDocument();
     // 确认那颗按钮不该在这时候能按——没有预览就没有要导的东西。
@@ -528,7 +528,7 @@ describe("失败", () => {
     choose(panel, chosen(MANUSCRIPT));
 
     expect(
-      await within(panel).findByText(/没能切分这份 TXT：服务返回了 500：/),
+      await within(panel).findByText(/没能切分这份稿子：服务返回了 500：/),
     ).toBeInTheDocument();
   });
 
@@ -544,7 +544,7 @@ describe("失败", () => {
 
     expect(
       await within(panel).findByText(
-        "没能切分这份 TXT：连不上本机服务（后端没起来？）。什么都还没导进去。",
+        "没能切分这份稿子：连不上本机服务（后端没起来？）。什么都还没导进去。",
       ),
     ).toBeInTheDocument();
   });
@@ -558,7 +558,7 @@ describe("失败", () => {
 
     choose(panel, chosen(MANUSCRIPT));
 
-    const said = await within(panel).findByText(/TXT 预览的响应形状不对/);
+    const said = await within(panel).findByText(/稿子预览的响应形状不对/);
     expect(said).toBeInTheDocument();
     // `checked()` 拼的那句自带句号，这一层末尾还要补一个。
     expect(said.textContent).not.toContain("。。");
@@ -624,7 +624,7 @@ describe("判据五 · 回包里没有正文", () => {
     }
     /*
       **断的是那棵树真的在**，不是「没报错」：守卫一旦又要求 `text`，这一份就过不了闸，
-      屏幕上剩的是「TXT 预览的响应形状不对。」——章名、那行总账全都不在。
+      屏幕上剩的是「稿子预览的响应形状不对。」——章名、那行总账全都不在。
     */
     expect(within(panel).getByText("第一章 起夜")).toBeInTheDocument();
     expect(within(panel).getByText("第二章 再起")).toBeInTheDocument();

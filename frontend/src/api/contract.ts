@@ -8,7 +8,7 @@ import type {
   TimeNode,
   Work,
 } from "../types";
-import type { operations } from "./schema";
+import type { components, operations } from "./schema";
 import type {
   BeatCreateBody,
   BeatOrderBody,
@@ -25,6 +25,7 @@ import type {
   ChapterPatchBody,
   ChapterTextBody,
   ManuscriptDraft,
+  ManuscriptExtracted,
   MaterialCreateBody,
   MaterialPatch,
   PlanNodeCreateBody,
@@ -454,3 +455,9 @@ type _DraftFilenameFitsThePreviewWire = Assert<
 type _DraftFilenameFitsTheImportWire = Assert<
   Same<ManuscriptDraft["filename"], NonNullable<ManuscriptImportWire["filename"]>>
 >;
+
+/*
+ * Word 读成字那一条的回包（`extractManuscript`）：手写的 `ManuscriptExtracted` 和后端的 `WordExtractResponse` 逐格一样。后端哪天改了
+ * 一格（比如 `format` 多一种），重新生成 `schema.ts` 之后这里当场编不过——不然前端那道验型会把新的一种判成「形状不对」。
+ */
+type _ExtractedIsTheWire = Assert<Same<ManuscriptExtracted, components["schemas"]["WordExtractResponse"]>>;
