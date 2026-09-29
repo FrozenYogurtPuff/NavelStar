@@ -150,7 +150,13 @@ def test_a_second_launch_only_opens_the_page_again(tmp_path: Path, monkeypatch: 
             return real_start(app)
 
         monkeypatch.setattr(launcher, "start_service", counting_start)
-        assert launcher.run(home) == 0
+        # 第二次也放进线程：要是它又起了一个服务，就会常驻不返回——等 10 秒判红，别把测试挂死。
+        second_result: dict[str, int] = {}
+        second = threading.Thread(target=lambda: second_result.setdefault("code", launcher.run(home)), daemon=True)
+        second.start()
+        second.join(10)
+        assert not second.is_alive(), "第二次启动又常驻了一个服务"
+        assert second_result == {"code": 0}
         assert started == []
         assert opened == [record["url"]]
         assert _running(home) == record
