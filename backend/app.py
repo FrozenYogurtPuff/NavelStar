@@ -49,21 +49,29 @@ from .change_set import ChangeApplicationError, ChangeStatus, PayloadNotEditable
 from .collab import InvalidCollaborationHistoryError, load_thread
 from .history import (
     SERVER_LABEL_SOURCES,
+    HistoryConstraintError,
     HistorySource,
     InvalidSnapshotError,
     RequestableHistorySource,
+    SummaryStatus,
     before_apply,
     before_import,
     before_restore,
     before_revert,
+    compare_entry,
+    compare_versions,
     create_version,
+    current_summary,
+    delete_version,
     ensure_session_snapshot,
     get_chapter_history,
     list_chapter_history,
-    list_versions,
+    list_history,
+    rename_version,
     restore_impact,
     restore_version,
 )
+from .history_compare import HistoryField, HistoryKind
 from .manuscript import (
     DuplicateIdError,
     chapter_delete_impact,
@@ -130,6 +138,7 @@ from .plan_request_models import (
 from .response_models import (
     BeatDeletionResponse,
     BeatStructureChange,
+    BeatTextRange,
     CardExistenceImpact,
     CascadeDeletionResponse,
     ChangeItemView,
@@ -534,6 +543,163 @@ class HistoryVersion(ResponseModel):
     source: HistorySource
 
 
+class HistoryKindCount(ResponseModel):
+    """一类里新增 / 删掉 / 改了各几条。"""
+
+    kind: HistoryKind
+    added: int
+    deleted: int
+    changed: int
+
+
+class HistorySummary(ResponseModel):
+    """一份相比 `baseId` 那一份改了什么（`GET /history` 每一行、「当前」那一行）。
+
+    `status`：`ok` 比出来了；`first` 下面没有更早的了（`baseId` 为空）；`base-missing` 下面那一份（`baseId`）的文件没了 / 读不了；
+    `missing` 这一份自己的文件没了 / 读不了。后三种 `counts` 为空、字数为 0。`counts` 只列有变化的那几类，先后同清单；
+    `plus` / `minus` 是正文（`chapter` 那一类）逐字对照里加的、删的字数合计；`chapterIds` 是 `chapter` 那一类的每一条（「本章」筛选用）。
+    """
+
+    status: SummaryStatus
+    base_id: str | None
+    counts: list[HistoryKindCount]
+    plus: int
+    minus: int
+    chapter_ids: list[str]
+
+
+class HistoryListEntry(HistoryVersion):
+    summary: HistorySummary
+
+
+class HistoryCurrent(ResponseModel):
+    """「当前」：现在的书相比最近一份（`latestId`）。一份都没存过时 `latestId` 为空、摘要 `first`。"""
+
+    latest_id: str | None
+    identical: bool
+    summary: HistorySummary
+
+
+class HistoryChange(ResponseModel):
+    """清单里的一条。`fields` 是改了的那几格（`changed` 才有；`location` = 位置：换了卷 / 文件夹 / 父节点 / 章；
+    `order` = 同一组里的先后被挪过）。`plus` / `minus` 只有正文（`chapter`）有：逐字对照里加的、删的字数，新增整章 = 全文字数。
+    `number` 只有 `chapter` / `chapterOutline` 有：这一章在它那一边的书里是第几章。"""
+
+    kind: HistoryKind
+    id: str
+    name: str
+    number: int | None
+    change: Literal["added", "deleted", "changed"]
+    fields: list[HistoryField]
+    plus: int | None
+    minus: int | None
+
+
+class HistoryComparison(ResponseModel):
+    """`from` → `to` 的逐条清单。**方向：`added` 是 `to` 有、`from` 没有的；`deleted` 反过来。**"""
+
+    from_: str
+    to: str
+    changes: list[HistoryChange]
+    counts: list[HistoryKindCount]
+    plus: int
+    minus: int
+    chapter_ids: list[str]
+
+
+class HistoryDiffPart(ResponseModel):
+    """和前端 `diff.ts` 的 `DiffPart` 同形。"""
+
+    text: str
+    kind: Literal["same", "added", "removed"]
+
+
+class HistorySpanEnd(ResponseModel):
+    chapter_id: str | None
+    chapter_name: str | None
+    chapter_number: int | None
+    beat_id: str | None
+    beat_name: str | None
+
+
+class HistorySpan(ResponseModel):
+    """计划节点的一条正文引用：从哪一章（哪一拍）到哪一章（哪一拍），名字按它那一边的书翻好。"""
+
+    from_: HistorySpanEnd
+    to: HistorySpanEnd
+    time_point_id: str | None
+    time_point_name: str | None
+
+
+class HistoryAddressForm(ResponseModel):
+    """设定卡的一条称谓：谁（`speaker`）叫谁（`addressee`）什么。id 为空 = 任何人；名字按它那一边的书翻好。"""
+
+    speaker_id: str | None
+    speaker_name: str | None
+    addressee_id: str | None
+    addressee_name: str | None
+    form: str
+    note: str
+
+
+class HistoryFieldValue(ResponseModel):
+    """一格在一边的值。按格子的种类只填一两样，其余为空：
+
+    - 文字格（名字、正文、纲、描述、颜色、类型……）：`text`；
+    - 指着别处的（`location`、`timePointId`、`existsFrom` / `existsUntil`、`aId` / `bId`）：`ref` 是 id，`text` 是它的名字；
+    - 是 / 否（`enabled`、`directed`）：`flag`；别名（`aliases`）：`items`；称谓（`addressForms`）：`forms`；
+    - `order`：`number`，同一组里第几个（从 1 数）；
+    - 节拍的 `range`：`range`（UTF-16 偏移，同存的），`text` 是它圈住的那一段正文；
+    - `textRefs`：`spans`。
+    """
+
+    text: str | None
+    ref: str | None
+    flag: bool | None
+    items: list[str] | None
+    number: int | None
+    range: BeatTextRange | None
+    spans: list[HistorySpan] | None
+    forms: list[HistoryAddressForm] | None
+
+
+class HistoryFieldDetail(ResponseModel):
+    """一格的前后。`before` / `after` 为空 = 这一边没有这一条。`long` 的格子另给逐字对照和它加、删的字数（同一个函数出的）。
+    设定卡 / 关系卡随时间点变的描述一个时间点一格（`field` 是 `snapshots`，`timePointId` / `timePointName` 说是哪个时间点）。"""
+
+    field: HistoryField
+    time_point_id: str | None
+    time_point_name: str | None
+    changed: bool
+    long: bool
+    before: HistoryFieldValue | None
+    after: HistoryFieldValue | None
+    diff: list[HistoryDiffPart] | None
+    plus: int | None
+    minus: int | None
+
+
+class HistoryChangeDetail(ResponseModel):
+    """一条在 `from` / `to` 两边的内容（方向同 `HistoryComparison`）。`change` 多一种 `unchanged`：这一条两边一样。"""
+
+    from_: str
+    to: str
+    kind: HistoryKind
+    id: str
+    name: str
+    number: int | None
+    change: Literal["added", "deleted", "changed", "unchanged"]
+    fields: list[HistoryFieldDetail]
+
+
+class HistoryRename(StrictRequest):
+    label: str = Field(min_length=1)
+
+
+class HistoryDeletion(ResponseModel):
+    deleted: str
+
+
 class HistoryRestoreImpact(ResponseModel):
     package_title: str
     created_at: str
@@ -862,6 +1028,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return JSONResponse(status_code=404, content={"error": "not_found", "detail": str(exc)})
 
     @app.exception_handler(TimeNodeConstraintError)
+    @app.exception_handler(HistoryConstraintError)
     @app.exception_handler(PlanConstraintError)
     @app.exception_handler(MaterialConstraintError)
     @app.exception_handler(NoteConstraintError)
@@ -1254,11 +1421,41 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
             raise HTTPException(status_code=404, detail="thread not found")
         return thread
 
-    @app.get("/history", response_model=list[HistoryVersion], responses={200: {"model": list[HistoryVersion]}})
+    @app.get("/history", response_model=list[HistoryListEntry], responses={200: {"model": list[HistoryListEntry]}})
     def get_history(
         package: Annotated[str | None, Query(description="Path to a .navelstar package")] = None,
-    ) -> list[dict[str, str]]:
-        return list_versions(selected_package(package))
+    ) -> list[dict[str, Any]]:
+        return list_history(selected_package(package))
+
+    @app.get("/history/current", response_model=None, responses={200: {"model": HistoryCurrent}})
+    def get_history_current(package: str | None = None) -> dict[str, Any]:
+        return current_summary(selected_package(package))
+
+    @app.get("/history/compare", response_model=None, responses={200: {"model": HistoryComparison}})
+    def get_history_compare(
+        from_: Annotated[str, Query(alias="from", description="一份的 id，或 current（现在的书）")],
+        to: Annotated[str, Query(description="一份的 id，或 current。added = to 有、from 没有")],
+        package: str | None = None,
+    ) -> dict[str, Any]:
+        return compare_versions(selected_package(package), from_, to)
+
+    @app.get("/history/compare/entry", response_model=None, responses={200: {"model": HistoryChangeDetail}})
+    def get_history_compare_entry(
+        from_: Annotated[str, Query(alias="from", description="一份的 id，或 current")],
+        to: Annotated[str, Query(description="一份的 id，或 current")],
+        kind: HistoryKind,
+        entry_id: Annotated[str, Query(alias="id")],
+        package: str | None = None,
+    ) -> dict[str, Any]:
+        return compare_entry(selected_package(package), from_, to, kind, entry_id)
+
+    @app.patch("/history/{version_id}", response_model=None, responses={200: {"model": HistoryVersion}})
+    def patch_history(version_id: str, body: HistoryRename, package: str | None = None) -> dict[str, str]:
+        return rename_version(selected_package(package), version_id, body.label)
+
+    @app.delete("/history/{version_id}", response_model=None, responses={200: {"model": HistoryDeletion}})
+    def delete_history(version_id: str, package: str | None = None) -> dict[str, str]:
+        return delete_version(selected_package(package), version_id)
 
     @app.get(
         "/history/{version_id}/restore-impact",

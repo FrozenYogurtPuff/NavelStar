@@ -220,7 +220,16 @@ def test_write_responses_describe_contract_shapes(
         ("patch", "/change-items/{item_id}/payload"): (
             "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}
         ),
-        ("get", "/history"):  ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
+        ("get", "/history"):  ("HistoryListEntry", {"id", "createdAt", "label", "packageTitle", "source", "summary"}),
+        ("get", "/history/current"): ("HistoryCurrent", {"latestId", "identical", "summary"}),
+        ("get", "/history/compare"): (
+            "HistoryComparison", {"from", "to", "changes", "counts", "plus", "minus", "chapterIds"}
+        ),
+        ("get", "/history/compare/entry"): (
+            "HistoryChangeDetail", {"from", "to", "kind", "id", "name", "number", "change", "fields"}
+        ),
+        ("patch", "/history/{version_id}"): ("HistoryVersion", {"id", "createdAt", "label", "packageTitle", "source"}),
+        ("delete", "/history/{version_id}"): ("HistoryDeletion", {"deleted"}),
         ("get", "/chapters/{chapter_id}/history"): (
             "ChapterHistoryEntry", {"versionId", "createdAt", "label", "source", "presence", "title", "length", "readable"}
         ),

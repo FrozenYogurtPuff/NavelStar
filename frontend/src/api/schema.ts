@@ -448,6 +448,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/history/current": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get History Current */
+        get: operations["get_history_current_history_current_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/compare": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get History Compare */
+        get: operations["get_history_compare_history_compare_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/compare/entry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get History Compare Entry */
+        get: operations["get_history_compare_entry_history_compare_entry_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/history/{version_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete History */
+        delete: operations["delete_history_history__version_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch History */
+        patch: operations["patch_history_history__version_id__patch"];
+        trace?: never;
+    };
     "/history/{version_id}/restore-impact": {
         parameters: {
             query?: never;
@@ -2333,6 +2402,102 @@ export interface components {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
+        /**
+         * HistoryAddressForm
+         * @description 设定卡的一条称谓：谁（`speaker`）叫谁（`addressee`）什么。id 为空 = 任何人；名字按它那一边的书翻好。
+         */
+        HistoryAddressForm: {
+            /** Speakerid */
+            speakerId: string | null;
+            /** Speakername */
+            speakerName: string | null;
+            /** Addresseeid */
+            addresseeId: string | null;
+            /** Addresseename */
+            addresseeName: string | null;
+            /** Form */
+            form: string;
+            /** Note */
+            note: string;
+        };
+        /**
+         * HistoryChange
+         * @description 清单里的一条。`fields` 是改了的那几格（`changed` 才有；`location` = 位置：换了卷 / 文件夹 / 父节点 / 章；
+         *     `order` = 同一组里的先后被挪过）。`plus` / `minus` 只有正文（`chapter`）有：逐字对照里加的、删的字数，新增整章 = 全文字数。
+         *     `number` 只有 `chapter` / `chapterOutline` 有：这一章在它那一边的书里是第几章。
+         */
+        HistoryChange: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "material" | "note" | "noteFolder" | "writingRule";
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Number */
+            number: number | null;
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "added" | "deleted" | "changed";
+            /** Fields */
+            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "aliases" | "addressForms" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order")[];
+            /** Plus */
+            plus: number | null;
+            /** Minus */
+            minus: number | null;
+        };
+        /**
+         * HistoryChangeDetail
+         * @description 一条在 `from` / `to` 两边的内容（方向同 `HistoryComparison`）。`change` 多一种 `unchanged`：这一条两边一样。
+         */
+        HistoryChangeDetail: {
+            /** From */
+            from: string;
+            /** To */
+            to: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "material" | "note" | "noteFolder" | "writingRule";
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Number */
+            number: number | null;
+            /**
+             * Change
+             * @enum {string}
+             */
+            change: "added" | "deleted" | "changed" | "unchanged";
+            /** Fields */
+            fields: components["schemas"]["HistoryFieldDetail"][];
+        };
+        /**
+         * HistoryComparison
+         * @description `from` → `to` 的逐条清单。**方向：`added` 是 `to` 有、`from` 没有的；`deleted` 反过来。**
+         */
+        HistoryComparison: {
+            /** From */
+            from: string;
+            /** To */
+            to: string;
+            /** Changes */
+            changes: components["schemas"]["HistoryChange"][];
+            /** Counts */
+            counts: components["schemas"]["HistoryKindCount"][];
+            /** Plus */
+            plus: number;
+            /** Minus */
+            minus: number;
+            /** Chapterids */
+            chapterIds: string[];
+        };
         /** HistoryCreate */
         HistoryCreate: {
             /** Label */
@@ -2343,6 +2508,130 @@ export interface components {
              * @enum {string}
              */
             source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
+        };
+        /**
+         * HistoryCurrent
+         * @description 「当前」：现在的书相比最近一份（`latestId`）。一份都没存过时 `latestId` 为空、摘要 `first`。
+         */
+        HistoryCurrent: {
+            /** Latestid */
+            latestId: string | null;
+            /** Identical */
+            identical: boolean;
+            summary: components["schemas"]["HistorySummary"];
+        };
+        /** HistoryDeletion */
+        HistoryDeletion: {
+            /** Deleted */
+            deleted: string;
+        };
+        /**
+         * HistoryDiffPart
+         * @description 和前端 `diff.ts` 的 `DiffPart` 同形。
+         */
+        HistoryDiffPart: {
+            /** Text */
+            text: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "same" | "added" | "removed";
+        };
+        /**
+         * HistoryFieldDetail
+         * @description 一格的前后。`before` / `after` 为空 = 这一边没有这一条。`long` 的格子另给逐字对照和它加、删的字数（同一个函数出的）。
+         *     设定卡 / 关系卡随时间点变的描述一个时间点一格（`field` 是 `snapshots`，`timePointId` / `timePointName` 说是哪个时间点）。
+         */
+        HistoryFieldDetail: {
+            /**
+             * Field
+             * @enum {string}
+             */
+            field: "title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "aliases" | "addressForms" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order";
+            /** Timepointid */
+            timePointId: string | null;
+            /** Timepointname */
+            timePointName: string | null;
+            /** Changed */
+            changed: boolean;
+            /** Long */
+            long: boolean;
+            before: components["schemas"]["HistoryFieldValue"] | null;
+            after: components["schemas"]["HistoryFieldValue"] | null;
+            /** Diff */
+            diff: components["schemas"]["HistoryDiffPart"][] | null;
+            /** Plus */
+            plus: number | null;
+            /** Minus */
+            minus: number | null;
+        };
+        /**
+         * HistoryFieldValue
+         * @description 一格在一边的值。按格子的种类只填一两样，其余为空：
+         *
+         *     - 文字格（名字、正文、纲、描述、颜色、类型……）：`text`；
+         *     - 指着别处的（`location`、`timePointId`、`existsFrom` / `existsUntil`、`aId` / `bId`）：`ref` 是 id，`text` 是它的名字；
+         *     - 是 / 否（`enabled`、`directed`）：`flag`；别名（`aliases`）：`items`；称谓（`addressForms`）：`forms`；
+         *     - `order`：`number`，同一组里第几个（从 1 数）；
+         *     - 节拍的 `range`：`range`（UTF-16 偏移，同存的），`text` 是它圈住的那一段正文；
+         *     - `textRefs`：`spans`。
+         */
+        HistoryFieldValue: {
+            /** Text */
+            text: string | null;
+            /** Ref */
+            ref: string | null;
+            /** Flag */
+            flag: boolean | null;
+            /** Items */
+            items: string[] | null;
+            /** Number */
+            number: number | null;
+            range: components["schemas"]["BeatTextRange"] | null;
+            /** Spans */
+            spans: components["schemas"]["HistorySpan"][] | null;
+            /** Forms */
+            forms: components["schemas"]["HistoryAddressForm"][] | null;
+        };
+        /**
+         * HistoryKindCount
+         * @description 一类里新增 / 删掉 / 改了各几条。
+         */
+        HistoryKindCount: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "material" | "note" | "noteFolder" | "writingRule";
+            /** Added */
+            added: number;
+            /** Deleted */
+            deleted: number;
+            /** Changed */
+            changed: number;
+        };
+        /** HistoryListEntry */
+        HistoryListEntry: {
+            /** Id */
+            id: string;
+            /** Createdat */
+            createdAt: string;
+            /** Label */
+            label: string;
+            /** Packagetitle */
+            packageTitle: string;
+            /**
+             * Source
+             * @enum {string}
+             */
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-delete";
+            summary: components["schemas"]["HistorySummary"];
+        };
+        /** HistoryRename */
+        HistoryRename: {
+            /** Label */
+            label: string;
         };
         /** HistoryRestoreImpact */
         HistoryRestoreImpact: {
@@ -2361,6 +2650,56 @@ export interface components {
             beforeRestoreId: string;
             /** Packagetitle */
             packageTitle: string;
+        };
+        /**
+         * HistorySpan
+         * @description 计划节点的一条正文引用：从哪一章（哪一拍）到哪一章（哪一拍），名字按它那一边的书翻好。
+         */
+        HistorySpan: {
+            from: components["schemas"]["HistorySpanEnd"];
+            to: components["schemas"]["HistorySpanEnd"];
+            /** Timepointid */
+            timePointId: string | null;
+            /** Timepointname */
+            timePointName: string | null;
+        };
+        /** HistorySpanEnd */
+        HistorySpanEnd: {
+            /** Chapterid */
+            chapterId: string | null;
+            /** Chaptername */
+            chapterName: string | null;
+            /** Chapternumber */
+            chapterNumber: number | null;
+            /** Beatid */
+            beatId: string | null;
+            /** Beatname */
+            beatName: string | null;
+        };
+        /**
+         * HistorySummary
+         * @description 一份相比 `baseId` 那一份改了什么（`GET /history` 每一行、「当前」那一行）。
+         *
+         *     `status`：`ok` 比出来了；`first` 下面没有更早的了（`baseId` 为空）；`base-missing` 下面那一份（`baseId`）的文件没了 / 读不了；
+         *     `missing` 这一份自己的文件没了 / 读不了。后三种 `counts` 为空、字数为 0。`counts` 只列有变化的那几类，先后同清单；
+         *     `plus` / `minus` 是正文（`chapter` 那一类）逐字对照里加的、删的字数合计；`chapterIds` 是 `chapter` 那一类的每一条（「本章」筛选用）。
+         */
+        HistorySummary: {
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ok" | "first" | "base-missing" | "missing";
+            /** Baseid */
+            baseId: string | null;
+            /** Counts */
+            counts: components["schemas"]["HistoryKindCount"][];
+            /** Plus */
+            plus: number;
+            /** Minus */
+            minus: number;
+            /** Chapterids */
+            chapterIds: string[];
         };
         /** HistoryVersion */
         HistoryVersion: {
@@ -4367,7 +4706,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["HistoryVersion"][];
+                    "application/json": components["schemas"]["HistoryListEntry"][];
                 };
             };
             /** @description Validation Error */
@@ -4393,6 +4732,179 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["HistoryCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryVersion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_current_history_current_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryCurrent"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_compare_history_compare_get: {
+        parameters: {
+            query: {
+                /** @description 一份的 id，或 current（现在的书） */
+                from: string;
+                /** @description 一份的 id，或 current。added = to 有、from 没有 */
+                to: string;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryComparison"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_history_compare_entry_history_compare_entry_get: {
+        parameters: {
+            query: {
+                /** @description 一份的 id，或 current */
+                from: string;
+                /** @description 一份的 id，或 current */
+                to: string;
+                kind: "work" | "chapter" | "volume" | "chapterOutline" | "beat" | "storyLine" | "planNode" | "timeNode" | "concept" | "relation" | "material" | "note" | "noteFolder" | "writingRule";
+                id: string;
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryChangeDetail"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_history_history__version_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HistoryDeletion"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_history_history__version_id__patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                version_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HistoryRename"];
             };
         };
         responses: {

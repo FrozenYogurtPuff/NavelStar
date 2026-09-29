@@ -6,6 +6,7 @@ mechanism.  The history index is deliberately outside every work snapshot.
 """
 from __future__ import annotations
 
+import json
 import logging
 import secrets
 import shutil
@@ -15,6 +16,17 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, get_args
 
+from .history_compare import (
+    CURRENT,
+    BookState,
+    HistoryKind,
+    SnapshotUnavailable,
+    compare_states,
+    entry_detail,
+    load_current_state,
+    load_snapshot_state,
+    summarize,
+)
 from .storage import DERIVED_DIRNAME, NotFoundError, PackageError, closed_after, package_db_path
 from .text_metrics import manuscript_character_count
 
@@ -38,6 +50,10 @@ class HistoryError(PackageError):
 
 class InvalidSnapshotError(HistoryError):
     """A history file is not a usable work database."""
+
+
+class HistoryConstraintError(HistoryError):
+    """改名、删除只收作者手动存下的那几份；名字不能是空的（422）。"""
 
 
 def _history_dir(package: str | Path) -> Path:
@@ -93,8 +109,26 @@ def _index(package: str | Path) -> sqlite3.Connection:
     if "package_title" not in columns:
         conn.execute("ALTER TABLE version ADD COLUMN package_title TEXT NOT NULL DEFAULT ''")
     _migrate_source_check(conn)
+    _add_summary_columns(conn)
     conn.commit()
     return conn
+
+
+def _add_summary_columns(conn: sqlite3.Connection) -> None:
+    """摘要缓存的两格（`list_history`）：**只加不改**，旧代码照样读这张表（它的 SELECT / INSERT 都点名列）。
+
+    放在 `_migrate_source_check` 之后：那一步重建表时只搬原来那五格，缓存跟着丢掉，这里再补回空的两格，下回列出来重算。
+    """
+    columns = {row[1] for row in conn.execute("PRAGMA table_info(version)")}
+    for column in ("summary_json", "summary_base_id"):
+        if column in columns:
+            continue
+        try:
+            conn.execute(f"ALTER TABLE version ADD COLUMN {column} TEXT")
+        except sqlite3.OperationalError as exc:
+            # 两个请求同时第一次打开这张旧表：后到的那一个撞上「列已经有了」，照常往下走。
+            if "duplicate column" not in str(exc):
+                raise
 
 
 def _timestamp(value: datetime | None = None) -> datetime:
@@ -242,6 +276,229 @@ def list_versions(package: str | Path) -> list[dict[str, str]]:
         ]
     finally:
         conn.close()
+
+
+# ---------------------------------------------------------------------------
+# 每一份「改了什么」（H1：`docs/history-redesign.md` 第 5 节，以 CONTROL 09-30 的单子为准）
+# ---------------------------------------------------------------------------
+
+SummaryStatus = Literal["ok", "first", "base-missing", "missing"]
+# 存进索引的摘要带着这个号；比法或形状改了就加一，旧的那些下回列出来自己重算。
+_SUMMARY_FORMAT = 1
+# 只记这两种：比得出来的（ok）、下面本来就没有更早的（first）。读不了的（base-missing / missing）下回再试——文件可能被同步工具放回来。
+_CACHED_STATUSES = frozenset({"ok", "first"})
+
+
+def _summary(status: SummaryStatus, base_id: str | None, changes: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    return {"status": status, "baseId": base_id, **summarize(changes or [])}
+
+
+def _ordered_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
+    """列表的先后：新的在前；同一刻存的两份按 id（id 开头就是存的时刻，后面是随机数）——「紧挨在下面的那一份」得每次都是同一份。"""
+    return list(
+        conn.execute(
+            "SELECT id, created_at, label, package_title, source, summary_json, summary_base_id "
+            "FROM version ORDER BY created_at DESC, id DESC"
+        )
+    )
+
+
+def _cached_summary(stored: str | None, stored_base: str | None, base_id: str | None) -> dict[str, Any] | None:
+    """索引里记下的摘要还能不能用：**记下时比的那一份就是现在紧挨在下面的那一份**才用，否则（被清理规则清掉、被作者删掉）重算。"""
+    if stored is None or stored_base != base_id:
+        return None
+    try:
+        payload = json.loads(stored)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict) or payload.get("v") != _SUMMARY_FORMAT:
+        return None
+    summary = payload.get("summary")
+    if not isinstance(summary, dict) or summary.get("baseId") != base_id:
+        return None
+    return summary
+
+
+def _compute_summary(history: Path, version_id: str, base_id: str | None) -> dict[str, Any]:
+    """一份存档相比 `base_id` 那一份改了什么。只读两份存档（只读打开，文件不在不会建出空库），不碰书。
+
+    - 下面没有更早的了：`first`；
+    - 这一份自己的文件没了 / 读不了：`missing`（还原它也会 404，界面该这么说）；
+    - 下面那一份的文件没了 / 读不了：`base-missing`——不报错，整张列表照常出来。
+    """
+    own = history / f"{version_id}.sqlite3"
+    if base_id is None:
+        return _summary("first" if own.is_file() else "missing", None)
+    try:
+        after = load_snapshot_state(own)
+    except SnapshotUnavailable:
+        return _summary("missing", base_id)
+    try:
+        before = load_snapshot_state(history / f"{base_id}.sqlite3")
+    except SnapshotUnavailable:
+        return _summary("base-missing", base_id)
+    return _summary("ok", base_id, compare_states(before, after))
+
+
+def _store_summaries(package: str | Path, fresh: list[tuple[str, str | None, str]]) -> None:
+    """算好的摘要存回索引。存不进去（索引被锁、盘只读）只少一次缓存，列表照样回，下回再算。"""
+    try:
+        conn = _index(package)
+        try:
+            conn.executemany("UPDATE version SET summary_json = ?, summary_base_id = ? WHERE id = ?", fresh)
+            conn.commit()
+        finally:
+            conn.close()
+    except (sqlite3.Error, OSError) as exc:
+        _LOG.warning("history summary cache not stored: reason=%s", type(exc).__name__)
+
+
+def list_history(package: str | Path) -> list[dict[str, Any]]:
+    """`GET /history`：一行一份，新的在前；每一行多一格 `summary`——相比**列表里紧挨在它下面（更早）的那一份**改了什么。
+
+    **什么时候算**：第一次被列出来的时候算，算好存进索引（`summary_json`），连同「跟哪一份比的」（`summary_base_id`）。下回列出来，
+    紧挨在下面的还是记下的那一份就直接用；换了（清理规则清掉了中间那一份、作者删了一份手动的）就重算、存回去。建存档那一刻不算——
+    当天第一次改动前、采纳前那几份都在写入的路上。老存档第一次列出来时走的也是这一条路。
+    """
+    conn = _index(package)
+    try:
+        rows = _ordered_rows(conn)
+    finally:
+        conn.close()
+    history = _history_dir(package)
+    listed: list[dict[str, Any]] = []
+    fresh: list[tuple[str, str | None, str]] = []
+    for index, row in enumerate(rows):
+        version_id = str(row["id"])
+        base_id = str(rows[index + 1]["id"]) if index + 1 < len(rows) else None
+        summary = _cached_summary(row["summary_json"], row["summary_base_id"], base_id)
+        if summary is None:
+            summary = _compute_summary(history, version_id, base_id)
+            if summary["status"] in _CACHED_STATUSES:
+                stored = json.dumps({"v": _SUMMARY_FORMAT, "summary": summary}, ensure_ascii=False)
+                fresh.append((stored, base_id, version_id))
+        listed.append(
+            {
+                "id": version_id,
+                "createdAt": row["created_at"],
+                "label": row["label"],
+                "packageTitle": row["package_title"],
+                "source": row["source"],
+                "summary": summary,
+            }
+        )
+    if fresh:
+        _store_summaries(package, fresh)
+    return listed
+
+
+def current_summary(package: str | Path) -> dict[str, Any]:
+    """「当前」那一行：现在的书相比最近一份改了什么（同一个比法，每次现算，不存）。
+
+    - `identical`：和最近一份一模一样（作者看得见的每一类都没变；修订号这类记账的格子不算）；
+    - 一份都没存过：`latestId` 为空、`identical` 为假、摘要是 `first`——没有可比的，也就说不上「一样」；
+    - 最近那一份的文件读不了：摘要是 `base-missing`、`identical` 为假（说不准，按钮就别灰）。
+    """
+    conn = _index(package)
+    try:
+        rows = _ordered_rows(conn)
+    finally:
+        conn.close()
+    if not rows:
+        return {"latestId": None, "identical": False, "summary": _summary("first", None)}
+    latest = str(rows[0]["id"])
+    try:
+        before = load_snapshot_state(_history_dir(package) / f"{latest}.sqlite3")
+    except SnapshotUnavailable:
+        return {"latestId": latest, "identical": False, "summary": _summary("base-missing", latest)}
+    changes = compare_states(before, load_current_state(package))
+    return {"latestId": latest, "identical": not changes, "summary": _summary("ok", latest, changes)}
+
+
+def _state(package: str | Path, ref: str) -> BookState:
+    """`current` 是现在的书；别的必须是索引里的一份（不在索引里 404，文件没了 404，读不了 422）。"""
+    if ref == CURRENT:
+        return load_current_state(package)
+    conn = _index(package)
+    try:
+        row = conn.execute("SELECT id FROM version WHERE id = ?", (ref,)).fetchone()
+    finally:
+        conn.close()
+    if row is None:
+        raise NotFoundError(f"history version does not exist: {ref}")
+    try:
+        return load_snapshot_state(_history_dir(package) / f"{ref}.sqlite3")
+    except SnapshotUnavailable as exc:
+        if exc.missing:
+            raise NotFoundError(f"history snapshot is missing: {ref}") from exc
+        raise InvalidSnapshotError(f"history snapshot is unreadable: {ref}") from exc
+
+
+def compare_versions(package: str | Path, from_ref: str, to_ref: str) -> dict[str, Any]:
+    """任意两份（各是一份存档的 id 或 `current`）之间的逐条清单。**方向**：`added` 是 `to` 有、`from` 没有的。
+
+    H2 用它画三样：「这一份相比上一份」（from = 摘要里的 `baseId`，to = 这一份）、「当前」的详情（from = 最近一份，to =
+    `current`）、「还原到这一份会改掉什么」（from = `current`，to = 这一份）。
+    """
+    changes = compare_states(_state(package, from_ref), _state(package, to_ref))
+    return {"from": from_ref, "to": to_ref, "changes": changes, **summarize(changes)}
+
+
+def compare_entry(package: str | Path, from_ref: str, to_ref: str, kind: HistoryKind, entry_id: str) -> dict[str, Any]:
+    """一条在 `from` / `to` 两边的内容（这一边没有这一条就是 null）+ 长文字格的逐字对照。两边都没有这一条：404。"""
+    detail = entry_detail(_state(package, from_ref), _state(package, to_ref), kind, entry_id)
+    return {"from": from_ref, "to": to_ref, **detail}
+
+
+def _manual_row(conn: sqlite3.Connection, version_id: str) -> sqlite3.Row:
+    row = conn.execute(
+        "SELECT id, created_at, label, package_title, source FROM version WHERE id = ?", (version_id,)
+    ).fetchone()
+    if row is None:
+        raise NotFoundError(f"history version does not exist: {version_id}")
+    if row["source"] != "manual":
+        raise HistoryConstraintError("only manually saved history versions can be renamed or deleted")
+    return row
+
+
+def rename_version(package: str | Path, version_id: str, label: str) -> dict[str, str]:
+    """给手动存下的那一份改名。自动的（名字是存的原因，后端定的）422；空名字 422。不动快照、不动摘要。"""
+    if not label.strip():
+        raise HistoryConstraintError("manual history label is required")
+    conn = _index(package)
+    try:
+        row = _manual_row(conn, version_id)
+        conn.execute("UPDATE version SET label = ? WHERE id = ?", (label, version_id))
+        conn.commit()
+    finally:
+        conn.close()
+    return {
+        "id": str(row["id"]),
+        "createdAt": str(row["created_at"]),
+        "label": label,
+        "packageTitle": str(row["package_title"]),
+        "source": str(row["source"]),
+    }
+
+
+def delete_version(package: str | Path, version_id: str) -> dict[str, str]:
+    """删掉手动存下的那一份，连快照文件。自动的归清理规则管（422）。
+
+    先删索引那一行再删文件，同 `_cleanup`：中途断了只剩一个没人指着的文件；反过来会留下一行指着没有的文件。它上面那一份的摘要比的
+    正是它，下回列出来时「紧挨在下面的那一份」换了，照 `list_history` 的规矩重算。
+    """
+    conn = _index(package)
+    try:
+        _manual_row(conn, version_id)
+        conn.execute("DELETE FROM version WHERE id = ?", (version_id,))
+        conn.commit()
+    finally:
+        conn.close()
+    try:
+        (_history_dir(package) / f"{version_id}.sqlite3").unlink(missing_ok=True)
+    except OSError as exc:
+        _LOG.warning("history snapshot delete skipped: id=%s reason=%s", version_id, type(exc).__name__)
+    return {"deleted": version_id}
 
 
 def _chapter_history_snapshot(

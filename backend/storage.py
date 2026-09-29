@@ -484,6 +484,14 @@ def _migrate(conn: sqlite3.Connection) -> None:
             conn.execute("UPDATE work SET schema_version=? WHERE id=1", (target,))
 
 
+def migrate_connection(conn: sqlite3.Connection) -> None:
+    """把一个已经打开的库升到当前表结构，和打开书时是同一套迁移。
+
+    只给历史版本读旧存档用（`history_compare.load_snapshot_state`）：存档先拷进内存再升，磁盘上的那一份一个字节不动。
+    """
+    _migrate(conn)
+
+
 @contextmanager
 def closed_after(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
     """像 ``with conn:`` 一样提交 / 回滚，然后关掉连接。
