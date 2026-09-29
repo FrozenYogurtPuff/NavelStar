@@ -1,3 +1,4 @@
+import { mkdir } from "node:fs/promises";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -16,6 +17,8 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/structure-edits");
+/** 拖章进「未分卷」那一条的截图，和浮窗层级那几张放在一起（同一单，CONTROL 09-30）。 */
+const LOOSE_SHOTS = resolve(HERE, "../../.tmp/float-layers");
 
 test.afterAll(async () => {
   await disposeAllWorlds();
@@ -245,4 +248,76 @@ test("贴着树的下沿按住不动，树自己往下滚，滚到的那一章�
       ["c8", "v2", 1],
       ["c2", "v2", 2],
     ]);
+});
+
+/*
+  拖章时临时露出来的「未分卷」落点（CONTROL 09-30）：书里的章全在卷里时侧栏没有「未分卷」那一组，从前拖不出卷。拖起来那一刻树的最下面
+  露一格虚线框，指上去亮，松手这一章进未分卷；不拖的时候不画。样例书正好是「章全在卷里」的那一种。
+*/
+test("章全在卷里：拖起来树的最下面露出「未分卷」那一格，指上去亮；松手这一章进未分卷——磁盘上它不在任何一卷里、号是最后一章，侧栏多出「未分卷」那一组", async ({
+  page,
+}) => {
+  await mkdir(LOOSE_SHOTS, { recursive: true });
+  const world = await startSampleWorld();
+  await openWrite(page, world);
+  const zone = page.locator("[data-loose-drop] [data-tree-tail]");
+  // 不拖的时候不画。
+  await expect(zone).toHaveCount(0);
+
+  const from = await center(handleOf(page, "青绫纸"));
+  await page.mouse.move(from.x, from.y);
+  await page.mouse.down();
+  await page.mouse.move(from.x + 8, from.y + 16, { steps: 4 });
+  await expect(zone).toBeVisible();
+  await expect(zone).toHaveText("拖到这里：移出卷，放进未分卷");
+  // 那一格在树的最下面：它下面没有别的组。
+  expect(await page.locator("[data-tree-group]").last().getAttribute("data-loose-drop")).toBe("");
+  // 这棵树装不下时先滚到底，让那一格露出来（这一条问的不是贴边自动滚，那一条在上面）。
+  const tree = page.locator("[data-tree-group]").first().locator("..");
+  await tree.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+  });
+  const zoneBox = await center(zone);
+  const treeBox = (await tree.boundingBox())!;
+  expect(zoneBox.y).toBeLessThan(treeBox.y + treeBox.height - 32);
+  // 指在那一格的右端：跟手的那一行在指针右上方，这样它落在栏外，截图里那句话不被它盖住。
+  const target = { x: zoneBox.box.x + zoneBox.box.width - 12, y: zoneBox.y };
+  await page.mouse.move(target.x, target.y, { steps: 14 });
+  await expect(zone).toHaveAttribute("data-lit", "");
+  await expect(zone).toHaveCSS("background-color", "rgb(243, 230, 210)");
+  await expect(page.locator("[data-drop-line]")).toHaveCount(0);
+  await page.screenshot({
+    path: resolve(LOOSE_SHOTS, "4-drag-into-unvolumed.png"),
+    clip: { x: 0, y: 60, width: 520, height: 840 },
+    animations: "disabled",
+  });
+
+  await page.mouse.up();
+  await expect(zone).toHaveCount(0);
+  await expect
+    .poll(() => places(world))
+    .toEqual([
+      ["c1", "v1", 0],
+      ["c2", "v1", 1],
+      ["c4", "v1", 2],
+      ["c5", "v1", 3],
+      ["c6", "v1", 4],
+      ["c7", "v2", 0],
+      ["c8", "v2", 1],
+      ["c3", null, 0],
+    ]);
+  expect(await sidebar(page)).toEqual([
+    ["卷一 · 青绫", ["1 入司", "2 名册", "3 南市", "4 火班", "5 对质"]],
+    ["卷二 · 未名", ["6 旧档重启", "7 认纸"]],
+    ["未分卷", ["8 青绫纸"]],
+  ]);
+  // 再拖一章：书里已经有「未分卷」那一组了，不再另画那一格。
+  const next = await center(handleOf(page, "名册"));
+  await page.mouse.move(next.x, next.y);
+  await page.mouse.down();
+  await page.mouse.move(next.x + 8, next.y + 16, { steps: 4 });
+  await expect(page.locator("[data-drag-ghost]")).toBeVisible();
+  await expect(zone).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await page.mouse.up();
 });

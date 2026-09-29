@@ -784,6 +784,18 @@ function StructureTree({
   }, [dropHead, foldedVolumes]);
   const draggingId = chapterDrag.drag?.chapterId ?? null;
   const dropLine = chapterDrag.drag?.target ?? null;
+  /**
+   * 拖章时临时露出来的「未分卷」落点（CONTROL 09-30）。书里的章全在卷里时侧栏没有「未分卷」那一组，拖章就拖不出卷（AI 的挪章可以）。
+   * 所以**正拖着、书里又没有「未分卷」那一组**时，在树的最下面露一格：样子照「＋ 添加章」那种虚线框，写「拖到这里：移出卷，放进未分卷」；
+   * 指上去亮，松手这一章进未分卷（未分卷总在最后，它的号跟着变成最后一章）。不拖的时候不画；书里本来有「未分卷」那一组就照旧落在那一组里，
+   * 不另画一格。
+   *
+   * 它就是一组（`data-tree-group`，`data-group-volume` 空串 = 未分卷），里面只有一行 `data-tree-tail`：`chapterDrag.ts` 的 `dropTargetAt`
+   * 照「一组末尾」认它，落点 `{ volumeId: null, beforeId: null }`，写走的还是上面那一条 `relocateChapter`。指着它时不画插入线——这一格自己
+   * 亮就是在说「落在这里」。
+   */
+  const looseDrop = draggingId !== null && !buckets.some((bucket) => bucket.volume === null);
+  const looseLit = looseDrop && dropLine !== null && dropLine.volumeId === null;
 
   return (
     /*
@@ -1582,8 +1594,25 @@ function StructureTree({
 
           2026-09-14 再挪一次：卷那一行的〔＋〕撤了，改成每一卷末尾一行「＋ 添加章」。
         */}
-        {/* 拖章：松手会插在哪儿（`chapterDrag.ts` 量的，从树的内容顶上算，跟着内容一起滚）。指针出了这棵树就没有这条线——松手不挪。 */}
-        {dropLine !== null && (
+        {/* 拖章时临时露出来的「未分卷」落点（见上面 `looseDrop`）。 */}
+        {looseDrop && (
+          <div data-tree-group={UNVOLUMED_TITLE} data-group-volume="" data-loose-drop="" className="mb-5">
+            <div
+              data-tree-tail=""
+              data-lit={looseLit ? "" : undefined}
+              className={`mt-1 flex w-full items-center gap-2 rounded-md border border-dashed px-2 py-1.5 text-[12px] transition ${
+                looseLit ? "border-[#c69745] bg-[#f3e6d2] text-[#6f5226] ring-1 ring-[#dcc49a]" : "border-[#cfc4b8] text-[#8d8277]"
+              }`}
+            >
+              {/* 和「＋ 添加章」那一行的字对齐：那一行字前面是一格「＋」。这一格不是「添加」，留空。 */}
+              <span aria-hidden="true" className="w-2.5 shrink-0" />
+              拖到这里：移出卷，放进未分卷
+            </div>
+          </div>
+        )}
+        {/* 拖章：松手会插在哪儿（`chapterDrag.ts` 量的，从树的内容顶上算，跟着内容一起滚）。指针出了这棵树就没有这条线——松手不挪。
+            指着临时露出来的「未分卷」那一格时也不画：那一格自己亮着。 */}
+        {dropLine !== null && !looseLit && (
           <div
             aria-hidden="true"
             data-drop-line=""

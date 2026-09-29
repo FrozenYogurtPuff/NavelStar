@@ -402,3 +402,109 @@ describe("创作 · 拖一章", () => {
     fireEvent.keyDown(window, { key: "Escape" });
   });
 });
+
+// ---------------------------------------------------------------------------
+// 拖章时临时露出来的「未分卷」落点（CONTROL 09-30）
+// ---------------------------------------------------------------------------
+
+describe("创作 · 拖一章进「未分卷」", () => {
+  const zone = () => document.querySelector<HTMLElement>("[data-loose-drop]");
+  const zoneRow = () => zone()?.querySelector<HTMLElement>("[data-tree-tail]") ?? null;
+  /** 那一格在屏幕上是第几格（它在树的最后）。 */
+  const zoneSlot = () => {
+    const tree = document.querySelector("[data-tree-group]")!.parentElement!;
+    const pieces = [...tree.querySelectorAll("[data-tree-group] > *")].filter((piece) =>
+      piece.matches("[data-tree-head], [data-chapter-block], [data-tree-tail]"),
+    );
+    return pieces.findIndex((piece) => piece.closest("[data-loose-drop]") !== null);
+  };
+
+  it("书里的章全在卷里：不拖时没有那一格；拖起来树的最下面露出来（虚线框、那句话），指上去亮、不画插入线；松手这一章进未分卷——发 `volumeId: null`、号变成最后一章，侧栏多出「未分卷」那一组", async () => {
+    const calls = stubServer();
+    openWrite();
+    // 前提：这本书没有「未分卷」那一组。
+    expect(volumeBuckets(session().planWork).some((bucket) => bucket.volume === null)).toBe(false);
+    expect(zone()).toBeNull();
+
+    const { y } = press("c3");
+    // 按下了、还没挪出门槛：还不算拖，那一格不出。
+    moveTo(15, y + 2);
+    expect(zone()).toBeNull();
+    moveTo(20, y + 10);
+    expect(zone()).not.toBeNull();
+    expect(zoneRow()!.textContent).toBe("拖到这里：移出卷，放进未分卷");
+    expect(zoneRow()!.className).toContain("border-dashed");
+    // 它在树的最下面：最后一格，在卷二末尾「＋ 添加章」那一行后面。
+    expect(zoneSlot()).toBe(tailSlot("v2") + 1);
+    expect(zoneRow()).not.toHaveAttribute("data-lit");
+
+    // 指上去：亮，插入线不画。
+    const at = slotY(zoneSlot(), 0) + 10;
+    moveTo(60, at);
+    expect(zoneRow()).toHaveAttribute("data-lit");
+    expect(zoneRow()!.className).toContain("bg-[#f3e6d2]");
+    expect(document.querySelector("[data-drop-line]")).toBeNull();
+    // 挪开：不亮了，插入线回来。
+    moveTo(60, slotY(slotOf("c6"), 0) + 5);
+    expect(zoneRow()).not.toHaveAttribute("data-lit");
+    expect(document.querySelector("[data-drop-line]")).not.toBeNull();
+
+    moveTo(60, at);
+    release(60, at);
+    await settled();
+
+    expect(locations(calls)).toEqual([["/api/chapters/c3/location", { volumeId: null, orderedSiblingIds: ["c3"] }]]);
+    expect(groups()).toEqual([
+      ["卷一 · 青绫", ["c1", "c2", "c4", "c5", "c6"]],
+      ["卷二 · 未名", ["c7", "c8"]],
+      ["未分卷", ["c3"]],
+    ]);
+    // 未分卷总在最后：青绫纸现在是第 8 章。
+    expect(within(mainButtonOf("c3")).getByText("8")).toBeInTheDocument();
+    // 拖完那一格收掉；「未分卷」那一组是真的那一组（不是那一格）。
+    expect(zone()).toBeNull();
+    const real = document.querySelector<HTMLElement>('[data-tree-group="未分卷"]');
+    expect(real).not.toBeNull();
+    expect(real!.querySelector('[data-chapter-block="c3"]')).not.toBeNull();
+  });
+
+  it("Esc 放弃、拖出树松手：那一格跟着收掉，一笔不写", async () => {
+    const calls = stubServer();
+    openWrite();
+    let { y } = press("c1");
+    moveTo(20, y + 10);
+    moveTo(60, slotY(zoneSlot(), 0) + 10);
+    expect(zoneRow()).toHaveAttribute("data-lit");
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(zone()).toBeNull();
+    release(60, y);
+    ({ y } = press("c1"));
+    moveTo(20, y + 10);
+    expect(zone()).not.toBeNull();
+    moveTo(600, y + 10);
+    release(600, y + 10);
+    expect(zone()).toBeNull();
+    await settled();
+    expect(locations(calls)).toEqual([]);
+  });
+
+  it("书里本来有「未分卷」那一组：拖起来不另画一格，照旧落在那一组里（排在它末尾）", async () => {
+    const calls = stubServer();
+    const loose: Work = {
+      ...work,
+      chapters: work.chapters.map((chapter) => (chapter.volumeId === "v2" ? { ...chapter, volumeId: null } : chapter)),
+    };
+    openWrite(loose);
+    const before = document.querySelectorAll("[data-tree-group]").length;
+    const { y } = press("c3");
+    moveTo(20, y + 10);
+    expect(zone()).toBeNull();
+    expect(document.querySelectorAll("[data-tree-group]")).toHaveLength(before);
+    const head = slotY(headSlot("未分卷"), 0) + 10;
+    moveTo(60, head);
+    release(60, head);
+    await settled();
+    expect(locations(calls)).toEqual([["/api/chapters/c3/location", { volumeId: null, orderedSiblingIds: ["c7", "c8", "c3"] }]]);
+    expect(groups().at(-1)).toEqual(["未分卷", ["c7", "c8", "c3"]]);
+  });
+});
