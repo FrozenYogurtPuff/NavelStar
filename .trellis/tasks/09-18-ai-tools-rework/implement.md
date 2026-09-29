@@ -1962,3 +1962,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-29 · 浮窗卡片化设计收下（fe，提交为 `docs/float-cards-design.md`，15ed1cb）：一个渲染器 + `cardTemplates.ts` 模板表 + 每类一个适配器（读 session、写走现有 session 写入函数）；11 类（章、章纲、卷、节拍、计划线、计划节点、时间点、设定卡、关系卡、资料、写作守则）；专用渲染器只有正文（复用 PlainTextManuscript）和按时刻描述；结构操作不上卡；推导链接 14 种 + 反向链接索引；侧栏用拆出来的 TreeList、按标题前端搜 + 可选正文搜；点 = 本页、⌘ 点 = 后台新标签；上下文作为 applyContextOverrides 第三来源（「浮窗」小签、无 ×、可取消勾选）；布局按书分开 v2。拆 F1–F6。
   问作者三条：手动链接做不做（推荐先不做）、长条目进上下文全文还是摘要（推荐全文 + 3 万字提醒）、同一章正文和浮窗同开时浮窗只读还是两边都写（推荐只读镜像）。
   fe /clear 换新会话 `2f26b472-…`、名字挂回 nsr-fe，派 F1（卡片骨架只读，fe-cards-f1）——不依赖那三条。
+- 09-29 · `1f2fe1a`（be-bundled-fonts 两笔 cherry-pick 到 65128b9）：`appearance.ts` 宋体 / 黑体首选 `Noto Serif SC Variable` / `Noto Sans SC Variable`，楷仿兜底同改；产物 198 个 woff2 全同源、离线可用（便携版实跑只打 127.0.0.1）；PlainTextManuscript 头上那几个数重量后不用改（自带字体 20px 字形盒 29 / 行盒 43，正是原公式的来历；09-13 到 09-29 正文其实一直是 Songti 28）；字晚到时标签 150ms 内跟上（ResizeObserver 兜住，loadingdone 那条在这两个场景下不是唯一闸——be 照实说）。e2e 用 CDP getPlatformFontsForNode 问实际画字的字体（`document.fonts.check` 对没注册的名字也回 true，答不出）。
+  门槛 pytest 1742 / verify 4338 / e2e 90 —— GATE=PASS；be 4 刀全红；CONTROL 两刀（黑体苹方排前、仿宋去掉思源兜底）各红 2。
+  be 查出：工作树里软链的 node_modules 会让 vite dev 的 fs.allow 拒掉自带字体、悄悄掉回系统字——CONTROL 的 gate.sh 改成 `cp -Rc` 克隆（锁文件变了重克隆），这一轮门槛就是在克隆上跑的。
