@@ -66,6 +66,11 @@ export type PickerRow = {
    * 那些组）。只有浮窗侧栏的目录填；模态选择器不填，一条线都不画。
    */
   division?: string;
+  /**
+   * 这一行是一个文件夹（笔记文件夹，作者自己建的；`cardDirectory.ts` 的 `folderRowId`）：不能选（它不是卡），能折叠，`TreeList` 画成
+   * 带文件夹记号的普通一行，不是灰字抬头。只有目录（和从它来的 `cardPickerRows`）填。
+   */
+  folder?: boolean;
 };
 
 /**

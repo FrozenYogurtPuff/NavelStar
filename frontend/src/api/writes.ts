@@ -518,7 +518,7 @@ async function sendDeletion<C>(
 const id = encodeURIComponent;
 
 // ---------------------------------------------------------------------------
-// 笔记（只有请求体的类型：调它们的函数等浮窗里的笔记卡那一单再加）
+// 笔记
 // ---------------------------------------------------------------------------
 
 export type NoteCreateBody = Body<"post_note_notes_post">;
@@ -527,9 +527,9 @@ export type NoteCreateBody = Body<"post_note_notes_post">;
 export type NotePatch = Patch<"patch_note_notes__note_id__patch", Note>;
 
 /*
-  笔记文件夹（2026-09-29，作者「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）：同样只有请求体的类型，调它们的函数等笔记
-  文件夹的前端那一单再加（同 N1 当时）。挪走 `…/location`（同章、时间轴）：挪不算改了它，笔记的 `updatedAt` 不动。删文件夹连里面的
-  笔记和子文件夹一起删；里面有东西的，后端删之前先存一份「删除文件夹「X」前」，回包的 `beforeDeleteId` 就是它。
+  笔记文件夹（2026-09-29，作者「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）。挪走 `…/location`（同章、时间轴）：挪不算
+  改了它，笔记的 `updatedAt` 不动。删文件夹连里面的笔记和子文件夹一起删；里面有东西的，后端删之前先存一份「删除文件夹「X」前」，回包的
+  `beforeDeleteId` 就是它。调用函数在下面（笔记文件夹的界面那一单，浮窗侧栏「笔记」那一组）。
 */
 
 /** 挪一张笔记：`folderId` 必填，`null` 就是挪回最外层。 */
@@ -548,9 +548,11 @@ export type NoteFolderDeletion = components["schemas"]["NoteFolderDeletionRespon
 /**
  * 笔记（N1 / N2，作者 09-29：「笔记感觉和现在的其它类型的存储一个设计就行」）：照资料那一套。id 由前端铸好带进来（同
  * `createMaterial`：新建那一拍就要把 id 交回去，浮窗才能当场在当前标签页打开它）；只发 id 和正文——时间由后端记，没有标题、没有位置。
+ * **建在某个文件夹里才带 `folderId`**：最外层那一张的请求和文件夹来之前一个键都不多。
  */
 export function createNote(note: Note): Promise<WriteResult> {
-  const body: NoteCreateBody = { id: note.id, body: note.body };
+  const body: NoteCreateBody =
+    note.folderId === null ? { id: note.id, body: note.body } : { id: note.id, body: note.body, folderId: note.folderId };
   return send("/notes", "POST", body);
 }
 
@@ -561,6 +563,51 @@ export function patchNote(noteId: string, patch: NotePatch): Promise<WriteResult
 /** 笔记没有谁指着它（同资料），`deleted` 就是调用方自己删掉的那一条，同资料一样只收 `revision`。 */
 export function deleteNote(noteId: string): Promise<WriteResult> {
   return send(`/notes/${id(noteId)}`, "DELETE");
+}
+
+/** 把一张笔记挪进一个文件夹（`null` = 挪回最外层）。`folderId` 必填（不给和给 `null` 不是一回事，同 `relocateTimeNode`）。 */
+export function relocateNote(noteId: string, folderId: string | null): Promise<WriteResult> {
+  const body: NoteLocationBody = { folderId };
+  return send(`/notes/${id(noteId)}/location`, "PUT", body);
+}
+
+/** 建一个笔记文件夹：id 前端铸（同 `createNote`，建好那一行当场就要进改名），`parentId` 是 `null` 就建在最外层。 */
+export function createNoteFolder(folder: NoteFolder): Promise<WriteResult> {
+  const body: NoteFolderCreateBody = { id: folder.id, title: folder.title, parentId: folder.parentId };
+  return send("/note-folders", "POST", body);
+}
+
+/** 改文件夹只改名字（挪它走 `relocateNoteFolder`）。 */
+export function patchNoteFolder(folderId: string, patch: NoteFolderPatch): Promise<WriteResult> {
+  return send(`/note-folders/${id(folderId)}`, "PATCH", patch);
+}
+
+/** 把一个文件夹挪到另一个底下（`null` = 挪回最外层）。挪进它自己或它下面的文件夹后端回 422——前端在拖的时候就不让（`canMoveNoteFolder`）。 */
+export function relocateNoteFolder(folderId: string, parentId: string | null): Promise<WriteResult> {
+  const body: NoteFolderLocationBody = { parentId };
+  return send(`/note-folders/${id(folderId)}/location`, "PUT", body);
+}
+
+/**
+ * 删一个笔记文件夹：连里面的一起。回包里两份账——`deleted` 是跟着没了的文件夹（它自己在最前），`deletedNotes` 是跟着没了的笔记——
+ * 前端已经乐观地拿掉了同样那一棵子树，两份都拿回来对（`session.deleteNoteFolder`）。`beforeDeleteId` 是删之前后端存的那一份存档点
+ * （空文件夹不存，是 `null`）。
+ */
+export type NoteFolderDeletionResult = ({ ok: true } & NoteFolderDeletion) | { ok: false; failure: WriteFailure };
+
+export async function deleteNoteFolder(folderId: string): Promise<NoteFolderDeletionResult> {
+  const answered = await request(`/note-folders/${id(folderId)}`, "DELETE");
+  if (!answered.ok) return answered;
+  const payload = answered.payload as { deleted?: unknown; deletedNotes?: unknown; beforeDeleteId?: unknown } | null;
+  const revision = revisionOf(answered.payload);
+  const deleted = idList(payload?.deleted);
+  const deletedNotes = idList(payload?.deletedNotes);
+  // 同 `sendDeletion`：少了哪一份账都没法对，不能报成功。
+  if (revision === null || deleted === null || deletedNotes === null) {
+    return { ok: false, failure: { kind: "invalid_response", detail: "删除响应里没有 revision、deleted 与 deletedNotes。" } };
+  }
+  const before = payload?.beforeDeleteId;
+  return { ok: true, revision, deleted, deletedNotes, beforeDeleteId: typeof before === "string" ? before : null };
 }
 
 // ---------------------------------------------------------------------------

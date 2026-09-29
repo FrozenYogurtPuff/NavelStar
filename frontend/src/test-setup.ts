@@ -103,6 +103,9 @@ type DeletionBody = {
   revision: number;
   deleted: string[];
   cleared?: ClearedRefs;
+  /** 只有删笔记文件夹带：跟着没了的笔记、删之前那一份存档点（这个桩不打，是 `null`）。 */
+  deletedNotes?: string[];
+  beforeDeleteId?: string | null;
 };
 
 function deletionBody(url: string): DeletionBody | null {
@@ -194,6 +197,32 @@ function deletionBody(url: string): DeletionBody | null {
    * 念出来。要写这类测试就自己 `vi.stubGlobal("fetch", …)`，照
    * `timeline.test.tsx` 的 `stubPackage` 抄，它是记状态的那个版本。
    */
+  /**
+   * 删一个笔记文件夹：两份账——`deleted` 是它自己连同它下面每一层的文件夹，`deletedNotes` 是这几层里的笔记（`session.deleteNoteFolder`
+   * 拿它们对这边拿掉的那一棵，对不上就判 cascade_mismatch、两片一起回滚）。**边界同上面几条：按种子算**，看不见测试当场建的东西——
+   * 「当场建一个空文件夹、随即删掉」是安全的（两边都只有它自己）；当场往里放了东西再删，要自己桩 fetch（照 `float-note-folders.test.tsx`
+   * 的 `stubPackage`）。
+   */
+  const noteFolder = /\/note-folders\/([^/?]+)$/.exec(url);
+  if (noteFolder !== null) {
+    const doomed = new Set<string>();
+    const collect = (folderId: string) => {
+      if (doomed.has(folderId)) return;
+      doomed.add(folderId);
+      sampleWork.noteFolders
+        .filter((folder) => folder.parentId === folderId)
+        .forEach((child) => collect(child.id));
+    };
+    collect(decodeURIComponent(noteFolder[1]));
+    return {
+      revision,
+      deleted: [...doomed],
+      deletedNotes: sampleWork.notes
+        .filter((note) => note.folderId !== null && doomed.has(note.folderId))
+        .map((note) => note.id),
+      beforeDeleteId: null,
+    };
+  }
   const timeNode = /\/time-nodes\/([^/?]+)$/.exec(url);
   if (timeNode !== null) {
     const doomed = new Set<string>();

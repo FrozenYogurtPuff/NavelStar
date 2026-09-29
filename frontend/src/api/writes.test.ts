@@ -3,6 +3,8 @@ import {
   createBeat,
   createConcept,
   createHistoryVersion,
+  createNote,
+  createNoteFolder,
   createPlanNode,
   createRelation,
   createTextRef,
@@ -11,6 +13,7 @@ import {
   deleteCardSnapshot,
   deleteChapter,
   deleteConcept,
+  deleteNoteFolder,
   deletePlanNode,
   deleteRelation,
   deleteTextRef,
@@ -31,11 +34,14 @@ import {
   patchCardExistence,
   patchChapter,
   patchConcept,
+  patchNoteFolder,
   patchPlanNode,
   patchRelation,
   patchTextRef,
   patchTimeNode,
   putCardText,
+  relocateNote,
+  relocateNoteFolder,
   relocateTimeNode,
   reorderPlanNodes,
   saveChapterText,
@@ -1275,5 +1281,66 @@ describe("合并章 / 合并节拍 · 两条写入口（提议卡 S8）", () => 
     await bad("节拍少 tailFollowing", { revision: 1, before: beatBefore, after: { ...beatAfter, beats: [beatFewer, ...restBeats] } }, beatCall);
     await bad("引用多 to", { revision: 1, before: beatBefore, after: { ...beatAfter, textRefs: [{ ...refRow, to: {} }, ...restRefs] } }, beatCall);
     await bad("引用少 timePointId", { revision: 1, before: beatBefore, after: { ...beatAfter, textRefs: [refFewer, ...restRefs] } }, beatCall);
+  });
+});
+
+describe("笔记文件夹 · 发出去的是哪一个请求", () => {
+  it("最外层新建的笔记只发 id 和正文（和文件夹来之前一个键都不多）；建在文件夹里的多带 folderId", async () => {
+    const spy = capture(200, { revision: 51 });
+    await createNote({ id: "nt9", body: "", createdAt: "", updatedAt: "", folderId: null });
+    await createNote({ id: "nt8", body: "", createdAt: "", updatedAt: "", folderId: "f1" });
+    expect(sent(spy, 0)).toEqual({ url: "/api/notes", method: "POST", body: { id: "nt9", body: "" }, contentType: "application/json" });
+    expect(sent(spy, 1)).toEqual({
+      url: "/api/notes",
+      method: "POST",
+      body: { id: "nt8", body: "", folderId: "f1" },
+      contentType: "application/json",
+    });
+  });
+
+  it("挪笔记走它自己的 …/location，folderId 必带（挪回最外层是 null，不是不带）", async () => {
+    const spy = capture(200, { revision: 52 });
+    const result = await relocateNote("nt1", "f1");
+    await relocateNote("nt1", null);
+    expect(sent(spy, 0)).toEqual({ url: "/api/notes/nt1/location", method: "PUT", body: { folderId: "f1" }, contentType: "application/json" });
+    expect(sent(spy, 1)).toEqual({ url: "/api/notes/nt1/location", method: "PUT", body: { folderId: null }, contentType: "application/json" });
+    expect(result).toEqual({ ok: true, revision: 52 });
+  });
+
+  it("建文件夹：id、名字、parentId（最外层是 null）；改名只发名字；挪文件夹 parentId 必带", async () => {
+    const spy = capture(200, { revision: 53 });
+    await createNoteFolder({ id: "f9", title: "新建文件夹", parentId: null });
+    await createNoteFolder({ id: "f8", title: "乙", parentId: "f9" });
+    await patchNoteFolder("f9", { title: "甲" });
+    await relocateNoteFolder("f8", null);
+    expect(sent(spy, 0)).toEqual({
+      url: "/api/note-folders",
+      method: "POST",
+      body: { id: "f9", title: "新建文件夹", parentId: null },
+      contentType: "application/json",
+    });
+    expect(sent(spy, 1).body).toEqual({ id: "f8", title: "乙", parentId: "f9" });
+    expect(sent(spy, 2)).toEqual({ url: "/api/note-folders/f9", method: "PATCH", body: { title: "甲" }, contentType: "application/json" });
+    expect(sent(spy, 3)).toEqual({
+      url: "/api/note-folders/f8/location",
+      method: "PUT",
+      body: { parentId: null },
+      contentType: "application/json",
+    });
+  });
+
+  it("删文件夹拿回两份账和删之前那一份存档点；少了哪一份账都不算成功", async () => {
+    const answer = { revision: 54, deleted: ["f9", "f8"], deletedNotes: ["nt8"], beforeDeleteId: "v1" };
+    const spy = capture(200, answer);
+    expect(await deleteNoteFolder("f9")).toEqual({ ok: true, ...answer });
+    expect(sent(spy)).toEqual({ url: "/api/note-folders/f9", method: "DELETE", body: undefined, contentType: undefined });
+
+    capture(200, { revision: 55, deleted: ["f7"], deletedNotes: [], beforeDeleteId: null });
+    expect(await deleteNoteFolder("f7")).toEqual({ ok: true, revision: 55, deleted: ["f7"], deletedNotes: [], beforeDeleteId: null });
+
+    capture(200, { revision: 56, deleted: ["f7"], beforeDeleteId: null });
+    expect(await deleteNoteFolder("f7")).toMatchObject({ ok: false, failure: { kind: "invalid_response" } });
+    capture(200, { revision: 57, deletedNotes: [], beforeDeleteId: null });
+    expect(await deleteNoteFolder("f7")).toMatchObject({ ok: false, failure: { kind: "invalid_response" } });
   });
 });

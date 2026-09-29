@@ -207,5 +207,6 @@
 | 不在 `buildContextList` 里造（同写作简报那几块） | 黄金合同 `contracts/context-list-golden.json` 整份钉着它的返回值 | `contextList.test.ts`「六区的次序」把 `note` 算在 `NOT_BUILT_HERE` 里 |
 | 送出去是【笔记】一段，排在【参考资料】后面；一张一块：`<id> · 标题` 接整段正文；标题就是正文第一行（~~「笔记 · 」前缀~~，有了自己那一段就是重复） | `sendHeading.note`、`buildNoteEntry` | `contextList.test.ts`「送出去：【笔记】一段……」、压舱石（第五节）里手动一张 + 浮窗一张 |
 | 手动加的行勾不动时也拿得掉（空章纲、空笔记、没落进正文的节拍） | `ContextRow`：× 只看 `pinned`，不再跟着 `available` 一起藏；「添加说明」照旧只给勾得动的 | `float-context.test.tsx`「手动加一张空笔记……有 ×、点了就没了」 |
+| 笔记有了文件夹（09-30）：「＋ 添加笔记」那把框**自己就是那棵树**——文件夹那一行只是分组（不是卡：`selectable: false`，点它折 / 展、不加进来），挑的是里面的笔记；同一层文件夹在前、笔记在后 | 行照旧是 `cardPickerRows`（目录那一组去掉组头），文件夹行是 `cardDirectory.ts` 挂的（`folder: true`，行 id `folder:note:<id>`，`rowCard` 认不出） | `cardDirectory.test.ts`「上下文「＋ 添加笔记」……文件夹那几行只是分组」、`float-context.test.tsx`「笔记有了文件夹……文件夹那一行只是分组」 |
 
 抬头的数、「有点长」那一句提醒都是对整份清单算的（`sendableCount` / `sentSize`），笔记进了清单就算进去，不用另接（判据：「手动加一张……抬头的数多一」「勾着的笔记过了 3 万字……提醒一句」）。

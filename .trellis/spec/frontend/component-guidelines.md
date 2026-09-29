@@ -213,6 +213,29 @@ declared; the chronology crosshair was the first, for an unrelated reason
 side effect both times is that a state-driven highlight is testable, which
 `:hover` is not.
 
+## Pointer drags in the float sidebar commit on distance, and read the drop at release
+
+The note folders in the float window's sidebar (2026-09-30, `variants/NoteFolderControls.tsx`'s `useNoteDrag`) are organised by
+dragging rows with **pointer events, not HTML5 drag and drop**: the float window prevents `mousedown` so a click on it never steals
+the manuscript caret, and a native drag would fight that (and draw its own ghost). The rules that make it behave:
+
+- **A press becomes a drag only past `FLOAT_DRAG_THRESHOLD` (4px).** Below it the press is the row's ordinary click — open the note,
+  fold the folder. Nothing about a drag (body `user-select: none`, the grabbing cursor, edge scrolling) starts before that.
+- **After a real drag the browser still sends one `click`; swallow exactly that one, and only a pointer click** (`detail !== 0`) — an
+  Enter pressed right after must still act. Reset the flag on the next `pointerdown`, because the click may never arrive (released
+  outside the list) and a stale flag would eat the author's next real click.
+- **Resolve the drop from the element under the pointer at `pointerup`**, with the move / up listeners on `window` and no
+  `setPointerCapture` — capture pins every event's target to the row that was pressed, and the whole point is to know which row the
+  pointer is over. Fall back to the last `pointermove`'s answer only when the release did not land on an element.
+- **An invalid target never lights, and releasing on it does nothing**: a folder onto itself or anything under it, anything onto the
+  place it already is, rows of other groups. The folder rule lives in one function (`noteFolders.ts`'s `canMoveNoteFolder`) that both
+  the drag layer and `session.moveNoteFolder` ask, so breaking it shows up in the UI test (a row lights) and in the session test (a
+  request goes out) alike — two private copies would let a mutation of one hide behind the other.
+- **Hide hover-revealed row actions while dragging.** The pointer is hovering whatever row it is on; only the target should stand out.
+- **Testing it in jsdom:** `fireEvent.click` defaults to `detail: 0`, which is the keyboard's click — pass `{ detail: 1 }` when
+  simulating the click a browser sends after a drag, or the swallow is never exercised. Fire each `pointermove` *on the row element* (it
+  bubbles to `window`), since the target is what the drag reads.
+
 ## Keeping a path on screen means making each step of it cheap
 
 The outline pane drills into a node by replacing the layer, and it used to keep

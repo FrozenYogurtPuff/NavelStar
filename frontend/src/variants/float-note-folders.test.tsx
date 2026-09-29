@@ -1,0 +1,737 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView } from "../api/writes";
+import { folderRowId, groupRowId } from "../cardDirectory";
+import { cardsBook } from "../cardTemplates.testkit";
+import { isUnlocatable, liveTargetOf } from "../liveTarget";
+import { orderNoteFolders } from "../noteFolders";
+import { SessionProvider, useSession, type Session } from "../session";
+import type { Note, NoteFolder, Work } from "../types";
+import { HOVER_EXPAND_MS } from "./FloatSidebar";
+import { VariantA } from "./VariantA";
+import { workTextOf } from "./VariantAWrite";
+
+/**
+ * 笔记文件夹的界面（作者 09-29：「笔记支持文件夹，「+ 新建」点击后下面有下拉选项新建笔记和新建文件夹，可以多层次嵌套，可以拖动文件进行
+ * 组织」；CONTROL 定：同一层文件夹在前按名字、笔记在后按修改时间，拖动只改「在哪」；删文件夹连里面一起删，先确认、说清数目）。从真的
+ * session、真的 `VariantA` 进来，每一条都写成「让 X 坏掉这里红」：
+ *
+ * - 「＋ 新建」下拉只有两项；文件夹行上那颗「＋」建在那个文件夹里；新建文件夹那一行**直接进改名**（「新建文件夹」全选），回车定名、Esc 不改；
+ * - 拖笔记进文件夹：`PUT /notes/{id}/location` 发了、目录里挪进去、它在那一层**照修改时间**落位（没跳到最前）；
+ * - **挪过 4px 才算拖**：不到就是点（打开 / 折展）；拖过的那一下松手不算点；Esc 取消；
+ * - 文件夹拖不进它自己、也拖不进它下面的：那几行不亮、松手不发请求；拖到「笔记」组头 / 最外层那几张笔记上 = 挪回最外层；
+ * - 删非空文件夹：先确认、数目对、`DELETE` 发了、子树从目录没了、开着的那张变占位；取消就什么都不发；
+ * - live 锁着时新建、改名、删、拖一律灰掉 / 不起；
+ * - 挪失败：回滚。
+ *
+ * 目录的行本身（挂法、先后、坏数据）在 `cardDirectory.test.ts`，同一层按名字的排法在 `noteFolders.test.ts`，真浏览器走一遍在
+ * `e2e/float-note-folders.spec.ts`。
+ */
+
+let captured: Session | null = null;
+function Probe() {
+  captured = useSession();
+  return null;
+}
+const session = () => captured!;
+
+const note = (id: string, body: string, updatedAt: string, folderId: string | null): Note => ({
+  id,
+  body,
+  createdAt: "2026-09-01T08:00:00Z",
+  updatedAt,
+  folderId,
+});
+
+/**
+ * 样例书补两层文件夹：「人物」（里面一层「配角」）、「灵感」（空的）。笔记：最外层两张（cardsBook 的 nt1 09-28、nt2 09-21），「人物」里
+ * 两张（np1 09-29、np2 09-24），「配角」里一张（np3 09-26）。
+ */
+const folderBook: Work = {
+  ...cardsBook,
+  noteFolders: orderNoteFolders([
+    { id: "fa", title: "人物", parentId: null },
+    { id: "fb", title: "配角", parentId: "fa" },
+    { id: "fc", title: "灵感", parentId: null },
+  ]),
+  notes: [
+    note("np1", "沈砚\n巡夜司的夜官", "2026-09-29T08:00:00Z", "fa"),
+    ...cardsBook.notes,
+    note("np3", "小吏甲", "2026-09-26T08:00:00Z", "fb"),
+    note("np2", "程录事", "2026-09-24T08:00:00Z", "fa"),
+  ].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
+};
+
+type Sent = { method: string; url: string; body: unknown };
+
+/**
+ * 记状态的后端桩（照 `test-setup.ts` 那几条「要自己桩」的说法）：笔记、文件夹的写入它自己记着，删文件夹时按它手上那一份算两份账——
+ * 默认桩按种子算，看不见测试当场建的、挪的。别的请求交给默认桩。`fail` 挑中的那一笔回 500。
+ */
+function stubNotesServer(book: Work, fail?: (sent: Sent) => boolean) {
+  const base = globalThis.fetch;
+  const folders = new Map<string, NoteFolder>(book.noteFolders.map((one) => [one.id, { ...one }]));
+  const notes = new Map<string, Note>(book.notes.map((one) => [one.id, { ...one }]));
+  const log: Sent[] = [];
+  let revision = 500;
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      const method = (init?.method ?? "GET").toUpperCase();
+      if (method === "GET" || !(url.startsWith("/api/notes") || url.startsWith("/api/note-folders"))) {
+        return base(input, init);
+      }
+      const body = typeof init?.body === "string" ? (JSON.parse(init.body) as Record<string, unknown>) : null;
+      const sent = { method, url, body };
+      log.push(sent);
+      if (fail?.(sent) === true) return json({ error: "boom", detail: "测试让它失败" }, 500);
+      revision += 1;
+      const path = url.slice("/api".length).split("/").filter((part) => part !== "").map(decodeURIComponent);
+      if (path[0] === "note-folders") {
+        const id = path[1];
+        if (method === "POST") folders.set(String(body!.id), { id: String(body!.id), title: String(body!.title), parentId: (body!.parentId as string | null) ?? null });
+        if (method === "PATCH") folders.set(id, { ...folders.get(id)!, title: String(body!.title) });
+        if (method === "PUT") folders.set(id, { ...folders.get(id)!, parentId: body!.parentId as string | null });
+        if (method === "DELETE") {
+          const doomed = new Set<string>();
+          const collect = (at: string) => {
+            if (doomed.has(at)) return;
+            doomed.add(at);
+            for (const one of folders.values()) if (one.parentId === at) collect(one.id);
+          };
+          collect(id);
+          const gone = [...notes.values()].filter((one) => one.folderId !== null && doomed.has(one.folderId)).map((one) => one.id);
+          doomed.forEach((one) => folders.delete(one));
+          gone.forEach((one) => notes.delete(one));
+          return json({ revision, deleted: [...doomed], deletedNotes: gone, beforeDeleteId: doomed.size + gone.length > 1 ? "v-before" : null });
+        }
+        return json({ revision });
+      }
+      const id = path[1];
+      if (method === "POST") notes.set(String(body!.id), note(String(body!.id), "", "", (body!.folderId as string | undefined) ?? null));
+      if (method === "PUT") notes.set(id, { ...notes.get(id)!, folderId: body!.folderId as string | null });
+      if (method === "DELETE") notes.delete(id);
+      return json({ revision });
+    }),
+  );
+  return { log: () => log };
+}
+
+function mount(book: Work = folderBook) {
+  captured = null;
+  return render(
+    <SessionProvider work={book} initialSurface="write">
+      <Probe />
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+const JSDOM_VIEWPORT = { width: window.innerWidth, height: window.innerHeight };
+
+function setViewport(width: number, height: number) {
+  act(() => {
+    window.innerWidth = width;
+    window.innerHeight = height;
+    window.dispatchEvent(new Event("resize"));
+  });
+}
+
+// 宽窗口（新窗口 560 宽 ≥ 520）：侧栏贴左挤内容，开了卡不收——整理的时候侧栏一直挂着，折叠、改名这些状态都在它身上。
+beforeEach(() => setViewport(2800, 1500));
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+  setViewport(JSDOM_VIEWPORT.width, JSDOM_VIEWPORT.height);
+});
+
+const launcher = () => screen.getByRole("button", { name: "浮窗" });
+const list = () => document.querySelector<HTMLElement>("[data-float-list]");
+const frames = () => [...document.querySelectorAll<HTMLElement>("[data-float-window]")];
+const shownCard = (frame: HTMLElement) =>
+  frame.querySelector<HTMLElement>("[data-float-body] [data-card]")?.dataset.card ?? null;
+const noteBody = (frame: HTMLElement) =>
+  frame.querySelector<HTMLTextAreaElement>('[data-float-body] [data-card] [data-field="body"] textarea');
+
+function newWindow(): HTMLElement {
+  if (list() === null) fireEvent.click(launcher());
+  fireEvent.click(within(list()!).getByRole("button", { name: /新建窗口/ }));
+  const frame = frames().at(-1)!;
+  expect(frame.querySelector("[data-float-sidebar]")?.getAttribute("data-float-sidebar")).toBe("push");
+  return frame;
+}
+
+function sidebarOf(frame: HTMLElement): HTMLElement {
+  const found = () => frame.querySelector<HTMLElement>("[data-float-sidebar]");
+  if (found() === null) fireEvent.click(within(frame).getByRole("button", { name: "目录" }));
+  return found()!;
+}
+
+const row = (frame: HTMLElement, id: string) => sidebarOf(frame).querySelector<HTMLElement>(`[data-row-id="${id}"]`);
+
+function mustRow(frame: HTMLElement, id: string): HTMLElement {
+  const found = row(frame, id);
+  if (found === null) throw new Error(`目录里此刻没画 ${id}`);
+  return found;
+}
+
+/** 「笔记」那一组此刻画出来的那几行（id，从组头到下一组之前）。 */
+function noteGroup(frame: HTMLElement): string[] {
+  const ids = [...sidebarOf(frame).querySelectorAll<HTMLElement>("[data-row-id]")].map((one) => one.dataset.rowId!);
+  const start = ids.indexOf(groupRowId("note"));
+  const end = ids.findIndex((id, at) => at > start && id.startsWith("group:"));
+  return ids.slice(start, end < 0 ? undefined : end);
+}
+
+const isOpen = (frame: HTMLElement, id: string) =>
+  mustRow(frame, id).querySelector("[data-caret]")?.getAttribute("data-caret") === "open";
+
+/** 摊开这几行（组头、文件夹；已经摊开的不动）。 */
+function expand(frame: HTMLElement, ...ids: string[]) {
+  for (const id of ids) if (!isOpen(frame, id)) fireEvent.click(mustRow(frame, id));
+}
+
+const folderRow = (id: string) => folderRowId("note", id);
+
+/** 点开一行上的按钮（「新建」「在「X」里新建」「「X」的更多操作」），再点下拉里那一项。文件夹行在「笔记」组里：先摊开那一组。 */
+function choose(frame: HTMLElement, button: string, item: string) {
+  expand(frame, groupRowId("note"));
+  fireEvent.click(within(sidebarOf(frame)).getByRole("button", { name: button }));
+  fireEvent.click(within(sidebarOf(frame)).getByRole("menuitem", { name: item }));
+}
+
+/** 指针点一下（浏览器里指针的 click `detail` ≥ 1；键盘的是 0——拖完补发的那一下只吞指针的）。 */
+const tap = (target: Element) => fireEvent.click(target, { detail: 1 });
+
+/** 按下 → 依次挪到那几个元素上（每一步都比上一步远 10px）→ 在最后那个元素上松手（`null` = 松在 window 上）。 */
+function drag(from: Element, over: readonly Element[], release: Element | null = over.at(-1) ?? null) {
+  fireEvent.pointerDown(from, { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+  over.forEach((one, at) => fireEvent.pointerMove(one, { pointerId: 1, clientX: 20, clientY: 30 + at * 10 }));
+  fireEvent.pointerUp(release ?? window, { pointerId: 1, clientX: 20, clientY: 30 + over.length * 10 });
+}
+
+const lit = (frame: HTMLElement) =>
+  [...sidebarOf(frame).querySelectorAll<HTMLElement>("[data-drop-target]")].map((one) => one.dataset.rowId);
+
+/** 防抖里压着的发出去，等链走完。 */
+async function flushWrites() {
+  act(() => session().flushMaterialWrites());
+  for (let round = 0; round < 8; round += 1) await act(async () => undefined);
+}
+
+const folderOf = (id: string) => session().planWork.notes.find((one) => one.id === id)?.folderId;
+const parentOf = (id: string) => session().planWork.noteFolders.find((one) => one.id === id)?.parentId;
+
+describe("目录：文件夹是一种行，默认折着；同一层文件夹在前、笔记在后；摊开到当前那张笔记", () => {
+  it("一打开：「笔记」组里文件夹在前（人物 < 灵感）、最外层的笔记在后（按修改时间）；文件夹都折着；点文件夹行 = 折 / 展，不开标签页", () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    expect(noteGroup(frame)).toEqual([groupRowId("note"), folderRow("fa"), folderRow("fc"), "note:nt1", "note:nt2"]);
+    expect(mustRow(frame, folderRow("fa"))).toHaveAttribute("data-row-folder");
+    expect(isOpen(frame, folderRow("fa"))).toBe(false);
+
+    const before = shownCard(frame);
+    fireEvent.click(mustRow(frame, folderRow("fa")));
+    expect(shownCard(frame)).toBe(before);
+    expect(noteGroup(frame)).toEqual([
+      groupRowId("note"),
+      folderRow("fa"),
+      folderRow("fb"),
+      "note:np1",
+      "note:np2",
+      folderRow("fc"),
+      "note:nt1",
+      "note:nt2",
+    ]);
+    fireEvent.click(mustRow(frame, folderRow("fa")));
+    expect(noteGroup(frame)).toEqual([groupRowId("note"), folderRow("fa"), folderRow("fc"), "note:nt1", "note:nt2"]);
+  });
+
+  it("当前开着的那张笔记在「人物 › 配角」里：搜到它、点开、清掉搜索词——那两层自己摊开了", () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    const search = within(sidebarOf(frame)).getByRole("textbox", { name: "目录搜索" });
+    fireEvent.change(search, { target: { value: "小吏" } });
+    fireEvent.click(mustRow(frame, "note:np3"));
+    expect(shownCard(frame)).toBe("note:np3");
+    fireEvent.change(search, { target: { value: "" } });
+    expect(isOpen(frame, folderRow("fa"))).toBe(true);
+    expect(isOpen(frame, folderRow("fb"))).toBe(true);
+    expect(noteGroup(frame)).toContain("note:np3");
+  });
+});
+
+describe("「＋ 新建」：下拉两项；文件夹行上那颗「＋」建在里面；新建文件夹直接进改名", () => {
+  it("组头「＋ 新建」点开：只有「新建笔记」「新建文件夹」两项；Esc 收起", () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    fireEvent.click(within(sidebarOf(frame)).getByRole("button", { name: "新建" }));
+    const menu = within(sidebarOf(frame)).getByRole("menu", { name: "新建" });
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items).toHaveLength(2);
+    expect(items[0]).toHaveAccessibleName("新建笔记");
+    expect(items[1]).toHaveAccessibleName("新建文件夹");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(within(sidebarOf(frame)).queryByRole("menu")).toBeNull();
+  });
+
+  it("新建文件夹：建在最外层（POST 带 parentId null）→ 那一行直接进改名、「新建文件夹」全选、光标在里面 → 打「甲」回车 → PATCH，按名字落位", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "新建", "新建文件夹");
+    const box = within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" });
+    expect(box).toHaveValue("新建文件夹");
+    expect(document.activeElement).toBe(box);
+    expect([(box as HTMLInputElement).selectionStart, (box as HTMLInputElement).selectionEnd]).toEqual([0, 5]);
+    const made = session().planWork.noteFolders.find((one) => one.title === "新建文件夹")!;
+    expect(made.parentId).toBeNull();
+
+    fireEvent.change(box, { target: { value: "甲" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(within(sidebarOf(frame)).queryByRole("textbox", { name: "文件夹名" })).toBeNull();
+    // 同一层按名字（码位）：人物（U+4EBA）< 灵感（U+7075）< 甲（U+7532），文件夹在前、笔记在后。
+    expect(noteGroup(frame)).toEqual([
+      groupRowId("note"),
+      folderRow("fa"),
+      folderRow("fc"),
+      folderRow(made.id),
+      "note:nt1",
+      "note:nt2",
+    ]);
+    expect(mustRow(frame, folderRow(made.id)).textContent).toBe("甲");
+    await flushWrites();
+    expect(server.log()).toEqual([
+      { method: "POST", url: "/api/note-folders", body: { id: made.id, title: "新建文件夹", parentId: null } },
+      { method: "PATCH", url: `/api/note-folders/${made.id}`, body: { title: "甲" } },
+    ]);
+  });
+
+  it("Esc 取消 = 保留默认名：不发 PATCH；清空了再回车也一样", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "新建", "新建文件夹");
+    let box = within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" });
+    fireEvent.change(box, { target: { value: "乙" } });
+    fireEvent.keyDown(box, { key: "Escape" });
+    choose(frame, "新建", "新建文件夹");
+    box = within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" });
+    fireEvent.change(box, { target: { value: "   " } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    await flushWrites();
+    expect(server.log().map((one) => one.method)).toEqual(["POST", "POST"]);
+    expect(session().planWork.noteFolders.filter((one) => one.title === "新建文件夹")).toHaveLength(2);
+  });
+
+  it("文件夹行上那颗「＋」：新建文件夹建在它里面（parentId 是它）、就在它底下进改名；新建笔记建在它里面、当前标签页打开、光标在正文里", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "在「人物」里新建", "新建文件夹");
+    const made = session().planWork.noteFolders.find((one) => one.title === "新建文件夹")!;
+    expect(made.parentId).toBe("fa");
+    const renaming = sidebarOf(frame).querySelector<HTMLElement>("[data-row-renaming]")!;
+    expect(renaming.dataset.rowId).toBe(folderRow(made.id));
+    // 「人物」自己摊开了，新的那一个在它里面（配角 U+914D > 新 U+65B0：新建文件夹在前）。
+    expect(noteGroup(frame).slice(0, 4)).toEqual([groupRowId("note"), folderRow("fa"), folderRow(made.id), folderRow("fb")]);
+    fireEvent.keyDown(within(renaming).getByRole("textbox"), { key: "Enter" });
+
+    choose(frame, "在「灵感」里新建", "新建笔记");
+    const created = session().planWork.notes.find((one) => one.folderId === "fc")!;
+    expect(shownCard(frame)).toBe(`note:${created.id}`);
+    expect(document.activeElement).toBe(noteBody(frame));
+    expect(noteGroup(frame)).toContain(`note:${created.id}`);
+    await flushWrites();
+    expect(server.log()).toEqual([
+      { method: "POST", url: "/api/note-folders", body: { id: made.id, title: "新建文件夹", parentId: "fa" } },
+      { method: "POST", url: "/api/notes", body: { id: created.id, body: "", folderId: "fc" } },
+    ]);
+  });
+
+  it("「···」→ 改名：原来的名字在框里；回车 PATCH，按新名字换位置", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "「灵感」的更多操作", "改名");
+    const box = within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" });
+    expect(box).toHaveValue("灵感");
+    fireEvent.change(box, { target: { value: "三稿" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    // 三（U+4E09）< 人（U+4EBA）：改完排到「人物」前面。
+    expect(noteGroup(frame).slice(0, 3)).toEqual([groupRowId("note"), folderRow("fc"), folderRow("fa")]);
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PATCH", url: "/api/note-folders/fc", body: { title: "三稿" } }]);
+  });
+});
+
+describe("拖：笔记拖进文件夹、照修改时间落位；挪过 4px 才算拖；Esc 取消", () => {
+  it("把最外层那张最旧的笔记（nt2，09-21）拖到「人物」上：那一行亮；松手 PUT …/location；它在「人物」里排在最后（照修改时间，没跳到最前），updatedAt 没动", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"), folderRow("fa"));
+    const updatedAt = session().planWork.notes.find((one) => one.id === "nt2")!.updatedAt;
+
+    fireEvent.pointerDown(mustRow(frame, "note:nt2"), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(lit(frame)).toEqual([folderRow("fa")]);
+    expect(mustRow(frame, "note:nt2")).toHaveAttribute("data-drag-source");
+    fireEvent.pointerUp(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
+
+    expect(lit(frame)).toEqual([]);
+    expect(folderOf("nt2")).toBe("fa");
+    expect(noteGroup(frame)).toEqual([
+      groupRowId("note"),
+      folderRow("fa"),
+      folderRow("fb"),
+      "note:np1",
+      "note:np2",
+      "note:nt2",
+      folderRow("fc"),
+      "note:nt1",
+    ]);
+    expect(session().planWork.notes.find((one) => one.id === "nt2")!.updatedAt).toBe(updatedAt);
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PUT", url: "/api/notes/nt2/location", body: { folderId: "fa" } }]);
+  });
+
+  it("拖过的那一下松手不算点（浏览器补发的 click 吞掉，只吞那一下）：当前标签页没换成被拖的那张、文件夹没折展", () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"), folderRow("fa"));
+    const before = shownCard(frame);
+    drag(mustRow(frame, "note:nt1"), [mustRow(frame, folderRow("fa"))]);
+    expect(folderOf("nt1")).toBe("fa");
+    tap(mustRow(frame, "note:nt1"));
+    expect(shownCard(frame)).toBe(before);
+    // 只吞那一下：再点就开。
+    tap(mustRow(frame, "note:nt1"));
+    expect(shownCard(frame)).toBe("note:nt1");
+
+    // 拖文件夹（折着的「配角」）到组头上：松手之后那一下点击不把它摊开。
+    drag(mustRow(frame, folderRow("fb")), [mustRow(frame, groupRowId("note"))]);
+    expect(parentOf("fb")).toBeNull();
+    tap(mustRow(frame, folderRow("fb")));
+    expect(isOpen(frame, folderRow("fb"))).toBe(false);
+    tap(mustRow(frame, folderRow("fb")));
+    expect(isOpen(frame, folderRow("fb"))).toBe(true);
+  });
+
+  it("挪不到 4px 是一次点：笔记在当前标签页打开、文件夹折 / 展，一个请求都不发", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    const nt1 = mustRow(frame, "note:nt1");
+    fireEvent.pointerDown(nt1, { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 22, clientY: 22 });
+    expect(lit(frame)).toEqual([]);
+    fireEvent.pointerUp(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 22, clientY: 22 });
+    tap(nt1);
+    expect(shownCard(frame)).toBe("note:nt1");
+
+    const fa = mustRow(frame, folderRow("fa"));
+    fireEvent.pointerDown(fa, { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerUp(fa, { pointerId: 1, clientX: 21, clientY: 20 });
+    tap(fa);
+    expect(isOpen(frame, folderRow("fa"))).toBe(true);
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+
+  it("Esc 取消：那一行不亮了，松手什么都不发，接着那一下点击也不算", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    const before = shownCard(frame);
+    const nt1 = mustRow(frame, "note:nt1");
+    fireEvent.pointerDown(nt1, { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(lit(frame)).toEqual([folderRow("fa")]);
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(lit(frame)).toEqual([]);
+    fireEvent.pointerUp(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
+    tap(nt1);
+    expect(shownCard(frame)).toBe(before);
+    expect(folderOf("nt1")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+
+  it(`拖着停在折着的文件夹上 ${HOVER_EXPAND_MS}ms：它自己摊开；没停够不摊`, () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    vi.useFakeTimers();
+    fireEvent.pointerDown(mustRow(frame, "note:nt1"), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
+    act(() => vi.advanceTimersByTime(HOVER_EXPAND_MS - 50));
+    expect(isOpen(frame, folderRow("fa"))).toBe(false);
+    act(() => vi.advanceTimersByTime(60));
+    expect(isOpen(frame, folderRow("fa"))).toBe(true);
+    expect(noteGroup(frame)).toContain("note:np1");
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+});
+
+describe("拖文件夹：拖不进它自己和它下面的；拖回最外层", () => {
+  it("「人物」拖到它自己、它里面的「配角」、「配角」里的那张笔记上：一行都不亮；松手不发请求、树不变", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"), folderRow("fa"), folderRow("fb"));
+    const fa = mustRow(frame, folderRow("fa"));
+    fireEvent.pointerDown(fa, { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    for (const [at, target] of [folderRow("fb"), "note:np3", "note:np1", folderRow("fa")].entries()) {
+      fireEvent.pointerMove(mustRow(frame, target), { pointerId: 1, clientX: 20, clientY: 40 + at * 10 });
+      expect(lit(frame), target).toEqual([]);
+    }
+    // 跟着它走的那几行画淡。
+    for (const id of [folderRow("fa"), folderRow("fb"), "note:np1", "note:np2", "note:np3"]) {
+      expect(mustRow(frame, id), id).toHaveAttribute("data-drag-source");
+    }
+    fireEvent.pointerUp(mustRow(frame, folderRow("fb")), { pointerId: 1, clientX: 20, clientY: 80 });
+    expect(parentOf("fa")).toBeNull();
+    expect(parentOf("fb")).toBe("fa");
+    // session 那一道也拦着：直接叫也不动、不发。
+    act(() => session().moveNoteFolder("fa", "fb"));
+    expect(parentOf("fa")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+
+  it("拖到别的文件夹上就行：「灵感」拖进「人物」→ PUT …/location；它在「人物」里按名字排在「配角」前面，文件夹在笔记前面", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"), folderRow("fa"));
+    drag(mustRow(frame, folderRow("fc")), [mustRow(frame, folderRow("fa"))]);
+    expect(parentOf("fc")).toBe("fa");
+    // 灵（U+7075）< 配（U+914D）。
+    expect(noteGroup(frame)).toEqual([
+      groupRowId("note"),
+      folderRow("fa"),
+      folderRow("fc"),
+      folderRow("fb"),
+      "note:np1",
+      "note:np2",
+      "note:nt1",
+      "note:nt2",
+    ]);
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PUT", url: "/api/note-folders/fc/location", body: { parentId: "fa" } }]);
+  });
+
+  it("挪回最外层：笔记拖到「笔记」组头上（组头亮）；子文件夹拖到最外层那几张笔记上（也是组头亮）", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"), folderRow("fa"));
+    fireEvent.pointerDown(mustRow(frame, "note:np1"), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(mustRow(frame, groupRowId("note")), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(lit(frame)).toEqual([groupRowId("note")]);
+    // 「人物」里的另一张笔记上：放进它所在的那一层——就是 np1 现在在的地方，不亮。
+    fireEvent.pointerMove(mustRow(frame, "note:np2"), { pointerId: 1, clientX: 20, clientY: 50 });
+    expect(lit(frame)).toEqual([]);
+    fireEvent.pointerMove(mustRow(frame, groupRowId("note")), { pointerId: 1, clientX: 20, clientY: 40 });
+    fireEvent.pointerUp(mustRow(frame, groupRowId("note")), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(folderOf("np1")).toBeNull();
+
+    fireEvent.pointerDown(mustRow(frame, folderRow("fb")), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(mustRow(frame, "note:nt1"), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(lit(frame)).toEqual([groupRowId("note")]);
+    fireEvent.pointerUp(mustRow(frame, "note:nt1"), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(parentOf("fb")).toBeNull();
+    // 最外层：文件夹按名字（人物 < 灵感 < 配角），笔记按修改时间（np1 09-29 最新，排最外层笔记第一）。
+    expect(noteGroup(frame).slice(0, 7)).toEqual([
+      groupRowId("note"),
+      folderRow("fa"),
+      "note:np2",
+      folderRow("fc"),
+      folderRow("fb"),
+      "note:np1",
+      "note:nt1",
+    ]);
+    await flushWrites();
+    expect(server.log()).toEqual([
+      { method: "PUT", url: "/api/notes/np1/location", body: { folderId: null } },
+      { method: "PUT", url: "/api/note-folders/fb/location", body: { parentId: null } },
+    ]);
+  });
+
+  it("拖到别的组（正文那一组的行）上：不亮，松手什么都不做", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    drag(mustRow(frame, "note:nt1"), [mustRow(frame, groupRowId("chapter"))]);
+    expect(folderOf("nt1")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+});
+
+describe("删文件夹：先确认、说清数目；连里面一起删；开着的那张变占位", () => {
+  it("「人物」里 3 条笔记、1 个文件夹：确认框原话；取消什么都不发；确认 → DELETE，那一棵从目录没了，开着的那张（配角里的）变占位", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    const search = within(sidebarOf(frame)).getByRole("textbox", { name: "目录搜索" });
+    fireEvent.change(search, { target: { value: "小吏" } });
+    fireEvent.click(mustRow(frame, "note:np3"));
+    fireEvent.change(search, { target: { value: "" } });
+
+    choose(frame, "「人物」的更多操作", "删除");
+    const dialog = screen.getByRole("alertdialog", { name: "删除文件夹" });
+    expect(dialog.querySelector("p")!.textContent).toBe(
+      "删除文件夹「人物」？里面的 3 条笔记、1 个文件夹会一起删掉。删之前会自动存一份，删错了可以在「历史版本」里找回。",
+    );
+    fireEvent.click(within(dialog).getByRole("button", { name: "取消" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(noteGroup(frame)).toContain(folderRow("fa"));
+
+    choose(frame, "「人物」的更多操作", "删除");
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "删除文件夹" })).getByRole("button", { name: "删除" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(noteGroup(frame)).toEqual([groupRowId("note"), folderRow("fc"), "note:nt1", "note:nt2"]);
+    expect(session().planWork.noteFolders.map((one) => one.id)).toEqual(["fc"]);
+    expect(session().planWork.notes.map((one) => one.id).sort()).toEqual(["nt1", "nt2"]);
+    expect(frame.querySelector("[data-card-gone]")?.textContent).toContain("这张卡已经不在了（原来是「小吏甲」）");
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "DELETE", url: "/api/note-folders/fa", body: null }]);
+    expect(session().saveStatus).not.toBe("error");
+  });
+
+  it("空文件夹一句话：「删除空文件夹「灵感」？」；Esc = 取消", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "「灵感」的更多操作", "删除");
+    const dialog = screen.getByRole("alertdialog", { name: "删除文件夹" });
+    expect(dialog.querySelector("p")!.textContent).toBe("删除空文件夹「灵感」？");
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "取消" }));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+
+  it("后端删掉的和这边拿掉的对不上：报错、两片一起回滚（文件夹和里面的笔记回到目录里）", async () => {
+    // 桩只认「人物」自己，不认它里面的：这边拿掉的是一整棵。
+    const base = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input instanceof Request ? input.url : input) === "/api/note-folders/fa"
+          ? new Response(JSON.stringify({ revision: 9, deleted: ["fa"], deletedNotes: [], beforeDeleteId: null }), {
+              status: 200,
+              headers: { "Content-Type": "application/json" },
+            })
+          : base(input, init),
+      ),
+    );
+    mount();
+    const frame = newWindow();
+    choose(frame, "「人物」的更多操作", "删除");
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "删除文件夹" })).getByRole("button", { name: "删除" }));
+    expect(session().planWork.noteFolders.map((one) => one.id)).toEqual(["fc"]);
+    await flushWrites();
+    expect(session().saveStatus).toBe("error");
+    expect(session().writeError).toContain("删掉的文件夹：服务端是 fa，这边拿掉的是 fa、fb");
+    expect(session().planWork.noteFolders.map((one) => one.id)).toEqual(["fa", "fb", "fc"]);
+    expect(folderOf("np3")).toBe("fb");
+  });
+});
+
+describe("挪失败：回滚", () => {
+  it("PUT /notes/{id}/location 失败：那张笔记回到原来那一层，横条说新位置没存进去", async () => {
+    stubNotesServer(folderBook, (sent) => sent.method === "PUT");
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    drag(mustRow(frame, "note:nt1"), [mustRow(frame, folderRow("fa"))]);
+    expect(folderOf("nt1")).toBe("fa");
+    await flushWrites();
+    expect(folderOf("nt1")).toBeNull();
+    expect(session().writeError).toContain("新位置没能存进包里");
+    expect(noteGroup(frame)).toContain("note:nt1");
+  });
+});
+
+/* ———————————————————————————— live 锁 ———————————————————————————— */
+
+function renameItem(): ChangeItemView {
+  return {
+    id: "i1",
+    setId: "s1",
+    position: 0,
+    kind: "chapter.rename",
+    target: { chapterId: "c1" },
+    payload: { chapterId: "c1", title: "夜巡" },
+    rationale: "因为",
+    base: { title: "入司" },
+    variantGroup: "g1",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+  };
+}
+
+function lockLive() {
+  const item = renameItem();
+  const target = liveTargetOf(item, workTextOf(session().planWork, session().drafts));
+  if (isUnlocatable(target)) throw new Error("夹具坏了：定位不住");
+  act(() => {
+    session().noteProposalArrived(item.id);
+    session().noteProposalLocated(item.id, target, null, 0, 1);
+  });
+  expect(session().liveLocked).toBe(true);
+}
+
+describe("live 正画着 diff：新建、改名、删、拖一律灰掉", () => {
+  it("「＋ 新建」、文件夹行上的「＋」「···」都灰掉；开着的下拉收起；拖不起来、不亮、不发", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    fireEvent.click(within(sidebarOf(frame)).getByRole("button", { name: "新建" }));
+    expect(within(sidebarOf(frame)).getByRole("menu")).toBeInTheDocument();
+
+    lockLive();
+    expect(within(sidebarOf(frame)).queryByRole("menu")).toBeNull();
+    for (const name of ["新建", "在「人物」里新建", "「人物」的更多操作", "在「灵感」里新建", "「灵感」的更多操作"]) {
+      expect(within(sidebarOf(frame)).getByRole("button", { name }), name).toBeDisabled();
+    }
+    fireEvent.pointerDown(mustRow(frame, "note:nt1"), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(lit(frame)).toEqual([]);
+    fireEvent.pointerUp(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(folderOf("nt1")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+
+  it("正在改名时 live 锁上了：改名那一格收起，名字不改、不发", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "「灵感」的更多操作", "改名");
+    fireEvent.change(within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" }), { target: { value: "别的名字" } });
+    lockLive();
+    expect(within(sidebarOf(frame)).queryByRole("textbox", { name: "文件夹名" })).toBeNull();
+    expect(session().planWork.noteFolders.find((one) => one.id === "fc")!.title).toBe("灵感");
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+});

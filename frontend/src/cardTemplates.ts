@@ -12,6 +12,7 @@ import {
   volumeBuckets,
 } from "./model";
 import type { LivePlace } from "./liveTarget";
+import { noteFolderTitle } from "./noteFolders";
 import type { Session } from "./session";
 import type {
   Beat,
@@ -75,6 +76,19 @@ export type CardLink = { readonly rel: string; readonly to: CardRef };
 export type Backlink = { readonly rel: string; readonly from: CardRef };
 
 export type RefItem = { readonly label: string; readonly to: CardRef | null };
+
+/**
+ * 一类卡自己的文件夹（笔记，作者 09-29：「笔记支持文件夹……可以多层次嵌套」）。**不是卡**：目录里是一种行（能折、能摊、能往里拖，
+ * 点它不开标签页），不进标签页、不进上下文。`title` 是画出来的名字（空名已经兜好底）。
+ */
+export type CardFolder = { readonly id: string; readonly parentId: string | null; readonly title: string };
+
+/** 目录里挂在谁底下：一张卡（同一类的上一层、别的类的那一张），或者这一类自己的一个文件夹（`CardTemplate.folders`）。 */
+export type DirectoryParent = CardRef | { readonly folder: string };
+
+export function isFolderParent(parent: DirectoryParent): parent is { readonly folder: string } {
+  return "folder" in parent;
+}
 
 /**
  * 卡上那一格正文往哪写：`Session` 上主界面在用的那几个写入函数，原样挑出来（设计 §2.1：`CardWriters` 不是新接口，适配器只是把「这一格」
@@ -170,8 +184,13 @@ export type CardTemplate<E extends { readonly id: string }> = {
    * 这张卡跟着哪一章冻结（`session.frozenChapters`：拆 / 合在路上，正文、章纲改不动）。只有章、章纲两类有；冻着时卡上能改的那一格变只读。
    */
   readonly frozenWith?: (entity: E) => string;
-  /** 目录里挂在谁底下（F2 的侧栏用）。 */
-  readonly parent: (entity: E, work: Work) => CardRef | null;
+  /** 目录里挂在谁底下（F2 的侧栏用）：一张卡，或这一类自己的一个文件夹（`folders`，笔记）。 */
+  readonly parent: (entity: E, work: Work) => DirectoryParent | null;
+  /**
+   * 这一类自己的文件夹（笔记）：目录里在这一组底下一层层套，卡的 `parent` 交回 `{ folder }` 就挂进去。先后照这里给的（`GET /work` 那样：
+   * 先上层后下层、同一层已经按名字排好）；**同一层文件夹在前、卡在后**。没有 = 这一类没有文件夹。
+   */
+  readonly folders?: (work: Work) => readonly CardFolder[];
   readonly sections: readonly SectionSpec<E>[];
   /** 从现有数据推出来的「我链到谁」（设计 §2.4 那张表）。指向不存在的卡的不算。 */
   readonly links: (entity: E, work: Work) => readonly CardLink[];
@@ -927,9 +946,13 @@ const writingRuleTemplate: CardTemplate<WritingRule> = {
  * 笔记（N2，设计 §12.1；作者 09-29：「再加一个额外的笔记卡，用户可以写任意想写的内容，就是类似草稿本，参考 Apple Notes，目前只显示在
  * 浮窗里」）。整张卡就是一段正文，**整张都能改**（它「最核心的正文」就是全部）；首行非空的字当标题（`noteTitle`），空笔记叫「新笔记」。
  * 按最后修改时间倒序（`GET /work` 已经排好；本地一改就挪到最前、`updatedAt` 记成此刻——`session.updateNote`）。没有主界面落点（没有
- * `reveal`），没有推导链接，不挂在谁底下；卡上能删（同资料：先确认）。进上下文是「笔记」那一段的 `note:<id>`（作者 09-30 给笔记单开的
+ * `reveal`），没有推导链接；卡上能删（同资料：先确认）。进上下文是「笔记」那一段的 `note:<id>`（作者 09-30 给笔记单开的
  * 一段；~~从前在「参考资料」那一段~~）。
  * 目录里这一组排最上面，底下一条淡分割线再接书里的那些组（`topOfDirectory`）。
+ *
+ * **挂在文件夹里**（作者 09-29：「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）：`parent` 是它所在的文件夹（`folderId`，
+ * 最外层是 `null`），`folders` 是整本书的笔记文件夹。同一层文件夹在前（按名字）、笔记在后（按最后修改时间）——拖进一个文件夹只改
+ * 「在哪」，它在那一层照修改时间落位。卡上不印在哪个文件夹（这一版）。
  */
 const noteTemplate: CardTemplate<Note> = {
   kind: "note",
@@ -943,7 +966,9 @@ const noteTemplate: CardTemplate<Note> = {
   get: (work, id) => work.notes.find((note) => note.id === id),
   title: (note) => noteTitle(note.body),
   bodyOnly: true,
-  parent: () => null,
+  parent: (note) => (note.folderId === null ? null : { folder: note.folderId }),
+  folders: (work) =>
+    work.noteFolders.map((folder) => ({ id: folder.id, parentId: folder.parentId, title: noteFolderTitle(folder) })),
   sections: [
     {
       key: "body",
@@ -1034,7 +1059,8 @@ type ErasedTemplate = {
   readonly refs: (work: Work) => CardRef[];
   readonly exists: (work: Work, id: string) => boolean;
   readonly title: (work: Work, id: string) => string | undefined;
-  readonly parent: (work: Work, id: string) => CardRef | null;
+  readonly parent: (work: Work, id: string) => DirectoryParent | null;
+  readonly folders: (work: Work) => readonly CardFolder[];
   readonly links: (work: Work, id: string) => readonly CardLink[];
   readonly reveal: (work: Work, id: string) => CardReveal | null;
   readonly keywords: (work: Work, id: string) => readonly string[];
@@ -1058,6 +1084,7 @@ function erase<E extends { readonly id: string }>(template: CardTemplate<E>): Er
       const entity = template.get(work, id);
       return entity === undefined ? null : template.parent(entity, work);
     },
+    folders: (work) => template.folders?.(work) ?? [],
     links: (work, id) => {
       const entity = template.get(work, id);
       return entity === undefined ? [] : template.links(entity, work);
@@ -1170,8 +1197,13 @@ export function cardTitle(work: Work, one: CardRef): string | undefined {
   return ERASED[one.kind].title(work, one.id);
 }
 
-export function cardParent(work: Work, one: CardRef): CardRef | null {
+export function cardParent(work: Work, one: CardRef): DirectoryParent | null {
   return ERASED[one.kind].parent(work, one.id);
+}
+
+/** 这一类自己的文件夹（`CardTemplate.folders`）；没有文件夹的类是空的。 */
+export function cardFolders(work: Work, kind: CardKind): readonly CardFolder[] {
+  return ERASED[kind].folders(work);
 }
 
 export function cardLinks(work: Work, one: CardRef): readonly CardLink[] {

@@ -2,6 +2,7 @@ import { SEARCH_HIT_KINDS, type SearchHit } from "./api/writes";
 import {
   CARD_KINDS,
   cardFamily,
+  cardFolders,
   cardGroupLabel,
   cardKeywords,
   cardOnTopOfDirectory,
@@ -9,6 +10,7 @@ import {
   cardShelf,
   cardTitle,
   cardsOfKind,
+  isFolderParent,
   refKey,
   type CardKind,
   type CardRef,
@@ -32,6 +34,9 @@ import type { Work } from "./types";
  * 组里每张卡**只出一行**，行 id 就是 `refKey`（`chapter:c1` 和 `chapterOutline:c1` 是两行）。
  * 顺着 `parent` 往上找：
  *
+ * - 上一层是这一类**自己的文件夹**（笔记文件夹，模板的 `folders`）：文件夹是一种行（`folder: true`，行 id `folder:<类>:<id>`），
+ *   能折叠、**不能打开**（它不是卡）；一层层套在组头底下，卡挂进它所在的那一个。**同一层文件夹在前、卡在后**：文件夹照模板给的先后
+ *   （同一层按名字），卡照 `all` 的先后（笔记：最后修改时间）。文件夹的上一层不在了、或绕成了圈，挂在组头底下，一个不丢；
  * - 上一层是**同一类**的卡（计划节点的上一层节点、时间轴的文件夹）：这一行挂在它底下，它自己也是一行能打开的卡；
  * - 上一层是**别的类**（章的卷、节拍的章、节点的线）：那一张在它自己那一组里已经有一行了，这里只画成一个**抬头**（灰字、能折叠、
  *   不能打开），告诉作者这张卡在哪；抬头一路画到最外面那一层（节拍：卷 → 章 → 节拍）；
@@ -45,7 +50,23 @@ export function groupRowId(kind: CardKind): string {
   return `group:${kind}`;
 }
 
-/** 行 id 认回是哪张卡；抬头、组头、分格那几行不是卡，是 `null`。 */
+/** 文件夹那一行的 id（这一类自己的文件夹，笔记文件夹）。 */
+export function folderRowId(kind: CardKind, folderId: string): string {
+  return `folder:${kind}:${folderId}`;
+}
+
+/** 行 id 认回是哪一类的哪个文件夹；不是文件夹那一行是 `null`。 */
+export function rowFolder(rowId: string): { kind: CardKind; id: string } | null {
+  if (!rowId.startsWith("folder:")) return null;
+  const rest = rowId.slice("folder:".length);
+  const colon = rest.indexOf(":");
+  if (colon < 0) return null;
+  const kind = rest.slice(0, colon);
+  if (!(CARD_KINDS as readonly string[]).includes(kind)) return null;
+  return { kind: kind as CardKind, id: rest.slice(colon + 1) };
+}
+
+/** 行 id 认回是哪张卡；抬头、组头、分格、文件夹那几行不是卡，是 `null`。 */
 export function rowCard(rowId: string): CardRef | null {
   const colon = rowId.indexOf(":");
   if (colon < 0 || rowId.includes(">")) return null;
@@ -85,6 +106,8 @@ type Node = {
   readonly keywords?: readonly string[];
   /** 只有组头带（`divisionOf`）。 */
   readonly division?: string;
+  /** 这一类自己的一个文件夹（不是卡，也不是抬头）。 */
+  readonly folder?: true;
   readonly children: Node[];
 };
 
@@ -92,9 +115,39 @@ function header(id: string, label: string): Node {
   return { id, label, card: null, children: [] };
 }
 
+/** 上一层那张卡：上一层是这一类自己的文件夹、或者没有上一层，都是 `null`。 */
+function cardAbove(work: Work, card: CardRef): CardRef | null {
+  const parent = cardParent(work, card);
+  return parent === null || isFolderParent(parent) ? null : parent;
+}
+
 /** 这一类的一整组，挂成树。 */
 function groupTree(work: Work, kind: CardKind): Node {
   const root: Node = { ...header(groupRowId(kind), cardGroupLabel(kind)), division: divisionOf(kind) };
+
+  // 这一类自己的文件夹（笔记）：先把文件夹一层层挂好，卡再往里放——所以同一层文件夹在前、卡在后。
+  const folders = cardFolders(work, kind);
+  const folderNodes = new Map<string, Node>();
+  const folderParents = new Map(folders.map((folder) => [folder.id, folder.parentId]));
+  for (const folder of folders) {
+    folderNodes.set(folder.id, { id: folderRowId(kind, folder.id), label: folder.title, card: null, folder: true, children: [] });
+  }
+  /** 顺着上一层往上走会不会绕回它自己（数据坏了成了圈）。 */
+  const loopsBack = (folderId: string): boolean => {
+    const seen = new Set<string>();
+    let at = folderParents.get(folderId) ?? null;
+    while (at !== null && !seen.has(at)) {
+      if (at === folderId) return true;
+      seen.add(at);
+      at = folderParents.get(at) ?? null;
+    }
+    return false;
+  };
+  for (const folder of folders) {
+    const above = folder.parentId === null ? undefined : folderNodes.get(folder.parentId);
+    (above !== undefined && !loopsBack(folder.id) ? above : root).children.push(folderNodes.get(folder.id)!);
+  }
+
   const cards = cardsOfKind(work, kind);
   const nodes = new Map<string, Node>();
   for (const card of cards) {
@@ -110,14 +163,14 @@ function groupTree(work: Work, kind: CardKind): Node {
 
   /** 同一类的上一层；顺着往上走绕回自己（圈）就当没有。 */
   const sameKindParent = (card: CardRef): CardRef | null => {
-    const parent = cardParent(work, card);
+    const parent = cardAbove(work, card);
     if (parent === null || parent.kind !== kind || !nodes.has(refKey(parent))) return null;
     const seen = new Set([refKey(card)]);
     let at: CardRef | null = parent;
     while (at !== null && at.kind === kind) {
       if (seen.has(refKey(at))) return null;
       seen.add(refKey(at));
-      at = cardParent(work, at);
+      at = cardAbove(work, at);
     }
     return parent;
   };
@@ -126,11 +179,11 @@ function groupTree(work: Work, kind: CardKind): Node {
   const foreignChain = (card: CardRef): CardRef[] => {
     const chain: CardRef[] = [];
     const seen = new Set<string>();
-    let at = cardParent(work, card);
+    let at = cardAbove(work, card);
     while (at !== null && !seen.has(refKey(at))) {
       seen.add(refKey(at));
       chain.unshift(at);
-      at = cardParent(work, at);
+      at = cardAbove(work, at);
     }
     return chain;
   };
@@ -152,13 +205,19 @@ function groupTree(work: Work, kind: CardKind): Node {
 
   for (const card of cards) {
     const node = nodes.get(refKey(card))!;
+    const holder = cardParent(work, card);
+    if (holder !== null && isFolderParent(holder)) {
+      // 在这一类自己的一个文件夹里：挂进去（那个文件夹不在了——数据坏了——挂在组头底下）。
+      (folderNodes.get(holder.folder) ?? root).children.push(node);
+      continue;
+    }
     const parent = sameKindParent(card);
     if (parent !== null) {
       nodes.get(refKey(parent))!.children.push(node);
       continue;
     }
     // 一路往上：同一类的上一层已经在上面那一支处理了，走到这里的是「没有同类上一层」——它的上一层要么是别的类，要么没有。
-    const chain = cardParent(work, card) === null ? [] : foreignChain(card);
+    const chain = cardAbove(work, card) === null ? [] : foreignChain(card);
     const path =
       chain.length > 0
         ? chain.map((one) => ({ id: `${kind}>${refKey(one)}`, label: cardTitle(work, one) ?? "已经不在了" }))
@@ -183,6 +242,7 @@ function flatten(node: Node, depth: number, out: PickerRow[]): void {
     expandable: node.children.length > 0,
     ...(node.keywords === undefined ? {} : { keywords: node.keywords }),
     ...(node.division === undefined ? {} : { division: node.division }),
+    ...(node.folder === undefined ? {} : { folder: true }),
   });
   for (const child of node.children) flatten(child, depth + 1, out);
 }
@@ -199,8 +259,9 @@ export function directoryRows(work: Work, kinds: readonly CardKind[] = CARD_KIND
 
 /**
  * 「＋ 添加」挑某一类卡时的行（上下文面板，作者 09-30）：**就是浮窗目录里那一组**——同一棵树、同样的名字和先后（节拍：卷 → 章 → 节拍；
- * 时间轴：文件夹 → 时间点，文件夹本身也能挑；笔记：按最后修改时间），去掉组头、整体往外挪一层。行 id 照旧是 `refKey`，挑中的那一行用
- * `rowCard` 认回是哪张卡。不另写一份树：目录里怎么挂的，这里就怎么挂（笔记以后有了文件夹，这里跟着就是树）。
+ * 时间轴：文件夹 → 时间点，文件夹本身也能挑；笔记：文件夹 → 笔记，同一层文件夹在前、笔记按最后修改时间），去掉组头、整体往外挪一层。
+ * 行 id 照旧是 `refKey`，挑中的那一行用 `rowCard` 认回是哪张卡。不另写一份树：目录里怎么挂的，这里就怎么挂。**笔记文件夹在这里只是
+ * 分组**——它不是卡，那一行不能挑（`selectable: false`），挑的是它里面的笔记。
  */
 export function cardPickerRows(work: Work, kind: CardKind): PickerRow[] {
   return directoryRows(work, [kind])

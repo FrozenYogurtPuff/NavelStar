@@ -11,7 +11,8 @@ import { VariantA } from "./VariantA";
  * 笔记卡（N2，设计 `docs/float-cards-design.md` §12.1；作者 09-29：「再加一个额外的笔记卡，用户可以写任意想写的内容，就是类似草稿本，
  * 参考 Apple Notes，目前只显示在浮窗里」）。从真的 session、真的 `VariantA` 进来，每一条都写成「让 X 坏掉这里红」：
  *
- * - 新建：目录「笔记」那一组最上面多一行、**在当前标签页打开**、**光标在正文里**；打第一行，目录那一行、标签名跟着变（标题是**首行**）；
+ * - 新建（组头「＋ 新建」下拉里的「新建笔记」）：目录「笔记」那一组最上面多一行、**在当前标签页打开**、**光标在正文里**；打第一行，目录那一行、
+ *   标签名跟着变（标题是**首行**）；
  * - 改正文走和别的条目同一条写入队列（`POST /notes`、合并成一次 `PATCH /notes/{id}`）；改过的那一张挪到最前；
  * - 删：先确认，目录少一行、标签页变占位（不关）；
  * - 笔记没有 ↗、没有「去完整页面改」那一句；别的类照旧有；
@@ -81,7 +82,9 @@ function openFromIndex(frame: HTMLElement, ref: CardRef) {
 
 function createNote(frame: HTMLElement): string {
   const before = new Set(session().planWork.notes.map((note) => note.id));
-  fireEvent.click(within(ensureSidebar(frame)).getByRole("button", { name: "新建笔记" }));
+  // 组头那颗「＋ 新建」→ 下拉里「新建笔记」（笔记文件夹那一单起是一个下拉，另一项是新建文件夹）。
+  fireEvent.click(within(ensureSidebar(frame)).getByRole("button", { name: "新建" }));
+  fireEvent.click(within(ensureSidebar(frame)).getByRole("menuitem", { name: "新建笔记" }));
   const made = session().planWork.notes.find((note) => !before.has(note.id));
   if (made === undefined) throw new Error("点了「新建笔记」没有多出一张");
   return made.id;
@@ -104,7 +107,7 @@ async function flushWrites() {
 }
 
 describe("新建笔记：目录那一组最上面多一行、在当前标签页打开、光标在正文里；第一行就是标题", () => {
-  it("组头上那颗「＋ 新建笔记」→ 当前标签页换成这张空笔记、焦点在正文；目录「笔记」那一组它排第一；标签名是「新笔记」", () => {
+  it("组头「＋ 新建」→「新建笔记」→ 当前标签页换成这张空笔记、焦点在正文；目录「笔记」那一组它排第一；标签名是「新笔记」", () => {
     mount();
     const frame = newWindow();
     expect(noteRows(frame)).toEqual(["note:nt1", "note:nt2"]);

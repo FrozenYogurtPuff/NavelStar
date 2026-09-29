@@ -7,9 +7,9 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 /**
  * 笔记卡（N2，作者 09-29：「再加一个额外的笔记卡……类似草稿本，参考 Apple Notes，目前只显示在浮窗里」），真浏览器里走一遍：
  *
- * 目录「笔记」组头上点「＋ 新建笔记」→ 当前标签页开着它、光标在正文里 → 打两行字 → 目录那一行、标签名是第一行 → 再建一张、回头改第一张，
- * 它挪回最上面 → 等存进去（重读 `/api/work`）→ **刷新** → 窗口在列表里、点开还是那张、字对、目录顺序照旧 → 删掉（先确认）→ 标签页变占位、
- * 目录少一行、后端也没了。另开一张笔记，「上下文」里那一行打「浮窗」小签。
+ * 目录「笔记」组头上点「＋ 新建」→「新建笔记」（笔记文件夹那一单起是一个下拉）→ 当前标签页开着它、光标在正文里 → 打两行字 → 目录那一行、
+ * 标签名是第一行 → 再建一张、回头改第一张，它挪回最上面 → 等存进去（重读 `/api/work`）→ **刷新** → 窗口在列表里、点开还是那张、字对、
+ * 目录顺序照旧 → 删掉（先确认）→ 标签页变占位、目录少一行、后端也没了。另开一张笔记，「上下文」里那一行打「浮窗」小签。
  *
  * **只听不拦**：一个请求都不改，存没存住靠重读 `/api/work`。截图放 `.tmp/notes-n2/`：侧栏「笔记」一组、写笔记的样子、上下文里带「浮窗」
  * 小签的那一行。
@@ -66,6 +66,12 @@ async function savedNotes(page: Page): Promise<SavedWork["notes"]> {
   return ((await response.json()) as SavedWork).notes;
 }
 
+/** 组头「＋ 新建」→ 下拉里「新建笔记」。 */
+async function newNote(w: Locator) {
+  await sidebar(w).getByRole("button", { name: "新建", exact: true }).click();
+  await sidebar(w).getByRole("menu", { name: "新建", exact: true }).getByRole("menuitem", { name: "新建笔记" }).click();
+}
+
 async function openWrite(page: Page) {
   await page.goto(world.baseURL);
   await page.getByRole("button", { name: "创作", exact: true }).click();
@@ -89,8 +95,8 @@ test("笔记：新建 → 打两行 → 目录和标签名是第一行 → 改�
   await drag(page, center(corner), { x: 300 + 620, y: 70 + 560 });
   await expect(sidebar(w)).toHaveAttribute("data-float-sidebar", "push");
 
-  // —— 组头上「＋ 新建笔记」：当前标签页开着它、光标在正文里，直接打字。——
-  await sidebar(w).getByRole("button", { name: "新建笔记" }).click();
+  // —— 组头上「＋ 新建」→「新建笔记」：当前标签页开着它、光标在正文里，直接打字。——
+  await newNote(w);
   await expect(w.locator('[data-float-body] [data-card^="note:"]')).toBeVisible();
   await expect(w.getByRole("tab")).toHaveText(["新笔记"]);
   await expect(noteBody(w)).toBeFocused();
@@ -107,7 +113,7 @@ test("笔记：新建 → 打两行 → 目录和标签名是第一行 → 改�
   await w.screenshot({ path: resolve(SHOTS, "2-writing-a-note.png") });
 
   // —— 再建一张：它在最上面；回头改第一张，第一张挪回最上面。——
-  await sidebar(w).getByRole("button", { name: "新建笔记" }).click();
+  await newNote(w);
   await expect(noteBody(w)).toBeFocused();
   await page.keyboard.type("程录事知道多少");
   const secondId = (await w.locator('[data-float-body] [data-card^="note:"]').getAttribute("data-card"))!;

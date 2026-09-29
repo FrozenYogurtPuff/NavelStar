@@ -18,6 +18,7 @@ import {
   createConcept,
   createMaterial,
   createNote,
+  createNoteFolder,
   createPlanNode,
   createRelation,
   createTextRef,
@@ -29,6 +30,7 @@ import {
   deleteConcept as deleteConceptWrite,
   deleteMaterial as deleteMaterialWrite,
   deleteNote as deleteNoteWrite,
+  deleteNoteFolder as deleteNoteFolderWrite,
   deletePlanNode as deletePlanNodeWrite,
   deleteRelation as deleteRelationWrite,
   deleteStoryLine as deleteStoryLineWrite,
@@ -50,6 +52,7 @@ import {
   patchConcept,
   patchMaterial,
   patchNote,
+  patchNoteFolder,
   patchPlanNode,
   patchRelation,
   patchTextRef,
@@ -58,6 +61,8 @@ import {
   putBeatRanges,
   putCardText,
   patchWork,
+  relocateNote,
+  relocateNoteFolder,
   relocateChapter as relocateChapterWrite,
   relocateTimeNode as relocateTimeNodeWrite,
   reorderBeats as reorderBeatsWrite,
@@ -102,6 +107,13 @@ import {
 } from "./api/writeQueue";
 import { work as sampleWork } from "./fixture";
 import { ulid } from "./ids";
+import {
+  NEW_NOTE_FOLDER_TITLE,
+  canMoveNoteFolder,
+  noteFolderSubtree,
+  noteFolderTitle,
+  orderNoteFolders,
+} from "./noteFolders";
 import { WorkLoading, WorkUnavailable } from "./WorkGate";
 import { WorkHome } from "./packages/WorkHome";
 import type { TextEdit } from "./findReplace";
@@ -194,6 +206,7 @@ import type {
   Material,
   NarrativePoint,
   Note,
+  NoteFolder,
   NarrativeSpan,
   OutlineTarget,
   AskOutcome,
@@ -1196,9 +1209,25 @@ export type Session = {
    * - `updateNote`：改正文。这一张挪到最前（`updatedAt` 记成此刻）——**不等回包**，目录里当场就排到最上面（同 Apple Notes）。
    * - `deleteNote`：直接删（同资料，没有墓碑）。
    */
-  insertNote: () => string;
+  insertNote: (folderId?: string | null) => string;
   updateNote: (id: string, body: string) => void;
   deleteNote: (id: string) => void;
+  /**
+   * 笔记文件夹（作者 09-29：「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）。照笔记那一片：乐观改本地、走写入队列、失败回滚；
+   * 本地那一串一直是 `GET /work` 的排法（先上层后下层、同一层按名字，`orderNoteFolders`），不等重读。
+   *
+   * - `insertNote(folderId)`：建在这个文件夹里（不给 / `null` = 最外层，N2 那一颗）。
+   * - `moveNote`：挪进一个文件夹（`null` = 最外层）。**挪不算改了它**：`updatedAt` 不动、在清单里的先后不动（同后端）。
+   * - `insertNoteFolder`：前端铸 id、同一拍交回（那一行当场进改名），名字默认「新建文件夹」。
+   * - `renameNoteFolder`：只改名字；名字没变不发。
+   * - `moveNoteFolder`：挪到另一个底下（`null` = 最外层）。挪进它自己或它下面的文件夹：**什么都不做**（`canMoveNoteFolder`，不发请求）。
+   * - `deleteNoteFolder`：连里面的一起删（子文件夹、每一层的笔记），本地当场拿掉那一棵子树；回包的两份账拿回来对。
+   */
+  moveNote: (id: string, folderId: string | null) => void;
+  insertNoteFolder: (parentId: string | null, title?: string) => string;
+  renameNoteFolder: (id: string, title: string) => void;
+  moveNoteFolder: (id: string, parentId: string | null) => void;
+  deleteNoteFolder: (id: string) => void;
   /**
    * 写作守则 —— 全书一份的规矩（C1，`design.md §5`）。三样都走写入队列，形状照资料那一片。
    *
@@ -2742,6 +2771,11 @@ function SessionState({
   /** 笔记（N2）：同 `materials`，一份本地状态，最近改过的在最前。 */
   const [notes, setNotesState] = useState<Note[]>(() => work.notes.map((item) => ({ ...item })));
   const notesRef = useRef(notes);
+  /** 笔记文件夹：同 `notes`，一份本地状态，排法同 `GET /work`（先上层后下层、同一层按名字）。 */
+  const [noteFolders, setNoteFoldersState] = useState<NoteFolder[]>(() =>
+    orderNoteFolders(work.noteFolders.map((folder) => ({ ...folder }))),
+  );
+  const noteFoldersRef = useRef(noteFolders);
   /**
    * 写作守则（C1）。**一份本地状态，不是直接读 `work.writingRules`**：守则页改得动它们，
    * 而「屏幕上已经变了、包里还没有」正是这一份状态存在的全部理由（同 `materials`）。
@@ -2872,6 +2906,7 @@ function SessionState({
   beatsByChapterRef.current = beatsByChapter;
   materialsRef.current = materials;
   notesRef.current = notes;
+  noteFoldersRef.current = noteFolders;
   writingRulesRef.current = writingRules;
   chapterTimePointsRef.current = chapterTimePoints;
   outlinesRef.current = outlines;
@@ -2918,6 +2953,7 @@ function SessionState({
       relations,
       materials,
       notes,
+      noteFolders,
       writingRules,
       volumes: volumes.map((volume) => ({
         ...volume,
@@ -2951,6 +2987,7 @@ function SessionState({
       relations,
       materials,
       notes,
+      noteFolders,
       writingRules,
       revision,
       chapterTimePoints,
@@ -3532,6 +3569,11 @@ function SessionState({
     setNotesState(next);
   };
 
+  const setNoteFolders = (next: NoteFolder[]) => {
+    noteFoldersRef.current = next;
+    setNoteFoldersState(next);
+  };
+
   const setWritingRules = (next: WritingRule[]) => {
     writingRulesRef.current = next;
     setWritingRulesState(next);
@@ -3583,6 +3625,17 @@ function SessionState({
     });
   }
   const noteSlot = noteSlotRef.current;
+
+  /** 笔记文件夹那一片的槽：同笔记那一片，回滚放回去的是新对象。 */
+  const noteFolderSlotRef = useRef<Slot<NoteFolder[]> | null>(null);
+  if (noteFolderSlotRef.current === null) {
+    noteFolderSlotRef.current = queue.register<NoteFolder[]>({
+      read: () => noteFoldersRef.current,
+      restore: (confirmed) => setNoteFolders(confirmed.map((folder) => ({ ...folder }))),
+      initial: orderNoteFolders(work.noteFolders.map((folder) => ({ ...folder }))),
+    });
+  }
+  const noteFolderSlot = noteFolderSlotRef.current;
 
   /**
    * 写作守则那一片。形状照资料那一槽原样——它也是一张平表，回滚放回去的同样必须是新对象
@@ -5455,12 +5508,12 @@ function SessionState({
     return [{ ...found, body, updatedAt: at }, ...held.filter((item) => item.id !== id)];
   };
 
-  const insertNote = (): string => {
+  const insertNote = (folderId: string | null = null): string => {
     // 同 `insertMaterial`：id 是前端铸的，先把压着的写入发出去，这一次是对着同一份状态。
     queue.flush();
     const at = new Date().toISOString();
-    // 新建的笔记在最外层（放进文件夹的新建是笔记文件夹那一单前端的事；这里只把这一格登记上）。
-    const note: Note = { id: ulid(), body: "", createdAt: at, updatedAt: at, folderId: null };
+    // 建在哪个文件夹里：不给就是最外层（「笔记」组头那一颗）；文件夹行悬停出来的那颗「＋」给的是那个文件夹。
+    const note: Note = { id: ulid(), body: "", createdAt: at, updatedAt: at, folderId };
     const place = (held: readonly Note[]): Note[] => [note, ...held.filter((item) => item.id !== note.id)];
     setNotes(place(notesRef.current));
     noteSlot.write({
@@ -5492,6 +5545,123 @@ function SessionState({
       send: () => deleteNoteWrite(id),
       confirm: (held) => held.filter((item) => item.id !== id),
       describe: { scope: "笔记", subject: name, action: "delete" },
+    });
+  };
+
+  /**
+   * 挪一张笔记（拖进文件夹 / 拖回最外层）。**挪不算改了它**：`updatedAt` 不动，清单里的先后也不动——它在新文件夹里照最后修改时间落位，
+   * 不跳到最前（同后端 `PUT /notes/{id}/location` 不碰 `updated_at`；同 Apple Notes）。挪之前先把压着的编辑发出去（同 `deleteNote`）：
+   * 这一笔要是失败回滚，回滚放回去的已确认值里要有那几个字。
+   */
+  const moveNote = (id: string, folderId: string | null) => {
+    const found = notesRef.current.find((item) => item.id === id);
+    if (found === undefined || found.folderId === folderId) return;
+    if (folderId !== null && !noteFoldersRef.current.some((folder) => folder.id === folderId)) return;
+    queue.flush();
+    const move = (held: readonly Note[]): Note[] => held.map((item) => (item.id === id ? { ...item, folderId } : item));
+    setNotes(move(notesRef.current));
+    noteSlot.write({
+      send: () => relocateNote(id, folderId),
+      confirm: (held) => move(held),
+      describe: { scope: "笔记", subject: noteLabel(id), action: "move" },
+    });
+  };
+
+  /** 写入失败横条上说是哪一个文件夹（空名字「未命名文件夹」）。 */
+  const noteFolderLabel = (id: string): string => {
+    const found = noteFoldersRef.current.find((folder) => folder.id === id);
+    return found === undefined ? "" : noteFolderTitle(found);
+  };
+
+  const insertNoteFolder = (parentId: string | null, title: string = NEW_NOTE_FOLDER_TITLE): string => {
+    // 同 `insertNote`：id 是前端铸的，同一拍交回——那一行当场就要进改名。
+    queue.flush();
+    const folder: NoteFolder = { id: ulid(), parentId, title };
+    // 本地那一份和写入链的已确认值用同一个函数（理由同 `insertMaterial` 的 `place`），排法同 `GET /work`。
+    const place = (held: readonly NoteFolder[]): NoteFolder[] =>
+      orderNoteFolders([...held.filter((item) => item.id !== folder.id), folder]);
+    setNoteFolders(place(noteFoldersRef.current));
+    noteFolderSlot.write({
+      send: () => createNoteFolder(folder),
+      confirm: (held) => place(held),
+      describe: { scope: "笔记文件夹", subject: noteFolderTitle(folder), action: "create" },
+    });
+    return folder.id;
+  };
+
+  const renameNoteFolder = (id: string, title: string) => {
+    const found = noteFoldersRef.current.find((folder) => folder.id === id);
+    if (found === undefined || found.title === title) return;
+    queue.flush();
+    // 改了名在同一层里换位置（同一层按名字排），不等重读。
+    const rename = (held: readonly NoteFolder[]): NoteFolder[] =>
+      orderNoteFolders(held.map((folder) => (folder.id === id ? { ...folder, title } : folder)));
+    setNoteFolders(rename(noteFoldersRef.current));
+    noteFolderSlot.write({
+      send: () => patchNoteFolder(id, { title }),
+      confirm: (held) => rename(held),
+      describe: { scope: "笔记文件夹", subject: noteFolderTitle(found), action: "update" },
+    });
+  };
+
+  const moveNoteFolder = (id: string, parentId: string | null) => {
+    const found = noteFoldersRef.current.find((folder) => folder.id === id);
+    if (found === undefined || found.parentId === parentId) return;
+    // 挪进它自己或它下面的文件夹：什么都不做（后端也会 422）。拖动那一层也问这一个函数，拖到那种地方根本不亮。
+    if (!canMoveNoteFolder(noteFoldersRef.current, id, parentId)) return;
+    queue.flush();
+    const move = (held: readonly NoteFolder[]): NoteFolder[] =>
+      orderNoteFolders(held.map((folder) => (folder.id === id ? { ...folder, parentId } : folder)));
+    setNoteFolders(move(noteFoldersRef.current));
+    noteFolderSlot.write({
+      send: () => relocateNoteFolder(id, parentId),
+      confirm: (held) => move(held),
+      describe: { scope: "笔记文件夹", subject: noteFolderTitle(found), action: "move" },
+    });
+  };
+
+  /**
+   * 删一个文件夹，连里面的一起：本地当场拿掉那一棵子树（它下面每一层的文件夹、每一层的笔记）——开着那些笔记的标签页下一拍就是占位
+   * （F1）。**一次写入动到两片**（文件夹、笔记），走 `queue.write`：失败时两片一起回滚。
+   *
+   * 回包里的两份账（`deleted` / `deletedNotes`）拿回来对这边拿掉的那一份，**对不上就报错**（同删时间点的 `cascadeMismatch`：服务端多删了
+   * 和这边少算了是两件事，横条要说得出是哪一种）。已确认值用 `amend` 从它自己那一份里减掉这一棵，不拿本地状态整份去盖——本地别处可能
+   * 压着还没进包的改动。
+   */
+  const deleteNoteFolder = (id: string) => {
+    if (!noteFoldersRef.current.some((folder) => folder.id === id)) return;
+    // 先把压着的编辑发出去（里面某张笔记正打着字）：不然那一笔排在删除后面，回来是 404。
+    queue.flush();
+    const name = noteFolderLabel(id);
+    const doomedFolders = noteFolderSubtree(noteFoldersRef.current, id);
+    const doomedNotes = new Set(
+      notesRef.current
+        .filter((note) => note.folderId !== null && doomedFolders.has(note.folderId))
+        .map((note) => note.id),
+    );
+    setNoteFolders(noteFoldersRef.current.filter((folder) => !doomedFolders.has(folder.id)));
+    setNotes(notesRef.current.filter((note) => !doomedNotes.has(note.id)));
+    queue.write({
+      send: async () => {
+        const answered = await deleteNoteFolderWrite(id);
+        if (!answered.ok) return answered;
+        const differ: string[] = [];
+        if (!sameIds([...doomedFolders], answered.deleted)) {
+          differ.push(`删掉的文件夹：服务端是 ${idList(answered.deleted)}，这边拿掉的是 ${idList([...doomedFolders])}`);
+        }
+        if (!sameIds([...doomedNotes], answered.deletedNotes)) {
+          differ.push(`跟着删掉的笔记：服务端是 ${idList(answered.deletedNotes)}，这边拿掉的是 ${idList([...doomedNotes])}`);
+        }
+        if (differ.length > 0) {
+          return { ok: false, failure: { kind: "cascade_mismatch", detail: differ.join("；") } };
+        }
+        return { ok: true, revision: answered.revision };
+      },
+      confirm: () => {
+        noteFolderSlot.amend((held) => held.filter((folder) => !doomedFolders.has(folder.id)));
+        noteSlot.amend((held) => held.filter((note) => !doomedNotes.has(note.id)));
+      },
+      describe: { scope: "笔记文件夹", subject: name, action: "delete" },
     });
   };
 
@@ -6580,6 +6750,7 @@ function SessionState({
     setRelations(next.relations.map(copyTensed));
     setMaterials(next.materials.map((item) => ({ ...item })));
     setNotes(next.notes.map((item) => ({ ...item })));
+    setNoteFolders(orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));
     setWritingRules(next.writingRules.map((rule) => ({ ...rule })));
     draftsRef.current = {};
     setDrafts({});
@@ -6637,6 +6808,7 @@ function SessionState({
     });
     materialSlot.commit(next.materials.map((item) => ({ ...item })));
     noteSlot.commit(next.notes.map((item) => ({ ...item })));
+    noteFolderSlot.commit(orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));
     writingRuleSlot.commit(next.writingRules.map((rule) => ({ ...rule })));
     return true;
   };
@@ -7225,6 +7397,11 @@ function SessionState({
       insertNote,
       updateNote,
       deleteNote,
+      moveNote,
+      insertNoteFolder,
+      renameNoteFolder,
+      moveNoteFolder,
+      deleteNoteFolder,
       insertWritingRule,
       updateWritingRule,
       deleteWritingRule,

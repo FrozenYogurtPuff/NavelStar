@@ -205,6 +205,15 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M2.8 4.2h10.4M2.8 8h10.4M2.8 11.8h10.4" />
     </svg>
   ),
+  /*
+   * 浮窗目录里笔记文件夹那一行打头的（作者 09-29：「笔记支持文件夹……可以多层次嵌套」）。线框：一个带左上小耳朵的夹子（同各家的文件夹）。
+   * 字符里的 📁 🗀 要么是彩色 emoji、要么很多字体里没有；`file`（▤）已经是别的意思。粗细同 `floatWindow`。
+   */
+  folder: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" className="h-[1em] w-[1em]">
+      <path d="M1.9 4.4c0-.7.5-1.2 1.2-1.2h3.1l1.5 1.6h5.2c.7 0 1.2.5 1.2 1.2v6.1c0 .7-.5 1.2-1.2 1.2H3.1c-.7 0-1.2-.5-1.2-1.2z" />
+    </svg>
+  ),
 };
 
 /**

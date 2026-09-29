@@ -3,17 +3,21 @@ import type { SearchHit } from "./api/writes";
 import {
   CARD_FAMILIES,
   FULLTEXT_KINDS,
+  cardPickerRows,
   directoryRows,
+  folderRowId,
   groupRowId,
   hitCard,
   hitsByCard,
   kindsOfFamilies,
   rowCard,
+  rowFolder,
 } from "./cardDirectory";
 import { CARD_KINDS, cardsOfKind, refKey } from "./cardTemplates";
 import { cardsBook } from "./cardTemplates.testkit";
+import { orderNoteFolders } from "./noteFolders";
 import type { PickerRow } from "./pickers";
-import type { Work } from "./types";
+import type { Note, NoteFolder, Work } from "./types";
 
 /**
  * 浮窗侧栏的目录（`cardDirectory.ts`）：行全从模板表来。界面那一半（筛选、搜索、手势、抽屉）在 `variants/float-sidebar.test.tsx`。
@@ -204,6 +208,105 @@ describe("按 parent() 挂：同一类挂在它底下，别的类画成抬头", 
     for (const node of looped.nodes) {
       expect(loopedRows.filter((row) => row.id === `planNode:${node.id}`), node.id).toHaveLength(1);
     }
+  });
+});
+
+describe("笔记文件夹：一种行（不是卡），同一层文件夹在前按名字、笔记在后按最后修改时间（作者 09-29 / CONTROL 定）", () => {
+  const note = (id: string, updatedAt: string, folderId: string | null): Note => ({
+    id,
+    body: `笔记 ${id}`,
+    createdAt: "2026-09-01T00:00:00Z",
+    updatedAt,
+    folderId,
+  });
+  const folder = (id: string, title: string, parentId: string | null = null): NoteFolder => ({ id, title, parentId });
+  // 文件夹照 session 手上那一份的排法（`orderNoteFolders`，同 `GET /work`）；乱序给进去。
+  const book: Work = {
+    ...cardsBook,
+    noteFolders: orderNoteFolders([
+      folder("c", "第10卷"),
+      folder("b", "乙", "a"),
+      folder("a", "甲"),
+      folder("d", "第2卷"),
+      folder("e", "丙", "a"),
+    ]),
+    notes: [
+      ...cardsBook.notes,
+      note("n3", "2026-09-27T00:00:00Z", "a"),
+      note("n4", "2026-09-29T00:00:00Z", "a"),
+      note("n5", "2026-09-25T00:00:00Z", "b"),
+    ],
+  };
+  const list = directoryRows(book);
+
+  it("最外层：文件夹在前（甲 < 第2卷 < 第10卷：按码位、数字按数值），笔记在后（按最后修改时间：nt1 09-28 在 nt2 09-21 前面）", () => {
+    expect(childrenOf(groupRowId("note"), list)).toEqual([
+      folderRowId("note", "a"),
+      folderRowId("note", "d"),
+      folderRowId("note", "c"),
+      "note:nt1",
+      "note:nt2",
+    ]);
+  });
+
+  it("文件夹里一样：子文件夹在前（丙 < 乙），笔记在后按修改时间（n4 09-29 在 n3 09-27 前面）；再往里一层照样", () => {
+    expect(childrenOf(folderRowId("note", "a"), list)).toEqual([
+      folderRowId("note", "e"),
+      folderRowId("note", "b"),
+      "note:n4",
+      "note:n3",
+    ]);
+    expect(childrenOf(folderRowId("note", "b"), list)).toEqual(["note:n5"]);
+    expect(byId("note:n5", list).depth).toBe(3);
+  });
+
+  it("文件夹那一行：不能选（不是卡，rowCard 认不出）、带 folder、有东西才能折；名字是文件夹名；rowFolder 认得回来", () => {
+    const row = byId(folderRowId("note", "a"), list);
+    expect(row).toMatchObject({ label: "甲", selectable: false, folder: true, expandable: true, hint: "" });
+    expect(byId(folderRowId("note", "e"), list)).toMatchObject({ expandable: false, folder: true });
+    expect(rowCard(row.id)).toBeNull();
+    expect(rowFolder(row.id)).toEqual({ kind: "note", id: "a" });
+    expect(rowFolder("note:nt1")).toBeNull();
+    expect(rowFolder(groupRowId("note"))).toBeNull();
+    // 别的组、别的行不带 folder。
+    expect(list.filter((one) => one.folder === true).every((one) => one.id.startsWith("folder:note:"))).toBe(true);
+    // 组头数的是笔记（5 张），不算文件夹。
+    expect(byId(groupRowId("note"), list).hint).toBe("5");
+  });
+
+  it("没名字的文件夹叫「未命名文件夹」", () => {
+    const unnamed = directoryRows({ ...book, noteFolders: [folder("z", "  ")] });
+    expect(byId(folderRowId("note", "z"), unnamed).label).toBe("未命名文件夹");
+  });
+
+  it("坏数据一个不丢：文件夹的上一层不在 / 两个文件夹绕成圈 / 笔记的文件夹不在，都挂在组头底下", () => {
+    const broken = directoryRows({
+      ...book,
+      noteFolders: [folder("x", "孤", "gone"), folder("p", "圈一", "q"), folder("q", "圈二", "p")],
+      notes: [note("n9", "2026-09-20T00:00:00Z", "gone")],
+    });
+    for (const id of [folderRowId("note", "x"), folderRowId("note", "p"), folderRowId("note", "q"), "note:n9"]) {
+      expect(broken.filter((row) => row.id === id), id).toHaveLength(1);
+    }
+    expect(childrenOf(groupRowId("note"), broken)).toEqual(
+      expect.arrayContaining([folderRowId("note", "x"), "note:n9"]),
+    );
+  });
+
+  it("上下文「＋ 添加笔记」（cardPickerRows）就是这棵树往外挪一层：文件夹那几行只是分组（不能挑），笔记能挑", () => {
+    const picker = cardPickerRows(book, "note");
+    expect(picker.map((row) => [row.id, row.depth, row.selectable])).toEqual([
+      [folderRowId("note", "a"), 0, false],
+      [folderRowId("note", "e"), 1, false],
+      [folderRowId("note", "b"), 1, false],
+      ["note:n5", 2, true],
+      ["note:n4", 1, true],
+      ["note:n3", 1, true],
+      [folderRowId("note", "d"), 0, false],
+      [folderRowId("note", "c"), 0, false],
+      ["note:nt1", 0, true],
+      ["note:nt2", 0, true],
+    ]);
   });
 });
 

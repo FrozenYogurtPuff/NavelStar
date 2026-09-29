@@ -33,7 +33,7 @@ import { standingAt, timeTitle, versionAt } from "../model";
 import { manuscriptLook, PlainTextManuscript, type ManuscriptBeatBand } from "../PlainTextManuscript";
 import type { Tensed, Work } from "../types";
 import { Glyph } from "../ui";
-import { FloatSidebar } from "./FloatSidebar";
+import { FloatSidebar, type NoteTreeActions } from "./FloatSidebar";
 import { VersionRail } from "./VersionRail";
 
 /**
@@ -158,7 +158,7 @@ export function FloatPanel({
   onBack,
   onCloseTab,
   onReveal,
-  onCreateNote,
+  notes,
   focusBody = false,
   onBodyFocused,
   edit,
@@ -179,8 +179,11 @@ export function FloatPanel({
   onCloseTab: () => void;
   /** 「在主界面打开 ↗」。 */
   onReveal: (card: CardRef) => void;
-  /** 目录「笔记」那一组组头上的「＋ 新建笔记」（N2）：建一张、在这个标签页打开、光标落进正文——怎么开在 `FloatWindows`。 */
-  onCreateNote?: () => void;
+  /**
+   * 目录「笔记」那一组的新建 / 改名 / 挪 / 删（N2 的「＋ 新建笔记」、笔记文件夹）：新建笔记是建一张、在这个标签页打开、光标落进正文——
+   * 怎么开在 `FloatWindows`。
+   */
+  notes?: NoteTreeActions;
   /** 这一页的卡一挂上就把光标放进它能改的那一格正文（刚新建的笔记）。放进去之后调 `onBodyFocused`，只放一次。 */
   focusBody?: boolean;
   onBodyFocused?: () => void;
@@ -247,7 +250,7 @@ export function FloatPanel({
             current={tab.card}
             overlay={!wide}
             onOpen={(card, event) => onOpen(card, event)}
-            onCreateNote={onCreateNote}
+            notes={notes}
             locked={edit?.liveLocked ?? false}
           />
         )}

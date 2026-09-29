@@ -1,18 +1,38 @@
-import { useEffect, useMemo, useState, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { searchWork, type Fetched, type SearchResults } from "../api/writes";
 import {
   CARD_FAMILIES,
   FULLTEXT_KINDS,
+  folderRowId,
   groupRowId,
   hitsByCard,
   kindsOfFamilies,
   directoryRows,
   rowCard,
+  rowFolder,
 } from "../cardDirectory";
 import { cardGlyph, cardTitle, cardTypeLabel, refKey, type CardKind, type CardRef } from "../cardTemplates";
+import {
+  canMoveNoteFolder,
+  deleteNoteFolderPrompt,
+  noteFolderChain,
+  noteFolderContents,
+  noteFolderSubtree,
+  noteFolderTitle,
+} from "../noteFolders";
+import type { PickerRow } from "../pickers";
 import { SEARCH_TRUNCATED_NOTICE, searchFailureMessage } from "../search";
 import type { Work } from "../types";
 import { Glyph } from "../ui";
+import {
+  ConfirmDeleteDialog,
+  FolderRenameRow,
+  MenuButton,
+  useNoteDrag,
+  type DragItem,
+  type DropSpot,
+  type MenuChoice,
+} from "./NoteFolderControls";
 import { TreeList, useTreeListState } from "./TreeList";
 
 /**
@@ -25,7 +45,41 @@ import { TreeList, useTreeListState } from "./TreeList";
  * - **连正文一起搜**要问后端（`GET /search`）：防抖、空词不发、只认最后一次回来的（同 `SearchLayer` 那一道闸，否则改了词之后旧词的结果
  *   后回来会盖掉新的）。字段级的命中按卡合并，一张卡一行。
  * - 一打开，各组都**折着**，只摊开当前这张卡所在的那一组：大书一摊开就是几千行，侧栏只有 200px。在搜的时候折叠不算数（`TreeList`）。
+ *
+ * ## 「笔记」那一组能整理（作者 09-29：「笔记支持文件夹，「+ 新建」点击后下面有下拉选项新建笔记和新建文件夹，可以多层次嵌套，可以拖动
+ * 文件进行组织」）
+ *
+ * - 组头那颗「＋ 新建」点开一个小下拉：**新建笔记 / 新建文件夹**，建在最外层；每个文件夹行悬停时右边出一颗「＋」，同一个下拉，建在这个
+ *   文件夹里（CONTROL 定：不然建完每次都得拖进去），旁边一颗「···」：改名 / 删除。新建笔记照 N2：当前标签页打开、光标落进正文；新建
+ *   文件夹：那一行直接进改名，「新建文件夹」全选着，回车定名、Esc 取消（= 保留默认名）。
+ * - 文件夹行默认折着（后来才出现的也折着）；当前开着的那张笔记在哪个文件夹里，就摊开到它。点文件夹行 = 折 / 展，不开标签页。
+ * - **拖**（`useNoteDrag`）：笔记、文件夹都能拖；拖到一个文件夹行上 = 放进去（那一行亮一圈），悬停 `HOVER_EXPAND_MS` 折着的文件夹自己摊开；
+ *   拖到「笔记」组头、最外层那几张笔记上、笔记这一组底下的空白 = 挪回最外层（组头亮）；拖到一张文件夹里的笔记上 = 放进它所在的那个文件夹。
+ *   **文件夹拖不进它自己、也拖不进它下面的文件夹**，原地不动的也不算——这些地方不亮、松手什么都不做。拖完照排序落位（不手排先后）。
+ * - 删文件夹先弹确认，说清里面几条笔记、几个文件夹会一起删掉（`deleteNoteFolderPrompt`）；开着那些笔记的标签页照 F1 变占位。
+ * - live 正画着 diff（`locked`）：新建、改名、删、拖一律灰掉 / 不起。
  */
+
+/** 拖着一样东西停在一个折着的文件夹上这么久，它自己摊开（同 Finder / Apple Notes 的「弹簧文件夹」）。 */
+export const HOVER_EXPAND_MS = 600;
+
+/** live 锁着时那几颗按钮的提示。 */
+const LOCKED_TIP = "live mode 正在正文上画改动，先不能整理笔记";
+
+/**
+ * 「笔记」那一组能做的几样（`FloatWindows` 给，接的是 session 上的写入函数；新建笔记还要在当前标签页打开、光标落进正文）。不给就只能看、
+ * 只能打开——没有「＋ 新建」、没有文件夹行上的按钮、拖不动。
+ */
+export type NoteTreeActions = {
+  /** 新建一张笔记（`folderId` 那个文件夹里，`null` = 最外层）→ 当前标签页打开、光标落进正文。 */
+  readonly createNote: (folderId: string | null) => void;
+  /** 新建一个文件夹，同一拍交回 id（那一行当场进改名）。 */
+  readonly createFolder: (parentId: string | null) => string;
+  readonly renameFolder: (id: string, title: string) => void;
+  readonly moveNote: (id: string, folderId: string | null) => void;
+  readonly moveFolder: (id: string, parentId: string | null) => void;
+  readonly deleteFolder: (id: string) => void;
+};
 
 /** 侧栏多宽（设计 §3：约 200px）。 */
 export const FLOAT_SIDEBAR_WIDTH_PX = 200;
@@ -41,7 +95,7 @@ export function FloatSidebar({
   current,
   overlay,
   onOpen,
-  onCreateNote,
+  notes,
   locked = false,
 }: {
   work: Work;
@@ -50,22 +104,274 @@ export function FloatSidebar({
   /** 窄窗口里盖在内容上（抽屉）；宽窗口里贴在左边挤内容。 */
   overlay: boolean;
   onOpen: (card: CardRef, event: ReactMouseEvent) => void;
-  /** 「笔记」那一组组头上的「＋ 新建笔记」（N2）。不给就不出这一颗。 */
-  onCreateNote?: () => void;
-  /** live 正画着 diff（`session.liveLocked`）：新建不了（新建出来那一张也写不进字）。 */
+  /** 「笔记」那一组的新建 / 改名 / 挪 / 删。不给就没有这些。 */
+  notes?: NoteTreeActions;
+  /** live 正画着 diff（`session.liveLocked`）：新建、改名、删、拖都不行（新建出来那一张也写不进字）。 */
   locked?: boolean;
 }) {
   const [families, setFamilies] = useState<ReadonlySet<string>>(new Set());
   const [fulltext, setFulltext] = useState(false);
   const kinds = useMemo(() => kindsOfFamilies(families), [families]);
   const rows = useMemo(() => directoryRows(work, kinds), [work, kinds]);
+  /** 当前开着的那张笔记在哪一串文件夹里（从外到里）；不是笔记、在最外层都是空的。 */
+  const currentNoteFolder =
+    current?.kind === "note" ? (work.notes.find((note) => note.id === current.id)?.folderId ?? null) : null;
   const state = useTreeListState(rows, {
-    initiallyCollapsed: () =>
-      kindsOfFamilies(new Set())
-        .filter((kind) => kind !== current?.kind)
-        .map(groupRowId),
+    initiallyCollapsed: () => {
+      const open = new Set(noteFolderChain(work.noteFolders, currentNoteFolder));
+      return [
+        ...kindsOfFamilies(new Set())
+          .filter((kind) => kind !== current?.kind)
+          .map(groupRowId),
+        // 文件夹默认折着；当前开着的那张笔记在的那几层除外。
+        ...work.noteFolders.filter((folder) => !open.has(folder.id)).map((folder) => folderRowId("note", folder.id)),
+      ];
+    },
   });
   const query = state.query.trim();
+  const scrollRef = useRef<HTMLDivElement>(null);
+  /** 正在改名的那个文件夹。 */
+  const [renaming, setRenaming] = useState<string | null>(null);
+  /** 正在问「删不删」的那个文件夹。 */
+  const [confirming, setConfirming] = useState<string | null>(null);
+
+  // 后来才出现的文件夹（这里新建的、别的窗口建的、重读回来的）也默认折着——折叠记的是「折着的那几行」，没记过的行是摊开的。
+  const seenFolders = useRef<Set<string> | null>(null);
+  if (seenFolders.current === null) seenFolders.current = new Set(work.noteFolders.map((folder) => folder.id));
+  useEffect(() => {
+    const seen = seenFolders.current!;
+    const fresh = work.noteFolders.filter((folder) => !seen.has(folder.id));
+    if (fresh.length === 0) return;
+    for (const folder of fresh) seen.add(folder.id);
+    state.collapse(fresh.map((folder) => folderRowId("note", folder.id)));
+    // 只跟着文件夹那一串走：`state` 每画一次都是新的一个对象（里面的函数是稳的）。
+  }, [work.noteFolders]);
+
+  /** 摊开到这个文件夹（连「笔记」组头）：新建在里面的、当前开着的那张要看得见。 */
+  const revealFolder = (folderId: string | null) =>
+    state.expand([
+      groupRowId("note"),
+      ...noteFolderChain(work.noteFolders, folderId).map((id) => folderRowId("note", id)),
+    ]);
+
+  // 当前开着的那张笔记在某个文件夹里：摊开到它（换了一张、或者它被拖进了别的文件夹，都再摊一次；作者自己折起来之后不跟他抢）。
+  const currentNoteId = current?.kind === "note" ? current.id : null;
+  useEffect(() => {
+    if (currentNoteId === null || currentNoteFolder === null) return;
+    revealFolder(currentNoteFolder);
+    // 只跟着「哪一张、在哪」走：`revealFolder` 每画一次都是新的。
+  }, [currentNoteId, currentNoteFolder]);
+
+  // 改名 / 确认着的那个文件夹没了（删了、还原了）：收起。live 锁上了：也收起（改名不存，保留原来的名字）。
+  useEffect(() => {
+    const exists = (id: string | null) => id !== null && work.noteFolders.some((folder) => folder.id === id);
+    if (renaming !== null && (locked || !exists(renaming))) setRenaming(null);
+    if (confirming !== null && (locked || !exists(confirming))) setConfirming(null);
+  }, [work.noteFolders, renaming, confirming, locked]);
+
+  /* —— 拖 —— */
+
+  /** 按下去的那一行能不能拖：笔记、文件夹能拖（文件夹连它下面的一起走，那几行都画淡）。 */
+  const pick = (rowId: string): DragItem | null => {
+    const card = rowCard(rowId);
+    if (card?.kind === "note") {
+      return work.notes.some((note) => note.id === card.id) ? { kind: "note", id: card.id, carried: new Set([rowId]) } : null;
+    }
+    const folder = rowFolder(rowId);
+    if (folder?.kind !== "note" || !work.noteFolders.some((one) => one.id === folder.id)) return null;
+    const inside = noteFolderSubtree(work.noteFolders, folder.id);
+    return {
+      kind: "folder",
+      id: folder.id,
+      carried: new Set([
+        ...[...inside].map((id) => folderRowId("note", id)),
+        ...work.notes.filter((note) => note.folderId !== null && inside.has(note.folderId)).map((note) => `note:${note.id}`),
+      ]),
+    };
+  };
+
+  /** 最后画出来的那一组是不是「笔记」：是的话列表底下的空白也算这一组的最外层。 */
+  const noteGroupIsLast = () => state.visible.filter((row) => row.depth === 0).at(-1)?.id === groupRowId("note");
+
+  /** 指针底下是哪儿 → 放进哪个文件夹（`null` = 最外层）；放不了是 `null`。 */
+  const spotAt = (target: Element, item: DragItem): DropSpot | null => {
+    const list = scrollRef.current;
+    if (list === null || !list.contains(target)) return null;
+    let folderId: string | null | undefined;
+    const row = target.closest<HTMLElement>("[data-row-id]");
+    if (row !== null) {
+      const rowId = row.dataset.rowId!;
+      const folder = rowFolder(rowId);
+      const card = rowCard(rowId);
+      if (folder?.kind === "note") folderId = folder.id;
+      else if (rowId === groupRowId("note")) folderId = null;
+      // 拖到一张笔记上：放进它所在的那一层（最外层那几张 = 挪回最外层）。
+      else if (card?.kind === "note") folderId = work.notes.find((note) => note.id === card.id)?.folderId;
+    } else if (target.closest("[data-row-divider]") !== null) {
+      // 笔记这一组底下那条分割线：这一组的末尾，最外层。
+      folderId = null;
+    } else if (noteGroupIsLast()) {
+      folderId = null;
+    }
+    if (folderId === undefined) return null;
+    if (item.kind === "note") {
+      const note = work.notes.find((one) => one.id === item.id);
+      if (note === undefined || note.folderId === folderId) return null;
+      if (folderId !== null && !work.noteFolders.some((one) => one.id === folderId)) return null;
+    } else {
+      const folder = work.noteFolders.find((one) => one.id === item.id);
+      if (folder === undefined || folder.parentId === folderId) return null;
+      // 挪不进它自己、也挪不进它下面的文件夹（同 `session.moveNoteFolder` 问的那一个函数）。
+      if (!canMoveNoteFolder(work.noteFolders, item.id, folderId)) return null;
+    }
+    return { folderId, rowId: folderId === null ? groupRowId("note") : folderRowId("note", folderId) };
+  };
+
+  /** 拖着停在哪一行上：折着的文件夹停够 `HOVER_EXPAND_MS` 就摊开（拖着的那个文件夹自己和它里面的不算）。 */
+  const hoverTimer = useRef<{ rowId: string; timer: number } | null>(null);
+  const hovering = useRef<DragItem | null>(null);
+  const onHover = (rowId: string | null) => {
+    if (hoverTimer.current?.rowId === rowId) return;
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current.timer);
+    hoverTimer.current = null;
+    const folder = rowId === null ? null : rowFolder(rowId);
+    if (rowId === null || folder?.kind !== "note" || !state.collapsed.has(rowId)) return;
+    if (hovering.current?.carried.has(rowId) === true) return;
+    hoverTimer.current = { rowId, timer: window.setTimeout(() => state.expand([rowId]), HOVER_EXPAND_MS) };
+  };
+  useEffect(() => () => {
+    if (hoverTimer.current !== null) window.clearTimeout(hoverTimer.current.timer);
+  }, []);
+
+  const { drag, onPointerDown, onClickCapture } = useNoteDrag({
+    enabled: notes !== undefined && !locked,
+    pick: (rowId) => {
+      const item = pick(rowId);
+      hovering.current = item;
+      return item;
+    },
+    spotAt,
+    onDrop: (item, spot) => {
+      if (notes === undefined) return;
+      if (item.kind === "note") notes.moveNote(item.id, spot.folderId);
+      else notes.moveFolder(item.id, spot.folderId);
+    },
+    onHover,
+    scroller: scrollRef,
+  });
+
+  const dragMark = (row: PickerRow): "target" | "source" | null => {
+    if (drag === null) return null;
+    if (drag.spot?.rowId === row.id) return "target";
+    return drag.item.carried.has(row.id) ? "source" : null;
+  };
+
+  /* —— 新建、改名、删 —— */
+
+  const newChoices = (actions: NoteTreeActions, folderId: string | null): MenuChoice[] => [
+    {
+      key: "note",
+      label: "新建笔记",
+      glyph: "note",
+      onSelect: () => {
+        // 那一组 / 那个文件夹折着就摊开：新建的那一行要看得见（窄窗口里抽屉随即收起，看不看得见无所谓）。
+        revealFolder(folderId);
+        actions.createNote(folderId);
+      },
+    },
+    {
+      key: "folder",
+      label: "新建文件夹",
+      glyph: "folder",
+      onSelect: () => {
+        revealFolder(folderId);
+        // 在搜的时候新的那一行多半搜不到：清掉搜索词，改名那一格才看得见。
+        state.setQuery("");
+        setRenaming(actions.createFolder(folderId));
+      },
+    },
+  ];
+
+  /** 行右边那几颗小按钮（文件夹行的「＋」「···」）共用的样子；灰掉时看得出是灰的。 */
+  const rowButton =
+    "grid h-5 w-5 place-items-center rounded text-[12px] text-[#8d8277] enabled:hover:bg-[#efe8df] enabled:hover:text-[#5c554e] disabled:text-[#d8cfc4]";
+
+  const headerAction = (row: PickerRow) => {
+    if (notes === undefined) return null;
+    if (row.id === groupRowId("note")) {
+      return (
+        <MenuButton
+          label="新建"
+          title={locked ? LOCKED_TIP : "新建笔记或文件夹"}
+          disabled={locked}
+          choices={newChoices(notes, null)}
+          boundary={scrollRef}
+          className="shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-[#9a5a00] enabled:hover:bg-[#f5f1eb] disabled:text-[#d8cfc4]"
+        >
+          ＋ 新建
+        </MenuButton>
+      );
+    }
+    const folder = rowFolder(row.id);
+    if (folder?.kind !== "note") return null;
+    const name = row.label;
+    return (
+      // 拖着东西经过的时候不出这两颗（指针停在哪一行，哪一行就悬停着）：那时候只该看得见哪一行亮。
+      <span data-folder-actions={folder.id} className={`flex shrink-0 items-center ${drag !== null ? "invisible" : ""}`}>
+        <MenuButton
+          reveal
+          label={`在「${name}」里新建`}
+          title={locked ? LOCKED_TIP : `在「${name}」里新建笔记或文件夹`}
+          disabled={locked}
+          choices={newChoices(notes, folder.id)}
+          boundary={scrollRef}
+          className={rowButton}
+        >
+          ＋
+        </MenuButton>
+        <MenuButton
+          reveal
+          label={`「${name}」的更多操作`}
+          title={locked ? LOCKED_TIP : "改名、删除"}
+          disabled={locked}
+          choices={[
+            { key: "rename", label: "改名", onSelect: () => setRenaming(folder.id) },
+            { key: "delete", label: "删除", danger: true, onSelect: () => setConfirming(folder.id) },
+          ]}
+          boundary={scrollRef}
+          className={rowButton}
+        >
+          <Glyph name="more" className="text-[10px] tracking-[-0.1em]" />
+        </MenuButton>
+      </span>
+    );
+  };
+
+  const replaceRow = (row: PickerRow) => {
+    if (notes === undefined || renaming === null || row.id !== folderRowId("note", renaming)) return null;
+    const folder = work.noteFolders.find((one) => one.id === renaming);
+    if (folder === undefined) return null;
+    return (
+      <FolderRenameRow
+        key={`rename:${folder.id}`}
+        rowId={row.id}
+        paddingLeft={row.depth * 12 + 4}
+        expandable={row.expandable}
+        open={!state.collapsed.has(row.id)}
+        initial={folder.title}
+        boundary={scrollRef}
+        onCommit={(title) => {
+          setRenaming(null);
+          // 空的（或只有空格）当没改：保留原来的名字（新建的就是「新建文件夹」）。
+          const next = title.trim();
+          if (next !== "" && next !== folder.title) notes.renameFolder(folder.id, next);
+        }}
+        onCancel={() => setRenaming(null)}
+      />
+    );
+  };
+
+  const confirmingFolder = confirming === null ? undefined : work.noteFolders.find((one) => one.id === confirming);
 
   const [found, setFound] = useState<{ query: string; result: Fetched<SearchResults> } | null>(null);
   useEffect(() => {
@@ -158,7 +464,13 @@ export function FloatSidebar({
         overlay ? "absolute bottom-0 left-0 top-0 z-10 max-w-[calc(100%-20px)]" : ""
       }`}
     >
-      <div data-float-sidebar-text="" style={{ opacity: "var(--float-text, 1)" }} className="flex min-h-0 flex-1 flex-col">
+      <div
+        data-float-sidebar-text=""
+        style={{ opacity: "var(--float-text, 1)" }}
+        className="flex min-h-0 flex-1 flex-col"
+        onPointerDown={onPointerDown}
+        onClickCapture={onClickCapture}
+      >
       <TreeList
         state={state}
         searchLabel="目录搜索"
@@ -169,25 +481,10 @@ export function FloatSidebar({
         multi={false}
         isSelected={(id) => current !== null && id === refKey(current)}
         blockedReason={() => null}
-        headerAction={(row) =>
-          onCreateNote === undefined || row.id !== groupRowId("note") ? null : (
-            <button
-              type="button"
-              aria-label="新建笔记"
-              title={locked ? "live mode 正在正文上画改动，先不能新建" : "新建笔记"}
-              data-float-new-note=""
-              disabled={locked}
-              onClick={() => {
-                // 那一组折着就摊开：新建的那一行排在这一组最上面，要看得见（窄窗口里抽屉随即收起，看不看得见无所谓）。
-                if (state.collapsed.has(row.id)) state.toggle(row.id);
-                onCreateNote();
-              }}
-              className="shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-[#9a5a00] enabled:hover:bg-[#f5f1eb] disabled:text-[#d8cfc4]"
-            >
-              ＋ 新建笔记
-            </button>
-          )
-        }
+        headerAction={headerAction}
+        replaceRow={replaceRow}
+        dragMark={dragMark}
+        scrollRef={scrollRef}
         onChoose={(id, event) => {
           const card = rowCard(id);
           if (card !== null) onOpen(card, event);
@@ -198,6 +495,19 @@ export function FloatSidebar({
         }}
       />
       </div>
+      {notes !== undefined && confirmingFolder !== undefined && (
+        <ConfirmDeleteDialog
+          message={deleteNoteFolderPrompt(
+            noteFolderTitle(confirmingFolder),
+            noteFolderContents(work.noteFolders, work.notes, confirmingFolder.id),
+          )}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => {
+            setConfirming(null);
+            notes.deleteFolder(confirmingFolder.id);
+          }}
+        />
+      )}
     </nav>
   );
 }

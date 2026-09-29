@@ -57,6 +57,7 @@ import { useSession } from "../session";
 import type { Work } from "../types";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
+import type { NoteTreeActions } from "./FloatSidebar";
 
 /**
  * 浮窗——**外壳**：常驻那颗按钮、悬停出来的窗口列表、一个个浮窗（标签页条、拖、缩放、透明度）。每个标签页里放一张卡
@@ -277,14 +278,23 @@ export function FloatWindows() {
   };
 
   /**
-   * 目录「笔记」那一组组头上的「＋ 新建笔记」（N2）：建一张空笔记（`session.insertNote`，id 同一拍交回）→ **在当前标签页打开**（同点
-   * 目录里一行：这一页换成它，离开的那一张记进「←」）→ 光标落进正文。
+   * 目录「笔记」那一组的「新建笔记」（N2；组头「＋ 新建」下拉里那一项建在最外层，文件夹行上那颗「＋」建在那个文件夹里）：建一张空笔记
+   * （`session.insertNote`，id 同一拍交回）→ **在当前标签页打开**（同点目录里一行：这一页换成它，离开的那一张记进「←」）→ 光标落进正文。
    */
-  const createNote = (windowId: string, tabId: string) => {
-    const id = session.insertNote();
+  const createNote = (windowId: string, tabId: string, folderId: string | null) => {
+    const id = session.insertNote(folderId);
     const note: CardRef = { kind: "note", id };
     openInTab(windowId, tabId, note);
     setFocusBody({ tabId, key: refKey(note) });
+  };
+
+  /** 「笔记」那一组的文件夹那几样：就是 session 上的写入函数（和别处一样走写入队列、失败回滚）。 */
+  const folderWriters: Omit<NoteTreeActions, "createNote"> = {
+    createFolder: (parentId) => session.insertNoteFolder(parentId),
+    renameFolder: session.renameNoteFolder,
+    moveNote: session.moveNote,
+    moveFolder: session.moveNoteFolder,
+    deleteFolder: session.deleteNoteFolder,
   };
 
   const goBack = (windowId: string, tabId: string) => {
@@ -376,7 +386,8 @@ export function FloatWindows() {
             onOpenCard={(tabId, next, gesture) => openInTab(win.id, tabId, next, gesture)}
             onToggleSidebar={() => updateFloatLayout((current) => setSidebarOpen(current, win.id, !win.sidebarOpen))}
             onReveal={(card) => session.revealCard(card)}
-            onCreateNote={(tabId) => createNote(win.id, tabId)}
+            onCreateNote={(tabId, folderId) => createNote(win.id, tabId, folderId)}
+            folderWriters={folderWriters}
             focusBody={focusBody}
             onBodyFocused={() => setFocusBody(null)}
             onBack={(tabId) => goBack(win.id, tabId)}
@@ -447,6 +458,7 @@ function FloatWindowFrame({
   onToggleSidebar,
   onReveal,
   onCreateNote,
+  folderWriters,
   focusBody,
   onBodyFocused,
   onBack,
@@ -467,7 +479,8 @@ function FloatWindowFrame({
   onOpenCard: (tabId: string, next: CardRef | null, gesture?: OpenGesture) => void;
   onToggleSidebar: () => void;
   onReveal: (card: CardRef) => void;
-  onCreateNote: (tabId: string) => void;
+  onCreateNote: (tabId: string, folderId: string | null) => void;
+  folderWriters: Omit<NoteTreeActions, "createNote">;
   /** 刚新建的笔记在哪个标签页：那一页的卡一挂上就把光标放进正文。 */
   focusBody: { tabId: string; key: string } | null;
   onBodyFocused: () => void;
@@ -723,7 +736,7 @@ function FloatWindowFrame({
           onBack={() => onBack(activeTab.id)}
           onCloseTab={() => onCloseTab(activeTab.id)}
           onReveal={onReveal}
-          onCreateNote={() => onCreateNote(activeTab.id)}
+          notes={{ ...folderWriters, createNote: (folderId) => onCreateNote(activeTab.id, folderId) }}
           focusBody={
             focusBody !== null &&
             focusBody.tabId === activeTab.id &&

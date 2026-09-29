@@ -6,6 +6,7 @@ import {
   useState,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type RefObject,
 } from "react";
 import type { InsertTarget, PickerRow } from "../pickers";
 import { Caret, Glyph } from "../ui";
@@ -24,6 +25,9 @@ export type TreeListState = {
   setQuery: (query: string) => void;
   collapsed: ReadonlySet<string>;
   toggle: (id: string) => void;
+  /** 摊开 / 折起这几行（已经是那样的不动）。浮窗侧栏用：文件夹默认折着、摊开到当前那张笔记、拖着悬停摊开。 */
+  expand: (ids: Iterable<string>) => void;
+  collapse: (ids: Iterable<string>) => void;
   /** 画出来的那几行：没在搜时按折叠切掉；在搜时是命中的行连同它们的祖先。 */
   visible: PickerRow[];
   inserting: boolean;
@@ -119,11 +123,26 @@ export function useTreeListState(
     });
   };
 
+  const reshape = (ids: Iterable<string>, fold: boolean) => {
+    const wanted = [...ids];
+    setCollapsed((current) => {
+      if (wanted.every((id) => current.has(id) === fold)) return current;
+      const next = new Set(current);
+      for (const id of wanted) {
+        if (fold) next.add(id);
+        else next.delete(id);
+      }
+      return next;
+    });
+  };
+
   return {
     query,
     setQuery,
     collapsed,
     toggle,
+    expand: (ids) => reshape(ids, false),
+    collapse: (ids) => reshape(ids, true),
     visible,
     inserting,
     enterInsert,
@@ -160,6 +179,18 @@ export type TreeListProps = {
    * 包一层把它摆在右边（组头本身是一整颗按钮，里面不能再套按钮）；不给、或交回 `null`，那一行和原来一个字节不变（模态选择器都不给）。
    */
   headerAction?: (row: PickerRow) => ReactNode;
+  /**
+   * 这一行整个换成别的（浮窗侧栏：文件夹正在改名，那一行换成一格输入框——组头 / 文件夹那一行本身是一整颗按钮，按钮里放不了输入框）。
+   * 交回 `null` 就照常画。不给就一行都不换（模态选择器都不给）。
+   */
+  replaceRow?: (row: PickerRow) => ReactNode | null;
+  /**
+   * 拖动时这一行什么样（浮窗侧栏：拖笔记 / 文件夹整理）。`target`：松手就放进这里——那一行亮一圈（`data-drop-target`）；`source`：正被
+   * 拖着的那一行——变淡（`data-drag-source`）。`null` 照常。不给就没有这回事（模态选择器都不给），DOM 一个字节不变。
+   */
+  dragMark?: (row: PickerRow) => "target" | "source" | null;
+  /** 滚动的那一格交出去（浮窗侧栏：拖到边上自己滚、改名那一行滚进视野——都只滚这一格）。不给就只在里面自己用。 */
+  scrollRef?: RefObject<HTMLDivElement | null>;
   insert?: {
     onInsert: (target: InsertTarget, title: string) => void;
     /** Shown in the empty draft field, e.g. 「新时间点」. */
@@ -185,6 +216,9 @@ export function TreeList({
   onChoose,
   onAuxChoose,
   headerAction,
+  replaceRow,
+  dragMark,
+  scrollRef,
   insert,
 }: TreeListProps) {
   const { query, setQuery, collapsed, toggle, visible, inserting, leaveInsert, draftAt, setDraftAt, draftTitle, setDraftTitle } =
@@ -209,7 +243,8 @@ export function TreeList({
    * 要滚的那一个是列表本身，**不是这个对话框的框**：框上是 `overflow-hidden`，能滚
    * 但没有滚动条，滚它等于把标题栏和搜索框推出视野而且推不回来。
    */
-  const listRef = useRef<HTMLDivElement>(null);
+  const ownListRef = useRef<HTMLDivElement>(null);
+  const listRef = scrollRef ?? ownListRef;
   useEffect(() => {
     const row = selectedRef.current;
     const list = listRef.current;
@@ -402,14 +437,51 @@ export function TreeList({
         {visible.map((row, index) => {
           const open = !collapsed.has(row.id);
           const selected = isSelected(row.id);
+          const replaced = replaceRow?.(row) ?? null;
+          if (replaced !== null) {
+            return (
+              <Fragment key={row.id}>
+                {divider(row)}
+                {gap(index)}
+                {replaced}
+              </Fragment>
+            );
+          }
+          const mark = dragMark?.(row) ?? null;
           if (!row.selectable) {
-            const header = (
+            // 拖着悬停在上面时亮的那一圈要盖得过悬停底色：亮着就不挂 `hover:` 那一格（它的选择器更具体，挂着就是它赢）。
+            const hover = mark === "target" ? "bg-[#fbecc8] ring-1 ring-[#d9a94f]" : "hover:bg-[#f5f1eb]";
+            const fade = mark === "source" ? " opacity-45" : "";
+            const header = row.folder ? (
+              // 文件夹（笔记文件夹）：作者自己建的一样东西，画成带文件夹记号的普通一行，不是灰字抬头。没东西折的也留出折叠记号那一格，
+              // 同一层的名字对得齐。
               <button
                 type="button"
                 data-row-id={row.id}
+                data-row-folder=""
+                data-drop-target={mark === "target" ? "" : undefined}
+                data-drag-source={mark === "source" ? "" : undefined}
                 onClick={() => row.expandable && toggle(row.id)}
                 style={{ paddingLeft: row.depth * indent + pad }}
-                className={`flex w-full items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[12px]" : "py-1.5 text-[13px]"} pr-3 text-left font-semibold text-[#8b8177] hover:bg-[#f5f1eb]`}
+                className={`flex w-full min-w-0 items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[13px]" : "py-1.5 text-[14px]"} pr-3 text-left text-[#4f4842] ${hover}${fade}`}
+              >
+                {row.expandable ? (
+                  <Caret open={open} className="text-[#a79b8d]" />
+                ) : (
+                  <span aria-hidden="true" className="w-3.5 shrink-0" />
+                )}
+                <Glyph name="folder" className="shrink-0 text-[13px] text-[#a0958a]" />
+                <span className="min-w-0 flex-1 truncate">{row.label}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-row-id={row.id}
+                data-drop-target={mark === "target" ? "" : undefined}
+                data-drag-source={mark === "source" ? "" : undefined}
+                onClick={() => row.expandable && toggle(row.id)}
+                style={{ paddingLeft: row.depth * indent + pad }}
+                className={`flex w-full items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[12px]" : "py-1.5 text-[13px]"} pr-3 text-left font-semibold text-[#8b8177] ${hover}${fade}`}
               >
                 {row.expandable && (
                   <Caret open={open} className="text-[#a79b8d]" />
@@ -429,7 +501,8 @@ export function TreeList({
                 {action === null ? (
                   header
                 ) : (
-                  <div data-row-header-with-action={row.id} className="flex min-w-0 items-center gap-0.5">
+                  // `group/row`：文件夹那一行悬停才出来的那几颗按钮认这一格的悬停。
+                  <div data-row-header-with-action={row.id} className="group/row flex min-w-0 items-center gap-0.5">
                     {header}
                     {action}
                   </div>
@@ -461,6 +534,7 @@ export function TreeList({
                   ref={row.id === anchorId ? selectedRef : undefined}
                   type="button"
                   data-row-id={row.id}
+                  data-drag-source={mark === "source" ? "" : undefined}
                   role={multi ? "checkbox" : undefined}
                   aria-checked={multi ? selected : undefined}
                   // 更新 rides in the name rather than beside it: the bullet is
@@ -490,7 +564,7 @@ export function TreeList({
                     // the mode is on is the ＋ turning gold, and the gaps
                     // themselves stay invisible until one is hovered.
                     inserting ? "opacity-55" : ""
-                  } ${blocked ? "cursor-not-allowed opacity-45" : ""}`}
+                  } ${blocked ? "cursor-not-allowed opacity-45" : ""}${mark === "source" ? " opacity-45" : ""}`}
                 >
                   {row.updated !== undefined && (
                     <span

@@ -394,6 +394,35 @@ describe("「＋ 添加」挑得到浮窗能开的每一类（守则除外），
     expect(floatChip("beat:c3:b5")).not.toBeNull();
   });
 
+  it("笔记有了文件夹：「＋ 添加笔记」那个框自己就是树——文件夹那一行只是分组（没有「选择 人物」、点它折 / 展、不加进来），里面的笔记挑得到", () => {
+    const withFolders: Work = {
+      ...cardsBook,
+      noteFolders: [{ id: "fa", title: "人物", parentId: null }],
+      notes: [
+        { id: "np1", body: "沈砚\n巡夜司的夜官", createdAt: "2026-09-01T08:00:00Z", updatedAt: "2026-09-29T08:00:00Z", folderId: "fa" },
+        ...cardsBook.notes,
+      ],
+    };
+    const { session } = start(withFolders);
+    openCard();
+    fireEvent.click(within(card()).getByRole("button", { name: "＋ 添加笔记" }));
+    const picker = screen.getByRole("dialog", { name: "添加笔记" });
+    const folderRow = picker.querySelector<HTMLElement>('[data-row-id="folder:note:fa"]')!;
+    expect(folderRow).toHaveAttribute("data-row-folder");
+    expect(folderRow.textContent).toBe("人物");
+    expect(within(picker).queryByRole("button", { name: /^选择 人物/ })).toBeNull();
+    // 文件夹在前、里面的笔记挂在它底下，最外层的笔记在后。
+    const order = [...picker.querySelectorAll<HTMLElement>("[data-row-id]")].map((one) => one.dataset.rowId);
+    expect(order).toEqual(["folder:note:fa", "note:np1", "note:nt1", "note:nt2"]);
+    fireEvent.click(folderRow);
+    expect(within(picker).queryByRole("button", { name: "选择 沈砚" })).toBeNull();
+    expect(session().contextAdditions).toEqual([]);
+    fireEvent.click(folderRow);
+    fireEvent.click(within(picker).getByRole("button", { name: "选择 沈砚" }));
+    expect(sectionOfRow("note:np1")).toBe("笔记");
+    expect(session().contextAdditions).toEqual([{ id: "note:np1", section: "note" }]);
+  });
+
   it("加过的再点开那个框：那一行还在、挑不动了（说「已添加」那一句，同别的几个框）", () => {
     start(cardsBook);
     openCard();
