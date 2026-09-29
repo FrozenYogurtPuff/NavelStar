@@ -1941,3 +1941,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   补测 `b368a43`（be 直接提在 main，只动 test_launcher.py）：残留记录 pid 活着、地址不答话 → 当残留清掉、自己起服务。CONTROL 按 b368a43 重打「只看 pid」红 1。
 - 09-29 · 两个 worker 都 /clear 换新会话（fe `1760d341-…`、be `4d25642b-…`，herdr 名字已挂回 nsr-fe / nsr-be），各发一份身份与规矩 preamble（scratchpad `preamble-fe.md` / `preamble-be.md`）。fe → 浮窗外壳（fe-float-window）；be → B2 打包 + CI（be-portable-ci，改口后重写：三目标 windows-x64 / macos-arm64 / macos-x64、python-build-standalone、每目标锁文件、冒烟含 Windows 关控制台窗口和 Mac 去隔离；授权 be 只推 be-portable-ci）。
 - 作者：「最小化的窗口也算进上下文」→ 第二步设计按此：所有浮窗（开着的和最小化的）当前显示的那个标签页的条目都自动进协作上下文；同一窗口里没在显示的其他标签页先不算（CONTROL 定，待作者看）。
+- 09-29 · `776f02d`（fe-float-window 四笔 cherry-pick 到 c1741df）：浮窗外壳——`ACTION_FAB_CLASS` 两颗同源；按钮在正文列左下（协作栏上方 24px）；列表悬停 / 键盘 / 点按钮开收、250ms 收起、每行 `(n) 标题` + 最小化/放大 + 关闭、最下「新建窗口」；多窗口错开 28px、点哪个提哪个；标签条（+、关、关最后 = 关窗、挪 4px 算拖、离条 24px 拆、单标签拖 = 挪窗）；默认 1/5、边距 16、最小 220×120；透明度 10–100 作用在整窗；localStorage `navelstar.floatWindows.v1`，刷新全部最小化、逐项过筛、全 try/catch、零请求。5174 上新类（z-[25]、container、scrollbar-width）已在。
+  门槛 pytest 1727 / verify 4326 / e2e 83 —— GATE=PASS；fe 18 刀 vitest 全红；CONTROL 三刀：读回透明度不认红 2、边距 4 红 2，**拆出去的新窗口透明度回 100% 43 条全绿**（代码对、缺测试）→ 派 fe 顺手补。
+  fe 交给作者看的：夜间正文上深底圆钮边缘不清（两颗同源，要加淡边得作者点头）；10% 在纸白上几乎看不见；按钮随协作栏高度上下挪。
+- 作者：「现在为什么节奏在正文中的显示严重错位了」→ 刷新后又对了（偶发）。CONTROL 量过刷新后的第 1 章：7 个标签都在段首上方 13px；`PlainTextManuscript` 只在换章 / 改字 / 改排版 / window resize 时重量，没有 ResizeObserver、不等字体加载 → 派 fe-beat-remeasure（先逐种复现：字体晚到、拖目录栏、侧栏挤压、HMR……再从根上挂 ResizeObserver + fonts）。
