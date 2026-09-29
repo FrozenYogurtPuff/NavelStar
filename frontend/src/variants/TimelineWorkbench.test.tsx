@@ -956,6 +956,8 @@ describe("timeline page: what appears, changes and ends at a moment", () => {
 
   it("opens a relation card on that relation, at that moment", () => {
     const session = openTimelineWithProbe();
+    // 作者上次看的是另一张关系卡。~~从缺省出发~~：会话里 `relationId` 缺省就是 rel1，不设它也「落对了」——变异打出来的。
+    act(() => session().setRelationId("rel2"));
     fireEvent.click(listRow(/青绫抵司/));
     fireEvent.click(
       within(group("此刻新出现的设定与关系")).getByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
@@ -975,6 +977,7 @@ describe("timeline page: what appears, changes and ends at a moment", () => {
     act(() => {
       session().setWorldPane("material");
       session().setSettingView("now");
+      session().setRelationId("rel2");
     });
     fireEvent.click(listRow(/青绫抵司/));
     fireEvent.click(
