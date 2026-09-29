@@ -277,3 +277,18 @@ def test_restoring_a_point_from_before_the_note_takes_it_away_and_back(seeded: P
     # 还原前那一刻也存了一份（同别的条目）：还原回去，笔记原样回来。
     restore_version(seeded, result["beforeRestoreId"])
     assert _notes(seeded) == kept
+
+
+def test_restoring_a_point_taken_before_the_upgrade_opens_and_migrates_again(v8_book: Path, clock: list[str]) -> None:
+    """作者手上现有的存档点全是 v8 的。升级之后还原其中一个：库换回 v8，下次打开再迁一次，内容是那一刻的、笔记没有。"""
+    point = create_version(v8_book, label="升级之前")
+    chapters = load_work(v8_book)["chapters"]  # 这一下把书升到 v9
+    notes.create_note(str(v8_book), {"id": NOTE_A, "body": "升级之后写的"})
+    restore_version(v8_book, point["id"])
+    with closing(sqlite3.connect(v8_book / "work.sqlite3")) as conn:
+        assert conn.execute("SELECT schema_version FROM work").fetchone()[0] == 8
+    restored = load_work(v8_book)
+    assert restored["notes"] == []
+    assert restored["chapters"] == chapters
+    with closing(sqlite3.connect(v8_book / "work.sqlite3")) as conn:
+        assert conn.execute("SELECT schema_version FROM work").fetchone()[0] == CURRENT_SCHEMA_VERSION
