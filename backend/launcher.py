@@ -185,10 +185,15 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+# 问本机回环一律不走代理：作者开着系统代理（Clash 之类）时，默认的 urlopen 会把 127.0.0.1 也交给代理，
+# 服务明明起来了却判成「没答话」。
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
 def answers(url: str, timeout: float = 2.0) -> bool:
     """那一头有 HTTP 服务在答话（状态码是什么都算）。"""
     try:
-        with urllib.request.urlopen(url, timeout=timeout):
+        with _LOCAL.open(url, timeout=timeout):
             return True
     except urllib.error.HTTPError:
         return True
