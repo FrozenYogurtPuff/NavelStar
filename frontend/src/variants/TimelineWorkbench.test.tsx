@@ -1,6 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { SessionProvider } from "../session";
+import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { rowHalf } from "./TimelineWorkbench";
@@ -932,6 +932,67 @@ describe("timeline page: what appears, changes and ends at a moment", () => {
     );
 
     expect(screen.getByLabelText("设定标题")).toHaveValue("程录事");
+  });
+
+  /**
+   * 点关系卡要落到**那张关系卡、那一刻**（作者 09-29 同意修）。~~只设时刻、切页~~——世界观页主栏还是上次那张设定卡。
+   * 从「不在设定那一栏、也不在关系那一档」的地方出发：作者上次停在资料栏、「此刻」那一档，设定卡那条路同样得落得到。
+   */
+  function openTimelineWithProbe(): () => Session {
+    let current: Session | null = null;
+    function Probe() {
+      current = useSession();
+      return null;
+    }
+    render(
+      <SessionProvider work={work} initialSurface="plan">
+        <Probe />
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    return () => current!;
+  }
+
+  it("opens a relation card on that relation, at that moment", () => {
+    const session = openTimelineWithProbe();
+    fireEvent.click(listRow(/青绫抵司/));
+    fireEvent.click(
+      within(group("此刻新出现的设定与关系")).getByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
+    );
+
+    expect(session().surface).toBe("world");
+    expect(session().worldPane).toBe("setting");
+    expect(session().settingView).toBe("relation");
+    expect(session().relationId).toBe("rel1");
+    expect(session().worldTimeId).toBe("t3");
+    expect(screen.getByLabelText("关系类型")).toHaveValue("怀疑");
+    expect(screen.queryByLabelText("设定标题")).toBeNull();
+  });
+
+  it("lands on the card even when the world page was last left on 资料 or on 此刻", () => {
+    const session = openTimelineWithProbe();
+    act(() => {
+      session().setWorldPane("material");
+      session().setSettingView("now");
+    });
+    fireEvent.click(listRow(/青绫抵司/));
+    fireEvent.click(
+      within(group("此刻新出现的设定与关系")).getByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
+    );
+    expect(screen.getByLabelText("关系类型")).toHaveValue("怀疑");
+
+    act(() => {
+      session().setWorldPane("material");
+      session().setSettingView("now");
+      session().setSurface("plan");
+    });
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    fireEvent.click(listRow(/青绫抵司/));
+    fireEvent.click(within(group("此刻新出现的设定与关系")).getByRole("button", { name: /^程录事/ }));
+    expect(session().settingView).toBe("concept");
+    expect(screen.getByLabelText("设定标题")).toHaveValue("程录事");
+    expect(session().worldTimeId).toBe("t3");
   });
 
   it("shows none of the three for a folder, which is not a moment", () => {
