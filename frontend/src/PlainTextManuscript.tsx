@@ -370,6 +370,11 @@ type PlainTextManuscriptProps = {
    */
   embedded?: boolean;
   /**
+   * 底色（`manuscriptLook` 的纸色）的不透明度，一个 CSS 值（可以是 `var(...)`）。浮窗里给：窗口调透明度时正文的底色跟着窗口背景走，
+   * 字不跟（字在外面那一层按自己的数淡）。不给就是整色，主界面不给。
+   */
+  surfaceAlpha?: string;
+  /**
    * 正文只读：这一章正在被拆 / 合（`session.frozenChapters`）。**真的闸在会话那一层**（`setDraftText` 不收冻结那一章
    * 的字），这里是让作者一眼看出来、光标也落不进去。
    */
@@ -722,6 +727,7 @@ export function PlainTextManuscript({
   onWritingTargetHandled,
   readOnly = false,
   embedded = false,
+  surfaceAlpha,
 }: PlainTextManuscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -1888,7 +1894,11 @@ export function PlainTextManuscript({
       ref={scrollRef}
       /* 正文背景 ~~`bg-[#fffdf9]`~~ 现在是作者挑的一档；`paper` 那一档就是这个色。
          **底色和墨色是一对，一起换**——只换底色的话，选到「夜间」就是深底深字。 */
-      style={look.surface}
+      style={
+        surfaceAlpha === undefined
+          ? look.surface
+          : { background: `color-mix(in srgb, ${String(look.surface.background)} calc(${surfaceAlpha} * 100%), transparent)` }
+      }
       className={embedded ? "relative" : "relative min-h-0 flex-1 overflow-y-auto"}
       onPointerDown={(event) => {
         if (!beatModeActive || initialBeatSelection) return;

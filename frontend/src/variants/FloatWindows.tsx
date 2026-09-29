@@ -27,6 +27,7 @@ import {
   detachTab,
   fitRect,
   floatListPlacement,
+  floatOpacities,
   focusWindow,
   forgetFloatBack,
   getFloatLayout,
@@ -453,6 +454,7 @@ function FloatWindowFrame({
   const activeTab = activeTabOf(win);
   const activeLabel = labelOf(activeTab);
   const percent = Math.round(win.opacity * 100);
+  const layers = floatOpacities(win.opacity);
 
   // 当前那个标签页滚进视野（刚用「+」开的那个在最右边，一排放不下时会在外面）。只改这一格的 `scrollLeft`，不用 `scrollIntoView`：
   // 那个会顺着祖先一路滚，把正文也带走。
@@ -576,11 +578,20 @@ function FloatWindowFrame({
         width: rect.width,
         height: rect.height,
         zIndex: stack,
-        // 透明度作用在**整个窗口这一层**（作者：「小窗连带上面显示的内容会逐渐变透明」），不是只作用在里面那块内容上。
-        opacity: win.opacity,
+        /*
+          ~~透明度作用在**整个窗口这一层**（`opacity: s`）~~——作者 09-29：文字的衰减是背景的一半（`floatOpacities`）。整窗一层 opacity
+          会乘到所有子元素上，文字没法比窗口更不透明，所以拆开：两个数挂成这一层的 CSS 变量，窗口自己的底色 / 描边 / 投影用带透明度的
+          颜色（= s），标签条、卡片顶上那一条、滑条那一行按 `--float-shell`，卡片区和侧栏里的字按 `--float-text`。这一层**不挂 opacity**。
+        */
+        ["--float-shell" as string]: String(layers.shell),
+        ["--float-text" as string]: String(layers.text),
+        ["--float-bg-in-text" as string]: String(layers.backgroundInText),
+        ["--float-window-shadow" as string]: `rgba(73, 58, 43, ${0.18 * layers.shell})`,
+        background: `rgba(255, 255, 255, ${layers.shell})`,
+        borderColor: `rgba(219, 208, 194, ${layers.shell})`,
         display: win.minimized ? "none" : undefined,
       }}
-      className={`pointer-events-auto absolute flex flex-col rounded-xl border border-[#dbd0c2] bg-white text-[#38332e] shadow-[0_12px_32px_rgba(73,58,43,0.18)] outline-none transition-[box-shadow] focus-visible:ring-2 focus-visible:ring-[#b87819]/50 ${
+      className={`pointer-events-auto absolute flex flex-col rounded-xl border text-[#38332e] shadow-[0_12px_32px_var(--float-window-shadow)] outline-none transition-[box-shadow] focus-visible:ring-2 focus-visible:ring-[#b87819]/50 ${
         flashing ? "ring-[3px] ring-[#d49a3d]/80" : ""
       }`}
     >
@@ -588,7 +599,7 @@ function FloatWindowFrame({
         ref={stripRef}
         data-float-tabstrip=""
         onPointerDown={onStripPointerDown}
-        style={{ height: FLOAT_TAB_STRIP_HEIGHT, touchAction: "none" }}
+        style={{ height: FLOAT_TAB_STRIP_HEIGHT, touchAction: "none", opacity: "var(--float-shell)" }}
         className="flex shrink-0 cursor-grab select-none items-center gap-0.5 rounded-t-xl border-b border-[#e8e0d6] bg-[#f4f0ea] px-1.5"
       >
         <StripButton
@@ -688,7 +699,7 @@ function FloatWindowFrame({
           onReveal={onReveal}
         />
       </div>
-      <div className="flex h-[26px] shrink-0 items-center justify-end rounded-b-xl pr-4">
+      <div data-float-slider-row="" style={{ opacity: "var(--float-shell)" }} className="flex h-[26px] shrink-0 items-center justify-end rounded-b-xl pr-4">
         <input
           type="range"
           min={Math.round(FLOAT_MIN_OPACITY * 100)}

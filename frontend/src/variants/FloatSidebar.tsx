@@ -135,11 +135,23 @@ export function FloatSidebar({
     <nav
       aria-label="目录"
       data-float-sidebar={overlay ? "overlay" : "push"}
-      style={{ width: FLOAT_SIDEBAR_WIDTH_PX }}
-      className={`flex min-h-0 shrink-0 flex-col border-r border-[#e8e0d6] bg-[#faf7f3] ${
-        overlay ? "absolute bottom-0 left-0 top-0 z-10 max-w-[calc(100%-20px)] shadow-[6px_0_18px_rgba(73,58,43,0.16)]" : ""
+      /*
+        侧栏的底色、分隔线、投影算背景，跟着滑条走（`--float-shell`）；里面的字算文字，衰减一半（`--float-text`，包在下面那一格上）。这一格
+        自己不挂 opacity，不然里面的字要乘上它（`floatOpacities`）。
+      */
+      style={{
+        width: FLOAT_SIDEBAR_WIDTH_PX,
+        backgroundColor: "color-mix(in srgb, #faf7f3 calc(var(--float-shell, 1) * 100%), transparent)",
+        borderRightColor: "color-mix(in srgb, #e8e0d6 calc(var(--float-shell, 1) * 100%), transparent)",
+        boxShadow: overlay
+          ? "6px 0 18px color-mix(in srgb, rgba(73, 58, 43, 0.16) calc(var(--float-shell, 1) * 100%), transparent)"
+          : undefined,
+      }}
+      className={`flex min-h-0 shrink-0 flex-col border-r ${
+        overlay ? "absolute bottom-0 left-0 top-0 z-10 max-w-[calc(100%-20px)]" : ""
       }`}
     >
+      <div data-float-sidebar-text="" style={{ opacity: "var(--float-text, 1)" }} className="flex min-h-0 flex-1 flex-col">
       <TreeList
         state={state}
         searchLabel="目录搜索"
@@ -159,6 +171,7 @@ export function FloatSidebar({
           if (card !== null && event.button === 1) onOpen(card, event);
         }}
       />
+      </div>
     </nav>
   );
 }

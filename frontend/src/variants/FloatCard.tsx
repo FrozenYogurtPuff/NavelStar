@@ -181,7 +181,12 @@ export function FloatPanel({
   const resolved = tab.card === null ? null : resolveCard(source, tab.card);
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div data-float-card-bar="" className="flex h-7 shrink-0 items-center gap-1 border-b border-[#efe8df] px-1.5">
+      {/* 顶上这一条（按钮）算外壳，跟着滑条走；下面的卡片区算文字，衰减一半（`floatOpacities`，变量挂在窗口那一层上）。 */}
+      <div
+        data-float-card-bar=""
+        style={{ opacity: "var(--float-shell, 1)" }}
+        className="flex h-7 shrink-0 items-center gap-1 border-b border-[#efe8df] px-1.5"
+      >
         <BarButton label="目录" glyph="menu" expanded={sidebarOpen} onClick={onToggleSidebar} />
         <BarButton label="后退" glyph="back" disabled={depth === 0} onClick={onBack} />
         {tab.card !== null && (
@@ -216,6 +221,7 @@ export function FloatPanel({
         <div
           key={tab.card === null ? "blank" : refKey(tab.card)}
           data-float-card-scroll=""
+          style={{ opacity: "var(--float-text, 1)" }}
           className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
         >
           {tab.card === null ? (
@@ -575,7 +581,9 @@ function LongTextEditor({
         if (readOnly) return;
         onWrite(event.target.value);
       }}
-      className="block w-full resize-none overflow-hidden rounded-md border border-[#e8e0d6] bg-[#fdfbf8] px-2 py-1.5 text-[13px] leading-relaxed text-[#38332e] outline-none placeholder:text-[#b7aca1] focus:border-[#c69745] read-only:border-[#efe8df] read-only:bg-[#f7f4ef] read-only:text-[#6d6258]"
+      // 框的底色算背景：它坐在文字那一层里，再乘 `--float-bg-in-text`，看起来跟窗口底色一样按滑条走（`floatOpacities`）。
+      style={{ backgroundColor: "color-mix(in srgb, #fdfbf8 calc(var(--float-bg-in-text, 1) * 100%), transparent)" }}
+      className="block w-full resize-none overflow-hidden rounded-md border border-[#e8e0d6] px-2 py-1.5 text-[13px] leading-relaxed text-[#38332e] outline-none placeholder:text-[#b7aca1] focus:border-[#c69745] read-only:border-[#efe8df] read-only:bg-[#f7f4ef] read-only:text-[#6d6258]"
     />
   );
 }
@@ -655,6 +663,8 @@ function ManuscriptEditor({
         resetSelectionToken={0}
         beatBands={bands}
         readOnly={readOnly}
+        // 正文自己的底色算背景（作者那一档纸色）：坐在文字那一层里，补回到跟窗口底色一样按滑条走。
+        surfaceAlpha="var(--float-bg-in-text, 1)"
         ariaLabel={`浮窗正文 · ${title}`}
         placeholder="在这里写这一章……"
         onTextChange={(next) => {

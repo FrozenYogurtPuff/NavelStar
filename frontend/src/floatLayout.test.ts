@@ -11,6 +11,7 @@ import {
   addTab,
   bindFloatLayoutBook,
   clampOpacity,
+  floatOpacities,
   closeTab,
   createWindow,
   defaultFloatSize,
@@ -145,6 +146,20 @@ describe("透明度", () => {
     expect(clampOpacity(-5)).toBe(0.1);
     expect(clampOpacity(7)).toBe(1);
     expect(clampOpacity(Number.NaN)).toBe(1);
+  });
+
+  it("滑条 s 落成两层：外壳 s、文字 (1+s)/2（衰减一半）；文字层里的底色补成 s / 文字，看起来是 s", () => {
+    expect(floatOpacities(1)).toEqual({ shell: 1, text: 1, backgroundInText: 1 });
+    // 作者举的那个例子：80% → 背景 80%、正文 90%。
+    const eighty = floatOpacities(0.8);
+    expect(eighty.shell).toBe(0.8);
+    expect(eighty.text).toBeCloseTo(0.9, 10);
+    expect(eighty.backgroundInText * eighty.text).toBeCloseTo(0.8, 10);
+    // 最左：外壳 10%，文字 55%。
+    expect(floatOpacities(0.1)).toMatchObject({ shell: 0.1, text: 0.55 });
+    // 夹在 [10%, 100%] 里，同 `clampOpacity`。
+    expect(floatOpacities(0).shell).toBe(0.1);
+    expect(floatOpacities(Number.NaN)).toEqual({ shell: 1, text: 1, backgroundInText: 1 });
   });
 });
 

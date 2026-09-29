@@ -44,6 +44,24 @@ export const FLOAT_MIN_HEIGHT = 120;
  */
 export const FLOAT_MIN_OPACITY = 0.1;
 
+/**
+ * 滑条上那一个数（不透明度 s）落到窗口上是两层（作者 09-29：「浮窗内正文（卡片中间区域与侧边栏文字）的透明度衰减应比其它部分（主要是
+ * 背景和按钮）慢，建议文字衰减速度是背景区域的一半。如，都是100%，当调整滑块到80%的时候，浮窗背景是80%，而正文是90%」）：
+ *
+ * - `shell` = s：窗口的底色、描边、投影，标签条、卡片顶上那一条按钮、滑条那一行；
+ * - `text` = (1 + s) / 2：卡片中间那一块（嵌进来的正文编辑器、只读格子、链接小签）和侧栏里的字。最左 s = 0.1 时是 0.55。
+ * - `backgroundInText` = s / text：文字那一层里面自己带底色的几块（嵌进来的正文编辑器的底色、正文框的底色）——它们坐在不透明度为 `text`
+ *   的那一层里，自己再乘上这个数，看起来就是 s，跟着背景走。
+ *
+ * **两层不许相乘**：文字那一层的祖先上不能再挂 s（父层的 opacity 会乘到所有子元素上，子元素没法比父层更不透明），所以窗口那一层自己
+ * 不挂 opacity，底色 / 描边 / 投影用带透明度的颜色。
+ */
+export function floatOpacities(slider: number): { shell: number; text: number; backgroundInText: number } {
+  const shell = clampOpacity(slider);
+  const text = (1 + shell) / 2;
+  return { shell, text, backgroundInText: shell / text };
+}
+
 /** 新建的窗口比已有的错开多少（两个方向各这么多），免得完全叠在上一个上面。 */
 export const FLOAT_CASCADE = 28;
 

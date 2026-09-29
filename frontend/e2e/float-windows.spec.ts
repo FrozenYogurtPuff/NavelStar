@@ -77,6 +77,17 @@ async function zOf(page: Page, windowId: string): Promise<number> {
   return frame(page, windowId).evaluate((node) => Number((node as HTMLElement).style.zIndex));
 }
 
+/** 标签条那一层实际显示出来的不透明度：从它往上把每一层计算出来的 opacity 乘起来。 */
+async function shellOpacity(page: Page, windowId: string): Promise<number> {
+  return frame(page, windowId)
+    .locator("[data-float-tabstrip]")
+    .evaluate((node) => {
+      let product = 1;
+      for (let at: Element | null = node; at !== null; at = at.parentElement) product *= Number(getComputedStyle(at).opacity);
+      return product;
+    });
+}
+
 test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透明度、最小化、从列表点回来、刷新后还在原处", async ({ page }) => {
   await page.goto(world.baseURL);
   await page.getByRole("button", { name: "创作", exact: true }).click();
@@ -186,16 +197,17 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   expect([Math.round(aResized.width - aMoved.width), Math.round(aResized.height - aMoved.height)]).toEqual([140, 90]);
   expect([aResized.x, aResized.y]).toEqual([aMoved.x, aMoved.y]);
 
-  // —— 透明度：键盘调。Home 到最左 = 10%，整个窗口那一层变淡；再往右五格 = 35%。——
+  // —— 透明度：键盘调。Home 到最左 = 10%；再往右五格 = 35%。~~整个窗口那一层变淡~~——作者 09-29 起拆两层：标签条这些外壳按滑条，
+  //    卡片区的字衰减一半（`float-opacity.spec.ts` 逐块量）。这里量标签条那一层实际显示出来的不透明度。——
   const slider = frame(page, a).getByRole("slider", { name: "透明度" });
   await expect(slider).toHaveAttribute("aria-valuetext", "透明度 100%");
   await slider.focus();
   await page.keyboard.press("Home");
   await expect(slider).toHaveAttribute("aria-valuetext", "透明度 10%");
-  expect(await frame(page, a).evaluate((node) => getComputedStyle(node).opacity)).toBe("0.1");
+  expect(await shellOpacity(page, a)).toBeCloseTo(0.1, 6);
   for (let step = 0; step < 5; step += 1) await page.keyboard.press("ArrowRight");
   await expect(slider).toHaveAttribute("aria-valuetext", "透明度 35%");
-  expect(await frame(page, a).evaluate((node) => getComputedStyle(node).opacity)).toBe("0.35");
+  expect(await shellOpacity(page, a)).toBeCloseTo(0.35, 6);
 
   // —— 最小化 A → 列表那一行换成「放大」；点这一行 → A 回来、在原处、到最上面。——
   const aBefore = await box(frame(page, a));
@@ -237,7 +249,7 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   await row(page, a).locator("[data-float-row-main]").click();
   await expect(frame(page, a)).toBeVisible();
   expect(await box(frame(page, a))).toEqual(remembered.a);
-  expect(await frame(page, a).evaluate((node) => getComputedStyle(node).opacity)).toBe("0.35");
+  expect(await shellOpacity(page, a)).toBeCloseTo(0.35, 6);
   expect(await tabIds(page, a)).toEqual([t2, t3]);
   await openList(page);
   await row(page, c).getByRole("button", { name: "放大", exact: true }).click();

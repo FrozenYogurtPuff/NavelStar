@@ -124,6 +124,36 @@ function drag(target: Element, from: { x: number; y: number }, to: { x: number; 
   fireEvent.pointerUp(window, { pointerId: 1, clientX: to.x, clientY: to.y });
 }
 
+/** 这一块的 opacity（行内那一格；`var(--x, d)` 从它自己往上找 `--x` 的值，同 CSS 的继承）。 */
+function ownOpacity(node: HTMLElement): number {
+  const raw = node.style.opacity;
+  if (raw === "") return 1;
+  const match = /^var\((--[\w-]+)(?:,\s*([\d.]+))?\)$/.exec(raw);
+  if (match === null) return Number(raw);
+  for (let at: HTMLElement | null = node; at !== null; at = at.parentElement) {
+    const value = at.style.getPropertyValue(match[1]);
+    if (value !== "") return Number(value);
+  }
+  return match[2] === undefined ? 1 : Number(match[2]);
+}
+
+/** `rgb(…)` / `rgba(…)` 拆成颜色和 alpha（jsdom 把 alpha 1 写成 `rgb(…)`）。 */
+function colorOf(value: string): { rgb: string; alpha: number } {
+  const match = /^rgba?\(([^)]*)\)$/.exec(value.trim());
+  if (match === null) throw new Error(`不是 rgb 颜色：${value}`);
+  const parts = match[1].split(",").map((part) => part.trim());
+  return { rgb: parts.slice(0, 3).join(","), alpha: parts.length > 3 ? Number(parts[3]) : 1 };
+}
+
+/** 实际显示出来的不透明度：父链上每一层的 opacity 乘起来（父层的 opacity 乘到所有子元素上）。 */
+function effectiveOpacity(node: Element): number {
+  let product = 1;
+  for (let at: Element | null = node; at !== null; at = at.parentElement) {
+    if (at instanceof HTMLElement) product *= ownOpacity(at);
+  }
+  return product;
+}
+
 describe("常驻按钮", () => {
   function openWrite(surface: "write" | "plan" = "write") {
     let captured: Session | null = null;
@@ -485,32 +515,55 @@ describe("浮窗", () => {
     expect(rectOf(a)).toMatchObject({ width: FLOAT_MIN_WIDTH, height: FLOAT_MIN_HEIGHT });
   });
 
-  it("透明度：默认 100%；最左 10%，作用在整个窗口那一层；读屏说得出「透明度 xx%」", () => {
+  /**
+   * ~~「作用在整个窗口那一层」~~——作者 09-29：文字的衰减是背景的一半（滑条 s → 外壳 s、文字 (1+s)/2，`floatOpacities`）。判据跟着改：
+   * 问的是**实际显示出来的**不透明度——沿父链把每一层的 opacity 乘起来（`var(...)` 就地解析），外壳那几块 = s、文字那几块 = (1+s)/2；
+   * 窗口那一层自己不挂 opacity（挂了就乘到文字上，文字比 (1+s)/2 更淡），底色 / 描边跟着 s。
+   */
+  it("透明度：默认 100%；最左 10%；外壳（底色、描边、标签条、按钮）按滑条，文字（卡片区、侧栏）衰减一半、不和外壳相乘；读屏说得出「透明度 xx%」", () => {
     renderFloat();
     const a = createFromList();
     const slider = within(a).getByRole("slider", { name: "透明度" });
     expect(slider).toHaveValue("100");
     expect(slider).toHaveAttribute("aria-valuetext", "透明度 100%");
-    expect(getComputedStyle(a).opacity).toBe("1");
+    const shellParts = () =>
+      [...a.querySelectorAll<HTMLElement>("[data-float-tabstrip], [data-float-card-bar], [data-float-slider-row]")];
+    // 文字那几块：空白标签页上那一行字（卡片区）、目录里的一行（侧栏；新窗口的空白标签页目录是开着的）。
+    const textParts = () => [
+      a.querySelector<HTMLElement>("[data-float-blank] p")!,
+      a.querySelector<HTMLElement>("[data-float-sidebar] [data-row-id]")!,
+    ];
+    const check = (s: number) => {
+      expect(a.style.opacity, "窗口那一层自己挂了 opacity（会乘到文字上）").toBe("");
+      expect(colorOf(a.style.background)).toEqual({ rgb: "255,255,255", alpha: s });
+      expect(colorOf(a.style.borderColor)).toEqual({ rgb: "219,208,194", alpha: s });
+      expect(shellParts()).toHaveLength(3);
+      for (const part of shellParts()) expect(effectiveOpacity(part)).toBeCloseTo(s, 6);
+      for (const part of textParts()) expect(effectiveOpacity(part)).toBeCloseTo((1 + s) / 2, 6);
+    };
+    check(1);
+
+    fireEvent.change(slider, { target: { value: "80" } });
+    expect(slider).toHaveAttribute("aria-valuetext", "透明度 80%");
+    // 作者举的那个例子：滑到 80%，背景 80%、正文 90%。
+    check(0.8);
+    expect(effectiveOpacity(textParts()[0])).toBeCloseTo(0.9, 6);
 
     fireEvent.change(slider, { target: { value: "55" } });
-    expect(getComputedStyle(a).opacity).toBe("0.55");
     expect(slider).toHaveAttribute("aria-valuetext", "透明度 55%");
+    check(0.55);
 
-    // 拖到最左：停在 10%，不是 0（0 就找不回来了）。
+    // 拖到最左：停在 10%，不是 0（0 就找不回来了）；文字这时是 0.55。
     expect(slider).toHaveAttribute("min", "10");
     fireEvent.change(slider, { target: { value: "0" } });
-    expect(getComputedStyle(a).opacity).toBe("0.1");
     expect(slider).toHaveAttribute("aria-valuetext", "透明度 10%");
-    // 淡的是整个窗口这一层，不是里面那块内容：里面那几层自己一个都不带透明度。
-    for (const inner of a.querySelectorAll<HTMLElement>("[data-float-tabstrip], [data-float-body]")) {
-      expect(inner.style.opacity).toBe("");
-    }
+    check(0.1);
+    expect(effectiveOpacity(textParts()[1])).toBeCloseTo(0.55, 6);
     // 透明时照样能拖、能调回来。
     drag(a.querySelector("[data-float-drag]")!, { x: 820, y: 377 }, { x: 830, y: 387 });
     expect(rectOf(a)).toMatchObject({ left: 586, top: 370 });
     fireEvent.change(slider, { target: { value: "100" } });
-    expect(getComputedStyle(a).opacity).toBe("1");
+    check(1);
   });
 });
 
@@ -529,7 +582,7 @@ describe("记忆（只在 localStorage）", () => {
     const snapshot = (frame: HTMLElement) => ({
       id: frame.dataset.floatWindow,
       rect: rectOf(frame),
-      opacity: frame.style.opacity,
+      opacity: frame.style.getPropertyValue("--float-shell"),
       tabs: tabsOf(frame).map((tab) => tab.dataset.floatTab),
       selected: within(frame).getAllByRole("tab").map((tab) => tab.getAttribute("aria-selected")),
       stack: stackOf(frame),
