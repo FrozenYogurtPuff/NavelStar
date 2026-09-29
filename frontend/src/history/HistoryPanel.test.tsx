@@ -365,6 +365,17 @@ describe("手动保存", () => {
     expect(detail()?.contains(input)).toBe(false);
   });
 
+  it("默认名字里的时间取按下「手动保存」那一刻，不取面板打开那一刻（面板可能开了半小时）", async () => {
+    service();
+    open();
+    await loaded();
+
+    // 面板 01:20 打开，作者 01:47 才按下去。
+    vi.setSystemTime(new Date(2026, 8, 30, 1, 47));
+    fireEvent.click(headerSave());
+    expect((nameBox() as HTMLInputElement).value).toBe("手动保存 · 9月30日 01:47");
+  });
+
   it("回车就存：POST /history 带这个名字；新的那一行出现在「当前」下面、被选中；一句「存好了」", async () => {
     const calls = service();
     open();
