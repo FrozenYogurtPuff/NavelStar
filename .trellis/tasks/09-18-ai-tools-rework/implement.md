@@ -1908,3 +1908,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 现状：程序设置（含密钥、worksRoot、lastPackage）在 `~/.config/navelstar/settings.json`；作品文件夹默认 `~/NavelStar`（作者的 worksRoot 显式指到仓库 data/）；`.gitignore` 不忽略 `data/settings.json`。
 - CONTROL 判断要用 GitHub 云电脑：Mac 上拼得出 zip（uv 可跨平台装 Windows 轮子），但没有任何 Windows 机器能真跑一遍；origin 是私有仓库，推前扫过跟踪文件和未推历史，无密钥样字符串、data/ 从未进库。
 - 拆三单：A be-settings-home（设置 / 作品文件夹默认 `<运行文件夹>/data`、`NAVELSTAR_HOME`、去掉 XDG / ~/.config、`/data/` 进 .gitignore；作者那份由 CONTROL 合并时手搬，不做自动迁移）→ B1 be-portable-launcher（后端出界面剥 `/api`、`backend/launcher.py` Edge `--app` 窗口关即退、单实例、bat、使用说明）→ B2 fe-portable-ci（build.py + 锁文件 + windows-latest 工作流 + 三段冒烟；授权 fe 只推 `fe-portable-ci` 分支）。
+
+### 09-29 · 从 Word 导入（.doc / .docx / .wps）
+
+- 作者：「做一个从word文档导入的功能，解析方案可以和txt保持类似。word文档包括doc、docx和wps」。
+- CONTROL 定：Word 只负责变纯文本，之后原样走 TXT 那条（`split_manuscript` / 预览 / 改判 / 导入）；按文件内容认格式（zip+document.xml → docx；OLE+WordDocument → doc，金山 .wps 同此格式）；docx 用标准库读，不引原生依赖（便携版）；新路由 `POST /import/manuscript/extract`。
+- 派 fe-word-import（前后端都归 fe；be 占着设置 / 启动器）。排队：fe 胶囊配色 → Word 导入 → B2（等 B1 合进）；be 设置搬家 → B1。本机有 Microsoft Word + LibreOffice 生成真样本；没有金山 WPS，真 .wps 没法验。
