@@ -1,7 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ChangeItemView } from "../api/writes";
+import type { CardRef } from "../cardRef";
 import { work } from "../fixture";
+import { bindFloatLayoutBook, createWindow, minimizeWindow, openCardInTab, updateFloatLayout } from "../floatLayout";
 import { relationLabel } from "../model";
 import { SessionProvider } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
@@ -147,6 +149,19 @@ function checkedTitles(): string[] {
   */
 }
 
+/** 浮窗里开几个窗口，每个窗口一张卡（F5：它们是清单的第三个来源）。写进浮窗那一层读的同一个模块级 store。 */
+function openFloatCards(windows: readonly { card: CardRef; minimized: boolean }[]) {
+  bindFloatLayoutBook(work.packageName);
+  updateFloatLayout((layout) =>
+    windows.reduce((next, { card, minimized }) => {
+      const made = createWindow(next, { width: 1600, height: 1000 });
+      const tab = made.layout.windows.at(-1)!.tabs[0];
+      const opened = openCardInTab(made.layout, made.windowId, tab.id, card, `${card.kind}:${card.id}`);
+      return minimized ? minimizeWindow(opened, made.windowId) : opened;
+    }, layout),
+  );
+}
+
 async function ask(text: string) {
   fireEvent.change(screen.getByLabelText("对这一章说点什么"), { target: { value: text } });
   await act(async () => {
@@ -246,9 +261,21 @@ describe("页边协作接进 MarginPanel", () => {
     // `VariantAWrite.test.tsx` 里「上下文清单 · 手动添加 / 送出」那几条：同一条脉络
     // 里改清单再发。
     const sent = stubBackend();
+    // 浮窗里开着的卡（F5）也是屏幕上勾着的行：一个开着的窗口、一个最小化的窗口，各开一张自动那一半不带的卡。它们一样要一字
+    // 不差进送出去的那一段——浮窗那几行不进 `contextText` 的话，下面那个循环红。
+    openFloatCards([
+      { card: { kind: "line", id: "l2" }, minimized: false },
+      { card: { kind: "timeNode", id: "t4" }, minimized: true },
+    ]);
     openWrite();
     goToChapter("青绫纸");
     const confirmed = checkedTitles();
+    // 地基：浮窗那两行确实在屏幕上、勾着（不然这一条问的不是这件事）。
+    const floating = [...document.querySelectorAll("[data-context-float]")].map(
+      (chip) => chip.closest("[data-context-entry]")?.getAttribute("aria-label") ?? "",
+    );
+    expect(floating).toEqual(["故事线 · 北衙旧案", "时间点 · 南市火后"]);
+    for (const title of floating) expect(confirmed).toContain(title);
 
     await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
     await ask("这一章还缺什么？");

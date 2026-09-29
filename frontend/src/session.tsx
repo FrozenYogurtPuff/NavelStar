@@ -172,6 +172,8 @@ import type {
   ContextList,
   ContextSection,
 } from "./contextList";
+// 浮窗里开着的卡才会带进来的四种条目（F5）：见 `applyContextOverrides` 的第三个来源。
+import { buildBeatEntry, buildLineEntry, buildNoteEntry, buildTimeEntry } from "./contextList";
 import type {
   Beat,
   BeatRangeUpdate,
@@ -7714,6 +7716,17 @@ export function useChapter(): ChapterView {
  * the automatic half moves under the author's feet and the half he chose must
  * not. An id that is both added by hand and turned up automatically is listed
  * once, as the pinned one: he asked for it to stay.
+ *
+ * **第三个来源：浮窗里开着的卡**（`floats`，F5，`floatContext.ts` 交来的条目 id + 段）。它**不是**手动加的那一本账：不算「已手动
+ * 改动」（`manualChangeCount` 只数 `overrides` 和 `additions`）、「重置」不清它（重置只清那两本账）、关掉标签页 / 换卡 / 关窗口它
+ * 自己就没了。一样东西仍旧只一行，按条目 id：
+ *
+ * - 自动那一半已经有这一条 → 不多一行，那一行打上「浮窗」（`float`）。自动那一行默认没勾（预算外那一章）→ **默认勾上**：作者特意
+ *   开出来看的，应当送。前面几章自动只带结尾几段 → **换成全文**（作者 09-29：「发给AI的是正文」）。
+ * - 手动加过这一条 → 就是手动那一行，📌 和「浮窗」都有。
+ * - 两边都没有 → 浮窗自己建一行（同手动加那几支的构造器，`manualEntry` 的 `"float"`），排在手动那几行后面：没有 📌、没有 ×。
+ *
+ * 勾选照旧按条目 id 记在 `overrides` 里，作者的勾选盖过「浮窗开着就勾上」这个默认。
  */
 export function applyContextOverrides(
   base: ContextList,
@@ -7721,34 +7734,80 @@ export function applyContextOverrides(
   nowId: string | null,
   overrides: Record<string, ContextOverride>,
   additions: readonly ContextAddition[],
+  floats: readonly ContextAddition[] = [],
 ): ContextList {
   const pinned = new Set(additions.map((entry) => entry.id));
+  const floating = new Set(floats.map((entry) => entry.id));
 
   const sections = base.sections.map((section) => {
     const fromBase = new Set(section.entries.map((entry) => entry.id));
     const automatic = section.entries
       .filter((entry) => !pinned.has(entry.id))
-      .map((entry) => overlay(work, nowId, entry, overrides[entry.id]));
+      .map((entry) =>
+        overlay(
+          work,
+          nowId,
+          floating.has(entry.id) ? floatOverAutomatic(work, entry) : entry,
+          overrides[entry.id],
+        ),
+      );
     const manual = additions
       .filter((entry) => entry.section === section.id)
       .flatMap((entry) => {
         const built = manualEntry(work, nowId, entry, overrides[entry.id]);
         return built === null ? [] : [built];
       });
+    const floated = floats
+      .filter(
+        (entry) =>
+          entry.section === section.id && !fromBase.has(entry.id) && !pinned.has(entry.id),
+      )
+      .flatMap((entry) => {
+        const built = manualEntry(work, nowId, entry, overrides[entry.id], "float");
+        return built === null ? [] : [built];
+      });
 
-    const entries = [...automatic, ...manual];
+    // 「浮窗」最后才落：`overlay` 换了版本的卡是整条重建的，先落的话会被它冲掉。
+    const entries = [...automatic, ...manual, ...floated].map((entry) =>
+      floating.has(entry.id) && entry.float !== true ? { ...entry, float: true } : entry,
+    );
     return {
       ...section,
       entries,
       hint: hintFor(section, entries),
       more: Math.max(
         0,
-        section.more - manual.filter((entry) => !fromBase.has(entry.id)).length,
+        section.more -
+          [...manual, ...floated].filter((entry) => !fromBase.has(entry.id)).length,
       ),
     };
   });
 
   return { ...base, sections };
+}
+
+/** 浮窗那一路建的行、以及被浮窗改成全文的那一章，行上那句「为什么在这儿」。 */
+const FLOAT_REASON = "浮窗里开着";
+
+/**
+ * 自动那一半已经有、浮窗也开着的那一条：**默认勾上**（预算外那一章自动是没勾的），前面几章那种「只带结尾几段」**换成整章**。
+ *
+ * 当前章本来就是整章（`contextList.ts` 的 `textSection`），原样。别的几种自动那一条本来就是全文（节点正文、纲目、资料正文、设定卡
+ * 此刻那一版），只改默认勾选。作者自己勾过的照旧盖过这里（`overlay` 在这之后）。
+ */
+function floatOverAutomatic(work: Work, entry: ContextEntry): ContextEntry {
+  const ticked = { ...entry, included: true };
+  const detail = entry.detail;
+  if (detail.kind !== "chapter" || detail.current) return ticked;
+  const chapter = work.chapters.find((item) => item.id === detail.chapterId);
+  if (chapter === undefined) return ticked;
+  const words = chapterWords(chapter);
+  return {
+    ...ticked,
+    badge: `${words} 字`,
+    reason: FLOAT_REASON,
+    detail: { ...detail, words, text: chapter.text },
+  };
 }
 
 /**
@@ -7813,24 +7872,40 @@ function overlay(
  *
  * Only the id was stored, so the entry follows later edits to the chapter, node
  * or card it points at — the same property the automatic half has.
+ *
+ * **浮窗那一路也走这里**（`origin: "float"`，F5）：同一种东西只一个构造器，手动加的和浮窗带来的长得一样，只差没有 📌（`pinned`）、
+ * 行上那句「为什么在这儿」是「浮窗里开着」。节拍 / 故事线 / 时间点 / 笔记这四种手动加不进来，只有浮窗会交来（`contextList.ts` 的
+ * `build*Entry`），按 id 前缀认——它们的 id 不是「段:目标 id」那一种形状，得在按段分支之前截下。
  */
 function manualEntry(
   work: Work,
   nowId: string | null,
   addition: ContextAddition,
   override: ContextOverride | undefined,
+  origin: "manual" | "float" = "manual",
 ): ContextEntry | null {
   const target = addition.id.slice(addition.id.indexOf(":") + 1);
   const included = override?.included ?? true;
   const note = override?.note ?? "";
+  const pinned = origin === "manual";
+  const why = pinned ? "手动加入" : FLOAT_REASON;
   const common = {
     section: addition.section,
     available: true,
-    pinned: true,
+    pinned,
     included,
     note,
-    reason: "手动加入",
+    reason: why,
   } as const;
+
+  const extra = { included, note, pinned, reason: why };
+  if (addition.id.startsWith("beat:")) {
+    const [chapterId, beatId] = target.split(":");
+    return beatId === undefined ? null : buildBeatEntry(work, chapterId, beatId, extra);
+  }
+  if (addition.id.startsWith("line:")) return buildLineEntry(work, target, extra);
+  if (addition.id.startsWith("time:")) return buildTimeEntry(work, target, extra);
+  if (addition.id.startsWith("note:")) return buildNoteEntry(work, target, extra);
 
   switch (addition.section) {
     case "setting": {
@@ -7839,10 +7914,10 @@ function manualEntry(
       return buildCardEntry(work, target, override?.moments ?? [], nowId, {
         included,
         note,
-        pinned: true,
+        pinned,
         reason: defaultMoments(work, found.card, nowId).changingNow
           ? "此刻正在改变"
-          : "手动加入",
+          : why,
       });
     }
     case "plan": {
@@ -7859,7 +7934,7 @@ function manualEntry(
           work,
           outline[1] as "volume" | "chapter",
           outline[2],
-          { included, note, pinned: true, reason: "手动加入" },
+          { included, note, pinned, reason: why },
         );
       }
       const node = nodeById(work, target);
@@ -7959,9 +8034,12 @@ function hintFor(section: ContextSection, entries: ContextEntry[]): string {
     const ticked = entries.filter((entry) => entry.included && entry.available).length;
     return `${ticked} ${section.hintUnit}`;
   }
+  // 浮窗开着的节拍也住在这一段（F5）：它那一截正文同样算进这一段的字数。
   const words = entries.reduce(
     (sum, entry) =>
-      entry.included && entry.available && entry.detail.kind === "chapter"
+      entry.included &&
+      entry.available &&
+      (entry.detail.kind === "chapter" || entry.detail.kind === "beat")
         ? sum + entry.detail.words
         : sum,
     0,

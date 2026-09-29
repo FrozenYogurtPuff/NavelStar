@@ -9,6 +9,8 @@ import { useAppearance } from "../appearance";
 import { ResizeHandle } from "./ResizeHandle";
 import { FloatWindows } from "./FloatWindows";
 import { buildWritingBrief } from "../writingBrief";
+import { useFloatLayout } from "../floatLayout";
+import { floatContextAdditions } from "../floatContext";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import {
   afterIdOf,
@@ -3844,6 +3846,7 @@ function NextRoundCard({
    */
   const [rulesOpen, setRulesOpen] = useState(false);
   const count = sendableCount(list);
+  const size = useMemo(() => sentSize(list), [list]);
   const summaries = sectionSummaries(list);
   const changed = new Set(changedEntries(list, basis).map((entry) => entry.id));
 
@@ -3885,6 +3888,15 @@ function NextRoundCard({
         */}
         <DrawerCaret open={open} className="text-[11px] text-[#a79b8d]" />
       </button>
+      {size > LONG_CONTEXT && (
+        /*
+          勾着的总量过 3 万字，抬头下面提醒一句（F5，设计 §7「长条目」、§12 第 2 条：浮窗开着的整章送全文，开三四章就是几万字）。
+          只提醒、不替作者拿掉什么——删哪一条是他的取舍；收着、摊开都在这儿，不用先摊开才看得见。
+        */
+        <p data-context-long="" className="-mt-1 px-3 pb-1.5 text-[11px] leading-4 text-[#9a5a00]">
+          上下文约 {(size / 10000).toFixed(1)} 万字，有点长：AI 要读很久，也更费钱。用不上的可以展开取消勾选。
+        </p>
+      )}
       {!open && summaries.length > 0 && (
         <div className="-mt-1 px-3 pb-2">
           {summaries.map((summary) => (
@@ -4052,6 +4064,18 @@ export function sendableCount(list: ContextList): number {
   );
 }
 
+/** 过了这个字数，「上下文」抬头下面提醒一句「有点长」（设计 §7 定的「比如 3 万字」）。 */
+export const LONG_CONTEXT = 30_000;
+
+/**
+ * 这一轮真的会发出去的字有多少：就量**要发出去的那一段**（`renderContextList(list)`，勾着的才在里面），用正文、行上「N 字」
+ * 同一把尺（`manuscriptCharacterCount`，不数空白）。不按各行的「N 字」加：设定卡、计划节点那些行上没有字数，加出来会少一截。
+ */
+export function sentSize(list: ContextList): number {
+  const text = renderContextList(list);
+  return manuscriptCharacterCount(text, 0, text.length);
+}
+
 /*
   ~~`selectionOf` / `clip`~~：折叠态原来单独露一行「选区：章名「前几个字…」」，B9-2 之后那一行由
   「当前选区（1 条）：…」这条摘要统一说了（作者第二轮验收第 4 条），两处再各说一遍就是同一件事写两份。
@@ -4198,6 +4222,16 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
     [work, chapterId, session.beatId, selected, session.nowTimeId, caret],
   );
 
+  /*
+    第三个来源：浮窗里开着的卡（F5）。每个窗口（开着的、最小化的都算）当前那个标签页的卡——浮窗那一层只挂在创作页上，布局却在
+    模块级 store 里，所以在故事计划 / 世界观页发问时它们照样在（窗口没关，只是这一页不画）。
+  */
+  const layout = useFloatLayout(session.planWork.packageName);
+  const floats = useMemo(
+    () => floatContextAdditions(layout, session.planWork),
+    [layout, session.planWork],
+  );
+
   return useMemo(
     () =>
       applyContextOverrides(
@@ -4206,6 +4240,7 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
         session.nowTimeId,
         session.contextOverrides,
         session.contextAdditions,
+        floats,
       ),
     [
       base,
@@ -4213,6 +4248,7 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
       session.nowTimeId,
       session.contextOverrides,
       session.contextAdditions,
+      floats,
     ],
   );
 }
@@ -4674,6 +4710,21 @@ function ContextRow({
                 {entry.title}
               </span>
             )}
+            {entry.float === true && (
+              /*
+                浮窗里正开着这张卡（F5）。窗口图标 + 「浮窗」两个字，读屏听到的是「来自浮窗」。这一行**没有 ×**：要拿掉就关掉那个
+                标签页、或在那一页换一张卡（手动加过的另有 📌 和 ×，× 拿掉的是手动那一笔，浮窗开着它就还在）。
+              */
+              <span
+                data-context-float=""
+                title="浮窗里开着这张卡。关掉那个标签页、或换一张卡，这一行就拿掉"
+                className="inline-flex shrink-0 items-center gap-0.5 self-center rounded-full bg-[#f3ece2] px-1.5 text-[11px] leading-4 text-[#8c7860]"
+              >
+                <Glyph name="floatWindow" />
+                <span aria-hidden="true">浮窗</span>
+                <span className="sr-only">来自浮窗</span>
+              </span>
+            )}
             {entry.badge !== "" &&
               (card === null ? (
                 <span className="shrink-0 text-[12px] text-[#a0958a]">
@@ -4854,7 +4905,12 @@ function RowExcerpt({ entry }: { entry: ContextEntry }) {
             : ""
           : detail.kind === "material"
             ? detail.body
-            : "";
+            : // 浮窗带进来的那几种（F5）。节拍同章：送的是整一截正文，这一栏里只看字数，不摊开。
+              detail.kind === "line"
+              ? detail.nodes.map((node) => node.label).join("、")
+              : detail.kind === "time" || detail.kind === "note"
+                ? detail.body
+                : "";
   if (text.trim() === "") return null;
   return (
     <p className="mt-1 line-clamp-2 text-[12px] leading-4 text-[#958a80]">

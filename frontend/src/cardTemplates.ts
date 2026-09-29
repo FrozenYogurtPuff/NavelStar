@@ -15,6 +15,7 @@ import type {
   Beat,
   Chapter,
   Concept,
+  ContextAddition,
   Material,
   NarrativePoint,
   PlanNode,
@@ -49,7 +50,7 @@ import type {
  *
  * ## 新增一类条目
  *
- * `cardRef.ts` 的 `CARD_KINDS` 里加一个类名，这里写一份模板（`all / get / title / parent / sections / links`）填进三张按类名铺开的表
+ * `cardRef.ts` 的 `CARD_KINDS` 里加一个类名，这里写一份模板（`all / get / title / parent / sections / links / context`）填进三张按类名铺开的表
  * （`Entities`、`CARD_TEMPLATES`、`ERASED`——少填一张编译不过）。目录、标签页、链接、反向链接、渲染全从表里来（设计 §2.5）。
  */
 
@@ -137,6 +138,13 @@ export type CardTemplate<E extends { readonly id: string }> = {
   readonly keywords?: (entity: E) => readonly string[];
   /** 目录里没有上一层（`parent` 是 `null`）的那几张，按什么分成几格（设定卡按类型，设计 §3）。 */
   readonly shelf?: (entity: E) => string;
+  /**
+   * 这张卡开在浮窗里（那个窗口当前的标签页）时，进协作上下文的哪一条：条目 id + 落在哪一段（F5，设计 §7）。条目怎么建在
+   * `session.tsx` 的 `manualEntry`（同手动「＋ 添加」那几支；节拍 / 故事线 / 时间点 / 笔记是 `contextList.ts` 的 `build*Entry`），
+   * 送的是这张卡「最核心的正文」的全文（作者 09-29：「发给AI的是正文」）。`null` = 不进（写作守则：启用的本来全在「写作守则」
+   * 那一段，停用的是作者说「先别管」）。**必填**：新加一类要自己说进不进。
+   */
+  readonly context: (entity: E) => ContextAddition | null;
 };
 
 /**
@@ -406,6 +414,8 @@ const chapterTemplate: CardTemplate<Chapter> = {
     if (hasTimeNode(work, chapter.timePointId)) links.push({ rel: "故事时间", to: ref("timeNode", chapter.timePointId) });
     return links;
   },
+  // 整章正文，草稿优先（同手动「＋ 添加正文」那一条；前面几章自动只带结尾几段，浮窗开着就换成全文）。
+  context: (chapter) => ({ id: `text:${chapter.id}`, section: "text" }),
 };
 
 const chapterOutlineTemplate: CardTemplate<Chapter> = {
@@ -426,6 +436,7 @@ const chapterOutlineTemplate: CardTemplate<Chapter> = {
     },
   ],
   links: () => [],
+  context: (chapter) => ({ id: `plan:outline:chapter:${chapter.id}`, section: "plan" }),
 };
 
 const volumeTemplate: CardTemplate<Volume> = {
@@ -448,6 +459,7 @@ const volumeTemplate: CardTemplate<Volume> = {
     },
   ],
   links: () => [],
+  context: (volume) => ({ id: `plan:outline:volume:${volume.id}`, section: "plan" }),
 };
 
 /** 节拍自己没有正文，它的「内容」是所在章正文 `range` 那一截——所以这一类的实体连着它的章。 */
@@ -501,6 +513,8 @@ const beatTemplate: CardTemplate<BeatCard> = {
     },
   ],
   links: ({ chapter }) => [{ rel: "在章", to: ref("chapter", chapter.id) }],
+  // 这一拍那一截正文（草稿优先）。一拍要章、拍两个 id 才指得准。
+  context: ({ beat, chapter }) => ({ id: `beat:${chapter.id}:${beat.id}`, section: "text" }),
 };
 
 const lineTemplate: CardTemplate<StoryLine> = {
@@ -526,6 +540,8 @@ const lineTemplate: CardTemplate<StoryLine> = {
     },
   ],
   links: () => [],
+  // 计划线没有正文：送线名 + 各节点的标题。
+  context: (line) => ({ id: `line:${line.id}`, section: "plan" }),
 };
 
 const planNodeTemplate: CardTemplate<PlanNode> = {
@@ -588,6 +604,7 @@ const planNodeTemplate: CardTemplate<PlanNode> = {
     }
     return dedupe(links);
   },
+  context: (node) => ({ id: `plan:${node.id}`, section: "plan" }),
 };
 
 /** 「第3章 青绫纸 · 未拆的信」/「第3章 青绫纸 – 第4章 南市」。同 `spanLabel`，只是那一拍 / 那一章不在了也不抛。 */
@@ -626,6 +643,8 @@ const timeNodeTemplate: CardTemplate<TimeNode> = {
     },
   ],
   links: (node, work) => (hasTimeNode(work, node.parentId) ? [{ rel: "在文件夹", to: ref("timeNode", node.parentId) }] : []),
+  // 名 + 说明 + 「这一刻」的反向链接摘要（哪几章、哪几个节点、谁登场 / 退场）。
+  context: (node) => ({ id: `time:${node.id}`, section: "plan" }),
 };
 
 const conceptTemplate: CardTemplate<Concept> = {
@@ -688,6 +707,8 @@ const conceptTemplate: CardTemplate<Concept> = {
     }
     return dedupe(links);
   },
+  // 取「此刻」那一版描述，同手动「＋ 添加设定」。
+  context: (card) => ({ id: `card:${card.id}`, section: "setting" }),
 };
 
 const DIRECTED_OPTIONS: readonly EnumOption[] = [
@@ -737,6 +758,7 @@ const relationTemplate: CardTemplate<Relation> = {
     }
     return dedupe([...links, ...tensedLinks(relation, work)]);
   },
+  context: (relation) => ({ id: `card:${relation.id}`, section: "setting" }),
 };
 
 const materialTemplate: CardTemplate<Material> = {
@@ -763,6 +785,7 @@ const materialTemplate: CardTemplate<Material> = {
     },
   ],
   links: () => [],
+  context: (material) => ({ id: `material:${material.id}`, section: "material" }),
 };
 
 function firstLine(text: string): string {
@@ -793,6 +816,8 @@ const writingRuleTemplate: CardTemplate<WritingRule> = {
     },
   ],
   links: () => [],
+  // 启用的守则本来全在「写作守则」那一段，浮窗开着它不再加一条；停用的是作者说「先别管」，开着也不送。
+  context: () => null,
 };
 
 /* ———————————————————————————— 表 ———————————————————————————— */
@@ -861,6 +886,8 @@ type ErasedTemplate = {
   /** 这一类每一张卡和它的链接——直接走实体，不按 id 回头再找一遍（反向索引要对全书跑，按 id 找是平方级）。 */
   readonly eachLinks: (work: Work, visit: (from: CardRef, links: readonly CardLink[]) => void) => void;
   readonly resolve: (src: CardSource, id: string) => ResolvedCard | undefined;
+  /** 卡不在了是 `null`（浮窗那一页显示占位，上下文里不出这一行）。 */
+  readonly context: (work: Work, id: string) => ContextAddition | null;
 };
 
 function erase<E extends { readonly id: string }>(template: CardTemplate<E>): ErasedTemplate {
@@ -914,6 +941,10 @@ function erase<E extends { readonly id: string }>(template: CardTemplate<E>): Er
         })),
         links: template.links(entity, src.work),
       };
+    },
+    context: (work, id) => {
+      const entity = template.get(work, id);
+      return entity === undefined ? null : template.context(entity);
     },
   };
 }
@@ -1016,4 +1047,9 @@ function backlinkIndex(work: Work): Map<string, Backlink[]> {
 
 export function backlinks(work: Work, one: CardRef): readonly Backlink[] {
   return backlinkIndex(work).get(refKey(one)) ?? [];
+}
+
+/** 这张卡开在浮窗里时进协作上下文的哪一条（模板的 `context`）；不进、或卡不在了是 `null`。 */
+export function cardContext(work: Work, one: CardRef): ContextAddition | null {
+  return ERASED[one.kind].context(work, one.id);
 }

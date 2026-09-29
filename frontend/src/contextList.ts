@@ -4,15 +4,19 @@ import {
   conceptTitle,
   narrativeIndex,
   nodeById,
+  nodeNumber,
   planNodeAtCaret,
   planNodeNumberLabel,
   pointRank,
   project,
+  rootNodesOf,
+  subtreeOf,
   tensedCardById,
   tensedCards,
   timeTitle,
   versionAt,
 } from "./model";
+import { backlinks, cardTitle, type CardRef } from "./cardTemplates";
 import { manuscriptCharacterCount, manuscriptParagraphRanges } from "./manuscript";
 import { defaultMoments } from "./pickers";
 import type {
@@ -146,7 +150,19 @@ export type EntryDetail =
    * 一模一样——分支越多，「哪一块印错了」越难看出来。各块自己的形状（节拍一行一拍、
    * 称谓一行一条）在 `writingBrief.ts` 里就拼好了。
    */
-  | { kind: "brief"; briefId: "passage" | "beats" | "cast"; text: string };
+  | { kind: "brief"; briefId: "passage" | "beats" | "cast"; text: string }
+  /*
+    浮窗里开着的卡才会带进来的四种（F5，设计 `docs/float-cards-design.md` §7、§12）：手动「＋ 添加」那几支里没有它们。
+    每一支都带那张卡自己的 id（工具认 id，同上面几支），装的是那张卡「最核心的正文」的**全文**——作者 09-29：「发给AI的是正文」。
+  */
+  /** 一个节拍：所在章正文 `range` 那一截（草稿优先——拼进清单的 `work` 已经把草稿拼进了正文）。 */
+  | { kind: "beat"; chapterId: string; beatId: string; words: number; text: string }
+  /** 一条故事线：线名 + 线上各节点的标题（树的先后），不带节点正文——要看正文就开那个节点的卡。 */
+  | { kind: "line"; lineId: string; nodes: { id: string; label: string }[] }
+  /** 一个时间点 / 文件夹：说明 + 「这一刻」的反向链接摘要（拼好的几行）。 */
+  | { kind: "time"; timeNodeId: string; body: string }
+  /** 一张笔记（N2 的卡；这里先把条目那一支建好，那一类的模板上只差 `context` 一格）。 */
+  | { kind: "note"; noteId: string; body: string };
 
 export type ContextEntry = {
   /** Stable across rebuilds. Sparse overrides hang on this. */
@@ -174,6 +190,14 @@ export type ContextEntry = {
   /** Why it came up. Author-facing, and the only trace of the ranking. */
   reason: string;
   detail: EntryDetail;
+  /**
+   * 浮窗里正开着这张卡（F5）。由 `session.tsx` 的 `applyContextOverrides` 按条目 id 落上去——浮窗是它的**第三个来源**，不在
+   * `contextAdditions` 里：屏幕上一个「浮窗」小签、**没有 ×**（关掉那个标签页 / 换一张卡就拿掉），不算「已手动改动」，「重置」
+   * 不动它。能取消勾选（勾选照旧按 id 记在 `contextOverrides` 里）。
+   *
+   * 可选、`buildContextList` 从不设它：那一半不知道浮窗，黄金合同（`contracts/context-list-golden.json`）整份钉着它的返回值。
+   */
+  float?: boolean;
 };
 
 export type ContextSection = {
@@ -1025,6 +1049,159 @@ function materialSection(
 }
 
 // ---------------------------------------------------------------------------
+// 浮窗里开着的卡才会带进来的几种（F5）
+// ---------------------------------------------------------------------------
+
+/*
+  章、章纲卷纲、计划节点、设定 / 关系卡、资料这几类，浮窗开着它们时走的是手动「＋ 添加」那几支同一个构造器（`session.tsx` 的
+  `manualEntry`：`buildCardEntry` / `buildOutlineEntry` / 章全文……），一样东西只一种写法。下面这四种手动加不进来，是浮窗带进来的新
+  条目：节拍、故事线、时间点，外加笔记（N2）。条目 id 各自带前缀（`beat:` / `line:` / `time:` / `note:`），跟别的几种不撞。
+
+  找不到那条就交回 `null`（同 `buildOutlineEntry`）：浮窗那一页开着一张已经被删掉的卡时，清单上不出一行指向不存在的东西。
+*/
+
+type EntryExtra = Partial<Pick<ContextEntry, "note" | "reason" | "pinned" | "included">>;
+
+function countWords(text: string): number {
+  return manuscriptCharacterCount(text, 0, text.length);
+}
+
+/**
+ * 一个节拍：所在章正文 `range` 那一截——**全文**，不是开头几句（作者 09-29：「发给AI的是正文」）。节拍还没落在正文里（`range` 是
+ * `null`）时这一行在、勾不动：没有字可送（同空纲目那一行的 `available`）。
+ */
+export function buildBeatEntry(
+  work: Work,
+  chapterId: string,
+  beatId: string,
+  extra: EntryExtra = {},
+): ContextEntry | null {
+  const chapter = work.chapters.find((item) => item.id === chapterId);
+  const beat = chapter?.beats.find((item) => item.id === beatId);
+  if (chapter === undefined || beat === undefined) return null;
+  const text = beat.range === null ? "" : chapter.text.slice(beat.range.start, beat.range.end);
+  const words = countWords(text);
+  const title = `${chapterLabel(work, chapter.id)} · ${beat.title === "" ? "未命名节拍" : beat.title}`;
+  return {
+    id: `beat:${chapter.id}:${beat.id}`,
+    section: "text",
+    title,
+    sendTitle: title,
+    badge: beat.range === null ? "还没落在正文里" : `${words} 字`,
+    included: extra.included ?? true,
+    available: beat.range !== null,
+    pinned: extra.pinned ?? false,
+    note: extra.note ?? "",
+    reason: extra.reason ?? "",
+    detail: { kind: "beat", chapterId: chapter.id, beatId: beat.id, words, text },
+  };
+}
+
+/** 一条故事线：线名 + 线上各节点的标题，按树的先后（先上级、再下级，同层按位置）。 */
+export function buildLineEntry(work: Work, lineId: string, extra: EntryExtra = {}): ContextEntry | null {
+  const line = work.lines.find((item) => item.id === lineId);
+  if (line === undefined) return null;
+  const nodes = rootNodesOf(work, line.id)
+    .flatMap((node) => subtreeOf(work, node))
+    .map((node) => ({
+      id: node.id,
+      label: `${nodeNumber(work, node.id)} ${node.title === "" ? "未命名节点" : node.title}`.trim(),
+    }));
+  const title = `故事线 · ${line.title === "" ? "未命名故事线" : line.title}`;
+  return {
+    id: `line:${line.id}`,
+    section: "plan",
+    title,
+    sendTitle: title,
+    badge: `${nodes.length} 个节点`,
+    included: extra.included ?? true,
+    available: true,
+    pinned: extra.pinned ?? false,
+    note: extra.note ?? "",
+    reason: extra.reason ?? "",
+    detail: { kind: "line", lineId: line.id, nodes },
+  };
+}
+
+/**
+ * 「这一刻」的反向链接摘要，一种说法一行。说法就是浮窗卡上「被链到」那一段的分组（`cardTemplates.ts` 的推导表）——**从同一份
+ * `backlinks` 读，不另推一遍**：两处各推一遍，迟早卡上说一套、送出去的说另一套。
+ */
+const MOMENT_LINES: readonly { rel: string; say: string }[] = [
+  { rel: "在文件夹", say: "这一段里的时间点" },
+  { rel: "故事时间", say: "这一刻的章" },
+  { rel: "时间", say: "这一刻的计划节点" },
+  { rel: "登场", say: "在这一刻登场" },
+  { rel: "退场", say: "在这一刻退场" },
+  { rel: "描述有更新", say: "描述在这一刻有更新" },
+];
+
+/** 摘要里一张卡叫什么：计划节点带号（同「计划」那一段的行名），关系卡用送出去的那种说法（「沈砚对程录事（怀疑）」）。 */
+function momentName(work: Work, from: CardRef): string {
+  if (from.kind === "planNode") return `${planNodeNumberLabel(work, from.id)} ${nodeById(work, from.id)?.title ?? ""}`.trim();
+  if (from.kind === "relation") {
+    const relation = work.relations.find((item) => item.id === from.id);
+    if (relation !== undefined) return relationProse(work, relation);
+  }
+  return cardTitle(work, from) ?? "";
+}
+
+/** 一个时间点 / 文件夹：名、说明，和「这一刻」有哪几章、哪几个计划节点、谁登场 / 退场 / 描述有更新（文件夹：底下的时间点）。 */
+export function buildTimeEntry(work: Work, timeNodeId: string, extra: EntryExtra = {}): ContextEntry | null {
+  const node = work.timeNodes.find((item) => item.id === timeNodeId);
+  if (node === undefined) return null;
+  const folder = node.kind === "folder";
+  const name = node.title !== "" ? node.title : folder ? "未命名文件夹" : "未命名时间点";
+  const title = `${folder ? "时间段" : "时间点"} · ${name}`;
+  const linked = backlinks(work, { kind: "timeNode", id: node.id });
+  const summary = MOMENT_LINES.flatMap(({ rel, say }) => {
+    const names = [...new Set(linked.filter((link) => link.rel === rel).map((link) => momentName(work, link.from)))].filter(
+      (one) => one !== "",
+    );
+    return names.length === 0 ? [] : [`${say}：${names.join("、")}`];
+  });
+  const body = [...(node.description.trim() === "" ? [] : [node.description]), ...summary].join("\n");
+  return {
+    id: `time:${node.id}`,
+    section: "plan",
+    title,
+    sendTitle: title,
+    badge: `${countWords(body)} 字`,
+    included: extra.included ?? true,
+    available: true,
+    pinned: extra.pinned ?? false,
+    note: extra.note ?? "",
+    reason: extra.reason ?? "",
+    detail: { kind: "time", timeNodeId: node.id, body },
+  };
+}
+
+/**
+ * 一张笔记（作者 09-29：「类似草稿本，参考 Apple Notes」）。**N2 的卡还没做**，条目这一支先建好：那一类的模板上只差一格
+ * `context: (note) => ({ id: \`note:${note.id}\`, section: "material" })`。放在「参考资料」那一段：都是作者自己备下、写的时候翻的东西。
+ * 标题同那张卡：正文第一行非空的字，空笔记叫「新笔记」。
+ */
+export function buildNoteEntry(work: Work, noteId: string, extra: EntryExtra = {}): ContextEntry | null {
+  const note = work.notes.find((item) => item.id === noteId);
+  if (note === undefined) return null;
+  const head = note.body.split("\n").map((line) => line.trim()).find((line) => line !== "") ?? "";
+  const title = `笔记 · ${head === "" ? "新笔记" : head}`;
+  return {
+    id: `note:${note.id}`,
+    section: "material",
+    title,
+    sendTitle: title,
+    badge: `${countWords(note.body)} 字`,
+    included: extra.included ?? true,
+    available: note.body.trim() !== "",
+    pinned: extra.pinned ?? false,
+    note: extra.note ?? "",
+    reason: extra.reason ?? "",
+    detail: { kind: "note", noteId: note.id, body: note.body },
+  };
+}
+
+// ---------------------------------------------------------------------------
 // The sent text
 // ---------------------------------------------------------------------------
 
@@ -1271,6 +1448,25 @@ function renderEntry(entry: ContextEntry, focus: NarrativePoint): string {
         `${detail.scope === "volume" ? detail.volumeId : detail.chapterId} · ` +
           `${entry.sendTitle} —— ${detail.body}`,
       );
+      break;
+    case "beat":
+      // 一拍要章、拍两个 id 才指得准，写法同「当前选区」头上那一行（`focusIds`）——带标签，ULID 分不出哪半是章。
+      lines.push(focusIds({ chapterId: detail.chapterId, beatId: detail.beatId }));
+      lines.push(entry.sendTitle);
+      if (detail.text.trim()) lines.push(detail.text);
+      break;
+    case "line":
+      lines.push(`${detail.lineId} · ${entry.sendTitle}`);
+      // 一个节点一行、各带它自己的 id：模型要开哪个节点，手里就有它的 id。
+      detail.nodes.forEach((node) => lines.push(`${node.id} · ${node.label}`));
+      break;
+    case "time":
+      lines.push(`${detail.timeNodeId} · ${entry.sendTitle}`);
+      if (detail.body.trim()) lines.push(detail.body);
+      break;
+    case "note":
+      lines.push(`${detail.noteId} · ${entry.sendTitle}`);
+      if (detail.body.trim()) lines.push(detail.body);
       break;
   }
 

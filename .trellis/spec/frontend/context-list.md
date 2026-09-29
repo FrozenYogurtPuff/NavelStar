@@ -127,3 +127,34 @@
 `entryOf` 的 `title` 与 `sendTitle`**写的是同一个串**（`beatsSection` / `castSection` 里都
 是先算出一个 `title` 再两处都用它）。两边各写一句的话，上面那条压舱石当场红——拆开写过，
 真红了。
+
+## 八、第三个来源：浮窗里开着的卡（F5，2026-09-29）
+
+清单现在有**三个**来源：自动算的（`buildContextList` + 写作简报）、作者手动加的（`session.contextAdditions`）、**浮窗里开着的卡**
+（`floatContext.ts` 的 `floatContextAdditions` → `applyContextOverrides` 的第六个参数）。设计在 `docs/float-cards-design.md` §7、§12。
+
+**哪几张算**：每个浮窗（**开着的和最小化的都算**——作者 09-29「最小化的窗口也算进上下文」；刷新之后窗口一律以最小化回来）
+各自**当前那个标签页**的卡；同一窗口里没在显示的标签页不算。进哪一条由模板说（`cardTemplates.ts` 的 `context`，**必填**：新加一类
+要自己说进不进；写作守则说 `null`）。
+
+**它不是第二本手动账**，这几条是一起定死的，改一条要连着想另外几条：
+
+| 规矩 | 落在哪 | 判据 |
+|---|---|---|
+| 不塞进 `contextAdditions` | `applyContextOverrides` 单独收 `floats` | 「浮窗行不算已手动改动」「重置不动浮窗那几行」 |
+| 不算「已手动改动」 | `manualChangeCount` 只数 `overrides` 与 `additions`（没改） | 同上；作者取消勾选一行才算一处（勾选照旧按 id 记在 `overrides`） |
+| 没有 × | `ContextRow` 的 × 只认 `pinned` | 拿掉的办法是关掉那个标签页 / 换一张卡 |
+| 一样东西一行 | 按条目 id：自动已有 → 那一行打 `float`；手动加过 → 手动那一行（📌 + 浮窗）；都没有 → 浮窗自己建一行 | `floatContext.test.ts`「每一种都只一行」 |
+| 预算外那一章开在浮窗里就勾上、前面几章换成全文 | `session.tsx` 的 `floatOverAutomatic` | 「预算外那一章……默认勾上、换成全文」 |
+
+**送的是正文全文**（作者 09-29：「发给AI的是正文」）。章 = 整章（**草稿优先**：`useContextList` 递给 `applyContextOverrides` 的
+`work` 已经拼进草稿——那一处换成 `session.planWork`，浮窗 / 手动加的章就读回存下的旧字，判据是 `float-context.test.tsx`
+「送的是草稿里的整章」）。手动「＋添加」没有的四种条目在 `contextList.ts`：`buildBeatEntry`（`beat:<章>:<拍>`）、`buildLineEntry`
+（`line:<id>`，线名 + 各节点标题）、`buildTimeEntry`（`time:<id>`，说明 + 「这一刻」的反向链接摘要——**从 `cardTemplates.ts` 的
+`backlinks` 读，不另推一遍**）、`buildNoteEntry`（`note:<id>`，N2 的笔记卡；那一类的模板上只差 `context` 一格）。
+
+**长**：勾着的要发出去的字（`renderContextList` 的结果，`manuscriptCharacterCount` 那把尺）过 3 万，「上下文」抬头下面提醒一句
+（`VariantAWrite.tsx` 的 `sentSize` / `LONG_CONTEXT`）。只提醒，不替作者拿掉任何一条。
+
+第五节那条压舱石（`margin-panel.test.tsx`「送出去的清单和屏幕上那一段，一个字不差」）里开着两个浮窗（一个最小化），浮窗那几行也在
+它逐行钉进请求体的范围里。

@@ -468,6 +468,9 @@ export type ContextOverride = {
  * An entry the author added by hand. Nothing but the target is stored — the
  * entry itself is rebuilt from the model on every render, so a hand-added card
  * still tracks edits to the card.
+ *
+ * 浮窗里开着的卡（F5）交来的也是这个形状（`floatContext.ts`），但**不进**
+ * `session.contextAdditions`：那是清单的第三个来源，见 `applyContextOverrides`。
  */
 export type ContextAddition = {
   /** The same stable id the automatic entry would have had. */
