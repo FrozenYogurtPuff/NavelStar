@@ -347,7 +347,7 @@ export function FloatSidebar({
     );
   };
 
-  const replaceRow = (row: PickerRow) => {
+  const replaceRow = (row: PickerRow, paddingLeft: number) => {
     if (notes === undefined || renaming === null || row.id !== folderRowId("note", renaming)) return null;
     const folder = work.noteFolders.find((one) => one.id === renaming);
     if (folder === undefined) return null;
@@ -355,7 +355,7 @@ export function FloatSidebar({
       <FolderRenameRow
         key={`rename:${folder.id}`}
         rowId={row.id}
-        paddingLeft={row.depth * 12 + 4}
+        paddingLeft={paddingLeft}
         expandable={row.expandable}
         open={!state.collapsed.has(row.id)}
         initial={folder.title}

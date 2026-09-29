@@ -181,9 +181,10 @@ export type TreeListProps = {
   headerAction?: (row: PickerRow) => ReactNode;
   /**
    * 这一行整个换成别的（浮窗侧栏：文件夹正在改名，那一行换成一格输入框——组头 / 文件夹那一行本身是一整颗按钮，按钮里放不了输入框）。
-   * 交回 `null` 就照常画。不给就一行都不换（模态选择器都不给）。
+   * `paddingLeft` 是这一行照常画时左边缩进多少（按层级、按紧凑与否算好的），换上来的那一行照它缩，和上下行对得齐。交回 `null` 就照常画。
+   * 不给就一行都不换（模态选择器都不给）。
    */
-  replaceRow?: (row: PickerRow) => ReactNode | null;
+  replaceRow?: (row: PickerRow, paddingLeft: number) => ReactNode | null;
   /**
    * 拖动时这一行什么样（浮窗侧栏：拖笔记 / 文件夹整理）。`target`：松手就放进这里——那一行亮一圈（`data-drop-target`）；`source`：正被
    * 拖着的那一行——变淡（`data-drag-source`）。`null` 照常。不给就没有这回事（模态选择器都不给），DOM 一个字节不变。
@@ -437,7 +438,7 @@ export function TreeList({
         {visible.map((row, index) => {
           const open = !collapsed.has(row.id);
           const selected = isSelected(row.id);
-          const replaced = replaceRow?.(row) ?? null;
+          const replaced = replaceRow?.(row, row.depth * indent + pad) ?? null;
           if (replaced !== null) {
             return (
               <Fragment key={row.id}>
