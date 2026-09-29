@@ -8,7 +8,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, cast
 
-from .storage import NotFoundError, PackageError, open_package
+from .storage import NotFoundError, PackageError, closed_after, open_package
 
 
 class DuplicatePlanIdError(PackageError):
@@ -314,7 +314,7 @@ def delete_plan_node(package: str | Path, node_id: str, *, tombstone: bool = Fal
         if tombstone_payload is not None:
             from .collab import _connect
             from .tombstone import save
-            with _connect(package) as collab_conn:
+            with closed_after(_connect(package)) as collab_conn:
                 tombstone_id = save(collab_conn, kind="planNodeRemove", target_id=node_id, payload=tombstone_payload)
                 collab_conn.commit()
     result = {"revision": revision, "deleted": [*doomed, *refs]}

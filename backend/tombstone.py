@@ -8,7 +8,7 @@ from typing import Any
 from uuid import uuid4
 
 from .manuscript_structure import beat_row, chapter_row, text_ref_row, utf16_len
-from .storage import NotFoundError
+from .storage import NotFoundError, closed_after
 
 
 class RestoreConflict(Exception):
@@ -60,7 +60,7 @@ def save(conn: sqlite3.Connection, *, kind: str, target_id: str, payload: dict[s
 def get(package: str, tombstone_id: str) -> dict[str, Any] | None:
     from .collab import _connect
 
-    with _connect(package) as conn:
+    with closed_after(_connect(package)) as conn:
         # Read-only lookup must not create schema or commit.
         try:
             row = conn.execute("SELECT * FROM tombstone WHERE id=?", (tombstone_id,)).fetchone()

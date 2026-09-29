@@ -19,7 +19,7 @@ from typing import Any, cast
 
 from .aggregate import cascade_registry
 from .cards import card_ids_referencing_time_nodes
-from .storage import PackageError, open_package
+from .storage import PackageError, closed_after, open_package
 
 
 @contextmanager
@@ -300,7 +300,7 @@ def delete_time_node(package_path: str | Path, time_node_id: str, *, tombstone: 
         if tombstone_payload is not None:
             from .collab import _connect
             from .tombstone import save
-            with _connect(package_path) as collab_conn:
+            with closed_after(_connect(package_path)) as collab_conn:
                 tombstone_id = save(collab_conn, kind="timePointRemove", target_id=time_node_id, payload=tombstone_payload)
                 collab_conn.commit()
     result = {"revision": revision, "deleted": doomed, "cleared": cleared}

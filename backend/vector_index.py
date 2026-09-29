@@ -15,7 +15,7 @@ from .agent_tools import _paragraphs
 from .projection import point_ranks
 from .search import SEARCH_FIELDS
 from .settings import package_settings, resolve_model, safe_api_key, user_settings
-from .storage import DERIVED_DIRNAME, load_work
+from .storage import DERIVED_DIRNAME, closed_after, load_work
 
 INDEX_FILENAME = "index.sqlite3"
 EMBED_BATCH = 50
@@ -168,7 +168,7 @@ async def rebuild_index(package: str | Path, embedder: Embedder = embed_texts) -
     reusable: dict[tuple[str, str, str, str | None, str], list[bytes]] = {}
     if target.is_file():
         try:
-            with sqlite3.connect(target) as old_conn:
+            with closed_after(sqlite3.connect(target)) as old_conn:
                 meta = old_conn.execute("SELECT built_with_profile,built_with_model FROM index_meta").fetchone()
                 if meta == (profile_id, model):
                     for row in old_conn.execute("SELECT kind,object_id,field,time_point_id,text,vector FROM chunk"):

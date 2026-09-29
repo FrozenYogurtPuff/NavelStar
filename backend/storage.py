@@ -434,6 +434,21 @@ def _migrate(conn: sqlite3.Connection) -> None:
 
 
 @contextmanager
+def closed_after(conn: sqlite3.Connection) -> Iterator[sqlite3.Connection]:
+    """像 ``with conn:`` 一样提交 / 回滚，然后关掉连接。
+
+    ``with sqlite3.connect(...) as conn`` 只管事务、不关连接；CPython 3.11 的连接对象带着语句缓存的引用环，
+    要等垃圾回收才真正关文件。POSIX 上无所谓；Windows 上文件开着就不能改名、覆盖、删除——解压即用版在
+    Windows 上导入整本书、第二次重建语义索引都因此失败（2026-09-29 自动打包里的 Windows pytest）。
+    """
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
+
+
+@contextmanager
 def open_package(package_path: str | Path) -> Iterator[sqlite3.Connection]:
     conn = connect(package_path)
     try:
@@ -749,7 +764,7 @@ def load_chapter_summary(package_path: str | Path, chapter_id: str, version: int
 
 
 def save_chapter_summary(package_path: str | Path, chapter_id: str, version: int, summary: str) -> None:
-    with connect(package_path) as conn:
+    with closed_after(connect(package_path)) as conn:
         conn.execute(
             "INSERT INTO chapter_summary(chapter_id, summary, summary_of_version) VALUES (?, ?, ?) "
             "ON CONFLICT(chapter_id) DO UPDATE SET summary=excluded.summary, summary_of_version=excluded.summary_of_version",

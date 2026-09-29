@@ -15,7 +15,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal, get_args
 
-from .storage import DERIVED_DIRNAME, NotFoundError, PackageError, package_db_path
+from .storage import DERIVED_DIRNAME, NotFoundError, PackageError, closed_after, package_db_path
 from .text_metrics import manuscript_character_count
 
 HistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "before-revert", "session"]
@@ -325,7 +325,7 @@ def restore_impact(package: str | Path, version_id: str) -> dict[str, Any]:
     if not snapshot.is_file():
         raise NotFoundError(f"history snapshot is missing: {version_id}")
     try:
-        with sqlite3.connect(snapshot) as check:
+        with closed_after(sqlite3.connect(snapshot)) as check:
             integrity = check.execute("PRAGMA integrity_check").fetchone() == ("ok",)
             title_row = check.execute("SELECT title FROM work WHERE id=1").fetchone()
             package_title = str(title_row[0]) if title_row else ""
