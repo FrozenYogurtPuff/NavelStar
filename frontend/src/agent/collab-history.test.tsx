@@ -1313,15 +1313,21 @@ describe("进出落点（§13.2）", () => {
     expectLive();
   });
 
-  /** 自己塞一个能手动触发的 `ResizeObserver`（jsdom 没有）：「内容又长了」那一下由测试喊。挂载之前塞。 */
+  /**
+   * 自己塞一个能手动触发的 `ResizeObserver`（jsdom 没有）：「内容又长了」那一下由测试喊。挂载之前塞。
+   *
+   * 喊的时候照浏览器的规矩**递一个 entries 列表**（这里是空的）：浏览器从不空着手叫回调。~~`callback()`~~——正文那一列也挂了一个
+   * （`PlainTextManuscript` 跟着排版重量，fe-beat-remeasure），它要遍历 entries，空着手叫会抛 `entries is not iterable`。空列表 =
+   * 「这一回没有正文那一列的尺寸变化」，它什么都不做。
+   */
   function stubResizeObserver() {
-    const callbacks: (() => void)[] = [];
+    const callbacks: ((entries: ResizeObserverEntry[]) => void)[] = [];
     const original = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
     Object.defineProperty(globalThis, "ResizeObserver", {
       configurable: true,
       writable: true,
       value: class {
-        constructor(callback: () => void) {
+        constructor(callback: (entries: ResizeObserverEntry[]) => void) {
           callbacks.push(callback);
         }
         observe() {}
@@ -1330,7 +1336,7 @@ describe("进出落点（§13.2）", () => {
       },
     });
     return {
-      grew: () => act(() => callbacks.forEach((callback) => callback())),
+      grew: () => act(() => callbacks.forEach((callback) => callback([]))),
       restore: () => {
         if (original === undefined) Reflect.deleteProperty(globalThis, "ResizeObserver");
         else Object.defineProperty(globalThis, "ResizeObserver", original);

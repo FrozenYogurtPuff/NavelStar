@@ -60,6 +60,12 @@ import type {
  */
 const BEAT_LABEL_HEIGHT = 12;
 
+/**
+ * 正文那一列的排版变了（栏宽、样式、字体）之后，等这么久里不再变才重量一次。拖栏时每一帧都在变，逐帧量是几十上百次；100ms 在
+ * 拖动中的一帧（16ms）之上、在松手后作者看得出「慢了」之下。见 `PlainTextManuscript` 里挂 `ResizeObserver` 那一段。
+ */
+export const REMEASURE_SETTLE_MS = 100;
+
 /*
  * 上面那几个数都是**在 20px 这一个字号上量的**。2026-09-20 起字号是作者自己挑的
  * （`appearance.ts` 的 `fontSize`，16–28），所以它们全部改成按字号算的比例：
@@ -1181,14 +1187,69 @@ export function PlainTextManuscript({
     }
   }, [landing]);
 
+  /*
+    **正文那一列的实际排版一变就重量**（作者 2026-09-29：「节奏在正文中的显示严重错位了……刷新了一下又对了」）。
+
+    ~~`window` 的 `resize` 时重量~~：正文那一列的宽度不只跟着窗口变。拖左边目录栏、拖右边侧栏，窗口一像素没动，正文那一列窄了、
+    居中的那一栏整个挪了，标签还挂在原处——fe-beat-remeasure 在真浏览器里量到横着错 25–66px；热更新只换了样式（正文那一列的
+    内边距变了）时横着错 88px，也没有 `resize`。所以改成直接看正文：
+
+    - `ResizeObserver` 看两样：滚动区的**宽度**（两边栏一拖、窗口一缩，它就变；只变高度——查找条开合、抬头多一行——不影响标签的
+      相对坐标，不量），和正文那一框的**宽和高**（样式换了、字换了行数，它就变）。窗口缩放也落在滚动区宽度上，那一条监听因此删掉。
+    - `document.fonts` 每加载完一批字体（`loadingdone`）量一次；挂上时还有字体在路上，就再等一次 `ready`。字形换了，折行就可能变。
+    - **合并成一次**：连着报变化时（拖栏时每一帧都在变），等 `REMEASURE_SETTLE_MS` 里不再变了才量一次。拖一次栏量个位数次，不是每
+      像素一次；代价是拖的过程中标签慢半拍，松手就对齐。
+    - 量的还是 `measureBeatVisuals` 这一个（色带、选区高亮、live 候选、正式页面的淡黄落点都在它里面一起量），不另写一份。它每次渲染
+      身份都可能变，所以经 `measureRef` 调，这里只挂一次。
+  */
+  const measureRef = useRef(measureBeatVisuals);
+  measureRef.current = measureBeatVisuals;
   useEffect(() => {
-    const onResize = () => {
-      measureBeatVisuals();
-      measureSelectionVisuals();
+    const scroll = scrollRef.current;
+    const editor = editorRef.current;
+    if (scroll === null || editor === null) return;
+    let alive = true;
+    let timer: number | null = null;
+    const schedule = () => {
+      if (!alive) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        if (alive) measureRef.current();
+      }, REMEASURE_SETTLE_MS);
     };
-    window.addEventListener("resize", onResize);
-    return () => window.removeEventListener("resize", onResize);
-  }, [measureBeatVisuals, measureSelectionVisuals]);
+
+    const seen = new Map<Element, { width: number; height: number }>();
+    const observer =
+      typeof ResizeObserver === "undefined"
+        ? null
+        : new ResizeObserver((entries) => {
+            let changed = false;
+            for (const entry of entries) {
+              const { width, height } = entry.contentRect;
+              const before = seen.get(entry.target);
+              seen.set(entry.target, { width, height });
+              // 刚挂上时报的那一次是起点：挂上那一刻已经量过了（上面那个 `useLayoutEffect`）。
+              if (before === undefined) continue;
+              if (before.width !== width) changed = true;
+              if (entry.target === editor && before.height !== height) changed = true;
+            }
+            if (changed) schedule();
+          });
+    observer?.observe(scroll);
+    observer?.observe(editor);
+
+    const fonts = typeof document !== "undefined" && "fonts" in document ? document.fonts : undefined;
+    fonts?.addEventListener?.("loadingdone", schedule);
+    if (fonts?.status === "loading") void fonts.ready.then(schedule, () => undefined);
+
+    return () => {
+      alive = false;
+      if (timer !== null) window.clearTimeout(timer);
+      observer?.disconnect();
+      fonts?.removeEventListener?.("loadingdone", schedule);
+    };
+  }, []);
 
   useEffect(() => {
     if (previousResetTokenRef.current === resetSelectionToken) return;
