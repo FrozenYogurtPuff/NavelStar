@@ -19,15 +19,12 @@ import {
   nodeById,
   nodeLabel,
   planAfterIdOf,
-  planNodeNumberLabel,
   planPositionAfter,
-  project,
   refOrdinalAt,
   relationLabel,
   subtreeOf,
   tensedCardById,
   positionAfter,
-  tensedCards,
   timeTitle,
   versionAt,
   volumeBuckets,
@@ -65,8 +62,13 @@ import type {
   ContextSection,
   ContextSectionId,
 } from "../contextList";
-import { defaultMoments } from "../pickers";
-import type { PickerRow } from "../pickers";
+import {
+  defaultMoments,
+  materialPickerRows,
+  outlinePickerRows,
+  planNodePickerRows,
+  settingPickerRows,
+} from "../pickers";
 import type {
   Chapter,
   ManuscriptSelection,
@@ -4862,38 +4864,11 @@ function RowExcerpt({ entry }: { entry: ContextEntry }) {
 }
 
 /**
- * 选择器右边那一行小字：这一卷 / 这一章的纲目写了多少。
- *
- * 措辞**和数字**都跟 `buildOutlineEntry` 给那一行的 badge 一致（`N 字` / 「还没写」）
- * ——选的时候看见的那句话，加进清单之后还是同一句，作者不用在两套说法之间对账。
- *
- * **这一行里故意有两把尺，不要统一。** 理由整段写在 `contextList.ts` 的
- * `buildOutlineEntry` 上（那段注释的头一句就是「这一行里故意有两把尺，不要统一」），
- * 这里只记结论：「有没有写过」用 `outline.length > 0`，判的是原始字符串的真假，对上后
- * 端 `backend/context_list.py` 的 `if outline else '还没写'`——一份只敲了个换行的纲目
- * 两边都得算「写过」；「写了多少字」才用 `manuscriptCharacterCount`（`/\s/g`，不数空
- * 白），对上后端的 `manuscript_character_count`。把这个判断也一起换成新尺子，会让同一
- * 份纲目前端说「还没写」、后端说「写过」。
- *
- * 2026-09-10：这是 `7fae8d1` 漏掉的一处。那一笔的提交信息说「前端还有四处在用
- * `.length`」，改的也确实是那四处（`fixture.ts` 的 `wordCount`、`contextList.ts` 的
- * `chapterWords` 兜底支、`session.tsx` 里同形状的那一支、`contextList.ts` 的纲目角
- * 标）——这个函数是没被数进去的第五处，也是最后一处。漏的代价看得见：样例书卷一那段
- * 纲目里有一个换行，选择器上写「36 字」，一屏之外的上下文清单里写「35 字」，同一段
- * 纲目两个数。守卫在 `volumes.test.tsx` 的「卷和章都能选，各自带上写了多少的小字」。
- */
-function outlineHint(outline: string) {
-  return outline.length > 0
-    ? `${manuscriptCharacterCount(outline, 0, outline.length)} 字`
-    : "还没写";
-}
-
-/**
  * ＋ 添加其他… for the three sections the shared pickers do not already cover.
  *
- * 正文 reuses the chapter picker as it stands; these three build their rows here
- * and hand them to the same `TreePicker`, so search, folding and dismissal stay
- * one implementation.
+ * 正文 reuses the chapter picker as it stands; these three hand their rows to the same `TreePicker`, so search, folding and
+ * dismissal stay one implementation. ~~build their rows here~~——行生成器 09-29 挪进了 `pickers.ts`（`planNodePickerRows` /
+ * `outlinePickerRows` / `materialPickerRows` / `settingPickerRows`，原样搬），这里只管选中之后进上下文。
  */
 function AddPicker({
   section,
@@ -4910,29 +4885,7 @@ function AddPicker({
   const listed = new Set(session.contextAdditions.map((entry) => entry.id));
 
   if (section === "plan") {
-    const rows: PickerRow[] = [];
-    work.lines.forEach((line) => {
-      const held = work.nodes.filter((node) => node.lineId === line.id);
-      if (held.length === 0) return;
-      rows.push({
-        id: `line:${line.id}`,
-        label: line.title,
-        depth: 0,
-        selectable: false,
-        hint: `${held.length}`,
-        expandable: true,
-      });
-      held.forEach((node) =>
-        rows.push({
-          id: node.id,
-          label: `${planNodeNumberLabel(work, node.id)} ${node.title}`.trim(),
-          depth: 1,
-          selectable: true,
-          hint: timeTitle(work, node.timePointId),
-          expandable: false,
-        }),
-      );
-    });
+    const rows = planNodePickerRows(work);
     return (
       <TreePicker
         title="添加计划节点"
@@ -4955,40 +4908,7 @@ function AddPicker({
   }
 
   if (section === "outline") {
-    /**
-     * 卷与章两种都能选，所以卷这一行 `selectable: true`——它和别的选择器里那些
-     * 只用来分组的卷不是一回事：一个卷身上有卷纲，卷纲是作者真要送进上下文的东
-     * 西。`expandable` 照旧，卷底下还挂着它的章。
-     *
-     * 「未分卷」那一桶在这里连标题都不画：它不是一个卷，选不了，而一个既选不了
-     * 又不用展开就能看见底下几行的分组标题，只是一行占位。
-     */
-    const rows: PickerRow[] = [];
-    volumeBuckets(work).forEach((bucket) => {
-      const volume = bucket.volume;
-      if (volume !== null) {
-        rows.push({
-          id: `volume:${volume.id}`,
-          label: volume.title,
-          depth: 0,
-          selectable: true,
-          hint: outlineHint(volume.outline),
-          expandable: bucket.chapters.length > 0,
-        });
-      }
-      bucket.chapters.forEach((chapter) =>
-        rows.push({
-          id: `chapter:${chapter.id}`,
-          // 这棵树一行只画一个 `label`，旁边没有号那一格——上面计划节点那一支自己
-          // 拼了 `planNodeNumberLabel`，章这一支跟着走 `chapterLabel`。
-          label: modelChapterLabel(work, chapter.id),
-          depth: volume === null ? 0 : 1,
-          selectable: true,
-          hint: outlineHint(chapter.outline),
-          expandable: false,
-        }),
-      );
-    });
+    const rows = outlinePickerRows(work);
     return (
       <TreePicker
         title="添加卷纲与章纲"
@@ -5015,14 +4935,7 @@ function AddPicker({
   }
 
   if (section === "material") {
-    const rows: PickerRow[] = work.materials.map((material) => ({
-      id: material.id,
-      label: material.title,
-      depth: 0,
-      selectable: true,
-      hint: material.useWhen,
-      expandable: false,
-    }));
+    const rows = materialPickerRows(work);
     return (
       <TreePicker
         title="添加参考资料"
@@ -5049,41 +4962,7 @@ function AddPicker({
     );
   }
 
-  const cards = tensedCards(work);
-  const rows: PickerRow[] = [];
-  (
-    [
-      ["设定", "concept"],
-      ["关系", "relation"],
-    ] as const
-  ).forEach(([title, kind]) => {
-    const held = cards.filter((entry) => entry.kind === kind);
-    if (held.length === 0) return;
-    rows.push({
-      id: `kind:${kind}`,
-      label: title,
-      depth: 0,
-      selectable: false,
-      hint: `${held.length}`,
-      expandable: true,
-    });
-    held.forEach((entry) => {
-      const standing = project(work, entry.card, session.nowTimeId).state;
-      rows.push({
-        id: entry.id,
-        label: entry.label,
-        depth: 1,
-        selectable: true,
-        hint:
-          standing === "not-yet"
-            ? "此刻尚未出现"
-            : standing === "ended"
-              ? "此刻已不成立"
-              : entry.type,
-        expandable: false,
-      });
-    });
-  });
+  const rows = settingPickerRows(work, session.nowTimeId);
 
   return (
     <TreePicker
