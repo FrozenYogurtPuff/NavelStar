@@ -85,6 +85,7 @@ from .materials import (
     update_material,
     update_work_title,
 )
+from .notes import NoteConstraintError, create_note, delete_note, update_note
 from .package_transfer import export_package
 from .plan import (
     DuplicatePlanIdError,
@@ -337,6 +338,17 @@ class MaterialPatch(StrictRequest):
 
 class MaterialOrder(StrictRequest):
     materialIds: list[str]
+
+
+class NoteCreate(StrictRequest):
+    """笔记：只有 id 和正文（照 `MaterialCreate`）。没有标题（正文第一行就是）、没有位置（按最后修改时间排）、时间由后端记。"""
+
+    id: str
+    body: str = ""
+
+
+class NotePatch(StrictRequest):
+    body: str | None = None
 
 
 class ProviderSettingsBody(StrictRequest):
@@ -809,6 +821,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.exception_handler(TimeNodeConstraintError)
     @app.exception_handler(PlanConstraintError)
     @app.exception_handler(MaterialConstraintError)
+    @app.exception_handler(NoteConstraintError)
     async def constraint_handler(_: Any, exc: PackageError) -> JSONResponse:
         return JSONResponse(
             status_code=422, content={"error": "constraint_violated", "detail": str(exc)}
@@ -1502,6 +1515,19 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.put("/materials/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_material_order(body: MaterialOrder, package: str | None = None) -> dict[str, int]:
         return reorder_materials(str(selected_package(package)), body.materialIds)
+
+    # 笔记（照上面参考资料那三条；没有排序接口——按最后修改时间排，不手排）。
+    @app.post("/notes", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_note(body: NoteCreate, package: str | None = None) -> dict[str, int]:
+        return create_note(str(selected_package(package)), body.model_dump())
+
+    @app.patch("/notes/{note_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_note(note_id: str, body: NotePatch, package: str | None = None) -> dict[str, int]:
+        return update_note(str(selected_package(package)), note_id, body.model_dump(exclude_unset=True))
+
+    @app.delete("/notes/{note_id}", response_model=None, responses={200: {"model": DeletionResponse}})
+    def remove_note(note_id: str, package: str | None = None) -> dict[str, Any]:
+        return delete_note(str(selected_package(package)), note_id)
 
     @app.post("/volumes", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_volume(body: VolumeCreate, package: str | None = None) -> dict[str, int]:

@@ -211,6 +211,15 @@ class Material(ResponseModel):
     body: str
 
 
+class Note(ResponseModel):
+    """一张笔记。标题不单独存：正文第一行非空的字就是（前端算）。"""
+
+    id: str
+    body: str
+    created_at: str
+    updated_at: str
+
+
 class Revision(ResponseModel):
     id: str
     at: str
@@ -596,6 +605,7 @@ class Work(ResponseModel):
     concepts: list[Concept]
     relations: list[Relation]
     materials: list[Material]
+    notes: list[Note] = Field(description="笔记，最后改过的排最前（同一刻改的，后建的在前）。")
     writing_rules: list[WritingRule] = []
     revisions: list[Revision]
     context: list[ContextItem]

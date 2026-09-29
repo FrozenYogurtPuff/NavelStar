@@ -409,6 +409,17 @@ export type Material = {
   body: string;
 };
 
+/**
+ * 一张笔记（作者 2026-09-29：「类似草稿本，参考 Apple Notes，目前只显示在浮窗里」）。没有标题：正文第一行非空的字就是；没有位置：
+ * `GET /work` 已经按 `updatedAt` 倒序排好。时间是后端记的 UTC ISO 串。
+ */
+export type Note = {
+  id: string;
+  body: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
 export type Revision = {
   id: string;
   at: string;
@@ -506,6 +517,7 @@ export type Work = {
   concepts: Concept[];
   relations: Relation[];
   materials: Material[];
+  notes: Note[];
   writingRules: WritingRule[];
   revisions: Revision[];
   context: ContextItem[];

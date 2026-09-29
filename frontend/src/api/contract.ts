@@ -2,6 +2,7 @@ import type {
   Beat,
   Chapter,
   Material,
+  Note,
   PlanNode,
   StoryLine,
   TextRef,
@@ -28,6 +29,8 @@ import type {
   ManuscriptExtracted,
   MaterialCreateBody,
   MaterialPatch,
+  NoteCreateBody,
+  NotePatch,
   PlanNodeCreateBody,
   PlanNodeOrderBody,
   PlanNodePatchBody,
@@ -144,6 +147,13 @@ type _ChapterTextBodyKeys = Assert<Same<keyof ChapterTextBody, "text">>;
 type _MaterialCreateBodyKeys = Assert<
   Same<keyof MaterialCreateBody, "id" | "position" | "title" | "useWhen" | "body">
 >;
+/**
+ * 建笔记（2026-09-29，N1）：只有 id 和正文——没有标题（正文第一行就是）、没有位置（按最后修改时间排）、时间由后端记。键集合和
+ * 必填集合都钉：后端 `NoteCreate.body` 有缺省值 `""`，生成器照样把它写成必填，**今天的事实是两格都得发**。
+ */
+type _NoteCreateBodyKeys = Assert<Same<keyof NoteCreateBody, "id" | "body">>;
+type _NoteCreateBodyRequired = Assert<Same<RequiredKeys<NoteCreateBody>, "id" | "body">>;
+type _NoteFitsItsCreateBody = Assert<Note extends NoteCreateBody ? true : false>;
 type _BeatCreateBodyKeys = Assert<
   Same<
     keyof BeatCreateBody,
@@ -291,6 +301,8 @@ type _ChapterTextIsJustTheText = Assert<
 type _MaterialPatchKeys = Assert<
   Same<keyof MaterialPatch, "title" | "useWhen" | "body">
 >;
+/** 笔记整张卡能改的只有正文：时间是后端记的，不从这里写。 */
+type _NotePatchKeys = Assert<Same<keyof NotePatch, "body">>;
 type _BeatPatchKeys = Assert<
   Same<keyof BeatPatchBody, "title" | "range" | "color" | "tailFollowing">
 >;
@@ -322,6 +334,7 @@ type _TimeNodePatchKeys = Assert<
  * 已经没人记得是这次漂移。
  */
 type _MaterialPatchIsAllOptional = Assert<Empty<RequiredKeys<MaterialPatch>>>;
+type _NotePatchIsAllOptional = Assert<Empty<RequiredKeys<NotePatch>>>;
 type _BeatPatchIsAllOptional = Assert<Empty<RequiredKeys<BeatPatchBody>>>;
 type _ChapterPatchIsAllOptional = Assert<Empty<RequiredKeys<ChapterPatchBody>>>;
 type _PlanNodePatchIsAllOptional = Assert<Empty<RequiredKeys<PlanNodePatchBody>>>;
@@ -334,6 +347,9 @@ type _TimeNodePatchIsAllOptional = Assert<Empty<RequiredKeys<TimeNodePatchBody>>
  * otherwise, so this is where a backend field that changed *type* rather than
  * name goes red — nothing else would notice until a caller exists.
  */
+type _NotePatchTakesNoteValues = Assert<
+  Pick<Note, keyof NotePatch & keyof Note> extends Required<NotePatch> ? true : false
+>;
 type _MaterialPatchTakesMaterialValues = Assert<
   Pick<Material, keyof MaterialPatch & keyof Material> extends Required<MaterialPatch>
     ? true

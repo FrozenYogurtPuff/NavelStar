@@ -30,6 +30,7 @@ TEXT_REF_FIELDS = {"id", "position", "from", "to", "timePointId"}
 VOLUME_FIELDS = {"id", "position", "title", "outline"}
 LINE_FIELDS = {"id", "position", "title", "color"}
 MATERIAL_FIELDS = {"id", "position", "title", "useWhen", "body"}
+NOTE_FIELDS = {"id", "body", "createdAt", "updatedAt"}
 
 
 def test_top_level_shape_tracks_types_ts(seeded: Path) -> None:
@@ -74,6 +75,15 @@ def test_every_row_carries_every_field(seeded: Path) -> None:
     assert seen_refs == 11
     for material in payload["materials"]:
         assert set(material) == MATERIAL_FIELDS
+
+
+def test_every_note_carries_every_field(seeded: Path) -> None:
+    """样例书里没有笔记——先建一张，不然这一格是空转（同上面那一条的道理）。"""
+    client = TestClient(create_app(seeded))
+    assert client.post("/notes", json={"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "body": "第一行\n第二行"}).status_code == 200
+    notes = client.get("/work").json()["notes"]
+    assert len(notes) == 1
+    assert set(notes[0]) == NOTE_FIELDS
 
 
 def test_author_visible_work_does_not_expose_model_only_chapter_summary(seeded: Path) -> None:
@@ -261,6 +271,9 @@ def test_write_responses_describe_contract_shapes(
         ("patch", "/materials/{material_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/materials/{material_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/materials/order"): ("RevisionResponse", {"revision"}),
+        ("post", "/notes"): ("RevisionResponse", {"revision"}),
+        ("patch", "/notes/{note_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/notes/{note_id}"): ("DeletionResponse", {"revision", "deleted"}),
         ("put", "/chapters/{chapter_id}/beat-ranges"): ("RevisionResponse", {"revision"}),
         ("post", "/concepts"): ("RevisionResponse", {"revision"}),
         ("patch", "/concepts/{concept_id}"): ("RevisionResponse", {"revision"}),
@@ -383,7 +396,7 @@ def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
     work_schema = schema["components"]["schemas"]["Work"]
     assert set(work_schema["properties"]) == {
         "title", "packageName", "revision", "volumes", "chapters", "timeNodes", "lines",
-        "nodes", "concepts", "relations", "materials", "writingRules", "revisions", "context", "candidates",
+        "nodes", "concepts", "relations", "materials", "notes", "writingRules", "revisions", "context", "candidates",
         "analysis", "thread",
     }
 

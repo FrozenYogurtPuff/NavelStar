@@ -864,6 +864,7 @@ const goldenWork: Work = {
   concepts: [],
   relations: [],
   materials: [],
+  notes: [],
   writingRules: [],
   revisions: [],
   context: [],

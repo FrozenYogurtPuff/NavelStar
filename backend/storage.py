@@ -21,7 +21,7 @@ from urllib.parse import quote
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 8
+CURRENT_SCHEMA_VERSION = 9
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -215,6 +215,27 @@ def _migration_8(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (8, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 
 
+def _migration_9(conn: sqlite3.Connection) -> None:
+    """笔记（作者 2026-09-29：「再加一个额外的笔记卡，用户可以写任意想写的内容，就是类似草稿本，参考 Apple Notes」）。
+
+    **只加这一张表，别的一样不动**（v8 的书打开后升到 v9，原有内容一个字节不变）。和参考资料同在 `work.sqlite3`、同一套
+    存档点和导出（作者：「笔记感觉和现在的其它类型的存储一个设计就行，没必要单独存放」）。
+
+    - 没有 `title`：正文第一行非空的字就是标题，前端算；
+    - 没有 `position`：不手排，按最后修改时间倒序（同 Apple Notes），所以要 `created_at` / `updated_at`——参考资料没有时间
+      字段，这两格照写作守则（`writing_rule`）的写法。
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS note (
+          id TEXT PRIMARY KEY,
+          body TEXT NOT NULL DEFAULT '',
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        )
+    """)
+    conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (9, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -278,6 +299,7 @@ MIGRATIONS: dict[int, Migration] = {
     6: _migration_6,
     7: _migration_7,
     8: _migration_8,
+    9: _migration_9,
 }
 
 
@@ -655,6 +677,11 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                 item.get("body", ""),
             ),
         )
+    for item in seed.get("notes", []):
+        conn.execute(
+            "INSERT INTO note(id,body,created_at,updated_at) VALUES(?,?,?,?)",
+            (item["id"], item.get("body", ""), item["createdAt"], item["updatedAt"]),
+        )
 
 
 def sample_seed() -> dict[str, Any]:
@@ -896,6 +923,16 @@ def _load_materials(conn: sqlite3.Connection) -> dict[str, Any]:
     }
 
 
+def _load_notes(conn: sqlite3.Connection) -> dict[str, Any]:
+    """最后改过的排最前（同 Apple Notes）；同一刻改的，后建的在前（id 是 ULID，按字典序就是按建的先后）。"""
+    return {
+        "notes": [
+            {"id": row["id"], "body": row["body"], "createdAt": row["created_at"], "updatedAt": row["updated_at"]}
+            for row in _rows(conn, "note", "updated_at DESC, id DESC")
+        ]
+    }
+
+
 def _load_writing_rules(conn: sqlite3.Connection) -> dict[str, Any]:
     return {
         "writingRules": [
@@ -935,6 +972,7 @@ SECTION_LOADERS: tuple[Callable[[sqlite3.Connection], dict[str, Any]], ...] = (
     _load_lines,
     _load_plan_nodes,
     _load_materials,
+    _load_notes,
     _load_writing_rules,
     _load_unowned_sections,
 )

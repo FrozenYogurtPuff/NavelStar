@@ -143,3 +143,18 @@ def test_previewing_a_restore_closes_the_snapshot(tmp_path: Path, opened: list[A
     opened.clear()
     assert restore_impact(package, version["id"])["integrityOk"] is True
     assert _still_open(opened) == []
+
+
+def test_note_writes_close_every_connection_they_opened(tmp_path: Path, opened: list[Any]) -> None:
+    """笔记（2026-09-29，N1）：建、改、删三条写入路，和参考资料一样用完就关。"""
+    from backend.notes import create_note, delete_note, update_note
+
+    package = tmp_path / "book.navelstar"
+    create_package(package, SEED)
+    note_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
+    opened.clear()
+    create_note(str(package), {"id": note_id, "body": "第一行"})
+    update_note(str(package), note_id, {"body": "改过"})
+    delete_note(str(package), note_id)
+    assert len(opened) >= 3
+    assert _still_open(opened) == []

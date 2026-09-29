@@ -33,12 +33,12 @@ def _select(name: str) -> None:
 
 def _back_to_previous_schema(package: Path) -> None:
     """Make a fresh package look like one written by the previous build."""
-    assert CURRENT_SCHEMA_VERSION == 8, "rewrite this for the new latest migration"
+    assert CURRENT_SCHEMA_VERSION == 9, "rewrite this for the new latest migration"
     conn = sqlite3.connect(package / "work.sqlite3")
     with conn:
-        conn.execute("DROP TABLE chapter_summary")
-        conn.execute("DELETE FROM schema_migration WHERE version=8")
-        conn.execute("UPDATE work SET schema_version=7 WHERE id=1")
+        conn.execute("DROP TABLE note")
+        conn.execute("DELETE FROM schema_migration WHERE version=9")
+        conn.execute("UPDATE work SET schema_version=8 WHERE id=1")
     conn.close()
 
 

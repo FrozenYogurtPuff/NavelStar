@@ -2,6 +2,7 @@ import type {
   Beat,
   Chapter,
   Material,
+  Note,
   PlanNode,
   StoryLine,
   TextRef,
@@ -511,6 +512,15 @@ async function sendDeletion<C>(
 }
 
 const id = encodeURIComponent;
+
+// ---------------------------------------------------------------------------
+// 笔记（只有请求体的类型：调它们的函数等浮窗里的笔记卡那一单再加）
+// ---------------------------------------------------------------------------
+
+export type NoteCreateBody = Body<"post_note_notes_post">;
+
+/** Everything `PATCH /notes/{id}` is allowed to change. */
+export type NotePatch = Patch<"patch_note_notes__note_id__patch", Note>;
 
 // ---------------------------------------------------------------------------
 // 资料
