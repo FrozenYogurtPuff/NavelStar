@@ -1981,3 +1981,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-29 · `1a67b7c`（fe-cards-f2 三笔 cherry-pick 到 9440f79 之后）：浮窗侧栏——`TreePicker` 拆成 `TreeList` + 模态外壳（现有选择器测试一条没动）、`AddPicker` 行生成器挪进 `pickers.ts`；`cardDirectory.ts` 从模板表 `parent()` / `shelf` / `keywords` / `family` 生成目录（十一类各一组、跨类上一层画灰字抬头）；类型筛选；按标题连别名即时搜 + 「连正文一起搜」（GET /search 按卡合并）；点 = 本页、⌘/Ctrl/中键 = 后台新标签（排最后）；≥520 挤、<520 抽屉；空白页「最近打开的」；「在主界面打开 ↗」（`revealCard`）+ 卡顶一句「浮窗里只看」；卡上字能选（不动 session.selection）。顺修 `useMemo<Session>` 依赖漏了 `outlineTarget` / `settingsCategory`（守则卡「在主界面打开」设置框不弹）。
   门槛 pytest 1760 / verify 4429 / e2e 96 —— GATE=PASS；fe 27 刀（「最近打开的」刷新那条第一版假绿，b8275d6 补）；CONTROL 两刀（别名不进 keywords、目录行丢 keywords）各红 1。
   记下没改：浮窗拉得很低时右下缩放角被协作栏（z-30）压住。
+- 09-29 · fe /clear 换新会话 `1882bf98-…`（名字挂回 nsr-fe），派 F3′（浮窗里改各卡正文：章正文嵌 PlainTextManuscript + 一章只一处能写、longText 走同一批 session 写入、live / 冻结只读、keepFocus 放行输入）。
+  作者追加：「浮窗的action button也应该像协作的一样能随意拖动」→ 并进 F3′ 单独一笔：拖法从 CollabFab 抽成共用一份、位置同 CollabFab 不存盘、列表跟着按钮并夹回可视区。
+  作者已点开《魔女小姐的速通手册》：那本已迁到 schema 9（另两本还是 8，等点开）。be 提交了 F5 本体（9f5ba37），在收尾。
