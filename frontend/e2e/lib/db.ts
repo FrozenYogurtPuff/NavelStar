@@ -91,6 +91,12 @@ export function readWorkFromDisk(packagePath: string): DiskWork {
   return readWorkDb(path.join(packagePath, DB_FILENAME));
 }
 
+/**
+ * 下面两个读的时候后端可能正在写（删卷、挪章那一笔 `BEGIN IMMEDIATE` 到提交之间）：只读连接撞上锁会当场抛 `database is locked`，
+ * 而 `expect.poll` 不因为回调抛错重试——试合那一轮 e2e 就这么红过一次（09-30）。所以等锁：写那一笔只有几毫秒，5 秒绰绰有余。
+ */
+const READ_BUSY_TIMEOUT_MS = 5000;
+
 /** 一章在书里的位置：哪一卷（`null` = 未分卷）、卷内第几格（0 起）。 */
 export type DiskChapterPlace = {
   readonly id: string;
@@ -105,7 +111,7 @@ export type DiskChapterPlace = {
  * 哪一卷的第几格」。
  */
 export function readChapterPlacesFromDisk(packagePath: string): DiskChapterPlace[] {
-  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true });
+  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });
   try {
     return db
       .prepare(
@@ -125,7 +131,7 @@ export function readChapterPlacesFromDisk(packagePath: string): DiskChapterPlace
 
 /** 包里此刻的卷，按卷序。 */
 export function readVolumesFromDisk(packagePath: string): { readonly id: string; readonly title: string }[] {
-  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true });
+  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });
   try {
     return db
       .prepare("SELECT id, title FROM volume ORDER BY position")
