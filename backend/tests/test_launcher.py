@@ -120,6 +120,9 @@ def test_a_system_proxy_does_not_hide_the_local_service(monkeypatch: pytest.Monk
         dead.close()
         for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
             monkeypatch.setenv(name, proxy)
+        # urlopen 缓存第一次建的 opener（连同那时的代理设置）：前面的测试调过它，这里再设代理就看不见了。
+        # 清掉，像作者那边新起的进程一样从头建。
+        monkeypatch.setattr(urllib.request, "_opener", None)
         assert launcher.answers(f"http://127.0.0.1:{server.server_address[1]}/")
     finally:
         server.shutdown()
