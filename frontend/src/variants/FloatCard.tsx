@@ -77,7 +77,11 @@ export function FloatTabBody({
         按开着的是哪张卡换一个滚动格：换卡从头看起。不换的话，在清单里滚到下面点开一张卡，卡会停在清单那个滚动位置（标题、头几格
         被滚到上面去了）。
       */}
-      <div key={tab.card === null ? "index" : refKey(tab.card)} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div
+        key={tab.card === null ? "index" : refKey(tab.card)}
+        data-float-card-scroll=""
+        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
+      >
         {tab.card === null ? (
           <CardIndex work={source.work} onOpen={onOpen} />
         ) : resolved === null ? (

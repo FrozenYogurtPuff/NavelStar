@@ -161,9 +161,15 @@ test("截图：设定卡（带卡自己的版本轴）、时间点卡（被链�
   const win = frame(page, id);
 
   // 设定卡「沈砚」：此刻停在第 1 章（入司夜），描述是那一刻的；版本轴在卡里。
+  // 它在清单很靠下：点它之前清单已经滚下去了。换成卡之后要从头看起（标题、类型、别名在最上面），不许停在清单那个滚动位置。
+  const scroller = win.locator("[data-float-card-scroll]");
+  await win.locator('[data-card-open="concept:k1"]').scrollIntoViewIfNeeded();
+  expect(await scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(200);
   await win.locator('[data-card-open="concept:k1"]').click();
   const concept = win.locator('[data-float-body] [data-card="concept:k1"]');
   await expect(concept).toBeVisible();
+  expect(await scroller.evaluate((node) => node.scrollTop)).toBe(0);
+  await expect(concept.locator('[data-field="title"]')).toBeInViewport();
   await expect(concept.getByRole("group", { name: "版本轴" })).toBeVisible();
   await win.screenshot({ path: resolve(SHOTS, "3-concept-rail.png") });
 
