@@ -260,7 +260,7 @@ test("章全在卷里：拖起来树的最下面露出「未分卷」那一格�
   await mkdir(LOOSE_SHOTS, { recursive: true });
   const world = await startSampleWorld();
   await openWrite(page, world);
-  const zone = page.locator("[data-loose-drop] [data-tree-tail]");
+  const zone = page.locator("[data-loose-drop] [data-tree-head]");
   // 不拖的时候不画。
   await expect(zone).toHaveCount(0);
 

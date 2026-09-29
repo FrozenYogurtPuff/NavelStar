@@ -409,7 +409,7 @@ describe("创作 · 拖一章", () => {
 
 describe("创作 · 拖一章进「未分卷」", () => {
   const zone = () => document.querySelector<HTMLElement>("[data-loose-drop]");
-  const zoneRow = () => zone()?.querySelector<HTMLElement>("[data-tree-tail]") ?? null;
+  const zoneRow = () => zone()?.querySelector<HTMLElement>("[data-tree-head]") ?? null;
   /** 那一格在屏幕上是第几格（它在树的最后）。 */
   const zoneSlot = () => {
     const tree = document.querySelector("[data-tree-group]")!.parentElement!;

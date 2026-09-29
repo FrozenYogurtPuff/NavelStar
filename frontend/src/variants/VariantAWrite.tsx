@@ -790,12 +790,13 @@ function StructureTree({
    * 指上去亮，松手这一章进未分卷（未分卷总在最后，它的号跟着变成最后一章）。不拖的时候不画；书里本来有「未分卷」那一组就照旧落在那一组里，
    * 不另画一格。
    *
-   * 它就是一组（`data-tree-group`，`data-group-volume` 空串 = 未分卷），里面只有一行 `data-tree-tail`：`chapterDrag.ts` 的 `dropTargetAt`
-   * 照「一组末尾」认它，落点 `{ volumeId: null, beforeId: null }`，写走的还是上面那一条 `relocateChapter`。指着它时不画插入线——这一格自己
-   * 亮就是在说「落在这里」。
+   * 它就是一组（`data-tree-group` 是「未分卷」那一组的 key，`data-group-volume` 空串 = 未分卷），里面只有一行、当抬头用（`data-tree-head`）：
+   * `chapterDrag.ts` 的 `dropTargetAt` 照「指着一组的抬头 = 放进这一组末尾」认它，落点 `{ volumeId: null, beforeId: null }`、`header` 是
+   * 这一组的 key，写走的还是上面那一条 `relocateChapter`。亮不亮照卷抬头那一套认 `header`（不看落点落进哪一卷——那是另一件事）；指着它时不画
+   * 插入线，这一格自己亮就是在说「落在这里」。
    */
   const looseDrop = draggingId !== null && !buckets.some((bucket) => bucket.volume === null);
-  const looseLit = looseDrop && dropLine !== null && dropLine.volumeId === null;
+  const looseLit = looseDrop && dropLine?.header === UNVOLUMED_TITLE;
 
   return (
     /*
@@ -1598,7 +1599,7 @@ function StructureTree({
         {looseDrop && (
           <div data-tree-group={UNVOLUMED_TITLE} data-group-volume="" data-loose-drop="" className="mb-5">
             <div
-              data-tree-tail=""
+              data-tree-head=""
               data-lit={looseLit ? "" : undefined}
               className={`mt-1 flex w-full items-center gap-2 rounded-md border border-dashed px-2 py-1.5 text-[12px] transition ${
                 looseLit ? "border-[#c69745] bg-[#f3e6d2] text-[#6f5226] ring-1 ring-[#dcc49a]" : "border-[#cfc4b8] text-[#8d8277]"

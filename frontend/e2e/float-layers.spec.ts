@@ -217,7 +217,24 @@ test("浮窗压在 live 胶囊和底部协作栏上面：↗ 和缩放角那一�
   expect(await topmostIs(page, onCapsule, `[data-float-window="${id}"]`)).toBe("yes");
 });
 
-test("临时弹出的东西压在浮窗上：浮窗按钮悬停出来的列表、设置框、选择框（同一处）、顶栏作品菜单", async ({ page }) => {
+/** 作品菜单 →「项目设置」开设置框；交回那个框。 */
+async function openSettings(page: Page): Promise<Locator> {
+  await page.getByRole("button", { name: "作品菜单" }).click();
+  await page.getByRole("button", { name: "项目设置" }).click();
+  const settings = page.getByRole("dialog");
+  await expect(settings).toBeVisible();
+  return settings;
+}
+
+/** Esc 关设置框；开框时作品菜单不收（关框时焦点还回那一行，见 `VariantA` 那一段），自己收掉——它盖着右栏上头。 */
+async function closeSettings(page: Page, settings: Locator) {
+  await page.keyboard.press("Escape");
+  await expect(settings).toBeHidden();
+  await page.getByRole("button", { name: "作品菜单" }).click();
+  await expect(page.getByRole("button", { name: "项目设置" })).toBeHidden();
+}
+
+test("临时弹出的东西压在浮窗上：设置框、选择框（同一处）、浮窗按钮悬停出来的列表、顶栏作品菜单", async ({ page }) => {
   const world = await startSampleWorld();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
@@ -233,44 +250,16 @@ test("临时弹出的东西压在浮窗上：浮窗按钮悬停出来的列表�
   let reveal = center(await box(revealOf(win)));
   const corner = center(await box(cornerOf(win)));
   expect(inside(corner, await box(composer))).toBe(true);
-  expect(await topmostIs(page, corner, `[data-float-window="${id}"] [data-float-resize="bottom-right"]`)).toBe("yes");
-  const winBox = await box(win);
-
-  // —— 浮窗按钮悬停出来的列表：按钮没被盖住，列表弹出来那一块压着窗口。——
-  await openList(page);
-  const listBox = await box(list(page));
-  const onList = { x: Math.max(listBox.x, winBox.x) + 16, y: listBox.y + listBox.height / 2 };
-  expect(inside(onList, listBox) && inside(onList, winBox), "列表和浮窗没叠上").toBe(true);
-  expect(await topmostIs(page, onList, "[data-float-list]")).toBe("yes");
-  // 列表收了，按钮那一格落回去：那一点又是浮窗的。
-  await page.mouse.move(1300, 450);
-  await expect(list(page)).toBeHidden();
-  expect(await topmostIs(page, onList, `[data-float-window="${id}"]`)).toBe("yes");
-
-  // 往左拉宽（拖左边，右沿、底边不动）：框开着时窗口左半截露在遮罩底下，截图看得出框压着它。宽过 520 之后卡片顶上那一条换成宽的那一种
-  // （↗ 前面多出「在主界面打开」几个字），↗ 往左挪了一截——重新量一次，还在顶上正中那一带；缩放角不动。
-  const edge = center(await box(win.locator('[data-float-resize="left"]')));
-  await drag(page, edge, { x: edge.x - 360, y: edge.y });
-  await page.mouse.move(1300, 450);
-  expect(center(await box(cornerOf(win)))).toEqual(corner);
-  reveal = center(await box(revealOf(win)));
-  expect(Math.abs(reveal.x - 720)).toBeLessThan(60);
-  expect(await topmostIs(page, reveal, `[data-float-window="${id}"] [data-float-reveal]`)).toBe("yes");
+  const ownReveal = `[data-float-window="${id}"] [data-float-reveal]`;
+  const ownCorner = `[data-float-window="${id}"] [data-float-resize="bottom-right"]`;
+  expect(await topmostIs(page, reveal, ownReveal)).toBe("yes");
+  expect(await topmostIs(page, corner, ownCorner)).toBe("yes");
 
   // —— 设置框（模态框）：那两点上最上面的是它那一层。——
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await page.getByRole("button", { name: "项目设置" }).click();
-  const settings = page.getByRole("dialog");
-  await expect(settings).toBeVisible();
+  let settings = await openSettings(page);
   expect(await dialogLayerOnTop(page, settings, reveal)).toBe("yes");
   expect(await dialogLayerOnTop(page, settings, corner)).toBe("yes");
-  await page.mouse.move(1300, 450);
-  await page.screenshot({ path: resolve(SHOTS, "2-modal-over-float.png"), animations: "disabled" });
-  await page.keyboard.press("Escape");
-  await expect(settings).toBeHidden();
-  // 开设置框时作品菜单不收（关框时焦点还回那一行，见 `VariantA` 那一段）：自己收掉，它盖着右栏上头。
-  await page.getByRole("button", { name: "作品菜单" }).click();
-  await expect(page.getByRole("button", { name: "项目设置" })).toBeHidden();
+  await closeSettings(page, settings);
 
   // —— 选择框（`PickerHost`）：从「上下文」里「＋ 添加正文」开。——
   const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
@@ -291,8 +280,36 @@ test("临时弹出的东西压在浮窗上：浮窗按钮悬停出来的列表�
   await page.keyboard.press("Escape");
   await expect(picker).toBeHidden();
   // 框都关了：那两点又是浮窗自己的。
-  expect(await topmostIs(page, corner, `[data-float-window="${id}"] [data-float-resize="bottom-right"]`)).toBe("yes");
-  expect(await topmostIs(page, reveal, `[data-float-window="${id}"] [data-float-reveal]`)).toBe("yes");
+  expect(await topmostIs(page, corner, ownCorner)).toBe("yes");
+  expect(await topmostIs(page, reveal, ownReveal)).toBe("yes");
+
+  // —— 浮窗按钮悬停出来的列表：按钮没被盖住，列表弹出来那一块压着窗口。——
+  const winBox = await box(win);
+  await openList(page);
+  const listBox = await box(list(page));
+  const onList = { x: Math.max(listBox.x, winBox.x) + 16, y: listBox.y + listBox.height / 2 };
+  expect(inside(onList, listBox) && inside(onList, winBox), "列表和浮窗没叠上").toBe(true);
+  expect(await topmostIs(page, onList, "[data-float-list]")).toBe("yes");
+  // 列表收了，按钮那一格落回去：那一点又是浮窗的。
+  await page.mouse.move(1300, 450);
+  await expect(list(page)).toBeHidden();
+  expect(await topmostIs(page, onList, `[data-float-window="${id}"]`)).toBe("yes");
+
+  // —— 截图：往左拉宽（拖左边，右沿、底边不动），设置框开着时窗口左半截露在遮罩底下，看得出框压着它。宽过 520 之后卡片顶上那一条换成宽的
+  // 那一种（↗ 前面多出「在主界面打开」几个字），↗ 往左挪了一截——重新量一次，还在顶上正中那一带；缩放角不动。——
+  const edge = center(await box(win.locator('[data-float-resize="left"]')));
+  await drag(page, edge, { x: edge.x - 360, y: edge.y });
+  await page.mouse.move(1300, 450);
+  expect(center(await box(cornerOf(win)))).toEqual(corner);
+  reveal = center(await box(revealOf(win)));
+  expect(Math.abs(reveal.x - 720)).toBeLessThan(60);
+  expect(await topmostIs(page, reveal, ownReveal)).toBe("yes");
+  settings = await openSettings(page);
+  expect(await dialogLayerOnTop(page, settings, reveal)).toBe("yes");
+  expect(await dialogLayerOnTop(page, settings, corner)).toBe("yes");
+  await page.mouse.move(1300, 450);
+  await page.screenshot({ path: resolve(SHOTS, "2-modal-over-float.png"), animations: "disabled" });
+  await closeSettings(page, settings);
 
   // —— 顶栏「作品菜单」（下拉菜单）：窗口挪到右上角、压着菜单弹出来的那一块（按钮本身露着），菜单开着时那一块是菜单的。——
   const menuButton = page.getByRole("button", { name: "作品菜单" });
