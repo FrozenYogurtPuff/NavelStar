@@ -1925,3 +1925,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-29 · 作者改口：「启动器应该是启动后自动打开浏览器页面，之后不需要判断关闭自动退出，一直常驻就行，直到用户自己手动关闭」。
   ~~Edge `--app` 独立窗口、等窗口进程退出就停服务、「没人用了再退」、Mac 上靠空闲判关窗 + App Translocation 找回原文件夹~~ → 默认浏览器开普通页面、常驻；「手动关」= 关掉启动器那个前台窗口（Windows 控制台 `python.exe`、Mac `NavelStar.command` 在终端里），窗口里印运行中 / 页面地址 / data 位置 / 关窗即退。Mac 用 .command 不用 .app：不会被 Translocation，第一次放行后脚本自己 `xattr -dr com.apple.quarantine` 整个文件夹，自带的 python 不再被拦。托盘图标留作以后。
   改口单 order-be-launcher-resident 接在 be-portable-launcher 上（等 be 空闲再发）。
+
+### 09-29 · 正文界面的浮窗外壳
+
+- 作者：「在正文界面再加一个浮窗功能，平时默认不打开，显示按钮风格参考关闭协作底部回话栏时的action button，icon是个窗口……窗口左上有最小化按钮……有记忆，再次点开仍然在上次显示位置。小窗右下角有一个slider负责transparency……最左侧的透明度在5%或10%左右，你自己判断。具体小窗显示什么这一版先不做，你先把外壳搭出来。」
+- CONTROL 定：最左 10%（5% 时滑条和最小化钮自己也几乎看不见）；位置和透明度存进程序设置、刷新保持，开 / 收不存（刷新总是收着）；这一版不做缩放大小、里面留空。单子 order-float-window，派给先空下来的那个。
