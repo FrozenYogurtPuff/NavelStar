@@ -1901,3 +1901,10 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   门槛 pytest 1674 / verify 4268 / e2e 81 —— GATE=PASS；be 6 刀全红；CONTROL 三刀：「已有色不转小写」红 1、「不随机取第一个」红 1、**「本轮别章的 beat.add 也算进来」7 条全绿**（代码对、缺测试）→ 派 be 补一条。
   补测 `d79d256`（be 直接提在 main，只动 test_beat_color.py）：同一轮 A 章用满 8 色后给 B 章提，B 章不受影响、连提 8 条仍是整套。CONTROL 按 d79d256 重打三刀全红（别章那刀红 1）；ruff / mypy 干净，8 passed。
 - 09-29 · 作者答胶囊配色：「跟，但是待处理的是现在默认颜色，不跟着换；其他的都跟着变」→ 派 fe-capsule-ink：已采纳 / 全部处理完 / 已拒绝 / 失败（及其余档）从 `STATUS_INK` 取淡底，待处理白底一字节不变。
+
+### 09-29 · Windows 解压即用试用包
+
+- 作者：「可以压缩包解压即用，有一个基于bat之类的启动器，自动找没被占用的端口，打开窗口，关窗口就退出。书依旧是存在运行路径的data文件夹下。可以用 GitHub 免费提供的 windows 云电脑自动打包，如果你真的需要的话。AI key 现在存储在哪里，不会在 user 目录吧，如果是的话，你最好移动到在同文件夹下。」「这个流程你先跑通，然后提炼一下脚本化，保证以后能够自动打包」。
+- 现状：程序设置（含密钥、worksRoot、lastPackage）在 `~/.config/navelstar/settings.json`；作品文件夹默认 `~/NavelStar`（作者的 worksRoot 显式指到仓库 data/）；`.gitignore` 不忽略 `data/settings.json`。
+- CONTROL 判断要用 GitHub 云电脑：Mac 上拼得出 zip（uv 可跨平台装 Windows 轮子），但没有任何 Windows 机器能真跑一遍；origin 是私有仓库，推前扫过跟踪文件和未推历史，无密钥样字符串、data/ 从未进库。
+- 拆三单：A be-settings-home（设置 / 作品文件夹默认 `<运行文件夹>/data`、`NAVELSTAR_HOME`、去掉 XDG / ~/.config、`/data/` 进 .gitignore；作者那份由 CONTROL 合并时手搬，不做自动迁移）→ B1 be-portable-launcher（后端出界面剥 `/api`、`backend/launcher.py` Edge `--app` 窗口关即退、单实例、bat、使用说明）→ B2 fe-portable-ci（build.py + 锁文件 + windows-latest 工作流 + 三段冒烟；授权 fe 只推 `fe-portable-ci` 分支）。
