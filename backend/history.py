@@ -26,6 +26,8 @@ INDEX_FILENAME = "index.sqlite3"
 SOURCES = set(get_args(HistorySource))
 AUTOMATIC_SOURCES = SOURCES - {"manual"}
 SERVER_LABEL_SOURCES = {"before-apply", "before-import", "before-restore", "before-revert"}
+# 「删除……前」那一份整整留多久才归 `_cleanup` 管（CONTROL 09-30 定，照 Apple Notes「最近删除」的 30 天）。
+BEFORE_DELETE_RETENTION = timedelta(days=30)
 _SESSION_LOCK = threading.Lock()
 _LOG = logging.getLogger(__name__)
 
@@ -104,7 +106,15 @@ def _new_id() -> str:
 
 
 def _cleanup(conn: sqlite3.Connection, now: datetime) -> list[str]:
-    """Keep manual rows, recent automatic rows, daily and weekly sentinels."""
+    """Keep manual rows, recent automatic rows, daily and weekly sentinels.
+
+    「删除……前」（`before-delete`）那一份 30 天之内一份都不清（`BEFORE_DELETE_RETENTION`，照 Apple Notes「最近删除」）：
+    作者删错了文件夹，往往过了一两个星期才发现少了东西，而那一天要是还有别的自动存档，按下面的规则第 8 天起那一天只留最晚的
+    一份，删文件夹之前那一份就没了。30 天之后它和别的自动存档一样走下面的规则。
+
+    **它照样参加每天 / 每周那一份的挑选**，只是多一道「30 天内留着」：别的自动存档留哪一份和从前一模一样（同一天它要是最晚的
+    那一份，别的照旧被它顶掉，不会因为它另外被留着就多留一份）。
+    """
     rows = conn.execute(
         "SELECT id, created_at, source FROM version WHERE source <> 'manual' ORDER BY created_at DESC"
     ).fetchall()
@@ -117,6 +127,8 @@ def _cleanup(conn: sqlite3.Connection, now: datetime) -> list[str]:
         except ValueError:
             continue
         age = now - created
+        if row[2] == "before-delete" and age <= BEFORE_DELETE_RETENTION:
+            keep.add(row[0])
         if age <= timedelta(days=7):
             keep.add(row[0])
         elif age <= timedelta(days=30):
@@ -453,7 +465,8 @@ def before_delete_folder(package: str | Path, title: str) -> dict[str, str]:
     """删一个**非空**的笔记文件夹之前（连里面的笔记和子文件夹一起删，同 Apple Notes）：作者删错了，从这一份找回。
 
     标签带上删的是哪个文件夹——同一天删过两个，历史里分得清哪一份是哪一个。没名字的文件夹照前端那句兜底叫「未命名文件夹」。
-    保留规则同别的自动存档点（`_cleanup`：七天内全留，之后每天、每周各留一份），不是手动的那种永远留着。
+    ~~保留规则同别的自动存档点（`_cleanup`：七天内全留，之后每天、每周各留一份）~~——CONTROL 09-30 改成 30 天之内一份都不清
+    （照 Apple Notes「最近删除」），之后才和别的自动存档一样每天、每周各留一份（`_cleanup` 头上）。仍然不是手动的那种永远留着。
     """
     name = title if title.strip() else "未命名文件夹"
     return create_version(package, source="before-delete", label=f"删除文件夹「{name}」前")

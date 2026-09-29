@@ -419,6 +419,32 @@ def test_manual_never_cleaned_and_automatic_retention(tmp_path: Path) -> None:
     assert recent_b["id"] in {row["id"] for row in rows}
 
 
+def test_before_delete_point_is_kept_thirty_days_then_follows_the_usual_rule(tmp_path: Path) -> None:
+    """删文件夹之前那一份 30 天之内一份都不清（CONTROL 09-30，照 Apple Notes「最近删除」），别的自动存档照旧。
+
+    同一天里各跟一份更晚的「当天第一次改动前」：按原规则第 8 天起那一天只留最晚那一份，所以第 29 天还在的只能是这道新规矩留的——
+    同样处境的「应用变更前」第 29 天就没了，说明放宽的只有 `before-delete` 这一种。第 31 天那一周最晚的是别的存档，它按原规则清掉。
+    """
+    path = package(tmp_path)
+    start = datetime(2026, 9, 1, 10, tzinfo=UTC)
+    deleted = create_version(path, source="before-delete", label="删除文件夹「人物」前", created_at=start)
+    applied = create_version(path, source="before-apply", label="应用变更前", created_at=start + timedelta(minutes=5))
+    create_version(path, source="session", label="当天第一次改动前", created_at=start + timedelta(hours=1))
+
+    def kept() -> set[str]:
+        return {row["id"] for row in list_versions(path)}
+
+    # 下一份自动存档的时刻就是清理按的「现在」（`create_version` 里 `cleanup_at` 取最新那一份）。
+    create_version(path, source="session", label="当天第一次改动前", created_at=start + timedelta(days=29))
+    assert deleted["id"] in kept()
+    assert (path / "history" / f"{deleted['id']}.sqlite3").is_file()
+    assert applied["id"] not in kept()
+
+    create_version(path, source="session", label="当天第一次改动前", created_at=start + timedelta(days=31))
+    assert deleted["id"] not in kept()
+    assert not (path / "history" / f"{deleted['id']}.sqlite3").exists()
+
+
 def test_chapter_history_lists_indexed_versions_and_reads_presence_and_text(tmp_path: Path) -> None:
     path = package(tmp_path)
     with closed_after(connect(path)) as conn:
