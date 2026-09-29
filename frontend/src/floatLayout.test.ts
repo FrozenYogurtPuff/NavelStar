@@ -23,6 +23,7 @@ import {
   parseStoredLayout,
   reloadFloatLayoutStore,
   resizeRect,
+  setWindowOpacity,
   setWindowRect,
   updateFloatLayout,
   type FloatLayout,
@@ -193,11 +194,13 @@ describe("窗口与标签页的改法", () => {
     expect(layout.windows).toEqual([]);
   });
 
-  it("拆标签：多一个窗口、里面是那个标签、大小同原窗口、原窗口少一个标签", () => {
+  it("拆标签：多一个窗口、里面是那个标签、大小和透明度同原窗口、原窗口少一个标签", () => {
     const ids = counter();
     let layout = oneWindow(ids);
     const source = layout.windows[0];
     layout = setWindowRect(layout, source.id, { left: 200, top: 150, width: 360, height: 240 });
+    // 先把原窗口调淡：新窗口要「同原来那个」，不是默认的 100% 碰巧一样。
+    layout = setWindowOpacity(layout, source.id, 0.4);
     layout = addTab(layout, source.id, ids);
     const moved = layout.windows[0].tabs[1];
     const result = detachTab(layout, source.id, moved.id, { left: 700, top: 500 }, WIDE, ids);
@@ -208,6 +211,8 @@ describe("窗口与标签页的改法", () => {
     expect(right.id).toBe(result.windowId);
     expect(right.tabs).toEqual([moved]);
     expect([right.width, right.height]).toEqual([360, 240]);
+    expect(right.opacity).toBe(0.4);
+    expect(left.opacity).toBe(0.4);
     expect([right.left, right.top]).toEqual([700, 500]);
   });
 
