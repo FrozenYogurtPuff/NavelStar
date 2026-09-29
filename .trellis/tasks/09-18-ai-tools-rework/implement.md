@@ -1955,3 +1955,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-29 · `f562a3e`（fe-beat-remeasure 两笔 cherry-pick 到 f83998a）：`PlainTextManuscript` 重量改成 ResizeObserver（滚动区宽度 + 正文框宽高，起点那次不量）+ `document.fonts` loadingdone / ready，100ms 合并；删 `window resize`。复现（旧代码、真 chromium）：拖左栏 / 拖右栏横错 66px、只推 CSS 的热更新横错 88px；浮窗、协作栏开合、.tsx 热更新、字体晚到不错。「偶发」= 创作页任何重画都顺路重量（beatBands 每次新数组）。补测拆窗透明度（c694505）。
   门槛 pytest 1742 / verify 4333 / e2e 86 —— GATE=PASS；fe 8 刀全红；CONTROL 两刀（不看滚动区 / 字体听 loading）红 2 / 1；上一单漏的「拆窗透明度」这次红。
   fe 查出：正文字体表写 `"Noto Serif SC"`，自托管包注册的是 `"Noto Serif SC Variable"`——正文从没用上自带思源宋体（Mac 落到 Songti SC、Windows 落到 SimSun），标题（font-serif）倒用上了。改不改要作者定（会换字形、行宽）→ 已问。
+- 09-29 · 作者：「用自带思源宋体和思源黑体」「好」（浮窗内容开工）。
+  派 be-bundled-fonts（前端文件归 be 这一单）：字体表宋体 / 黑体首选 `Noto Serif SC Variable` / `Noto Sans SC Variable`、楷仿兜底同改、全仓搜不带 Variable 的写法、确认产物离线带字体、重量 PlainTextManuscript 头上的行距数、临时 spec 压慢字体核标签重量。
+  派 fe-float-content-design（只出设计）：条目盘点、侧栏、打开方式、复用哪些编辑器、同一条目多处打开的同步、怎么进上下文、记忆、拆单、要作者拍板的。
