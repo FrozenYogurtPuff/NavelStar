@@ -41,6 +41,8 @@ READY_TIMEOUT = 60.0
 # 用默认浏览器开的时候看不见窗口什么时候关。前端开着时不定时发请求（协作栏是事件驱动刷新），
 # 所以这个时长要比「作者只是在读」长得多。
 IDLE_SECONDS = 2 * 60 * 60
+# 独立窗口的进程这么快就退出，当它是把窗口交给了已经在跑的浏览器（同一个窗口配置），窗口其实还开着。
+HANDOFF_SECONDS = 5.0
 
 EDGE = ("msedge.exe", ("Microsoft", "Edge", "Application", "msedge.exe"))
 CHROME = ("chrome.exe", ("Google", "Chrome", "Application", "chrome.exe"))
@@ -288,8 +290,13 @@ def show(url: str, home: Path, *, wait: bool, clock: ActivityClock | None = None
         LOG.info("opening an app window with %s", browser)
         window = open_app_window(browser, url, data_dir(home) / WINDOW_PROFILE)
         if wait:
+            opened_at = time.monotonic()
             window.wait()
-            LOG.info("the window closed (exit code %s)", window.returncode)
+            if time.monotonic() - opened_at < HANDOFF_SECONDS:
+                LOG.info("the window process exited at once (handed off to a running browser); waiting until idle")
+                wait_until_idle(clock)
+            else:
+                LOG.info("the window closed (exit code %s)", window.returncode)
         return
     LOG.info("no Edge or Chrome found; opening the default browser")
     open_default_browser(url)

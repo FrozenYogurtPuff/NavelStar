@@ -45,6 +45,8 @@ def restore_process_state(monkeypatch: pytest.MonkeyPatch) -> None:
             monkeypatch.delenv(name, raising=False)
     monkeypatch.setattr(tempfile, "tempdir", tempfile.tempdir)
     monkeypatch.setattr(launcher, "alert", lambda message: None)
+    # 测试里的窗口开不了几秒就关：交接判定关掉（0 秒），别把「关了」当成「交接了」；交接那一条自己设回来。
+    monkeypatch.setattr(launcher, "HANDOFF_SECONDS", 0.0)
 
 
 def _wait(condition: Callable[[], bool], timeout: float = 20.0) -> None:
@@ -99,6 +101,23 @@ def test_closing_the_window_stops_the_service_and_the_launcher(tmp_path: Path, m
     assert not thread.is_alive() and result == {"code": 0}
     assert not launcher.answers(url, timeout=1.0)
     assert _running(home) is None
+
+
+def test_a_window_handed_off_to_a_running_browser_falls_back_to_idle(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 同一个窗口配置已经有浏览器在跑时，新拉起的 msedge.exe 把窗口交给那个老进程、自己马上退出：
+    # 窗口其实还开着，不能当作关了就停服务；改成没人用了再退。
+    home = tmp_path / "NavelStar"
+    _fake_edge(monkeypatch, FakeWindow(closed=True))
+    monkeypatch.setattr(launcher, "HANDOFF_SECONDS", 5.0)
+    monkeypatch.setattr(launcher, "IDLE_SECONDS", 2)
+    thread, result = _start(home)
+    _wait(lambda: _running(home) is not None)
+    record = _running(home)
+    assert record is not None
+    time.sleep(1)
+    assert thread.is_alive() and launcher.answers(record["url"])
+    thread.join(30)
+    assert result == {"code": 0} and not launcher.answers(record["url"], timeout=1.0)
 
 
 def test_edge_first_then_chrome_then_nothing(tmp_path: Path) -> None:
