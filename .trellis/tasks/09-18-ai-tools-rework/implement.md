@@ -1989,3 +1989,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」→ 挂到协作按钮同一层、换页不卸；~~跳去别的页时浮窗层卸掉~~。
 - 09-29 · `7dca2ed`（be-cards-f5 两笔 cherry-pick 到 e377125，`cardTemplates.ts` 的 `CardTemplate` 类型和 F2 撞一处——两边字段都留）：浮窗卡进协作上下文——`floatContext.ts` 每个窗口（最小化也算）当前那一页 → 模板 `context()`（必填）→ 按 id 去重、按窗口建的先后；`applyContextOverrides` 第六参数 `floats` 当第三个来源，不进 `contextAdditions`；`manualEntry` 加 `origin`（浮窗行不 pinned）；新条目节拍 / 故事线 / 时间点（摘要从 backlinks 读）/ 笔记（留给 N2）；「浮窗」小签、无 ×、可取消勾选（取消算一处手动改动、重置恢复勾上）；预算外那章浮窗开着就勾上、自动那行换整章；勾着的要发出去的字过 3 万提醒；spec `context-list.md` 第八节。
   门槛 pytest 1760 / verify 4459 / e2e 98 —— GATE=PASS；be 19 刀全红（M8b / M14 第一版没咬住，57b7d70 补）；CONTROL 两刀（只算第一个窗口、不去重）红 5 / 1。
+- 09-29 · `b4dd8ca`（fe-cards-f3 四笔 + be-embedding-reason 一笔，依次 cherry-pick 到 357d6a3，同一次门槛；等 8000 空闲 2 分钟后快进，已重载、书照常开）：
+  F3′ 本体：只 §12 那几格能改——`CardWriters` 限定 6 个 session 写入、longText 自动长高受控、章正文 `PlainTextManuscript embedded`（窄边距、字号 ×0.7、节拍标签只读、重铺只清自己里的选区、不接选区 / 落点）；一章只一处能写（主界面那章镜像、两个浮窗按到谁谁写）、自己一摞撤销；live 锁全只读、冻结只锁那一章的章卡 / 章纲卡（fe 定，比单子「一律只读」窄，照会话冻结口径）；keepFocus 放行输入。
+  追加 1 按钮能拖：`fabDrag.ts` 的 `useFabDrag` 两颗共用、位置只在内存；列表 `floatListPlacement` 翻边。追加 3 跨页：挂到 `VariantA` 的 `Workbench`（同协作栏），各页按 `data-float-rail` 左栏右沿 +24 定默认位置；别的页上浮窗开主界面那章也能写、回创作页变镜像（fe 定）。追加 2 透明度分层：`floatOpacities(s)` → shell s / text (1+s)/2 / backgroundInText s÷text 三个 CSS 变量，窗口层不再挂 opacity。
+  嵌入模型理由：开了书没选（或选过又清掉）→「这本书还没选嵌入模型」（界面词是「嵌入模型」）。
+  门槛 pytest 1763 / verify 4504 / e2e 104 —— GATE=PASS；fe 各刀全红（D1 抄一份拖法第一次抄漏常量多红三条、修正后只红模块探针）；CONTROL 两刀（文字衰减三分之二、正文底色不补）红 2 / 1。
+  记下没改：live 胶囊（z-30）盖住浮窗右上角 ↗；浮窗右下缩放角被协作栏盖住——两处都是外壳那一单定的层级。
