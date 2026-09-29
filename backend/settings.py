@@ -49,7 +49,7 @@ def user_settings_path() -> Path:
     override = os.getenv("NAVELSTAR_CONFIG_HOME")
     if override:
         return Path(override).expanduser() / "settings.json"
-    return app_data_dir() / "settings.json"
+    return Path.home() / ".config" / "navelstar" / "settings.json"  # åå¼ï¼ä¸´æ¶ï¼ï¼è®¾ç½®ååç¨æ·ç®å½
 
 
 def works_root() -> Path:
