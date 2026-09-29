@@ -104,6 +104,28 @@ def test_it_opens_the_page_once_and_stays_up_however_long_nobody_asks(
     assert "GET /" not in shown and "HTTP/1.1" not in shown  # 访问日志不进窗口
 
 
+def test_a_system_proxy_does_not_hide_the_local_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 作者开着系统代理（Clash 之类）时 urllib 会把 127.0.0.1 也交给代理；代理不在或不转回环，服务明明起来了
+    # 也判成「没答话」，60 秒后报启动失败。代理指到一个没人听的端口，本机的服务照样得答话。
+    import http.server
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        for name in ("no_proxy", "NO_PROXY"):
+            monkeypatch.delenv(name, raising=False)
+        dead = socket.socket()
+        dead.bind(("127.0.0.1", 0))
+        proxy = f"http://127.0.0.1:{dead.getsockname()[1]}"
+        dead.close()
+        for name in ("http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY"):
+            monkeypatch.setenv(name, proxy)
+        assert launcher.answers(f"http://127.0.0.1:{server.server_address[1]}/")
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="Windows 上关窗口是 CTRL_CLOSE_EVENT，由自动打包那一单的冒烟测试核")
 @pytest.mark.parametrize("signal_name", ["SIGTERM", "SIGHUP", "SIGINT"])
 def test_a_termination_signal_stops_the_service_and_clears_the_record(tmp_path: Path, signal_name: str) -> None:
