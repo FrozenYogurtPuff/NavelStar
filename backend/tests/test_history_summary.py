@@ -34,7 +34,7 @@ from backend.manuscript import (
     update_chapter,
 )
 from backend.materials import update_material, update_work_title
-from backend.notes import move_note, rename_note_folder
+from backend.notes import move_note, rename_note_folder, update_note
 from backend.plan import update_plan_node, update_story_line
 from backend.storage import closed_after, connect, create_package
 from backend.text_diff import diff_counts, diff_text
@@ -606,6 +606,45 @@ def test_current_against_the_latest_version(tmp_path: Path) -> None:
     assert (changed["summary"]["plus"], changed["summary"]["minus"], changed["summary"]["chapterIds"]) == (1, 1, ["c2"])
     detail = client.get("/history/compare", params={"from": saved["id"], "to": "current"}).json()
     assert brief(detail["changes"]) == [("chapter", "c2", "changed", ["text"])]
+
+
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        (lambda path: write_card_text(path, "concept", K3, time_point_id=None, text="一种很薄的纸，遇水就化。"),
+         ("concept", K3, "changed", ["description"])),
+        (lambda path: update_note(str(path), "o1", {"body": "想到一个开头\n灯下读信，信是空的"}),
+         ("note", "o1", "changed", ["body"])),
+        (lambda path: update_writing_rule(str(path), "w1", {"enabled": False}),
+         ("writingRule", "w1", "changed", ["enabled"])),
+    ],
+)
+def test_current_is_not_identical_when_only_something_outside_the_text_changed(
+    tmp_path: Path, edit: Any, expected: tuple[str, str, str, list[str]]
+) -> None:
+    """「一模一样」看的是作者看得见的每一类，不只是正文。
+
+    只改了一张设定卡、一条笔记、一条守则时它要是还为真，H2 会写「和「X」一样」、把「手动保存」灰掉——作者就存不了。
+    （CONTROL 核验 H1 的 Y6：把 `identical` 改成只看正文那一类，上面那条只改正文的测试照样全绿。）
+    """
+    path = book(tmp_path)
+    client = TestClient(create_app(path))
+    saved = client.post("/history", json={"source": "manual", "label": "存一份"}).json()
+    assert client.get("/history/current").json()["identical"] is True  # 存完什么都没动：一样
+
+    edit(path)
+    current = client.get("/history/current").json()
+    assert current["identical"] is False
+    assert current["summary"] == {
+        "status": "ok",
+        "baseId": saved["id"],
+        "counts": [{"kind": expected[0], "added": 0, "deleted": 0, "changed": 1}],
+        "plus": 0,
+        "minus": 0,
+        "chapterIds": [],
+    }
+    listed = client.get("/history/compare", params={"from": saved["id"], "to": "current"}).json()
+    assert brief(listed["changes"]) == [expected]
 
 
 def test_current_when_the_latest_snapshot_is_gone(tmp_path: Path) -> None:
