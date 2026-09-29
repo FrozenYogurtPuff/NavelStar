@@ -57,27 +57,34 @@ export const MEASURES: readonly { id: Measure; label: string }[] = [
  *
  * 每一档都是一串回退：自托管的那一份排在最前，然后是 macOS、Windows 各自的系统字体，
  * 最后是通用族。只写一个名字的话，换一台机器就没有这一档。
+ *
+ * **自托管那一份的名字是 `"Noto Serif SC Variable"` / `"Noto Sans SC Variable"`**——`src/main.tsx` 挂的
+ * `@fontsource-variable` 两个包注册的就是这两个名字（`index.css` 的 `@theme` 早就跟着改了）。~~`"Noto Serif SC"` /
+ * `"Noto Sans SC"`~~ 是 Google Fonts 那一版的名字：字体改成自托管之后（143-FE，09-13）这张表没跟上，页面里再没有一个
+ * 字体叫这个名字，正文从那天起一直悄悄掉在第二个名字上——Mac 上宋体是 Songti SC、黑体是 PingFang SC，Windows 上是
+ * SimSun / 微软雅黑；只有走 `font-serif` 的标题用上了思源宋体（fe-beat-remeasure 查出来，作者 09-29：「用自带思源宋体
+ * 和思源黑体」）。楷体、仿宋两档照旧首选系统字体，排在它们后面兜底的思源宋体同样改成带 `Variable` 的名字。
  */
 export const FONTS = [
   {
     id: "serif",
     label: "宋体",
-    stack: '"Noto Serif SC", "Songti SC", "SimSun", "STSong", serif',
+    stack: '"Noto Serif SC Variable", "Songti SC", "SimSun", "STSong", serif',
   },
   {
     id: "sans",
     label: "黑体",
-    stack: '"Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Heiti SC", sans-serif',
+    stack: '"Noto Sans SC Variable", "PingFang SC", "Microsoft YaHei", "Heiti SC", sans-serif',
   },
   {
     id: "kai",
     label: "楷体",
-    stack: '"Kaiti SC", "STKaiti", "KaiTi", "Noto Serif SC", serif',
+    stack: '"Kaiti SC", "STKaiti", "KaiTi", "Noto Serif SC Variable", serif',
   },
   {
     id: "fangsong",
     label: "仿宋",
-    stack: '"FangSong", "STFangsong", "Noto Serif SC", serif',
+    stack: '"FangSong", "STFangsong", "Noto Serif SC Variable", serif',
   },
 ] as const;
 
