@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -105,7 +106,8 @@ def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) ->
     assert response.status_code == 200
     assert "secret-key-1234" not in response.text
     assert user_settings_path() == config / "settings.json"
-    assert (config / "settings.json").stat().st_mode & 0o777 == 0o600
+    if os.name != "nt":  # Windows 没有 Unix 权限位，那边 os.fchmod 也不存在（settings._write 跳过它）
+        assert (config / "settings.json").stat().st_mode & 0o777 == 0o600
     client.put("/settings/agent", json={"model": "demo", "reasoningEffort": "medium"})
     body = client.get("/settings/model").json()
     assert body["profiles"][0]["apiKey"] == {"configured": True, "hint": "…1234"}

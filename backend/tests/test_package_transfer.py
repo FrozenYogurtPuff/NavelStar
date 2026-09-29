@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from backend.app import create_app
 from backend.history import create_version, list_versions
 from backend.projection import project
-from backend.storage import PackageError, load_work, seed_package
+from backend.storage import PackageError, closed_after, load_work, seed_package
 
 
 def _create_wal_only_row(database: Path) -> sqlite3.Connection:
@@ -84,7 +84,7 @@ def test_export_uses_sqlite_snapshot_and_preserves_package_assets(tmp_path: Path
         work_path = tmp_path / "exported-work.sqlite3"
         work_path.write_bytes(archive.read("work.sqlite3"))
 
-    with sqlite3.connect(work_path) as connection:
+    with closed_after(sqlite3.connect(work_path)) as connection:
         assert connection.execute("SELECT value FROM export_probe").fetchone() == ("wal-only",)
 
 
@@ -116,7 +116,7 @@ def test_export_preserves_uncheckpointed_history_index_wal_row(tmp_path: Path) -
         exported_index = tmp_path / "exported-index.sqlite3"
         exported_index.write_bytes(archive.read("history/index.sqlite3"))
 
-    with sqlite3.connect(exported_index) as connection:
+    with closed_after(sqlite3.connect(exported_index)) as connection:
         assert connection.execute("SELECT value FROM export_probe").fetchone() == ("wal-only",)
 
 
@@ -161,7 +161,7 @@ def _history_ids(package: Path) -> set[str]:
 
 
 def _backup_history_rows(backup: Path) -> list[dict[str, str]]:
-    with sqlite3.connect(backup / "history" / "index.sqlite3") as connection:
+    with closed_after(sqlite3.connect(backup / "history" / "index.sqlite3")) as connection:
         return [
             {
                 "id": row[0],
@@ -182,10 +182,10 @@ def test_http_import_keeps_old_package_history_in_backup_and_uses_new_history(
     target = tmp_path / "target.navelstar"
     seed_package(source)
     seed_package(target)
-    with sqlite3.connect(source / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(source / "work.sqlite3")) as connection:
         connection.execute("UPDATE work SET title = '导入的新书' WHERE id = 1")
         connection.commit()
-    with sqlite3.connect(target / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(target / "work.sqlite3")) as connection:
         connection.execute("UPDATE work SET title = '作者的旧书' WHERE id = 1")
         connection.commit()
     create_version(source, label="新包历史")
@@ -213,9 +213,9 @@ def test_http_import_keeps_old_package_history_in_backup_and_uses_new_history(
         r"target\.navelstar_backup-\d{8}-\d{6}(-\d+)?", backup.name
     )
     assert backup.suffix != ".navelstar"
-    with sqlite3.connect(target / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(target / "work.sqlite3")) as connection:
         assert connection.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "导入的新书"
-    with sqlite3.connect(backup / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(backup / "work.sqlite3")) as connection:
         assert connection.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "作者的旧书"
     backup_rows = _backup_history_rows(backup)
     assert len(backup_rows) == 4
@@ -276,7 +276,7 @@ def test_import_rolls_back_when_installing_imported_assets_fails(
     target = tmp_path / "target.navelstar"
     seed_package(source)
     seed_package(target)
-    with sqlite3.connect(target / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(target / "work.sqlite3")) as connection:
         connection.execute("UPDATE work SET title = '旧包' WHERE id = 1")
         connection.commit()
     (target / "settings.json").write_bytes(b"old-settings")
@@ -300,7 +300,7 @@ def test_import_rolls_back_when_installing_imported_assets_fails(
     with pytest.raises(PackageError, match="导入产物覆盖失败"):
         import_package(target, payload)
 
-    with sqlite3.connect(target / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(target / "work.sqlite3")) as connection:
         assert connection.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "旧包"
     assert (target / "settings.json").read_bytes() == b"old-settings"
     assert (target / "derived" / "old-cache").read_text(encoding="utf-8") == "old"
@@ -355,7 +355,7 @@ def test_invalid_import_does_not_move_package_or_create_backup(
         "SELECT title FROM work WHERE id=1"
     ).fetchone()[0]
     original_history = _history_ids(package)
-    with sqlite3.connect(package / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(package / "work.sqlite3")) as connection:
         original_chapters = connection.execute("SELECT count(*) FROM chapter").fetchone()[0]
     artifact = tmp_path / artifact_name
     artifact_builder(package, artifact)
@@ -365,7 +365,7 @@ def test_invalid_import_does_not_move_package_or_create_backup(
     with pytest.raises(PackageError):
         import_package(package, artifact.read_bytes())
     assert package.is_dir()
-    with sqlite3.connect(package / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(package / "work.sqlite3")) as connection:
         assert connection.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == original_title
         assert connection.execute("SELECT count(*) FROM chapter").fetchone()[0] == original_chapters
     assert len(_backup_dirs(tmp_path, package.name)) == 0
@@ -387,18 +387,18 @@ def test_import_records_before_import_before_validating_and_replaces_assets(
     target = tmp_path / "target.navelstar"
     seed_package(source)
     seed_package(target)
-    with sqlite3.connect(source / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(source / "work.sqlite3")) as connection:
         connection.execute("CREATE TABLE import_probe (value TEXT NOT NULL)")
         connection.execute("INSERT INTO import_probe(value) VALUES ('from-source')")
         connection.commit()
-    with sqlite3.connect(source / "collab.sqlite3") as connection:
+    with closed_after(sqlite3.connect(source / "collab.sqlite3")) as connection:
         connection.execute("CREATE TABLE import_collab_probe (value TEXT NOT NULL)")
         connection.execute("INSERT INTO import_collab_probe(value) VALUES ('from-source')")
         connection.commit()
     history = source / "history"
     history.mkdir(exist_ok=True)
     for filename in ("index.sqlite3", "manual.sqlite3"):
-        with sqlite3.connect(history / filename) as connection:
+        with closed_after(sqlite3.connect(history / filename)) as connection:
             connection.execute("CREATE TABLE import_history_probe (value TEXT NOT NULL)")
             connection.execute("INSERT INTO import_history_probe(value) VALUES ('from-source')")
             connection.commit()
@@ -411,7 +411,7 @@ def test_import_records_before_import_before_validating_and_replaces_assets(
         events.append("before")
         assert Path(package) == target
         assert (target / "work.sqlite3").is_file()
-        with sqlite3.connect(target / "work.sqlite3") as connection, pytest.raises(
+        with closed_after(sqlite3.connect(target / "work.sqlite3")) as connection, pytest.raises(
             sqlite3.OperationalError, match="no such table"
         ):
             connection.execute("SELECT value FROM import_probe").fetchone()
@@ -424,12 +424,12 @@ def test_import_records_before_import_before_validating_and_replaces_assets(
     assert result == {"imported": True}
     assert events == ["before", "observed"]
     assert not (target / "derived").exists()
-    with sqlite3.connect(target / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(target / "work.sqlite3")) as connection:
         assert connection.execute("SELECT value FROM import_probe").fetchone() == ("from-source",)
-    with sqlite3.connect(target / "collab.sqlite3") as connection:
+    with closed_after(sqlite3.connect(target / "collab.sqlite3")) as connection:
         assert connection.execute("SELECT value FROM import_collab_probe").fetchone() == ("from-source",)
     for filename in ("index.sqlite3", "manual.sqlite3"):
-        with sqlite3.connect(target / "history" / filename) as connection:
+        with closed_after(sqlite3.connect(target / "history" / filename)) as connection:
             assert connection.execute("SELECT value FROM import_history_probe").fetchone() == ("from-source",)
 
 
@@ -454,7 +454,7 @@ def test_import_clears_dangling_card_existence_bounds(tmp_path: Path) -> None:
     target = tmp_path / "target.navelstar"
     seed_package(source)
     seed_package(target)
-    with sqlite3.connect(source / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(source / "work.sqlite3")) as connection:
         connection.execute(
             "UPDATE concept SET exists_from=NULL, exists_until='deleted-point' WHERE id='k5'"
         )
@@ -475,7 +475,7 @@ def test_import_clears_dangling_relation_existence_bounds(tmp_path: Path) -> Non
     target = tmp_path / "target.navelstar"
     seed_package(source)
     seed_package(target)
-    with sqlite3.connect(source / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(source / "work.sqlite3")) as connection:
         connection.execute(
             "UPDATE relation SET exists_from=NULL, exists_until='deleted-point' WHERE id='rel1'"
         )
@@ -496,7 +496,7 @@ def test_import_clears_dangling_concept_exists_from(tmp_path: Path) -> None:
     target = tmp_path / "target.navelstar"
     seed_package(source)
     seed_package(target)
-    with sqlite3.connect(source / "work.sqlite3") as connection:
+    with closed_after(sqlite3.connect(source / "work.sqlite3")) as connection:
         connection.execute("UPDATE concept SET exists_from='deleted-point' WHERE id='k1'")
         connection.commit()
     payload = _export_bytes(source)
