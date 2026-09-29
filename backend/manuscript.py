@@ -17,7 +17,13 @@ from .plan import (
     _validate_id,
     _write_package,
 )
-from .storage import NotFoundError, PackageError, normalize_chapter_title, open_package
+from .storage import (
+    NotFoundError,
+    PackageError,
+    closed_after,
+    normalize_chapter_title,
+    open_package,
+)
 
 _ULID = re.compile(r"^[0-9A-HJKMNP-TV-Z]{26}$")
 _DEFAULT_COLOR = "#64748b"
@@ -208,7 +214,7 @@ def delete_chapter(
     if payload is not None:
         from .collab import _connect
 
-        with _connect(package_path) as collab_conn:
+        with closed_after(_connect(package_path)) as collab_conn:
             result["tombstoneId"] = save(
                 collab_conn,
                 kind="chapterRemove",
@@ -541,7 +547,7 @@ def delete_beat(
     if payload is not None:
         from .collab import _connect
 
-        with _connect(package_path) as collab_conn:
+        with closed_after(_connect(package_path)) as collab_conn:
             result["tombstoneId"] = save(
                 collab_conn,
                 kind="beatRemove",

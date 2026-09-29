@@ -8,6 +8,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from .storage import closed_after
+
 
 class InvalidCollaborationHistoryError(Exception):
     """Stored collaboration messages cannot be decoded by this build."""
@@ -130,7 +132,7 @@ def _segments_projections(segments: list[dict[str, Any]]) -> tuple[list[dict[str
 
 
 def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
-    with _connect(package) as conn:
+    with closed_after(_connect(package)) as conn:
         rows = conn.execute("""
             SELECT t.id, t.focus_json, t.created_at, t.updated_at,
                    COUNT(r.id) AS round_count,
@@ -148,7 +150,7 @@ def list_thread_summaries(package: str | Path) -> list[dict[str, Any]]:
 
 def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
     """Return the UI projection of one collaboration thread."""
-    with _connect(package) as conn:
+    with closed_after(_connect(package)) as conn:
         thread = conn.execute(
             "SELECT id, focus_json FROM thread WHERE id=?", (thread_id,)
         ).fetchone()
@@ -300,7 +302,7 @@ def _restore_user_prompt(messages: list[Any], user_message: str) -> list[Any]:
 
 def load_history(package: str | Path, thread_id: str) -> list[Any]:
     from pydantic_ai.messages import ModelMessagesTypeAdapter
-    with _connect(package) as conn:
+    with closed_after(_connect(package)) as conn:
         rows = conn.execute(
             "SELECT user_message, messages_json FROM round WHERE thread_id=? ORDER BY created_at, rowid",
             (thread_id,),
@@ -325,7 +327,7 @@ def save_round(
     from pydantic_ai.messages import ModelMessagesTypeAdapter
     message_json = ModelMessagesTypeAdapter.dump_json(messages, ensure_ascii=False).decode()
     now = _now()
-    with _connect(package) as conn:
+    with closed_after(_connect(package)) as conn:
         focus_json = json.dumps(focus, ensure_ascii=False, sort_keys=True)
         conn.execute(
             "INSERT INTO thread(id,focus_json,created_at,updated_at) VALUES(?,?,?,?) "

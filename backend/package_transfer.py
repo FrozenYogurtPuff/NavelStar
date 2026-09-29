@@ -20,7 +20,7 @@ from shutil import copyfileobj
 from typing import Any
 
 from .history import before_import
-from .storage import PackageError, package_db_path
+from .storage import PackageError, closed_after, package_db_path
 
 _SQLITE_ASSETS = ("work.sqlite3", "collab.sqlite3", "history/index.sqlite3")
 
@@ -75,7 +75,7 @@ def _validate_import_staging(staging: Path) -> None:
     if not work.is_file():
         raise PackageError("导入产物缺少 work.sqlite3")
     try:
-        with sqlite3.connect(work) as connection:
+        with closed_after(sqlite3.connect(work)) as connection:
             valid = connection.execute("PRAGMA integrity_check").fetchone()
     except sqlite3.Error as exc:
         raise PackageError("导入产物中的 work.sqlite3 无法打开") from exc
@@ -85,7 +85,7 @@ def _validate_import_staging(staging: Path) -> None:
         candidate = staging / relative
         if candidate.is_file():
             try:
-                with sqlite3.connect(candidate) as connection:
+                with closed_after(sqlite3.connect(candidate)) as connection:
                     valid = connection.execute("PRAGMA integrity_check").fetchone()
             except sqlite3.Error as exc:
                 raise PackageError(f"导入产物中的 {relative} 无法打开") from exc
@@ -120,7 +120,7 @@ def _repair_dangling_card_existence_bounds(staging: Path) -> int:
     """
     work = staging / "work.sqlite3"
     repaired = 0
-    with sqlite3.connect(work) as connection:
+    with closed_after(sqlite3.connect(work)) as connection:
         for table in ("concept", "relation"):
             for column in ("exists_from", "exists_until"):
                 cursor = connection.execute(

@@ -12,7 +12,7 @@ from typing import Any, Literal
 from .aggregate import aggregate_assembler, cascade_registry
 from .manuscript import DuplicateIdError
 from .projection import standing_at
-from .storage import NotFoundError, PackageError, load_work, open_package
+from .storage import NotFoundError, PackageError, closed_after, load_work, open_package
 
 CardKind = Literal["concept", "relation"]
 
@@ -352,7 +352,7 @@ def delete_card(
         if tombstone_payload is not None:
             from .collab import _connect
             from .tombstone import save
-            with _connect(package_path) as collab_conn:
+            with closed_after(_connect(package_path)) as collab_conn:
                 tombstone_id = save(collab_conn, kind="relationRemove", target_id=card_id, payload=tombstone_payload)
                 collab_conn.commit()
     result = {"revision": revision, "deleted": [card_id, *related]}
