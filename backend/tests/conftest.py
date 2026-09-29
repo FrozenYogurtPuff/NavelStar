@@ -79,6 +79,7 @@ def _coverage_gate_state(session: pytest.Session) -> tuple[bool, str]:
 def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Make even tests that forget their own settings override harmless."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))  # Windows 上 Path.home() 看的是它，不看 HOME
     # 运行文件夹：设置和作品的默认都在它下面的 data/。不指到临时目录，一条忘了设 NAVELSTAR_CONFIG_HOME
     # 的测试就会写进仓库的 data/settings.json（作者真实的密钥），收场时由设置守卫喊出来。
     monkeypatch.setenv("NAVELSTAR_HOME", str(tmp_path / "navelstar-home"))

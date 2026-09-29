@@ -948,7 +948,7 @@ def test_dispatch_injects_its_real_round_id_into_propose_tools(seeded: Path, mon
 
 def test_derived_proposal_contract_names_the_agui_channel() -> None:
     contract = json.loads(
-        (Path(__file__).parents[2] / "contracts" / "agent-derived-proposal.json").read_text()
+        (Path(__file__).parents[2] / "contracts" / "agent-derived-proposal.json").read_text(encoding="utf-8")
     )
     assert contract["request"] == {
         "path": "/agent/chat",
@@ -2140,7 +2140,7 @@ def test_t7_card_add_proposal_keeps_free_type_and_initial_fields(seeded: Path) -
 
 
 def _proposal_payload_contract() -> dict[str, Any]:
-    return json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text())
+    return json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))
 
 
 def _all_proposal_items(
@@ -2160,7 +2160,7 @@ def test_proposal_payload_contract_matches_all_backend_kinds(
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
     assert len(contract["kinds"]) == 40
     assert set(contract["kinds"]) == set(items)
-    application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text())
+    application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8"))
     application_proposals = {
         value["proposalKind"]
         for value in application_contract["kinds"].values()
@@ -2923,9 +2923,9 @@ def test_offer_directions_is_persisted_in_round_tool_calls_without_change_item(
 
 
 def test_agent_tools_contract_names_offer_directions() -> None:
-    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text(encoding="utf-8"))
     assert contract["offer_directions"] == ["directions"]
-    directions_contract = json.loads((Path(__file__).parents[2] / "contracts/agent-directions.json").read_text())
+    directions_contract = json.loads((Path(__file__).parents[2] / "contracts/agent-directions.json").read_text(encoding="utf-8"))
     assert directions_contract["arguments"]["directions"] == [{"id": "string", "title": "string", "note": "string"}]
     assert directions_contract["rules"] == [
         "directions must contain 2 or 3 entries",
@@ -3083,7 +3083,7 @@ async def test_every_read_tool_pairs_sample_ids_with_names(
 
 
 def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, monkeypatch) -> None:
-    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text(encoding="utf-8"))
     agent_module._agent = None
     registered = agent_module._get_agent()._function_toolset.tools
     observed = {
@@ -3094,7 +3094,7 @@ def test_agent_tool_parameter_contract_comes_from_model_schema(seeded: Path, mon
 
 
 def test_recorded_propose_arguments_are_json_and_match_contract(seeded: Path) -> None:
-    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text(encoding="utf-8"))
     propose_contract = {name: parameters for name, parameters in contract.items()
                         if name.startswith("propose_")}
     cases = {name: case for name, case in _registered_tool_calls().items()
@@ -3119,7 +3119,7 @@ def test_recorded_propose_arguments_are_json_and_match_contract(seeded: Path) ->
 
 
 def test_recorded_structure_tool_call_survives_save_round(seeded: Path) -> None:
-    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text(encoding="utf-8"))
     function, arguments = _registered_tool_calls()["propose_time_point"]
     deps = agent_module.AgentDeps(
         work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
@@ -3143,7 +3143,7 @@ def test_recorded_structure_tool_call_survives_save_round(seeded: Path) -> None:
 
 
 def test_agent_tool_parameter_contract_catches_m4b_args_drift(seeded: Path) -> None:
-    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text())
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "agent-tools.json").read_text(encoding="utf-8"))
     cases = {"read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "p1"}),
              "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"})}
     for name, (function, arguments) in cases.items():

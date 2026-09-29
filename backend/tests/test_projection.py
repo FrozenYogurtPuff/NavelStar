@@ -7,7 +7,7 @@ from typing import Any
 from backend.projection import point_rank, point_ranks, project, version_at
 
 ROOT = Path(__file__).resolve().parents[2]
-GOLDEN = json.loads((ROOT / "contracts/projection-golden.json").read_text())
+GOLDEN = json.loads((ROOT / "contracts/projection-golden.json").read_text(encoding="utf-8"))
 
 
 def _work() -> dict[str, Any]:

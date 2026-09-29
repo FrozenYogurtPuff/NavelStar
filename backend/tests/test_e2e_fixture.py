@@ -85,7 +85,7 @@ def test_e2e_fixture_registers_cards_without_the_composition_root(seeded: Path) 
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(paths)}
     finished = subprocess.run(
         [sys.executable, "-c", CHILD, str(seeded)],
-        cwd=REPO_ROOT, env=environment, capture_output=True, text=True, check=False,
+        cwd=REPO_ROOT, env=environment, capture_output=True, text=True, check=False, encoding="utf-8",
     )
     assert finished.returncode == 0, finished.stderr
     loaded = json.loads(finished.stdout)
@@ -135,7 +135,7 @@ def test_t7_merged_tools_keep_their_registered_change_kinds(seed: dict[str, Any]
     assert by_tool["propose_time_point"] == {
         "time.point.add", "time.point.move", "time.point.rename", "time.point.remove",
     }
-    source = (Path(__file__).parents[2] / "frontend/src/changeList.ts").read_text()
+    source = (Path(__file__).parents[2] / "frontend/src/changeList.ts").read_text(encoding="utf-8")
     registered = set(re.findall(r'"([^"\\]+)"\s*,\n\s*\{\s*shape:', source))
     merged = by_tool["propose_material"] | by_tool["propose_relation"] | by_tool["propose_time_point"]
     assert merged <= registered

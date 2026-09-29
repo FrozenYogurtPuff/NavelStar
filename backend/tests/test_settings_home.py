@@ -7,7 +7,6 @@
 from __future__ import annotations
 
 import os
-import pwd
 from pathlib import Path
 
 import pytest
@@ -18,7 +17,12 @@ from backend.settings import app_root, user_settings_path, works_root
 from backend.storage import seed_package
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
+if os.name == "nt":
+    REAL_HOME = Path(os.environ["USERPROFILE"])  # 收集时 conftest 还没把它指到临时目录
+else:
+    import pwd
+
+    REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)
 
 
 def _outside_home(path: Path) -> bool:

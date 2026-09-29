@@ -86,7 +86,7 @@ def test_history_source_models_share_one_runtime_type() -> None:
 def test_history_source_check_is_derived_from_runtime_sources() -> None:
     history = importlib.import_module("backend.history")
     assert history.__file__ is not None
-    source = Path(history.__file__).read_text()
+    source = Path(history.__file__).read_text(encoding="utf-8")
     assert "_source_check_sql" in source
     assert "_create_version_table" in source
 
@@ -300,7 +300,7 @@ def test_restore_preserves_collab_and_history_and_clears_derived(tmp_path: Path)
         conn.execute("CREATE TABLE events (id INTEGER)")
         conn.execute("INSERT INTO events VALUES (1)")
         conn.commit()
-    (path / "derived" / "cache").write_text("x")
+    (path / "derived" / "cache").write_text("x", encoding="utf-8")
     version = create_version(path, label="保留边界")
     restore_version(path, version["id"])
     with sqlite3.connect(collab) as conn:

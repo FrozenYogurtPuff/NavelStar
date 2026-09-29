@@ -8,7 +8,7 @@ import pytest
 
 from backend.change_transform import TransformSkip, transform
 
-CASES = json.loads((Path(__file__).parents[2] / "contracts" / "change-transform-cases.json").read_text())[
+CASES = json.loads((Path(__file__).parents[2] / "contracts" / "change-transform-cases.json").read_text(encoding="utf-8"))[
     "cases"
 ]
 

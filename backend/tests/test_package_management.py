@@ -41,7 +41,7 @@ def test_create_and_list_packages_are_root_bounded(tmp_path: Path, monkeypatch) 
     (root / "nested").mkdir()
     (root / "nested" / "deep.navelstar").mkdir()
     (root / "plain").mkdir()
-    (root / "x.navelstar").write_text("not a package")
+    (root / "x.navelstar").write_text("not a package", encoding="utf-8")
     listed = client.get("/packages", params={"path": "/etc"}).json()
     assert listed["packages"] == ["巡夜录.navelstar"]
     assert listed["current"] is None
@@ -234,7 +234,7 @@ def test_select_changes_default_and_does_not_create_missing(tmp_path: Path, monk
     create_package(second, {**sample_seed(), "title": "第二部"})
     client = client_for(root, monkeypatch)
     assert client.post("/packages/select", json={"name": "two.navelstar"}).json() == {"name": "two.navelstar", "generation": 1}
-    saved = json.loads((tmp_path / "config" / "settings.json").read_text())
+    saved = json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))
     assert saved["lastPackage"] == "two.navelstar"
     assert client.get("/work").json()["title"] == "第二部"
     before = sorted(p.name for p in root.iterdir())
@@ -259,7 +259,7 @@ def test_startup_rejects_existing_package_outside_works_root(tmp_path: Path, mon
     monkeypatch.delenv("NAVELSTAR_WORKS_HOME", raising=False)
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "settings.json").write_text(
-        json.dumps({"version": 3, "worksRoot": str(root), "lastPackage": "../outside.navelstar"}),
+        json.dumps({"version": 3, "worksRoot": str(root), "lastPackage": "../outside.navelstar"}), encoding="utf-8",
     )
     assert startup_package() is None
 
@@ -272,11 +272,11 @@ def test_startup_uses_last_package_only_when_it_is_a_real_root_package(tmp_path:
     monkeypatch.delenv("NAVELSTAR_WORKS_HOME", raising=False)
     (tmp_path / "config").mkdir()
     (tmp_path / "config" / "settings.json").write_text(
-        json.dumps({"version": 3, "worksRoot": str(root), "lastPackage": "one.navelstar"}),
+        json.dumps({"version": 3, "worksRoot": str(root), "lastPackage": "one.navelstar"}), encoding="utf-8",
     )
     assert startup_package() == package
     (tmp_path / "config" / "settings.json").write_text(
-        json.dumps({"version": 3, "worksRoot": str(root), "lastPackage": "missing.navelstar"}),
+        json.dumps({"version": 3, "worksRoot": str(root), "lastPackage": "missing.navelstar"}), encoding="utf-8",
     )
     assert startup_package() is None
     assert sorted(p.name for p in root.iterdir()) == ["one.navelstar"]
@@ -349,12 +349,12 @@ def test_works_root_routes_preserve_original_text_and_clear_without_mkdir(tmp_pa
     assert body["source"] == "settings"
     assert body["exists"] is False
     assert not Path(raw).expanduser().exists()
-    saved = json.loads((tmp_path / "config" / "settings.json").read_text())
+    saved = json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))
     assert saved["worksRoot"] == raw
     cleared = client.put("/settings/works-root", json={"worksRoot": "  "})
     assert cleared.status_code == 200
     assert cleared.json()["source"] == "default"
-    assert "worksRoot" not in json.loads((tmp_path / "config" / "settings.json").read_text())
+    assert "worksRoot" not in json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))
 
 
 def test_works_root_rejects_relative_path_without_side_effect(tmp_path: Path, monkeypatch) -> None:
@@ -377,7 +377,7 @@ def test_works_root_env_overrides_saved_setting_and_put_still_persists(tmp_path:
     assert body["effective"] == str(env_root.resolve())
     assert body["source"] == "env"
     assert body["exists"] is False
-    assert json.loads((tmp_path / "config" / "settings.json").read_text())["worksRoot"] == str(settings_root)
+    assert json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))["worksRoot"] == str(settings_root)
 
 
 def test_works_root_generation_header_is_not_exempt(tmp_path: Path, monkeypatch) -> None:

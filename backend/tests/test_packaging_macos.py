@@ -9,13 +9,20 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 MACOS = ROOT / "packaging" / "macos"
 COMMAND = MACOS / "NavelStar.command"
 
+# 这三条要 bash 和可执行位：Windows 上没有，Mac 包也不在 Windows 上跑（自动打包的 Mac 冒烟会真跑一遍 .command）。
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="Mac 启动器要 bash 和可执行位")
 
+
+@posix_only
 def test_the_command_is_valid_bash_and_executable() -> None:
     subprocess.run(["bash", "-n", str(COMMAND)], check=True)
     assert COMMAND.stat().st_mode & stat.S_IXUSR
@@ -23,6 +30,7 @@ def test_the_command_is_valid_bash_and_executable() -> None:
     assert b"\r" not in COMMAND.read_bytes()
 
 
+@posix_only
 def test_the_command_clears_quarantine_first_then_execs_the_bundled_python(tmp_path: Path) -> None:
     run_dir = tmp_path / "NavelStar"
     (run_dir / "runtime" / "python" / "bin").mkdir(parents=True)
@@ -46,13 +54,14 @@ def test_the_command_clears_quarantine_first_then_execs_the_bundled_python(tmp_p
     ]
 
 
+@posix_only
 def test_a_missing_bundled_python_is_explained_instead_of_flashing_away(tmp_path: Path) -> None:
     run_dir = tmp_path / "NavelStar"
     run_dir.mkdir()
     shutil.copy2(COMMAND, run_dir / "NavelStar.command")
     finished = subprocess.run(
         ["bash", str(run_dir / "NavelStar.command")], input="\n", capture_output=True, text=True, timeout=30,
-        check=False,
+        check=False, encoding="utf-8",
     )
     assert finished.returncode == 1
     assert "找不到" in finished.stdout and "解压" in finished.stdout
