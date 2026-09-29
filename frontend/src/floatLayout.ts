@@ -1,8 +1,9 @@
 import { useSyncExternalStore } from "react";
+import { isCardKind, sameRef, type CardRef } from "./cardRef";
 import { ulid } from "./ids";
 
 /**
- * 正文界面的浮窗——**这一版只有外壳**（作者 2026-09-29，三段话，后一段覆盖前一段）：
+ * 正文界面的浮窗。外壳照作者 2026-09-29 那三段话（后一段覆盖前一段）；~~这一版只有外壳~~——标签页里现在放卡片（见下）：
  *
  * 1.「在正文界面再加一个浮窗功能，平时默认不打开……点击时弹出一个悬浮的小窗，可以随意拖拽，窗口左上有最小化按钮……有记忆，再次点开
  *    仍然在上次显示位置。小窗右下角有一个 slider 负责 transparency……具体小窗显示什么这一版先不做，你先把外壳搭出来。」
@@ -12,6 +13,9 @@ import { ulid } from "./ids";
  *
  * 这个文件是**不碰 DOM 的那一半**：几何（夹进可视区域、拖、缩放）、对窗口 / 标签页的每一种改法、localStorage 读写。界面在
  * `variants/FloatWindows.tsx`。拆开是为了每一条规则都能单独喂数字测，不必先搭一个浏览器。
+ *
+ * 标签页里放的是**一张卡**（`FloatTab.card`，设计 `docs/float-cards-design.md` §8）：哪一类的哪一条，卡本身怎么读、怎么画在
+ * `cardTemplates.ts` / `variants/FloatCard.tsx`。这里只记「这个标签页开着哪张卡」。
  *
  * ## 为什么落在 localStorage，而且只落在这里
  *
@@ -56,12 +60,27 @@ export const FLOAT_DETACH_DISTANCE = 24;
 export const FLOAT_DRAG_THRESHOLD = 4;
 
 /**
- * 标签页的名字。这一版每个标签页里什么都没有，所以名字就是占位的「新标签页」——**多个也都叫这个**，不编假内容（CONTROL）。
+ * 空白标签页（还没开卡）的名字。**多个也都叫这个**，不编假内容（CONTROL）。开了卡之后标签名是卡的标题（`FloatWindows` 现取）。
  */
 export const NEW_TAB_TITLE = "新标签页";
 
-/** localStorage 里那一格。带前缀、带版本号：格式改了就换一个号，旧那一份读不出来当没记过，不去猜它。 */
-export const FLOAT_LAYOUT_KEY = "navelstar.floatWindows.v1";
+/**
+ * localStorage 里那一格，**按书分开**：`navelstar.floatWindows.v2:<包名>`（设计 §8）。书在书架上按包名认（`packages/library.ts` 的
+ * `samePackage`），`Work` 自己没有 id，只有 `packageName`。每本书各一份布局：换过去就是那本书的窗口，不会出现「上一本书的卡」。
+ *
+ * 带前缀、带版本号：格式改了就换一个号。
+ */
+export const FLOAT_LAYOUT_KEY_PREFIX = "navelstar.floatWindows.v2:";
+
+export function floatLayoutKey(packageName: string): string {
+  return `${FLOAT_LAYOUT_KEY_PREFIX}${packageName}`;
+}
+
+/**
+ * 上一版（外壳那一单）的那一格：全应用一份、不分书、标签页里没有卡。第一次读 v2 时迁给**当时开着的这本书**（位置、大小、透明度、
+ * 标签页顺序都留着，标签页全是空白的），然后删掉——只迁一次，不会再迁给第二本书。
+ */
+export const FLOAT_LAYOUT_V1_KEY = "navelstar.floatWindows.v1";
 
 export type Viewport = { readonly width: number; readonly height: number };
 
@@ -72,7 +91,14 @@ export type Rect = {
   readonly height: number;
 };
 
-export type FloatTab = { readonly id: string; readonly title: string };
+/**
+ * 一个标签页。
+ *
+ * - `card`：开着哪张卡；`null` = 空白标签页。
+ * - `title`：**最后一次看到的名字**。卡还在时标签名永远现取（改了名标签跟着变），卡没了才拿它来说「原来是哪一张」
+ *   （`FloatWindows` 每次画完把现取的名字同步回来，`syncTabTitles`）。空白标签页是 `NEW_TAB_TITLE`。
+ */
+export type FloatTab = { readonly id: string; readonly card: CardRef | null; readonly title: string };
 
 export type FloatWindow = Rect & {
   readonly id: string;
@@ -199,7 +225,7 @@ export type IdSource = () => string;
 const defaultIds: IdSource = () => ulid();
 
 function newTab(ids: IdSource): FloatTab {
-  return { id: ids(), title: NEW_TAB_TITLE };
+  return { id: ids(), card: null, title: NEW_TAB_TITLE };
 }
 
 function mapWindow(
@@ -384,12 +410,56 @@ export function activeTabOf(win: FloatWindow): FloatTab {
   return win.tabs.find((tab) => tab.id === win.activeTabId) ?? win.tabs[0];
 }
 
+/**
+ * 在这个标签页里打开一张卡（`card` 是 `null` 就是换回空白标签页）。**换掉这一页**，不多开一个（设计 §4：点一下 = 在当前标签页
+ * 打开，同浏览器点链接）。`title` 是这一刻卡的名字，记下来给「卡没了」那时候用。已经是这张卡、名字也一样就原样返回。
+ */
+export function openCardInTab(
+  layout: FloatLayout,
+  windowId: string,
+  tabId: string,
+  card: CardRef | null,
+  title: string,
+): FloatLayout {
+  return mapWindow(layout, windowId, (win) => {
+    const index = win.tabs.findIndex((tab) => tab.id === tabId);
+    if (index < 0) return win;
+    const tab = win.tabs[index];
+    if (sameRef(tab.card, card) && tab.title === title) return win;
+    const tabs = [...win.tabs];
+    tabs[index] = { ...tab, card, title };
+    return { ...win, tabs };
+  });
+}
+
+/**
+ * 把每个开着卡的标签页记下的名字对上卡此刻的名字（`titleOf` 交回 `undefined` = 卡不在了，那一页的名字**不动**——它就是「原来
+ * 是哪一张」）。一个都没变就原样返回，不白写一次 localStorage。
+ */
+export function syncTabTitles(layout: FloatLayout, titleOf: (card: CardRef) => string | undefined): FloatLayout {
+  let touched = false;
+  const windows = layout.windows.map((win) => {
+    let changed = false;
+    const tabs = win.tabs.map((tab) => {
+      if (tab.card === null) return tab;
+      const title = titleOf(tab.card);
+      if (title === undefined || title === tab.title) return tab;
+      changed = true;
+      return { ...tab, title };
+    });
+    if (!changed) return win;
+    touched = true;
+    return { ...win, tabs };
+  });
+  return touched ? { windows } : layout;
+}
+
 /* ———————————————————————————— 记忆（localStorage） ———————————————————————————— */
 
-type Stored = { v: 1; windows: FloatWindow[] };
+type Stored = { v: 2; windows: FloatWindow[] };
 
 function serialize(layout: FloatLayout): string {
-  const stored: Stored = { v: 1, windows: [...layout.windows] };
+  const stored: Stored = { v: 2, windows: [...layout.windows] };
   return JSON.stringify(stored);
 }
 
@@ -397,18 +467,22 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
+/** 标签页上记的那张卡。认不出来（类名不在十一类里、id 不是串）当空白标签页，不去猜——标签页本身留着。 */
+function parseCard(raw: unknown): CardRef | null {
+  if (typeof raw !== "object" || raw === null) return null;
+  const { kind, id } = raw as Record<string, unknown>;
+  if (!isCardKind(kind) || typeof id !== "string" || id === "") return null;
+  return { kind, id };
+}
+
 /**
- * 读回来的那一份**逐项过筛**（同 `appearance.ts` 的 `sanitize`）：那串字可能是上一版程序写的、人手改的、写到一半断掉的。
- * 认不出来的窗口整个丢掉，不去猜；认得出来的：
- *
- * - **一律先最小化**（作者第 1 段「平时默认不打开」：进页面时正文上不冒出窗口；从列表点开，就在上次的位置、上次的大小）；
- * - 位置大小先夹进**这一刻**的可视区域（上次可能是在更大的屏幕上开的）；
- * - 标签页、当前是哪一个、透明度、上下层顺序照记下的。
+ * 逐项过筛（同 `appearance.ts` 的 `sanitize`）：那串字可能是上一版程序写的、人手改的、写到一半断掉的。认不出来的窗口整个丢掉，不去猜。
+ * **只过筛，不夹、不改开合**——v1 迁移要原样搬过去（位置在这一刻的可视区域外也照搬，读出来的那一刻再夹）。
  */
-export function parseStoredLayout(raw: unknown, viewport: Viewport): FloatLayout {
-  if (typeof raw !== "object" || raw === null) return EMPTY_FLOAT_LAYOUT;
+function sanitizeWindows(raw: unknown): FloatWindow[] {
+  if (typeof raw !== "object" || raw === null) return [];
   const list = (raw as { windows?: unknown }).windows;
-  if (!Array.isArray(list)) return EMPTY_FLOAT_LAYOUT;
+  if (!Array.isArray(list)) return [];
   const seen = new Set<string>();
   const windows: FloatWindow[] = [];
   for (const item of list) {
@@ -419,10 +493,10 @@ export function parseStoredLayout(raw: unknown, viewport: Viewport): FloatLayout
     const tabs: FloatTab[] = [];
     for (const tab of value.tabs) {
       if (typeof tab !== "object" || tab === null) continue;
-      const { id, title } = tab as Record<string, unknown>;
+      const { id, title, card } = tab as Record<string, unknown>;
       if (typeof id !== "string" || id === "" || seen.has(id) || typeof title !== "string") continue;
       seen.add(id);
-      tabs.push({ id, title });
+      tabs.push({ id, card: parseCard(card), title });
     }
     if (tabs.length === 0) continue;
     if (![value.left, value.top, value.width, value.height].every(isFiniteNumber)) continue;
@@ -433,21 +507,28 @@ export function parseStoredLayout(raw: unknown, viewport: Viewport): FloatLayout
         : tabs[0].id;
     windows.push({
       id: value.id,
-      ...fitRect(
-        {
-          left: value.left as number,
-          top: value.top as number,
-          width: value.width as number,
-          height: value.height as number,
-        },
-        viewport,
-      ),
+      left: value.left as number,
+      top: value.top as number,
+      width: value.width as number,
+      height: value.height as number,
       tabs,
       activeTabId,
       opacity: clampOpacity(isFiniteNumber(value.opacity) ? value.opacity : 1),
-      minimized: true,
+      minimized: value.minimized === true,
     });
   }
+  return windows;
+}
+
+/**
+ * 读回来的那一份，过筛之后：
+ *
+ * - **一律先最小化**（作者第 1 段「平时默认不打开」：进页面时正文上不冒出窗口；从列表点开，就在上次的位置、上次的大小）；
+ * - 位置大小先夹进**这一刻**的可视区域（上次可能是在更大的屏幕上开的）；
+ * - 标签页（连同各自开着哪张卡）、当前是哪一个、透明度、上下层顺序照记下的。
+ */
+export function parseStoredLayout(raw: unknown, viewport: Viewport): FloatLayout {
+  const windows = sanitizeWindows(raw).map((win) => ({ ...win, ...fitRect(win, viewport), minimized: true }));
   return windows.length === 0 ? EMPTY_FLOAT_LAYOUT : { windows };
 }
 
@@ -456,12 +537,44 @@ function currentViewport(): Viewport {
 }
 
 /**
+ * v1 那一格还在：迁给这本书（它还没有自己那一份的话），然后删掉。**原样搬**窗口（`sanitizeWindows`，不夹不改），标签页全成空白的——
+ * v1 的标签页里本来就什么都没有。写不进去（存满了）就这一次不迁、v1 留着下次再试；v1 是坏的（不是 JSON）就直接删，它什么都认不出来。
+ * 这本书已经有 v2 了，v1 也删：它只该迁一次，留着就会迁给下一本还没有布局的书。
+ */
+function migrateV1(storage: Storage, packageName: string, hasOwn: boolean): string | null {
+  const legacy = storage.getItem(FLOAT_LAYOUT_V1_KEY);
+  if (legacy === null) return null;
+  if (hasOwn) {
+    storage.removeItem(FLOAT_LAYOUT_V1_KEY);
+    return null;
+  }
+  let windows: FloatWindow[];
+  try {
+    windows = sanitizeWindows(JSON.parse(legacy));
+  } catch {
+    storage.removeItem(FLOAT_LAYOUT_V1_KEY);
+    return null;
+  }
+  const moved = serialize({ windows: windows.map((win) => ({ ...win, tabs: win.tabs.map((tab) => ({ ...tab, card: null })) })) });
+  storage.setItem(floatLayoutKey(packageName), moved);
+  storage.removeItem(FLOAT_LAYOUT_V1_KEY);
+  return moved;
+}
+
+/**
  * 读不到（隐私模式、被禁用、取用本身就抛）、内容坏了（不是 JSON、形状不对）：**当什么都没记**，照样能用，不报错——作者没做错
  * 什么，列表里照样有「新建窗口」。
  */
-function readStored(viewport: Viewport): FloatLayout {
+function readStored(packageName: string, viewport: Viewport): FloatLayout {
   try {
-    const raw = window.localStorage.getItem(FLOAT_LAYOUT_KEY);
+    const storage = window.localStorage;
+    const own = storage.getItem(floatLayoutKey(packageName));
+    let raw: string | null = own;
+    try {
+      raw = migrateV1(storage, packageName, own !== null) ?? own;
+    } catch {
+      // 迁不动（写不进去）：这一次照自己那一份读，v1 留着。
+    }
     if (raw === null) return EMPTY_FLOAT_LAYOUT;
     return parseStoredLayout(JSON.parse(raw), viewport);
   } catch {
@@ -469,14 +582,16 @@ function readStored(viewport: Viewport): FloatLayout {
   }
 }
 
-function writeStored(layout: FloatLayout): void {
+function writeStored(packageName: string, layout: FloatLayout): void {
   try {
-    window.localStorage.setItem(FLOAT_LAYOUT_KEY, serialize(layout));
+    window.localStorage.setItem(floatLayoutKey(packageName), serialize(layout));
   } catch {
     // 存不下就这一次不存。屏幕上已经按新的画了，下次打开回到上一次存下的那一份——这比在作者拖窗口时弹一个他帮不上忙的错要好。
   }
 }
 
+/** 这会儿开着哪本书（包名）。浮窗那一层画的时候报上来（`useFloatLayout`）；没报过（`null`）就只在内存里，不落 localStorage。 */
+let book: string | null = null;
 let current: FloatLayout = EMPTY_FLOAT_LAYOUT;
 let loaded = false;
 const listeners = new Set<() => void>();
@@ -484,7 +599,20 @@ const listeners = new Set<() => void>();
 function load(): void {
   if (loaded) return;
   loaded = true;
-  current = readStored(currentViewport());
+  current = book === null ? EMPTY_FLOAT_LAYOUT : readStored(book, currentViewport());
+}
+
+/**
+ * 换到这本书。换了就忘掉内存里那一份，下一次读的时候读这本书自己那一格（同刷新：读回来的一律最小化）。同一本书什么都不做。
+ *
+ * **不通知**：它在 `useFloatLayout` 的取值里被调（那时 React 正在画，通知就是在画的时候改别的组件），换书之后那一次取值本身就会读到
+ * 新那一份。
+ */
+export function bindFloatLayoutBook(packageName: string): void {
+  if (book === packageName) return;
+  book = packageName;
+  loaded = false;
+  current = EMPTY_FLOAT_LAYOUT;
 }
 
 export function getFloatLayout(): FloatLayout {
@@ -498,7 +626,7 @@ export function updateFloatLayout(change: (layout: FloatLayout) => FloatLayout):
   const next = change(current);
   if (next === current) return;
   current = next;
-  writeStored(current);
+  if (book !== null) writeStored(book, current);
   listeners.forEach((listener) => listener());
 }
 
@@ -507,28 +635,110 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
-export function useFloatLayout(): FloatLayout {
-  return useSyncExternalStore(subscribe, getFloatLayout, () => EMPTY_FLOAT_LAYOUT);
+/** 这本书的布局。包名就是书（`session.planWork.packageName`）。 */
+export function useFloatLayout(packageName: string): FloatLayout {
+  return useSyncExternalStore(
+    subscribe,
+    () => {
+      bindFloatLayoutBook(packageName);
+      return getFloatLayout();
+    },
+    () => EMPTY_FLOAT_LAYOUT,
+  );
 }
 
-/** 只给测试：抹回空的，**并且忘掉「已经读过」**，好让下一条用例重新读一次。 */
+/** 只给测试：抹回空的（连同所有书那几格和 v1 那一格），**并且忘掉「已经读过」和开着哪本书**，好让下一条用例从头读一次。 */
 export function resetFloatLayoutStore(): void {
   current = EMPTY_FLOAT_LAYOUT;
   loaded = false;
+  book = null;
   try {
-    window.localStorage.removeItem(FLOAT_LAYOUT_KEY);
+    const storage = window.localStorage;
+    const keys: string[] = [];
+    for (let index = 0; index < storage.length; index += 1) {
+      const key = storage.key(index);
+      if (key !== null && (key === FLOAT_LAYOUT_V1_KEY || key.startsWith(FLOAT_LAYOUT_KEY_PREFIX))) keys.push(key);
+    }
+    keys.forEach((key) => storage.removeItem(key));
   } catch {
     /* 读写不了就算了，`current` 已经回到空的。 */
   }
+  resetFloatHistory();
   listeners.forEach((listener) => listener());
 }
 
 /**
- * 只给测试：忘掉「已经读过」，**但不抹 localStorage**——等于刷新一次页面。判「刷新之后都还在、都是最小化」要它：只看内存里那一份的话，
- * 没存下去也照样对。
+ * 只给测试：忘掉「已经读过」，**但不抹 localStorage**——等于刷新一次页面（开着哪本书也记着：刷新之后还是这本书）。判「刷新之后都还在、
+ * 都是最小化」要它：只看内存里那一份的话，没存下去也照样对。
  */
 export function reloadFloatLayoutStore(): void {
   current = EMPTY_FLOAT_LAYOUT;
   loaded = false;
+  resetFloatHistory();
   listeners.forEach((listener) => listener());
+}
+
+/* ———————————————————————————— 标签页里的后退 ———————————————————————————— */
+
+/** 每个标签页的「←」最多记这么多步（设计 §4）。 */
+export const FLOAT_BACK_LIMIT = 20;
+
+/**
+ * 每个标签页一小摞「←」（设计 §4：跟着链接跳几下能回来，作者不会怕点）。**不存盘**：只在内存里，刷新就没了（同浏览器关了再开），
+ * 所以不进上面那份布局、不写 localStorage。按标签页 id 记：拆到新窗口的标签页 id 不变，那一摞跟着它走。
+ *
+ * 摞里的一格是「那时开着的卡」，`null` = 那时是空白标签页（同浏览器：从新标签页点进去，后退回到新标签页）。
+ */
+let backStacks: ReadonlyMap<string, readonly (CardRef | null)[]> = new Map();
+const backListeners = new Set<() => void>();
+const NO_BACK: readonly (CardRef | null)[] = [];
+
+function setBackStacks(next: ReadonlyMap<string, readonly (CardRef | null)[]>): void {
+  backStacks = next;
+  backListeners.forEach((listener) => listener());
+}
+
+/** 离开 `leaving` 之前记一笔。超过 `FLOAT_BACK_LIMIT` 步，最早那一步丢掉。 */
+export function pushFloatBack(tabId: string, leaving: CardRef | null): void {
+  const stack = [...(backStacks.get(tabId) ?? NO_BACK), leaving].slice(-FLOAT_BACK_LIMIT);
+  const next = new Map(backStacks);
+  next.set(tabId, stack);
+  setBackStacks(next);
+}
+
+/** 退一步：交回上一张（可能是 `null`，空白标签页）；摞是空的交回 `undefined`（「←」那时是灰的）。 */
+export function popFloatBack(tabId: string): CardRef | null | undefined {
+  const stack = backStacks.get(tabId) ?? NO_BACK;
+  if (stack.length === 0) return undefined;
+  const next = new Map(backStacks);
+  next.set(tabId, stack.slice(0, -1));
+  setBackStacks(next);
+  return stack[stack.length - 1];
+}
+
+/** 标签页关了，它那一摞也不要了。 */
+export function forgetFloatBack(tabIds: readonly string[]): void {
+  if (!tabIds.some((id) => backStacks.has(id))) return;
+  const next = new Map(backStacks);
+  tabIds.forEach((id) => next.delete(id));
+  setBackStacks(next);
+}
+
+function resetFloatHistory(): void {
+  if (backStacks.size === 0) return;
+  setBackStacks(new Map());
+}
+
+function subscribeBack(listener: () => void): () => void {
+  backListeners.add(listener);
+  return () => backListeners.delete(listener);
+}
+
+/** 这个标签页此刻能退几步。 */
+export function useFloatBackDepth(tabId: string): number {
+  return useSyncExternalStore(
+    subscribeBack,
+    () => (backStacks.get(tabId) ?? NO_BACK).length,
+    () => 0,
+  );
 }

@@ -1,5 +1,6 @@
+import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { FLOAT_LAYOUT_KEY, FLOAT_TAB_STRIP_HEIGHT } from "../src/floatLayout";
+import { FLOAT_TAB_STRIP_HEIGHT, floatLayoutKey } from "../src/floatLayout";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
 
 /**
@@ -211,7 +212,9 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   // 这一路上没有一个请求打到后端：布局只在 localStorage。
   await page.waitForTimeout(300);
   expect(api).toEqual([]);
-  expect(await page.evaluate((key) => window.localStorage.getItem(key) !== null, FLOAT_LAYOUT_KEY)).toBe(true);
+  // 布局按书分开记：这本书（包名）自己那一格。
+  const layoutKey = floatLayoutKey(path.basename(world.packagePath));
+  expect(await page.evaluate((key) => window.localStorage.getItem(key) !== null, layoutKey)).toBe(true);
 
   // —— 刷新：三个都在列表里、都是最小化，正文上一个窗口都没冒出来。——
   const remembered = {

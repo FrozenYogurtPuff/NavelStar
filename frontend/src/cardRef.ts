@@ -1,0 +1,48 @@
+/**
+ * 一张卡是谁：哪一类的哪一条（设计 `docs/float-cards-design.md` §2.1）。**这个文件什么都不引**：浮窗布局（`floatLayout.ts`，e2e 也直接
+ * 引它）要认得标签页里记的是哪张卡，但不该为此把模板表连同 `model.ts` 那一整串都拖进来。模板表在 `cardTemplates.ts`。
+ */
+
+export type CardKind =
+  | "chapter"
+  | "chapterOutline"
+  | "volume"
+  | "beat"
+  | "line"
+  | "planNode"
+  | "timeNode"
+  | "concept"
+  | "relation"
+  | "material"
+  | "writingRule";
+
+/** 十一类，按「全书卡片」清单里的先后。 */
+export const CARD_KINDS: readonly CardKind[] = [
+  "chapter",
+  "chapterOutline",
+  "volume",
+  "beat",
+  "line",
+  "planNode",
+  "timeNode",
+  "concept",
+  "relation",
+  "material",
+  "writingRule",
+];
+
+/** 标签页里记的就是它：哪一类的哪一条。`chapter:c1` 和 `chapterOutline:c1` 是两张卡。 */
+export type CardRef = { readonly kind: CardKind; readonly id: string };
+
+export function refKey(one: CardRef): string {
+  return `${one.kind}:${one.id}`;
+}
+
+export function sameRef(a: CardRef | null, b: CardRef | null): boolean {
+  if (a === null || b === null) return a === b;
+  return a.kind === b.kind && a.id === b.id;
+}
+
+export function isCardKind(value: unknown): value is CardKind {
+  return typeof value === "string" && (CARD_KINDS as readonly string[]).includes(value);
+}

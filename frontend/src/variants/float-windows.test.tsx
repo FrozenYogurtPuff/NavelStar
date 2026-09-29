@@ -3,12 +3,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import {
   FLOAT_EDGE,
-  FLOAT_LAYOUT_KEY,
   FLOAT_MIN_HEIGHT,
   FLOAT_MIN_WIDTH,
   FLOAT_TAB_STRIP_HEIGHT,
   FLOAT_TABS_OFFSET,
   NEW_TAB_TITLE,
+  floatLayoutKey,
   reloadFloatLayoutStore,
 } from "../floatLayout";
 import { SessionProvider, useSession, type Session } from "../session";
@@ -46,9 +46,16 @@ afterEach(() => {
   setViewport(JSDOM_VIEWPORT.width, JSDOM_VIEWPORT.height);
 });
 
+/** 浮窗那一层读 session（卡片要书、草稿、此刻；布局按包名分开记），所以包在样例书的 session 里画。挂上去一个请求都不发。 */
 function renderFloat() {
-  return render(<FloatWindows />);
+  return render(
+    <SessionProvider work={work}>
+      <FloatWindows />
+    </SessionProvider>,
+  );
 }
+
+const FLOAT_LAYOUT_KEY = floatLayoutKey(work.packageName);
 
 const launcher = () => screen.getByRole("button", { name: "浮窗" });
 const launcherRoot = () => launcher().closest<HTMLElement>("[data-float-launcher]")!;

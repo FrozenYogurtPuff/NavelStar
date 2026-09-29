@@ -1,17 +1,20 @@
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useAppearance } from "../appearance";
+import { cardGlyph, cardTitle, sameRef, type CardRef, type CardSource } from "../cardTemplates";
 import {
   FLOAT_DRAG_THRESHOLD,
   FLOAT_MIN_OPACITY,
   FLOAT_TAB_STRIP_HEIGHT,
   FLOAT_TABS_OFFSET,
+  NEW_TAB_TITLE,
   activateTab,
   activeTabOf,
   addTab,
@@ -21,26 +24,37 @@ import {
   detachTab,
   fitRect,
   focusWindow,
+  forgetFloatBack,
   getFloatLayout,
   isOutsideTabStrip,
   minimizeWindow,
   moveRect,
   moveTab,
+  openCardInTab,
+  popFloatBack,
+  pushFloatBack,
   resizeRect,
   setWindowOpacity,
   setWindowRect,
+  syncTabTitles,
   updateFloatLayout,
   useFloatLayout,
   type Edges,
+  type FloatTab,
   type FloatWindow,
   type Rect,
   type Viewport,
 } from "../floatLayout";
+import { useSession } from "../session";
+import type { Work } from "../types";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
+import { FloatTabBody } from "./FloatCard";
 
 /**
- * 正文界面的浮窗——**外壳**：常驻那颗按钮、悬停出来的窗口列表、一个个浮窗（标签页条、拖、缩放、透明度）。每个标签页里这一版什么
- * 都不放。规则（多大、夹在哪、怎么拆、怎么记）全在 `floatLayout.ts`，这里只管指针、键盘和画。
+ * 正文界面的浮窗——**外壳**：常驻那颗按钮、悬停出来的窗口列表、一个个浮窗（标签页条、拖、缩放、透明度）。每个标签页里放一张卡
+ * （`FloatCard.tsx`，卡怎么读在 `cardTemplates.ts`）。规则（多大、夹在哪、怎么拆、怎么记）全在 `floatLayout.ts`，这里只管指针、键盘和画。
+ *
+ * 布局按书分开记（`useFloatLayout(包名)`）：换一本书就是那本书自己的窗口。
  *
  * ## 摆在哪、盖在谁上面
  *
@@ -147,9 +161,27 @@ function byCreation(windows: readonly FloatWindow[]): FloatWindow[] {
 
 type Ghost = { rect: Rect; title: string };
 
+/** 标签页此刻怎么叫：开着卡的**现取**卡的标题；卡不在了用它最后一次看到的名字，画淡、划掉（设计 §8）。 */
+export type TabLabel = { text: string; glyph: string | null; gone: boolean };
+
+function tabLabelOf(work: Work, tab: FloatTab): TabLabel {
+  if (tab.card === null) return { text: tab.title, glyph: null, gone: false };
+  const title = cardTitle(work, tab.card);
+  return title === undefined
+    ? { text: tab.title, glyph: cardGlyph(tab.card.kind), gone: true }
+    : { text: title, glyph: cardGlyph(tab.card.kind), gone: false };
+}
+
 export function FloatWindows() {
-  const layout = useFloatLayout();
+  const session = useSession();
+  const work = session.planWork;
+  const layout = useFloatLayout(work.packageName);
   const viewport = useViewport();
+  const source = useMemo<CardSource>(
+    () => ({ work, drafts: session.drafts, nowTimeId: session.nowTimeId }),
+    [work, session.drafts, session.nowTimeId],
+  );
+  const labelOf = (tab: FloatTab) => tabLabelOf(work, tab);
   const [flash, setFlash] = useState<{ id: string; at: number } | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const frames = useRef(new Map<string, HTMLElement>());
@@ -158,6 +190,40 @@ export function FloatWindows() {
   const stopDrag = useRef<(() => void) | null>(null);
 
   useEffect(() => () => stopDrag.current?.(), []);
+
+  // 标签页记下的名字跟上卡此刻的名字：卡改了名，下次它被删了，占位上说的是最后那个名字（`syncTabTitles`，名字都对得上就不写）。
+  useEffect(() => {
+    updateFloatLayout((current) => syncTabTitles(current, (card) => cardTitle(work, card)));
+  }, [work, layout]);
+
+  /** 在这个标签页里换成 `next`（设计 §4：点一下 = 在当前标签页打开）。离开的那一张记进这个标签页的「←」。 */
+  const openInTab = (windowId: string, tabId: string, next: CardRef | null) => {
+    const tab = getFloatLayout()
+      .windows.find((win) => win.id === windowId)
+      ?.tabs.find((one) => one.id === tabId);
+    if (tab === undefined || sameRef(tab.card, next)) return;
+    pushFloatBack(tabId, tab.card);
+    const title = next === null ? NEW_TAB_TITLE : (cardTitle(work, next) ?? NEW_TAB_TITLE);
+    updateFloatLayout((current) => openCardInTab(current, windowId, tabId, next, title));
+  };
+
+  const goBack = (windowId: string, tabId: string) => {
+    const previous = popFloatBack(tabId);
+    if (previous === undefined) return;
+    const title = previous === null ? NEW_TAB_TITLE : (cardTitle(work, previous) ?? NEW_TAB_TITLE);
+    updateFloatLayout((current) => openCardInTab(current, windowId, tabId, previous, title));
+  };
+
+  const closeOneTab = (windowId: string, tabId: string) => {
+    updateFloatLayout((current) => closeTab(current, windowId, tabId));
+    forgetFloatBack([tabId]);
+  };
+
+  const closeOneWindow = (windowId: string) => {
+    const tabs = getFloatLayout().windows.find((win) => win.id === windowId)?.tabs ?? [];
+    updateFloatLayout((current) => closeWindow(current, windowId));
+    forgetFloatBack(tabs.map((tab) => tab.id));
+  };
 
   useEffect(() => {
     if (flash === null) return;
@@ -222,6 +288,12 @@ export function FloatWindows() {
             }}
             beginDrag={beginDrag}
             onGhost={setGhost}
+            source={source}
+            labelOf={labelOf}
+            onOpenCard={(tabId, next) => openInTab(win.id, tabId, next)}
+            onBack={(tabId) => goBack(win.id, tabId)}
+            onCloseTab={(tabId) => closeOneTab(win.id, tabId)}
+            onCloseWindow={() => closeOneWindow(win.id)}
           />
         ))}
         {ghost !== null && (
@@ -250,10 +322,11 @@ export function FloatWindows() {
       </div>
       <FloatLauncher
         windows={ordered}
+        labelOf={labelOf}
         onReveal={reveal}
         onCreate={create}
         onMinimize={(windowId) => updateFloatLayout((current) => minimizeWindow(current, windowId))}
-        onClose={(windowId) => updateFloatLayout((current) => closeWindow(current, windowId))}
+        onClose={closeOneWindow}
       />
     </>
   );
@@ -279,6 +352,12 @@ function FloatWindowFrame({
   frameRef,
   beginDrag,
   onGhost,
+  source,
+  labelOf,
+  onOpenCard,
+  onBack,
+  onCloseTab,
+  onCloseWindow,
 }: {
   win: FloatWindow;
   /** 这一刻画在哪：记下的位置大小夹进当前可视区域之后的那一份（`fitRect`）。拖、缩放都从它起算。 */
@@ -288,10 +367,17 @@ function FloatWindowFrame({
   frameRef: (node: HTMLElement | null) => void;
   beginDrag: (event: ReactPointerEvent, cursor: string, tracker: Tracker) => void;
   onGhost: (ghost: Ghost | null) => void;
+  source: CardSource;
+  labelOf: (tab: FloatTab) => TabLabel;
+  onOpenCard: (tabId: string, next: CardRef | null) => void;
+  onBack: (tabId: string) => void;
+  onCloseTab: (tabId: string) => void;
+  onCloseWindow: () => void;
 }) {
   const stripRef = useRef<HTMLDivElement>(null);
   const tabListRef = useRef<HTMLDivElement>(null);
   const activeTab = activeTabOf(win);
+  const activeLabel = labelOf(activeTab);
   const percent = Math.round(win.opacity * 100);
 
   // 当前那个标签页滚进视野（刚用「+」开的那个在最右边，一排放不下时会在外面）。只改这一格的 `scrollLeft`，不用 `scrollIntoView`：
@@ -406,7 +492,7 @@ function FloatWindowFrame({
       ref={frameRef}
       data-float-window={win.id}
       data-flash={flashing ? "" : undefined}
-      aria-label={`浮窗：${activeTab.title}`}
+      aria-label={`浮窗：${activeLabel.text}`}
       tabIndex={-1}
       onPointerDownCapture={() => updateFloatLayout((current) => focusWindow(current, win.id))}
       onMouseDown={keepFocus}
@@ -436,11 +522,7 @@ function FloatWindowFrame({
           glyph="minimize"
           onClick={() => updateFloatLayout((current) => minimizeWindow(current, win.id))}
         />
-        <StripButton
-          label="关闭窗口"
-          glyph="close"
-          onClick={() => updateFloatLayout((current) => closeWindow(current, win.id))}
-        />
+        <StripButton label="关闭窗口" glyph="close" onClick={onCloseWindow} />
         {/*
           标签页多到一排放不下：先一起变窄（见下面每个标签页上那一段），窄到底了就在这一格里横着滚（滚动条藏起来，触控板 / 滚轮照滚），
           当前那个总滚进视野里（上面那个 effect）。「+」和右边那截拖动用的空白不跟着滚，永远在。
@@ -453,40 +535,50 @@ function FloatWindowFrame({
         >
           {win.tabs.map((tab) => {
             const active = tab.id === win.activeTabId;
+            const label = labelOf(tab);
             return (
               <div
                 key={tab.id}
                 data-float-tab={tab.id}
                 data-active={active ? "" : undefined}
-                onPointerDown={(event) => onTabPointerDown(event, tab.id, tab.title)}
+                data-gone={label.gone ? "" : undefined}
+                onPointerDown={(event) => onTabPointerDown(event, tab.id, label.text)}
                 style={{ touchAction: "none" }}
                 /*
                   一排放不下时标签页一起变窄（同 Chrome）：当前那个最窄 64px，别的最窄 40px；别的那几个窄到 72px 以下就把小叉藏起来，
                   让出来的地方给名字（`@container` + `@min-[72px]:`，量的是这个标签页自己多宽）。再窄就在这一排里横着滚。
+
+                  **放得下时是 150px**：写死宽度（`w-[150px]`，可缩），外面那一排就按 150 × 个数去要地方，不够再一起缩。~~`flex-1 basis-[150px]
+                  max-w-[150px]`~~——那一排按内容定宽时不认 basis，量下来标签页永远停在最窄那一档（一个标签页的 288 宽窗口里标签 64px、右边
+                  拖动空白 130px），开了卡之后标签名只剩一两个字（F1 e2e 量的）。
                 */
-                className={`@container flex h-[26px] max-w-[150px] flex-1 basis-[150px] cursor-default items-center rounded-md pl-2 pr-0.5 text-[12px] ${
+                className={`@container flex h-[26px] w-[150px] cursor-default items-center rounded-md pl-2 pr-0.5 text-[12px] ${
                   active
                     ? "min-w-[64px] bg-white text-[#38332e] shadow-[0_1px_2px_rgba(73,58,43,0.14)]"
                     : "min-w-[40px] text-[#8d8277] hover:bg-white/60"
                 }`}
               >
+                {/* 类的小图标在名字按钮**外面**：同名的卡（章和它的章纲）靠它分得清；名字按钮里只有名字。 */}
+                {label.glyph !== null && (
+                  <Glyph name={label.glyph} className={`mr-1 shrink-0 text-[11px] ${label.gone ? "text-[#cfc5ba]" : "text-[#a0958a]"}`} />
+                )}
                 <button
                   type="button"
                   role="tab"
                   aria-selected={active}
                   // 变窄之后名字只剩一两个字，悬停看全名（同 Chrome）。
-                  title={tab.title}
+                  title={label.gone ? `${label.text}（已经不在了）` : label.text}
                   onClick={() => updateFloatLayout((current) => activateTab(current, win.id, tab.id))}
-                  className="min-w-0 flex-1 cursor-default truncate text-left"
+                  className={`min-w-0 flex-1 cursor-default truncate text-left ${label.gone ? "text-[#b7aca1] line-through" : ""}`}
                 >
-                  {tab.title}
+                  {label.text}
                 </button>
                 <button
                   type="button"
                   data-float-tab-close=""
                   aria-label="关闭标签页"
                   title="关闭标签页"
-                  onClick={() => updateFloatLayout((current) => closeTab(current, win.id, tab.id))}
+                  onClick={() => onCloseTab(tab.id)}
                   className={`${active ? "grid" : "hidden @min-[72px]:grid"} h-5 w-5 shrink-0 place-items-center rounded text-[13px] text-[#a0958a] hover:bg-[#efe8df] hover:text-[#5c554e]`}
                 >
                   <Glyph name="close" />
@@ -503,8 +595,17 @@ function FloatWindowFrame({
         {/* 标签右边那一截空白：按住它拖整个窗口（`onStripPointerDown`）。至少留这么宽，标签页再多也挤不没。 */}
         <div data-float-drag="" aria-hidden="true" className="h-full min-w-7 flex-1" />
       </div>
-      {/* 这一版每个标签页里什么都不放（作者：「具体小窗显示什么这一版先不做」）。按在这里拖不动窗口。 */}
-      <div role="tabpanel" aria-label={activeTab.title} data-float-body="" className="min-h-0 flex-1" />
+      {/* 当前那个标签页的卡（空白标签页是临时的「全书卡片」清单，F2 换成侧栏）。按在这里拖不动窗口。 */}
+      <div role="tabpanel" aria-label={activeLabel.text} data-float-body="" className="min-h-0 flex-1">
+        <FloatTabBody
+          key={activeTab.id}
+          tab={activeTab}
+          source={source}
+          onOpen={(next) => onOpenCard(activeTab.id, next)}
+          onBack={() => onBack(activeTab.id)}
+          onCloseTab={() => onCloseTab(activeTab.id)}
+        />
+      </div>
       <div className="flex h-[26px] shrink-0 items-center justify-end rounded-b-xl pr-4">
         <input
           type="range"
@@ -576,12 +677,14 @@ function StripButton({ label, glyph, onClick }: { label: string; glyph: string; 
  */
 function FloatLauncher({
   windows,
+  labelOf,
   onReveal,
   onCreate,
   onMinimize,
   onClose,
 }: {
   windows: readonly FloatWindow[];
+  labelOf: (tab: FloatTab) => TabLabel;
   onReveal: (windowId: string, moveFocus: boolean) => void;
   onCreate: (moveFocus: boolean) => void;
   onMinimize: (windowId: string) => void;
@@ -688,7 +791,7 @@ function FloatLauncher({
             className="w-[264px] rounded-xl border border-[#dbd0c2] bg-white p-1.5 text-[13px] text-[#4d4742] shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
           >
             {windows.map((win) => {
-              const title = activeTabOf(win).title;
+              const title = labelOf(activeTabOf(win)).text;
               return (
                 <div
                   key={win.id}

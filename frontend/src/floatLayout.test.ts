@@ -1,30 +1,38 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   EMPTY_FLOAT_LAYOUT,
+  FLOAT_BACK_LIMIT,
   FLOAT_EDGE,
-  FLOAT_LAYOUT_KEY,
+  FLOAT_LAYOUT_V1_KEY,
   FLOAT_MIN_HEIGHT,
   FLOAT_MIN_OPACITY,
   FLOAT_MIN_WIDTH,
   NEW_TAB_TITLE,
   addTab,
+  bindFloatLayoutBook,
   clampOpacity,
   closeTab,
   createWindow,
   defaultFloatSize,
   detachTab,
   fitRect,
+  floatLayoutKey,
+  forgetFloatBack,
   focusWindow,
   getFloatLayout,
   isOutsideTabStrip,
   minimizeWindow,
   moveRect,
   moveTab,
+  openCardInTab,
   parseStoredLayout,
+  popFloatBack,
+  pushFloatBack,
   reloadFloatLayoutStore,
   resizeRect,
   setWindowOpacity,
   setWindowRect,
+  syncTabTitles,
   updateFloatLayout,
   type FloatLayout,
 } from "./floatLayout";
@@ -35,6 +43,7 @@ import {
  */
 
 const WIDE = { width: 1440, height: 900 };
+const BOOK = "巡夜录.navelstar";
 
 function counter(prefix = "id"): () => string {
   let n = 0;
@@ -280,7 +289,8 @@ describe("记忆：读回来一律最小化、夹进当前可视区域、坏了�
   });
 
   it("store：localStorage 里是坏的、取用就抛、写不进去——读回来是空的，一次都不抛", () => {
-    window.localStorage.setItem(FLOAT_LAYOUT_KEY, "{坏了");
+    bindFloatLayoutBook(BOOK);
+    window.localStorage.setItem(floatLayoutKey(BOOK), "{坏了");
     reloadFloatLayoutStore();
     expect(() => getFloatLayout()).not.toThrow();
     expect(getFloatLayout()).toEqual(EMPTY_FLOAT_LAYOUT);
@@ -303,14 +313,176 @@ describe("记忆：读回来一律最小化、夹进当前可视区域、坏了�
     }
   });
 
-  it("store：改一次就写进 localStorage；「刷新」之后读回来，全是最小化；键名带前缀和版本号", () => {
-    expect(FLOAT_LAYOUT_KEY).toMatch(/^navelstar\..+\.v\d+$/);
+  it("store：改一次就写进 localStorage；「刷新」之后读回来，全是最小化；键名带前缀、版本号和包名", () => {
+    expect(floatLayoutKey(BOOK)).toMatch(/^navelstar\..+\.v\d+:巡夜录\.navelstar$/);
+    bindFloatLayoutBook(BOOK);
     updateFloatLayout((layout) => createWindow(layout, WIDE).layout);
-    const saved = JSON.parse(window.localStorage.getItem(FLOAT_LAYOUT_KEY) ?? "null");
+    const saved = JSON.parse(window.localStorage.getItem(floatLayoutKey(BOOK)) ?? "null");
     expect(saved.windows).toHaveLength(1);
     expect(getFloatLayout().windows[0].minimized).toBe(false);
     reloadFloatLayoutStore();
     expect(getFloatLayout().windows).toHaveLength(1);
     expect(getFloatLayout().windows[0].minimized).toBe(true);
+  });
+});
+
+describe("布局 v2：按书分开记、标签页里记着哪张卡、v1 迁给当时那本书", () => {
+  const OTHER = "另一本.navelstar";
+
+  function openOne(packageName: string, left: number): string {
+    bindFloatLayoutBook(packageName);
+    let windowId = "";
+    updateFloatLayout((layout) => {
+      const next = createWindow(layout, WIDE);
+      windowId = next.windowId;
+      return setWindowRect(next.layout, next.windowId, { left, top: 200, width: 400, height: 300 });
+    });
+    return windowId;
+  }
+
+  it("换书各是各的：两本书各写各的那一格（键里带包名），换过去看到的是那本书自己的窗口", () => {
+    const a = openOne(BOOK, 100);
+    bindFloatLayoutBook(OTHER);
+    expect(getFloatLayout()).toEqual(EMPTY_FLOAT_LAYOUT);
+    const b = openOne(OTHER, 600);
+
+    expect(JSON.parse(window.localStorage.getItem(floatLayoutKey(BOOK))!).windows.map((win: { id: string }) => win.id)).toEqual([a]);
+    expect(JSON.parse(window.localStorage.getItem(floatLayoutKey(OTHER))!).windows.map((win: { id: string }) => win.id)).toEqual([b]);
+
+    bindFloatLayoutBook(BOOK);
+    expect(getFloatLayout().windows.map((win) => [win.id, win.left])).toEqual([[a, 100]]);
+    bindFloatLayoutBook(OTHER);
+    expect(getFloatLayout().windows.map((win) => [win.id, win.left])).toEqual([[b, 600]]);
+  });
+
+  it("没报过是哪本书：只在内存里改，不写任何一格", () => {
+    const setItem = vi.spyOn(Storage.prototype, "setItem");
+    try {
+      updateFloatLayout((layout) => createWindow(layout, WIDE).layout);
+      expect(getFloatLayout().windows).toHaveLength(1);
+      expect(setItem).not.toHaveBeenCalled();
+    } finally {
+      setItem.mockRestore();
+    }
+  });
+
+  const v1 = {
+    v: 1,
+    windows: [
+      {
+        id: "w1",
+        left: 300,
+        top: 180,
+        width: 420,
+        height: 280,
+        opacity: 0.35,
+        minimized: false,
+        activeTabId: "t2",
+        tabs: [
+          { id: "t3", title: NEW_TAB_TITLE },
+          { id: "t1", title: NEW_TAB_TITLE },
+          { id: "t2", title: NEW_TAB_TITLE },
+        ],
+      },
+      // 上一次是在大屏上开的：这一刻（jsdom 1024 × 768）放不下，显示时夹回来，**存下去的仍是原样**。
+      { id: "w2", left: 1900, top: 1000, width: 500, height: 300, opacity: 1, minimized: true, activeTabId: "t4", tabs: [{ id: "t4", title: NEW_TAB_TITLE }] },
+    ],
+  };
+
+  it("v1 迁给第一次读的那本书：位置、大小、透明度、标签页顺序、当前标签页都留着；标签页是空白的；v1 删掉", () => {
+    window.localStorage.setItem(FLOAT_LAYOUT_V1_KEY, JSON.stringify(v1));
+    bindFloatLayoutBook(BOOK);
+    const [win, far] = getFloatLayout().windows;
+    expect(win).toMatchObject({ id: "w1", left: 300, top: 180, width: 420, height: 280, opacity: 0.35, activeTabId: "t2" });
+    expect(far.id).toBe("w2");
+    expect(win.tabs).toEqual([
+      { id: "t3", card: null, title: NEW_TAB_TITLE },
+      { id: "t1", card: null, title: NEW_TAB_TITLE },
+      { id: "t2", card: null, title: NEW_TAB_TITLE },
+    ]);
+    expect(window.localStorage.getItem(FLOAT_LAYOUT_V1_KEY)).toBeNull();
+    // 存下去的是原样那一份（不是夹进这一刻可视区域之后的）：下次在大屏上开，还在原来那一处。
+    const saved = JSON.parse(window.localStorage.getItem(floatLayoutKey(BOOK))!);
+    expect(saved.windows[0]).toMatchObject({ left: 300, top: 180, width: 420, height: 280, opacity: 0.35 });
+    expect(saved.windows[1]).toMatchObject({ left: 1900, top: 1000, width: 500, height: 300 });
+  });
+
+  it("v1 只迁一次：迁过之后开第二本书，那本书是空的", () => {
+    window.localStorage.setItem(FLOAT_LAYOUT_V1_KEY, JSON.stringify(v1));
+    bindFloatLayoutBook(BOOK);
+    expect(getFloatLayout().windows.map((win) => win.id)).toEqual(["w1", "w2"]);
+    bindFloatLayoutBook(OTHER);
+    expect(getFloatLayout()).toEqual(EMPTY_FLOAT_LAYOUT);
+  });
+
+  it("这本书已经有自己的一份：不拿 v1 盖掉它，v1 照样删", () => {
+    openOne(BOOK, 300);
+    window.localStorage.setItem(FLOAT_LAYOUT_V1_KEY, JSON.stringify(v1));
+    reloadFloatLayoutStore();
+    expect(getFloatLayout().windows.map((win) => win.left)).toEqual([300]);
+    expect(window.localStorage.getItem(FLOAT_LAYOUT_V1_KEY)).toBeNull();
+  });
+
+  it("标签页记着哪张卡，刷新读回来还在；认不出的卡（类名不在十一类里）当空白标签页，标签页留着", () => {
+    bindFloatLayoutBook(BOOK);
+    let windowId = "";
+    let tabId = "";
+    updateFloatLayout((layout) => {
+      const next = createWindow(layout, WIDE);
+      windowId = next.windowId;
+      tabId = next.layout.windows[0].tabs[0].id;
+      return openCardInTab(next.layout, windowId, tabId, { kind: "concept", id: "k1" }, "沈砚");
+    });
+    reloadFloatLayoutStore();
+    expect(getFloatLayout().windows[0].tabs[0]).toEqual({ id: tabId, card: { kind: "concept", id: "k1" }, title: "沈砚" });
+
+    const stored = JSON.parse(window.localStorage.getItem(floatLayoutKey(BOOK))!);
+    stored.windows[0].tabs[0].card = { kind: "人物", id: "k1" };
+    window.localStorage.setItem(floatLayoutKey(BOOK), JSON.stringify(stored));
+    reloadFloatLayoutStore();
+    expect(getFloatLayout().windows[0].tabs[0]).toEqual({ id: tabId, card: null, title: "沈砚" });
+  });
+
+  it("openCardInTab 换掉这一页（不多开一个）；同一张卡同一个名字原样返回", () => {
+    const layout = oneWindow();
+    const win = layout.windows[0];
+    const tab = win.tabs[0];
+    const opened = openCardInTab(layout, win.id, tab.id, { kind: "chapter", id: "c3" }, "第3章 青绫纸");
+    expect(opened.windows[0].tabs).toEqual([{ id: tab.id, card: { kind: "chapter", id: "c3" }, title: "第3章 青绫纸" }]);
+    expect(openCardInTab(opened, win.id, tab.id, { kind: "chapter", id: "c3" }, "第3章 青绫纸")).toBe(opened);
+  });
+
+  it("syncTabTitles：卡还在就跟上它此刻的名字；卡不在了名字不动（那是「原来是哪一张」）；都对得上原样返回", () => {
+    const layout = oneWindow();
+    const win = layout.windows[0];
+    const opened = openCardInTab(layout, win.id, win.tabs[0].id, { kind: "material", id: "m1" }, "旧名");
+    const renamed = syncTabTitles(opened, () => "新名");
+    expect(renamed.windows[0].tabs[0].title).toBe("新名");
+    expect(syncTabTitles(renamed, () => "新名")).toBe(renamed);
+    expect(syncTabTitles(renamed, () => undefined)).toBe(renamed);
+  });
+
+  it("「←」一个标签页一摞，最多记 20 步，退的时候从最近那一步起；关了标签页那一摞也不要了", () => {
+    for (let step = 0; step < FLOAT_BACK_LIMIT + 5; step += 1) pushFloatBack("tab-a", { kind: "chapter", id: `c${step}` });
+    pushFloatBack("tab-b", null);
+    const popped: (string | null)[] = [];
+    for (;;) {
+      const one = popFloatBack("tab-a");
+      if (one === undefined) break;
+      popped.push(one === null ? null : one.id);
+    }
+    expect(popped).toHaveLength(FLOAT_BACK_LIMIT);
+    expect(popped[0]).toBe(`c${FLOAT_BACK_LIMIT + 4}`);
+    expect(popped.at(-1)).toBe("c5");
+    expect(popFloatBack("tab-b")).toBeNull();
+    pushFloatBack("tab-c", null);
+    forgetFloatBack(["tab-c"]);
+    expect(popFloatBack("tab-c")).toBeUndefined();
+  });
+
+  it("「←」不存盘：刷新就没了", () => {
+    pushFloatBack("tab-a", { kind: "chapter", id: "c1" });
+    reloadFloatLayoutStore();
+    expect(popFloatBack("tab-a")).toBeUndefined();
   });
 });
