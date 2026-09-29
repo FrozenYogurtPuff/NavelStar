@@ -349,8 +349,8 @@ describe("侧栏：宽窗口挤内容，窄窗口是抽屉", () => {
 
 describe("空白标签页的「最近打开的」", () => {
   it("换掉、关掉的卡记下来（最近的在前），「+」出来的空白页上列着；点一下在这一页打开；刷新之后还在", () => {
-    mount();
-    const frame = newWindow();
+    const { view } = mount();
+    let frame = newWindow();
     openHere(frame, { kind: "chapter", id: "c3" });
     openHere(frame, { kind: "material", id: "m1" });
     fireEvent.click(within(frame).getByRole("button", { name: "新标签页" }));
@@ -360,7 +360,14 @@ describe("空白标签页的「最近打开的」", () => {
     // 关掉开着资料卡的那一页：它也进「最近打开的」。
     fireEvent.click(within(tabs(frame)[0].parentElement!).getByRole("button", { name: "关闭标签页" }));
     expect(recent()).toEqual(["material:m1", "chapter:c3"]);
+    // 刷新：卸掉、忘掉内存里那一份（localStorage 不抹），再挂回来，从列表点开这个窗口。只在内存里改的话，这里是空的。
+    const id = frame.dataset.floatWindow!;
+    view.unmount();
     reloadFloatLayoutStore();
+    mount();
+    fireEvent.click(launcher());
+    fireEvent.click(list()!.querySelector<HTMLElement>(`[data-float-row="${id}"] [data-float-row-main]`)!);
+    frame = frames().find((one) => one.dataset.floatWindow === id)!;
     expect(recent()).toEqual(["material:m1", "chapter:c3"]);
     fireEvent.click(frame.querySelector<HTMLElement>('[data-float-recent="chapter:c3"]')!);
     expect(shownCard(frame)).toBe("chapter:c3");
