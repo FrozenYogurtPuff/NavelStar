@@ -324,7 +324,7 @@ function holds(work: Work, hit: ShownHit): boolean {
  *
  * | kind | 去哪里 |
  * | --- | --- |
- * | `chapter` | 创作页，那一章的正文（`openWritingAt`） |
+ * | `chapter` | 创作页，那一章的正文（`openWritingAt`）；**命中的是章纲**就去故事计划「卷与章」那一章的章纲（`openOutlineAt`） |
  * | `volume` | 故事计划的「卷与章」那一格，滚到那一卷（`openOutlineAt`） |
  * | `planNode` | 故事计划的节点树，选中那个节点 |
  * | `concept` / `relation` | 世界观页的设定，那张卡 |
@@ -346,6 +346,15 @@ export function jumpToHit(session: SearchRoads, hit: ShownHit): boolean {
   if (!holds(work, hit)) return false;
   switch (hit.kind) {
     case "chapter":
+      /*
+        命中的是章纲，就落到章纲：大纲页「卷与章」那一格里这一章的章纲框——和创作页那颗「去故事计划改…的章纲」（`OutlineJump`）
+        同一条路。~~章纲也进正文~~：作者搜到的那句话在章纲里，正文里根本没有（fe 浮窗卡片化设计里顺带查出来的，作者 09-29
+        同意修）。章名、正文照旧进正文。
+      */
+      if (hit.field === "outline") {
+        session.openOutlineAt({ scope: "chapter", id: hit.id });
+        return true;
+      }
       // 落到章，不落到节拍：命中给的是章里某一段字的位置，不是某一个节拍的区间。
       session.openWritingAt({ chapterId: hit.id, beatId: null });
       return true;

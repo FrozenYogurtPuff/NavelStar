@@ -505,6 +505,20 @@ describe("全书搜索 · 点一条去哪里", () => {
     expect(session.openWritingAt).toHaveBeenCalledWith({ chapterId: "c3", beatId: null });
   });
 
+  it("章纲：落到大纲页那一章的章纲，不进正文；章名、正文照旧进正文", () => {
+    const outline = roads();
+    expect(jumpToHit(outline, hitOf({ kind: "chapter", id: "c3", field: "outline" }))).toBe(true);
+    expect(outline.openOutlineAt).toHaveBeenCalledWith({ scope: "chapter", id: "c3" });
+    expect(outline.openWritingAt).not.toHaveBeenCalled();
+
+    for (const field of ["text", "title"]) {
+      const other = roads();
+      expect(jumpToHit(other, hitOf({ kind: "chapter", id: "c3", field }))).toBe(true);
+      expect(other.openWritingAt).toHaveBeenCalledWith({ chapterId: "c3", beatId: null });
+      expect(other.openOutlineAt).not.toHaveBeenCalled();
+    }
+  });
+
   it("卷：走「卷与章」那条既有的路，不另开一条", () => {
     const session = roads();
 
@@ -629,6 +643,22 @@ describe("全书搜索 · 点下去真的到了那一格", () => {
       screen.getByRole("textbox", { name: "卷纲 · 卷一 · 青绫" }),
     );
     // 面板收起来了——而且是卸掉，不是藏起来。
+    expect(screen.queryByPlaceholderText("搜正文、计划、设定、参考资料")).not.toBeInTheDocument();
+  });
+
+  it("点一条章纲，人就在「卷与章」那一章的章纲框里，不在正文", async () => {
+    stubSearch((q) =>
+      json(200, found(q, [hitOf({ kind: "chapter", id: "c3", title: "青绫纸", field: "outline" })])),
+    );
+
+    openSearch();
+    typeQuery("青绫");
+
+    const list = await screen.findByRole("list", { name: "搜索结果" });
+    fireEvent.click(within(list).getByRole("button", { name: "打开章「青绫纸」的章纲" }));
+
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "章纲 · 第3章 青绫纸" }));
+    expect(screen.queryByRole("textbox", { name: "章节正文" })).toBeNull();
     expect(screen.queryByPlaceholderText("搜正文、计划、设定、参考资料")).not.toBeInTheDocument();
   });
 
