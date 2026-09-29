@@ -47,6 +47,8 @@ import {
 // 删卷、挪章那两处用（作者 09-30）。单独一行：上面那一段 import fe 那一边也在改。
 import type { VolumeDissolvePlan } from "../session";
 import type { Volume } from "../types";
+import { chapterOrderAfterDrop } from "../model";
+import { useChapterDrag } from "./chapterDrag";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
@@ -499,6 +501,9 @@ function AddRowField({
   );
 }
 
+/** 拖着一章停在一卷折起来的抬头上多久，那一卷自己展开（ms，见 `StructureTree` 里 `dropHead` 那一段）。 */
+const DROP_UNFOLD_MS = 600;
+
 function StructureTree({
   dimmed = false,
   onBeatSelect,
@@ -737,6 +742,48 @@ function StructureTree({
     return id;
   };
 
+  /**
+   * 按住章那一行最左边的「·」拖，换顺序、换卷（作者 2026-09-30：「在侧边栏cursor移动到章节左侧的 · 附近时会变成可移动光标，此时
+   * 按住章节拖动可以更换顺序（有虚影+插入线提示位置），松手后插入；也可以拖动到其它卷中」）。指针那一半（落点、插入线、贴边自动滚、
+   * Esc）在 `chapterDrag.ts`；这里只说哪一章拖得动、松手之后写什么。
+   *
+   * - **拖不动**：画着影子（`treeLocked`，同删章、建章那几处）；节拍调整态（`dimmed`，这一栏本来就点不着）；这一章冻着（正在拆 /
+   *   合，`frozenChapters`）。按下那一刻问一次，拖不动的那一章「·」上也不给抓手光标。
+   * - **写的是哪一条**：那一组的完整新顺序由 `chapterOrderAfterDrop` 算，走 `session.relocateChapter`——采纳「挪章」提议走的就是它，
+   *   先 flush、乐观摆好、`PUT /chapters/{id}/location`、失败回滚、拆 / 合在路上的那两组不挪，都是那一条现成的。落回原处一笔不写。
+   * - 节拍挂在章底下，跟着章走；号是它在全书里排第几（`chapterHeading`），挪完自己跟着变。
+   */
+  const chapterDrag = useChapterDrag({
+    treeRef,
+    canDrag: (id) => !treeLocked && !dimmed && session.frozenChapters[id] === undefined,
+    onDrop: (id, target) => {
+      if (treeLocked) return;
+      const order = chapterOrderAfterDrop(session.planWork.chapters, id, target.volumeId, target.beforeId);
+      if (order !== null) session.relocateChapter(id, target.volumeId, order);
+    },
+  });
+  /**
+   * 拖着一章停在一卷折起来的抬头上，停一会儿那一卷自己展开（作者没说，调度端让我定：「卷折着的话悬停一会儿自动展开，你定」）。
+   * 不展开也能落——落在抬头上就是「放进这一卷末尾」——展开是为了能排进这一卷中间。`DROP_UNFOLD_MS` 比一次随手划过长，比
+   * 作者等得不耐烦短。
+   */
+  const dropHead = chapterDrag.drag?.target?.header ?? null;
+  useEffect(() => {
+    if (dropHead === null || !foldedVolumes.has(dropHead)) return;
+    const timer = window.setTimeout(
+      () =>
+        setFoldedVolumes((held) => {
+          const next = new Set(held);
+          next.delete(dropHead);
+          return next;
+        }),
+      DROP_UNFOLD_MS,
+    );
+    return () => window.clearTimeout(timer);
+  }, [dropHead, foldedVolumes]);
+  const draggingId = chapterDrag.drag?.chapterId ?? null;
+  const dropLine = chapterDrag.drag?.target ?? null;
+
   return (
     /*
       宽度 ~~`w-[232px]`~~ 改成从那份程序设置里读（作者 2026-09-20 要的可拖动）。232 现在是
@@ -813,7 +860,8 @@ function StructureTree({
           + 新增卷
         </TinyButton>
       </div>
-      <div ref={treeRef} className="min-h-0 flex-1 overflow-y-auto px-2 pb-6">
+      {/* `relative`：拖章那条插入线（`dropLine`）按树的内容定位、跟着内容一起滚。 */}
+      <div ref={treeRef} className="relative min-h-0 flex-1 overflow-y-auto px-2 pb-6">
         {/* A package with nothing in it yet is the first one an author makes,
             so the tree says so rather than going blank and reading as a
             failure to load.
@@ -878,8 +926,10 @@ function StructureTree({
             nameOf,
           );
           return (
-          /* `data-tree-group`：一组（一卷，或「未分卷」那一组）从哪到哪。删卷、拖章的 e2e 按它读侧栏上每一组底下的号。 */
-          <div key={bucket.key} data-tree-group={bucket.key} className="mb-5">
+          /* `data-tree-group`：一组（一卷，或「未分卷」那一组）从哪到哪。删卷、拖章的 e2e 按它读侧栏上每一组底下的号。
+             `data-group-volume`：拖章落进这一组时落进哪一卷（空串 = 未分卷）；这一组里的 `data-tree-head` / `data-chapter-block`
+             / `data-tree-tail` 是拖章认落点的那几样（`chapterDrag.ts` 头上）。 */
+          <div key={bucket.key} data-tree-group={bucket.key} data-group-volume={bucket.volume?.id ?? ""} className="mb-5">
             {/*
               ~~`group`：卷上那颗 ↗ 靠 `group-hover:` 显形（见 `OutlineJump`），没有
               这个类它永久不可见——章那一行一直有，卷这一行是补的。~~ 2026-09-12 起卷上的
@@ -896,6 +946,7 @@ function StructureTree({
             */}
             <div
               data-tree-row={bucket.volume?.id}
+              data-tree-head=""
               className={`group flex items-center gap-2 pb-2 pl-2 pr-1 transition ${
                 dimmed ? "pointer-events-none opacity-35" : ""
               }`}
@@ -905,12 +956,16 @@ function StructureTree({
                 一样）」）。三角、卷名、纲目预览是**一颗按钮**：点哪儿都是折 / 开，一件事一个靶子
                 （component-guidelines「Putting a caret and its title in two separate buttons」）。三角
                 用 `Caret`——树上折叠的记号只有这一个；颜色留着原来那颗圆点的金色。
+
+                拖着一章指到这一行上（落点是「放进这一卷末尾」）这颗按钮亮一下，底色照「字」面板里挑中那一档。
               */}
               <button
                 type="button"
                 aria-expanded={!foldedVolumes.has(bucket.key)}
                 onClick={() => toggleVolume(bucket.key)}
-                className="flex min-w-0 flex-1 items-center gap-2 self-stretch text-left"
+                className={`flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-md text-left ${
+                  dropLine?.header === bucket.key ? "bg-[#f3e6d2] ring-1 ring-[#dcc49a]" : ""
+                }`}
               >
                 <Caret open={!foldedVolumes.has(bucket.key)} className="text-[#d79a35]" />
                 <span className="flex min-w-0 flex-1 flex-col">
@@ -978,9 +1033,18 @@ function StructureTree({
                 0,
                 itemText.length,
               );
+              /** 这一章此刻拖不拖得动（同 `chapterDrag` 的 `canDrag`）：拖不动的「·」上不给抓手光标。 */
+              const draggable = !treeLocked && session.frozenChapters[item.id] === undefined;
               return (
-                <div key={item.id} data-tree-row={item.id}>
+                /* 正拖着的就是这一章：它原地留一个淡的虚影（连同它展开的节拍），跟着指针走的是底下那一行半透明的。 */
+                <div
+                  key={item.id}
+                  data-tree-row={item.id}
+                  data-chapter-block={item.id}
+                  className={draggingId === item.id ? "opacity-40" : undefined}
+                >
                   <div
+                    data-chapter-row=""
                     data-live-mark={mark?.of}
                     /*
                       记号那几档**顶掉**「当前章 / 悬停」那一档，不和它拼在一起：两边都写
@@ -988,14 +1052,18 @@ function StructureTree({
                     */
                     /* `relative` 是给底下那一摞 ↗ × 的：它 2026-09-20 起**叠在这一行
                        上**、不再占位（见那一处的注释）。 */
-                    className={`group relative mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
+                    /* 正拖着的就是这一行：它不吃悬停那一套（`group` 撤掉、悬停底色不给）。指针被捕获在它的「·」上，浏览器一路把它
+                       算作「指着」，不撤的话原地那个淡虚影上一直亮着 × ↗ 和悬停底色，字数也藏着。 */
+                    className={`${draggingId === item.id ? "" : "group "}relative mb-1 flex items-center gap-1 rounded-lg pr-1 transition ${
                       dimmed ? "pointer-events-none opacity-35" : ""
                     } ${
                       mark !== undefined
                         ? liveMarkClass(mark)
                         : item.id === currentChapterId
                           ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
-                          : "hover:bg-white/60"
+                          : draggingId === item.id
+                            ? ""
+                            : "hover:bg-white/60"
                     }`}
                   >
                     <button
@@ -1004,6 +1072,8 @@ function StructureTree({
                         item.id === currentChapterId ? beatsFoldedFor !== item.id : undefined
                       }
                       onClick={() => {
+                        // 刚按着「·」拖完松手：那一下 `click` 落在这颗按钮上（指针捕获在它里面），不是作者点了这一章。
+                        if (chapterDrag.justDropped()) return;
                         // 点当前章：收 / 开它的节拍（作者 2026-09-14）。点别的章：切过去，展开着。
                         setBeatsFoldedFor((held) =>
                           item.id === currentChapterId && held !== item.id ? item.id : null,
@@ -1048,18 +1118,30 @@ function StructureTree({
                        *
                        * 行高与 `py-1` / `self-stretch` 一个字没动（作者：「行高和行内其它
                        * 元素别动」），可点高度照旧是整行 40px，理由见上面那一段。
+                       *
+                       * **左内边距 2026-09-30 挪进了底下那个「·」**（`pl-2.5` → 按钮 `pl-0`、「·」那一格
+                       * `pl-2.5`）：那一格是拖章的抓手，左边那 10px 要算在它的热区里。「·」离行左沿还是
+                       * 10px，一个像素都没挪，上面那笔账照旧。
                        */
-                      className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-lg py-1 pl-2.5 pr-0.5 text-left"
+                      className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch rounded-lg py-1 pl-0 pr-0.5 text-left"
                     >
                       {/* ▼ 从 13px 收到 11px（作者 2026-09-14：「那个 ▼ 开关图标，小一到两号」）。只收
                           ▼ 那一支：「·」本来就只是一个点，跟着收会淡得看不见。节拍收起来时换成 ►，
-                          同一个字号（见上面 `beatsFoldedFor`）。 */}
+                          同一个字号（见上面 `beatsFoldedFor`）。
+
+                          **这一格是拖章的抓手**（作者 2026-09-30：「cursor移动到章节左侧的 · 附近时会变成可
+                          移动光标」）：热区是「·」连同它左边那 10px、上下撑满这一行（`-my-1 py-1` 把按钮的上下
+                          内边距也吃进来），别的地方都不是——整行都能拖的话，作者点一下章名切章时手一抖就挪了。
+                          按下没挪出门槛就松手，还是这颗按钮原来那一下（切章 / 收节拍）。拖不动的时候（live、
+                          冻着）不给抓手光标。 */}
                       <span
-                        className={
+                        data-drag-handle=""
+                        onPointerDown={(event) => chapterDrag.begin(item.id, event)}
+                        className={`-my-1 flex items-center self-stretch py-1 pl-2.5 ${draggable ? "cursor-grab" : ""} ${
                           item.id === currentChapterId
                             ? "text-[11px] text-[#b87819]"
                             : "text-[13px] text-[#a79b8d]"
-                        }
+                        }`}
                       >
                         {item.id !== currentChapterId
                           ? "·"
@@ -1468,7 +1550,8 @@ function StructureTree({
               不是标题。卷折起来时它跟着这一卷的章一起收；`dimmed` 时和章那几行一起淡、一起点不着。
             */}
             {!foldedVolumes.has(bucket.key) && (bucket.volume !== null || noVolumes) && (
-              <div className={dimmed ? "pointer-events-none opacity-35" : ""}>
+              /* `data-tree-tail`：拖着一章指到这一行，落点是这一组末尾（`chapterDrag.ts`）。 */
+              <div data-tree-tail="" className={dimmed ? "pointer-events-none opacity-35" : ""}>
                 <AddRowField
                   label={`在「${bucket.title}」末尾添加章`}
                   placeholder="添加章"
@@ -1498,7 +1581,33 @@ function StructureTree({
 
           2026-09-14 再挪一次：卷那一行的〔＋〕撤了，改成每一卷末尾一行「＋ 添加章」。
         */}
+        {/* 拖章：松手会插在哪儿（`chapterDrag.ts` 量的，从树的内容顶上算，跟着内容一起滚）。指针出了这棵树就没有这条线——松手不挪。 */}
+        {dropLine !== null && (
+          <div
+            aria-hidden="true"
+            data-drop-line=""
+            className="pointer-events-none absolute left-2 right-2 z-20 h-0.5 rounded-full bg-[#b87819]"
+            style={{ top: dropLine.lineTop - 1 }}
+          />
+        )}
       </div>
+      {/* 拖章：跟着指针走的那一行，半透明。位置由 `chapterDrag` 每一下 `pointermove` 直接写，不经 React 重画。 */}
+      {draggingId !== null && (
+        <div
+          ref={chapterDrag.ghostRef}
+          aria-hidden="true"
+          data-drag-ghost=""
+          className="pointer-events-none fixed left-0 top-0 z-[80] flex max-w-[220px] items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 opacity-80 shadow-md ring-1 ring-[#ded4c9]"
+        >
+          <span className="text-[13px] text-[#a79b8d]">·</span>
+          <span className="shrink-0 text-[12px] font-semibold tabular-nums tracking-[0.08em] text-[#8d7f6d]">
+            {chapterHeading(session.planWork, draggingId).number}
+          </span>
+          <span className="truncate text-[14px] text-[#645b53]">
+            {chapterHeading(session.planWork, draggingId).name || UNNAMED_CHAPTER}
+          </span>
+        </div>
+      )}
       {creatingVolume && (
         <NewVolumeDialog
           onCancel={() => setCreatingVolume(false)}

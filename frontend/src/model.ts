@@ -477,6 +477,32 @@ export function dissolveVolumeIn(
 }
 
 /**
+ * 在侧栏里拖一章，松手落在 `volumeId` 那一组（`null` = 未分卷）、排在 `beforeId` 那一章前面（`null` = 那一组末尾）——交回那一组
+ * 完整的新顺序（含它自己），就是 `relocateChapter`（`PUT /chapters/{id}/location`）要的那一份（作者 2026-09-30：「按住章节拖动可以
+ * 更换顺序……也可以拖动到其它卷中」）。
+ *
+ * **落回原处回 `null`**：同一组、先后一格没变（排在自己前面、排在紧跟着它的那一章前面、本来就在末尾又落在末尾），一笔都不用写。
+ * `beforeId` 已经不在那一组里（松手前那一刻树刚变过）也回 `null`：宁可不挪，不挪错。那一组照 `chapterSiblings` 认，同
+ * `relocateChapterIn`。
+ */
+export function chapterOrderAfterDrop(
+  chapters: readonly Chapter[],
+  chapterId: string,
+  volumeId: string | null,
+  beforeId: string | null,
+): string[] | null {
+  const moving = chapters.find((chapter) => chapter.id === chapterId);
+  if (moving === undefined || beforeId === chapterId) return null;
+  const current = chapterSiblings(chapters, volumeId).map((chapter) => chapter.id);
+  const others = current.filter((id) => id !== chapterId);
+  const at = beforeId === null ? others.length : others.indexOf(beforeId);
+  if (at < 0) return null;
+  const order = [...others.slice(0, at), chapterId, ...others.slice(at)];
+  const unchanged = moving.volumeId === volumeId && order.every((id, index) => id === current[index]);
+  return unchanged ? null : order;
+}
+
+/**
  * Moves a node to one of the insertion slots around its siblings. `targetSlot`
  * is measured against the pre-move list, so a group of three has four slots.
  */

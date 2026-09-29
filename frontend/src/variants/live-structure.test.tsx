@@ -823,6 +823,25 @@ describe("锁", () => {
     confirm.mockRestore();
   });
 
+  it("拖章：「·」不给抓手光标，按下拖动拖不起来，一笔没写出去", async () => {
+    // 作者 09-30 的拖章「live mode / 冻结时不给拖」。拖不起来 = 没有跟手的那一行、没有插入线；闸在按下那一刻（`canDrag`）。
+    open();
+    pick(renameItem);
+    await settleWrites();
+    vi.mocked(globalThis.fetch).mockClear();
+
+    const handle = structure().querySelector<HTMLElement>('[data-chapter-block="c4"] [data-drag-handle]')!;
+    expect(handle.className).not.toContain("cursor-grab");
+    fireEvent.pointerDown(handle, { pointerId: 5, button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(window, { pointerId: 5, clientX: 40, clientY: 200 });
+    expect(document.querySelector("[data-drag-ghost]")).toBeNull();
+    fireEvent.pointerUp(window, { pointerId: 5, clientX: 40, clientY: 200 });
+    await settleWrites();
+
+    expect(writes()).toEqual([]);
+    expect(session().planWork.chapters.find((one) => one.id === "c4")?.position).toBe(3);
+  });
+
   it("删卷：按下去连问都不问，一笔没写出去，那一卷和它的章都还在", async () => {
     // 同上一条（作者 09-30 的删卷「同删章」）：`confirm` 桩成 `true`，判据是确认框弹没弹——闸在 `dissolveVolume` 之前。
     open();

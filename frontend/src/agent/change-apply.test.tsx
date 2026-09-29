@@ -4183,6 +4183,30 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
     expect(session().planWork.volumes.some((one) => one.id === "vs")).toBe(true);
   });
 
+  /*
+    侧栏里拖章（作者 09-30）：「雨夜」冻着的时候它那一行的「·」不给抓手光标，按下拖动也拖不起来（拖不起来就没有跟手的那一行）；
+    拆章存好、解冻之后又拖得动。会话那一层 `relocateChapter` 本来也会挡（上面挪章那一条），这里问的是界面那一道：不让作者拖出一个
+    松手才被拒的样子。
+  */
+  it("拆「雨夜」在路上时在侧栏拖它：「·」不给抓手光标、拖不起来、一笔不发；存好之后又拖得动", async () => {
+    const b = gated();
+    const wire = openChangeList([chapterSplit()], { structureReply: () => ({ gate: b.gate, body: { revision: 2, before: chBefore, after: chAfter } }) }, book, "雨夜");
+    await press("拆这一章", "应用");
+    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true), { timeout: 3000 });
+
+    const handle = () => document.querySelector<HTMLElement>('[data-chapter-block="sA"] [data-drag-handle]')!;
+    expect(handle().className).not.toContain("cursor-grab");
+    fireEvent.pointerDown(handle(), { pointerId: 3, button: 0, clientX: 10, clientY: 10 });
+    fireEvent.pointerMove(window, { pointerId: 3, clientX: 40, clientY: 200 });
+    expect(document.querySelector("[data-drag-ghost]")).toBeNull();
+    fireEvent.pointerUp(window, { pointerId: 3, clientX: 40, clientY: 200 });
+
+    await b.release();
+    await adopted(wire, "ob");
+    expect(handle().className).toContain("cursor-grab");
+    expect(sent(wire, "PUT", "/chapters/sA/location")).toBe(false);
+  });
+
   it("拆节拍在路上时改章名照常写：节拍那两种落地不动章表，不拦", async () => {
     const a = gated();
     const rename = structuralItem({
