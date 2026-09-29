@@ -163,8 +163,11 @@ describe("卷那一行：↗ 常显，章那一行不动", () => {
 
     expect(classes(jump)).not.toContain("opacity-0");
     expect(jump.className).not.toContain("group-hover:");
-    // 那一行也不再带 `group`：它子树里再没有用得着它的东西。
-    expect(classes(volumeRow(volume.title))).not.toContain("group");
+    // ~~那一行也不再带 `group`：它子树里再没有用得着它的东西。~~ 作者 2026-09-30 要删卷：「鼠标hover到卷上的时候，↗ 旁边也
+    // 出现一个 x」——那颗 × 照章那一行指到才显，靠的就是这一行的 `group`。用得着它的只有那颗 ×，↗ 自己照旧常显（上面两句）。
+    expect(classes(volumeRow(volume.title))).toContain("group");
+    const cross = within(volumeRow(volume.title)).getByRole("button", { name: `删除「${volume.title}」` });
+    expect(cross.className).toContain("group-hover:opacity-100");
   });
 
   it("章上的 ↗ 照旧悬停才显——作者只说了卷", () => {
@@ -189,7 +192,10 @@ describe("卷那一行：↗ 常显，章那一行不动", () => {
 
     expect(within(row).queryByRole("button", { name: /新建一章|添加章/ })).toBeNull();
     expect(within(row).queryByRole("textbox")).toBeNull();
-    expect(row.lastElementChild).toBe(jump);
+    // ~~`row.lastElementChild` 就是 ↗~~：2026-09-30 起 ↗ 左边多了删卷那颗 ×，两颗装在 `OutlineJump` 那一摞里（同章那一行）。
+    // ↗ 仍是这一行最后一颗按钮、是最后那一摞的最后一个——贴着右缘没变。
+    expect(within(row).getAllByRole("button").at(-1)).toBe(jump);
+    expect(row.lastElementChild?.lastElementChild).toBe(jump);
   });
 });
 
