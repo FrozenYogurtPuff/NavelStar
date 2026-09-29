@@ -379,15 +379,18 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
         model_status = {"usable": False, "reason": "模型所在的档案已删除"}
 
     embedding = package_data.get("embedding")
-    embedding_model = (
-        _view_model(embedding.get("model"), profiles)
-        if has_package and isinstance(embedding, dict) else None
-    )
-    embedding_status = (
-        _model_status(embedding.get("model"), profiles)
-        if has_package and isinstance(embedding, dict)
-        else {"usable": False, "reason": "还没有选择作品"}
-    )
+    embedding_value = embedding.get("model") if isinstance(embedding, dict) else None
+    embedding_model = _view_model(embedding_value, profiles) if has_package else None
+    # 三种情况三句话。「没开书」和「开了书、这本书没选嵌入模型」从前共用一句「还没有选择作品」——书明明开着，
+    # 作者读到的却是书没打开。这本书从没选过（包里没有 embedding 那一格）和选过又改回「不用嵌入」
+    # （那一格的 model 是 null）是同一件事，说同一句。措辞跟设置面板这一节的词：「嵌入模型」
+    # （下拉的名字、`panel.ts` 那句「还没选嵌入模型，先在上面选一个。」），不说「向量模型」。
+    if not has_package:
+        embedding_status: dict[str, Any] = {"usable": False, "reason": "还没有选择作品"}
+    elif not isinstance(embedding_value, str) or not embedding_value:
+        embedding_status = {"usable": False, "reason": "这本书还没选嵌入模型"}
+    else:
+        embedding_status = _model_status(embedding_value, profiles)
     views = [
         {
             "id": item.get("id", ""),
