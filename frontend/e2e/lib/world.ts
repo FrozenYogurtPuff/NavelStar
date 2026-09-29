@@ -407,6 +407,45 @@ export function proposeDescriptionChange(
   );
 }
 
+const HISTORY_SCRIPT = `
+import json, sys
+from datetime import UTC, datetime, timedelta
+from backend.history import create_version
+
+package, rows = sys.argv[1], json.loads(sys.argv[2])
+now = datetime.now(UTC)
+for row in rows:
+    create_version(
+        package, label=row["label"], source=row["source"],
+        created_at=now - timedelta(minutes=row["minutesAgo"]),
+    )
+`;
+
+/**
+ * 在这一套世界的包里存几份**过去某个时刻**的历史版本（「历史版本」面板按日期分段、段抬头吸顶那几条要用）。
+ *
+ * 同 `proposeDescriptionChange`：不是打桩，是造一个真的初始状态——走的是后端自己的 `backend.history.create_version`
+ * （和 `POST /history`、当天第一次改动前那一份同一个函数，`VACUUM INTO` 出真的快照文件），只是多给一个 `created_at`：
+ * 界面上「昨天」「9月27日 周日」那几段，要真的有昨天、几天前存下的东西才画得出来，而这一套里没法等上一天。
+ *
+ * **在页面打开之前调**：后端这时候活着但闲着，它每次请求都重开历史索引，这里写进去的它下一次读就看得见。
+ * 自动的那几种别给超过 7 天前的：清理规则（`_cleanup`）会把 7 天以前的自动存档按天、按周删掉；手动的一直留着。
+ */
+export function seedHistory(
+  world: World,
+  rows: readonly { readonly label: string; readonly source: string; readonly minutesAgo: number }[],
+): void {
+  execFileSync(
+    resolvePython(),
+    ["-c", HISTORY_SCRIPT, world.packagePath, JSON.stringify(rows)],
+    {
+      cwd: REPO_ROOT,
+      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
+      stdio: "pipe",
+    },
+  );
+}
+
 const TEXT_ROUNDS_SCRIPT = `
 import json, sys
 from backend.e2e_fixture import create_text_rounds_fixture

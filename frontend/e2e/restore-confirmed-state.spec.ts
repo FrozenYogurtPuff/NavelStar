@@ -94,12 +94,14 @@ async function parkAFailedParagraph(page: Page, world: World) {
   await manuscript.pressSequentially(FIRST);
   await waitSaved(page);
 
-  // ② 存一份，起个名字。
+  // ② 手动保存一份，起个名字（~~「存一份」~~，2026-09-30 面板重做：顶栏「手动保存」就地起名，回车就存）。
   const history = await openHistory(page);
-  await history.getByRole("textbox", { name: "这一份叫什么" }).fill(LABEL);
-  await history.getByRole("button", { name: "存一份" }).click();
+  await history.locator("header").getByRole("button", { name: "手动保存" }).click();
+  const name = history.getByRole("textbox", { name: "这一份叫什么" });
+  await name.fill(LABEL);
+  await name.press("Enter");
   await expect(history.getByRole("status")).toBeVisible();
-  await expect(history.getByRole("listitem").filter({ hasText: LABEL })).toBeVisible();
+  await expect(history.getByRole("option", { name: new RegExp(LABEL) })).toBeVisible();
   await history.getByRole("button", { name: "关闭历史版本" }).click();
   await expect(history).toBeHidden();
 
@@ -147,16 +149,22 @@ async function parkAFailedParagraph(page: Page, world: World) {
   return manuscript;
 }
 
-/** 开历史版本、把那个名字的那一行还原回来。 */
+/**
+ * 开历史版本、把那个名字的那一行还原回来：点那一行，详情里「还原到这一份」，确认。
+ *
+ * 2026-09-30 起还原之后面板不关：等面板里那句回执出来（还原落了地、列表刷新了、「当前」下面多出「还原前」），再把面板
+ * 关掉——后面那几步要点正文、点顶栏，面板开着会挡住。
+ */
 async function restoreTo(page: Page, label: string) {
   const history = await openHistory(page);
-  await history
-    .getByRole("listitem")
-    .filter({ hasText: label })
-    .getByRole("button", { name: "还原到这一份" })
-    .click();
+  await history.getByRole("option", { name: new RegExp(label) }).click();
+  await history.getByRole("button", { name: "还原到这一份" }).click();
   const confirm = page.getByRole("dialog", { name: "还原确认" });
   await confirm.getByRole("button", { name: "还原" }).click();
+  await expect(history.getByRole("status")).toContainText(`已还原到「${label}」`);
+  await expect(history.getByRole("option").nth(1)).toContainText("还原前");
+  await history.getByRole("button", { name: "关闭历史版本" }).click();
+  await expect(history).toBeHidden();
 }
 
 test("还原前那批发不出去的字，还原之后不会再钻进包里", async ({ page, world }) => {

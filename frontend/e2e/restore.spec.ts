@@ -50,14 +50,19 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
   await manuscript.pressSequentially(first);
   await waitSaved(page);
 
-  // ② 存一份。
+  // ② 手动保存一份，起个名字（~~「存一份」~~——2026-09-30 面板重做：顶栏「手动保存」就地展开起名框，回车就存）。
   const history = await openHistory(page);
-  await history.getByRole("textbox", { name: "这一份叫什么" }).fill(label);
-  await history.getByRole("button", { name: "存一份" }).click();
+  await history.locator("header").getByRole("button", { name: "手动保存" }).click();
+  const name = history.getByRole("textbox", { name: "这一份叫什么" });
+  await name.fill(label);
+  await name.press("Enter");
   // 面板自己的回执——存这件事结没结束由它说，不由计时器说。
   await expect(history.getByRole("status")).toBeVisible();
-  // 列表里真的多了作者起的那个名字的一行。回执是面板说的，这一行是列表说的。
-  await expect(history.getByRole("listitem").filter({ hasText: label })).toBeVisible();
+  // 列表里真的多了作者起的那个名字的一行，选中着。回执是面板说的，这一行是列表说的。
+  await expect(history.getByRole("option", { name: new RegExp(label) })).toHaveAttribute(
+    "aria-selected",
+    "true",
+  );
   await history.getByRole("button", { name: "关闭历史版本" }).click();
   await expect(history).toBeHidden();
 
@@ -69,15 +74,20 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
   await waitSaved(page);
   await expect(manuscript).toContainText(second);
 
-  // ④ 还原到刚才那一份。认的是作者给它起的名字所在的那一行，不是第几行。
+  // ④ 还原到刚才那一份。认的是作者给它起的名字所在的那一行，不是第几行；点它，详情里「还原到这一份」。
   const reopened = await openHistory(page);
-  await reopened
-    .getByRole("listitem")
-    .filter({ hasText: label })
-    .getByRole("button", { name: "还原到这一份" })
-    .click();
+  await reopened.getByRole("option", { name: new RegExp(label) }).click();
+  await reopened.getByRole("button", { name: "还原到这一份" }).click();
   const confirm = page.getByRole("dialog", { name: "还原确认" });
   await confirm.getByRole("button", { name: "还原" }).click();
+
+  // 面板不关（作者 09-30）：那句话点名「还原前」那一份，它就在「当前」下面。看完关掉，回到正文。
+  await expect(reopened.getByRole("status")).toContainText(
+    `已还原到「${label}」，还原前的样子存在「还原前 · `,
+  );
+  await expect(reopened.getByRole("option").nth(1)).toContainText("还原前");
+  await reopened.getByRole("button", { name: "关闭历史版本" }).click();
+  await expect(reopened).toBeHidden();
 
   // ⑤ 正文回到第一段。
   const restored = page.getByRole("textbox", { name: "章节正文" });
