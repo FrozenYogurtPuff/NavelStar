@@ -276,11 +276,23 @@ describe("送什么：每张卡「最核心的正文」的全文", () => {
     expect(sent).toContain(para("入司", 1));
   });
 
+  it("自动那一半不带的一章（在当前章后面）：浮窗自己建的那一行送整章，不是开头", () => {
+    const later: Work = {
+      ...longBook,
+      chapters: longBook.chapters.map((chapter) => (chapter.id === "c4" ? { ...chapter, text: sixParagraphs("南市") } : chapter)),
+    };
+    // 地基：不开浮窗时第 4 章不在清单上——这一条走的是浮窗自己建行那一支，不是「自动那一行换成全文」。
+    expect(rowsWithId(listFor(later, []), "text:c4")).toEqual([]);
+    const list = listFor(later, [text("c4")]);
+    expect(row(list, "text:c4")).toMatchObject({ float: true, pinned: false, included: true });
+    expect(renderContextList(list)).toContain(`c4 · 第4章 南市\n${sixParagraphs("南市")}`);
+  });
+
   it("节拍：所在章这一拍那一截的**全文**（不是开头一句），带章和拍两个 id", () => {
     const excerpt = c3.text.slice(b5.range!.start, b5.range!.end);
     const sent = sentWith(longBook, [{ id: "beat:c3:b5", section: "text" }]);
-    expect(sent).toContain("章 c3 · 节拍 b5\n第3章 青绫纸 · 未拆的信\n");
-    expect(sent).toContain(excerpt);
+    // 连着抬头一起比：这一拍在当前章里，整章正文本来就在送出去的字里，光问「有这一截」问不出节拍那一块送了多少。
+    expect(sent).toContain(`章 c3 · 节拍 b5\n第3章 青绫纸 · 未拆的信\n${excerpt}\n`);
   });
 
   it("章纲、卷纲、计划节点：各自整段", () => {
