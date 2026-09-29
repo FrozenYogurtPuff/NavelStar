@@ -159,6 +159,31 @@ test("拖到别的卷那一行上：放进那一卷末尾，号跟着变", async
   await rail(page).screenshot({ path: resolve(SHOTS, "7-dragged-into-other-volume.png"), animations: "disabled" });
 });
 
+/*
+  拖完松手那一下 click 不许当成「点了这一章」。真浏览器里**只有这一种拖法**会在松手时派 click：拖出去又拖回来、落回按下的那颗「·」上
+  （实测事件序列）。拖到别处松手 Chrome 根本不派 click（pointerdown → gotpointercapture → pointerup → lostpointercapture），上面那几条
+  拆掉那道闸照样绿——那道闸在真浏览器里守的就是这一条。
+*/
+test("拖出去又拖回来、在自己那颗「·」上松手：不切到那一章，一笔不写", async ({ page }) => {
+  const world = await startSampleWorld();
+  await openWrite(page, world);
+  const before = places(world);
+  const grip = await center(handleOf(page, "青绫纸"));
+  await page.mouse.move(grip.x, grip.y);
+  await page.mouse.down();
+  await page.mouse.move(grip.x + 30, grip.y + 60, { steps: 8 });
+  await expect(page.locator("[data-drag-ghost]")).toBeVisible();
+  await page.mouse.move(grip.x, grip.y, { steps: 8 });
+  await page.mouse.up();
+  await expect(page.locator("[data-drag-ghost]")).toHaveCount(0);
+  // 等松手那一轮（连同紧跟着的 click、它引起的那一次重画）都过去：两帧。
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+
+  await expect(page.getByRole("heading", { level: 1 })).toContainText("入司");
+  await expect(page.getByTestId("save-status")).not.toContainText("保存中");
+  expect(places(world)).toEqual(before);
+});
+
 test("Esc 放弃、拖出这棵树松手：一笔不写", async ({ page }) => {
   const world = await startSampleWorld();
   await openWrite(page, world);
