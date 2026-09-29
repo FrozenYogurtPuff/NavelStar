@@ -3902,7 +3902,10 @@ function NextRoundCard({
       )}
       {!open && summaries.length > 0 && (
         <div className="-mt-1 px-3 pb-2">
-          {summaries.map((summary) => (
+          {summaries.map((summary) => {
+            // 列表型的那几系一条一行（作者 09-30，见 `LISTED_SUMMARIES`）；别的照旧「名字、名字、……」一路排下去。
+            const listed = LISTED_SUMMARIES.has(summary.id);
+            return (
             <p
               key={summary.id}
               // 一系一个落点：判据按它取那一行。按文字取会连外面那一层容器一起命中（它的
@@ -3910,7 +3913,8 @@ function NextRoundCard({
               data-context-summary={summary.id}
               // ~~`truncate`~~：那一行放不下就收成省略号，正是作者 2026-09-17 说的「不能只写两三条就……」。
               // 现在名字列全、放不下换行（这一行、以及它在卡里的外层都不许再带任何一种截断）。
-              className="text-[11px] leading-5 text-[#8c7860]"
+              // `text-left` 写明：作者 09-30「每行居中」——名字是按钮，按钮默认居中，这一行和里面的名字一律左对齐。
+              className="text-left text-[11px] leading-5 text-[#8c7860]"
             >
               {/*
                 作者 2026-09-18：「上下文中，当前选区、关联正文等这些表题应该加重颜色，与后面的内容有区分度」。
@@ -3938,8 +3942,13 @@ function NextRoundCard({
               {/* 冒号跟着表题深，不跟着名字浅：它是表题那一段的收尾。「管理」那一行的冒号在按钮之后，颜色同此。 */}
               <span className="font-medium text-[#5b5047]">：</span>
               {summary.entries.map((entry, index) => (
-                <span key={entry.id}>
-                  {index > 0 && "、"}
+                <span
+                  key={entry.id}
+                  data-context-summary-item=""
+                  // 列表型：一条一个块（表题自己那一行在上面），名字折行时续行跟这一条对齐，不回到最左边。
+                  className={listed ? "block pl-2" : undefined}
+                >
+                  {!listed && index > 0 && "、"}
                   <button
                     type="button"
                     /*
@@ -3956,10 +3965,11 @@ function NextRoundCard({
                       setRevealing(entry.id);
                     }}
                     // `inline-block`：一个名字整颗挪到下一行，不从中间断开；`max-w-full` + `break-words` 只管
-                    // 它自己比一行还宽那一种（那时候不断就横着溢出去了）。
-                    className="inline-block max-w-full break-words text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
+                    // 它自己比一行还宽那一种（那时候不断就横着溢出去了）。`text-left`：它自己折成几行时，每一行靠左
+                    // （按钮默认居中——作者 09-30 看到的「每行居中」就是这个）。
+                    className="inline-block max-w-full break-words text-left text-[#7a6a57] underline-offset-2 transition hover:text-[#8b5716] hover:underline"
                   >
-                    {entry.title}
+                    <SummaryName title={entry.title} />
                   </button>
                   {changed.has(entry.id) && (
                     // 和上一轮比新增或改过：名字后面一个小圆点，不占行（作者 09-26：收起态「卡片不再显示，不然太占地方」）。
@@ -3974,7 +3984,8 @@ function NextRoundCard({
                 </span>
               ))}
             </p>
-          ))}
+            );
+          })}
           {/*
             ~~`changed.length > 0` 时这里还有一段 `data-context-changed`：变了的那几条画成摊开后的完整 `ContextRow`（作者 09-16 第 4 条
             末句「变化新增或改变的部分在折叠状态时仍然显示展开后的完整卡片状态」）。~~ 作者 2026-09-26 撤了：「收缩状态永远只显示
@@ -3995,6 +4006,34 @@ function NextRoundCard({
         />
       )}
     </section>
+  );
+}
+
+/**
+ * 折叠态里**一条一行**的那几系（作者 09-30：「节拍进度（7 条）：铺垫：教室里的战力争论（225 字）、立人设：……上下文的节拍进度等字段
+ * 显示现在是每行居中，并且auto wrap有问题，需要调整」）。列表型的——每条是「名字 + 字数」、名字又长——挤成一行「、」连着排，长名字
+ * 整颗挪到下一行、行尾留一大截空，折开的那一截还居中。这几系改成表题一行在前、下面一条一行。别的系（章名、卡名这种短名字）照旧
+ * 「名字、名字、……」一路排下去：作者 09-26 要的是收起时一系一行，不占地方。
+ */
+const LISTED_SUMMARIES: ReadonlySet<ContextSectionId> = new Set(["beats"]);
+
+/**
+ * 摘要里的一个名字。名字末尾的「（…）」（节拍的「（225 字）」、段的「（光标在这里）」）**连同它前面那一个字**不许拆开：名字太长折行时，
+ * 括号那一截不单独落到下一行开头（作者 09-30 那一行里「（176 字）」就是这么被挤下去的）。只粘一个字，名字其余部分照常折。
+ */
+function SummaryName({ title }: { title: string }) {
+  const match = /^(.*\S)(（[^（）]*）)$/su.exec(title);
+  if (match === null) return <>{title}</>;
+  const head = [...match[1]];
+  const last = head.pop() ?? "";
+  return (
+    <>
+      {head.join("")}
+      <span className="whitespace-nowrap">
+        {last}
+        {match[2]}
+      </span>
+    </>
   );
 }
 

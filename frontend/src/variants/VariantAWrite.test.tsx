@@ -6481,6 +6481,48 @@ describe("「上下文」卡（B9-2）", () => {
     }
   });
 
+  it("列表型那一系（节拍进度）一条一行：表题在前，下面每条一个块、不用「、」连；别的系照旧「名字、名字」一路排（作者 09-30）", () => {
+    /*
+      作者 09-30：「节拍进度（7 条）：铺垫：教室里的战力争论（225 字）、立人设：……上下文的节拍进度等字段显示现在是每行居中，并且auto
+      wrap有问题，需要调整」。jsdom 不排版：这里钉的是结构（一条一个块、左对齐那一格写着）；真的折到了哪、计算样式是不是左对齐，在
+      `e2e/context-summary.spec.ts` 里量。
+    */
+    stubChangeList([]);
+    openWrite();
+    goToChapter("青绫纸");
+    const beats = summaryLine("beats");
+    if (beats === null) throw new Error("折叠态没有「节拍进度」那一行");
+    const items = [...beats.querySelectorAll<HTMLElement>("[data-context-summary-item]")];
+    expect(items).toHaveLength(3);
+    for (const item of items) {
+      expect(item.className.split(/\s+/)).toContain("block");
+      expect(item.textContent).not.toMatch(/^、/);
+    }
+    const other = summaryLine("setting") ?? summaryLine("text");
+    if (other === null) throw new Error("折叠态没有别的系可以比");
+    const others = [...other.querySelectorAll<HTMLElement>("[data-context-summary-item]")];
+    expect(others.length).toBeGreaterThan(1);
+    expect(others.slice(1).every((item) => item.textContent?.startsWith("、"))).toBe(true);
+    expect(others.some((item) => item.className.split(/\s+/).includes("block"))).toBe(false);
+  });
+
+  it("每一颗名字左对齐（按钮默认居中）；名字末尾的「（…）」连同它前面一个字不拆开，折行时不单独落到行首", () => {
+    stubChangeList([]);
+    openWrite();
+    goToChapter("青绫纸");
+    const names = [...card().querySelectorAll<HTMLElement>("[data-context-summary] button[aria-label^='在上下文里查看']")];
+    expect(names.length).toBeGreaterThan(3);
+    for (const name of names) expect(name.className.split(/\s+/)).toContain("text-left");
+    for (const line of card().querySelectorAll<HTMLElement>("[data-context-summary]")) {
+      expect(line.className.split(/\s+/)).toContain("text-left");
+    }
+    // 节拍那几条都以「（N 字）」收尾：括号那一截和它前面那个字在同一个不折行的小段里。
+    const beats = summaryLine("beats")!;
+    const glued = [...beats.querySelectorAll<HTMLElement>("button span.whitespace-nowrap")].map((one) => one.textContent);
+    expect(glued).toHaveLength(3);
+    for (const one of glued) expect(one).toMatch(/^[^（]（\d+ 字）$/);
+  });
+
   it("点折叠态里的条目：摊开，并且滚到那一条（滚的只有卡自己那一格，对话那一片不动）", () => {
     stubChangeList([]);
     openWrite();
