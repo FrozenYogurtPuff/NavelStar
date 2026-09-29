@@ -531,6 +531,11 @@ def build(target: Target, web_dist: Path, build_version: str) -> Path:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # Windows 上输出接到管道时默认是 cp1252，打中文日志会崩。
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description="拼 NavelStar 解压即用版")
     parser.add_argument(
         "--target", action="append", choices=[*TARGETS, "all"],
