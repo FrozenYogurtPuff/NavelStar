@@ -558,6 +558,26 @@ describe("记忆（只在 localStorage）", () => {
   });
 
   it("localStorage 被清掉 / 写坏 / 取用就抛：列表只剩「新建窗口」，不报错，照样能用", () => {
+    /*
+      「不报错」要单独问：读的时候抛了，React 会把这一次渲染整个重来一遍，第二遍 store 已经记着「读过了」、拿到空的，屏幕照样对——
+      列表对不等于没崩过。所以把这一路上冒到 window 上的错、打到 console.error 的都收着，最后要是空的。
+    */
+    const errors: unknown[] = [];
+    const onError = (event: ErrorEvent) => errors.push(event.error ?? event.message);
+    window.addEventListener("error", onError);
+    const consoleError = vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      errors.push(args);
+    });
+    try {
+      corruptedStorageRoundTrip();
+    } finally {
+      window.removeEventListener("error", onError);
+      consoleError.mockRestore();
+    }
+    expect(errors).toEqual([]);
+  });
+
+  function corruptedStorageRoundTrip() {
     const view = renderFloat();
     createFromList();
     view.unmount();
@@ -596,7 +616,7 @@ describe("记忆（只在 localStorage）", () => {
       getItem.mockRestore();
       setItem.mockRestore();
     }
-  });
+  }
 
   it("一个请求都不发：布局不写后端、不写配置文件，只写 localStorage 那一格", async () => {
     const fetchSpy = vi.mocked(globalThis.fetch);

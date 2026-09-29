@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   EMPTY_FLOAT_LAYOUT,
   FLOAT_EDGE,
@@ -272,6 +272,30 @@ describe("记忆：读回来一律最小化、夹进当前可视区域、坏了�
         WIDE,
       ).windows.map((win) => win.id),
     ).toEqual(["w1", "w2"]);
+  });
+
+  it("store：localStorage 里是坏的、取用就抛、写不进去——读回来是空的，一次都不抛", () => {
+    window.localStorage.setItem(FLOAT_LAYOUT_KEY, "{坏了");
+    reloadFloatLayoutStore();
+    expect(() => getFloatLayout()).not.toThrow();
+    expect(getFloatLayout()).toEqual(EMPTY_FLOAT_LAYOUT);
+
+    const getItem = vi.spyOn(Storage.prototype, "getItem").mockImplementation(() => {
+      throw new Error("SecurityError");
+    });
+    const setItem = vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+      throw new Error("QuotaExceededError");
+    });
+    try {
+      reloadFloatLayoutStore();
+      expect(() => getFloatLayout()).not.toThrow();
+      expect(getFloatLayout()).toEqual(EMPTY_FLOAT_LAYOUT);
+      expect(() => updateFloatLayout((layout) => createWindow(layout, WIDE).layout)).not.toThrow();
+      expect(getFloatLayout().windows).toHaveLength(1);
+    } finally {
+      getItem.mockRestore();
+      setItem.mockRestore();
+    }
   });
 
   it("store：改一次就写进 localStorage；「刷新」之后读回来，全是最小化；键名带前缀和版本号", () => {

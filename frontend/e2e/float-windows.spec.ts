@@ -81,6 +81,9 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
+  // 应用自己开页时会发几条（读设置、探模型那一次 `POST /agent/chat`），有的会晚到。等它们落定再开始记：
+  // 这里问的是「浮窗这一路发没发请求」，不是「应用开着时安不安静」（那一问在 `no-outbound.spec.ts`）。
+  await page.waitForLoadState("networkidle");
   const api: string[] = [];
   page.on("request", (request) => {
     if (new URL(request.url()).pathname.startsWith("/api/")) api.push(`${request.method()} ${request.url()}`);
