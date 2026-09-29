@@ -16,3 +16,7 @@ __pycache__/
 # 放在仓库根下是安全的：vitest 的 include 根在 frontend/、pytest 一律显式跑
 # backend/tests，两边都扫不到这里。唯一的例外是在仓库根裸跑 `pytest`——别那么跑。
 .worktree/
+
+# 解压即用版：packaging/build.py 的中间产物（下载缓存、拼好的运行文件夹）和 zip。
+/build/
+/dist/
