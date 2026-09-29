@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { work } from "../fixture";
 import { defaultMoments } from "../pickers";
 import { SessionProvider } from "../session";
-import type { Tensed } from "../types";
+import type { Tensed, Work } from "../types";
 import { PickerHost, usePicker } from "./PickerHost";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
@@ -218,6 +218,8 @@ function openMomentPicker(options: {
   card: Tensed;
   now?: string | null;
   current?: (string | null)[];
+  /** 换一本书开（缺省是样例书）。 */
+  source?: Work;
 }) {
   const picked: (string | null)[][] = [];
 
@@ -243,7 +245,7 @@ function openMomentPicker(options: {
   }
 
   render(
-    <SessionProvider work={work}>
+    <SessionProvider work={options.source ?? work}>
       <PickerHost>
         <Opener />
       </PickerHost>
@@ -811,6 +813,50 @@ describe("inserting a moment from the picker", () => {
     expect(
       within(dialog).getByRole("button", { name: "在「入司夜」之后插入时间点" }),
     ).toBeInTheDocument();
+  });
+
+  it("builds the first moment at the top level and takes it, when the timeline is empty", () => {
+    // 作者 09-30：时间轴一个时间点都没有时，点「插入时间点」没反应。现在按一下就建第一个（最外层）并选上。
+    render(
+      <SessionProvider work={{ ...work, timeNodes: [] }} initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
+    const dialog = screen.getByRole("dialog");
+    expect(momentOrder(dialog)).toEqual(["初始"]);
+
+    enterInsertMode(dialog);
+
+    // 单选那一种：选上、关窗，那一格读出新名字。
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("button", { name: "对应时间" })).toHaveTextContent("新时间点");
+    // 真的进了时间轴：再开一次，它在树里、在最外层，而且是这一格现在选着的那一个。
+    const reopened = reopenTimePicker();
+    expect(momentOrder(reopened)).toEqual(["初始", "新时间点"]);
+    expect(within(reopened).getByRole("button", { name: "选择 新时间点" }).className).toContain("bg-[#fff4dc]");
+    // 有了一个时间点，＋ 照旧只进插入模式、不再直接建。
+    enterInsertMode(reopened);
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(momentOrder(screen.getByRole("dialog"))).toEqual(["初始", "新时间点"]);
+    expect(
+      within(screen.getByRole("dialog")).getByRole("button", { name: "在「新时间点」之后插入时间点" }),
+    ).toBeInTheDocument();
+  });
+
+  it("ticks the first moment and stays open in the multi-select shape, when the timeline is empty", () => {
+    const { dialog, picked } = openMomentPicker({ card: office, now: null, source: { ...work, timeNodes: [] } });
+    expect(taken(dialog)).toEqual(["选择 初始 · 更新"]);
+
+    enterInsertMode(dialog);
+
+    // 多选那一种：勾上、窗口留着（中途关掉就没法再选别的）。
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(taken(screen.getByRole("dialog"))).toEqual(["选择 初始 · 更新", "选择 新时间点"]);
+    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "确定" }));
+    expect(picked).toHaveLength(1);
+    expect(picked[0][0]).toBeNull();
+    expect(picked[0]).toHaveLength(2);
   });
 
   it("leaves insert mode as soon as the author searches again", () => {

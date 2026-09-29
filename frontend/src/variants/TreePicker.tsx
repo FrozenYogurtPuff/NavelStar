@@ -128,6 +128,21 @@ export function TreePicker(props: TreePickerProps) {
                 aria-pressed={inserting}
                 onClick={() => {
                   if (inserting) return leaveInsert();
+                  /*
+                    **树里一行都没有时，按一下就建第一个**（作者 09-30 用标注工具点的：时间轴全空时点它「没反应」）。
+
+                    从前这一下只是进插入模式，而空树里能指的缝只有「在最前面插入时间点」那一条——它平时是透明的（悬停才显出
+                    ＋ 和那根线），列表那一格又写着「没有符合的条目。」：作者按下去，屏幕上只有这颗按钮自己变了色。空树里
+                    本来就只有这一个去处（最外层、最前面），不必让作者再去找那条缝。
+
+                    名字用草稿框里那三个字（`draftPlaceholder`，两处都是「新时间点」，也是 `insertTimeNode` 的默认名）；建完怎么
+                    选中照旧归 `onInsert`：单选那一种当场选上、关窗，多选那一种勾上、窗口留着。有一行（哪怕只是一个文件夹）
+                    就照旧进插入模式——那时缝不止一条，往哪儿放得作者指。
+                  */
+                  if (rows.length === 0) {
+                    insert.onInsert({ parentId: null, position: 0 }, insert.draftPlaceholder);
+                    return;
+                  }
                   enterInsert();
                 }}
                 className={`rounded-md px-2 py-1 text-[13px] leading-4 transition ${
