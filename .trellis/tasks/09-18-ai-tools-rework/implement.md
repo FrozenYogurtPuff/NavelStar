@@ -1998,3 +1998,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-29 · `2ca7ffc`（fe-notes-n2 一笔，main 直接快进）：笔记卡前端——`writes.ts` createNote / patchNote / deleteNote；session `notes` 走写入队列（按 id 合并、防抖、回滚），`insertNote` 前端铸 ULID 排最前、`updateNote` 当场挪最前；`CARD_KINDS` 第十二类 `note`（`noteTitle` = 首个非空行、空为「新笔记」，模板 / 失败横条 / 上下文共用）；`reveal` 可选（笔记无 ↗、无「去完整页面改」），新增可选 `bodyOnly`、`remove`；`TreeList` 组头可选挂点 `headerAction`（不给时 DOM 一字节不变）放「＋ 新建笔记」——当前标签页打开、光标落进正文；删除照资料 `window.confirm`，删后标签页占位；live 锁时新建 / 删除灰。
   门槛 pytest 1763 / verify 4513 / e2e 105 —— GATE=PASS；fe 7 刀全红；CONTROL 一刀「标题不跳过开头空行」红 1。
   CONTROL 这一轮自己的等待脚本 `until ! ps | grep -q <模式>` 自我命中卡住（记忆里 pgrep-self-match 那条的同一个坑，换成 ps+grep 也一样），杀掉后直接跑。
+- 09-29 · 作者：「笔记移动到侧边栏的第一条，并且笔记和下面的内容有个简单的淡分割线。笔记支持文件夹，「+ 新建」点击后下面有下拉选项新建笔记和新建文件夹，可以多层次嵌套，可以拖动文件进行组织。重新组织侧边栏：章改名为正文（因为里面已经有卷和章）；最外层的卷改名为卷纲」。
+  拆三单：be-note-folders（后端，schema 9 → 10；CONTROL 定照 Apple Notes：文件夹按名字在前、笔记按修改时间在后、拖动只改所属不手排、挪笔记不改 updated_at、不许挪进自己子孙、删文件夹连内容一起删且非空时先建一个「删除文件夹前」存档点）；fe-sidebar-reorg（笔记组第一 + 淡分割线、组名「正文」「卷纲」，现在做）；文件夹界面（「+ 新建」下拉、多层、拖动）等后端合进来再派。
+  fe /clear 换新会话 `851b7d68-…`（名字挂回 nsr-fe）。
