@@ -7,6 +7,8 @@ __pycache__/
 
 # Local NavelStar packages and SQLite runtime files
 *.navelstar/
+# 运行文件夹下的 data/：书、程序设置（含 AI 密钥）、导入用的 txt，一律不进库（作者 2026-09-29）。
+/data/
 *.sqlite3-wal
 *.sqlite3-shm
 

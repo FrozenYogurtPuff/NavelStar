@@ -131,9 +131,9 @@ function proposalKindsFromContract(): string[] {
 function createAllKindsFixture(world: World): FixtureResult {
   const python = resolvePython();
   const isolatedHome = path.join(world.dir, "fixture-home");
-  const isolatedXdg = path.join(world.dir, "fixture-xdg");
+  const isolatedRunFolder = path.join(world.dir, "fixture-run-folder");
   fs.mkdirSync(isolatedHome, { recursive: true });
-  fs.mkdirSync(isolatedXdg, { recursive: true });
+  fs.mkdirSync(isolatedRunFolder, { recursive: true });
   const pythonUserBase = execFileSync(
     python,
     ["-c", "import site; print(site.getuserbase())"],
@@ -147,7 +147,7 @@ function createAllKindsFixture(world: World): FixtureResult {
       env: {
         ...process.env,
         HOME: isolatedHome,
-        XDG_CONFIG_HOME: isolatedXdg,
+        NAVELSTAR_HOME: isolatedRunFolder,
         NAVELSTAR_CONFIG_HOME: world.configHome,
         NAVELSTAR_WORKS_HOME: world.dir,
         PYTHONUSERBASE: process.env.PYTHONUSERBASE ?? pythonUserBase,

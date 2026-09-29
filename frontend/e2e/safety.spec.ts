@@ -9,7 +9,7 @@ import { recallRealSettings } from "./lib/tripwire";
  * 安全线的那条用例。
  *
  * `backend/settings.py` 的 `user_settings_path()` 在没有 `NAVELSTAR_CONFIG_HOME`
- * 时落在 `~/.config/navelstar/settings.json`——**作者真实的 provider 档案和真实的
+ * 时落在仓库（运行文件夹）的 `data/settings.json`（2026-09-29 之前是 `~/.config/navelstar/`）——**作者真实的 provider 档案和真实的
  * API key 就在那个文件里**。这一套会起真后端，界面上又点得到设置面板；只要起后端
  * 那一步继承了空环境，跑一次 e2e 就把作者的真 key 改写掉了。
  *

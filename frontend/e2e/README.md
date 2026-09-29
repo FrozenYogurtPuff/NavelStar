@@ -59,7 +59,7 @@ git。
 ## 安全线：绝不许碰作者真实的全局设置
 
 `backend/settings.py` 的 `user_settings_path()` 在没有 `NAVELSTAR_CONFIG_HOME` 时
-落在 `~/.config/navelstar/settings.json`。**作者真实的 provider 档案和真实的 API
+落在仓库（运行文件夹）的 `data/settings.json`（2026-09-29 之前是 `~/.config/navelstar/`）。**作者真实的 provider 档案和真实的 API
 key 就在那个文件里**，那个文件在这台机器上是真的存在的。一套会起真后端、界面上又
 点得到设置面板的 e2e，只要继承了空环境，跑一次就把作者的真 key 改写掉。
 
@@ -80,8 +80,9 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
 守卫的失败信息里**一个字节的文件内容都不打印**——那份文件里就是不能泄出去的东西
 （PRD 5.2）。只说「变了 / 从无到有 / 从有到无」。
 
-另外 `XDG_CONFIG_HOME` 也一起指向临时目录：`user_settings_path()` 有两道门，第一道
-没设时会走第二道，而作者本机的 `XDG_CONFIG_HOME` 是真的。两道都堵上之后，拆掉第一
+另外 `NAVELSTAR_HOME`（运行文件夹）也一起指向临时目录：`user_settings_path()` 有两道门，
+第一道没设时落到运行文件夹下的 `data/settings.json`，而仓库自己那份是真的。~~第二道原来是
+`XDG_CONFIG_HOME`~~（2026-09-29 设置搬出用户目录，XDG 不再管用）。两道都堵上之后，拆掉第一
 行仍然会被第 2 道守卫抓住（后端报出来的 `configPath` 不再等于本次那条），**而拆的
 那一刻作者的真文件也仍然是安全的**。守卫是用来发现错误的，不是用来兜住后果的,两件
 事都要有人做。

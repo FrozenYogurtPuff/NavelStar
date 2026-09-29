@@ -22,10 +22,14 @@ _SETTINGS_GUARD_SHA256: str | None = None
 
 
 def _unoverridden_user_settings_path() -> Path:
-    """Ask the production resolver for its path with config overrides removed."""
+    """Ask the production resolver for its path with config overrides removed.
+
+    That is the run folder's `data/settings.json` in this checkout — where the author's real
+    AI keys live — so `NAVELSTAR_HOME` is dropped as well.
+    """
     from backend.settings import user_settings_path
 
-    saved = {name: os.environ.pop(name, None) for name in ("NAVELSTAR_CONFIG_HOME", "XDG_CONFIG_HOME")}
+    saved = {name: os.environ.pop(name, None) for name in ("NAVELSTAR_CONFIG_HOME", "NAVELSTAR_HOME")}
     try:
         return user_settings_path()
     finally:
@@ -75,7 +79,9 @@ def _coverage_gate_state(session: pytest.Session) -> tuple[bool, str]:
 def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Make even tests that forget their own settings override harmless."""
     monkeypatch.setenv("HOME", str(tmp_path / "home"))
-    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg-config"))
+    # 运行文件夹：设置和作品的默认都在它下面的 data/。不指到临时目录，一条忘了设 NAVELSTAR_CONFIG_HOME
+    # 的测试就会写进仓库的 data/settings.json（作者真实的密钥），收场时由设置守卫喊出来。
+    monkeypatch.setenv("NAVELSTAR_HOME", str(tmp_path / "navelstar-home"))
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     monkeypatch.setenv("NAVELSTAR_WORKS_HOME", str(tmp_path / "works"))
     yield

@@ -9,7 +9,7 @@ import { resolvePython } from "./python";
  * 这一套里唯一一件比所有判据都重要的事：**e2e 绝不许碰作者真实的全局设置。**
  *
  * `backend/settings.py` 的 `user_settings_path()` 在没有 `NAVELSTAR_CONFIG_HOME`
- * 时落在 `~/.config/navelstar/settings.json`——**作者真实的 provider 档案和真实的
+ * 时落在仓库（运行文件夹）的 `data/settings.json`（2026-09-29 之前是 `~/.config/navelstar/`）——**作者真实的 provider 档案和真实的
  * API key 就在那个文件里**。一套会起真后端、界面上又点得到设置面板的 e2e，只要
  * 继承了空环境，就会把作者的真 key 改写掉。
  *
@@ -49,6 +49,8 @@ export type Fingerprint =
 export function realUserSettingsPath(): string {
   const env = { ...process.env };
   delete env.NAVELSTAR_CONFIG_HOME;
+  // 运行文件夹也不能带：要问的是这一份仓库自己的 data/settings.json。
+  delete env.NAVELSTAR_HOME;
   const printed = execFileSync(
     resolvePython(),
     ["-c", "from backend.settings import user_settings_path; print(user_settings_path())"],
@@ -125,7 +127,7 @@ export async function assertConfigHome(backendBase: string, expected: string): P
         "**安全线破了：后端写设置的地方不在本次的临时目录里。**",
         `本次应该是：${expected}`,
         `后端说它会写：${String(configPath)}`,
-        "如果上面那一行指向 ~/.config/navelstar/settings.json，那就是作者真实的 API key 所在。",
+        "如果上面那一行指向仓库的 data/settings.json，那就是作者真实的 API key 所在。",
         "起后端的那一步漏了 NAVELSTAR_CONFIG_HOME——去看 e2e/lib/world.ts。",
       ].join("\n"),
     );

@@ -335,7 +335,8 @@ def test_works_root_routes_preserve_original_text_and_clear_without_mkdir(tmp_pa
     assert initial.status_code == 200
     assert initial.json() == {
         "worksRoot": "",
-        "effective": str((fake_home / "NavelStar").resolve()),
+        # ~~`~/NavelStar`~~：作品默认在运行文件夹下的 data/（作者 09-29）；运行文件夹由 conftest 指到临时目录。
+        "effective": str((Path(os.environ["NAVELSTAR_HOME"]) / "data").resolve()),
         "source": "default",
         "exists": False,
     }

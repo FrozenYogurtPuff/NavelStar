@@ -89,17 +89,18 @@ function trace(child: ChildProcess): Child {
  * 起一个子进程时**自己造一份环境**，不是把 `process.env` 原样递下去。
  *
  * 这是安全线落地的那一行。`NAVELSTAR_CONFIG_HOME` 指向本次的临时目录；
- * `XDG_CONFIG_HOME` 也指过去——`user_settings_path()` 有两道门，第一道没设时会走
- * 第二道，而作者本机的 `XDG_CONFIG_HOME` 是真的。两道都堵上之后，判据 6 拆掉第一
+ * `NAVELSTAR_HOME`（运行文件夹）也指过去——`user_settings_path()` 有两道门，第一道没设时
+ * 落到运行文件夹下的 `data/settings.json`，而仓库自己的那份是真的（作者的 AI key）。
+ * ~~第二道原来是 `XDG_CONFIG_HOME`~~：2026-09-29 设置搬出用户目录，XDG 不再管用。两道都堵上之后，判据 6 拆掉第一
  * 行仍然会变红（后端报出来的 `configPath` 不再等于本次那条），**而拆的那一刻作者
  * 的真文件也仍然是安全的**——守卫是用来发现错误的，不是用来兜住后果的，两件事都
  * 要有人做。
  */
-function childEnv(configHome: string, xdgHome: string): NodeJS.ProcessEnv {
+function childEnv(configHome: string, runFolder: string): NodeJS.ProcessEnv {
   return {
     ...process.env,
     NAVELSTAR_CONFIG_HOME: configHome,
-    XDG_CONFIG_HOME: xdgHome,
+    NAVELSTAR_HOME: runFolder,
   };
 }
 
@@ -183,12 +184,12 @@ async function startSeededWorld(sample: boolean, gated: boolean): Promise<World>
   const python = resolvePython();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "navelstar-e2e-"));
   const configHome = path.join(dir, "config");
-  const xdgHome = path.join(dir, "xdg");
+  const runFolder = path.join(dir, "run-folder");
   const packagePath = path.join(dir, "工作.navelstar");
   const gateDir = gated ? path.join(dir, "gate") : undefined;
   fs.mkdirSync(configHome, { recursive: true });
-  fs.mkdirSync(xdgHome, { recursive: true });
-  const env = childEnv(configHome, xdgHome);
+  fs.mkdirSync(runFolder, { recursive: true });
+  const env = childEnv(configHome, runFolder);
 
   // 默认仍是空包。**只有显式的 `startSampleWorld()` 才加 `--sample`**：AC-P2 要的
   // 是「从起名开始」，一个已经有书名有章的包会让「起名」变成「改名」。
@@ -330,7 +331,7 @@ export function makeEmptyPackage(world: World, name: string): string {
   const packagePath = path.join(world.dir, name);
   execFileSync(resolvePython(), ["-m", "backend.seed", packagePath], {
     cwd: REPO_ROOT,
-    env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+    env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
     stdio: "pipe",
   });
   return packagePath;
@@ -400,7 +401,7 @@ export function proposeDescriptionChange(
     ],
     {
       cwd: REPO_ROOT,
-      env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
       stdio: "pipe",
     },
   );
@@ -443,7 +444,7 @@ export function proposeTextRounds(
     ],
     {
       cwd: REPO_ROOT,
-      env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
       stdio: "pipe",
     },
   );
@@ -484,7 +485,7 @@ export function proposeToolRounds(
     ],
     {
       cwd: REPO_ROOT,
-      env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
       stdio: "pipe",
     },
   );
@@ -540,7 +541,7 @@ export function proposeStackedRound(
     ],
     {
       cwd: REPO_ROOT,
-      env: childEnv(world.configHome, path.join(world.dir, "xdg")),
+      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
       stdio: "pipe",
     },
   );

@@ -56,11 +56,11 @@ def test_works_root_environment_precedes_settings_and_defaults_are_safe(tmp_path
     monkeypatch.delenv("NAVELSTAR_WORKS_HOME")
     assert works_root() == settings_root
     (config / "settings.json").write_text(json.dumps({"version": 3}), encoding="utf-8")
-    home = tmp_path / "fake-home"
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
-    assert works_root() == home / "NavelStar"
-    assert not (home / "NavelStar").exists()
+    # ~~默认 `~/NavelStar`~~：作品默认放在运行文件夹下的 data/（作者 09-29），不在用户目录。
+    run_folder = tmp_path / "run-folder"
+    monkeypatch.setenv("NAVELSTAR_HOME", str(run_folder))
+    assert works_root() == run_folder / "data"
+    assert not (run_folder / "data").exists()
 
 
 def test_settings_for_write_preserves_last_package_and_works_root(tmp_path: Path, monkeypatch) -> None:
@@ -454,8 +454,10 @@ def test_unavailable_model_is_distinct(tmp_path: Path, monkeypatch) -> None:
 
 def test_config_path_precedence_and_short_hint(tmp_path: Path, monkeypatch) -> None:
     monkeypatch.delenv("NAVELSTAR_CONFIG_HOME", raising=False)
+    # ~~XDG_CONFIG_HOME → xdg/navelstar/settings.json~~：设置不落用户目录，XDG 不再管用（作者 09-29）。
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "xdg"))
-    assert user_settings_path() == tmp_path / "xdg" / "navelstar" / "settings.json"
+    monkeypatch.setenv("NAVELSTAR_HOME", str(tmp_path / "run-folder"))
+    assert user_settings_path() == tmp_path / "run-folder" / "data" / "settings.json"
     from backend.settings import masked_key
     assert masked_key("abcd")["hint"] is None
 
@@ -796,7 +798,9 @@ def test_provider_model_list_rejects_non_list_data(tmp_path: Path, monkeypatch) 
 def test_default_config_path(monkeypatch) -> None:
     monkeypatch.delenv("NAVELSTAR_CONFIG_HOME", raising=False)
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    assert user_settings_path() == Path.home() / ".config" / "navelstar" / "settings.json"
+    monkeypatch.delenv("NAVELSTAR_HOME", raising=False)
+    # ~~`~/.config/navelstar/settings.json`~~：运行文件夹（仓库根）下的 data/settings.json（作者 09-29）。
+    assert user_settings_path() == Path(__file__).resolve().parents[2] / "data" / "settings.json"
 
 
 def test_provider_models_persist_and_retain(monkeypatch, tmp_path: Path) -> None:

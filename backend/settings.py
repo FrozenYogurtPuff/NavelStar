@@ -28,13 +28,28 @@ def reset_package(token: Any) -> None:
     _PACKAGE.reset(token)
 
 
+def app_root() -> Path:
+    """运行文件夹：`NAVELSTAR_HOME`，没设就是仓库根（`backend/` 的上一层）。便携版的启动器会设它。
+
+    程序自己的数据（书、设置里的 AI 密钥）都放在它下面的 `data/`，不落用户目录（作者 09-29：
+    「AI key ……不会在 user 目录吧，如果是的话，你最好移动到在同文件夹下」）。
+    """
+    override = os.getenv("NAVELSTAR_HOME")
+    if override:
+        return Path(override).expanduser()
+    return Path(__file__).resolve().parents[1]
+
+
+def app_data_dir() -> Path:
+    return app_root() / "data"
+
+
 def user_settings_path() -> Path:
+    # ~~`XDG_CONFIG_HOME` → `~/.config/navelstar/settings.json`~~：作者要的是不落用户目录，两支都去掉。
     override = os.getenv("NAVELSTAR_CONFIG_HOME")
     if override:
         return Path(override).expanduser() / "settings.json"
-    root = os.getenv("XDG_CONFIG_HOME")
-    base = Path(root).expanduser() if root else Path.home() / ".config"
-    return base / "navelstar" / "settings.json"
+    return app_data_dir() / "settings.json"
 
 
 def works_root() -> Path:
@@ -45,7 +60,7 @@ def works_root() -> Path:
     configured = user_settings().get("worksRoot")
     if isinstance(configured, str) and configured.strip():
         return Path(configured).expanduser()
-    return Path.home() / "NavelStar"
+    return app_data_dir()
 
 
 def works_root_setting() -> dict[str, Any]:
