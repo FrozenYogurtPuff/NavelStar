@@ -224,6 +224,22 @@ describe("创作 · 拖一章", () => {
     expect(mainButtonOf("c3").contains(handle)).toBe(true);
   });
 
+  it("按在章名那一大片上拖：拖不起来——抓手只有「·」那一小块（作者：「· 附近」，调度端：「别整行都是」）", async () => {
+    const calls = stubServer();
+    openWrite();
+    const name = within(mainButtonOf("c3")).getByText("青绫纸");
+    const y = slotY(slotOf("c3"), 0) + ROW / 2;
+    const down = createEvent.pointerDown(name, { pointerId: 7, button: 0, clientX: 80, clientY: y });
+    fireEvent(name, down);
+    expect(down.defaultPrevented).toBe(false);
+    moveTo(80, slotY(slotOf("c6"), 0) + 5);
+    expect(document.querySelector("[data-drag-ghost]")).toBeNull();
+    expect(document.querySelector("[data-drop-line]")).toBeNull();
+    release(80, slotY(slotOf("c6"), 0) + 5);
+    await settled();
+    expect(locations(calls)).toEqual([]);
+  });
+
   it("同一卷里往下拖：路上有虚影、跟手的那一行、插入线；松手插进去，号跟着变，发的是那一组整组的新顺序", async () => {
     const calls = stubServer();
     openWrite();
@@ -265,6 +281,12 @@ describe("创作 · 拖一章", () => {
     ]);
     // 号跟着位置走：青绫纸现在是第 5 章。
     expect(within(mainButtonOf("c3")).getByText("5")).toBeInTheDocument();
+    // 节拍挂在章底下，跟着章走：三拍一拍不少、还是它的。
+    expect(session().planWork.chapters.find((one) => one.id === "c3")!.beats.map((beat) => beat.id)).toEqual([
+      "b4",
+      "b5",
+      "b6",
+    ]);
   });
 
   it("拖到别的卷那一行上：放进那一卷末尾，那一行亮一下", async () => {
