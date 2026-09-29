@@ -1,0 +1,61 @@
+{
+  "rule": "删卷时卷里的章去哪儿、排在哪儿（创作页侧栏卷那一行的 ×，作者 09-30：「默认卷中的内容保持章节数字不变，也就是说如果前面有卷就自动合并到前面卷，否则合并到后面的卷中」）。前面有卷（哪怕是空的）→ 按原先后接到前一卷末尾；没有前面的卷、有后面的卷 → 按原先后接到后一卷开头；前后都没有卷 → 进「未分卷」，排在未分卷原有那几章的前面（未分卷总在最后，那正是这一卷原来的位置）。三种都保证全书按顺序数下来的章 id 序列一个都不变。后端 backend/manuscript.py 的 _merge_away_chapters、前端 frontend/src/model.ts 的 dissolveVolumeIn 各拿这一份测。volumes 按卷序列卷 id；chapters 按全书顺序列 [章 id, 卷 id 或 null]，同一卷里的先后就是卷内序号 0、1、2……；into 是章并进的那一卷（null = 未分卷），空卷也照同一条规则给。",
+  "cases": [
+    {
+      "name": "中间一卷：接到前一卷末尾",
+      "volumes": ["va", "vb", "vc"],
+      "chapters": [["a1", "va"], ["a2", "va"], ["b1", "vb"], ["b2", "vb"], ["c1", "vc"], ["u1", null]],
+      "delete": "vb",
+      "into": "va",
+      "expected": [["a1", "va"], ["a2", "va"], ["b1", "va"], ["b2", "va"], ["c1", "vc"], ["u1", null]]
+    },
+    {
+      "name": "最后一卷：接到前一卷末尾，不进未分卷",
+      "volumes": ["va", "vb"],
+      "chapters": [["a1", "va"], ["b1", "vb"], ["b2", "vb"], ["u1", null]],
+      "delete": "vb",
+      "into": "va",
+      "expected": [["a1", "va"], ["b1", "va"], ["b2", "va"], ["u1", null]]
+    },
+    {
+      "name": "第一卷：接到后一卷开头",
+      "volumes": ["va", "vb", "vc"],
+      "chapters": [["a1", "va"], ["a2", "va"], ["b1", "vb"], ["c1", "vc"]],
+      "delete": "va",
+      "into": "vb",
+      "expected": [["a1", "vb"], ["a2", "vb"], ["b1", "vb"], ["c1", "vc"]]
+    },
+    {
+      "name": "前一卷是空的：照样并进它",
+      "volumes": ["va", "vb"],
+      "chapters": [["b1", "vb"], ["b2", "vb"], ["u1", null]],
+      "delete": "vb",
+      "into": "va",
+      "expected": [["b1", "va"], ["b2", "va"], ["u1", null]]
+    },
+    {
+      "name": "唯一一卷：进未分卷，排在未分卷原有那几章前面",
+      "volumes": ["va"],
+      "chapters": [["a1", "va"], ["a2", "va"], ["u1", null], ["u2", null]],
+      "delete": "va",
+      "into": null,
+      "expected": [["a1", null], ["a2", null], ["u1", null], ["u2", null]]
+    },
+    {
+      "name": "唯一一卷、未分卷里没有章：整卷成了未分卷",
+      "volumes": ["va"],
+      "chapters": [["a1", "va"], ["a2", "va"]],
+      "delete": "va",
+      "into": null,
+      "expected": [["a1", null], ["a2", null]]
+    },
+    {
+      "name": "空卷：一章都不动",
+      "volumes": ["va", "vb", "vc"],
+      "chapters": [["a1", "va"], ["c1", "vc"]],
+      "delete": "vb",
+      "into": "va",
+      "expected": [["a1", "va"], ["c1", "vc"]]
+    }
+  ]
+}

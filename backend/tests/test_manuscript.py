@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from backend import manuscript
 from backend.app import create_app
 from backend.collab import save_round
-from backend.storage import load_work, normalize_chapter_title
+from backend.storage import create_package, load_work, normalize_chapter_title
 
 ULID_A = "01ARZ3NDEKTSV4RRFFQ69G5FAV"
 ULID_B = "01ARZ3NDEKTSV4RRFFQ69G5FAW"
@@ -268,6 +268,95 @@ def test_create_volume_records_same_session_history_shape_as_chapter(seeded: Pat
     assert len(history) == 1
     assert history[0]["source"] == "session"
     assert history[0]["label"] == "当天第一次改动前"
+
+
+VOLUME_DISSOLVE_CASES = json.loads(
+    (Path(__file__).resolve().parents[2] / "contracts/volume-dissolve-cases.json").read_text(encoding="utf-8")
+)["cases"]
+
+
+@pytest.mark.parametrize("case", VOLUME_DISSOLVE_CASES, ids=[case["name"] for case in VOLUME_DISSOLVE_CASES])
+def test_delete_volume_with_merge_follows_the_shared_rule(tmp_path: Path, case: dict[str, Any]) -> None:
+    """删卷连章（侧栏卷上那颗 ×，作者 09-30）：章去哪一卷、排在哪儿照 `contracts/volume-dissolve-cases.json`，前端乐观那一份读同一张表。
+
+    判据落在「全书按顺序数下来的章 id 序列一模一样」上：章的号是它在全书里排第几，序列不变就是号一个都没变。
+    """
+    counts: dict[str | None, int] = {}
+    chapters = []
+    for chapter_id, volume_id in case["chapters"]:
+        chapters.append({"id": chapter_id, "volumeId": volume_id, "position": counts.get(volume_id, 0), "title": chapter_id})
+        counts[volume_id] = counts.get(volume_id, 0) + 1
+    package = tmp_path / "卷.navelstar"
+    create_package(package, {
+        "title": "卷",
+        "volumes": [{"id": volume_id, "position": index, "title": volume_id} for index, volume_id in enumerate(case["volumes"])],
+        "chapters": chapters,
+    })
+    before = [chapter["id"] for chapter in load_work(package)["chapters"]]
+    assert before == [chapter_id for chapter_id, _ in case["chapters"]]
+
+    manuscript.delete_volume(str(package), case["delete"], merge_chapters=True)
+
+    work = load_work(package)
+    assert [chapter["id"] for chapter in work["chapters"]] == before
+    assert [[chapter["id"], chapter["volumeId"]] for chapter in work["chapters"]] == case["expected"]
+    moved = [chapter_id for chapter_id, volume_id in case["chapters"] if volume_id == case["delete"]]
+    assert all(dict(case["expected"])[chapter_id] == case["into"] for chapter_id in moved)
+    seats: dict[str | None, int] = {}
+    for chapter in work["chapters"]:
+        assert chapter["position"] == seats.get(chapter["volumeId"], 0), chapter
+        seats[chapter["volumeId"]] = chapter["position"] + 1
+    assert [volume["id"] for volume in work["volumes"]] == [v for v in case["volumes"] if v != case["delete"]]
+    assert [volume["position"] for volume in work["volumes"]] == list(range(len(case["volumes"]) - 1))
+
+
+def test_delete_volume_route_merges_its_chapters_and_its_outline_goes(seeded: Path) -> None:
+    client = _client(seeded)
+    # 卷纲直接写进库：删卷得是今天第一笔经过接口的写入，下面才问得到「当天第一次改动前」那一份是它打的。
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        conn.execute("UPDATE volume SET outline = '卷二的卷纲' WHERE id = 'v2'")
+        conn.commit()
+    before = load_work(seeded)
+    order = [chapter["id"] for chapter in before["chapters"]]
+
+    response = client.delete("/volumes/v2?merge=1")
+
+    assert response.status_code == 200
+    assert response.json() == {"revision": before["revision"] + 1}
+    after = load_work(seeded)
+    assert [chapter["id"] for chapter in after["chapters"]] == order
+    v1 = [(chapter["id"], chapter["position"]) for chapter in after["chapters"] if chapter["volumeId"] == "v1"]
+    assert v1 == [("c1", 0), ("c2", 1), ("c3", 2), ("c4", 3), ("c5", 4), ("c6", 5), ("c7", 6), ("c8", 7)]
+    assert [volume["id"] for volume in after["volumes"]] == ["v1"]
+    with sqlite3.connect(seeded / "work.sqlite3") as conn:
+        assert conn.execute("SELECT COUNT(*) FROM volume WHERE id = 'v2'").fetchone()[0] == 0
+    # 和删章一样：当天第一次改动前那一份照常打，删卷不另打；那一份里卷二连同卷纲、两章都还在。
+    history = client.get("/history").json()
+    assert [(row["source"], row["label"]) for row in history] == [("session", "当天第一次改动前")]
+    with sqlite3.connect(seeded / "history" / f"{history[0]['id']}.sqlite3") as conn:
+        assert conn.execute("SELECT outline FROM volume WHERE id = 'v2'").fetchone()[0] == "卷二的卷纲"
+        assert conn.execute("SELECT COUNT(*) FROM chapter WHERE volume_id = 'v2'").fetchone()[0] == 2
+    assert client.delete("/volumes/v2?merge=1").status_code == 404
+    assert client.delete("/volumes/v1?merge=2").status_code == 422
+
+
+def test_delete_volume_with_merge_is_one_transaction(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """章挪完、卷删了、卷序压实之前出了事：整笔退回，章一章都没挪（「一个事务里做完」）。"""
+    before = load_work(seeded)
+
+    def fail(*_: object, **__: object) -> None:
+        raise manuscript.PlanConstraintError("中途失败")
+
+    monkeypatch.setattr(manuscript, "_set_order", fail)
+    response = _client(seeded).delete("/volumes/v2?merge=1")
+
+    assert response.status_code == 422
+    after = load_work(seeded)
+    assert [(c["id"], c["volumeId"], c["position"]) for c in after["chapters"]] == [
+        (c["id"], c["volumeId"], c["position"]) for c in before["chapters"]
+    ]
+    assert after["volumes"] == before["volumes"]
+    assert after["revision"] == before["revision"]
 
 
 def test_create_chapter_persists_bumps_revision_and_is_documented(seeded: Path) -> None:

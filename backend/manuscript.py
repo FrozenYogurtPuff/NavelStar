@@ -285,18 +285,71 @@ def reorder_volumes(package_path: str, volume_ids: list[str]) -> dict[str, int]:
     return {"revision": revision}
 
 
-def delete_volume(package_path: str, volume_id: str) -> dict[str, int]:
-    """Delete an empty volume. A volume that still holds chapters is refused: the schema
-    would set their volume to null and collide with the volume-less chapters' positions."""
+def delete_volume(
+    package_path: str, volume_id: str, *, merge_chapters: bool = False
+) -> dict[str, int]:
+    """Delete a volume.
+
+    Without ``merge_chapters`` only an empty volume goes. A volume that still holds chapters is
+    refused: the schema would set their volume to null and collide with the volume-less chapters'
+    positions. Adopting an agent's 「删卷」 proposal takes this path and must keep doing so.
+
+    With ``merge_chapters`` (the sidebar's ×, author 2026-09-30) its chapters are handed to a
+    neighbour **in the same transaction** — see ``_merge_away_chapters`` for which one — and the
+    volume goes with its outline. No chapter's place in the book changes.
+    """
     with _write_package(package_path) as conn:
         _volume(conn, volume_id)
-        chapters = conn.execute("SELECT COUNT(*) FROM chapter WHERE volume_id = ?", (volume_id,)).fetchone()[0]
-        if chapters:
+        chapters = _ordered_ids(conn, "chapter", "volume_id IS ?", (volume_id,))
+        if chapters and not merge_chapters:
             raise PlanConstraintError("volume still holds chapters; move them out first")
+        if chapters:
+            _merge_away_chapters(conn, volume_id, chapters)
         conn.execute("DELETE FROM volume WHERE id = ?", (volume_id,))
         _set_order(conn, "volume", "1=1", (), _ordered_ids(conn, "volume"))
         revision = _bump(conn)
     return {"revision": revision}
+
+
+def _merge_away_chapters(conn: sqlite3.Connection, volume_id: str, moving: list[str]) -> None:
+    """Hand a doomed volume's chapters to a neighbour so the book's chapter order stays the same.
+
+    The author's rule (2026-09-30): 「如果前面有卷就自动合并到前面卷，否则合并到后面的卷中」.
+    A previous volume takes them at its end, a next volume at its start. With neither, they go to
+    the volume-less group **ahead of** the chapters already there: that group always reads last
+    (``storage._load_chapters``), so ahead of it is exactly where this volume's chapters stood.
+    Each of the three keeps every chapter's ordinal in the whole book.
+
+    The frontend's optimistic copy of this rule is ``dissolveVolumeIn`` (``model.ts``); both read
+    ``contracts/volume-dissolve-cases.json``.
+    """
+    volumes = _ordered_ids(conn, "volume")
+    at = volumes.index(volume_id)
+    target: str | None
+    if at > 0:
+        target = volumes[at - 1]
+        order = [*_ordered_ids(conn, "chapter", "volume_id IS ?", (target,)), *moving]
+    elif at + 1 < len(volumes):
+        target = volumes[at + 1]
+        order = [*moving, *_ordered_ids(conn, "chapter", "volume_id IS ?", (target,))]
+    else:
+        target = None
+        order = [*moving, *_ordered_ids(conn, "chapter", "volume_id IS NULL")]
+    # Park the whole receiving group (both halves) at unique negative positions before any of them
+    # changes volume: `UNIQUE(volume_id, position)` and the volume-less partial index would
+    # otherwise collide mid-way, the same trick as `_set_order`.
+    conn.executemany(
+        "UPDATE chapter SET position = ? WHERE id = ?",
+        [(-index - 1, chapter_id) for index, chapter_id in enumerate(order)],
+    )
+    conn.executemany(
+        "UPDATE chapter SET volume_id = ? WHERE id = ?",
+        [(target, chapter_id) for chapter_id in moving],
+    )
+    conn.executemany(
+        "UPDATE chapter SET position = ? WHERE id = ?",
+        [(index, chapter_id) for index, chapter_id in enumerate(order)],
+    )
 
 
 def create_chapter(package_path: str, data: dict[str, Any]) -> dict[str, int]:

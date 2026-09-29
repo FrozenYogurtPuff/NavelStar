@@ -126,6 +126,7 @@ import {
   UNNAMED_CHAPTER,
   planNodeNumberLabel,
   relocateChapterIn,
+  dissolveVolumeIn,
   removeNodeSubtree,
   removeTimeSubtree,
   tensedCardById,
@@ -240,6 +241,16 @@ export type ChapterSeed = {
   title: string;
   text: string;
   outline: string;
+};
+
+/**
+ * 删一卷（连章）之前摆给作者看的那几样（`dissolveVolume` 交给 `ask`）：删的是哪一卷、里面的章并进哪一卷（`null` = 未分卷）、
+ * 有几章。确认框上的话由界面拟（同 `deleteChapter` 的 `ask`）。
+ */
+export type VolumeDissolvePlan = {
+  volume: Volume;
+  into: Volume | null;
+  chapters: number;
 };
 
 /**
@@ -954,6 +965,14 @@ export type Session = {
   renameVolume: (volumeId: string, title: string) => WriteRefusal | undefined;
   reorderVolumes: (orderedIds: readonly string[]) => void;
   deleteVolume: (volumeId: string) => WriteRefusal | undefined;
+  /**
+   * 删一卷，卷里的章交给相邻那一卷、全书章序不变（创作页侧栏卷那一行的 ×，作者 2026-09-30）。和上面 `deleteVolume` 是两条路：
+   * 那一条只删空卷（采纳 / 撤回提议），这一条带章一起。`ask` 回 `false` 是取消，一个请求都不发；回的布尔是这一笔排进写入链了没有。
+   */
+  dissolveVolume: (
+    volumeId: string,
+    ask: (plan: VolumeDissolvePlan) => boolean,
+  ) => boolean | WriteRefusal;
   /**
    * 改一章的名字。空标题（`trim` 之后什么都不剩）**在这里就挡掉**：一个请求都不发，
    * 名字也不动。后端 `update_chapter` 里有同一道，两道都要——服务端那道是底线，这
@@ -4450,6 +4469,49 @@ function SessionState({
   };
 
   /**
+   * 删一卷，卷里的章交给相邻那一卷（创作页侧栏卷那一行的 ×，作者 2026-09-30：「默认卷中的内容保持章节数字不变，也就是说如果
+   * 前面有卷就自动合并到前面卷，否则合并到后面的卷中」）。
+   *
+   * **和 `deleteVolume` 是两条路**：那一条是采纳「卷删除」、撤回「卷新增」，只删空卷、发出去不带 `merge`（服务端也只收空卷）；
+   * 这一条发 `DELETE /volumes/{id}?merge=1`。章并到哪、排在哪照 `dissolveVolumeIn`（和服务端 `_merge_away_chapters` 同一张用例表）。
+   *
+   * 顺序同 `deleteChapter`，只是少了那一次预检往返（要摆给作者的三样——卷名、并进哪一卷、几章——这一端手上都有）：
+   *
+   * 1. 并出去、并进来那两组里有章级拆 / 合在路上：不删，交回为什么（落地会照回包重排那一组，同 `relocateChapter`）。
+   * 2. 问作者（`ask`，确认框的话由界面拟）。取消就回 `false`，一个字节都不写。
+   * 3. 点头才 `queue.flush()`、乐观摆好、发请求。flush 在先：服务端拿**已存的**那几组挪，合并器里压着的东西先发出去，两边才对着
+   *    同一份（同 `relocateChapter`）。一次写入动到卷、章两个槽，走 `queue.write`，失败一起回滚（同 `deleteChapter`）。
+   *
+   * 不切光标、不动当前章：章一章都没删，号也一个都没变，作者手上那一章照旧是那一章。
+   */
+  const dissolveVolume = (
+    targetVolumeId: string,
+    ask: (plan: VolumeDissolvePlan) => boolean,
+  ): boolean | WriteRefusal => {
+    const doomed = volumesRef.current.find((volume) => volume.id === targetVolumeId);
+    const plan = dissolveVolumeIn(volumesRef.current, chaptersRef.current, targetVolumeId);
+    if (doomed === undefined || plan === null) return refuse("这一卷已经不在了");
+    const moving = chaptersRef.current.filter((chapter) => chapter.volumeId === targetVolumeId);
+    // 空卷一章都不挪，两组都不重编号，拆 / 合在不在路上都不相干。
+    const splitting = moving.length === 0 ? undefined : groupShapedRefusal([targetVolumeId, plan.into]);
+    if (splitting !== undefined) return splitting;
+    const into = volumesRef.current.find((volume) => volume.id === plan.into) ?? null;
+    if (!ask({ volume: doomed, into, chapters: moving.length })) return false;
+    queue.flush();
+    setVolumes(plan.volumes);
+    setChapters(plan.chapters);
+    queue.write({
+      send: () => deleteVolumeWrite(targetVolumeId, { merge: true }),
+      confirm: () => {
+        volumeSlot.commit(plan.volumes.map(copyVolume));
+        chapterSlot.commit(plan.chapters.map(copyChapter));
+      },
+      describe: { scope: "卷章", subject: doomed.title, action: "delete" },
+    });
+    return true;
+  };
+
+  /**
    * 给一章改名。
    *
    * **章名里的「第X章」在这里剥掉**（`normalizeChapterTitle`）。作者 2026-09-10 的
@@ -5975,6 +6037,13 @@ function SessionState({
   ): WriteRefusal | undefined => {
     const own = frozenWhyRef.current[targetChapterId];
     if (own?.chapterShaped === true) return refuse(own.why, true);
+    return groupShapedRefusal(volumeIds);
+  };
+  /**
+   * 上面那一条的后一半单拿出来：这几组（卷 id，`null` = 未分卷）里有没有哪一章在章级拆 / 合那一笔里。删卷（`dissolveVolume`）
+   * 不针对哪一章，要问的只有并出去、并进来那两组——两组都会被重编号，落地照回包重排其中一组就和这一笔打架。
+   */
+  const groupShapedRefusal = (volumeIds: readonly (string | null)[]): WriteRefusal | undefined => {
     for (const chapter of chaptersRef.current) {
       const held = frozenWhyRef.current[chapter.id];
       if (held?.chapterShaped !== true || !volumeIds.includes(chapter.volumeId)) continue;
@@ -7117,6 +7186,7 @@ function SessionState({
       renameVolume,
       reorderVolumes,
       deleteVolume,
+      dissolveVolume,
       renameChapter,
       relocateChapter,
       deleteChapter,

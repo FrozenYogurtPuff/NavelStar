@@ -5911,6 +5911,7 @@ export interface operations {
         parameters: {
             query?: {
                 package?: string | null;
+                merge?: number;
             };
             header?: never;
             path: {

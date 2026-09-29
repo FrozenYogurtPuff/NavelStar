@@ -44,6 +44,9 @@ import {
   useSession,
   type Session,
 } from "../session";
+// 删卷、挪章那两处用（作者 09-30）。单独一行：上面那一段 import fe 那一边也在改。
+import type { VolumeDissolvePlan } from "../session";
+import type { Volume } from "../types";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
@@ -211,6 +214,29 @@ function confirmDeleteChapter(
 }
 
 /**
+ * 删这一卷之前问一句（作者 2026-09-30：「参考侧边栏删除章节的方式，添加删除卷」）。版式照上面删章那一个：标题、空行、会发生的事。
+ *
+ * 要说清两件事：**里面的章去了哪儿、号变不变**（作者原话「默认卷中的内容保持章节数字不变」——作者按下去之前担心的正是这一句），
+ * 和**卷纲跟着没了**（章并过去了，这一卷自己那一段纲目没有地方可去）。卷纲是空的也照说，同删章「数是 0 的那一行照样印」。
+ * 前后都没有卷时章进「未分卷」，那三个字就是侧栏那一组的名字（`UNVOLUMED_TITLE`），不另起说法。
+ *
+ * 四样都是这一端手上的（卷名、并进哪一卷、几章），不像删章要等一次预检，所以这里是同步的。
+ */
+function confirmDissolveVolume({ volume, into, chapters }: VolumeDissolvePlan): boolean {
+  const name = (one: Volume) => (one.title === "" ? "未命名卷" : one.title);
+  return window.confirm(
+    [
+      `删除「${name(volume)}」？`,
+      "",
+      chapters === 0
+        ? "这一卷里没有章。"
+        : `里面的 ${chapters} 章会并进${into === null ? UNVOLUMED_TITLE : `「${name(into)}」`}（章的序号不变）。`,
+      "这一卷的卷纲会一起删掉。",
+    ].join("\n"),
+  );
+}
+
+/**
  * 「去故事计划里改这一段纲目」——作者的原话是「点击右侧的箭头可以跳转到故事计划
  * 对应的卷与章的地方编辑」。
  *
@@ -227,9 +253,10 @@ function confirmDeleteChapter(
  * - **两颗必须在对角，不能挨着。** 理由就是大纲那一格原本不肯放它的那一条：一次
  *   奔着 ↗ 去的手滑，不能落在删章上。分踞上下两角之后这条反对意见才算被回答。
  *
- * **只有章给 ×，卷不给。** 这个组件两种 `scope` 都在用，而删卷是另一件事（一卷底
- * 下那些章往哪去，没有人裁过）——所以门开在参数上、不开在 `scope` 的分支里：调用
- * 处不传，卷那一支就长不出这颗按钮。
+ * ~~**只有章给 ×，卷不给。**……一卷底下那些章往哪去，没有人裁过~~——作者 2026-09-30 裁了：「鼠标hover到卷上的时候，↗ 旁边
+ * 也出现一个 x，点击后可以删除卷。默认卷中的内容保持章节数字不变」。门照旧开在参数上、不开在 `scope` 的分支里，卷那一行现在
+ * 也传 `onDelete`（`session.dissolveVolume`）。× 两种 `scope` 一个样子、一个出现法（指到那一行才显）；卷上的 ↗ 照旧常显
+ * （下面 `scope === "volume"` 那一支），所以卷那一行指上去是 ↗ 旁边多出一颗 ×，正是作者说的那样。
  */
 function OutlineJump({
   scope,
@@ -851,13 +878,15 @@ function StructureTree({
             nameOf,
           );
           return (
-          <div key={bucket.key} className="mb-5">
+          /* `data-tree-group`：一组（一卷，或「未分卷」那一组）从哪到哪。删卷、拖章的 e2e 按它读侧栏上每一组底下的号。 */
+          <div key={bucket.key} data-tree-group={bucket.key} className="mb-5">
             {/*
               ~~`group`：卷上那颗 ↗ 靠 `group-hover:` 显形（见 `OutlineJump`），没有
               这个类它永久不可见——章那一行一直有，卷这一行是补的。~~ 2026-09-12 起卷上的
               ↗ 和〔＋〕都常显（作者：「两个都设置为一直显示，不再响应hover事件hide&show」），
               这一行子树里再没有 `group-*` 的用户（点、卷名、纲目预览、〔＋〕、↗ 挨个看过），
-              `group` 类跟着撤了。
+              `group` 类跟着撤了。**2026-09-30 又加回来**：删卷那颗 ×（`OutlineJump` 的 `onDelete`）照章那一行
+              的样子，指到这一行才显，靠的就是 `group-hover:`。↗ 仍旧常显，它那一支不带 `group-*`。
 
               右内边距从 `px-2`（8px）拆成 `pl-2 pr-1`（左 8px 不动，右 4px）：卷、章
               两行在同一个 `.mb-5` 里同宽，章那一行是 `pr-1`，右边差 4px 就是作者
@@ -867,7 +896,7 @@ function StructureTree({
             */}
             <div
               data-tree-row={bucket.volume?.id}
-              className={`flex items-center gap-2 pb-2 pl-2 pr-1 transition ${
+              className={`group flex items-center gap-2 pb-2 pl-2 pr-1 transition ${
                 dimmed ? "pointer-events-none opacity-35" : ""
               }`}
             >
@@ -904,6 +933,15 @@ function StructureTree({
                   scope="volume"
                   targetId={bucket.volume.id}
                   title={bucket.volume.title}
+                  /*
+                    删卷（作者 2026-09-30）：章交给相邻那一卷、号不变，确认框说清并进哪一卷、卷纲一起没了。「未分卷」
+                    那一组不是一个卷，走不到这里（`bucket.volume !== null`）。
+                  */
+                  onDelete={() => {
+                    // 画着影子的时候删不掉卷（判据只有 `session.liveLocked` 一个，同删章）。章冻着交给会话那一层挡。
+                    if (treeLocked || bucket.volume === null) return;
+                    session.dissolveVolume(bucket.volume.id, confirmDissolveVolume);
+                  }}
                 />
               )}
             </div>

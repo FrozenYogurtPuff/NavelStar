@@ -3771,6 +3771,7 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
     { name: "renameVolume：卷不在了", call: () => session().renameVolume("gone", "新名"), why: "这一卷已经不在了" },
     { name: "deleteVolume：卷不在了", call: () => session().deleteVolume("gone"), why: "这一卷已经不在了" },
     { name: "deleteVolume：卷里有章", call: () => session().deleteVolume("v1"), why: "这一卷里现在有 6 章，卷只能空着的时候删" },
+    { name: "dissolveVolume：卷不在了", call: () => session().dissolveVolume("gone", () => true), why: "这一卷已经不在了" },
     { name: "setBeatRange：节拍不在了", call: () => session().setBeatRange("gone", null), why: "这个节拍已经不在了" },
     { name: "deleteBeat：节拍不在了", call: () => session().deleteBeat("gone"), why: "这个节拍已经不在了" },
     { name: "deleteChapter：章不在了", call: () => session().deleteChapter("gone", () => true), why: "这一章已经不在了" },
@@ -4157,6 +4158,29 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
     await adopted(wire, "ob");
     expect(sent(wire, "PUT", "/chapters/sC/location")).toBe(false);
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/mv/status"))).toBe(false);
+  });
+
+  /*
+    删卷（创作页侧栏卷上的 ×，作者 09-30）把这一卷的章整组交给相邻那一卷、两组都重编号；拆章落地又照回包的 `siblings` 重排这一卷——
+    两笔打架，同上一条挪章。所以章冻着的时候不给删（「同删章」），连问都不问。
+  */
+  it("拆「雨夜」在路上时删它那一卷：交回「「雨夜」那一章正在拆分」，不问作者、不发 DELETE", async () => {
+    const b = gated();
+    const wire = openChangeList([chapterSplit()], { structureReply: () => ({ gate: b.gate, body: { revision: 2, before: chBefore, after: chAfter } }) }, book, "雨夜");
+    await press("拆这一章", "应用");
+    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true), { timeout: 3000 });
+
+    const ask = vi.fn(() => true);
+    let answered: unknown;
+    act(() => {
+      answered = session().dissolveVolume("vs", ask);
+    });
+    expect(answered).toEqual({ why: "「雨夜」那一章正在拆分", wait: true });
+    expect(ask).not.toHaveBeenCalled();
+    await b.release();
+    await adopted(wire, "ob");
+    expect(wire.some((one) => one.method === "DELETE" && one.url.includes("/volumes/"))).toBe(false);
+    expect(session().planWork.volumes.some((one) => one.id === "vs")).toBe(true);
   });
 
   it("拆节拍在路上时改章名照常写：节拍那两种落地不动章表，不拦", async () => {

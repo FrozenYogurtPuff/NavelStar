@@ -66,7 +66,10 @@ import type { components, operations } from "./schema";
  * the table with 提议卡 fe-newkinds, together with the three volume routes that arrived in the same backend step
  * (`PATCH /volumes/{id}`, `PUT /volumes/order`, `DELETE /volumes/{id}`). Adopting and undoing a 「故事线修改 / 移动」
  * or a 「卷修改 / 移动 / 删除」 is their only caller (`updateStoryLine` / `reorderStoryLines` / `updateVolume` /
- * `reorderVolumes` / `deleteVolume`) — the ledger's own rule, applied a third time.
+ * `reorderVolumes` / `deleteVolume`) — the ledger's own rule, applied a third time. ~~only caller~~ for
+ * `DELETE /volumes/{id}` since 2026-09-30: the sidebar's × on a volume row sends it too, with `?merge=1` (its chapters
+ * go to a neighbour instead of the delete being refused); the adopt / undo path still sends it bare and still only
+ * ever deletes an empty volume.
  *
  * The third `delete-impact` route, `GET /chapters/{id}/delete-impact`, is
  * **not** in that table and is the time-node row read backwards: three of its
@@ -1370,13 +1373,18 @@ export function reorderVolumes(body: VolumeOrderBody): Promise<WriteResult> {
 }
 
 /**
- * 删一卷（采纳「卷删除」、撤回「卷新增」）。**只删空卷**：卷里还有章，服务端回 422 `constraint_violated`
- * （外键会把那几章的卷置空、撞上卷外那一组的序号）。所以判定那一层先问卷里有没有章，有就不给采纳 / 撤回。
+ * 删一卷。两条路，由 `merge` 分：
  *
- * 回包只有 `{revision}`，不是 `DeletionResult`：没有级联要对账——空卷删掉就是它自己。
+ * - **不带**（采纳「卷删除」、撤回「卷新增」）：**只删空卷**。卷里还有章，服务端回 422 `constraint_violated`（外键会把那几章的卷置空、
+ *   撞上卷外那一组的序号），所以判定那一层先问卷里有没有章，有就不给采纳 / 撤回。这一条的行为 09-30 一个字没动。
+ * - **`merge: true`**（创作页侧栏卷那一行的 ×，作者 2026-09-30）：`?merge=1`，卷里的章在同一个事务里交给相邻那一卷——前面有卷接到它
+ *   末尾，否则接到后面那一卷开头，前后都没有进「未分卷」、排在那几章前面。全书章序一格不变。本地那一份照同一条规矩摆
+ *   （`model.ts` 的 `dissolveVolumeIn`，和服务端读同一张 `contracts/volume-dissolve-cases.json`）。
+ *
+ * 回包两条路都只有 `{revision}`，不是 `DeletionResult`：删掉的只有这一卷自己，章是挪了、不是删了，挪到哪儿这一端自己算得出来。
  */
-export function deleteVolume(volumeId: string): Promise<WriteResult> {
-  return send(`/volumes/${id(volumeId)}`, "DELETE");
+export function deleteVolume(volumeId: string, option: { merge?: boolean } = {}): Promise<WriteResult> {
+  return send(`/volumes/${id(volumeId)}${option.merge === true ? "?merge=1" : ""}`, "DELETE");
 }
 
 export type ChapterPatchBody = Patch<

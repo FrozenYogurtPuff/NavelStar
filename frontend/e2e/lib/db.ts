@@ -91,6 +91,51 @@ export function readWorkFromDisk(packagePath: string): DiskWork {
   return readWorkDb(path.join(packagePath, DB_FILENAME));
 }
 
+/** 一章在书里的位置：哪一卷（`null` = 未分卷）、卷内第几格（0 起）。 */
+export type DiskChapterPlace = {
+  readonly id: string;
+  readonly title: string;
+  readonly volumeId: string | null;
+  readonly position: number;
+};
+
+/**
+ * 全书按顺序数下来的每一章，和它在哪一卷、卷内第几格。顺序就是「第 N 章」那个 N 的来历：卷按卷序、卷内按序号，未分卷总在最后
+ * （同 `backend/storage.py` 的 `_load_chapters`、前端 `buildNarrativeOrder`）。删卷、拖章那两条 e2e 拿它问「全书章序变没变、章落进了
+ * 哪一卷的第几格」。
+ */
+export function readChapterPlacesFromDisk(packagePath: string): DiskChapterPlace[] {
+  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true });
+  try {
+    return db
+      .prepare(
+        "SELECT c.id AS id, c.title AS title, c.volume_id AS volumeId, c.position AS position " +
+          "FROM chapter c LEFT JOIN volume v ON v.id = c.volume_id " +
+          "ORDER BY (v.position IS NULL), v.position, c.position, c.id",
+      )
+      .all()
+      .map((row) => {
+        const one = row as { id: string; title: string; volumeId: string | null; position: number };
+        return { id: one.id, title: one.title, volumeId: one.volumeId, position: Number(one.position) };
+      });
+  } finally {
+    db.close();
+  }
+}
+
+/** 包里此刻的卷，按卷序。 */
+export function readVolumesFromDisk(packagePath: string): { readonly id: string; readonly title: string }[] {
+  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true });
+  try {
+    return db
+      .prepare("SELECT id, title FROM volume ORDER BY position")
+      .all()
+      .map((row) => ({ id: String((row as { id: string }).id), title: String((row as { title: string }).title) }));
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * 磁盘上那一章的正文。用例 B 的收尾问的就是这一句：还原之后，队列该 flush 的那一轮
  * 过去了，库里躺着的到底是哪一段。

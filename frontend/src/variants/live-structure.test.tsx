@@ -823,6 +823,24 @@ describe("锁", () => {
     confirm.mockRestore();
   });
 
+  it("删卷：按下去连问都不问，一笔没写出去，那一卷和它的章都还在", async () => {
+    // 同上一条（作者 09-30 的删卷「同删章」）：`confirm` 桩成 `true`，判据是确认框弹没弹——闸在 `dissolveVolume` 之前。
+    open();
+    pick(renameItem);
+    await settleWrites();
+    vi.mocked(globalThis.fetch).mockClear();
+
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    fireEvent.click(within(structure()).getByRole("button", { name: "删除「卷二 · 未名」" }));
+    await settleWrites();
+
+    expect(confirm).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+    expect(session().planWork.volumes.some((one) => one.id === "v2")).toBe(true);
+    expect(session().planWork.chapters.filter((one) => one.volumeId === "v2").map((one) => one.id)).toEqual(["c7", "c8"]);
+    confirm.mockRestore();
+  });
+
   it("自定义节拍颜色那一格：改了也不落", async () => {
     // 预置色板那几颗和这一格是**两个入口**（`VariantAWrite.tsx` 两处 `treeLocked`）。
     // 上一条只点得到色板，这一格的闸拆掉它照样绿。

@@ -433,6 +433,50 @@ export function relocateChapterIn(
 }
 
 /**
+ * 删一卷、卷里的章交给相邻那一卷（创作页侧栏卷那一行的 ×，作者 2026-09-30：「默认卷中的内容保持章节数字不变，也就是说如果前面
+ * 有卷就自动合并到前面卷，否则合并到后面的卷中」）——`DELETE /volumes/{id}?merge=1` 在本地的那一份。
+ *
+ * **和服务端 `_merge_away_chapters` 同一个结果**，两边拿同一张 `contracts/volume-dissolve-cases.json` 测：前面有卷（哪怕是空的）
+ * 接到它末尾；没有前面的、有后面的，接到它开头；前后都没有，进「未分卷」、排在那几章前面（未分卷总在最后，那正是这一卷原来的
+ * 位置）。三种都不改任何一章在全书里排第几，所以号一个都不变。剩下的卷照原先后重编号（服务端 `_set_order`）。
+ *
+ * 「未分卷」这一组按 `volumeId === null` 认（`chapterSiblings`，同服务端 `volume_id IS NULL`），不按 `volumeBuckets` 的收容。
+ *
+ * **数组里的先后跟着排**（理由同 `relocateChapterIn`）：收章那一组的几章，在它们原来那几格里照新先后摆。卷和号都没变的章原样交回
+ * 同一个对象。这一卷已经不在了回 `null`。
+ */
+export function dissolveVolumeIn(
+  volumes: readonly Volume[],
+  chapters: readonly Chapter[],
+  volumeId: string,
+): { volumes: Volume[]; chapters: Chapter[]; into: string | null } | null {
+  const ordered = [...volumes].sort((a, b) => a.position - b.position);
+  const at = ordered.findIndex((volume) => volume.id === volumeId);
+  if (at < 0) return null;
+  const into = at > 0 ? ordered[at - 1].id : (ordered[at + 1]?.id ?? null);
+  const moving = chapterSiblings(chapters, volumeId);
+  const staying = chapterSiblings(chapters, into);
+  const order = at > 0 ? [...staying, ...moving] : [...moving, ...staying];
+  const taking = new Set(order.map((chapter) => chapter.id));
+  const slots = chapters.flatMap((chapter, index) => (taking.has(chapter.id) ? [index] : []));
+  const next = [...chapters];
+  slots.forEach((slot, position) => {
+    const chapter = order[position];
+    next[slot] =
+      chapter.volumeId === into && chapter.position === position
+        ? chapter
+        : { ...chapter, volumeId: into, position };
+  });
+  return {
+    volumes: ordered
+      .filter((volume) => volume.id !== volumeId)
+      .map((volume, position) => (volume.position === position ? volume : { ...volume, position })),
+    chapters: next,
+    into,
+  };
+}
+
+/**
  * Moves a node to one of the insertion slots around its siblings. `targetSlot`
  * is measured against the pre-move list, so a group of three has four slots.
  */

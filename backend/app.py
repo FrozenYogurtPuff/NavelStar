@@ -1606,9 +1606,14 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def put_volume_order(body: VolumeOrder, package: str | None = None) -> dict[str, int]:
         return reorder_volumes(str(selected_package(package)), body.volumeIds)
 
+    # `merge=1`：连卷里的章一起交给相邻那一卷（侧栏卷上那颗 ×，作者 09-30）；不带就只删空卷（采纳 AI「删卷」那条路）。
     @app.delete("/volumes/{volume_id}", response_model=None, responses={200: {"model": RevisionResponse}})
-    def remove_volume(volume_id: str, package: str | None = None) -> dict[str, int]:
-        return delete_volume(str(selected_package(package)), volume_id)
+    def remove_volume(
+        volume_id: str,
+        package: str | None = None,
+        merge: int = Query(0, ge=0, le=1),
+    ) -> dict[str, int]:
+        return delete_volume(str(selected_package(package)), volume_id, merge_chapters=bool(merge))
 
     @app.post("/chapters", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_chapter(body: ChapterCreate, package: str | None = None) -> dict[str, int]:
