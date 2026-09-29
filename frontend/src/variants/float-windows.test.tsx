@@ -159,9 +159,11 @@ describe("常驻按钮", () => {
       expect(collabFab.classList.contains(token), `协作栏那颗缺 ${token}`).toBe(true);
       expect(launcher().classList.contains(token), `浮窗按钮缺 ${token}`).toBe(true);
     }
-    // 各自多出来的只有定位 / 光标，不许另带一套颜色、尺寸、投影把那一身皮盖掉。
+    // 各自多出来的只有定位 / 光标，不许另带一套颜色、尺寸、投影把那一身皮盖掉。~~浮窗按钮一个都不多~~——作者 09-29 要它「像协作的
+    // 一样能随意拖动」，多了同那一颗的两个光标类（定位在外面那一格上）。
     const extras = [...launcher().classList].filter((token) => !skin.includes(token));
-    expect(extras).toEqual([]);
+    expect(extras.every((token) => /^(cursor-grab|active:cursor-grabbing)$/.test(token))).toBe(true);
+    expect(extras).toHaveLength(2);
     const fabExtras = [...collabFab.classList].filter((token) => !skin.includes(token));
     expect(fabExtras.every((token) => /^(fixed|z-30|cursor-grab|active:cursor-grabbing)$/.test(token))).toBe(true);
   });

@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -9,6 +10,7 @@ import {
 } from "react";
 import { useAppearance } from "../appearance";
 import { cardGlyph, cardTitle, sameRef, type CardRef, type CardSource } from "../cardTemplates";
+import { clampFab, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import {
   FLOAT_DRAG_THRESHOLD,
   FLOAT_MIN_OPACITY,
@@ -24,6 +26,7 @@ import {
   createWindow,
   detachTab,
   fitRect,
+  floatListPlacement,
   focusWindow,
   forgetFloatBack,
   getFloatLayout,
@@ -43,6 +46,7 @@ import {
   updateFloatLayout,
   useFloatLayout,
   type Edges,
+  type FloatListPlacement,
   type FloatTab,
   type FloatWindow,
   type Rect,
@@ -747,6 +751,10 @@ function StripButton({ label, glyph, onClick }: { label: string; glyph: string; 
  * - 每一行：`(这个窗口有几个标签页) 当前那个标签页的名字`，后面「最小化」（开着时）/「放大」（最小化了时）和「关闭」。点这一行本身
  *   → 最小化了的先打开，放到最上面、亮一下那一圈。最下面固定一行「新建窗口」。
  * - 行序是建的先后，不跟着上下层变：点一下哪个窗口，列表里的行不跳。
+ * - **按钮能拖**（作者 09-29：「浮窗的action button也应该像协作的一样能随意拖动」）：拖法和协作栏收起后那颗是同一份（`fabDrag.ts` 的
+ *   `useFabDrag`）——按住拖到哪都行、拖动中和窗口缩放后夹回可视区、拖过的那一下不算点（点一下照旧是开 / 收列表）。拖起来那一刻
+ *   列表收起（拖着走的时候它不该挂在旁边晃）。位置同那一颗：只在内存里，刷新回默认那一处。没拖过时照旧摆在默认那一处（`LAUNCHER_MARGIN`）。
+ * - **列表跟着按钮**：贴着按钮弹，不出可视区（`floatListPlacement`：上面放不下翻到下面，右边放不下往左长）。
  */
 function FloatLauncher({
   windows,
@@ -768,6 +776,12 @@ function FloatLauncher({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+  /** 拖到了哪（按钮左上角）。`null` = 没拖过，摆在默认那一处。 */
+  const [position, setPosition] = useState<FabPosition | null>(null);
+  const viewport = useViewportSize();
+  const at = position === null ? null : clampFab(position, viewport.width, viewport.height);
+  const [placement, setPlacement] = useState<FloatListPlacement>({ vertical: "above", horizontal: "start" });
   const hovering = useRef(false);
   const quietFocus = useRef(false);
   const closeTimer = useRef<number | null>(null);
@@ -778,6 +792,33 @@ function FloatLauncher({
     closeTimer.current = null;
   };
   useEffect(() => cancelClose, []);
+
+  const drag = useFabDrag({
+    origin: () => {
+      if (at !== null) return at;
+      const box = buttonRef.current?.getBoundingClientRect();
+      return { left: box?.left ?? 0, top: box?.top ?? 0 };
+    },
+    onMove: (next) => {
+      cancelClose();
+      setOpen(false);
+      setPosition(next);
+    },
+    onPress: () => {
+      cancelClose();
+      setOpen((was) => !was);
+    },
+  });
+
+  // 列表开着：量按钮和列表，定它在哪一边弹（按钮挪了、窗口缩放了、行数变了都重量）。
+  useLayoutEffect(() => {
+    if (!open) return;
+    const button = buttonRef.current?.getBoundingClientRect();
+    const list = listRef.current;
+    if (button === undefined || list === null) return;
+    const next = floatListPlacement(button, { width: list.offsetWidth, height: list.offsetHeight }, viewport);
+    setPlacement((was) => (was.vertical === next.vertical && was.horizontal === next.horizontal ? was : next));
+  }, [open, at?.left, at?.top, viewport, windows.length]);
 
   useEffect(() => {
     if (!open) return;
@@ -806,10 +847,14 @@ function FloatLauncher({
     <div
       ref={rootRef}
       data-float-launcher=""
-      style={{
-        left: appearance.leftWidth + LAUNCHER_MARGIN,
-        bottom: `calc(var(--collab-dock-space, 0px) + ${LAUNCHER_MARGIN}px)`,
-      }}
+      style={
+        at === null
+          ? {
+              left: appearance.leftWidth + LAUNCHER_MARGIN,
+              bottom: `calc(var(--collab-dock-space, 0px) + ${LAUNCHER_MARGIN}px)`,
+            }
+          : { left: at.left, top: at.top }
+      }
       className="fixed z-30"
       onPointerEnter={(event) => {
         if (event.pointerType !== "mouse") return;
@@ -842,21 +887,26 @@ function FloatLauncher({
         type="button"
         data-float-launcher-button=""
         aria-label="浮窗"
+        title="浮窗（按住可以拖开）"
         aria-expanded={open}
         aria-controls={open ? listId : undefined}
-        onClick={() => {
-          cancelClose();
-          setOpen((was) => !was);
-        }}
-        // 那一身皮和底部协作栏收起后那颗是同一份（`ACTION_FAB_CLASS`）。
-        className={ACTION_FAB_CLASS}
+        {...drag}
+        style={{ touchAction: "none" }}
+        // 那一身皮和底部协作栏收起后那颗是同一份（`ACTION_FAB_CLASS`）；能拖，光标同那一颗。
+        className={`cursor-grab active:cursor-grabbing ${ACTION_FAB_CLASS}`}
       >
         <Glyph name="floatWindow" />
       </button>
       {/* 列表在按钮**后面**（DOM 里）：键盘从按钮按 Tab 下去就进列表，画出来它照样在按钮上方（`bottom-full`）。 */}
       {open && (
-        <div className="absolute bottom-full left-0 pb-2">
+        <div
+          data-float-list-placement={`${placement.vertical} ${placement.horizontal}`}
+          className={`absolute ${placement.vertical === "above" ? "bottom-full pb-2" : "top-full pt-2"} ${
+            placement.horizontal === "start" ? "left-0" : "right-0"
+          }`}
+        >
           <div
+            ref={listRef}
             id={listId}
             role="group"
             aria-label="浮窗列表"

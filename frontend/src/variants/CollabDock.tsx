@@ -9,13 +9,13 @@ import {
   useState,
   type CSSProperties,
   type MutableRefObject,
-  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
 import { revealProposedItem } from "../agent/CollabRound";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { getAppearance, useAppearance, MEASURE_WIDTH } from "../appearance";
+import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import { useSession } from "../session";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
@@ -152,8 +152,6 @@ function restoreScroll(root: HTMLElement, offsets: Map<string, number>) {
   });
 }
 
-/** 浮动按钮见方多大（`h-11 w-11`）。拖动时夹回窗口里要用。 */
-export const FAB_SIZE = 44;
 /** 刚收起、还没拖过时，按钮离主内容区右边、窗口底边各多远（同原来底栏的 `pb-6`）。 */
 const FAB_MARGIN = 24;
 /**
@@ -164,19 +162,6 @@ const FAB_MARGIN = 24;
 function sidebarWidth(): number {
   return getAppearance().rightWidth;
 }
-/** 按下之后挪动超过这么多像素才算拖；不到就是点（手抖一下不该把一次点击吞掉）。 */
-export const DRAG_THRESHOLD = 4;
-
-export type FabPosition = { readonly left: number; readonly top: number };
-
-/** 按钮左上角夹回窗口里：拖不出去，窗口缩小了也夹回来。 */
-export function clampFab(position: FabPosition, width: number, height: number): FabPosition {
-  return {
-    left: Math.min(Math.max(0, position.left), Math.max(0, width - FAB_SIZE)),
-    top: Math.min(Math.max(0, position.top), Math.max(0, height - FAB_SIZE)),
-  };
-}
-
 /** 还没拖过时按钮在哪：主内容区右下角（CONTROL 2026-09-17 原定那一处）。 */
 function defaultFab(width: number, height: number): FabPosition {
   return clampFab(
@@ -370,10 +355,9 @@ export function CollabPaneSlot() {
  * 收起之后那颗浮动按钮（作者 09-18：「变为一个小的 FAB button，icon 为铅笔周围有一些小星星……可以四处拖动，点击后在原位置还原
  * 之前的底边协作栏」）。
  *
- * - **拖和点分开**：按下之后挪动超过 `DRAG_THRESHOLD` 才算拖；拖过的那一下松手浏览器照样补发一次 `click`，吞掉它。**只吞指针
- *   那一次**：键盘 Enter / 空格触发的 `click` 的 `detail` 是 0，永远算点（拖完马上按键也不会被吞）。
+ * - **拖法和浮窗那颗按钮是同一份**（`fabDrag.ts` 的 `useFabDrag`）：挪过 `DRAG_THRESHOLD` 才算拖、拖过的那一下补发的 `click`
+ *   不算点（键盘按的永远算点）、拖动中和窗口缩放后都夹回可视区（`clampFab`）。
  * - **点一下恢复的是底部那一条**，不在按钮这里展开：按钮只是收起时的把手，底栏的位置由 `CollabDock` 那一层定。
- * - **拖不出窗口**：拖动中和窗口缩放后都夹回可视区（`clampFab`）。
  * - `position: fixed`，`z-30`：和底栏同一层，确认框、设置框、拖动中的节点卡预览在它上面。
  * - `touch-action: none`：触控板 / 触屏上按住拖不被浏览器拿去滚页面。
  */
@@ -386,60 +370,13 @@ function CollabFab({
   onMove: (next: FabPosition) => void;
   onRestore: () => void;
 }) {
-  const [viewport, setViewport] = useState(() => ({ width: window.innerWidth, height: window.innerHeight }));
-  useEffect(() => {
-    const resize = () => setViewport({ width: window.innerWidth, height: window.innerHeight });
-    window.addEventListener("resize", resize);
-    return () => window.removeEventListener("resize", resize);
-  }, []);
+  const viewport = useViewportSize();
   const at =
     position === null
       ? defaultFab(viewport.width, viewport.height)
       : clampFab(position, viewport.width, viewport.height);
 
-  const drag = useRef<{
-    pointerId: number;
-    startX: number;
-    startY: number;
-    origin: FabPosition;
-    moved: boolean;
-  } | null>(null);
-  /** 刚拖完：浏览器接着补发的那一次指针 `click` 不算点。 */
-  const swallowClick = useRef(false);
-
-  const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    if (event.button !== 0) return;
-    swallowClick.current = false;
-    drag.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX,
-      startY: event.clientY,
-      origin: at,
-      moved: false,
-    };
-    event.currentTarget.setPointerCapture?.(event.pointerId);
-  };
-  const onPointerMove = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const held = drag.current;
-    if (held === null || held.pointerId !== event.pointerId) return;
-    const dx = event.clientX - held.startX;
-    const dy = event.clientY - held.startY;
-    if (!held.moved && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-    held.moved = true;
-    onMove(
-      clampFab(
-        { left: held.origin.left + dx, top: held.origin.top + dy },
-        window.innerWidth,
-        window.innerHeight,
-      ),
-    );
-  };
-  const endDrag = (event: ReactPointerEvent<HTMLButtonElement>) => {
-    const held = drag.current;
-    if (held === null || held.pointerId !== event.pointerId) return;
-    drag.current = null;
-    if (held.moved) swallowClick.current = true;
-  };
+  const drag = useFabDrag({ origin: () => at, onMove, onPress: onRestore });
 
   return (
     <button
@@ -447,20 +384,7 @@ function CollabFab({
       data-collab-fab=""
       aria-label="展开协作栏"
       title="展开协作栏（按住可以拖开）"
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={endDrag}
-      onPointerCancel={(event) => {
-        endDrag(event);
-        swallowClick.current = false;
-      }}
-      onClick={(event) => {
-        if (swallowClick.current) {
-          swallowClick.current = false;
-          if (event.detail !== 0) return;
-        }
-        onRestore();
-      }}
+      {...drag}
       style={{ left: at.left, top: at.top, touchAction: "none" }}
       // 那一身皮和正文界面的浮窗按钮是同一份（`ACTION_FAB_CLASS`）；这里只加定位和「能拖」的光标。
       className={`fixed z-30 cursor-grab active:cursor-grabbing ${ACTION_FAB_CLASS}`}
