@@ -1978,3 +1978,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   门槛 pytest 1760 / verify 4393 / e2e 95 —— GATE=PASS；be 9 刀全红（第一版 v8 书是从 v9 降回去的，「顺手加一列」打不出来，改成只用迁移 1–8 真建）；CONTROL 一刀「改正文不更新 updated_at」红 2；拿三本真书的拷贝：旧代码读 v8 拷贝 vs 新代码迁完读，`/work` 逐项相同（只多空的 notes），8 → 9、integrity ok。
   合并前：等 8000 空闲 2 分钟 → 三本书整本 `cp -Rp` 到 `NavelStar-backups/pre-schema9-2026-09-29/`（v8、integrity ok、行数 427 / 78 / 320，和再拷一次逐表相同）→ 快进。8000 重载后 `/work` 409「还没有选择作品」：`startup_package` 设计如此——旧版本的书不自动开，留给作者自己点开（那一下就是迁移），已告诉作者。
 - 09-29 · be /clear 换新会话 `cdb1f32b-…`（名字挂回 nsr-be），派 F5（浮窗卡自动进上下文，前端文件；避开 fe F2 在动的 FloatWindows / FloatCard / pickers）。
+- 09-29 · `1a67b7c`（fe-cards-f2 三笔 cherry-pick 到 9440f79 之后）：浮窗侧栏——`TreePicker` 拆成 `TreeList` + 模态外壳（现有选择器测试一条没动）、`AddPicker` 行生成器挪进 `pickers.ts`；`cardDirectory.ts` 从模板表 `parent()` / `shelf` / `keywords` / `family` 生成目录（十一类各一组、跨类上一层画灰字抬头）；类型筛选；按标题连别名即时搜 + 「连正文一起搜」（GET /search 按卡合并）；点 = 本页、⌘/Ctrl/中键 = 后台新标签（排最后）；≥520 挤、<520 抽屉；空白页「最近打开的」；「在主界面打开 ↗」（`revealCard`）+ 卡顶一句「浮窗里只看」；卡上字能选（不动 session.selection）。顺修 `useMemo<Session>` 依赖漏了 `outlineTarget` / `settingsCategory`（守则卡「在主界面打开」设置框不弹）。
+  门槛 pytest 1760 / verify 4429 / e2e 96 —— GATE=PASS；fe 27 刀（「最近打开的」刷新那条第一版假绿，b8275d6 补）；CONTROL 两刀（别名不进 keywords、目录行丢 keywords）各红 1。
+  记下没改：浮窗拉得很低时右下缩放角被协作栏（z-30）压住。
