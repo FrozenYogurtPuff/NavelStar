@@ -1901,6 +1901,49 @@ describe("世界观页 · 补齐没有判据的那几道闸", () => {
       .planWork.concepts.map((one) => `${one.id}/${one.title}`)
       .sort();
 
+  /** 「沈砚」那张卡的描述：落点是世界观页、设定卡 `k1`，画着影子。 */
+  const conceptDescribe = () =>
+    item({
+      id: "cd9",
+      kind: "card.description",
+      target: { kind: "concept", id: "k1" },
+      payload: { description: "巡夜司夜官，肩上带伤。" },
+      base: { exists: true, kind: "concept", id: "k1", at: "t3", description: "巡夜司夜官，已受伤。" },
+    });
+
+  /** 设定卡的抬头两格（类型、标题），逐张。 */
+  const conceptHeads = () =>
+    session()
+      .planWork.concepts.map((one) => `${one.id}/${one.type}/${one.title}`)
+      .sort();
+
+  it("设定标题、设定类型：两格只读，敲进去一个字都不落（同关系那两格）", async () => {
+    open("world");
+    pick(conceptDescribe());
+    expect(session().conceptId).toBe("k1");
+    const before = conceptHeads();
+    for (const label of ["设定标题", "设定类型"]) {
+      expect(screen.getByLabelText(label)).toHaveAttribute("readonly");
+      fireEvent.change(screen.getByLabelText(label), { target: { value: "改掉的" } });
+    }
+    await settleWrites();
+    expect(conceptHeads()).toEqual(before);
+  });
+
+  it("设定标题、设定类型：没锁的时候照常改", async () => {
+    open("world");
+    act(() => {
+      session().setConceptId("k1");
+      session().setSettingView("concept");
+    });
+    expect(session().liveLocked).toBe(false);
+    expect(screen.getByLabelText("设定标题")).not.toHaveAttribute("readonly");
+    fireEvent.change(screen.getByLabelText("设定标题"), { target: { value: "改掉的标题" } });
+    fireEvent.change(screen.getByLabelText("设定类型"), { target: { value: "改掉的类型" } });
+    await settleWrites();
+    expect(conceptHeads()).toContain("k1/改掉的类型/改掉的标题");
+  });
+
   it("关系类型：敲进去一个字都不落", async () => {
     open("world");
     pick(relationRemove());

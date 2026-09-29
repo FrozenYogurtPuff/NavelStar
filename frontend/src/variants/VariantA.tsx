@@ -1819,6 +1819,11 @@ function ConceptCard({
   concept: Concept;
 }) {
   const session = useSession();
+  /**
+   * 画着影子的时候标题、类型两格写不出去，同 `RelationCard`（判据同别处——`session.liveLocked`）。~~这两格没挡~~：live mode 画着
+   * diff 时还能改，改的可能正是作者在审的那张卡（fe 浮窗卡片化设计里顺带查出来的，作者 09-29 同意修）。
+   */
+  const locked = session.liveLocked;
 
   return (
     <>
@@ -1835,18 +1840,22 @@ function ConceptCard({
             <div className="min-w-0 flex-1">
               <input
                 aria-label="设定类型"
+                readOnly={locked}
                 value={concept.type}
-                onChange={(event) =>
-                  session.updateConcept(concept.id, { type: event.target.value })
-                }
+                onChange={(event) => {
+                  if (locked) return;
+                  session.updateConcept(concept.id, { type: event.target.value });
+                }}
                 className="w-28 rounded-full bg-emerald-700/10 px-3 py-1 text-center text-[12px] font-medium text-emerald-800 outline-none focus:bg-emerald-700/15"
               />
               <input
                 aria-label="设定标题"
+                readOnly={locked}
                 value={concept.title}
-                onChange={(event) =>
-                  session.updateConcept(concept.id, { title: event.target.value })
-                }
+                onChange={(event) => {
+                  if (locked) return;
+                  session.updateConcept(concept.id, { title: event.target.value });
+                }}
                 className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277]"
               />
             </div>
