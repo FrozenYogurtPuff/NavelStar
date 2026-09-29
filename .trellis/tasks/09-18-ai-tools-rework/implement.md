@@ -1945,3 +1945,9 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   门槛 pytest 1727 / verify 4326 / e2e 83 —— GATE=PASS；fe 18 刀 vitest 全红；CONTROL 三刀：读回透明度不认红 2、边距 4 红 2，**拆出去的新窗口透明度回 100% 43 条全绿**（代码对、缺测试）→ 派 fe 顺手补。
   fe 交给作者看的：夜间正文上深底圆钮边缘不清（两颗同源，要加淡边得作者点头）；10% 在纸白上几乎看不见；按钮随协作栏高度上下挪。
 - 作者：「现在为什么节奏在正文中的显示严重错位了」→ 刷新后又对了（偶发）。CONTROL 量过刷新后的第 1 章：7 个标签都在段首上方 13px；`PlainTextManuscript` 只在换章 / 改字 / 改排版 / window resize 时重量，没有 ResizeObserver、不等字体加载 → 派 fe-beat-remeasure（先逐种复现：字体晚到、拖目录栏、侧栏挤压、HMR……再从根上挂 ResizeObserver + fonts）。
+- 09-29 · `65ab0a9`（be-portable-ci 14 笔去掉两对变异 / 撤回共 4 笔，其余 10 笔 cherry-pick 到 5bc6399；backend / packaging / .github / README 与分支头 fb75db1 逐字节一致；等 8000 空闲 2 分钟后快进、已重载、模型仍 usable）：
+  `packaging/build.py`（三目标、运行时版本 + sha256 写死、每目标锁文件带 hash、zip 自写权限位并自查）、`packaging/smoke.py`（9 步，含 Windows WM_CLOSE 关控制台、Mac 打满隔离标记后跑真 .command）、`.github/workflows/portable.yml`（windows-latest / macos-14 / macos-15-intel 打包冒烟 + Windows pytest）、README「出试用包」。
+  Windows 上真坏已修：存设置崩（`os.fchmod`，+ `O_BINARY`）、导入整本书 / 第二次重建索引失败（`with sqlite3.connect()` 不关连接）→ `storage.closed_after` 换掉产品里 16 处，AST + 行为两道守卫；开着系统代理时启动器判错（回环不走代理）。
+  云电脑最后一轮 run 36532355512 三平台 9 步全绿、Windows pytest 1733 passed / 9 skipped；两刀冒烟变异各红在该红的那一步。门槛 pytest 1742 / verify 4326 / e2e 83 —— GATE=PASS；CONTROL 两刀（closed_after 不关、无条件 fchmod）都红；拿真书拷贝走 TestClient：开书 377 章、历史 12 版、建版本再还原、导出 41.7 MB 再导回，章数不变，收尾后进程里没有开着的 .sqlite3。
+  三个 zip 拷到仓库外 `NavelStar-releases/2026-09-29/`（Windows 30.6M / Mac arm64 46.3M / Mac x64 46.5M，VERSION 20260929-fb75db1）。
+  be 推 be-portable-ci 时顺带把 origin 上没有的 244 笔 main 历史带上了（报告照实说了、事后逐行扫过 258 笔无密钥）；origin/main 仍是 be2430d。以后「一键出包」要代码在 GitHub 上——推 main 仍要问作者。
