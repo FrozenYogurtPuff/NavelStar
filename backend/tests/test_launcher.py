@@ -292,3 +292,32 @@ def test_the_module_entry_serves_without_a_window_and_stops_on_a_signal(tmp_path
             process.kill()
     assert _running(home) is None
     assert (home / "data" / "logs" / "navelstar.log").is_file()
+
+
+def test_the_last_book_opens_by_itself(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # 书在 <运行文件夹>/data 下，设置里记着上一次那本：启动器起来就是它（后端的「重启自动开书」照旧）。
+    import urllib.request
+
+    from backend.settings import save_last_package
+    from backend.storage import sample_seed, seed_package
+
+    home = tmp_path / "NavelStar"
+    (home / "data").mkdir(parents=True)
+    seed_package(home / "data" / "巡夜录.navelstar")
+    monkeypatch.setenv("NAVELSTAR_HOME", str(home))
+    monkeypatch.delenv("NAVELSTAR_CONFIG_HOME", raising=False)
+    save_last_package("巡夜录.navelstar", 3)
+    assert (home / "data" / "settings.json").is_file()
+    window = FakeWindow()
+    _fake_edge(monkeypatch, window)
+    thread, result = _start(home)
+    try:
+        _wait(lambda: _running(home) is not None)
+        record = _running(home)
+        assert record is not None
+        with urllib.request.urlopen(record["url"] + "work", timeout=5) as answer:
+            assert json.loads(answer.read())["title"] == sample_seed()["title"]
+    finally:
+        window.closed.set()
+    thread.join(20)
+    assert result == {"code": 0}
