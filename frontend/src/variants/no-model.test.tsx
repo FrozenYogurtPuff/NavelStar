@@ -24,8 +24,8 @@ import { VariantA } from "./VariantA";
  * `503 model_not_configured`，`GET /settings/model` 回的这本书的模型是 `null`、
  * `modelStatus.usable` 是假。哪一处被人拿去当「灰掉入口」的依据，这里都接得住。
  *
- * **判据**：让任一样的入口在没配模型时灰掉（写正文那一格不可写、「存一份」按不下、「导入 TXT」
- * 「导出整书」按不下），对应那一条必须红。
+ * **判据**：让任一样的入口在没配模型时灰掉（写正文那一格不可写、「手动保存」 / 「存下来」按不下（~~「存一份」~~，
+ * 2026-09-30 历史版本面板重做）、「导入 TXT」「导出整书」按不下），对应那一条必须红。
  */
 
 type Call = { url: string; method: string; body: string | null };
@@ -163,16 +163,22 @@ describe("没配生成模型：除了对话那一格，四样照常能用", () =
     );
   });
 
-  it("存历史版本：「存一份」按得下，POST /history 照样发出去", async () => {
+  it("存历史版本：「手动保存」按得下，起名之后「存下来」，POST /history 照样发出去", async () => {
     const calls = await openWriteWithoutModel();
 
     openWorkMenu();
     fireEvent.click(screen.getByRole("button", { name: /^历史版本…$/ }));
     const panel = await screen.findByRole("dialog", { name: HISTORY_TITLE });
 
+    // 顶栏那颗（筛选里另有一颗同名的「手动保存」，选中「当前」时详情里还有一颗）。
+    const manualSave = panel.querySelector<HTMLButtonElement>("header [data-save-origin='header']");
+    expect(manualSave).not.toBeNull();
+    expect(manualSave).toBeEnabled();
+    fireEvent.click(manualSave as HTMLButtonElement);
+
     const label = "没配模型时存的一份";
     fireEvent.change(within(panel).getByLabelText("这一份叫什么"), { target: { value: label } });
-    const save = within(panel).getByRole("button", { name: "存一份" });
+    const save = within(panel).getByRole("button", { name: "存下来" });
     expect(save).toBeEnabled();
     fireEvent.click(save);
 

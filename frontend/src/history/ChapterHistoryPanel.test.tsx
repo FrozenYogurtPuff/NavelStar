@@ -443,12 +443,17 @@ describe("拿回这一章", () => {
 /**
  * 两张面板各自那一行上的标题。
  *
- * 两边的行结构不一样（作品级是「一行字 + 右边一颗还原按钮」，章级整行是一颗按钮），
- * 但标题都是行内 `min-w-0` 那一段里的第一个 `span`。**不用 `getByText("…")` 去认**：
- * 这一条要问的正是「两边写的是不是同一句」，把任何一句写进查询里，问题就问没了。
+ * 两边的行结构不一样：章级整行是一颗按钮，标题是行内 `min-w-0` 那一段里的第一个 `span`；作品级 2026-09-30 起是列表框里的
+ * 一行（`role="option"`，按 `data-version-id` 认是哪一份），标题是那一行里标着 `data-row-title` 的那一段。**不用
+ * `getByText("…")` 去认**：这一条要问的正是「两边写的是不是同一句」，把任何一句写进查询里，问题就问没了。
  */
 const titleOf = (root: HTMLElement): string =>
   (root.querySelector("li span span")?.textContent ?? "").trim();
+const workTitleOf = (root: HTMLElement, versionId: string): string =>
+  (
+    root.querySelector(`[role='option'][data-version-id='${versionId}'] [data-row-title]`)
+      ?.textContent ?? ""
+  ).trim();
 
 describe("两张面板同一句", () => {
   /**
@@ -505,14 +510,13 @@ describe("两张面板同一句", () => {
       />,
     ).container;
 
-    // 自动存的那一组两边都默认折叠，先各自展开。
-    for (const root of [work, chapter]) {
-      fireEvent.click(
-        await within(root).findByRole("button", { name: /自动存下的（1 份）/ }),
-      );
-    }
+    // 章级那一格自动存的那一组默认折叠，先展开；作品级那一面 2026-09-30 起不分组不折叠，等那一行读回来就是。
+    fireEvent.click(
+      await within(chapter).findByRole("button", { name: /自动存下的（1 份）/ }),
+    );
+    await waitFor(() => expect(workTitleOf(work, "v1")).not.toBe(""));
 
-    expect(titleOf(chapter)).toBe(titleOf(work));
+    expect(titleOf(chapter)).toBe(workTitleOf(work, "v1"));
     // 而且是翻译过的那一句，不是后端存下来的 `label`——否则两边一起错也算相等。
     expect(titleOf(chapter)).toBe("当天第一次改动前");
   });

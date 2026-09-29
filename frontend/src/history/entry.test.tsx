@@ -93,7 +93,7 @@ describe("作品级入口", () => {
  * 这里模拟的是重载**之后**那一次挂载，也就是作者真正会看到的那一屏。
  */
 describe("还原之后的回执", () => {
-  const RECEIPT = "已经换回今天 14:02 存下的那一份。还原前的样子也存下来了，可以再撤销回去。";
+  const RECEIPT = "已还原到「改结局之前」，还原前的样子存在「还原前 · 14:02」。";
 
   afterEach(() => {
     window.sessionStorage.clear();
@@ -105,7 +105,7 @@ describe("还原之后的回执", () => {
     openWorld();
 
     const notice = screen.getByRole("status");
-    expect(notice).toHaveTextContent("可以再撤销回去");
+    expect(notice).toHaveTextContent("还原前的样子存在「还原前 · 14:02」");
 
     // 这条横幅的文案在 `VariantA` 里，面板那条扫描盖不到它。防混第 4 条同样适用。
     const words = `${notice.textContent ?? ""} ${[...notice.querySelectorAll("[aria-label]")]
@@ -125,7 +125,7 @@ describe("还原之后的回执", () => {
     window.sessionStorage.setItem(RESTORE_NOTICE_KEY, RECEIPT);
     stubHistory();
     openWorld();
-    expect(screen.getByRole("status")).toHaveTextContent("可以再撤销回去");
+    expect(screen.getByRole("status")).toHaveTextContent("还原前的样子存在");
     // 读是纯的、清在 effect 里，所以 StrictMode 下跑两次也还是这个结果。
     expect(window.sessionStorage.getItem(RESTORE_NOTICE_KEY)).toBeNull();
 
@@ -149,11 +149,12 @@ describe("还原之后的回执", () => {
  * 接起来。
  *
  * **2026-09-04 之后接的是新的那一半**：还原成功不再整页重载，调用点走
- * `session.reloadWork()` 把包和写入链手里的已确认状态一起换掉，当场把横幅显示出来、
- * 把面板关掉。所以这里 `location.reload` 那一路断的是**没有**被调用——不断它，
- * 「换成 `reloadWork()` 了」和「照旧整页重载」在这条测试眼里长得一模一样。
+ * `session.reloadWork()` 把包和写入链手里的已确认状态一起换掉。所以这里
+ * `location.reload` 那一路断的是**没有**被调用——不断它，「换成 `reloadWork()` 了」和
+ * 「照旧整页重载」在这条测试眼里长得一模一样。
  *
- * 读不回来那条兜底路仍然是整页重载，它自己一条。
+ * **2026-09-30（H2a）起面板不关**：回执就在面板里，「当前」下面多出那一份「还原前」，顶栏不另挂横幅（同一句话一个显示
+ * 点）。横幅只在两种时候出来：读不回来整页重载之后（兜底那一条），和还原在路上时面板已经被关掉了（第二条）。
  */
 describe("还原之后：包换掉、回执到作者眼前（端到端）", () => {
   /** 还原出来的那个包。名字换掉，好让「真的重读了一次」有一处看得见的落点。 */
@@ -161,10 +162,23 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
 
   /**
    * `onWork` 决定 `GET /api/work`（也就是 `reloadWork()` 那一次读）回什么：成功那条
-   * 给新包，兜底那条给一个读不回来的响应。
+   * 给新包，兜底那条给一个读不回来的响应。`holdRestore` 给了的话，`POST …/restore` 等它放行才回。
+   *
+   * 列表是活的：还原之后再读，「还原前」那一份（`beforeRestoreId` 指着的那个）排在最前——后端真的会这么回。
    */
-  function stubRestoreFlow(onWork: () => Response) {
+  function stubRestoreFlow(
+    onWork: () => Response | Promise<Response>,
+    holdRestore?: Promise<void>,
+  ) {
     const reload = vi.fn();
+    let restoredOnce = false;
+    const manualRow = {
+      id: "m1",
+      createdAt: new Date(Date.now() - 60_000).toISOString(),
+      label: "改结局之前",
+      packageTitle: "青绫抵司",
+      source: "manual",
+    };
     vi.stubGlobal("location", { ...window.location, reload });
     vi.stubGlobal(
       "fetch",
@@ -173,15 +187,14 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
         const method = (init?.method ?? "GET").toUpperCase();
         if (method === "GET" && url === "/api/work") return onWork();
         if (method === "GET" && url.endsWith("/history")) {
-          return json(200, [
-            {
-              id: "m1",
-              createdAt: new Date().toISOString(),
-              label: "改结局之前",
-              packageTitle: "青绫抵司",
-              source: "manual",
-            },
-          ]);
+          const beforeRestore = {
+            id: "b1",
+            createdAt: new Date().toISOString(),
+            label: "还原前",
+            packageTitle: "青绫抵司",
+            source: "before-restore",
+          };
+          return json(200, restoredOnce ? [beforeRestore, manualRow] : [manualRow]);
         }
         // `/restore-impact` 要排在 `/restore` 前面：后者是前者的子串。
         if (url.includes("/restore-impact")) {
@@ -192,6 +205,8 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
           });
         }
         if (method === "POST" && url.includes("/restore")) {
+          if (holdRestore !== undefined) await holdRestore;
+          restoredOnce = true;
           return json(200, { revision: 3, beforeRestoreId: "b1", packageTitle: "巡夜司" });
         }
         throw new Error(`没有预料到的请求 ${method} ${url}`);
@@ -200,12 +215,13 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     return reload;
   }
 
-  /** 从作品菜单一路点到「还原」按下去为止。两条测试走的是同一串动作。 */
+  /** 从作品菜单一路点到「还原」按下去为止：开面板 → 点那一行 → 详情里「还原到这一份」→ 确认。几条测试走的是同一串动作。 */
   async function restoreTheOnlyVersion() {
     openWorld();
     fireEvent.click(screen.getByRole("button", { name: "作品菜单" }));
     fireEvent.click(screen.getByRole("button", { name: /历史版本/ }));
-    fireEvent.click(await screen.findByRole("button", { name: "还原到这一份" }));
+    fireEvent.click(await screen.findByRole("option", { name: /改结局之前/ }));
+    fireEvent.click(screen.getByRole("button", { name: "还原到这一份" }));
 
     const confirm = await screen.findByRole("dialog", { name: "还原确认" });
     const go = await within(confirm).findByRole("button", { name: "还原" });
@@ -217,26 +233,30 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     window.sessionStorage.clear();
   });
 
-  it("包换掉、横幅当场出现、面板关掉，整页一次都不重载", async () => {
+  it("包换掉、面板不关、回执就在面板里（顶栏不另挂一条），整页一次都不重载", async () => {
     const reload = stubRestoreFlow(() => json(200, RESTORED));
     await restoreTheOnlyVersion();
 
-    // ① 包真的换掉了。顶栏那个名字来自新读回来的那一份——不调 `reloadWork()` 而只
-    //    把横幅摆出来的话，屏幕上仍然是还原前那个世界，这一句就等不到。
+    // ① 包真的换掉了。顶栏那个名字来自新读回来的那一份——不调 `reloadWork()` 的话，
+    //    屏幕上仍然是还原前那个世界，这一句就等不到。
     await waitFor(() =>
       expect(screen.getByRole("button", { name: "给作品起名" })).toHaveTextContent(
         "还原出来的巡夜录",
       ),
     );
 
-    // ② 回执当场就在作者眼前，而且**只有一处**：`getByRole` 找到两个就抛。面板自己
-    //    也在显示同一句话，所以这一句同时守着下面那半——同一句话一个显示点。
-    expect(screen.getByRole("status")).toHaveTextContent("可以再撤销回去");
+    // ② 面板还开着（作者 09-30），「当前」下面多出那一份「还原前」。
+    const panel = screen.getByRole("dialog", { name: "历史版本" });
+    const rows = within(panel).getAllByRole("option");
+    expect(rows.map((row) => row.getAttribute("data-version-id"))).toEqual(["current", "b1", "m1"]);
 
-    // ③ 面板关掉了。横幅上那颗「打开历史版本」存在的唯一理由就是它已经不在了。
-    expect(screen.queryByRole("dialog", { name: "历史版本" })).not.toBeInTheDocument();
+    // ③ 回执**只有一处**：`getByRole` 找到两个就抛——顶栏要是也挂了一条，这一句当场红。而那一处就是面板里那一句，
+    //    点名的是列表里那一行。
+    const notice = screen.getByRole("status");
+    expect(panel.contains(notice)).toBe(true);
+    expect(notice).toHaveTextContent("已还原到「改结局之前」，还原前的样子存在「还原前 ·");
 
-    // ④ 上面三条成立的前提：**没有重载**。真重载了，jsdom 里什么都不会发生，这一屏
+    // ④ 上面几条成立的前提：**没有重载**。真重载了，jsdom 里什么都不会发生，这一屏
     //    照样绿——而在真浏览器里作者失去的是整棵树和他没进包的一切。
     expect(reload).not.toHaveBeenCalled();
     // 没走 sessionStorage 那条中转：话是直接说的。
@@ -244,26 +264,59 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
   });
 
   /**
-   * **当场那一屏上，还原的回执带着那颗「打开历史版本」。**
+   * **还原在路上时作者把面板关了：回执挂到顶栏横幅上，带着那颗「打开历史版本」。**
    *
-   * 上面那条的 ③ 写的是「面板关掉了，横幅上那颗按钮存在的唯一理由就是它已经不在了」
-   * ——理由在注释里，断言里没有那颗按钮：它数的是面板**不在**，不是按钮在。
-   *
-   * 2026-09-08 之后这里变成了一处能悄悄坏掉的地方。作品包导入那一路换成了一条不带按
-   * 钮的横幅（`PackageImportNotice`），两条横幅的 `role="status"` 和那句话长得一模一
-   * 样；还原这一路要是被接到不带按钮的那条上去，上面每一条、连同重载那一屏的那条，全
-   * 都照样绿——那条走的是 `sessionStorage` 里一句裸字符串，压根不经过 `afterRestore`。
+   * 这一条原来问的是「当场那条回执上那颗按钮还在」：2026-09-08 起作品包导入那一路换成了一条不带按钮的横幅
+   * （`PackageImportNotice`），两条横幅的 `role="status"` 长得一模一样；还原这一路要是被接到不带按钮的那条上去，别的
+   * 每一条全都照样绿。09-30 面板不关之后，还原这一路只剩这一种时候会挂横幅，那道守卫跟着搬到这里——面板不在了，回头路
+   * 还在它里面，那颗按钮是作者唯一的一步路。
    */
-  it("当场那条回执上那颗「打开历史版本」还在，点了就开面板", async () => {
-    stubRestoreFlow(() => json(200, RESTORED));
+  it("还原在路上时面板被关掉了：回执挂到顶栏横幅上，那颗「打开历史版本」在，点了就开面板", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    stubRestoreFlow(() => json(200, RESTORED), held);
     await restoreTheOnlyVersion();
 
+    // POST 还在路上，作者点了面板外面那一圈遮罩。
+    const panel = screen.getByRole("dialog", { name: "历史版本" });
+    fireEvent.click(panel.parentElement as HTMLElement);
+    expect(screen.queryByRole("dialog", { name: "历史版本" })).not.toBeInTheDocument();
+
+    release();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "给作品起名" })).toHaveTextContent(
+        "还原出来的巡夜录",
+      ),
+    );
     const notice = await screen.findByRole("status");
-    expect(notice).toHaveTextContent("可以再撤销回去");
+    expect(notice).toHaveTextContent("已还原到「改结局之前」");
     fireEvent.click(within(notice).getByRole("button", { name: "打开历史版本" }));
     await waitFor(() => {
       expect(screen.getByRole("dialog", { name: "历史版本" })).toBeInTheDocument();
     });
+  });
+
+  /**
+   * 上一条的反面：作者**已经在面板里看到了那句话**，重读还没落地就顺手把面板关了——不该再冒出一条一模一样的横幅。
+   * 「面板在不在」按交出回执那一刻判（`VariantA` 的 `afterRestore`），不按 `reloadWork()` 落地那一刻判；按后者判，这一条红。
+   */
+  it("看到那句话之后、重读落地之前关掉面板：顶栏不再补一条", async () => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => (release = resolve));
+    stubRestoreFlow(() => held.then(() => json(200, RESTORED)));
+    await restoreTheOnlyVersion();
+
+    const panel = screen.getByRole("dialog", { name: "历史版本" });
+    await within(panel).findByText(/还原前的样子存在/);
+    fireEvent.click(within(panel).getByRole("button", { name: "关闭历史版本" }));
+
+    release();
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: "给作品起名" })).toHaveTextContent(
+        "还原出来的巡夜录",
+      ),
+    );
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("读不回来就走兜底：回执先存下，然后整页重载", async () => {
@@ -277,6 +330,6 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
     // 重载会把面板连同它自己那句提示一起带走，所以回执必须在重载之前已经在这里了。
     const stashed = window.sessionStorage.getItem(RESTORE_NOTICE_KEY);
     expect(stashed).not.toBeNull();
-    expect(stashed ?? "").toContain("可以再撤销回去");
+    expect(stashed ?? "").toContain("已还原到「改结局之前」，还原前的样子存在「还原前 ·");
   });
 });

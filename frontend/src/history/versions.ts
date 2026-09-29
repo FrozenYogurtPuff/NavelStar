@@ -105,9 +105,51 @@ export function versionTitle<V extends { source: HistorySource; label: string }>
   return AUTOMATIC_REASON[version.source];
 }
 
-/** 手动的是作者存的，自动的是程序存的。折叠、排序、措辞都按这一条分。 */
+/** 手动的是作者存的，自动的是程序存的。筛选「手动保存」、小签上那枚别针、「本章历史」的分组都按这一条分。 */
 export function isManual(version: { source: HistorySource }): boolean {
   return version.source === "manual";
+}
+
+// ---------------------------------------------------------------------------
+// 来源小签
+// ---------------------------------------------------------------------------
+
+/**
+ * 每一行名字后面那枚淡色小签：这一份是怎么来的。
+ *
+ * 作者 2026-09-30：「用户并不关心按照「自动存下的」等等进行分类，这个字段可以写在历史记录条目上，但不应该用于第一层分类，
+ * 更不应该折叠。」——分组拆了（列表只按日期分段），来源落到每一行上，就是这一张表。
+ *
+ * 写成 `Record<HistorySource, string>`，理由同 `AUTOMATIC_REASON`：后端往 `source` 里加一种、`schema.ts` 跟着重新生成，
+ * 这里当场类型红（`npm run verify` 的 typecheck 那一步），而不是给新来的那种悄悄画一枚兜底的签。
+ *
+ * 用词对齐应用里别处对作者说的：提议卡上那两颗按钮是「采纳」「撤回」，所以是「采纳前」「撤回前」；「导入前」「还原前」和
+ * `AUTOMATIC_REASON`、TXT 导入那句回执（`txtImport.ts`）一字不差；删的是笔记文件夹，行上的名字已经写明是哪个文件夹，签上
+ * 只说「删除前」。**行上的名字仍是 `versionTitle`**，「应用变更前」「撤回变更前」两句和签上的词不一样——那两句要不要跟着改
+ * 牵涉「本章历史」和后端标签，这一版不动，对照表写在 H2a 报告里交 CONTROL 定。
+ */
+export const SOURCE_TAG: Record<HistorySource, string> = {
+  manual: "手动",
+  session: "自动",
+  "before-apply": "采纳前",
+  "before-import": "导入前",
+  "before-restore": "还原前",
+  "before-revert": "撤回前",
+  "before-delete": "删除前",
+};
+
+/**
+ * 这一行名字后面画什么签；`null` 是不画。
+ *
+ * **名字本身就是那个词时不画第二遍**（「导入前」「还原前」那两种自动的，还有一份碰巧起名叫「手动」的）：同一行印两遍
+ * 「还原前」读起来像出了错，而签要说的那件事名字已经说了。名字里多出东西的那天（设计第 3 节「采纳前 · <提议摘要>」），
+ * 两者不再相等，签自己就回来——不用谁记得来这里改。
+ */
+export function sourceTag<V extends { source: HistorySource; label: string }>(
+  version: V,
+): string | null {
+  const tag = SOURCE_TAG[version.source];
+  return tag === versionTitle(version) ? null : tag;
 }
 
 // ---------------------------------------------------------------------------
@@ -150,12 +192,55 @@ export function clockLabel(createdAt: string, now: Date): string {
     : `${at.getFullYear()}年${date} ${time}`;
 }
 
+/**
+ * 列表行左边那一格：只写时分「01:20」。日期在这一行所在那一段的抬头上（`historyTimeline`），行里再写一遍就是每一行都在
+ * 重复它头顶那一句。读不出时间的那几行归在「时间不详」那一段里，这一格只画一道横线。
+ */
+export function rowClock(createdAt: string): string {
+  const at = new Date(createdAt);
+  if (Number.isNaN(at.getTime())) return "—";
+  return `${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
+
+/**
+ * 详情抬头上的完整时间「2026-09-30 01:20」。列表里靠段抬头知道是哪天，详情里没有段抬头，所以年月日都写全；本机时区，
+ * 理由同 `clockLabel`。
+ */
+export function fullClock(createdAt: string): string {
+  const at = new Date(createdAt);
+  if (Number.isNaN(at.getTime())) return UNKNOWN_CLOCK;
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())} ${pad(at.getHours())}:${pad(at.getMinutes())}`;
+}
+
+const WEEKDAYS = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"] as const;
+
+/**
+ * 一个日期段的抬头：「今天」「昨天」「9月27日 周日」，跨年的带年份。和 `clockLabel` 同一把尺——按墙上的日历算，不按
+ * 隔了多少小时算；`now` 是参数，理由也同它。往前翻的那几天带星期，作者记得的常常是「周末那两天」而不是几号。
+ */
+export function dayHeading(createdAt: string, now: Date): string {
+  const at = new Date(createdAt);
+  if (Number.isNaN(at.getTime())) return UNKNOWN_CLOCK;
+  const days = daysApart(at, now);
+  if (days === 0) return "今天";
+  if (days === 1) return "昨天";
+  const date = `${at.getMonth() + 1}月${at.getDate()}日 ${WEEKDAYS[at.getDay()]}`;
+  return at.getFullYear() === now.getFullYear() ? date : `${at.getFullYear()}年${date}`;
+}
+
+/** 分段用的键：本机日历上的哪一天。读不出时间的那几份共用一个键，排在最后成一段。 */
+function dayKey(createdAt: string): string {
+  const at = new Date(createdAt);
+  if (Number.isNaN(at.getTime())) return "unknown";
+  return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
+}
+
 // ---------------------------------------------------------------------------
-// 分组
+// 排序与分段
 // ---------------------------------------------------------------------------
 
 /**
- * 分组只认这三样。
+ * 排序与分段只认这三样。
  *
  * 收窄到这个形状而不是 `HistoryVersion`，是为了「本章历史」能真的复用下面这个
  * 函数，而不是照抄一份。章级那一份回的是 `versionId` 不是 `id`、也没有
@@ -187,25 +272,73 @@ function timeKey(version: { createdAt: string }): number {
 }
 
 /**
+ * 新的在前。
+ *
+ * 后端的 `list_versions` 已经按 `created_at DESC` 回了，这里仍然自己排一遍：用它的
+ * 函数对「新的在前」有自己的承诺，靠上游的 `ORDER BY` 是把承诺寄存在别人身上，
+ * 而那个 `ORDER BY` 改掉的那天，这里不会红。
+ */
+function newestFirst(a: VersionLike, b: VersionLike): number {
+  const gap = timeKey(b) - timeKey(a);
+  // 同一秒里存的两份（自动 + 手动挨着）靠 id 定序。id 带时间前缀，所以这不是
+  // 随便挑一个稳定的键，它和时间同向。
+  return gap !== 0 && !Number.isNaN(gap) ? gap : b.id.localeCompare(a.id);
+}
+
+/**
  * 手动的在上、自动的在下，两组各自新的在前。
  *
- * 后端的 `list_versions` 已经按 `created_at DESC` 回了，这里仍然自己排一遍：这个
- * 函数对「新的在前」有它自己的承诺，靠上游的 `ORDER BY` 是把承诺寄存在别人身上，
- * 而那个 `ORDER BY` 改掉的那天，这里不会红。
+ * **只剩「本章历史」在用**（`chapterVersions.ts`）。作品级那一面 2026-09-30 起不按来源分组、不折叠（作者原话在
+ * `SOURCE_TAG` 上），走下面的 `historyTimeline`；章级那一格 H2b 并进新面板之后，这一个连同 `VersionGroups` 一起删。
  */
 export function groupVersions<V extends VersionLike>(
   versions: readonly V[],
 ): VersionGroups<V> {
-  const newestFirst = (a: V, b: V) => {
-    const gap = timeKey(b) - timeKey(a);
-    // 同一秒里存的两份（自动 + 手动挨着）靠 id 定序。id 带时间前缀，所以这不是
-    // 随便挑一个稳定的键，它和时间同向。
-    return gap !== 0 && !Number.isNaN(gap) ? gap : b.id.localeCompare(a.id);
-  };
   return {
     manual: versions.filter(isManual).sort(newestFirst),
     automatic: versions.filter((version) => !isManual(version)).sort(newestFirst),
   };
+}
+
+/** 列表上面那一排分段按钮：「全部 ｜ 手动保存」。（「本章」等 H2b。） */
+export type HistoryFilter = "all" | "manual";
+
+/** 列表里的一段：一个日期抬头，底下是那一天存下的那几份，新的在前。 */
+export type DaySection<V extends VersionLike = HistoryVersion> = {
+  /** 本机日历上的那一天（`2026-09-30`）；读不出时间的那一段是 `"unknown"`。React 的 key 也用它。 */
+  key: string;
+  heading: string;
+  rows: V[];
+};
+
+/**
+ * 列表的全部排法：**不按来源分组、不折叠**，整张按时间倒序，按本机日历上的日期切段。
+ *
+ * 作者 2026-09-30 拆掉的就是「你自己存的 / 自动存下的（折着）」那两组：一份自动的比手动的新，它就排在手动的上面——同一个
+ * 日期段里也一样。来源只落在每一行的小签上（`sourceTag`）。
+ *
+ * 读不出时间的那几份排在最后（`timeKey`），自成「时间不详」一段；排序之后同一天的必然挨着，所以一趟扫下来就切得完。
+ * 「当前」那一行不在这里：它不是存下来的一份，是面板自己钉在第一行的（`HistoryPanel.tsx`）。
+ */
+export function historyTimeline<V extends VersionLike>(
+  versions: readonly V[],
+  now: Date,
+  filter: HistoryFilter,
+): DaySection<V>[] {
+  const kept = (filter === "manual" ? versions.filter(isManual) : [...versions]).sort(
+    newestFirst,
+  );
+  const sections: DaySection<V>[] = [];
+  for (const version of kept) {
+    const key = dayKey(version.createdAt);
+    const last = sections[sections.length - 1];
+    if (last !== undefined && last.key === key) {
+      last.rows.push(version);
+    } else {
+      sections.push({ key, heading: dayHeading(version.createdAt, now), rows: [version] });
+    }
+  }
+  return sections;
 }
 
 // ---------------------------------------------------------------------------
@@ -256,8 +389,9 @@ export function reasonOf(failure: WriteFailure): string {
 export type HistoryListView =
   | { state: "loading" }
   | { state: "unavailable"; message: string }
-  | { state: "empty" }
-  | { state: "ready"; groups: VersionGroups };
+  /** 这一档筛选下一份都没有。「当前」那一行照样在（它不是存下来的），这一句画在它下面。 */
+  | { state: "empty"; message: string }
+  | { state: "ready"; sections: DaySection[] };
 
 /**
  * 列表这一屏该显示什么。`null` 表示还没回来。
@@ -266,9 +400,13 @@ export type HistoryListView =
  * `PUT /chapters/...` 照常 200，作者照常写字，这是这一格最贵的不变量。所以这里
  * 要说的是「历史版本暂时不可用」，并且明说写字不受影响，而不是白屏、也不是一句
  * 让作者以为自己刚写的东西没了的话。
+ *
+ * ~~`automaticSummary`（折叠条上那句「自动存下的（N 份）」）~~——2026-09-30 自动的不再折叠，那一条连同那句话一起删了。
  */
 export function historyListView(
   load: Fetched<HistoryVersion[]> | null,
+  now: Date,
+  filter: HistoryFilter,
 ): HistoryListView {
   if (load === null) return { state: "loading" };
   if (!load.ok) {
@@ -277,28 +415,50 @@ export function historyListView(
       message: `${HISTORY_TITLE}暂时不可用：${reasonOf(load.failure)}。你照常写，写入不受影响。`,
     };
   }
-  if (load.value.length === 0) return { state: "empty" };
-  return { state: "ready", groups: groupVersions(load.value) };
+  const sections = historyTimeline(load.value, now, filter);
+  if (sections.length === 0) {
+    return {
+      state: "empty",
+      message: filter === "manual" ? "还没有手动保存过。" : "还没有存下任何一份。",
+    };
+  }
+  return { state: "ready", sections };
 }
 
-/** 折叠条上那句话。份数在里面，作者不用展开就知道有没有东西。 */
-export function automaticSummary(count: number): string {
-  return `自动存下的（${count} 份）`;
-}
+/**
+ * 列表底部那一行小字：存下来的会留多久。
+ *
+ * 数字是后端 `history.py` 的 `_cleanup` 定的（7 天内全留、之后每天最晚那一份、30 天后每周一份；手动的不清；删除文件夹前
+ * 那一份 30 天内不清）。作者翻到底发现上个月只剩一周一份时，这一句就是回答。
+ */
+export const RETENTION_NOTE =
+  "自动存下的：7 天内都在，之后每天留一份，一个月后每周一份。手动保存的一直留着。删除文件夹前那一份留 30 天。";
 
 // ---------------------------------------------------------------------------
-// 存一份
+// 手动保存
 // ---------------------------------------------------------------------------
+
+/**
+ * 按下「手动保存」时输入框里预先填好的名字：「手动保存 · 9月30日 01:20」。
+ *
+ * 作者多半不想起名，直接回车就存——所以默认名得自己站得住：说清是手动存的、什么时候存的，翻到半年后也认得出。时间取
+ * **按下那一刻**的本机时钟（调用点传），不是面板打开那一刻：面板可能开了半小时。`now` 是参数，理由同 `clockLabel`。
+ */
+export function defaultSaveLabel(now: Date): string {
+  return `手动保存 · ${now.getMonth() + 1}月${now.getDate()}日 ${pad(now.getHours())}:${pad(now.getMinutes())}`;
+}
 
 /** 后端拒收空名（`manual history label is required`），所以按钮先拦一道。 */
 export function canSave(label: string): boolean {
   return label.trim() !== "";
 }
 
+/**
+ * 存完说什么。成功就一句「存好了」：新的那一份这时已经在「当前」下面、选中着，名字就在眼前，不用再念一遍。失败的那句
+ * 要说为什么——输入框还开着、名字还在，作者改一改或者再按一次就是。
+ */
 export function saveOutcomeMessage(result: Fetched<HistoryVersion>): string {
-  return result.ok
-    ? `已经存下一份：「${versionTitle(result.value)}」。`
-    : `没能存下这一份：${reasonOf(result.failure)}。`;
+  return result.ok ? "存好了。" : `没能存下这一份：${reasonOf(result.failure)}。`;
 }
 
 // ---------------------------------------------------------------------------
@@ -387,15 +547,34 @@ export const RESTORE_REASSURANCE =
 /**
  * 还原之后跟作者说什么。
  *
- * 成功那句必须带「可以再撤销回去」：那正是 `beforeRestoreId` 这个字段存在的意义，
- * 而作者看不见字段。
+ * 成功那句必须让作者知道**还能撤销回去、从哪儿撤**：那正是 `beforeRestoreId` 这个字段存在的意义，而作者看不见字段。
+ * 2026-09-30 起面板还原之后不关，「还原前」那一份就在列表里「当前」下面——所以直接说出它在列表里叫什么：
+ * 「已还原到「X」，还原前的样子存在「还原前 · 01:22」。」名字和时间都照那一行上画的写（`versionTitle` + `rowClock`），
+ * 作者拿这句话去列表里对得上。
+ *
+ * `beforeRestore` 是还原之后重读列表时按 `beforeRestoreId` 找回来的那一行。找不回来（重读那一下失败了）就退回不点名的那
+ * 一句——话照样是真的，只是不能指给他看。
+ *
+ * 失败的几句不变：没有还原，就没有「还原前」那一份可说。
  */
 export function restoreOutcomeMessage(
   result: Fetched<HistoryRestoreResponse>,
-  clock: string,
+  restored: { source: HistorySource; label: string },
+  beforeRestore: { createdAt: string; source: HistorySource; label: string } | null,
+  now: Date,
 ): string {
   if (result.ok) {
-    return `已经换回${clock}存下的那一份。还原前的样子也存下来了，可以再撤销回去。`;
+    const target = `已还原到「${versionTitle(restored)}」`;
+    if (beforeRestore === null) {
+      return `${target}。还原前的样子也存下来了，可以再撤销回去。`;
+    }
+    // 一般是今天（刚存的），行上只写时分；面板开着跨过了午夜的那一次才会不是，那时带上日期，免得指错那一天。
+    const at = new Date(beforeRestore.createdAt);
+    const clock =
+      !Number.isNaN(at.getTime()) && daysApart(at, now) === 0
+        ? rowClock(beforeRestore.createdAt)
+        : clockLabel(beforeRestore.createdAt, now);
+    return `${target}，还原前的样子存在「${versionTitle(beforeRestore)} · ${clock}」。`;
   }
   if (result.failure.kind === "not_found") {
     return "这一份刚刚被自动清理掉了，没能还原。作品没有变。";

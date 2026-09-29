@@ -105,10 +105,12 @@ export const variantName = "工作台";
  * 的那一句。**同一句话只能有一个显示点**——state 留在这里的话，兜底那一路要在挂载
  * 时自己读一次、成功那一路又要由外面塞进来，两条路各写各的，早晚各漂各的。
  *
- * 带一颗「打开历史版本」：动作成功那一刻面板被关掉了（理由见 `TopBar` 里
- * `afterRestore`），回头路就在那个面板里，别让作者自己想起来去哪儿找。**所以喂给它
- * 的只能是面板里真有回头路的那几路**——还原（还原前的样子）和 TXT 导入（那条「导入
- * 前」）。作品包导入没有，它走下面那条 `PackageImportNotice`。
+ * 带一颗「打开历史版本」：这句话挂出来的时候历史版本面板不在眼前，回头路却在那个面板
+ * 里，别让作者自己想起来去哪儿找。**所以喂给它的只能是面板里真有回头路的那几路**——
+ * TXT 导入（那条「导入前」），和还原（还原前的样子）；作品包导入没有，它走下面那条
+ * `PackageImportNotice`。还原那一路 2026-09-30 起面板不关、回执就在面板里，只有两种时
+ * 候才轮到这条横幅：读不回来整页重载之后（`restoreNotice.ts`），和还原在路上时面板已经
+ * 被关掉了（`TopBar` 里 `afterRestore`）。
  */
 function RestoreNotice({
   message,
@@ -333,11 +335,19 @@ function TopBar() {
   /**
    * 历史版本面板开着没有。**这一格在 session 上，不在这里**：作品菜单里那一项之外，
    * 正文上头那条按钮条也有一颗「查看历史版本」，两处隔着整棵组件树。各存各的话，
-   * 屏幕上会有两个长得一样的面板，而「还原之后把面板关掉」那一路（`afterRestore`）
-   * 只关得掉自己那一个。理由与形状写在 `session.tsx` 的 `versionsOpen` 头上。
+   * 屏幕上会有两个长得一样的面板，而「还原之后面板还开没开着」那一问（`afterRestore`）
+   * 只问得到自己那一个。理由与形状写在 `session.tsx` 的 `versionsOpen` 头上。
    */
   const versionsOpen = session.versionsOpen;
   const setVersionsOpen = session.setVersionsOpen;
+  /**
+   * 同一个值，给异步回来的那一刻读：面板交出还原回执时（`afterRestore`），闭包里的 `versionsOpen` 还是按下「还原」那一刻
+   * 的真（面板是开着才按得到的），而还原在路上时作者可能已经把面板关了。
+   */
+  const versionsOpenNow = useRef(versionsOpen);
+  useEffect(() => {
+    versionsOpenNow.current = versionsOpen;
+  }, [versionsOpen]);
   const [transferOpen, setTransferOpen] = useState(false);
   const [txtOpen, setTxtOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -447,7 +457,8 @@ function TopBar() {
    * 那份已经是另一份了，屏幕和写入链手里还攥着旧的」，导入之后一字不差地成立。所以
    * 是一个函数两个调用点：按同一个道理走的两条路各写一份，早晚补了这处漏了那处。
    *
-   * 唯一的差别是**关哪个面板**，所以那一句由调用点传进来。
+   * 唯一的差别是**换好之后回执落在哪儿**（导入 / 切包关掉自己那个面板、挂顶栏横幅；还原
+   * 2026-09-30 起面板不关，回执就在面板里），所以那一句由调用点传进来。
    *
    * **判据不是 `revision`**——它还原后会倒退、之后还会重号，拿数字比大小会判反。
    * 真正的判据是「`restore` 成功返回了」，收到之后要重新 `GET /work`，并把
@@ -480,12 +491,14 @@ function TopBar() {
    *
    *    分路的判据写成「面板里有没有回头路」，不是「刚才是哪个动作」：按动作分的话，
    *    第四条路进来还得回这里加一格；按去处分，新的调用点自己就答得出来。
-   * 2. **把面板关掉**（还原是历史版本面板，导入是作品包面板，两边都在显示同一句话）。
-   *    `HistoryPanel.restore()` 在调到这里之前已经
-   *    `setNotice(message)` 了，面板自己也在显示同一句话；不重载之后面板不会再被
-   *    带走，于是同一句「已经换回…」会同时挂在两个地方，早晚各漂各的。还原那一路横幅
-   *    上那颗「打开历史版本」存在的唯一理由，就是面板已经不在了、让作者一步回去撤销——
-   *    「关面板 + 显示横幅」本来就是原设计的那一对。
+   * 2. **把面板关掉**（导入是作品包面板，两边都在显示同一句话）。同一句话同时挂在两个
+   *    地方，早晚各漂各的；「关面板 + 显示横幅」本来就是原设计的那一对。
+   *
+   *    **还原那一路 2026-09-30 起反过来：面板不关，也不挂横幅**（作者 09-30：历史版本
+   *    面板重做，H2a）。还原之后列表当场刷新、「当前」下面多出那一份「还原前」，回执点名
+   *    它——回头路就在作者眼前那张列表里，不用再一颗「打开历史版本」把他领回去。同一句
+   *    话一个显示点，这一条原样成立，只是那个点从横幅换成了面板。**唯一的例外**是还原还在
+   *    路上时作者已经把面板关了：那句话没处说了，横幅照旧补上（`afterRestore`）。
    *
    * ## 读不回来（`reloadWork()` 回 `false`）：原样走回整页重载
    *
@@ -510,7 +523,7 @@ function TopBar() {
    */
   const afterWorkReplaced = (
     notice: WorkReplacedNotice,
-    closePanel: () => void,
+    settle: () => void,
   ) => {
     void session.reloadWork().then((reloaded) => {
       if (!reloaded) {
@@ -518,23 +531,29 @@ function TopBar() {
         window.location.reload();
         return;
       }
-      closePanel();
-      setWorkNotice(notice);
+      settle();
     });
   };
 
   const afterRestore = (_restored: unknown, message: string) => {
-    // 撤销这次还原的那个存档点就在历史版本面板里。
-    afterWorkReplaced({ message, undoInHistory: true }, () =>
-      setVersionsOpen(false),
-    );
+    // 撤销这次还原的那个存档点就在历史版本面板里——面板不关，回执也在它里面（上面第 2 条）。
+    // 面板在还原路上被关掉了，那句话没处说，才把它挂到横幅上，带那颗「打开历史版本」。
+    // **按交出回执这一刻判**，不按 `reloadWork()` 落地那一刻：面板是在这一刻之前把话画上的，作者看完之后
+    // 顺手关掉面板，不该再冒出一条一模一样的横幅。
+    const shownInPanel = versionsOpenNow.current;
+    const notice = { message, undoInHistory: true };
+    afterWorkReplaced(notice, () => {
+      if (!shownInPanel) setWorkNotice(notice);
+    });
   };
 
   const afterImport = (message: string) => {
     // 旧的那部不在面板里，它在文件夹里、名字后面多一截「_backup」。
-    afterWorkReplaced({ message, undoInHistory: false }, () =>
-      setTransferOpen(false),
-    );
+    const notice = { message, undoInHistory: false };
+    afterWorkReplaced(notice, () => {
+      setTransferOpen(false);
+      setWorkNotice(notice);
+    });
   };
 
   /**
@@ -549,9 +568,11 @@ function TopBar() {
    * 一部作品的还原点。
    */
   const afterSwitch = (message: string) => {
-    afterWorkReplaced({ message, undoInHistory: false }, () =>
-      setTransferOpen(false),
-    );
+    const notice = { message, undoInHistory: false };
+    afterWorkReplaced(notice, () => {
+      setTransferOpen(false);
+      setWorkNotice(notice);
+    });
   };
 
   /**
@@ -585,7 +606,11 @@ function TopBar() {
       work: session.planWork,
     });
     // TXT 是追加，「导入前」那条自动存档点就在面板里（见 `TXT_IMPORT_SAFETY_NET`）。
-    afterWorkReplaced({ message, undoInHistory: true }, () => setTxtOpen(false));
+    const notice = { message, undoInHistory: true };
+    afterWorkReplaced(notice, () => {
+      setTxtOpen(false);
+      setWorkNotice(notice);
+    });
   };
 
   useEffect(() => {

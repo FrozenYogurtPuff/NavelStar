@@ -226,6 +226,16 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <circle cx="13" cy="8" r="1.45" />
     </svg>
   ),
+  /*
+   * 「历史版本」列表里手动保存的那几行名字后面那枚小别针（H2a，作者 09-30；手动保存的「一直留着」）。一枚图钉的侧影：顶上一道帽、
+   * 往下收窄再张开成底座、底下一根针。字符里的 📌 是彩色 emoji，和同一行的淡色小签不是一家；描边、`currentColor`、`1em` 见方，
+   * 粗细同 `card`（1.3）。
+   */
+  pin: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" className="h-[1em] w-[1em]">
+      <path d="M5.4 2h5.2M6.4 2v4.4L4 9.4h8L9.6 6.4V2M8 9.4v5" />
+    </svg>
+  ),
 };
 
 /**

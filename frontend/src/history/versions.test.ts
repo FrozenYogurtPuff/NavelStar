@@ -9,16 +9,23 @@ import type {
 } from "../api/writes";
 import { work as sampleWork } from "../fixture";
 import {
-  automaticSummary,
   canSave,
   clockLabel,
+  dayHeading,
+  defaultSaveLabel,
+  fullClock,
   groupVersions,
   historyListView,
+  historyTimeline,
   HISTORY_TITLE,
   restoreConfirmView,
   restoreOutcomeMessage,
   RESTORE_REASSURANCE,
+  RETENTION_NOTE,
+  rowClock,
   saveOutcomeMessage,
+  SOURCE_TAG,
+  sourceTag,
   versionTitle,
 } from "./versions";
 
@@ -58,7 +65,11 @@ const failed = <T,>(kind: string, detail?: string): Fetched<T> => ({
   failure: failure(kind, detail),
 });
 
-describe("groupVersions", () => {
+/**
+ * 这一组现在只守「本章历史」（`chapterVersions.ts` 借它分组）。作品级那一面 2026-09-30 起不分组、不折叠，
+ * 判据在下面 `historyTimeline` 那一组。
+ */
+describe("groupVersions（本章历史）", () => {
   it("手动的一组和自动的一组分开，谁也不掉进对方那一组", () => {
     const versions = [
       version({ id: "a1", source: "before-apply" }),
@@ -110,6 +121,151 @@ describe("groupVersions", () => {
       "good",
       "broken",
     ]);
+  });
+});
+
+/**
+ * 作品级列表的排法（H2a，作者 2026-09-30）：**不按来源分组、不折叠**，整张按时间倒序、按本机日历切段。
+ *
+ * `now` 一律是固定时钟（2026-09-30 周三 20:00），理由同 `clockLabel`。
+ */
+describe("historyTimeline", () => {
+  const now = new Date(2026, 8, 30, 20, 0);
+  const ids = (sections: { rows: { id: string }[] }[]) =>
+    sections.map((section) => section.rows.map((row) => row.id));
+
+  it("不按来源分组：一份自动的比手动的新，它就排在手动的上面（同一个日期段里按时间）", () => {
+    const versions = [
+      version({ id: "m-0900", source: "manual", label: "开工那一版", createdAt: at(2026, 9, 30, 9, 0) }),
+      version({ id: "a-1000", source: "before-apply", createdAt: at(2026, 9, 30, 10, 0) }),
+      version({ id: "a-0800", source: "session", createdAt: at(2026, 9, 30, 8, 0) }),
+      version({ id: "m-1100", source: "manual", label: "改结局之前", createdAt: at(2026, 9, 30, 11, 0) }),
+    ];
+
+    const sections = historyTimeline(versions, now, "all");
+
+    // 集合先钉成非空、而且确实全落在同一段里——下面那句「谁在谁上面」才有意义。
+    expect(sections.map((section) => section.heading)).toEqual(["今天"]);
+    // 分组的实现（手动的在上）会给 ["m-1100", "m-0900", "a-1000", "a-0800"]。
+    expect(ids(sections)).toEqual([["m-1100", "a-1000", "m-0900", "a-0800"]]);
+  });
+
+  it("按本机日历切段：今天 / 昨天 / 更早各落在对的段，段内新的在前，段与段也是新的在前", () => {
+    const versions = [
+      version({ id: "earlier", createdAt: at(2026, 9, 27, 21, 14) }),
+      version({ id: "today-late", source: "manual", label: "晚上", createdAt: at(2026, 9, 30, 19, 30) }),
+      // 00:10 离 now 快 20 个小时，但它在今天：按日历算，不按时长算。
+      version({ id: "today-early", createdAt: at(2026, 9, 30, 0, 10) }),
+      // 23:50 离 now 不到一天，但它在昨天。
+      version({ id: "yesterday", source: "before-restore", createdAt: at(2026, 9, 29, 23, 50) }),
+    ];
+
+    const sections = historyTimeline(versions, now, "all");
+
+    expect(sections.map((section) => section.heading)).toEqual(["今天", "昨天", "9月27日 周日"]);
+    expect(ids(sections)).toEqual([["today-late", "today-early"], ["yesterday"], ["earlier"]]);
+    expect(sections.map((section) => section.key)).toEqual(["2026-09-30", "2026-09-29", "2026-09-27"]);
+  });
+
+  it("不靠后端的 ORDER BY：最旧的在最前喂进去，吐出来照样是新的在前", () => {
+    const versions = [
+      version({ id: "old", createdAt: at(2026, 9, 28, 9, 0) }),
+      version({ id: "mid", createdAt: at(2026, 9, 29, 9, 0) }),
+      version({ id: "new", createdAt: at(2026, 9, 30, 9, 0) }),
+    ];
+    expect(ids(historyTimeline(versions, now, "all"))).toEqual([["new"], ["mid"], ["old"]]);
+  });
+
+  it("筛选「手动保存」只剩手动的，自动的一份都不进来", () => {
+    const versions = [
+      version({ id: "a1", source: "session", createdAt: at(2026, 9, 30, 10, 0) }),
+      version({ id: "m1", source: "manual", label: "开工那一版", createdAt: at(2026, 9, 30, 9, 0) }),
+      version({ id: "a2", source: "before-restore", createdAt: at(2026, 9, 29, 10, 0) }),
+      version({ id: "m2", source: "manual", label: "昨晚", createdAt: at(2026, 9, 29, 9, 0) }),
+    ];
+
+    const manual = historyTimeline(versions, now, "manual");
+    expect(ids(manual)).toEqual([["m1"], ["m2"]]);
+    expect(manual.flatMap((section) => section.rows).every((row) => row.source === "manual")).toBe(true);
+    // 「全部」那一档四份都在——筛选确实筛掉了东西，不是本来就只有两份。
+    expect(historyTimeline(versions, now, "all").flatMap((section) => section.rows)).toHaveLength(4);
+  });
+
+  it("读不出时间的排在最后，自成「时间不详」一段，不混进哪一天", () => {
+    const versions = [
+      version({ id: "broken", source: "manual", label: "坏时间", createdAt: "不是时间" }),
+      version({ id: "good", createdAt: at(2026, 9, 30, 9, 0) }),
+    ];
+    const sections = historyTimeline(versions, now, "all");
+    expect(sections.map((section) => section.heading)).toEqual(["今天", "时间不详"]);
+    expect(ids(sections)).toEqual([["good"], ["broken"]]);
+  });
+
+  it("一份都没有就一段都没有", () => {
+    expect(historyTimeline([], now, "all")).toEqual([]);
+  });
+});
+
+describe("dayHeading", () => {
+  const now = new Date(2026, 8, 30, 20, 0);
+
+  it("今天 / 昨天按墙上的日历算", () => {
+    expect(dayHeading(at(2026, 9, 30, 0, 1), now)).toBe("今天");
+    expect(dayHeading(at(2026, 9, 29, 23, 59), now)).toBe("昨天");
+  });
+
+  it("再往前写几月几日、带星期；同一年不写年份", () => {
+    expect(dayHeading(at(2026, 9, 27, 9, 0), now)).toBe("9月27日 周日");
+    expect(dayHeading(at(2026, 9, 26, 9, 0), now)).toBe("9月26日 周六");
+  });
+
+  it("跨年的才写年份", () => {
+    expect(dayHeading(at(2025, 12, 3, 9, 31), now)).toBe("2025年12月3日 周三");
+  });
+
+  it("读不出时间时说「时间不详」", () => {
+    expect(dayHeading("不是时间", now)).toBe("时间不详");
+  });
+});
+
+describe("rowClock / fullClock", () => {
+  it("行上只写时分，补零", () => {
+    expect(rowClock(at(2026, 9, 30, 1, 5))).toBe("01:05");
+    expect(rowClock("不是时间")).toBe("—");
+  });
+
+  it("详情抬头写全：年-月-日 时:分（本机时区）", () => {
+    expect(fullClock(at(2026, 9, 30, 1, 20))).toBe("2026-09-30 01:20");
+    expect(fullClock("不是时间")).toBe("时间不详");
+  });
+});
+
+describe("来源小签", () => {
+  it("七种来源各有一个词，和应用里别处对作者说的一致", () => {
+    // 集合先钉住：七种一种不少（`Record<HistorySource, string>` 是编译期那一道，这一句是运行时那一道）。
+    expect(SOURCE_TAG).toEqual({
+      manual: "手动",
+      session: "自动",
+      "before-apply": "采纳前",
+      "before-import": "导入前",
+      "before-restore": "还原前",
+      "before-revert": "撤回前",
+      "before-delete": "删除前",
+    });
+  });
+
+  it("名字后面画那个词；名字本身就是那个词时不画第二遍", () => {
+    expect(sourceTag(version({ id: "m", source: "manual", label: "开工那一版" }))).toBe("手动");
+    expect(sourceTag(version({ id: "s", source: "session" }))).toBe("自动");
+    expect(sourceTag(version({ id: "a", source: "before-apply" }))).toBe("采纳前");
+    expect(sourceTag(version({ id: "v", source: "before-revert" }))).toBe("撤回前");
+    expect(
+      sourceTag(version({ id: "d", source: "before-delete", label: "删除文件夹「人物」前" })),
+    ).toBe("删除前");
+    // 「还原前」「导入前」那两行的名字就是这个词。
+    expect(versionTitle(version({ id: "r", source: "before-restore" }))).toBe("还原前");
+    expect(sourceTag(version({ id: "r", source: "before-restore" }))).toBeNull();
+    expect(sourceTag(version({ id: "i", source: "before-import" }))).toBeNull();
   });
 });
 
@@ -190,12 +346,18 @@ describe("versionTitle", () => {
 });
 
 describe("historyListView", () => {
+  const now = new Date(2026, 7, 28, 20, 0);
+
   it("还没回来是 loading", () => {
-    expect(historyListView(null)).toEqual({ state: "loading" });
+    expect(historyListView(null, now, "all")).toEqual({ state: "loading" });
   });
 
   it("history/ 读不出来时说「暂时不可用」，并且明说写入不受影响", () => {
-    const view = historyListView(failed<HistoryVersion[]>("http_500", "history index unreadable"));
+    const view = historyListView(
+      failed<HistoryVersion[]>("http_500", "history index unreadable"),
+      now,
+      "all",
+    );
     expect(view.state).toBe("unavailable");
     if (view.state !== "unavailable") throw new Error("unreachable");
     expect(view.message).toContain(`${HISTORY_TITLE}暂时不可用`);
@@ -203,19 +365,36 @@ describe("historyListView", () => {
     expect(view.message).toContain("写入不受影响");
   });
 
-  it("一份都没有时是 empty，不是 unavailable", () => {
-    expect(historyListView({ ok: true, value: [] })).toEqual({ state: "empty" });
+  it("一份都没有时是 empty，不是 unavailable；两档筛选各说各的", () => {
+    expect(historyListView({ ok: true, value: [] }, now, "all")).toEqual({
+      state: "empty",
+      message: "还没有存下任何一份。",
+    });
+    // 有自动的、没有手动的：「全部」那一档不空，「手动保存」那一档空。
+    const onlyAutomatic = { ok: true as const, value: [version({ id: "a" })] };
+    expect(historyListView(onlyAutomatic, now, "all").state).toBe("ready");
+    expect(historyListView(onlyAutomatic, now, "manual")).toEqual({
+      state: "empty",
+      message: "还没有手动保存过。",
+    });
   });
 
-  it("有东西时把分组交出来", () => {
-    const view = historyListView({
-      ok: true,
-      value: [version({ id: "m", source: "manual", label: "定稿前" }), version({ id: "a" })],
-    });
+  it("有东西时把日期段交出来，不是来源分组", () => {
+    const view = historyListView(
+      {
+        ok: true,
+        value: [
+          version({ id: "m", source: "manual", label: "定稿前", createdAt: at(2026, 8, 28, 9, 0) }),
+          version({ id: "a", createdAt: at(2026, 8, 28, 10, 0) }),
+        ],
+      },
+      now,
+      "all",
+    );
     expect(view.state).toBe("ready");
     if (view.state !== "ready") throw new Error("unreachable");
-    expect(view.groups.manual.map((one) => one.id)).toEqual(["m"]);
-    expect(view.groups.automatic.map((one) => one.id)).toEqual(["a"]);
+    expect(view.sections.map((section) => section.heading)).toEqual(["今天"]);
+    expect(view.sections[0].rows.map((one) => one.id)).toEqual(["a", "m"]);
   });
 });
 
@@ -287,19 +466,58 @@ describe("restoreConfirmView", () => {
 });
 
 describe("restoreOutcomeMessage", () => {
+  const now = new Date(2026, 8, 30, 20, 0);
   const done: Fetched<HistoryRestoreResponse> = {
     ok: true,
     value: { revision: 3, beforeRestoreId: "before-1", packageTitle: "巡夜司" },
   };
+  const restoredTo = version({ id: "m1", source: "manual", label: "开工那一版" });
+  const beforeRestore = version({
+    id: "before-1",
+    source: "before-restore",
+    label: "还原前",
+    createdAt: at(2026, 9, 30, 1, 22),
+  });
 
-  it("成功那句必须告诉作者还能撤销回去", () => {
-    const message = restoreOutcomeMessage(done, "今天 14:02");
-    expect(message).toContain("今天 14:02");
+  it("成功那句点名还原到哪一份、还原前的样子存在列表里哪一行（名字 · 时分）", () => {
+    // 作者 09-30 那句的原样：面板不关，「还原前」那一份就在「当前」下面，这句话要能拿去列表里对上那一行。
+    expect(restoreOutcomeMessage(done, restoredTo, beforeRestore, now)).toBe(
+      "已还原到「开工那一版」，还原前的样子存在「还原前 · 01:22」。",
+    );
+  });
+
+  it("自动的那几份也按行上的名字点名", () => {
+    const session = version({ id: "s1", source: "session", label: "会话开始前" });
+    expect(restoreOutcomeMessage(done, session, beforeRestore, now)).toContain(
+      "已还原到「当天第一次改动前」",
+    );
+  });
+
+  it("「还原前」那一行没找回来（重读失败）：不点名，照样告诉作者还能撤销回去", () => {
+    const message = restoreOutcomeMessage(done, restoredTo, null, now);
+    expect(message).toContain("已还原到「开工那一版」");
     expect(message).toContain("可以再撤销回去");
+    expect(message).not.toContain("「还原前 ·");
+  });
+
+  it("面板开着跨过了午夜：「还原前」那一份不在 now 那一天，带上日期，免得指错那一天", () => {
+    const afterMidnight = version({
+      id: "before-2",
+      source: "before-restore",
+      createdAt: at(2026, 10, 1, 0, 5),
+    });
+    expect(restoreOutcomeMessage(done, restoredTo, afterMidnight, now)).toContain(
+      "「还原前 · 10月1日 00:05」",
+    );
   });
 
   it("还原时才发现被清理掉了，说清是被清理，且作品没有变", () => {
-    const message = restoreOutcomeMessage(failed<HistoryRestoreResponse>("not_found"), "今天 14:02");
+    const message = restoreOutcomeMessage(
+      failed<HistoryRestoreResponse>("not_found"),
+      restoredTo,
+      null,
+      now,
+    );
     expect(message).toContain("自动清理");
     expect(message).toContain("作品没有变");
   });
@@ -307,26 +525,37 @@ describe("restoreOutcomeMessage", () => {
   it("快照损坏时明说一个字都没动——后端在替换之前就拦住了", () => {
     const message = restoreOutcomeMessage(
       failed<HistoryRestoreResponse>("invalid_snapshot"),
-      "今天 14:02",
+      restoredTo,
+      null,
+      now,
     );
     expect(message).toContain("一个字都没动");
   });
 });
 
-describe("存一份", () => {
+describe("手动保存", () => {
+  it("默认名字：「手动保存 · 9月30日 01:20」，本机时钟、补零（拿固定时钟测）", () => {
+    expect(defaultSaveLabel(new Date(2026, 8, 30, 1, 20))).toBe("手动保存 · 9月30日 01:20");
+    expect(defaultSaveLabel(new Date(2026, 0, 5, 9, 3))).toBe("手动保存 · 1月5日 09:03");
+  });
+
+  it("默认名字本身存得下（不是空名）", () => {
+    expect(canSave(defaultSaveLabel(new Date(2026, 8, 30, 1, 20)))).toBe(true);
+  });
+
   it("空名字不许存——后端也拒收", () => {
     expect(canSave("")).toBe(false);
     expect(canSave("   ")).toBe(false);
     expect(canSave("改结局之前")).toBe(true);
   });
 
-  it("存成功说出名字，失败说出原因", () => {
+  it("存成功就一句「存好了」，失败说出原因", () => {
     expect(
       saveOutcomeMessage({
         ok: true,
         value: version({ id: "m", source: "manual", label: "改结局之前" }),
       }),
-    ).toContain("改结局之前");
+    ).toBe("存好了。");
     expect(saveOutcomeMessage(failed<HistoryVersion>("unreachable"))).toContain(
       "连不上本机服务",
     );
@@ -355,12 +584,16 @@ describe("防混（design 6）", () => {
       version({ id: "a5", source: "session", createdAt: "不是时间" }),
     ];
     const listStates = [
-      historyListView(null),
-      historyListView({ ok: true, value: [] }),
-      historyListView({ ok: true, value: versions }),
-      historyListView(failed<HistoryVersion[]>("http_500", "history index unreadable")),
-      historyListView(failed<HistoryVersion[]>("unreachable")),
+      historyListView(null, now, "all"),
+      historyListView({ ok: true, value: [] }, now, "all"),
+      historyListView({ ok: true, value: [] }, now, "manual"),
+      historyListView({ ok: true, value: versions }, now, "all"),
+      historyListView({ ok: true, value: versions }, now, "manual"),
+      historyListView(failed<HistoryVersion[]>("http_500", "history index unreadable"), now, "all"),
+      historyListView(failed<HistoryVersion[]>("unreachable"), now, "all"),
     ];
+    const restoredTo = versions[0];
+    const beforeRestore = version({ id: "b", source: "before-restore", createdAt: at(2026, 8, 28, 19, 0) });
     const confirmStates = [
       restoreConfirmView(null, now),
       restoreConfirmView(
@@ -375,15 +608,27 @@ describe("防混（design 6）", () => {
       restoreConfirmView(failed<HistoryRestoreImpact>("invalid_response", "还原预检的响应形状不对。"), now),
     ];
 
+    const restored: Fetched<HistoryRestoreResponse> = {
+      ok: true,
+      value: { revision: 1, beforeRestoreId: "b", packageTitle: "巡夜司" },
+    };
+
     return [
       HISTORY_TITLE,
       RESTORE_REASSURANCE,
-      automaticSummary(versions.length),
+      RETENTION_NOTE,
+      defaultSaveLabel(now),
+      ...Object.values(SOURCE_TAG),
       ...versions.map(versionTitle),
       ...versions.map((one) => clockLabel(one.createdAt, now)),
-      ...listStates.flatMap((view) =>
-        view.state === "unavailable" ? [view.message] : [],
-      ),
+      ...versions.map((one) => dayHeading(one.createdAt, now)),
+      ...versions.map((one) => rowClock(one.createdAt)),
+      ...versions.map((one) => fullClock(one.createdAt)),
+      ...listStates.flatMap((view) => {
+        if (view.state === "unavailable" || view.state === "empty") return [view.message];
+        if (view.state === "ready") return view.sections.map((section) => section.heading);
+        return [];
+      }),
       ...confirmStates.flatMap((view) => {
         if (view.state === "ready") return [view.prompt, view.workTitle, view.warning ?? ""];
         if (view.state === "gone" || view.state === "unavailable") return [view.message];
@@ -394,12 +639,15 @@ describe("防混（design 6）", () => {
         value: version({ id: "m1", source: "manual", label: "改结局之前" }),
       }),
       saveOutcomeMessage(failed<HistoryVersion>("unreachable")),
+      restoreOutcomeMessage(restored, restoredTo, beforeRestore, now),
+      restoreOutcomeMessage(restored, restoredTo, null, now),
+      restoreOutcomeMessage(failed<HistoryRestoreResponse>("not_found"), restoredTo, null, now),
       restoreOutcomeMessage(
-        { ok: true, value: { revision: 1, beforeRestoreId: "b", packageTitle: "巡夜司" } },
-        "今天 14:02",
+        failed<HistoryRestoreResponse>("invalid_snapshot"),
+        restoredTo,
+        null,
+        now,
       ),
-      restoreOutcomeMessage(failed<HistoryRestoreResponse>("not_found"), "今天 14:02"),
-      restoreOutcomeMessage(failed<HistoryRestoreResponse>("invalid_snapshot"), "今天 14:02"),
     ].filter((sentence) => sentence !== "");
   };
 
