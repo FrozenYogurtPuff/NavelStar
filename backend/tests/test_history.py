@@ -18,6 +18,7 @@ from backend.history import (
     SOURCES,
     InvalidSnapshotError,
     before_apply,
+    before_delete_folder,
     before_import,
     before_restore,
     before_revert,
@@ -75,11 +76,17 @@ def test_manual_history_survives_reopening_the_app(tmp_path: Path) -> None:
     assert any(row["label"] == "重开仍在" for row in listed.json())
 
 
+# 只由后端某一条写入路自己打、`POST /history` 造不出来的那几种（标签里带着那一刻的事实，前端给不了）。
+SERVER_ONLY_SOURCES = {"before-delete"}
+
+
 def test_history_source_models_share_one_runtime_type() -> None:
     create_source = get_type_hints(HistoryCreate)["source"]
     version_source = get_type_hints(HistoryVersion)["source"]
-    assert frozenset(get_args(create_source)) == SOURCES
+    # 读回来的认全部；请求能要的是全部减去只由后端打的那几种（2026-09-29 删文件夹之前那一份起）。
+    assert frozenset(get_args(create_source)) == SOURCES - SERVER_ONLY_SOURCES
     assert frozenset(get_args(version_source)) == SOURCES
+    assert SERVER_ONLY_SOURCES < SOURCES
     assert AUTOMATIC_SOURCES == SOURCES - {"manual"}
 
 
@@ -155,7 +162,11 @@ def test_every_runtime_source_can_actually_create_a_version(tmp_path: Path) -> N
             ("with-label", {"source": source, "label": f"{source} label"}),
         ):
             codes[tag] = client.post("/history", json=body).status_code
-        assert any(200 <= code < 300 for code in codes.values()), (source, codes)
+        if source in SERVER_ONLY_SOURCES:
+            # 造不出来，带不带名字都一样；它自己那条路另有测试（`before_delete_folder`，下面标签那一条也管它）。
+            assert set(codes.values()) == {422}, (source, codes)
+        else:
+            assert any(200 <= code < 300 for code in codes.values()), (source, codes)
 
 
 def test_history_endpoint_routes_before_apply_to_server_helper(tmp_path: Path) -> None:
@@ -363,6 +374,7 @@ def test_automatic_snapshot_labels_match_their_sources(tmp_path: Path) -> None:
         "before-import": (lambda: before_import(path), "导入前"),
         "before-restore": (lambda: before_restore(path), "还原前"),
         "before-revert": (lambda: before_revert(path), "撤回变更前"),
+        "before-delete": (lambda: before_delete_folder(path, "人物"), "删除文件夹「人物」前"),
     }
     assert set(expected) == set(AUTOMATIC_SOURCES)
     for source, (create, label) in expected.items():

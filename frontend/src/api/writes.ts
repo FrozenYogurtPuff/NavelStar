@@ -3,6 +3,7 @@ import type {
   Chapter,
   Material,
   Note,
+  NoteFolder,
   PlanNode,
   StoryLine,
   TextRef,
@@ -522,6 +523,25 @@ export type NoteCreateBody = Body<"post_note_notes_post">;
 /** Everything `PATCH /notes/{id}` is allowed to change. */
 export type NotePatch = Patch<"patch_note_notes__note_id__patch", Note>;
 
+/*
+  笔记文件夹（2026-09-29，作者「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）：同样只有请求体的类型，调它们的函数等笔记
+  文件夹的前端那一单再加（同 N1 当时）。挪走 `…/location`（同章、时间轴）：挪不算改了它，笔记的 `updatedAt` 不动。删文件夹连里面的
+  笔记和子文件夹一起删；里面有东西的，后端删之前先存一份「删除文件夹「X」前」，回包的 `beforeDeleteId` 就是它。
+*/
+
+/** 挪一张笔记：`folderId` 必填，`null` 就是挪回最外层。 */
+export type NoteLocationBody = Body<"put_note_location_notes__note_id__location_put">;
+
+export type NoteFolderCreateBody = Body<"post_note_folder_note_folders_post">;
+
+/** Everything `PATCH /note-folders/{id}` is allowed to change：只有名字（挪走 location）。 */
+export type NoteFolderPatch = Patch<"patch_note_folder_note_folders__folder_id__patch", NoteFolder>;
+
+/** 挪一个文件夹：`parentId` 必填，`null` 就是挪回最外层。挪进它自己或它下面的文件夹，后端 422。 */
+export type NoteFolderLocationBody = Body<"put_note_folder_location_note_folders__folder_id__location_put">;
+
+export type NoteFolderDeletion = components["schemas"]["NoteFolderDeletionResponse"];
+
 /**
  * 笔记（N1 / N2，作者 09-29：「笔记感觉和现在的其它类型的存储一个设计就行」）：照资料那一套。id 由前端铸好带进来（同
  * `createMaterial`：新建那一拍就要把 id 交回去，浮窗才能当场在当前标签页打开它）；只发 id 和正文——时间由后端记，没有标题、没有位置。
@@ -765,6 +785,8 @@ const HISTORY_SOURCES: readonly HistorySource[] = [
   "before-restore",
   "before-revert",
   "session",
+  // 删一个非空的笔记文件夹之前后端自己打的那一份（2026-09-29）。漏了它，删过一次文件夹之后整张历史列表都读不回来（`every`）。
+  "before-delete",
 ];
 
 function field(value: unknown, key: string): unknown {

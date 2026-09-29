@@ -418,6 +418,20 @@ export type Note = {
   body: string;
   createdAt: string;
   updatedAt: string;
+  /** 放在哪个笔记文件夹里；`null` = 最外层。挪一张笔记不改 `updatedAt`（挪不算改了它）。 */
+  folderId: string | null;
+};
+
+/**
+ * 一个笔记文件夹（作者 2026-09-29：「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）。能套文件夹；没有位置：
+ * `GET /work` 已经排好——上层在前、下层紧跟在它后面，同一层按名字（规则在 `contracts/note-folder-order-cases.json`）。
+ * 同一层「文件夹在前、笔记在后」是画的时候的事。删文件夹连里面的笔记和子文件夹一起删（同 Apple Notes）。
+ */
+export type NoteFolder = {
+  id: string;
+  /** 上一层文件夹；`null` = 最外层。 */
+  parentId: string | null;
+  title: string;
 };
 
 export type Revision = {
@@ -521,6 +535,7 @@ export type Work = {
   relations: Relation[];
   materials: Material[];
   notes: Note[];
+  noteFolders: NoteFolder[];
   writingRules: WritingRule[];
   revisions: Revision[];
   context: ContextItem[];

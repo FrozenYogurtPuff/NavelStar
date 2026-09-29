@@ -3,6 +3,7 @@ import type {
   Chapter,
   Material,
   Note,
+  NoteFolder,
   PlanNode,
   StoryLine,
   TextRef,
@@ -30,6 +31,11 @@ import type {
   MaterialCreateBody,
   MaterialPatch,
   NoteCreateBody,
+  NoteFolderCreateBody,
+  NoteFolderDeletion,
+  NoteFolderLocationBody,
+  NoteFolderPatch,
+  NoteLocationBody,
   NotePatch,
   PlanNodeCreateBody,
   PlanNodeOrderBody,
@@ -150,10 +156,29 @@ type _MaterialCreateBodyKeys = Assert<
 /**
  * 建笔记（2026-09-29，N1）：只有 id 和正文——没有标题（正文第一行就是）、没有位置（按最后修改时间排）、时间由后端记。键集合和
  * 必填集合都钉：后端 `NoteCreate.body` 有缺省值 `""`，生成器照样把它写成必填，**今天的事实是两格都得发**。
+ * 笔记文件夹那一单（同日）多了一格 `folderId`：可以直接建在某个文件夹里；它是 `str | None = None`，真可选，不给就是最外层。
  */
-type _NoteCreateBodyKeys = Assert<Same<keyof NoteCreateBody, "id" | "body">>;
+type _NoteCreateBodyKeys = Assert<Same<keyof NoteCreateBody, "id" | "body" | "folderId">>;
 type _NoteCreateBodyRequired = Assert<Same<RequiredKeys<NoteCreateBody>, "id" | "body">>;
 type _NoteFitsItsCreateBody = Assert<Note extends NoteCreateBody ? true : false>;
+/**
+ * 笔记文件夹（2026-09-29）：建的时候 id、名字必发，放在哪个文件夹底下可选（不给 = 最外层）；没有位置（同一层按名字排）。
+ * 挪（笔记、文件夹）各走各的 `…/location`，那一格**必填**：`null` 是「挪回最外层」，不给是 422——和「不给 = 不动」分开（同
+ * `ChapterLocation`）。
+ */
+type _NoteFolderCreateBodyKeys = Assert<Same<keyof NoteFolderCreateBody, "id" | "title" | "parentId">>;
+type _NoteFolderCreateBodyRequired = Assert<Same<RequiredKeys<NoteFolderCreateBody>, "id" | "title">>;
+type _NoteFolderFitsItsCreateBody = Assert<NoteFolder extends NoteFolderCreateBody ? true : false>;
+type _NoteLocationBodyKeys = Assert<Same<keyof NoteLocationBody, "folderId">>;
+type _NoteLocationBodyRequired = Assert<Same<RequiredKeys<NoteLocationBody>, "folderId">>;
+type _NoteLocationTakesNull = Assert<null extends NoteLocationBody["folderId"] ? true : false>;
+type _NoteFolderLocationBodyKeys = Assert<Same<keyof NoteFolderLocationBody, "parentId">>;
+type _NoteFolderLocationBodyRequired = Assert<Same<RequiredKeys<NoteFolderLocationBody>, "parentId">>;
+type _NoteFolderLocationTakesNull = Assert<null extends NoteFolderLocationBody["parentId"] ? true : false>;
+/** 删文件夹的回包：删掉的文件夹、跟着没了的笔记、删之前那一份存档点（空文件夹没有，是 null）。 */
+type _NoteFolderDeletionKeys = Assert<
+  Same<keyof NoteFolderDeletion, "revision" | "deleted" | "deletedNotes" | "beforeDeleteId">
+>;
 type _BeatCreateBodyKeys = Assert<
   Same<
     keyof BeatCreateBody,
@@ -301,8 +326,10 @@ type _ChapterTextIsJustTheText = Assert<
 type _MaterialPatchKeys = Assert<
   Same<keyof MaterialPatch, "title" | "useWhen" | "body">
 >;
-/** 笔记整张卡能改的只有正文：时间是后端记的，不从这里写。 */
+/** 笔记整张卡能改的只有正文：时间是后端记的，不从这里写；放在哪个文件夹走 `PUT /notes/{id}/location`，也不从这里写。 */
 type _NotePatchKeys = Assert<Same<keyof NotePatch, "body">>;
+/** 文件夹能改的只有名字：挪走 location。 */
+type _NoteFolderPatchKeys = Assert<Same<keyof NoteFolderPatch, "title">>;
 type _BeatPatchKeys = Assert<
   Same<keyof BeatPatchBody, "title" | "range" | "color" | "tailFollowing">
 >;
@@ -335,6 +362,7 @@ type _TimeNodePatchKeys = Assert<
  */
 type _MaterialPatchIsAllOptional = Assert<Empty<RequiredKeys<MaterialPatch>>>;
 type _NotePatchIsAllOptional = Assert<Empty<RequiredKeys<NotePatch>>>;
+type _NoteFolderPatchIsAllOptional = Assert<Empty<RequiredKeys<NoteFolderPatch>>>;
 type _BeatPatchIsAllOptional = Assert<Empty<RequiredKeys<BeatPatchBody>>>;
 type _ChapterPatchIsAllOptional = Assert<Empty<RequiredKeys<ChapterPatchBody>>>;
 type _PlanNodePatchIsAllOptional = Assert<Empty<RequiredKeys<PlanNodePatchBody>>>;
@@ -349,6 +377,9 @@ type _TimeNodePatchIsAllOptional = Assert<Empty<RequiredKeys<TimeNodePatchBody>>
  */
 type _NotePatchTakesNoteValues = Assert<
   Pick<Note, keyof NotePatch & keyof Note> extends Required<NotePatch> ? true : false
+>;
+type _NoteFolderPatchTakesNoteFolderValues = Assert<
+  Pick<NoteFolder, keyof NoteFolderPatch & keyof NoteFolder> extends Required<NoteFolderPatch> ? true : false
 >;
 type _MaterialPatchTakesMaterialValues = Assert<
   Pick<Material, keyof MaterialPatch & keyof Material> extends Required<MaterialPatch>

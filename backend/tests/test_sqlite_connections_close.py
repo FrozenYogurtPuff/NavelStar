@@ -158,3 +158,31 @@ def test_note_writes_close_every_connection_they_opened(tmp_path: Path, opened: 
     delete_note(str(package), note_id)
     assert len(opened) >= 3
     assert _still_open(opened) == []
+
+
+def test_note_folder_writes_close_every_connection_they_opened(tmp_path: Path, opened: list[Any]) -> None:
+    """笔记文件夹（2026-09-29）：建、改名、挪文件夹、挪笔记、删（非空的那一回还要打一份存档点），用完就关。"""
+    from backend.notes import (
+        create_note,
+        create_note_folder,
+        delete_note_folder,
+        move_note,
+        move_note_folder,
+        rename_note_folder,
+    )
+
+    package = tmp_path / "book.navelstar"
+    create_package(package, SEED)
+    outer, inner, note = "01ARZ3NDEKTSV4RRFFQ69G5F01", "01ARZ3NDEKTSV4RRFFQ69G5F02", "01ARZ3NDEKTSV4RRFFQ69G5FN1"
+    opened.clear()
+    create_note_folder(str(package), {"id": outer, "title": "外"})
+    create_note_folder(str(package), {"id": inner, "title": "内"})
+    rename_note_folder(str(package), inner, {"title": "里"})
+    move_note_folder(str(package), inner, outer)
+    create_note(str(package), {"id": note, "body": "在里面", "folderId": inner})
+    move_note(str(package), note, outer)
+    result = delete_note_folder(str(package), outer)
+    assert result["beforeDeleteId"] is not None
+    assert len(opened) >= 7
+    assert _still_open(opened) == []
+

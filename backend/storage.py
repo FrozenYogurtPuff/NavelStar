@@ -21,7 +21,7 @@ from urllib.parse import quote
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 9
+CURRENT_SCHEMA_VERSION = 10
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -236,6 +236,34 @@ def _migration_9(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (9, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 
 
+def _migration_10(conn: sqlite3.Connection) -> None:
+    """笔记文件夹（作者 2026-09-29：「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）。
+
+    **只加这一样**：一张 `note_folder` 表，和 `note` 上一格 `folder_id`（空 = 在最外层）。别的表一个字节不动；原有的笔记这一格是
+    空的，全在最外层。
+
+    形状照书里「一个容器装条目」那一套（卷 → 章：`chapter.volume_id`），不照时间轴把两种东西塞进一张表（`time_node` 的
+    `kind`）：时间点和时间文件夹共用标题、说明，笔记和笔记文件夹一格都不共用（笔记只有正文和时间，文件夹只有名字），塞进一张表
+    就得在每一条读笔记的地方记得滤掉文件夹——N2 的前端已经把 `/work.notes` 里的每一条都当笔记用了。
+
+    - 文件夹套文件夹：`parent_id` 指回自己这张表（同 `time_node` / `plan_node`），空 = 最外层；
+    - **删文件夹 = 连里面的一起删**（同 Apple Notes）：`parent_id` 和 `note.folder_id` 都是 `ON DELETE CASCADE`，删掉那一行，
+      底下的子文件夹和笔记跟着走（同删时间轴文件夹）；
+    - 没有 `position`：拖动只改「在哪个文件夹里」，不手排先后（文件夹按名字、笔记按最后修改时间，见 `_load_note_folders`）。
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS note_folder (
+          id TEXT PRIMARY KEY,
+          parent_id TEXT REFERENCES note_folder(id) ON DELETE CASCADE,
+          title TEXT NOT NULL
+        )
+    """)
+    note_columns = {row[1] for row in conn.execute("PRAGMA table_info(note)")}
+    if "folder_id" not in note_columns:
+        conn.execute("ALTER TABLE note ADD COLUMN folder_id TEXT REFERENCES note_folder(id) ON DELETE CASCADE")
+    conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (10, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -300,6 +328,7 @@ MIGRATIONS: dict[int, Migration] = {
     7: _migration_7,
     8: _migration_8,
     9: _migration_9,
+    10: _migration_10,
 }
 
 
@@ -677,10 +706,24 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                 item.get("body", ""),
             ),
         )
+    # 文件夹先于笔记、上层先于下层：外键是逐句查的，先插一个子文件夹或一张放在里面的笔记，它指着的那个还不在。
+    pending = list(seed.get("noteFolders", []))
+    placed: set[str | None] = {None}
+    while pending:
+        ready = [item for item in pending if item.get("parentId") in placed]
+        if not ready:
+            raise PackageError("note folders form a cycle or point at a missing parent")
+        for item in ready:
+            conn.execute(
+                "INSERT INTO note_folder(id,parent_id,title) VALUES(?,?,?)",
+                (item["id"], item.get("parentId"), item.get("title", "")),
+            )
+            placed.add(item["id"])
+        pending = [item for item in pending if item["id"] not in placed]
     for item in seed.get("notes", []):
         conn.execute(
-            "INSERT INTO note(id,body,created_at,updated_at) VALUES(?,?,?,?)",
-            (item["id"], item.get("body", ""), item["createdAt"], item["updatedAt"]),
+            "INSERT INTO note(id,body,created_at,updated_at,folder_id) VALUES(?,?,?,?,?)",
+            (item["id"], item.get("body", ""), item["createdAt"], item["updatedAt"], item.get("folderId")),
         )
 
 
@@ -924,11 +967,58 @@ def _load_materials(conn: sqlite3.Connection) -> dict[str, Any]:
 
 
 def _load_notes(conn: sqlite3.Connection) -> dict[str, Any]:
-    """最后改过的排最前（同 Apple Notes）；同一刻改的，后建的在前（id 是 ULID，按字典序就是按建的先后）。"""
+    """最后改过的排最前（同 Apple Notes）；同一刻改的，后建的在前（id 是 ULID，按字典序就是按建的先后）。
+
+    放在哪个文件夹里（`folderId`，空 = 最外层）不影响这个先后：同一个文件夹里的笔记就是这一串按 `folderId` 滤出来的那几张。
+    """
     return {
         "notes": [
-            {"id": row["id"], "body": row["body"], "createdAt": row["created_at"], "updatedAt": row["updated_at"]}
+            {
+                "id": row["id"],
+                "body": row["body"],
+                "createdAt": row["created_at"],
+                "updatedAt": row["updated_at"],
+                "folderId": row["folder_id"],
+            }
             for row in _rows(conn, "note", "updated_at DESC, id DESC")
+        ]
+    }
+
+
+_ASCII_DIGITS = re.compile(r"([0-9]+)")
+
+
+def note_folder_sort_key(title: str) -> tuple[list[str | tuple[int, str]], str]:
+    """同一层的笔记文件夹按什么排：名字，按人读的那种字典序。规则钉在 `contracts/note-folder-order-cases.json`（前端照同一份）。
+
+    1. 先转小写（`Alpha` 和 `alpha` 挨着）；
+    2. 名字切成「文字 / 一串阿拉伯数字」交替的几段，逐段比：文字按 **Unicode 码位**比（常用汉字因此大致是《康熙字典》部首—笔画
+       那套次序，不是拼音——拼音要带一个库进打包，为排几个文件夹不值得），数字按**数值**比（「第2卷」在「第10卷」前面）：去掉前导零
+       之后短的小、一样长的逐位比，多长都不溢出；
+    3. 这样比不出先后（只差大小写、只差前导零），再按原来的名字逐码位比。
+
+    同名的两个文件夹最后按 id 排（ULID，就是建的先后），那一步在调用处。
+    """
+    parts: list[str | tuple[int, str]] = []
+    for index, part in enumerate(_ASCII_DIGITS.split(title.lower())):
+        if index % 2:
+            digits = part.lstrip("0")
+            parts.append((len(digits), digits))
+        else:
+            parts.append(part)
+    return parts, title
+
+
+def _load_note_folders(conn: sqlite3.Connection) -> dict[str, Any]:
+    """笔记文件夹，先上层后下层（同 `timeNodes`：前序，父在子前）；同一层按名字（`note_folder_sort_key`），同名的按建的先后。
+
+    同一层里「文件夹在前、笔记在后」是画的时候的事：文件夹在这一串里，笔记在 `notes` 那一串里（按最后修改时间倒序）。
+    """
+    rows = sorted(_rows(conn, "note_folder", "id"), key=lambda row: (note_folder_sort_key(row["title"]), row["id"]))
+    return {
+        "noteFolders": [
+            {"id": row["id"], "parentId": row["parent_id"], "title": row["title"]}
+            for row in _preorder(rows, lambda row: row["parent_id"])
         ]
     }
 
@@ -973,6 +1063,7 @@ SECTION_LOADERS: tuple[Callable[[sqlite3.Connection], dict[str, Any]], ...] = (
     _load_plan_nodes,
     _load_materials,
     _load_notes,
+    _load_note_folders,
     _load_writing_rules,
     _load_unowned_sections,
 )

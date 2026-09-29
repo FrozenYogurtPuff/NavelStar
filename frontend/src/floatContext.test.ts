@@ -132,7 +132,7 @@ const longBook: Work = {
   chapters: cardsBook.chapters.map((chapter) =>
     chapter.id === "c1" ? { ...chapter, text: sixParagraphs("入司"), beats: [] } : chapter.id === "c2" ? { ...chapter, text: sixParagraphs("名册"), beats: [] } : chapter,
   ),
-  notes: [{ id: "note1", body: "第二卷开头\n青绫纸要早一点露面。\n程录事的口头禅：规矩就是规矩。", createdAt: "2026-09-29T00:00:00Z", updatedAt: "2026-09-29T00:00:00Z" }],
+  notes: [{ id: "note1", body: "第二卷开头\n青绫纸要早一点露面。\n程录事的口头禅：规矩就是规矩。", createdAt: "2026-09-29T00:00:00Z", updatedAt: "2026-09-29T00:00:00Z", folderId: null }],
 };
 
 const NOW = "t3";

@@ -64,6 +64,7 @@ const chapter3 = `雨落到第三更才停。沈砚站在巡夜司廊下，手�
 
 const seed: SeedWork = {
   notes: [],
+  noteFolders: [],
   writingRules: [],
   title: "巡夜录",
   packageName: "巡夜录.navelstar",
@@ -597,6 +598,7 @@ export const emptyWork: Work = {
   relations: [],
   materials: [],
   notes: [],
+  noteFolders: [],
   writingRules: [],
   revisions: [],
   context: [],

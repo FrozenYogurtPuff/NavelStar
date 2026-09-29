@@ -30,7 +30,8 @@ TEXT_REF_FIELDS = {"id", "position", "from", "to", "timePointId"}
 VOLUME_FIELDS = {"id", "position", "title", "outline"}
 LINE_FIELDS = {"id", "position", "title", "color"}
 MATERIAL_FIELDS = {"id", "position", "title", "useWhen", "body"}
-NOTE_FIELDS = {"id", "body", "createdAt", "updatedAt"}
+NOTE_FIELDS = {"id", "body", "createdAt", "updatedAt", "folderId"}
+NOTE_FOLDER_FIELDS = {"id", "parentId", "title"}
 
 
 def test_top_level_shape_tracks_types_ts(seeded: Path) -> None:
@@ -84,6 +85,21 @@ def test_every_note_carries_every_field(seeded: Path) -> None:
     notes = client.get("/work").json()["notes"]
     assert len(notes) == 1
     assert set(notes[0]) == NOTE_FIELDS
+
+
+def test_every_note_folder_carries_every_field(seeded: Path) -> None:
+    """同上：样例书里没有笔记文件夹，先建一个套一个、再放一张笔记进去，不然这几格是空转。"""
+    client = TestClient(create_app(seeded))
+    outer, inner, note = "01ARZ3NDEKTSV4RRFFQ69G5F01", "01ARZ3NDEKTSV4RRFFQ69G5F02", "01ARZ3NDEKTSV4RRFFQ69G5FN1"
+    assert client.post("/note-folders", json={"id": outer, "title": "外"}).status_code == 200
+    assert client.post("/note-folders", json={"id": inner, "title": "内", "parentId": outer}).status_code == 200
+    assert client.post("/notes", json={"id": note, "folderId": inner}).status_code == 200
+    payload = client.get("/work").json()
+    assert len(payload["noteFolders"]) == 2
+    for folder in payload["noteFolders"]:
+        assert set(folder) == NOTE_FOLDER_FIELDS
+    assert [folder["parentId"] for folder in payload["noteFolders"]] == [None, outer]
+    assert payload["notes"][0]["folderId"] == inner
 
 
 def test_author_visible_work_does_not_expose_model_only_chapter_summary(seeded: Path) -> None:
@@ -274,6 +290,13 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/notes"): ("RevisionResponse", {"revision"}),
         ("patch", "/notes/{note_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/notes/{note_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        ("put", "/notes/{note_id}/location"): ("RevisionResponse", {"revision"}),
+        ("post", "/note-folders"): ("RevisionResponse", {"revision"}),
+        ("patch", "/note-folders/{folder_id}"): ("RevisionResponse", {"revision"}),
+        ("put", "/note-folders/{folder_id}/location"): ("RevisionResponse", {"revision"}),
+        ("delete", "/note-folders/{folder_id}"): (
+            "NoteFolderDeletionResponse", {"revision", "deleted", "deletedNotes", "beforeDeleteId"},
+        ),
         ("put", "/chapters/{chapter_id}/beat-ranges"): ("RevisionResponse", {"revision"}),
         ("post", "/concepts"): ("RevisionResponse", {"revision"}),
         ("patch", "/concepts/{concept_id}"): ("RevisionResponse", {"revision"}),
@@ -396,7 +419,7 @@ def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
     work_schema = schema["components"]["schemas"]["Work"]
     assert set(work_schema["properties"]) == {
         "title", "packageName", "revision", "volumes", "chapters", "timeNodes", "lines",
-        "nodes", "concepts", "relations", "materials", "notes", "writingRules", "revisions", "context", "candidates",
+        "nodes", "concepts", "relations", "materials", "notes", "noteFolders", "writingRules", "revisions", "context", "candidates",
         "analysis", "thread",
     }
 

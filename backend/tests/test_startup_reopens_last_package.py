@@ -12,8 +12,10 @@ import shutil
 import sqlite3
 from pathlib import Path
 
+import pytest
 from fastapi.testclient import TestClient
 
+from backend import storage
 from backend.app import create_app
 from backend.settings import user_settings
 from backend.storage import CURRENT_SCHEMA_VERSION, create_package, sample_seed
@@ -31,15 +33,23 @@ def _select(name: str) -> None:
         assert client.post("/packages/select", json={"name": name}).status_code == 200
 
 
-def _back_to_previous_schema(package: Path) -> None:
-    """Make a fresh package look like one written by the previous build."""
-    assert CURRENT_SCHEMA_VERSION == 9, "rewrite this for the new latest migration"
+def _create_with_previous_build(package: Path, seed: dict[str, object], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Create a package the way the previous build did: only migrations 1…N-1, stamped N-1.
+
+    ~~Drop the latest migration's table from a fresh package~~ — that stopped working at 10, which adds a
+    column carrying a foreign key (SQLite will not `DROP COLUMN` it), and it never undid anything else a
+    migration did. Building with the older migrations needs no rewrite when the next one lands.
+    """
+    previous = CURRENT_SCHEMA_VERSION - 1
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "CURRENT_SCHEMA_VERSION", previous)
+        patch.setattr(storage, "MIGRATIONS", {step: run for step, run in storage.MIGRATIONS.items() if step <= previous})
+        create_package(package, seed)
     conn = sqlite3.connect(package / "work.sqlite3")
-    with conn:
-        conn.execute("DROP TABLE note")
-        conn.execute("DELETE FROM schema_migration WHERE version=9")
-        conn.execute("UPDATE work SET schema_version=8 WHERE id=1")
-    conn.close()
+    try:
+        assert conn.execute("SELECT schema_version FROM work").fetchone()[0] == previous
+    finally:
+        conn.close()
 
 
 def _snapshot(package: Path) -> dict[str, bytes | None]:
@@ -64,11 +74,12 @@ def test_a_restart_reopens_the_book_the_author_selected(tmp_path: Path) -> None:
     assert listed["current"] == "two.navelstar"
 
 
-def test_a_restart_leaves_a_book_that_needs_migration_for_the_author_to_open(tmp_path: Path) -> None:
+def test_a_restart_leaves_a_book_that_needs_migration_for_the_author_to_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     root = _works(tmp_path)
     old = root / "old.navelstar"
-    create_package(old, {**sample_seed(), "title": "旧书"})
-    _back_to_previous_schema(old)
+    _create_with_previous_build(old, {**sample_seed(), "title": "旧书"}, monkeypatch)
     _select("old.navelstar")
     before = _snapshot(old)
 

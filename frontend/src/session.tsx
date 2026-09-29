@@ -5397,7 +5397,8 @@ function SessionState({
     // 同 `insertMaterial`：id 是前端铸的，先把压着的写入发出去，这一次是对着同一份状态。
     queue.flush();
     const at = new Date().toISOString();
-    const note: Note = { id: ulid(), body: "", createdAt: at, updatedAt: at };
+    // 新建的笔记在最外层（放进文件夹的新建是笔记文件夹那一单前端的事；这里只把这一格登记上）。
+    const note: Note = { id: ulid(), body: "", createdAt: at, updatedAt: at, folderId: null };
     const place = (held: readonly Note[]): Note[] => [note, ...held.filter((item) => item.id !== note.id)];
     setNotes(place(notesRef.current));
     noteSlot.write({

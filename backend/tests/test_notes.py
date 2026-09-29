@@ -91,13 +91,18 @@ def v8_book(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return package
 
 
-def test_a_v8_book_opens_as_v9_with_every_existing_row_untouched(v8_book: Path) -> None:
+def test_a_v8_book_opens_as_v9_with_every_existing_row_untouched(v8_book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     before = _dump(v8_book)
     assert before["integrity"] == "ok"
     assert all(before["rows"][table] for table in ("chapter", "material", "concept", "card_snapshot", "writing_rule", "chapter_summary"))
     assert ("table", "note") not in before["objects"]
 
-    assert load_work(v8_book)["notes"] == []
+    # 这一条管的是**迁移 9 那一步**：只迁到 9 再比（9 → 10 那一步在 `test_note_folders.py`，同一个比法）。
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "CURRENT_SCHEMA_VERSION", 9)
+        patch.setattr(storage, "MIGRATIONS", {version: step for version, step in storage.MIGRATIONS.items() if version <= 9})
+        with storage.open_package(v8_book):
+            pass
 
     after = _dump(v8_book)
     assert after["integrity"] == "ok"
@@ -117,7 +122,7 @@ def test_a_v8_book_opens_as_v9_with_every_existing_row_untouched(v8_book: Path) 
         assert after["columns"][table] == before["columns"][table], table
         if table == "work":
             assert [without_version(row) for row in after["rows"]["work"]] == [without_version(row) for row in rows]
-            assert after["rows"]["work"][0][version] == CURRENT_SCHEMA_VERSION == 9
+            assert after["rows"]["work"][0][version] == 9
         elif table == "schema_migration":
             assert set(rows) <= set(after["rows"][table])
             assert [row[0] for row in set(after["rows"][table]) - set(rows)] == [9]
@@ -155,9 +160,10 @@ def test_a_new_book_has_the_note_table_from_the_start(tmp_path: Path) -> None:
 def test_note_crud_is_persisted(seeded: Path, clock: list[str]) -> None:
     client = TestClient(create_app(seeded))
     assert client.post("/notes", json={"id": NOTE_A, "body": "第一行\n第二行"}).json() == {"revision": 1}
-    assert _notes(seeded) == [{"id": NOTE_A, "body": "第一行\n第二行", "createdAt": clock[0], "updatedAt": clock[0]}]
+    # 不说放在哪就在最外层（`folderId` 是 2026-09-29 笔记文件夹那一单加的一格）。
+    assert _notes(seeded) == [{"id": NOTE_A, "body": "第一行\n第二行", "createdAt": clock[0], "updatedAt": clock[0], "folderId": None}]
     assert client.patch(f"/notes/{NOTE_A}", json={"body": "改过的"}).json() == {"revision": 2}
-    assert _notes(seeded) == [{"id": NOTE_A, "body": "改过的", "createdAt": clock[0], "updatedAt": clock[1]}]
+    assert _notes(seeded) == [{"id": NOTE_A, "body": "改过的", "createdAt": clock[0], "updatedAt": clock[1], "folderId": None}]
     assert client.delete(f"/notes/{NOTE_A}").json() == {"revision": 3, "deleted": [NOTE_A]}
     assert _notes(seeded) == []
     # 直接删行（同参考资料），不留墓碑、不在别处留一份。

@@ -33,6 +33,8 @@ CREATE UNIQUE INDEX ux_chapter_no_volume_position ON chapter(position)          
 
 Adding a nullable-parent tree means adding both the table constraint and its partial index. `backend/tests/test_schema.py` asserts the root cases as well as the nested ones.
 
+**Two lists have no `position` on purpose** — the author never hand-orders them (Apple Notes behaviour, 2026-09-29): `note` is read by `updated_at DESC, id DESC`, and `note_folder` siblings by name through `note_folder_sort_key` (lower-cased, ASCII digit runs compared by value, everything else by code point, then the raw title, then id). That rule is pinned in `contracts/note-folder-order-cases.json`; a front end that sorts folders locally must test against the same file. Moving a note or folder changes only its parent (`folder_id` / `parent_id`); moving a note does not touch `updated_at`.
+
 Reading order never depends on an id string. Chapters are ordered by their volume's `position` (`_load_chapters`), not by `volume_id`; volume-less chapters come last, matching `buildNarrativeOrder` (`frontend/src/model.ts:141`). Trees are returned in pre-order via `_preorder`, which appends orphans and cycles rather than dropping them — the same rule `buildTimeOrder` (`frontend/src/model.ts:58`) uses on the other side.
 
 ## Transactions and sibling reordering
@@ -50,6 +52,12 @@ Chapter text is long and saved often. A chapter save updates authoritative chapt
 Opening an older package applies every missing version in order and updates `work.schema_version`. Opening a newer package raises `FutureSchemaError` and never reads it half-understood. A package whose `work` table exists but holds no row is reported as incomplete, not crashed through.
 
 Both feature trees share one version sequence and one `MIGRATIONS` map; numbers go by whoever lands first.
+
+**Testing migration N.** Build the older book with only migrations 1…N-1 (patch `storage.CURRENT_SCHEMA_VERSION` and `storage.MIGRATIONS` while calling `create_package`), then open it with the current code and compare whole-database dumps: the only new objects are N's, every existing table is row-for-row identical (a column N adds shows up as one trailing value per row), `work.schema_version` and `schema_migration` move by exactly N. Never make an "old" book by dropping N's objects from a new one: that cannot undo anything else N did, and SQLite cannot `DROP COLUMN` a column that carries a foreign key (`note.folder_id`, migration 10). Also count how many times `MIGRATIONS[N]` runs on reopen — an idempotent migration re-run leaves the dump unchanged, so the dump alone cannot tell. Worked examples: `test_notes.py` (9), `test_note_folders.py` (10), `test_startup_reopens_last_package.py::_create_with_previous_build`.
+
+## History points with server-owned facts
+
+`HistorySource` (`backend/history.py`) is every source a stored point can have; `RequestableHistorySource` is the subset `POST /history` accepts. A source whose label records a fact of that moment — `before-delete`, taken by `notes.delete_note_folder` as 「删除文件夹「X」前」 before a non-empty folder goes — is server-only: it is not requestable, and the point is taken inside the delete's write lock so it shows exactly what is about to be removed (if it cannot be taken, nothing is deleted). Adding any source means registering it on the front end too: `HISTORY_SOURCES` in `frontend/src/api/writes.ts` (the history list is parsed with `every`, so one unknown row makes the whole list unreadable) and `AUTOMATIC_REASON` in `frontend/src/history/versions.ts` (a `Record`, so typecheck forces it).
 
 ## Commands
 

@@ -981,6 +981,75 @@ export interface paths {
         patch: operations["patch_note_notes__note_id__patch"];
         trace?: never;
     };
+    "/notes/{note_id}/location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Note Location */
+        put: operations["put_note_location_notes__note_id__location_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/note-folders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Note Folder */
+        post: operations["post_note_folder_note_folders_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/note-folders/{folder_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Note Folder */
+        delete: operations["remove_note_folder_note_folders__folder_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Note Folder */
+        patch: operations["patch_note_folder_note_folders__folder_id__patch"];
+        trace?: never;
+    };
+    "/note-folders/{folder_id}/location": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Note Folder Location */
+        put: operations["put_note_folder_location_note_folders__folder_id__location_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/volumes": {
         parameters: {
             query?: never;
@@ -2022,7 +2091,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-delete";
             /**
              * Presence
              * @enum {string}
@@ -2049,7 +2118,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-delete";
             /**
              * Presence
              * @enum {string}
@@ -2307,7 +2376,7 @@ export interface components {
              * Source
              * @enum {string}
              */
-            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
+            source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session" | "before-delete";
         };
         /** IndexRebuildResponse */
         IndexRebuildResponse: {
@@ -2492,10 +2561,17 @@ export interface components {
             createdAt: string;
             /** Updatedat */
             updatedAt: string;
+            /**
+             * Folderid
+             * @description 放在哪个笔记文件夹里；空 = 最外层。
+             */
+            folderId: string | null;
         };
         /**
          * NoteCreate
          * @description 笔记：只有 id 和正文（照 `MaterialCreate`）。没有标题（正文第一行就是）、没有位置（按最后修改时间排）、时间由后端记。
+         *
+         *     可以直接建在某个文件夹里（`folderId`；不给 = 最外层）。
          */
         NoteCreate: {
             /** Id */
@@ -2505,6 +2581,76 @@ export interface components {
              * @default
              */
             body: string;
+            /** Folderid */
+            folderId?: string | null;
+        };
+        /**
+         * NoteFolder
+         * @description 一个笔记文件夹。能套文件夹；没有位置——同一层按名字排（后端排好）。
+         */
+        NoteFolder: {
+            /** Id */
+            id: string;
+            /**
+             * Parentid
+             * @description 上一层文件夹；空 = 最外层。
+             */
+            parentId: string | null;
+            /** Title */
+            title: string;
+        };
+        /**
+         * NoteFolderCreate
+         * @description 笔记文件夹：id（前端铸的 ULID）、名字、放在哪个文件夹底下（不给 = 最外层）。没有位置：同一层按名字排。
+         */
+        NoteFolderCreate: {
+            /** Id */
+            id: string;
+            /** Title */
+            title: string;
+            /** Parentid */
+            parentId?: string | null;
+        };
+        /**
+         * NoteFolderDeletionResponse
+         * @description 删一个笔记文件夹：`deleted` 是删掉的文件夹（它自己在最前），里面的笔记一起没了。
+         */
+        NoteFolderDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Deleted */
+            deleted: string[];
+            /** Deletednotes */
+            deletedNotes: string[];
+            /**
+             * Beforedeleteid
+             * @description 删之前存的那一份存档点；空文件夹不存，是空。
+             */
+            beforeDeleteId: string | null;
+        };
+        /**
+         * NoteFolderLocation
+         * @description 挪一个文件夹：挂到哪个文件夹底下。必填，`null` 就是挪回最外层。
+         */
+        NoteFolderLocation: {
+            /** Parentid */
+            parentId: string | null;
+        };
+        /**
+         * NoteFolderPatch
+         * @description 改文件夹只改名字；挪它走 `PUT /note-folders/{id}/location`。
+         */
+        NoteFolderPatch: {
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * NoteLocation
+         * @description 挪一张笔记：放进哪个文件夹。**必填**，`null` 就是挪回最外层（不给和给 `null` 不是一回事，同 `ChapterLocation`）。
+         */
+        NoteLocation: {
+            /** Folderid */
+            folderId: string | null;
         };
         /** NotePatch */
         NotePatch: {
@@ -3243,6 +3389,11 @@ export interface components {
              * @description 笔记，最后改过的排最前（同一刻改的，后建的在前）。
              */
             notes: components["schemas"]["Note"][];
+            /**
+             * Notefolders
+             * @description 笔记文件夹，上层在前、下层紧跟在它后面；同一层按名字（数字按数值、先不分大小写、中文按码位），同名的先建的在前。
+             */
+            noteFolders: components["schemas"]["NoteFolder"][];
             /**
              * Writingrules
              * @default []
@@ -5519,6 +5670,185 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["NotePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_note_location_notes__note_id__location_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                note_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteLocation"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_note_folder_note_folders_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteFolderCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_note_folder_note_folders__folder_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["NoteFolderDeletionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_note_folder_note_folders__folder_id__patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteFolderPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_note_folder_location_note_folders__folder_id__location_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                folder_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["NoteFolderLocation"];
             };
         };
         responses: {

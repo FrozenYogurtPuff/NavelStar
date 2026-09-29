@@ -19,12 +19,14 @@ export const cardsBook: Work = {
       body: "巡夜用鼓还是用铃？\n查过两本书，都说是鼓。",
       createdAt: "2026-09-20T08:00:00Z",
       updatedAt: "2026-09-28T09:30:00Z",
+      folderId: null,
     },
     {
       id: "nt2",
       body: "",
       createdAt: "2026-09-21T08:00:00Z",
       updatedAt: "2026-09-21T08:00:00Z",
+      folderId: null,
     },
   ],
   writingRules: [

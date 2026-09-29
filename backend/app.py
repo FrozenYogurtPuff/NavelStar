@@ -51,6 +51,7 @@ from .history import (
     SERVER_LABEL_SOURCES,
     HistorySource,
     InvalidSnapshotError,
+    RequestableHistorySource,
     before_apply,
     before_import,
     before_restore,
@@ -85,7 +86,17 @@ from .materials import (
     update_material,
     update_work_title,
 )
-from .notes import NoteConstraintError, create_note, delete_note, update_note
+from .notes import (
+    NoteConstraintError,
+    create_note,
+    create_note_folder,
+    delete_note,
+    delete_note_folder,
+    move_note,
+    move_note_folder,
+    rename_note_folder,
+    update_note,
+)
 from .package_transfer import export_package
 from .plan import (
     DuplicatePlanIdError,
@@ -133,6 +144,7 @@ from .response_models import (
     IndexRebuildResponse,
     IndexStatus,
     ModelSettingsResponse,
+    NoteFolderDeletionResponse,
     PackageListResponse,
     PackageNameResponse,
     PackageSelectionResponse,
@@ -341,14 +353,44 @@ class MaterialOrder(StrictRequest):
 
 
 class NoteCreate(StrictRequest):
-    """笔记：只有 id 和正文（照 `MaterialCreate`）。没有标题（正文第一行就是）、没有位置（按最后修改时间排）、时间由后端记。"""
+    """笔记：只有 id 和正文（照 `MaterialCreate`）。没有标题（正文第一行就是）、没有位置（按最后修改时间排）、时间由后端记。
+
+    可以直接建在某个文件夹里（`folderId`；不给 = 最外层）。
+    """
 
     id: str
     body: str = ""
+    folderId: str | None = None
 
 
 class NotePatch(StrictRequest):
     body: str | None = None
+
+
+class NoteLocation(StrictRequest):
+    """挪一张笔记：放进哪个文件夹。**必填**，`null` 就是挪回最外层（不给和给 `null` 不是一回事，同 `ChapterLocation`）。"""
+
+    folderId: str | None
+
+
+class NoteFolderCreate(StrictRequest):
+    """笔记文件夹：id（前端铸的 ULID）、名字、放在哪个文件夹底下（不给 = 最外层）。没有位置：同一层按名字排。"""
+
+    id: str
+    title: str
+    parentId: str | None = None
+
+
+class NoteFolderPatch(StrictRequest):
+    """改文件夹只改名字；挪它走 `PUT /note-folders/{id}/location`。"""
+
+    title: str | None = None
+
+
+class NoteFolderLocation(StrictRequest):
+    """挪一个文件夹：挂到哪个文件夹底下。必填，`null` 就是挪回最外层。"""
+
+    parentId: str | None
 
 
 class ProviderSettingsBody(StrictRequest):
@@ -470,7 +512,8 @@ class CardExistencePatch(StrictRequest):
 
 class HistoryCreate(StrictRequest):
     label: str | None = Field(default=None, min_length=1)
-    source: HistorySource = "manual"
+    # 「删除文件夹「X」前」那一种（`before-delete`）不在这里：只有删的那条路自己打，前端造不出来。
+    source: RequestableHistorySource = "manual"
 
     @model_validator(mode="after")
     def validate_label_source(self) -> HistoryCreate:
@@ -1528,6 +1571,28 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.delete("/notes/{note_id}", response_model=None, responses={200: {"model": DeletionResponse}})
     def remove_note(note_id: str, package: str | None = None) -> dict[str, Any]:
         return delete_note(str(selected_package(package)), note_id)
+
+    # 挪一张笔记（照 `PUT /chapters/{id}/location`：挪和改分开——挪不算改了它，`updatedAt` 不动）。
+    @app.put("/notes/{note_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_note_location(note_id: str, body: NoteLocation, package: str | None = None) -> dict[str, int]:
+        return move_note(str(selected_package(package)), note_id, body.folderId)
+
+    # 笔记文件夹：建、改名、挪（照时间轴文件夹，只是没有位置）、删（连里面的一起删，里面有东西先存一份）。
+    @app.post("/note-folders", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_note_folder(body: NoteFolderCreate, package: str | None = None) -> dict[str, int]:
+        return create_note_folder(str(selected_package(package)), body.model_dump())
+
+    @app.patch("/note-folders/{folder_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_note_folder(folder_id: str, body: NoteFolderPatch, package: str | None = None) -> dict[str, int]:
+        return rename_note_folder(str(selected_package(package)), folder_id, body.model_dump(exclude_unset=True))
+
+    @app.put("/note-folders/{folder_id}/location", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_note_folder_location(folder_id: str, body: NoteFolderLocation, package: str | None = None) -> dict[str, int]:
+        return move_note_folder(str(selected_package(package)), folder_id, body.parentId)
+
+    @app.delete("/note-folders/{folder_id}", response_model=None, responses={200: {"model": NoteFolderDeletionResponse}})
+    def remove_note_folder(folder_id: str, package: str | None = None) -> dict[str, Any]:
+        return delete_note_folder(str(selected_package(package)), folder_id)
 
     @app.post("/volumes", response_model=None, responses={200: {"model": RevisionResponse}})
     def post_volume(body: VolumeCreate, package: str | None = None) -> dict[str, int]:

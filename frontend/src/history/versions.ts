@@ -49,6 +49,8 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
   // 撤回一条已采纳的提议之前打的那一份（D47；CONTROL 2026-09-15 定走服务端定标签的 source，不走 label）。
   "before-revert": "撤回变更前",
   session: "当天第一次改动前",
+  // 删一个非空的笔记文件夹之前（2026-09-29）。屏幕上印的是后端那句标签（带着文件夹名，见 `versionTitle`），这一句只在标签空着时兜底。
+  "before-delete": "删除文件夹前",
 };
 
 /**
@@ -90,6 +92,15 @@ export function versionTitle<V extends { source: HistorySource; label: string }>
   if (version.source === "manual") {
     const named = version.label.trim();
     return named === "" ? UNNAMED : named;
+  }
+  /*
+    「删除文件夹「X」前」印**后端那句标签**，不翻译 source：别的几种自动存档一种原因一句话，这一种要说清删的是**哪个**文件夹
+    （同一天删过两个，分得清哪一份是哪一个），而文件夹名只在标签里。`chapterVersions.ts` 头上「翻译 source、不印 label」的理由
+    说的是措辞会漂的那几种；这一句的名字部分不是措辞，是事实，由后端 `history.before_delete_folder` 一处写。
+  */
+  if (version.source === "before-delete") {
+    const named = version.label.trim();
+    return named === "" ? AUTOMATIC_REASON["before-delete"] : named;
   }
   return AUTOMATIC_REASON[version.source];
 }

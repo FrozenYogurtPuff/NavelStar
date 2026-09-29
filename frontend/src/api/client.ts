@@ -136,6 +136,7 @@ function looksLikeWork(value: unknown): value is Work {
     "relations",
     "materials",
     "notes",
+    "noteFolders",
     "revisions",
     "context",
     "candidates",

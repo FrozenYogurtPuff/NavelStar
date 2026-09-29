@@ -1,4 +1,4 @@
-"""Persistence use cases for notes — the author's scratch pad.
+"""Persistence use cases for notes — the author's scratch pad — and the folders they sit in.
 
 作者 2026-09-29：「再加一个额外的笔记卡，用户可以写任意想写的内容，就是类似草稿本，参考 Apple Notes」；「笔记感觉和现在的其它类型的
 存储一个设计就行，没必要单独存放」。所以这里照 `materials.py` 一格一格写：同一个 `work.sqlite3`、`BEGIN IMMEDIATE` 先于第一次读、
@@ -9,6 +9,16 @@
 - **没有标题、没有排序**：正文第一行就是标题（前端算），列表按最后修改时间倒序，所以不要 `position`、也没有排序接口；
 - **有时间**：`created_at` / `updated_at`（参考资料没有，这两格照写作守则 `writing_rules.py` 的写法）。`updated_at` 只在正文
   真的变了的时候才动——同一段字再存一遍，这张笔记不该跳到最前面。
+
+## 文件夹（作者 2026-09-29：「笔记支持文件夹……可以多层次嵌套，可以拖动文件进行组织」）
+
+- 文件夹有名字，能套文件夹（不限层数）；笔记和文件夹都能挪进任意文件夹、或挪回最外层。**文件夹不能挪进它自己或它下面的
+  文件夹**（`move_note_folder` 查环，422）。
+- 拖动只改「在哪个文件夹里」，不手排先后：同一层文件夹按名字（`storage.note_folder_sort_key`）、笔记照旧按最后修改时间。
+- **挪一张笔记不算改了它**：`updated_at` 不动，它不跳到最前面（`move_note`）。
+- **删文件夹 = 连里面的笔记和子文件夹一起删**（同 Apple Notes）：`note_folder.parent_id` 和 `note.folder_id` 都是
+  `ON DELETE CASCADE`，删掉那一行就够（同 `timeline.delete_time_node`）。**里面有东西的，删之前先存一份**
+  （`history.before_delete_folder`，「删除文件夹「X」前」），删错了从那一份找回；空文件夹直接删。
 """
 from __future__ import annotations
 
@@ -17,6 +27,7 @@ import sqlite3
 from datetime import UTC, datetime
 from typing import Any
 
+from .history import before_delete_folder
 from .manuscript import DuplicateIdError
 from .storage import NotFoundError, PackageError, open_package
 
@@ -45,10 +56,18 @@ def _bump_revision(conn: sqlite3.Connection) -> int:
     return int(row[0])
 
 
-def _ensure_unique_id(conn: sqlite3.Connection, note_id: str) -> None:
-    for table in ("work", "volume", "chapter", "beat", "time_node", "story_line", "plan_node", "text_ref", "material", "note"):
-        if conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (note_id,)).fetchone():
+def _ensure_unique_id(conn: sqlite3.Connection, entity_id: str) -> None:
+    for table in (
+        "work", "volume", "chapter", "beat", "time_node", "story_line", "plan_node", "text_ref", "material", "note", "note_folder",
+    ):
+        if conn.execute(f"SELECT 1 FROM {table} WHERE id = ?", (entity_id,)).fetchone():
             raise DuplicateIdError("id already exists")
+
+
+def _require_folder(conn: sqlite3.Connection, folder_id: str | None) -> None:
+    """放进去的那个文件夹得在。`None` 是最外层，总在。"""
+    if folder_id is not None and conn.execute("SELECT 1 FROM note_folder WHERE id = ?", (folder_id,)).fetchone() is None:
+        raise NotFoundError("no such note folder")
 
 
 def create_note(package_path: str, note: dict[str, Any]) -> dict[str, int]:
@@ -57,10 +76,12 @@ def create_note(package_path: str, note: dict[str, Any]) -> dict[str, int]:
         conn.execute("BEGIN IMMEDIATE")
         try:
             _ensure_unique_id(conn, note["id"])
+            folder_id = note.get("folderId")
+            _require_folder(conn, folder_id)
             now = _now()
             conn.execute(
-                "INSERT INTO note(id,body,created_at,updated_at) VALUES(?,?,?,?)",
-                (note["id"], note.get("body", ""), now, now),
+                "INSERT INTO note(id,body,created_at,updated_at,folder_id) VALUES(?,?,?,?,?)",
+                (note["id"], note.get("body", ""), now, now, folder_id),
             )
             revision = _bump_revision(conn)
             conn.commit()
@@ -90,6 +111,23 @@ def update_note(package_path: str, note_id: str, changes: dict[str, Any]) -> dic
     return {"revision": revision}
 
 
+def move_note(package_path: str, note_id: str, folder_id: str | None) -> dict[str, int]:
+    """挪一张笔记到那个文件夹（`None` = 最外层）。**不算改了它**：`updated_at` 不动，它在列表里的先后也就不动。"""
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if conn.execute("SELECT 1 FROM note WHERE id = ?", (note_id,)).fetchone() is None:
+                raise NotFoundError("no such note")
+            _require_folder(conn, folder_id)
+            conn.execute("UPDATE note SET folder_id = ? WHERE id = ?", (folder_id, note_id))
+            revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {"revision": revision}
+
+
 def delete_note(package_path: str, note_id: str) -> dict[str, Any]:
     with open_package(package_path) as conn:
         conn.execute("BEGIN IMMEDIATE")
@@ -103,3 +141,116 @@ def delete_note(package_path: str, note_id: str) -> dict[str, Any]:
             conn.rollback()
             raise
     return {"revision": revision, "deleted": [note_id]}
+
+
+# --------------------------------------------------------------------------- 文件夹
+
+
+def _folder_title(conn: sqlite3.Connection, folder_id: str) -> str:
+    row = conn.execute("SELECT title FROM note_folder WHERE id = ?", (folder_id,)).fetchone()
+    if row is None:
+        raise NotFoundError("no such note folder")
+    return str(row[0])
+
+
+def _folder_subtree(conn: sqlite3.Connection, folder_id: str) -> list[str]:
+    """这个文件夹和它下面所有的文件夹，自己在最前（同 `timeline.time_subtree_ids`）。"""
+    rows = conn.execute(
+        """
+        WITH RECURSIVE inside(id) AS (
+          SELECT id FROM note_folder WHERE id = ?
+          UNION ALL
+          SELECT f.id FROM note_folder f JOIN inside i ON f.parent_id = i.id
+        )
+        SELECT id FROM inside
+        """,
+        (folder_id,),
+    ).fetchall()
+    return [str(row[0]) for row in rows]
+
+
+def create_note_folder(package_path: str, folder: dict[str, Any]) -> dict[str, int]:
+    _require_id(folder["id"])
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _ensure_unique_id(conn, folder["id"])
+            parent_id = folder.get("parentId")
+            _require_folder(conn, parent_id)
+            conn.execute(
+                "INSERT INTO note_folder(id,parent_id,title) VALUES(?,?,?)",
+                (folder["id"], parent_id, folder.get("title", "")),
+            )
+            revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {"revision": revision}
+
+
+def rename_note_folder(package_path: str, folder_id: str, changes: dict[str, Any]) -> dict[str, int]:
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _folder_title(conn, folder_id)
+            title = changes.get("title")
+            if title is None:
+                raise NoteConstraintError("note folder update is empty")
+            conn.execute("UPDATE note_folder SET title = ? WHERE id = ?", (title, folder_id))
+            revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {"revision": revision}
+
+
+def move_note_folder(package_path: str, folder_id: str, parent_id: str | None) -> dict[str, int]:
+    """把文件夹挪到那个文件夹底下（`None` = 最外层）。**不许挪进它自己、也不许挪进它下面的文件夹**——那样它就挂在自己身上了。"""
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            _folder_title(conn, folder_id)
+            _require_folder(conn, parent_id)
+            if parent_id is not None and parent_id in _folder_subtree(conn, folder_id):
+                raise NoteConstraintError("文件夹不能挪进它自己，也不能挪进它下面的文件夹")
+            conn.execute("UPDATE note_folder SET parent_id = ? WHERE id = ?", (parent_id, folder_id))
+            revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {"revision": revision}
+
+
+def delete_note_folder(package_path: str, folder_id: str) -> dict[str, Any]:
+    """删文件夹，连里面的笔记和子文件夹一起（同 Apple Notes）。**里面有东西就先存一份**，存不成就不删。
+
+    存档点在拿到写锁之后、真删之前打：`VACUUM INTO` 读的是别的连接能看见的、已经提交的那一份，也就是删之前的样子；写锁拿着，
+    这中间没有别的写入能插进来往里放东西。回包里 `deleted` 是删掉的文件夹（自己在最前）、`deletedNotes` 是跟着没了的笔记，
+    `beforeDeleteId` 是那一份存档点（空文件夹没有，是 `None`）。
+    """
+    with open_package(package_path) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            title = _folder_title(conn, folder_id)
+            folders = _folder_subtree(conn, folder_id)
+            marks = ",".join("?" for _ in folders)
+            notes = [
+                str(row[0])
+                for row in conn.execute(
+                    f"SELECT id FROM note WHERE folder_id IN ({marks}) ORDER BY updated_at DESC, id DESC", folders
+                )
+            ]
+            before_delete_id: str | None = None
+            if len(folders) > 1 or notes:
+                before_delete_id = before_delete_folder(package_path, title)["id"]
+            # 两个外键都是 ON DELETE CASCADE：删掉这一行，底下的文件夹和笔记跟着走。
+            conn.execute("DELETE FROM note_folder WHERE id = ?", (folder_id,))
+            revision = _bump_revision(conn)
+            conn.commit()
+        except Exception:
+            conn.rollback()
+            raise
+    return {"revision": revision, "deleted": folders, "deletedNotes": notes, "beforeDeleteId": before_delete_id}

@@ -165,6 +165,13 @@ describe("versionTitle", () => {
     expect(titles).toEqual(["应用变更前", "导入前", "还原前", "当天第一次改动前"]);
   });
 
+  it("删文件夹之前那一份印后端的标签（带着删的是哪个文件夹）；标签空着才退回「删除文件夹前」", () => {
+    expect(
+      versionTitle(version({ id: "d", source: "before-delete", label: "删除文件夹「人物」前" })),
+    ).toBe("删除文件夹「人物」前");
+    expect(versionTitle(version({ id: "d", source: "before-delete", label: " " }))).toBe("删除文件夹前");
+  });
+
   it("一处都不显示列表行上的 packageTitle——那是存快照当时的旧值，会骗人", () => {
     const stale = version({
       id: "m",

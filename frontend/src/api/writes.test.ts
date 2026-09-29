@@ -18,6 +18,7 @@ import {
   dissolveTimeNode,
   getTombstone,
   listChangeItems,
+  listHistoryVersions,
   listChangeSets,
   restoreRemovedChange,
   mergeBeats,
@@ -1092,6 +1093,21 @@ describe("撤回 · 发出去的是哪一个请求", () => {
 
     expect(sent(spy).body).toEqual({ source: "before-revert" });
     expect(result).toEqual({ ok: true, value: version });
+  });
+
+  it("删文件夹之前那一份（before-delete，2026-09-29）：列表里有它，整张列表照样读得回——漏认一种 source，列表整张读不回来", async () => {
+    const versions = [
+      {
+        id: "v2",
+        createdAt: "2026-09-29T10:00:00Z",
+        label: "删除文件夹「人物」前",
+        packageTitle: "某本书",
+        source: "before-delete",
+      },
+      { id: "v1", createdAt: "2026-09-29T09:00:00Z", label: "当天第一次改动前", packageTitle: "某本书", source: "session" },
+    ];
+    capture(200, versions);
+    expect(await listHistoryVersions()).toEqual({ ok: true, value: versions });
   });
 });
 

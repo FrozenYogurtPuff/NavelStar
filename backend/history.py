@@ -18,7 +18,9 @@ from typing import Any, Literal, get_args
 from .storage import DERIVED_DIRNAME, NotFoundError, PackageError, closed_after, package_db_path
 from .text_metrics import manuscript_character_count
 
-HistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "before-revert", "session"]
+RequestableHistorySource = Literal["manual", "before-apply", "before-import", "before-restore", "before-revert", "session"]
+# 「删除……前」那一份只由删的那条路自己打（`before_delete_folder`：标签里带着删的是哪个文件夹），`POST /history` 造不出来。
+HistorySource = Literal[RequestableHistorySource, "before-delete"]
 HISTORY_DIRNAME = "history"
 INDEX_FILENAME = "index.sqlite3"
 SOURCES = set(get_args(HistorySource))
@@ -445,3 +447,13 @@ def before_restore(package: str | Path) -> dict[str, Any]:
 
 def before_revert(package: str | Path) -> dict[str, str]:
     return create_version(package, source="before-revert", label="撤回变更前")
+
+
+def before_delete_folder(package: str | Path, title: str) -> dict[str, str]:
+    """删一个**非空**的笔记文件夹之前（连里面的笔记和子文件夹一起删，同 Apple Notes）：作者删错了，从这一份找回。
+
+    标签带上删的是哪个文件夹——同一天删过两个，历史里分得清哪一份是哪一个。没名字的文件夹照前端那句兜底叫「未命名文件夹」。
+    保留规则同别的自动存档点（`_cleanup`：七天内全留，之后每天、每周各留一份），不是手动的那种永远留着。
+    """
+    name = title if title.strip() else "未命名文件夹"
+    return create_version(package, source="before-delete", label=f"删除文件夹「{name}」前")

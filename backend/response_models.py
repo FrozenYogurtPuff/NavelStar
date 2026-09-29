@@ -218,6 +218,15 @@ class Note(ResponseModel):
     body: str
     created_at: str
     updated_at: str
+    folder_id: str | None = Field(description="放在哪个笔记文件夹里；空 = 最外层。")
+
+
+class NoteFolder(ResponseModel):
+    """一个笔记文件夹。能套文件夹；没有位置——同一层按名字排（后端排好）。"""
+
+    id: str
+    parent_id: str | None = Field(description="上一层文件夹；空 = 最外层。")
+    title: str
 
 
 class Revision(ResponseModel):
@@ -545,6 +554,13 @@ class PlanDeletionResponse(DeletionResponse):
     tombstoneId: str | None = None
 
 
+class NoteFolderDeletionResponse(DeletionResponse):
+    """删一个笔记文件夹：`deleted` 是删掉的文件夹（它自己在最前），里面的笔记一起没了。"""
+
+    deletedNotes: list[str]
+    beforeDeleteId: str | None = Field(description="删之前存的那一份存档点；空文件夹不存，是空。")
+
+
 class RelationDeletionResponse(DeletionResponse):
     tombstoneId: str | None = None
 
@@ -606,6 +622,9 @@ class Work(ResponseModel):
     relations: list[Relation]
     materials: list[Material]
     notes: list[Note] = Field(description="笔记，最后改过的排最前（同一刻改的，后建的在前）。")
+    note_folders: list[NoteFolder] = Field(
+        description="笔记文件夹，上层在前、下层紧跟在它后面；同一层按名字（数字按数值、先不分大小写、中文按码位），同名的先建的在前。",
+    )
     writing_rules: list[WritingRule] = []
     revisions: list[Revision]
     context: list[ContextItem]
