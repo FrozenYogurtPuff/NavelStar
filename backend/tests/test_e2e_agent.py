@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -266,7 +267,13 @@ def test_change_set_fixture_enters_through_real_proposal_path(e2e_package: Path)
 def test_change_set_fixture_uses_no_network(e2e_package: Path, monkeypatch) -> None:
     import socket
 
-    def fail_connect(*_args: Any, **_kwargs: Any) -> None:
+    real_connect = socket.socket.connect
+
+    def fail_connect(self: socket.socket, address: Any) -> None:
+        # Windows 上 asyncio 建事件循环时用本机回环 TCP 模拟 socketpair：那一下不是连网，放过。
+        # 只在 Windows 放：别的系统上 socketpair 不走 connect，回环也照拦（本机的模型服务同样算连网）。
+        if sys.platform == "win32" and isinstance(address, tuple) and address[0] in ("127.0.0.1", "::1"):
+            return real_connect(self, address)
         raise AssertionError("e2e fixture attempted a network connection")
 
     monkeypatch.setattr(socket.socket, "connect", fail_connect)
