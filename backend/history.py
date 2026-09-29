@@ -304,7 +304,11 @@ def _ordered_rows(conn: sqlite3.Connection) -> list[sqlite3.Row]:
 
 
 def _cached_summary(stored: str | None, stored_base: str | None, base_id: str | None) -> dict[str, Any] | None:
-    """索引里记下的摘要还能不能用：**记下时比的那一份就是现在紧挨在下面的那一份**才用，否则（被清理规则清掉、被作者删掉）重算。"""
+    """索引里记下的摘要还能不能用：**记下时比的那一份就是现在紧挨在下面的那一份**才用，否则（被清理规则清掉、被作者删掉）重算。
+
+    「比的是哪一份」只认 `summary_base_id` 那一格——摘要里自己也带着 `baseId`，但那是给前端的，同一刻一起写下，不另核一遍
+    （两道一样的闸，拆掉一道另一道照样挡着，哪一道都测不出来）。
+    """
     if stored is None or stored_base != base_id:
         return None
     try:
@@ -314,9 +318,7 @@ def _cached_summary(stored: str | None, stored_base: str | None, base_id: str | 
     if not isinstance(payload, dict) or payload.get("v") != _SUMMARY_FORMAT:
         return None
     summary = payload.get("summary")
-    if not isinstance(summary, dict) or summary.get("baseId") != base_id:
-        return None
-    return summary
+    return summary if isinstance(summary, dict) else None
 
 
 def _compute_summary(history: Path, version_id: str, base_id: str | None) -> dict[str, Any]:
