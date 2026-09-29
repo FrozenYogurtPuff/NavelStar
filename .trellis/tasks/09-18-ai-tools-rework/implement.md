@@ -1995,3 +1995,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   嵌入模型理由：开了书没选（或选过又清掉）→「这本书还没选嵌入模型」（界面词是「嵌入模型」）。
   门槛 pytest 1763 / verify 4504 / e2e 104 —— GATE=PASS；fe 各刀全红（D1 抄一份拖法第一次抄漏常量多红三条、修正后只红模块探针）；CONTROL 两刀（文字衰减三分之二、正文底色不补）红 2 / 1。
   记下没改：live 胶囊（z-30）盖住浮窗右上角 ↗；浮窗右下缩放角被协作栏盖住——两处都是外壳那一单定的层级。
+- 09-29 · `2ca7ffc`（fe-notes-n2 一笔，main 直接快进）：笔记卡前端——`writes.ts` createNote / patchNote / deleteNote；session `notes` 走写入队列（按 id 合并、防抖、回滚），`insertNote` 前端铸 ULID 排最前、`updateNote` 当场挪最前；`CARD_KINDS` 第十二类 `note`（`noteTitle` = 首个非空行、空为「新笔记」，模板 / 失败横条 / 上下文共用）；`reveal` 可选（笔记无 ↗、无「去完整页面改」），新增可选 `bodyOnly`、`remove`；`TreeList` 组头可选挂点 `headerAction`（不给时 DOM 一字节不变）放「＋ 新建笔记」——当前标签页打开、光标落进正文；删除照资料 `window.confirm`，删后标签页占位；live 锁时新建 / 删除灰。
+  门槛 pytest 1763 / verify 4513 / e2e 105 —— GATE=PASS；fe 7 刀全红；CONTROL 一刀「标题不跳过开头空行」红 1。
+  CONTROL 这一轮自己的等待脚本 `until ! ps | grep -q <模式>` 自我命中卡住（记忆里 pgrep-self-match 那条的同一个坑，换成 ps+grep 也一样），杀掉后直接跑。
