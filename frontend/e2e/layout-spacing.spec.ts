@@ -65,8 +65,11 @@ test("侧栏章节行：章名那一格吃到的宽度，和字数右边那道�
           ),
           // 字数右沿 → ↗ × 那一摞的左沿。作者：「缩小字数数字与功能按钮之间的gap」。
           countToButtons: box(buttons).left - box(count).right,
-          // 行左边那道内边距（按钮左沿 → 第一格左沿）。它这一轮一个字没动，拿它当尺。
-          leftInset: box(kids[0]).left - box(button).left,
+          // 行左边那道内边距（按钮左沿 → 「·」左沿）。它这一轮一个字没动，拿它当尺。
+          // ~~按钮左沿 → 第一格左沿~~：2026-09-30 那 10px 从按钮的 `pl-2.5` 挪进了「·」那一格自己（它是拖章的抓手，左边那
+          // 10px 要算进热区），第一格的左沿于是贴着按钮左沿、量出来是 0——这把尺就不是尺了。「·」离行左沿照旧 10px，量到它。
+          leftInset:
+            box(kids[0]).left + Number.parseFloat(getComputedStyle(kids[0]).paddingLeft) - box(button).left,
         },
       ];
     });
@@ -435,7 +438,8 @@ test("章节行：↗ × 不越出自己那一行，相邻两行不重叠，选�
         const line = one.firstElementChild as HTMLElement;
         const jump = line.querySelector("button[aria-label^='去故事计划改']");
         const del = line.querySelector("button[aria-label^='删除']");
-        // 只要章那一行：卷那一行没有删除按钮。
+        // 只要章那一行：~~卷那一行没有删除按钮~~（09-30 起有了）——卷那一行的第一个子元素是卷名那颗按钮，↗ × 在它旁边
+        // 那一摞里，这里只在第一个子元素里找，所以照旧认不到卷。
         if (jump === null || del === null) return null;
         return {
           /*
@@ -504,12 +508,17 @@ test("字数那一格：选中不让位，hover 才让位", async ({ page }) => 
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
-  /** 某一行的字数与 ↗ 各自的不透明度。`null` = 这一行没有字数那一格。 */
+  /**
+   * 某一行的字数与 ↗ 各自的不透明度。`null` = 这一行没有字数那一格。
+   *
+   * 章那几行认 `data-chapter-block`（只有章带）。~~行里有删除按钮的就是章~~：2026-09-30 起卷那一行也有删卷那颗 ×，这把尺
+   * 在下面三处各数一遍、有的含卷有的不含，点到的成了另一行（门槛实测红在「选中之后」那一句）。三处都改成同一把。
+   */
   const cell = (index: number) =>
     page.evaluate((at: number) => {
-      const rows = [...document.querySelectorAll("[data-tree-row]")]
-        .map((one) => one.firstElementChild as HTMLElement)
-        .filter((line) => line.querySelector("button[aria-label^='删除']") !== null);
+      const rows = [...document.querySelectorAll("[data-chapter-block]")].map(
+        (one) => one.firstElementChild as HTMLElement,
+      );
       const line = rows[at];
       if (line === undefined) return null;
       const kids = [...(line.querySelector("button")?.children ?? [])] as HTMLElement[];
@@ -527,12 +536,7 @@ test("字数那一格：选中不让位，hover 才让位", async ({ page }) => 
   await page.mouse.move(1400, 850);
 
   // 一、未选中、未 hover → 有字数。
-  const rows = await page.evaluate(
-    () =>
-      [...document.querySelectorAll("[data-tree-row]")].filter(
-        (one) => one.querySelector("button[aria-label^='删除']") !== null,
-      ).length,
-  );
+  const rows = await page.evaluate(() => document.querySelectorAll("[data-chapter-block]").length);
   expect(rows).toBeGreaterThan(1);
 
   let plainIndex = -1;
@@ -548,13 +552,11 @@ test("字数那一格：选中不让位，hover 才让位", async ({ page }) => 
 
   // 二、选中、未 hover → **照样有字数**（这一条是新的）。
   /*
-   * **按同一份过滤取行**：`cell()` 数的是「有删除按钮的那些行」（也就是章，不含卷），
+   * **按同一份过滤取行**：`cell()` 数的是章那几行（`data-chapter-block`，~~有删除按钮的那些行~~——09-30 起卷也有），
    * 而 `page.locator("[data-tree-row]").nth(n)` 数的是全部行——两把尺不一样，点到的会是
    * 另一行（2026-09-20 实测踩过：点完那一行并没有变成选中）。
    */
-  const chapterRows = page
-    .locator("[data-tree-row]")
-    .filter({ has: page.locator("button[aria-label^='删除']") });
+  const chapterRows = page.locator("[data-chapter-block]");
   const line = chapterRows.nth(plainIndex).locator("button").first();
   await line.click();
   await page.mouse.move(1400, 850);
