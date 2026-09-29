@@ -75,3 +75,29 @@ def test_saving_a_model_setting_writes_the_run_folders_data_settings(tmp_path: P
     assert written.is_file()
     assert "test-key" in written.read_text(encoding="utf-8")
     assert not (Path.home() / ".config").exists()
+
+
+def test_saving_settings_works_on_a_python_without_fchmod(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # Windows 上的 Python 3.11 没有 os.fchmod（3.13 才有）：解压即用版在 Windows 上存任何设置（选书、存模型配置）
+    # 都会 500。在这里把它拿掉，重现那边的样子。
+    monkeypatch.delattr(os, "fchmod", raising=False)
+    monkeypatch.delenv("NAVELSTAR_CONFIG_HOME", raising=False)
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    response = TestClient(create_app(package)).put(
+        "/settings/provider", json={"profileId": "default", "baseUrl": "http://fake/v1", "apiKey": "test-key", "enabledModels": []},
+    )
+    assert response.status_code == 200, response.text
+    assert "test-key" in (app_root() / "data" / "settings.json").read_text(encoding="utf-8")
+
+
+def test_saved_settings_are_the_exact_bytes_on_every_system(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    # os.open 在 Windows 上缺省是文本模式，写进去的 \n 会被悄悄换成 \r\n。Mac 上这一条恒真；守的是 Windows 那一轮。
+    monkeypatch.delenv("NAVELSTAR_CONFIG_HOME", raising=False)
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    TestClient(create_app(package)).put(
+        "/settings/provider", json={"profileId": "default", "baseUrl": "http://fake/v1", "apiKey": "test-key", "enabledModels": []},
+    )
+    raw = (app_root() / "data" / "settings.json").read_bytes()
+    assert b"\n" in raw and b"\r" not in raw

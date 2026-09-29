@@ -246,9 +246,13 @@ def _write(path: Path, value: dict[str, Any]) -> None:
     if path == user_settings_path() and path.is_file():
         _backup_damaged_settings(path)
     data = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    # O_BINARY：Windows 上 os.open 缺省是文本模式，会把 \n 悄悄换成 \r\n。
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
     try:
-        os.fchmod(fd, 0o600)
+        # 已有的文件 os.open 不改权限，补一刀收成只有自己能读。Windows 上的 Python 3.11 没有 os.fchmod
+        # （那边也不认 Unix 权限位），解压即用版在那边存任何设置都崩过一次。
+        if hasattr(os, "fchmod"):
+            os.fchmod(fd, 0o600)
         os.write(fd, data)
     finally:
         os.close(fd)
