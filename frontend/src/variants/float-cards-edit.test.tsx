@@ -6,7 +6,6 @@ import { isUnlocatable, liveTargetOf } from "../liveTarget";
 import { EMBEDDED_FONT_SCALE, PlainTextManuscript } from "../PlainTextManuscript";
 import { SessionProvider, useSession, type Session } from "../session";
 import type { ChangeItemView } from "../api/writes";
-import { FloatWindows } from "./FloatWindows";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
 
@@ -45,14 +44,16 @@ function mountWrite() {
   );
 }
 
-/** 故事计划页起手（浮窗那一层另挂一份：创作页那一份跟着创作页卸掉，这里要主界面换到别的页时浮窗照样在）。 */
+/**
+ * 故事计划页起手。~~浮窗那一层另挂一份（创作页那一份跟着创作页卸掉）~~——追加 3 起浮窗跨页，三页外面那一层自己就有，主界面换到别的页
+ * 浮窗照样在。
+ */
 function mountElsewhere() {
   captured = null;
   return render(
     <SessionProvider work={cardsBook} initialSurface="plan">
       <Probe />
       <VariantA />
-      <FloatWindows />
     </SessionProvider>,
   );
 }

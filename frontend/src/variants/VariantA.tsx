@@ -57,6 +57,7 @@ import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPa
 import { Caret, Chevron, Glyph, Kicker, Plus, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { CollabDock, CollabPaneSlot } from "./CollabDock";
+import { FloatWindows } from "./FloatWindows";
 import { ExistenceHost } from "./ExistenceHost";
 import {
   DocumentEditorMode,
@@ -1734,7 +1735,7 @@ function PlanWorkbench() {
         （`--collab-dock-space`），滚到底时最后一项落在底栏上方。
       */}
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside aria-label="故事线" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
+      <aside aria-label="故事线" data-float-rail="" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
       {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
           一条线」的记号，给它一个点，它就成了名单上的第 N+1 条线。 */}
       <button type="button" aria-pressed={railLineId === null} onClick={() => setRailFilter(null)} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${capsuleTone(null)}`}>全部</button>
@@ -2596,7 +2597,7 @@ function WorldWorkbench() {
    * 换到那一份接着编（`switchDocument`，先排空这一份的写入），不是回到总览。
    */
   const listAside = (
-    <aside className="min-h-full border-r border-[#d8cfc4] p-6 pb-[calc(1.5rem+var(--collab-dock-space,0px))]"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与参考资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
+    <aside data-float-rail="" className="min-h-full border-r border-[#d8cfc4] p-6 pb-[calc(1.5rem+var(--collab-dock-space,0px))]"><div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2"><Glyph name="search" className="text-[#a0958a]" /><input value={query} onChange={(event) => setQuery(event.target.value)} placeholder="搜索设定与参考资料" className="min-w-0 flex-1 bg-transparent text-[14px] outline-none" /><span className="text-[12px] text-[#b2a79c]">⌘ K</span></div>{/*
                 「＋ 新建」2026-09-20 从右栏那一节搬到这里（作者：「即，最左侧侧边栏添加
                 「+ 新建」」）。**建完就选中它**——右边那一栏画的是「正开着的那一条」，
                 不选中的话作者按完这颗按钮屏幕上什么都不会变，他会以为没建出来。
@@ -2805,6 +2806,12 @@ function Workbench() {
       {session.surface === "write" && <WriteWorkbench />}
       {session.surface === "plan" && <PlanWorkbench />}
       {session.surface === "world" && <WorldWorkbench />}
+      {/*
+        浮窗（按钮、窗口列表、一个个窗口）**也在三页外面只挂一份**，同底栏协作那一格、同 live 胶囊（作者 09-29：「action button 跨页面，
+        在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」）。~~挂在创作页里，跳去故事计划 / 世界观页整层卸掉~~：换页时窗口、标签页、
+        位置、透明度都不动（布局本来就在模块级 store 里，这下连组件都不重建）。书架上没有：没开书时这一整层 `VariantA` 都不在。
+      */}
+      <FloatWindows />
     </div>
   );
 }

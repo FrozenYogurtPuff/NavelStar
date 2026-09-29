@@ -7,7 +7,6 @@ import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { manuscriptCharacterCount, quotedText } from "../manuscript";
 import { useAppearance } from "../appearance";
 import { ResizeHandle } from "./ResizeHandle";
-import { FloatWindows } from "./FloatWindows";
 import { buildWritingBrief } from "../writingBrief";
 import { useFloatLayout } from "../floatLayout";
 import { floatContextAdditions } from "../floatContext";
@@ -720,6 +719,7 @@ function StructureTree({
       一根皮筋。
     */
     <aside
+      data-float-rail=""
       style={{ width: appearance.leftWidth }}
       className="relative flex min-h-0 shrink-0 flex-col border-r border-[#d8cfc4] bg-[#f4f0ea]"
     >
@@ -6010,10 +6010,9 @@ export function WriteSurface() {
         />
       )}
       {/*
-        正文界面的浮窗（作者 2026-09-29）：常驻那颗按钮、它的窗口列表、一个个浮窗。都是 `fixed` 的，不占这一屏的版面；
-        摆在哪、盖在谁上面写在 `FloatWindows.tsx` 头上。布局住在模块级 store（`floatLayout.ts`）里，换页卸掉再挂回来，开着的窗口还开着。
+        ~~正文界面的浮窗挂在这里（创作页一卸它跟着卸）~~——作者 09-29「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI协作
+        按钮一样」：挪到三页外面那一层（`VariantA` 的 `Workbench`），换页不卸。
       */}
-      <FloatWindows />
     </div>
   );
 }

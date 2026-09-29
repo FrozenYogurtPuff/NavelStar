@@ -58,14 +58,18 @@ import { ACTION_FAB_CLASS, Glyph } from "../ui";
 import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
 
 /**
- * 正文界面的浮窗——**外壳**：常驻那颗按钮、悬停出来的窗口列表、一个个浮窗（标签页条、拖、缩放、透明度）。每个标签页里放一张卡
+ * 浮窗——**外壳**：常驻那颗按钮、悬停出来的窗口列表、一个个浮窗（标签页条、拖、缩放、透明度）。每个标签页里放一张卡
  * （`FloatCard.tsx`，卡怎么读在 `cardTemplates.ts`）。规则（多大、夹在哪、怎么拆、怎么记）全在 `floatLayout.ts`，这里只管指针、键盘和画。
  *
  * 布局按书分开记（`useFloatLayout(包名)`）：换一本书就是那本书自己的窗口。
  *
+ * **三页都在**（作者 09-29：「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」）：挂在三页外面那一层
+ * （`VariantA` 的 `Workbench`），同底栏协作那一格；换页不卸，窗口、标签页、位置、透明度、按钮拖到的位置都不动。书架上没有。
+ *
  * ## 摆在哪、盖在谁上面
  *
- * - **按钮**：正文那一列的左下角，离左边章树 24px；底边在底部协作栏上方 24px（`--collab-dock-space` 是那条栏此刻多高，`CollabDock`
+ * - **按钮**（没拖过时）：这一页主内容区的左下角，离**这一页的左栏**（`[data-float-rail]`：创作页的章树、故事计划的故事线 / 卷与章 /
+ *   时间轴那一栏、世界观的清单，各页宽度不同，量出来）右沿 24px；没有左栏的那一格（年表）离窗口左边 24px。底边在底部协作栏上方 24px（`--collab-dock-space` 是那条栏此刻多高，`CollabDock`
  *   量的），协作栏收起时就落到离窗口底 24px。右下角是协作栏收起后那颗按钮的默认位置（`CollabDock` 的 `defaultFab`），顶上正中是
  *   live 胶囊，底部正中是协作栏，左下角和这三样都不叠；横着挪到协作栏左边也不行——正文窄的时候协作栏左沿离这一列左边只有 56px，
  *   放不下一颗 44px 的按钮再各留一道缝，所以竖着让到协作栏上面。协作栏收起时和那颗一左一右、同样离底 24，看得出是同一类按钮。
@@ -90,7 +94,7 @@ import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
 const LIST_CLOSE_DELAY = 250;
 /** 从列表点开 / 新建之后，窗口那一圈提示亮多久。 */
 const FLASH_MS = 900;
-/** 按钮离正文那一列左边、离底部协作栏（或窗口底）各多远。同 `CollabDock` 的 `FAB_MARGIN`。 */
+/** 按钮离这一页左栏右沿、离底部协作栏（或窗口底）各多远。同 `CollabDock` 的 `FAB_MARGIN`。 */
 const LAUNCHER_MARGIN = 24;
 
 function viewportNow(): Viewport {
@@ -223,7 +227,8 @@ export function FloatWindows() {
     writers: session,
     liveLocked: session.liveLocked,
     frozenChapters: session.frozenChapters,
-    mainChapterId: session.chapterId,
+    // 主界面只有创作页在写正文；在故事计划 / 世界观页时没有哪一章「正在正文里写」，浮窗开哪一章都能写（回到创作页那一章就变镜像）。
+    mainChapterId: session.surface === "write" ? session.chapterId : null,
   };
   const [flash, setFlash] = useState<{ id: string; at: number } | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
@@ -772,6 +777,7 @@ function FloatLauncher({
   onClose: (windowId: string) => void;
 }) {
   const appearance = useAppearance();
+  const session = useSession();
   const listId = useId();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -782,6 +788,27 @@ function FloatLauncher({
   const viewport = useViewportSize();
   const at = position === null ? null : clampFab(position, viewport.width, viewport.height);
   const [placement, setPlacement] = useState<FloatListPlacement>({ vertical: "above", horizontal: "start" });
+  /**
+   * 没拖过时按钮从哪算起：这一页左栏（`[data-float-rail]`）的右沿。各页的左栏宽度不同（创作页随作者拖、世界观 340、时间轴在居中的
+   * 那一栏里），所以量，不抄数；左栏自己变宽（拖章树）也跟着量。量不出来（还没排版）先用创作页那一栏的宽度；这一页没有左栏（年表）从
+   * 窗口左边算。
+   */
+  const [railRight, setRailRight] = useState<number>(appearance.leftWidth);
+  useLayoutEffect(() => {
+    const rail = document.querySelector<HTMLElement>("[data-float-rail]");
+    const measure = () => {
+      if (rail === null) return setRailRight(0);
+      // 没排版（jsdom、还没画出来）时 `offsetWidth` 是 0：不去量矩形，先用创作页那一栏的宽度。先问 `offsetWidth` 不直接量矩形，是因为
+      // 有的测试拿「第一个被量矩形的元素」当滚到的那一行（`scrollProbe.ts`），这颗按钮挂在三页上，每一页都会抢在前面量一下。
+      if (rail.offsetWidth === 0) return setRailRight(appearance.leftWidth);
+      setRailRight(Math.round(rail.getBoundingClientRect().right));
+    };
+    measure();
+    if (rail === null || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(rail);
+    return () => observer.disconnect();
+  }, [session.surface, session.planPane, session.worldPane, appearance.leftWidth, viewport]);
   const hovering = useRef(false);
   const quietFocus = useRef(false);
   const closeTimer = useRef<number | null>(null);
@@ -850,7 +877,7 @@ function FloatLauncher({
       style={
         at === null
           ? {
-              left: appearance.leftWidth + LAUNCHER_MARGIN,
+              left: railRight + LAUNCHER_MARGIN,
               bottom: `calc(var(--collab-dock-space, 0px) + ${LAUNCHER_MARGIN}px)`,
             }
           : { left: at.left, top: at.top }

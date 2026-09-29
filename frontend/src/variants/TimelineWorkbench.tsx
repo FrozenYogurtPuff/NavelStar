@@ -381,7 +381,7 @@ function TimelineList({
   };
 
   return (
-    <aside className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
+    <aside data-float-rail="" className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
       <div className="shrink-0 px-4 pb-3 pt-4">
         <div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2">
           <Glyph name="search" className="text-[#a0958a]" />

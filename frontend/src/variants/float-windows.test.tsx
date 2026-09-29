@@ -168,13 +168,17 @@ describe("常驻按钮", () => {
     expect(fabExtras.every((token) => /^(fixed|z-30|cursor-grab|active:cursor-grabbing)$/.test(token))).toBe(true);
   });
 
-  it("只挂在创作页上（正文界面）；故事计划页没有", () => {
+  // ~~「只挂在创作页上（正文界面）；故事计划页没有」~~——作者 09-29：「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI
+  // 协作按钮一样」。三页都在、换页不卸那几条在 `float-cross-page.test.tsx`。
+  it("故事计划页上也有（跨页，同协作按钮）", () => {
     openWrite("plan");
-    expect(screen.queryByRole("button", { name: "浮窗" })).toBeNull();
+    expect(screen.getByRole("button", { name: "浮窗" })).toBeVisible();
   });
 
-  it("离正文那一列左边 24px（左边章树多宽就从哪算起）、底边在协作栏之上 24px", () => {
-    renderFloat();
+  it("离这一页左栏 24px（创作页是左边章树，多宽就从哪算起）、底边在协作栏之上 24px", () => {
+    // jsdom 不排版：左栏量出来是 0 宽，按钮就退回「创作页章树那么宽」那一格（`appearance.leftWidth`）。量得出来时按量到的算，见
+    // `float-cross-page.test.tsx`。
+    openWrite();
     expect(launcherRoot().style.left).toBe(`${232 + 24}px`);
     expect(launcherRoot().style.bottom).toBe("calc(var(--collab-dock-space, 0px) + 24px)");
   });

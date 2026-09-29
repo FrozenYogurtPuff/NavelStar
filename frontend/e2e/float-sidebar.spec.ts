@@ -190,11 +190,11 @@ test("浮窗目录：宽窄两种侧栏、目录开卡、⌘ / 中键后台开�
   await expect(sidebar(win)).toHaveCount(0);
   await expect(win.locator('[data-float-body] [data-card="material:m1"]')).toBeVisible();
 
-  // —— 在主界面打开：沈砚那一页 → 世界观页、选中沈砚；浮窗跟着创作页卸掉，回来还在。——
+  // —— 在主界面打开：沈砚那一页 → 世界观页、选中沈砚；浮窗照样在（F3′ 追加 3 起跨页，~~跟着创作页卸掉~~），回来还在。——
   await win.getByRole("tab", { name: "沈砚" }).click();
   await win.getByRole("button", { name: "在主界面打开" }).click();
   await expect(page.getByRole("textbox", { name: "设定标题" })).toHaveValue("沈砚");
-  await expect(allFrames(page)).toHaveCount(0);
+  await expect(allFrames(page)).toHaveCount(1);
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await expect(allFrames(page)).toHaveCount(1);

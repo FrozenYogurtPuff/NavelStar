@@ -481,6 +481,7 @@ export function VolumesSurface({
       {buckets.length > 0 && (
         <aside
           aria-label="卷与章"
+          data-float-rail=""
           className="min-h-0 w-[232px] shrink-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"
         >
           <div className="mb-4 flex flex-wrap items-center gap-2">

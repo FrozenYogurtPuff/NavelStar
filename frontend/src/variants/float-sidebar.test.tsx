@@ -440,7 +440,8 @@ describe("在主界面打开 ↗", () => {
     expect(within(dialog).getByRole("button", { name: "写作守则" })).toHaveAttribute("aria-current", "page");
   });
 
-  it("挂着主界面、从创作页点：设定卡 → 世界观页、选中那张卡；浮窗那一层跟着创作页卸掉", () => {
+  // ~~「浮窗那一层跟着创作页卸掉」~~——作者 09-29 要浮窗跨页（F3′ 追加 3）：跳过去浮窗照样在，还是那张卡。
+  it("挂着主界面、从创作页点：设定卡 → 世界观页、选中那张卡；浮窗照样在", () => {
     let captured: Session | null = null;
     function Probe() {
       captured = useSession();
@@ -455,7 +456,8 @@ describe("在主界面打开 ↗", () => {
     const frame = newWindow();
     revealFrom(frame, { kind: "concept", id: "k5" });
     expect([captured!.surface, captured!.conceptId]).toEqual(["world", "k5"]);
-    expect(frames()).toEqual([]);
+    expect(frames()).toEqual([frame]);
+    expect(shownCard(frame)).toBe("concept:k5");
   });
 
   it("卡上说一句「想改去完整页面」；空白标签页和占位上没有这颗按钮", () => {
