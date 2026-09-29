@@ -1919,3 +1919,5 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   搬家（CONTROL）：等 8000 空闲 2 分钟 → `cp -p ~/.config/navelstar/settings.json data/settings.json`（600，cmp 一致）→ 快进 → 8000 重载后 configPath = 仓库 data/settings.json、DeepSeek usable、书照常打开（377 章）→ 旧文件移到 `NavelStar-backups/settings-from-dot-config-2026-09-29.json`，`~/.config/navelstar/` 已空删。
   顺带看到（旧的，非本单）：书没配向量模型时 `embeddingModelStatus` 的理由写的是「还没有选择作品」，话不对题。
 - 派 B1 be-portable-launcher（追加：启动器把 TMP / TEMP 设到 `data/tmp`、启动先清空）。
+- 09-29 · `66779ea`（fe-capsule-ink 三笔 cherry-pick 到 ddb7bef）：胶囊整枚配色从 `STATUS_INK` 取——底 0.16、描边 0.5（`inkWash` 混进白底、不透明）、投影 0.2（`inkTint`）；已采纳 / 全部处理完 = 已采纳墨点色、已拒绝深灰、失败偏红，已撤回 / 已作废 / 已过期各跟同名那一档（原来并进失败淡灰）；待处理照旧 `CAPSULE_BODY_CLASS` 一字节不变；全部处理完的实心退出钮 = 已采纳墨点色压深四成（白字 6.41）。胶囊字最低对比度 4.80（已拒绝那档）。
+  门槛 pytest 1679 / verify 4270 / e2e 81 —— GATE=PASS；fe 7 刀全红；CONTROL 两刀（已拒绝取了失败色 / 底色浓度 0.3）红 3 / 1。
