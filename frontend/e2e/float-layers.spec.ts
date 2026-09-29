@@ -217,7 +217,7 @@ test("浮窗压在 live 胶囊和底部协作栏上面：↗ 和缩放角那一�
   expect(await topmostIs(page, onCapsule, `[data-float-window="${id}"]`)).toBe("yes");
 });
 
-test("临时弹出的东西压在浮窗上：浮窗按钮悬停出来的列表、设置框、选择框（同一处）", async ({ page }) => {
+test("临时弹出的东西压在浮窗上：浮窗按钮悬停出来的列表、设置框、选择框（同一处）、顶栏作品菜单", async ({ page }) => {
   const world = await startSampleWorld();
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto(world.baseURL);
@@ -293,4 +293,27 @@ test("临时弹出的东西压在浮窗上：浮窗按钮悬停出来的列表�
   // 框都关了：那两点又是浮窗自己的。
   expect(await topmostIs(page, corner, `[data-float-window="${id}"] [data-float-resize="bottom-right"]`)).toBe("yes");
   expect(await topmostIs(page, reveal, `[data-float-window="${id}"] [data-float-reveal]`)).toBe("yes");
+
+  // —— 顶栏「作品菜单」（下拉菜单）：窗口挪到右上角、压着菜单弹出来的那一块（按钮本身露着），菜单开着时那一块是菜单的。——
+  const menuButton = page.getByRole("button", { name: "作品菜单" });
+  const buttonBox = await box(menuButton);
+  const start = await box(win);
+  const grip = center(await box(win.locator("[data-float-drag]")));
+  await drag(page, grip, { x: grip.x + (1440 - start.x), y: grip.y + (buttonBox.y + buttonBox.height + 8 - start.y) });
+  await page.mouse.move(1300, 600);
+  const cornerWin = await box(win);
+  expect(cornerWin.y).toBeGreaterThan(buttonBox.y + buttonBox.height);
+  await menuButton.click();
+  const menu = page.getByRole("button", { name: "项目设置" }).locator("..");
+  await expect(menu).toBeVisible();
+  const menuBox = await box(menu);
+  const onMenu = { x: Math.max(menuBox.x, cornerWin.x) + 16, y: menuBox.y + menuBox.height / 2 };
+  expect(inside(onMenu, menuBox) && inside(onMenu, cornerWin), "作品菜单和浮窗没叠上").toBe(true);
+  expect(await menu.evaluate((node, at) => {
+    const hit = document.elementFromPoint(at.x, at.y);
+    return hit !== null && node.contains(hit) ? "yes" : `no: ${hit?.outerHTML.slice(0, 160) ?? "null"}`;
+  }, onMenu)).toBe("yes");
+  await menuButton.click();
+  await expect(menu).toBeHidden();
+  expect(await topmostIs(page, onMenu, `[data-float-window="${id}"]`)).toBe("yes");
 });
