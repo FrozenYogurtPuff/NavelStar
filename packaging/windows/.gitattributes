@@ -1,0 +1,3 @@
+*.bat -text
+*.template -text
+*.txt -text

@@ -1,0 +1,50 @@
+"""Windows 解压即用版的打包文件：自动打包那一单照这几份拼包，这里守住它们的形状。"""
+from __future__ import annotations
+
+import ast
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+WINDOWS = ROOT / "packaging" / "windows"
+
+
+def test_the_bat_is_ascii_crlf_and_starts_the_launcher_without_a_console() -> None:
+    raw = (WINDOWS / "NavelStar.bat").read_bytes()
+    raw.decode("ascii")
+    assert b"\n" not in raw.replace(b"\r\n", b"")
+    assert b'start "" "%~dp0runtime\\python\\pythonw.exe" -m backend.launcher --home "%~dp0."\r\n' in raw
+
+
+def test_the_guide_is_utf8_with_bom_and_says_the_essentials() -> None:
+    raw = (WINDOWS / "使用说明.txt").read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf")
+    text = raw[3:].decode("utf-8")
+    for essential in ("解压", "NavelStar.bat", "更多信息", "仍要运行", "data", "密钥", "logs"):
+        assert essential in text, essential
+
+
+def test_the_embedded_python_path_file_puts_app_on_sys_path() -> None:
+    lines = (WINDOWS / "python._pth.template").read_text(encoding="ascii").splitlines()
+    assert "..\\..\\app" in lines and "Lib\\site-packages" in lines and "import site" in lines
+
+
+def test_runtime_requirements_cover_every_third_party_import_and_no_dev_tool() -> None:
+    listed = {
+        line.split("==")[0].split("[")[0].strip().lower()
+        for line in (ROOT / "backend" / "requirements-runtime.txt").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+    assert not listed & {"pytest", "ruff", "mypy", "httpx"}
+    imported: set[str] = set()
+    for source in (ROOT / "backend").glob("*.py"):
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Import):
+                imported |= {alias.name.split(".")[0] for alias in node.names}
+            elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                imported.add(node.module.split(".")[0])
+    # 后端运行时 import 的第三方包（排掉标准库和后端自己），一个都不能漏在清单外。
+    third_party = imported - set(sys.stdlib_module_names) - {"backend", "__future__"}
+    assert {"fastapi", "uvicorn", "pydantic_ai"} <= third_party
+    distribution = {"pydantic_ai": "pydantic-ai-slim"}
+    assert {distribution.get(name, name) for name in third_party} <= listed, third_party

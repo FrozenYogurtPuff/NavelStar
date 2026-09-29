@@ -684,7 +684,60 @@ async def reopen_last_package(app: FastAPI) -> AsyncIterator[None]:
     yield
 
 
-def create_app(default_package: str | Path | None = None) -> FastAPI:
+# 同源出界面时，从 /api/... 进来的请求在 scope 里带这一格：接口没有这条路就回 404，不回落 index.html。
+_API_SCOPE_KEY = "navelstar.api"
+
+
+class _StripApiPrefix:
+    """把 `/api/...` 剥成 `/...` 再交给路由（前端生产构建一律打 `/api`，见 `frontend/src/api/client.ts`）。
+
+    开发时这件事由 vite 的反代做；同源出界面时后端自己做。纯 ASGI，流式回答照样过。
+    """
+
+    def __init__(self, app: Any) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
+        if scope["type"] in {"http", "websocket"}:
+            path = scope["path"]
+            if path == "/api" or path.startswith("/api/"):
+                raw = scope.get("raw_path") or path.encode()
+                scope = {
+                    **scope,
+                    "path": path[len("/api"):] or "/",
+                    "raw_path": raw[len(b"/api"):] or b"/",
+                    _API_SCOPE_KEY: True,
+                }
+        await self.app(scope, receive, send)
+
+
+def _portable_web_dir(web_dir: str | Path | None) -> Path | None:
+    chosen = web_dir if web_dir is not None else os.getenv("NAVELSTAR_WEB_DIR")
+    if not chosen:
+        return None
+    root = Path(chosen).expanduser().resolve()
+    return root if (root / "index.html").is_file() else None
+
+
+def _serve_web(app: FastAPI, root: Path) -> None:
+    """Windows 解压即用版：后端同源出前端产物（作者 09-29）。只在给了产物目录时装上。
+
+    接口的路由先匹配；接口没有的 GET，是文件就出文件，不认识的一律回落 index.html（前端自己管路由）。
+    """
+    app.add_middleware(_StripApiPrefix)
+    index = root / "index.html"
+
+    @app.api_route("/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)
+    async def web_page(path: str, request: Request) -> FileResponse:
+        if request.scope.get(_API_SCOPE_KEY):
+            raise HTTPException(status_code=404, detail="Not Found")
+        candidate = (root / path).resolve()
+        if path and candidate.is_relative_to(root) and candidate.is_file():
+            return FileResponse(candidate)
+        return FileResponse(index)
+
+
+def create_app(default_package: str | Path | None = None, web_dir: str | Path | None = None) -> FastAPI:
     app = FastAPI(
         title="NavelStar Backend",
         version="0.1.0",
@@ -1676,6 +1729,10 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
     def remove_time_node(node_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
         return delete_time_node(selected_package(package), node_id, tombstone=bool(tombstone))
 
+    # 放在所有接口之后：兜底的那条只接住接口都不认识的 GET。
+    web_root = _portable_web_dir(web_dir)
+    if web_root is not None:
+        _serve_web(app, web_root)
     return app
 
 

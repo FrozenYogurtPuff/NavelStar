@@ -1,0 +1,9 @@
+# 运行 NavelStar 真正要的包（Windows 解压即用版照这个装进 runtime\python\Lib\site-packages）。
+# 不含测试和检查工具（pytest / ruff / mypy / httpx）；传递依赖交给 pip 解析。
+# 版本钉在 2026-09-29 开发机上验证过的那一组（CPython 3.11）。
+fastapi==0.141.1
+starlette==1.6.0
+uvicorn==0.52.4
+pydantic==2.13.4
+pydantic-ai-slim[openai,ag-ui]==2.34.0
+openai==3.5.0
