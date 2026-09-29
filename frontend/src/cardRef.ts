@@ -3,21 +3,11 @@
  * 引它）要认得标签页里记的是哪张卡，但不该为此把模板表连同 `model.ts` 那一整串都拖进来。模板表在 `cardTemplates.ts`。
  */
 
-export type CardKind =
-  | "chapter"
-  | "chapterOutline"
-  | "volume"
-  | "beat"
-  | "line"
-  | "planNode"
-  | "timeNode"
-  | "concept"
-  | "relation"
-  | "material"
-  | "writingRule";
-
-/** 十一类，按「全书卡片」清单里的先后。 */
-export const CARD_KINDS: readonly CardKind[] = [
+/**
+ * 十一类，按「全书卡片」清单里的先后。**类名只写在这一处**：`CardKind` 从它推出来，`cardTemplates.ts` 里那几张按类名铺开的表
+ * （`CARD_TEMPLATES` / `Entities` / `ERASED`）都是 `[K in CardKind]`——这里加一类，那几张表缺一格就编译不过。
+ */
+export const CARD_KINDS = [
   "chapter",
   "chapterOutline",
   "volume",
@@ -29,7 +19,9 @@ export const CARD_KINDS: readonly CardKind[] = [
   "relation",
   "material",
   "writingRule",
-];
+] as const;
+
+export type CardKind = (typeof CARD_KINDS)[number];
 
 /** 标签页里记的就是它：哪一类的哪一条。`chapter:c1` 和 `chapterOutline:c1` 是两张卡。 */
 export type CardRef = { readonly kind: CardKind; readonly id: string };

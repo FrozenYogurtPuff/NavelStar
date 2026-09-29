@@ -48,8 +48,8 @@ import type {
  *
  * ## 新增一类条目
  *
- * `CardKind` 里加一个、`TEMPLATES` 里加一行（`all / get / title / parent / sections / links`），就这一处。目录、标签页、链接、反向
- * 链接、渲染全从表里来（设计 §2.5）。
+ * `cardRef.ts` 的 `CARD_KINDS` 里加一个类名，这里写一份模板（`all / get / title / parent / sections / links`）填进三张按类名铺开的表
+ * （`Entities`、`CARD_TEMPLATES`、`ERASED`——少填一张编译不过）。目录、标签页、链接、反向链接、渲染全从表里来（设计 §2.5）。
  */
 
 // 卡是谁（类名、ref、比较）在 `cardRef.ts`，这里一并交出去：用卡片的地方只引这一个文件。
