@@ -16,7 +16,7 @@ import { Glyph } from "../ui";
 import { TreeList, useTreeListState } from "./TreeList";
 
 /**
- * 浮窗的目录侧栏（设计 `docs/float-cards-design.md` §3，单子 F2）：搜索框 + 类型筛选 +「连正文一起搜」开关 + 十一类各一组的目录树，
+ * 浮窗的目录侧栏（设计 `docs/float-cards-design.md` §3，单子 F2）：搜索框 + 类型筛选 +「连正文一起搜」开关 + 十二类各一组的目录树，
  * 开着「连正文一起搜」时下面单列一段「正文命中」。目录的行从模板表来（`cardDirectory.ts`），画它的是和模态选择器同一份列表体（`TreeList`）。
  *
  * - **点一行 = 在当前标签页打开；⌘ / Ctrl 点、中键点 = 后台新标签页**（设计 §4）。这里只把事件交上去，怎么开在 `FloatWindows`。
@@ -40,6 +40,8 @@ export function FloatSidebar({
   current,
   overlay,
   onOpen,
+  onCreateNote,
+  locked = false,
 }: {
   work: Work;
   /** 当前标签页开着的那张卡：目录里那一行亮着。 */
@@ -47,6 +49,10 @@ export function FloatSidebar({
   /** 窄窗口里盖在内容上（抽屉）；宽窗口里贴在左边挤内容。 */
   overlay: boolean;
   onOpen: (card: CardRef, event: ReactMouseEvent) => void;
+  /** 「笔记」那一组组头上的「＋ 新建笔记」（N2）。不给就不出这一颗。 */
+  onCreateNote?: () => void;
+  /** live 正画着 diff（`session.liveLocked`）：新建不了（新建出来那一张也写不进字）。 */
+  locked?: boolean;
 }) {
   const [families, setFamilies] = useState<ReadonlySet<string>>(new Set());
   const [fulltext, setFulltext] = useState(false);
@@ -162,6 +168,25 @@ export function FloatSidebar({
         multi={false}
         isSelected={(id) => current !== null && id === refKey(current)}
         blockedReason={() => null}
+        headerAction={(row) =>
+          onCreateNote === undefined || row.id !== groupRowId("note") ? null : (
+            <button
+              type="button"
+              aria-label="新建笔记"
+              title={locked ? "live mode 正在正文上画改动，先不能新建" : "新建笔记"}
+              data-float-new-note=""
+              disabled={locked}
+              onClick={() => {
+                // 那一组折着就摊开：新建的那一行排在这一组最上面，要看得见（窄窗口里抽屉随即收起，看不看得见无所谓）。
+                if (state.collapsed.has(row.id)) state.toggle(row.id);
+                onCreateNote();
+              }}
+              className="shrink-0 whitespace-nowrap rounded-md px-1.5 py-0.5 text-[11px] text-[#9a5a00] enabled:hover:bg-[#f5f1eb] disabled:text-[#d8cfc4]"
+            >
+              ＋ 新建笔记
+            </button>
+          )
+        }
         onChoose={(id, event) => {
           const card = rowCard(id);
           if (card !== null) onOpen(card, event);

@@ -4,7 +4,7 @@
  */
 
 /**
- * 十一类，按「全书卡片」清单里的先后。**类名只写在这一处**：`CardKind` 从它推出来，`cardTemplates.ts` 里那几张按类名铺开的表
+ * 十二类，按「全书卡片」清单里的先后（笔记 N2 排在最后：它不是书里哪一处的东西，是作者自己的草稿本）。**类名只写在这一处**：`CardKind` 从它推出来，`cardTemplates.ts` 里那几张按类名铺开的表
  * （`CARD_TEMPLATES` / `Entities` / `ERASED`）都是 `[K in CardKind]`——这里加一类，那几张表缺一格就编译不过。
  */
 export const CARD_KINDS = [
@@ -19,6 +19,7 @@ export const CARD_KINDS = [
   "relation",
   "material",
   "writingRule",
+  "note",
 ] as const;
 
 export type CardKind = (typeof CARD_KINDS)[number];

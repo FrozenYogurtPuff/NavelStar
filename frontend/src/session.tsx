@@ -17,6 +17,7 @@ import {
   createVolume as sendCreateVolume,
   createConcept,
   createMaterial,
+  createNote,
   createPlanNode,
   createRelation,
   createTextRef,
@@ -27,6 +28,7 @@ import {
   deleteChapter as deleteChapterWrite,
   deleteConcept as deleteConceptWrite,
   deleteMaterial as deleteMaterialWrite,
+  deleteNote as deleteNoteWrite,
   deletePlanNode as deletePlanNodeWrite,
   deleteRelation as deleteRelationWrite,
   deleteStoryLine as deleteStoryLineWrite,
@@ -47,6 +49,7 @@ import {
   patchCardExistence,
   patchConcept,
   patchMaterial,
+  patchNote,
   patchPlanNode,
   patchRelation,
   patchTextRef,
@@ -119,6 +122,7 @@ import {
   moveTimeNode,
   nodeById,
   normalizeChapterTitle,
+  noteTitle,
   UNNAMED_CHAPTER,
   planNodeNumberLabel,
   relocateChapterIn,
@@ -188,6 +192,7 @@ import type {
   ManuscriptSelection,
   Material,
   NarrativePoint,
+  Note,
   NarrativeSpan,
   OutlineTarget,
   AskOutcome,
@@ -1164,6 +1169,17 @@ export type Session = {
    * 的是「资料这一栏我写完了」，不是「把全应用等着的都发出去」。
    */
   flushMaterialWrites: () => void;
+  /**
+   * 笔记（N2，作者 09-29：「再加一个额外的笔记卡，用户可以写任意想写的内容，就是类似草稿本，参考 Apple Notes，目前只显示在浮窗里」
+   * 「笔记感觉和现在的其它类型的存储一个设计就行」）。三样都照资料那一片：乐观改本地、走写入队列（按 id 合并、防抖、失败回滚）。
+   *
+   * - `insertNote`：一张空笔记，前端铸 id、同一拍交回（浮窗要当场在当前标签页打开它），排在最前。
+   * - `updateNote`：改正文。这一张挪到最前（`updatedAt` 记成此刻）——**不等回包**，目录里当场就排到最上面（同 Apple Notes）。
+   * - `deleteNote`：直接删（同资料，没有墓碑）。
+   */
+  insertNote: () => string;
+  updateNote: (id: string, body: string) => void;
+  deleteNote: (id: string) => void;
   /**
    * 写作守则 —— 全书一份的规矩（C1，`design.md §5`）。三样都走写入队列，形状照资料那一片。
    *
@@ -2704,6 +2720,9 @@ function SessionState({
     work.materials.map((item) => ({ ...item })),
   );
   const materialsRef = useRef(materials);
+  /** 笔记（N2）：同 `materials`，一份本地状态，最近改过的在最前。 */
+  const [notes, setNotesState] = useState<Note[]>(() => work.notes.map((item) => ({ ...item })));
+  const notesRef = useRef(notes);
   /**
    * 写作守则（C1）。**一份本地状态，不是直接读 `work.writingRules`**：守则页改得动它们，
    * 而「屏幕上已经变了、包里还没有」正是这一份状态存在的全部理由（同 `materials`）。
@@ -2833,6 +2852,7 @@ function SessionState({
   timeNodesRef.current = timeNodes;
   beatsByChapterRef.current = beatsByChapter;
   materialsRef.current = materials;
+  notesRef.current = notes;
   writingRulesRef.current = writingRules;
   chapterTimePointsRef.current = chapterTimePoints;
   outlinesRef.current = outlines;
@@ -2878,6 +2898,7 @@ function SessionState({
       concepts,
       relations,
       materials,
+      notes,
       writingRules,
       volumes: volumes.map((volume) => ({
         ...volume,
@@ -2910,6 +2931,7 @@ function SessionState({
       concepts,
       relations,
       materials,
+      notes,
       writingRules,
       revision,
       chapterTimePoints,
@@ -3486,6 +3508,11 @@ function SessionState({
     setMaterialsState(next);
   };
 
+  const setNotes = (next: Note[]) => {
+    notesRef.current = next;
+    setNotesState(next);
+  };
+
   const setWritingRules = (next: WritingRule[]) => {
     writingRulesRef.current = next;
     setWritingRulesState(next);
@@ -3526,6 +3553,17 @@ function SessionState({
     });
   }
   const materialSlot = materialSlotRef.current;
+
+  /** 笔记那一片的槽（N2）：同资料那一片，回滚放回去的是新对象。 */
+  const noteSlotRef = useRef<Slot<Note[]> | null>(null);
+  if (noteSlotRef.current === null) {
+    noteSlotRef.current = queue.register<Note[]>({
+      read: () => notesRef.current,
+      restore: (confirmed) => setNotes(confirmed.map((item) => ({ ...item }))),
+      initial: work.notes.map((item) => ({ ...item })),
+    });
+  }
+  const noteSlot = noteSlotRef.current;
 
   /**
    * 写作守则那一片。形状照资料那一槽原样——它也是一张平表，回滚放回去的同样必须是新对象
@@ -5345,6 +5383,55 @@ function SessionState({
     });
   };
 
+  /** 写入失败横条上说是哪一张：标题同那张卡（正文第一行，空笔记「新笔记」）。 */
+  const noteLabel = (id: string): string => noteTitle(notesRef.current.find((item) => item.id === id)?.body ?? "");
+
+  /** 这一张挪到最前、`updatedAt` 记成此刻（本地那一份和写入链的已确认值用同一个函数，理由同 `insertMaterial` 的 `place`）。 */
+  const noteToFront = (held: readonly Note[], id: string, body: string, at: string): Note[] => {
+    const found = held.find((item) => item.id === id);
+    if (found === undefined) return [...held];
+    return [{ ...found, body, updatedAt: at }, ...held.filter((item) => item.id !== id)];
+  };
+
+  const insertNote = (): string => {
+    // 同 `insertMaterial`：id 是前端铸的，先把压着的写入发出去，这一次是对着同一份状态。
+    queue.flush();
+    const at = new Date().toISOString();
+    const note: Note = { id: ulid(), body: "", createdAt: at, updatedAt: at };
+    const place = (held: readonly Note[]): Note[] => [note, ...held.filter((item) => item.id !== note.id)];
+    setNotes(place(notesRef.current));
+    noteSlot.write({
+      send: () => createNote(note),
+      confirm: (held) => place(held),
+      describe: { scope: "笔记", subject: "新笔记", action: "create" },
+    });
+    return note.id;
+  };
+
+  const updateNote = (id: string, body: string) => {
+    const at = new Date().toISOString();
+    setNotes(noteToFront(notesRef.current, id, body, at));
+    noteSlot.patch<{ body: string }>({
+      key: id,
+      merge: () => ({ body }),
+      send: (merged) => patchNote(id, merged),
+      confirm: (held, merged) => noteToFront(held, id, merged.body, at),
+      describe: { scope: "笔记", subject: noteLabel(id), action: "update" },
+    });
+  };
+
+  const deleteNote = (id: string) => {
+    // 同 `deleteMaterial`：先把压在这一张上的编辑发出去，再删。
+    queue.flush();
+    const name = noteLabel(id);
+    setNotes(notesRef.current.filter((item) => item.id !== id));
+    noteSlot.write({
+      send: () => deleteNoteWrite(id),
+      confirm: (held) => held.filter((item) => item.id !== id),
+      describe: { scope: "笔记", subject: name, action: "delete" },
+    });
+  };
+
   const writingRuleLabel = (id: string): string =>
     writingRulesRef.current.find((rule) => rule.id === id)?.text ?? "";
 
@@ -6422,6 +6509,7 @@ function SessionState({
     setConcepts(next.concepts.map(copyTensed));
     setRelations(next.relations.map(copyTensed));
     setMaterials(next.materials.map((item) => ({ ...item })));
+    setNotes(next.notes.map((item) => ({ ...item })));
     setWritingRules(next.writingRules.map((rule) => ({ ...rule })));
     draftsRef.current = {};
     setDrafts({});
@@ -6478,6 +6566,7 @@ function SessionState({
       relations: next.relations.map(copyTensed),
     });
     materialSlot.commit(next.materials.map((item) => ({ ...item })));
+    noteSlot.commit(next.notes.map((item) => ({ ...item })));
     writingRuleSlot.commit(next.writingRules.map((rule) => ({ ...rule })));
     return true;
   };
@@ -7062,6 +7151,9 @@ function SessionState({
       updateMaterial,
       deleteMaterial,
       flushMaterialWrites: queue.flush,
+      insertNote,
+      updateNote,
+      deleteNote,
       insertWritingRule,
       updateWritingRule,
       deleteWritingRule,

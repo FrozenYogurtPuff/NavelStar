@@ -158,6 +158,9 @@ export function FloatPanel({
   onBack,
   onCloseTab,
   onReveal,
+  onCreateNote,
+  focusBody = false,
+  onBodyFocused,
   edit,
 }: {
   tab: FloatTab;
@@ -176,6 +179,11 @@ export function FloatPanel({
   onCloseTab: () => void;
   /** 「在主界面打开 ↗」。 */
   onReveal: (card: CardRef) => void;
+  /** 目录「笔记」那一组组头上的「＋ 新建笔记」（N2）：建一张、在这个标签页打开、光标落进正文——怎么开在 `FloatWindows`。 */
+  onCreateNote?: () => void;
+  /** 这一页的卡一挂上就把光标放进它能改的那一格正文（刚新建的笔记）。放进去之后调 `onBodyFocused`，只放一次。 */
+  focusBody?: boolean;
+  onBodyFocused?: () => void;
 }) {
   const depth = useFloatBackDepth(tab.id);
   const resolved = tab.card === null ? null : resolveCard(source, tab.card);
@@ -196,7 +204,29 @@ export function FloatPanel({
           </span>
         )}
         <span className="min-w-0 flex-1" />
-        {resolved !== null && (
+        {/*
+          卡上能删的那几类（笔记，N2）：照资料在主界面的删法——先确认一句，再删；live 正画着 diff 时不删（同资料那一颗的 `worldLocked`）。
+          删了之后这一页照 F1 的占位走（「这张卡已经不在了」），标签页不关。
+        */}
+        {resolved !== null && resolved.remove !== null && edit !== undefined && (
+          <button
+            type="button"
+            aria-label={`删除这张${resolved.typeLabel}`}
+            title={edit.liveLocked ? "live mode 正在正文上画改动，先不能删" : `删除这张${resolved.typeLabel}`}
+            data-float-remove=""
+            disabled={edit.liveLocked}
+            onClick={() => {
+              const remove = resolved.remove;
+              if (remove === null || edit.liveLocked) return;
+              if (window.confirm(remove.confirm)) remove.write(edit.writers);
+            }}
+            className="flex h-[22px] shrink-0 items-center rounded-md px-1.5 text-[11px] text-[#8d8277] enabled:hover:bg-[#f6e9e6] enabled:hover:text-[#a66060] disabled:text-[#d8cfc4]"
+          >
+            删除
+          </button>
+        )}
+        {/* 主界面有这一类的页面才出 ↗（笔记「目前只显示在浮窗里」，没有）。 */}
+        {resolved !== null && resolved.revealable && (
           <button
             type="button"
             aria-label="在主界面打开"
@@ -212,7 +242,14 @@ export function FloatPanel({
       </div>
       <div className="relative flex min-h-0 flex-1">
         {sidebarOpen && (
-          <FloatSidebar work={source.work} current={tab.card} overlay={!wide} onOpen={(card, event) => onOpen(card, event)} />
+          <FloatSidebar
+            work={source.work}
+            current={tab.card}
+            overlay={!wide}
+            onOpen={(card, event) => onOpen(card, event)}
+            onCreateNote={onCreateNote}
+            locked={edit?.liveLocked ?? false}
+          />
         )}
         {/*
           按开着的是哪张卡换一个滚动格：换卡从头看起。不换的话，在清单里滚到下面点开一张卡，卡会停在清单那个滚动位置（标题、头几格
@@ -229,7 +266,15 @@ export function FloatPanel({
           ) : resolved === null ? (
             <GoneCard title={tab.title} onClose={onCloseTab} onPickAnother={() => onOpen(null)} />
           ) : (
-            <FloatCard key={refKey(resolved.ref)} card={resolved} source={source} onOpen={onOpen} edit={edit} />
+            <FloatCard
+              key={refKey(resolved.ref)}
+              card={resolved}
+              source={source}
+              onOpen={onOpen}
+              edit={edit}
+              focusBody={focusBody}
+              onBodyFocused={onBodyFocused}
+            />
           )}
         </div>
       </div>
@@ -346,12 +391,17 @@ export function FloatCard({
   source,
   onOpen,
   edit,
+  focusBody = false,
+  onBodyFocused,
 }: {
   card: ResolvedCard;
   source: CardSource;
   onOpen: (card: CardRef, gesture?: OpenGesture) => void;
   /** 不给 = 纯只读（F1 那一份画法）。 */
   edit?: CardEditing;
+  /** 一挂上就把光标放进能改的那一格（刚新建的笔记）。 */
+  focusBody?: boolean;
+  onBodyFocused?: () => void;
 }) {
   const work = source.work;
   const headed = card.sections.some((section) => section.fields.some((field) => field.value.type === "title"));
@@ -406,18 +456,24 @@ export function FloatCard({
           {lockWords(lock)}
         </p>
       )}
-      <p data-card-readonly-note="" className="mb-1.5 text-[11px] text-[#b7aca1]">
-        {writable === undefined
-          ? "浮窗里只看。想改，点右上角 ↗ 去完整页面。"
-          : others.length > 0
-            ? `这里只改${writable.label}。其余的去完整页面改，点右上角 ↗。`
-            : `${writable.label}能在这里直接改。想看完整页面，点右上角 ↗。`}
-      </p>
-      {/* 没有「名字」那一格的几类（关系卡、章纲、写作守则）拿卡的标题当抬头；有的那一格自己就是抬头。 */}
-      {!headed && <h2 className="mb-2 text-[16px] font-medium leading-snug text-[#2f2a26]">{card.title}</h2>}
+      {/* 主界面没有这一类的页面（笔记）就不说「去完整页面」：没有那一页，整张在这里改。 */}
+      {card.revealable && (
+        <p data-card-readonly-note="" className="mb-1.5 text-[11px] text-[#b7aca1]">
+          {writable === undefined
+            ? "浮窗里只看。想改，点右上角 ↗ 去完整页面。"
+            : others.length > 0
+              ? `这里只改${writable.label}。其余的去完整页面改，点右上角 ↗。`
+              : `${writable.label}能在这里直接改。想看完整页面，点右上角 ↗。`}
+        </p>
+      )}
+      {/*
+        没有「名字」那一格的几类（关系卡、章纲、写作守则）拿卡的标题当抬头；有的那一格自己就是抬头。整张就是一段正文的（笔记）不另印：
+        标题就是正文第一行，第一行字已经在正文里了。
+      */}
+      {!headed && !card.bodyOnly && <h2 className="mb-2 text-[16px] font-medium leading-snug text-[#2f2a26]">{card.title}</h2>}
       {card.sections.map((section) => (
         <section key={section.key} data-card-section={section.key} className="mb-3">
-          {section.title !== undefined && (
+          {section.title !== undefined && !card.bodyOnly && (
             <h3 className="mb-1 text-[11px] font-medium tracking-wide text-[#a0958a]">{section.title}</h3>
           )}
           {section.fields.map((field) =>
@@ -430,6 +486,8 @@ export function FloatCard({
                 locked={lock !== null}
                 onClaim={claim}
                 bare={section.title === field.label}
+                autoFocus={focusBody}
+                onFocused={onBodyFocused}
               />
             ) : (
               <FieldView key={field.key} field={field} work={work} onOpen={onOpen} bare={section.title === field.label} />
@@ -437,7 +495,8 @@ export function FloatCard({
           )}
         </section>
       ))}
-      <CardLinks card={card} work={work} onOpen={onOpen} />
+      {/* 整张就是一段正文的（笔记）没有「链到 / 被链到」可说：那两段永远是「没有」。 */}
+      {!card.bodyOnly && <CardLinks card={card} work={work} onOpen={onOpen} />}
     </article>
   );
 }
@@ -486,11 +545,16 @@ function EditableField({
   locked,
   onClaim,
   bare,
+  autoFocus = false,
+  onFocused,
 }: {
   field: ResolvedField;
   card: ResolvedCard;
   edit: CardEditing;
   locked: boolean;
+  /** 挂上就把光标放进来（刚新建的笔记）；放进去之后调 `onFocused`。 */
+  autoFocus?: boolean;
+  onFocused?: () => void;
   /** 按到只读镜像的正文上时认领这一章（只在「另一个浮窗在写」时有）。 */
   onClaim: (() => void) | undefined;
   bare: boolean;
@@ -517,6 +581,8 @@ function EditableField({
           value={value.text}
           placeholder={field.empty}
           readOnly={locked}
+          autoFocus={autoFocus && !locked}
+          onFocused={onFocused}
           onWrite={(text) => write(edit.writers, text)}
         />
       ) : null}
@@ -539,12 +605,17 @@ function LongTextEditor({
   value,
   placeholder,
   readOnly,
+  autoFocus = false,
+  onFocused,
   onWrite,
 }: {
   label: string;
   value: string;
   placeholder: string | undefined;
   readOnly: boolean;
+  /** 挂上就拿焦点（刚新建的笔记：像 Apple Notes，点了「新建」就能直接写）。 */
+  autoFocus?: boolean;
+  onFocused?: () => void;
   onWrite: (text: string) => void;
 }) {
   const boxRef = useRef<HTMLTextAreaElement>(null);
@@ -556,6 +627,13 @@ function LongTextEditor({
     node.style.height = `${Math.max(node.scrollHeight, LONG_TEXT_LINE) + Math.max(0, borders)}px`;
   }, []);
   useLayoutEffect(fit, [fit, value]);
+  const onFocusedRef = useRef(onFocused);
+  onFocusedRef.current = onFocused;
+  useEffect(() => {
+    if (!autoFocus) return;
+    boxRef.current?.focus({ preventScroll: true });
+    onFocusedRef.current?.();
+  }, [autoFocus]);
   useEffect(() => {
     const node = boxRef.current;
     if (node === null || typeof ResizeObserver === "undefined") return;

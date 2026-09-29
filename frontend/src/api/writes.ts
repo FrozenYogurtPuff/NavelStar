@@ -522,6 +522,24 @@ export type NoteCreateBody = Body<"post_note_notes_post">;
 /** Everything `PATCH /notes/{id}` is allowed to change. */
 export type NotePatch = Patch<"patch_note_notes__note_id__patch", Note>;
 
+/**
+ * 笔记（N1 / N2，作者 09-29：「笔记感觉和现在的其它类型的存储一个设计就行」）：照资料那一套。id 由前端铸好带进来（同
+ * `createMaterial`：新建那一拍就要把 id 交回去，浮窗才能当场在当前标签页打开它）；只发 id 和正文——时间由后端记，没有标题、没有位置。
+ */
+export function createNote(note: Note): Promise<WriteResult> {
+  const body: NoteCreateBody = { id: note.id, body: note.body };
+  return send("/notes", "POST", body);
+}
+
+export function patchNote(noteId: string, patch: NotePatch): Promise<WriteResult> {
+  return send(`/notes/${id(noteId)}`, "PATCH", patch);
+}
+
+/** 笔记没有谁指着它（同资料），`deleted` 就是调用方自己删掉的那一条，同资料一样只收 `revision`。 */
+export function deleteNote(noteId: string): Promise<WriteResult> {
+  return send(`/notes/${id(noteId)}`, "DELETE");
+}
+
 // ---------------------------------------------------------------------------
 // 资料
 // ---------------------------------------------------------------------------

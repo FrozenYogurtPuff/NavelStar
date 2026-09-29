@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from "react";
 import { useAppearance } from "../appearance";
-import { cardGlyph, cardTitle, sameRef, type CardRef, type CardSource } from "../cardTemplates";
+import { cardGlyph, cardTitle, refKey, sameRef, type CardRef, type CardSource } from "../cardTemplates";
 import { clampFab, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import {
   FLOAT_DRAG_THRESHOLD,
@@ -233,6 +233,11 @@ export function FloatWindows() {
   };
   const [flash, setFlash] = useState<{ id: string; at: number } | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
+  /**
+   * 刚新建的那张笔记：它那个标签页的卡一挂上，光标就落进正文（像 Apple Notes，点了「新建」直接写）。放进去之后清掉，只放这一次——
+   * 换个标签页再回来不该又把光标拽进去。
+   */
+  const [focusBody, setFocusBody] = useState<{ tabId: string; key: string } | null>(null);
   const frames = useRef(new Map<string, HTMLElement>());
   /** 键盘从列表点开的那一个：画出来之后把焦点给它。 */
   const pendingFocus = useRef<string | null>(null);
@@ -269,6 +274,17 @@ export function FloatWindows() {
   const landInTab = (layout: ReturnType<typeof getFloatLayout>, win: FloatWindow, next: CardRef | null) => {
     if (next === null) return setSidebarOpen(layout, win.id, true);
     return isWide(win) ? layout : setSidebarOpen(layout, win.id, false);
+  };
+
+  /**
+   * 目录「笔记」那一组组头上的「＋ 新建笔记」（N2）：建一张空笔记（`session.insertNote`，id 同一拍交回）→ **在当前标签页打开**（同点
+   * 目录里一行：这一页换成它，离开的那一张记进「←」）→ 光标落进正文。
+   */
+  const createNote = (windowId: string, tabId: string) => {
+    const id = session.insertNote();
+    const note: CardRef = { kind: "note", id };
+    openInTab(windowId, tabId, note);
+    setFocusBody({ tabId, key: refKey(note) });
   };
 
   const goBack = (windowId: string, tabId: string) => {
@@ -360,6 +376,9 @@ export function FloatWindows() {
             onOpenCard={(tabId, next, gesture) => openInTab(win.id, tabId, next, gesture)}
             onToggleSidebar={() => updateFloatLayout((current) => setSidebarOpen(current, win.id, !win.sidebarOpen))}
             onReveal={(card) => session.revealCard(card)}
+            onCreateNote={(tabId) => createNote(win.id, tabId)}
+            focusBody={focusBody}
+            onBodyFocused={() => setFocusBody(null)}
             onBack={(tabId) => goBack(win.id, tabId)}
             onCloseTab={(tabId) => closeOneTab(win.id, tabId)}
             onCloseWindow={() => closeOneWindow(win.id)}
@@ -427,6 +446,9 @@ function FloatWindowFrame({
   onOpenCard,
   onToggleSidebar,
   onReveal,
+  onCreateNote,
+  focusBody,
+  onBodyFocused,
   onBack,
   onCloseTab,
   onCloseWindow,
@@ -445,6 +467,10 @@ function FloatWindowFrame({
   onOpenCard: (tabId: string, next: CardRef | null, gesture?: OpenGesture) => void;
   onToggleSidebar: () => void;
   onReveal: (card: CardRef) => void;
+  onCreateNote: (tabId: string) => void;
+  /** 刚新建的笔记在哪个标签页：那一页的卡一挂上就把光标放进正文。 */
+  focusBody: { tabId: string; key: string } | null;
+  onBodyFocused: () => void;
   onBack: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onCloseWindow: () => void;
@@ -697,6 +723,14 @@ function FloatWindowFrame({
           onBack={() => onBack(activeTab.id)}
           onCloseTab={() => onCloseTab(activeTab.id)}
           onReveal={onReveal}
+          onCreateNote={() => onCreateNote(activeTab.id)}
+          focusBody={
+            focusBody !== null &&
+            focusBody.tabId === activeTab.id &&
+            activeTab.card !== null &&
+            refKey(activeTab.card) === focusBody.key
+          }
+          onBodyFocused={onBodyFocused}
         />
       </div>
       <div data-float-slider-row="" style={{ opacity: "var(--float-shell)" }} className="flex h-[26px] shrink-0 items-center justify-end rounded-b-xl pr-4">

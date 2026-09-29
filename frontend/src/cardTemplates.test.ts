@@ -59,9 +59,9 @@ const targets = (work: Work, from: CardRef, rel: string) =>
     .filter((link) => link.rel === rel)
     .map((link) => refKey(link.to));
 
-describe("目录：十一类，每一类都从书里读得出来", () => {
-  it("十一类各有卡（样例书）；每张卡都认得回来、有名字", () => {
-    expect(CARD_KINDS).toHaveLength(11);
+describe("目录：十二类，每一类都从书里读得出来", () => {
+  it("十二类各有卡（样例书，N2 起多了笔记）；每张卡都认得回来、有名字", () => {
+    expect(CARD_KINDS).toHaveLength(12);
     for (const kind of CARD_KINDS) {
       const cards = cardsOfKind(cardsBook, kind);
       expect(cards.length, kind).toBeGreaterThan(0);

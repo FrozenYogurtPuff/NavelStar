@@ -97,7 +97,7 @@ describe("来源：哪几个窗口、哪一页算数", () => {
     expect(floatContextAdditions(raised, cardsBook).map((one) => one.id)).toEqual(["time:t3", "line:l1"]);
   });
 
-  it("十一类各进哪一条（模板的 `context`）：id 和段", () => {
+  it("十二类各进哪一条（模板的 `context`）：id 和段", () => {
     const cases: [CardRef, ContextAddition | null][] = [
       [ref("chapter", "c3"), { id: "text:c3", section: "text" }],
       [ref("chapterOutline", "c1"), { id: "plan:outline:chapter:c1", section: "plan" }],
@@ -110,6 +110,8 @@ describe("来源：哪几个窗口、哪一页算数", () => {
       [ref("relation", "rel1"), { id: "card:rel1", section: "setting" }],
       [ref("material", "m2"), { id: "material:m2", section: "material" }],
       [ref("writingRule", "r1"), null],
+      // 笔记（N2）：放在「参考资料」那一段（`buildNoteEntry`）。
+      [ref("note", "nt1"), { id: "note:nt1", section: "material" }],
     ];
     for (const [card, expected] of cases) {
       const { layout } = withWindow(EMPTY_FLOAT_LAYOUT, counter(), [card]);

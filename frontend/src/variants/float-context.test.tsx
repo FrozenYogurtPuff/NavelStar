@@ -157,6 +157,30 @@ function start(book: Work = work) {
 }
 
 describe("右侧「上下文」里浮窗那几行", () => {
+  it("浮窗开着一张笔记（N2）：一行 `note:<id>`、打「浮窗」小签；打第一行，那一行的标题跟着变；发出去的字里它在【参考资料】那一段，是整段正文", async () => {
+    const { session } = start();
+    let id = "";
+    act(() => {
+      id = session().insertNote();
+    });
+    act(() => session().updateNote(id, "第二卷开头\n青绫纸要早一点露面。"));
+    putWindow([{ kind: "note", id }]);
+    openCard();
+
+    expect(floatChip(`note:${id}`)).not.toBeNull();
+    expect(row(`note:${id}`).textContent).toContain("笔记 · 第二卷开头");
+    act(() => session().updateNote(id, "改过的第一行\n青绫纸要早一点露面。"));
+    expect(row(`note:${id}`).textContent).toContain("笔记 · 改过的第一行");
+    expect(row(`note:${id}`).textContent).not.toContain("第二卷开头");
+
+    const sent = await ask("看看这张笔记。");
+    const from = sent.indexOf("【参考资料】");
+    expect(from).toBeGreaterThanOrEqual(0);
+    const next = sent.indexOf("【", from + 1);
+    const materials = next < 0 ? sent.slice(from) : sent.slice(from, next);
+    expect(materials).toContain("改过的第一行\n青绫纸要早一点露面。");
+  });
+
   it("每个窗口当前那一页各一行、打「浮窗」小签（读屏「来自浮窗」）；最小化的窗口也算；没在显示的那一页不算", () => {
     start();
     // 窗口一：开着，资料「唐代巡夜职掌摘录」在后面那一页（没在显示），当前页是关系「隶属」（自动那一半排不进来的那一张）。

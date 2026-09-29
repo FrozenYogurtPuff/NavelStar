@@ -92,8 +92,8 @@ function searchDirectory(frame: HTMLElement, text: string) {
   fireEvent.change(within(ensureSidebar(frame)).getByRole("textbox", { name: "目录搜索" }), { target: { value: text } });
 }
 
-describe("目录：十一组、空白标签页", () => {
-  it("新建的窗口是空白标签页：目录开着，十一组组头都在，右边一句「从左边挑一张卡打开」", () => {
+describe("目录：十二组、空白标签页", () => {
+  it("新建的窗口是空白标签页：目录开着，十二组组头都在（N2 起多了笔记），右边一句「从左边挑一张卡打开」", () => {
     mount();
     const frame = newWindow();
     expect(sidebar(frame)).not.toBeNull();
@@ -109,6 +109,7 @@ describe("目录：十一组、空白标签页", () => {
       "group:relation",
       "group:material",
       "group:writingRule",
+      "group:note",
     ]);
     expect(frame.querySelector("[data-float-blank]")!.textContent).toContain("从左边挑一张卡打开");
     // F1 那份临时的「全书卡片」清单换掉了。
@@ -130,7 +131,7 @@ describe("目录：十一组、空白标签页", () => {
 });
 
 describe("类型筛选", () => {
-  it("点「设定」只剩设定卡那一组；再点「关系」两组；「全部」回到十一组", () => {
+  it("点「设定」只剩设定卡那一组；再点「关系」两组；「全部」回到十二组", () => {
     mount();
     const frame = newWindow();
     const chips = within(within(frame).getByRole("group", { name: "按类型筛选" }));
@@ -142,7 +143,7 @@ describe("类型筛选", () => {
     fireEvent.click(chips.getByRole("button", { name: "关系" }));
     expect(groups()).toEqual(["group:concept", "group:relation"]);
     fireEvent.click(chips.getByRole("button", { name: "全部" }));
-    expect(groups()).toHaveLength(11);
+    expect(groups()).toHaveLength(12);
   });
 
   it("「正文」管章和节拍两组，「大纲」管章纲和卷", () => {

@@ -24,7 +24,7 @@ import type { Work } from "./types";
  *
  * ## 一组里怎么挂
  *
- * 十一类各一组（组头在第 0 层，可折叠）。组里每张卡**只出一行**，行 id 就是 `refKey`（`chapter:c1` 和 `chapterOutline:c1` 是两行）。
+ * 十二类各一组（组头在第 0 层，可折叠）。组里每张卡**只出一行**，行 id 就是 `refKey`（`chapter:c1` 和 `chapterOutline:c1` 是两行）。
  * 顺着 `parent` 往上找：
  *
  * - 上一层是**同一类**的卡（计划节点的上一层节点、时间轴的文件夹）：这一行挂在它底下，它自己也是一行能打开的卡；

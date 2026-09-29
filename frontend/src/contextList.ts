@@ -5,6 +5,7 @@ import {
   narrativeIndex,
   nodeById,
   nodeNumber,
+  noteTitle,
   planNodeAtCaret,
   planNodeNumberLabel,
   pointRank,
@@ -1177,15 +1178,14 @@ export function buildTimeEntry(work: Work, timeNodeId: string, extra: EntryExtra
 }
 
 /**
- * 一张笔记（作者 09-29：「类似草稿本，参考 Apple Notes」）。**N2 的卡还没做**，条目这一支先建好：那一类的模板上只差一格
- * `context: (note) => ({ id: \`note:${note.id}\`, section: "material" })`。放在「参考资料」那一段：都是作者自己备下、写的时候翻的东西。
- * 标题同那张卡：正文第一行非空的字，空笔记叫「新笔记」。
+ * 一张笔记（作者 09-29：「类似草稿本，参考 Apple Notes」）。那张卡（N2，`cardTemplates.ts` 的 `noteTemplate`）的 `context` 指到这里。
+ * 放在「参考资料」那一段：都是作者自己备下、写的时候翻的东西。标题同那张卡（`model.ts` 的 `noteTitle`：正文第一行非空的字，空笔记
+ * 叫「新笔记」）。
  */
 export function buildNoteEntry(work: Work, noteId: string, extra: EntryExtra = {}): ContextEntry | null {
   const note = work.notes.find((item) => item.id === noteId);
   if (note === undefined) return null;
-  const head = note.body.split("\n").map((line) => line.trim()).find((line) => line !== "") ?? "";
-  const title = `笔记 · ${head === "" ? "新笔记" : head}`;
+  const title = `笔记 · ${noteTitle(note.body)}`;
   return {
     id: `note:${note.id}`,
     section: "material",

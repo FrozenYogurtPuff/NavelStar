@@ -565,7 +565,7 @@ function isFiniteNumber(value: unknown): value is number {
   return typeof value === "number" && Number.isFinite(value);
 }
 
-/** 标签页上记的那张卡。认不出来（类名不在十一类里、id 不是串）当空白标签页，不去猜——标签页本身留着。 */
+/** 标签页上记的那张卡。认不出来（类名不在那十二类里、id 不是串）当空白标签页，不去猜——标签页本身留着。 */
 function parseCard(raw: unknown): CardRef | null {
   if (typeof raw !== "object" || raw === null) return null;
   const { kind, id } = raw as Record<string, unknown>;

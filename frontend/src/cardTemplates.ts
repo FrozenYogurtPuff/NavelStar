@@ -5,6 +5,7 @@ import {
   chapterLabel,
   conceptTitle,
   relationLabel,
+  noteTitle,
   timeOrder,
   UNNAMED_CHAPTER,
   UNVOLUMED_TITLE,
@@ -19,6 +20,7 @@ import type {
   ContextAddition,
   Material,
   NarrativePoint,
+  Note,
   PlanNode,
   Relation,
   StoryLine,
@@ -80,7 +82,14 @@ export type RefItem = { readonly label: string; readonly to: CardRef | null };
  */
 export type CardWriters = Pick<
   Session,
-  "setDraftText" | "setOutlineText" | "updateNode" | "updateTimeNode" | "updateMaterial" | "updateWritingRule"
+  | "setDraftText"
+  | "setOutlineText"
+  | "updateNode"
+  | "updateTimeNode"
+  | "updateMaterial"
+  | "updateWritingRule"
+  | "updateNote"
+  | "deleteNote"
 >;
 
 /** 一格正文怎么写回去：拿到 session 的写入函数、这一条、新的整段字。 */
@@ -153,8 +162,21 @@ export type CardTemplate<E extends { readonly id: string }> = {
   readonly sections: readonly SectionSpec<E>[];
   /** 从现有数据推出来的「我链到谁」（设计 §2.4 那张表）。指向不存在的卡的不算。 */
   readonly links: (entity: E, work: Work) => readonly CardLink[];
-  /** 「在主界面打开 ↗」落在哪（设计 §4）：`session.revealCard` 照它走 `landAt` / `openOutlineAt`。 */
-  readonly reveal: (entity: E, work: Work) => CardReveal;
+  /**
+   * 「在主界面打开 ↗」落在哪（设计 §4）：`session.revealCard` 照它走 `landAt` / `openOutlineAt`。**没有 = 主界面没有这一类的页面**
+   * （笔记：「目前只显示在浮窗里」）——卡上不出 ↗，也不出那句「想改去完整页面」。
+   */
+  readonly reveal?: (entity: E, work: Work) => CardReveal;
+  /**
+   * 整张卡就是一段正文（笔记，同 Apple Notes）：卡上只画那一格正文——不另印抬头（标题就是正文第一行，印了第一行字就出现两遍）、不印
+   * 小标题、不印「链到 / 被链到」（笔记没有推导链接，也没有谁链到它，那两段永远是「没有」）。
+   */
+  readonly bodyOnly?: boolean;
+  /**
+   * 卡上能删（笔记：「卡上可删（和其他条目一样的删除 / 撤回）」，设计 §12.1）：确认那句话 + 写回 session 的哪个函数。没有 = 卡上不删
+   * （别的类删在主界面）。
+   */
+  readonly remove?: { readonly confirm: (entity: E) => string; readonly write: (writers: CardWriters, entity: E) => void };
   /** 目录里除了名字还按这几个词搜得到（设定 / 关系卡的别名）。 */
   readonly keywords?: (entity: E) => readonly string[];
   /** 目录里没有上一层（`parent` 是 `null`）的那几张，按什么分成几格（设定卡按类型，设计 §3）。 */
@@ -386,7 +408,7 @@ function existenceFields<E extends Tensed>(): FieldSpec<E>[] {
   ];
 }
 
-/* ———————————————————————————— 十一类 ———————————————————————————— */
+/* ———————————————————————————— 十二类 ———————————————————————————— */
 
 function chaptersInOrder(work: Work): Chapter[] {
   return volumeBuckets(work).flatMap((bucket) => bucket.chapters);
@@ -882,6 +904,44 @@ const writingRuleTemplate: CardTemplate<WritingRule> = {
   context: () => null,
 };
 
+/**
+ * 笔记（N2，设计 §12.1；作者 09-29：「再加一个额外的笔记卡，用户可以写任意想写的内容，就是类似草稿本，参考 Apple Notes，目前只显示在
+ * 浮窗里」）。整张卡就是一段正文，**整张都能改**（它「最核心的正文」就是全部）；首行非空的字当标题（`noteTitle`），空笔记叫「新笔记」。
+ * 按最后修改时间倒序（`GET /work` 已经排好；本地一改就挪到最前、`updatedAt` 记成此刻——`session.updateNote`）。没有主界面落点（没有
+ * `reveal`），没有推导链接，不挂在谁底下；卡上能删（同资料：先确认）。进上下文是「参考资料」那一段的 `note:<id>`（F5 留好的那一支）。
+ */
+const noteTemplate: CardTemplate<Note> = {
+  kind: "note",
+  typeLabel: "笔记",
+  glyph: "note",
+  family: "笔记",
+  all: (work) =>
+    // 稳定排序：同一刻改的两张保持 `GET /work` / 本地挪动之后的先后。
+    [...work.notes].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt)),
+  get: (work, id) => work.notes.find((note) => note.id === id),
+  title: (note) => noteTitle(note.body),
+  bodyOnly: true,
+  parent: () => null,
+  sections: [
+    {
+      key: "body",
+      title: "正文",
+      fields: [
+        f.longText<Note>("body", "正文", (note) => note.body, {
+          empty: "第一行就是标题，想写什么都行……",
+          write: (writers, note, text) => writers.updateNote(note.id, text),
+        }),
+      ],
+    },
+  ],
+  links: () => [],
+  context: (note) => ({ id: `note:${note.id}`, section: "material" }),
+  remove: {
+    confirm: (note) => `删除笔记「${noteTitle(note.body)}」？`,
+    write: (writers, note) => writers.deleteNote(note.id),
+  },
+};
+
 /* ———————————————————————————— 表 ———————————————————————————— */
 
 type Entities = {
@@ -896,6 +956,7 @@ type Entities = {
   relation: Relation;
   material: Material;
   writingRule: WritingRule;
+  note: Note;
 };
 
 /** 模板表本身（F2 的侧栏按 `all` / `parent` 挂树）。 */
@@ -911,6 +972,7 @@ export const CARD_TEMPLATES: { readonly [K in CardKind]: CardTemplate<Entities[K
   relation: relationTemplate,
   material: materialTemplate,
   writingRule: writingRuleTemplate,
+  note: noteTemplate,
 };
 
 export type ResolvedField = {
@@ -934,10 +996,16 @@ export type ResolvedCard = {
   readonly links: readonly CardLink[];
   /** 跟着哪一章冻结（`CardTemplate.frozenWith`）；不跟任何一章是 `null`。 */
   readonly frozenWith: string | null;
+  /** 主界面有没有这一类的页面（`CardTemplate.reveal` 给没给）：没有就不出 ↗、不出「去完整页面改」那句。 */
+  readonly revealable: boolean;
+  /** 整张卡就是一段正文（`CardTemplate.bodyOnly`）。 */
+  readonly bodyOnly: boolean;
+  /** 卡上能删：确认那句话、删法（已经对上了这一条）。 */
+  readonly remove: { readonly confirm: string; readonly write: (writers: CardWriters) => void } | null;
 };
 
 /**
- * 按 ref 用的那一面：十一类各不相同的实体类型在这里抹平。每一类过一次 `erase`，泛型在那一刻对上，往外只交 ref 进、字串 / ref
+ * 按 ref 用的那一面：十二类各不相同的实体类型在这里抹平。每一类过一次 `erase`，泛型在那一刻对上，往外只交 ref 进、字串 / ref
  * 出——所以这里一个类型断言都不用。
  */
 type ErasedTemplate = {
@@ -974,7 +1042,7 @@ function erase<E extends { readonly id: string }>(template: CardTemplate<E>): Er
     },
     reveal: (work, id) => {
       const entity = template.get(work, id);
-      return entity === undefined ? null : template.reveal(entity, work);
+      return entity === undefined || template.reveal === undefined ? null : template.reveal(entity, work);
     },
     keywords: (work, id) => {
       const entity = template.get(work, id);
@@ -990,6 +1058,7 @@ function erase<E extends { readonly id: string }>(template: CardTemplate<E>): Er
     resolve: (src, id) => {
       const entity = template.get(src.work, id);
       if (entity === undefined) return undefined;
+      const remove = template.remove;
       return {
         ref: ref(template.kind, id),
         typeLabel: template.typeLabel,
@@ -1011,6 +1080,9 @@ function erase<E extends { readonly id: string }>(template: CardTemplate<E>): Er
         })),
         links: template.links(entity, src.work),
         frozenWith: template.frozenWith?.(entity) ?? null,
+        revealable: template.reveal !== undefined,
+        bodyOnly: template.bodyOnly === true,
+        remove: remove === undefined ? null : { confirm: remove.confirm(entity), write: (writers) => remove.write(writers, entity) },
       };
     },
     context: (work, id) => {
@@ -1032,6 +1104,7 @@ const ERASED: { readonly [K in CardKind]: ErasedTemplate } = {
   relation: erase(relationTemplate),
   material: erase(materialTemplate),
   writingRule: erase(writingRuleTemplate),
+  note: erase(noteTemplate),
 };
 
 export function cardTypeLabel(kind: CardKind): string {
@@ -1051,7 +1124,7 @@ export function cardsOfKind(work: Work, kind: CardKind): CardRef[] {
   return ERASED[kind].refs(work);
 }
 
-/** 全书所有的卡，十一类按 `CARD_KINDS` 的先后。 */
+/** 全书所有的卡，十二类按 `CARD_KINDS` 的先后。 */
 export function allCards(work: Work): CardRef[] {
   return CARD_KINDS.flatMap((kind) => ERASED[kind].refs(work));
 }

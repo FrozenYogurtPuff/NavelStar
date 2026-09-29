@@ -37,9 +37,9 @@ function childrenOf(id: string, list: readonly PickerRow[] = rows): string[] {
   return out;
 }
 
-describe("十一类都在目录里", () => {
+describe("十二类都在目录里", () => {
   it("每一类一组（组头在第 0 层），书里每一张卡都有且只有一行能打开的，行 id 就是 refKey", () => {
-    expect(CARD_KINDS).toHaveLength(11);
+    expect(CARD_KINDS).toHaveLength(12);
     for (const kind of CARD_KINDS) {
       const head = byId(groupRowId(kind));
       expect(head.depth, kind).toBe(0);
@@ -145,8 +145,8 @@ describe("按 parent() 挂：同一类挂在它底下，别的类画成抬头", 
 });
 
 describe("类型筛选", () => {
-  it("小签从模板表收出来，先后照表：正文 / 大纲 / 计划 / 时间轴 / 设定 / 关系 / 资料 / 守则", () => {
-    expect(CARD_FAMILIES).toEqual(["正文", "大纲", "计划", "时间轴", "设定", "关系", "资料", "守则"]);
+  it("小签从模板表收出来，先后照表：正文 / 大纲 / 计划 / 时间轴 / 设定 / 关系 / 资料 / 守则 / 笔记", () => {
+    expect(CARD_FAMILIES).toEqual(["正文", "大纲", "计划", "时间轴", "设定", "关系", "资料", "守则", "笔记"]);
   });
 
   it("一枚都不选 = 全部；选几枚就只出那几组", () => {

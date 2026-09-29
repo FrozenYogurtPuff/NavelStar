@@ -1470,6 +1470,17 @@ export function normalizeChapterTitle(raw: string): string {
  */
 export const UNNAMED_CHAPTER = "未命名";
 
+/** 一个字都没写的笔记叫什么（N2，同 Apple Notes 的「新备忘录」）。 */
+export const UNTITLED_NOTE = "新笔记";
+
+/**
+ * 一张笔记叫什么（N2，作者 09-29：「参考 Apple Notes」）：**正文第一行非空的字**——笔记没有单独的标题，写第一行就是在起名。
+ * 空笔记叫「新笔记」。目录那一行、标签名、上下文里那一行、写入失败横条都读这一份，改一处不漏三处。
+ */
+export function noteTitle(body: string): string {
+  return body.split("\n").map((line) => line.trim()).find((line) => line !== "") ?? UNTITLED_NOTE;
+}
+
 /**
  * 一章的节拍**按它们在正文里的起点**排，最早的在前（作者 2026-09-27：「章节下的节拍显示顺序调整，永远按照正文中的顺序显示，最早的
  * 文本区域显示第一个节拍，最晚的显示最后一个」）。没有范围的（起了名还没落笔）排在最后，彼此照原来的先后（`position`）。起点相同

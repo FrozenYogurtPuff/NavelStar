@@ -197,6 +197,7 @@ const EDITABLE_FIELD: Partial<Record<CardKind, string>> = {
   timeNode: "description",
   material: "body",
   writingRule: "text",
+  note: "body",
 };
 
 const SAMPLE: Record<CardKind, CardRef> = {
@@ -211,6 +212,7 @@ const SAMPLE: Record<CardKind, CardRef> = {
   relation: { kind: "relation", id: "rel1" },
   material: { kind: "material", id: "m1" },
   writingRule: { kind: "writingRule", id: "r1" },
+  note: { kind: "note", id: "nt1" },
 };
 
 describe("只有最核心的那一格正文能改（设计 §12）：标题、类型、颜色、时间、描述……一个可编辑控件都没有", () => {
@@ -229,7 +231,9 @@ describe("只有最核心的那一格正文能改（设计 §12）：标题、�
       expect(controls).toHaveLength(1);
       expect(controls[0].closest("[data-field]")?.getAttribute("data-field")).toBe(field);
       expect(card.querySelector("[data-card-lock]")).toBeNull();
-      expect(card.querySelector("[data-card-readonly-note]")!.textContent).not.toContain("浮窗里只看");
+      // 笔记（N2）主界面没有它的页面：那句「去完整页面」整句不出；别的几类说的是「只改这一格」。
+      if (kind === "note") expect(card.querySelector("[data-card-readonly-note]")).toBeNull();
+      else expect(card.querySelector("[data-card-readonly-note]")!.textContent).not.toContain("浮窗里只看");
     });
   }
 });

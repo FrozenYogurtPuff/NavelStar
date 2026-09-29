@@ -155,6 +155,11 @@ export type TreeListProps = {
   onChoose: (id: string, event: ReactMouseEvent) => void;
   /** 中键点一行（`auxclick`）。只有侧栏给。 */
   onAuxChoose?: (id: string, event: ReactMouseEvent) => void;
+  /**
+   * 组头 / 抬头那一行右边挂的东西（浮窗侧栏：「笔记」那一组组头上那颗「＋ 新建笔记」，N2）。给了、且对这一行交回东西时，那一行外面
+   * 包一层把它摆在右边（组头本身是一整颗按钮，里面不能再套按钮）；不给、或交回 `null`，那一行和原来一个字节不变（模态选择器都不给）。
+   */
+  headerAction?: (row: PickerRow) => ReactNode;
   insert?: {
     onInsert: (target: InsertTarget, title: string) => void;
     /** Shown in the empty draft field, e.g. 「新时间点」. */
@@ -179,6 +184,7 @@ export function TreeList({
   blockedReason,
   onChoose,
   onAuxChoose,
+  headerAction,
   insert,
 }: TreeListProps) {
   const { query, setQuery, collapsed, toggle, visible, inserting, leaveInsert, draftAt, setDraftAt, draftTitle, setDraftTitle } =
@@ -379,25 +385,36 @@ export function TreeList({
           const open = !collapsed.has(row.id);
           const selected = isSelected(row.id);
           if (!row.selectable) {
+            const header = (
+              <button
+                type="button"
+                data-row-id={row.id}
+                onClick={() => row.expandable && toggle(row.id)}
+                style={{ paddingLeft: row.depth * indent + pad }}
+                className={`flex w-full items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[12px]" : "py-1.5 text-[13px]"} pr-3 text-left font-semibold text-[#8b8177] hover:bg-[#f5f1eb]`}
+              >
+                {row.expandable && (
+                  <Caret open={open} className="text-[#a79b8d]" />
+                )}
+                <span className="min-w-0 flex-1 truncate">{row.label}</span>
+                {nowMark(row)}
+                <span className="shrink-0 text-[12px] font-normal text-[#b0a498]">
+                  {row.hint}
+                </span>
+              </button>
+            );
+            const action = headerAction?.(row) ?? null;
             return (
               <Fragment key={row.id}>
                 {gap(index)}
-                <button
-                  type="button"
-                  data-row-id={row.id}
-                  onClick={() => row.expandable && toggle(row.id)}
-                  style={{ paddingLeft: row.depth * indent + pad }}
-                  className={`flex w-full items-center gap-1.5 rounded-lg ${compact ? "py-1 text-[12px]" : "py-1.5 text-[13px]"} pr-3 text-left font-semibold text-[#8b8177] hover:bg-[#f5f1eb]`}
-                >
-                  {row.expandable && (
-                    <Caret open={open} className="text-[#a79b8d]" />
-                  )}
-                  <span className="min-w-0 flex-1 truncate">{row.label}</span>
-                  {nowMark(row)}
-                  <span className="shrink-0 text-[12px] font-normal text-[#b0a498]">
-                    {row.hint}
-                  </span>
-                </button>
+                {action === null ? (
+                  header
+                ) : (
+                  <div data-row-header-with-action={row.id} className="flex min-w-0 items-center gap-0.5">
+                    {header}
+                    {action}
+                  </div>
+                )}
               </Fragment>
             );
           }
