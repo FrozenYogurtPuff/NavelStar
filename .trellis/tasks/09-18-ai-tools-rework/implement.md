@@ -2005,3 +2005,7 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   门槛 pytest 1763 / verify 4523 / e2e 106 —— GATE=PASS；fe 各刀红；CONTROL 一刀「每组之间都画线」红 4（另一刀写成了等价变异，不算）。
 - 09-30 · 作者：「1. 笔记可以被当作上下文的一部分 2. 侧边协作栏的上下文 section 中应该能显示并调整笔记选取 3. 现在浮窗显示的内容已经被算入上下文了，应该与现有的上下文合并起来……如果现在有什么内容浮窗能够显示但是上下文中不支持（比如笔记），那么尽快添加相关类型在上下文中的支持。」
   现状：F5 已把浮窗卡并进对应那一段（「浮窗」小签），但笔记塞在「参考资料」段；「＋ 添加」挑不了笔记 / 节拍 / 故事线 / 时间点。派 fe-context-kinds：先盘十二类 × 进哪段 / 能否手动挑 / 自动带否；笔记单独一段「笔记」（不自动带）；「＋ 添加」补齐四类，和 F5 同一条目 id、同一建法；合并规矩照 F5；笔记的文件夹树留给文件夹界面那一单。
+- 09-30 · `92db209`（be-note-folders 一笔 cherry-pick 到 2b8cbf1）：笔记文件夹后端——`note_folder`（id / parent_id / title，外键 CASCADE）+ `note.folder_id`（选 (b)：笔记和文件夹一格不共用；照卷 → 章的容器写法），schema 9 → 10；`/work.noteFolders` 前序、同层按名字（`note_folder_sort_key`：小写、数字段按数值、码位，合同 `contracts/note-folder-order-cases.json`）；`POST /note-folders`、`PATCH`（改名）、`PUT …/location`（查环 422）、`PUT /notes/{id}/location`（不动 updated_at）、`DELETE`（连内容；非空先打 `before-delete` 存档点「删除文件夹「X」前」，存不成不删；`POST /history` 造不出这种 source）；前端登记 `HISTORY_SOURCES` 等。
+  门槛 pytest 1798 / verify 4525 / e2e 106 —— GATE=PASS；be 19 刀全红；CONTROL 两刀（只含子文件夹当空、回包漏子文件夹笔记）各红 1；三本真书拷贝演练 9 → 10 `/work` 逐项同。
+  合并前：等 8000 空闲 2 分钟 → 三本书 `cp -Rp` 到 `NavelStar-backups/pre-schema10-2026-09-30/`（v9、integrity ok、行 431 / 79 / 321，和再拷一次逐表相同）→ 快进；8000 重载后 409（旧版本书不自动开，等作者点开）。
+  be 提的「删除文件夹前」存档点保留多久：CONTROL 定照 Apple Notes「最近删除」留 30 天（下一单做）。
