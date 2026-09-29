@@ -12,7 +12,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
 import { reloadCollabSettings, setLiveModeEnabled } from "../settings/collabStore";
 import { markClass } from "../diff";
-import { manuscriptCharacterCount } from "../manuscript";
+import { manuscriptCharacterCount, manuscriptParagraphRanges } from "../manuscript";
 import { UNVOLUMED_TITLE } from "../model";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import type { ContextEntry } from "../contextList";
@@ -1705,7 +1705,7 @@ describe("上下文清单 · 写作简报那四块", () => {
     openNextRound();
     goToChapter("青绫纸");
     const sent = await sentContextText(calls);
-    expect(sent).toContain("【光标前后的原文");
+    expect(sent).toContain("【选区邻近");
     expect(sent).toContain("【这一章的节拍进度");
     expect(sent).toContain("【此刻在场的人");
     /*
@@ -1799,7 +1799,7 @@ describe("上下文清单 · 写作简报那四块", () => {
     expect(await sentContextText(calls)).not.toContain("【前情提要】");
   });
 
-  it("「光标前后原文」**面板上找不到它**（作者 2026-09-19 撤掉了这一块）", () => {
+  it("「选区邻近」（~~光标前后原文~~，09-30 改名）**摊开的面板上找不到它**（作者 2026-09-19 撤掉了这一块）", () => {
     /*
       变异点：把面板那一层的过滤去掉——这一条当场红。
 
@@ -1813,10 +1813,12 @@ describe("上下文清单 · 写作简报那四块", () => {
     const titles = screen
       .getAllByRole("region")
       .map((node) => node.getAttribute("aria-label"));
+    // 改了名，判据跟着新名字走——还拿旧名字断，这一条就永远是绿的。
+    expect(titles).not.toContain("选区邻近");
     expect(titles).not.toContain("光标前后原文");
   });
 
-  it("「光标前后原文」**照旧送出去，内容和今天一样**", async () => {
+  it("「选区邻近」**照旧送出去，内容和今天一样**（抬头跟着改叫「选区邻近」）", async () => {
     /*
       变异点：把这一段从 `list` 里真删掉（而不是只在画的时候过滤）——这一条红。
 
@@ -1827,9 +1829,19 @@ describe("上下文清单 · 写作简报那四块", () => {
     openNextRound();
     goToChapter("青绫纸");
     const sent = await sentContextText(calls);
-    expect(sent).toContain("【光标前后的原文");
+    expect(sent).toContain("【选区邻近");
     // 内容还是那几段：光标那一段标着，前后各有几段（`PASSAGE_RADIUS`）。
     expect(sent).toContain("光标在这里");
+    /*
+      09-30：收起时屏幕上每段只显示 3 行，**实际不截**——送出去的是整段原文。拿章节原文比（不拿屏幕上的字比：数据那一层要是截短了，
+      屏幕和请求体会一起短，比不出来）。变异点：把段落截短——这一条红。
+    */
+    const c3 = work.chapters.find((chapter) => chapter.id === "c3")!;
+    const paragraphs = manuscriptParagraphRanges(c3.text)
+      .map((range) => c3.text.slice(range.from, range.to).trim())
+      .filter((one) => one !== "");
+    const block = sent.slice(sent.indexOf("【选区邻近"), sent.indexOf("\n【", sent.indexOf("【选区邻近") + 1));
+    for (const paragraph of paragraphs.slice(0, 3)) expect(block).toContain(paragraph);
   });
 
   it("把「节拍进度」那一块勾掉，它就不进请求体了", async () => {
@@ -1843,7 +1855,7 @@ describe("上下文清单 · 写作简报那四块", () => {
     // 勾的是第一拍，所以整块不会消失——断的是那一拍不在了。
     expect(sent).not.toContain("雨停（");
     // 别的两块不受牵连——勾掉一条不该把邻居一起带走。
-    expect(sent).toContain("【光标前后的原文");
+    expect(sent).toContain("【选区邻近");
     expect(sent).toContain("【此刻在场的人");
   });
 
@@ -6420,6 +6432,8 @@ describe("「上下文」卡（B9-2）", () => {
       // 表题那一段只有「{系名}（N 条）」：名字不在里面，所以两段能各有各的颜色。
       expect(label?.textContent).toMatch(/^.+（\d+ 条）$/);
 
+      // 「选区邻近」那一系画的是那几段原文，不是名字（作者 09-30），它那几块在下面那几条里问。
+      if (line.dataset.contextSummary === "passage") continue;
       const names = within(line)
         .getAllByRole("button")
         .filter((one) => (one.getAttribute("aria-label") ?? "").startsWith("在上下文里查看"));
@@ -6448,13 +6462,16 @@ describe("「上下文」卡（B9-2）", () => {
       所以逐系对数：那一行写着几条，就得有几颗名字按钮。「管理」不是名字，按 `aria-label` 认（名字那几颗
       是「在上下文里查看 X」，理由写在产品那一侧）。
     */
+    // 「选区邻近」那一系一段一块（画原文，作者 09-30），按块数；别的系按名字按钮数。
     const names = (line: HTMLElement) =>
-      within(line)
-        .getAllByRole("button")
-        .filter((one) => (one.getAttribute("aria-label") ?? "").startsWith("在上下文里查看"));
+      line.dataset.contextSummary === "passage"
+        ? [...line.querySelectorAll<HTMLElement>("[data-context-summary-item]")]
+        : within(line)
+            .getAllByRole("button")
+            .filter((one) => (one.getAttribute("aria-label") ?? "").startsWith("在上下文里查看"));
     let total = 0;
     for (const line of lines) {
-      const match = /（(\d+) 条）/.exec(line.textContent ?? "");
+      const match = /（(\d+) 条）/.exec(line.querySelector("[data-context-summary-label]")?.textContent ?? "");
       if (match === null) throw new Error(`摘要那一行没写条数：${line.textContent}`);
       expect(names(line)).toHaveLength(Number(match[1]));
       total += Number(match[1]);
@@ -6521,6 +6538,60 @@ describe("「上下文」卡（B9-2）", () => {
     const glued = [...beats.querySelectorAll<HTMLElement>("button span.whitespace-nowrap")].map((one) => one.textContent);
     expect(glued).toHaveLength(3);
     for (const one of glued) expect(one).toMatch(/^[^（]（\d+ 字）$/);
+  });
+
+  /** 第 3 章按段切开（同正文编辑器那一刀）：「选区邻近」那几段的原文以它为准。 */
+  const chapter3Paragraphs = () => {
+    const c3 = work.chapters.find((chapter) => chapter.id === "c3")!;
+    return manuscriptParagraphRanges(c3.text)
+      .map((range) => c3.text.slice(range.from, range.to).trim())
+      .filter((one) => one !== "");
+  };
+
+  it("「选区邻近」收起时画那几段的**原文**，不是「第 N 段」那种段号清单；光标那一段标出来；每段在 DOM 里是整段（作者 09-30）", () => {
+    /*
+      作者 09-30：「光标前后原文（5 条）：第 3 段、第 4 段、第 5 段（光标在这里）、第 6 段、第 7 段 / 改成选区邻近：显示选区文本，超过3行显示的
+      时候截断（实际上不截断）」。变异点：那一系照旧画 `entry.title`（段号清单）——这一条红；数据那一层把段落截短——这一条也红（比的是
+      章节原文，不是屏幕上那几个字）。
+    */
+    stubChangeList([]);
+    openWrite();
+    goToChapter("青绫纸");
+    const line = summaryLine("passage");
+    if (line === null) throw new Error("折叠态没有「选区邻近」那一行");
+    expect(line.querySelector("[data-context-summary-label]")?.textContent).toMatch(/^选区邻近（\d+ 条）$/);
+    expect(line.textContent).not.toMatch(/第 \d+ 段/);
+    const paragraphs = chapter3Paragraphs();
+    const shown = [...line.querySelectorAll<HTMLElement>("[data-passage-text]")].map((one) => one.textContent);
+    expect(shown.length).toBeGreaterThan(1);
+    // 光标在这一章开头：从第 1 段起，一段不少、一字不少。
+    expect(shown).toEqual(paragraphs.slice(0, shown.length));
+    const here = [...line.querySelectorAll<HTMLElement>("[data-passage-here]")];
+    expect(here).toHaveLength(1);
+    expect(here[0].textContent).toBe(paragraphs[0]);
+  });
+
+  it("「选区邻近」屏幕上每段最多 3 行（`line-clamp-3`）；点一下这一段展开看全、卡不摊开，再点收回", () => {
+    stubChangeList([]);
+    openWrite();
+    goToChapter("青绫纸");
+    const line = summaryLine("passage")!;
+    const first = line.querySelector<HTMLElement>("[data-context-summary-item] button")!;
+    const text = () => first.querySelector<HTMLElement>("[data-passage-text]")!;
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(first).toHaveAccessibleName("展开 第 1 段（光标在这里）");
+    expect(text().className.split(/\s+/)).toContain("line-clamp-3");
+
+    fireEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "true");
+    expect(first).toHaveAccessibleName("收起 第 1 段（光标在这里）");
+    expect(text().className).not.toMatch(/line-clamp/);
+    // 点的是这一段，不是「在上下文里查看」：卡照旧收着（摊开的面板上本来就不画这一块）。
+    expect(toggle()).toHaveAttribute("aria-expanded", "false");
+
+    fireEvent.click(first);
+    expect(first).toHaveAttribute("aria-expanded", "false");
+    expect(text().className.split(/\s+/)).toContain("line-clamp-3");
   });
 
   it("点折叠态里的条目：摊开，并且滚到那一条（滚的只有卡自己那一格，对话那一片不动）", () => {

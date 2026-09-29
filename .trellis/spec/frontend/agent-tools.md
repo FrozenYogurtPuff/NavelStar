@@ -37,7 +37,7 @@
 - 草稿检查报的第几段（`draftIssues.ts`）；
 - 按段号改正文的落点（`changeList.ts` 的 `landParagraphs`）；
 - 关联正文的「结尾几段」（`contextList.ts` 的 `tailOf`）；
-- 写作简报的「光标前后原文」（`writingBrief.ts`）。
+- 写作简报的「选区邻近」（~~光标前后原文~~，2026-09-30 改名；`writingBrief.ts`）。
 
 `manuscript.ts` 里另有一个 `paragraphIndexAt`（**空行**分段），那是报「光标落在第几段」
 给上下文清单用的。拿它数草稿检查的话，一段续写在编辑器里是五段、卡上却说「第 1 段」

@@ -12,7 +12,7 @@ import type { Beat, Chapter, Concept, Work } from "./types";
  *
  * | 块 | 给什么 | 默认 |
  * |---|---|---|
- * | 光标前后原文 | 光标那一段，前后各几段（**按段，不按整章**） | 勾 |
+ * | 选区邻近（~~光标前后原文~~，09-30 改名） | 光标那一段，前后各几段（**按段，不按整章**） | 勾 |
  * | 节拍进度 | 这一章每个节拍写没写、写了多少字 | 勾 |
  * | 此刻在场与称谓 | 此刻站得住的人物卡 + 他们互相怎么称呼 | 勾 |
  * | ~~前情提要~~ | ~~前面几章的摘要~~——2026-09-23 面板上撤了，照旧送（`includeRecap` 恒为 `true`） | — |
@@ -67,7 +67,8 @@ export const BRIEF_ORDER: { id: BriefSectionId; after: string }[] = [
 export type BriefSectionId = "passage" | "beats" | "cast";
 
 const TITLES: Record<BriefSectionId, string> = {
-  passage: "光标前后原文",
+  // ~~「光标前后原文」~~：作者 09-30「改成选区邻近」。
+  passage: "选区邻近",
   beats: "节拍进度",
   cast: "此刻在场与称谓",
 };
@@ -121,6 +122,8 @@ function entryOf(
     reason: string;
     text: string;
     included?: boolean;
+    /** 光标 / 选区落在这一段（只有「选区邻近」给）。 */
+    here?: boolean;
   },
 ): ContextEntry {
   return {
@@ -134,12 +137,12 @@ function entryOf(
     pinned: false,
     note: "",
     reason: parts.reason,
-    detail: { kind: "brief", briefId: id, text: parts.text },
+    detail: { kind: "brief", briefId: id, text: parts.text, ...(parts.here === true ? { here: true } : {}) },
   };
 }
 
 /**
- * ①光标前后原文——**按段给，不是整章**（P5 原话）。
+ * ①选区邻近（~~光标前后原文~~，作者 09-30 改名）——**按段给，不是整章**（P5 原话）。
  *
  * 一条一段，各自勾得掉：作者要是只想给前一段，勾掉别的就行。整段整段地给，而不是按
  * 字数截断——截在半句话上，模型读到的是一句没头没尾的话，那比不给更坏。
@@ -185,6 +188,7 @@ function passageSection(
         reason: mine ? "光标就在这一段" : "光标前后",
         text,
         included: fits && DEFAULT_ON.passage,
+        here: mine,
       }),
     );
   }

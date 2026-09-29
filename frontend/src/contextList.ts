@@ -83,8 +83,8 @@ export type ContextSectionId =
 export const contextSections: { id: ContextSectionId; title: string }[] = [
   { id: "rule", title: "写作守则" },
   { id: "selection", title: "当前选区" },
-  // 光标前后那几段紧挨着「当前选区」：两段说的是同一件事的两个粗细。
-  { id: "passage", title: "光标前后原文" },
+  // 光标前后那几段紧挨着「当前选区」：两段说的是同一件事的两个粗细。~~「光标前后原文」~~——作者 09-30 改叫「选区邻近」。
+  { id: "passage", title: "选区邻近" },
   { id: "plan", title: "计划" },
   // 节拍进度挨着「计划」：都在回答「这里该发生什么、写到哪儿了」。
   { id: "beats", title: "节拍进度" },
@@ -159,7 +159,16 @@ export type EntryDetail =
    * 一模一样——分支越多，「哪一块印错了」越难看出来。各块自己的形状（节拍一行一拍、
    * 称谓一行一条）在 `writingBrief.ts` 里就拼好了。
    */
-  | { kind: "brief"; briefId: "passage" | "beats" | "cast"; text: string }
+  | {
+      kind: "brief";
+      briefId: "passage" | "beats" | "cast";
+      text: string;
+      /**
+       * 光标 / 选区就落在这一段（只有「选区邻近」那一块给，别的块不给）。收起态画那几段原文时，这一段左边一道线（作者 09-30）；
+       * 送出去照旧靠标题里那句「（光标在这里）」说。
+       */
+      here?: boolean;
+    }
   /*
     浮窗里开着的卡才会带进来的四种（F5，设计 `docs/float-cards-design.md` §7、§12）：手动「＋ 添加」那几支里没有它们。
     每一支都带那张卡自己的 id（工具认 id，同上面几支），装的是那张卡「最核心的正文」的**全文**——作者 09-29：「发给AI的是正文」。
@@ -1265,7 +1274,8 @@ const sendHeading: Record<ContextSectionId, string> = {
     **2026-09-19 作者把文风样例整块取消了**（「文风样例 取消掉吧」）——连同它的抬头一起。
     `find_style_examples` 那个工具**没有动**：那是 AI 自己要用时调的，T7 的表里专门留着它。
   */
-  passage: "【光标前后的原文 —— 按段给，接着往下写时要接得上】",
+  // ~~「【光标前后的原文 —— …】」~~：作者 09-30 把面板上这一块改叫「选区邻近」，送出去用同一个叫法（抬头后半句照旧是给模型的用法）。
+  passage: "【选区邻近 —— 光标 / 选区所在那一段和前后几段的原文，按段给，接着往下写时要接得上】",
   beats: "【这一章的节拍进度 —— 写没写、写了多少】",
   // 名单与称谓在这里，各人的描述在【设定与关系】那一段（按此刻那一版发）——分开是为了
   // 不架空作者的取舍，理由写在 `writingBrief.ts` 的 `castSection` 上。

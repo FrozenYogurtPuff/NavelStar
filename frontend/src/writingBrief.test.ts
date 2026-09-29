@@ -37,7 +37,7 @@ function sent(section: ContextSection): string {
 
 const chapter3 = sample.chapters.find((item) => item.id === "c3")!;
 
-describe("写作简报 · 光标前后原文", () => {
+describe("写作简报 · 选区邻近（~~光标前后原文~~，作者 09-30 改名）", () => {
   it("按段给，一条一段，光标那一段标出来", () => {
     const caret = chapter3.text.indexOf("信是用旧年的青绫纸封的");
     expect(caret).toBeGreaterThan(0);
@@ -49,6 +49,13 @@ describe("写作简报 · 光标前后原文", () => {
     expect(mine?.detail.kind === "brief" && mine.detail.text.startsWith("信是用旧年的青绫纸封的")).toBe(
       true,
     );
+    // 光标那一段带着 `here`（收起态里那一段左边一道线），别的段不带。
+    expect(passage.entries.map((entry) => entry.detail.kind === "brief" && entry.detail.here === true)).toEqual([
+      false,
+      true,
+      false,
+      false,
+    ]);
     // 前后各两段：这里前面只有一段，所以是 1 + 1 + 2 = 4 段。
     expect(passage.entries.map((entry) => entry.title)).toEqual([
       "第 1 段",
@@ -85,7 +92,7 @@ describe("写作简报 · 光标前后原文", () => {
       entries: passage.entries.map((entry) => ({ ...entry, included: false })),
     };
     expect(sent(off)).toBe("");
-    expect(sent(passage)).toContain("【光标前后的原文");
+    expect(sent(passage)).toContain("【选区邻近");
   });
 });
 

@@ -3941,7 +3941,11 @@ function NextRoundCard({
               )}
               {/* 冒号跟着表题深，不跟着名字浅：它是表题那一段的收尾。「管理」那一行的冒号在按钮之后，颜色同此。 */}
               <span className="font-medium text-[#5b5047]">：</span>
-              {summary.entries.map((entry, index) => (
+              {summary.id === "passage" ? (
+                // 「选区邻近」画那几段的原文，不是「第 3 段、第 4 段……」（作者 09-30）。
+                <PassageParagraphs entries={summary.entries} />
+              ) : (
+              summary.entries.map((entry, index) => (
                 <span
                   key={entry.id}
                   data-context-summary-item=""
@@ -3982,7 +3986,8 @@ function NextRoundCard({
                     </span>
                   )}
                 </span>
-              ))}
+              ))
+              )}
             </p>
             );
           })}
@@ -4033,6 +4038,56 @@ function SummaryName({ title }: { title: string }) {
         {last}
         {match[2]}
       </span>
+    </>
+  );
+}
+
+/**
+ * 「选区邻近」那一系在收起态里画的是**那几段的原文**（作者 09-30：「光标前后原文（5 条）：第 3 段、第 4 段、第 5 段（光标在这里）、
+ * 第 6 段、第 7 段 / 改成选区邻近：显示选区文本，超过3行显示的时候截断（实际上不截断）」）——~~段号清单~~。
+ *
+ * - 一段一块，表题那一行在上面（同节拍进度那种列表型）；光标 / 选区落在的那一段左边一道线（`here`）。
+ * - **屏幕上**每段最多 3 行（`line-clamp-3`，行尾「…」）；**实际不截**：DOM 里是整段，发出去的字（`renderContextList`）也是整段。
+ * - 点那一段展开看全，再点收回（按钮，`aria-expanded`）。~~点它摊开整张卡、滚到那一条~~——摊开的面板上本来就不画这一块（作者
+ *   09-19），滚过去什么都没有。
+ * - 和上一轮比有没有变不打圆点：光标一挪、字一改，这几段就换，圆点会一直亮着，等于没说。
+ */
+function PassageParagraphs({ entries }: { entries: ContextEntry[] }) {
+  const [unfolded, setUnfolded] = useState<ReadonlySet<string>>(() => new Set());
+  const toggle = (id: string) =>
+    setUnfolded((held) => {
+      const next = new Set(held);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  return (
+    <>
+      {entries.map((entry) => {
+        if (entry.detail.kind !== "brief") return null;
+        const open = unfolded.has(entry.id);
+        const here = entry.detail.here === true;
+        return (
+          <span
+            key={entry.id}
+            data-context-summary-item=""
+            data-passage-here={here ? "" : undefined}
+            className={`mt-0.5 block border-l-2 pl-1.5 ${here ? "border-[#c69745]" : "border-transparent"}`}
+          >
+            <button
+              type="button"
+              aria-expanded={open}
+              aria-label={`${open ? "收起" : "展开"} ${entry.title}`}
+              onClick={() => toggle(entry.id)}
+              className="block w-full text-left text-[#7a6a57] transition hover:text-[#5b5047]"
+            >
+              <span data-passage-text="" className={open ? "block" : "line-clamp-3"}>
+                {entry.detail.text}
+              </span>
+            </button>
+          </span>
+        );
+      })}
     </>
   );
 }
@@ -4410,7 +4465,7 @@ function ContextPanel({ list }: { list: ContextList }) {
         那是另一件事。写在这里是因为它影响一条今天刚定的口径——「前情提要」默认勾上，而作者
         在发第一句话之前既看不到也改不了这个默认。
 
-        **「光标前后原文」不画在面板上，但照旧送出去**（作者 2026-09-19：「这部分直接去掉吧，
+        **「选区邻近」（~~「光标前后原文」~~，09-30 改名）不画在摊开的面板上，但照旧送出去**（作者 2026-09-19：「这部分直接去掉吧，
         不用显示在界面上，实际你自己带在上下文里就行了」）。
 
         所以过滤只发生在**画**这一层：`list` 里那一段一个字没动，`renderContextList` 照旧
