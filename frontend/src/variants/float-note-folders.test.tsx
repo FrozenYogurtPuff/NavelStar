@@ -252,6 +252,23 @@ describe("目录：文件夹是一种行，默认折着；同一层文件夹在�
     expect(noteGroup(frame)).toEqual([groupRowId("note"), folderRow("fa"), folderRow("fc"), "note:nt1", "note:nt2"]);
   });
 
+  it("后来才有的文件夹也默认折着：新建一个「甲」，把一张没开着的笔记拖进去——「甲」折着，那张要摊开才看得见", () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "新建", "新建文件夹");
+    const box = within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" });
+    fireEvent.change(box, { target: { value: "甲" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    const made = session().planWork.noteFolders.find((one) => one.title === "甲")!;
+    drag(mustRow(frame, "note:nt2"), [mustRow(frame, folderRow(made.id))]);
+    expect(folderOf("nt2")).toBe(made.id);
+    expect(isOpen(frame, folderRow(made.id))).toBe(false);
+    expect(noteGroup(frame)).not.toContain("note:nt2");
+    fireEvent.click(mustRow(frame, folderRow(made.id)));
+    expect(noteGroup(frame)).toContain("note:nt2");
+  });
+
   it("当前开着的那张笔记在「人物 › 配角」里：搜到它、点开、清掉搜索词——那两层自己摊开了", () => {
     stubNotesServer(folderBook);
     mount();
