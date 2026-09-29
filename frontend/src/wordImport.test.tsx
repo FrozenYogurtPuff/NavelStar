@@ -192,6 +192,8 @@ describe("判据一 · Word 先读成字，再走 TXT 那一条", () => {
     expect(await within(panel).findByText("第一章 起夜")).toBeInTheDocument();
     expect(order).toEqual(["extract", "preview"]);
     expect(previews[0].text).toBe(EXTRACTED);
+    // 文件名是作者选的那一个，不是后端回显的（桩回的是「稿子.docx」）：屏幕上那行灰字、没认出标题时的章名都从这一格来。
+    expect(previews[0].filename).toBe("改过名.txt");
   });
 
   it("读的那几秒里有「正在读取」，读完就收", async () => {
