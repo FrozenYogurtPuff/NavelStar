@@ -403,7 +403,7 @@ function TopBar() {
 
   /**
    * 还原回执那句话。**初值仍然从 `sessionStorage` 里读**——那是兜底重载（见下面
-   * `afterRestore` 的失败分支）之后作者看到它的唯一来源。
+   * `afterWorkReplaced` 读不回来那一支）之后作者看到它的唯一来源。
    *
    * **读是纯的、清在 effect 里**：应用跑在 `StrictMode` 下，初始挂载时组件函数与
    * effect 都会跑两次，拆开之后跑几次都是同一个结果（见 `restoreNotice.ts`）。
