@@ -1,0 +1,88 @@
+# 解压即用版：在 GitHub 的云电脑上拼包 → 冒烟 → 上传 zip（保留 30 天）。
+# 一键出包：gh workflow run portable.yml --ref <分支>，然后 gh run download；或者推一个 v* 标签。
+# 本机怎么拼、什么时候要 --relock，见 README「出试用包」。
+name: portable
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    branches: [be-portable-ci]
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: windows-x64
+            os: windows-latest
+          - target: macos-arm64
+            os: macos-14
+          # macos-13 在 2025-12 下线了；Intel 的 Mac 现在只剩 macos-15-intel 这个标签。
+          - target: macos-x64
+            os: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: 装 uv
+        run: python -m pip install uv==0.11.21
+      - name: 拼包
+        id: build
+        run: python packaging/build.py --target ${{ matrix.target }}
+      - name: 冒烟
+        run: python packaging/smoke.py "${{ steps.build.outputs.zip }}" --logs-out smoke-logs
+      - name: 上传 zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: NavelStar-${{ matrix.target }}
+          path: ${{ steps.build.outputs.zip }}
+          retention-days: 30
+          compression-level: 0
+          if-no-files-found: error
+      - name: 上传冒烟日志和 data/logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs-${{ matrix.target }}
+          path: smoke-logs/
+          retention-days: 30
+          if-no-files-found: ignore
+
+  # 后端全套测试在 Windows 上跑一遍。和上面互不等待：这里红了不挡 zip 上传。
+  # 不开 UTF-8 模式：作者的 Windows 默认就不是 UTF-8，产品代码得自己写明编码。
+  pytest-windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+      - name: 装依赖
+        run: python -m pip install -r backend/requirements.txt pytest-timeout
+      - name: pytest
+        run: python -m pytest backend/tests -p no:cacheprovider -rfE --timeout=300 --junitxml=pytest-windows.xml
+      - name: 上传测试结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-windows
+          path: pytest-windows.xml
+          retention-days: 30
+          if-no-files-found: ignore

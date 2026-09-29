@@ -44,6 +44,32 @@ cd frontend && npm run verify   # = api:check && typecheck && test:run && build
 `api:check` 会在 `frontend/src/api/schema.ts` 与后端的 OpenAPI 不一致时失败。
 **后端改了路由就要 `npm run api:generate`**，否则下一个人一开工就撞红墙。
 
+## 出试用包
+
+给没有部署经验的人用的「解压即用」版：Windows（x64）、Mac（Apple 芯片 / Intel）各一个 zip，
+解压后双击 `NavelStar.bat` / `NavelStar.command`，书和设置都在解压出来的文件夹里的 `data/`。
+
+**一键出包（GitHub 的云电脑拼，三个平台各自冒烟过才上传，保留 30 天）**：
+
+```bash
+gh workflow run portable.yml --ref <分支>     # 手动触发；推 v* 标签也会自动跑
+gh run watch                                   # 等它跑完
+gh run download <run id> -p 'NavelStar-*'      # 三个 zip 下到当前目录
+```
+
+**本机拼**（要 `uv` 和 `npm`；三个目标在哪台机器上都能拼，依赖一律装目标平台现成的 wheel）：
+
+```bash
+python packaging/build.py --target windows-x64              # 或 macos-arm64 / macos-x64 / all
+python packaging/smoke.py dist/NavelStar-<目标>-<版本>.zip   # 只能冒烟本机这个平台的包
+```
+
+产物在 `dist/`，中间文件在 `build/`（都不进库）。版本号是「提交日期 - 短 sha」。
+
+**什么时候要 `--relock`**：改了 `backend/requirements-runtime.txt`（加包、换版本）之后，跑一次
+`python packaging/build.py --relock`，把 `packaging/locks/` 下三份锁文件一起提交。锁文件和清单对不上时，
+拼包会直接停下并提示这一句。换自带 Python 的版本（`packaging/build.py` 头上的 `TARGETS`）也要重算。
+
 ---
 
 ## 仓库长什么样
