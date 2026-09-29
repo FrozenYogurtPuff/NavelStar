@@ -1974,3 +1974,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-29 · `8807407`（be-small-fixes 五笔 cherry-pick 到 3f648c0）：设定卡标题 / 类型挡 live 锁；时间轴点关系卡落到那张卡（设定卡同一个洞一起补）；⌘K / Esc 接键（`platform.ts` 判苹果，Windows / Linux 印 Ctrl+K）；章纲命中落章纲（`openOutlineAt`）。
   门槛 pytest 1742 / verify 4393 / e2e 95 —— GATE=PASS；be 各刀红（「不设 relationId」第一版没咬住，补测后红）；CONTROL 两刀：章纲进正文红 2；「平台判断不先问 userAgentData」vitest 绿、只有 e2e 管平台——真浏览器里新旧接口给的答案一致，按近似等价收下，不补。
 - 派 fe F2（侧栏 + 在主界面打开 + 卡上字能选）、be N1（笔记后端，schema 8 → 9）。
+- 09-29 · `b2e8d80`（be-notes-backend 六笔 cherry-pick 到 a54257d）：笔记后端照 material——`note` 表（id、body、created_at、updated_at，无 title / position），schema 8 → 9 只加这张表；`/work.notes` 按 updated_at 倒序（同一段字再存不挪位置、微秒一定写出来）；POST / PATCH / DELETE（照参考资料直接删行——参考资料本来就不走墓碑）；写入照常建存档点；导出导入、还原存档点跟着走（含「升级后还原 v8 存档点 → 再迁一次、笔记没有」）。前端只登记类型 / 合同，调用函数和界面留给 N2。
+  门槛 pytest 1760 / verify 4393 / e2e 95 —— GATE=PASS；be 9 刀全红（第一版 v8 书是从 v9 降回去的，「顺手加一列」打不出来，改成只用迁移 1–8 真建）；CONTROL 一刀「改正文不更新 updated_at」红 2；拿三本真书的拷贝：旧代码读 v8 拷贝 vs 新代码迁完读，`/work` 逐项相同（只多空的 notes），8 → 9、integrity ok。
+  合并前：等 8000 空闲 2 分钟 → 三本书整本 `cp -Rp` 到 `NavelStar-backups/pre-schema9-2026-09-29/`（v8、integrity ok、行数 427 / 78 / 320，和再拷一次逐表相同）→ 快进。8000 重载后 `/work` 409「还没有选择作品」：`startup_package` 设计如此——旧版本的书不自动开，留给作者自己点开（那一下就是迁移），已告诉作者。
