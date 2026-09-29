@@ -9,18 +9,21 @@ ROOT = Path(__file__).resolve().parents[2]
 WINDOWS = ROOT / "packaging" / "windows"
 
 
-def test_the_bat_is_ascii_crlf_and_starts_the_launcher_without_a_console() -> None:
+def test_the_bat_is_ascii_crlf_and_runs_the_launcher_in_its_own_console() -> None:
+    # 作者改口（09-29）：小黑窗口常驻、关掉它就退出——前台跑 python.exe（~~pythonw + start 不留窗口~~）。
     raw = (WINDOWS / "NavelStar.bat").read_bytes()
     raw.decode("ascii")
     assert b"\n" not in raw.replace(b"\r\n", b"")
-    assert b'start "" "%~dp0runtime\\python\\pythonw.exe" -m backend.launcher --home "%~dp0."\r\n' in raw
+    assert b"title NavelStar\r\n" in raw
+    assert b'\r\n"%~dp0runtime\\python\\python.exe" -m backend.launcher --home "%~dp0."\r\n' in raw
+    assert b"pythonw" not in raw and b'start ""' not in raw
 
 
 def test_the_guide_is_utf8_with_bom_and_says_the_essentials() -> None:
     raw = (WINDOWS / "使用说明.txt").read_bytes()
     assert raw.startswith(b"\xef\xbb\xbf")
     text = raw[3:].decode("utf-8")
-    for essential in ("解压", "NavelStar.bat", "更多信息", "仍要运行", "data", "密钥", "logs"):
+    for essential in ("解压", "NavelStar.bat", "更多信息", "仍要运行", "小黑窗口", "关掉它，程序就退出了", "data", "密钥", "logs"):
         assert essential in text, essential
 
 

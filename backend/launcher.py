@@ -1,14 +1,21 @@
-"""Windows 解压即用版的启动器：起服务、开一个独立窗口，关窗口就退出（作者 09-29）。
+"""解压即用版的启动器（Windows / Mac 同一份）：起服务、用默认浏览器打开页面，然后一直常驻，
+直到作者自己关掉启动器那个窗口（作者 09-29：「启动后自动打开浏览器页面，之后不需要判断关闭自动退出，
+一直常驻就行，直到用户自己手动关闭」）。
 
-    runtime\\python\\pythonw.exe -m backend.launcher --home <运行文件夹>
+    Windows：runtime\\python\\python.exe -m backend.launcher --home <运行文件夹>
+    Mac：    runtime/python/bin/python3 -m backend.launcher --home <运行文件夹>
 
-书、设置（含 AI 密钥）、窗口配置、日志、临时文件都在 ``<运行文件夹>/data`` 下，不写用户目录。
+书、设置（含 AI 密钥）、日志、临时文件都在 ``<运行文件夹>/data`` 下，不写用户目录。
 
 - 端口：绑 127.0.0.1:0 让系统给一个空闲的，同一个套接字直接交给 uvicorn（没有「挑完端口又被人占了」的空档）。
-- 窗口：先找 Edge，再找 Chrome，用 ``--app`` 开独立窗口、窗口配置放 ``data/.window``；等这个浏览器进程退出 =
-  作者关了窗口 → 停服务 → 启动器退出。两个都没有就用默认浏览器打开，``IDLE_SECONDS`` 没有请求就自己退出。
-- 单实例：``data/.running.json`` 记 pid 和端口；再双击时那个还活着、也答话，就只再开一个窗口。
-- ``--no-window``：只起服务（给自动打包的冒烟测试用），收到终止信号退出。
+- 浏览器：服务答话之后用默认浏览器开一个普通标签页，之后不管浏览器。
+- 退出：关掉启动器的窗口、Ctrl+C、或收到终止信号；退出时删 ``data/.running.json``。
+- 单实例：``data/.running.json`` 记 pid 和端口；再双击时那个还活着、也答话，就只在浏览器里再开一次页面。
+- ``--no-browser``：不开浏览器（给自动打包的冒烟测试用），其余一样。
+
+~~上一版（同一天）：找 Edge / Chrome 用 ``--app`` 开独立窗口、等窗口进程退出就停服务；窗口进程一开就退当成
+交接、改按空闲超时等；两个浏览器都没有就用默认浏览器 + 2 小时没请求自己退出。~~ 作者随即改口：开普通页面、
+常驻、手动关。所以不再看浏览器、不看窗口、不做空闲退出——浏览器页面关了，程序还在，重新打开地址就行。
 """
 from __future__ import annotations
 
@@ -20,7 +27,6 @@ import os
 import shutil
 import signal
 import socket
-import subprocess
 import sys
 import tempfile
 import threading
@@ -28,7 +34,6 @@ import time
 import urllib.error
 import urllib.request
 import webbrowser
-from collections.abc import Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -36,18 +41,10 @@ from typing import Any
 LOG = logging.getLogger("navelstar.launcher")
 
 RUNNING_FILE = ".running.json"
-WINDOW_PROFILE = ".window"
 READY_TIMEOUT = 60.0
-# 用默认浏览器开的时候看不见窗口什么时候关。前端开着时不定时发请求（协作栏是事件驱动刷新），
-# 所以这个时长要比「作者只是在读」长得多。
-IDLE_SECONDS = 2 * 60 * 60
-# 独立窗口的进程这么快就退出，当它是把窗口交给了已经在跑的浏览器（同一个窗口配置），窗口其实还开着。
-HANDOFF_SECONDS = 5.0
-
-EDGE = ("msedge.exe", ("Microsoft", "Edge", "Application", "msedge.exe"))
-CHROME = ("chrome.exe", ("Google", "Chrome", "Application", "chrome.exe"))
 
 stop_requested = threading.Event()
+stopped = threading.Event()
 
 
 class LaunchError(RuntimeError):
@@ -75,12 +72,15 @@ def prepare_environment(home: Path) -> Path:
     return tmp
 
 
+def log_path(home: Path) -> Path:
+    return data_dir(home) / "logs" / "navelstar.log"
+
+
 def start_logging(home: Path) -> logging.Handler:
-    logs = data_dir(home) / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    handler = logging.handlers.RotatingFileHandler(
-        logs / "navelstar.log", maxBytes=1_000_000, backupCount=3, encoding="utf-8",
-    )
+    """服务的日志（含访问日志）只进 data/logs，不在窗口里刷屏。"""
+    path = log_path(home)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handler = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=3, encoding="utf-8")
     handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
     root = logging.getLogger()
     root.addHandler(handler)
@@ -92,6 +92,44 @@ def start_logging(home: Path) -> logging.Handler:
 def stop_logging(handler: logging.Handler) -> None:
     logging.getLogger().removeHandler(handler)
     handler.close()
+
+
+# --------------------------------------------------------------------------- 窗口里给作者看的字
+
+
+def prepare_console() -> None:
+    """窗口里要能显示中文：输出一律 UTF-8；Windows 控制台的代码页也切到 UTF-8。"""
+    if sys.platform == "win32":
+        import ctypes
+
+        ctypes.windll.kernel32.SetConsoleOutputCP(65001)
+        ctypes.windll.kernel32.SetConsoleCP(65001)
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            reconfigure(encoding="utf-8", errors="replace")
+
+
+def say(line: str = "") -> None:
+    if sys.stdout is not None:
+        print(line, flush=True)
+
+
+def pause() -> None:
+    """启动失败时别让窗口一闪就没：等作者按回车。不是交互窗口（冒烟测试）就不等。"""
+    if sys.stdin is None or not sys.stdin.isatty():
+        return
+    try:
+        input("按回车键关闭这个窗口……")
+    except EOFError:
+        pass
+
+
+def banner(url: str, home: Path) -> None:
+    say("NavelStar 正在运行")
+    say(f"页面地址：{url}（浏览器页面关了，重新打开这个地址就行）")
+    say(f"书和设置在：{data_dir(home)}")
+    say("要退出，关掉这个窗口")
 
 
 # --------------------------------------------------------------------------- 单实例
@@ -179,19 +217,6 @@ def bind_free_port() -> socket.socket:
     return sock
 
 
-class ActivityClock:
-    """记最后一次请求的时刻：用默认浏览器开时，靠它判断「没人用了」。"""
-
-    def __init__(self, app: Any) -> None:
-        self.app = app
-        self.last = time.monotonic()
-
-    async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
-        if scope["type"] == "http":
-            self.last = time.monotonic()
-        await self.app(scope, receive, send)
-
-
 class Service:
     """进程内的 uvicorn（不带 reload），跑在后台线程里。"""
 
@@ -233,142 +258,98 @@ def wait_ready(url: str, service: Service, timeout: float = READY_TIMEOUT) -> No
     raise LaunchError(f"{int(timeout)} 秒内服务没有答话")
 
 
-# --------------------------------------------------------------------------- 窗口
-
-
-def _registry_app_path(exe: str) -> Path | None:
-    """注册表 App Paths 里登记的那一份（只在 Windows 上有）。"""
-    if sys.platform != "win32":
-        return None
-    import winreg
-
-    for hive in (winreg.HKEY_LOCAL_MACHINE, winreg.HKEY_CURRENT_USER):
-        try:
-            with winreg.OpenKey(hive, rf"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}") as key:
-                value, _ = winreg.QueryValueEx(key, "")
-        except OSError:
-            continue
-        if isinstance(value, str) and value:
-            return Path(value.strip('"'))
-    return None
-
-
-def browser_candidates(env: Mapping[str, str] | None = None) -> list[Path]:
-    """Edge 在前、Chrome 在后。"""
-    env = os.environ if env is None else env
-    found: list[Path] = []
-    for (exe, parts), bases in (
-        (EDGE, ("ProgramFiles(x86)", "ProgramFiles")),
-        (CHROME, ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")),
-    ):
-        found += [Path(env[base], *parts) for base in bases if env.get(base)]
-        registered = _registry_app_path(exe)
-        if registered is not None:
-            found.append(registered)
-    return found
-
-
-def find_app_browser(env: Mapping[str, str] | None = None) -> Path | None:
-    return next((path for path in browser_candidates(env) if path.is_file()), None)
-
-
-def open_app_window(browser: Path, url: str, profile: Path) -> subprocess.Popen[bytes]:
-    return subprocess.Popen([
-        str(browser), f"--app={url}", f"--user-data-dir={profile}",
-        "--no-first-run", "--no-default-browser-check",
-    ])
-
-
-def open_default_browser(url: str) -> None:
+def open_browser(url: str) -> None:
     webbrowser.open(url)
 
 
-def show(url: str, home: Path, *, wait: bool, clock: ActivityClock | None = None) -> None:
-    """开窗口。wait=True 时一直等到作者用完：独立窗口等进程退出；默认浏览器等到没人用。"""
-    browser = find_app_browser()
-    if browser is not None:
-        LOG.info("opening an app window with %s", browser)
-        window = open_app_window(browser, url, data_dir(home) / WINDOW_PROFILE)
-        if wait:
-            opened_at = time.monotonic()
-            window.wait()
-            if time.monotonic() - opened_at < HANDOFF_SECONDS:
-                LOG.info("the window process exited at once (handed off to a running browser); waiting until idle")
-                wait_until_idle(clock)
-            else:
-                LOG.info("the window closed (exit code %s)", window.returncode)
+# --------------------------------------------------------------------------- 退出
+
+
+def install_stop_handlers() -> None:
+    """关窗口 / Ctrl+C / 终止信号 → 收尾退出。只有主线程能装（测试在别的线程里跑，直接 set ``stop_requested``）。"""
+    if threading.current_thread() is not threading.main_thread():
         return
-    LOG.info("no Edge or Chrome found; opening the default browser")
-    open_default_browser(url)
-    if wait:
-        wait_until_idle(clock)
+    # SIGHUP：Mac 上关掉「终端」窗口；SIGBREAK：Windows 上 Ctrl+Break。
+    for name in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), lambda *_: stop_requested.set())
+    if sys.platform == "win32":
+        _install_console_close_handler()
 
 
-def wait_until_idle(clock: ActivityClock | None) -> None:
-    while not stop_requested.wait(1.0):
-        if clock is not None and time.monotonic() - clock.last > IDLE_SECONDS:
-            LOG.info("no request for %s seconds; shutting down", IDLE_SECONDS)
-            return
+def _install_console_close_handler() -> None:
+    """Windows 上关控制台窗口不是信号，是 CTRL_CLOSE_EVENT：接住它，收完尾（删 .running.json）再让系统关。"""
+    if sys.platform != "win32":
+        return
+    import ctypes
+
+    handler_type = ctypes.WINFUNCTYPE(ctypes.c_int, ctypes.c_uint)
+
+    def on_console_event(event: int) -> int:
+        if event in (2, 5, 6):  # CTRL_CLOSE_EVENT / CTRL_LOGOFF_EVENT / CTRL_SHUTDOWN_EVENT
+            stop_requested.set()
+            stopped.wait(4.0)  # 系统大约给 5 秒
+            return 1
+        return 0
+
+    callback = handler_type(on_console_event)
+    _CONSOLE_HANDLERS.append(callback)  # 回调对象要一直活着
+    ctypes.windll.kernel32.SetConsoleCtrlHandler(callback, True)
 
 
-def wait_for_stop() -> None:
-    """--no-window：等终止信号（测试里直接 set ``stop_requested``）。"""
-    if threading.current_thread() is threading.main_thread():
-        for name in ("SIGINT", "SIGTERM", "SIGBREAK"):
-            if hasattr(signal, name):
-                signal.signal(getattr(signal, name), lambda *_: stop_requested.set())
+_CONSOLE_HANDLERS: list[Any] = []
+
+
+def wait_until_stopped() -> None:
     while not stop_requested.wait(0.5):
         pass
-
-
-def alert(message: str) -> None:
-    """启动失败时告诉作者。embeddable Python 没有 tkinter，用 Windows 自带的消息框。"""
-    if sys.platform == "win32":
-        import ctypes
-
-        ctypes.windll.user32.MessageBoxW(None, message, "NavelStar", 0x10)
-    elif sys.stderr is not None:
-        print(message, file=sys.stderr)
 
 
 # --------------------------------------------------------------------------- 主流程
 
 
-def run(home: Path, *, no_window: bool = False, web_dir: Path | None = None) -> int:
+def run(home: Path, *, open_page: bool = True, web_dir: Path | None = None) -> int:
     home = home.resolve()
     data_dir(home).mkdir(parents=True, exist_ok=True)
     handler = start_logging(home)
     stop_requested.clear()
+    stopped.clear()
     try:
         existing = live_instance(home)
         if existing is not None:
-            # 已经开着一个：不起第二个服务、不动它的临时目录，只再开一个窗口。
+            # 已经开着一个：不起第二个服务、不动它的临时目录，只在浏览器里再开一次页面。
             LOG.info("already running at %s (pid=%s)", existing["url"], existing["pid"])
-            if not no_window:
-                show(str(existing["url"]), home, wait=False)
+            say(f"NavelStar 已经在运行，页面地址：{existing['url']}")
+            if open_page:
+                open_browser(str(existing["url"]))
             return 0
         prepare_environment(home)
         from .app import create_app
 
         chosen_web = web_dir if web_dir is not None else home / "app" / "web"
-        clock = ActivityClock(create_app(web_dir=chosen_web if chosen_web.is_dir() else None))
-        service, port, url = start_service(clock)
+        app = create_app(web_dir=chosen_web if chosen_web.is_dir() else None)
+        install_stop_handlers()
+        service, port, url = start_service(app)
         try:
             wait_ready(url, service)
             write_running(home, port, url)
             LOG.info("serving %s for %s", url, home)
-            if no_window:
-                wait_for_stop()
-            else:
-                show(url, home, wait=True, clock=clock)
+            banner(url, home)
+            if open_page:
+                open_browser(url)
+            wait_until_stopped()
+            say("正在退出……")
         finally:
             service.stop()
             remove_running(home)
             LOG.info("stopped")
+            stopped.set()
         return 0
     except Exception as exc:
         LOG.exception("launch failed")
-        alert(f"NavelStar 启动失败：{exc}\n\n日志在 data\\logs\\navelstar.log")
+        say(f"NavelStar 启动失败：{exc}")
+        say(f"日志在：{log_path(home)}")
+        pause()
         return 1
     finally:
         stop_logging(handler)
@@ -377,17 +358,14 @@ def run(home: Path, *, no_window: bool = False, web_dir: Path | None = None) -> 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="backend.launcher", description="Start NavelStar from a portable folder")
     parser.add_argument("--home", type=Path, required=True, help="运行文件夹：书、设置、日志都在它下面的 data/")
-    parser.add_argument("--no-window", action="store_true", help="只起服务、不开窗口（冒烟测试用）")
+    parser.add_argument(
+        "--no-browser", "--no-window", dest="no_browser", action="store_true",
+        help="不开浏览器（冒烟测试用）；--no-window 是上一版的名字，照认",
+    )
     parser.add_argument("--web-dir", type=Path, default=None, help="前端产物目录，缺省 <home>/app/web")
     args = parser.parse_args(argv)
-    if sys.stdout is None or sys.stderr is None:
-        # pythonw 没有控制台：别让哪一句 print 把进程带崩，写进日志文件夹。
-        logs = data_dir(args.home.resolve()) / "logs"
-        logs.mkdir(parents=True, exist_ok=True)
-        stream = (logs / "console.log").open("a", encoding="utf-8")
-        sys.stdout = sys.stdout or stream
-        sys.stderr = sys.stderr or stream
-    return run(args.home, no_window=args.no_window, web_dir=args.web_dir)
+    prepare_console()
+    return run(args.home, open_page=not args.no_browser, web_dir=args.web_dir)
 
 
 if __name__ == "__main__":
