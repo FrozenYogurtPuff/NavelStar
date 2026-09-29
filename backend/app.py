@@ -150,6 +150,7 @@ from .response_models import (
     TombstoneView,
     TxtImportResponse,
     TxtPreviewResponse,
+    WordExtractResponse,
     Work,
     WorksRootResponse,
 )
@@ -612,8 +613,9 @@ async def history_write_guard(request: Request) -> None:
     timezone and travel can produce surprising duplicate/missing local days.
     History endpoints themselves are excluded because they are metadata actions.
     """
-    if request.url.path.rstrip("/") == "/import/manuscript/preview" or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert")):
+    if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert")):
         # Preview and collaboration-only actions must not create work history.
+        # Extract only turns a Word file into text (nothing is written); the import that follows takes its own point.
         # The frontend creates the 「撤回变更前」 point before reverting; these routes do not.
         return
     if request.method in {"POST", "PUT", "PATCH", "DELETE"} and not request.url.path.startswith("/history"):
@@ -936,6 +938,23 @@ def create_app(default_package: str | Path | None = None) -> FastAPI:
             "textHash": text_hash,
         }
         return preview
+
+    @app.post("/import/manuscript/extract", response_model=None, responses={200: {"model": WordExtractResponse}})
+    async def extract_manuscript(request: Request, filename: str = "未命名.docx") -> Any:
+        """Word 文档（.docx / .doc / 金山 .wps）→ 纯文本。请求体是文件的原始字节（同 `/packages/import`）。
+
+        只读不写：拿回来的 `text` 接着走 `/import/manuscript/preview` 与 `/import/manuscript`，拆章一套（`word_import.py` 头上）。
+        认不出、读不了的回 400，`detail` 是给作者看的那句话。解析是纯计算，放进线程池，不卡住别的请求。
+        """
+        from starlette.concurrency import run_in_threadpool
+
+        from .word_import import WordImportError, extract_word_text
+
+        payload = b"".join([chunk async for chunk in request.stream()])
+        try:
+            return await run_in_threadpool(extract_word_text, payload, filename)
+        except WordImportError as exc:
+            return JSONResponse(status_code=400, content={"error": exc.code, "detail": exc.message})
 
     @app.post("/import/manuscript", response_model=None, responses={200: {"model": TxtImportResponse}})
     def import_manuscript_route(body: ManuscriptImportBody, package: str | None = None) -> dict[str, Any]:

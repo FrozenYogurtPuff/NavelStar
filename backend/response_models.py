@@ -397,6 +397,17 @@ class TxtImportResponse(ResponseModel):
     chapters: int
 
 
+class WordExtractResponse(ResponseModel):
+    """`POST /import/manuscript/extract`：Word 文档读成的纯文本（一段一行），接着走 TXT 那条路预览、导入。
+
+    `format` 是按**文件内容**认出来的（`word_import.py`）：金山 WPS 的 .wps 和 .doc 是同一个格式，这里也是 `doc`。
+    """
+
+    text: str
+    filename: str
+    format: Literal["docx", "doc"]
+
+
 class SemanticSearchHit(ResponseModel):
     kind: str
     id: str

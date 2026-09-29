@@ -146,6 +146,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/import/manuscript/extract": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Extract Manuscript
+         * @description Word 文档（.docx / .doc / 金山 .wps）→ 纯文本。请求体是文件的原始字节（同 `/packages/import`）。
+         *
+         *     只读不写：拿回来的 `text` 接着走 `/import/manuscript/preview` 与 `/import/manuscript`，拆章一套（`word_import.py` 头上）。
+         *     认不出、读不了的回 400，`detail` 是给作者看的那句话。解析是纯计算，放进线程池，不卡住别的请求。
+         */
+        post: operations["extract_manuscript_import_manuscript_extract_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/import/manuscript": {
         parameters: {
             query?: never;
@@ -3107,6 +3130,23 @@ export interface components {
             /** Title */
             title: string;
         };
+        /**
+         * WordExtractResponse
+         * @description `POST /import/manuscript/extract`：Word 文档读成的纯文本（一段一行），接着走 TXT 那条路预览、导入。
+         *
+         *     `format` 是按**文件内容**认出来的（`word_import.py`）：金山 WPS 的 .wps 和 .doc 是同一个格式，这里也是 `doc`。
+         */
+        WordExtractResponse: {
+            /** Text */
+            text: string;
+            /** Filename */
+            filename: string;
+            /**
+             * Format
+             * @enum {string}
+             */
+            format: "docx" | "doc";
+        };
         /** Work */
         Work: {
             /** Title */
@@ -3476,6 +3516,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["TxtPreviewResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    extract_manuscript_import_manuscript_extract_post: {
+        parameters: {
+            query?: {
+                filename?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WordExtractResponse"];
                 };
             };
             /** @description Validation Error */
