@@ -1969,3 +1969,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-29 · 作者拍板浮窗三条（原话见 docs/float-cards-design.md §12）：手动链接不做；浮窗以只显示为主，只改各卡「最核心的正文」（CONTROL 定每类哪一格；设定 / 关系卡按时刻变化不改；卷名 / 故事线名撤回可改）；进上下文送正文全文；同章只读镜像。拆单改 F1 → F2 / F3′（正文编辑）/ F5 并行。
 - 09-29 · 作者：「再加一个额外的笔记卡……类似草稿本，参考 Apple Notes，目前只显示在浮窗里」→ 设计 §12.1：第 12 类卡 note，每本书一个草稿本存包内 notes.sqlite3（不进 work.sqlite3、不建存档点、首次新建才建文件、导出带上、软删除），首行当标题，按修改时间倒序。N1 后端排在 be-small-fixes 之后；N2 前端等 F1 / F2。
 - 作者：「笔记感觉和现在的其它类型的存储一个设计就行，没必要单独存放……」→ ~~单独 notes.sqlite3~~，改成照 material：work.sqlite3 里 `note` 表（schema 8 → 9）、随 /work、写入建存档点、删除走同一套、导出 / 还原跟着走。N1 单子已改（未发）；合并时先备份三本真书。
+- 09-29 · `3f648c0`（fe-cards-f1 三笔 cherry-pick 到 80e2964）：浮窗卡片骨架（只读）——`cardRef.ts`（CARD_KINDS 一处推出 CardKind）/ `cardTemplates.ts`（11 类读适配器、19 种推导链接、按 work 身份的反向索引）/ `FloatCard.tsx`（通用格子只读、excerpt、tensed 复用 VersionRail 卡自己的时刻）；布局 v2 按书分开（v1 迁一次）；卡被删占位；链接本页打开 + ← 20 步；临时「全书卡片」清单（F2 换掉）。顺修外壳：标签页一直停在最窄那档（改 w-[150px]）、换卡留着上一页滚动位置。「在这些时刻有变化」改叫「描述有更新」（界面禁用「时刻」一词）。
+  门槛 pytest 1742 / verify 4381 / e2e 92 —— GATE=PASS；fe 46 刀全红；CONTROL 两刀（关系卡漏 B、退场指错时间点）红 2 / 1。
+- 09-29 · `8807407`（be-small-fixes 五笔 cherry-pick 到 3f648c0）：设定卡标题 / 类型挡 live 锁；时间轴点关系卡落到那张卡（设定卡同一个洞一起补）；⌘K / Esc 接键（`platform.ts` 判苹果，Windows / Linux 印 Ctrl+K）；章纲命中落章纲（`openOutlineAt`）。
+  门槛 pytest 1742 / verify 4393 / e2e 95 —— GATE=PASS；be 各刀红（「不设 relationId」第一版没咬住，补测后红）；CONTROL 两刀：章纲进正文红 2；「平台判断不先问 userAgentData」vitest 绿、只有 e2e 管平台——真浏览器里新旧接口给的答案一致，按近似等价收下，不补。
+- 派 fe F2（侧栏 + 在主界面打开 + 卡上字能选）、be N1（笔记后端，schema 8 → 9）。
