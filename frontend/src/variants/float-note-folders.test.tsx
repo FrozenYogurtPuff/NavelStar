@@ -213,6 +213,10 @@ function drag(from: Element, over: readonly Element[], release: Element | null =
   fireEvent.pointerUp(release ?? window, { pointerId: 1, clientX: 20, clientY: 30 + over.length * 10 });
 }
 
+/** 目录里画行的那一格（`TreeList` 滚动的那一格）：「笔记」组头那一行（带着「＋ 新建」，外面包了一层）的上一层。 */
+const listOf = (frame: HTMLElement) =>
+  mustRow(frame, groupRowId("note")).closest<HTMLElement>("[data-row-header-with-action]")!.parentElement!;
+
 const lit = (frame: HTMLElement) =>
   [...sidebarOf(frame).querySelectorAll<HTMLElement>("[data-drop-target]")].map((one) => one.dataset.rowId);
 
@@ -545,6 +549,28 @@ describe("拖：笔记拖进文件夹、照修改时间落位；挪过 4px 才�
 });
 
 describe("拖文件夹：拖不进它自己和它下面的；拖回最外层", () => {
+  it(`拖着的那个文件夹（和它里面的）停再久也不摊开：折着的「人物」拖着停在它自己那一行上 ${HOVER_EXPAND_MS}ms 以上——还折着；摊开「人物」再拖它，停在它里面折着的「配角」上——「配角」也不摊`, () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    vi.useFakeTimers();
+    fireEvent.pointerDown(mustRow(frame, folderRow("fa")), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(mustRow(frame, folderRow("fa"))).toHaveAttribute("data-drag-source");
+    act(() => vi.advanceTimersByTime(HOVER_EXPAND_MS + 100));
+    expect(isOpen(frame, folderRow("fa"))).toBe(false);
+    fireEvent.keyDown(window, { key: "Escape" });
+
+    expand(frame, folderRow("fa"));
+    expect(isOpen(frame, folderRow("fb"))).toBe(false);
+    fireEvent.pointerDown(mustRow(frame, folderRow("fa")), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(mustRow(frame, folderRow("fb")), { pointerId: 1, clientX: 20, clientY: 40 });
+    act(() => vi.advanceTimersByTime(HOVER_EXPAND_MS + 100));
+    expect(isOpen(frame, folderRow("fb"))).toBe(false);
+    fireEvent.keyDown(window, { key: "Escape" });
+  });
+
   it("「人物」拖到它自己、它里面的「配角」、「配角」里的那张笔记上：一行都不亮；松手不发请求、树不变", async () => {
     const server = stubNotesServer(folderBook);
     mount();
@@ -627,6 +653,56 @@ describe("拖文件夹：拖不进它自己和它下面的；拖回最外层", (
       { method: "PUT", url: "/api/notes/np1/location", body: { folderId: null } },
       { method: "PUT", url: "/api/note-folders/fb/location", body: { parentId: null } },
     ]);
+  });
+
+  it("挪回最外层也可以拖到「笔记」这一组底下那条分割线上：组头亮，松手 PUT …/location（folderId null），它回到最外层", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"), folderRow("fa"));
+    // 那条线画在「笔记」这一组和书里第一组之间（`TreeList` 的 `data-row-divider`，挂在后一组组头上面）。
+    const divider = sidebarOf(frame).querySelector<HTMLElement>(`[data-row-divider="${groupRowId("chapter")}"]`)!;
+    expect(divider).not.toBeNull();
+    fireEvent.pointerDown(mustRow(frame, "note:np1"), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(divider, { pointerId: 1, clientX: 20, clientY: 60 });
+    expect(lit(frame)).toEqual([groupRowId("note")]);
+    fireEvent.pointerUp(divider, { pointerId: 1, clientX: 20, clientY: 60 });
+    expect(folderOf("np1")).toBeNull();
+    // 最外层：文件夹在前，笔记按修改时间（np1 09-29 最新，排最外层笔记第一）。
+    expect(noteGroup(frame)).toEqual([
+      groupRowId("note"),
+      folderRow("fa"),
+      folderRow("fb"),
+      "note:np2",
+      folderRow("fc"),
+      "note:np1",
+      "note:nt1",
+      "note:nt2",
+    ]);
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PUT", url: "/api/notes/np1/location", body: { folderId: null } }]);
+  });
+
+  it("列表底下的空白：书里的组都在时它是最后那一组的地方——不亮、松手不发；筛选只留「笔记」，它就是这一组的最外层——组头亮、挪回最外层", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"), folderRow("fa"));
+    fireEvent.pointerDown(mustRow(frame, "note:np1"), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(listOf(frame), { pointerId: 1, clientX: 20, clientY: 400 });
+    expect(lit(frame)).toEqual([]);
+    fireEvent.pointerUp(listOf(frame), { pointerId: 1, clientX: 20, clientY: 400 });
+    expect(folderOf("np1")).toBe("fa");
+
+    fireEvent.click(within(frame.querySelector<HTMLElement>("[data-float-filter]")!).getByRole("button", { name: "笔记" }));
+    expect(sidebarOf(frame).querySelector(`[data-row-id="${groupRowId("chapter")}"]`)).toBeNull();
+    fireEvent.pointerDown(mustRow(frame, "note:np1"), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    fireEvent.pointerMove(listOf(frame), { pointerId: 1, clientX: 20, clientY: 400 });
+    expect(lit(frame)).toEqual([groupRowId("note")]);
+    fireEvent.pointerUp(listOf(frame), { pointerId: 1, clientX: 20, clientY: 400 });
+    expect(folderOf("np1")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PUT", url: "/api/notes/np1/location", body: { folderId: null } }]);
   });
 
   it("拖到别的组（正文那一组的行）上：不亮，松手什么都不做", async () => {
