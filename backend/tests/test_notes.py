@@ -130,7 +130,11 @@ def test_a_v9_book_is_not_migrated_again(v8_book: Path, monkeypatch: pytest.Monk
     # 迁移 9 本身是幂等的（`IF NOT EXISTS`、`OR IGNORE`），重跑一遍库也不变——只比库答不出「重跑了没有」，所以另数它被调了几次。
     calls: list[int] = []
     original = storage.MIGRATIONS[9]
-    monkeypatch.setitem(storage.MIGRATIONS, 9, lambda conn: (calls.append(9), original(conn))[1])
+    def counted(conn: sqlite3.Connection) -> None:
+        calls.append(9)
+        original(conn)
+
+    monkeypatch.setitem(storage.MIGRATIONS, 9, counted)
     load_work(v8_book)
     assert calls == []
     assert _dump(v8_book) == once
