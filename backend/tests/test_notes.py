@@ -53,14 +53,6 @@ def _notes(package: Path) -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------- 迁移 v8 → v9
 
 
-def _as_v8(package: Path) -> None:
-    """把新建的书改成上一版程序写出来的样子（同 `test_startup_reopens_last_package` 的做法）。"""
-    with closing(sqlite3.connect(package / "work.sqlite3")) as conn, conn:
-        conn.execute("DROP TABLE note")
-        conn.execute("DELETE FROM schema_migration WHERE version = 9")
-        conn.execute("UPDATE work SET schema_version = 8 WHERE id = 1")
-
-
 def _dump(package: Path) -> dict[str, Any]:
     """整个库：每张表的全部行（排好序），外加 `sqlite_master` 里每个对象的定义。"""
     with closing(sqlite3.connect(package / "work.sqlite3")) as conn:
@@ -76,9 +68,15 @@ def _dump(package: Path) -> dict[str, Any]:
 
 
 @pytest.fixture
-def v8_book(tmp_path: Path) -> Path:
-    """一本上一版的书，各张表都有东西：样例正文、计划、时间、设定卡和快照、资料、写作守则、章摘要。"""
+def v8_book(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """一本上一版程序写出来的书，各张表都有东西：样例正文、计划、时间、设定卡和快照、资料、写作守则、章摘要。
+
+    **只用迁移 1–8 建**（建的那一会儿把版本号和迁移表换成 v8 的样子），不是把 v9 的书「降」回去：降回去只撤得掉 note 表，撤不掉
+    迁移 9 顺手做的别的事——「迁移顺手给别的表加了一列」那一刀，就是这样在降出来的书上打不出来的。
+    """
     package = tmp_path / "v8.navelstar"
+    monkeypatch.setattr(storage, "CURRENT_SCHEMA_VERSION", 8)
+    monkeypatch.setattr(storage, "MIGRATIONS", {version: step for version, step in storage.MIGRATIONS.items() if version <= 8})
     create_package(package, sample_seed())
     with closing(sqlite3.connect(package / "work.sqlite3")) as conn, conn:
         conn.execute(
@@ -86,7 +84,10 @@ def v8_book(tmp_path: Path) -> Path:
         )
         conn.execute("UPDATE work SET revision = 41 WHERE id = 1")
     save_chapter_summary(package, "c1", 1, "入司那一夜。")
-    _as_v8(package)
+    monkeypatch.undo()
+    with closing(sqlite3.connect(package / "work.sqlite3")) as conn:
+        assert conn.execute("SELECT schema_version FROM work").fetchone()[0] == 8
+        assert conn.execute("SELECT name FROM sqlite_master WHERE name = 'note'").fetchone() is None
     return package
 
 
