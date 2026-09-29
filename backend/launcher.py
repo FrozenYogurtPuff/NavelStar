@@ -279,7 +279,7 @@ def install_stop_handlers() -> None:
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), lambda *_: stop_requested.set())
     if sys.platform == "win32":
-        pass  # 变异（临时）：关控制台窗口不收尾
+        _install_console_close_handler()
 
 
 def _install_console_close_handler() -> None:
