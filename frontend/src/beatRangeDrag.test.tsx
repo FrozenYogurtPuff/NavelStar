@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { createEvent, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PlainTextManuscript,
   type ManuscriptBeatBand,
@@ -665,5 +665,64 @@ describe("节拍范围 · 选区模式下两侧的页边", () => {
     // 页边自己照旧上下贴满这一层，不是量出来的一个死高度。
     expect(left.className).toContain("inset-y-0");
     expect(right.className).toContain("inset-y-0");
+  });
+
+  /**
+   * 作者 09-30 截图：「节拍选区编辑时，两侧阴影区域未根据当前设置的宽度等进行调整」——「字」里调宽了，两块页边还按「标准」
+   * 那一档画（`calc(50% - 324px)`），盖进正文里。现在两块各多宽是**量**出来的：正文那一框的左右边对着页边挂的那一层的左右边。
+   *
+   * jsdom 没有排版，这里把两个矩形桩成给定的数，问的是「宽度是照它们算的，而且那一层 / 那一框一变就重算」——写死一个宽度（哪怕
+   * 是按「标准」算对的那个）必须红。真浏览器里宽 / 标准 / 窄三档各量一遍在 `e2e/beat-margins.spec.ts`。
+   */
+  it("两块页边的内沿贴着正文那一框的左右边，那一层或那一框变了就跟着重量", () => {
+    const observers: Array<() => void> = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly callback: ResizeObserverCallback) {
+          observers.push(() => this.callback([], this as unknown as ResizeObserver));
+        }
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+    mount(TYPED_LINES, FOUR_BEATS, "B", false);
+    // 挂在 `mount` 之后：`installGeometry` 会整个换掉 `restore`。
+    restore.push(() => vi.unstubAllGlobals());
+    const left = screen.getByRole("button", { name: "退出节拍范围调整（左页边）" });
+    const right = screen.getByRole("button", { name: "退出节拍范围调整（右页边）" });
+    const editor = screen.getByRole("textbox", { name: "章节正文" });
+    const frame = left.parentElement!;
+
+    const boxes = new Map<Element, { left: number; right: number }>([
+      [frame, { left: 0, right: 1200 }],
+      // 「标准」那一档：正文那一框 648 宽、居中。
+      [editor, { left: 276, right: 924 }],
+    ]);
+    const generic = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+      const box = boxes.get(this);
+      if (box === undefined) return generic.call(this);
+      return { ...rect(0, 800), left: box.left, right: box.right, x: box.left, width: box.right - box.left };
+    };
+    const resized = () => observers.forEach((notify) => notify());
+
+    resized();
+    expect(left.style.width).toBe("276px");
+    expect(right.style.width).toBe("276px");
+
+    // 「字」里换成「宽」：那一框变宽，两块跟着变窄。
+    boxes.set(editor, { left: 206, right: 994 });
+    resized();
+    expect(left.style.width).toBe("206px");
+    expect(right.style.width).toBe("206px");
+
+    // 左栏拖宽：那一层整体变窄，正文那一框跟着居中挪过去。
+    boxes.set(frame, { left: 0, right: 1000 });
+    boxes.set(editor, { left: 106, right: 894 });
+    resized();
+    expect(left.style.width).toBe("106px");
+    expect(right.style.width).toBe("106px");
   });
 });

@@ -1889,6 +1889,47 @@ export function PlainTextManuscript({
 
   const activeVisual = beatVisuals.find((visual) => visual.active) ?? null;
 
+  /*
+    **节拍调整态两侧那两块压暗的页边，内沿贴着正文那一列的两边**（作者 09-30 截图：「节拍选区编辑时，两侧阴影区域未根据当前
+    设置的宽度等进行调整」）。
+
+    ~~`width: max(0px, calc(50% - 324px))`~~——324 是「标准」那一档 760 的一半减去那一列左右各 56 的内边距（`px-14`），只有标准
+    那一档对：「字」里调成宽（900），两块各往正文里盖进 70px（作者截图上就是它）；调成窄（620），正文两边各空出 70px 没压暗。
+    窗口比那一档还窄时那一列撑满、两边只剩 56px 的内边距，那个式子又算成 0 到 56 之间，一样贴不上。
+
+    改成**直接量**：正文那一框（`editorRef`）的左右边，对着两块页边挂的那一层（`frameRef`）的左右边，差多少两块就多宽。量的是
+    屏幕上真的那一列，所以宽度三档、窗口大小、两边栏宽、那一列的内边距怎么变都贴得上，不必再抄一份宽度（字号、首行缩进不动那一
+    列的两边，本来就不影响）。
+
+    **不走上面那套防抖重量**（`REMEASURE_SETTLE_MS`）：那一套要走遍每一拍量字形，贵，所以攒着量；这里只是两个矩形。拖栏时
+    `ResizeObserver` 每报一次就量一次，宽度直接写到那两颗按钮的 `style` 上（不经 React 重画一遍），同一帧里就跟上，不慢半拍。
+    两颗按钮的 `style` 因此不许再由 React 管（JSX 里不给 `style`），不然下一次重画会把量出来的宽度盖掉。
+  */
+  const frameRef = useRef<HTMLDivElement>(null);
+  const leftMarginRef = useRef<HTMLButtonElement>(null);
+  const rightMarginRef = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (!beatModeActive) return;
+    const frame = frameRef.current;
+    const editor = editorRef.current;
+    const left = leftMarginRef.current;
+    const right = rightMarginRef.current;
+    if (frame === null || editor === null || left === null || right === null) return;
+    const hug = () => {
+      const outer = frame.getBoundingClientRect();
+      const column = editor.getBoundingClientRect();
+      left.style.width = `${Math.max(0, column.left - outer.left)}px`;
+      right.style.width = `${Math.max(0, outer.right - column.right)}px`;
+    };
+    hug();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(hug);
+    // 那一层变宽变窄（窗口、两边栏），和正文那一框变宽变窄（「字」里换宽度、那一列的内边距变了）——两样都看。
+    observer.observe(frame);
+    observer.observe(editor);
+    return () => observer.disconnect();
+  }, [beatModeActive]);
+
   return (
     <div
       ref={scrollRef}
@@ -1933,10 +1974,12 @@ export function PlainTextManuscript({
         左上角在 scrollTop=0 时是同一个点——它们那套 `rect.top - scrollRect.top +
         scroll.scrollTop` 的坐标一个数都不用改。
       */}
-      <div className="relative min-h-full">
+      <div ref={frameRef} className="relative min-h-full">
         {beatModeActive && (
           <>
+            {/* 两块多宽由上面那段量了写进 `style`（`frameRef` 那一段），这里不给 `style`。 */}
             <button
+              ref={leftMarginRef}
               type="button"
               aria-label={
                 initialBeatSelection
@@ -1949,9 +1992,9 @@ export function PlainTextManuscript({
                   : onBeatModeExitRef.current?.()
               }
               className="absolute inset-y-0 left-0 z-10 bg-[#172c2a]/18 transition"
-              style={{ width: "max(0px, calc(50% - 324px))" }}
             />
             <button
+              ref={rightMarginRef}
               type="button"
               aria-label={
                 initialBeatSelection
@@ -1964,7 +2007,6 @@ export function PlainTextManuscript({
                   : onBeatModeExitRef.current?.()
               }
               className="absolute inset-y-0 right-0 z-10 bg-[#172c2a]/18 transition"
-              style={{ width: "max(0px, calc(50% - 324px))" }}
             />
           </>
         )}
