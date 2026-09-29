@@ -79,6 +79,25 @@ function blockAfter(sent: string, heading: string): string {
   return next < 0 ? sent.slice(from) : sent.slice(from, next);
 }
 
+/**
+ * 框整个在屏幕里、不被右栏裁：从前「＋ 添加…」那几把直接画在右栏里，520px 的框左边被栏裁掉一截、右边伸出屏幕（09-30 量的）。标题那一行
+ * 要整个看得见——左边被裁的时候它只剩「加计划节点」。
+ */
+async function expectInsideViewport(page: Page, dialog: Locator) {
+  const box = await dialog.boundingBox();
+  const view = page.viewportSize()!;
+  expect(box).not.toBeNull();
+  expect(box!.x).toBeGreaterThanOrEqual(0);
+  expect(box!.x + box!.width).toBeLessThanOrEqual(view.width);
+  const title = await dialog.evaluate((node) => {
+    const rect = node.getBoundingClientRect();
+    // 框左上角往里一点那个点上，最上面那一层是不是框自己（被右栏裁掉的话，那一点上是别的东西）。
+    const hit = document.elementFromPoint(rect.left + 8, rect.top + 8);
+    return hit !== null && node.contains(hit);
+  });
+  expect(title).toBe(true);
+}
+
 /** 新建一个浮窗、在它那一页从目录里开这张笔记，再把窗口收起来（最小化的窗口也算进上下文），不挡右边的面板。 */
 async function openNoteInFloat(page: Page, noteId: string) {
   await page.mouse.move(720, 120);
@@ -132,6 +151,7 @@ test("上下文：「＋ 添加」挑一张笔记和一个时间点，各在自�
     await contextCard(page).getByRole("button", { name: button, exact: true }).click();
     const picker = page.getByRole("dialog", { name: dialog });
     await expect(picker).toBeVisible();
+    await expectInsideViewport(page, picker);
     await picker.screenshot({ path: resolve(SHOTS, shot), animations: "disabled" });
     await page.keyboard.press("Escape");
     await expect(picker).toBeHidden();
@@ -141,6 +161,7 @@ test("上下文：「＋ 添加」挑一张笔记和一个时间点，各在自�
   await contextCard(page).getByRole("button", { name: "＋ 添加笔记", exact: true }).click();
   const notePicker = page.getByRole("dialog", { name: "添加笔记" });
   await expect(notePicker.getByRole("button", { name: "选择 程录事知道多少" })).toBeVisible();
+  await expectInsideViewport(page, notePicker);
   await notePicker.screenshot({ path: resolve(SHOTS, "2d-picker-notes.png"), animations: "disabled" });
   await notePicker.getByRole("button", { name: "选择 巡夜用鼓还是用铃？" }).click();
   const hand = rowOf(page, `note:${HAND.id}`);

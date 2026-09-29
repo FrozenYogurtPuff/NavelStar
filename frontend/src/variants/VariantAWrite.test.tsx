@@ -2045,6 +2045,23 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
     });
   });
 
+  it("每一把框都盖在整个页面上，不画在右栏「上下文」那张卡里（画在卡里的话，520px 的框被右栏裁掉一截、伸出屏幕）", () => {
+    /*
+      09-30 真浏览器里量的：「＋ 添加计划节点」那几把从前直接画在面板里，`TreePicker` 的 `absolute inset-0` 只盖得住右栏——框的左边在
+      x=1086、右栏从 1124 起，标题只剩「加计划节点」。现在一律从 `PickerHost` 开（同「＋ 添加正文」那一把）。jsdom 量不了几何，这里问
+      的是框挂在哪一层；几何在 `e2e/context-kinds.spec.ts` 里量。
+    */
+    openWrite();
+    openNextRound();
+    const all = labels();
+    expect(all.length).toBeGreaterThanOrEqual(9);
+    for (const label of all) {
+      fireEvent.click(screen.getByRole("button", { name: label }));
+      expect(screen.getByRole("dialog").closest("[data-next-round]"), label).toBeNull();
+      fireEvent.keyDown(document, { key: "Escape" });
+    }
+  });
+
   it("五颗的动词是同一个", () => {
     openWrite();
     openNextRound();

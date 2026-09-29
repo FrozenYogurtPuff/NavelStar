@@ -47,7 +47,6 @@ import {
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
 import { usePicker } from "./PickerHost";
-import { TreePicker } from "./TreePicker";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { SettingsModal } from "../settings/SettingsModal";
 import {
@@ -70,6 +69,7 @@ import {
   outlinePickerRows,
   planNodePickerRows,
   settingPickerRows,
+  type PickerRow,
 } from "../pickers";
 import { cardPickerRows, rowCard } from "../cardDirectory";
 import { cardContext, type CardKind } from "../cardTemplates";
@@ -4330,7 +4330,7 @@ type AddSection = "plan" | "outline" | "setting" | "material" | CardPicker;
 function ContextPanel({ list }: { list: ContextList }) {
   const session = useSession();
   const [noting, setNoting] = useState<string | null>(null);
-  const [adding, setAdding] = useState<AddSection | null>(null);
+  const openAdd = useAddPicker(setNoting);
 
   // ~~两本账的总条数~~——换章不跟着变（作者 2026-09-14）。数的是这一份清单上动过的行，见
   // `manualChangeCount` 头上。
@@ -4390,7 +4390,7 @@ function ContextPanel({ list }: { list: ContextList }) {
           at={list.focus}
           noting={noting}
           setNoting={setNoting}
-          onAdd={setAdding}
+          onAdd={openAdd}
         />
       ))}
 
@@ -4406,9 +4406,6 @@ function ContextPanel({ list }: { list: ContextList }) {
         上面那些分段的行还在：作者要挑要勾的东西一直在那儿，撤掉的只是这一大块原文。
       */}
 
-      {adding !== null && (
-        <AddPicker section={adding} onClose={() => setAdding(null)} onNote={setNoting} />
-      )}
     </>
   );
 }
@@ -4950,155 +4947,106 @@ function RowExcerpt({ entry }: { entry: ContextEntry }) {
 }
 
 /**
- * ＋ 添加其他… for the three sections the shared pickers do not already cover.
+ * ＋ 添加其他… for the sections the shared pickers do not already cover.
  *
- * 正文 reuses the chapter picker as it stands; these three hand their rows to the same `TreePicker`, so search, folding and
+ * 正文 reuses the chapter picker as it stands; the rest hand their rows to the same `TreePicker`, so search, folding and
  * dismissal stay one implementation. ~~build their rows here~~——行生成器 09-29 挪进了 `pickers.ts`（`planNodePickerRows` /
  * `outlinePickerRows` / `materialPickerRows` / `settingPickerRows`，原样搬），这里只管选中之后进上下文。
+ *
+ * **框由 `PickerHost` 画**（`kind: "rows"`），盖在整个页面上，同「＋ 添加正文」那一把。~~从前这里是一个组件，直接画
+ * `TreePicker`~~——它是 `absolute inset-0` 的一层，画在右栏里只盖得住右栏：520px 的框左边被栏裁掉一截、右边伸出屏幕（09-30 真浏览器里
+ * 量的）。所以这里交回的是「按下哪一颗就开哪一把」，行在按下那一刻算。
  */
-function AddPicker({
-  section,
-  onClose,
-  onNote,
-}: {
-  section: AddSection;
-  onClose: () => void;
-  onNote: (id: string | null) => void;
-}) {
+function useAddPicker(onNote: (id: string | null) => void): (section: AddSection) => void {
   const session = useSession();
   const openPicker = usePicker();
-  const work = session.planWork;
-  const listed = new Set(session.contextAdditions.map((entry) => entry.id));
+  return (section) => {
+    const work = session.planWork;
+    const listed = new Set(session.contextAdditions.map((entry) => entry.id));
+    /** 已经手动加过的那几行照旧在，只是挑不动（`idOf`：这一行挑中了会是哪一条条目；认不出是 `null`）。 */
+    const added = (rows: PickerRow[], idOf: (rowId: string) => string | null) => ({
+      ids: new Set(
+        rows
+          .filter((row) => {
+            const id = idOf(row.id);
+            return id !== null && listed.has(id);
+          })
+          .map((row) => row.id),
+      ),
+      reason: ADDED_REASON,
+    });
 
-  if (isCardPicker(section)) {
-    const words = CARD_PICKERS[section];
-    const rows = cardPickerRows(work, section);
-    // 挑中的那一行 → 那张卡 → 它进哪一条（模板说，同浮窗那一路）。抬头、分格那几行认不出卡，是 `null`。
-    const additionOf = (rowId: string) => {
-      const card = rowCard(rowId);
-      return card === null ? null : cardContext(work, card);
-    };
-    return (
-      <TreePicker
-        title={words.title}
-        placeholder={words.placeholder}
-        rows={rows}
-        unavailable={{
-          ids: new Set(
-            rows
-              .filter((row) => {
-                const addition = additionOf(row.id);
-                return addition !== null && listed.has(addition.id);
-              })
-              .map((row) => row.id),
-          ),
-          reason: ADDED_REASON,
-        }}
-        selectedId={null}
-        onPick={(id) => {
+    if (isCardPicker(section)) {
+      const words = CARD_PICKERS[section];
+      const rows = cardPickerRows(work, section);
+      // 挑中的那一行 → 那张卡 → 它进哪一条（模板说，同浮窗那一路）。抬头、分格那几行认不出卡，是 `null`。
+      const additionOf = (rowId: string) => {
+        const card = rowCard(rowId);
+        return card === null ? null : cardContext(work, card);
+      };
+      openPicker({
+        kind: "rows",
+        title: words.title,
+        placeholder: words.placeholder,
+        rows,
+        unavailable: added(rows, (id) => additionOf(id)?.id ?? null),
+        onPick: (id) => {
           const addition = additionOf(id);
           if (addition !== null) session.addContextEntry(addition);
-          onClose();
-        }}
-        onClose={onClose}
-      />
-    );
-  }
+        },
+      });
+      return;
+    }
 
-  if (section === "plan") {
-    const rows = planNodePickerRows(work);
-    return (
-      <TreePicker
-        title="添加计划节点"
-        placeholder="搜索计划节点…"
-        rows={rows}
-        unavailable={{
-          ids: new Set(
-            rows.filter((row) => listed.has(`plan:${row.id}`)).map((row) => row.id),
-          ),
-          reason: ADDED_REASON,
-        }}
-        selectedId={null}
-        onPick={(id) => {
-          session.addContextEntry({ id: `plan:${id}`, section: "plan" });
-          onClose();
-        }}
-        onClose={onClose}
-      />
-    );
-  }
+    if (section === "plan") {
+      const rows = planNodePickerRows(work);
+      openPicker({
+        kind: "rows",
+        title: "添加计划节点",
+        placeholder: "搜索计划节点…",
+        rows,
+        unavailable: added(rows, (id) => `plan:${id}`),
+        onPick: (id) => session.addContextEntry({ id: `plan:${id}`, section: "plan" }),
+      });
+      return;
+    }
 
-  if (section === "outline") {
-    const rows = outlinePickerRows(work);
-    return (
-      <TreePicker
-        title="添加卷纲与章纲"
-        placeholder="搜索卷或章…"
-        rows={rows}
-        unavailable={{
-          ids: new Set(
-            rows
-              .filter((row) => listed.has(`plan:outline:${row.id}`))
-              .map((row) => row.id),
-          ),
-          reason: ADDED_REASON,
-        }}
-        selectedId={null}
-        onPick={(id) => {
-          // `id` 已经是 `volume:v1` / `chapter:c1`，接上前缀正好是
-          // `buildOutlineEntry` 给那一行的 id，也正好是 `manualEntry` 认的形状。
-          session.addContextEntry({ id: `plan:outline:${id}`, section: "plan" });
-          onClose();
-        }}
-        onClose={onClose}
-      />
-    );
-  }
+    if (section === "outline") {
+      const rows = outlinePickerRows(work);
+      openPicker({
+        kind: "rows",
+        title: "添加卷纲与章纲",
+        placeholder: "搜索卷或章…",
+        rows,
+        unavailable: added(rows, (id) => `plan:outline:${id}`),
+        // `id` 已经是 `volume:v1` / `chapter:c1`，接上前缀正好是
+        // `buildOutlineEntry` 给那一行的 id，也正好是 `manualEntry` 认的形状。
+        onPick: (id) => session.addContextEntry({ id: `plan:outline:${id}`, section: "plan" }),
+      });
+      return;
+    }
 
-  if (section === "material") {
-    const rows = materialPickerRows(work);
-    return (
-      <TreePicker
-        title="添加参考资料"
-        placeholder="搜索参考资料…"
-        rows={rows}
-        unavailable={{
-          ids: new Set(
-            rows
-              .filter((row) => listed.has(`material:${row.id}`))
-              .map((row) => row.id),
-          ),
-          reason: ADDED_REASON,
-        }}
-        selectedId={null}
-        onPick={(id) => {
-          session.addContextEntry({
-            id: `material:${id}`,
-            section: "material",
-          });
-          onClose();
-        }}
-        onClose={onClose}
-      />
-    );
-  }
+    if (section === "material") {
+      const rows = materialPickerRows(work);
+      openPicker({
+        kind: "rows",
+        title: "添加参考资料",
+        placeholder: "搜索参考资料…",
+        rows,
+        unavailable: added(rows, (id) => `material:${id}`),
+        onPick: (id) => session.addContextEntry({ id: `material:${id}`, section: "material" }),
+      });
+      return;
+    }
 
-  const rows = settingPickerRows(work, session.nowTimeId);
-
-  return (
-    <TreePicker
-      title="添加设定与关系"
-      placeholder="搜索设定或关系…"
-      rows={rows}
-      unavailable={{
-        ids: new Set(
-          rows.filter((row) => listed.has(`card:${row.id}`)).map((row) => row.id),
-        ),
-        reason: ADDED_REASON,
-      }}
-      selectedId={null}
-      onPick={(cardId) => {
-        onClose();
+    const rows = settingPickerRows(work, session.nowTimeId);
+    openPicker({
+      kind: "rows",
+      title: "添加设定与关系",
+      placeholder: "搜索设定或关系…",
+      rows,
+      unavailable: added(rows, (id) => `card:${id}`),
+      onPick: (cardId) => {
         const found = tensedCardById(work, cardId);
         if (found === undefined) return;
         // A card that turns exactly at 此刻 opens on both sides of the turn and
@@ -5120,10 +5068,9 @@ function AddPicker({
             if (turning) onNote(`card:${cardId}`);
           },
         });
-      }}
-      onClose={onClose}
-    />
-  );
+      },
+    });
+  };
 }
 
 export function WriteSurface() {

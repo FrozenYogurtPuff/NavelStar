@@ -14,6 +14,7 @@ import {
   rowIdFromPoint,
   timePickerRows,
   type InsertTarget,
+  type PickerRow,
 } from "../pickers";
 import { pointRank } from "../model";
 import { useSession } from "../session";
@@ -78,6 +79,22 @@ export type PickerRequest =
       current?: readonly (string | null)[];
       /** Story order, so the list and the sent text can follow it as given. */
       onPick: (timePointIds: (string | null)[]) => void;
+    }
+  | {
+      /**
+       * 一把现成的行：上下文面板「＋ 添加…」那几把（计划节点、卷纲章纲、参考资料、设定与关系，09-30 起还有节拍 / 故事线 / 时间点 /
+       * 笔记），行由调用方算好交来。
+       *
+       * ~~那几把从前直接画在面板里~~：`TreePicker` 是 `absolute inset-0` 的一层，画在右栏里就只盖得住右栏——520px 的框左边被栏裁掉
+       * 一截、右边伸出屏幕（09-30 真浏览器里量的：框的左边在 x=1086，右栏从 1124 起，标题只剩「加计划节点」）。挪到这里，同
+       * 「＋ 添加正文」那一把一样盖在整个页面上。
+       */
+      kind: "rows";
+      title: string;
+      placeholder: string;
+      rows: PickerRow[];
+      unavailable?: { ids: ReadonlySet<string>; reason: string };
+      onPick: (id: string) => void;
     };
 
 type MomentRequest = Extract<PickerRequest, { kind: "moments" }>;
@@ -109,6 +126,22 @@ export function PickerHost({ children }: { children: ReactNode }) {
           onPick={(id) => {
             request.onPick(pointFromRowId(id));
             close();
+          }}
+          onClose={close}
+        />
+      )}
+
+      {request?.kind === "rows" && (
+        <TreePicker
+          title={request.title}
+          placeholder={request.placeholder}
+          rows={request.rows}
+          unavailable={request.unavailable}
+          selectedId={null}
+          onPick={(id) => {
+            // 先关、再交出去：交出去的那一头可能接着开下一把（设定与关系 → 取哪几刻的版本），后关的话会把那一把一起关掉。
+            close();
+            request.onPick(id);
           }}
           onClose={close}
         />
