@@ -349,6 +349,24 @@ export function TreeList({
   const indent = compact ? 12 : 16;
   const pad = compact ? 4 : 8;
 
+  /**
+   * 两段之间那条淡分割线（`PickerRow.division`）画在哪几行上面：**画出来的**相邻两个第 0 层行分属两段，画在后一个上面。按 `visible`
+   * 算，不按全部的行——筛选、搜索把一段整个拿掉了，就没有「相邻的两段」，也就没有线（不留一条孤零零的线）。谁都不带 `division`
+   * （模态选择器）就一条都没有。
+   */
+  const dividedAbove = new Set<string>();
+  let lastTop: PickerRow | null = null;
+  for (const row of visible) {
+    if (row.depth !== 0) continue;
+    if (lastTop !== null && lastTop.division !== row.division) dividedAbove.add(row.id);
+    lastTop = row;
+  }
+  // 和侧栏里已有的分隔线（搜索框、筛选那一格底下）同一种浅色。
+  const divider = (row: PickerRow) =>
+    dividedAbove.has(row.id) ? (
+      <div role="separator" data-row-divider={row.id} className="mx-1 my-1 border-t border-[#eee5da]" />
+    ) : null;
+
   return (
     <>
       <div
@@ -406,6 +424,7 @@ export function TreeList({
             const action = headerAction?.(row) ?? null;
             return (
               <Fragment key={row.id}>
+                {divider(row)}
                 {gap(index)}
                 {action === null ? (
                   header
@@ -422,6 +441,7 @@ export function TreeList({
           const blocked = reason !== null;
           return (
             <Fragment key={row.id}>
+              {divider(row)}
               {gap(index)}
               <div className="flex items-center">
                 {row.expandable ? (

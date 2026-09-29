@@ -2,11 +2,12 @@ import { SEARCH_HIT_KINDS, type SearchHit } from "./api/writes";
 import {
   CARD_KINDS,
   cardFamily,
+  cardGroupLabel,
   cardKeywords,
+  cardOnTopOfDirectory,
   cardParent,
   cardShelf,
   cardTitle,
-  cardTypeLabel,
   cardsOfKind,
   refKey,
   type CardKind,
@@ -16,15 +17,19 @@ import type { PickerRow } from "./pickers";
 import type { Work } from "./types";
 
 /**
- * 浮窗侧栏的目录（设计 `docs/float-cards-design.md` §3，单子 F2）：**行全从模板表来**——哪几类、每类叫什么、谁挂在谁底下（`parent`）、
- * 没有上一层的按什么分格（`shelf`）、除了名字还按什么搜（`keywords`）、筛选小签归哪一格（`family`）。这个文件里一类的名字都不出现：
- * 模板表里加一类，目录里就多一组。
+ * 浮窗侧栏的目录（设计 `docs/float-cards-design.md` §3，单子 F2）：**行全从模板表来**——哪几类、每组叫什么（`groupLabel`）、
+ * 哪几组排最上面（`topOfDirectory`）、谁挂在谁底下（`parent`）、没有上一层的按什么分格（`shelf`）、除了名字还按什么搜（`keywords`）、
+ * 筛选小签归哪一格（`family`）。这个文件里一类的名字都不出现：模板表里加一类，目录里就多一组。
  *
  * 画它用的是 `TreeList`（和模态选择器同一份列表体：搜索、折叠、保留祖先）。
  *
  * ## 一组里怎么挂
  *
- * 十二类各一组（组头在第 0 层，可折叠）。组里每张卡**只出一行**，行 id 就是 `refKey`（`chapter:c1` 和 `chapterOutline:c1` 是两行）。
+ * 十二类各一组（组头在第 0 层，可折叠）。**笔记那一组排最上面**，底下一条淡分割线，再往下是书里的那些组，照 `CARD_KINDS` 的先后
+ * （作者 09-29：「笔记移动到侧边栏的第一条，并且笔记和下面的内容有个简单的淡分割线」）。线画在哪由组头行带的 `division` 说、
+ * `TreeList` 按**画出来的**行画：筛选、搜索把哪一段整个拿掉了，就没有线。
+ *
+ * 组里每张卡**只出一行**，行 id 就是 `refKey`（`chapter:c1` 和 `chapterOutline:c1` 是两行）。
  * 顺着 `parent` 往上找：
  *
  * - 上一层是**同一类**的卡（计划节点的上一层节点、时间轴的文件夹）：这一行挂在它底下，它自己也是一行能打开的卡；
@@ -49,10 +54,21 @@ export function rowCard(rowId: string): CardRef | null {
   return { kind: kind as CardKind, id: rowId.slice(colon + 1) };
 }
 
+/** 目录里各组的先后：排最上面的那几类（笔记），再是书里的那些，各自照 `CARD_KINDS` 的先后。 */
+const DIRECTORY_KINDS: readonly CardKind[] = [
+  ...CARD_KINDS.filter(cardOnTopOfDirectory),
+  ...CARD_KINDS.filter((kind) => !cardOnTopOfDirectory(kind)),
+];
+
+/** 目录分两段：最上面那一段和书里的。组头行带着它，`TreeList` 在画出来的两段之间画线（`PickerRow.division`）。 */
+function divisionOf(kind: CardKind): string {
+  return cardOnTopOfDirectory(kind) ? "top" : "book";
+}
+
 /**
- * 类型筛选那一排小签（「全部」之外的那几枚），按表里第一次出现的先后：正文 / 大纲 / 计划 / 时间轴 / 设定 / 关系 / 资料 / 守则。
+ * 类型筛选那一排小签（「全部」之外的那几枚），照目录里各组的先后：笔记 / 正文 / 大纲 / 计划 / 时间轴 / 设定 / 关系 / 资料 / 守则。
  */
-export const CARD_FAMILIES: readonly string[] = CARD_KINDS.map(cardFamily).filter(
+export const CARD_FAMILIES: readonly string[] = DIRECTORY_KINDS.map(cardFamily).filter(
   (family, index, all) => all.indexOf(family) === index,
 );
 
@@ -67,6 +83,8 @@ type Node = {
   readonly label: string;
   readonly card: CardRef | null;
   readonly keywords?: readonly string[];
+  /** 只有组头带（`divisionOf`）。 */
+  readonly division?: string;
   readonly children: Node[];
 };
 
@@ -76,7 +94,7 @@ function header(id: string, label: string): Node {
 
 /** 这一类的一整组，挂成树。 */
 function groupTree(work: Work, kind: CardKind): Node {
-  const root = header(groupRowId(kind), cardTypeLabel(kind));
+  const root: Node = { ...header(groupRowId(kind), cardGroupLabel(kind)), division: divisionOf(kind) };
   const cards = cardsOfKind(work, kind);
   const nodes = new Map<string, Node>();
   for (const card of cards) {
@@ -164,14 +182,15 @@ function flatten(node: Node, depth: number, out: PickerRow[]): void {
     hint: depth === 0 ? `${count(node)}` : "",
     expandable: node.children.length > 0,
     ...(node.keywords === undefined ? {} : { keywords: node.keywords }),
+    ...(node.division === undefined ? {} : { division: node.division }),
   });
   for (const child of node.children) flatten(child, depth + 1, out);
 }
 
-/** 目录的行：`kinds` 里那几类，按 `CARD_KINDS` 的先后，每类一组。 */
+/** 目录的行：`kinds` 里那几类，每类一组，按目录里各组的先后（笔记在最上面）。 */
 export function directoryRows(work: Work, kinds: readonly CardKind[] = CARD_KINDS): PickerRow[] {
   const out: PickerRow[] = [];
-  for (const kind of CARD_KINDS) {
+  for (const kind of DIRECTORY_KINDS) {
     if (!kinds.includes(kind)) continue;
     flatten(groupTree(work, kind), 0, out);
   }

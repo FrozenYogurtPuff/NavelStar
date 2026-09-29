@@ -69,8 +69,71 @@ describe("十二类都在目录里", () => {
   });
 });
 
+describe("笔记那一组在最上面，和书里的组分两段；组名「正文」「卷纲」（作者 09-29）", () => {
+  const groups = (list: readonly PickerRow[]) => list.filter((row) => row.depth === 0);
+
+  it("组的先后：笔记第一，底下照 CARD_KINDS 的先后", () => {
+    expect(groups(rows).map((row) => row.id)).toEqual([
+      "group:note",
+      "group:chapter",
+      "group:chapterOutline",
+      "group:volume",
+      "group:beat",
+      "group:line",
+      "group:planNode",
+      "group:timeNode",
+      "group:concept",
+      "group:relation",
+      "group:material",
+      "group:writingRule",
+    ]);
+  });
+
+  it("组头带着它归哪一段（TreeList 在两段之间画线）：笔记一段，其余一段；组里的行不带", () => {
+    expect(groups(rows).map((row) => [row.id, row.division])).toEqual([
+      ["group:note", "top"],
+      ...groups(rows)
+        .slice(1)
+        .map((row) => [row.id, "book"]),
+    ]);
+    expect(rows.filter((row) => row.depth > 0 && row.division !== undefined)).toEqual([]);
+  });
+
+  it("组名：装着卷 → 章的那一组叫「正文」，卷卡那一组叫「卷纲」，别的照卡的类型小签；组里的卷抬头照旧是卷名", () => {
+    expect(groups(rows).map((row) => row.label)).toEqual([
+      "笔记",
+      "正文",
+      "章纲",
+      "卷纲",
+      "节拍",
+      "故事线",
+      "计划节点",
+      "时间轴",
+      "设定卡",
+      "关系卡",
+      "参考资料",
+      "写作守则",
+    ]);
+    expect(byId("chapter>volume:v1").label).toBe("卷一 · 青绫");
+    expect(byId("beat>volume:v1").label).toBe("卷一 · 青绫");
+  });
+
+  it("筛掉笔记：书里那一段照旧、先后不变；只要笔记：只有那一组", () => {
+    expect(groups(directoryRows(cardsBook, kindsOfFamilies(new Set(["正文"])))).map((row) => row.id)).toEqual([
+      "group:chapter",
+      "group:beat",
+    ]);
+    expect(groups(directoryRows(cardsBook, kindsOfFamilies(new Set(["笔记"])))).map((row) => row.id)).toEqual(["group:note"]);
+    expect(groups(directoryRows(cardsBook, kindsOfFamilies(new Set(["正文", "笔记"])))).map((row) => row.id)).toEqual([
+      "group:note",
+      "group:chapter",
+      "group:beat",
+    ]);
+  });
+});
+
 describe("按 parent() 挂：同一类挂在它底下，别的类画成抬头", () => {
-  it("章：卷是抬头（不能打开），章挂在它底下；卷那一张自己在「卷」那一组里", () => {
+  it("章：卷是抬头（不能打开），章挂在它底下；卷那一张自己在「卷纲」那一组里", () => {
     const head = byId("chapter>volume:v1");
     expect(head).toMatchObject({ selectable: false, expandable: true, label: "卷一 · 青绫", depth: 1 });
     expect(childrenOf("chapter>volume:v1")).toEqual([
@@ -145,8 +208,8 @@ describe("按 parent() 挂：同一类挂在它底下，别的类画成抬头", 
 });
 
 describe("类型筛选", () => {
-  it("小签从模板表收出来，先后照表：正文 / 大纲 / 计划 / 时间轴 / 设定 / 关系 / 资料 / 守则 / 笔记", () => {
-    expect(CARD_FAMILIES).toEqual(["正文", "大纲", "计划", "时间轴", "设定", "关系", "资料", "守则", "笔记"]);
+  it("小签从模板表收出来，先后照目录里各组（笔记在最前）：笔记 / 正文 / 大纲 / 计划 / 时间轴 / 设定 / 关系 / 资料 / 守则", () => {
+    expect(CARD_FAMILIES).toEqual(["笔记", "正文", "大纲", "计划", "时间轴", "设定", "关系", "资料", "守则"]);
   });
 
   it("一枚都不选 = 全部；选几枚就只出那几组", () => {

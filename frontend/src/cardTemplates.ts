@@ -139,12 +139,25 @@ export type SectionSpec<E> = {
 
 export type CardTemplate<E extends { readonly id: string }> = {
   readonly kind: CardKind;
-  /** 「章」「章纲」「设定卡」……和提议卡的类型小签同一套词（`changeList.ts` 的 `FAMILY_WORD`）。 */
+  /**
+   * 「章」「章纲」「卷纲」「设定卡」……卡上的类型小签、「最近打开的」那一行、链接小签的提示都印它；目录里那一组也叫它，除非另给
+   * `groupLabel`。
+   */
   readonly typeLabel: string;
+  /**
+   * 目录里这一组叫什么，不给就是 `typeLabel`。只有章给：那一组里装着卷（抬头）和章，组名再叫「章」就和里面的东西混了（作者 09-29：
+   * 「章改名为正文（因为里面已经有卷和章）」）。卡上的小签照旧是「章」——一张卡就是一章。
+   */
+  readonly groupLabel?: string;
+  /**
+   * 目录里这一组排在最上面，和底下书里的那些组之间隔一条淡分割线（笔记：它不是书里哪一处的东西，是作者自己的草稿本；作者 09-29：
+   * 「笔记移动到侧边栏的第一条，并且笔记和下面的内容有个简单的淡分割线」）。不给 = 书里的东西，照 `CARD_KINDS` 的先后排在线下面。
+   */
+  readonly topOfDirectory?: boolean;
   /** `ui.tsx` 里已有的记号名。 */
   readonly glyph: string;
   /**
-   * 浮窗侧栏那一排类型筛选小签上归哪一格（「正文」「大纲」「计划」……）。小签就是按表里第一次出现的先后从这一格收出来的：
+   * 浮窗侧栏那一排类型筛选小签上归哪一格（「正文」「大纲」「计划」……）。小签就是按目录里各组的先后从这一格收出来的：
    * 新加一类、给一个新的词（笔记卡的「笔记」），那一排自己多一枚。
    */
   readonly family: string;
@@ -430,6 +443,7 @@ function chapterNumberOf(work: Work, chapter: Chapter): string {
 const chapterTemplate: CardTemplate<Chapter> = {
   kind: "chapter",
   typeLabel: "章",
+  groupLabel: "正文",
   glyph: "write",
   family: "正文",
   reveal: (chapter) => ({ to: "place", place: { page: "write", chapterId: chapter.id, beatId: null } }),
@@ -504,7 +518,9 @@ const chapterOutlineTemplate: CardTemplate<Chapter> = {
 
 const volumeTemplate: CardTemplate<Volume> = {
   kind: "volume",
-  typeLabel: "卷",
+  // ~~「卷」~~：作者 09-29「最外层的卷改名为卷纲」——目录「正文」那一组里已经有卷（抬头），这一组给的是卷纲（卷名只读、卷纲能改）。
+  // 小签跟着叫「卷纲」，同章纲那张卡叫「章纲」；上下文里这一条本来就叫「卷纲 · 卷名」。
+  typeLabel: "卷纲",
   glyph: "outline",
   family: "大纲",
   reveal: (volume) => ({ to: "outline", scope: "volume", id: volume.id }),
@@ -909,10 +925,12 @@ const writingRuleTemplate: CardTemplate<WritingRule> = {
  * 浮窗里」）。整张卡就是一段正文，**整张都能改**（它「最核心的正文」就是全部）；首行非空的字当标题（`noteTitle`），空笔记叫「新笔记」。
  * 按最后修改时间倒序（`GET /work` 已经排好；本地一改就挪到最前、`updatedAt` 记成此刻——`session.updateNote`）。没有主界面落点（没有
  * `reveal`），没有推导链接，不挂在谁底下；卡上能删（同资料：先确认）。进上下文是「参考资料」那一段的 `note:<id>`（F5 留好的那一支）。
+ * 目录里这一组排最上面，底下一条淡分割线再接书里的那些组（`topOfDirectory`）。
  */
 const noteTemplate: CardTemplate<Note> = {
   kind: "note",
   typeLabel: "笔记",
+  topOfDirectory: true,
   glyph: "note",
   family: "笔记",
   all: (work) =>
@@ -1109,6 +1127,16 @@ const ERASED: { readonly [K in CardKind]: ErasedTemplate } = {
 
 export function cardTypeLabel(kind: CardKind): string {
   return CARD_TEMPLATES[kind].typeLabel;
+}
+
+/** 目录里这一类那一组的组名（`groupLabel`，不给就是 `typeLabel`）。 */
+export function cardGroupLabel(kind: CardKind): string {
+  return CARD_TEMPLATES[kind].groupLabel ?? CARD_TEMPLATES[kind].typeLabel;
+}
+
+/** 目录里这一组排在最上面、分割线上面（`topOfDirectory`）。 */
+export function cardOnTopOfDirectory(kind: CardKind): boolean {
+  return CARD_TEMPLATES[kind].topOfDirectory === true;
 }
 
 export function cardFamily(kind: CardKind): string {

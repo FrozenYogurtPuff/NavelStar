@@ -61,6 +61,11 @@ export type PickerRow = {
    * 搜法和从前一样只看 `label`。
    */
   keywords?: readonly string[];
+  /**
+   * 第 0 层的行归哪一段。画出来的相邻两个第 0 层行分属两段，`TreeList` 在它们中间画一条淡分割线（浮窗侧栏：笔记那一组和书里的
+   * 那些组）。只有浮窗侧栏的目录填；模态选择器不填，一条线都不画。
+   */
+  division?: string;
 };
 
 /**

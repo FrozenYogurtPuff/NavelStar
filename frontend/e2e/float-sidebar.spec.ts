@@ -148,7 +148,7 @@ test("浮窗目录：宽窄两种侧栏、目录开卡、⌘ / 中键后台开�
   const hitIds = await hits.evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-hit")));
   expect(new Set(hitIds).size).toBe(hitIds.length);
   expect(hitIds).toContain("chapter:c3");
-  await expect(win.getByRole("region", { name: "正文命中" })).toContainText("只搜章、章纲、卷、计划节点、设定卡、关系卡、参考资料");
+  await expect(win.getByRole("region", { name: "正文命中" })).toContainText("只搜章、章纲、卷纲、计划节点、设定卡、关系卡、参考资料");
   // 截图取景：目录那一列滚到「正文命中」的抬头贴着顶（只滚那一列自己，不用 scrollIntoView——它会顺着祖先一路滚）。
   await win.getByRole("region", { name: "正文命中" }).evaluate((section) => {
     const list = section.parentElement!;

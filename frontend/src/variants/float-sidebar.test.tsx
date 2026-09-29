@@ -93,11 +93,12 @@ function searchDirectory(frame: HTMLElement, text: string) {
 }
 
 describe("目录：十二组、空白标签页", () => {
-  it("新建的窗口是空白标签页：目录开着，十二组组头都在（N2 起多了笔记），右边一句「从左边挑一张卡打开」", () => {
+  it("新建的窗口是空白标签页：目录开着，十二组组头都在（N2 起多了笔记，09-29 起它排第一），右边一句「从左边挑一张卡打开」", () => {
     mount();
     const frame = newWindow();
     expect(sidebar(frame)).not.toBeNull();
     expect(visibleRows(frame).filter((id) => id.startsWith("group:"))).toEqual([
+      "group:note",
       "group:chapter",
       "group:chapterOutline",
       "group:volume",
@@ -109,7 +110,6 @@ describe("目录：十二组、空白标签页", () => {
       "group:relation",
       "group:material",
       "group:writingRule",
-      "group:note",
     ]);
     expect(frame.querySelector("[data-float-blank]")!.textContent).toContain("从左边挑一张卡打开");
     // F1 那份临时的「全书卡片」清单换掉了。
@@ -155,6 +155,109 @@ describe("类型筛选", () => {
     fireEvent.click(chips.getByRole("button", { name: "正文" }));
     fireEvent.click(chips.getByRole("button", { name: "大纲" }));
     expect(visibleRows(frame).filter((id) => id.startsWith("group:"))).toEqual(["group:chapterOutline", "group:volume"]);
+  });
+});
+
+describe("笔记那一组在最上面，底下一条淡分割线；组名「正文」「卷纲」（作者 09-29）", () => {
+  /** 目录里此刻画出来的行和分割线，照屏幕上的先后；分割线记成「——」。 */
+  const sequence = (frame: HTMLElement) =>
+    [...(sidebar(frame)?.querySelectorAll<HTMLElement>("[data-row-id], [data-row-divider]") ?? [])].map((one) =>
+      one.dataset.rowDivider !== undefined ? "——" : one.dataset.rowId!,
+    );
+  const dividers = (frame: HTMLElement) => [...(sidebar(frame)?.querySelectorAll<HTMLElement>("[data-row-divider]") ?? [])];
+  const chips = (frame: HTMLElement) => within(within(frame).getByRole("group", { name: "按类型筛选" }));
+  const groupHead = (frame: HTMLElement, kind: string) =>
+    sidebar(frame)!.querySelector<HTMLElement>(`button[data-row-id="group:${kind}"]`)!;
+  /** 卡顶上那一条里的类型小签（记号是 `aria-hidden` 的，不算）。 */
+  const kindTag = (frame: HTMLElement, kind: string) =>
+    [...frame.querySelector<HTMLElement>(`[data-float-card-bar] [data-card-kind="${kind}"]`)!.childNodes]
+      .filter((one) => !(one instanceof HTMLElement && one.getAttribute("aria-hidden") === "true"))
+      .map((one) => one.textContent)
+      .join("");
+
+  it("一打开：笔记组头在最上面，紧接着一条分割线，再往下是书里的那些组；摊开笔记，线跟到它最后一张下面", () => {
+    mount();
+    const frame = newWindow();
+    expect(sequence(frame).slice(0, 4)).toEqual(["group:note", "——", "group:chapter", "group:chapterOutline"]);
+    expect(dividers(frame)).toHaveLength(1);
+    expect(dividers(frame)[0]).toHaveAttribute("role", "separator");
+    fireEvent.click(groupHead(frame, "note"));
+    expect(sequence(frame).slice(0, 5)).toEqual(["group:note", "note:nt1", "note:nt2", "——", "group:chapter"]);
+    expect(dividers(frame)).toHaveLength(1);
+  });
+
+  it("组名：「正文」（卷 → 章那一组）、「卷纲」（卷卡那一组）；「章纲」「节拍」照旧", () => {
+    mount();
+    const frame = newWindow();
+    expect(groupHead(frame, "chapter").textContent).toMatch(/^正文\d+$/);
+    expect(groupHead(frame, "volume").textContent).toMatch(/^卷纲\d+$/);
+    expect(groupHead(frame, "chapterOutline").textContent).toMatch(/^章纲\d+$/);
+    expect(groupHead(frame, "beat").textContent).toMatch(/^节拍\d+$/);
+    expect(groupHead(frame, "note").textContent).toMatch(/^笔记\d+$/);
+  });
+
+  it("卡上的类型小签：卷卡跟着叫「卷纲」；章卡照旧是「章」（一张卡就是一章）", () => {
+    mount();
+    const frame = newWindow();
+    openHere(frame, { kind: "volume", id: "v1" });
+    expect(kindTag(frame, "volume")).toBe("卷纲");
+    openHere(frame, { kind: "chapter", id: "c3" });
+    expect(kindTag(frame, "chapter")).toBe("章");
+  });
+
+  it("筛选：只看「正文」、只看「笔记」都没有线（不留一条孤零零的线）；笔记连着正文一起看，线回来", () => {
+    mount();
+    const frame = newWindow();
+    fireEvent.click(chips(frame).getByRole("button", { name: "正文" }));
+    expect(sequence(frame)).toEqual(["group:chapter", "group:beat"]);
+    fireEvent.click(groupHead(frame, "chapter"));
+    expect(sequence(frame)[0]).toBe("group:chapter");
+    expect(dividers(frame)).toHaveLength(0);
+
+    fireEvent.click(chips(frame).getByRole("button", { name: "正文" }));
+    fireEvent.click(chips(frame).getByRole("button", { name: "笔记" }));
+    expect(sequence(frame)).toEqual(["group:note"]);
+    fireEvent.click(groupHead(frame, "note"));
+    expect(sequence(frame)).toEqual(["group:note", "note:nt1", "note:nt2"]);
+    expect(dividers(frame)).toHaveLength(0);
+
+    // 「正文」那一组上面摊开过，还摊着。
+    fireEvent.click(chips(frame).getByRole("button", { name: "正文" }));
+    expect(sequence(frame).slice(0, 5)).toEqual(["group:note", "note:nt1", "note:nt2", "——", "group:chapter"]);
+    expect(sequence(frame).at(-1)).toBe("group:beat");
+    expect(dividers(frame)).toHaveLength(1);
+  });
+
+  it("搜：只命中笔记、只命中书里的，都没有线；两边都有命中，线在两段中间", () => {
+    mount();
+    const frame = newWindow();
+    searchDirectory(frame, "用鼓");
+    expect(sequence(frame)).toEqual(["group:note", "note:nt1"]);
+    searchDirectory(frame, "青绫");
+    expect(visibleRows(frame)).not.toContain("group:note");
+    expect(dividers(frame)).toHaveLength(0);
+    searchDirectory(frame, "巡夜");
+    const both = sequence(frame);
+    expect(both.slice(0, 3)).toEqual(["group:note", "note:nt1", "——"]);
+    expect(both.filter((one) => one === "——")).toHaveLength(1);
+    expect(both.length).toBeGreaterThan(4);
+  });
+
+  it("「笔记」那一枚筛选小签排在「全部」后面第一枚（照目录里各组的先后）", () => {
+    mount();
+    const frame = newWindow();
+    expect(chips(frame).getAllByRole("button").map((chip) => chip.textContent)).toEqual([
+      "全部",
+      "笔记",
+      "正文",
+      "大纲",
+      "计划",
+      "时间轴",
+      "设定",
+      "关系",
+      "资料",
+      "守则",
+    ]);
   });
 });
 
@@ -248,7 +351,7 @@ describe("连正文一起搜（GET /search）", () => {
     expect(calls).toEqual([`/api/search?q=${encodeURIComponent("青绫")}`]);
     expect(hits).toEqual(["chapter:c3", "chapterOutline:c1", "concept:k3"]);
     const section = within(frame).getByRole("region", { name: "正文命中" });
-    expect(section.textContent).toContain("只搜章、章纲、卷、计划节点、设定卡、关系卡、参考资料");
+    expect(section.textContent).toContain("只搜章、章纲、卷纲、计划节点、设定卡、关系卡、参考资料");
     expect(frame.querySelector('[data-float-hit="chapter:c3"]')!.textContent).toContain("3 处");
   });
 
