@@ -4,20 +4,25 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import {
-  CAPSULE_BODY_CLASS,
-  CAPSULE_DONE_BODY_CLASS,
-  CAPSULE_FAILED_BODY_CLASS,
-  CAPSULE_REJECTED_BODY_CLASS,
+  CAPSULE_EDGE,
+  CAPSULE_GLOW,
+  CAPSULE_INK_BODY_CLASS,
+  CAPSULE_WASH,
   EXIT_BUTTON_CLASS,
   EXIT_BUTTON_DONE_CLASS,
+  EXIT_INK_SHADE,
 } from "./liveCapsuleLayout";
+import { capsuleTone, capsuleToneInk } from "./LiveCapsule";
+import { inkShade, inkTint, inkWash, STATUS_INK, type CardStatus } from "../statusWords";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
 /**
  * 胶囊按光标停着的那一条的状态整枚换色，不摆状态小签（作者 2026-09-27：「已拒绝的也是显示成淡红色的，失效显示成淡灰色的，不再显示
- * 状态小签」；已采纳用完成那一套绿，同日上午那一单）：已采纳绿、已拒绝淡红、失败淡灰、待处理平常白；全部处理完时一律完成那一套。
+ * 状态小签」；已采纳用完成那一套绿，同日上午那一单）。~~已采纳绿、已拒绝淡红、失败淡灰~~——09-29 起跟着墨点色走（作者：「跟，但是待处理的
+ * 是现在默认颜色，不跟着换；其他的都跟着变」）：已采纳、全部处理完是已采纳墨点色的淡底，已拒绝、失败各是自己那一档墨点色的淡底，都从
+ * `STATUS_INK` 取（和合成卡那几行、live 面板那几颗墨点同一张表）；待处理平常白，**类名写死成改之前那一串**，守住「不跟」。
  * 读屏照样知道是什么状态（胶囊里一段看不见的文字）。
  *
  * 挂的是真组合（`VariantA` + 协作栏 + 清单面板 + 胶囊 + live 面板），网络换成桩（同 `live-check-all.test.tsx`）。
@@ -167,9 +172,33 @@ const exitButton = () => within(capsule()).getByRole("button", { name: "退出 l
 /** 读屏那一段（看不见的文字）说的状态；没有是 `null`。 */
 const spoken = () => capsule().querySelector("[data-live-status]")?.textContent ?? null;
 
+/**
+ * 待处理那一枚改之前的类名，**写死在这里**，不借 `CAPSULE_BODY_CLASS`：借了的话那个常量自己跟着变了（比如也换成亮绿），这一条跟着一起变、
+ * 照样绿。作者 09-29：「待处理的是现在默认颜色，不跟着换」。
+ */
+const PLAIN_BEFORE =
+  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#dbd0c2] bg-white px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(73,58,43,0.18)] transition-colors duration-300 motion-reduce:transition-none";
+
+/**
+ * 胶囊的配色：`null` = 平常那一枚（和改之前一个字节不差、没有行内颜色）；否则是那一档墨点色（`STATUS_INK`）混进白底的淡底和描边、加透明度
+ * 的投影——和墨点同一个来源。
+ */
+function expectInk(ink: CardStatus | null) {
+  if (ink === null) {
+    expect(capsule().className).toBe(PLAIN_BEFORE);
+    // 一条行内样式都没有（从换过色的那一档回到平常时 React 会留一个空的 `style=""`，不带任何样式）。
+    expect(capsule().style.cssText).toBe("");
+    return;
+  }
+  expect(capsule().className).toBe(CAPSULE_INK_BODY_CLASS);
+  expect(capsule().style.backgroundColor).toBe(inkWash(ink, CAPSULE_WASH));
+  expect(capsule().style.borderColor).toBe(inkWash(ink, CAPSULE_EDGE));
+  expect(capsule().style.boxShadow).toContain(inkTint(ink, CAPSULE_GLOW));
+}
+
 /** 胶囊的样子：配色、有没有状态小签（`data-live-note`，不许有）、读屏说什么、退出钮。 */
-function expectTone(bodyClass: string, said: string | null, exitClass = EXIT_BUTTON_CLASS) {
-  expect(capsule().className).toBe(bodyClass);
+function expectTone(ink: CardStatus | null, said: string | null, exitClass = EXIT_BUTTON_CLASS) {
+  expectInk(ink);
   expect(capsule().querySelector("[data-live-note]")).toBeNull();
   for (const word of ["已应用", "已拒绝", "失败"]) {
     // 屏幕上看得见的那几格里没有这几个词：只在读屏那一段里。
@@ -178,6 +207,12 @@ function expectTone(bodyClass: string, said: string | null, exitClass = EXIT_BUT
   }
   expect(spoken()).toBe(said);
   expect(exitButton().className).toBe(exitClass);
+  // 实心退出钮（全部处理完）跟着「完成」走：已采纳墨点色压深四成；平常那一颗没有行内颜色。
+  if (exitClass === EXIT_BUTTON_DONE_CLASS) {
+    expect(exitButton().style.getPropertyValue("--exit-ink")).toBe(inkShade("adopted", EXIT_INK_SHADE));
+  } else {
+    expect(exitButton().style.cssText).toBe("");
+  }
 }
 
 /** 四条：a、x、c、d。`x` 要改的「浸透一角」就在 `a` 要换掉的那一截里——`a` 一写，`x` 就找不到了（失败）。 */
@@ -191,12 +226,12 @@ function four(): ChangeItemView[] {
 }
 
 describe("胶囊按条目状态整枚换色、不摆状态小签（作者 09-27）", () => {
-  it("已拒绝淡红、失败淡灰、待处理平常、已采纳完成绿，都没有小签、读屏说得出状态；全部处理完时停在已拒绝的那一条也是完成那一套", async () => {
+  it("已拒绝深灰、失败偏红、已采纳灰绿（各自墨点色的淡底）、待处理平常白一个字节不变，都没有小签、读屏说得出状态；全部处理完时停在已拒绝的那一条也是完成那一套（= 已采纳那一档）", async () => {
     const items = four();
     stub(items);
     open();
     await enter(4);
-    expectTone(CAPSULE_BODY_CLASS, null);
+    expectTone(null, null);
 
     // 第 3 处放弃（跳到第 4 处），退回去看：淡红，读屏说「已拒绝」，还有待处理的——不是完成那一套。
     await step("2/4");
@@ -205,12 +240,12 @@ describe("胶囊按条目状态整枚换色、不摆状态小签（作者 09-27�
     await waitFor(() => expect(position()).toBe("4/4"));
     await back("3/4");
     expect(capsule()).toHaveAttribute("data-live-tone", "rejected");
-    expectTone(CAPSULE_REJECTED_BODY_CLASS, "已拒绝");
+    expectTone("rejected", "已拒绝");
 
     // 第 1 处（待处理）：平常。应用它：第 2 处跟着变成失败（找不到了），跳到下一条待处理的第 4 处。
     await back("2/4");
     await back("1/4");
-    expectTone(CAPSULE_BODY_CLASS, null);
+    expectTone(null, null);
     await adopt();
     await waitFor(() => expect(position()).toBe("4/4"));
     await waitFor(() => expect(statusOf(items)[0]).toBe("a:adopted"));
@@ -219,21 +254,44 @@ describe("胶囊按条目状态整枚换色、不摆状态小签（作者 09-27�
     await back("3/4");
     await back("2/4");
     await waitFor(() => expect(capsule()).toHaveAttribute("data-live-tone", "failed"));
-    expectTone(CAPSULE_FAILED_BODY_CLASS, "失败");
+    expectTone("failed", "失败");
 
     // 第 1 处（已采纳）：完成那一套绿，退出钮照旧。
     await back("1/4");
-    expectTone(CAPSULE_DONE_BODY_CLASS, "已应用");
+    expectTone("adopted", "已应用");
 
     // 第 4 处（最后一条待处理的）放弃：全部处理完，停在它身上——完成那一套（退出钮实心），不是淡红。
     await step("2/4");
     await step("3/4");
     await step("4/4");
-    expectTone(CAPSULE_BODY_CLASS, null);
+    expectTone(null, null);
     await reject();
     await waitFor(() => expect(capsule()).toHaveAttribute("data-live-done", ""));
     expect(position()).toBe("4/4");
     expect(capsule()).toHaveAttribute("data-live-tone", "done");
-    expectTone(CAPSULE_DONE_BODY_CLASS, "已拒绝", EXIT_BUTTON_DONE_CLASS);
+    expectTone("adopted", "已拒绝", EXIT_BUTTON_DONE_CLASS);
+  });
+
+  it("几档各取哪一档墨点色：全部处理完 = 已采纳；已撤回 / 已作废 / 已过期跟同名那一档（~~一律淡灰~~）；待处理和没有光标是平常那一枚", () => {
+    expect(capsuleToneInk(capsuleTone(true, "rejected"))).toBe("adopted");
+    expect(capsuleToneInk(capsuleTone(true, null))).toBe("adopted");
+    for (const status of ["adopted", "rejected", "failed", "superseded", "stale", "reverted"] as const) {
+      expect(capsuleToneInk(capsuleTone(false, status))).toBe(status);
+    }
+    expect(capsuleToneInk(capsuleTone(false, "pending"))).toBeNull();
+    expect(capsuleToneInk(capsuleTone(false, null))).toBeNull();
+  });
+
+  it("各档底色、描边就是那一档墨点色混进白底（同一个来源）：已采纳灰绿、已拒绝深灰、失败偏红各不相同，也都不是平常的白", () => {
+    const wash = (ink: CardStatus) => inkWash(ink, CAPSULE_WASH);
+    const channels = (color: string) => (color.match(/\d+/g) ?? []).map(Number);
+    for (const ink of ["adopted", "rejected", "failed"] as const) {
+      // 淡底 = 白底往墨点色挪 0.16：每个通道都落在白和墨点色之间，离白更近。
+      const hex = STATUS_INK[ink];
+      const dot = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16));
+      channels(wash(ink)).forEach((one, at) => expect(Math.abs(one - Math.round(255 * 0.84 + dot[at] * 0.16))).toBeLessThanOrEqual(0));
+      expect(wash(ink)).not.toBe("rgb(255, 255, 255)");
+    }
+    expect(new Set([wash("adopted"), wash("rejected"), wash("failed")]).size).toBe(3);
   });
 });

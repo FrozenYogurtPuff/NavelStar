@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { RejectNote } from "../agent/RejectNote";
 import type { LiveDeckHandle } from "../agent/cardDecisions";
 import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
@@ -8,12 +8,12 @@ import { adoptInOrder, batchStopNote } from "./liveBatch";
 import type { CardStatus } from "../statusWords";
 import {
   CAPSULE_BODY_CLASS,
-  CAPSULE_DONE_BODY_CLASS,
-  CAPSULE_FAILED_BODY_CLASS,
-  CAPSULE_REJECTED_BODY_CLASS,
+  CAPSULE_INK_BODY_CLASS,
+  capsuleInkStyle,
   capsuleShellClass,
   EXIT_BUTTON_CLASS,
   EXIT_BUTTON_DONE_CLASS,
+  exitButtonInkStyle,
   FLOAT_MIN_WIDTH,
 } from "./liveCapsuleLayout";
 
@@ -134,6 +134,7 @@ export function LiveCapsule() {
   // 只有一条不出拖动条：没得拖。批阅框开着时也不出——它和框摆在同一块地方。
   const scrubbable = nav.total > 1 && opened === null;
   const tone = capsuleTone(nav.done, nav.status);
+  const toneInk = capsuleToneInk(tone);
 
   /*
     ✓✓「一次同意到这一条」（作者 2026-09-27：「✓ 后面再加一个 重叠的 ✓ icon按钮……表示从开始到现在的都一次性同意」）：队列里第 1 处
@@ -202,14 +203,17 @@ export function LiveCapsule() {
         /*
           **按光标停着的那一条的状态整枚换色，不摆状态小签**（作者 2026-09-27：「显示已同意的条目时badge不是添加一个新的「已应用的小
           气泡」，而是整个badge变绿，就像全局完成时候的那个badge背景变绿一样」「已拒绝的也是显示成淡红色的，失效显示成淡灰色的，不再显示
-          状态小签」）：已采纳完成绿、已拒绝淡红、失效淡灰、待处理平常白；全部处理完时一律完成那一套（「可以结束了」优先）。退出钮只在全部
-          处理完时变实心。哪一种配色见 `capsuleTone`，颜色见 `liveCapsuleLayout.ts`。
+          状态小签」）：~~已采纳完成绿、已拒绝淡红、失效淡灰~~——09-29 起跟着墨点色走（作者：「跟，但是待处理的是现在默认颜色，不跟着
+          换；其他的都跟着变」）：已采纳、全部处理完是已采纳墨点色（灰绿）的淡底，已拒绝深灰、失败偏红、已撤回灰红、已作废 / 已过期浅灰，各是
+          自己那一档墨点色的淡底；待处理照旧平常白。全部处理完时一律完成那一套（「可以结束了」优先）。退出钮只在全部处理完时变实心。哪一种
+          配色见 `capsuleTone`，颜色见 `liveCapsuleLayout.ts` 的 `capsuleInkStyle`。
         */
         data-live-adopted={nav.status === "adopted" ? "" : undefined}
         data-live-tone={tone}
         role="group"
         aria-label="live mode 导航"
-        className={TONE_CLASS[tone]}
+        className={toneInk === null ? CAPSULE_BODY_CLASS : CAPSULE_INK_BODY_CLASS}
+        style={toneInk === null ? undefined : capsuleInkStyle(toneInk)}
       >
         {/*
           **这一格永不折行、也不许被压窄**（`shrink-0 whitespace-nowrap`）。这条口径是
@@ -301,6 +305,7 @@ export function LiveCapsule() {
             `liveCapsuleLayout.ts`，只差颜色。
           */
           className={nav.done ? EXIT_BUTTON_DONE_CLASS : EXIT_BUTTON_CLASS}
+          style={nav.done ? (exitButtonInkStyle() as CSSProperties) : undefined}
         >
           退出 live mode
         </button>
@@ -357,38 +362,29 @@ export function LiveCapsule() {
   );
 }
 
-/** 胶囊整枚用哪一套配色。 */
-export type CapsuleTone = "plain" | "done" | "adopted" | "rejected" | "failed";
+/** 胶囊整枚用哪一套配色：平常（待处理、没有光标）、全部处理完，或者光标那一条那一档。 */
+export type CapsuleTone = "plain" | "done" | Exclude<CardStatus, "pending">;
 
 /**
- * 按光标停着的那一条的状态挑配色（作者 2026-09-27，见胶囊本体那一段）：**全部处理完优先**（「可以结束了」）；已采纳完成绿（同一套
- * 常量）；已拒绝淡红；失败，以及被顶掉 / 过期 / 旧的撤回这几档「这一条用不上了」，淡灰；待处理、没有光标，平常白。
+ * 按光标停着的那一条的状态挑配色（作者 2026-09-27，见胶囊本体那一段）：**全部处理完优先**（「可以结束了」）；待处理、没有光标，平常白；
+ * 其余几档各是自己那一档（09-29 起跟墨点色走，`TONE_INK`）。~~失败，以及被顶掉 / 过期 / 旧的撤回这几档「这一条用不上了」，一律淡灰~~
+ * ——墨点上那几档各有各的颜色（已撤回灰红、已作废 / 已过期浅灰），胶囊跟着墨点，就各跟各的。
  */
 export function capsuleTone(done: boolean, status: CardStatus | null): CapsuleTone {
   if (done) return "done";
-  switch (status) {
-    case "adopted":
-      return "adopted";
-    case "rejected":
-      return "rejected";
-    case "failed":
-    case "superseded":
-    case "stale":
-    case "reverted":
-      return "failed";
-    default:
-      return "plain";
-  }
+  if (status === null || status === "pending") return "plain";
+  return status;
 }
 
-/** 每一套配色对应的那一串类（都在 `liveCapsuleLayout.ts`，只差颜色那几格）。已采纳和全部处理完是同一套绿。 */
-const TONE_CLASS: Record<CapsuleTone, string> = {
-  plain: CAPSULE_BODY_CLASS,
-  done: CAPSULE_DONE_BODY_CLASS,
-  adopted: CAPSULE_DONE_BODY_CLASS,
-  rejected: CAPSULE_REJECTED_BODY_CLASS,
-  failed: CAPSULE_FAILED_BODY_CLASS,
-};
+/**
+ * 这一套配色取哪一档墨点色（`capsuleInkStyle`）；平常那一枚是 `null`——白底一个字节不动（作者 09-29：「待处理的是现在默认颜色，不跟着
+ * 换」）。**全部处理完 = 已采纳那一档**（原来就是「全部处理完一律完成那一套」，完成那一套现在就是已采纳墨点色）；别的档跟同名那一档。
+ */
+export function capsuleToneInk(tone: CapsuleTone): CardStatus | null {
+  if (tone === "plain") return null;
+  if (tone === "done") return "adopted";
+  return tone;
+}
 
 /** 鼠标离开计数和拖动条之后，隔这么久才收起（在两者之间挪过去那一下不收）。 */
 export const SCRUB_CLOSE_MS = 250;

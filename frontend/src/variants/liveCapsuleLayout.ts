@@ -4,8 +4,11 @@
  * 为什么不放在 `LiveCapsule.tsx` 里：e2e 那一侧要读它（判据不能在自己那边抄一份——
  * 抄的那一份看不见产品改了，2026-09-20 实测过：把产品阈值调低到 1200，照抄 1280 的那
  * 一族照绿）。而从 e2e 去 import 一个 `.tsx` 要给 e2e 的 tsconfig 开 JSX，还会把
- * `import.meta.env` 那一串依赖一起拖进来。这个文件没有 JSX、没有依赖，两边都 import 得动。
+ * `import.meta.env` 那一串依赖一起拖进来。这个文件没有 JSX、没有依赖，两边都 import 得动。~~没有依赖~~ 09-29 起引了 `statusWords.ts`（胶囊按墨点色换色）：那一个同样
+ * 没有依赖，照样两边都 import 得动。
  */
+
+import { inkShade, inkTint, inkWash, type CardStatus } from "../statusWords";
 
 /**
  * 够宽才浮。**这个数是量出来的，不是挑的。**
@@ -89,66 +92,61 @@ export const CAPSULE_WIDEST = 440;
 export const CAPSULE_BODY_CLASS =
   "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#dbd0c2] bg-white px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(73,58,43,0.18)] transition-colors duration-300 motion-reduce:transition-none";
 
-/**
- * 「全部处理完」那一枚（作者 2026-09-27：「live mode 全部完成后，胶囊颜色可以变绿色表示已经可以结束」；判据是会话的
- * `liveNav.done`）。**停在一条已采纳的条目上时也用这一套**（`liveNav.status` 是已采纳，作者 2026-09-27：「显示已同意的条目时badge不是添加一个
- * 新的「已应用的小气泡」，而是整个badge变绿，就像全局完成时候的那个badge背景变绿一样」）——同一组常量，不另起一套；那时退出钮照旧
- * 平常样子（`EXIT_BUTTON_DONE_CLASS` 只给全部处理完）。
- *
- * **只换颜色，形一格不动**：除了 `border` / `bg` / 投影那三格，和上面 `CAPSULE_BODY_CLASS` 逐字一样——胶囊纵向只剩 1px 余量
- * （上面那张表），换色时长高一点就盖住世界观页的「回到此刻」。
- *
- * 颜色和正文 diff 的新增绿同一色系（`diff.ts` 的 `markClass("added")`：底 `#dff0e2`、字 `#2f6b41`），但要读成「完成了」，
- * 不是又一处「新增」，所以比新增那一档**更淡**、不刺眼：
- *
- * | 格 | 平常 | 全部处理完 |
- * |---|---|---|
- * | 底 | `#ffffff` | `#eef7f0`（新增底 `#dff0e2` 再淡一档） |
- * | 描边 | `#dbd0c2` | `#b7d9bf` |
- * | 投影 | `rgba(73,58,43,0.18)` | `rgba(47,107,65,0.2)`（新增字色 `#2f6b41` 那一色） |
- *
- * 底色的切换带一段 300ms 的淡入淡出（`transition-colors`，减少动态效果时不动）：最后一条一处理完就整枚闪成绿的，读起来像出了事。
- */
-export const CAPSULE_DONE_BODY_CLASS =
-  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#b7d9bf] bg-[#eef7f0] px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(47,107,65,0.2)] transition-colors duration-300 motion-reduce:transition-none";
+/*
+  ~~「全部处理完」/ 已采纳那一枚 `CAPSULE_DONE_BODY_CLASS`（底 `#eef7f0`、描边 `#b7d9bf`、投影 `rgba(47,107,65,0.2)`，正文 diff 新增绿那一色系）、
+  已拒绝那一枚 `CAPSULE_REJECTED_BODY_CLASS`（底 `#fbf2f2`、描边 `#e9c9c9`、投影 `rgba(156,76,76,0.16)`，删除色那一色系）、失效那一枚
+  `CAPSULE_FAILED_BODY_CLASS`（底 `#f2f1ef`、描边 `#d8d3cc`，暖灰；被顶掉 / 过期 / 旧的撤回也归它）~~——三套写死的色值换成从墨点色取
+  （`capsuleInkStyle`）：作者 2026-09-28 把墨点改了色（已拒绝深灰、失败偏红……），胶囊还是那三套的话，已拒绝在墨点上是灰、在胶囊上是红，
+  失败正好反过来。作者 09-29：「跟，但是待处理的是现在默认颜色，不跟着换；其他的都跟着变」。
+*/
 
 /**
- * 停在一条**已拒绝**的条目上（还没全部处理完）：整枚淡红（作者 2026-09-27：「已拒绝的也是显示成淡红色的，失效显示成淡灰色的，不再显示
- * 状态小签」）。和正文 diff 的删除色同一色系（`diff.ts` 的 `markClass("removed")`：底 `#f6e0e0`、字 `#9c4c4c`），比删除那一档更淡，
- * 读成「这一条放弃了」，不是警告。形同 `CAPSULE_BODY_CLASS`，只换颜色那三格：
+ * 按状态整枚换色的那几枚：形状和 `CAPSULE_BODY_CLASS` 逐字一样，只去掉颜色那三格（描边色、底色、投影）——三格由 `capsuleInkStyle` 按
+ * 那一档的墨点色给。胶囊纵向只剩 1px 余量（上面那张表），换色时长高一点就盖住世界观页的「回到此刻」，所以形一格不动。
  *
- * | 格 | 取值 |
- * |---|---|
- * | 底 | `#fbf2f2`（删除底 `#f6e0e0` 再淡一档） |
- * | 描边 | `#e9c9c9` |
- * | 投影 | `rgba(156,76,76,0.16)`（删除字色 `#9c4c4c` 那一色） |
+ * **待处理（平常那一枚）不走这里**：照旧 `CAPSULE_BODY_CLASS`，白底，一个字节不变（作者 09-29：「待处理的是现在默认颜色，不跟着换」）。
  */
-export const CAPSULE_REJECTED_BODY_CLASS =
-  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#e9c9c9] bg-[#fbf2f2] px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(156,76,76,0.16)] transition-colors duration-300 motion-reduce:transition-none";
+export const CAPSULE_INK_BODY_CLASS =
+  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border px-2.5 py-1 text-[14px] text-[#6b6157] transition-colors duration-300 motion-reduce:transition-none";
 
 /**
- * 停在一条**失效**的条目上（失败：定位不住 / 目标没了；另外被顶掉、过期、旧的撤回那几档也归这一套）：整枚淡灰（作者 2026-09-27，同上）。
- * 灰取纸面那一路的暖灰，和胶囊平常的暖白、米色描边一家，不用冷灰：
- *
- * | 格 | 取值 |
- * |---|---|
- * | 底 | `#f2f1ef` |
- * | 描边 | `#d8d3cc` |
- * | 投影 | `rgba(73,58,43,0.12)`（平常那一份 0.18 的投影再淡一档） |
+ * 胶囊那三格各取墨点色的几成：底 0.16、描边 0.5（都是混进白底、不透明——胶囊浮在正文上，半透明会透出底下的字，`inkWash`），投影
+ * 0.2（`inkTint`）。底要淡：胶囊上的字（`#6b6157`）在最深那一档（已拒绝的深灰）上对比度 4.8，其余几档 5.0–5.6。
  */
-export const CAPSULE_FAILED_BODY_CLASS =
-  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#d8d3cc] bg-[#f2f1ef] px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(73,58,43,0.12)] transition-colors duration-300 motion-reduce:transition-none";
+export const CAPSULE_WASH = 0.16;
+export const CAPSULE_EDGE = 0.5;
+export const CAPSULE_GLOW = 0.2;
+
+/** 这一档那一枚的颜色三格（全部处理完用已采纳那一档）。 */
+export function capsuleInkStyle(status: CardStatus): { backgroundColor: string; borderColor: string; boxShadow: string } {
+  return {
+    backgroundColor: inkWash(status, CAPSULE_WASH),
+    borderColor: inkWash(status, CAPSULE_EDGE),
+    boxShadow: `0 10px 28px ${inkTint(status, CAPSULE_GLOW)}`,
+  };
+}
 
 /**
  * 「退出 live mode」那一颗。平常是次级动作（浅底 + 描边，见 `LiveCapsule.tsx` 那一颗上的注释）；**全部处理完之后它就是作者下一步
- * 该按的那一颗**，顺势成为整枚里最醒目的：实心的新增字色 `#2f6b41` 底、白字，悬停深一档 `#275a37`。
+ * 该按的那一颗**，顺势成为整枚里最醒目的：实心、白字。
  *
- * 同 `CAPSULE_DONE_BODY_CLASS`：两份只差颜色那几格，大小、内边距、字号一格不动（它是胶囊里最高的一格，长高就是整枚长高）。
+ * 实心那一份的颜色跟着「完成」走——完成那一枚现在是已采纳墨点色，这一颗就是已采纳墨点色压深四成（`inkShade`，`#556259`，白字对比度
+ * 6.4；墨点色本身太浅，白字只有 2.6），悬停压深五成（`#46524a`）。~~实心的新增字色 `#2f6b41` 底，悬停 `#275a37`~~——那是旧的完成绿。
+ *
+ * 形同平常那一颗：两份只差颜色那几格，大小、内边距、字号一格不动（它是胶囊里最高的一格，长高就是整枚长高）。颜色走 CSS 变量
+ * （`exitButtonInkStyle`），悬停那一档才接得上。
  */
 export const EXIT_BUTTON_CLASS =
   "ml-1 shrink-0 rounded-full border border-[#d6cbbc] bg-[#efe8de] px-3 py-1 text-[13px] font-medium text-[#4f463d] transition-colors hover:border-[#c8bba8] hover:bg-[#e5dccf]";
 export const EXIT_BUTTON_DONE_CLASS =
-  "ml-1 shrink-0 rounded-full border border-[#2f6b41] bg-[#2f6b41] px-3 py-1 text-[13px] font-medium text-white transition-colors hover:border-[#275a37] hover:bg-[#275a37]";
+  "ml-1 shrink-0 rounded-full border border-[var(--exit-ink)] bg-[var(--exit-ink)] px-3 py-1 text-[13px] font-medium text-white transition-colors hover:border-[var(--exit-ink-hover)] hover:bg-[var(--exit-ink-hover)]";
+export const EXIT_INK_SHADE = 0.4;
+export const EXIT_INK_SHADE_HOVER = 0.5;
+
+/** 全部处理完时那一颗实心退出钮的两个颜色（`EXIT_BUTTON_DONE_CLASS` 读的那两个变量）。 */
+export function exitButtonInkStyle(): Record<"--exit-ink" | "--exit-ink-hover", string> {
+  return { "--exit-ink": inkShade("adopted", EXIT_INK_SHADE), "--exit-ink-hover": inkShade("adopted", EXIT_INK_SHADE_HOVER) };
+}
 
 /**
  * 胶囊外面那一层：浮着 / 占一行两种。

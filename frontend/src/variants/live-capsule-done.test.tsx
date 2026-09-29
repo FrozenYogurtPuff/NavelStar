@@ -6,11 +6,12 @@ import { SessionProvider } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import {
   CAPSULE_BODY_CLASS,
-  CAPSULE_DONE_BODY_CLASS,
-  CAPSULE_REJECTED_BODY_CLASS,
+  CAPSULE_INK_BODY_CLASS,
+  CAPSULE_WASH,
   EXIT_BUTTON_CLASS,
   EXIT_BUTTON_DONE_CLASS,
 } from "./liveCapsuleLayout";
+import { inkWash, type CardStatus } from "../statusWords";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -139,6 +140,15 @@ async function enter(n: number) {
   await waitFor(() => expect(within(capsule()).getByRole("button", { name: "应用" })).toBeEnabled());
 }
 
+/**
+ * 按墨点色换过色的那一枚（09-29 起，作者：「跟，但是待处理的是现在默认颜色，不跟着换；其他的都跟着变」）：~~完成那一套 `CAPSULE_DONE_BODY_CLASS`
+ * / 已拒绝那一套 `CAPSULE_REJECTED_BODY_CLASS`~~，形状类 + 那一档墨点色的淡底（全部处理完 = 已采纳那一档）。
+ */
+function expectInk(ink: CardStatus) {
+  expect(capsule().className).toBe(CAPSULE_INK_BODY_CLASS);
+  expect(capsule().style.backgroundColor).toBe(inkWash(ink, CAPSULE_WASH));
+}
+
 /** 平常那一枚：没有「完成」记号，胶囊和退出钮都是平常那一份类。 */
 function expectOrdinary() {
   expect(done()).toBe(false);
@@ -154,7 +164,7 @@ function expectOrdinary() {
 function expectAdoptedHere() {
   expect(done()).toBe(false);
   expect(capsule()).toHaveAttribute("data-live-adopted", "");
-  expect(capsule().className).toBe(CAPSULE_DONE_BODY_CLASS);
+  expectInk("adopted");
   // 没有「已应用」那颗小签；那个词只留给读屏（屏幕上看不见的那一段，作者 09-27 下午：状态由配色说）。
   expect(capsule().querySelector("[data-live-note]")).toBeNull();
   expect(capsule().querySelector("[data-live-status]")?.textContent).toBe("已应用");
@@ -190,7 +200,7 @@ describe("live 胶囊 · 全部处理完变绿（作者 09-27）", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "放弃" }));
 
     await waitFor(() => expect(done()).toBe(true));
-    expect(capsule().className).toBe(CAPSULE_DONE_BODY_CLASS);
+    expectInk("adopted");
     expect(exitButton().className).toBe(EXIT_BUTTON_DONE_CLASS);
     // 和 live 面板「待处理 X」同一个口径：这时候面板上那个数是 0。
     expect(within(panel()).getByText(/待处理\s*0/)).toBeInTheDocument();
@@ -198,7 +208,7 @@ describe("live 胶囊 · 全部处理完变绿（作者 09-27）", () => {
     // 退回第 1 处（已采纳、全部处理完）：照「全部处理完」那一套，退出钮实心。
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     await waitFor(() => expect(position()).toBe("1/2"));
-    expect(capsule().className).toBe(CAPSULE_DONE_BODY_CLASS);
+    expectInk("adopted");
     expect(exitButton().className).toBe(EXIT_BUTTON_DONE_CLASS);
     // 撤销：它回到待处理，胶囊回到平常样子。
     await waitFor(() => expect(within(capsule()).getByRole("button", { name: "撤销" })).toBeEnabled());
@@ -235,7 +245,7 @@ describe("live 胶囊 · 停在已同意的条目上整枚变绿（作者 09-27�
     fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
     // ~~「已拒绝」小签还在、不变绿~~：作者 2026-09-27 下午——「已拒绝的也是显示成淡红色的……不再显示状态小签」。
     await waitFor(() => expect(capsule()).toHaveAttribute("data-live-tone", "rejected"));
-    expect(capsule().className).toBe(CAPSULE_REJECTED_BODY_CLASS);
+    expectInk("rejected");
     expect(capsule().querySelector("[data-live-note]")).toBeNull();
     expect(capsule().querySelector("[data-live-status]")?.textContent).toBe("已拒绝");
     expect(exitButton().className).toBe(EXIT_BUTTON_CLASS);

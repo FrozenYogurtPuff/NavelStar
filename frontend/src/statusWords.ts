@@ -61,3 +61,21 @@ export function inkTint(status: CardStatus, alpha: number): string {
   const channel = (at: number) => Number.parseInt(hex.slice(at, at + 2), 16);
   return `rgba(${channel(1)}, ${channel(3)}, ${channel(5)}, ${alpha})`;
 }
+
+const inkChannels = (status: CardStatus) =>
+  [1, 3, 5].map((at) => Number.parseInt(STATUS_INK[status].slice(at, at + 2), 16));
+
+/**
+ * 这一档墨点色按 `share` 混进白底，**不透明**（`rgb(…)`）：和 `inkTint` 叠在白底上是同一个颜色，只是先合成好。给浮在正文上的东西用
+ * （live 胶囊）——半透明的底会透出底下的正文。
+ */
+export function inkWash(status: CardStatus, share: number): string {
+  const [r, g, b] = inkChannels(status).map((one) => Math.round(255 * (1 - share) + one * share));
+  return `rgb(${r}, ${g}, ${b})`;
+}
+
+/** 这一档墨点色往黑里压 `share`（`rgb(…)`）：给实心的、上面摆白字的东西用，墨点色本身太浅，白字读不清。 */
+export function inkShade(status: CardStatus, share: number): string {
+  const [r, g, b] = inkChannels(status).map((one) => Math.round(one * (1 - share)));
+  return `rgb(${r}, ${g}, ${b})`;
+}
