@@ -24,7 +24,7 @@ ULID_E = "01ARZ3NDEKTSV4RRFFQ69G5FAZ"
 
 def test_normalize_chapter_title_matches_shared_contract() -> None:
     root = Path(__file__).resolve().parents[2]
-    cases = json.loads((root / "contracts/chapter-title-cases.json").read_text())['cases']
+    cases = json.loads((root / "contracts/chapter-title-cases.json").read_text(encoding="utf-8"))['cases']
     for case in cases:
         assert normalize_chapter_title(case['input']) == case['expected'], case
 

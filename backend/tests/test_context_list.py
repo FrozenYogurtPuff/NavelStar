@@ -17,7 +17,7 @@ from backend.context_list import build_context_list
 from backend.storage import create_package, load_work
 
 ROOT = Path(__file__).parents[2]
-GOLDEN = json.loads((ROOT / "contracts/context-list-golden.json").read_text())
+GOLDEN = json.loads((ROOT / "contracts/context-list-golden.json").read_text(encoding="utf-8"))
 
 
 def test_context_list_golden_contract_is_not_empty() -> None:

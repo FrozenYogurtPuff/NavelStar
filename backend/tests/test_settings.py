@@ -73,7 +73,7 @@ def test_settings_for_write_preserves_last_package_and_works_root(tmp_path: Path
         "profiles": [],
     }), encoding="utf-8")
     write_provider("http://one", None, [], "second", name="第二")
-    saved = json.loads((config / "settings.json").read_text())
+    saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
     assert saved["worksRoot"] == str(works)
     assert saved["lastPackage"] == "one.navelstar"
 
@@ -90,7 +90,7 @@ def test_settings_for_write_provider_null_preserves_works_root(tmp_path: Path, m
     from backend.settings import write_provider
 
     write_provider("http://one", None, [], "second", name="第二")
-    saved = json.loads((config / "settings.json").read_text())
+    saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
     assert saved["worksRoot"] == str(works)
     assert works_root() == works
 
@@ -325,10 +325,10 @@ def test_provider_profile_rename_only_changes_name(tmp_path: Path, monkeypatch) 
     seed_package(package)
     client = TestClient(create_app(package))
     client.put("/settings/provider", json={"profileId": "default", "baseUrl": "http://one", "apiKey": "secret", "enabledModels": ["a"], "name": "旧"})
-    before = json.loads(user_settings_path().read_text())
+    before = json.loads(user_settings_path().read_text(encoding="utf-8"))
     profile_id = before["profiles"][0]["id"]
     assert client.patch(f"/settings/provider/profiles/{profile_id}", json={"name": "新"}).status_code == 200
-    after = json.loads(user_settings_path().read_text())
+    after = json.loads(user_settings_path().read_text(encoding="utf-8"))
     assert after["profiles"][0]["name"] == "新"
     for key in ("baseUrl", "apiKey", "enabledModels", "keyless"):
         assert after["profiles"][0][key] == before["profiles"][0][key]
@@ -353,10 +353,10 @@ def test_settings_writes_preserve_works_root_across_profile_mutations(tmp_path: 
     from backend.settings import delete_provider, rename_provider
 
     assert rename_provider("a", "新") == {"saved": True}
-    assert json.loads((config / "settings.json").read_text())["worksRoot"] == str(works)
+    assert json.loads((config / "settings.json").read_text(encoding="utf-8"))["worksRoot"] == str(works)
     assert works_root() == works
     assert delete_provider("a")["saved"] is False
-    assert json.loads((config / "settings.json").read_text())["worksRoot"] == str(works)
+    assert json.loads((config / "settings.json").read_text(encoding="utf-8"))["worksRoot"] == str(works)
     assert works_root() == works
 
 
@@ -382,7 +382,7 @@ def test_v1_compatibility_keys_are_not_written_back_as_a_default_profile(
     from backend.settings import _canonical_settings, user_settings, write_provider
 
     write_provider("http://one", None, [], "second", name="第二")
-    saved = json.loads((config / "settings.json").read_text())
+    saved = json.loads((config / "settings.json").read_text(encoding="utf-8"))
     assert saved["worksRoot"] == str(works)
     assert {item.get("name") for item in saved["profiles"]} == {"默认", "第二"}
     assert not any(key in saved for key in (

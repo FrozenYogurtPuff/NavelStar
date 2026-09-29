@@ -119,13 +119,13 @@ def _proposal_cases() -> dict[str, Proposal]:
 
 def _lineage_contract() -> dict[str, Any]:
     root = Path(__file__).parents[2]
-    return json.loads((root / "contracts" / "change-kind-lineages.json").read_text())
+    return json.loads((root / "contracts" / "change-kind-lineages.json").read_text(encoding="utf-8"))
 
 
 def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     root = Path(__file__).parents[2]
     contract = _lineage_contract()
-    source = (root / "frontend" / "src" / "changeList.ts").read_text()
+    source = (root / "frontend" / "src" / "changeList.ts").read_text(encoding="utf-8")
     block = source.split("const CHANGE_KINDS =", 1)[1].split("export function shapeOf", 1)[0]
     frontend_kinds = set(re.findall(r'^\s+"([a-z_.]+)",$', block, re.MULTILINE))
     cases = set(_proposal_cases())

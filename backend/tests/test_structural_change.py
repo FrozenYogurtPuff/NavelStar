@@ -8,7 +8,7 @@ import pytest
 
 from backend.structural_change import merge
 
-CASES = json.loads((Path(__file__).parents[2] / "contracts" / "structural-change-cases.json").read_text())["cases"]
+CASES = json.loads((Path(__file__).parents[2] / "contracts" / "structural-change-cases.json").read_text(encoding="utf-8"))["cases"]
 
 
 @pytest.mark.parametrize("case", [c for c in CASES if c["kind"] not in {"time.point.merge", "text.replace"}], ids=lambda c: c["id"])

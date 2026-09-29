@@ -78,7 +78,7 @@ def test_outcome_note_is_optional_in_the_status_request_and_view() -> None:
 
 def test_change_applications_contract_matches_backend() -> None:
     contract_path = Path(__file__).parents[2] / "contracts" / "change-applications.json"
-    kinds = json.loads(contract_path.read_text())["kinds"]
+    kinds = json.loads(contract_path.read_text(encoding="utf-8"))["kinds"]
 
     assert set(kinds) == change_set_module._APPLICATION_KINDS
     for kind, entry in kinds.items():
@@ -93,8 +93,8 @@ def test_change_status_source_has_no_second_status_literal_in_app() -> None:
     assert app_module.__file__ is not None
     app_source = Path(app_module.__file__)
     literal = 'Literal["pending", "adopted", "rejected", "superseded", "stale"]'
-    assert literal not in app_source.read_text()
-    source = Path(change_set_module.__file__).read_text()
+    assert literal not in app_source.read_text(encoding="utf-8")
+    source = Path(change_set_module.__file__).read_text(encoding="utf-8")
     assert "ChangeStatus = Literal[" in source
     assert 'STATUSES: frozenset[str] = frozenset(get_args(ChangeStatus))' in source
 
@@ -316,7 +316,7 @@ def test_proposal_tools_only_append_and_use_required_wording(seeded: Path) -> No
 
 def test_manuscript_paragraph_contract_matches_backend_splitter() -> None:
     contract = json.loads(
-        (Path(__file__).parents[2] / "contracts" / "manuscript-paragraph-cases.json").read_text()
+        (Path(__file__).parents[2] / "contracts" / "manuscript-paragraph-cases.json").read_text(encoding="utf-8")
     )
 
     assert contract["headLength"] == agent_tools_module.TEXT_PROPOSAL_HEAD_LENGTH
@@ -518,7 +518,7 @@ def test_insert_before_first_paragraph_uses_zero_address(seeded: Path) -> None:
 
 def test_text_proposal_draft_issue_contract_names_both_public_paths() -> None:
     contract = json.loads(
-        (Path(__file__).parents[2] / "contracts" / "text-proposal-draft-issues.json").read_text()
+        (Path(__file__).parents[2] / "contracts" / "text-proposal-draft-issues.json").read_text(encoding="utf-8")
     )
 
     assert contract["toolResultField"] == "draftIssues"

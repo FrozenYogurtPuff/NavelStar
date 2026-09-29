@@ -197,7 +197,7 @@ def test_incremental_rebuild_does_not_reuse_when_model_or_profile_changes(tmp_pa
     package = _package(tmp_path); _configure(tmp_path, package)
     asyncio.run(rebuild_index(package, _fake_embedder))
     config = tmp_path / "config" / "settings.json"
-    data = json.loads(config.read_text())
+    data = json.loads(config.read_text(encoding="utf-8"))
     data["profiles"][0]["enabledModels"].append("other-model")
     config.write_text(json.dumps(data), encoding="utf-8")
     (package / "settings.json").write_text(
@@ -366,8 +366,8 @@ def test_profile_change_is_mismatch_even_same_model(tmp_path: Path, monkeypatch)
     package = _package(tmp_path); _configure(tmp_path, package)
     asyncio.run(rebuild_index(package, _fake_embedder))
     config = tmp_path / "config" / "settings.json"
-    data = json.loads(config.read_text()); data["profiles"].append({**data["profiles"][0], "id":"p2"})
-    config.write_text(json.dumps(data))
+    data = json.loads(config.read_text(encoding="utf-8")); data["profiles"].append({**data["profiles"][0], "id":"p2"})
+    config.write_text(json.dumps(data), encoding="utf-8")
     (package / "settings.json").write_text(json.dumps({"version": 1, "embedding": {"model": "p2:embed-model"}}), encoding="utf-8")
     status = index_status(package)
     assert status["mismatch"] is True and status["stale"] is False

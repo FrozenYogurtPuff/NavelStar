@@ -95,7 +95,7 @@ def test_mismatched_index_still_returns_no_hits(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config")); package = _package(tmp_path); _configure(tmp_path, package)
     asyncio.run(rebuild_index(package, _fake))
     settings = package / "settings.json"
-    settings.write_text(settings.read_text().replace("qwen3-embedding:0.6b", "p2:qwen3-embedding:0.6b"), encoding="utf-8" )
+    settings.write_text(settings.read_text(encoding="utf-8").replace("qwen3-embedding:0.6b", "p2:qwen3-embedding:0.6b"), encoding="utf-8" )
     result = asyncio.run(semantic_search(package, "match", 50, _fake))
     assert result["available"] is False
     assert result["stale"] is False

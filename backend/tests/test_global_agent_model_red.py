@@ -59,7 +59,7 @@ def test_legacy_package_query_is_ignored_for_the_snapshot_target(tmp_path: Path,
     assert client.put("/settings/agent", params={"package": str(other)}, json={
         "profileId": "profile-a", "model": "chosen", "reasoningEffort": "low",
     }).status_code == 200
-    assert json.loads((current / "settings.json").read_text())["agent"]["modelName"] == "chosen"
+    assert json.loads((current / "settings.json").read_text(encoding="utf-8"))["agent"]["modelName"] == "chosen"
     assert not (other / "settings.json").exists()
 
 
@@ -107,25 +107,25 @@ def test_model_status_has_distinct_profile_reasons_and_unselected_wording(tmp_pa
     ]
     for choice, fragment in cases:
         if choice["profileId"] == "missing":
-            raw = json.loads((config / "settings.json").read_text())
+            raw = json.loads((config / "settings.json").read_text(encoding="utf-8"))
             raw["agent"] = {**choice, "profileName": "甲", "reasoningEffort": None}
             (config / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
         else:
             client.put("/settings/agent", json={**choice, "reasoningEffort": None})
             if fragment == "停用":
-                raw = json.loads((config / "settings.json").read_text())
+                raw = json.loads((config / "settings.json").read_text(encoding="utf-8"))
                 raw["profiles"][0]["enabled"] = False
                 (config / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
         reason = client.get("/settings/model").json()["modelStatus"]["reason"]
         if fragment == "停用":
-            raw = json.loads((config / "settings.json").read_text())
+            raw = json.loads((config / "settings.json").read_text(encoding="utf-8"))
             raw["profiles"][0]["enabled"] = True
             (config / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
         if fragment is None:
             assert reason is None
         else:
             assert fragment in reason
-    raw = json.loads((config / "settings.json").read_text())
+    raw = json.loads((config / "settings.json").read_text(encoding="utf-8"))
     raw["agent"] = {"profileName": "甲", "model": "ambiguous", "reasoningEffort": None}
     (config / "settings.json").write_text(json.dumps(raw), encoding="utf-8")
     reason = client.get("/settings/model").json()["modelStatus"]["reason"]
