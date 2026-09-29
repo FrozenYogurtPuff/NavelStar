@@ -1940,3 +1940,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 作者：浮窗里放什么——「侧栏是个汉堡菜单……侧边栏中有所有条目，章节正文、节拍、章纲、卷纲、计划节点线、计划节点节点、时间轴节点、概念卡、关系卡、参考材料等……随意筛选搜索点开显示并编辑……目前打开的窗口在协作时也会自动加入到上下文中」。CONTROL 定分两步：先外壳（order-float-window），外壳合进来后 fe 先出一页设计（复用哪些现成编辑器、同一条目两处同时开怎么同步、怎么进上下文），CONTROL 核过再做。
   补测 `b368a43`（be 直接提在 main，只动 test_launcher.py）：残留记录 pid 活着、地址不答话 → 当残留清掉、自己起服务。CONTROL 按 b368a43 重打「只看 pid」红 1。
 - 09-29 · 两个 worker 都 /clear 换新会话（fe `1760d341-…`、be `4d25642b-…`，herdr 名字已挂回 nsr-fe / nsr-be），各发一份身份与规矩 preamble（scratchpad `preamble-fe.md` / `preamble-be.md`）。fe → 浮窗外壳（fe-float-window）；be → B2 打包 + CI（be-portable-ci，改口后重写：三目标 windows-x64 / macos-arm64 / macos-x64、python-build-standalone、每目标锁文件、冒烟含 Windows 关控制台窗口和 Mac 去隔离；授权 be 只推 be-portable-ci）。
+- 作者：「最小化的窗口也算进上下文」→ 第二步设计按此：所有浮窗（开着的和最小化的）当前显示的那个标签页的条目都自动进协作上下文；同一窗口里没在显示的其他标签页先不算（CONTROL 定，待作者看）。
