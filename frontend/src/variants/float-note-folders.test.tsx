@@ -373,6 +373,42 @@ describe("「＋ 新建」：下拉两项；文件夹行上那颗「＋」建在
     ]);
   });
 
+  it("改名那一格拿焦点打字，改完焦点还给改名之前在的地方（浮窗里正写着的那张笔记）：回车、Esc、在别处按下鼠标都是", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    fireEvent.click(mustRow(frame, "note:nt1"));
+    const body = noteBody(frame)!;
+    body.focus();
+    expect(document.activeElement).toBe(body);
+
+    choose(frame, "「灵感」的更多操作", "改名");
+    let box = within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" });
+    expect(document.activeElement).toBe(box);
+    fireEvent.change(box, { target: { value: "三稿" } });
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(document.activeElement).toBe(body);
+
+    choose(frame, "新建", "新建文件夹");
+    fireEvent.keyDown(within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" }), { key: "Escape" });
+    expect(document.activeElement).toBe(body);
+
+    // 在别处按下鼠标（浮窗里按下去不挪焦点，等不到 blur）：算定名，焦点照样还回去。
+    choose(frame, "「人物」的更多操作", "改名");
+    box = within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" });
+    fireEvent.change(box, { target: { value: "角色" } });
+    fireEvent.pointerDown(mustRow(frame, groupRowId("chapter")), { pointerId: 1, button: 0 });
+    expect(within(sidebarOf(frame)).queryByRole("textbox", { name: "文件夹名" })).toBeNull();
+    expect(session().planWork.noteFolders.find((one) => one.id === "fa")!.title).toBe("角色");
+    expect(document.activeElement).toBe(body);
+    await flushWrites();
+    expect(server.log().filter((one) => one.method === "PATCH")).toEqual([
+      { method: "PATCH", url: "/api/note-folders/fc", body: { title: "三稿" } },
+      { method: "PATCH", url: "/api/note-folders/fa", body: { title: "角色" } },
+    ]);
+  });
+
   it("「···」→ 改名：原来的名字在框里；回车 PATCH，按新名字换位置", async () => {
     const server = stubNotesServer(folderBook);
     mount();
@@ -398,10 +434,15 @@ describe("拖：笔记拖进文件夹、照修改时间落位；挪过 4px 才�
     const updatedAt = session().planWork.notes.find((one) => one.id === "nt2")!.updatedAt;
 
     fireEvent.pointerDown(mustRow(frame, "note:nt2"), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
+    // 按下去还不算拖：`<body>` 不动。
+    expect(document.body.style.userSelect).toBe("");
     fireEvent.pointerMove(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
     expect(lit(frame)).toEqual([folderRow("fa")]);
     expect(mustRow(frame, "note:nt2")).toHaveAttribute("data-drag-source");
+    // 拖起来了：划过正文不刷蓝（外壳那一套）；松手就撤。
+    expect(document.body.style.userSelect).toBe("none");
     fireEvent.pointerUp(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
+    expect(document.body.style.userSelect).toBe("");
 
     expect(lit(frame)).toEqual([]);
     expect(folderOf("nt2")).toBe("fa");
@@ -452,6 +493,7 @@ describe("拖：笔记拖进文件夹、照修改时间落位；挪过 4px 才�
     fireEvent.pointerDown(nt1, { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
     fireEvent.pointerMove(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 22, clientY: 22 });
     expect(lit(frame)).toEqual([]);
+    expect(document.body.style.userSelect).toBe("");
     fireEvent.pointerUp(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 22, clientY: 22 });
     tap(nt1);
     expect(shownCard(frame)).toBe("note:nt1");
@@ -640,6 +682,28 @@ describe("删文件夹：先确认、说清数目；连里面一起删；开着�
     expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "取消" }));
     fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("alertdialog")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+
+  it("确认框：一开焦点在「取消」上；点遮罩 = 取消；关掉之后焦点还给打开之前在的地方（浮窗里正写着的那张笔记）", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    fireEvent.click(mustRow(frame, "note:nt1"));
+    const body = noteBody(frame)!;
+    body.focus();
+    choose(frame, "「人物」的更多操作", "删除");
+    const dialog = screen.getByRole("alertdialog", { name: "删除文件夹" });
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "取消" }));
+    // 点在框里不算点遮罩。
+    fireEvent.click(dialog);
+    expect(screen.queryByRole("alertdialog")).not.toBeNull();
+    fireEvent.click(document.querySelector<HTMLElement>("[data-note-folder-confirm]")!);
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(body);
+    expect(noteGroup(frame)).toContain(folderRow("fa"));
     await flushWrites();
     expect(server.log()).toEqual([]);
   });
