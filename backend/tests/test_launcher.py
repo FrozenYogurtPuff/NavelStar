@@ -185,6 +185,31 @@ def test_a_leftover_record_of_a_dead_instance_is_cleared(tmp_path: Path) -> None
     assert result == {"code": 0} and _running(home) is None
 
 
+def test_a_record_whose_pid_lives_but_whose_address_is_silent_is_cleared(tmp_path: Path) -> None:
+    # 硬杀之后 pid 可能被别的进程复用：pid 还活着不等于还是那个服务，地址不答话就当残留清掉、自己起服务。
+    # 这里记下的 pid 就是测试进程自己（一定活着），端口没人监听。
+    home = tmp_path / "NavelStar"
+    (home / "data").mkdir(parents=True)
+    silent = socket.socket()
+    silent.bind(("127.0.0.1", 0))
+    stale_port = silent.getsockname()[1]
+    silent.close()
+    (home / "data" / ".running.json").write_text(
+        json.dumps({"pid": os.getpid(), "port": stale_port, "url": f"http://127.0.0.1:{stale_port}/"}), encoding="utf-8",
+    )
+    thread, result = _start(home, open_page=False)
+    try:
+        # 等到新记录真写出来（先删残留、后写新的，中间有一段是空的）。
+        _wait(lambda: (_running(home) or {}).get("port") not in (None, stale_port) or "code" in result)
+        record = _running(home)
+        assert "code" not in result, "当成活实例、没起服务就退了"
+        assert record is not None and record["port"] != stale_port
+        assert launcher.answers(record["url"])
+    finally:
+        _stop(thread)
+    assert result == {"code": 0} and _running(home) is None
+
+
 def test_the_no_browser_switch_opens_nothing(tmp_path: Path, opened: list[str]) -> None:
     home = tmp_path / "NavelStar"
     thread, result = _start(home, open_page=False)
