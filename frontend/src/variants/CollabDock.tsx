@@ -16,6 +16,7 @@ import { revealProposedItem } from "../agent/CollabRound";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { getAppearance, useAppearance, MEASURE_WIDTH } from "../appearance";
 import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
+import { LAYER } from "../layers";
 import { useSession } from "../session";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
@@ -55,8 +56,9 @@ import { ACTION_FAB_CLASS, Glyph } from "../ui";
  * - **横向照创作页正文那一列**：创作页正文那一列左边是章树（`StructureTree` 的 `w-[232px]`），右边是侧栏（`UnifiedSidebar` 的
  *   `w-[316px]`），底栏从前就铺在这一列底部，里面 `mx-auto max-w-[760px] px-14` 和正文同宽。这里 `left-[232px] right-[316px]`
  *   就是那一列——那两处宽度改了，这两个数要跟着改。
- * - **层级**：`z-30`。页面里的各栏、侧栏都没有自己的层级，所以它在它们上面；确认框 / 设置框（`fixed` 的 `z-40` / `z-50`，
- *   portal 到 body）和拖动中的节点卡预览（`z-[100]`）在它上面。
+ * - **层级**：`LAYER.dock`（`layers.ts`，那里有整张次序）。页面里的各栏、侧栏都没有自己的层级，所以它在它们上面；浮窗（`float`，
+ *   CONTROL 09-30：浮窗是作者自己摆的，压在协作栏上面）、各种弹层 / 确认框 / 设置框（`popup` / `modal` / `confirm`，框都 portal
+ *   到 body）和拖动中跟手的那一样（`drag`）在它上面。~~`z-30`，浮窗 `z-[25]` 在它底下~~。
  * - **各滚动区底部的余量**：底栏此刻多高写进 `--collab-dock-space`（这一层的 CSS 变量，底栏自己量），故事计划页、世界观页各个
  *   滚动区在自己原来的底边留白上加这么多，滚到底时最后一项落在底栏上方；时序图底下那行不滚动的图例也垫这么多。创作页正文照旧
  *   `pb-52`（量过的余量，没动）。收着或者这一页没有协作格时是 0。
@@ -91,7 +93,8 @@ import { ACTION_FAB_CLASS, Glyph } from "../ui";
  *   那一条不滚动，它最右在 295，白胶囊左边在 354，横向不重叠；时序图图例文字
  *   10；设定卡 36.5；参考资料 36。
  * - 设置框打开时，白胶囊中心那一点命中的是设置框那一层（`z-40`）；底栏的祖先里没有另开层叠上下文的（没有 z-index / transform /
- *   opacity），`z-30` 是和页面、弹框在同一层里比的。
+ *   opacity），`z-30` 是和页面、弹框在同一层里比的。（这一段是那天量的；2026-09-30 起底栏是 `LAYER.dock`，设置框是 `LAYER.modal`，
+ *   先后没变。）
  *
  * ## 搬节点的两个代价，各自补上
  *
@@ -284,7 +287,7 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
             2026-09-20 点名要守住的）。现在两边都从 `appearance.ts` 读同一份。
           */
           style={{ left: appearance.leftWidth, right: appearance.rightWidth }}
-          className="pointer-events-none absolute bottom-0 z-30"
+          className={`pointer-events-none absolute bottom-0 ${LAYER.dock}`}
         >
           <div
             ref={slotRef}
@@ -358,7 +361,7 @@ export function CollabPaneSlot() {
  * - **拖法和浮窗那颗按钮是同一份**（`fabDrag.ts` 的 `useFabDrag`）：挪过 `DRAG_THRESHOLD` 才算拖、拖过的那一下补发的 `click`
  *   不算点（键盘按的永远算点）、拖动中和窗口缩放后都夹回可视区（`clampFab`）。
  * - **点一下恢复的是底部那一条**，不在按钮这里展开：按钮只是收起时的把手，底栏的位置由 `CollabDock` 那一层定。
- * - `position: fixed`，`z-30`：和底栏同一层，确认框、设置框、拖动中的节点卡预览在它上面。
+ * - `position: fixed`，`LAYER.dock`：和底栏同一档；浮窗、弹层、确认框、设置框、拖动中跟手的那一样在它上面。
  * - `touch-action: none`：触控板 / 触屏上按住拖不被浏览器拿去滚页面。
  */
 function CollabFab({
@@ -387,7 +390,7 @@ function CollabFab({
       {...drag}
       style={{ left: at.left, top: at.top, touchAction: "none" }}
       // 那一身皮和正文界面的浮窗按钮是同一份（`ACTION_FAB_CLASS`）；这里只加定位和「能拖」的光标。
-      className={`fixed z-30 cursor-grab active:cursor-grabbing ${ACTION_FAB_CLASS}`}
+      className={`fixed ${LAYER.dock} cursor-grab active:cursor-grabbing ${ACTION_FAB_CLASS}`}
     >
       <Glyph name="aiWrite" />
     </button>

@@ -1,4 +1,5 @@
 import { useEffect, type ReactNode } from "react";
+import { LAYER } from "../layers";
 import type { InsertTarget, PickerRow } from "../pickers";
 import { TreeList, useTreeListState } from "./TreeList";
 
@@ -109,7 +110,7 @@ export function TreePicker(props: TreePickerProps) {
 
   return (
     <div
-      className="absolute inset-0 z-50 grid place-items-start bg-[#172c2a]/35 pt-20 backdrop-blur-[2px]"
+      className={`absolute inset-0 ${LAYER.confirm} grid place-items-start bg-[#172c2a]/35 pt-20 backdrop-blur-[2px]`}
       onClick={onClose}
     >
       <div

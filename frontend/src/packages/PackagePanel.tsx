@@ -25,6 +25,7 @@ import {
   switchFailureMessage,
   switchReplacedNotice,
 } from "./library";
+import { LAYER } from "../layers";
 import { LeaveBlockedNotice, LeaveSavingOverlay } from "./LeaveNotice";
 import { CreatePackageField, RosterList, useRoster } from "./PackageRoster";
 import {
@@ -451,7 +452,7 @@ export function PackagePanel({
 
   return (
     <div
-      className="fixed inset-0 z-40 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
       onClick={onClose}
     >
       <div

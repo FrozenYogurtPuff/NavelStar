@@ -11,6 +11,7 @@ import {
   floatLayoutKey,
   reloadFloatLayoutStore,
 } from "../floatLayout";
+import { LAYER } from "../layers";
 import { SessionProvider, useSession, type Session } from "../session";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 import { FloatWindows } from "./FloatWindows";
@@ -195,7 +196,8 @@ describe("常驻按钮", () => {
     expect(extras.every((token) => /^(cursor-grab|active:cursor-grabbing)$/.test(token))).toBe(true);
     expect(extras).toHaveLength(2);
     const fabExtras = [...collabFab.classList].filter((token) => !skin.includes(token));
-    expect(fabExtras.every((token) => /^(fixed|z-30|cursor-grab|active:cursor-grabbing)$/.test(token))).toBe(true);
+    // 层级是 `LAYER.dock` 那一档（~~`z-30`~~，09-30 起收成具名的几档，见 `layers.ts`）。
+    expect(fabExtras.every((token) => ["fixed", LAYER.dock, "cursor-grab", "active:cursor-grabbing"].includes(token))).toBe(true);
   });
 
   // ~~「只挂在创作页上（正文界面）；故事计划页没有」~~——作者 09-29：「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI
@@ -287,6 +289,33 @@ describe("窗口列表", () => {
     const all = [...list()!.querySelectorAll("button")];
     expect(all.at(-1)).toHaveAttribute("data-float-new");
     expect(all.at(-1)?.textContent).toBe("+新建窗口");
+  });
+
+  /*
+    层级（CONTROL 09-30，`layers.ts`）：浮窗压在这颗按钮上面，但在它弹出来的列表下面。按钮那一格是 `fixed`、自成层叠上下文，列表长在
+    它里面跑不出它那一档，所以列表开着时整颗抬到 `popup`，收了落回 `dock`。真浏览器里「那一点上是谁」在 `e2e/float-layers.spec.ts`。
+  */
+  it("层级：浮窗那一层是 `float`；按钮平时 `dock`（在浮窗底下），列表开着时整颗抬到 `popup`（压着浮窗），收了落回去", () => {
+    vi.useFakeTimers();
+    renderFloat();
+    const layer = document.querySelector<HTMLElement>("[data-float-layer]")!;
+    expect(layer.classList.contains(LAYER.float)).toBe(true);
+    const tier = () => [LAYER.dock, LAYER.popup].filter((token) => launcherRoot().classList.contains(token));
+    expect(tier()).toEqual([LAYER.dock]);
+    hover();
+    expect(list()).not.toBeNull();
+    expect(tier()).toEqual([LAYER.popup]);
+    unhover();
+    act(() => vi.advanceTimersByTime(300));
+    expect(list()).toBeNull();
+    expect(tier()).toEqual([LAYER.dock]);
+    // 键盘 Tab 到按钮也开列表，也抬上来；Esc 收起就落回去。
+    fireEvent.focus(launcher());
+    expect(list()).not.toBeNull();
+    expect(tier()).toEqual([LAYER.popup]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(list()).toBeNull();
+    expect(tier()).toEqual([LAYER.dock]);
   });
 });
 

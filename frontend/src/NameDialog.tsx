@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { LAYER } from "./layers";
 import { focusables, trapTarget } from "./settings/focusTrap";
 
 /**
@@ -100,7 +101,7 @@ export function NameDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-40 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
       onClick={onCancel}
     >
       <div

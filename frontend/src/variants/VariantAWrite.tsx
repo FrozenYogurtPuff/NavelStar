@@ -48,6 +48,7 @@ import {
 import type { VolumeDissolvePlan } from "../session";
 import type { Volume } from "../types";
 import { chapterOrderAfterDrop } from "../model";
+import { LAYER } from "../layers";
 import { useChapterDrag } from "./chapterDrag";
 import { NewStoryLineField, WorkTitleField } from "./Onboarding";
 import { useExistenceGate } from "./ExistenceHost";
@@ -1471,7 +1472,7 @@ function StructureTree({
                             </span>
                             {colorBeatId === beat.id && (
                               <div
-                                className="absolute left-1 top-8 z-50 w-[164px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-2.5 shadow-xl"
+                                className={`absolute left-1 top-8 ${LAYER.popup} w-[164px] rounded-xl border border-[#ddd2c5] bg-[#fffdf9] p-2.5 shadow-xl`}
                                 onClick={(event) => event.stopPropagation()}
                               >
                                 <div className="grid grid-cols-4 gap-2">
@@ -1597,7 +1598,7 @@ function StructureTree({
           ref={chapterDrag.ghostRef}
           aria-hidden="true"
           data-drag-ghost=""
-          className="pointer-events-none fixed left-0 top-0 z-[80] flex max-w-[220px] items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 opacity-80 shadow-md ring-1 ring-[#ded4c9]"
+          className={`pointer-events-none fixed left-0 top-0 ${LAYER.drag} flex max-w-[220px] items-center gap-1.5 rounded-lg bg-white px-2.5 py-1 opacity-80 shadow-md ring-1 ring-[#ded4c9]`}
         >
           <span className="text-[13px] text-[#a79b8d]">·</span>
           <span className="shrink-0 text-[12px] font-semibold tabular-nums tracking-[0.08em] text-[#8d7f6d]">
@@ -1703,7 +1704,7 @@ function CurrentStoryTimePicker({
         <div
           role="dialog"
           aria-label="选择当前故事时间"
-          className="absolute right-0 top-11 z-50 w-[326px] rounded-2xl border border-[#dfd2c1] bg-[#fffdf9] p-4 shadow-[0_18px_55px_rgba(70,56,41,0.18)]"
+          className={`absolute right-0 top-11 ${LAYER.popup} w-[326px] rounded-2xl border border-[#dfd2c1] bg-[#fffdf9] p-4 shadow-[0_18px_55px_rgba(70,56,41,0.18)]`}
         >
           <div className="flex items-start justify-between gap-3 border-b border-[#eee5da] pb-3">
             <div>
@@ -6207,7 +6208,7 @@ export function WriteSurface() {
             session.setBeatId(null);
             setInitialBeatId(null);
           }}
-          className="absolute left-1/2 top-3 z-40 flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[13px] text-white shadow-lg"
+          className={`absolute left-1/2 top-3 ${LAYER.popup} flex -translate-x-1/2 items-center gap-2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[13px] text-white shadow-lg`}
         >
           <span
             className="h-2 w-2 rounded-full"
@@ -6224,7 +6225,7 @@ export function WriteSurface() {
             session.setBeatId(null);
             setInitialBeatId(null);
           }}
-          className="absolute left-1/2 top-3 z-40 -translate-x-1/2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[13px] text-white shadow-lg"
+          className={`absolute left-1/2 top-3 ${LAYER.popup} -translate-x-1/2 rounded-full border border-white/45 bg-[#172c2a]/90 px-4 py-2 text-[13px] text-white shadow-lg`}
         >
           在文稿中点击一个段落，或按住并上下拖动选择连续段落 · Esc 取消
         </button>

@@ -5,9 +5,10 @@
  * 抄的那一份看不见产品改了，2026-09-20 实测过：把产品阈值调低到 1200，照抄 1280 的那
  * 一族照绿）。而从 e2e 去 import 一个 `.tsx` 要给 e2e 的 tsconfig 开 JSX，还会把
  * `import.meta.env` 那一串依赖一起拖进来。这个文件没有 JSX、没有依赖，两边都 import 得动。~~没有依赖~~ 09-29 起引了 `statusWords.ts`（胶囊按墨点色换色）：那一个同样
- * 没有依赖，照样两边都 import 得动。
+ * 没有依赖，照样两边都 import 得动。09-30 又引了 `layers.ts`（胶囊的层级），同样没有依赖。
  */
 
+import { LAYER } from "../layers";
 import { inkShade, inkTint, inkWash, type CardStatus } from "../statusWords";
 
 /**
@@ -156,9 +157,16 @@ export function exitButtonInkStyle(): Record<"--exit-ink" | "--exit-ink-hover", 
  * 把胶囊拉成 **0 高**。2026-09-20 作者看到的「很细的描边片、样子没撑起来」就是它：
  * 实测占一行时 34px、压成 h-0 之后 **10px**、加上 `items-start` 回到 34px。
  * 白底和投影一直都在，只是只有 10px 可发挥。
+ *
+ * **层级**（`layers.ts` 的 `LAYER`，CONTROL 09-30 定：浮窗压在 live 胶囊上面，但在所有临时弹出的东西下面）：
+ *
+ * - 浮着：平时 `dock`——压着页面、在浮窗底下（~~`z-40`，浮窗 `z-[25]` 在它底下~~：浮窗右上角的 ↗ 挪到胶囊底下就点不到）。
+ * - 占一行：平时不带层级，它就是页面里的一行。
+ * - **`raised`（胶囊底下此刻弹着东西：批阅框、拖动条、进度 / 停下那一句）：两种都整层抬到 `popup`**，压着浮窗。弹的那几样长在这一层
+ *   里面，这一层带着层级就自成层叠上下文，里面的东西跑不出它那一档——只能连胶囊一起抬，收了再落回去。
  */
-export function capsuleShellClass(floats: boolean): string {
+export function capsuleShellClass(floats: boolean, raised = false): string {
   return floats
-    ? "pointer-events-none relative z-40 flex h-0 shrink-0 items-start justify-center overflow-visible px-10"
-    : "flex shrink-0 justify-center px-10 pb-2 pt-3";
+    ? `pointer-events-none relative ${raised ? LAYER.popup : LAYER.dock} flex h-0 shrink-0 items-start justify-center overflow-visible px-10`
+    : `${raised ? `relative ${LAYER.popup} ` : ""}flex shrink-0 justify-center px-10 pb-2 pt-3`;
 }

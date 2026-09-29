@@ -11,6 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { FLOAT_DRAG_THRESHOLD } from "../floatLayout";
+import { LAYER } from "../layers";
 import { focusables, trapTarget } from "../settings/focusTrap";
 import { Caret, Glyph } from "../ui";
 
@@ -314,7 +315,7 @@ export function ConfirmDeleteDialog({
   return createPortal(
     <div
       data-note-folder-confirm=""
-      className="fixed inset-0 z-50 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
+      className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
       onClick={onCancel}
     >
       <div

@@ -23,6 +23,7 @@ import {
   semanticScoreLabel,
   type ShownHit,
 } from "./search";
+import { LAYER } from "./layers";
 import { useSession } from "./session";
 import { Glyph } from "./ui";
 
@@ -153,7 +154,7 @@ function SearchPanel() {
 
   return (
     <div
-      className="absolute inset-0 z-40 grid place-items-start bg-[#172c2a]/35 pt-24 backdrop-blur-[2px]"
+      className={`absolute inset-0 ${LAYER.modal} grid place-items-start bg-[#172c2a]/35 pt-24 backdrop-blur-[2px]`}
       onClick={() => session.setSearchOpen(false)}
     >
       <div

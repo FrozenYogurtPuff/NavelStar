@@ -133,6 +133,12 @@ export function LiveCapsule() {
   if (!session.liveActive || nav === null) return null;
   // 只有一条不出拖动条：没得拖。批阅框开着时也不出——它和框摆在同一块地方。
   const scrubbable = nav.total > 1 && opened === null;
+  const scrubbing = scrubbable && scrub.open;
+  /*
+    胶囊底下此刻弹着东西没有：批阅框（`DeckDialog` 自己那一道：有人登记、开着一个）、拖动条、进度 / 停下那一句。弹着就整层抬到 `popup`，
+    压着浮窗（`capsuleShellClass`，CONTROL 09-30：浮窗在胶囊上面，但在所有临时弹出的东西下面）。下面画不画它们用的就是这几个。
+  */
+  const raised = (session.liveDeck !== null && opened !== null) || scrubbing || applying !== null || batchNote !== null;
   const tone = capsuleTone(nav.done, nav.status);
   const toneInk = capsuleToneInk(tone);
 
@@ -188,7 +194,8 @@ export function LiveCapsule() {
     <div
       data-live-capsule-shell=""
       data-live-capsule-float={floats ? "" : undefined}
-      className={capsuleShellClass(floats)}
+      data-live-capsule-raised={raised ? "" : undefined}
+      className={capsuleShellClass(floats, raised)}
     >
       <div
         className={`relative flex max-w-full flex-col items-center gap-2 ${floats ? "pointer-events-auto mt-3" : ""}`}
@@ -317,7 +324,7 @@ export function LiveCapsule() {
         几条 / 一共几条，每写成一条更新；作者 2026-09-28：「全部应用按钮，应该在loading动画（如胶囊下方出现一个正在应用的转圈icon）时显示
         进度」）；停下时换成停下那一句；全部写成就什么都不留。
       */}
-      {!(scrubbable && scrub.open) &&
+      {!scrubbing &&
         (applying !== null ? (
           <div
             data-live-applying=""
@@ -349,7 +356,7 @@ export function LiveCapsule() {
             </div>
           )
         ))}
-      {scrubbable && scrub.open && (
+      {scrubbing && (
         <Scrubber
           at={nav.at}
           rows={session.liveProgress ?? []}
@@ -532,8 +539,9 @@ function Scrubber({
         「版」那一格出没），但中线不动——条挂在中线上，拖的时候格子就不会在指针底下挪位置。
         ~~对准计数那一格居中~~：计数在胶囊左边，条往左伸出去一百来像素，像是从别处掉下来的（头一轮截图）。
         ~~和胶囊一样宽~~：拖到下一条、胶囊一变宽，整条跟着伸缩，指针底下换了一格。
+        ~~`z-50`~~：它开着时胶囊那一层整层抬到 `popup`（`capsuleShellClass` 的 `raised`），它跟着那一层走，自己不另带层级。
       */
-      className="absolute left-1/2 top-[calc(100%+0.25rem)] z-50 w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border border-[#dbd0c2] bg-white px-3 pb-1.5 pt-2.5 shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
+      className="absolute left-1/2 top-[calc(100%+0.25rem)] w-[320px] max-w-[calc(100vw-2rem)] -translate-x-1/2 rounded-xl border border-[#dbd0c2] bg-white px-3 pb-1.5 pt-2.5 shadow-[0_10px_28px_rgba(73,58,43,0.18)]"
     >
       <div
         ref={trackRef}

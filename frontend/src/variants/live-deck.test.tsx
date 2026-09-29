@@ -4,6 +4,7 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { decideCard } from "../agent/cardDecisions";
 import { RejectNote } from "../agent/RejectNote";
 import { work } from "../fixture";
+import { LAYER } from "../layers";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
@@ -335,6 +336,27 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     expect(capsule().querySelector("[data-live-status]")?.textContent).toBe("已拒绝");
     expect(screen.queryByLabelText("正文预览")).toBeNull();
     expect(session().liveLocked).toBe(false);
+  });
+
+  /*
+    层级（CONTROL 09-30，`layers.ts`）：批阅框长在胶囊外面那一层里、要作者当下处理，压着浮窗——框开着时那一层整层抬到 `popup`，关了落回去。
+    这里是窄窗（jsdom 默认 1024，胶囊占一行）：平时不带层级。浮着那一种、拖动条和停下那一句在 `live-scrubber.test.tsx`。
+  */
+  it("层级：胶囊底下开着批阅框时整层抬到 `popup`（压着浮窗），Esc 关了落回去", async () => {
+    stub(threeInTwoRounds());
+    open();
+    await threeCards();
+    fireEvent.click(pendingHeads()[0]);
+    await waitFor(() => expect(position()).toBe("1/3"));
+    const shell = capsule().closest<HTMLElement>("[data-live-capsule-shell]")!;
+    const tier = () => [LAYER.dock, LAYER.popup].filter((token) => shell.classList.contains(token));
+    expect(tier()).toEqual([]);
+    fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
+    expect(document.querySelector("[data-live-deck-dialog]")).not.toBeNull();
+    expect(tier()).toEqual([LAYER.popup]);
+    fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Escape" });
+    expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
+    expect(tier()).toEqual([]);
   });
 
   it("胶囊上的放弃框：空着也能放弃（不带理由那一格）；Esc 取消", async () => {

@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
+import { LAYER } from "../layers";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { SCRUB_CLOSE_MS } from "./LiveCapsule";
@@ -464,5 +465,58 @@ describe("live 胶囊的拖动条", () => {
     await enter(1);
     fireEvent.mouseEnter(count());
     expect(scrubber()).toBeNull();
+  });
+});
+
+/*
+  层级（CONTROL 09-30，`layers.ts`）：浮窗压在 live 胶囊上面，但在所有临时弹出的东西下面。胶囊底下弹的几样（拖动条、停下那一句、批阅框）
+  长在胶囊外面那一层里，那一层带着层级就自成层叠上下文——所以弹着东西时整层抬到 `popup`，收了落回去。「那一点上到底是谁」在
+  `e2e/float-layers.spec.ts` 里量；批阅框那一样在 `live-deck.test.tsx`（那边有登记好的一张卡）。
+*/
+describe("live 胶囊的层级", () => {
+  const shell = () => capsule().closest<HTMLElement>("[data-live-capsule-shell]")!;
+  const tier = () => [LAYER.dock, LAYER.popup].filter((token) => shell().classList.contains(token));
+
+  it("浮着（够宽）：平时 `dock`，浮窗压着它；拖动条开着、停下那一句挂着时整层抬到 `popup`，收了落回去", async () => {
+    const width = window.innerWidth;
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
+    try {
+      stub(sixInThreeChapters());
+      const session = open();
+      await enter(6);
+      expect(shell()).toHaveAttribute("data-live-capsule-float");
+      expect(tier()).toEqual([LAYER.dock]);
+
+      fireEvent.mouseEnter(count());
+      expect(scrubber()).not.toBeNull();
+      expect(tier()).toEqual([LAYER.popup]);
+      fireEvent.mouseLeave(count());
+      await wait(SCRUB_CLOSE_MS + 150);
+      expect(scrubber()).toBeNull();
+      expect(tier()).toEqual([LAYER.dock]);
+
+      act(() => session().setLiveBatchNote("一次同意没开始：这几条此刻采纳不了。"));
+      expect(document.querySelector("[data-live-check-all-note]")).not.toBeNull();
+      expect(tier()).toEqual([LAYER.popup]);
+      fireEvent.click(screen.getByRole("button", { name: "收起这句话" }));
+      expect(document.querySelector("[data-live-check-all-note]")).toBeNull();
+      expect(tier()).toEqual([LAYER.dock]);
+    } finally {
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
+    }
+  });
+
+  it("占一行（窄了）：平时不带层级——它就是页面里的一行；拖动条开着时整层抬到 `popup`", async () => {
+    stub(sixInThreeChapters());
+    open();
+    await enter(6);
+    expect(shell()).not.toHaveAttribute("data-live-capsule-float");
+    expect(tier()).toEqual([]);
+    fireEvent.mouseEnter(count());
+    expect(scrubber()).not.toBeNull();
+    expect(tier()).toEqual([LAYER.popup]);
+    fireEvent.mouseLeave(count());
+    await wait(SCRUB_CLOSE_MS + 150);
+    expect(tier()).toEqual([]);
   });
 });

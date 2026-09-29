@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Glyph } from "../ui";
 import { CollabPanel } from "./CollabPanel";
 import { focusables, trapTarget } from "./focusTrap";
+import { LAYER } from "../layers";
 import { ModelPanel } from "./ModelPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
 import { WritingRulesPanel } from "./WritingRulesPanel";
@@ -103,7 +104,7 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
 
   return createPortal(
     <div
-      className="fixed inset-0 z-40 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
       onClick={onClose}
     >
       <div

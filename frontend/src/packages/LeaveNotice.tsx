@@ -1,4 +1,5 @@
 import { createPortal } from "react-dom";
+import { LAYER } from "../layers";
 import { RETRY_SAVE_ACTION } from "./library";
 
 /**
@@ -28,7 +29,7 @@ export function LeaveSavingOverlay({
       role="status"
       aria-live="polite"
       className={`${
-        contained ? "absolute z-20" : "fixed z-50"
+        contained ? "absolute z-20" : `fixed ${LAYER.confirm}`
       } inset-0 grid place-items-center bg-[#172c2a]/35 backdrop-blur-[2px]`}
     >
       <div className="rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] px-6 py-4 text-[14px] text-[#3f3934] shadow-2xl">

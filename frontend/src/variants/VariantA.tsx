@@ -47,6 +47,7 @@ import {
   stashRestoreNotice,
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
+import { LAYER } from "../layers";
 import { conceptGhostsOf, ghostsAfter, liveShadowOf, NO_SHADOW, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
 import { LiveFields, LiveGhostCapsule, LiveGhostCard, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
@@ -679,7 +680,7 @@ function TopBar() {
               <Glyph name="more" />
             </TinyButton>
             {menuOpen && (
-              <div className="absolute right-0 top-9 z-30 w-52 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl">
+              <div className={`absolute right-0 top-9 ${LAYER.popup} w-52 rounded-xl border border-[#d8cfc4] bg-white p-1.5 text-[#4d4742] shadow-xl`}>
                 {/* 作品级的唯一入口（design 6.1）。**不出现在世界观页面内**——
                     那里是设定卡与关系卡的版本轴，两者不同框。 */}
                 <button
@@ -744,7 +745,7 @@ function TopBar() {
                 <Rule className="my-1" />
                 {/* **开框时不收菜单。** 收了这一项就跟着卸载，关框时焦点没有能还回去的
                     地方（`SettingsModal` 那道 `isConnected` 会拦下来，焦点掉回 `<body>`，
-                    只有键盘的作者得从整页第一个控件重新数）。菜单 z-30、遮罩 z-40，框开着
+                    只有键盘的作者得从整页第一个控件重新数）。菜单 `LAYER.popup`、遮罩 `LAYER.modal`，框开着
                     的时候它本来就在遮罩底下；关掉之后作者回到的正是他点下去的那一行。
                     `focus()` 一句是补浏览器的差：Safari 点按钮不给它焦点。 */}
                 <button type="button" onClick={(event) => { event.currentTarget.focus(); setSettingsOpen(true); }} className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-left text-[13px] hover:bg-[#f5f1eb]"><Glyph name="settings" />项目设置</button>
@@ -1781,7 +1782,7 @@ function PlanWorkbench() {
         <div
           aria-hidden="true"
           data-testid="outline-drag-preview"
-          className="pointer-events-none fixed z-[100] w-[188px] rounded-xl border border-[#d2a25b]/70 bg-[#fffaf0]/85 px-3 py-2.5 shadow-[0_10px_26px_rgba(73,58,43,0.16)] backdrop-blur-sm"
+          className={`pointer-events-none fixed ${LAYER.drag} w-[188px] rounded-xl border border-[#d2a25b]/70 bg-[#fffaf0]/85 px-3 py-2.5 shadow-[0_10px_26px_rgba(73,58,43,0.16)] backdrop-blur-sm`}
           style={{ left: dragPreview.x + 16, top: dragPreview.y + 16 }}
         >
           <div className="animate-[outline-drag-float_700ms_ease-in-out_infinite_alternate]">

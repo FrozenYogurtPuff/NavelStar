@@ -61,8 +61,9 @@ async function openList(page: Page) {
 }
 
 /**
- * 新建一个浮窗，挪到 `at`、拉成 `size` 那么大。**窗口底边要停在底部协作栏上面**：协作栏压在浮窗上（`z-30` 对 `z-[25]`），右下角要是
- * 落在它底下，按下去按的是协作栏。
+ * 新建一个浮窗，挪到 `at`、拉成 `size` 那么大。~~**窗口底边要停在底部协作栏上面**：协作栏压在浮窗上（`z-30` 对 `z-[25]`），右下角要是
+ * 落在它底下，按下去按的是协作栏。~~ 09-30 起浮窗压在协作栏上面（`layers.ts`，判据在 `float-layers.spec.ts`），这一份的几处摆法照旧
+ * 停在协作栏上面，没改。
  */
 async function newWindow(page: Page, at: { x: number; y: number }, size: { width: number; height: number }): Promise<Locator> {
   await openList(page);

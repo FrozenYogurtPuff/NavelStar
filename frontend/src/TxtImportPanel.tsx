@@ -7,6 +7,7 @@ import type {
   ManuscriptPreview,
   RejectedLine,
 } from "./api/writes";
+import { LAYER } from "./layers";
 import { Glyph, Rule } from "./ui";
 import {
   chapterGloss,
@@ -374,7 +375,7 @@ export function TxtImportPanel({
 
   return (
     <div
-      className="fixed inset-0 z-40 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
+      className={`fixed inset-0 ${LAYER.modal} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
       onClick={onClose}
     >
       <div

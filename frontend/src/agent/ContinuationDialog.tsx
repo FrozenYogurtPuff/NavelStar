@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
+import { LAYER } from "../layers";
 import { focusables, trapTarget } from "../settings/focusTrap";
 
 /**
@@ -79,7 +80,7 @@ export function ContinuationDialog({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]"
+      className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
       onClick={() => onAnswer("cancel")}
     >
       <div

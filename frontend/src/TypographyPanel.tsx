@@ -9,6 +9,7 @@ import {
   setAppearance,
   useAppearance,
 } from "./appearance";
+import { LAYER } from "./layers";
 import { Glyph } from "./ui";
 
 /**
@@ -107,7 +108,7 @@ export function TypographyPanel({ buttonClassName }: { buttonClassName: string }
              那几样照旧跟着人走不跟着书走——撤掉的只是屏幕上这句话，理由写在
              `appearance.ts` 头上，判据在 `appearance.test.tsx`「换一本书，这几样一个
              都不跟着换」，两处都没动。 */
-          className="absolute left-0 top-[calc(100%+6px)] z-40 w-[320px] rounded-xl border border-[#e3dbd2] bg-white p-3 pb-3.5 shadow-[0_12px_32px_rgba(73,58,43,0.16)]"
+          className={`absolute left-0 top-[calc(100%+6px)] ${LAYER.popup} w-[320px] rounded-xl border border-[#e3dbd2] bg-white p-3 pb-3.5 shadow-[0_12px_32px_rgba(73,58,43,0.16)]`}
         >
           <div className="flex flex-col gap-2.5">
             {row(

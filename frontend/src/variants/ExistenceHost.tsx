@@ -13,6 +13,7 @@ import {
   type ExistencePatch,
   type ExistenceVerdict,
 } from "../cardExistence";
+import { LAYER } from "../layers";
 import { useSession, type CardKind } from "../session";
 
 /**
@@ -133,7 +134,7 @@ export function ExistenceHost({ children }: { children: ReactNode }) {
           role="dialog"
           aria-modal="true"
           aria-label="登场区间确认"
-          className="fixed inset-0 z-50 grid place-items-center bg-[#172c2a]/35 p-6"
+          className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-[#172c2a]/35 p-6`}
         >
           <div className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl">
             <p className="text-[14px] leading-6 text-[#3f3934]">

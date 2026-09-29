@@ -53,6 +53,7 @@ import {
   type Rect,
   type Viewport,
 } from "../floatLayout";
+import { LAYER } from "../layers";
 import { useSession } from "../session";
 import type { Work } from "../types";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
@@ -75,10 +76,16 @@ import type { NoteTreeActions } from "./FloatSidebar";
  *   量的），协作栏收起时就落到离窗口底 24px。右下角是协作栏收起后那颗按钮的默认位置（`CollabDock` 的 `defaultFab`），顶上正中是
  *   live 胶囊，底部正中是协作栏，左下角和这三样都不叠；横着挪到协作栏左边也不行——正文窄的时候协作栏左沿离这一列左边只有 56px，
  *   放不下一颗 44px 的按钮再各留一道缝，所以竖着让到协作栏上面。协作栏收起时和那颗一左一右、同样离底 24，看得出是同一类按钮。
- * - **层级**：浮窗那一整层是 `z-[25]`：在正文（节拍标签 `z-[22]` 及以下）上面；在底部协作栏、它收起后那颗按钮、顶栏菜单（都是 `z-30`）
- *   和各种确认框 / 设置框（`z-40` / `z-50`）下面——作者第一段要的是「悬浮的小窗」，不是盖住协作栏的第二层对话框。按钮和列表是 `z-30`：
- *   浮窗拖到左下角也盖不住它，不然找不回「新建窗口」。节拍模式下正文里那颗「移除范围」小圈是 `z-30`，也在浮窗上面（只在调节拍时出现）。
- * - 那一层自己是一个层叠上下文（`fixed inset-0` + `z-[25]`，不吃指针）：窗口之间的上下层用 `zIndex` 1…n 排，n 多大都跑不出这一层。
+ * - **层级**（几档都在 `layers.ts` 的 `LAYER`，那里有整张次序）：浮窗那一整层是 `LAYER.float`——**压在页面上那些常驻的浮层上面**
+ *   （底部协作栏、它收起后那颗、这颗浮窗按钮、live 胶囊，都是 `LAYER.dock`），**在所有临时弹出、要作者当下处理的东西下面**（下拉菜单、
+ *   弹层、提示条是 `popup`，各种框是 `modal` / `confirm`，拖动时跟手的那一样是 `drag`）。CONTROL 09-30 定的：浮窗是作者自己摆的。
+ *   ~~从前是 `z-[25]`，在协作栏、按钮、顶栏菜单（`z-30`）底下~~——浮窗右上角的 ↗ 挪到 live 胶囊底下点不到，拉低了右下角的缩放角
+ *   压在协作栏底下拖不动。正文里那几格（节拍标签、调节拍时「移除范围」那颗小圈……）是页面本身，在浮窗底下。
+ * - **按钮平时在浮窗底下，列表开着时整颗抬到 `popup`**：按钮那一格是 `fixed`，自成层叠上下文，列表长在它里面、跑不出它那一档——
+ *   要让列表压着浮窗，只能连按钮一起抬，列表收了再落回去。代价：按钮被一扇浮窗整个盖住时指不到它，先把窗挪开（键盘 Tab 照样走得到它，
+ *   走到就开列表、整颗抬上来）。
+ * - 那一层自己是一个层叠上下文（`fixed inset-0` + `LAYER.float`，不吃指针）：窗口之间的上下层用 `zIndex` 1…n 排，n 多大都跑不出这一层；
+ *   窗里弹出来的菜单也在这一层里，跟着它那扇窗走。
  *   **DOM 顺序不跟着上下层变**（按 id 排，也就是按建的先后）：React 挪一个节点等于把它摘下来再插回去，里面有焦点的元素（正在拖的
  *   透明度滑条）会当场失焦。
  *
@@ -365,7 +372,7 @@ export function FloatWindows() {
     <>
       <div
         data-float-layer=""
-        className="pointer-events-none fixed inset-0 z-[25]"
+        className={`pointer-events-none fixed inset-0 ${LAYER.float}`}
       >
         {ordered.map((win) => (
           <FloatWindowFrame
@@ -940,7 +947,8 @@ function FloatLauncher({
             }
           : { left: at.left, top: at.top }
       }
-      className="fixed z-30"
+      // 平时在浮窗底下；列表开着时连按钮一起抬到 `popup`，列表压着浮窗（文件头「层级」）。
+      className={`fixed ${open ? LAYER.popup : LAYER.dock}`}
       onPointerEnter={(event) => {
         if (event.pointerType !== "mouse") return;
         hovering.current = true;
