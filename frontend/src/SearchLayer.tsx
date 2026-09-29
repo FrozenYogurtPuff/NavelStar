@@ -45,7 +45,28 @@ import { Glyph } from "./ui";
  */
 export function SearchLayer() {
   const session = useSession();
-  if (!session.searchOpen) return null;
+  const open = session.searchOpen;
+  const close = session.setSearchOpen;
+  /**
+   * Esc 关掉这一层，**只关这一层**（~~角上印着 Esc 却没接键~~，fe 浮窗卡片化设计里顺带查出来的，作者 09-29 同意修）。
+   *
+   * 这一层一开就盖满整屏（遮罩点一下就关），开着的时候它一定是最上面那一层。别的几层的 Esc 都装在 `document` / `window`
+   * 上、各看各的条件（文档模式整个退出、浮窗收菜单、节拍调整回滚那一下……），光标在搜索框里按 Esc，它们照样听得见。
+   * 所以这里装在 `window` 的**捕获阶段**——所有监听里最先那一拍——接住、关掉、不再往下传。输入法正在拼字时的 Esc 是
+   * 输入法的（撤掉拼到一半的字），不接。⌘K 那一半在创作页左栏那颗按钮旁边（`VariantAWrite` 的 `StructureTree`）。
+   */
+  useEffect(() => {
+    if (!open) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      close(false);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [open, close]);
+  if (!open) return null;
   return <SearchPanel />;
 }
 
@@ -143,6 +164,7 @@ function SearchPanel() {
           <span className="text-xl text-[#a1968b]">⌕</span>
           <input
             autoFocus
+            data-search-input=""
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="搜正文、计划、设定、参考资料"

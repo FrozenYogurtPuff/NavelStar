@@ -367,6 +367,111 @@ describe("全书搜索 · 从左栏点开搜到底", () => {
   });
 });
 
+/**
+ * 「搜索全书」上印的 ⌘K、搜索框角上印的 Esc 真的接上（作者 09-29 同意修）。平台按 `navigator.platform` 桩：jsdom 自己给的是
+ * 空串，桩什么就是什么。
+ */
+describe("全书搜索 · ⌘K 打开、Esc 关掉", () => {
+  function onPlatform(platform: string) {
+    vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+  }
+
+  function renderWrite() {
+    render(
+      <SessionProvider work={work} initialSurface="write">
+        <Shell />
+      </SessionProvider>,
+    );
+  }
+
+  const searchBox = () => screen.queryByPlaceholderText("搜正文、计划、设定、参考资料");
+  const editor = () => screen.getByRole("textbox", { name: "章节正文" });
+  /** 键落在谁身上就从谁那儿起跳（捕获阶段的 `window` 照样先听见）。回的是「浏览器的那一下有没有被拦掉」。 */
+  const press = (target: Element, init: KeyboardEventInit) => !fireEvent.keyDown(target, init);
+
+  it("Mac：按钮印 ⌘ K；在正文里打字时按 ⌘K 就开，浏览器那一下被拦掉", () => {
+    stubSearch();
+    onPlatform("MacIntel");
+    renderWrite();
+    expect(screen.getByRole("button", { name: /搜索全书/ })).toHaveTextContent("⌘ K");
+    expect(searchBox()).toBeNull();
+    const prevented = press(editor(), { key: "k", metaKey: true });
+    expect(prevented).toBe(true);
+    expect(searchBox()).not.toBeNull();
+  });
+
+  it("Mac 上 Ctrl+K 不开——那是正文里「删到行尾」的编辑键，不能抢", () => {
+    stubSearch();
+    onPlatform("MacIntel");
+    renderWrite();
+    expect(press(editor(), { key: "k", ctrlKey: true })).toBe(false);
+    expect(searchBox()).toBeNull();
+  });
+
+  it("Windows：按钮印 Ctrl+K；按 Ctrl+K 就开，⊞+K 不开", () => {
+    stubSearch();
+    onPlatform("Win32");
+    renderWrite();
+    expect(screen.getByRole("button", { name: /搜索全书/ })).toHaveTextContent("Ctrl+K");
+    press(editor(), { key: "k", metaKey: true });
+    expect(searchBox()).toBeNull();
+    expect(press(editor(), { key: "K", ctrlKey: true })).toBe(true);
+    expect(searchBox()).not.toBeNull();
+  });
+
+  it("Esc 关掉搜索，而且只关它：同一下 Esc 传不到别的层", () => {
+    stubSearch();
+    onPlatform("MacIntel");
+    renderWrite();
+    const heard: string[] = [];
+    const listener = (event: KeyboardEvent) => heard.push(event.key);
+    document.addEventListener("keydown", listener);
+    window.addEventListener("keydown", listener);
+    try {
+      press(editor(), { key: "k", metaKey: true });
+      expect(searchBox()).not.toBeNull();
+      expect(press(searchBox()!, { key: "Escape" })).toBe(true);
+      expect(searchBox()).toBeNull();
+      expect(heard).not.toContain("Escape");
+    } finally {
+      document.removeEventListener("keydown", listener);
+      window.removeEventListener("keydown", listener);
+    }
+  });
+
+  it("输入法拼字时的 Esc 是输入法的，不关搜索", () => {
+    stubSearch();
+    onPlatform("MacIntel");
+    renderWrite();
+    press(editor(), { key: "k", metaKey: true });
+    press(searchBox()!, { key: "Escape", isComposing: true });
+    expect(searchBox()).not.toBeNull();
+  });
+
+  it("不叠第二层：搜索开着再按 ⌘K 只把光标送回搜索框；别的模态框开着时不开", () => {
+    stubSearch();
+    onPlatform("MacIntel");
+    renderWrite();
+    press(editor(), { key: "k", metaKey: true });
+    act(() => editor().focus());
+    press(editor(), { key: "k", metaKey: true });
+    expect(screen.getAllByPlaceholderText("搜正文、计划、设定、参考资料")).toHaveLength(1);
+    expect(document.activeElement).toBe(searchBox());
+    press(searchBox()!, { key: "Escape" });
+
+    const modal = document.createElement("div");
+    modal.setAttribute("role", "dialog");
+    modal.setAttribute("aria-modal", "true");
+    document.body.append(modal);
+    try {
+      expect(press(editor(), { key: "k", metaKey: true })).toBe(true);
+      expect(searchBox()).toBeNull();
+    } finally {
+      modal.remove();
+    }
+  });
+});
+
 describe("全书搜索 · 点一条去哪里", () => {
   /**
    * `jumpToHit` 要动的那几样东西，全是 `vi.fn()`。收窄成 `SearchRoads` 之后这个替身

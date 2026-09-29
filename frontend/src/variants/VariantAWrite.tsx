@@ -109,6 +109,7 @@ import {
 } from "../agent/ChangeListPanel";
 import type { ChangeItemView, ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
+import { accelLabel, isAccelKey } from "../platform";
 import { ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveShadowOf } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
 import {
@@ -502,6 +503,33 @@ function StructureTree({
   const [colorBeatId, setColorBeatId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
+
+  /**
+   * 「搜索全书」上印的那个快捷键真的接上（~~印着 ⌘ K 却没接键~~，fe 浮窗卡片化设计里顺带查出来的，作者 09-29 同意修）。
+   *
+   * - **按钮在哪儿、键就在哪儿**：装在这颗按钮所在的这一栏，所以只在创作页；节拍调整那一阵这一栏是灰的、按钮按不下去
+   *   （`dimmed`），这个键也不开。
+   * - **在正文里打字时也要开得出来**：装在 `window` 的捕获阶段，先于正文和别的任何一层；`preventDefault`，别让浏览器接走
+   *   （Windows 上 Ctrl+K 是跳到地址栏搜索）。
+   * - **不叠第二层**：搜索已经开着就只把光标送回搜索框；页面上开着别的模态框（`aria-modal="true"`：设置、改名、历史版本……）
+   *   就吞掉、不开——两层模态叠在一起，Esc 先关哪一层作者说不准。
+   * - 苹果那一边只认 ⌘、别的只认 Ctrl，印的字跟着变（`platform.ts`）。Esc 那一半在 `SearchLayer` 里。
+   */
+  useEffect(() => {
+    if (dimmed) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!isAccelKey(event, "k")) return;
+      event.preventDefault();
+      if (session.searchOpen) {
+        document.querySelector<HTMLInputElement>("[data-search-input]")?.focus();
+        return;
+      }
+      if (document.querySelector('[aria-modal="true"]') !== null) return;
+      session.setSearchOpen(true);
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [dimmed, session.searchOpen, session.setSearchOpen]);
   /**
    * 「刚建了一章」这一下。
    *
@@ -703,7 +731,7 @@ function StructureTree({
           className="flex w-full items-center gap-2 rounded-lg bg-white px-3 py-2 text-left text-[13px] text-[#756b62] shadow-sm ring-1 ring-[#e3dbd2]"
         >
           <Glyph name="search" className="text-[18px]" />搜索全书
-          <span className="ml-auto text-[12px] text-[#b4a99e]">⌘ K</span>
+          <span data-shortcut="" className="ml-auto text-[12px] text-[#b4a99e]">{accelLabel("k")}</span>
         </button>
         {/*
           这里原来还有第二颗——「章内查找」，紧挨着上面那颗，因为在作者脑子里它们是
