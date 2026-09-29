@@ -1965,3 +1965,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-29 · `1f2fe1a`（be-bundled-fonts 两笔 cherry-pick 到 65128b9）：`appearance.ts` 宋体 / 黑体首选 `Noto Serif SC Variable` / `Noto Sans SC Variable`，楷仿兜底同改；产物 198 个 woff2 全同源、离线可用（便携版实跑只打 127.0.0.1）；PlainTextManuscript 头上那几个数重量后不用改（自带字体 20px 字形盒 29 / 行盒 43，正是原公式的来历；09-13 到 09-29 正文其实一直是 Songti 28）；字晚到时标签 150ms 内跟上（ResizeObserver 兜住，loadingdone 那条在这两个场景下不是唯一闸——be 照实说）。e2e 用 CDP getPlatformFontsForNode 问实际画字的字体（`document.fonts.check` 对没注册的名字也回 true，答不出）。
   门槛 pytest 1742 / verify 4338 / e2e 90 —— GATE=PASS；be 4 刀全红；CONTROL 两刀（黑体苹方排前、仿宋去掉思源兜底）各红 2。
   be 查出：工作树里软链的 node_modules 会让 vite dev 的 fs.allow 拒掉自带字体、悄悄掉回系统字——CONTROL 的 gate.sh 改成 `cp -Rc` 克隆（锁文件变了重克隆），这一轮门槛就是在克隆上跑的。
+- 09-29 · 作者：「5 不用改，前四条可以改」→ 派 be-small-fixes：设定卡输入框挡 live 锁、时间轴点关系卡落到卡、⌘K / Esc 接键（Windows 显示 Ctrl+K）、章纲命中落章纲。~~给卷 / 故事线 / 节拍补手动编辑界面~~：作者不要。
