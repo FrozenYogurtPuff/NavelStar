@@ -12,6 +12,7 @@ import { cardGlyph, cardTitle, sameRef, type CardRef, type CardSource } from "..
 import {
   FLOAT_DRAG_THRESHOLD,
   FLOAT_MIN_OPACITY,
+  FLOAT_SIDEBAR_BREAKPOINT,
   FLOAT_TAB_STRIP_HEIGHT,
   FLOAT_TABS_OFFSET,
   NEW_TAB_TITLE,
@@ -30,10 +31,12 @@ import {
   minimizeWindow,
   moveRect,
   moveTab,
+  openCardInNewTab,
   openCardInTab,
   popFloatBack,
   pushFloatBack,
   resizeRect,
+  setSidebarOpen,
   setWindowOpacity,
   setWindowRect,
   syncTabTitles,
@@ -48,7 +51,7 @@ import {
 import { useSession } from "../session";
 import type { Work } from "../types";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
-import { FloatTabBody } from "./FloatCard";
+import { FloatPanel, type OpenGesture } from "./FloatCard";
 
 /**
  * 正文界面的浮窗——**外壳**：常驻那颗按钮、悬停出来的窗口列表、一个个浮窗（标签页条、拖、缩放、透明度）。每个标签页里放一张卡
@@ -110,10 +113,36 @@ function releaseBody(): void {
   document.body.style.cursor = "";
 }
 
-/** 按下鼠标不挪焦点、不开始选字（见文件头「不抢正文的光标」）。透明度滑条除外。 */
+/**
+ * 按下鼠标不挪焦点、不开始选字（见文件头「不抢正文的光标」）。放行两处：
+ *
+ * - 输入框（透明度滑条、目录搜索框）——要拿到焦点才用得了；
+ * - **卡上的字**（`[data-float-selectable]` 里、不是按在按钮上，左键）：作者要能选中、复制卡上的字（F2）。按下去浏览器照常开始选字，
+ *   正文编辑器那时会失焦——那是作者自己在选浮窗里的字。选中的那一段**不进**主界面的选区（`session.selection` 只认正文编辑器，
+ *   `PlainTextManuscript` 只报它自己里面的选区），底栏引用条不会出来。按钮（链接小签、←、☰）照旧不抢焦点。
+ */
 function keepFocus(event: ReactMouseEvent): void {
-  if (event.target instanceof Element && event.target.closest("input") !== null) return;
+  if (event.target instanceof Element) {
+    if (event.target.closest("input") !== null) return;
+    if (
+      event.button === 0 &&
+      event.target.closest("[data-float-selectable]") !== null &&
+      event.target.closest("button") === null
+    ) {
+      return;
+    }
+  }
   event.preventDefault();
+}
+
+/** 这一下要不要后台新开一个标签页（同 Chrome）：⌘ / Ctrl 点、中键点。 */
+function inBackground(gesture: OpenGesture | undefined): boolean {
+  return gesture !== undefined && (gesture.metaKey || gesture.ctrlKey || gesture.button === 1);
+}
+
+/** 这个窗口此刻够不够宽让侧栏挤内容（按画出来的那个大小，`fitRect` 之后）。 */
+function isWide(win: FloatWindow): boolean {
+  return fitRect(win, viewportNow()).width >= FLOAT_SIDEBAR_BREAKPOINT;
 }
 
 type Tracker = {
@@ -196,22 +225,39 @@ export function FloatWindows() {
     updateFloatLayout((current) => syncTabTitles(current, (card) => cardTitle(work, card)));
   }, [work, layout]);
 
-  /** 在这个标签页里换成 `next`（设计 §4：点一下 = 在当前标签页打开）。离开的那一张记进这个标签页的「←」。 */
-  const openInTab = (windowId: string, tabId: string, next: CardRef | null) => {
-    const tab = getFloatLayout()
-      .windows.find((win) => win.id === windowId)
-      ?.tabs.find((one) => one.id === tabId);
-    if (tab === undefined || sameRef(tab.card, next)) return;
+  /**
+   * 在这个标签页里换成 `next`（设计 §4：点一下 = 在当前标签页打开）。离开的那一张记进这个标签页的「←」。⌘ / Ctrl 点、中键点是
+   * **后台新标签页**：当前这一页不动、不切过去、「←」也不记（`openCardInNewTab`）。
+   *
+   * 侧栏跟着换：换回空白标签页 → 打开目录（空白页要挑卡）；窄窗口里开了一张卡 → 收起抽屉（它盖着卡）；宽窗口里不动。
+   */
+  const openInTab = (windowId: string, tabId: string, next: CardRef | null, gesture?: OpenGesture) => {
+    const win = getFloatLayout().windows.find((one) => one.id === windowId);
+    const tab = win?.tabs.find((one) => one.id === tabId);
+    if (win === undefined || tab === undefined) return;
+    const titleOf = (card: CardRef | null) => (card === null ? NEW_TAB_TITLE : (cardTitle(work, card) ?? NEW_TAB_TITLE));
+    if (next !== null && inBackground(gesture)) {
+      updateFloatLayout((current) => openCardInNewTab(current, windowId, next, titleOf(next)));
+      return;
+    }
+    if (sameRef(tab.card, next)) return;
     pushFloatBack(tabId, tab.card);
-    const title = next === null ? NEW_TAB_TITLE : (cardTitle(work, next) ?? NEW_TAB_TITLE);
-    updateFloatLayout((current) => openCardInTab(current, windowId, tabId, next, title));
+    updateFloatLayout((current) => landInTab(openCardInTab(current, windowId, tabId, next, titleOf(next)), win, next));
+  };
+
+  /** 换完这一页之后侧栏怎么放（见 `openInTab`）。 */
+  const landInTab = (layout: ReturnType<typeof getFloatLayout>, win: FloatWindow, next: CardRef | null) => {
+    if (next === null) return setSidebarOpen(layout, win.id, true);
+    return isWide(win) ? layout : setSidebarOpen(layout, win.id, false);
   };
 
   const goBack = (windowId: string, tabId: string) => {
+    const win = getFloatLayout().windows.find((one) => one.id === windowId);
+    if (win === undefined) return;
     const previous = popFloatBack(tabId);
     if (previous === undefined) return;
     const title = previous === null ? NEW_TAB_TITLE : (cardTitle(work, previous) ?? NEW_TAB_TITLE);
-    updateFloatLayout((current) => openCardInTab(current, windowId, tabId, previous, title));
+    updateFloatLayout((current) => landInTab(openCardInTab(current, windowId, tabId, previous, title), win, previous));
   };
 
   const closeOneTab = (windowId: string, tabId: string) => {
@@ -290,7 +336,9 @@ export function FloatWindows() {
             onGhost={setGhost}
             source={source}
             labelOf={labelOf}
-            onOpenCard={(tabId, next) => openInTab(win.id, tabId, next)}
+            onOpenCard={(tabId, next, gesture) => openInTab(win.id, tabId, next, gesture)}
+            onToggleSidebar={() => updateFloatLayout((current) => setSidebarOpen(current, win.id, !win.sidebarOpen))}
+            onReveal={(card) => session.revealCard(card)}
             onBack={(tabId) => goBack(win.id, tabId)}
             onCloseTab={(tabId) => closeOneTab(win.id, tabId)}
             onCloseWindow={() => closeOneWindow(win.id)}
@@ -355,6 +403,8 @@ function FloatWindowFrame({
   source,
   labelOf,
   onOpenCard,
+  onToggleSidebar,
+  onReveal,
   onBack,
   onCloseTab,
   onCloseWindow,
@@ -369,7 +419,9 @@ function FloatWindowFrame({
   onGhost: (ghost: Ghost | null) => void;
   source: CardSource;
   labelOf: (tab: FloatTab) => TabLabel;
-  onOpenCard: (tabId: string, next: CardRef | null) => void;
+  onOpenCard: (tabId: string, next: CardRef | null, gesture?: OpenGesture) => void;
+  onToggleSidebar: () => void;
+  onReveal: (card: CardRef) => void;
   onBack: (tabId: string) => void;
   onCloseTab: (tabId: string) => void;
   onCloseWindow: () => void;
@@ -595,15 +647,22 @@ function FloatWindowFrame({
         {/* 标签右边那一截空白：按住它拖整个窗口（`onStripPointerDown`）。至少留这么宽，标签页再多也挤不没。 */}
         <div data-float-drag="" aria-hidden="true" className="h-full min-w-7 flex-1" />
       </div>
-      {/* 当前那个标签页的卡（空白标签页是临时的「全书卡片」清单，F2 换成侧栏）。按在这里拖不动窗口。 */}
+      {/*
+        当前那个标签页：顶上一条（☰ / ← / 类型 / 在主界面打开）、目录侧栏、这一页的卡。侧栏是这个窗口的，不跟着标签页重挂（不给 key）。
+        按在这里拖不动窗口。
+      */}
       <div role="tabpanel" aria-label={activeLabel.text} data-float-body="" className="min-h-0 flex-1">
-        <FloatTabBody
-          key={activeTab.id}
+        <FloatPanel
           tab={activeTab}
           source={source}
-          onOpen={(next) => onOpenCard(activeTab.id, next)}
+          recent={win.recent}
+          sidebarOpen={win.sidebarOpen}
+          wide={rect.width >= FLOAT_SIDEBAR_BREAKPOINT}
+          onToggleSidebar={onToggleSidebar}
+          onOpen={(next, gesture) => onOpenCard(activeTab.id, next, gesture)}
           onBack={() => onBack(activeTab.id)}
           onCloseTab={() => onCloseTab(activeTab.id)}
+          onReveal={onReveal}
         />
       </div>
       <div className="flex h-[26px] shrink-0 items-center justify-end rounded-b-xl pr-4">

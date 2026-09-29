@@ -87,6 +87,16 @@ async function bigWindow(page: Page, at: { x: number; y: number }): Promise<stri
   return id;
 }
 
+/**
+ * 从目录侧栏开一张卡（F2 起；F1 那一版是空白标签页里的临时清单）：侧栏收着先点 ☰，那一组折着先摊开组头，再点那一行（本页打开）。
+ */
+async function openFromDirectory(win: Locator, key: string) {
+  if ((await win.locator("[data-float-sidebar]").count()) === 0) await win.getByRole("button", { name: "目录" }).click();
+  const row = win.locator(`[data-float-sidebar] button[data-row-id="${key}"]`);
+  if ((await row.count()) === 0) await win.locator(`[data-float-sidebar] [data-row-id="group:${key.split(":")[0]}"]`).click();
+  await row.click();
+}
+
 test("浮窗卡片：开章卡 → 点「节拍」到节拍卡 → 被链到里有那一章 → ← 回到章卡；刷新之后标签页还是那张卡；一个写请求都没有", async ({
   page,
 }) => {
@@ -102,10 +112,11 @@ test("浮窗卡片：开章卡 → 点「节拍」到节拍卡 → 被链到里�
   const win = frame(page, id);
   const cardIn = (key: string) => win.locator(`[data-float-body] [data-card="${key}"]`);
 
-  // —— 空白标签页：临时的「全书卡片」清单（F2 换成侧栏）。点「第3章 青绫纸」就在这个标签页里打开章卡。——
-  await expect(win.locator("[data-float-card-index]")).toBeVisible();
+  // —— 空白标签页：目录侧栏开着（F2；F1 那一版是临时清单）。从目录点「第3章 青绫纸」就在这个标签页里打开章卡。——
+  await expect(win.locator("[data-float-blank]")).toBeVisible();
+  await expect(win.locator("[data-float-sidebar]")).toBeVisible();
   await expect(win.getByRole("button", { name: "后退" })).toBeDisabled();
-  await win.locator('[data-card-open="chapter:c3"]').click();
+  await openFromDirectory(win, "chapter:c3");
   await expect(cardIn("chapter:c3")).toBeVisible();
   await expect(win.getByRole("tab")).toHaveText(["第3章 青绫纸"]);
   // 只有一个标签页、窗口有地方：标签页是整 150px，卡名不被截成一两个字（外壳那一版量下来永远停在最窄的 64px）。
@@ -160,22 +171,28 @@ test("截图：设定卡（带卡自己的版本轴）、时间点卡（被链�
   const id = await bigWindow(page, { x: 300, y: 60 });
   const win = frame(page, id);
 
-  // 设定卡「沈砚」：此刻停在第 1 章（入司夜），描述是那一刻的；版本轴在卡里。
-  // 它在清单很靠下：点它之前清单已经滚下去了。换成卡之后要从头看起（标题、类型、别名在最上面），不许停在清单那个滚动位置。
+  // 换卡从头看起：章卡滚到底，点最下面「被链到」里的一个计划节点——新那张卡的滚动位置是 0、标题在眼前，不停在章卡滚到的地方。
   const scroller = win.locator("[data-float-card-scroll]");
-  await win.locator('[data-card-open="concept:k1"]').scrollIntoViewIfNeeded();
+  await openFromDirectory(win, "chapter:c3");
+  const planChip = win.locator('[data-card-links="in"] [data-link-group="对应正文"] [data-card-link="planNode:n3"]');
+  await planChip.scrollIntoViewIfNeeded();
   expect(await scroller.evaluate((node) => node.scrollTop)).toBeGreaterThan(200);
-  await win.locator('[data-card-open="concept:k1"]').click();
+  await planChip.click();
+  const planCard = win.locator('[data-float-body] [data-card="planNode:n3"]');
+  await expect(planCard).toBeVisible();
+  expect(await scroller.evaluate((node) => node.scrollTop)).toBe(0);
+  await expect(planCard.locator('[data-field="title"]')).toBeInViewport();
+
+  // 设定卡「沈砚」：此刻停在第 1 章（入司夜），描述是那一刻的；版本轴在卡里。
+  await openFromDirectory(win, "concept:k1");
   const concept = win.locator('[data-float-body] [data-card="concept:k1"]');
   await expect(concept).toBeVisible();
-  expect(await scroller.evaluate((node) => node.scrollTop)).toBe(0);
   await expect(concept.locator('[data-field="title"]')).toBeInViewport();
   await expect(concept.getByRole("group", { name: "版本轴" })).toBeVisible();
   await win.screenshot({ path: resolve(SHOTS, "3-concept-rail.png") });
 
   // 时间点「青绫抵司」：哪一章、哪几个节点、谁登场、谁在这一刻有变化。
-  await win.getByRole("button", { name: "后退" }).click();
-  await win.locator('[data-card-open="timeNode:t3"]').click();
+  await openFromDirectory(win, "timeNode:t3");
   const moment = win.locator('[data-float-body] [data-card="timeNode:t3"]');
   await expect(moment).toBeVisible();
   const incoming = moment.locator('[data-card-links="in"]');

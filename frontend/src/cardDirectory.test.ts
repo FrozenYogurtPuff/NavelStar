@@ -1,0 +1,194 @@
+import { describe, expect, it } from "vitest";
+import type { SearchHit } from "./api/writes";
+import {
+  CARD_FAMILIES,
+  FULLTEXT_KINDS,
+  directoryRows,
+  groupRowId,
+  hitCard,
+  hitsByCard,
+  kindsOfFamilies,
+  rowCard,
+} from "./cardDirectory";
+import { CARD_KINDS, cardsOfKind, refKey } from "./cardTemplates";
+import { cardsBook } from "./cardTemplates.testkit";
+import type { PickerRow } from "./pickers";
+import type { Work } from "./types";
+
+/**
+ * 浮窗侧栏的目录（`cardDirectory.ts`）：行全从模板表来。界面那一半（筛选、搜索、手势、抽屉）在 `variants/float-sidebar.test.tsx`。
+ */
+
+const rows = directoryRows(cardsBook);
+const byId = (id: string, list: readonly PickerRow[] = rows) => {
+  const found = list.find((row) => row.id === id);
+  if (found === undefined) throw new Error(`目录里没有 ${id}`);
+  return found;
+};
+
+/** `id` 那一行底下紧挨着的孩子（深一层、到下一个同层或更浅的行为止）。 */
+function childrenOf(id: string, list: readonly PickerRow[] = rows): string[] {
+  const index = list.findIndex((row) => row.id === id);
+  const depth = list[index].depth;
+  const out: string[] = [];
+  for (let at = index + 1; at < list.length && list[at].depth > depth; at += 1) {
+    if (list[at].depth === depth + 1) out.push(list[at].id);
+  }
+  return out;
+}
+
+describe("十一类都在目录里", () => {
+  it("每一类一组（组头在第 0 层），书里每一张卡都有且只有一行能打开的，行 id 就是 refKey", () => {
+    expect(CARD_KINDS).toHaveLength(11);
+    for (const kind of CARD_KINDS) {
+      const head = byId(groupRowId(kind));
+      expect(head.depth, kind).toBe(0);
+      expect(head.selectable).toBe(false);
+      for (const card of cardsOfKind(cardsBook, kind)) {
+        const matching = rows.filter((row) => row.id === refKey(card));
+        expect(matching, refKey(card)).toHaveLength(1);
+        expect(matching[0].selectable).toBe(true);
+        expect(matching[0].depth).toBeGreaterThan(0);
+        expect(rowCard(matching[0].id)).toEqual(card);
+      }
+    }
+    const selectable = rows.filter((row) => row.selectable).length;
+    expect(selectable).toBe(CARD_KINDS.reduce((sum, kind) => sum + cardsOfKind(cardsBook, kind).length, 0));
+  });
+
+  it("同一章两行：正文那一组里是 chapter:c1，章纲那一组里是 chapterOutline:c1", () => {
+    expect(childrenOf(groupRowId("chapter"))).toContain("chapter>volume:v1");
+    expect(childrenOf("chapter>volume:v1")).toContain("chapter:c1");
+    expect(childrenOf("chapterOutline>volume:v1")).toContain("chapterOutline:c1");
+  });
+
+  it("组头、抬头、分格不是卡：rowCard 认不出", () => {
+    expect(rowCard(groupRowId("chapter"))).toBeNull();
+    expect(rowCard("beat>chapter:c3")).toBeNull();
+    expect(rowCard("shelf:concept:人物")).toBeNull();
+  });
+});
+
+describe("按 parent() 挂：同一类挂在它底下，别的类画成抬头", () => {
+  it("章：卷是抬头（不能打开），章挂在它底下；卷那一张自己在「卷」那一组里", () => {
+    const head = byId("chapter>volume:v1");
+    expect(head).toMatchObject({ selectable: false, expandable: true, label: "卷一 · 青绫", depth: 1 });
+    expect(childrenOf("chapter>volume:v1")).toEqual([
+      "chapter:c1",
+      "chapter:c2",
+      "chapter:c3",
+      "chapter:c4",
+      "chapter:c5",
+      "chapter:c6",
+    ]);
+    expect(childrenOf(groupRowId("volume"))).toEqual(["volume:v1", "volume:v2"]);
+  });
+
+  it("节拍：抬头一路画到最外面（卷 → 章 → 节拍）", () => {
+    expect(childrenOf(groupRowId("beat"))).toEqual(["beat>volume:v1"]);
+    expect(childrenOf("beat>volume:v1")).toEqual(["beat>chapter:c1", "beat>chapter:c2", "beat>chapter:c3"]);
+    expect(byId("beat>chapter:c3").label).toBe("第3章 青绫纸");
+    expect(childrenOf("beat>chapter:c3")).toEqual(["beat:b4", "beat:b5", "beat:b6"]);
+  });
+
+  it("计划节点：线是抬头；上一层节点是能打开的一行，孩子挂在它底下（三层）", () => {
+    expect(childrenOf(groupRowId("planNode"))).toEqual(["planNode>line:l1", "planNode>line:l2"]);
+    expect(childrenOf("planNode>line:l1")).toEqual(["planNode:n1", "planNode:n3", "planNode:n6"]);
+    expect(byId("planNode:n1")).toMatchObject({ selectable: true, expandable: true });
+    expect(childrenOf("planNode:n1")).toEqual(["planNode:n2"]);
+    expect(childrenOf("planNode:n2")).toEqual(["planNode:n7"]);
+  });
+
+  it("时间轴：文件夹本身是能打开的卡，时间点挂在它底下", () => {
+    expect(childrenOf(groupRowId("timeNode"))).toEqual(["timeNode:sf1", "timeNode:sf2", "timeNode:sf4"]);
+    expect(byId("timeNode:sf2").selectable).toBe(true);
+    expect(childrenOf("timeNode:sf2")).toEqual(["timeNode:t1", "timeNode:t2", "timeNode:sf3"]);
+    expect(childrenOf("timeNode:sf3")).toEqual(["timeNode:t3", "timeNode:t4", "timeNode:t5"]);
+  });
+
+  it("设定卡按类型分格；关系卡、资料、守则平铺", () => {
+    expect(childrenOf(groupRowId("concept"))).toEqual([
+      "shelf:concept:人物",
+      "shelf:concept:势力",
+      "shelf:concept:物件",
+      "shelf:concept:地点",
+    ]);
+    expect(childrenOf("shelf:concept:人物")).toEqual(["concept:k1", "concept:k5"]);
+    expect(childrenOf(groupRowId("relation"))).toEqual(["relation:rel1", "relation:rel2"]);
+    expect(childrenOf(groupRowId("writingRule"))).toEqual(["writingRule:r1", "writingRule:r2"]);
+  });
+
+  it("名字是卡的标题（和标签页、链接小签同一个）；组头右边是这一组几张", () => {
+    expect(byId("planNode:n2").label).toBe("名册第三十七行");
+    expect(byId("relation:rel1").label).toBe("沈砚 →怀疑→ 程录事");
+    expect(byId(groupRowId("chapter")).hint).toBe("8");
+    expect(byId(groupRowId("beat")).hint).toBe("6");
+  });
+
+  it("设定 / 关系卡带着别名（搜得到）", () => {
+    expect(byId("concept:k1").keywords).toEqual(["沈夜官"]);
+    expect(byId("concept:k2").keywords).toBeUndefined();
+  });
+
+  it("上一层绕成圈（坏数据）：圈上的卡照样各出一行，一张都不丢", () => {
+    const looped: Work = {
+      ...cardsBook,
+      nodes: cardsBook.nodes.map((node) =>
+        node.id === "n1" ? { ...node, parentId: "n2" } : node.id === "n2" ? { ...node, parentId: "n1" } : node,
+      ),
+    };
+    const loopedRows = directoryRows(looped);
+    for (const node of looped.nodes) {
+      expect(loopedRows.filter((row) => row.id === `planNode:${node.id}`), node.id).toHaveLength(1);
+    }
+  });
+});
+
+describe("类型筛选", () => {
+  it("小签从模板表收出来，先后照表：正文 / 大纲 / 计划 / 时间轴 / 设定 / 关系 / 资料 / 守则", () => {
+    expect(CARD_FAMILIES).toEqual(["正文", "大纲", "计划", "时间轴", "设定", "关系", "资料", "守则"]);
+  });
+
+  it("一枚都不选 = 全部；选几枚就只出那几组", () => {
+    expect(kindsOfFamilies(new Set())).toEqual([...CARD_KINDS]);
+    expect(kindsOfFamilies(new Set(["正文"]))).toEqual(["chapter", "beat"]);
+    expect(kindsOfFamilies(new Set(["大纲", "设定"]))).toEqual(["chapterOutline", "volume", "concept"]);
+    const filtered = directoryRows(cardsBook, kindsOfFamilies(new Set(["计划"])));
+    expect(filtered.filter((row) => row.depth === 0).map((row) => row.id)).toEqual([groupRowId("line"), groupRowId("planNode")]);
+  });
+});
+
+describe("连正文一起搜：命中落到卡，一张卡一行", () => {
+  const hit = (kind: SearchHit["kind"], id: string, field: string, count = 1): SearchHit => ({
+    kind,
+    id,
+    title: "",
+    field,
+    timePointId: null,
+    path: "",
+    count,
+    excerpt: `${kind}:${id}:${field}`,
+  });
+
+  it("章纲命中落到章纲那张卡，别的照同名的类", () => {
+    expect(hitCard(hit("chapter", "c1", "outline"))).toEqual({ kind: "chapterOutline", id: "c1" });
+    expect(hitCard(hit("chapter", "c1", "text"))).toEqual({ kind: "chapter", id: "c1" });
+    expect(hitCard(hit("concept", "k1", "snapshot"))).toEqual({ kind: "concept", id: "k1" });
+    expect(FULLTEXT_KINDS).toEqual(["chapter", "chapterOutline", "volume", "planNode", "concept", "relation", "material"]);
+  });
+
+  it("同一张卡的几个字段合成一行（处数相加），先后照第一次命中；书里已经没有的卡不出", () => {
+    const merged = hitsByCard(cardsBook, [
+      hit("chapter", "c3", "title"),
+      hit("planNode", "n3", "body", 2),
+      hit("chapter", "c3", "text", 3),
+      hit("chapter", "c3", "outline"),
+      hit("material", "gone", "body"),
+    ]);
+    expect(merged.map((one) => [refKey(one.card), one.count, one.excerpt])).toEqual([
+      ["chapter:c3", 4, "chapter:c3:title"],
+      ["planNode:n3", 2, "planNode:n3:body"],
+      ["chapterOutline:c3", 1, "chapter:c3:outline"],
+    ]);
+  });
+});

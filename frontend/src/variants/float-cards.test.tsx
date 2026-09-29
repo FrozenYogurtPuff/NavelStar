@@ -204,7 +204,7 @@ describe("卡片底部：「链到」「被链到」", () => {
     expect(groupCards(root, "out", "节拍")).toEqual(["beat:b4", "beat:b5", "beat:b6"]);
     expect(groupCards(root, "in", "对应正文")).toEqual(["planNode:n3", "planNode:n8"]);
     fireEvent.click(root.querySelector('[data-card-links="out"] [data-card-link="beat:b5"]')!);
-    expect(onOpen).toHaveBeenCalledWith({ kind: "beat", id: "b5" });
+    expect(onOpen.mock.calls.at(-1)?.[0]).toEqual({ kind: "beat", id: "b5" });
   });
 
   it(`一组超过 ${LINK_GROUP_FOLD} 条先收起，点开看全部，再点收起`, () => {
@@ -261,10 +261,19 @@ function newWindow(): HTMLElement {
   return frames().at(-1)!;
 }
 
+/**
+ * 从目录侧栏开一张卡（F2 起；F1 那一版是空白标签页里的临时清单）：侧栏收着先点 ☰，那一组折着先摊开组头，再点那一行。
+ * 普通的一下 = 在当前标签页打开。
+ */
 function openFromIndex(frame: HTMLElement, ref: CardRef) {
-  const row = body(frame).querySelector<HTMLElement>(`[data-float-card-index] [data-card-open="${refKey(ref)}"]`);
-  if (row === null) throw new Error(`空白标签页的清单里没有 ${refKey(ref)}`);
-  fireEvent.click(row);
+  if (frame.querySelector("[data-float-sidebar]") === null) {
+    fireEvent.click(within(frame).getByRole("button", { name: "目录" }));
+  }
+  const sidebar = () => frame.querySelector<HTMLElement>("[data-float-sidebar]")!;
+  const row = () => sidebar().querySelector<HTMLElement>(`button[data-row-id="${refKey(ref)}"]`);
+  if (row() === null) fireEvent.click(sidebar().querySelector<HTMLElement>(`[data-row-id="group:${ref.kind}"]`)!);
+  if (row() === null) throw new Error(`目录里没有 ${refKey(ref)}`);
+  fireEvent.click(row()!);
 }
 
 function follow(frame: HTMLElement, direction: "out" | "in", rel: string, ref: CardRef) {
@@ -281,7 +290,7 @@ describe("浮窗里开卡（从 session 走一遍）", () => {
   it("空白标签页 → 开章卡 → 点两次链接 → 后退两次回到章卡；再退回到空白标签页，← 变灰；标签名一路是卡名", () => {
     mount();
     const frame = newWindow();
-    expect(body(frame).querySelector("[data-float-card-index]")).not.toBeNull();
+    expect(body(frame).querySelector("[data-float-blank]")).not.toBeNull();
     expect(back(frame)).toBeDisabled();
 
     openFromIndex(frame, { kind: "chapter", id: "c3" });
@@ -306,7 +315,7 @@ describe("浮窗里开卡（从 session 走一遍）", () => {
     expect(shownCard(frame)).toBe("chapter:c3");
     expect(tabTitles(frame)).toEqual(["第3章 青绫纸"]);
     fireEvent.click(back(frame));
-    expect(body(frame).querySelector("[data-float-card-index]")).not.toBeNull();
+    expect(body(frame).querySelector("[data-float-blank]")).not.toBeNull();
     expect(back(frame)).toBeDisabled();
   });
 
@@ -319,7 +328,7 @@ describe("浮窗里开卡（从 session 走一遍）", () => {
     fireEvent.click(within(frame).getAllByRole("tab")[0]);
     expect(shownCard(frame)).toBe("chapter:c1");
     fireEvent.click(back(frame));
-    expect(body(frame).querySelector("[data-float-card-index]")).not.toBeNull();
+    expect(body(frame).querySelector("[data-float-blank]")).not.toBeNull();
     fireEvent.click(within(frame).getAllByRole("tab")[1]);
     expect(shownCard(frame)).toBe("material:m1");
   });
@@ -360,7 +369,7 @@ describe("浮窗里开卡（从 session 走一遍）", () => {
     expect(tabTitles(frame)[0]).toBe("唐代巡夜职掌摘录");
 
     fireEvent.click(within(gone).getByRole("button", { name: "从目录另挑一张" }));
-    expect(body(frame).querySelector("[data-float-card-index]")).not.toBeNull();
+    expect(body(frame).querySelector("[data-float-blank]")).not.toBeNull();
     fireEvent.click(back(frame));
     expect(body(frame).querySelector("[data-card-gone]")).not.toBeNull();
     fireEvent.click(within(body(frame)).getByRole("button", { name: "关掉这个标签页" }));

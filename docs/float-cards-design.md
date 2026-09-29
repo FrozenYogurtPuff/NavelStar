@@ -139,7 +139,7 @@ type CardTemplate<E> = {
 | 计划节点 | 时间 | 时间点 | `node.timePointId`、`textRefs[].timePointId` |
 | 时间点 | 在文件夹 | 时间点 | `timeNode.parentId` |
 | 设定 / 关系卡 | 登场 / 退场 | 时间点 | `existsFrom` / `existsUntil` |
-| 设定 / 关系卡 | 在这些时刻有变化 | 时间点 ×n | `snapshots` 的键 |
+| 设定 / 关系卡 | 描述有更新 | 时间点 ×n | `snapshots` 的键 |
 | 关系卡 | 连着 | 设定卡 ×2 | `aId`、`bId` |
 | 设定卡 | 称谓涉及 | 设定卡 | `addressForms[].speakerCardId / addresseeCardId` |
 

@@ -165,6 +165,7 @@ import {
 } from "./liveMode";
 import type { LiveDeckHandle } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
+import { cardReveal, type CardRef } from "./cardTemplates";
 import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
 import type {
   ContextEntry,
@@ -637,6 +638,14 @@ export type Session = {
    * 光标落进它的编辑框。编辑只有那一处，这里只负责把人送过去。
    */
   openOutlineAt: (target: Omit<OutlineTarget, "requestId">) => void;
+  /**
+   * 浮窗卡上的「在主界面打开 ↗」（设计 §4、§12：浮窗以只显示为主，想改去完整页面）。落在哪由模板表说（`cardTemplates.ts` 的
+   * `reveal`）：大多数走 live 跳转那一条 `landAt`（换页、落格、选中），章纲 / 卷纲走 `openOutlineAt`（滚到那一行、光标进那一格）。
+   * 卡已经不在了什么都不做。
+   *
+   * 跳去故事计划 / 世界观页时浮窗那一层跟着创作页卸掉，回创作页再出来——布局在模块级 store 里，一格不丢。
+   */
+  revealCard: (card: CardRef) => void;
   /** 跳到了、滚过了。消费者吃掉这一号之后调它，跟 `clearWritingTarget` 同一个意思。 */
   clearOutlineTarget: () => void;
   /** 改一段卷纲 / 章纲。空串就是「还没写」。 */
@@ -1982,6 +1991,21 @@ function SessionState({
       liveBeatRef.current = place.beatId;
     }
     setSurface("write");
+  };
+
+  /**
+   * 「去故事计划里改这一卷 / 这一章的纲目」（`openOutlineAt`；浮窗卡上的「在主界面打开」落到章纲 / 卷纲也走它）。
+   *
+   * 顺序照 `openWritingAt`：先把落地的那一格摆好，再置一次性的请求，最后换页。
+   * 那一格是新挂上来的，`outlineTarget` 已经在，它挂上来就能吃掉这一号。
+   */
+  const openOutline = (target: Omit<OutlineTarget, "requestId">) => {
+    setPlanPane("volumes");
+    setOutlineTarget({
+      ...target,
+      requestId: ++outlineTargetSequenceRef.current,
+    });
+    setSurface("plan");
   };
 
   /** 队列里某一条亮着时的落点；画不出来（`target` 是 `null`）或者不在队里是 `null`。 */
@@ -6688,15 +6712,14 @@ function SessionState({
        * 顺序照 `openWritingAt`：先把落地的那一格摆好，再置一次性的请求，最后换页。
        * 那一格是新挂上来的，`outlineTarget` 已经在，它挂上来就能吃掉这一号。
        */
-      openOutlineAt: (target) => {
-        setPlanPane("volumes");
-        setOutlineTarget({
-          ...target,
-          requestId: ++outlineTargetSequenceRef.current,
-        });
-        setSurface("plan");
-      },
+      openOutlineAt: openOutline,
       clearOutlineTarget: () => setOutlineTarget(null),
+      revealCard: (card) => {
+        const where = cardReveal(planWork, card);
+        if (where === null) return;
+        if (where.to === "outline") openOutline({ scope: where.scope, id: where.id });
+        else landAt(where.place);
+      },
       setOutlineText,
       flushOutlineWrites: queue.flush,
       /**
@@ -7582,6 +7605,13 @@ function SessionState({
       writeRetryable,
       saveStatus,
       onExitWork,
+      /*
+        这两格从前漏在这张表外面（F2 发现的）：只动它们、别的一格都不变的那一下，会话照旧交出上一份——作者在创作页上点浮窗卡的
+        「在主界面打开」落到写作守则，只置 `settingsCategory`、不换页，设置框就不弹；已经在「大纲」那一格时再开一篇纲目，
+        `outlineTarget` 停在上一篇。
+      */
+      outlineTarget,
+      settingsCategory,
     ],
   );
 

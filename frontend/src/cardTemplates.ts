@@ -10,6 +10,7 @@ import {
   UNVOLUMED_TITLE,
   volumeBuckets,
 } from "./model";
+import type { LivePlace } from "./liveTarget";
 import type {
   Beat,
   Chapter,
@@ -115,6 +116,11 @@ export type CardTemplate<E extends { readonly id: string }> = {
   readonly typeLabel: string;
   /** `ui.tsx` 里已有的记号名。 */
   readonly glyph: string;
+  /**
+   * 浮窗侧栏那一排类型筛选小签上归哪一格（「正文」「大纲」「计划」……）。小签就是按表里第一次出现的先后从这一格收出来的：
+   * 新加一类、给一个新的词（笔记卡的「笔记」），那一排自己多一枚。
+   */
+  readonly family: string;
   readonly all: (work: Work) => readonly E[];
   /** 卡被删了 → `undefined` → 标签页显示占位。 */
   readonly get: (work: Work, id: string) => E | undefined;
@@ -125,7 +131,21 @@ export type CardTemplate<E extends { readonly id: string }> = {
   readonly sections: readonly SectionSpec<E>[];
   /** 从现有数据推出来的「我链到谁」（设计 §2.4 那张表）。指向不存在的卡的不算。 */
   readonly links: (entity: E, work: Work) => readonly CardLink[];
+  /** 「在主界面打开 ↗」落在哪（设计 §4）：`session.revealCard` 照它走 `landAt` / `openOutlineAt`。 */
+  readonly reveal: (entity: E, work: Work) => CardReveal;
+  /** 目录里除了名字还按这几个词搜得到（设定 / 关系卡的别名）。 */
+  readonly keywords?: (entity: E) => readonly string[];
+  /** 目录里没有上一层（`parent` 是 `null`）的那几张，按什么分成几格（设定卡按类型，设计 §3）。 */
+  readonly shelf?: (entity: E) => string;
 };
+
+/**
+ * 在主界面哪一处打开。大多数是一个 `LivePlace`（live 的跳转也是它，`session.tsx` 的 `landAt`）；章纲、卷纲走「大纲」那一格的
+ * `openOutlineAt`——它会滚到那一行、把光标放进那一格，`landAt` 落到「大纲」只切过去不选中。
+ */
+export type CardReveal =
+  | { readonly to: "place"; readonly place: LivePlace }
+  | { readonly to: "outline"; readonly scope: "chapter" | "volume"; readonly id: string };
 
 /* ———————————————————————————— 小工具 ———————————————————————————— */
 
@@ -352,6 +372,8 @@ const chapterTemplate: CardTemplate<Chapter> = {
   kind: "chapter",
   typeLabel: "章",
   glyph: "write",
+  family: "正文",
+  reveal: (chapter) => ({ to: "place", place: { page: "write", chapterId: chapter.id, beatId: null } }),
   all: chaptersInOrder,
   get: (work, id) => work.chapters.find((chapter) => chapter.id === id),
   title: (chapter, work) => chapterLabel(work, chapter.id),
@@ -390,6 +412,8 @@ const chapterOutlineTemplate: CardTemplate<Chapter> = {
   kind: "chapterOutline",
   typeLabel: "章纲",
   glyph: "outline",
+  family: "大纲",
+  reveal: (chapter) => ({ to: "outline", scope: "chapter", id: chapter.id }),
   all: chaptersInOrder,
   get: chapterTemplate.get,
   title: (chapter, work) => chapterLabel(work, chapter.id),
@@ -408,6 +432,8 @@ const volumeTemplate: CardTemplate<Volume> = {
   kind: "volume",
   typeLabel: "卷",
   glyph: "outline",
+  family: "大纲",
+  reveal: (volume) => ({ to: "outline", scope: "volume", id: volume.id }),
   all: (work) => [...work.volumes].sort((a, b) => a.position - b.position),
   get: (work, id) => work.volumes.find((volume) => volume.id === id),
   title: (volume) => (volume.title === "" ? "未命名卷" : volume.title),
@@ -437,6 +463,8 @@ const beatTemplate: CardTemplate<BeatCard> = {
   kind: "beat",
   typeLabel: "节拍",
   glyph: "beat",
+  family: "正文",
+  reveal: ({ beat, chapter }) => ({ to: "place", place: { page: "write", chapterId: chapter.id, beatId: beat.id } }),
   all: (work) =>
     chaptersInOrder(work).flatMap((chapter) =>
       beatsInTextOrder(chapter.beats).map((beat) => ({ id: beat.id, beat, chapter })),
@@ -479,6 +507,8 @@ const lineTemplate: CardTemplate<StoryLine> = {
   kind: "line",
   typeLabel: "故事线",
   glyph: "storyline",
+  family: "计划",
+  reveal: (line) => ({ to: "place", place: { page: "plan", planPane: "tree", lineId: line.id, nodeId: null } }),
   all: (work) => [...work.lines].sort((a, b) => a.position - b.position),
   get: (work, id) => work.lines.find((line) => line.id === id),
   title: (line) => (line.title === "" ? "未命名故事线" : line.title),
@@ -502,6 +532,8 @@ const planNodeTemplate: CardTemplate<PlanNode> = {
   kind: "planNode",
   typeLabel: "计划节点",
   glyph: "plan",
+  family: "计划",
+  reveal: (node) => ({ to: "place", place: { page: "plan", planPane: "tree", lineId: node.lineId, nodeId: node.id } }),
   all: (work) => work.nodes,
   get: (work, id) => work.nodes.find((node) => node.id === id),
   title: (node) => (node.title === "" ? "未命名节点" : node.title),
@@ -574,6 +606,8 @@ const timeNodeTemplate: CardTemplate<TimeNode> = {
   kind: "timeNode",
   typeLabel: "时间轴",
   glyph: "clock",
+  family: "时间轴",
+  reveal: (node) => ({ to: "place", place: { page: "plan", planPane: "timeline", timeNodeId: node.id } }),
   all: (work) => timeOrder(work).flat.map(({ node }) => node),
   get: (work, id) => work.timeNodes.find((node) => node.id === id),
   title: (node) => (node.title === "" ? (node.kind === "folder" ? "未命名文件夹" : "未命名时间点") : node.title),
@@ -598,6 +632,13 @@ const conceptTemplate: CardTemplate<Concept> = {
   kind: "concept",
   typeLabel: "设定卡",
   glyph: "card",
+  family: "设定",
+  reveal: (card) => ({
+    to: "place",
+    place: { page: "world", worldPane: "setting", settingView: "concept", conceptId: card.id, relationId: null },
+  }),
+  keywords: (card) => card.aliases,
+  shelf: (card) => (card.type.trim() === "" ? "未分类" : card.type),
   all: (work) => work.concepts,
   get: (work, id) => work.concepts.find((card) => card.id === id),
   title: (card) => (card.title === "" ? "未命名设定卡" : card.title),
@@ -658,6 +699,12 @@ const relationTemplate: CardTemplate<Relation> = {
   kind: "relation",
   typeLabel: "关系卡",
   glyph: "card",
+  family: "关系",
+  reveal: (relation) => ({
+    to: "place",
+    place: { page: "world", worldPane: "setting", settingView: "relation", conceptId: null, relationId: relation.id },
+  }),
+  keywords: (relation) => relation.aliases,
   all: (work) => work.relations,
   get: (work, id) => work.relations.find((relation) => relation.id === id),
   title: (relation, work) => relationLabel(work, relation),
@@ -696,6 +743,8 @@ const materialTemplate: CardTemplate<Material> = {
   kind: "material",
   typeLabel: "参考资料",
   glyph: "book",
+  family: "资料",
+  reveal: (material) => ({ to: "place", place: { page: "world", worldPane: "material", materialId: material.id } }),
   all: (work) => [...work.materials].sort((a, b) => a.position - b.position),
   get: (work, id) => work.materials.find((material) => material.id === id),
   title: (material) => (material.title === "" ? "未命名参考资料" : material.title),
@@ -724,6 +773,8 @@ const writingRuleTemplate: CardTemplate<WritingRule> = {
   kind: "writingRule",
   typeLabel: "写作守则",
   glyph: "rule",
+  family: "守则",
+  reveal: () => ({ to: "place", place: { page: "settings", category: "rules" } }),
   all: (work) => work.writingRules,
   get: (work, id) => work.writingRules.find((rule) => rule.id === id),
   title: (rule, work) => {
@@ -804,6 +855,9 @@ type ErasedTemplate = {
   readonly title: (work: Work, id: string) => string | undefined;
   readonly parent: (work: Work, id: string) => CardRef | null;
   readonly links: (work: Work, id: string) => readonly CardLink[];
+  readonly reveal: (work: Work, id: string) => CardReveal | null;
+  readonly keywords: (work: Work, id: string) => readonly string[];
+  readonly shelf: (work: Work, id: string) => string | null;
   /** 这一类每一张卡和它的链接——直接走实体，不按 id 回头再找一遍（反向索引要对全书跑，按 id 找是平方级）。 */
   readonly eachLinks: (work: Work, visit: (from: CardRef, links: readonly CardLink[]) => void) => void;
   readonly resolve: (src: CardSource, id: string) => ResolvedCard | undefined;
@@ -824,6 +878,18 @@ function erase<E extends { readonly id: string }>(template: CardTemplate<E>): Er
     links: (work, id) => {
       const entity = template.get(work, id);
       return entity === undefined ? [] : template.links(entity, work);
+    },
+    reveal: (work, id) => {
+      const entity = template.get(work, id);
+      return entity === undefined ? null : template.reveal(entity, work);
+    },
+    keywords: (work, id) => {
+      const entity = template.get(work, id);
+      return entity === undefined || template.keywords === undefined ? [] : template.keywords(entity);
+    },
+    shelf: (work, id) => {
+      const entity = template.get(work, id);
+      return entity === undefined || template.shelf === undefined ? null : template.shelf(entity);
     },
     eachLinks: (work, visit) => {
       for (const entity of template.all(work)) visit(ref(template.kind, entity.id), template.links(entity, work));
@@ -870,6 +936,10 @@ export function cardTypeLabel(kind: CardKind): string {
   return CARD_TEMPLATES[kind].typeLabel;
 }
 
+export function cardFamily(kind: CardKind): string {
+  return CARD_TEMPLATES[kind].family;
+}
+
 export function cardGlyph(kind: CardKind): string {
   return CARD_TEMPLATES[kind].glyph;
 }
@@ -899,6 +969,19 @@ export function cardParent(work: Work, one: CardRef): CardRef | null {
 
 export function cardLinks(work: Work, one: CardRef): readonly CardLink[] {
   return ERASED[one.kind].links(work, one.id);
+}
+
+/** 「在主界面打开 ↗」落在哪；卡不在了是 `null`。 */
+export function cardReveal(work: Work, one: CardRef): CardReveal | null {
+  return ERASED[one.kind].reveal(work, one.id);
+}
+
+export function cardKeywords(work: Work, one: CardRef): readonly string[] {
+  return ERASED[one.kind].keywords(work, one.id);
+}
+
+export function cardShelf(work: Work, one: CardRef): string | null {
+  return ERASED[one.kind].shelf(work, one.id);
 }
 
 export function resolveCard(src: CardSource, one: CardRef): ResolvedCard | null {

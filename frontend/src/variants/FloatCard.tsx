@@ -1,12 +1,10 @@
 import { memo, useState, type ReactNode } from "react";
 import { useAppearance } from "../appearance";
 import {
-  CARD_KINDS,
   backlinks,
   cardGlyph,
   cardTitle,
   cardTypeLabel,
-  cardsOfKind,
   refKey,
   resolveCard,
   type CardRef,
@@ -21,6 +19,7 @@ import { standingAt, timeTitle, versionAt } from "../model";
 import { manuscriptLook } from "../PlainTextManuscript";
 import type { Tensed, Work } from "../types";
 import { Glyph } from "../ui";
+import { FloatSidebar } from "./FloatSidebar";
 import { VersionRail } from "./VersionRail";
 
 /**
@@ -30,6 +29,9 @@ import { VersionRail } from "./VersionRail";
  * （这一版是只读的段落，F4 换成 `PlainTextManuscript`）和设定 / 关系卡「按时刻的描述」（复用 `VersionRail`，时刻是**这张卡自己的**，
  * 不读、不改世界观页全局的 `worldTimeId`）。卡片底部固定两段「链到」「被链到」，由这里统一画，模板只交 `links()`。
  *
+ * 外面那一整块是 `FloatPanel`：顶上一条（☰ 目录、← 后退、类型、「在主界面打开 ↗」），下面是目录侧栏（`FloatSidebar`）+ 这一页的内容
+ * （卡 / 占位 / 空白标签页）。侧栏是**窗口**的（开 / 收记在布局里），不随换标签页重挂，搜到一半换个标签页，搜索词还在。
+ *
  * 一格都不写：这一版没有输入框。作者 09-29（设计 §12）：浮窗以只显示为主，只有每张卡最核心的那一格正文能改（F3′）；标题、类型、
  * 颜色、时间这些一直只读，所以画成文字、色点，不画成像能改的样子。点链接 = 在本标签页打开那张卡（`onOpen`），顶上一颗「←」退回上一张。
  */
@@ -37,60 +39,117 @@ import { VersionRail } from "./VersionRail";
 /** 一组链接超过这么多条先收起（设计 §2.4）。 */
 export const LINK_GROUP_FOLD = 8;
 
-export function FloatTabBody({
+/** 点一下交上去的：这一下是不是要后台新开（⌘ / Ctrl 点、中键点）由 `FloatWindows` 看事件定。键盘回车那一下没有事件也行。 */
+export type OpenGesture = { readonly metaKey: boolean; readonly ctrlKey: boolean; readonly button: number };
+
+export function FloatPanel({
   tab,
   source,
+  recent,
+  sidebarOpen,
+  wide,
+  onToggleSidebar,
   onOpen,
   onBack,
   onCloseTab,
+  onReveal,
 }: {
   tab: FloatTab;
   source: CardSource;
-  /** 在这个标签页里打开这张卡（`null` = 换回空白标签页）。 */
-  onOpen: (card: CardRef | null) => void;
+  /** 这个窗口「最近打开的」（最近关掉 / 换掉的几张），空白标签页上列出来。 */
+  recent: readonly CardRef[];
+  sidebarOpen: boolean;
+  /** 窗口够宽（≥ `FLOAT_SIDEBAR_BREAKPOINT`）：侧栏贴左挤内容；不够宽盖在内容上（抽屉）。 */
+  wide: boolean;
+  onToggleSidebar: () => void;
+  /** 打开这张卡（`null` = 换回空白标签页）。带着那一下的手势：⌘ / Ctrl / 中键 = 后台新标签页。 */
+  onOpen: (card: CardRef | null, gesture?: OpenGesture) => void;
   onBack: () => void;
   onCloseTab: () => void;
+  /** 「在主界面打开 ↗」。 */
+  onReveal: (card: CardRef) => void;
 }) {
   const depth = useFloatBackDepth(tab.id);
   const resolved = tab.card === null ? null : resolveCard(source, tab.card);
   return (
     <div className="flex h-full min-h-0 flex-col">
       <div data-float-card-bar="" className="flex h-7 shrink-0 items-center gap-1 border-b border-[#efe8df] px-1.5">
-        <button
-          type="button"
-          aria-label="后退"
-          title="后退"
-          disabled={depth === 0}
-          onClick={onBack}
-          className="grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-[14px] text-[#8d8277] enabled:hover:bg-[#efe8df] enabled:hover:text-[#4d4742] disabled:text-[#d8cfc4]"
-        >
-          <Glyph name="back" />
-        </button>
+        <BarButton label="目录" glyph="menu" expanded={sidebarOpen} onClick={onToggleSidebar} />
+        <BarButton label="后退" glyph="back" disabled={depth === 0} onClick={onBack} />
         {tab.card !== null && (
           <span data-card-kind={tab.card.kind} className="flex min-w-0 items-center gap-1 text-[11px] text-[#a0958a]">
             <Glyph name={cardGlyph(tab.card.kind)} className="text-[12px]" />
             <span className="truncate">{cardTypeLabel(tab.card.kind)}</span>
           </span>
         )}
-      </div>
-      {/*
-        按开着的是哪张卡换一个滚动格：换卡从头看起。不换的话，在清单里滚到下面点开一张卡，卡会停在清单那个滚动位置（标题、头几格
-        被滚到上面去了）。
-      */}
-      <div
-        key={tab.card === null ? "index" : refKey(tab.card)}
-        data-float-card-scroll=""
-        className="min-h-0 flex-1 overflow-y-auto overscroll-contain"
-      >
-        {tab.card === null ? (
-          <CardIndex work={source.work} onOpen={onOpen} />
-        ) : resolved === null ? (
-          <GoneCard title={tab.title} onClose={onCloseTab} onPickAnother={() => onOpen(null)} />
-        ) : (
-          <FloatCard key={refKey(resolved.ref)} card={resolved} source={source} onOpen={onOpen} />
+        <span className="min-w-0 flex-1" />
+        {resolved !== null && (
+          <button
+            type="button"
+            aria-label="在主界面打开"
+            title="在主界面打开（去完整页面改）"
+            data-float-reveal=""
+            onClick={() => onReveal(resolved.ref)}
+            className="flex h-[22px] shrink-0 items-center gap-0.5 rounded-md px-1.5 text-[11px] text-[#8d8277] hover:bg-[#efe8df] hover:text-[#9a5a00]"
+          >
+            {wide && <span aria-hidden="true">在主界面打开</span>}
+            <Glyph name="arrow" className="text-[12px]" />
+          </button>
         )}
       </div>
+      <div className="relative flex min-h-0 flex-1">
+        {sidebarOpen && (
+          <FloatSidebar work={source.work} current={tab.card} overlay={!wide} onOpen={(card, event) => onOpen(card, event)} />
+        )}
+        {/*
+          按开着的是哪张卡换一个滚动格：换卡从头看起。不换的话，在清单里滚到下面点开一张卡，卡会停在清单那个滚动位置（标题、头几格
+          被滚到上面去了）。
+        */}
+        <div
+          key={tab.card === null ? "blank" : refKey(tab.card)}
+          data-float-card-scroll=""
+          className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
+        >
+          {tab.card === null ? (
+            <BlankTab work={source.work} recent={recent} sidebarOpen={sidebarOpen} onOpen={onOpen} />
+          ) : resolved === null ? (
+            <GoneCard title={tab.title} onClose={onCloseTab} onPickAnother={() => onOpen(null)} />
+          ) : (
+            <FloatCard key={refKey(resolved.ref)} card={resolved} source={source} onOpen={onOpen} />
+          )}
+        </div>
+      </div>
     </div>
+  );
+}
+
+function BarButton({
+  label,
+  glyph,
+  onClick,
+  disabled = false,
+  expanded,
+}: {
+  label: string;
+  glyph: string;
+  onClick: () => void;
+  disabled?: boolean;
+  expanded?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      title={label}
+      aria-expanded={expanded}
+      disabled={disabled}
+      onClick={onClick}
+      className={`grid h-[22px] w-[22px] shrink-0 place-items-center rounded-md text-[14px] enabled:hover:bg-[#efe8df] enabled:hover:text-[#4d4742] disabled:text-[#d8cfc4] ${
+        expanded ? "bg-[#efe8df] text-[#4d4742]" : "text-[#8d8277]"
+      }`}
+    >
+      <Glyph name={glyph} />
+    </button>
   );
 }
 
@@ -125,37 +184,45 @@ function GoneCard({ title, onClose, onPickAnother }: { title: string; onClose: (
 }
 
 /**
- * **临时的**「全书卡片」清单：F1 还没有侧栏（那是 F2），空白标签页里先把十一类平铺出来，点一行就在这个标签页里打开那张卡。F2 的
- * 侧栏（☰ + 按类分组、搜索、筛选）会整个换掉它，这里不做搜索、不做折叠。
+ * 空白标签页（设计 §4）：一行字「从左边挑一张卡打开」（侧栏收着时说去点 ☰），下面列「最近打开的」——这个窗口里最近关掉 / 换掉的
+ * 几张（存在布局里）。已经不在书里的不列。点法同目录：点 = 本页、⌘ / Ctrl / 中键 = 后台新标签页。
  */
-function CardIndex({ work, onOpen }: { work: Work; onOpen: (card: CardRef) => void }) {
+function BlankTab({
+  work,
+  recent,
+  sidebarOpen,
+  onOpen,
+}: {
+  work: Work;
+  recent: readonly CardRef[];
+  sidebarOpen: boolean;
+  onOpen: (card: CardRef, gesture?: OpenGesture) => void;
+}) {
+  const shown = recent.filter((card) => cardTitle(work, card) !== undefined);
   return (
-    <div data-float-card-index="" className="px-2 py-2 text-[13px]">
-      <p className="px-1 pb-1.5 text-[12px] text-[#a0958a]">挑一张卡打开</p>
-      {CARD_KINDS.map((kind) => {
-        const cards = cardsOfKind(work, kind);
-        if (cards.length === 0) return null;
-        return (
-          <section key={kind} data-card-index-kind={kind} aria-label={cardTypeLabel(kind)} className="mb-2">
-            <div className="flex items-center gap-1 px-1 pb-0.5 text-[11px] text-[#a0958a]">
-              <Glyph name={cardGlyph(kind)} className="text-[12px]" />
-              {cardTypeLabel(kind)}
-              <span className="tabular-nums">{cards.length}</span>
-            </div>
-            {cards.map((card) => (
-              <button
-                key={refKey(card)}
-                type="button"
-                data-card-open={refKey(card)}
-                onClick={() => onOpen(card)}
-                className="block w-full truncate rounded-md px-2 py-1 text-left text-[#4d4742] hover:bg-[#f5f1eb]"
-              >
-                {cardTitle(work, card)}
-              </button>
-            ))}
-          </section>
-        );
-      })}
+    <div data-float-blank="" className="px-3 py-3 text-[13px] text-[#6d6258]">
+      <p className="text-[#8d8277]">{sidebarOpen ? "从左边挑一张卡打开" : "点左上角 ☰ 打开目录，挑一张卡"}</p>
+      {shown.length > 0 && (
+        <section aria-label="最近打开的" className="mt-3">
+          <h3 className="mb-1 text-[11px] font-medium tracking-wide text-[#a0958a]">最近打开的</h3>
+          {shown.map((card) => (
+            <button
+              key={refKey(card)}
+              type="button"
+              data-float-recent={refKey(card)}
+              onClick={(event) => onOpen(card, event)}
+              onAuxClick={(event) => {
+                if (event.button === 1) onOpen(card, event);
+              }}
+              className="flex w-full items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[#4d4742] hover:bg-[#f5f1eb]"
+            >
+              <Glyph name={cardGlyph(card.kind)} className="shrink-0 text-[11px] text-[#a0958a]" />
+              <span className="min-w-0 flex-1 truncate">{cardTitle(work, card)}</span>
+              <span className="shrink-0 text-[11px] text-[#b7aca1]">{cardTypeLabel(card.kind)}</span>
+            </button>
+          ))}
+        </section>
+      )}
     </div>
   );
 }
@@ -167,12 +234,28 @@ export function FloatCard({
 }: {
   card: ResolvedCard;
   source: CardSource;
-  onOpen: (card: CardRef) => void;
+  onOpen: (card: CardRef, gesture?: OpenGesture) => void;
 }) {
   const work = source.work;
   const headed = card.sections.some((section) => section.fields.some((field) => field.value.type === "title"));
   return (
-    <article data-card={refKey(card.ref)} aria-label={`${card.typeLabel}：${card.title}`} className="px-3 pb-4 pt-2 text-[13px] text-[#38332e]">
+    /*
+      `data-float-selectable`：卡上的字能选中、能复制（F2）。浮窗外壳按下鼠标一律不挪焦点（不抢正文的光标），唯独按在这一块的字上
+      （不是按钮上）放行——`FloatWindows` 的 `keepFocus`。选中的字**不进**主界面那一份选区（`session.selection` 只认正文编辑器）。
+    */
+    <article
+      data-card={refKey(card.ref)}
+      data-float-selectable=""
+      aria-label={`${card.typeLabel}：${card.title}`}
+      className="px-3 pb-4 pt-2 text-[13px] text-[#38332e]"
+    >
+      {/*
+        作者 09-29（设计 §12）：浮窗以只显示为主，想改去完整页面。这一版每一格都只读，一张卡说一句就够（不逐格印）；F3′ 让几类的正文
+        能在卡上改之后，这一句只说正文以外的那几格。
+      */}
+      <p data-card-readonly-note="" className="mb-1.5 text-[11px] text-[#b7aca1]">
+        浮窗里只看。想改，点右上角 ↗ 去完整页面。
+      </p>
       {/* 没有「名字」那一格的几类（关系卡、章纲、写作守则）拿卡的标题当抬头；有的那一格自己就是抬头。 */}
       {!headed && <h2 className="mb-2 text-[16px] font-medium leading-snug text-[#2f2a26]">{card.title}</h2>}
       {card.sections.map((section) => (
@@ -198,7 +281,7 @@ function FieldView({
 }: {
   field: ResolvedField;
   work: Work;
-  onOpen: (card: CardRef) => void;
+  onOpen: (card: CardRef, gesture?: OpenGesture) => void;
   /** 这一格的名字和 section 标题一样（「正文」「描述」），就不再印一遍。 */
   bare: boolean;
 }) {
@@ -237,7 +320,7 @@ function FieldValueView({
   value: Exclude<FieldValue, { type: "title" }>;
   empty: string | undefined;
   work: Work;
-  onOpen: (card: CardRef) => void;
+  onOpen: (card: CardRef, gesture?: OpenGesture) => void;
 }): ReactNode {
   switch (value.type) {
     case "text":
@@ -345,7 +428,7 @@ function LinkChip({
   /** 不给就印那张卡的标题。 */
   label?: string;
   work: Work;
-  onOpen: (card: CardRef) => void;
+  onOpen: (card: CardRef, gesture?: OpenGesture) => void;
 }) {
   const title = cardTitle(work, to);
   return (
@@ -353,7 +436,10 @@ function LinkChip({
       type="button"
       data-card-link={refKey(to)}
       disabled={title === undefined}
-      onClick={() => onOpen(to)}
+      onClick={(event) => onOpen(to, event)}
+      onAuxClick={(event) => {
+        if (event.button === 1) onOpen(to, event);
+      }}
       title={`${cardTypeLabel(to.kind)} · ${title ?? "已经不在了"}`}
       className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#e4ddd5] bg-white px-1.5 py-0.5 text-left text-[12px] text-[#4d4742] enabled:hover:border-[#c69745] enabled:hover:text-[#9a5a00] disabled:text-[#b7aca1]"
     >
@@ -404,7 +490,7 @@ function LinkSection({
   direction: "out" | "in";
   groups: LinkGroup[];
   work: Work;
-  onOpen: (card: CardRef) => void;
+  onOpen: (card: CardRef, gesture?: OpenGesture) => void;
 }) {
   return (
     <section data-card-links={direction} aria-label={name}>

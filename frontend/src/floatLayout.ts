@@ -108,7 +108,23 @@ export type FloatWindow = Rect & {
   /** 不透明度，[`FLOAT_MIN_OPACITY`, 1]。 */
   readonly opacity: number;
   readonly minimized: boolean;
+  /**
+   * 目录侧栏（☰）开着没有，按窗口记（设计 §3）。**窗口里有了一个空白标签页就打开**（新建窗口、「+」、换回空白）：空白标签页要挑卡，
+   * 目录就该在眼前。窄窗口里开一张卡就收起（界面那一层按窗口宽度决定，`FloatWindows`）。
+   */
+  readonly sidebarOpen: boolean;
+  /** 这个窗口里最近关掉 / 换掉的几张卡，最近的在前，最多 `FLOAT_RECENT_LIMIT` 张（空白标签页上列出来，设计 §4）。 */
+  readonly recent: readonly CardRef[];
 };
+
+/** 「最近打开的」最多记几张。 */
+export const FLOAT_RECENT_LIMIT = 10;
+
+/**
+ * 窗口多宽起，目录侧栏贴在左边**挤**内容（固定、开卡之后不收）；比它窄就**盖**在内容上（抽屉，开一张卡就收起）。设计 §3：520。
+ * 按窗口自己的宽度算（每个窗口各算各的），不是按可视区域。
+ */
+export const FLOAT_SIDEBAR_BREAKPOINT = 520;
 
 /** `windows` 的顺序就是上下层：**最后一个在最上面**。 */
 export type FloatLayout = { readonly windows: readonly FloatWindow[] };
@@ -298,6 +314,8 @@ export function createWindow(
     activeTabId: tab.id,
     opacity: 1,
     minimized: false,
+    sidebarOpen: true,
+    recent: [],
   };
   return { layout: { windows: [...layout.windows, win] }, windowId: win.id };
 }
@@ -331,12 +349,41 @@ export function setWindowOpacity(layout: FloatLayout, windowId: string, opacity:
   return mapWindow(layout, windowId, (win) => (win.opacity === next ? win : { ...win, opacity: next }));
 }
 
-/** 标签条末尾的「+」：在最后面开一个新标签页，并切过去。 */
+/** 标签条末尾的「+」：在最后面开一个新标签页，并切过去。空白标签页要挑卡，目录跟着打开。 */
 export function addTab(layout: FloatLayout, windowId: string, ids: IdSource = defaultIds): FloatLayout {
   return mapWindow(layout, windowId, (win) => {
     const tab = newTab(ids);
-    return { ...win, tabs: [...win.tabs, tab], activeTabId: tab.id };
+    return { ...win, tabs: [...win.tabs, tab], activeTabId: tab.id, sidebarOpen: true };
   });
+}
+
+/**
+ * ⌘ / Ctrl 点、中键点一张卡：**后台**新开一个标签页（同 Chrome），当前那一页不动、也不切过去——只有当前那个标签页进上下文（F5），
+ * 后台开的不会悄悄多塞一条进去（设计 §4）。新标签页排在最后面（同「+」）。
+ */
+export function openCardInNewTab(
+  layout: FloatLayout,
+  windowId: string,
+  card: CardRef,
+  title: string,
+  ids: IdSource = defaultIds,
+): FloatLayout {
+  return mapWindow(layout, windowId, (win) => ({
+    ...win,
+    tabs: [...win.tabs, { id: ids(), card, title }],
+  }));
+}
+
+/** 目录侧栏开 / 收。已经是这样就原样返回。 */
+export function setSidebarOpen(layout: FloatLayout, windowId: string, open: boolean): FloatLayout {
+  return mapWindow(layout, windowId, (win) => (win.sidebarOpen === open ? win : { ...win, sidebarOpen: open }));
+}
+
+/** 记一张「最近打开的」：挪到最前面，同一张只留一次，多了丢最旧的。 */
+function withRecent(win: FloatWindow, card: CardRef | null): FloatWindow {
+  if (card === null) return win;
+  const recent = [card, ...win.recent.filter((one) => !sameRef(one, card))].slice(0, FLOAT_RECENT_LIMIT);
+  return { ...win, recent };
 }
 
 export function activateTab(layout: FloatLayout, windowId: string, tabId: string): FloatLayout {
@@ -357,7 +404,8 @@ export function closeTab(layout: FloatLayout, windowId: string, tabId: string): 
     if (tabs.length === 0) return null;
     const activeTabId =
       win.activeTabId === tabId ? (tabs[index] ?? tabs[index - 1]).id : win.activeTabId;
-    return { ...win, tabs, activeTabId };
+    // 关掉的那一页开着卡：记进「最近打开的」。
+    return withRecent({ ...win, tabs, activeTabId }, win.tabs[index].card);
   });
 }
 
@@ -401,8 +449,13 @@ export function detachTab(
     activeTabId: tab.id,
     opacity: source.opacity,
     minimized: false,
+    // 侧栏开没开照原来那个窗口；「最近打开的」是那个窗口的，不跟着走。
+    sidebarOpen: source.sidebarOpen,
+    recent: [],
   };
-  return { layout: { windows: [...shrunk.windows, win] }, windowId: win.id };
+  // 拆出去不是「关掉」：原窗口的「最近打开的」里不记这一张（`closeTab` 会记，这里撤回那一笔）。
+  const kept = mapWindow(shrunk, windowId, (one) => (one.recent === source.recent ? one : { ...one, recent: source.recent }));
+  return { layout: { windows: [...kept.windows, win] }, windowId: win.id };
 }
 
 /** 窗口当前那个标签页（列表那一行印的就是它的名字）。 */
@@ -428,7 +481,8 @@ export function openCardInTab(
     if (sameRef(tab.card, card) && tab.title === title) return win;
     const tabs = [...win.tabs];
     tabs[index] = { ...tab, card, title };
-    return { ...win, tabs };
+    // 换掉的那一张记进「最近打开的」（同一张卡只是名字变了不算换）。
+    return sameRef(tab.card, card) ? { ...win, tabs } : withRecent({ ...win, tabs }, tab.card);
   });
 }
 
@@ -515,6 +569,15 @@ function sanitizeWindows(raw: unknown): FloatWindow[] {
       activeTabId,
       opacity: clampOpacity(isFiniteNumber(value.opacity) ? value.opacity : 1),
       minimized: value.minimized === true,
+      // F1 那一版没有这两格：侧栏当收着，「最近打开的」当空的。
+      sidebarOpen: value.sidebarOpen === true,
+      recent: Array.isArray(value.recent)
+        ? value.recent
+            .map(parseCard)
+            .filter((card): card is CardRef => card !== null)
+            .filter((card, place, all) => all.findIndex((one) => sameRef(one, card)) === place)
+            .slice(0, FLOAT_RECENT_LIMIT)
+        : [],
     });
   }
   return windows;
@@ -555,7 +618,10 @@ function migrateV1(storage: Storage, packageName: string, hasOwn: boolean): stri
     storage.removeItem(FLOAT_LAYOUT_V1_KEY);
     return null;
   }
-  const moved = serialize({ windows: windows.map((win) => ({ ...win, tabs: win.tabs.map((tab) => ({ ...tab, card: null })) })) });
+  // 标签页全是空白的：侧栏开着（空白标签页要挑卡）。
+  const moved = serialize({
+    windows: windows.map((win) => ({ ...win, sidebarOpen: true, tabs: win.tabs.map((tab) => ({ ...tab, card: null })) })),
+  });
   storage.setItem(floatLayoutKey(packageName), moved);
   storage.removeItem(FLOAT_LAYOUT_V1_KEY);
   return moved;

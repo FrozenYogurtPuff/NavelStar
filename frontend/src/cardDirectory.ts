@@ -1,0 +1,220 @@
+import { SEARCH_HIT_KINDS, type SearchHit } from "./api/writes";
+import {
+  CARD_KINDS,
+  cardFamily,
+  cardKeywords,
+  cardParent,
+  cardShelf,
+  cardTitle,
+  cardTypeLabel,
+  cardsOfKind,
+  refKey,
+  type CardKind,
+  type CardRef,
+} from "./cardTemplates";
+import type { PickerRow } from "./pickers";
+import type { Work } from "./types";
+
+/**
+ * 浮窗侧栏的目录（设计 `docs/float-cards-design.md` §3，单子 F2）：**行全从模板表来**——哪几类、每类叫什么、谁挂在谁底下（`parent`）、
+ * 没有上一层的按什么分格（`shelf`）、除了名字还按什么搜（`keywords`）、筛选小签归哪一格（`family`）。这个文件里一类的名字都不出现：
+ * 模板表里加一类，目录里就多一组。
+ *
+ * 画它用的是 `TreeList`（和模态选择器同一份列表体：搜索、折叠、保留祖先）。
+ *
+ * ## 一组里怎么挂
+ *
+ * 十一类各一组（组头在第 0 层，可折叠）。组里每张卡**只出一行**，行 id 就是 `refKey`（`chapter:c1` 和 `chapterOutline:c1` 是两行）。
+ * 顺着 `parent` 往上找：
+ *
+ * - 上一层是**同一类**的卡（计划节点的上一层节点、时间轴的文件夹）：这一行挂在它底下，它自己也是一行能打开的卡；
+ * - 上一层是**别的类**（章的卷、节拍的章、节点的线）：那一张在它自己那一组里已经有一行了，这里只画成一个**抬头**（灰字、能折叠、
+ *   不能打开），告诉作者这张卡在哪；抬头一路画到最外面那一层（节拍：卷 → 章 → 节拍）；
+ * - 没有上一层：模板有 `shelf` 就按它分格（设定卡按类型），没有就直接挂在组头底下。
+ *
+ * 同一类的上一层绕成了圈（数据坏了）：圈上的卡当没有上一层，照样出一行——目录里一张卡都不许丢。
+ */
+
+/** 组头那一行的 id。 */
+export function groupRowId(kind: CardKind): string {
+  return `group:${kind}`;
+}
+
+/** 行 id 认回是哪张卡；抬头、组头、分格那几行不是卡，是 `null`。 */
+export function rowCard(rowId: string): CardRef | null {
+  const colon = rowId.indexOf(":");
+  if (colon < 0 || rowId.includes(">")) return null;
+  const kind = rowId.slice(0, colon);
+  if (!(CARD_KINDS as readonly string[]).includes(kind)) return null;
+  return { kind: kind as CardKind, id: rowId.slice(colon + 1) };
+}
+
+/**
+ * 类型筛选那一排小签（「全部」之外的那几枚），按表里第一次出现的先后：正文 / 大纲 / 计划 / 时间轴 / 设定 / 关系 / 资料 / 守则。
+ */
+export const CARD_FAMILIES: readonly string[] = CARD_KINDS.map(cardFamily).filter(
+  (family, index, all) => all.indexOf(family) === index,
+);
+
+/** 选中的那几枚小签管着哪几类。一枚都没选 = 全部。 */
+export function kindsOfFamilies(families: ReadonlySet<string>): CardKind[] {
+  if (families.size === 0) return [...CARD_KINDS];
+  return CARD_KINDS.filter((kind) => families.has(cardFamily(kind)));
+}
+
+type Node = {
+  readonly id: string;
+  readonly label: string;
+  readonly card: CardRef | null;
+  readonly keywords?: readonly string[];
+  readonly children: Node[];
+};
+
+function header(id: string, label: string): Node {
+  return { id, label, card: null, children: [] };
+}
+
+/** 这一类的一整组，挂成树。 */
+function groupTree(work: Work, kind: CardKind): Node {
+  const root = header(groupRowId(kind), cardTypeLabel(kind));
+  const cards = cardsOfKind(work, kind);
+  const nodes = new Map<string, Node>();
+  for (const card of cards) {
+    const keywords = cardKeywords(work, card);
+    nodes.set(refKey(card), {
+      id: refKey(card),
+      label: cardTitle(work, card) ?? "",
+      card,
+      keywords: keywords.length > 0 ? keywords : undefined,
+      children: [],
+    });
+  }
+
+  /** 同一类的上一层；顺着往上走绕回自己（圈）就当没有。 */
+  const sameKindParent = (card: CardRef): CardRef | null => {
+    const parent = cardParent(work, card);
+    if (parent === null || parent.kind !== kind || !nodes.has(refKey(parent))) return null;
+    const seen = new Set([refKey(card)]);
+    let at: CardRef | null = parent;
+    while (at !== null && at.kind === kind) {
+      if (seen.has(refKey(at))) return null;
+      seen.add(refKey(at));
+      at = cardParent(work, at);
+    }
+    return parent;
+  };
+
+  /** 别的类的上一层，由外到内（节拍：[卷, 章]）。 */
+  const foreignChain = (card: CardRef): CardRef[] => {
+    const chain: CardRef[] = [];
+    const seen = new Set<string>();
+    let at = cardParent(work, card);
+    while (at !== null && !seen.has(refKey(at))) {
+      seen.add(refKey(at));
+      chain.unshift(at);
+      at = cardParent(work, at);
+    }
+    return chain;
+  };
+
+  const headers = new Map<string, Node>();
+  const underHeaders = (path: { id: string; label: string }[]): Node => {
+    let at = root;
+    for (const step of path) {
+      let next = headers.get(step.id);
+      if (next === undefined) {
+        next = header(step.id, step.label);
+        headers.set(step.id, next);
+        at.children.push(next);
+      }
+      at = next;
+    }
+    return at;
+  };
+
+  for (const card of cards) {
+    const node = nodes.get(refKey(card))!;
+    const parent = sameKindParent(card);
+    if (parent !== null) {
+      nodes.get(refKey(parent))!.children.push(node);
+      continue;
+    }
+    // 一路往上：同一类的上一层已经在上面那一支处理了，走到这里的是「没有同类上一层」——它的上一层要么是别的类，要么没有。
+    const chain = cardParent(work, card) === null ? [] : foreignChain(card);
+    const path =
+      chain.length > 0
+        ? chain.map((one) => ({ id: `${kind}>${refKey(one)}`, label: cardTitle(work, one) ?? "已经不在了" }))
+        : (() => {
+            const shelf = cardShelf(work, card);
+            return shelf === null ? [] : [{ id: `shelf:${kind}:${shelf}`, label: shelf }];
+          })();
+    underHeaders(path).children.push(node);
+  }
+  return root;
+}
+
+function flatten(node: Node, depth: number, out: PickerRow[]): void {
+  const count = (one: Node): number => one.children.reduce((sum, child) => sum + (child.card === null ? count(child) : 1 + count(child)), 0);
+  out.push({
+    id: node.id,
+    label: node.label,
+    depth,
+    selectable: node.card !== null,
+    // 组头标一个数（这一组几张）；抬头、卡那几行右边不放字——侧栏只有 200px，名字要紧。
+    hint: depth === 0 ? `${count(node)}` : "",
+    expandable: node.children.length > 0,
+    ...(node.keywords === undefined ? {} : { keywords: node.keywords }),
+  });
+  for (const child of node.children) flatten(child, depth + 1, out);
+}
+
+/** 目录的行：`kinds` 里那几类，按 `CARD_KINDS` 的先后，每类一组。 */
+export function directoryRows(work: Work, kinds: readonly CardKind[] = CARD_KINDS): PickerRow[] {
+  const out: PickerRow[] = [];
+  for (const kind of CARD_KINDS) {
+    if (!kinds.includes(kind)) continue;
+    flatten(groupTree(work, kind), 0, out);
+  }
+  return out;
+}
+
+/* ———————————————————————————— 连正文一起搜（`GET /search`） ———————————————————————————— */
+
+/**
+ * 一条命中落在哪张卡上。后端的六种和卡的类名同名，只有一处要分开：**章纲**（章的 `outline` 字段）是它自己那张卡
+ * （`chapterOutline`），不是那一章（`search.ts` 的 `jumpToHit` 把章纲命中也送进正文，那是顺带发现里记过的旧账）。
+ */
+export function hitCard(hit: Pick<SearchHit, "kind" | "id" | "field">): CardRef {
+  if (hit.kind === "chapter" && hit.field === "outline") return { kind: "chapterOutline", id: hit.id };
+  return { kind: hit.kind, id: hit.id };
+}
+
+/** 「连正文一起搜」那一段搜得到哪几类卡（抬头上照这份说）。 */
+export const FULLTEXT_KINDS: readonly CardKind[] = CARD_KINDS.filter(
+  (kind) => kind === "chapterOutline" || (SEARCH_HIT_KINDS as readonly string[]).includes(kind),
+);
+
+export type CardHits = {
+  readonly card: CardRef;
+  /** 这张卡上一共命中几处（各字段相加）。 */
+  readonly count: number;
+  /** 第一条命中的那一截字（后端给的 `excerpt`）。 */
+  readonly excerpt: string;
+};
+
+/**
+ * 字段级的命中按卡合并：**一张卡一行**（同一章的章名、正文各中一次，是一行「2 处」）。先后照命中第一次出现的先后。
+ * 书里已经没有的卡（搜索和删除撞在一起）不出。
+ */
+export function hitsByCard(work: Work, hits: readonly SearchHit[]): CardHits[] {
+  const merged = new Map<string, { card: CardRef; count: number; excerpt: string }>();
+  for (const hit of hits) {
+    const card = hitCard(hit);
+    if (cardTitle(work, card) === undefined) continue;
+    const key = refKey(card);
+    const held = merged.get(key);
+    if (held === undefined) merged.set(key, { card, count: hit.count, excerpt: hit.excerpt });
+    else held.count += hit.count;
+  }
+  return [...merged.values()];
+}

@@ -195,6 +195,16 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <rect x="3.6" y="3.6" width="8.8" height="8.8" rx="1.4" />
     </svg>
   ),
+  /*
+   * 浮窗卡片区左上那颗开 / 收目录侧栏的（设计 §3「三道杠」、单子 F2 的「☰」）。**画出来，不用字符 ☰**：字符 ☰ 在这张表里已经是
+   * `outline`（大纲那一类的记号，章纲 / 卷卡的小图标就是它），同一条工具栏上两个 ☰ 一个是「目录」一个是「章纲」，作者得先猜。
+   * 画的是三道等长的细线（同各家的汉堡菜单），比 `outline` 那个实心的三爻细一档、疏一档。粗细同 `floatWindow`。
+   */
+  menu: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" className="h-[1em] w-[1em]">
+      <path d="M2.8 4.2h10.4M2.8 8h10.4M2.8 11.8h10.4" />
+    </svg>
+  ),
 };
 
 /**
