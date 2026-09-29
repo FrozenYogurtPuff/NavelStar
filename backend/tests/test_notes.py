@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from backend import notes
+from backend import notes, storage
 from backend.app import create_app
 from backend.history import create_version, list_versions, restore_version
 from backend.package_transfer import export_package, import_package
@@ -124,10 +124,15 @@ def test_a_v8_book_opens_as_v9_with_every_existing_row_untouched(v8_book: Path) 
             assert after["rows"][table] == rows, table
 
 
-def test_a_v9_book_is_not_migrated_again(v8_book: Path) -> None:
+def test_a_v9_book_is_not_migrated_again(v8_book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     load_work(v8_book)
     once = _dump(v8_book)
+    # 迁移 9 本身是幂等的（`IF NOT EXISTS`、`OR IGNORE`），重跑一遍库也不变——只比库答不出「重跑了没有」，所以另数它被调了几次。
+    calls: list[int] = []
+    original = storage.MIGRATIONS[9]
+    monkeypatch.setitem(storage.MIGRATIONS, 9, lambda conn: (calls.append(9), original(conn))[1])
     load_work(v8_book)
+    assert calls == []
     assert _dump(v8_book) == once
     assert len([row for row in once["rows"]["schema_migration"] if row[0] == 9]) == 1
 
