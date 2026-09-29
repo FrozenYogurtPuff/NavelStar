@@ -28,12 +28,12 @@ from backend.history import (
     restore_impact,
     restore_version,
 )
-from backend.storage import connect, create_package
+from backend.storage import closed_after, connect, create_package
 
 
 def test_chapter_history_length_uses_javascript_whitespace(tmp_path: Path) -> None:
     path = package(tmp_path)
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute(
             "UPDATE chapter SET text = ? WHERE id = ?",
             ("甲\n\u3000乙\n", "c"),
@@ -227,15 +227,15 @@ def test_history_endpoint_routes_before_revert_to_server_label(tmp_path: Path) -
 
 def test_vacuum_snapshot_includes_uncheckpointed_wal_and_restore(tmp_path: Path) -> None:
     path = package(tmp_path)
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute("UPDATE work SET title='WAL 内容' WHERE id=1")
         conn.commit()
     version = create_version(path, label="检查点")
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute("UPDATE work SET title='后来内容' WHERE id=1")
         conn.commit()
     restore_version(path, version["id"])
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "WAL 内容"
 
 
@@ -254,7 +254,7 @@ def test_restore_returns_all_five_content_categories_to_snapshot(tmp_path: Path)
         },
     )
     version = create_version(path, label="五类快照")
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute("UPDATE chapter SET text='正文 B' WHERE id='c1'")
         conn.execute("UPDATE plan_node SET title='计划 B' WHERE id='n1'")
         conn.execute("UPDATE time_node SET title='时间 B' WHERE id='t1'")
@@ -262,7 +262,7 @@ def test_restore_returns_all_five_content_categories_to_snapshot(tmp_path: Path)
         conn.execute("UPDATE material SET title='资料 B' WHERE id='m1'")
         conn.commit()
     restore_version(path, version["id"])
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         assert conn.execute("SELECT text FROM chapter WHERE id='c1'").fetchone()[0] == "正文 A"
         assert conn.execute("SELECT title FROM plan_node WHERE id='n1'").fetchone()[0] == "计划 A"
         assert conn.execute("SELECT title FROM time_node WHERE id='t1'").fetchone()[0] == "时间 A"
@@ -272,21 +272,21 @@ def test_restore_returns_all_five_content_categories_to_snapshot(tmp_path: Path)
 
 def test_restore_can_be_undone_by_restoring_before_restore_version(tmp_path: Path) -> None:
     path = package(tmp_path)
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute("UPDATE chapter SET text='内容 A' WHERE id='c'")
         conn.commit()
     first = create_version(path, label="内容 A")
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute("UPDATE chapter SET text='内容 B' WHERE id='c'")
         conn.commit()
     restore_result = restore_version(path, first["id"])
     before_restore_id = restore_result["beforeRestoreId"]
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         assert conn.execute("SELECT text FROM chapter WHERE id='c'").fetchone()[0] == "内容 A"
     versions_after_first_restore = list_versions(path)
     assert {row["id"] for row in versions_after_first_restore} == {first["id"], before_restore_id}
     restore_version(path, before_restore_id)
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         assert conn.execute("SELECT text FROM chapter WHERE id='c'").fetchone()[0] == "内容 B"
     versions_after_second_restore = list_versions(path)
     assert len(versions_after_second_restore) == 3
@@ -330,7 +330,7 @@ def test_unwritable_history_does_not_block_work_write(tmp_path: Path) -> None:
     finally:
         history.chmod(0o700)
     assert response.status_code == 200
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "已保存"
 
 
@@ -409,15 +409,15 @@ def test_manual_never_cleaned_and_automatic_retention(tmp_path: Path) -> None:
 
 def test_chapter_history_lists_indexed_versions_and_reads_presence_and_text(tmp_path: Path) -> None:
     path = package(tmp_path)
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute("UPDATE chapter SET title='第一章', text='正文 A' WHERE id='c'")
         conn.commit()
     present = create_version(path, label="有正文")
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute("UPDATE chapter SET text='' WHERE id='c'")
         conn.commit()
     empty = create_version(path, label="空正文")
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute("DELETE FROM chapter WHERE id='c'")
         conn.commit()
     absent = create_version(path, label="未建此章")
@@ -460,7 +460,7 @@ def test_chapter_history_uses_index_not_orphan_snapshot_files(tmp_path: Path) ->
 
 def test_chapter_history_missing_snapshot_never_recreates_file(tmp_path: Path) -> None:
     path = package(tmp_path)
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         conn.execute("DELETE FROM chapter WHERE id='c'")
         conn.commit()
     absent = create_version(path, label="章不在")
@@ -630,7 +630,7 @@ def test_bad_history_timestamp_does_not_block_work_write(tmp_path: Path) -> None
         conn.commit()
     response = TestClient(create_app(path)).patch("/work", json={"title": "时间损坏仍保存"})
     assert response.status_code == 200
-    with connect(path) as conn:
+    with closed_after(connect(path)) as conn:
         assert conn.execute("SELECT title FROM work WHERE id=1").fetchone()[0] == "时间损坏仍保存"
 
 
