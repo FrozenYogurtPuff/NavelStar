@@ -1914,3 +1914,8 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 作者：「做一个从word文档导入的功能，解析方案可以和txt保持类似。word文档包括doc、docx和wps」。
 - CONTROL 定：Word 只负责变纯文本，之后原样走 TXT 那条（`split_manuscript` / 预览 / 改判 / 导入）；按文件内容认格式（zip+document.xml → docx；OLE+WordDocument → doc，金山 .wps 同此格式）；docx 用标准库读，不引原生依赖（便携版）；新路由 `POST /import/manuscript/extract`。
 - 派 fe-word-import（前后端都归 fe；be 占着设置 / 启动器）。排队：fe 胶囊配色 → Word 导入 → B2（等 B1 合进）；be 设置搬家 → B1。本机有 Microsoft Word + LibreOffice 生成真样本；没有金山 WPS，真 .wps 没法验。
+- 09-29 · `c05a0d6`（be-settings-home b3dd069 cherry-pick 到 2b397c1）：`app_root()` = `NAVELSTAR_HOME` 或仓库根；设置默认 `app_root()/data/settings.json`、作品默认 `app_root()/data`（`NAVELSTAR_CONFIG_HOME` / `NAVELSTAR_WORKS_HOME` / worksRoot 照旧优先）；去掉 XDG / `~/.config`；`/data/` 进 .gitignore；conftest 隔离设 `NAVELSTAR_HOME`、设置守卫改守仓库 `data/settings.json`；e2e 第二道门换成 `NAVELSTAR_HOME`。
+  门槛 pytest 1679 / verify 4268 / e2e 81 —— GATE=PASS；be 4 刀全红；CONTROL 三刀（不认 NAVELSTAR_HOME / 不认 worksRoot / 设置落在 data 外）各红。
+  搬家（CONTROL）：等 8000 空闲 2 分钟 → `cp -p ~/.config/navelstar/settings.json data/settings.json`（600，cmp 一致）→ 快进 → 8000 重载后 configPath = 仓库 data/settings.json、DeepSeek usable、书照常打开（377 章）→ 旧文件移到 `NavelStar-backups/settings-from-dot-config-2026-09-29.json`，`~/.config/navelstar/` 已空删。
+  顺带看到（旧的，非本单）：书没配向量模型时 `embeddingModelStatus` 的理由写的是「还没有选择作品」，话不对题。
+- 派 B1 be-portable-launcher（追加：启动器把 TMP / TEMP 设到 `data/tmp`、启动先清空）。
