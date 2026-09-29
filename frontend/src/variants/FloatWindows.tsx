@@ -51,7 +51,7 @@ import {
 import { useSession } from "../session";
 import type { Work } from "../types";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
-import { FloatPanel, type OpenGesture } from "./FloatCard";
+import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
 
 /**
  * 正文界面的浮窗——**外壳**：常驻那颗按钮、悬停出来的窗口列表、一个个浮窗（标签页条、拖、缩放、透明度）。每个标签页里放一张卡
@@ -113,17 +113,20 @@ function releaseBody(): void {
   document.body.style.cursor = "";
 }
 
+/** 能打字的地方：按下去要拿到焦点、放下光标（F3′：卡上那一格正文的 textarea、章正文的编辑区；透明度滑条、目录搜索框）。 */
+const TYPABLE = 'input, textarea, select, [contenteditable="true"], [contenteditable=""]';
+
 /**
  * 按下鼠标不挪焦点、不开始选字（见文件头「不抢正文的光标」）。放行两处：
  *
- * - 输入框（透明度滑条、目录搜索框）——要拿到焦点才用得了；
+ * - **能打字的地方**（`TYPABLE`：input、textarea、select、可编辑的正文）——要拿到焦点才用得了，哪个键按的都放（右键要出菜单）；
  * - **卡上的字**（`[data-float-selectable]` 里、不是按在按钮上，左键）：作者要能选中、复制卡上的字（F2）。按下去浏览器照常开始选字，
  *   正文编辑器那时会失焦——那是作者自己在选浮窗里的字。选中的那一段**不进**主界面的选区（`session.selection` 只认正文编辑器，
- *   `PlainTextManuscript` 只报它自己里面的选区），底栏引用条不会出来。按钮（链接小签、←、☰）照旧不抢焦点。
+ *   浮窗里那块正文不接 `onSelectionChange`），底栏引用条不会出来。按钮（链接小签、←、☰）、标签条、边框照旧不抢焦点。
  */
 function keepFocus(event: ReactMouseEvent): void {
   if (event.target instanceof Element) {
-    if (event.target.closest("input") !== null) return;
+    if (event.target.closest(TYPABLE) !== null) return;
     if (
       event.button === 0 &&
       event.target.closest("[data-float-selectable]") !== null &&
@@ -211,6 +214,13 @@ export function FloatWindows() {
     [work, session.drafts, session.nowTimeId],
   );
   const labelOf = (tab: FloatTab) => tabLabelOf(work, tab);
+  // 卡上那一格正文往哪写、此刻锁没锁：写入函数就是 session 上主界面在用的那几个（不另造一份）。
+  const edit: CardEditing = {
+    writers: session,
+    liveLocked: session.liveLocked,
+    frozenChapters: session.frozenChapters,
+    mainChapterId: session.chapterId,
+  };
   const [flash, setFlash] = useState<{ id: string; at: number } | null>(null);
   const [ghost, setGhost] = useState<Ghost | null>(null);
   const frames = useRef(new Map<string, HTMLElement>());
@@ -335,6 +345,7 @@ export function FloatWindows() {
             beginDrag={beginDrag}
             onGhost={setGhost}
             source={source}
+            edit={edit}
             labelOf={labelOf}
             onOpenCard={(tabId, next, gesture) => openInTab(win.id, tabId, next, gesture)}
             onToggleSidebar={() => updateFloatLayout((current) => setSidebarOpen(current, win.id, !win.sidebarOpen))}
@@ -401,6 +412,7 @@ function FloatWindowFrame({
   beginDrag,
   onGhost,
   source,
+  edit,
   labelOf,
   onOpenCard,
   onToggleSidebar,
@@ -418,6 +430,7 @@ function FloatWindowFrame({
   beginDrag: (event: ReactPointerEvent, cursor: string, tracker: Tracker) => void;
   onGhost: (ghost: Ghost | null) => void;
   source: CardSource;
+  edit: CardEditing;
   labelOf: (tab: FloatTab) => TabLabel;
   onOpenCard: (tabId: string, next: CardRef | null, gesture?: OpenGesture) => void;
   onToggleSidebar: () => void;
@@ -655,6 +668,7 @@ function FloatWindowFrame({
         <FloatPanel
           tab={activeTab}
           source={source}
+          edit={edit}
           recent={win.recent}
           sidebarOpen={win.sidebarOpen}
           wide={rect.width >= FLOAT_SIDEBAR_BREAKPOINT}

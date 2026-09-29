@@ -1,4 +1,16 @@
-import { memo, useState, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+} from "react";
 import { useAppearance } from "../appearance";
 import {
   backlinks,
@@ -9,14 +21,16 @@ import {
   resolveCard,
   type CardRef,
   type CardSource,
+  type CardWriters,
   type FieldValue,
   type ResolvedCard,
   type ResolvedField,
 } from "../cardTemplates";
+import { useDraftHistory } from "../draftHistory";
 import { useFloatBackDepth, type FloatTab } from "../floatLayout";
 import { manuscriptParagraphRanges } from "../manuscript";
 import { standingAt, timeTitle, versionAt } from "../model";
-import { manuscriptLook } from "../PlainTextManuscript";
+import { manuscriptLook, PlainTextManuscript, type ManuscriptBeatBand } from "../PlainTextManuscript";
 import type { Tensed, Work } from "../types";
 import { Glyph } from "../ui";
 import { FloatSidebar } from "./FloatSidebar";
@@ -32,9 +46,100 @@ import { VersionRail } from "./VersionRail";
  * 外面那一整块是 `FloatPanel`：顶上一条（☰ 目录、← 后退、类型、「在主界面打开 ↗」），下面是目录侧栏（`FloatSidebar`）+ 这一页的内容
  * （卡 / 占位 / 空白标签页）。侧栏是**窗口**的（开 / 收记在布局里），不随换标签页重挂，搜到一半换个标签页，搜索词还在。
  *
- * 一格都不写：这一版没有输入框。作者 09-29（设计 §12）：浮窗以只显示为主，只有每张卡最核心的那一格正文能改（F3′）；标题、类型、
- * 颜色、时间这些一直只读，所以画成文字、色点，不画成像能改的样子。点链接 = 在本标签页打开那张卡（`onOpen`），顶上一颗「←」退回上一张。
+ * **只有正文那一格能改**（F3′，作者 09-29，设计 §12）：浮窗以只显示为主，每张卡最核心的那一格正文（模板上带 `write` 的那一格）能在卡上改，
+ * 标题、类型、颜色、时间这些一直只读，画成文字、色点，不画成像能改的样子。能改的两种：
+ *
+ * - `longText`（章纲、卷纲、节点正文、时间点说明、资料正文、守则正文）：自动长高的 textarea，受控，值从 session 读，改一个字调一次
+ *   **和主界面同一个** session 写入函数——这里不留本地副本，主界面那一处下一拍就是新字。
+ * - `manuscript`（章正文）：`PlainTextManuscript` 的嵌入模式，写入走 `setDraftText`。**一章同一时刻只有一个地方能写**（设计 §5）：主界面
+ *   正在写的那一章 → 这里是只读镜像；两个浮窗开同一章 → 最后点进去的那个写、别的变镜像（`claimChapter`）。能写的那一个自己一摞撤销，
+ *   ⌘Z / ⇧⌘Z 只在焦点在它里面时接。**选区不报给 session**（协作的「当前选区」只认主界面的正文）。
+ *
+ * live 正画着 diff（`session.liveLocked`）、这一章冻着（`frozenChapters`）：能改的那一格也变只读，顶上一行说为什么；浮窗里不画 diff。
+ * 这些都要 `edit`（`FloatWindows` 从 session 交进来）；不给 `edit` 就是 F1 那一份纯只读的画法。
+ *
+ * 点链接 = 在本标签页打开那张卡（`onOpen`），顶上一颗「←」退回上一张。
  */
+
+/**
+ * 卡上能改的那一格写到哪、此刻能不能写：`FloatWindows` 从 session 取来交给每一张卡。`writers` 就是 session 上主界面在用的那几个写入函数。
+ */
+export type CardEditing = {
+  readonly writers: CardWriters;
+  /** live 正画着 diff：作品这会儿改不动（`session.liveLocked`，全仓一个判据）。 */
+  readonly liveLocked: boolean;
+  /** 冻着的章（拆 / 合在路上），章 id → 那半句「正在拆这一章…」。 */
+  readonly frozenChapters: Readonly<Record<string, string>>;
+  /** 主界面正文正开着哪一章（`session.chapterId`）。 */
+  readonly mainChapterId: string | null;
+};
+
+/**
+ * 这张卡上能改的那一格此刻为什么改不了。
+ *
+ * - `live`：live 正画着 diff；
+ * - `frozen`：这一章在拆 / 合的路上；
+ * - `main`：章正文——主界面正在写这一章，这里是只读镜像；
+ * - `otherFloat`：章正文——另一个浮窗后点进了这一章，它在写，这里是只读镜像（点一下正文就换回这里写）。
+ */
+export type CardLock =
+  | { readonly kind: "live" }
+  | { readonly kind: "frozen"; readonly why: string }
+  | { readonly kind: "main" }
+  | { readonly kind: "otherFloat" };
+
+function lockWords(lock: CardLock): string {
+  switch (lock.kind) {
+    case "live":
+      return "live mode 正在正文上画改动，浮窗里先只看。";
+    case "frozen":
+      return `${lock.why}好了之前这一章先不能改。`;
+    case "main":
+      return "这一章正在正文里写，这里只看。";
+    case "otherFloat":
+      return "这一章正在另一个浮窗里写，这里只看。点一下正文，换到这里写。";
+  }
+}
+
+/*
+ * 「这一章谁在写」——模块级的登记（设计 §5：两个浮窗开同一章，最后点进去的那一个能写）。
+ *
+ * 每一章一串开着它正文的卡（`useId` 认），按「最后一次点进去」排，**排在最后的那一个能写**，别的是只读镜像。卡挂上就排到最后（刚打开的
+ * 就是要写的），按到它的正文上再排到最后；卸掉就从串里拿掉，剩下的里面最后那一个接着写。主界面正在写的那一章不看这张表，一律镜像。
+ *
+ * 不放进布局存盘：谁在写只在这一次打开里有意义，刷新之后各卡重新挂上再排。
+ */
+const chapterWriters = new Map<string, readonly string[]>();
+const writerListeners = new Set<() => void>();
+
+function subscribeWriters(listener: () => void): () => void {
+  writerListeners.add(listener);
+  return () => writerListeners.delete(listener);
+}
+
+function setWriters(chapterId: string, list: readonly string[]): void {
+  if (list.length === 0) chapterWriters.delete(chapterId);
+  else chapterWriters.set(chapterId, list);
+  for (const listener of writerListeners) listener();
+}
+
+/** 这一章此刻归 `who` 写（排到最后）。已经是它就不动。 */
+export function claimChapter(chapterId: string, who: string): void {
+  const list = chapterWriters.get(chapterId) ?? [];
+  if (list.at(-1) === who) return;
+  setWriters(chapterId, [...list.filter((one) => one !== who), who]);
+}
+
+function releaseChapter(chapterId: string, who: string): void {
+  const list = chapterWriters.get(chapterId);
+  if (list === undefined || !list.includes(who)) return;
+  setWriters(chapterId, list.filter((one) => one !== who));
+}
+
+/** 这一章此刻哪一张卡在写；没有卡开着它是 `undefined`。 */
+function useChapterWriter(chapterId: string | null): string | undefined {
+  return useSyncExternalStore(subscribeWriters, () => (chapterId === null ? undefined : chapterWriters.get(chapterId)?.at(-1)));
+}
 
 /** 一组链接超过这么多条先收起（设计 §2.4）。 */
 export const LINK_GROUP_FOLD = 8;
@@ -53,9 +158,12 @@ export function FloatPanel({
   onBack,
   onCloseTab,
   onReveal,
+  edit,
 }: {
   tab: FloatTab;
   source: CardSource;
+  /** 卡上那一格正文能改时写到哪、此刻锁没锁（见 `CardEditing`）。 */
+  edit?: CardEditing;
   /** 这个窗口「最近打开的」（最近关掉 / 换掉的几张），空白标签页上列出来。 */
   recent: readonly CardRef[];
   sidebarOpen: boolean;
@@ -115,7 +223,7 @@ export function FloatPanel({
           ) : resolved === null ? (
             <GoneCard title={tab.title} onClose={onCloseTab} onPickAnother={() => onOpen(null)} />
           ) : (
-            <FloatCard key={refKey(resolved.ref)} card={resolved} source={source} onOpen={onOpen} />
+            <FloatCard key={refKey(resolved.ref)} card={resolved} source={source} onOpen={onOpen} edit={edit} />
           )}
         </div>
       </div>
@@ -231,13 +339,43 @@ export function FloatCard({
   card,
   source,
   onOpen,
+  edit,
 }: {
   card: ResolvedCard;
   source: CardSource;
   onOpen: (card: CardRef, gesture?: OpenGesture) => void;
+  /** 不给 = 纯只读（F1 那一份画法）。 */
+  edit?: CardEditing;
 }) {
   const work = source.work;
   const headed = card.sections.some((section) => section.fields.some((field) => field.value.type === "title"));
+  const fields = card.sections.flatMap((section) => section.fields);
+  const writable = edit === undefined ? undefined : fields.find((field) => field.write !== undefined);
+  const manuscript = writable?.value.type === "manuscript" ? writable.value : null;
+  const chapterId = manuscript?.chapterId ?? null;
+
+  // 章正文：挂上就认领这一章（刚打开的那个写），卸掉就让出来。
+  const who = useId();
+  const writer = useChapterWriter(chapterId);
+  useLayoutEffect(() => {
+    if (chapterId === null) return;
+    claimChapter(chapterId, who);
+    return () => releaseChapter(chapterId, who);
+  }, [chapterId, who]);
+
+  const lock = ((): CardLock | null => {
+    if (edit === undefined || writable === undefined) return null;
+    if (edit.liveLocked) return { kind: "live" };
+    const frozen = card.frozenWith === null ? undefined : edit.frozenChapters[card.frozenWith];
+    if (frozen !== undefined) return { kind: "frozen", why: frozen };
+    if (chapterId !== null && chapterId === edit.mainChapterId) return { kind: "main" };
+    if (chapterId !== null && writer !== who) return { kind: "otherFloat" };
+    return null;
+  })();
+  // 按到镜像的正文上：另一个浮窗在写的那一章换到这里写。主界面那一章、live、冻着的时候不换。
+  const claim = chapterId === null || lock?.kind !== "otherFloat" ? undefined : () => claimChapter(chapterId, who);
+  const others = fields.filter((field) => field !== writable && field.value.type !== "title");
+
   return (
     /*
       `data-float-selectable`：卡上的字能选中、能复制（F2）。浮窗外壳按下鼠标一律不挪焦点（不抢正文的光标），唯独按在这一块的字上
@@ -253,8 +391,21 @@ export function FloatCard({
         作者 09-29（设计 §12）：浮窗以只显示为主，想改去完整页面。这一版每一格都只读，一张卡说一句就够（不逐格印）；F3′ 让几类的正文
         能在卡上改之后，这一句只说正文以外的那几格。
       */}
+      {lock !== null && (
+        <p
+          role="status"
+          data-card-lock={lock.kind}
+          className="mb-1.5 rounded-md bg-[#f7f0e4] px-2 py-1 text-[12px] leading-snug text-[#7a5a2e]"
+        >
+          {lockWords(lock)}
+        </p>
+      )}
       <p data-card-readonly-note="" className="mb-1.5 text-[11px] text-[#b7aca1]">
-        浮窗里只看。想改，点右上角 ↗ 去完整页面。
+        {writable === undefined
+          ? "浮窗里只看。想改，点右上角 ↗ 去完整页面。"
+          : others.length > 0
+            ? `这里只改${writable.label}。其余的去完整页面改，点右上角 ↗。`
+            : `${writable.label}能在这里直接改。想看完整页面，点右上角 ↗。`}
       </p>
       {/* 没有「名字」那一格的几类（关系卡、章纲、写作守则）拿卡的标题当抬头；有的那一格自己就是抬头。 */}
       {!headed && <h2 className="mb-2 text-[16px] font-medium leading-snug text-[#2f2a26]">{card.title}</h2>}
@@ -263,9 +414,21 @@ export function FloatCard({
           {section.title !== undefined && (
             <h3 className="mb-1 text-[11px] font-medium tracking-wide text-[#a0958a]">{section.title}</h3>
           )}
-          {section.fields.map((field) => (
-            <FieldView key={field.key} field={field} work={work} onOpen={onOpen} bare={section.title === field.label} />
-          ))}
+          {section.fields.map((field) =>
+            edit !== undefined && field === writable ? (
+              <EditableField
+                key={field.key}
+                field={field}
+                card={card}
+                edit={edit}
+                locked={lock !== null}
+                onClaim={claim}
+                bare={section.title === field.label}
+              />
+            ) : (
+              <FieldView key={field.key} field={field} work={work} onOpen={onOpen} bare={section.title === field.label} />
+            ),
+          )}
         </section>
       ))}
       <CardLinks card={card} work={work} onOpen={onOpen} />
@@ -306,6 +469,204 @@ function FieldView({
     </div>
   );
 }
+
+/**
+ * 卡上能改的那一格（模板上带 `write` 的那一格）。`locked` 时照样画成框，只是改不动（顶上那一行说为什么），版面不跳。
+ */
+function EditableField({
+  field,
+  card,
+  edit,
+  locked,
+  onClaim,
+  bare,
+}: {
+  field: ResolvedField;
+  card: ResolvedCard;
+  edit: CardEditing;
+  locked: boolean;
+  /** 按到只读镜像的正文上时认领这一章（只在「另一个浮窗在写」时有）。 */
+  onClaim: (() => void) | undefined;
+  bare: boolean;
+}) {
+  const value = field.value;
+  const write = field.write!;
+  const name = `浮窗 · ${card.typeLabel} · ${field.label}`;
+  return (
+    <div data-field={field.key} data-field-editable={locked ? "locked" : ""} className="mb-2">
+      <div className={`${bare ? "sr-only" : ""} mb-0.5 text-[11px] text-[#a0958a]`}>{field.label}</div>
+      {value.type === "manuscript" ? (
+        <ManuscriptEditor
+          chapterId={value.chapterId}
+          text={value.text}
+          beats={value.beats}
+          title={card.title}
+          readOnly={locked}
+          onWrite={(text) => write(edit.writers, text)}
+          onClaim={onClaim}
+        />
+      ) : value.type === "longText" ? (
+        <LongTextEditor
+          label={name}
+          value={value.text}
+          placeholder={field.empty}
+          readOnly={locked}
+          onWrite={(text) => write(edit.writers, text)}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+/** 一行多高（13px × `leading-relaxed`）：jsdom 量不出 `scrollHeight`（恒为 0），框最矮也有一行。 */
+const LONG_TEXT_LINE = 21;
+
+/**
+ * 自动长高的 textarea：受控，值是 session 里那一份，改一个字调一次 `onWrite`（那一格的 session 写入函数）。不留本地副本——
+ * 主界面同一条在另一处改了，这里下一拍就是新的；这里改了，主界面那一处下一拍也是新的。
+ *
+ * 长高的量法同底栏输入框（`CollabThread` 那一段）：先归 `auto` 再读 `scrollHeight`，不然删字时只涨不缩。宽度变了（拖窄浮窗）折行跟着变，
+ * 所以宽度一变也量一次。
+ */
+function LongTextEditor({
+  label,
+  value,
+  placeholder,
+  readOnly,
+  onWrite,
+}: {
+  label: string;
+  value: string;
+  placeholder: string | undefined;
+  readOnly: boolean;
+  onWrite: (text: string) => void;
+}) {
+  const boxRef = useRef<HTMLTextAreaElement>(null);
+  const fit = useCallback(() => {
+    const node = boxRef.current;
+    if (node === null) return;
+    node.style.height = "auto";
+    const borders = node.offsetHeight - node.clientHeight;
+    node.style.height = `${Math.max(node.scrollHeight, LONG_TEXT_LINE) + Math.max(0, borders)}px`;
+  }, []);
+  useLayoutEffect(fit, [fit, value]);
+  useEffect(() => {
+    const node = boxRef.current;
+    if (node === null || typeof ResizeObserver === "undefined") return;
+    let width: number | null = null;
+    const observer = new ResizeObserver((entries) => {
+      const next = entries[0]?.contentRect.width ?? null;
+      if (next === width) return;
+      width = next;
+      fit();
+    });
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [fit]);
+  return (
+    <textarea
+      ref={boxRef}
+      aria-label={label}
+      value={value}
+      readOnly={readOnly}
+      placeholder={placeholder}
+      rows={1}
+      onChange={(event) => {
+        if (readOnly) return;
+        onWrite(event.target.value);
+      }}
+      className="block w-full resize-none overflow-hidden rounded-md border border-[#e8e0d6] bg-[#fdfbf8] px-2 py-1.5 text-[13px] leading-relaxed text-[#38332e] outline-none placeholder:text-[#b7aca1] focus:border-[#c69745] read-only:border-[#efe8df] read-only:bg-[#f7f4ef] read-only:text-[#6d6258]"
+    />
+  );
+}
+
+/**
+ * 章正文：`PlainTextManuscript` 的嵌入模式（窄边距、节拍标签只是字、不接选区 / 跳转 / 落点）。
+ *
+ * - 写入走 `setDraftText`（`onWrite`）。**不接 `onSelectionChange`**：浮窗里选字、点光标，session 那一份「当前选区」不动。
+ * - 自己一摞撤销（`useDraftHistory`，按这一章）：只在能写的时候记，变成镜像就清掉——镜像那一阵的字是别处写的，接过来写之后按 ⌘Z 不该撤到
+ *   别处去。⌘Z / ⇧⌘Z（再加 Ctrl+Y）**只在焦点在这一块里时**接，`preventDefault` 掉浏览器自带的那一份（它没见过外面整段换字，撤出来的
+ *   是一段对不上的旧 DOM，理由同 `draftHistory.ts` 抬头）。主界面那一份监听只认主界面那一列，按在这里它不接。
+ * - 只读镜像（主界面在写 / 另一个浮窗在写 / live / 冻着）：跟着 session 里的字实时变。按到它上面（`onClaim`）换到这里写。
+ */
+function ManuscriptEditor({
+  chapterId,
+  text,
+  beats,
+  title,
+  readOnly,
+  onWrite,
+  onClaim,
+}: {
+  chapterId: string;
+  text: string;
+  beats: readonly FieldBeat[];
+  title: string;
+  readOnly: boolean;
+  onWrite: (text: string) => void;
+  onClaim: (() => void) | undefined;
+}) {
+  const history = useDraftHistory({
+    chapterId: readOnly ? null : chapterId,
+    text: readOnly ? "" : text,
+    onRestore: (restored) => onWrite(restored),
+  });
+  const { undo, redo } = history;
+  const bands = useMemo<readonly ManuscriptBeatBand[]>(
+    () =>
+      beats.map((beat, index) => ({
+        id: beat.id,
+        title: beat.title,
+        range: beat.range,
+        colorIndex: index,
+        color: beat.color,
+        active: false,
+      })),
+    [beats],
+  );
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    if (readOnly) return;
+    const accel = (event.metaKey || event.ctrlKey) && !event.altKey;
+    if (!accel) return;
+    if (event.key === "z" || event.key === "Z") {
+      event.preventDefault();
+      if (event.shiftKey) redo();
+      else undo();
+      return;
+    }
+    if (!event.shiftKey && (event.key === "y" || event.key === "Y")) {
+      event.preventDefault();
+      redo();
+    }
+  };
+  return (
+    <div
+      data-card-manuscript=""
+      data-card-manuscript-mode={readOnly ? "mirror" : "write"}
+      onPointerDownCapture={onClaim}
+      onKeyDown={onKeyDown}
+      className={`overflow-hidden rounded-md border ${readOnly ? "border-[#efe8df]" : "border-[#e8e0d6]"}`}
+    >
+      <PlainTextManuscript
+        embedded
+        chapterKey={chapterId}
+        chapterTitle={title}
+        text={text}
+        resetSelectionToken={0}
+        beatBands={bands}
+        readOnly={readOnly}
+        ariaLabel={`浮窗正文 · ${title}`}
+        placeholder="在这里写这一章……"
+        onTextChange={(next) => {
+          if (readOnly) return;
+          onWrite(next);
+        }}
+      />
+    </div>
+  );
+}
+
+type FieldBeat = Extract<FieldValue, { type: "manuscript" }>["beats"][number];
 
 function Empty({ text }: { text: string | undefined }) {
   return <span className="text-[#b7aca1]">{text ?? "—"}</span>;

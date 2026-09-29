@@ -483,10 +483,11 @@ describe("卡上的字能选：不动主界面的选区、不出底栏引用条"
     return () => captured!;
   }
 
+  // 按的是**只读**的字（节拍卡那一截）：F3′ 起章卡上的正文是编辑器了，按在它上面的那几条在 `float-cards-edit.test.tsx`。
   it("按在卡上的字上：不拦（浏览器照常选字）；按在链接、标签条、窗口边上：照旧拦（不挪焦点）", () => {
     openWrite();
     const frame = newWindow();
-    openHere(frame, { kind: "chapter", id: "c3" });
+    openHere(frame, { kind: "beat", id: "b5" });
     const paragraph = frame.querySelector<HTMLElement>("[data-card-manuscript] p")!;
     expect(fireEvent.mouseDown(paragraph, { button: 0 })).toBe(true);
     const chip = frame.querySelector<HTMLElement>('[data-card-links="out"] [data-card-link]')!;
@@ -498,7 +499,7 @@ describe("卡上的字能选：不动主界面的选区、不出底栏引用条"
   it("在浮窗卡上选中一段字：session.selection 不变，底栏没有引用条", () => {
     const session = openWrite();
     const frame = newWindow();
-    openHere(frame, { kind: "chapter", id: "c3" });
+    openHere(frame, { kind: "beat", id: "b5" });
     const before = session().selection;
     const paragraph = frame.querySelector<HTMLElement>("[data-card-manuscript] p")!;
     const text = paragraph.firstChild!;

@@ -11,6 +11,7 @@ import {
   volumeBuckets,
 } from "./model";
 import type { LivePlace } from "./liveTarget";
+import type { Session } from "./session";
 import type {
   Beat,
   Chapter,
@@ -35,11 +36,12 @@ import type {
  * 纯 TS、不带 React。渲染器在 `variants/FloatCard.tsx`，它只认这里交出去的 `ResolvedCard`——**哪一格读自哪里只写在这张表里**，
  * 渲染器不碰 `Work`。
  *
- * ## 这一版（F1）只读
+ * ## 只有正文那一格能改（F3′）
  *
- * 每一格只有 `read`。作者 09-29 拍板（设计 §12）：浮窗以只显示为主，**只有每张卡最核心的那一格正文能改**（章正文、章纲、卷纲、节点正文、
- * 时间点说明、资料正文、守则正文；设定 / 关系卡的描述按时间变化，不改），F3′ 接——接的是 `Session` 上现成的写入函数，不另造存储。
- * 其余格子一直只读，所以这里画成文字，不画成像能改的样子。
+ * 每一格都有 `read`。作者 09-29 拍板（设计 §12）：浮窗以只显示为主，**只有每张卡最核心的那一格正文能改**（章正文、章纲、卷纲、节点正文、
+ * 时间点说明、资料正文、守则正文；设定 / 关系卡的描述按时间变化，不改）——那几格多一个 `write`，接的是 `Session` 上**和主界面同一个**
+ * 写入函数（`CardWriters`），不另造存储、不留本地副本：改一个字调一次，值下一拍从 session 读回来。只有 `longText` 和 `manuscript`
+ * 两种格子收 `write`（`f.longText` / `f.manuscript` 的 `Editable`），别的类型从类型上就给不了。其余格子一直只读，画成文字。
  *
  * ## 读自哪里
  *
@@ -71,6 +73,18 @@ export type CardLink = { readonly rel: string; readonly to: CardRef };
 export type Backlink = { readonly rel: string; readonly from: CardRef };
 
 export type RefItem = { readonly label: string; readonly to: CardRef | null };
+
+/**
+ * 卡上那一格正文往哪写：`Session` 上主界面在用的那几个写入函数，原样挑出来（设计 §2.1：`CardWriters` 不是新接口，适配器只是把「这一格」
+ * 接到「那个函数」上）。
+ */
+export type CardWriters = Pick<
+  Session,
+  "setDraftText" | "setOutlineText" | "updateNode" | "updateTimeNode" | "updateMaterial" | "updateWritingRule"
+>;
+
+/** 一格正文怎么写回去：拿到 session 的写入函数、这一条、新的整段字。 */
+export type FieldWrite<E> = (writers: CardWriters, entity: E, text: string) => void;
 export type EnumOption = { readonly value: string; readonly label: string };
 
 /**
@@ -79,13 +93,14 @@ export type EnumOption = { readonly value: string; readonly label: string };
  * - `excerpt` 的 `null`：节拍还没落在正文里（`range` 是 null，这是一种真实的状态）。
  * - `tensed` 带着「此刻」：卡自己的版本轴从这里起步，**不读、不改世界观页全局的 `worldTimeId`**。
  * - `time` 的 `id` 是时间点 / 文件夹的 id，渲染成一条能点开那张时间轴卡的链接；`null` 印 `empty`。
+ * - `manuscript` 带着章 id 和这一章的节拍：浮窗里的正文编辑器按章认「这一章谁在写」、画节拍标签（只读）。
  */
 export type FieldValue =
   | { readonly type: "title"; readonly text: string }
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "longText"; readonly text: string }
   | { readonly type: "readonly"; readonly text: string }
-  | { readonly type: "manuscript"; readonly text: string }
+  | { readonly type: "manuscript"; readonly chapterId: string; readonly text: string; readonly beats: readonly Beat[] }
   | { readonly type: "excerpt"; readonly text: string | null }
   | { readonly type: "tensed"; readonly card: Tensed; readonly now: string | null }
   | { readonly type: "enum"; readonly value: string; readonly options: readonly EnumOption[] }
@@ -103,6 +118,8 @@ export type FieldSpec<E> = {
   readonly read: (entity: E, src: CardSource) => FieldValue;
   /** 值是空的时候印什么（「还没写」）。不给就印一道淡色的「—」。 */
   readonly empty?: string;
+  /** 这一格能在浮窗里改：写回 session 的哪个函数。没有 = 只读（绝大多数格子）。 */
+  readonly write?: FieldWrite<E>;
 };
 
 export type SectionSpec<E> = {
@@ -127,6 +144,10 @@ export type CardTemplate<E extends { readonly id: string }> = {
   readonly get: (work: Work, id: string) => E | undefined;
   /** 标签名、链接小签、清单行名。空名在这里兜底，不留一段空白。 */
   readonly title: (entity: E, work: Work) => string;
+  /**
+   * 这张卡跟着哪一章冻结（`session.frozenChapters`：拆 / 合在路上，正文、章纲改不动）。只有章、章纲两类有；冻着时卡上能改的那一格变只读。
+   */
+  readonly frozenWith?: (entity: E) => string;
   /** 目录里挂在谁底下（F2 的侧栏用）。 */
   readonly parent: (entity: E, work: Work) => CardRef | null;
   readonly sections: readonly SectionSpec<E>[];
@@ -173,7 +194,7 @@ const f = {
     read: (e, src) => ({ type: "text", text: read(e, src) }),
     ...more,
   }),
-  longText: <E>(key: string, label: string, read: (e: E, src: CardSource) => string, more?: Extra): FieldSpec<E> => ({
+  longText: <E>(key: string, label: string, read: (e: E, src: CardSource) => string, more?: Editable<E>): FieldSpec<E> => ({
     key,
     label,
     type: "longText",
@@ -187,11 +208,16 @@ const f = {
     read: (e, src) => ({ type: "readonly", text: read(e, src) }),
     ...more,
   }),
-  manuscript: <E>(key: string, label: string, read: (e: E, src: CardSource) => string, more?: Extra): FieldSpec<E> => ({
+  manuscript: <E>(
+    key: string,
+    label: string,
+    read: (e: E, src: CardSource) => { chapterId: string; text: string; beats: readonly Beat[] },
+    more?: Editable<E>,
+  ): FieldSpec<E> => ({
     key,
     label,
     type: "manuscript",
-    read: (e, src) => ({ type: "manuscript", text: read(e, src) }),
+    read: (e, src) => ({ type: "manuscript", ...read(e, src) }),
     ...more,
   }),
   excerpt: <E>(key: string, label: string, read: (e: E, src: CardSource) => string | null, more?: Extra): FieldSpec<E> => ({
@@ -262,6 +288,9 @@ const f = {
  * （F2 挂上那颗按钮时一起做），不逐格印。
  */
 type Extra = { readonly empty?: string };
+
+/** 能改的那两种格子（`longText`、`manuscript`）多收一个 `write`。 */
+type Editable<E> = Extra & { readonly write?: FieldWrite<E> };
 
 const ref = (kind: CardKind, id: string): CardRef => ({ kind, id });
 
@@ -385,6 +414,7 @@ const chapterTemplate: CardTemplate<Chapter> = {
   all: chaptersInOrder,
   get: (work, id) => work.chapters.find((chapter) => chapter.id === id),
   title: (chapter, work) => chapterLabel(work, chapter.id),
+  frozenWith: (chapter) => chapter.id,
   parent: (chapter, work) => (hasVolume(work, chapter.volumeId) ? ref("volume", chapter.volumeId) : null),
   sections: [
     {
@@ -402,7 +432,12 @@ const chapterTemplate: CardTemplate<Chapter> = {
       key: "body",
       title: "正文",
       fields: [
-        f.manuscript<Chapter>("text", "正文", screenText, { empty: "这一章还没有正文。" }),
+        f.manuscript<Chapter>(
+          "text",
+          "正文",
+          (chapter, src) => ({ chapterId: chapter.id, text: screenText(chapter, src), beats: chapter.beats }),
+          { empty: "这一章还没有正文。", write: (writers, chapter, text) => writers.setDraftText(chapter.id, text) },
+        ),
       ],
     },
   ],
@@ -427,12 +462,18 @@ const chapterOutlineTemplate: CardTemplate<Chapter> = {
   all: chaptersInOrder,
   get: chapterTemplate.get,
   title: (chapter, work) => chapterLabel(work, chapter.id),
+  frozenWith: (chapter) => chapter.id,
   // 大纲那一组：卷纲 → 章纲。
   parent: chapterTemplate.parent,
   sections: [
     {
       key: "body",
-      fields: [f.longText<Chapter>("outline", "章纲", (chapter) => chapter.outline, { empty: "还没写章纲。" })],
+      fields: [
+        f.longText<Chapter>("outline", "章纲", (chapter) => chapter.outline, {
+          empty: "还没写章纲。",
+          write: (writers, chapter, text) => writers.setOutlineText("chapter", chapter.id, text),
+        }),
+      ],
     },
   ],
   links: () => [],
@@ -454,7 +495,10 @@ const volumeTemplate: CardTemplate<Volume> = {
       key: "body",
       fields: [
         f.title<Volume>("title", "卷名", (volume) => volume.title, { empty: "未命名卷" }),
-        f.longText<Volume>("outline", "卷纲", (volume) => volume.outline, { empty: "还没写卷纲。" }),
+        f.longText<Volume>("outline", "卷纲", (volume) => volume.outline, {
+          empty: "还没写卷纲。",
+          write: (writers, volume, text) => writers.setOutlineText("volume", volume.id, text),
+        }),
       ],
     },
   ],
@@ -569,7 +613,12 @@ const planNodeTemplate: CardTemplate<PlanNode> = {
     },
     {
       key: "body",
-      fields: [f.longText<PlanNode>("body", "正文", (node) => node.body, { empty: "还没写。" })],
+      fields: [
+        f.longText<PlanNode>("body", "正文", (node) => node.body, {
+          empty: "还没写。",
+          write: (writers, node, text) => writers.updateNode(node.id, { body: text }),
+        }),
+      ],
     },
     {
       key: "refs",
@@ -639,7 +688,12 @@ const timeNodeTemplate: CardTemplate<TimeNode> = {
     },
     {
       key: "body",
-      fields: [f.longText<TimeNode>("description", "说明", (node) => node.description, { empty: "还没写说明。" })],
+      fields: [
+        f.longText<TimeNode>("description", "说明", (node) => node.description, {
+          empty: "还没写说明。",
+          write: (writers, node, text) => writers.updateTimeNode(node.id, { description: text }),
+        }),
+      ],
     },
   ],
   links: (node, work) => (hasTimeNode(work, node.parentId) ? [{ rel: "在文件夹", to: ref("timeNode", node.parentId) }] : []),
@@ -781,7 +835,12 @@ const materialTemplate: CardTemplate<Material> = {
     },
     {
       key: "body",
-      fields: [f.longText<Material>("body", "正文", (material) => material.body, { empty: "还没写。" })],
+      fields: [
+        f.longText<Material>("body", "正文", (material) => material.body, {
+          empty: "还没写。",
+          write: (writers, material, text) => writers.updateMaterial(material.id, { body: text }),
+        }),
+      ],
     },
   ],
   links: () => [],
@@ -810,7 +869,10 @@ const writingRuleTemplate: CardTemplate<WritingRule> = {
     {
       key: "body",
       fields: [
-        f.longText<WritingRule>("text", "正文", (rule) => rule.text, { empty: "还没写。" }),
+        f.longText<WritingRule>("text", "正文", (rule) => rule.text, {
+          empty: "还没写。",
+          write: (writers, rule, text) => writers.updateWritingRule(rule.id, { text }),
+        }),
         f.toggle<WritingRule>("enabled", "启用", { onLabel: "启用中", offLabel: "停用了" }, (rule) => rule.enabled),
       ],
     },
@@ -856,6 +918,8 @@ export type ResolvedField = {
   readonly label: string;
   readonly value: FieldValue;
   readonly empty?: string;
+  /** 这一格能改：把新的整段字写回 session（已经对上了这一条）。没有 = 只读。 */
+  readonly write?: (writers: CardWriters, text: string) => void;
 };
 
 export type ResolvedSection = { readonly key: string; readonly title?: string; readonly fields: readonly ResolvedField[] };
@@ -868,6 +932,8 @@ export type ResolvedCard = {
   readonly title: string;
   readonly sections: readonly ResolvedSection[];
   readonly links: readonly CardLink[];
+  /** 跟着哪一章冻结（`CardTemplate.frozenWith`）；不跟任何一章是 `null`。 */
+  readonly frozenWith: string | null;
 };
 
 /**
@@ -932,14 +998,19 @@ function erase<E extends { readonly id: string }>(template: CardTemplate<E>): Er
         sections: template.sections.map((section) => ({
           key: section.key,
           title: section.title,
-          fields: section.fields.map((field) => ({
-            key: field.key,
-            label: field.label,
-            value: field.read(entity, src),
-            empty: field.empty,
-          })),
+          fields: section.fields.map((field) => {
+            const write = field.write;
+            return {
+              key: field.key,
+              label: field.label,
+              value: field.read(entity, src),
+              empty: field.empty,
+              write: write === undefined ? undefined : (writers: CardWriters, text: string) => write(writers, entity, text),
+            };
+          }),
         })),
         links: template.links(entity, src.work),
+        frozenWith: template.frozenWith?.(entity) ?? null,
       };
     },
     context: (work, id) => {

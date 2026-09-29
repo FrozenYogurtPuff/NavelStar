@@ -361,6 +361,15 @@ export type ManuscriptReveal = {
 
 type PlainTextManuscriptProps = {
   /**
+   * **嵌进浮窗那张章卡里**（设计 `docs/float-cards-design.md` §5，F3′）。不给就是主界面那一份，样子、行为一个字节不变。给了：
+   *
+   * - 窄边距、不自己滚（外面卡片区在滚），编辑区不撑到一屏高；字号按作者那一档缩到 `EMBEDDED_FONT_SCALE`（小窗里 20px 一行只剩十来个字）。
+   * - 节拍标签照画，但**只是字**：不能点、不进调整（节拍模式只在主界面）。
+   * - 外面把字改了（主界面在写这一章、浮窗是只读镜像）要重铺时，**只清落在这个编辑区里的选区**。主界面那一份照旧清全局选区；
+   *   这里也清全局的话，主界面每敲一个字，镜像重铺一次，就把主界面的光标清掉一次。
+   */
+  embedded?: boolean;
+  /**
    * 正文只读：这一章正在被拆 / 合（`session.frozenChapters`）。**真的闸在会话那一层**（`setDraftText` 不收冻结那一章
    * 的字），这里是让作者一眼看出来、光标也落不进去。
    */
@@ -457,6 +466,18 @@ type PlainTextManuscriptProps = {
    * 点它走 `reveal`，它的 × 走 `resetSelectionToken`。
    */
 };
+
+/** 嵌在浮窗里时字号按作者那一档缩到几成（默认 20px → 14px，同 F1 那一版只读正文的字号）。 */
+export const EMBEDDED_FONT_SCALE = 0.7;
+
+/** 选区的两头有没有一头落在 `root` 里。 */
+function selectionTouches(root: HTMLElement | null, selection: Selection): boolean {
+  if (root === null) return false;
+  return (
+    (selection.anchorNode !== null && root.contains(selection.anchorNode)) ||
+    (selection.focusNode !== null && root.contains(selection.focusNode))
+  );
+}
 
 /** 可选色带不传时也必须保持同一引用，不能让量尺寸的 layout effect 每次重跑。 */
 const NO_BEAT_BANDS: readonly ManuscriptBeatBand[] = [];
@@ -700,6 +721,7 @@ export function PlainTextManuscript({
   landing = null,
   onWritingTargetHandled,
   readOnly = false,
+  embedded = false,
 }: PlainTextManuscriptProps) {
   const scrollRef = useRef<HTMLDivElement>(null);
   const editorRef = useRef<HTMLDivElement>(null);
@@ -746,7 +768,10 @@ export function PlainTextManuscript({
    */
   const initialDragMovedRef = useRef(false);
   /** 排版六样，跟着人走不跟着书走（`appearance.ts`）。落到样式上是哪几格由 `manuscriptLook` 说，diff 视图读同一份。 */
-  const appearance = useAppearance();
+  const authorAppearance = useAppearance();
+  const appearance = embedded
+    ? { ...authorAppearance, fontSize: Math.round(authorAppearance.fontSize * EMBEDDED_FONT_SCALE) }
+    : authorAppearance;
   const look = manuscriptLook(appearance);
   const [beatVisuals, setBeatVisuals] = useState<readonly BeatVisual[]>([]);
   const [liveVisuals, setLiveVisuals] = useState<readonly LiveBandVisual[]>([]);
@@ -785,11 +810,12 @@ export function PlainTextManuscript({
     savedSelectionRef.current = null;
     setSelectionVisuals([]);
     const nativeSelection = window.getSelection();
-    if (nativeSelection !== null) {
+    // 嵌在浮窗里：只清自己这一块里的（见 `embedded`）。
+    if (nativeSelection !== null && (!embedded || selectionTouches(editorRef.current, nativeSelection))) {
       nativeSelection.removeAllRanges();
     }
     onSelectionChangeRef.current?.(null);
-  }, []);
+  }, [embedded]);
 
   const measureSelectionVisuals = useCallback(() => {
     const saved = savedSelectionRef.current;
@@ -1863,7 +1889,7 @@ export function PlainTextManuscript({
       /* 正文背景 ~~`bg-[#fffdf9]`~~ 现在是作者挑的一档；`paper` 那一档就是这个色。
          **底色和墨色是一对，一起换**——只换底色的话，选到「夜间」就是深底深字。 */
       style={look.surface}
-      className="relative min-h-0 flex-1 overflow-y-auto"
+      className={embedded ? "relative" : "relative min-h-0 flex-1 overflow-y-auto"}
       onPointerDown={(event) => {
         if (!beatModeActive || initialBeatSelection) return;
         const editor = editorRef.current;
@@ -1943,7 +1969,7 @@ export function PlainTextManuscript({
         */}
         <div
           style={look.column}
-          className="mx-auto px-14 pb-52 pt-7"
+          className={embedded ? "mx-auto px-1 pb-3 pt-1" : "mx-auto px-14 pb-52 pt-7"}
         >
           <div
             ref={editorRef}
@@ -1986,7 +2012,11 @@ export function PlainTextManuscript({
              * 这几样的取值在 `manuscriptLook` 里，diff 视图（`PreviewManuscript`）读同一份。
              */
             style={look.text}
-            className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
+            className={
+              embedded
+                ? "relative z-[2] min-h-[4em] whitespace-pre-wrap break-words px-1 py-3 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
+                : "relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em] outline-none caret-[#9a5a00] empty:before:pointer-events-none empty:before:text-[#b8afa6] empty:before:content-[attr(data-placeholder)] [&>div]:mt-[var(--paragraph-gap)]"
+            }
             onPointerDown={beginInitialBeatSelection}
             onBlur={onBlur}
             onCompositionStart={() => {
@@ -2009,7 +2039,27 @@ export function PlainTextManuscript({
         </div>
       </div>
 
-      {!beatModeActive &&
+      {/*
+        浮窗里（`embedded`）：节拍标签只是字——摆法同下面主界面那一份，不能点、不进调整。
+      */}
+      {embedded &&
+        beatVisuals.map((visual) => (
+          <span
+            key={`label-${visual.id}`}
+            data-float-beat-label={visual.id}
+            className="pointer-events-none absolute z-[4] flex items-center gap-2 px-1 py-0 text-[11px] font-medium leading-[12px] tracking-[0.08em]"
+            style={{
+              top: Math.max(6, visual.rects[0].top - manuscriptLineGap(appearance.fontSize) / 2 - BEAT_LABEL_HEIGHT / 2),
+              left: visual.rects[0].left - 3,
+              color: `color-mix(in srgb, ${visual.color} 68%, #8d847a)`,
+            }}
+          >
+            <span className="h-px w-4 opacity-65" style={{ background: visual.color }} />
+            <span>{visual.title}</span>
+          </span>
+        ))}
+
+      {!embedded && !beatModeActive &&
         beatVisuals.map((visual) => {
           const mark = labelMarks.get(visual.id);
           return (

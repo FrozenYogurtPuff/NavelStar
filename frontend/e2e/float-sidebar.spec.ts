@@ -158,11 +158,12 @@ test("浮窗目录：宽窄两种侧栏、目录开卡、⌘ / 中键后台开�
   await sidebar(win).getByRole("button", { name: "连正文一起搜" }).click();
   await search.fill("");
 
-  // —— 卡上的字：真鼠标拖选，选得中；主界面的选区不动，底栏不出引用条。——
-  const paragraph = win.locator("[data-card-manuscript] p").first();
+  // —— 卡上的字：真鼠标拖选，选得中；主界面的选区不动，底栏不出引用条。F3′ 起章卡上的正文是编辑器（浮窗里那块，不报选区给
+  //    session），在它的第一行里拖（上内边距 12px + 半个行盒）。——
+  const paragraph = win.getByRole("textbox", { name: "浮窗正文 · 第3章 青绫纸" });
   await paragraph.scrollIntoViewIfNeeded();
   const para = await box(paragraph);
-  await drag(page, { x: para.x + 3, y: para.y + 12 }, { x: para.x + 180, y: para.y + 12 });
+  await drag(page, { x: para.x + 8, y: para.y + 27 }, { x: para.x + 180, y: para.y + 27 });
   const selected = await page.evaluate(() => window.getSelection()?.toString() ?? "");
   expect(selected.length).toBeGreaterThan(3);
   expect((await paragraph.textContent()) ?? "").toContain(selected);
