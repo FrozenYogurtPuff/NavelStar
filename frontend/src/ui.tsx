@@ -173,7 +173,39 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M1.6 8h12.8" />
     </svg>
   ),
+  /*
+   * 正文界面那颗浮窗按钮（`variants/FloatWindows.tsx`；作者 2026-09-29：「icon是个窗口」）。线框：一个圆角框、上面一道标题栏。
+   * 和 `aiWrite` 住在同一种深底圆钮里、按同样的 24px 画，所以粗细照它（1.4）。字符里的 ▭ ▢ 🗔 要么宽窄随字体变、要么是彩色 emoji。
+   */
+  floatWindow: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" className="h-[1em] w-[1em]">
+      <rect x="1.8" y="2.6" width="12.4" height="10.8" rx="1.8" />
+      <path d="M1.8 6.2h12.4" />
+    </svg>
+  ),
+  /* 浮窗左上、列表每一行上的「最小化」：一道横线（同各家窗口的最小化）。粗细同 `floatWindow`。 */
+  minimize: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" className="h-[1em] w-[1em]">
+      <path d="M3.6 8h8.8" />
+    </svg>
+  ),
+  /* 列表那一行最小化之后换成的「放大」（还原）：一个方框（同各家窗口的还原 / 最大化）。粗细同 `floatWindow`。 */
+  restore: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" className="h-[1em] w-[1em]">
+      <rect x="3.6" y="3.6" width="8.8" height="8.8" rx="1.4" />
+    </svg>
+  ),
 };
+
+/**
+ * 深底圆钮那一身皮：形状、尺寸、底色、字色、投影、悬停。**两颗按钮共用这一份**——底部协作栏收起后那颗（`CollabDock` 的
+ * `CollabFab`，作者 09-18 定的样子）、正文界面的浮窗按钮（`FloatWindows`，作者 09-29：「显示按钮风格参考关闭协作底部回话栏时的
+ * action button」）。抄一份的话，哪天改了一颗的底色另一颗不会跟着改，同一屏上两颗「同一种按钮」就不再是同一种。
+ *
+ * 不含定位（`fixed` / 坐标 / 层级）和光标：那颗能拖（`cursor-grab`），这颗不能，各自在调用处加。焦点照浏览器默认的那一圈，两颗一样。
+ */
+export const ACTION_FAB_CLASS =
+  "grid h-11 w-11 place-items-center rounded-full bg-[#172c2a] text-[24px] text-[#f6e7b0] shadow-[0_10px_28px_rgba(73,58,43,0.22)] transition-colors hover:bg-[#22403c]";
 
 /**
  * 「正在做」那一颗转圈（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画」）：胶囊 / live 面板上按下去那一颗按钮、胶囊下面

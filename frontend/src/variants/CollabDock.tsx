@@ -17,7 +17,7 @@ import { revealProposedItem } from "../agent/CollabRound";
 import { ComposerSlotProvider } from "../agent/composerSlot";
 import { getAppearance, useAppearance, MEASURE_WIDTH } from "../appearance";
 import { useSession } from "../session";
-import { Glyph } from "../ui";
+import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
 /**
  * 协作那一格常驻：**只挂一份，换页不卸**；底部协作栏三页只有**一条**，浮在页面最上层（live mode 第一块 LB）。
@@ -462,7 +462,8 @@ function CollabFab({
         onRestore();
       }}
       style={{ left: at.left, top: at.top, touchAction: "none" }}
-      className="fixed z-30 grid h-11 w-11 cursor-grab place-items-center rounded-full bg-[#172c2a] text-[24px] text-[#f6e7b0] shadow-[0_10px_28px_rgba(73,58,43,0.22)] transition-colors hover:bg-[#22403c] active:cursor-grabbing"
+      // 那一身皮和正文界面的浮窗按钮是同一份（`ACTION_FAB_CLASS`）；这里只加定位和「能拖」的光标。
+      className={`fixed z-30 cursor-grab active:cursor-grabbing ${ACTION_FAB_CLASS}`}
     >
       <Glyph name="aiWrite" />
     </button>
