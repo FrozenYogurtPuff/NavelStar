@@ -1951,3 +1951,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   云电脑最后一轮 run 36532355512 三平台 9 步全绿、Windows pytest 1733 passed / 9 skipped；两刀冒烟变异各红在该红的那一步。门槛 pytest 1742 / verify 4326 / e2e 83 —— GATE=PASS；CONTROL 两刀（closed_after 不关、无条件 fchmod）都红；拿真书拷贝走 TestClient：开书 377 章、历史 12 版、建版本再还原、导出 41.7 MB 再导回，章数不变，收尾后进程里没有开着的 .sqlite3。
   三个 zip 拷到仓库外 `NavelStar-releases/2026-09-29/`（Windows 30.6M / Mac arm64 46.3M / Mac x64 46.5M，VERSION 20260929-fb75db1）。
   be 推 be-portable-ci 时顺带把 origin 上没有的 244 笔 main 历史带上了（报告照实说了、事后逐行扫过 258 笔无密钥）；origin/main 仍是 be2430d。以后「一键出包」要代码在 GitHub 上——推 main 仍要问作者。
+- 09-29 · 作者：「每次出包，都允许先推最新代码再打包」→ 常设授权：出包时先扫未推提交、推 main 到 origin、再跑 portable 工作流；不出包时推仍要问（记进 CONTROL memory）。现有三个 zip 基于 b368a43，不含浮窗外壳（776f02d）。
