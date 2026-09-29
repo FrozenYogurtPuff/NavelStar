@@ -1921,3 +1921,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 派 B1 be-portable-launcher（追加：启动器把 TMP / TEMP 设到 `data/tmp`、启动先清空）。
 - 09-29 · `66779ea`（fe-capsule-ink 三笔 cherry-pick 到 ddb7bef）：胶囊整枚配色从 `STATUS_INK` 取——底 0.16、描边 0.5（`inkWash` 混进白底、不透明）、投影 0.2（`inkTint`）；已采纳 / 全部处理完 = 已采纳墨点色、已拒绝深灰、失败偏红，已撤回 / 已作废 / 已过期各跟同名那一档（原来并进失败淡灰）；待处理照旧 `CAPSULE_BODY_CLASS` 一字节不变；全部处理完的实心退出钮 = 已采纳墨点色压深四成（白字 6.41）。胶囊字最低对比度 4.80（已拒绝那档）。
   门槛 pytest 1679 / verify 4270 / e2e 81 —— GATE=PASS；fe 7 刀全红；CONTROL 两刀（已拒绝取了失败色 / 底色浓度 0.3）红 3 / 1。
+- 09-29 · 作者：「windows启动器做了的话，也可以补个同样功能的mac启动器」。CONTROL 定的方向（等 B1 报告里「没人用了再退」的判法再写单）：`NavelStar.app`（Contents/MacOS 里一个脚本 + 自带 python 放进 bundle 里，免得嵌套可执行文件再被 Gatekeeper 拦），data 在 .app 旁边；窗口先 Chrome / Edge 的 `--app`（和测试同内核），都没有用 Safari（未测过）；Mac 上浏览器关了最后一个窗口不退进程 → 靠「没人用了再退」+ 顺手关掉专用那个浏览器；App Translocation（下载解压后原地双击会被挪到只读随机路径）要认出来并找回原文件夹；出 arm64 + x86_64 两个包；arm64 可在本机真跑，x86_64 走 GitHub macos-13。
