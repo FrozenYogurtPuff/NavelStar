@@ -5,9 +5,9 @@
 - **加了多少、删了多少只从对照里数**（`diff_counts`）。列表上那一行「+120 / −5 字」和点开之后标绿标红的那几段字是同一件事的
   两种说法，各算一份迟早对不上。数法和界面「N 字」是同一把尺：`manuscript_character_count`（去掉 JS 的 `\\s` 之后的码位数）。
 - **长章不许整章标删、整章标加。** 前端 `diffChars` 是整段 LCS，两边乘积过 4000² 就整段放弃——一章两万字改一个字，它给的是
-  「整章删了、整章加了」。这里先去掉公共头尾（改一个字的那种到这一步就只剩那一个字），中间带换行的按段对齐（一段一行，先比哪几段
-  一个字没动），只在对不上的那几段里逐字比（Myers）。逐字比有步数上限（`_BLOCK_BUDGET`），超了的那一块才整块标删、整块标加——
-  那是一段改得面目全非的字，逐字对出来也没人读得下去。
+  「整章删了、整章加了」。这里先去掉公共头尾（改一个字的那种到这一步就只剩那一个字），中间带换行的按段对齐（一段一行，先找出哪几段
+  一个字没动），只在对不上的那几段里逐字比（Myers，改动最少）。逐字比有步数上限（`_BLOCK_BUDGET`），另有两个下界先估一下（单字、
+  二字组），注定比不完的那一块不白走；超了的那一块才整块标删、整块标加——那是一段改得面目全非的字，逐字对出来也没人读得下去。
 
 `DiffPart` 和前端 `diff.ts` 的 `DiffPart` 同形（`{text, kind: same|added|removed}`），前端拿去直接画。
 
@@ -21,6 +21,7 @@ import re
 from array import array
 from collections import Counter
 from collections.abc import Sequence
+from difflib import SequenceMatcher
 from itertools import pairwise
 from typing import Literal, TypedDict
 
@@ -36,8 +37,6 @@ class DiffPart(TypedDict):
 
 # 一块逐字比最多走多少步（Myers 里每一条对角线算一步，d 条编辑约 d²/2 步）：约等于这一块的编辑距离不超过 1700 字。
 _BLOCK_BUDGET = 1_500_000
-# 按段对齐那一步（每段先换成一个号再比）同样有上限；超了就当整块逐字比。
-_LINE_BUDGET = 1_500_000
 # 中间对不上的那一截两边合起来超过这么多个字、而且带换行，才先按段对齐；再短的直接逐字比。
 _LINE_MODE_MIN = 256
 
@@ -218,51 +217,53 @@ def _lines(text: str) -> list[str]:
 
 
 def _diff_lines(x: str, y: str) -> list[DiffPart]:
-    """先按段对齐：一段换成一个号，比号的序列；对不上的那几段再逐字比。"""
+    """先按段对齐（一段一行，找出一个字没动的那几段），对不上的那几段再逐字比。
+
+    段这一级用标准库的 `SequenceMatcher`：它不保证改动最少，但段落几乎全对不上时（整章重写）也差不多是线性的——自己写的
+    Myers 在那种时候要走「段数²」步，一章一千段就是半秒。逐字那一级才要改动最少（Myers），标出来的字、数出来的字数都从那里来。
+    """
     x_lines = _lines(x)
     y_lines = _lines(y)
-    numbers: dict[str, int] = {}
-    x_ids = [numbers.setdefault(line, len(numbers)) for line in x_lines]
-    y_ids = [numbers.setdefault(line, len(numbers)) for line in y_lines]
-    runs = _myers(x_ids, y_ids, _LINE_BUDGET)
-    if runs is None:
-        return _diff_block(x, y)
     parts: list[DiffPart] = []
-    removed: list[str] = []
-    added: list[str] = []
-    i = j = 0
-    for kind, count in runs:
-        if kind == "same":
-            parts.extend(_diff_changed_lines(removed, added))
-            removed, added = [], []
-            parts.append({"text": "".join(x_lines[i : i + count]), "kind": "same"})
-            i += count
-            j += count
-        elif kind == "removed":
-            removed.extend(x_lines[i : i + count])
-            i += count
+    for tag, i1, i2, j1, j2 in SequenceMatcher(None, x_lines, y_lines).get_opcodes():
+        if tag == "equal":
+            parts.append({"text": "".join(x_lines[i1:i2]), "kind": "same"})
         else:
-            added.extend(y_lines[j : j + count])
-            j += count
-    parts.extend(_diff_changed_lines(removed, added))
+            parts.extend(_diff_changed_lines(x_lines[i1:i2], y_lines[j1:j2]))
     return parts
 
 
+def _same_paragraph(a: str, b: str) -> bool:
+    """一眼看得出是同一段改过的：头尾一样的占了一半以上，或者相邻两字的组合一半以上对得上（Dice 系数 ≥ 0.5）。"""
+    if a == b:
+        return True
+    prefix = _common_prefix(a, b)
+    if 2 * (prefix + _common_suffix(a, b, prefix)) >= max(len(a), len(b)):
+        return True
+    shared = sum((Counter(pairwise(a)) & Counter(pairwise(b))).values())
+    return 4 * shared >= (len(a) - 1) + (len(b) - 1)
+
+
 def _diff_changed_lines(removed: list[str], added: list[str]) -> list[DiffPart]:
-    """两段之间对不上的那几行：头尾再剥一次，中间逐字比；太难比、两边行数又相同时一行对一行地比。"""
+    """对不上的那几段。
+
+    两边段数一样、一对一对都看得出是同一段改过的（每段改了一两处的那种）：一段对一段地比，每段各自剥头尾，很快；
+    否则整块头尾剥一次、中间逐字比，比不完（超过步数上限）才整块标删标加。
+    """
     x = "".join(removed)
     y = "".join(added)
     if not x or not y:
         return [{"text": x, "kind": "removed"}, {"text": y, "kind": "added"}]
+    if len(removed) == len(added) > 1 and all(
+        _same_paragraph(a, b) for a, b in zip(removed, added, strict=True)
+    ):
+        return [part for pair in zip(removed, added, strict=True) for part in diff_text(*pair)]
     prefix = _common_prefix(x, y)
     suffix = _common_suffix(x, y, prefix)
     middle_x = x[prefix : len(x) - suffix]
     middle_y = y[prefix : len(y) - suffix]
     middle = _chars(middle_x, middle_y)
     if middle is None:
-        if len(removed) == len(added) > 1:
-            middle = [part for pair in zip(removed, added, strict=True) for part in diff_text(*pair)]
-            return _merged(middle)
         middle = [{"text": middle_x, "kind": "removed"}, {"text": middle_y, "kind": "added"}]
     return [{"text": x[:prefix], "kind": "same"}, *middle, {"text": x[len(x) - suffix :], "kind": "same"}]
 
