@@ -5,6 +5,7 @@ import { work as sampleWork } from "./fixture";
 import type { ClearedRefs } from "./api/writes";
 import { resetCollabSettingsStore } from "./settings/collabStore";
 import { resetAppearanceStore } from "./appearance";
+import { resetFloatLayoutStore } from "./floatLayout";
 import { resetModelSettingsStore } from "./settings/store";
 import { forgetChangeListReads } from "./agent/changeListReads";
 import type { Tensed } from "./types";
@@ -279,6 +280,8 @@ beforeEach(() => {
   // 排版与栏宽那一份（`appearance.ts`）落在 localStorage 上——不抹的话，一条用例调过的
   // 字号会跟到下一条里去，而下一条根本不知道自己是在 24px 上跑的。
   resetAppearanceStore();
+  // 浮窗布局（`floatLayout.ts`）同一个道理：模块级、落在 localStorage 上。不抹的话上一条开过的窗口会以「最小化」出现在下一条的列表里。
+  resetFloatLayoutStore();
   vi.stubGlobal(
     "fetch",
     vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
