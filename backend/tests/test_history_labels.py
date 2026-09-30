@@ -1,0 +1,284 @@
+"""「应用变更前」「撤回变更前」那一份的名字带上这一次动的是哪几条提议（`history_labels`，CONTROL 09-30）。
+
+前端只给条目 id（`POST /history` 的 `itemIds`），名字由后端去协作记录里查真实的条目、按现在的书翻出来拼。判据（单子第 2 件）：
+
+- 应用一条改第 3 章正文的提议之前打的那一份：「应用变更前 · 第3章 …」；
+- 三条一起应用：带「等 3 条」；
+- 不带 id / id 查不到：「应用变更前」；
+- 前端传文字标签照旧 422。
+
+变异「后端不查条目、照旧写死」：前两条红。
+"""
+from __future__ import annotations
+
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import pytest
+from fastapi.testclient import TestClient
+
+from backend import history_labels
+from backend.agent_tools import propose_text_change
+from backend.app import create_app
+from backend.change_set import append_item
+from backend.history import before_apply, list_versions
+from backend.history_labels import LABEL_LIMIT, NAME_LIMIT, SUBJECTS
+from backend.storage import create_package
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+THREAD = "thread-1"
+ROUND = "round-1"
+
+
+def book(tmp_path: Path) -> Path:
+    path = tmp_path / "labels.navelstar"
+    create_package(path, {
+        "title": "巡夜录",
+        "volumes": [{"id": "v1", "title": "第一卷"}],
+        "chapters": [
+            {"id": "c1", "volumeId": "v1", "title": "开头", "text": "第一章的正文。"},
+            {"id": "c2", "volumeId": "v1", "title": "中段", "text": "第二章的正文。"},
+            {
+                "id": "c3", "volumeId": "v1", "title": "青绫纸", "text": "青绫纸落在案上。",
+                "beats": [
+                    {"id": "b1", "title": "夜巡", "range": {"start": 0, "end": 3}},
+                    {"id": "b2", "title": "落纸", "range": {"start": 3, "end": 8}},
+                ],
+            },
+        ],
+        "timeNodes": [{"id": "t1", "kind": "point", "title": "青绫抵司"}],
+        "lines": [{"id": "l1", "title": "主线"}],
+        "nodes": [{"id": "n1", "lineId": "l1", "title": "查案"}],
+        "concepts": [
+            {"id": "k1", "title": "青绫纸", "type": "物品"},
+            {"id": "k2", "title": "沈砚", "type": "人物"},
+        ],
+        "relations": [{"id": "r1", "aId": "k2", "bId": "k1", "type": "持有", "directed": True}],
+        "materials": [{"id": "m1", "title": "官制表"}],
+    })
+    return path
+
+
+def propose(path: Path, kind: str, target: dict[str, Any], payload: dict[str, Any] | None = None,
+            base: dict[str, Any] | None = None) -> str:
+    """直接记一条提议（形状照 `agent_tools.py` 各个 `propose_*` 记下的）。"""
+    item = append_item(path, thread_id=THREAD, round_id=ROUND, kind=kind, target=target,
+                       payload=payload or {}, rationale="", base=base or {})
+    return str(item["id"])
+
+
+def text_change(path: Path, chapter_id: str, anchored: str, new: str) -> str:
+    """走真的提议工具记一条改正文的——名字要查的那几格（`chapter_id`）就是它写下的。"""
+    result = propose_text_change(str(path), THREAD, ROUND, chapter_id, anchored_text=anchored, new_text=new)
+    return str(result["item"]["id"])
+
+
+def point(client: TestClient, source: str, item_ids: list[str] | None) -> dict[str, Any]:
+    body: dict[str, Any] = {"source": source}
+    if item_ids is not None:
+        body["itemIds"] = item_ids
+    response = client.post("/history", json=body)
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+# ---------------------------------------------------------------------------
+# 判据
+# ---------------------------------------------------------------------------
+
+
+def test_one_proposal_on_chapter_three_names_it(tmp_path: Path) -> None:
+    path = book(tmp_path)
+    item = text_change(path, "c3", "青绫纸", "青绫笺")
+    client = TestClient(create_app(path))
+
+    created = point(client, "before-apply", [item])
+
+    assert created["label"] == "应用变更前 · 第3章 正文"
+    # 列表里读回来的也是这一句（存进索引的就是它，不是回包现拼的）。
+    listed = next(row for row in client.get("/history").json() if row["id"] == created["id"])
+    assert (listed["source"], listed["label"]) == ("before-apply", "应用变更前 · 第3章 正文")
+
+
+def test_three_proposals_applied_together_say_how_many(tmp_path: Path) -> None:
+    path = book(tmp_path)
+    card = propose(path, "card.description", {"id": "k1", "kind": "concept", "at": None}, {"description": "新描述"},
+                   {"exists": True, "kind": "concept", "id": "k1", "description": "", "at": None})
+    text = text_change(path, "c3", "落在案上", "压在砚下")
+    rule = propose(path, "writing.rule.add", {"ruleId": "w1", "text": "不写现代词"}, {"ruleId": "w1", "text": "不写现代词"})
+    client = TestClient(create_app(path))
+
+    # 头一条是这一批里最先的那一条（前端按提议次序给）。
+    assert point(client, "before-apply", [card, text, rule])["label"] == "应用变更前 · 设定卡「青绫纸」等 3 条"
+    assert point(client, "before-apply", [text, card, rule])["label"] == "应用变更前 · 第3章 正文 等 3 条"
+
+
+def test_no_ids_or_unknown_ids_keep_the_plain_name(tmp_path: Path) -> None:
+    path = book(tmp_path)
+    client = TestClient(create_app(path))
+
+    assert point(client, "before-apply", None)["label"] == "应用变更前"
+    assert point(client, "before-apply", [])["label"] == "应用变更前"
+    # 查不到的 id（写法像一句话也一样）：id 本身永远不进名字。
+    assert point(client, "before-apply", ["第9章 伪造", "missing"])["label"] == "应用变更前"
+
+
+def test_unknown_ids_are_not_counted(tmp_path: Path) -> None:
+    """「等 N 条」数的是查得到的那几条。"""
+    path = book(tmp_path)
+    item = text_change(path, "c3", "青绫纸", "青绫笺")
+    assert before_apply(path, ["missing", item, "gone"])["label"] == "应用变更前 · 第3章 正文"
+
+
+def test_client_labels_are_still_rejected(tmp_path: Path) -> None:
+    path = book(tmp_path)
+    item = text_change(path, "c3", "青绫纸", "青绫笺")
+    client = TestClient(create_app(path))
+    for source in ("before-apply", "before-revert"):
+        response = client.post("/history", json={"source": source, "label": "应用变更前 · 自编", "itemIds": [item]})
+        assert response.status_code == 422
+    assert list_versions(path) == []
+
+
+def test_item_ids_only_ride_on_apply_and_revert(tmp_path: Path) -> None:
+    path = book(tmp_path)
+    client = TestClient(create_app(path))
+    for body in (
+        {"source": "manual", "label": "手动", "itemIds": ["a"]},
+        {"source": "session", "label": "当天第一次改动前", "itemIds": ["a"]},
+        {"source": "before-import", "itemIds": ["a"]},
+        {"source": "before-restore", "itemIds": ["a"]},
+    ):
+        assert client.post("/history", json=body).status_code == 422, body
+    assert list_versions(path) == []
+
+
+def test_item_ids_are_bounded(tmp_path: Path) -> None:
+    """只是拿去查的：空串、太长的 id、一次太多条都 422，不逐个去查。"""
+    path = book(tmp_path)
+    client = TestClient(create_app(path))
+    for item_ids in ([""], ["x" * 65], [f"id{index}" for index in range(501)]):
+        response = client.post("/history", json={"source": "before-apply", "itemIds": item_ids})
+        assert response.status_code == 422
+    assert client.post("/history", json={"source": "before-apply", "itemIds": ["x" * 64]}).status_code == 200
+
+
+def test_revert_point_names_the_item_too(tmp_path: Path) -> None:
+    path = book(tmp_path)
+    item = text_change(path, "c3", "青绫纸", "青绫笺")
+    client = TestClient(create_app(path))
+    assert point(client, "before-revert", [item])["label"] == "撤回变更前 · 第3章 正文"
+    assert point(client, "before-revert", None)["label"] == "撤回变更前"
+
+
+def test_label_lookup_failure_never_blocks_the_point(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """查条目的途中出错：照样打这一份，名字退回「应用变更前」。打不成这一份，采纳就停在第一步。"""
+    path = book(tmp_path)
+    item = text_change(path, "c3", "青绫纸", "青绫笺")
+
+    def broken(*_: object) -> list[dict[str, Any]]:
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(history_labels, "get_items", broken)
+    created = before_apply(path, [item])
+    assert created["label"] == "应用变更前"
+    assert (path / "history" / f"{created['id']}.sqlite3").is_file()
+
+
+def test_long_names_are_clipped(tmp_path: Path) -> None:
+    path = book(tmp_path)
+    long_title = "一张写满了密密麻麻小字的青绫纸，边角还烧焦了"
+    item = propose(path, "card.add", {"kind": "concept", "id": "k9"}, {"id": "k9", "title": long_title, "type": "物品"})
+    others = [text_change(path, "c1", "第一章", "头一章"), text_change(path, "c2", "第二章", "次一章")]
+    label = before_apply(path, [item, *others])["label"]
+    assert label == f"应用变更前 · 新设定卡「{long_title[:NAME_LIMIT]}…」等 3 条"
+    assert len(label) <= LABEL_LIMIT
+
+
+def test_multiline_names_use_their_first_line(tmp_path: Path) -> None:
+    path = book(tmp_path)
+    item = propose(path, "writing.rule.add", {"ruleId": "w1", "text": "x"}, {"ruleId": "w1", "text": "\n  少用\n  形容词\n"})
+    assert before_apply(path, [item])["label"] == "应用变更前 · 新写作守则「少用」"
+
+
+# ---------------------------------------------------------------------------
+# 四十类各怎么说
+# ---------------------------------------------------------------------------
+
+# (kind, target, payload, base, 说法)。形状照 `agent_tools.py` / `agent.py` 里各个 `propose_*` 记下的。
+CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
+    ("text.replace", {"chapter_id": "c3", "anchor": "青绫纸"}, {"text": "青绫笺"}, {}, "第3章 正文"),
+    ("text.insert", {"chapter_id": "c3", "anchor": ""}, {"text": "又一段"}, {}, "第3章 正文"),
+    ("chapter.outline", {"chapter_id": "c3"}, {"outline": "纲"}, {}, "第3章 章纲"),
+    ("chapter.rename", {"chapterId": "c3"}, {"chapterId": "c3", "title": "新名"}, {"title": "青绫纸"}, "第3章 章名"),
+    ("chapter.move", {"chapterId": "c3"}, {"chapterId": "c3"}, {}, "第3章 移动"),
+    ("chapter.remove", {"chapterId": "c3"}, {"chapterId": "c3"}, {"title": "青绫纸"}, "第3章 删除"),
+    ("chapter.split", {"chapterId": "c3"}, {"chapterId": "c3"}, {}, "第3章 拆分"),
+    ("chapter.merge", {"chapterIds": ["c2", "c3"]}, {}, {}, "第2章 合并"),
+    ("chapter.add", {"volumeId": "v1", "afterId": "c3"}, {"chapterId": "c9", "title": "尾声"}, {}, "新章「尾声」"),
+    ("volume.outline", {"volume_id": "v1"}, {"outline": "纲"}, {}, "卷「第一卷」卷纲"),
+    ("volume.rename", {"volumeId": "v1"}, {"volumeId": "v1", "title": "上卷"}, {"title": "第一卷"}, "卷「第一卷」"),
+    ("volume.move", {"volumeId": "v1"}, {"volumeId": "v1", "afterId": None}, {}, "卷「第一卷」"),
+    ("volume.remove", {"volumeId": "v1"}, {"volumeId": "v1"}, {"title": "第一卷"}, "卷「第一卷」"),
+    ("volume.add", {"afterId": "v1"}, {"volumeId": "v9", "title": "第二卷"}, {}, "新卷「第二卷」"),
+    ("beat.range", {"beatId": "b1"}, {}, {"title": "夜巡"}, "节拍「夜巡」"),
+    ("beat.move", {"beatId": "b1"}, {}, {}, "节拍「夜巡」"),
+    ("beat.remove", {"beatId": "b1"}, {}, {"title": "夜巡"}, "节拍「夜巡」"),
+    ("beat.split", {"beatId": "b1"}, {}, {}, "节拍「夜巡」"),
+    ("beat.merge", {"beatIds": ["b1", "b2"]}, {}, {}, "节拍「夜巡」"),
+    ("beat.add", {"chapterId": "c3", "afterId": None}, {"title": "收尾"}, {}, "新节拍「收尾」"),
+    ("story_line.rename", {"id": "l1"}, {"title": "明线"}, {"title": "主线"}, "故事线「主线」"),
+    ("story_line.move", {"id": "l1"}, {"after_id": None}, {}, "故事线「主线」"),
+    ("story_line.remove", {"id": "l1"}, {}, {"title": "主线"}, "故事线「主线」"),
+    ("story_line.add", {"after_id": None}, {"id": "l9", "title": "支线"}, {}, "新故事线「支线」"),
+    ("plan.node.body", {"id": "n1", "type": "plan.node"}, {"body": "新"}, {"title": "查案"}, "计划节点「查案」"),
+    ("plan.node.move", {"id": "n1", "after_id": None}, {"after_id": None}, {}, "计划节点「查案」"),
+    ("plan.node.remove", {"id": "n1"}, {}, {"title": "查案"}, "计划节点「查案」"),
+    ("plan.node.add", {"line_id": "l1", "parent_id": None, "after_id": None}, {"id": "n9", "title": "结案"}, {},
+     "新计划节点「结案」"),
+    ("time.point.rename", {"id": "t1"}, {"title": "抵司"}, {"title": "青绫抵司"}, "时间点「青绫抵司」"),
+    ("time.point.move", {"id": "t1"}, {"parent_id": None, "after_id": None}, {}, "时间点「青绫抵司」"),
+    ("time.point.remove", {"id": "t1"}, {}, {"title": "青绫抵司"}, "时间点「青绫抵司」"),
+    ("time.point.add", {"parent_id": None, "after_id": None}, {"id": "t9", "title": "天明"}, {}, "新时间点「天明」"),
+    ("card.description", {"id": "k1", "kind": "concept", "at": None}, {"description": "新"},
+     {"kind": "concept", "id": "k1"}, "设定卡「青绫纸」"),
+    ("card.existence", {"id": "r1"}, {}, {"kind": "relation", "id": "r1"}, "关系卡「沈砚 → 青绫纸」"),
+    ("card.add", {"kind": "concept", "id": "k9"}, {"id": "k9", "title": "铜镜", "type": "物品"}, {}, "新设定卡「铜镜」"),
+    ("relation.add", {"a_id": "k2", "b_id": "k1"}, {"id": "r9", "type": "认得", "directed": False}, {},
+     "新关系卡「沈砚 — 青绫纸」"),
+    ("relation.remove", {"id": "r1"}, {}, {"exists": True, "id": "r1", "a_id": "k2", "b_id": "k1"}, "关系卡「沈砚 → 青绫纸」"),
+    ("material.edit", {"materialId": "m1", "fields": ["body"]}, {"materialId": "m1"}, {}, "参考资料「官制表」"),
+    ("material.add", {"materialId": "m9"}, {"materialId": "m9", "title": "舆图"}, {}, "新参考资料「舆图」"),
+    ("writing.rule.add", {"ruleId": "w1", "text": "少用形容词"}, {"ruleId": "w1", "text": "少用形容词"}, {},
+     "新写作守则「少用形容词」"),
+]
+
+
+def test_every_proposal_kind_has_a_way_to_be_named() -> None:
+    """表里就是清单上那四十类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
+    kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
+    assert set(SUBJECTS) == set(kinds)
+    assert {case[0] for case in CASES} == set(kinds)
+
+
+@pytest.mark.parametrize(("kind", "target", "payload", "base", "expected"), CASES, ids=[case[0] for case in CASES])
+def test_each_kind_names_what_it_touches(
+    tmp_path: Path, kind: str, target: dict[str, Any], payload: dict[str, Any], base: dict[str, Any], expected: str,
+) -> None:
+    path = book(tmp_path)
+    item = propose(path, kind, target, payload, base)
+    assert before_apply(path, [item])["label"] == f"应用变更前 · {expected}"
+
+
+def test_names_come_from_the_book_now_not_the_id(tmp_path: Path) -> None:
+    """已有的东西按现在的书翻名字；书里没有了退回提议那一刻记下的名字；两边都没有就说不出（交给下一条 / 只写头）。"""
+    path = book(tmp_path)
+    gone_with_name = propose(path, "plan.node.remove", {"id": "n-gone"}, {}, {"title": "旧节点"})
+    gone_without = propose(path, "time.point.move", {"id": "t-gone"}, {}, {})
+    assert before_apply(path, [gone_with_name])["label"] == "应用变更前 · 计划节点「旧节点」"
+    assert before_apply(path, [gone_without])["label"] == "应用变更前"
+    # 头一条说不出，名字跟着下一条说得出的那一条；数还是两条都数。
+    text = text_change(path, "c3", "青绫纸", "青绫笺")
+    assert before_apply(path, [gone_without, text])["label"] == "应用变更前 · 第3章 正文 等 2 条"

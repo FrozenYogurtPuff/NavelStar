@@ -12,6 +12,7 @@ import secrets
 import shutil
 import sqlite3
 import threading
+from collections.abc import Sequence
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Literal, get_args
@@ -27,6 +28,7 @@ from .history_compare import (
     load_snapshot_state,
     summarize,
 )
+from .history_labels import items_label
 from .storage import DERIVED_DIRNAME, NotFoundError, PackageError, closed_after, package_db_path
 from .text_metrics import manuscript_character_count
 
@@ -38,6 +40,11 @@ INDEX_FILENAME = "index.sqlite3"
 SOURCES = set(get_args(HistorySource))
 AUTOMATIC_SOURCES = SOURCES - {"manual"}
 SERVER_LABEL_SOURCES = {"before-apply", "before-import", "before-restore", "before-revert"}
+# 带得了 `itemIds`（这一次动的是哪几条提议）的那两种：名字里接上那几条的说法（`history_labels`）。
+ITEM_SOURCES = {"before-apply", "before-revert"}
+# 一次最多带几条 id、每个 id 最长多少：只是拿去查的，超出的请求直接 422，不去逐个查一大串。
+MAX_ITEM_IDS = 500
+MAX_ITEM_ID_LENGTH = 64
 # 「删除……前」那一份整整留多久才归 `_cleanup` 管（CONTROL 09-30 定，照 Apple Notes「最近删除」的 30 天）。
 BEFORE_DELETE_RETENTION = timedelta(days=30)
 # 「同一天」「同一周」按哪个时区的日历切（`ensure_session_snapshot` 的「当天第一次」、`_cleanup` 的每天 / 每周留一份）。
@@ -727,8 +734,9 @@ def ensure_session_snapshot(package: str | Path, *, now: datetime | None = None)
         return create_version(package, source="session", label="当天第一次改动前", created_at=stamp)
 
 
-def before_apply(package: str | Path) -> dict[str, str]:
-    return create_version(package, source="before-apply", label="应用变更前")
+def before_apply(package: str | Path, item_ids: Sequence[str] = ()) -> dict[str, str]:
+    """应用提议之前那一份。`item_ids`：这一次要应用的那几条（前端只给 id）；名字照它们拼成「应用变更前 · 第3章 正文」（`history_labels`）。"""
+    return create_version(package, source="before-apply", label=items_label(package, "应用变更前", item_ids))
 
 
 def before_import(package: str | Path) -> dict[str, str]:
@@ -739,8 +747,9 @@ def before_restore(package: str | Path) -> dict[str, Any]:
     return create_version(package, source="before-restore", label="还原前")
 
 
-def before_revert(package: str | Path) -> dict[str, str]:
-    return create_version(package, source="before-revert", label="撤回变更前")
+def before_revert(package: str | Path, item_ids: Sequence[str] = ()) -> dict[str, str]:
+    """撤回一条已应用的提议之前那一份；`item_ids` 同 `before_apply`（撤回是一条一份，前端给的就是那一条）。"""
+    return create_version(package, source="before-revert", label=items_label(package, "撤回变更前", item_ids))
 
 
 def before_delete_folder(package: str | Path, title: str) -> dict[str, str]:

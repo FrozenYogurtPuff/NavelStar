@@ -918,12 +918,18 @@ export async function listHistoryVersions(): Promise<Fetched<HistoryListEntry[]>
  *
  * 是扩这一个函数而不是另开一个 `createAutoHistoryVersion`（规格 §6.6）：
  * 两者发的是同一条 `POST /history`，fork 出去就是两份会各自漂的传输层。
+ *
+ * `itemIds`：应用 / 撤回之前那一份，这一次动的是哪几条提议（CONTROL 2026-09-30）。**只给 id**——后端拿它们去协作记录里查
+ * 真实的条目，自己拼成「应用变更前 · 第3章 正文」那一句（`backend/history_labels.py`）；这边一个字都不编，理由同上。
+ * 空的、没给的，body 里连这个键都不出现（后端照旧只写「应用变更前」）。
  */
 export async function createHistoryVersion(
   label: string | null,
   source: HistoryCreateBody["source"] = "manual",
+  itemIds: readonly string[] = [],
 ): Promise<Fetched<HistoryVersion>> {
   const body: HistoryCreateBody = label === null ? { source } : { label, source };
+  if (itemIds.length > 0) body.itemIds = [...itemIds];
   const answered = await request("/history", "POST", body);
   return checked(answered, isHistoryVersion, "存一份历史版本");
 }

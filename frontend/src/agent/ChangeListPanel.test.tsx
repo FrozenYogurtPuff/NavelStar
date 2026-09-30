@@ -1170,7 +1170,8 @@ describe("面板 · 动手之前先留一个回得去的点", () => {
     await waitFor(() => expect(points(sent)).toHaveLength(1));
 
     const body = JSON.parse(String(points(sent)[0].body));
-    expect(body).toEqual({ source: "before-apply" });
+    // 只带这一次要应用的那一条的 id：名字（「应用变更前 · 第1章 正文」）由后端去协作记录里查、自己拼（CONTROL 2026-09-30）。
+    expect(body).toEqual({ source: "before-apply", itemIds: ["i1"] });
     // 多带一个 label 就是把文案的第二个来源又造回来了（后端也会 422）。
     expect("label" in body).toBe(false);
 
@@ -3403,8 +3404,11 @@ describe("面板 · 撤回", () => {
     // 撤回那一笔不要墓碑、不要新 id：`echo` 一格都不给。
     expect(Object.keys(seen.echoes[0])).toEqual([]);
     expect(seen.flushes).toBe(1);
-    // body 是 `{ source: "before-revert" }`：不带 label，文案归后端；也不是「应用变更前」那一种。
-    expect(sent.filter(isPoint).map((one) => JSON.parse(String(one.body)))).toEqual([{ source: "before-revert" }]);
+    // body 是 `{ source: "before-revert", itemIds: [这一条] }`：不带 label，文案归后端（按 id 查出这一条、拼「撤回变更前 · …」）；
+    // 也不是「应用变更前」那一种。
+    expect(sent.filter(isPoint).map((one) => JSON.parse(String(one.body)))).toEqual([
+      { source: "before-revert", itemIds: ["u1"] },
+    ]);
     // 写还在半空：这时候记账就是替它打包票。
     expect(sent.filter(isRevert)).toHaveLength(0);
 

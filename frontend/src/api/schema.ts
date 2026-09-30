@@ -2508,6 +2508,8 @@ export interface components {
              * @enum {string}
              */
             source: "manual" | "before-apply" | "before-import" | "before-restore" | "before-revert" | "session";
+            /** Itemids */
+            itemIds?: string[] | null;
         };
         /**
          * HistoryCurrent

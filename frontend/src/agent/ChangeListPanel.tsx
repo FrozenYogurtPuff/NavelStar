@@ -2425,7 +2425,7 @@ export function ChangeListPanel({
     workGeneration,
     applyToWork,
     settleWork,
-    adopt: (_i: ChangeItemView, _a: ChangeApply) => {},
+    adopt: (_i: ChangeItemView, _a: ChangeApply, _b?: readonly string[]) => {},
   });
 
   /**
@@ -2742,13 +2742,17 @@ export function ChangeListPanel({
    * 方向仍在安全的一侧：多一份存档，不是少一份。
    *
    * `false` = 到此为止：不写入、不发 PATCH，条目留 `pending`（裁决 2）。
+   *
+   * `batch`：这一次要应用的是哪几条（单点「应用」就是它自己；「一起采纳」、多选 ✓、✓✓ 是这一趟里从它起还没走的那几条），
+   * 打点时交给后端，名字拼成「应用变更前 · 第3章 正文」「……等 3 条」（CONTROL 2026-09-30）。只在真打点时用得上——前面的
+   * 凭据答了「打过了」，这一条就沿用那个点和那个点的名字。
    */
-  const ensurePoint = async (item: ChangeItemView): Promise<boolean> => {
+  const ensurePoint = async (item: ChangeItemView, batch: readonly string[]): Promise<boolean> => {
     const already =
       pointed.current.has(item.setId) ||
       (itemsBySet[item.setId] ?? []).some((one) => one.status === "adopted");
     if (already) return true;
-    if (await pointOnce(item.setId, "before-apply", work)) return true;
+    if (await pointOnce(item.setId, "before-apply", work, batch)) return true;
     setNoPoint((prev) => (prev.includes(item.id) ? prev : [...prev, item.id]));
     return false;
   };
@@ -2761,17 +2765,19 @@ export function ChangeListPanel({
    * - 撤回：键是 `undo:<条目 id>`，**按条目、不按变更集**（D47）——同一个变更集里撤回第二条，那是另一次改动，要另一个
    *   点；`before-revert`（「撤回变更前」，CONTROL 2026-09-15 定的 (a)）。
    *
-   * body 是 `{ source }`——不带 label，文案归后端（这两种 source 的 label 都由服务端定，带了是 422）。
+   * body 是 `{ source, itemIds }`——不带 label，文案归后端（这两种 source 的 label 都由服务端定，带了是 422）；`itemIds` 是这一次
+   * 动的是哪几条（只给 id），后端拿去协作记录里查，名字里接上那几条的说法（CONTROL 2026-09-30）。
    */
   const pointOnce = async (
     key: string,
     source: "before-apply" | "before-revert",
     seen: WorkText,
+    itemIds: readonly string[],
   ): Promise<boolean> => {
     // 指纹现算，而且只算到这里——前面的凭据答得出来就不该白算一遍。
     const fingerprint = workFingerprint(seen);
     if (pointStillFits(key, fingerprint)) return true;
-    const saved = await createHistoryVersion(null, source);
+    const saved = await createHistoryVersion(null, source, itemIds);
     if (!saved.ok) return false;
     pointed.current.add(key);
     // 记的是**打这个点的时候**正文长什么样，不是等会儿写完的样子。
@@ -2791,7 +2797,7 @@ export function ChangeListPanel({
    * 把 `failed` 清掉，这一刻之后的落定就会报「全成了」，骑着它记 `adopted` 等于拿别人的成功给
    * 这一笔担保。见 `STRANDED`。
    */
-  const adopt = (item: ChangeItemView, apply: ChangeApply) => {
+  const adopt = (item: ChangeItemView, apply: ChangeApply, batch: readonly string[] = [item.id]) => {
     setAdopting(item.id);
     setUnsaved((prev) => (prev.includes(item.id) ? prev.filter((one) => one !== item.id) : prev));
     setRefused((prev) => {
@@ -2802,7 +2808,7 @@ export function ChangeListPanel({
     });
     void (async () => {
       // 三个终点各叫一次 `finish`：链要么接着走，要么当场停下，不许挂在半空。
-      if (!(await ensurePoint(item))) {
+      if (!(await ensurePoint(item, batch))) {
         finish(false);
         return;
       }
@@ -3091,7 +3097,7 @@ export function ChangeListPanel({
         return;
       }
 
-      if (!(await pointOnce(`undo:${item.id}`, "before-revert", latest.current.work))) {
+      if (!(await pointOnce(`undo:${item.id}`, "before-revert", latest.current.work, [item.id]))) {
         stop("unwritten");
         return;
       }
@@ -3306,7 +3312,8 @@ export function ChangeListPanel({
         if (apply === null) return stop(index, headline(verdict));
         const outcome = await new Promise<{ ok: boolean; why?: string }>((resolve) => {
           landed.current = (ok, why) => resolve({ ok, why });
-          latest.current.adopt(one, apply);
+          // 这一步起还没走的那几条：这一步要是打了「应用变更前」那个点（这个变更集头一回），名字说的是这一趟接下来要写的全部。
+          latest.current.adopt(one, apply, itemIds.slice(index));
         });
         if (!outcome.ok) return stop(index, outcome.why ?? "这一步没有写进作品、也没有记成已采纳");
         written.push(itemId);

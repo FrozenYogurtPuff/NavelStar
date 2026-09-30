@@ -179,7 +179,8 @@ def test_history_endpoint_routes_before_apply_to_server_helper(tmp_path: Path) -
             "/history", json={"source": "before-apply"}
         )
     assert response.status_code == 200
-    before_apply.assert_called_once_with(str(path))
+    # 没带 itemIds：名字那一截是空的，后端只写「应用变更前」（带了的那几条见 `test_history_labels.py`）。
+    before_apply.assert_called_once_with(str(path), ())
     assert response.json()["source"] == "before-apply"
 
 

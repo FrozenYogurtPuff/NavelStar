@@ -377,6 +377,32 @@ describe("列表", () => {
     expect(row(/应用变更前/).textContent ?? "").not.toContain("一直留着");
   });
 
+  it("应用 / 撤回之前那一份，名字印后端那句（带着动的是哪几条）；改之前存下的照旧印「应用变更前」", async () => {
+    // 名字由后端按条目 id 查出来拼（CONTROL 2026-09-30）。`auto` 是改之前存下的那种（标签空着），`legacy` 是后端从前写死的那一句。
+    const named = version({ id: "a2", source: "before-apply", label: "应用变更前 · 第3章 正文", createdAt: at(9, 29, 11, 30) });
+    const batch = version({
+      id: "a3",
+      source: "before-apply",
+      label: "应用变更前 · 设定卡「青绫纸」等 3 条",
+      createdAt: at(9, 29, 11, 40),
+    });
+    const reverted = version({ id: "v1", source: "before-revert", label: "撤回变更前 · 第3章 正文", createdAt: at(9, 29, 12, 0) });
+    const legacy = version({ id: "a0", source: "before-apply", label: "应用变更前", createdAt: at(9, 29, 9, 40) });
+    service(() => null, [manual, legacy, auto, named, batch, reverted]);
+    open();
+    await loaded();
+
+    const title = (id: string) =>
+      listPane()?.querySelector(`[data-version-id='${id}'] [data-row-title]`)?.textContent ?? null;
+    expect(title("a2")).toBe("应用变更前 · 第3章 正文");
+    expect(title("a3")).toBe("应用变更前 · 设定卡「青绫纸」等 3 条");
+    expect(title("v1")).toBe("撤回变更前 · 第3章 正文");
+    expect(title("a1")).toBe("应用变更前");
+    expect(title("a0")).toBe("应用变更前");
+    // 来源小签照旧跟在名字后面。
+    expect(row(/第3章 正文.*应用前/)).toBeInTheDocument();
+  });
+
   it("筛选「手动保存」只剩手动的；按回「全部」都回来", async () => {
     service();
     open();

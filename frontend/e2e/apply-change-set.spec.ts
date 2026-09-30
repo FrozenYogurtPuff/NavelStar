@@ -35,6 +35,10 @@ import { proposeDescriptionChange } from "./lib/world";
  * 「存了一个点」和「存的是应用之前那个点」是两件事：只断言「多了一行 before-apply」，
  * 把点打在应用之后照样绿——而那种版本作者是回不去的，它就是把改坏了的结果又存了
  * 一遍。
+ *
+ * 末了再打开「历史版本」看那一行叫什么（CONTROL 2026-09-30，设计第 3 节「应用变更前 · <那一条提议的摘要>」）：前端打点时
+ * 只带这一条的 id，后端去协作记录里查出它改的是哪张卡、自己拼名字，面板照印后端那一句——三层串起来，作者在列表里分得清是
+ * 哪一次应用。
  */
 
 /** 顶栏那颗保存点。按**作者看得见的那个词**认，不按 DOM 顺序、不按位置。 */
@@ -202,10 +206,11 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   const points = readHistoryIndexFromDisk(world.packagePath).filter(
     (one) => one.source === "before-apply",
   );
+  //     名字带着这一次应用的是哪一条（后端按前端给的条目 id 查出来的：改的是「北岬灯塔」这张设定卡的描述）。
   expect(
     points.map((one) => one.label),
-    "索引里没有恰好一行 before-apply",
-  ).toEqual(["应用变更前"]);
+    "索引里没有恰好一行 before-apply，或者它的名字没说应用的是哪一条",
+  ).toEqual([`应用变更前 · 设定卡「${cardTitle}」`]);
 
   // 三、那个快照**文件**真的在磁盘上。
   //
@@ -225,4 +230,13 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
   );
   expect(inSnapshot, "快照里没有那张设定卡——这个点打得比建卡还早").toBeDefined();
   expect(inSnapshot?.description).toBe(before);
+
+  // 五、打开「历史版本」：那一行的名字带着这一条的摘要，名字后面照旧是「应用前」那枚小签。
+  await page.getByRole("button", { name: "作品菜单" }).click();
+  await page.getByRole("button", { name: "历史版本…" }).click();
+  const history = page.getByRole("dialog", { name: "历史版本" });
+  await expect(history).toBeVisible();
+  const row = history.locator(`[data-version-id="${points[0]!.id}"]`);
+  await expect(row.locator("[data-row-title]")).toHaveText(`应用变更前 · 设定卡「${cardTitle}」`);
+  await expect(row).toContainText("应用前");
 });

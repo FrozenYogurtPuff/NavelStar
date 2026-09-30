@@ -740,7 +740,7 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     expect(removed).toBeLessThan(wire.findIndex(isRevert));
     expect(wire.some((one) => one.url.includes("/cards/concept/k1/text"))).toBe(false);
     const point = wire.find((one) => one.method === "POST" && one.url.includes("/history"));
-    expect(JSON.parse(String(point?.body))).toEqual({ source: "before-revert" });
+    expect(JSON.parse(String(point?.body))).toEqual({ source: "before-revert", itemIds: ["i1"] });
   });
 
   it("删除类交给复原接口：POST …/restore-removed，落定之后才记账；前端不自己去建那条关系", async () => {

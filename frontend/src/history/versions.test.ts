@@ -352,6 +352,32 @@ describe("versionTitle", () => {
     expect(titles).toEqual(["应用变更前", "导入前", "还原前", "当天第一次改动前"]);
   });
 
+  it("应用 / 撤回之前那一份印后端的标签（带着这一次动的是哪几条）；改之前存下的照旧；标签空着才退回来源那一句", () => {
+    // 名字是后端按条目 id 查出来拼的（CONTROL 2026-09-30），这边照印，不翻译 source。
+    expect(versionTitle(version({ id: "a", source: "before-apply", label: "应用变更前 · 第3章 正文" }))).toBe(
+      "应用变更前 · 第3章 正文",
+    );
+    expect(
+      versionTitle(version({ id: "a", source: "before-apply", label: "应用变更前 · 设定卡「青绫纸」等 3 条" })),
+    ).toBe("应用变更前 · 设定卡「青绫纸」等 3 条");
+    expect(versionTitle(version({ id: "v", source: "before-revert", label: "撤回变更前 · 第3章 正文" }))).toBe(
+      "撤回变更前 · 第3章 正文",
+    );
+    // 改之前存下的：后端写的就是这一句本身（作者三本书的索引里都是），印出来和从前一样。
+    expect(versionTitle(version({ id: "a", source: "before-apply", label: "应用变更前" }))).toBe("应用变更前");
+    expect(versionTitle(version({ id: "v", source: "before-revert", label: "撤回变更前" }))).toBe("撤回变更前");
+    expect(versionTitle(version({ id: "a", source: "before-apply", label: " " }))).toBe("应用变更前");
+    expect(versionTitle(version({ id: "v", source: "before-revert", label: "" }))).toBe("撤回变更前");
+    // 名字里多了东西，来源小签就回来了（名字不再就是那个词）。
+    expect(sourceTag(version({ id: "a", source: "before-apply", label: "应用变更前 · 第3章 正文" }))).toBe("应用前");
+  });
+
+  it("措辞会漂的那几种照旧翻译 source、不印标签", () => {
+    expect(versionTitle(version({ id: "s", source: "session", label: "会话开始前" }))).toBe("当天第一次改动前");
+    expect(versionTitle(version({ id: "i", source: "before-import", label: "导入前 · 别的话" }))).toBe("导入前");
+    expect(versionTitle(version({ id: "r", source: "before-restore", label: "还原前 · 别的话" }))).toBe("还原前");
+  });
+
   it("删文件夹之前那一份印后端的标签（带着删的是哪个文件夹）；标签空着才退回「删除文件夹前」", () => {
     expect(
       versionTitle(version({ id: "d", source: "before-delete", label: "删除文件夹「人物」前" })),

@@ -63,6 +63,13 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
  */
 const UNNAMED = "未命名的一份";
 
+/** 名字里带着事实（删的是哪个文件夹、应用 / 撤回的是哪几条提议）的那几种：印后端那句标签，空的才退回 `AUTOMATIC_REASON`。 */
+const SERVER_LABELLED = ["before-delete", "before-apply", "before-revert"] as const;
+
+function printsServerLabel(source: HistorySource): source is (typeof SERVER_LABELLED)[number] {
+  return (SERVER_LABELLED as readonly HistorySource[]).includes(source);
+}
+
 /**
  * 一条在列表里叫什么。
  *
@@ -78,7 +85,8 @@ const UNNAMED = "未命名的一份";
  * `packageTitle`）不补假字段就能直接调这一个，**这是一次纯类型放宽**，运行时一个字节没动。那张抽屉 H2b 拆了，放宽
  * 留着——TXT 导入和作品包那两处也是当场写一个字面量来算标题的（下一段）。
  *
- * **翻译 `source`，不印后端存下来的 `label`**（从 `chapterVersions.ts` 搬过来的那段理由，三件事各自成立）：
+ * **翻译 `source`，不印后端存下来的 `label`**（从 `chapterVersions.ts` 搬过来的那段理由，三件事各自成立）——名字里带着事实的
+ * 那三种除外（`SERVER_LABELLED`：删的是哪个文件夹、应用 / 撤回的是哪几条提议，见函数体里那一段）：
  *  1. 两边只有一种对不上：`before-apply` / `before-import` / `before-restore` / `before-revert` 后端写的和
  *     `AUTOMATIC_REASON` 一字不差；只有 `session` 分岔（作者书里那几条存的是「会话开始前」，这边「当天第一次改动前」）。
  *  2. 分岔的那一种，后端那句是错的：一天一份，不是一次会话一份。
@@ -102,10 +110,14 @@ export function versionTitle<V extends { source: HistorySource; label: string }>
     「删除文件夹「X」前」印**后端那句标签**，不翻译 source：别的几种自动存档一种原因一句话，这一种要说清删的是**哪个**文件夹
     （同一天删过两个，分得清哪一份是哪一个），而文件夹名只在标签里。上面「翻译 source、不印 label」的理由
     说的是措辞会漂的那几种；这一句的名字部分不是措辞，是事实，由后端 `history.before_delete_folder` 一处写。
+
+    「应用变更前」「撤回变更前」同一个印法（CONTROL 2026-09-30，设计第 3 节「应用变更前 · <那一条提议的摘要>」）：后端按前端给的
+    条目 id 去协作记录里查，拼成「应用变更前 · 第3章 正文」「……等 3 条」——动的是**哪几条**同样只在标签里。改之前存下的那些，
+    后端写的就是「应用变更前」「撤回变更前」本身（和 `AUTOMATIC_REASON` 一字不差，作者三本书的索引核过），印出来和从前一样。
   */
-  if (version.source === "before-delete") {
+  if (printsServerLabel(version.source)) {
     const named = version.label.trim();
-    return named === "" ? AUTOMATIC_REASON["before-delete"] : named;
+    return named === "" ? AUTOMATIC_REASON[version.source] : named;
   }
   return AUTOMATIC_REASON[version.source];
 }

@@ -48,6 +48,9 @@ from .cards import (
 from .change_set import ChangeApplicationError, ChangeStatus, PayloadNotEditable, revert_status
 from .collab import InvalidCollaborationHistoryError, load_thread
 from .history import (
+    ITEM_SOURCES,
+    MAX_ITEM_ID_LENGTH,
+    MAX_ITEM_IDS,
     SERVER_LABEL_SOURCES,
     HistoryConstraintError,
     HistorySource,
@@ -523,6 +526,11 @@ class HistoryCreate(StrictRequest):
     label: str | None = Field(default=None, min_length=1)
     # 「删除文件夹「X」前」那一种（`before-delete`）不在这里：只有删的那条路自己打，前端造不出来。
     source: RequestableHistorySource = "manual"
+    # 应用 / 撤回之前那一份：这一次动的是哪几条提议（只收 id，名字由后端去协作记录里查、自己拼，`history_labels`）。别的来源带了 422。
+    itemIds: (
+        Annotated[list[Annotated[str, Field(min_length=1, max_length=MAX_ITEM_ID_LENGTH)]], Field(max_length=MAX_ITEM_IDS)]
+        | None
+    ) = None
 
     @model_validator(mode="after")
     def validate_label_source(self) -> HistoryCreate:
@@ -532,6 +540,8 @@ class HistoryCreate(StrictRequest):
             # These labels have one source of truth in history.py; accepting a client label
             # would create a second wording source that can silently diverge.
             raise ValueError("automatic history snapshot labels are server-owned")
+        if self.source not in ITEM_SOURCES and self.itemIds is not None:
+            raise ValueError("only before-apply and before-revert points take itemIds")
         return self
 
 
@@ -1486,13 +1496,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def post_history(body: HistoryCreate, package: str | None = None) -> dict[str, Any]:
         pkg = str(selected_package(package))
         if body.source == "before-apply":
-            return before_apply(pkg)
+            return before_apply(pkg, body.itemIds or ())
         if body.source == "before-import":
             return before_import(pkg)
         if body.source == "before-restore":
             return before_restore(pkg)
         if body.source == "before-revert":
-            return before_revert(pkg)
+            return before_revert(pkg, body.itemIds or ())
         if body.label is None:
             raise HTTPException(status_code=422, detail="history label is required for this source")
         return create_version(pkg, label=body.label, source=body.source)

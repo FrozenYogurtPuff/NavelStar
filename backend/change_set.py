@@ -436,6 +436,20 @@ def get_item(package: str | Path, item_id: str) -> dict[str, Any] | None:
         conn.close()
 
 
+def get_items(package: str | Path, item_ids: list[str]) -> list[dict[str, Any]]:
+    """按给的先后读这几条；查不到的那几个 id 不在回的里面（不报错）。"""
+    if not item_ids:
+        return []
+    conn = _open(package)
+    try:
+        marks = ",".join("?" for _ in item_ids)
+        rows = conn.execute(f"SELECT * FROM change_item WHERE id IN ({marks})", tuple(item_ids)).fetchall()
+    finally:
+        conn.close()
+    found = {str(row["id"]): _row(row) for row in rows}
+    return [found[item_id] for item_id in item_ids if item_id in found]
+
+
 class ChangeApplicationError(ValueError):
     """The reversible application record does not match the closed contract."""
 

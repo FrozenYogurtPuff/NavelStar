@@ -686,6 +686,16 @@ describe("历史点 · 名字归谁起", () => {
     });
   });
 
+  it("应用 / 撤回之前那一份带上这一次动的是哪几条：只给 id，名字归后端；一条都没有就连键都不出现", async () => {
+    const spy = capture(200, version);
+    await createHistoryVersion(null, "before-apply", ["i1", "i2", "i3"]);
+    expect(sent(spy).body).toEqual({ source: "before-apply", itemIds: ["i1", "i2", "i3"] });
+
+    const empty = capture(200, version);
+    await createHistoryVersion(null, "before-revert", []);
+    expect(sent(empty).body).toEqual({ source: "before-revert" });
+  });
+
   it("omits the label key entirely for an automatic before-apply point", async () => {
     // 后端对 `before-*` 拒收 label：文案由它单点决定。前端补一个「应用变更前」
     // 上去，同一句话就有了第二个来源，而且这次请求会直接 422。

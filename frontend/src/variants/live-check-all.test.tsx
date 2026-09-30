@@ -195,6 +195,18 @@ describe("胶囊 ✓✓ · 一次同意到这一条", () => {
     expect(note()).toBeNull();
     expect(document.querySelector("[data-live-applying]")).toBeNull();
     expect(patched(calls).slice(before)).toEqual(["a", "c", "d"]);
+    /*
+      「应用变更前」那个点带着这一趟要写的那几条（只给 id，名字由后端拼：「应用变更前 · 第3章 正文 等 3 条」，CONTROL 2026-09-30）。
+      五条分属五轮、五个变更集，照「一个变更集一个点」打了三个点；每一个说的是**从这一步起**这一趟还要写的那几条——还原到头一个
+      点，三条都没了；还原到最后一个，只少了第 4 处。
+    */
+    expect(
+      calls.filter((call) => call.method === "POST" && call.url.includes("/history")).map((call) => call.body),
+    ).toEqual([
+      { source: "before-apply", itemIds: ["a", "c", "d"] },
+      { source: "before-apply", itemIds: ["c", "d"] },
+      { source: "before-apply", itemIds: ["d"] },
+    ]);
     const text = session().drafts["c3"] ?? "";
     for (const written of ["雨下到三更才歇", "浆色怎么也仿不出来", "南边坊里有火光"]) expect(text).toContain(written);
     expect(text).not.toContain("被雨气浸透了半边");
