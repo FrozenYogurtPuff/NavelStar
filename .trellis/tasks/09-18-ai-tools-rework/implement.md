@@ -2041,3 +2041,6 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   作者 09-30 追加（浮窗半透明时侧栏底下的正文不许透上来）并进同一分支、单独一笔，be 在做。
 - 09-30 · `7d115b7`（be-float-layers 追加两笔 cherry-pick 到 a76d491）：作者「当浮窗半透明时，展开侧栏应该保证：浮窗整体仍是半透明，正文未被侧栏盖住部分仍然半透明，正文被侧栏盖住部分透明度将为0，最上层侧栏也是半透明」——窄窗口侧栏盖在卡片上时，卡片那一格 `clip-path: inset(0 0 0 FLOAT_SIDEBAR_OVERLAY_WIDTH)`（侧栏自己的宽读同一串），侧栏底色 / 字的衰减不动；收起、宽窗口并排不裁。
   门槛 pytest 1836 / verify 4660 / e2e 124 —— GATE=PASS；be 追加 7 刀全红（e2e 逐像素比「清空章纲」）；CONTROL 2 刀（不裁、宽窗口也裁）各红 1。
+- 09-30 · `8eb0dd6`（be-notes-move 三笔，main 没动过、直接快进）：浮窗目录笔记行悬停出「···」（移到… / 删除），文件夹行「···」加「移到…」（改名 / 移到… / 删除）；「移到…」走 PickerHost 的 rows 那一把（`noteMovePickerRows`：最外层一行 + 文件夹树；挪文件夹时它自己「就是它」、子孙「在它里面」灰掉，逐行对 `canMoveNoteFolder`；现在那一层标「现在在这里」、选了不动），写走 session 同一条路；删笔记换成页面确认框（`ConfirmDeleteDialog` 两边共用，焦点默认「取消」、Tab 圈在框里）；`MenuButton` / `TreePicker` 键盘（方向键、关掉还焦点——TreePicker 这一条全应用生效，CONTROL 收下）；「···」换画出来的三个点（原来 27px 伸出 20px 按钮）。浮窗之外还有 11 处 `window.confirm`（主界面），没动。
+  门槛 pytest 1836 / verify 4682 / e2e 126 —— GATE=PASS；be 11 刀全红；CONTROL 3 刀：自己那一行的理由、「现在在这里」各红；「确认框 Tab 不圈」全绿 → 补测试（8eb0dd6）复打红 1。
+- 09-30 · CONTROL 查 fe H2 门槛里偶发红的 `proposal-groups.spec.ts:98`：main（4044690）上 `--repeat-each=20 --workers=4` 10 红 10 绿，全红在 `toBeInViewport`（点合成卡一行后那张卡没滚进来）——main 原有、负载下必现，不算 H2 的；真用时机器忙也会滚不到，写了 `order-be-reveal-scroll`（先找根因、修后 40/40、拆掉修法再红）。
