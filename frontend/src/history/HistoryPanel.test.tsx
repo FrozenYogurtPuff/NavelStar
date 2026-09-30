@@ -1709,6 +1709,55 @@ describe("本章（原「本章历史」）", () => {
   });
 
   /**
+   * 在「本章」那一档里又点开了**另一章**：底部那颗跟点开的那一章（作者正看着它的对照），不跟筛选那一章；收起它，回到筛选
+   * 那一章。按钮旁边那格章名和真正写去哪一章是同一个来源，两样都要对。
+   *
+   * 红过：`takeBackChapter` 反过来取（筛选那一章优先），点开第 7 章之后旁边照旧写「第3章 青绫纸」
+   * （`expected '第3章 青绫纸' to be '第7章 夜渡'`）。
+   */
+  it("在「本章」那一档里点开另一章：底部跟点开的那一章（旁边写的、写去的都是它），收起之后回到筛选那一章", async () => {
+    const calls = service(() => null, [manual, auto], {
+      compare: (from, to) =>
+        comparisonOf(from, to, {
+          changes: from === "m1" ? [changeOf({ kind: "chapter", id: "c7", name: "夜渡", number: 7, fields: ["text"], plus: 1, minus: 0 })] : [],
+        }),
+      entry: (from, to, kind, id) => ({
+        from,
+        to,
+        kind: kind as HistoryChangeDetail["kind"],
+        id,
+        name: "夜渡",
+        number: 7,
+        change: "changed",
+        fields: [fieldOf({ field: "text", long: true, diff: [{ text: "一", kind: "added" }], plus: 1, minus: 0 })],
+      }),
+    });
+    open({ chapter });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    /** 底部「只拿回这一章」旁边那一格写的章名。 */
+    const takeBackLabel = async () =>
+      (await detailPane().findByRole("button", { name: "只拿回这一章" })).previousElementSibling?.textContent;
+    expect(await takeBackLabel()).toBe("第3章 青绫纸");
+
+    const other = await detailPane().findByRole("button", { name: /第7章 夜渡/ });
+    fireEvent.click(other);
+    await waitFor(async () => expect(await takeBackLabel()).toBe("第7章 夜渡"));
+    fireEvent.click(other);
+    await waitFor(async () => expect(await takeBackLabel()).toBe("第3章 青绫纸"));
+
+    fireEvent.click(other);
+    await waitFor(async () => expect(await takeBackLabel()).toBe("第7章 夜渡"));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
+    await waitFor(() => expect(calls.some((call) => call.method === "PUT")).toBe(true));
+    expect(calls.filter((call) => call.method === "PUT").map((call) => new URL(call.url, "http://test").pathname)).toEqual([
+      "/api/chapters/c7/text",
+    ]);
+  });
+
+  /**
    * 从前：两张面板同一句 › 同一条存档，作品级和章级显示的是同一句（`versionTitle` 一个函数，章级不许改回显示后端那句
    * `label`）。章级那张拆了；这一条守的那件事——同一份存档**翻译过的** `source`、不是后端存下来的「会话开始前」——现在落在
    * 「本章」那一档的行和「全部」那一档的行是同一句上。
