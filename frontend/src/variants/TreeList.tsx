@@ -175,11 +175,12 @@ export type TreeListProps = {
   /** 中键点一行（`auxclick`）。只有侧栏给。 */
   onAuxChoose?: (id: string, event: ReactMouseEvent) => void;
   /**
-   * 组头 / 抬头 / 文件夹那一行右边挂的东西（浮窗侧栏：「笔记」那一组组头上那颗「＋ 新建」，文件夹行悬停出来的「＋」「···」）。给了、且对
-   * 这一行交回东西时，那一行外面包一层（`group/row`，悬停才出来的按钮认它）把它摆在右边（那一行本身是一整颗按钮，里面不能再套按钮）；
-   * 不给、或交回 `null`，那一行和原来一个字节不变（模态选择器都不给）。
+   * 一行右边挂的东西（浮窗侧栏：「笔记」那一组组头上那颗「＋ 新建」，文件夹行悬停出来的「＋」「···」，笔记行悬停出来的「···」）。给了、且
+   * 对这一行交回东西时，把它摆在那一行右边（那一行本身是一整颗按钮，里面不能再套按钮）：组头 / 抬头 / 文件夹那一行外面包一层；能选的那一行
+   * 本来就包着一层（折叠记号 + 按钮），摆进那一层。两种都挂 `group/row`，悬停才出来的按钮认它。不给、或交回 `null`，那一行和原来一个
+   * 字节不变（模态选择器都不给）。
    */
-  headerAction?: (row: PickerRow) => ReactNode;
+  rowAction?: (row: PickerRow) => ReactNode;
   /**
    * 这一行整个换成别的（浮窗侧栏：文件夹正在改名，那一行换成一格输入框——组头 / 文件夹那一行本身是一整颗按钮，按钮里放不了输入框）。
    * `paddingLeft` 是这一行照常画时左边缩进多少（按层级、按紧凑与否算好的），换上来的那一行照它缩，和上下行对得齐。交回 `null` 就照常画。
@@ -217,7 +218,7 @@ export function TreeList({
   blockedReason,
   onChoose,
   onAuxChoose,
-  headerAction,
+  rowAction,
   replaceRow,
   dragMark,
   scrollRef,
@@ -495,7 +496,7 @@ export function TreeList({
                 </span>
               </button>
             );
-            const action = headerAction?.(row) ?? null;
+            const action = rowAction?.(row) ?? null;
             return (
               <Fragment key={row.id}>
                 {divider(row)}
@@ -514,11 +515,15 @@ export function TreeList({
           }
           const reason = blockedReason(row);
           const blocked = reason !== null;
+          const action = rowAction?.(row) ?? null;
           return (
             <Fragment key={row.id}>
               {divider(row)}
               {gap(index)}
-              <div className="flex items-center">
+              <div
+                data-row-with-action={action === null ? undefined : row.id}
+                className={action === null ? "flex items-center" : "group/row flex min-w-0 items-center gap-0.5"}
+              >
                 {row.expandable ? (
                   <button
                     type="button"
@@ -603,6 +608,7 @@ export function TreeList({
                     {row.hint}
                   </span>
                 </button>
+                {action}
               </div>
             </Fragment>
           );

@@ -8,6 +8,9 @@ import {
   noteFolderContents,
   noteFolderSubtree,
   noteFolderTitle,
+  noteMovePickerRows,
+  noteMoveTarget,
+  NOTE_MOVE_TOP_ID,
   orderNoteFolders,
 } from "./noteFolders";
 import type { NoteFolder } from "./types";
@@ -120,5 +123,68 @@ describe("删之前那一句：数目对、0 的那一样不说、空文件夹�
   it("名字是空的叫「未命名文件夹」", () => {
     expect(noteFolderTitle({ title: "  " })).toBe("未命名文件夹");
     expect(noteFolderTitle({ title: "人物" })).toBe("人物");
+  });
+});
+
+describe("「移到…」选择框的几行：最外层在最上面、一棵文件夹树、现在那一层标出来、挪文件夹时它自己和它下面的灰掉", () => {
+  // 人物 › 配角 › 龙套；灵感；名字排：人物 < 灵感（码位）。
+  const tree = [
+    folder("fd", "龙套", "fb"),
+    folder("fc", "灵感"),
+    folder("fb", "配角", "fa"),
+    folder("fa", "人物"),
+  ];
+  const shape = (rows: ReturnType<typeof noteMovePickerRows>) =>
+    rows.map((row) => [row.id, row.label, row.depth, row.expandable, row.hint, row.unavailable ?? null]);
+
+  it("挪笔记：谁都能选；它在的那一层标「现在在这里」；先上层后下层、同一层按名字，最外层那一行在最上面、缩进 0，文件夹从 1 起", () => {
+    expect(shape(noteMovePickerRows(tree, { kind: "note", id: "n1" }, "fb"))).toEqual([
+      [NOTE_MOVE_TOP_ID, "笔记（最外层）", 0, false, "", null],
+      ["fa", "人物", 1, true, "", null],
+      ["fb", "配角", 2, true, "现在在这里", null],
+      ["fd", "龙套", 3, false, "", null],
+      ["fc", "灵感", 1, false, "", null],
+    ]);
+    expect(noteMovePickerRows(tree, { kind: "note", id: "n1" }, null)[0].hint).toBe("现在在这里");
+    expect(noteMovePickerRows(tree, { kind: "note", id: "n1" }, null).every((row) => row.selectable)).toBe(true);
+  });
+
+  it("挪文件夹「配角」：它自己「就是它」、它下面的「龙套」「在它里面」；它的上一层「人物」标「现在在这里」、能选；和 canMoveNoteFolder 一行一行对得上", () => {
+    const rows = noteMovePickerRows(tree, { kind: "folder", id: "fb" }, "fa");
+    expect(shape(rows)).toEqual([
+      [NOTE_MOVE_TOP_ID, "笔记（最外层）", 0, false, "", null],
+      ["fa", "人物", 1, true, "现在在这里", null],
+      ["fb", "配角", 2, true, "", "就是它"],
+      ["fd", "龙套", 3, false, "", "在它里面"],
+      ["fc", "灵感", 1, false, "", null],
+    ]);
+    for (const row of rows) {
+      expect(row.unavailable === undefined, row.id).toBe(canMoveNoteFolder(tree, "fb", noteMoveTarget(row.id)));
+    }
+  });
+
+  it("最外层那一行 → null，别的 → 文件夹 id", () => {
+    expect(noteMoveTarget(NOTE_MOVE_TOP_ID)).toBeNull();
+    expect(noteMoveTarget("fa")).toBe("fa");
+  });
+
+  it("坏数据一个不丢：上一层不在的、绕成圈的挂到最外层（同目录）；空名字叫「未命名文件夹」", () => {
+    const broken = [
+      folder("fa", "人物"),
+      folder("fx", "孤儿", "gone"),
+      folder("fy", "圈一", "fz"),
+      folder("fz", "圈二", "fy"),
+      folder("fw", "  "),
+    ];
+    const rows = noteMovePickerRows(broken, { kind: "note", id: "n1" }, null);
+    expect(rows.map((row) => row.id).sort()).toEqual([NOTE_MOVE_TOP_ID, "fa", "fw", "fx", "fy", "fz"].sort());
+    expect(rows.filter((row) => row.id !== NOTE_MOVE_TOP_ID).map((row) => [row.id, row.depth])).toEqual(
+      expect.arrayContaining([
+        ["fx", 1],
+        ["fy", 1],
+        ["fz", 1],
+      ]),
+    );
+    expect(rows.find((row) => row.id === "fw")!.label).toBe("未命名文件夹");
   });
 });

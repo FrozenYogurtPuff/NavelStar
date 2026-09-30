@@ -1,0 +1,97 @@
+import { useEffect, useId, useRef } from "react";
+import { createPortal } from "react-dom";
+import { LAYER } from "../layers";
+import { focusables, trapTarget } from "../settings/focusTrap";
+
+/**
+ * 浮窗里删东西之前那一问：删笔记文件夹（CONTROL 定：连里面一起删，删之前弹确认、说清数目）、删笔记（卡上「删除」、目录笔记行的「···」
+ * → 删除，两处都是这一个框）。长相照仓库里那几个确认框（`NameDialog` / `PackagePanel`）：盖住整页的遮罩、420 宽的白卡、右下角
+ * 「取消 / 删除」。**不用 `window.confirm`**：那个框截不到图、也不能自己摆字号。
+ *
+ * 一打开焦点在「取消」上（这一下要毁东西，手滑的回车不该就是删）；Esc、点遮罩 = 取消；Tab 圈在框里；关掉之后焦点还给打开之前在的地方
+ * （多半是正文）。
+ */
+export function ConfirmDeleteDialog({
+  title,
+  message,
+  onCancel,
+  onConfirm,
+}: {
+  /** 读屏名（「删除文件夹」「删除笔记」）。 */
+  title: string;
+  message: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const cancelRef = useRef<HTMLButtonElement>(null);
+  const messageId = useId();
+
+  useEffect(() => {
+    const opener = document.activeElement;
+    cancelRef.current?.focus({ preventScroll: true });
+    return () => {
+      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onCancel();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const dialog = dialogRef.current;
+      if (dialog === null) return;
+      const target = trapTarget(focusables(dialog), document.activeElement, event.shiftKey);
+      if (target === null) return;
+      event.preventDefault();
+      target.focus();
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [onCancel]);
+
+  return createPortal(
+    <div
+      data-confirm-delete=""
+      className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
+      onClick={onCancel}
+    >
+      <div
+        ref={dialogRef}
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={title}
+        aria-describedby={messageId}
+        tabIndex={-1}
+        className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl outline-none"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <p id={messageId} className="text-[14px] leading-6 text-[#3f3934]">
+          {message}
+        </p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button
+            ref={cancelRef}
+            type="button"
+            onClick={onCancel}
+            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+          >
+            取消
+          </button>
+          <button
+            type="button"
+            onClick={onConfirm}
+            className="rounded-lg bg-[#9b4f45] px-4 py-2 text-[13px] text-white transition hover:bg-[#86433a]"
+          >
+            删除
+          </button>
+        </div>
+      </div>
+    </div>,
+    document.body,
+  );
+}

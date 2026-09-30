@@ -1,23 +1,21 @@
 import {
   useEffect,
-  useId,
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
   type RefObject,
 } from "react";
-import { createPortal } from "react-dom";
 import { FLOAT_DRAG_THRESHOLD } from "../floatLayout";
-import { LAYER } from "../layers";
-import { focusables, trapTarget } from "../settings/focusTrap";
 import { Caret, Glyph } from "../ui";
 
 /**
  * 浮窗侧栏「笔记」那一组整理用的几样零件（作者 09-29：「笔记支持文件夹，「+ 新建」点击后下面有下拉选项新建笔记和新建文件夹，可以多层次
- * 嵌套，可以拖动文件进行组织」）：行上那颗按钮点开的小下拉、文件夹改名那一格、删文件夹之前的确认框、拖动。怎么拼在 `FloatSidebar.tsx`。
+ * 嵌套，可以拖动文件进行组织」）：行上那颗按钮点开的小下拉、文件夹改名那一格、拖动。怎么拼在 `FloatSidebar.tsx`。删之前的确认框
+ * 笔记卡上也用，在 `ConfirmDeleteDialog.tsx`。
  *
  * **不抢正文的光标**（浮窗外壳那一条，`FloatWindows.tsx` 文件头）：按钮、行上按下去不挪焦点（外壳的 `keepFocus` 挡着），拖的时候
  * `<body>` 上写 `user-select: none`，划过正文不刷蓝。只有改名那一格要拿焦点打字——改完（回车 / Esc / 点别处）把焦点还给改名之前
@@ -36,10 +34,15 @@ export type MenuChoice = {
 };
 
 /**
- * 一颗按钮 + 点开的小下拉（「＋ 新建」：新建笔记 / 新建文件夹；文件夹行的「···」：改名 / 删除）。下拉挂在按钮底下、右边对齐；目录那一格
- * 底下放不下就翻到按钮上面。点外面、按 Esc、点了一项都收起；按钮灰掉（live 开始画 diff）也收起。
+ * 一颗按钮 + 点开的小下拉（「＋ 新建」：新建笔记 / 新建文件夹；文件夹行的「···」：改名 / 移到… / 删除；笔记行的「···」：移到… / 删除）。
+ * 下拉挂在按钮底下、右边对齐；目录那一格底下放不下就翻到按钮上面。点外面、按 Esc、点了一项都收起；按钮灰掉（live 开始画 diff）也收起。
  *
- * `reveal`：悬停在这一行上才出来（文件夹行，`TreeList` 的 `group/row`）；下拉开着时一直在，键盘停在上面时也在。
+ * `reveal`：悬停在这一行上才出来（文件夹行、笔记行，`TreeList` 的 `group/row`）；下拉开着时一直在，键盘停在上面时也在。
+ *
+ * **键盘走得完**（单子「移到…」：触控板不好拖、键盘挪不了）：Tab 到按钮，回车 / 空格 / ↓ 打开、焦点落在第一项（↑ 落在最后一项）；
+ * 下拉里 ↑ ↓ 换一项（到头绕回来）、Home / End，回车选；Esc 收起、焦点回按钮；Tab 走开就收起。**指针点开的不挪焦点**——作者多半正在
+ * 正文里写，光标留在原处（上面那一条）。选了一项时焦点要是在下拉里，先还给按钮再做那件事：接着弹出来的框（选择框、确认框）关掉之后
+ * 焦点回到这颗按钮上，不是掉到 `<body>`。
  */
 export function MenuButton({
   label,
@@ -65,11 +68,29 @@ export function MenuButton({
   const [open, setOpen] = useState(false);
   const [upward, setUpward] = useState(false);
   const rootRef = useRef<HTMLSpanElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
+  /** 键盘打开的：下拉画出来之后焦点落在哪一项（指针打开的是 `null`，不挪焦点）。 */
+  const focusOnOpen = useRef<"first" | "last" | null>(null);
+
+  const items = () => [...(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role='menuitem']") ?? [])];
+  const focusInMenu = () => menuRef.current?.contains(document.activeElement) === true;
+  const openWith = (focus: "first" | "last" | null) => {
+    focusOnOpen.current = focus;
+    setOpen(true);
+  };
 
   useEffect(() => {
     if (disabled) setOpen(false);
   }, [disabled]);
+
+  useLayoutEffect(() => {
+    const focus = focusOnOpen.current;
+    focusOnOpen.current = null;
+    if (!open || focus === null) return;
+    const all = items();
+    (focus === "first" ? all[0] : all.at(-1))?.focus({ preventScroll: true });
+  }, [open]);
 
   useEffect(() => {
     if (!open) return;
@@ -78,7 +99,9 @@ export function MenuButton({
       setOpen(false);
     };
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
+      if (event.key !== "Escape") return;
+      if (focusInMenu()) buttonRef.current?.focus({ preventScroll: true });
+      setOpen(false);
     };
     document.addEventListener("pointerdown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
@@ -101,6 +124,30 @@ export function MenuButton({
     if (menu.bottom > bounds.bottom && trigger.top - menu.height - 4 >= bounds.top) setUpward(true);
   }, [open, boundary]);
 
+  const onMenuKeyDown = (event: ReactKeyboardEvent) => {
+    if (event.key === "Tab") {
+      // Tab 照常走到下一个能停的地方，下拉收起。
+      setOpen(false);
+      return;
+    }
+    const all = items();
+    if (all.length === 0) return;
+    const at = all.indexOf(document.activeElement as HTMLButtonElement);
+    const next =
+      event.key === "ArrowDown"
+        ? all[(at + 1) % all.length]
+        : event.key === "ArrowUp"
+          ? all[(at - 1 + all.length) % all.length]
+          : event.key === "Home"
+            ? all[0]
+            : event.key === "End"
+              ? all.at(-1)
+              : undefined;
+    if (next === undefined) return;
+    event.preventDefault();
+    next.focus({ preventScroll: true });
+  };
+
   return (
     <span
       ref={rootRef}
@@ -110,6 +157,7 @@ export function MenuButton({
       }`}
     >
       <button
+        ref={buttonRef}
         type="button"
         aria-label={label}
         title={title}
@@ -117,7 +165,25 @@ export function MenuButton({
         aria-expanded={open}
         disabled={disabled}
         data-row-action=""
-        onClick={() => setOpen((was) => !was)}
+        onClick={(event) => {
+          if (open) {
+            setOpen(false);
+            return;
+          }
+          // 键盘按的（回车 / 空格）`detail` 是 0：焦点进下拉；指针点的不挪。
+          openWith(event.detail === 0 ? "first" : null);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+          event.preventDefault();
+          if (!open) {
+            openWith(event.key === "ArrowDown" ? "first" : "last");
+            return;
+          }
+          // 已经开着（指针点开的）：直接挪焦点进去。
+          const all = items();
+          (event.key === "ArrowDown" ? all[0] : all.at(-1))?.focus({ preventScroll: true });
+        }}
         className={className}
       >
         {children}
@@ -127,6 +193,7 @@ export function MenuButton({
           ref={menuRef}
           role="menu"
           aria-label={label}
+          onKeyDown={onMenuKeyDown}
           className={`absolute right-0 z-20 min-w-[116px] rounded-lg border border-[#e3d9cc] bg-white py-1 shadow-[0_8px_22px_rgba(73,58,43,0.16)] ${
             upward ? "bottom-full mb-1" : "top-full mt-1"
           }`}
@@ -136,7 +203,9 @@ export function MenuButton({
               key={choice.key}
               type="button"
               role="menuitem"
+              tabIndex={-1}
               onClick={() => {
+                if (focusInMenu()) buttonRef.current?.focus({ preventScroll: true });
                 setOpen(false);
                 choice.onSelect();
               }}
@@ -260,97 +329,6 @@ export function FolderRenameRow({
         className="min-w-0 flex-1 bg-transparent text-[13px] leading-5 text-[#3f3934] outline-none"
       />
     </div>
-  );
-}
-
-/* ———————————————————————————— 删之前的确认框 ———————————————————————————— */
-
-/**
- * 删文件夹之前那一问（CONTROL 定：删文件夹连里面一起删，删之前弹确认、说清数目）。长相照仓库里那几个确认框（`NameDialog` /
- * `PackagePanel`）：盖住整页的遮罩、420 宽的白卡、右下角「取消 / 删除」。**不用 `window.confirm`**：那个框截不到图、也不能自己摆字号。
- *
- * 一打开焦点在「取消」上（这一下要毁东西，手滑的回车不该就是删）；Esc、点遮罩 = 取消；Tab 圈在框里；关掉之后焦点还给打开之前在的地方
- * （多半是正文）。
- */
-export function ConfirmDeleteDialog({
-  message,
-  onCancel,
-  onConfirm,
-}: {
-  message: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const cancelRef = useRef<HTMLButtonElement>(null);
-  const messageId = useId();
-
-  useEffect(() => {
-    const opener = document.activeElement;
-    cancelRef.current?.focus({ preventScroll: true });
-    return () => {
-      if (opener instanceof HTMLElement && opener !== document.body && opener.isConnected) opener.focus({ preventScroll: true });
-    };
-  }, []);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onCancel();
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const dialog = dialogRef.current;
-      if (dialog === null) return;
-      const target = trapTarget(focusables(dialog), document.activeElement, event.shiftKey);
-      if (target === null) return;
-      event.preventDefault();
-      target.focus();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onCancel]);
-
-  return createPortal(
-    <div
-      data-note-folder-confirm=""
-      className={`fixed inset-0 ${LAYER.confirm} grid place-items-center bg-[#172c2a]/35 p-6 backdrop-blur-[2px]`}
-      onClick={onCancel}
-    >
-      <div
-        ref={dialogRef}
-        role="alertdialog"
-        aria-modal="true"
-        aria-label="删除文件夹"
-        aria-describedby={messageId}
-        tabIndex={-1}
-        className="w-[420px] max-w-full rounded-2xl border border-[#d8cfc4] bg-[#fffdf9] p-6 shadow-2xl outline-none"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <p id={messageId} className="text-[14px] leading-6 text-[#3f3934]">
-          {message}
-        </p>
-        <div className="mt-5 flex justify-end gap-2">
-          <button
-            ref={cancelRef}
-            type="button"
-            onClick={onCancel}
-            className="rounded-lg border border-[#d8cfc4] bg-white px-4 py-2 text-[13px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
-          >
-            取消
-          </button>
-          <button
-            type="button"
-            onClick={onConfirm}
-            className="rounded-lg bg-[#9b4f45] px-4 py-2 text-[13px] text-white transition hover:bg-[#86433a]"
-          >
-            删除
-          </button>
-        </div>
-      </div>
-    </div>,
-    document.body,
   );
 }
 

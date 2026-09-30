@@ -9,7 +9,8 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
  *
  * 目录「笔记」组头上点「＋ 新建」→「新建笔记」（笔记文件夹那一单起是一个下拉）→ 当前标签页开着它、光标在正文里 → 打两行字 → 目录那一行、
  * 标签名是第一行 → 再建一张、回头改第一张，它挪回最上面 → 等存进去（重读 `/api/work`）→ **刷新** → 窗口在列表里、点开还是那张、字对、
- * 目录顺序照旧 → 删掉（先确认）→ 标签页变占位、目录少一行、后端也没了。另开一张笔记，「上下文」里那一行打「浮窗」小签。
+ * 目录顺序照旧 → 删掉（先在页面上的框里确认——不是浏览器自带的 confirm）→ 标签页变占位、目录少一行、后端也没了。另开一张笔记，
+ * 「上下文」里那一行打「浮窗」小签。
  *
  * **只听不拦**：一个请求都不改，存没存住靠重读 `/api/work`。截图放 `.tmp/notes-n2/`：侧栏「笔记」一组、写笔记的样子、上下文里带「浮窗」
  * 小签的那一行。
@@ -145,13 +146,20 @@ test("笔记：新建 → 打两行 → 目录和标签名是第一行 → 改�
   if ((await sidebar(w).count()) === 0) await w.getByRole("button", { name: "目录" }).click();
   await expect.poll(() => noteRows(w)).toEqual([firstId, secondId]);
 
-  // —— 删：先确认；标签页变占位（不关）、目录少一行、后端也没了。——
-  page.once("dialog", (dialog) => {
-    expect(dialog.message()).toBe("删除笔记「青绫纸的来路」？");
-    void dialog.accept();
+  // —— 删：先在页面上的框里确认（浏览器自带的那个框一次都不许弹）；标签页变占位（不关）、目录少一行、后端也没了。——
+  const nativeDialogs: string[] = [];
+  page.on("dialog", (dialog) => {
+    nativeDialogs.push(dialog.message());
+    void dialog.dismiss();
   });
   await w.getByRole("button", { name: "删除这张笔记" }).click();
+  const confirm = page.getByRole("alertdialog", { name: "删除笔记" });
+  await expect(confirm).toContainText("删除笔记「青绫纸的来路」？");
+  await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
+  await confirm.getByRole("button", { name: "删除" }).click();
+  await expect(confirm).toHaveCount(0);
   await expect(w.locator("[data-card-gone]")).toContainText("这张卡已经不在了（原来是「青绫纸的来路」）");
+  expect(nativeDialogs).toEqual([]);
   await expect(w.getByRole("tab")).toHaveCount(1);
   await expect.poll(() => noteRows(w)).toEqual([secondId]);
   await expect.poll(async () => (await savedNotes(page)).map((note) => `note:${note.id}`)).toEqual([secondId]);

@@ -1,4 +1,4 @@
-import { useEffect, type ReactNode } from "react";
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
 import { LAYER } from "../layers";
 import type { InsertTarget, PickerRow } from "../pickers";
 import { TreeList, useTreeListState } from "./TreeList";
@@ -96,6 +96,55 @@ export function TreePicker(props: TreePickerProps) {
   const choose = (id: string) =>
     props.onToggle ? props.onToggle(id) : props.onPick(id);
 
+  /**
+   * 打开之前焦点在哪（在渲染时读：搜索框的 `autoFocus` 在 effect 之前就把焦点拿走了）。关掉时焦点要是掉到了 `<body>`（在框里的那一格随框
+   * 一起没了），还给它——浮窗里点「移到…」之前光标在正文里，选完还在那儿；键盘从「···」一路走进来的，回到那颗「···」上。选完之后调用方
+   * 自己把焦点放到了别处（`onPick` 里），不抢。
+   */
+  const opener = useRef<Element | null>(document.activeElement);
+  useEffect(
+    () => () => {
+      const back = opener.current;
+      const now = document.activeElement;
+      if (now !== null && now !== document.body) return;
+      if (back instanceof HTMLElement && back !== document.body && back.isConnected) back.focus({ preventScroll: true });
+    },
+    [],
+  );
+
+  const listRef = useRef<HTMLDivElement>(null);
+  /**
+   * ↑ ↓ 在行之间走（单子「移到…」：键盘要走得完整条）：搜索框里 ↓ 到第一行，第一行上 ↑ 回搜索框。走的是画出来的、点得动的那几行（组头
+   * 也算——回车折 / 展）；灰掉的（不能选）跳过。回车 / 空格就是那颗按钮自己的点。**只滚列表那一格**：`focus()` 自己滚会顺着祖先一路滚
+   * （框是 `overflow-hidden` 的，推走了推不回来——见 `TreeList` 里 `scrollIntoView` 那一段），所以 `preventScroll`，列表自己算。
+   */
+  const onArrow = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    if (event.nativeEvent.isComposing) return;
+    const list = listRef.current;
+    if (list === null) return;
+    const rows = [...list.querySelectorAll<HTMLButtonElement>("button[data-row-id]:not(:disabled)")];
+    const at = document.activeElement;
+    const after = (row: Element) =>
+      at === null || !event.currentTarget.contains(at) ? true : (at.compareDocumentPosition(row) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    const next = event.key === "ArrowDown" ? rows.find(after) : rows.filter((row) => !after(row) && row !== at).at(-1);
+    if (next === undefined) {
+      if (event.key !== "ArrowUp" || !list.contains(at)) return;
+      // 第一行上再 ↑：回搜索框。
+      const search = event.currentTarget.querySelector<HTMLInputElement>("input");
+      if (search === null) return;
+      event.preventDefault();
+      search.focus({ preventScroll: true });
+      return;
+    }
+    event.preventDefault();
+    next.focus({ preventScroll: true });
+    const row = next.getBoundingClientRect();
+    const box = list.getBoundingClientRect();
+    if (row.top < box.top) list.scrollTop -= box.top - row.top;
+    else if (row.bottom > box.bottom) list.scrollTop += row.bottom - box.bottom;
+  };
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
@@ -118,6 +167,7 @@ export function TreePicker(props: TreePickerProps) {
         aria-label={title}
         className="mx-auto flex max-h-[70vh] w-[520px] flex-col overflow-hidden rounded-2xl border border-white/40 bg-[#fffdf9] shadow-2xl"
         onClick={(event) => event.stopPropagation()}
+        onKeyDown={onArrow}
       >
         <div className="flex shrink-0 items-center justify-between border-b border-[#e1d8ce] px-5 py-3">
           <div className="text-[14px] font-medium text-[#4c443c]">{title}</div>
@@ -175,6 +225,7 @@ export function TreePicker(props: TreePickerProps) {
           isSelected={isSelected}
           blockedReason={blockedReason}
           onChoose={(id) => choose(id)}
+          scrollRef={listRef}
           insert={insert}
         />
 

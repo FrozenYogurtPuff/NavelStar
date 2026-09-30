@@ -14,7 +14,7 @@ import { VariantA } from "./VariantA";
  * - 新建（组头「＋ 新建」下拉里的「新建笔记」）：目录「笔记」那一组最上面多一行、**在当前标签页打开**、**光标在正文里**；打第一行，目录那一行、
  *   标签名跟着变（标题是**首行**）；
  * - 改正文走和别的条目同一条写入队列（`POST /notes`、合并成一次 `PATCH /notes/{id}`）；改过的那一张挪到最前；
- * - 删：先确认，目录少一行、标签页变占位（不关）；
+ * - 删：先在页面上的框里确认（同删文件夹那一个，不是 `window.confirm`），目录少一行、标签页变占位（不关）；
  * - 笔记没有 ↗、没有「去完整页面改」那一句；别的类照旧有；
  * - 按标题搜得到，「连正文一起搜」不搜笔记。
  *
@@ -190,19 +190,31 @@ describe("改正文：同一条写入队列；改过的挪到最前", () => {
   });
 });
 
-describe("删笔记：先确认；目录少一行，标签页变占位（不关）", () => {
-  it("点「删除这张笔记」→ 确认 → `DELETE /notes/{id}`；标签页还在，说「这张卡已经不在了（原来是「…」）」；目录少那一行", async () => {
+describe("删笔记：先在页面上的框里确认（不是浏览器自带的 confirm）；目录少一行，标签页变占位（不关）", () => {
+  it("点「删除这张笔记」→ 页面上的框（话是模板那一句、焦点在「取消」）→ Esc 一个请求都不发 → 再点、确认 → `DELETE /notes/{id}`；标签页还在，说「这张卡已经不在了（原来是「…」）」；目录少那一行；`window.confirm` 一次都没调", async () => {
     mount();
     const frame = newWindow();
     openFromIndex(frame, { kind: "note", id: "nt1" });
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
-    fireEvent.click(within(frame).getByRole("button", { name: "删除这张笔记" }));
-    expect(confirm).toHaveBeenCalledWith("删除笔记「巡夜用鼓还是用铃？」？");
-    expect(shownCard(frame)).toBe("note:nt1");
-
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    const body = noteBody(frame)!;
+    body.focus();
     vi.mocked(globalThis.fetch).mockClear();
-    confirm.mockReturnValue(true);
+
     fireEvent.click(within(frame).getByRole("button", { name: "删除这张笔记" }));
+    const dialog = screen.getByRole("alertdialog", { name: "删除笔记" });
+    expect(dialog.querySelector("p")!.textContent).toBe("删除笔记「巡夜用鼓还是用铃？」？");
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "取消" }));
+    // Esc = 取消：框收起、焦点回到正文、卡还在、一个请求都不发。
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(document.activeElement).toBe(body);
+    expect(shownCard(frame)).toBe("note:nt1");
+    await flushWrites();
+    expect(writes()).toEqual([]);
+
+    fireEvent.click(within(frame).getByRole("button", { name: "删除这张笔记" }));
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "删除笔记" })).getByRole("button", { name: "删除" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(within(frame).getAllByRole("tab")).toHaveLength(1);
     const gone = frame.querySelector<HTMLElement>("[data-card-gone]");
     expect(gone?.textContent).toContain("这张卡已经不在了（原来是「巡夜用鼓还是用铃？」）");
@@ -210,6 +222,7 @@ describe("删笔记：先确认；目录少一行，标签页变占位（不关�
     expect(noteRows(frame)).toEqual(["note:nt2"]);
     await flushWrites();
     expect(writes()).toEqual([{ method: "DELETE", url: "/api/notes/nt1", body: null }]);
+    expect(confirm).not.toHaveBeenCalled();
   });
 });
 

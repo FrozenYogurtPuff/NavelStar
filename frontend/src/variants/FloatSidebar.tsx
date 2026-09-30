@@ -19,13 +19,16 @@ import {
   noteFolderContents,
   noteFolderSubtree,
   noteFolderTitle,
+  noteMovePickerRows,
+  noteMoveTarget,
+  NOTE_MOVE_TOP_ID,
 } from "../noteFolders";
 import type { PickerRow } from "../pickers";
 import { SEARCH_TRUNCATED_NOTICE, searchFailureMessage } from "../search";
 import type { Work } from "../types";
 import { Glyph } from "../ui";
+import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import {
-  ConfirmDeleteDialog,
   FolderRenameRow,
   MenuButton,
   useNoteDrag,
@@ -33,6 +36,7 @@ import {
   type DropSpot,
   type MenuChoice,
 } from "./NoteFolderControls";
+import { usePicker } from "./PickerHost";
 import { TreeList, useTreeListState } from "./TreeList";
 
 /**
@@ -50,14 +54,20 @@ import { TreeList, useTreeListState } from "./TreeList";
  * 文件进行组织」）
  *
  * - 组头那颗「＋ 新建」点开一个小下拉：**新建笔记 / 新建文件夹**，建在最外层；每个文件夹行悬停时右边出一颗「＋」，同一个下拉，建在这个
- *   文件夹里（CONTROL 定：不然建完每次都得拖进去），旁边一颗「···」：改名 / 删除。新建笔记照 N2：当前标签页打开、光标落进正文；新建
- *   文件夹：那一行直接进改名，「新建文件夹」全选着，回车定名、Esc 取消（= 保留默认名）。
+ *   文件夹里（CONTROL 定：不然建完每次都得拖进去），旁边一颗「···」：改名 / 移到… / 删除。新建笔记照 N2：当前标签页打开、光标落进
+ *   正文；新建文件夹：那一行直接进改名，「新建文件夹」全选着，回车定名、Esc 取消（= 保留默认名）。
+ * - 每张笔记那一行悬停时右边也出一颗「···」（样子、位置同文件夹行那颗）：移到… / 删除。删除交给卡片那一格（`onRemove`，同卡上「删除」
+ *   那一颗：页面上的确认框，删法照笔记模板的 `remove`）。
  * - 文件夹行默认折着（后来才出现的也折着）；当前开着的那张笔记在哪个文件夹里，就摊开到它。点文件夹行 = 折 / 展，不开标签页。
  * - **拖**（`useNoteDrag`）：笔记、文件夹都能拖；拖到一个文件夹行上 = 放进去（那一行亮一圈），悬停 `HOVER_EXPAND_MS` 折着的文件夹自己摊开；
  *   拖到「笔记」组头、最外层那几张笔记上、笔记这一组底下的空白 = 挪回最外层（组头亮）；拖到一张文件夹里的笔记上 = 放进它所在的那个文件夹。
  *   **文件夹拖不进它自己、也拖不进它下面的文件夹**，原地不动的也不算——这些地方不亮、松手什么都不做。拖完照排序落位（不手排先后）。
+ * - **「移到…」**（不用拖的挪法——触控板不好拖、键盘挪不了；照 Apple Notes 右键菜单里那一项）：弹选择框（`PickerHost` 那一把「现成的
+ *   行」，`noteMovePickerRows`）——最上面「笔记（最外层）」，底下一棵文件夹树；挪文件夹时它自己和它下面的灰掉（同一个
+ *   `canMoveNoteFolder`）；它现在在的那一层标「现在在这里」、选了等于不动（不发请求）。选中 → 和拖动**同一条写入路**（`moveNote` /
+ *   `moveFolder`，接的是 `session.moveNote` / `moveNoteFolder`），落位照排序规则；挪的是当前开着的那张，照旧摊开到它。
  * - 删文件夹先弹确认，说清里面几条笔记、几个文件夹会一起删掉（`deleteNoteFolderPrompt`）；开着那些笔记的标签页照 F1 变占位。
- * - live 正画着 diff（`locked`）：新建、改名、删、拖一律灰掉 / 不起。
+ * - live 正画着 diff（`locked`）：新建、改名、挪（拖 / 移到…）、删一律灰掉 / 不起。
  */
 
 /** 拖着一样东西停在一个折着的文件夹上这么久，它自己摊开（同 Finder / Apple Notes 的「弹簧文件夹」）。 */
@@ -105,6 +115,7 @@ export function FloatSidebar({
   overlay,
   onOpen,
   notes,
+  onRemove,
   locked = false,
 }: {
   work: Work;
@@ -115,6 +126,8 @@ export function FloatSidebar({
   onOpen: (card: CardRef, event: ReactMouseEvent) => void;
   /** 「笔记」那一组的新建 / 改名 / 挪 / 删。不给就没有这些。 */
   notes?: NoteTreeActions;
+  /** 笔记行「···」→ 删除：交给卡片那一格弹确认、删（同卡上「删除」那一颗）。不给就没有这一项。 */
+  onRemove?: (card: CardRef) => void;
   /** live 正画着 diff（`session.liveLocked`）：新建、改名、删、拖都不行（新建出来那一张也写不进字）。 */
   locked?: boolean;
 }) {
@@ -301,12 +314,103 @@ export function FloatSidebar({
     },
   ];
 
-  /** 行右边那几颗小按钮（文件夹行的「＋」「···」）共用的样子；灰掉时看得出是灰的。 */
+  /* —— 移到… —— */
+
+  const openPicker = usePicker();
+  /** 选择框开着的时候 live 锁上了、给的写入函数换了、树变了：选中那一刻认最新的。 */
+  const latest = useRef({ notes, locked, work });
+  latest.current = { notes, locked, work };
+
+  /**
+   * 键盘从「···」走进「移到…」、选完：那一行要是跟着挪走了（挪进了折着的文件夹），那颗「···」也没了，选择框还不回焦点，焦点掉到
+   * `<body>`——下一个 Tab 从页首重来。落到挪过去的那一行上；它没画出来（折着），落到它挪进的那一层那一行。焦点没掉（指针点的：选择框
+   * 还给了正文；那一行还在：还给了「···」）就不管。只认真挪成了的那一次（挪没成，树不变）。
+   */
+  const landing = useRef<{ readonly item: { readonly kind: "note" | "folder"; readonly id: string }; readonly to: string | null } | null>(
+    null,
+  );
+  useEffect(() => {
+    const land = landing.current;
+    if (land === null) return;
+    landing.current = null;
+    const now = document.activeElement;
+    if (now !== null && now !== document.body) return;
+    const moved =
+      land.item.kind === "note"
+        ? work.notes.find((one) => one.id === land.item.id)?.folderId
+        : work.noteFolders.find((one) => one.id === land.item.id)?.parentId;
+    if (moved !== land.to) return;
+    const itemRow = land.item.kind === "note" ? `note:${land.item.id}` : folderRowId("note", land.item.id);
+    const toRow = land.to === null ? groupRowId("note") : folderRowId("note", land.to);
+    for (const rowId of [itemRow, toRow]) {
+      const found = scrollRef.current?.querySelector<HTMLElement>(`button[data-row-id="${rowId}"]`);
+      if (found === null || found === undefined) continue;
+      found.focus({ preventScroll: true });
+      return;
+    }
+  });
+
+  /** 「移到…」：弹选择框；选中了走和拖动同一条写入路（`moveNote` / `moveFolder`）。选「现在在这里」那一层，那两个函数自己不发请求。 */
+  const moveTo = (item: { readonly kind: "note" | "folder"; readonly id: string }, name: string) => {
+    const at =
+      item.kind === "note"
+        ? work.notes.find((one) => one.id === item.id)?.folderId
+        : work.noteFolders.find((one) => one.id === item.id)?.parentId;
+    if (at === undefined) return;
+    openPicker({
+      kind: "rows",
+      title: `把${item.kind === "note" ? "笔记" : "文件夹"}「${name}」移到…`,
+      placeholder: "搜文件夹…",
+      rows: noteMovePickerRows(work.noteFolders, item, at),
+      selectedId: at ?? NOTE_MOVE_TOP_ID,
+      onPick: (rowId) => {
+        const { notes: actions, locked: lockedNow } = latest.current;
+        if (actions === undefined || lockedNow) return;
+        const to = noteMoveTarget(rowId);
+        if (to !== at) landing.current = { item, to };
+        if (item.kind === "note") actions.moveNote(item.id, to);
+        else actions.moveFolder(item.id, to);
+      },
+    });
+  };
+
+  /** 行右边那几颗小按钮（文件夹行的「＋」「···」、笔记行的「···」）共用的样子；灰掉时看得出是灰的。 */
   const rowButton =
     "grid h-5 w-5 place-items-center rounded text-[12px] text-[#8d8277] enabled:hover:bg-[#efe8df] enabled:hover:text-[#5c554e] disabled:text-[#d8cfc4]";
 
-  const headerAction = (row: PickerRow) => {
+  /** 文件夹行、笔记行上那颗「···」：悬停（或键盘停在上面）才出来。拖着东西经过的时候不出，由包它的那一格管（下面两处）。 */
+  const moreButton = (name: string, tip: string, choices: MenuChoice[]) => (
+    <MenuButton
+      reveal
+      label={`「${name}」的更多操作`}
+      title={locked ? LOCKED_TIP : tip}
+      disabled={locked}
+      choices={choices}
+      boundary={scrollRef}
+      className={rowButton}
+    >
+      <Glyph name="more" className="text-[10px] tracking-[-0.1em]" />
+    </MenuButton>
+  );
+
+  const rowAction = (row: PickerRow) => {
     if (notes === undefined) return null;
+    const card = rowCard(row.id);
+    if (card?.kind === "note") {
+      if (!work.notes.some((one) => one.id === card.id)) return null;
+      const name = row.label;
+      return (
+        // 同文件夹行：拖着东西经过的时候不出。
+        <span data-note-actions={card.id} className={`flex shrink-0 items-center ${drag !== null ? "invisible" : ""}`}>
+          {moreButton(name, onRemove === undefined ? "移到…" : "移到…、删除", [
+            { key: "move", label: "移到…", onSelect: () => moveTo({ kind: "note", id: card.id }, name) },
+            ...(onRemove === undefined
+              ? []
+              : [{ key: "delete", label: "删除", danger: true, onSelect: () => onRemove(card) } satisfies MenuChoice]),
+          ])}
+        </span>
+      );
+    }
     if (row.id === groupRowId("note")) {
       return (
         <MenuButton
@@ -338,20 +442,11 @@ export function FloatSidebar({
         >
           ＋
         </MenuButton>
-        <MenuButton
-          reveal
-          label={`「${name}」的更多操作`}
-          title={locked ? LOCKED_TIP : "改名、删除"}
-          disabled={locked}
-          choices={[
-            { key: "rename", label: "改名", onSelect: () => setRenaming(folder.id) },
-            { key: "delete", label: "删除", danger: true, onSelect: () => setConfirming(folder.id) },
-          ]}
-          boundary={scrollRef}
-          className={rowButton}
-        >
-          <Glyph name="more" className="text-[10px] tracking-[-0.1em]" />
-        </MenuButton>
+        {moreButton(name, "改名、移到…、删除", [
+          { key: "rename", label: "改名", onSelect: () => setRenaming(folder.id) },
+          { key: "move", label: "移到…", onSelect: () => moveTo({ kind: "folder", id: folder.id }, name) },
+          { key: "delete", label: "删除", danger: true, onSelect: () => setConfirming(folder.id) },
+        ])}
       </span>
     );
   };
@@ -490,7 +585,7 @@ export function FloatSidebar({
         multi={false}
         isSelected={(id) => current !== null && id === refKey(current)}
         blockedReason={() => null}
-        headerAction={headerAction}
+        rowAction={rowAction}
         replaceRow={replaceRow}
         dragMark={dragMark}
         scrollRef={scrollRef}
@@ -506,6 +601,7 @@ export function FloatSidebar({
       </div>
       {notes !== undefined && confirmingFolder !== undefined && (
         <ConfirmDeleteDialog
+          title="删除文件夹"
           message={deleteNoteFolderPrompt(
             noteFolderTitle(confirmingFolder),
             noteFolderContents(work.noteFolders, work.notes, confirmingFolder.id),

@@ -1,3 +1,4 @@
+import type { PickerRow } from "./pickers";
 import type { Note, NoteFolder } from "./types";
 
 /**
@@ -180,4 +181,88 @@ export function deleteNoteFolderPrompt(title: string, contents: NoteFolderConten
     contents.folders > 0 ? `${contents.folders} 个文件夹` : null,
   ].filter((part): part is string => part !== null);
   return `删除文件夹「${title}」？里面的 ${inside.join("、")}会一起删掉。删之前会自动存一份，删错了可以在「历史版本」里找回。`;
+}
+
+/* ———————————————————————————— 「移到…」 ———————————————————————————— */
+
+/** 「移到…」选择框最上面那一行（= 最外层）的 id。文件夹的 id 是 ULID，撞不上。 */
+export const NOTE_MOVE_TOP_ID = "note-move:top";
+
+export const NOTE_MOVE_TOP_LABEL = "笔记（最外层）";
+
+/** 挪的那一样现在所在的那一层，行右边这么标；选它等于不动（`session.moveNote` / `moveNoteFolder` 同一处不发请求）。 */
+export const NOTE_MOVE_HERE = "现在在这里";
+
+/** 挪文件夹时它自己、它下面的文件夹那几行为什么灰（挪不进去——同 `canMoveNoteFolder`）。 */
+export const NOTE_MOVE_ITSELF = "就是它";
+export const NOTE_MOVE_INSIDE = "在它里面";
+
+/** 选择框里选中的那一行 → 挪进哪个文件夹（`null` = 最外层）。 */
+export function noteMoveTarget(rowId: string): string | null {
+  return rowId === NOTE_MOVE_TOP_ID ? null : rowId;
+}
+
+/**
+ * 目录里笔记 / 文件夹「移到…」（触控板不好拖、键盘挪不了，照 Apple Notes 右键菜单里那一项）的选择框里那几行：最上面一行「笔记（最外层）」，
+ * 底下一棵文件夹树（先上层后下层、同一层照 `orderNoteFolders`，缩进一层一格）。行 id 就是文件夹 id（最外层是 `NOTE_MOVE_TOP_ID`）。
+ *
+ * - `at`：挪的那一样现在在哪（`null` = 最外层）。那一行标「现在在这里」，照样能选——选了等于不动。
+ * - 挪的是文件夹：**它自己、它下面每一层的文件夹灰掉**（`unavailable`，点不动、说得出为什么）——判法和拖动、`session.moveNoteFolder`
+ *   问的是同一个 `canMoveNoteFolder`。不拿掉：树的样子照旧，作者看得见它在哪。
+ * - 上一层不在、绕成圈的文件夹（数据坏了）挂到最外层，一个不丢（同目录 `cardDirectory.ts`）。
+ */
+export function noteMovePickerRows(
+  folders: readonly NoteFolder[],
+  moving: { readonly kind: "note" | "folder"; readonly id: string },
+  at: string | null,
+): PickerRow[] {
+  const ordered = orderNoteFolders(folders);
+  const parentOf = new Map(ordered.map((folder) => [folder.id, folder.parentId]));
+  const loopsBack = (folderId: string): boolean => {
+    const seen = new Set<string>();
+    let above = parentOf.get(folderId) ?? null;
+    while (above !== null && !seen.has(above)) {
+      if (above === folderId) return true;
+      seen.add(above);
+      above = parentOf.get(above) ?? null;
+    }
+    return false;
+  };
+  const children = new Map<string | null, NoteFolder[]>();
+  for (const folder of ordered) {
+    const hangs = folder.parentId !== null && parentOf.has(folder.parentId) && !loopsBack(folder.id) ? folder.parentId : null;
+    const siblings = children.get(hangs);
+    if (siblings === undefined) children.set(hangs, [folder]);
+    else siblings.push(folder);
+  }
+
+  const reason = (folderId: string): string | undefined => {
+    if (moving.kind !== "folder") return undefined;
+    if (folderId === moving.id) return NOTE_MOVE_ITSELF;
+    return canMoveNoteFolder(folders, moving.id, folderId) ? undefined : NOTE_MOVE_INSIDE;
+  };
+
+  const rows: PickerRow[] = [
+    { id: NOTE_MOVE_TOP_ID, label: NOTE_MOVE_TOP_LABEL, depth: 0, selectable: true, hint: at === null ? NOTE_MOVE_HERE : "", expandable: false },
+  ];
+  const seen = new Set<string>();
+  const walk = (parentId: string | null, depth: number) => {
+    for (const folder of children.get(parentId) ?? []) {
+      if (seen.has(folder.id)) continue;
+      seen.add(folder.id);
+      const blocked = reason(folder.id);
+      rows.push({
+        id: folder.id,
+        label: noteFolderTitle(folder),
+        depth,
+        selectable: true,
+        hint: folder.id === at ? NOTE_MOVE_HERE : "",
+        expandable: (children.get(folder.id) ?? []).length > 0,
+        ...(blocked === undefined ? {} : { unavailable: blocked }),
+      });
+      walk(folder.id, depth + 1);
+    }
+  };
+  walk(null, 1);
+  return rows;
 }

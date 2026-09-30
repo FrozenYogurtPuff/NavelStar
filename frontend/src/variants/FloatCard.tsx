@@ -33,6 +33,7 @@ import { standingAt, timeTitle, versionAt } from "../model";
 import { manuscriptLook, PlainTextManuscript, type ManuscriptBeatBand } from "../PlainTextManuscript";
 import type { Tensed, Work } from "../types";
 import { Glyph } from "../ui";
+import { ConfirmDeleteDialog } from "./ConfirmDeleteDialog";
 import { FLOAT_SIDEBAR_OVERLAY_WIDTH, FloatSidebar, type NoteTreeActions } from "./FloatSidebar";
 import { VersionRail } from "./VersionRail";
 
@@ -190,6 +191,19 @@ export function FloatPanel({
 }) {
   const depth = useFloatBackDepth(tab.id);
   const resolved = tab.card === null ? null : resolveCard(source, tab.card);
+  /**
+   * 正在问「删不删」的那张卡：卡上「删除」那一颗、目录笔记行「···」→ 删除，都落到这里、弹同一个页面上的框（`ConfirmDeleteDialog`，同删
+   * 文件夹那一个）。~~`window.confirm`~~：那个框截不到图、字号摆不了，和删文件夹那一个也不是一个样子。话照旧是模板 `remove.confirm`
+   * 给的那句，删法照旧是 `remove.write`——一条路。
+   */
+  const [removing, setRemoving] = useState<CardRef | null>(null);
+  const removable = removing === null ? null : resolveCard(source, removing);
+  const liveLocked = edit?.liveLocked ?? false;
+  const removableGone = removing !== null && (removable === null || removable.remove === null);
+  // 问着的那张没了（别处删了、还原回去没有它）、live 锁上了：收起——之后它再回来，框不会自己又冒出来。
+  useEffect(() => {
+    if (removableGone || liveLocked) setRemoving(null);
+  }, [removableGone, liveLocked]);
   return (
     <div className="flex h-full min-h-0 flex-col">
       {/* 顶上这一条（按钮）算外壳，跟着滑条走；下面的卡片区算文字，衰减一半（`floatOpacities`，变量挂在窗口那一层上）。 */}
@@ -219,9 +233,8 @@ export function FloatPanel({
             data-float-remove=""
             disabled={edit.liveLocked}
             onClick={() => {
-              const remove = resolved.remove;
-              if (remove === null || edit.liveLocked) return;
-              if (window.confirm(remove.confirm)) remove.write(edit.writers);
+              if (resolved.remove === null || edit.liveLocked) return;
+              setRemoving(resolved.ref);
             }}
             className="flex h-[22px] shrink-0 items-center rounded-md px-1.5 text-[11px] text-[#8d8277] enabled:hover:bg-[#f6e9e6] enabled:hover:text-[#a66060] disabled:text-[#d8cfc4]"
           >
@@ -251,7 +264,8 @@ export function FloatPanel({
             overlay={!wide}
             onOpen={(card, event) => onOpen(card, event)}
             notes={notes}
-            locked={edit?.liveLocked ?? false}
+            onRemove={edit === undefined ? undefined : setRemoving}
+            locked={liveLocked}
           />
         )}
         {/*
@@ -290,6 +304,17 @@ export function FloatPanel({
           )}
         </div>
       </div>
+      {edit !== undefined && !liveLocked && removable !== null && removable.remove !== null && (
+        <ConfirmDeleteDialog
+          title={`删除${removable.typeLabel}`}
+          message={removable.remove.confirm}
+          onCancel={() => setRemoving(null)}
+          onConfirm={() => {
+            setRemoving(null);
+            removable.remove?.write(edit.writers);
+          }}
+        />
+      )}
     </div>
   );
 }

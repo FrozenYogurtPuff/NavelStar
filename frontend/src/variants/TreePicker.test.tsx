@@ -332,6 +332,87 @@ describe("picker · 不能选的行", () => {
 });
 
 /**
+ * 键盘（浮窗笔记「移到…」那一单：键盘要走得完整条）：搜索框里 ↓ 进列表、行间 ↑ ↓、灰掉的跳过、第一行上 ↑ 回搜索框，回车就是那颗按钮
+ * 自己的点。关掉之后焦点还给打开之前在的地方——除非选完之后调用方自己把焦点放到了别处。
+ */
+describe("picker · 键盘与焦点", () => {
+  function openRowsPicker(onPick: (id: string) => void = () => {}) {
+    function Opener() {
+      const open = usePicker();
+      return (
+        <button
+          type="button"
+          onClick={() =>
+            open({
+              kind: "rows",
+              title: "挑一个",
+              placeholder: "搜…",
+              rows: [
+                { id: "a", label: "甲", depth: 0, selectable: true, hint: "", expandable: false, unavailable: "不行" },
+                { id: "b", label: "乙", depth: 0, selectable: true, hint: "", expandable: false },
+                { id: "c", label: "丙", depth: 0, selectable: true, hint: "", expandable: false },
+              ],
+              onPick,
+            })
+          }
+        >
+          开
+        </button>
+      );
+    }
+    render(
+      <SessionProvider work={work}>
+        <PickerHost>
+          <Opener />
+          <input aria-label="别处" />
+        </PickerHost>
+      </SessionProvider>,
+    );
+    const opener = screen.getByRole("button", { name: "开" });
+    opener.focus();
+    fireEvent.click(opener);
+    return { dialog: screen.getByRole("dialog", { name: "挑一个" }), opener };
+  }
+
+  const key = (name: string) => fireEvent.keyDown(document.activeElement!, { key: name });
+
+  it("搜索框里 ↓ 到第一行能选的（灰掉的「甲」跳过）；↓ ↑ 在行间走；第一行上 ↑ 回搜索框；回车选中、关掉，焦点回到打开它的按钮", () => {
+    const picked: string[] = [];
+    const { dialog, opener } = openRowsPicker((id) => picked.push(id));
+    const search = within(dialog).getByRole("textbox");
+    expect(document.activeElement).toBe(search);
+    key("ArrowDown");
+    expect(document.activeElement).toHaveAccessibleName("选择 乙");
+    key("ArrowDown");
+    expect(document.activeElement).toHaveAccessibleName("选择 丙");
+    key("ArrowDown");
+    expect(document.activeElement).toHaveAccessibleName("选择 丙");
+    key("ArrowUp");
+    key("ArrowUp");
+    expect(document.activeElement).toBe(search);
+    key("ArrowDown");
+    key("ArrowDown");
+    fireEvent.click(document.activeElement!, { detail: 0 });
+    expect(picked).toEqual(["c"]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("Esc 关掉：焦点回到打开它的按钮", () => {
+    const { opener } = openRowsPicker();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+  });
+
+  it("选完之后调用方把焦点放到了别处：不抢回来", () => {
+    const { dialog } = openRowsPicker(() => screen.getByRole("textbox", { name: "别处" }).focus());
+    fireEvent.click(within(dialog).getByRole("button", { name: "选择 乙" }));
+    expect(document.activeElement).toBe(screen.getByRole("textbox", { name: "别处" }));
+  });
+});
+
+/**
  * 存在区间收窄的那一波用的是同一套禁用样式，只是理由跟着行走：一行是「还没登场」，
  * 下一行是「已经退场」，整批共用一句说不了这个。
  */

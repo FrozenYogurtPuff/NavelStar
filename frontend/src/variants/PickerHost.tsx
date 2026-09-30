@@ -88,12 +88,16 @@ export type PickerRequest =
        * ~~那几把从前直接画在面板里~~：`TreePicker` 是 `absolute inset-0` 的一层，画在右栏里就只盖得住右栏——520px 的框左边被栏裁掉
        * 一截、右边伸出屏幕（09-30 真浏览器里量的：框的左边在 x=1086，右栏从 1124 起，标题只剩「加计划节点」）。挪到这里，同
        * 「＋ 添加正文」那一把一样盖在整个页面上。
+       *
+       * 浮窗目录里笔记 / 文件夹的「移到…」也是这一把（一棵文件夹树，`noteMovePickerRows`）。
        */
       kind: "rows";
       title: string;
       placeholder: string;
       rows: PickerRow[];
       unavailable?: { ids: ReadonlySet<string>; reason: string };
+      /** 亮着的那一行（「移到…」：它现在在的那一层）。不给就一行都不亮（「＋ 添加…」那几把）。 */
+      selectedId?: string | null;
       onPick: (id: string) => void;
     };
 
@@ -137,7 +141,7 @@ export function PickerHost({ children }: { children: ReactNode }) {
           placeholder={request.placeholder}
           rows={request.rows}
           unavailable={request.unavailable}
-          selectedId={null}
+          selectedId={request.selectedId ?? null}
           onPick={(id) => {
             // 先关、再交出去：交出去的那一头可能接着开下一把（设定与关系 → 取哪几刻的版本），后关的话会把那一把一起关掉。
             close();

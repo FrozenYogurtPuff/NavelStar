@@ -21,7 +21,10 @@ import { workTextOf } from "./VariantAWrite";
  * - **挪过 4px 才算拖**：不到就是点（打开 / 折展）；拖过的那一下松手不算点；Esc 取消；
  * - 文件夹拖不进它自己、也拖不进它下面的：那几行不亮、松手不发请求；拖到「笔记」组头 / 最外层那几张笔记上 = 挪回最外层；
  * - 删非空文件夹：先确认、数目对、`DELETE` 发了、子树从目录没了、开着的那张变占位；取消就什么都不发；
- * - live 锁着时新建、改名、删、拖一律灰掉 / 不起；
+ * - 「移到…」（笔记行、文件夹行的「···」里；不用拖的挪法）：选择框是一棵文件夹树、最上面「笔记（最外层）」；挪文件夹时它自己和它里面的
+ *   灰掉；现在那一层标「现在在这里」、选了一个请求都不发；选中走和拖动同一条写入路（本地当场挪、`PUT …/location`）；键盘走得完；
+ * - 笔记行「···」→ 删除：同卡上那一颗，页面上的框，不是 `window.confirm`；
+ * - live 锁着时新建、改名、删、拖、移到…一律灰掉 / 不起；
  * - 挪失败：回滚。
  *
  * 目录的行本身（挂法、先后、坏数据）在 `cardDirectory.test.ts`，同一层按名字的排法在 `noteFolders.test.ts`，真浏览器走一遍在
@@ -196,11 +199,14 @@ function expand(frame: HTMLElement, ...ids: string[]) {
 
 const folderRow = (id: string) => folderRowId("note", id);
 
-/** 点开一行上的按钮（「新建」「在「X」里新建」「「X」的更多操作」），再点下拉里那一项。文件夹行在「笔记」组里：先摊开那一组。 */
+/**
+ * 点开一行上的按钮（「新建」「在「X」里新建」「「X」的更多操作」），再点下拉里那一项。文件夹行在「笔记」组里：先摊开那一组。**用指针点**
+ * （`detail: 1`）：`detail` 是 0 的那一下是键盘按的，下拉会把焦点拿进去（`MenuButton`）——键盘那一路在底下「移到…」那几条里单走。
+ */
 function choose(frame: HTMLElement, button: string, item: string) {
   expand(frame, groupRowId("note"));
-  fireEvent.click(within(sidebarOf(frame)).getByRole("button", { name: button }));
-  fireEvent.click(within(sidebarOf(frame)).getByRole("menuitem", { name: item }));
+  fireEvent.click(within(sidebarOf(frame)).getByRole("button", { name: button }), { detail: 1 });
+  fireEvent.click(within(sidebarOf(frame)).getByRole("menuitem", { name: item }), { detail: 1 });
 }
 
 /** 指针点一下（浏览器里指针的 click `detail` ≥ 1；键盘的是 0——拖完补发的那一下只吞指针的）。 */
@@ -776,7 +782,7 @@ describe("删文件夹：先确认、说清数目；连里面一起删；开着�
     // 点在框里不算点遮罩。
     fireEvent.click(dialog);
     expect(screen.queryByRole("alertdialog")).not.toBeNull();
-    fireEvent.click(document.querySelector<HTMLElement>("[data-note-folder-confirm]")!);
+    fireEvent.click(document.querySelector<HTMLElement>("[data-confirm-delete]")!);
     expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(document.activeElement).toBe(body);
     expect(noteGroup(frame)).toContain(folderRow("fa"));
@@ -808,6 +814,312 @@ describe("删文件夹：先确认、说清数目；连里面一起删；开着�
     expect(session().writeError).toContain("删掉的文件夹：服务端是 fa，这边拿掉的是 fa、fb");
     expect(session().planWork.noteFolders.map((one) => one.id)).toEqual(["fa", "fb", "fc"]);
     expect(folderOf("np3")).toBe("fb");
+  });
+});
+
+/* ———————————————————————————— 移到…（不用拖的挪法） ———————————————————————————— */
+
+/** 弹出来的「移到…」选择框（盖在整页上，`PickerHost` 那一把）。 */
+const movePicker = () => screen.getByRole("dialog", { name: /移到…$/ });
+
+/** 选择框里画出来的那几行：[名字, 缩进几层（按 `paddingLeft`）, 灰没灰, 标没标「现在在这里」]。 */
+function pickerRows(dialog: HTMLElement): [string, boolean, boolean][] {
+  return [...dialog.querySelectorAll<HTMLButtonElement>("button[data-row-id]")].map((one) => [
+    one.querySelector("span")!.textContent!,
+    one.disabled,
+    one.textContent!.includes("现在在这里"),
+  ]);
+}
+
+const pick = (dialog: HTMLElement, name: string) => within(dialog).getByRole("button", { name: new RegExp(`^选择 ${name}`) });
+
+describe("「移到…」：笔记行、文件夹行的「···」里；弹选择框，选中了走和拖动同一条写入路", () => {
+  it("笔记行悬停出来的「···」：两项「移到…」「删除」；文件夹行的「···」：改名、移到…、删除（「移到…」在中间）", () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    const more = within(sidebarOf(frame)).getByRole("button", { name: "「巡夜用鼓还是用铃？」的更多操作" });
+    // 同文件夹行那一颗：在那一行里、摆在右边，悬停才出来（`group/row`）。
+    expect(more.closest("[data-row-with-action]")).toHaveAttribute("data-row-with-action", "note:nt1");
+    expect(more.closest("[data-row-with-action]")!.className).toContain("group/row");
+    fireEvent.click(more, { detail: 1 });
+    expect(within(within(sidebarOf(frame)).getByRole("menu")).getAllByRole("menuitem").map((one) => one.textContent)).toEqual([
+      "移到…",
+      "删除",
+    ]);
+    fireEvent.keyDown(document, { key: "Escape" });
+    fireEvent.click(within(sidebarOf(frame)).getByRole("button", { name: "「人物」的更多操作" }), { detail: 1 });
+    expect(within(within(sidebarOf(frame)).getByRole("menu")).getAllByRole("menuitem").map((one) => one.textContent)).toEqual([
+      "改名",
+      "移到…",
+      "删除",
+    ]);
+  });
+
+  it("笔记「移到…」→「人物」：选择框是一棵文件夹树、最上面「笔记（最外层）」标「现在在这里」；选中 → `PUT /notes/nt1/location` 带 fa；目录里挪进去、照修改时间落位；修改时间不动", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    const touched = session().planWork.notes.find((one) => one.id === "nt1")!.updatedAt;
+    choose(frame, "「巡夜用鼓还是用铃？」的更多操作", "移到…");
+    const dialog = movePicker();
+    expect(dialog).toHaveAccessibleName("把笔记「巡夜用鼓还是用铃？」移到…");
+    expect(pickerRows(dialog)).toEqual([
+      ["笔记（最外层）", false, true],
+      ["人物", false, false],
+      ["配角", false, false],
+      ["灵感", false, false],
+    ]);
+    // 一棵树：「配角」缩在「人物」底下一层。
+    const indent = (name: string) => parseFloat(pick(dialog, name).parentElement!.firstElementChild!.getAttribute("style")!.replace(/[^0-9.]/g, ""));
+    expect(indent("配角")).toBeGreaterThan(indent("人物"));
+    expect(indent("人物")).toBeGreaterThan(indent("笔记（最外层）"));
+
+    fireEvent.click(pick(dialog, "人物"));
+    expect(screen.queryByRole("dialog", { name: /移到…$/ })).toBeNull();
+    expect(folderOf("nt1")).toBe("fa");
+    expect(session().planWork.notes.find((one) => one.id === "nt1")!.updatedAt).toBe(touched);
+    expect(noteGroup(frame)).not.toContain("note:nt1");
+    fireEvent.click(mustRow(frame, folderRow("fa")));
+    // 「人物」里：文件夹在前；笔记照修改时间——np1（09-29）、nt1（09-28）、np2（09-24），没跳到最前。
+    expect(noteGroup(frame)).toEqual([
+      groupRowId("note"),
+      folderRow("fa"),
+      folderRow("fb"),
+      "note:np1",
+      "note:nt1",
+      "note:np2",
+      folderRow("fc"),
+      "note:nt2",
+    ]);
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PUT", url: "/api/notes/nt1/location", body: { folderId: "fa" } }]);
+  });
+
+  it("挪的是当前开着的那张、挪进折着的「人物 › 配角」：两层自己摊开（照拖动那一套）", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    fireEvent.click(mustRow(frame, "note:nt2"));
+    expect(shownCard(frame)).toBe("note:nt2");
+    expect(isOpen(frame, folderRow("fa"))).toBe(false);
+    choose(frame, "「新笔记」的更多操作", "移到…");
+    fireEvent.click(pick(movePicker(), "配角"));
+    expect(folderOf("nt2")).toBe("fb");
+    expect(isOpen(frame, folderRow("fa"))).toBe(true);
+    expect(isOpen(frame, folderRow("fb"))).toBe(true);
+    expect(noteGroup(frame)).toContain("note:nt2");
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PUT", url: "/api/notes/nt2/location", body: { folderId: "fb" } }]);
+  });
+
+  it("文件夹「人物」移到…：它自己和它里面的「配角」灰掉、点不动、说得出为什么；「笔记（最外层）」标「现在在这里」；选「灵感」→ `PUT /note-folders/fa/location`，挪进去", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "「人物」的更多操作", "移到…");
+    const dialog = movePicker();
+    expect(dialog).toHaveAccessibleName("把文件夹「人物」移到…");
+    expect(pickerRows(dialog)).toEqual([
+      ["笔记（最外层）", false, true],
+      ["人物", true, false],
+      ["配角", true, false],
+      ["灵感", false, false],
+    ]);
+    expect(pick(dialog, "人物")).toHaveAccessibleName("选择 人物 · 就是它");
+    expect(pick(dialog, "配角")).toHaveAccessibleName("选择 配角 · 在它里面");
+    fireEvent.click(pick(dialog, "配角"));
+    expect(movePicker()).toBe(dialog);
+    expect(parentOf("fa")).toBeNull();
+
+    fireEvent.click(pick(dialog, "灵感"));
+    expect(screen.queryByRole("dialog", { name: /移到…$/ })).toBeNull();
+    expect(parentOf("fa")).toBe("fc");
+    fireEvent.click(mustRow(frame, folderRow("fc")));
+    expect(noteGroup(frame).slice(0, 3)).toEqual([groupRowId("note"), folderRow("fc"), folderRow("fa")]);
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PUT", url: "/api/note-folders/fa/location", body: { parentId: "fc" } }]);
+  });
+
+  it("挪子文件夹「配角」：标「现在在这里」的是「人物」；灰的只有它自己；选最外层 → parentId null", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"), folderRow("fa"));
+    choose(frame, "「配角」的更多操作", "移到…");
+    const dialog = movePicker();
+    expect(pickerRows(dialog)).toEqual([
+      ["笔记（最外层）", false, false],
+      ["人物", false, true],
+      ["配角", true, false],
+      ["灵感", false, false],
+    ]);
+    fireEvent.click(pick(dialog, "笔记（最外层）"));
+    expect(parentOf("fb")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PUT", url: "/api/note-folders/fb/location", body: { parentId: null } }]);
+  });
+
+  it("选「现在在这里」那一层 = 不动：笔记选最外层、文件夹选它现在的上一层——框收起，一个请求都不发，树不变", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "「巡夜用鼓还是用铃？」的更多操作", "移到…");
+    fireEvent.click(pick(movePicker(), "笔记（最外层）"));
+    expect(screen.queryByRole("dialog", { name: /移到…$/ })).toBeNull();
+    expect(folderOf("nt1")).toBeNull();
+
+    expand(frame, folderRow("fa"));
+    choose(frame, "「配角」的更多操作", "移到…");
+    fireEvent.click(pick(movePicker(), "人物"));
+    expect(screen.queryByRole("dialog", { name: /移到…$/ })).toBeNull();
+    expect(parentOf("fb")).toBe("fa");
+
+    choose(frame, "「程录事」的更多操作", "移到…");
+    fireEvent.click(pick(movePicker(), "人物"));
+    expect(folderOf("np2")).toBe("fa");
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+
+  it("键盘走得完：焦点停在笔记行「···」上 → 回车开下拉、焦点落在第一项「移到…」→ 回车 → 选择框、焦点在搜索框 → ↓ ↓ 到「人物」→ 回车：挪进去；那一行跟着进了折着的「人物」，焦点落在「人物」那一行上（不掉到页首）", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    const more = within(sidebarOf(frame)).getByRole("button", { name: "「巡夜用鼓还是用铃？」的更多操作" });
+    more.focus();
+    // 回车在按钮上 = 一次 `detail` 为 0 的点。
+    fireEvent.click(more, { detail: 0 });
+    const menu = within(sidebarOf(frame)).getByRole("menu");
+    expect(document.activeElement).toHaveAccessibleName("移到…");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toHaveAccessibleName("删除");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toHaveAccessibleName("移到…");
+    expect(menu).toContainElement(document.activeElement as HTMLElement);
+    fireEvent.click(document.activeElement!, { detail: 0 });
+
+    const dialog = movePicker();
+    expect(document.activeElement).toBe(within(dialog).getByRole("textbox"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(pick(dialog, "笔记（最外层）"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(pick(dialog, "人物"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowUp" });
+    expect(document.activeElement).toBe(within(dialog).getByRole("textbox"));
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    fireEvent.click(document.activeElement!, { detail: 0 });
+
+    expect(screen.queryByRole("dialog", { name: /移到…$/ })).toBeNull();
+    expect(folderOf("nt1")).toBe("fa");
+    expect(more.isConnected).toBe(false);
+    expect(document.activeElement).toBe(mustRow(frame, folderRow("fa")));
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "PUT", url: "/api/notes/nt1/location", body: { folderId: "fa" } }]);
+  });
+
+  it("键盘挪到摊开着的那一层：那一行还画着，焦点回到它那颗「···」上", () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"), folderRow("fa"));
+    const more = within(sidebarOf(frame)).getByRole("button", { name: "「巡夜用鼓还是用铃？」的更多操作" });
+    more.focus();
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+    fireEvent.click(document.activeElement!, { detail: 0 });
+    const dialog = movePicker();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(pick(dialog, "人物"));
+    fireEvent.click(document.activeElement!, { detail: 0 });
+    expect(folderOf("nt1")).toBe("fa");
+    expect(noteGroup(frame)).toContain("note:nt1");
+    expect(document.activeElement).toBe(more);
+  });
+
+  it("键盘在文件夹的选择框里跳过灰掉的行：挪「人物」时 ↓ 从最外层直接到「灵感」", () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    const more = within(sidebarOf(frame)).getByRole("button", { name: "「人物」的更多操作" });
+    more.focus();
+    fireEvent.keyDown(more, { key: "ArrowDown" });
+    expect(document.activeElement).toHaveAccessibleName("改名");
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toHaveAccessibleName("移到…");
+    fireEvent.click(document.activeElement!, { detail: 0 });
+    const dialog = movePicker();
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    fireEvent.keyDown(document.activeElement!, { key: "ArrowDown" });
+    expect(document.activeElement).toBe(pick(dialog, "灵感"));
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog", { name: /移到…$/ })).toBeNull();
+    expect(document.activeElement).toBe(more);
+  });
+
+  it("指针点开的下拉不挪焦点：光标留在正文里；选完「移到…」、框关掉，焦点还在正文", () => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    fireEvent.click(mustRow(frame, "note:nt1"));
+    const body = noteBody(frame)!;
+    body.focus();
+    choose(frame, "「巡夜用鼓还是用铃？」的更多操作", "移到…");
+    // 选择框的搜索框拿了焦点（`autoFocus`）；选完还回去。
+    fireEvent.click(pick(movePicker(), "灵感"));
+    expect(folderOf("nt1")).toBe("fc");
+    expect(document.activeElement).toBe(body);
+  });
+});
+
+describe("笔记行「···」→ 删除：同卡上那一颗——页面上的框、确认才删", () => {
+  it("开着的那张：框里是模板那一句、焦点在「取消」；确认 → `DELETE /notes/nt1`、标签页变占位、目录少一行；`window.confirm` 一次都没调", async () => {
+    const server = stubNotesServer(folderBook);
+    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    fireEvent.click(mustRow(frame, "note:nt1"));
+    choose(frame, "「巡夜用鼓还是用铃？」的更多操作", "删除");
+    const dialog = screen.getByRole("alertdialog", { name: "删除笔记" });
+    expect(dialog.querySelector("p")!.textContent).toBe("删除笔记「巡夜用鼓还是用铃？」？");
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(noteGroup(frame)).not.toContain("note:nt1");
+    expect(frame.querySelector("[data-card-gone]")?.textContent).toContain("这张卡已经不在了（原来是「巡夜用鼓还是用铃？」）");
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "DELETE", url: "/api/notes/nt1", body: null }]);
+    expect(confirm).not.toHaveBeenCalled();
+  });
+
+  it("没开着的那张（在「人物」里）：Esc 取消一个请求都不发；再来一次确认 → 删的是它、开着的那张不动", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    expand(frame, groupRowId("note"));
+    fireEvent.click(mustRow(frame, "note:nt1"));
+    expand(frame, folderRow("fa"));
+    choose(frame, "「程录事」的更多操作", "删除");
+    expect(screen.getByRole("alertdialog", { name: "删除笔记" }).querySelector("p")!.textContent).toBe("删除笔记「程录事」？");
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+
+    choose(frame, "「程录事」的更多操作", "删除");
+    fireEvent.click(within(screen.getByRole("alertdialog", { name: "删除笔记" })).getByRole("button", { name: "删除" }));
+    expect(noteGroup(frame)).not.toContain("note:np2");
+    expect(shownCard(frame)).toBe("note:nt1");
+    await flushWrites();
+    expect(server.log()).toEqual([{ method: "DELETE", url: "/api/notes/np2", body: null }]);
   });
 });
 
@@ -856,8 +1168,8 @@ function lockLive() {
   expect(session().liveLocked).toBe(true);
 }
 
-describe("live 正画着 diff：新建、改名、删、拖一律灰掉", () => {
-  it("「＋ 新建」、文件夹行上的「＋」「···」都灰掉；开着的下拉收起；拖不起来、不亮、不发", async () => {
+describe("live 正画着 diff：新建、改名、删、拖、移到…一律灰掉", () => {
+  it("「＋ 新建」、文件夹行上的「＋」「···」、笔记行上的「···」都灰掉；开着的下拉收起；拖不起来、不亮、不发", async () => {
     const server = stubNotesServer(folderBook);
     mount();
     const frame = newWindow();
@@ -867,7 +1179,15 @@ describe("live 正画着 diff：新建、改名、删、拖一律灰掉", () => 
 
     lockLive();
     expect(within(sidebarOf(frame)).queryByRole("menu")).toBeNull();
-    for (const name of ["新建", "在「人物」里新建", "「人物」的更多操作", "在「灵感」里新建", "「灵感」的更多操作"]) {
+    for (const name of [
+      "新建",
+      "在「人物」里新建",
+      "「人物」的更多操作",
+      "在「灵感」里新建",
+      "「灵感」的更多操作",
+      "「巡夜用鼓还是用铃？」的更多操作",
+      "「新笔记」的更多操作",
+    ]) {
       expect(within(sidebarOf(frame)).getByRole("button", { name }), name).toBeDisabled();
     }
     fireEvent.pointerDown(mustRow(frame, "note:nt1"), { pointerId: 1, button: 0, clientX: 20, clientY: 20 });
@@ -875,6 +1195,32 @@ describe("live 正画着 diff：新建、改名、删、拖一律灰掉", () => 
     expect(lit(frame)).toEqual([]);
     fireEvent.pointerUp(mustRow(frame, folderRow("fa")), { pointerId: 1, clientX: 20, clientY: 40 });
     expect(folderOf("nt1")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+
+  it("「移到…」的选择框开着时 live 锁上了：选了也不挪、不发", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "「巡夜用鼓还是用铃？」的更多操作", "移到…");
+    const dialog = movePicker();
+    lockLive();
+    fireEvent.click(pick(dialog, "人物"));
+    expect(folderOf("nt1")).toBeNull();
+    await flushWrites();
+    expect(server.log()).toEqual([]);
+  });
+
+  it("删笔记的框开着时 live 锁上了：框收起，不删", async () => {
+    const server = stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "「巡夜用鼓还是用铃？」的更多操作", "删除");
+    expect(screen.getByRole("alertdialog", { name: "删除笔记" })).toBeInTheDocument();
+    lockLive();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(session().planWork.notes.map((one) => one.id)).toContain("nt1");
     await flushWrites();
     expect(server.log()).toEqual([]);
   });
