@@ -156,3 +156,51 @@ test("一轮三张新资料卡合成一行：折着看得到名字、依据、�
   await expect(row.locator("[data-proposed-item-id]").first()).toBeInViewport();
   await expect(page.getByRole("group", { name: "live mode 导航" })).toHaveCount(0);
 });
+
+/*
+  CONTROL 2026-09-30 查出来的偶发红（上一条第 152 行，满负载 20 次红 7–10 次），作者机器一忙时真用也撞得上：点合成卡上一行，那一叠
+  展开这一拍画出来的是三张**还在读清单的空壳**（每张卡自己去读一遍清单，读回来之前只有一行「这一条正在从变更清单里读出来…」），
+  滚是照空壳算的；清单读回来，前两张各长一截，第三张被推出侧栏的可视范围。从前那一版滚完只「下一帧再校一次」——GET 赶在那一帧
+  前回来就是绿的，赶不上就红，红不红是运气。
+
+  这一条不靠运气：点之前把后端停住（`pauseBackend`：进程组 SIGSTOP，不拦请求），那三张卡的清单**一定**晚到——等空壳滚进来、
+  「下一帧再校」那几帧都过去，再放后端回来，问读回来之后那张卡还在不在可视范围里。
+*/
+test("点合成卡上一行时那几张卡的清单还没读回来：读回来之后那张卡照样在侧栏的可视范围里", async ({ page, world }) => {
+  roundsWithThreeMaterials(world);
+  await page.goto("/");
+  const sidebar = await openConversation(page);
+  const row = sidebar.locator('[data-proposal-group="参考资料新增"]');
+  await expect(row.locator("[data-proposal-group-line]")).toHaveCount(3, { timeout: 30_000 });
+  // 这一叠外面的卡都读回来了：停住之后还在读的，只剩点那一下新长出来的三张。
+  await expect(sidebar.locator("[data-card-title]", { hasText: /^巡夜司主簿$/ })).toBeVisible();
+  await expect(sidebar.locator("[data-card-title]", { hasText: /^北衙旧档$/ })).toBeVisible();
+
+  const cards = row.locator("[data-proposed-item-id]");
+  const third = cards.nth(2);
+  world.pauseBackend();
+  try {
+    await row.locator("[data-collection-line]").nth(2).click();
+    await expect(cards).toHaveCount(3);
+    // 前提：三张都还是空壳，第三张的空壳已经滚进来了——不然下面问的就不是「读回来得晚」那一拍。
+    await expect(cards.filter({ hasText: "这一条正在从变更清单里读出来" })).toHaveCount(3);
+    await expect(third).toBeInViewport();
+    /*
+      让「滚完之后下一帧再校一次」那几帧真的过去（从前那一版赌的就是这几帧）。等的是帧，不是时长（README 第 3 条）：那一下写的
+      还是同一个 `scrollTop`，没有任何可观察的状态会为它变一次，只能数帧。
+    */
+    await page.evaluate(
+      () =>
+        new Promise<void>((resolve) => {
+          let frames = 0;
+          const tick = () => (++frames >= 5 ? resolve() : requestAnimationFrame(tick));
+          requestAnimationFrame(tick);
+        }),
+    );
+  } finally {
+    world.resumeBackend();
+  }
+  await expect(third.locator("[data-card-title]")).toHaveText("青绫纸样");
+  await expect(cards.filter({ hasText: "正在从变更清单里读出来" })).toHaveCount(0);
+  await expect(third).toBeInViewport();
+});

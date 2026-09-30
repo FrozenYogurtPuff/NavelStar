@@ -65,6 +65,18 @@ export type World = {
    * `waitForHttp` 会去问那个**还没死的旧进程**，于是它「起回来了」——一条永远绿的路。
    */
   startBackend(): Promise<void>;
+  /**
+   * 让后端**暂时不应答**：整个进程组 `SIGSTOP`，`resumeBackend()` 再 `SIGCONT`。
+   *
+   * **什么时候用它**：用例要问的是「一次读回来得晚，界面怎么收场」——作者机器一忙时那几个 GET 就是晚到的，
+   * 而晚到多少是运气。停住的这一段里请求照旧走 vite 的反代、照旧落到 uvicorn 的端口上排着，续上之后由它原样
+   * 一一回：没有一行测试代码站在请求路上（README 四件不许做的事第 1 条），只是把「晚到」从运气变成用例说了算。
+   *
+   * 停着的时候 `stopBackend()` / `dispose()` 会先续上再停（停着的进程收不到 SIGTERM）。重复停会当场抛：
+   * 两次停、一次续，后端会一直停着。
+   */
+  pauseBackend(): void;
+  resumeBackend(): void;
   dispose(): Promise<void>;
 };
 
@@ -220,7 +232,29 @@ async function startSeededWorld(sample: boolean, gated: boolean): Promise<World>
     );
   let backend = spawnBackend();
 
-  const stopBackend = () => stop(backend);
+  let paused = false;
+  const signalBackend = (signal: NodeJS.Signals) => {
+    const pid = backend.process.pid;
+    if (pid === undefined) throw new Error("后端进程没有 pid，停不住也续不上");
+    // `detached` 起的，信号发给整个进程组（同 `stop()`）。
+    process.kill(-pid, signal);
+  };
+  const pauseBackend = () => {
+    if (paused) throw new Error("后端已经停着了：两次 pauseBackend() 只配一次 resumeBackend()");
+    signalBackend("SIGSTOP");
+    paused = true;
+  };
+  const resumeBackend = () => {
+    if (!paused) return;
+    paused = false;
+    const { exitCode, signalCode } = backend.process;
+    if (exitCode === null && signalCode === null) signalBackend("SIGCONT");
+  };
+
+  const stopBackend = () => {
+    resumeBackend();
+    return stop(backend);
+  };
   const startBackend = async () => {
     const { exitCode, signalCode } = backend.process;
     if (exitCode === null && signalCode === null) {
@@ -242,8 +276,8 @@ async function startSeededWorld(sample: boolean, gated: boolean): Promise<World>
     // 用例可能已经自己停过一次了。`stop()` 开头那一句（`exitCode` / `signalCode`
     // 有一个不是 null 就直接回）让这一次成为空操作——不报错，也没有第二个进程组
     // 可留。要是用例停完又起回来了，这里杀的就是新那一个，`backend` 指的一直是当
-    // 下活着的那个。
-    await stop(backend);
+    // 下活着的那个。走 `stopBackend()` 是为了先续上：用例红在 `pauseBackend()` 之后时，后端还停着。
+    await stopBackend();
     fs.rmSync(dir, { recursive: true, force: true });
   };
   const world: World = {
@@ -267,6 +301,8 @@ async function startSeededWorld(sample: boolean, gated: boolean): Promise<World>
     } : undefined,
     stopBackend,
     startBackend,
+    pauseBackend,
+    resumeBackend,
     dispose,
   };
 

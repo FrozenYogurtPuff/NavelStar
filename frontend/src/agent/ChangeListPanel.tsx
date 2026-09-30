@@ -3475,10 +3475,16 @@ export function ChangeListPanel({
     ~~**合并显示（`merged`）在这一路上不参与。**~~ 「同一处」搬到「回复」之后（CONTROL 2026-09-23 B），哪几条是一串由画那一轮的
     那一层说，递下来的是 `sameSpot`（这一条在哪一串里）：这一张照旧只画它自己，只是画**这一步自己**的「前→后」。
   */
+  /*
+    「正在读」那几句都带 `data-layout-pending`：读回来之后这一块会变高，往它下面那张卡滚的人（`CollabRound` 的 `holdInPane`：
+    点合成卡上的一行、主界面上点一处 diff）要等它，照这一句的高度算出来的落点，读回来就被推出侧栏了（CONTROL 2026-09-30）。
+  */
   if (summaryOf !== undefined) {
     if (sets === null) {
       return (
-        <p className="text-[12px] leading-5 text-[#81766d]">这几条正在从变更清单里读出来…</p>
+        <p data-layout-pending="" className="text-[12px] leading-5 text-[#81766d]">
+          这几条正在从变更清单里读出来…
+        </p>
       );
     }
     const listed = Object.values(itemsBySet).flat();
@@ -3498,7 +3504,9 @@ export function ChangeListPanel({
   if (sameSpotOf !== undefined) {
     if (sets === null) {
       return (
-        <p className="text-[12px] leading-5 text-[#81766d]">这几条正在从变更清单里读出来…</p>
+        <p data-layout-pending="" className="text-[12px] leading-5 text-[#81766d]">
+          这几条正在从变更清单里读出来…
+        </p>
       );
     }
     const listed = Object.values(itemsBySet).flat();
@@ -3517,7 +3525,7 @@ export function ChangeListPanel({
   if (onlyItemId !== undefined) {
     if (sets === null) {
       return (
-        <p className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
+        <p data-layout-pending="" className="px-1 py-2 text-[12px] leading-5 text-[#81766d]">
           这一条正在从变更清单里读出来…
         </p>
       );

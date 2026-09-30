@@ -1,5 +1,5 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cardOrderOf, CollabRound, groupProposals, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
 import type { DirectionPick } from "./directions";
 import type { ChatFailure } from "./errors";
@@ -765,6 +765,179 @@ describe("一轮 · 过程里点提议，跳回「回复」里那张卡（作者
     fireEvent.click(processTab());
     fireEvent.click(replyTab());
     expect(writes).toHaveLength(1);
+  });
+});
+
+/*
+ * 滚到那张卡之后**盯到排版定下来再放手**（CONTROL 2026-09-30，`CollabRound.tsx` 的 `holdInPane`）。
+ *
+ * 真浏览器里抓到的那一拍：点合成卡上一行，展开这一拍画出来的是还在读清单的空壳（「这一条正在从变更清单里读出来…」），滚是照空壳
+ * 算的；清单读回来，上面那几张长高，要看的那张被推出侧栏。~~滚一下、下一帧再校一次~~ 只在读回来赶在那一帧之前时是对的。
+ *
+ * jsdom 不排版，也没有 `ResizeObserver`：这里桩一个，「排版变了」由用例说了算（`relayout`），卡在哪由 `grown` 说了算——同一拍
+ * 在真浏览器里靠运气，在这里每次都一样。
+ */
+describe("一轮 · 定位到提议卡：盯到排版定下来再放手（CONTROL 2026-09-30）", () => {
+  const PROPOSAL_2 = tool(
+    "t-prop2",
+    "propose_text_change",
+    { chapter_id: "c3", anchored_text: "灯灭了", new_text: "灯还亮着", rationale: "上一段刚点的灯" },
+    { proposedItemId: "item-7" },
+  );
+  /** 还在读清单的那一张：同 `ChangeListPanel` 那句「正在读」，带 `data-layout-pending`。 */
+  let pendingId = "item-9";
+  const CARD = (itemId: string) =>
+    itemId === pendingId ? (
+      <p data-layout-pending="">这一条正在从变更清单里读出来…</p>
+    ) : (
+      <p>清单卡 · {itemId}</p>
+    );
+
+  type FakeObserver = { callback: () => void; observed: Set<Element>; live: boolean };
+  let observers: FakeObserver[] = [];
+  let originalObserver: PropertyDescriptor | undefined;
+  /** 第一张读回来长了多少：它下面那一张跟着往下挪这么多。 */
+  let grown = 0;
+
+  beforeEach(() => {
+    observers = [];
+    grown = 0;
+    pendingId = "item-9";
+    originalObserver = Object.getOwnPropertyDescriptor(globalThis, "ResizeObserver");
+    Object.defineProperty(globalThis, "ResizeObserver", {
+      configurable: true,
+      writable: true,
+      value: class {
+        fake: FakeObserver;
+        constructor(callback: () => void) {
+          this.fake = { callback, observed: new Set(), live: true };
+          observers.push(this.fake);
+        }
+        observe(target: Element) {
+          this.fake.observed.add(target);
+        }
+        unobserve(target: Element) {
+          this.fake.observed.delete(target);
+        }
+        disconnect() {
+          this.fake.live = false;
+          this.fake.observed.clear();
+        }
+      },
+    });
+    HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+      if (this.dataset.testid === "pane") return { top: 100 } as DOMRect;
+      if (this.dataset.proposedItemId !== undefined) {
+        // 视口坐标：滚动区滚了多少，卡就往上挪多少（不然「已经对准了」永远量不出来）。
+        const index = [...document.querySelectorAll<HTMLElement>("[data-proposed-item-id]")].indexOf(this);
+        const scrolled = document.querySelector<HTMLElement>('[data-testid="pane"]')?.scrollTop ?? 0;
+        return { top: 400 + 500 * index + (index > 0 ? grown : 0) - scrolled } as DOMRect;
+      }
+      return { top: 0 } as DOMRect;
+    };
+  });
+
+  afterEach(() => {
+    if (originalObserver === undefined) Reflect.deleteProperty(globalThis, "ResizeObserver");
+    else Object.defineProperty(globalThis, "ResizeObserver", originalObserver);
+    Reflect.deleteProperty(HTMLElement.prototype, "getBoundingClientRect");
+  });
+
+  /** 滚动区的落点：第 i 张卡的顶端放在滚动区顶端（100）下方 80。 */
+  const landing = (index: number) => 400 + 500 * index + (index > 0 ? grown : 0) - 100 - 80;
+
+  function mount() {
+    render(
+      <div data-testid="pane" style={{ overflowY: "auto" }}>
+        <CollabRound
+          round={makeRound([text("先说一句。"), call(PROPOSAL), call(READ_CHAPTER), call(PROPOSAL_2), text("再说一句。")], {
+            contextText: null,
+          })}
+          ordinal={2}
+          nowTimeId="t3"
+          lookups={LOOKUPS}
+          renderProposedItem={CARD}
+        />
+      </div>,
+    );
+    const pane = screen.getByTestId("pane");
+    let scrollTop = 0;
+    const writes: number[] = [];
+    Object.defineProperty(pane, "scrollTop", {
+      configurable: true,
+      get: () => scrollTop,
+      set: (value: number) => {
+        scrollTop = value;
+        writes.push(value);
+      },
+    });
+    Object.defineProperty(pane, "scrollHeight", { configurable: true, value: 5000 });
+    Object.defineProperty(pane, "clientHeight", { configurable: true, value: 367 });
+    return { pane, writes };
+  }
+
+  /** 点「过程」里那一步，跳回那张卡。 */
+  function reveal(toolId: string) {
+    fireEvent.click(processTab());
+    fireEvent.click(within(document.querySelector(`[data-step="${toolId}"]`) as HTMLElement).getByRole("button"));
+  }
+
+  /** 排完版、画出来之前，浏览器回调盯着滚动区的那几个 `ResizeObserver`。 */
+  function relayout(pane: HTMLElement) {
+    for (const fake of observers) if (fake.live && fake.observed.has(pane)) fake.callback();
+  }
+  const holding = (pane: HTMLElement) => observers.some((fake) => fake.live && fake.observed.has(pane));
+
+  it("上面那张还在读：读回来长高了就跟着再对准；读完那一次对准之后放手，之后排版再变不再拽回来", () => {
+    const { pane, writes } = mount();
+    reveal("t-prop2");
+    expect(writes).toEqual([landing(1)]);
+    // 前提：桩真的接上了、真在盯——不然下面的「不再写」是白绿。
+    expect(holding(pane)).toBe(true);
+
+    // 开始盯那一下的回调（原来「下一帧再校一次」的位置）：排版没变，不重写。
+    relayout(pane);
+    expect(writes).toEqual([landing(1)]);
+    expect(holding(pane)).toBe(true);
+
+    // 读回来一截（还没读完）：跟着挪。
+    grown = 300;
+    relayout(pane);
+    expect(writes).toEqual([720, 1020]);
+
+    // 读完了（「正在读」那一句换成了卡）、又长一截：对准最后一次，然后放手。
+    document.querySelector("[data-layout-pending]")?.removeAttribute("data-layout-pending");
+    grown = 571;
+    relayout(pane);
+    expect(writes).toEqual([720, 1020, 1291]);
+    expect(holding(pane)).toBe(false);
+  });
+
+  it.each([
+    ["滚轮", (pane: HTMLElement) => fireEvent.wheel(pane)],
+    ["触摸", (pane: HTMLElement) => fireEvent.touchStart(pane)],
+    ["按下指针", (pane: HTMLElement) => fireEvent.pointerDown(pane)],
+    ["按键", (pane: HTMLElement) => fireEvent.keyDown(pane, { key: "PageDown" })],
+  ])("盯着的时候作者自己动了（%s）：立刻放手，读回来之后不把他拽回那张卡", (_, handsOn) => {
+    const { pane, writes } = mount();
+    reveal("t-prop2");
+    expect(writes).toEqual([720]);
+    expect(holding(pane)).toBe(true);
+    handsOn(pane);
+    expect(holding(pane)).toBe(false);
+    grown = 571;
+    relayout(pane);
+    expect(writes).toEqual([720]);
+  });
+
+  it("还在读的那一张在它下面：不等——下面的长高挪不动这一张，开始盯那一下就放手", () => {
+    pendingId = "item-7";
+    const { pane, writes } = mount();
+    reveal("t-prop");
+    expect(writes).toEqual([landing(0)]);
+    expect(holding(pane)).toBe(true);
+    relayout(pane);
+    expect(holding(pane)).toBe(false);
   });
 });
 

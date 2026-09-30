@@ -13,7 +13,7 @@ import {
 } from "./directions";
 import type { ChangeItemView } from "../api/writes";
 import type { ChatFailure } from "./errors";
-import { useFoldAnchor } from "./foldAnchor";
+import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
 import { stepDescription } from "./stepDescription";
@@ -1544,9 +1544,10 @@ function Directions({
  *
  * - **按 id 认，不按标题、不按第几张**：标题会重名，第几张随一轮里提了几次而变。同一条在 `root` 里出现两次（同一个 id 的段）取
  *   文档序第一张。按属性值比，不拼选择器：id 里带引号之类的字符，拼出来的选择器当场抛错。
- * - 滚动走 `scrollIntoPane`（同「参考了」那一处），下一帧排版定了再校一次：切页签这一拍卡上面的东西还没量完，落点会窜。
+ * - 滚动走 `scrollIntoPane`（同「参考了」那一处），**然后盯到排版定下来**（`holdInPane`）。~~下一帧排版定了再校一次~~：
+ *   卡上面的东西、卡自己不一定下一帧就定——理由写在 `holdInPane` 上。
  *
- * 返回：找不到 → `null`（什么都不动）；找到 → 撤掉「下一帧再校」的函数，挂到 effect 的清理上。
+ * 返回：找不到 → `null`（什么都不动）；找到 → 放手的函数（撤掉还在盯的那一条），挂到 effect 的清理上。
  */
 export function revealProposedItem(root: ParentNode, itemId: string): (() => void) | null {
   const card = [...root.querySelectorAll<HTMLElement>("[data-proposed-item-id]")].find(
@@ -1564,11 +1565,83 @@ export function revealProposedItem(root: ParentNode, itemId: string): (() => voi
     row?.dispatchEvent(new CustomEvent(PROPOSAL_GROUP_REVEAL, { detail: itemId }));
     return null;
   }
-  scrollIntoPane(card);
+  const release = holdInPane(card);
   flashRing(card);
-  if (typeof requestAnimationFrame !== "function") return () => {};
-  const frame = requestAnimationFrame(() => scrollIntoPane(card));
-  return () => cancelAnimationFrame(frame);
+  return release;
+}
+
+/**
+ * 「还在读、读回来会变高」的那一块带这个记号（`ChangeListPanel` 里那几句「……正在从变更清单里读出来…」）。`holdInPane` 认它：
+ * 要对准的那张卡上面（连它自己）还有这样一块，排版就还没定。
+ */
+const LAYOUT_PENDING = "data-layout-pending";
+
+/** 每个滚动区此刻在盯哪一张。再定位一张就换人：两条一起盯，谁后跑谁赢，屏幕会来回跳。 */
+const holds = new WeakMap<HTMLElement, () => void>();
+
+/** 作者自己动手的那几样（同 `CollabPane` 的「追落点」、导航条认的那几样）：盯着的时候他一动，就放手。 */
+const HANDS_ON = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+
+/**
+ * 滚过去，**并且盯到排版定下来为止**。
+ *
+ * ~~滚一下、下一帧再校一次~~——那是在赌「下一帧卡已经排好了」，机器一忙就赌输（CONTROL 2026-09-30，e2e
+ * `proposal-groups.spec.ts`「一轮三张新资料卡合成一行」满负载下 20 次红 7–10 次，作者真用时一样撞得上）。探针量到的那一拍：
+ * 点合成卡上的一行，那一叠展开，这一拍画出来的是三张**空壳**——每张卡是一个自己去读清单的 `ChangeListPanel`（`VariantAWrite`
+ * 的 `ChangeListTab`），读回来之前只有一行「这一条正在从变更清单里读出来…」。滚是照空壳算的（第三张的空壳放在可视顶端下方
+ * 80px）；那几个 GET 回来，前两张各长一截、第三张自己也长，整片高了 571px，第三张被推到可视顶端下方 450px，而滚动区只有
+ * 367px 高。本机不忙时 GET 常常赶在「下一帧」之前回来，所以看着是好的；赶不上的那几次，之后没有任何人再滚它。
+ *
+ * 所以：盯着滚动区、它里面那一片、卡自己的尺寸（`ResizeObserver`，排完版、画出来之前回调），每变一次就重新对准；卡上面（连它
+ * 自己）不再有「还在读」的那一块（`LAYOUT_PENDING`）时，对准最后一次就放手。`ResizeObserver` 开始盯那一下自己就会回调一次，
+ * 那一次顶的就是原来「下一帧再校一次」的位置。
+ *
+ * - **作者自己动手就立刻放手**：盯着的时候他往别处滚，不能被拽回来。
+ * - 卡被卸掉（那一叠又收起来了）也放手。
+ * - 不用定时器估「多久算稳」（D19）：等的是一件看得见的事——那几张卡读回来了。
+ *
+ * jsdom 没有 `ResizeObserver`、也不排版：照旧「下一帧再校一次」。
+ */
+function holdInPane(element: HTMLElement): () => void {
+  const pane = scrollPaneOf(element);
+  if (pane === null) return () => {};
+  holds.get(pane)?.();
+  scrollIntoPane(element, pane);
+  if (typeof ResizeObserver === "undefined") {
+    if (typeof requestAnimationFrame !== "function") return () => {};
+    const frame = requestAnimationFrame(() => scrollIntoPane(element, pane));
+    return () => cancelAnimationFrame(frame);
+  }
+  let held = true;
+  const release = () => {
+    if (!held) return;
+    held = false;
+    observer.disconnect();
+    for (const type of HANDS_ON) pane.removeEventListener(type, release);
+    if (holds.get(pane) === release) holds.delete(pane);
+  };
+  const observer = new ResizeObserver(() => {
+    if (!element.isConnected) {
+      release();
+      return;
+    }
+    scrollIntoPane(element, pane, true);
+    if (!pendingAbove(pane, element)) release();
+  });
+  observer.observe(pane);
+  for (const child of pane.children) observer.observe(child);
+  observer.observe(element);
+  for (const type of HANDS_ON) pane.addEventListener(type, release, { passive: true });
+  holds.set(pane, release);
+  return release;
+}
+
+/** 卡上面（连它自己）还有没有「还在读」的那一块。下面的不算：它们长高不挪这张卡。 */
+function pendingAbove(pane: HTMLElement, element: HTMLElement): boolean {
+  return [...pane.querySelectorAll(`[${LAYOUT_PENDING}]`)].some(
+    (pending) =>
+      element.contains(pending) || (pending.compareDocumentPosition(element) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0,
+  );
 }
 
 /**
@@ -1592,15 +1665,13 @@ function flashRing(element: HTMLElement) {
  * 滚的是离它最近的那个纵向滚动的祖先（侧栏那一个滚动容器，`UnifiedSidebar`），不用 `scrollIntoView`——它会把每一层
  * 可滚的祖先都滚一遍。直接写 `scrollTop`，不用平滑滚动：平滑滚动靠逐帧推进，窗口不在前台时那几帧不来，实测停在
  * 原地（原型上量到的）。
+ *
+ * `onlyIfOff`：已经在那儿（差不到 1px，滚到底够不着的也算）就不写——`holdInPane` 每量一次都来一遍，没挪的时候别一直写。
  */
-function scrollIntoPane(element: HTMLElement) {
-  let pane = element.parentElement;
-  while (pane !== null) {
-    const overflowY = getComputedStyle(pane).overflowY;
-    if (overflowY === "auto" || overflowY === "scroll") break;
-    pane = pane.parentElement;
-  }
+function scrollIntoPane(element: HTMLElement, pane = scrollPaneOf(element), onlyIfOff = false) {
   if (pane === null) return;
   const top = element.getBoundingClientRect().top - pane.getBoundingClientRect().top + pane.scrollTop;
-  pane.scrollTop = Math.max(0, top - 80);
+  const target = Math.max(0, top - 80);
+  if (onlyIfOff && Math.abs(Math.min(target, pane.scrollHeight - pane.clientHeight) - pane.scrollTop) < 1) return;
+  pane.scrollTop = target;
 }
