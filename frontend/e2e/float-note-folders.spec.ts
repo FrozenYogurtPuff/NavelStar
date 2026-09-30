@@ -208,7 +208,8 @@ test("笔记文件夹：新建「甲」→ 在里面「＋」新建「乙」→ 
   await page.getByRole("button", { name: "作品菜单" }).click();
   await page.getByRole("button", { name: "历史版本…" }).click();
   const history = page.getByRole("dialog", { name: "历史版本" });
-  // 自动存的那几份收在「自动存下的（N 份）」底下（删之前那一份是后端自己打的，归这一类）。
-  await history.getByRole("button", { name: /^自动存下的/ }).click();
-  await expect(history.getByText("删除文件夹「甲」前")).toBeVisible();
+  // ~~自动存的那几份收在「自动存下的（N 份）」底下~~：2026-09-30 起列表不按来源分组、不折叠（历史版本面板重做 H2a），删之前那一份
+  // 照时间排在「当前」下面，行上的名字就是后端那句标签。认行上名字那一格（`data-row-title`）：H2b 起每一行下面还有一行摘要、
+  // 「当前」那一行写「和「X」一样」，在整张面板里按字找会撞上别的格子（`restore.spec.ts` 这样撞过）。
+  await expect(history.getByRole("listbox").locator("[data-row-title]", { hasText: "删除文件夹「甲」前" })).toBeVisible();
 });
