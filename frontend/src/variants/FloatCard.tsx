@@ -33,7 +33,7 @@ import { standingAt, timeTitle, versionAt } from "../model";
 import { manuscriptLook, PlainTextManuscript, type ManuscriptBeatBand } from "../PlainTextManuscript";
 import type { Tensed, Work } from "../types";
 import { Glyph } from "../ui";
-import { FloatSidebar, type NoteTreeActions } from "./FloatSidebar";
+import { FLOAT_SIDEBAR_OVERLAY_WIDTH, FloatSidebar, type NoteTreeActions } from "./FloatSidebar";
 import { VersionRail } from "./VersionRail";
 
 /**
@@ -257,11 +257,20 @@ export function FloatPanel({
         {/*
           按开着的是哪张卡换一个滚动格：换卡从头看起。不换的话，在清单里滚到下面点开一张卡，卡会停在清单那个滚动位置（标题、头几格
           被滚到上面去了）。
+
+          **窄窗口里侧栏盖在这一格上时，被盖住的那一块整块不画**（作者 09-30：「当浮窗半透明时，展开侧栏应该保证：浮窗整体仍是半透明，
+          正文未被侧栏盖住部分仍然半透明，正文被侧栏盖住部分透明度将为0，最上层侧栏也是半透明」）：按侧栏的宽（`FLOAT_SIDEBAR_OVERLAY_WIDTH`，
+          侧栏自己读的就是这一串）从左边裁掉，那一片后面只剩窗口自己的半透明底，侧栏的字不再和卡片的字叠在一起。侧栏的底照旧半透明，
+          不拿「侧栏底改成不透明」来挡。裁的是这一格自己的框，里面滚动不影响；侧栏收起、宽窗口里侧栏贴左挤着（不叠）都不裁。100% 不透明时
+          侧栏的底本来就盖得住，看起来和从前一样。
         */}
         <div
           key={tab.card === null ? "blank" : refKey(tab.card)}
           data-float-card-scroll=""
-          style={{ opacity: "var(--float-text, 1)" }}
+          style={{
+            opacity: "var(--float-text, 1)",
+            clipPath: sidebarOpen && !wide ? `inset(0 0 0 ${FLOAT_SIDEBAR_OVERLAY_WIDTH})` : undefined,
+          }}
           className="min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain"
         >
           {tab.card === null ? (

@@ -5,7 +5,7 @@ import { cardsBook } from "../cardTemplates.testkit";
 import { reloadFloatLayoutStore } from "../floatLayout";
 import { SessionProvider, useSession, type Session } from "../session";
 import type { Work } from "../types";
-import { FULLTEXT_DEBOUNCE_MS } from "./FloatSidebar";
+import { FLOAT_SIDEBAR_OVERLAY_WIDTH, FULLTEXT_DEBOUNCE_MS } from "./FloatSidebar";
 import { FloatWindows } from "./FloatWindows";
 import { VariantA } from "./VariantA";
 
@@ -438,6 +438,39 @@ describe("侧栏：宽窗口挤内容，窄窗口是抽屉", () => {
     expect(sidebar(frame)).not.toBeNull();
     expect(sidebar(frame)!.dataset.floatSidebar).toBe("push");
     expect(shownCard(frame)).toBe("chapter:c3");
+  });
+
+  /*
+    作者 09-30：「当浮窗半透明时，展开侧栏应该保证：浮窗整体仍是半透明，正文未被侧栏盖住部分仍然半透明，正文被侧栏盖住部分透明度将为0，最上层
+    侧栏也是半透明」。窄窗口里侧栏盖在卡片上时，卡片那一格按侧栏的宽从左边裁掉（侧栏自己读的是同一串 `FLOAT_SIDEBAR_OVERLAY_WIDTH`）。
+    这里问「什么时候裁」；「裁掉的那一块真的没画、侧栏外的照旧半透明」要看像素，在 `e2e/float-sidebar-overlay.spec.ts`。
+  */
+  it("窄窗口：侧栏盖在卡片上时卡片那一格按侧栏的宽裁掉左边；侧栏收起不裁；空白标签页上开着也裁", () => {
+    mount();
+    const frame = newWindow();
+    const card = () => frame.querySelector<HTMLElement>("[data-float-card-scroll]")!;
+    const covered = `inset(0 0 0 ${FLOAT_SIDEBAR_OVERLAY_WIDTH})`;
+    // 新建的窗口：空白标签页、目录开着、盖在上面。
+    expect(sidebar(frame)!.dataset.floatSidebar).toBe("overlay");
+    expect(card().style.clipPath).toBe(covered);
+    openHere(frame, { kind: "chapterOutline", id: "c3" });
+    // 窄窗口开了卡，抽屉收起：整块都画。
+    expect(sidebar(frame)).toBeNull();
+    expect(card().style.clipPath).toBe("");
+    fireEvent.click(within(frame).getByRole("button", { name: "目录" }));
+    expect(sidebar(frame)!.dataset.floatSidebar).toBe("overlay");
+    expect(card().style.clipPath).toBe(covered);
+    fireEvent.click(within(frame).getByRole("button", { name: "目录" }));
+    expect(card().style.clipPath).toBe("");
+  });
+
+  it("宽窗口：侧栏贴左挤着、和卡片并排不叠，不裁", () => {
+    setViewport(2800, 1500);
+    mount();
+    const frame = newWindow();
+    openHere(frame, { kind: "chapterOutline", id: "c3" });
+    expect(sidebar(frame)!.dataset.floatSidebar).toBe("push");
+    expect(frame.querySelector<HTMLElement>("[data-float-card-scroll]")!.style.clipPath).toBe("");
   });
 
   it("侧栏是窗口的：换标签页，搜索词还在", () => {

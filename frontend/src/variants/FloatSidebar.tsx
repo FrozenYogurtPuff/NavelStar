@@ -84,6 +84,15 @@ export type NoteTreeActions = {
 /** 侧栏多宽（设计 §3：约 200px）。 */
 export const FLOAT_SIDEBAR_WIDTH_PX = 200;
 
+/**
+ * 窄窗口里侧栏盖在卡片上（抽屉）时多宽：设计宽度，但右边至少给卡片留 20px（看得出底下还有东西、点得到）。CSS 长度，`100%` 是侧栏挂着的
+ * 那一格（侧栏和卡片那一格共同的那个 `relative` 框）的宽。~~`width: 200` + `max-w-[calc(100%-20px)]`~~：同一个宽，拆成一串是为了下面那件事。
+ *
+ * **卡片那一格按同一串裁掉左边被盖住的那一块**（`FloatCard` 的 `FloatPanel`，作者 09-30：浮窗半透明时侧栏底下的正文不许透上来）。
+ * 那一格占满这个框（侧栏是 `absolute`，不占位），所以它自己的 `100%` 和这里的 `100%` 是同一个宽。宽度怎么算只在这里改。
+ */
+export const FLOAT_SIDEBAR_OVERLAY_WIDTH = `min(${FLOAT_SIDEBAR_WIDTH_PX}px, calc(100% - 20px))`;
+
 /** 「连正文一起搜」敲完字停多久才发（同语义搜索那一条）。 */
 export const FULLTEXT_DEBOUNCE_MS = 250;
 
@@ -453,7 +462,7 @@ export function FloatSidebar({
         自己不挂 opacity，不然里面的字要乘上它（`floatOpacities`）。
       */
       style={{
-        width: FLOAT_SIDEBAR_WIDTH_PX,
+        width: overlay ? FLOAT_SIDEBAR_OVERLAY_WIDTH : FLOAT_SIDEBAR_WIDTH_PX,
         backgroundColor: "color-mix(in srgb, #faf7f3 calc(var(--float-shell, 1) * 100%), transparent)",
         borderRightColor: "color-mix(in srgb, #e8e0d6 calc(var(--float-shell, 1) * 100%), transparent)",
         boxShadow: overlay
@@ -461,7 +470,7 @@ export function FloatSidebar({
           : undefined,
       }}
       className={`flex min-h-0 shrink-0 flex-col border-r ${
-        overlay ? "absolute bottom-0 left-0 top-0 z-10 max-w-[calc(100%-20px)]" : ""
+        overlay ? "absolute bottom-0 left-0 top-0 z-10" : ""
       }`}
     >
       <div
