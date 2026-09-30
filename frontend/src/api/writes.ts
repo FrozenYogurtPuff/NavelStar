@@ -1274,33 +1274,25 @@ export async function deleteHistoryVersion(versionId: string): Promise<Fetched<H
 }
 
 // ---------------------------------------------------------------------------
-// 本章历史
+// 一份存档里的某一章（「只拿回这一章」）
 // ---------------------------------------------------------------------------
 
 /**
- * 同样那几份存档，只看其中一章。**两条都是只读的**，和上面四条同一个理由留在这个
- * 文件里：同源的路由分居两处更糟。
+ * 同样那几份存档，只看其中一章：那一份里这一章是什么样，带正文。只读，和上面几条同一个理由留在这个文件里：同源的路由
+ * 分居两处更糟。「历史版本」面板底部「只拿回这一章」先问它（`HistoryPanel.tsx` 的 `TakeBack`）。
  *
- * 后端早就在了（`backend/app.py` 的 `/chapters/{id}/history` 两条），前端一个调用点
- * 都没有——所以这两个函数落地之前，那两条路由在这一侧等于不存在。
+ * ~~`listChapterHistory`（`GET /chapters/{id}/history`：每一份里这一章的清单，不带正文）~~ 2026-09-30 删了：它唯一的调用点
+ * 是「本章历史」那具抽屉，抽屉拆了（H2b），「本章」筛选改看摘要里的 `chapterIds`——哪几份改过这一章，摘要已经说了。后端那条
+ * 路由还在。
  *
- * ## 「章不存在」不回 404
+ * ## 这一条怎么回（`backend/history.py` 的 `get_chapter_history`）
  *
- * `GET /chapters/cZZ/history`（`cZZ` 根本不是一章）回的是 **HTTP 200**，一条不少的
- * 清单，每条 `presence: "absent"`、`title: null`、`length: null`。实测：
+ *  - 那一份在、快照读得出来 → **200**：这一章在就 `presence: "present"` + 标题、字数、正文；不在（包括 id 根本不是一章）就
+ *    `presence: "absent"`，`title` / `length` / `text` 都是 `null`。
+ *  - 那一份不在索引里（被保留策略清掉了）、快照文件不在了、快照读不出来 → **一律 404**（`{"error":"not_found"}`）。
  *
- * ```
- * $ curl -s -w '%{http_code}' http://127.0.0.1:8000/chapters/cZZ/history
- * [{"versionId":"2026091001302291f40843eecc1945",…,"presence":"absent",
- *   "title":null,"length":null,"readable":true}, …]  200
- * ```
- *
- * 所以**空清单和「每一条都不在场」是两件事**：前者是「一次存档都没有过」，后者是
- * 「存档有五份，这一章在五份里都还没出生」。上层不许把它们并成同一片空白，这条
- * 落在 `history/chapterVersions.ts` 的 `chapterHistoryView` 里。
- *
- * 只有 `version_id` 对不上才 404（`{"error":"not_found"}`），也就是那一份被保留策略
- * 清掉了——和作品级还原是同一个故事。
+ * 所以这一条回的 `readable` 总是 `true`——读不出来走的是 404。这一格是和清单那条共用的形状（清单那条遇到读不出来的那一份
+ * 给的是 `readable: false` + `presence: "absent"`），`chapterTakeBackView` 照旧判它，不当它会出现。
  */
 
 export type ChapterHistoryEntry = components["schemas"]["ChapterHistoryEntry"];
@@ -1331,25 +1323,7 @@ function isChapterHistoryDetail(value: unknown): value is ChapterHistoryDetail {
   return isChapterHistoryEntry(value) && isNullableString(value, "text");
 }
 
-/** 这一章在每一份存档里是什么样，不带正文。 */
-export async function listChapterHistory(
-  chapterId: string,
-): Promise<Fetched<ChapterHistoryEntry[]>> {
-  const answered = await request(`/chapters/${id(chapterId)}/history`, "GET");
-  return checked(
-    answered,
-    (value): value is ChapterHistoryEntry[] =>
-      Array.isArray(value) && value.every(isChapterHistoryEntry),
-    "本章历史",
-  );
-}
-
-/**
- * 其中一份，带正文。
- *
- * 列表那条**故意不带** `text`：一部书的存档有几十份，把每一份的整章正文都拖回来只
- * 为了画一行「多少字」，代价和用处差着一个数量级。要看差异才取这一条。
- */
+/** 其中一份里的这一章，带正文。「只拿回这一章」写回去的就是这里的 `text`，原样。 */
 export async function fetchChapterHistoryVersion(
   chapterId: string,
   versionId: string,
