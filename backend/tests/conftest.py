@@ -89,6 +89,20 @@ def isolate_user_environment(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.fixture(autouse=True)
+def history_calendar_in_utc(monkeypatch: pytest.MonkeyPatch) -> None:
+    """「当天第一次改动前」、清理规则的每天 / 每周一份按本地日历切（`history.LOCAL_ZONE`，默认是这台机器的时区）。
+
+    整套测试钉成 UTC：同一条测试在哪台机器上跑都是同一个答案（造的时刻离 UTC 午夜只差几个钟头的那几条，换到东八区或西十一区
+    就会切到另一天）。要试本地日历的那几条自己再换（`test_history_local_day.py`）。
+    """
+    from datetime import UTC
+
+    from backend import history
+
+    monkeypatch.setattr(history, "LOCAL_ZONE", UTC)
+
+
+@pytest.fixture(autouse=True)
 def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]:
     """Audit every JSON 200 response against the app's published OpenAPI model."""
     from starlette.testclient import TestClient

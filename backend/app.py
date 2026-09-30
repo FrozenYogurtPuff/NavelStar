@@ -828,10 +828,9 @@ async def package_generation_guard(request: Request) -> None:
 
 
 async def history_write_guard(request: Request) -> None:
-    """Take the once-per-UTC-day session point before the first content write.
+    """Take the once-per-local-day session point before the first content write.
 
-    UTC is intentional: local-day semantics would require a persisted author
-    timezone and travel can produce surprising duplicate/missing local days.
+    「当天」按这台机器的本地日历（`history.LOCAL_ZONE`，CONTROL 09-30；~~按 UTC 日子~~）：和面板按日期分段是同一把尺。
     History endpoints themselves are excluded because they are metadata actions.
     """
     if request.url.path.rstrip("/") in ("/import/manuscript/preview", "/import/manuscript/extract") or request.url.path.endswith(("/restore-removed", "/restore-structure", "/revert")):

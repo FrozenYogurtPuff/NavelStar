@@ -12,7 +12,7 @@ import secrets
 import shutil
 import sqlite3
 import threading
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from pathlib import Path
 from typing import Any, Literal, get_args
 
@@ -40,6 +40,11 @@ AUTOMATIC_SOURCES = SOURCES - {"manual"}
 SERVER_LABEL_SOURCES = {"before-apply", "before-import", "before-restore", "before-revert"}
 # 「删除……前」那一份整整留多久才归 `_cleanup` 管（CONTROL 09-30 定，照 Apple Notes「最近删除」的 30 天）。
 BEFORE_DELETE_RETENTION = timedelta(days=30)
+# 「同一天」「同一周」按哪个时区的日历切（`ensure_session_snapshot` 的「当天第一次」、`_cleanup` 的每天 / 每周留一份）。
+# `None` 是这台机器的本地时区——作者看的是墙上的日历，面板按日期分段也是前端按本机时区切的；每一刻按它自己那一刻的偏移换
+# （`datetime.astimezone(None)`，夏令时前后也对）。存下的 `created_at` 照旧是 UTC 的 ISO 串，只有「是不是同一天」换成本地日期。
+# 测试把它钉成固定时区，不跟着跑测试那台机器走。
+LOCAL_ZONE: tzinfo | None = None
 _SESSION_LOCK = threading.Lock()
 _LOG = logging.getLogger(__name__)
 
@@ -135,6 +140,11 @@ def _timestamp(value: datetime | None = None) -> datetime:
     return (value or datetime.now(UTC)).astimezone(UTC)
 
 
+def _local_day(moment: datetime) -> date:
+    """这一刻在本地日历上是哪一天（`LOCAL_ZONE`）。"""
+    return moment.astimezone(LOCAL_ZONE).date()
+
+
 def _new_id() -> str:
     return datetime.now(UTC).strftime("%Y%m%d%H%M%S") + secrets.token_hex(8)
 
@@ -148,6 +158,9 @@ def _cleanup(conn: sqlite3.Connection, now: datetime) -> list[str]:
 
     **它照样参加每天 / 每周那一份的挑选**，只是多一道「30 天内留着」：别的自动存档留哪一份和从前一模一样（同一天它要是最晚的
     那一份，别的照旧被它顶掉，不会因为它另外被留着就多留一份）。
+
+    「每天 / 每周」按**本地日历**切（`LOCAL_ZONE`，CONTROL 09-30）：~~按 UTC 日子~~，东八区早上 8 点前后存的两份算两天，面板上
+    同一个日期段里却留下两份「每天一份」。几天几周的「多久以前」（`age`）是两刻之差，不看时区。
     """
     rows = conn.execute(
         "SELECT id, created_at, source FROM version WHERE source <> 'manual' ORDER BY created_at DESC"
@@ -166,10 +179,10 @@ def _cleanup(conn: sqlite3.Connection, now: datetime) -> list[str]:
         if age <= timedelta(days=7):
             keep.add(row[0])
         elif age <= timedelta(days=30):
-            key = created.date().isoformat()
+            key = _local_day(created).isoformat()
             daily.setdefault(key, row[0])
         else:
-            iso = created.isocalendar()
+            iso = _local_day(created).isocalendar()
             key = f"{iso.year}-{iso.week}"
             weekly.setdefault(key, row[0])
     keep.update(daily.values())
@@ -685,20 +698,30 @@ def restore_version(package: str | Path, version_id: str) -> dict[str, Any]:
     }
 
 
-def ensure_session_snapshot(package: str | Path, *, now: datetime | None = None) -> dict[str, str] | None:
-    """Create at most one session snapshot per UTC day.
+def _same_local_day(created_at: str, day: date) -> bool:
+    try:
+        return _local_day(datetime.fromisoformat(created_at)) == day
+    except ValueError:
+        # 索引里的时间损坏了：不算「今天打过」，宁可多打一份（同 `_cleanup` 跳过读不出的那一行）。
+        return False
 
-    UTC is intentional; the known trade-off is that travel across time zones
-    can yield duplicate or missing snapshots relative to a local calendar day.
+
+def ensure_session_snapshot(package: str | Path, *, now: datetime | None = None) -> dict[str, str] | None:
+    """「当天第一次改动前」：本地日历上的每一天最多一份（`LOCAL_ZONE`，这台机器的时区）。
+
+    ~~按 UTC 日子判~~（CONTROL 09-30 改）：作者在东八区，早上 8 点前后各写一笔就打出两份「当天第一次改动前」，面板「今天」
+    那一段里两份，和名字对不上。换成本地日子之后和面板按日期分段（前端按本机时区切）是同一把尺。已知的代价照旧在：
+    出门跨时区，按新的本地日历可能多打一份或少打一份。
     """
     stamp = _timestamp(now)
+    today = _local_day(stamp)
     # This lock is intentionally process-local. The current uvicorn entrypoint
     # runs one process; future multi-process workers may create a few duplicate
     # session points, which is acceptable noise until a unique index is added.
     with _SESSION_LOCK:
         rows = list_versions(package)
         for row in rows:
-            if row["source"] == "session" and row["createdAt"][:10] == stamp.date().isoformat():
+            if row["source"] == "session" and _same_local_day(row["createdAt"], today):
                 return None
         # This is one snapshot per day, not one snapshot per conversation session.
         return create_version(package, source="session", label="当天第一次改动前", created_at=stamp)
