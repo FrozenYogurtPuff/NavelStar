@@ -224,6 +224,37 @@ describe("删笔记：先在页面上的框里确认（不是浏览器自带的 
     expect(writes()).toEqual([{ method: "DELETE", url: "/api/notes/nt1", body: null }]);
     expect(confirm).not.toHaveBeenCalled();
   });
+
+  it("框开着时 Tab 圈在框里：「删除」上 Tab 绕回「取消」，「取消」上 Shift+Tab 绕到「删除」；焦点跑到框外（正文）再 Tab 拉回「取消」；一个请求都不发", async () => {
+    mount();
+    const frame = newWindow();
+    openFromIndex(frame, { kind: "note", id: "nt1" });
+    vi.mocked(globalThis.fetch).mockClear();
+    fireEvent.click(within(frame).getByRole("button", { name: "删除这张笔记" }));
+    const dialog = screen.getByRole("alertdialog", { name: "删除笔记" });
+    const cancel = within(dialog).getByRole("button", { name: "取消" });
+    const remove = within(dialog).getByRole("button", { name: "删除" });
+    expect(document.activeElement).toBe(cancel);
+
+    // jsdom 不走原生 Tab：只有框自己接管的那几下（走到头、在框外）看得见，正好是要守的那几下。
+    const tab = (shiftKey = false) => fireEvent.keyDown(document.activeElement ?? document, { key: "Tab", shiftKey });
+    tab(true);
+    expect(document.activeElement).toBe(remove);
+    tab();
+    expect(document.activeElement).toBe(cancel);
+    remove.focus();
+    tab();
+    expect(document.activeElement).toBe(cancel);
+
+    noteBody(frame)!.focus();
+    expect(dialog).not.toContainElement(document.activeElement as HTMLElement);
+    tab();
+    expect(document.activeElement).toBe(cancel);
+
+    expect(screen.getByRole("alertdialog", { name: "删除笔记" })).toBe(dialog);
+    await flushWrites();
+    expect(writes()).toEqual([]);
+  });
 });
 
 describe("搜：按标题搜得到（前端、零请求）；「连正文一起搜」不搜笔记", () => {

@@ -9,7 +9,8 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
  *
  * 笔记行悬停出来的「···」（移到… / 删除）→ **只用键盘**：Tab 到「···」、回车开下拉、方向键 + 回车选「移到…」、选择框里方向键 + 回车
  * 挑「人物」→ `PUT /notes/{id}/location` 带那个文件夹、存住了、修改时间没动，焦点没掉到页首 → 文件夹「人物」的「···」→ 移到…：它自己和它
- * 里面的「配角」灰掉；选「现在在这里」那一层不发请求；选「灵感」挪进去 → 笔记行「···」→ 删除：页面上的框、焦点在「取消」、Esc 不删；卡上
+ * 里面的「配角」灰掉；选「现在在这里」那一层不发请求；选「灵感」挪进去 → 笔记行「···」→ 删除：页面上的框、焦点在「取消」、Tab /
+ * Shift+Tab 圈在框里、Esc 不删；卡上
  * 「删除这张笔记」同一个框，确认 → 标签页变占位、后端没了。浏览器自带的 confirm 一次都没弹。
  *
  * jsdom 那一份（`src/variants/float-note-folders.test.tsx`）按不出真的 Tab：焦点从笔记行走到那颗悬停才出来的「···」、下拉和选择框里
@@ -210,6 +211,16 @@ test("「移到…」：键盘走完整条挪一张笔记；挪文件夹时它�
   await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
   await page.mouse.move(1300, 850);
   await page.screenshot({ path: resolve(SHOTS, "3-delete-note-confirm.png"), animations: "disabled" });
+  // Tab 圈在框里（真按键：浏览器自己走中间那一步，框只接管走到头那一下）——取消 → 删除 → 绕回取消；Shift+Tab 反过来。焦点一次都不出框。
+  for (const [key, name] of [
+    ["Tab", "删除"],
+    ["Tab", "取消"],
+    ["Shift+Tab", "删除"],
+    ["Shift+Tab", "取消"],
+  ] as const) {
+    await page.keyboard.press(key);
+    await expect(confirm.getByRole("button", { name, exact: true }), `${key} 之后`).toBeFocused();
+  }
   await page.keyboard.press("Escape");
   await expect(confirm).toHaveCount(0);
 
