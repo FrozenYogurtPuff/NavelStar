@@ -192,6 +192,15 @@ test("60% 透明、窄窗口开着侧栏：侧栏盖住的那一块卡片一点�
   expect(await hitIsIn(page, win, { x: rightEdge - 3, y: block.y + 20 }, "[data-float-sidebar]")).toBe("yes");
   expect(await hitIsIn(page, win, { x: rightEdge + 1, y: block.y + 20 }, "[data-float-card-scroll]")).toBe("yes");
 
+  // —— 同样摆法、卡片清空：侧栏里那一块逐像素相同；侧栏右边那一条不同（字在那里、照旧看得见）。——
+  await writeOutline(page, win, "");
+  expect((await shot(page, block)).equals(withText), "侧栏底下还画着卡片的字").toBe(true);
+  expect((await shot(page, beside)).equals(besideWithText), "侧栏外面那一条本来有字，清空前后却一样").toBe(false);
+
+  // —— 前提：写回长章纲，那一块底下真有字——摘掉裁切，同一块就不一样了（那一张也就是改之前的样子）。——
+  await writeOutline(page, win, LONG);
+  expect((await shot(page, block)).equals(withText)).toBe(true);
+
   // —— 卡片里往下滚：裁的是那一格自己的框，侧栏底下照旧什么都不画。——
   await cardArea(win).evaluate((node) => {
     node.scrollTop = 180;
@@ -202,14 +211,6 @@ test("60% 透明、窄窗口开着侧栏：侧栏盖住的那一块卡片一点�
     node.scrollTop = 0;
   });
 
-  // —— 同样摆法、卡片清空：侧栏里那一块逐像素相同；侧栏右边那一条不同（字在那里、照旧看得见）。——
-  await writeOutline(page, win, "");
-  expect((await shot(page, block)).equals(withText), "侧栏底下还画着卡片的字").toBe(true);
-  expect((await shot(page, beside)).equals(besideWithText), "侧栏外面那一条本来有字，清空前后却一样").toBe(false);
-
-  // —— 前提：写回长章纲，那一块底下真有字——摘掉裁切，同一块就不一样了（那一张也就是改之前的样子）。——
-  await writeOutline(page, win, LONG);
-  expect((await shot(page, block)).equals(withText)).toBe(true);
   await withoutClip(win, async () => {
     expect((await shot(page, block)).equals(withText), "摘掉裁切之后那一块没变：底下没有字，上面几句问的是空气").toBe(false);
     await win.screenshot({ path: resolve(SHOTS, "5-sidebar-overlay-before.png"), animations: "disabled" });
