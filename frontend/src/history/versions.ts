@@ -128,15 +128,15 @@ export function isManual(version: { source: HistorySource }): boolean {
  * 写成 `Record<HistorySource, string>`，理由同 `AUTOMATIC_REASON`：后端往 `source` 里加一种、`schema.ts` 跟着重新生成，
  * 这里当场类型红（`npm run verify` 的 typecheck 那一步），而不是给新来的那种悄悄画一枚兜底的签。
  *
- * 用词对齐应用里别处对作者说的：提议卡上那两颗按钮是「采纳」「撤回」，所以是「采纳前」「撤回前」；「导入前」「还原前」和
- * `AUTOMATIC_REASON`、TXT 导入那句回执（`txtImport.ts`）一字不差；删的是笔记文件夹，行上的名字已经写明是哪个文件夹，签上
- * 只说「删除前」。**行上的名字仍是 `versionTitle`**，「应用变更前」「撤回变更前」两句和签上的词不一样——那两句要不要跟着改
- * 牵涉后端标签（和 09-30 那时还在的「本章历史」），这一版不动，对照表写在 H2 报告里交 CONTROL 定。
+ * 用词对齐应用里别处对作者说的：协作栏提议卡上那两颗按钮是「应用」「撤回」，行名「应用变更前」「撤回变更前」也是这两个词，
+ * 所以是「应用前」「撤回前」（~~「采纳前」~~：CONTROL 2026-09-30 改——作者点的那颗按钮上写的是「应用」，和行名同一个词）；
+ * 「导入前」「还原前」和 `AUTOMATIC_REASON`、TXT 导入那句回执（`txtImport.ts`）一字不差；删的是笔记文件夹，行上的名字
+ * 已经写明是哪个文件夹，签上只说「删除前」。
  */
 export const SOURCE_TAG: Record<HistorySource, string> = {
   manual: "手动",
   session: "自动",
-  "before-apply": "采纳前",
+  "before-apply": "应用前",
   "before-import": "导入前",
   "before-restore": "还原前",
   "before-revert": "撤回前",
@@ -147,7 +147,7 @@ export const SOURCE_TAG: Record<HistorySource, string> = {
  * 这一行名字后面画什么签；`null` 是不画。
  *
  * **名字本身就是那个词时不画第二遍**（「导入前」「还原前」那两种自动的，还有一份碰巧起名叫「手动」的）：同一行印两遍
- * 「还原前」读起来像出了错，而签要说的那件事名字已经说了。名字里多出东西的那天（设计第 3 节「采纳前 · <提议摘要>」），
+ * 「还原前」读起来像出了错，而签要说的那件事名字已经说了。名字里多出东西的那天（设计第 3 节「<提议摘要>」那一截），
  * 两者不再相等，签自己就回来——不用谁记得来这里改。
  */
 export function sourceTag<V extends { source: HistorySource; label: string }>(
@@ -585,6 +585,22 @@ export const RESTORE_REASSURANCE =
 // ---------------------------------------------------------------------------
 
 /**
+ * 刚存下的那一份在列表里叫什么，连书名号一起：`「还原前 · 01:22」`——名字和时间都照那一行上画的写（`versionTitle` + `rowClock`），作者
+ * 拿回执里这一截去列表里对得上。整本还原、只拿回这一章两句回执共用这一处（`chapterVersions.ts`），不各写一份。
+ *
+ * 一般是今天（刚存的），行上只写时分；面板开着跨过了午夜的那一次才会不是，那时带上日期，免得指错那一天。
+ */
+export function listedAs(
+  row: { createdAt: string; source: HistorySource; label: string },
+  now: Date,
+): string {
+  const at = new Date(row.createdAt);
+  const clock =
+    !Number.isNaN(at.getTime()) && daysApart(at, now) === 0 ? rowClock(row.createdAt) : clockLabel(row.createdAt, now);
+  return `「${versionTitle(row)} · ${clock}」`;
+}
+
+/**
  * 还原之后跟作者说什么。
  *
  * 成功那句必须让作者知道**还能撤销回去、从哪儿撤**：那正是 `beforeRestoreId` 这个字段存在的意义，而作者看不见字段。
@@ -608,13 +624,7 @@ export function restoreOutcomeMessage(
     if (beforeRestore === null) {
       return `${target}。还原前的样子也存下来了，可以再撤销回去。`;
     }
-    // 一般是今天（刚存的），行上只写时分；面板开着跨过了午夜的那一次才会不是，那时带上日期，免得指错那一天。
-    const at = new Date(beforeRestore.createdAt);
-    const clock =
-      !Number.isNaN(at.getTime()) && daysApart(at, now) === 0
-        ? rowClock(beforeRestore.createdAt)
-        : clockLabel(beforeRestore.createdAt, now);
-    return `${target}，还原前的样子存在「${versionTitle(beforeRestore)} · ${clock}」。`;
+    return `${target}，还原前的样子存在${listedAs(beforeRestore, now)}。`;
   }
   if (result.failure.kind === "not_found") {
     return "这一份刚刚被自动清理掉了，没能还原。作品没有变。";

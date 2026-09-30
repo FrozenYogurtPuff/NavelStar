@@ -214,10 +214,12 @@ function service(
       return json(200, restored);
     }
     if (call.method === "POST" && path.endsWith("/history")) {
+      // 同后端（`app.py` 的 `HistoryCreate` / `post_history`）：`before-restore` 不带标签、标签是后端给的「还原前」。
+      const source = call.body?.source === "before-restore" ? "before-restore" : "manual";
       const created: HistoryVersion = {
         id: `new-${rows.length}`,
-        source: "manual",
-        label: String(call.body?.label ?? ""),
+        source,
+        label: source === "before-restore" ? "还原前" : String(call.body?.label ?? ""),
         packageTitle: "列表行上的旧作品名",
         createdAt: new Date().toISOString(),
       };
@@ -371,7 +373,7 @@ describe("列表", () => {
 
     expect(row(/改结局之前/)).toHaveTextContent("手动");
     expect(row(/改结局之前/)).toHaveTextContent("一直留着");
-    expect(row(/应用变更前/)).toHaveTextContent("采纳前");
+    expect(row(/应用变更前/)).toHaveTextContent("应用前");
     expect(row(/应用变更前/).textContent ?? "").not.toContain("一直留着");
   });
 
@@ -1614,10 +1616,14 @@ describe("本章（原「本章历史」）", () => {
   });
 
   /**
-   * 从前：拿回这一章 › 确认之后真的走 saveChapterText，body 里装的是那一份的正文。现在另加一句单子的判据：**只写这一章的
-   * 正文**——别的章一个请求都不发；成功之后把回执交给调用点（它换本地状态），面板不关。
+   * 从前：拿回这一章 › 确认之后真的走 saveChapterText，body 里装的是那一份的正文。另加单子的判据：**只写这一章的正文**——
+   * 别的章一个请求都不发；成功之后把回执交给调用点（它换本地状态），面板不关。
+   *
+   * CONTROL 2026-09-30 返修：**写之前先存一份「还原前」**（`POST /history`，`source: "before-restore"`，标签后端给）——
+   * 先后要断言，不只是「两笔都发了」：先写后存，存下的就是拿回之后的样子，救不回被覆盖的字。列表当场多出那一份，回执点名它
+   * （名字 · 时分，和列表那一行上画的对得上）；按着「本章」时切回「全部」（同整本还原：那一份不一定在「本章」里）。
    */
-  it("只拿回这一章：确认（焦点默认在「取消」）之后走 PUT /chapters/c3/text，body 是那一份的正文；别的章一个请求都不发", async () => {
+  it("只拿回这一章：确认（焦点默认在「取消」）之后先 POST /history 存一份「还原前」、再 PUT /chapters/c3/text；列表多出那一份、回执点名它；别的章一个请求都不发", async () => {
     const onChapterRestored = vi.fn();
     const onClose = vi.fn();
     const calls = service();
@@ -1629,23 +1635,63 @@ describe("本章（原「本章历史」）", () => {
 
     const confirm = await screen.findByRole("dialog", { name: "拿回这一章确认" });
     expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "取消" }));
-    // 确认框里说清现在的多少字会被整段覆盖（屏幕上这一份，草稿优先）。
+    // 确认框里说清现在的多少字会被整段覆盖（屏幕上这一份，草稿优先），也说清拿回之前会先存一份。
     expect(confirm.textContent).toContain("现在这一章的 14 字会被整段覆盖，换成那一份的 6 字。");
+    expect(confirm.textContent).toContain("拿回之前会先把现在的样子存一份「还原前」，之后还能再换回来。");
     fireEvent.click(within(confirm).getByRole("button", { name: "拿回这一章" }));
 
     await waitFor(() => expect(onChapterRestored).toHaveBeenCalledTimes(1));
     const writes = calls.filter((call) => call.method !== "GET");
+    // 先存、再写，就这两笔，顺序不许反。
     expect(writes.map((call) => [call.method, new URL(call.url, "http://test").pathname])).toEqual([
+      ["POST", "/api/history"],
       ["PUT", "/api/chapters/c3/text"],
     ]);
-    expect(writes[0].body).toEqual({ text: "那时的正文。" });
-    expect(onChapterRestored.mock.calls[0][0]).toContain("已经把这一章换回");
-    expect(within(panel()).getByRole("status")).toHaveTextContent("已经把这一章换回");
+    expect(writes[0].body).toEqual({ source: "before-restore" });
+    expect(writes[1].body).toEqual({ text: "那时的正文。" });
+
+    // 列表多出那一份「还原前」（「当前」下面第一行），筛选回到「全部」。
+    await waitFor(() => expect(rowIds()[1]).toBe("new-2"));
+    expect(filter("全部")).toHaveAttribute("aria-pressed", "true");
+    const fresh = panel().querySelector<HTMLElement>("[role='option'][data-version-id='new-2']");
+    expect(fresh?.querySelector("[data-row-title]")?.textContent).toBe("还原前");
+    const clock = fresh?.querySelector("[data-row-clock]")?.textContent ?? "";
+    expect(clock).toMatch(/^\d{2}:\d{2}$/);
+    // 回执点名的就是那一行：名字 · 时分照那一行上画的写。
+    const message = `已拿回「应用变更前」里的这一章，拿回之前的样子存在「还原前 · ${clock}」。`;
+    expect(within(panel()).getByRole("status")).toHaveTextContent(message);
+    expect(onChapterRestored).toHaveBeenCalledWith(message);
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  // 从前：拿回这一章 › 不确认就一个字都不动
-  it("不确认就一个字都不动", async () => {
+  /**
+   * CONTROL 2026-09-30 返修：**先存的那一份没存下，就不拿回**——不发 `PUT`、稿子一个字不动、说原因（同整本还原：存不下来
+   * 不动作品）。拿回不再有「覆盖之前的样子」这一道兜底，写下去就回不来了。
+   */
+  it("先存的那一份没存下：不发 PUT、稿子不动、说原因，也不通知外面去换本地状态", async () => {
+    const onChapterRestored = vi.fn();
+    const calls = service((call) =>
+      call.method === "POST" && new URL(call.url, "http://test").pathname.endsWith("/history")
+        ? json(500, { error: "invalid_package", detail: "history index unwritable" })
+        : null,
+    );
+    open({ chapter, onChapterRestored });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
+
+    const status = await within(panel()).findByRole("status");
+    expect(status.textContent).toMatch(/^没能先把现在的样子存一份：.+。这一章一个字都没动。$/);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls.filter((call) => call.method !== "GET").map((call) => call.method)).toEqual(["POST"]);
+    expect(onChapterRestored).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog", { name: "拿回这一章确认" })).not.toBeInTheDocument();
+  });
+
+  // 从前：拿回这一章 › 不确认就一个字都不动。返修之后多一句：也不先存那一份——一个请求都不发。
+  it("不确认就一个字都不动，一个请求都不发（不存、不写）", async () => {
     const onChapterRestored = vi.fn();
     const calls = service();
     open({ chapter, onChapterRestored });
@@ -1655,7 +1701,7 @@ describe("本章（原「本章历史」）", () => {
     fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "取消" }));
     await new Promise((resolve) => setTimeout(resolve, 0));
-    expect(calls.some((call) => call.method === "PUT")).toBe(false);
+    expect(calls.filter((call) => call.method !== "GET")).toEqual([]);
     expect(onChapterRestored).not.toHaveBeenCalled();
   });
 

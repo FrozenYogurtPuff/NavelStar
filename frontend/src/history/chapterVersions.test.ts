@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { ChapterHistoryDetail, Fetched, WriteFailure, WriteResult } from "../api/writes";
+import type { ChapterHistoryDetail, Fetched, HistoryVersion, WriteFailure, WriteResult } from "../api/writes";
 import {
   chapterRestoreConfirmView,
   chapterRestoreOutcomeMessage,
@@ -29,10 +29,10 @@ import {
  * | 两个字数是同一把尺量的，都不数空白 | 本文件 › 拿回这一章 › 覆盖掉的字数和别处同一把尺 |
  * | 一模一样时说得出来，不是没有对照 | `historyChanges.test.ts` › 摘要那一行 › 一样都没变… / `HistoryPanel.test.tsx` › 详情…和上一份没有差别 |
  * | 那时还没有这一章 / 存档读不出来 / 契约说在场却没带正文 / 404 和读不出来是两句话 / 还没回来是 loading | 本文件 › 那一份里有没有这一章（五条，原样搬） |
- * | 拿回这一章（五条） | 本文件 › 拿回这一章（原样） |
+ * | 拿回这一章（五条） | 本文件 › 拿回这一章：确认框三条原样；回执那两条 CONTROL 09-30 返修时改写成「回执」四条（拿回之前先存一份「还原前」，回执点名它） |
  *
- * 「不在场」和「读不出来」**各有各的守卫**，一条都不能省：后端在读不出来时把 `presence` 也置成 `absent`，两者共用一个断言
- * 就等于没有守住其中一个。
+ * 「不在场」和「读不出来」**各有各的守卫**，一条都不能省：`readable: false` 的那一份 `presence` 也是 `absent`（原清单那条就这么
+ * 回；详情这条读不出来改回 404，这一格契约上还在），两者共用一个断言就等于没有守住其中一个。
  */
 
 /** 本机时区的某一刻，写成后端那种带 `Z` 的 UTC。同 `versions.test.ts`。 */
@@ -115,10 +115,14 @@ describe("那一份里有没有这一章", () => {
     expect(view).toEqual({ state: "nothing", message: "这一份里没有回这一章的正文，读不出来。" });
   });
 
-  it("这一份刚被清理掉（404）和读不出来是两句话", () => {
+  /**
+   * 404 不猜原因（CONTROL 2026-09-30）：这一条接口的 404 管三种——被自动清理掉了、快照文件不在了、快照读不出来——前端分不出
+   * 是哪一种，~~「这一份刚刚被自动清理掉了……列表马上会刷新」~~ 在后两种时是假话。
+   */
+  it("找不到那一份（404）不猜原因，和别的失败是两句话，两句都说稿子没有变", () => {
     expect(chapterTakeBackView(failed<ChapterHistoryDetail>("not_found"))).toEqual({
       state: "nothing",
-      message: "这一份刚刚被自动清理掉了，拿不回这一章。列表马上会刷新。",
+      message: "这一份找不到了，拿不回这一章。你的稿子没有变。",
     });
     expect(chapterTakeBackView(failed<ChapterHistoryDetail>("invalid_snapshot"))).toEqual({
       state: "unavailable",
@@ -162,22 +166,50 @@ describe("拿回这一章", () => {
     expect(view.cost).toBe("现在这一章的 9 字会被整段覆盖，换成那一份的 4 字。");
   });
 
-  it("说明这一下不是单向门，之后还能再换回来", () => {
+  it("说明这一下不是单向门：拿回之前先存一份「还原前」，之后还能再换回来", () => {
     const view = chapterRestoreConfirmView("那一份。", "现在。", "今天 09:30");
-    expect(view.reassurance).toContain("还能再换回来");
+    expect(view.reassurance).toBe("拿回之前会先把现在的样子存一份「还原前」，之后还能再换回来。");
   });
 
-  it("换回去成功之后说清换到了哪一刻，并且说这一下也留在历史里", () => {
+  /** 拿回这一章的回执。先存的那一份「还原前」（`saved`）、写正文那一下（`written`）各有各的结果。 */
+  describe("回执", () => {
+    const takenFrom = { source: "manual" as const, label: "开工那一版" };
+    const before = {
+      id: "b1",
+      source: "before-restore" as const,
+      label: "还原前",
+      packageTitle: "青绫抵司",
+      createdAt: at(2026, 9, 30, 8, 40),
+    };
+    const saved: Fetched<HistoryVersion> = { ok: true, value: before };
+    const today = new Date(2026, 8, 30, 9, 0);
     const done: WriteResult = { ok: true, revision: 42 };
-    expect(chapterRestoreOutcomeMessage(done, "昨天 21:14")).toBe(
-      "已经把这一章换回昨天 21:14存下的那一份。这一次覆盖本身也留在历史里，还能再换回来。",
-    );
-  });
 
-  it("没换成时说清一个字都没动", () => {
-    const broke: WriteResult = { ok: false, failure: failure("unreachable") };
-    expect(chapterRestoreOutcomeMessage(broke, "今天 09:30")).toBe(
-      "没能换回去：连不上本机服务（后端没起来？）。这一章一个字都没动。",
-    );
+    it("拿回之后照整本还原那句的样子：拿回的是哪一份，拿回之前的样子存在列表里哪一行（名字 · 时分）", () => {
+      expect(chapterRestoreOutcomeMessage(saved, done, takenFrom, before, today)).toBe(
+        "已拿回「开工那一版」里的这一章，拿回之前的样子存在「还原前 · 08:40」。",
+      );
+    });
+
+    it("写完重读列表没找回那一行：不点名，但照样说拿回之前的样子存下来了", () => {
+      expect(chapterRestoreOutcomeMessage(saved, done, takenFrom, null, today)).toBe(
+        "已拿回「开工那一版」里的这一章。拿回之前的样子也存下来了，可以再换回去。",
+      );
+    });
+
+    it("先存的那一份没存下：说原因，并说这一章一个字都没动（这时根本没去写）", () => {
+      expect(
+        chapterRestoreOutcomeMessage(failed<HistoryVersion>("unreachable"), null, takenFrom, null, today),
+      ).toBe("没能先把现在的样子存一份：连不上本机服务（后端没起来？）。这一章一个字都没动。");
+    });
+
+    it("存下了、写没成：说清一个字都没动；这一章已经不在了是另一句", () => {
+      const broke: WriteResult = { ok: false, failure: failure("unreachable") };
+      expect(chapterRestoreOutcomeMessage(saved, broke, takenFrom, null, today)).toBe(
+        "没能拿回：连不上本机服务（后端没起来？）。这一章一个字都没动。",
+      );
+      const gone: WriteResult = { ok: false, failure: failure("not_found") };
+      expect(chapterRestoreOutcomeMessage(saved, gone, takenFrom, null, today)).toBe("这一章已经不在了，没能拿回。");
+    });
   });
 });

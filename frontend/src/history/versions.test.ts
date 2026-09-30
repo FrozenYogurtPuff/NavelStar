@@ -277,7 +277,7 @@ describe("来源小签", () => {
     expect(SOURCE_TAG).toEqual({
       manual: "手动",
       session: "自动",
-      "before-apply": "采纳前",
+      "before-apply": "应用前",
       "before-import": "导入前",
       "before-restore": "还原前",
       "before-revert": "撤回前",
@@ -288,7 +288,7 @@ describe("来源小签", () => {
   it("名字后面画那个词；名字本身就是那个词时不画第二遍", () => {
     expect(sourceTag(version({ id: "m", source: "manual", label: "开工那一版" }))).toBe("手动");
     expect(sourceTag(version({ id: "s", source: "session" }))).toBe("自动");
-    expect(sourceTag(version({ id: "a", source: "before-apply" }))).toBe("采纳前");
+    expect(sourceTag(version({ id: "a", source: "before-apply" }))).toBe("应用前");
     expect(sourceTag(version({ id: "v", source: "before-revert" }))).toBe("撤回前");
     expect(
       sourceTag(version({ id: "d", source: "before-delete", label: "删除文件夹「人物」前" })),
@@ -737,8 +737,20 @@ function changeSentences(): string[] {
       ] as const
     ).map((view) => ("message" in view ? view.message : "")),
     ...Object.values(chapterRestoreConfirmView("那一份", "现在", "今天 01:20")),
-    chapterRestoreOutcomeMessage({ ok: true, revision: 1 }, "今天 01:20"),
-    chapterRestoreOutcomeMessage({ ok: false, failure: { kind: "not_found", detail: "x" } }, "今天 01:20"),
+    // 拿回这一章的五种结局：写成了（点名 / 找不回那一行）、这一章不在了、写失败、先存的那一份就没存下。
+    ...(() => {
+      const takenFrom = version({ id: "m1", source: "manual", label: "开工那一版" });
+      const before = version({ id: "b1", source: "before-restore", label: "还原前", createdAt: at(2026, 9, 30, 8, 40) });
+      const saved: Fetched<HistoryVersion> = { ok: true, value: before };
+      const today = new Date(2026, 8, 30, 9, 0);
+      return [
+        chapterRestoreOutcomeMessage(saved, { ok: true, revision: 1 }, takenFrom, before, today),
+        chapterRestoreOutcomeMessage(saved, { ok: true, revision: 1 }, takenFrom, null, today),
+        chapterRestoreOutcomeMessage(saved, { ok: false, failure: failure("not_found") }, takenFrom, null, today),
+        chapterRestoreOutcomeMessage(saved, { ok: false, failure: failure("unreachable") }, takenFrom, null, today),
+        chapterRestoreOutcomeMessage(failed<HistoryVersion>("unreachable"), null, takenFrom, null, today),
+      ];
+    })(),
   ];
 }
 

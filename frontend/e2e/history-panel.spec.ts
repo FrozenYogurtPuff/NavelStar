@@ -188,7 +188,7 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
   for (const heading of headings.slice(2)) {
     expect(heading).toMatch(/^(\d{4}年)?\d{1,2}月\d{1,2}日 周[日一二三四五六]$/);
   }
-  // 不按来源分组：今天那一段里，自动的「采纳前」那一份比手动的新，排在手动的上面。
+  // 不按来源分组：今天那一段里，自动的「应用前」那一份比手动的新，排在手动的上面。
   const today = history.locator("[data-day]").first();
   await expect(today.getByRole("option").nth(0)).toContainText("应用变更前");
   await expect(today.getByRole("option").nth(1)).toContainText("开工那一版");

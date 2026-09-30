@@ -966,19 +966,30 @@ export function HistoryPanel({
   ) => {
     if (busy) return;
     setBusy(true);
-    const clock = clockLabel(version.createdAt, now);
-    /**
-     * **拿回来就是一次普通的正文修改**，走的是所有人写字都走的那条路（`PUT /chapters/{id}/text`）。理由写在
-     * `chapterVersions.ts` 的文件头：走这条路，这一次覆盖自己也会进历史，所以换错了还能再换回来。只写这一章。
-     */
-    const result = await saveChapterText(target.id, { text });
-    const message = chapterRestoreOutcomeMessage(result, clock);
+    /*
+      两步（理由在 `chapterVersions.ts` 的文件头）：**先存一份「还原前」**（`POST /history`，标签后端给），存下了才写这一章
+      的正文——存不下来就不写，稿子一个字不动。写是一次普通的正文修改（`PUT /chapters/{id}/text`），只写这一章。
+    */
+    const saved = await createHistoryVersion(null, "before-restore");
+    const written = saved.ok ? await saveChapterText(target.id, { text }) : null;
+    // 存下了就多了一份：列表当场重读；写成了，回执点名它在列表里叫什么（同整本还原）。
+    const list = saved.ok ? await listHistoryVersions() : null;
+    if (list !== null) setLoad(list);
+    const done = written !== null && written.ok;
+    const before =
+      done && saved.ok && list !== null && list.ok
+        ? (list.value.find((row) => row.id === saved.value.id) ?? null)
+        : null;
+    const message = chapterRestoreOutcomeMessage(saved, written, version, before, now);
     setNotice(message);
+    // 「还原前」那一份是自动的：按着「手动保存」「本章」时它不一定在列表里，回执点名的那一行就找不到了（同整本还原）。
+    if (done) setFilter("all");
     setConfirming(null);
     setBusy(false);
-    if (result.ok) {
-      onChapterRestored(message);
-      await refreshAfterChange();
+    if (done) onChapterRestored(message);
+    if (saved.ok) {
+      setGeneration((held) => held + 1);
+      await reloadCurrent();
     }
   };
 

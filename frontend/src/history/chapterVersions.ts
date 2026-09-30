@@ -1,6 +1,6 @@
-import type { ChapterHistoryDetail, Fetched, WriteResult } from "../api/writes";
+import type { ChapterHistoryDetail, Fetched, HistorySource, HistoryVersion, WriteResult } from "../api/writes";
 import { manuscriptCharacterCount } from "../manuscript";
-import { reasonOf } from "./versions";
+import { listedAs, reasonOf, versionTitle } from "./versions";
 
 /**
  * 「只拿回这一章」背后的判断，一条 React 都不含——和 `versions.ts` 同一个分法、同一个理由：界面点得动、判断验不动。
@@ -18,10 +18,15 @@ import { reasonOf } from "./versions";
  * ## 「拿回这一章」为什么不是一个新端点
  *
  * 它就是**一次普通的正文修改**：取回那一份的 `text`，拿 `saveChapterText` 原样写回去。这不是省事，是这件事本来的形状——
- * 走正文那条路，这一次覆盖自己也会进历史（下一次 `session` / `before-*` 存档会照到它），所以作者换错了还能再换回来。
- * 专门开一条 `POST /chapters/{id}/history/{v}/restore` 会绕开正文那条路：它不经过写入队列、不经过 `chapter.version`，也就
- * 不产生「覆盖之前的样子」这份可回头的记录，而作者只会在需要回头的那一天才发现没得回头。**只写这一章**：别的章一个请求
- * 都不发。
+ * 专门开一条 `POST /chapters/{id}/history/{v}/restore` 会绕开正文那条路：它不经过写入队列、不经过 `chapter.version`。
+ * **只写这一章**：别的章一个请求都不发。
+ *
+ * ## 写之前先存一份「还原前」（CONTROL 2026-09-30）
+ *
+ * ~~走正文那条路，这一次覆盖自己也会进历史（下一次 `session` / `before-*` 存档会照到它），所以作者换错了还能再换回来~~——
+ * 这句不成立：照到的是覆盖**之后**的样子；覆盖**之前**、当天第一份存档之后写进这一章的字，不在任何一份里。所以拿回分两步：
+ * 先 `POST /history`（`source: "before-restore"`，标签后端给「还原前」，和整本还原打的是同一种），存下了才写正文；存不下来
+ * 就不写，稿子一个字不动（同整本还原：存不下来不动作品）。回执点名那一份在列表里叫什么（`chapterRestoreOutcomeMessage`）。
  */
 
 // ---------------------------------------------------------------------------
@@ -54,10 +59,9 @@ export type ChapterTakeBackView =
  *  - `presence === "absent"`：存档读得出来，里面确实没有这一章。
  *  - `present` 却没带正文：契约上不该有；真出现了如实说，不拿空串去写——那会把这一章写成空的。
  *
- * 另外两种是请求本身：404 说成「这一份刚刚被自动清理掉了」——最常见的是这一种；404 也管着「快照文件不在了 / 读不出来」，
- * 那两种这句话说不准。作者碰上它们的路窄，但不是没有：摘要还没算、文件就没了的那一份，列表那一行写着「这一份的文件不在了」，
- * 进不了「本章」；摘要算过之后才丢的那一份，后端照旧给记下的那句摘要（`list_history` 只在「跟哪一份比的」换了才重算），它会
- * 留在「本章」里，走到这句不准的话。别的失败说原因，并明说稿子没有变。
+ * 另外两种是请求本身。**404 不猜原因**（CONTROL 2026-09-30）：这一条接口的 404 管三种——那一份被自动清理掉了、快照文件不在了、
+ * 快照读不出来——前端分不出是哪一种，~~「这一份刚刚被自动清理掉了……列表马上会刷新」~~ 在后两种时是假话（列表也不会因此
+ * 刷新），所以只说「找不到了」。别的失败说原因。两种都明说稿子没有变。
  */
 export function chapterTakeBackView(
   load: Fetched<ChapterHistoryDetail> | null,
@@ -65,10 +69,7 @@ export function chapterTakeBackView(
   if (load === null) return { state: "loading" };
   if (!load.ok) {
     if (load.failure.kind === "not_found") {
-      return {
-        state: "nothing",
-        message: "这一份刚刚被自动清理掉了，拿不回这一章。列表马上会刷新。",
-      };
+      return { state: "nothing", message: "这一份找不到了，拿不回这一章。你的稿子没有变。" };
     }
     return {
       state: "unavailable",
@@ -129,21 +130,37 @@ export function chapterRestoreConfirmView(
 /**
  * 「不是单向门」那一句。
  *
- * 它成立的原因就是上面文件头写的那条：拿回来走的是 `saveChapterText`，是一次普通的正文修改，所以覆盖之前的样子会跟着下一
- * 份存档一起留下。**这句话和那个实现绑死**——哪天有人改成专门的还原端点，这句话就会变成假的。
+ * 它成立的原因是文件头写的那一步：**写正文之前先存一份「还原前」**，存不下来就不写。**这句话和那一步绑死**——哪天有人把
+ * 那一步拿掉（或者存档失败了照样写），这句话就是假的（变异「不先存档」「存档失败照拿」各有测试红）。
+ *
+ * ~~「换回去和你自己改一次正文没有区别：这一下本身也会留在历史里，之后还能再换回来。」~~——前半句说的是「这一下」会进
+ * 以后的存档，那救不回被覆盖掉的字；「之后还能再换回来」直到先存一份才是真的（CONTROL 2026-09-30）。
  */
-export const CHAPTER_RESTORE_REASSURANCE =
-  "换回去和你自己改一次正文没有区别：这一下本身也会留在历史里，之后还能再换回来。";
+export const CHAPTER_RESTORE_REASSURANCE = "拿回之前会先把现在的样子存一份「还原前」，之后还能再换回来。";
 
+/**
+ * 拿回之后跟作者说什么。两步各有各的结果：`saved` 是先存的那一份「还原前」（`POST /history`），`written` 是写正文那一下
+ * （`PUT /chapters/{id}/text`；存档失败时没有这一下，是 `null`）。
+ *
+ * 成功那句照整本还原那句的样子（`restoreOutcomeMessage`）：说拿回的是哪一份，再点名「还原前」那一份在列表里叫什么——
+ * `beforeRestore` 是写完之后重读列表、按 `saved` 的 id 找回来的那一行，找不回来（重读失败）就退回不点名的那一句。
+ */
 export function chapterRestoreOutcomeMessage(
-  result: WriteResult,
-  clock: string,
+  saved: Fetched<HistoryVersion>,
+  written: WriteResult | null,
+  restored: { source: HistorySource; label: string },
+  beforeRestore: { createdAt: string; source: HistorySource; label: string } | null,
+  now: Date,
 ): string {
-  if (result.ok) {
-    return `已经把这一章换回${clock}存下的那一份。这一次覆盖本身也留在历史里，还能再换回来。`;
+  if (!saved.ok) {
+    return `没能先把现在的样子存一份：${reasonOf(saved.failure)}。这一章一个字都没动。`;
   }
-  if (result.failure.kind === "not_found") {
-    return "这一章已经不在了，没能换回去。";
+  if (written === null || !written.ok) {
+    if (written !== null && written.failure.kind === "not_found") return "这一章已经不在了，没能拿回。";
+    const reason = written === null ? "" : `：${reasonOf(written.failure)}`;
+    return `没能拿回${reason}。这一章一个字都没动。`;
   }
-  return `没能换回去：${reasonOf(result.failure)}。这一章一个字都没动。`;
+  const target = `已拿回「${versionTitle(restored)}」里的这一章`;
+  if (beforeRestore === null) return `${target}。拿回之前的样子也存下来了，可以再换回去。`;
+  return `${target}，拿回之前的样子存在${listedAs(beforeRestore, now)}。`;
 }

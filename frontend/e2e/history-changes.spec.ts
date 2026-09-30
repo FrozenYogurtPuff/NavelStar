@@ -183,8 +183,11 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     await expect(row(history, savedId)).toBeVisible();
     await expect(option(history, "当天第一次改动前")).toHaveCount(0);
 
-    // 选「还原前」那一份，只拿回这一章：只写这一章的正文，别的章一个请求都没发。
+    // 选「还原前」那一份，只拿回这一章：先存一份「还原前」（CONTROL 09-30 返修），再只写这一章的正文，别的章一个请求都没发。
     await row(history, beforeRestoreId).click();
+    const restorePointsBefore = readHistoryIndexFromDisk(world.packagePath).filter(
+      (version) => version.source === "before-restore",
+    ).length;
     const writes: Request[] = [];
     const listen = (request: Request) => {
       if (request.method() !== "GET" && new URL(request.url()).pathname.startsWith("/api/")) writes.push(request);
@@ -194,15 +197,27 @@ test("改一章 → 「当前」写着这一章 → 手动保存 → 再改 → 
     const confirm = page.getByRole("dialog", { name: "拿回这一章确认" });
     await expect(confirm.getByRole("button", { name: "取消" })).toBeFocused();
     await confirm.getByRole("button", { name: "拿回这一章" }).click();
-    await expect(history.getByRole("status")).toContainText("已经把这一章换回");
+    await expect(history.getByRole("status")).toContainText("已拿回「还原前」里的这一章，拿回之前的样子存在「还原前 · ");
     // 写入是异步出门的：等网络静下来再数，别在「还没来得及」的那一拍数到一个。
     await page.waitForLoadState("networkidle");
     page.off("request", listen);
+    // 先存、再写，就这两笔（`page.on("request")` 按发出的先后记）。
     expect(writes.map((request) => `${request.method()} ${new URL(request.url()).pathname}`)).toEqual([
+      "POST /api/history",
       "PUT /api/chapters/c1/text",
     ]);
+    expect(writes[0].postDataJSON()).toEqual({ source: "before-restore" });
     expect(readChapterTextFromDisk(world.packagePath, CHAPTER)).toBe("沈砚入司的那个晚上没有月亮。他推开门。海风停了。");
     expect(readChapterTextFromDisk(world.packagePath, OTHER)).toBe("名册上第三十七行被墨点过。新的一句。");
+    // 历史里多了一份「还原前」，列表「当前」下面第一行就是它，回执点名的名字 · 时分和那一行上画的对得上。
+    const restorePoints = readHistoryIndexFromDisk(world.packagePath).filter((version) => version.source === "before-restore");
+    expect(restorePoints).toHaveLength(restorePointsBefore + 1);
+    const takenBackPoint = history.getByRole("option").nth(1);
+    await expect(takenBackPoint).toHaveAttribute("data-version-id", restorePoints[restorePoints.length - 1].id);
+    const takenBackClock = ((await takenBackPoint.locator("[data-row-clock]").textContent()) ?? "").trim();
+    await expect(history.getByRole("status")).toHaveText(
+      `已拿回「还原前」里的这一章，拿回之前的样子存在「还原前 · ${takenBackClock}」。`,
+    );
 
     // 改名一份手动的。
     await history.getByRole("group", { name: "筛选" }).getByRole("button", { name: "全部" }).click();
