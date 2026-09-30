@@ -203,7 +203,7 @@ function Row({
     >
       <span className="flex items-center gap-2">
         {/* 真实时钟，只写时分；日期在段抬头上。版本轴那边用的是时间点名，两者靠词形分开。 */}
-        <span className="w-10 shrink-0 text-[12px] tabular-nums text-[#a1968b]">
+        <span data-row-clock className="w-10 shrink-0 text-[12px] tabular-nums text-[#a1968b]">
           {rowClock(version.createdAt)}
         </span>
         <span data-row-title className="min-w-0 truncate text-[13px] text-[#3f3934]">

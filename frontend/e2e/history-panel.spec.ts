@@ -161,7 +161,9 @@ test("从正文按钮条 ▤ 打开 → 手动保存（默认名）→ 新行选
   await expect(history).toBeVisible();
   const before = rows.nth(1);
   await expect(before).toContainText("还原前");
-  const clock = ((await before.locator("span").first().textContent()) ?? "").trim();
+  // 认时分那一格（`data-row-clock`），不认「第一个 span」：H2b 给每一行加了摘要，名字那一行包进了一层 span，第一个 span
+  // 成了「08:30还原前」（09-30 在最终 sha 上这样红过）。
+  const clock = ((await before.locator("[data-row-clock]").textContent()) ?? "").trim();
   expect(clock).toMatch(/^\d{2}:\d{2}$/);
   await expect(status).toHaveText(`已还原到「当天第一次改动前」，还原前的样子存在「还原前 · ${clock}」。`);
   // 顶栏没有另挂一条同样的话：同一句话一个显示点。

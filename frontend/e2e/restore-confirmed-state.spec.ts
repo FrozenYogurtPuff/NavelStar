@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { readChapterTextFromDisk } from "./lib/db";
@@ -72,6 +72,16 @@ async function openHistory(page: Page) {
 }
 
 /**
+ * 列表里叫这个名字的那一行。**认名字那一格、整句相等**：按无障碍名找是子串，H2b 起「当前」那一行的摘要
+ * 「和「开工那一版」一样」里也有这个名字。
+ */
+function versionRow(history: Locator, label: string): Locator {
+  return history.getByRole("option").filter({
+    has: history.page().locator("[data-row-title]").getByText(label, { exact: true }),
+  });
+}
+
+/**
  * 两条用例共同的前半段：**把链带到「手上真的压着一段发不出去的字」那一刻。**
  *
  * README 里那句「还原那一刻链上是空的」说的是 `restore.spec.ts` 那条老用例的走法
@@ -101,7 +111,7 @@ async function parkAFailedParagraph(page: Page, world: World) {
   await name.fill(LABEL);
   await name.press("Enter");
   await expect(history.getByRole("status")).toBeVisible();
-  await expect(history.getByRole("option", { name: new RegExp(LABEL) })).toBeVisible();
+  await expect(versionRow(history, LABEL)).toBeVisible();
   await history.getByRole("button", { name: "关闭历史版本" }).click();
   await expect(history).toBeHidden();
 
@@ -157,7 +167,7 @@ async function parkAFailedParagraph(page: Page, world: World) {
  */
 async function restoreTo(page: Page, label: string) {
   const history = await openHistory(page);
-  await history.getByRole("option", { name: new RegExp(label) }).click();
+  await versionRow(history, label).click();
   await history.getByRole("button", { name: "还原到这一份" }).click();
   const confirm = page.getByRole("dialog", { name: "还原确认" });
   await confirm.getByRole("button", { name: "还原" }).click();

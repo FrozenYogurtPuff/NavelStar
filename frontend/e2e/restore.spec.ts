@@ -1,4 +1,4 @@
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { readChapterTextFromDisk } from "./lib/db";
@@ -32,6 +32,16 @@ async function openHistory(page: Page) {
   return page.getByRole("dialog", { name: "历史版本" });
 }
 
+/**
+ * 列表里叫这个名字的那一行。**认名字那一格、整句相等**：按无障碍名找是子串，H2b 起「当前」那一行的摘要
+ * 「和「开工那一版」一样」里也有这个名字。
+ */
+function versionRow(history: Locator, label: string): Locator {
+  return history.getByRole("option").filter({
+    has: history.page().locator("[data-row-title]").getByText(label, { exact: true }),
+  });
+}
+
 test("存一份、再改、还原回去，屏幕和库里都停在还原出来的那一段", async ({ page, world }) => {
   const label = "开工那一版";
   const first = "他推开门，海风把桌上的纸吹得翻了个身。";
@@ -59,7 +69,7 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
   // 面板自己的回执——存这件事结没结束由它说，不由计时器说。
   await expect(history.getByRole("status")).toBeVisible();
   // 列表里真的多了作者起的那个名字的一行，选中着。回执是面板说的，这一行是列表说的。
-  await expect(history.getByRole("option", { name: new RegExp(label) })).toHaveAttribute(
+  await expect(versionRow(history, label)).toHaveAttribute(
     "aria-selected",
     "true",
   );
@@ -76,7 +86,7 @@ test("存一份、再改、还原回去，屏幕和库里都停在还原出来�
 
   // ④ 还原到刚才那一份。认的是作者给它起的名字所在的那一行，不是第几行；点它，详情里「还原到这一份」。
   const reopened = await openHistory(page);
-  await reopened.getByRole("option", { name: new RegExp(label) }).click();
+  await versionRow(reopened, label).click();
   await reopened.getByRole("button", { name: "还原到这一份" }).click();
   const confirm = page.getByRole("dialog", { name: "还原确认" });
   await confirm.getByRole("button", { name: "还原" }).click();
