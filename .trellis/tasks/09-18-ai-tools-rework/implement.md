@@ -2052,3 +2052,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   be 留的：清单 GET 挂死不回时会一直盯到作者动手（不加定时器，观察）；`CollabPane.chase` 贴底和主界面定位的潜在交互没核实（路径窄，暂不开单）。
 - 09-30 · `dc74947`（be-history-labels 两笔，main 没动过、直接快进）：「当天第一次改动前」和清理规则的每天 / 每周一份按本地日子切（`history.LOCAL_ZONE`，None = 本机时区；测试钉 UTC / UTC+8，另一条 POSIX 上改 TZ 证明默认跟本机）；`POST /history` 多 `itemIds`（只收 before-apply / before-revert），后端 `history_labels.py` 按协作记录查真实条目、照现在的书翻名字拼「应用变更前 · 第3章 正文」「… 设定卡「青绫纸」等 3 条」「撤回变更前 · …」（四十类说法钉合同，名字 12 字截、id 不进名字、查不到 / 出错退回原名照打）；前端这两种印后端标签，批量每一步带「从这一步起还没走的那几条」。
   门槛 pytest 1899 / verify 4773 / e2e 132 —— GATE=PASS；be 15 刀全红；CONTROL 2 刀：「只有一条也接等 1 条」红，「整句 36 字不封顶」全绿——名字截在 12 字，整句最长约 34 字，36 那道碰不到，是兜底不是缺测试。合前 8000 两分钟没写。
+- 09-30 · 作者「出个包」：扫 origin/main..main 380 笔（无密钥样式、无 data/ 设置文件、真密钥前缀 0 次）→ 推 origin `be2430d..512c2a5`（09-29 常设授权）→ portable 工作流 run 36673218678 四个 job 全绿（三台冒烟浏览器都打开、Windows pytest 1899 过 / 10 跳）→ 三个 zip（VERSION 20260930-512c2a5）放 `NavelStar-releases/2026-09-30/`，日志收 `_ci-logs/`。
