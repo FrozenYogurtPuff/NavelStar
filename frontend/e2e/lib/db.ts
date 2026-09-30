@@ -54,7 +54,7 @@ export type DiskWork = {
  * 之后再读，读到的还是等之前的那一版——一条永远绿的断言。
  */
 function readWorkDb(dbPath: string): DiskWork {
-  const db = new DatabaseSync(dbPath, { readOnly: true });
+  const db = new DatabaseSync(dbPath, { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });
   try {
     const work = db.prepare("SELECT title FROM work WHERE id = 1").get() as
       | { title: string }
@@ -92,8 +92,10 @@ export function readWorkFromDisk(packagePath: string): DiskWork {
 }
 
 /**
- * 下面两个读的时候后端可能正在写（删卷、挪章那一笔 `BEGIN IMMEDIATE` 到提交之间）：只读连接撞上锁会当场抛 `database is locked`，
+ * 读的时候后端可能正在写（删卷、挪章那一笔 `BEGIN IMMEDIATE` 到提交之间）：只读连接撞上锁会当场抛 `database is locked`，
  * 而 `expect.poll` 不因为回调抛错重试——试合那一轮 e2e 就这么红过一次（09-30）。所以等锁：写那一笔只有几毫秒，5 秒绰绰有余。
+ * 起先只有下面两个等；H2b（09-30）起 `readWorkDb` 和 `readHistoryIndexFromDisk` 也等——`history-changes.spec.ts` 边打字边
+ * 轮询正文、改名删完就读索引，撞上的是同一种锁。
  */
 const READ_BUSY_TIMEOUT_MS = 5000;
 
@@ -179,7 +181,7 @@ export type DiskVersion = {
 export function readHistoryIndexFromDisk(packagePath: string): DiskVersion[] {
   const indexPath = path.join(packagePath, HISTORY_DIRNAME, HISTORY_INDEX_FILENAME);
   if (!fs.existsSync(indexPath)) return [];
-  const db = new DatabaseSync(indexPath, { readOnly: true });
+  const db = new DatabaseSync(indexPath, { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });
   try {
     return (
       db
