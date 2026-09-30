@@ -28,6 +28,13 @@ function stubHistory() {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
       if (method === "GET" && url.endsWith("/history")) return json(200, []);
+      if (method === "GET" && url.endsWith("/history/current")) {
+        return json(200, {
+          latestId: null,
+          identical: false,
+          summary: { status: "first", baseId: null, counts: [], plus: 0, minus: 0, chapterIds: [] },
+        });
+      }
       throw new Error(`没有预料到的请求 ${method} ${url}`);
     }),
   );
@@ -172,12 +179,22 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
   ) {
     const reload = vi.fn();
     let restoredOnce = false;
+    /** 列表每一行带一格摘要（后端 H1）：少了它，列表整张判成「形状不对」。 */
+    const summary = (baseId: string | null) => ({
+      status: baseId === null ? "first" : "ok",
+      baseId,
+      counts: [],
+      plus: 0,
+      minus: 0,
+      chapterIds: [],
+    });
     const manualRow = {
       id: "m1",
       createdAt: new Date(Date.now() - 60_000).toISOString(),
       label: "改结局之前",
       packageTitle: "青绫抵司",
       source: "manual",
+      summary: summary(null),
     };
     vi.stubGlobal("location", { ...window.location, reload });
     vi.stubGlobal(
@@ -193,8 +210,24 @@ describe("还原之后：包换掉、回执到作者眼前（端到端）", () =
             label: "还原前",
             packageTitle: "青绫抵司",
             source: "before-restore",
+            summary: summary("m1"),
           };
           return json(200, restoredOnce ? [beforeRestore, manualRow] : [manualRow]);
+        }
+        if (method === "GET" && url.endsWith("/history/current")) {
+          return json(200, { latestId: restoredOnce ? "b1" : "m1", identical: false, summary: summary("m1") });
+        }
+        if (method === "GET" && url.includes("/history/compare?")) {
+          const query = new URL(url, "http://test").searchParams;
+          return json(200, {
+            from: query.get("from"),
+            to: query.get("to"),
+            changes: [],
+            counts: [],
+            plus: 0,
+            minus: 0,
+            chapterIds: [],
+          });
         }
         // `/restore-impact` 要排在 `/restore` 前面：后者是前者的子串。
         if (url.includes("/restore-impact")) {

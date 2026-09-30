@@ -1,0 +1,260 @@
+import { useEffect, useState } from "react";
+import {
+  compareHistory,
+  fetchHistoryChange,
+  type Fetched,
+  type HistoryChange,
+  type HistoryChangeDetail,
+  type HistoryComparison,
+  type HistoryDiffPart,
+} from "../api/writes";
+import { markClass } from "../diff";
+import { Caret } from "../ui";
+import {
+  changeBlocks,
+  ENTRY_UNCHANGED,
+  entryName,
+  fieldViews,
+  foldDiff,
+  gapText,
+  type ChangeDirection,
+} from "./historyChanges";
+import { reasonOf } from "./versions";
+
+/**
+ * 详情里「改了什么」那一节（H2b）：取两份之间的清单（`GET /history/compare`），按类分块、块内一条一行全部摊开；点一行
+ * 就地展开，取那一条的前后（`GET /history/compare/entry`）。
+ *
+ * **判断不在这里**，在 `historyChanges.ts`（分块、动词、每一格怎么说、长段怎么折）。这个文件只取数、把答案画出来。
+ *
+ * 逐字对照**只画后端给的 `diff`**（`markClass` 那两种底色），这里不 import `diffChars`：前端那一份过 4000² 就整段标删
+ * 整段标加（H2b 判据里那一条「两边都过 4000 字、只改了一个字」守的就是它）。
+ */
+
+/** 读取中的几条灰条，同列表那一块骨架的颜色。 */
+function Bars({ count }: { count: number }) {
+  const widths = ["w-56", "w-40", "w-48", "w-32"];
+  return (
+    <div aria-hidden="true" data-change-skeleton className="mt-3 space-y-2.5">
+      {Array.from({ length: count }, (_, index) => (
+        <div
+          key={index}
+          className={`h-3 ${widths[index % widths.length]} rounded bg-[#ece5dc] motion-safe:animate-pulse`}
+        />
+      ))}
+    </div>
+  );
+}
+
+/** 一格长文字的逐字对照。没变的长段先折起来（`foldDiff`），「展开全文」摊开。 */
+function DiffText({ parts }: { parts: HistoryDiffPart[] }) {
+  const [whole, setWhole] = useState(false);
+  const { pieces, folded } = foldDiff(parts);
+  const shown = whole
+    ? parts.map((part) => ({ shape: "text" as const, text: part.text, kind: part.kind }))
+    : pieces;
+  return (
+    <div className="mt-1">
+      <p
+        data-entry-diff
+        className="whitespace-pre-wrap break-words font-serif text-[15px] leading-7 text-[#5a5149]"
+      >
+        {shown.map((piece, index) =>
+          piece.shape === "gap" ? (
+            <span key={index} data-diff-gap className="mx-1 text-[12px] text-[#b3a89c]">
+              {gapText(piece.characters)}
+            </span>
+          ) : (
+            <span key={index} className={markClass(piece.kind)}>
+              {piece.text}
+            </span>
+          ),
+        )}
+      </p>
+      {folded && (
+        <button
+          type="button"
+          onClick={() => setWhole(!whole)}
+          className="mt-1 rounded-md px-1.5 py-0.5 text-[12px] text-[#8b5716] transition hover:bg-[#f5f1eb]"
+        >
+          {whole ? "只看改过的地方" : "展开全文"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** 点开的那一条：每一格的前后。 */
+function EntryDetail({ from, to, change }: { from: string; to: string; change: HistoryChange }) {
+  const [load, setLoad] = useState<Fetched<HistoryChangeDetail> | null>(null);
+  useEffect(() => {
+    let live = true;
+    void fetchHistoryChange(from, to, change.kind, change.id).then((answer) => {
+      if (live) setLoad(answer);
+    });
+    return () => {
+      live = false;
+    };
+  }, [from, to, change.kind, change.id]);
+
+  return (
+    <div
+      data-entry-detail={`${change.kind}:${change.id}`}
+      className="mb-2 ml-1 rounded-lg border border-[#ece5dc] bg-white/70 px-3 py-2"
+    >
+      {load === null && <Bars count={2} />}
+      {load !== null && !load.ok && (
+        <p className="py-1 text-[13px] leading-6 text-[#9a5a00]">
+          读不出这一条的前后：{reasonOf(load.failure)}。
+        </p>
+      )}
+      {load !== null && load.ok && load.value.change === "unchanged" && (
+        <p className="py-1 text-[13px] text-[#a1968b]">{ENTRY_UNCHANGED}</p>
+      )}
+      {load !== null &&
+        load.ok &&
+        load.value.change !== "unchanged" &&
+        fieldViews(load.value).map((view) => (
+          <div key={view.key} data-field-view className="py-1.5">
+            <div className="text-[11px] text-[#a1968b]">
+              {view.label}
+              {view.shape === "diff" && view.delta !== null && (
+                <span className="tabular-nums"> · {view.delta}</span>
+              )}
+            </div>
+            {view.shape === "diff" ? (
+              <DiffText parts={view.parts} />
+            ) : (
+              <p className="mt-0.5 break-words text-[13px] leading-6 text-[#3f3934]">
+                {view.before === null ? (
+                  <span className="text-[#b3a89c]">（没有）</span>
+                ) : (
+                  <span className={view.after === null ? "" : "text-[#8d8277]"}>{view.before}</span>
+                )}
+                <span className="mx-1.5 text-[#b3a89c]">→</span>
+                {view.after === null ? (
+                  <span className="text-[#b3a89c]">（没有）</span>
+                ) : (
+                  <span>{view.after}</span>
+                )}
+              </p>
+            )}
+          </div>
+        ))}
+    </div>
+  );
+}
+
+/**
+ * 一节「改了什么」。`from` / `to` 由调用点定（这一份相比上一份、「当前」自最近一份以来、「和当前比」三种），方向只决定
+ * 动词。`onChapterOpened`：点开了一章正文——面板底部的「只拿回这一章」跟着它走（只在看一份存下的东西时给）。
+ */
+export function ChangeSection({
+  from,
+  to,
+  direction,
+  title,
+  emptySentence,
+  onChapterOpened,
+}: {
+  from: string;
+  to: string;
+  direction: ChangeDirection;
+  title: string;
+  emptySentence: string;
+  onChapterOpened?: (chapter: { id: string; label: string } | null) => void;
+}) {
+  const [load, setLoad] = useState<Fetched<HistoryComparison> | null>(null);
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+
+  useEffect(() => {
+    let live = true;
+    setLoad(null);
+    setOpen(new Set());
+    void compareHistory(from, to).then((answer) => {
+      if (live) setLoad(answer);
+    });
+    return () => {
+      live = false;
+    };
+  }, [from, to]);
+
+  const toggle = (key: string, change: HistoryChange) => {
+    const next = new Set(open);
+    const opening = !next.has(key);
+    if (opening) next.add(key);
+    else next.delete(key);
+    setOpen(next);
+    if (change.kind !== "chapter" || onChapterOpened === undefined) return;
+    if (opening) {
+      onChapterOpened({ id: change.id, label: entryName(change.kind, change.number, change.name) });
+      return;
+    }
+    // 收起的是跟着底部那颗按钮的那一章：换成还开着的另一章，没有就交回去。
+    const stillOpen = load?.ok === true
+      ? load.value.changes.find(
+          (item) => item.kind === "chapter" && next.has(`${item.kind}:${item.id}`),
+        )
+      : undefined;
+    onChapterOpened(
+      stillOpen === undefined
+        ? null
+        : { id: stillOpen.id, label: entryName(stillOpen.kind, stillOpen.number, stillOpen.name) },
+    );
+  };
+
+  return (
+    <section aria-label={title} data-change-section={direction} className="mt-6">
+      <h4 className="text-[12px] font-semibold text-[#766b60]">{title}</h4>
+      {load === null && <Bars count={4} />}
+      {load !== null && !load.ok && (
+        <p className="mt-3 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-6 text-[#9a5a00]">
+          比不出来：{reasonOf(load.failure)}。
+        </p>
+      )}
+      {load !== null && load.ok && load.value.changes.length === 0 && (
+        <p className="mt-3 text-[13px] text-[#a1968b]">{emptySentence}</p>
+      )}
+      {load !== null &&
+        load.ok &&
+        changeBlocks(load.value, direction).map((block) => (
+          <div key={block.kind} data-change-block={block.kind} className="mt-4">
+            <div className="flex items-baseline gap-2 border-b border-[#ece5dc] pb-1.5">
+              <span className="text-[12px] font-semibold text-[#5c554e]">{block.heading}</span>
+              <span className="text-[11px] tabular-nums text-[#b3a89c]">{block.rows.length}</span>
+            </div>
+            <ul>
+              {block.rows.map((row) => {
+                const expanded = open.has(row.key);
+                return (
+                  <li key={row.key}>
+                    <button
+                      type="button"
+                      aria-expanded={expanded}
+                      data-change-row={row.key}
+                      onClick={() => toggle(row.key, row.change)}
+                      className="flex w-full items-baseline gap-2 rounded-md px-1 py-1.5 text-left text-[13px] transition hover:bg-[#f5f1eb]"
+                    >
+                      <span className="shrink-0 self-center text-[#b3a89c]">
+                        <Caret open={expanded} />
+                      </span>
+                      {row.verb !== null && (
+                        <span className="shrink-0 text-[12px] text-[#8d8277]">{row.verb}</span>
+                      )}
+                      <span className="min-w-0 truncate text-[#3f3934]">{row.label}</span>
+                      {row.meta !== null && (
+                        <span className="min-w-0 shrink truncate text-[12px] tabular-nums text-[#a1968b]">
+                          · {row.meta}
+                        </span>
+                      )}
+                    </button>
+                    {expanded && <EntryDetail from={from} to={to} change={row.change} />}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+    </section>
+  );
+}

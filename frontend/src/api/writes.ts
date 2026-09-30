@@ -892,13 +892,17 @@ function checked<T>(
   return { ok: true, value: payload };
 }
 
-/** 列表。`history/` 读不出来时后端整个历史面 500，这里如实报上去。 */
-export async function listHistoryVersions(): Promise<Fetched<HistoryVersion[]>> {
+/**
+ * 列表。`history/` 读不出来时后端整个历史面 500，这里如实报上去。
+ *
+ * 2026-09-30（H1）起每一行多一格 `summary`（相比紧挨在它下面那一份改了什么）。原来那五格一个字节没动，所以先过
+ * `isHistoryVersion`，再逐格验摘要——摘要少一格也不算成功。
+ */
+export async function listHistoryVersions(): Promise<Fetched<HistoryListEntry[]>> {
   const answered = await request("/history", "GET");
   return checked(
     answered,
-    (value): value is HistoryVersion[] =>
-      Array.isArray(value) && value.every(isHistoryVersion),
+    (value): value is HistoryListEntry[] => Array.isArray(value) && value.every(isListEntry),
     "历史版本列表",
   );
 }
@@ -947,6 +951,326 @@ export async function restoreHistoryVersion(
 ): Promise<Fetched<HistoryRestoreResponse>> {
   const answered = await request(`/history/${id(versionId)}/restore`, "POST");
   return checked(answered, isRestoreResponse, "还原");
+}
+
+// ---------------------------------------------------------------------------
+// 历史版本：改了什么（后端 H1，2026-09-30）
+// ---------------------------------------------------------------------------
+
+/**
+ * 「改了什么」那几条：列表每一行的摘要（上面 `listHistoryVersions`）、「当前」、两份对照、一条的前后，还有手动那几份的
+ * 改名 / 删除。合同在 be 的 H1 报告「1. 接口」「形状」两节。
+ *
+ * **方向写死：`added` 是 `to` 有、`from` 没有的**（`deleted` 反过来）。`from` / `to` 都可以是一份的 id，或字面量
+ * `current`（现在的书，`CURRENT_BOOK`）。
+ *
+ * 回包逐格验，照上面 `isHistoryVersion` 那一套：少一格、多出一种认不出的类 / 格 / 状态，都不算成功
+ * （`invalid_response`）——界面拿一份自己没看懂的东西去画，作者会以为他看见的是真的。认得哪几种写成
+ * `Record<…, true>`：后端往枚举里加一种、`schema.ts` 重新生成，这里当场类型红；运行时判回包也靠同一张表。
+ */
+export type HistoryListEntry = components["schemas"]["HistoryListEntry"];
+export type HistorySummary = components["schemas"]["HistorySummary"];
+export type HistoryKindCount = components["schemas"]["HistoryKindCount"];
+export type HistoryKind = HistoryKindCount["kind"];
+export type HistoryCurrent = components["schemas"]["HistoryCurrent"];
+export type HistoryComparison = components["schemas"]["HistoryComparison"];
+export type HistoryChange = components["schemas"]["HistoryChange"];
+export type HistoryFieldName = HistoryChange["fields"][number];
+export type HistoryChangeDetail = components["schemas"]["HistoryChangeDetail"];
+export type HistoryFieldDetail = components["schemas"]["HistoryFieldDetail"];
+export type HistoryFieldValue = components["schemas"]["HistoryFieldValue"];
+export type HistoryDiffPart = components["schemas"]["HistoryDiffPart"];
+export type HistorySpan = components["schemas"]["HistorySpan"];
+export type HistorySpanEnd = components["schemas"]["HistorySpanEnd"];
+export type HistoryAddressForm = components["schemas"]["HistoryAddressForm"];
+export type HistoryDeletion = components["schemas"]["HistoryDeletion"];
+type HistoryRenameBody = components["schemas"]["HistoryRename"];
+type HistoryTextRange = components["schemas"]["BeatTextRange"];
+
+/** 「现在的书」在 `from` / `to` 里的写法。只写这一处，别处拼字面量拼错了是一次 404。 */
+export const CURRENT_BOOK = "current";
+
+const HISTORY_KINDS: Record<HistoryKind, true> = {
+  work: true,
+  chapter: true,
+  volume: true,
+  chapterOutline: true,
+  beat: true,
+  storyLine: true,
+  planNode: true,
+  timeNode: true,
+  concept: true,
+  relation: true,
+  material: true,
+  note: true,
+  noteFolder: true,
+  writingRule: true,
+};
+
+const HISTORY_FIELDS: Record<HistoryFieldName, true> = {
+  title: true,
+  text: true,
+  outline: true,
+  timePointId: true,
+  color: true,
+  range: true,
+  body: true,
+  description: true,
+  type: true,
+  aliases: true,
+  addressForms: true,
+  existsFrom: true,
+  existsUntil: true,
+  snapshots: true,
+  aId: true,
+  bId: true,
+  directed: true,
+  useWhen: true,
+  enabled: true,
+  textRefs: true,
+  location: true,
+  order: true,
+};
+
+const SUMMARY_STATUSES: Record<HistorySummary["status"], true> = {
+  ok: true,
+  first: true,
+  "base-missing": true,
+  missing: true,
+};
+
+const CHANGE_KINDS: Record<HistoryChange["change"], true> = {
+  added: true,
+  deleted: true,
+  changed: true,
+};
+
+const DETAIL_CHANGE_KINDS: Record<HistoryChangeDetail["change"], true> = {
+  ...CHANGE_KINDS,
+  unchanged: true,
+};
+
+const DIFF_KINDS: Record<HistoryDiffPart["kind"], true> = {
+  same: true,
+  added: true,
+  removed: true,
+};
+
+function isOneOf<K extends string>(table: Record<K, true>, value: unknown): value is K {
+  return typeof value === "string" && Object.prototype.hasOwnProperty.call(table, value);
+}
+
+const isString = (value: unknown): value is string => typeof value === "string";
+const isCount = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value);
+const isStringOrNull = (value: unknown) => value === null || isString(value);
+const isCountOrNull = (value: unknown) => value === null || isCount(value);
+
+function isListOf<T>(value: unknown, guard: (item: unknown) => item is T): value is T[] {
+  return Array.isArray(value) && value.every(guard);
+}
+
+function isKindCount(value: unknown): value is HistoryKindCount {
+  return (
+    isOneOf(HISTORY_KINDS, field(value, "kind")) &&
+    isCount(field(value, "added")) &&
+    isCount(field(value, "deleted")) &&
+    isCount(field(value, "changed"))
+  );
+}
+
+function isSummary(value: unknown): value is HistorySummary {
+  return (
+    isOneOf(SUMMARY_STATUSES, field(value, "status")) &&
+    isStringOrNull(field(value, "baseId")) &&
+    isListOf(field(value, "counts"), isKindCount) &&
+    isCount(field(value, "plus")) &&
+    isCount(field(value, "minus")) &&
+    isListOf(field(value, "chapterIds"), isString)
+  );
+}
+
+function isListEntry(value: unknown): value is HistoryListEntry {
+  return isHistoryVersion(value) && isSummary(field(value, "summary"));
+}
+
+function isCurrent(value: unknown): value is HistoryCurrent {
+  return (
+    isStringOrNull(field(value, "latestId")) &&
+    typeof field(value, "identical") === "boolean" &&
+    isSummary(field(value, "summary"))
+  );
+}
+
+function isFieldName(value: unknown): value is HistoryFieldName {
+  return isOneOf(HISTORY_FIELDS, value);
+}
+
+function isChange(value: unknown): value is HistoryChange {
+  return (
+    isOneOf(HISTORY_KINDS, field(value, "kind")) &&
+    isString(field(value, "id")) &&
+    isString(field(value, "name")) &&
+    isCountOrNull(field(value, "number")) &&
+    isOneOf(CHANGE_KINDS, field(value, "change")) &&
+    isListOf(field(value, "fields"), isFieldName) &&
+    isCountOrNull(field(value, "plus")) &&
+    isCountOrNull(field(value, "minus"))
+  );
+}
+
+function isComparison(value: unknown): value is HistoryComparison {
+  return (
+    isString(field(value, "from")) &&
+    isString(field(value, "to")) &&
+    isListOf(field(value, "changes"), isChange) &&
+    isListOf(field(value, "counts"), isKindCount) &&
+    isCount(field(value, "plus")) &&
+    isCount(field(value, "minus")) &&
+    isListOf(field(value, "chapterIds"), isString)
+  );
+}
+
+function isDiffPart(value: unknown): value is HistoryDiffPart {
+  return isString(field(value, "text")) && isOneOf(DIFF_KINDS, field(value, "kind"));
+}
+
+function isTextRange(value: unknown): value is HistoryTextRange {
+  return isCount(field(value, "start")) && isCount(field(value, "end"));
+}
+
+function isSpanEnd(value: unknown): value is HistorySpanEnd {
+  return (
+    isStringOrNull(field(value, "chapterId")) &&
+    isStringOrNull(field(value, "chapterName")) &&
+    isCountOrNull(field(value, "chapterNumber")) &&
+    isStringOrNull(field(value, "beatId")) &&
+    isStringOrNull(field(value, "beatName"))
+  );
+}
+
+function isSpan(value: unknown): value is HistorySpan {
+  return (
+    isSpanEnd(field(value, "from")) &&
+    isSpanEnd(field(value, "to")) &&
+    isStringOrNull(field(value, "timePointId")) &&
+    isStringOrNull(field(value, "timePointName"))
+  );
+}
+
+function isAddressForm(value: unknown): value is HistoryAddressForm {
+  return (
+    isStringOrNull(field(value, "speakerId")) &&
+    isStringOrNull(field(value, "speakerName")) &&
+    isStringOrNull(field(value, "addresseeId")) &&
+    isStringOrNull(field(value, "addresseeName")) &&
+    isString(field(value, "form")) &&
+    isString(field(value, "note"))
+  );
+}
+
+/** 一格在一边的值：按格子只填一两样，其余是 `null`——**是 `null`，不是没有这个键**，缺键照样不算。 */
+function isFieldValue(value: unknown): value is HistoryFieldValue {
+  const nullOr = (item: unknown, guard: (item: unknown) => boolean) =>
+    item === null || guard(item);
+  const flag = field(value, "flag");
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    isStringOrNull(field(value, "text")) &&
+    isStringOrNull(field(value, "ref")) &&
+    (flag === null || typeof flag === "boolean") &&
+    nullOr(field(value, "items"), (item) => isListOf(item, isString)) &&
+    isCountOrNull(field(value, "number")) &&
+    nullOr(field(value, "range"), isTextRange) &&
+    nullOr(field(value, "spans"), (item) => isListOf(item, isSpan)) &&
+    nullOr(field(value, "forms"), (item) => isListOf(item, isAddressForm))
+  );
+}
+
+function isFieldDetail(value: unknown): value is HistoryFieldDetail {
+  const before = field(value, "before");
+  const after = field(value, "after");
+  const diff = field(value, "diff");
+  return (
+    isFieldName(field(value, "field")) &&
+    isStringOrNull(field(value, "timePointId")) &&
+    isStringOrNull(field(value, "timePointName")) &&
+    typeof field(value, "changed") === "boolean" &&
+    typeof field(value, "long") === "boolean" &&
+    (before === null || isFieldValue(before)) &&
+    (after === null || isFieldValue(after)) &&
+    (diff === null || isListOf(diff, isDiffPart)) &&
+    isCountOrNull(field(value, "plus")) &&
+    isCountOrNull(field(value, "minus"))
+  );
+}
+
+function isChangeDetail(value: unknown): value is HistoryChangeDetail {
+  return (
+    isString(field(value, "from")) &&
+    isString(field(value, "to")) &&
+    isOneOf(HISTORY_KINDS, field(value, "kind")) &&
+    isString(field(value, "id")) &&
+    isString(field(value, "name")) &&
+    isCountOrNull(field(value, "number")) &&
+    isOneOf(DETAIL_CHANGE_KINDS, field(value, "change")) &&
+    isListOf(field(value, "fields"), isFieldDetail)
+  );
+}
+
+/** 「当前」：现在的书相比最近一份。一份都没存过时 `latestId` 为空、摘要 `first`。 */
+export async function fetchHistoryCurrent(): Promise<Fetched<HistoryCurrent>> {
+  const answered = await request("/history/current", "GET");
+  return checked(answered, isCurrent, "「当前」的摘要");
+}
+
+/**
+ * 两份之间的逐条清单。三种用法（H1 报告）：这一份相比上一份 = `from=<summary.baseId>&to=<这一份>`；「当前」详情 =
+ * `from=<latestId>&to=current`；「和当前比」（还原到这一份会改掉什么）= `from=current&to=<这一份>`。
+ */
+export async function compareHistory(
+  from: string,
+  to: string,
+): Promise<Fetched<HistoryComparison>> {
+  const query = new URLSearchParams({ from, to });
+  const answered = await request(`/history/compare?${query.toString()}`, "GET");
+  return checked(answered, isComparison, "两份对照");
+}
+
+/** 清单里一条在两边的内容（点开一行才取）。长文字格带后端算好的逐字对照 `diff`——**前端不再算一遍**。 */
+export async function fetchHistoryChange(
+  from: string,
+  to: string,
+  kind: HistoryKind,
+  entryId: string,
+): Promise<Fetched<HistoryChangeDetail>> {
+  const query = new URLSearchParams({ from, to, kind, id: entryId });
+  const answered = await request(`/history/compare/entry?${query.toString()}`, "GET");
+  return checked(answered, isChangeDetail, "这一条的前后");
+}
+
+/** 改名（只收手动的；自动的后端回 422）。回的是改过名的那一行，没有 `summary`。 */
+export async function renameHistoryVersion(
+  versionId: string,
+  label: string,
+): Promise<Fetched<HistoryVersion>> {
+  const body: HistoryRenameBody = { label };
+  const answered = await request(`/history/${id(versionId)}`, "PATCH", body);
+  return checked(answered, isHistoryVersion, "改名");
+}
+
+/**
+ * 删掉一份（只收手动的，连快照文件一起）。回包说删的是哪一份；**说的不是我要删的那一份，也不算成功**——那是两边对
+ * 「刚才删了什么」的理解分了叉。
+ */
+export async function deleteHistoryVersion(versionId: string): Promise<Fetched<HistoryDeletion>> {
+  const answered = await request(`/history/${id(versionId)}`, "DELETE");
+  return checked(
+    answered,
+    (value): value is HistoryDeletion => field(value, "deleted") === versionId,
+    "删除这一份",
+  );
 }
 
 // ---------------------------------------------------------------------------

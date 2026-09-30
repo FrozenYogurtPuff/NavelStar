@@ -3,6 +3,7 @@ import type {
   HistoryRestoreImpact,
   HistoryRestoreResponse,
   HistorySource,
+  HistorySummary,
   HistoryVersion,
   WriteFailure,
 } from "../api/writes";
@@ -56,9 +57,8 @@ const AUTOMATIC_REASON: Record<Exclude<HistorySource, "manual">, string> = {
 /**
  * 手动那条没名字时显示什么。后端拒收空名，所以这是给历史数据兜底的。
  *
- * **全仓只有这一处，而且不导出。** 作品级和「本章历史」两张面板显示一行叫什么
- * 走的是同一个 `versionTitle`（理由在 `chapterVersions.ts` 「一行叫什么」那段），
- * 所以这句兜底没有第二个地方可以漂。曾经导出过一次，是给章级那份自己的标题函数用
+ * **全仓只有这一处，而且不导出。** 一行叫什么只走 `versionTitle` 一个函数（~~作品级和「本章历史」两张面板共用~~——
+ * 「本章历史」H2b 并进了这张面板），所以这句兜底没有第二个地方可以漂。曾经导出过一次，是给章级那份自己的标题函数用
  * 的——那份已经删了。
  */
 const UNNAMED = "未命名的一份";
@@ -74,17 +74,22 @@ const UNNAMED = "未命名的一份";
  *    正常的历史数据，不是错误——不显示，也就没有「有的行有名字、有的行没有」这种
  *    看起来像坏了的列表。
  *
- * 只收 `{source, label}` 而不是整条 `HistoryVersion`，和下面 `VersionLike` 同一个办
- * 法、同一个理由：章级那一条回的是 `versionId` 不是 `id`、也没有 `packageTitle`，
- * 放宽之后「本章历史」不用补假字段就能直接调这一个（`ChapterHistoryPanel.tsx`），
- * 而不是照抄一份。**这是一次纯类型放宽**，运行时一个字节没动。
+ * 只收 `{source, label}` 而不是整条 `HistoryVersion`：当年是为了让「本章历史」那一条（回的是 `versionId`、没有
+ * `packageTitle`）不补假字段就能直接调这一个，**这是一次纯类型放宽**，运行时一个字节没动。那张抽屉 H2b 拆了，放宽
+ * 留着——TXT 导入和作品包那两处也是当场写一个字面量来算标题的（下一段）。
+ *
+ * **翻译 `source`，不印后端存下来的 `label`**（从 `chapterVersions.ts` 搬过来的那段理由，三件事各自成立）：
+ *  1. 两边只有一种对不上：`before-apply` / `before-import` / `before-restore` / `before-revert` 后端写的和
+ *     `AUTOMATIC_REASON` 一字不差；只有 `session` 分岔（作者书里那几条存的是「会话开始前」，这边「当天第一次改动前」）。
+ *  2. 分岔的那一种，后端那句是错的：一天一份，不是一次会话一份。
+ *  3. 翻译 `source` 修得了已经存下来的行，显示 `label` 修不了——后端哪天改对那句，同一张列表里会永远并排两句话。
  *
  * **写成泛型约束而不是 `version: {source, label}`，是必须的，别顺手改简单。** 后者
  * 会触发 TypeScript 对**新鲜对象字面量**的多余属性检查：`txtImport.ts` 和
  * `packages/transfer.test.ts` 都是当场写一个字面量传进来算标题的，一改就
  * `TS2353: Object literal may only specify known properties, and 'id' does not
- * exist in type …`。`VersionLike` 那次没出这个问题，正因为它自始至终只出现在
- * `groupVersions<V extends VersionLike>` 的约束位上。
+ * exist in type …`。`VersionLike` 那次没出这个问题，正因为它自始至终只出现在泛型的约束位上
+ * （从前是 ~~`groupVersions`~~，现在是 `historyTimeline<V extends VersionLike>`）。
  */
 export function versionTitle<V extends { source: HistorySource; label: string }>(
   version: V,
@@ -95,7 +100,7 @@ export function versionTitle<V extends { source: HistorySource; label: string }>
   }
   /*
     「删除文件夹「X」前」印**后端那句标签**，不翻译 source：别的几种自动存档一种原因一句话，这一种要说清删的是**哪个**文件夹
-    （同一天删过两个，分得清哪一份是哪一个），而文件夹名只在标签里。`chapterVersions.ts` 头上「翻译 source、不印 label」的理由
+    （同一天删过两个，分得清哪一份是哪一个），而文件夹名只在标签里。上面「翻译 source、不印 label」的理由
     说的是措辞会漂的那几种；这一句的名字部分不是措辞，是事实，由后端 `history.before_delete_folder` 一处写。
   */
   if (version.source === "before-delete") {
@@ -105,7 +110,7 @@ export function versionTitle<V extends { source: HistorySource; label: string }>
   return AUTOMATIC_REASON[version.source];
 }
 
-/** 手动的是作者存的，自动的是程序存的。筛选「手动保存」、小签上那枚别针、「本章历史」的分组都按这一条分。 */
+/** 手动的是作者存的，自动的是程序存的。筛选「手动保存」、小签上那枚别针、只有手动的能改名 / 删除，都按这一条分。 */
 export function isManual(version: { source: HistorySource }): boolean {
   return version.source === "manual";
 }
@@ -126,7 +131,7 @@ export function isManual(version: { source: HistorySource }): boolean {
  * 用词对齐应用里别处对作者说的：提议卡上那两颗按钮是「采纳」「撤回」，所以是「采纳前」「撤回前」；「导入前」「还原前」和
  * `AUTOMATIC_REASON`、TXT 导入那句回执（`txtImport.ts`）一字不差；删的是笔记文件夹，行上的名字已经写明是哪个文件夹，签上
  * 只说「删除前」。**行上的名字仍是 `versionTitle`**，「应用变更前」「撤回变更前」两句和签上的词不一样——那两句要不要跟着改
- * 牵涉「本章历史」和后端标签，这一版不动，对照表写在 H2a 报告里交 CONTROL 定。
+ * 牵涉后端标签（和 09-30 那时还在的「本章历史」），这一版不动，对照表写在 H2 报告里交 CONTROL 定。
  */
 export const SOURCE_TAG: Record<HistorySource, string> = {
   manual: "手动",
@@ -240,12 +245,10 @@ function dayKey(createdAt: string): string {
 // ---------------------------------------------------------------------------
 
 /**
- * 排序与分段只认这三样。
+ * 排序与分段只认这三样（再加「本章」那一档要看的摘要，见 `HistoryRow`）。
  *
- * 收窄到这个形状而不是 `HistoryVersion`，是为了「本章历史」能真的复用下面这个
- * 函数，而不是照抄一份。章级那一份回的是 `versionId` 不是 `id`、也没有
- * `packageTitle`，改成结构型之后它补一个 `id` 就进得来（`chapterVersions.ts` 的
- * `chapterVersionRow`）。**这是一次纯类型放宽**，运行时一个字节没动。
+ * ~~收窄到这个形状是为了「本章历史」能复用分组~~——2026-09-30（H2b）「本章历史」那具抽屉拆了，它的本事并进了这张面板
+ * （「本章」筛选、只拿回这一章），`groupVersions` / `VersionGroups` 跟着删了。形状留着：测试里造一行不必补齐五格。
  */
 export type VersionLike = {
   id: string;
@@ -253,12 +256,13 @@ export type VersionLike = {
   source: HistorySource;
 };
 
-export type VersionGroups<V extends VersionLike = HistoryVersion> = {
-  /** 作者自己存的。**永远排在上面**，而且不折叠。 */
-  manual: V[];
-  /** 程序存的。默认折叠——它们是兜底，不是作者要找的那一条。 */
-  automatic: V[];
-};
+/**
+ * 列表里的一行：存下的那一份，加它的摘要（相比紧挨在它下面那一份改了什么，后端 H1 算的）。
+ *
+ * `summary` 是 `null` 的只有一种：刚按「手动保存」存好、当场插进列表的那一行——`POST /history` 回的那一行没有摘要，
+ * 随后那一次重读才带回来。不编一个：编一个「没有差别」就是一句假话。
+ */
+export type HistoryRow = HistoryVersion & { summary: HistorySummary | null };
 
 /**
  * 时间戳读不出来的排到最后，而不是排到最前。
@@ -285,26 +289,39 @@ function newestFirst(a: VersionLike, b: VersionLike): number {
   return gap !== 0 && !Number.isNaN(gap) ? gap : b.id.localeCompare(a.id);
 }
 
+/*
+  ~~`groupVersions`：手动的在上、自动的在下~~——作品级那一面 2026-09-30（H2a）起不按来源分组、不折叠；最后一个用它的
+  「本章历史」（`chapterVersions.ts`）H2b 拆了，它连同 `VersionGroups` 一起删。
+*/
+
 /**
- * 手动的在上、自动的在下，两组各自新的在前。
+ * 列表上面那一排分段按钮：「全部 ｜ 手动保存 ｜ 本章 · 第3章 青绫纸」。
  *
- * **只剩「本章历史」在用**（`chapterVersions.ts`）。作品级那一面 2026-09-30 起不按来源分组、不折叠（作者原话在
- * `SOURCE_TAG` 上），走下面的 `historyTimeline`；章级那一格 H2b 并进新面板之后，这一个连同 `VersionGroups` 一起删。
+ * 「本章」只留这一章改过的那几份：摘要里的 `chapterIds`（后端只数正文那一类——章名、正文、故事时间、位置、顺序；章纲和
+ * 节拍改了不算进去，H1 报告第 8 节）。是哪一章由调用点给（`historyTimeline` 的 `chapterId`）。
  */
-export function groupVersions<V extends VersionLike>(
-  versions: readonly V[],
-): VersionGroups<V> {
-  return {
-    manual: versions.filter(isManual).sort(newestFirst),
-    automatic: versions.filter((version) => !isManual(version)).sort(newestFirst),
-  };
+export type HistoryFilter = "all" | "manual" | "chapter";
+
+/** 这一份改没改过那一章。摘要还没回来（刚存的那一行）或者比不出来（`first` / `base-missing` / `missing`）都答不上「改过」。 */
+function touchesChapter(row: { summary?: HistorySummary | null }, chapterId: string): boolean {
+  const summary = row.summary ?? null;
+  return summary !== null && summary.status === "ok" && summary.chapterIds.includes(chapterId);
 }
 
-/** 列表上面那一排分段按钮：「全部 ｜ 手动保存」。（「本章」等 H2b。） */
-export type HistoryFilter = "all" | "manual";
+function keptBy<V extends VersionLike & { summary?: HistorySummary | null }>(
+  versions: readonly V[],
+  filter: HistoryFilter,
+  chapterId: string | null,
+): V[] {
+  if (filter === "manual") return versions.filter(isManual);
+  if (filter === "chapter") {
+    return chapterId === null ? [] : versions.filter((row) => touchesChapter(row, chapterId));
+  }
+  return [...versions];
+}
 
 /** 列表里的一段：一个日期抬头，底下是那一天存下的那几份，新的在前。 */
-export type DaySection<V extends VersionLike = HistoryVersion> = {
+export type DaySection<V extends VersionLike = HistoryRow> = {
   /** 本机日历上的那一天（`2026-09-30`）；读不出时间的那一段是 `"unknown"`。React 的 key 也用它。 */
   key: string;
   heading: string;
@@ -320,14 +337,13 @@ export type DaySection<V extends VersionLike = HistoryVersion> = {
  * 读不出时间的那几份排在最后（`timeKey`），自成「时间不详」一段；排序之后同一天的必然挨着，所以一趟扫下来就切得完。
  * 「当前」那一行不在这里：它不是存下来的一份，是面板自己钉在第一行的（`HistoryPanel.tsx`）。
  */
-export function historyTimeline<V extends VersionLike>(
+export function historyTimeline<V extends VersionLike & { summary?: HistorySummary | null }>(
   versions: readonly V[],
   now: Date,
   filter: HistoryFilter,
+  chapterId: string | null = null,
 ): DaySection<V>[] {
-  const kept = (filter === "manual" ? versions.filter(isManual) : [...versions]).sort(
-    newestFirst,
-  );
+  const kept = keptBy(versions, filter, chapterId).sort(newestFirst);
   const sections: DaySection<V>[] = [];
   for (const version of kept) {
     const key = dayKey(version.createdAt);
@@ -352,7 +368,7 @@ export function historyTimeline<V extends VersionLike>(
  * 「刚才的改动已经还原」这半句，而历史面这几次请求失败时本地什么都没回滚，那半句
  * 是假的。同一个函数说两件不同的事，比两句话更贵。
  *
- * 导出是给「本章历史」用的（`chapterVersions.ts`）：那一格的失败是同一族——
+ * 导出是给「只拿回这一章」（`chapterVersions.ts`）和「改了什么」（`historyChanges.ts`）用的：同一族失败——
  * 同一批路由、同样什么都没回滚。再写一份「连不上本机服务」就是两句会各自漂的话。
  */
 export function reasonOf(failure: WriteFailure): string {
@@ -391,7 +407,27 @@ export type HistoryListView =
   | { state: "unavailable"; message: string }
   /** 这一档筛选下一份都没有。「当前」那一行照样在（它不是存下来的），这一句画在它下面。 */
   | { state: "empty"; message: string }
-  | { state: "ready"; sections: DaySection[] };
+  | { state: "ready"; sections: DaySection<HistoryRow>[] };
+
+/**
+ * 「本章」那一档一份都没有时说什么。**「一份都没存过」和「存过、但没有一份改过这一章」是两屏**（原「本章历史」
+ * `chapterHistoryView` 守的那一条，搬过来了）：后者要说清存档是有的；有的份比不出改了什么（下面那一份没了、自己的文件
+ * 没了、刚存还没读回摘要），那几份挑不出来，数目分开说，不吞成「没改过」。
+ */
+function chapterEmptyMessage(rows: readonly HistoryRow[]): string {
+  if (rows.length === 0) return "还没有存下任何一份。";
+  const unknown = rows.filter(
+    (row) =>
+      row.summary === null ||
+      row.summary.status === "base-missing" ||
+      row.summary.status === "missing",
+  ).length;
+  if (unknown === 0) return "存下的这几份里，没有一份改过这一章。";
+  if (unknown === rows.length) {
+    return `这 ${unknown} 份都看不出改了什么，挑不出改过这一章的。`;
+  }
+  return `存下的这几份里没有改过这一章的；另有 ${unknown} 份看不出改了什么。`;
+}
 
 /**
  * 列表这一屏该显示什么。`null` 表示还没回来。
@@ -404,9 +440,10 @@ export type HistoryListView =
  * ~~`automaticSummary`（折叠条上那句「自动存下的（N 份）」）~~——2026-09-30 自动的不再折叠，那一条连同那句话一起删了。
  */
 export function historyListView(
-  load: Fetched<HistoryVersion[]> | null,
+  load: Fetched<HistoryRow[]> | null,
   now: Date,
   filter: HistoryFilter,
+  chapterId: string | null = null,
 ): HistoryListView {
   if (load === null) return { state: "loading" };
   if (!load.ok) {
@@ -415,12 +452,15 @@ export function historyListView(
       message: `${HISTORY_TITLE}暂时不可用：${reasonOf(load.failure)}。你照常写，写入不受影响。`,
     };
   }
-  const sections = historyTimeline(load.value, now, filter);
+  const sections = historyTimeline(load.value, now, filter, chapterId);
   if (sections.length === 0) {
-    return {
-      state: "empty",
-      message: filter === "manual" ? "还没有手动保存过。" : "还没有存下任何一份。",
-    };
+    const message =
+      filter === "manual"
+        ? "还没有手动保存过。"
+        : filter === "chapter"
+          ? chapterEmptyMessage(load.value)
+          : "还没有存下任何一份。";
+    return { state: "empty", message };
   }
   return { state: "ready", sections };
 }

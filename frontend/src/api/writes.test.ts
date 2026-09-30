@@ -1,8 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  compareHistory,
   createBeat,
   createConcept,
   createHistoryVersion,
+  deleteHistoryVersion,
+  fetchHistoryChange,
+  fetchHistoryCurrent,
+  renameHistoryVersion,
   createNote,
   createNoteFolder,
   createPlanNode,
@@ -1102,6 +1107,8 @@ describe("撤回 · 发出去的是哪一个请求", () => {
   });
 
   it("删文件夹之前那一份（before-delete，2026-09-29）：列表里有它，整张列表照样读得回——漏认一种 source，列表整张读不回来", async () => {
+    // 2026-09-30（H1）起每一行多一格摘要，少了它整张不算成功（下面「历史版本 · 改了什么」那一组）。
+    const summary = { status: "first", baseId: null, counts: [], plus: 0, minus: 0, chapterIds: [] };
     const versions = [
       {
         id: "v2",
@@ -1109,11 +1116,138 @@ describe("撤回 · 发出去的是哪一个请求", () => {
         label: "删除文件夹「人物」前",
         packageTitle: "某本书",
         source: "before-delete",
+        summary: { ...summary, status: "ok", baseId: "v1" },
       },
-      { id: "v1", createdAt: "2026-09-29T09:00:00Z", label: "当天第一次改动前", packageTitle: "某本书", source: "session" },
+      { id: "v1", createdAt: "2026-09-29T09:00:00Z", label: "当天第一次改动前", packageTitle: "某本书", source: "session", summary },
     ];
     capture(200, versions);
     expect(await listHistoryVersions()).toEqual({ ok: true, value: versions });
+  });
+});
+
+/**
+ * 「历史版本 · 改了什么」那几条（后端 H1）：回包逐格验，照 `isHistoryVersion` 那一套——**少一格不算成功**，认不出的类 / 格 /
+ * 状态也不算。每一条都拿一份对的回包先证明认得出，再删掉 / 改坏一格证明认得出「不对」。
+ */
+describe("历史版本 · 改了什么（H1 那六条）", () => {
+  const summary = {
+    status: "ok",
+    baseId: "v1",
+    counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }],
+    plus: 12,
+    minus: 3,
+    chapterIds: ["c3"],
+  };
+  const row = {
+    id: "v2",
+    createdAt: "2026-09-30T01:20:00Z",
+    label: "开工那一版",
+    packageTitle: "某本书",
+    source: "manual",
+    summary,
+  };
+
+  it("列表：每一行的摘要逐格验，少一格、认不出的状态或类都不算成功", async () => {
+    capture(200, [row]);
+    expect(await listHistoryVersions()).toEqual({ ok: true, value: [row] });
+
+    const { chapterIds: _dropped, ...noChapterIds } = summary;
+    for (const broken of [
+      { ...row, summary: noChapterIds },
+      { ...row, summary: { ...summary, status: "stale" } },
+      { ...row, summary: { ...summary, counts: [{ kind: "sticker", added: 0, deleted: 0, changed: 1 }] } },
+      { ...row, summary: { ...summary, plus: "12" } },
+      (({ summary: _gone, ...plain }) => plain)(row),
+    ]) {
+      capture(200, [broken]);
+      expect(await listHistoryVersions()).toMatchObject({ ok: false, failure: { kind: "invalid_response" } });
+    }
+  });
+
+  it("「当前」：GET /history/current，latestId / identical / summary 三格都要在", async () => {
+    const current = { latestId: "v2", identical: false, summary };
+    const spy = capture(200, current);
+    expect(await fetchHistoryCurrent()).toEqual({ ok: true, value: current });
+    expect(sent(spy)).toMatchObject({ url: "/api/history/current", method: "GET" });
+
+    capture(200, { latestId: "v2", summary });
+    expect(await fetchHistoryCurrent()).toMatchObject({ ok: false, failure: { kind: "invalid_response" } });
+  });
+
+  it("两份对照：from / to 走查询参数（current 原样），清单里每一条逐格验", async () => {
+    const change = { kind: "chapter", id: "c3", name: "青绫纸", number: 3, change: "changed", fields: ["text"], plus: 12, minus: 3 };
+    const comparison = { from: "current", to: "v2", changes: [change], counts: summary.counts, plus: 12, minus: 3, chapterIds: ["c3"] };
+    const spy = capture(200, comparison);
+    expect(await compareHistory("current", "v2")).toEqual({ ok: true, value: comparison });
+    const url = new URL(sent(spy).url, "http://test");
+    expect(url.pathname).toBe("/api/history/compare");
+    expect([url.searchParams.get("from"), url.searchParams.get("to")]).toEqual(["current", "v2"]);
+
+    for (const broken of [
+      { ...comparison, changes: [{ ...change, fields: ["color", "mood"] }] },
+      { ...comparison, changes: [{ ...change, change: "moved" }] },
+      (({ chapterIds: _gone, ...plain }) => plain)(comparison),
+    ]) {
+      capture(200, broken);
+      expect(await compareHistory("current", "v2")).toMatchObject({ ok: false, failure: { kind: "invalid_response" } });
+    }
+  });
+
+  it("一条的前后：from / to / kind / id 走查询参数；每一格、每一边的值都逐格验（是 null 不是没有这个键）", async () => {
+    const value = { text: "青绫", ref: null, flag: null, items: null, number: null, range: null, spans: null, forms: null };
+    const field = {
+      field: "text",
+      timePointId: null,
+      timePointName: null,
+      changed: true,
+      long: true,
+      before: value,
+      after: { ...value, text: "青绫纸" },
+      diff: [
+        { text: "青绫", kind: "same" },
+        { text: "纸", kind: "added" },
+      ],
+      plus: 1,
+      minus: 0,
+    };
+    const detail = { from: "v1", to: "v2", kind: "chapter", id: "c3", name: "青绫纸", number: 3, change: "changed", fields: [field] };
+    const spy = capture(200, detail);
+    expect(await fetchHistoryChange("v1", "v2", "chapter", "c3")).toEqual({ ok: true, value: detail });
+    const url = new URL(sent(spy).url, "http://test");
+    expect(url.pathname).toBe("/api/history/compare/entry");
+    expect(Object.fromEntries(url.searchParams)).toEqual({ from: "v1", to: "v2", kind: "chapter", id: "c3" });
+
+    const { forms: _gone, ...noForms } = value;
+    for (const broken of [
+      { ...detail, fields: [{ ...field, before: noForms }] },
+      { ...detail, fields: [{ ...field, diff: [{ text: "纸", kind: "moved" }] }] },
+      { ...detail, change: "renamed" },
+    ]) {
+      capture(200, broken);
+      expect(await fetchHistoryChange("v1", "v2", "chapter", "c3")).toMatchObject({
+        ok: false,
+        failure: { kind: "invalid_response" },
+      });
+    }
+  });
+
+  it("改名：PATCH /history/{id}，body 只有 label；回的是改过名的那一行（五格）", async () => {
+    const renamed = { id: "v2", createdAt: "2026-09-30T01:20:00Z", label: "定稿前", packageTitle: "某本书", source: "manual" };
+    const spy = capture(200, renamed);
+    expect(await renameHistoryVersion("v2", "定稿前")).toEqual({ ok: true, value: renamed });
+    expect(sent(spy)).toMatchObject({ url: "/api/history/v2", method: "PATCH", body: { label: "定稿前" } });
+
+    capture(422, { error: "constraint_violated", detail: "only manually saved history versions can be renamed or deleted" });
+    expect(await renameHistoryVersion("a1", "x")).toMatchObject({ ok: false, failure: { kind: "constraint_violated" } });
+  });
+
+  it("删除：DELETE /history/{id}；回包说删的不是这一份，也不算成功", async () => {
+    const spy = capture(200, { deleted: "v2" });
+    expect(await deleteHistoryVersion("v2")).toEqual({ ok: true, value: { deleted: "v2" } });
+    expect(sent(spy)).toMatchObject({ url: "/api/history/v2", method: "DELETE" });
+
+    capture(200, { deleted: "v9" });
+    expect(await deleteHistoryVersion("v2")).toMatchObject({ ok: false, failure: { kind: "invalid_response" } });
   });
 });
 

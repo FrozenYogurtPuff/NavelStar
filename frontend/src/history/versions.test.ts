@@ -1,20 +1,42 @@
 import { describe, expect, it } from "vitest";
 import type {
   Fetched,
+  HistoryChangeDetail,
+  HistoryComparison,
+  HistoryCurrent,
+  HistoryKind,
   HistoryRestoreImpact,
   HistoryRestoreResponse,
   HistorySource,
+  HistorySummary,
   HistoryVersion,
   WriteFailure,
 } from "../api/writes";
 import { work as sampleWork } from "../fixture";
+import {
+  chapterRestoreConfirmView,
+  chapterRestoreOutcomeMessage,
+  chapterTakeBackView,
+} from "./chapterVersions";
+import {
+  changeBlocks,
+  currentSummaryLine,
+  ENTRY_UNCHANGED,
+  fieldViews,
+  gapText,
+  KIND_WORD,
+  NO_CHANGES,
+  NO_CHANGES_TO_RESTORE,
+  SECTION_TITLE,
+  sectionStatusSentence,
+  summaryLine,
+} from "./historyChanges";
 import {
   canSave,
   clockLabel,
   dayHeading,
   defaultSaveLabel,
   fullClock,
-  groupVersions,
   historyListView,
   historyTimeline,
   HISTORY_TITLE,
@@ -27,6 +49,7 @@ import {
   SOURCE_TAG,
   sourceTag,
   versionTitle,
+  type HistoryRow,
 } from "./versions";
 
 /**
@@ -59,6 +82,22 @@ const version = (over: Partial<HistoryVersion> & { id: string }): HistoryVersion
   ...over,
 });
 
+/** 一份的摘要（后端 H1）：`chapters` 是它相比上一份改过的那几章（「本章」筛选看的就是这一格）。 */
+const summary = (chapters: string[] = [], status: HistorySummary["status"] = "ok"): HistorySummary => ({
+  status,
+  baseId: status === "first" ? null : "below",
+  counts: chapters.length === 0 ? [] : [{ kind: "chapter", added: 0, deleted: 0, changed: chapters.length }],
+  plus: chapters.length,
+  minus: 0,
+  chapterIds: chapters,
+});
+
+/** 列表里的一行：一份 + 它的摘要（`null` = 刚存下、摘要还没读回来）。 */
+const row = (
+  over: Partial<HistoryVersion> & { id: string },
+  rowSummary: HistorySummary | null = summary(),
+): HistoryRow => ({ ...version(over), summary: rowSummary });
+
 const failure = (kind: string, detail = "detail"): WriteFailure => ({ kind, detail });
 const failed = <T,>(kind: string, detail?: string): Fetched<T> => ({
   ok: false,
@@ -66,61 +105,53 @@ const failed = <T,>(kind: string, detail?: string): Fetched<T> => ({
 });
 
 /**
- * 这一组现在只守「本章历史」（`chapterVersions.ts` 借它分组）。作品级那一面 2026-09-30 起不分组、不折叠，
- * 判据在下面 `historyTimeline` 那一组。
+ * 「本章」那一档（H2b）。**这一组从前守的是「本章历史」那具抽屉的分组**（`groupVersions`：手动的在上、自动的在下、各自新的
+ * 在前、坏时间沉底）；抽屉拆了、分组函数跟着删了，它守的三件事改写成新面板上的「本章」筛选：只留改过这一章的那几份、照样
+ * 按时间不分组、坏时间照样沉底。
  */
-describe("groupVersions（本章历史）", () => {
-  it("手动的一组和自动的一组分开，谁也不掉进对方那一组", () => {
+describe("historyTimeline · 本章那一档", () => {
+  const now = new Date(2026, 8, 30, 20, 0);
+  const ids = (sections: { rows: { id: string }[] }[]) => sections.flatMap((section) => section.rows.map((one) => one.id));
+
+  it("只留摘要里改过这一章的那几份；比不出来的（最早那一份、下面那一份不在了、刚存还没读回摘要）一份都不算改过", () => {
     const versions = [
-      version({ id: "a1", source: "before-apply" }),
-      version({ id: "m1", source: "manual", label: "定稿前" }),
-      version({ id: "a2", source: "session" }),
-      version({ id: "m2", source: "manual", label: "改结局之前" }),
-      version({ id: "a3", source: "before-import" }),
-      version({ id: "a4", source: "before-restore" }),
+      row({ id: "a1", source: "before-apply", createdAt: at(2026, 9, 30, 10, 0) }, summary(["c3"])),
+      row({ id: "m1", source: "manual", label: "定稿前", createdAt: at(2026, 9, 30, 9, 0) }, summary(["c1", "c3"])),
+      row({ id: "a2", source: "session", createdAt: at(2026, 9, 30, 8, 0) }, summary(["c1"])),
+      row({ id: "m2", source: "manual", label: "别的章", createdAt: at(2026, 9, 29, 9, 0) }, summary([])),
+      row({ id: "gone", createdAt: at(2026, 9, 29, 8, 0) }, summary([], "base-missing")),
+      row({ id: "fresh", source: "manual", label: "刚存的", createdAt: at(2026, 9, 30, 11, 0) }, null),
+      row({ id: "oldest", createdAt: at(2026, 9, 28, 8, 0) }, summary([], "first")),
     ];
 
-    const groups = groupVersions(versions);
-
-    // 断言是对集合求值的，所以先把集合非空钉住。
-    expect(groups.manual.length).toBe(2);
-    expect(groups.automatic.length).toBe(4);
-    expect(groups.manual.map((one) => one.id).sort()).toEqual(["m1", "m2"]);
-    expect(groups.automatic.map((one) => one.id).sort()).toEqual([
-      "a1",
-      "a2",
-      "a3",
-      "a4",
-    ]);
-    expect(groups.manual.every((one) => one.source === "manual")).toBe(true);
-    expect(groups.automatic.some((one) => one.source === "manual")).toBe(false);
+    const kept = ids(historyTimeline(versions, now, "chapter", "c3"));
+    // 集合先钉住：确实挑出了东西，也确实筛掉了东西。
+    expect(kept).toEqual(["a1", "m1"]);
+    expect(ids(historyTimeline(versions, now, "all"))).toHaveLength(7);
+    expect(ids(historyTimeline(versions, now, "chapter", "c1"))).toEqual(["m1", "a2"]);
+    // 没有这一章（书里一章都没有）时一份都不留，而不是退回「全部」。
+    expect(ids(historyTimeline(versions, now, "chapter", null))).toEqual([]);
   });
 
-  it("两组各自新的在前，且不靠后端的 ORDER BY", () => {
-    // 故意用最旧的在最前的顺序喂进去：靠上游排序的实现会原样吐回来。
+  it("这一档照样不按来源分组、新的在前，而且不靠后端的 ORDER BY", () => {
+    // 故意用最旧的在最前的顺序喂进去：靠上游排序的实现会原样吐回来；分组的实现会把手动的排上去。
     const versions = [
-      version({ id: "m-old", source: "manual", label: "旧", createdAt: at(2026, 8, 1, 9, 0) }),
-      version({ id: "m-new", source: "manual", label: "新", createdAt: at(2026, 8, 28, 9, 0) }),
-      version({ id: "a-old", source: "session", createdAt: at(2026, 8, 2, 9, 0) }),
-      version({ id: "a-new", source: "session", createdAt: at(2026, 8, 27, 9, 0) }),
+      row({ id: "m-old", source: "manual", label: "旧", createdAt: at(2026, 9, 1, 9, 0) }, summary(["c3"])),
+      row({ id: "a-mid", source: "session", createdAt: at(2026, 9, 2, 9, 0) }, summary(["c3"])),
+      row({ id: "m-new", source: "manual", label: "新", createdAt: at(2026, 9, 28, 9, 0) }, summary(["c3"])),
+      row({ id: "a-new", source: "before-apply", createdAt: at(2026, 9, 29, 9, 0) }, summary(["c3"])),
     ];
 
-    const groups = groupVersions(versions);
-
-    expect(groups.manual.map((one) => one.id)).toEqual(["m-new", "m-old"]);
-    expect(groups.automatic.map((one) => one.id)).toEqual(["a-new", "a-old"]);
+    expect(ids(historyTimeline(versions, now, "chapter", "c3"))).toEqual(["a-new", "m-new", "a-mid", "m-old"]);
   });
 
-  it("时间戳读不出来的那一条排到最后，不是最前", () => {
+  it("时间戳读不出来的那一份排到最后，不是最前", () => {
     const versions = [
-      version({ id: "broken", source: "manual", label: "坏时间", createdAt: "不是时间" }),
-      version({ id: "good", source: "manual", label: "好时间", createdAt: at(2026, 1, 1, 0, 0) }),
+      row({ id: "broken", source: "manual", label: "坏时间", createdAt: "不是时间" }, summary(["c3"])),
+      row({ id: "good", source: "manual", label: "好时间", createdAt: at(2026, 1, 1, 0, 0) }, summary(["c3"])),
     ];
 
-    expect(groupVersions(versions).manual.map((one) => one.id)).toEqual([
-      "good",
-      "broken",
-    ]);
+    expect(ids(historyTimeline(versions, now, "chapter", "c3"))).toEqual(["good", "broken"]);
   });
 });
 
@@ -354,7 +385,7 @@ describe("historyListView", () => {
 
   it("history/ 读不出来时说「暂时不可用」，并且明说写入不受影响", () => {
     const view = historyListView(
-      failed<HistoryVersion[]>("http_500", "history index unreadable"),
+      failed<HistoryRow[]>("http_500", "history index unreadable"),
       now,
       "all",
     );
@@ -371,7 +402,7 @@ describe("historyListView", () => {
       message: "还没有存下任何一份。",
     });
     // 有自动的、没有手动的：「全部」那一档不空，「手动保存」那一档空。
-    const onlyAutomatic = { ok: true as const, value: [version({ id: "a" })] };
+    const onlyAutomatic = { ok: true as const, value: [row({ id: "a" })] };
     expect(historyListView(onlyAutomatic, now, "all").state).toBe("ready");
     expect(historyListView(onlyAutomatic, now, "manual")).toEqual({
       state: "empty",
@@ -379,13 +410,51 @@ describe("historyListView", () => {
     });
   });
 
+  /**
+   * 原「本章历史」`chapterHistoryView` 守的那一条搬过来：**「一份都没存过」和「存过、可没有一份改过这一章」是两屏**——后者要
+   * 让作者知道存档是有的；比不出改了什么的那几份（下面那一份不在了、自己的文件没了、刚存还没读回摘要）挑不出来，数目分开说，
+   * 不吞成「没改过」。
+   */
+  it("「本章」那一档一份都没有：一份没存过、存过但没改过这一章、有几份看不出改了什么——三句话", () => {
+    expect(historyListView({ ok: true, value: [] }, now, "chapter", "c3")).toEqual({
+      state: "empty",
+      message: "还没有存下任何一份。",
+    });
+    expect(
+      historyListView({ ok: true, value: [row({ id: "a" }, summary(["c1"]))] }, now, "chapter", "c3"),
+    ).toEqual({ state: "empty", message: "存下的这几份里，没有一份改过这一章。" });
+    expect(
+      historyListView(
+        {
+          ok: true,
+          value: [
+            row({ id: "a" }, summary(["c1"])),
+            row({ id: "b" }, summary([], "base-missing")),
+            row({ id: "c" }, null),
+          ],
+        },
+        now,
+        "chapter",
+        "c3",
+      ),
+    ).toEqual({ state: "empty", message: "存下的这几份里没有改过这一章的；另有 2 份看不出改了什么。" });
+    expect(
+      historyListView(
+        { ok: true, value: [row({ id: "b" }, summary([], "missing")), row({ id: "c" }, null)] },
+        now,
+        "chapter",
+        "c3",
+      ),
+    ).toEqual({ state: "empty", message: "这 2 份都看不出改了什么，挑不出改过这一章的。" });
+  });
+
   it("有东西时把日期段交出来，不是来源分组", () => {
     const view = historyListView(
       {
         ok: true,
         value: [
-          version({ id: "m", source: "manual", label: "定稿前", createdAt: at(2026, 8, 28, 9, 0) }),
-          version({ id: "a", createdAt: at(2026, 8, 28, 10, 0) }),
+          row({ id: "m", source: "manual", label: "定稿前", createdAt: at(2026, 8, 28, 9, 0) }),
+          row({ id: "a", createdAt: at(2026, 8, 28, 10, 0) }),
         ],
       },
       now,
@@ -569,19 +638,123 @@ describe("手动保存", () => {
  * 能产出的全部人话**求值，所以先把那个集合钉成非空——集合空掉的话下面每一条都会
  * 无条件通过，而这棵树正是被这个形状咬过的。
  */
+/**
+ * 「改了什么」（`historyChanges.ts`）和「只拿回这一章」（`chapterVersions.ts`）两个模块能说出口的每一句话（H2b）——防混那几条
+ * 扫的集合扩到它们。**喂的名字全是中性的**（卡叫「某张卡」、时间点叫「某个时间点」）：这里扫的是模块自己的措辞；设定卡随时间
+ * 点变的描述抬头上印的那个时间点名是书里的内容（`fieldViews` 头上写了为什么），不是这边的时钟。
+ */
+function changeSentences(): string[] {
+  const kinds = Object.keys(KIND_WORD) as HistoryKind[];
+  const ok = (over: Partial<HistorySummary> = {}): HistorySummary => ({
+    status: "ok",
+    baseId: "below",
+    counts: kinds.map((kind) => ({ kind, added: 1, deleted: 1, changed: 1 })),
+    plus: 1240,
+    minus: 86,
+    chapterIds: ["c1"],
+    ...over,
+  });
+  const fields = [
+    "title", "text", "outline", "timePointId", "color", "range", "body", "description", "type", "aliases", "addressForms",
+    "existsFrom", "existsUntil", "snapshots", "aId", "bId", "directed", "useWhen", "enabled", "textRefs", "location", "order",
+  ] as const;
+  const comparison: HistoryComparison = {
+    from: "a",
+    to: "b",
+    changes: kinds.flatMap((kind) =>
+      (["added", "deleted", "changed"] as const).map((changeKind) => ({
+        kind,
+        id: `${kind}-${changeKind}`,
+        name: kind === "note" ? "" : "某一条",
+        number: kind === "chapter" || kind === "chapterOutline" ? 3 : null,
+        change: changeKind,
+        fields: changeKind === "changed" ? [...fields] : [],
+        plus: kind === "chapter" ? 3 : null,
+        minus: kind === "chapter" ? 1 : null,
+      })),
+    ),
+    counts: [],
+    plus: 0,
+    minus: 0,
+    chapterIds: [],
+  };
+  const empty = { text: null, ref: null, flag: null, items: null, number: null, range: null, spans: null, forms: null };
+  const detail: HistoryChangeDetail = {
+    from: "a",
+    to: "b",
+    kind: "concept",
+    id: "k1",
+    name: "某张卡",
+    number: null,
+    change: "changed",
+    fields: fields.map((field) => ({
+      field,
+      timePointId: field === "snapshots" ? "t1" : null,
+      timePointName: field === "snapshots" ? "某个时间点" : null,
+      changed: true,
+      long: field === "text",
+      before: { ...empty },
+      after: { ...empty, text: "改后", flag: false, items: [], number: 2 },
+      diff: field === "text" ? [{ text: "改后", kind: "added" }] : null,
+      plus: field === "text" ? 2 : null,
+      minus: field === "text" ? 0 : null,
+    })),
+  };
+  const current = (over: Partial<HistoryCurrent>): Fetched<HistoryCurrent> => ({
+    ok: true,
+    value: { latestId: "a", identical: false, summary: ok(), ...over },
+  });
+  return [
+    ...Object.values(KIND_WORD),
+    ...(["ok", "first", "base-missing", "missing"] as const).map((status) => summaryLine(ok({ status })).text),
+    summaryLine(ok({ counts: [] })).text,
+    ...[
+      currentSummaryLine(current({ identical: true }), "开工那一版"),
+      currentSummaryLine(current({}), null),
+      currentSummaryLine(current({ latestId: null, summary: ok({ status: "first" }) }), null),
+      currentSummaryLine({ ok: false, failure: { kind: "unreachable", detail: "x" } }, null),
+    ].map((line) => line?.text ?? ""),
+    ...Object.values(SECTION_TITLE),
+    ...(["first", "base-missing", "missing"] as const).map(sectionStatusSentence),
+    NO_CHANGES,
+    NO_CHANGES_TO_RESTORE,
+    ENTRY_UNCHANGED,
+    gapText(1234),
+    ...(["since", "restore"] as const).flatMap((direction) =>
+      changeBlocks(comparison, direction).flatMap((block) => [
+        block.heading,
+        ...block.rows.flatMap((one) => [one.verb ?? "", one.label, one.meta ?? ""]),
+      ]),
+    ),
+    ...fieldViews(detail).flatMap((view) =>
+      view.shape === "pair" ? [view.label, view.before ?? "", view.after ?? ""] : [view.label, view.delta ?? ""],
+    ),
+    ...(
+      [
+        chapterTakeBackView(null),
+        chapterTakeBackView({ ok: false, failure: { kind: "not_found", detail: "x" } }),
+        chapterTakeBackView({ ok: false, failure: { kind: "unreachable", detail: "x" } }),
+      ] as const
+    ).map((view) => ("message" in view ? view.message : "")),
+    ...Object.values(chapterRestoreConfirmView("那一份", "现在", "今天 01:20")),
+    chapterRestoreOutcomeMessage({ ok: true, revision: 1 }, "今天 01:20"),
+    chapterRestoreOutcomeMessage({ ok: false, failure: { kind: "not_found", detail: "x" } }, "今天 01:20"),
+  ];
+}
+
 describe("防混（design 6）", () => {
   const now = new Date(2026, 7, 28, 20, 0);
 
   /** 这个模块能对作者说出来的每一句话。 */
   const everySentence = (): string[] => {
-    const versions: HistoryVersion[] = [
-      version({ id: "m1", source: "manual", label: "改结局之前" }),
-      version({ id: "m2", source: "manual", label: "" }),
-      version({ id: "a1", source: "before-apply" }),
-      version({ id: "a2", source: "before-import" }),
-      version({ id: "a3", source: "before-restore" }),
-      version({ id: "a4", source: "session", createdAt: at(2025, 12, 3, 9, 31) }),
-      version({ id: "a5", source: "session", createdAt: "不是时间" }),
+    const versions: HistoryRow[] = [
+      row({ id: "m1", source: "manual", label: "改结局之前" }, summary(["c1"])),
+      row({ id: "m2", source: "manual", label: "" }, summary([], "base-missing")),
+      row({ id: "a1", source: "before-apply" }, summary([], "missing")),
+      row({ id: "a2", source: "before-import" }, null),
+      row({ id: "a3", source: "before-restore" }),
+      row({ id: "a4", source: "session", createdAt: at(2025, 12, 3, 9, 31) }, summary([], "first")),
+      row({ id: "a5", source: "session", createdAt: "不是时间" }),
     ];
     const listStates = [
       historyListView(null, now, "all"),
@@ -589,8 +762,12 @@ describe("防混（design 6）", () => {
       historyListView({ ok: true, value: [] }, now, "manual"),
       historyListView({ ok: true, value: versions }, now, "all"),
       historyListView({ ok: true, value: versions }, now, "manual"),
-      historyListView(failed<HistoryVersion[]>("http_500", "history index unreadable"), now, "all"),
-      historyListView(failed<HistoryVersion[]>("unreachable"), now, "all"),
+      historyListView({ ok: true, value: versions }, now, "chapter", "c1"),
+      historyListView({ ok: true, value: versions }, now, "chapter", "c9"),
+      historyListView({ ok: true, value: [versions[1], versions[3]] }, now, "chapter", "c9"),
+      historyListView({ ok: true, value: [] }, now, "chapter", "c1"),
+      historyListView(failed<HistoryRow[]>("http_500", "history index unreadable"), now, "all"),
+      historyListView(failed<HistoryRow[]>("unreachable"), now, "all"),
     ];
     const restoredTo = versions[0];
     const beforeRestore = version({ id: "b", source: "before-restore", createdAt: at(2026, 8, 28, 19, 0) });
@@ -648,6 +825,7 @@ describe("防混（design 6）", () => {
         null,
         now,
       ),
+      ...changeSentences(),
     ].filter((sentence) => sentence !== "");
   };
 

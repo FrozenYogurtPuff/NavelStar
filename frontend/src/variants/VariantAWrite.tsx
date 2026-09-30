@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { ChapterHistoryPanel } from "../history/ChapterHistoryPanel";
 import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
@@ -5362,24 +5361,11 @@ export function WriteSurface() {
   const setSelection = session.setSelection;
   const [resetSelectionToken, setResetSelectionToken] = useState(0);
   const [initialBeatId, setInitialBeatId] = useState<string | null>(null);
-  /**
-   * 「本章历史」开着没有。
-   *
-   * **存在这一屏上，不上 session**——理由和 `session.versionsOpen` 正相反：那一格开
-   * 的是覆盖整部作品的存档点面板，顶栏菜单和正文按钮条隔着整棵组件树各有一个入口，
-   * 开的必须是同一张；这一格问的是「当前这一章」，而只有正文这一屏有「当前这一章」
-   * 这个概念，别处拿着它也没有意义。
-   *
-   * 它不必像 `titleEdit` 那样连着章号一起存：那一处会残留是因为这一屏**不随换章
-   * 卸载**，而作者能一边改着名字一边从侧栏点走。这一格开着的时候是一层盖满屏幕的
-   * 遮罩（`fixed inset-0`），侧栏点不动，换不了章，也就没有「开着的是上一章的历史」
-   * 那种残留。
-   *
-   * **面板 2026-09-10 换成右侧抽屉之后，这一条一个字没变，`fixed` 也没让位。** 抽屉
-   * 的样子是从原先那张「修订历史」壳子抄来的，但那一张的遮罩是
-   * `absolute`，只盖得住正文那一片——侧栏照点、章照换。抄的是几何，不是这个。
-   */
-  const [chapterHistoryOpen, setChapterHistoryOpen] = useState(false);
+  /*
+    ~~`chapterHistoryOpen`：「本章历史」开着没有~~——作者 2026-09-30：「删除正文区右上角的本章历史，只保留「历史版本」按钮」。
+    那具抽屉（`ChapterHistoryPanel`）连同这一格一起删了；它的本事（只看这一章、前后对照、只拿回这一章）并进了作品级的
+    「历史版本」面板（「本章」筛选、详情里点开一章、底部「只拿回这一章」），入口只剩正文按钮条 ▤ 和顶栏作品菜单。
+  */
   /**
    * 抬头那个章名正被改着没有。作者 2026-09-09 实测的后半句：「并且标题部分可以点击
    * 修改。」
@@ -5725,12 +5711,13 @@ export function WriteSurface() {
   /** 框里印的字：动过就是作者敲的那串，没动过就是当前章名。 */
   const titleDraft = titleEdit?.draft ?? chapterName;
   /**
-   * 「本章历史」抬头下面那行小字，说的是哪一章。
+   * 这一章接成一句话的名字（「第3章 青绫纸」）：节拍范围浮标那一句（`PlainTextManuscript` 的 `chapterTitle`）用它。
+   * ~~还有「本章历史」抬头下面那行小字~~——那具抽屉 2026-09-30 拆了（「历史版本」面板的「本章」筛选用的是 `VariantA` 里
+   * 同一个 `chapterLabel`）。
    *
-   * 抬头把号和名画成两行，面板那一行只有一行的位置，所以接成一句。~~这段拼装从前
-   * 写在这里~~，现在是 `model.ts` 的 `chapterLabel`——`spanLabel` 拼在句子里的那一截
-   * 是同一句话，两份各写一遍的话，「空号省掉」「空名补「未命名」」这两条规矩迟早对
-   * 不上。
+   * 抬头把号和名画成两行，一行的位置放不下两行，所以接成一句。~~这段拼装从前写在这里~~，现在是 `model.ts` 的
+   * `chapterLabel`——`spanLabel` 拼在句子里的那一截是同一句话，两份各写一遍的话，「空号省掉」「空名补「未命名」」这两条
+   * 规矩迟早对不上。
    */
   const chapterLabel = modelChapterLabel(session.planWork, chapter.id);
 
@@ -5930,38 +5917,9 @@ export function WriteSurface() {
                   自动保存
                 </span>
                 {/*
-                  「本章历史」：同样那几份存档，只看当前这一章
-                  （`history/ChapterHistoryPanel.tsx`）。
-
-                  **这一行从前是两颗，2026-09-10 之后只剩这一颗。** 左边那颗叫「修订
-                  历史」，开的是一具原型壳子（`HistorySheet`）：抬头写死「第三章的修
-                  订」，翻到哪一章都这么写；列表画的是种子数据里那四条假修订
-                  （当年 `session.tsx` 的 `withMockedPanels` 把 `planWork.revisions`
-                  换成了 `fixture.ts` 的样例——后端 `storage.py` 那几格回的是 `[]`，
-                  屏幕上却有东西。**那份假数据已经撤掉了**：壳子没了之后
-                  `planWork.revisions` 一个消费者都不剩，`withMockedPanels` 现在不再
-                  碰这一格）；「查看差异」「恢复这一版」「给某一版加书签」三颗一颗都没接
-                  `onClick`。作者 2026-09-10 裁决：**壳子的样子留着，把真东西搬进去**
-                  ——这一格连着的是活的 `GET /chapters/{id}/history`，所以留下的是它，
-                  换上的是那具壳子的几何（右侧抽屉，见 `ChapterHistoryPanel.tsx`）。
-                  名字也一并收成「本章历史」。
-
-                  **它不带记号，这是有意的。** 这一屏上两个记号都已经名花有主：
-                  `▤`（`file`）在正文按钮条上是「查看历史版本」
-                  （`ManuscriptToolbar.tsx:233`），`◷`（`clock`）是下面那颗当前故事
-                  时间；`↺`（`history`）本来是左边那颗「修订历史」的，它没了，但那个
-                  记号在这一屏另有两处（重置上下文清单、把某张卡的版本退回默认）。给
-                  这一颗挑记号，要么是往一行里塞第三种都表示「从前」的符号，要么就是
-                  `ui.tsx` 那段注释写明不许做的「同一屏上一个记号两个意思」。所以这里
-                  只有字。
+                  ~~「本章历史」~~——作者 2026-09-30：「删除正文区右上角的本章历史，只保留「历史版本」按钮」。这一行只剩
+                  「自动保存」那个圆点和字；只看这一章、只拿回这一章并进了「历史版本」面板（正文按钮条 ▤ 打开，「本章」筛选）。
                 */}
-                <button
-                  type="button"
-                  onClick={() => setChapterHistoryOpen(true)}
-                  className="hover:text-[#9a5a00]"
-                >
-                  本章历史
-                </button>
               </div>
               <CurrentStoryTimePicker time={time} derived={derived} />
             </div>
@@ -6259,39 +6217,6 @@ export function WriteSurface() {
         >
           在文稿中点击一个段落，或按住并上下拖动选择连续段落 · Esc 取消
         </button>
-      )}
-      {chapterHistoryOpen && (
-        <ChapterHistoryPanel
-          chapterId={chapter.id}
-          chapterName={chapterLabel}
-          // 屏幕上此刻这一份，草稿优先——确认框要说的「现在的多少字会没」，作者眼里的
-          // 「现在」就是他正看着的这一份。`useChapter()` 的 `text` 已经是这个意思。
-          currentText={text}
-          onClose={() => setChapterHistoryOpen(false)}
-          onRestored={() => {
-            /**
-             * 拿回来成功了，**这里必须把本地那一份换掉**。面板发的是一次
-             * `PUT /chapters/{id}/text`：服务端的正文已经是那一份了，而屏幕上这一份、
-             * 草稿、写入队列手里的已确认值都还停在换之前——不换，作者下一个字会连着
-             * 旧的那一份一起写回去，刚拿回来的东西当场没。`session.reloadWork()` 一次
-             * 做完这三件（读回新包 → 换掉已确认值 → 各槽 commit）。
-             *
-             * 读不回来（回 `false`）就是一件都没做，此刻**屏幕在说谎**：面板上写着
-             * 「已经把这一章换回…」，正文里还是换之前那一份。磁盘上已经是新的了，所以
-             * 整页重来一次就是对的一条——重新读盘读到的正是刚拿回来的那一份。这条兜底
-             * 和作品级还原那一条（`VariantA.tsx` 的 `afterWorkReplaced`）是同一个道理。
-             *
-             * 但**不学它那套 `stashRestoreNotice`**：那条回执带着一颗「打开历史版本」，
-             * 而撤销这一次的那个存档点不在作品级面板里，它在本章历史里。把回执穿过
-             * 重载送出去，就是把作者指向一个找不到东西的地方。代价是那句「已经换回…」
-             * 在这条罕见的路上跟着没——换回去这件事本身是成了的，屏幕上是拿回来的那一份。
-             */
-            void session.reloadWork().then((reloaded) => {
-              if (reloaded) return;
-              window.location.reload();
-            });
-          }}
-        />
       )}
       {/*
         ~~正文界面的浮窗挂在这里（创作页一卸它跟着卸）~~——作者 09-29「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI协作

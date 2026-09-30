@@ -1,7 +1,16 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { HistoryRestoreResponse, HistoryVersion } from "../api/writes";
-import { HistoryPanel } from "./HistoryPanel";
+import type {
+  ChapterHistoryDetail,
+  HistoryChangeDetail,
+  HistoryComparison,
+  HistoryCurrent,
+  HistoryRestoreResponse,
+  HistorySummary,
+  HistoryVersion,
+} from "../api/writes";
+import { HistoryPanel, type ChapterRef } from "./HistoryPanel";
+import type { HistoryRow } from "./versions";
 
 /**
  * 面板这一层的测试。**判断层的答案已经在 `versions.test.ts` 里钉住了**（怎么分段、签上写什么、默认名、回执那句话），这里
@@ -61,17 +70,49 @@ const narrow = () => Object.defineProperty(window, "innerWidth", { configurable:
 const at = (month: number, day: number, hour: number, minute: number): string =>
   new Date(2026, month - 1, day, hour, minute).toISOString();
 
-const version = (over: Partial<HistoryVersion> & { id: string }): HistoryVersion => ({
+/** 一份的摘要（后端 H1）。缺省是「比出来了、一样都没变」。 */
+const summaryOf = (over: Partial<HistorySummary> = {}): HistorySummary => ({
+  status: "ok",
+  baseId: "below",
+  counts: [],
+  plus: 0,
+  minus: 0,
+  chapterIds: [],
+  ...over,
+});
+
+const version = (over: Partial<HistoryRow> & { id: string }): HistoryRow & { summary: HistorySummary } => ({
   createdAt: at(9, 29, 9, 30),
   label: "",
   packageTitle: "列表行上的旧作品名",
   source: "session",
+  summary: summaryOf(),
   ...over,
-});
+} as HistoryRow & { summary: HistorySummary });
 
-/** 两份都是昨天的；**自动那一份比手动的新**——不分组的列表里它排在手动的上面。 */
-const manual = version({ id: "m1", source: "manual", label: "改结局之前", createdAt: at(9, 29, 9, 30) });
-const auto = version({ id: "a1", source: "before-apply", createdAt: at(9, 29, 10, 30) });
+/**
+ * 两份都是昨天的；**自动那一份比手动的新**——不分组的列表里它排在手动的上面。手动那一份是最早的一份（摘要 `first`），自动
+ * 那一份相比它改了第3章（`c3`）。
+ */
+const manual = version({
+  id: "m1",
+  source: "manual",
+  label: "改结局之前",
+  createdAt: at(9, 29, 9, 30),
+  summary: summaryOf({ status: "first", baseId: null }),
+});
+const auto = version({
+  id: "a1",
+  source: "before-apply",
+  createdAt: at(9, 29, 10, 30),
+  summary: summaryOf({
+    baseId: "m1",
+    counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }],
+    plus: 12,
+    minus: 3,
+    chapterIds: ["c3"],
+  }),
+});
 
 const restored: HistoryRestoreResponse = {
   revision: 3,
@@ -81,19 +122,86 @@ const restored: HistoryRestoreResponse = {
 /** 还原时后端自己打的那一份。 */
 const beforeRestoreRow = version({ id: "before-1", source: "before-restore", label: "还原前", createdAt: at(9, 30, 1, 20) });
 
+/** 「当前」：缺省比最近那一份（a1）多了一张设定卡。 */
+const currentOf = (over: Partial<HistoryCurrent> = {}): HistoryCurrent => ({
+  latestId: "a1",
+  identical: false,
+  summary: summaryOf({ baseId: "a1", counts: [{ kind: "concept", added: 1, deleted: 0, changed: 0 }] }),
+  ...over,
+});
+
+const comparisonOf = (from: string, to: string, over: Partial<HistoryComparison> = {}): HistoryComparison => ({
+  from,
+  to,
+  changes: [],
+  counts: [],
+  plus: 0,
+  minus: 0,
+  chapterIds: [],
+  ...over,
+});
+
+/** 服务那一头各条读路由回什么。缺省：当前多一张卡、两份之间一样都没变、那一份里这一章在场。 */
+type Answers = {
+  current?: () => HistoryCurrent;
+  compare?: (from: string, to: string) => HistoryComparison;
+  entry?: (from: string, to: string, kind: string, id: string) => HistoryChangeDetail;
+  chapter?: (chapterId: string, versionId: string) => ChapterHistoryDetail;
+};
+
+/** 请求里的查询参数。 */
+const query = (url: string) => new URL(url, "http://test").searchParams;
+
 /**
- * 默认服务：列表两条，预检说好，还原成功。**列表是活的**：存一份、还原之后再读，读到的是多了那一行的列表——面板要的
- * 「新的那一行出现在「当前」下面」「多出一份「还原前」」都靠这个。每一条都可以按请求覆盖。
+ * 默认服务：列表两条，预检说好，还原成功。**列表是活的**：存一份、改名、删掉、还原之后再读，读到的是跟着变了的列表——面板
+ * 要的「新的那一行出现在「当前」下面」「多出一份「还原前」」「删完选中挪到下面那一份」都靠这个。每一条都可以按请求覆盖。
  */
 function service(
   over: (call: Call) => Response | null = () => null,
-  list: HistoryVersion[] = [manual, auto],
+  list: HistoryRow[] = [manual, auto],
+  answers: Answers = {},
 ) {
-  const rows = [...list];
+  const rows = list.map((row) => ({ ...row, summary: row.summary ?? summaryOf() }));
   return stubService((call) => {
     const custom = over(call);
     if (custom !== null) return custom;
-    if (call.method === "GET" && call.url.endsWith("/history")) return json(200, rows);
+    const path = new URL(call.url, "http://test").pathname;
+    if (call.method === "GET" && path.endsWith("/history")) return json(200, rows);
+    if (call.method === "GET" && path.endsWith("/history/current")) {
+      return json(200, answers.current?.() ?? currentOf());
+    }
+    // `/compare/entry` 要排在 `/compare` 前面：前者以后者打头。
+    if (call.method === "GET" && path.endsWith("/history/compare/entry")) {
+      const params = query(call.url);
+      const [from, to, kind, id] = ["from", "to", "kind", "id"].map((key) => params.get(key) ?? "");
+      if (answers.entry === undefined) throw new Error(`没有预料到的请求 ${call.method} ${call.url}`);
+      return json(200, answers.entry(from, to, kind, id));
+    }
+    if (call.method === "GET" && path.endsWith("/history/compare")) {
+      const params = query(call.url);
+      const from = params.get("from") ?? "";
+      const to = params.get("to") ?? "";
+      return json(200, answers.compare?.(from, to) ?? comparisonOf(from, to));
+    }
+    const chapterVersion = /\/chapters\/([^/]+)\/history\/([^/]+)$/.exec(path);
+    if (call.method === "GET" && chapterVersion !== null) {
+      const [chapterId, versionId] = [decodeURIComponent(chapterVersion[1]), decodeURIComponent(chapterVersion[2])];
+      return json(
+        200,
+        answers.chapter?.(chapterId, versionId) ?? {
+          versionId,
+          createdAt: at(9, 29, 9, 30),
+          label: "",
+          source: "session",
+          presence: "present",
+          title: "青绫纸",
+          length: 6,
+          readable: true,
+          text: "那时的正文。",
+        },
+      );
+    }
+    if (call.method === "PUT" && /\/chapters\/[^/]+\/text$/.test(path)) return json(200, { revision: 7 });
     if (call.url.includes("/restore-impact")) {
       return json(200, {
         packageTitle: "快照里的真作品名",
@@ -102,18 +210,35 @@ function service(
       });
     }
     if (call.method === "POST" && call.url.includes("/restore")) {
-      rows.unshift(beforeRestoreRow);
+      rows.unshift({ ...beforeRestoreRow });
       return json(200, restored);
     }
-    if (call.method === "POST" && call.url.endsWith("/history")) {
-      const created = version({
+    if (call.method === "POST" && path.endsWith("/history")) {
+      const created: HistoryVersion = {
         id: `new-${rows.length}`,
         source: "manual",
         label: String(call.body?.label ?? ""),
+        packageTitle: "列表行上的旧作品名",
         createdAt: new Date().toISOString(),
-      });
-      rows.unshift(created);
+      };
+      rows.unshift({ ...created, summary: summaryOf({ baseId: rows[0]?.id ?? null }) });
       return json(200, created);
+    }
+    const one = /\/history\/([^/]+)$/.exec(path);
+    if (one !== null && call.method === "PATCH") {
+      const id = decodeURIComponent(one[1]);
+      const at_ = rows.findIndex((row) => row.id === id);
+      rows[at_] = { ...rows[at_], label: String(call.body?.label ?? "") };
+      const { summary: _dropped, ...plain } = rows[at_];
+      return json(200, plain);
+    }
+    if (one !== null && call.method === "DELETE") {
+      const id = decodeURIComponent(one[1]);
+      rows.splice(
+        rows.findIndex((row) => row.id === id),
+        1,
+      );
+      return json(200, { deleted: id });
     }
     throw new Error(`没有预料到的请求 ${call.method} ${call.url}`);
   });
@@ -123,14 +248,38 @@ function open(
   props: {
     onClose?: () => void;
     onRestored?: (restored: HistoryRestoreResponse, message: string) => void;
+    chapter?: ChapterRef | null;
+    chapterText?: (id: string) => string | null;
+    onChapterRestored?: (message: string) => void;
   } = {},
 ) {
   render(
     <HistoryPanel
       onClose={props.onClose ?? (() => {})}
       onRestored={props.onRestored ?? (() => {})}
+      chapter={props.chapter ?? null}
+      chapterText={props.chapterText ?? (() => "现在的正文，屏幕上的这一份。")}
+      onChapterRestored={props.onChapterRestored ?? (() => {})}
     />,
   );
+}
+
+/**
+ * 把列表那一条请求按住、由测试放行（「读取中」那一屏要截下来）；别的请求（「当前」）照常答。不要用永不落定的 promise：
+ * 那会在整个套件跑完之前一直挂着一个未决的请求。
+ */
+function holdList(): (response: Response) => void {
+  let release: (response: Response) => void = () => {};
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((input: unknown) => {
+      const path = new URL(String(input), "http://test").pathname;
+      if (path.endsWith("/history")) return new Promise<Response>((resolve) => (release = resolve));
+      if (path.endsWith("/history/current")) return Promise.resolve(json(200, currentOf()));
+      return Promise.resolve(json(200, comparisonOf("a", "b")));
+    }),
+  );
+  return (response) => release(response);
 }
 
 const panel = () => screen.getByRole("dialog", { name: "历史版本" });
@@ -259,11 +408,7 @@ describe("列表", () => {
   });
 
   it("读取中是几条灰条，不是一句「正在读…」", async () => {
-    let release: (response: Response) => void = () => {};
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => new Promise<Response>((resolve) => (release = resolve))),
-    );
+    const release = holdList();
     open();
 
     expect(panel().querySelector("[data-history-skeleton]")).not.toBeNull();
@@ -646,6 +791,45 @@ describe("键盘", () => {
     }
   });
 
+  /**
+   * 列表刚画出来、这一次提交的被动 effect 还没跑的那一拍就按 ↓：按下去用的必须已经是这一次渲染的处理函数。
+   *
+   * 处理函数挂在 `document` 上，每次提交之后把最新的换进 `onKeyDown.current`。换的那一下要是放在被动 effect（`useEffect`）
+   * 里，提交和它之间隔着一拍：这一拍里按下的键用的是**上一次渲染**的处理函数——那时列表还是空的，↓ 走不动，这一下就丢了。
+   * 浏览器里是列表刚回来就按住 ↓ 的那一下；测试里是 `findBy…` 刚看见行就按——上面那一条在全量跑满负载时这样红过一次
+   * （09-30，`expected aria-selected="true"`，received `"false"`）。
+   *
+   * 同一拍的探针：`MutationObserver` 的回调是提交那段同步代码之后的微任务，排在调度器下一个宏任务（被动 effect）前面；
+   * 回调里直接派原生 keydown，不经 `fireEvent`（它套着 `act`）。红过：处理函数照旧在 `useEffect` 里换，
+   * `expected aria-selected="true"`，received `"false"`（`waitFor` 等满 5 秒也不动：那一下丢了，不是晚了）。
+   */
+  it("列表刚画出来的那一拍就按 ↓，也走得动（处理函数在提交时就换好了）", async () => {
+    const release = holdList();
+    open();
+    const listbox = list();
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const heldEnvironment = env.IS_REACT_ACT_ENVIRONMENT;
+    // 这一段让 React 走真的调度器（不在 `act` 里），被动 effect 才会排到后面的宏任务上——那一拍才存在。
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      const pressed = new Promise<void>((resolve) => {
+        const observer = new MutationObserver(() => {
+          if (listbox.querySelector("[role='option'][data-version-id='a1']") === null) return;
+          observer.disconnect();
+          listbox.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+          resolve();
+        });
+        observer.observe(listbox, { childList: true, subtree: true });
+      });
+      release(json(200, [manual, auto]));
+      await pressed;
+      await waitFor(() => expect(options()[1]).toHaveAttribute("aria-selected", "true"));
+      expect(options()[1]).toHaveAttribute("data-version-id", "a1");
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = heldEnvironment;
+    }
+  });
+
   it("在起名框里 ↑ / ↓ 不动列表的选中", async () => {
     service();
     open();
@@ -741,6 +925,815 @@ describe("键盘", () => {
   });
 });
 
+// ---------------------------------------------------------------------------
+// H2b：改了什么（后端 H1 的摘要 / 对照）
+// ---------------------------------------------------------------------------
+
+const valueOf = (over: Partial<HistoryChangeDetail["fields"][number]["before"] & object> = {}) => ({
+  text: null,
+  ref: null,
+  flag: null,
+  items: null,
+  number: null,
+  range: null,
+  spans: null,
+  forms: null,
+  ...over,
+});
+
+const changeOf = (
+  over: Partial<HistoryComparison["changes"][number]> & Pick<HistoryComparison["changes"][number], "kind" | "id">,
+): HistoryComparison["changes"][number] => ({
+  name: "",
+  number: null,
+  change: "changed",
+  fields: [],
+  plus: null,
+  minus: null,
+  ...over,
+});
+
+const fieldOf = (
+  over: Partial<HistoryChangeDetail["fields"][number]> & Pick<HistoryChangeDetail["fields"][number], "field">,
+): HistoryChangeDetail["fields"][number] => ({
+  timePointId: null,
+  timePointName: null,
+  changed: true,
+  long: false,
+  before: valueOf(),
+  after: valueOf(),
+  diff: null,
+  plus: null,
+  minus: null,
+  ...over,
+});
+
+/** 列表里那一行名字下面的摘要。 */
+const summaryRowOf = (id: string) =>
+  panel().querySelector<HTMLElement>(`[role='option'][data-version-id='${id}'] [data-row-summary]`);
+
+/** 这一次请求问的是不是这两份（`from` / `to` 两个参数）。 */
+const asked = (calls: Call[], path: string, from: string, to: string) =>
+  calls.some(
+    (call) =>
+      call.method === "GET" &&
+      new URL(call.url, "http://test").pathname.endsWith(path) &&
+      query(call.url).get("from") === from &&
+      query(call.url).get("to") === to,
+  );
+
+/** 带底色的那几截（`markClass` 的 added / removed 两种）。 */
+const markedIn = (root: Element) =>
+  [...root.querySelectorAll("span")].filter((span) =>
+    /bg-\[#dff0e2\]|bg-\[#f6e0e0\]/.test(span.className),
+  );
+
+describe("摘要那一行", () => {
+  it("每一行名字下面是它相比上一份改了什么：多类改动逐字、最早那一份、前一份不在了、自己的文件不在了、没有差别（再淡一档）", async () => {
+    service(() => null, [
+      version({
+        id: "multi",
+        source: "manual",
+        label: "多类改动",
+        createdAt: at(9, 30, 1, 0),
+        summary: summaryOf({
+          counts: [
+            { kind: "chapter", added: 1, deleted: 0, changed: 2 },
+            { kind: "concept", added: 1, deleted: 0, changed: 1 },
+            { kind: "planNode", added: 0, deleted: 1, changed: 0 },
+          ],
+          plus: 1240,
+          minus: 86,
+          chapterIds: ["c1", "c2", "c3"],
+        }),
+      }),
+      version({ id: "same", createdAt: at(9, 30, 0, 50), summary: summaryOf() }),
+      version({ id: "gone-below", createdAt: at(9, 30, 0, 40), summary: summaryOf({ status: "base-missing" }) }),
+      version({ id: "missing", createdAt: at(9, 30, 0, 30), summary: summaryOf({ status: "missing" }) }),
+      version({ id: "oldest", createdAt: at(9, 30, 0, 20), summary: summaryOf({ status: "first", baseId: null }) }),
+    ]);
+    open();
+    await screen.findByRole("option", { name: /多类改动/ });
+
+    expect(summaryRowOf("multi")?.textContent).toBe("3 章 · +1,240 / −86 字 · 设定卡 2 · 计划节点 1");
+    expect(summaryRowOf("same")?.textContent).toBe("和上一份没有差别");
+    expect(summaryRowOf("gone-below")?.textContent).toBe("前一份已经不在了，看不出改了什么");
+    expect(summaryRowOf("missing")?.textContent).toBe("这一份的文件不在了");
+    expect(summaryRowOf("oldest")?.textContent).toBe("最早的一份");
+    // 灰色、一行、超出省略、等宽数字；没差别那一行再淡一档。
+    expect(summaryRowOf("multi")?.className).toMatch(/truncate/);
+    expect(summaryRowOf("multi")?.className).toMatch(/tabular-nums/);
+    expect(summaryRowOf("same")?.className).toMatch(/text-\[#c4bab0\]/);
+    expect(summaryRowOf("multi")?.className).not.toMatch(/text-\[#c4bab0\]/);
+  });
+
+  it("刚存下、当场插进来的那一行：摘要还没回来就先不画（不编一句「没有差别」），重读回来才画后端算的那一句", async () => {
+    service();
+    // 在默认服务外面再包一层：存好之后的那一次重读先按住，好看清「还没回来」那一刻。
+    const answer = globalThis.fetch;
+    let saved = false;
+    let release: () => void = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const method = (init?.method ?? "GET").toUpperCase();
+        const path = new URL(String(input), "http://test").pathname;
+        if (saved && method === "GET" && path.endsWith("/history")) {
+          await new Promise<void>((resolve) => (release = resolve));
+        }
+        if (method === "POST" && path.endsWith("/history")) saved = true;
+        return answer(input, init);
+      }),
+    );
+    open();
+    await loaded();
+    fireEvent.click(headerSave());
+    fireEvent.submit((nameBox() as HTMLInputElement).form as HTMLFormElement);
+    await within(panel()).findByRole("status");
+
+    expect(options()[1]).toHaveAttribute("data-version-id", "new-2");
+    expect(summaryRowOf("new-2")).toBeNull();
+    release();
+    await waitFor(() => expect(summaryRowOf("new-2")?.textContent).toBe("和上一份没有差别"));
+  });
+});
+
+describe("「当前」那一行", () => {
+  it("identical 为真：写「和「<最近那一份的名字>」一样」，详情里的「手动保存」灰掉（顶上那颗照常）", async () => {
+    service(() => null, [manual, auto], {
+      current: () => currentOf({ identical: true, summary: summaryOf({ baseId: "a1" }) }),
+    });
+    open();
+    await loaded();
+
+    await waitFor(() => expect(summaryRowOf("current")?.textContent).toBe("和「应用变更前」一样"));
+    const detailSave = panel().querySelector<HTMLButtonElement>("[data-history-pane='detail'] [data-save-origin='detail']");
+    expect(detailSave).toBeDisabled();
+    expect(detailPane().getByText("和最近一份一模一样，不用再存。")).toBeInTheDocument();
+    expect(headerSave()).toBeEnabled();
+  });
+
+  it("identical 为假：摘要照常（比最近一份多了什么），「手动保存」照常能按；详情问的是 from=<latestId>&to=current", async () => {
+    const calls = service(() => null, [manual, auto], {
+      compare: (from, to) =>
+        comparisonOf(from, to, {
+          changes: from === "a1" && to === "current" ? [changeOf({ kind: "concept", id: "k9", name: "新卡", change: "added" })] : [],
+        }),
+    });
+    open();
+    await loaded();
+
+    await waitFor(() => expect(summaryRowOf("current")?.textContent).toBe("设定卡 1"));
+    const detailSave = panel().querySelector<HTMLButtonElement>("[data-history-pane='detail'] [data-save-origin='detail']");
+    expect(detailSave).toBeEnabled();
+    const section = await detailPane().findByRole("region", { name: "自最近一份以来改了什么" });
+    await waitFor(() => expect(within(section).getByRole("button", { name: /新卡/ })).toBeInTheDocument());
+    expect(asked(calls, "/history/compare", "a1", "current")).toBe(true);
+  });
+
+  it("最近那一份读不了（base-missing）：照常说、照常可存，不灰", async () => {
+    service(() => null, [manual, auto], {
+      current: () => currentOf({ summary: summaryOf({ status: "base-missing", baseId: "a1" }) }),
+    });
+    open();
+    await loaded();
+    await waitFor(() =>
+      expect(summaryRowOf("current")?.textContent).toBe("前一份已经不在了，看不出改了什么"),
+    );
+    expect(
+      panel().querySelector<HTMLButtonElement>("[data-history-pane='detail'] [data-save-origin='detail']"),
+    ).toBeEnabled();
+  });
+});
+
+describe("详情：这一份相比上一份改了什么", () => {
+  const changes = [
+    changeOf({ kind: "chapter", id: "c3", name: "青绫纸", number: 3, fields: ["text"], plus: 12, minus: 3 }),
+    changeOf({ kind: "concept", id: "k1", name: "巡夜司", fields: ["title", "description"] }),
+    changeOf({ kind: "note", id: "o1", name: "", change: "deleted" }),
+  ];
+
+  it("选中一份：问 from=<摘要里的 baseId>&to=<这一份>，按类分块、块内一条一行全部摊开", async () => {
+    const calls = service(() => null, [manual, auto], {
+      compare: (from, to) => comparisonOf(from, to, { changes: from === "m1" && to === "a1" ? changes : [] }),
+    });
+    open();
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+
+    const section = await detailPane().findByRole("region", { name: "这一份相比上一份改了什么" });
+    await waitFor(() => expect(section.querySelectorAll("[data-change-block]")).toHaveLength(3));
+    expect(asked(calls, "/history/compare", "m1", "a1")).toBe(true);
+    expect([...section.querySelectorAll("[data-change-block]")].map((block) => block.getAttribute("data-change-block"))).toEqual([
+      "chapter",
+      "concept",
+      "note",
+    ]);
+    const lines = within(section)
+      .getAllByRole("button")
+      .map((button) => (button.textContent ?? "").replace(/\s+/g, " ").trim());
+    expect(lines).toEqual(["第3章 青绫纸· +12 / −3 字", "改了巡夜司· 名字、描述", "删掉新笔记"]);
+  });
+
+  it("一样都没变：「和上一份没有差别。」", async () => {
+    service();
+    open();
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    expect(await detailPane().findByText("和上一份没有差别。")).toBeInTheDocument();
+  });
+
+  it("摘要不是 ok：照列表那一行的话说，不去要清单、不报错", async () => {
+    const calls = service();
+    open();
+    await loaded();
+    fireEvent.click(row(/改结局之前/));
+    expect(await detailPane().findByText("这是最早的一份，没有更早的可比。")).toBeInTheDocument();
+    expect(calls.some((call) => call.url.includes("/history/compare") && query(call.url).get("to") === "m1")).toBe(false);
+  });
+
+  /**
+   * 单子的判据：**夹具要能分辨**。两边都过 4000 字、只多了一个字——后端的 `diff` 只标那一个字；前端自己拿 `diffChars` 算一遍
+   * 的话，过 4000² 就整段标删整段标加，屏幕上就是两大截底色。这里断言屏幕上带底色的只有那一个字。
+   */
+  it("展开一章：画的是回包里的 diff——两边都过 4000 字、只多了一个字，屏幕上只有那一个字带底色", async () => {
+    const head = "甲".repeat(4200);
+    const tail = "乙".repeat(4200);
+    const calls = service(() => null, [manual, auto], {
+      compare: (from, to) => comparisonOf(from, to, { changes: from === "m1" ? [changes[0]] : [] }),
+      entry: (from, to, kind, id) => ({
+        from,
+        to,
+        kind: kind as HistoryChangeDetail["kind"],
+        id,
+        name: "青绫纸",
+        number: 3,
+        change: "changed",
+        fields: [
+          fieldOf({
+            field: "text",
+            long: true,
+            before: valueOf({ text: `${head}${tail}` }),
+            after: valueOf({ text: `${head}字${tail}` }),
+            diff: [
+              { text: head, kind: "same" },
+              { text: "字", kind: "added" },
+              { text: tail, kind: "same" },
+            ],
+            plus: 1,
+            minus: 0,
+          }),
+        ],
+      }),
+    });
+    open();
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: /第3章 青绫纸/ }));
+
+    const diff = await waitFor(() => {
+      const node = panel().querySelector("[data-entry-diff]");
+      if (node === null) throw new Error("对照还没画出来");
+      return node;
+    });
+    expect(markedIn(diff).map((span) => span.textContent)).toEqual(["字"]);
+    // 取的是那一条的前后：kind / id / 方向都对。
+    expect(
+      calls.some(
+        (call) =>
+          call.url.includes("/history/compare/entry") &&
+          query(call.url).get("from") === "m1" &&
+          query(call.url).get("to") === "a1" &&
+          query(call.url).get("kind") === "chapter" &&
+          query(call.url).get("id") === "c3",
+      ),
+    ).toBe(true);
+    // 没变的长段折起来了：屏幕上说清中间有多少字没变，改的那一处两边各留一截。
+    expect(diff.textContent).toContain("这里 4,080 字没变");
+    // 「展开全文」摊开之后，带底色的照样只有那一个字。
+    fireEvent.click(detailPane().getByRole("button", { name: "展开全文" }));
+    const whole = panel().querySelector("[data-entry-diff]") as Element;
+    expect(whole.textContent).toBe(`${head}字${tail}`);
+    expect(markedIn(whole).map((span) => span.textContent)).toEqual(["字"]);
+  });
+
+  it("短格子写「改前 → 改后」：位置写成名字、顺序写成「第 N 个」", async () => {
+    service(() => null, [manual, auto], {
+      compare: (from, to) =>
+        comparisonOf(from, to, {
+          changes: from === "m1" ? [changeOf({ kind: "chapter", id: "c4", name: "夜渡", number: 1, fields: ["location", "order"], plus: 0, minus: 0 })] : [],
+        }),
+      entry: (from, to, kind, id) => ({
+        from,
+        to,
+        kind: kind as HistoryChangeDetail["kind"],
+        id,
+        name: "夜渡",
+        number: 1,
+        change: "changed",
+        fields: [
+          fieldOf({ field: "location", before: valueOf({ ref: "v1", text: "卷一" }), after: valueOf({ ref: "v2", text: "卷二" }) }),
+          fieldOf({ field: "order", before: valueOf({ number: 3 }), after: valueOf({ number: 1 }) }),
+        ],
+      }),
+    });
+    open();
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: /第1章 夜渡/ }));
+    await waitFor(() => expect(panel().querySelectorAll("[data-field-view]")).toHaveLength(2));
+    const views = [...panel().querySelectorAll("[data-field-view]")].map((node) =>
+      (node.textContent ?? "").replace(/\s+/g, ""),
+    );
+    expect(views).toEqual(["位置卷一→卷二", "顺序第3个→第1个"]);
+  });
+});
+
+describe("和当前比", () => {
+  const restoreChanges = [
+    changeOf({ kind: "chapter", id: "c3", name: "青绫纸", number: 3, fields: ["text"], plus: 3, minus: 12 }),
+    changeOf({ kind: "concept", id: "k9", name: "旧卡", change: "added" }),
+    changeOf({ kind: "note", id: "o1", name: "现在才有的笔记", change: "deleted" }),
+  ];
+
+  /**
+   * `from=current → to=这一份`：清单里 `added` 是这一份有、现在没有的——还原之后它会回来。方向反了（问成
+   * `from=这一份&to=current`）这一条红：请求那一句、用词那一句都红。
+   */
+  it("打开之后问 from=current&to=<这一份>，那一节读成「还原到这一份会改掉什么」，用词是还原的说法", async () => {
+    const calls = service(() => null, [manual, auto], {
+      compare: (from, to) => comparisonOf(from, to, { changes: from === "current" && to === "a1" ? restoreChanges : [] }),
+    });
+    open();
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    const toggle = detailPane().getByRole("button", { name: "和当前比" });
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+    const section = await detailPane().findByRole("region", { name: "还原到这一份会改掉什么" });
+    await waitFor(() => expect(section.querySelectorAll("[data-change-block]")).toHaveLength(3));
+    expect(asked(calls, "/history/compare", "current", "a1")).toBe(true);
+    const lines = within(section)
+      .getAllByRole("button")
+      .map((button) => (button.textContent ?? "").replace(/\s+/g, " ").trim());
+    expect(lines).toEqual([
+      "会改回第3章 青绫纸· +3 / −12 字",
+      "还原后会多出旧卡",
+      "还原后会没了现在才有的笔记",
+    ]);
+    expect(section.textContent).not.toContain("新增");
+    expect(section.textContent).not.toContain("删掉");
+  });
+
+  it("和现在一模一样：说还原到这一份什么都不会变", async () => {
+    service();
+    open();
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(detailPane().getByRole("button", { name: "和当前比" }));
+    expect(await detailPane().findByText("和现在一模一样，还原到这一份什么都不会变。")).toBeInTheDocument();
+  });
+});
+
+describe("改名 / 删除（只有手动的）", () => {
+  const three = [
+    version({ id: "n3", source: "manual", label: "第三份", createdAt: at(9, 29, 12, 0) }),
+    version({ id: "n2", source: "manual", label: "第二份", createdAt: at(9, 29, 11, 0) }),
+    version({ id: "n1", source: "manual", label: "第一份", createdAt: at(9, 29, 10, 0) }),
+  ];
+
+  it("手动的：点名字就地改名，回车 → PATCH 带新名字（去掉首尾空白），列表跟着变", async () => {
+    const calls = service(() => null, three);
+    open();
+    await screen.findByRole("option", { name: /第二份/ });
+    fireEvent.click(row(/第二份/));
+    fireEvent.click(detailPane().getByRole("button", { name: "改名：第二份" }));
+    const input = detailPane().getByRole("textbox", { name: "这一份的新名字" }) as HTMLInputElement;
+    expect(document.activeElement).toBe(input);
+    fireEvent.change(input, { target: { value: "  定稿前  " } });
+    fireEvent.submit(input.form as HTMLFormElement);
+
+    await waitFor(() => expect(row(/定稿前/)).toBeInTheDocument());
+    const patch = calls.find((call) => call.method === "PATCH");
+    expect(patch?.url).toMatch(/\/history\/n2$/);
+    expect(patch?.body).toEqual({ label: "定稿前" });
+    expect(detailPane().queryByRole("textbox", { name: "这一份的新名字" })).not.toBeInTheDocument();
+  });
+
+  it("改名框 Esc 取消、一个请求都不发（面板不关）；清空了回车也不存", async () => {
+    const onClose = vi.fn();
+    const calls = service(() => null, three);
+    open({ onClose });
+    await screen.findByRole("option", { name: /第二份/ });
+    fireEvent.click(row(/第二份/));
+    fireEvent.click(detailPane().getByRole("button", { name: "改名：第二份" }));
+    const input = detailPane().getByRole("textbox", { name: "这一份的新名字" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "不要了" } });
+    fireEvent.keyDown(input, { key: "Escape" });
+    expect(detailPane().queryByRole("textbox", { name: "这一份的新名字" })).not.toBeInTheDocument();
+    expect(onClose).not.toHaveBeenCalled();
+
+    fireEvent.click(detailPane().getByRole("button", { name: "改名：第二份" }));
+    const again = detailPane().getByRole("textbox", { name: "这一份的新名字" }) as HTMLInputElement;
+    fireEvent.change(again, { target: { value: "   " } });
+    fireEvent.submit(again.form as HTMLFormElement);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls.some((call) => call.method === "PATCH")).toBe(false);
+    expect(row(/第二份/)).toBeInTheDocument();
+  });
+
+  it("自动的：名字不能点、底部没有「删除这一份」", async () => {
+    service();
+    open();
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    expect(detailPane().queryByRole("button", { name: /^改名：/ })).not.toBeInTheDocument();
+    expect(detailPane().queryByRole("button", { name: "删除这一份" })).not.toBeInTheDocument();
+    // 手动的那一份两样都有——上面那两句「没有」确实是分得出来的。
+    fireEvent.click(row(/改结局之前/));
+    expect(detailPane().getByRole("button", { name: "改名：改结局之前" })).toBeInTheDocument();
+    expect(detailPane().getByRole("button", { name: "删除这一份" })).toBeInTheDocument();
+  });
+
+  it("删除这一份：页面上的确认框、焦点默认在「取消」→ DELETE → 列表刷新、选中挪到它下面那一份", async () => {
+    const calls = service(() => null, three);
+    open();
+    await screen.findByRole("option", { name: /第二份/ });
+    fireEvent.click(row(/第二份/));
+    fireEvent.click(detailPane().getByRole("button", { name: "删除这一份" }));
+
+    const confirm = await screen.findByRole("dialog", { name: "删除确认" });
+    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "取消" }));
+    fireEvent.click(within(confirm).getByRole("button", { name: "删掉" }));
+
+    await waitFor(() => expect(within(panel()).queryByRole("option", { name: /第二份/ })).not.toBeInTheDocument());
+    expect(calls.filter((call) => call.method === "DELETE").map((call) => call.url)).toEqual([
+      expect.stringMatching(/\/history\/n2$/),
+    ]);
+    expect(row(/第一份/)).toHaveAttribute("aria-selected", "true");
+    expect(within(panel()).getByRole("status")).toHaveTextContent("删掉了「第二份」");
+  });
+
+  it("删最底下那一份：选中挪到它上面那一份；确认框点「取消」一个请求都不发", async () => {
+    const calls = service(() => null, three);
+    open();
+    await screen.findByRole("option", { name: /第一份/ });
+    fireEvent.click(row(/第一份/));
+    fireEvent.click(detailPane().getByRole("button", { name: "删除这一份" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "删除确认" })).getByRole("button", { name: "取消" }));
+    expect(calls.some((call) => call.method === "DELETE")).toBe(false);
+
+    fireEvent.click(detailPane().getByRole("button", { name: "删除这一份" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "删除确认" })).getByRole("button", { name: "删掉" }));
+    await waitFor(() => expect(row(/第二份/)).toHaveAttribute("aria-selected", "true"));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 本章（原「本章历史」那具抽屉的本事，H2b 并进来了）
+// ---------------------------------------------------------------------------
+
+/**
+ * **这一组是 `ChapterHistoryPanel.test.tsx` 那十二条改写过来的**（作者 2026-09-30：「删除正文区右上角的本章历史，只保留
+ * 「历史版本」按钮」——抽屉和它的组件拆了，旧测试改判据、不删）。每一条注明从前是哪一条；它守的本事（只看这一章、前后
+ * 对照、只拿回这一章）在新面板里各有一条。
+ */
+describe("本章（原「本章历史」）", () => {
+  const chapter: ChapterRef = { id: "c3", label: "第3章 青绫纸" };
+  const chapterFilter = () => filter("本章 · 第3章 青绫纸");
+
+  /** 遮罩是面板外面那一层（从 `role="dialog"` 往上走一格），同旧测试的 `maskOf`。 */
+  const maskOf = (dialog: HTMLElement): HTMLElement => {
+    const mask = dialog.parentElement;
+    if (mask === null) throw new Error("面板外面没有遮罩那一层");
+    return mask;
+  };
+
+  // 从前：壳子的形状 › 点遮罩那一层，面板关得掉
+  it("点遮罩那一层，面板关得掉", async () => {
+    const onClose = vi.fn();
+    service();
+    open({ onClose, chapter });
+    await loaded();
+    fireEvent.click(maskOf(panel()));
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  // 从前：壳子的形状 › 点面板里面不会把自己关掉
+  it("点面板里面不会把自己关掉", async () => {
+    const onClose = vi.fn();
+    service();
+    open({ onClose, chapter });
+    await loaded();
+    fireEvent.click(within(panel()).getByRole("heading", { name: "历史版本" }));
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // 从前：壳子的形状 › 遮罩盖的是整屏，不是正文那一片——「本章」开着的时候也换不了章，看的就一直是那一章。
+  it("遮罩盖的是整屏，不是正文那一片", async () => {
+    service();
+    open({ chapter });
+    await loaded();
+    const mask = maskOf(panel()).className;
+    expect(mask).toContain("fixed");
+    expect(mask).toContain("inset-0");
+    expect(mask).not.toContain("absolute");
+  });
+
+  /**
+   * 从前：壳子的形状 › 是右贴边那具抽屉，不是居中模态（作者 2026-09-10「我想保留现在这个右侧抽屉的版本」）。
+   * **这一条的判据被作者 09-30 的话换掉了**：抽屉拆了，只看这一章是作品级那张面板上的一档筛选——这里钉的是反过来的那一面：
+   * 「本章」在居中的那张面板里，不再有一张叫「本章历史」的右贴边抽屉（正文区那颗入口不在了，见 `VariantAWrite.test.tsx`）。
+   */
+  it("只看这一章是「历史版本」面板上的一档筛选，不再有「本章历史」那具右贴边抽屉", async () => {
+    service();
+    open({ chapter });
+    await loaded();
+    expect(chapterFilter()).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("dialog", { name: "本章历史" })).not.toBeInTheDocument();
+    expect(maskOf(panel()).className).toContain("place-items-center");
+  });
+
+  /**
+   * 从前：列表 › 开面板就去问本章历史，手动的画出来、自动的默认折叠。现在：切到「本章 · 第3章 青绫纸」，只剩摘要里改过这一章
+   * 的那几份（`chapterIds`），不分组、不折叠，「当前」照旧在最上面；**不再去问 `/chapters/{id}/history` 那张清单**——哪几份改过
+   * 这一章，摘要已经说了。
+   */
+  it("切到「本章」：只剩改过这一章的那几份，不分组不折叠，「当前」照旧在最上面", async () => {
+    const calls = service(() => null, [
+      version({ id: "touch-auto", source: "session", createdAt: at(9, 29, 12, 0), summary: summaryOf({ counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }], plus: 5, chapterIds: ["c3"] }) }),
+      version({ id: "other", source: "manual", label: "改别的章", createdAt: at(9, 29, 11, 0), summary: summaryOf({ counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }], plus: 5, chapterIds: ["c1"] }) }),
+      version({ id: "touch-manual", source: "manual", label: "改这一章", createdAt: at(9, 29, 10, 0), summary: summaryOf({ counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }], plus: 5, chapterIds: ["c1", "c3"] }) }),
+    ]);
+    open({ chapter });
+    await screen.findByRole("option", { name: /改这一章/ });
+
+    fireEvent.click(chapterFilter());
+    expect(chapterFilter()).toHaveAttribute("aria-pressed", "true");
+    // 自动的那一份比手动的新，照样排在上面——不按来源分组，也没有折叠条。
+    expect(rowIds()).toEqual(["current", "touch-auto", "touch-manual"]);
+    expect(within(panel()).queryByRole("button", { name: /自动存下的/ })).not.toBeInTheDocument();
+    expect(calls.some((call) => /\/chapters\/[^/]+\/history$/.test(new URL(call.url, "http://test").pathname))).toBe(false);
+  });
+
+  // 从前：列表 › 一份存档都没有和「都没有这一章」是两屏，后者照画列表
+  it("「本章」那一档一份都没有：一份没存过和「存过、可没有一份改过这一章」是两句话", async () => {
+    service(() => null, [manual, version({ ...auto, summary: summaryOf({ chapterIds: ["c1"], counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }] }) })]);
+    open({ chapter });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    expect(within(panel()).getByText("存下的这几份里，没有一份改过这一章。")).toBeInTheDocument();
+    cleanup();
+
+    service(() => null, []);
+    open({ chapter });
+    await waitFor(() => expect(within(panel()).getByText("还没有存下任何一份。")).toBeInTheDocument());
+    fireEvent.click(chapterFilter());
+    expect(within(panel()).getByText("还没有存下任何一份。")).toBeInTheDocument();
+  });
+
+  /**
+   * 从前：差在哪 › 点开一行才去取那一份的正文，取回来画成同一种对照。现在：点开那一章才去取它的前后（`compare/entry`），画的
+   * 是后端的 `diff`、同一对底色（`markClass`）——没点开之前一条 entry 请求都不发。
+   */
+  it("点开那一章才去取它的前后，取回来画成同一种对照底色", async () => {
+    const calls = service(() => null, [manual, auto], {
+      compare: (from, to) =>
+        comparisonOf(from, to, {
+          changes: from === "m1" ? [changeOf({ kind: "chapter", id: "c3", name: "青绫纸", number: 3, fields: ["text"], plus: 2, minus: 1 })] : [],
+        }),
+      entry: (from, to, kind, id) => ({
+        from,
+        to,
+        kind: kind as HistoryChangeDetail["kind"],
+        id,
+        name: "青绫纸",
+        number: 3,
+        change: "changed",
+        fields: [
+          fieldOf({
+            field: "text",
+            long: true,
+            diff: [
+              { text: "海风", kind: "same" },
+              { text: "吹", kind: "removed" },
+              { text: "翻了", kind: "added" },
+              { text: "纸", kind: "same" },
+            ],
+            plus: 2,
+            minus: 1,
+          }),
+        ],
+      }),
+    });
+    open({ chapter });
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    const chapterRow = await detailPane().findByRole("button", { name: /第3章 青绫纸/ });
+    expect(calls.some((call) => call.url.includes("/history/compare/entry"))).toBe(false);
+
+    fireEvent.click(chapterRow);
+    expect(chapterRow).toHaveAttribute("aria-expanded", "true");
+    const diff = await waitFor(() => {
+      const node = panel().querySelector("[data-entry-diff]");
+      if (node === null) throw new Error("对照还没画出来");
+      return node;
+    });
+    expect(markedIn(diff).map((span) => [span.textContent, span.className.includes("line-through")])).toEqual([
+      ["吹", true],
+      ["翻了", false],
+    ]);
+  });
+
+  // 从前：差在哪 › 那一份读不出来时说读不出来，且不给「拿回这一章」
+  it("那一份读不出来：底部说为什么，不给「只拿回这一章」", async () => {
+    service(() => null, [manual, auto], {
+      chapter: (chapterId, versionId) => ({
+        versionId,
+        createdAt: at(9, 29, 10, 30),
+        label: "",
+        source: "before-apply",
+        presence: "absent",
+        title: null,
+        length: null,
+        readable: false,
+        text: null,
+      }),
+    });
+    open({ chapter });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    const note = await waitFor(() => {
+      const node = panel().querySelector("[data-take-back-note]");
+      if (node === null) throw new Error("那一句还没出来");
+      return node;
+    });
+    expect(note.textContent).toBe("第3章 青绫纸：这一份读不出来，拿不回这一章。你的稿子没有变。");
+    expect(detailPane().queryByRole("button", { name: "只拿回这一章" })).not.toBeInTheDocument();
+  });
+
+  it("那一份里没有这一章：按钮不出，说一句为什么；这一章现在不在书里了也不出", async () => {
+    service(() => null, [manual, auto], {
+      chapter: (chapterId, versionId) => ({
+        versionId,
+        createdAt: at(9, 29, 10, 30),
+        label: "",
+        source: "before-apply",
+        presence: "absent",
+        title: null,
+        length: null,
+        readable: true,
+        text: null,
+      }),
+    });
+    open({ chapter });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    await waitFor(() =>
+      expect(panel().querySelector("[data-take-back-note]")?.textContent).toBe(
+        "第3章 青绫纸：那时还没有这一章，没有可拿回的正文。",
+      ),
+    );
+    expect(detailPane().queryByRole("button", { name: "只拿回这一章" })).not.toBeInTheDocument();
+    cleanup();
+
+    service();
+    open({ chapter, chapterText: () => null });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    await waitFor(() =>
+      expect(panel().querySelector("[data-take-back-note]")?.textContent).toBe(
+        "第3章 青绫纸：这一章现在不在书里了，拿不回来。",
+      ),
+    );
+  });
+
+  /**
+   * 从前：拿回这一章 › 确认之后真的走 saveChapterText，body 里装的是那一份的正文。现在另加一句单子的判据：**只写这一章的
+   * 正文**——别的章一个请求都不发；成功之后把回执交给调用点（它换本地状态），面板不关。
+   */
+  it("只拿回这一章：确认（焦点默认在「取消」）之后走 PUT /chapters/c3/text，body 是那一份的正文；别的章一个请求都不发", async () => {
+    const onChapterRestored = vi.fn();
+    const onClose = vi.fn();
+    const calls = service();
+    open({ chapter, onChapterRestored, onClose });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+
+    const confirm = await screen.findByRole("dialog", { name: "拿回这一章确认" });
+    expect(document.activeElement).toBe(within(confirm).getByRole("button", { name: "取消" }));
+    // 确认框里说清现在的多少字会被整段覆盖（屏幕上这一份，草稿优先）。
+    expect(confirm.textContent).toContain("现在这一章的 14 字会被整段覆盖，换成那一份的 6 字。");
+    fireEvent.click(within(confirm).getByRole("button", { name: "拿回这一章" }));
+
+    await waitFor(() => expect(onChapterRestored).toHaveBeenCalledTimes(1));
+    const writes = calls.filter((call) => call.method !== "GET");
+    expect(writes.map((call) => [call.method, new URL(call.url, "http://test").pathname])).toEqual([
+      ["PUT", "/api/chapters/c3/text"],
+    ]);
+    expect(writes[0].body).toEqual({ text: "那时的正文。" });
+    expect(onChapterRestored.mock.calls[0][0]).toContain("已经把这一章换回");
+    expect(within(panel()).getByRole("status")).toHaveTextContent("已经把这一章换回");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  // 从前：拿回这一章 › 不确认就一个字都不动
+  it("不确认就一个字都不动", async () => {
+    const onChapterRestored = vi.fn();
+    const calls = service();
+    open({ chapter, onChapterRestored });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "取消" }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(calls.some((call) => call.method === "PUT")).toBe(false);
+    expect(onChapterRestored).not.toHaveBeenCalled();
+  });
+
+  // 从前：拿回这一章 › 没换成时说清一个字都没动，也不通知外面去换本地状态
+  it("没换成时说清一个字都没动，也不通知外面去换本地状态", async () => {
+    const onChapterRestored = vi.fn();
+    service((call) =>
+      call.method === "PUT" ? json(500, { error: "invalid_package", detail: "写不进去" }) : null,
+    );
+    open({ chapter, onChapterRestored });
+    await loaded();
+    fireEvent.click(chapterFilter());
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
+    expect(await within(panel()).findByRole("status")).toHaveTextContent("这一章一个字都没动");
+    expect(onChapterRestored).not.toHaveBeenCalled();
+  });
+
+  it("不在「本章」那一档时，详情里点开的是哪一章，底部的「只拿回这一章」就跟哪一章", async () => {
+    const calls = service(() => null, [manual, auto], {
+      compare: (from, to) =>
+        comparisonOf(from, to, {
+          changes: from === "m1" ? [changeOf({ kind: "chapter", id: "c7", name: "夜渡", number: 7, fields: ["text"], plus: 1, minus: 0 })] : [],
+        }),
+      entry: (from, to, kind, id) => ({
+        from,
+        to,
+        kind: kind as HistoryChangeDetail["kind"],
+        id,
+        name: "夜渡",
+        number: 7,
+        change: "changed",
+        fields: [fieldOf({ field: "text", long: true, diff: [{ text: "一", kind: "added" }], plus: 1, minus: 0 })],
+      }),
+    });
+    open({ chapter });
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    // 没点开任何一章、也不在「本章」那一档：底部没有这一颗。
+    await detailPane().findByRole("button", { name: /第7章 夜渡/ });
+    expect(detailPane().queryByRole("button", { name: "只拿回这一章" })).not.toBeInTheDocument();
+
+    fireEvent.click(detailPane().getByRole("button", { name: /第7章 夜渡/ }));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    fireEvent.click(within(await screen.findByRole("dialog", { name: "拿回这一章确认" })).getByRole("button", { name: "拿回这一章" }));
+    await waitFor(() => expect(calls.some((call) => call.method === "PUT")).toBe(true));
+    expect(calls.filter((call) => call.method === "PUT").map((call) => new URL(call.url, "http://test").pathname)).toEqual([
+      "/api/chapters/c7/text",
+    ]);
+  });
+
+  /**
+   * 从前：两张面板同一句 › 同一条存档，作品级和章级显示的是同一句（`versionTitle` 一个函数，章级不许改回显示后端那句
+   * `label`）。章级那张拆了；这一条守的那件事——同一份存档**翻译过的** `source`、不是后端存下来的「会话开始前」——现在落在
+   * 「本章」那一档的行和「全部」那一档的行是同一句上。
+   */
+  it("「本章」那一档的行和「全部」里是同一句：翻译过的 source，不是后端存下来的 label", async () => {
+    service(() => null, [
+      version({
+        id: "v1",
+        source: "session",
+        label: "会话开始前",
+        createdAt: at(9, 29, 9, 0),
+        summary: summaryOf({ counts: [{ kind: "chapter", added: 0, deleted: 0, changed: 1 }], plus: 1, chapterIds: ["c3"] }),
+      }),
+    ]);
+    open({ chapter });
+    const titleOf = () =>
+      panel().querySelector("[role='option'][data-version-id='v1'] [data-row-title]")?.textContent ?? "";
+    await waitFor(() => expect(titleOf()).not.toBe(""));
+    const inAll = titleOf();
+    fireEvent.click(chapterFilter());
+    expect(titleOf()).toBe(inAll);
+    expect(titleOf()).toBe("当天第一次改动前");
+  });
+});
+
 /**
  * 防混第 4 条在**组件层**的那一半。
  *
@@ -765,11 +1758,7 @@ describe("防混第 4 条 · 组件层文案", () => {
     const seen: Record<string, string> = {};
 
     // 〇 · 还在读（几条灰条）；一 · 一份都没有；二 · 一份都没有、按着「手动保存」。
-    let release: (response: Response) => void = () => {};
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(() => new Promise<Response>((resolve) => (release = resolve))),
-    );
+    const release = holdList();
     open();
     seen.loading = wordsOnScreen();
     release(json(200, []));
@@ -836,9 +1825,78 @@ describe("防混第 4 条 · 组件层文案", () => {
     open();
     await screen.findByText(/历史版本暂时不可用/);
     seen.unavailable = wordsOnScreen();
+    cleanup();
+    // 上面十、十一两屏把窗口改窄了；下面这几屏要在两栏下截。
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 1024 });
+
+    /*
+      H2b 新画的那几屏：十三 · 列表带摘要 +「当前」的详情（自最近一份以来改了什么）；十四 · 一份的详情按类分块、点开一章的逐字
+      对照和一格「改前 → 改后」；十五 · 和当前比；十六 · 改名框；十七 · 删除确认；十八 · 「本章」那一档 + 拿回这一章的确认。
+    */
+    const richChanges = [
+      changeOf({ kind: "chapter", id: "c3", name: "青绫纸", number: 3, fields: ["text", "location"], plus: 12, minus: 3 }),
+      changeOf({ kind: "concept", id: "k1", name: "巡夜司", fields: ["title", "snapshots"] }),
+      changeOf({ kind: "note", id: "o1", name: "", change: "added" }),
+    ];
+    service(() => null, [manual, auto], {
+      compare: (from, to) => comparisonOf(from, to, { changes: richChanges }),
+      entry: (from, to, kind, id) => ({
+        from,
+        to,
+        kind: kind as HistoryChangeDetail["kind"],
+        id,
+        name: "青绫纸",
+        number: 3,
+        change: "changed",
+        fields: [
+          fieldOf({ field: "text", long: true, diff: [{ text: "海风", kind: "same" }, { text: "吹", kind: "removed" }, { text: "翻了", kind: "added" }], plus: 2, minus: 1 }),
+          fieldOf({ field: "location", before: valueOf({ ref: "v1", text: "卷一" }), after: valueOf({ ref: "v2", text: "卷二" }) }),
+        ],
+      }),
+    });
+    open({ chapter: { id: "c3", label: "第3章 青绫纸" } });
+    await loaded();
+    await detailPane().findByRole("region", { name: "自最近一份以来改了什么" });
+    await waitFor(() => expect(detailPane().getAllByRole("button", { name: /第3章 青绫纸/ }).length).toBeGreaterThan(0));
+    seen.currentChanges = wordsOnScreen();
+
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: /第3章 青绫纸/ }));
+    await waitFor(() => expect(panel().querySelectorAll("[data-field-view]")).toHaveLength(2));
+    seen.expanded = wordsOnScreen();
+
+    fireEvent.click(detailPane().getByRole("button", { name: "和当前比" }));
+    await detailPane().findByRole("region", { name: "还原到这一份会改掉什么" });
+    await waitFor(() => expect(detailPane().getAllByRole("button", { name: /会改回/ }).length).toBeGreaterThan(0));
+    seen.compare = wordsOnScreen();
+
+    fireEvent.click(row(/改结局之前/));
+    fireEvent.click(detailPane().getByRole("button", { name: "改名：改结局之前" }));
+    seen.renaming = wordsOnScreen();
+    fireEvent.keyDown(detailPane().getByRole("textbox", { name: "这一份的新名字" }), { key: "Escape" });
+
+    fireEvent.click(detailPane().getByRole("button", { name: "删除这一份" }));
+    await screen.findByRole("dialog", { name: "删除确认" });
+    seen.deleting = wordsOnScreen();
+    fireEvent.click(within(screen.getByRole("dialog", { name: "删除确认" })).getByRole("button", { name: "取消" }));
+
+    fireEvent.click(filter("本章 · 第3章 青绫纸"));
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: "只拿回这一章" }));
+    await screen.findByRole("dialog", { name: "拿回这一章确认" });
+    seen.takeBack = wordsOnScreen();
 
     // 断言是对集合求值的：先把集合钉成非空、而且每一屏确实是它该是的那一屏。
-    expect(Object.keys(seen)).toHaveLength(13);
+    expect(Object.keys(seen)).toHaveLength(19);
+    expect(seen.currentChanges).toContain("自最近一份以来改了什么");
+    expect(seen.currentChanges).toContain("设定卡 1");
+    expect(seen.expanded).toContain("卷一");
+    expect(seen.expanded).toContain("+2 / −1 字");
+    expect(seen.compare).toContain("还原到这一份会改掉什么");
+    expect(seen.renaming).toContain("这一份的新名字");
+    expect(seen.deleting).toContain("找不回来");
+    expect(seen.takeBack).toContain("会被整段覆盖");
+    expect(seen.takeBack).toContain("本章 · 第3章 青绫纸");
     expect(seen.loading).toContain("正在读");
     expect(seen.empty).toContain("还没有存下任何一份");
     expect(seen.emptyManual).toContain("还没有手动保存过");

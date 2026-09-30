@@ -2,6 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   ancestorsOf,
+  chapterLabel,
   childrenOf,
   conceptText,
   conceptTitle,
@@ -348,6 +349,20 @@ function TopBar() {
   useEffect(() => {
     versionsOpenNow.current = versionsOpen;
   }, [versionsOpen]);
+  /**
+   * 「历史版本」面板的「本章」筛选、「只拿回这一章」默认的那一章：作者在正文页上那一章（`session.chapterId`，换页不丢）。
+   * 书里一章都没有（或者那一章刚被删了）就没有「本章」。名字照 `model.ts` 的 `chapterLabel`（「第3章 青绫纸」）。
+   */
+  const historyChapter =
+    session.chapterId !== null &&
+    session.planWork.chapters.some((item) => item.id === session.chapterId)
+      ? { id: session.chapterId, label: chapterLabel(session.planWork, session.chapterId) }
+      : null;
+  /** 某一章此刻屏幕上的样子，草稿优先（同 `useChapter()` 的 `text`）；这一章不在书里了是 `null`。 */
+  const historyChapterText = (id: string): string | null => {
+    const found = session.planWork.chapters.find((item) => item.id === id);
+    return found === undefined ? null : (session.drafts[id] ?? found.text);
+  };
   const [transferOpen, setTransferOpen] = useState(false);
   const [txtOpen, setTxtOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -546,6 +561,18 @@ function TopBar() {
       if (!shownInPanel) setWorkNotice(notice);
     });
   };
+
+  /**
+   * 「历史版本」面板里「只拿回这一章」成功之后（原「本章历史」那一颗，H2b 并进来了）。面板发的是一次
+   * `PUT /chapters/{id}/text`：服务端的正文已经是那一份了，而屏幕上这一份、草稿、写入队列手里的已确认值都还停在换之前——
+   * 不换，作者下一个字会连着旧的那一份一起写回去，刚拿回来的东西当场没。所以和整本还原走**同一条** `afterWorkReplaced`
+   * （读回新包 → 换掉已确认值 → 各槽 commit；读不回来就整页重载，回执穿过重载），落点也同一种：面板不关，回执就在面板里；
+   * 交出回执那一刻面板已经被关了，才挂横幅。
+   *
+   * ~~从前（抽屉那时）读不回来的兜底**不**存回执~~：理由是那条回执带着一颗「打开历史版本」，而撤销这一次的存档点在「本章
+   * 历史」里、不在作品级面板里。抽屉拆了之后「本章」就在作品级面板里，那颗按钮指的地方是对的，兜底照整本还原那一套存。
+   */
+  const afterChapterTakenBack = (message: string) => afterRestore(null, message);
 
   const afterImport = (message: string) => {
     // 旧的那部不在面板里，它在文件夹里、名字后面多一截「_backup」。
@@ -847,6 +874,9 @@ function TopBar() {
           <HistoryPanel
             onClose={() => setVersionsOpen(false)}
             onRestored={afterRestore}
+            chapter={historyChapter}
+            chapterText={historyChapterText}
+            onChapterRestored={afterChapterTakenBack}
           />,
           document.body,
         )}
