@@ -2039,3 +2039,5 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 09-30 · `e419ae3`（be-float-layers 四笔，main 没动过、直接快进）：全仓 66 处 z-index 盘成表，收成 `src/layers.ts` 的 `LAYER`（dock 31 < float 33 < popup 35 < modal 40 < confirm 50 < drag 80，页面本身 ≤ 30）——浮窗压在协作栏 / 收起后那颗 / 浮窗按钮 / live 胶囊上面，在下拉 / 作品菜单 / 设置等模态 / 确认 / 选择框 / 跟手那一行下面；拖章时书里没有「未分卷」就在树底临时露一格虚线落点（当抬头认，松手 `volumeId: null`、号变最后），不拖不画、有未分卷不另画。
   门槛 pytest 1836 / verify 4658 / e2e 122 —— GATE=PASS；be 15 刀全红；CONTROL 5 刀：不拖也画 / 有未分卷也画 / 落进最后一卷 / LAYER.float 降到 25 各红（vitest），FloatWindows 写死 z-[25] 在 e2e float-layers 两条红。合前核作者 2 分钟没写；5174 的 index.css 里 z-[31] / z-[33] / z-[35] 都生成了。
   作者 09-30 追加（浮窗半透明时侧栏底下的正文不许透上来）并进同一分支、单独一笔，be 在做。
+- 09-30 · `7d115b7`（be-float-layers 追加两笔 cherry-pick 到 a76d491）：作者「当浮窗半透明时，展开侧栏应该保证：浮窗整体仍是半透明，正文未被侧栏盖住部分仍然半透明，正文被侧栏盖住部分透明度将为0，最上层侧栏也是半透明」——窄窗口侧栏盖在卡片上时，卡片那一格 `clip-path: inset(0 0 0 FLOAT_SIDEBAR_OVERLAY_WIDTH)`（侧栏自己的宽读同一串），侧栏底色 / 字的衰减不动；收起、宽窗口并排不裁。
+  门槛 pytest 1836 / verify 4660 / e2e 124 —— GATE=PASS；be 追加 7 刀全红（e2e 逐像素比「清空章纲」）；CONTROL 2 刀（不裁、宽窗口也裁）各红 1。
