@@ -389,7 +389,7 @@ export function FloatSidebar({
       boundary={scrollRef}
       className={rowButton}
     >
-      <Glyph name="more" className="text-[10px] tracking-[-0.1em]" />
+      <Glyph name="moreDots" className="text-[12px]" />
     </MenuButton>
   );
 
