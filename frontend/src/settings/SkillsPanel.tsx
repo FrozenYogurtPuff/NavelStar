@@ -347,7 +347,12 @@ function SkillBody({ id, managed, detail }: { id: string; managed: boolean; deta
             data-skill-text
             className="max-h-72 overflow-y-auto whitespace-pre-wrap break-words rounded-md bg-[#fbf8f3] px-3 py-2 text-[12.5px] leading-6 text-[#3f3934]"
           >
-            {detail.skill.body === "" ? <span className="text-[#a09585]">（没有正文）</span> : detail.skill.body}
+            {detail.skill.body === "" ? (
+              /* 写作守则那一项正文空着 = 一条都没启用（后端照发出去的样子给，没有就是空串）。 */
+              <span className="text-[#a09585]">{managed ? "本书没有启用的守则。" : "（没有正文）"}</span>
+            ) : (
+              detail.skill.body
+            )}
           </div>
           {/* 写作守则那一项没有文件夹，这一行不画。 */}
           {managed ? null : detail.skill.files.length === 0 ? (

@@ -144,6 +144,24 @@ export function readVolumesFromDisk(packagePath: string): { readonly id: string;
   }
 }
 
+/** 包里此刻的写作守则，按建的先后（同 `backend/storage.py` 的 `created_at, id`）。 */
+export function readWritingRulesFromDisk(
+  packagePath: string,
+): { readonly text: string; readonly enabled: boolean }[] {
+  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });
+  try {
+    return db
+      .prepare("SELECT text, enabled FROM writing_rule ORDER BY created_at, id")
+      .all()
+      .map((row) => {
+        const held = row as { text: string; enabled: number };
+        return { text: String(held.text), enabled: held.enabled === 1 };
+      });
+  } finally {
+    db.close();
+  }
+}
+
 /** 磁盘上那一个计划节点（故事线上的一张卡）的标题和正文。窄栏里改一个字段存没存下去，问的就是这一行。 */
 export function readPlanNodeFromDisk(packagePath: string, title: string): { readonly id: string; readonly body: string } {
   const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });

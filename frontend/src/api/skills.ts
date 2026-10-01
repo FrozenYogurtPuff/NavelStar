@@ -1,59 +1,47 @@
+import type { components } from "./schema";
 import { request, type WriteFailure } from "./writes";
 
 /**
  * `/skills` 那三条的读写（技能，`docs/skills-design.md` §5）。
  *
- * **类型是手写的，暂时。** 后端那一半（扫 `data/Skills`、三条接口）和这一半同时在做，
- * `schema.ts` 里还没有这几条；这里照设计 §5 的形状一格不多、一格不少地写下来，后端合进
- * 来之后换成生成的类型，这个文件里的手写类型删掉。
+ * **类型从生成的 `schema.ts` 取**（后端 `response_models.py` 的 `SkillSummary` /
+ * `SkillListResponse` / `SkillDetailResponse`），不在这里再写一份：两份迟早各漂各的，而
+ * `api:check` 只守得住生成的那一份。生成的类型只管编译期，下面的解析器照旧在运行时验形状。
  *
  * 和 `settings.ts` 同一条：**不返回 `revision`，也不重新拉 `/work`**。技能跟着人走、不跟着
  * 书走（启用与否存在全局设置里），开关一次技能作品一个字都没变，所以走 `request`，不走
  * `writes.ts` 的 `send`。
  */
 
+type Schemas = components["schemas"];
+
+/** 写作守则那一项的 id（设计 §3）。「过程」里那一步要认得它，把这串英文换成「写作守则」。 */
+export const WRITING_RULES_SKILL_ID = "managed:writing-rules";
+
 /**
  * 清单上的一项。
  *
  * - `source`：`"file"` 是 `Skills/<文件夹>` 里的那种；`"managed"` 是系统替作者管着的那种
  *   （今天只有一个：写作守则，id `managed:writing-rules`）。
- * - `error`：认不出时那一句人话（「缺 description」……）；认得出是 `null`。**原样显示**，
+ * - `error`：认不出时那一句人话（「缺少说明（description）」……）；认得出是 `null`。**原样显示**，
  *   前端不另写一句——哪里不对只有后端读过那个文件。
  * - `manageIn`：这一项在哪一栏管（写作守则那一项是 `"writing-rules"`）；文件技能是 `null`。
  * - `ruleCount`：写作守则那一项上「本书启用了几条」；别的是 `null`。
  */
-/** 写作守则那一项的 id（设计 §3）。「过程」里那一步要认得它，把这串英文换成「写作守则」。 */
-export const WRITING_RULES_SKILL_ID = "managed:writing-rules";
+export type SkillSummary = Schemas["SkillSummary"];
 
-export type SkillSummary = {
-  id: string;
-  name: string;
-  description: string;
-  source: "file" | "managed";
-  folder: string | null;
-  enabled: boolean;
-  mode: "on-demand" | "always";
-  error: string | null;
-  manageIn: "writing-rules" | null;
-  ruleCount: number | null;
-};
+/**
+ * `root` 是技能文件夹的绝对路径。**一个字都不在前端拼**：`data` 在哪儿只有后端进程知道
+ * （便携包里跟着运行文件夹走）。
+ */
+export type SkillList = Schemas["SkillListResponse"];
 
-export type SkillList = {
-  /** 技能文件夹的绝对路径。**一个字都不在前端拼**：`data` 在哪儿只有后端进程知道。 */
-  root: string;
-  rootExists: boolean;
-  skills: SkillSummary[];
-};
-
-export type SkillDetail = {
-  id: string;
-  name: string;
-  description: string;
-  /** `SKILL.md` 去掉开头那段之后的正文；写作守则那一项是启用的守则照发出去的样子。 */
-  body: string;
-  /** 文件夹里除 `SKILL.md` 以外的文件，相对路径。写作守则那一项是空的。 */
-  files: string[];
-};
+/**
+ * `body` 是 `SKILL.md` 去掉开头那段之后的正文（开头那段坏了时后端给整份原文）；写作守则那一项
+ * 是启用的守则照发出去的样子。`files` 是文件夹里除 `SKILL.md` 以外的文件，相对路径；写作守则
+ * 那一项是空的。
+ */
+export type SkillDetail = Schemas["SkillDetailResponse"];
 
 export type SkillListLoad = { ok: true; list: SkillList } | { ok: false; failure: WriteFailure };
 export type SkillDetailLoad = { ok: true; skill: SkillDetail } | { ok: false; failure: WriteFailure };
@@ -134,14 +122,16 @@ export async function fetchSkill(id: string): Promise<SkillDetailLoad> {
  * 开关失败时这一侧自己的话。
  *
  * 422（写作守则那一项、认不出的那一项）后端的 `detail` 是人话，原样转给作者；404 后端回的是
- * 「不存在」，换成作者听得懂的那一句——多半是他刚在 Finder 里把那个文件夹挪走了。
+ * 普通的「没有这个技能」（不带 `error`，所以按 `http_404` 认），换成多说一步怎么办的那一句——
+ * 多半是他刚在 Finder 里把那个文件夹挪走了。
  */
 export const SKILL_TOGGLE_MISSING = "这个技能已经不在了——可能刚从文件夹里挪走了。按「重新读取」看看。";
 export const SKILL_TOGGLE_FAILED = "没能改这个技能的启用状态。";
 
 /** 只发 `{enabled}`。回来的是更新后的那一项，屏幕上整行换成它。 */
 export async function setSkillEnabled(id: string, enabled: boolean): Promise<SkillToggle> {
-  const answered = await request(`${path(id)}/enabled`, "PUT", { enabled });
+  const body: Schemas["SkillEnabledBody"] = { enabled };
+  const answered = await request(`${path(id)}/enabled`, "PUT", body);
   if (!answered.ok) {
     const missing = answered.failure.kind === "http_404";
     return { ok: false, reason: missing ? SKILL_TOGGLE_MISSING : answered.failure.detail || SKILL_TOGGLE_FAILED };

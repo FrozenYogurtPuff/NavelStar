@@ -3735,6 +3735,16 @@ describe("工具摘要 · 读技能", () => {
   const summaryOf = (args: Record<string, unknown>) =>
     toolSummary("read_skill", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, nowT1);
 
+  /*
+    下面几条的参数名是手写的。**手写的名字要对得上后端生成的合同**，不然就是「夹具喂什么就断言什么」：
+    后端把 `path` 改名成 `file`，这几条照样绿，而作者屏幕上那半句「里的 <文件>」已经没了。合同那一头
+    「甲」「乙」会从合同扫一遍；这一条管的是反方向——这里用到的名字，合同里都得有。
+  */
+  it("这几条用到的参数名，正是合同里 read_skill 的那两个", () => {
+    const contract = JSON.parse(agentToolsRaw) as Record<string, readonly string[]>;
+    expect(contract.read_skill).toEqual(["skill", "path"]);
+  });
+
   it("读技能本身：「读了技能「名字」」，不印工具原名 read_skill", () => {
     expect(summaryOf({ skill: "打斗场面" })).toBe("读了技能「打斗场面」");
     expect(summaryOf({ skill: "打斗场面", path: null })).toBe("读了技能「打斗场面」");

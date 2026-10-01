@@ -288,7 +288,11 @@ describe("技能 · 开关", () => {
   it("失败：开关退回原样，那一行底下写后端那句原因", async () => {
     stubBackend({
       "GET /skills": listing([DIALOGUE]),
-      "PUT /skills/dialogue/enabled": { status: 422, body: { detail: "这个技能现在用不了：开头那段格式不对。" } },
+      // 后端原话（`backend/app.py`）：列出来之后作者在磁盘上把它改坏了，再点开关就是这一句。
+      "PUT /skills/dialogue/enabled": {
+        status: 422,
+        body: { detail: "这个技能认不出来（缺少说明（description）），改好了才能启用或停用。" },
+      },
     });
     render(<SkillsPanel scope="work" onManageRules={() => {}} />);
     const toggle = await screen.findByRole("checkbox", { name: "启用技能「对话」" });
@@ -298,19 +302,22 @@ describe("技能 · 开关", () => {
     expect(toggle).toBeChecked();
     await waitFor(() => expect(toggle).not.toBeChecked());
     expect(toggle).toBeEnabled();
-    expect(within(rowOf("dialogue")).getByRole("status")).toHaveTextContent("这个技能现在用不了：开头那段格式不对。");
+    expect(within(rowOf("dialogue")).getByRole("status")).toHaveTextContent(
+      "这个技能认不出来（缺少说明（description）），改好了才能启用或停用。",
+    );
   });
 
-  it("404：说它已经不在了、按「重新读取」看看，不印后端那串英文", async () => {
+  it("404：说它已经不在了、按「重新读取」看看——比后端那句「没有这个技能」多说一步怎么办", async () => {
     stubBackend({
       "GET /skills": listing([FIGHT]),
-      "PUT /skills/fight-scenes/enabled": { status: 404, body: { detail: "skill not found" } },
+      // 后端原话：普通 HTTPException，不带 `error`，前端按 `http_404` 认。
+      "PUT /skills/fight-scenes/enabled": { status: 404, body: { detail: "没有这个技能" } },
     });
     render(<SkillsPanel scope="work" onManageRules={() => {}} />);
     fireEvent.click(await screen.findByRole("checkbox", { name: "启用技能「打斗场面」" }));
     const status = await within(rowOf("fight-scenes")).findByRole("status");
     expect(status.textContent).toContain("这个技能已经不在了");
-    expect(status.textContent).not.toContain("skill not found");
+    expect(status.textContent).not.toContain("没有这个技能");
     expect(screen.getByRole("checkbox", { name: "启用技能「打斗场面」" })).toBeChecked();
   });
 });

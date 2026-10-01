@@ -28,6 +28,11 @@ export type World = {
   readonly packagePath: string;
   /** `<tmp>/config` —— 安全线：后端的全局设置只许落在这里。 */
   readonly configHome: string;
+  /**
+   * `<tmp>/run-folder` —— 后端的运行文件夹（`NAVELSTAR_HOME`）。程序自己的 `data/` 在它下面，
+   * 技能文件夹就是 `<runFolder>/data/Skills`（`backend/skills.py` 的 `skills_root`）。
+   */
+  readonly runFolder: string;
   readonly backendBase: string;
   /** 浏览器要打开的地址。 */
   readonly baseURL: string;
@@ -298,6 +303,7 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     dir,
     packagePath,
     configHome,
+    runFolder,
     backendBase,
     baseURL: "",
     gateDir,
