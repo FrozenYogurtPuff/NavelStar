@@ -2059,3 +2059,4 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
 - 10-01 · `977d97a`（fe-doc-typography 两笔 cherry-pick 到 b2ba605）：章纲 / 卷纲 / 参考资料的**单编**抬头上加「字」（`DocumentEditorMode` 一处，三种单编共用；`TypographyPanel` 原样复用、新参数 `align="end"` 往左长；按钮样子抽成 `TOOLBAR_ACTION_CLASS` 两处共用；预览一条提议时不画，同正文页）。顺手：`TypographyPanel` 的 Esc 改在 window 捕获阶段收（原来单编里按 Esc 连单编一起退出）——正文页「字」和查找都开着时现在要按两下。
   **CONTROL 派单前提错了一半**：只核了单编，没核清单——大纲总览里的卷纲 / 章纲框、参考资料总览的正文框都是写死字号的 textarea，不跟那份设置，放「字」按了没反应，fe 没加；CONTROL 已向作者更正，清单要不要跟问作者。
   门槛 pytest 1899 / verify 4779 / e2e 134 —— GATE=PASS；fe 7 刀 vitest + 3 刀 e2e 全红；CONTROL 一刀（单编不放「字」，第一次换成空串编译不过、0/0 不算，改 null 重打）红 5。
+  作者 10-01 定：「大纲总览里一卷一章排开的那些小框，还有参考资料总览的正文框……这些不用改」——清单页保持固定字号，不跟「字」。
