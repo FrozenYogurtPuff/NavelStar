@@ -1,12 +1,15 @@
-import { useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type RefObject, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { flushSync } from "react-dom";
 
 /**
  * 中间那一格被挤得太窄时**盖一层模糊，内容照旧挂着**（作者 2026-10-01：「中间部分如果被挤压得比较小，可以暂时不显示内容，只显示
  * 高斯模糊效果，等拖动达到最小可显示比例的时候再显示」）。
  *
- * - **谁在中间就管谁**：没换位置时是正文 / 计划 / 世界观那一块（最少 `MIN_VISIBLE_CENTER_WIDTH`），换过位置是协作栏（最少
- *   `MIN_VISIBLE_COLLAB_WIDTH`）。各页把这个钩子挂在自己中间那一格上，`active` 说此刻它在不在中间。
+ * - **谁在中间就管谁**：没换位置时是正文 / 计划 / 世界观那一块，换过位置是协作栏（最少 `MIN_VISIBLE_COLLAB_WIDTH`）。各页把这个
+ *   钩子挂在自己中间那一格上，`active` 说此刻它在不在中间。
+ * - **右边那一格也一样**（CONTROL 2026-10-01「窄了换紧凑摆法，窄到放不下再糊」）：换过位置以后正文 / 计划 / 世界观在右边，作者把那一格
+ *   拖窄，窄过那一块「再窄就没法用」的数（`paneFit.ts`）同样糊上。同一个钩子，`center: false`——右边那一格糊不糊不动底栏（底栏跟着
+ *   中间那一格，见下面 `centerSqueezed`）。正文 / 计划 / 世界观那一块不管在中间还是在右边，量的都是它自己那一块、用的是同一个数。
  * - **不卸掉**：只是 `inert`（点不动、Tab 不进、读屏跳过——`inert` 一样就把 `aria-hidden` 那一层也做了）+ 一层 `filter: blur`。
  *   正文的光标、撤销那一摞、协作那一条正在说的、输入框里没发的字都还在原处。
  * - **挤小那一下把焦点和选区记下，拉回来还回去**：元素一变 `inert`，浏览器就把它里面的焦点挪走（focus fixup），作者在正文里打着字
@@ -80,13 +83,21 @@ function widthOf(entry: ResizeObserverEntry): number {
 }
 
 /**
- * 挂在中间那一格上：返回给那一格的 `ref`，和此刻挤没挤小。调用处把 `inert={squeezed}`、`data-squeezed`、`SQUEEZE_CLASS` 放到同一个
- * 元素上（`squeezeProps`）。
+ * 挂在那一块上：返回给那一块的 `ref`（量它多宽），和此刻挤没挤小。调用处把 `inert={squeezed}`、`data-squeezed`、`SQUEEZE_CLASS` 放到
+ * 要盖的那个元素上（`squeezeProps`）——通常就是量的那一个。
+ *
+ * - `center`（默认 `true`）：这一块此刻在中间。只有在中间的那一块报给 `useCenterSqueezed`（底栏跟着中间那一格走）；右边那一格糊不糊
+ *   不报。
+ * - `veil`：量的和盖的不是同一个元素时，盖的那一个（故事计划页、世界观总览没换位置时：量的是视图自己那一块——不算那一页自己的左栏，
+ *   盖的是整个中间那一格）。挤小那一下记焦点、拉回来还焦点都按盖的那一个算：它里面的焦点都会被 `inert` 挪走。
  */
 export function useSqueezeGuard(
   active: boolean,
   minWidth: number,
+  options: { center?: boolean; veil?: RefObject<HTMLElement | null> } = {},
 ): { ref: (node: HTMLElement | null) => void; squeezed: boolean } {
+  const center = options.center ?? true;
+  const veil = options.veil;
   const [node, setNode] = useState<HTMLElement | null>(null);
   const [squeezed, setSqueezed] = useState(false);
   const current = useRef(false);
@@ -94,17 +105,18 @@ export function useSqueezeGuard(
 
   useLayoutEffect(() => {
     if (node === null || !active || typeof ResizeObserver === "undefined") return;
+    const veiled = () => veil?.current ?? node;
     const apply = (width: number) => {
       const next = width < minWidth;
       if (next === current.current) return;
       current.current = next;
-      if (next) held.current = hold(node);
+      if (next) held.current = hold(veiled());
       flushSync(() => {
         setSqueezed(next);
-        setCenterSqueezed(next);
+        if (center) setCenterSqueezed(next);
       });
       if (!next) {
-        giveBack(node, held.current);
+        giveBack(veiled(), held.current);
         held.current = null;
       }
     };
@@ -120,10 +132,10 @@ export function useSqueezeGuard(
         current.current = false;
         held.current = null;
         setSqueezed(false);
-        setCenterSqueezed(false);
+        if (center) setCenterSqueezed(false);
       }
     };
-  }, [node, active, minWidth]);
+  }, [node, active, minWidth, center, veil]);
 
   const ref = useCallback((next: HTMLElement | null) => setNode(next), []);
   return { ref, squeezed };

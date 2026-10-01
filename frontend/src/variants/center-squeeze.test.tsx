@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_APPEARANCE,
@@ -9,6 +9,14 @@ import {
 } from "../appearance";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
+import {
+  CHRONOLOGY_MIN_WIDTH,
+  DOCUMENT_MIN_WIDTH,
+  OUTLINE_MIN_WIDTH,
+  STORY_LINE_MIN_WIDTH,
+  TIMELINE_MIN_WIDTH,
+  WORLD_OVERVIEW_MIN_WIDTH,
+} from "./paneFit";
 import { VariantA } from "./VariantA";
 
 /**
@@ -219,14 +227,13 @@ describe("中间那一格挤小了：盖一层、不卸", () => {
     expect(bar().style.right).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
   });
 
-  it(`换过位置：管的是中间的协作栏（窄过 ${MIN_VISIBLE_COLLAB_WIDTH} 糊上），正文在右边那一格不归它管；那一条对话还是原来那个节点`, () => {
+  it(`换过位置：中间的协作栏窄过 ${MIN_VISIBLE_COLLAB_WIDTH} 糊上；那一条对话还是原来那个节点`, () => {
     act(() => setAppearance({ panesSwapped: true }));
     mount("write");
     const column = writeColumn();
     const body = collabBody();
     const pane = body.querySelector('[data-collab-slot="pane"]');
     expect(pane).not.toBeNull();
-    expect(watched(column)).toBe(false);
     expect(watched(body)).toBe(true);
 
     resize(body, MIN_VISIBLE_COLLAB_WIDTH);
@@ -244,13 +251,42 @@ describe("中间那一格挤小了：盖一层、不卸", () => {
     expect(collabBody()).toBe(body);
     expect(body.querySelector('[data-collab-slot="pane"]')).toBe(pane);
 
-    // 换回去：协作栏不在中间了，糊着也要撤掉、不再盯它；改盯正文那一列。
+    // 换回去：协作栏不在中间了，糊着也要撤掉、不再盯它；正文那一列照旧盯着（它这时回到中间）。
     resize(body, 100);
     isVeiled(body);
     act(() => setAppearance({ panesSwapped: false }));
     isClear(body);
     expect(watched(body)).toBe(false);
     expect(watched(column)).toBe(true);
+  });
+
+  /*
+    右边那一格也糊（CONTROL 2026-10-01「窄了换紧凑摆法，窄到放不下再糊……右边那一格也适用」）：换过位置以后正文在右边那一格，作者把那一格
+    拖窄，窄过同一个数（`MIN_VISIBLE_CENTER_WIDTH`）一样糊、一样不卸。它不在中间，**不报给底栏**：底栏照旧在协作栏底下。
+  */
+  it(`换过位置：正文在右边那一格窄过 ${MIN_VISIBLE_CENTER_WIDTH} 一样糊上、不卸；底栏不挪（它跟着中间那一格，中间是协作栏、没糊）`, () => {
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
+    mount("write");
+    const column = writeColumn();
+    const text = editor();
+    const before = text.textContent;
+    expect(watched(column)).toBe(true);
+    expect(bar().style.right).toBe("700px");
+
+    resize(column, MIN_VISIBLE_CENTER_WIDTH);
+    isClear(column);
+    resize(column, MIN_VISIBLE_CENTER_WIDTH - 1);
+    isVeiled(column);
+    expect(editor()).toBe(text);
+    expect(text.textContent).toBe(before);
+    isClear(collabBody());
+    expect(separator().closest("[inert]")).toBeNull();
+    // 底栏还在中间那一格（协作栏）底下：没挪去右边。
+    expect(bar().style.right).toBe("700px");
+    expect(bar().style.width).toBe("");
+
+    resize(column, 700);
+    isClear(column);
   });
 
   it("故事计划页换过位置：管的是中间的协作栏，不是主体；协作栏糊上时底栏挪到右边那一格", () => {
@@ -269,32 +305,149 @@ describe("中间那一格挤小了：盖一层、不卸", () => {
     expect(bar().style.right).toBe("700px");
   });
 
-  it("故事计划页：主体窄过就糊上，拉回来恢复", () => {
-    mount("plan");
+});
+
+/**
+ * 故事计划、世界观那几块**各有一个「再窄就没法用」的数**（`paneFit.ts`），量的是那一块自己（`data-pane-fit`，不算那一页自己的左栏），
+ * 在中间、在右边那一格是同一个数（CONTROL 2026-10-01：「换没换、在中间还是在右边，同一套规矩」）。窄过它：没换位置时整个中间那一格糊上
+ * （连左栏一起），底栏挪去右边；换过位置时右边那一格糊上，左栏、协作栏照常，底栏不动。
+ */
+describe("故事计划、世界观：按那一块自己的宽度糊，中间、右边同一个数", () => {
+  const PLAN_VIEWS = [
+    { tab: "故事线", min: STORY_LINE_MIN_WIDTH, rail: "故事线" },
+    { tab: "大纲", min: OUTLINE_MIN_WIDTH, rail: "卷与章" },
+    { tab: "时间轴", min: TIMELINE_MIN_WIDTH, rail: null },
+    { tab: "时序图", min: CHRONOLOGY_MIN_WIDTH, rail: null },
+  ] as const;
+
+  function paneOf(name: string): HTMLElement {
+    const found = document.querySelector<HTMLElement>(`[data-pane-fit="${name}"]`);
+    if (found === null) throw new Error(`「${name}」那一块不在`);
+    return found;
+  }
+
+  /** 没换位置时那一行里协作栏以外那一格：整个中间那一格。 */
+  function centerCell(): HTMLElement {
     const row = collab().parentElement!;
-    const body = [...row.children].find((child) => child !== collab()) as HTMLElement;
-    expect(watched(body)).toBe(true);
-    resize(body, 200);
-    isVeiled(body);
-    resize(body, 700);
-    isClear(body);
+    return [...row.children].find((child) => child !== collab()) as HTMLElement;
+  }
+
+  it("故事计划页没换位置：四个视图各按自己那一块的数糊整个中间那一格（左栏一起），底栏挪去右边；拉回来恢复", () => {
+    mount("plan");
+    for (const view of PLAN_VIEWS) {
+      fireEvent.click(screen.getByRole("button", { name: view.tab }));
+      const pane = paneOf(view.tab);
+      const center = centerCell();
+      expect(watched(pane), view.tab).toBe(true);
+      expect(watched(center), `${view.tab}：量的是那一块，不是整个中间（那里面还有左栏）`).toBe(false);
+
+      resize(pane, view.min);
+      isClear(center);
+      resize(pane, view.min - 1);
+      isVeiled(center);
+      isClear(pane);
+      expect(bar().style.right, view.tab).toBe("0px");
+      expect(separator().closest("[inert]")).toBeNull();
+      if (view.rail !== null) expect(screen.getByRole("complementary", { name: view.rail }).closest("[inert]")).toBe(center);
+
+      resize(pane, view.min + 200);
+      isClear(center);
+      expect(bar().style.right, view.tab).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
+    }
   });
 
-  it("世界观页：总览那一块、单编那一块各自窄过就糊上", () => {
+  it("故事计划页换过位置：同一个数，糊的是右边那一格（大纲连它顶上的抬头）；左栏、协作栏照常点得动，底栏不挪", () => {
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
+    mount("plan");
+    for (const view of PLAN_VIEWS) {
+      fireEvent.click(screen.getByRole("button", { name: view.tab }));
+      const pane = paneOf(view.tab);
+      expect(watched(pane), view.tab).toBe(true);
+
+      resize(pane, view.min);
+      isClear(pane);
+      resize(pane, view.min - 1);
+      isVeiled(pane);
+      if (view.tab === "大纲") isVeiled(within(screen.getByTestId("volumes-surface")).getByText("大纲").parentElement!);
+      if (view.rail !== null) expect(screen.getByRole("complementary", { name: view.rail }).closest("[inert]")).toBeNull();
+      expect(collab().closest("[inert]")).toBeNull();
+      isClear(collabBody());
+      // 底栏跟着中间那一格（协作栏，没糊）：还是「右边让出右栏宽」，没挪去右边。
+      expect(bar().style.right, view.tab).toBe("700px");
+
+      resize(pane, view.min + 200);
+      isClear(pane);
+    }
+  });
+
+  it(`大纲开着章纲单编：那一块按正文类编辑器的数（${DOCUMENT_MIN_WIDTH}）糊，没换、换过都一样`, () => {
+    for (const swapped of [false, true]) {
+      act(() => setAppearance({ panesSwapped: swapped, rightWidthSwapped: 700 }));
+      const view = render(
+        <SessionProvider work={work} initialSurface="plan">
+          <VariantA />
+        </SessionProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "大纲" }));
+      fireEvent.click(screen.getByRole("button", { name: "展开第1章全屏编辑" }));
+      expect(screen.getByRole("region", { name: "第1章章纲文档" })).toBeInTheDocument();
+      const pane = paneOf("大纲");
+      const veil = swapped ? pane : centerCell();
+      resize(pane, DOCUMENT_MIN_WIDTH);
+      isClear(veil);
+      resize(pane, DOCUMENT_MIN_WIDTH - 1);
+      isVeiled(veil);
+      resize(pane, DOCUMENT_MIN_WIDTH + 100);
+      isClear(veil);
+      view.unmount();
+    }
+  });
+
+  it(`世界观页总览：设定卡那一块窄过 ${WORLD_OVERVIEW_MIN_WIDTH}——没换时糊整个中间那一格（清单一起），换过时只糊右边那一格`, () => {
     mount("world");
+    const pane = paneOf("世界观");
     const overview = screen.getByTestId("world-list-scroll");
-    resize(overview, 200);
+    expect(watched(pane)).toBe(true);
+    resize(pane, WORLD_OVERVIEW_MIN_WIDTH);
+    isClear(overview);
+    resize(pane, WORLD_OVERVIEW_MIN_WIDTH - 1);
     isVeiled(overview);
-    resize(overview, 700);
+    isClear(pane);
+    expect(bar().style.right).toBe("0px");
+    resize(pane, 700);
     isClear(overview);
 
-    fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
-    fireEvent.click(screen.getByRole("button", { name: "展开参考资料正文全屏编辑" }));
-    const doc = screen.getByRole("region", { name: "参考资料正文文档" });
-    expect(watched(doc)).toBe(true);
-    resize(doc, 200);
-    isVeiled(doc);
-    resize(doc, 700);
-    isClear(doc);
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
+    const swappedPane = paneOf("世界观");
+    resize(swappedPane, WORLD_OVERVIEW_MIN_WIDTH - 1);
+    isVeiled(swappedPane);
+    isClear(screen.getByTestId("world-list-scroll"));
+    expect(document.querySelector('[data-swap-cell="rail"]')!.closest("[inert]")).toBeNull();
+    expect(bar().style.right).toBe("700px");
+    resize(swappedPane, WORLD_OVERVIEW_MIN_WIDTH);
+    isClear(swappedPane);
+  });
+
+  it(`世界观页单编参考资料：那一块窄过 ${DOCUMENT_MIN_WIDTH} 就糊上，没换、换过都一样`, () => {
+    for (const swapped of [false, true]) {
+      act(() => setAppearance({ panesSwapped: swapped, rightWidthSwapped: 700 }));
+      const view = render(
+        <SessionProvider work={work} initialSurface="world">
+          <VariantA />
+        </SessionProvider>,
+      );
+      fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
+      fireEvent.click(screen.getByRole("button", { name: "展开参考资料正文全屏编辑" }));
+      const doc = screen.getByRole("region", { name: "参考资料正文文档" });
+      expect(watched(doc)).toBe(true);
+      resize(doc, DOCUMENT_MIN_WIDTH);
+      isClear(doc);
+      resize(doc, DOCUMENT_MIN_WIDTH - 1);
+      isVeiled(doc);
+      expect(bar().style.right).toBe(swapped ? "700px" : "0px");
+      resize(doc, 700);
+      isClear(doc);
+      view.unmount();
+    }
   });
 });

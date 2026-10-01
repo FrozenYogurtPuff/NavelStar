@@ -144,6 +144,20 @@ export function readVolumesFromDisk(packagePath: string): { readonly id: string;
   }
 }
 
+/** 磁盘上那一个计划节点（故事线上的一张卡）的标题和正文。窄栏里改一个字段存没存下去，问的就是这一行。 */
+export function readPlanNodeFromDisk(packagePath: string, title: string): { readonly id: string; readonly body: string } {
+  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });
+  try {
+    const row = db.prepare("SELECT id, body FROM plan_node WHERE title = ?").get(title) as
+      | { id: string; body: string }
+      | undefined;
+    if (row === undefined) throw new Error(`${packagePath} 里没有叫「${title}」的计划节点`);
+    return { id: row.id, body: row.body };
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * 磁盘上那一章的正文。用例 B 的收尾问的就是这一句：还原之后，队列该 flush 的那一轮
  * 过去了，库里躺着的到底是哪一段。

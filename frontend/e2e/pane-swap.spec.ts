@@ -244,7 +244,7 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
   expect(Math.round(right(await box(collab(page))))).toBe(WIDTH);
 });
 
-test("故事计划页：换过去，各视图自己的左栏留在最左边，协作栏在中间，主体在右边、是换过时那一个宽；故事线那一格横向滚得到", async ({ page }) => {
+test("故事计划页：换过去，各视图自己的左栏留在最左边，协作栏在中间，主体在右边、是换过时那一个宽；故事线那一格不横滚、详情整张看得见", async ({ page }) => {
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
   await page.getByRole("button", { name: "故事计划", exact: true }).click();
@@ -271,19 +271,15 @@ test("故事计划页：换过去，各视图自己的左栏留在最左边，�
   const dock = await composerBar(page);
   expect(Math.round(dock.box.x)).toBe(Math.round(side.x));
   expect(Math.round(right(dock.box))).toBe(Math.round(right(side)));
-  // 主列（最少 420）+ 详情（348）比 720 宽：右边那一格横向滚，滚到底详情整张露出来；左栏照常点得动（点「主线」那颗过滤）。
+  // 主列 + 详情按右边那一格自己的宽度排（`paneFit.ts`）：720 放得下并排（≥ 700），不横滚，详情整张在窗口里。~~主列最少 420 + 详情
+  // 348 比 720 宽，右边那一格横向滚~~（作者 2026-10-01：被挤窄的情况没考虑过，CONTROL 定：窄了换摆法、不整块横滚）。左栏照常点得动。
   const [scrollWidth, clientWidth] = await center.evaluate((el) => [el.scrollWidth, el.clientWidth]);
-  expect(scrollWidth).toBeGreaterThan(clientWidth);
-  await center.evaluate((el) => {
-    el.scrollLeft = el.scrollWidth;
-  });
+  expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
   const details = await box(page.getByText("节点详情"));
+  expect(details.x).toBeGreaterThanOrEqual(body.x);
   expect(right(details)).toBeLessThanOrEqual(WIDTH);
   await lines.getByRole("button", { name: "主线", exact: true }).click();
   await expect(lines.getByRole("button", { name: "主线", exact: true })).toHaveAttribute("aria-pressed", "true");
-  await center.evaluate((el) => {
-    el.scrollLeft = 0;
-  });
   await page.mouse.move(700, 450);
   await shoot(page, "3-plan-swapped.png");
 

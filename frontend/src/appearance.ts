@@ -204,14 +204,16 @@ export const DEFAULT_APPEARANCE: Appearance = {
  *
  * ~~**正文至少 520px**，拖的时候两栏一起让出来~~——作者要的正是把中间挤小，这一条不再挡拖动，改成**挤小了就盖一层模糊**
  * （`variants/centerSqueeze.ts`）：中间那一格窄过它「最少多宽才显示」时内容照旧挂着，只是模糊、点不动、读屏跳过，拉回来立刻恢复。
- * 正文 / 计划 / 世界观在中间时这个数是 `MIN_VISIBLE_CENTER_WIDTH`；换过位置、协作栏在中间时是 `MIN_VISIBLE_COLLAB_WIDTH`。
+ * 正文在中间时这个数是 `MIN_VISIBLE_CENTER_WIDTH`；故事计划、世界观各视图各有自己的数（`variants/paneFit.ts`，量的是那一块、不算那一页
+ * 自己的左栏）；换过位置、协作栏在中间时是 `MIN_VISIBLE_COLLAB_WIDTH`。换过位置以后右边那一格（正文 / 计划 / 世界观）窄过同一个数也糊。
  */
 export const LEFT_RANGE = { min: 180, max: 420 } as const;
 export const RIGHT_RANGE = { min: 260 } as const;
 /** 右边那一格最宽占窗口宽的多少（作者 2026-10-01：「至少拖动到60%甚至70%左右」）。 */
 export const RIGHT_MAX_SHARE = 0.7;
 /**
- * 正文 / 计划 / 世界观那一块在中间时，最少多宽才显示内容；再窄就盖模糊（`variants/centerSqueeze.ts`）。
+ * 正文那一列最少多宽才显示内容（在中间、换过位置在右边那一格都是这个数）；再窄就盖模糊（`variants/centerSqueeze.ts`）。~~计划 / 世界观
+ * 那一块也是这个数~~：那几块各有自己的数（`variants/paneFit.ts`），单编章纲 / 卷纲 / 参考资料正文和正文是同一个编辑器，用这一个。
  *
  * 520 是从前「正文至少留多宽」那个数（~~`MIN_MAIN_WIDTH`~~）：减掉正文那一列的 `px-14`（两边各 56）还剩 408px，20px 的字一行 20 个
  * ——再窄一句话要断三次，那时候作者读的不是正文，是碎片。

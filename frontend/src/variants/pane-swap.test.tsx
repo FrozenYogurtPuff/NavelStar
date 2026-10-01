@@ -334,14 +334,14 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     isSwappedGrid(row);
     expect(rightVar(row)).toBe("700px");
 
-    // 故事线：那一条左栏 272 宽留在左边；主列 + 详情是右边那一格。
+    // 故事线：那一条左栏 272 宽留在左边；主列 + 详情是右边那一格（格子里面那一层是「这一块」，按它的宽度排，`paneFit.ts`）。
     const lines = screen.getByRole("complementary", { name: "故事线" });
     expect(cellOf(lines)).toBe("rail");
     expect(lines.style.width).toBe("272px");
     flattenedUpTo(lines, row);
     const main = screen.getByRole("main");
     expect(cellOf(main)).toBe("center");
-    flattenedUpTo(main.parentElement!, row);
+    flattenedUpTo(main.closest<HTMLElement>('[data-swap-cell="center"]')!, row);
 
     // 大纲：「卷与章」那条左栏留在左边，「大纲 · N 字」抬头在右边那一格顶上，下面那一块是右边那一格。
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));

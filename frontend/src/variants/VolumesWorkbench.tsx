@@ -6,6 +6,8 @@ import type { Chapter, Volume, Work } from "../types";
 import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
+import { PANE_FIT_CLASS } from "./paneFit";
+import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Chevron, Kicker } from "../ui";
 import { ghostsAfter, liveShadowOf } from "../liveShadow";
 import {
@@ -96,8 +98,17 @@ function outlinePreview(preview: { before: string; after: string } | null): { bo
  */
 export function VolumesSurface({
   documentMode,
+  paneRef: fitRef,
+  paneSqueezed = false,
 }: {
   documentMode: DocumentEditorController;
+  /**
+   * 右边那一块（总览 / 单编）是「这一块」（`paneFit.ts`）：量它多宽（故事计划页那一层的 `useSqueezeGuard`）、里面的东西按它的宽度排。
+   * 「卷与章」那条左栏不算。
+   */
+  paneRef?: (node: HTMLElement | null) => void;
+  /** 换过位置、右边那一格窄过「再窄就没法用」的数：那一块和它顶上的「大纲」抬头一起糊上（没换位置时糊的是外面整个中间那一格）。 */
+  paneSqueezed?: boolean;
 }) {
   const session = useSession();
   /**
@@ -235,7 +246,7 @@ export function VolumesSurface({
    * B6 起 `App.tsx` 最外面那层改成了 `overflow-clip`，不再能被滚；本文件那一层 hidden 还在，
    * 所以这里只滚一个容器的写法照旧。
    */
-  const paneRef = documentMode.listScrollRef;
+  const listRef = documentMode.listScrollRef;
 
   /**
    * 顶上留的那点空隙。
@@ -247,7 +258,7 @@ export function VolumesSurface({
    */
   const ROW_TOP_GAP = 20;
   const scrollRowIntoPane = (row: HTMLElement, place: "start" | "center") => {
-    const pane = paneRef.current;
+    const pane = listRef.current;
     // jsdom 没有排版，`getBoundingClientRect` 全是 0、`scrollTop` 恒为 0；这一句在
     // 那儿写下去的永远是 0，测试只能钉「写的是这一个容器」，钉不了「滚到了哪」。
     if (pane === null) return;
@@ -365,7 +376,7 @@ export function VolumesSurface({
   let documentPane: ReactNode = null;
   if (documentKey !== null && openDocument === undefined) {
     // 共享控制会在这一帧之后安全退出；期间不把别章误画成目标章。
-    documentPane = <div style={centerPlace} className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
+    documentPane = <div className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
   } else if (openDocument?.scope === "chapter") {
     const chapter = openDocument.chapter;
     const chapterNumber =
@@ -377,7 +388,6 @@ export function VolumesSurface({
     );
     documentPane = (
       <DocumentEditorMode
-        style={centerPlace}
         regionLabel={`第${chapterNumber}章章纲文档`}
         eyebrow={`第 ${chapterNumber} 章 · 章纲`}
         title={chapter.title || "未命名章"}
@@ -406,7 +416,6 @@ export function VolumesSurface({
     );
     documentPane = (
       <DocumentEditorMode
-        style={centerPlace}
         regionLabel={`${volume.title}卷纲文档`}
         eyebrow="卷纲"
         title={volume.title || "未命名卷"}
@@ -467,9 +476,14 @@ export function VolumesSurface({
         紧凑标签栏（在真浏览器里量的：小标题 18px + 上下各 12px + 下边框 1px =
         **43px**），不是一块空白；**没有补一句新的说明文字**。
       */}
+      {/*
+        换过位置时这一条在右边那一格顶上，那一格窄过「再窄就没法用」的数要跟下面那一块一起糊（`paneSqueezed`）。放不下就折行
+        （`flex-wrap`），「N 字」不被挤成一字一行。
+      */}
       <div
         style={panesSwapped ? { ...swapPlaceStyle("head", true), background: "#f8f5f0" } : undefined}
-        className="flex shrink-0 items-center justify-between border-b border-[#e2d9cf] px-6 py-3"
+        {...squeezeProps(paneSqueezed)}
+        className={`flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[#e2d9cf] px-6 py-3 ${SQUEEZE_CLASS}`}
       >
         <Kicker className="text-[#a0958a]">大纲</Kicker>
         {manuscriptCount !== null && (
@@ -594,12 +608,22 @@ export function VolumesSurface({
         </aside>
       )}
 
+      {/*
+        右边那一块（总览的滚动区 / 单编）是「这一块」（`paneFit.ts`）：换过位置时它认右边那一格（`centerPlace`），里面的东西按它的宽度排
+        （窄了内边距收一收），窄过「再窄就没法用」的数糊上。
+      */}
+      <div
+        ref={fitRef}
+        data-pane-fit="大纲"
+        style={centerPlace}
+        {...squeezeProps(paneSqueezed)}
+        className={`${PANE_FIT_CLASS} bg-[#f8f5f0] ${SQUEEZE_CLASS}`}
+      >
       {documentPane ?? (
       <div
-        ref={paneRef}
+        ref={listRef}
         data-testid="volumes-list-scroll"
-        style={centerPlace === undefined ? undefined : { ...centerPlace, background: "#f8f5f0" }}
-        className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"
+        className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[400px]:px-6 @min-[400px]:pt-5"
       >
         {buckets.length === 0 && (
           <p className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-4 py-6 text-[13px] leading-6 text-[#a0958a]">
@@ -627,7 +651,7 @@ export function VolumesSurface({
           <section
             key={bucket.key}
             ref={holdRow(`volume:${bucket.key}`)}
-            className="mb-5 rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"
+            className="mb-5 rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-3 shadow-[0_5px_18px_rgba(73,58,43,0.05)] @min-[400px]:p-4"
           >
             {/*
               卷头整行就是折叠开关（作者 2026-09-09：「大纲界面的卷可以折叠」）。
@@ -823,6 +847,7 @@ export function VolumesSurface({
         })}
       </div>
       )}
+      </div>
       </div>
     </div>
   );

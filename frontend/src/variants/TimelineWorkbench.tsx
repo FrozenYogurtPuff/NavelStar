@@ -18,6 +18,8 @@ import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
 import { swapCellStyle, swapThroughStyle } from "./paneSwap";
+import { PANE_FIT_CLASS } from "./paneFit";
+import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Caret, Glyph, Kicker, Tag, TinyButton } from "../ui";
 
 type Filter = "all" | "nodes" | "snapshots" | "unused";
@@ -725,7 +727,8 @@ function CardGroup({
           className="mb-1.5 block w-full rounded-lg bg-[#faf8f4] px-2.5 py-2 text-left ring-1 ring-[#eee6dd] hover:ring-[#d7c4a8]"
         >
           <span className="flex items-center gap-2 text-[13px] text-[#5f554c]">
-            <span className="min-w-0 flex-1 truncate font-medium">
+            {/* 卡名不截：这一栏被挤窄时（`paneFit.ts`）折到下一行，不剩半截加省略号。 */}
+            <span className="min-w-0 flex-1 break-words font-medium">
               {card.label}
             </span>
             <Tag tone="paper">
@@ -831,14 +834,15 @@ function TimelineDetail({
   };
 
   return (
-    <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">
-      <div className="rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-5 shadow-sm">
-        <div className="flex items-start justify-between gap-2">
+    // 这一栏按它拿到的宽度排（`paneFit.ts`，容器在外面那一层）：窄了两层内边距收一收，抬头那一行（种类 + 删除 / 解散）放不下就折行。
+    <section className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[400px]:px-5 @min-[400px]:pt-5">
+      <div className="rounded-2xl border border-[#ddd4ca] bg-[#fffdf9] p-4 shadow-sm @min-[400px]:p-5">
+        <div className="flex flex-wrap items-start justify-between gap-2">
           <Kicker className="text-[#a0958a]">
             {isFolder ? "文件夹 · 一段时间" : "时间点 · 时间轴上的一个点"}
           </Kicker>
           {isFolder ? (
-            <div className="flex gap-1">
+            <div className="flex flex-wrap gap-1">
               <TinyButton
                 onClick={() => {
                   if (locked) return;
@@ -938,7 +942,8 @@ function TimelineDetail({
                     >
                       {planNodeNumberLabel(currentWork, planNode.id)}
                     </span>
-                    <span className="min-w-0 flex-1 truncate font-medium">
+                    {/* 同上面的卡名：窄了折行，不截。 */}
+                    <span className="min-w-0 flex-1 break-words font-medium">
                       {planNode.title}
                     </span>
                     <Glyph name="arrow" className="text-[#9a5a00]" />
@@ -982,7 +987,18 @@ function TimelineDetail({
   );
 }
 
-export function TimelineSurface() {
+export function TimelineSurface({
+  paneRef,
+  paneSqueezed = false,
+}: {
+  /**
+   * 详情那一块是「这一块」（`paneFit.ts`）：量它多宽（故事计划页那一层的 `useSqueezeGuard`）、里面的东西按它的宽度排。时间点清单那一列
+   * 不算——换没换位置它都是 320、一个像素不动。
+   */
+  paneRef?: (node: HTMLElement | null) => void;
+  /** 换过位置、右边那一格窄过「再窄就没法用」的数：这一块糊上、`inert`（没换位置时糊的是外面整个中间那一格，不在这里）。 */
+  paneSqueezed?: boolean;
+} = {}) {
   const session = useSession();
   /** 协作栏和主体换没换位置（`paneSwap.ts`）：换了清单留在最左边，详情去右边那一格。只订阅这一位。 */
   const panesSwapped = usePanesSwapped();
@@ -1037,15 +1053,17 @@ export function TimelineSurface() {
           />
         </div>
         <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
+          <div ref={paneRef} data-pane-fit="时间轴" {...squeezeProps(paneSqueezed)} className={`${PANE_FIT_CLASS} ${SQUEEZE_CLASS}`}>
           {selected ? (
             <TimelineDetail currentWork={currentWork} node={selected} />
           ) : (
-            <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">
+            <section className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">
               <p className="text-[13px] leading-5 text-[#a0958a]">
                 选一个时间点或文件夹，这里显示它的内容与此刻发生的事。
               </p>
             </section>
           )}
+          </div>
         </div>
       </div>
     </div>

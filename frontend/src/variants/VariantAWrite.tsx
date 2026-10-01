@@ -5394,10 +5394,11 @@ export function WriteSurface() {
   const panesSwapped = usePanesSwapped();
   const centerStyle = centerPaneStyle(panesSwapped);
   /**
-   * 正文那一列在中间（没换位置）时被挤得太窄就糊上、点不动，拉回来恢复（作者 2026-10-01，`centerSqueeze.ts`）。只是盖一层，不卸：
-   * 光标、撤销那一摞、正在打的字都还在。换过位置时正文在右边那一格，不归它管（那时管的是中间的协作栏）。
+   * 正文那一列被挤得太窄就糊上、点不动，拉回来恢复（作者 2026-10-01，`centerSqueeze.ts`）。只是盖一层，不卸：光标、撤销那一摞、正在
+   * 打的字都还在。~~换过位置时正文在右边那一格，不归它管~~（CONTROL 2026-10-01「右边那一格也适用」）：换过去正文在右边那一格被拖窄，
+   * 窄过同一个数一样糊——只是那时它不在中间，不报给底栏（`center: false`；中间的协作栏另有一个钩子管）。
    */
-  const centerGuard = useSqueezeGuard(!panesSwapped, MIN_VISIBLE_CENTER_WIDTH);
+  const centerGuard = useSqueezeGuard(true, MIN_VISIBLE_CENTER_WIDTH, { center: !panesSwapped });
   /**
    * 作者停在正文哪一处。**这一层只是读写它，不存它**——状态在 session 上
    * （`ManuscriptSelection`），理由和 `changePreview` 同一条：读它的「协作」和

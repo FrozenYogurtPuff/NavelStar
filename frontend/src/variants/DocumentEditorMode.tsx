@@ -179,7 +179,7 @@ export function useDocumentEditorMode({
         单编里换过篇：点开前那个滚动位置对着的是**第一篇**，焦点却要回到**最后编的那一篇**
         的展开按钮上——只还原滚动，焦点就落在屏幕外面。所以换过篇时改成把那一颗按钮滚进
         这一格的中间。自己算 `scrollTop`，不用 `scrollIntoView`（后者会连带滚动外面那几层
-        `overflow: hidden`，见 `VolumesWorkbench` 的 `paneRef` 那一段）。
+        `overflow: hidden`，见 `VolumesWorkbench` 的 `listRef` 那一段）。
       */
       if (button !== undefined && id !== openedIdRef.current) {
         const rect = button.getBoundingClientRect();

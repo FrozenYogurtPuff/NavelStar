@@ -369,13 +369,15 @@ export function TensedEditor({
           and neither should have to know where the range goes. Bottom-aligned,
           so the range sits beside the title itself rather than the tag above
           it. */}
-      <div className="mt-7 flex items-end gap-6">
+      {/* 世界观那一块被挤窄时（`paneFit.ts`，按那一块的宽度、不按窗口）标题和登场 / 退场那一格上下排，那一格整行宽——并排挤在
+          半边里，「登场时间」被拆成一字一行。 */}
+      <div className="mt-7 flex items-end gap-6 @max-[639px]:flex-col @max-[639px]:items-stretch @max-[639px]:gap-4">
         <div className="min-w-0 flex-1">{heading}</div>
 
         {/* On stage before what it says: the range decides whether there is
             anything to read at all. */}
-        <div className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3">
-          <span className="flex items-center gap-2.5">
+        <div className="flex w-1/2 shrink-0 flex-wrap items-center justify-center gap-x-4 gap-y-2 rounded-xl border border-[#e0d6c9] bg-[#faf7f1] px-4 py-3 @max-[639px]:w-full">
+          <span className="flex items-center gap-2.5 whitespace-nowrap">
             <span className="text-[13px] text-[#a0958a]">登场时间</span>
             <button
               type="button"
@@ -390,7 +392,7 @@ export function TensedEditor({
             </button>
           </span>
           <span className="text-[#c2b6a9]">→</span>
-          <span className="flex items-center gap-2.5">
+          <span className="flex items-center gap-2.5 whitespace-nowrap">
             <span className="text-[13px] text-[#a0958a]">退场时间</span>
             <button
               type="button"

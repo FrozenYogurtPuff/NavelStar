@@ -82,8 +82,9 @@ import {
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
-import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
+import { usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
+import { DOCUMENT_MIN_WIDTH, PANE_FIT_CLASS, planPaneMinWidth, WORLD_OVERVIEW_MIN_WIDTH } from "./paneFit";
 
 export const variantName = "工作台";
 
@@ -1253,6 +1254,10 @@ function NodeCard({
   );
 }
 
+/**
+ * 一层节点排成一条横着的链，**链自己横着滚**（`data-scrolls-x`）：这一块被挤窄时（`paneFit.ts`）链不折行、不缩卡，在自己的滚动区里滚，
+ * 页面本身不横滚——同时序图那张图。
+ */
 function NodeChain({
   currentWork,
   nodes,
@@ -1293,7 +1298,7 @@ function NodeChain({
   onDragEnd?: () => void;
 }) {
   if (context) {
-    return <div className="min-w-0 overflow-x-auto px-1 pb-2 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />{nodes.map((node, index) => <Fragment key={node.id}>{index > 0 && <ChainConnector />}<NodeCard currentWork={currentWork} node={node} context ownerId={ownerId} selected={ownerId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} /></Fragment>)}</div></div>;
+    return <div data-scrolls-x="" className="min-w-0 overflow-x-auto px-1 pb-2 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />{nodes.map((node, index) => <Fragment key={node.id}>{index > 0 && <ChainConnector />}<NodeCard currentWork={currentWork} node={node} context ownerId={ownerId} selected={ownerId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} /></Fragment>)}</div></div>;
   }
   /**
    * 空线上的插入位**长在那个虚线框里**，不是摆在它前面。
@@ -1312,7 +1317,7 @@ function NodeChain({
    */
   if (nodes.length === 0) {
     return (
-      <div className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
+      <div data-scrolls-x="" className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
         <div className="relative flex min-w-[240px] flex-1 items-center justify-center rounded-2xl border border-dashed border-[#d8cfc4] bg-white/45">
           <InsertSlot edge position={0} active={dragSlot === 0} onInsert={() => onInsert?.(0)} onDragOver={() => onDragSlot?.(0)} onDrop={(nodeId) => onDrop?.(nodeId, 0)} />
           <span className="pointer-events-none absolute left-1/2 top-[calc(50%+22px)] -translate-x-1/2 whitespace-nowrap text-[13px] text-[#a0958a]">从这里开始添加节点</span>
@@ -1321,7 +1326,7 @@ function NodeChain({
     );
   }
   return (
-    <div className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
+    <div data-scrolls-x="" className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
       <InsertSlot edge position={0} active={dragSlot === 0} onInsert={() => onInsert?.(0)} onDragOver={() => onDragSlot?.(0)} onDrop={(nodeId) => onDrop?.(nodeId, 0)} />
       {/* 这一层最前那几张绿影：它前面没有真卡，只有这里问得到（`ghostsAfter(shadow, null)`）。 */}
       {ghostsAfter(shadow, null).map((ghost, at) => <Fragment key={`ghost-head-${at}`}><LiveGhostCard ghost={ghost} /><ChainConnector /></Fragment>)}
@@ -1567,8 +1572,6 @@ function PlanWorkbench() {
    * （`rightWidthSwapped` 那个宽）。只订阅这一位（`usePanesSwapped`）。
    */
   const panesSwapped = usePanesSwapped();
-  /** 主体在中间（没换位置）时被挤得太窄就糊上、点不动，拉回来恢复；只盖一层，不卸（`centerSqueeze.ts`）。 */
-  const centerGuard = useSqueezeGuard(!panesSwapped, MIN_VISIBLE_CENTER_WIDTH);
   const currentWork = session.planWork;
   /**
    * 章纲 / 卷纲的单编模式（`outlineDocumentKey` 那种 `chapter:` / `volume:` 键）。
@@ -1607,6 +1610,18 @@ function PlanWorkbench() {
     active: session.surface === "plan" && session.planPane === "volumes",
     flushWrites: session.flushOutlineWrites,
   });
+  /**
+   * 此刻这个视图那一块（不算它自己的左栏，`paneFit.ts`）窄过它「再窄就没法用」的数就糊上、点不动，拉回来恢复；只盖一层，不卸
+   * （`centerSqueeze.ts`）。量的是那一块（`fit.ref` 递给各视图）。**没换位置时盖整个中间那一格**（`centerRef`，连左栏一起——中间那一格
+   * 糊就整格糊，底栏跟着挪去右边）；**换过位置盖右边那一格**（那一块自己，`paneSqueezed`），左栏照旧点得动。
+   */
+  const centerRef = useRef<HTMLDivElement>(null);
+  const fit = useSqueezeGuard(true, planPaneMinWidth(session.planPane, outlineDocument !== null), {
+    center: !panesSwapped,
+    veil: panesSwapped ? undefined : centerRef,
+  });
+  const centerSqueezed = fit.squeezed && !panesSwapped;
+  const paneSqueezed = fit.squeezed && panesSwapped;
   /**
    * live 替作者开的那一篇、和开之前停在哪一篇。**走开就还原**（派单：「退出 / 走开恢复」）：下一条不是纲、或者退出了 live，
    * 单编还开着 live 开的那一篇，就退回开之前那一篇（之前在总览就收起）。作者中途自己换了篇，那是他的选择，不动。
@@ -1803,12 +1818,14 @@ function PlanWorkbench() {
 
         换过位置时这一块是 `contents`（`swapThroughStyle`）：里面那一视图的左栏和主体直接排进上面那一行的网格。
       */}
-      <div ref={centerGuard.ref} style={swapThroughStyle(panesSwapped)} {...squeezeProps(centerGuard.squeezed)} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee] ${SQUEEZE_CLASS}`}>{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? (
-        // 时序图没有左栏：换过位置时整块就是右边那一格。
+      <div ref={centerRef} style={swapThroughStyle(panesSwapped)} {...squeezeProps(centerSqueezed)} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee] ${SQUEEZE_CLASS}`}>{session.planPane === "timeline" ? <TimelineSurface paneRef={fit.ref} paneSqueezed={paneSqueezed} /> : session.planPane === "chronology" ? (
+        // 时序图没有左栏：换过位置时整块就是右边那一格。里面那一层是「这一块」（`paneFit.ts`）：工具条、图例按它的宽度折行。
         <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
-          <ChronologySurface />
+          <div ref={fit.ref} data-pane-fit="时序图" {...squeezeProps(paneSqueezed)} className={`${PANE_FIT_CLASS} ${SQUEEZE_CLASS}`}>
+            <ChronologySurface />
+          </div>
         </div>
-      ) : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} /> : <><div style={swapThroughStyle(panesSwapped)} className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
+      ) : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} paneRef={fit.ref} paneSqueezed={paneSqueezed} /> : <><div style={swapThroughStyle(panesSwapped)} className="grid min-h-0 flex-1 grid-cols-[272px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
       {/* 故事线那一条左栏：换过位置时留在最左边（网格里 `rail` 那一格，宽照旧 272）。 */}
       <aside aria-label="故事线" data-float-rail="" style={swapPlaceStyle("rail", panesSwapped, 272)} className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
       {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
@@ -1829,30 +1846,27 @@ function PlanWorkbench() {
           点过滤就可能删掉一条线。平时淡着，指到这一行才实。 */}
       <button type="button" aria-label={`删除故事线「${line.title}」`} onClick={() => deleteLine(line)} className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[#bdb2a6] opacity-0 transition hover:bg-white hover:text-[#a03c2e] focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button></div>{ghostsAfter(rootShadowOf(line.id), null).map((ghost, at) => <LiveGhostRow key={`root-ghost-${at}`} ghost={ghost} indent="" />)}{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>
       {/*
-        主列 + 详情这一组：没换时是 `contents`，两格照旧是上面那个三栏网格的第二、三列；换过时它是右边那一格，自己排成两列
-        （主列最少 420、详情 348），放不下就横向滚——同没换时窗口窄了那个网格横向滚是一个规矩。
+        主列 + 详情这一组是「这一块」（`paneFit.ts`）：没换时它是上面那个网格的第二列（左栏 272 后面剩下的），换过时它填满右边那一格。
+        按它自己的宽度摆（容器查询，不按窗口）：放得下就主列 + 详情并排（≥ `STORY_LINE_SIDE_BY_SIDE_WIDTH`），放不下**详情排到主列
+        下面**。~~主列最少 420、放不下就横向滚~~（作者 2026-10-01：「没有考虑过被压缩到较小比例的情况」——拖窄了整块横着滚，详情滚出
+        视野）。
+
+        排到下面而不是「点开一条盖在主列上、左上 ← 回去」：后一种点一下节点主列就整个不见了，要改的那一层、它的上下文、插入位都得点 ← 才
+        回得来；而作者在窄栏里常做的正是「点一个节点、改一个字段、再点下一个」。上下排两样一直都在眼前。主列按内容高、最多占一半多一点
+        （`max-h-[55%]`，长了自己滚），详情拿剩下的、自己滚——选中一个节点，详情的头几格（标题、正文）当场就在屏幕上，不用往下找。
       */}
-      <div
-        data-swap-cell="center"
-        style={
-          panesSwapped
-            ? {
-                ...swapCellStyle("center", true),
-                display: "grid",
-                gridTemplateColumns: "minmax(420px, 1fr) 348px",
-                gridTemplateRows: "minmax(0, 1fr)",
-                overflow: "auto hidden",
-              }
-            : swapCellStyle("center", false)
-        }
-      >
-      <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
+      <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
+      <div ref={fit.ref} data-pane-fit="故事线" {...squeezeProps(paneSqueezed)} className={`${PANE_FIT_CLASS} ${SQUEEZE_CLASS}`}>
+      <div className="flex min-h-0 flex-1 flex-col @min-[700px]:grid @min-[700px]:grid-cols-[minmax(0,1fr)_348px] @min-[700px]:grid-rows-[minmax(0,1fr)]">
+      <main className="max-h-[55%] min-h-0 min-w-0 shrink-0 overflow-y-auto border-b border-[#e0d7ce] bg-[#f8f5f0] px-4 pt-4 pb-4 @min-[480px]:px-6 @min-[480px]:pt-5 @min-[700px]:max-h-none @min-[700px]:border-r @min-[700px]:border-b-0 @min-[700px]:pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-3 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)] @min-[480px]:px-4"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-3 shadow-[0_5px_18px_rgba(73,58,43,0.05)] @min-[480px]:p-4"><div className="mb-2 flex items-end justify-between gap-2"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
       {/* 岔路 E-甲 的后半句。插入位照旧渲染、按下去一个请求都不发（见 `insert`），
           于是屏幕上必须有话说清楚**为什么什么都没发生**——否则静默的空操作和
           悄悄失败的写入，在作者眼里是同一个样子。 */}
       {activeLineId === null && <p className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#f7f3ee] px-3 py-2 text-[12px] leading-5 text-[#a0958a]">这个包还没有故事线，插入位按下去不会有节点落下来。先在左边〔新建故事线〕建一条。</p>}
       <NodeChain currentWork={currentWork} nodes={currentNodes} shadow={liveShadowOf(session.liveLayers, { in: "planNodes", lineId: shownLineId, parentId: focusNode?.id ?? null }, nodeNameOf)} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
-      <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
+      <div data-plan-details="" className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-5 @min-[480px]:pt-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
+      </div>
+      </div>
       </div>
       </div></>}</div>
       {/* ~~这台侧边栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
@@ -1951,7 +1965,7 @@ function ConceptCard({
                   if (locked) return;
                   session.updateConcept(concept.id, { title: event.target.value });
                 }}
-                className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277]"
+                className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:border-[#d4b277] @max-[399px]:text-[30px]"
               />
             </div>
           </div>
@@ -2538,7 +2552,7 @@ function MaterialCard({
             session.updateMaterial(material.id, { title: event.target.value });
           }}
           onBlur={commit}
-          className="w-full rounded-lg bg-transparent font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:bg-white/70"
+          className="w-full rounded-lg bg-transparent font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:bg-white/70 @max-[399px]:text-[30px]"
         />
       }
       useWhenLabelFor={`material-use-when-${material.id}`}
@@ -2602,8 +2616,6 @@ function WorldWorkbench() {
    */
   const panesSwapped = usePanesSwapped();
   const centerStyle = centerPaneStyle(panesSwapped);
-  /** 主体在中间（没换位置）时被挤得太窄就糊上、点不动，拉回来恢复；只盖一层，不卸（`centerSqueeze.ts`）。 */
-  const centerGuard = useSqueezeGuard(!panesSwapped, MIN_VISIBLE_CENTER_WIDTH);
   const openPicker = usePicker();
   const currentWork = session.planWork;
   const [query, setQuery] = useState("");
@@ -2626,15 +2638,28 @@ function WorldWorkbench() {
     flushWrites: session.flushMaterialWrites,
   });
   const listScrollRef = materialDocumentMode.listScrollRef;
-  const guardRef = centerGuard.ref;
-  /** 总览那一层的滚动容器：单编进出时记 / 还滚动位置要的（`listScrollRef`），和挤小时糊上那一层要的，是同一个节点。 */
+  /**
+   * 总览那一层的滚动容器（`world-list-scroll`）：单编进出时记 / 还滚动位置要的（`listScrollRef`），和没换位置时整格糊上的那一层，
+   * 是同一个节点。
+   */
+  const centerRef = useRef<HTMLDivElement | null>(null);
   const worldListScroll = useCallback(
     (node: HTMLDivElement | null) => {
       listScrollRef.current = node;
-      guardRef(node);
+      centerRef.current = node;
     },
-    [listScrollRef, guardRef],
+    [listScrollRef],
   );
+  /**
+   * 设定卡 / 资料卡那一块（总览）、单编那一块窄过「再窄就没法用」的数就糊上（`paneFit.ts`、`centerSqueeze.ts`），在中间、在右边那一格
+   * 都一样。量的是那一块自己（总览不算左边那条清单）。总览没换位置时盖整个中间那一格（清单和卡一起在 `world-list-scroll` 里滚，那就是
+   * 中间那一格）；换过位置盖右边那一格。单编那一块本来就自己是一格，量它、盖它。
+   */
+  const overviewInCenter = !panesSwapped && expandedMaterialId === null;
+  const fit = useSqueezeGuard(true, expandedMaterialId !== null ? DOCUMENT_MIN_WIDTH : WORLD_OVERVIEW_MIN_WIDTH, {
+    center: !panesSwapped,
+    veil: overviewInCenter ? centerRef : undefined,
+  });
   const relation = currentWork.relations.find((item) => item.id === session.relationId);
   const materialMatches = currentWork.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
 
@@ -2756,7 +2781,7 @@ function WorldWorkbench() {
     let documentPane: ReactNode;
     if (expandedMaterial === undefined) {
       // 共享控制会先排空资料写入再退出；这一帧不拿别的资料冒充已经消失的目标。
-      documentPane = <div ref={centerGuard.ref} style={centerStyle} {...squeezeProps(centerGuard.squeezed)} className={`min-h-0 min-w-0 flex-1 bg-[#f8f5f0] ${SQUEEZE_CLASS}`} />;
+      documentPane = <div ref={fit.ref} style={centerStyle} {...squeezeProps(fit.squeezed)} className={`min-h-0 min-w-0 flex-1 bg-[#f8f5f0] ${SQUEEZE_CLASS}`} />;
     } else {
       const bodyCount = manuscriptCharacterCount(
         expandedMaterial.body,
@@ -2766,8 +2791,8 @@ function WorldWorkbench() {
       documentPane = (
         <DocumentEditorMode
           style={centerStyle}
-          rootRef={centerGuard.ref}
-          squeezed={centerGuard.squeezed}
+          rootRef={fit.ref}
+          squeezed={fit.squeezed}
           regionLabel="参考资料正文文档"
           eyebrow="参考资料 · 正文"
           title={expandedMaterial.title || "未命名参考资料"}
@@ -2829,14 +2854,17 @@ function WorldWorkbench() {
         data-testid="world-list-scroll"
         // 换过位置时这一层（和下面那个网格）是 `contents`：清单、设定卡直接排进那一行的网格，各自滚。
         style={swapThroughStyle(panesSwapped)}
-        {...squeezeProps(centerGuard.squeezed)}
+        {...squeezeProps(fit.squeezed && overviewInCenter)}
         className={`flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee] ${SQUEEZE_CLASS}`}
       >
         {/* 标注 4：原来这里有一条横栏（「世界之内 · 世界之外」+ 说明文字 +
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
             〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
-        <div style={swapThroughStyle(panesSwapped)} className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped, { width: 340, scroll: "cell" })}>{listAside}</div><div data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })}><section data-world-main="" className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div>
+        <div style={swapThroughStyle(panesSwapped)} className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped, { width: 340, scroll: "cell" })}>{listAside}</div><div data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })}>{/*
+          设定卡 / 资料卡那一块是「这一块」（`paneFit.ts`）：按它自己的宽度排——窄了两边的白边收窄、登场 / 退场那一格排到标题下面
+          （`TensedEditor`）。换过位置时它是右边那一格，糊也糊它。
+        */}<div ref={fit.ref} data-pane-fit="世界观" {...squeezeProps(fit.squeezed && panesSwapped)} className={`@container grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-clip ${SQUEEZE_CLASS}`}><section data-world-main="" className="bg-[#fffdf9] px-4 pt-6 pb-[calc(2.25rem+var(--collab-dock-space,0px))] @min-[560px]:px-12 @min-[560px]:pt-9"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉

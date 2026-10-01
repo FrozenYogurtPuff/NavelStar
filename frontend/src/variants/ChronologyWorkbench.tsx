@@ -175,7 +175,8 @@ function Chart({
   }
 
   return (
-    <div className="min-h-0 flex-1 overflow-auto">
+    // 图在自己的滚动区里横着滚、竖着滚（`data-scrolls-x`）：这一块被挤窄时（`paneFit.ts`）图不缩，页面本身不横滚。
+    <div data-scrolls-x="" className="min-h-0 flex-1 overflow-auto">
       <svg
         ref={frame}
         width={width}
@@ -506,7 +507,11 @@ export function ChronologySurface() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
-      <div className="grid shrink-0 grid-cols-[1fr_auto_1fr] items-center gap-4 border-b border-[#e2d9cf] px-6 py-3">
+      {/*
+        工具条按这一块拿到的宽度排（容器在外面那一层，`paneFit.ts`）：放得下是三格（线｜两种排法｜图例），放不下就折行——线和排法
+        一行、图例另起一行，再窄排法也另起一行。每颗按钮、每个图例的字都不拆开（`whitespace-nowrap`），宁可整颗换行。
+      */}
+      <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#e2d9cf] px-4 py-3 @min-[600px]:grid @min-[600px]:grid-cols-[1fr_auto_1fr] @min-[600px]:gap-4 @min-[600px]:px-6">
         <div className="flex flex-wrap items-center gap-2">
           {mode === "node" && (
             <>
@@ -547,7 +552,7 @@ export function ChronologySurface() {
               type="button"
               key={id}
               onClick={() => setMode(id)}
-              className={`rounded-lg px-4 py-2 text-[14px] font-medium transition ${
+              className={`whitespace-nowrap rounded-lg px-3 py-2 text-[14px] font-medium transition @min-[600px]:px-4 ${
                 mode === id
                   ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm"
                   : "text-[#756b62] hover:bg-white/75"
@@ -558,16 +563,16 @@ export function ChronologySurface() {
           ))}
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 text-[13px] text-[#8b8177]">
-          <span className="flex items-center gap-1.5">
+        <div className="flex flex-wrap items-center gap-3 text-[13px] text-[#8b8177] @min-[600px]:justify-end">
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7d7268]" />
             声明
           </span>
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7d7268] opacity-55" />
             继承
           </span>
-          <span className="flex items-center gap-1.5">
+          <span className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="inline-block h-2.5 w-2.5 rounded-full border border-dashed border-[#7d7268]" />
             补间
           </span>
@@ -591,7 +596,7 @@ export function ChronologySurface() {
         底边多垫底栏那么高（`--collab-dock-space`，LB）：这一行图例不滚动，底栏浮在这一格底部（`CollabDock.tsx`），不垫就被盖住。
         图例的字留在底栏上方，底栏浮在下面那段空白上——和创作页正文底下 `pb-52` 那段空白是同一个道理；图表那个滚动区因此不必再垫。
       */}
-      <div className="shrink-0 border-t border-[#eee6dd] px-6 pt-2 pb-[calc(0.5rem+var(--collab-dock-space,0px))] text-[12px] text-[#a0958a]">
+      <div className="shrink-0 border-t border-[#eee6dd] px-4 pt-2 pb-[calc(0.5rem+var(--collab-dock-space,0px))] text-[12px] text-[#a0958a] @min-[600px]:px-6">
         纵轴是故事时间，横轴是叙述顺序。顺叙向右下走；某一列往上跳，就是插叙或倒叙。
         {mode === "chapter" &&
           " 一列有多个点，说明这一段内部时间不一致——展开看是哪一节拍。同色细线连着的，是同一个计划节点挂的几处正文。"}

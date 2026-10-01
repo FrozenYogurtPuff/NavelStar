@@ -201,7 +201,8 @@ export function VersionRail({
         {/* Padded on both sides, not just below: the cursor's ring and shadow
             are drawn outside its border box, and a scroller clips whatever
             leaves its padding box — which took the top off the ring. */}
-        <div className="min-w-0 flex-1 overflow-x-auto pb-2 pt-2">
+        {/* 轴自己横着滚（`data-scrolls-x`）：世界观那一块被挤窄时（`paneFit.ts`）只是露出的时间点少几个，页面不横滚。 */}
+        <div data-scrolls-x="" className="min-w-0 flex-1 overflow-x-auto pb-2 pt-2">
           <div
             style={{
               width: ticks.length * TICK_W + RAIL_PAD * 2,
@@ -322,17 +323,18 @@ export function VersionRail({
         {step(ahead, "下一个更新版本", ">>")}
       </div>
 
+      {/* 图例窄了整颗换行，不把「更新」拆成一字一行（世界观那一块被挤窄时，`paneFit.ts`）。 */}
       <div className="flex items-center justify-between text-[12px] text-[#a0958a]">
-        <span className="flex items-center gap-3">
-          <span className="flex items-center gap-1">
+        <span className="flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="flex items-center gap-1 whitespace-nowrap">
             <span className="inline-block h-2 w-2 rounded-full bg-[#b87819]" />
             更新
           </span>
-          <span className="flex items-center gap-1">
+          <span className="flex items-center gap-1 whitespace-nowrap">
             <span className="inline-block h-2 w-2 rounded-full border border-[#c2b6a9]" />
             不变
           </span>
-          <span className="flex items-center gap-1 opacity-45">
+          <span className="flex items-center gap-1 whitespace-nowrap opacity-45">
             <span className="inline-block h-2 w-2 rounded-full border border-[#c2b6a9]" />
             未登场 / 已退场
           </span>
