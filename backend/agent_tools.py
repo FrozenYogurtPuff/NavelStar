@@ -38,6 +38,7 @@ from .manuscript_structure import (
 )
 from .plan import PlanConstraintError, validate_plan_node_landing
 from .projection import _time_nodes, point_rank, point_ranks, project, standing_at, version_at
+from .skills import writing_rules_skill
 from .storage import (
     NotFoundError,
     connect,
@@ -1034,11 +1035,15 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
     return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
 
 def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:
-    """读取全书启用的写作守则；at 只为工具合同保留，不参与筛选。"""
+    """读取全书启用的写作守则；at 只为工具合同保留，不参与筛选。
+
+    那几条从技能注册表的写作守则那一项取（``skills.writing_rules_skill``），和 ``read_skill`` 读「写作守则」、上下文清单里
+    「写作守则」那一段是同一份。
+    """
     rules = [
         {"id": str(rule.get("id")), "text": str(rule.get("text", "")), "enabled": True,
          "source": rule.get("sourceChangeItemId"), "updated_at": rule.get("updatedAt")}
-        for rule in work.get("writingRules", []) or [] if rule.get("enabled")
+        for rule in writing_rules_skill(work.get("writingRules", []) or []).rules
     ]
     return {"rules": rules, "at": at, "version": max((r.get("updated_at") or "" for r in rules), default=None)}
 

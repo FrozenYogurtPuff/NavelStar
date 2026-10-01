@@ -1978,6 +1978,7 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"}),
         "read_context_list": (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
         "read_writing_rules": (agent_module.read_writing_rules_tool, {"at": None}),
+        "read_skill": (agent_module.read_skill_tool, {"skill": "写作守则", "path": None}),
         "check_draft": (agent_module.check_draft_tool, {"chapter_id": "c1", "draft_text": "草稿", "at": None, "card_ids": None}),
         "propose_text_change": (agent_module.propose_text_change_tool, {
             "chapter_id": "c1", "action": "replace_exact", "new_text": "改", "rationale": "r", "exact_text": "巡夜",
@@ -2772,9 +2773,9 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 27
+    assert len(recorded) == 28
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这二十七个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这二十八个名字写死了工具名和参数"
     )
 
 
@@ -3484,7 +3485,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 27
+    assert isinstance(tools, list) and len(tools) == 28
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }

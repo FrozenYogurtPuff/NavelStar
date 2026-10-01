@@ -1,0 +1,619 @@
+"""技能（`docs/skills-design.md`）：扫 ``data/Skills``、启用状态、三条接口、``read_skill``、系统提示「可用技能」那一段、写作守则那一项。
+
+每一条的判据都是「让这件事坏掉，这里必须红」：扫描认不出的各给一种原因、启用状态真的落进全局设置且别的格子不丢、
+``read_skill`` 的每一种拒法各自守着（``..``、绝对路径、符号链接出去是三道不同的闸，各断各的话）、系统提示只列名字和说明。
+
+测试都在 conftest 隔开的临时运行文件夹里（``NAVELSTAR_HOME`` / ``NAVELSTAR_CONFIG_HOME``），仓库的 ``data/`` 一个字节都不碰。
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import pytest
+from fastapi.testclient import TestClient
+from pydantic_ai.messages import ModelRequest
+from pydantic_ai.models.function import FunctionModel
+
+import backend.agent as agent_module
+from backend import skills as skills_module
+from backend.app import create_app
+from backend.context_list import build_context_list
+from backend.settings import user_settings_path
+from backend.skills import (
+    MISSING_DESCRIPTION,
+    NO_SKILL_FILE,
+    READ_LIMIT,
+    SKILLS_RULE,
+    WRITING_RULES_HEADING,
+    WRITING_RULES_SKILL_ID,
+    list_skills,
+    read_skill,
+    scan_file_skills,
+    skills_root,
+    split_opening,
+    writing_rules_body,
+)
+from backend.storage import load_work
+from backend.tests.conftest import run_agui_dispatch
+from backend.writing_rules import create_writing_rule, update_writing_rule
+
+REPO = Path(__file__).resolve().parents[2]
+SUMMARY_KEYS = {"id", "name", "description", "source", "folder", "enabled", "mode", "error", "manageIn", "ruleCount"}
+
+FIGHT = """---
+name: 打斗场面
+description: 写打斗、对决、追逐场面时用——节奏、视角、伤势怎么写。
+---
+
+# 打斗
+
+- 一招一行，别写招式名大全。
+- 伤势要延续到下一场。
+"""
+FIGHT_BODY = "# 打斗\n\n- 一招一行，别写招式名大全。\n- 伤势要延续到下一场。"
+
+
+@pytest.fixture
+def root() -> Path:
+    path = skills_root()
+    path.mkdir(parents=True)
+    return path
+
+
+def put_skill(root: Path, folder: str, text: str | None, files: dict[str, str] | None = None) -> Path:
+    directory = root / folder
+    directory.mkdir(parents=True)
+    if text is not None:
+        (directory / "SKILL.md").write_text(text, encoding="utf-8")
+    for relative, content in (files or {}).items():
+        target = directory / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+    return directory
+
+
+def symlink(link: Path, target: Path) -> None:
+    try:
+        link.symlink_to(target, target_is_directory=target.is_dir())
+    except OSError as exc:  # Windows 上没有建符号链接的权限
+        pytest.skip(f"建不了符号链接：{exc}")
+
+
+def by_id(skills: list[Any], skill_id: str) -> Any:
+    return next(skill for skill in skills if skill.id == skill_id)
+
+
+# ---------------------------------------------------------------------------
+# 扫描
+# ---------------------------------------------------------------------------
+
+
+def test_skills_live_in_the_run_folders_data_not_the_repo() -> None:
+    """技能文件夹跟着运行文件夹走（``app_root()/data/Skills``），测试里是临时目录：仓库的 ``data/`` 是作者的真书。"""
+    assert skills_root() == Path(os.environ["NAVELSTAR_HOME"]) / "data" / "Skills"
+    assert not skills_root().is_relative_to(REPO)
+
+
+def test_a_good_skill_is_listed_with_its_name_description_and_body(root: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT)
+    [skill] = scan_file_skills()
+    assert skill.summary() == {
+        "id": "fight-scenes", "name": "打斗场面",
+        "description": "写打斗、对决、追逐场面时用——节奏、视角、伤势怎么写。",
+        "source": "file", "folder": "fight-scenes", "enabled": True, "mode": "on-demand",
+        "error": None, "manageIn": None, "ruleCount": None,
+    }
+    assert skill.body == FIGHT_BODY
+
+
+def test_a_folder_without_skill_md_is_listed_with_the_reason(root: Path) -> None:
+    put_skill(root, "旧笔记", None, {"notes.md": "随手记"})
+    [skill] = scan_file_skills()
+    assert (skill.id, skill.name, skill.error) == ("旧笔记", "旧笔记", NO_SKILL_FILE)
+    assert skill.description == "" and not skill.usable
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("name: 没有开头那一行\ndescription: x\n---\n正文", skills_module.NO_OPENING),
+    ("---\nname: 没收尾\ndescription: x\n正文", skills_module.NO_CLOSING),
+    ("---\nname: 好\n这一行不是一格\ndescription: x\n---\n正文", "开头那段格式不对：第 3 行看不懂"),
+    ("---\ndescription: \"没闭上的引号\n---\n正文", "开头那段格式不对：第 2 行看不懂"),
+    ("---\ndescription:\n  - 一\n  - 二\n---\n正文", "开头那段格式不对：description 要写成一段字"),
+], ids=["no-opening", "no-closing", "stray-line", "open-quote", "description-is-a-list"])
+def test_a_broken_opening_says_what_is_wrong_in_plain_words(root: Path, text: str, expected: str) -> None:
+    put_skill(root, "坏的", text)
+    [skill] = scan_file_skills()
+    assert skill.error == expected
+    assert skill.name == "坏的"
+    # 认不出开头那段时正文给整份原文，作者在技能页里对着看哪里不对（开头那段读得通、只是缺格子的，正文照常去掉开头那段）。
+    if not expected.endswith("要写成一段字"):
+        assert skill.body == text
+
+
+def test_missing_description_keeps_the_name_and_says_so(root: Path) -> None:
+    put_skill(root, "dialogue", "---\nname: 对话\n---\n正文")
+    [skill] = scan_file_skills()
+    assert (skill.name, skill.error, skill.description) == ("对话", MISSING_DESCRIPTION, "")
+    assert skill.body == "正文"
+
+
+def test_name_defaults_to_the_folder_name(root: Path) -> None:
+    put_skill(root, "pacing", "---\ndescription: 控制节奏时用。\n---\n正文")
+    [skill] = scan_file_skills()
+    assert (skill.id, skill.name, skill.error) == ("pacing", "pacing", None)
+
+
+def test_errors_shown_to_the_author_never_say_yaml_or_frontmatter(root: Path) -> None:
+    """``error`` 和 422 的 ``detail`` 前端原样上屏（CONTROL 补充 2）：只说「开头那段」。"""
+    put_skill(root, "a", None)
+    put_skill(root, "b", "no opening")
+    put_skill(root, "c", "---\nname: x\n")
+    put_skill(root, "d", "---\nname: x\n---\n")
+    put_skill(root, "e", "---\n: x\n---\n")
+    put_skill(root, "f", "---\ndescription: [a, b]\n---\n")
+    errors = [skill.error for skill in scan_file_skills()]
+    assert all(errors), errors
+    assert not [error for error in errors if re.search(r"yaml|front ?matter|前言", str(error), re.IGNORECASE)]
+
+
+def test_common_opening_shapes_from_other_tools_are_read(root: Path) -> None:
+    """往别处拷来的技能（通行写法）也能直接用：引号、多行说明、下面挂子项的格子、注释、BOM、Windows 换行。"""
+    put_skill(root, "quoted", '---\nname: "带引号: 的名字"\ndescription: \'单引号里的 \'\'引号\'\'\'\n---\n正文')
+    put_skill(root, "folded", "---\nname: folded\ndescription: >\n  第一行\n  接着第一行\n\n  第二段\nlicense: MIT\n---\n正文")
+    put_skill(root, "literal", "---\ndescription: |\n  一\n  二\n---\n正文")
+    put_skill(root, "nested", "---\nname: nested # 注释\nmetadata:\n  short-description: 子项\n  tags: [a, b]\nallowed-tools:\n  - Read\ndescription: 用途：写信。Use when: letters\n---\n正文")
+    put_skill(root, "plain-wrap", "---\ndescription: 一句很长的说明\n  折到了下一行\n---\n正文")
+    put_skill(root, "bom", "\ufeff---\r\ndescription: 带 BOM 和 CRLF\r\n---\r\n正文\r\n第二行\r\n")
+    found = {skill.id: skill for skill in scan_file_skills()}
+    assert all(skill.error is None for skill in found.values()), {k: v.error for k, v in found.items()}
+    assert found["quoted"].name == "带引号: 的名字"
+    assert found["quoted"].description == "单引号里的 '引号'"
+    assert found["folded"].description == "第一行 接着第一行 第二段"  # 说明收成一行
+    assert found["literal"].description == "一 二"
+    assert (found["nested"].name, found["nested"].description) == ("nested", "用途：写信。Use when: letters")
+    assert found["plain-wrap"].description == "一句很长的说明 折到了下一行"
+    assert found["bom"].body == "正文\n第二行"
+
+
+def test_hidden_folders_and_loose_files_are_not_skills_and_the_list_is_sorted_by_name(root: Path) -> None:
+    # 按名字（码位）排，不按文件夹名：乙 < 甲，而文件夹名 a < z——两种排法给的先后正好相反。
+    put_skill(root, "z-folder", "---\nname: 乙\ndescription: d\n---\n")
+    put_skill(root, "a-folder", "---\nname: 甲\ndescription: d\n---\n")
+    put_skill(root, ".git", "---\nname: 藏起来的\ndescription: d\n---\n")
+    (root / "README.md").write_text("不是技能", encoding="utf-8")
+    assert [skill.name for skill in scan_file_skills()] == ["乙", "甲"]
+
+
+@pytest.mark.skipif(os.name == "nt", reason="Windows 的文件夹名里不能有冒号")
+def test_a_folder_named_like_the_managed_id_is_refused(root: Path) -> None:
+    put_skill(root, WRITING_RULES_SKILL_ID, "---\ndescription: 冒名\n---\n")
+    [skill] = scan_file_skills()
+    assert skill.error == skills_module.RESERVED_FOLDER
+    assert [item.id for item in list_skills([])].count(WRITING_RULES_SKILL_ID) == 2  # 列着，但开关、读都走不到它
+    assert read_skill([], WRITING_RULES_SKILL_ID)["body"] == "本书没有启用的写作守则。"
+
+
+def test_no_skills_folder_is_an_empty_list() -> None:
+    assert not skills_root().exists()
+    assert scan_file_skills() == []
+
+
+def test_split_opening_strips_the_opening_from_the_body() -> None:
+    values, body = split_opening(FIGHT)
+    assert values == {"name": "打斗场面", "description": "写打斗、对决、追逐场面时用——节奏、视角、伤势怎么写。"}
+    assert body == FIGHT_BODY
+
+
+# ---------------------------------------------------------------------------
+# 启用状态（全局设置 skills.disabled）
+# ---------------------------------------------------------------------------
+
+OTHER_SETTINGS = {
+    "version": 3,
+    "profiles": [{"id": "p1", "name": "档", "baseUrl": "https://x", "apiKey": "sk-test", "enabled": True,
+                  "enabledModels": ["m"], "availableModels": [], "keyless": False}],
+    "agent": {"profileId": "p1", "profileName": "档", "model": "m", "reasoningEffort": "low"},
+    "worksRoot": "/books",
+    "lastPackage": "a.navelstar",
+    "packageGeneration": 3,
+    "collabNewThreadTimeoutMinutes": 12,
+    "liveModeEnabled": False,
+    "someFutureKey": {"kept": True},
+    "skills": {"futureSkillsKey": 1},
+}
+
+
+def test_skills_are_enabled_by_default_and_disabling_lands_in_global_settings_keeping_every_other_field(root: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT)
+    put_skill(root, "dialogue", "---\nname: 对话\ndescription: d\n---\n")
+    path = user_settings_path()
+    path.parent.mkdir(parents=True)
+    path.write_text(json.dumps(OTHER_SETTINGS, ensure_ascii=False), encoding="utf-8")
+    assert all(skill.enabled for skill in scan_file_skills())
+
+    # 不进 `with`：启动钩子会去重开 `lastPackage`、找不到就清掉它，那是另一件事；这里只问开关这一笔写了什么。
+    client = TestClient(create_app())
+    response = client.put("/skills/fight-scenes/enabled", json={"enabled": False})
+    assert response.status_code == 200, response.text
+    assert response.json()["enabled"] is False
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["skills"] == {"futureSkillsKey": 1, "disabled": ["fight-scenes"]}
+    assert {key: value for key, value in saved.items() if key != "skills"} == {
+        key: value for key, value in OTHER_SETTINGS.items() if key != "skills"
+    }
+    assert by_id(scan_file_skills(), "dialogue").enabled is True
+
+    again = TestClient(create_app()).put("/skills/fight-scenes/enabled", json={"enabled": True})
+    assert again.json()["enabled"] is True
+    assert json.loads(path.read_text(encoding="utf-8"))["skills"] == {"futureSkillsKey": 1, "disabled": []}
+
+
+def test_a_disabled_skill_stays_disabled_after_the_process_restarts(root: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT)
+    with TestClient(create_app()) as client:
+        assert client.put("/skills/fight-scenes/enabled", json={"enabled": False}).status_code == 200
+    # 另起一个 Python 进程（同一个运行文件夹）：记在磁盘上的设置里，不是这个进程的内存里。
+    probe = (
+        "import json; from backend.skills import skills_listing; "
+        "print(json.dumps([[s['id'], s['enabled']] for s in skills_listing(None)['skills']]))"
+    )
+    # conftest 把 HOME 指到了临时目录，子进程照它算用户目录就找不到装在那里的包：把这个进程的 sys.path 原样带过去。
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(path for path in sys.path if path)}
+    done = subprocess.run([sys.executable, "-c", probe], cwd=REPO, env=env, capture_output=True, text=True, check=True)
+    assert json.loads(done.stdout) == [["fight-scenes", False]]
+
+
+def test_malformed_skills_settings_count_as_nothing_disabled(root: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT)
+    path = user_settings_path()
+    path.parent.mkdir(parents=True)
+    for stored in ({"skills": "坏的"}, {"skills": {"disabled": "fight-scenes"}}, {"skills": {"disabled": [1, None]}}):
+        path.write_text(json.dumps(stored), encoding="utf-8")
+        assert scan_file_skills()[0].enabled is True, stored
+
+
+# ---------------------------------------------------------------------------
+# 三条接口
+# ---------------------------------------------------------------------------
+
+
+def test_get_skills_shape_writing_rules_first_then_file_skills_by_name(root: Path, seeded: Path) -> None:
+    put_skill(root, "z", "---\nname: 乙\ndescription: d\n---\n")
+    put_skill(root, "a", "---\nname: 甲\ndescription: d\n---\n")
+    put_skill(root, "broken", None)
+    create_writing_rule(str(seeded), "第三人称。", rule_id="wr-a")
+    create_writing_rule(str(seeded), "停用的。", rule_id="wr-b")
+    update_writing_rule(str(seeded), "wr-b", {"enabled": False})
+    with TestClient(create_app(seeded)) as client:
+        listing = client.get("/skills").json()
+    assert set(listing) == {"root", "rootExists", "skills"}
+    assert (listing["root"], listing["rootExists"]) == (str(root), True)
+    assert all(set(skill) == SUMMARY_KEYS for skill in listing["skills"])
+    assert [skill["id"] for skill in listing["skills"]] == [WRITING_RULES_SKILL_ID, "broken", "z", "a"]
+    assert listing["skills"][0] == {
+        "id": WRITING_RULES_SKILL_ID, "name": "写作守则", "description": skills_module.WRITING_RULES_DESCRIPTION,
+        "source": "managed", "folder": None, "enabled": True, "mode": "always", "error": None,
+        "manageIn": "writing-rules", "ruleCount": 1,
+    }
+    assert listing["skills"][1]["error"] == NO_SKILL_FILE
+
+
+def test_without_a_book_there_is_no_writing_rules_item_and_a_missing_folder_is_reported() -> None:
+    with TestClient(create_app()) as client:
+        listing = client.get("/skills").json()
+        detail = client.get(f"/skills/{WRITING_RULES_SKILL_ID}")
+    assert listing == {"root": str(skills_root()), "rootExists": False, "skills": []}
+    assert detail.status_code == 404
+
+
+def test_writing_rules_item_with_every_rule_disabled_is_still_listed(seeded: Path) -> None:
+    create_writing_rule(str(seeded), "停用的。", rule_id="wr-b")
+    update_writing_rule(str(seeded), "wr-b", {"enabled": False})
+    with TestClient(create_app(seeded)) as client:
+        [item] = client.get("/skills").json()["skills"]
+        detail = client.get(f"/skills/{WRITING_RULES_SKILL_ID}").json()
+    assert (item["id"], item["ruleCount"]) == (WRITING_RULES_SKILL_ID, 0)
+    assert detail == {"id": WRITING_RULES_SKILL_ID, "name": "写作守则",
+                      "description": skills_module.WRITING_RULES_DESCRIPTION, "body": "", "files": []}
+
+
+def test_put_on_writing_rules_or_an_unrecognised_skill_is_422_in_plain_words_and_unknown_is_a_plain_404(
+    root: Path, seeded: Path,
+) -> None:
+    put_skill(root, "broken", "---\nname: 坏\n---\n")
+    with TestClient(create_app(seeded)) as client:
+        managed = client.put(f"/skills/{WRITING_RULES_SKILL_ID}/enabled", json={"enabled": False})
+        broken = client.put("/skills/broken/enabled", json={"enabled": True})
+        missing = client.put("/skills/nope/enabled", json={"enabled": True})
+        missing_detail = client.get("/skills/nope")
+    assert managed.status_code == 422
+    assert managed.json() == {"detail": "写作守则没有总开关：去「写作守则」那一栏逐条启用或停用。"}
+    assert broken.status_code == 422
+    assert broken.json() == {"detail": f"这个技能认不出来（{MISSING_DESCRIPTION}），改好了才能启用或停用。"}
+    # 普通的 404，不带 `error`：前端按 `http_404` 认（CONTROL 补充 2 第 3 条）。
+    assert (missing.status_code, missing.json()) == (404, {"detail": "没有这个技能"})
+    assert (missing_detail.status_code, missing_detail.json()) == (404, {"detail": "没有这个技能"})
+    assert not user_settings_path().exists()  # 拒掉的那几下一个字都没写
+
+
+def test_get_skill_detail_body_without_opening_and_the_other_files(root: Path, tmp_path: Path) -> None:
+    directory = put_skill(root, "fight-scenes", FIGHT, {
+        "refs/招式.md": "招式", "examples/雨夜.txt": "雨夜", ".DS_Store": "x", "refs/.hidden": "x",
+    })
+    outside = tmp_path / "outside.txt"
+    outside.write_text("外面", encoding="utf-8")
+    symlink(directory / "link-out.txt", outside)
+    with TestClient(create_app()) as client:
+        detail = client.get("/skills/fight-scenes").json()
+    assert detail == {
+        "id": "fight-scenes", "name": "打斗场面",
+        "description": "写打斗、对决、追逐场面时用——节奏、视角、伤势怎么写。",
+        "body": FIGHT_BODY, "files": ["examples/雨夜.txt", "refs/招式.md"],
+    }
+
+
+def test_writing_rules_detail_is_the_enabled_rules_as_sent(seeded: Path) -> None:
+    create_writing_rule(str(seeded), "第三人称。", rule_id="wr-a")
+    create_writing_rule(str(seeded), "不写现代词。", rule_id="wr-b")
+    with TestClient(create_app(seeded)) as client:
+        detail = client.get(f"/skills/{WRITING_RULES_SKILL_ID}").json()
+    assert detail["body"] == f"{WRITING_RULES_HEADING}\nwr-a · 第三人称。\nwr-b · 不写现代词。"
+    assert detail["files"] == []
+
+
+def test_reading_and_listing_never_write_into_the_skills_folder(root: Path, seeded: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT, {"refs/a.md": "a"})
+    put_skill(root, "broken", None)
+    before = sorted((str(path), path.stat().st_mtime_ns) for path in root.rglob("*"))
+    with TestClient(create_app(seeded)) as client:
+        client.get("/skills")
+        client.get("/skills/fight-scenes")
+        client.put("/skills/fight-scenes/enabled", json={"enabled": False})
+    read_skill([], "fight-scenes", "refs/a.md")
+    assert sorted((str(path), path.stat().st_mtime_ns) for path in root.rglob("*")) == before
+
+
+# ---------------------------------------------------------------------------
+# read_skill
+# ---------------------------------------------------------------------------
+
+
+def test_read_skill_returns_the_body_without_the_opening_by_id_or_by_name(root: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT)
+    expected = {"found": True, "name": "打斗场面", "body": FIGHT_BODY}
+    assert read_skill([], "fight-scenes") == expected
+    assert read_skill([], "打斗场面") == expected
+    assert read_skill([], "「打斗场面」") == expected
+    assert read_skill([], "fight-scenes", "") == expected  # 空串和不给同一个口径（前端「过程」那一句也这么认）
+    assert read_skill([], "fight-scenes", "SKILL.md") == expected
+
+
+def test_read_skill_reads_another_file_in_the_folder(root: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT, {"refs/招式.md": "# 招式\n一招一行"})
+    assert read_skill([], "打斗场面", "refs/招式.md") == {"found": True, "name": "打斗场面", "body": "# 招式\n一招一行"}
+    assert read_skill([], "打斗场面", "refs\\招式.md")["body"] == "# 招式\n一招一行"
+    missing = read_skill([], "打斗场面", "refs/没有.md")
+    assert missing["found"] is False and "refs/招式.md" in missing["message"]
+
+
+def test_read_skill_refuses_dot_dot(root: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT)
+    (root / "secret.txt").write_text("不该读到", encoding="utf-8")
+    for path in ("../secret.txt", "refs/../../secret.txt", "..\\secret.txt"):
+        result = read_skill([], "fight-scenes", path)
+        assert result["found"] is False, path
+        assert "不能用 .. 跳出" in result["message"], path
+        assert "不该读到" not in json.dumps(result, ensure_ascii=False)
+
+
+def test_read_skill_refuses_absolute_paths(root: Path, tmp_path: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT)
+    secret = tmp_path / "secret.txt"
+    secret.write_text("不该读到", encoding="utf-8")
+    for path in (str(secret), secret.as_posix(), "C:\\Windows\\win.ini", "~/secret.txt"):
+        result = read_skill([], "fight-scenes", path)
+        assert result["found"] is False, path
+        assert "不能写绝对路径" in result["message"], path
+
+
+def test_read_skill_refuses_symlinks_that_point_outside(root: Path, tmp_path: Path) -> None:
+    directory = put_skill(root, "fight-scenes", FIGHT, {"refs/inside.md": "里面"})
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("不该读到", encoding="utf-8")
+    symlink(directory / "file-out.txt", outside / "secret.txt")
+    symlink(directory / "dir-out", outside)
+    symlink(directory / "file-in.md", directory / "refs" / "inside.md")
+    for path in ("file-out.txt", "dir-out/secret.txt"):
+        result = read_skill([], "fight-scenes", path)
+        assert result["found"] is False, path
+        assert "指向技能「打斗场面」的文件夹外面" in result["message"], path
+        assert "不该读到" not in json.dumps(result, ensure_ascii=False)
+    # 指回文件夹里面的照样能读：拒的是「出去」，不是「符号链接」。
+    assert read_skill([], "fight-scenes", "file-in.md")["body"] == "里面"
+
+
+def test_read_skill_refuses_a_skill_md_that_points_outside(root: Path, tmp_path: Path) -> None:
+    directory = root / "linked"
+    directory.mkdir(parents=True)
+    outside = tmp_path / "SKILL.md"
+    outside.write_text("---\ndescription: 外面\n---\n不该读到", encoding="utf-8")
+    symlink(directory / "SKILL.md", outside)
+    [skill] = scan_file_skills()
+    assert skill.error == skills_module.SKILL_FILE_OUTSIDE
+    assert read_skill([], "linked")["found"] is False
+
+
+def test_a_disabled_or_unrecognised_skill_cannot_be_read(root: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT, {"refs/a.md": "a"})
+    put_skill(root, "broken", "---\nname: 坏\n---\n正文")
+    skills_module.set_skill_disabled("fight-scenes", True)
+    for path in (None, "refs/a.md"):
+        result = read_skill([], "打斗场面", path)
+        assert result == {"found": False, "message": "技能「打斗场面」作者关掉了，这一轮别用它。"}
+    assert read_skill([], "坏") == {"found": False, "message": f"技能「坏」认不出来（{MISSING_DESCRIPTION}），读不了。"}
+
+
+def test_read_skill_unknown_names_the_ones_that_can_be_read(root: Path) -> None:
+    put_skill(root, "fight-scenes", FIGHT)
+    result = read_skill([{"id": "w1", "text": "守则", "enabled": True}], "不存在")
+    assert result == {"found": False, "message": "没有叫「不存在」的技能。能读的技能：「写作守则」、「打斗场面」。"}
+
+
+def test_two_skills_with_one_name_need_the_id(root: Path) -> None:
+    put_skill(root, "a", "---\nname: 同名\ndescription: d\n---\n甲")
+    put_skill(root, "b", "---\nname: 同名\ndescription: d\n---\n乙")
+    assert "a、b" in read_skill([], "同名")["message"]
+    assert read_skill([], "b")["body"] == "乙"
+
+
+def test_read_skill_truncates_a_long_file_and_says_so(root: Path) -> None:
+    put_skill(root, "long", "---\ndescription: d\n---\n短", {"big.txt": "字" * (READ_LIMIT + 5)})
+    body = read_skill([], "long", "big.txt")["body"]
+    assert body.startswith("字" * READ_LIMIT)
+    assert body.endswith(f"（只给了前 {READ_LIMIT} 字：这个文件太长，后面还有 5 字没给。）")
+    (root / "long" / "huge.txt").write_bytes("字".encode() * 200_000)  # 600 KB，比读盘上限大
+    assert "这个文件太长" in read_skill([], "long", "huge.txt")["body"]
+
+
+def test_read_skill_refuses_binary_files(root: Path) -> None:
+    directory = put_skill(root, "fight-scenes", FIGHT)
+    (directory / "pic.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00")
+    assert read_skill([], "fight-scenes", "pic.png") == {
+        "found": False, "message": "pic.png 不是文字文件（读不出 UTF-8 的字），读不了。",
+    }
+
+
+def test_read_skill_on_writing_rules_is_the_same_content_as_read_writing_rules(seeded: Path) -> None:
+    create_writing_rule(str(seeded), "第三人称。", rule_id="wr-a")
+    create_writing_rule(str(seeded), "停用的。", rule_id="wr-b")
+    update_writing_rule(str(seeded), "wr-b", {"enabled": False})
+    work = load_work(seeded)
+    deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="t", round_id="r")
+    ctx = cast(Any, SimpleNamespace(deps=deps))
+    rules = agent_module.read_writing_rules_tool(ctx)["rules"]
+    by_name = agent_module.read_skill_tool(ctx, skill="写作守则")
+    by_id_ = agent_module.read_skill_tool(ctx, skill=WRITING_RULES_SKILL_ID)
+    assert by_name == by_id_ == {"found": True, "name": "写作守则", "body": f"{WRITING_RULES_HEADING}\nwr-a · 第三人称。"}
+    assert [f"{rule['id']} · {rule['text']}" for rule in rules] == by_name["body"].split("\n")[1:]
+    assert deps.tool_calls[-1] == {"name": "read_skill", "arguments": {"skill": WRITING_RULES_SKILL_ID, "path": None},
+                                   "result": by_id_}
+    assert agent_module.read_skill_tool(ctx, skill="写作守则", path="a.md")["found"] is False
+
+
+# ---------------------------------------------------------------------------
+# 系统提示「可用技能」那一段
+# ---------------------------------------------------------------------------
+
+
+def _instructions(package: Path, monkeypatch: pytest.MonkeyPatch, context_text: str = "") -> str:
+    """走真的 dispatch：模型这一轮读到的开场那几句（``instructions`` 挂在这一轮最后那条请求上）。"""
+    seen: list[Any] = []
+
+    async def stream_function(messages: list[Any], _info: Any):
+        seen.extend(messages)
+        yield "好"
+
+    monkeypatch.setattr(agent_module, "configured_model", lambda: FunctionModel(stream_function=stream_function))
+    status, _ = run_agui_dispatch(package, f"skills-{len(seen)}-{os.urandom(4).hex()}", "run", "问", context_text,
+                                  {"kind": "chapter", "id": "c1"})
+    assert status == 200
+    requests = [message for message in seen if isinstance(message, ModelRequest)]
+    return requests[-1].instructions or ""
+
+
+def test_enabled_skills_are_listed_by_name_and_description_with_the_rule(
+    root: Path, seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    put_skill(root, "fight-scenes", FIGHT)
+    put_skill(root, "dialogue", "---\nname: 对话\ndescription: 写多人对话时用。\n---\n对话正文独有的一句")
+    put_skill(root, "off", "---\nname: 关掉的\ndescription: 关掉的说明。\n---\n")
+    put_skill(root, "broken", "---\nname: 坏掉的\n---\n")
+    skills_module.set_skill_disabled("off", True)
+    said = _instructions(seeded, monkeypatch)
+    section = (
+        "可用技能（作者放进技能文件夹的做法说明，按需取用）：\n"
+        "- 对话：写多人对话时用。\n"
+        "- 打斗场面：写打斗、对决、追逐场面时用——节奏、视角、伤势怎么写。\n"
+        f"{SKILLS_RULE}"
+    )
+    assert section in said
+    assert "关掉的" not in said and "坏掉的" not in said
+
+
+def test_file_skill_bodies_are_never_injected_only_read_on_demand(
+    root: Path, seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """文件技能是按需的：正文既不进系统提示，也不进上下文清单。"""
+    put_skill(root, "fight-scenes", FIGHT)
+    said = _instructions(seeded, monkeypatch)
+    assert "打斗场面：" in said
+    assert "一招一行" not in said
+    agent_module._agent = None
+    assert "一招一行" not in "\n".join(agent_module._get_agent()._system_prompts)
+    context = json.dumps(build_context_list(load_work(seeded), {"at": {"chapterId": "c1", "beatId": None}}, "t1"),
+                         ensure_ascii=False)
+    assert "一招一行" not in context and "打斗场面" not in context
+
+
+def test_with_no_usable_skill_the_section_is_absent(root: Path, seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    put_skill(root, "broken", None)
+    put_skill(root, "off", "---\ndescription: d\n---\n")
+    skills_module.set_skill_disabled("off", True)
+    said = _instructions(seeded, monkeypatch)
+    assert "可用技能" not in said and "read_skill" not in said
+    assert said.startswith("当前焦点是chapter，id 为 c1。")
+
+
+def test_writing_rules_are_described_one_way_everywhere() -> None:
+    """「别两套说法」：系统提示开头那段、规矩那段、read_writing_rules 的说明都说写作守则是常驻技能、每一轮整段带在开场清单里，
+    没有一处还在说「动笔前先读」。"""
+    agent_module._agent = None
+    agent = agent_module._get_agent()
+    prompts = "\n".join(agent._system_prompts)
+    described = agent._function_toolset.tools["read_writing_rules"].function_schema.description
+    for text in (prompts, described):
+        assert "常驻技能" in text
+        assert "动笔前先读写作守则" not in text and "动笔之前先查全书写作守则" not in text and "动笔之前先读" not in text
+    assert "写作守则：作者给全书定的规矩，如人称、用词、禁忌，动笔前先读。" not in prompts
+    assert "每一轮已整段带在开场清单里" in prompts and "每一轮已整段带在开场清单里" in described
+    assert "read_skill" in described
+
+
+# ---------------------------------------------------------------------------
+# 写作守则 = 常驻技能，发出去的字不变
+# ---------------------------------------------------------------------------
+
+
+def test_backend_heading_is_the_one_the_frontend_sends() -> None:
+    """写作守则那一项的正文 = 前端送出去的「写作守则」那一段：抬头从 `contextList.ts` 的源码里抠出来比。"""
+    source = (REPO / "frontend/src/contextList.ts").read_text(encoding="utf-8")
+    match = re.search(r'^\s*rule: "(【写作守则[^"]*)",$', source, re.MULTILINE)
+    assert match is not None, "contextList.ts 里找不到 sendHeading.rule"
+    assert match.group(1) == WRITING_RULES_HEADING
+    # 每一条的那一行同前端 `renderEntry` 的 `case "rule"`。
+    assert '`${detail.ruleId} · ${detail.text}`' in source
+
+
+def test_writing_rules_body_follows_the_frontend_block_spacing() -> None:
+    """多行守则前后空一行（前端 `joinBlocks`），一条都没有是空串（前端整段不出）。"""
+    rules = [{"id": "a", "text": "一", "enabled": True}, {"id": "b", "text": "二\n二", "enabled": True},
+             {"id": "c", "text": "三", "enabled": True}, {"id": "d", "text": "停", "enabled": False}]
+    assert writing_rules_body(rules) == f"{WRITING_RULES_HEADING}\na · 一\n\nb · 二\n二\n\nc · 三"
+    assert writing_rules_body([{"id": "d", "text": "停", "enabled": False}]) == ""
+
+
+def test_the_context_lists_writing_rules_section_comes_from_the_resident_skill(monkeypatch: pytest.MonkeyPatch) -> None:
+    """上下文清单「写作守则」那一段从注册表的常驻技能取：注册表换一份守则，这一段跟着换（不是另有一份自己筛的）。"""
+    golden = json.loads((REPO / "contracts/context-list-golden.json").read_text(encoding="utf-8"))
+    fake = skills_module.writing_rules_skill([{"id": "x", "text": "注册表给的", "enabled": True}])
+    monkeypatch.setattr("backend.context_list.resident_skills", lambda _rules: [fake])
+    section = build_context_list(golden["work"], {"at": {"chapterId": "c1", "beatId": None}}, "t1")["sections"][0]
+    assert [entry["detail"] for entry in section["entries"]] == [{"kind": "rule", "ruleId": "x", "text": "注册表给的"}]

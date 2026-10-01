@@ -171,6 +171,9 @@ from .response_models import (
     SearchResults,
     SemanticSearchResults,
     SettingsSavedResponse,
+    SkillDetailResponse,
+    SkillListResponse,
+    SkillSummary,
     StoryLineDeleteImpact,
     TombstoneView,
     TxtImportResponse,
@@ -190,6 +193,13 @@ from .settings import (
     works_root,
     works_root_setting,
 )
+from .skills import (
+    SkillNotFound,
+    SkillNotToggleable,
+    set_skill_enabled,
+    skill_detail,
+    skills_listing,
+)
 from .storage import (
     CURRENT_SCHEMA_VERSION,
     PACKAGE_SUFFIX,
@@ -200,6 +210,7 @@ from .storage import (
     create_package,
     load_package_detail,
     load_work,
+    load_writing_rules,
     package_db_path,
     package_schema_version,
 )
@@ -419,6 +430,10 @@ class ProviderProfileRenameBody(StrictRequest):
 
 
 class ProviderEnabledBody(StrictRequest):
+    enabled: bool
+
+
+class SkillEnabledBody(StrictRequest):
     enabled: bool
 
 
@@ -1368,6 +1383,40 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     def put_embedding_settings(body: EmbeddingSettingsBody, package: str | None = None) -> dict[str, Any]:
         from .settings import write_embedding
         return write_embedding(str(selected_package(package)), body.model)
+
+    # 技能（`docs/skills-design.md` §5）。技能跟着人走（`data/Skills` + 全局设置），写作守则那一项跟着书走：
+    # 开着书才有，主页上要不要露出来由前端定（后端手里还开着刚才那一本时照样回）。
+    def skill_writing_rules(package: str | None) -> list[dict[str, Any]] | None:
+        selected = Path(package).expanduser() if package else app.state.default_package
+        if selected is None:
+            return None
+        try:
+            return load_writing_rules(selected)
+        except (PackageNotFoundError, FutureSchemaError):
+            # 书挪走了 / 是新版本的书：书那边各处自己会说；技能清单照样列文件技能，只是没有写作守则那一项。
+            return None
+
+    @app.get("/skills", response_model=None, responses={200: {"model": SkillListResponse}})
+    def get_skills(package: str | None = None) -> dict[str, Any]:
+        return skills_listing(skill_writing_rules(package))
+
+    @app.get("/skills/{skill_id}", response_model=None, responses={200: {"model": SkillDetailResponse}})
+    def get_skill(skill_id: str, package: str | None = None) -> dict[str, Any]:
+        try:
+            return skill_detail(skill_id, skill_writing_rules(package))
+        except SkillNotFound as exc:
+            # 普通的 404（不带 `error`）：前端按 `http_404` 认，说它自己那一句。
+            raise HTTPException(status_code=404, detail="没有这个技能") from exc
+
+    @app.put("/skills/{skill_id}/enabled", response_model=None, responses={200: {"model": SkillSummary}})
+    def put_skill_enabled(skill_id: str, body: SkillEnabledBody) -> dict[str, Any]:
+        try:
+            return set_skill_enabled(skill_id, body.enabled)
+        except SkillNotToggleable as exc:
+            # detail 是给作者的话，前端原样上屏。
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+        except SkillNotFound as exc:
+            raise HTTPException(status_code=404, detail="没有这个技能") from exc
 
     @app.post("/search/index/rebuild", response_model=None, responses={200: {"model": IndexRebuildResponse}})
     async def rebuild_search_index(package: str | None = None) -> dict[str, Any]:

@@ -1,0 +1,521 @@
+"""技能（`docs/skills-design.md`）：作者放进 ``<data>/Skills/<文件夹>/SKILL.md`` 的做法说明，加上系统替作者管着的那一项（写作守则）。
+
+两种来源、两种用法，都在这一个注册表里定，别处只来这里取：
+
+- **文件技能**（``source="file"``）：**按需**（``mode="on-demand"``）。系统提示里只列「名字：说明」（``skills_prompt_section``），
+  AI 觉得这一轮用得上才用 ``read_skill`` 读全文（``read_skill``）。
+- **写作守则**（``managed:writing-rules``）：**常驻**（``mode="always"``）。正文是这本书启用的那几条，每一轮整段进上下文清单的
+  「写作守则」那一段（``context_list.build_context_list`` 从 ``resident_skills`` 取）。存储不变，还是每本书的 ``writing_rule`` 表；
+  它没有开关，开不开由每条守则自己的开关定。
+
+启用与否跟着人走、不跟着书走：全局设置的 ``skills.disabled``（``settings.disabled_skills``）；放进文件夹默认就是启用的。
+
+给作者看的话（``error``、接口 422 的 ``detail``）前端原样上屏，所以不说「YAML」「frontmatter」，只说「开头那段」。
+"""
+from __future__ import annotations
+
+import codecs
+import json
+import os
+import re
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any, Literal
+
+from .settings import app_data_dir, disabled_skills, set_skill_disabled
+
+SKILLS_DIR_NAME = "Skills"
+SKILL_FILE = "SKILL.md"
+MANAGED_PREFIX = "managed:"
+WRITING_RULES_SKILL_ID = "managed:writing-rules"
+WRITING_RULES_SKILL_NAME = "写作守则"
+WRITING_RULES_DESCRIPTION = "这本书启用的写作守则：每一轮都整段带上，每一条都要照做。"
+# 和前端 `contextList.ts` 的 `sendHeading.rule` 一字不差：写作守则那一项的正文就是「发出去的那一段」。
+# `test_skills.py` 从前端源码里把那一句抠出来比，两边谁改了另一边都会红。
+WRITING_RULES_HEADING = "【写作守则 —— 全书通用，每一条都要照做】"
+
+# `read_skill` 一次最多给多少字；多出来的截掉、在正文末尾说一句。读盘本身另有字节上限，几百 MB 的文件不整个读进来。
+READ_LIMIT = 20_000
+_READ_BYTES = 256 * 1024
+# 文件夹里别的文件最多列多少个（`GET /skills/{id}` 的 `files`）。
+FILES_LIMIT = 200
+
+NO_SKILL_FILE = "这个文件夹里没有 SKILL.md"
+NOT_TEXT = "SKILL.md 读不出来：要存成 UTF-8 编码的文字"
+UNREADABLE = "SKILL.md 读不出来，可能没有读它的权限"
+SKILL_FILE_OUTSIDE = "SKILL.md 指向技能文件夹外面，读不了"
+NO_OPENING = "开头那段格式不对：SKILL.md 第一行要是 ---，下面写 name 和 description，再用一行 --- 收住"
+NO_CLOSING = "开头那段格式不对：没有收尾的那一行 ---"
+MISSING_DESCRIPTION = "缺少说明（description）"
+RESERVED_FOLDER = "文件夹名不能以 managed: 开头（这是留给系统用的），换个名字"
+
+Source = Literal["file", "managed"]
+Mode = Literal["on-demand", "always"]
+
+
+@dataclass(frozen=True)
+class Skill:
+    id: str
+    name: str
+    description: str
+    source: Source
+    mode: Mode
+    enabled: bool
+    error: str | None = None
+    folder: str | None = None
+    directory: Path | None = None
+    # 文件技能：SKILL.md 去掉开头那段之后的正文（认不出开头那段时是整份原文，给作者对着看哪里不对）。
+    # 写作守则那一项：启用的那几条照发出去的样子（``writing_rules_body``）。
+    body: str = ""
+    # 写作守则那一项：启用的那几条（上下文清单「写作守则」那一段的条目从这里来）。
+    rules: tuple[Mapping[str, Any], ...] = ()
+
+    @property
+    def usable(self) -> bool:
+        """AI 用不用得上：作者没关、也认得出。"""
+        return self.enabled and self.error is None
+
+    def summary(self) -> dict[str, Any]:
+        """接口里的 ``SkillSummary``（设计 §5，一格不多一格不少）。"""
+        managed = self.source == "managed"
+        return {
+            "id": self.id,
+            "name": self.name,
+            "description": self.description,
+            "source": self.source,
+            "folder": self.folder,
+            "enabled": self.enabled,
+            "mode": self.mode,
+            "error": self.error,
+            "manageIn": "writing-rules" if managed else None,
+            "ruleCount": len(self.rules) if managed else None,
+        }
+
+
+class SkillNotFound(LookupError):
+    """没有这个 id 的技能（接口回 404）。"""
+
+
+class SkillNotToggleable(ValueError):
+    """这一项没有开关（写作守则那一项、认不出的那一项；接口回 422，``str(exc)`` 是给作者的话）。"""
+
+
+# ---------------------------------------------------------------------------
+# 写作守则那一项
+# ---------------------------------------------------------------------------
+
+
+def enabled_writing_rules(rules: Sequence[Mapping[str, Any]] | None) -> list[Mapping[str, Any]]:
+    """启用的那几条，按书里的先后。停用是作者说「这条先别管」，送过去等于没停用。"""
+    return [rule for rule in rules or [] if rule.get("enabled")]
+
+
+def _join_blocks(blocks: list[str]) -> str:
+    """前端 `contextList.ts` 的 `joinBlocks`：两块里有一块不止一行就空一行，两个单行之间不空。"""
+    text = ""
+    for index, block in enumerate(blocks):
+        if index == 0:
+            text = block
+            continue
+        gap = "\n\n" if "\n" in block or "\n" in blocks[index - 1] else "\n"
+        text = f"{text}{gap}{block}"
+    return text
+
+
+def writing_rules_body(rules: Sequence[Mapping[str, Any]] | None) -> str:
+    """启用的守则照发出去的样子（前端 `renderContextList` 的「写作守则」那一段，作者没勾掉、没加说明时）；一条都没有是空串。"""
+    enabled = enabled_writing_rules(rules)
+    if not enabled:
+        return ""
+    lines = [f"{rule.get('id')} · {rule.get('text', '')}" for rule in enabled]
+    return f"{WRITING_RULES_HEADING}\n{_join_blocks(lines)}"
+
+
+def writing_rules_skill(rules: Sequence[Mapping[str, Any]] | None) -> Skill:
+    enabled = enabled_writing_rules(rules)
+    return Skill(
+        id=WRITING_RULES_SKILL_ID, name=WRITING_RULES_SKILL_NAME, description=WRITING_RULES_DESCRIPTION,
+        source="managed", mode="always", enabled=True,
+        body=writing_rules_body(enabled), rules=tuple(enabled),
+    )
+
+
+def resident_skills(rules: Sequence[Mapping[str, Any]] | None) -> list[Skill]:
+    """常驻的那几项：每一轮整段进上下文清单。今天只有写作守则；以后加别的常驻技能，走同一条路。
+
+    文件技能**不在这里**：它们是按需的，只在系统提示里列名字和说明（``skills_prompt_section``）。
+    """
+    return [writing_rules_skill(rules)]
+
+
+# ---------------------------------------------------------------------------
+# 文件技能：扫 `<data>/Skills`
+# ---------------------------------------------------------------------------
+
+
+def skills_root() -> Path:
+    """技能文件夹：和书、``settings.json`` 同一个 ``data``（便携包里是解压目录下的 ``data``）。"""
+    return app_data_dir() / SKILLS_DIR_NAME
+
+
+class _BadOpening(ValueError):
+    pass
+
+
+_KEY = re.compile(r"""^(?:"([^"]*)"|'([^']*)'|([^\s#'"\[\]{}:-][^:]*?|-[^\s:][^:]*?))[ \t]*:(?:[ \t]+(.*))?$""")
+_BLOCK = re.compile(r"^[|>][+-]?[0-9]?[+-]?(?:[ \t]+#.*)?$")
+_NESTED = re.compile(r"^(?:-(?:\s|$)|[^\s#][^:]*:(?:\s|$))")
+
+
+def _bad_line(number: int) -> _BadOpening:
+    return _BadOpening(f"开头那段格式不对：第 {number} 行看不懂")
+
+
+def _quoted(raw: str, block: list[str], number: int) -> str:
+    """双引号 / 单引号的一段字。闭不上时连着下面缩进的那几行再试一次（引号里的字可以折行）。"""
+    candidates = [raw] + ([" ".join([raw, *(line.strip() for line in block)])] if block else [])
+    for text in candidates:
+        if text.startswith('"'):
+            try:
+                value, end = json.JSONDecoder().raw_decode(text)
+            except json.JSONDecodeError:
+                continue
+        else:
+            match = re.match(r"'((?:[^']|'')*)'", text)
+            if match is None:
+                continue
+            value, end = match.group(1).replace("''", "'"), match.end()
+        rest = text[end:].strip()
+        if isinstance(value, str) and (not rest or rest.startswith("#")):
+            return value
+    raise _bad_line(number)
+
+
+def _block_scalar(indicator: str, block: list[str]) -> str:
+    """``|`` 照原样分行，``>`` 把相邻的行接成一行（空行是分段）。"""
+    indent = min((len(line) - len(line.lstrip()) for line in block if line.strip()), default=0)
+    lines = [line[indent:] if line.strip() else "" for line in block]
+    if indicator.startswith("|"):
+        return "\n".join(lines)
+    paragraphs: list[str] = []
+    current: list[str] = []
+    for line in lines:
+        if line:
+            current.append(line)
+        elif current:
+            paragraphs.append(" ".join(current))
+            current = []
+    if current:
+        paragraphs.append(" ".join(current))
+    return "\n".join(paragraphs)
+
+
+def _value(raw: str, block: list[str], number: int) -> str | None:
+    """一格的值：一段字，或者 ``None``（下面挂着一组子项、方括号花括号那种，不是一段字）。"""
+    if not raw:
+        filled = [line.strip() for line in block if line.strip() and not line.lstrip().startswith("#")]
+        if not filled:
+            return ""
+        if _NESTED.match(filled[0]):
+            return None
+        return " ".join(filled)
+    if _BLOCK.match(raw):
+        return _block_scalar(raw, block)
+    if raw[0] in "\"'":
+        return _quoted(raw, block, number)
+    if raw[0] in "[{":
+        return None
+    plain = re.split(r"[ \t]+#", raw, maxsplit=1)[0].strip()
+    return " ".join([plain, *(line.strip() for line in block if line.strip())])
+
+
+def split_opening(text: str) -> tuple[dict[str, str | None], str]:
+    """``SKILL.md`` → （开头那段里的各格, 正文）。开头那段不对抛 ``_BadOpening``，消息是给作者的话。
+
+    只认通行写法里用得到的那一小块（``键: 值``、引号、``|`` / ``>`` 的多行、下面挂子项的整格跳过），不引一个解析库进便携包。
+    认不出的行不猜，直接说第几行看不懂。
+    """
+    lines = text.lstrip("﻿").splitlines()
+    if not lines or lines[0].rstrip() != "---":
+        raise _BadOpening(NO_OPENING)
+    closing = next((index for index in range(1, len(lines)) if lines[index].rstrip() == "---"), None)
+    if closing is None:
+        raise _BadOpening(NO_CLOSING)
+    values: dict[str, str | None] = {}
+    index = 1
+    while index < closing:
+        line = lines[index]
+        number = index + 1
+        index += 1
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line[0] in " \t":
+            raise _bad_line(number)
+        match = _KEY.match(line.rstrip())
+        if match is None:
+            raise _bad_line(number)
+        key = next(group for group in match.groups()[:3] if group is not None).strip()
+        raw = (match.group(4) or "").strip()
+        block: list[str] = []
+        while index < closing and (not lines[index].strip() or lines[index][0] in " \t"):
+            block.append(lines[index])
+            index += 1
+        while block and not block[-1].strip():
+            block.pop()
+        values[key] = _value(raw, block, number)
+    body_lines = lines[closing + 1:]
+    while body_lines and not body_lines[0].strip():
+        body_lines.pop(0)
+    return values, "\n".join(body_lines).rstrip()
+
+
+def _one_line(value: str | None) -> str:
+    return " ".join((value or "").split())
+
+
+def _inside(path: Path, directory: Path) -> bool:
+    """``path`` 顺着符号链接走到底，还在 ``directory`` 里面。"""
+    try:
+        return path.resolve(strict=True).is_relative_to(directory.resolve(strict=True))
+    except (OSError, RuntimeError):
+        return False
+
+
+def _read_text(path: Path) -> tuple[str, bool]:
+    """读一个文字文件的开头（最多 ``_READ_BYTES`` 字节）→（字, 是不是没读完）。不是 UTF-8 文字抛 ``UnicodeDecodeError``。"""
+    with path.open("rb") as handle:
+        raw = handle.read(_READ_BYTES + 1)
+    cut = len(raw) > _READ_BYTES
+    decoder = codecs.getincrementaldecoder("utf-8")()
+    # 截在半个字上不算坏：没读完时最后那几个字节交给增量解码器留着。
+    text = decoder.decode(raw[:_READ_BYTES] if cut else raw, final=not cut)
+    if "\x00" in text:
+        raise UnicodeDecodeError("utf-8", raw[:1], 0, 1, "NUL byte")
+    return text, cut
+
+
+def _file_skill(directory: Path, enabled: bool) -> Skill:
+    folder = directory.name
+
+    def skill(error: str | None, name: str = folder, description: str = "", body: str = "") -> Skill:
+        return Skill(
+            id=folder, name=name, description=description, source="file", mode="on-demand",
+            enabled=enabled, error=error, folder=folder, directory=directory, body=body,
+        )
+
+    if folder.startswith(MANAGED_PREFIX):
+        return skill(RESERVED_FOLDER)
+    skill_file = directory / SKILL_FILE
+    if not skill_file.is_file():
+        return skill(NO_SKILL_FILE)
+    if not _inside(skill_file, directory):
+        return skill(SKILL_FILE_OUTSIDE)
+    try:
+        text, _ = _read_text(skill_file)
+    except UnicodeDecodeError:
+        return skill(NOT_TEXT)
+    except OSError:
+        return skill(UNREADABLE)
+    try:
+        values, body = split_opening(text)
+    except _BadOpening as exc:
+        return skill(str(exc), body=text)
+    for key in ("name", "description"):
+        if key in values and values[key] is None:
+            return skill(f"开头那段格式不对：{key} 要写成一段字", body=body)
+    name = _one_line(values.get("name")) or folder
+    description = _one_line(values.get("description"))
+    if not description:
+        return skill(MISSING_DESCRIPTION, name=name, body=body)
+    return skill(None, name=name, description=description, body=body)
+
+
+def scan_file_skills(disabled: Collection[str] | None = None) -> list[Skill]:
+    """``Skills`` 里每个文件夹一项（认不出的照样列），按名字排。文件夹不在就是一项都没有。"""
+    off = set(disabled_skills() if disabled is None else disabled)
+    try:
+        entries = list(skills_root().iterdir())
+    except OSError:
+        return []
+    skills = [
+        _file_skill(entry, entry.name not in off)
+        for entry in entries
+        if not entry.name.startswith(".") and entry.is_dir()
+    ]
+    return sorted(skills, key=lambda item: (item.name, item.id))
+
+
+def list_skills(writing_rules: Sequence[Mapping[str, Any]] | None) -> list[Skill]:
+    """整份清单：写作守则那一项在前（``writing_rules`` 是 ``None`` = 没开书，就没有这一项），文件技能按名字排。"""
+    managed = [writing_rules_skill(writing_rules)] if writing_rules is not None else []
+    return managed + scan_file_skills()
+
+
+def skills_listing(writing_rules: Sequence[Mapping[str, Any]] | None) -> dict[str, Any]:
+    """``GET /skills``。"""
+    root = skills_root()
+    return {
+        "root": str(root),
+        "rootExists": root.is_dir(),
+        "skills": [skill.summary() for skill in list_skills(writing_rules)],
+    }
+
+
+def _by_id(skills: Sequence[Skill], skill_id: str) -> Skill:
+    found = next((skill for skill in skills if skill.id == skill_id), None)
+    if found is None:
+        raise SkillNotFound(skill_id)
+    return found
+
+
+def skill_files(skill: Skill) -> list[str]:
+    """技能文件夹里除 ``SKILL.md`` 以外的文件，相对路径（``/`` 分隔），按路径排；藏起来的（``.`` 开头）和指出文件夹的不列。"""
+    if skill.directory is None:
+        return []
+    found: list[str] = []
+    for current, folders, names in os.walk(skill.directory, followlinks=False):
+        folders[:] = sorted(name for name in folders if not name.startswith("."))
+        for name in sorted(names):
+            if name.startswith("."):
+                continue
+            path = Path(current) / name
+            relative = path.relative_to(skill.directory).as_posix()
+            if relative == SKILL_FILE or not path.is_file() or not _inside(path, skill.directory):
+                continue
+            found.append(relative)
+            if len(found) >= FILES_LIMIT:
+                return found
+    return found
+
+
+def skill_detail(skill_id: str, writing_rules: Sequence[Mapping[str, Any]] | None) -> dict[str, Any]:
+    """``GET /skills/{id}``。没有这一项抛 ``SkillNotFound``。"""
+    skill = _by_id(list_skills(writing_rules), skill_id)
+    return {
+        "id": skill.id, "name": skill.name, "description": skill.description,
+        "body": skill.body, "files": skill_files(skill),
+    }
+
+
+def set_skill_enabled(skill_id: str, enabled: bool) -> dict[str, Any]:
+    """``PUT /skills/{id}/enabled``：记进全局设置，回更新后的那一项。"""
+    if skill_id == WRITING_RULES_SKILL_ID:
+        raise SkillNotToggleable("写作守则没有总开关：去「写作守则」那一栏逐条启用或停用。")
+    skill = _by_id(scan_file_skills(), skill_id)
+    if skill.error is not None:
+        raise SkillNotToggleable(f"这个技能认不出来（{skill.error}），改好了才能启用或停用。")
+    set_skill_disabled(skill_id, not enabled)
+    return _by_id(scan_file_skills(), skill_id).summary()
+
+
+# ---------------------------------------------------------------------------
+# AI 那一侧
+# ---------------------------------------------------------------------------
+
+SKILLS_RULE = (
+    "这一轮要做的事和哪个技能的说明对得上（尤其是规划情节、写某一类场面），先用 read_skill 读它的全文，再照着做；对不上就别读。"
+    "技能正文里点名的同一个技能文件夹里的文件，需要时用 read_skill 带 path 读。"
+)
+
+
+def skills_prompt_section() -> str | None:
+    """系统提示里「可用技能」那一段：启用的文件技能，每个一行「名字：说明」，外加那句规矩。一个都没有时整段不出现。
+
+    只列名字和说明，**不放正文**：文件技能是按需的，正文由 AI 自己用 ``read_skill`` 读。写作守则不在这里列（只扫文件技能）——
+    它是常驻的，每一轮已经整段带在上下文清单里（系统提示开头那段讲写作守则的那一句说的就是这个）。
+    """
+    listed = [skill for skill in scan_file_skills() if skill.usable]
+    if not listed:
+        return None
+    lines = "\n".join(f"- {skill.name}：{skill.description}" for skill in listed)
+    return f"可用技能（作者放进技能文件夹的做法说明，按需取用）：\n{lines}\n{SKILLS_RULE}"
+
+
+def _missing(ref: str, skills: Sequence[Skill]) -> dict[str, Any]:
+    names = "、".join(f"「{skill.name}」" for skill in skills if skill.usable)
+    tail = f"能读的技能：{names}。" if names else "现在没有能读的技能。"
+    return {"found": False, "message": f"没有叫「{ref}」的技能。{tail}"}
+
+
+def _lookup(skills: Sequence[Skill], ref: str) -> Skill | dict[str, Any]:
+    """id 先认，认不上再按名字认；几个技能同名时要 id。"""
+    key = ref.strip().strip("「」")
+    exact = next((skill for skill in skills if skill.id == key), None)
+    if exact is not None:
+        return exact
+    named = [skill for skill in skills if skill.name == key]
+    if len(named) == 1:
+        return named[0]
+    if len(named) > 1:
+        ids = "、".join(skill.id for skill in named)
+        return {"found": False, "message": f"有好几个技能都叫「{key}」（id：{ids}），用 id 指定读哪一个。"}
+    return _missing(key, skills)
+
+
+def _with_limit(text: str, cut: bool) -> str:
+    if len(text) > READ_LIMIT:
+        return f"{text[:READ_LIMIT]}\n\n（只给了前 {READ_LIMIT} 字：这个文件太长，后面还有 {len(text) - READ_LIMIT} 字没给。）"
+    if cut:
+        return f"{text}\n\n（只给了开头这一部分：这个文件太大，后面的没给。）"
+    return text
+
+
+def _refuse(message: str) -> dict[str, Any]:
+    return {"found": False, "message": message}
+
+
+def _read_in_folder(skill: Skill, path: str) -> dict[str, Any]:
+    """技能文件夹里的一个文件。只许在这个文件夹里：绝对路径、``..``、符号链接指出去的一律拒。"""
+    assert skill.directory is not None
+    raw = path.strip()
+    text = raw.replace("\\", "/")
+    windows = PureWindowsPath(raw)
+    if PurePosixPath(text).is_absolute() or windows.is_absolute() or windows.drive or text.startswith("~"):
+        return _refuse(f"path 只能写技能「{skill.name}」文件夹里的相对路径（比如 refs/例子.md），不能写绝对路径。")
+    parts = [part for part in text.split("/") if part not in ("", ".")]
+    if ".." in parts:
+        return _refuse(f"path 不能用 .. 跳出技能「{skill.name}」的文件夹。")
+    if not parts:
+        return {"found": True, "name": skill.name, "body": _with_limit(skill.body, False)}
+    target = skill.directory.joinpath(*parts)
+    if not target.exists() and not target.is_symlink():
+        listed = "、".join(skill_files(skill)) or "（没有别的文件）"
+        return _refuse(f"技能「{skill.name}」的文件夹里没有 {'/'.join(parts)}。文件夹里有：{listed}")
+    if not _inside(target, skill.directory):
+        return _refuse(f"{'/'.join(parts)} 指向技能「{skill.name}」的文件夹外面，读不了。")
+    if target.resolve() == (skill.directory / SKILL_FILE).resolve():
+        return {"found": True, "name": skill.name, "body": _with_limit(skill.body, False)}
+    if target.is_dir():
+        inner = [item for item in skill_files(skill) if item.startswith(f"{'/'.join(parts)}/")]
+        return _refuse(f"{'/'.join(parts)} 是一个文件夹，不是文件。里面有：{'、'.join(inner) or '（没有文件）'}")
+    try:
+        content, cut = _read_text(target)
+    except UnicodeDecodeError:
+        return _refuse(f"{'/'.join(parts)} 不是文字文件（读不出 UTF-8 的字），读不了。")
+    except OSError:
+        return _refuse(f"{'/'.join(parts)} 读不出来，可能没有读它的权限。")
+    return {"found": True, "name": skill.name, "body": _with_limit(content, cut)}
+
+
+def read_skill(writing_rules: Sequence[Mapping[str, Any]] | None, skill: str, path: str | None = None) -> dict[str, Any]:
+    """AI 工具 ``read_skill`` 的回包：``{found, name, body}`` 或 ``{found: false, message}``，不抛。
+
+    不给 ``path``（或给空串）回 ``SKILL.md`` 正文（去掉开头那段）；给了回技能文件夹里那个文件的字。写作守则那一项回启用的
+    那几条照发出去的样子，和 ``read_writing_rules`` 是同一份。
+    """
+    skills = list_skills(writing_rules)
+    found = _lookup(skills, skill)
+    if isinstance(found, dict):
+        return found
+    if not found.enabled:
+        return _refuse(f"技能「{found.name}」作者关掉了，这一轮别用它。")
+    if found.error is not None:
+        return _refuse(f"技能「{found.name}」认不出来（{found.error}），读不了。")
+    if found.source == "managed":
+        if path:
+            return _refuse(f"「{found.name}」没有文件夹，不用 path。")
+        return {"found": True, "name": found.name, "body": found.body or "本书没有启用的写作守则。"}
+    if path:
+        return _read_in_folder(found, path)
+    return {"found": True, "name": found.name, "body": _with_limit(found.body, False)}

@@ -76,6 +76,7 @@ from .projection import point_ranks
 from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
 from .settings import reasoning_effort
+from .skills import read_skill, skills_prompt_section
 from .storage import load_chapter_summary, load_work
 
 
@@ -145,12 +146,12 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 设定和参考：
 - 设定卡：概念卡（人物、地点、物件、势力……）和关系卡（两张概念卡之间的关系）。设定卡随故事时间变化：某一刻的描述、出场和退场的时刻、别人怎么称呼他都可能不同，所以读卡、改卡都要写明是哪一刻。
 - 参考资料：不随故事时间变化的写作参考，如风俗、职官制度、地图说明，每份写明什么时候该拿出来用。
-- 写作守则：作者给全书定的规矩，如人称、用词、禁忌，动笔前先读。
+- 写作守则：作者给全书定的规矩，如人称、用词、禁忌。它是一项常驻技能：每一轮都整段带在开场清单的【写作守则】那一段里，每一条都要照做。
 
 常见的几种做法：
 - 通读或拆书：先 list_chapters 列目录（全书的卷和卷纲在回包的 volumes 里），再按需 read_chapter；要补章纲就读完一章、用 propose_outline 提这一章的章纲；大范围的事不要只看一章就下结论。
 - 搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。
-- 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，读写作守则，再用 propose_text_change 提正文。
+- 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，对照写作守则，再用 propose_text_change 提正文。
 - 分卷：用 propose_volume 建卷（也能改名、排序），再用 propose_chapter 的 move 带 volume_id 把章移进去。
 - 给一章划节拍：先 read_chapter 读完整章，再从第一段开始按正文先后逐个用 propose_beat 提。相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。每个节拍的 range_text 从它第一段的段首抄到最后一段的段尾。章里已经有节拍时，按 read_chapter 回包里的 beat_coverage 只给还空着的段落补节拍，或用 set_range 调已有节拍的范围；提完看返回里的提醒，还有空着的就接着补。"""
 
@@ -168,7 +169,7 @@ def _get_agent() -> Any:
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
             "不许拿 propose_* 试参数——参数不确定先看工具说明或报错里列出的合法值。"
             "改已有章节 / 卷的章纲、卷纲用 propose_outline；propose_chapter 的 outline 只在新增章节时用。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；read_writing_rules：动笔之前先查全书写作守则，守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条时再读（和 read_skill 读「写作守则」是同一份），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
@@ -205,6 +206,7 @@ def _register_tools(target: Any) -> None:
     target.tool(read_material_tool, name="read_material")
     target.tool(read_context_list_tool, name="read_context_list")
     target.tool(read_writing_rules_tool, name="read_writing_rules")
+    target.tool(read_skill_tool, name="read_skill")
     target.tool(check_draft_tool, name="check_draft")
     target.tool(find_style_examples_tool, name="find_style_examples")
     # 写清单的 propose_* 各自单独、按回复里的先后跑（作者 09-27：live 队列「为什么不按照输出的顺序显示」）。
@@ -344,9 +346,19 @@ def read_writing_rules_tool(
     ctx: RunContext[AgentDeps],
     at: Annotated[str | None, Field(description="不影响结果：写作守则对全书生效，不分时刻。可以不填。")] = None,
 ) -> dict[str, Any]:
-    """读取全书的写作守则（作者定下的规矩，如人称、用词、禁忌）。动笔之前先读；守则和作者这一轮说的话冲突时以作者为准，并说明。"""
+    """读取全书启用的写作守则（作者定下的规矩，如人称、用词、禁忌）。写作守则是一项常驻技能，每一轮已整段带在开场清单里；要核对全书启用了哪几条时再读，和 read_skill 读「写作守则」是同一份。守则和作者这一轮说的话冲突时以作者为准，并说明。"""
     result = read_writing_rules(ctx.deps.work, at)
     return ctx.deps.call("read_writing_rules", {"at": at}, result)
+
+
+def read_skill_tool(
+    ctx: RunContext[AgentDeps],
+    skill: Annotated[str, Field(description="要读的技能：系统提示「可用技能」里列的名字，或者它的 id（技能文件夹名）。写作守则那一项写「写作守则」。")],
+    path: Annotated[str | None, Field(description="不填：读这个技能的说明全文。要读这个技能文件夹里别的文件（说明里点过名的参考资料、例子）时填它在文件夹里的相对路径，如 refs/招式.md；只能是这个文件夹里面的文件。")] = None,
+) -> dict[str, Any]:
+    """读一项技能的全文：作者放进技能文件夹的某一类事的做法说明（如怎么写打斗场面、怎么规划一条感情线）。这一轮要做的事和「可用技能」里哪一项的说明对得上，先读它再照着做；对不上就别读。只读，不改作品。"""
+    result = read_skill(ctx.deps.work.get("writingRules", []), skill, path)
+    return ctx.deps.call("read_skill", {"skill": skill, "path": path}, result)
 
 
 def _read_appearances_result(ctx: RunContext[AgentDeps], card_id_or_title: str, at: str | None = None) -> dict[str, Any]:
@@ -1629,6 +1641,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         work, package, str(focus.get("id", focus.get("chapterId", "")))
     ) if include_recap else None
     instructions = "\n".join(filter(None, [
+        # 「可用技能」：启用的文件技能各一行「名字：说明」加那句规矩，一个都没有时这一段不出现（`skills.skills_prompt_section`）。
+        # 每一轮现扫一次技能文件夹：作者刚放进去、刚关掉的，下一轮就算数。
+        skills_prompt_section(),
         focus_line,
         recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,

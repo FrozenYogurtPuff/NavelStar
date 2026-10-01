@@ -351,6 +351,11 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/packages/select"): ("PackageSelectionResponse", {"name", "generation"}),
         ("get", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
         ("put", "/settings/works-root"): ("WorksRootResponse", {"worksRoot", "effective", "source", "exists"}),
+        ("get", "/skills"): ("SkillListResponse", {"root", "rootExists", "skills"}),
+        ("get", "/skills/{skill_id}"): ("SkillDetailResponse", {"id", "name", "description", "body", "files"}),
+        ("put", "/skills/{skill_id}/enabled"): ("SkillSummary", {
+            "id", "name", "description", "source", "folder", "enabled", "mode", "error", "manageIn", "ruleCount",
+        }),
     }
     client = TestClient(create_app(seeded))
     settings_model_keys = set(client.get("/settings/model").json())

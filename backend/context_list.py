@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from typing import Any, cast
 
 from .projection import project, version_at
+from .skills import resident_skills
 from .text_metrics import manuscript_character_count
 
 BUDGET = 4000
@@ -202,7 +203,8 @@ def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None,
         outline = ch.get('outline', '')
         label = f'章纲 · {_chapter_label(work, ch["id"], chapter_order)}'
         pe.append({'id':f'plan:outline:chapter:{ch["id"]}','section':'plan','title':label,'sendTitle':label,'badge':f'{manuscript_character_count(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章','detail':{'kind':'outline','scope':'chapter','chapterId':ch['id'],'body':outline}})
-    rule_entries=[{'id':f'rule:{r["id"]}','section':'rule','title':str(r.get('text','')),'sendTitle':str(r.get('text','')),'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'全书写作守则','detail':{'kind':'rule','ruleId':r['id'],'text':str(r.get('text',''))}} for r in _items(work,'writingRules') if r.get('enabled')]
+    # 「写作守则」那一段 = 常驻技能整段带上（`skills.resident_skills`，今天只有写作守则那一项）。文件技能是按需的，不进这张清单。
+    rule_entries=[{'id':f'rule:{r["id"]}','section':'rule','title':str(r.get('text','')),'sendTitle':str(r.get('text','')),'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'全书写作守则','detail':{'kind':'rule','ruleId':r['id'],'text':str(r.get('text',''))}} for skill in resident_skills(_items(work,'writingRules')) for r in skill.rules]
     selection_entries=[{'id':'selection','section':'selection','title':where,'sendTitle':where,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'光标所在','detail':{'kind':'selection','where':where,'text':sel}}] if ch else []
     sections=[{'id':'rule','title':'写作守则','hint':f'{len(rule_entries)} 项','more':0,'entries':rule_entries},{'id':'selection','title':'当前选区','hint':'','more':0,'entries':selection_entries},{'id':'plan','title':'计划','hint':f'{len(pe)} 项','more':0,'entries':pe}]
     te=[]

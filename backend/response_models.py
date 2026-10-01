@@ -317,6 +317,35 @@ class WorksRootResponse(ResponseModel):
     exists: bool
 
 
+class SkillSummary(ResponseModel):
+    """技能清单上的一项（`docs/skills-design.md` §5）。"""
+
+    id: str
+    name: str
+    description: str
+    source: Literal["file", "managed"]
+    folder: str | None
+    enabled: bool
+    mode: Literal["on-demand", "always"]
+    error: str | None
+    manage_in: Literal["writing-rules"] | None
+    rule_count: int | None
+
+
+class SkillListResponse(ResponseModel):
+    root: str
+    root_exists: bool
+    skills: list[SkillSummary]
+
+
+class SkillDetailResponse(ResponseModel):
+    id: str
+    name: str
+    description: str
+    body: str
+    files: list[str]
+
+
 class ChangeSetView(ResponseModel):
     id: str
     thread_id: str

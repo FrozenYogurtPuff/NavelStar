@@ -43,6 +43,10 @@
   "read_writing_rules": [
     "at"
   ],
+  "read_skill": [
+    "skill",
+    "path"
+  ],
   "check_draft": [
     "chapter_id",
     "draft_text",

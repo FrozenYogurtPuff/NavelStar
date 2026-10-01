@@ -1080,6 +1080,13 @@ for _loader in SECTION_LOADERS:
     aggregate_assembler.register(_loader)
 
 
+def load_writing_rules(package_path: str | Path) -> list[dict[str, Any]]:
+    """Just the `writingRules` section, for callers that need nothing else (the skills list)."""
+    with open_package(package_path) as conn:
+        rules: list[dict[str, Any]] = _load_writing_rules(conn)["writingRules"]
+        return rules
+
+
 def load_work(package_path: str | Path) -> dict[str, Any]:
     """Read the whole `Work` aggregate out of an existing package.
 

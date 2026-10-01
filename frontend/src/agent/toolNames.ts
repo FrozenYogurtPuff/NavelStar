@@ -52,6 +52,8 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   list_story_lines: "读故事线",
   check_draft: "检查草稿",
   read_writing_rules: "读写作守则",
+  // 「对象 + 动作」同「读写作守则」：读的是作者放进技能文件夹的一项技能（`docs/skills-design.md` §2）。
+  read_skill: "读技能",
   find_style_examples: "找文风样本",
   read_chapter: "读取章节",
   read_card: "读取设定卡",

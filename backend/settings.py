@@ -531,6 +531,27 @@ def write_collaboration_settings(
     return {"saved": True}
 
 
+def _disabled_skill_list(raw: Any) -> list[str]:
+    disabled = raw.get("disabled") if isinstance(raw, dict) else None
+    return [item for item in disabled if isinstance(item, str)] if isinstance(disabled, list) else []
+
+
+def disabled_skills() -> list[str]:
+    """作者关掉的技能（``skills.disabled``，技能的 id = 文件夹名）。没记过、记坏了都当一个都没关：放进去默认启用。"""
+    return _disabled_skill_list(user_settings().get("skills"))
+
+
+def set_skill_disabled(skill_id: str, disabled: bool) -> None:
+    """关掉 / 打开一个技能。``skills`` 里别的格子、设置里别的格子原样留着。"""
+    existing, profiles = _settings_for_write()
+    raw = existing.get("skills")
+    skills = dict(raw) if isinstance(raw, dict) else {}
+    kept = [item for item in _disabled_skill_list(raw) if item != skill_id]
+    skills["disabled"] = [*kept, skill_id] if disabled else kept
+    existing["skills"] = skills
+    _write(user_settings_path(), _canonical_settings(existing, profiles))
+
+
 def write_provider(base_url: str, api_key: str | None, enabled_models: list[str], profile_id: str,
                    name: str | None = None, keyless: bool = False) -> dict[str, Any]:
     existing, profiles = _settings_for_write()
