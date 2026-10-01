@@ -319,6 +319,10 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     const rules = list(result.rules).map((rule) => isObject(rule) ? str(rule.text) : null).filter((text): text is string => text !== null);
     return rules.length === 0 ? "还没有写作守则" : joined(rules);
   },
+  // 读到的那一段原样（`SKILL.md` 去掉开头那段之后的正文，或者文件夹里那个文件的字）；长了由折叠件截住。
+  read_skill(result) {
+    return str(result.body);
+  },
   find_style_examples(result) {
     const hits = semanticHits(result);
     return joined([semanticModeLine(result, hits.length === 0), ...hits]);

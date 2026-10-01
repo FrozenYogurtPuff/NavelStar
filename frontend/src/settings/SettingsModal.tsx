@@ -5,6 +5,7 @@ import { CollabPanel } from "./CollabPanel";
 import { focusables, trapTarget } from "./focusTrap";
 import { LAYER } from "../layers";
 import { ModelPanel } from "./ModelPanel";
+import { SkillsPanel } from "./SkillsPanel";
 import { WorksRootPanel } from "./WorksRootPanel";
 import { WritingRulesPanel } from "./WritingRulesPanel";
 import {
@@ -166,6 +167,11 @@ export function SettingsModal({ initialCategory = "model", scope = "work", onClo
               支在主页上不可能被选中——它读的是会话（`useSession`），主页上根本没有会话。
             */}
             {active === "rules" && <WritingRulesPanel />}
+            {/*
+              「技能」两个页面上都画（技能跟着人走）。清单里写作守则那一项上的「去管理」换到左边
+              「写作守则」那一栏——主页上那一项本来就不列（`skillsShown`），那颗按钮也就不在。
+            */}
+            {active === "skills" && <SkillsPanel scope={scope} onManageRules={() => setActive("rules")} />}
           </div>
         </div>
       </div>

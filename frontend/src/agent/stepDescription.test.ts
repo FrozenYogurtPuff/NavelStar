@@ -277,3 +277,15 @@ describe("每一步的描述 · 没读到、不写、兜底", () => {
     expect(stepDescription("read_chapter", null)).toBeNull();
   });
 });
+
+describe("过程描述 · 读技能", () => {
+  it("过程描述 · 读到的那一段原样写在底下；没找到写后端那句话", () => {
+    // 设计 §5：read_skill 回 { found, name, body } 或 { found: false, message }。
+    expect(stepDescription("read_skill", json({ found: true, name: "打斗场面", body: "一招一行。\n伤势要延续。" }))).toBe(
+      "一招一行。\n伤势要延续。",
+    );
+    expect(stepDescription("read_skill", json({ found: false, message: "没有叫「打斗」的技能。" }))).toBe(
+      "没有叫「打斗」的技能。",
+    );
+  });
+});

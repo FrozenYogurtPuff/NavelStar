@@ -367,6 +367,21 @@ describe("一轮 · 过程里的一步", () => {
     }
   });
 
+  it("读技能那一步写「读了技能「名字」」，读文件夹里别的文件时带上那个文件；工具原名不上屏（技能设计 §2）", () => {
+    const skill = tool("t-skill", "read_skill", { skill: "打斗场面" }, {
+      result: JSON.stringify({ found: true, name: "打斗场面", body: "一招一行。" }),
+    });
+    const file = tool("t-skill-file", "read_skill", { skill: "打斗场面", path: "refs/招式.md" });
+    renderRound(makeRound([call(skill), call(file), text("答")], { contextText: null }));
+    fireEvent.click(processTab());
+    const first = document.querySelector('[data-step="t-skill"]') as HTMLElement;
+    const second = document.querySelector('[data-step="t-skill-file"]') as HTMLElement;
+    expect(within(first).getByText("读了技能「打斗场面」")).toBeInTheDocument();
+    expect(first.querySelector("[data-step-description]")?.textContent).toBe("一招一行。");
+    expect(within(second).getByText("读了技能「打斗场面」里的 refs/招式.md")).toBeInTheDocument();
+    expect(screen.queryByText(/read_skill/)).toBeNull();
+  });
+
   it("「没找到」只挂在 missed 的那一步上（同一个工具成对看）", () => {
     renderRound(
       makeRound([call(READ_CHAPTER), call({ ...READ_CHAPTER, id: "t-read-miss", missed: true }), text("答")]),

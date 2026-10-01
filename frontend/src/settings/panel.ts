@@ -1,4 +1,5 @@
 import type { MaskedApiKey, ProviderProfile, QualifiedModel, ReasoningEffort } from "../api/settings";
+import type { SkillSummary } from "../api/skills";
 
 /**
  * 设置面板的判断，一条 React 都不含。
@@ -45,7 +46,7 @@ export const BOOK_BOUND_ON_HOME = "它跟着一本书走（用哪个嵌入模型
 export type SettingsScope = "work" | "home";
 
 /** 左侧分类。**由数组驱动**：加一项是加数据，不是改结构（design 8.7）。 */
-export type SettingsCategoryId = "model" | "works" | "collab" | "rules";
+export type SettingsCategoryId = "model" | "works" | "collab" | "rules" | "skills";
 
 export type SettingsCategory = {
   id: SettingsCategoryId;
@@ -95,11 +96,19 @@ export const COLLAB_CATEGORY_LABEL = "协作";
  */
 export const RULES_CATEGORY_LABEL = "写作守则";
 
+/**
+ * 「技能」（`docs/skills-design.md` §4）。**两个页面上都画**：技能放在全程序一份的
+ * `data/Skills` 里，跟着人走、不跟着书走，同「协作」。只有清单里写作守则那一项跟着书走，
+ * 那是一项的事、不是整栏的事——主页上滤掉的是那一项（`skillsShown`），不是这一栏。
+ */
+export const SKILLS_CATEGORY_LABEL = "技能";
+
 export const SETTINGS_CATEGORIES: readonly SettingsCategory[] = [
   { id: "model", label: "模型" },
   { id: "works", label: WORKS_CATEGORY_LABEL },
   { id: "collab", label: COLLAB_CATEGORY_LABEL },
   { id: "rules", label: RULES_CATEGORY_LABEL, bookBound: true },
+  { id: "skills", label: SKILLS_CATEGORY_LABEL },
 ];
 
 /**
@@ -154,6 +163,86 @@ export const RULES_DELETE_LABEL = "删除";
  */
 export function writingRuleTextProblem(typed: string): string | null {
   return typed.trim().length === 0 ? "守则不能是空的。" : null;
+}
+
+// ---------------------------------------------------------------------------
+// 技能这一栏的人话与判断（`docs/skills-design.md` §4）
+// ---------------------------------------------------------------------------
+
+/*
+  用字：界面上一律叫「技能」，不出现「frontmatter」「YAML」这类词（设计 §4 最后一条）。
+  认不出那一行的原因是后端写的、原样显示，那几句由后端负责避开这些词。
+*/
+
+/** 路径底下那一句：怎么加一个技能。 */
+export const SKILLS_HOW_TO = "在这个文件夹里建一个文件夹、放一个 SKILL.md 就是一个技能。";
+
+/**
+ * 文件夹还不存在时那一句。**不替作者建**：同作品文件夹那一格（`WORKS_ROOT_MISSING`）的裁决
+ * ——磁盘上的文件夹由作者自己建，程序不动；设计 §5 也没有建文件夹的接口。路径照样摆在上面，
+ * 他照着去 Finder 里建就行。
+ */
+export const SKILLS_ROOT_MISSING = "还没有这个文件夹，建一个就行。";
+
+export const SKILLS_RELOAD_LABEL = "重新读取";
+
+/** 文件夹在、里面一个技能都没有。 */
+export const SKILLS_EMPTY = "这个文件夹里还没有技能。";
+
+/** 写作守则那一项上那颗按钮：它没有开关，开不开由每条守则自己定，去那一栏管。 */
+export const SKILLS_MANAGE_LABEL = "去管理";
+
+export const SKILLS_ENABLED_LABEL = "启用";
+
+/** 写作守则那一项的来源。 */
+export const SKILLS_MANAGED_SOURCE = "由写作守则管理（本书）";
+
+/**
+ * 主页上（没开书）列哪几项，按什么先后。
+ *
+ * - **主页上滤掉写作守则那一项**：守则存在作品包里，主页上没有打开的书。后端那边可能还开着
+ *   刚才那一本（退出作品回到主页时就是这样，同 `BOOK_BOUND_ON_HOME` 那一段），它回的写作守则
+ *   那一项说的是**刚才那一本**——摆在主页上等于替一本没打开的书说话。
+ * - **写作守则那一项在最上面**，然后文件技能按名字排（设计 §4）。后端也按这个排，这里再排
+ *   一次，是因为「先后」是屏幕上的事、这一层验得动；名字按拼音排（`zh` 的排序规则），同名的
+ *   按 id 兜底，不靠数组顺序。
+ */
+const BY_NAME = new Intl.Collator("zh-Hans-CN");
+
+export function skillsShown<T extends Pick<SkillSummary, "id" | "name" | "source">>(
+  scope: SettingsScope,
+  skills: readonly T[],
+): T[] {
+  const kept = scope === "home" ? skills.filter((skill) => skill.source !== "managed") : [...skills];
+  return kept.sort((a, b) => {
+    if (a.source !== b.source) return a.source === "managed" ? -1 : 1;
+    return BY_NAME.compare(a.name, b.name) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  });
+}
+
+/**
+ * 这一项**有没有开关**。
+ *
+ * 写作守则那一项没有（开不开由每条守则自己的开关定，设计 §3）；认不出的那一项有、但灰着
+ * ——这个函数回答的是「点不点得动」，两种都是 `false`。画不画那一格由组件按 `source` 分。
+ */
+export function skillToggleable(skill: Pick<SkillSummary, "source" | "error">): boolean {
+  return skill.source === "file" && skill.error === null;
+}
+
+/** 来源那一格：`Skills/<文件夹>`，或者写作守则那一项的那一句。 */
+export function skillSourceLabel(skill: Pick<SkillSummary, "source" | "folder">): string {
+  if (skill.source === "managed") return SKILLS_MANAGED_SOURCE;
+  return skill.folder === null ? "Skills" : `Skills/${skill.folder}`;
+}
+
+/**
+ * 写作守则那一项上「启用了几条」。一条都没启用时**照样列着**，写这一句（设计 §3）——不是
+ * 把这一项藏起来：藏了作者会以为守则这件事不见了。
+ */
+export function skillRuleCountLine(ruleCount: number | null): string | null {
+  if (ruleCount === null) return null;
+  return ruleCount === 0 ? "本书没有启用的守则" : `启用了 ${ruleCount} 条`;
 }
 
 // ---------------------------------------------------------------------------

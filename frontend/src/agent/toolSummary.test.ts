@@ -3723,3 +3723,34 @@ describe("根据 · 一轮凑出来的那几行", () => {
     ]);
   });
 });
+
+/**
+ * 读技能那一步（`docs/skills-design.md` §2：「读过哪个技能，那一轮的『过程』里写出来」）。
+ *
+ * 两种句子：读的是 `SKILL.md` 本身，和读的是技能文件夹里别的文件。参数名照设计 §5 的
+ * `read_skill(skill, path?)`；后端那一半合进来、合同里有了这个工具之后，本文件「参数名对得上
+ * 后端」那一节会再从合同那一头核一遍。
+ */
+describe("工具摘要 · 读技能", () => {
+  const summaryOf = (args: Record<string, unknown>) =>
+    toolSummary("read_skill", args, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, nowT1);
+
+  it("读技能本身：「读了技能「名字」」，不印工具原名 read_skill", () => {
+    expect(summaryOf({ skill: "打斗场面" })).toBe("读了技能「打斗场面」");
+    expect(summaryOf({ skill: "打斗场面", path: null })).toBe("读了技能「打斗场面」");
+  });
+
+  it("读技能文件夹里别的文件：「读了技能「名字」里的 <文件>」", () => {
+    expect(summaryOf({ skill: "打斗场面", path: "refs/招式.md" })).toBe("读了技能「打斗场面」里的 refs/招式.md");
+  });
+
+  it("写作守则那一项的 id 换成它的名字：那串英文作者从没见过", () => {
+    expect(summaryOf({ skill: "managed:writing-rules" })).toBe("读了技能「写作守则」");
+  });
+
+  it("参数坏了说不出话（null），不编一句", () => {
+    expect(summaryOf({})).toBeNull();
+    expect(summaryOf({ skill: "" })).toBeNull();
+    expect(summaryOf({ skill: "打斗场面", path: 3 })).toBeNull();
+  });
+});

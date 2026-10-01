@@ -20,6 +20,7 @@
  * 照样走 `null` 那一支。
  */
 
+import { WRITING_RULES_SKILL_ID } from "../api/skills";
 import { BEAT_RANGE_UNSET, quoteBeatRange } from "../beatRangeQuote";
 import { kindName, paragraphSpanLabel, type ParagraphSpan } from "../changeList";
 
@@ -169,6 +170,9 @@ export function toolSummary(
       return `检查了「${args.chapter_id || "当前章"}」的草稿（${typeof args.draft_text === "string" ? args.draft_text.slice(0, 8) : "无正文"} · ${args.at || "此刻"} · ${JSON.stringify(args.card_ids ?? null)}）`;
     case "read_writing_rules":
       return `读了全书写作守则（${args.at || "此刻"}）`;
+    // 技能（`docs/skills-design.md` §2：「读过哪个技能，那一轮的『过程』里写出来」）。
+    case "read_skill":
+      return readSkillSummary(args);
     case "find_style_examples":
       return typeof args.query === "string" && args.query ? `找了「${args.query}」的文风样本` : "找了同类场面的样子";
     /*
@@ -923,6 +927,26 @@ function listChaptersScope(args: Dict, lookupChapterName: LookupChapterName): st
 function listChaptersBasis(args: Dict, lookupChapterName: LookupChapterName): string | null {
   const scope = listChaptersScope(args, lookupChapterName);
   return scope === null ? null : `${scope}章节目录`;
+}
+
+/**
+ * 「读了技能「打斗场面」」；读的是技能文件夹里别的文件时「读了技能「打斗场面」里的 refs/招式.md」。
+ *
+ * `skill` 是 AI 给的那一格，id（文件夹名）或名字后端都认；系统提示里列的是名字，所以多半就是名字，
+ * 原样印——同别处「换不到就原样」那条。只有写作守则那一项的 id（`managed:writing-rules`）换成它的
+ * 名字：那串英文是程序起的，作者从没见过它。
+ *
+ * `path` 缺席 / `null` / 空串都是「读的是 `SKILL.md` 本身」（后端同一个口径），给了个不是字符串的
+ * 东西就说不出话。
+ */
+function readSkillSummary(args: Dict): string | null {
+  const skill = requiredString(args, "skill");
+  if (skill === null) return null;
+  const name = skill === WRITING_RULES_SKILL_ID ? "写作守则" : skill;
+  const path = args["path"];
+  if (path === null || path === undefined || path === "") return `读了技能「${name}」`;
+  if (typeof path !== "string") return null;
+  return `读了技能「${name}」里的 ${path}`;
 }
 
 function searchManuscriptSummary(args: Dict): string | null {
