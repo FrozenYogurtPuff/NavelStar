@@ -19,7 +19,8 @@ import { VariantA } from "./VariantA";
  * - 三个页面各一条：侧栏在、能输入能发（请求带的焦点是整本书）、「＋ 新对话」开得出来；
  * - 创作页没章那一支右栏在（变异「没章时照旧不画右栏」红在这里）；
  * - 发出去的字里没有任何「这一章」的段落，守则 / 设定 / 资料照常带；屏幕上勾着的每一行一字不差在发出去的字里；
- * - 一条对话跨焦点：空书里说两轮 → 建第一章 → 同一条接着说，三轮各带各的焦点、每一轮抬头印得出来，重开读回来也一样；
+ * - 一条对话跨焦点：空书里说两轮 → 建第一章 → 同一条接着说 → 再建一章接着说，五轮各带各的焦点；抬头只在第一轮和换了焦点
+ *   的那一轮印钉在哪（CONTROL 2026-10-01 返修），本次发的和重开读回来的同一个规矩；
  * - 采纳 AI 提的「新添一章」之后，创作页换成有章的样子，协作那一格不重挂、正在说的那一条接着说。
  */
 
@@ -278,10 +279,10 @@ async function ask(text: string, label = BOX) {
   });
 }
 
-/** 正在说的那一条里，每一轮抬头上印的「钉在哪」，按先后。 */
-function roundFocusLabels(): string[] {
-  return [...livePane().querySelectorAll<HTMLElement>("[data-round-index] [data-round-focus]")].map(
-    (one) => one.textContent ?? "",
+/** 正在说的那一条里，每一轮抬头上印的「钉在哪」，一轮一格、按先后；这一轮没印就是 `null`。 */
+function roundFocusByRound(): (string | null)[] {
+  return [...livePane().querySelectorAll<HTMLElement>("article[data-round-index]")].map(
+    (round) => round.querySelector("[data-round-focus]")?.textContent ?? null,
   );
 }
 
@@ -379,7 +380,12 @@ describe("空书 · 发出去的上下文", () => {
 });
 
 describe("空书 · 一条对话跨焦点", () => {
-  it("说两轮 → 建第一章 → 同一条接着说：三轮各带各的焦点，抬头印得出来，重开读回来也一样", async () => {
+  /**
+   * 「整本书、整本书、第1章、第1章、第2章」五轮：抬头上印钉在哪的只有第 1、3、5 轮（CONTROL 2026-10-01 返修：只在第一轮、
+   * 以及焦点和上一轮不同的那一轮印）。变异「每轮都印」红在第 2、4 轮那两个 `null` 上；「只看第一轮、换了焦点不印」红在第
+   * 3、5 轮上。本次发的轮次（`buildRounds` 的 `sentFocus`）和重开读回来的轮次（`parseStoredThread`）各问一遍。
+   */
+  it("整本书 ×2 → 建第一章 ×2 → 再建一章 ×1：同一条对话，抬头只在第 1、3、5 轮印钉在哪，重开读回来也一样", async () => {
     // 建第一章那一下创作页不卸、从没章那一支换到有章那一支：hook 次序不许变（React 会往 console.error 里报）。
     const consoleError = vi.spyOn(console, "error");
     const backend = stubBackend();
@@ -393,38 +399,60 @@ describe("空书 · 一条对话跨焦点", () => {
     // 建第一章：结构树上那一颗（空书上唯一的建章入口）。
     fireEvent.click(screen.getByRole("button", { name: "建第一章" }));
     await waitFor(() => expect(session().planWork.chapters).toHaveLength(1));
-    const chapterId = session().planWork.chapters[0].id;
+    const firstId = session().planWork.chapters[0].id;
     // 输入框换回「这一章」那一句：焦点跟着光标落到了第一章上。
     await waitFor(() => expect(screen.getByRole("textbox", { name: "对这一章说点什么" })).toBeInTheDocument());
     await ask("三", "对这一章说点什么");
     await waitFor(() => expect(within(livePane()).getByText("收到第 3 句。")).toBeInTheDocument());
+    await ask("四", "对这一章说点什么");
+    await waitFor(() => expect(within(livePane()).getByText("收到第 4 句。")).toBeInTheDocument());
 
+    // 再建一章：「未分卷」那一组末尾那一行「＋ 添加章」，建完光标落到新的那一章上。
+    const tree = screen.getAllByRole("complementary")[0];
+    fireEvent.change(within(tree).getByRole("textbox", { name: "在「未分卷」末尾添加章" }), { target: { value: "夜巡" } });
+    fireEvent.click(within(tree).getByRole("button", { name: "确认在「未分卷」末尾添加章" }));
+    await waitFor(() => expect(session().planWork.chapters).toHaveLength(2));
+    const secondId = session().planWork.chapters.find((one) => one.id !== firstId)?.id;
+    if (secondId === undefined) throw new Error("第二章没建出来");
+    await waitFor(() => expect(session().chapterId).toBe(secondId));
+    await ask("五", "对这一章说点什么");
+    await waitFor(() => expect(within(livePane()).getByText("收到第 5 句。")).toBeInTheDocument());
+
+    const chapterHeader = (id: string) => JSON.stringify({ id, kind: "chapter" });
     expect(backend.chats.map((one) => one.focus)).toEqual([
       WHOLE_BOOK_HEADER,
       WHOLE_BOOK_HEADER,
-      JSON.stringify({ id: chapterId, kind: "chapter" }),
+      chapterHeader(firstId),
+      chapterHeader(firstId),
+      chapterHeader(secondId),
     ]);
-    // 同一条：接续规则认不出「整本书 → 第一章」算不算跨章，按「不打断」接着说。
+    // 同一条：接续规则认不出「整本书 → 第一章」算不算跨章，按「不打断」接着说；第一章 → 第二章没过超时，也接着说。
     expect(new Set(backend.chats.map((one) => one.threadId)).size).toBe(1);
-    const chapterLabel = session().planWork.chapters[0].title;
-    const live = roundFocusLabels();
-    expect(live.slice(0, 2)).toEqual(["整本书", "整本书"]);
-    expect(live[2]).toContain(chapterLabel);
+
+    const firstLabel = session().planWork.chapters.find((one) => one.id === firstId)?.title ?? "";
+    const expectPrinted = (labels: (string | null)[]) => {
+      expect(labels).toHaveLength(5);
+      expect(labels[0]).toBe("整本书");
+      expect(labels[1]).toBeNull();
+      expect(labels[2]).toContain(firstLabel);
+      expect(labels[3]).toBeNull();
+      expect(labels[4]).toContain("夜巡");
+    };
+    expectPrinted(roundFocusByRound());
     // 抬头那一行小字跟着焦点换了。
     expect(within(livePane()).queryByText("整本书", { selector: "header *" })).toBeNull();
     expect(consoleError).not.toHaveBeenCalled();
     consoleError.mockRestore();
 
-    // 重开：从目录点进这一条，三轮从「库里」读回来，各自的焦点照样印得出来；目录那一行写第一轮的「整本书」。
+    // 重开：从目录点进这一条，五轮从「库里」读回来，同一个规矩；目录那一行写第一轮的「整本书」。
+    const chapters = session().planWork.chapters;
     view.unmount();
-    open("write", { ...emptyBook(), chapters: session().planWork.chapters });
+    open("write", { ...emptyBook(), chapters });
     const row = await within(sidebar()).findByRole("button", { name: /一/ });
     expect(within(row).getByText("整本书")).toBeInTheDocument();
     fireEvent.click(row);
-    await waitFor(() => expect(roundFocusLabels()).toHaveLength(3));
-    const stored = roundFocusLabels();
-    expect(stored.slice(0, 2)).toEqual(["整本书", "整本书"]);
-    expect(stored[2]).toContain(chapterLabel);
+    await waitFor(() => expect(roundFocusByRound()).toHaveLength(5));
+    expectPrinted(roundFocusByRound());
   });
 });
 

@@ -21,7 +21,7 @@
  */
 // 提议快照的形状只认一份：清单读回来的条目用的是同一个判断（`writes.ts`）。
 import { isChangeItemView, type ChangeItemView } from "../api/writes";
-import { parseFocus, type AgentFocus } from "./focus";
+import { parseFocus, sameFocus, type AgentFocus } from "./focus";
 
 export type RoundMessagePart = { readonly type: string };
 
@@ -152,9 +152,9 @@ export type Round = {
   readonly createdAt: string | null;
   /**
    * 这一轮问的时候钉在哪：光标所在那一章，或者整本书（书里还没有章的时候）。接续规则（`continuation.ts`）拿
-   * **最后一轮**的这一格（落在哪一章，`focusChapterId`）和 `createdAt` 判「这一句还是不是同一件事」；每一轮的
-   * 抬头照它印「整本书」或那一章（`CollabRound`）。~~`chapterId`：只记章~~——空书上说的那几轮钉在整本书上，
-   * 只记章的话它们和「认不出」是同一个 `null`，抬头上就印不出「整本书」。
+   * **最后一轮**的这一格（落在哪一章，`focusChapterId`）和 `createdAt` 判「这一句还是不是同一件事」；抬头照它印
+   * 「整本书」或那一章（`CollabRound`，只在第一轮和换了焦点的那一轮印，见 `showsFocusAt`）。~~`chapterId`：只记章~~——
+   * 空书上说的那几轮钉在整本书上，只记章的话它们和「认不出」是同一个 `null`，抬头上就印不出「整本书」。
    *
    * 库里读回来的轮次从服务端那一轮自己的 `focus` 认（`5653a81` 起每一轮各写各的）；本次会话里
    * 的轮次用发送那一刻真的送出去的那个焦点（`buildRounds` 的 `sentFocus`，和 `createdAt` 同一种
@@ -382,6 +382,22 @@ function toolsOfSegments(segments: readonly RoundSegment[]): ToolTrace[] {
  * @param sentFocus    第 n 次发送时钉在哪（某一章 / 整本书），同上按位置配回。少于轮数时是 `null`
  *                     ——接续规则据此当「判不出是不是跨章」，按不打断走。
  */
+/**
+ * 第 `index` 轮的抬头上印不印「这一轮钉在哪」。
+ *
+ * CONTROL 2026-10-01：**只在第一轮、以及焦点和上一轮不同的那一轮印**；和上一轮一样的照旧只有号与时间（「第 2 轮 ·
+ * 刚刚」）。~~每一轮都印~~——那样一条一直在同一章的对话，每一轮都多一截同样的章名。本次发的轮次和库里读回来的轮次在
+ * 同一份 `rounds` 里（`CollabThread` 的 `mergeRounds`），一起按先后比，所以「上一轮」可以是库里的、这一轮是本次的。
+ *
+ * 认不出的（`null`，旧记录没写焦点）也算一种「上一轮」：它后面那一轮认得出就印——说不清上一轮钉在哪时，这一轮钉在哪
+ * 要说出来。这一轮自己认不出就没有东西可印，回 `false`。
+ */
+export function showsFocusAt(rounds: readonly Pick<Round, "focus">[], index: number): boolean {
+  const round = rounds[index];
+  if (round === undefined || round.focus === null) return false;
+  return index === 0 || !sameFocus(rounds[index - 1].focus, round.focus);
+}
+
 export function buildRounds(
   messages: readonly RoundMessage[],
   contextTexts: readonly string[] = [],

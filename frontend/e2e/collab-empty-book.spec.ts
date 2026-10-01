@@ -14,8 +14,8 @@ import { startEchoWorld, type World } from "./lib/world";
  * 回「收到：<那一句>（这一轮钉在哪）」，后半句读的是**后端真拼给模型的那段开场**——浏览器里读到「钉在整本书上」，说明前端发的焦点、
  * 后端拼的那一句是同一条链。没有 `page.route`，没有拦网络。
  *
- * 新建书 → 创作页右边协作栏在 → 发一句 → 回答出来 → 再说一句 → 建第一章 → 同一条对话接着发 → 每一轮抬头上两种焦点都在；重开页面
- * 从目录点回这一条，三轮从库里读回来照样各带各的焦点。截图 `.tmp/collab-empty-book/`。
+ * 新建书 → 创作页右边协作栏在 → 发一句 → 回答出来 → 再说一句 → 建第一章 → 同一条对话接着发 → 抬头上两种焦点都在（只在第一轮
+ * 和换了焦点的那一轮印）；重开页面从目录点回这一条，三轮从库里读回来同一个规矩。截图 `.tmp/collab-empty-book/`。
  */
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -96,10 +96,11 @@ test("空书：右栏在、发一句有回答、建第一章后同一条接着�
   await send(page, chapterBox, Q3);
   await expect(sidebar(page).getByText(`收到：${Q3}（这一轮钉在一章上）`)).toBeVisible();
 
-  // 同一条对话里三轮，各带各的焦点：前两轮「整本书」，第三轮那一章。
-  await expect(roundOf(page, Q1).locator("[data-round-focus]")).toHaveText("整本书");
-  await expect(roundOf(page, Q2).locator("[data-round-focus]")).toHaveText("整本书");
-  await expect(roundOf(page, Q3).locator("[data-round-focus]")).toContainText("新的一章");
+  /*
+    同一条对话里三轮，各带各的焦点（前两轮整本书，第三轮那一章）。抬头只在第一轮和换了焦点的那一轮印钉在哪（CONTROL
+    2026-10-01 返修）：第 1 轮「整本书」、第 2 轮和上一轮一样只有号与时间、第 3 轮那一章。
+  */
+  await expectFocusPrinted(page);
   await shoot(page, "3-first-chapter-same-thread.png");
 
   // 库里：一条对话、三轮，焦点逐轮落下来（`round.focus_json`）；目录那一行认第一轮的「整本书」。
@@ -124,13 +125,20 @@ test("空书：右栏在、发一句有回答、建第一章后同一条接着�
     [Q3, { kind: "chapter", id: chapters.chapters[0].id }],
   ]);
 
-  // 重开：从目录点回这一条（那一行的小字是「整本书」），三轮从库里读回来，抬头照样各印各的。
+  // 重开：从目录点回这一条（那一行的小字是「整本书」），三轮从库里读回来，抬头同一个规矩。
   await page.reload();
   const row = sidebar(page).getByRole("button", { name: new RegExp(Q1) });
   await expect(row).toBeVisible();
   await expect(row.getByText("整本书", { exact: true })).toBeVisible();
   await row.click();
-  await expect(roundOf(page, Q1).locator("[data-round-focus]")).toHaveText("整本书");
-  await expect(roundOf(page, Q2).locator("[data-round-focus]")).toHaveText("整本书");
-  await expect(roundOf(page, Q3).locator("[data-round-focus]")).toContainText("新的一章");
+  await expectFocusPrinted(page);
 });
+
+/** 第 1 轮印「整本书」，第 2 轮（焦点同上一轮）只有号与时间，第 3 轮（换到了第一章）印那一章。 */
+async function expectFocusPrinted(page: Page): Promise<void> {
+  await expect(roundOf(page, Q1).locator("[data-round-focus]")).toHaveText("整本书");
+  await expect(roundOf(page, Q2)).toBeVisible();
+  await expect(roundOf(page, Q2).locator("[data-round-focus]")).toHaveCount(0);
+  await expect(roundOf(page, Q2).getByText(/^第 2 轮 · /)).toBeVisible();
+  await expect(roundOf(page, Q3).locator("[data-round-focus]")).toContainText("新的一章");
+}

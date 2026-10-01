@@ -61,6 +61,11 @@ export type CollabRoundProps = {
   /** 第几轮，从 1 数：库里读回来的和本次的合在一起数（D31）。导航条上是同一个号。 */
   ordinal: number;
   /**
+   * 抬头上印不印「这一轮钉在哪」：第一轮、以及焦点和上一轮不同的那一轮才印（`rounds.ts` 的 `showsFocusAt`）。要看
+   * 上一轮，所以由画轮次列表的那一层给；不传就不印。
+   */
+  showFocus?: boolean;
+  /**
    * 已经确认还活着的时间点 id；「初始」是 `null`。摘要句拿它把模型写的 `at: "now"` 换成这一刻。
    *
    * 必填，没有缺省——理由和那五个查表一样：给个 `null` 缺省，忘了接线就再也不会被发现。
@@ -345,6 +350,7 @@ export function CollabRound({
   onRetry,
   flashing = false,
   processRequest = null,
+  showFocus = false,
   onCardOrder,
 }: CollabRoundProps) {
   const [tab, setTab] = useState<RoundTab>("reply");
@@ -389,8 +395,11 @@ export function CollabRound({
     nowTimeId,
   );
   const time = round.createdAt === null ? null : relativeTime(round.createdAt, new Date());
-  /** 这一轮钉在哪：「整本书」、那一章现在的名字、或者「已删除的章」。认不出是 `null`，不印。 */
-  const where = round.focus === null ? null : focusLabel(round.focus, lookups.lookupChapterName);
+  /**
+   * 这一轮钉在哪：「整本书」、那一章现在的名字、或者「已删除的章」。只在第一轮和换了焦点的那一轮印（`showFocus`，由
+   * 画轮次列表的那一层按 `showsFocusAt` 给）；认不出是 `null`，不印。
+   */
+  const where = !showFocus || round.focus === null ? null : focusLabel(round.focus, lookups.lookupChapterName);
 
   useEffect(() => {
     if (processRequest !== null && hasProcess) setTab("process");
@@ -440,7 +449,8 @@ export function CollabRound({
         时间读不出来（旧记录、本次会话里还没配上发送时刻）就只写第几轮，不印一个猜的时间。
 
         中间那一格是**这一轮钉在哪**（CONTROL 2026-10-01）：一条对话可以跨焦点——空书里开的那一条，前几轮钉在整本书上，
-        建了第一章之后接着说的那几轮钉在那一章上——每一轮印自己那一个。认不出（旧记录没写焦点）就不印，同时间那条规矩。
+        建了第一章之后接着说的那几轮钉在那一章上。~~每一轮印自己那一个~~——**只在第一轮、以及焦点和上一轮不同的那一轮印**
+        （CONTROL 同日返修），和上一轮一样的照旧只有号与时间。认不出（旧记录没写焦点）就不印，同时间那条规矩。
       */}
       <div className="text-[11px] text-[#b3a89c]">
         第 {ordinal} 轮

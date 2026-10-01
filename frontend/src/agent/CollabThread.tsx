@@ -40,6 +40,7 @@ import { focusChapterId, type AgentFocus } from "./focus";
 import {
   buildRounds,
   mergeRounds,
+  showsFocusAt,
   type Round,
   type StoredThread,
 } from "./rounds";
@@ -1144,6 +1145,8 @@ function PinnedThread({
                     key={round.id}
                     round={round}
                     ordinal={index + 1}
+                    // 第一轮、以及焦点和上一轮不同的那一轮，抬头上印钉在哪（CONTROL 2026-10-01 返修）。
+                    showFocus={showsFocusAt(rounds, index)}
                     nowTimeId={nowTimeId}
                     lookups={lookups}
                     renderProposedItem={renderProposedItem}

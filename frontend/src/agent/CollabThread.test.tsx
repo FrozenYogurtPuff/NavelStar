@@ -1429,9 +1429,9 @@ describe("每一轮顶上的号与时间", () => {
     await send("沈砚是谁？");
     await waitFor(() => expect(screen.getByText("沈砚是少年剑客。")).toBeInTheDocument());
     /*
-      ~~`getByText("第 2 轮 · 刚刚")`~~：2026-10-01 起号与时间中间多了一格「这一轮钉在哪」（`data-round-focus`，本次发的这一轮
-      带着送出去的那个焦点；库里那一轮没写焦点，照旧只有号与时间）。这一条问的仍是号与时间，焦点那一格由
-      `empty-book-collab.test.tsx` 问。
+      ~~`getByText("第 2 轮 · 刚刚")`~~：2026-10-01 起第一轮、以及焦点和上一轮不同的那一轮，号与时间中间多一格「这一轮钉在哪」
+      （`data-round-focus`，`rounds.ts` 的 `showsFocusAt`）。这里库里那一轮没写焦点、本次发的这一轮带着送出去的那个焦点——
+      算「和上一轮不同」，所以印。这一条问的仍是号与时间；印不印的规矩由 `rounds.test.ts` 和 `empty-book-collab.test.tsx` 问。
     */
     const head = document.querySelector('[data-round-index="1"] > div');
     expect(head?.textContent).toMatch(/^第 2 轮 · .+ · 刚刚$/);

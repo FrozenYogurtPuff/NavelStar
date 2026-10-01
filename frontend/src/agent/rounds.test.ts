@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
+import { WORK_FOCUS, type AgentFocus } from "./focus";
 import {
   buildRounds,
   mergeRounds,
   parseStoredThread,
+  showsFocusAt,
   type RoundMessage,
   type RoundSegment,
 } from "./rounds";
@@ -872,5 +874,28 @@ describe("这一次什么都没读到（`missed`）", () => {
       ]),
     ]);
     expect(rounds[0].tools[0].missed).toBe(false);
+  });
+});
+
+describe("每一轮抬头上印不印「钉在哪」（CONTROL 2026-10-01 返修）", () => {
+  const chapter = (id: string): AgentFocus => ({ kind: "chapter", id });
+  const printedAt = (focuses: readonly (AgentFocus | null)[]) =>
+    focuses.map((_, index) => showsFocusAt(focuses.map((focus) => ({ focus })), index));
+
+  it("整本书、整本书、第1章、第1章、第2章：只印第 1、3、5 轮", () => {
+    // 变异「每轮都印」红在第 2、4 格；「只看第一轮、换了焦点不印」红在第 3、5 格。
+    expect(printedAt([WORK_FOCUS, WORK_FOCUS, chapter("c1"), chapter("c1"), chapter("c2")])).toEqual([
+      true, false, true, false, true,
+    ]);
+  });
+
+  it("一条一直在同一章的对话：只有第 1 轮印", () => {
+    expect(printedAt([chapter("c3"), chapter("c3"), chapter("c3")])).toEqual([true, false, false]);
+  });
+
+  it("认不出（旧记录没写焦点）的那一轮不印；它后面那一轮认得出就印", () => {
+    expect(printedAt([null, chapter("c1"), chapter("c1"), null, chapter("c1")])).toEqual([
+      false, true, false, false, true,
+    ]);
   });
 });
