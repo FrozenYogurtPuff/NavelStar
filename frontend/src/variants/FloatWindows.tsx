@@ -874,6 +874,12 @@ function FloatLauncher({
     observer.observe(rail);
     return () => observer.disconnect();
   }, [session.surface, session.planPane, session.worldPane, appearance.leftWidth, viewport]);
+  /*
+    协作栏和中间那一块换了位置（`paneSwap.ts`，CONTROL 2026-10-01 定：浮窗按钮跟着正文那一列走）：主内容区换到了最右边那一格
+    （`rightWidth` 宽），按钮从那一格的左边算起。**不量那一格里的左栏**：故事计划页的故事线、世界观页的清单这时都挤在那一格里，
+    量它们的右沿会把按钮推出窗口。
+  */
+  const mainLeft = appearance.panesSwapped ? viewport.width - appearance.rightWidth : railRight;
   const hovering = useRef(false);
   const quietFocus = useRef(false);
   const closeTimer = useRef<number | null>(null);
@@ -942,7 +948,7 @@ function FloatLauncher({
       style={
         at === null
           ? {
-              left: railRight + LAUNCHER_MARGIN,
+              left: mainLeft + LAUNCHER_MARGIN,
               bottom: `calc(var(--collab-dock-space, 0px) + ${LAUNCHER_MARGIN}px)`,
             }
           : { left: at.left, top: at.top }

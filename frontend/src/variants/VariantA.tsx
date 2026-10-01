@@ -81,6 +81,8 @@ import {
   LiveDeckHost,
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
+import { centerPaneStyle } from "./paneSwap";
+import { useAppearance } from "../appearance";
 
 export const variantName = "工作台";
 
@@ -1559,6 +1561,8 @@ function confirmDeleteLine(
 
 function PlanWorkbench() {
   const session = useSession();
+  /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。 */
+  const centerStyle = centerPaneStyle(useAppearance());
   const currentWork = session.planWork;
   /**
    * 章纲 / 卷纲的单编模式（`outlineDocumentKey` 那种 `chapter:` / `volume:` 键）。
@@ -1790,7 +1794,7 @@ function PlanWorkbench() {
         底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面：四格照旧满高。各个滚动区底边多留底栏那么高
         （`--collab-dock-space`），滚到底时最后一项落在底栏上方。
       */}
-      <div className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
+      <div style={centerStyle} className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
       <aside aria-label="故事线" data-float-rail="" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
       {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
           一条线」的记号，给它一个点，它就成了名单上的第 N+1 条线。 */}
@@ -2558,6 +2562,8 @@ function MaterialCard({
 
 function WorldWorkbench() {
   const session = useSession();
+  /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。 */
+  const centerStyle = centerPaneStyle(useAppearance());
   const openPicker = usePicker();
   const currentWork = session.planWork;
   const [query, setQuery] = useState("");
@@ -2700,7 +2706,7 @@ function WorldWorkbench() {
     let documentPane: ReactNode;
     if (expandedMaterial === undefined) {
       // 共享控制会先排空资料写入再退出；这一帧不拿别的资料冒充已经消失的目标。
-      documentPane = <div className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
+      documentPane = <div style={centerStyle} className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
     } else {
       const bodyCount = manuscriptCharacterCount(
         expandedMaterial.body,
@@ -2709,6 +2715,7 @@ function WorldWorkbench() {
       );
       documentPane = (
         <DocumentEditorMode
+          style={centerStyle}
           regionLabel="参考资料正文文档"
           eyebrow="参考资料 · 正文"
           title={expandedMaterial.title || "未命名参考资料"}
@@ -2767,6 +2774,7 @@ function WorldWorkbench() {
         key="list-scroll"
         ref={materialDocumentMode.listScrollRef}
         data-testid="world-list-scroll"
+        style={centerStyle}
         className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]"
       >
         {/* 标注 4：原来这里有一条横栏（「世界之内 · 世界之外」+ 说明文字 +

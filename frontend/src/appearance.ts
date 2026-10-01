@@ -156,6 +156,13 @@ export type Appearance = {
    * 两头的像素下限（上半露出抬头、对话留出一张卡）在拖的时候量着夹，见 `CollabSplitHandle`。
    */
   collabSplit: number | null;
+  /**
+   * 右边协作栏和中间那一块**换没换位置**（作者 2026-10-01：「中部再添加一个交换icon按钮，点击后侧边协作栏与中心区域交换位置，方便用户
+   * 在与ai对话时集中精力看中央部分；交换后……点击交换按钮还能交换回去」）。换了是「（左栏）｜协作栏（占中间那一大块）｜原来中间的
+   * 那一块（占 `rightWidth`）」——**宽度跟着位置走，不跟着内容走**：`rightWidth` 永远是右边那一格多宽，拖那条线改的也永远是它。
+   * 摆法见 `paneSwap.ts`。三页共用这一份，和栏宽一样跟着人走。
+   */
+  panesSwapped: boolean;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -168,6 +175,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   indent: 0,
   paragraphSpacing: "wide",
   collabSplit: null,
+  panesSwapped: false,
 };
 
 /*
@@ -263,6 +271,8 @@ function sanitize(raw: unknown): Appearance {
       value.collabSplit <= COLLAB_SPLIT_RANGE.max
         ? value.collabSplit
         : DEFAULT_APPEARANCE.collabSplit,
+    // 只认 `true`：一个写坏了的值（字符串 "true"、数字）当没换——换错了比没换难找出路。
+    panesSwapped: value.panesSwapped === true,
   };
 }
 
@@ -305,7 +315,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.background === current.background &&
     next.indent === current.indent &&
     next.paragraphSpacing === current.paragraphSpacing &&
-    next.collabSplit === current.collabSplit
+    next.collabSplit === current.collabSplit &&
+    next.panesSwapped === current.panesSwapped
   ) {
     return;
   }

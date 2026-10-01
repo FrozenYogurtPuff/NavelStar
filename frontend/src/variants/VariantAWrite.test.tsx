@@ -4797,8 +4797,9 @@ describe("变更清单预览 · 进出都在右侧栏抬头上", () => {
       .getByRole("complementary", { name: "统一侧边栏" })
       // `:not([data-resize-handle])`：2026-09-20 起这一栏的第一个子节点是那条可拖动的
       // 分割线（也是 `div`），不排掉的话这个助手拿到的是它，下面每一条都在一个空元素上
-      // 问「有没有横幅」，永远是「没有」。
-      .querySelector<HTMLElement>(":scope > div:not([data-resize-handle])")!;
+      // 问「有没有横幅」，永远是「没有」。2026-10-01 起那条线外面套了一层（`CollabBoundary`，线上多一颗交换按钮），
+      // 第一个子节点是那一层，一样排掉。
+      .querySelector<HTMLElement>(":scope > div:not([data-resize-handle]):not([data-collab-boundary])")!;
 
   const exitPreview = () =>
     fireEvent.click(

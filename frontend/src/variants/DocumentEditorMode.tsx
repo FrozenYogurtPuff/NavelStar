@@ -1,4 +1,5 @@
 import {
+  type CSSProperties,
   type ReactNode,
   useCallback,
   useEffect,
@@ -234,6 +235,7 @@ export function DocumentEditorMode({
   onBlur,
   readOnly = false,
   body,
+  style,
 }: {
   regionLabel: string;
   eyebrow: string;
@@ -254,11 +256,17 @@ export function DocumentEditorMode({
    * 编辑器、不能盖在 contenteditable 上面，理由同 `PreviewManuscript` 抬头。不传就是编辑器。
    */
   body?: ReactNode;
+  /**
+   * 这一块直接是一页那一行的一格时（世界观页单编参考资料），和右边协作栏换位置的摆法（`paneSwap.ts`）从这里递进来。故事计划页的
+   * 章纲 / 卷纲单编套在那一页的主体里，换的是主体，不用递。
+   */
+  style?: CSSProperties;
 }) {
   return (
     <section
       aria-label={regionLabel}
       data-document-editor-mode=""
+      style={style}
       className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#f8f1e5]"
     >
       <div className="flex shrink-0 items-center gap-5 border-b border-[#dfd2c2] bg-[#fbf6ec] px-8 py-4">

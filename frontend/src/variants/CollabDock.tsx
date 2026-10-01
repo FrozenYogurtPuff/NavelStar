@@ -158,17 +158,20 @@ function restoreScroll(root: HTMLElement, offsets: Map<string, number>) {
 /** 刚收起、还没拖过时，按钮离主内容区右边、窗口底边各多远（同原来底栏的 `pb-6`）。 */
 const FAB_MARGIN = 24;
 /**
- * 主内容区右边就是侧栏的左边。~~`const SIDEBAR_WIDTH = 316`~~——2026-09-20 起侧栏宽度是
+ * 主内容区（正文那一列）的右边离窗口右边多远。~~`const SIDEBAR_WIDTH = 316`~~——2026-09-20 起侧栏宽度是
  * 作者拖出来的，读那份程序设置（`appearance.ts`）。留一个函数而不是把 `getAppearance()`
  * 写到调用点上，是因为下面 `defaultFab` 是个纯函数、要能在测试里单独喂一个宽度。
+ *
+ * 2026-10-01 起协作栏能和中间那一块换位置（`paneSwap.ts`）：换了正文那一列在最右边，它的右边就是窗口右边。
  */
-function sidebarWidth(): number {
-  return getAppearance().rightWidth;
+function mainRightInset(): number {
+  const appearance = getAppearance();
+  return appearance.panesSwapped ? 0 : appearance.rightWidth;
 }
 /** 还没拖过时按钮在哪：主内容区右下角（CONTROL 2026-09-17 原定那一处）。 */
 function defaultFab(width: number, height: number): FabPosition {
   return clampFab(
-    { left: width - sidebarWidth() - FAB_MARGIN - FAB_SIZE, top: height - FAB_MARGIN - FAB_SIZE },
+    { left: width - mainRightInset() - FAB_MARGIN - FAB_SIZE, top: height - FAB_MARGIN - FAB_SIZE },
     width,
     height,
   );
@@ -285,8 +288,15 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
             ~~`left-[232px] right-[316px]`~~：这两个数**和两栏的宽度是同一组数**，写死在
             这里的后果是作者一拖侧栏，底栏那个输入框就和正文错开（这一处是 CONTROL
             2026-09-20 点名要守住的）。现在两边都从 `appearance.ts` 读同一份。
+
+            协作栏和中间那一块换了位置（`paneSwap.ts`，CONTROL 2026-10-01 定：底栏跟着正文那一列走）：正文那一列在最右边、
+            `rightWidth` 宽，底栏就铺在那一格底下。
           */
-          style={{ left: appearance.leftWidth, right: appearance.rightWidth }}
+          style={
+            appearance.panesSwapped
+              ? { right: 0, width: appearance.rightWidth }
+              : { left: appearance.leftWidth, right: appearance.rightWidth }
+          }
           className={`pointer-events-none absolute bottom-0 ${LAYER.dock}`}
         >
           <div

@@ -257,7 +257,8 @@ test("按住分割线拖：左栏、正文、右栏、底栏两条边一起跟�
     const box = await handle.boundingBox();
     if (box === null) throw new Error(`拖不到 ${side} 那条分割线`);
     const x = box.x + box.width / 2;
-    const y = box.y + box.height / 2;
+    // 按在线的上四分之一处，不按正中：右边那条线的竖向正中是「交换」那颗按钮（`CollabBoundary`，2026-10-01），按在它上面不起拖。
+    const y = box.y + box.height / 4;
     await page.mouse.move(x, y);
     await page.mouse.down();
     // 分两步走：一步到位的话，有些实现会把它当成一次「点击」而不是拖动。

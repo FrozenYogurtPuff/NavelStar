@@ -1,11 +1,13 @@
-import { useEffect, useRef, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import {
   fitWidths,
   getAppearance,
   setAppearance,
+  useAppearance,
   LEFT_RANGE,
   RIGHT_RANGE,
 } from "../appearance";
+import { Glyph } from "../ui";
 
 /**
  * 侧栏和正文之间那条**可以按住拖**的分割线（作者 2026-09-20：「左侧栏右侧栏应当在与正文
@@ -33,7 +35,17 @@ import {
  * `role="separator"` + `tabIndex=0` + 左右方向键（按住 Shift 走大步）。一条只能用鼠标
  * 拖的分割线，对只用键盘的人等于这个功能不存在。
  */
-export function ResizeHandle({ side }: { side: "left" | "right" }) {
+export function ResizeHandle({
+  side,
+  fill = false,
+}: {
+  side: "left" | "right";
+  /**
+   * 填满外面那一格，不自己骑在边上：右边那条外面套着 `CollabBoundary`（线上多一颗交换按钮），骑在哪条边由那一层定。
+   * 不传就照旧自己骑在边上（左栏那条）。
+   */
+  fill?: boolean;
+}) {
   const range = side === "left" ? LEFT_RANGE : RIGHT_RANGE;
   const dragging = useRef<{ startX: number; startWidth: number } | null>(null);
 
@@ -104,10 +116,80 @@ export function ResizeHandle({ side }: { side: "left" | "right" }) {
           apply(widthNow() + (side === "left" ? step : -step));
         }
       }}
-      className={`absolute inset-y-0 z-20 w-[9px] cursor-col-resize select-none touch-none ${
-        side === "left" ? "-right-1" : "-left-1"
+      className={`absolute cursor-col-resize select-none touch-none ${
+        fill
+          ? "inset-0 group-hover/boundary:after:bg-[#b87819]"
+          : `inset-y-0 z-20 w-[9px] ${side === "left" ? "-right-1" : "-left-1"}`
       } after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2 after:bg-transparent after:transition hover:after:bg-[#b87819] focus-visible:after:bg-[#b87819] focus-visible:outline-none`}
     />
+  );
+}
+
+/**
+ * 协作栏和中间那一块之间那条线：照旧按住拖（`ResizeHandle side="right"`），**线的竖向中间多一颗「交换」**（作者 2026-10-01：
+ * 「移动到侧边协作栏与中心正文区域的边界线时，除了可以移动，中部再添加一个交换icon按钮，点击后侧边协作栏与中心区域交换位置……交换后
+ * 移动到同样的边界线上点击交换按钮还能交换回去」）。换的是什么、宽度怎么跟着走，见 `paneSwap.ts`。
+ *
+ * - **骑在哪条边上**：没换时协作栏在右边，线是它的左边；换了协作栏在中间，线是它的右边。两种都是「右边那一格的左边」——拖它改的
+ *   照旧是 `rightWidth`，往右拖照旧是变窄，符号不用翻。
+ * - **换完线还在原处**：右边那一格换前换后都是 `rightWidth` 宽，所以这条线在屏幕上一个像素都不挪（这一层从协作栏的左边骑到右边，
+ *   正好是同一处）。鼠标还指着、按钮还在，再点一下就换回来；键盘点的焦点也还在按钮上（同一个节点，没卸）。
+ * - **按钮什么时候看得见**：指到线上（含按钮自己），或者键盘焦点落到线上 / 按钮上。**鼠标点出来的焦点不算**：按住线拖完、点完交换，
+ *   焦点还留在线上或按钮上，算的话按钮会一直挂在那里，直到点别处。看不见时连指针也不吃（`pointer-events: none`）：一颗透明的按钮
+ *   照样挡点击，会把正文那一列滚动条中间那一截挡成点不着。**一直在 DOM 里**（同底栏那颗「收起协作栏」的道理）：Tab、Shift+Tab
+ *   两个方向都停得上去，停上去就现身。
+ * - **按在按钮上不起拖**：按钮和线是兄弟，不是线的子节点——按钮上的 `pointerdown` 走不到线的拖动处理上。也不能是子节点：
+ *   `role="separator"` 的子节点在读屏器那边是「仅展示」，按钮会被吞掉。
+ * - **键盘**：线上 Tab 一下到按钮，回车 / 空格是原生按钮自己的点。
+ * - `aria-label` 说的是这一下会怎样：「把协作栏换到中间」/「把协作栏换回右边」。
+ */
+export function CollabBoundary() {
+  const appearance = useAppearance();
+  const swapped = appearance.panesSwapped;
+  const [hovered, setHovered] = useState(false);
+  const [keyFocus, setKeyFocus] = useState(false);
+  /** 这一下焦点是不是按下鼠标带来的（`pointerdown` 在 `focus` 之前）。是的话不算「键盘焦点到它」。 */
+  const pointing = useRef(false);
+  const shown = hovered || keyFocus;
+  const label = swapped ? "把协作栏换回右边" : "把协作栏换到中间";
+
+  return (
+    <div
+      data-collab-boundary=""
+      className={`group/boundary absolute inset-y-0 z-20 w-[9px] ${swapped ? "-right-1" : "-left-1"}`}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => setHovered(false)}
+      onPointerDownCapture={() => {
+        pointing.current = true;
+      }}
+      onPointerUpCapture={() => {
+        pointing.current = false;
+      }}
+      onPointerCancelCapture={() => {
+        pointing.current = false;
+      }}
+      onFocus={() => {
+        if (!pointing.current) setKeyFocus(true);
+      }}
+      onBlur={(event) => {
+        if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+        setKeyFocus(false);
+      }}
+    >
+      <ResizeHandle side="right" fill />
+      <button
+        type="button"
+        data-pane-swap=""
+        aria-label={label}
+        title={label}
+        onClick={() => setAppearance({ panesSwapped: !swapped })}
+        // 看不看得见写在行内：jsdom 不跑样式表，「指上去才出」只有写在这里才问得到。
+        style={{ opacity: shown ? 1 : 0, pointerEvents: shown ? "auto" : "none" }}
+        className="absolute left-1/2 top-1/2 grid h-6 w-6 -translate-x-1/2 -translate-y-1/2 cursor-pointer place-items-center rounded-full bg-white text-[14px] text-[#8d8277] shadow-[0_2px_8px_rgba(73,58,43,0.16)] ring-1 ring-[#d8cfc4] transition-[opacity,color,box-shadow] hover:text-[#b87819] hover:ring-[#b87819] focus-visible:text-[#b87819] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#b87819]"
+      >
+        <Glyph name="swap" />
+      </button>
+    </div>
   );
 }
 

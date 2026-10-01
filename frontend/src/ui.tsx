@@ -236,6 +236,17 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M5.4 2h5.2M6.4 2v4.4L4 9.4h8L9.6 6.4V2M8 9.4v5" />
     </svg>
   ),
+  /*
+   * 协作栏和中间那一块之间那条线上的「交换」（`variants/ResizeHandle.tsx` 的 `CollabBoundary`；作者 2026-10-01：「中部再添加一个交换icon
+   * 按钮」）。上一道往右、下一道往左，⇄。字符 ⇄ 在不同字体里箭头大小、两道的间距差得远，有的字体里两道挤成一团；画：描边、
+   * `currentColor`、`1em` 见方，粗细同 `floatWindow`（1.4）。
+   */
+  swap: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className="h-[1em] w-[1em]">
+      <path d="M2.6 5.4h10.4M10.4 2.8l2.6 2.6-2.6 2.6" />
+      <path d="M13.4 10.6H3M5.6 8l-2.6 2.6 2.6 2.6" />
+    </svg>
+  ),
 };
 
 /**

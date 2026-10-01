@@ -5,6 +5,7 @@ import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { manuscriptCharacterCount, quotedText } from "../manuscript";
 import { useAppearance } from "../appearance";
+import { centerPaneStyle } from "./paneSwap";
 import { ResizeHandle } from "./ResizeHandle";
 import { buildWritingBrief } from "../writingBrief";
 import { useFloatLayout } from "../floatLayout";
@@ -5385,6 +5386,10 @@ function useAddPicker(onNote: (id: string | null) => void): (section: AddSection
 export function WriteSurface() {
   const session = useSession();
   const { chapter, text, derived, time } = useChapter();
+  /** 正文那一列和右边协作栏换没换位置（`paneSwap.ts`）：换了正文那一列在右边、`rightWidth` 宽。 */
+  const appearance = useAppearance();
+  const panesSwapped = appearance.panesSwapped;
+  const centerStyle = centerPaneStyle(appearance);
   /**
    * 作者停在正文哪一处。**这一层只是读写它，不存它**——状态在 session 上
    * （`ManuscriptSelection`），理由和 `changePreview` 同一条：读它的「协作」和
@@ -5624,7 +5629,7 @@ export function WriteSurface() {
         {/* 空包上建的是**第一章**，建完这一屏就换成下面那一支；编辑态存在这一层
             （不在提前 return 后面），所以那一章的标题一样是点开就能改的。 */}
         <StructureTree onChapterCreate={openTitleEditor} />
-        <main className="grid min-h-0 flex-1 place-items-center bg-[#fbfaf7] px-8">
+        <main style={centerStyle} className="grid min-h-0 flex-1 place-items-center bg-[#fbfaf7] px-8">
           <div className="max-w-[420px] text-center">
             <div className="text-[15px] font-medium text-[#6b6058]">
               这个作品还没有任何卷章
@@ -5832,6 +5837,7 @@ export function WriteSurface() {
       />
       <main
         ref={writeColumnRef}
+        style={centerStyle}
         className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9]"
       >
         <header
@@ -5839,7 +5845,12 @@ export function WriteSurface() {
             beatModeActive ? "pointer-events-none opacity-35" : ""
           }`}
         >
-          <div className="flex items-start justify-between gap-5">
+          {/*
+            换到右边那一格时（`paneSwap.ts`，默认 316px、最窄 260px）**这一行可以折**：不折的话左右两块一起挤，章名截成一个字加「…」、
+            右边那颗故事时间一个字一行竖着排（2026-10-01 真浏览器截到的）。折了右边那一块落到下一行，章名拿到整行。只在换过去时折：
+            中间那一格够宽，章名很长时照旧是章名截断、右边那块不动——那是作者一直看到的样子。
+          */}
+          <div className={`flex items-start justify-between gap-x-5 gap-y-3 ${panesSwapped ? "flex-wrap" : ""}`}>
             <div>
               {/*
                 卷名和「第X章」**一行**（作者 2026-09-19：「卷一·xx 第X章 可以合并成
@@ -5962,7 +5973,8 @@ export function WriteSurface() {
                 </span>
               </div>
             </div>
-            <div className="flex flex-col items-end gap-2">
+            {/* 换到右边那一格时这一块会折到下一行（见上面），竖着靠右排的话「自动保存」悬在故事时间右上角；改成一行横排。 */}
+            <div className={panesSwapped ? "flex flex-wrap items-center gap-x-3 gap-y-2" : "flex flex-col items-end gap-2"}>
               {/* ~~标注 2：当前故事时间收进侧边栏的页边协作，正文抬头这里不再有。~~
                   作者 2026-09-09 看完侧边栏那一版又搬了回来，原话「移动到正文部分修订
                   历史下边吧」——它是写字的时候要随手改的东西，摆在正文抬头够得着。 */}

@@ -377,6 +377,20 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
       expect(getAppearance().paragraphSpacing).toBe("wide");
     }
   });
+
+  it("协作栏和中间那一块换没换：存进那一份设置，刷新之后还是它；读回来只认 true，别的都当没换", () => {
+    expect(getAppearance().panesSwapped).toBe(false);
+    setAppearance({ panesSwapped: true });
+    expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string).panesSwapped).toBe(true);
+    reloadAppearanceStore();
+    expect(getAppearance().panesSwapped).toBe(true);
+
+    for (const bad of ["true", 1, null, {}]) {
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ panesSwapped: bad }));
+      reloadAppearanceStore();
+      expect(getAppearance().panesSwapped).toBe(false);
+    }
+  });
 });
 
 describe("两栏宽度 · 上下限与正文那条底线", () => {
