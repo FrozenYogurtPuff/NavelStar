@@ -1622,10 +1622,12 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     history = load_history(package, thread_id)
     focus_line = _focus_line(focus, work)
     outcome_text = _proposal_outcomes(work, package, thread_id)
-    # 前情提要只跟着章走：钉在整本书上（书里还没有章）就没有「这一章之前」可言。
+    # 前情提要只跟着章走：钉在整本书上（`{"kind": "work"}`，没有 id）时这里传的是空串，`_chapter_recap` 在书里找不到它、
+    # 交回 `None`——没有「这一章之前」可言。~~再加一道 `focus.get("kind") != "work"`~~：和找不到那一支是同一道闸，拆哪一道
+    # 都不红（变异量过），留着就是一道没人守的门。
     recap_text = _chapter_recap(
         work, package, str(focus.get("id", focus.get("chapterId", "")))
-    ) if include_recap and focus.get("kind") != "work" else None
+    ) if include_recap else None
     instructions = "\n".join(filter(None, [
         focus_line,
         recap_text,
