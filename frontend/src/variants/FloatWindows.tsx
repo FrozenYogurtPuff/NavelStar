@@ -59,7 +59,6 @@ import type { Work } from "../types";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 import { useCenterSqueezed } from "./centerSqueeze";
 import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
-import { dockOverRight } from "./paneSwap";
 import type { NoteTreeActions } from "./FloatSidebar";
 
 /**
@@ -877,14 +876,12 @@ function FloatLauncher({
     return () => observer.disconnect();
   }, [session.surface, session.planPane, session.worldPane, appearance.leftWidth, viewport]);
   /*
-    协作栏和中间那一块换了位置（`paneSwap.ts`，CONTROL 2026-10-01 定：浮窗按钮跟着正文那一列走）：主内容区换到了最右边那一格
-    （`rightWidth` 宽，按窗口夹过的那个数），按钮从那一格的左边算起。**不量那一格里的左栏**：故事计划页的故事线、世界观页的清单这时
-    都挤在那一格里，量它们的右沿会把按钮推出窗口。没换、但中间那一格挤小糊上了：底栏挪去了右边那一格，按钮跟过去（`dockOverRight`）。
+    跟着底栏、跟着中间那一格（`paneSwap.ts`「底下那几样浮层跟着中间那一格走」，CONTROL 2026-10-01 返修）：换过位置时中间是协作栏，
+    它的左边就是这一页左栏的右沿（左栏换过也留在最左边），照旧从 `railRight` 算——换不换都一样。中间那一格挤小糊上了，底栏挪去右边那
+    一格，按钮跟过去，从那一格的左边算起（右栏宽是按窗口夹过的那个数）。
   */
   const centerSqueezed = useCenterSqueezed();
-  const mainLeft = dockOverRight(appearance.panesSwapped, centerSqueezed)
-    ? viewport.width - effectiveRightWidth(appearance, viewport.width)
-    : railRight;
+  const mainLeft = centerSqueezed ? viewport.width - effectiveRightWidth(appearance, viewport.width) : railRight;
   const hovering = useRef(false);
   const quietFocus = useRef(false);
   const closeTimer = useRef<number | null>(null);

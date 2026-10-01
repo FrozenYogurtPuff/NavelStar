@@ -137,14 +137,15 @@ describe("右栏最宽到窗口宽的 70%", () => {
     undo();
   });
 
-  it("换过位置也是同一个上限：右边那一格（正文）也拉得到 70%", () => {
+  it("换过位置也是同一个上限：右边那一格（正文）也拉得到 70%，记在换过时那一个宽度上", () => {
     const undo = stubPointerCapture();
     act(() => setAppearance({ panesSwapped: true }));
     mount("write");
     fireEvent.pointerDown(separator(), { button: 0, clientX: 1200, pointerId: 1 });
     fireEvent.pointerMove(separator(), { clientX: 0, pointerId: 1 });
     fireEvent.pointerUp(separator(), { pointerId: 1 });
-    expect(getAppearance().rightWidth).toBe(1120);
+    expect(getAppearance().rightWidthSwapped).toBe(1120);
+    expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth);
     const root = writeColumn().closest<HTMLElement>("[data-collab-dock-root]")!;
     expect(root.style.getPropertyValue("--pane-right-width")).toBe("1120px");
     undo();
@@ -250,6 +251,22 @@ describe("中间那一格挤小了：盖一层、不卸", () => {
     isClear(body);
     expect(watched(body)).toBe(false);
     expect(watched(column)).toBe(true);
+  });
+
+  it("故事计划页换过位置：管的是中间的协作栏，不是主体；协作栏糊上时底栏挪到右边那一格", () => {
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
+    mount("plan");
+    const body = collabBody();
+    expect(watched(body)).toBe(true);
+    expect(bar().style.right).toBe("700px");
+    resize(body, MIN_VISIBLE_COLLAB_WIDTH - 1);
+    isVeiled(body);
+    expect(bar().style.left).toBe("");
+    expect(bar().style.right).toBe("0px");
+    expect(bar().style.width).toBe("700px");
+    resize(body, 500);
+    isClear(body);
+    expect(bar().style.right).toBe("700px");
   });
 
   it("故事计划页：主体窄过就糊上，拉回来恢复", () => {

@@ -139,10 +139,10 @@ test("拖左栏、拖右栏：松手之后标签回到段首上方原来的距�
 });
 
 /**
- * 协作栏和正文那一列换位置（2026-10-01，`variants/paneSwap.ts`）：正文那一列从中间那一大块换到右边 316px 那一格，整章重新折行，
+ * 协作栏和正文那一列换位置（2026-10-01，`variants/paneSwap.ts`）：正文那一列从中间那一大块换到右边那一格（换过时那一个宽），整章重新折行，
  * 标签要跟着重量；换回来再量一次。走的是真鼠标点分界线正中那颗交换按钮，不是改设置。
  */
-test("协作栏和正文那一列换位置：正文换到右边窄栏、再换回来，标签都回到段首上方", async ({ page }) => {
+test("协作栏和正文那一列换位置：正文换到右边那一格、再换回来，标签都回到段首上方", async ({ page }) => {
   const beats = await beatsOf(CHAPTER);
   await openChapter(page);
   await aligned(page, beats).toBeLessThanOrEqual(0.5);
@@ -160,7 +160,8 @@ test("协作栏和正文那一列换位置：正文换到右边窄栏、再换�
   };
 
   await swap("把协作栏换到中间");
-  await expect.poll(async () => Math.round((await column.boundingBox())!.width)).toBe(316);
+  // 换过去右边那一格是换过时那一个宽（还没拖过：窗口一半，1440 宽时 720）。
+  await expect.poll(async () => Math.round((await column.boundingBox())!.width)).toBe(720);
   await aligned(page, beats).toBeLessThanOrEqual(0.5);
 
   await swap("把协作栏换回右边");

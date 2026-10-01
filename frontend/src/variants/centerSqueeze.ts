@@ -23,7 +23,7 @@ export const SQUEEZE_CLASS =
 
 /*
   此刻中间那一格是不是挤小了。三页外面那几样按「正文那一列」摆的浮层（底栏、收起后那颗、浮窗按钮）要知道：中间那一格糊上了，
-  它们就挪到右边那一格去（见 `paneSwap.ts` 的 `dockOverRight`）。同一时刻只有一格在中间、只有一个钩子在管。
+  它们就挪到右边那一格去（见 `paneSwap.ts`「底下那几样浮层跟着中间那一格走」）。同一时刻只有一格在中间、只有一个钩子在管。
 */
 let centerSqueezed = false;
 const listeners = new Set<() => void>();

@@ -81,7 +81,7 @@ import {
   LiveDeckHost,
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
-import { centerPaneStyle } from "./paneSwap";
+import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
 import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 
@@ -1562,9 +1562,11 @@ function confirmDeleteLine(
 
 function PlanWorkbench() {
   const session = useSession();
-  /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。只订阅这一位（`usePanesSwapped`）。 */
+  /**
+   * 换没换位置（`paneSwap.ts`）：换了这一页那一行是网格——各视图自己的左栏留在最左边，协作栏在中间，右边那一块是剩下的主体
+   * （`rightWidthSwapped` 那个宽）。只订阅这一位（`usePanesSwapped`）。
+   */
   const panesSwapped = usePanesSwapped();
-  const centerStyle = centerPaneStyle(panesSwapped);
   /** 主体在中间（没换位置）时被挤得太窄就糊上、点不动，拉回来恢复；只盖一层，不卸（`centerSqueeze.ts`）。 */
   const centerGuard = useSqueezeGuard(!panesSwapped, MIN_VISIBLE_CENTER_WIDTH);
   const currentWork = session.planWork;
@@ -1793,13 +1795,22 @@ function PlanWorkbench() {
 
   return (
     <>
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      {/* 换过位置时这一行是网格（`swapRowStyle`）：左栏｜协作栏｜右边那一格，见 `paneSwap.ts`。 */}
+      <div style={swapRowStyle(panesSwapped)} className="flex min-h-0 flex-1 overflow-hidden">
       {/*
         底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面：四格照旧满高。各个滚动区底边多留底栏那么高
         （`--collab-dock-space`），滚到底时最后一项落在底栏上方。
+
+        换过位置时这一块是 `contents`（`swapThroughStyle`）：里面那一视图的左栏和主体直接排进上面那一行的网格。
       */}
-      <div ref={centerGuard.ref} style={centerStyle} {...squeezeProps(centerGuard.squeezed)} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee] ${SQUEEZE_CLASS}`}>{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
-      <aside aria-label="故事线" data-float-rail="" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
+      <div ref={centerGuard.ref} style={swapThroughStyle(panesSwapped)} {...squeezeProps(centerGuard.squeezed)} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee] ${SQUEEZE_CLASS}`}>{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? (
+        // 时序图没有左栏：换过位置时整块就是右边那一格。
+        <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
+          <ChronologySurface />
+        </div>
+      ) : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} /> : <><div style={swapThroughStyle(panesSwapped)} className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
+      {/* 故事线那一条左栏：换过位置时留在最左边（网格里 `rail` 那一格，宽照旧 272）。 */}
+      <aside aria-label="故事线" data-float-rail="" style={swapPlaceStyle("rail", panesSwapped, 272)} className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
       {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
           一条线」的记号，给它一个点，它就成了名单上的第 N+1 条线。 */}
       <button type="button" aria-pressed={railLineId === null} onClick={() => setRailFilter(null)} className={`flex items-center gap-1.5 rounded-full px-3 py-1.5 text-[12px] transition ${capsuleTone(null)}`}>全部</button>
@@ -1817,6 +1828,24 @@ function PlanWorkbench() {
           「左侧栏故事线标题旁」）。胶囊那一排现在是过滤器，把删混进去，一次滑过去
           点过滤就可能删掉一条线。平时淡着，指到这一行才实。 */}
       <button type="button" aria-label={`删除故事线「${line.title}」`} onClick={() => deleteLine(line)} className="ml-auto grid h-5 w-5 shrink-0 place-items-center rounded-md text-[#bdb2a6] opacity-0 transition hover:bg-white hover:text-[#a03c2e] focus-visible:opacity-100 group-hover:opacity-100"><Glyph name="close" /></button></div>{ghostsAfter(rootShadowOf(line.id), null).map((ghost, at) => <LiveGhostRow key={`root-ghost-${at}`} ghost={ghost} indent="" />)}{rootNodesOf(currentWork, line.id).map((node) => <NodeTree key={node.id} node={node} caretNodeId={caretNodeId} onSelect={selectFromTree} />)}</section>)}</aside>
+      {/*
+        主列 + 详情这一组：没换时是 `contents`，两格照旧是上面那个三栏网格的第二、三列；换过时它是右边那一格，自己排成两列
+        （主列最少 420、详情 348），放不下就横向滚——同没换时窗口窄了那个网格横向滚是一个规矩。
+      */}
+      <div
+        data-swap-cell="center"
+        style={
+          panesSwapped
+            ? {
+                ...swapCellStyle("center", true),
+                display: "grid",
+                gridTemplateColumns: "minmax(420px, 1fr) 348px",
+                gridTemplateRows: "minmax(0, 1fr)",
+                overflow: "auto hidden",
+              }
+            : swapCellStyle("center", false)
+        }
+      >
       <main className="min-h-0 min-w-0 overflow-y-auto border-r border-[#e0d7ce] bg-[#f8f5f0] px-6 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-4 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)]"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-4 shadow-[0_5px_18px_rgba(73,58,43,0.05)]"><div className="mb-2 flex items-end justify-between"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
       {/* 岔路 E-甲 的后半句。插入位照旧渲染、按下去一个请求都不发（见 `insert`），
           于是屏幕上必须有话说清楚**为什么什么都没发生**——否则静默的空操作和
@@ -1824,6 +1853,7 @@ function PlanWorkbench() {
       {activeLineId === null && <p className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#f7f3ee] px-3 py-2 text-[12px] leading-5 text-[#a0958a]">这个包还没有故事线，插入位按下去不会有节点落下来。先在左边〔新建故事线〕建一条。</p>}
       <NodeChain currentWork={currentWork} nodes={currentNodes} shadow={liveShadowOf(session.liveLayers, { in: "planNodes", lineId: shownLineId, parentId: focusNode?.id ?? null }, nodeNameOf)} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
+      </div>
       </div></>}</div>
       {/* ~~这台侧边栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-10 作者整块裁掉
@@ -2566,7 +2596,10 @@ function MaterialCard({
 
 function WorldWorkbench() {
   const session = useSession();
-  /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。只订阅这一位（`usePanesSwapped`）。 */
+  /**
+   * 换没换位置（`paneSwap.ts`）：总览那一行换过时是网格——清单留在最左边，协作栏在中间，设定卡 / 资料那一块在右边；单编参考资料那一行
+   * 本来就是「清单｜单编｜协作栏」三个兄弟，同创作页用 `order` 换（`centerStyle`）。只订阅这一位（`usePanesSwapped`）。
+   */
   const panesSwapped = usePanesSwapped();
   const centerStyle = centerPaneStyle(panesSwapped);
   /** 主体在中间（没换位置）时被挤得太窄就糊上、点不动，拉回来恢复；只盖一层，不卸（`centerSqueeze.ts`）。 */
@@ -2776,7 +2809,8 @@ function WorldWorkbench() {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden">
+    // 换过位置时这一行是网格（`swapRowStyle`）：清单｜协作栏｜设定卡 / 资料那一块，见 `paneSwap.ts`。
+    <div style={swapRowStyle(panesSwapped)} className="flex min-h-0 flex-1 overflow-hidden">
       {/*
         底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面。这一页整栏一起滚：底边多留底栏那么高
         （`--collab-dock-space`），最后一张卡、最后一个输入框能滚到底栏上方。
@@ -2793,7 +2827,8 @@ function WorldWorkbench() {
         key="list-scroll"
         ref={worldListScroll}
         data-testid="world-list-scroll"
-        style={centerStyle}
+        // 换过位置时这一层（和下面那个网格）是 `contents`：清单、设定卡直接排进那一行的网格，各自滚。
+        style={swapThroughStyle(panesSwapped)}
         {...squeezeProps(centerGuard.squeezed)}
         className={`flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee] ${SQUEEZE_CLASS}`}
       >
@@ -2801,7 +2836,7 @@ function WorldWorkbench() {
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。
             设定/资料 切换后来（2026-09-07）也从左列顶上搬去了顶栏，这里剩下的
             〔概念 / 关系 / 此刻〕是设定卡自己的三格，留在原地。 */}
-        <div className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0">{listAside}<section data-world-main="" className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div>
+        <div style={swapThroughStyle(panesSwapped)} className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped, { width: 340, scroll: "cell" })}>{listAside}</div><div data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })}><section data-world-main="" className="bg-[#fffdf9] px-12 pt-9 pb-[calc(2.25rem+var(--collab-dock-space,0px))]"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉

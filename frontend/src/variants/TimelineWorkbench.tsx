@@ -14,8 +14,10 @@ import {
 import { timeSubtreeIds } from "../model";
 import { ghostsAfter, liveShadowOf } from "../liveShadow";
 import { LiveFields, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
+import { swapCellStyle, swapThroughStyle } from "./paneSwap";
 import { Caret, Glyph, Kicker, Tag, TinyButton } from "../ui";
 
 type Filter = "all" | "nodes" | "snapshots" | "unused";
@@ -982,6 +984,8 @@ function TimelineDetail({
 
 export function TimelineSurface() {
   const session = useSession();
+  /** 协作栏和主体换没换位置（`paneSwap.ts`）：换了清单留在最左边，详情去右边那一格。只订阅这一位。 */
+  const panesSwapped = usePanesSwapped();
   const currentWork = session.planWork;
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const selected = session.timeNodeId
@@ -1019,23 +1023,30 @@ export function TimelineSurface() {
     // detail carries wrapping prose. Letting the list take the slack stretched
     // every row across the window, so the pair is centred at a readable width
     // with the slack outside it.
-    <div className="min-h-0 flex-1 overflow-hidden bg-[#efeae4]">
-      <div className="mx-auto grid h-full max-w-[980px] grid-cols-[320px_minmax(0,1fr)] border-x border-[#e2d9cf]">
-        <TimelineList
-          currentWork={currentWork}
-          collapsed={collapsed}
-          onToggle={toggle}
-          onReveal={reveal}
-        />
-        {selected ? (
-          <TimelineDetail currentWork={currentWork} node={selected} />
-        ) : (
-          <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">
-            <p className="text-[13px] leading-5 text-[#a0958a]">
-              选一个时间点或文件夹，这里显示它的内容与此刻发生的事。
-            </p>
-          </section>
-        )}
+    //
+    // 协作栏和主体换过位置时（`paneSwap.ts`），外面这两层是 `contents`：清单留在最左边（320 宽），详情是右边那一格，协作栏夹在
+    // 中间；居中那一手（`mx-auto max-w-[980px]`）不在了——两边是协作栏和窗口边，没有可以让的空白。
+    <div style={swapThroughStyle(panesSwapped)} className="min-h-0 flex-1 overflow-hidden bg-[#efeae4]">
+      <div style={swapThroughStyle(panesSwapped)} className="mx-auto grid h-full max-w-[980px] grid-cols-[320px_minmax(0,1fr)] border-x border-[#e2d9cf]">
+        <div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped, { width: 320 })}>
+          <TimelineList
+            currentWork={currentWork}
+            collapsed={collapsed}
+            onToggle={toggle}
+            onReveal={reveal}
+          />
+        </div>
+        <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
+          {selected ? (
+            <TimelineDetail currentWork={currentWork} node={selected} />
+          ) : (
+            <section className="min-h-0 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">
+              <p className="text-[13px] leading-5 text-[#a0958a]">
+                选一个时间点或文件夹，这里显示它的内容与此刻发生的事。
+              </p>
+            </section>
+          )}
+        </div>
       </div>
     </div>
   );

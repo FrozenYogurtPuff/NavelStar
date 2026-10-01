@@ -72,10 +72,14 @@ export function ResizeHandle({
   const apply = (next: number) => {
     const held = getAppearance();
     if (side === "left") {
-      setAppearance({ leftWidth: fitWidths(next, held.rightWidth, window.innerWidth).left });
-    } else {
-      setAppearance({ rightWidth: fitWidths(held.leftWidth, next, window.innerWidth).right });
+      setAppearance({
+        leftWidth: fitWidths(next, effectiveRightWidth(held, window.innerWidth), window.innerWidth).left,
+      });
+      return;
     }
+    const right = fitWidths(held.leftWidth, next, window.innerWidth).right;
+    // 换没换各记各的（`appearance.ts` 的 `rightWidthSwapped`）：换过时右边那一格放的是正文 / 计划 / 世界观，拖的是它那一个宽度。
+    setAppearance(held.panesSwapped ? { rightWidthSwapped: right } : { rightWidth: right });
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
@@ -145,8 +149,10 @@ export function ResizeHandle({
  *
  * - **骑在哪条边上**：没换时协作栏在右边，线是它的左边；换了协作栏在中间，线是它的右边。两种都是「右边那一格的左边」——拖它改的
  *   照旧是 `rightWidth`，往右拖照旧是变窄，符号不用翻。
- * - **换完线还在原处**：右边那一格换前换后都是 `rightWidth` 宽，所以这条线在屏幕上一个像素都不挪（这一层从协作栏的左边骑到右边，
- *   正好是同一处）。鼠标还指着、按钮还在，再点一下就换回来；键盘点的焦点也还在按钮上（同一个节点，没卸）。
+ * - **换完线会挪**：换没换右边那一格各记一个宽度（`appearance.ts` 的 `rightWidthSwapped`，换过去默认窗口一半），所以一换，这条线
+ *   就跳到新的位置。~~换完线还在原处~~（第一版两边共用 `rightWidth` 时是这样）。按钮跟着线走：鼠标还没动时它照旧亮着，鼠标一动
+ *   离开了线就藏，指到新位置上再出、再点换回来（作者：「交换后移动到同样的边界线上点击交换按钮还能交换回去」）。键盘点的焦点一直在
+ *   按钮上（同一个节点，没卸），再按一次就换回来。
  * - **按钮什么时候看得见**：指到线上（含按钮自己），或者键盘焦点落到线上 / 按钮上。**鼠标点出来的焦点不算**：按住线拖完、点完交换，
  *   焦点还留在线上或按钮上，算的话按钮会一直挂在那里，直到点别处。看不见时连指针也不吃（`pointer-events: none`）：一颗透明的按钮
  *   照样挡点击，会把正文那一列滚动条中间那一截挡成点不着。**一直在 DOM 里**（同底栏那颗「收起协作栏」的道理）：Tab、Shift+Tab

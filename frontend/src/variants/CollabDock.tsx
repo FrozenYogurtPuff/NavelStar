@@ -18,7 +18,7 @@ import { effectiveRightWidth, useAppearance, MEASURE_WIDTH } from "../appearance
 import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import { LAYER } from "../layers";
 import { useCenterSqueezed } from "./centerSqueeze";
-import { dockOverRight, PANE_DOCK_SPACE_VAR, PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
+import { collabUnderDock, PANE_DOCK_SPACE_VAR, PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { useSession } from "../session";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
@@ -161,8 +161,8 @@ function restoreScroll(root: HTMLElement, offsets: Map<string, number>) {
 const FAB_MARGIN = 24;
 /**
  * 还没拖过时按钮在哪：主内容区右下角（CONTROL 2026-09-17 原定那一处）。`rightInset` 是主内容区的右边离窗口右边多远：
- * ~~`const SIDEBAR_WIDTH = 316`~~——2026-09-20 起是侧栏宽度（作者拖出来的、按窗口夹过的那个数）；2026-10-01 起底栏挪到右边那一格时
- * （换过位置、或者中间挤小糊上了，`paneSwap.ts` 的 `dockOverRight`）是 0，按钮在窗口右下角。由 `CollabDock` 算好递进来。
+ * ~~`const SIDEBAR_WIDTH = 316`~~——2026-09-20 起是右栏宽度（作者拖出来的、按窗口夹过的那个数）；2026-10-01 起中间那一格挤小糊上、
+ * 底栏挪到右边那一格时是 0，按钮在窗口右下角（`paneSwap.ts`「底下那几样浮层跟着中间那一格走」）。由 `CollabDock` 算好递进来。
  */
 function defaultFab(width: number, height: number, rightInset: number): FabPosition {
   return clampFab(
@@ -182,9 +182,11 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   const viewport = useViewportSize();
   /** 右边那一格此刻画多宽（存下的 `rightWidth` 按这一刻的窗口夹过，`appearance.ts` 的 `effectiveRightWidth`）。 */
   const rightWidth = effectiveRightWidth(appearance, viewport.width);
-  const centerSqueezed = useCenterSqueezed();
-  /** 底栏、收起后那颗摆到右边那一格去没有（换过位置，或者中间那一格挤小糊上了）。 */
-  const overRight = dockOverRight(appearance.panesSwapped, centerSqueezed);
+  /**
+   * 底栏、收起后那颗跟着中间那一格；中间那一格挤小糊上了才挪到右边那一格（`paneSwap.ts`「底下那几样浮层跟着中间那一格走」）。
+   * 换没换位置不影响摆法：中间那一格不管是那一页的主体还是协作栏，都在左栏右沿和右边那一格之间。
+   */
+  const overRight = useCenterSqueezed();
   const [paneHost] = useState(() => {
     const host = document.createElement("div");
     // 和 `CollabPane` 最外一层同一套：侧栏里那个空位置是 flex 列，协作格要占满它。
@@ -253,6 +255,29 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
   }, [shown, collapsed]);
 
   /*
+    换过位置时中间那一格（协作栏）的左边在哪。创作页是章树右沿（= `leftWidth`），故事计划 / 世界观页是那一页自己那条左栏的右沿
+    （故事线 272、时间轴清单 320、世界观清单 340……，换过时左栏留在最左边，`paneSwap.ts`），各页不一样，所以量：量的是协作格那个常驻
+    节点（`paneHost`），它在哪一页的侧栏里就是哪一页的协作栏。量不出来（jsdom、还没排版）是 `null`，底栏退回 `leftWidth`。
+    只量左边：右边是右栏宽（`rightWidth`，跟着拖线同一帧变），不等量。
+  */
+  const [middleLeft, setMiddleLeft] = useState<number | null>(null);
+  useLayoutEffect(() => {
+    if (!appearance.panesSwapped) {
+      setMiddleLeft(null);
+      return;
+    }
+    const measure = () => {
+      const box = paneHost.getBoundingClientRect();
+      setMiddleLeft(box.width > 0 ? Math.round(box.left) : null);
+    };
+    measure();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(measure);
+    observer.observe(paneHost);
+    return () => observer.disconnect();
+  }, [appearance.panesSwapped, appearance.leftWidth, paneHost, session.surface, session.planPane, session.worldPane, viewport.width]);
+
+  /*
     换页重读一遍清单（见文件头「搬节点的两个代价」第二条）。认的是**上一次见到的那一页**，不是「第一次跑不算」：
     StrictMode 下挂载时 effect 跑两遍，拿「第一次」判会在开页那一刻白记一笔。
   */
@@ -279,8 +304,8 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
             "--collab-dock-space": `${space}px`,
             // 协作栏和中间那一块换了位置时，右边那一格多宽（`paneSwap.ts`「右边那一格的宽度走 CSS 变量」）。
             [PANE_RIGHT_WIDTH_VAR]: `${rightWidth}px`,
-            // 底栏挪到协作栏底下时（没换位置、中间挤小了）协作栏那一整块垫这么高的底边；别的时候协作栏不在底栏底下，0。
-            [PANE_DOCK_SPACE_VAR]: `${overRight && !appearance.panesSwapped ? space : 0}px`,
+            // 底栏压在协作栏上时（换过且中间没糊、或者没换但中间糊了，`collabUnderDock`）协作栏两个滚动区垫这么高的底边；别的时候 0。
+            [PANE_DOCK_SPACE_VAR]: `${collabUnderDock(appearance.panesSwapped, overRight) ? space : 0}px`,
           } as CSSProperties
         }
       >
@@ -298,14 +323,14 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
             这里的后果是作者一拖侧栏，底栏那个输入框就和正文错开（这一处是 CONTROL
             2026-09-20 点名要守住的）。现在两边都从 `appearance.ts` 读同一份。
 
-            协作栏和中间那一块换了位置（`paneSwap.ts`，CONTROL 2026-10-01 定：底栏跟着正文那一列走）：正文那一列在最右边、
-            `rightWidth` 宽，底栏就铺在那一格底下。没换、但中间那一格挤小糊上了（作者把侧栏拖到很宽）：铺到右边那一格（协作栏）
-            底下——留在中间是一条糊着的窄缝，输入框窄到打不了字。
+            2026-10-01：跟着中间那一格（`paneSwap.ts`「底下那几样浮层跟着中间那一格走」）。换过位置时中间是协作栏，底栏就在对话
+            底下；~~换过以后跟着正文那一列去右边~~（第一版，CONTROL 返修撤了：对话在中间、输入框在右下角一条窄栏里）。中间那一格
+            挤小糊上了（作者把右栏拖到很宽）：铺到右边那一格底下——留在中间是一条糊着的窄缝，输入框窄到打不了字。
           */
           style={
             overRight
               ? { right: 0, width: rightWidth }
-              : { left: appearance.leftWidth, right: rightWidth }
+              : { left: middleLeft ?? appearance.leftWidth, right: rightWidth }
           }
           className={`pointer-events-none absolute bottom-0 ${LAYER.dock}`}
         >

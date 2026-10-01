@@ -335,8 +335,8 @@ export function CollabPane({
             liveTop.current = event.currentTarget.scrollTop;
           }}
           /*
-            底边 `pb-4` 之外再垫 `--collab-pane-dock-space`：没换位置、中间那一格挤小糊上时，底栏挪到协作栏这一格底下
-            （`variants/paneSwap.ts` 的 `dockOverRight`），最后一张卡要能滚到输入框上方；平时那个数是 0。同各页滚动区垫
+            底边 `pb-4` 之外再垫 `--collab-pane-dock-space`：底栏压在协作栏上时（换过位置、协作栏在中间；或者没换但中间挤小糊上、
+            底栏挪到协作栏底下，`variants/paneSwap.ts` 的 `collabUnderDock`），最后一张卡要能滚到输入框上方；平时那个数是 0。同各页滚动区垫
             `--collab-dock-space` 的写法。
           */
           className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1rem+var(--collab-pane-dock-space,0px))]"

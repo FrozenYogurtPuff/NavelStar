@@ -6,7 +6,9 @@ import {
   FONT_SIZES,
   LEFT_RANGE,
   MEASURE_WIDTH,
+  MIN_VISIBLE_CENTER_WIDTH,
   RIGHT_RANGE,
+  defaultSwappedRightWidth,
   effectiveRightWidth,
   fitWidths,
   getAppearance,
@@ -344,6 +346,28 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
     expect(calls).toEqual([]);
   });
 
+  it("换过位置时右边那一格另记一个宽度：默认窗口一半（至少 520），拖了存下、刷新还在，和没换时那一个互不相干", () => {
+    expect(getAppearance().rightWidthSwapped).toBeNull();
+    expect(defaultSwappedRightWidth(1440)).toBe(720);
+    expect(defaultSwappedRightWidth(900)).toBe(MIN_VISIBLE_CENTER_WIDTH);
+    const look = { leftWidth: 232, rightWidth: 300, panesSwapped: true, rightWidthSwapped: null };
+    expect(effectiveRightWidth(look, 1440)).toBe(720);
+    expect(effectiveRightWidth({ ...look, panesSwapped: false }, 1440)).toBe(300);
+    // 换过时那一个也照样按窗口夹：上限 70%。
+    expect(effectiveRightWidth({ ...look, rightWidthSwapped: 5000 }, 1440)).toBe(1008);
+
+    setAppearance({ rightWidthSwapped: 777 });
+    expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string).rightWidthSwapped).toBe(777);
+    reloadAppearanceStore();
+    expect(getAppearance().rightWidthSwapped).toBe(777);
+    expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth);
+    for (const bad of ["wide", 0, -5]) {
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidthSwapped: bad }));
+      reloadAppearanceStore();
+      expect(getAppearance().rightWidthSwapped).toBe(bad === "wide" ? null : RIGHT_RANGE.min);
+    }
+  });
+
   it("右栏宽度读回来只夹下限：上限跟着窗口走，读的时候不知道窗口多宽", () => {
     window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 1800 }));
     expect(getAppearance().rightWidth).toBe(1800);
@@ -432,7 +456,7 @@ describe("两栏宽度 · 上下限", () => {
   });
 
   it("窗口变窄：存下的数不改，画的时候按这一刻的窗口夹回去；窗口拉回来，作者拖的那个宽度还在", () => {
-    const stored = { leftWidth: 232, rightWidth: 1008 };
+    const stored = { leftWidth: 232, rightWidth: 1008, panesSwapped: false, rightWidthSwapped: null };
     expect(effectiveRightWidth(stored, 1440)).toBe(1008);
     expect(effectiveRightWidth(stored, 1000)).toBe(700);
     expect(effectiveRightWidth(stored, 1440)).toBe(1008);

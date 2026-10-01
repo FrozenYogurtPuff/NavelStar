@@ -163,6 +163,13 @@ export type Appearance = {
    * 摆法见 `paneSwap.ts`。三页共用这一份，和栏宽一样跟着人走。
    */
   panesSwapped: boolean;
+  /**
+   * **换过位置时**右边那一格多宽（px）；`null` = 还没拖过，按窗口宽的 `SWAPPED_RIGHT_SHARE`（`defaultSwappedRightWidth`）。
+   *
+   * 和 `rightWidth` 分开记（CONTROL 2026-10-01 返修）：没换时右边那一格放的是协作栏，316 合适；换过去放的是正文 / 计划 / 世界观的主体，
+   * 沿用 316 就挤坏了。拖线时换没换各改各的那一个，换回来没换时的宽度原样。
+   */
+  rightWidthSwapped: number | null;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -176,6 +183,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   paragraphSpacing: "wide",
   collabSplit: null,
   panesSwapped: false,
+  rightWidthSwapped: null,
 };
 
 /*
@@ -290,6 +298,11 @@ function sanitize(raw: unknown): Appearance {
         : DEFAULT_APPEARANCE.collabSplit,
     // 只认 `true`：一个写坏了的值（字符串 "true"、数字）当没换——换错了比没换难找出路。
     panesSwapped: value.panesSwapped === true,
+    // 同 `rightWidth`：只夹下限，上限跟着窗口走。
+    rightWidthSwapped:
+      typeof value.rightWidthSwapped === "number" && Number.isFinite(value.rightWidthSwapped)
+        ? Math.max(RIGHT_RANGE.min, Math.round(value.rightWidthSwapped))
+        : DEFAULT_APPEARANCE.rightWidthSwapped,
   };
 }
 
@@ -333,7 +346,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.indent === current.indent &&
     next.paragraphSpacing === current.paragraphSpacing &&
     next.collabSplit === current.collabSplit &&
-    next.panesSwapped === current.panesSwapped
+    next.panesSwapped === current.panesSwapped &&
+    next.rightWidthSwapped === current.rightWidthSwapped
   ) {
     return;
   }
@@ -418,10 +432,33 @@ export function fitWidths(
   return { left: fitLeft, right: fitRight };
 }
 
-/** 右边那一格此刻画多宽：存下的 `rightWidth` 按这一刻的窗口夹（`fitWidths`）。所有按右栏宽度摆位置的地方都读它，不读存下的数。 */
-export function effectiveRightWidth(
-  appearance: Pick<Appearance, "leftWidth" | "rightWidth">,
+/**
+ * 换过位置、还没拖过时，右边那一格占窗口宽的多少。放的是正文 / 计划 / 世界观的主体：一半上下，正文一行三十来个字（1440 宽时 720，
+ * 减掉 `px-14` 还剩 608）；无论如何不少于 `MIN_VISIBLE_CENTER_WIDTH`——那是正文一行二十个字的宽度，再窄中间就该糊上了。
+ */
+export const SWAPPED_RIGHT_SHARE = 0.5;
+
+/** 换过位置、还没拖过时右边那一格多宽（按这一刻的窗口算，不存）。 */
+export function defaultSwappedRightWidth(windowWidth: number): number {
+  return Math.max(MIN_VISIBLE_CENTER_WIDTH, Math.round(windowWidth * SWAPPED_RIGHT_SHARE));
+}
+
+/** 存下的那个右栏宽：换过位置读 `rightWidthSwapped`（没拖过就是默认那一半），没换读 `rightWidth`。拖线改的也是这一个。 */
+export function storedRightWidth(
+  appearance: Pick<Appearance, "panesSwapped" | "rightWidth" | "rightWidthSwapped">,
   windowWidth: number,
 ): number {
-  return fitWidths(appearance.leftWidth, appearance.rightWidth, windowWidth).right;
+  if (!appearance.panesSwapped) return appearance.rightWidth;
+  return appearance.rightWidthSwapped ?? defaultSwappedRightWidth(windowWidth);
+}
+
+/**
+ * 右边那一格此刻画多宽：存下的那个（`storedRightWidth`，换没换各一个）按这一刻的窗口夹（`fitWidths`）。所有按右栏宽度摆位置的地方
+ * 都读它，不读存下的数。
+ */
+export function effectiveRightWidth(
+  appearance: Pick<Appearance, "leftWidth" | "rightWidth" | "panesSwapped" | "rightWidthSwapped">,
+  windowWidth: number,
+): number {
+  return fitWidths(appearance.leftWidth, storedRightWidth(appearance, windowWidth), windowWidth).right;
 }

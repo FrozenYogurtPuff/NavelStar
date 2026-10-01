@@ -14,7 +14,10 @@ import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
  * 设置记没记；这里量的是**屏幕上真的落在哪**：协作栏那一块的左右两边落在中间、比正文那一块宽，正文那一块正好 `rightWidth` 宽；
  * 换过去之后正文照常打字、打的字落到磁盘上；拖线改的是右边那一格；刷新还是换过去的样子；同一颗按钮换回来；键盘回车也能换。
  *
- * 截图 `.tmp/swap-panes/`：指到分界线时的按钮、交换后的创作页、交换后的故事计划页。
+ * 三页都换（CONTROL 2026-10-01 第二次返修）：换过去右边那一格是另一个宽度（`rightWidthSwapped`，默认窗口一半，1440 宽时 720），
+ * 故事计划页、世界观页自己的左栏留在最左边；底部协作栏跟着中间那一格（换过时在协作栏底下）。
+ *
+ * 截图 `.tmp/swap-panes/`：指到分界线时的按钮、三页换过去的样子（默认宽度）、中间挤小糊上的样子。
  */
 const test = base.extend<{ world: World }>({
   world: async ({}, use) => {
@@ -34,6 +37,8 @@ test.use({ viewport: { width: 1440, height: 900 } });
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SHOTS = resolve(HERE, "../../.tmp/swap-panes");
 const WIDTH = 1440;
+/** 换过去、还没拖过时右边那一格多宽：窗口一半（`appearance.ts` 的 `defaultSwappedRightWidth`）。 */
+const SWAPPED = 720;
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -63,7 +68,7 @@ async function box(locator: Locator): Promise<Box> {
 const right = (b: Box) => b.x + b.width;
 
 /** 程序设置那一份（localStorage）。 */
-async function stored(page: Page): Promise<{ panesSwapped?: boolean; rightWidth?: number }> {
+async function stored(page: Page): Promise<{ panesSwapped?: boolean; rightWidth?: number; rightWidthSwapped?: number | null }> {
   return page.evaluate(() => JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") ?? "{}"));
 }
 
@@ -91,6 +96,20 @@ async function dragLine(page: Page, dx: number) {
 /** 截图之前把会动的停住：过渡冻结由 `animations: "disabled"` 管。 */
 async function shoot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
+}
+
+/**
+ * 底部协作栏（输入框那一条）的左右边，和它里面那两个下拉（模型、思维强度，都是 `<select>`）在不在同一行——换过以后输入框在协作栏
+ * 底下，宽度要够两个下拉不折行。
+ */
+async function composerBar(page: Page): Promise<{ box: Box; oneLine: boolean }> {
+  const selects = page.locator('[data-collab-slot="composer"] select');
+  await expect(selects).toHaveCount(2);
+  await expect(selects.first()).toBeVisible();
+  const bar = await box(page.locator("[data-collab-dock]"));
+  const model = await box(selects.nth(0));
+  const effort = await box(selects.nth(1));
+  return { box: bar, oneLine: Math.abs(model.y + model.height / 2 - (effort.y + effort.height / 2)) <= 2 };
 }
 
 function saveStatus(page: Page) {
@@ -138,23 +157,21 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
   // 协作栏那一块：左边贴着章树，右边贴着正文那一块——落在中间。
   expect(Math.round(swapped.side.x)).toBe(Math.round(right(tree)));
   expect(Math.round(right(swapped.side))).toBe(Math.round(swapped.column.x));
-  // 正文那一块在最右边，正好是 rightWidth 宽；协作栏比它宽（占的是剩下那一大块）。
+  // 正文那一块在最右边，是换过时那一个宽（还没拖过：窗口一半，720），不是没换时的 316；协作栏占剩下那一大块。
   expect(Math.round(right(swapped.column))).toBe(WIDTH);
-  expect(Math.round(swapped.column.width)).toBe(316);
-  expect(swapped.side.width).toBeGreaterThan(swapped.column.width);
-  expect(Math.round(swapped.side.width)).toBe(WIDTH - Math.round(tree.width) - 316);
-  // 线在屏幕上还在原处（右边那一格宽度没变；热区从协作栏左边骑到右边，差的是那 1px 边线在哪一侧），指针还落在线上，
-  // 按钮还在、说的是「换回去」。
-  const lineAfter = await box(line(page));
-  const pointerX = lineBox.x + lineBox.width / 2;
-  expect(pointerX).toBeGreaterThanOrEqual(lineAfter.x);
-  expect(pointerX).toBeLessThanOrEqual(right(lineAfter));
-  await expect(swapButton(page)).toHaveCSS("opacity", "1");
+  expect(Math.round(swapped.column.width)).toBe(SWAPPED);
+  expect((await stored(page)).rightWidthSwapped ?? null).toBeNull();
+  expect(Math.round(swapped.side.width)).toBe(WIDTH - Math.round(tree.width) - SWAPPED);
+  // 线跟着右边那一格挪到了新位置；按钮说的是「换回去」。
+  // （热区 9px 骑在协作栏右边线上，中心和右边那一格的左边差那 1px 边线。）
+  const lineNow = await box(line(page));
+  expect(Math.abs(lineNow.x + lineNow.width / 2 - swapped.column.x)).toBeLessThanOrEqual(2);
   await expect(swapButton(page)).toHaveAccessibleName("把协作栏换回右边");
-  // 底部协作栏跟着正文那一列走：铺在右边那一格底下。
-  const dock = await box(page.locator("[data-collab-dock]"));
-  expect(Math.round(dock.x)).toBe(Math.round(swapped.column.x));
-  expect(Math.round(right(dock))).toBe(WIDTH);
+  // 底部协作栏跟着中间那一格：铺在协作栏底下（左右边都在协作栏那一块里），两个下拉一行放得下。
+  const dock = await composerBar(page);
+  expect(Math.round(dock.box.x)).toBeGreaterThanOrEqual(Math.round(swapped.side.x));
+  expect(Math.round(right(dock.box))).toBeLessThanOrEqual(Math.round(right(swapped.side)));
+  expect(dock.oneLine).toBe(true);
   await page.mouse.move(700, 450);
   await expect(swapButton(page)).toHaveCSS("opacity", "0");
   await shoot(page, "2-write-swapped.png");
@@ -182,10 +199,11 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
   expect((await box(find)).x).toBeGreaterThanOrEqual(swapped.column.x);
   await find.getByRole("button", { name: "关闭章内查找" }).click();
 
-  // 拖线：改的是右边那一格（正文那一块）。往左拖 60，它宽 60。
+  // 拖线：改的是右边那一格（正文那一块）换过时那一个宽度。往左拖 60，它宽 60；没换时那一个（316）不动。
   await dragLine(page, -60);
-  await expect.poll(async () => (await stored(page)).rightWidth).toBe(376);
-  expect(Math.round((await box(writeColumn(page))).width)).toBe(376);
+  await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(SWAPPED + 60);
+  expect((await stored(page)).rightWidth ?? 316).toBe(316);
+  expect(Math.round((await box(writeColumn(page))).width)).toBe(SWAPPED + 60);
   expect(Math.round(right(await box(writeColumn(page))))).toBe(WIDTH);
 
   // 刷新：还是换过去的样子，宽度也还是拖过的。
@@ -193,13 +211,13 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
   await expect(manuscript).toBeVisible();
   const reloaded = { side: await box(collab(page)), column: await box(writeColumn(page)) };
   expect(Math.round(right(reloaded.column))).toBe(WIDTH);
-  expect(Math.round(reloaded.column.width)).toBe(376);
+  expect(Math.round(reloaded.column.width)).toBe(SWAPPED + 60);
   expect(Math.round(right(reloaded.side))).toBe(Math.round(reloaded.column.x));
   // 刷新后开在第一章；回到青绫纸，打的那几个字在。
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
   await expect(manuscript).toContainText("灯下无人");
 
-  // 同一条线上同一颗按钮，点了换回来：协作栏回到右边、还是 376 宽，正文那一列回到中间。
+  // 同一条线上同一颗按钮，点了换回来：协作栏回到右边、是没换时那一个宽（316，一个像素没动过），正文那一列回到中间。
   await hoverLineMiddle(page);
   await expect(swapButton(page)).toHaveAccessibleName("把协作栏换回右边");
   await expect(swapButton(page)).toHaveCSS("opacity", "1");
@@ -207,7 +225,7 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
   await expect.poll(async () => (await stored(page)).panesSwapped).toBe(false);
   const back = { side: await box(collab(page)), column: await box(writeColumn(page)) };
   expect(Math.round(right(back.side))).toBe(WIDTH);
-  expect(Math.round(back.side.width)).toBe(376);
+  expect(Math.round(back.side.width)).toBe(316);
   expect(Math.round(back.column.x)).toBe(Math.round(right(tree)));
   expect(Math.round(right(back.column))).toBe(Math.round(back.side.x));
 
@@ -226,33 +244,95 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
   expect(Math.round(right(await box(collab(page))))).toBe(WIDTH);
 });
 
-test("故事计划页：换一次，协作栏占中间那一大块，这一页的主体在右边、rightWidth 宽", async ({ page }) => {
+test("故事计划页：换过去，各视图自己的左栏留在最左边，协作栏在中间，主体在右边、是换过时那一个宽；故事线那一格横向滚得到", async ({ page }) => {
   await mkdir(SHOTS, { recursive: true });
   await page.goto("/");
   await page.getByRole("button", { name: "故事计划", exact: true }).click();
-  await expect(page.getByRole("complementary", { name: "故事线" })).toBeVisible();
-  const row = collab(page).locator("xpath=..");
-  const body = row.locator(":scope > :not(aside)").first();
-
-  const before = { side: await box(collab(page)), body: await box(body) };
-  expect(Math.round(before.body.x)).toBe(0);
-  expect(Math.round(right(before.side))).toBe(WIDTH);
+  const lines = page.getByRole("complementary", { name: "故事线" });
+  await expect(lines).toBeVisible();
 
   await hoverLineMiddle(page);
   await expect(swapButton(page)).toHaveCSS("opacity", "1");
   await swapButton(page).click();
   await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
 
-  const after = { side: await box(collab(page)), body: await box(body) };
-  expect(Math.round(after.side.x)).toBe(0);
-  expect(Math.round(right(after.side))).toBe(Math.round(after.body.x));
-  expect(Math.round(right(after.body))).toBe(WIDTH);
-  expect(Math.round(after.body.width)).toBe(316);
-  expect(after.side.width).toBeGreaterThan(after.body.width);
-  // 故事线那一栏跟着主体到了右边那一格里。
-  expect((await box(page.getByRole("complementary", { name: "故事线" }))).x).toBeGreaterThanOrEqual(after.body.x - 0.5);
+  // 故事线：那条左栏 272 宽贴着窗口左边，协作栏从它右沿铺到右边那一格，右边那一格 720 宽贴着窗口右边。
+  const rail = await box(lines);
+  const side = await box(collab(page));
+  const center = page.locator('[data-swap-cell="center"]');
+  const body = await box(center);
+  expect(Math.round(rail.x)).toBe(0);
+  expect(Math.round(rail.width)).toBe(272);
+  expect(Math.round(side.x)).toBe(Math.round(right(rail)));
+  expect(Math.round(right(side))).toBe(Math.round(body.x));
+  expect(Math.round(right(body))).toBe(WIDTH);
+  expect(Math.round(body.width)).toBe(SWAPPED);
+  // 底栏在协作栏底下。
+  const dock = await composerBar(page);
+  expect(Math.round(dock.box.x)).toBe(Math.round(side.x));
+  expect(Math.round(right(dock.box))).toBe(Math.round(right(side)));
+  // 主列（最少 420）+ 详情（348）比 720 宽：右边那一格横向滚，滚到底详情整张露出来；左栏照常点得动（点「主线」那颗过滤）。
+  const [scrollWidth, clientWidth] = await center.evaluate((el) => [el.scrollWidth, el.clientWidth]);
+  expect(scrollWidth).toBeGreaterThan(clientWidth);
+  await center.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  const details = await box(page.getByText("节点详情"));
+  expect(right(details)).toBeLessThanOrEqual(WIDTH);
+  await lines.getByRole("button", { name: "主线", exact: true }).click();
+  await expect(lines.getByRole("button", { name: "主线", exact: true })).toHaveAttribute("aria-pressed", "true");
+  await center.evaluate((el) => {
+    el.scrollLeft = 0;
+  });
   await page.mouse.move(700, 450);
   await shoot(page, "3-plan-swapped.png");
+
+  // 另三个视图：大纲、时间轴的左栏贴着左边；时序图没有左栏，协作栏从窗口左边起。右边那一格都是 720。
+  for (const [pane, railName] of [["大纲", "卷与章"], ["时间轴", null], ["时序图", null]] as const) {
+    await page.getByRole("button", { name: pane, exact: true }).click();
+    const cell = await box(page.locator('[data-swap-cell="center"], [data-testid="volumes-list-scroll"]').first());
+    expect(Math.round(right(cell)), pane).toBe(WIDTH);
+    const sideNow = await box(collab(page));
+    expect(Math.round(right(sideNow)), pane).toBe(WIDTH - SWAPPED);
+    if (railName !== null) expect(Math.round((await box(page.getByRole("complementary", { name: railName }))).x), pane).toBe(0);
+    if (pane === "时间轴") expect(Math.round((await box(page.getByRole("textbox", { name: "筛选时间点" }))).x), pane).toBeLessThan(sideNow.x);
+    if (pane === "时序图") expect(Math.round(sideNow.x), pane).toBe(0);
+    await page.mouse.move(700, 450);
+    await shoot(page, `3-plan-swapped-${pane}.png`);
+  }
+});
+
+test("世界观页：换过去，清单留在最左边，协作栏在中间，设定卡在右边看得见、点得到", async ({ page }) => {
+  await mkdir(SHOTS, { recursive: true });
+  await page.goto("/");
+  await page.getByRole("button", { name: "世界观", exact: true }).click();
+  const card = page.locator("[data-world-main]");
+  await expect(card).toBeVisible();
+
+  await hoverLineMiddle(page);
+  await swapButton(page).click();
+  await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
+
+  const list = await box(page.locator('[data-swap-cell="rail"]'));
+  const side = await box(collab(page));
+  const body = await box(page.locator('[data-swap-cell="center"]'));
+  expect(Math.round(list.x)).toBe(0);
+  expect(Math.round(list.width)).toBe(340);
+  expect(Math.round(side.x)).toBe(Math.round(right(list)));
+  expect(Math.round(right(side))).toBe(Math.round(body.x));
+  expect(Math.round(right(body))).toBe(WIDTH);
+  expect(Math.round(body.width)).toBe(SWAPPED);
+  // 设定卡看得见：右边那一格正中那一点打到的是设定卡里面的东西。
+  const hit = await page.evaluate(
+    ({ x, y }) => document.elementFromPoint(x, y)?.closest("[data-world-main]") !== null,
+    { x: body.x + body.width / 2, y: body.y + 300 },
+  );
+  expect(hit).toBe(true);
+  // 清单照常点得动：点另一张设定卡，右边换成它。
+  await page.locator('[data-swap-cell="rail"]').getByText("程录事", { exact: true }).click();
+  await expect(card.getByRole("textbox", { name: "设定标题" })).toHaveValue("程录事");
+  await page.mouse.move(700, 450);
+  await shoot(page, "7-world-swapped.png");
 });
 
 test("协作栏换到中间照常用：进一段对话、展开提议卡、滚动、在底栏输入框里打字", async ({ page, world }) => {
@@ -296,17 +376,22 @@ test("协作栏换到中间照常用：进一段对话、展开提议卡、滚�
     el.scrollTop = 0;
   });
   const paneBox = await box(pane);
-  await page.mouse.move(paneBox.x + paneBox.width / 2, paneBox.y + paneBox.height / 2);
+  // 滚轮落在对话那一片的上沿附近：下半截压着底栏（换过以后输入框在协作栏底下），落在输入框上滚的是输入框。
+  await page.mouse.move(paneBox.x + paneBox.width / 2, paneBox.y + 30);
   await page.mouse.wheel(0, 400);
   await expect.poll(() => pane.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
 
-  // 底栏输入框（跟着正文那一列在右边）照常能打字。
+  // 底栏输入框跟着中间那一格，在协作栏底下，照常能打字；协作栏的对话那一片底边垫出底栏那么高，最后一张卡滚得到输入框上方。
   const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
   await composer.click();
   await composer.pressSequentially("这一段雨写得太满了");
   await expect(composer).toHaveValue("这一段雨写得太满了");
   const composerBox = await box(composer);
-  expect(composerBox.x).toBeGreaterThanOrEqual((await box(writeColumn(page))).x);
+  const sideNow = await box(collab(page));
+  expect(composerBox.x).toBeGreaterThanOrEqual(sideNow.x);
+  expect(right(composerBox)).toBeLessThanOrEqual(right(sideNow));
+  const dockHeight = await page.locator("[data-collab-dock]").evaluate((el) => (el as HTMLElement).offsetHeight);
+  expect(await pane.evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom))).toBeGreaterThanOrEqual(dockHeight);
   await page.mouse.move(700, 450);
   await shoot(page, "4-collab-in-the-middle.png");
 });
@@ -397,18 +482,26 @@ test("右栏拖到 70% 停住；中间那一格挤小了糊上、点不动、内
   await swapButton(page).click();
   await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
   const body = collab(page).locator("[data-collab-body]");
+  // 换过去右边那一格是换过时那一个宽（默认 720），拉到 70% 改的也是它；没换时那一个（308）不动。
+  expect(Math.round((await box(column)).width)).toBe(SWAPPED);
   await dragLine(page, -900);
-  await expect.poll(async () => (await stored(page)).rightWidth).toBe(1008);
+  await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(1008);
+  expect((await stored(page)).rightWidth).toBe(308);
   expect(Math.round((await box(column)).width)).toBe(1008);
   expect((await veil(body)).filter).toContain("blur(");
   expect((await veil(body)).inert).toBe(true);
   expect((await veil(column)).inert).toBe(false);
   // 线和交换按钮不在糊上的那一层里：照样拖得回来。
   expect(await line(page).evaluate((el) => el.closest("[inert]") === null)).toBe(true);
+  // 中间那一格（协作栏）糊上了：底栏挪到右边那一格（正文）底下。
+  expect(Math.round((await box(page.locator("[data-collab-dock]"))).x)).toBe(WIDTH - 1008);
   await page.mouse.move(700, 450);
   await shoot(page, "6-swapped-collab-squeezed-blur.png");
   await dragLine(page, 700);
   await expect.poll(async () => (await veil(body)).inert).toBe(false);
   expect((await veil(body)).filter).toBe("none");
+  // 拉回来：底栏回到协作栏底下。
+  const sideBack = await box(collab(page));
+  expect(Math.round((await box(page.locator("[data-collab-dock]"))).x)).toBe(Math.round(sideBack.x));
   await expect(collab(page).getByRole("button", { name: "＋ 新对话" }).first()).toBeVisible();
 });

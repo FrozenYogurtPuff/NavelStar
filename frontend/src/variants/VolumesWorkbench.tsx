@@ -3,7 +3,9 @@ import { diffChars, markClass } from "../diff";
 import { manuscriptCharacterCount } from "../manuscript";
 import { chapterLabel, volumeBuckets } from "../model";
 import type { Chapter, Volume, Work } from "../types";
+import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
+import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
 import { Chevron, Kicker } from "../ui";
 import { ghostsAfter, liveShadowOf } from "../liveShadow";
 import {
@@ -98,6 +100,13 @@ export function VolumesSurface({
   documentMode: DocumentEditorController;
 }) {
   const session = useSession();
+  /**
+   * 协作栏和主体换没换位置（`paneSwap.ts`）：换了「卷与章」那条左栏留在最左边，「大纲 · N 字」那条抬头和下面那一块（总览 / 单编）
+   * 去右边那一格，协作栏夹在中间、从顶到底。只订阅这一位。
+   */
+  const panesSwapped = usePanesSwapped();
+  /** 右边那一块（总览的滚动区、单编那一块）换过时认的那一格。 */
+  const centerPlace = swapPlaceStyle("center", panesSwapped);
   /** 单编模式开着的那一篇；`null` 是总览。 */
   const documentKey = documentMode.documentId;
   const work = session.planWork;
@@ -356,7 +365,7 @@ export function VolumesSurface({
   let documentPane: ReactNode = null;
   if (documentKey !== null && openDocument === undefined) {
     // 共享控制会在这一帧之后安全退出；期间不把别章误画成目标章。
-    documentPane = <div className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
+    documentPane = <div style={centerPlace} className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
   } else if (openDocument?.scope === "chapter") {
     const chapter = openDocument.chapter;
     const chapterNumber =
@@ -368,6 +377,7 @@ export function VolumesSurface({
     );
     documentPane = (
       <DocumentEditorMode
+        style={centerPlace}
         regionLabel={`第${chapterNumber}章章纲文档`}
         eyebrow={`第 ${chapterNumber} 章 · 章纲`}
         title={chapter.title || "未命名章"}
@@ -396,6 +406,7 @@ export function VolumesSurface({
     );
     documentPane = (
       <DocumentEditorMode
+        style={centerPlace}
         regionLabel={`${volume.title}卷纲文档`}
         eyebrow="卷纲"
         title={volume.title || "未命名卷"}
@@ -446,7 +457,7 @@ export function VolumesSurface({
   };
 
   return (
-    <div data-testid="volumes-surface" className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
+    <div data-testid="volumes-surface" style={swapThroughStyle(panesSwapped)} className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
       {/*
         ~~抬头里那一行说明（「卷纲与章纲写在这里。创作页左边那棵树只给第一行的预览，
         改在这一格。」）~~ 2026-09-20 作者让删掉（「删除这个描述」）。
@@ -456,14 +467,17 @@ export function VolumesSurface({
         紧凑标签栏（在真浏览器里量的：小标题 18px + 上下各 12px + 下边框 1px =
         **43px**），不是一块空白；**没有补一句新的说明文字**。
       */}
-      <div className="flex shrink-0 items-center justify-between border-b border-[#e2d9cf] px-6 py-3">
+      <div
+        style={panesSwapped ? { ...swapPlaceStyle("head", true), background: "#f8f5f0" } : undefined}
+        className="flex shrink-0 items-center justify-between border-b border-[#e2d9cf] px-6 py-3"
+      >
         <Kicker className="text-[#a0958a]">大纲</Kicker>
         {manuscriptCount !== null && (
           <div className="text-[13px] text-[#897d72]"><span className="tabular-nums">{manuscriptCount} 字</span></div>
         )}
       </div>
 
-      <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div style={swapThroughStyle(panesSwapped)} className="flex min-h-0 flex-1 overflow-hidden">
       {/*
         左边这条快速道，是作者 2026-09-09 点名要的：「添加左侧栏可以快速切换卷和
         章，左侧栏参考故事线的设计」。骨架就是照抄计划页那条线的侧栏（`VariantA`
@@ -482,6 +496,7 @@ export function VolumesSurface({
         <aside
           aria-label="卷与章"
           data-float-rail=""
+          style={swapPlaceStyle("rail", panesSwapped)}
           className="min-h-0 w-[232px] shrink-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"
         >
           <div className="mb-4 flex flex-wrap items-center gap-2">
@@ -583,6 +598,7 @@ export function VolumesSurface({
       <div
         ref={paneRef}
         data-testid="volumes-list-scroll"
+        style={centerPlace === undefined ? undefined : { ...centerPlace, background: "#f8f5f0" }}
         className="min-h-0 flex-1 overflow-y-auto px-6 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"
       >
         {buckets.length === 0 && (

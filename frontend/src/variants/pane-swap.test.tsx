@@ -1,6 +1,13 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { DEFAULT_APPEARANCE, getAppearance, reloadAppearanceStore, setAppearance } from "../appearance";
+import {
+  DEFAULT_APPEARANCE,
+  defaultSwappedRightWidth,
+  effectiveRightWidth,
+  getAppearance,
+  reloadAppearanceStore,
+  setAppearance,
+} from "../appearance";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
@@ -11,11 +18,15 @@ import { VariantA } from "./VariantA";
  * 点击后侧边协作栏与中心区域交换位置……交换后移动到同样的边界线上点击交换按钮还能交换回去」）。摆法在 `paneSwap.ts`，按钮在
  * `ResizeHandle.tsx` 的 `CollabBoundary`。
  *
- * **jsdom 能问的是结构**：那颗按钮看不看得见（行内 `opacity`）、一行里谁排第几（flex 的 `order`）、谁的宽度从哪来（行内 `width` /
- * `flex`）、设置里记下没有。真的量「协作栏落在中间、比正文那一块宽」只有真浏览器量得出（`e2e/pane-swap.spec.ts`）。
+ * **jsdom 能问的是结构**：那颗按钮看不看得见（行内 `opacity`）、一行里谁排第几（创作页：flex 的 `order`；故事计划 / 世界观总览：网格
+ * 里认哪一格）、谁的宽度从哪来（行内 `width` / `flex` / 那个 CSS 变量）、设置里记下没有。真的量「协作栏落在中间、比右边那一块宽」
+ * 只有真浏览器量得出（`e2e/pane-swap.spec.ts`）。
  *
  * 「排第几」按 `order` 排、`order` 一样按 DOM 先后——就是浏览器摆 flex 子项的规矩。**DOM 次序本身换前换后一个节点都不动**（这一条
  * 也钉住：挪节点会丢正文的光标、选区和每个滚动区的位置，见 `paneSwap.ts`）。
+ *
+ * 换没换右边那一格各记一个宽度（`rightWidth` / `rightWidthSwapped`，CONTROL 2026-10-01 返修）：换过去默认是窗口一半（这里窗口 1600，
+ * 就是 800），拖了记 `rightWidthSwapped`，换回来 `rightWidth` 原样。
  */
 
 function mount(surface: "write" | "plan" | "world") {
@@ -67,15 +78,20 @@ function takesTheRest(node: HTMLElement) {
   expect(node.style.width).toBe("");
 }
 
-/**
- * 这一格是右边那一格：宽度就是 `rightWidth`，不长也不缩。数写在三页外面那一层（`CollabDock` 的根）的 `--pane-right-width` 上，这一格
- * 引用它（`paneSwap.ts`「右边那一格的宽度走 CSS 变量」）——两头都问：引用的是那个变量，那个变量是此刻的 `rightWidth`。
- */
-function isRightWidth(node: HTMLElement) {
-  expect(node.style.width).toBe(`var(${PANE_RIGHT_WIDTH_VAR}, ${DEFAULT_APPEARANCE.rightWidth}px)`);
+/** 三页外面那一层（`CollabDock` 的根）上写着的「右边那一格多宽」。 */
+function rightVar(node: HTMLElement): string {
   const root = node.closest<HTMLElement>("[data-collab-dock-root]");
   expect(root, "这一格不在三页外面那一层里").not.toBeNull();
-  expect(root!.style.getPropertyValue(PANE_RIGHT_WIDTH_VAR)).toBe(`${getAppearance().rightWidth}px`);
+  return root!.style.getPropertyValue(PANE_RIGHT_WIDTH_VAR);
+}
+
+/**
+ * 创作页这一格是右边那一格：不长也不缩，宽度引用那个 CSS 变量（`paneSwap.ts`「右边那一格的宽度走 CSS 变量」），变量是此刻按窗口夹过的
+ * 右栏宽——换过时是 `rightWidthSwapped`（没拖过就是默认那一半）。
+ */
+function isRightWidth(node: HTMLElement, expected = effectiveRightWidth(getAppearance(), 1600)) {
+  expect(node.style.width).toBe(`var(${PANE_RIGHT_WIDTH_VAR}, 50vw)`);
+  expect(rightVar(node)).toBe(`${expected}px`);
   expect(node.style.flexGrow).toBe("0");
   expect(node.style.flexShrink).toBe("0");
 }
@@ -124,7 +140,7 @@ describe("分界线上那颗交换按钮", () => {
     expect(button.style.pointerEvents).toBe("none");
   });
 
-  it("点一下：协作栏排到中间那一格、占剩下那一大块，正文那一列排到右边、是 rightWidth 宽；设置里记下了；再点换回来", () => {
+  it("点一下：协作栏排到中间那一格、占剩下那一大块，正文那一列排到右边、宽度是换过时那一个（默认窗口一半）；设置里记下了；再点换回来、没换时的宽度原样", () => {
     setAppearance({ rightWidth: 360 });
     mount("write");
     const column = writeColumn();
@@ -147,13 +163,15 @@ describe("分界线上那颗交换按钮", () => {
     const order = visualOrder(row);
     expect(order.indexOf(side)).toBe(1);
     expect(order.at(-1)).toBe(column);
-    // 宽度跟着位置走，不跟着内容走：协作栏占剩下那一大块，正文那一列是右边那一格的宽。
+    // 宽度跟着位置走，不跟着内容走：协作栏占剩下那一大块，正文那一列是右边那一格——换过时那一个宽，不是没换时的 360。
     takesTheRest(side);
-    isRightWidth(column);
+    isRightWidth(column, defaultSwappedRightWidth(1600));
+    expect(defaultSwappedRightWidth(1600)).toBe(800);
     expect(getAppearance().rightWidth).toBe(360);
+    expect(getAppearance().rightWidthSwapped).toBeNull();
     // DOM 一个节点都没挪。
     expect([...row.children]).toEqual(domBefore);
-    // 按钮还在原处、还看得见（右边那一格宽度没变，线在屏幕上没挪），说的是这一下会怎样。
+    // 鼠标还没动，按钮还亮着（线跟着右边那一格挪了位置，鼠标一动离开就藏），说的是这一下会怎样。
     expect(swapButton()).toBeVisible();
     expect(swapButton()).toHaveAccessibleName("把协作栏换回右边");
 
@@ -177,7 +195,7 @@ describe("分界线上那颗交换按钮", () => {
     expect(getAppearance().panesSwapped).toBe(true);
     const column = writeColumn();
     expect(visualOrder(column.parentElement!).at(-1)).toBe(column);
-    isRightWidth(column);
+    isRightWidth(column, 800);
     expect(swapButton()).toHaveAccessibleName("把协作栏换回右边");
   });
 
@@ -215,7 +233,7 @@ describe("分界线上那颗交换按钮", () => {
     undo();
   });
 
-  it("按在按钮上不起拖；按在线上其它地方照旧拖（换没换都是往右拖变窄）", () => {
+  it("按在按钮上不起拖；按在线上其它地方照旧拖（换没换都是往右拖变窄）；换过时拖的是换过时那一个宽度，刷新还在，换回来没换时的原样", () => {
     const undo = stubPointerCapture();
     mount("write");
     fireEvent.pointerEnter(boundary());
@@ -235,73 +253,181 @@ describe("分界线上那颗交换按钮", () => {
 
     fireEvent.click(swapButton(), { detail: 1 });
     expect(getAppearance().panesSwapped).toBe(true);
-    // 换过去之后线是「右边那一格（正文那一列）」的左边：往左拖照旧是它变宽。
+    // 换过去之后线是「右边那一格（正文那一列）」的左边：往左拖照旧是它变宽。从换过时那一个宽（默认 800）起拖，改的也是它。
     fireEvent.pointerDown(separator(), { button: 0, clientX: 500, pointerId: 3 });
     fireEvent.pointerMove(separator(), { clientX: 470, pointerId: 3 });
-    expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth - 40 + 30);
-    isRightWidth(writeColumn());
     fireEvent.pointerUp(separator(), { pointerId: 3 });
+    expect(getAppearance().rightWidthSwapped).toBe(800 + 30);
+    expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth - 40);
+    isRightWidth(writeColumn(), 830);
+
+    // 刷新还在。
+    act(() => reloadAppearanceStore());
+    expect(getAppearance().rightWidthSwapped).toBe(830);
+    isRightWidth(writeColumn(), 830);
+
+    // 换回来：协作栏回到右边，是没换时那一个宽，一个像素没动过。
+    fireEvent.pointerEnter(boundary());
+    fireEvent.click(swapButton(), { detail: 1 });
+    expect(collab().style.width).toBe(`${DEFAULT_APPEARANCE.rightWidth - 40}px`);
     undo();
   });
 });
 
-describe("三页一起：故事计划页、世界观页同一颗按钮、同一份设置", () => {
-  it("故事计划页：换过去协作栏排中间、占剩下的，这一页的主体排右边、rightWidth 宽", () => {
+/** 点顶栏上那一页（同 `collab-dock.test.tsx` 的 `goToSurface`）。 */
+async function goToSurface(label: "创作" | "故事计划" | "世界观") {
+  await act(async () => {
+    fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: label }));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
+/** 那一行（协作栏的父元素）换过时是三列的网格：左栏 auto｜协作栏 1fr｜右边那一格（引那个 CSS 变量）。 */
+function isSwappedGrid(row: HTMLElement) {
+  expect(row.style.display).toBe("grid");
+  expect(row.style.gridTemplateColumns).toBe(`auto minmax(0, 1fr) var(${PANE_RIGHT_WIDTH_VAR}, 50vw)`);
+  expect(row.style.gridTemplateAreas).toBe('"rail collab head" "rail collab center"');
+  expect(collab().style.gridArea).toBe("collab");
+}
+
+/**
+ * 没换时那一行照旧是 flex：协作栏在最后、是没换时的右栏宽；没有一处认网格的格子，中间隔着的那几层也没有被压成 `contents`。套在左栏 /
+ * 主体外面的那一层（`data-swap-cell`）没换时本来就是 `contents`（不出盒子，排版不变），不算。
+ */
+function isUsualRow(row: HTMLElement) {
+  expect(row.style.display).toBe("");
+  expect(collab().style.gridArea).toBe("");
+  expect(collab().style.width).toBe(`${getAppearance().rightWidth}px`);
+  expect(row.querySelector('[style*="grid-area"]')).toBeNull();
+  const flattened = [...row.querySelectorAll<HTMLElement>('[style*="display: contents"]')].filter(
+    (node) => !node.hasAttribute("data-swap-cell"),
+  );
+  expect(flattened).toEqual([]);
+}
+
+/** `node` 认的是网格里哪一格：它自己或它外面套的那一层（`data-swap-cell`）写的 `grid-area`。 */
+function cellOf(node: HTMLElement): string {
+  let at: HTMLElement | null = node;
+  while (at !== null && at.style.gridArea === "") at = at.parentElement;
+  return at?.style.gridArea ?? "";
+}
+
+/** 从 `node` 往上到那一行之间的每一层：换过时要么是 `contents`（不出盒子），要么就是认了格的那一层。 */
+function flattenedUpTo(node: HTMLElement, row: HTMLElement) {
+  let at = node.parentElement;
+  while (at !== null && at !== row) {
+    if (at.style.gridArea === "") expect(at.style.display, `${at.className.slice(0, 40)} 没有让开`).toBe("contents");
+    at = at.parentElement;
+  }
+  expect(at).toBe(row);
+}
+
+/**
+ * 故事计划页、世界观页也换（作者 2026-10-01：「另两页不能支持吗？？」）：这两页自己的左栏留在最左边，协作栏在中间，剩下的主体去
+ * 右边那一格、宽度是 `rightWidthSwapped`。
+ */
+describe("三页都换：故事计划页、世界观页的左栏留在最左边，剩下的和协作栏对换", () => {
+  it("故事计划页四个视图：左栏（有的话）认 rail 那一格，主体认 center 那一格，协作栏在中间；宽度来自 rightWidthSwapped", async () => {
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
     mount("plan");
-    const side = collab();
-    const row = side.parentElement!;
-    const body = visualOrder(row)[0];
-    expect(body).not.toBe(side);
+    const row = collab().parentElement!;
+    isSwappedGrid(row);
+    expect(rightVar(row)).toBe("700px");
 
-    fireEvent.pointerEnter(boundary());
-    fireEvent.click(swapButton(), { detail: 1 });
+    // 故事线：那一条左栏 272 宽留在左边；主列 + 详情是右边那一格。
+    const lines = screen.getByRole("complementary", { name: "故事线" });
+    expect(cellOf(lines)).toBe("rail");
+    expect(lines.style.width).toBe("272px");
+    flattenedUpTo(lines, row);
+    const main = screen.getByRole("main");
+    expect(cellOf(main)).toBe("center");
+    flattenedUpTo(main.parentElement!, row);
 
-    expect(visualOrder(row)).toEqual([side, body]);
-    takesTheRest(side);
-    isRightWidth(body);
+    // 大纲：「卷与章」那条左栏留在左边，「大纲 · N 字」抬头在右边那一格顶上，下面那一块是右边那一格。
+    fireEvent.click(screen.getByRole("button", { name: "大纲" }));
+    const volumesRail = screen.getByRole("complementary", { name: "卷与章" });
+    expect(cellOf(volumesRail)).toBe("rail");
+    flattenedUpTo(volumesRail, row);
+    expect(cellOf(screen.getByTestId("volumes-list-scroll"))).toBe("center");
+    expect(cellOf(within(screen.getByTestId("volumes-surface")).getByText("大纲"))).toBe("head");
+
+    // 时间轴：清单 320 宽留在左边，详情是右边那一格。
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    const timelineRail = row.querySelector<HTMLElement>('[data-swap-cell="rail"]')!;
+    expect(timelineRail.style.width).toBe("320px");
+    expect(within(timelineRail).getByRole("textbox", { name: "筛选时间点" })).toBeInTheDocument();
+    flattenedUpTo(timelineRail, row);
+    expect(row.querySelector<HTMLElement>('[data-swap-cell="center"]')!.style.gridArea).toBe("center");
+
+    // 时序图：没有左栏，整块是右边那一格。
+    fireEvent.click(screen.getByRole("button", { name: "时序图" }));
+    expect(row.querySelector('[data-swap-cell="rail"]')).toBeNull();
+    const chronology = row.querySelector<HTMLElement>('[data-swap-cell="center"]')!;
+    expect(chronology.style.gridArea).toBe("center");
+    flattenedUpTo(chronology, row);
   });
 
-  it("世界观页（总览和单编）：在别的页换过的，这一页进来就是换过的样子", () => {
-    act(() => setAppearance({ panesSwapped: true }));
+  it("世界观页总览：清单 340 宽留在左边、自己滚，设定卡那一块是右边那一格；单编参考资料：清单｜协作栏｜单编", () => {
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
     mount("world");
-    const side = collab();
-    const body = screen.getByTestId("world-list-scroll");
-    expect(body.parentElement).toBe(side.parentElement);
-    expect(visualOrder(side.parentElement!)).toEqual([side, body]);
-    takesTheRest(side);
-    isRightWidth(body);
-    expect(swapButton()).toHaveAccessibleName("把协作栏换回右边");
+    const row = collab().parentElement!;
+    isSwappedGrid(row);
+    expect(rightVar(row)).toBe("700px");
+    const listScroll = screen.getByTestId("world-list-scroll");
+    expect(listScroll.style.display).toBe("contents");
+    const rail = listScroll.querySelector<HTMLElement>('[data-swap-cell="rail"]')!;
+    expect(rail.style.gridArea).toBe("rail");
+    expect(rail.style.width).toBe("340px");
+    expect(rail.style.overflow).toBe("hidden auto");
+    expect(within(rail).getByPlaceholderText("搜索设定与参考资料")).toBeInTheDocument();
+    flattenedUpTo(rail, row);
+    const card = row.querySelector<HTMLElement>("[data-world-main]")!;
+    expect(cellOf(card)).toBe("center");
 
-    // 单编参考资料正文：左边那条清单照旧在最左，协作栏中间，单编那一块在右边。
     fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
     fireEvent.click(screen.getByRole("button", { name: "展开参考资料正文全屏编辑" }));
     const doc = screen.getByRole("region", { name: "参考资料正文文档" });
     const list = screen.getByTestId("world-list-rail");
     expect(visualOrder(collab().parentElement!)).toEqual([list, collab(), doc]);
     takesTheRest(collab());
-    isRightWidth(doc);
+    isRightWidth(doc, 700);
+  });
+
+  it("换回来：故事计划页、世界观页那一行照旧是 flex、一层 contents 都没有，协作栏是没换时的宽", async () => {
+    act(() => setAppearance({ panesSwapped: true, rightWidth: 360 }));
+    mount("plan");
+    fireEvent.pointerEnter(boundary());
+    fireEvent.click(swapButton(), { detail: 1 });
+    isUsualRow(collab().parentElement!);
+    expect(collab().style.width).toBe("360px");
+    await goToSurface("世界观");
+    isUsualRow(collab().parentElement!);
   });
 });
 
-describe("按「正文那一列」摆位置的浮层，换过去之后跟着正文那一列走", () => {
-  it("底部协作栏：没换时铺在左栏和协作栏之间；换了铺在右边那一格（正文那一列）底下", () => {
+/**
+ * 底下那几样浮层**跟着中间那一格**（CONTROL 2026-10-01 返修，`paneSwap.ts`「底下那几样浮层跟着中间那一格走」）：换过以后中间是协作栏，
+ * 底栏就在对话底下——从中间那一格的左边（jsdom 量不出，退回 `leftWidth`；真浏览器里量协作栏，e2e 里问）铺到右边那一格的左边。中间糊上
+ * 了才挪去右边（`center-squeeze.test.tsx`）。
+ */
+describe("底下那几样浮层跟着中间那一格", () => {
+  it("底部协作栏：没换时在正文底下；换了在协作栏（中间）底下——右边让出的是换过时那一个右栏宽", () => {
     mount("write");
     const bar = document.querySelector<HTMLElement>("[data-collab-dock]")!;
     expect(bar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
     expect(bar.style.right).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
 
-    act(() => setAppearance({ panesSwapped: true, rightWidth: 400 }));
-    expect(bar.style.left).toBe("");
-    expect(bar.style.right).toBe("0px");
-    expect(bar.style.width).toBe("400px");
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 640 }));
+    expect(bar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+    expect(bar.style.right).toBe("640px");
+    expect(bar.style.width).toBe("");
 
     act(() => setAppearance({ panesSwapped: false }));
     expect(bar.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
-    expect(bar.style.right).toBe("400px");
-    expect(bar.style.width).toBe("");
+    expect(bar.style.right).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
   });
 
-  it("底栏收起后那颗按钮（没拖过时）：在正文那一列的右下角——换了就是窗口右下角", async () => {
+  it("底栏收起后那颗按钮（没拖过时）：在中间那一格的右下角——换了就是协作栏的右下角", async () => {
     mount("write");
     const collapse = await screen.findByRole("button", { name: "收起协作栏" });
     fireEvent.click(collapse);
@@ -309,8 +435,8 @@ describe("按「正文那一列」摆位置的浮层，换过去之后跟着正�
     // 44 是按钮的边长，24 是离边的那道缝（`CollabDock` 的 `FAB_SIZE` / `FAB_MARGIN`）。
     expect(fab().style.left).toBe(`${1600 - DEFAULT_APPEARANCE.rightWidth - 24 - 44}px`);
 
-    act(() => setAppearance({ panesSwapped: true }));
-    expect(fab().style.left).toBe(`${1600 - 24 - 44}px`);
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 640 }));
+    expect(fab().style.left).toBe(`${1600 - 640 - 24 - 44}px`);
   });
 
   it("正文按钮条上的「字」：换到右边那一格时那一片往左长（往右长会伸出窗口）", () => {
@@ -327,13 +453,13 @@ describe("按「正文那一列」摆位置的浮层，换过去之后跟着正�
     expect(panel.className).not.toMatch(/\bleft-0\b/);
   });
 
-  it("浮窗按钮（没拖过时）：从正文那一列的左边算起——换了就是右边那一格的左边", () => {
+  it("浮窗按钮（没拖过时）：跟着底栏、在中间那一格的左下角——换没换都从左栏右沿算起", () => {
     mount("write");
     const launcher = document.querySelector<HTMLElement>("[data-float-launcher]")!;
     // jsdom 没排版，章树量不出来，退回那一栏的宽度（`FloatWindows` 的 `railRight`）。
     expect(launcher.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth + 24}px`);
 
-    act(() => setAppearance({ panesSwapped: true, rightWidth: 400 }));
-    expect(launcher.style.left).toBe(`${1600 - 400 + 24}px`);
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 640 }));
+    expect(launcher.style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth + 24}px`);
   });
 });
