@@ -2060,3 +2060,5 @@ be 交的不牵前端四笔（cherry-pick 到 0cb8715 之上；be 的分支接�
   **CONTROL 派单前提错了一半**：只核了单编，没核清单——大纲总览里的卷纲 / 章纲框、参考资料总览的正文框都是写死字号的 textarea，不跟那份设置，放「字」按了没反应，fe 没加；CONTROL 已向作者更正，清单要不要跟问作者。
   门槛 pytest 1899 / verify 4779 / e2e 134 —— GATE=PASS；fe 7 刀 vitest + 3 刀 e2e 全红；CONTROL 一刀（单编不放「字」，第一次换成空串编译不过、0/0 不算，改 null 重打）红 5。
   作者 10-01 定：「大纲总览里一卷一章排开的那些小框，还有参考资料总览的正文框……这些不用改」——清单页保持固定字号，不跟「字」。
+- 10-01 · `35e2407`（be-collab-empty-book 三笔 cherry-pick 到 288635c）：空书也能协作——焦点多一种「整本书」`{"kind":"work"}`（`collabFocus` 没章即整本书；新对话 id `work~<ULID>`，章的旧 id 不变；`Round.focus` / `ThreadSummary.focus` 替掉 chapterId，目录与每一轮共用 `parseFocus`）；创作页没章那一支挂同一个 `WriteSidebar`（右栏 + 底栏随之出来）；上下文没章时「当前选区」那一区空、正文 / 选区邻近 / 节拍进度 / 章纲 / 此刻在场都空，守则 / 设定 / 资料 / 笔记照常（前后端 `build_context_list` 同规矩，原来 chapterId=None 会崩、给不存在的章会编「未知章节」）；开场说「当前焦点是整本书」；要章的工具空书回 `NO_CHAPTERS_MESSAGE`，`read_context_list` 的 chapter_id 可缺省、章名认得出；空书采纳第一章后光标落到它（唯一例外）；live 时为 AI 提的第一章摆「未分卷」影子；`useRevealLiveItem` 挪到提前 return 前（main 原有 hook 次序报错）。每轮抬头只在第一轮和换焦点那一轮印钉在哪（CONTROL 定）。
+  门槛 pytest 1922 / verify 4798 / e2e 135 —— GATE=PASS；be 18 刀全红（另 1 刀查出冗余闸门、已撤）；CONTROL 5 刀：没章焦点照旧空 / 没章不画右栏 / 空书查上下文不给人话 / 每轮都印 / 换焦点不印 各红。
