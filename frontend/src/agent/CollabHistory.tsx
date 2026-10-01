@@ -18,6 +18,7 @@ import {
 } from "./collabOutcome";
 import { STATUS_INK } from "../statusWords";
 import { Notice } from "./CollabThread";
+import { focusLabel } from "./focus";
 import type { LookupChapterName } from "./toolSummary";
 import { loadThreadList, type ThreadList, type ThreadSummary } from "./transport";
 
@@ -111,6 +112,11 @@ export type CollabHistoryProps = {
    * 不能再叫作者「在下面写下想问的」（CONTROL 2026-09-17）。怎么用得了由这一格顶上那张告示说。
    */
   chatDisabled: boolean;
+  /**
+   * 协作这一格此刻钉在整本书上（书里还没有章）。一条记录都没有时那句话听它：没有「这一章」可言（2026-10-01）。
+   * 不传 = 钉在某一章上。
+   */
+  wholeBook?: boolean;
   /*
     ~~`currentChapterId`（按章排时标「当前章」、打开时贴顶）~~、~~`chapterOrder`（书里各章的先后）~~、
     ~~`groupBy` / `onGroupBy`~~ 都随按章那一套一起删（B9-3）。**没有留成没人读的参数**：留着它们既骗后来的人，
@@ -162,26 +168,24 @@ type RowIdentity = {
  *
  * **导出给「接着哪条对话」那个框用**（`agent/ContinuationDialog.tsx` 经 `CollabTab`）：那句话里
  * 也要提「上一次说的是哪一章」，而那一章可能已经删了。两处各写一份「已删除的章」，改一次名就有
- * 一处会留在原地。
+ * 一处会留在原地。~~定义在这里~~——每一轮的抬头（`CollabRound`）也要说它，挪进了 `focus.ts`，这里原样转出去。
  */
-export const DELETED_CHAPTER = "已删除的章";
+export { DELETED_CHAPTER } from "./focus";
 
 /**
- * 这条脉络钉在哪一章、还在不在。
+ * 这条脉络（第一轮）钉在哪、那一章还在不在：「整本书」、章名、或者「已删除的章」（`focusLabel`）。
  *
  * **章被删掉的那条脉络照样列出来**，写明「已删除的章」。悄悄滤掉的话，作者只会
  * 看见自己谈过的一段对话凭空少了一条，而少的那条恰恰是他最可能来找的——他记得
  * 谈过，只是那一章后来删了。
  */
 function identify(entry: ThreadSummary, lookupChapterName: LookupChapterName): RowIdentity {
-  // 没有章的那些行根本不写这一小行（见下面 `row(...)` 那一处），所以这里走不到；留一个
+  // 认不出的那些行根本不写这一小行（见下面 `row(...)` 那一处），所以这里走不到；留一个
   // 老实的值，不编一句「认不出钉在哪」——B9-3 之后「不属于任何章」是常态，不是认不出。
-  if (entry.chapterId === null) return { title: "" };
-  const name = lookupChapterName(entry.chapterId);
+  if (entry.focus === null) return { title: "" };
   // ~~「这一章已经不在作品里了，没有可以切过去的地方。记录还在，能读不能接着说。」~~——那句话
   // 说的是「接着这条说」按不下去，那颗按钮 2026-09-16 删了：删掉的章那一条现在照样点得进去。
-  if (name === null) return { title: DELETED_CHAPTER };
-  return { title: name };
+  return { title: focusLabel(entry.focus, lookupChapterName) };
 }
 
 /**
@@ -193,6 +197,8 @@ const NO_FIRST_MESSAGE = "当前无协作记录";
 
 /** 目录里一条记录都没有时那句话。对话能用时。 */
 const EMPTY_DIRECTORY = "这本书还没有过协作记录。在下面写下想问的，第一条就从这一章开始。";
+/** 同一句，钉在整本书上的时候（书里还没有章）：没有「这一章」可言，后半句换掉。 */
+const EMPTY_DIRECTORY_WHOLE_BOOK = "这本书还没有过协作记录。在下面写下想问的，第一条就从这里开始。";
 /** 同一句，对话停用着的时候（CONTROL 2026-09-17）：下面没有输入框，后半句不说。 */
 const EMPTY_DIRECTORY_DISABLED = "这本书还没有过协作记录。";
 
@@ -327,6 +333,7 @@ export function CollabHistory({
   failedOf,
   current,
   chatDisabled,
+  wholeBook = false,
   filter,
   onFilter,
   lookupChapterName,
@@ -420,6 +427,7 @@ export function CollabHistory({
       awaiting={awaiting}
       current={current}
       chatDisabled={chatDisabled}
+      wholeBook={wholeBook}
       filter={filter}
       onFilter={onFilter}
       lookupChapterName={lookupChapterName}
@@ -449,6 +457,7 @@ function Directory({
   awaiting,
   current,
   chatDisabled,
+  wholeBook,
   filter,
   onFilter,
   lookupChapterName,
@@ -465,6 +474,7 @@ function Directory({
   awaiting: ReadonlyMap<string, number>;
   current: CurrentThread | null;
   chatDisabled: boolean;
+  wholeBook: boolean;
   filter: ThreadFilter | null;
   onFilter: (filter: ThreadFilter | null) => void;
   lookupChapterName: LookupChapterName;
@@ -517,9 +527,9 @@ function Directory({
     filter === null &&
     !threads.some((entry) => entry.threadId === current.threadId)
       ? {
-          // `chapterId: null`：这一条还没落库，而 B9-3 之后对话本来就不属于哪一章——从前这里填的是光标所在那一章。
+          // `focus: null`：这一条还没落库，而 B9-3 之后对话本来就不属于哪一章——从前这里填的是光标所在那一章。
           threadId: current.threadId,
-          chapterId: null,
+          focus: null,
           updatedAt: now.toISOString(),
           roundCount: current.roundCount,
           firstMessage: current.firstMessage,
@@ -585,11 +595,11 @@ function Directory({
       <div className="py-1">
         {group.threads.map((entry) =>
           /*
-            章名那一小行是「这条对话聊过哪一章」，不是归属，所以留着。**没有章的那些不写**：从前它们会顶着
-            「认不出钉在哪」，而 B9-3 之后「不属于任何章」是常态，不是认不出——那句话现在只会让作者以为出了错。
-            还没落库的「当前」那一行也走这一支。
+            章名那一小行是「这条对话聊过哪一章」，不是归属，所以留着；空书里开的那一条写「整本书」（2026-10-01）。
+            **认不出的那些不写**：从前它们会顶着「认不出钉在哪」，而 B9-3 之后「不属于任何章」是常态，不是认不出——那句话
+            现在只会让作者以为出了错。还没落库的「当前」那一行也走这一支。
           */
-          row(entry, entry.chapterId === null ? undefined : identify(entry, lookupChapterName).title),
+          row(entry, entry.focus === null ? undefined : identify(entry, lookupChapterName).title),
         )}
       </div>
     </section>
@@ -658,7 +668,7 @@ function Directory({
                 停用时只说前一半（CONTROL 2026-09-17）：下面没有输入框，「在下面写下想问的」指的是一片空白。怎么才用得了
                 由这一格顶上那张告示和「去设置里配」说，这里不另编一个作者做不了的动作。
               */}
-              {chatDisabled ? EMPTY_DIRECTORY_DISABLED : EMPTY_DIRECTORY}
+              {chatDisabled ? EMPTY_DIRECTORY_DISABLED : wholeBook ? EMPTY_DIRECTORY_WHOLE_BOOK : EMPTY_DIRECTORY}
             </p>
           )}
           {groups.length > 0 ? (

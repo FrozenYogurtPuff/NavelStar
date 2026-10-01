@@ -14,6 +14,7 @@ if TYPE_CHECKING:
     from pydantic_ai import RunContext
 
 from .agent_tools import (
+    NO_CHAPTERS_MESSAGE,
     NO_STORY_LINES,
     TEXT_PROPOSAL_HEAD_LENGTH,
     _new_ulid,
@@ -92,6 +93,24 @@ class AgentDeps:
     def call(self, name: str, arguments: dict[str, Any], result: dict[str, Any]) -> dict[str, Any]:
         self.tool_calls.append({"name": name, "arguments": arguments, "result": result})
         return result
+
+
+def _no_chapters(ctx: RunContext[AgentDeps], shape: str) -> dict[str, Any] | None:
+    """书里一章都没有时，要一章做目标的工具回什么；有章就是 ``None``，照常往下走。
+
+    空书上协作钉在整本书上（2026-10-01），模型手里没有一个章 id。~~照常往下走~~：各工具各说各的「找不到章节「x」」，
+    模型读成自己 id 写错了，回头再猜一个。这里统一说一句人话（``NO_CHAPTERS_MESSAGE``），形状照各自的老样子——
+    读的那几个回 ``found: False``，提议的那几个回 ``error: invalid_target``，``check_draft`` 回 ``reason``——界面那一侧
+    （步骤说明、提议摘要）不必为它另认一种形状。提议过的「新添一章」还没采纳时书里照样没有章：那一章还不在作品里，
+    读不到也改不了，和平时提了还没采纳的东西一样。
+    """
+    if ctx.deps.work.get("chapters"):
+        return None
+    if shape == "read":
+        return {"found": False, "message": NO_CHAPTERS_MESSAGE}
+    if shape == "check":
+        return {"found": False, "reason": NO_CHAPTERS_MESSAGE}
+    return {"error": "invalid_target", "message": NO_CHAPTERS_MESSAGE}
 
 
 # 参数说明：模型看到的 JSON schema 里每一格都带一句「这一格是干什么的」。写给模型，不写给程序员。
@@ -317,7 +336,7 @@ def check_draft_tool(
     card_ids: Annotated[list[str] | None, Field(description="只查这几张概念卡（id 列表）；不填查全部。")] = None,
 ) -> dict[str, Any]:
     """检查一段草稿：有没有写到这一刻还没出场或已经退场的人和物，称谓对不对。只读，不改作品；作者要求检查草稿时用。"""
-    result = check_draft(ctx.deps.work, chapter_id, draft_text, at, card_ids, ctx.deps.now_time_id)
+    result = _no_chapters(ctx, "check") or check_draft(ctx.deps.work, chapter_id, draft_text, at, card_ids, ctx.deps.now_time_id)
     return ctx.deps.call("check_draft", {"chapter_id": chapter_id, "draft_text": draft_text, "at": at, "card_ids": card_ids}, result)
 
 
@@ -443,6 +462,9 @@ async def read_chapter_tool(
         end = paragraph_end if paragraph_end is not None else start + 100
         paragraph_range = (start, end)
     args = {"chapter_id": chapter_id, "paragraph_start": paragraph_start, "paragraph_end": paragraph_end}
+    blocked = _no_chapters(ctx, "read")
+    if blocked is not None:
+        return ctx.deps.call("read_chapter", args, blocked)
     if ctx.deps.summary_generator is None:
         result = read_chapter(
             ctx.deps.work, chapter_id, ctx.deps.now_time_id, paragraph_range,
@@ -463,7 +485,7 @@ async def read_chapter_tool(
 
 def read_context_list_tool(
     ctx: RunContext[AgentDeps],
-    chapter_id: Annotated[str, Field(description="焦点所在的章 id；给不出 id 时可以给准确的章名。")],
+    chapter_id: Annotated[str | None, Field(description="焦点所在的章 id；给不出 id 时可以给准确的章名。不填表示整本书（书里还没有章时只能不填）。")] = None,
     beat_id: Annotated[str | None, Field(description="焦点所在的节拍 id；不填表示整章。")] = None,
     selection: Annotated[str | None, Field(description="作者选中的一段原文，清单会按它挑相关的设定卡和参考资料；不填表示没选中文字。")] = None,
     at: Annotated[str | None, Field(description='按哪一刻算在场：时间点 id、"now" 或 "origin"；不填按此刻。')] = None,
@@ -615,6 +637,10 @@ def propose_chapter_tool(
 ) -> dict[str, Any]:
     """提议新增、改名、移动或删除章节，只记进变更清单。move 带 volume_id 就是把章移进另一卷，volume_id 不填就是移到不分卷的那一组。text、outline 只在 add 新增章节时用；改已有章节的章纲用 propose_outline。"""
     args = {"action": action, "id": id, "volume_id": volume_id, "after_id": after_id, "title": title, "text": text, "outline": outline, "rationale": rationale}
+    # 改名、挪、删要一章做目标；新增不要——空书上建第一章走的正是 add。
+    blocked = _no_chapters(ctx, "propose") if action in PROPOSE_ACTIONS["propose_chapter"][1] and action != "add" else None
+    if blocked is not None:
+        return ctx.deps.call("propose_chapter", args, blocked)
     try:
         if action not in PROPOSE_ACTIONS["propose_chapter"][1]:
             raise _invalid_action("propose_chapter", action)
@@ -659,6 +685,9 @@ def propose_outline_tool(
 ) -> dict[str, Any]:
     """提议改已有章节的章纲或卷的卷纲，只记进变更清单。章纲写这一章要写什么，卷纲写这一卷要讲什么。新增章节时的章纲用 propose_chapter 的 add，新建卷时的卷纲用 propose_volume 的 add。"""
     args = {"scope": scope, "id": id, "outline": outline, "rationale": rationale}
+    blocked = _no_chapters(ctx, "propose") if scope == "chapter" else None
+    if blocked is not None:
+        return ctx.deps.call("propose_outline", args, blocked)
     try:
         result = propose_outline(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, scope, id, outline, rationale)
     except InvalidTarget as exc:
@@ -724,6 +753,9 @@ def propose_chapter_structure_tool(
 ) -> dict[str, Any]:
     """提议拆章或合章，只记进变更清单。节拍和计划节点对正文的引用会跟着调整。"""
     args = {"action": action, "ids": ids, "split_at_text": split_at_text, "new_title": new_title, "keep_id": keep_id, "rationale": rationale}
+    blocked = _no_chapters(ctx, "propose") if action in PROPOSE_ACTIONS["propose_chapter_structure"][1] else None
+    if blocked is not None:
+        return ctx.deps.call("propose_chapter_structure", args, blocked)
     try:
         if action == "split":
             if len(ids) != 1 or split_at_text is None or new_title is None:
@@ -755,6 +787,10 @@ def propose_beat_tool(
 ) -> dict[str, Any]:
     """提议新增、移动、改范围或删除节拍，只记进变更清单。节拍是一章里的节奏段落，每个节拍标出一段连续的正文。提了范围之后，这一章要是还有空着或重叠的段落，返回里会提醒是第几段，照着补齐。"""
     args = {"action": action, "id": id, "chapter_id": chapter_id, "after_id": after_id, "title": title, "range_text": range_text, "color": color, "tail_following": tail_following, "rationale": rationale}
+    # 节拍挂在章上：书里没有章，四种都没有目标。
+    blocked = _no_chapters(ctx, "propose") if action in PROPOSE_ACTIONS["propose_beat"][1] else None
+    if blocked is not None:
+        return ctx.deps.call("propose_beat", args, blocked)
     try:
         if action == "add":
             if id is not None:
@@ -793,6 +829,9 @@ def propose_beat_structure_tool(
 ) -> dict[str, Any]:
     """提议拆节拍或合节拍，只记进变更清单。"""
     args = {"action": action, "ids": ids, "split_at_text": split_at_text, "new_title": new_title, "keep_id": keep_id, "rationale": rationale}
+    blocked = _no_chapters(ctx, "propose") if action in PROPOSE_ACTIONS["propose_beat_structure"][1] else None
+    if blocked is not None:
+        return ctx.deps.call("propose_beat_structure", args, blocked)
     try:
         if action == "split":
             if len(ids) != 1 or split_at_text is None or new_title is None:
@@ -987,6 +1026,9 @@ def list_chapters_tool(
             "truncated": next_offset is not None,
             "pagination_note": pagination_note,
         }
+        # 全书一章都没有：目录照样回空（不是错），再说一句现在能做什么——同 list_story_lines 没有线时那一句。
+        if not ctx.deps.work.get("chapters"):
+            result["message"] = NO_CHAPTERS_MESSAGE
     return ctx.deps.call("list_chapters", args, result)
 
 
@@ -1069,6 +1111,9 @@ def propose_text_change_tool(
     try:
         if action not in PROPOSE_ACTIONS["propose_text_change"][1]:
             raise _invalid_action("propose_text_change", action)
+        blocked = _no_chapters(ctx, "propose")
+        if blocked is not None:
+            return ctx.deps.call("propose_text_change", args, blocked)
         if action == "insert_after":
             anchored_text = ""
             result = propose_text_change(
@@ -1411,6 +1456,23 @@ def _chapter_recap(work: dict[str, Any], package: str, current_chapter_id: str) 
     return "前情提要：\n" + "\n".join(selected)
 
 
+def _focus_line(focus: dict[str, Any], work: dict[str, Any]) -> str:
+    """这一轮钉在哪，开场第一句。
+
+    章那一种一个字没动（「当前焦点是chapter，id 为 c1。」）。整本书那一种（``{"kind": "work"}``，书里还没有章时前端
+    钉在这里，2026-10-01）没有 id，~~照章那一种拼成「当前焦点是work，id 为 未知。」~~：模型读到一个「未知」的 id，
+    会去找它。这里明说钉在整本书上；书里真没有章时再说一句「没有这一章可言」，别让它编出一章来。
+    """
+    if focus.get("kind") != "work":
+        return f"当前焦点是{focus.get('kind', '未知类型')}，id 为 {focus.get('id', focus.get('chapterId', '未知'))}。"
+    if work.get("chapters"):
+        return "当前焦点是整本书（work），没有落在哪一章上。"
+    return (
+        "当前焦点是整本书（work）：这本书还没有任何章，没有「这一章」可言，开场清单里也没有正文、选区和章纲。"
+        "要动正文先用 propose_chapter（action=add）提议新建一章；卷、设定卡、计划、参考资料、写作守则照常可以提。"
+    )
+
+
 def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> str | None:
     items = list_thread_items(package, thread_id, limit=20)
     if not items:
@@ -1558,11 +1620,12 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         summary_generator=_summary_generator(model),
     )
     history = load_history(package, thread_id)
-    focus_line = f"当前焦点是{focus.get('kind', '未知类型')}，id 为 {focus.get('id', focus.get('chapterId', '未知'))}。"
+    focus_line = _focus_line(focus, work)
     outcome_text = _proposal_outcomes(work, package, thread_id)
+    # 前情提要只跟着章走：钉在整本书上（书里还没有章）就没有「这一章之前」可言。
     recap_text = _chapter_recap(
         work, package, str(focus.get("id", focus.get("chapterId", "")))
-    ) if include_recap else None
+    ) if include_recap and focus.get("kind") != "work" else None
     instructions = "\n".join(filter(None, [
         focus_line,
         recap_text,

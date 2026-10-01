@@ -35,6 +35,7 @@ import {
   chapterSiblings,
   positionAfterByPosition,
   beatsInTextOrder,
+  type VolumeBucket,
 } from "../model";
 import {
   applyContextOverrides,
@@ -133,7 +134,7 @@ import {
 } from "./liveShadowUi";
 import { CollabPaneSlot, useRevealItem } from "./CollabDock";
 import { LiveProgressCard } from "./LiveProgressCard";
-import { chapterFocus, liveNowTimeId } from "../agent/focus";
+import { collabFocus, focusChapterId, focusLabel, liveNowTimeId } from "../agent/focus";
 import { newThreadId } from "../agent/activeThread";
 import { ContinuationDialog, type ContinuationAnswer } from "../agent/ContinuationDialog";
 import { ensureCollabSettings } from "../settings/collabStore";
@@ -690,12 +691,10 @@ function StructureTree({
     return true;
   };
 
-  /**
-   * 按卷分组，末尾多一个「未分卷」桶（岔路 B-甲）。规则本身连同它的来由都搬进了
-   * `model.ts` 的 `volumeBuckets`——计划页的「卷与章」那一格问的是同一件事，两边
-   * 各写一份，迟早有一边先学会「未分卷也有卷纲」。
-   */
-  const buckets = volumeBuckets(session.planWork);
+  /*
+    ~~`const buckets = volumeBuckets(session.planWork);`~~——挪到下面 `nameOf` 后面：空书上它要看「未分卷」那一组有没有
+    影子要画（见那里）。
+  */
   /**
    * 书里一个卷都没有吗。作者 2026-09-12：「一个卷都没有时，章建进「未分卷」；有了卷以后只建进
    * 卷里。」——判的是「书里有没有卷」，不是「未分卷」这三个字：真的卷也可以叫「未分卷」。
@@ -726,6 +725,21 @@ function StructureTree({
     session.planWork.chapters
       .flatMap((one) => one.beats)
       .find((one) => one.id === id)?.title;
+  /**
+   * 按卷分组，末尾多一个「未分卷」桶（岔路 B-甲）。规则本身连同它的来由都搬进了
+   * `model.ts` 的 `volumeBuckets`——计划页的「卷与章」那一格问的是同一件事，两边
+   * 各写一份，迟早有一边先学会「未分卷也有卷纲」。
+   *
+   * **「未分卷」那一组一章都没有、却正画着要落进它的影子时，照样摆出来**（2026-10-01：空书也能协作）。空书上 AI 提的第一章
+   * 落在「未分卷」开头，而 `volumeBuckets` 桶空就不出——live 开着时胶囊停在它上面「第 1 / 1 处」，树上却一行绿影都没有。
+   * 只为影子摆这一组，影子一收（采纳了、放弃了、退出预览）它就跟着没；采纳之后那一组里真有了这一章，照常由 `volumeBuckets` 出。
+   */
+  const loose = volumeBuckets(session.planWork);
+  const buckets: VolumeBucket[] =
+    loose.some((bucket) => bucket.volume === null) ||
+    liveShadowOf(liveLayers, { in: "chapters", volumeId: null }, nameOf).ghosts.length === 0
+      ? loose
+      : [...loose, { volume: null, key: UNVOLUMED_TITLE, title: UNVOLUMED_TITLE, chapters: [] }];
   /**
    * 在某一卷（`null` = 「未分卷」那一组）的末尾建一章，把树滚过去。~~三处入口共用：卷那一行的
    * 〔＋〕、书里还没有卷时「未分卷」那一行的〔＋〕、空书引导那颗「建第一章」。~~ 2026-09-14 起
@@ -1935,7 +1949,12 @@ function CollabTab({
   const session = useSession();
   const existenceGate = useExistenceGate();
   const { chapter } = useChapter();
-  const focus = chapterFocus(chapter?.id ?? null);
+  /*
+    光标所在那一章；书里一章都没有就是整本书（作者 2026-10-01：「刚创建的书为什么不显示协作框……包括没有章节的时候」）。
+    ~~`chapterFocus(chapter?.id ?? null)`，没有章就是 `null`~~——`null` 一路挡到底：铸不出新对话的 id、发问和
+    「＋ 新对话」都被挡住，新建的书三个页面都协作不了。
+  */
+  const focus = collabFocus(chapter?.id ?? null);
   /**
    * 哪一条对话**已经建起来**了（作者 2026-09-12：「一章可有多条，手动开新的」）。规矩写在
    * `agent/activeThread.ts` 头上。目录里那一行「当前」、页边提议卡认的都是它。
@@ -1943,7 +1962,6 @@ function CollabTab({
   // 钉子不带章了（⑤-3b）：读就是读那一格，换章不动它——接着哪一条在发问那一刻判
   // （`agent/continuation.ts`）。
   const pinnedThreadId = session.threadPin?.threadId ?? null;
-  const focusId = focus?.id ?? null;
   /**
    * 还没建起来的那条新对话的 id。
    *
@@ -1981,11 +1999,17 @@ function CollabTab({
    * 事**，`runningThreadId` 是全项目唯一把两者合起来的地方——下游一个字都不必分辨。
    */
   const threadId = runningThreadId(session);
+  /*
+    焦点永远在（没有章就是整本书），所以这一枚永远铸得出来。**铸的时候钉在哪就用哪一个当前半截**（空书上是
+    `work~<ULID>`），之后换焦点不重铸——同上面「换章不重铸」，空书里建了第一章也一样。依赖里只有 `threadId`：焦点
+    变了不该让它再跑一遍（它跑了也什么都不做，`threadId` 已经有了）。
+  */
+  const focusRef = useRef(focus);
+  focusRef.current = focus;
   useEffect(() => {
-    const target = chapterFocus(focusId);
-    if (target === null || threadId !== null) return;
-    session.setDraftThreadIfAbsent({ threadId: newThreadId(target) });
-  }, [focusId, threadId, session.setDraftThreadIfAbsent]);
+    if (threadId !== null) return;
+    session.setDraftThreadIfAbsent({ threadId: newThreadId(focusRef.current) });
+  }, [threadId, session.setDraftThreadIfAbsent]);
   /*
     把作者那两项协作设置读回来。
 
@@ -2026,14 +2050,13 @@ function CollabTab({
    */
   const listRef = useRef(list);
   listRef.current = list;
-  const chapterIdRef = useRef<string | null>(null);
-  chapterIdRef.current = focus?.id ?? null;
   const noteContextSentRef = useRef(session.noteContextSent);
   noteContextSentRef.current = session.noteContextSent;
   const runningRef = useRef(false);
   const sentPending = useRef<{
     threadId: string;
-    chapterId: string;
+    /** 这一轮落在哪一章；整本书是 `null`（`focusChapterId`）。基准只认「同为本章」或「同为整本书」的上一轮。 */
+    chapterId: string | null;
     entries: Record<string, string>;
   } | null>(null);
   const handleConversationState = useCallback(
@@ -2046,11 +2069,14 @@ function CollabTab({
     }) => {
       setConversation(state);
       if (!runningRef.current && state.running) {
-        const chapterId = chapterIdRef.current;
         sentPending.current =
-          chapterId === null || state.threadId === null
+          state.threadId === null
             ? null
-            : { threadId: state.threadId, chapterId, entries: entrySignatures(listRef.current) };
+            : {
+                threadId: state.threadId,
+                chapterId: focusChapterId(focusRef.current),
+                entries: entrySignatures(listRef.current),
+              };
       }
       if (runningRef.current && !state.running) {
         const sent = sentPending.current;
@@ -2243,8 +2269,9 @@ function CollabTab({
    * ——判不出基准，下半段留空，不把整张清单当成「全是新增」。
    */
   const sent = threadId === null ? undefined : session.sentContext[threadId];
+  // 整本书那一头两边都是 `null`：空书里说的上一轮，就是这一轮的基准（同为整本书）。建了第一章之后就对不上了。
   const contextBasis =
-    sent !== undefined && focus !== null && sent.chapterId === focus.id ? sent.entries : null;
+    sent !== undefined && sent.chapterId === focusChapterId(focus) ? sent.entries : null;
   /**
    * 这一句另起一条对话（接续规则判成 `new`，而手上这条已经说过话了）。
    *
@@ -2256,11 +2283,9 @@ function CollabTab({
    * 顺序要紧：先 `pinThread` 再 `askAgainAt`。两个都是同一拍里的 setState，新的 `PinnedThread`
    * 挂起来时手上的 `pendingAsk.threadId` 已经等于它自己的 `threadId`，它那个 effect 当拍就认得下来。
    *
-   * 没有焦点章就 mint 不出 id：**交回 `false`，不是静默 return**——交回 `true` 会让输入框照样清空，
-   * 而那句话哪儿都没去。
+   * ~~没有焦点章就 mint 不出 id：**交回 `false`**~~——焦点永远在了（没有章就是整本书），这一支随它删。
    */
   const startNewThreadWith = (text: string): boolean => {
-    if (focus === null) return false;
     const id = newThreadId(focus);
     session.pinThread({ threadId: id });
     session.askAgainAt({ threadId: id, text, derivedFromItemId: null, direction: null });
@@ -2332,7 +2357,8 @@ function CollabTab({
   const newThread = {
     blocked: newThreadBlocked,
     onNew: () => {
-      if (focus === null || newThreadBlocked) return;
+      // ~~`focus === null ||`~~：空书上焦点是整本书，「＋ 新对话」照样开得出来（2026-10-01）。
+      if (newThreadBlocked) return;
       /*
         **不建，只是进到一个还没建的新对话界面**（⑤-3d）。作者 2026-09-17 答「同意」：点了只进
         一个还没建的新对话界面，列表里不多一行，发出第一句才建。
@@ -2390,7 +2416,8 @@ function CollabTab({
     <>
     <CollabPane
       view={view}
-      chapterLabel={focus === null ? null : lookupChapterName(focus.id)}
+      // 抬头那一行小字：钉在哪。书里还没有章时是「整本书」（`focusLabel`）。
+      chapterLabel={focusLabel(focus, lookupChapterName)}
       title={conversation.firstQuestion}
       onHistory={() => setView({ kind: "index" })}
       newThread={newThread}
@@ -2428,6 +2455,7 @@ function CollabTab({
           onDirectoryMemory={setDirectoryMemory}
           current={currentThread}
           chatDisabled={conversation.disabled}
+          wholeBook={focus.kind === "work"}
           filter={historyFilter}
           onFilter={setHistoryFilter}
           lookupChapterName={lookupChapterName}
@@ -3020,8 +3048,8 @@ function ChangeListTab({
   */
   const revealItem = useRevealItem();
   const existenceGate = useExistenceGate();
-  const { chapter } = useChapter();
-  const focus = chapterFocus(chapter?.id ?? null);
+  // ~~`const { chapter } = useChapter(); const focus = chapterFocus(chapter?.id ?? null);`~~——两样这一格都没读（2026-10-01 撤，
+  // 焦点多了整本书那一种，留着一个没人读的旧写法只会让下一个人以为卡跟着章走）。
   // 页边提议卡读的是**正在说的那一条**的清单：由画它的那一格（`CollabTab`）递下来，不各自从焦点
   // 算、~~也不各自去会话上读那枚钉子~~（⑤-3d，理由写在那个 prop 上）。旧对话里没处理的提议不在
   // 这里——作者接受了这笔代价，由历史那一行上的小红点补。
@@ -4729,11 +4757,7 @@ function ContextSectionBlock({
               setNoting={setNoting}
             />
           ))}
-          {section.entries.length === 0 && (
-            <div className="rounded-xl border border-dashed border-[#ded4c9] px-3 py-2.5 text-[12px] text-[#a99e92]">
-              这一区暂时没有内容
-            </div>
-          )}
+          {section.entries.length === 0 && <EmptySection />}
         </div>
       )}
 
@@ -4794,6 +4818,15 @@ function ContextSectionBlock({
   );
 }
 
+/** 清单里空着的那一区那一句。「当前选区」那一区空着（书里还没有章）也说这一句，同一个长相。 */
+function EmptySection() {
+  return (
+    <div className="rounded-xl border border-dashed border-[#ded4c9] px-3 py-2.5 text-[12px] text-[#a99e92]">
+      这一区暂时没有内容
+    </div>
+  );
+}
+
 /**
  * 清单每一区底下那一颗「＋ 添加…」。
  *
@@ -4816,7 +4849,12 @@ function AddButton({ label, onClick }: { label: string; onClick: () => void }) {
 /** ①当前选区 — the words under the caret, never ticked off. */
 function SelectionCard({ section }: { section: ContextSection }) {
   const entry = section.entries[0];
-  if (entry === undefined || entry.detail.kind !== "selection") return null;
+  /*
+    书里还没有章：没有光标可言，这一区是空的（`contextList.ts` 的 `selectionSection`，2026-10-01）。照别的空区那一句说，
+    ~~`return null`~~——那样屏幕上只剩一行孤零零的「当前选区」抬头，看着像少画了什么。
+  */
+  if (entry === undefined) return <EmptySection />;
+  if (entry.detail.kind !== "selection") return null;
   return (
     <div className="rounded-xl border border-[#e1d4c3] bg-white p-3">
       <div className="text-[12px] text-[#a0958a]">{entry.detail.where}</div>
@@ -5557,6 +5595,15 @@ export function WriteSurface() {
   }, [finding, redo, undo, session.liveLocked]);
 
   /**
+   * 点一下 live 画的那一处 → 回侧栏看那张卡（L7x）。没有正亮着的那一条时是 `null`。
+   *
+   * **在 `chapter === null` 那道闸之前调**（2026-10-01）：hook 不能写在提前 return 后面。~~写在闸后面~~——空书上建出第一章
+   * （侧栏「建第一章」、采纳一条「新添一章」）这一屏不卸、从闸前那一支换到闸后那一支，hook 多出一个，React 当场报「hook
+   * 的次序变了」（`empty-book-collab.test.tsx` 的 live 那一条收 `console.error` 收到的就是它）。
+   */
+  const revealLive = useRevealLiveItem();
+
+  /**
    * A package with no chapters has nothing to type into: the column below is
    * built out of one chapter's text, beats and caret, and there is no honest
    * stand-in for a chapter that does not exist. So the surface says that and
@@ -5565,6 +5612,11 @@ export function WriteSurface() {
    * This is the one guard the whole file needs. `useChapter` hands back the
    * chapter, its text and its two story times together, so ruling out the
    * empty case here rules it out for every line after it.
+   *
+   * **右边那一栏照样挂**（作者 2026-10-01：「包括没有章节的时候，右侧也应该有协作侧边栏」）：和有章时同一个
+   * `WriteSidebar`——同一个 `CollabPaneSlot`、同一套抬头（预览横幅）。~~这一支只画结构树和中间那一句~~：右栏
+   * 不在，协作格就没有落脚的地方，底栏那一条也跟着不画（`CollabDock` 的 `shown` 数的是侧栏里的空位置）。
+   * 协作在这里钉的是整本书（`CollabTab` 的 `collabFocus`）。
    */
   if (chapter === null) {
     return (
@@ -5582,6 +5634,8 @@ export function WriteSurface() {
             </p>
           </div>
         </main>
+        {/* 没有章就没有节拍模式可言，不淡。 */}
+        <WriteSidebar dimmed={false} />
       </div>
     );
   }
@@ -5620,8 +5674,9 @@ export function WriteSurface() {
    *
    * 还没定范围的回 `null`：那一拍没压在正文上，界也就无处可画（定位不住就不画）。
    */
-  /** 点一下 live 画的那一处 → 回侧栏看那张卡（L7x）。没有正亮着的那一条时是 `null`。 */
-  const revealLive = useRevealLiveItem();
+  /*
+    ~~`const revealLive = useRevealLiveItem();`~~——挪到了 `chapter === null` 那道闸**上面**（见那里）。
+  */
   const beatSpanOf = (beatId: string): LiveSpan | null => {
     for (const one of session.planWork.chapters) {
       const beat = one.beats.find((each) => each.id === beatId);

@@ -803,11 +803,22 @@ describe("工具摘要 · read_context_list 说的是「重算哪一处的清单
     );
   });
 
-  it("chapter_id 缺了、不是字符串、或是空串 —— 只留工具名", () => {
-    // 焦点没有章就没有落点，剩下三格再全，也说不清是在重算哪儿的清单。
+  it("chapter_id 不是字符串、或是空串 —— 只留工具名；缺了却给了节拍，也只留工具名", () => {
+    // ~~焦点没有章就没有落点~~——2026-10-01 起章不填就是整本书（下一条）。坏了的照旧只留工具名：空串、数字是
+    // 「给了但没存住」，不当成缺省悄悄说「整本书」。节拍离了章没有着落，章不填却给了节拍，说不清是哪儿。
     expect(summary({ beat_id: "b5", selection: "青绫纸", at: "t1" })).toBeNull();
     expect(summary({ chapter_id: "" })).toBeNull();
     expect(summary({ chapter_id: 7 })).toBeNull();
+  });
+
+  it("chapter_id 不填 —— 重算的是整本书那一份（书里还没有章的时候）", () => {
+    // 后端 `read_context_list` 的 `chapter_id` 2026-10-01 起可缺省：不填就是整本书，空书上模型没有章 id 可给。
+    for (const rest of [{}, { chapter_id: null }, { chapter_id: undefined }]) {
+      expect(summary(rest)).toBe("重算上下文清单 · 整本书");
+    }
+    expect(summary({ chapter_id: null, selection: "青绫纸", at: "t1" })).toBe(
+      "重算上下文清单 · 整本书 · 「青绫纸」 · 在「雨夜之后」",
+    );
   });
 
   it("三个可缺省的格子在场但坏了 —— 只留工具名，不当成缺省悄悄跳过", () => {

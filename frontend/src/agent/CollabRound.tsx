@@ -13,6 +13,7 @@ import {
 } from "./directions";
 import type { ChangeItemView } from "../api/writes";
 import type { ChatFailure } from "./errors";
+import { focusLabel } from "./focus";
 import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
@@ -388,6 +389,8 @@ export function CollabRound({
     nowTimeId,
   );
   const time = round.createdAt === null ? null : relativeTime(round.createdAt, new Date());
+  /** 这一轮钉在哪：「整本书」、那一章现在的名字、或者「已删除的章」。认不出是 `null`，不印。 */
+  const where = round.focus === null ? null : focusLabel(round.focus, lookups.lookupChapterName);
 
   useEffect(() => {
     if (processRequest !== null && hasProcess) setTab("process");
@@ -433,9 +436,21 @@ export function CollabRound({
       }}
       className="rounded-xl border border-[#e6ddd1] bg-white px-3.5 pb-3 pt-2.5 shadow-[0_1px_2px_rgba(60,40,20,0.04)]"
     >
-      {/* 时间读不出来（旧记录、本次会话里还没配上发送时刻）就只写第几轮，不印一个猜的时间。 */}
+      {/*
+        时间读不出来（旧记录、本次会话里还没配上发送时刻）就只写第几轮，不印一个猜的时间。
+
+        中间那一格是**这一轮钉在哪**（CONTROL 2026-10-01）：一条对话可以跨焦点——空书里开的那一条，前几轮钉在整本书上，
+        建了第一章之后接着说的那几轮钉在那一章上——每一轮印自己那一个。认不出（旧记录没写焦点）就不印，同时间那条规矩。
+      */}
       <div className="text-[11px] text-[#b3a89c]">
-        {time === null ? `第 ${ordinal} 轮` : `第 ${ordinal} 轮 · ${time}`}
+        第 {ordinal} 轮
+        {where !== null && (
+          <>
+            {" · "}
+            <span data-round-focus="">{where}</span>
+          </>
+        )}
+        {time !== null && ` · ${time}`}
       </div>
       <UserBubble text={round.question} />
       <Sources

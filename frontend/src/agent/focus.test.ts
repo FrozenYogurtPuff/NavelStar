@@ -1,12 +1,20 @@
 import { describe, expect, it } from "vitest";
 import {
   chapterFocus,
+  collabFocus,
+  DELETED_CHAPTER,
+  focusChapterId,
   focusHeader,
+  focusLabel,
   liveNowTimeId,
+  parseFocus,
   sameFocus,
   threadIdForFocus,
+  WHOLE_BOOK,
+  WORK_FOCUS,
   type AgentFocus,
 } from "./focus";
+import { newThreadId } from "./activeThread";
 
 const CHAPTER: AgentFocus = { kind: "chapter", id: "01J8ZC" };
 
@@ -56,6 +64,50 @@ describe("焦点", () => {
     expect(sameFocus(null, CHAPTER)).toBe(false);
     expect(sameFocus(CHAPTER, { kind: "chapter", id: "01J8ZC" })).toBe(true);
     expect(sameFocus(CHAPTER, { kind: "chapter", id: "other" })).toBe(false);
+  });
+});
+
+describe("整本书那一种焦点（书里还没有章，2026-10-01）", () => {
+  it("没有章就钉在整本书上，有章照旧钉在章上——协作这一格永远有焦点", () => {
+    expect(collabFocus(null)).toEqual(WORK_FOCUS);
+    expect(collabFocus(undefined)).toEqual(WORK_FOCUS);
+    expect(collabFocus("")).toEqual(WORK_FOCUS);
+    expect(collabFocus("c1")).toEqual({ kind: "chapter", id: "c1" });
+  });
+
+  it("header 只有 kind 一个键——不带 id，不带书名", () => {
+    expect(focusHeader(WORK_FOCUS)).toBe('{"kind":"work"}');
+    expect(JSON.parse(focusHeader(WORK_FOCUS))).toEqual({ kind: "work" });
+  });
+
+  it("thread id：旧形状的章 id 一个字没动；整本书那一条新对话是 work~<ULID>", () => {
+    expect(threadIdForFocus({ kind: "chapter", id: "a" })).toBe("chapter:a");
+    expect(threadIdForFocus(WORK_FOCUS)).toBe("work");
+    expect(newThreadId(WORK_FOCUS, "01J8ZC")).toBe("work~01J8ZC");
+    expect(newThreadId({ kind: "chapter", id: "c1" }, "01J8ZC")).toBe("chapter:c1~01J8ZC");
+  });
+
+  it("落在哪一章：整本书是 null", () => {
+    expect(focusChapterId(WORK_FOCUS)).toBeNull();
+    expect(focusChapterId(null)).toBeNull();
+    expect(focusChapterId(CHAPTER)).toBe("01J8ZC");
+    expect(sameFocus(WORK_FOCUS, { kind: "work" })).toBe(true);
+    expect(sameFocus(WORK_FOCUS, CHAPTER)).toBe(false);
+  });
+
+  it("屏幕上怎么叫：整本书 / 章名 / 已删除的章", () => {
+    const names = (id: string) => (id === "c1" ? "第1章 夜巡" : null);
+    expect(focusLabel(WORK_FOCUS, names)).toBe(WHOLE_BOOK);
+    expect(focusLabel({ kind: "chapter", id: "c1" }, names)).toBe("第1章 夜巡");
+    expect(focusLabel({ kind: "chapter", id: "gone" }, names)).toBe(DELETED_CHAPTER);
+  });
+
+  it("服务端那个自由形状的焦点：整本书认得出，不和「认不出」混成一个 null", () => {
+    expect(parseFocus({ kind: "work" })).toEqual(WORK_FOCUS);
+    expect(parseFocus({ kind: "chapter", id: "c1" })).toEqual({ kind: "chapter", id: "c1" });
+    for (const unreadable of [null, undefined, "work", {}, { kind: "chapter" }, { kind: "chapter", id: "" }, { kind: "beat", id: "b1" }]) {
+      expect(parseFocus(unreadable)).toBeNull();
+    }
   });
 });
 

@@ -177,11 +177,19 @@ async function stop(child: Child): Promise<void> {
 }
 
 export async function startWorld(): Promise<World> {
-  return startSeededWorld(false, false);
+  return startSeededWorld(false, "plain");
 }
 
 export async function startGatedWorld(): Promise<World> {
-  return startSeededWorld(true, true);
+  return startSeededWorld(true, "gated");
+}
+
+/**
+ * 一份**新建的空包**，后端换成一个会说话的确定模型（`backend/e2e_fixture.py` 的 `echo-server`：每一轮回「收到：<那一句>（这一轮
+ * 钉在哪）」）。空书协作那一条（`collab-empty-book.spec.ts`）用：要真的发一句、真的回答出来，又不许起真模型。
+ */
+export async function startEchoWorld(): Promise<World> {
+  return startSeededWorld(false, "echo");
 }
 
 /**
@@ -189,10 +197,14 @@ export async function startGatedWorld(): Promise<World> {
  * 写入链 E2E 要从「给作品起名」开始，不能被这一类结构提议用例改掉起点。
  */
 export async function startSampleWorld(): Promise<World> {
-  return startSeededWorld(true, false);
+  return startSeededWorld(true, "plain");
 }
 
-async function startSeededWorld(sample: boolean, gated: boolean): Promise<World> {
+/** 后端跑哪一种：产品原样（`plain`）、停在第一条提议之后的 gated 模型、回声模型（`echo`）。 */
+type BackendMode = "plain" | "gated" | "echo";
+
+async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<World> {
+  const gated = mode === "gated";
   const python = resolvePython();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "navelstar-e2e-"));
   const configHome = path.join(dir, "config");
@@ -220,7 +232,9 @@ async function startSeededWorld(sample: boolean, gated: boolean): Promise<World>
   // 再是同一个世界，而那种偏差不会红，只会让结论变得说不清。
   const backendArgs = gated
     ? ["-m", "backend.e2e_fixture", "gated-server", packagePath, "--gate-dir", gateDir!, "--host", "127.0.0.1", "--port", String(backendPort)]
-    : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
+    : mode === "echo"
+      ? ["-m", "backend.e2e_fixture", "echo-server", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)]
+      : ["-m", "backend", packagePath, "--host", "127.0.0.1", "--port", String(backendPort)];
   const spawnBackend = () =>
     trace(
       spawn(python, backendArgs, {

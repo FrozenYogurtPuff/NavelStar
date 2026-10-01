@@ -65,7 +65,7 @@ function makeRound(segments: readonly RoundSegment[], overrides: Partial<Round> 
     answerUnavailable: false,
     running: false,
     createdAt: null,
-    chapterId: null,
+    focus: null,
     source: "stored",
     ...overrides,
   };

@@ -1051,3 +1051,24 @@ type NotTensed<T> = T extends Tensed ? false : true;
 
 type ChapterIsNotTensed = AssertTrue<NotTensed<Chapter>>;
 type VolumeIsNotTensed = AssertTrue<NotTensed<Volume>>;
+
+describe("落不到一章上（书里还没有章，2026-10-01）", () => {
+  /*
+    空书上协作钉在整本书上，`useContextList` 拿空串当章 id 去算。~~「当前选区」写一行「未知章节」~~：那是编出来的一章，
+    送出去就是「【正在写的位置】章 （空）/ 未知章节」。现在那一区空着，送出去的字里整段不出现；不跟章走的照常。
+  */
+  it("当前选区那一区空着，送出去的字里没有「正在写的位置」，也没有「未知章节」", () => {
+    const list = buildContextList(work, { at: { chapterId: "", beatId: null } }, null);
+    const selection = list.sections.find((section) => section.id === "selection");
+    expect(selection?.entries).toEqual([]);
+    const sent = renderContextList(list);
+    expect(sent).not.toContain("【正在写的位置】");
+    expect(sent).not.toContain("未知章节");
+    // 不跟章走的照常：设定卡、参考资料还在。
+    expect(sent).toContain("【设定与关系】");
+    expect(sent).toContain("【参考资料】");
+    // 地基：落在真有的一章上时，这一区是有一行的。
+    const onChapter = buildContextList(work, { at: { chapterId: "c1", beatId: null } }, null);
+    expect(onChapter.sections.find((section) => section.id === "selection")?.entries).toHaveLength(1);
+  });
+});

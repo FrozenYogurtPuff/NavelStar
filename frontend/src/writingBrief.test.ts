@@ -294,10 +294,16 @@ describe("写作简报 · 此刻在场与称谓", () => {
 });
 
 describe("写作简报 · 空包与没有章的时候", () => {
-  it("找不到当前章：跟着章走的那两块都空着", () => {
+  it("找不到当前章：三块都空着——「此刻在场」也不例外", () => {
     /*
-      **「此刻在场」不跟着章走**，它只问此刻——所以那一块照旧有内容，这是对的：作者
-      还没建章的时候，「书里此刻有谁」这件事仍然成立。两块空着，那一块照常。
+      ~~**「此刻在场」不跟着章走**，它只问此刻——所以那一块照旧有内容，这是对的：作者
+      还没建章的时候，「书里此刻有谁」这件事仍然成立。两块空着，那一块照常。~~
+
+      **CONTROL 2026-10-01 推翻了上面那一段**（作者：「没有上下文嵌入的条目你就留空」；CONTROL 列的依赖「这一章」的
+      那几段里有「此刻在场」）：「此刻」是从光标那一处读出来的，书里没有章就没有台上可言，列一份「此刻在场」是替作者
+      编了一场戏。设定卡照常在「关联设定与关系」那一段里（`buildContextList`，不归这一块）。
+
+      变异点：把 `buildWritingBrief` 里 `chapter === undefined ? emptySection("cast") :` 那一截拿掉——这一条红。
 
       ~~三块~~：文风样例 2026-09-19 整块取消了（作者：「文风样例 取消掉吧」）。
     */
@@ -306,9 +312,11 @@ describe("写作简报 · 空包与没有章的时候", () => {
       { chapterId: "没有这一章", beatId: null },
       "t3",
     );
-    expect([passage, beats].map((section) => section.entries.length)).toEqual([0, 0]);
-    [passage, beats].forEach((section) => expect(sent(section)).toBe(""));
-    expect(cast.entries.length).toBeGreaterThan(0);
+    expect([passage, beats, cast].map((section) => section.entries.length)).toEqual([0, 0, 0]);
+    [passage, beats, cast].forEach((section) => expect(sent(section)).toBe(""));
+    // 地基：同一个此刻、落在真有的一章上时，这一块是有人的——不然上面那个 0 问的不是「没章就空」。
+    const onStage = buildWritingBrief(sample, { chapterId: "c3", beatId: null }, "t3")[2];
+    expect(onStage.entries.length).toBeGreaterThan(0);
   });
 
   it("简报这几块，次序钉死 —— 文风样例整块没了，前情提要那一格也没了", () => {

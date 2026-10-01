@@ -36,7 +36,7 @@ import { railResultLine, roundOutcome } from "./collabOutcome";
 import { continuationFor } from "./continuation";
 import type { ChatFailure } from "./errors";
 import { JumpRail, useRoundJumps, type RailRound } from "./JumpRail";
-import { type AgentFocus } from "./focus";
+import { focusChapterId, type AgentFocus } from "./focus";
 import {
   buildRounds,
   mergeRounds,
@@ -657,10 +657,10 @@ function PinnedThread({
   /** 第 n 次发送的时刻（ISO 串），同上按位置配回——每一轮抬头上那个时间（D16）。库里读回来的轮次用服务端给的。 */
   const sentAt = useRef<string[]>([]);
   /**
-   * 第 n 次发送时光标在哪一章，同上按位置配回——接续规则（`continuation.ts`）拿最后一轮的它判
-   * 「这一句跨没跨章」。库里读回来的轮次从服务端那一轮自己的 `focus` 认。
+   * 第 n 次发送时钉在哪（某一章 / 整本书），同上按位置配回——接续规则（`continuation.ts`）拿最后一轮的它判
+   * 「这一句跨没跨章」，每一轮的抬头照它印。库里读回来的轮次从服务端那一轮自己的 `focus` 认。
    */
-  const sentFocus = useRef<(string | null)[]>([]);
+  const sentFocus = useRef<(AgentFocus | null)[]>([]);
   /** 接续那个框正悬着。发送键按不下去——回车按两下不许开出两个框。 */
   const [deciding, setDeciding] = useState(false);
   /** 同一件事的同步那一份：两下落在同一拍里时 state 还没来得及变，靠它挡住第二下（同 `waitingRef`）。 */
@@ -712,7 +712,7 @@ function PinnedThread({
         // 取的是 `params` 那个**活引用**里当下的焦点，也就是这一轮真的发出去的那一个，不是渲染
         // 时顺手抄下来的一份。这三笔同一拍压进去，而且是在 `runtime.thread.append` **之前**——
         // 一轮就算之后失败了，它的时刻和章也已经记在那个位置上了（失败那一轮照样算「上一轮」）。
-        sentFocus.current = [...sentFocus.current, params.current.focus.id];
+        sentFocus.current = [...sentFocus.current, params.current.focus];
         setContextRevision((value) => value + 1);
         setFailure(null);
         runtime.thread.append(text);
@@ -1027,13 +1027,19 @@ function PinnedThread({
     // 上一问的框还悬着：这一下不算数（回车按两下不许开出两个框）。
     if (decidingRef.current) return false;
     const last = lastRoundRef.current;
+    /*
+      规则只认章：整本书（书里还没有章）那一头是 `null`，判成「判不出是不是跨章」、接着说（`continuationFor`）。
+      所以空书里开的那一条，建了第一章之后照样接着说——前几轮钉在整本书上、后几轮钉在那一章上（CONTROL 2026-10-01）。
+    */
+    const lastChapterId = focusChapterId(last?.focus);
+    const chapterId = focusChapterId(focus);
     const decision = continuationFor({
       // 「在某条具体对话里」= 眼前就是它、而且它说过话。看目录时这一片是藏着的
       // （`transcriptHidden`），按 ⑤ 的原话那就算「不在任何具体对话」。
       inThread: !transcriptHidden && roundCountRef.current > 0,
-      lastChapterId: last?.chapterId ?? null,
+      lastChapterId,
       lastAskedAt: last?.createdAt ?? null,
-      chapterId: focus.id,
+      chapterId,
       now: new Date(),
       settings: currentContinuationSettings(),
     });
@@ -1043,13 +1049,14 @@ function PinnedThread({
       // 就在它里面说。判定层只说 `new`，「要不要真换一条」只有这一层知道（它知道轮数）。
       return roundCountRef.current === 0 ? sendHere(text) : startAnother(text);
     }
-    // `ask`：没人接就退回「就在这一条里说」——问不出来时不许把话吞掉。
-    if (onAskContinuation === undefined) return sendHere(text);
+    // `ask`：没人接就退回「就在这一条里说」——问不出来时不许把话吞掉。`chapterId` 那一支给编译器：两头都落在章上
+    // 才判得出 `ask`（`continuationFor` 里「判不出就接着说」那一道），整本书走不到这里。
+    if (onAskContinuation === undefined || chapterId === null) return sendHere(text);
     decidingRef.current = true;
     setDeciding(true);
     return onAskContinuation({
-      lastChapterId: last?.chapterId ?? null,
-      chapterId: focus.id,
+      lastChapterId,
+      chapterId,
       lastAskedAt: last?.createdAt ?? null,
     }).then((answer) => {
       decidingRef.current = false;
@@ -1069,7 +1076,15 @@ function PinnedThread({
         onDismiss={() => setBlocked(false)}
       />
     ) : null;
-  const composerProps = { text: draft, onTextChange: setDraft, waiting, deciding, notice: unsavedNotice };
+  const composerProps = {
+    text: draft,
+    onTextChange: setDraft,
+    waiting,
+    deciding,
+    notice: unsavedNotice,
+    // 书里还没有章时没有「这一章」可言（作者 2026-10-01 那一单）：框上那句话跟着焦点说。
+    label: focus.kind === "work" ? COMPOSER_LABEL_WHOLE_BOOK : COMPOSER_LABEL,
+  };
   /**
    * 停用那一张的**后备版**：告示、「去设置里配」、两个下拉。
    *
@@ -1309,6 +1324,11 @@ function FailureNote({ failure }: { failure: ChatFailure }) {
 const COMPOSER_LINE_HEIGHT = 20;
 const COMPOSER_MAX_LINES = 5;
 
+/** 输入框那句话（可访问名 + 占位字）。钉在某一章上时是这一句。 */
+const COMPOSER_LABEL = "对这一章说点什么";
+/** 钉在整本书上（书里还没有章）时那一句。 */
+const COMPOSER_LABEL_WHOLE_BOOK = "对这本书说点什么";
+
 /**
  * 写入没存上、这一句先不发时，输入框上面那一句（145-FE）。
  *
@@ -1343,6 +1363,7 @@ function Composer({
   onCollapse,
   disabledReason = null,
   onOpenSettings,
+  label = COMPOSER_LABEL,
 }: {
   /** 框里的字。由 `CollabThread` 拿着——没发出去的那句话也要能落回框里（见那边的 `draft`）。 */
   text: string;
@@ -1385,6 +1406,8 @@ function Composer({
   disabledReason?: string | null;
   /** 「去设置里配」按下去做什么。停用着却不给这颗，等于把作者点进来的目的收走。 */
   onOpenSettings?: () => void;
+  /** 框上那句话（可访问名，占位字后面多一个「…」）。缺省是「对这一章说点什么」。 */
+  label?: string;
 }) {
   /**
    * 这一下送不送得出去。**只此一条**：发送按钮的 `disabled` 和 Enter 读的是同一个
@@ -1453,7 +1476,7 @@ function Composer({
   const box = (
     <textarea
         ref={boxRef}
-        aria-label="对这一章说点什么"
+        aria-label={label}
         value={text}
         onChange={(event) => onTextChange(event.target.value)}
         readOnly={waiting}
@@ -1473,7 +1496,7 @@ function Composer({
           submit();
         }}
         rows={floating ? 1 : 3}
-        placeholder="对这一章说点什么…"
+        placeholder={`${label}…`}
         className={`w-full resize-none bg-transparent text-[13px] leading-5 text-[#3f4844] outline-none${
           floating ? " overflow-y-auto" : ""
         }`}

@@ -666,15 +666,23 @@ function ruleSection(work: Work): ContextSection {
   };
 }
 
+/**
+ * 「当前选区」——光标落在哪一章（哪一拍）、选中了哪几个字。
+ *
+ * **找不到那一章（书里还没有章）就是空的一区**（2026-10-01）。~~写成一行「未知章节」~~：那是编出来的一章——发出去
+ * 的字里多一段「【正在写的位置】章 （空）/ 未知章节」，模型拿着一个不存在的落点作答。空着的这一区 `renderContextList`
+ * 自己会跳过，面板上照别的空区那一句说（`VariantAWrite` 的 `SelectionCard`）。后端 `context_list.py` 同一条规矩。
+ * 黄金合同（`contracts/context-list-golden.json`）十二条都落在真有的章上，碰不到这一支。
+ */
 function selectionSection(
   work: Work,
   chapter: Chapter | undefined,
   beatTitle: string | null,
   selection: string,
 ): ContextSection {
-  const label = chapter ? chapterLabel(work, chapter.id) : "未知章节";
-  const where =
-    chapter && beatTitle ? `${label} ·「${beatTitle}」这一节拍` : label;
+  if (!chapter) return { id: "selection", title: "当前选区", hint: "", more: 0, entries: [] };
+  const label = chapterLabel(work, chapter.id);
+  const where = beatTitle ? `${label} ·「${beatTitle}」这一节拍` : label;
 
   return {
     id: "selection",

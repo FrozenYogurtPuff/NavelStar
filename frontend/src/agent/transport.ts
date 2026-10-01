@@ -2,7 +2,7 @@ import { HttpAgent, type HttpAgentFetchFn, type RunAgentInput } from "@ag-ui/cli
 import { API_BASE } from "../api/client";
 import type { DirectionPick } from "./directions";
 import { classifyChatFailure, type ChatFailure } from "./errors";
-import { focusHeader, type AgentFocus } from "./focus";
+import { focusHeader, parseFocus, type AgentFocus } from "./focus";
 import { parseStoredThread, type StoredThread } from "./rounds";
 
 /**
@@ -271,11 +271,15 @@ export async function loadStoredThread(
 
 export const AGENT_THREADS_URL = `${API_BASE}/agent/threads`;
 
-/** 目录里的一条脉络。`chapterId` 是从服务端那个自由形状的 `focus` 里认出来的。 */
+/** 目录里的一条脉络。`focus` 是从服务端那个自由形状的 `focus` 里认出来的。 */
 export type ThreadSummary = {
   threadId: string;
-  /** 认不出是哪一章就是 `null`——**不是**丢掉这一条，见 `parseThreadList`。 */
-  chapterId: string | null;
+  /**
+   * 这一条第一轮钉在哪（服务端 `thread.focus_json` 是建起来那一轮的焦点）：某一章，或者整本书。
+   * 认不出就是 `null`——**不是**丢掉这一条，见 `parseThreadList`。~~`chapterId`：只认章~~——空书上开的那一条
+   * 钉在整本书上，只认章的话它和「认不出」长成同一个样子。
+   */
+  focus: AgentFocus | null;
   updatedAt: string;
   roundCount: number;
   /** 服务端截到 200 字；没有过任何一句话时是 `null`。 */
@@ -295,7 +299,7 @@ function readString(row: Record<string, unknown>, key: string): string | null {
  * 把 `GET /agent/threads` 的回包认成目录。
  *
  * `focus` 在生成出来的类型里是一个自由字典（`{[key: string]: unknown}`），所以
- * 「这条脉络是哪一章」只能在运行时认。认不出来的照样留在目录里、`chapterId` 记
+ * 「这条脉络钉在哪」只能在运行时认（`parseFocus`，和每一轮那边是同一个）。认不出来的照样留在目录里、`focus` 记
  * 成 `null`：一条脉络在界面上消失，比它显示成「不知道是哪一章」更难被发现。
  */
 export function parseThreadList(body: unknown): ThreadSummary[] {
@@ -306,18 +310,9 @@ export function parseThreadList(body: unknown): ThreadSummary[] {
     const row = item as Record<string, unknown>;
     const threadId = readString(row, "threadId");
     if (threadId === null) continue;
-    const focus = row.focus;
-    const focusRow =
-      typeof focus === "object" && focus !== null
-        ? (focus as Record<string, unknown>)
-        : {};
-    const chapterId =
-      focusRow.kind === "chapter" && typeof focusRow.id === "string"
-        ? focusRow.id
-        : null;
     threads.push({
       threadId,
-      chapterId,
+      focus: parseFocus(row.focus),
       updatedAt: readString(row, "updatedAt") ?? "",
       roundCount:
         typeof row.roundCount === "number" && Number.isFinite(row.roundCount)

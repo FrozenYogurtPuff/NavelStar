@@ -32,7 +32,14 @@ function requestsTo(path: string) {
       method: (init?.method ?? "GET").toUpperCase(),
       body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
     }))
-    .filter((sent) => sent.url.includes(path));
+    /*
+      认的是**路径那一段**（`/api` 后面、`?` 前面），~~`url.includes(path)`~~：空书上协作钉在整本书上（2026-10-01），开页那一拍
+      读的那条还没建的对话是 `GET /api/agent/threads/work~<ULID>`，子串里正好有一个 `/work`，被当成了改书名那一笔。
+    */
+    .filter((sent) => {
+      const pathname = new URL(sent.url, "http://localhost").pathname;
+      return pathname === `/api${path}` || pathname.startsWith(`/api${path}/`);
+    });
 }
 
 /**

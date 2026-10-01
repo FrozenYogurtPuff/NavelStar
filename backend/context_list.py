@@ -174,8 +174,16 @@ def _card_entry(work: Work, c: Mapping[str, Any], kind: str, moments: list[str |
     send_label=label if kind=='concept' else _relation_send_title(work,c)
     return {'id':f'card:{c["id"]}','section':'setting','title':label,'sendTitle':send_label,'badge':'◷ '+'+'.join(_time_title(work,v['asOf']) for v in vs),'included':True,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'card','cardId':c['id'],'cardKind':kind,'standing':project(work,c,now).get('state'),'moments':ordered,'versions':vs}}
 def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None, options: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    opt=options or {}; budget=opt.get('wordBudget',BUDGET); cap=opt.get('cap',CAP); at=focus['at']; ch=next((c for c in _items(work,'chapters') if c['id']==at.get('chapterId')),None); beat=next((b for b in (ch or {}).get('beats',[]) if b['id']==at.get('beatId')),None) if at.get('beatId') else None; sel=focus.get('selection',''); _,_,chapter_order=_narrative(work); chapter_label=_chapter_label(work,ch['id'],chapter_order) if ch else '未知章节'; where=f'{chapter_label} ·「{beat["title"]}」这一节拍' if ch and beat else chapter_label
-    story=_current_story_time(work,at); ids=[x['nodeId'] for x in story['conflicts']] if story['conflicts'] else ([story['sourceNodeId']] if story.get('sourceNodeId') else []); chain: list[Mapping[str, Any]]=[]
+    """按焦点和此刻算上下文清单。
+
+    焦点落不到一章上（``chapterId`` 为 ``None``：整本书，书里还没有章；或者那一章不在书里）时，跟着「这一章」走的那几段
+    一律空着——当前选区、计划链、章纲卷纲、关联正文；守则、设定、资料照常（2026-10-01）。~~写一行「未知章节」、
+    再拿那个不存在的落点去算故事时间~~：前者是编出来的一章，后者在 ``chapterId`` 为 ``None`` 时直接抛
+    （``None + ''``）。前端 ``contextList.ts`` 的 ``selectionSection`` 同一条规矩；黄金合同十二条都落在真有的章上。
+    """
+    opt=options or {}; budget=opt.get('wordBudget',BUDGET); cap=opt.get('cap',CAP); at=focus['at']; ch=next((c for c in _items(work,'chapters') if c['id']==at.get('chapterId')),None); beat=next((b for b in (ch or {}).get('beats',[]) if b['id']==at.get('beatId')),None) if at.get('beatId') else None; sel=focus.get('selection',''); _,_,chapter_order=_narrative(work); chapter_label=_chapter_label(work,ch['id'],chapter_order) if ch else ''; where=f'{chapter_label} ·「{beat["title"]}」这一节拍' if ch and beat else chapter_label
+    story: dict[str, Any] = _current_story_time(work, at) if ch else {'id': None, 'conflicts': []}
+    ids=[x['nodeId'] for x in story['conflicts']] if story['conflicts'] else ([story['sourceNodeId']] if story.get('sourceNodeId') else []); chain: list[Mapping[str, Any]]=[]
     for nid in ids:
         node = _node(work, nid)
         if node is not None:
@@ -195,7 +203,8 @@ def build_context_list(work: Work, focus: Mapping[str, Any], now_id: str | None,
         label = f'章纲 · {_chapter_label(work, ch["id"], chapter_order)}'
         pe.append({'id':f'plan:outline:chapter:{ch["id"]}','section':'plan','title':label,'sendTitle':label,'badge':f'{manuscript_character_count(outline)} 字' if outline else '还没写','included':bool(outline),'available':bool(outline),'pinned':False,'note':'','reason':'当前章','detail':{'kind':'outline','scope':'chapter','chapterId':ch['id'],'body':outline}})
     rule_entries=[{'id':f'rule:{r["id"]}','section':'rule','title':str(r.get('text','')),'sendTitle':str(r.get('text','')),'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'全书写作守则','detail':{'kind':'rule','ruleId':r['id'],'text':str(r.get('text',''))}} for r in _items(work,'writingRules') if r.get('enabled')]
-    sections=[{'id':'rule','title':'写作守则','hint':f'{len(rule_entries)} 项','more':0,'entries':rule_entries},{'id':'selection','title':'当前选区','hint':'','more':0,'entries':[{'id':'selection','section':'selection','title':where,'sendTitle':where,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'光标所在','detail':{'kind':'selection','where':where,'text':sel}}]},{'id':'plan','title':'计划','hint':f'{len(pe)} 项','more':0,'entries':pe}]
+    selection_entries=[{'id':'selection','section':'selection','title':where,'sendTitle':where,'badge':'','included':True,'available':True,'pinned':False,'note':'','reason':'光标所在','detail':{'kind':'selection','where':where,'text':sel}}] if ch else []
+    sections=[{'id':'rule','title':'写作守则','hint':f'{len(rule_entries)} 项','more':0,'entries':rule_entries},{'id':'selection','title':'当前选区','hint':'','more':0,'entries':selection_entries},{'id':'plan','title':'计划','hint':f'{len(pe)} 项','more':0,'entries':pe}]
     te=[]
     def ce(c: Mapping[str, Any], inc: bool, current: bool, reason: str) -> Item:
         words=c.get('wordCount',0) or manuscript_character_count(c.get('text','')); label=_chapter_label(work,c['id'],chapter_order); return {'id':f'text:{c["id"]}','section':'text','title':f'{label}（当前章）' if current else label,'sendTitle':label,'badge':f'{words} 字','included':inc,'available':True,'pinned':False,'note':'','reason':reason,'detail':{'kind':'chapter','chapterId':c['id'],'words':words,'text':c.get('text',''),'current':current,'beatTitle':beat.get('title') if current and beat else None}}

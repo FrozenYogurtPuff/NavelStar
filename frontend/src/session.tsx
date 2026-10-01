@@ -123,6 +123,7 @@ import {
   shiftBeatRangesAcrossEdits,
 } from "./manuscript";
 import {
+  buildNarrativeOrder,
   chapterLabel,
   chapterOf,
   currentStoryTime,
@@ -488,7 +489,7 @@ export type Session = {
    * 查不到这一条脉络 = **判不出基准**（重开应用、本章第一轮、跑到一半换了页）：下半段留空，
    * 不把整张清单当成「全是新增」铺开。
    */
-  sentContext: Record<string, { chapterId: string; entries: Record<string, string> }>;
+  sentContext: Record<string, { chapterId: string | null; entries: Record<string, string> }>;
   /**
    * 底栏引用条那两下要正文那一层做的事（作者 2026-09-12）：× 取消正文选区、点引用条滚到
    * 那一处。引用条长在「协作」那一段里（底栏 portal 到正文下面），正文在 `WriteSurface` 里，
@@ -770,10 +771,15 @@ export type Session = {
   waitForAsk: (derivedFromItemId: string) => Promise<AskOutcome>;
   /** 收话那一头（`CollabThread`）报：`requestId` 那一句的那一轮结束了（或者根本没发出去）。见 `waitForAsk`。 */
   notePendingAskDone: (requestId: number, outcome: AskOutcome) => void;
-  /** 这一条脉络刚跑完一轮：把它发出去的那一份清单记下来，盖掉上一份。见 `sentContext`。 */
+  /**
+   * 这一条脉络刚跑完一轮：把它发出去的那一份清单记下来，盖掉上一份。见 `sentContext`。
+   *
+   * `chapterId` 是那一轮落在哪一章；**`null` 是整本书**（书里还没有章时协作钉在整本书上，2026-10-01）——基准只认
+   * 「同为本章」或者「同为整本书」的上一轮。
+   */
   noteContextSent: (
     threadId: string,
-    chapterId: string,
+    chapterId: string | null,
     entries: Record<string, string>,
   ) => void;
   /**
@@ -2647,7 +2653,7 @@ function SessionState({
   /** 等着某一条「在此基础上修改」那一轮结局的人（`waitForAsk`），按条目 id，先来先兑现。 */
   const askWaitersRef = useRef(new Map<string, ((outcome: AskOutcome) => void)[]>());
   const [sentContext, setSentContext] = useState<
-    Record<string, { chapterId: string; entries: Record<string, string> }>
+    Record<string, { chapterId: string | null; entries: Record<string, string> }>
   >({});
   const pendingAskSequenceRef = useRef(0);
   const [collabActivity, setCollabActivity] = useState(0);
@@ -3024,6 +3030,24 @@ function SessionState({
           ).id,
     [planWork, chapterId, beatId, timeOverride],
   );
+
+  /**
+   * **书里从没有章、到有了第一章的那一下，光标落到第一章上**（2026-10-01）。
+   *
+   * `chapterId` 只在开书那一刻从作品里取一次（`initialSelection`），空书上它是 `null`；侧栏「建第一章」那条路自己会
+   * `goToChapter`，可**采纳一条「新添一章」提议**不切过去（`addChapter` 第 4 条：作者可能正在别处写）——空书上
+   * 「别处」并不存在，`chapterId` 却还停在 `null`，`useChapter` 照旧回「没有章」：书里明明有了一章，创作页还说「这个
+   * 作品还没有任何卷章」，协作也还钉在整本书上。撤回、历史版本还原把章带回来也是同一个样子。
+   *
+   * 只在 `chapterId === null` 时动：有章的书里光标在哪一章，这里一个字都不碰。取的是全书叙述顺序里的第一章
+   * （`buildNarrativeOrder`，侧栏那棵树就是这个顺序），同开书时 `initialSelection` 取第一章是一个意思。
+   */
+  useEffect(() => {
+    if (chapterId !== null || planWork.chapters.length === 0) return;
+    const { chapterOrder } = buildNarrativeOrder(planWork);
+    const first = [...chapterOrder.entries()].sort((a, b) => a[1] - b[1])[0]?.[0];
+    if (first !== undefined) setChapterId(first);
+  }, [chapterId, planWork]);
 
   const worldTimeId =
     worldTimeOverride === undefined ? nowTimeId : worldTimeOverride;

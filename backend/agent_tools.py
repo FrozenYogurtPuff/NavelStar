@@ -878,11 +878,33 @@ def _tool_context_list_shape(result: dict[str, Any], work: Mapping[str, Any]) ->
 
 
 def read_context_list(
-    work: Mapping[str, Any], chapter_id: str, beat_id: str | None = None,
+    work: Mapping[str, Any], chapter_id: str | None, beat_id: str | None = None,
     selection: str | None = None, at: str | None = None,
     now_time_id: str | None = None,
 ) -> dict[str, Any]:
-    """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。"""
+    """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。
+
+    ``chapter_id`` 为 ``None`` 是整本书（书里还没有章时协作钉在整本书上，2026-10-01）：跟着「这一章」走的那几段空着，
+    守则、设定、资料照常（``build_context_list``）。给了章 id（或准确的章名，同 ``read_chapter`` 的认法）却认不出，
+    照 ``read_chapter`` 那样答「查不到」，~~照旧算一份、当前选区写「未知章节」~~——那是编出来的一章；章名从前也认不出，
+    参数说明却一直说「给不出 id 时可以给准确的章名」。书里一章都没有时那一句换成 ``NO_CHAPTERS_MESSAGE``。
+    """
+    if chapter_id is not None:
+        chapters = _items(work, "chapters")
+        if not any(item.get("id") == chapter_id for item in chapters):
+            matches = [item for item in chapters if item.get("title") == chapter_id]
+            if len(matches) > 1:
+                return _ambiguous(
+                    f"章节「{chapter_id}」",
+                    [{"id": item.get("id"), "title": item.get("title", "")} for item in matches],
+                    work, now_time_id,
+                )
+            if not matches:
+                result = _not_found(f"章节「{chapter_id}」", work, now_time_id, ("chapters",), chapter_id)
+                if not chapters:
+                    result["message"] = NO_CHAPTERS_MESSAGE
+                return result
+            chapter_id = str(matches[0].get("id"))
     omitted_at = at is None
     if omitted_at:
         at = now_time_id or "origin"
@@ -1163,6 +1185,13 @@ NO_STORY_LINES = (
     "照实告诉作者：在计划页左边点〔新建故事线〕建一条，再让你提。"
 )
 
+# 书里一章都没有时，要一章做目标的那几个工具（读一章、改正文、章纲、节拍、拆合章……）回的那一句（2026-10-01：空书也能协作）。
+# 照 NO_STORY_LINES 的样子：说清现在为什么做不了、能做什么，不让模型以为是自己的 id 写错了、回头再去猜一个。
+NO_CHAPTERS_MESSAGE = (
+    "这本书还没有任何章，没有可以读或改的正文。要动正文，先用 propose_chapter（action=add）提议新建一章，"
+    "作者采纳之后才有章；卷、设定卡、计划、参考资料、写作守则不依赖章，照常可以提。"
+)
+
 
 def list_story_lines(work: Mapping[str, Any]) -> dict[str, Any]:
     """Story lines in plan order, with how many plan nodes hang on each."""
@@ -1231,7 +1260,8 @@ def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: 
         raise InvalidTarget("落点不在目标卷")
     normalized = normalize_chapter_title(title)
     if not normalized or normalize_chapter_title(normalized) != normalized:
-        raise InvalidTarget("章标题无效")
+        # 空书上建第一章，模型最常给的就是「第一章」——号剥掉之后是空的。光说「无效」它只会再试一个同样的（2026-10-01）。
+        raise InvalidTarget("章标题无效：章名里不写「第X章」这种号（号按位置自动排），只写名字，如「夜巡」")
     chapter_id = _new_ulid()
     payload = {"chapterId": chapter_id, "volumeId": volume_id, "afterId": after_id, "title": normalized, "text": text, "outline": outline}
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind="chapter.add", target={"volumeId": volume_id, "afterId": after_id}, payload=payload, rationale=rationale, base={})

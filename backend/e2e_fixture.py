@@ -808,6 +808,47 @@ def _gated_model(gate_dir: str | Path) -> Any:
     return FunctionModel(stream_function=scripted_response)
 
 
+def _echo_model() -> Any:
+    """Deterministic model for the empty-book browser e2e: every round answers with the author's own sentence.
+
+    答话里再带一句「这一轮钉在哪」——读的是后端真拼给模型的那段开场（``_focus_line``），所以浏览器里看见
+    「钉在整本书上」，说明前端发的焦点、后端拼的那一句、存下的那一轮是同一条链（2026-10-01：空书也能协作）。
+    """
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+    from pydantic_ai.models.function import FunctionModel
+
+    async def scripted_response(messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+        requests = [message for message in messages if isinstance(message, ModelRequest)]
+        latest = requests[-1] if requests else None
+        prompts = [part for part in (latest.parts if latest is not None else []) if isinstance(part, UserPromptPart)]
+        question = str(prompts[-1].content) if prompts else ""
+        instructions = (latest.instructions or "") if latest is not None else ""
+        where = (
+            "这一轮钉在整本书上" if "当前焦点是整本书" in instructions
+            else "这一轮钉在一章上" if "当前焦点是chapter" in instructions
+            else "认不出这一轮钉在哪"
+        )
+        yield f"收到：{question}（{where}）"
+
+    return FunctionModel(stream_function=scripted_response)
+
+
+def _echo_main(argv: Sequence[str]) -> None:
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="Serve a package with a deterministic echo e2e model")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", default=8000, type=int)
+    args = parser.parse_args(argv)
+    previous_model = _agent.configured_model
+    _agent.configured_model = _echo_model
+    try:
+        uvicorn.run(_agent_app(str(args.package)), host=args.host, port=args.port)
+    finally:
+        _agent.configured_model = previous_model
+
+
 def _gated_main(argv: Sequence[str]) -> None:
     import uvicorn
 
@@ -857,6 +898,8 @@ def main() -> None:
         _all_kinds_main(argv[1:])
     elif argv and argv[0] == "gated-server":
         _gated_main(argv[1:])
+    elif argv and argv[0] == "echo-server":
+        _echo_main(argv[1:])
     else:
         # The original three-position CLI remains intentionally command-less.
         _legacy_main(argv)

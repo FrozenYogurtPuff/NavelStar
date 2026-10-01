@@ -1428,7 +1428,14 @@ describe("每一轮顶上的号与时间", () => {
 
     await send("沈砚是谁？");
     await waitFor(() => expect(screen.getByText("沈砚是少年剑客。")).toBeInTheDocument());
-    expect(screen.getByText("第 2 轮 · 刚刚")).toBeInTheDocument();
+    /*
+      ~~`getByText("第 2 轮 · 刚刚")`~~：2026-10-01 起号与时间中间多了一格「这一轮钉在哪」（`data-round-focus`，本次发的这一轮
+      带着送出去的那个焦点；库里那一轮没写焦点，照旧只有号与时间）。这一条问的仍是号与时间，焦点那一格由
+      `empty-book-collab.test.tsx` 问。
+    */
+    const head = document.querySelector('[data-round-index="1"] > div');
+    expect(head?.textContent).toMatch(/^第 2 轮 · .+ · 刚刚$/);
+    expect(head?.querySelector("[data-round-focus]")).not.toBeNull();
   });
 
   it("库里的那一轮没带时间：只写第几轮", async () => {

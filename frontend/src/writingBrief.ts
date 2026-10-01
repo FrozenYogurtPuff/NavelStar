@@ -83,7 +83,7 @@ const DEFAULT_ON: Record<BriefSectionId, boolean> = {
 /**
  * 四块，按 `BRIEF_ORDER` 里的 id 顺序交出去（插进哪里由调用方按 `after` 决定）。
  *
- * 当前章找不到（空包、还没建章）时四块都空着——空的那一段 `renderContextList` 自己会
+ * 当前章找不到（空包、还没建章）时~~四块~~三块都空着（「此刻在场」2026-10-01 起也空着）——空的那一段 `renderContextList` 自己会
  * 跳过，面板上也不占地方。
  */
 export function buildWritingBrief(
@@ -98,7 +98,14 @@ export function buildWritingBrief(
   return [
     passageSection(chapter, caret, budget),
     beatsSection(chapter),
-    castSection(work, nowId),
+    /*
+      **找不到当前章时「此刻在场」也空着**（CONTROL 2026-10-01：依赖「这一章」的那几段——正文 / 选区邻近 / 节拍进度 /
+      本章章纲 / 此刻在场……——没有就留空）。「此刻」是从光标所在那一处读出来的（`session.tsx` 的 `nowTimeId`：没有章
+      就没有落点，退回「初始」），没有章就没有「台上」可言——这时候列一份「此刻在场」，是替作者编了一场戏。
+      ~~「此刻在场」不跟着章走，它只问此刻，作者还没建章的时候「书里此刻有谁」仍然成立~~——那是这一块原来的说法
+      （`writingBrief.test.ts`「空包与没有章的时候」），被上面那一句推翻。设定卡照常在「关联设定与关系」那一段里。
+    */
+    chapter === undefined ? emptySection("cast") : castSection(work, nowId),
     /*
       ~~`recapSection()`：「前情提要 1 项 / 前情提要 · 前面几章的摘要」那一格~~——作者 2026-09-23：「上下文中『前情提要 1 项 /
       前情提要 · 前面几章的摘要』删除」。**只删面板上这一格**：那一块的正文本来就不进送出去的文字（后端按预算拼），作者也没说不要

@@ -32,6 +32,7 @@ function named(kind: string, cardKind?: string | null): string {
   return kindName(kind, cardKind) ?? kind;
 }
 import { directionsIn } from "./directions";
+import { WHOLE_BOOK } from "./focus";
 import { TOOL_NAMES_IN_CHINESE } from "./toolNames";
 
 /** 拿 `chapter_id` 到已加载的作品树里换章节名；换不到给 `null`。 */
@@ -1189,8 +1190,8 @@ function optionalClause(
  * 重算本轮上下文清单(焦点, 此刻)。四个参数全是定位，四个都在句子里说话。
  *
  * 焦点在合同里是**摊平的一对** `chapter_id` / `beat_id`（`types.ts` 的
- * `NarrativePoint`）。章是必填——没有章这句话没有主语；另外三个各自可缺省，缺了
- * 那一节整个不出现，见 `optionalClause`。
+ * `NarrativePoint`）。~~章是必填——没有章这句话没有主语~~ 章不填就是整本书（2026-10-01），主语是「整本书」；另外三个各自
+ * 可缺省，缺了那一节整个不出现，见 `optionalClause`。
  *
  * 「「{节拍标题}」这一节拍」这个措辞不是这里新发明的，抄的是 `contextList.ts` 里
  * `selectionSection` 那一处：同一件东西在两处各写一遍，迟早长歪。
@@ -1217,9 +1218,13 @@ function readContextListSummary(
   lookupBeatTitle: LookupBeatTitle,
   lookupTimePointTitle: LookupTimePointTitle,
 ): string | null {
-  const chapterId = requiredString(args, "chapter_id");
-  if (chapterId === null) return null;
-  const parts = [chapterName(chapterId, lookupChapterName)];
+  /*
+    章**不填就是整本书**（2026-10-01：书里还没有章时协作钉在整本书上，后端这一格跟着成了可缺省的）。~~章是必填，缺了只留
+    工具名~~。缺省和「坏了」照旧分开说：空串、不是字符串照旧只留工具名；节拍离了章没有着落，章不填却给了节拍也只留工具名。
+  */
+  const chapter = optionalClause(args, "chapter_id", (id) => chapterName(id, lookupChapterName));
+  if (chapter === null) return null;
+  const parts = [chapter === "" ? WHOLE_BOOK : chapter];
 
   const beat = optionalClause(
     args,
@@ -1227,6 +1232,7 @@ function readContextListSummary(
     (id) => `「${beatTitle(id, lookupBeatTitle)}」这一节拍`,
   );
   if (beat === null) return null;
+  if (beat !== "" && chapter === "") return null;
   if (beat !== "") parts.push(beat);
 
   // 选区和 `anchored_text` 同一套：压掉空白、截到 12 个字。选中的往往是整段。
