@@ -57,6 +57,21 @@ type ClipboardLike = {
   readText?: () => Promise<string>;
 };
 
+/*
+ * 图标位是正方的：一排一样宽，那条按钮条才读得出是一排同级的东西。
+ *
+ * **28 → 36（作者 2026-09-20：「现有的工具栏按钮可以扩大一点，有点太小了」）。**
+ * 36 不是随手挑的：这一行里已经有的可点方块——侧栏那两颗 ↗ 是 24、页边那些小按钮是
+ * 28——再往上一档、又不至于让这条按钮条压过正文的，就是 36。桌面上的图标按钮惯例也
+ * 落在 32–40 之间。图标跟着从 14 走到 16，不然方块变大而里面的记号还是原来那么小，
+ * 看着像按钮四周长了一圈白边。
+ *
+ * **导出给单编抬头那颗「字」用**（作者 2026-10-01：「章纲卷纲、参考资料等编辑器页面也应该有工具栏上的那些字体、布局调整的
+ * 按钮」，见 `DocumentEditorMode`）：同一颗按钮长在两个地方，样子只写这一份。
+ */
+export const TOOLBAR_ACTION_CLASS =
+  "grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[16px] text-[#6f6459] ring-1 ring-transparent transition hover:bg-white hover:ring-[#e3dbd2] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:ring-transparent";
+
 function clipboard(): ClipboardLike | null {
   // `navigator.clipboard` 在 jsdom 里、在非安全上下文里都可能整个不存在。读之前
   // 不问一句，这两颗按钮就会抛一个作者看不见的 TypeError。
@@ -140,17 +155,8 @@ export function ManuscriptToolbar({
     onPaste(value);
   };
 
-  /*
-   * 图标位是正方的：一排一样宽，那条按钮条才读得出是一排同级的东西。
-   *
-   * **28 → 36（作者 2026-09-20：「现有的工具栏按钮可以扩大一点，有点太小了」）。**
-   * 36 不是随手挑的：这一行里已经有的可点方块——侧栏那两颗 ↗ 是 24、页边那些小按钮是
-   * 28——再往上一档、又不至于让这条按钮条压过正文的，就是 36。桌面上的图标按钮惯例也
-   * 落在 32–40 之间。图标跟着从 14 走到 16，不然方块变大而里面的记号还是原来那么小，
-   * 看着像按钮四周长了一圈白边。
-   */
-  const action =
-    "grid h-9 w-9 shrink-0 place-items-center rounded-lg text-[16px] text-[#6f6459] ring-1 ring-transparent transition hover:bg-white hover:ring-[#e3dbd2] disabled:cursor-not-allowed disabled:opacity-35 disabled:hover:bg-transparent disabled:hover:ring-transparent";
+  /* 方块多大、为什么，写在 `TOOLBAR_ACTION_CLASS` 上。 */
+  const action = TOOLBAR_ACTION_CLASS;
 
   return (
     <div className="shrink-0 border-b border-[#ece4d9] bg-[#fffdf9] px-8 py-1.5">

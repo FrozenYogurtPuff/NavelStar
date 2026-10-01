@@ -29,11 +29,26 @@ import { Glyph } from "./ui";
  *
  * 点下去只调用 `setAppearance`。那一份落在 localStorage，不进作品包、不发任何请求——
  * 换一本书还是这个排版。理由写在 `appearance.ts` 头上。
+ *
+ * ## 长在两个地方，是同一个组件（作者 2026-10-01）
+ *
+ * 正文按钮条（`ManuscriptToolbar`）一颗；章纲 / 卷纲 / 参考资料正文的单编抬头（`DocumentEditorMode`）一颗。两颗改的都是
+ * `appearance.ts` 那**一份**——在章纲里调了字号，回到正文也是这个字号，反过来一样。不另开一份「文档排版」。
+ *
+ * `align`：这一片从按钮的哪一边往外长。正文按钮条上那颗在左半边，往右长（默认）；单编抬头那颗贴着右边的「收起」，往右长
+ * 会被那一栏的 `overflow-hidden` 切掉一大半，所以往左长。
  */
-export function TypographyPanel({ buttonClassName }: { buttonClassName: string }) {
+export function TypographyPanel({
+  buttonClassName,
+  align = "start",
+}: {
+  buttonClassName: string;
+  align?: "start" | "end";
+}) {
   const appearance = useAppearance();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
 
   /*
    * 点到别处就收起来。**在 `pointerdown` 上收，不是 `click`**：作者多半是要去点正文
@@ -45,15 +60,30 @@ export function TypographyPanel({ buttonClassName }: { buttonClassName: string }
       const root = rootRef.current;
       if (root !== null && !root.contains(event.target as Node)) setOpen(false);
     };
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setOpen(false);
-    };
     document.addEventListener("pointerdown", away);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", away);
-      document.removeEventListener("keydown", escape);
+    return () => document.removeEventListener("pointerdown", away);
+  }, [open]);
+
+  /*
+   * Esc 只收这一片，**不往下传**。~~`document` 冒泡阶段上听，收起来就完了~~：单编模式（`DocumentEditorMode`）在同一个
+   * `document` 上听 Esc 退出整个单编，两个都听得见——作者按 Esc 想收起「字」，结果连单编一起退了。所以照 `SearchLayer` 那一处：
+   * 装在 `window` 的**捕获阶段**（所有监听里最先那一拍），接住、收起、不再往下传。正文页上同样受益：查找条开着时按 Esc 先收这一片，
+   * 再按一下才轮到查找条。
+   *
+   * 焦点在这一片里（刚点过某一档）时还给按钮：这一片一收，焦点所在的那颗按钮就不在了，键盘的人会被扔回页面最顶上。
+   */
+  useEffect(() => {
+    if (!open) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.isComposing) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const focusInside = rootRef.current?.contains(document.activeElement) === true;
+      setOpen(false);
+      if (focusInside) buttonRef.current?.focus();
     };
+    window.addEventListener("keydown", escape, true);
+    return () => window.removeEventListener("keydown", escape, true);
   }, [open]);
 
   /** 一格里的一颗小按钮。选中的那一颗靠 `aria-pressed`，不是只靠底色。 */
@@ -88,6 +118,7 @@ export function TypographyPanel({ buttonClassName }: { buttonClassName: string }
   return (
     <div ref={rootRef} className="relative shrink-0">
       <button
+        ref={buttonRef}
         type="button"
         aria-expanded={open}
         aria-label="排版设置"
@@ -108,7 +139,7 @@ export function TypographyPanel({ buttonClassName }: { buttonClassName: string }
              那几样照旧跟着人走不跟着书走——撤掉的只是屏幕上这句话，理由写在
              `appearance.ts` 头上，判据在 `appearance.test.tsx`「换一本书，这几样一个
              都不跟着换」，两处都没动。 */
-          className={`absolute left-0 top-[calc(100%+6px)] ${LAYER.popup} w-[320px] rounded-xl border border-[#e3dbd2] bg-white p-3 pb-3.5 shadow-[0_12px_32px_rgba(73,58,43,0.16)]`}
+          className={`absolute ${align === "end" ? "right-0" : "left-0"} top-[calc(100%+6px)] ${LAYER.popup} w-[320px] rounded-xl border border-[#e3dbd2] bg-white p-3 pb-3.5 shadow-[0_12px_32px_rgba(73,58,43,0.16)]`}
         >
           <div className="flex flex-col gap-2.5">
             {row(

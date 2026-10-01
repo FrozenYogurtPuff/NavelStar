@@ -8,7 +8,9 @@ import {
   type RefObject,
 } from "react";
 
+import { TOOLBAR_ACTION_CLASS } from "../ManuscriptToolbar";
 import { PlainTextManuscript } from "../PlainTextManuscript";
+import { TypographyPanel } from "../TypographyPanel";
 
 export function FullscreenIcon({ mode }: { mode: "expand" | "shrink" }) {
   return (
@@ -271,6 +273,20 @@ export function DocumentEditorMode({
         <span className="shrink-0 text-[12px] tabular-nums text-[#8f8174]">
           {countLabel}
         </span>
+        {/*
+          正文按钮条上那颗「字」（作者 2026-10-01：「章纲卷纲、参考资料等编辑器页面也应该有工具栏上的那些字体、布局调整的按钮」）。
+          **同一个组件、同一份设置**：下面这块编辑器本来就按 `appearance.ts` 那一份画字，这一颗改的也是那一份——这里调了字号，
+          正文页跟着变，反过来一样。只搬「字」这一样：撤销、查找、历史版本作者没要。
+
+          **摆在抬头这一条里**，不另起一条按钮条：单编有自己的抬头，正文页那颗也是长在「编辑区上头那一条」上。贴着「收起」
+          的左边，这一片往左长（`align="end"`）。
+
+          **预览一条提议时不画**（`body` 占着编辑区）：同正文页——那里预览时整条按钮条不画（`VariantAWrite` 的 `!previewing`），
+          那一屏是提议改完的样子，不是作者的稿子。
+        */}
+        {body === undefined && (
+          <TypographyPanel buttonClassName={TOOLBAR_ACTION_CLASS} align="end" />
+        )}
         <button
           type="button"
           aria-label={closeLabel}
