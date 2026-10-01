@@ -1,8 +1,9 @@
-import { act, fireEvent, render, screen } from "@testing-library/react";
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_APPEARANCE, getAppearance, reloadAppearanceStore, setAppearance } from "../appearance";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
+import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { VariantA } from "./VariantA";
 
 /**
@@ -66,9 +67,15 @@ function takesTheRest(node: HTMLElement) {
   expect(node.style.width).toBe("");
 }
 
-/** 这一格是右边那一格：宽度就是 `rightWidth`，不长也不缩。 */
+/**
+ * 这一格是右边那一格：宽度就是 `rightWidth`，不长也不缩。数写在三页外面那一层（`CollabDock` 的根）的 `--pane-right-width` 上，这一格
+ * 引用它（`paneSwap.ts`「右边那一格的宽度走 CSS 变量」）——两头都问：引用的是那个变量，那个变量是此刻的 `rightWidth`。
+ */
 function isRightWidth(node: HTMLElement) {
-  expect(node.style.width).toBe(`${getAppearance().rightWidth}px`);
+  expect(node.style.width).toBe(`var(${PANE_RIGHT_WIDTH_VAR}, ${DEFAULT_APPEARANCE.rightWidth}px)`);
+  const root = node.closest<HTMLElement>("[data-collab-dock-root]");
+  expect(root, "这一格不在三页外面那一层里").not.toBeNull();
+  expect(root!.style.getPropertyValue(PANE_RIGHT_WIDTH_VAR)).toBe(`${getAppearance().rightWidth}px`);
   expect(node.style.flexGrow).toBe("0");
   expect(node.style.flexShrink).toBe("0");
 }
@@ -143,7 +150,7 @@ describe("分界线上那颗交换按钮", () => {
     // 宽度跟着位置走，不跟着内容走：协作栏占剩下那一大块，正文那一列是右边那一格的宽。
     takesTheRest(side);
     isRightWidth(column);
-    expect(column.style.width).toBe("360px");
+    expect(getAppearance().rightWidth).toBe(360);
     // DOM 一个节点都没挪。
     expect([...row.children]).toEqual(domBefore);
     // 按钮还在原处、还看得见（右边那一格宽度没变，线在屏幕上没挪），说的是这一下会怎样。
@@ -304,6 +311,20 @@ describe("按「正文那一列」摆位置的浮层，换过去之后跟着正�
 
     act(() => setAppearance({ panesSwapped: true }));
     expect(fab().style.left).toBe(`${1600 - 24 - 44}px`);
+  });
+
+  it("正文按钮条上的「字」：换到右边那一格时那一片往左长（往右长会伸出窗口）", () => {
+    mount("write");
+    const column = writeColumn();
+    fireEvent.click(within(column).getByRole("button", { name: "排版设置" }));
+    expect(within(column).getByRole("group", { name: "排版" }).className).toMatch(/\bleft-0\b/);
+    fireEvent.click(within(column).getByRole("button", { name: "排版设置" }));
+
+    act(() => setAppearance({ panesSwapped: true }));
+    fireEvent.click(within(column).getByRole("button", { name: "排版设置" }));
+    const panel = within(column).getByRole("group", { name: "排版" });
+    expect(panel.className).toMatch(/\bright-0\b/);
+    expect(panel.className).not.toMatch(/\bleft-0\b/);
   });
 
   it("浮窗按钮（没拖过时）：从正文那一列的左边算起——换了就是右边那一格的左边", () => {

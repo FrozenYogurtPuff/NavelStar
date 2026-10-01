@@ -334,6 +334,19 @@ export function useAppearance(): Appearance {
   return useSyncExternalStore(subscribe, getAppearance, () => DEFAULT_APPEARANCE);
 }
 
+/**
+ * 只订阅「协作栏和中间那一块换没换」这一位（`variants/paneSwap.ts`）。三页的主体（`WriteSurface`、`PlanWorkbench`、
+ * `WorldWorkbench`）要知道它，而它们都是大组件：订阅整份的话，拖栏宽时每一帧都在改这一份，整页跟着每一帧重画一遍、正文每一帧重量
+ * 一趟节拍标签（`e2e/beat-label-remeasure.spec.ts` 数的「拖一次只量个位数趟」就是这么红的）。一位布尔值变了才重画。
+ */
+export function usePanesSwapped(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().panesSwapped,
+    () => DEFAULT_APPEARANCE.panesSwapped,
+  );
+}
+
 /** 只给测试：把这一份抹回默认，并且**忘掉「已经读过」**，好让下一条用例重新读一次。 */
 export function resetAppearanceStore(): void {
   current = DEFAULT_APPEARANCE;

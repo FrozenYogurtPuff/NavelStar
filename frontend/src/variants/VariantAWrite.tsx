@@ -4,7 +4,7 @@ import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { manuscriptCharacterCount, quotedText } from "../manuscript";
-import { useAppearance } from "../appearance";
+import { useAppearance, usePanesSwapped } from "../appearance";
 import { centerPaneStyle } from "./paneSwap";
 import { ResizeHandle } from "./ResizeHandle";
 import { buildWritingBrief } from "../writingBrief";
@@ -5386,10 +5386,12 @@ function useAddPicker(onNote: (id: string | null) => void): (section: AddSection
 export function WriteSurface() {
   const session = useSession();
   const { chapter, text, derived, time } = useChapter();
-  /** 正文那一列和右边协作栏换没换位置（`paneSwap.ts`）：换了正文那一列在右边、`rightWidth` 宽。 */
-  const appearance = useAppearance();
-  const panesSwapped = appearance.panesSwapped;
-  const centerStyle = centerPaneStyle(appearance);
+  /**
+   * 正文那一列和右边协作栏换没换位置（`paneSwap.ts`）：换了正文那一列在右边、`rightWidth` 宽。只订阅这一位，不订阅整份设置：
+   * 拖栏宽时那一份每一帧都在变，订阅整份这一屏就每一帧重画、正文每一帧重量节拍标签。
+   */
+  const panesSwapped = usePanesSwapped();
+  const centerStyle = centerPaneStyle(panesSwapped);
   /**
    * 作者停在正文哪一处。**这一层只是读写它，不存它**——状态在 session 上
    * （`ManuscriptSelection`），理由和 `changePreview` 同一条：读它的「协作」和

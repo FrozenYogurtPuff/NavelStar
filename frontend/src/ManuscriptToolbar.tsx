@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { usePanesSwapped } from "./appearance";
 import { Glyph } from "./ui";
 import { TypographyPanel } from "./TypographyPanel";
 
@@ -115,6 +116,8 @@ export function ManuscriptToolbar({
    * 的眼睛就在这一行上，他刚按的那颗按钮也在这一行上。
    */
   const [notice, setNotice] = useState<string | null>(null);
+  /** 正文那一列换到了最右边那一格（`variants/paneSwap.ts`）：「字」那一片往左长，往右长会伸出窗口。 */
+  const panesSwapped = usePanesSwapped();
 
   const canCopy = selectedText !== null && selectedText !== "";
 
@@ -227,7 +230,7 @@ export function ManuscriptToolbar({
         {/* 排版设置（作者 2026-09-20）。**摆在这一段里、不摆在最右边**：它和查找、
             复制一样是「对眼前这块正文做一件事」，而最右边那一格留给「离开这块正文」
             的历史版本。 */}
-        <TypographyPanel buttonClassName={action} />
+        <TypographyPanel buttonClassName={action} align={panesSwapped ? "end" : undefined} />
         <span className="mx-1 h-4 w-px bg-[#e6ded4]" />
         {/*
           ~~「AI 辅助 ✦」：把光标放进底栏那个输入框。~~ **2026-09-19 作者删掉了**（「工具栏上

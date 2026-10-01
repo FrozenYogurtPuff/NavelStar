@@ -138,6 +138,36 @@ test("拖左栏、拖右栏：松手之后标签回到段首上方原来的距�
   test.info().annotations.push({ type: "measures-per-left-drag", description: String(leftMeasures) });
 });
 
+/**
+ * 协作栏和正文那一列换位置（2026-10-01，`variants/paneSwap.ts`）：正文那一列从中间那一大块换到右边 316px 那一格，整章重新折行，
+ * 标签要跟着重量；换回来再量一次。走的是真鼠标点分界线正中那颗交换按钮，不是改设置。
+ */
+test("协作栏和正文那一列换位置：正文换到右边窄栏、再换回来，标签都回到段首上方", async ({ page }) => {
+  const beats = await beatsOf(CHAPTER);
+  await openChapter(page);
+  await aligned(page, beats).toBeLessThanOrEqual(0.5);
+  const column = page.locator("main").filter({ has: page.getByRole("textbox", { name: "章节正文" }) });
+  const wide = (await column.boundingBox())!.width;
+
+  const swap = async (label: string) => {
+    const line = (await page.getByRole("separator", { name: "调整右侧栏宽度" }).boundingBox())!;
+    await page.mouse.move(line.x + line.width / 2, line.y + line.height / 4);
+    await page.mouse.move(line.x + line.width / 2, line.y + line.height / 2, { steps: 4 });
+    const button = page.getByRole("button", { name: label });
+    await expect(button).toHaveCSS("opacity", "1");
+    await button.click();
+    await page.mouse.move(700, 450);
+  };
+
+  await swap("把协作栏换到中间");
+  await expect.poll(async () => Math.round((await column.boundingBox())!.width)).toBe(316);
+  await aligned(page, beats).toBeLessThanOrEqual(0.5);
+
+  await swap("把协作栏换回右边");
+  await expect.poll(async () => (await column.boundingBox())!.width).toBe(wide);
+  await aligned(page, beats).toBeLessThanOrEqual(0.5);
+});
+
 test("样式换了（热更新推来的 CSS 改了正文那一列的内边距）：标签跟过去，换回来也跟回来", async ({ page }) => {
   const beats = await beatsOf(CHAPTER);
   await openChapter(page);

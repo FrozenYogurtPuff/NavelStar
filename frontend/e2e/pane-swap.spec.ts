@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 import { readChapterTextFromDisk } from "./lib/db";
-import { startSampleWorld, type World } from "./lib/world";
+import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 
 /**
  * 协作栏和中间那一块交换位置（作者 2026-10-01：「移动到侧边协作栏与中心正文区域的边界线时，除了可以移动，中部再添加一个交换icon按钮，
@@ -167,6 +167,21 @@ test("创作页：指到分界线出交换按钮，点了协作栏换到中间�
   await expect(saveStatus(page)).toHaveText("已保存");
   expect(readChapterTextFromDisk(world.packagePath, "青绫纸")).toContain("灯下无人");
 
+  // 正文按钮条上的「字」、章内查找在窄栏里也整个落在窗口里（「字」那一片换过去往左长）。
+  await writeColumn(page).getByRole("button", { name: "排版设置" }).click();
+  const typography = await box(page.getByRole("group", { name: "排版" }));
+  expect(typography.x).toBeGreaterThanOrEqual(0);
+  expect(right(typography)).toBeLessThanOrEqual(WIDTH);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("group", { name: "排版" })).toHaveCount(0);
+  await writeColumn(page).getByRole("button", { name: "章内查找" }).click();
+  const find = page.getByRole("search", { name: "章内查找" });
+  await page.getByRole("textbox", { name: "查找" }).fill("灯下");
+  await expect(find.getByText("第 1 / 共 1 处")).toBeVisible();
+  expect(right(await box(find))).toBeLessThanOrEqual(WIDTH);
+  expect((await box(find)).x).toBeGreaterThanOrEqual(swapped.column.x);
+  await find.getByRole("button", { name: "关闭章内查找" }).click();
+
   // 拖线：改的是右边那一格（正文那一块）。往左拖 60，它宽 60。
   await dragLine(page, -60);
   await expect.poll(async () => (await stored(page)).rightWidth).toBe(376);
@@ -238,4 +253,60 @@ test("故事计划页：换一次，协作栏占中间那一大块，这一页�
   expect((await box(page.getByRole("complementary", { name: "故事线" }))).x).toBeGreaterThanOrEqual(after.body.x - 0.5);
   await page.mouse.move(700, 450);
   await shoot(page, "3-plan-swapped.png");
+});
+
+test("协作栏换到中间照常用：进一段对话、展开提议卡、滚动、在底栏输入框里打字", async ({ page, world }) => {
+  await mkdir(SHOTS, { recursive: true });
+  proposeTextRounds(world, {
+    threadId: "e2e-pane-swap",
+    chapterId: "c3",
+    rounds: [
+      [{ exact: "雨落到第三更才停", text: "雨下到三更才歇" }],
+      [{ exact: "被潮气浸透一角", text: "被雨气浸透了半边" }],
+      [{ exact: "浆色也对不上", text: "浆色怎么也仿不出来" }],
+    ],
+  });
+  await page.addInitScript(() =>
+    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ panesSwapped: true })),
+  );
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
+
+  // 协作栏在中间那一大块。
+  const tree = await box(page.getByRole("complementary").first());
+  const side = await box(collab(page));
+  expect(Math.round(side.x)).toBe(Math.round(right(tree)));
+  expect(Math.round(right(side))).toBe(Math.round((await box(writeColumn(page))).x));
+
+  // 进那段对话：三轮、每轮一张提议卡。
+  await collab(page).getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  const pane = collab(page).locator('[data-collab-scroll="live"]');
+  await expect(collab(page).locator("[data-proposed-item-id]")).toHaveCount(3, { timeout: 30_000 });
+
+  // 展开一张提议卡。
+  const expand = collab(page).locator("[data-card-expand]").first();
+  await expect(expand).toHaveAttribute("aria-expanded", "false");
+  await expand.click();
+  await expect(expand).toHaveAttribute("aria-expanded", "true");
+
+  // 滚得动：滚轮落在对话那一片上。
+  await pane.evaluate((el) => {
+    el.scrollTop = 0;
+  });
+  const paneBox = await box(pane);
+  await page.mouse.move(paneBox.x + paneBox.width / 2, paneBox.y + paneBox.height / 2);
+  await page.mouse.wheel(0, 400);
+  await expect.poll(() => pane.evaluate((el) => el.scrollTop)).toBeGreaterThan(0);
+
+  // 底栏输入框（跟着正文那一列在右边）照常能打字。
+  const composer = page.getByRole("textbox", { name: "对这一章说点什么" });
+  await composer.click();
+  await composer.pressSequentially("这一段雨写得太满了");
+  await expect(composer).toHaveValue("这一段雨写得太满了");
+  const composerBox = await box(composer);
+  expect(composerBox.x).toBeGreaterThanOrEqual((await box(writeColumn(page))).x);
+  await page.mouse.move(700, 450);
+  await shoot(page, "4-collab-in-the-middle.png");
 });

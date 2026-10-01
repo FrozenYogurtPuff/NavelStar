@@ -82,7 +82,7 @@ import {
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle } from "./paneSwap";
-import { useAppearance } from "../appearance";
+import { usePanesSwapped } from "../appearance";
 
 export const variantName = "工作台";
 
@@ -1561,8 +1561,8 @@ function confirmDeleteLine(
 
 function PlanWorkbench() {
   const session = useSession();
-  /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。 */
-  const centerStyle = centerPaneStyle(useAppearance());
+  /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。只订阅这一位（`usePanesSwapped`）。 */
+  const centerStyle = centerPaneStyle(usePanesSwapped());
   const currentWork = session.planWork;
   /**
    * 章纲 / 卷纲的单编模式（`outlineDocumentKey` 那种 `chapter:` / `volume:` 键）。
@@ -2562,8 +2562,8 @@ function MaterialCard({
 
 function WorldWorkbench() {
   const session = useSession();
-  /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。 */
-  const centerStyle = centerPaneStyle(useAppearance());
+  /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。只订阅这一位（`usePanesSwapped`）。 */
+  const centerStyle = centerPaneStyle(usePanesSwapped());
   const openPicker = usePicker();
   const currentWork = session.planWork;
   const [query, setQuery] = useState("");

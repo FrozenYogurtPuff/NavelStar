@@ -1,5 +1,5 @@
 import type { CSSProperties } from "react";
-import type { Appearance } from "../appearance";
+import { DEFAULT_APPEARANCE, type Appearance } from "../appearance";
 
 /**
  * 右边协作栏和中间那一块交换位置（`appearance.panesSwapped`，作者 2026-10-01：「点击后侧边协作栏与中心区域交换位置，方便用户在与ai
@@ -22,14 +22,22 @@ import type { Appearance } from "../appearance";
  * （这时是协作栏）。
  *
  * 左栏（创作页的章树、世界观页单编时左边那条清单）不带 `order`（默认 0），一直在最左边。
+ *
+ * ## 右边那一格的宽度走 CSS 变量
+ *
+ * 中间那一块是三页的主体（`WriteSurface` / `PlanWorkbench` / `WorldWorkbench`），都是大组件。宽度要是写成 `rightWidth` 的数，它们就得
+ * 订阅整份程序设置，拖栏宽时每一帧整页重画、正文每一帧重量一趟节拍标签。所以数只写在三页外面那一层（`CollabDock` 的根，它本来就
+ * 订阅、而且重画时不带着三页重画）上的 `--pane-right-width`，这里只引用变量；三页只订阅「换没换」那一位（`usePanesSwapped`）。
  */
 
+/** 三页外面那一层（`CollabDock` 的根）上写着的「右边那一格多宽」。 */
+export const PANE_RIGHT_WIDTH_VAR = "--pane-right-width";
+
 /** 中间那一块（创作页正文那一列、故事计划页 / 世界观页那一页的主体）。没换时不给行内样式：照旧是它自己类名上的 `flex-1`。 */
-export function centerPaneStyle(
-  appearance: Pick<Appearance, "panesSwapped" | "rightWidth">,
-): CSSProperties | undefined {
-  if (!appearance.panesSwapped) return undefined;
-  return { order: 2, flex: "none", width: appearance.rightWidth };
+export function centerPaneStyle(panesSwapped: boolean): CSSProperties | undefined {
+  if (!panesSwapped) return undefined;
+  // 兜底的那个数：脱开 `CollabDock` 单独挂的时候（测试里单挂一页）变量不在，按默认宽度摆。
+  return { order: 2, flex: "none", width: `var(${PANE_RIGHT_WIDTH_VAR}, ${DEFAULT_APPEARANCE.rightWidth}px)` };
 }
 
 /** 协作栏（`UnifiedSidebar` 那一格）。没换时是 `rightWidth` 宽；换了是中间那一大块。 */

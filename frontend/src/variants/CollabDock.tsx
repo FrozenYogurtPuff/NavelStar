@@ -17,6 +17,7 @@ import { ComposerSlotProvider } from "../agent/composerSlot";
 import { getAppearance, useAppearance, MEASURE_WIDTH } from "../appearance";
 import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import { LAYER } from "../layers";
+import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { useSession } from "../session";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
@@ -273,7 +274,13 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
       <div
         data-collab-dock-root=""
         className="relative h-full"
-        style={{ "--collab-dock-space": `${space}px` } as CSSProperties}
+        style={
+          {
+            "--collab-dock-space": `${space}px`,
+            // 协作栏和中间那一块换了位置时，右边那一格多宽（`paneSwap.ts`「右边那一格的宽度走 CSS 变量」）。
+            [PANE_RIGHT_WIDTH_VAR]: `${appearance.rightWidth}px`,
+          } as CSSProperties
+        }
       >
         {children}
         {/*
