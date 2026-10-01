@@ -310,3 +310,105 @@ test("协作栏换到中间照常用：进一段对话、展开提议卡、滚�
   await page.mouse.move(700, 450);
   await shoot(page, "4-collab-in-the-middle.png");
 });
+
+/**
+ * 右栏拖到窗口宽的 70%、中间那一格挤小了盖模糊（作者 2026-10-01 追加）。真鼠标拖线，量计算样式：被挤小的那一格 `filter` 里有
+ * `blur(`、带着 `inert`，里面刚打的字还在 DOM 里；底栏挪到协作栏底下、协作栏的滚动区垫出底栏那么高；拉回来模糊没了、能点能打字。
+ * 换过位置再来一遍：这回被挤的是中间的协作栏。
+ */
+test("右栏拖到 70% 停住；中间那一格挤小了糊上、点不动、内容还在；拉回来能打字；换过位置协作栏被挤同样糊上", async ({ page, world }) => {
+  await mkdir(SHOTS, { recursive: true });
+  await page.goto("/");
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  const manuscript = page.getByRole("textbox", { name: "章节正文" });
+  await expect(manuscript).toBeVisible();
+  await manuscript.click({ position: { x: 80, y: 40 } });
+  await manuscript.pressSequentially("风起");
+  await expect(saveStatus(page)).toHaveText("已保存");
+  const tree = await box(page.getByRole("complementary").first());
+  const column = writeColumn(page);
+  const veil = async (locator: Locator) =>
+    locator.evaluate((el) => ({ filter: getComputedStyle(el).filter, inert: el.hasAttribute("inert") }));
+
+  // 跟手：按住线往左拖，不松手就糊上；拖回来，不松手就恢复。
+  const grip = await box(line(page));
+  const gx = grip.x + grip.width / 2;
+  const gy = grip.y + grip.height / 4;
+  await page.mouse.move(gx, gy);
+  await page.mouse.down();
+  await page.mouse.move(gx - 450, gy, { steps: 5 });
+  expect((await veil(column)).filter).toContain("blur(");
+  await page.mouse.move(gx, gy, { steps: 5 });
+  expect((await veil(column)).filter).toBe("none");
+  await page.mouse.up();
+  // 糊上那一下焦点被挪走（inert），拉回来还回去：不用再点，接着打的字落在刚才那个光标后面。
+  await expect(manuscript).toBeFocused();
+  await page.keyboard.type("又");
+  await expect(manuscript).toContainText("风起又");
+
+  // 往左拖 900：右栏要 1216，停在 1440 的 70% = 1008；再往左拖也不动。
+  await dragLine(page, -900);
+  await expect.poll(async () => (await stored(page)).rightWidth).toBe(1008);
+  expect(Math.round((await box(collab(page))).width)).toBe(1008);
+  await dragLine(page, -150);
+  expect((await stored(page)).rightWidth).toBe(1008);
+  expect(Math.round((await box(collab(page))).width)).toBe(1008);
+
+  // 中间只剩 1440 − 232 − 1008 = 200，窄过 520：糊上、inert，里面刚打的字还在。
+  expect(Math.round((await box(column)).width)).toBe(WIDTH - Math.round(tree.width) - 1008);
+  const squeezed = await veil(column);
+  expect(squeezed.filter).toContain("blur(");
+  expect(squeezed.inert).toBe(true);
+  await expect(manuscript).toContainText("风起");
+  // 点不动：焦点先放到别处，再点在糊着的那一块正文上——不 inert 的话这一下会把焦点放进正文。
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  const textBox = await box(manuscript);
+  await page.mouse.click(textBox.x + 40, textBox.y + 40);
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null)).not.toBe("章节正文");
+  // 底栏挪到协作栏（右边那一格）底下；协作栏的滚动区底边垫出底栏那么高。
+  const dock = await box(page.locator("[data-collab-dock]"));
+  expect(Math.round(dock.x)).toBe(WIDTH - 1008);
+  const dockHeight = await page.locator("[data-collab-dock]").evaluate((el) => (el as HTMLElement).offsetHeight);
+  expect(dockHeight).toBeGreaterThan(0);
+  const padded = await collab(page)
+    .locator("[data-collab-scroll]:visible")
+    .last()
+    .evaluate((el) => parseFloat(getComputedStyle(el).paddingBottom));
+  expect(padded).toBeGreaterThanOrEqual(dockHeight);
+  await page.mouse.move(700, 450);
+  await shoot(page, "5-center-squeezed-blur.png");
+
+  // 拉回来：右栏 1008 − 700 = 308，中间 900：模糊没了、不 inert；点进去打字，存下去。
+  await dragLine(page, 700);
+  await expect.poll(async () => (await stored(page)).rightWidth).toBe(308);
+  const clear = await veil(column);
+  expect(clear.filter).toBe("none");
+  expect(clear.inert).toBe(false);
+  await expect(manuscript).toContainText("风起");
+  await manuscript.click({ position: { x: 80, y: 40 } });
+  await manuscript.pressSequentially("云涌");
+  await expect(saveStatus(page)).toHaveText("已保存");
+  await expect.poll(() => readChapterTextFromDisk(world.packagePath, "青绫纸")).toContain("云涌");
+  expect(readChapterTextFromDisk(world.packagePath, "青绫纸")).toContain("风起");
+
+  // 换过位置：右边那一格是正文，拉到 70%，中间的协作栏被挤到 200 < 260，糊上；拉回来恢复。
+  await hoverLineMiddle(page);
+  await swapButton(page).click();
+  await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
+  const body = collab(page).locator("[data-collab-body]");
+  await dragLine(page, -900);
+  await expect.poll(async () => (await stored(page)).rightWidth).toBe(1008);
+  expect(Math.round((await box(column)).width)).toBe(1008);
+  expect((await veil(body)).filter).toContain("blur(");
+  expect((await veil(body)).inert).toBe(true);
+  expect((await veil(column)).inert).toBe(false);
+  // 线和交换按钮不在糊上的那一层里：照样拖得回来。
+  expect(await line(page).evaluate((el) => el.closest("[inert]") === null)).toBe(true);
+  await page.mouse.move(700, 450);
+  await shoot(page, "6-swapped-collab-squeezed-blur.png");
+  await dragLine(page, 700);
+  await expect.poll(async () => (await veil(body)).inert).toBe(false);
+  expect((await veil(body)).filter).toBe("none");
+  await expect(collab(page).getByRole("button", { name: "＋ 新对话" }).first()).toBeVisible();
+});

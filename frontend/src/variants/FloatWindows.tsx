@@ -8,7 +8,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type PointerEvent as ReactPointerEvent,
 } from "react";
-import { useAppearance } from "../appearance";
+import { effectiveRightWidth, useAppearance } from "../appearance";
 import { cardGlyph, cardTitle, refKey, sameRef, type CardRef, type CardSource } from "../cardTemplates";
 import { clampFab, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import {
@@ -57,7 +57,9 @@ import { LAYER } from "../layers";
 import { useSession } from "../session";
 import type { Work } from "../types";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
+import { useCenterSqueezed } from "./centerSqueeze";
 import { FloatPanel, type CardEditing, type OpenGesture } from "./FloatCard";
+import { dockOverRight } from "./paneSwap";
 import type { NoteTreeActions } from "./FloatSidebar";
 
 /**
@@ -876,10 +878,13 @@ function FloatLauncher({
   }, [session.surface, session.planPane, session.worldPane, appearance.leftWidth, viewport]);
   /*
     协作栏和中间那一块换了位置（`paneSwap.ts`，CONTROL 2026-10-01 定：浮窗按钮跟着正文那一列走）：主内容区换到了最右边那一格
-    （`rightWidth` 宽），按钮从那一格的左边算起。**不量那一格里的左栏**：故事计划页的故事线、世界观页的清单这时都挤在那一格里，
-    量它们的右沿会把按钮推出窗口。
+    （`rightWidth` 宽，按窗口夹过的那个数），按钮从那一格的左边算起。**不量那一格里的左栏**：故事计划页的故事线、世界观页的清单这时
+    都挤在那一格里，量它们的右沿会把按钮推出窗口。没换、但中间那一格挤小糊上了：底栏挪去了右边那一格，按钮跟过去（`dockOverRight`）。
   */
-  const mainLeft = appearance.panesSwapped ? viewport.width - appearance.rightWidth : railRight;
+  const centerSqueezed = useCenterSqueezed();
+  const mainLeft = dockOverRight(appearance.panesSwapped, centerSqueezed)
+    ? viewport.width - effectiveRightWidth(appearance, viewport.width)
+    : railRight;
   const hovering = useRef(false);
   const quietFocus = useRef(false);
   const closeTimer = useRef<number | null>(null);

@@ -659,7 +659,8 @@ function Directory({
         ref={scrollRef}
         data-collab-scroll="index"
         onScroll={(event) => onMemory({ top: event.currentTarget.scrollTop, key: anchorKey })}
-        className="min-h-0 flex-1 overflow-y-auto px-3"
+        // 底边垫 `--collab-pane-dock-space`：同 `CollabPane` 对话那一片（底栏挪到协作栏底下时才不是 0）。
+        className="min-h-0 flex-1 overflow-y-auto px-3 pb-[var(--collab-pane-dock-space,0px)]"
       >
         <div>
           {threads.length === 0 && (

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
 import {
+  effectiveRightWidth,
   fitWidths,
   getAppearance,
+  rightMaxWidth,
   setAppearance,
   useAppearance,
   LEFT_RANGE,
@@ -46,23 +48,34 @@ export function ResizeHandle({
    */
   fill?: boolean;
 }) {
-  const range = side === "left" ? LEFT_RANGE : RIGHT_RANGE;
+  const range =
+    side === "left"
+      ? LEFT_RANGE
+      : { min: RIGHT_RANGE.min, max: rightMaxWidth(window.innerWidth, getAppearance().leftWidth) };
   const dragging = useRef<{ startX: number; startWidth: number } | null>(null);
 
   // 拖到一半组件被卸掉（换页、换书）时，`<body>` 上那两笔要撤干净——留着的话整个应用
   // 从此选不中字，而且没有任何东西说得出为什么。
   useEffect(() => () => releaseBody(), []);
 
+  /** 屏幕上此刻这一格多宽。右栏读按窗口夹过的那个数（`effectiveRightWidth`）：窗口变窄过的话，从看得见的宽度起拖，不跳。 */
   const widthNow = () =>
-    side === "left" ? getAppearance().leftWidth : getAppearance().rightWidth;
+    side === "left"
+      ? getAppearance().leftWidth
+      : effectiveRightWidth(getAppearance(), window.innerWidth);
 
+  /*
+    只写拖的那一边（`fitWidths` 夹过）。~~两边一起写~~：从前拖左栏可能把右栏一起推窄（「正文那 520px」要两边一起让），推完的数也存下来；
+    2026-10-01 起中间那一格不再挡拖动（挤小了盖模糊，`centerSqueeze.ts`），右栏只在「窗口减左栏」装不下时让——那是画的时候按窗口夹
+    （`effectiveRightWidth`），不改存下的数：左栏拖回去，右栏回到作者拖的那个宽度。
+  */
   const apply = (next: number) => {
     const held = getAppearance();
-    const fitted =
-      side === "left"
-        ? fitWidths(next, held.rightWidth, window.innerWidth)
-        : fitWidths(held.leftWidth, next, window.innerWidth);
-    setAppearance({ leftWidth: fitted.left, rightWidth: fitted.right });
+    if (side === "left") {
+      setAppearance({ leftWidth: fitWidths(next, held.rightWidth, window.innerWidth).left });
+    } else {
+      setAppearance({ rightWidth: fitWidths(held.leftWidth, next, window.innerWidth).right });
+    }
   };
 
   const onPointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {

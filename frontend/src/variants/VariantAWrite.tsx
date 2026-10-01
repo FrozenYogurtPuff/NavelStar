@@ -4,7 +4,8 @@ import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
 import { ManuscriptToolbar } from "../ManuscriptToolbar";
 import { manuscriptCharacterCount, quotedText } from "../manuscript";
-import { useAppearance, usePanesSwapped } from "../appearance";
+import { MIN_VISIBLE_CENTER_WIDTH, useAppearance, usePanesSwapped } from "../appearance";
+import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { centerPaneStyle } from "./paneSwap";
 import { ResizeHandle } from "./ResizeHandle";
 import { buildWritingBrief } from "../writingBrief";
@@ -5393,6 +5394,11 @@ export function WriteSurface() {
   const panesSwapped = usePanesSwapped();
   const centerStyle = centerPaneStyle(panesSwapped);
   /**
+   * 正文那一列在中间（没换位置）时被挤得太窄就糊上、点不动，拉回来恢复（作者 2026-10-01，`centerSqueeze.ts`）。只是盖一层，不卸：
+   * 光标、撤销那一摞、正在打的字都还在。换过位置时正文在右边那一格，不归它管（那时管的是中间的协作栏）。
+   */
+  const centerGuard = useSqueezeGuard(!panesSwapped, MIN_VISIBLE_CENTER_WIDTH);
+  /**
    * 作者停在正文哪一处。**这一层只是读写它，不存它**——状态在 session 上
    * （`ManuscriptSelection`），理由和 `changePreview` 同一条：读它的「协作」和
    * 「正在参考」两格三个页面都挂，而这一屏一换页就卸掉。留在这里的话，作者选中一段
@@ -5465,6 +5471,15 @@ export function WriteSurface() {
   const [reveal, setReveal] = useState<ManuscriptReveal | null>(null);
   const revealCountRef = useRef(0);
   const writeColumnRef = useRef<HTMLElement>(null);
+  const guardRef = centerGuard.ref;
+  /** 正文那一列：键盘那一层要的 `writeColumnRef`，和挤小时糊上那一层（`centerGuard`）要的，是同一个节点。 */
+  const writeColumn = useCallback(
+    (node: HTMLElement | null) => {
+      writeColumnRef.current = node;
+      guardRef(node);
+    },
+    [guardRef],
+  );
   // ~~`composerSlot`：正文底下那个空挂点的 DOM 节点~~——LB 起底栏是三页外面唯一的一条浮层（`CollabDock.tsx`），这一屏
   // 不再摆它的位置、也不拿着节点。
 
@@ -5631,7 +5646,12 @@ export function WriteSurface() {
         {/* 空包上建的是**第一章**，建完这一屏就换成下面那一支；编辑态存在这一层
             （不在提前 return 后面），所以那一章的标题一样是点开就能改的。 */}
         <StructureTree onChapterCreate={openTitleEditor} />
-        <main style={centerStyle} className="grid min-h-0 flex-1 place-items-center bg-[#fbfaf7] px-8">
+        <main
+          ref={guardRef}
+          style={centerStyle}
+          {...squeezeProps(centerGuard.squeezed)}
+          className={`grid min-h-0 flex-1 place-items-center bg-[#fbfaf7] px-8 ${SQUEEZE_CLASS}`}
+        >
           <div className="max-w-[420px] text-center">
             <div className="text-[15px] font-medium text-[#6b6058]">
               这个作品还没有任何卷章
@@ -5838,9 +5858,10 @@ export function WriteSurface() {
         }}
       />
       <main
-        ref={writeColumnRef}
+        ref={writeColumn}
         style={centerStyle}
-        className="relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9]"
+        {...squeezeProps(centerGuard.squeezed)}
+        className={`relative flex min-h-0 min-w-0 flex-1 flex-col bg-[#fffdf9] ${SQUEEZE_CLASS}`}
       >
         <header
           className={`shrink-0 border-b border-[#e4ddd5] px-10 pb-4 pt-6 transition ${

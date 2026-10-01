@@ -179,7 +179,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
 };
 
 /*
- * 两栏的上下限，和「正文最少留多宽」。
+ * 两栏的上下限，和中间那一格「最少多宽才显示」。
  *
  * **左栏 [180, 420]**。下限 180 是从那一行自己的账算出来的：章节行里除了章名，还有 ▼、号、
  * 字数、↗ ×、两头的内边距，实测一共吃掉 128px（2026-09-20 量的，写在
@@ -187,17 +187,33 @@ export const DEFAULT_APPEARANCE: Appearance = {
  * 把作者刚要求加宽的那一格重新削没。上限 420：再宽章名那一格已经装得下整行章名，多出来的
  * 宽度只是从正文身上拿。
  *
- * **右栏 [260, 560]**。下限 260：协作那一格里提议卡要并排摆「原文 / 改后」两栏（`diff.ts`
- * 头上记着 316px 下已经很挤），260 是两栏还分得开的地板。上限 560：再宽就该考虑换布局，
- * 不是拖宽一栏。
+ * **右栏最窄 260，最宽是窗口宽的 70%**。下限 260：协作那一格里提议卡要并排摆「原文 / 改后」两栏
+ * （`diff.ts` 头上记着 316px 下已经很挤），260 是两栏还分得开的地板。
+ * ~~上限 560：再宽就该考虑换布局，不是拖宽一栏~~——作者 2026-10-01：「如果用户执意用侧边栏的话，右侧侧边栏的比例应该能至少拖动到
+ * 60%甚至70%左右。中间部分如果被挤压得比较小，可以暂时不显示内容，只显示高斯模糊效果」。所以上限跟着窗口走（`rightMaxWidth`），
+ * 另外也不超过「窗口减左栏」：再宽这一行就装不下了。协作栏和中间那一块换过位置（`variants/paneSwap.ts`）时右边那一格放的是原来
+ * 中间的那一块，同一个上限。
  *
- * **正文至少 520px**。这一条是动态的，压在上面两条之上：两栏各自都在自己的范围里，窗口
- * 一窄，中间照样会被挤没。520 减掉正文那一列的 `px-14`（两边各 56）还剩 408px，20px 的字
- * 一行 20 个——再窄一句话要断三次，那时候作者读的不是正文，是碎片。
+ * ~~**正文至少 520px**，拖的时候两栏一起让出来~~——作者要的正是把中间挤小，这一条不再挡拖动，改成**挤小了就盖一层模糊**
+ * （`variants/centerSqueeze.ts`）：中间那一格窄过它「最少多宽才显示」时内容照旧挂着，只是模糊、点不动、读屏跳过，拉回来立刻恢复。
+ * 正文 / 计划 / 世界观在中间时这个数是 `MIN_VISIBLE_CENTER_WIDTH`；换过位置、协作栏在中间时是 `MIN_VISIBLE_COLLAB_WIDTH`。
  */
 export const LEFT_RANGE = { min: 180, max: 420 } as const;
-export const RIGHT_RANGE = { min: 260, max: 560 } as const;
-export const MIN_MAIN_WIDTH = 520;
+export const RIGHT_RANGE = { min: 260 } as const;
+/** 右边那一格最宽占窗口宽的多少（作者 2026-10-01：「至少拖动到60%甚至70%左右」）。 */
+export const RIGHT_MAX_SHARE = 0.7;
+/**
+ * 正文 / 计划 / 世界观那一块在中间时，最少多宽才显示内容；再窄就盖模糊（`variants/centerSqueeze.ts`）。
+ *
+ * 520 是从前「正文至少留多宽」那个数（~~`MIN_MAIN_WIDTH`~~）：减掉正文那一列的 `px-14`（两边各 56）还剩 408px，20px 的字一行 20 个
+ * ——再窄一句话要断三次，那时候作者读的不是正文，是碎片。
+ */
+export const MIN_VISIBLE_CENTER_WIDTH = 520;
+/**
+ * 协作栏换到中间时（`variants/paneSwap.ts`），最少多宽才显示。就是它在右边当侧栏时的最窄（`RIGHT_RANGE.min`）：协作栏本来就是照
+ * 这个宽度做的，在右边 260 用得了，到中间 260 也用得了——拿正文那个 520 来卡它，它在 300 宽时明明好好的也会被糊上。
+ */
+export const MIN_VISIBLE_COLLAB_WIDTH = RIGHT_RANGE.min;
 /** `collabSplit` 读回来时认的范围（比例）。越界的当坏数据，回到默认——真正的像素上下限在拖的时候量着夹。 */
 export const COLLAB_SPLIT_RANGE = { min: 0.05, max: 0.95 } as const;
 
@@ -234,9 +250,10 @@ function sanitize(raw: unknown): Appearance {
       typeof value.leftWidth === "number"
         ? clamp(value.leftWidth, LEFT_RANGE.min, LEFT_RANGE.max)
         : DEFAULT_APPEARANCE.leftWidth,
+    // 右栏只夹下限：上限跟着窗口走，读的时候还不知道窗口多宽——画的时候按那一刻的窗口夹（`effectiveRightWidth`）。
     rightWidth:
-      typeof value.rightWidth === "number"
-        ? clamp(value.rightWidth, RIGHT_RANGE.min, RIGHT_RANGE.max)
+      typeof value.rightWidth === "number" && Number.isFinite(value.rightWidth)
+        ? Math.max(RIGHT_RANGE.min, Math.round(value.rightWidth))
         : DEFAULT_APPEARANCE.rightWidth,
     font: pick(
       "font",
@@ -369,33 +386,42 @@ export function reloadAppearanceStore(): void {
   listeners.forEach((listener) => listener());
 }
 
+/** 右边那一格此刻最宽多少：窗口宽的 `RIGHT_MAX_SHARE`，也不超过「窗口减左栏」（再宽这一行装不下）；无论如何不低于下限。 */
+export function rightMaxWidth(windowWidth: number, leftWidth: number): number {
+  return Math.max(
+    RIGHT_RANGE.min,
+    // `+ 1e-9`：1440 × 0.7 在浮点里是 1007.999…，不垫这一点会落成 1007。
+    Math.min(Math.floor(windowWidth * RIGHT_MAX_SHARE + 1e-9), Math.floor(windowWidth - leftWidth)),
+  );
+}
+
 /**
- * 两栏宽度落到这一刻的窗口上：各自夹回自己的范围，**再**一起让出正文那 520px。
+ * 两栏宽度落到这一刻的窗口上：左栏夹进 [180, 420]（窗口窄到连右栏的下限都让不出来时再收），右栏夹进 [260, `rightMaxWidth`]。
  *
- * 为什么不是「拖的时候夹一下」就够：窗口是会变的。先按各自范围夹，超出的部分再按
- * 「谁更宽谁先让」从两边收——只收正在拖的那一边的话，另一边就成了一堵推不动的墙。
+ * ~~再一起让出正文那 520px，「谁更宽谁先让」~~——2026-10-01 起中间那一格可以被挤小（挤小了盖模糊，见上面那一段），这里只保证
+ * 两栏加起来不超过窗口：拖左栏拖宽时，右栏要是因此装不下，右栏让（它的上限里本来就减着左栏）。
+ *
+ * 拖的时候按它夹（`ResizeHandle`）；画的时候也按它夹（`effectiveRightWidth`）——窗口变窄了，存下的那个数不改，屏幕上按这一刻的窗口
+ * 夹回去，窗口再拉宽，作者拖的那个宽度还在。
  */
 export function fitWidths(
   left: number,
   right: number,
   windowWidth: number,
 ): { left: number; right: number } {
-  let fitLeft = clamp(left, LEFT_RANGE.min, LEFT_RANGE.max);
-  let fitRight = clamp(right, RIGHT_RANGE.min, RIGHT_RANGE.max);
-  let over = fitLeft + fitRight + MIN_MAIN_WIDTH - windowWidth;
-  while (over > 0) {
-    const leftRoom = fitLeft - LEFT_RANGE.min;
-    const rightRoom = fitRight - RIGHT_RANGE.min;
-    if (leftRoom <= 0 && rightRoom <= 0) break;
-    if (leftRoom >= rightRoom) {
-      const give = Math.min(over, leftRoom);
-      fitLeft -= give;
-      over -= give;
-    } else {
-      const give = Math.min(over, rightRoom);
-      fitRight -= give;
-      over -= give;
-    }
-  }
+  const fitLeft = clamp(
+    left,
+    LEFT_RANGE.min,
+    Math.max(LEFT_RANGE.min, Math.min(LEFT_RANGE.max, windowWidth - RIGHT_RANGE.min)),
+  );
+  const fitRight = clamp(right, RIGHT_RANGE.min, rightMaxWidth(windowWidth, fitLeft));
   return { left: fitLeft, right: fitRight };
+}
+
+/** 右边那一格此刻画多宽：存下的 `rightWidth` 按这一刻的窗口夹（`fitWidths`）。所有按右栏宽度摆位置的地方都读它，不读存下的数。 */
+export function effectiveRightWidth(
+  appearance: Pick<Appearance, "leftWidth" | "rightWidth">,
+  windowWidth: number,
+): number {
+  return fitWidths(appearance.leftWidth, appearance.rightWidth, windowWidth).right;
 }

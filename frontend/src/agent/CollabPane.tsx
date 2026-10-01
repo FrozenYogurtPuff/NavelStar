@@ -334,7 +334,12 @@ export function CollabPane({
           onScroll={(event) => {
             liveTop.current = event.currentTarget.scrollTop;
           }}
-          className="min-h-0 flex-1 overflow-y-auto px-3 pb-4 pt-3"
+          /*
+            底边 `pb-4` 之外再垫 `--collab-pane-dock-space`：没换位置、中间那一格挤小糊上时，底栏挪到协作栏这一格底下
+            （`variants/paneSwap.ts` 的 `dockOverRight`），最后一张卡要能滚到输入框上方；平时那个数是 0。同各页滚动区垫
+            `--collab-dock-space` 的写法。
+          */
+          className="min-h-0 flex-1 overflow-y-auto px-3 pt-3 pb-[calc(1rem+var(--collab-pane-dock-space,0px))]"
         >
           {/* 包一层给 `ResizeObserver` 盯：对话那一片长高长矮，滚动区自己的框不变（见 `chase`）。 */}
           <div ref={contentRef}>

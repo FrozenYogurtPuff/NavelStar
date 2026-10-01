@@ -10,6 +10,7 @@ import {
 } from "react";
 
 import { TOOLBAR_ACTION_CLASS } from "../ManuscriptToolbar";
+import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { PlainTextManuscript } from "../PlainTextManuscript";
 import { TypographyPanel } from "../TypographyPanel";
 
@@ -236,6 +237,8 @@ export function DocumentEditorMode({
   readOnly = false,
   body,
   style,
+  rootRef,
+  squeezed = false,
 }: {
   regionLabel: string;
   eyebrow: string;
@@ -261,13 +264,19 @@ export function DocumentEditorMode({
    * 章纲 / 卷纲单编套在那一页的主体里，换的是主体，不用递。
    */
   style?: CSSProperties;
+  /** 同上：这一块直接是那一行的中间那一格时，挤小糊上那一层（`centerSqueeze.ts`）要拿着它。 */
+  rootRef?: (node: HTMLElement | null) => void;
+  /** 中间那一格此刻挤小了：盖模糊、`inert`（`centerSqueeze.ts`）。 */
+  squeezed?: boolean;
 }) {
   return (
     <section
+      ref={rootRef}
       aria-label={regionLabel}
       data-document-editor-mode=""
       style={style}
-      className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#f8f1e5]"
+      {...squeezeProps(squeezed)}
+      className={`flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-[#f8f1e5] ${SQUEEZE_CLASS}`}
     >
       <div className="flex shrink-0 items-center gap-5 border-b border-[#dfd2c2] bg-[#fbf6ec] px-8 py-4">
         <div className="min-w-0 flex-1">

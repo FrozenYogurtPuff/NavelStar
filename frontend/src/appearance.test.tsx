@@ -6,8 +6,8 @@ import {
   FONT_SIZES,
   LEFT_RANGE,
   MEASURE_WIDTH,
-  MIN_MAIN_WIDTH,
   RIGHT_RANGE,
+  effectiveRightWidth,
   fitWidths,
   getAppearance,
   reloadAppearanceStore,
@@ -344,6 +344,16 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
     expect(calls).toEqual([]);
   });
 
+  it("右栏宽度读回来只夹下限：上限跟着窗口走，读的时候不知道窗口多宽", () => {
+    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 1800 }));
+    expect(getAppearance().rightWidth).toBe(1800);
+    for (const bad of ["wide", null, Number.NaN]) {
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: bad }));
+      reloadAppearanceStore();
+      expect(getAppearance().rightWidth).toBe(DEFAULT_APPEARANCE.rightWidth);
+    }
+  });
+
   it("读回来的那一份要过筛：越界的宽度、不认识的字体，都掉回默认", () => {
     window.localStorage.setItem(
       "navelstar.appearance.v1",
@@ -393,32 +403,39 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
   });
 });
 
-describe("两栏宽度 · 上下限与正文那条底线", () => {
-  it("各自夹回自己的范围", () => {
+describe("两栏宽度 · 上下限", () => {
+  it("各自夹回自己的范围：左栏 [180, 420]，右栏最窄 260、最宽是窗口宽的 70%", () => {
     const wide = fitWidths(9999, 9999, 4000);
     expect(wide.left).toBe(LEFT_RANGE.max);
-    expect(wide.right).toBe(RIGHT_RANGE.max);
+    expect(wide.right).toBe(2800);
 
     const thin = fitWidths(0, 0, 4000);
     expect(thin.left).toBe(LEFT_RANGE.min);
     expect(thin.right).toBe(RIGHT_RANGE.min);
   });
 
-  it("窗口窄下来时，两边一起让，正文那 520px 保得住", () => {
-    // 1100：两边都拉到上限（420 + 560 = 980）时挤掉了正文，但**让得出来**——两边各退
-    // 一点就够 520。窗口再窄（比如 900）连两边的下限都塞不下，那是下面那一条的事。
-    const window900 = fitWidths(LEFT_RANGE.max, RIGHT_RANGE.max, 1100);
+  /*
+   * 作者 2026-10-01：「如果用户执意用侧边栏的话，右侧侧边栏的比例应该能至少拖动到60%甚至70%左右」。~~上限 560~~，~~正文那 520px
+   * 拖的时候保得住~~——中间那一格可以被挤小，挤小了盖模糊（`variants/centerSqueeze.ts`）。
+   */
+  it("右栏最宽到窗口宽的 70%，跟着窗口走；中间那一格不再挡（挤小了另有一层模糊）", () => {
+    expect(fitWidths(232, 9999, 1440).right).toBe(1008);
+    expect(fitWidths(232, 9999, 1000).right).toBe(700);
+    // 70% 以内一个像素都不夹：中间只剩 1440 − 232 − 1000 = 208 也照样给。
+    expect(fitWidths(232, 1000, 1440).right).toBe(1000);
+    expect(fitWidths(232, 1009, 1440).right).toBe(1008);
+  });
 
-    /*
-     * 这一条是动态的那一层：两栏**各自**都在自己的范围里，窗口一窄中间照样会被挤没。
-     * 所以先各自夹，再一起让；「谁更宽谁先让」是为了不让另一边变成一堵推不动的墙。
-     */
-    expect(window900.left + window900.right + MIN_MAIN_WIDTH).toBeLessThanOrEqual(1100);
-    // 两边都真的让了，不是只让一边：只收正在拖的那一边的话，另一边就成了一堵推不动的墙。
-    expect(window900.left).toBeLessThan(LEFT_RANGE.max);
-    expect(window900.right).toBeLessThan(RIGHT_RANGE.max);
-    expect(window900.left).toBeGreaterThanOrEqual(LEFT_RANGE.min);
-    expect(window900.right).toBeGreaterThanOrEqual(RIGHT_RANGE.min);
+  it("右栏也不超过「窗口减左栏」：这一行装不下就不给", () => {
+    // 1200 的 70% 是 840，但左栏 420 只剩 780。
+    expect(fitWidths(420, 9999, 1200)).toEqual({ left: 420, right: 780 });
+  });
+
+  it("窗口变窄：存下的数不改，画的时候按这一刻的窗口夹回去；窗口拉回来，作者拖的那个宽度还在", () => {
+    const stored = { leftWidth: 232, rightWidth: 1008 };
+    expect(effectiveRightWidth(stored, 1440)).toBe(1008);
+    expect(effectiveRightWidth(stored, 1000)).toBe(700);
+    expect(effectiveRightWidth(stored, 1440)).toBe(1008);
   });
 
   it("实在让不出来了就停在两边的下限上，不会算出负数", () => {

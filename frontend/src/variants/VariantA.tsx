@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   ancestorsOf,
@@ -82,7 +82,8 @@ import {
 } from "./VariantAWrite";
 import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle } from "./paneSwap";
-import { usePanesSwapped } from "../appearance";
+import { MIN_VISIBLE_CENTER_WIDTH, usePanesSwapped } from "../appearance";
+import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 
 export const variantName = "工作台";
 
@@ -1562,7 +1563,10 @@ function confirmDeleteLine(
 function PlanWorkbench() {
   const session = useSession();
   /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。只订阅这一位（`usePanesSwapped`）。 */
-  const centerStyle = centerPaneStyle(usePanesSwapped());
+  const panesSwapped = usePanesSwapped();
+  const centerStyle = centerPaneStyle(panesSwapped);
+  /** 主体在中间（没换位置）时被挤得太窄就糊上、点不动，拉回来恢复；只盖一层，不卸（`centerSqueeze.ts`）。 */
+  const centerGuard = useSqueezeGuard(!panesSwapped, MIN_VISIBLE_CENTER_WIDTH);
   const currentWork = session.planWork;
   /**
    * 章纲 / 卷纲的单编模式（`outlineDocumentKey` 那种 `chapter:` / `volume:` 键）。
@@ -1794,7 +1798,7 @@ function PlanWorkbench() {
         底部协作栏浮在这一页上面（`CollabDock.tsx`），不占这里的版面：四格照旧满高。各个滚动区底边多留底栏那么高
         （`--collab-dock-space`），滚到底时最后一项落在底栏上方。
       */}
-      <div style={centerStyle} className="flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee]">{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
+      <div ref={centerGuard.ref} style={centerStyle} {...squeezeProps(centerGuard.squeezed)} className={`flex min-w-0 flex-1 flex-col overflow-hidden bg-[#f7f3ee] ${SQUEEZE_CLASS}`}>{session.planPane === "timeline" ? <TimelineSurface /> : session.planPane === "chronology" ? <ChronologySurface /> : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} /> : <><div className="grid min-h-0 flex-1 grid-cols-[272px_minmax(420px,1fr)_348px] overflow-x-auto">
       <aside aria-label="故事线" data-float-rail="" className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
       {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
           一条线」的记号，给它一个点，它就成了名单上的第 N+1 条线。 */}
@@ -2563,7 +2567,10 @@ function MaterialCard({
 function WorldWorkbench() {
   const session = useSession();
   /** 这一页的主体和右边协作栏换没换位置（`paneSwap.ts`）：换了主体在右边、`rightWidth` 宽。只订阅这一位（`usePanesSwapped`）。 */
-  const centerStyle = centerPaneStyle(usePanesSwapped());
+  const panesSwapped = usePanesSwapped();
+  const centerStyle = centerPaneStyle(panesSwapped);
+  /** 主体在中间（没换位置）时被挤得太窄就糊上、点不动，拉回来恢复；只盖一层，不卸（`centerSqueeze.ts`）。 */
+  const centerGuard = useSqueezeGuard(!panesSwapped, MIN_VISIBLE_CENTER_WIDTH);
   const openPicker = usePicker();
   const currentWork = session.planWork;
   const [query, setQuery] = useState("");
@@ -2585,6 +2592,16 @@ function WorldWorkbench() {
     active: session.surface === "world" && session.worldPane === "material",
     flushWrites: session.flushMaterialWrites,
   });
+  const listScrollRef = materialDocumentMode.listScrollRef;
+  const guardRef = centerGuard.ref;
+  /** 总览那一层的滚动容器：单编进出时记 / 还滚动位置要的（`listScrollRef`），和挤小时糊上那一层要的，是同一个节点。 */
+  const worldListScroll = useCallback(
+    (node: HTMLDivElement | null) => {
+      listScrollRef.current = node;
+      guardRef(node);
+    },
+    [listScrollRef, guardRef],
+  );
   const relation = currentWork.relations.find((item) => item.id === session.relationId);
   const materialMatches = currentWork.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
 
@@ -2706,7 +2723,7 @@ function WorldWorkbench() {
     let documentPane: ReactNode;
     if (expandedMaterial === undefined) {
       // 共享控制会先排空资料写入再退出；这一帧不拿别的资料冒充已经消失的目标。
-      documentPane = <div style={centerStyle} className="min-h-0 min-w-0 flex-1 bg-[#f8f5f0]" />;
+      documentPane = <div ref={centerGuard.ref} style={centerStyle} {...squeezeProps(centerGuard.squeezed)} className={`min-h-0 min-w-0 flex-1 bg-[#f8f5f0] ${SQUEEZE_CLASS}`} />;
     } else {
       const bodyCount = manuscriptCharacterCount(
         expandedMaterial.body,
@@ -2716,6 +2733,8 @@ function WorldWorkbench() {
       documentPane = (
         <DocumentEditorMode
           style={centerStyle}
+          rootRef={centerGuard.ref}
+          squeezed={centerGuard.squeezed}
           regionLabel="参考资料正文文档"
           eyebrow="参考资料 · 正文"
           title={expandedMaterial.title || "未命名参考资料"}
@@ -2772,10 +2791,11 @@ function WorldWorkbench() {
       */}
       <div
         key="list-scroll"
-        ref={materialDocumentMode.listScrollRef}
+        ref={worldListScroll}
         data-testid="world-list-scroll"
         style={centerStyle}
-        className="flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee]"
+        {...squeezeProps(centerGuard.squeezed)}
+        className={`flex min-w-0 flex-1 flex-col overflow-y-auto bg-[#f7f3ee] ${SQUEEZE_CLASS}`}
       >
         {/* 标注 4：原来这里有一条横栏（「世界之内 · 世界之外」+ 说明文字 +
             删除/新建两个按钮），整条删掉：说明文字不要，两个操作按钮改到侧边栏。

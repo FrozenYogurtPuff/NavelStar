@@ -1,5 +1,7 @@
 import { useState } from "react";
-import { useAppearance } from "../appearance";
+import { effectiveRightWidth, MIN_VISIBLE_COLLAB_WIDTH, useAppearance } from "../appearance";
+import { useViewportSize } from "../fabDrag";
+import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
 import { collabPaneStyle } from "./paneSwap";
 import { CollabBoundary } from "./ResizeHandle";
 import type { ReactNode } from "react";
@@ -70,6 +72,9 @@ export function UnifiedSidebar({
   dimmed?: boolean;
 }) {
   const appearance = useAppearance();
+  const viewport = useViewportSize();
+  /** 换到中间时被挤得太窄就糊上（`centerSqueeze.ts`）；在右边当侧栏时它不在中间，不管。 */
+  const guard = useSqueezeGuard(appearance.panesSwapped, MIN_VISIBLE_COLLAB_WIDTH);
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set());
   const toggle = (id: string) =>
     setShut((held) => {
@@ -117,26 +122,37 @@ export function UnifiedSidebar({
        2026-10-01 起这一栏能和中间那一块换位置（`paneSwap.ts`）：换了它在中间、占剩下那一大块，`rightWidth` 归右边那一格。
        分界那条边跟着换边：没换时是左边线，换了是右边线（左边挨着的章树自己有右边线）。 */
     <aside
-      style={collabPaneStyle(appearance)}
+      style={collabPaneStyle(appearance.panesSwapped, effectiveRightWidth(appearance, viewport.width))}
       className={`${FRAME} ${appearance.panesSwapped ? "border-r" : "border-l"} ${dim}`}
       aria-label="统一侧边栏"
     >
       <CollabBoundary />
-      {header}
-      {pane === undefined ? (
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {sections.map(renderSection)}
-        </div>
-      ) : (
-        <>
-          {sections.length > 0 && (
-            <div className="max-h-[45%] shrink-0 overflow-y-auto border-b border-[#e6ded4]">
-              {sections.map(renderSection)}
-            </div>
-          )}
-          <div className="flex min-h-[320px] min-w-0 flex-1 flex-col">{pane}</div>
-        </>
-      )}
+      {/*
+        分界线（`CollabBoundary`）以外的那一整块。包这一层是为了**糊的时候不糊线**：换到中间被挤窄时这一层 `inert` + 模糊，线和
+        交换按钮在它外面，照样拖得回来、点得回去（`centerSqueeze.ts`）。
+      */}
+      <div
+        ref={guard.ref}
+        data-collab-body=""
+        {...squeezeProps(guard.squeezed)}
+        className={`flex min-h-0 min-w-0 flex-1 flex-col ${SQUEEZE_CLASS}`}
+      >
+        {header}
+        {pane === undefined ? (
+          <div className="min-h-0 flex-1 overflow-y-auto">
+            {sections.map(renderSection)}
+          </div>
+        ) : (
+          <>
+            {sections.length > 0 && (
+              <div className="max-h-[45%] shrink-0 overflow-y-auto border-b border-[#e6ded4]">
+                {sections.map(renderSection)}
+              </div>
+            )}
+            <div className="flex min-h-[320px] min-w-0 flex-1 flex-col">{pane}</div>
+          </>
+        )}
+      </div>
     </aside>
   );
 }

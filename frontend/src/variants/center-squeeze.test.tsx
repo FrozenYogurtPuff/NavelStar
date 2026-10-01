@@ -1,0 +1,283 @@
+import { act, fireEvent, render, screen } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_APPEARANCE,
+  MIN_VISIBLE_CENTER_WIDTH,
+  MIN_VISIBLE_COLLAB_WIDTH,
+  getAppearance,
+  setAppearance,
+} from "../appearance";
+import { work } from "../fixture";
+import { SessionProvider } from "../session";
+import { VariantA } from "./VariantA";
+
+/**
+ * 右栏能拖到窗口宽的 70%；中间那一格被挤得太窄时盖一层模糊、内容照旧挂着（作者 2026-10-01：「右侧侧边栏的比例应该能至少拖动到
+ * 60%甚至70%左右。中间部分如果被挤压得比较小，可以暂时不显示内容，只显示高斯模糊效果，等拖动达到最小可显示比例的时候再显示」）。
+ *
+ * jsdom 没有排版、没有 `ResizeObserver`：这里装一个假的，`resize(元素, 宽)` 就是「浏览器量到这一格这么宽」。问的是结构——谁被糊上
+ * （`inert` + `data-squeezed`）、里面的节点是不是原来那一个、拉回来焦点和选区还没还、底栏挪没挪；真的 `filter: blur` 在真浏览器里量
+ * （`e2e/pane-swap.spec.ts`）。
+ */
+
+type Observed = { callback: ResizeObserverCallback; targets: Set<Element> };
+const observers = new Set<Observed>();
+
+class FakeResizeObserver {
+  private readonly own: Observed;
+  constructor(callback: ResizeObserverCallback) {
+    this.own = { callback, targets: new Set() };
+    observers.add(this.own);
+  }
+  observe(target: Element) {
+    this.own.targets.add(target);
+  }
+  unobserve(target: Element) {
+    this.own.targets.delete(target);
+  }
+  disconnect() {
+    this.own.targets.clear();
+    observers.delete(this.own);
+  }
+}
+
+/** 浏览器量到 `target` 这么宽：所有盯着它的观察者各收一条。 */
+function resize(target: Element, width: number) {
+  const entry = {
+    target,
+    borderBoxSize: [{ inlineSize: width, blockSize: 800 }],
+    contentBoxSize: [{ inlineSize: width, blockSize: 800 }],
+    contentRect: { width, height: 800 },
+  } as unknown as ResizeObserverEntry;
+  act(() => {
+    for (const one of [...observers]) {
+      if (one.targets.has(target)) one.callback([entry], one as unknown as ResizeObserver);
+    }
+  });
+}
+
+function watched(target: Element): boolean {
+  return [...observers].some((one) => one.targets.has(target));
+}
+
+function isVeiled(node: Element) {
+  expect(node.hasAttribute("inert"), "没盖上（inert）").toBe(true);
+  expect(node.hasAttribute("data-squeezed"), "没盖上（data-squeezed）").toBe(true);
+}
+
+function isClear(node: Element) {
+  expect(node.hasAttribute("inert"), "还盖着（inert）").toBe(false);
+  expect(node.hasAttribute("data-squeezed"), "还盖着（data-squeezed）").toBe(false);
+}
+
+function mount(surface: "write" | "plan" | "world") {
+  render(
+    <SessionProvider work={work} initialSurface={surface}>
+      <VariantA />
+    </SessionProvider>,
+  );
+}
+
+const collab = () => screen.getByRole("complementary", { name: "统一侧边栏" });
+const separator = () => screen.getByRole("separator", { name: "调整右侧栏宽度" });
+const editor = () => screen.getByRole("textbox", { name: "章节正文" });
+function writeColumn(): HTMLElement {
+  const main = editor().closest("main");
+  if (main === null) throw new Error("正文那一列不在");
+  return main;
+}
+function collabBody(): HTMLElement {
+  const body = collab().querySelector<HTMLElement>("[data-collab-body]");
+  if (body === null) throw new Error("协作栏那一整块不在");
+  return body;
+}
+const bar = () => document.querySelector<HTMLElement>("[data-collab-dock]")!;
+
+const innerWidth = window.innerWidth;
+beforeEach(() => {
+  observers.clear();
+  vi.stubGlobal("ResizeObserver", FakeResizeObserver);
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: 1600 });
+});
+afterEach(() => {
+  vi.unstubAllGlobals();
+  Object.defineProperty(window, "innerWidth", { configurable: true, value: innerWidth });
+});
+
+/** jsdom 里没有 `setPointerCapture`，补空的（同 `appearance.test.tsx`）。 */
+function stubPointerCapture() {
+  const proto = Element.prototype as unknown as Record<string, unknown>;
+  const held = { set: proto.setPointerCapture, has: proto.hasPointerCapture, release: proto.releasePointerCapture };
+  proto.setPointerCapture = () => undefined;
+  proto.hasPointerCapture = () => true;
+  proto.releasePointerCapture = () => undefined;
+  return () => {
+    proto.setPointerCapture = held.set;
+    proto.hasPointerCapture = held.has;
+    proto.releasePointerCapture = held.release;
+  };
+}
+
+describe("右栏最宽到窗口宽的 70%", () => {
+  it("往左拖：拖到 70% 停住，再拖也不动；线上报的上限就是这个数", () => {
+    const undo = stubPointerCapture();
+    mount("write");
+    // 1600 的 70% 是 1120（左栏 232，「窗口减左栏」1368 更宽，不起作用）。
+    expect(separator()).toHaveAttribute("aria-valuemax", "1120");
+
+    fireEvent.pointerDown(separator(), { button: 0, clientX: 1200, pointerId: 1 });
+    fireEvent.pointerMove(separator(), { clientX: 1200 - 700, pointerId: 1 });
+    expect(getAppearance().rightWidth).toBe(1016);
+    fireEvent.pointerMove(separator(), { clientX: 1200 - 804, pointerId: 1 });
+    expect(getAppearance().rightWidth).toBe(1120);
+    fireEvent.pointerMove(separator(), { clientX: 1200 - 1100, pointerId: 1 });
+    expect(getAppearance().rightWidth).toBe(1120);
+    fireEvent.pointerUp(separator(), { pointerId: 1 });
+    expect(collab().style.width).toBe("1120px");
+    undo();
+  });
+
+  it("换过位置也是同一个上限：右边那一格（正文）也拉得到 70%", () => {
+    const undo = stubPointerCapture();
+    act(() => setAppearance({ panesSwapped: true }));
+    mount("write");
+    fireEvent.pointerDown(separator(), { button: 0, clientX: 1200, pointerId: 1 });
+    fireEvent.pointerMove(separator(), { clientX: 0, pointerId: 1 });
+    fireEvent.pointerUp(separator(), { pointerId: 1 });
+    expect(getAppearance().rightWidth).toBe(1120);
+    const root = writeColumn().closest<HTMLElement>("[data-collab-dock-root]")!;
+    expect(root.style.getPropertyValue("--pane-right-width")).toBe("1120px");
+    undo();
+  });
+});
+
+describe("中间那一格挤小了：盖一层、不卸", () => {
+  it(`创作页（没换位置）：正文那一列窄过 ${MIN_VISIBLE_CENTER_WIDTH} 就糊上，里面还是原来那些节点；拉回来立刻恢复，焦点和光标还回去`, () => {
+    mount("write");
+    const column = writeColumn();
+    const text = editor();
+    const before = text.textContent;
+    expect(before).not.toBe("");
+    expect(watched(column)).toBe(true);
+
+    // 作者在正文里点着、光标落在第 3 个字后面。
+    act(() => text.focus());
+    const caret = document.createRange();
+    caret.setStart(text.firstChild!.firstChild ?? text.firstChild!, 3);
+    caret.collapse(true);
+    window.getSelection()!.removeAllRanges();
+    window.getSelection()!.addRange(caret);
+    const caretNode = caret.startContainer;
+
+    resize(column, MIN_VISIBLE_CENTER_WIDTH);
+    isClear(column);
+    resize(column, MIN_VISIBLE_CENTER_WIDTH - 1);
+    isVeiled(column);
+    // 不卸：还是那一个编辑器节点、字一个没少；分界线、交换按钮在外面，不被糊（拖得回来）。
+    expect(editor()).toBe(text);
+    expect(text.textContent).toBe(before);
+    expect(separator().closest("[inert]")).toBeNull();
+    expect(screen.getByRole("button", { name: "把协作栏换到中间" }).closest("[inert]")).toBeNull();
+    expect(collab().closest("[inert]")).toBeNull();
+
+    // 浏览器给 `inert` 的那一格做的事：焦点挪走（jsdom 不做，这里照做一遍），选区也被别处换掉。
+    act(() => text.blur());
+    window.getSelection()!.removeAllRanges();
+
+    resize(column, MIN_VISIBLE_CENTER_WIDTH + 80);
+    isClear(column);
+    expect(editor()).toBe(text);
+    expect(document.activeElement).toBe(text);
+    const back = window.getSelection()!;
+    expect(back.rangeCount).toBe(1);
+    expect(back.getRangeAt(0).startContainer).toBe(caretNode);
+    expect(back.getRangeAt(0).startOffset).toBe(3);
+  });
+
+  it("挤小那一下焦点要是被别处拿走了（作者点了别处），拉回来不抢", () => {
+    mount("write");
+    const column = writeColumn();
+    act(() => editor().focus());
+    resize(column, 300);
+    act(() => separator().focus());
+    resize(column, 900);
+    expect(document.activeElement).toBe(separator());
+  });
+
+  it("底栏、收起后那颗：中间糊上时挪到右边那一格（协作栏）底下；拉回来回到中间", () => {
+    mount("write");
+    const column = writeColumn();
+    expect(bar().style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+    resize(column, 300);
+    expect(bar().style.left).toBe("");
+    expect(bar().style.right).toBe("0px");
+    expect(bar().style.width).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
+    // 协作栏两个滚动区垫的底边（`--collab-pane-dock-space`）在 jsdom 里量不出（底栏高 0），在真浏览器里量（e2e）。
+    resize(column, 900);
+    expect(bar().style.left).toBe(`${DEFAULT_APPEARANCE.leftWidth}px`);
+    expect(bar().style.right).toBe(`${DEFAULT_APPEARANCE.rightWidth}px`);
+  });
+
+  it(`换过位置：管的是中间的协作栏（窄过 ${MIN_VISIBLE_COLLAB_WIDTH} 糊上），正文在右边那一格不归它管；那一条对话还是原来那个节点`, () => {
+    act(() => setAppearance({ panesSwapped: true }));
+    mount("write");
+    const column = writeColumn();
+    const body = collabBody();
+    const pane = body.querySelector('[data-collab-slot="pane"]');
+    expect(pane).not.toBeNull();
+    expect(watched(column)).toBe(false);
+    expect(watched(body)).toBe(true);
+
+    resize(body, MIN_VISIBLE_COLLAB_WIDTH);
+    isClear(body);
+    resize(body, MIN_VISIBLE_COLLAB_WIDTH - 1);
+    isVeiled(body);
+    isClear(column);
+    // 线、交换按钮不在糊上的那一层里：拖得回来、换得回去。
+    expect(separator().closest("[inert]")).toBeNull();
+    expect(screen.getByRole("button", { name: "把协作栏换回右边" }).closest("[inert]")).toBeNull();
+    expect(body.querySelector('[data-collab-slot="pane"]')).toBe(pane);
+
+    resize(body, 600);
+    isClear(body);
+    expect(collabBody()).toBe(body);
+    expect(body.querySelector('[data-collab-slot="pane"]')).toBe(pane);
+
+    // 换回去：协作栏不在中间了，糊着也要撤掉、不再盯它；改盯正文那一列。
+    resize(body, 100);
+    isVeiled(body);
+    act(() => setAppearance({ panesSwapped: false }));
+    isClear(body);
+    expect(watched(body)).toBe(false);
+    expect(watched(column)).toBe(true);
+  });
+
+  it("故事计划页：主体窄过就糊上，拉回来恢复", () => {
+    mount("plan");
+    const row = collab().parentElement!;
+    const body = [...row.children].find((child) => child !== collab()) as HTMLElement;
+    expect(watched(body)).toBe(true);
+    resize(body, 200);
+    isVeiled(body);
+    resize(body, 700);
+    isClear(body);
+  });
+
+  it("世界观页：总览那一块、单编那一块各自窄过就糊上", () => {
+    mount("world");
+    const overview = screen.getByTestId("world-list-scroll");
+    resize(overview, 200);
+    isVeiled(overview);
+    resize(overview, 700);
+    isClear(overview);
+
+    fireEvent.click(screen.getByRole("button", { name: "参考资料" }));
+    fireEvent.click(screen.getByRole("button", { name: "展开参考资料正文全屏编辑" }));
+    const doc = screen.getByRole("region", { name: "参考资料正文文档" });
+    expect(watched(doc)).toBe(true);
+    resize(doc, 200);
+    isVeiled(doc);
+    resize(doc, 700);
+    isClear(doc);
+  });
+});

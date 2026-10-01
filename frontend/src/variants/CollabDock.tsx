@@ -14,10 +14,11 @@ import {
 import { createPortal } from "react-dom";
 import { revealProposedItem } from "../agent/CollabRound";
 import { ComposerSlotProvider } from "../agent/composerSlot";
-import { getAppearance, useAppearance, MEASURE_WIDTH } from "../appearance";
+import { effectiveRightWidth, useAppearance, MEASURE_WIDTH } from "../appearance";
 import { clampFab, FAB_SIZE, useFabDrag, useViewportSize, type FabPosition } from "../fabDrag";
 import { LAYER } from "../layers";
-import { PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
+import { useCenterSqueezed } from "./centerSqueeze";
+import { dockOverRight, PANE_DOCK_SPACE_VAR, PANE_RIGHT_WIDTH_VAR } from "./paneSwap";
 import { useSession } from "../session";
 import { ACTION_FAB_CLASS, Glyph } from "../ui";
 
@@ -159,20 +160,13 @@ function restoreScroll(root: HTMLElement, offsets: Map<string, number>) {
 /** 刚收起、还没拖过时，按钮离主内容区右边、窗口底边各多远（同原来底栏的 `pb-6`）。 */
 const FAB_MARGIN = 24;
 /**
- * 主内容区（正文那一列）的右边离窗口右边多远。~~`const SIDEBAR_WIDTH = 316`~~——2026-09-20 起侧栏宽度是
- * 作者拖出来的，读那份程序设置（`appearance.ts`）。留一个函数而不是把 `getAppearance()`
- * 写到调用点上，是因为下面 `defaultFab` 是个纯函数、要能在测试里单独喂一个宽度。
- *
- * 2026-10-01 起协作栏能和中间那一块换位置（`paneSwap.ts`）：换了正文那一列在最右边，它的右边就是窗口右边。
+ * 还没拖过时按钮在哪：主内容区右下角（CONTROL 2026-09-17 原定那一处）。`rightInset` 是主内容区的右边离窗口右边多远：
+ * ~~`const SIDEBAR_WIDTH = 316`~~——2026-09-20 起是侧栏宽度（作者拖出来的、按窗口夹过的那个数）；2026-10-01 起底栏挪到右边那一格时
+ * （换过位置、或者中间挤小糊上了，`paneSwap.ts` 的 `dockOverRight`）是 0，按钮在窗口右下角。由 `CollabDock` 算好递进来。
  */
-function mainRightInset(): number {
-  const appearance = getAppearance();
-  return appearance.panesSwapped ? 0 : appearance.rightWidth;
-}
-/** 还没拖过时按钮在哪：主内容区右下角（CONTROL 2026-09-17 原定那一处）。 */
-function defaultFab(width: number, height: number): FabPosition {
+function defaultFab(width: number, height: number, rightInset: number): FabPosition {
   return clampFab(
-    { left: width - mainRightInset() - FAB_MARGIN - FAB_SIZE, top: height - FAB_MARGIN - FAB_SIZE },
+    { left: width - rightInset - FAB_MARGIN - FAB_SIZE, top: height - FAB_MARGIN - FAB_SIZE },
     width,
     height,
   );
@@ -185,6 +179,12 @@ function defaultFab(width: number, height: number): FabPosition {
 export function CollabDock({ body, children }: { body: ReactNode; children: ReactNode }) {
   const session = useSession();
   const appearance = useAppearance();
+  const viewport = useViewportSize();
+  /** 右边那一格此刻画多宽（存下的 `rightWidth` 按这一刻的窗口夹过，`appearance.ts` 的 `effectiveRightWidth`）。 */
+  const rightWidth = effectiveRightWidth(appearance, viewport.width);
+  const centerSqueezed = useCenterSqueezed();
+  /** 底栏、收起后那颗摆到右边那一格去没有（换过位置，或者中间那一格挤小糊上了）。 */
+  const overRight = dockOverRight(appearance.panesSwapped, centerSqueezed);
   const [paneHost] = useState(() => {
     const host = document.createElement("div");
     // 和 `CollabPane` 最外一层同一套：侧栏里那个空位置是 flex 列，协作格要占满它。
@@ -278,7 +278,9 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
           {
             "--collab-dock-space": `${space}px`,
             // 协作栏和中间那一块换了位置时，右边那一格多宽（`paneSwap.ts`「右边那一格的宽度走 CSS 变量」）。
-            [PANE_RIGHT_WIDTH_VAR]: `${appearance.rightWidth}px`,
+            [PANE_RIGHT_WIDTH_VAR]: `${rightWidth}px`,
+            // 底栏挪到协作栏底下时（没换位置、中间挤小了）协作栏那一整块垫这么高的底边；别的时候协作栏不在底栏底下，0。
+            [PANE_DOCK_SPACE_VAR]: `${overRight && !appearance.panesSwapped ? space : 0}px`,
           } as CSSProperties
         }
       >
@@ -297,12 +299,13 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
             2026-09-20 点名要守住的）。现在两边都从 `appearance.ts` 读同一份。
 
             协作栏和中间那一块换了位置（`paneSwap.ts`，CONTROL 2026-10-01 定：底栏跟着正文那一列走）：正文那一列在最右边、
-            `rightWidth` 宽，底栏就铺在那一格底下。
+            `rightWidth` 宽，底栏就铺在那一格底下。没换、但中间那一格挤小糊上了（作者把侧栏拖到很宽）：铺到右边那一格（协作栏）
+            底下——留在中间是一条糊着的窄缝，输入框窄到打不了字。
           */
           style={
-            appearance.panesSwapped
-              ? { right: 0, width: appearance.rightWidth }
-              : { left: appearance.leftWidth, right: appearance.rightWidth }
+            overRight
+              ? { right: 0, width: rightWidth }
+              : { left: appearance.leftWidth, right: rightWidth }
           }
           className={`pointer-events-none absolute bottom-0 ${LAYER.dock}`}
         >
@@ -321,6 +324,7 @@ export function CollabDock({ body, children }: { body: ReactNode; children: Reac
         {shown && collapsed && (
           <CollabFab
             position={fab}
+            rightInset={overRight ? 0 : rightWidth}
             onMove={setFab}
             onRestore={() => setCollapsed(false)}
           />
@@ -383,17 +387,20 @@ export function CollabPaneSlot() {
  */
 function CollabFab({
   position,
+  rightInset,
   onMove,
   onRestore,
 }: {
   position: FabPosition | null;
+  /** 主内容区的右边离窗口右边多远（`defaultFab`）。 */
+  rightInset: number;
   onMove: (next: FabPosition) => void;
   onRestore: () => void;
 }) {
   const viewport = useViewportSize();
   const at =
     position === null
-      ? defaultFab(viewport.width, viewport.height)
+      ? defaultFab(viewport.width, viewport.height, rightInset)
       : clampFab(position, viewport.width, viewport.height);
 
   const drag = useFabDrag({ origin: () => at, onMove, onPress: onRestore });
