@@ -32,7 +32,7 @@ def test_agent_choice_is_global_and_package_snapshot_is_only_display_record(tmp_
     assert one.put("/settings/agent?package=" + str(first), json={
         "profileId": "profile-a", "model": "global-model", "reasoningEffort": "high",
     }).status_code == 200
-    assert two.get("/settings/model?package=" + str(second)).json()["model"] == "global-model"
+    assert two.get("/settings/model?package=" + str(second)).json()["model"] == "profile-a:global-model"
     view = two.get("/settings/model?package=" + str(second)).json()
     assert view["reasoningEffort"] == "high"
     assert view["modelStatus"] == {"usable": True, "reason": None}
@@ -40,7 +40,7 @@ def test_agent_choice_is_global_and_package_snapshot_is_only_display_record(tmp_
     assert view["modelName"] == "global-model"
     package_data = json.loads((first / "settings.json").read_text(encoding="utf-8"))
     assert package_data["agent"] == {
-        "profileName": "甲", "modelName": "global-model", "reasoningEffort": "high",
+        "profileId": "profile-a", "profileName": "甲", "modelName": "global-model", "reasoningEffort": "high",
     }
     assert not (second / "settings.json").exists()
 
@@ -80,7 +80,7 @@ def test_agent_request_ignores_legacy_package_query_and_snapshot_does_not_author
     }).status_code == 200
     # The package snapshot is not consulted after it diverges from global settings.
     body = client.get("/settings/model", params={"package": str(package)}).json()
-    assert body["model"] == "new-model"
+    assert body["model"] == "profile-a:new-model"
     assert body["reasoningEffort"] == "medium"
     assert body["modelStatus"]["usable"] is True
 
@@ -153,7 +153,7 @@ def test_write_agent_accepts_reasoning_like_model_names_as_new_signature(
     })
     assert response.status_code == 200
     body = client.get("/settings/model").json()
-    assert body["model"] == model_name
+    assert body["model"] == f"p1:{model_name}"
     assert body["reasoningEffort"] is None
     assert body["modelStatus"] == {"usable": True, "reason": None}
 
@@ -174,7 +174,7 @@ def test_write_agent_preserves_colons_inside_new_signature_model_name(tmp_path: 
     })
     assert response.status_code == 200
     body = client.get("/settings/model").json()
-    assert body["model"] == model_name
+    assert body["model"] == "p1:qwen3-embedding:0.6b"
     assert body["modelName"] == model_name
     assert body["profileName"] == "档案甲"
     assert body["reasoningEffort"] is None

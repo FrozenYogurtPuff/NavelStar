@@ -364,19 +364,29 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
     package_data = package_settings(package)
     has_package = package is not None
     selected_model = _global_model_value(agent)
-    selected_profile = next((p for p in profiles if str(p.get("id")) == str(agent.get("profileId"))), None)
+    stored_profile_id = agent.get("profileId")
+    selected_profile = next((p for p in profiles if str(p.get("id")) == str(stored_profile_id)), None)
     if selected_profile is None and isinstance(selected_model, str) and ":" in selected_model:
         legacy_id, _, legacy_name = selected_model.partition(":")
         selected_profile = next((p for p in profiles if str(p.get("id")) == legacy_id), None)
         if selected_profile is not None:
             selected_model = legacy_name
-    model = selected_model
+    # ~~`model = selected_model`（裸名）~~：界面的下拉按 `model === models[].qualified` 认选中哪一项，裸名永远对不上，
+    # 每次重启 / 刷新都多出一个不带档案名的孤儿项、得手动重选（作者 10-02）。所以 `model` 和 `qualified` 同一种值；
+    # 裸名和档案名另走 `modelName` / `profileName`。
+    model: str | None
     if selected_profile is not None and selected_model:
-        model_status = _model_status(f"{selected_profile.get('id')}:{selected_model}", profiles)
-    else:
-        model_status = _model_status(selected_model, profiles)
-    if selected_profile is None and agent.get("profileId") and selected_model:
+        model = f"{selected_profile.get('id')}:{selected_model}"
+        model_status = _model_status(model, profiles)
+    elif stored_profile_id and selected_model:
+        # 档案删掉了：照存着的 id 回。回裸名的话，界面换思考深度时会把它原样发回来，`write_agent` 拿裸名去各档里认，
+        # 别的档里正好有同名模型就悄悄换了一档。
+        model = f"{stored_profile_id}:{selected_model}"
         model_status = {"usable": False, "reason": "模型所在的档案已删除"}
+    else:
+        # 没存 profileId 的旧裸名：认得出唯一一档就回那一档的限定名，认不出（没有 / 几档都有）原样回。
+        model = _view_model(selected_model, profiles)
+        model_status = _model_status(selected_model, profiles)
 
     embedding = package_data.get("embedding")
     embedding_value = embedding.get("model") if isinstance(embedding, dict) else None
@@ -632,9 +642,12 @@ def write_agent(package: str | Path | None = None, profile_id: str | None = None
     }
     _write(user_settings_path(), _canonical_settings(existing, profiles))
     if package is not None:
+        # 书里这一份只写不读（显示与溯源，09-20 那一单），身份照全局那份按档案 id 记：只记档案名的话，档案一改名
+        # 这一份就指不回去了（作者「魔女小姐」里记着一个早已不存在的档案名「11」）。
         package_existing = package_settings(package)
         package_existing.update({"version": 1, "agent": {
-            "profileName": profile_name, "modelName": model, "reasoningEffort": reasoning_effort,
+            "profileId": profile_id, "profileName": profile_name, "modelName": model,
+            "reasoningEffort": reasoning_effort,
         }})
         _write(package_settings_path(package), package_existing)
     return {"saved": True}

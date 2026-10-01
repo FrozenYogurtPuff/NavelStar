@@ -6,7 +6,7 @@
     "reasoningEffort": "none | low | medium | high | null"
   },
   "getModel": {
-    "model": "string | null",
+    "model": "qualified string <profileId>:<model>, same value as models[].qualified (bare name only when no profile resolves) | null",
     "profileName": "string | null",
     "modelName": "string | null",
     "reasoningEffort": "string | null",
@@ -26,6 +26,7 @@
   },
   "packageSnapshot": {
     "agent": {
+      "profileId": "string | null",
       "profileName": "string | null",
       "modelName": "string | null",
       "reasoningEffort": "string | null"

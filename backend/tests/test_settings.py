@@ -111,7 +111,7 @@ def test_settings_use_override_home_and_mask_key(tmp_path: Path, monkeypatch) ->
     client.put("/settings/agent", json={"model": "demo", "reasoningEffort": "medium"})
     body = client.get("/settings/model").json()
     assert body["profiles"][0]["apiKey"] == {"configured": True, "hint": "…1234"}
-    assert body["model"] == "demo"
+    assert body["model"] == "default:demo"
     assert body["profileName"] == "新档案"
     assert body["configPath"] == str(user_settings_path())
     assert "secret-key-1234" not in response.text
@@ -226,7 +226,7 @@ def test_model_settings_survive_reopening_the_app(tmp_path: Path, monkeypatch) -
     assert first.put("/settings/agent", json={"model": "a:demo", "reasoningEffort": "high"}).status_code == 200
     reopened = TestClient(create_app(package))
     body = reopened.get("/settings/model").json()
-    assert body["model"] == "demo"
+    assert body["model"] == "a:demo"
     assert body["profileName"] == "档案甲"
     assert body["reasoningEffort"] == "high"
 
@@ -694,7 +694,7 @@ def test_package_settings_are_not_backed_up_by_user_recovery(tmp_path: Path, mon
 
     assert not list(package.glob("*.backup"))
     assert json.loads(package_settings.read_text(encoding="utf-8"))["agent"] == {
-        "profileName": None, "modelName": None, "reasoningEffort": None,
+        "profileId": None, "profileName": None, "modelName": None, "reasoningEffort": None,
     }
     assert not list(config.glob("*.backup"))
 
