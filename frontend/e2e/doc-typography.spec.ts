@@ -46,10 +46,14 @@ async function openVolumeOutline(page: Page) {
   return page.getByRole("region", { name: "卷一 · 青绫卷纲文档" });
 }
 
-/** 截给作者 / CONTROL 看的图：过渡快进到终态、鼠标挪开，免得截到半截颜色和悬停底色。 */
+/**
+ * 截给作者 / CONTROL 看的图：过渡快进到终态、鼠标挪开，免得截到半截颜色和悬停底色；焦点放掉，免得 Esc 还回「字」的那一圈
+ * 键盘焦点框被看成画错了。
+ */
 async function shoot(page: Page, name: string) {
   await mkdir(SCREENSHOT_DIR, { recursive: true });
   await page.mouse.move(0, 0);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await page.screenshot({ path: resolve(SCREENSHOT_DIR, name), animations: "disabled" });
 }
 
