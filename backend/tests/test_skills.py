@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 from pathlib import Path
@@ -67,15 +68,21 @@ def root() -> Path:
     return path
 
 
-def put_skill(root: Path, folder: str, text: str | None, files: dict[str, str] | None = None) -> Path:
+def put_skill(
+    root: Path, folder: str, text: str | None, files: dict[str, str] | None = None, newline: str = "\n",
+) -> Path:
+    """写字节、不走 ``write_text``：Windows 上 ``write_text`` 把 ``\\n`` 落成 ``\\r\\n``，同一条用例两个平台读到的就不是同一份。
+
+    ``newline`` 换掉字里的 ``\\n``，写 Windows（``\\r\\n``）/ 老 Mac（``\\r``）换行的那一份。
+    """
     directory = root / folder
     directory.mkdir(parents=True)
     if text is not None:
-        (directory / "SKILL.md").write_text(text, encoding="utf-8")
+        (directory / "SKILL.md").write_bytes(text.replace("\n", newline).encode("utf-8"))
     for relative, content in (files or {}).items():
         target = directory / relative
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(content, encoding="utf-8")
+        target.write_bytes(content.replace("\n", newline).encode("utf-8"))
     return directory
 
 
@@ -184,6 +191,70 @@ def test_common_opening_shapes_from_other_tools_are_read(root: Path) -> None:
     assert (found["nested"].name, found["nested"].description) == ("nested", "用途：写信。Use when: letters")
     assert found["plain-wrap"].description == "一句很长的说明 折到了下一行"
     assert found["bom"].body == "正文\n第二行"
+
+
+LINE_ENDINGS = pytest.mark.parametrize("newline", ["\r\n", "\r"], ids=["crlf", "cr"])
+
+
+def _read_back(
+    root: Path, newline: str, text: str, files: dict[str, str] | None = None, path: str | None = None,
+) -> tuple[skills_module.Skill, dict[str, Any]]:
+    """同一份字按 ``newline`` 换行写成 ``skill`` 那个文件夹 →（扫出来的那一项, ``read_skill`` 回的）。读完删掉文件夹：
+    几种换行用同一个文件夹名，扫出来的那一项（连 ``directory``）才能整份比。"""
+    directory = put_skill(root, "skill", text, files, newline)
+    try:
+        [skill] = scan_file_skills()
+        return skill, read_skill([], "skill", path)
+    finally:
+        shutil.rmtree(directory)
+
+
+# 开头那段：一格折成几行（引号里折行、`>`、`|`、下面挂子项），和两种认不出的（认不出时正文给整份原文）。
+OPENINGS = {
+    "multi-line": (
+        '---\nname: "带引号的\n  名字"\ndescription: >\n  第一行\n  接着第一行\n\n  第二段\n'
+        "notes: |\n  一\n  二\nmetadata:\n  tags: [a, b]\n---\n正文"
+    ),
+    "no-closing": "---\nname: 没收尾\ndescription: x\n正文\n第二行",
+    "stray-line": "---\nname: 好\n这一行不是一格\ndescription: x\n---\n正文",
+}
+
+
+@LINE_ENDINGS
+@pytest.mark.parametrize("case", list(OPENINGS))
+def test_an_opening_with_windows_or_old_mac_line_endings_reads_the_same_as_lf(
+    root: Path, newline: str, case: str,
+) -> None:
+    """记事本存的 ``SKILL.md`` 是 ``\\r\\n``：开头那段认出来的、认不出时说的话和给作者看的原文，都和 ``\\n`` 那一份逐字一样。"""
+    text = OPENINGS[case]
+    lf = _read_back(root, "\n", text)
+    assert _read_back(root, newline, text) == lf
+    skill, _ = lf
+    assert (skill.error, skill.name, skill.description, skill.body) == {
+        "multi-line": (None, "带引号的 名字", "第一行 接着第一行 第二段", "正文"),
+        "no-closing": (skills_module.NO_CLOSING, "skill", "", text),
+        "stray-line": ("开头那段格式不对：第 3 行看不懂", "skill", "", text),
+    }[case]
+
+
+@LINE_ENDINGS
+def test_a_body_with_windows_or_old_mac_line_endings_reads_the_same_as_lf(root: Path, newline: str) -> None:
+    """正文：空行、几段、末尾的空行，和 ``\\n`` 那一份逐字一样（扫出来的正文、``read_skill`` 不带 path 回的正文）。"""
+    text = f"{FIGHT}\n\n最后一段\n第二行\n\n"
+    lf = _read_back(root, "\n", text)
+    assert _read_back(root, newline, text) == lf
+    assert lf[1] == {"found": True, "name": "打斗场面", "body": f"{FIGHT_BODY}\n\n\n最后一段\n第二行"}
+
+
+@LINE_ENDINGS
+def test_read_skill_gives_another_file_with_windows_or_old_mac_line_endings_the_same_as_lf(
+    root: Path, newline: str,
+) -> None:
+    """``read_skill`` 带 path 读技能文件夹里别的文件：给 AI 的字和 ``\\n`` 那一份逐字一样，不带 ``\\r``。"""
+    files = {"refs/招式.md": "# 招式\n\n一招一行\n第二招\n"}
+    lf = _read_back(root, "\n", FIGHT, files, "refs/招式.md")
+    assert _read_back(root, newline, FIGHT, files, "refs/招式.md") == lf
+    assert lf[1] == {"found": True, "name": "打斗场面", "body": "# 招式\n\n一招一行\n第二招\n"}
 
 
 def test_hidden_folders_and_loose_files_are_not_skills_and_the_list_is_sorted_by_name(root: Path) -> None:

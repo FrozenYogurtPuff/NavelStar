@@ -286,7 +286,11 @@ def _inside(path: Path, directory: Path) -> bool:
 
 
 def _read_text(path: Path) -> tuple[str, bool]:
-    """读一个文字文件的开头（最多 ``_READ_BYTES`` 字节）→（字, 是不是没读完）。不是 UTF-8 文字抛 ``UnicodeDecodeError``。"""
+    """读一个文字文件的开头（最多 ``_READ_BYTES`` 字节）→（字, 是不是没读完）。不是 UTF-8 文字抛 ``UnicodeDecodeError``。
+
+    换行一律统一成 ``\\n``：Windows 记事本存的是 ``\\r\\n``，老 Mac 的是单独的 ``\\r``。``SKILL.md`` 和 ``read_skill`` 读的别的文件
+    都从这里进来，后面看到的字和 ``\\n`` 写的那一份逐字一样（认不出开头那段时给作者的原文、给 AI 的正文都不带 ``\\r``）。
+    """
     with path.open("rb") as handle:
         raw = handle.read(_READ_BYTES + 1)
     cut = len(raw) > _READ_BYTES
@@ -295,7 +299,8 @@ def _read_text(path: Path) -> tuple[str, bool]:
     text = decoder.decode(raw[:_READ_BYTES] if cut else raw, final=not cut)
     if "\x00" in text:
         raise UnicodeDecodeError("utf-8", raw[:1], 0, 1, "NUL byte")
-    return text, cut
+    # 先换 `\r\n` 再换剩下的 `\r`：反过来 `\r\n` 会变成两行。
+    return text.replace("\r\n", "\n").replace("\r", "\n"), cut
 
 
 def _file_skill(directory: Path, enabled: bool) -> Skill:

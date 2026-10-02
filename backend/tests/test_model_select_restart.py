@@ -27,12 +27,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = json.loads((REPO_ROOT / "contracts" / "model-settings-golden.json").read_text(encoding="utf-8"))
 
 # 新起的解释器里只做一件事：开这本书、问一次 `/settings/model`。全局设置是它自己从磁盘读的，不经过这个 pytest 进程里的任何东西。
+# 打出来的 JSON 只用 ASCII（`ensure_ascii` 照默认，中文转义）：子进程的 stdout 按控制台编码写，Windows 上是 cp1252，
+# 中文原样打出来就 UnicodeEncodeError。同 `test_e2e_fixture.py`、`test_skills.py` 里另起进程的那两条。
 CHILD = """
 import json, sys
 from pathlib import Path
 from fastapi.testclient import TestClient
 from backend.app import create_app
-print(json.dumps(TestClient(create_app(Path(sys.argv[1]))).get("/settings/model").json(), ensure_ascii=False))
+print(json.dumps(TestClient(create_app(Path(sys.argv[1]))).get("/settings/model").json()))
 """
 
 
