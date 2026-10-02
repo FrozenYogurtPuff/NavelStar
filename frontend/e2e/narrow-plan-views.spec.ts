@@ -56,6 +56,9 @@ const VIEWS = [
   { name: "世界观", page: "world", tab: "设定卡", rail: 340, min: 300 },
 ] as const;
 type View = (typeof VIEWS)[number];
+const minOf = (name: View["name"]): number => VIEWS.find((view) => view.name === name)!.min;
+const STORY_LINE_MIN = minOf("故事线");
+const CHRONOLOGY_MIN = minOf("时序图");
 
 type Box = { x: number; y: number; width: number; height: number };
 const right = (b: Box) => b.x + b.width;
@@ -167,6 +170,32 @@ async function inspect(page: Page, name: string) {
 }
 
 /**
+ * 量「这一块」，**等糊不糊那件事真定下来了再量**。`min` 是这个视图再窄就没法用的那个数，`where` 是红的时候那句话的开头。
+ *
+ * 遮罩是 `useSqueezeGuard` 在 ResizeObserver 回调里挂的（`src/variants/centerSqueeze.ts`）：故事计划页四个视图**共用一个守卫**，切视图那一下
+ * 先撤掉上一块的，新那一块挂上之后，下一帧的 ResizeObserver 才量出它多宽、该不该糊；拖线也一样，拖完那一帧才重量。那一帧**绘制之前**就
+ * 糊上了（逐帧账本核过：300 次视图插入，遮罩全在插入后的第一帧挂上，没有一帧画成没糊的样子——作者看不到），可 `open()` / 拖完回来到
+ * 下一帧之间，`evaluate` 插得进去：原来立刻量，量到的就是「新那一块挂上了、还没量」那一拍，`veil` 是 null（2026-10-02 串行 30 次红 6 次，
+ * 全是「时序图（换过去在右边 260）：窄过 360 没糊」）。
+ *
+ * 所以按宽度分两种等（宽度本身不等：它是排版定的，不看糊没糊）：
+ * - **窄过 `min`**：等遮罩真出现（`expect.poll`）。永远不挂的话，等到超时红在这一句上。
+ * - **没窄过**：等两帧——第二个 rAF 跑的时候，第一帧的 ResizeObserver 已经量过、该撤的已经撤了——再问「没糊」。不等的话，拖回来那一下旧的
+ *   遮罩还没撤就会假红；反过来，一个**不该挂**的遮罩也可能还没挂上，「没糊」那一句就假绿。等的是一件事（那一帧量过了），不是一段时长。
+ */
+async function inspectSettled(page: Page, name: string, min: number, where: string) {
+  const { width } = await inspect(page, name);
+  if (width < min) {
+    await expect
+      .poll(async () => (await inspect(page, name)).veil !== null, { message: `${where}：窄过 ${min} 没糊` })
+      .toBe(true);
+  } else {
+    await page.evaluate(() => new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+  }
+  return inspect(page, name);
+}
+
+/**
  * 摆法是**按那一块的宽度**换的，不是按窗口：换过去时窗口一直是 1440，按窗口换的话右边那一格多窄都是宽的摆法。各视图换摆法的那个宽度
  * （类名里的 `@min-[…]:` / `@max-[…]:`）：故事线主列 + 详情 700 以下上下排；时序图工具条 600 以下折行（图例掉到下一行）；世界观卡
  * 640 以下标题和登场 / 退场那一格上下排。
@@ -213,7 +242,7 @@ async function checkAt(page: Page, layout: Layout) {
   for (const view of VIEWS) {
     await open(page, view);
     const where = `${view.name}（${layout.swapped ? "换过去在右边" : "没换在中间"} ${layout.width}）`;
-    const seen = await inspect(page, view.name);
+    const seen = await inspectSettled(page, view.name, view.min, where);
     // 量的是这一块自己：换过去就是那一格的宽，没换是中间那一格减掉这一页自己的左栏。
     const expected = layout.swapped ? layout.width : layout.width - view.rail;
     expect(Math.abs(seen.width - expected), `${where}：那一块 ${seen.width}，该是 ${expected}`).toBeLessThanOrEqual(3);
@@ -325,7 +354,7 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
   // 再往右拖 200：480 → 280，窄过 320：糊上、inert，内容不卸（刚改的字还在框里）。
   await dragLine(page, 200);
   await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(280);
-  const veiled = await inspect(page, "故事线");
+  const veiled = await inspectSettled(page, "故事线", STORY_LINE_MIN, "故事线拖到 280");
   expect(veiled.width).toBe(280);
   expect(veiled.veil).toEqual({ self: true, inert: true, blurred: true, holdsRail: false });
   expect(veiled.ancestors).toEqual([]);
@@ -344,7 +373,7 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
   // 拖回来：280 → 480，不糊、能点；再选回「青绫私信」，刚才改的字在。
   await dragLine(page, -200);
   await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(480);
-  expect((await inspect(page, "故事线")).veil).toBeNull();
+  expect((await inspectSettled(page, "故事线", STORY_LINE_MIN, "故事线拖回 480")).veil).toBeNull();
   await lines.getByRole("button", { name: /^2\s*青绫私信/ }).click();
   await expect(title).toHaveValue("青绫私信");
   await expect(body).toHaveValue(`${before}窄栏补记`);
@@ -366,7 +395,7 @@ test("时序图拖窄：图在自己的滚动区里横着滚得动，页面不�
   await dragLine(page, 320);
   await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(400);
   const fit = pane(page, "时序图");
-  const seen = await inspect(page, "时序图");
+  const seen = await inspectSettled(page, "时序图", CHRONOLOGY_MIN, "时序图拖到 400");
   expect(seen.width).toBe(400);
   expect(seen.veil).toBeNull();
   expect(seen.ancestors).toEqual([]);
