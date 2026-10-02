@@ -13,6 +13,8 @@ import { startEchoWorld, type World } from "./lib/world";
  * - **侧栏拖到最窄（260）时，6 列表格在自己的容器里横着滚**：表格那一层 `scrollWidth > clientWidth`，页面
  *   `document.scrollingElement` 不横滚；往上每一层会滚的也都不横滚（只有表格自己那一层滚，不是整条对话跟着横滚）。正常宽度
  *   同样量一遍。
+ * - **协作栏换到中间、那一格窄（288）时同样只在表格容器里横滚**：协作那一格的另一个挂载处，外面那几层的宽由窗口减两边算，
+ *   不是侧栏那个定数——要是表格撑得动谁，在这里最先撑出来。
  * - **1–4 级标题看得出层次**：真排版出来的字号 / 字重一级比一级弱，4 级不比正文小、比正文粗；5、6 级和 4 级同一档。
  *
  * AI 的回答走现成的回声模型（`startEchoWorld`：后端是 `backend/e2e_fixture.py` 的 `echo-server`，每一轮回「收到：<那一句>
@@ -271,4 +273,18 @@ test("协作回答里的 6 列表格：侧栏正常宽和拖到最窄时都只�
     animations: "disabled",
     clip: { x: left, y: Math.max(0, over.y - 260), width: 1440 - left, height: 900 - Math.max(0, over.y - 260) },
   });
+});
+
+test("协作栏换到中间、那一格只有 288 宽：表格照样只在自己的容器里横滚，页面和外面各层不横滚", async ({ page }) => {
+  // 窗口 1100、换过位置、右边那一格 580：中间的协作栏 1100 − 232（左栏）− 580 = 288，比它的最小可显示宽度（260）宽，不糊。
+  await page.setViewportSize({ width: 1100, height: 900 });
+  await page.addInitScript(() => {
+    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ panesSwapped: true, rightWidthSwapped: 580 }));
+  });
+  await page.goto("/");
+  await sidebar(page).getByRole("button", { name: "＋ 新对话" }).click();
+  await send(page, page.getByRole("textbox", { name: "对这本书说点什么" }), ANSWER);
+  await expect(sidebar(page).getByRole("table")).toBeVisible();
+  expect(Math.round((await box(sidebar(page))).width)).toBe(288);
+  await expectTableScrollsAlone(page);
 });

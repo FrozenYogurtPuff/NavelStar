@@ -726,9 +726,13 @@ const ALIGN_STYLE: Record<Exclude<Align, null>, CSSProperties> = {
 
 /**
  * 表格。侧栏最窄 260px，6 列挤进去每格不到两个字——所以**表格在自己的容器里横着滚**，页面
- * 不滚：外面那一层 `overflow-x-auto`，`contain: inline-size` 让它的宽只由侧栏给、不由表格
- * 撑（不然一张宽表会顺着 flex 的最小宽度把整条侧栏撑出窗口）。每格至少 5 个字宽、最多
- * 16 个字宽，再长的折行。字号小一档（同行内代码），表头一层底色。
+ * 不滚：外面那一层 `overflow-x-auto` 就够。~~再加 `contain: inline-size` + `max-w-full`，
+ * 免得宽表顺着 flex 的最小宽度把侧栏撑出窗口~~：量过不会撑——两样都拆掉，侧栏 316 / 260、
+ * 换到中间 288 宽时页面和外面每一层照旧不横滚（`e2e/collab-markdown.spec.ts` 两条）。
+ *
+ * 每格至少 5 个字宽（不然 6 列在侧栏里挤成一格一两个字，也就不滚了）、最多 16 个字宽，再长的
+ * 折行。字号小一档（同行内代码），表头一层底色。边框比引用块那条线深一档：浮窗半透明压在上面时
+ * 还看得清（`.tmp/collab-markdown/3-…` 那张截图）。
  */
 function renderTable(block: Extract<Block, { kind: "table" }>, key: number): ReactNode {
   const cell = "border border-[#cdbfb0] px-2 py-1 align-top";
@@ -740,7 +744,7 @@ function renderTable(block: Extract<Block, { kind: "table" }>, key: number): Rea
     return one === null ? undefined : ALIGN_STYLE[one];
   };
   return (
-    <div key={key} className="mt-1.5 max-w-full overflow-x-auto [contain:inline-size]">
+    <div key={key} className="mt-1.5 overflow-x-auto">
       <table className="border-collapse text-[0.92em] leading-5">
         <thead>
           <tr>
