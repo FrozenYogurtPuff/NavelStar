@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test as base, type Locator, type Page } from "@playwright/test";
 
 import { startEchoWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 协作记录里的 markdown 补全（作者 2026-10-02：「协作中markdown格式，支持渲染表格，支持四级小标题等」），在真浏览器里量
@@ -240,8 +241,7 @@ test("协作回答里的 6 列表格：侧栏正常宽和拖到最窄时都只�
   await shoot(page, "2-sidebar-narrowest.png");
 
   // 浮窗半透明：开一个浮窗、透明度调到 50%，挪到侧栏上压住表格。
-  await page.getByRole("button", { name: "浮窗", exact: true }).hover();
-  await page.locator("[data-float-list]").getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   const win = page.locator("[data-float-window]");
   await expect(win).toHaveCount(1);
   const slider = win.getByRole("slider", { name: "透明度" });

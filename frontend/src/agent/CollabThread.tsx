@@ -1109,8 +1109,15 @@ function PinnedThread({
     <AssistantRuntimeProvider runtime={runtime}>
       {/* `data-testid`：「不重挂」那条守卫（`modelHotRefresh.test.tsx`）比的是这个节点的引用——换
           `key` 重挂会换掉它，重渲染不会。从前比的是横幅上那个写着章名的 `<span>`，横幅 2026-09-14
-          删了，改认这一层：停用、能说话两支都在它里面。 */}
-      <div data-testid="collab-thread" className="flex min-h-0 flex-col gap-3">
+          删了，改认这一层：停用、能说话两支都在它里面。
+          `data-model-probe`：探模型那一次（`probeModel`）回来没有、回来的是什么——`pending` 是还没回来。没配模型时它一回来
+          底栏就长出「对话暂时停用」那张告示、整条底栏变高，跟着底栏走的东西（浮窗那一颗）会挪位置；e2e 悬停那一颗之前等的就是它
+          （`e2e/lib/floatList.ts`）。配了模型的世界没有告示，可这一格照样会从 `pending` 变过去，两种世界等的是同一件事。 */}
+      <div
+        data-testid="collab-thread"
+        data-model-probe={probe === null ? "pending" : probe.kind}
+        className="flex min-h-0 flex-col gap-3"
+      >
         {/*
           对话那一片。摊开「历史」时藏起来（`transcriptHidden`），下面的输入框和停用那
           一支都不在这一片里——见 `transcriptHidden` 头上那一段。

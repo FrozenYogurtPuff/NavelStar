@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗卡上改正文（F3′），在真浏览器里走一遍：
@@ -51,18 +52,9 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const list = (page: Page) => page.locator("[data-float-list]");
 const frame = (page: Page, windowId: string) => page.locator(`[data-float-window="${windowId}"]`);
 const allFrames = (page: Page) => page.locator("[data-float-window]");
 const mainEditor = (page: Page) => page.getByRole("textbox", { name: "章节正文" });
-
-async function openList(page: Page) {
-  await page.mouse.move(720, 120);
-  await expect(list(page)).toBeHidden();
-  await launcher(page).hover();
-  await expect(list(page)).toBeVisible();
-}
 
 async function openWrite(page: Page, base: string) {
   await page.goto(base);
@@ -73,8 +65,7 @@ async function openWrite(page: Page, base: string) {
 /** 新建一个浮窗，挪到 `at`、拉到 `size` 那么大（默认 1/5 × 1/5 只够一个标题）。 */
 async function bigWindow(page: Page, at: { x: number; y: number }, size = { width: 440, height: 560 }): Promise<Locator> {
   const before = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
-  await openList(page);
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   await expect(allFrames(page)).toHaveCount(before.length + 1);
   const after = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
   const win = frame(page, after.find((one) => !before.includes(one))!);

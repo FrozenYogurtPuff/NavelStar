@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 上下文补齐浮窗能开的每一类（作者 09-30：「笔记可以被当作上下文的一部分……侧边协作栏的上下文 section 中应该能显示并调整笔记选取……
@@ -100,11 +101,7 @@ async function expectInsideViewport(page: Page, dialog: Locator) {
 
 /** 新建一个浮窗、在它那一页从目录里开这张笔记，再把窗口收起来（最小化的窗口也算进上下文），不挡右边的面板。 */
 async function openNoteInFloat(page: Page, noteId: string) {
-  await page.mouse.move(720, 120);
-  await page.getByRole("button", { name: "浮窗", exact: true }).hover();
-  const list = page.locator("[data-float-list]");
-  await expect(list).toBeVisible();
-  await list.getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   const win = page.locator("[data-float-window]").last();
   await expect(win).toBeVisible();
   const directory = win.locator("[data-float-sidebar]");

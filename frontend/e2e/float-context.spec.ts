@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { floatLayoutKey } from "../src/floatLayout";
 import { disposeAllWorlds, startGatedWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗里开着的卡进协作上下文（F5，设计 `docs/float-cards-design.md` §7、§12），在真浏览器里走一遍：
@@ -61,15 +62,10 @@ async function seedFloats(page: Page, windows: unknown[]) {
   await page.reload();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const floatList = (page: Page) => page.locator("[data-float-list]");
 
 /** 从浮窗列表点开一个（刷新之后都是最小化的）。 */
 async function openFromList(page: Page, windowId: string) {
-  await page.mouse.move(720, 120);
-  await launcher(page).hover();
-  await expect(floatList(page)).toBeVisible();
-  await floatList(page).locator(`[data-float-row="${windowId}"] [data-float-row-main]`).click();
+  await (await openFloatList(page)).locator(`[data-float-row="${windowId}"] [data-float-row-main]`).click();
   await expect(page.locator(`[data-float-window="${windowId}"]`)).toBeVisible();
 }
 

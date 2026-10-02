@@ -2,6 +2,7 @@ import path from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { FLOAT_TAB_STRIP_HEIGHT, floatLayoutKey } from "../src/floatLayout";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 正文界面的浮窗外壳（作者 2026-09-29），在真浏览器里从头走一遍：新建两个窗口 → 开标签 → 挪标签顺序 → 拖一个标签拆出去 →
@@ -48,18 +49,9 @@ const row = (page: Page, windowId: string) => page.locator(`[data-float-row="${w
 const frame = (page: Page, windowId: string) => page.locator(`[data-float-window="${windowId}"]`);
 const allFrames = (page: Page) => page.locator("[data-float-window]");
 
-/** 把鼠标挪开（让列表收起），再悬停到按钮上。 */
-async function openList(page: Page) {
-  await page.mouse.move(720, 120);
-  await expect(list(page)).toBeHidden();
-  await launcher(page).hover();
-  await expect(list(page)).toBeVisible();
-}
-
 async function createWindow(page: Page): Promise<string> {
   const before = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
-  await openList(page);
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   await expect(allFrames(page)).toHaveCount(before.length + 1);
   const after = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
   const created = after.find((id) => !before.includes(id));
@@ -104,7 +96,7 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   // —— 常驻按钮，默认一个窗口都没有；悬停出列表，只有「新建窗口」。——
   await expect(launcher(page)).toBeVisible();
   await expect(allFrames(page)).toHaveCount(0);
-  await openList(page);
+  await openFloatList(page);
   await expect(page.locator("[data-float-row]")).toHaveCount(0);
   await expect(list(page).getByRole("button")).toHaveText(["+新建窗口"]);
 
@@ -135,7 +127,7 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   await frame(page, a).getByRole("button", { name: "新标签页", exact: true }).click();
   const [t1, t2] = await tabIds(page, a);
   expect([t1, t2].every(Boolean)).toBe(true);
-  await openList(page);
+  await openFloatList(page);
   await expect(row(page, a).locator("[data-float-row-count]")).toHaveText("(2)");
 
   // —— 在标签条里左右拖 = 挪顺序：把第二个（当前那个）拖到第一个左边。——
@@ -148,7 +140,7 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   // 再开一个：三个。一排放得下（别的那几个变窄、藏起小叉），不用滚。
   await frame(page, a).getByRole("button", { name: "新标签页", exact: true }).click();
   const t3 = (await tabIds(page, a))[2];
-  await openList(page);
+  await openFloatList(page);
   await expect(row(page, a).locator("[data-float-row-count]")).toHaveText("(3)");
   const strip = await box(frame(page, a).getByRole("tablist"));
   for (const id of [t2, t1, t3]) {
@@ -213,7 +205,7 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   const aBefore = await box(frame(page, a));
   await frame(page, a).getByRole("button", { name: "最小化", exact: true }).click();
   await expect(frame(page, a)).toBeHidden();
-  await openList(page);
+  await openFloatList(page);
   await expect(row(page, a).getByRole("button", { name: "放大", exact: true })).toBeVisible();
   await expect(row(page, a).getByRole("button", { name: "最小化", exact: true })).toHaveCount(0);
   await row(page, a).locator("[data-float-row-main]").click();
@@ -238,7 +230,7 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
   await expect(allFrames(page)).toHaveCount(3);
   for (const id of [a, b, c]) await expect(frame(page, id)).toBeHidden();
-  await openList(page);
+  await openFloatList(page);
   for (const id of [a, b, c]) {
     await expect(row(page, id)).toHaveAttribute("data-minimized", "");
     await expect(row(page, id).getByRole("button", { name: "放大", exact: true })).toBeVisible();
@@ -251,7 +243,7 @@ test("浮窗外壳：两个窗口、开标签、拆标签、拖、缩放、透�
   expect(await box(frame(page, a))).toEqual(remembered.a);
   expect(await shellOpacity(page, a)).toBeCloseTo(0.35, 6);
   expect(await tabIds(page, a)).toEqual([t2, t3]);
-  await openList(page);
+  await openFloatList(page);
   await row(page, c).getByRole("button", { name: "放大", exact: true }).click();
   await expect(frame(page, c)).toBeVisible();
   expect(await box(frame(page, c))).toEqual(remembered.c);

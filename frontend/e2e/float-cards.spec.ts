@@ -4,6 +4,7 @@ import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { floatLayoutKey } from "../src/floatLayout";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗里的卡（F1，只读），在真浏览器里走一遍：开一个浮窗 → 从空白标签页开第 3 章的章卡 → 点「节拍」链到「未拆的信」那一拍 →
@@ -49,17 +50,8 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const list = (page: Page) => page.locator("[data-float-list]");
 const frame = (page: Page, windowId: string) => page.locator(`[data-float-window="${windowId}"]`);
 const allFrames = (page: Page) => page.locator("[data-float-window]");
-
-async function openList(page: Page) {
-  await page.mouse.move(720, 120);
-  await expect(list(page)).toBeHidden();
-  await launcher(page).hover();
-  await expect(list(page)).toBeVisible();
-}
 
 async function openWrite(page: Page) {
   await page.goto(world.baseURL);
@@ -70,8 +62,7 @@ async function openWrite(page: Page) {
 /** 新建一个浮窗，挪到左上、拉大到放得下一张卡（默认 1/5 × 1/5 只够一个标题）。 */
 async function bigWindow(page: Page, at: { x: number; y: number }): Promise<string> {
   const before = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
-  await openList(page);
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   await expect(allFrames(page)).toHaveCount(before.length + 1);
   const after = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
   const id = after.find((one) => !before.includes(one))!;
@@ -155,7 +146,7 @@ test("浮窗卡片：开章卡 → 点「节拍」到节拍卡 → 被链到里�
   await page.waitForLoadState("networkidle");
   writes.length = 0;
   await expect(win).toBeHidden();
-  await openList(page);
+  await openFloatList(page);
   await expect(page.locator(`[data-float-row="${id}"] [data-float-row-title]`)).toHaveText("第3章 青绫纸");
   await page.locator(`[data-float-row="${id}"] [data-float-row-main]`).click();
   await expect(win).toBeVisible();
@@ -215,7 +206,7 @@ test("截图：设定卡（带卡自己的版本轴）、时间点卡（被链�
   );
   await page.reload();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
-  await openList(page);
+  await openFloatList(page);
   await page.locator(`[data-float-row="${id}"] [data-float-row-main]`).click();
   await expect(win.locator("[data-card-gone]")).toContainText("这张卡已经不在了（原来是「北衙旧档抄本」）");
   await expect(win.getByRole("tab")).toHaveText(["北衙旧档抄本"]);

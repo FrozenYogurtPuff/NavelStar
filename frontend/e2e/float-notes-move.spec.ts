@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗目录里笔记 / 文件夹的「移到…」（不用拖的挪法：触控板不好拖、键盘挪不了），删笔记的页面确认框，真浏览器里走一遍：
@@ -52,8 +53,6 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const list = (page: Page) => page.locator("[data-float-list]");
 const sidebar = (w: Locator) => w.locator("[data-float-sidebar]");
 const row = (w: Locator, id: string) => sidebar(w).locator(`button[data-row-id="${id}"]`);
 
@@ -117,8 +116,7 @@ test("「移到…」：键盘走完整条挪一张笔记；挪文件夹时它�
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   // —— 开一个宽窗口（≥ 520，目录贴左挤内容），摊开「笔记」那一组。——
-  await launcher(page).hover();
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   const w = page.locator("[data-float-window]").first();
   const blank = await box(w.locator("[data-float-drag]"));
   const origin = await box(w);

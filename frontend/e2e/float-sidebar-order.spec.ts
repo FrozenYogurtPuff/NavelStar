@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗目录重新排（作者 09-29：「笔记移动到侧边栏的第一条，并且笔记和下面的内容有个简单的淡分割线。……重新组织侧边栏：章改名为正文
@@ -47,8 +48,6 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const list = (page: Page) => page.locator("[data-float-list]");
 const sidebar = (win: Locator) => win.locator("[data-float-sidebar]");
 const groupHead = (win: Locator, kind: string) => sidebar(win).locator(`button[data-row-id="group:${kind}"]`);
 const dividers = (win: Locator) => sidebar(win).locator("[data-row-divider]");
@@ -79,10 +78,7 @@ test("浮窗目录：笔记在最上面、底下一条和已有分隔线同色�
   await page.waitForLoadState("networkidle");
 
   // —— 开一个宽窗口（≥ 520，目录贴左挤内容），底边停在底部协作栏上面（压在它底下的话，右下角按到的是协作栏）。——
-  await page.mouse.move(720, 120);
-  await launcher(page).hover();
-  await expect(list(page)).toBeVisible();
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   const win = page.locator("[data-float-window]").last();
   await expect(win).toBeVisible();
   const blank = await box(win.locator("[data-float-drag]"));

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗目录文件夹行、笔记行上那颗 20px 的「···」：**三个点整个落在按钮框里，不压侧栏右边线**（CONTROL 09-30）。
@@ -49,8 +50,6 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const list = (page: Page) => page.locator("[data-float-list]");
 const sidebar = (w: Locator) => w.locator("[data-float-sidebar]");
 const row = (w: Locator, id: string) => sidebar(w).locator(`button[data-row-id="${id}"]`);
 
@@ -95,8 +94,7 @@ test("文件夹行、笔记行上的「···」：三个点的外框都在按�
   await page.goto(world.baseURL);
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
-  await launcher(page).hover();
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   const w = page.locator("[data-float-window]").first();
   // 挪到左上、拉到够高（默认大小是可视区域的 1/5，目录那几行装不下）。先量窄的（侧栏盖在卡片上），再拉宽量宽的（侧栏贴左挤内容）。
   const blank = await box(w.locator("[data-float-drag]"));

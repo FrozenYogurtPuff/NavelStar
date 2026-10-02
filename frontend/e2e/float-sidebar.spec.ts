@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗的目录侧栏 +「在主界面打开」（F2），在真浏览器里走一遍：宽窗口里侧栏挤内容 → 从目录开第 3 章 → ⌘ 点、中键点各在后台开一张 →
@@ -49,16 +50,7 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const list = (page: Page) => page.locator("[data-float-list]");
 const allFrames = (page: Page) => page.locator("[data-float-window]");
-
-async function openList(page: Page) {
-  await page.mouse.move(720, 120);
-  await expect(list(page)).toBeHidden();
-  await launcher(page).hover();
-  await expect(list(page)).toBeVisible();
-}
 
 /**
  * 新建一个浮窗，挪到 `at`、拉成 `size` 那么大。~~**窗口底边要停在底部协作栏上面**：协作栏压在浮窗上（`z-30` 对 `z-[25]`），右下角要是
@@ -66,8 +58,7 @@ async function openList(page: Page) {
  * 停在协作栏上面，没改。
  */
 async function newWindow(page: Page, at: { x: number; y: number }, size: { width: number; height: number }): Promise<Locator> {
-  await openList(page);
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   const win = allFrames(page).last();
   await expect(win).toBeVisible();
   const blank = await box(win.locator("[data-float-drag]"));

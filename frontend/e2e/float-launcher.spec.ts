@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗那颗常驻按钮能拖（作者 09-29：「浮窗的action button也应该像协作的一样能随意拖动」），在真浏览器里拖一遍：
@@ -60,8 +61,7 @@ test("浮窗按钮：真鼠标拖到右上角，拖不算点；点一下列表�
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
 
   // —— 默认那一处（左下角）：悬停，列表在按钮上面、左边齐。——
-  await launcher(page).hover();
-  await expect(list(page)).toBeVisible();
+  await openFloatList(page);
   let button = await box(launcher(page));
   let shown = await box(list(page));
   expect(shown.y + shown.height).toBeLessThanOrEqual(button.y);

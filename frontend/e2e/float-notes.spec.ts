@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 笔记卡（N2，作者 09-29：「再加一个额外的笔记卡……类似草稿本，参考 Apple Notes，目前只显示在浮窗里」），真浏览器里走一遍：
@@ -48,8 +49,6 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const list = (page: Page) => page.locator("[data-float-list]");
 const win = (page: Page) => page.locator("[data-float-window]").first();
 const sidebar = (w: Locator) => w.locator("[data-float-sidebar]");
 const noteBody = (w: Locator) => w.getByRole("textbox", { name: "浮窗 · 笔记 · 正文" });
@@ -86,8 +85,7 @@ test("笔记：新建 → 打两行 → 目录和标签名是第一行 → 改�
   await openWrite(page);
 
   // —— 开一个宽窗口（≥ 520，目录贴左挤内容、开卡不收）。——
-  await launcher(page).hover();
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   const w = win(page);
   const blank = await box(w.locator("[data-float-drag]"));
   const origin = await box(w);
@@ -138,8 +136,7 @@ test("笔记：新建 → 打两行 → 目录和标签名是第一行 → 改�
   await page.reload();
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
-  await launcher(page).hover();
-  await list(page).locator("[data-float-row-main]").first().click();
+  await (await openFloatList(page)).locator("[data-float-row-main]").first().click();
   await expect(w.locator(`[data-float-body] [data-card="${firstId}"]`)).toBeVisible();
   await expect(noteBody(w)).toHaveValue("青绫纸的来路\n北衙库房、三年前、一批。有账可查。");
   await expect(w.getByRole("tab")).toHaveText(["青绫纸的来路"]);

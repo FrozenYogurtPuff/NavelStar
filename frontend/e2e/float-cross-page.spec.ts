@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗跨页（作者 09-29：「action button 跨页面，在其他页面也应该显示按钮和浮窗，就像AI协作按钮一样」），真浏览器里走一遍：
@@ -47,15 +48,11 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
 }
 
 const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const list = (page: Page) => page.locator("[data-float-list]");
 const allFrames = (page: Page) => page.locator("[data-float-window]");
 
 async function newWindow(page: Page, at: { x: number; y: number }): Promise<Locator> {
   const before = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
-  await page.mouse.move(720, 120);
-  await launcher(page).hover();
-  await expect(list(page)).toBeVisible();
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   await expect(allFrames(page)).toHaveCount(before.length + 1);
   const after = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
   const win = page.locator(`[data-float-window="${after.find((one) => !before.includes(one))!}"]`);

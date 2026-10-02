@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 笔记文件夹（作者 09-29：「笔记支持文件夹，「+ 新建」点击后下面有下拉选项新建笔记和新建文件夹，可以多层次嵌套，可以拖动文件进行组织」），
@@ -48,8 +49,6 @@ async function drag(page: Page, from: { x: number; y: number }, to: { x: number;
   await page.mouse.up();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
-const list = (page: Page) => page.locator("[data-float-list]");
 const win = (page: Page) => page.locator("[data-float-window]").first();
 const sidebar = (w: Locator) => w.locator("[data-float-sidebar]");
 const noteBody = (w: Locator) => w.getByRole("textbox", { name: "浮窗 · 笔记 · 正文" });
@@ -91,8 +90,7 @@ test("笔记文件夹：新建「甲」→ 在里面「＋」新建「乙」→ 
   await openWrite(page);
 
   // —— 开一个宽窗口（≥ 520，目录贴左挤内容、开卡不收）。——
-  await launcher(page).hover();
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page)).getByRole("button", { name: /新建窗口/ }).click();
   const w = win(page);
   const blank = await box(w.locator("[data-float-drag]"));
   const origin = await box(w);
@@ -173,8 +171,7 @@ test("笔记文件夹：新建「甲」→ 在里面「＋」新建「乙」→ 
   await page.reload();
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "章节正文" })).toBeVisible();
-  await launcher(page).hover();
-  await list(page).locator("[data-float-row-main]").first().click();
+  await (await openFloatList(page)).locator("[data-float-row-main]").first().click();
   await expect(w.locator(`[data-float-body] [data-card="${noteRef}"]`)).toBeVisible();
   if ((await sidebar(w).count()) === 0) await w.getByRole("button", { name: "目录" }).click();
   await expect.poll(() => noteGroup(w)).toEqual(["group:note", `folder:note:${jiaId}`, `folder:note:${yiId}`, noteRef]);

@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startGatedWorld, startSampleWorld, type World } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗压在谁上面、在谁下面（CONTROL 09-30：「浮窗是作者自己摆的，它压在页面上这些常驻的浮层上面（协作栏、live 胶囊、浮窗按钮、
@@ -48,23 +49,16 @@ async function drag(page: Page, from: Point, to: Point) {
   await page.mouse.up();
 }
 
-const launcher = (page: Page) => page.getByRole("button", { name: "浮窗", exact: true });
 const list = (page: Page) => page.locator("[data-float-list]");
 const frame = (page: Page, windowId: string) => page.locator(`[data-float-window="${windowId}"]`);
 const allFrames = (page: Page) => page.locator("[data-float-window]");
 
-/** 鼠标先挪到右栏正中（那里没有会悬停弹出的东西），再悬停到浮窗按钮上。 */
-async function openList(page: Page) {
-  await page.mouse.move(1300, 450);
-  await expect(list(page)).toBeHidden();
-  await launcher(page).hover();
-  await expect(list(page)).toBeVisible();
-}
+/** 悬停浮窗按钮之前鼠标先停在右栏正中（那里没有会悬停弹出的东西）。 */
+const REST = { x: 1300, y: 450 };
 
 async function newWindow(page: Page): Promise<string> {
   const before = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
-  await openList(page);
-  await list(page).getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page, REST)).getByRole("button", { name: /新建窗口/ }).click();
   await expect(allFrames(page)).toHaveCount(before.length + 1);
   const after = await allFrames(page).evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-float-window")));
   const created = after.find((one) => !before.includes(one));
@@ -285,7 +279,7 @@ test("临时弹出的东西压在浮窗上：设置框、选择框（同一处�
 
   // —— 浮窗按钮悬停出来的列表：按钮没被盖住，列表弹出来那一块压着窗口。——
   const winBox = await box(win);
-  await openList(page);
+  await openFloatList(page, REST);
   const listBox = await box(list(page));
   const onList = { x: Math.max(listBox.x, winBox.x) + 16, y: listBox.y + listBox.height / 2 };
   expect(inside(onList, listBox) && inside(onList, winBox), "列表和浮窗没叠上").toBe(true);
