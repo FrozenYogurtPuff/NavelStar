@@ -1,4 +1,4 @@
-"""技能（`docs/skills-design.md`）：扫 ``data/Skills``、启用状态、三条接口、``read_skill``、系统提示「可用技能」那一段、写作守则那一项。
+"""技能（`docs/skills-design.md`）：扫 ``data/skills``、启用状态、三条接口、``read_skill``、系统提示「可用技能」那一段、写作守则那一项。
 
 每一条的判据都是「让这件事坏掉，这里必须红」：扫描认不出的各给一种原因、启用状态真的落进全局设置且别的格子不丢、
 ``read_skill`` 的每一种拒法各自守着（``..``、绝对路径、符号链接出去是三道不同的闸，各断各的话）、系统提示只列名字和说明。
@@ -96,8 +96,12 @@ def by_id(skills: list[Any], skill_id: str) -> Any:
 
 
 def test_skills_live_in_the_run_folders_data_not_the_repo() -> None:
-    """技能文件夹跟着运行文件夹走（``app_root()/data/Skills``），测试里是临时目录：仓库的 ``data/`` 是作者的真书。"""
-    assert skills_root() == Path(os.environ["NAVELSTAR_HOME"]) / "data" / "Skills"
+    """技能文件夹跟着运行文件夹走（``app_root()/data/skills``，小写），测试里是临时目录：仓库的 ``data/`` 是作者的真书。
+
+    名字的大小写**只有这一句字符串比较守得住**：作者那块盘不分大小写，常量写成 ``Skills``，文件夹照样找得到、
+    别的测试照样绿。
+    """
+    assert skills_root() == Path(os.environ["NAVELSTAR_HOME"]) / "data" / "skills"
     assert not skills_root().is_relative_to(REPO)
 
 

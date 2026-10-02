@@ -32,7 +32,7 @@ import { SkillsPanel } from "./SkillsPanel";
 const json = (status: number, body: unknown) =>
   new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-const ROOT = "/Users/an/NavelStar/data/Skills";
+const ROOT = "/Users/an/NavelStar/data/skills";
 
 const MANAGED: SkillSummary = {
   id: "managed:writing-rules",
@@ -216,7 +216,7 @@ describe("技能 · 每一行", () => {
     expect(managed.textContent).toContain("由写作守则管理（本书） · 启用了 3 条");
     // 反面：文件技能那一行有开关。少了这一句，「整栏一个开关都不画」也能让上面那条绿。
     expect(within(rowOf("fight-scenes")).getByRole("checkbox", { name: "启用技能「打斗场面」" })).toBeEnabled();
-    expect(rowOf("fight-scenes").textContent).toContain("Skills/fight-scenes");
+    expect(rowOf("fight-scenes").textContent).toContain("skills/fight-scenes");
 
     fireEvent.click(within(managed).getByRole("button", { name: SKILLS_MANAGE_LABEL }));
     expect(within(dialog).getByRole("button", { name: RULES_CATEGORY_LABEL })).toHaveAttribute("aria-current", "page");

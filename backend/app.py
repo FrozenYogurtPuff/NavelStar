@@ -1384,7 +1384,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         from .settings import write_embedding
         return write_embedding(str(selected_package(package)), body.model)
 
-    # 技能（`docs/skills-design.md` §5）。技能跟着人走（`data/Skills` + 全局设置），写作守则那一项跟着书走：
+    # 技能（`docs/skills-design.md` §5）。技能跟着人走（`data/skills` + 全局设置），写作守则那一项跟着书走：
     # 开着书才有，主页上要不要露出来由前端定（后端手里还开着刚才那一本时照样回）。
     def skill_writing_rules(package: str | None) -> list[dict[str, Any]] | None:
         selected = Path(package).expanduser() if package else app.state.default_package

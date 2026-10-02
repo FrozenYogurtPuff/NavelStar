@@ -21,7 +21,7 @@ export const WRITING_RULES_SKILL_ID = "managed:writing-rules";
 /**
  * 清单上的一项。
  *
- * - `source`：`"file"` 是 `Skills/<文件夹>` 里的那种；`"managed"` 是系统替作者管着的那种
+ * - `source`：`"file"` 是 `skills/<文件夹>` 里的那种；`"managed"` 是系统替作者管着的那种
  *   （今天只有一个：写作守则，id `managed:writing-rules`）。
  * - `error`：认不出时那一句人话（「缺少说明（description）」……）；认得出是 `null`。**原样显示**，
  *   前端不另写一句——哪里不对只有后端读过那个文件。

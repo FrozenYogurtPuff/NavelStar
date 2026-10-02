@@ -98,7 +98,7 @@ export const RULES_CATEGORY_LABEL = "写作守则";
 
 /**
  * 「技能」（`docs/skills-design.md` §4）。**两个页面上都画**：技能放在全程序一份的
- * `data/Skills` 里，跟着人走、不跟着书走，同「协作」。只有清单里写作守则那一项跟着书走，
+ * `data/skills` 里，跟着人走、不跟着书走，同「协作」。只有清单里写作守则那一项跟着书走，
  * 那是一项的事、不是整栏的事——主页上滤掉的是那一项（`skillsShown`），不是这一栏。
  */
 export const SKILLS_CATEGORY_LABEL = "技能";
@@ -230,10 +230,10 @@ export function skillToggleable(skill: Pick<SkillSummary, "source" | "error">): 
   return skill.source === "file" && skill.error === null;
 }
 
-/** 来源那一格：`Skills/<文件夹>`，或者写作守则那一项的那一句。 */
+/** 来源那一格：`skills/<文件夹>`（和磁盘上那个小写的文件夹同名），或者写作守则那一项的那一句。 */
 export function skillSourceLabel(skill: Pick<SkillSummary, "source" | "folder">): string {
   if (skill.source === "managed") return SKILLS_MANAGED_SOURCE;
-  return skill.folder === null ? "Skills" : `Skills/${skill.folder}`;
+  return skill.folder === null ? "skills" : `skills/${skill.folder}`;
 }
 
 /**

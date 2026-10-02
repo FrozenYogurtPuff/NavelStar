@@ -1,4 +1,4 @@
-"""技能（`docs/skills-design.md`）：作者放进 ``<data>/Skills/<文件夹>/SKILL.md`` 的做法说明，加上系统替作者管着的那一项（写作守则）。
+"""技能（`docs/skills-design.md`）：作者放进 ``<data>/skills/<文件夹>/SKILL.md`` 的做法说明，加上系统替作者管着的那一项（写作守则）。
 
 两种来源、两种用法，都在这一个注册表里定，别处只来这里取：
 
@@ -25,7 +25,10 @@ from typing import Any, Literal
 
 from .settings import app_data_dir, disabled_skills, set_skill_disabled
 
-SKILLS_DIR_NAME = "Skills"
+# 小写（作者 10-02：「应该是用小写文件夹名」）。``SKILL.md`` 那个文件名照通行写法大写，不跟着改。
+# 作者那块盘不分大小写，写成 ``Skills`` 照样找得到——所以名字对不对只有字符串比较守得住
+# （``test_skills_live_in_the_run_folders_data_not_the_repo``），别拿「文件夹找不找得到」当判据。
+SKILLS_DIR_NAME = "skills"
 SKILL_FILE = "SKILL.md"
 MANAGED_PREFIX = "managed:"
 WRITING_RULES_SKILL_ID = "managed:writing-rules"
@@ -150,7 +153,7 @@ def resident_skills(rules: Sequence[Mapping[str, Any]] | None) -> list[Skill]:
 
 
 # ---------------------------------------------------------------------------
-# 文件技能：扫 `<data>/Skills`
+# 文件技能：扫 `<data>/skills`
 # ---------------------------------------------------------------------------
 
 
@@ -332,7 +335,7 @@ def _file_skill(directory: Path, enabled: bool) -> Skill:
 
 
 def scan_file_skills(disabled: Collection[str] | None = None) -> list[Skill]:
-    """``Skills`` 里每个文件夹一项（认不出的照样列），按名字排。文件夹不在就是一项都没有。"""
+    """``skills`` 里每个文件夹一项（认不出的照样列），按名字排。文件夹不在就是一项都没有。"""
     off = set(disabled_skills() if disabled is None else disabled)
     try:
         entries = list(skills_root().iterdir())

@@ -11,7 +11,7 @@ import type { World } from "./lib/world";
  * 项目设置「技能」一栏在真后端上（`docs/skills-design.md` §4 §5）。
  *
  * jsdom 那一半（`src/settings/skills.test.tsx`）用的是照 §5 写的夹具；这里问的是夹具答不了的几件事：后端真的去
- * `<运行文件夹>/data/Skills` 里扫、扫出来的先后和原因、开关真的落进全局设置文件、写作守则那一项数的是这本书里真的那几条、
+ * `<运行文件夹>/data/skills` 里扫、扫出来的先后和原因、开关真的落进全局设置文件、写作守则那一项数的是这本书里真的那几条、
  * 主页上后端手里还开着书时那一项真的被滤掉；以及两条失败路——列出来之后作者在磁盘上把技能改坏了（422）、挪走了（404），
  * 屏幕上说的是不是后端那句人话 / 前端那句、开关有没有退回去。
  *
@@ -47,7 +47,7 @@ const FIGHT_WITHOUT_DESCRIPTION = ["---", "name: 打斗场面", "---", FIGHT_BOD
 const RULE = "人物对白里不用「说道」。";
 
 function skillsDir(world: World): string {
-  return join(world.runFolder, "data", "Skills");
+  return join(world.runFolder, "data", "skills");
 }
 
 function putSkill(world: World, folder: string, files: Record<string, string>) {
@@ -113,7 +113,7 @@ test("技能：放进文件夹 → 重新读取列出来 → 关掉一个记进�
   // 写作守则那一项在最上面，文件技能按名字（拼音：打 < 对 < 旧）。
   await expect(skillList(settings).getByRole("listitem")).toHaveText([/^写作守则/, /^打斗场面/, /^对话/, /^旧笔记/]);
   await expect(settings.getByText("还没有这个文件夹，建一个就行。")).toBeHidden();
-  await expect(fileRow(settings, "打斗场面")).toContainText("Skills/fight-scenes");
+  await expect(fileRow(settings, "打斗场面")).toContainText("skills/fight-scenes");
   await expect(settings.getByRole("checkbox", { name: "启用技能「打斗场面」" })).toBeChecked();
   // 认不出的：写原因（后端那句原话）、开关灰着、没勾。
   await expect(fileRow(settings, "旧笔记")).toContainText("认不出这个技能：这个文件夹里没有 SKILL.md");

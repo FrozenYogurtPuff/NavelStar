@@ -30,7 +30,7 @@ export type World = {
   readonly configHome: string;
   /**
    * `<tmp>/run-folder` —— 后端的运行文件夹（`NAVELSTAR_HOME`）。程序自己的 `data/` 在它下面，
-   * 技能文件夹就是 `<runFolder>/data/Skills`（`backend/skills.py` 的 `skills_root`）。
+   * 技能文件夹就是 `<runFolder>/data/skills`（`backend/skills.py` 的 `skills_root`）。
    */
   readonly runFolder: string;
   readonly backendBase: string;
