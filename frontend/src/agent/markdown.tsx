@@ -1,29 +1,45 @@
-import type { ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
 
 /**
- * 协作记录里 agent 那几段字的 markdown。**手写的一个小子集，不引依赖。**
+ * 协作记录里 agent 那几段字的 markdown。**手写的一个子集，不引依赖。**
  *
  * 作者原话：「协作对话记录中应支持渲染 markdown」。为侧栏一个气泡拉一整套
  * parser + sanitizer 不划算；而且**直接建 React 节点等于根本没有注入面**——走
  * `dangerouslySetInnerHTML` + DOMPurify 那条路，多出来的那层守卫要一直守下去，
  * 守的却是我们自找的洞。子集是可枚举的，所以是可测的。
  *
+ * **2026-10-02 补全时仍旧手写**（CONTROL 定）：通用的 CommonMark 解析器（micromark /
+ * react-markdown 一类）按「左右侧翼」规则认粗体——收尾的 `**` 前面是标点、后面是汉字
+ * 时它认不出来，`**「回声」**的` 就原样露着星号。中文回答里到处是这种写法；这里的
+ * 粗体不看侧翼，只看「星号挨着的那一边不是空白」。
+ *
  * # 这一份的全部承诺，只有一条
  *
  * **认得出来的标记，只吃掉标记本身那几个字符；认不出来的，一个字符都不动。**
  *
- * 表格、脚注、html 标签、半截 `**`、setext 标题、缩进代码块……凡是这里没写进
+ * 脚注、html 标签（`<br>` 除外）、半截 `**`、setext 标题、缩进代码块……凡是这里没写进
  * 语法表的，一律当普通文字逐字显示。**宁可当纯文本，也不许静默丢掉那一段**——
  * 丢掉的那一段作者永远不会知道自己没读到。`markdown.test.tsx` 里那条「一个字都
  * 不许吞」就是钉这一句的。
  *
  * # 语法表
  *
- * 块级：`#`~`###` 标题、围栏代码块、无序列表（`-` `*` `+`）、有序列表
- * （`1.` `1)`）、引用块（`>`）、水平线（`---` `***` `___`）、段落。
- * 行内：粗体 `**`、斜体 `*`、行内代码、链接。
+ * 块级：
+ * - `#`~`######` 标题。标签和样子见 `HEADING_TAG` / `HEADING_CLASS`。
+ * - 围栏代码块、引用块（`>`）、水平线（`---` `***` `___`）、段落。
+ * - 列表：无序（`-` `*` `+`）、有序（`1.` `1)`），**按缩进嵌套**，有序无序可以互相套；
+ *   任务列表 `- [ ]` / `- [x]`。怎么判见 `parseList`。
+ * - 表格（GFM）：表头行 + 分隔行 + 数据行。怎么判见 `tableStart`，格子数对不上怎么办
+ *   见 `parseTable`。
  *
- * **表格这一轮不做**（作者的话里没有，铺开来是另一件事）。
+ * 行内：粗体 `**`、斜体 `*`、粗斜体 `***`（粗体里也能套斜体）、删除线 `~~`、行内代码、
+ * 链接、`<br>`（`<br/>` `<br />` 同）、反斜杠转义（`\*` `\|` `\#` `\_` `` \` `` ……
+ * CommonMark 那一圈 ASCII 标点：显示字符本身，反斜杠吃掉）。
+ *
+ * ~~**表格这一轮不做**（作者的话里没有，铺开来是另一件事）。~~ 作者 2026-10-02：
+ * 「协作中markdown格式，支持渲染表格，支持四级小标题等」。CONTROL 查了三本书的协作记录，
+ * 37 段回答里有一张 6 列、带对齐、格子里有粗体的表，`####` 29 处、缩进的子列表 238 行
+ * ——原样显示字是没丢，但作者读到的是一堆竖线和井号。所以这一轮做了。
  *
  * **`_` 不做斜体。** `read_setting_card`、`time_point_id` 这种名字在 agent 的话
  * 里到处都是，认 `_` 就会把工具名吃掉半截——正好是这一份最不许发生的那件事。不认
@@ -32,50 +48,307 @@ import type { ReactNode } from "react";
  * **链接不做成可点的**（这一轮），但**文字和 url 都要显示出来**：吞掉 url 就是丢
  * 信息，而侧栏里一条点不开的链接至少还能让作者自己复制。
  *
+ * **星号挨着空白的那一边不算标记**：`3 * 4 * 5` 里的星号是乘号，当成斜体吃掉就丢了字。
+ * 开头那颗后面、收尾那颗前面不许是空白；别的（标点、汉字）一律不看。
+ *
  * # 两处不适用
  *
  * - **作者自己那句 `round.question` 不渲染。** 他打进去什么，回看的时候就该看到
  *   什么——那是他的输入，不是我们的输出。
- * - 工具名、摘要句那些**是我们自己写的字**，不是 agent 的自由文本，不过这一遍。
+ * - 工具名、摘要句那些**是我们自己写的字**，不是 agent 的自由文本，不过这一遍；「过程」
+ *   里那段送给 AI 的原文也不过。
  *
- * # 唯一一处「整行都是标记」
+ * # 「整行都是标记」的两处
  *
  * 水平线。`---` 那一行渲染出来是一条线，字面上一个字符都不剩——它本来就没有内容。
- * 有序列表的序号同理由 `<ol>` 自己数，源文里写 `3.` 画出来是「1.」。除这两处外，
- * 吃掉的只有标记字符本身。
+ * 表格的分隔行同理：它说的是「这几列怎么对齐」，画出来就是对齐本身。
+ * ~~有序列表的序号同理由 `<ol>` 自己数，源文里写 `3.` 画出来是「1.」。~~ 那是吞信息：
+ * 原文从 3 数起，`<ol start>` 就从 3 数起（之后各项照 `<ol>` 往下数，同 CommonMark）。
+ * 除这两处外，吃掉的只有标记字符本身。
  */
 
+type Level = 1 | 2 | 3 | 4 | 5 | 6;
+/** 表格一列怎么对齐。`null` 是分隔行里没写冒号（`---`），照默认靠左。 */
+type Align = "left" | "center" | "right" | null;
+
+type ListItem = {
+  /** `- [ ]` 是 `false`，`- [x]` 是 `true`，普通的一项是 `null`。 */
+  task: boolean | null;
+  /** 这一项里按先后摆的几样：正文（含续行）和套在里面的列表。 */
+  parts: ItemPart[];
+};
+type ItemPart = { kind: "text"; text: string } | { kind: "list"; list: ListBlock };
+type ListBlock = { kind: "list"; ordered: boolean; start: number; items: ListItem[] };
+
 type Block =
-  | { kind: "heading"; level: 1 | 2 | 3; text: string }
+  | { kind: "heading"; level: Level; text: string }
   | { kind: "code"; lang: string; lines: string[] }
   | { kind: "quote"; lines: string[] }
-  | { kind: "list"; ordered: boolean; items: string[] }
+  | ListBlock
+  | { kind: "table"; aligns: Align[]; head: string[]; rows: string[][] }
   | { kind: "rule" }
   | { kind: "para"; lines: string[] };
 
 const FENCE = /^\s*```(.*)$/;
 const FENCE_END = /^\s*```\s*$/;
-const HEADING = /^(#{1,3})\s+(.*)$/;
+const HEADING = /^(#{1,6})\s+(.*)$/;
 const RULE = /^\s*(-{3,}|\*{3,}|_{3,})\s*$/;
 const QUOTE = /^\s*>/;
-const BULLET = /^\s*[-*+]\s+(.*)$/;
-const NUMBERED = /^\s*\d+[.)]\s+(.*)$/;
+/** 列表项：缩进、记号（`-` `*` `+` 或 `数字.` `数字)`）、正文。 */
+const LIST_ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])[ \t]+(.*)$/;
+const TASK = /^\[([ xX])\](?:[ \t]+(.*))?$/;
+/** 分隔行的一格：`---` `:---` `:---:` `---:`。 */
+const DELIMITER_CELL = /^(:?)-+(:?)$/;
+
+/** 比上一层多缩进这么多列，就算套在它里面（单子：2 个空格起算）。 */
+const NEST_STEP = 2;
+
+/** 缩进有多少列。tab 跳到下一个 4 的倍数（CommonMark 的 tab stop），所以一个 tab 也够一层。 */
+function indentOf(whitespace: string): number {
+  let column = 0;
+  for (const char of whitespace) column = char === "\t" ? column + 4 - (column % 4) : column + 1;
+  return column;
+}
+
+type ItemLine = { indent: number; ordered: boolean; start: number; text: string };
+
+function listItem(line: string): ItemLine | null {
+  const match = LIST_ITEM.exec(line);
+  if (match === null) return null;
+  const ordered = /^\d/.test(match[2]);
+  return {
+    indent: indentOf(match[1]),
+    ordered,
+    start: ordered ? Number.parseInt(match[2], 10) : 1,
+    text: match[3],
+  };
+}
 
 /**
- * 这一行是不是某个块的开头。
+ * 按没转义的 `|` 把一行切成格子；一根没转义的 `|` 都没有就不是表格的一行（`null`）。
  *
- * 段落往下吞行的时候要看着它停：不看的话「一段话紧接着一个列表」会被整个吞成一段，
- * 列表那几行的 `-` 就成了正文里的横杠——**字没丢，但摆错了地方**。
+ * 首尾那一根可有可无。`\|` 是格子里的竖线，不是分隔——切的时候反斜杠连同它后面那个字符
+ * 一起跳过（所以 `\\|` 是一个反斜杠加一根分隔线），转义本身留给行内那一遍去吃。
  */
-function startsBlock(line: string): boolean {
+function splitRow(line: string): string[] | null {
+  const text = line.trim();
+  const cells: string[] = [];
+  let cell = "";
+  let pipes = 0;
+  let lastPipe = -1;
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] === "\\" && i + 1 < text.length) {
+      cell += text[i] + text[i + 1];
+      i += 1;
+      continue;
+    }
+    if (text[i] === "|") {
+      cells.push(cell);
+      cell = "";
+      pipes += 1;
+      lastPipe = i;
+      continue;
+    }
+    cell += text[i];
+  }
+  if (pipes === 0) return null;
+  cells.push(cell);
+  if (text.startsWith("|")) cells.shift();
+  if (lastPipe === text.length - 1) cells.pop();
+  return cells.map((one) => one.trim());
+}
+
+/**
+ * 第 `i` 行是不是一张表的表头：这一行有没转义的 `|`，下一行是分隔行，**两行格子数一样**。
+ *
+ * 列数对不上就不是表格（单子），两行都按原文显示——那时候分不清作者想要几列，猜错了比
+ * 不画难看。
+ */
+function tableStart(lines: readonly string[], i: number): { head: string[]; aligns: Align[] } | null {
+  if (i + 1 >= lines.length) return null;
+  const head = splitRow(lines[i]);
+  const delimiter = splitRow(lines[i + 1]);
+  if (head === null || delimiter === null || head.length === 0) return null;
+  if (delimiter.length !== head.length) return null;
+  const aligns: Align[] = [];
+  for (const cell of delimiter) {
+    const match = DELIMITER_CELL.exec(cell);
+    if (match === null) return null;
+    const left = match[1] === ":";
+    const right = match[2] === ":";
+    aligns.push(left && right ? "center" : right ? "right" : left ? "left" : null);
+  }
+  return { head, aligns };
+}
+
+/** 除表格以外的块头。表格的数据行往下吞的时候看着它停（表格自己的表头不算：数据行里那一行只是又一行）。 */
+function startsOtherBlock(line: string): boolean {
   return (
     FENCE.test(line) ||
     HEADING.test(line) ||
     RULE.test(line) ||
     QUOTE.test(line) ||
-    BULLET.test(line) ||
-    NUMBERED.test(line)
+    LIST_ITEM.test(line)
   );
+}
+
+/**
+ * 第 `i` 行是不是某个块的开头。
+ *
+ * 段落往下吞行的时候要看着它停：不看的话「一段话紧接着一个列表」会被整个吞成一段，
+ * 列表那几行的 `-` 就成了正文里的横杠——**字没丢，但摆错了地方**。表格要往下多看一行
+ * （分隔行），所以这里拿的是整份行和下标。
+ */
+function startsBlock(lines: readonly string[], i: number): boolean {
+  return startsOtherBlock(lines[i]) || tableStart(lines, i) !== null;
+}
+
+/**
+ * 表格。数据行一直吞到空行、别的块头、或者一行里一根没转义的 `|` 都没有为止（GFM 会把那一行
+ * 也算成一行表格；这里交回去当段落——一行没有竖线的字被塞进第一格，作者读着更别扭）。
+ *
+ * **格子数和表头对不上**：少的补空格子；**多出来的不丢，照样各占一格**——这张表画成最宽那一行
+ * 那么多列，表头和短的行在后面补空格子。GFM 的规矩是多的直接扔掉，那正是这一份最不许的事；
+ * 并进最后一格也行，但那样一格里会混着本该分开的两样东西，还得替它补回一根竖线。多出来的那几列
+ * 没有对齐信息，靠左。
+ */
+function parseTable(
+  lines: readonly string[],
+  i: number,
+  start: { head: string[]; aligns: Align[] },
+): { block: Block; next: number } {
+  const rows: string[][] = [];
+  let j = i + 2;
+  while (j < lines.length && lines[j].trim() !== "" && !startsOtherBlock(lines[j])) {
+    const cells = splitRow(lines[j]);
+    if (cells === null) break;
+    rows.push(cells);
+    j += 1;
+  }
+  const columns = Math.max(start.head.length, ...rows.map((row) => row.length));
+  const pad = <T,>(cells: readonly T[], fill: T): T[] => [
+    ...cells,
+    ...Array.from({ length: columns - cells.length }, () => fill),
+  ];
+  return {
+    block: {
+      kind: "table",
+      aligns: pad(start.aligns, null),
+      head: pad(start.head, ""),
+      rows: rows.map((row) => pad(row, "")),
+    },
+    next: j,
+  };
+}
+
+function itemOf(text: string): ListItem {
+  const task = TASK.exec(text);
+  if (task !== null) {
+    return { task: task[1] !== " ", parts: [{ kind: "text", text: task[2] ?? "" }] };
+  }
+  return { task: null, parts: [{ kind: "text", text }] };
+}
+
+function newList(line: ItemLine): ListBlock {
+  return { kind: "list", ordered: line.ordered, start: line.start, items: [itemOf(line.text)] };
+}
+
+/** 往一项的正文后面接一行（续行）。正文后面已经套了列表的，另起一段正文。 */
+function appendLine(item: ListItem, line: string, newParagraph: boolean) {
+  const last = item.parts[item.parts.length - 1];
+  if (!newParagraph && last?.kind === "text") {
+    last.text = last.text === "" ? line : `${last.text}\n${line}`;
+    return;
+  }
+  item.parts.push({ kind: "text", text: line });
+}
+
+/**
+ * 一整份列表，连同套在里面的。
+ *
+ * **怎么判嵌套**：每一层记着它那几项的记号在第几列（`indent`，tab 按 tab stop 折成列）。下一项
+ * 比当前这一层**多缩进 `NEST_STEP`（2）列或更多**，就套进当前这一层最后一项里（`-` 下面跟两个
+ * 空格、`1.` 下面跟三个空格都常见，两种都够）；只多一列的仍算同一层。缩进回到哪一层就接在哪一层
+ * 后面。比最外那一层还浅，这份列表到此为止。
+ *
+ * - 同一层里有序、无序换了，是另起一份列表（CommonMark 同）；套在里面的就在同一项里另起一份。
+ * - 列表项下一行**没有列表记号、也不是别的块的开头**，是这一项的续行，接在最里面那一项后面。
+ * - 空行不一定断开：下一行不空的要是还接得上（缩进不比最外层浅的列表项；或者缩进到了某一层
+ *   正文那一列的字，是那一项的另一段），就接着走——回答里「每个方案之间空一行、下面套理由」
+ *   很常见，空一行就断开的话子列表全被拍平到最外层。
+ */
+function parseList(lines: readonly string[], start: number): { block: ListBlock; next: number } {
+  const first = listItem(lines[start]);
+  if (first === null) throw new Error("parseList 只从列表项开始");
+  const root = newList(first);
+  const stack: { list: ListBlock; indent: number }[] = [{ list: root, indent: first.indent }];
+  const top = () => stack[stack.length - 1];
+  const lastItem = (list: ListBlock) => list.items[list.items.length - 1];
+
+  let i = start + 1;
+  let afterBlank = false;
+  while (i < lines.length) {
+    const line = lines[i];
+    if (line.trim() === "") {
+      let j = i + 1;
+      while (j < lines.length && lines[j].trim() === "") j += 1;
+      if (j >= lines.length) break;
+      const next = listItem(lines[j]);
+      const fits =
+        next !== null
+          ? next.indent >= first.indent &&
+            (next.indent >= first.indent + NEST_STEP || next.ordered === root.ordered)
+          : !startsBlock(lines, j) && indentOf(/^[ \t]*/.exec(lines[j])![0]) >= first.indent + NEST_STEP;
+      if (!fits) break;
+      i = j;
+      afterBlank = true;
+      continue;
+    }
+
+    const item = listItem(line);
+    if (item !== null) {
+      if (item.indent < first.indent) break;
+      while (stack.length > 1 && item.indent < top().indent) stack.pop();
+      const frame = top();
+      if (item.indent >= frame.indent + NEST_STEP) {
+        const parent = lastItem(frame.list);
+        const last = parent.parts[parent.parts.length - 1];
+        if (last?.kind === "list" && last.list.ordered === item.ordered) {
+          last.list.items.push(itemOf(item.text));
+          stack.push({ list: last.list, indent: item.indent });
+        } else {
+          const list = newList(item);
+          parent.parts.push({ kind: "list", list });
+          stack.push({ list, indent: item.indent });
+        }
+      } else if (item.ordered === frame.list.ordered) {
+        frame.list.items.push(itemOf(item.text));
+      } else {
+        if (stack.length === 1) break;
+        stack.pop();
+        const list = newList(item);
+        lastItem(top().list).parts.push({ kind: "list", list });
+        stack.push({ list, indent: item.indent });
+      }
+      afterBlank = false;
+      i += 1;
+      continue;
+    }
+
+    if (startsBlock(lines, i)) break;
+    const text = line.trim();
+    if (afterBlank) {
+      // 空行之后的续行认缩进：接到缩进够得着的最里面那一层。
+      const indent = indentOf(/^[ \t]*/.exec(line)![0]);
+      while (stack.length > 1 && indent < top().indent + NEST_STEP) stack.pop();
+      appendLine(lastItem(top().list), text, true);
+    } else {
+      appendLine(lastItem(top().list), text, false);
+    }
+    afterBlank = false;
+    i += 1;
+  }
+  return { block: root, next: i };
 }
 
 function parse(source: string): Block[] {
@@ -108,7 +381,7 @@ function parse(source: string): Block[] {
     if (heading !== null) {
       blocks.push({
         kind: "heading",
-        level: heading[1].length as 1 | 2 | 3,
+        level: heading[1].length as Level,
         text: heading[2],
       });
       i += 1;
@@ -131,30 +404,23 @@ function parse(source: string): Block[] {
       continue;
     }
 
-    if (BULLET.test(line)) {
-      const items: string[] = [];
-      for (let m = BULLET.exec(lines[i]); m !== null; m = BULLET.exec(lines[i] ?? "")) {
-        items.push(m[1]);
-        i += 1;
-        if (i >= lines.length) break;
-      }
-      blocks.push({ kind: "list", ordered: false, items });
+    if (LIST_ITEM.test(line)) {
+      const list = parseList(lines, i);
+      blocks.push(list.block);
+      i = list.next;
       continue;
     }
 
-    if (NUMBERED.test(line)) {
-      const items: string[] = [];
-      for (let m = NUMBERED.exec(lines[i]); m !== null; m = NUMBERED.exec(lines[i] ?? "")) {
-        items.push(m[1]);
-        i += 1;
-        if (i >= lines.length) break;
-      }
-      blocks.push({ kind: "list", ordered: true, items });
+    const table = tableStart(lines, i);
+    if (table !== null) {
+      const parsed = parseTable(lines, i, table);
+      blocks.push(parsed.block);
+      i = parsed.next;
       continue;
     }
 
     const body: string[] = [];
-    while (i < lines.length && lines[i].trim() !== "" && !startsBlock(lines[i])) {
+    while (i < lines.length && lines[i].trim() !== "" && (body.length === 0 || !startsBlock(lines, i))) {
       body.push(lines[i]);
       i += 1;
     }
@@ -165,14 +431,122 @@ function parse(source: string): Block[] {
 
 const CODE_INLINE = /^`([^`\n]+)`/;
 const LINK = /^\[([^\]\n]*)\]\(([^)\s]*)\)/;
-const STRONG = /^\*\*([^*\n]+)\*\*/;
-const EM = /^\*([^*\n]+)\*/;
+const BREAK = /^<br\s*\/?>/i;
+/** 反斜杠能转义的：CommonMark 那一圈 ASCII 标点。别的字前面的反斜杠原样留着（`C:\Users`）。 */
+const ESCAPABLE = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
+
+const isSpace = (char: string | undefined) => char === undefined || /\s/.test(char);
+
+/** 找收尾时整段跳过的东西：转义（`\*` 不是标记）和行内代码（`` `**` `` 里的星号是代码）。 */
+function skipOpaque(text: string, k: number): number | null {
+  if (text[k] === "\\" && k + 1 < text.length && ESCAPABLE.includes(text[k + 1])) return k + 2;
+  if (text[k] === "`") {
+    const code = CODE_INLINE.exec(text.slice(k));
+    if (code !== null) return k + code[0].length;
+  }
+  return null;
+}
+
+type Span = { inner: [number, number]; end: number };
+
+/**
+ * `i` 上的 `**` 收在哪。
+ *
+ * **不看左右侧翼**：收尾那对星号前面是标点、后面是汉字（`**「回声」**的`）照样收——见文件头。
+ * 只要求开头那对后面、收尾那对前面不是空白，里面不空。不跨行。
+ *
+ * 收尾是 `***` 时看里面有没有落单的斜体还开着：开着就是「斜体收尾 + 粗体收尾」
+ * （`**粗*斜***`、`***粗斜***`），没开着就是「粗体收尾 + 一颗字面的星」。
+ *
+ * 星号按「一串」看：开头那一串后面、收尾那一串前面挨着空白，整串都不算（`** 2 **`）。
+ */
+function strongSpan(text: string, i: number): Span | null {
+  let lead = 0;
+  while (text[i + lead] === "*") lead += 1;
+  if (isSpace(text[i + lead])) return null;
+  const open = i + 2;
+  let singles = 0;
+  let k = open;
+  while (k < text.length && text[k] !== "\n") {
+    const skipped = skipOpaque(text, k);
+    if (skipped !== null) {
+      k = skipped;
+      continue;
+    }
+    if (text[k] !== "*") {
+      k += 1;
+      continue;
+    }
+    let run = 0;
+    while (text[k + run] === "*") run += 1;
+    if (run >= 2 && k > open && !isSpace(text[k - 1])) {
+      const close = run >= 3 && singles % 2 === 1 ? k + 1 : k;
+      return { inner: [open, close], end: close + 2 };
+    }
+    if (run === 1) singles += 1;
+    k += run;
+  }
+  return null;
+}
+
+/**
+ * `i` 上的单个 `*` 收在哪。里面整对的 `**…**` 跳过去（斜体里套粗体）。
+ *
+ * 斜体只从一串星的**最后一颗**开（前面几颗配粗体没配上，已经当字推出去了）：`**甲*` 是一颗字面的星
+ * 加斜体的「甲」，不是把第二颗星包进斜体里。收尾同粗体：那一串前面挨着空白就整串跳过。
+ */
+function emSpan(text: string, i: number): Span | null {
+  const open = i + 1;
+  if (text[open] === "*" || isSpace(text[open])) return null;
+  let k = open;
+  while (k < text.length && text[k] !== "\n") {
+    const skipped = skipOpaque(text, k);
+    if (skipped !== null) {
+      k = skipped;
+      continue;
+    }
+    if (text[k] !== "*") {
+      k += 1;
+      continue;
+    }
+    if (text[k + 1] === "*") {
+      const strong = strongSpan(text, k);
+      if (strong !== null) {
+        k = strong.end;
+        continue;
+      }
+    }
+    if (!isSpace(text[k - 1])) return { inner: [open, k], end: k + 1 };
+    while (text[k] === "*") k += 1;
+  }
+  return null;
+}
+
+/** `i` 上的 `~~` 收在哪。规矩同粗体：挨着空白的那一边不算，不跨行。 */
+function delSpan(text: string, i: number): Span | null {
+  const open = i + 2;
+  if (isSpace(text[open])) return null;
+  let k = open;
+  while (k < text.length && text[k] !== "\n") {
+    const skipped = skipOpaque(text, k);
+    if (skipped !== null) {
+      k = skipped;
+      continue;
+    }
+    if (text.startsWith("~~", k) && k > open && !isSpace(text[k - 1])) {
+      return { inner: [open, k], end: k + 2 };
+    }
+    k += 1;
+  }
+  return null;
+}
 
 /**
  * 一段文字里的行内标记。
  *
- * 顺序是承重的：**先代码**（`` `**x**` `` 里的星号是代码的一部分，不是粗体），
- * 再链接，再粗体，最后斜体（`**` 必须先于 `*` 试，否则粗体会被拆成两个空斜体）。
+ * 顺序是承重的：**先转义**（`\*` 后面那颗星不是标记），**再代码**（`` `**x**` `` 里的
+ * 星号是代码的一部分，不是粗体），再 `<br>`、链接、删除线、粗体，最后斜体（`**` 必须先于
+ * `*` 试，否则粗体会被拆成两个空斜体）。
  *
  * 每一步只在**完整配对**时才吃字符；配不上就把当前这一个字符原样推进缓冲区往下
  * 走。所以「半截 `**`」自动就是逐字显示——不是特判出来的，是这套走法的结果。
@@ -191,6 +565,12 @@ function inline(text: string): ReactNode[] {
   while (i < text.length) {
     const rest = text.slice(i);
 
+    if (text[i] === "\\" && i + 1 < text.length && ESCAPABLE.includes(text[i + 1])) {
+      buffer += text[i + 1];
+      i += 2;
+      continue;
+    }
+
     const code = CODE_INLINE.exec(rest);
     if (code !== null) {
       flush();
@@ -203,6 +583,14 @@ function inline(text: string): ReactNode[] {
         </code>,
       );
       i += code[0].length;
+      continue;
+    }
+
+    const lineBreak = BREAK.exec(rest);
+    if (lineBreak !== null) {
+      flush();
+      out.push(<br key={key++} />);
+      i += lineBreak[0].length;
       continue;
     }
 
@@ -221,27 +609,35 @@ function inline(text: string): ReactNode[] {
       continue;
     }
 
-    const strong = STRONG.exec(rest);
+    const del = rest.startsWith("~~") ? delSpan(text, i) : null;
+    if (del !== null) {
+      flush();
+      out.push(<del key={key++}>{inline(text.slice(...del.inner))}</del>);
+      i = del.end;
+      continue;
+    }
+
+    const strong = rest.startsWith("**") ? strongSpan(text, i) : null;
     if (strong !== null) {
       flush();
       out.push(
         <strong key={key++} className="font-medium text-[#3f4844]">
-          {inline(strong[1])}
+          {inline(text.slice(...strong.inner))}
         </strong>,
       );
-      i += strong[0].length;
+      i = strong.end;
       continue;
     }
 
-    const em = EM.exec(rest);
+    const em = text[i] === "*" ? emSpan(text, i) : null;
     if (em !== null) {
       flush();
       out.push(
         <em key={key++} className="italic">
-          {inline(em[1])}
+          {inline(text.slice(...em.inner))}
         </em>,
       );
-      i += em[0].length;
+      i = em.end;
       continue;
     }
 
@@ -252,13 +648,128 @@ function inline(text: string): ReactNode[] {
   return out;
 }
 
-/** 标题一律落在 `h4`~`h6`：面板自己那几个标题在 `h4` 上，agent 的字不该压过它们。 */
-const HEADING_TAG = { 1: "h4", 2: "h5", 3: "h6" } as const;
-const HEADING_CLASS = {
-  1: "mt-2 text-[1.08em] font-medium text-[#3f4844]",
-  2: "mt-2 text-[1.04em] font-medium text-[#3f4844]",
-  3: "mt-2 font-medium text-[#3f4844]",
-} as const;
+/**
+ * 标题一律落在 `h4`~`h6`：面板自己那几个标题在 `h4` 上，agent 的字不该压过它们。
+ *
+ * 六级只有三个标签可用，按回答里**真用的那几级**分：`###` 下面套 `####` 是最常见的写法
+ * （CONTROL 查的三本书里 `####` 29 处，都在 `###` 底下），让这两级落在不同的标签上——`#`、
+ * `##` 合用 `h4`，`###` 是 `h5`，`####`~`######` 是 `h6`（HTML 没有 `h7`）。屏幕上的层次
+ * 不靠标签，靠 `HEADING_CLASS`。
+ */
+const HEADING_TAG = { 1: "h4", 2: "h4", 3: "h5", 4: "h6", 5: "h6", 6: "h6" } as const;
+/**
+ * 每一级的样子。字号是外面那一层的 `em` 倍数（回答 13px、思考 12px 共用一份），**没有一级比正文小**：
+ * 1–3 级一级小一档，4 级和正文一样大、靠字重分出来（半粗，正文里的粗体是 `font-medium`，比它细一档）；
+ * 5、6 级照单子和 4 级同一档。
+ */
+const HEADING_CLASS: Record<Level, string> = {
+  1: "mt-3 text-[1.3em] font-semibold leading-snug text-[#3f4844]",
+  2: "mt-3 text-[1.2em] font-semibold leading-snug text-[#3f4844]",
+  3: "mt-2.5 text-[1.1em] font-semibold text-[#3f4844]",
+  4: "mt-2 font-semibold text-[#3f4844]",
+  5: "mt-2 font-semibold text-[#3f4844]",
+  6: "mt-2 font-semibold text-[#3f4844]",
+};
+
+/** 套几层用什么点：最外层实心圆，往里空心圆、方块（同浏览器默认，只是这里每层都写明）。 */
+const BULLET_STYLE = ["list-disc", "list-[circle]", "list-[square]"] as const;
+
+function renderList(list: ListBlock, depth: number, key: number): ReactNode {
+  const items = list.items.map((item, index) => (
+    <li
+      key={index}
+      className={`whitespace-pre-wrap ${item.task === null ? "" : "list-none"}`}
+    >
+      {item.task !== null && (
+        // 不能点：这一份只负责把原文画出来，勾不勾是 agent 写下的，不是作者在这里改的。
+        <input
+          type="checkbox"
+          checked={item.task}
+          readOnly
+          disabled
+          className="mr-1.5 -ml-5 align-[-2px]"
+        />
+      )}
+      {item.parts.map((part, at) =>
+        part.kind === "list" ? (
+          renderList(part.list, depth + 1, at)
+        ) : at === 0 ? (
+          <span key={at}>{inline(part.text)}</span>
+        ) : (
+          <div key={at} className="mt-1">
+            {inline(part.text)}
+          </div>
+        ),
+      )}
+    </li>
+  ));
+  const spacing = depth === 0 ? "mt-1.5" : "mt-0.5";
+  return list.ordered ? (
+    <ol key={key} start={list.start} className={`${spacing} list-decimal space-y-0.5 pl-5`}>
+      {items}
+    </ol>
+  ) : (
+    <ul
+      key={key}
+      className={`${spacing} ${BULLET_STYLE[Math.min(depth, BULLET_STYLE.length - 1)]} space-y-0.5 pl-5`}
+    >
+      {items}
+    </ul>
+  );
+}
+
+const ALIGN_STYLE: Record<Exclude<Align, null>, CSSProperties> = {
+  left: { textAlign: "left" },
+  center: { textAlign: "center" },
+  right: { textAlign: "right" },
+};
+
+/**
+ * 表格。侧栏最窄 260px，6 列挤进去每格不到两个字——所以**表格在自己的容器里横着滚**，页面
+ * 不滚：外面那一层 `overflow-x-auto`，`contain: inline-size` 让它的宽只由侧栏给、不由表格
+ * 撑（不然一张宽表会顺着 flex 的最小宽度把整条侧栏撑出窗口）。每格至少 5 个字宽、最多
+ * 16 个字宽，再长的折行。字号小一档（同行内代码），表头一层底色。
+ */
+function renderTable(block: Extract<Block, { kind: "table" }>, key: number): ReactNode {
+  const cell = "border border-[#cdbfb0] px-2 py-1 align-top";
+  const body = (text: string) => (
+    <div className="min-w-[5em] max-w-[16em] break-words">{inline(text.replace(/\\\|/g, "|"))}</div>
+  );
+  const align = (column: number) => {
+    const one = block.aligns[column];
+    return one === null ? undefined : ALIGN_STYLE[one];
+  };
+  return (
+    <div key={key} className="mt-1.5 max-w-full overflow-x-auto [contain:inline-size]">
+      <table className="border-collapse text-[0.92em] leading-5">
+        <thead>
+          <tr>
+            {block.head.map((text, column) => (
+              <th
+                key={column}
+                style={align(column)}
+                className={`${cell} bg-[#f2ede6] text-left font-medium text-[#3f4844]`}
+              >
+                {body(text)}
+              </th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {block.rows.map((row, at) => (
+            <tr key={at}>
+              {row.map((text, column) => (
+                <td key={column} style={align(column)} className={`${cell} text-left`}>
+                  {body(text)}
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
 
 function renderBlock(block: Block, key: number): ReactNode {
   if (block.kind === "heading") {
@@ -295,22 +806,8 @@ function renderBlock(block: Block, key: number): ReactNode {
       </blockquote>
     );
   }
-  if (block.kind === "list") {
-    const items = block.items.map((one, index) => (
-      <li key={index} className="whitespace-pre-wrap">
-        {inline(one)}
-      </li>
-    ));
-    return block.ordered ? (
-      <ol key={key} className="mt-1.5 list-decimal space-y-0.5 pl-5">
-        {items}
-      </ol>
-    ) : (
-      <ul key={key} className="mt-1.5 list-disc space-y-0.5 pl-5">
-        {items}
-      </ul>
-    );
-  }
+  if (block.kind === "list") return renderList(block, 0, key);
+  if (block.kind === "table") return renderTable(block, key);
   if (block.kind === "rule") {
     return <hr key={key} className="my-2 border-t border-[#ece5dc]" />;
   }
