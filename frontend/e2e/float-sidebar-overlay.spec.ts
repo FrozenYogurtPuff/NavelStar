@@ -3,6 +3,7 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { disposeAllWorlds, startSampleWorld } from "./lib/world";
+import { openFloatList } from "./lib/floatList";
 
 /**
  * 浮窗半透明时，窄窗口里盖在卡片上的侧栏底下，卡片的字不许透上来（作者 09-30：「当浮窗半透明时，展开侧栏应该保证：浮窗整体仍是半透明，
@@ -50,18 +51,11 @@ const LONG = Array.from({ length: 30 }, (_, index) => `第${index + 1}段：巡�
 /**
  * 新建一扇浮窗，摆到 `at`、拉成 `size`，开「第 3 章」的章纲。窄窗口里开了卡，侧栏那个抽屉收起。
  *
- * **悬停之前先等下沿那一格定下来。** 浮窗那一颗的底边跟着底部协作栏走（`--collab-dock-space`）；这套世界没配模型，开页之后探模型那一条
- * 回来，协作栏里长出「对话暂时停用」那张告示，把这一颗往上顶 114px。悬停落在告示出来之前的话，这一颗从静止的鼠标底下滑走，Chrome
- * 照样补发一次 `pointerout`，列表过 `LIST_CLOSE_DELAY`（250ms）收起；机器忙、驱动慢的时候，等它去点「新建窗口」，列表已经没了，而
- * 鼠标不会再动，就再也开不出来——那就是 2026-10-02 负载 27 时等满 3 分钟的那一次。悬停之后再等「列表真开了」，再点。
+ * 开列表走 `openFloatList`（悬停之前等协作栏探模型那一次回来、悬停之后等列表真开了，为什么见 `e2e/lib/floatList.ts`——2026-10-02
+ * 负载 27 时这里等满 3 分钟那一次就是那个毛病）。鼠标先停在右栏正中，那里没有会悬停弹出的东西。
  */
 async function outlineWindow(page: Page, at: Point, size: { width: number; height: number }): Promise<Locator> {
-  await expect(page.getByText("对话暂时停用")).toBeVisible();
-  await page.mouse.move(1300, 450);
-  await page.getByRole("button", { name: "浮窗", exact: true }).hover();
-  const list = page.locator("[data-float-list]");
-  await expect(list).toBeVisible();
-  await list.getByRole("button", { name: /新建窗口/ }).click();
+  await (await openFloatList(page, { x: 1300, y: 450 })).getByRole("button", { name: /新建窗口/ }).click();
   const win = page.locator("[data-float-window]");
   await expect(win).toHaveCount(1);
   const blank = center(await box(win.locator("[data-float-drag]")));
