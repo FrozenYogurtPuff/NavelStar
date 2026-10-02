@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import json
 import os
 import threading
@@ -624,15 +625,93 @@ def test_non_object_json_settings_is_backed_up(tmp_path: Path, monkeypatch) -> N
 def test_settings_write_does_not_backup_missing_blank_or_valid_files(tmp_path: Path, monkeypatch) -> None:
     from backend.settings import write_provider
 
-    for name, content in (("missing", None), ("blank", "  \n"), ("valid", "{}")):
+    # 带 BOM 的两种是记事本存成 UTF-8 的样子：只剩一个 BOM 的空文件和空白一样，带 BOM 的合法 JSON 和不带的一样。
+    for name, content in (
+        ("missing", None), ("blank", b"  \n"), ("valid", b"{}"),
+        ("bom-blank", codecs.BOM_UTF8 + b"\r\n"), ("bom-valid", codecs.BOM_UTF8 + b"{}\r\n"),
+    ):
         config = tmp_path / name
         monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
         config.mkdir()
         if content is not None:
-            (config / "settings.json").write_text(content, encoding="utf-8")
+            (config / "settings.json").write_bytes(content)
         write_provider("http://one", None, [], "a")
         assert not list(config.glob("*.backup")), name
         assert (config / "settings.json").is_file()
+
+
+NOTEPAD_SETTINGS = {
+    "version": 3,
+    "profiles": [{"id": "p1", "name": "档案一", "baseUrl": "https://x", "apiKey": "sk-test", "enabled": True,
+                  "enabledModels": ["m"], "availableModels": [], "keyless": False}],
+    "agent": {"profileId": "p1", "profileName": "档案一", "model": "m", "reasoningEffort": "low"},
+    "worksRoot": "/书",
+}
+
+
+def _plain_bytes(value: dict[str, Any]) -> bytes:
+    return json.dumps(value, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def _notepad_bytes(value: dict[str, Any]) -> bytes:
+    """作者用记事本手改、「另存为 UTF-8」的样子：开头一个 BOM，换行是 CRLF。"""
+    return codecs.BOM_UTF8 + json.dumps(value, ensure_ascii=False, indent=2).replace("\n", "\r\n").encode("utf-8")
+
+
+def test_global_settings_saved_by_notepad_with_a_bom_read_the_same_and_survive_the_next_save(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """带 BOM + CRLF 的合法全局设置：读回来和不带 BOM 的一样、不判坏；存一次设置之后不被挪成 .backup，存下来的也一样。"""
+    from backend.settings import set_skill_disabled
+
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    seen: dict[str, dict[str, Any]] = {}
+    for name, encode in (("plain", _plain_bytes), ("notepad", _notepad_bytes)):
+        config = tmp_path / name
+        monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+        config.mkdir()
+        (config / "settings.json").write_bytes(encode(NOTEPAD_SETTINGS))
+        body = TestClient(create_app(package)).get("/settings/model").json()
+        settings = user_settings()
+        set_skill_disabled("某个技能", True)
+        seen[name] = {
+            "settings": settings, "recovery": body["settingsRecovery"], "view": {**body, "configPath": None},
+            "backups": sorted(path.name for path in config.glob("*.backup")),
+            "saved": json.loads((config / "settings.json").read_text(encoding="utf-8")),
+        }
+    plain, notepad = seen["plain"], seen["notepad"]
+    assert notepad["settings"] == plain["settings"]
+    assert notepad["settings"]["worksRoot"] == "/书"  # 两边读到的是那份内容，不是一样的空
+    assert notepad["recovery"] is None
+    assert notepad["view"] == plain["view"]
+    assert notepad["backups"] == plain["backups"] == []
+    assert notepad["saved"] == plain["saved"]
+    assert notepad["saved"]["profiles"][0]["apiKey"] == "sk-test"
+
+
+def test_package_settings_saved_by_notepad_with_a_bom_keep_their_other_fields_on_the_next_write(
+    tmp_path: Path, monkeypatch,
+) -> None:
+    """书里那份带 BOM + CRLF：读回来和不带 BOM 的一样；下一次写（换模型）不把作者手写的那几格整份盖掉。"""
+    from backend.settings import package_settings, write_agent
+
+    config = tmp_path / "config"
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    config.mkdir()
+    (config / "settings.json").write_text("{}", encoding="utf-8")
+    stored = {"version": 1, "embedding": {"model": "p1:嵌入"}, "作者手写": "这一格要留着"}
+    seen: dict[str, tuple[dict[str, Any], dict[str, Any]]] = {}
+    for name, encode in (("plain", _plain_bytes), ("notepad", _notepad_bytes)):
+        package = tmp_path / f"{name}.navelstar"
+        package.mkdir()
+        (package / "settings.json").write_bytes(encode(stored))
+        before = package_settings(package)
+        write_agent(package, None, None, None, None)
+        seen[name] = (before, json.loads((package / "settings.json").read_text(encoding="utf-8")))
+    assert seen["notepad"][0] == seen["plain"][0] == stored
+    assert seen["notepad"][1] == seen["plain"][1]
+    assert seen["notepad"][1]["作者手写"] == "这一格要留着"
 
 
 def test_model_view_always_exposes_null_settings_recovery_when_file_is_healthy_or_missing(

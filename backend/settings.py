@@ -1,6 +1,7 @@
 """User and package model settings, kept outside the authoritative work database."""
 from __future__ import annotations
 
+import codecs
 import json
 import logging
 import os
@@ -132,10 +133,12 @@ def _damaged_settings_recovery(path: Path) -> dict[str, str] | None:
         raw = path.read_bytes()
     except OSError:
         return None
-    if not raw.strip():
+    # 只剩一个 BOM 的（记事本把空文件存成 UTF-8）和空白一样，不算坏。
+    if not raw.removeprefix(codecs.BOM_UTF8).strip():
         return None
     try:
-        value = json.loads(raw.decode("utf-8"))
+        # utf-8-sig：作者用记事本手改过、存成带 BOM 的 UTF-8，和不带 BOM 的是同一份（同 `_read`）。
+        value = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, json.JSONDecodeError):
         damaged = True
     else:
@@ -165,8 +168,10 @@ def _backup_damaged_settings(path: Path) -> None:
 
 
 def _read(path: Path) -> dict[str, Any]:
+    # utf-8-sig：全局那份和书里那份都可能被作者用记事本手改、存成带 BOM 的 UTF-8。用 utf-8 读的话 BOM 留在字里、
+    # json.loads 抛错、回 {}：全局那份会被判坏、下一次存设置时挪成 .backup；书里那份下一次写会整份盖掉。
     try:
-        value = json.loads(path.read_text(encoding="utf-8"))
+        value = json.loads(path.read_text(encoding="utf-8-sig"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return {}
     return value if isinstance(value, dict) else {}
