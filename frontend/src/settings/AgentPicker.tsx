@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { saveAgent, REASONING_EFFORTS, type ReasoningEffort } from "../api/settings";
 import { EFFORT_LABELS, EFFORT_UNSPECIFIED, effortChoice } from "./panel";
-import { useModelSettings } from "./store";
+import { noteAgentWritten, useModelSettings } from "./store";
 
 /**
  * 对话框旁边那两个下拉：这本书用哪个模型、想多久。
@@ -106,6 +106,11 @@ export function AgentPicker({
       setSaving({ state: "idle" });
       // **不重新拉 `/work`。** 换模型没有改动作品里的任何一个字（design 8.3）；
       // 拉一次会让整个应用以为作品变了，而作者只是换了个模型。
+      //
+      // 也**不重读共用的那份设置**（会冲掉设置面板里没保存的草稿，见 `store.ts` 的 `noteAgentWritten`）。只说一声「后端那份
+      // 模型选择变了」：协作框那次「能不能说话」的探测靠它重来——不说的话，作者把停用档的模型换成能用的，「对话暂时停用」
+      // 一直挂着，要等别的事碰巧刷新（作者 10-05）。
+      noteAgentWritten();
       return;
     }
     // 没存进去就把界面退回去，别让作者以为已经换了。

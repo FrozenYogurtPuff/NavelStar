@@ -110,6 +110,40 @@ export function useModelSettings(): SettingsSnapshot {
 }
 
 /**
+ * 「这本书用哪个模型 / 想多久」在后端**写成了**几次（`AgentPicker` 那一笔 `PUT /settings/agent` 回来成功）。
+ *
+ * 为什么不是「写完重读一次上面那份设置」：那样每一个读设置的人都会拿到一份新快照，而设置面板拿到新快照会把作者还没保存的
+ * Base URL / key 草稿重来一遍——`settings/hotRefresh.test.tsx`「在选择器里换模型，不会把面板里还没保存的草稿冲掉」守的就是
+ * 这一条，所以选择器写完**一直不重读**。可「这本书现在能不能说话」那一次探测（`CollabThread` 的 `probeModel()`）只认那份
+ * 快照变没变，于是作者在底下把停用档的模型换成能用的，「对话暂时停用」不走，要等别的事碰巧刷新它（作者 10-05 报的）。
+ *
+ * 所以这里多一个数，**只说一件事：后端那份模型选择刚变了**。要知道这件事的人（今天只有那次探测）订阅它；设置面板不订阅，
+ * 草稿照旧不动。和上面那份是同一个来源、同一种订阅：没有轮询、没有定时器、没有 focus 重读，也没有从选择器往协作框穿的回调。
+ *
+ * 只在**写成功**时加一：没存进去，后端那份没变，探测重来一遍也只会得到原来那个答案——而且屏幕上已经退回原来那一个了。
+ */
+let agentWrites = 0;
+const agentListeners = new Set<() => void>();
+
+function subscribeAgentWrites(listener: () => void): () => void {
+  agentListeners.add(listener);
+  return () => {
+    agentListeners.delete(listener);
+  };
+}
+
+/** `PUT /settings/agent` 成功之后调一次。只有 `AgentPicker` 调它。 */
+export function noteAgentWritten(): void {
+  agentWrites += 1;
+  for (const listener of agentListeners) listener();
+}
+
+/** 后端那份模型选择写成过几次。数本身没有意思，变了才有意思——拿它当 effect 的依赖。 */
+export function useAgentWrites(): number {
+  return useSyncExternalStore(subscribeAgentWrites, () => agentWrites);
+}
+
+/**
  * 只给测试用：把模块级状态清回「没人读过」。
  *
  * 模块级的东西活得比一个测试长。不清，第二个测试一渲染就拿到上一个测试的设置，
@@ -121,4 +155,6 @@ export function resetModelSettingsStore(): void {
   asked = false;
   inFlight = false;
   listeners.clear();
+  agentWrites = 0;
+  agentListeners.clear();
 }

@@ -23,7 +23,7 @@ import { useNoticeSlot } from "./noticeSlot";
 import { LeaveBlockedNotice } from "../packages/LeaveNotice";
 import { SettingsModal } from "../settings/SettingsModal";
 import { currentContinuationSettings } from "../settings/collabStore";
-import { useModelSettings } from "../settings/store";
+import { useAgentWrites, useModelSettings } from "../settings/store";
 import { Glyph } from "../ui";
 import {
   CollabRound,
@@ -588,6 +588,11 @@ function PinnedThread({
    * 结果可能已经过期了」。见下面那个 effect。
    */
   const modelSettings = useModelSettings();
+  /**
+   * 底下那个选择器把这本书的模型写成了几次（`store.ts` 的 `noteAgentWritten`）。选择器写完**不重读**上面那份设置（会冲掉
+   * 设置面板的草稿），所以光看 `modelSettings`，这一格不知道作者刚把停用档的模型换成了能用的。见下面那个 effect。
+   */
+  const agentWrites = useAgentWrites();
 
   useEffect(() => {
     let alive = true;
@@ -614,6 +619,9 @@ function PinnedThread({
    * 回调。那些修的都不是这个漏：漏是「探测结果和它依据的那份设置之间没有通道」，补
    * 刷新只是把两者不一致的时间窗缩短。
    *
+   * 2026-10-05 起依赖里多一个 `agentWrites`，**还是 `store.ts` 那一处**：底下的选择器换模型写成功了，它说一声；选择器写完
+   * 不重读设置（理由在 `noteAgentWritten` 头上），只看 `modelSettings` 的话，作者把停用档的模型换成能用的，这一格不重探。
+   *
    * 挂载那一拍会探两次（`loading` 一次，store 答上来之后再一次）。留着不优化：省掉它
    * 得让这一格等 `/settings/model` 回来才敢探，那就把「停用提示多快出现」押在一条跟
    * 它无关的读上了，而 `probeModel` 是一次不落库的探测（见 `PROBE_THREAD_ID`）。
@@ -626,7 +634,9 @@ function PinnedThread({
     return () => {
       alive = false;
     };
-  }, [threadId, modelSettings]);
+    // `agentWrites`：作者在底下换了模型（写成功了）——后端那份选择变了，上一次的探测结果跟着过期（作者 10-05：「切换下侧
+    // 选择新的正常可用的模型后，这个暂时停用的显示不会马上消失，需要再切换转移焦点才能消失」）。同一个来源、同一种订阅。
+  }, [threadId, modelSettings, agentWrites]);
 
   const [messages, setMessages] = useState<readonly ThreadMessage[]>([]);
   const [running, setRunning] = useState(false);
