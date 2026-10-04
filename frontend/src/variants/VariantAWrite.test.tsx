@@ -912,11 +912,17 @@ describe("正文抬头 · 标题点一下就地改名", () => {
    * 里就敲好了。所以这一条反过来钉：建完**不**再把正文标题打开成编辑态、不把光标从框里抢走，抬头
    * 直接就是敲的那个名字。空书引导那颗「建第一章」建出来叫「新的一章」，那一颗仍旧打开标题（见
    * `createChapterIn` 头上那一段）。
+   *
+   * 2026-10-04 起「＋ 添加章」点一下就建「未命名」、改名在左栏新那一行上（作者：「再进入章名编辑模式
+   * 默认全选文本」）——抬头照旧不打开：两个框抢一个光标。点完那一刻就问一次，改完名再问一次。
    */
   it("「＋ 添加章」建完一章：抬头就是敲的名字，标题不进编辑态", async () => {
     openWrite();
 
-    addChapterIn(work.volumes[0].title, "夜巡");
+    fireEvent.click(addChapterButton(work.volumes[0].title));
+    expect(screen.queryByRole("textbox", { name: "章标题" })).toBeNull();
+    fireEvent.change(screen.getByRole("textbox", { name: /^第\d+章章名$/ }), { target: { value: "夜巡" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: /^第\d+章章名$/ }), { key: "Enter" });
     await settleWrites();
 
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("夜巡");
@@ -3049,22 +3055,25 @@ const workWithLooseChapters: Work = {
 /**
  * ~~卷那一行最右边那颗〔＋〕~~——2026-09-14 起是这一卷末尾那一行「＋ 添加章」（作者：「删掉卷标题
  * 旁的新建章按钮。改成每卷末尾一行「+ 添加章」」）。可访问名里带着卷名：一卷一行，认的就是这一卷。
+ * ~~它是个输入框（`textbox`）~~——2026-10-04 起是一颗按钮，点一下就建（作者：「先创建好新章节（默认名
+ * 未命名）、再进入章名编辑模式」）。
  */
-function addChapterField(title: string) {
+function addChapterButton(title: string) {
   const structure = screen.getAllByRole("complementary")[0];
-  return within(structure).getByRole("textbox", { name: `在「${title}」末尾添加章` });
+  return within(structure).getByRole("button", { name: `在「${title}」末尾添加章` });
 }
 
 /**
- * 在那一行里敲名字、按 ✓。名字默认敲「新的一章」——下面几条问的是落点和号，名字照旧用从前那颗
- * 〔＋〕写死的那一个，断言不必跟着改。
+ * ~~在那一行里敲名字、按 ✓~~ 点「＋ 添加章」、在新那一行的章名框里敲名字、按 ✓（2026-10-04 起的流程）。
+ * 名字默认敲「新的一章」——下面几条问的是落点和号，名字照旧用从前那颗〔＋〕写死的那一个，断言不必
+ * 跟着改。章名框只有新那一行有，按样子认（号跟着落点变）。
  */
 function addChapterIn(title: string, name = "新的一章") {
   const structure = screen.getAllByRole("complementary")[0];
-  fireEvent.change(addChapterField(title), { target: { value: name } });
-  fireEvent.click(
-    within(structure).getByRole("button", { name: `确认在「${title}」末尾添加章` }),
-  );
+  fireEvent.click(addChapterButton(title));
+  const field = within(structure).getByRole("textbox", { name: /^第\d+章章名$/ });
+  fireEvent.change(field, { target: { value: name } });
+  fireEvent.click(within(structure).getByRole("button", { name: /^确认第\d+章章名$/ }));
 }
 
 describe("每卷末尾那一行「＋ 添加章」：在这一卷末尾建章", () => {
@@ -3103,10 +3112,10 @@ describe("每卷末尾那一行「＋ 添加章」：在这一卷末尾建章", 
 
     expect(within(structure).getByText("未分卷")).toBeInTheDocument();
     expect(
-      within(structure).queryByRole("textbox", { name: "在「未分卷」末尾添加章" }),
+      within(structure).queryByRole("button", { name: "在「未分卷」末尾添加章" }),
     ).toBeNull();
     // 真的卷那两卷都挂着。
-    for (const volume of work.volumes) expect(addChapterField(volume.title)).toBeInTheDocument();
+    for (const volume of work.volumes) expect(addChapterButton(volume.title)).toBeInTheDocument();
   });
 
   /**

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useDraftHistory } from "../draftHistory";
 import { FindReplaceBar } from "../FindReplaceBar";
@@ -393,15 +393,27 @@ function NewVolumeDialog({
 }
 
 /**
- * 树里那一行虚线框：节拍底下的「＋ 添加节奏」和每一卷末尾的「＋ 添加章」是**同一个**它。
+ * 树里「＋ 添加节奏」「＋ 添加章」那两行的虚线外框。两行 10-04 起是两种东西（一个是输入框、一个是按钮），样子还是同一个：
+ * 类写一份，挨着的两行才不会各调各的。
+ */
+const ADD_ROW_FRAME =
+  "mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition";
+
+/**
+ * 树里那一行虚线框：节拍底下的「＋ 添加节奏」。
  *
- * 作者 2026-09-14：「删掉卷标题旁的新建章按钮。改成每卷末尾一行「+ 添加章」，交互照抄「+ 添加
- * 节奏」：点上去输入章名，有字时右侧出现 ✓，点 ✓ 建新章。」调度那一头加了一句「复用添加节奏那
- * 套，不要另写一份」——所以从前长在节拍那一处的输入框、✓、回车、Esc 整个搬到了这里，两处各递
- * 自己的名字和「按下去建什么」。
+ * ~~节拍底下的「＋ 添加节奏」和每一卷末尾的「＋ 添加章」是**同一个**它。~~ ~~作者 2026-09-14：「删掉卷标
+ * 题旁的新建章按钮。改成每卷末尾一行「+ 添加章」，交互照抄「+ 添加节奏」：点上去输入章名，有字时右侧出现 ✓，
+ * 点 ✓ 建新章。」调度那一头加了一句「复用添加节奏那套，不要另写一份」——所以从前长在节拍那一处的输入框、✓、
+ * 回车、Esc 整个搬到了这里，两处各递自己的名字和「按下去建什么」。~~
  *
- * 框里敲了一半的字存在**这一格自己身上**：每一卷各一格，互不串。节拍那一格因此跟着那一章走
- * ——从前它存在树上，换一章，敲了一半的字会跟过去。
+ * **作者 2026-10-04 把章那一半拆走了**：「点击添加章的时候，先创建好新章节（默认名 未命名）、再进入章名编辑
+ * 模式 默认全选文本，可以直接输入文字替换，旁边仍然有 ✅ 号」——章那一行不再先敲字，点一下就建，改名挪到新那
+ * 一章自己那一行上（`ChapterNameField`）。节拍这一半作者没说，照旧是先敲字再建。外框那一串类留成一份
+ * （`ADD_ROW_FRAME`），两行看着还是同一种虚线框。
+ *
+ * ~~框里敲了一半的字存在**这一格自己身上**：每一卷各一格，互不串。~~（章那一半拆走之后只剩节拍这一格。）节拍
+ * 那一格跟着那一章走——从前它存在树上，换一章，敲了一半的字会跟过去。
  *
  * `onAdd` 回 `false` 是「没建成」（节拍那边会话拒了），字留在框里给作者再试；别的都算建成，
  * 框清空。
@@ -423,14 +435,15 @@ function AddRowField({
   // 那颗 ✓ 看不看得见、按不按得下，读的是**同一个**它。见那颗按钮里的注释。
   const addable = title.trim() !== "";
   const add = () => {
-    // 空的不往下递。节拍那边会话自己也挡（`addBeat` 先 trim），章那边不挡——`createChapter`
-    // 得还一个 id，「真要挡得由调用方在按下去之前挡」（见它头上）。挡在这一处，两边一样。
+    // 空的不往下递。节拍那边会话自己也挡（`addBeat` 先 trim）。~~章那边不挡——`createChapter`
+    // 得还一个 id，「真要挡得由调用方在按下去之前挡」（见它头上）。挡在这一处，两边一样。~~ 章那一半 10-04
+    // 拆走了，同一道挡跟着去了 `ChapterNameField`（空名不往 `renameChapter` 递）。
     if (!addable) return;
     if (onAdd(title) === false) return;
     setTitle("");
   };
   return (
-    <div className="mt-1 flex w-full items-center gap-2 rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 transition">
+    <div className={ADD_ROW_FRAME}>
       <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
       <input
         aria-label={label}
@@ -504,6 +517,89 @@ function AddRowField({
   );
 }
 
+/**
+ * 左栏章那一行的就地改名：「＋ 添加章」建出来的那一章，那一行当场变成它。作者 2026-10-04：「点击添加章的时候，先创建好新章
+ * 节（默认名 未命名）、再进入章名编辑模式 默认全选文本，可以直接输入文字替换，旁边仍然有 ✅ 号」。
+ *
+ * 路数照节拍那一行的改名（`editingBeatId` / `confirmRename`）：进编辑那一下 `focus()` + `select()`（在 `StructureTree` 的
+ * effect 里），回车和 ✓ 是同一件事——落名字、退出编辑；Esc 是不落、退出。
+ *
+ * - **空的时候 ✓ 按不下去、回车也不落**，照「＋ 添加章」原来那一格（`AddRowField` 的 `addable`）：看不看得见、按不按得下读的是
+ *   **同一句**判断（`namable`），藏用 `invisible`、不撤（撤了这一行会左右跳）。来由都写在 `AddRowField` 那颗 ✓ 里。
+ * - **点别处和 Esc 一样：不改名、退出编辑**，那一章就叫「未命名」（作者原话没说点别处，这一条是 CONTROL 10-04 派单时定的）。
+ *   不算确认，照节拍那一行：它没有 `onBlur`，点别处从来不落名字（它点别处也不一定关框，要等选中那一拍被撤掉；这里单子要「退出
+ *   编辑」，所以关）。正文抬头那个章名框是反过来的（`onBlur` 落名字），这里没照它：两处挨着却一处点走就存、一处点走就丢，是这
+ *   一条的代价，记在这儿。
+ * - **切到别的程序不算点别处**：窗口失焦也会给框派一次 `blur`，那一刻 `document.hasFocus()` 是 `false`。不挡的话作者切出去查个
+ *   名字，回来框没了、敲了一半的字跟着丢；挡住之后焦点还在框里，切回来接着敲。
+ * - **✓ 按下去时框不失焦**（`onMouseDown` 里 `preventDefault`）：不然按下那一刻框先 `blur`、上面那一条把编辑关了，✓ 跟着这一
+ *   行一起撤掉，松手时 `click` 落了空，这颗 ✓ 永远点不着。（只在真浏览器里会：jsdom 的 `fireEvent.click` 不挪焦点，e2e 点的那一
+ *   下守着它。）
+ */
+function ChapterNameField({
+  lead,
+  label,
+  inputRef,
+  value,
+  onChange,
+  onConfirm,
+  onCancel,
+}: {
+  /** 名字左边那两格（「·」/ ▼ 和号），照章那一行原样摆，进出编辑这一行左边不挪。 */
+  lead: ReactNode;
+  /** 输入框的可访问名；✓ 的是它前面加「确认」。 */
+  label: string;
+  inputRef: RefObject<HTMLInputElement | null>;
+  value: string;
+  onChange: (value: string) => void;
+  /** 落名字。空的到不了这里。 */
+  onConfirm: () => void;
+  /** 不落、退出编辑（Esc、点别处）。 */
+  onCancel: () => void;
+}) {
+  const namable = value.trim() !== "";
+  const confirm = () => {
+    if (!namable) return;
+    onConfirm();
+  };
+  return (
+    /* 外形照章那一行那颗主按钮（`gap-1.5`、`py-1`、`pr-0.5`、撑满行高），名字那一格换成输入框、字数那一格换成 ✓。 */
+    <div className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch py-1 pl-0 pr-0.5">
+      {lead}
+      <input
+        ref={inputRef}
+        aria-label={label}
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") {
+            event.preventDefault();
+            confirm();
+          }
+          if (event.key === "Escape") onCancel();
+        }}
+        onBlur={() => {
+          if (!document.hasFocus()) return;
+          onCancel();
+        }}
+        className="min-w-0 flex-1 border-0 bg-transparent p-0 text-[14px] font-semibold text-[#2c3734] outline-none"
+      />
+      <button
+        type="button"
+        aria-label={`确认${label}`}
+        disabled={!namable}
+        onMouseDown={(event) => event.preventDefault()}
+        onClick={confirm}
+        className={`${
+          namable ? "" : "invisible "
+        }grid h-5 w-5 shrink-0 place-items-center rounded-md bg-white/80 text-[14px] text-[#8e651f] shadow-sm`}
+      >
+        ✓
+      </button>
+    </div>
+  );
+}
+
 /** 拖着一章停在一卷折起来的抬头上多久，那一卷自己展开（ms，见 `StructureTree` 里 `dropHead` 那一段）。 */
 const DROP_UNFOLD_MS = 600;
 
@@ -540,9 +636,17 @@ function StructureTree({
   const currentChapterId = chapter?.id ?? null;
   const [editingBeatId, setEditingBeatId] = useState<string | null>(null);
   const [editingTitle, setEditingTitle] = useState("");
-  // ~~`newBeatTitle` / `beatAddable`~~ 搬进了 `AddRowField`：「＋ 添加章」要同一套（2026-09-14）。
+  // ~~`newBeatTitle` / `beatAddable`~~ 搬进了 `AddRowField`：「＋ 添加章」要同一套（2026-09-14）。10-04 章那一半拆走了
+  // （点一下就建，见 `ChapterNameField`），它们仍旧住在 `AddRowField` 里，没有搬回来的理由。
   const [colorBeatId, setColorBeatId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
+  /**
+   * 左栏哪一章那一行正改着名字（`ChapterNameField`），和框里那串字。只有「＋ 添加章」建出来的那一章会进来（作者 2026-10-04）——
+   * 已有的章在左栏照旧是点一下切过去，改名在正文抬头。
+   */
+  const [renamingChapterId, setRenamingChapterId] = useState<string | null>(null);
+  const [chapterDraft, setChapterDraft] = useState("");
+  const chapterNameRef = useRef<HTMLInputElement>(null);
   const treeRef = useRef<HTMLDivElement | null>(null);
 
   /**
@@ -656,6 +760,18 @@ function StructureTree({
     tree.scrollTop = Math.max(0, top - (treeRect.height - rect.height) / 2);
   }, [justCreated]);
 
+  /**
+   * 进章名编辑那一下：光标落进框里、整串选中，直接敲字就替换（同节拍那一行，见下面 `editingBeatId` 那个 effect）。
+   *
+   * **`preventScroll`**：`focus()` 缺省会把框滚进视野，滚的是它每一个可滚的祖先——上面那个 effect 不用 `scrollIntoView` 是同一
+   * 个理由。刚建的那一行上面那个 effect 已经滚到树的正中了；这个写在它后面，同一次提交里按先后跑。
+   */
+  useEffect(() => {
+    if (renamingChapterId === null) return;
+    chapterNameRef.current?.focus({ preventScroll: true });
+    chapterNameRef.current?.select();
+  }, [renamingChapterId]);
+
   useEffect(() => {
     if (editingBeatId === null) return;
     titleInputRef.current?.focus();
@@ -680,6 +796,21 @@ function StructureTree({
     session.renameBeat(chapter.id, beatId, editingTitle);
     setEditingBeatId(null);
     onBeatTitleConfirm?.(beatId);
+  };
+
+  /**
+   * 落定左栏那一章的新名字（`ChapterNameField` 的 ✓ / 回车；空的到不了这里）。**走 `session.renameChapter`，不自己发
+   * `PATCH`**：剥号、空名那道闸、合并器都在那一头（见它头上）。
+   *
+   * 一个字没改（还是「未命名」就按了回车）不发，同正文抬头那个框（`confirmChapterTitle`）：不该换来一次写入。
+   */
+  const confirmChapterName = (chapterId: string) => {
+    // 画着影子的时候改不动章名（同 `confirmRename`）：框留着，影子收了再按。
+    if (treeLocked) return;
+    setRenamingChapterId(null);
+    const name = chapterDraft.trim();
+    if (name === session.planWork.chapters.find((one) => one.id === chapterId)?.title) return;
+    session.renameChapter(chapterId, name);
   };
 
   const addBeat = (title: string): boolean => {
@@ -749,8 +880,10 @@ function StructureTree({
    * 那颗「建第一章」。
    *
    * **「正文那边的标题同时进编辑态」只留给「建第一章」**：那一颗建出来叫「新的一章」，作者得马上
-   * 改。「＋ 添加章」照抄「＋ 添加节奏」，名字已经在框里敲好了——建完再把正文抬头打开成编辑态、
-   * 把光标从框里抢走，是让作者把刚敲的名字再确认一遍。所以 `onChapterCreate` 由调用点决定递不递。
+   * 改。~~「＋ 添加章」照抄「＋ 添加节奏」，名字已经在框里敲好了——建完再把正文抬头打开成编辑态、
+   * 把光标从框里抢走，是让作者把刚敲的名字再确认一遍。~~ 「＋ 添加章」2026-10-04 起建出来叫「未命名」，
+   * 改名就在左栏新那一行上（作者：「再进入章名编辑模式 默认全选文本」）——再把正文抬头也打开，两个框
+   * 抢一个光标。所以 `onChapterCreate` 由调用点决定递不递。
    */
   const createChapterIn = (volumeId: string | null, title: string): string => {
     const id = session.createChapter(title, volumeId);
@@ -1064,6 +1197,29 @@ function StructureTree({
               );
               /** 这一章此刻拖不拖得动（同 `chapterDrag` 的 `canDrag`）：拖不动的「·」上不给抓手光标。 */
               const draggable = !treeLocked && session.frozenChapters[item.id] === undefined;
+              /**
+               * 这一行正改着名字（`ChapterNameField`）：主按钮换成输入框 + ✓，↗ × 那一摞不画（它叠在行的右边上，会盖住 ✓）。
+               */
+              const renaming = renamingChapterId === item.id;
+              /*
+                「·」/ ▼ 那一格的字形与颜色、号那一格：主按钮和改名那一阵摆的是同样的两格，写一份，进出编辑这一行左边一个像素都不挪。
+                两格各自的来由写在主按钮里用到它们的那一处。
+              */
+              const handleGlyph =
+                item.id !== currentChapterId ? "·" : beatsFoldedFor === item.id ? CARET_CLOSED : CARET_OPEN;
+              const handleTone =
+                item.id === currentChapterId ? "text-[11px] text-[#b87819]" : "text-[13px] text-[#a79b8d]";
+              const numberCell = (
+                <span
+                  className={`shrink-0 min-w-[calc(2ch+0.16em)] text-right text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
+                    item.id === currentChapterId
+                      ? "text-[#8d7f6d]"
+                      : "text-[#b3a89c]"
+                  }`}
+                >
+                  {chapterHeading(session.planWork, item.id).number}
+                </span>
+              );
               return (
                 /* 正拖着的就是这一章：它原地留一个淡的虚影（连同它展开的节拍），跟着指针走的是底下那一行半透明的。 */
                 <div
@@ -1095,6 +1251,25 @@ function StructureTree({
                             : "hover:bg-white/60"
                     }`}
                   >
+                    {renaming ? (
+                      <ChapterNameField
+                        lead={
+                          <>
+                            {/* 只是那个记号，不是抓手：改名那一阵这一行拖不动。 */}
+                            <span aria-hidden="true" className={`-my-1 flex items-center self-stretch py-1 pl-2.5 ${handleTone}`}>
+                              {handleGlyph}
+                            </span>
+                            {numberCell}
+                          </>
+                        }
+                        label={`第${chapterHeading(session.planWork, item.id).number}章章名`}
+                        inputRef={chapterNameRef}
+                        value={chapterDraft}
+                        onChange={setChapterDraft}
+                        onConfirm={() => confirmChapterName(item.id)}
+                        onCancel={() => setRenamingChapterId(null)}
+                      />
+                    ) : (
                     <button
                       type="button"
                       aria-expanded={
@@ -1166,17 +1341,9 @@ function StructureTree({
                       <span
                         data-drag-handle=""
                         onPointerDown={(event) => chapterDrag.begin(item.id, event)}
-                        className={`-my-1 flex items-center self-stretch py-1 pl-2.5 ${draggable ? "cursor-grab" : ""} ${
-                          item.id === currentChapterId
-                            ? "text-[11px] text-[#b87819]"
-                            : "text-[13px] text-[#a79b8d]"
-                        }`}
+                        className={`-my-1 flex items-center self-stretch py-1 pl-2.5 ${draggable ? "cursor-grab" : ""} ${handleTone}`}
                       >
-                        {item.id !== currentChapterId
-                          ? "·"
-                          : beatsFoldedFor === item.id
-                            ? CARET_CLOSED
-                            : CARET_OPEN}
+                        {handleGlyph}
                       </span>
                       {/* 编号与章名是两个 part，所以两个 span：编号走
                           等宽数字 + 字距，章名走正文字号。同一个 <span> 里
@@ -1194,15 +1361,7 @@ function StructureTree({
 
                           是**最小**宽度不是固定宽度：写到第 100 章那一格自己撑
                           开，撑开之后那一列一起右移，仍然是齐的。 */}
-                      <span
-                        className={`shrink-0 min-w-[calc(2ch+0.16em)] text-right text-[12px] font-semibold tabular-nums tracking-[0.08em] ${
-                          item.id === currentChapterId
-                            ? "text-[#8d7f6d]"
-                            : "text-[#b3a89c]"
-                        }`}
-                      >
-                        {chapterHeading(session.planWork, item.id).number}
-                      </span>
+                      {numberCell}
                       <span className="flex min-w-0 flex-1 flex-col">
                         <span
                           className={`truncate text-[14px] ${
@@ -1262,6 +1421,7 @@ function StructureTree({
                         </span>
                       )}
                     </button>
+                    )}
                     {/* 这个 `title` 只进两句话——↗ 的读屏文本「去故事计划改
                         「X」的章纲」，和 × 弹出来那句「删除「X」？」。两句都是一
                         行字，旁边没有号；名字为空时括号里会是空的，作者在一个删除
@@ -1287,7 +1447,10 @@ function StructureTree({
                       - 「一进一出就改行宽」——它根本不在流里，行宽从头到尾不动；
                       - 「卷、章两行的 ↗ 右缘对齐立刻作废」——`right-1` 就是卷那一行的
                         `pr-1`，右缘照旧对齐。
+
+                      改名那一阵整摞不画（`renaming`）：叠在右边上会盖住 ✓，指到这一行时作者看见的是 ↗ × 而不是 ✓。
                     */}
+                    {!renaming && (
                     <span className="pointer-events-none absolute inset-y-0 right-1 z-10 flex [&>*]:pointer-events-auto">
                     <OutlineJump
                       scope="chapter"
@@ -1308,6 +1471,7 @@ function StructureTree({
                       }}
                     />
                     </span>
+                    )}
                   </div>
                   {chapter !== null && item.id === chapter.id && beatsFoldedFor !== item.id && (
                     <div className="mb-2 ml-5 border-l border-[#d8cfc4] pl-2">
@@ -1573,7 +1737,11 @@ function StructureTree({
               );
             })}
             {/*
-              每一卷末尾那一行「＋ 添加章」（作者 2026-09-14），和节拍底下那一行是同一个 `AddRowField`。
+              每一卷末尾那一行「＋ 添加章」（作者 2026-09-14）。~~和节拍底下那一行是同一个 `AddRowField`。~~ 作者
+              2026-10-04 起它是**一颗按钮**：「点击添加章的时候，先创建好新章节（默认名 未命名）、再进入章名编辑模式 默认全
+              选文本，可以直接输入文字替换」——点一下就在这一组末尾建一章、名字是「未命名」（`UNNAMED_CHAPTER`，屏幕上本来就
+              这么叫没起名的章），新那一行当场变成章名输入框（`ChapterNameField`）。样子不变：同一个虚线框，「添加章」那三个字
+              还是从前占位字的颜色。
               挂不挂照旧是 09-12 那一条：真的卷都挂；「未分卷」那一组**只在书里一个卷都没有时**挂
               （「一个卷都没有时，章建进「未分卷」；有了卷以后只建进卷里。」）——判的是 `noVolumes`，
               不是标题。卷折起来时它跟着这一卷的章一起收；`dimmed` 时和章那几行一起淡、一起点不着。
@@ -1581,16 +1749,21 @@ function StructureTree({
             {!foldedVolumes.has(bucket.key) && (bucket.volume !== null || noVolumes) && (
               /* `data-tree-tail`：拖着一章指到这一行，落点是这一组末尾（`chapterDrag.ts`）。 */
               <div data-tree-tail="" className={dimmed ? "pointer-events-none opacity-35" : ""}>
-                <AddRowField
-                  label={`在「${bucket.title}」末尾添加章`}
-                  placeholder="添加章"
-                  confirmLabel={`确认在「${bucket.title}」末尾添加章`}
-                  onAdd={(title) => {
-                    // 画着影子的时候建不出章来。回 `false` = 框里的字留着，不清空。
-                    if (treeLocked) return false;
-                    createChapterIn(bucket.volume?.id ?? null, title);
+                <button
+                  type="button"
+                  aria-label={`在「${bucket.title}」末尾添加章`}
+                  onClick={() => {
+                    // 画着影子的时候建不出章来。
+                    if (treeLocked) return;
+                    const id = createChapterIn(bucket.volume?.id ?? null, UNNAMED_CHAPTER);
+                    setChapterDraft(UNNAMED_CHAPTER);
+                    setRenamingChapterId(id);
                   }}
-                />
+                  className={`${ADD_ROW_FRAME} text-left hover:bg-white/60`}
+                >
+                  <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
+                  <span className="font-mono text-[12px] text-[#aa9e92]">添加章</span>
+                </button>
               </div>
             )}
           </div>

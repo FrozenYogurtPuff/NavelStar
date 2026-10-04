@@ -407,10 +407,12 @@ describe("空书 · 一条对话跨焦点", () => {
     await ask("四", "对这一章说点什么");
     await waitFor(() => expect(within(livePane()).getByText("收到第 4 句。")).toBeInTheDocument());
 
-    // 再建一章：「未分卷」那一组末尾那一行「＋ 添加章」，建完光标落到新的那一章上。
+    // 再建一章：「未分卷」那一组末尾那一行「＋ 添加章」，建完光标落到新的那一章上。~~先在框里敲名字再按 ✓~~——2026-10-04
+    // 起点一下就建「未命名」、新那一行进章名编辑，在那儿敲名字按 ✓。
     const tree = screen.getAllByRole("complementary")[0];
-    fireEvent.change(within(tree).getByRole("textbox", { name: "在「未分卷」末尾添加章" }), { target: { value: "夜巡" } });
-    fireEvent.click(within(tree).getByRole("button", { name: "确认在「未分卷」末尾添加章" }));
+    fireEvent.click(within(tree).getByRole("button", { name: "在「未分卷」末尾添加章" }));
+    fireEvent.change(within(tree).getByRole("textbox", { name: "第2章章名" }), { target: { value: "夜巡" } });
+    fireEvent.click(within(tree).getByRole("button", { name: "确认第2章章名" }));
     await waitFor(() => expect(session().planWork.chapters).toHaveLength(2));
     const secondId = session().planWork.chapters.find((one) => one.id !== firstId)?.id;
     if (secondId === undefined) throw new Error("第二章没建出来");

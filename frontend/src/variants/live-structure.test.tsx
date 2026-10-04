@@ -774,15 +774,14 @@ describe("锁", () => {
     const before = session().planWork.chapters.length;
     vi.mocked(globalThis.fetch).mockClear();
 
-    const field = within(structure()).getByRole("textbox", {
-      name: "在「卷一 · 青绫」末尾添加章",
-    });
-    fireEvent.change(field, { target: { value: "偷偷加一章" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    // ~~先在框里敲名字再回车~~——「＋ 添加章」2026-10-04 起点一下就建。
+    fireEvent.click(within(structure()).getByRole("button", { name: "在「卷一 · 青绫」末尾添加章" }));
     await settleWrites();
 
     expect(writes()).toEqual([]);
     expect(session().planWork.chapters).toHaveLength(before);
+    // 也没有哪一行进章名编辑：一章都没建，没有可改的。
+    expect(within(structure()).queryByRole("textbox", { name: /^第\d+章章名$/ })).toBeNull();
   });
 
   it("新建卷：按下去连窗都不开，一笔没写出去", async () => {
@@ -987,11 +986,8 @@ describe("锁", () => {
     expect(session().liveEnabled).toBe(true);
 
     const before = session().planWork.chapters.length;
-    const field = within(structure()).getByRole("textbox", {
-      name: "在「卷一 · 青绫」末尾添加章",
-    });
-    fireEvent.change(field, { target: { value: "退出之后加的" } });
-    fireEvent.keyDown(field, { key: "Enter" });
+    // ~~先在框里敲名字再回车~~——「＋ 添加章」2026-10-04 起点一下就建。
+    fireEvent.click(within(structure()).getByRole("button", { name: "在「卷一 · 青绫」末尾添加章" }));
     await settleWrites();
 
     expect(session().planWork.chapters).toHaveLength(before + 1);

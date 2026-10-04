@@ -1,5 +1,6 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WRITE_DELAY } from "../api/writeQueue";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import type { Work } from "../types";
@@ -219,19 +220,15 @@ describe("书里一个卷都没有时，「未分卷」那一行挂〔＋〕", (
   it("在那一行建：建进「未分卷」、排在那一组的末尾", async () => {
     openWrite(noVolumes);
 
-    fireEvent.change(
-      within(structure()).getByRole("textbox", { name: "在「未分卷」末尾添加章" }),
-      { target: { value: "新的一章" } },
-    );
-    fireEvent.click(
-      within(structure()).getByRole("button", { name: "确认在「未分卷」末尾添加章" }),
-    );
+    // ~~先在框里敲「新的一章」再按 ✓~~——2026-10-04 起点一下就建（见下面「点一下就建」那一族）。
+    fireEvent.click(within(structure()).getByRole("button", { name: "在「未分卷」末尾添加章" }));
     await settleWrites();
 
     const sent = posts("/chapters");
     expect(sent).toHaveLength(1);
     expect(sent[0].body.volumeId).toBeNull();
     expect(sent[0].body.position).toBe(noVolumes.chapters.length);
+    expect(sent[0].body.title).toBe("未命名");
   });
 });
 
@@ -274,9 +271,14 @@ describe("卷能折叠", () => {
     expect(fold).toHaveAttribute("aria-expanded", "false");
     expect(fold.querySelector("[data-caret]")).toHaveAttribute("data-caret", "closed");
     for (const chapter of chaptersOf(first.id)) expect(shown(chapter.id)).toBe(false);
+    // ~~`textbox`~~：「＋ 添加章」2026-10-04 起是一颗按钮。
     expect(
-      within(structure()).queryByRole("textbox", { name: `在「${first.title}」末尾添加章` }),
+      within(structure()).queryByRole("button", { name: `在「${first.title}」末尾添加章` }),
     ).toBeNull();
+    // 没收起来的那一卷还挂着——不然上面那句对一个哪儿都没有的按钮也成立。
+    expect(
+      within(structure()).getByRole("button", { name: `在「${second.title}」末尾添加章` }),
+    ).toBeInTheDocument();
     for (const chapter of chaptersOf(second.id)) expect(shown(chapter.id)).toBe(true);
     // 卷那一行还在，↗ 也在。
     expect(
@@ -293,67 +295,215 @@ describe("卷能折叠", () => {
 });
 
 /**
- * 作者 2026-09-14：「改成每卷末尾一行「+ 添加章」，交互照抄「+ 添加节奏」：点上去输入章名，有字时右侧
- * 出现 ✓，点 ✓ 建新章。」调度：「复用添加节奏那套，不要另写一份。」
+ * ~~作者 2026-09-14：「改成每卷末尾一行「+ 添加章」，交互照抄「+ 添加节奏」：点上去输入章名，有字时右侧
+ * 出现 ✓，点 ✓ 建新章。」调度：「复用添加节奏那套，不要另写一份。」~~
+ *
+ * 作者 2026-10-04 改成点一下就建：「在左侧边章节列表，点击添加章的时候，先创建好新章节（默认名 未命名）、再进入章名
+ * 编辑模式 默认全选文本，可以直接输入文字替换，旁边仍然有 ✅ 号」。从前那一族（「没字 ✓ 藏着」「回车等于点 ✓」）问的
+ * 那几件事没丢，挪到了新那一行的章名框上。
  *
  * 判据钉 class 的理由同 `VariantAWrite.test.tsx`「添加节奏那颗 ✓」那一族：jsdom 不跑 Tailwind，
  * `invisible` 在这里没有 CSS，`toBeVisible()` 对它永远说「看得见」。
  */
-describe("每卷末尾那一行「＋ 添加章」：照抄「＋ 添加节奏」", () => {
+describe("每卷末尾那一行「＋ 添加章」：点一下就建「未命名」，新那一行进章名编辑", () => {
   const volume = work.volumes[0];
-  const field = () =>
-    within(structure()).getByRole("textbox", { name: `在「${volume.title}」末尾添加章` });
-  const confirm = () =>
-    within(structure()).getByRole("button", { name: `确认在「${volume.title}」末尾添加章` });
+  const inVolume = work.chapters.filter((chapter) => chapter.volumeId === volume.id);
+  const addButton = () =>
+    within(structure()).getByRole("button", { name: `在「${volume.title}」末尾添加章` });
+  /** 新那一章排在这一卷最后：号是这一卷原有章数加一（样例书卷一就是全书开头）。 */
+  const label = `第${inVolume.length + 1}章章名`;
+  const nameField = () => within(structure()).getByRole<HTMLInputElement>("textbox", { name: label });
+  const nameConfirm = () => within(structure()).getByRole("button", { name: `确认${label}` });
+  /** 树上还有没有哪一行在改名。按样子认，不按号——问的是「整棵树上一个都没有」。 */
+  const anyNameField = () => within(structure()).queryByRole("textbox", { name: /^第\d+章章名$/ });
 
-  it("没字（含全是空格）：✓ 藏着、按不下去；有字：看得见、按得下", () => {
-    openWrite();
-    expect(confirm().className.split(" ")).toContain("invisible");
-    expect(confirm()).toBeDisabled();
+  /** 发出去的改章名请求（`PATCH /api/chapters/{id}`）。 */
+  function chapterPatches() {
+    return vi
+      .mocked(globalThis.fetch)
+      .mock.calls.map(([input, init]) => ({
+        url: String(input),
+        method: (init?.method ?? "GET").toUpperCase(),
+        body: init?.body === undefined ? undefined : JSON.parse(String(init.body)),
+      }))
+      .filter((sent) => sent.method === "PATCH" && /\/api\/chapters\/[^/?]+$/.test(sent.url))
+      .map((sent) => ({ url: sent.url, body: sent.body }));
+  }
 
-    fireEvent.change(field(), { target: { value: "   " } });
-    expect(confirm().className.split(" ")).toContain("invisible");
-    expect(confirm()).toBeDisabled();
-
-    fireEvent.change(field(), { target: { value: "夜巡" } });
-    expect(confirm().className.split(" ")).not.toContain("invisible");
-    expect(confirm()).toBeEnabled();
-  });
-
-  it("点 ✓：在这一卷末尾建一章，名字是敲的那个，框清空", async () => {
-    openWrite();
-    fireEvent.change(field(), { target: { value: "夜巡" } });
-    fireEvent.click(confirm());
+  /**
+   * 数「一笔改名都没发」之前先把合并器那一窗等过去：改名走 `chapterSlot.patch`，压 `WRITE_DELAY` 才发，只跑微任务就数
+   * 的话，「Esc 也改名」那一刀照样数到 0。
+   */
+  async function passWriteWindow() {
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, WRITE_DELAY + 50));
+    });
     await settleWrites();
+  }
 
+  /** 点一下，等建章那一笔发出去，回新那一章的 id。 */
+  async function addOne(): Promise<string> {
+    fireEvent.click(addButton());
+    await settleWrites();
     const sent = posts("/chapters");
     expect(sent).toHaveLength(1);
-    expect(sent[0].body.volumeId).toBe(volume.id);
-    expect(sent[0].body.title).toBe("夜巡");
-    expect(field()).toHaveValue("");
-    expect(within(structure()).getByText("夜巡")).toBeInTheDocument();
-  });
+    return String(sent[0].body.id);
+  }
 
-  it("回车等于点 ✓；空着回车什么都不建", async () => {
+  /** 那一章那一行（认 `data-tree-row`，不认章名——要问的正是名字）。 */
+  function rowOf(id: string): HTMLElement {
+    const row = structure().querySelector<HTMLElement>(`[data-tree-row="${id}"]`);
+    if (row === null) throw new Error(`${id} 那一行不在树上`);
+    return row;
+  }
+
+  it("点一下：发了建章请求、名字是「未命名」、落在这一卷末尾；新那一行是章名框，聚焦、全选，旁边有 ✓", async () => {
     openWrite();
-    fireEvent.keyDown(field(), { key: "Enter" });
-    await settleWrites();
-    expect(posts("/chapters")).toHaveLength(0);
+    const id = await addOne();
 
-    fireEvent.change(field(), { target: { value: "夜巡" } });
-    fireEvent.keyDown(field(), { key: "Enter" });
-    await settleWrites();
-    expect(posts("/chapters")).toHaveLength(1);
+    const [sent] = posts("/chapters");
+    expect(sent.body.title).toBe("未命名");
+    expect(sent.body.volumeId).toBe(volume.id);
+    expect(sent.body.position).toBe(inVolume.length);
+
+    // 框长在新那一章自己那一行上。
+    expect(rowOf(id)).toContainElement(nameField());
+    expect(nameField()).toHaveValue("未命名");
+    expect(document.activeElement).toBe(nameField());
+    expect(nameField().selectionStart).toBe(0);
+    expect(nameField().selectionEnd).toBe(3);
+    expect(rowOf(id)).toContainElement(nameConfirm());
+    expect(nameConfirm()).toBeEnabled();
+    expect(nameConfirm().className.split(" ")).not.toContain("invisible");
+    // 正文抬头那个章名框不跟着打开：两个框抢一个光标（`createChapterIn` 头上）。
+    expect(screen.queryByRole("textbox", { name: "章标题" })).toBeNull();
+    // 建出来就叫「未命名」，没有第二笔改名。
+    expect(chapterPatches()).toEqual([]);
   });
 
-  it("和节奏那一行是同一个东西：外框、输入框、✓ 的样子一模一样", () => {
+  /**
+   * 敲「第九章 雨夜」落下来的是「雨夜」：号是 `session.renameChapter` 那一头剥的（`normalizeChapterTitle`），落进去的名字
+   * 是剥过的——这一条问的就是「走的是那一条现成的路，不是自己发了一个 PATCH」。
+   */
+  it("敲字替换后按 ✓：走 renameChapter（号剥掉），左栏是新名、退出编辑", async () => {
+    openWrite();
+    const id = await addOne();
+
+    fireEvent.change(nameField(), { target: { value: "第九章 雨夜" } });
+    // ✓ 按下去不让框先失焦（见 `ChapterNameField` 头上）：`mousedown` 的缺省动作被拦掉了。
+    expect(fireEvent.mouseDown(nameConfirm())).toBe(false);
+    fireEvent.click(nameConfirm());
+
+    await waitFor(() =>
+      expect(chapterPatches()).toEqual([{ url: expect.stringMatching(new RegExp(`/api/chapters/${id}$`)), body: { title: "雨夜" } }]),
+    );
+    expect(anyNameField()).toBeNull();
+    expect(within(rowOf(id)).getByText("雨夜")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("雨夜");
+  });
+
+  it("回车和 ✓ 一样：落名字、退出编辑", async () => {
+    openWrite();
+    const id = await addOne();
+
+    fireEvent.change(nameField(), { target: { value: "雨夜" } });
+    fireEvent.keyDown(nameField(), { key: "Enter" });
+
+    await waitFor(() =>
+      expect(chapterPatches()).toEqual([{ url: expect.stringMatching(new RegExp(`/api/chapters/${id}$`)), body: { title: "雨夜" } }]),
+    );
+    expect(anyNameField()).toBeNull();
+    expect(within(rowOf(id)).getByText("雨夜")).toBeInTheDocument();
+  });
+
+  it("框空着（含全是空格）：✓ 藏着、按不下去，回车也不落，框还开着", async () => {
+    openWrite();
+    await addOne();
+
+    for (const blank of ["", "   "]) {
+      fireEvent.change(nameField(), { target: { value: blank } });
+      expect(nameConfirm()).toBeDisabled();
+      expect(nameConfirm().className.split(" ")).toContain("invisible");
+
+      fireEvent.keyDown(nameField(), { key: "Enter" });
+      fireEvent.click(nameConfirm());
+      await passWriteWindow();
+
+      expect(chapterPatches()).toEqual([]);
+      expect(nameField()).toHaveValue(blank);
+    }
+  });
+
+  it("Esc：敲了字也不改名，退出编辑，那一章还叫「未命名」", async () => {
+    openWrite();
+    const id = await addOne();
+
+    fireEvent.change(nameField(), { target: { value: "雨夜" } });
+    fireEvent.keyDown(nameField(), { key: "Escape" });
+    await passWriteWindow();
+
+    expect(chapterPatches()).toEqual([]);
+    expect(anyNameField()).toBeNull();
+    expect(within(rowOf(id)).getByText("未命名")).toBeInTheDocument();
+    expect(within(rowOf(id)).queryByText("雨夜")).toBeNull();
+  });
+
+  it("点别处和 Esc 一样；切到别的程序（窗口失焦）不算点别处，框和敲了一半的字都留着", async () => {
+    openWrite();
+    const id = await addOne();
+    fireEvent.change(nameField(), { target: { value: "雨" } });
+
+    // 窗口失焦：框也会收到一次 `blur`，那一刻 `document.hasFocus()` 是 false。
+    const away = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+    fireEvent.blur(nameField());
+    away.mockRestore();
+    expect(nameField()).toHaveValue("雨");
+
+    // 点别处。
+    fireEvent.blur(nameField());
+    await passWriteWindow();
+
+    expect(chapterPatches()).toEqual([]);
+    expect(anyNameField()).toBeNull();
+    expect(within(rowOf(id)).getByText("未命名")).toBeInTheDocument();
+  });
+
+  it("一个字没改就按回车：不发改名", async () => {
+    openWrite();
+    await addOne();
+
+    fireEvent.keyDown(nameField(), { key: "Enter" });
+    await passWriteWindow();
+
+    expect(chapterPatches()).toEqual([]);
+    expect(anyNameField()).toBeNull();
+  });
+
+  /**
+   * 节拍调整态（选中了一拍）这一栏是灰的、点不着：「＋ 添加章」那一行跟章那几行一起。钉 class 的理由同上——jsdom 里
+   * `pointer-events-none` 挡不住 `fireEvent.click`。
+   */
+  it("选中一拍时那一行跟章那几行一起淡、点不着", () => {
+    openWrite();
+    // 先切到「青绫纸」（c3，「未拆的信」那一拍在它底下），再点那一拍。
+    const c3 = structure().querySelector<HTMLElement>('[data-tree-row="c3"] [data-chapter-row] > button');
+    if (c3 === null) throw new Error("青绫纸那一行不在树上");
+    fireEvent.click(c3);
+    expect(addButton().closest("[data-tree-tail]")?.className.split(" ")).not.toContain("pointer-events-none");
+    fireEvent.click(within(structure()).getByRole("button", { name: /节拍「未拆的信」字数/ }));
+
+    const tail = addButton().closest("[data-tree-tail]");
+    expect(tail?.className.split(" ")).toEqual(expect.arrayContaining(["pointer-events-none", "opacity-35"]));
+  });
+
+  it("和节奏那一行还是同一种虚线框；「添加章」那三个字是从前占位字的颜色", () => {
     openWrite();
     const beatField = within(structure()).getByRole("textbox", { name: "添加节奏" });
-    const beatConfirm = within(structure()).getByRole("button", { name: "确认添加节奏" });
 
-    expect(field().className).toBe(beatField.className);
-    expect(field().parentElement?.className).toBe(beatField.parentElement?.className);
-    expect(confirm().className).toBe(beatConfirm.className);
-    expect(field()).toHaveAttribute("placeholder", "添加章");
+    const frame = beatField.parentElement?.className.split(" ") ?? [];
+    expect(frame.length).toBeGreaterThan(0);
+    expect(addButton().className.split(" ")).toEqual(expect.arrayContaining(frame));
+    expect(addButton()).toHaveTextContent("＋添加章");
+    expect(within(addButton()).getByText("添加章").className).toContain("text-[#aa9e92]");
   });
 });
