@@ -93,8 +93,25 @@ async function measureHead(locator: Locator) {
       }
     }
     const top = (selector: string) => Math.round(node.querySelector(selector)?.getBoundingClientRect().top ?? -1);
+    /*
+      抬头里哪两样叠在一起了：只拆掉折行（`flex-wrap`）时，左边那一段放不下的部分溢进右边退出钮那一块——抬头自己的框没被撑宽（溢出的
+      那一截还在它里面），上面那几句量不出来，叠上了才看得出。
+    */
+    const parts = [...node.querySelectorAll<HTMLElement>("button, [data-live-count]")].map((one) => ({
+      name: one.getAttribute("aria-label") ?? one.textContent ?? "",
+      box: one.getBoundingClientRect(),
+    }));
+    const overlaps: string[] = [];
+    parts.forEach((a, i) =>
+      parts.slice(i + 1).forEach((b) => {
+        const w = Math.min(a.box.right, b.box.right) - Math.max(a.box.left, b.box.left);
+        const h = Math.min(a.box.bottom, b.box.bottom) - Math.max(a.box.top, b.box.top);
+        if (w > 0.5 && h > 0.5) overlaps.push(`${a.name} × ${b.name}`);
+      }),
+    );
     return {
       head: { scroll: node.scrollWidth, client: node.clientWidth },
+      overlaps,
       page: { scroll: root.scrollWidth, client: root.clientWidth },
       scrollers,
       countTop: top("[data-live-count]"),
@@ -104,9 +121,10 @@ async function measureHead(locator: Locator) {
   });
 }
 
-/** 横向谁都不溢出：抬头自己、外面会滚的各层、页面。 */
+/** 横向谁都不溢出：抬头自己、外面会滚的各层、页面；抬头里也没有两样叠在一起。 */
 function expectNoSideways(seen: Awaited<ReturnType<typeof measureHead>>) {
   const said = JSON.stringify(seen);
+  expect(seen.overlaps, said).toEqual([]);
   expect(seen.head.scroll, said).toBeLessThanOrEqual(seen.head.client);
   expect(seen.scrollers, said).toEqual([]);
   expect(seen.page.scroll, said).toBeLessThanOrEqual(seen.page.client);
