@@ -3455,4 +3455,80 @@ describe("故事计划页 · 节点详情里的对应正文", () => {
     expect(within(row!).getByText("改动")).toBeInTheDocument();
     expect(row!.querySelector("[data-diff]")).toBeNull();
   });
+
+  /*
+    节点那一行（左栏那棵树）、链上那张卡（中间那一条）底下那一行小字：这个节点的几段对应正文拼成一行。它是「对应正文」那一格
+    平时显示的地方，同正文预览那两处一样画（CONTROL 10-05：预览行要画）。改之前 = 现在那一行；改之后 = 采纳之后那一行会是的样子。
+  */
+  const refLines = () => {
+    const rail = screen.getAllByRole("complementary")[0];
+    const lines = Array.from(document.querySelectorAll<HTMLElement>("[data-live-refs-line]"));
+    return {
+      rail: lines.filter((one) => rail.contains(one)),
+      chain: lines.filter((one) => one.closest("article") !== null),
+      all: lines,
+    };
+  };
+  const rowTitleOf = (line: HTMLElement) => line.closest("button, article")?.textContent ?? "";
+
+  it("加：节点那一行、链上那张卡那一行小字各画一处 diff——改之后那一段接在最后，别的节点那一行不画", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.add", { node_id: "n1" }, {
+      id: "ref-new", from_chapter_id: "c3", from_beat_id: null, to_chapter_id: "c3", to_beat_id: null, time_point_id: null,
+    }));
+    const { rail, chain, all } = refLines();
+    expect(rail, "左栏节点那一行的对应正文没画 diff").toHaveLength(1);
+    expect(chain, "链上那张卡的对应正文没画 diff").toHaveLength(1);
+    expect(all).toHaveLength(2);
+    for (const line of all) {
+      expect(rowTitleOf(line)).toContain("沈砚入巡夜司");
+      expect(without(line, "added")).toBe("第1章 入司");
+      expect(without(line, "removed")).toBe("第1章 入司、第3章 青绫纸");
+    }
+  });
+
+  it("删：那一段从那一行小字里划掉，别的几段照旧", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.remove", { node_id: "n8", ref_id: "ref-n8-3" }, {}, { node_id: "n8", ref_id: "ref-n8-3" }));
+    const { all } = refLines();
+    expect(all.length).toBeGreaterThan(0);
+    for (const line of all) {
+      expect(rowTitleOf(line)).toContain("青绫辨伪");
+      const before = without(line, "added");
+      expect(before).toContain("、第3章 青绫纸 – 第4章 南市、");
+      expect(without(line, "removed")).toBe(before.replace("、第3章 青绫纸 – 第4章 南市", ""));
+    }
+  });
+
+  it("删：删的是节点自己的最后一段 → 改之后那一行退回拆解来的那几段（子节点的），不是「尚未对应正文」", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.remove", { node_id: "n1", ref_id: "ref-n1-1" }, {}, { node_id: "n1", ref_id: "ref-n1-1" }));
+    const { all } = refLines();
+    expect(all.length).toBeGreaterThan(0);
+    for (const line of all) {
+      expect(without(line, "added")).toBe("第1章 入司");
+      expect(without(line, "removed")).toBe("第2章 名册");
+    }
+  });
+
+  it("改：那一段在那一行小字里原地换成改后的起止（前 → 后不颠倒）", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.update", { node_id: "n8", ref_id: "ref-n8-1" }, {
+      from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c2", to_beat_id: null, time_point_id: "t1",
+    }));
+    const { all } = refLines();
+    expect(all.length).toBeGreaterThan(0);
+    for (const line of all) {
+      expect(without(line, "added").startsWith("第1章 入司 · 名册、")).toBe(true);
+      expect(without(line, "removed").startsWith("第1章 入司 – 第2章 名册、")).toBe(true);
+    }
+  });
+
+  it("改：只换对应时间（那一行小字上不摆时间）→ 那一行小字不画", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.update", { node_id: "n1", ref_id: "ref-n1-1" }, {
+      from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c1", to_beat_id: null, time_point_id: "t1",
+    }));
+    expect(refLines().all).toHaveLength(0);
+  });
 });

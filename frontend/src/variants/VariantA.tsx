@@ -49,7 +49,7 @@ import {
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
 import { LAYER } from "../layers";
-import { conceptGhostsOf, ghostsAfter, liveFieldsOf, liveShadowOf, liveValueMarkOf, liveValueOf, NO_SHADOW, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
+import { conceptGhostsOf, ghostsAfter, liveFieldsOf, liveShadowOf, liveValueMarkOf, liveValueOf, NO_SHADOW, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveLayer, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostCapsule, LiveGhostCard, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "./liveShadowUi";
 import { PreviewManuscript } from "./PreviewManuscript";
@@ -1031,7 +1031,6 @@ function NodeTree({
   const session = useSession();
   const currentWork = session.planWork;
   const children = childrenOf(currentWork, node);
-  const refs = derivedTextRefs(currentWork, node.id);
   const atCaret = caretNodeId === node.id;
   /*
     这一行所在那一层的影子，和它自己那一层（子节点那一层）的影子，是**两份**：
@@ -1084,7 +1083,7 @@ function NodeTree({
           {/* 正文预览那一格：改节点正文时画那一整段的 diff（`LiveValuePreview`，CONTROL 10-05：预览行要画），从改动那一行起，行数照旧一行。
               只露一行（`oneLine`）：窗口从改动前不超过 4 个字起，删掉的、加上的都露得出来（10-05 行数限制真生效之后补的，见 `PEEK_FOLD_AFTER_ONE_LINE`）。 */}
           <span className="mt-1 line-clamp-1 text-[13px] text-[#978c82]"><LiveValuePreview subject={node.id} oneLine>{node.body || "未写正文"}</LiveValuePreview></span>
-          <span className="mt-2 flex items-center gap-2 text-[12px] text-[#a0958a]"><Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>{refs.spans.length > 0 ? <span className={refs.derived ? "opacity-55" : ""}>{refs.spans.map((span) => spanLabel(currentWork, span)).join("、")}</span> : <span className="opacity-55">尚未对应正文</span>}</span>
+          <span className="mt-2 flex items-center gap-2 text-[12px] text-[#a0958a]"><Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag><LiveRefsLine work={currentWork} node={node} /></span>
         </span>
         {children.length > 0 && <span className="mt-1 text-[13px] text-[#a0958a]">↓</span>}
       </button>
@@ -1262,7 +1261,8 @@ function NodeCard({
       </div>
       {!context && <div className="mt-3 flex items-center gap-2 text-[12px] text-[#a0958a]">
         <Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>
-        <span className={derivedTextRefs(currentWork, node.id).derived ? "opacity-55" : ""}>{derivedTextRefs(currentWork, node.id).spans.length > 0 ? derivedTextRefs(currentWork, node.id).spans.map((span) => spanLabel(currentWork, span)).join("、") : "尚未对应正文"}</span>
+        {/* 对应正文那一行小字：改这个节点的对应正文时画 diff（`LiveRefsLine`），同节点树那一行。 */}
+        <LiveRefsLine work={currentWork} node={node} />
       </div>}
       <button type="button" aria-label={owner ? `回到${node.title}所在层` : hasChildren ? `下钻到${node.title}` : `为${node.title}添加子节点`} onClick={(event) => { event.stopPropagation(); onDrill(); }} className={`mx-auto grid h-7 w-9 place-items-center rounded-full border text-[17px] transition ${context ? "mt-2" : "mt-auto"} ${owner ? "border-[#b87819] bg-[#fff0c8] text-[#9a5a00]" : "border-[#ded2c5] bg-white text-[#a0958a] hover:border-[#b87819] hover:bg-[#fff7e8] hover:text-[#9a5a00]"}`}>{owner ? "↑" : hasChildren ? "↓" : "+"}</button>
     </article>
@@ -1347,6 +1347,56 @@ function NodeChain({
       {ghostsAfter(shadow, null).map((ghost, at) => <Fragment key={`ghost-head-${at}`}><LiveGhostCard ghost={ghost} /><ChainConnector /></Fragment>)}
       {nodes.map((node, index) => <Fragment key={node.id}><NodeCard currentWork={currentWork} node={node} mark={shadow.rows[node.id]} dragging={draggingId === node.id} selected={selectedId === node.id} onSelect={() => onSelect(node)} onDrill={() => onDrill(node)} onDelete={onDelete ? () => onDelete(node) : undefined} onDragStart={() => onDragStart?.(node)} onDragEnd={onDragEnd} />{ghostsAfter(shadow, node.id).map((ghost, at) => <Fragment key={`ghost-${node.id}-${at}`}><ChainConnector /><LiveGhostCard ghost={ghost} /></Fragment>)}<InsertSlot edge={index === nodes.length - 1} position={index + 1} active={dragSlot === index + 1 && draggingId !== null} onInsert={() => onInsert?.(index + 1)} onDragOver={() => onDragSlot?.(index + 1)} onDrop={(nodeId) => onDrop?.(nodeId, index + 1)} /></Fragment>)}
     </div></div>
+  );
+}
+
+/**
+ * 节点那一行 / 链上那张卡上那一行小字：这个节点的几段对应正文拼在一起（`derivedTextRefs`，一段都没有时是拆解来的那几段）。
+ *
+ * live 正看着的那一条要是改这个节点的对应正文（`plan.node.ref.*`，作者 10-05），这一行也画「改之前 → 改之后」的逐字 diff：它是
+ * 这个节点「对应正文」那一格的一行预览，同 CONTROL 10-05 定的「预览行要画」（正文预览那两处）。改之后那一行拿详情那一块用的同一份
+ * 影子拼：删掉的那一段不要、改的那一段换成改后的说法、加的那一段接在最后；节点自己一段都不剩了，就是拆解来的那几段。
+ */
+function liveRefsLine(work: Work, node: PlanNode, layers: readonly LiveLayer[]): { before: string; after: string } | null {
+  const shadow = liveShadowOf(layers, { in: "textRefs", nodeId: node.id }, (id) => {
+    const ref = node.textRefs.find((one) => one.id === id);
+    return ref === undefined ? undefined : spanLabel(work, ref);
+  });
+  if (Object.keys(shadow.rows).length === 0 && shadow.ghosts.length === 0) return null;
+  const line = (spans: readonly NarrativeSpan[]) =>
+    spans.length > 0 ? spans.map((span) => spanLabel(work, span)).join("、") : "尚未对应正文";
+  const own: string[] = [];
+  for (const ref of node.textRefs) {
+    const mark = shadow.rows[ref.id];
+    if (mark?.of === "removed") continue;
+    const changed = mark?.of === "changed" ? mark.fields.find((one) => one.key === "span") : undefined;
+    own.push(changed?.after ?? spanLabel(work, ref));
+  }
+  own.push(...shadow.ghosts.map((ghost) => ghost.title));
+  const bare = { ...work, nodes: work.nodes.map((one) => (one.id === node.id ? { ...one, textRefs: [] } : one)) };
+  const before = line(derivedTextRefs(work, node.id).spans);
+  const after = own.length > 0 ? own.join("、") : line(derivedTextRefs(bare, node.id).spans);
+  return before === after ? null : { before, after };
+}
+
+/** 那一行小字：不在改就照原样（拆解来的那几段压淡），在改就画逐字 diff（`liveRefsLine`）。 */
+function LiveRefsLine({ work, node }: { work: Work; node: PlanNode }) {
+  const session = useSession();
+  const refs = derivedTextRefs(work, node.id);
+  const live = liveRefsLine(work, node, session.liveLayers);
+  if (live !== null) {
+    return (
+      <LiveHit>
+        <span data-live-refs-line="">
+          <LiveCharDiff before={live.before} after={live.after} />
+        </span>
+      </LiveHit>
+    );
+  }
+  return refs.spans.length > 0 ? (
+    <span className={refs.derived ? "opacity-55" : ""}>{refs.spans.map((span) => spanLabel(work, span)).join("、")}</span>
+  ) : (
+    <span className="opacity-55">尚未对应正文</span>
   );
 }
 
