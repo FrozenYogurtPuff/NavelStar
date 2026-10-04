@@ -1059,4 +1059,34 @@ describe("时间轴 · 一个时间点都没有", () => {
     expect(screen.getByText("没有符合的时间点。")).toBeInTheDocument();
     expect(screen.queryByText(NO_TIME_POINTS_YET)).toBeNull();
   });
+
+  /**
+   * 中间那句的另一支：**有时间点、只是没选中**，照旧「选一个时间点或文件夹…」。只守「一个都没有」那一支的话，条件写成恒真
+   * （`timeNodes.length >= 0`），有时间点也说「先用左下〔新建时间点〕…」，上面两条照样绿（CONTROL 10-05 复打出来的）。
+   *
+   * 证伪：那个条件写成 `>= 0`，这一条红在 `getByText(/选一个时间点或文件夹/)` 那一句。
+   */
+  it("建出第一个之后、没选中：中间是「选一个时间点或文件夹…」，不是「先用左下〔新建时间点〕…」", () => {
+    const seen: { current: Session | null } = { current: null };
+    function Capture() {
+      seen.current = useSession();
+      return null;
+    }
+    render(
+      <SessionProvider work={emptyWork} initialSurface="plan">
+        <Capture />
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+    expect(screen.getByText(TIMELINE_EMPTY_DETAIL)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "新建时间点" }));
+    // 新建会把新的那一个选中；回到「有一个、谁都没选」。
+    act(() => seen.current?.setTimeNodeId(null));
+
+    expect(screen.getByText(/选一个时间点或文件夹/)).toBeInTheDocument();
+    expect(screen.queryByText(TIMELINE_EMPTY_DETAIL)).toBeNull();
+    expect(screen.queryByText(NO_TIME_POINTS_YET)).toBeNull();
+  });
 });
