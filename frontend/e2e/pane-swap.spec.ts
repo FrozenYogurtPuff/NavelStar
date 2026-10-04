@@ -99,16 +99,20 @@ async function shoot(page: Page, name: string): Promise<void> {
 }
 
 /**
- * 底部协作栏（输入框那一条）的左右边，和它里面那两个下拉（模型、思维强度，都是 `<select>`）在不在同一行——换过以后输入框在协作栏
- * 底下，宽度要够两个下拉不折行。
+ * 底部协作栏（输入框那一条）的左右边，和它里面那两格（模型、思维强度）在不在同一行——换过以后输入框在协作栏底下，宽度要够两格不折行。
+ *
+ * ~~两格都是 `<select>`，按标签名数两个~~：10-05 起思维强度是一颗写着那一档的按钮（点开是五档滑动条，`EffortSlider`），按标签名只数
+ * 得到一个。改成按作者看得见的名字认这两格；问的还是同一件事。
  */
 async function composerBar(page: Page): Promise<{ box: Box; oneLine: boolean }> {
-  const selects = page.locator('[data-collab-slot="composer"] select');
-  await expect(selects).toHaveCount(2);
-  await expect(selects.first()).toBeVisible();
+  const composer = page.locator('[data-collab-slot="composer"]');
+  const modelSelect = composer.getByRole("combobox", { name: "这本书用哪个模型", exact: true });
+  const effortButton = composer.getByRole("button", { name: /^思考深度：/ });
+  await expect(modelSelect).toBeVisible();
+  await expect(effortButton).toBeVisible();
   const bar = await box(page.locator("[data-collab-dock]"));
-  const model = await box(selects.nth(0));
-  const effort = await box(selects.nth(1));
+  const model = await box(modelSelect);
+  const effort = await box(effortButton);
   return { box: bar, oneLine: Math.abs(model.y + model.height / 2 - (effort.y + effort.height / 2)) <= 2 };
 }
 
