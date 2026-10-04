@@ -441,7 +441,9 @@ class AgentSettingsBody(StrictRequest):
     profileId: str | None = None
     profileName: str | None = None
     model: str | None = None
-    reasoningEffort: Literal["none", "low", "medium", "high"] | None = None
+    # 五档（`settings.REASONING_EFFORTS`，合同 contracts/model-settings.json）。~~`"none"`~~ 不再收：界面上没有这一档了，存着
+    # 的旧 `"none"` 读的时候当 `low`（`settings.effective_reasoning_effort`）。`null` 照旧收（读的时候当 `medium`）。
+    reasoningEffort: Literal["low", "medium", "high", "xhigh", "max"] | None = None
 
 
 class EmbeddingSettingsBody(StrictRequest):

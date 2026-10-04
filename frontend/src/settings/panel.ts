@@ -1,4 +1,10 @@
-import type { MaskedApiKey, ProviderProfile, QualifiedModel, ReasoningEffort } from "../api/settings";
+import {
+  REASONING_EFFORTS,
+  type MaskedApiKey,
+  type ProviderProfile,
+  type QualifiedModel,
+  type ReasoningEffort,
+} from "../api/settings";
 import type { SkillSummary } from "../api/skills";
 
 /**
@@ -537,24 +543,32 @@ export function modelPool(
 }
 
 /**
- * 落库的 effort 里，界面认得的那一档。
+ * 存着的那一格，滑动条停在哪一档。**永远是五档里的一个**——不画一个空的、也不画「不指定」。
  *
- * SDK 有七档，后端收四档（多一个 `"none"`），**界面只出三档 + 「不指定」**
- * （design 8.5）：作者要的是「想深一点还是快一点」，七档只会让人停下来研究档位
- * 差别。认不出来的一律显示成「不指定」，而不是画一个空的下拉——包括后端允许、
- * 界面不出的 `"none"`。
+ * ~~界面只出三档 + 「不指定」，认不出来的一律显示成「不指定」（design 8.5）~~ —— 作者 10-05 改成五档滑动条，「不指定」和
+ * `none` 不再出现在界面上。旧设置照合同 `reasoningEffort.legacy` 读：`null`（不指定）当 `medium`、`"none"` 当 `low`、
+ * 认不出的同 `null`。**只是读的时候这么当，不往回写**——作者在滑动条上动一下，才发五档里的一个。后端发给服务商时按同一份
+ * 规矩读（`settings.effective_reasoning_effort`），屏幕上写的和发出去的是同一档。
  */
-export function effortChoice(stored: string | null): ReasoningEffort | null {
-  return stored === "low" || stored === "medium" || stored === "high" ? stored : null;
+export function effortChoice(stored: string | null): ReasoningEffort {
+  if (stored !== null && (REASONING_EFFORTS as readonly string[]).includes(stored)) return stored as ReasoningEffort;
+  return stored === "none" ? "low" : "medium";
 }
 
-/** 下拉里「不指定」那一项的值。选中它发出去的是 `null`，不是这个字符串。 */
-export const EFFORT_UNSPECIFIED = "";
+/*
+  ~~`EFFORT_UNSPECIFIED`：下拉里「不指定」那一项的值（空串），选中它发出去的是 `null`。~~ —— 五档滑动条没有这一项了（作者 10-05）。
+*/
 
+/**
+ * 屏幕上那五个词，就是作者给的那五个（10-05：「low, mid, high, xhigh, max」）。~~低 / 中 / 高~~。`medium` 写作 `mid`，
+ * 存和发的还是 `medium`。合同 `reasoningEffort.labels`。
+ */
 export const EFFORT_LABELS: Record<ReasoningEffort, string> = {
-  low: "低",
-  medium: "中",
-  high: "高",
+  low: "low",
+  medium: "mid",
+  high: "high",
+  xhigh: "xhigh",
+  max: "max",
 };
 
 /*

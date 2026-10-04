@@ -24,10 +24,16 @@ export type MaskedApiKey = {
   hint: string | null;
 };
 
-/** 界面只出这三档；「不指定」是 `null`，不是字符串 `"none"`（design 8.5）。 */
-export type ReasoningEffort = "low" | "medium" | "high";
+/**
+ * 思考深度的五档，从浅到深（作者 10-05：「low, mid, high, xhigh, max」）。存的、发出去的都是这五个值；`medium` 在屏幕上写作
+ * `mid`（`panel.ts` 的 `EFFORT_LABELS`）——服务商认的是 `medium`。
+ *
+ * ~~界面只出三档；「不指定」是 `null`（design 8.5）~~ —— 五档滑动条之后没有「不指定」也没有 `none`：存着的旧值照合同读
+ * （`panel.ts` 的 `effortChoice`）。合同 `contracts/model-settings.json` 的 `reasoningEffort.levels`，后端 `settings.py` 读同一份。
+ */
+export type ReasoningEffort = "low" | "medium" | "high" | "xhigh" | "max";
 
-export const REASONING_EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high"];
+export const REASONING_EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high", "xhigh", "max"];
 
 /**
  * 一档服务商配置。**身份是 `id`，不是下标、不是 `name`、也不是 `baseUrl`**：
@@ -510,6 +516,7 @@ export async function renameProviderProfile(
  */
 export async function saveAgent(body: {
   model: string | null;
+  // 界面上发出去的总是五档里的一个；`null` 留在类型里，是因为后端照旧收（读的时候当 `medium`）。
   reasoningEffort: ReasoningEffort | null;
 }): Promise<SettingsSave> {
   return saved(await request("/settings/agent", "PUT", body));

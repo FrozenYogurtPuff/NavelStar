@@ -100,7 +100,9 @@ def test_the_pickers_own_put_survives_a_restart(package: Path) -> None:
     _write_settings(None)
     chosen = GOLDEN["response"]["model"]
     client = TestClient(create_app(package))
-    assert client.put("/settings/agent", json={"model": chosen, "reasoningEffort": "high"}).status_code == 200
+    # 思考深度发 golden 里那一档（10-05 起是五档里的 xhigh），不在这里另写一个——golden 换了档，这一条跟着换。
+    effort = GOLDEN["response"]["reasoningEffort"]
+    assert client.put("/settings/agent", json={"model": chosen, "reasoningEffort": effort}).status_code == 200
     assert _stored_agent() == GOLDEN["storedAgents"]["byProfileId"]
 
     body = _fresh_process_view(package)

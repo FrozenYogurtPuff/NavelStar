@@ -1819,7 +1819,7 @@ export interface components {
             /** Model */
             model?: string | null;
             /** Reasoningeffort */
-            reasoningEffort?: ("none" | "low" | "medium" | "high") | null;
+            reasoningEffort?: ("low" | "medium" | "high" | "xhigh" | "max") | null;
         };
         /** AgentThread */
         AgentThread: {

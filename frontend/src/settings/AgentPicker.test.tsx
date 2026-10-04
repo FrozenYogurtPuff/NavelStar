@@ -38,7 +38,8 @@ const STORED = {
   modelStatus: { usable: true, reason: null as string | null },
   embeddingModel: null as string | null,
   embeddingModelStatus: { usable: false, reason: "这本书还没有选择嵌入模型" },
-  reasoningEffort: "medium",
+  // 显式写宽：旧设置里这一格可能是 `null`（不指定）或 `"none"`，读的时候各当一档（`effortChoice`）。
+  reasoningEffort: "medium" as string | null,
   configPath: "/Users/an/.config/navelstar/settings.json",
   profiles: [
     {
@@ -165,37 +166,156 @@ describe("选择器列的是启用池", () => {
   });
 });
 
-describe("effort", () => {
-  it("界面上只有三档加「不指定」", async () => {
+/**
+ * 思考深度：五档滑动条（作者 10-05：「将对话的思维强度列表改为：low, mid, high, xhigh, max。不用列表，用一个滑动条的方式显示，
+ * 点击下拉框后出现，通过滑动显示对应的思维强度进行选择」）。
+ *
+ * ~~界面上只有三档加「不指定」；选「不指定」发 null；落库是 none 时显示「不指定」~~——五档之后没有「不指定」也没有 `none`。
+ */
+describe("思考深度 · 五档滑动条", () => {
+  const trigger = (label: string) => screen.getByRole("button", { name: `思考深度：${label}` });
+  const slider = () => screen.getByRole("slider", { name: "思考深度" });
+  const agentPuts = (calls: Call[]) => calls.filter((call) => call.url.endsWith("/settings/agent"));
+  /** 等一拍：写入是排着队发的，点完当场数会数到一个还没发出去的 0。 */
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it("平时是一颗写着那一档的按钮；点开是一条五档的滑动条，五个词都在，停在现在那一档", async () => {
     await renderPicker();
-    const select = screen.getByLabelText("思考深度") as HTMLSelectElement;
-    expect([...select.options].map((option) => option.value)).toEqual(["", "low", "medium", "high"]);
+    expect(screen.queryByRole("slider")).toBeNull();
+
+    fireEvent.click(trigger("mid"));
+
+    expect(slider()).toHaveAttribute("min", "0");
+    expect(slider()).toHaveAttribute("max", "4");
+    expect(slider()).toHaveValue("1");
+    expect(slider()).toHaveAttribute("aria-valuetext", "mid");
+    const popover = document.querySelector("[data-effort-popover]") as HTMLElement;
+    for (const word of ["low", "mid", "high", "xhigh", "max"]) {
+      expect(popover.textContent).toContain(word);
+    }
+    // 焦点落在滑块上：键盘的人点开就能左右键挪。
+    expect(document.activeElement).toBe(slider());
   });
 
-  it("选「不指定」发出去的是 null，不是 \"none\"", async () => {
-    /*
-      后端两者都收，含义不同：`null` 是「别传 reasoning_effort」，`"none"` 是
-      「传一个叫 none 的档位」。发成字符串，作者选的「不指定」就变成了一个档位。
-    */
+  it("拖着走只动显示的那一档，松手才保存：滑到 xhigh 松手 → PUT 里是 xhigh", async () => {
     const calls = await renderPicker();
+    fireEvent.click(trigger("mid"));
 
-    fireEvent.change(screen.getByLabelText("思考深度"), { target: { value: "" } });
+    // 拖动中（`input`）：旁边那一档跟着变，一个请求都不发。
+    fireEvent.input(slider(), { target: { value: "3" } });
+    expect(slider()).toHaveAttribute("aria-valuetext", "xhigh");
+    expect(document.querySelector("[data-effort-current]")?.textContent).toBe("xhigh");
+    await settle();
+    expect(agentPuts(calls)).toHaveLength(0);
 
-    await waitFor(() => expect(lastAgentBody(calls)?.reasoningEffort).toBeNull());
-    expect(String(calls.at(-1)?.init?.body)).not.toContain("none");
+    // 松手（`change`）。
+    fireEvent.change(slider(), { target: { value: "3" } });
+    await waitFor(() => expect(lastAgentBody(calls)).toEqual({ model: Q("gpt-4o-mini"), reasoningEffort: "xhigh" }));
+    expect(trigger("xhigh")).toBeInTheDocument();
   });
 
-  it("落库是 none 时显示成「不指定」", async () => {
-    await renderPicker({ reasoningEffort: "none" });
-    expect(screen.getByLabelText("思考深度")).toHaveValue("");
+  /**
+   * 证伪：「mid 发 mid」（把屏幕上的字当值发出去）——红在请求体那一句。
+   */
+  it("屏幕上的 mid 发出去是 medium", async () => {
+    const calls = await renderPicker({ reasoningEffort: "high" });
+    fireEvent.click(trigger("high"));
+
+    fireEvent.change(slider(), { target: { value: "1" } });
+
+    await waitFor(() => expect(lastAgentBody(calls)).toEqual({ model: Q("gpt-4o-mini"), reasoningEffort: "medium" }));
+    expect(String(agentPuts(calls).at(-1)?.init?.body)).not.toContain('"mid"');
+    expect(trigger("mid")).toBeInTheDocument();
   });
 
-  /*
-    这里原本有一条 `it.each` 四态，钉的是「那句『只有推理模型认这个档位』的说明常驻，
-    跟当前选了什么无关」。作者 2026-09-09 把那句说明本身删了（见 `panel.ts` 里那块
-    碑文），这条测试也就跟着走——它唯一的问题就是那句话在不在屏幕上，没有别的断言
-    可以留。同一批删掉的还有 `EFFORT_APPLIES_NOTE` 这个常量和它在面板上的渲染点。
-  */
+  /**
+   * 证伪：「旧 null 显示空白」——红在第一句（找不到「思考深度：mid」那颗按钮）。
+   */
+  it("旧设置：存着 null 显示 mid、存着 none 显示 low；光是显示，一个字不往回写", async () => {
+    const calls = await renderPicker({ reasoningEffort: null });
+    expect(trigger("mid")).toBeInTheDocument();
+    fireEvent.click(trigger("mid"));
+    expect(slider()).toHaveAttribute("aria-valuetext", "mid");
+    await settle();
+    expect(agentPuts(calls)).toHaveLength(0);
+  });
+
+  it("存着 none 显示 low", async () => {
+    const calls = await renderPicker({ reasoningEffort: "none" });
+    expect(trigger("low")).toBeInTheDocument();
+    await settle();
+    expect(agentPuts(calls)).toHaveLength(0);
+  });
+
+  /**
+   * 证伪：「Esc 也保存」——红在请求数那一句。
+   */
+  it("Esc 关掉、不发请求，焦点回到那颗按钮", async () => {
+    const calls = await renderPicker();
+    fireEvent.click(trigger("mid"));
+    fireEvent.input(slider(), { target: { value: "4" } });
+
+    fireEvent.keyDown(slider(), { key: "Escape" });
+
+    expect(screen.queryByRole("slider")).toBeNull();
+    expect(document.activeElement).toBe(trigger("mid"));
+    await settle();
+    expect(agentPuts(calls)).toHaveLength(0);
+  });
+
+  it("点外面关掉、不发请求", async () => {
+    const calls = await renderPicker();
+    fireEvent.click(trigger("mid"));
+
+    fireEvent.pointerDown(document.body);
+
+    expect(screen.queryByRole("slider")).toBeNull();
+    await settle();
+    expect(agentPuts(calls)).toHaveLength(0);
+  });
+
+  it("保存失败：退回原来那一档，说后端那句原因", async () => {
+    const calls = await renderPicker({}, () => json(500, { detail: "写不进去" }));
+    fireEvent.click(trigger("mid"));
+
+    fireEvent.change(slider(), { target: { value: "4" } });
+
+    await waitFor(() => expect(screen.getByText("没能换：写不进去")).toBeInTheDocument());
+    expect(lastAgentBody(calls)).toEqual({ model: Q("gpt-4o-mini"), reasoningEffort: "max" });
+    expect(trigger("mid")).toBeInTheDocument();
+    expect(slider()).toHaveAttribute("aria-valuetext", "mid");
+  });
+
+  it("键盘接连挪两格：存下的是最后那一档，被盖掉的那一笔不会晚到压回去", async () => {
+    const calls = await renderPicker();
+    fireEvent.click(trigger("mid"));
+
+    fireEvent.change(slider(), { target: { value: "2" } });
+    fireEvent.change(slider(), { target: { value: "3" } });
+
+    await waitFor(() => expect(trigger("xhigh")).toBeInTheDocument());
+    await waitFor(() => expect(lastAgentBody(calls)?.reasoningEffort).toBe("xhigh"));
+    await settle();
+    // 发出去的最后一笔就是最后选的那一档；前一笔要么根本没发（被盖掉时还没排到），要么发在它前面。
+    const sent = agentPuts(calls).map((call) => (JSON.parse(String(call.init?.body)) as { reasoningEffort: string }).reasoningEffort);
+    expect(sent.at(-1)).toBe("xhigh");
+    expect(sent.filter((one) => one === "xhigh")).toHaveLength(1);
+  });
+
+  it("先存成一档、再存一档失败：退回的是存成的那一档，不是打开时的那一档", async () => {
+    let fail = false;
+    const calls = await renderPicker({}, () => (fail ? json(500, { detail: "写不进去" }) : json(200, { saved: true })));
+    fireEvent.click(trigger("mid"));
+
+    fireEvent.change(slider(), { target: { value: "2" } });
+    await waitFor(() => expect(lastAgentBody(calls)?.reasoningEffort).toBe("high"));
+    await waitFor(() => expect(screen.queryByText("保存中…")).toBeNull());
+
+    fail = true;
+    fireEvent.change(slider(), { target: { value: "4" } });
+    await waitFor(() => expect(screen.getByText("没能换：写不进去")).toBeInTheDocument());
+    expect(trigger("high")).toBeInTheDocument();
+  });
 });
 
 describe("一次 PUT 里两个字段都在", () => {
@@ -204,7 +324,8 @@ describe("一次 PUT 里两个字段都在", () => {
     // 字段就等于把它清成 null。
     const calls = await renderPicker();
 
-    fireEvent.change(screen.getByLabelText("思考深度"), { target: { value: "high" } });
+    fireEvent.click(screen.getByRole("button", { name: "思考深度：mid" }));
+    fireEvent.change(screen.getByRole("slider", { name: "思考深度" }), { target: { value: "2" } });
 
     await waitFor(() =>
       expect(lastAgentBody(calls)).toEqual({ model: Q("gpt-4o-mini"), reasoningEffort: "high" }),
@@ -219,6 +340,26 @@ describe("一次 PUT 里两个字段都在", () => {
     await waitFor(() =>
       expect(lastAgentBody(calls)).toEqual({ model: Q("o3"), reasoningEffort: "medium" }),
     );
+  });
+
+  /**
+   * 五档之后（10-05）：作者没碰滑动条，换模型就别借这一下改掉思考深度那一格——旧的 `null` 照旧发 `null`（屏幕上显示 mid）。
+   * 证伪：换模型时发显示的那一档（`medium`），这一条红在请求体上。
+   */
+  it("只换模型、存着旧的 null：effort 照旧发 null，不借这一下改盘", async () => {
+    const calls = await renderPicker({ reasoningEffort: null });
+
+    fireEvent.change(screen.getByLabelText("这本书用哪个模型"), { target: { value: Q("o3") } });
+
+    await waitFor(() => expect(lastAgentBody(calls)).toEqual({ model: Q("o3"), reasoningEffort: null }));
+  });
+
+  it("只换模型、存着旧的 none：发它读出来的那一档 low——后端已经不收 none，原样发回去整笔 422", async () => {
+    const calls = await renderPicker({ reasoningEffort: "none" });
+
+    fireEvent.change(screen.getByLabelText("这本书用哪个模型"), { target: { value: Q("o3") } });
+
+    await waitFor(() => expect(lastAgentBody(calls)).toEqual({ model: Q("o3"), reasoningEffort: "low" }));
   });
 });
 

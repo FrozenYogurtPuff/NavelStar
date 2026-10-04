@@ -2168,7 +2168,8 @@ describe("输入框底栏 · 整条靠右，发送是一颗 ↑", () => {
     expect(bar.firstElementChild?.className.split(/\s+/)).toContain("justify-end");
     // 两个下拉和发送在同一条里——挪位置不许挪出这一条。
     expect(await within(bar).findByLabelText("这本书用哪个模型")).toBeInTheDocument();
-    expect(within(bar).getByLabelText("思考深度")).toBeInTheDocument();
+    // 思考深度 10-05 起是一颗写着那一档的按钮（点开是滑动条），可及名「思考深度：<那一档>」。
+    expect(within(bar).getByRole("button", { name: /^思考深度：/ })).toBeInTheDocument();
   });
 
   it("按钮上看得见的只有一个 ↑，「发送」两个字只在可访问名里", async () => {

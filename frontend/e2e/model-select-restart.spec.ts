@@ -87,7 +87,9 @@ test("选一个模型 → 重启后端 → 刷新：下拉还停在「deepseek �
   await page.screenshot({ path: path.join(SHOTS, "after-restart.png"), animations: "disabled" });
 
   // 换思考深度时模型那一格原样发回去：发的是限定名，存下的还是第二档那一个。
-  await page.getByRole("combobox", { name: "思考深度", exact: true }).selectOption("low");
+  // 10-05 起思考深度是一颗按钮、点开是五档滑动条：存着的 null 显示 mid，键盘左移一格就是 low。
+  await page.getByRole("button", { name: /^思考深度：/ }).click();
+  await page.getByRole("slider", { name: "思考深度", exact: true }).press("ArrowLeft");
   await expect
     .poll(() => storedAgent(world))
     .toEqual({ profileId: "e2e-deepseek", profileName: "deepseek", model: "shared-model", reasoningEffort: "low" });

@@ -367,7 +367,8 @@ describe("第四波 B：两个下拉搬进输入框底栏之后，两支都还�
 
     // 不是 `screen.getByLabelText`：范围收在那个盒子里，问的就是「在不在里面」。
     expect(within(box).getByLabelText("这本书用哪个模型")).toBeInTheDocument();
-    expect(within(box).getByLabelText("思考深度")).toBeInTheDocument();
+    // 思考深度 10-05 起是一颗写着那一档的按钮（点开是滑动条），可及名「思考深度：<那一档>」。
+    expect(within(box).getByRole("button", { name: /^思考深度：/ })).toBeInTheDocument();
   });
 
   it("对话停用的时候，那两个下拉仍旧在", async () => {
@@ -384,6 +385,7 @@ describe("第四波 B：两个下拉搬进输入框底栏之后，两支都还�
     expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
 
     expect(screen.getByLabelText("这本书用哪个模型")).toBeInTheDocument();
-    expect(screen.getByLabelText("思考深度")).toBeInTheDocument();
+    // 思考深度 10-05 起是一颗写着那一档的按钮（点开是滑动条），可及名「思考深度：<那一档>」。
+    expect(screen.getByRole("button", { name: /^思考深度：/ })).toBeInTheDocument();
   });
 });

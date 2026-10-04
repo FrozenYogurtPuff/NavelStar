@@ -191,7 +191,7 @@ def test_write_agent_preserves_colons_inside_new_signature_model_name(tmp_path: 
 def test_model_settings_contract_matches_global_agent_storage_and_api() -> None:
     contract_path = Path(__file__).parents[2] / "contracts" / "model-settings.json"
     contract = json.loads(contract_path.read_text(encoding="utf-8"))
-    assert set(contract) == {"agent", "getModel", "putAgent", "packageSnapshot", "embedding"}
+    assert set(contract) == {"agent", "getModel", "putAgent", "packageSnapshot", "embedding", "reasoningEffort"}
     assert set(contract["agent"]) == {"profileId", "profileName", "model", "reasoningEffort"}
     assert set(contract["getModel"]) == {
         "model", "profileName", "modelName", "reasoningEffort", "modelStatus",
@@ -219,3 +219,28 @@ def test_agent_selection_survives_profile_rename_by_id(tmp_path: Path, monkeypat
     body = client.get("/settings/model").json()
     assert body["modelStatus"] == {"usable": True, "reason": None}
     assert body["profileName"] == "新名"
+
+
+def test_put_agent_takes_the_five_levels_and_refuses_the_rest(tmp_path: Path, monkeypatch) -> None:
+    """五档（作者 10-05）：收 xhigh / max，原样存、原样回；~~none~~、屏幕上的标签 mid、认不出的值一律 422，盘上不动。"""
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    package = tmp_path / "book.navelstar"
+    seed_package(package)
+    _profiles_config(tmp_path / "config", [{
+        "id": "profile-a", "name": "甲", "baseUrl": "http://a", "enabled": True,
+        "enabledModels": ["m"], "availableModels": ["m"],
+    }])
+    client = TestClient(create_app(package))
+    for level in ["low", "medium", "high", "xhigh", "max"]:
+        assert client.put("/settings/agent", json={"profileId": "profile-a", "model": "m", "reasoningEffort": level}).status_code == 200
+        assert client.get("/settings/model").json()["reasoningEffort"] == level
+        stored = json.loads((tmp_path / "config" / "settings.json").read_text(encoding="utf-8"))["agent"]
+        assert stored["reasoningEffort"] == level
+    before = (tmp_path / "config" / "settings.json").read_text(encoding="utf-8")
+    for refused in ["none", "mid", "ultra", "MAX"]:
+        response = client.put("/settings/agent", json={"profileId": "profile-a", "model": "m", "reasoningEffort": refused})
+        assert response.status_code == 422, refused
+    assert (tmp_path / "config" / "settings.json").read_text(encoding="utf-8") == before
+    # null 照旧收（接口调用、旧前端都在发）：存 null，读的时候当 medium（见 test_settings 的合同那一条）。
+    assert client.put("/settings/agent", json={"profileId": "profile-a", "model": "m", "reasoningEffort": None}).status_code == 200
+    assert client.get("/settings/model").json()["reasoningEffort"] is None

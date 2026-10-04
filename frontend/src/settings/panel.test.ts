@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { ProviderProfile } from "../api/settings";
+import { REASONING_EFFORTS, type ProviderProfile } from "../api/settings";
+// tsconfig 没开 resolveJsonModule，照 `contextList.golden.test.ts` 用 `?raw`。
+import modelSettingsRaw from "../../../contracts/model-settings.json?raw";
 import {
   apiKeyForProvider,
   apiKeyForSave,
@@ -7,7 +9,6 @@ import {
   categoriesFor,
   effortChoice,
   EFFORT_LABELS,
-  EFFORT_UNSPECIFIED,
   KEY_CONFIGURED_PLACEHOLDER,
   KEY_EMPTY_PLACEHOLDER,
   KEY_NOT_NEEDED,
@@ -167,27 +168,39 @@ describe("启用池的候选", () => {
   });
 });
 
-describe("thinking effort 的档位", () => {
-  it("界面只出三档 + 「不指定」", () => {
-    expect(Object.keys(EFFORT_LABELS)).toEqual(["low", "medium", "high"]);
+/**
+ * 思考深度五档（作者 10-05：「low, mid, high, xhigh, max」）。档位、屏幕上的字、旧值怎么读，**和后端读同一份合同**
+ * （`contracts/model-settings.json` 的 `reasoningEffort`；后端那一半在 `backend/tests/test_settings.py`）。
+ *
+ * ~~界面只出三档 + 「不指定」，认不出的一律「不指定」~~——五档滑动条之后没有「不指定」也没有 `none`。
+ */
+describe("思考深度的五档", () => {
+  const contract = (JSON.parse(modelSettingsRaw) as {
+    reasoningEffort: { levels: string[]; labels: Record<string, string>; legacy: Record<string, string> };
+  }).reasoningEffort;
+
+  it("五档、五个词，和合同是同一份；mid 只是 medium 的字", () => {
+    expect([...REASONING_EFFORTS]).toEqual(contract.levels);
+    expect([...REASONING_EFFORTS]).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(EFFORT_LABELS).toEqual(contract.labels);
+    expect(REASONING_EFFORTS.map((level) => EFFORT_LABELS[level])).toEqual(["low", "mid", "high", "xhigh", "max"]);
   });
 
-  it.each(["low", "medium", "high"])("落库的 %s 认得出来", (stored) => {
+  it.each(["low", "medium", "high", "xhigh", "max"])("存着 %s 就停在 %s", (stored) => {
     expect(effortChoice(stored)).toBe(stored);
   });
 
-  it("落库是 none 时显示成「不指定」，而不是画一个空下拉", () => {
-    // 后端收 none，界面不出 none。认不出来的一律退到「不指定」。
-    expect(effortChoice("none")).toBeNull();
-  });
-
-  it("没设过、或者是个界面不认得的档位，都是「不指定」", () => {
-    expect(effortChoice(null)).toBeNull();
-    expect(effortChoice("ultra")).toBeNull();
-  });
-
-  it("「不指定」那一项在 DOM 里是空串——发出去的才是 null", () => {
-    expect(EFFORT_UNSPECIFIED).toBe("");
+  /**
+   * 证伪：「旧 null 显示空白」（`effortChoice(null)` 回 `null` / 空串）——红在第一句。
+   */
+  it("旧设置照合同读：不指定（null）当 medium、none 当 low、认不出的同 null", () => {
+    expect(effortChoice(null)).toBe(contract.legacy.null);
+    expect(effortChoice(null)).toBe("medium");
+    expect(effortChoice("none")).toBe(contract.legacy.none);
+    expect(effortChoice("none")).toBe("low");
+    expect(effortChoice("ultra")).toBe(contract.legacy.unknown);
+    // 屏幕上的字不是存的值：存着 "mid" 的（不该有，万一有）也按认不出的读。
+    expect(effortChoice("mid")).toBe("medium");
   });
 });
 

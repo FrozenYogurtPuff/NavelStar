@@ -617,7 +617,29 @@ def delete_provider(profile_id: str) -> dict[str, Any]:
     return {"saved": True}
 
 
-_EFFORT_UNSUPPORTED: set[tuple[str, str]] = set()
+# 思考深度的五档，从浅到深（作者 10-05：「low, mid, high, xhigh, max」）。存的、发给服务商的都是这五个值；屏幕上 `medium`
+# 写作 `mid`——那只是前端的标签，服务商认的是 `medium`。顺序有用：退档、「最高认到哪一档」都按它比。
+# 合同：contracts/model-settings.json 的 `reasoningEffort`（前端 `REASONING_EFFORTS` 读同一份）。
+REASONING_EFFORTS: tuple[str, ...] = ("low", "medium", "high", "xhigh", "max")
+
+
+def effective_reasoning_effort(value: object) -> str:
+    """存着的那一格，这一轮按哪一档发。
+
+    旧设置的两种写法照合同 `reasoningEffort.legacy` 读：~~不指定~~（`null`、缺席）当 `medium`，`"none"` 当 `low`。认不出的
+    值同 `null`。**只在读的时候换，不改盘**——作者在滑动条上动一下，才写回五档里的一个。
+    """
+    if isinstance(value, str) and value in REASONING_EFFORTS:
+        return value
+    if value == "none":
+        return "low"
+    return "medium"
+
+
+# 每一家（base_url）每一个模型最高认到哪一档。没有这一条 = 还没被拒过，照作者选的发；值是一档 = 最多发到这一档；`None` = 这
+# 一格整个不认，不发。~~原来是一个 set：被拒一次就整格扔掉~~——五档之后 `xhigh` / `max` 被拒多半只是「没有这么高」，扔掉整格
+# 等于把作者选的「想深一点」悄悄换成了服务商的默认（作者 10-05 那一单，CONTROL 定的口径：先退到 `high`）。
+_EFFORT_CEILING: dict[tuple[str, str], str | None] = {}
 
 
 def should_retry_reasoning_effort(exc: Exception, model_settings: Any) -> bool:
@@ -625,23 +647,41 @@ def should_retry_reasoning_effort(exc: Exception, model_settings: Any) -> bool:
     return "reasoning_effort" in str(exc).lower() and "openai_reasoning_effort" in model_settings
 
 
+def _effort_rank(value: str) -> int:
+    return REASONING_EFFORTS.index(value) if value in REASONING_EFFORTS else len(REASONING_EFFORTS)
+
+
+def _effort_step_down(rejected: str) -> str | None:
+    """被拒之后下一步试哪一档：`xhigh` / `max` 先退到 `high`；`high` 及以下被拒，这一格就整个不发。"""
+    return "high" if _effort_rank(rejected) > _effort_rank("high") else None
+
+
 class EffortRetryModel(OpenAIChatModel):
     async def _completions_create(self, messages: list[ModelMessage], stream: bool,
                                   model_settings: OpenAIChatModelSettings,
                                   model_request_parameters: ModelRequestParameters) -> Any:
         key = (str(getattr(getattr(self.provider, "client", None), "base_url", "")), self.model_name)
-        if key in _EFFORT_UNSUPPORTED:
-            model_settings = dict(model_settings)  # type: ignore[assignment]
-            model_settings.pop("openai_reasoning_effort", None)
-        try:
-            return await super()._completions_create(messages, stream, model_settings, model_request_parameters)  # type: ignore[call-overload]
-        except Exception as exc:
-            if not should_retry_reasoning_effort(exc, model_settings):
-                raise
-            _EFFORT_UNSUPPORTED.add(key)
-            retry_settings = dict(model_settings)
-            retry_settings.pop("openai_reasoning_effort", None)
-            return await super()._completions_create(messages, stream, retry_settings, model_request_parameters)  # type: ignore[call-overload]
+        settings: dict[str, Any] = dict(model_settings)
+        wanted = settings.get("openai_reasoning_effort")
+        if isinstance(wanted, str) and key in _EFFORT_CEILING:
+            # 记住的那一档直接用，不再每一轮先撞一次：作者要的比它高就发它，比它低就照作者的；整格不认就不发。
+            ceiling = _EFFORT_CEILING[key]
+            if ceiling is None:
+                settings.pop("openai_reasoning_effort", None)
+            elif _effort_rank(wanted) > _effort_rank(ceiling):
+                settings["openai_reasoning_effort"] = ceiling
+        while True:
+            try:
+                return await super()._completions_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload,arg-type]
+            except Exception as exc:
+                if not should_retry_reasoning_effort(exc, settings):
+                    raise
+                lower = _effort_step_down(str(settings["openai_reasoning_effort"]))
+                _EFFORT_CEILING[key] = lower
+                if lower is None:
+                    settings.pop("openai_reasoning_effort", None)
+                else:
+                    settings["openai_reasoning_effort"] = lower
 
 
 def write_agent(package: str | Path | None = None, profile_id: str | None = None, model: str | None = None,
@@ -695,10 +735,13 @@ class ModelUnavailableError(Exception):
     """The package model is configured but not enabled on this machine."""
 
 
-def reasoning_effort(package: str | Path | None = None) -> str | None:
-    agent = _global_agent(user_settings())
-    value = agent.get("reasoningEffort")
-    return value if value in {"none", "low", "medium", "high"} else None
+def reasoning_effort(package: str | Path | None = None) -> str:
+    """这一轮发给服务商的那一档：存着的那一格按 `effective_reasoning_effort` 读。
+
+    ~~认不出（包括 `null`）就返回 `None`，这一格不发~~——界面上不再有「不指定」：屏幕上写着 `mid`，发出去却什么都没有，
+    两边说的不是一回事。服务商压根不认这一格的，`EffortRetryModel` 被拒一次就记住、以后不发。
+    """
+    return effective_reasoning_effort(_global_agent(user_settings()).get("reasoningEffort"))
 
 
 def configured_model(package: str | Path | None = None) -> OpenAIChatModel | None:

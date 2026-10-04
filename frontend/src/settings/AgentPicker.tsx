@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { saveAgent, REASONING_EFFORTS, type ReasoningEffort } from "../api/settings";
-import { EFFORT_LABELS, EFFORT_UNSPECIFIED, effortChoice } from "./panel";
+import { useEffect, useRef, useState } from "react";
+import { REASONING_EFFORTS, saveAgent, type ReasoningEffort } from "../api/settings";
+import { EffortSlider } from "./EffortSlider";
+import { effortChoice } from "./panel";
 import { noteAgentWritten, useModelSettings } from "./store";
 
 /**
@@ -27,8 +28,9 @@ import { noteAgentWritten, useModelSettings } from "./store";
  *   **修在共同来源上；不许在这儿补轮询、补定时器、补 `focus` 重读。**
  * - **两个字段一起发。** 后端 `write_agent()` 是整段重写 `{"agent": {...}}`，
  *   只发 effort 会把模型一起清成 `null`。
- * - **「不指定」发 `null`，不发 `"none"`。** 后端两者都收，但含义不同：`null` 是
- *   「别传 reasoning_effort」，`"none"` 是「传一个叫 none 的档位」。
+ * - ~~**「不指定」发 `null`，不发 `"none"`。**~~ —— 2026-10-05 思考深度改成五档滑动条（`EffortSlider`），界面上没有「不指定」
+ *   也没有 `none`：发出去的总是 `low / medium / high / xhigh / max` 之一（屏幕上 `medium` 写作 `mid`）。存着的旧 `null` /
+ *   `"none"` 照合同读成 `medium` / `low`（`effortChoice`），作者动一下才写回。
  * - **落库的模型现在用不了时，不替作者换一个。** 那种「顺手挑一个能用的」会让
  *   这本书在作者毫不知情的情况下换掉模型，而他下一次打开只会发现风格变了却找不到
  *   原因。照实列出来、把**后端那句话**贴在那一项上，换不换由他决定。
@@ -52,6 +54,10 @@ import { noteAgentWritten, useModelSettings } from "./store";
 
 type Saving = { state: "idle" } | { state: "saving" } | { state: "failed"; detail: string };
 
+/*
+  `reasoningEffort` 是**要写回去的那一格**：滑动条上选的总是五档之一；`null` 只出现在「换了模型、作者没动过滑动条、后端那份本来
+  就是 `null`」时——原样带回去，不偷偷改盘（见 `keptEffort`）。屏幕上显示的是 `effortChoice` 读出来的那一档。
+*/
 type Choice = { model: string | null; reasoningEffort: ReasoningEffort | null };
 
 export function AgentPicker({
@@ -74,15 +80,39 @@ export function AgentPicker({
   */
   const [pending, setPending] = useState<Choice | null>(null);
   const [saving, setSaving] = useState<Saving>({ state: "idle" });
+  /*
+    这个组件活着的这段时间里，**后端最后确认过的那一个**。`null` ＝ 还没确认过任何一次，后端那份就是共用快照里那一个。
+
+    要它是因为写完不重读共用那一份（`store.ts` 的 `noteAgentWritten`）：先存成了 A、再存 B 失败，屏幕得退回 A——后端手里的就
+    是 A——而不是退回打开页面那一刻的快照。~~失败一律 `setPending(null)`~~ 在只有一个下拉、一次一笔的时候看不出差别；滑动条上
+    键盘连按两格就是接连两笔。
+  */
+  const confirmed = useRef<Choice | null>(null);
+  /** 第几笔。被后一笔盖掉、还没发出去的就不发了；回来晚了的那一笔不改屏幕。 */
+  const latest = useRef(0);
+  /** 一笔一笔排着发：后发的一定后到，后端最后存下的就是作者最后选的那一个。 */
+  const queue = useRef<Promise<void>>(Promise.resolve());
 
   useEffect(() => {
     setPending(null);
+    confirmed.current = null;
   }, [settings]);
 
   if (settings === null) return null;
 
   const model = pending === null ? settings.model : pending.model;
-  const effort = pending === null ? effortChoice(settings.reasoningEffort) : pending.reasoningEffort;
+  const storedEffort = pending === null ? settings.reasoningEffort : pending.reasoningEffort;
+  /** 滑动条停在哪一档：旧值照合同读（`null` → mid、`"none"` → low）。 */
+  const effort = effortChoice(storedEffort);
+  /*
+    换模型那一下这一格带回去什么。后端是整段重写，两格必须一起发；但作者没碰滑动条，就别借这一下改掉它（单子：「作者在滑动条上
+    动一下才写回新值，读的时候不偷偷改盘」）：旧的 `null` 照旧发 `null`。**只有**后端已经不收的旧 `"none"`（和认不出的值）换成
+    它读出来的那一档——原样发回去，「换模型」会整笔 422。
+  */
+  const keptEffort: ReasoningEffort | null =
+    storedEffort === null || (REASONING_EFFORTS as readonly string[]).includes(storedEffort)
+      ? (storedEffort as ReasoningEffort | null)
+      : effort;
   /*
     落库的那个不在 `models` 里也要出现在列表里——否则下拉会显示成空白，作者看不出
     这本书当前钉在哪个模型上，一碰下拉就等于换掉了它。
@@ -97,25 +127,32 @@ export function AgentPicker({
     model !== null && !settings.models.some((one) => one.qualified === model) ? model : null;
   const orphanLabel = settings.modelStatus.reason ?? orphan;
 
-  const commit = async (next: Choice) => {
-    // 先把界面切过去：这两个下拉是作者的直接操作，等一次往返再动会像是没点上。
+  const commit = (next: Choice) => {
+    // 先把界面切过去：这两格是作者的直接操作，等一次往返再动会像是没点上。
+    const mine = ++latest.current;
     setPending(next);
     setSaving({ state: "saving" });
-    const result = await saveAgent(next);
-    if (result.ok) {
-      setSaving({ state: "idle" });
-      // **不重新拉 `/work`。** 换模型没有改动作品里的任何一个字（design 8.3）；
-      // 拉一次会让整个应用以为作品变了，而作者只是换了个模型。
-      //
-      // 也**不重读共用的那份设置**（会冲掉设置面板里没保存的草稿，见 `store.ts` 的 `noteAgentWritten`）。只说一声「后端那份
-      // 模型选择变了」：协作框那次「能不能说话」的探测靠它重来——不说的话，作者把停用档的模型换成能用的，「对话暂时停用」
-      // 一直挂着，要等别的事碰巧刷新（作者 10-05）。
-      noteAgentWritten();
-      return;
-    }
-    // 没存进去就把界面退回去，别让作者以为已经换了。
-    setPending(null);
-    setSaving({ state: "failed", detail: result.failure.detail });
+    queue.current = queue.current.then(async () => {
+      // 排到它时已经有更新的一笔了：这一笔不必发——发了也会被下一笔盖掉，而且要是它晚到，后端存下的就成了旧的那一个。
+      if (mine !== latest.current) return;
+      const result = await saveAgent(next);
+      if (result.ok) {
+        confirmed.current = next;
+        // **不重新拉 `/work`。** 换模型没有改动作品里的任何一个字（design 8.3）；
+        // 拉一次会让整个应用以为作品变了，而作者只是换了个模型。
+        //
+        // 也**不重读共用的那份设置**（会冲掉设置面板里没保存的草稿，见 `store.ts` 的 `noteAgentWritten`）。只说一声「后端那份
+        // 模型选择变了」：协作框那次「能不能说话」的探测靠它重来——不说的话，作者把停用档的模型换成能用的，「对话暂时停用」
+        // 一直挂着，要等别的事碰巧刷新（作者 10-05）。
+        noteAgentWritten();
+        if (mine === latest.current) setSaving({ state: "idle" });
+        return;
+      }
+      if (mine !== latest.current) return;
+      // 没存进去就把界面退回去——退回后端最后确认过的那一个，别让作者以为已经换了。
+      setPending(confirmed.current);
+      setSaving({ state: "failed", detail: result.failure.detail });
+    });
   };
 
   const inline = variant === "inline";
@@ -149,6 +186,10 @@ export function AgentPicker({
     按最长那一项撑——仍然显示得全，只是宽一点。`max-w-full` 只在一个名字比整条底栏还宽时才起
     作用，那时截断是唯一不把发送按钮顶出侧栏的办法。代价照旧：名字长到剩下的宽度放不下思考深
     度时，`flex-wrap` 把它折到第二行。`bar` 那一边作者没提，180px 的上限不动。
+
+    **2026-10-05 思考深度换成五档滑动条**（`EffortSlider`）：底栏那一格不再是原生下拉，是一颗**定宽**的按钮——`inline` 56px、
+    `bar` 64px（最长的词 `xhigh` 约 30 + 箭头 14 + 内边距），从 `low` 换到 `xhigh` 宽度不变、底栏不抖。上面那笔账里「思考深度那
+    一格 64」照旧是上限，`inline` 这一格现在比它窄 8；e2e `effort-slider.spec.ts` 量过按钮宽度 ≤ 64。浮层往上弹、不占底栏的宽。
   */
   const shell = inline
     ? "flex min-w-0 flex-1 flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[12px] text-[#8d8277]"
@@ -177,9 +218,9 @@ export function AgentPicker({
           value={model ?? ""}
           disabled={saving.state === "saving"}
           onChange={(event) =>
-            void commit({
+            commit({
               model: event.target.value === "" ? null : event.target.value,
-              reasoningEffort: effort,
+              reasoningEffort: keptEffort,
             })
           }
           className={`${inline ? "max-w-full [field-sizing:content]" : "max-w-[180px]"} ${field}`}
@@ -198,32 +239,16 @@ export function AgentPicker({
           {orphan !== null && <option value={orphan}>{orphanLabel}</option>}
         </select>
       </label>
-      <label className="flex items-center gap-1.5">
-        <span className="sr-only">思考深度</span>
-        <select
-          aria-label="思考深度"
-          value={effort ?? EFFORT_UNSPECIFIED}
-          disabled={saving.state === "saving"}
-          onChange={(event) =>
-            void commit({
-              model,
-              // 「不指定」这一项的值是空串，发出去的是 `null`。
-              reasoningEffort:
-                event.target.value === EFFORT_UNSPECIFIED
-                  ? null
-                  : (event.target.value as ReasoningEffort),
-            })
-          }
-          className={field}
-        >
-          <option value={EFFORT_UNSPECIFIED}>不指定</option>
-          {REASONING_EFFORTS.map((value) => (
-            <option key={value} value={value}>
-              {EFFORT_LABELS[value]}
-            </option>
-          ))}
-        </select>
-      </label>
+      {/*
+        ~~一个原生 `<select aria-label="思考深度">`：「不指定」+ 低 / 中 / 高~~ —— 作者 10-05：「将对话的思维强度列表改为：low, mid,
+        high, xhigh, max。不用列表，用一个滑动条的方式显示，点击下拉框后出现」。保存走的还是这一个 `commit`（两个字段一起发）。
+      */}
+      <EffortSlider
+        value={effort}
+        saving={saving.state === "saving"}
+        inline={inline}
+        onCommit={(next) => commit({ model, reasoningEffort: next })}
+      />
     </div>
   );
 }

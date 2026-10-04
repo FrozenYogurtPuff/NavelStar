@@ -1553,6 +1553,18 @@ def _this_round_messages(messages: list[Any], run_id: str) -> list[Any]:
     return [] if start is None else [message for message in messages[start:] if message.parts]
 
 
+def chat_model_settings(package: str | None) -> Any:
+    """这一轮发给服务商的模型参数：思考深度那一格，**存的哪一档就发哪一档**（`settings.reasoning_effort`）。
+
+    抽出来是为了让「发出去的 `openai_reasoning_effort` 就是存的那一档」能单独测（`tests/test_settings.py`）。服务商不认、
+    认不到这么高时怎么退，归 `EffortRetryModel`，不在这里。
+    """
+    from typing import cast
+
+    from pydantic_ai.models.openai import OpenAIChatModelSettings
+    return OpenAIChatModelSettings(openai_reasoning_effort=cast(Any, reasoning_effort(package)))
+
+
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
                   focus: dict[str, Any]) -> Any:
     from pydantic_ai.ui.ag_ui import AGUIAdapter
@@ -1664,13 +1676,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     async def on_complete(result: Any) -> None:
         persist_round(list(result.new_messages()))
 
-    model_settings = None
-    effort = reasoning_effort(package)
-    if effort:
-        from typing import cast
-
-        from pydantic_ai.models.openai import OpenAIChatModelSettings
-        model_settings = OpenAIChatModelSettings(openai_reasoning_effort=cast(Any, effort))
+    model_settings = chat_model_settings(package)
     with derived_from_item(derived_item_id):
         response = await AGUIAdapter.dispatch_request(
             filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,

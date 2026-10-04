@@ -3,7 +3,7 @@
     "profileId": "string | null",
     "profileName": "string | null",
     "model": "string | null",
-    "reasoningEffort": "none | low | medium | high | null"
+    "reasoningEffort": "low | medium | high | xhigh | max | null"
   },
   "getModel": {
     "model": "qualified string <profileId>:<model>, same value as models[].qualified (bare name only when no profile resolves) | null",
@@ -20,7 +20,7 @@
       "profileId": "string | null",
       "profileName": "string | null",
       "model": "string | null",
-      "reasoningEffort": "none | low | medium | high | null"
+      "reasoningEffort": "low | medium | high | xhigh | max | null"
     },
     "legacyPackageQuery": "ignored"
   },
@@ -32,6 +32,13 @@
       "reasoningEffort": "string | null"
     },
     "authority": "display and provenance only"
+  },
+  "reasoningEffort": {
+    "$comment": "思考深度五档（作者 10-05：「low, mid, high, xhigh, max」）。levels 是存的、发给服务商的值，从浅到深；labels 是屏幕上写的字（medium 写作 mid）；legacy 是旧设置读的时候怎么当，只读不改盘；stepDown 是服务商拒了这一档（报错点名 reasoning_effort）之后下一次试哪一档，null = 这一格整个不发。后端 settings.py、前端 api/settings.ts + settings/panel.ts 读同一份。",
+    "levels": ["low", "medium", "high", "xhigh", "max"],
+    "labels": {"low": "low", "medium": "mid", "high": "high", "xhigh": "xhigh", "max": "max"},
+    "legacy": {"null": "medium", "none": "low", "unknown": "medium"},
+    "stepDown": {"low": null, "medium": null, "high": null, "xhigh": "high", "max": "high"}
   },
   "embedding": "unchanged"
 }

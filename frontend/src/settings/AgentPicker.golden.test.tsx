@@ -75,7 +75,9 @@ describe("重启后读回来的那一份（后端真回包形状）", () => {
     // 两个字段一起发（`write_agent` 整段重写）。发回去的要是裸名，后端得拿它去各档里认——几档都有同名模型时直接拒掉。
     const calls = await renderPicker();
 
-    fireEvent.change(screen.getByLabelText("思考深度"), { target: { value: "low" } });
+    // 五档滑动条（10-05）：底栏那一格写着 golden 里那一档（xhigh），点开、滑到最左那一格（low）松手。
+    fireEvent.click(screen.getByRole("button", { name: "思考深度：xhigh" }));
+    fireEvent.change(screen.getByRole("slider", { name: "思考深度" }), { target: { value: "0" } });
 
     await waitFor(() => expect(calls.some((call) => call.url.endsWith("/settings/agent"))).toBe(true));
     const put = calls.find((call) => call.url.endsWith("/settings/agent"));

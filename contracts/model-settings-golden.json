@@ -3,7 +3,8 @@
     "GET /settings/model 的真回包，前后端读同一份（作者 10-02：「每次重启的时候，模型选项都会掉错，丢失provider名」）。",
     "后端 backend/tests/test_model_select_restart.py：把 settings 连同 storedAgents 里任一种记法写进全局设置，新起一个进程问一次，回包必须整份等于 response（configPath 换成占位串再比）。",
     "前端 frontend/src/settings/AgentPicker.golden.test.tsx：拿 response 原样当 /settings/model 的回包——下拉选中的就是 model 那一项，没有孤儿项。",
-    "response.model 和 models[].qualified 是同一种值；裸名和档案名在 modelName / profileName。改回包形状先改这里，两边一起红。"
+    "response.model 和 models[].qualified 是同一种值；裸名和档案名在 modelName / profileName。改回包形状先改这里，两边一起红。",
+    "reasoningEffort 用 xhigh（10-05 五档那一单起）：旧四档里没有它，后端收下、原样回，前端显示 xhigh——新档走得通一个来回。"
   ],
   "settings": {
     "version": 3,
@@ -37,11 +38,11 @@
       "profileId": "profile-1",
       "profileName": "cpa",
       "model": "gemini-3.8-flash-high",
-      "reasoningEffort": "high"
+      "reasoningEffort": "xhigh"
     },
     "legacyQualified": {
       "model": "profile-1:gemini-3.8-flash-high",
-      "reasoningEffort": "high"
+      "reasoningEffort": "xhigh"
     }
   },
   "configPathPlaceholder": "<NAVELSTAR_CONFIG_HOME>/settings.json",
@@ -64,7 +65,7 @@
     "profileName": "cpa",
     "modelName": "gemini-3.8-flash-high",
     "embeddingModel": null,
-    "reasoningEffort": "high",
+    "reasoningEffort": "xhigh",
     "configPath": "<NAVELSTAR_CONFIG_HOME>/settings.json",
     "settingsRecovery": null,
     "profiles": [

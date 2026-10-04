@@ -29,10 +29,10 @@ def clear_effort_memory(tmp_path: Path, monkeypatch):
     fake_home = tmp_path / "fake-home"
     monkeypatch.setenv("HOME", str(fake_home))
     monkeypatch.setattr(Path, "home", staticmethod(lambda: fake_home))
-    from backend.settings import _EFFORT_UNSUPPORTED
-    _EFFORT_UNSUPPORTED.clear()
+    from backend.settings import _EFFORT_CEILING
+    _EFFORT_CEILING.clear()
     yield
-    _EFFORT_UNSUPPORTED.clear()
+    _EFFORT_CEILING.clear()
 
 
 def test_v1_settings_preserve_works_root(tmp_path: Path, monkeypatch) -> None:
@@ -786,6 +786,46 @@ def test_effort_retry_predicate_requires_parameter_name() -> None:
     from pydantic_ai.models.openai import OpenAIChatModel
     assert hasattr(OpenAIChatModel, "_completions_create")
 
+def _model_settings_contract() -> dict:
+    return json.loads((Path(__file__).parents[2] / "contracts" / "model-settings.json").read_text(encoding="utf-8"))
+
+
+def test_reasoning_effort_levels_and_legacy_reads_match_the_contract() -> None:
+    """五档、旧值怎么读、被拒之后退到哪一档——后端和合同是同一份（前端 `panel.test.ts` 读同一份）。"""
+    from backend.settings import REASONING_EFFORTS, _effort_step_down, effective_reasoning_effort
+
+    contract = _model_settings_contract()["reasoningEffort"]
+    assert list(REASONING_EFFORTS) == contract["levels"] == ["low", "medium", "high", "xhigh", "max"]
+    for level in REASONING_EFFORTS:
+        assert effective_reasoning_effort(level) == level
+    # 旧设置：不指定（null / 缺席）当 medium、none 当 low、认不出的同 null。
+    assert effective_reasoning_effort(None) == contract["legacy"]["null"] == "medium"
+    assert effective_reasoning_effort("none") == contract["legacy"]["none"] == "low"
+    assert effective_reasoning_effort("ultra") == contract["legacy"]["unknown"] == "medium"
+    # 「mid」只是屏幕上的字，存的、发的都不是它。
+    assert effective_reasoning_effort("mid") == "medium"
+    assert contract["labels"]["medium"] == "mid"
+    assert {level: _effort_step_down(level) for level in REASONING_EFFORTS} == contract["stepDown"]
+
+
+def test_chat_sends_the_stored_level_and_reads_legacy_without_rewriting_disk(tmp_path: Path, monkeypatch) -> None:
+    """发出去的 `openai_reasoning_effort` 就是存的那一档；旧值照合同读，**盘上一个字不改**。"""
+    from backend.agent import chat_model_settings
+
+    config = tmp_path / "config"
+    config.mkdir()
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(config))
+    settings_file = config / "settings.json"
+    for stored, sent in [("low", "low"), ("medium", "medium"), ("high", "high"), ("xhigh", "xhigh"),
+                         ("max", "max"), (None, "medium"), ("none", "low")]:
+        raw = json.dumps({"version": 3, "profiles": [], "agent": {
+            "profileId": None, "profileName": None, "model": None, "reasoningEffort": stored,
+        }}, ensure_ascii=False)
+        settings_file.write_text(raw, encoding="utf-8")
+        assert chat_model_settings(None) == {"openai_reasoning_effort": sent}, stored
+        assert settings_file.read_text(encoding="utf-8") == raw, stored
+
+
 def test_effort_retry_behaviour_with_real_provider() -> None:
     from openai import AsyncOpenAI
     from pydantic_ai.messages import ModelRequest, UserPromptPart
@@ -800,7 +840,13 @@ def test_effort_retry_behaviour_with_real_provider() -> None:
             size = int(self.headers.get("Content-Length") or 0)
             body = json.loads(self.rfile.read(size) or b"{}")
             requests.append(body)
-            if mode["value"] == "reject_effort" and "reasoning_effort" in body:
+            effort = body.get("reasoning_effort")
+            rejects = (
+                (mode["value"] == "reject_effort" and "reasoning_effort" in body)
+                # 只认到 high：xhigh / max 被拒，high 及以下照收（「没有这么高」那一种服务商）。
+                or (mode["value"] == "reject_above_high" and effort in ("xhigh", "max"))
+            )
+            if rejects:
                 payload = json.dumps({"error": {"message": "Unsupported parameter: reasoning_effort"}}).encode()
                 self.send_response(400)
             elif mode["value"] == "model_not_found":
@@ -829,7 +875,7 @@ def test_effort_retry_behaviour_with_real_provider() -> None:
     threading.Thread(target=server.serve_forever, daemon=True).start()
     base_url = f"http://127.0.0.1:{server.server_address[1]}/v1"
 
-    from backend.settings import _EFFORT_UNSUPPORTED, EffortRetryModel
+    from backend.settings import _EFFORT_CEILING, EffortRetryModel
 
     def make_model() -> EffortRetryModel:
         return EffortRetryModel(
@@ -843,7 +889,7 @@ def test_effort_retry_behaviour_with_real_provider() -> None:
     settings = {"openai_reasoning_effort": "medium"}
 
     async def run() -> None:
-        _EFFORT_UNSUPPORTED.clear()
+        _EFFORT_CEILING.clear()
         requests.clear()
         mode["value"] = "reject_effort"
         await make_model().request(messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
@@ -856,12 +902,43 @@ def test_effort_retry_behaviour_with_real_provider() -> None:
         assert len(requests) == 1
         assert "reasoning_effort" not in requests[0]
 
-        _EFFORT_UNSUPPORTED.clear()
+        _EFFORT_CEILING.clear()
         requests.clear()
         mode["value"] = "model_not_found"
         with pytest.raises(Exception, match="model demo does not exist"):
             await make_model().request(messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
         assert len(requests) == 1
+
+        # —— 五档之后：max 被拒先退到 high，不是整格扔掉；记住「最高认到 high」，下一轮直接从 high 发 ——
+        # 证伪：退档写成「被拒就整格去掉」，红在第二个请求带不带 high 那一句；不记住，红在下一轮的请求数（2 而不是 1）。
+        _EFFORT_CEILING.clear()
+        requests.clear()
+        mode["value"] = "reject_above_high"
+        highest = {"openai_reasoning_effort": "max"}
+        await make_model().request(messages, highest, ModelRequestParameters())  # type: ignore[arg-type]
+        assert [one.get("reasoning_effort") for one in requests] == ["max", "high"]
+
+        requests.clear()
+        await make_model().request(messages, highest, ModelRequestParameters())  # type: ignore[arg-type]
+        assert [one.get("reasoning_effort") for one in requests] == ["high"]
+
+        # 比记住的那一档低的照作者选的发——记住的是上限，不是「以后一律 high」。
+        requests.clear()
+        await make_model().request(messages, {"openai_reasoning_effort": "low"}, ModelRequestParameters())  # type: ignore[arg-type]
+        assert [one.get("reasoning_effort") for one in requests] == ["low"]
+
+        # —— high 也被拒（这一家整个不认这一格）：max → high → 不发；下一轮直接不发 ——
+        _EFFORT_CEILING.clear()
+        requests.clear()
+        mode["value"] = "reject_effort"
+        await make_model().request(messages, highest, ModelRequestParameters())  # type: ignore[arg-type]
+        assert [one.get("reasoning_effort") for one in requests] == ["max", "high", None]
+        assert "reasoning_effort" not in requests[2]
+
+        requests.clear()
+        await make_model().request(messages, highest, ModelRequestParameters())  # type: ignore[arg-type]
+        assert len(requests) == 1
+        assert "reasoning_effort" not in requests[0]
 
     try:
         asyncio.run(run())
@@ -874,7 +951,7 @@ def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
     from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart
     from pydantic_ai.models import ModelRequestParameters
 
-    from backend.settings import _EFFORT_UNSUPPORTED, EffortRetryModel
+    from backend.settings import _EFFORT_CEILING, EffortRetryModel
     calls = []
     mode = ["not-found"]
     async def fake_create(self, messages, stream, model_settings, request_parameters):
@@ -885,7 +962,7 @@ def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
             raise RuntimeError("Unsupported parameter: reasoning_effort")
         return ModelResponse(parts=[])
     monkeypatch.setattr("pydantic_ai.models.openai.OpenAIChatModel._completions_create", fake_create)
-    _EFFORT_UNSUPPORTED.clear()
+    _EFFORT_CEILING.clear()
     from pydantic_ai.providers.openai import OpenAIProvider
     model = EffortRetryModel("demo", provider=OpenAIProvider(api_key="-"))
     messages = [ModelRequest([UserPromptPart(content="hello")])]
@@ -904,7 +981,7 @@ def test_effort_retry_behaviour_and_memory(monkeypatch) -> None:
         await model.request(request_messages, settings, ModelRequestParameters())  # type: ignore[arg-type]
         assert len(calls) == 1
         assert "openai_reasoning_effort" not in calls[0]
-        _EFFORT_UNSUPPORTED.clear()
+        _EFFORT_CEILING.clear()
     asyncio.run(run())
 
 @pytest.mark.parametrize(
