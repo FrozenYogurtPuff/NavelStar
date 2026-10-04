@@ -236,10 +236,11 @@ test("live 正画着 diff：浮窗卡上的正文一律只读，顶上一行说�
     await page.getByRole("button", { name: "发送" }).click();
     await lit.waitForGate!();
     lit.releaseGate!();
-    await expect(page.locator("[data-live-capsule]")).toBeVisible({ timeout: 30_000 });
+    // live 亮了：协作栏那张卡抬头上的导航那一行（~~浮着的胶囊 `data-live-capsule`~~，2026-10-05 并进卡里）。
+    await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible({ timeout: 30_000 });
     // 这一条提议落在世界观页（浮窗那一层只挂在创作页，跟着卸掉）；回创作页，live 还开着、diff 还画着。
     await page.getByRole("button", { name: "创作", exact: true }).click();
-    await expect(page.locator("[data-live-capsule]")).toBeVisible();
+    await expect(page.getByRole("group", { name: "live mode 导航" })).toBeVisible();
 
     await expect(win.locator('[data-card-lock="live"]')).toHaveText("live mode 正在正文上画改动，浮窗里先只看。");
     await expect(body).toHaveAttribute("readonly", "");

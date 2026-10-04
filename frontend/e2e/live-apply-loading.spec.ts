@@ -27,7 +27,7 @@ const test = base.extend<{ world: World }>({
   },
 });
 
-// 够宽，胶囊浮着（`FLOAT_MIN_WIDTH` 1280 以上）。
+// 窗宽 1440：协作栏正常宽（316）。~~够宽，胶囊浮着（`FLOAT_MIN_WIDTH` 1280 以上）~~——2026-10-05 胶囊并进协作栏那张 live 卡的抬头。
 test.use({ viewport: { width: 1440, height: 900 } });
 
 /** 一轮一条、互不重叠，都落在第 3 章「青绫纸」：队列里第 1–N 处就是正文里的先后。 */

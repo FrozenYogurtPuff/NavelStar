@@ -3,7 +3,6 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test as base, type Page } from "@playwright/test";
-import { CAPSULE_WIDEST } from "../src/variants/liveCapsuleLayout";
 import { proposeTextRounds, startSampleWorld, type World } from "./lib/world";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -23,7 +22,7 @@ const test = base.extend<{ world: World }>({
   },
 });
 
-// 够宽，胶囊浮着（`FLOAT_MIN_WIDTH` 1280 以上）。
+// 窗宽 1440：协作栏正常宽（316）。~~够宽，胶囊浮着（`FLOAT_MIN_WIDTH` 1280 以上）~~——2026-10-05 胶囊并进协作栏那张 live 卡的抬头。
 test.use({ viewport: { width: 1440, height: 900 } });
 
 const THREAD = "e2e-live-queue";
@@ -99,9 +98,17 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   // 作者连报三次的那个：是 2/N（N = 这段对话的全部待处理），不是 1/1。
   await expect(position).toHaveText("2/3");
   await expect(page.getByLabel("正文预览")).toBeVisible();
-  // 胶囊多了批阅按钮之后，照旧在碰撞检查那个框的宽度里。
-  const width = (await page.locator("[data-live-capsule]").boundingBox())?.width ?? Infinity;
-  expect(width).toBeLessThanOrEqual(CAPSULE_WIDEST);
+  /*
+    ~~胶囊多了批阅按钮之后，照旧在碰撞检查那个框的宽度里~~（`CAPSULE_WIDEST`）——2026-10-05 胶囊并进协作栏那张卡的抬头：协作栏正常宽
+    （316）时这一行**一行放得下**（批阅那一组和计数在同一行上），也不横着溢出（单子第 4 条）。
+  */
+  const fit = await capsule.evaluate((head) => {
+    const count = head.querySelector("[data-live-count]")!.getBoundingClientRect();
+    const deck = head.querySelector("[data-live-deck]")!.getBoundingClientRect();
+    return { scroll: head.scrollWidth, client: head.clientWidth, countTop: Math.round(count.top), deckTop: Math.round(deck.top) };
+  });
+  expect(fit.scroll, JSON.stringify(fit)).toBeLessThanOrEqual(fit.client);
+  expect(fit.deckTop, JSON.stringify(fit)).toBe(fit.countTop);
   await shot(page, "live-queue-1-second-card-2of3.png");
 
   /*
@@ -297,13 +304,14 @@ test("live 面板：待处理 3 条 → 进入 live mode 落在 1/3 → 面板�
 
   const position = capsule.locator("span.tabular-nums");
   await expect(position).toHaveText("1/3");
-  await expect(panel.locator("[data-live-panel-position]")).toHaveText("第 1 / 3 处");
+  // 卡上说的就是这一处：抬头那一行在卡里（~~卡里单写一行「第 1 / 3 处」~~，2026-10-05 起那个数就在抬头上）。
+  await expect(panel.locator("[data-live-count]")).toHaveText("1/3");
   await expect(panel.locator("[data-live-panel-counts]")).toHaveText("待处理 3 · 已采纳 0 · 已拒绝 0 · 失败 0");
   await expect(panel.locator("[data-live-queue-row]")).toHaveCount(3);
   await expect(panel.locator('[data-live-queue-row][aria-current="step"]')).toHaveAttribute("data-live-queue-row", /.+/);
 
   await panel.locator("[data-live-queue-row]").nth(2).click();
   await expect(position).toHaveText("3/3");
-  await expect(panel.locator("[data-live-panel-position]")).toHaveText("第 3 / 3 处");
+  await expect(panel.locator("[data-live-count]")).toHaveText("3/3");
   await shot(page, "live-panel-3of3.png");
 });
