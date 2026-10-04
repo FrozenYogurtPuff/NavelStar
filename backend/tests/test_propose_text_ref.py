@@ -325,3 +325,17 @@ def test_read_plan_node_in_the_same_thread_sees_the_pending_refs(seeded: Path) -
     n8 = agent_tools.read_plan_node(work, "n8", None, str(seeded), "view")
     assert "ref-n8-2" not in [ref["id"] for ref in n8["text_refs"]]
     assert {added["id"], removed["id"]} <= {entry["item_id"] for entry in n8["view"]["applied"]}
+
+
+# ---------------------------------------------------------------------------
+# 归组：同一个节点加两段**不同**的对应正文不是互相替代，起止一样的两段才是
+# ---------------------------------------------------------------------------
+
+
+def test_two_different_refs_on_one_node_are_not_alternatives_but_the_same_span_is(seeded: Path) -> None:
+    """采纳一条会把同组的另几条判成「已被替代」：同一个节点要挂两段的时候，那两条得各成一组。"""
+    first = _propose(seeded, thread="group", action="add", node_id="n6", from_chapter_id="c1", to_chapter_id="c1")["item"]
+    other = _propose(seeded, thread="group", action="add", node_id="n6", from_chapter_id="c2", to_chapter_id="c2")["item"]
+    same = _propose(seeded, thread="group", action="add", node_id="n6", from_chapter_id="c1", to_chapter_id="c1", time_point_id="t1")["item"]
+    assert other["variantGroup"] != first["variantGroup"]
+    assert same["variantGroup"] == first["variantGroup"]

@@ -3394,13 +3394,22 @@ describe("故事计划页 · 节点详情里的对应正文", () => {
     expect(refsOf("n1")).toEqual(["ref-n1-1"]);
   });
 
+  /*
+    **加给一个一段都还没有的节点**（n6「当众揭穿」）：这时绿影排在最前（`afterId` 为 `null`），只有「这一组是哪个节点的」那一道
+    闸挡着它不画到别的节点最前面。加给 n1 的话，绿影排在 n1 那一段后面，换到别的节点时那个位置本来就不在列表里——两道闸
+    等价，只拆一道不会红（变异 F1 头一版就是这么没咬住的）。
+  */
   it("加：绿影只画在那个节点的「对应正文」里——换到别的节点看，那一块里一行都没有", () => {
     open("plan");
-    pick(refItem("plan.node.ref.add", { node_id: "n1" }, {
+    pick(refItem("plan.node.ref.add", { node_id: "n6" }, {
       id: "ref-new", from_chapter_id: "c3", from_beat_id: null, to_chapter_id: "c3", to_beat_id: null, time_point_id: null,
     }));
-    act(() => session().setNodeId("n2"));
-    expect(session().nodeId).toBe("n2");
+    expect(session().nodeId).toBe("n6");
+    expect(block().querySelectorAll("[data-live-ghost]")).toHaveLength(1);
+    act(() => session().setNodeId("n1"));
+    expect(session().nodeId).toBe("n1");
+    // 影子还开着（换选中不收 live）：不然下面那一句不管画在哪儿都是空的。
+    expect(session().liveLayers.length).toBeGreaterThan(0);
     expect(block().querySelector("[data-live-ghost]")).toBeNull();
     expect(block().textContent).not.toContain("第3章 青绫纸");
   });
