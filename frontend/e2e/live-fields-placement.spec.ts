@@ -141,3 +141,103 @@ test("参考资料进 live：左栏只有何时参考的红绿，正文框有红
   await page.mouse.move(1430, 890);
   await page.screenshot({ path: resolve(SHOTS, "2-material-fullscreen.png"), animations: "disabled" });
 });
+
+/*
+  自查改过的那几页（同一条规矩：每一格的 diff 画在它平时显示的地方）。各真提一条、进 live、看那一格，各截一张。
+*/
+
+test("自查 · 计划节点：改正文画在节点详情的正文框里，打不进字", async ({ page, world }) => {
+  proposeToolRounds(world, {
+    threadId: "e2e-live-node-body",
+    chapterId: "c3",
+    rounds: [
+      [
+        {
+          tool: "propose_plan_node",
+          args: {
+            action: "edit_body",
+            id: "n1",
+            line_id: null,
+            parent_id: null,
+            after_id: null,
+            title: null,
+            body: "以夜试入职。\n不提北衙旧事，先查青绫纸。",
+            rationale: "live 节点正文的落点",
+          },
+        },
+      ],
+    ],
+  });
+  await enterLive(page);
+  const body = page.locator("[data-live-node-body]");
+  await expect(body.locator('[data-diff="added"]').first()).toBeVisible();
+  await expect(body).toContainText("先查青绫纸");
+  await expect(body.locator('[data-newline="added"]')).toHaveCount(1);
+  await expect(page.getByLabel("节点正文", { exact: true })).toHaveCount(0);
+  await page.mouse.move(1430, 890);
+  await page.screenshot({ path: resolve(SHOTS, "4-plan-node-body.png"), animations: "disabled" });
+});
+
+test("自查 · 章名：改名画在正文抬头的名字上（侧栏那一行同一份）", async ({ page, world }) => {
+  proposeToolRounds(world, {
+    threadId: "e2e-live-chapter-title",
+    chapterId: "c3",
+    rounds: [
+      [
+        {
+          tool: "propose_chapter",
+          args: {
+            action: "rename",
+            id: "c3",
+            volume_id: null,
+            after_id: null,
+            title: "青绫",
+            text: null,
+            outline: null,
+            rationale: "live 章名的落点",
+          },
+        },
+      ],
+    ],
+  });
+  await enterLive(page);
+  const heading = page.getByRole("heading", { level: 1 }).locator("[data-live-chapter-title]");
+  await expect(heading.locator('[data-diff="removed"]')).toHaveText("纸");
+  await expect(page.locator('[data-tree-row="c3"] [data-diff="removed"]')).toHaveText("纸");
+  await page.mouse.move(1430, 890);
+  await page.screenshot({ path: resolve(SHOTS, "5-chapter-heading-rename.png"), animations: "disabled" });
+});
+
+test("自查 · 时间点：描述画在详情的描述框里，左边那一行只有名字的 diff", async ({ page, world }) => {
+  proposeToolRounds(world, {
+    threadId: "e2e-live-time-point",
+    chapterId: "c3",
+    rounds: [
+      [
+        {
+          tool: "propose_time_point",
+          args: {
+            action: "edit",
+            id: "t1",
+            parent_id: null,
+            after_id: null,
+            title: "初雪那夜",
+            description: "沈砚第一次值夜。\n雪落了一夜。",
+            rationale: "live 时间点的落点",
+          },
+        },
+      ],
+    ],
+  });
+  await enterLive(page);
+  const row = page.locator('[data-row-id="t1"]');
+  await expect(row.locator('[data-diff="added"]').first()).toBeVisible();
+  await expect(row).not.toContainText("雪落了一夜");
+  const description = page.locator("[data-live-time-description]");
+  await expect(description).toContainText("雪落了一夜");
+  await expect(description.locator('[data-diff="added"]').first()).toBeVisible();
+  await expect(page.locator("[data-live-time-title] [data-diff='added']").first()).toBeVisible();
+  await expect(page.getByLabel("描述", { exact: true })).toHaveCount(0);
+  await page.mouse.move(1430, 890);
+  await page.screenshot({ path: resolve(SHOTS, "6-time-point-detail.png"), animations: "disabled" });
+});
