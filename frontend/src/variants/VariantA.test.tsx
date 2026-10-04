@@ -1205,8 +1205,13 @@ describe("空包上的故事线视图", () => {
   it("整本重读之后作者指着的那条线不在了：落到第一条，不指着空", async () => {
     const answer = globalThis.fetch;
     const OTHER = { id: "line-restored", position: 0, title: "还原出来的线", color: "#b45309" };
+    /*
+      还原出来的包里**至少两条线**，第一条 ≠ 最后一条。只有一条的话「第一条」和「最后一条」是同一条，退路写成
+      `storyLines[storyLines.length - 1]` 这一条照样绿（CONTROL 10-05 打出来的：82/82 没咬住）。
+    */
+    const LATER = { id: "line-restored-2", position: 1, title: "还原出来的第二条线", color: "#0f766e" };
     const before: Work = { ...emptyWork, lines: [LINE] };
-    const restored: Work = { ...emptyWork, revision: emptyWork.revision + 1, lines: [OTHER] };
+    const restored: Work = { ...emptyWork, revision: emptyWork.revision + 1, lines: [OTHER, LATER] };
     vi.stubGlobal(
       "fetch",
       vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
@@ -1224,5 +1229,6 @@ describe("空包上的故事线视图", () => {
 
     expect(session().lineId).toBe(OTHER.id);
     expect(screen.getByText(`${OTHER.title} · 根层`)).toBeInTheDocument();
+    expect(screen.queryByText(`${LATER.title} · 根层`)).toBeNull();
   });
 });
