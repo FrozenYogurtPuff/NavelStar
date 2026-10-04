@@ -1254,6 +1254,59 @@ describe("详情：这一份相比上一份改了什么", () => {
     expect(markedIn(whole).map((span) => span.textContent)).toEqual(["字"]);
   });
 
+  /**
+   * 作者 10-05：「diff情况下也应该正常显示换行，不要所有的内容都塌缩在一行里」。逐字对照那一段带 pre-wrap、照样分段；加一处、删一处
+   * 换行各有一枚「↵」（`markNewlines`）；短格子「改前 → 改后」那一行也带 pre-wrap。
+   */
+  it("对照里的换行：照样分段，加一处、删一处换行各有记号；短格子那一行也带 pre-wrap", async () => {
+    service(() => null, [manual, auto], {
+      compare: (from, to) => comparisonOf(from, to, { changes: from === "m1" ? [changes[0]] : [] }),
+      entry: (from, to, kind, id) => ({
+        from,
+        to,
+        kind: kind as HistoryChangeDetail["kind"],
+        id,
+        name: "青绫纸",
+        number: 3,
+        change: "changed",
+        fields: [
+          fieldOf({
+            field: "text",
+            long: true,
+            before: valueOf({ text: "甲段。乙段。\n丙段。" }),
+            after: valueOf({ text: "甲段。\n乙段。丙段。" }),
+            diff: [
+              { text: "甲段。", kind: "same" },
+              { text: "\n", kind: "added" },
+              { text: "乙段。", kind: "same" },
+              { text: "\n", kind: "removed" },
+              { text: "丙段。", kind: "same" },
+            ],
+            plus: 1,
+            minus: 1,
+          }),
+          fieldOf({ field: "title", before: valueOf({ text: "青绫\n纸" }), after: valueOf({ text: "青绫纸" }) }),
+        ],
+      }),
+    });
+    open();
+    await loaded();
+    fireEvent.click(row(/应用变更前/));
+    fireEvent.click(await detailPane().findByRole("button", { name: /第3章 青绫纸/ }));
+    const diff = await waitFor(() => {
+      const node = panel().querySelector("[data-entry-diff]");
+      if (node === null) throw new Error("对照还没画出来");
+      return node;
+    });
+    expect(diff).toHaveClass("whitespace-pre-wrap");
+    expect(diff.querySelectorAll('[data-newline="added"]')).toHaveLength(1);
+    expect(diff.querySelectorAll('[data-newline="removed"]')).toHaveLength(1);
+    const plain = [...panel().querySelectorAll("[data-field-view] p")].find((node) => !node.hasAttribute("data-entry-diff"));
+    expect(plain, "短格子那一行不在").toBeDefined();
+    expect(plain).toHaveClass("whitespace-pre-wrap");
+    expect(plain?.textContent).toContain("\n");
+  });
+
   it("短格子写「改前 → 改后」：位置写成名字、顺序写成「第 N 个」", async () => {
     service(() => null, [manual, auto], {
       compare: (from, to) =>

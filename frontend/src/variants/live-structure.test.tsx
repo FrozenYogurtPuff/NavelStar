@@ -425,6 +425,10 @@ describe("节拍行上的影子", () => {
 
     expect(beatRow("b5").dataset.liveMark).toBe("changed");
     expect(beatsOf("c3").find((one) => one.id === "b5")?.range).toEqual(was);
+    // 范围那一格（「范围从「…」到「…」」）带 pre-wrap：行内有换行时照样换行，照旧最多两行。
+    const field = beatRow("b5").querySelector('[data-live-field="range"]') as HTMLElement;
+    expect(field).toHaveClass("whitespace-pre-wrap");
+    expect(field).toHaveClass("line-clamp-2");
   });
 
   it("拆：被拆的那一拍标出来，切出来的新拍在它后面画绿影", () => {
@@ -1596,6 +1600,29 @@ describe("资料卡上的影子", () => {
     expect(session().planWork.materials.some((one) => one.id === "m9")).toBe(false);
   });
 
+  it("提议中的那张卡：正文、何时参考两框照样分段（带 pre-wrap）", () => {
+    open("world");
+    pick(
+      item({
+        id: "ma2",
+        kind: "material.add",
+        target: {},
+        payload: {
+          materialId: "m8",
+          title: "火班旧例",
+          body: "报火先报火班。\n火班到场再报巡夜司。\n夜禁不禁救火。",
+          useWhen: "写报火程序时",
+          afterId: "m1",
+        },
+      }),
+    );
+    fireEvent.click(document.querySelector('[data-live-ghost="火班旧例"]') as HTMLElement);
+    const body = document.querySelector('[data-proposed-text="body"]') as HTMLElement;
+    expect(body).toHaveClass("whitespace-pre-wrap");
+    expect(body.textContent?.split("\n")).toHaveLength(3);
+    expect(document.querySelector('[data-proposed-text="useWhen"]')).toHaveClass("whitespace-pre-wrap");
+  });
+
   it("画着影子的时候资料那三格写不出去", async () => {
     open("world");
     pick(editItem());
@@ -1626,7 +1653,7 @@ describe("资料卡上的影子", () => {
  */
 describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
   const BODY = "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。";
-  const NEW_BODY = "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。\n\n夜禁：鼓声绝，止行人。";
+  const NEW_BODY = "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。\n\n夜禁：鼓声绝，止行人。\n\n文官私第，非诏不得入。";
   const USE_WHEN = "写值夜程序、报火旧例";
   const NEW_USE_WHEN = "写值夜程序、报火旧例与失火追责";
   const twoFields = () =>
@@ -1698,8 +1725,8 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
     expect(useWhen?.textContent).not.toContain("夜禁");
     const body = document.querySelector("[data-live-material-body]");
     expect(body, "详情里正文那一框没画 diff").not.toBeNull();
-    // 逐字 diff：两边都有的标点算没动，所以按「含哪几个字」问。
-    expect(marked(body as Element, "removed")).toContain("文官私第");
+    // 中间插一段、末一句另起一段：只加不删。逐字 diff 按「含哪几个字」问（两边都有的标点算没动）。
+    expect(marked(body as Element, "removed")).toBe("");
     expect(marked(body as Element, "added")).toContain("夜禁");
     expect(marked(body as Element, "added")).toContain("鼓声绝");
     expect(body?.textContent).not.toContain("失火追责");
@@ -1719,7 +1746,7 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
     const preview = within(doc).getByRole("article", { name: "正文预览" });
     expect(marked(preview, "added")).toContain("夜禁");
     expect(marked(preview, "added")).toContain("鼓声绝");
-    expect(marked(preview, "removed")).toContain("文官私第");
+    expect(marked(preview, "removed")).toBe("");
     expect(within(doc).queryByRole("textbox")).toBeNull();
   });
 
@@ -1737,6 +1764,24 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
     expect(document.querySelector("[data-live-material-use-when]")).not.toBeNull();
     expect(document.querySelector("[data-live-material-body]")).toBeNull();
     expect(screen.getByLabelText("参考资料正文")).toHaveAttribute("readonly");
+  });
+
+  /**
+   * 作者 10-05 又一句：「diff情况下也应该正常显示换行，不要所有的内容都塌缩在一行里，可读性极差。」正文那一框分三段、加上的两处换行
+   * 各有一枚绿「↵」；左栏何时参考那一行带着 pre-wrap（照旧一行，行内的换行算数）。jsdom 里认类名，计算样式在 e2e 里量。
+   */
+  it("换行：正文那一框分三段、加上的换行各有记号；左栏何时参考那一行带 pre-wrap", () => {
+    open("world");
+    pickThree();
+    const body = document.querySelector("[data-live-material-body]") as HTMLElement;
+    expect(body).toHaveClass("whitespace-pre-wrap");
+    expect(body.querySelectorAll('[data-newline="added"]')).toHaveLength(4);
+    const copy = body.cloneNode(true) as HTMLElement;
+    for (const mark of copy.querySelectorAll("[data-newline]")) mark.remove();
+    expect(copy.textContent?.split(/\n+/)).toEqual(["夜漏尽，街使巡行。火起则先告左右巡，再告金吾。", "夜禁：鼓声绝，止行人。", "文官私第，非诏不得入。"]);
+    expect(document.querySelector("[data-live-material-use-when]")).toHaveClass("whitespace-pre-wrap");
+    expect(row().querySelector("[data-material-use-when-line]")).toHaveClass("whitespace-pre-wrap");
+    expect(document.querySelector("[data-live-material-title]")).toHaveClass("whitespace-pre-wrap");
   });
 
   it("侧栏那一条说的是另一份资料：正开着的这一份上一格都不换", () => {
@@ -1893,6 +1938,22 @@ describe("卡面上的影子", () => {
     expect(session().surface).toBe("world");
     expect(session().conceptId).toBe("k1");
     expect(session().worldTimeId).toBe("t3");
+  });
+
+  it("改描述：候选那一块照样分段（带 pre-wrap），加上的换行有记号", () => {
+    open("world");
+    pick(
+      item({
+        id: "cd2",
+        kind: "card.description",
+        target: { kind: "concept", id: "k1" },
+        payload: { description: "巡夜司夜官。\n肩上带伤，三年前在北衙抄档。" },
+        base: { exists: true, kind: "concept", id: "k1", at: "t3", description: "巡夜司夜官，已受伤。" },
+      }),
+    );
+    const block = document.querySelector("[data-live-card-text]") as HTMLElement;
+    expect(block).toHaveClass("whitespace-pre-wrap");
+    expect(block.querySelectorAll('[data-newline="added"]').length).toBeGreaterThan(0);
   });
 
   it("改描述：候选另铺一块，真实那一块照旧画着作者的字", () => {

@@ -1,6 +1,7 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { useAppearance } from "../appearance";
 import { diffChars, markClass } from "../diff";
+import { markNewlines, shownText } from "../diffMarks";
 import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
 
 /**
@@ -82,7 +83,11 @@ export function PreviewManuscript({
     段落占位插在哪：按**屏幕上铺开的那一串**（删的、增的、没动的依次连起来）算，那才是这里 `pre-wrap` 真正排的字——同编辑器按它
     自己那一串算。占位插在那个 `\n` 前面，落在哪一块色里就插在那一块里面（它宽 0、不含字，不改颜色，也不改取出来的字）。
   */
-  const gapAt = paragraphGapOffsets(parts.map((part) => part.text).join(""));
+  /*
+    删掉的换行在屏幕上不换行（`markNewlines`：一枚红「↵」、不断行），段距占位也就不该插在它那儿——按 `shownText` 算（删掉的 `\n`
+    换成一个不是换行的字，长度不变，下标照样对得上）。
+  */
+  const gapAt = paragraphGapOffsets(shownText(parts));
   let next = 0;
   let offset = 0;
   const pieces = parts.map((part) => {
@@ -92,12 +97,12 @@ export function PreviewManuscript({
     let from = 0;
     while (next < gapAt.length && gapAt[next] < offset) {
       const at = gapAt[next] - start;
-      if (at > from) inside.push(part.text.slice(from, at));
+      if (at > from) inside.push(markNewlines(part.text.slice(from, at), part.kind));
       inside.push(<span key={`gap-${gapAt[next]}`} data-paragraph-gap="" aria-hidden="true" style={look.gap} />);
       from = at;
       next += 1;
     }
-    inside.push(part.text.slice(from));
+    inside.push(markNewlines(part.text.slice(from), part.kind));
     return inside;
   });
 

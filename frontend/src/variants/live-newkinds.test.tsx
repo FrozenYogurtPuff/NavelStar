@@ -150,6 +150,22 @@ describe("live · 章纲 / 卷纲修改：默认全屏单编看 diff", () => {
     expect(session().liveOutlineOverview).toBe(false);
   });
 
+  /**
+   * 作者 10-05：「diff情况下也应该正常显示换行，不要所有的内容都塌缩在一行里」。总览里那一行的章纲 diff 照样分段（那一格带 pre-wrap），
+   * 加上的换行有一枚绿「↵」。单编里那一份是 `PreviewManuscript`，在 `diffNewlines.test.tsx` 里问。
+   */
+  it("总览里那一行的章纲 diff：照样分段，加上的换行有记号", async () => {
+    await open();
+    queue([outline("o1", "c3", "沈砚认出了青绫纸。\n他没有声张。")]);
+    const pane = await screen.findByRole("region", { name: "第3章章纲文档" });
+    fireEvent.click(within(pane).getByRole("button", { name: "退出第3章全屏编辑" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "第3章章纲文档" })).toBeNull());
+    const diff = document.querySelector<HTMLElement>('[data-outline-row="c3"] [data-live-outline]');
+    expect(diff).toHaveClass("whitespace-pre-wrap");
+    expect(diff?.querySelectorAll('[data-newline="added"]')).toHaveLength(1);
+    expect(diff?.textContent).toContain("\n");
+  });
+
   it("走开就还原：下一条不是纲，live 开的单编收起来", async () => {
     await open();
     queue([

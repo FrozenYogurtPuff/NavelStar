@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { diffChars, markClass } from "../diff";
+import { markNewlines } from "../diffMarks";
 import { previousPointId, timeTitle, versionAt } from "../model";
 import type { Tensed, Work } from "../types";
 import { Chevron } from "../ui";
@@ -58,10 +59,10 @@ export function VersionDiff({
               它之前没有任何版本，所以没有可对照的内容。
             </p>
           ) : (
-            <p className="font-serif text-[16px] leading-8 text-[#5a5149]">
+            <p data-version-diff="" className="whitespace-pre-wrap break-words font-serif text-[16px] leading-8 text-[#5a5149]">
               {parts.map((part, index) => (
                 <span key={index} className={markClass(part.kind)}>
-                  {part.text}
+                  {markNewlines(part.text, part.kind)}
                 </span>
               ))}
             </p>

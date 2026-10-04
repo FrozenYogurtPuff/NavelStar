@@ -11,6 +11,7 @@ import {
   structureWindow,
 } from "../changeList";
 import { diffChars, diffLayout, foldPeekLead, foldUnchanged, markClass } from "../diff";
+import { markNewlines } from "../diffMarks";
 import { TextChange, type TextPreview } from "./changeText";
 import { FoldText } from "./CollabRound";
 
@@ -109,7 +110,7 @@ export function FieldRows({
       {Object.entries(after).map(([key, field]) => (
         <div key={key} className="flex flex-wrap items-baseline gap-x-2 text-[14px] leading-7">
           <dt className="text-[12px] text-[#8b8177]">{field.label}</dt>
-          <dd className={`font-serif ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}>
+          <dd className={`whitespace-pre-wrap break-words font-serif ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}>
             {/*
               **新添的那一行只摆新值，不摆「（无）→」**（作者 2026-09-20：「新增的内容
               不需要~(无)~，看着很丑。所有修改应该都可以写成 diff 形式，会更好看一点。」）。
@@ -354,7 +355,7 @@ export function CardFaces({
   const detail = view.detail;
   if (detail.of === "text") {
     return (
-      <p className={`font-serif text-[15px] leading-7 ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}>
+      <p className={`whitespace-pre-wrap break-words font-serif text-[15px] leading-7 ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}>
         {detail.proposed}
       </p>
     );
@@ -389,7 +390,7 @@ export function CardPeek({ view, faint = false }: { view: CardView; faint?: bool
   return (
     <p
       data-card-peek=""
-      className={`line-clamp-2 font-serif text-[14px] leading-6 ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}
+      className={`line-clamp-2 whitespace-pre-wrap break-words font-serif text-[14px] leading-6 ${faint ? "text-[#9a938c]" : "text-[#5a5149]"}`}
     >
       {peekOf(view, faint)}
     </p>
@@ -417,7 +418,7 @@ function peekOf(view: CardView, faint: boolean) {
           </span>
         ) : (
           <span key={index} className={part.kind === "added" ? markClass("added", faint) : undefined}>
-            {part.text}
+            {markNewlines(part.text, part.kind)}
           </span>
         ),
       );
@@ -438,7 +439,7 @@ function peekOf(view: CardView, faint: boolean) {
         <span key={index}>{part.text}</span>
       ) : (
         <span key={index} className={markClass(part.kind, faint)}>
-          {part.text}
+          {markNewlines(part.text, part.kind)}
         </span>
       ),
     );

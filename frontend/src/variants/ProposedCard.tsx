@@ -64,9 +64,9 @@ export function ProposedCard({
       {family === "material" ? (
         <MaterialCardLayout
           title={<ProposedTitle>{cell("title")}</ProposedTitle>}
-          useWhen={<div className="text-[14px] text-[#675b50]">{cell("useWhen")}</div>}
+          useWhen={<div data-proposed-text="useWhen" className="whitespace-pre-wrap break-words text-[14px] text-[#675b50]">{cell("useWhen")}</div>}
           body={
-            <div className="min-h-[8rem] rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]">
+            <div data-proposed-text="body" className="min-h-[8rem] whitespace-pre-wrap break-words rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]">
               {cell("body")}
             </div>
           }
@@ -83,7 +83,7 @@ export function ProposedCard({
           existsFrom={<span className="text-[13px] text-[#675b50]">{cell("existsFrom")}</span>}
           existsUntil={<span className="text-[13px] text-[#675b50]">{cell("existsUntil")}</span>}
           description={
-            <div className="min-h-[8rem] rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]">
+            <div data-proposed-text="description" className="min-h-[8rem] whitespace-pre-wrap break-words rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]">
               {cell("description")}
             </div>
           }

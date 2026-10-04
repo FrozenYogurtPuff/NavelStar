@@ -9,6 +9,7 @@ import {
   type HistoryDiffPart,
 } from "../api/writes";
 import { markClass } from "../diff";
+import { markNewlines } from "../diffMarks";
 import { Caret } from "../ui";
 import {
   changeBlocks,
@@ -66,7 +67,7 @@ function DiffText({ parts }: { parts: HistoryDiffPart[] }) {
             </span>
           ) : (
             <span key={index} className={markClass(piece.kind)}>
-              {piece.text}
+              {markNewlines(piece.text, piece.kind)}
             </span>
           ),
         )}
@@ -125,7 +126,7 @@ function EntryDetail({ from, to, change }: { from: string; to: string; change: H
             {view.shape === "diff" ? (
               <DiffText parts={view.parts} />
             ) : (
-              <p className="mt-0.5 break-words text-[13px] leading-6 text-[#3f3934]">
+              <p className="mt-0.5 whitespace-pre-wrap break-words text-[13px] leading-6 text-[#3f3934]">
                 {view.before === null ? (
                   <span className="text-[#b3a89c]">（没有）</span>
                 ) : (

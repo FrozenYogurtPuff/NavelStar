@@ -487,7 +487,8 @@ export function TensedEditor({
               <LiveHit
                 className="mb-2 block w-full rounded-xl border border-dashed border-[#d8cfc4] bg-[#fbf7f0] p-4 font-serif text-[16px] leading-8 text-[#3b3631]"
               >
-                <div data-live-card-text="">
+                {/* 换行照原样排（`markNewlines` 头上）：描述常常是好几段。 */}
+                <div data-live-card-text="" className="whitespace-pre-wrap break-words">
                 <div className="mb-1 font-sans text-[12px] text-[#a0958a]">
                   提议改成（{viewingId === null ? "初始" : timeTitle(currentWork, viewingId)} 这一版）
                 </div>

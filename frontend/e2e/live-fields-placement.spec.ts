@@ -38,6 +38,36 @@ test.use({ viewport: { width: 1440, height: 900 } });
 const BODY_AFTER = "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。\n\n夜禁：鼓声绝，止行人。\n\n文官私第，非诏不得入。";
 const USE_WHEN_AFTER = "写值夜程序、报火旧例与失火追责";
 
+/**
+ * 一块字里几处的纵坐标（真排版量出来的）：按字找到它所在的那个文本节点，量那几个字的矩形。jsdom 量不出来，所以「三段各在各的行上」
+ * 只在这里问（作者 10-05：「diff情况下也应该正常显示换行，不要所有的内容都塌缩在一行里」）。
+ */
+async function topsOf(block: ReturnType<Page["locator"]>, needles: readonly string[]): Promise<(number | null)[]> {
+  return block.evaluate((root, words) => {
+    const topOf = (needle: string): number | null => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+        const at = (node.textContent ?? "").indexOf(needle);
+        if (at < 0) continue;
+        const range = document.createRange();
+        range.setStart(node, at);
+        range.setEnd(node, at + needle.length);
+        return range.getBoundingClientRect().top;
+      }
+      return null;
+    };
+    return words.map(topOf);
+  }, needles);
+}
+
+/** 三段依次往下：每一段都量得到，而且一段比一段低。 */
+function expectStacked(tops: readonly (number | null)[]) {
+  expect(tops.every((top) => top !== null)).toBe(true);
+  const [first, second, third] = tops as number[];
+  expect(second).toBeGreaterThan(first);
+  expect(third).toBeGreaterThan(second);
+}
+
 async function enterLive(page: Page) {
   await page.goto("/");
   await page.getByRole("button", { name: "创作", exact: true }).click();
@@ -89,8 +119,14 @@ test("参考资料进 live：左栏只有何时参考的红绿，正文框有红
   await expect(body.locator('[data-diff="added"]').first()).toBeVisible();
   await expect(body).toContainText("夜禁：鼓声绝，止行人。");
   await expect(page.getByLabel("参考资料正文", { exact: true })).toHaveCount(0);
+  // 换行：那一框是 pre-wrap（计算样式），三段各在各的行上，加上的四处换行各有一枚绿「↵」。
+  expect(await body.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe("pre-wrap");
+  expectStacked(await topsOf(body, ["金吾", "夜禁", "文官私第"]));
+  await expect(body.locator('[data-newline="added"]')).toHaveCount(4);
+  await expect(body.locator('[data-newline="added"]').first()).toBeVisible();
   await page.mouse.move(1430, 890);
   await page.screenshot({ path: resolve(SHOTS, "1-material-row-and-detail.png"), animations: "disabled" });
+  await body.screenshot({ path: resolve(SHOTS, "3-material-body-paragraphs.png"), animations: "disabled" });
 
   // —— 放大全屏：正文照样画 diff，没有可写的框。——
   await page.getByRole("button", { name: "展开参考资料正文全屏编辑" }).click();
@@ -99,6 +135,9 @@ test("参考资料进 live：左栏只有何时参考的红绿，正文框有红
   await expect(preview.locator('[data-diff="added"]').first()).toBeVisible();
   await expect(preview).toContainText("夜禁：鼓声绝，止行人。");
   await expect(doc.getByRole("textbox")).toHaveCount(0);
+  expect(await preview.evaluate((node) => getComputedStyle(node).whiteSpace)).toBe("pre-wrap");
+  expectStacked(await topsOf(preview, ["金吾", "夜禁", "文官私第"]));
+  await expect(preview.locator('[data-newline="added"]')).toHaveCount(4);
   await page.mouse.move(1430, 890);
   await page.screenshot({ path: resolve(SHOTS, "2-material-fullscreen.png"), animations: "disabled" });
 });

@@ -1,0 +1,55 @@
+import type { ReactNode } from "react";
+import type { DiffPart } from "./diff";
+
+/**
+ * diff 里的换行（作者 2026-10-05：「diff情况下也应该正常显示换行，不要所有的内容都塌缩在一行里，可读性极差。」）。
+ *
+ * 画逐字 diff 的每一处都走这一个，**样子只有一份**：
+ *
+ * - **没动的换行照原样换行**：这一格自己不管排版，靠外面那一层 `whitespace-pre-wrap`（调用点给）。原文分段的地方 diff 里照样分段。
+ * - **加上的换行**：那个位置一枚绿的小「↵」，后面**真的换行**——改完之后那里就是另起一行。
+ * - **删掉的换行**：那个位置一枚红的小「↵」，**不换行**——改完之后那两段接成了一段，摆成一行就是改完的样子。没有这一枚，删掉一处
+ *   换行在屏幕上什么都看不出来：`\n` 没有字形，划掉了也看不见。
+ *
+ * 颜色跟着它所在那一段走（外面那一层 `markClass` 的红 / 绿）。记号是 `inline-block`：删掉那一侧整段带删除线，删除线穿不进
+ * `inline-block` 里，记号本身不被划掉；`select-none`，复制一段 diff 时不把它带走。
+ *
+ * `keepBreak`：上下对照（「原文」「修改后」各摆一整段）那一种，原文那一侧的换行在原文里确实是一处换行——记号照打，换行也照换。
+ */
+export function markNewlines(
+  text: string,
+  kind: DiffPart["kind"],
+  { keepBreak = false }: { keepBreak?: boolean } = {},
+): ReactNode {
+  // 没动的、或者这一截里没有换行：原样一串字，DOM 形状和从前一模一样（有测试按孩子数认）。
+  if (kind === "same" || !text.includes("\n")) return text;
+  const lines = text.split("\n");
+  const out: ReactNode[] = [];
+  lines.forEach((line, at) => {
+    if (line !== "") out.push(line);
+    if (at === lines.length - 1) return;
+    out.push(
+      <span
+        key={`nl-${at}`}
+        data-newline={kind}
+        title={kind === "added" ? "加了一处换行" : "删了一处换行"}
+        className={NEWLINE_MARK_CLASS}
+      >
+        ↵
+      </span>,
+    );
+    if (kind === "added" || keepBreak) out.push("\n");
+  });
+  return out;
+}
+
+/** 那枚「↵」的样子：比字小一号、不带删除线、不进复制。 */
+export const NEWLINE_MARK_CLASS = "mx-px inline-block select-none font-sans text-[0.8em] leading-none opacity-80";
+
+/**
+ * 段距占位按「屏幕上铺开的那一串」算（`PreviewManuscript`）：删掉的换行在屏幕上不换行，算段落时也不能算它。把它换成一个不是换行
+ * 的字，长度不变——下标还对得上每一段的字。
+ */
+export function shownText(parts: readonly DiffPart[]): string {
+  return parts.map((part) => (part.kind === "removed" ? part.text.replaceAll("\n", "↵") : part.text)).join("");
+}

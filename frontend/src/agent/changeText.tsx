@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFoldAnchor } from "./foldAnchor";
+import { markNewlines } from "../diffMarks";
 import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react";
 import {
   CLAMP_SHOW_LINES,
@@ -196,7 +197,7 @@ function InlineDiff({
           </button>
         ) : (
           <span key={index} className={piece.kind === "folded" ? "" : markClass(piece.kind, faint)}>
-            {piece.text}
+            {piece.kind === "folded" ? piece.text : markNewlines(piece.text, piece.kind)}
           </span>
         ),
       )}
@@ -221,7 +222,8 @@ function StackedDiff({
       .filter((part) => part.kind === "same" || part.kind === keep)
       .map((part, index) => (
         <span key={index} className={part.kind === "removed" ? removed : part.kind === "added" ? added : ""}>
-          {part.text}
+          {/* 上下对照：每一侧各是一整段，原文那一侧的换行在原文里就是一处换行——记号照打，换行照换（`keepBreak`）。 */}
+          {markNewlines(part.text, part.kind, { keepBreak: true })}
         </span>
       ));
   return (

@@ -12,6 +12,7 @@ import type { ReactNode } from "react";
  */
 
 import { diffChars, markClass } from "../diff";
+import { markNewlines } from "../diffMarks";
 import type { LiveFaint, LiveFieldDiff, LiveGhost, LiveRowMark } from "../liveShadow";
 import { useSession } from "../session";
 import { useRevealItem } from "./CollabDock";
@@ -257,7 +258,7 @@ export function LiveCharDiff({ before, after }: { before: string; after: string 
         // 逐字 diff 的片段没有自己的 id，位置就是它的身份（同 `changeText.tsx`）。
         // `data-diff`：增 / 删那几段认得出来（测试、e2e 按它数，不按颜色类名猜）；没动的那几段不带。
         <span key={at} data-diff={part.kind === "same" ? undefined : part.kind} className={markClass(part.kind)}>
-          {part.text}
+          {markNewlines(part.text, part.kind)}
         </span>
       ))}
     </>
@@ -297,7 +298,7 @@ export function LiveFields({
     <LiveHit className="block w-full">
       {rest.map((field) => (
         // 最多两行：232px 的侧栏里一段引文能拖出很长，而卡上那一份是完整的。
-        <span key={field.key} className="line-clamp-2 block text-[12px] leading-5 text-[#9a8f84]">
+        <span key={field.key} data-live-field={field.key} className="line-clamp-2 block whitespace-pre-wrap text-[12px] leading-5 text-[#9a8f84]">
           {field.label}
           <span className="ml-1">
             <LiveCharDiff before={field.before} after={field.after} />

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { diffChars, markClass } from "../diff";
+import { markNewlines } from "../diffMarks";
 import { manuscriptCharacterCount } from "../manuscript";
 import { chapterLabel, volumeBuckets } from "../model";
 import type { Chapter, Volume, Work } from "../types";
@@ -30,8 +31,8 @@ function OutlineDiff({ before, after, className }: { before: string; after: stri
   return (
     <div data-live-outline="" className={`whitespace-pre-wrap ${className}`}>
       {diffChars(before, after).map((part, at) => (
-        <span key={at} className={markClass(part.kind)}>
-          {part.text}
+        <span key={at} data-diff={part.kind === "same" ? undefined : part.kind} className={markClass(part.kind)}>
+          {markNewlines(part.text, part.kind)}
         </span>
       ))}
     </div>
