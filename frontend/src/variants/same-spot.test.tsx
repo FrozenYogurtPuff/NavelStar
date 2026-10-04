@@ -152,8 +152,14 @@ describe("同一处连改几次 → 「回复」里一行「最初 → 最后」
     expect(categoryRows()).toHaveLength(0);
     expect(sidebar().querySelectorAll("[data-proposed-item-id]")).toHaveLength(0);
 
-    const summary = row.querySelector<HTMLElement>("[data-same-spot-summary]") as HTMLElement;
-    await waitFor(() => expect(within(summary).getByText("这一处被连着改了 3 次")).toBeInTheDocument());
+    /*
+      **等摘要那句话真出来，再拿摘要那一格。** 那一行是照这一轮的工具调用当场画的；摘要要等变更清单读回来才画（`ChangeListPanel` 的
+      `sameSpotOf`：读回来之前那一行里摆的是「这几条正在从变更清单里读出来…」）。~~拿到那一行就去找摘要~~：满负载时清单晚到，摘要还
+      不在，`within(null)` 当场抛（10-05 门槛撞到过；桩里 `/change-sets` 晚 300ms 回来，改前 5/5 红在这一句）。
+    */
+    const said = await within(row).findByText("这一处被连着改了 3 次");
+    const summary = said.closest<HTMLElement>("[data-same-spot-summary]") as HTMLElement;
+    expect(summary, "那句话不在摘要那一格里").not.toBeNull();
     // 合成卡的抬头：类名 + 圈数（~~「正文修改：第3章 青绫纸」~~，作者 2026-09-23 晚 P2）。
     expect(summary.querySelector("[data-collection-name]")?.textContent).toBe("正文修改");
     expect(summary.querySelector("[data-collection-count]")?.textContent).toBe("3");

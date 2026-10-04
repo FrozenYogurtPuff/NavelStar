@@ -241,28 +241,41 @@ describe("顶栏那颗点 · 防抖窗口里也得说实话", () => {
   });
 
   it("does not let an unrelated write's success speak for the edit still waiting", async () => {
-    vi.stubGlobal(
-      "fetch",
-      vi.fn(async () => json(200, { revision: 9 })),
+    const fetchMock = vi.fn(
+      async (_input: RequestInfo | URL, _init?: RequestInit) => json(200, { revision: 9 }),
     );
+    vi.stubGlobal("fetch", fetchMock);
     const session = mount();
     const [first] = session().planWork.materials;
 
-    act(() => {
-      session().updateMaterial(first.id, { body: "还等在防抖里" });
-    });
-    // 另一笔立刻发出去的写入落库了——它不是刚才那一笔，它替不了刚才那一笔说话。
-    await act(async () => {
-      session().insertConcept();
-      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
-    });
+    /*
+      **防抖那 300 毫秒用假的计时器钉住**（只假 `setTimeout` / `clearTimeout`，同 `live-scrubber.test.tsx`）。这一条问的是「那一笔**还等在
+      防抖里**的时候」顶栏说什么；~~按真时钟等~~，满负载时从改资料那一下到下面那句断言之间墙上走过 300 毫秒，合并器到点把那一笔发出去、
+      落库，那一刻说「已保存」是真话，这一条却红了（10-05 撞到过；改资料之后同步空转 400 毫秒，改前 5/5 红在「保存中」那一句）。
+      钉住之后「还等在防抖里」由测试说了算：不推时间它就一直等着，到 `flushMaterialWrites()` 才发。挂载照旧用真计时器，钉在挂载之后。
+    */
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      act(() => {
+        session().updateMaterial(first.id, { body: "还等在防抖里" });
+      });
+      // 另一笔立刻发出去的写入落库了——它不是刚才那一笔，它替不了刚才那一笔说话。
+      await act(async () => {
+        session().insertConcept();
+        for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+      });
 
-    expect(dot()).toContain("保存中");
+      // 前提：往包里写的只发出去这一笔（设定卡），资料那一笔还在合并器里——不然下面那句问的不是「还等着的那一笔」。
+      expect(fetchMock.mock.calls.filter(([input, init]) => isPackageWrite(input, init))).toHaveLength(1);
+      expect(dot()).toContain("保存中");
 
-    await act(async () => {
-      session().flushMaterialWrites();
-      for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
-    });
+      await act(async () => {
+        session().flushMaterialWrites();
+        for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+      });
+    } finally {
+      vi.useRealTimers();
+    }
     await waitFor(() => expect(dot()).toContain("已保存"));
   });
 });
