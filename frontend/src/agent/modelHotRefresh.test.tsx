@@ -186,8 +186,13 @@ function renderBoth() {
   );
 }
 
-/** 作者在面板里从零配好一个模型：地址、key、模型名，然后保存。 */
-function configureAModel() {
+/**
+ * 作者在面板里从零配好一个模型：点开那一档、按「编辑档案」，填地址、key、模型名，然后保存。
+ * （2026-10-04 起打开设置谁都没选，地址和 key 只在「编辑」里填得进。）
+ */
+async function configureAModel() {
+  fireEvent.click(await screen.findByRole("radio", { name: PROVIDER }));
+  fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
   fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: BASE_URL } });
   fireEvent.change(screen.getByLabelText("API key"), { target: { value: "sk-live-abcdef" } });
   fireEvent.change(screen.getByLabelText("手动添加模型名"), { target: { value: NEW_MODEL } });
@@ -213,7 +218,7 @@ describe("D-2b 配好模型之后，对话面板当场活过来", () => {
     */
     const thread = screen.getByTestId("collab-thread");
 
-    configureAModel();
+    await configureAModel();
     await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
 
     // 这就是作者报的那件事：**这一句必须自己消失**。
@@ -235,7 +240,7 @@ describe("D-2b 配好模型之后，对话面板当场活过来", () => {
       expect(screen.getByRole("button", { name: "去设置里配" })).toBeInTheDocument(),
     );
 
-    configureAModel();
+    await configureAModel();
     await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
 
     await waitFor(() => expect(screen.queryByRole("button", { name: "去设置里配" })).toBeNull());
@@ -253,8 +258,8 @@ describe("D-2b 反向：没配好就还是要停用", () => {
     renderBoth();
 
     await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
-    // 设置读回来之后（面板上 Base URL 那一栏出现了内容就是读到了）再看一次。
-    await waitFor(() => expect(screen.getByLabelText("API key")).toBeInTheDocument());
+    // 设置读回来之后（面板上档案那一行出现了就是读到了；2026-10-04 起谁都没选时没有 key 那一栏）再看一次。
+    await waitFor(() => expect(screen.getByRole("radio", { name: PROVIDER })).toBeInTheDocument());
     expect(screen.getByText("对话暂时停用")).toBeInTheDocument();
     expect(screen.queryByLabelText("对这一章说点什么")).toBeNull();
   });
@@ -269,7 +274,10 @@ describe("D-2b 反向：没配好就还是要停用", () => {
     renderBoth();
 
     await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByLabelText("Base URL")).toBeInTheDocument());
+    // 点开那一档、按「编辑档案」（2026-10-04 起地址和 key 只在「编辑」里填得进）。
+    fireEvent.click(await screen.findByRole("radio", { name: PROVIDER }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
+    await waitFor(() => expect(screen.getByLabelText("Base URL")).toBeEnabled());
     const before = probes.length;
 
     // 只填地址和 key，一个模型都不勾。
@@ -326,7 +334,8 @@ describe("D-2b 没有第二套通知机制", () => {
     renderBoth();
 
     await waitFor(() => expect(screen.getByText("对话暂时停用")).toBeInTheDocument());
-    await waitFor(() => expect(screen.getByLabelText("Base URL")).toBeInTheDocument());
+    // 设置读回来了：档案那一行出现。（2026-10-04 起谁都没选时没有 Base URL 那一格。）
+    await waitFor(() => expect(screen.getByRole("radio", { name: PROVIDER })).toBeInTheDocument());
     const settled = probes.length;
 
     await new Promise((resolve) => setTimeout(resolve, 300));

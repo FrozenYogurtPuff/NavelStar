@@ -195,7 +195,11 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
       "aria-current",
       "page",
     );
-    expect(await within(dialog).findByLabelText("Base URL")).toBeInTheDocument();
+    // 右边真的是模型面板：档案列表在，点开那一档就是地址那一格。（2026-10-04 起谁都没选时
+    // 那一格不画，要先点一行。）
+    expect(await within(dialog).findByRole("list", { name: "服务商档案" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "本机" }));
+    expect(within(dialog).getByLabelText("Base URL")).toBeInTheDocument();
   });
 
   it("停用着：输入框就在底栏那个常驻挂点里，而且真的发不出去", async () => {
@@ -262,6 +266,9 @@ describe("对话停用的告示挂在底栏那一条里，目录上也看得见"
 
     fireEvent.click(within(dock()).getByRole("button", { name: "去设置里配" }));
     const dialog = await screen.findByRole("dialog", { name: "项目设置" });
+    // 点开那一档、按「编辑档案」：地址和 key 只在「编辑」里填得进（2026-10-04）。
+    fireEvent.click(await within(dialog).findByRole("radio", { name: "本机" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "编辑档案" }));
     fireEvent.change(await within(dialog).findByLabelText("Base URL"), {
       target: { value: BASE_URL },
     });

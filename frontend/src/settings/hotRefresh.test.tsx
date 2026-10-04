@@ -190,7 +190,9 @@ describe("A4 面板里勾上的模型，不刷新页面就出现在选择器里"
     // 起点：选择器只列着那一个已启用的模型。屏幕上是「档案名 · 模型名」。
     await waitFor(() => expect(options()).toEqual(["未指定模型", SHOWN("gpt-4o-mini")]));
 
-    // 作者在面板里加一个模型并保存。**中间没有任何一次重新挂载、没有整页刷新。**
+    // 作者在面板里点开那一档（2026-10-04 起打开设置谁都没选，模型那一块要点一行才出来），
+    // 加一个模型并保存。**中间没有任何一次重新挂载、没有整页刷新。**
+    fireEvent.click(screen.getByRole("radio", { name: PROVIDER }));
     fireEvent.change(screen.getByLabelText("手动添加模型名"), { target: { value: NEW_MODEL } });
     fireEvent.click(screen.getByRole("button", { name: /添加/ }));
     expect(await screen.findByLabelText(NEW_MODEL)).toBeChecked();
@@ -210,6 +212,8 @@ describe("A4 面板里勾上的模型，不刷新页面就出现在选择器里"
     // 整串比，不是子串比：`gpt-4o` 是 `gpt-4o-mini` 的前缀，子串比这一条永远绿。
     await waitFor(() => expect(options()).toContain(SHOWN("gpt-4o")));
 
+    // 点开那一档（「看」里模型那一块就能改），取消勾选。
+    fireEvent.click(screen.getByRole("radio", { name: PROVIDER }));
     fireEvent.click(screen.getByLabelText("gpt-4o"));
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
@@ -249,7 +253,11 @@ describe("A4 面板里勾上的模型，不刷新页面就出现在选择器里"
     statefulBackend({ enabledModels: ["gpt-4o-mini", "gpt-4o"] });
     renderBoth();
 
+    // 点开那一档、按「编辑档案」：草稿只在「编辑」里敲得进去。
+    fireEvent.click(await screen.findByRole("radio", { name: PROVIDER }));
     await waitFor(() => expect(screen.getByLabelText("Base URL")).toHaveValue(BASE_URL));
+    fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
+    await waitFor(() => expect(screen.getByLabelText("Base URL")).toBeEnabled());
 
     const draft = "https://api.other.com/v1";
     fireEvent.change(screen.getByLabelText("Base URL"), { target: { value: draft } });
@@ -315,6 +323,8 @@ describe("A4 `AgentPicker` 里没有轮询 / 定时器 / focus 重读", () => {
     renderBoth();
 
     await waitFor(() => expect(screen.getByLabelText("这本书用哪个模型")).toBeInTheDocument());
+    // 点一行是纯前端的，不该多出一次读。
+    fireEvent.click(await screen.findByRole("radio", { name: PROVIDER }));
     await waitFor(() => expect(screen.getByLabelText("Base URL")).toHaveValue(BASE_URL));
 
     expect(reads).toHaveLength(1);

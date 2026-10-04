@@ -80,7 +80,8 @@ function press(key: string, shiftKey = false): void {
 async function mountModal(onClose = vi.fn()) {
   render(<SettingsModal onClose={onClose} />);
   const dialog = await screen.findByRole("dialog", { name: "项目设置" });
-  await screen.findByLabelText("Base URL");
+  // 设置读回来了：档案那一行出现。（2026-10-04 起谁都没选时没有 Base URL 那一格，不能再拿它当信号。）
+  await screen.findByRole("radio", { name: "OpenAI 正式" });
   return { dialog, onClose };
 }
 
@@ -95,7 +96,8 @@ async function openFromWorkMenu() {
   const trigger = screen.getByRole("button", { name: "项目设置" });
   fireEvent.click(trigger);
   const dialog = await screen.findByRole("dialog", { name: "项目设置" });
-  await screen.findByLabelText("Base URL");
+  // 设置读回来了：档案那一行出现。（2026-10-04 起谁都没选时没有 Base URL 那一格，不能再拿它当信号。）
+  await screen.findByRole("radio", { name: "OpenAI 正式" });
   return { trigger, dialog };
 }
 

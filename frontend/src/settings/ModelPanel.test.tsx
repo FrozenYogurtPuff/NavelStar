@@ -126,9 +126,30 @@ function keyLeakedOutsideItsOwnInput(secret: string): boolean {
   return clone.innerHTML.includes(secret);
 }
 
+/**
+ * 打开面板、点那一档：落在「看」。
+ *
+ * 2026-10-04 起打开设置时谁都没选，下面那块详情（Base URL、key、模型）不画——作者：「只有点击
+ * 已有档案，选择编辑档案或者新建档案的时候，才会显示下面的模型列表」。所以先点那一行。**等的
+ * 东西一个字没少**：还是等到 Base URL 那一格读回了存着的地址。
+ */
 async function renderPanel() {
   render(<ModelPanel />);
+  fireEvent.click(await screen.findByRole("radio", { name: PROFILE.name }));
   await waitFor(() => expect(screen.getByLabelText("Base URL")).toHaveValue(PROFILE.baseUrl));
+}
+
+/**
+ * 再按「编辑档案」：地址、key 解锁。
+ *
+ * 这个文件里凡是往那两格里敲字的、或者问「编辑时保存发出去的 key 是哪一态」的，都从这里起——
+ * 「看」的时候那两格锁着，保存发的是存着的原值（`profiles.test.tsx`「看 / 编辑」那一组）。
+ */
+async function renderEditing() {
+  await renderPanel();
+  fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
+  await waitFor(() => expect(screen.getByLabelText("Base URL")).toBeEnabled());
+  expect(screen.getByLabelText("API key")).toBeEnabled();
 }
 
 describe("key 绝不回填进输入框", () => {
@@ -149,11 +170,18 @@ describe("key 绝不回填进输入框", () => {
     expect(input).toHaveAttribute("placeholder", KEY_CONFIGURED_PLACEHOLDER);
     expect(screen.queryByText("已配置 · …cdef")).not.toBeInTheDocument();
     expect(document.body.textContent).not.toContain("…cdef");
+
+    // 「看」是锁着的那一格；按「编辑档案」解锁之后也一样：解锁不等于把已存的那一份填回来。
+    fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
+    await waitFor(() => expect(screen.getByLabelText("API key")).toBeEnabled());
+    expect(screen.getByLabelText("API key")).toHaveValue("");
+    expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", KEY_CONFIGURED_PLACEHOLDER);
+    expect(document.body.textContent).not.toContain("…cdef");
   });
 
   it("没碰过输入框、地址也没换 → 发出去的 apiKey 是 null", async () => {
     const calls = stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     // **地址不动。** 换了地址是另一回事，见「换了 Base URL 就不再用已存的那把 key」。
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -163,7 +191,7 @@ describe("key 绝不回填进输入框", () => {
 
   it("动手清空再保存 → 发出去的是空串（显式清除），不是 null", async () => {
     const calls = stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     const input = screen.getByLabelText("API key");
     fireEvent.change(input, { target: { value: "x" } });
@@ -175,7 +203,7 @@ describe("key 绝不回填进输入框", () => {
 
   it("刚存完一份新 key，重读之后输入框还是空的", async () => {
     stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: PLAINTEXT } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -201,7 +229,7 @@ describe("明文只活在一次 PUT 的请求体里", () => {
       });
     }
     const calls = stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: PLAINTEXT } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -242,7 +270,7 @@ describe("明文只活在一次 PUT 的请求体里", () => {
 
   it("保存失败时那句提示里也没有 key", async () => {
     stubBackend({ provider: () => json(500, { error: "boom", detail: "写不进去" }) });
-    await renderPanel();
+    await renderEditing();
 
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: PLAINTEXT } });
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -252,6 +280,9 @@ describe("明文只活在一次 PUT 的请求体里", () => {
     // 除了那个框，别处一个字都不许有——尤其是那句错误提示。
     expect(screen.getByLabelText("API key")).toHaveValue(PLAINTEXT);
     expect(keyLeakedOutsideItsOwnInput(PLAINTEXT)).toBe(false);
+    // 没存上就还在「编辑」：框没锁，改一下就能再按一次保存。
+    expect(screen.getByLabelText("API key")).toBeEnabled();
+    expect(screen.getByLabelText("Base URL")).toBeEnabled();
   });
 });
 
@@ -363,7 +394,7 @@ describe("A1.2 key 输入框下面那段说明不再渲染", () => {
       密钥——而屏幕上没有一处提过这件事。
     */
     stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     fireEvent.change(screen.getByLabelText("Base URL"), {
       target: { value: "https://api.other.com/v1" },
@@ -387,11 +418,17 @@ describe("A2 圆点是形状，不是内容", () => {
       正常，下一轮对话才以一句 401 露出来。
     */
     expect(input).toHaveValue("");
+
+    // 「编辑」里同一格同一条。
+    fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
+    await waitFor(() => expect(screen.getByLabelText("API key")).toBeEnabled());
+    expect(screen.getByLabelText("API key")).toHaveAttribute("placeholder", KEY_CONFIGURED_PLACEHOLDER);
+    expect(screen.getByLabelText("API key")).toHaveValue("");
   });
 
   it("不碰输入框直接保存 → 发出去的 `apiKey` 还是 `null`，尤其不是那串圆点", async () => {
     const calls = stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
@@ -471,12 +508,34 @@ describe("A3 没有「看一眼已存的 key」这个开关", () => {
       多半还在路上。不等，这一条会按微任务的先后随机红。
     */
     await screen.findByRole("button", { name: "更新索引" });
+    /*
+      2026-10-04 起多了「看 / 编辑」两种状态，清单按状态各点一遍：「看」多一颗「编辑档案」，
+      「编辑」换成「取消」。**两边都不许多出别的**——翻出明文的开关在哪一种状态里冒出来都一样。
+    */
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "+新建档案",
+      "改名",
+      "删除",
+      "编辑档案",
+      "获取模型列表",
+      "+添加",
+      "保存",
+      "更新索引",
+    ]);
+
+    fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
+    await waitFor(() => expect(screen.getByLabelText("API key")).toBeEnabled());
+    expect(screen.getByLabelText("API key")).toHaveAttribute("type", "password");
+    for (const name of [/显示/, /查看/, /眼睛/, /明文/, /show/i, /reveal/i]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
     expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
       "+新建档案",
       "改名",
       "删除",
       "获取模型列表",
       "+添加",
+      "取消",
       "保存",
       "更新索引",
     ]);
@@ -606,7 +665,7 @@ describe("换了 Base URL 就不再用已存的那把 key", () => {
 
   it("改了地址、没碰 key → **拉列表**的出站请求体里是空串，不是 null", async () => {
     const calls = stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     typeBaseUrl(OTHER);
     fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
@@ -622,7 +681,7 @@ describe("换了 Base URL 就不再用已存的那把 key", () => {
 
   it("改了地址、没碰 key → **保存**的出站请求体里也是空串", async () => {
     const calls = stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     typeBaseUrl(OTHER);
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
@@ -634,7 +693,7 @@ describe("换了 Base URL 就不再用已存的那把 key", () => {
 
   it("改了地址又填了新 key → 发的是新 key", async () => {
     const calls = stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     typeBaseUrl(OTHER);
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: NEW_KEY } });
@@ -646,7 +705,7 @@ describe("换了 Base URL 就不再用已存的那把 key", () => {
 
   it("把地址改回读回来的那一份 → 又回到 null", async () => {
     const calls = stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     typeBaseUrl(OTHER);
     typeBaseUrl(PROFILE.baseUrl);
@@ -658,7 +717,7 @@ describe("换了 Base URL 就不再用已存的那把 key", () => {
 
   it("面板上那句提示是**常驻**的，不是一闪而过", async () => {
     stubBackend();
-    await renderPanel();
+    await renderEditing();
 
     expect(screen.queryByText(OTHER_PROVIDER_KEY_NOTE)).not.toBeInTheDocument();
 

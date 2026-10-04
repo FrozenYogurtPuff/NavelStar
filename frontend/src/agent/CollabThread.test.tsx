@@ -1658,7 +1658,11 @@ describe("停用时有一条去得到设置的路", () => {
       "aria-current",
       "page",
     );
-    expect(await within(dialog).findByLabelText("Base URL")).toBeInTheDocument();
+    // 右边真的是模型面板：档案列表在，点开那一档就是地址那一格。（2026-10-04 起谁都没选时
+    // 那一格不画，要先点一行。）
+    expect(await within(dialog).findByRole("list", { name: "服务商档案" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "OpenAI 正式" }));
+    expect(within(dialog).getByLabelText("Base URL")).toBeInTheDocument();
   });
 
   it("这个入口是**增量**：把它拿掉，停用态该说的话、该藏的输入框一个都不变", async () => {

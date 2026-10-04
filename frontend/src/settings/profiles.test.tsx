@@ -4,7 +4,13 @@ import { PROFILE_ENABLE_MISSING, PROFILE_RENAME_MISSING } from "../api/settings"
 import { AgentPicker } from "./AgentPicker";
 import { indexStatus } from "./indexStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
-import { BLANK_PROFILE_NAME, KEY_NOT_NEEDED, NEW_PROFILE_NAME, NO_PROFILES_YET } from "./panel";
+import {
+  BLANK_PROFILE_NAME,
+  KEY_CONFIGURED_PLACEHOLDER,
+  KEY_NOT_NEEDED,
+  NEW_PROFILE_NAME,
+  NO_PROFILES_YET,
+} from "./panel";
 
 /**
  * provider 档案：启用/停用、编辑焦点、新建、删除、改名，以及「无需 key」。
@@ -302,6 +308,27 @@ const enableSwitch = (name: string) =>
   screen.getByRole("checkbox", { name: `启用档案「${name}」` });
 const keyInput = () => screen.getByLabelText("API key");
 const baseUrlInput = () => screen.getByLabelText("Base URL");
+const keylessBox = () => screen.getByLabelText(KEY_NOT_NEEDED);
+
+const A_URL = "http://127.0.0.1:11434/v1";
+const B_URL = "https://api.openai.com/v1";
+
+/**
+ * 点那一行，等详情读回那一档存着的地址。点完落在「看」：地址、key、无需 key 锁着。
+ *
+ * 2026-10-04 起打开设置时谁都没选（作者：「只有点击已有档案…才会显示下面的模型列表」），
+ * 原来那些「一打开就从第一档的框开始」的用例，现在先点那一行——**点完问的东西一个字没少**。
+ */
+async function look(name: string, url: string) {
+  fireEvent.click(await screen.findByRole("radio", { name }));
+  await waitFor(() => expect(baseUrlInput()).toHaveValue(url));
+}
+
+/** 「看」→「编辑」：按「编辑档案」，等地址那一格解锁。往地址 / key 里敲字的用例都要先过这一步。 */
+async function startEditing() {
+  fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
+  await waitFor(() => expect(baseUrlInput()).toBeEnabled());
+}
 
 /*
   改名那三个控件，一样按名字认。**改名的入口和框都带着那一档的名字**，理由和「删除」
@@ -416,8 +443,11 @@ describe("判据 1：启用/停用一档，选择器的选项跟着变，不刷�
     const { state, calls } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    // 设置读回来了、谁都还没选：从这一刻起数。两次点击（谁都没选 → A → B）都不许发请求。
+    await waitFor(() => expect(options()).toEqual(["未指定模型", A_MODEL, B_MODEL]));
     const before = calls.length;
+    await look(OLLAMA, A_URL);
+    expect(calls.length).toBe(before);
 
     fireEvent.click(profileRadio(OPENAI));
 
@@ -540,7 +570,7 @@ describe("判据 2：key 输入框的 value 永远不被回填", () => {
     statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
     expect(keyInput()).toHaveValue("");
 
     // profile-b 磁盘上有一把 key（`configured: true, hint: "…1234"`）。
@@ -559,7 +589,7 @@ describe("判据 2：key 输入框的 value 永远不被回填", () => {
     statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
     fireEvent.click(profileRadio(OPENAI));
     await waitFor(() => expect(baseUrlInput()).toHaveValue("https://api.openai.com/v1"));
 
@@ -575,7 +605,8 @@ describe("判据 2：key 输入框的 value 永远不被回填", () => {
     statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
+    await startEditing();
     fireEvent.change(keyInput(), { target: { value: "sk-live-9999" } });
 
     expect(keyInput()).toHaveValue("sk-live-9999");
@@ -652,7 +683,8 @@ describe("判据 4：勾上「无需 key」，那一格锁上，屏幕上不出�
     statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
+    await startEditing();
     expect(keyInput()).not.toBeDisabled();
 
     fireEvent.click(screen.getByLabelText(KEY_NOT_NEEDED));
@@ -672,7 +704,8 @@ describe("判据 4：勾上「无需 key」，那一格锁上，屏幕上不出�
     const { state } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
+    await startEditing();
     fireEvent.click(screen.getByLabelText(KEY_NOT_NEEDED));
 
     await waitFor(() => expect(screen.getByLabelText(KEY_NOT_NEEDED)).toBeChecked());
@@ -685,13 +718,16 @@ describe("判据 4：勾上「无需 key」，那一格锁上，屏幕上不出�
     statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
+    await startEditing();
     fireEvent.click(screen.getByLabelText(KEY_NOT_NEEDED));
     await waitFor(() => expect(screen.getByLabelText(KEY_NOT_NEEDED)).toBeChecked());
 
     fireEvent.click(profileRadio(OPENAI));
 
     await waitFor(() => expect(screen.getByLabelText(KEY_NOT_NEEDED)).not.toBeChecked());
+    // 点一行落在「看」，那一格本来就锁着；要问的是「无需 key」那道锁跟没跟过来，得进「编辑」问。
+    await startEditing();
     expect(keyInput()).not.toBeDisabled();
   });
 
@@ -714,7 +750,8 @@ describe("判据 4：勾上「无需 key」，那一格锁上，屏幕上不出�
     const { state } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
+    await startEditing();
     // 先确认这句话不是本来就挂在那儿的——不然这一条对「根本没提示」也是绿的。
     expect(screen.queryByText("已保存。")).toBeNull();
 
@@ -736,9 +773,10 @@ describe("判据 4：勾上「无需 key」，那一格锁上，屏幕上不出�
     const { state } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
     fireEvent.click(profileRadio(OPENAI));
     await waitFor(() => expect(baseUrlInput()).toHaveValue("https://api.openai.com/v1"));
+    await startEditing();
 
     fireEvent.click(screen.getByLabelText(KEY_NOT_NEEDED));
 
@@ -764,9 +802,10 @@ describe("判据 5：每一档比的是**它自己**存着的那个地址", () =
     const { sent, state } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
     fireEvent.click(profileRadio(OPENAI));
     await waitFor(() => expect(baseUrlInput()).toHaveValue("https://api.openai.com/v1"));
+    await startEditing();
 
     fireEvent.change(baseUrlInput(), { target: { value: "http://127.0.0.1:11434/v1" } });
 
@@ -789,9 +828,11 @@ describe("判据 5：每一档比的是**它自己**存着的那个地址", () =
     const { sent, state } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
     fireEvent.click(profileRadio(OPENAI));
     await waitFor(() => expect(baseUrlInput()).toHaveValue("https://api.openai.com/v1"));
+    // 进「编辑」再按保存：问的是「编辑时地址没动，key 还是 `null`」。「看」的时候 `null` 是写死的，问不出这一句。
+    await startEditing();
 
     fireEvent.click(screen.getByRole("button", { name: "保存" }));
 
@@ -837,7 +878,7 @@ describe("探模型列表：探的是**正在编辑的那一档**", () => {
     const { sent } = twoPools();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
     fireEvent.click(profileRadio(OPENAI));
     await waitFor(() => expect(baseUrlInput()).toHaveValue("https://api.openai.com/v1"));
 
@@ -856,7 +897,7 @@ describe("探模型列表：探的是**正在编辑的那一档**", () => {
     const { sent } = twoPools();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
     fireEvent.click(pullButton());
 
     await waitFor(() => expect(poolBox(A_ONLY)).toBeInTheDocument());
@@ -881,7 +922,7 @@ describe("新建一档", () => {
     const { sent, state } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
 
     fireEvent.click(screen.getByRole("button", { name: /新建档案/ }));
 
@@ -902,7 +943,7 @@ describe("新建一档", () => {
     statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
 
     fireEvent.click(screen.getByRole("button", { name: /新建档案/ }));
 
@@ -920,7 +961,7 @@ describe("新建一档", () => {
     const { sent } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
     fireEvent.click(screen.getByRole("button", { name: /新建档案/ }));
 
     await waitFor(() => expect(enableSwitch(NEW_PROFILE_NAME)).toBeChecked());
@@ -931,7 +972,7 @@ describe("新建一档", () => {
     const { state } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(baseUrlInput()).toHaveValue("http://127.0.0.1:11434/v1"));
+    await look(OLLAMA, A_URL);
     fireEvent.click(profileRadio(OPENAI));
     await waitFor(() => expect(baseUrlInput()).toHaveValue("https://api.openai.com/v1"));
 
@@ -956,8 +997,9 @@ describe("新建一档", () => {
     renderBoth();
 
     expect(await screen.findByText(NO_PROFILES_YET)).toBeInTheDocument();
-    // 「保存」按不动（没有一档可写），但那条出路是可点的。
-    expect(screen.getByRole("button", { name: "保存" })).toBeDisabled();
+    // 「保存」发不出去（没有一档可写）——~~按钮灰着~~，2026-10-04 起谁都没选时详情整块不画，
+    // 连那颗按钮都没有；那条出路是可点的。
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
 
     fireEvent.click(screen.getByRole("button", { name: /新建档案/ }));
 
@@ -974,7 +1016,7 @@ describe("删掉一档", () => {
     statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(profileRadio(OLLAMA)).toBeChecked());
+    await look(OLLAMA, A_URL);
 
     fireEvent.click(screen.getByRole("button", { name: `删掉档案「${OPENAI}」` }));
 
@@ -982,22 +1024,54 @@ describe("删掉一档", () => {
     expect(profileRadio(OLLAMA)).toBeChecked();
   });
 
-  it("删掉正在编辑的那一档，编辑焦点自己退到第一档，选择器跟着换", async () => {
+  it("删掉正在看的那一档：回到谁都没选，选择器跟着换", async () => {
     /*
-      这一侧**不补一句 `setEditingId(...)`**：`editingId` 指向一个不在了的 id 时，
-      `editing` 自己退到 `profiles[0]`。补一句就是在两个地方各挑一次「接下来编辑谁」，
-      迟早挑出两个不一样的答案。
+      ~~删掉正在编辑的那一档，编辑焦点自己退到第一档（`editing` 退到 `profiles[0]`）~~ ——
+      那条退路作者 2026-10-04 推翻了：详情只给作者点出来的那一档。删掉正在看的那一档，**谁都
+      不替他挑**：列表里一行都不选中，下面那块详情收起来。
+
+      证伪：把「退到 `profiles[0]`」装回去，这一条红在 `not.toBeChecked()` 上——剩下那一档被
+      选中了，详情里摆着它的地址。
     */
     statefulBackend();
     renderBoth();
 
     await waitFor(() => expect(options()).toEqual(["未指定模型", A_MODEL, B_MODEL]));
+    await look(OLLAMA, A_URL);
 
     fireEvent.click(screen.getByRole("button", { name: `删掉档案「${OLLAMA}」` }));
 
-    await waitFor(() => expect(profileRadio(OPENAI)).toBeChecked());
+    await waitFor(() => expect(screen.queryByRole("radio", { name: OLLAMA })).toBeNull());
     await waitFor(() => expect(options()).toEqual(["未指定模型", B_MODEL]));
-    expect(baseUrlInput()).toHaveValue("https://api.openai.com/v1");
+    expect(profileRadio(OPENAI)).not.toBeChecked();
+    expect(screen.queryByLabelText("Base URL")).toBeNull();
+    expect(screen.queryByLabelText("API key")).toBeNull();
+  });
+
+  it("删掉的那一档又被读回来（同一个 id），详情不会自己弹出来", async () => {
+    /*
+      `remove()` 里那句「被删的正是在看的那一档就清成 `null`」守的是这一种：只靠「找不到那个
+      id 就是 `null`」的话，`shown` 还攥着那个 id——另一个窗口建了一档、拿到同一个 `profile-N`，
+      这一侧任何一次重读都会把它读回来，详情自己弹出来，还带着删之前那一档的「编辑」。
+
+      证伪：把那一句拿掉，这一条红在最后两句上。
+    */
+    const { state } = statefulBackend();
+    renderBoth();
+
+    await look(OPENAI, B_URL);
+    await startEditing();
+    fireEvent.click(screen.getByRole("button", { name: `删掉档案「${OPENAI}」` }));
+    await waitFor(() => expect(screen.queryByRole("radio", { name: OPENAI })).toBeNull());
+    expect(screen.queryByLabelText("Base URL")).toBeNull();
+
+    // 另一个窗口又建回了同一个 id 的一档；扳一下 A 的开关，这一侧重读一次就把它读回来了。
+    state.profiles.push(profileB());
+    fireEvent.click(enableSwitch(OLLAMA));
+    await waitFor(() => expect(profileRadio(OPENAI)).toBeInTheDocument());
+
+    expect(profileRadio(OPENAI)).not.toBeChecked();
+    expect(screen.queryByLabelText("Base URL")).toBeNull();
   });
 
   it("删最后一档时把后端那句话原样显示，档案还在", async () => {
@@ -1006,7 +1080,7 @@ describe("删掉一档", () => {
     statefulBackend({ profiles: [profileA()] });
     renderBoth();
 
-    await waitFor(() => expect(profileRadio(OLLAMA)).toBeChecked());
+    await look(OLLAMA, A_URL);
 
     fireEvent.click(screen.getByRole("button", { name: `删掉档案「${OLLAMA}」` }));
 
@@ -1123,7 +1197,7 @@ describe("给一档改名", () => {
     const { state, sent } = statefulBackend();
     renderBoth();
 
-    await waitFor(() => expect(profileRadio(OLLAMA)).toBeChecked());
+    await look(OLLAMA, A_URL);
 
     fireEvent.click(renameButton(OPENAI));
     fireEvent.change(nameInput(OPENAI), { target: { value: RENAMED } });
@@ -1208,6 +1282,392 @@ describe("给一档改名", () => {
     expect(sent.length).toBe(before);
     expect(screen.queryByLabelText(`档案「${OPENAI}」的新名字`)).toBeNull();
     expect(storedB(state).name).toBe(OPENAI);
+  });
+});
+
+/**
+ * 发出去之前先停住的那一条：`profileId` 是这一档的 `PUT /settings/provider` 在 `release()` 之前
+ * 不落地。用来造「存的路上作者又点了别的」——这一层不排定时器，只让那一条晚到。
+ */
+function holdSave(profileId: string): () => void {
+  const answer = globalThis.fetch;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/settings/provider") && init?.method === "PUT") {
+        const body = JSON.parse(String(init.body)) as { profileId?: string };
+        if (body.profileId === profileId) await gate;
+      }
+      return answer(input, init);
+    }),
+  );
+  return release;
+}
+
+/**
+ * 「获取模型列表」按**地址**答：`at` 里写了的地址回那一份（字符串就是那句失败的话），
+ * 别的照 `statefulBackend` 回那一档的 `availableModels`。真后端也是这样——探的是哪个地址，
+ * 回的就是那家的列表。
+ */
+function modelsByAddress(at: Record<string, string[] | string>): void {
+  const answer = globalThis.fetch;
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.endsWith("/settings/provider/models")) {
+        const body = JSON.parse(String(init?.body)) as { baseUrl: string };
+        const there = at[body.baseUrl];
+        if (typeof there === "string") return json({ models: [], error: "unreachable", reason: there });
+        if (there !== undefined) return json({ models: there });
+      }
+      return answer(input, init);
+    }),
+  );
+}
+
+describe("看 / 编辑：列表和详情分开（作者 2026-10-04）", () => {
+  /*
+    作者原话：「项目设置-服务商档案里，隔离开档案item和下面的BASE URL、API key和模型列表。只有点击
+    已有档案，选择编辑档案或者新建档案的时候，才会显示下面的模型列表。点击现有档案的时候，模型
+    列表可以编辑，BASE URL、API KEY是disabled field状态只能看不能读；新建或编辑档案的时候可以修改
+    BASE url和API key」。
+
+    下面每一条都写着它要红的那条变异。
+  */
+  const OTHER = "https://api.other.com/v1";
+  const B_MORE = "qwen2.5-72b-instruct";
+  const twoModelsOnB = () =>
+    statefulBackend({
+      profiles: [profileA(), { ...profileB(), availableModels: ["qwen2.5-32b-instruct", B_MORE] }],
+    });
+  const editButton = () => screen.queryByRole("button", { name: "编辑档案" });
+  const cancelButton = () => screen.queryByRole("button", { name: "取消" });
+  const providerWrites = <T extends { url: string }>(sent: T[]) =>
+    sent.filter((one) => one.url.endsWith("/settings/provider"));
+
+  it("打开设置谁都没选：只有列表和「新建档案」，没有地址、key、模型", async () => {
+    /*
+      证伪：把「没点过就退到 `profiles[0]`」装回去，这一条红在第一句 `not.toBeChecked()` 上，
+      往下 Base URL 那一格也会冒出来。
+    */
+    statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(options()).toEqual(["未指定模型", A_MODEL, B_MODEL]));
+
+    expect(profileRadio(OLLAMA)).not.toBeChecked();
+    expect(profileRadio(OPENAI)).not.toBeChecked();
+    expect(screen.queryByLabelText("Base URL")).toBeNull();
+    expect(screen.queryByLabelText("API key")).toBeNull();
+    expect(screen.queryByLabelText(KEY_NOT_NEEDED)).toBeNull();
+    expect(screen.queryByRole("list", { name: "启用哪些模型" })).toBeNull();
+    expect(screen.queryByLabelText("手动添加模型名")).toBeNull();
+    expect(screen.queryByRole("button", { name: "获取模型列表" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "保存" })).toBeNull();
+    // 列表那一块照常在，出路也在。
+    expect(screen.getByRole("list", { name: "服务商档案" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /新建档案/ })).toBeEnabled();
+  });
+
+  it("点一行 →「看」：地址、key、无需 key 锁着，详情顶上写着是哪一档，模型那一块能用", async () => {
+    /*
+      证伪：把三格里任何一格的 `!editable` 拿掉（「看状态下框没锁」），这一条红在那一格的
+      `toBeDisabled()` 上。
+    */
+    twoModelsOnB();
+    renderBoth();
+
+    await look(OPENAI, B_URL);
+
+    expect(baseUrlInput()).toBeDisabled();
+    expect(keyInput()).toBeDisabled();
+    expect(keylessBox()).toBeDisabled();
+    // 锁着也看得见：地址是存着的那一个；key 照旧只有 placeholder 那串圆点，value 是空的。
+    expect(baseUrlInput()).toHaveValue(B_URL);
+    expect(keyInput()).toHaveValue("");
+    expect(keyInput()).toHaveAttribute("placeholder", KEY_CONFIGURED_PLACEHOLDER);
+
+    expect(screen.getByRole("region", { name: `档案「${OPENAI}」` })).toBeInTheDocument();
+    expect(editButton()).toBeInTheDocument();
+    expect(cancelButton()).toBeNull();
+
+    // 模型那一块不跟着锁：勾选、手填、拉取、保存都按得动。
+    expect(screen.getByRole("checkbox", { name: "qwen2.5-32b-instruct" })).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: B_MORE })).toBeEnabled();
+    expect(screen.getByLabelText("手动添加模型名")).toBeEnabled();
+    expect(screen.getByRole("button", { name: "获取模型列表" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "保存" })).toBeEnabled();
+  });
+
+  it("「看」里勾一个模型保存：发出去的地址是存着的原值，key 是「没碰过」，磁盘上那把留着", async () => {
+    /*
+      「看」的「保存」只存模型那一部分。框锁着不等于发出去的就对：发空地址，后端照单写下，地址
+      没了、跟着地址走的那把 key 也一起被清掉。
+
+      证伪：「看状态下保存把地址发空」——红在请求体逐字比那一句；key 发 `""` 的话同一句红，
+      磁盘上那把也跟着没了。
+    */
+    const { sent, state } = twoModelsOnB();
+    renderBoth();
+
+    await look(OPENAI, B_URL);
+    fireEvent.click(screen.getByRole("checkbox", { name: B_MORE }));
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
+    expect(providerWrites(sent)).toEqual([
+      {
+        method: "PUT",
+        url: expect.stringContaining("/settings/provider"),
+        body: {
+          profileId: "profile-b",
+          baseUrl: B_URL,
+          apiKey: null,
+          enabledModels: ["qwen2.5-32b-instruct", B_MORE],
+          keyless: false,
+        },
+      },
+    ]);
+    expect(storedB(state).baseUrl).toBe(B_URL);
+    expect(storedB(state).apiKey).toEqual({ configured: true, hint: "…1234" });
+    expect(storedB(state).enabledModels).toEqual(["qwen2.5-32b-instruct", B_MORE]);
+    // 存完还在「看」：这次本来就没解锁过。
+    expect(baseUrlInput()).toBeDisabled();
+    expect(screen.getByRole("checkbox", { name: B_MORE })).toBeChecked();
+  });
+
+  it("「看」里「获取模型列表」：拿存着的地址去探，key 发 `null`（用存着的那把）", async () => {
+    const { sent } = statefulBackend();
+    renderBoth();
+
+    await look(OPENAI, B_URL);
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+
+    await waitFor(() =>
+      expect(sent.filter((one) => one.url.endsWith("/settings/provider/models"))).toHaveLength(1),
+    );
+    expect(sent.filter((one) => one.url.endsWith("/settings/provider/models"))[0].body).toMatchObject({
+      profileId: "profile-b",
+      baseUrl: B_URL,
+      apiKey: null,
+    });
+  });
+
+  it("「编辑档案」：地址、key、无需 key 解锁，模型那一块照旧能用；「编辑档案」换成「取消」", async () => {
+    statefulBackend();
+    renderBoth();
+
+    await look(OPENAI, B_URL);
+    await startEditing();
+
+    expect(baseUrlInput()).toBeEnabled();
+    expect(keyInput()).toBeEnabled();
+    expect(keylessBox()).toBeEnabled();
+    expect(screen.getByRole("checkbox", { name: "qwen2.5-32b-instruct" })).toBeEnabled();
+    expect(editButton()).toBeNull();
+    expect(cancelButton()).toBeInTheDocument();
+    // 解锁不等于把存着的 key 填回来。
+    expect(keyInput()).toHaveValue("");
+  });
+
+  it("「取消」：丢掉地址 / key 的草稿，回到「看」，一个请求都不发", async () => {
+    /*
+      证伪：「取消不丢草稿」（`cancelEdit` 里不重设地址 / key）——红在「取消」之后地址那一格
+      还挂着草稿那一句；只漏 key 那一半的话，红在 key 那一格的 `toHaveValue("")` 上。
+    */
+    const { sent, state } = statefulBackend();
+    renderBoth();
+
+    await look(OPENAI, B_URL);
+    await startEditing();
+    fireEvent.change(baseUrlInput(), { target: { value: OTHER } });
+    fireEvent.change(keyInput(), { target: { value: "sk-live-draft" } });
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    expect(baseUrlInput()).toHaveValue(B_URL);
+    expect(keyInput()).toHaveValue("");
+    expect(baseUrlInput()).toBeDisabled();
+    expect(keyInput()).toBeDisabled();
+    expect(editButton()).toBeInTheDocument();
+    expect(screen.queryByText(/上一个服务商/)).toBeNull();
+    expect(sent).toEqual([]);
+
+    // 再进「编辑」，框里是存着的那一份，不是刚才那份草稿；这一下按「保存」，发出去的也是它。
+    await startEditing();
+    expect(baseUrlInput()).toHaveValue(B_URL);
+    expect(keyInput()).toHaveValue("");
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
+    expect(providerWrites(sent)[0].body).toMatchObject({ baseUrl: B_URL, apiKey: null });
+    expect(storedB(state).apiKey).toEqual({ configured: true, hint: "…1234" });
+  });
+
+  it("「编辑」里保存成功 → 回到「看」，地址 / key 重新锁上", async () => {
+    /*
+      证伪：「保存后还停在编辑」（`save()` 存完不放回「看」）——红在等地址那一格锁上的那一句。
+    */
+    const { state } = statefulBackend();
+    renderBoth();
+
+    await look(OPENAI, B_URL);
+    await startEditing();
+    fireEvent.change(baseUrlInput(), { target: { value: OTHER } });
+    fireEvent.change(keyInput(), { target: { value: "sk-live-5678" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+
+    await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
+    await waitFor(() => expect(baseUrlInput()).toBeDisabled());
+    expect(keyInput()).toBeDisabled();
+    expect(editButton()).toBeInTheDocument();
+    expect(cancelButton()).toBeNull();
+    // 锁上之后看到的是存下去的那一份；key 框照旧是空的，明文没留在框里。
+    expect(baseUrlInput()).toHaveValue(OTHER);
+    expect(keyInput()).toHaveValue("");
+    expect(storedB(state).baseUrl).toBe(OTHER);
+    expect(storedB(state).apiKey).toEqual({ configured: true, hint: "…5678" });
+  });
+
+  it("勾「无需 key」也是一次保存，但留在「编辑」：作者还没填完的地址不用再点一次「编辑档案」", async () => {
+    /*
+      证伪：让勾选那一路也放回「看」，这一条红在 `baseUrlInput()).toBeEnabled()` 上。
+    */
+    statefulBackend();
+    renderBoth();
+
+    await look(OLLAMA, A_URL);
+    await startEditing();
+    fireEvent.click(keylessBox());
+
+    await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
+    await waitFor(() => expect(keylessBox()).toBeChecked());
+    expect(baseUrlInput()).toBeEnabled();
+    expect(cancelButton()).toBeInTheDocument();
+  });
+
+  it("从一档的「编辑」点去另一档：那一档落在「看」，不是解锁的", async () => {
+    /*
+      证伪：点一行只换 id、沿用上一档的状态，这一条红在 B 的地址那一格 `toBeDisabled()` 上。
+    */
+    statefulBackend();
+    renderBoth();
+
+    await look(OLLAMA, A_URL);
+    await startEditing();
+    await look(OPENAI, B_URL);
+
+    expect(baseUrlInput()).toBeDisabled();
+    expect(keyInput()).toBeDisabled();
+    expect(editButton()).toBeInTheDocument();
+  });
+
+  it("「新建档案」落在「编辑」：地址、key 一上来就填得进", async () => {
+    /*
+      证伪：「新建后是看状态」——红在新那一档地址那一格的 `toBeEnabled()` 上。
+    */
+    const { state } = statefulBackend();
+    renderBoth();
+
+    await look(OLLAMA, A_URL);
+    fireEvent.click(screen.getByRole("button", { name: /新建档案/ }));
+
+    await waitFor(() => expect(profileRadio(NEW_PROFILE_NAME)).toBeChecked());
+    await waitFor(() => expect(baseUrlInput()).toHaveValue(""));
+    expect(baseUrlInput()).toBeEnabled();
+    expect(keyInput()).toBeEnabled();
+    expect(keylessBox()).toBeEnabled();
+    expect(screen.getByRole("region", { name: `档案「${NEW_PROFILE_NAME}」` })).toBeInTheDocument();
+    expect(editButton()).toBeNull();
+    expect(cancelButton()).toBeInTheDocument();
+
+    // 填上地址存下去，回到「看」。
+    fireEvent.change(baseUrlInput(), { target: { value: "http://127.0.0.1:8080/v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    await waitFor(() => expect(baseUrlInput()).toBeDisabled());
+    expect(state.profiles.find((one) => one.name === NEW_PROFILE_NAME)?.baseUrl).toBe(
+      "http://127.0.0.1:8080/v1",
+    );
+  });
+
+  it("新建之后按「取消」：那一档留着（不发删除），回到「看」", async () => {
+    // 自动删要发一次删除请求，作者没要。
+    const { sent, state } = statefulBackend();
+    renderBoth();
+
+    await waitFor(() => expect(options()).toEqual(["未指定模型", A_MODEL, B_MODEL]));
+    fireEvent.click(screen.getByRole("button", { name: /新建档案/ }));
+    await waitFor(() => expect(profileRadio(NEW_PROFILE_NAME)).toBeChecked());
+    await waitFor(() => expect(baseUrlInput()).toBeEnabled());
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    expect(profileRadio(NEW_PROFILE_NAME)).toBeChecked();
+    expect(baseUrlInput()).toBeDisabled();
+    expect(sent.some((one) => one.method === "DELETE")).toBe(false);
+    expect(state.profiles.map((one) => one.name)).toEqual([OLLAMA, OPENAI, NEW_PROFILE_NAME]);
+  });
+
+  it("存的路上作者新建了一档：存完只把**存的那一档**放回「看」，新的那一档还在「编辑」", async () => {
+    /*
+      证伪：存完不认是哪一档、直接放回「看」（`setShown({ id: savedId, mode: "view" })`），
+      这一条红在最后两句上——详情被拽回 B，新的那一档的「编辑」没了。
+    */
+    statefulBackend();
+    const release = holdSave("profile-b");
+    renderBoth();
+
+    await look(OPENAI, B_URL);
+    await startEditing();
+    fireEvent.click(screen.getByRole("button", { name: "保存" }));
+    fireEvent.click(screen.getByRole("button", { name: /新建档案/ }));
+    await waitFor(() => expect(profileRadio(NEW_PROFILE_NAME)).toBeChecked());
+    await waitFor(() => expect(baseUrlInput()).toHaveValue(""));
+
+    release();
+    await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
+
+    expect(profileRadio(NEW_PROFILE_NAME)).toBeChecked();
+    expect(baseUrlInput()).toBeEnabled();
+  });
+
+  it("「取消」之后，拿草稿地址探回来的列表和那句失败都不留在「看」里", async () => {
+    /*
+      编辑时把地址改成另一家、拉了一次列表，再「取消」：那张列表是那一家的。留在「看」里，作者
+      照着它勾模型、按「保存」，这一档的启用池里就有了它的服务商根本没有的模型。
+
+      证伪：「看」也认草稿地址探回来的那一份（`applies` 恒真），这一条红在 `other-only` 还在
+      那一句上；失败那句同理。
+    */
+    statefulBackend();
+    modelsByAddress({ [OTHER]: ["other-only"], "https://down.example.com/v1": "连不上这个 Base URL" });
+    renderBoth();
+
+    await look(OPENAI, B_URL);
+    await startEditing();
+    fireEvent.change(baseUrlInput(), { target: { value: OTHER } });
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await waitFor(() => expect(screen.getByRole("checkbox", { name: "other-only" })).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    expect(screen.queryByRole("checkbox", { name: "other-only" })).toBeNull();
+    expect(screen.getByRole("checkbox", { name: "qwen2.5-32b-instruct" })).toBeChecked();
+
+    // 失败那句也一样：说的是一个已经丢掉的地址。
+    await startEditing();
+    fireEvent.change(baseUrlInput(), { target: { value: "https://down.example.com/v1" } });
+    fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
+    await waitFor(() => expect(screen.getByText("连不上这个 Base URL")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: "取消" }));
+
+    expect(screen.queryByText("连不上这个 Base URL")).toBeNull();
   });
 });
 

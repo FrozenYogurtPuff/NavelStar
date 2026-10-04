@@ -97,8 +97,11 @@ describe("项目设置模态框", () => {
       "aria-current",
       "page",
     );
-    // 选中的是分类按钮还不够——右边那半边要真的是模型面板。
-    expect(await within(dialog).findByLabelText("Base URL")).toBeInTheDocument();
+    // 选中的是分类按钮还不够——右边那半边要真的是模型面板：档案列表在，点开一档，地址和 key 那两格在。
+    // （2026-10-04 起谁都没选时那两格不画，要先点一行。）
+    expect(await within(dialog).findByRole("list", { name: "服务商档案" })).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("radio", { name: "OpenAI 正式" }));
+    expect(within(dialog).getByLabelText("Base URL")).toBeInTheDocument();
     expect(within(dialog).getByLabelText("API key")).toBeInTheDocument();
   });
 
@@ -108,6 +111,10 @@ describe("项目设置模态框", () => {
 
     const dialog = await screen.findByRole("dialog", { name: "项目设置" });
     // 正在填 Base URL 的时候手一抖点到空白处就关掉，等于把刚敲的东西吞了。
+    // （先点开一档、进「编辑」：2026-10-04 起那一格要点一行才出来，「看」的时候还锁着。）
+    fireEvent.click(await within(dialog).findByRole("radio", { name: "OpenAI 正式" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "编辑档案" }));
+    expect(onClose).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByLabelText("Base URL"));
     fireEvent.click(dialog);
     expect(onClose).not.toHaveBeenCalled();
@@ -123,6 +130,8 @@ describe("项目设置模态框", () => {
     stubBackend();
     openModal();
 
+    // 打开、点开一档看一眼：都不是修改。（2026-10-04 起要点一行才有 Base URL 那一格。）
+    fireEvent.click(await screen.findByRole("radio", { name: "OpenAI 正式" }));
     await screen.findByLabelText("Base URL");
     const calls = (globalThis.fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls;
     /*

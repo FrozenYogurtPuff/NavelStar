@@ -134,6 +134,9 @@ describe("设置面板：填了服务商地址和 key，也只跟本机后端说
     const seen = trapOutbound();
     render(<SettingsModal onClose={() => {}} />);
 
+    // 点开那一档、按「编辑档案」：地址和 key 只在「编辑」里填得进（2026-10-04）。
+    fireEvent.click(await screen.findByRole("radio", { name: "默认档案" }));
+    fireEvent.click(screen.getByRole("button", { name: "编辑档案" }));
     const baseUrl = await screen.findByLabelText("Base URL");
     fireEvent.change(baseUrl, { target: { value: PROVIDER_BASE } });
     fireEvent.change(screen.getByLabelText("API key"), { target: { value: PLAINTEXT } });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import {
   deleteProviderProfile,
   fetchProviderModels,
@@ -48,7 +48,24 @@ import { refreshModelSettings, reloadModelSettings, useModelSettings } from "./s
  *   整页刷新才能在选择器里看见刚勾上的模型。
  */
 
-type Fetching = { state: "idle" } | { state: "loading" } | { state: "failed"; reason: string };
+/*
+  拉取的两种结果都记着**是拿哪个地址探的**（`from`）。「看」状态下只认拿存着的那个地址探回来的
+  那一份——编辑时拿草稿地址探了一次、又按了「取消」，那张列表（或那句「连不上」）说的是一个
+  已经丢掉的地址，留在「看」里，作者会照着它勾模型、存进这一档。
+*/
+type Fetching = { state: "idle" } | { state: "loading" } | { state: "failed"; reason: string; from: string };
+
+type Fetched = { models: string[]; from: string };
+
+/**
+ * 下面那块详情给哪一档、是「看」还是「编辑」。`null` ＝ 谁都没选，详情整块不画。
+ *
+ * **id 和状态放在一个值里**，不是两个 `useState`：每一条把一档放到眼前的路都得同时说它是哪
+ * 一种（点一行 → 看，新建 → 编辑）。拆成两个，就会有一条路只换了 id、状态沿用上一档的——
+ * 从 A 的编辑态点到 B，B 一打开就是解锁的。保存回来那一下也靠它：只把**存的那一档**放回
+ * 「看」（见 `save()`），路上作者已经换去的别档不跟着动。
+ */
+type Shown = { id: string; mode: "view" | "edit" } | null;
 
 /**
  * 保存之后那个槽里装的东西。
@@ -75,34 +92,44 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   const loadFailure = snapshot.state === "failed" ? snapshot.detail : null;
 
   /*
-    **我现在编辑的是哪一档。纯前端状态：不发任何请求，不落盘，刷新页面可以丢。**
+    **我现在看 / 编辑的是哪一档。纯前端状态：不发任何请求，不落盘，刷新页面可以丢。**
 
     这不是从前那个 active 指针换了个名字——那个指针连同「当前那一档」这个概念一起
     没了（档案改成各自启用，多档同时算数）。下面那些框（Base URL、key、勾选的模型）
     总得作用在某一档上，这个状态回答的就只有这一句。
 
-    `null` 时退到 `profiles[0]`，**这一条要看清楚是什么**：不是「后端说第一档是当前
-    那一档」的假投影，是「作者还没点过任何一行，先给他一行编着」。那一行在屏幕上是
-    选中的、可点的，他点一下就换——和一个看着有值、值却是错的顶层字段完全是两件事。
+    ~~`null` 时退到 `profiles[0]`：不是「后端说第一档是当前那一档」的假投影，是「作者还
+    没点过任何一行，先给他一行编着」。~~ —— 作者 2026-10-04 推翻：「只有点击已有档案，选择
+    编辑档案或者新建档案的时候，才会显示下面的模型列表」。退到第一档等于替他点了一行：打开
+    设置，详情里摆着的是一档他没选过的配置，而列表和详情要分开，正是为了让「看的是哪一档」
+    只由他点出来。现在 `null` 就是谁都没选，详情整块不画；**不许再补一个退路**——点哪一档、
+    看还是编辑，只有作者的点击说了算（见 `Shown`）。
   */
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const editing =
-    load === null
+  const [shown, setShown] = useState<Shown>(null);
+  const selected =
+    load === null || shown === null
       ? null
-      : (load.profiles.find((profile) => profile.id === editingId) ?? load.profiles[0] ?? null);
+      : (load.profiles.find((profile) => profile.id === shown.id) ?? null);
+  /*
+    「编辑」才解锁地址、key、无需 key。**只问这一个值**：框锁不锁、保存发什么、拉取用哪个
+    地址，全从它来——各处自己再判一遍，迟早有一处框锁着、发出去的却是草稿。
+  */
+  const editable = selected !== null && shown?.mode === "edit";
+  /** 详情顶上那行「档案「X」」的 id：那一块的可及名就是它。 */
+  const detailTitleId = useId();
 
   /*
-    `keyless` 只从编辑中那一档取。它是**落盘的档案属性**，不是一次渲染的临时勾选：
+    `keyless` 只从选中那一档取。它是**落盘的档案属性**，不是一次渲染的临时勾选：
     换走再换回来、关掉重开，读回来的还是它。所以这一侧从头到尾没有一份「我以为的
     keyless」。
   */
-  const keyless = editing?.keyless ?? false;
+  const keyless = selected?.keyless ?? false;
 
   const [baseUrl, setBaseUrl] = useState("");
   const [keyEdit, setKeyEdit] = useState<KeyEdit>(UNTOUCHED_KEY);
   const [enabled, setEnabled] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
-  const [fetched, setFetched] = useState<string[] | null>(null);
+  const [fetched, setFetched] = useState<Fetched | null>(null);
   const [manual, setManual] = useState("");
   const [fetching, setFetching] = useState<Fetching>({ state: "idle" });
   const [saving, setSaving] = useState(false);
@@ -142,12 +169,12 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   */
   const seeded = useRef<{ load: ModelSettings; profileId: string } | null>(null);
   useEffect(() => {
-    if (load === null || editing === null) return;
-    if (seeded.current?.load === load && seeded.current.profileId === editing.id) return;
-    const changedProfile = seeded.current !== null && seeded.current.profileId !== editing.id;
-    seeded.current = { load, profileId: editing.id };
-    setBaseUrl(editing.baseUrl);
-    setEnabled(editing.enabledModels);
+    if (load === null || selected === null) return;
+    if (seeded.current?.load === load && seeded.current.profileId === selected.id) return;
+    const changedProfile = seeded.current !== null && seeded.current.profileId !== selected.id;
+    seeded.current = { load, profileId: selected.id };
+    setBaseUrl(selected.baseUrl);
+    setEnabled(selected.enabledModels);
     setKeyEdit(UNTOUCHED_KEY);
     /*
       **只在换档时清，读回一份新设置时不清。** 拉回来的那张列表是**那一档的**——它是
@@ -163,7 +190,7 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
       setManual("");
       setFetching({ state: "idle" });
     }
-  }, [load, editing]);
+  }, [load, selected]);
 
   /*
     「已保存。」的定时器。只有它有；失败那句一个定时器都不许沾。
@@ -184,9 +211,17 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
     refreshModelSettings();
   }, []);
 
-  // 候选来自**编辑中那一档**的 `availableModels`。顶层那一份没有了，也不该有：
+  /*
+    「看」状态下作数的只有拿**存着的那个地址**探出来的结果（见 `Fetching` 上面那段）。编辑时
+    照旧：探的就是框里那个地址，探回来就显示。
+  */
+  const applies = (from: string) => editable || from === selected?.baseUrl;
+  const pulled = fetched !== null && applies(fetched.from) ? fetched.models : null;
+  const pullFailure = fetching.state === "failed" && applies(fetching.from) ? fetching.reason : null;
+
+  // 候选来自**选中那一档**的 `availableModels`。顶层那一份没有了，也不该有：
   // 它当年是从「当前那一档」投影出来的，多档同时启用之后那个投影根本没有对应物。
-  const pool = modelPool(fetched ?? editing?.availableModels ?? [], enabled, added);
+  const pool = modelPool(pulled ?? selected?.availableModels ?? [], enabled, added);
 
   const toggle = (name: string) => {
     setEnabled((current) =>
@@ -204,7 +239,13 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   };
 
   const pull = async () => {
-    if (editing === null) return;
+    if (selected === null) return;
+    /*
+      「看」状态下拿**存着的**地址去探，key 发 `null`（用存着的那把）。框锁着，框里那一格
+      本来也该等于存着的——但这里不靠「应该相等」：发什么只由 `editable` 决定，和保存那条路
+      同一个口径。
+    */
+    const from = editable ? baseUrl : selected.baseUrl;
     setFetching({ state: "loading" });
     setNotice(null);
     const result = await fetchProviderModels({
@@ -214,23 +255,23 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
         422；而在它还在的时候，漏发这一位的后果是最难查的一种——**探回来的模型列表被
         存进了另一个档案**，屏幕上一切正常。
       */
-      profileId: editing.id,
-      baseUrl,
+      profileId: selected.id,
+      baseUrl: from,
       // 换了地址、又没重填 key，这里发的是 `""`：别拿上一个服务商的密钥去连这一个。
-      // 「存着的地址」是**编辑中那一档的**——拿 `profiles[0]` 或任何别档的地址来比，
+      // 「存着的地址」是**选中那一档的**——拿 `profiles[0]` 或任何别档的地址来比，
       // 作者改的是 B 的地址，比出来「没变」，于是 A 的 key 被原样发去连 B 家。
-      apiKey: apiKeyForProvider(keyEdit, baseUrl, editing.baseUrl),
+      apiKey: editable ? apiKeyForProvider(keyEdit, baseUrl, selected.baseUrl) : null,
       enabledModels: enabled,
       // **不是从 `apiKey` 推出来的。** `apiKey: null` 的意思是「没碰那个框」，
       // 「无需 key」是另一件事，只能由这一位单独说（合同 §8.1）。
       keyless,
     });
     if (result.ok) {
-      setFetched(result.models);
+      setFetched({ models: result.models, from });
       setFetching({ state: "idle" });
       return;
     }
-    setFetching({ state: "failed", reason: result.reason });
+    setFetching({ state: "failed", reason: result.reason, from });
   };
 
   /*
@@ -271,10 +312,14 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
     （合同 §3）。id 和名字都在这一侧先算好，两者都要和现有的错开——两档同名时作者
     只能靠位置认，而按位置认正是这一版要拔掉的东西。
 
-    建完把编辑焦点挪过去：**那一步是纯前端的**（`setEditingId`），不再是从前那次
+    建完把编辑焦点挪过去：**那一步是纯前端的**（`setShown`），不再是从前那次
     「再切一次」——active 指针没有了，也没有第二个请求。少这一句，作者点了「新建档案」
     之后屏幕上多出一行，而他编辑的还是原来那一档，接着他填的地址和 key 全写进了旧的
     那一档。
+
+    **挪过去落在「编辑」，不是「看」**（作者 2026-10-04：「新建或编辑档案的时候可以修改
+    BASE url和API key」）。新的一档地址和 key 都是空的，落进「看」，作者得先找到「编辑档案」
+    才填得进第一个字。之后按「取消」，这一档**留着**：自动删要发一次删除，作者没要。
 
     **新建那一档默认是启用的**：后端 `normalize_user_settings()` 给新档案的 `enabled`
     就是 `True`。这一侧不补一次 `PUT .../enabled`——补了就是两处各说一次「新档案算不算
@@ -296,7 +341,7 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
       keyless: false,
     });
     if (result.ok) {
-      setEditingId(draft.id);
+      setShown({ id: draft.id, mode: "edit" });
       await reloadModelSettings();
     } else {
       setProfileFailure(result.failure.detail);
@@ -307,10 +352,14 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   /*
     删掉一档。
 
-    删的是正在编辑的那一档时，`editingId` 指向一个不在了的 id，`editing` 自己就退到
-    `profiles[0]`——**这里不补一句 `setEditingId(...)`**。补了就是在两个地方各挑一次
-    「接下来编辑谁」，迟早挑出两个不一样的答案；而那个退化本来就是「作者还没点过任何
-    一行」的同一条路。
+    ~~删的是正在编辑的那一档时，`editing` 自己退到 `profiles[0]`，这里不补一句
+    `setEditingId(...)`。~~ —— 那条退路 2026-10-04 撤了（见 `shown` 上面那段）。删掉正在看
+    的那一档，回到**谁都没选**：详情收起来，不替作者挑下一档。
+
+    这里把 `shown` 清成 `null`，而不只靠「找不到那个 id 就是 `null`」：留着一个指向已删档案
+    的 id，哪天同一个 id 又被读回来（另一个窗口建了一档、拿到了同一个 `profile-N`），详情会
+    自己弹出来，还带着上一档留下的「编辑」。只清**被删的那一档**：路上作者已经换去看别档的
+    话，不跟着收。
 
     「至少要留一个档案」那条规则**不在这一侧复制**：按钮不按剩几档去禁用，失败时把
     后端那句话原样显示。复制一份，规则改了这边不知道，作者看到的是两个不一致的说法。
@@ -321,6 +370,7 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
     setProfileFailure(null);
     const result = await deleteProviderProfile(profileId);
     if (result.ok) {
+      setShown((current) => (current?.id === profileId ? null : current));
       await reloadModelSettings();
     } else {
       setProfileFailure(result.reason);
@@ -373,31 +423,68 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   };
 
   /*
+    「编辑档案」：地址、key、无需 key 解锁。**这一步什么都不重来**——「看」的时候那几格改不了，
+    草稿本来就等于存着的；丢草稿只有「取消」那一处做（见下面）。两处都做的话，「取消」漏丢
+    草稿这件事就再也看不出来：下一次点「编辑档案」又悄悄洗干净了。
+  */
+  const startEdit = () => {
+    if (selected === null) return;
+    setShown({ id: selected.id, mode: "edit" });
+  };
+
+  /*
+    「取消」：丢掉地址 / key 的草稿，回到「看」。
+
+    **只丢这两样。** 模型的勾选在「看」里也能改，它不是「编辑」专有的草稿，取消编辑不该把作者
+    刚勾的那几个一起抹掉。拿草稿地址探回来的那张列表不用在这里收：「看」只认拿存着的地址探的
+    那一份（`applies`）。
+  */
+  const cancelEdit = () => {
+    if (selected === null) return;
+    setBaseUrl(selected.baseUrl);
+    setKeyEdit(UNTOUCHED_KEY);
+    setShown({ id: selected.id, mode: "view" });
+  };
+
+  /*
     `keylessNow` 是这一次要写下去的那一位；不给就沿用**后端说的**那一位。
 
     「无需 key」的勾选框走的就是这条路：勾一下等于保存一次。**这一侧不留一份「我以为
     的 keyless」**——勾上去之后屏幕上那个勾来自重新读回来的 `profiles[].keyless`，
     没写成功就不会变。做成本地状态的话，一次失败的保存会留下一个勾着的框和一档仍然
     需要 key 的档案。
+
+    `then` 是存成功之后这一档落在哪：「保存」按钮那一路回到「看」，地址 / key 重新锁上
+    （作者 2026-10-04 的口径）；「无需 key」那一路（`"stay"`）留在原地——那个勾只在「编辑」
+    里按得动，勾一下就被弹回「看」，作者还没填的地址就得再点一次「编辑档案」才填得进。
   */
-  const save = async (keylessNow: boolean = keyless) => {
-    if (saving || switching || editing === null) return;
+  const save = async (keylessNow: boolean = keyless, then: "view" | "stay" = "view") => {
+    if (saving || switching || selected === null) return;
+    const savedId = selected.id;
     setSaving(true);
     stopDismissal();
     setNotice(null);
     setProfileFailure(null);
     const result = await saveProvider({
-      // 写**正在编辑的那一档**，按 id。这一位是必填的：后端那条「缺省就写当前那一档」
+      // 写**选中的那一档**，按 id。这一位是必填的：后端那条「缺省就写当前那一档」
       // 的回退连同 active 指针一起没了，缺了直接 422。
-      profileId: editing.id,
-      baseUrl,
+      profileId: savedId,
+      /*
+        **「看」状态下发存着的原值，不是框里的。** 这时候的「保存」只存模型那一部分；地址
+        那一格锁着，可「锁着」只管得住作者的手，管不住发出去的东西——哪天那一格的草稿
+        没跟上（读回来晚了一拍、换档那一下没重来），发出去的就是一个空地址，后端照单写下，
+        地址没了、跟着地址走的那把 key 也一起被清掉。
+      */
+      baseUrl: editable ? baseUrl : selected.baseUrl,
       // 同一条规则。存下来的那把 key 是和地址绑在一起的：地址换了还留着它，
       // 之后**每一次**对话都会拿着上一个服务商的密钥去连新的那个。
       //
       // 「存着的地址」必须是**这一档的**。换成 `profiles[0].baseUrl`，作者编辑第二档、
       // 把地址改成另一家，比出来「和第一档一样，没变」，于是这一档已存的那把 key 被
       // 当成没换服务商原样留着——下一次对话就拿着它去连新的那一家。
-      apiKey: apiKeyForProvider(keyEdit, baseUrl, editing.baseUrl),
+      //
+      // 「看」状态下是 `null`（没碰过，用存着的那把），和上面的地址同一个理由。
+      apiKey: editable ? apiKeyForProvider(keyEdit, baseUrl, selected.baseUrl) : null,
       enabledModels: enabled,
       /*
         **每一次保存都要把这一位原样带上。** 缺省或漏发一次，后端就会按 `false`
@@ -419,6 +506,16 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
       // 读进的是**共用的那一份**：右下角那个「这本书用哪个模型」订阅的就是它，作者
       // 刚勾上的模型在这一句之后立刻出现在下拉里，不用整页刷新。
       await reloadModelSettings();
+      /*
+        **读回来之后**才锁：先锁的话，有一拍框里还是作者刚敲的草稿（key 框里是明文），而它
+        已经是「看」的样子了。读回来那一下草稿跟着重来（`seeded`），再落回「看」。
+
+        只放回**存的那一档**：路上作者点去看了别档、或者新建了一档（落在「编辑」），那一档
+        不归这次保存管。
+      */
+      if (then === "view") {
+        setShown((current) => (current?.id === savedId ? { id: savedId, mode: "view" } : current));
+      }
     } else {
       setNotice({ kind: "failed", detail: result.failure.detail });
     }
@@ -470,13 +567,16 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
 
           <ul aria-label="服务商档案" className="space-y-1">
             {load.profiles.map((profile) => (
-              <li key={profile.id} className="rounded-lg px-2 py-1.5 hover:bg-[#f5f1eb]">
+              <li
+                key={profile.id}
+                className={`rounded-lg px-2 py-1.5 ${profile.id === selected?.id ? "bg-[#f2ede6]" : "hover:bg-[#f5f1eb]"}`}
+              >
                 <div className="flex items-center gap-2">
                   {/*
                     **这一行上有两个控件，管的是两件事，谁也别接谁的处理函数。**
 
                     开关 = 这一档算不算数（发 `PUT .../enabled`）。
-                    单选 = 我现在编辑的是哪一档（**一个请求都不发**）。
+                    单选 = 我现在看的是哪一档（**一个请求都不发**）。
 
                     合成一个的诱惑很大——「点一行就用它」看着更顺手。但那样作者想看一眼
                     B 里配了什么，B 就被启用了；他再点回 A，B 又被停用。多档同时启用是
@@ -495,17 +595,20 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
                     <input
                       type="radio"
                       /*
-                        **一组单选，不是一排「编辑」按钮。** 「我现在编辑的是哪一档」是
+                        **一组单选，不是一排「编辑」按钮。** 「我现在看的是哪一档」是
                         一个单选的事实，作者一眼要能看出来；一排长得一样的按钮只能靠位置
                         认。换一行不带草稿：下面那些框跟着新的一档重来（见上面 `seeded`）。
+
+                        **点一行落在「看」**，哪怕上一档正开着「编辑」：作者点的是「我要看
+                        这一档」，不是「我要改这一档」——改要再按一次「编辑档案」。
 
                         **`disabled` 里没有 `switching`**：这一下不发请求，也就不会和在
                         路上的那一条撞车。锁上反而是错的——一次失败的停用会把整个列表冻
                         住，作者连换去看看别档都不行。
                       */
                       name="provider-profile"
-                      checked={profile.id === editing?.id}
-                      onChange={() => setEditingId(profile.id)}
+                      checked={profile.id === selected?.id}
+                      onChange={() => setShown({ id: profile.id, mode: "view" })}
                     />
                     <span className="truncate">{profile.name}</span>
                   </label>
@@ -582,182 +685,249 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
         </div>
       )}
 
-      <Field label="Base URL">
-        <input
-          value={baseUrl}
-          onChange={(event) => setBaseUrl(event.target.value)}
-          placeholder="https://api.example.com/v1"
-          aria-label="Base URL"
-          className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
-        />
-      </Field>
+      {/*
+        下面这一块是**选中那一档的详情**，和上面的列表分开放（作者 2026-10-04：「隔离开档案item和
+        下面的BASE URL、API key和模型列表」）。谁都没选就整块不画——不画一块空的，也不画第一档的。
 
-      <Field label="API key">
-        <input
-          type="password"
-          /*
-            `value` 只跟着作者这一次的输入走。**不回填 `hint`，也不回填那串圆点。**
-            一个「看起来已经填好了」的输入框，作者按下保存时就会把那一串当成真 key
-            存回去——「我没动」于是变成了「我要把 key 改成六个点」。
-          */
-          value={keyEdit.touched ? keyEdit.value : ""}
-          onChange={(event) => setKeyEdit({ touched: true, value: event.target.value })}
-          /*
-            「有没有配过」从这里看：配过就是一串圆点，没配过还是那句空态提示。
-            圆点是**纯展示层**，个数写死，和真 key 的长度无关（`keyPlaceholder`）。
-          */
-          placeholder={keyPlaceholder(editing?.apiKey.configured ?? false, keyless)}
-          /*
-            勾了「无需 key」就填不进去。**不是把框藏起来**：藏掉之后作者看不出这一档
-            为什么不用填，取消勾选时那一格又凭空冒出来。留在原地、锁上、并在
-            placeholder 里说清楚保存时会发生什么。
-          */
-          disabled={keyless}
-          aria-label="API key"
-          autoComplete="off"
-          className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2] disabled:bg-[#f2ede6] disabled:text-[#a1968b]"
-        />
-        {/*
-          「无需 key」就落在 key 这一栏旁边——它说的是这一格的事，隔一屏放着作者不会
-          把两件事连起来。
-
-          **`checked` 来自后端返回的 `profiles[].keyless`，不是本地状态**：勾一下等于
-          保存一次，没写成功这个勾就不会动。留一份本地的话，一次失败的保存会留下一个
-          勾着的框和一档仍然需要 key 的档案，而两者长得一模一样。
-
-          **代价，写在这里免得下一个人以为它只写 `keyless` 那一位**：勾一下等于把这张
-          表**整个**保存一次——屏幕上那些还没保存的 Base URL / 启用模型草稿会跟着一起
-          落盘。这是「勾的当前值必须来自后端」推出来的：要让屏幕上这个勾是后端说的，
-          勾的动作就只能立刻写下去再读回来，而这一侧只有一条保存路。
-
-          **作者已裁（2026-09-04）：行为保持现状，但勾一下要给出和「保存」按钮一样的
-          「已保存。」提示。** 判的不是代价——代价本身可以接受——是不许它**静悄悄**地
-          多做一件事。所以这里走的就是那条 `save()`，回执落在下面那个常驻的槽里，和
-          按钮那一路一模一样；**不另造一句**，两句「存好了」会各自漂，而漂了没人发现。
-          守卫见 `profiles.test.tsx`「勾一下也给「已保存。」，和按「保存」按钮同一句」。
-
-          裁下来之后**仍然**别在这上面盖第二层——比如「只发 keyless、别的字段发原值」：
-          那会把作者正在改的草稿悄悄回滚成磁盘上那一份，屏幕上却什么都不变，比现在这个
-          代价更难发现。
-        */}
-        <label className="mt-2 flex items-center gap-2 text-[13px] text-[#5c554e]">
-          <input
-            type="checkbox"
-            checked={keyless}
-            disabled={saving || switching || editing === null}
-            onChange={(event) => void save(event.target.checked)}
-          />
-          {KEY_NOT_NEEDED}
-        </label>
-        {/*
-          常驻，不是 toast：作者可能先改地址、去别处翻一遍新 key、几分钟后才回来。
-          一句只出现两秒的提示在他回来时什么都不剩，而输入框里那串圆点还挂着——
-          它现在是屏幕上唯一说「这儿配过一把」的东西，他会以为 key 是好的。
-        */}
-        {showsOtherProviderKeyNote(
-          keyEdit,
-          baseUrl,
-          // 比的是**编辑中那一档**存着的地址。拿 `profiles[0]` 去比，作者在第二档上换了
-          // 服务商，这句话不出现，而保存时那把 key 照样被清掉——他事后才发现。
-          editing?.baseUrl ?? null,
-          editing?.apiKey.configured ?? false,
-        ) && (
-          <p role="status" className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
-            {OTHER_PROVIDER_KEY_NOTE}
-          </p>
-        )}
-      </Field>
-
-      <div>
-        <div className="mb-2 flex items-center justify-between gap-3">
-          <span className="text-[13px] font-medium text-[#3f3934]">启用哪些模型</span>
-          <button
-            type="button"
-            onClick={() => void pull()}
-            /* 没有一档可探时按不动：这条 POST 的 `profileId` 是必填的，发出去只会 422。 */
-            disabled={fetching.state === "loading" || editing === null}
-            className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
-          >
-            {fetching.state === "loading" ? "正在获取…" : "获取模型列表"}
-          </button>
-        </div>
-
-        {fetching.state === "failed" && (
-          /* 服务端那句话**原样**显示。这一侧不改写、不补充、不换成更委婉的说法。 */
-          <p role="status" className="mb-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
-            {fetching.reason}
-          </p>
-        )}
-
-        {pool.length === 0 ? (
-          <p className="text-[13px] leading-5 text-[#a1968b]">
-            还没有可勾选的模型。可以「获取模型列表」，也可以直接在下面填一个模型名。
-          </p>
-        ) : (
-          <ul aria-label="启用哪些模型" className="space-y-1">
-            {pool.map((name) => (
-              <li key={name}>
-                <label className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] text-[#3f3934] hover:bg-[#f5f1eb]">
-                  <input
-                    type="checkbox"
-                    checked={enabled.includes(name)}
-                    onChange={() => toggle(name)}
-                  />
-                  {name}
-                </label>
-              </li>
-            ))}
-          </ul>
-        )}
-
-        {/*
-          常驻，不是失败后才出现的补救 UI。改成「仅在拉取失败后显示」，
-          `ModelPanel.test.tsx` 里那条「一次拉取都没发起时手填框可见」会红。
-        */}
-        <div className="mt-3 flex items-center gap-2">
-          <input
-            value={manual}
-            onChange={(event) => setManual(event.target.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Enter") addManual();
-            }}
-            placeholder="手动添加模型名"
-            aria-label="手动添加模型名"
-            className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
-          />
-          <button
-            type="button"
-            onClick={addManual}
-            className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
-          >
-            <Glyph name="plus" />
-            添加
-          </button>
-        </div>
-      </div>
-
-      <div className="flex items-center justify-between gap-3 border-t border-[#e1d8ce] pt-4">
-        {/*
-          一个槽，两种去留。成功那句几秒后自己撤掉，失败那句**留着**：一句会消失
-          的报错，作者回头看到的是一块空白，他会把它读成「存上了」。
-        */}
-        {notice === null ? (
-          <span />
-        ) : (
-          <p role="status" className="text-[13px] leading-5 text-[#5c554e]">
-            {notice.kind === "saved" ? "已保存。" : `没能保存：${notice.detail}`}
-          </p>
-        )}
-        <button
-          type="button"
-          onClick={() => void save()}
-          /* 同上：写哪一档是必填的。一档都没有时先去「新建档案」，那句话就在上面。 */
-          disabled={saving || editing === null}
-          className="shrink-0 rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+        顶上写明是哪一档：列表滚走、或者作者盯着下面的框看的时候，「我改的是谁」得在这一块里
+        自己看得见，不能只靠上面那个单选点。
+      */}
+      {selected !== null && (
+        <section
+          aria-labelledby={detailTitleId}
+          className="space-y-5 rounded-lg border border-[#e1d8ce] bg-white p-4"
         >
-          保存
-        </button>
-      </div>
+          {/* 最小高度按「编辑档案」那颗按钮定：「编辑」里那颗换成一个小标记，顶行不变矮，下面不跟着跳。 */}
+          <div className="flex min-h-8 items-center justify-between gap-3">
+            <div className="flex min-w-0 items-center gap-2">
+              <span id={detailTitleId} className="truncate text-[13px] font-medium text-[#3f3934]">
+                档案「{selected.name}」
+              </span>
+              {editable && (
+                <span className="shrink-0 rounded-md bg-[#f2ede6] px-1.5 py-0.5 text-[11px] text-[#8a8078]">
+                  编辑中
+                </span>
+              )}
+            </div>
+            {!editable && (
+              <button
+                type="button"
+                onClick={startEdit}
+                className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+              >
+                编辑档案
+              </button>
+            )}
+          </div>
+
+          <Field label="Base URL">
+            <input
+              value={baseUrl}
+              onChange={(event) => setBaseUrl(event.target.value)}
+              placeholder="https://api.example.com/v1"
+              /*
+                「看」的时候锁着：看得见存着的地址，改不了（作者 2026-10-04：「BASE URL、API KEY是
+                disabled field状态」）。锁着的字压暗一档但还读得清——要看的就是它。
+              */
+              disabled={!editable}
+              aria-label="Base URL"
+              className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2] disabled:cursor-not-allowed disabled:bg-[#f2ede6] disabled:text-[#6d635a]"
+            />
+          </Field>
+
+          <Field label="API key">
+            <input
+              type="password"
+              /*
+                `value` 只跟着作者这一次的输入走。**不回填 `hint`，也不回填那串圆点。**
+                一个「看起来已经填好了」的输入框，作者按下保存时就会把那一串当成真 key
+                存回去——「我没动」于是变成了「我要把 key 改成六个点」。
+              */
+              value={keyEdit.touched ? keyEdit.value : ""}
+              onChange={(event) => setKeyEdit({ touched: true, value: event.target.value })}
+              /*
+                「有没有配过」从这里看：配过就是一串圆点，没配过还是那句空态提示。
+                圆点是**纯展示层**，个数写死，和真 key 的长度无关（`keyPlaceholder`）。
+                「看」的时候也是这样表示——锁着的框照样只有 placeholder，没有 value。
+              */
+              placeholder={keyPlaceholder(selected.apiKey.configured, keyless)}
+              /*
+                两道锁，管的是两件事：「看」的时候锁着（和 Base URL 一样）；勾了「无需 key」
+                就填不进去。后一道**不是把框藏起来**：藏掉之后作者看不出这一档为什么不用填，
+                取消勾选时那一格又凭空冒出来。留在原地、锁上、并在 placeholder 里说清楚保存时
+                会发生什么。
+              */
+              disabled={!editable || keyless}
+              aria-label="API key"
+              autoComplete="off"
+              className="w-full rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2] disabled:cursor-not-allowed disabled:bg-[#f2ede6] disabled:text-[#a1968b]"
+            />
+            {/*
+              「无需 key」就落在 key 这一栏旁边——它说的是这一格的事，隔一屏放着作者不会
+              把两件事连起来。
+
+              **`checked` 来自后端返回的 `profiles[].keyless`，不是本地状态**：勾一下等于
+              保存一次，没写成功这个勾就不会动。留一份本地的话，一次失败的保存会留下一个
+              勾着的框和一档仍然需要 key 的档案，而两者长得一模一样。
+
+              **代价，写在这里免得下一个人以为它只写 `keyless` 那一位**：勾一下等于把这张
+              表**整个**保存一次——屏幕上那些还没保存的 Base URL / 启用模型草稿会跟着一起
+              落盘。这是「勾的当前值必须来自后端」推出来的：要让屏幕上这个勾是后端说的，
+              勾的动作就只能立刻写下去再读回来，而这一侧只有一条保存路。
+
+              **作者已裁（2026-09-04）：行为保持现状，但勾一下要给出和「保存」按钮一样的
+              「已保存。」提示。** 判的不是代价——代价本身可以接受——是不许它**静悄悄**地
+              多做一件事。所以这里走的就是那条 `save()`，回执落在下面那个常驻的槽里，和
+              按钮那一路一模一样；**不另造一句**，两句「存好了」会各自漂，而漂了没人发现。
+              守卫见 `profiles.test.tsx`「勾一下也给「已保存。」，和按「保存」按钮同一句」。
+
+              裁下来之后**仍然**别在这上面盖第二层——比如「只发 keyless、别的字段发原值」：
+              那会把作者正在改的草稿悄悄回滚成磁盘上那一份，屏幕上却什么都不变，比现在这个
+              代价更难发现。
+
+              2026-10-04 起它和地址、key 一起只在「编辑」里按得动；勾完**留在「编辑」**
+              （`save(…, "stay")`），不像「保存」按钮那样回到「看」——理由在 `save()` 上面。
+            */}
+            <label className="mt-2 flex items-center gap-2 text-[13px] text-[#5c554e]">
+              <input
+                type="checkbox"
+                checked={keyless}
+                disabled={!editable || saving || switching}
+                onChange={(event) => void save(event.target.checked, "stay")}
+              />
+              {KEY_NOT_NEEDED}
+            </label>
+            {/*
+              常驻，不是 toast：作者可能先改地址、去别处翻一遍新 key、几分钟后才回来。
+              一句只出现两秒的提示在他回来时什么都不剩，而输入框里那串圆点还挂着——
+              它现在是屏幕上唯一说「这儿配过一把」的东西，他会以为 key 是好的。
+            */}
+            {showsOtherProviderKeyNote(
+              keyEdit,
+              baseUrl,
+              // 比的是**选中那一档**存着的地址。拿 `profiles[0]` 去比，作者在第二档上换了
+              // 服务商，这句话不出现，而保存时那把 key 照样被清掉——他事后才发现。
+              selected.baseUrl,
+              selected.apiKey.configured,
+            ) && (
+              <p role="status" className="mt-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+                {OTHER_PROVIDER_KEY_NOTE}
+              </p>
+            )}
+          </Field>
+
+          {/*
+            模型这一块**「看」和「编辑」都能改**（作者 2026-10-04：「点击现有档案的时候，模型列表
+            可以编辑」）：勾选、手填、从服务拉取都不跟着锁。「看」的时候拉取用的是存着的地址和
+            key（见 `pull()`）。
+          */}
+          <div>
+            <div className="mb-2 flex items-center justify-between gap-3">
+              <span className="text-[13px] font-medium text-[#3f3934]">启用哪些模型</span>
+              <button
+                type="button"
+                onClick={() => void pull()}
+                disabled={fetching.state === "loading"}
+                className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-1.5 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec] disabled:cursor-not-allowed disabled:text-[#b5aca2]"
+              >
+                {fetching.state === "loading" ? "正在获取…" : "获取模型列表"}
+              </button>
+            </div>
+
+            {pullFailure !== null && (
+              /* 服务端那句话**原样**显示。这一侧不改写、不补充、不换成更委婉的说法。 */
+              <p role="status" className="mb-2 rounded-lg bg-[#fdf1e6] px-3 py-2 text-[13px] leading-5 text-[#9a5a00]">
+                {pullFailure}
+              </p>
+            )}
+
+            {pool.length === 0 ? (
+              <p className="text-[13px] leading-5 text-[#a1968b]">
+                还没有可勾选的模型。可以「获取模型列表」，也可以直接在下面填一个模型名。
+              </p>
+            ) : (
+              <ul aria-label="启用哪些模型" className="space-y-1">
+                {pool.map((name) => (
+                  <li key={name}>
+                    <label className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-[13px] text-[#3f3934] hover:bg-[#f5f1eb]">
+                      <input
+                        type="checkbox"
+                        checked={enabled.includes(name)}
+                        onChange={() => toggle(name)}
+                      />
+                      {name}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            )}
+
+            {/*
+              常驻，不是失败后才出现的补救 UI。改成「仅在拉取失败后显示」，
+              `ModelPanel.test.tsx` 里那条「一次拉取都没发起时手填框可见」会红。
+            */}
+            <div className="mt-3 flex items-center gap-2">
+              <input
+                value={manual}
+                onChange={(event) => setManual(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter") addManual();
+                }}
+                placeholder="手动添加模型名"
+                aria-label="手动添加模型名"
+                className="min-w-0 flex-1 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[13px] text-[#3f3934] outline-none placeholder:text-[#b5aca2]"
+              />
+              <button
+                type="button"
+                onClick={addManual}
+                className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-3 py-2 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
+              >
+                <Glyph name="plus" />
+                添加
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-3 border-t border-[#e1d8ce] pt-4">
+            {/*
+              一个槽，两种去留。成功那句几秒后自己撤掉，失败那句**留着**：一句会消失
+              的报错，作者回头看到的是一块空白，他会把它读成「存上了」。
+            */}
+            {notice === null ? (
+              <span />
+            ) : (
+              <p role="status" className="text-[13px] leading-5 text-[#5c554e]">
+                {notice.kind === "saved" ? "已保存。" : `没能保存：${notice.detail}`}
+              </p>
+            )}
+            <div className="flex shrink-0 items-center gap-2">
+              {/*
+                「取消」只在「编辑」里有，挨着「保存」：两颗说的是同一件事的两个收尾——这一轮
+                地址 / key 的改动要还是不要。存的路上按不动：那一下谁先落地说不准，作者看到的
+                可能是「取消」了、磁盘上却存进去了。
+              */}
+              {editable && (
+                <button
+                  type="button"
+                  onClick={cancelEdit}
+                  disabled={saving}
+                  className="rounded-lg px-3 py-2 text-[13px] text-[#8a8078] transition hover:text-[#5c554e] disabled:cursor-not-allowed disabled:text-[#c9c2b8]"
+                >
+                  取消
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void save()}
+                disabled={saving}
+                className="rounded-lg bg-[#172c2a] px-4 py-2 text-[13px] text-[#f6e7b0] transition disabled:cursor-not-allowed disabled:bg-[#c9c2b8] disabled:text-[#f7f3ec]"
+              >
+                保存
+              </button>
+            </div>
+          </div>
+        </section>
+      )}
 
       {/*
         向量检索那一段，摆在最下面。**不另起一类**（`SETTINGS_CATEGORIES` 一个字没动）：
