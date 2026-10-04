@@ -1054,11 +1054,17 @@ function NodeTree({
   const markLabel = liveMarkLabel(mark);
   return (
     <div className="relative" style={{ marginLeft: Math.min(depth, 3) * 16 }}>
+      {/*
+        有 live 记号就只给记号那一套（底色、描边），描边色给中性那一档，形状不跳（`mark !== undefined ? … : 选中 ? … : …`，同设定卡、资料那两行）。
+        ~~`${liveMarkClass(mark)} ${选中 ? "bg-[#fff8e8] …" : "bg-[#fffdf9] …"}`~~：两份底色叠写，谁赢看生成的样式表里谁在后面，`#fff8e8`、
+        `#fffdf9` 都排在记号那几色后面——这一行不选中时也带着 `#fffdf9`，live 底色在这里从来没露出来过（10-05 真浏览器量的：挪走的那一行
+        该是删除那一档的红底，量出来是选中的黄）。
+      */}
       <button
         type="button"
         onClick={() => onSelect(node)}
         aria-current={atCaret ? "true" : undefined}
-        className={`group relative isolate mb-2.5 flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${liveMarkClass(mark)} ${session.nodeId === node.id ? "border-[#d7ad5c] bg-[#fff8e8] shadow-[0_5px_16px_rgba(142,100,35,0.1)]" : "border-[#e4ddd5] bg-[#fffdf9] hover:border-[#cabba9] hover:shadow-sm"}`}
+        className={`group relative isolate mb-2.5 flex w-full items-start gap-3 rounded-xl border p-3.5 text-left transition ${mark !== undefined ? `border-[#e4ddd5] ${liveMarkClass(mark)}` : session.nodeId === node.id ? "border-[#d7ad5c] bg-[#fff8e8] shadow-[0_5px_16px_rgba(142,100,35,0.1)]" : "border-[#e4ddd5] bg-[#fffdf9] hover:border-[#cabba9] hover:shadow-sm"}`}
       >
         {/*
           竖线挂在**这颗按钮**上，不在外面那个 `relative` 容器上——那个容器装
@@ -1075,8 +1081,9 @@ function NodeTree({
           <span className="block text-[15px] font-medium text-[#403a35]"><span className="mr-1.5 text-[#a29487]">{nodeNumber(currentWork, node.id)}</span><LiveName mark={mark} title={node.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span>
           {/* ~~`<LiveFields mark={mark} />`~~：行上只画它平时显示的那几格（`LiveCell` 头上那条规矩，作者 10-05）。这一行显示名字和一行
               正文预览；计划节点原地改的只有正文（`plan.node.body`，整格 value），它画在节点详情的正文框里，不搬到这一行来。 */}
-          {/* 正文预览那一格：改节点正文时画那一整段的 diff（`LiveValuePreview`，CONTROL 10-05：预览行要画），从改动那一行起，行数照旧一行。 */}
-          <span className="mt-1 block line-clamp-1 text-[13px] text-[#978c82]"><LiveValuePreview subject={node.id}>{node.body || "未写正文"}</LiveValuePreview></span>
+          {/* 正文预览那一格：改节点正文时画那一整段的 diff（`LiveValuePreview`，CONTROL 10-05：预览行要画），从改动那一行起，行数照旧一行。
+              只露一行（`oneLine`）：窗口从改动前不超过 4 个字起，删掉的、加上的都露得出来（10-05 行数限制真生效之后补的，见 `PEEK_FOLD_AFTER_ONE_LINE`）。 */}
+          <span className="mt-1 line-clamp-1 text-[13px] text-[#978c82]"><LiveValuePreview subject={node.id} oneLine>{node.body || "未写正文"}</LiveValuePreview></span>
           <span className="mt-2 flex items-center gap-2 text-[12px] text-[#a0958a]"><Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>{refs.spans.length > 0 ? <span className={refs.derived ? "opacity-55" : ""}>{refs.spans.map((span) => spanLabel(currentWork, span)).join("、")}</span> : <span className="opacity-55">尚未对应正文</span>}</span>
         </span>
         {children.length > 0 && <span className="mt-1 text-[13px] text-[#a0958a]">↓</span>}
@@ -1220,7 +1227,12 @@ function NodeCard({
   // full card would be a wall of text nobody is reading. The details are one
   // click away in the panel.
   return (
-    <article onClick={onSelect} className={`group relative flex ${context ? "w-[176px] min-w-[176px] p-3" : "min-h-[214px] w-[220px] min-w-[220px] p-4"} flex-none cursor-pointer flex-col rounded-[20px] border bg-[#fffdf9] shadow-[0_5px_18px_rgba(73,58,43,0.06)] transition ${selected ? "border-[#c99745] bg-[#fffaf0] shadow-[0_9px_24px_rgba(142,100,35,0.14)] ring-2 ring-[#e6c98e]/35" : "border-[#e4ddd5] hover:border-[#cbbcae] hover:shadow-[0_8px_22px_rgba(73,58,43,0.1)]"} ${context ? "scale-[.96] opacity-85" : ""} ${dragging ? "scale-[.98] opacity-60 ring-2 ring-[#d5a35c]/45" : ""} ${liveMarkClass(mark)}`}>
+    /*
+      有 live 记号就只给记号那一套（底色、描边），同节点树那一行。~~常驻 `bg-[#fffdf9]` + 选中 `bg-[#fffaf0] ring-2 …` + 末尾 `${liveMarkClass(mark)}`~~：
+      谁赢看生成的样式表里谁在后面，那两色都排在记号那几色后面，这张卡选不选中 live 底色都露不出来（10-05 真浏览器量的：挪走的那一张该是
+      删除那一档的红底，量出来是常驻的 `#fffdf9`）。常驻那一层底色挪进「没记号、没选中」那一支。
+    */
+    <article onClick={onSelect} className={`group relative flex ${context ? "w-[176px] min-w-[176px] p-3" : "min-h-[214px] w-[220px] min-w-[220px] p-4"} flex-none cursor-pointer flex-col rounded-[20px] border shadow-[0_5px_18px_rgba(73,58,43,0.06)] transition ${mark !== undefined ? `border-[#e4ddd5] ${liveMarkClass(mark)}` : selected ? "border-[#c99745] bg-[#fffaf0] shadow-[0_9px_24px_rgba(142,100,35,0.14)] ring-2 ring-[#e6c98e]/35" : "border-[#e4ddd5] bg-[#fffdf9] hover:border-[#cbbcae] hover:shadow-[0_8px_22px_rgba(73,58,43,0.1)]"} ${context ? "scale-[.96] opacity-85" : ""} ${dragging ? "scale-[.98] opacity-60 ring-2 ring-[#d5a35c]/45" : ""}`}>
       {!context && onDelete && <button type="button" aria-label={`删除节点：${node.title}`} onClick={(event) => { event.stopPropagation(); onDelete(); }} className="absolute right-3 top-3 z-10 text-lg leading-none text-[#a79b90] opacity-0 transition hover:text-[#5f554c] focus-visible:opacity-100 group-hover:opacity-100">×</button>}
       <div className="flex items-start gap-2 pr-6">
         {!context && <span role="button" tabIndex={0} draggable onDragStart={(event) => {
@@ -1241,11 +1253,11 @@ function NodeCard({
         }} onDragEnd={onDragEnd} className={`cursor-grab select-none pt-0.5 text-[15px] text-[#b8aa9c] outline-none transition active:cursor-grabbing focus-visible:text-[#9a5a00] ${dragging ? "text-[#9a5a00]" : ""}`} aria-label={`拖拽排序：${node.title}`}>⠿</span>}
         <button type="button" onClick={onSelect} className="min-w-0 flex-1 text-left">
           <span className="block text-[12px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>
-          <span className="mt-1 block line-clamp-2 text-[16px] font-medium leading-5 text-[#403a35]"><LiveName mark={mark} title={node.title} /></span>
+          <span className="mt-1 line-clamp-2 text-[16px] font-medium leading-5 text-[#403a35]"><LiveName mark={mark} title={node.title} /></span>
           {markLabel !== undefined && <span className="mt-1 inline-block rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">{markLabel}</span>}
           {/* ~~`<LiveFields mark={mark} />`~~：同节点树那一行（规矩在 `LiveCell` 头上）。 */}
           {/* 同节点树那一行：正文预览那一格画 diff，行数照旧三行。 */}
-          {!context && <span className="mt-1 block line-clamp-3 text-[12px] leading-4 text-[#988c81]"><LiveValuePreview subject={node.id}>{node.body || "未写正文"}</LiveValuePreview></span>}
+          {!context && <span className="mt-1 line-clamp-3 text-[12px] leading-4 text-[#988c81]"><LiveValuePreview subject={node.id}>{node.body || "未写正文"}</LiveValuePreview></span>}
         </button>
       </div>
       {!context && <div className="mt-3 flex items-center gap-2 text-[12px] text-[#a0958a]">
@@ -2884,7 +2896,7 @@ function WorldWorkbench() {
                     指到它们时整行照样要亮着。
 
                     有 live 记号的时候只给记号那一套、不叠选中那一套（理由同 `SettingList` 的 `row`：叠在一起 `bg-white` 盖掉底色）。
-                  */}<div className="group relative"><button type="button" data-material-row={item.id} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${mark !== undefined ? liveMarkClass(mark) : item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><span data-material-use-when-line="" className="mt-1 block line-clamp-1 whitespace-pre-wrap text-[12px] text-[#a2978d]"><LiveCell mark={mark} field="useWhen">{item.useWhen}</LiveCell></span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside>
+                  */}<div className="group relative"><button type="button" data-material-row={item.id} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${mark !== undefined ? liveMarkClass(mark) : item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><span data-material-use-when-line="" className="mt-1 line-clamp-1 whitespace-pre-wrap text-[12px] text-[#a2978d]"><LiveCell mark={mark} field="useWhen">{item.useWhen}</LiveCell></span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside>
   );
 
   /*

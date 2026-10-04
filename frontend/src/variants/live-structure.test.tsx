@@ -3281,3 +3281,77 @@ describe("设定卡的绿影 · 跟着当前那一档排序走", () => {
     expect(session().planWork.concepts.some((one) => one.id === "k9")).toBe(false);
   });
 });
+
+/**
+ * **有 live 记号的那一行，只带记号那一种底色**（10-05，be 的 live 收尾报告 §4 第 2 条，CONTROL 定的「都修」）。
+ *
+ * 两份底色写在一个元素上，谁赢看生成的样式表里谁在后面，不看类名的先后——记号那几色（`#fdf7ec`、`#f6e0e0`）排在 `white`、`#fff8e8`、
+ * `#fffdf9`、`#fffaf0`、`#fff4dc` 前面（`vite build` 出来的 CSS 核过），叠写就是记号输。落点总是选中那一行，所以选中那一套一叠上来，
+ * 真浏览器里那一行就是白的 / 黄的、只剩一圈边；节点那一行、链上卡、关系卡平时还带着一层常驻底色，选不选中都盖。jsdom 不算样式，这里
+ * 守的是「类名里只剩记号那一种底色」；真浏览器量计算后的底色在 `e2e/line-clamp-and-live-rows.spec.ts`。设定卡、资料那两行 be 已经这样改了。
+ */
+describe("live 记号那一行只带记号那一种底色（选中 / 常驻那一层不叠上来）", () => {
+  /** 一个元素身上不带变体前缀的底色类（`hover:bg-…` 那种只在悬停时才算，不算叠写）。 */
+  const backgrounds = (element: Element | null | undefined) =>
+    (element?.getAttribute("class") ?? "").split(/\s+/).filter((token) => token.startsWith("bg-"));
+
+  const timeItem = (id: string, title: string, base: { title: string; description: string }) =>
+    item({ id: `tm-${id}`, kind: "time.point.rename", target: { id }, payload: { title, description: base.description }, base: { exists: true, ...base } });
+
+  const removeNode = () =>
+    item({
+      id: "pr-bg",
+      kind: "plan.node.remove",
+      target: { id: "n3" },
+      payload: {},
+      base: { exists: true, id: "n3", title: "青绫私信", descendants: 1, text_ref_count: 0 },
+    });
+
+  it("时间轴时间点那一行：落点选中它，底色只有改动那一档（不叠选中的白）", () => {
+    open("plan");
+    pick(timeItem("t1", "初雪那夜", { title: "入司夜", description: "沈砚第一次值夜。世界按旧例运转。" }));
+    // 前提：落点选中的就是这一行（不选中的话改之前也不叠白，问不出东西）。
+    expect(session().timeNodeId).toBe("t1");
+    const button = document.querySelector('[data-row-id="t1"] button');
+    expect(backgrounds(button)).toEqual(["bg-[#fdf7ec]"]);
+  });
+
+  it("时间轴文件夹那一行：同上", () => {
+    open("plan");
+    pick(timeItem("sf3", "青绫案起", { title: "青绫案发", description: "界限被试探之后的三个时刻。" }));
+    expect(session().timeNodeId).toBe("sf3");
+    const button = document.querySelector('[data-row-id="sf3"] button');
+    expect(backgrounds(button)).toEqual(["bg-[#fdf7ec]"]);
+  });
+
+  it("计划页节点那一行、链上那张卡：删的那一个只有删除那一档的红底（不叠选中的黄、常驻的 #fffdf9 / #fffaf0）", () => {
+    open("plan");
+    pick(removeNode());
+    expect(session().nodeId).toBe("n3");
+    const row = Array.from(structure().querySelectorAll("button")).find((one) => (one.textContent ?? "").includes("青绫私信"));
+    expect(row, "节点树上没有青绫私信那一行").toBeDefined();
+    expect(backgrounds(row)).toEqual(["bg-[#f6e0e0]"]);
+    const card = Array.from(document.querySelectorAll("article")).find((one) => (one.textContent ?? "").includes("青绫私信"));
+    expect(card, "链上没有青绫私信那一张").toBeDefined();
+    expect(backgrounds(card)).toEqual(["bg-[#f6e0e0]"]);
+  });
+
+  it("关系卡（概念卡上关系那一段）：删的那一张只有删除那一档的红底（不叠白底）", () => {
+    open("world");
+    pick(
+      item({
+        id: "rr-bg",
+        kind: "relation.remove",
+        target: { id: "rel1" },
+        payload: {},
+        base: { exists: true, a_id: "k1", b_id: "k5", type: "怀疑" },
+      }),
+    );
+    act(() => {
+      session().setSettingView("concept");
+      session().setConceptId("k1");
+    });
+    const card = screen.getByRole("button", { name: /^打开关系 怀疑/ });
+    expect(backgrounds(card)).toEqual(["bg-[#f6e0e0]"]);
+  });
+});

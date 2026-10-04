@@ -325,6 +325,13 @@ const PEEK_CLAUSE_ENDS = new Set(["，", "、", "；", "：", ",", ";", ":"]);
 export const PEEK_FOLD_AFTER = 20;
 
 /**
+ * 只露**一行**的预览（计划页左栏节点那一行的正文预览，`line-clamp-1`）：窗口起点离改动不超过这么多字。那一行一行约 13 个字（真浏览器
+ * 量的）；按两行的口子留 20 个字的上文，改动整个落到第二行、被行数限制剪掉——10-05 那一行的 `block` 删掉、行数限制真生效之后才露出来
+ * （改之前那一行根本没压住，摆了两三行）。留 4 个字，改动从第 5 个字以内起，删掉的和加上的在一行里都还露得出一截。
+ */
+export const PEEK_FOLD_AFTER_ONE_LINE = 4;
+
+/**
  * 窗口从哪个字起（`chars` 是开头那一段没改的字，改动紧接在它后面）。作者 09-26：「选 B，但是从有 diff 的那一句开始显示，不要直接显示
  * 结尾啊」。~~只留改动前最多 12 个字，12 个字里有句读才从它后面起~~——句首离改动十几二十个字时，窗口从句子中间起。
  *
@@ -337,11 +344,13 @@ export const PEEK_FOLD_AFTER = 20;
  * 4. 还是太长：退到这一句里一个逗号 / 顿号 / 分号 / 冒号之后——离改动不超过 `PEEK_FOLD_AFTER` 个字的那几个里取**最靠前**的一个
  *    （~~最近的那一个~~：逗号正贴着改动时窗口只剩改动本身，一个字的上文都没有；取最靠前那个，同样保证改动在两行里，又尽量从这一句
  *    靠前的地方起）。
- * 5. 都没有：留改动前 `FOLD_CONTEXT` 个字。
+ * 5. 都没有：留改动前 `FOLD_CONTEXT` 个字（`budget` 比它小就留 `budget` 个）。
+ *
+ * `budget` 是那个「不超过」：卡片两行预览是 `PEEK_FOLD_AFTER`，只露一行的是 `PEEK_FOLD_AFTER_ONE_LINE`。
  */
-function peekStart(chars: readonly string[]): number {
+function peekStart(chars: readonly string[], budget: number): number {
   const change = chars.length;
-  const fits = (at: number) => change - at <= PEEK_FOLD_AFTER;
+  const fits = (at: number) => change - at <= budget;
   const afterClosers = (at: number) => {
     let next = at;
     while (next < change && PEEK_CLOSERS.has(chars[next] ?? "")) next += 1;
@@ -374,20 +383,20 @@ function peekStart(chars: readonly string[]): number {
   if (inner > sentence && fits(inner)) return inner;
   const clause = clauses.find((at) => at > Math.max(sentence, inner) && fits(at));
   if (clause !== undefined) return clause;
-  return change - FOLD_CONTEXT;
+  return change - Math.min(FOLD_CONTEXT, budget);
 }
 
 /**
  * 卡片两行预览只折开头那一段没改的（fe-peek）：超过 `PEEK_FOLD_AFTER` 个字就把窗口起点（`peekStart`）之前的收成「…」。其余各段
  * 原样——「逐字」那一支再交给 `foldUnchanged` 折中间几截，「上下对照」那一支只摆改完之后那一段、中间几截照摆（折成「…」就把那一段
- * 切碎了）。开头不超过 `PEEK_FOLD_AFTER` 个字（改动本来就在前两行里）原样从开头摆。
+ * 切碎了）。开头不超过 `PEEK_FOLD_AFTER` 个字（改动本来就在前两行里）原样从开头摆。只露一行的预览传 `PEEK_FOLD_AFTER_ONE_LINE`。
  */
-export function foldPeekLead(parts: readonly DiffPart[]): DiffPiece[] {
+export function foldPeekLead(parts: readonly DiffPart[], budget: number = PEEK_FOLD_AFTER): DiffPiece[] {
   const [first, ...rest] = parts;
   if (first === undefined || first.kind !== "same" || rest.length === 0) return [...parts];
   const chars = [...first.text];
-  if (chars.length <= PEEK_FOLD_AFTER) return [...parts];
-  const start = peekStart(chars);
+  if (chars.length <= budget) return [...parts];
+  const start = peekStart(chars, budget);
   if (start <= 0) return [...parts];
   return [
     { kind: "folded", text: chars.slice(0, start).join(""), chars: start },
@@ -401,11 +410,11 @@ export function foldPeekLead(parts: readonly DiffPart[]): DiffPiece[] {
  *
  * 预览只露一两行，整段 diff 从开头摆的话，改动落在第三行以后就一个颜色都看不到。所以把**改动那一行之前**的都收成一块（改动那一行
  * 顶到第一行，`previewCut`），剩下的再照卡片两行预览的口子（`foldPeekLead`：一行太长就从改动所在那一句起）。收起来的那几块由渲染
- * 那一头画成一个「…」。行数限制照旧是外面那一层的事。
+ * 那一头画成一个「…」。行数限制照旧是外面那一层的事；只露一行的那一格传 `PEEK_FOLD_AFTER_ONE_LINE`（见它头上）。
  */
-export function previewPieces(parts: readonly DiffPart[]): DiffPiece[] {
+export function previewPieces(parts: readonly DiffPart[], budget: number = PEEK_FOLD_AFTER): DiffPiece[] {
   const cut = previewCut(parts);
-  if (cut === 0) return foldPeekLead(parts);
+  if (cut === 0) return foldPeekLead(parts, budget);
   const lead: string[] = [];
   const rest: DiffPart[] = [];
   let seen = 0;
@@ -416,7 +425,7 @@ export function previewPieces(parts: readonly DiffPart[]): DiffPiece[] {
     if (take < chars.length) rest.push({ kind: part.kind, text: chars.slice(take).join("") });
     seen += chars.length;
   }
-  return [{ kind: "folded", text: lead.join(""), chars: lead.length }, ...foldPeekLead(rest)];
+  return [{ kind: "folded", text: lead.join(""), chars: lead.length }, ...foldPeekLead(rest, budget)];
 }
 
 /**

@@ -11,7 +11,7 @@ import type { ReactNode } from "react";
  * 「红删绿增」只该有一份配色（作者原话：「红色删除绿色追加」）。
  */
 
-import { diffChars, markClass, previewPieces } from "../diff";
+import { diffChars, markClass, PEEK_FOLD_AFTER, PEEK_FOLD_AFTER_ONE_LINE, previewPieces } from "../diff";
 import { markNewlines } from "../diffMarks";
 import { liveValueOf, type LiveFaint, type LiveGhost, type LiveRowMark } from "../liveShadow";
 import { useSession } from "../session";
@@ -223,8 +223,9 @@ export function liveChangedLabel(mark: (LiveRowMark & LiveFaint) | undefined, sh
  * - **行数限制照旧**：外面那一层的 `line-clamp` / `truncate` 不动；**换行算数**：只在 diff 这一层给 `pre-wrap`，没在改的时候预览
  *   一个像素都不变。
  * - 按 `subject` 认这一条（`liveValueOf`）：侧栏那一条说的是别的章 / 节点时这一格不画。
+ * - `oneLine`：外面那一层只露一行（计划页左栏节点那一行）——窗口收得更窄（`PEEK_FOLD_AFTER_ONE_LINE`），不然改动整个落到第二行、被剪掉。
  */
-export function LiveValuePreview({ subject, children }: { subject: string; children: ReactNode }) {
+export function LiveValuePreview({ subject, oneLine = false, children }: { subject: string; oneLine?: boolean; children: ReactNode }) {
   const session = useSession();
   const live = liveValueOf(session.liveLayers, subject);
   if (live === null) return <>{children}</>;
@@ -232,7 +233,7 @@ export function LiveValuePreview({ subject, children }: { subject: string; child
   return (
     <LiveHit>
       <span data-live-preview="" className="whitespace-pre-wrap">
-        {previewPieces(diffChars(live.before, live.after)).map((piece, at) => {
+        {previewPieces(diffChars(live.before, live.after), oneLine ? PEEK_FOLD_AFTER_ONE_LINE : PEEK_FOLD_AFTER).map((piece, at) => {
           if (piece.kind === "folded") {
             // 连着两块收起来的（换行前那一截、句首前那一截）只画一个「…」。
             if (folded) return null;

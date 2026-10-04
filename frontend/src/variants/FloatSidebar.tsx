@@ -668,7 +668,7 @@ function FulltextHits({
                 <span className="min-w-0 flex-1 truncate">{cardTitle(work, hit.card)}</span>
                 <span className="shrink-0 tabular-nums text-[11px] text-[#b0a498]">{hit.count} 处</span>
               </span>
-              <span className="mt-0.5 line-clamp-2 block text-[11px] leading-4 text-[#958a80]">{hit.excerpt}</span>
+              <span className="mt-0.5 line-clamp-2 text-[11px] leading-4 text-[#958a80]">{hit.excerpt}</span>
             </button>
           ))}
           {settled.value.truncated && <p className="px-1 py-1 text-[11px] text-[#b0a498]">{SEARCH_TRUNCATED_NOTICE}</p>}

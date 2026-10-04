@@ -530,14 +530,22 @@ function TimelineList({
                       onToggle(node.id);
                       session.setTimeNodeId(node.id);
                     }}
-                    className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold transition ${liveMarkClass(mark)} ${
-                      isTarget && canAccept
-                        ? "bg-[#fff4dc] ring-1 ring-[#c69745]"
-                        : selected
-                          ? "bg-white text-[#4a4139] shadow-sm ring-1 ring-[#ded4c9]"
-                          : hovered === node.id
-                            ? "bg-white/60 text-[#766b60]"
-                            : "text-[#766b60]"
+                    /*
+                      **有 live 记号就只给记号那一套**（`mark !== undefined ? liveMarkClass(mark) : …`，同设定卡、资料那两行）。
+                      ~~`${liveMarkClass(mark)} ${selected ? "bg-white …" : …}`~~：两份底色叠在一个元素上，谁赢看生成的样式表里谁在后面——
+                      `bg-white`、`bg-[#fff4dc]` 都排在记号那几色后面，落点就是选中这一行，真浏览器里量出来是白的、只剩一圈边（10-05）。
+                      拖放目标那一档排在记号后面：live 时这一栏落不下去（`applyDrop` 看 `timelineLocked`），亮一下反而骗人。字色照选中与否给。
+                    */
+                    className={`flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold transition ${
+                      mark !== undefined
+                        ? `${liveMarkClass(mark)} ${selected ? "text-[#4a4139]" : "text-[#766b60]"}`
+                        : isTarget && canAccept
+                          ? "bg-[#fff4dc] ring-1 ring-[#c69745]"
+                          : selected
+                            ? "bg-white text-[#4a4139] shadow-sm ring-1 ring-[#ded4c9]"
+                            : hovered === node.id
+                              ? "bg-white/60 text-[#766b60]"
+                              : "text-[#766b60]"
                     }`}
                   >
                     <Caret open={open} className="text-[#a79b8d]" />
@@ -641,12 +649,15 @@ function TimelineList({
                 type="button"
                 {...dragProps(node)}
                 onClick={() => session.setTimeNodeId(node.id)}
-                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${liveMarkClass(mark)} ${
-                  selected
-                    ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
-                    : hovered === node.id
-                      ? "bg-white/60"
-                      : ""
+                // 有 live 记号就只给记号那一套，同上面文件夹那一行（~~记号和选中那一套叠写~~：选中的 `bg-white` 在样式表里排在后面，盖掉底色）。
+                className={`flex w-full items-center gap-2 rounded-lg px-2 py-1.5 text-left transition ${
+                  mark !== undefined
+                    ? liveMarkClass(mark)
+                    : selected
+                      ? "bg-white shadow-sm ring-1 ring-[#ded4c9]"
+                      : hovered === node.id
+                        ? "bg-white/60"
+                        : ""
                 }`}
               >
                 <span className="min-w-0 flex-1 truncate text-[14px] text-[#4f4842]">
@@ -757,15 +768,15 @@ function CardGroup({
           </span>
           {diff ? (
             <span className="mt-1 block font-mono text-[12px] leading-4">
-              <span className="block line-clamp-1 text-[#a37a7a]">
+              <span className="line-clamp-1 text-[#a37a7a]">
                 {card.before === null ? "新增" : `− ${card.before}`}
               </span>
-              <span className="block line-clamp-1 text-[#5f8a6a]">
+              <span className="line-clamp-1 text-[#5f8a6a]">
                 ＋ {card.after}
               </span>
             </span>
           ) : (
-            <span className="mt-1 block line-clamp-1 text-[12px] leading-4 text-[#978c82]">
+            <span className="mt-1 line-clamp-1 text-[12px] leading-4 text-[#978c82]">
               {card.after}
             </span>
           )}
@@ -998,7 +1009,7 @@ function TimelineDetail({
                     <Glyph name="arrow" className="text-[#9a5a00]" />
                   </span>
                   {planNode.body && (
-                    <span className="mt-1 block line-clamp-1 text-[12px] leading-4 text-[#978c82]">
+                    <span className="mt-1 line-clamp-1 text-[12px] leading-4 text-[#978c82]">
                       {planNode.body}
                     </span>
                   )}

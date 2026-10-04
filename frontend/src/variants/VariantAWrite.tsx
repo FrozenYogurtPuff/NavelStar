@@ -170,7 +170,8 @@ function OutlinePreview({ outline, subject }: { outline: string; subject?: strin
     画 diff 的那一阵 `truncate` 换成 `line-clamp-1`：diff 那一层是 `pre-wrap`（换行算数），`truncate` 的不折行压不住它，一行会撑成好几行。
     原来那一行一个字都不变。**那一阵不带 `block`**：两个都写 `display`，`block` 在样式表里排在 `line-clamp-*` 后面，把它的
     `display: -webkit-box` 顶掉，行数限制就失效了（真浏览器量过：计划页节点那一行写的是 `block line-clamp-1`，算出来 `display: block`、
-    摆了三行）。`line-clamp-1` 自己就是块级的。
+    摆了三行）。`line-clamp-1` 自己就是块级的。计划页那一行和别处那九处 `block line-clamp-*` 10-05 一并删了 `block`；同一个字面量里
+    `line-clamp-*` 不许再和 `display` 那一族的类写在一起，`line-clamp-display.test.ts` 扫着全仓。
   */
   const session = useSession();
   const live = subject === undefined ? null : liveValueOf(session.liveLayers, subject);

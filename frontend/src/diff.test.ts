@@ -6,6 +6,7 @@ import {
   foldUnchanged,
   isLongChange,
   longChangeSummary,
+  PEEK_FOLD_AFTER_ONE_LINE,
   previewPieces,
   STACK_CHANGED_RATIO,
   STACK_HUNKS_ALWAYS,
@@ -383,5 +384,36 @@ describe("一行预览的窗口", () => {
     const before = "第一行。\n这一行很长，前面一句写了二十多个字的铺垫，铺得很开。后面这一句改了。";
     const pieces = previewPieces(diffChars(before, before.replace("改了", "换了")));
     expect(firstLine(pieces).startsWith("…后面这一句")).toBe(true);
+  });
+
+  /*
+    只露一行的那一格（计划页左栏节点那一行，10-05）：那一行约 13 个字，按两行的口子（改动前留到 20 个字）摆的话，「以夜试入职，」后面
+    先是删掉的六个字，加上的那一截落到第二行、被行数限制剪掉。一行的口子：改动前不超过 `PEEK_FOLD_AFTER_ONE_LINE` 个字。
+  */
+  it("只露一行：改动前超过 4 个字就收，从改动所在那一分句起——删掉的、加上的都在第一行的前十来个字里", () => {
+    const parts = diffChars("以夜试入职，不提北衙旧事。", "以夜试入职，先查青绫纸。");
+    const pieces = previewPieces(parts, PEEK_FOLD_AFTER_ONE_LINE);
+    expect(pieces[0]).toEqual({ kind: "folded", text: "以夜试入职，", chars: 6 });
+    const line = firstLine(pieces);
+    expect(line).toBe("…不提北衙旧事先查青绫纸。");
+    expect(line.indexOf("先查")).toBeLessThan(13);
+  });
+
+  it("只露一行：改动前不超过 4 个字就不收", () => {
+    const parts = diffChars("入职，不提北衙旧事。", "入职，先查青绫纸。");
+    expect(previewPieces(parts, PEEK_FOLD_AFTER_ONE_LINE)).toEqual(parts);
+  });
+
+  it("只露一行、改动前一个句读都没有：只留改动前 4 个字（不是两行那一套的 12 个）", () => {
+    const before = "沈砚入巡夜司那一夜第一次摸到青绫纸";
+    const pieces = previewPieces(diffChars(before, `${before}的边`), PEEK_FOLD_AFTER_ONE_LINE);
+    expect(firstLine(pieces)).toBe("…到青绫纸的边");
+  });
+
+  it("不传就是两行那一套，一个字都不变（改动就在第一行：不收；没有句读：留 12 个字）", () => {
+    const parts = diffChars("以夜试入职，不提北衙旧事。", "以夜试入职，先查青绫纸。");
+    expect(previewPieces(parts)).toEqual(parts);
+    const before = "沈砚入巡夜司那一夜第一次摸到青绫纸又在纸背上看见一枚墨点没有说破";
+    expect(firstLine(previewPieces(diffChars(before, `${before}也没有走`)))).toBe(`…${before.slice(-12)}也没有走`);
   });
 });

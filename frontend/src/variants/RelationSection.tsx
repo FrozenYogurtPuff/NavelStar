@@ -108,7 +108,11 @@ export function RelationSection({
                   session.setRelationId(relation.id);
                   session.setSettingView("relation");
                 }}
-                className={`w-full rounded-xl border border-[#e4ddd5] bg-white px-4 py-3 text-left transition hover:border-[#c69745] ${liveMarkClass(mark)}`}
+                /*
+                  有 live 记号就只给记号那一套，没记号才是白底（同设定卡那一行）。~~`bg-white … ${liveMarkClass(mark)}`~~：`bg-white` 在样式表里排在
+                  记号那几色后面，量出来一直是白的（10-05，live 改关系卡的在场区间、切到沈砚那张卡看）。
+                */
+                className={`w-full rounded-xl border border-[#e4ddd5] px-4 py-3 text-left transition hover:border-[#c69745] ${mark !== undefined ? liveMarkClass(mark) : "bg-white"}`}
               >
                 <span className="flex items-center gap-2 text-[14px] text-[#4d4540]">
                   <span className="font-medium">{facing.type}</span>
@@ -125,7 +129,7 @@ export function RelationSection({
                     </span>
                   )}
                 </span>
-                <span className="mt-1 block line-clamp-2 text-[13px] leading-5 text-[#978c82]">
+                <span className="mt-1 line-clamp-2 text-[13px] leading-5 text-[#978c82]">
                   {versionAt(currentWork, relation, viewingId).text ||
                     "还没有写这条关系"}
                 </span>
