@@ -1,7 +1,9 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { SessionProvider } from "../session";
-import { work } from "../fixture";
+import { emptyWork, work } from "../fixture";
+import type { Work } from "../types";
+import { CHRONOLOGY_NO_STORY_LINES, NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
 import { VariantA } from "./VariantA";
 
 function openChart() {
@@ -455,5 +457,88 @@ describe("chronology chart", () => {
     );
     expect(emptyLine).toBeTruthy();
     expect(columns().length).toBeGreaterThan(0);
+  });
+});
+
+/**
+ * 空着的时序图不画一层空架子（作者 10-05 同意：上一单第 5 条列的「时序图没有故事线」）。
+ *
+ * ~~包里一条线都没有时照旧画：空的选线下拉、两种排法、图例，正文「这条线上还没有节点。」~~。现在分四种：
+ * - 没线也没卷没章（空包）：整块只有 `CHRONOLOGY_NO_STORY_LINES` 那一句；
+ * - 没线、有章：「全书章序」不靠线画得出来，两颗切换留着；「计划节点序」那一面只有那一句，没有选线下拉、没有图例；
+ * - 有线、线上没节点：照旧「这条线上还没有节点。」；
+ * - 有线、没卷没章，切到「全书章序」：说没有卷也没有章，不说「这条线」。
+ */
+describe("时序图 · 空着的时候", () => {
+  const LINE = { id: "line-empty", position: 0, title: "空线", color: "#0f766e" };
+  /** 有章、没线：卷章照抄样例，线和节点全拿掉（节点挂在线上，线没了它们也不该在）。 */
+  const chaptersOnly: Work = { ...work, lines: [], nodes: [] };
+
+  function openWith(start: Work) {
+    render(
+      <SessionProvider work={start} initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时序图" }));
+  }
+
+  const lineSelect = () => screen.queryByRole("combobox", { name: "故事线" });
+  const legend = () => screen.queryByText("声明");
+  const modeButtons = () =>
+    ["计划节点序", "全书章序"].filter((name) => screen.queryByRole("button", { name }) !== null);
+
+  /**
+   * 证伪：「没线也画选线下拉」——红在 `lineSelect()` 那一句。
+   */
+  it("空包（没线、没卷没章）：只有那一句；没有选线下拉、没有切换、没有图例、没有那句「这条线」", () => {
+    openWith(emptyWork);
+
+    expect(screen.getByText(CHRONOLOGY_NO_STORY_LINES)).toBeInTheDocument();
+    expect(lineSelect()).toBeNull();
+    expect(modeButtons()).toEqual([]);
+    expect(legend()).toBeNull();
+    expect(screen.queryByText("这条线上还没有节点。")).toBeNull();
+    expect(screen.queryByText(/纵轴是故事时间/)).toBeNull();
+  });
+
+  it("有章、没线：切换留着，计划节点序那一面只有那一句、没有选线下拉和图例；切到全书章序画得出图", () => {
+    openWith(chaptersOnly);
+
+    expect(modeButtons()).toEqual(["计划节点序", "全书章序"]);
+    expect(screen.getByText(CHRONOLOGY_NO_STORY_LINES)).toBeInTheDocument();
+    expect(lineSelect()).toBeNull();
+    expect(legend()).toBeNull();
+    expect(screen.queryByRole("img", { name: "时序图" })).toBeNull();
+
+    toChapters();
+
+    expect(screen.queryByText(CHRONOLOGY_NO_STORY_LINES)).toBeNull();
+    expect(chart()).toBeInTheDocument();
+    expect(columns().length).toBeGreaterThan(0);
+    expect(legend()).toBeInTheDocument();
+    // 全书章序本来就没有选线下拉。
+    expect(lineSelect()).toBeNull();
+  });
+
+  /**
+   * 证伪：「有线没节点也说没有线」（没线那一支的条件写成「这条线上没节点」也算）——红在第一句。
+   */
+  it("有线、线上没节点：照旧「这条线上还没有节点。」，选线下拉和图例都在", () => {
+    openWith({ ...emptyWork, lines: [LINE] });
+
+    expect(screen.getByText("这条线上还没有节点。")).toBeInTheDocument();
+    expect(screen.queryByText(CHRONOLOGY_NO_STORY_LINES)).toBeNull();
+    expect(lineSelect()).toHaveValue(LINE.id);
+    expect(legend()).toBeInTheDocument();
+  });
+
+  it("有线、没卷没章，切到全书章序：说没有卷也没有章，不说「这条线」", () => {
+    openWith({ ...emptyWork, lines: [LINE] });
+
+    toChapters();
+
+    expect(screen.getByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeInTheDocument();
+    expect(screen.queryByText("这条线上还没有节点。")).toBeNull();
   });
 });

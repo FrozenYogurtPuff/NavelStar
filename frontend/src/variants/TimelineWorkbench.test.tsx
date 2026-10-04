@@ -1,9 +1,10 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, useSession, type Session } from "../session";
-import { work } from "../fixture";
+import { emptyWork, work } from "../fixture";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { rowHalf } from "./TimelineWorkbench";
+import { NO_TIME_POINTS_YET, TIMELINE_EMPTY_DETAIL } from "./Onboarding";
 import { VariantA } from "./VariantA";
 
 afterEach(restoreScrollProbe);
@@ -1004,5 +1005,58 @@ describe("timeline page: what appears, changes and ends at a moment", () => {
 
     expect(screen.queryByRole("group", { name: "此刻新出现的设定与关系" })).toBeNull();
     expect(screen.queryByRole("group", { name: "此刻退场的设定与关系" })).toBeNull();
+  });
+});
+
+/**
+ * 时间轴空着的时候（作者 10-05 同意：上一单第 5 条列的「时间轴一个时间点都没有」）。
+ *
+ * ~~左边一律「没有符合的时间点。」~~——那句说的是「有，被筛掉了」。一个都没有时说「还没有时间点。」，筛选框和那一排筛选、
+ * 〔⟳ 此刻〕都不画（没东西可筛），中间不说「选一个」、说第一个从哪儿来；底下〔新建时间点〕〔新建文件夹〕一直在。
+ * 被筛掉的那一种照旧，由上面「says so plainly when a filter matches nothing」守着。
+ */
+describe("时间轴 · 一个时间点都没有", () => {
+  function openEmptyTimeline() {
+    render(
+      <SessionProvider work={emptyWork} initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "时间轴" }));
+  }
+
+  /**
+   * 证伪：「两种说法互换」——这一条红在第一句（空包上说成「没有符合的」），上面那条筛空的红在它自己那一句。
+   */
+  it("左边说「还没有时间点。」，不说「没有符合的」；筛选不画；中间说第一个从哪儿来；两颗新建都在", () => {
+    openEmptyTimeline();
+
+    expect(screen.getByText(NO_TIME_POINTS_YET)).toBeInTheDocument();
+    expect(screen.queryByText("没有符合的时间点。")).toBeNull();
+    expect(screen.queryByLabelText("筛选时间点")).toBeNull();
+    for (const name of ["全部", "有节点", "有快照", "无引用", "滚动到此刻"]) {
+      expect(screen.queryByRole("button", { name })).toBeNull();
+    }
+    expect(screen.getByText(TIMELINE_EMPTY_DETAIL)).toBeInTheDocument();
+    expect(screen.queryByText(/选一个时间点或文件夹/)).toBeNull();
+    expect(screen.getByRole("button", { name: "新建时间点" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "新建文件夹" })).toBeEnabled();
+  });
+
+  it("建出第一个：那句话走了，筛选那一排回来；筛到没有符合的，说的是「没有符合的时间点。」", () => {
+    openEmptyTimeline();
+
+    fireEvent.click(screen.getByRole("button", { name: "新建时间点" }));
+
+    expect(screen.queryByText(NO_TIME_POINTS_YET)).toBeNull();
+    expect(screen.getByLabelText("筛选时间点")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "无引用" })).toBeInTheDocument();
+    // 刚建的那一个被选中，中间是它的详情，不是那句「第一个从哪儿来」。
+    expect(screen.queryByText(TIMELINE_EMPTY_DETAIL)).toBeNull();
+
+    // 新建的那一个没人引用，筛「有快照」就一个都不剩——这时候是「被筛掉了」那一句。
+    fireEvent.click(screen.getByRole("button", { name: "有快照" }));
+    expect(screen.getByText("没有符合的时间点。")).toBeInTheDocument();
+    expect(screen.queryByText(NO_TIME_POINTS_YET)).toBeNull();
   });
 });

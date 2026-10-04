@@ -16,6 +16,7 @@ import {
   type DocumentEditorController,
 } from "./DocumentEditorMode";
 import { LiveGhostCapsule, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
 import { PreviewManuscript } from "./PreviewManuscript";
 
 /**
@@ -627,7 +628,8 @@ export function VolumesSurface({
       >
         {buckets.length === 0 && (
           <p className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-4 py-6 text-[13px] leading-6 text-[#a0958a]">
-            这个包还没有卷，也还没有章。先去创作页左边那棵树里建第一章。
+            {/* 时序图「全书章序」空着时说的是同一句，所以是一份常量（`Onboarding.tsx`）。 */}
+            {NO_VOLUMES_OR_CHAPTERS_YET}
           </p>
         )}
 

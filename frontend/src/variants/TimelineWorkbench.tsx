@@ -21,6 +21,7 @@ import { swapCellStyle, swapThroughStyle } from "./paneSwap";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Caret, Glyph, Kicker, Tag, TinyButton } from "../ui";
+import { NO_TIME_POINTS_YET, TIMELINE_EMPTY_DETAIL } from "./Onboarding";
 
 type Filter = "all" | "nodes" | "snapshots" | "unused";
 
@@ -320,6 +321,14 @@ function TimelineList({
     node.description.includes(text);
 
   const filtering = text !== "" || filter !== "all";
+  /**
+   * 包里一个时间节点（时间点、文件夹）都没有。和「全被筛掉了」是两件事，屏幕上说的话不一样（见列表里那两句）。
+   *
+   * 这时候筛选框、那一排筛选（全部 / 有节点 / 有快照 / 无引用）和〔⟳ 此刻〕都不画：没有东西可筛、此刻也落不到任何一个
+   * 时间点上，留着就是一层按下去什么都不变的架子（作者 10-04 说故事线视图的那一层「会让人困惑」，10-05 同意这里照办）。
+   * 建出第一个之后它们当场回来。底下〔新建时间点〕〔新建文件夹〕一直在——那是出路。
+   */
+  const none = currentWork.timeNodes.length === 0;
 
   // A folder survives filtering when anything under it survives, otherwise the
   // tree would break apart into orphaned rows. With nothing filtered it always
@@ -386,6 +395,7 @@ function TimelineList({
 
   return (
     <aside data-float-rail="" className="flex min-h-0 flex-col border-r border-[#ded5cb] bg-[#f4f0ea]">
+      {!none && (
       <div className="shrink-0 px-4 pb-3 pt-4">
         <div className="flex items-center gap-2 rounded-lg border border-[#ded4c9] bg-white px-3 py-2">
           <Glyph name="search" className="text-[#a0958a]" />
@@ -432,6 +442,7 @@ function TimelineList({
           </button>
         </div>
       </div>
+      )}
 
       {filter === "unused" && unusedIds.length > 0 && (
         <div className="mx-4 mb-2 flex shrink-0 items-center justify-between rounded-lg bg-[#f6f0e4] px-3 py-2 text-[12px] text-[#7a6a52]">
@@ -463,9 +474,13 @@ function TimelineList({
         onMouseMove={trackHover}
         onMouseLeave={() => setHovered(null)}
       >
+        {/*
+          ~~`rows.length === 0` 一个分支、一句「没有符合的时间点。」~~ —— 作者 10-05 同意拆开：那一句说的是「有，被筛掉了」，
+          空包上一个都没有时说它，作者会去找哪个筛选没关。折叠只藏文件夹里面的，顶层那一排总在，所以空列表只有这两种来由。
+        */}
         {rows.length === 0 && (
           <p className="px-3 py-6 text-[13px] leading-5 text-[#a0958a]">
-            没有符合的时间点。
+            {none ? NO_TIME_POINTS_YET : "没有符合的时间点。"}
           </p>
         )}
         {/* 顶层最前那几行绿影：它前面没有真行，只有这里问得到。 */}
@@ -1058,8 +1073,11 @@ export function TimelineSurface({
             <TimelineDetail currentWork={currentWork} node={selected} />
           ) : (
             <section className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-5 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">
+              {/* 一个都没有时没有可选的：不说「选一个」，说第一个从哪儿来（`TIMELINE_EMPTY_DETAIL`）。 */}
               <p className="text-[13px] leading-5 text-[#a0958a]">
-                选一个时间点或文件夹，这里显示它的内容与此刻发生的事。
+                {currentWork.timeNodes.length === 0
+                  ? TIMELINE_EMPTY_DETAIL
+                  : "选一个时间点或文件夹，这里显示它的内容与此刻发生的事。"}
               </p>
             </section>
           )}

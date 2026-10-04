@@ -11,6 +11,7 @@ import { nodeById, timeTitle } from "../model";
 import { useSession } from "../session";
 import type { Work } from "../types";
 import { Caret } from "../ui";
+import { CHRONOLOGY_NO_STORY_LINES, NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
 
 // Sized to the text they hold: every one of these grew when the labels did.
 const ROW_H = 30;
@@ -166,10 +167,15 @@ function Chart({
     );
   };
 
+  /*
+    ~~一个分支管所有「画不出列」：一律「这条线上还没有节点。」~~ —— 作者 10-05 同意拆开：那一句只在「有这条线、线上没节点」时是
+    真话。包里一条线都没有时它说的是一条不存在的线（那一种现在根本走不到这里，`ChronologySurface` 先接住了）；「全书章序」
+    不看线，它空着说的是「没有卷也没有章」。
+  */
   if (axis.columns.length === 0) {
     return (
       <p className="px-6 py-10 text-[13px] leading-5 text-[#a0958a]">
-        这条线上还没有节点。
+        {mode === "node" ? "这条线上还没有节点。" : NO_VOLUMES_OR_CHAPTERS_YET}
       </p>
     );
   }
@@ -505,6 +511,29 @@ export function ChronologySurface() {
     session.setPlanPane("timeline");
   };
 
+  /*
+    空包上不画一层空架子（作者 10-05：同意把上一单列的「时序图没有故事线」一起改）。~~原来一条线都没有时照旧画：空的选线下拉、
+    两种排法、图例、「这条线上还没有节点。」~~——一个没有选项的下拉、一句说「这条线」的话，指的都是不存在的东西。
+
+    两件事分开问，因为两种排法要的东西不一样：
+    - **没有线**：认会话交出来的 `lineId === null`（会话里收口过，null 只表示「包里一条线都没有」），不在这里另数一遍
+      `lines`。「计划节点序」靠线，没线时那一面只有一句话，选线下拉、图例都不画。
+    - **没有卷也没有章**：「全书章序」只按卷和章排，不看线——包里有章、还没建线的时候它画得出真东西，所以没线时那两颗切换
+      **留着**；两样都没有（空包）才整块只剩一句话，切换、图例、底下那行读法说明一起不画。
+  */
+  const noLines = session.lineId === null;
+  const noNarrative = currentWork.volumes.length === 0 && currentWork.chapters.length === 0;
+  /** 这一面眼下画不画图：没线的计划节点序不画（只有那一句）。图例、底下的读法说明只跟着图走。 */
+  const lineless = mode === "node" && noLines;
+
+  if (noLines && noNarrative) {
+    return (
+      <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0] px-4 pt-4 @min-[600px]:px-6 @min-[600px]:pt-5">
+        <ChronologyEmpty text={CHRONOLOGY_NO_STORY_LINES} />
+      </div>
+    );
+  }
+
   return (
     <div className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
       {/*
@@ -513,7 +542,8 @@ export function ChronologySurface() {
       */}
       <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-2 border-b border-[#e2d9cf] px-4 py-3 @min-[600px]:grid @min-[600px]:grid-cols-[1fr_auto_1fr] @min-[600px]:gap-4 @min-[600px]:px-6">
         <div className="flex flex-wrap items-center gap-2">
-          {mode === "node" && (
+          {/* 没线就没有可选的：不画一个没有选项的下拉。 */}
+          {mode === "node" && !noLines && (
             <>
               <span
                 aria-hidden="true"
@@ -526,7 +556,8 @@ export function ChronologySurface() {
               />
               <select
                 aria-label="故事线"
-                // 渲染边界：没有选中的线，空 `value` 正好就是「没选」。
+                // ~~渲染边界：没有选中的线，空 `value` 正好就是「没选」。~~ —— 没线时这个下拉整个不画（`noLines`），走到这里
+                // `lineId` 一定有值；`?? ""` 只是让类型过。
                 value={session.lineId ?? ""}
                 onChange={(event) => session.setLineId(event.target.value)}
                 className="rounded-lg border border-[#ded4c9] bg-white px-2.5 py-1.5 text-[14px] text-[#504840] outline-none focus:border-[#c69745]"
@@ -563,6 +594,7 @@ export function ChronologySurface() {
           ))}
         </div>
 
+        {!lineless && (
         <div className="flex flex-wrap items-center gap-3 text-[13px] text-[#8b8177] @min-[600px]:justify-end">
           <span className="flex items-center gap-1.5 whitespace-nowrap">
             <span className="inline-block h-2.5 w-2.5 rounded-full bg-[#7d7268]" />
@@ -577,8 +609,14 @@ export function ChronologySurface() {
             补间
           </span>
         </div>
+        )}
       </div>
 
+      {lineless ? (
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 pt-4 @min-[600px]:px-6 @min-[600px]:pt-5">
+          <ChronologyEmpty text={CHRONOLOGY_NO_STORY_LINES} />
+        </div>
+      ) : (
       <Chart
         currentWork={currentWork}
         mode={mode}
@@ -591,16 +629,31 @@ export function ChronologySurface() {
         onSelect={select}
         onOpenRow={openTimeNode}
       />
+      )}
 
       {/*
         底边多垫底栏那么高（`--collab-dock-space`，LB）：这一行图例不滚动，底栏浮在这一格底部（`CollabDock.tsx`），不垫就被盖住。
         图例的字留在底栏上方，底栏浮在下面那段空白上——和创作页正文底下 `pb-52` 那段空白是同一个道理；图表那个滚动区因此不必再垫。
       */}
+      {!lineless && (
       <div className="shrink-0 border-t border-[#eee6dd] px-4 pt-2 pb-[calc(0.5rem+var(--collab-dock-space,0px))] text-[12px] text-[#a0958a] @min-[600px]:px-6">
         纵轴是故事时间，横轴是叙述顺序。顺叙向右下走；某一列往上跳，就是插叙或倒叙。
         {mode === "chapter" &&
           " 一列有多个点，说明这一段内部时间不一致——展开看是哪一节拍。同色细线连着的，是同一个计划节点挂的几处正文。"}
       </div>
+      )}
     </div>
+  );
+}
+
+/**
+ * 时序图那一块安静的空态。样子照故事线视图那一块（`VariantA.tsx` 的 `NO_STORY_LINES_YET`）：一个虚线框、一句话。
+ * 宽到 640：这一句比故事线视图那句长，520 宽会把最后「图。」两个字单独挤到第二行。
+ */
+function ChronologyEmpty({ text }: { text: string }) {
+  return (
+    <p className="max-w-[640px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">
+      {text}
+    </p>
   );
 }
