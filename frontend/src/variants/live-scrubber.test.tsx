@@ -5,7 +5,7 @@ import { work } from "../fixture";
 import { LAYER } from "../layers";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
-import { SCRUB_CLOSE_MS } from "./LiveCapsule";
+import { SCRUB_CLOSE_MS } from "./LiveHead";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 
@@ -205,7 +205,8 @@ describe("live 胶囊：「‹ 1/N ›」", () => {
     stub(sixInThreeChapters());
     open();
     await enter(6);
-    const kids = [...capsule().children];
+    // 三个是同一格里挨着的三个兄弟（~~胶囊的头三个孩子~~：2026-10-05 起这一行在卡的抬头上，前面还有「live mode」那几个字）。
+    const kids = [...(count().parentElement as HTMLElement).children];
     const prev = within(capsule()).getByRole("button", { name: "上一处" });
     const next = within(capsule()).getByRole("button", { name: "下一处" });
     expect(kids.indexOf(prev)).toBe(0);
@@ -489,54 +490,73 @@ describe("live 胶囊的拖动条", () => {
 });
 
 /*
-  层级（CONTROL 09-30，`layers.ts`）：浮窗压在 live 胶囊上面，但在所有临时弹出的东西下面。胶囊底下弹的几样（拖动条、停下那一句、批阅框）
-  长在胶囊外面那一层里，那一层带着层级就自成层叠上下文——所以弹着东西时整层抬到 `popup`，收了落回去。「那一点上到底是谁」在
-  `e2e/float-layers.spec.ts` 里量；批阅框那一样在 `live-deck.test.tsx`（那边有登记好的一张卡）。
-*/
-describe("live 胶囊的层级", () => {
-  const shell = () => capsule().closest<HTMLElement>("[data-live-capsule-shell]")!;
-  const tier = () => [LAYER.dock, LAYER.popup].filter((token) => shell().classList.contains(token));
+  层级（CONTROL 09-30，`layers.ts`）：浮窗压在常驻的东西上面，但在所有临时弹出的东西下面。~~胶囊底下弹的几样（拖动条、停下那一句、批阅框）
+  长在胶囊外面那一层里，弹着东西时整层抬到 `popup`，收了落回去~~——2026-10-05 胶囊并进协作栏那张卡的抬头：
 
-  it("浮着（够宽）：平时 `dock`，浮窗压着它；拖动条开着、停下那一句挂着时整层抬到 `popup`，收了落回去", async () => {
+  - **拖动条还是弹出来的**：portal 到 `<body>`、`fixed`、`popup` 那一档，贴在计数正下方、左右夹在视口里——协作栏那几层都 `overflow` 着，
+    贴着抬头绝对定位会被裁掉（单子：「拖动条和 `ReviseBox` 要是弹出来，用 `popup`，别被协作栏裁掉」）。
+  - 停下那一句、「正在应用」、批阅框**不再弹出来**，在卡里抬头下面那一格展开；卡和抬头都不带层级（批阅框那一样在 `live-deck.test.tsx`）。
+
+  「那一点上到底是谁」在 `e2e/float-layers.spec.ts` 里量。
+*/
+describe("live 卡抬头的拖动条弹在 `popup` 那一档", () => {
+  const tiers = (node: Element) => Object.values(LAYER).filter((token) => node.classList.contains(token));
+  /** 给计数一个框（jsdom 不排版）。 */
+  const countAt = (left: number, width: number, bottom: number) => {
+    count().getBoundingClientRect = () =>
+      ({ left, top: bottom - 20, right: left + width, bottom, width, height: 20, x: left, y: bottom - 20 }) as DOMRect;
+  };
+
+  it("拖动条 portal 到 `<body>`、`fixed`、`popup`，贴在计数正下方、以计数中线为轴；靠右时夹在视口里；卡和抬头不带层级", async () => {
     const width = window.innerWidth;
     Object.defineProperty(window, "innerWidth", { configurable: true, value: 1440 });
     try {
       stub(sixInThreeChapters());
-      const session = open();
+      open();
       await enter(6);
-      expect(shell()).toHaveAttribute("data-live-capsule-float");
-      expect(tier()).toEqual([LAYER.dock]);
+      const card = panel();
+      expect(tiers(card)).toEqual([]);
+      expect(tiers(capsule())).toEqual([]);
 
+      countAt(1180, 40, 230);
       fireEvent.mouseEnter(count());
-      expect(scrubber()).not.toBeNull();
-      expect(tier()).toEqual([LAYER.popup]);
+      const bar = scrubber() as HTMLElement;
+      expect(bar).not.toBeNull();
+      expect(bar.parentElement).toBe(document.body);
+      expect(card.contains(bar)).toBe(false);
+      expect(bar.classList.contains("fixed")).toBe(true);
+      expect(tiers(bar)).toEqual([LAYER.popup]);
+      // 中线 1200、宽 320：左沿 1040；顶 = 计数下沿 + 4。
+      expect(bar.style.left).toBe("1040px");
+      expect(bar.style.top).toBe("234px");
+      expect(bar.style.width).toBe("320px");
       fireEvent.mouseLeave(count());
       await wait(SCRUB_CLOSE_MS + 150);
       expect(scrubber()).toBeNull();
-      expect(tier()).toEqual([LAYER.dock]);
 
-      act(() => session().setLiveBatchNote("一次同意没开始：这几条此刻采纳不了。"));
-      expect(document.querySelector("[data-live-check-all-note]")).not.toBeNull();
-      expect(tier()).toEqual([LAYER.popup]);
-      fireEvent.click(screen.getByRole("button", { name: "收起这句话" }));
-      expect(document.querySelector("[data-live-check-all-note]")).toBeNull();
-      expect(tier()).toEqual([LAYER.dock]);
+      // 计数贴着右边（协作栏在右）：条往右伸会出屏，夹回视口里、右边留 8px。
+      countAt(1380, 40, 230);
+      fireEvent.mouseEnter(count());
+      expect((scrubber() as HTMLElement).style.left).toBe(`${1440 - 8 - 320}px`);
     } finally {
       Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
     }
   });
 
-  it("占一行（窄了）：平时不带层级——它就是页面里的一行；拖动条开着时整层抬到 `popup`", async () => {
+  it("停下那一句在卡里、抬头下面，不弹出来、不带层级；收起这句话就没了", async () => {
     stub(sixInThreeChapters());
-    open();
+    const session = open();
     await enter(6);
-    expect(shell()).not.toHaveAttribute("data-live-capsule-float");
-    expect(tier()).toEqual([]);
-    fireEvent.mouseEnter(count());
-    expect(scrubber()).not.toBeNull();
-    expect(tier()).toEqual([LAYER.popup]);
-    fireEvent.mouseLeave(count());
-    await wait(SCRUB_CLOSE_MS + 150);
-    expect(tier()).toEqual([]);
+    act(() => session().setLiveBatchNote("一次同意没开始：这几条此刻采纳不了。"));
+    const note = document.querySelector<HTMLElement>("[data-live-check-all-note]");
+    expect(note).not.toBeNull();
+    expect(note!.closest("[data-live-panel]")).toBe(panel());
+    expect(capsule().compareDocumentPosition(note!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (let at: HTMLElement | null = note; at !== null && at !== panel().parentElement; at = at.parentElement) {
+      expect(tiers(at)).toEqual([]);
+      expect(["fixed", "absolute"]).not.toContain(getComputedStyle(at).position);
+    }
+    fireEvent.click(screen.getByRole("button", { name: "收起这句话" }));
+    expect(document.querySelector("[data-live-check-all-note]")).toBeNull();
   });
 });

@@ -643,7 +643,7 @@ export function liveNote<T>(state: LiveState<T>): string | null {
 
 /**
  * 光标停着的那一处的状态（`liveSlotStatus`）；没有光标是 `null`。胶囊按它整枚换色（作者 2026-09-27）：已采纳用完成那一套绿、已拒绝
- * 淡红、失败（以及被顶掉 / 过期 / 旧的撤回）淡灰、待处理平常白；全部处理完时一律用完成那一套（`LiveCapsule.tsx` 的 `capsuleTone`）。
+ * 淡红、失败（以及被顶掉 / 过期 / 旧的撤回）淡灰、待处理平常白；全部处理完时一律用完成那一套（`LiveHead.tsx` 的 `headTone`；~~`LiveCapsule.tsx` 的 `capsuleTone`~~，2026-10-05 胶囊并进 live 卡的抬头）。
  */
 export function liveCursorStatus<T>(state: LiveState<T>): CardStatus | null {
   const item = liveCursor(state);

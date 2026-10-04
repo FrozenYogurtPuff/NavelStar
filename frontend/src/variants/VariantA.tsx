@@ -68,7 +68,6 @@ import {
   type DocumentEditorController,
   useDocumentEditorMode,
 } from "./DocumentEditorMode";
-import { LiveCapsule } from "./LiveCapsule";
 import { NewStoryLineField, NO_STORY_LINES_YET, WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
@@ -3050,29 +3049,18 @@ function Workbench() {
       <TopBar />
       <WriteErrorNotice />
       {/*
-        live mode 那枚导航胶囊**挂在这里，三页外面只挂一份**——和底栏同一个道理
-        （`CollabDock.tsx`）。
+        ~~live mode 那枚导航胶囊**挂在这里，三页外面只挂一份**——和底栏同一个道理（`CollabDock.tsx`）；摆在 `TopBar` 底下、各页自己那一屏
+        上头，2026-09-20 起按窗宽分档（`≥1280` 浮，窄了占一行）~~——**2026-10-05 撤掉**，这里不再挂任何 live 的东西。作者原话：「live mode
+        的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好重新设计这个卡片的标题部分，显示胶囊的按钮内容，将livemode、条数等
+        拼配到一行中。」胶囊上的东西全搬进协作栏那张「live mode」卡的抬头（`LiveHead.tsx`）。
 
-        原先它挂在创作页里（`VariantAWrite` 的章抬头和正文之间），于是 ~~29 类里落在故事
-        计划 / 世界观的那 12 类~~（这个数 2026-09-20 复现不出来（按 live 落点数到 15，按只算设定卡那一栏数到 13），先去掉；要用这个数的地方请当场数。）跳过去之后，
-        屏幕上没有「第 n / N 处」、点不到前进后退，
-        而 live mode 的全部意思就是跨页跳。挂在这一层之后**三页一致是结构上的**：只有
-        一个挂点、一份 `session.liveNav`，不是三处各摆一枚各算各的数。
-
-        摆在 `TopBar` 底下、各页自己那一屏上头。~~**自己占一行，不浮**~~——**2026-09-20
-        改成按窗宽分档**：`≥1280` 浮（外层压成 0 高，位置不变、不再占高度），窄了退回
-        占一行。作者原话：「我希望它不改变原有的界面，是在上方float出现的，现在会将整体
-        布局往下移动。」
-
-        阈值、量到的碰撞表、以及另外三条被否掉的路，全写在 `LiveCapsule.tsx` 的
-        `FLOAT_MIN_WIDTH` 上——**下一个人想再试浮层，不必重量一遍才知道卡在哪**。
-
-        live 没开、或者这一轮还没有可看的，它自己 `return null`，这一行连壳都不占。
+        当初挂在三页外面，为的是「跨页跳过去之后屏幕上还有 n/N、点得到前进后退」，而且三页一致要是**结构上的**。协作那一格同样全书只挂
+        一份、换页 portal 进各页侧栏（`CollabPaneSlot`），这两条照旧成立；浮层那一路要回答的「盖不盖住抬头、推不推下面那一屏」不再存在。
+        协作栏里够不着那张卡的两种情形（摊开「历史」目录、被挤小糊上）记在 `LiveHead.tsx` 抬头上。
       */}
-      <LiveCapsule />
       {/*
-        胶囊上批阅按钮的兜底登记（返修 R1）：预览开着时把这条对话每一条都登记一遍，卡画没画出来
-        （那一轮切到了「过程」）胶囊上都有按钮。不画任何东西。见 `LiveDeckHost`。
+        批阅按钮的兜底登记（返修 R1）：预览开着时把这条对话每一条都登记一遍，卡画没画出来（那一轮切到了「过程」）live 卡抬头上
+        都有按钮（~~胶囊上~~，2026-10-05 胶囊并进那张卡）。不画任何东西。见 `LiveDeckHost`。
       */}
       <LiveDeckHost />
       {session.surface === "write" && <WriteWorkbench />}

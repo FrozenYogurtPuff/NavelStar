@@ -4,6 +4,7 @@ import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import type { ChangeItemView } from "../api/writes";
+import { enterLiveThread } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
@@ -48,6 +49,11 @@ function open() {
       <VariantA />
     </SessionProvider>,
   );
+  /*
+    作者在正在说的那一条上（提议就是从那一条流过来的）。live 的导航 2026-10-05 起是协作栏那张「live mode」卡的抬头（~~浮在三页上头
+    的胶囊~~），那张卡在「正在说的那一条」那一片里——停在「历史」目录上时它跟着那一片藏着（`LiveHead.tsx` 抬头记着这一种）。
+  */
+  enterLiveThread();
 }
 
 function item(overrides: Partial<ChangeItemView>): ChangeItemView {
@@ -522,9 +528,9 @@ describe("提议自己流过来", () => {
 
   it("胶囊不再为未看提示预留或渲染可缩小的格子", () => {
     /*
-      1024 档量出来的账（数字与量法写在 `LiveCapsule.tsx` 那段注释里）：满编要 452px，
-      而正文那一列只给 396px。谁让位不能靠碰运气——改之前浏览器挑中的是「n/N」，
-      把它折成三行，整枚胶囊撑成一坨。
+      1024 档量出来的账（~~数字与量法写在 `LiveCapsule.tsx` 那段注释里~~，那个文件 2026-10-05 随浮着的胶囊删了，原文在 git 历史里）：
+      满编要 452px，而正文那一列只给 396px。谁让位不能靠碰运气——改之前浏览器挑中的是「n/N」，把它折成三行，整枚胶囊撑成一坨。
+      今天这一行在协作栏那张卡的抬头上，窄到 260 时折的是批阅那一组（`LiveHead.tsx` 抬头「一行放不下的时候」），这两格照旧不许让位。
 
       jsdom 不排版，量不出像素，所以这一条钉的是**那几个类**：哪一格不许折行、哪一格
       可以缩。拆掉任一处，1024 档的版面就回到改之前那个样子。
@@ -534,7 +540,7 @@ describe("提议自己流过来", () => {
     arriveAndLocate(rename("i2", "c2", "名册二"));
     const capsule = screen.getByRole("group", { name: "live mode 导航" });
 
-    const position = capsule.querySelector("span.tabular-nums");
+    const position = capsule.querySelector("[data-live-count]");
     expect(position?.className).toContain("shrink-0");
     expect(position?.className).toContain("whitespace-nowrap");
 
@@ -674,11 +680,17 @@ describe("胶囊跟到三页", () => {
       },
     });
 
-  /** 屏幕上那枚胶囊。**一枚也不该多**：多出来的那一枚就是第二份说法。 */
-  const capsules = () => document.querySelectorAll("[data-live-capsule]");
+  /**
+   * 屏幕上那一行 live 导航（协作栏「live mode」卡的抬头；~~浮着的那枚胶囊~~，2026-10-05 并进卡里）。**一行也不该多**：多出来的那一行
+   * 就是第二份说法。认的是名字（「live mode 导航」），不认某个只有它才挂的标记——哪天又在别处摆一份，名字一样就数得到。
+   */
+  const capsules = () => document.querySelectorAll('[role="group"][aria-label="live mode 导航"]');
   const capsule = () => {
     expect(capsules()).toHaveLength(1);
-    return capsules()[0] as HTMLElement;
+    const found = capsules()[0] as HTMLElement;
+    // 它在协作栏那张卡里，不在页面上别处。
+    expect(found.closest("[data-live-panel]")).not.toBeNull();
+    return found;
   };
   /** 胶囊上那句「n/N」原样读出来。 */
   /**
@@ -689,14 +701,15 @@ describe("胶囊跟到三页", () => {
    * 指不出是哪一格。
    */
   const position = () => {
-    const slot = capsule().querySelector("span.tabular-nums");
+    const slot = capsule().querySelector("[data-live-count]");
     return slot === null ? null : (slot.textContent ?? "").trim();
   };
 
   it("三页都看得到同一枚胶囊，「n/N」一路连着数", () => {
     /*
-      变异点（第 1 刀）：把 `<LiveCapsule />` 挪回创作页里（`VariantAWrite`）——第二段
-      故事计划页那一下 `capsule()` 当场找不到，这一条红。
+      变异点（第 1 刀）：~~把 `<LiveCapsule />` 挪回创作页里（`VariantAWrite`）~~——2026-10-05 起这一行在协作栏那张卡上，协作那一格
+      全书只挂一份、换页 portal 进各页侧栏；把那张卡改成只在创作页画（`surface === "write"` 才挂），第二段故事计划页那一下 `capsule()`
+      当场找不到，这一条红。
 
       变异点（第 2 刀）：让故事计划页那一枚自己从 1 数起——「2/3」变成
       「1/1」，这一条红。
@@ -756,15 +769,16 @@ describe("胶囊跟到三页", () => {
     expect(position()).toBe("2/3");
   });
 
-  it("不遮挡：三页各自的抬头，胶囊亮着时一个字不少", () => {
+  it("不遮挡：三页各自的抬头，live 亮着时一个字不少", () => {
     /*
       **判据取的是「抬头上那几个字还在不在」**，不是像素——jsdom 不排版，量不出遮挡。
-      能量的是这个：胶囊是流里的一行（不是 `fixed` / `absolute` 浮层），所以它亮起来
-      只会把下面的东西往下推，不会盖住谁。两件一起断：
+      能量的是这个：live 的导航是协作栏那张卡上流里的一行（不是 `fixed` / `absolute` 浮层；~~胶囊~~ 2026-10-05 并进卡里），
+      所以它亮起来不会盖住谁。两件一起断：
 
-      1. 三页各自抬头上那句只此一家的话，胶囊亮着时照旧在屏幕上；
-      2. 胶囊那一层**不是浮层**——`position` 写成 `fixed`/`absolute` 就红。浮起来之后
-         第 1 条在 jsdom 里照样绿（字还在 DOM 里，只是被盖住了），单靠它守不住。
+      1. 三页各自抬头上那句只此一家的话，live 亮着时照旧在屏幕上；
+      2. 那一行连同它那张卡**不是浮层**——`position` 写成 `fixed`/`absolute` 就红，而且它在协作栏那一格里（`data-context-dock`）。
+         浮起来之后第 1 条在 jsdom 里照样绿（字还在 DOM 里，只是被盖住了），单靠它守不住。真浏览器里「三页抬头上的可点元素一个
+         都没被盖住」在 `e2e/live-capsule-float.spec.ts`。
     */
     open();
 
@@ -785,8 +799,10 @@ describe("胶囊跟到三页", () => {
     expect(session().surface).toBe("world");
     expect(screen.getByRole("button", { name: "参考资料" })).toBeTruthy();
 
-    // 它是流里的一行，不是浮在谁上面的。
-    const box = capsule().parentElement as HTMLElement;
-    expect(["fixed", "absolute"]).not.toContain(getComputedStyle(box).position);
+    // 它是协作栏那张卡里流着的一行，不是浮在谁上面的。
+    const head = capsule();
+    const card = head.closest<HTMLElement>("[data-live-panel]")!;
+    expect(card.closest("[data-context-dock]")).not.toBeNull();
+    for (const box of [head, card]) expect(["fixed", "absolute"]).not.toContain(getComputedStyle(box).position);
   });
 });

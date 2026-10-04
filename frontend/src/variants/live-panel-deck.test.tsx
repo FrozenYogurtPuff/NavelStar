@@ -197,9 +197,14 @@ const pill = (name: "多选" | "全选") => within(panel()).getByRole("button", 
 const pick = (at: number) => within(panel()).getByRole("checkbox", { name: `选中第 ${at} 处` });
 const picks = () => within(panel()).queryAllByRole("checkbox");
 const batchNote = () => panel().querySelector("[data-live-batch-note]")?.textContent ?? null;
-/** 面板上开着的那个框（放弃的理由 / 在此基础上修改）。 */
+/**
+ * 停下那一句（会话上那一份，抬头下面、带 ×）。多选 ✓ 停下时只说在这里：~~卡上 `data-live-batch-note` 也说一遍~~——胶囊并进卡里之后
+ * 两处在同一张卡上，同一句话会说两遍（2026-10-05）。
+ */
+const stopNote = () => panel().querySelector("[data-live-check-all-note] p")?.textContent ?? null;
+/** 卡上开着的那个框（放弃的理由 / 在此基础上修改），在抬头下面。~~`data-live-panel-dialog`~~：胶囊那一个和卡上那一个合成了这一个。 */
 const dialog = () => {
-  const found = panel().querySelector<HTMLElement>("[data-live-panel-dialog]");
+  const found = panel().querySelector<HTMLElement>("[data-live-deck-dialog]");
   if (found === null) throw new Error("面板上没有开着的框");
   return within(found);
 };
@@ -229,11 +234,22 @@ async function enter(n: number) {
 }
 
 describe("live 面板 · ✓ ✕ ✎ 平时作用于当前那一条", () => {
-  it("面板上的 ✓ 和胶囊上的 ✓ 是同一个入口（decideCard 两处都调到）：面板按 → 第 1 处采纳、跳到第 2 处；胶囊按 → 第 2 处采纳", async () => {
+  /*
+    ~~面板上的 ✓ 和胶囊上的 ✓ 是同一个入口（decideCard 两处都调到）~~——2026-10-05 胶囊并进卡的抬头，**全卡只剩一组**：`deck()`（卡里按
+    「批阅」找）和 `capsule()`（「live mode 导航」那一行）找到的是同一组按钮。两处各按一次的走法留着：两种找法哪一种找到的不是那一组，
+    这一条就红。
+  */
+  it("卡里只有一组 ✓ ✕ ✎（抬头上那一组）：按 → 第 1 处采纳、跳到第 2 处；再按 → 第 2 处采纳（decideCard 都调到）", async () => {
     const items = three();
     stub(items);
     const session = open();
     await enter(3);
+    // 一组，在抬头那一行里；卡里没有第二颗「应用」「放弃」「在此基础上修改」。
+    expect(within(panel()).getAllByRole("group", { name: /^批阅/ })).toHaveLength(1);
+    expect(capsule().contains(deck())).toBe(true);
+    for (const name of ["应用", "放弃", "在此基础上修改"]) {
+      expect(within(panel()).getAllByRole("button", { name })).toHaveLength(1);
+    }
 
     fireEvent.click(within(deck()).getByRole("button", { name: "应用" }));
     expect(vi.mocked(decideCard)).toHaveBeenCalledWith(
@@ -385,7 +401,7 @@ describe("live 面板 · 多选之后批阅", () => {
     await waitFor(() => expect(batchNote()).toBe("批量采纳：选中的 3 条都写进了作品。"));
   });
 
-  it("中间一条写不成：停在那一条、后面那条没写、已经写成的不回滚；面板上那句话", async () => {
+  it("中间一条写不成：停在那一条、后面那条没写、已经写成的不回滚；卡上那句话（抬头下面那一句，只说一遍）", async () => {
     // `x` 要改的「浸透一角」就在 `a` 要换掉的那一截里：`a` 一写，`x` 就找不到了（同 `live-panel.test.tsx` 那个夹具）。
     const items = [
       rewrite("a", "s1", "被潮气浸透一角", "被雨气浸透了半边"),
@@ -399,10 +415,13 @@ describe("live 面板 · 多选之后批阅", () => {
     fireEvent.click(pill("全选"));
     fireEvent.click(within(deck()).getByRole("button", { name: "应用选中的 3 条" }));
 
-    await waitFor(() => expect(batchNote()).not.toBeNull());
-    expect(batchNote()).toBe(
+    await waitFor(() => expect(stopNote()).not.toBeNull());
+    expect(stopNote()).toBe(
       "批量采纳停在选中的第 2 / 3 条（第 2 处）：目标已经找不到。后面 1 条没有写。已经写进作品的 1 条不回滚。",
     );
+    // 同一张卡上只说一遍。
+    expect(batchNote()).toBeNull();
+    expect(panel().textContent?.split("批量采纳停在").length).toBe(2);
     expect(statusOf(items)).toEqual(["a:adopted", "x:pending", "c:pending"]);
     expect(session().drafts["c3"] ?? "").not.toContain("南边坊里有火光");
   });

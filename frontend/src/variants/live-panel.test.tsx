@@ -128,7 +128,11 @@ const panel = () => screen.getByRole("region", { name: "live mode 进度" });
 const capsule = () => screen.queryByRole("group", { name: "live mode 导航" });
 /** 胶囊上那一格「i/N」。 */
 const capsulePosition = () => capsule()?.querySelector("span.tabular-nums")?.textContent ?? null;
-const position = () => panel().querySelector("[data-live-panel-position]")?.textContent ?? null;
+/**
+ * 卡上说的「第几处」：抬头那一行里的「i/N」（卡里找，不在页面上随便找）。~~卡里单写一行「第 i / N 处」（`data-live-panel-position`）~~
+ * ——2026-10-05 胶囊并进卡的抬头，那个数就在抬头上，下面不再写第二遍。
+ */
+const position = () => panel().querySelector("[data-live-count]")?.textContent ?? null;
 const counts = () => panel().querySelector("[data-live-panel-counts]")?.textContent ?? null;
 const rows = () => [...panel().querySelectorAll<HTMLElement>("[data-live-queue-row]")];
 const currentRow = () => panel().querySelector<HTMLElement>('[data-live-queue-row][aria-current="step"]');
@@ -169,8 +173,8 @@ describe("live mode 进度面板", () => {
 
     await waitFor(() => expect(capsulePosition()).toBe("1/3"));
     expect(session().liveTarget?.itemId).toBe("a");
-    // 和胶囊读的是同一份：第 1 / 3 处。
-    expect(position()).toBe("第 1 / 3 处");
+    // 卡上说的就是这一处：1/3（抬头那一行在卡里）。
+    expect(position()).toBe("1/3");
     expect(counts()).toBe("待处理 3 · 已采纳 0 · 已拒绝 0 · 失败 0");
     expect(within(panel()).queryByRole("button", { name: "进入 live mode" })).toBeNull();
     // 队列一格一行：提议类型的图标（正文）+ 标题 + 状态，当前那一行亮着。
@@ -192,7 +196,7 @@ describe("live mode 进度面板", () => {
     await waitFor(() => expect(counts()).toBe("待处理 2 · 已采纳 1 · 已拒绝 0 · 失败 0"));
     // 记下之后跳到下一条待处理的（作者 2026-09-27：「胶囊上审批当前条目后会自动跳转到下一个需要审批的条目」）；~~仍第 1 / 3 处~~。
     await waitFor(() => expect(capsulePosition()).toBe("2/3"));
-    expect(position()).toBe("第 2 / 3 处");
+    expect(position()).toBe("2/3");
     expect(rows()[0].querySelector("[data-live-queue-status]")?.getAttribute("data-live-queue-status")).toBe("adopted");
     expect(rows()[0]).toHaveAccessibleName("第3章 青绫纸 · 已采纳");
     // 那颗墨点和合成卡里同一张表（`STATUS_INK`，作者 09-28 改了颜色）：已采纳灰绿、待处理亮绿。
@@ -205,7 +209,7 @@ describe("live mode 进度面板", () => {
     // 变异点：点一行只改面板自己的高亮、不走胶囊那一步——胶囊还停在 1/3。
     expect(capsulePosition()).toBe("3/3");
     expect(session().liveTarget?.itemId).toBe("c");
-    expect(position()).toBe("第 3 / 3 处");
+    expect(position()).toBe("3/3");
     expect(currentRow()?.dataset.liveQueueRow).toBe("c");
 
     fireEvent.click(rows()[0]);
@@ -227,7 +231,7 @@ describe("live mode 进度面板", () => {
     expect(within(panel()).getByText("待处理 2 条")).toBeInTheDocument();
     fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
     await waitFor(() => expect(capsulePosition()).toBe("1/2"));
-    expect(position()).toBe("第 1 / 2 处");
+    expect(position()).toBe("1/2");
   });
 
   it("预览中途变得用不上的那一条：面板那一行是「失败」，失败那个数跟着加一（和胶囊上那一句同一个判据）", async () => {
@@ -265,15 +269,52 @@ describe("live mode 进度面板", () => {
     expect(within(panel()).queryByRole("button", { name: "进入 live mode" })).toBeNull();
   });
 
-  it("可以收起：收着时抬头上带一句现在的样子", async () => {
+  /*
+    ~~可以收起：收着时抬头上带一句现在的样子~~（「live mode · 待处理 3 条」；收起时「进入 live mode」跟着藏）——2026-10-05 抬头重做成一行
+    （单子：「收起时抬头照样是这一行、按钮照样能按。收起只收下面的计数和队列，不收抬头」）。不在预览时下面没东西可收，这一行不摆收起
+    箭头，「待处理 N 条」和「进入」一直在。
+  */
+  it("不在预览时：抬头一行就是全部——「待处理 3 条」+「进入」，没有收起箭头（下面没东西可收）", async () => {
     stub(threeInTwoRounds());
     open();
     await cards(3);
-    const head = within(panel()).getByRole("button", { name: /^live mode/ });
-    expect(head).toHaveAttribute("aria-expanded", "true");
-    fireEvent.click(head);
-    expect(head).toHaveAttribute("aria-expanded", "false");
-    expect(head.textContent).toBe("live mode · 待处理 3 条");
-    expect(within(panel()).queryByRole("button", { name: "进入 live mode" })).toBeNull();
+    const head = panel().querySelector<HTMLElement>("[data-live-head]")!;
+    expect(head.textContent).toBe("live mode待处理 3 条进入");
+    expect(within(head).getByRole("button", { name: "进入 live mode" })).toBeInTheDocument();
+    expect(within(panel()).queryByRole("button", { name: /队列/ })).toBeNull();
+    expect(panel().querySelector("[data-live-queue]")).toBeNull();
+  });
+
+  it("预览中收起：下面的计数、多选和队列收掉，抬头那一行照样在、按钮照样能按（下一处真跳、✓ 真采纳、退出真退）", async () => {
+    const items = threeInTwoRounds();
+    stub(items);
+    const session = open();
+    await cards(3);
+    fireEvent.click(within(panel()).getByRole("button", { name: "进入 live mode" }));
+    await waitFor(() => expect(capsulePosition()).toBe("1/3"));
+    const caret = within(panel()).getByRole("button", { name: "收起队列" });
+    expect(caret).toHaveAttribute("aria-expanded", "true");
+    fireEvent.click(caret);
+    const reopen = within(panel()).getByRole("button", { name: "展开队列" });
+    expect(reopen).toHaveAttribute("aria-expanded", "false");
+    expect(counts()).toBeNull();
+    expect(rows()).toHaveLength(0);
+    expect(within(panel()).queryByRole("button", { name: "多选" })).toBeNull();
+
+    // 抬头那一行还在卡里，前后跳、✓、退出都还在、都生效。
+    const head = capsule() as HTMLElement;
+    expect(panel().contains(head)).toBe(true);
+    fireEvent.click(within(head).getByRole("button", { name: "下一处" }));
+    expect(capsulePosition()).toBe("2/3");
+    expect(session().liveTarget?.itemId).toBe("b");
+    await waitFor(() => expect(within(capsule() as HTMLElement).getByRole("button", { name: "应用" })).toBeEnabled());
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(items.find((item) => item.id === "b")?.status).toBe("adopted"));
+    await waitFor(() => expect(capsulePosition()).toBe("3/3"));
+    // 收着的那一块收了一整轮还是收着。
+    expect(rows()).toHaveLength(0);
+    fireEvent.click(within(capsule() as HTMLElement).getByRole("button", { name: "退出 live mode" }));
+    await waitFor(() => expect(capsule()).toBeNull());
+    expect(within(panel()).getByText("待处理 2 条")).toBeInTheDocument();
   });
 });

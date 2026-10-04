@@ -170,9 +170,9 @@ const pill = (name: "多选" | "全选") => within(panel()).getByRole("button", 
 const pick = (at: number) => within(panel()).getByRole("checkbox", { name: `选中第 ${at} 处` });
 const picks = () => within(panel()).queryAllByRole("checkbox");
 const batchNote = () => panel().querySelector("[data-live-batch-note]")?.textContent ?? null;
-/** 面板上开着的那个框（放弃的理由 / 在此基础上修改）。 */
+/** 卡上开着的那个框（放弃的理由 / 在此基础上修改），抬头下面那一格。~~`data-live-panel-dialog`~~：2026-10-05 胶囊那一个和卡上那一个合成一个。 */
 const dialog = () => {
-  const found = panel().querySelector<HTMLElement>("[data-live-panel-dialog]");
+  const found = panel().querySelector<HTMLElement>("[data-live-deck-dialog]");
   if (found === null) throw new Error("面板上没有开着的框");
   return within(found);
 };

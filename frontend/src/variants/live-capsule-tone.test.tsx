@@ -4,16 +4,15 @@ import type { ChangeItemView, ChangeSetView } from "../api/writes";
 import { work } from "../fixture";
 import { SessionProvider, useSession, type Session } from "../session";
 import {
-  CAPSULE_EDGE,
-  CAPSULE_GLOW,
-  CAPSULE_INK_BODY_CLASS,
-  CAPSULE_WASH,
   EXIT_BUTTON_CLASS,
   EXIT_BUTTON_DONE_CLASS,
   EXIT_INK_SHADE,
-} from "./liveCapsuleLayout";
-import { capsuleTone, capsuleToneInk } from "./LiveCapsule";
-import { inkShade, inkTint, inkWash, STATUS_INK, type CardStatus } from "../statusWords";
+  headTone,
+  headToneInk,
+  LIVE_HEAD_CLASS,
+  LIVE_HEAD_WASH,
+} from "./LiveHead";
+import { inkShade, inkWash, STATUS_INK, type CardStatus } from "../statusWords";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
@@ -173,15 +172,16 @@ const exitButton = () => within(capsule()).getByRole("button", { name: "退出 l
 const spoken = () => capsule().querySelector("[data-live-status]")?.textContent ?? null;
 
 /**
- * 待处理那一枚改之前的类名，**写死在这里**，不借 `CAPSULE_BODY_CLASS`：借了的话那个常量自己跟着变了（比如也换成亮绿），这一条跟着一起变、
- * 照样绿。作者 09-29：「待处理的是现在默认颜色，不跟着换」。
+ * 待处理那一行的类名，**写死在这里**，不借 `LIVE_HEAD_CLASS`：借了的话那个常量自己跟着变了（比如也写进一个底色），这一条跟着一起变、
+ * 照样绿。作者 09-29：「待处理的是现在默认颜色，不跟着换」。~~胶囊改之前那一串（白底、描边、投影）~~——2026-10-05 胶囊并进协作栏那张卡
+ * 的抬头，平常那一行没有自己的底色，就是卡的底；这一串是那一行的形，里面不许有颜色。
  */
 const PLAIN_BEFORE =
-  "flex max-w-full items-center gap-1 overflow-hidden rounded-full border border-[#dbd0c2] bg-white px-2.5 py-1 text-[14px] text-[#6b6157] shadow-[0_10px_28px_rgba(73,58,43,0.18)] transition-colors duration-300 motion-reduce:transition-none";
+  "flex items-start gap-1 rounded-t-[11px] px-2 py-1.5 transition-colors duration-300 last:rounded-b-[11px] motion-reduce:transition-none";
 
 /**
- * 胶囊的配色：`null` = 平常那一枚（和改之前一个字节不差、没有行内颜色）；否则是那一档墨点色（`STATUS_INK`）混进白底的淡底和描边、加透明度
- * 的投影——和墨点同一个来源。
+ * 抬头那一行的配色：`null` = 平常那一行（形是上面那一串、没有行内颜色）；否则是那一档墨点色（`STATUS_INK`）混进白底的淡底——和墨点同一个
+ * 来源。~~还有描边、投影~~：那是胶囊浮在正文上要的，卡里这一行和卡同一层，只换底色。
  */
 function expectInk(ink: CardStatus | null) {
   if (ink === null) {
@@ -190,10 +190,8 @@ function expectInk(ink: CardStatus | null) {
     expect(capsule().style.cssText).toBe("");
     return;
   }
-  expect(capsule().className).toBe(CAPSULE_INK_BODY_CLASS);
-  expect(capsule().style.backgroundColor).toBe(inkWash(ink, CAPSULE_WASH));
-  expect(capsule().style.borderColor).toBe(inkWash(ink, CAPSULE_EDGE));
-  expect(capsule().style.boxShadow).toContain(inkTint(ink, CAPSULE_GLOW));
+  expect(capsule().className).toBe(LIVE_HEAD_CLASS);
+  expect(capsule().style.backgroundColor).toBe(inkWash(ink, LIVE_HEAD_WASH));
 }
 
 /** 胶囊的样子：配色、有没有状态小签（`data-live-note`，不许有）、读屏说什么、退出钮。 */
@@ -273,17 +271,17 @@ describe("胶囊按条目状态整枚换色、不摆状态小签（作者 09-27�
   });
 
   it("几档各取哪一档墨点色：全部处理完 = 已采纳；已撤回 / 已作废 / 已过期跟同名那一档（~~一律淡灰~~）；待处理和没有光标是平常那一枚", () => {
-    expect(capsuleToneInk(capsuleTone(true, "rejected"))).toBe("adopted");
-    expect(capsuleToneInk(capsuleTone(true, null))).toBe("adopted");
+    expect(headToneInk(headTone(true, "rejected"))).toBe("adopted");
+    expect(headToneInk(headTone(true, null))).toBe("adopted");
     for (const status of ["adopted", "rejected", "failed", "superseded", "stale", "reverted"] as const) {
-      expect(capsuleToneInk(capsuleTone(false, status))).toBe(status);
+      expect(headToneInk(headTone(false, status))).toBe(status);
     }
-    expect(capsuleToneInk(capsuleTone(false, "pending"))).toBeNull();
-    expect(capsuleToneInk(capsuleTone(false, null))).toBeNull();
+    expect(headToneInk(headTone(false, "pending"))).toBeNull();
+    expect(headToneInk(headTone(false, null))).toBeNull();
   });
 
   it("各档底色、描边就是那一档墨点色混进白底（同一个来源）：已采纳灰绿、已拒绝深灰、失败偏红各不相同，也都不是平常的白", () => {
-    const wash = (ink: CardStatus) => inkWash(ink, CAPSULE_WASH);
+    const wash = (ink: CardStatus) => inkWash(ink, LIVE_HEAD_WASH);
     const channels = (color: string) => (color.match(/\d+/g) ?? []).map(Number);
     for (const ink of ["adopted", "rejected", "failed"] as const) {
       // 淡底 = 白底往墨点色挪 0.16：每个通道都落在白和墨点色之间，离白更近。

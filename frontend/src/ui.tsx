@@ -183,6 +183,18 @@ const drawnGlyphs: Record<string, ReactNode> = {
       <path d="M1.8 6.2h12.4" />
     </svg>
   ),
+  /*
+   * live mode 卡抬头上的「退出 live mode」（`variants/LiveHead.tsx`，2026-10-05 胶囊并进协作栏那张卡，一行里放不下「退出 live mode」
+   * 五个字）：一扇门框、一支往外的箭头（各家「退出登录」的那个样子）。**不用 `close` 的 ×**：同一行上紧挨着「放弃」那颗 ✕，两个叉一个是
+   * 「这一条不要」、一个是「整个 live 收掉」，作者得先猜。粗细同 `floatWindow`（1.4）。
+   */
+  exit: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" className="h-[1em] w-[1em]">
+      <path d="M6.6 2.6H3.8a1.2 1.2 0 0 0-1.2 1.2v8.4a1.2 1.2 0 0 0 1.2 1.2h2.8" />
+      <path d="M10.2 5l3 3-3 3" />
+      <path d="M13.2 8H6.8" />
+    </svg>
+  ),
   /* 浮窗左上、列表每一行上的「最小化」：一道横线（同各家窗口的最小化）。粗细同 `floatWindow`。 */
   minimize: (
     <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" className="h-[1em] w-[1em]">

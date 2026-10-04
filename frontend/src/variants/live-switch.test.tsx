@@ -12,6 +12,7 @@ import { LIVE_MODE_LABEL } from "../settings/panel";
 import { SessionProvider, useSession, type Session } from "../session";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import type { ChangeItemView } from "../api/writes";
+import { enterLiveThread } from "../test-setup";
 import { restoreScrollProbe } from "./scrollProbe";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
@@ -541,65 +542,54 @@ describe("开关只剩设置页那一处（2026-09-18 作者撤掉协作栏那�
 });
 
 /**
- * 胶囊够宽才浮（作者 2026-09-20：「live mode 的胶囊仍然占高度，我希望它不改变原有的
- * 界面，是在上方float出现的，现在会将整体布局往下移动。」；CONTROL 裁的是 D 案：
- * 够宽就浮，窄了退回今天的占一行）。
+ * ~~胶囊够宽才浮~~（作者 2026-09-20：「live mode 的胶囊仍然占高度，我希望它不改变原有的界面，是在上方float出现的，现在会将整体布局往下
+ * 移动。」；CONTROL 裁的 D 案：够宽就浮，窄了退回占一行。这一组原来守的是那两种形态：宽了外层压成 `h-0`、窄了占一行、改窗宽跟着换）
+ * ——**2026-10-05 胶囊并进协作栏那张「live mode」卡的抬头**（作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的
+ * 地方里」），没有浮层、也就没有按窗宽分的两种形态。
  *
- * **jsdom 量不出「盖没盖住谁」**（那边没有排版），所以这里守的是**形态**：宽了不占高度、
- * 窄了占一行。真的「三页抬头零重叠」在 `e2e/live-capsule-float.spec.ts` 里量。
+ * 换成守它现在的样子：**不管窗多宽、改不改窗宽，live 的导航只有一行，就在那张卡里**。哪天又在页面上另摆一份（浮层也好、占一行也好），
+ * 「live mode 导航」就数出两行。真浏览器里「三页抬头上的可点元素一个都没被盖住、亮起来不把页面往下推」在
+ * `e2e/live-capsule-float.spec.ts`。
  */
-describe("live 胶囊 · 够宽才浮", () => {
+describe("live 导航只在协作栏那张卡里（~~够宽才浮~~）", () => {
   const setWidth = (width: number) => {
     Object.defineProperty(window, "innerWidth", { configurable: true, value: width });
   };
-  /*
-    外面那一层按它自己的标记找。~~`[data-live-capsule]` 的父元素~~：胶囊下面多了一格批阅框
-    （2026-09-23）之后，那一行和外层之间隔着一层，按层级猜会猜到中间那一层上。
-  */
-  const wrapper = () =>
-    document.querySelector("[data-live-capsule]")?.closest("[data-live-capsule-shell]") ?? null;
+  /** 页面上每一行「live mode 导航」，连藏着的也数（多出来一份藏着也是第二份说法）。 */
+  const navs = () => [...document.querySelectorAll<HTMLElement>('[role="group"][aria-label="live mode 导航"]')];
+  const expectOnlyInCard = () => {
+    expect(navs()).toHaveLength(1);
+    const card = navs()[0].closest<HTMLElement>("[data-live-panel]");
+    expect(card, "那一行不在 live 卡里").not.toBeNull();
+    expect(card?.closest("[data-context-dock]"), "那张卡不在协作栏那一格里").not.toBeNull();
+    // 计数也只有一格（「n/N」只说一遍）。
+    expect(document.querySelectorAll("[data-live-count]")).toHaveLength(1);
+  };
 
-  it("够宽：浮着——那一层不占高度，位置不变", () => {
-    setWidth(1440);
-    open();
-    arrive(rename("i1", "c1", "夜巡"));
+  for (const width of [1440, 1024]) {
+    it(`窗宽 ${width}：live 的导航只有一行，在协作栏那张卡的抬头上`, () => {
+      setWidth(width);
+      open();
+      enterLiveThread();
+      arrive(rename("i1", "c1", "夜巡"));
+      expect(screen.getByRole("group", { name: "live mode 导航" })).toBeVisible();
+      expectOnlyInCard();
+    });
+  }
 
-    const shell = wrapper();
-    expect(shell, "胶囊没亮，这一条问的不是它该问的事").not.toBeNull();
-    /*
-      「浮」在这一版的做法是**把外层压成 0 高**，不是绝对定位：位置和占一行时一模一样，
-      只是不再把下面那一屏往下推。所以判据就是那一格在不在（`data-live-capsule-float`），
-      外加它真的带着 `h-0`。
-    */
-    expect(shell).toHaveAttribute("data-live-capsule-float");
-    expect((shell as HTMLElement).className).toMatch(/\bh-0\b/);
-  });
-
-  it("窄了：退回占一行——不浮，也就不会盖住谁", () => {
+  it("改窗宽不换形态：还是同一行（同一个元素），还在卡里", () => {
     setWidth(1024);
     open();
+    enterLiveThread();
     arrive(rename("i1", "c1", "夜巡"));
-
-    const shell = wrapper();
-    expect(shell).not.toBeNull();
-    // 窄档退回今天的行为：占一行、把内容往下推。今天那样本来就能用，不是坏的。
-    expect(shell).not.toHaveAttribute("data-live-capsule-float");
-    expect((shell as HTMLElement).className).not.toMatch(/\bh-0\b/);
-    expect((shell as HTMLElement).className).toMatch(/\bpt-3\b/);
-  });
-
-  it("改窗宽会跟着换形态 —— 这是 D 案认下的那一处跳", () => {
-    setWidth(1024);
-    open();
-    arrive(rename("i1", "c1", "夜巡"));
-    expect(wrapper()).not.toHaveAttribute("data-live-capsule-float");
+    const before = navs()[0];
 
     act(() => {
       setWidth(1440);
       window.dispatchEvent(new Event("resize"));
     });
 
-    // 换页不跳（三页共用这一枚），改窗宽才跳——这一条把那个取舍钉下来。
-    expect(wrapper()).toHaveAttribute("data-live-capsule-float");
+    expectOnlyInCard();
+    expect(navs()[0]).toBe(before);
   });
 });

@@ -1,148 +1,86 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import type { TogetherEnd } from "../agent/cardDecisions";
 import { FAMILY_GLYPH } from "../agent/ChangeListPanel";
 import { RejectNote } from "../agent/RejectNote";
 import { kindBadges } from "../changeList";
 import { useSession, type LiveProgressRow } from "../session";
 import { STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
-import { DrawerCaret, Glyph, Spinner } from "../ui";
-import { ReviseBox } from "./LiveCapsule";
+import { Glyph, Spinner } from "../ui";
+import { LiveHead, ReviseBox, type DeckDialog } from "./LiveHead";
 import { adoptInOrder, batchStopNote } from "./liveBatch";
 
 /**
- * live mode 进度面板（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section，提供进入live mode后，当前进度、待处理数量
+ * live mode 那张卡（作者 2026-09-23：「现在在上下文下方添加一个live mode面板的section，提供进入live mode后，当前进度、待处理数量
  * 等情况整理」）。
  *
  * 挂在协作格抬头下面那一格里、「上下文」卡紧**上面**（作者 2026-09-26：「右侧上栏中 live mode 放在上面，上下文 放在 下面」；~~紧下面~~）
- * （`CollabPane` 的 `nextRound`，同样不随对话滚），样子照「上下文」那一格：同一个框、
- * 同一种抬头、同一颗朝下 / 朝上的箭头，可以收起。live mode 在设置里关着时整格不画——那时候没有预览可进。
+ * （`CollabPane` 的 `nextRound`，同样不随对话滚）。live mode 在设置里关着时整格不画——那时候没有预览可进。
  *
- * - **不在预览时**：「待处理 N 条」+「进入 live mode」（此刻算队列、落在第一条上，`session.liveEnter`）。N 就是进入预览会排进队列的
- *   那几条（`session.livePending`，和算队列同一份：失败的、定位不住的不在里面），N = 0 时写「没有待处理的提议」、不摆按钮。
- * - **在预览时**（和胶囊同一个条件）：「第 i / N 处」、这一次预览里的「待处理 X · 已采纳 Y · 已拒绝 Z · 失败 W」、队列一格一行（提议
- *   类型的图标 + 标题 + 状态点，胶囊停着的那一行亮着）。点一行 = 胶囊跳到那一处：走胶囊「上一处 / 下一处」那一步（`liveStep`），隔几处
- *   走几步，不另写一条跳转。
+ * 从上到下三块：
  *
- * 数都从会话读——「第 i / N 处」就是胶囊上那一格（`liveNav`），各档的数从 `liveProgress` 一格一格数（状态走 `liveSlotStatus`，胶囊上
- * 那一句也读它），这里不另算一份。
+ * - **抬头那一行**（`LiveHead`）：~~「live mode（收着时 · 概况）」+ 收起箭头，整条是一颗开合按钮~~——2026-10-05 原来浮在页面上的
+ *   导航胶囊整个并进这一行（作者：「live mode的胶囊合并到侧边栏的 live mode section 中，拼到红框的地方里。最好重新设计这个卡片的标题
+ *   部分，显示胶囊的按钮内容，将livemode、条数等拼配到一行中」）。预览中是 `live mode` · ‹ n/N › · ✓ ✓✓ ✕ ✎ · 退出 · 收起箭头；不在预览
+ *   是 `live mode` ·「待处理 N 条」·「进入」。**收起只收下面那块，这一行和它的按钮照样在、照样能按。**
+ * - **抬头下面那一格**（收起也在）：批阅框（放弃的理由 / 在此基础上修改）、一趟「一起采纳」的进度「正在应用 3 / 7」、停下那一句、多选
+ *   批量走完那一句。~~胶囊下面弹一份、卡里「第 i / N 处」那一行下面又一份~~，合成这一处。
+ * - **下面那块**（预览中、展开时）：各档的数（「待处理 X · 已采纳 Y · 已拒绝 Z · 失败 W」）+ 多选 / 全选、队列一格一行（提议类型的
+ *   图标 + 标题 + 状态点，光标停着的那一行亮着）。点一行 = 跳到那一处：走「上一处 / 下一处」那一步（`liveStep`），隔几处走几步，不另写
+ *   一条跳转。~~「第 i / N 处」~~ 不再单写一行：抬头上就是那个数。
  *
- * **批阅**（作者 2026-09-26：「右侧边栏 live mode 的右上区域也可以添加 ✓ ✕ ✎ 按钮，还可以添加多选，点击多选按钮后可以在条目列表
- * 左侧出现选择框，可以多选后进行审核操作」「添加多选和全选，全选点亮后再点是取消全选（全不选）」）：「第 i / N 处」那一行右边
- * 摆 ✓ ✕ ✎ 和「多选」，见 `Progress`。
+ * 数都从会话读——「n/N」是 `liveNav`，各档的数从 `liveProgress` 一格一格数（状态走 `liveSlotStatus`），这里不另算一份。
+ *
+ * **批阅只有一套**（作者 2026-09-26：「右侧边栏 live mode 的右上区域也可以添加 ✓ ✕ ✎ 按钮，还可以添加多选，点击多选按钮后可以在条目
+ * 列表左侧出现选择框，可以多选后进行审核操作」「添加多选和全选，全选点亮后再点是取消全选（全不选）」）：就是抬头上那一组。平时作用于
+ * 光标那一条，多选开着时作用于选中的那几条——所以多选的状态（开没开、选了哪几条、一趟走没走完）记在整张卡上，抬头和下面的选择框
+ * 读同一份。~~卡里「第 i / N 处」那一行右边另摆一组 ✓ ✕ ✎~~（和胶囊上那一组重复，2026-10-05 撤掉）。
  */
 export function LiveProgressCard() {
   const session = useSession();
   const [open, setOpen] = useState(true);
-  if (!session.liveEnabled) return null;
-  const nav = session.liveNav;
-  const rows = session.liveProgress;
-  const pending = session.livePending;
-  const previewing = session.liveActive && nav !== null && rows !== null;
-  // 同胶囊：光标没停在哪一处（`at` 是 0）时只报总数，「第 0 / N 处」读不通。
-  const where = nav === null ? null : nav.at === 0 ? `共 ${nav.total} 处` : `第 ${nav.at} / ${nav.total} 处`;
-  const summary = previewing ? where : pending === 0 ? "没有待处理的提议" : `待处理 ${pending} 条`;
-
-  return (
-    <section
-      data-live-panel=""
-      aria-label="live mode 进度"
-      // ~~`mt-2`~~：它排在上下文卡上面了（作者 09-26），两张卡之间的距离由外面那一层的 `gap-2` 管。
-      className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]"
-    >
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left transition hover:bg-white/70"
-      >
-        {/* 收着时抬头上带一句现在的样子（同「上下文 · N 项」那一格：收起来也看得出个大概）。 */}
-        <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-[#5b5047]">
-          live mode{!open && summary !== null ? ` · ${summary}` : ""}
-        </span>
-        <DrawerCaret open={open} className="text-[11px] text-[#a79b8d]" />
-      </button>
-      {open && (
-        <div className="border-t border-[#ece3d8] px-3 pb-3 pt-2">
-          {previewing ? (
-            <Progress
-              where={where ?? ""}
-              rows={rows}
-              // 胶囊停着第 `at` 处（从 1 数），光标是 `at - 1`；没停在哪一处时是 -1。点第 `index` 行就走这么多步。
-              onJump={(index) => session.liveStep(index - (nav.at - 1))}
-            />
-          ) : pending === 0 ? (
-            <p data-live-panel-idle="" className="text-[12px] leading-5 text-[#81766d]">
-              没有待处理的提议
-            </p>
-          ) : (
-            <div className="flex items-center gap-2">
-              <p data-live-panel-idle="" className="min-w-0 flex-1 text-[12px] leading-5 text-[#5a5149]">
-                待处理 {pending} 条
-              </p>
-              <button
-                type="button"
-                onClick={session.liveEnter}
-                className="shrink-0 rounded-lg border border-[#d8cfc4] bg-white px-2.5 py-1 text-[12px] text-[#5c554e] transition hover:bg-[#f7f3ec]"
-              >
-                进入 live mode
-              </button>
-            </div>
-          )}
-        </div>
-      )}
-    </section>
-  );
-}
-
-/** 四个数（CONTROL 2026-09-23 P4 点名的那四档）总是摆；另外三档这一次里有才摆。 */
-const ALWAYS: readonly CardStatus[] = ["pending", "adopted", "rejected", "failed"];
-const SOMETIMES: readonly CardStatus[] = ["superseded", "stale", "reverted"];
-
-/** 面板上开着的那个框：放弃的理由，或者「在此基础上修改」那一句话。 */
-type PanelDialog = "reject" | "revise" | null;
-
-
-function Progress({
-  where,
-  rows,
-  onJump,
-}: {
-  where: string;
-  rows: readonly LiveProgressRow[];
-  onJump: (index: number) => void;
-}) {
-  const session = useSession();
-  const count = (status: CardStatus) => rows.filter((row) => row.status === status).length;
-  const shown = [...ALWAYS, ...SOMETIMES.filter((status) => count(status) > 0)];
-  /** 多选开着没有。开着时每一行左边一个选择框，✓ ✕ ✎ 作用于选中的那几条。 */
+  /** 多选开着没有。开着时每一行左边一个选择框，抬头上的 ✓ ✕ ✎ 作用于选中的那几条。 */
   const [selecting, setSelecting] = useState(false);
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
-  const [dialog, setDialog] = useState<PanelDialog>(null);
-  /** 一趟批量正在走（逐条采纳 / 逐条发）。走着的时候三颗都按不下去。 */
+  const [dialog, setDialog] = useState<DeckDialog>(null);
+  /** 卡上一趟批量正在走（多选的逐条采纳 / 逐条发）。走着的时候批阅那几颗都按不下去。 */
   const [running, setRunning] = useState(false);
-  /** 批量走完 / 停下时那一句（停在第几条、为什么、后面几条没写）。 */
+  /** 多选批量走完那一句、多选 ✎ 停下那一句、没开始那一句。多选 ✓ 停下那一句记在会话上（见 `adoptChosen`）。 */
   const [batchNote, setBatchNote] = useState<string | null>(null);
+  const nav = session.liveNav;
+  const rows = session.liveProgress;
+  const previewing = session.liveActive && nav !== null && rows !== null;
   const deck = session.liveDeck;
-  // 光标挪到别的那一处，框跟着收（同胶囊：它说的是上一处）。多选时框说的是选中的那几条，不跟光标走。
+  // 光标挪到别的那一处，框跟着收：它说的是上一处，留着会把话记到另一张卡上。多选时框说的是选中的那几条，不跟光标走。
   const cursor = deck?.itemId ?? null;
+  const at = nav?.at ?? 0;
   useEffect(() => {
     if (!selecting) setDialog(null);
-  }, [cursor, selecting]);
+  }, [cursor, at, selecting]);
+  // 预览一关，卡上自己那几样跟着清（~~那时下面那块整个卸掉，状态跟着没了~~：状态提到整张卡上之后要自己清）。
+  useEffect(() => {
+    if (previewing) return;
+    setSelecting(false);
+    setPicked(new Set());
+    setDialog(null);
+    setBatchNote(null);
+  }, [previewing]);
+  if (!session.liveEnabled) return null;
 
+  const queue = rows ?? [];
   /*
     **决策过的不能选**（照「决策过的不再进待处理」的规矩）：只有待处理的那几条有选择框可勾。选中之后它才变成已采纳 / 已拒绝的，
     也就自动不算选中了——「选中的」每次都按此刻的状态现算，不另存一份会过期的名单。
   */
-  const selectable = rows.filter((row) => row.status === "pending").map((row) => row.itemId);
-  const open = new Set(selectable);
+  const selectable = queue.filter((row) => row.status === "pending").map((row) => row.itemId);
+  const openIds = new Set(selectable);
   /** 选中的那几条，**按队列次序**（就是提议次序）——批量时逐条走的次序。 */
-  const chosen = rows.filter((row) => picked.has(row.itemId) && open.has(row.itemId)).map((row) => row.itemId);
+  const chosen = queue.filter((row) => picked.has(row.itemId) && openIds.has(row.itemId)).map((row) => row.itemId);
   const allOn = selectable.length > 0 && chosen.length === selectable.length;
-  /** 第几处（从 1 数，同「第 i / N 处」）。 */
-  const placeOf = (itemId: string) => rows.findIndex((row) => row.itemId === itemId) + 1;
+  /** 第几处（从 1 数，同抬头上的「n/N」）。 */
+  const placeOf = (itemId: string) => queue.findIndex((row) => row.itemId === itemId) + 1;
 
   /**
-   * 批量停下那一句。`index` 从 0 数，是选中的第几条；`done` 是停下之前已经做成的几条。句子怎么拼在 `liveBatch.ts`（胶囊上的 ✓✓ 说
+   * 批量停下那一句。`index` 从 0 数，是选中的第几条；`done` 是停下之前已经做成的几条。句子怎么拼在 `liveBatch.ts`（抬头上的 ✓✓ 说
    * 同一种话），这里只给开头那半句。
    */
   const stopped = (verb: "采纳" | "修改", index: number, why: string, done: number) =>
@@ -161,20 +99,23 @@ function Progress({
    * 重判 / 冻结规矩），某一条不成就停在那一条、已经写成的不回滚。
    *
    * 「某一条要先采纳一条没选上的」（「同一处」里接在别人后面的那一步）**今天在这里碰不到**：那一步单独判是「目标已经找不到」，定位
-   * 不住，进不了 live 那一队（`adopt-together.test.tsx`「真挂载点上胶囊停不到这种卡」），面板上也就没有它那一行可选。真碰到了，
+   * 不住，进不了 live 那一队（`adopt-together.test.tsx`「真挂载点上胶囊停不到这种卡」），队列里也就没有它那一行可选。真碰到了，
    * `adoptTogether` 照样停在它身上（它单独判不成），不替作者把没选上的那一条捎上。
    */
   const adoptChosen = () => {
     const ids = chosen;
     const end = ({ written, stop }: TogetherEnd) => {
       setRunning(false);
-      const note = stop === null ? `批量采纳：选中的 ${ids.length} 条都写进了作品。` : stopped("采纳", stop.index, stop.why, written.length);
-      setBatchNote(note);
-      // 进度画在胶囊下面（会话那一层，作者 2026-09-28）：停下时那一行换成停下那一句；写完不留话（跳到下一条待处理的就是回音）。
-      if (stop !== null) session.setLiveBatchNote(note);
+      /*
+        停下那一句记在会话上（`session.liveBatchNote`，作者 2026-09-28：进度和停下都画在一处，✓✓ 也写那里），画在抬头下面、带 ×；
+        ~~卡上自己再记一份~~——胶囊那时两处各画一份（胶囊下面、卡里），并进卡里之后就成了同一张卡上同一句话说两遍。写完那一句
+        卡上自己记（跳到下一条待处理的就是回音，会话上那一处不留话）。
+      */
+      if (stop === null) setBatchNote(`批量采纳：选中的 ${ids.length} 条都写进了作品。`);
+      else session.setLiveBatchNote(stopped("采纳", stop.index, stop.why, written.length));
     };
     setBatchNote(null);
-    // 起跑走 `adoptInOrder`（胶囊上的 ✓✓ 走的也是它）：头一条那张卡登记的「一起采纳」。
+    // 起跑走 `adoptInOrder`（抬头上的 ✓✓ 走的也是它）：头一条那张卡登记的「一起采纳」。
     setRunning(true);
     if (!adoptInOrder(session.liveDeckFor, ids, end)) {
       setRunning(false);
@@ -182,7 +123,7 @@ function Progress({
     }
   };
 
-  /** 多选「✕」：一个理由框，理由套到选中的每一条，逐条放弃（每一条走它自己那一只 `reject`，同胶囊）。 */
+  /** 多选「✕」：一个理由框，理由套到选中的每一条，逐条放弃（每一条走它自己那一只 `reject`）。 */
   const rejectChosen = (note: string) => {
     setBatchNote(null);
     for (const itemId of chosen) session.liveDeckFor(itemId)?.reject?.(note);
@@ -219,122 +160,192 @@ function Progress({
   };
 
   /*
-    一趟「一起采纳」正在走（这里的多选 ✓，或者胶囊上的 ✓✓——`session.liveApplying`）：全都按不下去。那条链跑在头一条那张卡的面板里，
+    一趟「一起采纳」正在走（多选 ✓，或者抬头上的 ✓✓——`session.liveApplying`）：全都按不下去。那条链跑在头一条那张卡的面板里，
     光标这一条的入口常常是另一张卡登记的，它自己的 `busy` 不知道那边在跑，要在这里拦。
   */
   const batching = running || session.liveApplying !== null;
-  // 按下去到落定之间（`deck.working`）三颗都按不下去，按的那一颗转圈（作者 2026-09-28：「点击审批按钮应用时，应该有加载动画」）。
-  const busy = batching || (deck?.busy ?? false) || (deck?.working ?? null) !== null;
-  const none = chosen.length === 0;
-  const can = selecting
-    ? { adopt: !none && !batching, reject: !none && !batching, revise: !none && !batching }
-    : {
-        adopt: deck?.adopt != null && !busy,
-        reject: deck?.reject != null && !busy,
-        revise: deck?.revise != null && !busy,
-      };
-  const suffix = selecting ? `选中的 ${chosen.length} 条` : "";
+  const exitSelecting = () => {
+    setSelecting(false);
+    setPicked(new Set());
+    setDialog(null);
+  };
+  const applying = session.liveApplying;
+  const checkAllNote = session.liveBatchNote;
+  const rejecting = dialog === "reject" && (selecting || deck?.reject != null);
+  const revising = dialog === "revise" && (selecting || deck?.revise != null);
+  const strip =
+    previewing && (rejecting || revising || applying !== null || checkAllNote !== null || batchNote !== null);
 
   return (
-    <>
-      <div className="flex items-center gap-1">
-        <p data-live-panel-position="" className="min-w-0 flex-1 text-[13px] font-medium leading-6 text-[#3f4844]">
-          {where}
-        </p>
-        <span
-          data-live-panel-deck=""
-          role="group"
-          aria-label={selecting ? "批阅选中的几条" : "批阅这一条"}
-          className="flex shrink-0 items-center gap-0.5"
-        >
+    <section
+      data-live-panel=""
+      aria-label="live mode 进度"
+      // ~~`mt-2`~~：它排在上下文卡上面了（作者 09-26），两张卡之间的距离由外面那一层的 `gap-2` 管。
+      className="rounded-xl border border-[#e4d9cb] bg-[#fbf8f3]"
+    >
+      <LiveHead
+        open={open}
+        onToggle={() => {
+          // 收起时多选跟着退出：选择框在收起的那一块里，看不见选了哪几条，抬头那几颗就不该还作用于它们。
+          if (open && selecting) exitSelecting();
+          setOpen(!open);
+        }}
+        dialog={dialog}
+        onDialog={setDialog}
+        batch={selecting ? { count: chosen.length, busy: batching, onAdopt: adoptChosen } : null}
+        running={running}
+      />
+      {strip && (
+        <div data-live-strip="" className="flex flex-col gap-1.5 border-t border-[#ece3d8] px-3 py-2">
+          {rejecting && (
+            <div data-live-deck-dialog="">
+              {selecting && (
+                <p className="text-[12px] leading-5 text-[#81766d]">理由会套到选中的 {chosen.length} 条上。</p>
+              )}
+              <RejectNote
+                disabled={batching || (deck?.busy ?? false)}
+                onConfirm={(note) => {
+                  if (selecting) rejectChosen(note);
+                  else deck?.reject?.(note);
+                  setDialog(null);
+                }}
+                onCancel={() => setDialog(null)}
+              />
+            </div>
+          )}
+          {revising && (
+            <div data-live-deck-dialog="">
+              {selecting && (
+                <p className="text-[12px] leading-5 text-[#81766d]">
+                  这句话会按次序对选中的 {chosen.length} 条各发一轮，前一轮回完再发下一轮。
+                </p>
+              )}
+              <ReviseBox
+                onSend={(text) => {
+                  if (selecting) void reviseChosen(text);
+                  else deck?.revise?.(text);
+                  setDialog(null);
+                }}
+                onCancel={() => setDialog(null)}
+              />
+            </div>
+          )}
           {/*
-            平时作用于**当前那一条**：调的就是胶囊上那三颗调的那一份入口（`session.liveDeck`，最终是卡登记上来的 `decideCard`），
-            这里不知道怎么应用、怎么放弃。多选时作用于选中的那几条。
+            一趟「一起采纳」正在走：转圈 + 「正在应用 3 / 7」（已经写成几条 / 一共几条，每写成一条更新；作者 2026-09-28：「全部应用按钮，
+            应该在loading动画（如胶囊下方出现一个正在应用的转圈icon）时显示进度」）；停下时换成停下那一句；全部写成就什么都不留。
           */}
-          <PanelButton
-            label={selecting ? `应用${suffix}` : "应用"}
-            glyph="✓"
-            disabled={!can.adopt}
-            loading={!selecting && deck?.working === "adopt"}
-            onClick={() => (selecting ? adoptChosen() : deck?.adopt?.())}
-          />
-          <PanelButton
-            label={selecting ? `放弃${suffix}` : "放弃"}
-            glyph="✕"
-            disabled={!can.reject}
-            loading={!selecting && deck?.working === "reject"}
-            onClick={() => setDialog(dialog === "reject" ? null : "reject")}
-          />
-          <PanelButton
-            label={selecting ? `在此基础上修改${suffix}` : "在此基础上修改"}
-            glyph="✎"
-            disabled={!can.revise}
-            onClick={() => setDialog(dialog === "revise" ? null : "revise")}
-          />
-        </span>
+          {applying !== null ? (
+            <div data-live-applying="" role="status" className="flex items-center gap-2 text-[12px] leading-5 text-[#5a5149]">
+              <span className="text-[13px] text-[#8b7a66]">
+                <Spinner />
+              </span>
+              <span data-live-applying-text="">
+                正在应用 {applying.done} / {applying.total}
+              </span>
+            </div>
+          ) : (
+            checkAllNote !== null && (
+              <div data-live-check-all-note="" className="flex items-start gap-2">
+                <p className="min-w-0 flex-1 text-[12px] leading-5 text-[#8b5716]">{checkAllNote}</p>
+                <button
+                  type="button"
+                  aria-label="收起这句话"
+                  onClick={() => session.setLiveBatchNote(null)}
+                  className="shrink-0 rounded-full px-1 text-[13px] leading-5 text-[#a0958a] transition-colors hover:text-[#5a5149]"
+                >
+                  ×
+                </button>
+              </div>
+            )
+          )}
+          {batchNote !== null && (
+            <p data-live-batch-note="" role="status" className="text-[12px] leading-5 text-[#8b5716]">
+              {batchNote}
+            </p>
+          )}
+        </div>
+      )}
+      {previewing && open && (
+        <Progress
+          rows={queue}
+          selecting={selecting}
+          selectable={selectable}
+          openIds={openIds}
+          picked={picked}
+          allOn={allOn}
+          running={running}
+          onPick={setPicked}
+          onSelecting={() => {
+            // 再点一次退出多选、选择清空。
+            if (selecting) exitSelecting();
+            else {
+              setSelecting(true);
+              setPicked(new Set());
+              setDialog(null);
+            }
+            setBatchNote(null);
+          }}
+          // 光标停着第 `at` 处（从 1 数），光标是 `at - 1`；没停在哪一处时是 -1。点第 `index` 行就走这么多步。
+          onJump={(index) => session.liveStep(index - (at - 1))}
+        />
+      )}
+    </section>
+  );
+}
+
+/** 四个数（CONTROL 2026-09-23 P4 点名的那四档）总是摆；另外三档这一次里有才摆。 */
+const ALWAYS: readonly CardStatus[] = ["pending", "adopted", "rejected", "failed"];
+const SOMETIMES: readonly CardStatus[] = ["superseded", "stale", "reverted"];
+
+/** 下面那块：各档的数 + 多选 / 全选、队列。收起时整块不画。 */
+function Progress({
+  rows,
+  selecting,
+  selectable,
+  openIds,
+  picked,
+  allOn,
+  running,
+  onPick,
+  onSelecting,
+  onJump,
+}: {
+  rows: readonly LiveProgressRow[];
+  selecting: boolean;
+  selectable: readonly string[];
+  openIds: ReadonlySet<string>;
+  picked: ReadonlySet<string>;
+  allOn: boolean;
+  running: boolean;
+  onPick: (next: ReadonlySet<string> | ((held: ReadonlySet<string>) => ReadonlySet<string>)) => void;
+  onSelecting: () => void;
+  onJump: (index: number) => void;
+}) {
+  const count = (status: CardStatus) => rows.filter((row) => row.status === status).length;
+  const shown = [...ALWAYS, ...SOMETIMES.filter((status) => count(status) > 0)];
+  return (
+    <div className="border-t border-[#ece3d8] px-3 pb-3 pt-2">
+      <div className="flex items-start gap-1">
+        <p data-live-panel-counts="" className="min-w-0 flex-1 text-[12px] leading-5 text-[#81766d]">
+          {/* 一档一个不拆开的词（「已拒绝 0」不折成两行）：这一行和「多选」挤在一起，窄到 260 时要折行，折在档与档之间。 */}
+          {shown.map((status, index) => (
+            <Fragment key={status}>
+              {index > 0 && " · "}
+              <span className="whitespace-nowrap">{`${STATUS_WORD[status]} ${count(status)}`}</span>
+            </Fragment>
+          ))}
+        </p>
         {selecting && (
           <TogglePill
             label="全选"
             on={allOn}
             disabled={selectable.length === 0 || running}
             // 亮着再点 = 全不选（作者 09-26：「全选点亮后再点是取消全选（全不选）」）。
-            onClick={() => setPicked(allOn ? new Set() : new Set(selectable))}
+            onClick={() => onPick(allOn ? new Set() : new Set(selectable))}
           />
         )}
-        <TogglePill
-          label="多选"
-          on={selecting}
-          disabled={running}
-          onClick={() => {
-            // 再点一次退出多选、选择清空。
-            setSelecting(!selecting);
-            setPicked(new Set());
-            setDialog(null);
-            setBatchNote(null);
-          }}
-        />
+        <TogglePill label="多选" on={selecting} disabled={running} onClick={onSelecting} />
       </div>
-      <p data-live-panel-counts="" className="text-[12px] leading-5 text-[#81766d]">
-        {shown.map((status) => `${STATUS_WORD[status]} ${count(status)}`).join(" · ")}
-      </p>
-      {batchNote !== null && (
-        <p data-live-batch-note="" role="status" className="mt-1 text-[12px] leading-5 text-[#8b5716]">
-          {batchNote}
-        </p>
-      )}
-      {dialog === "reject" && (
-        <div data-live-panel-dialog="">
-          {selecting && (
-            <p className="mt-1 text-[12px] leading-5 text-[#81766d]">理由会套到选中的 {chosen.length} 条上。</p>
-          )}
-          <RejectNote
-            disabled={busy}
-            onConfirm={(note) => {
-              if (selecting) rejectChosen(note);
-              else deck?.reject?.(note);
-              setDialog(null);
-            }}
-            onCancel={() => setDialog(null)}
-          />
-        </div>
-      )}
-      {dialog === "revise" && (
-        <div data-live-panel-dialog="">
-          {selecting && (
-            <p className="mt-1 text-[12px] leading-5 text-[#81766d]">
-              这句话会按次序对选中的 {chosen.length} 条各发一轮，前一轮回完再发下一轮。
-            </p>
-          )}
-          <ReviseBox
-            onSend={(text) => {
-              if (selecting) void reviseChosen(text);
-              else deck?.revise?.(text);
-              setDialog(null);
-            }}
-            onCancel={() => setDialog(null)}
-          />
-        </div>
-      )}
       <ol data-live-queue="" className="mt-2 max-h-56 space-y-0.5 overflow-y-auto">
         {rows.map((row, index) => {
           const badges = row.face === null ? null : kindBadges(row.face.kind);
@@ -345,11 +356,11 @@ function Progress({
                   type="checkbox"
                   data-live-queue-pick={row.itemId}
                   aria-label={`选中第 ${index + 1} 处`}
-                  // 决策过的不能选（见上面 `selectable`）。
-                  disabled={!open.has(row.itemId) || running}
-                  checked={open.has(row.itemId) && picked.has(row.itemId)}
+                  // 决策过的不能选（见卡上 `selectable`）。
+                  disabled={!openIds.has(row.itemId) || running}
+                  checked={openIds.has(row.itemId) && picked.has(row.itemId)}
                   onChange={(event) =>
-                    setPicked((held) => {
+                    onPick((held) => {
                       const next = new Set(held);
                       if (event.target.checked) next.add(row.itemId);
                       else next.delete(row.itemId);
@@ -391,38 +402,7 @@ function Progress({
           );
         })}
       </ol>
-    </>
-  );
-}
-
-/** ✓ ✕ ✎ 那三颗：图标 + `aria-label`，样子照胶囊上那三颗（`LiveCapsule` 的 `DeckButton`）。 */
-function PanelButton({
-  label,
-  glyph,
-  disabled,
-  loading = false,
-  onClick,
-}: {
-  label: string;
-  glyph: string;
-  disabled: boolean;
-  /** 按下去到落定之间：图标换成转圈（同胶囊那一颗，`Spinner`），`aria-busy`。 */
-  loading?: boolean;
-  onClick: () => void;
-}) {
-  return (
-    <button
-      type="button"
-      aria-label={label}
-      aria-busy={loading ? true : undefined}
-      title={label}
-      disabled={disabled}
-      onClick={onClick}
-      // 转圈的那一颗也按不下去，但不跟着淡下去（同胶囊那一颗）。
-      className={`grid h-6 w-6 place-items-center rounded-full text-[13px] text-[#6b6157] transition-colors hover:bg-[#f2eee8] hover:text-[#3f372f] disabled:hover:bg-transparent ${loading ? "disabled:opacity-100" : "disabled:opacity-35"}`}
-    >
-      {loading ? <Spinner /> : glyph}
-    </button>
+    </div>
   );
 }
 

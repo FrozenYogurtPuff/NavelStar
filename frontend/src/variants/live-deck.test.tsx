@@ -339,24 +339,30 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
   });
 
   /*
-    层级（CONTROL 09-30，`layers.ts`）：批阅框长在胶囊外面那一层里、要作者当下处理，压着浮窗——框开着时那一层整层抬到 `popup`，关了落回去。
-    这里是窄窗（jsdom 默认 1024，胶囊占一行）：平时不带层级。浮着那一种、拖动条和停下那一句在 `live-scrubber.test.tsx`。
+    ~~层级（CONTROL 09-30，`layers.ts`）：批阅框长在胶囊外面那一层里、要作者当下处理，压着浮窗——框开着时那一层整层抬到 `popup`，关了
+    落回去~~——2026-10-05 胶囊并进协作栏那张卡，批阅框**在卡里、抬头下面那一格展开**，是卡里流着的一块，不弹出来：不 portal、不带层级、
+    不 `fixed` / `absolute`，所以也谈不上被协作栏那几层 `overflow` 裁掉（单子：「拖动条和 `ReviseBox` 要是弹出来，用 `popup`，别被协作栏
+    裁掉」——拖动条弹出来，在 `live-scrubber.test.tsx`；框不弹）。
   */
-  it("层级：胶囊底下开着批阅框时整层抬到 `popup`（压着浮窗），Esc 关了落回去", async () => {
+  it("批阅框在卡里展开（抬头下面那一格），不弹出来：不带层级、不浮；Esc 关了收掉", async () => {
     stub(threeInTwoRounds());
     open();
     await threeCards();
     fireEvent.click(pendingHeads()[0]);
     await waitFor(() => expect(position()).toBe("1/3"));
-    const shell = capsule().closest<HTMLElement>("[data-live-capsule-shell]")!;
-    const tier = () => [LAYER.dock, LAYER.popup].filter((token) => shell.classList.contains(token));
-    expect(tier()).toEqual([]);
     fireEvent.click(within(capsule()).getByRole("button", { name: "放弃" }));
-    expect(document.querySelector("[data-live-deck-dialog]")).not.toBeNull();
-    expect(tier()).toEqual([LAYER.popup]);
+    const box = document.querySelector<HTMLElement>("[data-live-deck-dialog]");
+    expect(box).not.toBeNull();
+    const card = box!.closest<HTMLElement>("[data-live-panel]");
+    expect(card, "框不在 live 卡里").not.toBeNull();
+    // 排在抬头后面（抬头那一行在上，框在它下面）。
+    expect(capsule().compareDocumentPosition(box!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    for (let at: HTMLElement | null = box; at !== null && at !== card!.parentElement; at = at.parentElement) {
+      expect(Object.values(LAYER).filter((token) => at!.classList.contains(token))).toEqual([]);
+      expect(["fixed", "absolute"]).not.toContain(getComputedStyle(at).position);
+    }
     fireEvent.keyDown(screen.getByLabelText("放弃的理由"), { key: "Escape" });
     expect(document.querySelector("[data-live-deck-dialog]")).toBeNull();
-    expect(tier()).toEqual([]);
   });
 
   it("胶囊上的放弃框：空着也能放弃（不带理由那一格）；Esc 取消", async () => {

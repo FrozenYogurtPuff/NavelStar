@@ -312,7 +312,12 @@ describe("✓✓ / 批量的进度", () => {
     fireEvent.click(within(panelDeck()).getByRole("button", { name: "应用选中的 3 条" }));
 
     await waitFor(() => expect(applying()).toBe("正在应用 0 / 3"));
-    expect(deckState(capsuleDeck()).enabled).toEqual([]);
+    /*
+      走着的时候批阅那一组一颗都按不下去。~~认胶囊上那一组（「批阅这一条」，光标那一条的）~~——2026-10-05 胶囊并进卡的抬头，全卡只剩
+      一组：多选开着时它就是「批阅选中的几条」那一组，光标那一条的那几颗这时不摆。认抬头上那一组，不管它此刻是哪一种。
+    */
+    expect(panelDeck()).toBe(within(capsule()).getByRole("group", { name: /^批阅/ }));
+    expect(deckState(panelDeck()).enabled).toEqual([]);
     for (const done of [1, 2]) {
       await releaseOne(gate);
       await waitFor(() => expect(applying()).toBe(`正在应用 ${done} / 3`));

@@ -3197,7 +3197,7 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
 }
 
 /**
- * live 预览开着时，把这条对话**每一条**提议的批阅入口登记给胶囊——一张卡都不画（CONTROL 2026-09-23
+ * live 预览开着时，把这条对话**每一条**提议的批阅入口登记给 live 卡抬头（~~胶囊~~）——一张卡都不画（CONTROL 2026-09-23
  * 返修 R1）。
  *
  * 登记本来只挂在卡上，卡没画出来胶囊停在它身上就一颗按钮都没有：一轮切到「过程」页签，那一轮的
@@ -3205,7 +3205,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
  * 时候胶囊用的仍是卡上那一份，转圈、落盘之后那句话出在作者看得见的地方。
  *
  * 只在预览开着时挂：预览开着时正文锁着，一个字都打不进去，这一份逐条判定不会跟着按键重算；也不必
- * 在不看预览的时候多读一遍清单。和胶囊同一个挂点、同一个条件（`LiveCapsule` 的 `liveActive && nav`）。
+ * 在不看预览的时候多读一遍清单。和 live 卡抬头同一个条件（`LiveHead` 的 `liveActive && nav`；~~和胶囊同一个挂点~~，2026-10-05 胶囊
+ * 并进协作栏那张卡，这一份照旧挂在 `Workbench` 里）。
  */
 export function LiveDeckHost() {
   const session = useSession();

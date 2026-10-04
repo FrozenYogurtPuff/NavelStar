@@ -22,7 +22,7 @@ import directionsRaw from "../../../contracts/agent-directions.json?raw";
  * ## 读的是合同那一份，不抄
  *
  * 抄一份到前端的话，量的是「我抄得和自己一致」，**看不见后端改了**。这个坑 2026-09-20
- * 在 `liveCapsuleLayout.ts` 的阈值上实测过一次：把产品里的数调低，照抄的那一族照绿。
+ * 在 `liveCapsuleLayout.ts` 的阈值上实测过一次（那个模块 2026-10-05 随浮着的胶囊删了）：把产品里的数调低，照抄的那一族照绿。
  */
 describe("方向那一族 · 前端认的和合同说的是同一件事", () => {
   const contract = JSON.parse(directionsRaw) as {

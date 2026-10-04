@@ -2,7 +2,7 @@ import type { LiveDeckHandle, TogetherEnd } from "../agent/cardDecisions";
 
 /**
  * live 里「一次采纳好几条」的两处共用的那一点：live 面板多选 ✓（`LiveProgressCard`）和胶囊上的 ✓✓「一次同意到这一条」
- * （`LiveCapsule`，作者 2026-09-27）。
+ * （`LiveHead`，作者 2026-09-27；~~`LiveCapsule`~~，2026-10-05 胶囊并进 live 卡的抬头）。
  *
  * **两处走的是同一个入口**：头一条那张卡登记上来的「一起采纳」（`adoptTogether`，同一套落定 / 重判 / 冻结 / 停下规矩；会话那一层
  * 包着它，走完切到最后一条写成的那一条的正式页面，见 `session.tsx` 的 `wrapLiveDeck`）。停下时说的也是同一种话——「停在第几条、
