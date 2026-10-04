@@ -49,9 +49,10 @@ import {
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
 import { LAYER } from "../layers";
-import { conceptGhostsOf, ghostsAfter, liveShadowOf, NO_SHADOW, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
+import { conceptGhostsOf, ghostsAfter, liveFieldsOf, liveShadowOf, NO_SHADOW, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
-import { LiveFields, LiveGhostCapsule, LiveGhostCard, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { LiveCell, LiveCharDiff, LiveFields, LiveGhostCapsule, LiveGhostCard, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { PreviewManuscript } from "./PreviewManuscript";
 import { MaterialCardLayout } from "./CardLayout";
 import { ProposedCard } from "./ProposedCard";
 import { useSession } from "../session";
@@ -2549,6 +2550,24 @@ function MaterialCard({
     if (locked) return;
     session.flushMaterialWrites();
   };
+  /**
+   * 这一份参考资料身上正画着的那几格（`material.edit`：正文、何时参考）。作者 2026-10-05：「左侧参考资料列表应该只显示标题与何时参考的
+   * diff。正文部分要显示正文的diff。并且不管是文本框（缩小）情况还是放大正文全屏情况，都应该有diff显示。」
+   *
+   * **每一格画在它平时显示的地方**（规矩写在 `liveShadowUi.tsx` 的 `rowFields` 头上）：何时参考画在何时参考那一框、正文画在正文
+   * 那一框、放大全屏的正文画在全屏里（`WorldWorkbench` 那一支）。画法照大纲页章纲 / 卷纲那一套（`VolumesWorkbench` 的
+   * `OutlineDiff`）：**有 diff 的那一格整块换成只读的红删绿增**，框打不进字——live 锁着，作者要改得先采纳；没改的格照旧是输入框
+   * （照旧带着 `locked` 那道闸）。
+   *
+   * 按 `subject` 认这一份（`liveFieldsOf`）：侧栏那一条说的可能是另一份资料，认不住就会把别的资料的 diff 画在这一份上。
+   * 标题那一格今天没有哪一类提议会改（参考资料只有 `material.add` / `material.edit`，后者只收正文和何时参考），照同一个办法接着，
+   * 哪天有了不用再补。
+   */
+  const live = liveFieldsOf(session.liveLayers, material.id);
+  const liveOf = (key: string) => live.find((one) => one.key === key) ?? null;
+  const liveTitle = liveOf("title");
+  const liveUseWhen = liveOf("useWhen");
+  const liveBody = liveOf("body");
 
   /*
     **版式走 `MaterialCardLayout`，这里只往槽里塞输入框**（2026-09-20 改）。
@@ -2563,6 +2582,16 @@ function MaterialCard({
   return (
     <MaterialCardLayout
       title={
+        liveTitle !== null ? (
+          <LiveHit className="block w-full">
+            <div
+              data-live-material-title=""
+              className="w-full whitespace-pre-wrap break-words font-serif text-[38px] font-semibold text-[#2d3733] @max-[399px]:text-[30px]"
+            >
+              <LiveCharDiff before={liveTitle.before} after={liveTitle.after} />
+            </div>
+          </LiveHit>
+        ) : (
         <input
           aria-label="参考资料标题"
           readOnly={locked}
@@ -2574,9 +2603,17 @@ function MaterialCard({
           onBlur={commit}
           className="w-full rounded-lg bg-transparent font-serif text-[38px] font-semibold text-[#2d3733] outline-none focus:bg-white/70 @max-[399px]:text-[30px]"
         />
+        )
       }
       useWhenLabelFor={`material-use-when-${material.id}`}
       useWhen={
+        liveUseWhen !== null ? (
+          <LiveHit className="block w-full">
+            <div data-live-material-use-when="" className="w-full whitespace-pre-wrap break-words text-[14px] text-[#675b50]">
+              <LiveCharDiff before={liveUseWhen.before} after={liveUseWhen.after} />
+            </div>
+          </LiveHit>
+        ) : (
         <input
           id={`material-use-when-${material.id}`}
           readOnly={locked}
@@ -2589,6 +2626,7 @@ function MaterialCard({
           placeholder="写清楚什么时候该翻出这份材料。"
           className="w-full rounded-md bg-transparent text-[14px] text-[#675b50] outline-none focus:bg-white/70"
         />
+        )
       }
       body={
         <div
@@ -2610,6 +2648,17 @@ function MaterialCard({
               <FullscreenIcon mode="expand" />
             </button>
           </div>
+          {liveBody !== null ? (
+            /* 同一个框的样子（高、边、字号行距），里面换成红删绿增；长了在框里滚，同那个文本框。 */
+            <LiveHit className="block w-full">
+              <div
+                data-live-material-body=""
+                className="h-64 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631]"
+              >
+                <LiveCharDiff before={liveBody.before} after={liveBody.after} />
+              </div>
+            </LiveHit>
+          ) : (
           <textarea
             aria-label="参考资料正文"
             readOnly={locked}
@@ -2621,6 +2670,7 @@ function MaterialCard({
             onBlur={commit}
             className="h-64 w-full resize-none rounded-xl border border-[#e4ddd5] bg-white p-5 font-serif text-[19px] leading-9 text-[#3b3631] outline-none focus:border-[#c69745]"
           />
+          )}
         </div>
       }
       footnote="参考资料参与检索与阅读，不会自动变成设定或故事事实。"
@@ -2789,7 +2839,7 @@ function WorldWorkbench() {
 
                     `group` 因此从那颗按钮身上挪到外面这一层：× 和 ↗ 都在按钮外面，
                     指到它们时整行照样要亮着。
-                  */}<div className="group relative"><button type="button" onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><LiveFields mark={mark} /><span className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]">{item.useWhen}</span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside>
+                  */}<div className="group relative"><button type="button" data-material-row={item.id} onClick={() => { session.setMaterialId(item.id); materialDocumentMode.switchDocument(item.id); }} className={`flex w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${liveMarkClass(mark)} ${item.id === material?.id ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}><span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#c59a62]" /><span className="min-w-0 flex-1"><span className="block text-[14px] font-medium text-[#4d4540]"><LiveName mark={mark} title={item.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span><span data-material-use-when-line="" className="mt-1 block line-clamp-1 text-[12px] text-[#a2978d]"><LiveCell mark={mark} field="useWhen">{item.useWhen}</LiveCell></span></span></button><Glyph name="arrow" className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100" /><button type="button" aria-label={`删除 ${item.title}`} onClick={() => { if (worldLocked) return; if (window.confirm(`删除资料「${item.title}」？`)) session.deleteMaterial(item.id); }} className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100">×</button></div>{ghostsAfter(materialShadow, item.id).map((ghost, at) => <LiveGhostRow key={`mat-${item.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}</>}</div></aside>
   );
 
   /*
@@ -2808,8 +2858,17 @@ function WorldWorkbench() {
         0,
         expandedMaterial.body.length,
       );
+      /*
+        放大全屏的正文也画 diff（作者 2026-10-05：「不管是文本框（缩小）情况还是放大正文全屏情况，都应该有diff显示」）。照大纲页单编
+        那一套（`VolumesWorkbench` 的 `outlinePreview`）：编辑区整块换成 `PreviewManuscript`——同正文页预览一条提议的那一份，同一份
+        字号、同一份红绿，编辑器整个不在了，也就打不进字。
+      */
+      const liveBody = liveFieldsOf(session.liveLayers, expandedMaterial.id).find((one) => one.key === "body");
       documentPane = (
         <DocumentEditorMode
+          {...(liveBody === undefined
+            ? {}
+            : { body: <PreviewManuscript before={liveBody.before} after={liveBody.after} /> })}
           style={centerStyle}
           rootRef={fit.ref}
           squeezed={fit.squeezed}

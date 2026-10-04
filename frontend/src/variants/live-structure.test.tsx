@@ -1616,6 +1616,140 @@ describe("资料卡上的影子", () => {
   });
 });
 
+/**
+ * 作者 2026-10-05（世界观 → 参考资料，live mode）：「左侧栏应该目前只显示标题与何时参考……所以在 live mode 的 diff中，左侧参考资料
+ * 列表应该只显示标题与何时参考的diff。正文部分要显示正文的diff。并且不管是文本框（缩小）情况还是放大正文全屏情况，都应该有diff
+ * 显示。」
+ *
+ * 一条同时改了标题、何时参考、正文的提议。**参考资料今天没有哪一类提议会改标题**（`material.edit` 只收正文和何时参考），所以从
+ * 真的那一份落点（`liveTargetOf`）上补一格标题——画的那一层只认 `paint` 里有哪几格，不认是哪一类。
+ */
+describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
+  const BODY = "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。";
+  const NEW_BODY = "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。\n\n夜禁：鼓声绝，止行人。";
+  const USE_WHEN = "写值夜程序、报火旧例";
+  const NEW_USE_WHEN = "写值夜程序、报火旧例与失火追责";
+  const twoFields = () =>
+    item({
+      id: "me3",
+      kind: "material.edit",
+      target: { id: "m1" },
+      payload: {
+        materialId: "m1",
+        before: { body: BODY, useWhen: USE_WHEN },
+        after: { body: NEW_BODY, useWhen: NEW_USE_WHEN },
+      },
+      base: { exists: true, before: { body: BODY, useWhen: USE_WHEN } },
+    });
+  /** 三格：真的那两格之外补一格标题（理由见这一族抬头）。 */
+  function threeFields(): LiveTarget {
+    const target = targetOf(twoFields());
+    const paint = target.paint;
+    if (paint.of !== "fields") throw new Error("夹具坏了：参考资料修改不是 fields 那一族");
+    return {
+      ...target,
+      paint: {
+        ...paint,
+        before: { title: { label: "标题", value: "唐代巡夜职掌摘录" }, ...paint.before },
+        after: { title: { label: "标题", value: "唐代巡夜职掌辑录" }, ...paint.after },
+      },
+    };
+  }
+  const pickThree = () => act(() => session().toggleChangePreview(threeFields()));
+  /** 左栏那一行（按资料 id 认）。 */
+  const row = (id = "m1") => {
+    const found = document.querySelector<HTMLElement>(`[data-material-row="${id}"]`);
+    if (found === null) throw new Error(`资料 ${id} 那一行不在左栏`);
+    return found;
+  };
+  /** 一块地方里增 / 删的那几段，按屏幕先后连起来。 */
+  const marked = (root: Element, kind: "added" | "removed") =>
+    Array.from(root.querySelectorAll(`[data-diff="${kind}"]`))
+      .map((one) => one.textContent)
+      .join("");
+
+  it("左栏那一行：标题、何时参考各自原位画 diff，正文里的字一个都不在这一行", () => {
+    open("world");
+    pickThree();
+    const line = row();
+    // 标题那一格：「摘」删、「辑」增，画在名字的位置上。
+    const title = line.querySelector(".font-medium");
+    expect(title, "名字那一格不在").not.toBeNull();
+    expect(marked(title as Element, "removed")).toBe("摘");
+    expect(marked(title as Element, "added")).toBe("辑");
+    // 何时参考那一格：还是那一行（同一个位置、同一个样子），换成它的逐字 diff。
+    const useWhen = line.querySelector("[data-material-use-when-line]");
+    expect(useWhen, "何时参考那一行不在").not.toBeNull();
+    expect(useWhen).toHaveClass("line-clamp-1");
+    expect(marked(useWhen as Element, "added")).toBe("与失火追责");
+    // 正文：改前、改后哪一截都不在这一行上（底色和「改动」标记照旧说「这一条被动了」）。
+    for (const words of ["街使巡行", "金吾", "非诏不得入", "夜禁", "鼓声绝"]) {
+      expect(line.textContent).not.toContain(words);
+    }
+    expect(line.className).toContain("bg-[#fdf7ec]");
+  });
+
+  it("详情：何时参考那一框、正文那一框各画各的 diff，都打不进字", () => {
+    open("world");
+    pickThree();
+    const useWhen = document.querySelector("[data-live-material-use-when]");
+    expect(useWhen, "详情里何时参考那一框没画 diff").not.toBeNull();
+    expect(marked(useWhen as Element, "added")).toBe("与失火追责");
+    expect(useWhen?.textContent).not.toContain("夜禁");
+    const body = document.querySelector("[data-live-material-body]");
+    expect(body, "详情里正文那一框没画 diff").not.toBeNull();
+    // 逐字 diff：两边都有的标点算没动，所以按「含哪几个字」问。
+    expect(marked(body as Element, "removed")).toContain("文官私第");
+    expect(marked(body as Element, "added")).toContain("夜禁");
+    expect(marked(body as Element, "added")).toContain("鼓声绝");
+    expect(body?.textContent).not.toContain("失火追责");
+    // 标题那一格也换成了 diff。
+    expect(marked(document.querySelector("[data-live-material-title]") as Element, "added")).toBe("辑");
+    // 三格都没有可写的口子了（diff 期间锁着，要改得先采纳）。
+    expect(screen.queryByLabelText("参考资料标题")).toBeNull();
+    expect(screen.queryByLabelText("何时参考")).toBeNull();
+    expect(screen.queryByLabelText("参考资料正文")).toBeNull();
+  });
+
+  it("放大全屏：正文照样画 diff，编辑器不在", () => {
+    open("world");
+    pickThree();
+    fireEvent.click(screen.getByRole("button", { name: "展开参考资料正文全屏编辑" }));
+    const doc = screen.getByRole("region", { name: "参考资料正文文档" });
+    const preview = within(doc).getByRole("article", { name: "正文预览" });
+    expect(marked(preview, "added")).toContain("夜禁");
+    expect(marked(preview, "added")).toContain("鼓声绝");
+    expect(marked(preview, "removed")).toContain("文官私第");
+    expect(within(doc).queryByRole("textbox")).toBeNull();
+  });
+
+  it("只改了何时参考：正文那一框照旧是文本框（没改的格不换）", () => {
+    open("world");
+    pick(
+      item({
+        id: "me4",
+        kind: "material.edit",
+        target: { id: "m1" },
+        payload: { materialId: "m1", before: { useWhen: USE_WHEN }, after: { useWhen: NEW_USE_WHEN } },
+        base: { exists: true, before: { useWhen: USE_WHEN } },
+      }),
+    );
+    expect(document.querySelector("[data-live-material-use-when]")).not.toBeNull();
+    expect(document.querySelector("[data-live-material-body]")).toBeNull();
+    expect(screen.getByLabelText("参考资料正文")).toHaveAttribute("readonly");
+  });
+
+  it("侧栏那一条说的是另一份资料：正开着的这一份上一格都不换", () => {
+    open("world");
+    act(() => session().setMaterialId("m2"));
+    pickThree();
+    // 落点把人带回 m1；手动切到 m2 之后，m2 的详情上不该有 m1 的 diff。
+    act(() => session().setMaterialId("m2"));
+    expect(document.querySelector("[data-live-material-body]")).toBeNull();
+    expect(document.querySelector("[data-live-material-use-when]")).toBeNull();
+  });
+});
+
 describe("关系卡上的影子", () => {
   const addItem = () =>
     item({
@@ -1997,7 +2131,23 @@ describe("世界观页 · 补齐没有判据的那几道闸", () => {
 
   it("资料卡「何时参考」：敲进去一个字都不落", async () => {
     open("world");
-    pick(materialEdit());
+    /*
+      ~~`pick(materialEdit())`~~：那一条改的就是何时参考，10-05 起那一框整块换成了 diff（作者：「正文部分要显示正文的diff」，何时参考同理），
+      这里就没有框可敲了。换一条只改正文的：何时参考那一框还在、照旧锁着——这一条要问的正是它。
+    */
+    pick(
+      item({
+        id: "me8",
+        kind: "material.edit",
+        target: { id: "m1" },
+        payload: {
+          materialId: "m1",
+          before: { body: "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。" },
+          after: { body: "夜漏尽，街使巡行。" },
+        },
+        base: { exists: true, before: { body: "夜漏尽，街使巡行。火起则先告左右巡，再告金吾。文官私第，非诏不得入。" } },
+      }),
+    );
     const before = realMaterials();
     fireEvent.change(screen.getByLabelText("何时参考"), { target: { value: "改掉的提示" } });
     await settleWrites();

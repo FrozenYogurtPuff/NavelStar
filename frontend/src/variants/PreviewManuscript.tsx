@@ -114,6 +114,7 @@ export function PreviewManuscript({
               key={index}
               ref={index === firstMark ? firstMarkRef : undefined}
               data-faint={faint && part.kind !== "same" ? "" : undefined}
+              data-diff={part.kind === "same" ? undefined : part.kind}
               className={markClass(part.kind, faint)}
             >
               {pieces[index]}
