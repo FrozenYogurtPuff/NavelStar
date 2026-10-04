@@ -12,8 +12,8 @@ import {
   type CardChange,
 } from "../model";
 import { timeSubtreeIds } from "../model";
-import { ghostsAfter, liveShadowOf } from "../liveShadow";
-import { LiveFields, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { ghostsAfter, liveFieldsOf, liveShadowOf } from "../liveShadow";
+import { LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
@@ -549,7 +549,10 @@ function TimelineList({
                       </span>
                     )}
                   </button>
-                  <LiveFields mark={mark} />
+                  {/*
+                    ~~`<LiveFields mark={mark} />`~~：行上只画它平时显示的那几格（作者 10-05，规矩在 `LiveCell` 头上）。这一行显示名字（名字的
+                    diff 由 `LiveName` 画在原位）；描述平时显示在右边详情那一框里，改描述的前后画在那儿（`TimelineDetail`）。
+                  */}
                 </div>
                 {/* 这个文件夹**底下那一层**的最前。收起来的时候不画：那一层在屏幕上
                     整个不在，一行绿影摆在收起的文件夹下面读不出它属于谁。 */}
@@ -659,7 +662,7 @@ function TimelineList({
                   {usage.bounds > 0 ? `·${usage.bounds}登场/退场` : ""}
                 </span>
               </button>
-              <LiveFields mark={mark} />
+              {/* ~~`<LiveFields mark={mark} />`~~：同文件夹那一行——这一行显示名字和引用数，描述画在详情那一框里。 */}
               </div>
               {after.map((ghost, at) => (
                 <LiveGhostRow key={`ghost-${node.id}-${at}`} ghost={ghost} indent="mx-2" />
@@ -787,6 +790,14 @@ function TimelineDetail({
    * `readOnly` 只是让作者一眼看出来，**真的闸是每个处理器开头那一句**。
    */
   const locked = session.liveLocked;
+  /**
+   * live 正看着的那一条要是改这个时间节点（`time.point.rename`：名字、描述），各格的前后。画在**详情的名字框、描述框里**（作者 10-05：
+   * 每一格的 diff 画在它平时显示的地方）。~~描述那一格从前被搬进左边那一行~~（`LiveFields`），详情这一框还是原样。有 diff 的那一框
+   * 整块换成只读的红删绿增（照资料卡 / 大纲页），打不进字。按 `subject` 认这个节点（`liveFieldsOf`）。
+   */
+  const live = liveFieldsOf(session.liveLayers, node.id);
+  const liveTitle = live.find((one) => one.key === "title") ?? null;
+  const liveDescription = live.find((one) => one.key === "description") ?? null;
   const isFolder = node.kind === "folder";
   const usage = isFolder ? null : timePointUsage(currentWork, node.id);
   const atThisTime = isFolder ? [] : planNodesAtTime(currentWork, node.id);
@@ -895,6 +906,16 @@ function TimelineDetail({
           )}
         </div>
 
+        {liveTitle !== null ? (
+          <LiveHit className="block w-full">
+            <div
+              data-live-time-title=""
+              className="mt-3 w-full whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 font-serif text-[20px] text-[#2d3733]"
+            >
+              <LiveCharDiff before={liveTitle.before} after={liveTitle.after} />
+            </div>
+          </LiveHit>
+        ) : (
         <input
           aria-label={isFolder ? "文件夹名称" : "时间点名称"}
           readOnly={locked}
@@ -905,6 +926,17 @@ function TimelineDetail({
           }}
           className="mt-3 w-full rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 font-serif text-[20px] text-[#2d3733] outline-none focus:border-[#c69745]"
         />
+        )}
+        {liveDescription !== null ? (
+          <LiveHit className="block w-full">
+            <div
+              data-live-time-description=""
+              className="mt-2 h-20 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c]"
+            >
+              <LiveCharDiff before={liveDescription.before} after={liveDescription.after} />
+            </div>
+          </LiveHit>
+        ) : (
         <textarea
           aria-label="描述"
           readOnly={locked}
@@ -916,6 +948,7 @@ function TimelineDetail({
           placeholder={isFolder ? "这段时间是什么" : "此刻世界是什么样"}
           className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]"
         />
+        )}
 
         {isFolder && (
           <p className="mt-3 text-[12px] leading-4 text-[#a0958a]">

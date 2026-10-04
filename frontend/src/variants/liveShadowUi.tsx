@@ -13,7 +13,7 @@ import type { ReactNode } from "react";
 
 import { diffChars, markClass } from "../diff";
 import { markNewlines } from "../diffMarks";
-import type { LiveFaint, LiveFieldDiff, LiveGhost, LiveRowMark } from "../liveShadow";
+import type { LiveFaint, LiveGhost, LiveRowMark } from "../liveShadow";
 import { useSession } from "../session";
 import { useRevealItem } from "./CollabDock";
 
@@ -61,7 +61,7 @@ export function LiveHit({
     没有正亮着的那一条时退成一个不吃指针的壳。
 
     **这一支今天不可达，标为未覆盖**（CONTROL 2026-09-18 拆掉它没红）。七处调用点全都
-    由 `session.liveTarget` 派生的条件守着：`LiveName` / `LiveFields` 要 `mark`（影子
+    由 `session.liveTarget` 派生的条件守着：`LiveName` / `LiveCell` 要 `mark`（影子
     是照那一条算的）、两处绿影要 `ghosts` 非空、`TensedEditor` 那两处要 `liveText` /
     `liveFields` 有东西——没有正亮的那一条时，这一层根本不渲染。
 
@@ -193,7 +193,7 @@ export function LiveName({ mark, title }: { mark: (LiveRowMark & LiveFaint) | un
   /*
     只画**名字那一格**（`title`）。按顺序取第一格不行：改范围那一类给的是 `range`，
     取第一格会把范围的引文画到节拍名的位置上。没有这一格（改的是别的格）就照原样画名字，
-    ~~那几格由 `LiveFields` 另起一行画~~——那几格只画在**它们平时显示的地方**（`rowFields` 头上那条规矩）。
+    ~~那几格由 `LiveFields` 另起一行画~~——那几格只画在**它们平时显示的地方**（`LiveCell` 头上那条规矩）。
   */
   return (
     <LiveCell mark={mark} field="title">
@@ -203,32 +203,16 @@ export function LiveName({ mark, title }: { mark: (LiveRowMark & LiveFaint) | un
 }
 
 /**
- * 一行上**这一行平时本来就显示**的那几格里，改了的那几格（作者 2026-10-05：「左侧参考资料列表应该只显示标题与何时参考的
- * diff。正文部分要显示正文的diff」）。
- *
- * **规矩（所有列表 / 侧栏那一行都照这一条）**：行上只画它平时显示的那几格的 diff；别的格改了，这一行只靠底色和「改动」
- * 标记（`liveMarkClass` / `liveMarkLabel`）说「这一条被动了」，不把别的格的内容搬到这一行来——那几格画在它们平时显示的
- * 地方（详情、正文框、放大全屏）。~~`LiveFields` 把这一条所有改了的非名字格都画进这一行~~：参考资料那一行因此挂出了一整段
- * 正文的红绿（作者截图上左栏那一大段）。
- *
- * `shows` 写这一行显示哪几格（判定层 `Fields` 的键）。**每一处调用点自己写**：一行显示什么只有画它的那一处知道，在这里
- * 按 kind 猜就是第二份说法。名字那一格（`title`）由 `LiveName` 画在名字的位置上，这里不收它——收了同一格会画两遍。
- */
-export function rowFields(
-  mark: (LiveRowMark & LiveFaint) | undefined,
-  shows: readonly string[],
-): readonly LiveFieldDiff[] {
-  if (mark === undefined || mark.of !== "changed") return NO_ROW_FIELDS;
-  return mark.fields.filter((one) => one.key !== "title" && shows.includes(one.key));
-}
-
-const NO_ROW_FIELDS: readonly LiveFieldDiff[] = [];
-
-/**
  * 行上**一格**：这一格改了就原位画它的逐字 diff，没改照原样（`children` 就是这一格平时画的东西）。还是那一格的位置和样子
- * ——外面那一层的类（`line-clamp-1`、字号、颜色）由调用点照旧给。
+ * ——外面那一层的类（`line-clamp-1`、字号、颜色）由调用点照旧给。名字那一格走 `LiveName`（它还要管红影的删除线），别的格走这里。
  *
- * 名字那一格走 `LiveName`（它还要管红影的删除线），别的格走这里。
+ * **规矩（作者 2026-10-05，所有列表 / 侧栏那一行都照这一条）**：「左侧参考资料列表应该只显示标题与何时参考的diff。正文部分要
+ * 显示正文的diff。」——行上只画**它平时显示的那几格**的 diff；别的格改了，这一行只靠底色和「改动」标记（`liveMarkClass` /
+ * `liveMarkLabel`）说「这一条被动了」，不把别的格的内容搬到这一行来；那几格画在它们平时显示的地方（详情那一框、正文框、放大全屏）。
+ *
+ * 所以行上画 diff 只有这两个件，**放在哪一格就画哪一格**：一行显示什么只有画它的那一处知道，结构上就搬不进别的格。~~`LiveFields`
+ * 另起一行，把这一条所有改了的非名字格都画进这一行~~（10-05 撤了）：参考资料那一行因此挂出一整段正文的红绿（作者截图上左栏那一
+ * 大段），时间点那一行挂出描述、节拍那一行挂出范围的引文——都是别处显示的格。
  */
 export function LiveCell({
   mark,
@@ -265,49 +249,10 @@ export function LiveCharDiff({ before, after }: { before: string; after: string 
   );
 }
 
-/**
- * 那几格**不是名字**的字段：一行一格，标签在前。
- *
- * 和 `LiveName` 分开，因为名字那一格画在行上原来放名字的地方，剩下的只能另起一行。
- * 名字那一格在这里跳过，不然同一格会画两遍。
- *
- * **只画 `shows` 里那几格**（`rowFields`，规矩写在它头上）。~~所有改了的非名字格都画~~——那样别的格的内容会被搬进这一行。
- * 一行要是有自己固定显示那一格的位置（参考资料那一行的「何时参考」），就别用这个另起一行，用 `LiveCell` 原位换。
- */
-export function LiveFields({
-  mark,
-  shows,
-}: {
-  mark: (LiveRowMark & LiveFaint) | undefined;
-  /**
-   * 这一行平时显示哪几格（判定层 `Fields` 的键，名字那一格除外）。
-   *
-   * 暂时可以不给（= 从前那样，所有改了的非名字格都画）：参考资料那一行先改（作者等着的那一处），别的几处在自查那几笔里逐一
-   * 定下来，全部定完这一格改成必填。
-   */
-  shows?: readonly string[];
-}) {
-  const rest =
-    shows === undefined
-      ? mark === undefined || mark.of !== "changed"
-        ? NO_ROW_FIELDS
-        : mark.fields.filter((one) => one.key !== "title")
-      : rowFields(mark, shows);
-  if (rest.length === 0) return null;
-  return (
-    <LiveHit className="block w-full">
-      {rest.map((field) => (
-        // 最多两行：232px 的侧栏里一段引文能拖出很长，而卡上那一份是完整的。
-        <span key={field.key} data-live-field={field.key} className="line-clamp-2 block whitespace-pre-wrap text-[12px] leading-5 text-[#9a8f84]">
-          {field.label}
-          <span className="ml-1">
-            <LiveCharDiff before={field.before} after={field.after} />
-          </span>
-        </span>
-      ))}
-    </LiveHit>
-  );
-}
+/*
+  ~~`LiveFields`：那几格不是名字的字段，另起一行、一行一格、标签在前~~——10-05 撤了，理由写在 `LiveCell` 头上（行上只画它平时
+  显示的那几格）。最后三处用它的（时间点那一行的描述、节拍那一行的范围、计划节点两处）各自画在它们平时显示的地方。
+*/
 
 /**
  * 新位置那一行绿影。

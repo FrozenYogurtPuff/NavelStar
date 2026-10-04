@@ -1279,6 +1279,37 @@ describe("时间轴上的影子", () => {
     expect(realTree()).toEqual(before);
   });
 
+  /**
+   * 改时间点的名字和描述（`time.point.rename`）：名字两处都画（左边那一行、详情的名字框），描述只画在详情的描述框里（作者 10-05 的
+   * 规矩：每一格的 diff 画在它平时显示的地方）。~~描述从前被 `LiveFields` 搬进左边那一行~~，详情那一框还是原样（10-05 自查）。
+   */
+  it("改名字和描述：左边那一行只有名字的 diff、没有描述里的字；详情的名字框、描述框各画 diff，打不进字", () => {
+    open("plan");
+    pick(
+      item({
+        id: "tpr2",
+        kind: "time.point.rename",
+        target: { id: "t1" },
+        payload: { title: "初雪那夜", description: "沈砚第一次值夜。\n雪落了一夜。" },
+        base: { exists: true, title: "入司夜", description: "沈砚第一次值夜。世界按旧例运转。" },
+      }),
+    );
+    const row = document.querySelector<HTMLElement>('[data-row-id="t1"]') as HTMLElement;
+    expect(row, "t1 那一行不在").not.toBeNull();
+    expect(Array.from(row.querySelectorAll('[data-diff="added"]')).map((one) => one.textContent).join("")).toContain("初雪");
+    for (const words of ["雪落了一夜", "旧例运转", "描述"]) expect(row.textContent).not.toContain(words);
+    const title = document.querySelector("[data-live-time-title]");
+    expect(title, "详情的名字框没画 diff").not.toBeNull();
+    expect(Array.from(title?.querySelectorAll('[data-diff="added"]') ?? []).map((one) => one.textContent).join("")).toContain("初雪");
+    const description = document.querySelector("[data-live-time-description]");
+    expect(description, "详情的描述框没画 diff").not.toBeNull();
+    expect(description).toHaveClass("whitespace-pre-wrap");
+    expect(Array.from(description?.querySelectorAll('[data-diff="added"]') ?? []).map((one) => one.textContent).join("")).toContain("雪落了一夜");
+    expect(description?.querySelectorAll('[data-newline="added"]')).toHaveLength(1);
+    expect(screen.queryByLabelText("时间点名称")).toBeNull();
+    expect(screen.queryByLabelText("描述")).toBeNull();
+  });
+
   it("新添：落点后面一行绿影，真实的时刻一条没多", () => {
     open("plan");
     const before = realTree();
