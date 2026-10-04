@@ -176,9 +176,36 @@ describe("空包开工引导", () => {
       // 第一章没有卷可进，落在「未分卷」里（岔路 B-甲）。
       volumeId: null,
       position: 0,
-      title: "新的一章",
+      // ~~「新的一章」~~：2026-10-05 起和「＋ 添加章」一样建「未命名」（作者：「可以」）。
+      title: "未命名",
     });
     expect(session().chapterId).toBe(sent[0].body.id);
+  });
+
+  /**
+   * 建完那一下和「＋ 添加章」同一套（作者 2026-10-05，`volume-entry.test.tsx` 那一族问的是那一颗）：左栏新那一行当场变成章名框，
+   * 聚焦、「未命名」三个字全选、旁边有 ✓；~~正文抬头进编辑态~~——不再跟着打开，两个框抢一个光标。
+   */
+  it("建完：左栏那一行是章名框（聚焦、全选 0 / 3、旁边有 ✓），正文抬头没进编辑态", async () => {
+    const session = openEmpty("write");
+
+    fireEvent.click(
+      within(screen.getByTestId("empty-onboarding")).getByRole("button", { name: "建第一章" }),
+    );
+    await settleWrites();
+
+    const id = session().chapterId;
+    const row = document.querySelector<HTMLElement>(`[data-tree-row="${id}"]`);
+    if (row === null) throw new Error("新那一章那一行不在树上");
+    const field = within(row).getByRole<HTMLInputElement>("textbox", { name: "第1章章名" });
+    expect(field).toHaveValue("未命名");
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe(0);
+    expect(field.selectionEnd).toBe(3);
+    const confirm = within(row).getByRole("button", { name: "确认第1章章名" });
+    expect(confirm).toBeEnabled();
+    expect(confirm.className.split(" ")).not.toContain("invisible");
+    expect(screen.queryByRole("textbox", { name: "章标题" })).toBeNull();
   });
 
   /**
@@ -194,13 +221,16 @@ describe("空包开工引导", () => {
     );
     await settleWrites();
     const created = session().chapterId;
+    // 建完那一行是章名框（上一条）：敲个名字回车落下，那一行变回一颗按钮。
+    fireEvent.change(screen.getByRole("textbox", { name: "第1章章名" }), { target: { value: "序章" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "第1章章名" }), { key: "Enter" });
 
     // 先取那一行——这条判据说的就是「侧栏里找得到它」，所以桶没了要红在这里，
     // 不是红在桶的标题上。结构树里那一行是以游标开头的那个（同
     // `VariantA.test.tsx` 的取法）；正文区里也有一个名字带章名的按钮，那是
     // 「添加说明文本」，不是树上的行。游标和章名之间还夹着章编号（`chapterHeading`
     // 那一段），所以中间留出一个数字的位置——起头那个游标才是认这一行的凭据。
-    const row = screen.getByRole("button", { name: /^[▼·]\s*\d*\s*新的一章/ });
+    const row = screen.getByRole("button", { name: /^[▼·]\s*\d*\s*序章/ });
     // 点得到，且点完落回的还是这一章。
     fireEvent.click(row);
     expect(session().chapterId).toBe(created);

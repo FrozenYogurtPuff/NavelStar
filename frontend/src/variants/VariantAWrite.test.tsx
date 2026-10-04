@@ -910,8 +910,8 @@ describe("正文抬头 · 标题点一下就地改名", () => {
    *
    * 作者 2026-09-14 把入口换成每一卷末尾那一行「＋ 添加章」，交互照抄「＋ 添加节奏」：名字在框
    * 里就敲好了。所以这一条反过来钉：建完**不**再把正文标题打开成编辑态、不把光标从框里抢走，抬头
-   * 直接就是敲的那个名字。空书引导那颗「建第一章」建出来叫「新的一章」，那一颗仍旧打开标题（见
-   * `createChapterIn` 头上那一段）。
+   * 直接就是敲的那个名字。~~空书引导那颗「建第一章」建出来叫「新的一章」，那一颗仍旧打开标题~~——2026-10-05 起它和「＋ 添加章」
+   * 同一条（`createUnnamedChapterIn`），也不打开（`Onboarding.test.tsx` 问那一颗）。
    *
    * 2026-10-04 起「＋ 添加章」点一下就建「未命名」、改名在左栏新那一行上（作者：「再进入章名编辑模式
    * 默认全选文本」）——抬头照旧不打开：两个框抢一个光标。点完那一刻就问一次，改完名再问一次。
@@ -3065,10 +3065,11 @@ function addChapterButton(title: string) {
 
 /**
  * ~~在那一行里敲名字、按 ✓~~ 点「＋ 添加章」、在新那一行的章名框里敲名字、按 ✓（2026-10-04 起的流程）。
- * 名字默认敲「新的一章」——下面几条问的是落点和号，名字照旧用从前那颗〔＋〕写死的那一个，断言不必
- * 跟着改。章名框只有新那一行有，按样子认（号跟着落点变）。
+ * 名字默认敲「雨夜」——下面几条问的是落点和号，名字随便哪一个、样例书里没有的就行。~~默认「新的一章」：照用从前那颗〔＋〕
+ * 写死的那一个~~——产品里 2026-10-05 起不再有这个名字（「建第一章」也建「未命名」）。章名框只有新那一行有，按样子认（号跟着
+ * 落点变）。
  */
-function addChapterIn(title: string, name = "新的一章") {
+function addChapterIn(title: string, name = "雨夜") {
   const structure = screen.getAllByRole("complementary")[0];
   fireEvent.click(addChapterButton(title));
   const field = within(structure).getByRole("textbox", { name: /^第\d+章章名$/ });
@@ -3138,12 +3139,12 @@ describe("每卷末尾那一行「＋ 添加章」：在这一卷末尾建章", 
     await settleWrites();
 
     // 新的一章接在卷一最后那一章后面。
-    expect(chapterNumber("新的一章")).toBe(String(Number(before.lastInFirst) + 1));
+    expect(chapterNumber("雨夜")).toBe(String(Number(before.lastInFirst) + 1));
     // 卷一最后那一章不动；卷二那两章各往后挪一格。
     expect(chapterNumber(lastInFirst.title)).toBe(before.lastInFirst);
     expect(chapterNumber("旧档重启")).toBe(String(Number(before.travel) + 1));
     expect(chapterNumber("认纸")).toBe(String(Number(before.paper) + 1));
-    const shown = [...work.chapters.map((chapter) => chapter.title), "新的一章"].map(chapterNumber);
+    const shown = [...work.chapters.map((chapter) => chapter.title), "雨夜"].map(chapterNumber);
     expect(new Set(shown).size).toBe(shown.length);
   });
 });
@@ -3191,8 +3192,8 @@ describe("抬头那颗是「+ 新增卷」", () => {
     // 刚建的那一行在被量过的里面。
     expect(probe.written).toHaveLength(1);
     const tree = probe.written[0] as HTMLElement;
-    const row = within(tree).getByText("新的一章").closest("[data-tree-row]");
-    if (row === null) throw new Error("新的一章那一行不在树上");
+    const row = within(tree).getByText("雨夜").closest("[data-tree-row]");
+    if (row === null) throw new Error("雨夜那一行不在树上");
     expect(probe.measured).toContain(row);
     // 抬头（「作品结构」和「+ 新增卷」本身）在树**外面**：滚的要是整条侧栏，抬头会跟着走。
     expect(tree.contains(within(structure).getByText("作品结构"))).toBe(false);

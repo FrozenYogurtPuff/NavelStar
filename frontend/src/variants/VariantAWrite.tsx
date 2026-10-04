@@ -532,7 +532,8 @@ function AddRowField({
 }
 
 /**
- * 左栏章那一行的就地改名：「＋ 添加章」建出来的那一章，那一行当场变成它。作者 2026-10-04：「点击添加章的时候，先创建好新章
+ * 左栏章那一行的就地改名：「＋ 添加章」和空书引导那颗「建第一章」（2026-10-05 起同一条，`createUnnamedChapterIn`）建出来的那一章，
+ * 那一行当场变成它。作者 2026-10-04：「点击添加章的时候，先创建好新章
  * 节（默认名 未命名）、再进入章名编辑模式 默认全选文本，可以直接输入文字替换，旁边仍然有 ✅ 号」。
  *
  * 路数照节拍那一行的改名（`editingBeatId` / `confirmRename`）：进编辑那一下 `focus()` + `select()`（在 `StructureTree` 的
@@ -622,22 +623,16 @@ function StructureTree({
   onBeatSelect,
   onBeatModeClear,
   onBeatTitleConfirm,
-  onChapterCreate,
 }: {
   dimmed?: boolean;
   onBeatSelect?: (beatId: string) => void;
   onBeatModeClear?: () => void;
   onBeatTitleConfirm?: (beatId: string) => void;
-  /**
-   * 刚建出来的那一章的号，递给正文那一边。作者原话的最后一句：「此时正文章节部分
-   * 标题区域focus，可以更改标题。」——抬头在 `WriteSurface` 里，和这棵树是两个组件，
-   * 所以这一下只能从这里递出去。
-   *
-   * 递的地方是**点 `+` 那一处**，不是下面那个滚动 effect：往那个 effect 的依赖数组
-   * 里加一个每次渲染都新建的回调，树会在每一次重画时重新滚到底（它头上那段注释说
-   * 的正是这件事）；不加又是一处 lint 看得见的谎。
-   */
-  onChapterCreate?: (chapterId: string) => void;
+  /*
+    ~~`onChapterCreate`：刚建出来的那一章的号，递给正文那一边打开抬头（作者 09-09：「此时正文章节部分标题区域focus，可以更改
+    标题。」）。~~ 2026-10-05 撤了：最后一个调用点「建第一章」也改成在左栏那一行改名（`createUnnamedChapterIn`），正文抬头不再
+    跟着打开。
+  */
 }) {
   const session = useSession();
   const appearance = useAppearance();
@@ -655,7 +650,8 @@ function StructureTree({
   const [colorBeatId, setColorBeatId] = useState<string | null>(null);
   const titleInputRef = useRef<HTMLInputElement>(null);
   /**
-   * 左栏哪一章那一行正改着名字（`ChapterNameField`），和框里那串字。只有「＋ 添加章」建出来的那一章会进来（作者 2026-10-04）——
+   * 左栏哪一章那一行正改着名字（`ChapterNameField`），和框里那串字。只有「＋ 添加章」「建第一章」建出来的那一章会进来（作者
+   * 2026-10-04、10-05）——
    * 已有的章在左栏照旧是点一下切过去，改名在正文抬头。
    */
   const [renamingChapterId, setRenamingChapterId] = useState<string | null>(null);
@@ -704,9 +700,9 @@ function StructureTree({
    *
    * 里面存的是新章的 id。这个 effect 只用它的**身份**，id 本身没读——~~留着是因为
    * 「建完把正文那边的标题 focus 起来」要认它（作者原话的后半句），那一步等后端那条
-   * 改名路由，今天这棵树上还没有。~~ 那一步这一趟做了，但**没有走这里**：id 是在点
-   * `+` 的那一处直接递给 `onChapterCreate` 的（理由写在那个 prop 头上）。这里仍然只
-   * 管滚动。
+   * 改名路由，今天这棵树上还没有。~~ 那一步这一趟做了，但**没有走这里**：~~id 是在点
+   * `+` 的那一处直接递给 `onChapterCreate` 的~~（2026-10-05 撤了，建完改名在左栏那一行上，
+   * `createUnnamedChapterIn`）。这里仍然只管滚动。
    */
   const [justCreated, setJustCreated] = useState<{ id: string } | null>(null);
   /** 「+ 新增卷」那个小窗开着没有。 */
@@ -893,16 +889,26 @@ function StructureTree({
    * 入口是每一卷末尾那一行「＋ 添加章」（书里还没有卷时是「未分卷」那一组末尾那一行）和空书引导
    * 那颗「建第一章」。
    *
-   * **「正文那边的标题同时进编辑态」只留给「建第一章」**：那一颗建出来叫「新的一章」，作者得马上
-   * 改。~~「＋ 添加章」照抄「＋ 添加节奏」，名字已经在框里敲好了——建完再把正文抬头打开成编辑态、
-   * 把光标从框里抢走，是让作者把刚敲的名字再确认一遍。~~ 「＋ 添加章」2026-10-04 起建出来叫「未命名」，
-   * 改名就在左栏新那一行上（作者：「再进入章名编辑模式 默认全选文本」）——再把正文抬头也打开，两个框
-   * 抢一个光标。所以 `onChapterCreate` 由调用点决定递不递。
+   * ~~**「正文那边的标题同时进编辑态」只留给「建第一章」**：那一颗建出来叫「新的一章」，作者得马上
+   * 改。~~ 2026-10-05 起两颗一样（作者：「可以」，CONTROL 问的是「建第一章」要不要和「＋ 添加章」一样）：
+   * 建出来叫「未命名」（`UNNAMED_CHAPTER`），改名就在左栏新那一行上（`ChapterNameField`，作者 10-04：「再进入
+   * 章名编辑模式 默认全选文本」）。正文抬头不再跟着打开——两个框抢一个光标。~~`onChapterCreate`（建完递给正文
+   * 那一边打开抬头）~~ 跟着撤了：它只剩「建第一章」一个调用点。两颗走的是下面同一条 `createUnnamedChapterIn`。
    */
   const createChapterIn = (volumeId: string | null, title: string): string => {
     const id = session.createChapter(title, volumeId);
     setJustCreated({ id });
     return id;
+  };
+  /**
+   * 在某一组末尾建一章「未命名」，新那一行当场变成章名框（聚焦、全选，见 `chapterNameRef` 那个 effect）。「＋ 添加章」和空书引导那颗
+   * 「建第一章」都走这一条，**别另写一份**：两颗的区别只在落进哪一组（「建第一章」是「未分卷」，`null`）。画着影子的时候建不出章来。
+   */
+  const createUnnamedChapterIn = (volumeId: string | null) => {
+    if (treeLocked) return;
+    const id = createChapterIn(volumeId, UNNAMED_CHAPTER);
+    setChapterDraft(UNNAMED_CHAPTER);
+    setRenamingChapterId(id);
   };
 
   /**
@@ -1075,12 +1081,11 @@ function StructureTree({
                 {/* ~~「下面那个〔＋新建章〕」~~——按钮 2026-09-09 挪到了「卷与章」
                     右边，这句话跟着改，不然它指着一个空地方。~~「上面『卷与章』右边那颗
                     〔＋〕」~~ 2026-09-12 那一颗成了「+ 新增卷」，这里改成自带一颗。 */}
+                {/* 和「＋ 添加章」同一条（`createUnnamedChapterIn`）：建「未命名」、左栏那一行改名（作者 2026-10-05）。
+                    ~~建出来叫「新的一章」、正文抬头进编辑态~~。 */}
                 <button
                   type="button"
-                  onClick={() => {
-                    if (treeLocked) return;
-                    onChapterCreate?.(createChapterIn(null, "新的一章"));
-                  }}
+                  onClick={() => createUnnamedChapterIn(null)}
                   className="mt-1 w-full rounded-md border border-dashed border-[#cfc4b8] px-2 py-1.5 text-left text-[13px] text-[#645b53] transition hover:bg-white"
                 >
                   建第一章
@@ -1770,13 +1775,7 @@ function StructureTree({
                 <button
                   type="button"
                   aria-label={`在「${bucket.title}」末尾添加章`}
-                  onClick={() => {
-                    // 画着影子的时候建不出章来。
-                    if (treeLocked) return;
-                    const id = createChapterIn(bucket.volume?.id ?? null, UNNAMED_CHAPTER);
-                    setChapterDraft(UNNAMED_CHAPTER);
-                    setRenamingChapterId(id);
-                  }}
+                  onClick={() => createUnnamedChapterIn(bucket.volume?.id ?? null)}
                   className={`${ADD_ROW_FRAME} text-left hover:bg-white/60`}
                 >
                   <span className="w-2.5 text-center text-[14px] text-[#b29f89]">＋</span>
@@ -1793,7 +1792,7 @@ function StructureTree({
           （连同「建完当场切过去」，AC5）原样搬到了上面「卷与章」右边那颗 + 上。
 
           撤的是这个入口，不是这条路：同一个 `session.createChapter`、同一个默认名
-          「新的一章」。两颗一起留着不行——一颗在树里跟着滚、一颗在抬头上不动，作者
+          ~~「新的一章」~~（2026-10-04 起「＋ 添加章」、10-05 起「建第一章」都建「未命名」）。两颗一起留着不行——一颗在树里跟着滚、一颗在抬头上不动，作者
           得先想「按哪一颗」，而它们做的是同一件事。
 
           2026-09-12 又挪了一次：抬头那一颗成了「+ 新增卷」，建章落到每一卷那一行最右边的
@@ -5641,9 +5640,8 @@ export function WriteSurface() {
     titleFieldRef.current?.focus();
     titleFieldRef.current?.select();
   }, [titleEditingId]);
-  /** 把某一章的标题打开成编辑态。两支 return 里的结构树都递这一个。 */
-  const openTitleEditor = (targetChapterId: string) =>
-    setTitleEdit({ chapterId: targetChapterId, draft: null });
+  /* ~~`openTitleEditor`：把某一章的标题打开成编辑态，两支 return 里的结构树都递这一个~~——2026-10-05 建章不再打开正文抬头
+     （`StructureTree` 的 `createUnnamedChapterIn`），它没有调用点了。点抬头打开编辑态走的是抬头自己那一处。 */
   /**
    * 正在正文上看的那一条提议。**这一层只是读它，不存它**——状态在 session 上
    * （`ChangePreviewTarget`）。上一版的理由是「清单三个页面都挂得住，从计划页点开的
@@ -5837,8 +5835,8 @@ export function WriteSurface() {
     return (
       <div className="relative flex min-h-0 flex-1">
         {/* 空包上建的是**第一章**，建完这一屏就换成下面那一支；编辑态存在这一层
-            （不在提前 return 后面），所以那一章的标题一样是点开就能改的。 */}
-        <StructureTree onChapterCreate={openTitleEditor} />
+            （不在提前 return 后面），所以那一章的标题一样是点开就能改的。建完改名在左栏那一行上（`createUnnamedChapterIn`）。 */}
+        <StructureTree />
         <main
           ref={guardRef}
           style={centerStyle}
@@ -6035,7 +6033,6 @@ export function WriteSurface() {
     <div className="relative flex min-h-0 flex-1">
       <StructureTree
         dimmed={beatModeActive}
-        onChapterCreate={openTitleEditor}
         onBeatModeClear={() => setInitialBeatId(null)}
         onBeatTitleConfirm={() => {
           session.setBeatId(null);

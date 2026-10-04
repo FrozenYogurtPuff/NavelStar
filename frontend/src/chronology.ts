@@ -284,7 +284,7 @@ export function chronologyAxis(
       chapter.id,
       // 章列抬头旁边没有另画号的格子（时间节点那一支 `emitNode` 自己拼了
       // `nodeNumber`），所以号得拼进这一行里。~~从前是 `chapter.title` 原样~~：
-      // 号还搭标题便车的时候看不出来，剥掉之后满屏都是「新的一章」，分不出是哪一章。
+      // 号还搭标题便车的时候看不出来，剥掉之后满屏都是刚建的「未命名」（当时叫「新的一章」），分不出是哪一章。
       chapterLabel(work, chapter.id),
       depth,
       beats.length > 0,

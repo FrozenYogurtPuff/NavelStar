@@ -13,9 +13,10 @@ import { readChapterTextFromDisk } from "./lib/db";
  * 数据丢失，所以收尾那一句必须问磁盘，不能问屏幕。
  */
 
-// ~~〔＋新建章〕给的默认名~~——那颗按钮 2026-09-12（129-FE）撤了；今天空包上的「建第一章」
-// 建出来的就叫这个（和卷上〔＋〕同一个 `createChapterIn`）。
-const CHAPTER_TITLE = "新的一章";
+// ~~〔＋新建章〕给的默认名~~——那颗按钮 2026-09-12（129-FE）撤了；今天空包上的「建第一章」建出来的就叫这个
+// （和「＋ 添加章」同一条 `createUnnamedChapterIn`；~~「新的一章」~~ 2026-10-05 起不再用）。建完左栏那一行是章名框，
+// 这一条没在那儿起名、直接点了正文：点别处不改名，那一章就叫「未命名」。
+const CHAPTER_TITLE = "未命名";
 
 function saveStatus(page: Page) {
   return page.getByRole("banner").getByText(/^(已保存|保存中|未保存)$/);

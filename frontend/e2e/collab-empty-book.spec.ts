@@ -90,6 +90,12 @@ test("空书：右栏在、发一句有回答、建第一章后同一条接着�
 
   // 建第一章（空书上唯一的建章入口）。光标落到这一章上，焦点跟着换：输入框说回「这一章」。
   await page.getByRole("button", { name: "建第一章" }).click();
+  // 建出来叫「未命名」，左栏那一行是章名框（2026-10-05 起同「＋ 添加章」；~~叫「新的一章」、正文抬头进编辑态~~）：敲名字回车。
+  const chapterName = page.getByRole("textbox", { name: "第1章章名" });
+  await expect(chapterName).toBeFocused();
+  await page.keyboard.type("序章");
+  await page.keyboard.press("Enter");
+  await expect(chapterName).toHaveCount(0);
   const chapterBox = page.getByRole("textbox", { name: "对这一章说点什么" });
   await expect(chapterBox).toBeVisible();
   await expect(page.getByText("这个作品还没有任何卷章")).toHaveCount(0);
@@ -140,5 +146,5 @@ async function expectFocusPrinted(page: Page): Promise<void> {
   await expect(roundOf(page, Q2)).toBeVisible();
   await expect(roundOf(page, Q2).locator("[data-round-focus]")).toHaveCount(0);
   await expect(roundOf(page, Q2).getByText(/^第 2 轮 · /)).toBeVisible();
-  await expect(roundOf(page, Q3).locator("[data-round-focus]")).toContainText("新的一章");
+  await expect(roundOf(page, Q3).locator("[data-round-focus]")).toContainText("序章");
 }

@@ -400,6 +400,14 @@ describe("空书 · 一条对话跨焦点", () => {
     fireEvent.click(screen.getByRole("button", { name: "建第一章" }));
     await waitFor(() => expect(session().planWork.chapters).toHaveLength(1));
     const firstId = session().planWork.chapters[0].id;
+    // 建出来叫「未命名」、左栏那一行进章名编辑（2026-10-05 起和「＋ 添加章」同一套；~~叫「新的一章」、正文抬头进编辑态~~）：
+    // 在那儿敲名字回车，同下面第二章那一步。
+    const firstName = within(screen.getAllByRole("complementary")[0]).getByRole("textbox", { name: "第1章章名" });
+    expect(firstName).toHaveValue("未命名");
+    expect(document.activeElement).toBe(firstName);
+    fireEvent.change(firstName, { target: { value: "序章" } });
+    fireEvent.keyDown(firstName, { key: "Enter" });
+    await waitFor(() => expect(session().planWork.chapters[0].title).toBe("序章"));
     // 输入框换回「这一章」那一句：焦点跟着光标落到了第一章上。
     await waitFor(() => expect(screen.getByRole("textbox", { name: "对这一章说点什么" })).toBeInTheDocument());
     await ask("三", "对这一章说点什么");

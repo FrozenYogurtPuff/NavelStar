@@ -168,7 +168,7 @@ describe("chronologyAxis · chapter mode", () => {
   it("starts at chapters, with volumes already expanded above them", () => {
     const axis = chapterAxis();
     // 号拼在列抬头里（`chronology.ts` 的 `emitChapter` 走 `chapterLabel`）：这一
-    // 列旁边没有另画号的格子，而屏幕上刚建的几章会清一色叫「新的一章」。
+    // 列旁边没有另画号的格子，而屏幕上刚建的几章会清一色叫「未命名」（`UNNAMED_CHAPTER`）。
     expect(labels(axis)[0]).toBe("第1章 入司");
     expect(axis.bands.map((band) => band.label)).toEqual([
       "卷一 · 青绫",

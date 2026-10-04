@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "./fixture";
+import { UNNAMED_CHAPTER } from "./model";
 import { SessionProvider, useSession, type Session } from "./session";
 import type { BeatTextRange } from "./types";
 import { VariantA } from "./variants/VariantA";
@@ -480,7 +481,7 @@ describe("正文 · 打的字进得了包", () => {
 
     let created = "";
     act(() => {
-      created = session().createChapter("新的一章", null);
+      created = session().createChapter(UNNAMED_CHAPTER, null);
     });
     await waitFor(() => expect(of(calls, "/api/chapters")).toHaveLength(1));
 
@@ -511,8 +512,8 @@ describe("正文 · 打的字进得了包", () => {
  * 的裁决）。剥这一下 `session` 的每个建章 / 改名口子上都要做一遍——改名那条已经
  * 有测试守着，建章这条没有。
  *
- * **照实说：今天这条到不了。** 唯一的 UI 调用点 `VariantAWrite.tsx` 递的是写死
- * 的「新的一章」，剥不剥都一样。所以这一条是**防御性的**，钉的是接口的约定而不是
+ * **照实说：今天这条到不了。** UI 的调用点（`VariantAWrite.tsx` 的 `createUnnamedChapterIn`）递的是写死
+ * 的「未命名」（~~「新的一章」~~ 2026-10-05 起不再用），剥不剥都一样。所以这一条是**防御性的**，钉的是接口的约定而不是
  * 正在漏的洞：`createChapter` 是 session 对外的一个口子，下一个调用点——从 txt
  * 抬头建章、从大纲一次建一叠——递进来的就会是带号的字符串了。
  *

@@ -32,9 +32,10 @@ import type { World } from "./lib/world";
  * 两个动作在 `lib/world.ts` 的 `stopBackend()` / `startBackend()`，那里写了为什么。
  */
 
-// ~~〔＋新建章〕给的默认名~~——那颗按钮 2026-09-12（129-FE）撤了；今天空包上的「建第一章」
-// 建出来的就叫这个（和卷上〔＋〕同一个 `createChapterIn`）。
-const CHAPTER_TITLE = "新的一章";
+// ~~〔＋新建章〕给的默认名~~——那颗按钮 2026-09-12（129-FE）撤了；今天空包上的「建第一章」建出来的就叫这个
+// （和「＋ 添加章」同一条 `createUnnamedChapterIn`；~~「新的一章」~~ 2026-10-05 起不再用）。建完左栏那一行是章名框，
+// 这一条没在那儿起名、直接点了正文：点别处不改名，那一章就叫「未命名」。
+const CHAPTER_TITLE = "未命名";
 const LABEL = "开工那一版";
 const FIRST = "他推开门，海风把桌上的纸吹得翻了个身。";
 const SECOND = "后来他把门关上了，风就停在窗外。";

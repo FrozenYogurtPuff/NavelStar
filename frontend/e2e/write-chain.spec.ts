@@ -41,9 +41,9 @@ async function waitSaved(page: Page) {
 test("空包上起名、建线、建章、打字，四样都进了磁盘上的库", async ({ page, world }) => {
   const workTitle = "山那边的灯";
   const lineTitle = "灯塔看守人";
-  // ~~〔＋新建章〕给的默认名~~——那颗按钮 2026-09-12（129-FE）撤了。今天空包上建出来的第一章
-  // 叫这个名字，给名字的是「建第一章」和卷上〔＋〕共用的那一个 `createChapterIn`。
-  const chapterTitle = "新的一章";
+  // ~~〔＋新建章〕给的默认名~~——那颗按钮 2026-09-12（129-FE）撤了。~~今天空包上建出来的第一章叫「新的一章」~~：2026-10-05
+  // 起「建第一章」和「＋ 添加章」同一套，建出来叫「未命名」、左栏那一行当场是章名框，作者在那儿起名。这是作者敲的名字。
+  const chapterTitle = "灯塔下";
   const prose = "他推开门，海风把桌上的纸吹得翻了个身。";
 
   await page.goto("/");
@@ -72,6 +72,13 @@ test("空包上起名、建线、建章、打字，四样都进了磁盘上的�
   // 无处可点。作者在空包上看得见的建章入口只有一个：结构树上那三件事的第三件自带的
   // 「建第一章」（章落进「未分卷」）。起名、建线走的也是那三件事，这一步和它们同一处。
   await page.getByRole("button", { name: "建第一章" }).click();
+  // 左栏那一行是章名框、「未命名」全选着：直接敲就替换掉，回车落下（~~正文抬头进编辑态~~，2026-10-05）。用键盘敲，
+  // 「全选」在真浏览器里才算数——没选中的话敲出来是「未命名灯塔下」。
+  const chapterName = page.getByRole("textbox", { name: "第1章章名" });
+  await expect(chapterName).toBeFocused();
+  await page.keyboard.type(chapterTitle);
+  await page.keyboard.press("Enter");
+  await expect(chapterName).toHaveCount(0);
 
   // ④ 在正文里打字。`pressSequentially` 一个字一个字地敲，走的是真的键盘事件——
   // 正文是 contenteditable，一次性灌进去和作者打字不是同一条路。
