@@ -594,6 +594,9 @@ export type Session = {
    * and came back 404. Reading 没有选中 and writing without an id are two
    * different things, and `""` spelled them the same. Null spells them apart:
    * the render boundary takes `?? ""`, the write boundary checks for null.
+   *
+   * 2026-10-04 起 null **只**表示「包里一条线都没有」，不再兼着「有线、没指着」：故事计划页
+   * 拿它决定画不画中间的节点层次。收口在 `SessionState` 里交出去之前那一道（`lineId` 的派生）。
    */
   lineId: string | null;
   nodeId: string | null;
@@ -2725,7 +2728,8 @@ function SessionState({
   }, []);
   const [paragraph, setParagraph] = useState<number | null>(1);
   const [planPane, setPlanPane] = useState<PlanPane>("tree");
-  const [lineId, setLineId] = useState<string | null>(initial.lineId);
+  /** 作者指过的那条线。交出去之前要过一遍「它还在不在」，见下面 `lineId`。 */
+  const [pickedLineId, setLineId] = useState<string | null>(initial.lineId);
   const [nodeId, setNodeId] = useState<string | null>(initial.nodeId);
   /**
    * 新建的节点 → 建它之前选中的那一个。`insertPlanNode` 写，planNodes 那一槽的 `restore` 读：
@@ -2806,6 +2810,25 @@ function SessionState({
     work.lines.map((line) => ({ ...line })),
   );
   const storyLinesRef = useRef(storyLines);
+  /**
+   * 交出去的那一个 `lineId`。**`null` 只有一个意思：包里一条故事线都没有。**
+   *
+   * 作者指过的那一条（`pickedLineId`）还在就是它；不在、或者是 `null`，就是第一条——起头
+   * `initialSelection` 也是这么挑的。故事计划页「一条线都没有就不画节点层次」（作者 2026-10-04：「没有
+   * 添加故事线的时候，不要显示中间的故事线层次，会让人困惑」）认的就是这个 `null`；它要是还会表示「有线、
+   * 只是没指着」，中间那一栏就会对着左边一排线说「还没有故事线」。
+   *
+   * 有三条路会让作者那一份变成「有线却是 `null`」或「指着一条不在了的线」，在这一处收口，不在三处各补：
+   * - `addStoryLine`（采纳 AI 的「故事线新增」、撤回「故事线删除」）建完不切过去——空包上采纳一条，那一份还是 `null`；
+   * - `reloadWork`（全局历史还原、导入之后重读）整本换掉，不重挑线；
+   * - `storyLines` 那一槽写失败回滚（空包上建第一条线没存住）：线没了，那一份还指着它。
+   *
+   * 指着的线在的时候一个字不改：作者自己点的那一条永远赢。
+   */
+  const lineId =
+    pickedLineId !== null && storyLines.some((line) => line.id === pickedLineId)
+      ? pickedLineId
+      : (storyLines[0]?.id ?? null);
   const [chapters, setChaptersState] = useState<Chapter[]>(() =>
     work.chapters.map(copyChapter),
   );

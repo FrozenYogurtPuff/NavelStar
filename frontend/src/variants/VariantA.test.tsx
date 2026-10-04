@@ -1,8 +1,9 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { emptyWork, work } from "../fixture";
-import { SessionProvider } from "../session";
-import type { PlanNode } from "../types";
+import { SessionProvider, useSession, type Session } from "../session";
+import type { PlanNode, Work } from "../types";
+import { NO_STORY_LINES_YET } from "./Onboarding";
 import { VariantA } from "./VariantA";
 
 /**
@@ -1039,25 +1040,189 @@ function requestsTo(path: string) {
     .filter((sent) => sent.url.includes(path));
 }
 
-describe("空包上的插入位", () => {
-  /**
-   * 这条盯的是**请求形状**，不是屏幕上那句话：静默的空操作和悄悄失败的写入，
-   * 在屏幕上是同一个样子，区别只在有没有一个 `lineId` 是 `""` 的 POST 出去过。
-   */
-  it("sends nothing at all when the package has no story line", async () => {
+/**
+ * 空包上的故事线视图（作者 2026-10-04：「没有添加故事线的时候，不要显示中间的故事线层次，会让人困惑」）。
+ *
+ * ~~空包上的插入位照旧渲染、按下去一个请求都不发（岔路 E-甲，AC1）~~ —— E-甲 作废：没有线时中间不画
+ * 节点层次（面包屑、当前层、插入位），右边的节点详情也不画，整块只有一句 `NO_STORY_LINES_YET`。原来那条
+ * AC1 问的「一个请求都不发」照旧问，只是现在连那颗按钮都没有了。
+ *
+ * 判空认的是会话交出来的 `lineId`（`null` ⟺ 一条线都没有）。有三条路会让作者那一份「有线却是 null」或
+ * 「指着一条不在了的线」，下面各一条：采纳加线、整本重读、建线没存住回滚。
+ */
+describe("空包上的故事线视图", () => {
+  const insertSlots = () => screen.queryAllByRole("button", { name: /插入节点/ });
+  /** 中间那一块里有线时才有的东西：当前层那一行、节点数、右边详情那一格。 */
+  const nodeLayers = () => ({
+    当前层: screen.queryByText("当前层"),
+    详情: document.querySelector("[data-plan-details]"),
+    详情空态: screen.queryByText("先在线上添加一个节点。"),
+  });
+  const LINE = { id: "line-adopted", position: 0, title: "北衙旧案", color: "#0f766e" };
+
+  function openEmptyPlan(start: Work = emptyWork) {
+    const seen: { current: Session | null } = { current: null };
+    function Capture() {
+      seen.current = useSession();
+      return null;
+    }
     render(
-      <SessionProvider work={emptyWork} initialSurface="plan">
+      <SessionProvider work={start} initialSurface="plan">
+        <Capture />
         <VariantA />
       </SessionProvider>,
     );
+    return () => {
+      if (seen.current === null) throw new Error("session missing");
+      return seen.current;
+    };
+  }
 
-    fireEvent.click(
-      screen.getByRole("button", { name: "在第 1 个位置插入节点" }),
-    );
-    // 写入是排队发的，点完当场读 `fetch` 永远是空的——那是个假绿。断言点在队列
-    // 跑完之后。
+  /**
+   * 证伪：「没线也画 `NodeChain`」（把空态那一支拿掉、照旧画节点那一组），这一条红在插入位那一句上。
+   *
+   * 后半那句「一个请求都不发」是原来 AC1 的断言，原样留着：静默的空操作和悄悄失败的写入在屏幕上是同一个
+   * 样子，区别只在有没有一个 `lineId` 是 `""` 的 POST 出去过。
+   */
+  it("没有故事线：中间没有插入位、没有节点层次，右边没有详情，只有那一句；一个请求都不发", async () => {
+    const session = openEmptyPlan();
+
+    expect(screen.getByText(NO_STORY_LINES_YET)).toBeInTheDocument();
+    expect(insertSlots()).toEqual([]);
+    expect(nodeLayers()).toEqual({ 当前层: null, 详情: null, 详情空态: null });
+    // 那句被推翻的话不在了。
+    expect(screen.queryByText(/插入位按下去不会有节点落下来/)).toBeNull();
+    // 左边那个建线框还在：空态里那句话指的就是它。
+    expect(screen.getByRole("textbox", { name: "新建故事线" })).toBeInTheDocument();
+    expect(session().lineId).toBeNull();
+
+    // 写入是排队发的，当场读 `fetch` 永远是空的——那是个假绿。断言点在队列跑完之后。
+    await settleWrites();
+    expect(requestsTo("/plan-nodes")).toEqual([]);
+  });
+
+  /**
+   * 证伪：「有线也只画空态」（空态那一支的条件写成恒真），这一条红在插入位那一句上。
+   */
+  it("建出第一条线：那一句走了，中间当场换成节点那一组，插入位按下去发的是新线的 id", async () => {
+    openEmptyPlan();
+    expect(insertSlots()).toEqual([]);
+
+    fireEvent.change(screen.getByRole("textbox", { name: "新建故事线" }), { target: { value: "主线" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "新建故事线" }), { key: "Enter" });
+    await settleWrites();
+    const lineId = requestsTo("/story-lines")[0].body.id;
+
+    expect(screen.queryByText(NO_STORY_LINES_YET)).toBeNull();
+    expect(screen.getByText("当前层")).toBeInTheDocument();
+    expect(screen.getByText("主线 · 根层")).toBeInTheDocument();
+    expect(document.querySelector("[data-plan-details]")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "在第 1 个位置插入节点" }));
+    await settleWrites();
+    const sent = requestsTo("/plan-nodes");
+    expect(sent).toHaveLength(1);
+    expect(sent[0].body.lineId).toBe(lineId);
+  });
+
+  /**
+   * `addStoryLine`（采纳 AI 的「故事线新增」、撤回「故事线删除」）建完**不切过去**——作者那一份在空包上还是
+   * `null`。不在会话里收口的话，左边一排有了这条线，中间却说「还没有故事线」。
+   *
+   * 证伪：会话交出去的不再派生、直接交作者那一份，这一条红在 `session().lineId` 那一句上。
+   */
+  it("空包上采纳一条加线（`addStoryLine`）：中间画那条线，不说还没有故事线", async () => {
+    const session = openEmptyPlan();
+    expect(screen.getByText(NO_STORY_LINES_YET)).toBeInTheDocument();
+
+    act(() => session().addStoryLine(LINE));
     await settleWrites();
 
-    expect(requestsTo("/plan-nodes")).toEqual([]);
+    expect(session().lineId).toBe(LINE.id);
+    expect(screen.queryByText(NO_STORY_LINES_YET)).toBeNull();
+    expect(screen.getByText(`${LINE.title} · 根层`)).toBeInTheDocument();
+    expect(insertSlots().length).toBeGreaterThan(0);
+  });
+
+  /**
+   * 结构类写入失败一律回滚（`writeQueue.ts`）：空包上建第一条线没存住，线退回去了，作者那一份还指着它。
+   * 不收口的话中间照旧画节点那一组、插入位按下去发一条不存在的线的 id。
+   *
+   * 证伪：交出去的 `lineId` 不核「那条线还在不在」，这一条红在 `session().lineId` 那一句上。
+   */
+  it("空包上建第一条线没存住（回滚）：线没了，中间回到那一句", async () => {
+    const answer = globalThis.fetch;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/story-lines" && (init?.method ?? "GET").toUpperCase() === "POST"
+          ? new Response(JSON.stringify({ detail: "写不进去" }), { status: 500 })
+          : answer(input, init),
+      ),
+    );
+    const session = openEmptyPlan();
+
+    fireEvent.change(screen.getByRole("textbox", { name: "新建故事线" }), { target: { value: "主线" } });
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "新建故事线" }), { key: "Enter" });
+    await settleWrites();
+
+    expect(requestsTo("/story-lines")).toHaveLength(1);
+    await waitFor(() => expect(session().planWork.lines).toEqual([]));
+    expect(session().lineId).toBeNull();
+    expect(screen.getByText(NO_STORY_LINES_YET)).toBeInTheDocument();
+    expect(insertSlots()).toEqual([]);
+  });
+
+  /**
+   * `reloadWork`（全局历史还原、导入之后重读）整本换掉，不重挑线。
+   *
+   * 证伪：交出去的不再派生——还原前没线、还原后有线，那一份还是 `null`，红在第一句 `lineId` 上；只核「在不在」、
+   * 不在就交 `null`（不退到第一条）的话，第二条红。
+   */
+  it("整本重读之后有线了（原来一条都没有）：中间画第一条线", async () => {
+    const answer = globalThis.fetch;
+    const restored: Work = { ...emptyWork, revision: emptyWork.revision + 1, lines: [LINE] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/work" && (init?.method ?? "GET").toUpperCase() === "GET"
+          ? new Response(JSON.stringify(restored), { status: 200, headers: { "Content-Type": "application/json" } })
+          : answer(input, init),
+      ),
+    );
+    const session = openEmptyPlan();
+    expect(screen.getByText(NO_STORY_LINES_YET)).toBeInTheDocument();
+
+    await act(async () => {
+      expect(await session().reloadWork()).toBe(true);
+    });
+
+    expect(session().lineId).toBe(LINE.id);
+    expect(screen.queryByText(NO_STORY_LINES_YET)).toBeNull();
+    expect(screen.getByText(`${LINE.title} · 根层`)).toBeInTheDocument();
+  });
+
+  it("整本重读之后作者指着的那条线不在了：落到第一条，不指着空", async () => {
+    const answer = globalThis.fetch;
+    const OTHER = { id: "line-restored", position: 0, title: "还原出来的线", color: "#b45309" };
+    const before: Work = { ...emptyWork, lines: [LINE] };
+    const restored: Work = { ...emptyWork, revision: emptyWork.revision + 1, lines: [OTHER] };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) =>
+        String(input) === "/api/work" && (init?.method ?? "GET").toUpperCase() === "GET"
+          ? new Response(JSON.stringify(restored), { status: 200, headers: { "Content-Type": "application/json" } })
+          : answer(input, init),
+      ),
+    );
+    const session = openEmptyPlan(before);
+    expect(session().lineId).toBe(LINE.id);
+
+    await act(async () => {
+      expect(await session().reloadWork()).toBe(true);
+    });
+
+    expect(session().lineId).toBe(OTHER.id);
+    expect(screen.getByText(`${OTHER.title} · 根层`)).toBeInTheDocument();
   });
 });

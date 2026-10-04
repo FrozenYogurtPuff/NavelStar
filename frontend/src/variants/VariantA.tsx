@@ -68,7 +68,7 @@ import {
   useDocumentEditorMode,
 } from "./DocumentEditorMode";
 import { LiveCapsule } from "./LiveCapsule";
-import { NewStoryLineField, WorkTitleField } from "./Onboarding";
+import { NewStoryLineField, NO_STORY_LINES_YET, WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";
@@ -1707,9 +1707,12 @@ function PlanWorkbench() {
     session.setNodeId(rootNodesOf(currentWork, lineId)[0]?.id ?? null);
   };
   /**
-   * 渲染边界。`activeLineId` 是 null 就是「这个包还没有线」，而读这一半照旧要一个
-   * id：`rootNodesOf` 拿一个没有线认领的 id 回来就是空的，正是「没有选中」该有的
-   * 样子。写那一半不能照办 —— 见 `insert`。
+   * 渲染边界。`activeLineId` 是 null 就是「这个包还没有线」（会话交出来的 `lineId` 只在这时是 null，见
+   * `SessionState` 里它的派生），而读这一半照旧要一个 id：`rootNodesOf` 拿一个没有线认领的 id 回来就是空的。
+   * 写那一半不能照办 —— 见 `insert`。
+   *
+   * 2026-10-04 起 null 的时候中间那一栏整个不画（作者：「没有添加故事线的时候，不要显示中间的故事线层次」），
+   * 这几样算出来也没人用；留着是因为它们不分支，比拆成两半好读。
    */
   const shownLineId = activeLineId ?? "";
   const currentNodes = focusNode ? childrenOf(currentWork, focusNode) : rootNodesOf(currentWork, shownLineId);
@@ -1761,9 +1764,15 @@ function PlanWorkbench() {
   };
   const drill = (node: PlanNode) => { if (planLocked) return; if (session.planFocusId !== null && node.id === session.planFocusId) { goToLayer(node); return; } session.ensureChildAndDrill(node.id); };
   /**
-   * 写入边界。空包上这个插入位照旧渲染（岔路 E-甲），但没有故事线时**一个请求都
-   * 不发**：`""` 不是包里可能存在的 id，后端 `_validate_id` 直接拒，发出去只会换回
-   * 一个 404。下一步在左边那句引导里。
+   * 写入边界。没有故事线时**一个请求都不发**：`""` 不是包里可能存在的 id，后端 `_validate_id` 直接拒，
+   * 发出去只会换回一个 404。
+   *
+   * ~~空包上这个插入位照旧渲染（岔路 E-甲），按下去不发请求，下一步在左边那句引导里。~~ —— 作者 2026-10-04：
+   * 「没有添加故事线的时候，不要显示中间的故事线层次，会让人困惑」。E-甲 当时怕的是中栏彻底空白（09-02
+   * design §6），可一层按下去什么都不落的架子比空白更难懂：作者看见插入位就会去按。现在没有线时中间
+   * 只有一句话（`NO_STORY_LINES_YET`），插入位不画。
+   *
+   * **这道守卫留着**：屏幕上不画了，不等于没有别的入口——键盘、以后的调用点照样不能发空 `lineId`。
    */
   const insert = (position: number) => {
     if (planLocked) return;
@@ -1857,15 +1866,26 @@ function PlanWorkbench() {
       */}
       <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
       <div ref={fit.ref} data-pane-fit="故事线" {...squeezeProps(paneSqueezed)} className={`${PANE_FIT_CLASS} ${SQUEEZE_CLASS}`}>
+      {/*
+        一条故事线都没有：中间不画节点层次（面包屑、当前层、插入位），右边的节点详情也不画，整块只有一句话说下一步
+        （作者 2026-10-04：「没有添加故事线的时候，不要显示中间的故事线层次，会让人困惑」）。建出第一条线，会话把
+        `lineId` 指过去，这一块当场换成下面那一组，和有线时一模一样。
+      */}
+      {activeLineId === null ? (
+      <div className="min-h-0 flex-1 overflow-y-auto bg-[#f8f5f0] px-4 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-6 @min-[480px]:pt-5">
+        <p className="max-w-[520px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">{NO_STORY_LINES_YET}</p>
+      </div>
+      ) : (
       <div className="flex min-h-0 flex-1 flex-col @min-[700px]:grid @min-[700px]:grid-cols-[minmax(0,1fr)_348px] @min-[700px]:grid-rows-[minmax(0,1fr)]">
       <main className="max-h-[55%] min-h-0 min-w-0 shrink-0 overflow-y-auto border-b border-[#e0d7ce] bg-[#f8f5f0] px-4 pt-4 pb-4 @min-[480px]:px-6 @min-[480px]:pt-5 @min-[700px]:max-h-none @min-[700px]:border-r @min-[700px]:border-b-0 @min-[700px]:pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><PlanBreadcrumb currentWork={currentWork} lineId={shownLineId} focusNode={focusNode} onLine={() => goToLayer()} onNode={(node) => goToLayer(node)} />{layers.map((layer) => <div key={layer.id} data-testid="ancestor-layer" className="mb-3 rounded-2xl border border-[#e6ddd3] bg-[#f1ece6] px-3 pb-1 pt-3 shadow-[0_3px_12px_rgba(73,58,43,0.03)] @min-[480px]:px-4"><div className="flex items-center justify-between"><div className="text-[13px] text-[#8a7f74]">{layer.title}</div><span className="rounded-full bg-[#e8e0d7] px-2 py-1 text-[11px] text-[#a29589]">参考与导航</span></div><NodeChain currentWork={currentWork} nodes={layer.nodes} context ownerId={layer.id} selectedId={layer.id} onSelect={(node) => goToLayer(node)} onDrill={(node) => { if (node.id === layer.id) goToLayer(node); else session.ensureChildAndDrill(node.id); }} /></div>)}<section className="rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-3 shadow-[0_5px_18px_rgba(73,58,43,0.05)] @min-[480px]:p-4"><div className="mb-2 flex items-end justify-between gap-2"><div><Kicker className="text-[#a0958a]">当前层</Kicker><div className="mt-1 text-[14px] font-medium text-[#4f4842]">{focusNode ? `${focusNode.title}的拆解` : `${currentWork.lines.find((line) => line.id === activeLineId)?.title ?? "故事线"} · 根层`}</div></div><div className="rounded-full bg-[#f3eee7] px-2.5 py-1 text-[12px] text-[#aa9e93]">{currentNodes.length} 个节点</div></div>
-      {/* 岔路 E-甲 的后半句。插入位照旧渲染、按下去一个请求都不发（见 `insert`），
-          于是屏幕上必须有话说清楚**为什么什么都没发生**——否则静默的空操作和
-          悄悄失败的写入，在作者眼里是同一个样子。 */}
-      {activeLineId === null && <p className="mb-2 rounded-xl border border-dashed border-[#d8cfc4] bg-[#f7f3ee] px-3 py-2 text-[12px] leading-5 text-[#a0958a]">这个包还没有故事线，插入位按下去不会有节点落下来。先在左边〔新建故事线〕建一条。</p>}
+      {/* ~~岔路 E-甲 的后半句：「这个包还没有故事线，插入位按下去不会有节点落下来。先在左边〔新建故事线〕建一条。」
+          插入位照旧渲染、按下去一个请求都不发，所以屏幕上得说清楚为什么什么都没发生。~~ —— 作者 2026-10-04 推翻
+          （「没有添加故事线的时候，不要显示中间的故事线层次，会让人困惑」）：没有线时这一组整个不画，换成上面那
+          一句 `NO_STORY_LINES_YET`；走到这里就一定有线，这句话没有可说的时候了。 */}
       <NodeChain currentWork={currentWork} nodes={currentNodes} shadow={liveShadowOf(session.liveLayers, { in: "planNodes", lineId: shownLineId, parentId: focusNode?.id ?? null }, nodeNameOf)} selectedId={session.nodeId} onSelect={selectNode} onDrill={drill} onDelete={confirmDelete} onInsert={insert} draggingId={draggingId} dragSlot={dragSlot} onDragSlot={setDragSlot} onDrop={handleDrop} onDragStart={(node) => { setDraggingId(node.id); setDragSlot(null); }} onDragEnd={() => { setDraggingId(null); setDragSlot(null); setDragPreview(null); }} /></section></main>
       <div data-plan-details="" className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-5 @min-[480px]:pt-5">{selectedNode ? <PlanDetails currentWork={currentWork} node={selectedNode} onDelete={confirmDelete} /> : <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] text-[#a0958a]">先在线上添加一个节点。</div>}</div>
       </div>
+      )}
       </div>
       </div>
       </div></>}</div>
