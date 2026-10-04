@@ -520,6 +520,19 @@ export function liveValueOf(
 }
 
 /**
+ * 整格字换一份那一类（改设定卡描述、改计划节点正文、改章纲）在**列表那一行**上的记号：「这一行被原地改了」，没有哪一格画在行上
+ * （`fields` 为空）。行上照这个给底色和「改动」（`liveShadowUi` 的 `liveMarkClass` / `liveChangedLabel`）；改的那一整段画在它平时
+ * 显示的地方（详情那一框、正文框，预览那一格由 `LiveValuePreview` 画）。按 `subject` 认这一条，同 `liveValueOf`。
+ */
+export function liveValueMarkOf(
+  layers: readonly LiveLayer[],
+  subject: string,
+): (LiveRowMark & LiveFaint) | undefined {
+  const value = liveValueOf(layers, subject);
+  return value === null ? undefined : { of: "changed", fields: [], faint: value.faint };
+}
+
+/**
  * 这一条记录身上该画哪一层。
  *
  * **正看着的那一层优先**，其次才是浅的里面最后那一条——判据是 `faint` 不是先后，理由与

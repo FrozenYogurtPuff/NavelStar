@@ -11,9 +11,9 @@ import type { ReactNode } from "react";
  * 「红删绿增」只该有一份配色（作者原话：「红色删除绿色追加」）。
  */
 
-import { diffChars, markClass } from "../diff";
+import { diffChars, markClass, previewPieces } from "../diff";
 import { markNewlines } from "../diffMarks";
-import type { LiveFaint, LiveGhost, LiveRowMark } from "../liveShadow";
+import { liveValueOf, type LiveFaint, type LiveGhost, type LiveRowMark } from "../liveShadow";
 import { useSession } from "../session";
 import { useRevealItem } from "./CollabDock";
 
@@ -203,12 +203,70 @@ export function LiveName({ mark, title }: { mark: (LiveRowMark & LiveFaint) | un
 }
 
 /**
+ * 「改动」那一句：这一行被原地改了（`changed`），而改的那几格**一格都不画在这一行上**——别的格的 diff 不搬进来，行上就靠底色和这一句
+ * 说「这一条被动了」（CONTROL 10-05：「设定卡列表那一行补上『被动了』的底色……和资料那一行一致」）。改的格里有这一行显示的（名字、
+ * 何时参考……），那几个红绿自己就是那句话，不再多写一句（同 `liveMarkLabel` 改名那一档）。
+ *
+ * `shows` 写这一行显示哪几格（判定层 `Fields` 的键）。整格 value 那一类（`liveValueMarkOf`）没有格，总是「改动」。
+ */
+export function liveChangedLabel(mark: (LiveRowMark & LiveFaint) | undefined, shows: readonly string[]): string | undefined {
+  if (mark === undefined || mark.of !== "changed") return undefined;
+  return mark.fields.some((one) => shows.includes(one.key)) ? undefined : "改动";
+}
+
+/**
+ * 列表那一行**一两行的预览**那一格（章树那一行的章纲预览、计划节点那一行 / 链上那张卡的正文预览）：live 正看着的这一条要是把这一格
+ * 那一整段换了一份（整格 value：改章纲、改节点正文），就画它的逐字 diff，没在改就照原样（`children`）。CONTROL 10-05：「作者给的样板
+ * 就是『资料那一行的何时参考（一行预览）要画 diff』，同一个道理。」
+ *
+ * - **从改动那一行起**（`previewPieces`）：预览只露一两行，从头摆的话改动落在后面就一个颜色都看不到；收起来的那一截画成一个「…」。
+ * - **行数限制照旧**：外面那一层的 `line-clamp` / `truncate` 不动；**换行算数**：只在 diff 这一层给 `pre-wrap`，没在改的时候预览
+ *   一个像素都不变。
+ * - 按 `subject` 认这一条（`liveValueOf`）：侧栏那一条说的是别的章 / 节点时这一格不画。
+ */
+export function LiveValuePreview({ subject, children }: { subject: string; children: ReactNode }) {
+  const session = useSession();
+  const live = liveValueOf(session.liveLayers, subject);
+  if (live === null) return <>{children}</>;
+  let folded = false;
+  return (
+    <LiveHit>
+      <span data-live-preview="" className="whitespace-pre-wrap">
+        {previewPieces(diffChars(live.before, live.after)).map((piece, at) => {
+          if (piece.kind === "folded") {
+            // 连着两块收起来的（换行前那一截、句首前那一截）只画一个「…」。
+            if (folded) return null;
+            folded = true;
+            return (
+              <span key={at} className="text-[#b3a99e]">
+                …
+              </span>
+            );
+          }
+          folded = false;
+          return (
+            <span key={at} data-diff={piece.kind === "same" ? undefined : piece.kind} className={markClass(piece.kind)}>
+              {markNewlines(piece.text, piece.kind)}
+            </span>
+          );
+        })}
+      </span>
+    </LiveHit>
+  );
+}
+
+/**
  * 行上**一格**：这一格改了就原位画它的逐字 diff，没改照原样（`children` 就是这一格平时画的东西）。还是那一格的位置和样子
  * ——外面那一层的类（`line-clamp-1`、字号、颜色）由调用点照旧给。名字那一格走 `LiveName`（它还要管红影的删除线），别的格走这里。
  *
  * **规矩（作者 2026-10-05，所有列表 / 侧栏那一行都照这一条）**：「左侧参考资料列表应该只显示标题与何时参考的diff。正文部分要
  * 显示正文的diff。」——行上只画**它平时显示的那几格**的 diff；别的格改了，这一行只靠底色和「改动」标记（`liveMarkClass` /
- * `liveMarkLabel`）说「这一条被动了」，不把别的格的内容搬到这一行来；那几格画在它们平时显示的地方（详情那一框、正文框、放大全屏）。
+ * `liveChangedLabel`）说「这一条被动了」，不把别的格的内容搬到这一行来；那几格画在它们平时显示的地方（详情那一框、正文框、放大全屏）。
+ * 行上一两行的**预览**那一格（章纲预览、节点正文预览）算这一行显示的格，那一整段换了一份就画（`LiveValuePreview`）。
+ *
+ * **只画每条记录的主显示处**——列表那一行和详情 / 正文那一框（CONTROL 10-05 定）。同一个名字在别处的回声（创作页卷抬头上的卷名和
+ * 卷纲预览、线那一段的段抬头、正文抬头上那一小行卷名、面包屑、选择框）不追：那是同一个名字在第二处、第三处的又一次显示，追下去没有
+ * 尽头，而作者要看的那一处已经画了。
  *
  * 所以行上画 diff 只有这两个件，**放在哪一格就画哪一格**：一行显示什么只有画它的那一处知道，结构上就搬不进别的格。~~`LiveFields`
  * 另起一行，把这一条所有改了的非名字格都画进这一行~~（10-05 撤了）：参考资料那一行因此挂出一整段正文的红绿（作者截图上左栏那一

@@ -6,6 +6,7 @@ import {
   foldUnchanged,
   isLongChange,
   longChangeSummary,
+  previewPieces,
   STACK_CHANGED_RATIO,
   STACK_HUNKS_ALWAYS,
   STACK_MAX_AVG_GAP,
@@ -325,5 +326,62 @@ describe("原型样例里作者看过的那几张卡", () => {
     expect(isLongChange({ changed: shape.changed, lines: 0 })).toBe(true);
     expect(diffLayout(parts)).toBe("inline");
     expect(foldUnchanged(parts)[0]?.kind).toBe("folded");
+  });
+});
+
+/*
+ * 列表那一行一两行的预览画 diff 时的窗口（CONTROL 10-05：章纲预览、节点正文预览要画）。预览只露一两行，看得见的那一行必须是改动那一行。
+ */
+describe("一行预览的窗口", () => {
+  /**
+   * 摆出来的样子：收起来的那几块连着画成一个「…」；改了的换行照 `markNewlines` 打一枚「↵」——加上的后面真换行，删掉的不换行。
+   */
+  const shown = (pieces: readonly DiffPiece[]) =>
+    pieces
+      .map((one) => {
+        if (one.kind === "folded") return "…";
+        if (one.kind === "added") return one.text.replaceAll("\n", "↵\n");
+        if (one.kind === "removed") return one.text.replaceAll("\n", "↵");
+        return one.text;
+      })
+      .join("")
+      .replace(/…+/g, "…");
+  /** 第一行：预览只露这一行时作者看得见的那一截。 */
+  const firstLine = (pieces: readonly DiffPiece[]) => shown(pieces).split("\n")[0];
+
+  it("改动落在第三行：前两行收成「…」，改动那一行顶到第一行", () => {
+    const pieces = previewPieces(diffChars("入司。\n夜试。\n名册上少了一行。", "入司。\n夜试。\n名册上多了一行。"));
+    expect(pieces[0]?.kind).toBe("folded");
+    // 删掉的「少」在前、加上的「多」在后（`diffChars` 的摆法）。
+    expect(firstLine(pieces)).toBe("…名册上少多了一行。");
+  });
+
+  it("在末尾另起一行写一句：看得见的是加上的那句，不是上一行行末一枚「↵」", () => {
+    const pieces = previewPieces(diffChars("沈砚入巡夜司，第一次摸到青绫纸。", "沈砚入巡夜司，第一次摸到青绫纸。\n夜试那晚，名册上少了一行。"));
+    expect(firstLine(pieces)).toBe("…夜试那晚，名册上少了一行。");
+    expect(pieces.find((one) => one.kind === "added")?.text).toBe("夜试那晚，名册上少了一行。");
+  });
+
+  it("改动就在第一行：一个字都不收", () => {
+    const parts = diffChars("以夜试入职，不提北衙旧事。", "以夜试入职，先查青绫纸。");
+    expect(previewPieces(parts)).toEqual(parts);
+  });
+
+  it("只删一处换行（两段并成一段）：窗口停在被并的那一行，红「↵」看得见", () => {
+    const pieces = previewPieces(diffChars("入司。\n夜试。\n名册。", "入司。\n夜试。名册。"));
+    expect(firstLine(pieces)).toBe("…夜试。↵名册。");
+    expect(pieces.some((one) => one.kind === "removed" && one.text === "\n")).toBe(true);
+  });
+
+  it("删掉的换行不另起一行：它前面那一截不收", () => {
+    // 删了第一处换行、又改了第二行的字：改动那一行（屏幕上）从「入司。」起——删掉的换行在屏幕上不换行。
+    const pieces = previewPieces(diffChars("入司。\n夜试。", "入司。夜考。"));
+    expect(pieces[0]?.kind).not.toBe("folded");
+  });
+
+  it("那一行太长：照卡片预览的口子，从改动所在那一句起", () => {
+    const before = "第一行。\n这一行很长，前面一句写了二十多个字的铺垫，铺得很开。后面这一句改了。";
+    const pieces = previewPieces(diffChars(before, before.replace("改了", "换了")));
+    expect(firstLine(pieces).startsWith("…后面这一句")).toBe(true);
   });
 });

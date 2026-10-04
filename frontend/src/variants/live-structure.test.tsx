@@ -121,6 +121,10 @@ function treeRows(): string[] {
     .filter((one): one is string => one !== undefined && one.startsWith("c"));
 }
 
+/** 预览那一格外面管行数的那一层（`line-clamp-*` / `truncate`）。中间隔着 `LiveHit` 那一层壳，不按父节点认。 */
+const clampOf = (preview: Element | null) =>
+  preview?.parentElement?.closest('[class*="line-clamp-"], .truncate') ?? null;
+
 const ghosts = (root: HTMLElement = structure()) =>
   Array.from(root.querySelectorAll<HTMLElement>("[data-live-ghost]")).map(
     (one) => one.dataset.liveGhost,
@@ -305,6 +309,57 @@ describe("章树上的影子", () => {
     const before = ghost.previousElementSibling?.textContent ?? "";
     expect(before).toContain("旧档重启");
   });
+
+  /**
+   * 改章纲（整格 value）：章那一行底下那一行章纲预览画那一整段的 diff（CONTROL 10-05：预览行要画，同资料那一行的「何时参考」）。
+   * 改法是最常见的那种——末尾另起一行写一句：预览只露一行，从头摆的话看得见的只有上一行行末一枚「↵」，所以窗口从加上的那句起，
+   * 前面收成「…」。
+   */
+  it("改章纲：那一行的章纲预览画 diff，看得见的是加上的那句", async () => {
+    open();
+    pick(
+      item({
+        id: "co1",
+        kind: "chapter.outline",
+        target: { chapter_id: "c1" },
+        payload: { outline: "沈砚入巡夜司，第一次摸到青绫纸。\n夜试那晚，名册上少了一行。" },
+        base: { exists: true, chapter_id: "c1", outline: "沈砚入巡夜司，第一次摸到青绫纸。" },
+      }),
+    );
+    await settleWrites();
+    // 章纲那几类落在大纲页；章树那一行是作者走回创作页时看到的。
+    act(() => session().setSurface("write"));
+    const preview = chapterRow("c1").querySelector<HTMLElement>("[data-live-preview]");
+    expect(preview, "章那一行的章纲预览没画 diff").not.toBeNull();
+    const added = Array.from(preview!.querySelectorAll('[data-diff="added"]')).map((one) => one.textContent).join("");
+    expect(added).toContain("夜试那晚，名册上少了一行。");
+    expect(preview!.textContent).toBe("…夜试那晚，名册上少了一行。");
+    // 行数照旧一行；换行算数（diff 那一层 pre-wrap）。不带 `block`：它会顶掉 `line-clamp-1` 的 `display`，行数限制在真浏览器里失效。
+    expect(clampOf(preview)).toHaveClass("line-clamp-1");
+    expect(clampOf(preview)).not.toHaveClass("block");
+    expect(preview).toHaveClass("whitespace-pre-wrap");
+    // 真实那一份没动。
+    expect(session().planWork.chapters.find((one) => one.id === "c1")?.outline).toBe("沈砚入巡夜司，第一次摸到青绫纸。");
+  });
+
+  it("改章纲：别的章那一行的预览照原样", async () => {
+    open();
+    pick(
+      item({
+        id: "co2",
+        kind: "chapter.outline",
+        target: { chapter_id: "c3" },
+        payload: { outline: "沈砚认出了青绫纸。" },
+        base: { exists: true, chapter_id: "c3", outline: "" },
+      }),
+    );
+    await settleWrites();
+    act(() => session().setSurface("write"));
+    // c3 原来没写章纲：预览那一行本来不画，画 diff 时整句是绿的。
+    expect(chapterRow("c3").querySelector('[data-live-preview] [data-diff="added"]')?.textContent).toBe("沈砚认出了青绫纸。");
+    expect(chapterRow("c1").querySelector("[data-live-preview]")).toBeNull();
+    expect(within(chapterRow("c1")).getByText("沈砚入巡夜司，第一次摸到青绫纸。")).toHaveClass("truncate");
+  });
 });
 
 /* ==========================================================================
@@ -410,7 +465,7 @@ describe("节拍行上的影子", () => {
     expect(beatsOf("c3").map((one) => one.id)).toEqual(order);
   });
 
-  it("改范围：那一行只靠底色说「被动了」、不画范围那一格；真实范围没动", () => {
+  it("改范围：那一行只靠底色和「改动」说「被动了」、不画范围那一格；真实范围没动", () => {
     openAtC3();
     const was = beatsOf("c3").find((one) => one.id === "b5")?.range;
     pick(
@@ -431,6 +486,8 @@ describe("节拍行上的影子", () => {
     */
     expect(beatRow("b5").textContent).not.toContain("范围");
     expect(beatRow("b5").querySelector("[data-diff]")).toBeNull();
+    // 改的格一格都不在这一行上：底色之外补一句「改动」（`liveChangedLabel`，同资料、设定卡那一行）。
+    expect(within(beatRow("b5")).getByText("改动")).toBeInTheDocument();
   });
 
   it("拆：被拆的那一拍标出来，切出来的新拍在它后面画绿影", () => {
@@ -1059,10 +1116,10 @@ describe("故事计划页 · 节点树上的影子", () => {
 
   /**
    * 改计划节点正文（`plan.node.body`，整格 value）：画在**节点详情的正文那一框里**（作者 10-05 那条规矩：每一格的 diff 画在它平时显示
-   * 的地方）。~~从前哪儿都没画~~——落点把人带到这个节点，正文框里还是原样（10-05 自查）。节点那一行、链上那张卡只显示一行正文预览，
-   * 改的字不搬过去。
+   * 的地方）。~~从前哪儿都没画~~——落点把人带到这个节点，正文框里还是原样（10-05 自查）。节点那一行（一行）、链上那张卡（三行）的
+   * 正文预览也是这一格平时显示的地方，同样画（CONTROL 10-05）——~~那两处不多一个字~~（10-05 第一版，CONTROL 定了要画）。
    */
-  it("改正文：节点详情的正文那一框画 diff、打不进字；节点那一行和链上那张卡上不多一个字", () => {
+  it("改正文：节点详情的正文那一框画 diff、打不进字；diff 只在正文框和两处正文预览里", () => {
     open("plan");
     pick(
       item({
@@ -1081,10 +1138,51 @@ describe("故事计划页 · 节点树上的影子", () => {
     expect(added).toContain("先查青绫纸");
     expect(body.querySelectorAll('[data-newline="added"]')).toHaveLength(1);
     expect(screen.queryByLabelText("节点正文")).toBeNull();
-    // 整页上带增删的字全在那一框里：节点那一行、链上那张卡一处都没有。
+    // 整页上带增删的字只在那一框和两处正文预览里：名字、别的节点一处都没有。
     for (const one of Array.from(document.querySelectorAll("[data-diff]"))) {
-      expect(one.closest("[data-live-node-body]"), `「${one.textContent}」画到了正文框外面`).not.toBeNull();
+      expect(
+        one.closest("[data-live-node-body], [data-live-preview]"),
+        `「${one.textContent}」画到了正文框和预览外面`,
+      ).not.toBeNull();
     }
+  });
+
+  /** 节点那一行（左栏那棵树）、链上那张卡（中间那一条）的正文预览：各一处。 */
+  const nodeBody = () =>
+    item({
+      id: "nb8",
+      kind: "plan.node.body",
+      target: { id: "n1" },
+      payload: { description: "以夜试入职，先查青绫纸。" },
+      base: { exists: true, body: "以夜试入职，不提北衙旧事。" },
+    });
+
+  /** 这一处正文预览里带增删的字。 */
+  const marked = (preview: Element | null | undefined, kind: "added" | "removed") =>
+    Array.from(preview?.querySelectorAll(`[data-diff="${kind}"]`) ?? [])
+      .map((one) => one.textContent)
+      .join("");
+
+  it("改正文：节点那一行的正文预览画 diff，行数照旧一行", () => {
+    open("plan");
+    pick(nodeBody());
+    const rail = screen.getAllByRole("complementary")[0];
+    const previews = Array.from(rail.querySelectorAll("[data-live-preview]"));
+    expect(previews, "左栏节点那一行的正文预览没画 diff").toHaveLength(1);
+    expect(marked(previews[0], "added")).toContain("先查青绫纸");
+    expect(marked(previews[0], "removed")).toContain("不提北衙旧事");
+    expect(clampOf(previews[0])).toHaveClass("line-clamp-1");
+  });
+
+  it("改正文：链上那张卡的正文预览画 diff，行数照旧三行", () => {
+    open("plan");
+    pick(nodeBody());
+    const cards = Array.from(document.querySelectorAll("[data-live-preview]")).filter((one) => one.closest("article") !== null);
+    expect(cards, "链上那张卡的正文预览没画 diff").toHaveLength(1);
+    expect(marked(cards[0], "added")).toContain("先查青绫纸");
+    expect(clampOf(cards[0])).toHaveClass("line-clamp-3");
+    // 真实那一份没动。
+    expect(session().planWork.nodes.find((one) => one.id === "n1")?.body).toBe("以夜试入职，不提北衙旧事。");
   });
 
   it("新添：落点后面画绿影，真实的节点一个没多", () => {
@@ -1298,6 +1396,8 @@ describe("时间轴上的影子", () => {
     expect(row, "t1 那一行不在").not.toBeNull();
     expect(Array.from(row.querySelectorAll('[data-diff="added"]')).map((one) => one.textContent).join("")).toContain("初雪");
     for (const words of ["雪落了一夜", "旧例运转", "描述"]) expect(row.textContent).not.toContain(words);
+    // 名字那一格的红绿自己就说了「这一条被动了」，不再多一句「改动」。
+    expect(row.textContent).not.toContain("改动");
     const title = document.querySelector("[data-live-time-title]");
     expect(title, "详情的名字框没画 diff").not.toBeNull();
     expect(Array.from(title?.querySelectorAll('[data-diff="added"]') ?? []).map((one) => one.textContent).join("")).toContain("初雪");
@@ -1308,6 +1408,25 @@ describe("时间轴上的影子", () => {
     expect(description?.querySelectorAll('[data-newline="added"]')).toHaveLength(1);
     expect(screen.queryByLabelText("时间点名称")).toBeNull();
     expect(screen.queryByLabelText("描述")).toBeNull();
+  });
+
+  it("只改描述：左边那一行有底色和「改动」，描述里的字一个都不在这一行", () => {
+    open("plan");
+    pick(
+      item({
+        id: "tpr3",
+        kind: "time.point.rename",
+        target: { id: "t1" },
+        payload: { title: "入司夜", description: "沈砚第一次值夜。\n雪落了一夜。" },
+        base: { exists: true, title: "入司夜", description: "沈砚第一次值夜。世界按旧例运转。" },
+      }),
+    );
+    const row = document.querySelector<HTMLElement>('[data-row-id="t1"]') as HTMLElement;
+    expect(row, "t1 那一行不在").not.toBeNull();
+    expect(row.querySelector("button")?.className).toContain("bg-[#fdf7ec]");
+    expect(within(row).getByText("改动")).toBeInTheDocument();
+    expect(row.querySelector("[data-diff]")).toBeNull();
+    expect(row.textContent).not.toContain("雪落了一夜");
   });
 
   it("新添：落点后面一行绿影，真实的时刻一条没多", () => {
@@ -1812,6 +1931,28 @@ describe("资料卡：每一格的 diff 画在它平时显示的地方", () => {
       expect(line.textContent).not.toContain(words);
     }
     expect(line.className).toContain("bg-[#fdf7ec]");
+    // 这一行显示的两格都画了红绿，不再多一句「改动」。
+    expect(within(line).queryByText("改动")).toBeNull();
+  });
+
+  it("只改了正文：那一行有底色和「改动」，正文里的字一个都不在这一行", () => {
+    open("world");
+    pick(
+      item({
+        id: "me5",
+        kind: "material.edit",
+        target: { id: "m1" },
+        payload: { materialId: "m1", before: { body: BODY }, after: { body: NEW_BODY } },
+        base: { exists: true, before: { body: BODY } },
+      }),
+    );
+    const line = row();
+    expect(line.className).toContain("bg-[#fdf7ec]");
+    // 同设定卡那一行：选中那一套的白底不叠上来。
+    expect(line.className).not.toMatch(/(^|\s)bg-white(\s|$)/);
+    expect(within(line).getByText("改动")).toBeInTheDocument();
+    expect(line.querySelector("[data-diff]")).toBeNull();
+    for (const words of ["夜禁", "鼓声绝"]) expect(line.textContent).not.toContain(words);
   });
 
   it("详情：何时参考那一框、正文那一框各画各的 diff，都打不进字", () => {
@@ -2082,6 +2223,48 @@ describe("卡面上的影子", () => {
     expect(session().worldPane).toBe("setting");
     expect(document.querySelector("[data-live-existence]")).not.toBeNull();
     expect(realCards()).toEqual(before);
+  });
+
+  /**
+   * 设定卡列表那一行（CONTROL 10-05：「设定卡列表那一行补上『被动了』的底色……和资料那一行一致」）。描述、登场退场都不画在这一行上
+   * （那几格在卡面上），行上就是底色加一句「改动」。
+   */
+  const settingRow = (id: string) => {
+    const row = document.querySelector<HTMLElement>(`[data-setting-row="${id}"]`);
+    if (row === null) throw new Error(`设定卡 ${id} 那一行不在列表上`);
+    return row;
+  };
+
+  it("改描述：设定卡那一行有底色和「改动」，那一行上不多一个改的字", () => {
+    open("world");
+    pick(describeItem());
+    const row = settingRow("k1");
+    expect(row.dataset.liveMark).toBe("changed");
+    expect(row.className).toContain("bg-[#fdf7ec]");
+    // 落点选中的就是这一张：选中那一套的白底不许叠上来（样式表里它排在后面，真浏览器里会盖掉底色，e2e 量过）。
+    expect(row.className).not.toMatch(/(^|\s)bg-white(\s|$)/);
+    expect(within(row).getByText("改动")).toBeInTheDocument();
+    expect(row.querySelector("[data-diff]")).toBeNull();
+    expect(row.textContent).not.toContain("肩上带伤");
+  });
+
+  it("改登场退场：设定卡那一行有底色和「改动」", () => {
+    open("world");
+    pick(existenceItem());
+    const row = settingRow("k1");
+    expect(row.dataset.liveMark).toBe("changed");
+    expect(row.className).toContain("bg-[#fdf7ec]");
+    expect(within(row).getByText("改动")).toBeInTheDocument();
+  });
+
+  it("别的设定卡那一行照原样", () => {
+    open("world");
+    pick(describeItem());
+    for (const row of Array.from(document.querySelectorAll<HTMLElement>("[data-setting-row]"))) {
+      if (row.dataset.settingRow === "k1") continue;
+      expect(row.dataset.liveMark, `${row.textContent} 那一行也挂了记号`).toBeUndefined();
+      expect(row.textContent).not.toContain("改动");
+    }
   });
 
   it("画着影子的时候描述、登场退场、删当前版本都写不出去", async () => {

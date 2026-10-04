@@ -13,7 +13,7 @@ import {
 } from "../model";
 import { timeSubtreeIds } from "../model";
 import { ghostsAfter, liveFieldsOf, liveShadowOf } from "../liveShadow";
-import { LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import type { TimeNode, Work } from "../types";
@@ -490,7 +490,8 @@ function TimelineList({
         {rows.map(({ node, depth }) => {
           const selected = session.timeNodeId === node.id;
           const mark = shadowAt(node.parentId).rows[node.id];
-          const markLabel = liveMarkLabel(mark);
+          // 只改了描述（不在这一行上）：底色之外补一句「改动」（`liveChangedLabel`）。
+          const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title"]);
           /** 排在这一行后面的绿影（同一层的下一个位置）。 */
           const after = ghostsAfter(shadowAt(node.parentId), node.id);
           if (node.kind === "folder") {

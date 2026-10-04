@@ -124,13 +124,15 @@ import {
 import type { ChangeItemView, ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
-import { ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf } from "../liveShadow";
+import { ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
 import {
+  liveChangedLabel,
   LiveCharDiff,
   LiveGhostRow,
   LiveHit,
   LiveName,
+  LiveValuePreview,
   liveMarkClass,
   liveMarkLabel,
   useRevealLiveItem,
@@ -160,12 +162,23 @@ import {
  * 是作者一天里看得最多的一片，在一部还没写完的书上，每一行底下重复一遍他本来就
  * 知道的事，那不是提示，那是噪音。行高也跟着少一行，行数才对得上有几条纲目。
  */
-function OutlinePreview({ outline }: { outline: string }) {
+function OutlinePreview({ outline, subject }: { outline: string; subject?: string }) {
+  /*
+    `subject`：这是哪一章的章纲（章那一行给，卷抬头那一处不给）。live 正看着这一章的「改章纲」时，这一格画那一整段的 diff（`LiveValuePreview`，
+    CONTROL 10-05：预览行要画）。~~卷抬头那一行的卷纲预览也画~~——卷抬头是卷名、卷纲在创作页的回声，不追（规矩在 `LiveCell` 头上）。
+
+    画 diff 的那一阵 `truncate` 换成 `line-clamp-1`：diff 那一层是 `pre-wrap`（换行算数），`truncate` 的不折行压不住它，一行会撑成好几行。
+    原来那一行一个字都不变。**那一阵不带 `block`**：两个都写 `display`，`block` 在样式表里排在 `line-clamp-*` 后面，把它的
+    `display: -webkit-box` 顶掉，行数限制就失效了（真浏览器量过：计划页节点那一行写的是 `block line-clamp-1`，算出来 `display: block`、
+    摆了三行）。`line-clamp-1` 自己就是块级的。
+  */
+  const session = useSession();
+  const live = subject === undefined ? null : liveValueOf(session.liveLayers, subject);
   const first = outline.split("\n")[0];
-  if (first.trim() === "") return null;
+  if (live === null && first.trim() === "") return null;
   return (
-    <span className="block truncate text-[12px] leading-4 text-[#a79b8d]">
-      {first}
+    <span className={`${live === null ? "block truncate" : "line-clamp-1"} text-[12px] leading-4 text-[#a79b8d]`}>
+      {subject === undefined ? first : <LiveValuePreview subject={subject}>{first}</LiveValuePreview>}
     </span>
   );
 }
@@ -1381,7 +1394,7 @@ function StructureTree({
                             }
                           />
                         </span>
-                        <OutlinePreview outline={item.outline} />
+                        <OutlinePreview outline={item.outline} subject={item.id} />
                       </span>
                       {/*
                         一个字都没有就**整格不渲染**（作者 2026-09-09：「没有字数的
@@ -1620,9 +1633,9 @@ function StructureTree({
                               占位是 `aria-hidden` 的空 `<span>`：屏幕上什么都没有，
                               读屏器那边也不多报一格。
                             */}
-                            {liveMarkLabel(beatMark) !== undefined && (
+                            {(liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title"])) !== undefined && (
                               <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
-                                {liveMarkLabel(beatMark)}
+                                {liveMarkLabel(beatMark) ?? liveChangedLabel(beatMark, ["title"])}
                               </span>
                             )}
                             <span className="ml-auto flex shrink-0 items-center gap-1 pr-2.5">

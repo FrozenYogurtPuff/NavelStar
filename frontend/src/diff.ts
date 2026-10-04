@@ -397,6 +397,47 @@ export function foldPeekLead(parts: readonly DiffPart[]): DiffPiece[] {
 }
 
 /**
+ * 列表那一行**一两行的预览**那一格画 diff 时的窗口（章树那一行的章纲预览、计划节点那一行 / 链上那张卡的正文预览，CONTROL 10-05）。
+ *
+ * 预览只露一两行，整段 diff 从开头摆的话，改动落在第三行以后就一个颜色都看不到。所以把**改动那一行之前**的都收成一块（改动那一行
+ * 顶到第一行，`previewCut`），剩下的再照卡片两行预览的口子（`foldPeekLead`：一行太长就从改动所在那一句起）。收起来的那几块由渲染
+ * 那一头画成一个「…」。行数限制照旧是外面那一层的事。
+ */
+export function previewPieces(parts: readonly DiffPart[]): DiffPiece[] {
+  const cut = previewCut(parts);
+  if (cut === 0) return foldPeekLead(parts);
+  const lead: string[] = [];
+  const rest: DiffPart[] = [];
+  let seen = 0;
+  for (const part of parts) {
+    const chars = [...part.text];
+    const take = Math.min(chars.length, Math.max(0, cut - seen));
+    lead.push(...chars.slice(0, take));
+    if (take < chars.length) rest.push({ kind: part.kind, text: chars.slice(take).join("") });
+    seen += chars.length;
+  }
+  return [{ kind: "folded", text: lead.join(""), chars: lead.length }, ...foldPeekLead(rest)];
+}
+
+/**
+ * 「改动那一行」从整串 diff 的第几个字起：第一处改动里**头一个不是换行的字**之前、最后一处真换行的后一格。
+ *
+ * 认的是看得见的字，不是改动的头一格：最常见的改法是在末尾另起一行写一句（加上的那一截是「↵ + 一句」），按头一格认的话窗口停在
+ * 上一行，一行的预览里只露出行末一枚绿「↵」，加上的那句被行数限制压没了。那一枚「↵」收进「…」里，看得见的是加上的那句。
+ * 改动里全是换行（只拆一段、只并一段）才按那个换行认。删掉的换行不另起一行（`markNewlines`），不算换行。
+ */
+function previewCut(parts: readonly DiffPart[]): number {
+  const stream = parts.flatMap((part) => [...part.text].map((char) => ({ char, kind: part.kind })));
+  const visible = stream.findIndex((one) => one.kind !== "same" && one.char !== "\n");
+  const at = visible !== -1 ? visible : stream.findIndex((one) => one.kind !== "same");
+  let cut = 0;
+  stream.slice(0, Math.max(at, 0)).forEach((one, index) => {
+    if (one.char === "\n" && one.kind !== "removed") cut = index + 1;
+  });
+  return cut;
+}
+
+/**
  * 长改动的卡顶上那一行：「改动 523 字 · 原文 480 字 → 修改后 610 字」；新建的没有原文，只说新增多少。
  *
  * 不叫 `changeSummary`：变更清单那一格里已经有一个（`agent/ChangeListPanel.tsx`，那一句是「删 N 字 · 增
