@@ -2545,3 +2545,128 @@ describe("提议卡 fe-newkinds · 撤回", () => {
     });
   });
 });
+
+/* ==========================================================================
+ * 对应正文那三类（`plan.node.ref.*`，作者 10-05）
+ * ========================================================================== */
+
+describe("对应正文那三类 · 采纳记录与撤回", () => {
+  const span = (fromChapter: string, fromBeat: string | null, toChapter: string, toBeat: string | null) => ({
+    from: { chapterId: fromChapter, beatId: fromBeat },
+    to: { chapterId: toChapter, beatId: toBeat },
+  });
+  const REF_A = { id: "ref-a", position: 0, ...span("c1", null, "c1", null), timePointId: null };
+  const REF_B = { id: "ref-b", position: 1, ...span("c2", "b2", "c3", null), timePointId: "t1" };
+  const refBook = (refs = [REF_A, REF_B], rest: Partial<UndoWork> = {}): UndoWork =>
+    work({
+      chapters: [chapterRow("c1"), chapterRow("c2", { beats: [beatRow("b2")] }), chapterRow("c3")],
+      timeNodes: [time("t1", null, 0), time("t2", null, 1)],
+      nodes: [plan("n1", null, 0, { textRefs: refs }), plan("n2", null, 1)],
+      ...rest,
+    });
+  const NEW_REF = { id: "ref-new", position: 2, ...span("c3", null, "c3", null), timePointId: "t2" };
+
+  it("三类采纳记录的键集合逐字等于后端合同", () => {
+    const added = applicationOf(
+      { to: "planNodeRefAdd", nodeId: "n1", refId: "ref-new", span: span("c3", null, "c3", null), timePointId: "t2" },
+      refBook(),
+      refBook([REF_A, REF_B, NEW_REF]),
+      NO_RECEIPT,
+    );
+    const updated = applicationOf(
+      { to: "planNodeRefUpdate", nodeId: "n1", refId: "ref-a", span: span("c2", "b2", "c3", null), timePointId: null },
+      refBook(),
+      refBook(),
+      NO_RECEIPT,
+    );
+    const removed = applicationOf(
+      { to: "planNodeRefRemove", nodeId: "n1", refId: "ref-b" },
+      refBook(),
+      refBook([REF_A]),
+      { createdId: null, tombstoneId: "stone" },
+    );
+    for (const [recorded, kind] of [
+      [added, "planNodeRefAdd"],
+      [updated, "planNodeRefUpdate"],
+      [removed, "planNodeRefRemove"],
+    ] as const) {
+      expect(Object.keys(recorded ?? {}).sort()).toEqual([...applicationContract.kinds[kind].fields].sort());
+      expect(parseApplication(recorded)).toEqual(recorded);
+    }
+    expect(updated).toMatchObject({
+      before: { fromChapterId: "c1", fromBeatId: null, toChapterId: "c1", toBeatId: null, timePointId: null },
+      after: { fromChapterId: "c2", fromBeatId: "b2", toChapterId: "c3", toBeatId: null, timePointId: null },
+    });
+    expect(removed).toEqual({ kind: "planNodeRefRemove", targetId: "ref-b", tombstoneId: "stone" });
+    // 删除没拿到墓碑：记不下来（撤回时写「已经修改，无法撤回」，不编一份记录）。
+    expect(applicationOf({ to: "planNodeRefRemove", nodeId: "n1", refId: "ref-b" }, refBook(), refBook([REF_A]), NO_RECEIPT)).toBeNull();
+    // 改的时候那一段已经不在了：记不下来。
+    expect(
+      applicationOf({ to: "planNodeRefUpdate", nodeId: "n1", refId: "ref-gone", span: span("c1", null, "c1", null), timePointId: null }, refBook(), refBook(), NO_RECEIPT),
+    ).toBeNull();
+  });
+
+  it("撤回「加」：那一段原样还在 → 删掉它（不要墓碑）；之后被拖过两端 / 换过对应时间 / 删了 → 已经修改", () => {
+    const adopted = adopt(
+      { to: "planNodeRefAdd", nodeId: "n1", refId: "ref-new", span: span("c3", null, "c3", null), timePointId: "t2" },
+      refBook(),
+      refBook([REF_A, REF_B, NEW_REF]),
+    );
+    expect(assessUndo(adopted, refBook([REF_A, REF_B, NEW_REF]))).toEqual({
+      outcome: "revertible",
+      apply: { to: "planNodeRefRemove", nodeId: "n1", refId: "ref-new" },
+    });
+    for (const changed of [
+      { ...NEW_REF, to: { chapterId: "c3", beatId: "b9" } },
+      { ...NEW_REF, timePointId: null },
+    ]) {
+      expect(assessUndo(adopted, refBook([REF_A, REF_B, changed])).outcome).toBe("modified");
+    }
+    expect(assessUndo(adopted, refBook()).outcome).toBe("modified");
+  });
+
+  it("撤回「改」：那一段还是改后的样子 → 整段写回改之前；动过 → 已经修改", () => {
+    const after = { ...REF_A, ...span("c2", "b2", "c3", null) };
+    const adopted = adopt(
+      { to: "planNodeRefUpdate", nodeId: "n1", refId: "ref-a", span: span("c2", "b2", "c3", null), timePointId: null },
+      refBook(),
+      refBook([after, REF_B]),
+    );
+    expect(assessUndo(adopted, refBook([after, REF_B]))).toEqual({
+      outcome: "revertible",
+      apply: { to: "planNodeRefUpdate", nodeId: "n1", refId: "ref-a", span: span("c1", null, "c1", null), timePointId: null },
+    });
+    expect(assessUndo(adopted, refBook([{ ...after, timePointId: "t1" }, REF_B])).outcome).toBe("modified");
+    expect(assessUndo(adopted, refBook([REF_B])).outcome).toBe("modified");
+  });
+
+  describe("撤回「删」（读墓碑；后端 validate_text_ref 再判一遍）", () => {
+    const ref = { id: "ref-b", nodeId: "n1", position: 1, fromChapterId: "c2", fromBeatId: "b2", toChapterId: "c3", toBeatId: null, timePointId: "t1" };
+    const stone = (over: Record<string, unknown> = {}, siblingsAfter = ["ref-a"]): TombstoneRead => ({
+      kind: "planNodeRefRemove",
+      targetId: "ref-b",
+      payload: { textRef: { ...ref, ...over }, siblingsAfter },
+    });
+    const removed = item({ kind: "planNodeRefRemove", targetId: "ref-b", tombstoneId: "stone" });
+    const afterRemoval = (rest: Partial<UndoWork> = {}) => refBook([REF_A], rest);
+
+    it("前提都在 → 交给后端复原（restoreRemoved）", () => {
+      expect(assessUndo(removed, afterRemoval(), stone())).toEqual({
+        outcome: "revertible",
+        apply: { to: "restoreRemoved", itemId: "i1" },
+      });
+    });
+
+    it("每一条前提各一条撤不回：id 又有了、节点删了、章删了、节拍不在那一章了、对应时间删了、其余几段的先后变了、墓碑对不上", () => {
+      const modified = (now: UndoWork, read: TombstoneRead | null = stone()) => expect(assessUndo(removed, now, read).outcome).toBe("modified");
+      modified(refBook([REF_A, { ...REF_B, position: 1 }]));
+      modified(afterRemoval({ nodes: [plan("n2", null, 1)] }));
+      modified(afterRemoval({ chapters: [chapterRow("c1"), chapterRow("c2", { beats: [beatRow("b2")] })] }));
+      modified(afterRemoval({ chapters: [chapterRow("c1"), chapterRow("c2"), chapterRow("c3", { beats: [beatRow("b2")] })] }));
+      modified(afterRemoval({ timeNodes: [time("t2", null, 1)] }));
+      modified(refBook([REF_A, { ...NEW_REF, position: 1 }]));
+      modified(afterRemoval(), null);
+      modified(afterRemoval(), { ...stone(), targetId: "ref-a" });
+    });
+  });
+});

@@ -1749,7 +1749,7 @@ describe("结构族 · 改写那张表和注册表对得上", () => {
 function planNodeAt(
   one: Partial<PlanNodeNow> & { id: string; title: string },
 ): PlanNodeNow {
-  return { lineId: "l1", body: "", parentId: null, afterId: null, ...one };
+  return { lineId: "l1", body: "", parentId: null, afterId: null, textRefs: [], ...one };
 }
 
 /** 缺省回 `undefined`（= 这条节点查不到），理由与 `timeline` / `cardsAt` 一字不差。 */
@@ -2033,7 +2033,7 @@ describe("结构族 · 那几个 id 翻成名字", () => {
     const crossed = treeWork({
       planNode: (id) =>
         id === "l1"
-          ? { id: "l1", lineId: "l1", title: "撞了 id 的节点", body: "", parentId: null, afterId: null }
+          ? { id: "l1", lineId: "l1", title: "撞了 id 的节点", body: "", parentId: null, afterId: null, textRefs: [] }
           : planTree(NODES)(id),
     });
     expect(structuralDetail(assess(planAddItem(), crossed)).after.line_id).toEqual({
@@ -3320,6 +3320,10 @@ function removeVolumeItem(overrides: Partial<ChangeItemView> = {}): ChangeItemVi
   });
 }
 
+/** n1「沈砚入巡夜司」现在有两段（对应正文那三类的夹具，`WIRED` 要用，所以排在它前面）：ref-a 第1章整章；ref-b 第2章的节拍〈名册〉到第3章，挂在「入司夜」。 */
+const REF_A = { id: "ref-a", position: 0, from: { chapterId: "c1", beatId: null }, to: { chapterId: "c1", beatId: null }, timePointId: null };
+const REF_B = { id: "ref-b", position: 1, from: { chapterId: "c2", beatId: "b2" }, to: { chapterId: "c3", beatId: null }, timePointId: "t1" };
+
 const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.rename": { item: renameChapterItem(), work: chapterWork() },
   "material.edit": { item: editMaterialItem(), work: materialWork() },
@@ -3348,6 +3352,10 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "volume.rename": { item: renameVolumeItem(), work: volumeWork() },
   "volume.move": { item: moveVolumeItem(), work: volumeWork() },
   "volume.remove": { item: removeVolumeItem(), work: volumeWork() },
+  // 对应正文那三类（二十六 → 二十九，作者 10-05）。
+  "plan.node.ref.add": { item: addRefItem(), work: refWork() },
+  "plan.node.ref.update": { item: updateRefItem(), work: refWork() },
+  "plan.node.ref.remove": { item: removeRefItem(), work: refWork() },
 };
 
 /**
@@ -4774,14 +4782,14 @@ describe("卡上那一行标题「类名：标题名」", () => {
 });
 
 describe("稿子那一族 · 表接住了这一族的每一行", () => {
-  it("二十六类一个都不许判成「我暂时不认识」", () => {
+  it("二十九类一个都不许判成「我暂时不认识」", () => {
     // 点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
     // 十五 → 十六是 `card.add` 那一笔（be `6c0cc38` 提的后端半）；十六 → 二十六是提议卡 fe-newkinds（章纲 / 卷纲、故事线、
     // 卷那十类，be `86f834c`）。**数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(26);
+    expect(proposalKinds).toHaveLength(29);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -4818,7 +4826,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(26);
+    expect(checked).toBe(29);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {
@@ -5196,5 +5204,153 @@ describe("提议的先后（`proposalsInCardOrder`）", () => {
 
   it("一条卡片先后都没有：全按 position（老数据）", () => {
     expect(ids(proposalsInCardOrder(sets, itemsBySet, new Map()))).toEqual(["a", "b", "c", "x", "y"]);
+  });
+});
+
+/* ==========================================================================
+ * 对应正文那三类（`plan.node.ref.*`，作者 10-05：「要加上」）
+ * ========================================================================== */
+
+
+function refWork(refs = [REF_A, REF_B], overrides: Partial<WorkText> = {}): WorkText {
+  const chapters: Record<string, ChapterNow> = {
+    c1: chapterNow({ id: "c1", title: "入司", label: "第1章 入司" }),
+    c2: chapterNow({ id: "c2", title: "名册", label: "第2章 名册" }),
+    c3: chapterNow({ id: "c3", title: "青绫纸", label: "第3章 青绫纸" }),
+  };
+  return work({
+    planNode: (id) =>
+      id === "n1"
+        ? { id: "n1", lineId: "l1", title: "沈砚入巡夜司", body: "", parentId: null, afterId: null, textRefs: refs }
+        : undefined,
+    chapter: (id) => chapters[id],
+    beat: (id) => (id === "b2" ? beatNow({ id: "b2", chapterId: "c2", title: "名册" }) : undefined),
+    timePoint: (id) => (id === "t1" ? point({ id: "t1", title: "入司夜" }) : id === "t2" ? point({ id: "t2", title: "雨夜" }) : undefined),
+    ...overrides,
+  });
+}
+
+function addRefItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "ra1",
+    variantGroup: "g-ra1",
+    kind: "plan.node.ref.add",
+    target: { node_id: "n1" },
+    payload: { id: "ref-new", from_chapter_id: "c3", from_beat_id: null, to_chapter_id: "c3", to_beat_id: null, time_point_id: "t2" },
+    base: { exists: true, node_id: "n1", title: "沈砚入巡夜司", ref_ids: ["ref-a", "ref-b"] },
+    ...overrides,
+  });
+}
+
+/** 把 ref-a（第1章整章）改成「第2章〈名册〉到第3章」，对应时间不变。 */
+function updateRefItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "ru1",
+    variantGroup: "g-ru1",
+    kind: "plan.node.ref.update",
+    target: { node_id: "n1", ref_id: "ref-a" },
+    payload: { from_chapter_id: "c2", from_beat_id: "b2", to_chapter_id: "c3", to_beat_id: null, time_point_id: null },
+    base: {
+      exists: true, node_id: "n1", title: "沈砚入巡夜司", ref_id: "ref-a", position: 0,
+      from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c1", to_beat_id: null, time_point_id: null,
+    },
+    ...overrides,
+  });
+}
+
+function removeRefItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "rr1",
+    variantGroup: "g-rr1",
+    kind: "plan.node.ref.remove",
+    target: { node_id: "n1", ref_id: "ref-b" },
+    payload: {},
+    base: {
+      exists: true, node_id: "n1", title: "沈砚入巡夜司", ref_id: "ref-b", position: 1,
+      from_chapter_id: "c2", from_beat_id: "b2", to_chapter_id: "c3", to_beat_id: null, time_point_id: "t1",
+    },
+    ...overrides,
+  });
+}
+
+describe("对应正文那三类 · 卡上那一句", () => {
+  it("加：只摆新的那一段（绿的，没有「（无）→」）和它的对应时间，采纳交出 planNodeRefAdd，id 是提议铸好的", () => {
+    const verdict = assess(addRefItem(), refWork());
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error("应当 ready");
+    expect(verdict.detail.before).toEqual({});
+    expect(verdict.detail.after).toEqual({
+      span: { label: "对应正文", value: "第3章 青绫纸" },
+      timePointId: { label: "对应时间", value: "雨夜" },
+    });
+    expect(verdict.apply).toEqual({
+      to: "planNodeRefAdd",
+      nodeId: "n1",
+      refId: "ref-new",
+      span: { from: { chapterId: "c3", beatId: null }, to: { chapterId: "c3", beatId: null } },
+      timePointId: "t2",
+    });
+  });
+
+  it("加：节点不在了、起止落不下（章删了、节拍不是那一章的）、对应时间删了 → 目标已经找不到", () => {
+    expect(assess(addRefItem(), refWork([], { planNode: () => undefined })).outcome).toBe("missing");
+    const chapterGone = refWork(undefined, { chapter: (id) => (id === "c3" ? undefined : chapterNow({ id, title: id })) });
+    expect(assess(addRefItem(), chapterGone).outcome).toBe("missing");
+    const beatElsewhere = addRefItem({ payload: { id: "ref-new", from_chapter_id: "c3", from_beat_id: "b2", to_chapter_id: "c3", to_beat_id: null, time_point_id: null } });
+    expect(assess(beatElsewhere, refWork()).outcome).toBe("missing");
+    expect(assess(addRefItem(), refWork(undefined, { timePoint: () => undefined })).outcome).toBe("missing");
+  });
+
+  it("改：「旧 → 新」只摆真的变了的那一行；前一侧是那一段**现在**的样子，后一侧是提议的", () => {
+    const verdict = assess(updateRefItem(), refWork());
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error("应当 ready");
+    expect(verdict.detail.before).toEqual({ span: { label: "对应正文", value: "第1章 入司" } });
+    expect(verdict.detail.after).toEqual({ span: { label: "对应正文", value: "第2章 名册 · 名册 – 第3章 青绫纸" } });
+    expect(verdict.apply).toMatchObject({ to: "planNodeRefUpdate", nodeId: "n1", refId: "ref-a" });
+  });
+
+  it("改：只换对应时间，就只有对应时间那一行", () => {
+    const onlyTime = updateRefItem({
+      payload: { from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c1", to_beat_id: null, time_point_id: "t2" },
+    });
+    const verdict = assess(onlyTime, refWork());
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error("应当 ready");
+    expect(verdict.detail.before).toEqual({ timePointId: { label: "对应时间", value: null } });
+    expect(verdict.detail.after).toEqual({ timePointId: { label: "对应时间", value: "雨夜" } });
+  });
+
+  it("改：那一段提议之后被作者动过 → 「已经变过 · 对应正文」，照给采纳；那一段不在了 → 找不到", () => {
+    const moved = refWork([{ ...REF_A, to: { chapterId: "c2", beatId: null } }, REF_B]);
+    const verdict = assess(updateRefItem(), moved);
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") throw new Error("应当 drifted");
+    expect(verdict.changedField).toBe("对应正文");
+    expect(verdict.apply).not.toBeNull();
+    expect(assess(updateRefItem(), refWork([REF_B])).outcome).toBe("missing");
+  });
+
+  it("删：一行「~~那一段~~ → 删除」，采纳交出 planNodeRefRemove；那一段不在了 → 找不到", () => {
+    const verdict = assess(removeRefItem(), refWork());
+    expect(verdict.outcome).toBe("ready");
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error("应当 ready");
+    expect(verdict.detail.before).toEqual({ span: { label: "对应正文", value: "第2章 名册 · 名册 – 第3章 青绫纸" } });
+    expect(verdict.detail.after).toEqual({ span: { label: "对应正文", value: "删除" } });
+    expect(verdict.apply).toEqual({ to: "planNodeRefRemove", nodeId: "n1", refId: "ref-b" });
+    expect(assess(removeRefItem(), refWork([REF_A])).outcome).toBe("missing");
+  });
+
+  it("卡头：类名「对应正文新增 / 修改 / 删除」，标题名是那个节点；badge 是「对应正文」，不借「计划节点」", () => {
+    for (const [one, act, name] of [
+      [addRefItem(), "add", "对应正文新增"],
+      [updateRefItem(), "edit", "对应正文修改"],
+      [removeRefItem(), "remove", "对应正文删除"],
+    ] as const) {
+      expect(cardTitle(one, refWork())).toBe(`${name}：沈砚入巡夜司`);
+      expect(kindBadges(one.kind)).toEqual({ family: "ref", act });
+    }
+    expect(FAMILY_WORD.ref).toBe("对应正文");
+    // 节点删了：标题用提议那一刻的名字（`base.title`），不摆 id。
+    expect(cardTitle(removeRefItem(), refWork([], { planNode: () => undefined }))).toBe("对应正文删除：沈砚入巡夜司");
   });
 });

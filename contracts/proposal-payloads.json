@@ -1,5 +1,5 @@
 {
-  "why": "清单上四十类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。",
+  "why": "清单上四十三类提议 payload 的形状；always 是恒在键，nullable 是恒在但值可为 null，omittable 是可整个省略的键。此合同描述提议记录，不是采纳 application。",
   "kinds": {
     "chapter.rename": {"always": ["chapterId", "title"], "nullable": [], "omittable": []},
     "chapter.move": {"always": ["chapterId", "volumeId", "afterId"], "nullable": ["volumeId", "afterId"], "omittable": []},
@@ -19,6 +19,9 @@
     "plan.node.add": {"always": ["id", "title", "body"], "nullable": [], "omittable": []},
     "plan.node.remove": {"always": [], "nullable": [], "omittable": []},
     "plan.node.move": {"always": ["after_id"], "nullable": ["after_id"], "omittable": []},
+    "plan.node.ref.add": {"always": ["id", "from_chapter_id", "from_beat_id", "to_chapter_id", "to_beat_id", "time_point_id"], "nullable": ["from_beat_id", "to_beat_id", "time_point_id"], "omittable": []},
+    "plan.node.ref.update": {"always": ["from_chapter_id", "from_beat_id", "to_chapter_id", "to_beat_id", "time_point_id"], "nullable": ["from_beat_id", "to_beat_id", "time_point_id"], "omittable": []},
+    "plan.node.ref.remove": {"always": [], "nullable": [], "omittable": []},
     "plan.node.body": {"always": ["description"], "nullable": [], "omittable": []},
     "time.point.add": {"always": ["id", "title", "description"], "nullable": ["description"], "omittable": []},
     "time.point.move": {"always": ["parent_id", "after_id"], "nullable": ["parent_id", "after_id"], "omittable": []},

@@ -183,6 +183,17 @@ def capture_beat(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
     }
 
 
+def capture_text_ref(conn: sqlite3.Connection, target_id: str) -> dict[str, Any]:
+    """删一段对应正文（采纳「删对应正文」，作者 10-05）：那一行原样，加上同一个节点里它之后那几段的先后。"""
+    row = conn.execute("SELECT * FROM text_ref WHERE id=?", (target_id,)).fetchone()
+    if row is None:
+        raise NotFoundError("no such text reference")
+    return {
+        "textRef": text_ref_row(row),
+        "siblingsAfter": _ids(conn, "text_ref", "node_id=? AND id != ?", (row["node_id"], target_id)),
+    }
+
+
 def capture(conn: sqlite3.Connection, kind: str, target_id: str) -> dict[str, Any]:
     if kind == "timePointRemove":
         return capture_time(conn, target_id)
@@ -194,6 +205,8 @@ def capture(conn: sqlite3.Connection, kind: str, target_id: str) -> dict[str, An
         return capture_chapter(conn, target_id)
     if kind == "beatRemove":
         return capture_beat(conn, target_id)
+    if kind == "planNodeRefRemove":
+        return capture_text_ref(conn, target_id)
     raise ValueError("unsupported tombstone kind")
 
 
@@ -382,6 +395,29 @@ def validate_beat(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str
     return reasons
 
 
+def validate_text_ref(conn: sqlite3.Connection, payload: dict[str, Any]) -> list[str]:
+    """放得回去吗：那一段还不在、节点在、两端的章在、节拍还是那一章的、对应时间在，同一个节点里其余几段的先后没动过。"""
+    reasons: list[str] = []
+    ref = payload["textRef"]
+    _check_ids_absent(conn, "text_ref", [str(ref["id"])], reasons)
+    if conn.execute("SELECT 1 FROM plan_node WHERE id=?", (ref["nodeId"],)).fetchone() is None:
+        reasons.append("text reference plan node is missing")
+        return reasons
+    for chapter_key, beat_key in (("fromChapterId", "fromBeatId"), ("toChapterId", "toBeatId")):
+        if conn.execute("SELECT 1 FROM chapter WHERE id=?", (ref[chapter_key],)).fetchone() is None:
+            reasons.append("text reference chapter is missing")
+        elif ref[beat_key] is not None and conn.execute(
+            "SELECT 1 FROM beat WHERE id=? AND chapter_id=?", (ref[beat_key], ref[chapter_key]),
+        ).fetchone() is None:
+            reasons.append("text reference beat is missing")
+    if ref["timePointId"] is not None and conn.execute(
+        "SELECT 1 FROM time_node WHERE id=? AND kind='point'", (ref["timePointId"],),
+    ).fetchone() is None:
+        reasons.append("text reference time point is missing")
+    _check_order(conn, "text_ref", "node_id=?", (ref["nodeId"],), payload["siblingsAfter"], reasons)
+    return reasons
+
+
 def validate(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> list[str]:
     if kind == "timePointRemove":
         return validate_time(conn, payload)
@@ -393,6 +429,8 @@ def validate(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> li
         return validate_chapter(conn, payload)
     if kind == "beatRemove":
         return validate_beat(conn, payload)
+    if kind == "planNodeRefRemove":
+        return validate_text_ref(conn, payload)
     return ["unsupported tombstone kind"]
 
 
@@ -587,6 +625,22 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
             payload["siblingsAfter"],
         )
         restored_beat_ids.add(str(beat["id"]))
+    elif kind == "planNodeRefRemove":
+        reference = payload["textRef"]
+        where = "node_id=?"
+        args = (reference["nodeId"],)
+        _park_siblings(conn, "text_ref", where, args)
+        _insert_rows(conn, "text_ref", [text_ref_row(reference, for_storage=True)])
+        _restore_sibling_order(
+            conn, "text_ref", where, args, str(reference["id"]), int(reference["position"]), payload["siblingsAfter"],
+        )
+        # 回包里那一段同删章撤回时那几段的形状（前端 `applyRestored` 按节点、按第几处放回去）。
+        restored["textRefs"].append({
+            "id": reference["id"], "nodeId": reference["nodeId"], "position": reference["position"],
+            "from": {"chapterId": reference["fromChapterId"], "beatId": reference["fromBeatId"]},
+            "to": {"chapterId": reference["toChapterId"], "beatId": reference["toBeatId"]},
+            "timePointId": reference["timePointId"],
+        })
     for row in snapshots:
         _insert_rows(conn, "card_snapshot", [row])
         restored["snapshots"].append(

@@ -79,6 +79,17 @@
     "body",
     "rationale"
   ],
+  "propose_text_ref": [
+    "action",
+    "node_id",
+    "ref_id",
+    "from_chapter_id",
+    "from_beat_id",
+    "to_chapter_id",
+    "to_beat_id",
+    "time_point_id",
+    "rationale"
+  ],
   "propose_card": [
     "action",
     "id",

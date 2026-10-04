@@ -236,6 +236,10 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
     ("plan.node.body", {"id": "n1", "type": "plan.node"}, {"body": "新"}, {"title": "查案"}, "计划节点「查案」"),
     ("plan.node.move", {"id": "n1", "after_id": None}, {"after_id": None}, {}, "计划节点「查案」"),
     ("plan.node.remove", {"id": "n1"}, {}, {"title": "查案"}, "计划节点「查案」"),
+    # 对应正文那三类：动的是那个节点的「对应正文」那一格。
+    ("plan.node.ref.add", {"node_id": "n1"}, {"id": "r9", "from_chapter_id": "c1", "to_chapter_id": "c1"}, {"title": "查案"}, "计划节点「查案」对应正文"),
+    ("plan.node.ref.update", {"node_id": "n1", "ref_id": "r1"}, {"from_chapter_id": "c1", "to_chapter_id": "c2"}, {"title": "查案"}, "计划节点「查案」对应正文"),
+    ("plan.node.ref.remove", {"node_id": "n1", "ref_id": "r1"}, {}, {"title": "查案"}, "计划节点「查案」对应正文"),
     ("plan.node.add", {"line_id": "l1", "parent_id": None, "after_id": None}, {"id": "n9", "title": "结案"}, {},
      "新计划节点「结案」"),
     ("time.point.rename", {"id": "t1"}, {"title": "抵司"}, {"title": "青绫抵司"}, "时间点「青绫抵司」"),
@@ -257,7 +261,7 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
 
 
 def test_every_proposal_kind_has_a_way_to_be_named() -> None:
-    """表里就是清单上那四十类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
+    """表里就是清单上那四十三类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
     kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
     assert set(SUBJECTS) == set(kinds)
     assert {case[0] for case in CASES} == set(kinds)

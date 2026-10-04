@@ -316,6 +316,43 @@
 - `backend/tests/test_propose_outline.py`、`test_propose_story_line.py`、`test_propose_volume.py`：经注册表取工具（撤掉注册就 KeyError）；按前端的写法采纳、撤回；逐格校验的坏记录各 422；删除的前置条件；目标不在了 422；没分卷的书建卷后把第 1–3 章挪进去次序对；`list_chapters` 列出空卷。
 - 跨层闭集：`contracts/change-applications.json`、`proposal-payloads.json`、`change-kind-lineages.json`、`agent-tools.json`，全类型 fixture（`e2e_fixture._all_kinds_calls` 末十条）。
 
+## 新 kind：对应正文（2026-10-05）
+
+### 我应该问什么
+
+作者要 AI 给计划节点加、改、删「对应正文」（节点落在书稿哪里），模型用哪个工具？落点错了谁来拦、怎么说？提议、采纳、撤回各记下什么？
+
+### 工具
+
+`propose_text_ref(action, node_id, ref_id, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id, rationale)`：add / update / remove。单开一个工具，不往 `propose_plan_node` 里塞：那一个的 edit_body 改的是节点自己的说明，两件事参数和语义都不一样。update 是**整段换**：起止和对应时间按这一次给的写，没给的节拍、时间点就是不填。
+
+**提之前就核落点**（`agent_tools._text_ref_landing` 那一族），错了回 `invalid_target` + 人话，清单里一条不记：节点不在（这一轮刚提议新增的节点要等采纳）；起点 / 终点的章不在；节拍不是那一章的；起点在终点后面（先后照前端 `buildNarrativeOrder`：卷序、卷内章序、不在卷里的排最后，章里节拍按正文先后；起点那段的头不晚于终点那段的尾，所以「某节拍 → 整章」成立）；时间点不在 / 是文件夹；改 / 删时 `ref_id` 不是这个节点的（挂在别的节点上就说挂在哪个节点上）。另外两条：改完和现在一样、加一段已有的一模一样的，都拒。书被锁、版本更新照原样往上抛，不当成模型的错。`read_plan_node` 读的合并视图把这一轮还没采纳的三类叠上去（`_merge_structural_into_work`）。
+
+### 提议记录（kind / target / payload / base）
+
+| kind | target | payload | base（提议那一刻） |
+|---|---|---|---|
+| `plan.node.ref.add` | `{node_id}` | `{id, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id}` | `{exists, node_id, title, ref_ids}` |
+| `plan.node.ref.update` | `{node_id, ref_id}` | 那五格（整段） | `{exists, node_id, title, ref_id, position, 那五格}` |
+| `plan.node.ref.remove` | `{node_id, ref_id}` | `{}` | 同上 |
+
+同组：add 按「节点 + 起止四格」归组（同一个节点加两段**不同**的不是互相替代），改 / 删照 target。全部进 `change-kind-lineages.json` 的 sameGroup。
+
+### 采纳记录（application）与前端怎么写、怎么撤
+
+| application kind | 键 | 采纳时前端写 | 撤回时前端写 |
+|---|---|---|---|
+| `planNodeRefAdd` | `nodeId, refId, fromChapterId, fromBeatId, toChapterId, toBeatId, timePointId` | 会话 `addTextRef`（带提议铸好的 id 与对应时间）→ `POST /plan-nodes/{id}/text-refs` | `removeTextRef` → `DELETE /text-refs/{id}`（不要墓碑） |
+| `planNodeRefUpdate` | `nodeId, refId, before{五格}, after{五格}` | `updateTextRef` → `PATCH /text-refs/{id}`（整段三格都写） | 同一条路写回 `before` |
+| `planNodeRefRemove` | `targetId, tombstoneId`（同另外五类删除） | `removeTextRef(…, {tombstone})` → `DELETE /text-refs/{id}?tombstone=1` | `POST /change-items/{id}/restore-removed` 照墓碑原 id 放回原位 |
+
+删除走墓碑而不是照记录重新 `POST`：建行的路由只收 ULID，样例包、导入来的那几段 id 不是 ULID（`ref-n8-3`），放不回去。墓碑 `capture_text_ref` 存那一行加同一节点里其余几段的先后；`validate_text_ref` 核那一段不在、节点在、章在、节拍还是那一章的、对应时间在、其余几段先后没变（前端 `undoTextRefRemove` 一条一条对着它先判一遍）。`update_status` 对着提议逐格核：加核节点、id、五格；改核节点、那一段、`after` 等于提议五格；删核墓碑记的那一段是 target 那一段。**不核「作品里现在的值」**（同故事线那几类）。
+
+### 判据在哪；拆了会红在哪
+
+- `backend/tests/test_propose_text_ref.py`：经注册表取工具；三类各一条「提议落库 → 照前端写法采纳 → `text_ref` 表真的变了 → 撤回 → 回到采纳之前」；校验每一种错各一条（断人话片段，且清单为空）；对不上提议的采纳记录各 422；撤回删除时其余几段动过 → 409；同一轮 `read_plan_node` 读得到。
+- 跨层闭集：`change-applications.json`、`proposal-payloads.json`、`change-kind-lineages.json`、`agent-tools.json`；全类型夹具末三条（`all-kinds-adopt-undo.spec.ts` 逐类走）。
+
 ## 故事线：能列出来；一条都没有时直说
 
 `list_story_lines`（无参数）列出故事线的 id、标题、各挂几个计划节点，`propose_plan_node` add 要的 `line_id` 从这里取。书里一条故事线都没有时，`propose_plan_node` add 在要 `line_id` 之前先回 `NO_STORY_LINES`（照界面原词让模型转告作者点〔新建故事线〕），不再让模型去找一个不存在的 line_id；落点不对的报错指向 `list_story_lines`。目前没有「新建故事线」的提议。

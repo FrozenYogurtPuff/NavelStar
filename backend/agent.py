@@ -48,6 +48,9 @@ from .agent_tools import (
     propose_relation_remove,
     propose_story_line,
     propose_text_change,
+    propose_text_ref_add,
+    propose_text_ref_remove,
+    propose_text_ref_update,
     propose_volume,
     propose_writing_rule,
     read_aliases_terms,
@@ -152,6 +155,7 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 常见的几种做法：
 - 通读或拆书：先 list_chapters 列目录（全书的卷和卷纲在回包的 volumes 里），再按需 read_chapter；要补章纲就读完一章、用 propose_outline 提这一章的章纲；大范围的事不要只看一章就下结论。
 - 搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。
+- 把计划节点和正文对上：作者说某一段写的是哪个节点、或让你帮忙对上时，先 read_plan_node 看它已有的对应正文，再用 propose_text_ref 加、改、删；改节点自己的说明用 propose_plan_node 的 edit_body。
 - 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，对照写作守则，再用 propose_text_change 提正文。
 - 分卷：用 propose_volume 建卷（也能改名、排序），再用 propose_chapter 的 move 带 volume_id 把章移进去。
 - 给一章划节拍：先 read_chapter 读完整章，再从第一段开始按正文先后逐个用 propose_beat 提。相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。每个节拍的 range_text 从它第一段的段首抄到最后一段的段尾。章里已经有节拍时，按 read_chapter 回包里的 beat_coverage 只给还空着的段落补节拍，或用 set_range 调已有节拍的范围；提完看返回里的提醒，还有空着的就接着补。"""
@@ -215,6 +219,7 @@ def _register_tools(target: Any) -> None:
     # 一道栅栏：前面的跑完它才开始、它跑完后面的才开始；相邻的只读工具照样并行。
     target.tool(propose_text_change_tool, name="propose_text_change", sequential=True)
     target.tool(propose_plan_node_tool, name="propose_plan_node", sequential=True)
+    target.tool(propose_text_ref_tool, name="propose_text_ref", sequential=True)
     target.tool(propose_card_tool, name="propose_card", sequential=True)
     target.tool(propose_writing_rule_tool, name="propose_writing_rule", sequential=True)
     target.tool(propose_material_tool, name="propose_material", sequential=True)
@@ -574,6 +579,11 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "edit_body": "要填 id、body",
         "move": "要填 id；after_id 为空排在同级最前",
         "remove": "要填 id",
+    }),
+    "propose_text_ref": ("对应正文", {
+        "add": "要填 node_id、from_chapter_id、to_chapter_id；不给 ref_id；from_beat_id、to_beat_id、time_point_id 可选；起点不能在终点后面",
+        "update": "要填 node_id、ref_id、from_chapter_id、to_chapter_id；整段换成这一次给的起止和对应时间，没给的节拍、时间点就是不填",
+        "remove": "要填 node_id、ref_id",
     }),
     "propose_time_point": ("时刻", {
         "add": "要填 title；不给 id；parent_id、after_id 定落点，after_id 为空排在最前；description 可选",
@@ -1196,6 +1206,51 @@ def propose_plan_node_tool(
     except InvalidTarget as exc:
         result = {"error": "invalid_target", "message": str(exc)}
     return ctx.deps.call("propose_plan_node", args, result)
+
+
+@_lists_actions("propose_text_ref")
+def propose_text_ref_tool(
+    ctx: RunContext[AgentDeps],
+    action: Annotated[str, _choices("要做哪一种：add 给计划节点加一段对应正文；update 改一段对应正文的起止或对应时间；remove 删掉一段对应正文。", list(PROPOSE_ACTIONS["propose_text_ref"][1]))],
+    node_id: Annotated[str | None, Field(description="三种都要填：哪个计划节点（计划节点 id，用 read_plan_node 查）。")],
+    ref_id: Annotated[str | None, Field(description="update / remove 用：哪一段对应正文，从 read_plan_node 回包的 text_refs 里取 id；add 时不填。")],
+    from_chapter_id: Annotated[str | None, Field(description="add / update 用：起点在哪一章（章 id，用 list_chapters 查）。")],
+    from_beat_id: Annotated[str | None, Field(description="add / update 用：起点在那一章的哪个节拍（节拍 id，用 read_chapter 查）；从这一章开头算起就不填。")],
+    to_chapter_id: Annotated[str | None, Field(description="add / update 用：终点在哪一章；只对上一章就和 from_chapter_id 填同一个。")],
+    to_beat_id: Annotated[str | None, Field(description="add / update 用：终点在那一章的哪个节拍；到这一章结尾就不填。")],
+    time_point_id: Annotated[str | None, Field(description="add / update 用：这一段在故事里对应哪个时间点（时间点 id，用 read_timeline 查）；不挂对应时间就不填。")],
+    rationale: Rationale,
+) -> dict[str, Any]:
+    """提议给计划节点加、改、删「对应正文」，只记进变更清单。对应正文说的是这个节点落在书稿哪里：从哪一章（哪个节拍）到哪一章（哪个节拍），可以带一个对应时间；一个节点可以有好几段。它和 propose_plan_node 的 edit_body 是两回事：那个改的是节点自己的说明，不动它落在书稿哪里。"""
+    args = {"action": action, "node_id": node_id, "ref_id": ref_id, "from_chapter_id": from_chapter_id, "from_beat_id": from_beat_id, "to_chapter_id": to_chapter_id, "to_beat_id": to_beat_id, "time_point_id": time_point_id, "rationale": rationale}
+    # 空串是模型「这一格不填」的写法，同 `propose_chapter` 那一段。
+    node, ref, from_chapter, from_beat, to_chapter, to_beat, time_point = (
+        value or None for value in (node_id, ref_id, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id)
+    )
+    try:
+        if action not in PROPOSE_ACTIONS["propose_text_ref"][1]:
+            raise _invalid_action("propose_text_ref", action)
+        if node is None:
+            raise InvalidTarget("对应正文必须提供 node_id：挂在哪个计划节点上")
+        if action == "add":
+            if ref is not None:
+                raise InvalidTarget("新增对应正文不接受 ref_id：新的一段由系统给 id")
+            if from_chapter is None or to_chapter is None:
+                raise InvalidTarget("新增对应正文需要 from_chapter_id 和 to_chapter_id：起点、终点各在哪一章")
+            result = propose_text_ref_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, node, from_chapter, from_beat, to_chapter, to_beat, time_point, rationale)
+        elif action == "update":
+            if ref is None:
+                raise InvalidTarget("修改对应正文必须提供 ref_id：改的是哪一段")
+            if from_chapter is None or to_chapter is None:
+                raise InvalidTarget("修改对应正文要给整段新的起止：from_chapter_id、to_chapter_id 都要填")
+            result = propose_text_ref_update(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, node, ref, from_chapter, from_beat, to_chapter, to_beat, time_point, rationale)
+        else:
+            if ref is None:
+                raise InvalidTarget("删除对应正文必须提供 ref_id：删的是哪一段")
+            result = propose_text_ref_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, node, ref, rationale)
+    except InvalidTarget as exc:
+        result = {"error": "invalid_target", "message": str(exc)}
+    return ctx.deps.call("propose_text_ref", args, result)
 
 
 @_lists_actions("propose_card")

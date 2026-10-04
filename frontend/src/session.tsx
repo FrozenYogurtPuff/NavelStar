@@ -1047,9 +1047,14 @@ export type Session = {
   reorderPlanNode: (nodeId: string, targetSlot: number) => WriteRefusal | undefined;
   deletePlanNode: (nodeId: string, option?: TombstoneWrite) => WriteRefusal | undefined;
   updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>) => void;
-  addTextRef: (nodeId: string, span: NarrativeSpan) => string;
+  /**
+   * 给一个节点加一段对应正文，排在最后。`option`：采纳「加对应正文」那一笔递提议里铸好的 id 和对应时间（同 `insertPlanNode`
+   * 收 `id` 的理由：同一轮里后一条提议指名道姓改的就是这个 id），作者自己加不递，照旧现铸、不挂对应时间。
+   */
+  addTextRef: (nodeId: string, span: NarrativeSpan, option?: { id?: string; timePointId?: string | null }) => string;
   updateTextRef: (nodeId: string, refId: string, patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>) => void;
-  removeTextRef: (nodeId: string, refId: string) => void;
+  /** 删一段对应正文。节点或那一段已经不在、一笔没写时交回为什么（fe-frozen，同 `deletePlanNode`）；`option` 采纳时要墓碑。 */
+  removeTextRef: (nodeId: string, refId: string, option?: TombstoneWrite) => WriteRefusal | undefined;
   /**
    * 作者敲进去的那一章正文。
    *
@@ -5101,8 +5106,12 @@ function SessionState({
     });
   };
 
-  const addTextRef = (targetNodeId: string, span: NarrativeSpan): string => {
-    const id = ulid();
+  const addTextRef = (
+    targetNodeId: string,
+    span: NarrativeSpan,
+    option: { id?: string; timePointId?: string | null } = {},
+  ): string => {
+    const id = option.id ?? ulid();
     const holder = nodesRef.current.find((node) => node.id === targetNodeId);
     // 「第 N / M 处」按这个数数，新的一处排在最后。服务端 `_insert_at` 对
     // `text_ref` 用同一个范围，所以「现在有几处」就是合法的插入点。
@@ -5110,7 +5119,7 @@ function SessionState({
       ...span,
       id,
       position: holder?.textRefs.length ?? 0,
-      timePointId: null,
+      timePointId: option.timePointId ?? null,
     };
     setPlanNodes(
       nodesRef.current.map((node) =>
@@ -5187,10 +5196,13 @@ function SessionState({
     });
   };
 
-  const removeTextRef = (targetNodeId: string, refId: string) => {
+  const removeTextRef = (targetNodeId: string, refId: string, option: TombstoneWrite = {}): WriteRefusal | undefined => {
+    const holder = nodesRef.current.find((node) => node.id === targetNodeId);
+    // 一笔不写就说为什么（fe-frozen）：采纳链拿到的是「没写」，不是链上别人的落定。作者自己点删除时这两种都不会发生。
+    if (holder === undefined) return refuse("这条计划节点已经不在了");
+    if (!holder.textRefs.some((ref) => ref.id === refId)) return refuse("这一段对应正文已经不在了");
     // 这一处上可能还压着没发出去的编辑，同 `deletePlanNode`：先发再删。
     queue.flush();
-    const holder = nodesRef.current.find((node) => node.id === targetNodeId);
     setPlanNodes(
       nodesRef.current.map((node) =>
         node.id === targetNodeId
@@ -5198,15 +5210,13 @@ function SessionState({
           : node,
       ),
     );
-    if (holder === undefined) return;
-    if (!holder.textRefs.some((ref) => ref.id === refId)) return;
     planSlot.write({
       /**
        * 对应正文没有级联，`deleted` 里就它自己一条——但照样要对账。放过这一条
        * 就等于「有级联的对账、没级联的不对账」，而两者的响应是同一个形状。
        */
       send: async () => {
-        const answered = await deleteTextRefWrite(refId);
+        const answered = await deleteTextRefWrite(refId, { tombstone: option.tombstone });
         if (!answered.ok) return answered;
         if (answered.deleted.length !== 1 || answered.deleted[0] !== refId) {
           return {
@@ -5217,6 +5227,8 @@ function SessionState({
             },
           };
         }
+        // 要了墓碑才交回去：这一笔落定、对账过了，墓碑 id 才算数（同 `deletePlanNode`）。
+        if (option.tombstone === true) option.onTombstone?.(answered.tombstoneId ?? null);
         return { ok: true, revision: answered.revision };
       },
       confirm: (held) =>

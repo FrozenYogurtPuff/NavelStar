@@ -45,7 +45,13 @@ from .cards import (
     update_relation,
     write_card_text,
 )
-from .change_set import ChangeApplicationError, ChangeStatus, PayloadNotEditable, revert_status
+from .change_set import (
+    TOMBSTONE_APPLICATION_KINDS,
+    ChangeApplicationError,
+    ChangeStatus,
+    PayloadNotEditable,
+    revert_status,
+)
 from .collab import InvalidCollaborationHistoryError, load_thread
 from .history import (
     ITEM_SOURCES,
@@ -175,6 +181,7 @@ from .response_models import (
     SkillListResponse,
     SkillSummary,
     StoryLineDeleteImpact,
+    TextRefDeletionResponse,
     TombstoneView,
     TxtImportResponse,
     TxtPreviewResponse,
@@ -1649,7 +1656,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         if not isinstance(application, dict):
             return JSONResponse(status_code=409, content={"error":"no_application", "detail":"no_application"})
         kind = application.get("kind")
-        if kind not in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
+        if kind not in TOMBSTONE_APPLICATION_KINDS:
             return JSONResponse(status_code=409, content={"error":"unsupported_kind", "detail":"unsupported_kind"})
         tombstone = get(selected, str(application.get("tombstoneId")))
         if tombstone is None or tombstone["kind"] != kind or tombstone["targetId"] != application.get("targetId"):
@@ -2028,9 +2035,9 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     ) -> dict[str, Any]:
         return update_text_ref(selected_package(package), ref_id, data.domain_data())
 
-    @app.delete("/text-refs/{ref_id}", response_model=None, responses={200: {"model": DeletionResponse}})
-    def remove_text_ref(ref_id: str, package: str | None = None) -> dict[str, Any]:
-        return delete_text_ref(selected_package(package), ref_id)
+    @app.delete("/text-refs/{ref_id}", response_model=None, responses={200: {"model": TextRefDeletionResponse}})
+    def remove_text_ref(ref_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
+        return delete_text_ref(selected_package(package), ref_id, tombstone=bool(tombstone))
 
     @app.put("/plan-nodes/{node_id}/text-refs/order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_text_ref_order(

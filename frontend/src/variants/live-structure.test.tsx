@@ -3355,3 +3355,95 @@ describe("live 记号那一行只带记号那一种底色（选中 / 常驻那�
     expect(backgrounds(card)).toEqual(["bg-[#f6e0e0]"]);
   });
 });
+
+/* ==========================================================================
+ * 故事计划页 · 节点详情里的「对应正文」（`plan.node.ref.*`，作者 10-05）
+ * ========================================================================== */
+
+describe("故事计划页 · 节点详情里的对应正文", () => {
+  const refItem = (kind: string, target: Record<string, unknown>, payload: Record<string, unknown>, base: Record<string, unknown> = {}) =>
+    item({ id: `${kind}-1`, kind, target, payload, base: { exists: true, ...base } });
+
+  const block = () => {
+    const found = document.querySelector<HTMLElement>("[data-text-refs]");
+    if (found === null) throw new Error("节点详情里「对应正文」那一块不在");
+    return found;
+  };
+  const refsOf = (nodeId: string) => session().planWork.nodes.find((one) => one.id === nodeId)?.textRefs.map((ref) => ref.id);
+
+  /** 一块地方里去掉某一侧（加的 / 删的）那几截之后剩下的字：去掉加的就是改之前，去掉删的就是改之后。 */
+  const without = (root: Element, side: "added" | "removed") => {
+    const copy = root.cloneNode(true) as Element;
+    copy.querySelectorAll(`[data-diff="${side}"], [data-newline]`).forEach((one) => one.remove());
+    return copy.textContent ?? "";
+  };
+
+  it("加：落到计划页、选中那个节点；那一块里在最后画一行绿影，写的是那一段；真实的对应正文一段没多", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.add", { node_id: "n1" }, {
+      id: "ref-new", from_chapter_id: "c3", from_beat_id: null, to_chapter_id: "c3", to_beat_id: null, time_point_id: "t1",
+    }));
+    expect(session().surface).toBe("plan");
+    expect(session().nodeId).toBe("n1");
+    const ghosts = Array.from(block().querySelectorAll<HTMLElement>("[data-live-ghost]"));
+    expect(ghosts.map((one) => one.dataset.liveGhost)).toEqual(["第3章 青绫纸"]);
+    // 排在最后：绿影在 n1 那一段（第 1 处）后面。
+    const row = block().querySelector('[data-text-ref="ref-n1-1"]');
+    expect(row).not.toBeNull();
+    expect(row!.compareDocumentPosition(ghosts[0]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(refsOf("n1")).toEqual(["ref-n1-1"]);
+  });
+
+  it("加：绿影只画在那个节点的「对应正文」里——换到别的节点看，那一块里一行都没有", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.add", { node_id: "n1" }, {
+      id: "ref-new", from_chapter_id: "c3", from_beat_id: null, to_chapter_id: "c3", to_beat_id: null, time_point_id: null,
+    }));
+    act(() => session().setNodeId("n2"));
+    expect(session().nodeId).toBe("n2");
+    expect(block().querySelector("[data-live-ghost]")).toBeNull();
+    expect(block().textContent).not.toContain("第3章 青绫纸");
+  });
+
+  it("删：那一行罩红、说「要删掉」，那一行照旧在；真实的对应正文一段没少", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.remove", { node_id: "n8", ref_id: "ref-n8-3" }, {}, { node_id: "n8", ref_id: "ref-n8-3" }));
+    expect(session().nodeId).toBe("n8");
+    const row = block().querySelector<HTMLElement>('[data-text-ref="ref-n8-3"]');
+    expect(row?.dataset.liveMark).toBe("removed");
+    expect(row?.className).toContain("bg-[#f6e0e0]");
+    expect(within(row!).getByText("要删掉")).toBeInTheDocument();
+    // 别的那几段不带记号。
+    expect(block().querySelectorAll("[data-live-mark]")).toHaveLength(1);
+    expect(refsOf("n8")).toHaveLength(5);
+  });
+
+  it("改：那一行起止那一格原地画前 → 后的逐字 diff——去掉绿的是改之前那一段，去掉红的是改之后那一段", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.update", { node_id: "n8", ref_id: "ref-n8-1" }, {
+      from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c2", to_beat_id: null, time_point_id: "t1",
+    }));
+    const row = block().querySelector<HTMLElement>('[data-text-ref="ref-n8-1"]');
+    expect(row?.dataset.liveMark).toBe("changed");
+    expect(row!.querySelector('[data-diff="added"]')).not.toBeNull();
+    expect(row!.querySelector('[data-diff="removed"]')).not.toBeNull();
+    const diff = row!.querySelector("[data-diff]")!.parentElement!;
+    expect(without(diff, "added")).toBe("第1章 入司 · 名册");
+    expect(without(diff, "removed")).toBe("第1章 入司 – 第2章 名册");
+    // 起止那一格就在这一行上，红绿自己说了「这一条被动了」，不再多一句「改动」。
+    expect(row!.textContent).not.toContain("改动");
+    // 真实那一段没动。
+    expect(session().planWork.nodes.find((one) => one.id === "n8")?.textRefs[0].to).toEqual({ chapterId: "c1", beatId: "b2" });
+  });
+
+  it("改：节点只有一段、只换对应时间（这一行上不摆对应时间）→ 那一行底色 + 「改动」", () => {
+    open("plan");
+    pick(refItem("plan.node.ref.update", { node_id: "n1", ref_id: "ref-n1-1" }, {
+      from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c1", to_beat_id: null, time_point_id: "t1",
+    }));
+    const row = block().querySelector<HTMLElement>('[data-text-ref="ref-n1-1"]');
+    expect(row?.dataset.liveMark).toBe("changed");
+    expect(within(row!).getByText("改动")).toBeInTheDocument();
+    expect(row!.querySelector("[data-diff]")).toBeNull();
+  });
+});

@@ -1370,6 +1370,8 @@ export const FAMILY_GLYPH: Readonly<Record<ProposalFamily, string>> = {
   material: "book",
   time: "clock",
   rule: "rule",
+  // 对应正文：把计划节点和书稿连上的那一段。
+  ref: "link",
 };
 
 const PILL = "inline-flex shrink-0 items-center whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-medium";

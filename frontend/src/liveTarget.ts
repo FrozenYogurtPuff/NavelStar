@@ -182,7 +182,12 @@ export type LiveSlot =
   | { in: "writingRules" }
   /** 故事线、卷（提议卡 fe-newkinds）：全书各一组，没有分组这一维（同参考资料）。 */
   | { in: "storyLines"; afterId: string | null }
-  | { in: "volumes"; afterId: string | null };
+  | { in: "volumes"; afterId: string | null }
+  /**
+   * 一个计划节点的对应正文那一组（作者 10-05）。加的那一段排在最后，所以 `afterId` 是这个节点现在最后那一段；删的那一段
+   * 是它前面那一段（`null` 是它排在第一处）。
+   */
+  | { in: "textRefs"; nodeId: string; afterId: string | null };
 
 /**
  * 下游要画的东西，四族。
@@ -507,6 +512,17 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
       if (node === undefined) return null;
       return { page: "plan", planPane: "tree", lineId: node.lineId, nodeId: apply.id };
     }
+    /*
+     * 对应正文那三类（作者 10-05）：落到故事计划页那棵树、选中那个节点——详情里「对应正文」那一块就在屏幕上，改动画在它
+     * 平时显示的地方（live-fields 那一单定的规矩）。
+     */
+    case "planNodeRefAdd":
+    case "planNodeRefUpdate":
+    case "planNodeRefRemove": {
+      const node = work.planNode(apply.nodeId);
+      if (node === undefined) return null;
+      return { page: "plan", planPane: "tree", lineId: node.lineId, nodeId: apply.nodeId };
+    }
 
     /* ---- 时间轴 ---- */
     case "timePointAdd":
@@ -809,6 +825,24 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
       if (now === undefined) return null;
       return { from: { in: "volumes", afterId: now.afterId }, to: null };
     }
+
+    /* ---- 对应正文：改是原地改；加排在这个节点最后；删的那一段原位置去书里查 ---- */
+    case "planNodeRefUpdate":
+      return NOWHERE;
+    case "planNodeRefAdd": {
+      const node = work.planNode(apply.nodeId);
+      if (node === undefined) return null;
+      const refs = [...node.textRefs].sort((a, b) => a.position - b.position);
+      return { from: null, to: { in: "textRefs", nodeId: apply.nodeId, afterId: refs.at(-1)?.id ?? null } };
+    }
+    case "planNodeRefRemove": {
+      const node = work.planNode(apply.nodeId);
+      if (node === undefined) return null;
+      const refs = [...node.textRefs].sort((a, b) => a.position - b.position);
+      const at = refs.findIndex((ref) => ref.id === apply.refId);
+      if (at < 0) return null;
+      return { from: { in: "textRefs", nodeId: apply.nodeId, afterId: at > 0 ? refs[at - 1].id : null }, to: null };
+    }
   }
 }
 
@@ -882,6 +916,11 @@ function subjectOf(apply: ChangeApply): string {
   switch (apply.to) {
     case "chapter":
       return apply.chapterId;
+    // 对应正文那三类：改的是那一段（加的那一段是提议铸好的那个 id）。
+    case "planNodeRefAdd":
+    case "planNodeRefUpdate":
+    case "planNodeRefRemove":
+      return apply.refId;
     case "node":
       return apply.nodeId;
     case "card":

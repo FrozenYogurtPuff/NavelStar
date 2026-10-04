@@ -35,6 +35,9 @@ from backend.agent_tools import (
     propose_relation_remove,
     propose_story_line,
     propose_text_change,
+    propose_text_ref_add,
+    propose_text_ref_remove,
+    propose_text_ref_update,
     propose_time_point_add,
     propose_time_point_move,
     propose_time_point_remove,
@@ -87,6 +90,10 @@ def _proposal_cases() -> dict[str, Proposal]:
         "plan.node.add": lambda p, t, r, v: propose_plan_node_add(p, t, r, "l1", None, "n1", f"新增节点{v}", f"正文{v}", "r"),
         "plan.node.remove": lambda p, t, r, v: propose_plan_node_remove(p, t, r, "n2", "r"),
         "plan.node.move": lambda p, t, r, v: propose_plan_node_move(p, t, r, "n6", "n1", "r"),
+        # 对应正文：同一段起止的两版（时间点不同）互为替代；改 / 删同一段同组。
+        "plan.node.ref.add": lambda p, t, r, v: propose_text_ref_add(p, t, r, "n6", "c1", None, "c2", None, "t1" if v == 1 else "t2", "r"),
+        "plan.node.ref.update": lambda p, t, r, v: propose_text_ref_update(p, t, r, "n8", "ref-n8-1", "c1", "b1" if v == 1 else None, "c1", "b2", "t1", "r"),
+        "plan.node.ref.remove": lambda p, t, r, v: propose_text_ref_remove(p, t, r, "n8", "ref-n8-5", "r"),
         "relation.add": lambda p, t, r, v: propose_relation_add(p, t, r, "k1", "k2", f"同僚{v}", f"关系说明{v}", "r", False),
         "relation.remove": lambda p, t, r, v: propose_relation_remove(p, t, r, "rel1", "r"),
         "chapter.rename": lambda p, t, r, v: propose_chapter_rename(p, t, r, "c1", f"入司改{v}", "r"),
@@ -131,8 +138,8 @@ def test_lineage_contract_exactly_matches_frontend_change_kinds() -> None:
     cases = set(_proposal_cases())
     classified = set(contract["sameGroup"]) | set(contract["differentGroup"]) | set(contract["unconstructable"])
 
-    assert contract["expectedCount"] == len(cases) == 40
-    assert len(frontend_kinds) == 40
+    assert contract["expectedCount"] == len(cases) == 43
+    assert len(frontend_kinds) == 43
     assert "card.add" in frontend_kinds
     assert classified == cases
     assert frontend_kinds == cases

@@ -80,7 +80,7 @@ def test_every_proposal_tool_runs_alone_and_no_other_tool_does() -> None:
     agent_module._agent = None
     tools = agent_module._get_agent()._function_toolset.tools
     proposals = {name for name in tools if name.startswith("propose_")}
-    assert len(proposals) == 14
+    assert len(proposals) == 15
     assert {name for name, tool in tools.items() if tool.sequential} == proposals
 
 

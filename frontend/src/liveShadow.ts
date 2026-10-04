@@ -154,7 +154,9 @@ export type LiveGroup =
    * 左边那条快速道上。
    */
   | { in: "storyLines" }
-  | { in: "volumes" };
+  | { in: "volumes" }
+  /** 一个计划节点的对应正文那一组（节点详情里「对应正文」那一块，作者 10-05）。 */
+  | { in: "textRefs"; nodeId: string };
 
 export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
 
@@ -728,6 +730,8 @@ const NAME_FIELD: Record<string, string> = {
   writingRules: "text",
   storyLines: "title",
   volumes: "title",
+  // 一段对应正文没有名字，绿影上写的就是那一段（「第3章 青绫纸 – 第4章 南市」，判定层 `refFields` 的 `span` 那一格）。
+  textRefs: "span",
 };
 
 function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
@@ -743,6 +747,7 @@ function inGroup(slot: LiveSlot, group: LiveGroup): boolean {
   if (slot.in === "writingRules" && group.in === "writingRules") return true;
   if (slot.in === "storyLines" && group.in === "storyLines") return true;
   if (slot.in === "volumes" && group.in === "volumes") return true;
+  if (slot.in === "textRefs" && group.in === "textRefs") return slot.nodeId === group.nodeId;
   // 两端都算：同一条关系在「沈砚」那张卡和「巡夜司」那张卡上各画一次。
   if (slot.in === "relations" && group.in === "relations") {
     return slot.aId === group.cardId || slot.bId === group.cardId;
@@ -761,7 +766,8 @@ function afterIdOf(slot: LiveSlot): string | null {
     slot.in === "timePoints" ||
     slot.in === "materials" ||
     slot.in === "storyLines" ||
-    slot.in === "volumes"
+    slot.in === "volumes" ||
+    slot.in === "textRefs"
     ? slot.afterId
     : null;
 }

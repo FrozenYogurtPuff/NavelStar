@@ -374,7 +374,7 @@ export type DeletionResult<Extra = unknown> =
       revision: number;
       deleted: string[];
       /**
-       * 带 `?tombstone=1` 删的那三类（时刻、计划节点、关系）才有这一格：后端把这一次删掉和清空的整批记成的墓碑
+       * 带 `?tombstone=1` 删的那几类（时刻、计划节点、关系、章、节拍、对应正文）才有这一格：后端把这一次删掉和清空的整批记成的墓碑
        * （D54）。**没要墓碑时这个键根本不在结果上**，从前的调用方拿到的结果一字不差；要了但回包里没有，是 `null`
        * ——删除照样落了地，只是这一条以后撤不回，不能因为少一格就把一次真删了的东西报成失败。
        */
@@ -2176,8 +2176,12 @@ export function patchTextRef(
   return send(`/text-refs/${id(refId)}`, "PATCH", body);
 }
 
-export function deleteTextRef(refId: string): Promise<DeletionResult> {
-  return sendDeletion(`/text-refs/${id(refId)}`);
+/**
+ * 删一段对应正文。`tombstone`：采纳「删对应正文」那一笔要（撤回照墓碑原样、原 id 放回原位，同 `deletePlanNode`）；作者自己
+ * 删不要，回包里也就没有 `tombstoneId` 那一格。
+ */
+export function deleteTextRef(refId: string, option: TombstoneOption = {}): Promise<DeletionResult> {
+  return sendDeletion(`/text-refs/${id(refId)}${tombstoneQuery(option)}`, undefined, option.tombstone === true);
 }
 
 // ---------------------------------------------------------------------------

@@ -594,6 +594,12 @@ class RelationDeletionResponse(DeletionResponse):
     tombstoneId: str | None = None
 
 
+class TextRefDeletionResponse(DeletionResponse):
+    """删一段对应正文：带 `?tombstone=1`（采纳「删对应正文」）才有墓碑 id，撤回照它放回原位。"""
+
+    tombstoneId: str | None = None
+
+
 class ChapterCleared(ResponseModel):
     text_refs: list[str]
     beats: list[str]

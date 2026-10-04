@@ -445,6 +445,45 @@ export function toolSummary(
       }
     }
     /*
+      对应正文（作者 10-05）。**按 `action` 分三句**，主语是那个计划节点（`node_id` 反查现在的名字）：加说加的是哪一段，改说
+      改成哪一段（整段换，所以只说新的），删只说节点——删的是哪一段要看卡，那一段的 id 在这一行上作者认不出来。那一段的说法照
+      `refSpanFace`：「章 · 节拍 – 章 · 节拍」，起止同一处只说一次。章名、节拍名查不到就原样摆 id。
+    */
+    case "propose_text_ref": {
+      const nodeId = requiredString(args, "node_id");
+      if (nodeId === null) return null;
+      const node = cardLabel(nodeId, lookupCardLabel, PLAN_NODE_KINDS);
+      const span = (): string | null => {
+        const fromChapter = requiredString(args, "from_chapter_id");
+        const toChapter = requiredString(args, "to_chapter_id");
+        if (fromChapter === null || toChapter === null) return null;
+        const beatOf = (key: string): string | null => (typeof args[key] === "string" && args[key] !== "" ? String(args[key]) : null);
+        const point = (chapterId: string, beatId: string | null): string =>
+          beatId === null
+            ? chapterName(chapterId, lookupChapterName)
+            : `${chapterName(chapterId, lookupChapterName)} · ${beatName(beatId, lookupBeatTitle)}`;
+        const fromBeat = beatOf("from_beat_id");
+        const toBeat = beatOf("to_beat_id");
+        return fromChapter === toChapter && fromBeat === toBeat
+          ? point(fromChapter, fromBeat)
+          : `${point(fromChapter, fromBeat)} – ${point(toChapter, toBeat)}`;
+      };
+      switch (requiredString(args, "action")) {
+        case "add": {
+          const where = span();
+          return where === null ? null : `${named("plan.node.ref.add")} · ${node} · ${where}`;
+        }
+        case "update": {
+          const where = span();
+          return where === null ? null : `${named("plan.node.ref.update")} · ${node} · 改成${where}`;
+        }
+        case "remove":
+          return requiredString(args, "ref_id") === null ? null : `${named("plan.node.ref.remove")} · ${node}`;
+        default:
+          return null;
+      }
+    }
+    /*
       关系那一族（T7 R1，两个工具合成一个）。两句**故意不同**的理由没变，写在
       `proposeRelationRemoveSummary` 抬头：建的那一刻卡还不存在，只能报两端；删的是一张
       在册的卡，用它现在的名字。

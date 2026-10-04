@@ -42,6 +42,15 @@ STRUCTURE_PROPOSAL_KINDS: frozenset[str] = frozenset(
 )
 
 
+# 对应正文那三类（计划节点落在书稿哪里，作者 10-05）。提议记录蛇形，同 `plan.node.*`；采纳记录驼峰，见 `APPLICATION_FIELDS`。
+TEXT_REF_KINDS: frozenset[str] = frozenset({"plan.node.ref.add", "plan.node.ref.update", "plan.node.ref.remove"})
+# 一段对应正文的五格：提议里的蛇形名 -> 采纳记录里的驼峰名。
+TEXT_REF_CELLS: dict[str, str] = {
+    "from_chapter_id": "fromChapterId", "from_beat_id": "fromBeatId",
+    "to_chapter_id": "toChapterId", "to_beat_id": "toBeatId", "time_point_id": "timePointId",
+}
+
+
 # change kind -> (work collection, target key); the application names the owner in camelCase.
 OUTLINE_KINDS: dict[str, tuple[str, str]] = {
     "chapter.outline": ("chapters", "chapter_id"),
@@ -335,6 +344,9 @@ def append_item(
             group_target = {"beatIds": target.get("beatIds")}
         elif kind == "material.edit":
             group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
+        elif kind == "plan.node.ref.add":
+            # 一个节点可以有好几段对应正文：给同一个节点加两段**不同**的不是互相替代，起止一样的两段才是。
+            group_target = {"node_id": target.get("node_id"), **{key: payload.get(key) for key in TEXT_REF_CELLS if key != "time_point_id"}}
         group = _group(thread_id, kind, group_target)
         index = int(conn.execute(
             "SELECT COALESCE(MAX(variant_index),0)+1 FROM change_item WHERE variant_group=?", (group,)
@@ -454,6 +466,14 @@ class ChangeApplicationError(ValueError):
     """The reversible application record does not match the closed contract."""
 
 
+# 带墓碑的那几类删除：采纳记录是 {kind, targetId, tombstoneId}，撤回走 `POST /change-items/{id}/restore-removed`
+# 照墓碑原样放回（`tombstone.py`）。删对应正文 2026-10-05 加进来：那一段要按原 id 放回原位，而建行的路由只收 ULID，
+# 样例包、导入来的那几段 id 不是 ULID，照记录重新 POST 放不回去。
+TOMBSTONE_APPLICATION_KINDS: frozenset[str] = frozenset(
+    {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "planNodeRefRemove"}
+)
+
+
 _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
@@ -461,6 +481,7 @@ _APPLICATION_KINDS = {
     "chapterOutline", "volumeOutline",
     "storyLineAdd", "storyLineRename", "storyLineMove", "storyLineRemove",
     "volumeAdd", "volumeRename", "volumeMove", "volumeRemove",
+    "planNodeRefAdd", "planNodeRefUpdate", "planNodeRefRemove",
 }
 
 APPLICATION_FIELDS: dict[str, frozenset[str]] = {
@@ -503,6 +524,10 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "volumeRename": frozenset({"kind", "volumeId", "before", "after"}),
     "volumeMove": frozenset({"kind", "volumeId", "before", "after"}),
     "volumeRemove": frozenset({"kind", "volumeId", "title", "outline", "position"}),
+    # 对应正文：加的那一段（撤回 = 删掉它）、改的前后（撤回 = 写回前）、删的那一段的墓碑（撤回 = 照原 id 放回原位）。
+    "planNodeRefAdd": frozenset({"kind", "nodeId", "refId", *TEXT_REF_CELLS.values()}),
+    "planNodeRefUpdate": frozenset({"kind", "nodeId", "refId", "before", "after"}),
+    "planNodeRefRemove": frozenset({"kind", "targetId", "tombstoneId"}),
 }
 
 
@@ -621,6 +646,14 @@ def _beat_structure(value: Any) -> bool:
     return isinstance(text_refs, list) and all(_text_ref_row(item) for item in text_refs)
 
 
+def _text_ref_cells(value: Mapping[str, Any]) -> bool:
+    """一段对应正文那五格：两端的章是字符串，两端的节拍、对应时间是字符串或 null。"""
+    return (
+        _is_str(value["fromChapterId"]) and _is_str(value["toChapterId"])
+        and all(_is_optional_str(value[key]) for key in ("fromBeatId", "toBeatId", "timePointId"))
+    )
+
+
 def _validate_application(application: Any) -> dict[str, Any]:
     """Validate the persisted undo record as the closed §4.4.2 union.
 
@@ -641,6 +674,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
         "kind", "at", "parentId", "afterId", "before", "after", "directed",
         "hadOwnVersion", "cardKind", "rangeStart", "rangeEnd", "tailFollowing", "offset",
         "chapterIds", "beatIds", "volumeId", "existsFrom", "existsUntil", "position",
+        "fromBeatId", "toBeatId", "timePointId",
     }
     if any(not _is_str(application[field]) for field in string_fields):
         raise ChangeApplicationError("bad_application")
@@ -782,14 +816,21 @@ def _validate_application(application: Any) -> dict[str, Any]:
             and application["keepBeatId"] in after_ids
             and all(item not in after_ids for item in beat_ids if item != application["keepBeatId"])
         )
-    elif kind in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
+    elif kind in TOMBSTONE_APPLICATION_KINDS:
         valid = bool(application["tombstoneId"])
+    elif kind == "planNodeRefAdd":
+        valid = _text_ref_cells(application)
+    elif kind == "planNodeRefUpdate":
+        valid = all(
+            _exact_keys(application[side], set(TEXT_REF_CELLS.values())) and _text_ref_cells(application[side])
+            for side in ("before", "after")
+        )
     if not valid:
         raise ChangeApplicationError("bad_application")
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove"}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove"}
 
 
 _UNSET = object()
@@ -888,6 +929,31 @@ def _check_ordered_owner_application(
             raise ChangeApplicationError(missing)
 
 
+def _check_text_ref_application(
+    application: Mapping[str, Any], payload: Mapping[str, Any], target: Mapping[str, Any], base: Mapping[str, Any],
+) -> None:
+    """对应正文那三类：每一格对着提议核。
+
+    加：节点是 target 那一个、id 是提议铸的那一个、五格就是提议的五格。改：节点、那一段是 target 那两个，改后的五格
+    就是提议的五格。删：墓碑记的那一段是 target 那一段（墓碑本身由 `update_status` 核）。**不核「作品里现在的值」**：前端先写后 PATCH，写入可能还在合并器
+    里排队（同 `_check_ordered_owner_application`）；改 / 删记录里「前」那一侧是采纳那一刻前端读到的现值，可能和提议那一刻
+    的 base 不同（作者自己动过），不拿 base 卡它。
+    """
+    kind = application["kind"]
+    proposed = {camel: payload.get(snake) for snake, camel in TEXT_REF_CELLS.items()}
+    if kind == "planNodeRefRemove":
+        # 删：墓碑那一头核「墓碑记的就是这一段」（`update_status` 里 `tombstone["targetId"]`），这里核这一段就是 target 那一段。
+        matches = application["targetId"] == target.get("ref_id")
+    elif application["nodeId"] != target.get("node_id"):
+        matches = False
+    elif kind == "planNodeRefAdd":
+        matches = application["refId"] == payload.get("id") and all(application[key] == value for key, value in proposed.items())
+    else:
+        matches = application["refId"] == target.get("ref_id") and application["after"] == proposed
+    if not matches:
+        raise ChangeApplicationError("bad_application")
+
+
 def update_status(
     package: str | Path, item_id: str, status: str, application: Any = None,
     outcome_note: str | None | object = _UNSET,
@@ -982,6 +1048,8 @@ def update_status(
                     raise ChangeApplicationError("outline_target_missing")
             elif application["kind"] in _ORDERED_OWNER_APPLICATIONS:
                 _check_ordered_owner_application(package, application, payload, json.loads(row["target_json"]))
+            elif application["kind"] in {"planNodeRefAdd", "planNodeRefUpdate", "planNodeRefRemove"}:
+                _check_text_ref_application(application, payload, json.loads(row["target_json"]), json.loads(row["base_json"]))
             elif application["kind"] == "planNodeAdd":
                 # Strict, like every sibling branch above: a missing field is a
                 # mismatch, not a pass.  Every `plan.node.add` record since the
@@ -1017,7 +1085,7 @@ def update_status(
                     raise ChangeApplicationError(str(exc)) from exc
         note_sql = row["outcome_note"] if outcome_note is _UNSET else outcome_note
         if status == "adopted":
-            if application is not None and application["kind"] in {"timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove"}:
+            if application is not None and application["kind"] in TOMBSTONE_APPLICATION_KINDS:
                 from .tombstone import get
                 tombstone = get(str(package), application["tombstoneId"])
                 if tombstone is None or tombstone["kind"] != application["kind"] or tombstone["targetId"] != application["targetId"]:
@@ -1217,6 +1285,24 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
         index = siblings.index(node)
         after_id = siblings[index - 1].get("id") if index > 0 else None
         return {"exists": True, "parent_id": node.get("parentId"), "after_id": after_id}
+    if kind in TEXT_REF_KINDS:
+        # 对应正文：节点叫什么、加的时候它已经有哪几段；改 / 删的时候那一段现在的样子和它排第几（撤回删除照它放回原位）。
+        node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("node_id")), None)
+        if node is None:
+            return {"exists": False, "node_id": target.get("node_id"), "title": None}
+        refs = node.get("textRefs", [])
+        held = {"exists": True, "node_id": node.get("id"), "title": node.get("title", "")}
+        if kind == "plan.node.ref.add":
+            return {**held, "ref_ids": [ref.get("id") for ref in refs]}
+        ref = next((one for one in refs if one.get("id") == target.get("ref_id")), None)
+        if ref is None:
+            return {**held, "exists": False, "ref_id": target.get("ref_id")}
+        start, end = ref.get("from") or {}, ref.get("to") or {}
+        return {
+            **held, "ref_id": ref.get("id"), "position": ref.get("position", 0),
+            "from_chapter_id": start.get("chapterId"), "from_beat_id": start.get("beatId"),
+            "to_chapter_id": end.get("chapterId"), "to_beat_id": end.get("beatId"), "time_point_id": ref.get("timePointId"),
+        }
     if kind == "relation.add":
         a_id, b_id = target.get("a_id"), target.get("b_id")
         concepts = {str(item.get("id")): item for item in work.get("concepts", [])}

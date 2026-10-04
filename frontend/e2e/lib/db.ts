@@ -176,6 +176,31 @@ export function readPlanNodeFromDisk(packagePath: string, title: string): { read
   }
 }
 
+/** 磁盘上一个计划节点的对应正文（`text_ref` 表），按第几处排。采纳 / 撤回「对应正文」那三类，问的就是这几行。 */
+export type DiskTextRef = {
+  readonly id: string;
+  readonly position: number;
+  readonly fromChapterId: string;
+  readonly fromBeatId: string | null;
+  readonly toChapterId: string;
+  readonly toBeatId: string | null;
+  readonly timePointId: string | null;
+};
+
+export function readTextRefsFromDisk(packagePath: string, nodeId: string): DiskTextRef[] {
+  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });
+  try {
+    return db
+      .prepare(
+        "SELECT id, position, from_chapter_id AS fromChapterId, from_beat_id AS fromBeatId, to_chapter_id AS toChapterId, " +
+          "to_beat_id AS toBeatId, time_point_id AS timePointId FROM text_ref WHERE node_id = ? ORDER BY position",
+      )
+      .all(nodeId) as DiskTextRef[];
+  } finally {
+    db.close();
+  }
+}
+
 /**
  * 磁盘上那一章的正文。用例 B 的收尾问的就是这一句：还原之后，队列该 flush 的那一轮
  * 过去了，库里躺着的到底是哪一段。

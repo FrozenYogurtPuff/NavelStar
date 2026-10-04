@@ -276,7 +276,8 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/story-lines/{line_id}/node-order"): ("RevisionResponse", {"revision"}),
         ("post", "/plan-nodes/{node_id}/text-refs"): ("RevisionResponse", {"revision"}),
         ("patch", "/text-refs/{ref_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/text-refs/{ref_id}"): ("DeletionResponse", {"revision", "deleted"}),
+        # 采纳「删对应正文」那一笔要墓碑（`?tombstone=1`），撤回照它原 id 放回原位（2026-10-05）。
+        ("delete", "/text-refs/{ref_id}"): ("TextRefDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("put", "/plan-nodes/{node_id}/text-refs/order"): ("RevisionResponse", {"revision"}),
         ("post", "/time-nodes"): ("RevisionResponse", {"revision"}),
         ("patch", "/time-nodes/{node_id}"): ("RevisionResponse", {"revision"}),

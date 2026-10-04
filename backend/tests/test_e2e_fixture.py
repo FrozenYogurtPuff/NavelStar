@@ -145,7 +145,7 @@ def test_all_kinds_call_script_covers_all_change_list_kinds(seed: dict[str, Any]
     calls = e2e_fixture._all_kinds_calls(seed)
     actual_kinds = {str(call["kind"]) for call in calls}
     assert actual_kinds == _frontend_change_kinds()
-    assert len(calls) == 40
+    assert len(calls) == 43
     assert [call["kind"] for call in calls].count("card.add") == 1
 
 
@@ -209,8 +209,9 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         "text.replace", "text.insert", "chapter.outline", "volume.outline",
         "story_line.add", "story_line.rename", "story_line.move", "story_line.remove",
         "volume.add", "volume.rename", "volume.move", "volume.remove",
+        "plan.node.ref.add", "plan.node.ref.update", "plan.node.ref.remove",
     }
-    assert len(expected_kinds) == 40
+    assert len(expected_kinds) == 43
     assert {item["kind"] for item in result["items"]} == expected_kinds
     assert len(result["items"]) == len(expected_kinds) + 1
     assert {item["status"] for item in result["items"]} == {"pending"}
@@ -233,7 +234,7 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         thread = thread_response.json()
     assert len(thread["rounds"]) == 2
     assert {round_item["id"] for round_item in thread["rounds"]} == set(result["round_ids"])
-    assert len(thread["rounds"][0]["toolCalls"]) == 40
+    assert len(thread["rounds"][0]["toolCalls"]) == 43
     assert len(thread["rounds"][1]["toolCalls"]) == 1
 
     by_kind = {item["kind"]: item for item in items}
@@ -305,7 +306,7 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
         items = client.get(
             "/change-items", params={"threadId": result["thread_id"]},
         ).json()
-        assert len(items) == 41
+        assert len(items) == 44
         by_id = {item["id"]: item for item in items}
         assert by_id[second["id"]]["derivedFromItemId"] == first["id"]
         response = client.patch(

@@ -75,6 +75,8 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   propose_time_point: "时间点提议",
   propose_card: "概念 / 关系提议",
   propose_plan_node: "计划节点提议",
+  // 对应正文（作者 10-05）：计划节点落在书稿哪里。和上一个分开叫，那一个改的是节点自己。
+  propose_text_ref: "对应正文提议",
   propose_relation: "关系提议",
   /*
     方向**不是提议**（T8 设计 §7：不进变更清单、没有采纳 / 放弃、不画 diff），所以这个

@@ -3055,6 +3055,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
         title: node.title,
         body: node.body,
         parentId: node.parentId,
+        // 对应正文那三类要问「那一段还在不在、现在什么样」：原样递，判定层不排序、不改。
+        textRefs: node.textRefs,
         // 换算同样只有 `model.ts` 那一份，这一族的入口是 `planAfterIdOf`。
         afterId: planAfterIdOf(planWork.nodes, node.id),
       };
@@ -4065,8 +4067,41 @@ function ChangeListTab({
           echo.created?.(created);
           return true;
         }
-        session.deleteRelation(apply.id, tombstoneWrite());
-        return true;
+        if (apply.to === "relationRemove") {
+          session.deleteRelation(apply.id, tombstoneWrite());
+          return true;
+        }
+
+        /*
+          对应正文那三条（作者 10-05）。走会话的 `addTextRef` / `updateTextRef` / `removeTextRef`——作者自己在节点详情里
+          编辑走的那一条（单子口径 4），不另写一个写入口。
+
+          加：id 是提议铸好的那一个（理由同 `planNodeAdd`：同一轮里后一条提议指名道姓改的就是它），对应时间照提议挂上。
+          `addTextRef` 节点不在手上时一笔不写、照样回 id——判定层先判过节点在不在，这里再拦一道，不在就交回「没写」，
+          不让面板拿链上别人的落定当这一条写成了（fe-frozen）。
+        */
+        if (apply.to === "planNodeRefAdd") {
+          if (!planWork.nodes.some((node) => node.id === apply.nodeId)) {
+            return { why: "这条计划节点已经不在了", wait: false };
+          }
+          session.addTextRef(apply.nodeId, apply.span, { id: apply.refId, timePointId: apply.timePointId });
+          return true;
+        }
+        if (apply.to === "planNodeRefUpdate") {
+          const holder = planWork.nodes.find((node) => node.id === apply.nodeId);
+          if (holder === undefined || !holder.textRefs.some((ref) => ref.id === apply.refId)) {
+            return { why: "这一段对应正文已经不在了", wait: false };
+          }
+          // 整段换：两端和对应时间三格都写（`null` 的对应时间就是把它摘掉），不是只写变了的那几格。
+          session.updateTextRef(apply.nodeId, apply.refId, {
+            from: apply.span.from,
+            to: apply.span.to,
+            timePointId: apply.timePointId,
+          });
+          return true;
+        }
+        // 删：采纳「删对应正文」那一笔面板给了 `echo.tombstone`，要墓碑；撤回一条「加对应正文」不给，不要。
+        return session.removeTextRef(apply.nodeId, apply.refId, tombstoneWrite()) ?? true;
       }}
       // 推出去并且等落定（`writeQueue.settle`）。写入链只有一条，上面那几条路分别压在章正文、计划树、卡片几个槽里，
       // 一次全发、一起等。~~`flushWork={() => session.flushCardWrites()}` 只发不等~~：面板从前靠看 `saveStatus` 的

@@ -3612,6 +3612,18 @@ export interface components {
             /** Timepointid */
             timePointId?: string | null;
         };
+        /**
+         * TextRefDeletionResponse
+         * @description 删一段对应正文：带 `?tombstone=1`（采纳「删对应正文」）才有墓碑 id，撤回照它放回原位。
+         */
+        TextRefDeletionResponse: {
+            /** Revision */
+            revision: number;
+            /** Deleted */
+            deleted: string[];
+            /** Tombstoneid */
+            tombstoneId?: string | null;
+        };
         /** TextRefOrder */
         TextRefOrder: {
             /** Textrefids */
@@ -7705,6 +7717,7 @@ export interface operations {
     remove_text_ref_text_refs__ref_id__delete: {
         parameters: {
             query?: {
+                tombstone?: number;
                 package?: string | null;
             };
             header?: never;
@@ -7721,7 +7734,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["DeletionResponse"];
+                    "application/json": components["schemas"]["TextRefDeletionResponse"];
                 };
             };
             /** @description Validation Error */

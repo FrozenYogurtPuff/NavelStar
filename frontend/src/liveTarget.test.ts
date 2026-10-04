@@ -138,7 +138,7 @@ const POINTS = [
 ];
 
 function planNodeAt(one: Partial<PlanNodeNow> & { id: string; title: string }): PlanNodeNow {
-  return { lineId: "l1", body: "", parentId: null, afterId: null, ...one };
+  return { lineId: "l1", body: "", parentId: null, afterId: null, textRefs: [], ...one };
 }
 
 const NODES = [
@@ -150,6 +150,30 @@ const NODES = [
 const RELATIONS: RelationNow[] = [
   { id: "r1", aId: "k1", bId: "k5", type: "怀疑", directed: true, description: "还不知道有这个人。" },
 ];
+
+/**
+ * 对应正文那三类：n1 带两段（ref-1 第1章整章；ref-2 第2章那个节拍，挂在「那一夜」），c1、c2 两章在。其余同 `treeWork`。
+ */
+function refTreeWork(): WorkText {
+  const refs = [
+    { id: "ref-1", position: 0, from: { chapterId: "c1", beatId: null }, to: { chapterId: "c1", beatId: null }, timePointId: null },
+    { id: "ref-2", position: 1, from: { chapterId: "c2", beatId: "b3" }, to: { chapterId: "c2", beatId: "b3" }, timePointId: "t1" },
+  ];
+  const chapter = (id: string, title: string): ChapterNow => ({
+    id, title, label: title, volumeId: null, afterId: null, siblings: [id], hasBeats: false, beats: [], hasTextRefs: true, outline: "",
+  });
+  return treeWork({
+    planNode: (id) => {
+      const node = NODES.find((one) => one.id === id);
+      return node !== undefined && id === "n1" ? { ...node, textRefs: refs } : node;
+    },
+    chapter: (id) => (id === "c1" ? chapter("c1", "第1章 入司") : id === "c2" ? chapter("c2", "第2章 名册") : undefined),
+    beat: (id) =>
+      id === "b3"
+        ? { id: "b3", chapterId: "c2", title: "旧档", rangeStart: null, rangeEnd: null, color: "#5b8def", tailFollowing: false, afterId: null, siblings: ["b3"] }
+        : undefined,
+  });
+}
 
 /** 时间轴 + 计划树 + 关系 + 三张概念卡（卡面这一族没有专门的查表，问的就是 `cardTextAt`）。 */
 function treeWork(overrides: Partial<WorkText> = {}): WorkText {
@@ -514,6 +538,49 @@ const CASES: Record<string, Case> = {
       from: { in: "planNodes", lineId: "l1", parentId: null, afterId: "n1" },
       to: null,
     },
+  },
+  /* ---- 对应正文 3（作者 10-05）：落到计划树、选中那个节点；加排在它最后一段后面，删记它前面那一段，改原地 ---- */
+  "plan.node.ref.add": {
+    item: item({
+      id: "ra1",
+      kind: "plan.node.ref.add",
+      target: { node_id: "n1" },
+      payload: { id: "ref-new", from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c2", to_beat_id: null, time_point_id: null },
+      base: { exists: true, node_id: "n1", title: "沈砚入巡夜司", ref_ids: ["ref-1", "ref-2"] },
+    }),
+    work: refTreeWork(),
+    place: atTree("l1", "n1"),
+    paint: { of: "fields", subject: "ref-new", from: null, to: { in: "textRefs", nodeId: "n1", afterId: "ref-2" } },
+  },
+  "plan.node.ref.update": {
+    item: item({
+      id: "ru1",
+      kind: "plan.node.ref.update",
+      target: { node_id: "n1", ref_id: "ref-1" },
+      payload: { from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c2", to_beat_id: null, time_point_id: null },
+      base: {
+        exists: true, node_id: "n1", title: "沈砚入巡夜司", ref_id: "ref-1", position: 0,
+        from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c1", to_beat_id: null, time_point_id: null,
+      },
+    }),
+    work: refTreeWork(),
+    place: atTree("l1", "n1"),
+    paint: { of: "fields", subject: "ref-1", from: null, to: null },
+  },
+  "plan.node.ref.remove": {
+    item: item({
+      id: "rr1",
+      kind: "plan.node.ref.remove",
+      target: { node_id: "n1", ref_id: "ref-2" },
+      payload: {},
+      base: {
+        exists: true, node_id: "n1", title: "沈砚入巡夜司", ref_id: "ref-2", position: 1,
+        from_chapter_id: "c2", from_beat_id: "b3", to_chapter_id: "c2", to_beat_id: "b3", time_point_id: "t1",
+      },
+    }),
+    work: refTreeWork(),
+    place: atTree("l1", "n1"),
+    paint: { of: "fields", subject: "ref-2", from: { in: "textRefs", nodeId: "n1", afterId: "ref-1" }, to: null },
   },
   "plan.node.move": {
     item: item({
@@ -1128,15 +1195,15 @@ function located(one: Case) {
  * 一、30 类逐类：跳到哪、拿什么画
  * ========================================================================== */
 
-describe("live target · 40 类一类不少", () => {
+describe("live target · 43 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
     const registry = changeKinds().map((one) => one.kind);
 
     expect(new Set(Object.keys(CASES))).toEqual(new Set(registry));
-    // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。
-    expect(registry).toHaveLength(40);
+    // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。40 → 43：对应正文那三类（作者 10-05）。
+    expect(registry).toHaveLength(43);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {

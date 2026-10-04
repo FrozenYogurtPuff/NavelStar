@@ -951,11 +951,11 @@ describe("正文节拍标签 · diff 与滚到哪儿", () => {
  * 两根脉络的顶层 `parentId` 都是 `null`——认组只认 `parentId` 就会两根都画上绿影。
  */
 const PLAN_NODES: PlanNodeNow[] = [
-  { id: "n1", lineId: "l1", title: "沈砚入巡夜司", body: "以夜试入职。", parentId: null, afterId: null },
-  { id: "n2", lineId: "l1", title: "青绫私信", body: "", parentId: null, afterId: "n1" },
-  { id: "n4", lineId: "l1", title: "当众揭穿", body: "", parentId: null, afterId: "n2" },
-  { id: "n1a", lineId: "l1", title: "夜试那一场", body: "", parentId: "n1", afterId: null },
-  { id: "m1", lineId: "l2", title: "另一根", body: "", parentId: null, afterId: null },
+  { id: "n1", lineId: "l1", title: "沈砚入巡夜司", body: "以夜试入职。", parentId: null, afterId: null, textRefs: [] },
+  { id: "n2", lineId: "l1", title: "青绫私信", body: "", parentId: null, afterId: "n1", textRefs: [] },
+  { id: "n4", lineId: "l1", title: "当众揭穿", body: "", parentId: null, afterId: "n2", textRefs: [] },
+  { id: "n1a", lineId: "l1", title: "夜试那一场", body: "", parentId: "n1", afterId: null, textRefs: [] },
+  { id: "m1", lineId: "l2", title: "另一根", body: "", parentId: null, afterId: null, textRefs: [] },
 ];
 
 /** 顶层 [p1 第一章, t1 那一夜, t2 第二天]，`p1` 底下挂一个 `t3`。 */

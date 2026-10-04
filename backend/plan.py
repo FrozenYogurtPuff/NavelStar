@@ -364,11 +364,26 @@ def reorder_text_refs(package: str | Path, node_id: str, ref_ids: list[str]) -> 
     return {"revision": revision}
 
 
-def delete_text_ref(package: str | Path, ref_id: str) -> dict[str, Any]:
+def delete_text_ref(package: str | Path, ref_id: str, *, tombstone: bool = False) -> dict[str, Any]:
+    """删一段对应正文。`tombstone`：采纳「删对应正文」时要（撤回照原样、原 id 放回原位，同 `delete_plan_node`）；作者自己删不要。"""
+    tombstone_payload: dict[str, Any] | None = None
+    tombstone_id: str | None = None
     with _write_package(package) as conn:
         ref = _require(conn, "text_ref", ref_id, "text reference")
+        if tombstone:
+            from .tombstone import capture
+            tombstone_payload = capture(conn, "planNodeRefRemove", ref_id)
         conn.execute("DELETE FROM text_ref WHERE id=?", (ref_id,))
         siblings = _ordered_ids(conn, "text_ref", "node_id=?", (ref["node_id"],))
         _set_order(conn, "text_ref", "node_id=?", (ref["node_id"],), siblings)
         revision = _bump(conn)
-    return {"revision": revision, "deleted": [ref_id]}
+        if tombstone_payload is not None:
+            from .collab import _connect
+            from .tombstone import save
+            with closed_after(_connect(package)) as collab_conn:
+                tombstone_id = save(collab_conn, kind="planNodeRefRemove", target_id=ref_id, payload=tombstone_payload)
+                collab_conn.commit()
+    result: dict[str, Any] = {"revision": revision, "deleted": [ref_id]}
+    if tombstone_id is not None:
+        result["tombstoneId"] = tombstone_id
+    return result

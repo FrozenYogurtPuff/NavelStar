@@ -481,6 +481,19 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "action": "edit_body", "id": "n7", "line_id": None, "parent_id": None, "after_id": None,
             "title": None, "body": "T11 计划节点正文改写。", "rationale": "T11 各类夹具",
         }},
+        # 对应正文那三类（2026-10-05）。落在上面几条计划节点提议都没碰的节点上：给 n4 加一段、改 n3 那一段、删 n2 那一段。
+        {"tool": "propose_text_ref", "kind": "plan.node.ref.add", "args": {
+            "action": "add", "node_id": "n4", "ref_id": None, "from_chapter_id": "c1", "from_beat_id": None,
+            "to_chapter_id": "c2", "to_beat_id": None, "time_point_id": "t1", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_text_ref", "kind": "plan.node.ref.update", "args": {
+            "action": "update", "node_id": "n3", "ref_id": "ref-n3-1", "from_chapter_id": "c3", "from_beat_id": "b4",
+            "to_chapter_id": "c3", "to_beat_id": "b5", "time_point_id": "t3", "rationale": "T11 各类夹具",
+        }},
+        {"tool": "propose_text_ref", "kind": "plan.node.ref.remove", "args": {
+            "action": "remove", "node_id": "n2", "ref_id": "ref-n2-1", "from_chapter_id": None, "from_beat_id": None,
+            "to_chapter_id": None, "to_beat_id": None, "time_point_id": None, "rationale": "T11 各类夹具",
+        }},
         {"tool": "propose_time_point", "kind": "time.point.add", "args": {"action": "add", "id": None,
             "parent_id": "sf2", "after_id": "t2", "title": "T11新增时刻",
             "description": "只供逐类应用与撤回。", "rationale": "T11 各类夹具",

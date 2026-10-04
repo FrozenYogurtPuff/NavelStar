@@ -1987,6 +1987,10 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
             "action": "edit_body", "id": "n1", "line_id": None, "parent_id": None, "after_id": None,
             "title": None, "body": "改", "rationale": "r",
         }),
+        "propose_text_ref": (agent_module.propose_text_ref_tool, {
+            "action": "add", "node_id": "n6", "ref_id": None, "from_chapter_id": "c1", "from_beat_id": None,
+            "to_chapter_id": "c1", "to_beat_id": None, "time_point_id": None, "rationale": "r",
+        }),
         "read_timeline": (agent_module.read_timeline_tool, {}),
         "propose_time_point": (agent_module.propose_time_point_tool, {
             "action": "edit", "id": "t1", "parent_id": "sf2", "after_id": None,
@@ -2159,7 +2163,7 @@ def test_proposal_payload_contract_matches_all_backend_kinds(
     seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
-    assert len(contract["kinds"]) == 40
+    assert len(contract["kinds"]) == 43
     assert set(contract["kinds"]) == set(items)
     application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8"))
     application_proposals = {
@@ -2773,9 +2777,9 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 28
+    assert len(recorded) == 29
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这二十八个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这二十九个名字写死了工具名和参数"
     )
 
 
@@ -3485,7 +3489,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 28
+    assert isinstance(tools, list) and len(tools) == 29
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }

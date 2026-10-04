@@ -9,8 +9,8 @@ import { resolvePython } from "./lib/python";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * T11-b：~~30 类写作提议样例包；其中可应用的 16 类~~ 40 类写作提议样例包；其中可应用的 26 类在真浏览器里的落点（30 → 40、
- * 16 → 26 是提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类）。
+ * T11-b：~~30 类写作提议样例包；其中可应用的 16 类~~ 43 类写作提议样例包；其中可应用的 29 类在真浏览器里的落点（30 → 40、
+ * 16 → 26 是提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类；40 → 43、26 → 29 是对应正文那三类，2026-10-05）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -67,6 +67,13 @@ const PROPOSALS = [
   { kind: "volume.rename" },
   { kind: "volume.move" },
   { kind: "volume.remove", title: "T11待删的卷" },
+  /*
+    对应正文那三类（2026-10-05，夹具末尾那三条）：标题名是那个计划节点的名字（`changeList.ts` 的 `KIND_NAMES`）——给 n4 加一段、
+    改 n3 那一段、删 n2 那一段。
+  */
+  { kind: "plan.node.ref.add", title: "南市放火" },
+  { kind: "plan.node.ref.update", title: "青绫私信" },
+  { kind: "plan.node.ref.remove", title: "名册第三十七行" },
 ] as const satisfies readonly ProposalCase[];
 
 function escapeRegExp(text: string): string {
@@ -320,6 +327,8 @@ function assertClosedKindSets(fixture: FixtureResult): void {
     // 提议卡 fe-newkinds 那十类。
     "chapter.outline", "story_line.add", "story_line.move", "story_line.remove", "story_line.rename",
     "volume.add", "volume.move", "volume.outline", "volume.remove", "volume.rename",
+    // 对应正文那三类（2026-10-05）。
+    "plan.node.ref.add", "plan.node.ref.remove", "plan.node.ref.update",
   ].sort();
   expect(declaredKinds).toEqual(contractKinds);
   expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
@@ -329,7 +338,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("40 类样例闭集：26 类可应用", async ({ page, fixture }) => {
+test("43 类样例闭集：29 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);

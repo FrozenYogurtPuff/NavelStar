@@ -19,9 +19,11 @@ import type {
   Chapter,
   Concept,
   Material,
+  NarrativeSpan,
   PlanNode,
   Relation,
   StoryLine,
+  TextRef,
   TimeNode,
   Volume,
   WritingRule,
@@ -296,6 +298,11 @@ export type PlanNodeNow = {
   parentId: string | null;
   /** 同一层里排在它前面的那个兄弟；`null` 是「排在这一层的最前」。见 `afterIdOf`。 */
   afterId: string | null;
+  /**
+   * 它现在的对应正文，按第几处排（对应正文那三类判定要问：那一段还在不在、现在是什么样）。接线层从 `planWork` 原样递，
+   * 这一层不排序、不改。
+   */
+  textRefs: readonly TextRef[];
 };
 
 /** 一条关系现在的样子。**两端存的是概念卡的 id**，不是时刻、也不是计划节点。 */
@@ -603,7 +610,18 @@ export type ChangeApply =
   | { to: "volumeRename"; volumeId: string; title: string }
   | { to: "volumeMove"; volumeId: string; afterId: string | null }
   /** 删一卷（采纳「卷删除」、撤回「卷新增」）。只删空卷，理由同 `storyLineRemove`。 */
-  | { to: "volumeRemove"; volumeId: string };
+  | { to: "volumeRemove"; volumeId: string }
+  /*
+   * 对应正文那三类（作者 10-05：AI 要能给计划节点加、改、删对应正文）。写的是会话的 `addTextRef` / `updateTextRef` /
+   * `removeTextRef`——作者自己在节点详情里编辑走的那一条（单子口径 4）。起止两端收成一格 `span`（同作品里的 `TextRef`）：
+   * 这一族的判别键就叫 `to`，两端不能平铺成 `from` / `to`。
+   */
+  /** 加一段，排在这个节点最后。`refId` 是提议那一刻铸好的，接线层照着建、不重铸（同 `planNodeAdd`）。 */
+  | { to: "planNodeRefAdd"; nodeId: string; refId: string; span: NarrativeSpan; timePointId: string | null }
+  /** 改一段：起止和对应时间整段换成这一份（提议的 payload 就是整段）。撤回一条「改对应正文」写回原样走的也是它。 */
+  | { to: "planNodeRefUpdate"; nodeId: string; refId: string; span: NarrativeSpan; timePointId: string | null }
+  /** 删一段。两条路走到它：采纳一条「删对应正文」（要墓碑，撤回照它放回原位）、撤回一条「加对应正文」（不要）。 */
+  | { to: "planNodeRefRemove"; nodeId: string; refId: string };
 
 /**
  * 一份参考资料上这一族改得动的那两格（`agent_tools.py` 的 `propose_material_edit` 拿
@@ -4815,6 +4833,181 @@ function assessVolumeRemove(
   );
 }
 
+/* ==========================================================================
+ * 对应正文那三类（`plan.node.ref.*`，作者 10-05）：计划节点落在书稿哪里
+ * ========================================================================== */
+
+/** 提议里一段对应正文那五格（蛇形，同 `plan.node.*`），读成这一端的样子。形状不对回 `null`。 */
+function refCellsOf(source: Record<string, unknown>): { span: NarrativeSpan; timePointId: string | null } | null {
+  const fromChapterId = str(source, "from_chapter_id");
+  const toChapterId = str(source, "to_chapter_id");
+  const fromBeat = optStr(source, "from_beat_id");
+  const toBeat = optStr(source, "to_beat_id");
+  const timePoint = optStr(source, "time_point_id");
+  if (fromChapterId === null || fromChapterId === "" || toChapterId === null || toChapterId === "") return null;
+  if (fromBeat === null || toBeat === null || timePoint === null) return null;
+  return {
+    span: { from: { chapterId: fromChapterId, beatId: fromBeat.value }, to: { chapterId: toChapterId, beatId: toBeat.value } },
+    timePointId: timePoint.value,
+  };
+}
+
+/** 两段对应正文起止一样吗（逐格比 id，不比名字：两章同名时比名字会把一次真的改动判成没变）。 */
+function sameSpan(a: NarrativeSpan, b: NarrativeSpan): boolean {
+  return (
+    a.from.chapterId === b.from.chapterId &&
+    (a.from.beatId ?? null) === (b.from.beatId ?? null) &&
+    a.to.chapterId === b.to.chapterId &&
+    (a.to.beatId ?? null) === (b.to.beatId ?? null)
+  );
+}
+
+/**
+ * 卡上那一段怎么说：「第3章 青绫纸 · 未拆的信 – 第4章 南市」，同 `model.ts` 的 `spanLabel`（计划页详情里对应正文那一行就是
+ * 它拼的，两处说法一样）。章、节拍查的是**现在的名字**（同 `read_plan_node` 那一套）；查不到就原样摆 id，理由同 `renderValue`。
+ */
+export function refSpanFace(span: NarrativeSpan, work: WorkText): string {
+  const label = (point: NarrativeSpan["from"]): string => {
+    const chapter = work.chapter(point.chapterId);
+    const heading = chapter?.label ?? chapter?.title ?? point.chapterId;
+    if (!point.beatId) return heading;
+    return `${heading} · ${work.beat(point.beatId)?.title ?? point.beatId}`;
+  };
+  const single = span.from.chapterId === span.to.chapterId && (span.from.beatId ?? null) === (span.to.beatId ?? null);
+  return single ? label(span.from) : `${label(span.from)} – ${label(span.to)}`;
+}
+
+const REF_SPAN_LABEL = "对应正文";
+const REF_TIME_LABEL = "对应时间";
+
+/** 卡上那两行（一段对应正文、它的对应时间）。没挂对应时间的那一段不摆第二行。 */
+function refFields(span: NarrativeSpan, timePointId: string | null, work: WorkText): Fields {
+  const fields: Fields = { span: { label: REF_SPAN_LABEL, value: refSpanFace(span, work) } };
+  if (timePointId !== null) {
+    fields.timePointId = { label: REF_TIME_LABEL, value: work.timePoint(timePointId)?.title ?? timePointId };
+  }
+  return fields;
+}
+
+/** 这一段的起止和对应时间现在还落得下吗：两端的章在、节拍在而且还是那一章的、对应时间那一刻在。 */
+function refLandingExists(span: NarrativeSpan, timePointId: string | null, work: WorkText): boolean {
+  const pointFits = (point: NarrativeSpan["from"]): boolean =>
+    work.chapter(point.chapterId) !== undefined &&
+    (!point.beatId || work.beat(point.beatId)?.chapterId === point.chapterId);
+  return pointFits(span.from) && pointFits(span.to) && (timePointId === null || work.timePoint(timePointId) !== undefined);
+}
+
+/**
+ * `plan.node.ref.add` —— 给一个计划节点加一段对应正文，排在最后。target `{node_id}`，payload `{id, 五格}`，base
+ * `{exists, node_id, title, ref_ids}`（`change_set.py` 的 `proposal_base`）。
+ *
+ * 判：节点不在、起止或对应时间落不下了 → `missing`；否则 `ready`，卡上只摆新的那一段（新建的记录，前一侧一行都不摆）。
+ */
+function assessPlanNodeRefAdd(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  _base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "plan.node.ref.add";
+  const nodeId = str(target, "node_id");
+  const refId = str(payload, "id");
+  const cells = refCellsOf(payload);
+  if (nodeId === null || nodeId === "" || refId === null || refId === "" || cells === null) {
+    return { outcome: "unrecognised", kind };
+  }
+  const after = refFields(cells.span, cells.timePointId, work);
+  if (work.planNode(nodeId) === undefined || !refLandingExists(cells.span, cells.timePointId, work)) {
+    return { outcome: "missing", detail: { of: "structural", after } };
+  }
+  return recordOutcome(
+    { of: "structural", before: {}, after },
+    null,
+    { to: "planNodeRefAdd", nodeId, refId, span: cells.span, timePointId: cells.timePointId },
+  );
+}
+
+/**
+ * `plan.node.ref.update` —— 把一段对应正文整段换成提议那一份。target `{node_id, ref_id}`，payload 五格，base 是提议那一刻
+ * 那一段（`position` 和五格）。
+ *
+ * 判：节点或那一段不在、新的起止落不下 → `missing`；那一段现在和提议那一刻不一样了（作者自己拖过两端、换过对应时间）→
+ * `drifted`（「已经变过 · 对应正文 / 对应时间」），照给采纳；否则 `ready`。卡上「前 → 后」**只摆真的变了的那几行**
+ * （同 `recordFaces` 的口径）：只换了对应时间，就只有对应时间那一行。
+ */
+function assessPlanNodeRefUpdate(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "plan.node.ref.update";
+  const nodeId = str(target, "node_id");
+  const refId = str(target, "ref_id");
+  const cells = refCellsOf(payload);
+  if (nodeId === null || nodeId === "" || refId === null || refId === "" || cells === null) {
+    return { outcome: "unrecognised", kind };
+  }
+  const now = work.planNode(nodeId)?.textRefs.find((ref) => ref.id === refId);
+  if (now === undefined || !refLandingExists(cells.span, cells.timePointId, work)) {
+    return { outcome: "missing", detail: { of: "structural", after: refFields(cells.span, cells.timePointId, work) } };
+  }
+  const before: Fields = {};
+  const after: Fields = {};
+  if (!sameSpan(now, cells.span)) {
+    before.span = { label: REF_SPAN_LABEL, value: refSpanFace(now, work) };
+    after.span = { label: REF_SPAN_LABEL, value: refSpanFace(cells.span, work) };
+  }
+  if (now.timePointId !== cells.timePointId) {
+    const timeFace = (id: string | null) => (id === null ? null : work.timePoint(id)?.title ?? id);
+    before.timePointId = { label: REF_TIME_LABEL, value: timeFace(now.timePointId) };
+    after.timePointId = { label: REF_TIME_LABEL, value: timeFace(cells.timePointId) };
+  }
+  const was = refCellsOf(base);
+  const drift =
+    was === null
+      ? null
+      : !sameSpan(now, was.span)
+        ? REF_SPAN_LABEL
+        : now.timePointId !== was.timePointId
+          ? REF_TIME_LABEL
+          : null;
+  return recordOutcome(
+    { of: "structural", before, after },
+    drift,
+    { to: "planNodeRefUpdate", nodeId, refId, span: cells.span, timePointId: cells.timePointId },
+  );
+}
+
+/**
+ * `plan.node.ref.remove` —— 删一段对应正文。target `{node_id, ref_id}`，payload `{}`，base 同改那一类。
+ *
+ * 判：节点或那一段不在 → `missing`；那一段现在和提议那一刻不一样了 → `drifted`（删的还是这一段，照给采纳，卡上摆的是它
+ * **现在**的样子）。卡：一行「对应正文　~~那一段~~ → 删除」，同删线、删卷那一行的样子。
+ */
+function assessPlanNodeRefRemove(
+  target: Record<string, unknown>,
+  _payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "plan.node.ref.remove";
+  const nodeId = str(target, "node_id");
+  const refId = str(target, "ref_id");
+  if (nodeId === null || nodeId === "" || refId === null || refId === "") return { outcome: "unrecognised", kind };
+  const after: Fields = { span: { label: REF_SPAN_LABEL, value: REMOVED } };
+  const now = work.planNode(nodeId)?.textRefs.find((ref) => ref.id === refId);
+  if (now === undefined) return { outcome: "missing", detail: { of: "structural", after } };
+  const was = refCellsOf(base);
+  const drift =
+    was !== null && (!sameSpan(now, was.span) || now.timePointId !== was.timePointId) ? REF_SPAN_LABEL : null;
+  return recordOutcome(
+    { of: "structural", before: { span: { label: REF_SPAN_LABEL, value: refSpanFace(now, work) } }, after },
+    drift,
+    { to: "planNodeRefRemove", nodeId, refId },
+  );
+}
+
 /**
  * **全仓唯一一处「这条提议是哪一类」的分岔。**
  *
@@ -5198,6 +5391,31 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: locateNothing,
     },
   ],
+  // 对应正文那三类（作者 10-05）。
+  [
+    "plan.node.ref.add",
+    {
+      shape: "record",
+      assess: assessPlanNodeRefAdd,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "plan.node.ref.update",
+    {
+      shape: "record",
+      assess: assessPlanNodeRefUpdate,
+      locate: locateNothing,
+    },
+  ],
+  [
+    "plan.node.ref.remove",
+    {
+      shape: "record",
+      assess: assessPlanNodeRefRemove,
+      locate: locateNothing,
+    },
+  ],
 ]);
 
 /**
@@ -5426,6 +5644,19 @@ const KIND_NAMES = new Map<string, KindNaming>([
   ],
   ["volume.move", { name: "卷移动", title: ({ payload }, work) => volumeName(str(payload, "volumeId"), work) }],
   ["volume.remove", { name: "卷删除", title: ({ payload, base }) => str(base, "title") ?? str(payload, "volumeId") ?? "" }],
+  // 对应正文那三类：标题名是**那个计划节点**的名字（动的是它落在书稿哪里），节点删了就用提议那一刻的名字（`base.title`）。
+  [
+    "plan.node.ref.add",
+    { name: "对应正文新增", title: ({ target, base }, work) => planNodeName(str(target, "node_id"), work, str(base, "title")) },
+  ],
+  [
+    "plan.node.ref.update",
+    { name: "对应正文修改", title: ({ target, base }, work) => planNodeName(str(target, "node_id"), work, str(base, "title")) },
+  ],
+  [
+    "plan.node.ref.remove",
+    { name: "对应正文删除", title: ({ target, base }, work) => planNodeName(str(target, "node_id"), work, str(base, "title")) },
+  ],
 ]);
 
 /**
@@ -5436,7 +5667,17 @@ const KIND_NAMES = new Map<string, KindNaming>([
  * **和上面那张类名表放在一处、按同一组 kind 对齐**（`kind-badges` 那条测试钉着两张表的键一样）：类名表照留——合成卡抬头、「过程」
  * 页、胶囊还在用它；单张卡上不再写类名，由这两个 badge 说。
  */
-export type ProposalFamily = "text" | "outline" | "beat" | "plan" | "storyline" | "card" | "material" | "time" | "rule";
+export type ProposalFamily =
+  | "text"
+  | "outline"
+  | "beat"
+  | "plan"
+  | "storyline"
+  | "card"
+  | "material"
+  | "time"
+  | "rule"
+  | "ref";
 export type ChangeAct = "add" | "edit" | "remove" | "move" | "split" | "merge";
 
 /**
@@ -5454,6 +5695,11 @@ export const FAMILY_WORD: Readonly<Record<ProposalFamily, string>> = {
   material: "参考资料",
   time: "时间线",
   rule: "写作守则",
+  /*
+   * 对应正文那三类单成一类，不借「计划节点」：badge 读成「计划节点 · 新增」，作者会以为是建了一个新节点，而这一条动的是一个
+   * **已有**节点落在书稿哪里。
+   */
+  ref: "对应正文",
 };
 
 /** 修改类型在屏幕上的字。节拍范围、改名、改描述、改在场区间都算「修改」。 */
@@ -5507,6 +5753,9 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["volume.rename", { family: "outline", act: "edit" }],
   ["volume.move", { family: "outline", act: "move" }],
   ["volume.remove", { family: "outline", act: "remove" }],
+  ["plan.node.ref.add", { family: "ref", act: "add" }],
+  ["plan.node.ref.update", { family: "ref", act: "edit" }],
+  ["plan.node.ref.remove", { family: "ref", act: "remove" }],
 ]);
 
 /** 这一类的两个 badge。表里没有的回 `null`（卡上就不摆那两个）。 */
@@ -6839,6 +7088,39 @@ export type UndoWork = {
 };
 
 type TimeEditFields = { title?: string; description?: string };
+/** 采纳记录里一段对应正文那五格（驼峰，同后端 `TEXT_REF_CELLS`）。 */
+export type RefCells = {
+  fromChapterId: string;
+  fromBeatId: string | null;
+  toChapterId: string;
+  toBeatId: string | null;
+  timePointId: string | null;
+};
+const REF_CELL_KEYS = ["fromChapterId", "fromBeatId", "toChapterId", "toBeatId", "timePointId"] as const;
+
+/** 一段对应正文 → 采纳记录那五格。 */
+function refCells(span: NarrativeSpan, timePointId: string | null): RefCells {
+  return {
+    fromChapterId: span.from.chapterId,
+    fromBeatId: span.from.beatId ?? null,
+    toChapterId: span.to.chapterId,
+    toBeatId: span.to.beatId ?? null,
+    timePointId,
+  };
+}
+
+/** 采纳记录那五格 → 一段对应正文的起止。 */
+function spanOfCells(cells: RefCells): NarrativeSpan {
+  return {
+    from: { chapterId: cells.fromChapterId, beatId: cells.fromBeatId },
+    to: { chapterId: cells.toChapterId, beatId: cells.toBeatId },
+  };
+}
+
+/** 两份五格逐格一样吗。 */
+function sameRefCells(a: RefCells, b: RefCells): boolean {
+  return REF_CELL_KEYS.every((key) => a[key] === b[key]);
+}
 type ExistenceFields = { existsFrom?: string | null; existsUntil?: string | null };
 
 /**
@@ -6916,10 +7198,16 @@ export type Application =
    * ④「和协作栏删除三类同形」）。
    */
   | {
-      kind: "timePointRemove" | "planNodeRemove" | "relationRemove" | "chapterRemove" | "beatRemove";
+      kind: "timePointRemove" | "planNodeRemove" | "relationRemove" | "chapterRemove" | "beatRemove" | "planNodeRefRemove";
       targetId: string;
       tombstoneId: string;
     }
+  /**
+   * 对应正文那两类（删那一类走上面的墓碑形，撤回照墓碑原样、原 id 放回原位——建行的路由只收 ULID，照记录重新建放不回
+   * 样例包、导入来的那几段）。五格同后端 `TEXT_REF_CELLS`，键集合核的是 `contracts/change-applications.json`。
+   */
+  | ({ kind: "planNodeRefAdd"; nodeId: string; refId: string } & RefCells)
+  | { kind: "planNodeRefUpdate"; nodeId: string; refId: string; before: RefCells; after: RefCells }
   /**
    * 稿子那一族。键集合**逐字照后端 `change_set.py` 的 `APPLICATION_FIELDS`**，这一端
    * 一个名字都不自创；核它的那份合同是 `contracts/change-applications.json`，测试读它。
@@ -7235,7 +7523,22 @@ export function parseApplication(value: unknown): Application | null {
     case "relationRemove":
     case "chapterRemove":
     case "beatRemove":
+    case "planNodeRefRemove":
       return isString(v.targetId) && isString(v.tombstoneId) ? (v as Application) : null;
+    case "planNodeRefAdd":
+      return isString(v.nodeId) && isString(v.refId) && isRefCells(v) && Object.keys(v).length === REF_CELL_KEYS.length + 3
+        ? (v as Application)
+        : null;
+    case "planNodeRefUpdate":
+      // 两侧各**恰好**五格（后端 `_exact_keys`），同 `chapterRename` 用 `isExact` 的理由。
+      return isString(v.nodeId) &&
+        isString(v.refId) &&
+        isExact(v.before, REF_CELL_KEYS, () => true) &&
+        isRefCells(v.before) &&
+        isExact(v.after, REF_CELL_KEYS, () => true) &&
+        isRefCells(v.after)
+        ? (v as Application)
+        : null;
     case "chapterRename":
       // `before` / `after` 各**恰好**一个 `title`——见 `isExact` 头上那段。
       return isString(v.chapterId) &&
@@ -7451,6 +7754,18 @@ export function parseApplication(value: unknown): Application | null {
     default:
       return null;
   }
+}
+
+/** 一段对应正文那五格的值：两端的章是字符串，节拍、对应时间是字符串或 `null`（后端 `_text_ref_cells`）。 */
+function isRefCells(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    isString(value.fromChapterId) &&
+    isString(value.toChapterId) &&
+    isStringOrNull(value.fromBeatId) &&
+    isStringOrNull(value.toBeatId) &&
+    isStringOrNull(value.timePointId)
+  );
 }
 
 /** 删线 / 删卷记录里的 `position`：≥ 0 的整数（后端 `_is_int(position) and position >= 0`）。 */
@@ -7780,6 +8095,27 @@ export function applicationOf(
       return receipt.tombstoneId === null
         ? null
         : { kind: apply.to, targetId: apply.id, tombstoneId: receipt.tombstoneId };
+    /*
+     * 对应正文那三类。加：五格抄 apply（就是 payload 那五格），id 是提议铸好的那一个。改：`before` 是按下采纳那一刻这一段的
+     * 样子，那一段那时就不在了就记不下来。删：同上面五类，墓碑 id 没拿到就记不下来。
+     */
+    case "planNodeRefAdd":
+      return { kind: "planNodeRefAdd", nodeId: apply.nodeId, refId: apply.refId, ...refCells(apply.span, apply.timePointId) };
+    case "planNodeRefUpdate": {
+      const ref = before.nodes.find((one) => one.id === apply.nodeId)?.textRefs.find((one) => one.id === apply.refId);
+      if (ref === undefined) return null;
+      return {
+        kind: "planNodeRefUpdate",
+        nodeId: apply.nodeId,
+        refId: apply.refId,
+        before: refCells(ref, ref.timePointId),
+        after: refCells(apply.span, apply.timePointId),
+      };
+    }
+    case "planNodeRefRemove":
+      return receipt.tombstoneId === null
+        ? null
+        : { kind: "planNodeRefRemove", targetId: apply.refId, tombstoneId: receipt.tombstoneId };
     /*
      * 拆分两类：意图四格抄 apply（就是 payload 那四格），`before` / `after` 原样抄回包。回包没拿到、或者不是这一类的
      * 那种结构，就记不下来——同删除类没拿到墓碑 id：编一份记录出来，撤回时比的就是一份不存在的结构。
@@ -8213,6 +8549,38 @@ function undoBeatRemove(now: UndoWork, payload: Record<string, unknown>): boolea
   return !chapter.beats.some(
     (other) => other.range !== null && start < other.range.end && other.range.start < end,
   );
+}
+
+/**
+ * 撤回「删对应正文」前，前端先判一遍。**一条一条对着后端 `tombstone.py` 的 `validate_text_ref`**，括号里是原因字样。
+ */
+function undoTextRefRemove(now: UndoWork, payload: Record<string, unknown>): boolean {
+  if (!isRecord(payload.textRef) || !isStringList(payload.siblingsAfter)) return false;
+  const ref = payload.textRef;
+  const id = cell(ref, "id");
+  const nodeId = cell(ref, "nodeId");
+  const timePointId = cell(ref, "timePointId");
+  if (typeof id !== "string" || typeof nodeId !== "string" || timePointId === undefined) return false;
+  // 那一段的 id 现在哪儿都没有（`text_ref ids are no longer absent`）。
+  if (now.nodes.some((node) => node.textRefs.some((one) => one.id === id))) return false;
+  // 节点在（`text reference plan node is missing`）。
+  const node = now.nodes.find((one) => one.id === nodeId);
+  if (node === undefined) return false;
+  // 两端的章在、节拍还是那一章的（`text reference chapter is missing` / `text reference beat is missing`）。
+  for (const [chapterKey, beatKey] of [
+    ["fromChapterId", "fromBeatId"],
+    ["toChapterId", "toBeatId"],
+  ] as const) {
+    const chapterId = cell(ref, chapterKey);
+    const beatId = cell(ref, beatKey);
+    const chapter = now.chapters.find((one) => one.id === chapterId);
+    if (chapter === undefined) return false;
+    if (beatId !== null && !chapter.beats.some((beat) => beat.id === beatId)) return false;
+  }
+  // 对应时间那一刻在、是时间点（`text reference time point is missing`）。
+  if (timePointId !== null && !now.timeNodes.some((one) => one.id === timePointId && one.kind === "point")) return false;
+  // 这个节点其余几段现在的先后 == `siblingsAfter`（`sibling order changed`）。按第几处排。
+  return sameList(ids([...node.textRefs].sort((a, b) => a.position - b.position)), payload.siblingsAfter);
 }
 
 /**
@@ -8667,11 +9035,36 @@ export function assessUndo(
         afterId: previousOf(application.before.siblings, id),
       });
     }
+    /*
+     * 对应正文那两类（删那一类在下面墓碑那一组里）。一律「严格没变」才撤（D56）：
+     * - 加：那一段还在，五格逐个等于记录 → 删掉它（不要墓碑：这是撤回，不是一条提议）；
+     * - 改：那一段还在，五格逐个等于 `after` → 整段写回 `before`。
+     * 作者之后拖过两端、换过对应时间，就是「已经修改，无法撤回」。
+     */
+    case "planNodeRefAdd": {
+      const ref = now.nodes.find((one) => one.id === application.nodeId)?.textRefs.find((one) => one.id === application.refId);
+      return ref !== undefined && sameRefCells(refCells(ref, ref.timePointId), application)
+        ? revertible({ to: "planNodeRefRemove", nodeId: application.nodeId, refId: application.refId })
+        : MODIFIED;
+    }
+    case "planNodeRefUpdate": {
+      const ref = now.nodes.find((one) => one.id === application.nodeId)?.textRefs.find((one) => one.id === application.refId);
+      return ref !== undefined && sameRefCells(refCells(ref, ref.timePointId), application.after)
+        ? revertible({
+            to: "planNodeRefUpdate",
+            nodeId: application.nodeId,
+            refId: application.refId,
+            span: spanOfCells(application.before),
+            timePointId: application.before.timePointId,
+          })
+        : MODIFIED;
+    }
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
     case "chapterRemove":
-    case "beatRemove": {
+    case "beatRemove":
+    case "planNodeRefRemove": {
       if (tombstone === null || tombstone.kind !== application.kind || tombstone.targetId !== application.targetId) {
         return MODIFIED;
       }
@@ -8681,6 +9074,7 @@ export function assessUndo(
         relationRemove: undoRelationRemove,
         chapterRemove: undoChapterRemove,
         beatRemove: undoBeatRemove,
+        planNodeRefRemove: undoTextRefRemove,
       }[application.kind];
       return judge(now, tombstone.payload) ? revertible({ to: "restoreRemoved", itemId: item.id }) : MODIFIED;
     }

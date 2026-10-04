@@ -16,6 +16,7 @@ from time import time
 from typing import Any, cast
 
 from .change_set import (
+    TEXT_REF_KINDS,
     InvalidTarget,
     append_item,
     list_items,
@@ -396,6 +397,25 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         if relation is None: return TransformSkip("missing")
         relation["removed"] = True
         return work
+    if kind in TEXT_REF_KINDS:
+        # 对应正文：叠到那个节点的 `textRefs` 上，`read_plan_node` 读回来就是这一轮提过之后的样子。
+        holder = next((n for n in work.get("nodes", []) if n.get("id") == target.get("node_id")), None)
+        if holder is None or holder.get("removed") is True: return TransformSkip("missing")
+        refs: list[dict[str, Any]] = holder.setdefault("textRefs", [])
+        if kind == "plan.node.ref.add":
+            if not isinstance(payload.get("id"), str) or not isinstance(payload.get("from_chapter_id"), str) or not isinstance(payload.get("to_chapter_id"), str):
+                return TransformSkip("unrecognised")
+            refs.append({"id": payload["id"], "position": len(refs), "from": {"chapterId": payload["from_chapter_id"], "beatId": payload.get("from_beat_id")}, "to": {"chapterId": payload["to_chapter_id"], "beatId": payload.get("to_beat_id")}, "timePointId": payload.get("time_point_id")})
+            return work
+        ref = next((r for r in refs if r.get("id") == target.get("ref_id")), None)
+        if ref is None: return TransformSkip("missing")
+        if kind == "plan.node.ref.remove":
+            refs.remove(ref)
+            return work
+        if not isinstance(payload.get("from_chapter_id"), str) or not isinstance(payload.get("to_chapter_id"), str):
+            return TransformSkip("unrecognised")
+        ref.update({"from": {"chapterId": payload["from_chapter_id"], "beatId": payload.get("from_beat_id")}, "to": {"chapterId": payload["to_chapter_id"], "beatId": payload.get("to_beat_id")}, "timePointId": payload.get("time_point_id")})
+        return work
     return work
 
 
@@ -423,7 +443,7 @@ def _merged_work(
         outcome: str | TransformSkip | None = None
         skip_detail: str | None = None
         kind = item["kind"]
-        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove", *TEXT_REF_KINDS}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
             skip_detail = f"这条提议的 kind（{kind}）我不认识"
@@ -465,7 +485,7 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
-        if kind in supported and kind in {"card.add", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove"}:
+        if kind in supported and kind in {"card.add", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
             structural = _merge_structural_into_work(result, item)
             if isinstance(structural, TransformSkip):
                 outcome = structural
@@ -1922,6 +1942,173 @@ def propose_relation_add(package: str, thread_id: str, round_id: str, a_id: str,
 
 def propose_relation_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
     return _append_structural(package, thread_id, round_id, "relation.remove", {"id": id}, {}, rationale)
+
+
+# ---------------------------------------------------------------------------
+# 对应正文：计划节点落在书稿哪里（作者 10-05：「要加上」——AI 能给计划节点加、改、删对应正文）。
+#
+# 一段对应正文是「从哪一章（哪个节拍）到哪一章（哪个节拍）」，可以带一个对应时间。和 `propose_plan_node` 的
+# edit_body 是两回事：那个改的是节点自己的说明。三类提议 `plan.node.ref.add` / `.update` / `.remove`。
+#
+# **提之前就核落点**（同 `propose_plan_node_add` 那一段的理由：落点不对的提议采纳不了，又占着清单）。只有落点错
+# 才是模型的错，回人话、说清去哪儿查；书被锁、版本更新之类照原样往上抛（`load_work` 抛的不是 `InvalidTarget`）。
+# ---------------------------------------------------------------------------
+
+
+
+def _beat_text_key(beat: Mapping[str, Any]) -> tuple[int, int, int]:
+    """章里节拍的先后：同前端 `model.ts` 的 `beatsInTextOrder`——定了范围的按正文位置，没定的排在后面按序号。"""
+    span = beat.get("range")
+    start = span.get("start") if isinstance(span, Mapping) else None
+    return (0, int(start), int(beat.get("position", 0))) if isinstance(start, int) else (1, 0, int(beat.get("position", 0)))
+
+
+def _text_ref_slots(work: Mapping[str, Any]) -> dict[str, tuple[int, int]]:
+    """全书里每个落点占哪几格（整章 = 这一章连同它的节拍；节拍一格）。
+
+    排法同前端 `model.ts` 的 `buildNarrativeOrder`：卷按卷序、卷里按章序，不在任何卷里的章排在所有卷之后；章里节拍按
+    正文先后。两边说的「先后」必须是同一套——前端照它画对应正文、算「这一处覆盖哪几章」。
+    """
+    volumes = sorted(_items(work, "volumes"), key=lambda volume: volume.get("position", 0))
+    known = {volume.get("id") for volume in volumes}
+    chapters = sorted(_items(work, "chapters"), key=lambda chapter: chapter.get("position", 0))
+    ordered = [chapter for volume in volumes for chapter in chapters if chapter.get("volumeId") == volume.get("id")]
+    ordered += [chapter for chapter in chapters if chapter.get("volumeId") not in known]
+    slots: dict[str, tuple[int, int]] = {}
+    slot = 0
+    for chapter in ordered:
+        start = slot
+        slot += 1
+        for beat in sorted(chapter.get("beats", []), key=_beat_text_key):
+            slots[f"{chapter.get('id')}:{beat.get('id')}"] = (slot, slot)
+            slot += 1
+        slots[str(chapter.get("id"))] = (start, slot - 1)
+    return slots
+
+
+def _text_ref_point_label(work: Mapping[str, Any], chapter_id: str, beat_id: str | None) -> str:
+    """「〈青绫纸〉」「〈青绫纸〉的节拍〈未拆的信〉」：报错里认得出是哪一处。"""
+    chapter = next((item for item in _items(work, "chapters") if item.get("id") == chapter_id), {})
+    label = f"〈{chapter.get('title') or chapter_id}〉"
+    if beat_id is None:
+        return label
+    beat: Mapping[str, Any] = next((item for item in chapter.get("beats", []) if item.get("id") == beat_id), {})
+    return f"{label}的节拍〈{beat.get('title') or beat_id}〉"
+
+
+def _text_ref_node(work: Mapping[str, Any], node_id: str) -> Mapping[str, Any]:
+    node = next((item for item in _items(work, "nodes") if item.get("id") == node_id), None)
+    if node is None:
+        raise InvalidTarget(
+            f"找不到计划节点 {node_id}：node_id 要填计划节点的 id，先用 read_plan_node 查。"
+            "这一轮刚用 propose_plan_node 提议新增的节点还不在书里，要等作者采纳之后才能给它加对应正文。"
+        )
+    return node
+
+
+def _text_ref_of(work: Mapping[str, Any], node: Mapping[str, Any], ref_id: str) -> Mapping[str, Any]:
+    ref = next((item for item in node.get("textRefs", []) if item.get("id") == ref_id), None)
+    if ref is not None:
+        return ref
+    owner = next(
+        (item for item in _items(work, "nodes") for one in item.get("textRefs", []) if one.get("id") == ref_id), None,
+    )
+    if owner is not None:
+        raise InvalidTarget(
+            f"对应正文 {ref_id} 挂在计划节点「{owner.get('title', '')}」上，不是「{node.get('title', '')}」的："
+            "node_id 和 ref_id 要对得上，先用 read_plan_node 读这个节点，从回包的 text_refs 里取 id。"
+        )
+    raise InvalidTarget(
+        f"计划节点「{node.get('title', '')}」没有对应正文 {ref_id}：ref_id 从 read_plan_node 回包的 text_refs 里取。"
+    )
+
+
+def _text_ref_landing(
+    work: Mapping[str, Any], from_chapter_id: str, from_beat_id: str | None,
+    to_chapter_id: str, to_beat_id: str | None, time_point_id: str | None,
+) -> dict[str, Any]:
+    """起止和对应时间落得下吗：章在、节拍是那一章的、起点不晚于终点、时间点在且不是文件夹。落得下就回提议要记的那五格。"""
+    chapters = {str(item.get("id")): item for item in _items(work, "chapters")}
+    for side, chapter_id, beat_id in (("起点", from_chapter_id, from_beat_id), ("终点", to_chapter_id, to_beat_id)):
+        chapter = chapters.get(chapter_id)
+        if chapter is None:
+            raise InvalidTarget(f"{side}的章 {chapter_id} 不在书里：章 id 先用 list_chapters 查。")
+        if beat_id is not None and not any(beat.get("id") == beat_id for beat in chapter.get("beats", [])):
+            raise InvalidTarget(
+                f"{side}的节拍 {beat_id} 不是〈{chapter.get('title') or chapter_id}〉这一章的节拍："
+                "节拍 id 先用 read_chapter 读那一章查；整章就不填节拍。"
+            )
+    slots = _text_ref_slots(work)
+    from_key = from_chapter_id if from_beat_id is None else f"{from_chapter_id}:{from_beat_id}"
+    to_key = to_chapter_id if to_beat_id is None else f"{to_chapter_id}:{to_beat_id}"
+    # 起点那一处的头不晚于终点那一处的尾：整章的终点盖到这一章最后一个节拍，「从这一章的某个节拍到这一章」照样成立。
+    if slots[from_key][0] > slots[to_key][1]:
+        raise InvalidTarget(
+            f"起点{_text_ref_point_label(work, from_chapter_id, from_beat_id)}在终点"
+            f"{_text_ref_point_label(work, to_chapter_id, to_beat_id)}后面：起点写在前、终点写在后，"
+            "先后按书里的章序、同一章里按节拍先后；只对上一处就起点终点填同一个。"
+        )
+    if time_point_id is not None:
+        point = next((item for item in _items(work, "timeNodes") if item.get("id") == time_point_id), None)
+        if point is None:
+            raise InvalidTarget(f"找不到时间点 {time_point_id}：先用 read_timeline 查；不挂对应时间就不填。")
+        if point.get("kind") != "point":
+            raise InvalidTarget(
+                f"「{point.get('title', '')}」是时间轴上的文件夹，不是时间点：对应时间要挂在文件夹里的某一个时间点上。"
+            )
+    return {
+        "from_chapter_id": from_chapter_id, "from_beat_id": from_beat_id,
+        "to_chapter_id": to_chapter_id, "to_beat_id": to_beat_id, "time_point_id": time_point_id,
+    }
+
+
+def text_ref_cells(ref: Mapping[str, Any]) -> dict[str, Any]:
+    """作品里一段对应正文（`from` / `to` / `timePointId`）摊成提议那五格。"""
+    raw_start, raw_end = ref.get("from"), ref.get("to")
+    start: Mapping[str, Any] = raw_start if isinstance(raw_start, Mapping) else {}
+    end: Mapping[str, Any] = raw_end if isinstance(raw_end, Mapping) else {}
+    return {
+        "from_chapter_id": start.get("chapterId"), "from_beat_id": start.get("beatId"),
+        "to_chapter_id": end.get("chapterId"), "to_beat_id": end.get("beatId"),
+        "time_point_id": ref.get("timePointId"),
+    }
+
+
+def propose_text_ref_add(
+    package: str, thread_id: str, round_id: str, node_id: str, from_chapter_id: str, from_beat_id: str | None,
+    to_chapter_id: str, to_beat_id: str | None, time_point_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    work = load_work(package)
+    node = _text_ref_node(work, node_id)
+    cells = _text_ref_landing(work, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id)
+    if any(text_ref_cells(ref) == cells for ref in node.get("textRefs", [])):
+        raise InvalidTarget(f"计划节点「{node.get('title', '')}」已经有一段一模一样的对应正文，不用再加。")
+    return _append_structural(
+        package, thread_id, round_id, "plan.node.ref.add", {"node_id": node_id}, {"id": _new_ulid(), **cells}, rationale,
+    )
+
+
+def propose_text_ref_update(
+    package: str, thread_id: str, round_id: str, node_id: str, ref_id: str, from_chapter_id: str,
+    from_beat_id: str | None, to_chapter_id: str, to_beat_id: str | None, time_point_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    work = load_work(package)
+    node = _text_ref_node(work, node_id)
+    ref = _text_ref_of(work, node, ref_id)
+    cells = _text_ref_landing(work, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id)
+    if text_ref_cells(ref) == cells:
+        raise InvalidTarget("这一段对应正文的起止和对应时间和现在一样，什么都没改。")
+    return _append_structural(
+        package, thread_id, round_id, "plan.node.ref.update", {"node_id": node_id, "ref_id": ref_id}, cells, rationale,
+    )
+
+
+def propose_text_ref_remove(package: str, thread_id: str, round_id: str, node_id: str, ref_id: str, rationale: str) -> dict[str, Any]:
+    work = load_work(package)
+    _text_ref_of(work, _text_ref_node(work, node_id), ref_id)
+    return _append_structural(
+        package, thread_id, round_id, "plan.node.ref.remove", {"node_id": node_id, "ref_id": ref_id}, {}, rationale,
+    )
 
 
 def propose_description_change(

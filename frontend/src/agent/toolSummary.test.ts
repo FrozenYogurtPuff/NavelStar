@@ -1765,6 +1765,40 @@ describe("工具摘要 · propose_plan_node（remove） 印的是「删哪个节
   });
 });
 
+describe("工具摘要 · propose_text_ref 印的是「哪个节点、哪一段」", () => {
+  const propose = (args: Record<string, unknown>): string | null =>
+    toolSummary("propose_text_ref", { rationale: "理由", ...args }, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("加：节点名 + 那一段（起止同一处只说一次）", () => {
+    expect(propose({ action: "add", node_id: "n1", from_chapter_id: "c1", to_chapter_id: "c1" })).toBe(
+      "对应正文新增 · 第三幕转折 · 第三章",
+    );
+    expect(propose({ action: "add", node_id: "n1", from_chapter_id: "c1", from_beat_id: "b5", to_chapter_id: "c9" })).toBe(
+      "对应正文新增 · 第三幕转折 · 第三章 · 未拆的信 – c9",
+    );
+  });
+
+  it("改：说改成哪一段（整段换，只说新的）", () => {
+    expect(
+      propose({ action: "update", node_id: "n1", ref_id: "r1", from_chapter_id: "c1", to_chapter_id: "c1", to_beat_id: "b5" }),
+    ).toBe("对应正文修改 · 第三幕转折 · 改成第三章 – 第三章 · 未拆的信");
+  });
+
+  it("删：只说节点；那一段的 id 不印、对应时间不印、理由不印", () => {
+    const summary = propose({ action: "remove", node_id: "n1", ref_id: "r1", time_point_id: "t1" });
+    expect(summary).toBe("对应正文删除 · 第三幕转折");
+    expect(summary).not.toContain("r1");
+    expect(summary).not.toContain("理由");
+  });
+
+  it("少了节点、少了起止、删时少了那一段 —— 说不出就不说", () => {
+    expect(propose({ action: "add", from_chapter_id: "c1", to_chapter_id: "c1" })).toBeNull();
+    expect(propose({ action: "add", node_id: "n1", from_chapter_id: "c1" })).toBeNull();
+    expect(propose({ action: "remove", node_id: "n1" })).toBeNull();
+    expect(propose({ action: "move", node_id: "n1" })).toBeNull();
+  });
+});
+
 describe("工具摘要 · propose_plan_node（move） 印的是「挪哪个节点」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
@@ -2153,6 +2187,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 故事线、卷（2026-09-24）。
     propose_story_line: ["add", "rename", "move", "remove"],
     propose_volume: ["add", "rename", "move", "remove"],
+    // 对应正文（2026-10-05）。
+    propose_text_ref: ["add", "update", "remove"],
     /*
       `search_manuscript` 的 `mode` 不是 `action`，但**作用一样**：一格参数分出两句话。
       这张表按「哪一格分支」用，所以它也进来——不然「乙」只会按 `mode` 的缺省样例试一次，
@@ -2279,6 +2315,13 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     },
     propose_story_line: {
       color: "颜色是内容，不放进短摘要。",
+      rationale: "理由是内容，不放进短摘要。",
+    },
+    propose_text_ref: {
+      ref_id:
+        "那一段的 id 作者认不出来（不是名字，是一串字母数字）。改那一支句子说「改成哪一段」，删那一支只说是哪个节点——" +
+        "删的是哪一段由卡上那一段的起止说（`refSpanFace`），印一个 id 比不印更难读。",
+      time_point_id: "对应时间是内容，卡上那一行「对应时间」完整显示；这一句只说节点落在书稿哪里。",
       rationale: "理由是内容，不放进短摘要。",
     },
     propose_volume: {

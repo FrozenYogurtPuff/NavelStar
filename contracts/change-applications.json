@@ -89,6 +89,18 @@
       "fields": ["after", "before", "kind", "parentId", "planNodeId"],
       "proposalKind": null
     },
+    "planNodeRefAdd": {
+      "fields": ["fromBeatId", "fromChapterId", "kind", "nodeId", "refId", "timePointId", "toBeatId", "toChapterId"],
+      "proposalKind": "plan.node.ref.add"
+    },
+    "planNodeRefRemove": {
+      "fields": ["kind", "targetId", "tombstoneId"],
+      "proposalKind": "plan.node.ref.remove"
+    },
+    "planNodeRefUpdate": {
+      "fields": ["after", "before", "kind", "nodeId", "refId"],
+      "proposalKind": "plan.node.ref.update"
+    },
     "planNodeRemove": {
       "fields": ["kind", "targetId", "tombstoneId"],
       "proposalKind": null

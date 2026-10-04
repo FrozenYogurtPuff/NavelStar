@@ -1,6 +1,6 @@
 {
   "source": "frontend/src/changeList.ts CHANGE_KINDS",
-  "expectedCount": 40,
+  "expectedCount": 43,
   "sameGroup": [
     "text.replace",
     "text.insert",
@@ -14,6 +14,9 @@
     "plan.node.add",
     "plan.node.remove",
     "plan.node.move",
+    "plan.node.ref.add",
+    "plan.node.ref.update",
+    "plan.node.ref.remove",
     "relation.add",
     "relation.remove",
     "chapter.rename",
