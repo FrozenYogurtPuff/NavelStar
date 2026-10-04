@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
@@ -1553,16 +1554,56 @@ def _this_round_messages(messages: list[Any], run_id: str) -> list[Any]:
     return [] if start is None else [message for message in messages[start:] if message.parts]
 
 
-def chat_model_settings(package: str | None) -> Any:
+def chat_model_settings(package: str | None, cache_key: str | None = None) -> Any:
     """这一轮发给服务商的模型参数：思考深度那一格，**存的哪一档就发哪一档**（`settings.reasoning_effort`）。
 
     抽出来是为了让「发出去的 `openai_reasoning_effort` 就是存的那一档」能单独测（`tests/test_settings.py`）。服务商不认、
     认不到这么高时怎么退，归 `EffortRetryModel`，不在这里。
+
+    `cache_key`：显式的缓存参数（OpenAI 的 `prompt_cache_key`），`dispatch` 按脉络 id 给，同一条脉络的每一轮落到服务商同一份缓存上
+    （作者 10-05：提示词缓存）。不认它的服务商点名拒了就去掉重发、并记住这一家，下一轮不再带（`EffortRetryModel._completions_create`）。
     """
     from typing import cast
 
     from pydantic_ai.models.openai import OpenAIChatModelSettings
-    return OpenAIChatModelSettings(openai_reasoning_effort=cast(Any, reasoning_effort(package)))
+    settings = OpenAIChatModelSettings(openai_reasoning_effort=cast(Any, reasoning_effort(package)))
+    if cache_key is not None:
+        settings["openai_prompt_cache_key"] = cache_key
+    return settings
+
+
+# 每一轮用了多少、命中服务商缓存多少，记一行进后端日志（作者 10-05 要的提示词缓存配好之后，看得出吃没吃到）。
+#
+# **挂在 `uvicorn.error` 上**：开发那台（`uvicorn … --log-level info`）只给 uvicorn 自己那几个 logger 配了输出，`backend.*` 的 INFO
+# 落到没有处理器的根上就丢了（8000 的日志里一条都没有）；便携包那边 `launcher.start_logging` 把根设成 INFO、写进 `data/logs`，这一个
+# 传到根上照样落盘。两处都看得见。
+#
+# **只记数**：脉络 id、这一轮的 id、请求了几次、三样 token 数。不记 key、不记作者的话和正文——这一行要能原样贴给别人看。
+_USAGE_LOG = logging.getLogger("uvicorn.error")
+
+
+def _cache_hit_tokens(usage: Any) -> int:
+    """命中缓存的输入 token。pydantic-ai 认得的（OpenAI 那种 `prompt_tokens_details.cached_tokens`）在 `cache_read_tokens` 里；DeepSeek
+    自己的字段叫 `prompt_cache_hit_tokens`，是顶层的一个数，pydantic-ai 没映射，原样落在 `details` 里——没有前者就取它。"""
+    read = int(getattr(usage, "cache_read_tokens", 0) or 0)
+    if read:
+        return read
+    hit = (getattr(usage, "details", None) or {}).get("prompt_cache_hit_tokens")
+    return hit if isinstance(hit, int) else 0
+
+
+def log_round_usage(thread_id: str, round_id: str, messages: list[Any]) -> None:
+    """这一轮（跑完的、中途断掉的都算）每一次模型请求的用量加起来，记一行。"""
+    from pydantic_ai.messages import ModelResponse
+
+    responses = [message for message in messages if isinstance(message, ModelResponse)]
+    _USAGE_LOG.info(
+        "agent usage: thread=%s round=%s requests=%d input_tokens=%d cache_hit_tokens=%d output_tokens=%d",
+        thread_id, round_id, len(responses),
+        sum(int(response.usage.input_tokens or 0) for response in responses),
+        sum(_cache_hit_tokens(response.usage) for response in responses),
+        sum(int(response.usage.output_tokens or 0) for response in responses),
+    )
 
 
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
@@ -1652,10 +1693,20 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     recap_text = _chapter_recap(
         work, package, str(focus.get("id", focus.get("chapterId", "")))
     ) if include_recap else None
-    instructions = "\n".join(filter(None, [
-        # 「可用技能」：启用的文件技能各一行「名字：说明」加那句规矩，一个都没有时这一段不出现（`skills.skills_prompt_section`）。
-        # 每一轮现扫一次技能文件夹：作者刚放进去、刚关掉的，下一轮就算数。
-        skills_prompt_section(),
+    # 开场那几句分两段，**按「多久变一次」排**，好让服务商的提示词缓存吃得到（作者 10-05：「检查现在ai交互过程中是否设置了prompt
+    # caching，如果没有请进行配置」）。几家（DeepSeek、走 OpenAI 兼容接口的几家）都按「请求开头一模一样的那一段」自动缓存，吃不吃得
+    # 到全看每一轮发出去的开头稳不稳。~~整段一份、插在历史前面~~：里面好几样每一轮都变，从它起往后整段历史每轮按原价重算。
+    #
+    # - **固定段**（字符串，pydantic-ai 记成静态的那一段）：「可用技能」。启用的文件技能各一行「名字：说明」加那句规矩，一个都没有时
+    #   这一段不出现（`skills.skills_prompt_section`，按名字排、不带时间，同一份技能每轮逐字一样）。每一轮现扫一次技能文件夹：作者
+    #   刚放进去、刚关掉的，下一轮就算数——只有那时这一段才变。
+    # - **这一轮的那一段**（函数，pydantic-ai 记成动态的那一段，`dynamic=True`）：焦点、前情提要、本轮上下文清单、方向、提议结局，
+    #   每一轮都会变。`EffortRetryModel._map_messages` 把它从开头挪到**历史之后、作者这一轮的话前面**（一条 system 消息），它前面那
+    #   一截（总说明、工具、技能、整段历史）就和上一轮发出去的一模一样。
+    #
+    # 两段都**不进存下的历史**：pydantic-ai 只把它们挂在这一轮最后那条请求上，`save_round` 存的是这一轮模型的回复起那几条（作者那句
+    # 另存在 `round.user_message`），下一轮重放时前面那几轮和当时发出去的逐字一样。
+    round_text = "\n".join(filter(None, [
         focus_line,
         recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
@@ -1664,6 +1715,11 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         else f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
         outcome_text,
     ]))
+    skills_text = skills_prompt_section()
+    instructions: list[Any] = [
+        *([skills_text] if skills_text else []),
+        *([lambda: round_text] if round_text else []),
+    ]
     round_saved = False
 
     def persist_round(messages: list[Any]) -> None:
@@ -1672,11 +1728,13 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                    user_message=user_message, context_text=context_text,
                    messages=messages, tool_calls=deps.tool_calls)
         round_saved = True
+        log_round_usage(thread_id, round_id, messages)
 
     async def on_complete(result: Any) -> None:
         persist_round(list(result.new_messages()))
 
-    model_settings = chat_model_settings(package)
+    # 缓存键按脉络 id 给：同一条脉络的每一轮落到服务商同一份缓存上（`chat_model_settings` 头上）。
+    model_settings = chat_model_settings(package, cache_key=thread_id)
     with derived_from_item(derived_item_id):
         response = await AGUIAdapter.dispatch_request(
             filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,

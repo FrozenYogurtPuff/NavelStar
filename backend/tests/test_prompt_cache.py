@@ -1,0 +1,303 @@
+"""让对话吃得到服务商的提示词缓存（作者 2026-10-05：「检查现在ai交互过程中是否设置了prompt caching，如果没有请进行配置」）。
+
+几家服务商都按「请求开头一模一样的那一段」自动缓存，吃不吃得到全看每一轮发出去的开头稳不稳。这里**走产品入口**（`agent.dispatch`，
+AG-UI 那一层的 `ReinjectSystemPrompt` 照样在），用产品的模型类（`EffortRetryModel`），只在最底层（`/chat/completions` 那一下）把发出去
+的请求原样记下来——不直接调 `_map_messages` 下结论。
+
+排法：总说明、工具 → 技能清单 → 整段历史 → **这一轮会变的那一段**（焦点、前情提要、本轮上下文清单、方向、提议结局）→ 作者这一轮的话。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from pathlib import Path
+from typing import Any
+
+import httpx2
+import pytest
+
+import backend.agent as agent_module
+import backend.settings as settings_module
+from backend.settings import app_data_dir
+
+THREAD = "cache-thread"
+ROUND_MARK = "本轮开场上下文清单"
+SECRET = "sk-test-secret-must-not-reach-the-log-7f3a"
+
+
+@pytest.fixture(autouse=True)
+def _fresh_provider_memory(monkeypatch: pytest.MonkeyPatch) -> None:
+    """「哪一家点名不认哪一项」是进程里记住的；每条测试从头记。"""
+    monkeypatch.setattr(settings_module, "_EFFORT_CEILING", {})
+    monkeypatch.setattr(settings_module, "_CACHE_KEY_UNSUPPORTED", set())
+
+
+def _chunk(delta: dict[str, Any] | None, finish: str | None = None, usage: dict[str, Any] | None = None) -> str:
+    payload: dict[str, Any] = {"id": "c", "object": "chat.completion.chunk", "created": 0, "model": "demo",
+                               "choices": [] if delta is None else [{"index": 0, "delta": delta, "finish_reason": finish}]}
+    if usage is not None:
+        payload["usage"] = usage
+    return "data: " + json.dumps(payload) + "\n\n"
+
+
+def _model(requests: list[dict[str, Any]], *, read_first: bool = False, usage: dict[str, Any] | None = None,
+           reject_cache_key: bool = False) -> Any:
+    """一个假服务商：记下每一次请求的请求体，按次序回话。
+
+    - `read_first`：第一次请求回一个 `read_chapter(c3)` 的工具调用（历史里有一大段工具回来的正文，和真聊天一个体量）；
+    - `usage`：每一次回话最后带一段用量（服务商在 `stream_options.include_usage` 下就是这么给的）；
+    - `reject_cache_key`：请求里带了 `prompt_cache_key` 就 400，错误里点名它（不认这个参数的兼容服务商就这么回）。
+    """
+    from openai import AsyncOpenAI
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        requests.append(body)
+        if reject_cache_key and "prompt_cache_key" in body:
+            return httpx2.Response(400, json={"error": {"message": "Unrecognized request argument supplied: prompt_cache_key",
+                                                        "type": "invalid_request_error"}})
+        if read_first and len(requests) == 1:
+            call = {"index": 0, "id": "call-read", "type": "function",
+                    "function": {"name": "read_chapter", "arguments": json.dumps({"chapter_id": "c3"})}}
+            text = _chunk({"role": "assistant", "tool_calls": [call]}) + _chunk({}, "tool_calls")
+        else:
+            text = _chunk({"role": "assistant", "content": f"第 {len(requests)} 次回答"}) + _chunk({}, "stop")
+        if usage is not None:
+            text += _chunk(None, usage=usage)
+        return httpx2.Response(200, headers={"content-type": "text/event-stream"}, content=(text + "data: [DONE]\n\n").encode())
+
+    client = AsyncOpenAI(base_url="http://fake/v1", api_key=SECRET,
+                         http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+    return settings_module.EffortRetryModel("demo", provider=OpenAIProvider(openai_client=client))
+
+
+def _round(package: Path, run_id: str, user_message: str, context_text: str) -> None:
+    """走产品入口发一轮（焦点在第 3 章、带前情提要），把回包读完。"""
+    from starlette.requests import Request
+
+    body = json.dumps({
+        "threadId": THREAD, "runId": run_id,
+        "messages": [{"id": run_id, "role": "user", "content": user_message}],
+        "tools": [], "context": [], "forwardedProps": {"contextText": context_text, "includeRecap": True},
+    }, ensure_ascii=False).encode()
+    count = 0
+
+    async def receive() -> dict[str, object]:
+        nonlocal count
+        count += 1
+        if count == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        await asyncio.sleep(3600)
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    async def run() -> None:
+        request = Request({"type": "http", "method": "POST", "path": "/agent/chat", "headers": [], "query_string": b""}, receive)
+        response = await agent_module.dispatch(request, str(package), thread_id=THREAD, now_time_id="t3",
+                                               focus={"kind": "chapter", "id": "c3"})
+        chunks = [chunk async for chunk in response.body_iterator]
+        assert "RUN_ERROR" not in "".join(c.decode() if isinstance(c, bytes) else c for c in chunks)
+
+    asyncio.run(run())
+
+
+def _put_skills() -> None:
+    for folder, name, description in (("style", "文风", "写打斗时看"), ("names", "起名", "给新人物起名时看")):
+        skill = app_data_dir() / "skills" / folder
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text(f"---\nname: {name}\ndescription: {description}\n---\n正文", encoding="utf-8")
+
+
+def _main(requests: list[dict[str, Any]]) -> list[list[dict[str, Any]]]:
+    """对话那几次请求（带着工具的）。读章时顺手写摘要那一下是另一次请求、不带工具，不算。"""
+    return [request["messages"] for request in requests if "tools" in request]
+
+
+def _is_round_text(message: dict[str, Any]) -> bool:
+    return message["role"] == "system" and ROUND_MARK in str(message.get("content"))
+
+
+def _without_round_text(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [message for message in messages if not _is_round_text(message)]
+
+
+CONTEXTS = ["【当前章】第3章 青绫纸（第一轮）", "【当前章】第3章 青绫纸\n【选区】雨落到第三更", "【当前章】第3章 青绫纸\n【笔记】第三轮多带的一张"]
+
+
+def _three_rounds(package: Path, monkeypatch: pytest.MonkeyPatch) -> list[list[dict[str, Any]]]:
+    _put_skills()
+    requests: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _model(requests, read_first=True))
+    for at, context in enumerate(CONTEXTS, start=1):
+        _round(package, f"run-{at}", f"第{at}轮：请看看这一章", context)
+    main = _main(requests)
+    # 第 1 轮两次（读章前、读章回来之后），第 2、3 轮各一次。
+    assert len(main) == 4
+    return main
+
+
+def test_rounds_after_the_first_open_with_everything_the_previous_round_sent_except_its_own_round_text(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """判据：第 2、3 轮发出去的，从开头一直到上一轮那几条（含整段历史），和上一轮发出去的逐字一样；会变的那一段只出现在历史之后。
+
+    「上一轮那几条」不含上一轮自己那一段开场：它不存进历史（`save_round` 只存这一轮模型的回复起那几条，作者那句另存），下一轮重放时
+    不在了——所以拿上一轮去掉它那一段之后的整串，和这一轮开头比。
+    """
+    first_before_read, first_after_read, second, third = _three_rounds(seeded, monkeypatch)
+
+    # 同一轮里，读章回来那一次的开头就是读章前那一次的整串。
+    assert first_after_read[:len(first_before_read)] == first_before_read
+    for previous, current in ((first_after_read, second), (second, third)):
+        kept = _without_round_text(previous)
+        assert current[:len(kept)] == kept
+    # 第 3 轮的开头一直对到第 1 轮读回来的那一章（一大段工具回来的正文），不是只对到系统提示。
+    tool_return = next(message for message in third if message["role"] == "tool")
+    assert "雨落到第三更才停" in tool_return["content"]
+
+
+def test_round_text_sits_right_before_this_rounds_words_and_nowhere_else(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """语义不变：模型照样收到焦点、前情提要、本轮上下文清单，只是挪到了整段历史之后、作者这一轮的话正前面。"""
+    requests = _three_rounds(seeded, monkeypatch)
+    rounds = [requests[0], requests[2], requests[3]]
+    for at, messages in enumerate(rounds, start=1):
+        marked = [index for index, message in enumerate(messages) if _is_round_text(message)]
+        assert len(marked) == 1, messages
+        [where] = marked
+        assert messages[where + 1] == {"role": "user", "content": f"第{at}轮：请看看这一章"}
+        assert where == len(messages) - 2
+        # 前面只有系统提示、技能和历史：没有哪一条带着焦点、前情提要、上下文清单。
+        for earlier in messages[:where]:
+            for words in ("当前焦点是", "前情提要", ROUND_MARK):
+                assert words not in str(earlier.get("content")), earlier
+        said = str(messages[where]["content"])
+        assert "当前焦点是chapter，id 为 c3。" in said
+        assert "前情提要" in said
+        assert CONTEXTS[at - 1] in said
+    # 读章回来那一次：那一段还在作者那句话正前面（同一轮里不挪）。
+    assert _is_round_text(requests[1][3]) and requests[1][4]["role"] == "user"
+
+
+def test_skills_section_is_the_same_text_in_the_same_place_every_round(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """技能清单只在作者改了技能才变：每一轮拼出来逐字一样（按名字排、不带时间），摆在系统提示后面、历史前面。"""
+    requests = _three_rounds(seeded, monkeypatch)
+    skills = [messages[2] for messages in requests]
+    assert skills[0]["role"] == "system"
+    assert skills[0]["content"].startswith("可用技能（作者放进技能文件夹的做法说明，按需取用）：\n- 文风：写打斗时看\n- 起名：给新人物起名时看")
+    assert all(one == skills[0] for one in skills)
+
+
+def test_every_round_carries_the_thread_id_as_the_prompt_cache_key(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _model(requests))
+    _round(seeded, "run-1", "第1轮", "")
+    _round(seeded, "run-2", "第2轮", "")
+    assert [request.get("prompt_cache_key") for request in requests if "tools" in request] == [THREAD, THREAD]
+
+
+def test_a_provider_that_names_prompt_cache_key_as_unsupported_is_retried_without_it_and_remembered(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """不认这个参数的服务商点名拒了：这一次去掉它重发（作者看不到报错），下一轮起不再带。"""
+    requests: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _model(requests, reject_cache_key=True))
+    _round(seeded, "run-1", "第1轮", "")
+    _round(seeded, "run-2", "第2轮", "")
+    sent = [request.get("prompt_cache_key") for request in requests if "tools" in request]
+    # 第 1 轮：带着被拒（400）→ 去掉重发；第 2 轮：一开始就不带。
+    assert sent == [THREAD, None, None]
+
+
+def test_an_error_that_does_not_name_prompt_cache_key_is_not_retried(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """只认点名：别的 400 照常往上抛，不去掉参数乱重发。"""
+    from openai import AsyncOpenAI
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    requests: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(json.loads(request.content))
+        return httpx2.Response(400, json={"error": {"message": "context length exceeded", "type": "invalid_request_error"}})
+
+    client = AsyncOpenAI(base_url="http://fake/v1", api_key=SECRET, http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+    monkeypatch.setattr(agent_module, "configured_model",
+                        lambda: settings_module.EffortRetryModel("demo", provider=OpenAIProvider(openai_client=client)))
+    with pytest.raises(AssertionError):
+        _round(seeded, "run-1", "第1轮", "")
+    assert [request.get("prompt_cache_key") for request in requests] == [THREAD]
+    assert settings_module._CACHE_KEY_UNSUPPORTED == set()
+
+
+def test_effort_step_down_and_cache_key_drop_share_one_retry_loop(monkeypatch: pytest.MonkeyPatch) -> None:
+    """两项都被点名（思考深度要 `max` 这家没这么高、缓存键这家不认）：`max` 先退到 `high`、缓存键整格去掉，各记各的；下一轮一次就过。
+
+    这一个循环是两单并起来的（思考深度五档那一单的「高档先退 high、记上限」，提示词缓存这一单的「缓存键点名被拒去掉并记住」）。
+    证伪：缓存键那一支丢了，红在第一轮（被拒那一下直接抛出来）；思考深度退回「被拒就整格扔掉」，红在第一轮第二次请求带的是不是 `high`。
+    """
+    from pydantic_ai.messages import ModelRequest, ModelResponse, UserPromptPart
+    from pydantic_ai.models import ModelRequestParameters
+    from pydantic_ai.providers.openai import OpenAIProvider
+
+    calls: list[dict[str, Any]] = []
+
+    async def fake_create(self: Any, messages: Any, stream: Any, model_settings: Any, request_parameters: Any) -> Any:
+        sent = dict(model_settings)
+        calls.append(sent)
+        if sent.get("openai_reasoning_effort") in {"xhigh", "max"}:
+            raise RuntimeError("400 invalid value for reasoning_effort: max")
+        if "openai_prompt_cache_key" in sent:
+            raise RuntimeError("400 Unrecognized request argument supplied: prompt_cache_key")
+        return ModelResponse(parts=[])
+
+    monkeypatch.setattr("pydantic_ai.models.openai.OpenAIChatModel._completions_create", fake_create)
+    model = settings_module.EffortRetryModel("demo", provider=OpenAIProvider(api_key="-"))
+    messages = [ModelRequest([UserPromptPart(content="hello")])]
+    wanted = {"openai_reasoning_effort": "max", "openai_prompt_cache_key": THREAD}
+
+    def sent() -> list[tuple[Any, Any]]:
+        return [(one.get("openai_reasoning_effort"), one.get("openai_prompt_cache_key")) for one in calls]
+
+    asyncio.run(model.request(messages, wanted, ModelRequestParameters()))  # type: ignore[arg-type]
+    assert sent() == [("max", THREAD), ("high", THREAD), ("high", None)]
+    calls.clear()
+    asyncio.run(model.request(messages, wanted, ModelRequestParameters()))  # type: ignore[arg-type]
+    assert sent() == [("high", None)]
+
+
+@pytest.mark.parametrize(
+    ("usage", "hit"),
+    [
+        # OpenAI 那种：命中数在 `prompt_tokens_details.cached_tokens`，pydantic-ai 映射成 `cache_read_tokens`。
+        ({"prompt_tokens": 1200, "completion_tokens": 30, "total_tokens": 1230, "prompt_tokens_details": {"cached_tokens": 1000}}, 1000),
+        # DeepSeek 那种：顶层的 `prompt_cache_hit_tokens`，pydantic-ai 没映射，从原始用量里取。
+        ({"prompt_tokens": 1200, "completion_tokens": 30, "total_tokens": 1230,
+          "prompt_cache_hit_tokens": 800, "prompt_cache_miss_tokens": 400}, 800),
+    ],
+)
+def test_each_round_logs_one_usage_line_with_the_cache_hits_and_nothing_secret(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, usage: dict[str, Any], hit: int,
+) -> None:
+    requests: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _model(requests, usage=usage))
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    _round(seeded, "run-1", "作者这一轮的私话：青绫纸的来历", "【当前章】第3章 青绫纸\n【选区】雨落到第三更才停")
+    lines = [record.getMessage() for record in caplog.records if record.getMessage().startswith("agent usage:")]
+    assert len(lines) == 1, lines
+    [line] = lines
+    assert f"thread={THREAD}" in line
+    assert "requests=1 input_tokens=1200" in line
+    assert f"cache_hit_tokens={hit}" in line
+    assert "output_tokens=30" in line
+    # 只记数：key、作者的话、上下文清单、正文一个字都不进日志。
+    logged = caplog.text
+    for secret in (SECRET, "作者这一轮的私话", "青绫纸的来历", "雨落到第三更才停"):
+        assert secret not in logged

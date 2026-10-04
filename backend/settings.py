@@ -641,6 +641,9 @@ def effective_reasoning_effort(value: object) -> str:
 # 等于把作者选的「想深一点」悄悄换成了服务商的默认（作者 10-05 那一单，CONTROL 定的口径：先退到 `high`）。
 _EFFORT_CEILING: dict[tuple[str, str], str | None] = {}
 
+_CACHE_KEY_UNSUPPORTED: set[tuple[str, str]] = set()
+"""点名不认 `prompt_cache_key` 的那几家（`base_url`, 模型名）：此后不再带。这一格没有档可退，被拒一次就整格不发。"""
+
 
 def should_retry_reasoning_effort(exc: Exception, model_settings: Any) -> bool:
     """Retry only when the provider explicitly names the unsupported parameter."""
@@ -656,7 +659,62 @@ def _effort_step_down(rejected: str) -> str | None:
     return "high" if _effort_rank(rejected) > _effort_rank("high") else None
 
 
+def should_retry_prompt_cache_key(exc: Exception, model_settings: Any) -> bool:
+    """同推理强度那一档：服务商点名不认 `prompt_cache_key`，才去掉它重发。没点名的错照常往上抛。"""
+    return "prompt_cache_key" in str(exc).lower() and "openai_prompt_cache_key" in model_settings
+
+
+def round_instructions_last(
+    openai_messages: list[Any], messages: list[ModelMessage], parts: list[Any] | None, profile: Any,
+) -> list[Any]:
+    """把这一轮会变的那一段开场挪到**历史之后、作者这一轮的话前面**（作者 10-05：提示词缓存）。
+
+    pydantic-ai 把 `instructions` 的每一段各做成一条 system 消息，**一律插在开头那几条 system 后面、整段历史前面**。几家服务商都按
+    「请求开头一模一样的那一段」自动缓存，而开场里焦点、前情提要、本轮上下文清单、方向、提议结局每一轮都变——留在开头的话，从它起往
+    后整段历史每轮都按原价重算。
+
+    哪一段是「这一轮会变的」由 pydantic-ai 自己记：`agent.dispatch` 把它当函数传进去，记成 `dynamic=True`（固定的「可用技能」是字面
+    字符串，`dynamic=False`，照旧留在开头）。挪到的位置认的是**这一轮作者那句话**：消息里最后一个 `UserPromptPart` 的原文，在发出去的
+    那一串里最后一次出现的那一条（工具来回、重试提示混在后面也认得准）。
+
+    认不出来就原样不动：这家服务商不收多条 system（pydantic-ai 会把开头那几条并成一条，见 `openai_chat_supports_multiple_system_messages`）、
+    作者那句不是一段纯文字、找不到那一条——挪错位置比不挪更糟。
+    """
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    dynamic = [part.content for part in parts or [] if getattr(part, "dynamic", False)]
+    if not dynamic or not profile.get("openai_chat_supports_multiple_system_messages", True):
+        return openai_messages
+    user_text = next(
+        (part.content for message in reversed(messages) if isinstance(message, ModelRequest)
+         for part in reversed(message.parts) if isinstance(part, UserPromptPart)),
+        None,
+    )
+    if not isinstance(user_text, str):
+        return openai_messages
+    role = profile.get("openai_system_prompt_role", None) or "system"
+    kept = list(openai_messages)
+    moved: list[Any] = []
+    for content in dynamic:
+        at = next((i for i, one in enumerate(kept) if one.get("role") == role and one.get("content") == content), None)
+        if at is None:
+            return openai_messages
+        moved.append(kept.pop(at))
+    target = next((i for i in range(len(kept) - 1, -1, -1)
+                   if kept[i].get("role") == "user" and kept[i].get("content") == user_text), None)
+    if target is None:
+        return openai_messages
+    return [*kept[:target], *moved, *kept[target:]]
+
+
 class EffortRetryModel(OpenAIChatModel):
+    async def _map_messages(self, messages: Any, model_request_parameters: ModelRequestParameters, *,
+                            model_settings: Any = None) -> Any:
+        mapped = await super()._map_messages(messages, model_request_parameters, model_settings=model_settings)
+        return round_instructions_last(
+            mapped, list(messages), self._get_instruction_parts(messages, model_request_parameters), self.profile,
+        )
+
     async def _completions_create(self, messages: list[ModelMessage], stream: bool,
                                   model_settings: OpenAIChatModelSettings,
                                   model_request_parameters: ModelRequestParameters) -> Any:
@@ -670,18 +728,27 @@ class EffortRetryModel(OpenAIChatModel):
                 settings.pop("openai_reasoning_effort", None)
             elif _effort_rank(wanted) > _effort_rank(ceiling):
                 settings["openai_reasoning_effort"] = ceiling
+        if key in _CACHE_KEY_UNSUPPORTED:
+            settings.pop("openai_prompt_cache_key", None)
+        # 被点名的那一项退一步重发，并记住这一家（下一轮起照记住的发）：思考深度 `xhigh` / `max` 先退到 `high`、再被拒就整格不发；
+        # 缓存键没有档可退，被拒就整格不发。两项都可能被点名，一次只动一项；每次重发都比上一次少一档或少一项，转不了几圈。
         while True:
             try:
                 return await super()._completions_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload,arg-type]
             except Exception as exc:
-                if not should_retry_reasoning_effort(exc, settings):
-                    raise
-                lower = _effort_step_down(str(settings["openai_reasoning_effort"]))
-                _EFFORT_CEILING[key] = lower
-                if lower is None:
-                    settings.pop("openai_reasoning_effort", None)
-                else:
-                    settings["openai_reasoning_effort"] = lower
+                if should_retry_reasoning_effort(exc, settings):
+                    lower = _effort_step_down(str(settings["openai_reasoning_effort"]))
+                    _EFFORT_CEILING[key] = lower
+                    if lower is None:
+                        settings.pop("openai_reasoning_effort", None)
+                    else:
+                        settings["openai_reasoning_effort"] = lower
+                    continue
+                if should_retry_prompt_cache_key(exc, settings):
+                    _CACHE_KEY_UNSUPPORTED.add(key)
+                    settings.pop("openai_prompt_cache_key", None)
+                    continue
+                raise
 
 
 def write_agent(package: str | Path | None = None, profile_id: str | None = None, model: str | None = None,
