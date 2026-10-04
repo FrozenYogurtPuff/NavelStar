@@ -124,11 +124,12 @@ import {
 import type { ChangeItemView, ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
-import { ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveShadowOf } from "../liveShadow";
+import { ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
 import {
-  LiveFields,
+  LiveCharDiff,
   LiveGhostRow,
+  LiveHit,
   LiveName,
   liveMarkClass,
   liveMarkLabel,
@@ -1596,7 +1597,11 @@ function StructureTree({
                                 <span className="block truncate">
                                   <LiveName mark={beatMark} title={beat.title} />
                                 </span>
-                                <LiveFields mark={beatMark} />
+                                {/*
+                                  ~~`<LiveFields mark={beatMark} />`（一行「范围从「…」到「…」」）~~：行上只画它平时显示的那几格（作者 10-05，
+                                  规矩在 `LiveCell` 头上）。这一行显示的是节拍名和字数，**范围平时显示在正文里**（节拍色带），改范围那一条的
+                                  前后也已经画在那儿（`liveBandsOf`：旧范围红、新范围绿）。这一行只靠底色说「这一拍被动了」。
+                                */}
                               </span>
                             )}
                             {/*
@@ -5946,6 +5951,12 @@ export function WriteSurface() {
   };
 
   /** 抬头那三行里的后两行：号和名。取的是侧栏那一行用的同一个函数。 */
+  /**
+   * live 正看着的那一条要是给这一章改名（`chapter.rename`），名字那一格的前后；不是就 `null`。画在抬头那一行名字上——章名平时显示
+   * 在两处（侧栏章那一行、这里），两处都画（作者 10-05 那条规矩：每一格的 diff 画在它平时显示的地方）。~~从前只有侧栏那一行画~~，
+   * 抬头这里还是旧名（10-05 自查）。按 `subject` 认这一章（`liveFieldsOf`）。
+   */
+  const liveTitle = liveFieldsOf(session.liveLayers, chapter.id).find((one) => one.key === "title") ?? null;
   const { number: chapterNumber, name: chapterName } = chapterHeading(
     session.planWork,
     chapter.id,
@@ -6148,7 +6159,13 @@ export function WriteSurface() {
                       {/* 抬头这一格早就有兜底了，这一单只把那三个字换成
                           `model.ts` 里的常量——同一个词在屏幕上有三处画法（这里、
                           侧栏、`chapterLabel`），拆成三份字面量就会各改各的。 */}
-                      {chapterName === "" ? (
+                      {liveTitle !== null ? (
+                        <span data-live-chapter-title="">
+                          <LiveHit>
+                            <LiveCharDiff before={liveTitle.before} after={liveTitle.after} />
+                          </LiveHit>
+                        </span>
+                      ) : chapterName === "" ? (
                         <span className="text-[#c3b8ab]">{UNNAMED_CHAPTER}</span>
                       ) : (
                         chapterName

@@ -410,7 +410,7 @@ describe("节拍行上的影子", () => {
     expect(beatsOf("c3").map((one) => one.id)).toEqual(order);
   });
 
-  it("改范围：那一行上逐字 diff，真实范围没动", () => {
+  it("改范围：那一行只靠底色说「被动了」、不画范围那一格；真实范围没动", () => {
     openAtC3();
     const was = beatsOf("c3").find((one) => one.id === "b5")?.range;
     pick(
@@ -425,10 +425,12 @@ describe("节拍行上的影子", () => {
 
     expect(beatRow("b5").dataset.liveMark).toBe("changed");
     expect(beatsOf("c3").find((one) => one.id === "b5")?.range).toEqual(was);
-    // 范围那一格（「范围从「…」到「…」」）带 pre-wrap：行内有换行时照样换行，照旧最多两行。
-    const field = beatRow("b5").querySelector('[data-live-field="range"]') as HTMLElement;
-    expect(field).toHaveClass("whitespace-pre-wrap");
-    expect(field).toHaveClass("line-clamp-2");
+    /*
+      ~~那一行上另起一行「范围从「…」到「…」」~~（作者 10-05 的规矩：行上只画它平时显示的那几格）。节拍那一行显示的是节拍名和字数，
+      范围平时显示在正文里（节拍色带），改范围那一条的前后画在色带上（`liveBandsOf`，`liveShadow.test.ts` 守着）。
+    */
+    expect(beatRow("b5").textContent).not.toContain("范围");
+    expect(beatRow("b5").querySelector("[data-diff]")).toBeNull();
   });
 
   it("拆：被拆的那一拍标出来，切出来的新拍在它后面画绿影", () => {
@@ -1055,6 +1057,36 @@ describe("故事计划页 · 节点树上的影子", () => {
     expect(session().planFocusId).toBeNull();
   });
 
+  /**
+   * 改计划节点正文（`plan.node.body`，整格 value）：画在**节点详情的正文那一框里**（作者 10-05 那条规矩：每一格的 diff 画在它平时显示
+   * 的地方）。~~从前哪儿都没画~~——落点把人带到这个节点，正文框里还是原样（10-05 自查）。节点那一行、链上那张卡只显示一行正文预览，
+   * 改的字不搬过去。
+   */
+  it("改正文：节点详情的正文那一框画 diff、打不进字；节点那一行和链上那张卡上不多一个字", () => {
+    open("plan");
+    pick(
+      item({
+        id: "nb9",
+        kind: "plan.node.body",
+        target: { id: "n1" },
+        payload: { description: "以夜试入职。\n不提北衙旧事，先查青绫纸。" },
+        base: { exists: true, body: "以夜试入职，不提北衙旧事。" },
+      }),
+    );
+    expect(session().nodeId).toBe("n1");
+    const body = document.querySelector("[data-live-node-body]") as HTMLElement;
+    expect(body, "节点详情的正文那一框没画 diff").not.toBeNull();
+    expect(body).toHaveClass("whitespace-pre-wrap");
+    const added = Array.from(body.querySelectorAll('[data-diff="added"]')).map((one) => one.textContent).join("");
+    expect(added).toContain("先查青绫纸");
+    expect(body.querySelectorAll('[data-newline="added"]')).toHaveLength(1);
+    expect(screen.queryByLabelText("节点正文")).toBeNull();
+    // 整页上带增删的字全在那一框里：节点那一行、链上那张卡一处都没有。
+    for (const one of Array.from(document.querySelectorAll("[data-diff]"))) {
+      expect(one.closest("[data-live-node-body]"), `「${one.textContent}」画到了正文框外面`).not.toBeNull();
+    }
+  });
+
   it("新添：落点后面画绿影，真实的节点一个没多", () => {
     open("plan");
     const before = realNodes();
@@ -1488,6 +1520,41 @@ describe("时间轴 · 补两个闸", () => {
 /* ==========================================================================
  * L7：世界观页（资料卡 + 关系卡）
  * ========================================================================== */
+
+describe("正文抬头的章名", () => {
+  /**
+   * 章名平时显示在两处：侧栏章那一行、正文抬头。改名那一条两处都画（作者 10-05 的规矩：每一格的 diff 画在它平时显示的地方）。~~从前
+   * 只有侧栏那一行画~~，抬头还是旧名（10-05 自查）。
+   */
+  it("改名：抬头那一行名字也画逐字 diff，和侧栏那一行同一份前后", () => {
+    open("write");
+    pick(renameItem);
+    const heading = screen.getByRole("heading", { level: 1 });
+    const title = heading.querySelector("[data-live-chapter-title]");
+    expect(title, "抬头那一行名字没画 diff").not.toBeNull();
+    expect(Array.from(title?.querySelectorAll('[data-diff="removed"]') ?? []).map((one) => one.textContent).join("")).toBe("纸");
+    // 侧栏那一行同一份前后。
+    expect(chapterRow("c3").querySelector('[data-diff="removed"]')?.textContent).toBe("纸");
+    // 真实的名字一个字没改。
+    expect(session().planWork.chapters.find((one) => one.id === "c3")?.title).toBe("青绫纸");
+  });
+
+  it("改的是别的章：抬头这一章照旧是原名", () => {
+    open("write");
+    pick(
+      item({
+        id: "r2",
+        kind: "chapter.rename",
+        target: { chapterId: "c1" },
+        payload: { chapterId: "c1", title: "入巡夜司" },
+        base: { title: "入司" },
+      }),
+    );
+    // 落点切到了 c1；手动切回 c3，抬头不该画 c1 那一条。
+    act(() => session().setChapterId("c3"));
+    expect(screen.getByRole("heading", { level: 1 }).querySelector("[data-live-chapter-title]")).toBeNull();
+  });
+});
 
 describe("资料卡上的影子", () => {
   const editItem = () =>

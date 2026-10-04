@@ -49,9 +49,9 @@ import {
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
 import { LAYER } from "../layers";
-import { conceptGhostsOf, ghostsAfter, liveFieldsOf, liveShadowOf, NO_SHADOW, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
+import { conceptGhostsOf, ghostsAfter, liveFieldsOf, liveShadowOf, liveValueOf, NO_SHADOW, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
-import { LiveCell, LiveCharDiff, LiveFields, LiveGhostCapsule, LiveGhostCard, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { LiveCell, LiveCharDiff, LiveGhostCapsule, LiveGhostCard, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { MaterialCardLayout } from "./CardLayout";
 import { ProposedCard } from "./ProposedCard";
@@ -1074,7 +1074,8 @@ function NodeTree({
         <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: currentWork.lines.find((line) => line.id === node.lineId)?.color ?? "#999" }} />
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-medium text-[#403a35]"><span className="mr-1.5 text-[#a29487]">{nodeNumber(currentWork, node.id)}</span><LiveName mark={mark} title={node.title} />{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</span>
-          <LiveFields mark={mark} />
+          {/* ~~`<LiveFields mark={mark} />`~~：行上只画它平时显示的那几格（`LiveCell` 头上那条规矩，作者 10-05）。这一行显示名字和一行
+              正文预览；计划节点原地改的只有正文（`plan.node.body`，整格 value），它画在节点详情的正文框里，不搬到这一行来。 */}
           <span className="mt-1 block line-clamp-1 text-[13px] text-[#978c82]">{node.body || "未写正文"}</span>
           <span className="mt-2 flex items-center gap-2 text-[12px] text-[#a0958a]"><Tag tone="paper" className={derivedTimeRange(currentWork, node.id)?.derived ? "opacity-55" : ""}>{outlineTimeLabel(currentWork, node)}</Tag>{refs.spans.length > 0 ? <span className={refs.derived ? "opacity-55" : ""}>{refs.spans.map((span) => spanLabel(currentWork, span)).join("、")}</span> : <span className="opacity-55">尚未对应正文</span>}</span>
         </span>
@@ -1242,7 +1243,7 @@ function NodeCard({
           <span className="block text-[12px] font-semibold tracking-[0.08em] text-[#a29487]">{nodeNumber(currentWork, node.id)}</span>
           <span className="mt-1 block line-clamp-2 text-[16px] font-medium leading-5 text-[#403a35]"><LiveName mark={mark} title={node.title} /></span>
           {markLabel !== undefined && <span className="mt-1 inline-block rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">{markLabel}</span>}
-          <LiveFields mark={mark} />
+          {/* ~~`<LiveFields mark={mark} />`~~：同节点树那一行（规矩在 `LiveCell` 头上）。 */}
           {!context && <span className="mt-1 block line-clamp-3 text-[12px] leading-4 text-[#988c81]">{node.body || "未写正文"}</span>}
         </button>
       </div>
@@ -1346,6 +1347,8 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
    * 说法。`readOnly` 只是让作者一眼看出来，**真的闸是每个处理器开头那一句**。
    */
   const locked = session.liveLocked;
+  /** live 正看着的那一条要是改这个节点的正文（`plan.node.body`），它的前后；不是就 `null`。画在下面正文那一框里。 */
+  const liveBody = liveValueOf(session.liveLayers, node.id);
   const openPicker = usePicker();
   const [refEditorOpen, setRefEditorOpen] = useState(false);
   const [draftFrom, setDraftFrom] = useState<NarrativePoint | null>(null);
@@ -1413,7 +1416,21 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
     <aside className="rounded-2xl border border-[#dfd5ca] bg-[#fffdf9] p-5 shadow-[0_5px_18px_rgba(73,58,43,0.06)]">
       <div className="flex items-center justify-between"><Kicker className="text-[#a0958a]">节点详情</Kicker><TinyButton onClick={() => onDelete(node)} className="h-7 rounded-lg border border-[#e9caca] px-2 text-[#a66060]">删除</TinyButton></div>
       <input aria-label="节点标题" readOnly={locked} value={node.title} onChange={(event) => { if (locked) return; session.updateNode(node.id, { title: event.target.value }); }} className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[25px] leading-tight text-[#2d3733] outline-none focus:border-[#d4b277]" />
+      {/*
+        正文那一框画 live 正看着的那一条「改计划节点正文」（`plan.node.body`，整格 value）。~~从前哪儿都没画~~：落点把人带到这个节点，
+        正文框里还是原样，侧栏那一条说的改动屏幕上一个字都没有（10-05 自查查出来的）。规矩同资料卡（作者 10-05：「正文部分要显示正文
+        的diff」）：每一格的 diff 画在它平时显示的地方；有 diff 时这一框整块换成只读的红删绿增（照大纲页 `OutlineDiff`），打不进字。
+        按 `subject` 认这个节点（`liveValueOf`）。
+      */}
+      {liveBody !== null ? (
+        <LiveHit className="block w-full">
+          <div data-live-node-body="" className="mt-4 h-28 w-full overflow-y-auto whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c]">
+            <LiveCharDiff before={liveBody.before} after={liveBody.after} />
+          </div>
+        </LiveHit>
+      ) : (
       <textarea aria-label="节点正文" readOnly={locked} value={node.body} onChange={(event) => { if (locked) return; session.updateNode(node.id, { body: event.target.value }); }} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
+      )}
       <Rule className="my-5 text-[#d8cfc4]" />
       <div className="space-y-4 text-[13px]">
         {/* 0 条就整条不渲染：一个写着「计划检查 · 0」的空壳，是让作者每次都
