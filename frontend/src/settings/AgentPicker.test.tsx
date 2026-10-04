@@ -302,6 +302,51 @@ describe("思考深度 · 五档滑动条", () => {
     expect(sent.filter((one) => one === "xhigh")).toHaveLength(1);
   });
 
+  /**
+   * 排着队发：第一笔回来得晚，第二笔也得等它回来才发——后端最后存下的才是作者最后选的那一档。
+   * 证伪：不排队（两笔一起发），第二笔先落盘、晚到的第一笔压回去，红在最后那一句。
+   */
+  it("第一笔回来得晚：第二笔等它回来才发，后端最后存下的是最后选的那一档", async () => {
+    const applied: string[] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    const calls: Call[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        calls.push({ url, init });
+        if (url.endsWith("/settings/agent")) {
+          const body = JSON.parse(String(init?.body)) as { reasoningEffort: string };
+          if (first) {
+            first = false;
+            await held;
+          }
+          // 后端照到达的先后写盘：最后写的那一个就是磁盘上的。
+          applied.push(body.reasoningEffort);
+          return json(200, { saved: true });
+        }
+        if (url.endsWith("/settings/model")) return json(200, STORED);
+        throw new Error(`没有预料到的请求：${url}`);
+      }),
+    );
+    render(<AgentPicker />);
+    fireEvent.click(await screen.findByRole("button", { name: "思考深度：mid" }));
+
+    fireEvent.change(slider(), { target: { value: "2" } });
+    await waitFor(() => expect(calls.filter((call) => call.url.endsWith("/settings/agent"))).toHaveLength(1));
+    fireEvent.change(slider(), { target: { value: "4" } });
+    await settle();
+    release();
+
+    await waitFor(() => expect(applied).toHaveLength(2));
+    expect(applied).toEqual(["high", "max"]);
+    expect(trigger("max")).toBeInTheDocument();
+  });
+
   it("先存成一档、再存一档失败：退回的是存成的那一档，不是打开时的那一档", async () => {
     let fail = false;
     const calls = await renderPicker({}, () => (fail ? json(500, { detail: "写不进去" }) : json(200, { saved: true })));
