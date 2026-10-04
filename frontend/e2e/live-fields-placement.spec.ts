@@ -299,9 +299,10 @@ test("收尾 · 计划节点：改正文，链上那张卡、节点那一行的�
   expect(await shownInClamp(card, "added")).toBe(true);
   expect(await shownInClamp(card, "removed")).toBe(true);
   /*
-    行数照旧——**照旧的意思是跟不在 live 时一样**：这两处写的是 `block line-clamp-*`，`block` 在样式表里排在后面、顶掉了
-    `display: -webkit-box`，行数限制在真浏览器里本来就没生效（节点那一行算出来 `display: block`、长的正文摆了三行）。这一单没动它，
-    报告里交 CONTROL。所以这里只问红绿落在那一格露出来的那几行里，不问它被压成几行。
+    行数照旧——**照旧的意思是跟不在 live 时一样**。~~这两处写的是 `block line-clamp-*`，`block` 在样式表里排在后面、顶掉了
+    `display: -webkit-box`，行数限制在真浏览器里本来就没生效……这一单没动它，报告里交 CONTROL~~——10-05 fe 删了那几处的 `block`，
+    行数限制真的生效了；压成几行由 `line-clamp-and-live-rows.spec.ts` 量（一行 / 三行，先断字真比那么多行长）。这里照旧只问红绿落在
+    那一格露出来的那几行里。
   */
 
   // —— 节点那一行（左栏那棵树）：同一份，行数照旧一行。——
