@@ -592,6 +592,15 @@ describe("手动保存", () => {
     const calls = service();
     open({ onClose });
     await loaded();
+    /*
+      **计数起点放在打开面板那几条读都落地之后**（10-05）。~~`loaded()` 一出来就数~~：「当前」那一格的「自最近一份以来改了
+      什么」要等 `GET /history/current` 回来才挂上、挂上才发 `GET /history/compare?from=a1&to=current`。它和列表是两条路，满负载
+      时（load 30+）列表先画出来、那一条晚到，正好落进下面「一条都不发」的窗口（压到 load 45、200 次里红 4 次；红的那几次，
+      compare 整条测试只发了一次、全在起点之后——是打开时那一条晚到，不是 Esc 多发）。所以先等那一节读回来（它那句空清单的话
+      出来了，请求就一定已经发过），再数。
+    */
+    await detailPane().findByText("和最近一份没有差别。");
+    expect(calls.filter((call) => call.url.includes("/history/compare"))).toHaveLength(1);
     const before = calls.length;
 
     fireEvent.click(headerSave());

@@ -241,23 +241,43 @@ describe("live 胶囊的拖动条", () => {
     上一条的「挪到拖动条上」是同一拍里离开再进入，收起的计时器根本没机会走——把等待改成 0（离开立刻收）它照样绿（CONTROL 09-26 打的那一刀）。
     真手要走一段：计数到条中间隔着胶囊下沿和一道缝，挪过去要 100 来毫秒。这里按 120ms 真等，**不从 `SCRUB_CLOSE_MS` 推**：推出来的数会跟着
     常量一起变小，那一刀又红不了。
+
+    **120ms 走的是虚拟时间，不是真时钟**（10-05）。~~`await wait(120)` 真等~~：满负载时（load 30+）进程要是在 `mouseLeave`（组件起
+    250ms 那个收起计时器）和测试起 120ms 那个计时器之间被挂起超过 130ms，250ms 那个先到期，条在「途中」就被收掉——红的是机器忙，不是
+    产品（`mouseLeave` 之后同步空转 140ms，50 次红 50 次）。进 live 照旧用真计时器（等的是请求和渲染），从第一下悬停起只假
+    `setTimeout` / `clearTimeout`（同 `search.test.tsx`），两边的计时器在同一根虚拟时间上排先后。
   */
   it("从计数挪到拖动条途中（120ms）条一直在；离开两者 120ms 时还在，再过一会儿才收", async () => {
     stub(sixInThreeChapters());
     open();
     await enter(6);
-    fireEvent.mouseEnter(count());
-    fireEvent.mouseLeave(count());
-    await wait(120);
-    expect(scrubber()).not.toBeNull();
-    fireEvent.mouseEnter(scrubber() as HTMLElement);
-    await wait(400);
-    expect(scrubber()).not.toBeNull();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      fireEvent.mouseEnter(count());
+      fireEvent.mouseLeave(count());
+      act(() => {
+        vi.advanceTimersByTime(120);
+      });
+      expect(scrubber()).not.toBeNull();
+      fireEvent.mouseEnter(scrubber() as HTMLElement);
+      act(() => {
+        vi.advanceTimersByTime(400);
+      });
+      expect(scrubber()).not.toBeNull();
 
-    fireEvent.mouseLeave(scrubber() as HTMLElement);
-    await wait(120);
-    expect(scrubber()).not.toBeNull();
-    await waitFor(() => expect(scrubber()).toBeNull());
+      fireEvent.mouseLeave(scrubber() as HTMLElement);
+      act(() => {
+        vi.advanceTimersByTime(120);
+      });
+      expect(scrubber()).not.toBeNull();
+      // 再过一会儿才收：再推一个 `SCRUB_CLOSE_MS`，从离开算起就一定过了它（这一句只问「最后会收」，可以从常量推）。
+      act(() => {
+        vi.advanceTimersByTime(SCRUB_CLOSE_MS);
+      });
+      expect(scrubber()).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("分三段、段首是每一章的第一条；底下一行说当前这一条在哪一章", async () => {
