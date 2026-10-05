@@ -97,6 +97,14 @@ const test = base.extend<{ world: World; fixture: FixtureResult }>({
   },
 });
 
+/*
+  **这一份文件里的用例并行跑**（作者 10-05 嫌整套检查慢）。e2e 改成几个 worker 并行之后，整套的长度卡在这一份上：30 条（闭集一条 +
+  可应用那 29 类各一条）一条 7–9 秒，挤在一个 worker 里一条接一条，自己就 5–6 分钟（`Slow test file … (5.8m)`），worker 再加也不变快。
+  这 30 条互不相干：`world`、`fixture` 都是每条用例自己起的（上面那一段 `base.extend`，缺省按用例），模块顶上没有存东西、没有
+  `beforeAll`，谁先谁后都一样。所以只在这一份里放开（全局的 `fullyParallel` 不开，理由在 `playwright.config.ts`）。
+*/
+test.describe.configure({ mode: "parallel" });
+
 type FixtureResult = {
   readonly thread_id: string;
   readonly round_id: string;
