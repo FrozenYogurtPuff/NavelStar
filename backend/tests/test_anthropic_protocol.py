@@ -467,10 +467,11 @@ def test_the_author_saying_the_same_words_twice_puts_this_rounds_text_in_the_las
     users = [m for m, message in enumerate(third["messages"]) if message["role"] == "user"]
     first_user, last_user = third["messages"][users[0]], third["messages"][users[-1]]
     assert users[-1] == len(third["messages"]) - 1
-    # 本轮那一段在最后一条 user 里、那句「继续」正前面。
-    assert [block["text"] for block in last_user["content"]][-1] == "继续"
-    assert last_user["content"][-2]["text"].startswith(ROUND_TEXT_LEAD + "\n")
-    assert "第3轮的上下文" in last_user["content"][-2]["text"]
+    # 本轮那一段在最后一条 user 里、那句「继续」正前面：这一条正好两块。
+    texts = [block["text"] for block in last_user["content"]]
+    assert len(texts) == 2, f"最后一条 user 里没有本轮那一段：{texts}"
+    assert texts[1] == "继续"
+    assert texts[0].startswith(ROUND_TEXT_LEAD + "\n") and "第3轮的上下文" in texts[0]
     # 第一轮那条「继续」：开场盘点 + 那句话，和上一轮发出去的逐字一样，没夹进本轮那一段。
     assert [block["text"] for block in first_user["content"]][-1] == "继续"
     assert ROUND_MARK not in json.dumps(first_user, ensure_ascii=False)
