@@ -505,6 +505,33 @@ describe("页边协作接进 MarginPanel", () => {
     expect(screen.queryByText(/读取参考资料 · m1/)).not.toBeInTheDocument();
   });
 
+  it("笔记的标题从这一头就接上了 —— 摘要里是正文第一行，不是那条笔记的 id", async () => {
+    // `lookupCardLabel` 的第五支（2026-10-05，`read_note`），理由同上一条：族过滤那几条在 `toolSummary.test.ts` 的夹具查表上，
+    // 接线（`VariantAWrite.tsx` 里 `planWork.notes` 那两行）只有这一条盖得住。笔记没有单独的标题，名字是正文第一行（`noteTitle`）。
+    const id = "01ARZ3NDEKTSV4RRFFQ69G5FN1";
+    const book: Work = {
+      ...work,
+      notes: [{ id, body: "\n  青绫纸的来历  \n纸背有墨点。", createdAt: "2026-10-05T00:00:00Z", updatedAt: "2026-10-05T00:00:00Z", folderId: null }],
+    };
+    stubBackend([
+      { type: "TOOL_CALL_START", toolCallId: "tc1", toolCallName: "read_note" },
+      { type: "TOOL_CALL_ARGS", toolCallId: "tc1", delta: JSON.stringify({ title_or_id: id }) },
+      { type: "TOOL_CALL_END", toolCallId: "tc1" },
+      { type: "TOOL_CALL_RESULT", messageId: "tm1", toolCallId: "tc1", content: '{"ok":true}' },
+      { type: "TEXT_MESSAGE_START", messageId: "am1", role: "assistant" },
+      { type: "TEXT_MESSAGE_CONTENT", messageId: "am1", delta: "看过了。" },
+      { type: "TEXT_MESSAGE_END", messageId: "am1" },
+    ]);
+    openWrite(book);
+    goToChapter("青绫纸");
+    await waitFor(() => expect(screen.getByLabelText("对这一章说点什么")).toBeInTheDocument());
+    await ask("看看我那条笔记。");
+    await openProcessTabs();
+
+    await waitFor(() => expect(screen.getByText("读取笔记 · 青绫纸的来历")).toBeInTheDocument());
+    expect(screen.queryByText(new RegExp(`读取笔记 · ${id}`))).not.toBeInTheDocument();
+  });
+
   it("「带 N 个子节点」里那个数是整棵子树的后代数 —— 不含自己", async () => {
     // 这一条断的不是「接上了没有」，是**口径**。`subtreeOf` 含自己，接线那一侧的
     // `- 1` 少减一次，这一行就印成「带 3 个子节点」——一个只差一的数，而它正是作者
