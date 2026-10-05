@@ -110,12 +110,17 @@ def test_reading_a_new_chapter_the_author_turned_down_is_just_not_found(
         assert result[field] == on_empty, result
 
 
+@pytest.mark.parametrize("book", ["seeded", "empty_book"])
 @pytest.mark.parametrize("tool", ["read_chapter", "read_context_list"])
-def test_the_two_reads_that_take_a_chapter_title_also_know_the_new_chapters_title(seeded: Path, tool: str) -> None:
-    """`read_chapter`、`read_context_list` 的参数说明「给不出 id 时可以给准确的章名」：给提议里写的章名也认得出。"""
-    _new_chapter(seeded)
+def test_the_two_reads_that_take_a_chapter_title_also_know_the_new_chapters_title(
+    request: pytest.FixtureRequest, book: str, tool: str,
+) -> None:
+    """`read_chapter`、`read_context_list` 的参数说明「给不出 id 时可以给准确的章名」：给提议里写的章名也认得出。空书上 `read_chapter`
+    走的是外壳里 `_no_chapters` 那一道，那一道也得认章名。"""
+    package = cast(Path, request.getfixturevalue(book))
+    _new_chapter(package)
     read, field, _, _ = CHAPTER_READS[tool]
-    assert read(seeded, "夜巡")[field].startswith(CHAPTER_WORDS)
+    assert read(package, "夜巡")[field].startswith(CHAPTER_WORDS)
 
 
 @pytest.mark.parametrize("book", ["seeded", "empty_book"])
