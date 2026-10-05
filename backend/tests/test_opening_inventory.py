@@ -22,7 +22,14 @@ import backend.agent as agent_module
 import backend.settings as settings_module
 from backend import notes
 from backend.agent_tools import note_title, read_note
-from backend.collab import _connect, list_thread_summaries, load_history, load_thread, save_round, thread_opening
+from backend.collab import (
+    _connect,
+    list_thread_summaries,
+    load_history,
+    load_thread,
+    save_round,
+    thread_opening,
+)
 from backend.storage import load_work
 
 LEAD = agent_module.OPENING_LEAD
