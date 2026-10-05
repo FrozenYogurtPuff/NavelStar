@@ -983,6 +983,11 @@ ANTHROPIC_MAX_TOKENS = 32000
 #   再带上 effort。
 ANTHROPIC_THINKING_BUDGETS: dict[str, int] = {"low": 2048, "medium": 8000, "high": 16000, "xhigh": 24000, "max": 24000}
 
+# 读超时（两块之间最多等多久）。~~同 OpenAI 那条 10 秒~~：10-05 真打 botcf 的 Anthropic 协议（claude-opus-4-8、思考深度 high），一轮里
+# 工具来回的第二次请求 10 秒没回一个字节就 `ReadTimeout`、整轮断了——中转把思考攒着不往外吐，深一点的思考就是十几秒的空等。
+# 连接照旧 10 秒（连不上早点说）；读放到 300 秒。OpenAI 那条没动（那 10 秒的风险另报给 CONTROL）。
+ANTHROPIC_READ_TIMEOUT = 300.0
+
 ROUND_TEXT_LEAD = "本轮开场（系统附上的，不是作者的话）"
 """本轮那一段（焦点、前情提要、本轮上下文清单……）在 Anthropic 那条路上是一块文字，开头这几个字同开场盘点的写法（`agent.OPENING_LEAD`）。"""
 
@@ -1260,11 +1265,13 @@ def configured_model(package: str | Path | None = None) -> OpenAIChatModel | Ant
     key = provider.get("apiKey")
     safe_key = safe_api_key(key)
     if profile_protocol(provider) == "anthropic":
-        # 同下面 OpenAI 那条：10 秒、不自动重试（失败交给 `ClaudeModel` 的退一步和 dispatch 的日志）。
+        # 不自动重试（失败交给 `ClaudeModel` 的退一步和 dispatch 的日志）；连接 10 秒、读 `ANTHROPIC_READ_TIMEOUT`。
+        import httpx2
         from anthropic import AsyncAnthropic
         from pydantic_ai.providers.anthropic import AnthropicProvider
 
-        anthropic_client = AsyncAnthropic(base_url=anthropic_base_url(base_url), api_key=safe_key, timeout=10.0, max_retries=0)
+        anthropic_client = AsyncAnthropic(base_url=anthropic_base_url(base_url), api_key=safe_key, max_retries=0,
+                                          timeout=httpx2.Timeout(10.0, read=ANTHROPIC_READ_TIMEOUT))
         return ClaudeModel(model, provider=AnthropicProvider(anthropic_client=anthropic_client))
     client = AsyncOpenAI(base_url=base_url, api_key=safe_key, timeout=10.0, max_retries=0)
     return EffortRetryModel(model, provider=OpenAIProvider(openai_client=client))

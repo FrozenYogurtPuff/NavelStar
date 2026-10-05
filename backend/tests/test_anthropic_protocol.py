@@ -206,6 +206,11 @@ def test_an_anthropic_profile_gets_the_claude_model_on_the_sdk_root(tmp_path: Pa
     assert isinstance(model, ClaudeModel)
     assert str(model.client.base_url).rstrip("/") == "https://botcf.com"
     assert model.model_name == CLAUDE
+    # 连接 10 秒、读 300 秒：真打 botcf 时 10 秒的读超时把思考深一点的那一轮掐断过。
+    timeout = model.client.timeout
+    assert isinstance(timeout, httpx2.Timeout)
+    assert (timeout.connect, timeout.read) == (10.0, settings_module.ANTHROPIC_READ_TIMEOUT) == (10.0, 300.0)
+    assert model.client.max_retries == 0
 
 
 def test_an_openai_profile_still_gets_the_openai_model(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
