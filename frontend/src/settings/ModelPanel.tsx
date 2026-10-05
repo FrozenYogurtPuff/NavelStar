@@ -7,10 +7,12 @@ import {
   setProviderProfileEnabled,
   type ModelSettings,
 } from "../api/settings";
+import { DEFAULT_PROTOCOL, PROVIDER_PROTOCOLS, type ProviderProtocol } from "../api/providerProtocol";
 import { Glyph } from "../ui";
 import { EmbeddingSection } from "./EmbeddingSection";
 import {
   apiKeyForProvider,
+  baseUrlPlaceholder,
   BLANK_PROFILE_NAME,
   BOOK_BOUND_ON_HOME,
   KEY_NOT_NEEDED,
@@ -19,6 +21,9 @@ import {
   newProfile,
   NO_PROFILES_YET,
   OTHER_PROVIDER_KEY_NOTE,
+  PROTOCOL_HINT,
+  PROTOCOL_LABELS,
+  protocolPart,
   SAVED_NOTICE_MS,
   showsOtherProviderKeyNote,
   UNTOUCHED_KEY,
@@ -43,6 +48,7 @@ import { refreshModelSettings, reloadModelSettings, useModelSettings } from "./s
  *   前端再编一套，作者看到的就是两个不一致的说法。
  * - **换了 Base URL 就不再用已存的那把 key。** 出去的两条路都发 `""`，并且面板上
  *   一直挂着一句话说明为什么。这一侧不许因为「后端会比对」就不做——反过来也一样。
+ *   **只换协议不算换服务商**，key 照旧（理由在 `panel.ts` 的 `protocolPart`）。
  * - **设置读自 `store.ts` 那一份，不是自己 fetch 一遍。** 保存完重新问后端，问到的
  *   那一份右下角的 `AgentPicker` 同时就拿到了——两个组件之间原本没有通道，作者得
  *   整页刷新才能在选择器里看见刚勾上的模型。
@@ -52,10 +58,15 @@ import { refreshModelSettings, reloadModelSettings, useModelSettings } from "./s
   拉取的两种结果都记着**是拿哪个地址探的**（`from`）。「看」状态下只认拿存着的那个地址探回来的
   那一份——编辑时拿草稿地址探了一次、又按了「取消」，那张列表（或那句「连不上」）说的是一个
   已经丢掉的地址，留在「看」里，作者会照着它勾模型、存进这一档。
-*/
-type Fetching = { state: "idle" } | { state: "loading" } | { state: "failed"; reason: string; from: string };
 
-type Fetched = { models: string[]; from: string };
+  **协议也记着**（`via`）：同一个地址、按草稿里切过去的那种协议探回来的列表，说的也是一个已经丢掉的配置。
+*/
+type Fetching =
+  | { state: "idle" }
+  | { state: "loading" }
+  | { state: "failed"; reason: string; from: string; via: ProviderProtocol | undefined };
+
+type Fetched = { models: string[]; from: string; via: ProviderProtocol | undefined };
 
 /**
  * 下面那块详情给哪一档、是「看」还是「编辑」。`null` ＝ 谁都没选，详情整块不画。
@@ -126,6 +137,13 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   const keyless = selected?.keyless ?? false;
 
   const [baseUrl, setBaseUrl] = useState("");
+  /*
+    协议的草稿。和地址同一套：「编辑」里才改得动，「取消」丢掉，换档 / 读回来时重来。`undefined` ＝ 后端没说过
+    这一档是哪种（老后端），作者也还没点——那时屏幕上按「OpenAI 兼容」画，发出去整格不带（`protocolPart`）。
+  */
+  const [protocol, setProtocol] = useState<ProviderProtocol | undefined>(undefined);
+  /** 两颗切换共用的 `name`：一个面板里只有一组，但别和档案列表那组单选撞名。 */
+  const protocolGroup = useId();
   const [keyEdit, setKeyEdit] = useState<KeyEdit>(UNTOUCHED_KEY);
   const [enabled, setEnabled] = useState<string[]>([]);
   const [added, setAdded] = useState<string[]>([]);
@@ -174,6 +192,7 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
     const changedProfile = seeded.current !== null && seeded.current.profileId !== selected.id;
     seeded.current = { load, profileId: selected.id };
     setBaseUrl(selected.baseUrl);
+    setProtocol(selected.protocol);
     setEnabled(selected.enabledModels);
     setKeyEdit(UNTOUCHED_KEY);
     /*
@@ -215,9 +234,18 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
     「看」状态下作数的只有拿**存着的那个地址**探出来的结果（见 `Fetching` 上面那段）。编辑时
     照旧：探的就是框里那个地址，探回来就显示。
   */
-  const applies = (from: string) => editable || from === selected?.baseUrl;
-  const pulled = fetched !== null && applies(fetched.from) ? fetched.models : null;
-  const pullFailure = fetching.state === "failed" && applies(fetching.from) ? fetching.reason : null;
+  const applies = (from: string, via: ProviderProtocol | undefined) =>
+    editable || (from === selected?.baseUrl && via === selected?.protocol);
+  const pulled = fetched !== null && applies(fetched.from, fetched.via) ? fetched.models : null;
+  const pullFailure =
+    fetching.state === "failed" && applies(fetching.from, fetching.via) ? fetching.reason : null;
+
+  /*
+    这一次发出去的协议、屏幕上那两颗切换停在哪，**也只问 `editable`**：「看」的时候是存着的那一种，「编辑」里是草稿。
+    和地址同一个口径——锁着只管得住作者的手，管不住发出去的东西。
+  */
+  const protocolOut = editable ? protocol : selected?.protocol;
+  const shownProtocol = protocolOut ?? DEFAULT_PROTOCOL;
 
   // 候选来自**选中那一档**的 `availableModels`。顶层那一份没有了，也不该有：
   // 它当年是从「当前那一档」投影出来的，多档同时启用之后那个投影根本没有对应物。
@@ -246,6 +274,7 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
       同一个口径。
     */
     const from = editable ? baseUrl : selected.baseUrl;
+    const via = protocolOut;
     setFetching({ state: "loading" });
     setNotice(null);
     const result = await fetchProviderModels({
@@ -265,13 +294,15 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
       // **不是从 `apiKey` 推出来的。** `apiKey: null` 的意思是「没碰那个框」，
       // 「无需 key」是另一件事，只能由这一位单独说（合同 §8.1）。
       keyless,
+      // 按哪种协议去问：「编辑」里切过去还没存的，就按草稿那一种（作者切成 Anthropic 再拉，问的得是 Anthropic 那一套）。
+      ...protocolPart(via),
     });
     if (result.ok) {
-      setFetched({ models: result.models, from });
+      setFetched({ models: result.models, from, via });
       setFetching({ state: "idle" });
       return;
     }
-    setFetching({ state: "failed", reason: result.reason, from });
+    setFetching({ state: "failed", reason: result.reason, from, via });
   };
 
   /*
@@ -433,15 +464,16 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   };
 
   /*
-    「取消」：丢掉地址 / key 的草稿，回到「看」。
+    「取消」：丢掉地址 / 协议 / key 的草稿，回到「看」。
 
-    **只丢这两样。** 模型的勾选在「看」里也能改，它不是「编辑」专有的草稿，取消编辑不该把作者
+    **只丢这三样。** 模型的勾选在「看」里也能改，它不是「编辑」专有的草稿，取消编辑不该把作者
     刚勾的那几个一起抹掉。拿草稿地址探回来的那张列表不用在这里收：「看」只认拿存着的地址探的
     那一份（`applies`）。
   */
   const cancelEdit = () => {
     if (selected === null) return;
     setBaseUrl(selected.baseUrl);
+    setProtocol(selected.protocol);
     setKeyEdit(UNTOUCHED_KEY);
     setShown({ id: selected.id, mode: "view" });
   };
@@ -492,6 +524,8 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
         「需要 key」——而界面上什么都不会变（合同 §3）。
       */
       keyless: keylessNow,
+      // 「看」状态下是存着的那一种，和地址同一个理由（`protocolOut`）；后端没说过、作者也没点过就整格不发。
+      ...protocolPart(protocolOut),
     });
     if (result.ok) {
       setNotice({ kind: "saved" });
@@ -612,6 +646,17 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
                     />
                     <span className="truncate">{profile.name}</span>
                   </label>
+                  {/*
+                    说 Anthropic 的那几档挂一个小标，「OpenAI 兼容」不挂：它是缺省的那一种，每行都挂等于每行都不挂，
+                    只把这一行挤窄。摆在 `<label>` 外面：放进去的话这几个字会并进单选钮的名字，读屏念成「某某档案
+                    Anthropic」，按名字认档案的地方也跟着认不出来。
+                  */}
+                  {profile.protocol === "anthropic" && (
+                    /* 细边框、不铺底：选中那一行自己就是 `#f2ede6` 的底，铺同色底的小标在那一行上看不出是个标。 */
+                    <span className="shrink-0 rounded-md border border-[#e1d8ce] px-1.5 py-px text-[11px] text-[#8a8078]">
+                      {PROTOCOL_LABELS.anthropic}
+                    </span>
+                  )}
                   {renaming !== profile.id && (
                     <button
                       type="button"
@@ -720,11 +765,54 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
             )}
           </div>
 
+          {/*
+            协议摆在地址上面：先定说哪种话，再填往哪儿说——两种协议的地址长得不一样（下面那句提示）。
+
+            **两颗切换，不是下拉**：一共两种，摊开来一眼就看见另一种是什么、现在是哪一种；下拉得点开才知道还有
+            第二种。底下是一组原生单选，键盘左右键照常切。「看」的时候锁着（同地址 / key），停在存着的那一种。
+          */}
+          <Field label="协议">
+            <div
+              role="radiogroup"
+              aria-label="协议"
+              className={`inline-flex rounded-lg p-0.5 ${editable ? "bg-[#ece5dc]" : "bg-[#f2ede6]"}`}
+            >
+              {PROVIDER_PROTOCOLS.map((value) => {
+                const on = shownProtocol === value;
+                const tone = on
+                  ? editable
+                    ? "bg-white text-[#3f3934] shadow-sm"
+                    : "bg-[#e5ddd2] text-[#6d635a]"
+                  : editable
+                    ? "text-[#8a8078] hover:text-[#5c554e]"
+                    : "text-[#b5aca2]";
+                return (
+                  <label
+                    key={value}
+                    className={`rounded-md px-3 py-1 text-[12px] transition has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#172c2a] ${tone} ${editable ? "cursor-pointer" : "cursor-not-allowed"}`}
+                  >
+                    <input
+                      type="radio"
+                      name={protocolGroup}
+                      value={value}
+                      checked={on}
+                      disabled={!editable}
+                      onChange={() => setProtocol(value)}
+                      className="sr-only"
+                    />
+                    {PROTOCOL_LABELS[value]}
+                  </label>
+                );
+              })}
+            </div>
+            {editable && <p className="mt-1.5 text-[12px] leading-5 text-[#a09585]">{PROTOCOL_HINT}</p>}
+          </Field>
+
           <Field label="Base URL">
             <input
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
-              placeholder="https://api.example.com/v1"
+              placeholder={baseUrlPlaceholder(shownProtocol)}
               /*
                 「看」的时候锁着：看得见存着的地址，改不了（作者 2026-10-04：「BASE URL、API KEY是
                 disabled field状态」）。锁着的字压暗一档但还读得清——要看的就是它。

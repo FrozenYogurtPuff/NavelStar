@@ -5,6 +5,7 @@ import {
   type QualifiedModel,
   type ReasoningEffort,
 } from "../api/settings";
+import type { ProviderProtocol } from "../api/providerProtocol";
 import type { SkillSummary } from "../api/skills";
 
 /**
@@ -431,6 +432,38 @@ export function showsOtherProviderKeyNote(
   configured: boolean,
 ): boolean {
   return !edit.touched && configured && baseUrlChanged(typed, stored);
+}
+
+/**
+ * 协议那两颗切换上的字（作者 2026-10-05 要的「endpoint 格式选项」）。屏幕上只有这一份，档案那一行的小标也用它。
+ */
+export const PROTOCOL_LABELS: Record<ProviderProtocol, string> = {
+  openai: "OpenAI 兼容",
+  anthropic: "Anthropic",
+};
+
+/** 「编辑」里协议下面那一句：两种地址大概长什么样。只说作者填地址时用得上的那一点。 */
+export const PROTOCOL_HINT =
+  "Anthropic 填 https://api.anthropic.com 或中转站给的地址；OpenAI 兼容的地址一般以 /v1 结尾。";
+
+/** Base URL 那一格空着时的样子，跟着这一次选的协议走。 */
+export function baseUrlPlaceholder(protocol: ProviderProtocol): string {
+  return protocol === "anthropic" ? "https://api.anthropic.com" : "https://api.example.com/v1";
+}
+
+/**
+ * 发给服务商那两条路（保存 / 拉列表）请求体里的协议那一格：有值就带上，没有就**整格不发**。
+ *
+ * 没有值只有一种来历：后端没说过这一档是哪种（老后端不回这一格），作者也没在「编辑」里点过。那时发 `"openai"`
+ * 看着无害，老后端却会因为多一格回 422（请求体是 StrictRequest）——作者连勾一个模型都存不进去。不发就是「保留
+ * 原值」，新老后端都认。
+ *
+ * **换协议不算换服务商，key 照旧。** 「换了 Base URL 就不用已存的那把 key」（`apiKeyForProvider`）那条只看地址：
+ * 同一家中转常常两种协议都给，地址不变、key 也是同一把；把换协议也当成换了一家，作者只是切了一下协议，存着的
+ * key 就被清掉了。地址一起换了，照旧由地址那一条清。
+ */
+export function protocolPart(protocol: ProviderProtocol | undefined): { protocol?: ProviderProtocol } {
+  return protocol === undefined ? {} : { protocol };
 }
 
 /**

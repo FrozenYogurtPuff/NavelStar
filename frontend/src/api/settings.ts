@@ -1,3 +1,4 @@
+import { isProviderProtocol, type ProviderProtocol } from "./providerProtocol";
 import { request, type WriteFailure } from "./writes";
 
 /**
@@ -66,6 +67,14 @@ export type ProviderProfile = {
    * （后端合同 §8.1）。
    */
   keyless: boolean;
+  /**
+   * 这一档说的是哪种协议（`providerProtocol.ts`）。**缺席 ＝ 后端没说**：后端那一半合进来之前的老后端不回这一格，
+   * 那时界面按「OpenAI 兼容」显示（它本来就只会说这一种），保存时**不发**这一格——老后端的请求体是 StrictRequest，
+   * 多一格就 422，作者连模型勾选都存不进去。合进来之后每一档都带着它，这一位就总是在的。
+   *
+   * 不归一成 `"openai"`：归一之后「后端说了 openai」和「后端什么都没说」分不开，后一种照样把这一格发出去。
+   */
+  protocol?: ProviderProtocol;
 };
 
 /**
@@ -173,6 +182,12 @@ export type ProviderBody = {
    * 那个勾还在。
    */
   keyless: boolean;
+  /**
+   * 协议。**可选，和上面的 `keyless` 反过来**：缺了后端保留原值（新建的那一档默认 `"openai"`），不会替作者翻回
+   * 另一种，所以漏发不是事故；而老后端不认这一格，多发反倒是 422。发不发由 `ModelPanel` 按「后端说过没有、作者改过
+   * 没有」定（`protocolPart`）。
+   */
+  protocol?: ProviderProtocol;
 };
 
 export type ProviderModels =
@@ -310,6 +325,13 @@ function parseProfile(value: unknown): ProviderProfile | null {
   if (!isNullableBoolean(held.keyless)) return null;
   // `enabled` 没有保守的默认值，见 `isNullableBoolean` 上面那一段。
   if (typeof held.enabled !== "boolean") return null;
+  /*
+    协议：缺席 / `null` 是老后端，照缺席交上去；在就只能是那两种。认不出的值（`"gemini"`、数字）**拒绝整份**，
+    不当成 `"openai"`：当了的话屏幕上写「OpenAI 兼容」，作者勾个模型一保存，这一格就被原样发回去、把那一档
+    改成了 OpenAI——磁盘上本来是什么，他再也看不到。
+  */
+  const protocol = held.protocol;
+  if (protocol !== undefined && protocol !== null && !isProviderProtocol(protocol)) return null;
   return {
     id: held.id,
     name: held.name,
@@ -319,6 +341,7 @@ function parseProfile(value: unknown): ProviderProfile | null {
     availableModels: held.availableModels,
     keyless: held.keyless === true,
     enabled: held.enabled,
+    ...(isProviderProtocol(protocol) ? { protocol } : {}),
   };
 }
 

@@ -210,6 +210,9 @@ describe("畸形的模型设置响应被具名拒绝", () => {
     ["availableModels 里混进数字", { availableModels: [7] }],
     ["keyless 不是布尔", { keyless: "no" }],
     ["enabled 不是布尔", { enabled: "yes" }],
+    // 认不出的协议不当成 openai：当了的话作者勾个模型一保存，这一格就被发回去、把那一档改掉了。
+    ["protocol 不是认得的那两种", { protocol: "gemini" }],
+    ["protocol 不是字符串", { protocol: 7 }],
   ];
 
   for (const [what, defect] of ONE_BAD_PROFILE_FIELD) {
@@ -397,6 +400,30 @@ describe("档案列表：畸形就拒整份，缺席不算畸形", () => {
     const result = await fetchModelSettings();
 
     expect(result.ok === true && result.settings.profiles[0].keyless).toBe(false);
+  });
+
+  it("`protocol` 在就原样落地；缺席 / `null` 照缺席交上去，**不补成 `\"openai\"`**", async () => {
+    /*
+      缺席是后端那一半合进来之前的老后端：界面按「OpenAI 兼容」显示，保存时整格不发（老后端多一格就 422）。补成
+      `"openai"` 的话「后端说了」和「后端没说」就分不开了，后一种照样把这一格发出去。
+    */
+    stubModelResponse({
+      ...WELL_FORMED,
+      profiles: [
+        { ...A_PROFILE, id: "p-anthropic", protocol: "anthropic" },
+        { ...A_PROFILE, id: "p-openai", protocol: "openai" },
+        { ...A_PROFILE, id: "p-null", protocol: null },
+        A_PROFILE,
+      ],
+    });
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok).toBe(true);
+    const profiles = result.ok ? result.settings.profiles : [];
+    expect(profiles.map((one) => one.protocol)).toEqual(["anthropic", "openai", undefined, undefined]);
+    expect(profiles[2]).not.toHaveProperty("protocol");
+    expect(profiles[3]).not.toHaveProperty("protocol");
   });
 
   it("**`enabled` 缺席就拒绝**——它没有保守的那一侧", async () => {
