@@ -25,6 +25,8 @@ from .agent_tools import (
     check_draft,
     generate_chapter_summary,
     list_story_lines,
+    pending_add,
+    pending_add_message,
     propose_beat_add,
     propose_beat_merge,
     propose_beat_move,
@@ -102,7 +104,7 @@ class AgentDeps:
         return result
 
 
-def _no_chapters(ctx: RunContext[AgentDeps], shape: str) -> dict[str, Any] | None:
+def _no_chapters(ctx: RunContext[AgentDeps], shape: str, *chapter_ids: str | None) -> dict[str, Any] | None:
     """书里一章都没有时，要一章做目标的工具回什么；有章就是 ``None``，照常往下走。
 
     空书上协作钉在整本书上（2026-10-01），模型手里没有一个章 id。~~照常往下走~~：各工具各说各的「找不到章节「x」」，
@@ -113,6 +115,13 @@ def _no_chapters(ctx: RunContext[AgentDeps], shape: str) -> dict[str, Any] | Non
     """
     if ctx.deps.work.get("chapters"):
         return None
+    # 给的章 id 正是清单里还没采纳的那一条「新添一章」：说它在清单第几条、先请作者采纳（`agent_tools.pending_add_message`），比「书里
+    # 还没有章」有用——模型手里明明有一个 id，那一句只会让它以为自己写错了（作者 10-05：提议里引用还没采纳的新卷 / 新章）。
+    if shape == "propose":
+        pending = next((item for item in (pending_add(ctx.deps.package, "chapter", chapter_id) for chapter_id in chapter_ids)
+                        if item is not None), None)
+        if pending is not None:
+            return {"error": "invalid_target", "message": pending_add_message(pending, "chapter")}
     if shape == "read":
         return {"found": False, "message": NO_CHAPTERS_MESSAGE}
     if shape == "check":
@@ -674,7 +683,7 @@ def propose_chapter_tool(
     """提议新增、改名、移动或删除章节，只记进变更清单。move 带 volume_id 就是把章移进另一卷，volume_id 不填就是移到不分卷的那一组。text、outline 只在 add 新增章节时用；改已有章节的章纲用 propose_outline。"""
     args = {"action": action, "id": id, "volume_id": volume_id, "after_id": after_id, "title": title, "text": text, "outline": outline, "rationale": rationale}
     # 改名、挪、删要一章做目标；新增不要——空书上建第一章走的正是 add。
-    blocked = _no_chapters(ctx, "propose") if action in PROPOSE_ACTIONS["propose_chapter"][1] and action != "add" else None
+    blocked = _no_chapters(ctx, "propose", id) if action in PROPOSE_ACTIONS["propose_chapter"][1] and action != "add" else None
     if blocked is not None:
         return ctx.deps.call("propose_chapter", args, blocked)
     try:
@@ -721,7 +730,7 @@ def propose_outline_tool(
 ) -> dict[str, Any]:
     """提议改已有章节的章纲或卷的卷纲，只记进变更清单。章纲写这一章要写什么，卷纲写这一卷要讲什么。新增章节时的章纲用 propose_chapter 的 add，新建卷时的卷纲用 propose_volume 的 add。"""
     args = {"scope": scope, "id": id, "outline": outline, "rationale": rationale}
-    blocked = _no_chapters(ctx, "propose") if scope == "chapter" else None
+    blocked = _no_chapters(ctx, "propose", id) if scope == "chapter" else None
     if blocked is not None:
         return ctx.deps.call("propose_outline", args, blocked)
     try:
@@ -789,7 +798,7 @@ def propose_chapter_structure_tool(
 ) -> dict[str, Any]:
     """提议拆章或合章，只记进变更清单。节拍和计划节点对正文的引用会跟着调整。"""
     args = {"action": action, "ids": ids, "split_at_text": split_at_text, "new_title": new_title, "keep_id": keep_id, "rationale": rationale}
-    blocked = _no_chapters(ctx, "propose") if action in PROPOSE_ACTIONS["propose_chapter_structure"][1] else None
+    blocked = _no_chapters(ctx, "propose", *(ids or [])) if action in PROPOSE_ACTIONS["propose_chapter_structure"][1] else None
     if blocked is not None:
         return ctx.deps.call("propose_chapter_structure", args, blocked)
     try:
@@ -824,7 +833,7 @@ def propose_beat_tool(
     """提议新增、移动、改范围或删除节拍，只记进变更清单。节拍是一章里的节奏段落，每个节拍标出一段连续的正文。提了范围之后，这一章要是还有空着或重叠的段落，返回里会提醒是第几段，照着补齐。"""
     args = {"action": action, "id": id, "chapter_id": chapter_id, "after_id": after_id, "title": title, "range_text": range_text, "color": color, "tail_following": tail_following, "rationale": rationale}
     # 节拍挂在章上：书里没有章，四种都没有目标。
-    blocked = _no_chapters(ctx, "propose") if action in PROPOSE_ACTIONS["propose_beat"][1] else None
+    blocked = _no_chapters(ctx, "propose", chapter_id) if action in PROPOSE_ACTIONS["propose_beat"][1] else None
     if blocked is not None:
         return ctx.deps.call("propose_beat", args, blocked)
     try:
@@ -1147,7 +1156,7 @@ def propose_text_change_tool(
     try:
         if action not in PROPOSE_ACTIONS["propose_text_change"][1]:
             raise _invalid_action("propose_text_change", action)
-        blocked = _no_chapters(ctx, "propose")
+        blocked = _no_chapters(ctx, "propose", chapter_id)
         if blocked is not None:
             return ctx.deps.call("propose_text_change", args, blocked)
         if action == "insert_after":

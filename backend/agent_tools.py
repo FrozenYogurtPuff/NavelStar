@@ -1333,10 +1333,46 @@ def read_note(
 
 
 
+# 提议里引用了「清单里还没采纳的新卷 / 新章」（作者 10-05：书里 0 卷 0 章，AI 上一轮提了 `volume.add`，接着想往这一卷里加章、改它的卷纲）。
+# ~~照旧回「找不到目标卷」「找不到这一卷…卷 id 在 list_chapters 回包里」~~：模型去翻目录也找不到，只会绕弯或换一个 id 乱猜。按 id 找卷 / 章、
+# 找不到的那一刻先看清单：是一条还没采纳（`pending`）的「新建一卷 / 新添一章」（payload 里的 `volumeId` / `chapterId`），就说清它在清单第几条、
+# 下一步怎么做。被拒了、被替换了、过期了、撤回了的不算（它们都不是 `pending`），照旧回原来那句「找不到」。**不做链式提议**：这里只改回话。
+_PENDING_ADDS: dict[str, tuple[str, str]] = {"volume": ("volume.add", "volumeId"), "chapter": ("chapter.add", "chapterId")}
+
+
+def pending_add(package: str, kind: str, target_id: str | None) -> dict[str, Any] | None:
+    """`target_id` 是不是清单里还没采纳的那一条「新建一卷」（`kind="volume"`）/「新添一章」（`kind="chapter"`）。是就回那一条。"""
+    if not target_id:
+        return None
+    add_kind, key = _PENDING_ADDS[kind]
+    return next((item for item in list_items(package, status="pending")
+                 if item.get("kind") == add_kind and (item.get("payload") or {}).get(key) == target_id), None)
+
+
+def pending_add_message(item: Mapping[str, Any], kind: str) -> str:
+    """那一句人话：它在清单第几条、作者还没采纳所以现在拿它当不了目标、下一步怎么做。"""
+    number = int(item.get("position", 0)) + 1
+    title = str((item.get("payload") or {}).get("title") or "未命名")
+    if kind == "volume":
+        return (f"这一卷是清单第 {number} 条「新建一卷：{title}」，作者还没采纳，书里还没有它，现在不能往里加章、挪章，也不能改它的卷纲、"
+                "排在它后面。新卷的卷纲直接写在 propose_volume add 的 outline 里；要拿它当目标，先请作者采纳那一条。")
+    return (f"这一章是清单第 {number} 条「新添一章：{title}」，作者还没采纳，书里还没有它，现在不能改它的正文、章纲、章名，也不能往里加节拍、"
+            "排在它后面。新章的章纲、正文直接写在 propose_chapter add 的 outline、text 里；要拿它当目标，先请作者采纳那一条。")
+
+
+def _raise_if_pending(package: str, kind: str, *target_ids: str | None) -> None:
+    """这几个 id 里有还没采纳的新卷 / 新章，就回那一句人话（`InvalidTarget`）；都不是就什么都不做，调用处接着回原来那句「找不到」。"""
+    for target_id in target_ids:
+        item = pending_add(package, kind, target_id)
+        if item is not None:
+            raise InvalidTarget(pending_add_message(item, kind))
+
+
 def _chapter(package: str, chapter_id: str) -> dict[str, Any]:
     work = load_work(package)
     chapter = next((c for c in work.get("chapters", []) if c.get("id") == chapter_id), None)
     if chapter is None:
+        _raise_if_pending(package, "chapter", chapter_id)
         raise InvalidTarget(f"找不到章节「{chapter_id}」")
     return chapter
 
@@ -1354,9 +1390,11 @@ def propose_chapter_rename(package: str, thread_id: str, round_id: str, chapter_
 def propose_chapter_add(package: str, thread_id: str, round_id: str, volume_id: str | None, after_id: str | None, title: str, text: str = "", outline: str = "", rationale: str = "") -> dict[str, Any]:
     work = load_work(package)
     if volume_id is not None and not any(v.get("id") == volume_id for v in work.get("volumes", [])):
+        _raise_if_pending(package, "volume", volume_id)
         raise InvalidTarget("找不到目标卷")
     siblings = _chapter_siblings(work, volume_id)
     if after_id is not None and after_id not in siblings:
+        _raise_if_pending(package, "chapter", after_id)
         raise InvalidTarget("落点不在目标卷")
     normalized = normalize_chapter_title(title)
     if not normalized or normalize_chapter_title(normalized) != normalized:
@@ -1439,6 +1477,8 @@ def propose_beat_split(package: str, thread_id: str, round_id: str, beat_id: str
 
 
 def propose_chapter_merge(package: str, thread_id: str, round_id: str, chapter_ids: list[str], keep_chapter_id: str, rationale: str) -> dict[str, Any]:
+    existing = {str(chapter.get("id")) for chapter in load_work(package).get("chapters", [])}
+    _raise_if_pending(package, "chapter", *[chapter_id for chapter_id in chapter_ids if chapter_id not in existing])
     conn = connect(package)
     try:
         before = capture_chapter_structure(conn, chapter_ids)
@@ -1491,9 +1531,11 @@ def propose_chapter_move(package: str, thread_id: str, round_id: str, chapter_id
     work = load_work(package)
     chapter = _chapter(package, chapter_id)
     if volume_id is not None and not any(v.get("id") == volume_id for v in work.get("volumes", [])):
+        _raise_if_pending(package, "volume", volume_id)
         raise InvalidTarget("找不到目标卷")
     siblings = _chapter_siblings(work, volume_id)
     if after_id is not None and (after_id not in siblings or after_id == chapter_id):
+        _raise_if_pending(package, "chapter", after_id)
         raise InvalidTarget("落点不在目标卷")
     old = _chapter_siblings(work, chapter.get("volumeId"))
     dest = [x for x in siblings if x != chapter_id]
@@ -1676,6 +1718,7 @@ def propose_volume(
         if title is None or not title.strip():
             raise InvalidTarget("卷名不能为空")
         if after_id is not None and after_id not in ids:
+            _raise_if_pending(package, "volume", after_id)
             raise InvalidTarget(f"找不到要排在它后面的卷「{after_id}」，卷 id 在 list_chapters 回包的 volumes 里")
         volume_id = _new_ulid()
         kind, target = "volume.add", {"afterId": after_id}
@@ -1684,6 +1727,7 @@ def propose_volume(
     else:
         volume = _find(volumes, id)
         if id is None or volume is None:
+            _raise_if_pending(package, "volume", id)
             raise InvalidTarget(f"找不到这一卷「{id}」，卷 id 在 list_chapters 回包的 volumes 里")
         target = {"volumeId": id}
         if action == "rename":
@@ -1696,6 +1740,7 @@ def propose_volume(
             if after_id == id:
                 raise InvalidTarget("卷不能排在自己后面")
             if after_id is not None and after_id not in ids:
+                _raise_if_pending(package, "volume", after_id)
                 raise InvalidTarget(f"找不到要排在它后面的卷「{after_id}」，卷 id 在 list_chapters 回包的 volumes 里")
             if _order_after(ids, id, after_id) == ids:
                 raise InvalidTarget("挪完顺序没有变化")
@@ -1729,6 +1774,9 @@ def propose_outline(
     collection, label, kind, target_key = OUTLINE_SCOPES[scope]
     owner = next((row for row in _items(work, collection) if row.get("id") == id), None)
     if owner is None:
+        # 还没采纳的新卷 / 新章：scope 写对写错都先说它（写错了 scope 的，那一句也说清了它是卷还是章）。
+        _raise_if_pending(package, scope, id)
+        _raise_if_pending(package, "volume" if scope == "chapter" else "chapter", id)
         other = "volume" if scope == "chapter" else "chapter"
         other_collection, other_label, _, _ = OUTLINE_SCOPES[other]
         if any(row.get("id") == id for row in _items(work, other_collection)):
@@ -1816,6 +1864,7 @@ def propose_text_change(
     work = load_work(package)
     chapter = next((c for c in _items(work, "chapters") if c.get("id") == chapter_id), None)
     if chapter is None:
+        _raise_if_pending(package, "chapter", chapter_id)
         raise InvalidTarget(f"找不到章节「{chapter_id}」")
     target = {"chapter_id": chapter_id, "anchor": anchored_text}
     addressed = _paragraph_address_target(
@@ -2100,13 +2149,15 @@ def _text_ref_of(work: Mapping[str, Any], node: Mapping[str, Any], ref_id: str) 
 
 def _text_ref_landing(
     work: Mapping[str, Any], from_chapter_id: str, from_beat_id: str | None,
-    to_chapter_id: str, to_beat_id: str | None, time_point_id: str | None,
+    to_chapter_id: str, to_beat_id: str | None, time_point_id: str | None, *, package: str | None = None,
 ) -> dict[str, Any]:
     """起止和对应时间落得下吗：章在、节拍是那一章的、起点不晚于终点、时间点在且不是文件夹。落得下就回提议要记的那五格。"""
     chapters = {str(item.get("id")): item for item in _items(work, "chapters")}
     for side, chapter_id, beat_id in (("起点", from_chapter_id, from_beat_id), ("终点", to_chapter_id, to_beat_id)):
         chapter = chapters.get(chapter_id)
         if chapter is None:
+            if package is not None:
+                _raise_if_pending(package, "chapter", chapter_id)
             raise InvalidTarget(f"{side}的章 {chapter_id} 不在书里：章 id 先用 list_chapters 查。")
         if beat_id is not None and not any(beat.get("id") == beat_id for beat in chapter.get("beats", [])):
             raise InvalidTarget(
@@ -2155,7 +2206,7 @@ def propose_text_ref_add(
 ) -> dict[str, Any]:
     work = load_work(package)
     node = _text_ref_node(work, node_id)
-    cells = _text_ref_landing(work, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id)
+    cells = _text_ref_landing(work, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id, package=package)
     if any(text_ref_cells(ref) == cells for ref in node.get("textRefs", [])):
         raise InvalidTarget(f"计划节点「{node.get('title', '')}」已经有一段一模一样的对应正文，不用再加。")
     return _append_structural(
@@ -2170,7 +2221,7 @@ def propose_text_ref_update(
     work = load_work(package)
     node = _text_ref_node(work, node_id)
     ref = _text_ref_of(work, node, ref_id)
-    cells = _text_ref_landing(work, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id)
+    cells = _text_ref_landing(work, from_chapter_id, from_beat_id, to_chapter_id, to_beat_id, time_point_id, package=package)
     if text_ref_cells(ref) == cells:
         raise InvalidTarget("这一段对应正文的起止和对应时间和现在一样，什么都没改。")
     return _append_structural(
