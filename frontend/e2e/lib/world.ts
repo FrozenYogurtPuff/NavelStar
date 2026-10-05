@@ -357,7 +357,9 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
           // `localhost:4747`，那不是这套世界的前后端，`no-outbound.spec.ts` 会把它记成外发。
           // 只在这里关——作者本机默认照开，那是作者给页面留意见的工具；生产构建里它本来就被
           // 摇掉，所以关掉之后这里看到的正是生产的样子。
-          env: { ...env, VITE_API_TARGET: backendBase, VITE_AGENTATION: "off" },
+          //
+          // `NAVELSTAR_E2E_VITE_CACHE_DIR`：这个 worker 自己那一份依赖预构建缓存（`viteCacheDir`）。
+          env: { ...env, VITE_API_TARGET: backendBase, VITE_AGENTATION: "off", NAVELSTAR_E2E_VITE_CACHE_DIR: viteCacheDir() },
           detached: true,
           stdio: ["ignore", "pipe", "pipe"],
         },
@@ -372,6 +374,21 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
     await dispose();
     throw error;
   }
+}
+
+/**
+ * 这个 playwright worker 的 vite 依赖预构建缓存（`vite.config.ts` 的 `cacheDir` 读它）。
+ *
+ * **一个 worker 一份，按槽位（`TEST_PARALLEL_INDEX`）分**：几个 worker 并行时各起各的 vite，共用 `node_modules/.vite` 那一份会互相
+ * 抢着重写——~~`workers: 1`~~ 当初就是为这个。同一个 worker 里的用例是一条接一条跑的，这一份同一时刻只有一个 vite 在用；下一条
+ * 接着用前一条留下的，不必每条都冷起一遍。槽位号在 worker 换人（某条用例崩了重开一个 worker）时照旧，缓存也就接得上。
+ *
+ * 放在 `node_modules/` 底下：仍在 vite 的根里（`fs.allow` 的 `"."`），也不进 git。**不放到系统临时目录**：根外面的缓存要另开
+ * `fs.allow`，而这一套里放宽 `fs.allow` 吃过亏（自带字体被拒、悄悄掉回系统字）。
+ */
+function viteCacheDir(): string {
+  const slot = process.env.TEST_PARALLEL_INDEX ?? "0";
+  return path.join(FRONTEND_DIR, "node_modules", ".vite-e2e", `w${slot}`);
 }
 
 /** `globalTeardown` 的兜底：谁没关干净，在这里关掉。 */

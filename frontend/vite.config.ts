@@ -4,6 +4,12 @@ import tailwindcss from "@tailwindcss/vite";
 
 export default defineConfig({
   plugins: [react(), tailwindcss()],
+  /*
+    依赖预构建缓存放哪。**只在 e2e 起 vite 时给**（`e2e/lib/world.ts` 按 playwright 的 worker 槽位给每个 worker 一份）：几个 worker 并行
+    时各起各的 vite，共用 `node_modules/.vite` 那一份会互相抢着重写（作者 10-05 嫌整套检查慢，e2e 从一次一个改成并行）。没设这个变量
+    时是 `undefined`，vite 照旧用缺省的 `node_modules/.vite`——作者本机的 dev、生产构建、vitest 一个字节都不变。
+  */
+  cacheDir: process.env.NAVELSTAR_E2E_VITE_CACHE_DIR || undefined,
   server: {
     // 黄金合同 contracts/projection-golden.json 在仓库根，而 vite 的 root 是
     // frontend/——默认的 fs.allow 到 frontend/ 为止（package-lock.json 在这里），

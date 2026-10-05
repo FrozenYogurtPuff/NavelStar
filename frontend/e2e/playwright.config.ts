@@ -24,9 +24,14 @@ export default defineConfig({
   // 这不是「硬等」——到了就往下走，超了才红。
   expect: { timeout: 20_000 },
 
-  // 一次一个。两个 vite 会抢 `node_modules/.vite` 那份依赖预构建缓存，抢起来的红和
-  // 这套东西要问的事毫无关系。
-  workers: 1,
+  // ~~一次一个。两个 vite 会抢 `node_modules/.vite` 那份依赖预构建缓存，抢起来的红和
+  // 这套东西要问的事毫无关系。~~ —— 作者 10-05：「现在整套检查有点太慢了感觉，为啥要20分钟啊」。抢缓存这件事从根上拆了：
+  // 每个 worker 的 vite 用自己那一份缓存（`lib/world.ts` 的 `viteCacheDir`，`vite.config.ts` 的 `cacheDir` 只在 e2e 起 vite 时才指过去）。
+  // 每条用例本来就各起一套包 + 后端 + vite + 浏览器、端口都是现要的（`lib/ports.ts`），互相不共用任何东西。
+  //
+  // 几个：量出来的（报告 `report-fe-e2e-parallel.md`）。`NAVELSTAR_E2E_WORKERS` 可以临时换一个数（量、或者机器上别的东西正忙）。
+  workers: Number(process.env.NAVELSTAR_E2E_WORKERS ?? 4),
+  // 文件之间并行，**同一个文件里照旧一条接一条**：十几份 spec 在模块顶上存着东西（`let …`），拆开跑等于替它们改了前提。
   fullyParallel: false,
 
   // **不重试。** 重试会把「第一次红、第二次绿」记成绿，而这一单里每一条红都是要拿去
