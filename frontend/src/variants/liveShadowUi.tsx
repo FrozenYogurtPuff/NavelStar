@@ -149,6 +149,15 @@ const FAINT_TONE = {
 } as const;
 
 /**
+ * 新添的那一组（大纲页快速道那棵树里新添 / 挪来的一卷）分组标题的底色：绿，形状同 `liveMarkClass` 那三档（底色 + 一圈细描边），
+ * **不是**绿影那种虚线胶囊——树里再画一颗胶囊，就和上面那一排的胶囊长成两条一模一样的（作者 10-05：「侧边栏现在会显示两条
+ * 一模一样的新增」）。浅的那一层同 `FAINT_TONE`：只动底色和描边。
+ */
+export function liveAddedClass(faint: boolean): string {
+  return faint ? "bg-[#dff0e2]/35 ring-1 ring-[#a8cdb4]/40" : "bg-[#dff0e2] ring-1 ring-[#a8cdb4]";
+}
+
+/**
  * 行尾那一句短话：那个色块说的是什么。
  *
  * 只有颜色的话，作者看不出「红」是要删掉、还是被并进了别处。话要短——章树只有 232px
@@ -391,18 +400,32 @@ export function LiveGhostCard({ ghost }: { ghost: LiveGhost }) {
  * 那一排撑散了。红绿两色、「挪到这里 / 提议新增」那句话、以及「不可点、不进 tab 顺序、没有任何写入口」三样一字不差：同一条
  * 提议在几处该长得像同一件事。新添的线带着提议里那一格颜色（`LiveGhost.color`），和真实的胶囊一样在名字前面摆一个点。
  */
-export function LiveGhostCapsule({ ghost }: { ghost: LiveGhost & LiveFaint }) {
+export function LiveGhostCapsule({ ghost, onOpen }: { ghost: LiveGhost & LiveFaint; onOpen?: () => void }) {
   const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
-  return (
-    <LiveHit
-      ghost={ghost.title}
-      className={`inline-flex items-center gap-1.5 rounded-full border border-dashed ${tone} px-3 py-1.5 text-[12px] text-[#2f6b41]`}
-    >
+  const className = `inline-flex items-center gap-1.5 rounded-full border border-dashed ${tone} px-3 py-1.5 text-[12px] text-[#2f6b41]`;
+  const body = (
+    <>
       {ghost.color !== undefined && (
         <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: ghost.color }} />
       )}
       {ghost.title}
       <span className="rounded bg-white/70 px-1 text-[11px]">{ghost.moved ? "挪到这里" : "提议新增"}</span>
+    </>
+  );
+  /*
+    `onOpen`：点这一颗**打开它自己**（大纲页快速道上新添的那一卷：只读单编，同点真卷打开卷纲，作者 10-05）。给了就是一颗真按钮——
+    胶囊那一排不落在别的按钮里面，不必像 `LiveHit` 那样退成 `role="button"` 的 span。不给照旧是「回侧栏看那张卡」那一层。
+  */
+  if (onOpen !== undefined) {
+    return (
+      <button type="button" data-live-ghost={ghost.title} onClick={onOpen} className={`${className} cursor-pointer text-left`}>
+        {body}
+      </button>
+    );
+  }
+  return (
+    <LiveHit ghost={ghost.title} className={className}>
+      {body}
     </LiveHit>
   );
 }

@@ -221,3 +221,88 @@ test("空卷 + 新添一章（带章纲）：创作页那一卷底下一行绿�
   const work = (await (await fetch(`${world.backendBase}/work`)).json()) as { chapters: unknown[] };
   expect(work.chapters).toEqual([]);
 });
+
+/*
+  作者 10-05 看了上面那一套合进 main 之后：「侧边栏现在会显示两条一模一样的新增」——快速道上面一颗绿胶囊，下面那棵按卷分的树里
+  ~~又一条胶囊样的绿影~~。改成照真卷的样子：上面一颗胶囊，树里一个分组标题（绿底、「提议新增」、章数 0、「还没有章。」），点标题 /
+  胶囊进只读单编。截图放 `.tmp/rail-ghost-dup/`：空书、有卷的书各一张。
+*/
+const RAIL_SHOTS = resolve(HERE, "../../.tmp/rail-ghost-dup");
+
+async function shootRail(page: Page, name: string) {
+  mkdirSync(RAIL_SHOTS, { recursive: true });
+  await page.mouse.move(2, 2);
+  await page.screenshot({ path: resolve(RAIL_SHOTS, name), animations: "disabled" });
+}
+
+/** 快速道里画这一卷的那几处：恰好一颗胶囊（`rounded-full`）、一个分组标题（在 `data-live-ghost-group` 那一组里）。 */
+async function expectOneCapsuleOneHeading(page: Page, title: string) {
+  const lane = page.getByRole("complementary", { name: "卷与章" });
+  const marks = lane.locator(`[data-live-ghost="${title}"]`);
+  await expect(marks).toHaveCount(2);
+  const classes = await marks.evaluateAll((all) => all.map((one) => one.className));
+  expect(classes.filter((one) => one.includes("rounded-full"))).toHaveLength(1);
+  const heading = lane.locator(`[data-live-ghost-group="${title}"] [data-live-ghost="${title}"]`);
+  await expect(heading).toHaveCount(1);
+  expect(await heading.evaluate((node) => node.className.includes("rounded-full"))).toBe(false);
+  await expect(heading).toContainText("提议新增");
+  await expect(lane.locator(`[data-live-ghost-group="${title}"]`)).toContainText("还没有章。");
+  return heading;
+}
+
+test("快速道：空书上新添的那一卷是一颗胶囊 + 一个分组标题（不是两颗一样的），点标题进只读单编；退出 live 两处都没了", async ({
+  page,
+  world,
+}) => {
+  propose(world, [
+    {
+      tool: "propose_volume",
+      args: { action: "add", id: null, title: VOLUME_TITLE, outline: VOLUME_OUTLINE, after_id: null, rationale: "空书先立第一卷" },
+    },
+  ]);
+  await enterLive(page, 1);
+  const heading = await expectOneCapsuleOneHeading(page, VOLUME_TITLE);
+  await shootRail(page, "1-empty-book.png");
+
+  await heading.getByRole("button", { name: VOLUME_TITLE, exact: true }).click();
+  const doc = page.getByRole("region", { name: `${VOLUME_TITLE}卷纲文档` });
+  await expect(doc.getByRole("article", { name: "正文预览" })).toContainText("卷末：观众第一次记住了她的名字。");
+  await expect(doc.getByRole("textbox")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "退出 live mode" }).first().click();
+  await expect(page.locator(`[data-live-ghost="${VOLUME_TITLE}"]`)).toHaveCount(0);
+  await expect(page.locator("[data-live-ghost-group]")).toHaveCount(0);
+});
+
+test("快速道：有卷的书、新卷排在第二卷后面——分组标题紧跟在第二卷那一组后面，胶囊一颗", async ({ page, world }) => {
+  const volumes = [
+    { id: "01M3TNMY2N3FBYJEHS6M3VQX11", title: "第一卷 · 开播" },
+    { id: "01M3TNMY2N3FBYJEHS6M3VQX12", title: "第二卷 · 收视" },
+  ];
+  for (const [position, volume] of volumes.entries()) {
+    const made = await fetch(`${world.backendBase}/volumes`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ ...volume, position }),
+    });
+    expect(made.ok, `POST /volumes → ${made.status}`).toBe(true);
+  }
+  propose(world, [
+    {
+      tool: "propose_volume",
+      args: { action: "add", id: null, title: VOLUME_TITLE, outline: VOLUME_OUTLINE, after_id: volumes[1].id, rationale: "接在第二卷后面" },
+    },
+  ]);
+  await page.goto("/");
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  const panel = page.getByRole("region", { name: "live mode 进度" });
+  await expect(panel.getByText("待处理 1 条")).toBeVisible({ timeout: 60_000 });
+  await panel.getByRole("button", { name: "进入 live mode" }).click();
+
+  await expectOneCapsuleOneHeading(page, VOLUME_TITLE);
+  const lane = page.getByRole("complementary", { name: "卷与章" });
+  const previous = lane.locator(`[data-live-ghost-group="${VOLUME_TITLE}"]`).locator("xpath=preceding-sibling::section[1]");
+  await expect(previous).toContainText(volumes[1].title);
+  await shootRail(page, "2-book-with-volumes.png");
+});

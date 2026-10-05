@@ -24,7 +24,7 @@ import {
   FullscreenIcon,
   type DocumentEditorController,
 } from "./DocumentEditorMode";
-import { LiveGhostCapsule, LiveGhostRow, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { LiveGhostCapsule, LiveGhostRow, LiveName, liveAddedClass, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
 import { PreviewManuscript } from "./PreviewManuscript";
 
@@ -178,6 +178,57 @@ function outlinePreview(preview: { before: string; after: string } | null): { bo
 }
 
 /**
+ * 快速道下面那棵按卷分的树里，一卷绿影的**分组标题**（作者 10-05：「侧边栏现在会显示两条一模一样的新增」）。
+ *
+ * ~~`LiveGhostRow`~~：上面那一排已经有一颗绿胶囊，树里再画一条胶囊样的绿影，两条一模一样。照真卷的样子来（CONTROL 定的改法）：
+ * 真卷在上面是一颗胶囊，在树里是一个分组标题（圆点 + 粗体卷名 + 章数，下面是章 / 「还没有章。」）。新添的这一卷也这样，只是绿底
+ * （`liveAddedClass`，底色 + 细描边，不是虚线胶囊）、带「提议新增」。
+ *
+ * - **新添的**（`ghost.add`）：章数和下面那几行是同一轮落进这一卷的新章（`chapters`）；一章都没有就是「还没有章。」。点卷名打开
+ *   只读单编（`onOpen`，同点真卷打开卷纲）。判定层今天把「落进一卷还不存在的卷的新章」判成找不到，所以这一卷底下实际总是空的。
+ * - **挪来的**（`volume.move`，同一个毛病）：只有标题那一行，写「挪到这里」——章照旧画在原位那一组底下（罩红的那一组），这里不再
+ *   列一遍；章数也不写，那一组的章数在原位那一行上。
+ */
+function RailGhostGroup({
+  ghost,
+  chapters,
+  onOpen,
+}: {
+  ghost: LiveGhost & LiveFaint;
+  chapters: readonly (LiveGhost & LiveFaint)[];
+  onOpen: (() => void) | null;
+}) {
+  return (
+    <section className="mb-7" data-live-ghost-group={ghost.title}>
+      <div
+        data-live-ghost={ghost.title}
+        className={`mb-2.5 flex items-center gap-2 rounded-md px-1 text-[13px] font-semibold text-[#2f6b41] ${liveAddedClass(ghost.faint)}`}
+      >
+        <span className="h-2 w-2 shrink-0 rounded-full bg-[#d79a35]" />
+        {onOpen === null ? (
+          <span className="min-w-0 flex-1 truncate">{ghost.title}</span>
+        ) : (
+          <button
+            type="button"
+            onClick={onOpen}
+            className="min-w-0 flex-1 truncate rounded-md text-left transition hover:text-[#1f4f2e]"
+          >
+            {ghost.title}
+          </button>
+        )}
+        <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] font-normal text-[#2f6b41]">
+          {ghost.moved ? "挪到这里" : "提议新增"}
+        </span>
+        {!ghost.moved && <span className="shrink-0 text-[11px] font-normal text-[#6f9a7c]">{chapters.length}</span>}
+      </div>
+      {!ghost.moved &&
+        chapters.map((chapter, at) => <LiveGhostRow key={`${chapter.title}-${at}`} ghost={chapter} indent="px-2" />)}
+      {!ghost.moved && chapters.length === 0 && <p className="px-2 text-[12px] text-[#a0958a]">还没有章。</p>}
+    </section>
+  );
+}
+
+/**
  * 故事计划的第四格：卷与章的纲目，作者在这里写。
  *
  * **这一格叫「大纲」。** 作者 2026-09-07 给顶栏那排版图标签定名时写的是「大纲
@@ -282,6 +333,37 @@ export function VolumesSurface({
   /**
    * 总览里一卷里的一行章影子：新添的一章画成一张绿卡（章名 + 章纲全文绿字，同真实那张章卡的样子）；挪来的照旧一行（`LiveGhostRow`）。
    */
+  /**
+   * 打开新添那一卷的只读单编（`volume-new:<id>`）：总览里开，单编里换过去，同快速道上点真卷（`pickVolume`）。
+   */
+  const openNewVolume = (id: string) => {
+    const key = outlineDocumentKey("volume-new", id);
+    if (documentKey === null) documentMode.openDocument(key);
+    else documentMode.switchDocument(key);
+  };
+  /** 快速道那棵树里的一卷绿影：分组标题（`RailGhostGroup`），不是又一颗胶囊。 */
+  const railGhost = (ghost: LiveGhost & LiveFaint, key: string) => {
+    const added = ghost.add;
+    return (
+      <RailGhostGroup
+        key={key}
+        ghost={ghost}
+        chapters={added === undefined ? [] : liveShadowOf(liveLayers, { in: "chapters", volumeId: added.id }, nameOf).ghosts}
+        onOpen={added === undefined ? null : () => openNewVolume(added.id)}
+      />
+    );
+  };
+  /** 快速道上面那一排里的一颗绿胶囊：新添的那一卷点下去打开它的只读单编。 */
+  const railCapsule = (ghost: LiveGhost & LiveFaint, key: string) => {
+    const added = ghost.add;
+    return (
+      <LiveGhostCapsule
+        key={key}
+        ghost={ghost}
+        {...(added === undefined ? {} : { onOpen: () => openNewVolume(added.id) })}
+      />
+    );
+  };
   const chapterGhost = (ghost: LiveGhost & LiveFaint, at: number) => {
     const added = ghost.add;
     if (added === undefined) return <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-3" />;
@@ -677,9 +759,7 @@ export function VolumesSurface({
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <Kicker className="mr-1 text-[#a0958a]">卷</Kicker>
             {/* 排在最前面的绿影（`afterId` 为 null）：第一卷前面。 */}
-            {ghostsAfter(volumeShadow, null).map((ghost, at) => (
-              <LiveGhostCapsule key={`volume-ghost-front-${at}`} ghost={ghost} />
-            ))}
+            {ghostsAfter(volumeShadow, null).map((ghost, at) => railCapsule(ghost, `volume-ghost-front-${at}`))}
             {buckets.map((bucket) => {
               const mark = bucket.volume === null ? undefined : volumeShadow.rows[bucket.volume.id];
               return (
@@ -698,17 +778,16 @@ export function VolumesSurface({
                     )}
                   </button>
                   {bucket.volume !== null &&
-                    ghostsAfter(volumeShadow, bucket.volume.id).map((ghost, at) => (
-                      <LiveGhostCapsule key={`volume-ghost-${bucket.key}-${at}`} ghost={ghost} />
-                    ))}
+                    ghostsAfter(volumeShadow, bucket.volume.id).map((ghost, at) =>
+                      railCapsule(ghost, `volume-ghost-${bucket.key}-${at}`),
+                    )}
                 </Fragment>
               );
             })}
           </div>
 
-          {ghostsAfter(volumeShadow, null).map((ghost, at) => (
-            <LiveGhostRow key={`volume-row-ghost-front-${at}`} ghost={ghost} indent="px-2" />
-          ))}
+          {/* 树里那一卷绿影是一个分组标题，不是又一颗胶囊（`RailGhostGroup`）。 */}
+          {ghostsAfter(volumeShadow, null).map((ghost, at) => railGhost(ghost, `volume-row-ghost-front-${at}`))}
           {buckets.map((bucket) => {
             const mark = bucket.volume === null ? undefined : volumeShadow.rows[bucket.volume.id];
             return (
@@ -760,9 +839,9 @@ export function VolumesSurface({
               )}
             </section>
             {bucket.volume !== null &&
-              ghostsAfter(volumeShadow, bucket.volume.id).map((ghost, at) => (
-                <LiveGhostRow key={`volume-row-ghost-${bucket.key}-${at}`} ghost={ghost} indent="px-2" />
-              ))}
+              ghostsAfter(volumeShadow, bucket.volume.id).map((ghost, at) =>
+                railGhost(ghost, `volume-row-ghost-${bucket.key}-${at}`),
+              )}
             </Fragment>
             );
           })}
