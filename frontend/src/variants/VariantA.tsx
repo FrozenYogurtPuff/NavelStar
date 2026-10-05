@@ -1697,8 +1697,9 @@ function PlanWorkbench() {
       if (id === null && liveOutlineKeyRef.current !== null) session.noteLiveOutlineOverview();
       setOutlineDocument(id);
     },
+    // 新添的那一卷 / 一章（还不在书里）在不在，看 live 正画没画着它：影子一收，单编自己退回总览（`outlineDocumentOf` 上面那段）。
     documentExists:
-      outlineDocumentOf(currentWork, outlineDocument) !== undefined,
+      outlineDocumentOf(currentWork, outlineDocument, session.liveLayers) !== undefined,
     active: session.surface === "plan" && session.planPane === "volumes",
     flushWrites: session.flushOutlineWrites,
   });

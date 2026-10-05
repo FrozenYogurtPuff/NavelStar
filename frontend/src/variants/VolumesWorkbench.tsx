@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { diffChars, markClass } from "../diff";
 import { markNewlines } from "../diffMarks";
 import { manuscriptCharacterCount } from "../manuscript";
-import { chapterLabel, volumeBuckets } from "../model";
+import { chapterLabel } from "../model";
 import type { Chapter, Volume, Work } from "../types";
 import { usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
@@ -10,7 +10,15 @@ import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
 import { PANE_FIT_CLASS } from "./paneFit";
 import { SQUEEZE_CLASS, squeezeProps } from "./centerSqueeze";
 import { Chevron, Kicker } from "../ui";
-import { ghostsAfter, liveShadowOf } from "../liveShadow";
+import {
+  bucketsWithGhosts,
+  ghostsAfter,
+  liveAddOf,
+  liveShadowOf,
+  type LiveFaint,
+  type LiveGhost,
+  type LiveLayer,
+} from "../liveShadow";
 import {
   DocumentEditorMode,
   FullscreenIcon,
@@ -47,15 +55,26 @@ function OutlineDiff({ before, after, className }: { before: string; after: stri
  */
 export type OutlineDocument =
   | { scope: "chapter"; chapter: Chapter }
-  | { scope: "volume"; volume: Volume };
+  | { scope: "volume"; volume: Volume }
+  /**
+   * live 正画着的**新添**的一卷 / 一章（作者 10-05：空书上新添一卷带着长卷纲，「在live mode里显示有问题，没有正确预览」）。那一篇
+   * 还不在书里，单编里只能看：编辑区整块换成全绿的 diff（`PreviewManuscript`，前文是空串），没有框可打字。`title` / `outline` 是
+   * 提议里那一份（`liveAddOf`）。
+   */
+  | { scope: "volume-new" | "chapter-new"; id: string; title: string; outline: string };
 
-export function outlineDocumentKey(scope: "chapter" | "volume", id: string): string {
+export function outlineDocumentKey(scope: OutlineDocument["scope"], id: string): string {
   return `${scope}:${id}`;
 }
 
+/**
+ * 键 → 那一篇。`layers` 是 live 正画着的那几层（`session.liveLayers`）：只有新添那两种键要它——**那一篇在不在只由屏幕上画没画着它
+ * 说了算**，退出 live、放弃了、采纳了，影子一收它就不在了，单编那一层（`useDocumentEditorMode` 的 `documentExists`）自己退回总览。
+ */
 export function outlineDocumentOf(
   work: Pick<Work, "chapters" | "volumes">,
   key: string | null,
+  layers: readonly LiveLayer[] = [],
 ): OutlineDocument | undefined {
   if (key === null) return undefined;
   const at = key.indexOf(":");
@@ -69,7 +88,81 @@ export function outlineDocumentOf(
     const volume = work.volumes.find((one) => one.id === id);
     return volume === undefined ? undefined : { scope, volume };
   }
+  if (scope === "volume-new" || scope === "chapter-new") {
+    const added = liveAddOf(layers, scope === "volume-new" ? "volumes" : "chapters", id);
+    return added === null ? undefined : { scope, id, ...added };
+  }
   return undefined;
+}
+
+/**
+ * 总览里一块新添的卷 / 一张新添的章卡（`LiveGhost` 的 `add`）：名字 + 纲的全文，纲全是绿字（前文是空串的 diff，换行照留）。
+ *
+ * **和快速道上那颗胶囊 / 那一行是同一条影子**（`liveShadow.ts`），只是这里多画了纲：列表只画它显示的字段（名字），纲画在总览这一块
+ * 和单编里（live mode 的规矩）。底色、描边、浅不浅照 `LiveGhostRow`。`data-live-ghost` 挂在最外面那一层，同那一行。
+ *
+ * 右上那颗全屏是这一篇的单编（只能看）。live 不替作者开它：新添的一卷 / 一章要看的头一件是**落在哪儿**（排在谁后面），总览一屏就
+ * 看全了位置和纲；改纲那两类是改一篇已经在的字，才默认开单编（作者 09-23）。
+ */
+function LiveNewOutlineBlock({
+  ghost,
+  added,
+  scope,
+  onExpand,
+}: {
+  ghost: LiveGhost & LiveFaint;
+  added: { id: string; outline: string };
+  scope: "volume" | "chapter";
+  onExpand: () => void;
+}) {
+  const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  const noun = scope === "volume" ? "卷纲" : "章纲";
+  /*
+    新卷那一块和真卷一样是 `<section>`，新章那一张和真章卡一样是 `<div>`：认「这一张章卡在哪一卷里」的（`closest("section")`）问到的
+    是外面那一卷，不是它自己。
+  */
+  const Block = scope === "volume" ? "section" : "div";
+  return (
+    <Block
+      data-live-ghost={ghost.title}
+      data-live-new={`${scope}:${added.id}`}
+      className={
+        scope === "volume"
+          ? `mb-5 rounded-2xl border border-dashed ${tone} p-3 @min-[400px]:p-4`
+          : `rounded-xl border border-dashed ${tone} px-3 py-2.5`
+      }
+    >
+      <div className="flex items-center gap-2">
+        <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-[#2f6b41]" />
+        <span
+          className={`min-w-0 flex-1 truncate text-[#2f6b41] ${scope === "volume" ? "text-[14px] font-medium" : "text-[13px]"}`}
+        >
+          {ghost.title}
+        </span>
+        <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-[#2f6b41]">提议新增</span>
+        <button
+          type="button"
+          aria-label={`展开${ghost.title}${noun}全屏预览`}
+          title={`展开${ghost.title}${noun}全屏预览`}
+          onClick={onExpand}
+          className="grid h-7 w-7 shrink-0 place-items-center rounded-lg text-[#2f6b41] transition hover:bg-white/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#b87819]"
+        >
+          <FullscreenIcon mode="expand" />
+        </button>
+      </div>
+      {added.outline !== "" && (
+        <OutlineDiff
+          before=""
+          after={added.outline}
+          className={
+            scope === "volume"
+              ? "mt-3 min-h-24 w-full rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-6 text-[#5f554c]"
+              : "mt-2 min-h-20 w-full rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c]"
+          }
+        />
+      )}
+    </Block>
+  );
 }
 
 /**
@@ -123,7 +216,8 @@ export function VolumesSurface({
   /** 单编模式开着的那一篇；`null` 是总览。 */
   const documentKey = documentMode.documentId;
   const work = session.planWork;
-  const openDocument = outlineDocumentOf(work, documentKey);
+  // 新添那两种键要看 live 正画着什么（`outlineDocumentOf` 上面那段）。
+  const openDocument = outlineDocumentOf(work, documentKey, session.liveLayers);
 
   /**
    * 每一章正文的字数，按章记住上一次数的那一份。
@@ -147,7 +241,6 @@ export function VolumesSurface({
     documentKey === null
       ? work.chapters.reduce((total, chapter) => total + chapterCount(chapter), 0)
       : null;
-  const buckets = volumeBuckets(work);
   const outlineTarget = session.outlineTarget;
   /** 正画着的那一条（L2 的落点）。大纲页**不自动跳**，只就地画（prd「范围细则」）。 */
   const liveTarget = session.liveTarget;
@@ -157,12 +250,51 @@ export function VolumesSurface({
   const nameOf = (id: string): string | undefined =>
     work.chapters.find((one) => one.id === id)?.title;
   /**
+   * 按卷分组，**「未分卷」那一组一章都没有、却正画着要落进它的影子时照样摆出来**——和创作页章树同一份（`bucketsWithGhosts`）。
+   * ~~`volumeBuckets(work)`~~：空书上新添一章，这一格一组都没有，影子没有地方挂（作者 10-05：「在live mode里显示有问题」）。
+   */
+  const buckets = bucketsWithGhosts(work, liveLayers, nameOf);
+  /**
    * 快速道上卷的影子（提议卡 fe-newkinds：卷那四类）。同一份算法（`liveShadow.ts`）：原位的卷罩红 / 改名逐字，新位置插一行绿影。
    * 画在左边那条快速道上（胶囊那一排和下面按卷分的那几段抬头），那是派单说的落点。
    */
   const volumeShadow = liveShadowOf(liveLayers, { in: "volumes" }, (id) =>
     work.volumes.find((one) => one.id === id)?.title,
   );
+  /**
+   * 总览里排在某一卷后面（`null` = 第一卷前面）的新添那几卷：卷名 + 卷纲全文绿字（`LiveNewOutlineBlock`）。挪来的那一卷（`volume.move`）
+   * 不在这里画——它就是原位那一卷，总览里照旧在原处；它的新位置画在快速道上。
+   */
+  const newVolumesAfter = (afterId: string | null): ReactNode[] =>
+    ghostsAfter(volumeShadow, afterId).flatMap((ghost, at) => {
+      const added = ghost.add;
+      if (added === undefined) return [];
+      return [
+        <LiveNewOutlineBlock
+          key={`new-volume-${afterId ?? "front"}-${at}`}
+          ghost={ghost}
+          added={added}
+          scope="volume"
+          onExpand={() => documentMode.openDocument(outlineDocumentKey("volume-new", added.id))}
+        />,
+      ];
+    });
+  /**
+   * 总览里一卷里的一行章影子：新添的一章画成一张绿卡（章名 + 章纲全文绿字，同真实那张章卡的样子）；挪来的照旧一行（`LiveGhostRow`）。
+   */
+  const chapterGhost = (ghost: LiveGhost & LiveFaint, at: number) => {
+    const added = ghost.add;
+    if (added === undefined) return <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-3" />;
+    return (
+      <LiveNewOutlineBlock
+        key={`new-chapter-${added.id}-${at}`}
+        ghost={ghost}
+        added={added}
+        scope="chapter"
+        onExpand={() => documentMode.openDocument(outlineDocumentKey("chapter-new", added.id))}
+      />
+    );
+  };
   /**
    * live 正看着的那一条章纲 / 卷纲修改：哪一篇、改前改后（`LivePaint` 的 `value` 那一支）。单编里整块换成 diff，总览里那一行也换，
    * 两处都打不进字（章纲编辑锁住）。`null` = 这一条不是纲。
@@ -409,6 +541,32 @@ export function VolumesSurface({
         {...outlinePreview(liveOutlineOf("chapter", chapter.id))}
       />
     );
+  } else if (openDocument?.scope === "volume-new" || openDocument?.scope === "chapter-new") {
+    /*
+      live 正画着的新添那一卷 / 一章（还不在书里）：只能看。编辑区整块换成全绿的 diff（`outlinePreview`，前文是空串），没有框可打字；
+      `onTextChange` 接不到任何东西（那个编辑器已经被换掉了），给一个空函数只为满足这个组件的形状。
+    */
+    const fresh = openDocument;
+    const noun = fresh.scope === "volume-new" ? "卷纲" : "章纲";
+    const outlineCount = manuscriptCharacterCount(fresh.outline, 0, fresh.outline.length);
+    documentPane = (
+      <DocumentEditorMode
+        regionLabel={`${fresh.title}${noun}文档`}
+        eyebrow={`${noun} · 提议新增`}
+        title={fresh.title || (fresh.scope === "volume-new" ? "未命名卷" : "未命名章")}
+        countLabel={`${noun} ${outlineCount} 字`}
+        closeLabel={`退出${fresh.title}${noun}全屏预览`}
+        onClose={documentMode.closeDocument}
+        chapterKey={`${fresh.scope}-outline:${fresh.id}`}
+        chapterTitle={fresh.title}
+        text={fresh.outline}
+        editorLabel={`${fresh.title}${noun}`}
+        placeholder=""
+        onTextChange={() => {}}
+        onBlur={() => {}}
+        {...outlinePreview({ before: "", after: fresh.outline })}
+      />
+    );
   } else if (openDocument?.scope === "volume") {
     const volume = openDocument.volume;
     const outlineCount = manuscriptCharacterCount(
@@ -506,9 +664,10 @@ export function VolumesSurface({
         地方。胶囊的浓淡改说另一件事——那一卷是不是折着的，见下面。
 
         包里一个卷一个章都没有的时候整条不画：一条空的快速道，比没有更让人以为是
-        坏了。
+        坏了。**但 live 正画着卷的影子时照样画**（作者 10-05：空书上新添一卷「没有正确预览」）——~~`buckets.length > 0 &&`~~
+        把那颗绿影胶囊连同这一整条一起藏了。影子一收（退出、放弃、采纳），空书照旧一整条都没有。
       */}
-      {buckets.length > 0 && (
+      {(buckets.length > 0 || volumeShadow.ghosts.length > 0) && (
         <aside
           aria-label="卷与章"
           data-float-rail=""
@@ -627,12 +786,16 @@ export function VolumesSurface({
         data-testid="volumes-list-scroll"
         className="min-h-0 flex-1 overflow-y-auto px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[400px]:px-6 @min-[400px]:pt-5"
       >
-        {buckets.length === 0 && (
+        {/* 「还没有卷章」只在什么都不画的时候说：live 正画着一卷新添的，这一格画的是它（下面），不是这一句。 */}
+        {buckets.length === 0 && newVolumesAfter(null).length === 0 && (
           <p className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-4 py-6 text-[13px] leading-6 text-[#a0958a]">
             {/* 时序图「全书章序」空着时说的是同一句，所以是一份常量（`Onboarding.tsx`）。 */}
             {NO_VOLUMES_OR_CHAPTERS_YET}
           </p>
         )}
+
+        {/* 排在第一卷前面的新添那几卷（`afterId` 为 null）——空书上新添的第一卷就在这里。 */}
+        {newVolumesAfter(null)}
 
         {buckets.map((bucket) => {
           // 摘出来一次，下面那一支才不用靠 `!` 说服 TS：`bucket.volume` 在闭包里
@@ -651,8 +814,8 @@ export function VolumesSurface({
             nameOf,
           );
           return (
+          <Fragment key={bucket.key}>
           <section
-            key={bucket.key}
             ref={holdRow(`volume:${bucket.key}`)}
             className="mb-5 rounded-2xl border border-[#e5ddd4] bg-[#fffdf9] p-3 shadow-[0_5px_18px_rgba(73,58,43,0.05)] @min-[400px]:p-4"
           >
@@ -730,9 +893,7 @@ export function VolumesSurface({
             {!folded && (
             <div className="mt-3 space-y-3">
               {/* 排在这一卷最前面的绿影（`afterId` 为 null）。 */}
-              {ghostsAfter(shadow, null).map((ghost, at) => (
-                <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-3" />
-              ))}
+              {ghostsAfter(shadow, null).map(chapterGhost)}
               {bucket.chapters.map((chapter) => {
                 const count = chapterCount(chapter);
                 const mark = shadow.rows[chapter.id];
@@ -834,9 +995,7 @@ export function VolumesSurface({
                     )}
                   </div>
                   {/* 排在这一章后面的绿影。 */}
-                  {ghostsAfter(shadow, chapter.id).map((ghost, at) => (
-                    <LiveGhostRow key={`${ghost.title}-${at}`} ghost={ghost} indent="px-3" />
-                  ))}
+                  {ghostsAfter(shadow, chapter.id).map(chapterGhost)}
                   </div>
                 );
               })}
@@ -846,6 +1005,9 @@ export function VolumesSurface({
             </div>
             )}
           </section>
+          {/* 排在这一卷后面的新添那几卷。「未分卷」那一组不是一个卷，没有谁排在它后面。 */}
+          {volume !== null && newVolumesAfter(volume.id)}
+          </Fragment>
           );
         })}
       </div>

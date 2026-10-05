@@ -1,0 +1,254 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { ChangeItemView } from "../api/writes";
+import { emptyWork, work as sample } from "../fixture";
+import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
+import { SessionProvider, useSession, type Session } from "../session";
+import { reloadCollabSettings } from "../settings/collabStore";
+import type { Work } from "../types";
+import { NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+import { workTextOf } from "./VariantAWrite";
+
+/**
+ * live mode 里「空着时新增」（作者 2026-10-05：「那这个在live mode里显示有问题，没有正确预览，请修复。」）。
+ *
+ * 现场：作者的书 0 卷 0 章，AI 提了一条 `volume.add`（卷名 + 一大段带换行的卷纲，`afterId: null`、`base.siblings: []`）。大纲页那条快速道
+ * ~~`buckets.length > 0 &&`~~ 在书里一卷一章都没有时整条不画，「第一卷前面」那颗绿影胶囊跟着一起没了；新卷自带的卷纲也没有地方画。
+ *
+ * 从 `session` 那一头进去（同 `live-newkinds.test.tsx`）：落点是真的 `liveTargetOf`、影子是真的 `liveShadow.ts`、屏幕是真的 `VariantA`。
+ * 真后端那一头在 `e2e/live-empty-add.spec.ts`。
+ */
+
+afterEach(() => {
+  restoreScrollProbe();
+  vi.unstubAllGlobals();
+});
+
+const VOLUME_ID = "01M3TNMY2N3FBYJEHS6M3VOL01";
+const VOLUME_TITLE = "第一卷 · 配角不认命";
+/** 长卷纲，带换行：三段。 */
+const VOLUME_OUTLINE = "主角本是配角，却不肯按剧本退场。\n她在第一次放送里抢了主角的台词。\n卷末：观众第一次记住了她的名字。";
+const CHAPTER_ID = "01M3TNMY2N3FBYJEHS6M3CHA01";
+const CHAPTER_TITLE = "夜巡";
+const CHAPTER_OUTLINE = "写他第一次巡夜。\n路上遇到青绫。";
+
+function stubLiveOn() {
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes("/settings/collaboration")) {
+        return new Response(
+          JSON.stringify({ collabNewThreadTimeoutMinutes: 30, collabNewThreadOnCrossChapterTimeout: false, liveModeEnabled: true }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response("{}", { status: 200, headers: { "Content-Type": "application/json" } });
+    }),
+  );
+}
+
+let current: Session | null = null;
+function Probe() {
+  current = useSession();
+  return null;
+}
+function session(): Session {
+  if (current === null) throw new Error("还没挂上");
+  return current;
+}
+
+async function open(book: Work) {
+  current = null;
+  stubLiveOn();
+  render(
+    <SessionProvider work={book} initialSurface="write">
+      <Probe />
+      <VariantA />
+    </SessionProvider>,
+  );
+  await act(async () => {
+    await reloadCollabSettings();
+  });
+  await waitFor(() => expect(session().liveEnabled).toBe(true));
+}
+
+function item(id: string, one: Pick<ChangeItemView, "kind" | "target" | "payload" | "base">): ChangeItemView {
+  return {
+    id,
+    setId: "s1",
+    position: 0,
+    rationale: "因为",
+    variantGroup: `g-${id}`,
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+    ...one,
+  };
+}
+
+function targetOf(one: ChangeItemView): LiveTarget {
+  const target = liveTargetOf(one, workTextOf(session().planWork, session().drafts));
+  if (isUnlocatable(target)) throw new Error(`夹具坏了：定位不住（${target.unlocatable}）`);
+  return target;
+}
+
+function queue(items: ChangeItemView[]) {
+  act(() => {
+    items.forEach((one, index) => session().noteProposalLocated(one.id, targetOf(one), null, index, 1));
+  });
+  act(() => session().toggleChangePreview(targetOf(items[0])));
+}
+
+/** 现场那一条：空书上新添第一卷，带长卷纲。 */
+const volumeAdd = (afterId: string | null, siblings: string[]) =>
+  item("va", {
+    kind: "volume.add",
+    target: { afterId },
+    payload: { volumeId: VOLUME_ID, afterId, title: VOLUME_TITLE, outline: VOLUME_OUTLINE },
+    base: { siblings },
+  });
+
+/** 新添一章，带章纲和正文（形状照后端 `propose_chapter_add`）。 */
+const chapterAdd = (volumeId: string | null) =>
+  item("ca", {
+    kind: "chapter.add",
+    target: { afterId: null, volumeId },
+    payload: { chapterId: CHAPTER_ID, volumeId, afterId: null, title: CHAPTER_TITLE, text: "他推开门。", outline: CHAPTER_OUTLINE },
+    base: {},
+  });
+
+const lane = () => screen.queryByRole("complementary", { name: "卷与章" });
+const newBlock = (key: string) => document.querySelector<HTMLElement>(`[data-live-new="${key}"]`);
+
+/** 一块纲的 diff：全是绿字（没有一处删）、字一个不差、换行照留（每一处换行一枚绿「↵」，那一格 pre-wrap）。 */
+function expectAllGreen(block: HTMLElement | null, text: string) {
+  const diff = block?.querySelector<HTMLElement>("[data-live-outline]");
+  expect(diff).not.toBeNull();
+  // 加上的换行在原字前面多一枚「↵」（`markNewlines`）；拿掉那几枚，字一个不差。
+  expect(diff?.textContent?.replaceAll("↵", "")).toBe(text);
+  expect(diff).toHaveClass("whitespace-pre-wrap");
+  expect(diff?.querySelectorAll('[data-diff="added"]').length).toBeGreaterThan(0);
+  expect(diff?.querySelector('[data-diff="removed"]')).toBeNull();
+  expect(diff?.querySelectorAll('[data-newline="added"]')).toHaveLength(text.split("\n").length - 1);
+}
+
+describe("live · 空书上新添一卷（带卷纲）", () => {
+  it("快速道照样出来、画那颗绿影胶囊；总览一块绿色新卷：卷名 + 卷纲全文绿字、换行照留；退出 live 回到空书原样", async () => {
+    /*
+      证伪：
+      - 把 `buckets.length > 0 &&` 那道放回去（快速道只看真卷）——红在 `lane()` 那一句；
+      - 「新卷卷纲不画」（总览那一块不画 / 不带纲）——红在 `expectAllGreen`。
+    */
+    await open(emptyWork);
+    expect(lane()).toBeNull();
+    queue([volumeAdd(null, [])]);
+    await waitFor(() => expect(session().planPane).toBe("volumes"));
+
+    await waitFor(() => expect(lane()).not.toBeNull());
+    expect(lane()?.querySelector(`[data-live-ghost="${VOLUME_TITLE}"]`)?.textContent).toContain("提议新增");
+
+    const block = newBlock(`volume:${VOLUME_ID}`);
+    expect(block?.textContent).toContain(VOLUME_TITLE);
+    expect(block?.textContent).toContain("提议新增");
+    expectAllGreen(block, VOLUME_OUTLINE);
+    // 画着一卷新添的时候，「还没有卷章」那一句不说。
+    expect(screen.queryByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeNull();
+    // 停在总览：live 不替作者开单编（新添要看的是落在哪儿）。
+    expect(document.querySelector("[data-document-editor-mode]")).toBeNull();
+
+    act(() => session().liveExit());
+    await waitFor(() => expect(newBlock(`volume:${VOLUME_ID}`)).toBeNull());
+    expect(lane()).toBeNull();
+    expect(screen.getByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeInTheDocument();
+    expect(session().planWork.volumes).toEqual([]);
+  });
+
+  it("点那一块的全屏：单编里卷纲全是绿字、没有框可打字；退出 live，单编自己收起、回到空书", async () => {
+    await open(emptyWork);
+    queue([volumeAdd(null, [])]);
+    await waitFor(() => expect(newBlock(`volume:${VOLUME_ID}`)).not.toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: `展开${VOLUME_TITLE}卷纲全屏预览` }));
+    const pane = await screen.findByRole("region", { name: `${VOLUME_TITLE}卷纲文档` });
+    const preview = within(pane).getByRole("article", { name: "正文预览" });
+    expect(preview.textContent).toContain("她在第一次放送里抢了主角的台词。");
+    expect(preview.querySelectorAll('[data-diff="added"]').length).toBeGreaterThan(0);
+    expect(preview.querySelector('[data-diff="removed"]')).toBeNull();
+    expect(within(pane).queryByRole("textbox")).toBeNull();
+    expect(within(pane).getByText("卷纲 · 提议新增")).toBeInTheDocument();
+
+    act(() => session().liveExit());
+    await waitFor(() => expect(screen.queryByRole("region", { name: `${VOLUME_TITLE}卷纲文档` })).toBeNull());
+    expect(lane()).toBeNull();
+    expect(screen.getByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeInTheDocument();
+  });
+});
+
+describe("live · 有卷的书上新添一卷（带卷纲）", () => {
+  it("新卷插在对的位置（卷一后面），卷纲看得见", async () => {
+    await open(sample);
+    queue([volumeAdd("v1", sample.volumes.map((one) => one.id))]);
+    await waitFor(() => expect(newBlock(`volume:${VOLUME_ID}`)).not.toBeNull());
+
+    const block = newBlock(`volume:${VOLUME_ID}`);
+    expectAllGreen(block, VOLUME_OUTLINE);
+    // 紧挨在卷一那一块后面，第二卷前面。
+    const first = document.querySelector('[data-volume-heading="v1"]')?.closest("section");
+    expect(first?.nextElementSibling).toBe(block);
+    const second = document.querySelector('[data-volume-heading="v2"]')?.closest("section");
+    expect(block?.nextElementSibling).toBe(second);
+  });
+});
+
+describe("live · 新添一章（带章纲）落在空书 / 空卷里", () => {
+  it("空书：创作页章树一行绿影；大纲页总览「未分卷」那一组里一张绿卡，章纲全文绿字", async () => {
+    /*
+      证伪：大纲页换回 ~~`volumeBuckets(work)`~~（不为影子摆「未分卷」）——红在 `newBlock` 那一句。
+    */
+    await open(emptyWork);
+    queue([chapterAdd(null)]);
+    await waitFor(() => expect(document.querySelector(`[data-live-ghost="${CHAPTER_TITLE}"]`)).not.toBeNull());
+    expect(session().surface).toBe("write");
+
+    act(() => {
+      session().setSurface("plan");
+      session().setPlanPane("volumes");
+    });
+    await waitFor(() => expect(newBlock(`chapter:${CHAPTER_ID}`)).not.toBeNull());
+    const block = newBlock(`chapter:${CHAPTER_ID}`);
+    expect(block?.textContent).toContain(CHAPTER_TITLE);
+    expectAllGreen(block, CHAPTER_OUTLINE);
+    expect(block?.closest("section")?.querySelector("[data-volume-heading]")?.textContent).toContain("未分卷");
+
+    act(() => session().liveExit());
+    await waitFor(() => expect(newBlock(`chapter:${CHAPTER_ID}`)).toBeNull());
+    expect(screen.getByText(NO_VOLUMES_OR_CHAPTERS_YET)).toBeInTheDocument();
+  });
+
+  it("空卷：创作页那一卷底下一行绿影；大纲页那一卷里一张绿卡，章纲全文绿字；全屏里也是", async () => {
+    const book: Work = { ...emptyWork, volumes: [{ id: "v1", position: 0, title: "空卷", outline: "" }] };
+    await open(book);
+    queue([chapterAdd("v1")]);
+    await waitFor(() =>
+      expect(document.querySelector(`[data-tree-group="v1"] [data-live-ghost="${CHAPTER_TITLE}"]`)).not.toBeNull(),
+    );
+
+    act(() => {
+      session().setSurface("plan");
+      session().setPlanPane("volumes");
+    });
+    await waitFor(() => expect(newBlock(`chapter:${CHAPTER_ID}`)).not.toBeNull());
+    const block = newBlock(`chapter:${CHAPTER_ID}`);
+    expectAllGreen(block, CHAPTER_OUTLINE);
+    expect(block?.closest("section")?.querySelector('[data-volume-heading="v1"]')).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: `展开${CHAPTER_TITLE}章纲全屏预览` }));
+    const pane = await screen.findByRole("region", { name: `${CHAPTER_TITLE}章纲文档` });
+    const preview = within(pane).getByRole("article", { name: "正文预览" });
+    expect(preview.textContent).toContain("路上遇到青绫。");
+    expect(within(pane).queryByRole("textbox")).toBeNull();
+  });
+});

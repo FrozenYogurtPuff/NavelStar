@@ -33,6 +33,8 @@
 
 import type { Fields, StructureLine, StructureUnit } from "./changeList";
 import type { LiveSlot, LiveSpan, LiveTarget } from "./liveTarget";
+import { UNVOLUMED_TITLE, volumeBuckets, type VolumeBucket } from "./model";
+import type { Work } from "./types";
 
 /**
  * 一行上一格字段的前后。下游拿它做逐字 diff（`diff.ts` 的 `diffChars`）。
@@ -80,6 +82,13 @@ export type LiveGhost = {
    * 都不带这一格（挪来的那一条在原位置那颗胶囊上本来就带着它自己的颜色）。
    */
   color?: string;
+  /**
+   * 新添的一卷 / 一章（不是挪来的）：那一条记录自己的 id 和它带的纲（卷纲 / 章纲，可以是空串）。只有这两族的新添有。
+   *
+   * 列表只画名字（同真实那一行），**纲画在大纲页总览那一块和单编里**（作者 10-05：「那这个在live mode里显示有问题，没有正确
+   * 预览」——空书上新添一卷带着长卷纲，屏幕上一个字都没有）。`id` 是单编那一篇的键（`VolumesWorkbench` 的 `outlineDocumentKey`）。
+   */
+  add?: { id: string; outline: string };
 };
 
 /**
@@ -159,6 +168,27 @@ export type LiveGroup =
   | { in: "textRefs"; nodeId: string };
 
 export const NO_SHADOW: LiveShadow = { rows: {}, ghosts: [] };
+
+/**
+ * 按卷分组（`model.ts` 的 `volumeBuckets`），外加一条：**「未分卷」那一组一章都没有、却正画着要落进它的影子时，照样摆出来**。
+ *
+ * 空书上 AI 提的第一章落在「未分卷」开头，而 `volumeBuckets` 桶空就不出——live 开着时胶囊停在它上面，列表上却一行绿影都没有
+ * （2026-10-01 创作页那一次，「空书也能协作」）。只为影子摆这一组，影子一收（采纳了、放弃了、退出预览）它就跟着没；采纳之后那一组
+ * 里真有了这一章，照常由 `volumeBuckets` 出。
+ *
+ * **创作页章树和大纲页共用这一份**（2026-10-05 大纲页「空书上新添没有预览」那一单起）：从前只写在创作页里，大纲页照旧
+ * `volumeBuckets`，同一条「空书新添一章」在创作页有绿影、在大纲页一个字都没有。
+ */
+export function bucketsWithGhosts(
+  work: Work,
+  layers: readonly LiveLayer[],
+  nameOf: (id: string) => string | undefined,
+): VolumeBucket[] {
+  const loose = volumeBuckets(work);
+  if (loose.some((bucket) => bucket.volume === null)) return loose;
+  if (liveShadowOf(layers, { in: "chapters", volumeId: null }, nameOf).ghosts.length === 0) return loose;
+  return [...loose, { volume: null, key: UNVOLUMED_TITLE, title: UNVOLUMED_TITLE, chapters: [] }];
+}
 
 /** 一层自己那一份的空值。和 `NO_SHADOW` 分开，因为它还没说浅不浅。 */
 const NO_RAW: RawShadow = { rows: {}, ghosts: [] };
@@ -597,6 +627,28 @@ export function conceptGhostsOf(layers: readonly LiveLayer[]): readonly LiveConc
  * **摆的规矩只有这一条**：两处渲染各写一遍的话，同一条提议在章树上插在第三章后面、
  * 在大纲页上插在第二章后面，而两边都画得出来。
  */
+/**
+ * 屏幕上正画着的那一条「新添一卷 / 一章」：按那条新记录的 id 找，回它的名字和纲。找不到（这一条不在层里了：退出 live、放弃了、
+ * 采纳了）回 `null`。
+ *
+ * 大纲页单编开一篇**还不存在**的卷 / 章（`VolumesWorkbench` 的 `outlineDocumentOf`）就靠它：那一篇在不在、写什么，只由屏幕上画
+ * 没画着它说了算——影子一收，那一篇就不在了，单编自己退回总览。认法和 `fieldsShadow` 给绿影挂 `add` 那一句是同一条：没有原位置、
+ * 有新位置、新位置是卷 / 章那一组。同一行落在两层里时后写的赢（同 `liveShadowOf`）。
+ */
+export function liveAddOf(
+  layers: readonly LiveLayer[],
+  scope: "volumes" | "chapters",
+  id: string,
+): { title: string; outline: string } | null {
+  for (let at = layers.length - 1; at >= 0; at -= 1) {
+    const paint = layers[at].target.paint;
+    if (paint.of !== "fields" || paint.from !== null || paint.to === null) continue;
+    if (paint.to.in !== scope || paint.subject !== id) continue;
+    return { title: valueOf(paint.after, "title") ?? "", outline: valueOf(paint.after, "outline") ?? "" };
+  }
+  return null;
+}
+
 export function ghostsAfter(
   shadow: LiveShadow,
   rowId: string | null,
@@ -629,12 +681,17 @@ function fieldsShadow(
   const ghosts: LiveGhost[] = [];
   if (to !== null && inGroup(to, group)) {
     const color = to.in === "storyLines" && !moved ? valueOf(after, "color") : null;
+    // 新添的卷 / 章带上它自己的纲（卷纲 / 章纲）：大纲页总览和单编里要画全文绿字，见 `LiveGhost` 的 `add`。
+    const add = !moved && (to.in === "volumes" || to.in === "chapters")
+      ? { id: subject, outline: valueOf(after, "outline") ?? "" }
+      : null;
     ghosts.push({
       afterId: afterIdOf(to),
       title: ghostTitle(subject, after, to, moved, nameOf),
       note: "",
       moved,
       ...(color === null ? {} : { color }),
+      ...(add === null ? {} : { add }),
     });
   }
   return { rows, ghosts };

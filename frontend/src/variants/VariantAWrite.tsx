@@ -30,7 +30,6 @@ import {
   positionAfter,
   timeTitle,
   versionAt,
-  volumeBuckets,
   UNNAMED_CHAPTER,
   afterIdByPosition,
   chapterAfterIdOf,
@@ -125,7 +124,7 @@ import {
 import type { ChangeItemView, ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
-import { ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf } from "../liveShadow";
+import { bucketsWithGhosts, ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
 import {
   liveChangedLabel,
@@ -875,16 +874,10 @@ function StructureTree({
    * `model.ts` 的 `volumeBuckets`——计划页的「卷与章」那一格问的是同一件事，两边
    * 各写一份，迟早有一边先学会「未分卷也有卷纲」。
    *
-   * **「未分卷」那一组一章都没有、却正画着要落进它的影子时，照样摆出来**（2026-10-01：空书也能协作）。空书上 AI 提的第一章
-   * 落在「未分卷」开头，而 `volumeBuckets` 桶空就不出——live 开着时胶囊停在它上面「第 1 / 1 处」，树上却一行绿影都没有。
-   * 只为影子摆这一组，影子一收（采纳了、放弃了、退出预览）它就跟着没；采纳之后那一组里真有了这一章，照常由 `volumeBuckets` 出。
+   * **「未分卷」那一组一章都没有、却正画着要落进它的影子时，照样摆出来**（2026-10-01：空书也能协作）。~~规则写在这里~~——
+   * 2026-10-05 搬进 `liveShadow.ts` 的 `bucketsWithGhosts`：大纲页要的是同一份（空书上新添一章，大纲页一个字都没有）。
    */
-  const loose = volumeBuckets(session.planWork);
-  const buckets: VolumeBucket[] =
-    loose.some((bucket) => bucket.volume === null) ||
-    liveShadowOf(liveLayers, { in: "chapters", volumeId: null }, nameOf).ghosts.length === 0
-      ? loose
-      : [...loose, { volume: null, key: UNVOLUMED_TITLE, title: UNVOLUMED_TITLE, chapters: [] }];
+  const buckets: VolumeBucket[] = bucketsWithGhosts(session.planWork, liveLayers, nameOf);
   /**
    * 在某一卷（`null` = 「未分卷」那一组）的末尾建一章，把树滚过去。~~三处入口共用：卷那一行的
    * 〔＋〕、书里还没有卷时「未分卷」那一行的〔＋〕、空书引导那颗「建第一章」。~~ 2026-09-14 起

@@ -355,8 +355,10 @@ describe("章节列表六类", () => {
     );
     const shadow = liveShadowOf(shown(target), inVolume("v2"), chapterNameOf);
     expect(shadow.rows).toEqual({});
-    // 书里还没有 c9，名字只能从提议那一格来。
-    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "", moved: false, faint: false }]);
+    // 书里还没有 c9，名字只能从提议那一格来。新添的一章带上它自己的 id 和章纲（大纲页总览、单编画章纲绿字，作者 10-05）。
+    expect(shadow.ghosts).toEqual([
+      { afterId: "c7", title: "过渡", note: "", moved: false, faint: false, add: { id: "c9", outline: "把南市那条线收一收。" } },
+    ]);
   });
 
   it("新添：id 撞上书里已有的一章，绿影上仍是提议里那个名字", () => {
@@ -382,7 +384,9 @@ describe("章节列表六类", () => {
     );
     const shadow = liveShadowOf(shown(target), inVolume("v2"), chapterNameOf);
     expect(chapterNameOf("c3")).toBe("青绫纸");
-    expect(shadow.ghosts).toEqual([{ afterId: "c7", title: "过渡", note: "", moved: false, faint: false }]);
+    expect(shadow.ghosts).toEqual([
+      { afterId: "c7", title: "过渡", note: "", moved: false, faint: false, add: { id: "c3", outline: "把南市那条线收一收。" } },
+    ]);
   });
 
   it("删除：原行红影，不从列表里拿掉，也不画绿影", () => {
@@ -1561,7 +1565,8 @@ describe("故事线、卷", () => {
     );
     expect(liveShadowOf(shown(added), volumes, volumeNameOf)).toEqual({
       rows: {},
-      ghosts: [{ afterId: "v1", title: "卷三 · 南市", note: "", moved: false, faint: false }],
+      // 新添的一卷带上它自己的 id 和卷纲（这一条卷纲是空串）；挪来的那一卷（下面）不带。
+      ghosts: [{ afterId: "v1", title: "卷三 · 南市", note: "", moved: false, faint: false, add: { id: "v9", outline: "" } }],
     });
     expect(liveShadowOf(shown(added), lines, lineNameOf)).toEqual({ rows: {}, ghosts: [] });
     const moved = targetOf(
