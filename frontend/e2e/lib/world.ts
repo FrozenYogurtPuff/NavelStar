@@ -551,8 +551,9 @@ import json, sys
 from backend.e2e_fixture import create_tool_rounds_fixture
 
 package, thread_id, chapter_id, rounds = sys.argv[1:5]
+focus = json.loads(sys.argv[5]) if len(sys.argv) > 5 else None
 print(json.dumps(create_tool_rounds_fixture(
-    package, thread_id=thread_id, chapter_id=chapter_id, rounds=json.loads(rounds),
+    package, thread_id=thread_id, chapter_id=chapter_id, rounds=json.loads(rounds), focus=focus,
 )))
 `;
 
@@ -566,6 +567,11 @@ export function proposeToolRounds(
     readonly threadId: string;
     readonly chapterId: string;
     readonly rounds: readonly (readonly { readonly tool: string; readonly args: Record<string, unknown> }[])[];
+    /**
+     * 这一条对话钉在哪。缺省是 `chapterId` 那一章；空书上没有章可钉，对话说的是整本书：给 `{ kind: "work" }`，`threadId` 用
+     * `work~…` 那种（同 `focus.ts` 的 `newThreadId`）。
+     */
+    readonly focus?: { readonly kind: "work" };
   },
 ): string[][] {
   const out = execFileSync(
@@ -577,6 +583,7 @@ export function proposeToolRounds(
       options.threadId,
       options.chapterId,
       JSON.stringify(options.rounds),
+      ...(options.focus === undefined ? [] : [JSON.stringify(options.focus)]),
     ],
     {
       cwd: REPO_ROOT,

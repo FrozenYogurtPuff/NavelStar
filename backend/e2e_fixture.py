@@ -141,6 +141,7 @@ def create_tool_rounds_fixture(
     thread_id: str,
     chapter_id: str,
     rounds: Sequence[Sequence[Mapping[str, Any]]],
+    focus: Mapping[str, Any] | None = None,
 ) -> list[list[str]]:
     """Several rounds of one conversation, each calling product propose tools.
 
@@ -150,6 +151,10 @@ def create_tool_rounds_fixture(
     2026-09-23) needs one round holding several proposals of one kind next to a
     couple of others, written by the product path like a real model leaves them.
     Returns the created item ids, round by round.
+
+    ``focus`` defaults to the chapter (``{"kind": "chapter", "id": chapter_id}``).
+    An empty book has no chapter to focus on, so its conversations are about the
+    whole book: pass ``{"kind": "work"}`` (and a ``work~...`` thread id) there.
     """
     from fastapi.testclient import TestClient
     from pydantic_ai.models.function import DeltaToolCall, FunctionModel
@@ -175,7 +180,7 @@ def create_tool_rounds_fixture(
     previous_model = _agent.configured_model
     try:
         with TestClient(_agent_app(str(package))) as client:
-            focus = {"kind": "chapter", "id": chapter_id}
+            sent_focus = dict(focus) if focus is not None else {"kind": "chapter", "id": chapter_id}
             for index, calls in enumerate(rounds):
                 model = scripted_model(index, calls)
 
@@ -189,7 +194,7 @@ def create_tool_rounds_fixture(
                     "/agent/chat",
                     headers={
                         "x-agent-thread-id": thread_id,
-                        "x-agent-focus": json.dumps(focus, separators=(",", ":")),
+                        "x-agent-focus": json.dumps(sent_focus, separators=(",", ":")),
                         "x-agent-now-time-id": "t3",
                     },
                     json={
