@@ -35,7 +35,8 @@ python3 -m backend.seed /tmp/压力.navelstar --stress  # 270 个时间节点：
 
 ```bash
 # 后端（从仓库根跑，不要 cd backend——test_materials.py 会 spawn python3 -m backend.seed）
-ruff check backend && mypy backend && python3 -m pytest backend/tests
+# 门槛用 -n auto 并行跑（pytest-xdist，装在 backend/requirements.txt 里）；只跑一两个文件时不用加
+ruff check backend && mypy backend && python3 -m pytest -n auto backend/tests
 
 # 前端
 cd frontend && npm run verify   # = api:check && typecheck && test:run && build

@@ -19,6 +19,8 @@ RUNTIME_TYPED_ROUTES: set[str] = set()
 CURRENT_SESSION: pytest.Session | None = None
 _SETTINGS_GUARD_PATH: Path | None = None
 _SETTINGS_GUARD_SHA256: str | None = None
+# 并行跑（`-n auto`）时每个 worker 交回的「本轮是不是全量运行」（`_coverage_gate_state` 在 worker 里的结论）；串行时一直是空的。
+WORKER_COVERAGE_GATE_STATES: list[tuple[bool, str]] = []
 
 
 def _unoverridden_user_settings_path() -> Path:
@@ -72,6 +74,11 @@ def _coverage_gate_state(session: pytest.Session) -> tuple[bool, str]:
     deselected = len(terminalreporter.stats.get("deselected", []))
     if deselected:
         return False, f"有 {deselected} 条测试被筛掉了"
+    # 并行跑时 `-k` / `--deselect` 是在各个 worker 里筛的，主进程的 terminalreporter 一条 deselected 都看不到，
+    # 只看上面那一格会把筛过的一轮当成全量、按整套路由去查而假红——所以还要每个 worker 都说「我这边也没筛」。
+    for enabled, reason in WORKER_COVERAGE_GATE_STATES:
+        if not enabled:
+            return False, reason
     return True, ""
 
 
@@ -180,7 +187,33 @@ def runtime_response_shape_guard(monkeypatch: pytest.MonkeyPatch) -> Generator[N
     print(f"runtime response shape checks: {RUNTIME_RESPONSE_SHAPE_CHECKS}")
 
 
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node: Any, error: Any) -> None:
+    """并行跑（pytest-xdist，`-n auto`）时，主进程收下每个 worker 那一份「有哪些带类型的路由、审计过哪些、本轮筛没筛」。
+
+    覆盖闸要的是**整轮**审计过的路由，可并行时测试分在各个 worker 里跑，主进程自己一条都不跑、两份集合都是空的，
+    `pytest_sessionfinish` 那一句 `not RUNTIME_TYPED_ROUTES` 就悄悄放行——不并起来，闸在并行下整个失效（10-05 量过：
+    故意漏审一条 `get /work`，串行红、并行照绿）。所以 worker 收尾时把这几样交出来（`workeroutput`），主进程在这里并起来，
+    收尾时照旧查一次。
+    """
+    output = getattr(node, "workeroutput", None) or {}
+    RUNTIME_TYPED_ROUTES.update(output.get("runtime_typed_routes", []))
+    RUNTIME_AUDITED_ROUTES.update(output.get("runtime_audited_routes", []))
+    state = output.get("coverage_gate_state")
+    if state is None:
+        WORKER_COVERAGE_GATE_STATES.append((False, f"{node.gateway.id} 中途退出，没交回它那一份"))
+    else:
+        WORKER_COVERAGE_GATE_STATES.append((bool(state[0]), str(state[1])))
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    workeroutput = getattr(session.config, "workeroutput", None)
+    if workeroutput is not None:
+        # 并行跑时的 worker：两份集合交给主进程（`pytest_testnodedown`），覆盖闸和设置守卫都由主进程按整轮查。
+        workeroutput["runtime_typed_routes"] = sorted(RUNTIME_TYPED_ROUTES)
+        workeroutput["runtime_audited_routes"] = sorted(RUNTIME_AUDITED_ROUTES)
+        workeroutput["coverage_gate_state"] = list(_coverage_gate_state(session))
+        return
     if _SETTINGS_GUARD_PATH is not None:
         after = _settings_sha256(_SETTINGS_GUARD_PATH)
         if after != _SETTINGS_GUARD_SHA256:
