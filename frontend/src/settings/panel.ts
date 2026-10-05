@@ -451,20 +451,14 @@ export function baseUrlPlaceholder(protocol: ProviderProtocol): string {
   return protocol === "anthropic" ? "https://api.anthropic.com" : "https://api.example.com/v1";
 }
 
-/**
- * 发给服务商那两条路（保存 / 拉列表）请求体里的协议那一格：有值就带上，没有就**整格不发**。
- *
- * 没有值只有一种来历：后端没说过这一档是哪种（老后端不回这一格），作者也没在「编辑」里点过。那时发 `"openai"`
- * 看着无害，老后端却会因为多一格回 422（请求体是 StrictRequest）——作者连勾一个模型都存不进去。不发就是「保留
- * 原值」，新老后端都认。
- *
- * **换协议不算换服务商，key 照旧。** 「换了 Base URL 就不用已存的那把 key」（`apiKeyForProvider`）那条只看地址：
- * 同一家中转常常两种协议都给，地址不变、key 也是同一把；把换协议也当成换了一家，作者只是切了一下协议，存着的
- * key 就被清掉了。地址一起换了，照旧由地址那一条清。
- */
-export function protocolPart(protocol: ProviderProtocol | undefined): { protocol?: ProviderProtocol } {
-  return protocol === undefined ? {} : { protocol };
-}
+/*
+  **换协议不算换服务商，key 照旧。** 「换了 Base URL 就不用已存的那把 key」（`apiKeyForProvider`）那条只看地址：
+  同一家中转常常两种协议都给，地址不变、key 也是同一把；把换协议也当成换了一家，作者只是切了一下协议，存着的
+  key 就被清掉了。地址一起换了，照旧由地址那一条清。
+
+  ~~`protocolPart`：后端没说过这一档是哪种、作者也没点过，就整格不发（老后端多一格就 422）~~ —— 后端那一半合进来
+  之后拆了：前后端一起出包，不会有「新前端配老后端」，每一档都带着协议，保存和拉列表一律带上（`ModelPanel`）。
+*/
 
 /**
  * 「这一档不需要 key」这件事，作者在屏幕上看到的那几个字。

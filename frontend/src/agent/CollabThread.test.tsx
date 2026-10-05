@@ -45,6 +45,7 @@ const MODEL_SETTINGS = {
       availableModels: ["gpt-4o-mini", "gpt-4o"],
       keyless: false,
       enabled: true,
+      protocol: "openai",
     },
   ],
 };

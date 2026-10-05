@@ -68,13 +68,14 @@ export type ProviderProfile = {
    */
   keyless: boolean;
   /**
-   * 这一档说的是哪种协议（`providerProtocol.ts`）。**缺席 ＝ 后端没说**：后端那一半合进来之前的老后端不回这一格，
-   * 那时界面按「OpenAI 兼容」显示（它本来就只会说这一种），保存时**不发**这一格——老后端的请求体是 StrictRequest，
-   * 多一格就 422，作者连模型勾选都存不进去。合进来之后每一档都带着它，这一位就总是在的。
+   * 这一档说的是哪种协议（`providerProtocol.ts`）。**必有**：后端每一档都回，旧档案读出来是 `"openai"`（生成的
+   * `ProviderProfileView.protocol` 也是必有的）。
    *
-   * 不归一成 `"openai"`：归一之后「后端说了 openai」和「后端什么都没说」分不开，后一种照样把这一格发出去。
+   * ~~可缺席：缺席 ＝ 老后端没说，界面按「OpenAI 兼容」画、保存时整格不发~~ —— 后端那一半合进来之后拆掉了：前后端
+   * 一起出包，不会有「新前端配老后端」，为一个不存在的组合留一条分支，只会让「后端说了 openai」和「没说」多一种
+   * 走法要守。现在缺了就是回包坏了，同 `enabled` 那一条，拒绝整份。
    */
-  protocol?: ProviderProtocol;
+  protocol: ProviderProtocol;
 };
 
 /**
@@ -183,9 +184,11 @@ export type ProviderBody = {
    */
   keyless: boolean;
   /**
-   * 协议。**可选，和上面的 `keyless` 反过来**：缺了后端保留原值（新建的那一档默认 `"openai"`），不会替作者翻回
-   * 另一种，所以漏发不是事故；而老后端不认这一格，多发反倒是 422。发不发由 `ModelPanel` 按「后端说过没有、作者改过
-   * 没有」定（`protocolPart`）。
+   * 协议。后端那一格是可选的：缺了保留原值，新建的那一档默认 `"openai"`。`ModelPanel` 保存和拉列表**一律带上**
+   * （「看」状态下是存着的那一种，「编辑」里是草稿）；只有「新建档案」那一下不带，交给后端的默认。
+   *
+   * ~~发不发由「后端说过没有、作者改过没有」定（`protocolPart`）~~ —— 那一层是为老后端留的，后端合进来之后拆了，
+   * 见 `ProviderProfile.protocol`。
    */
   protocol?: ProviderProtocol;
 };
@@ -326,12 +329,11 @@ function parseProfile(value: unknown): ProviderProfile | null {
   // `enabled` 没有保守的默认值，见 `isNullableBoolean` 上面那一段。
   if (typeof held.enabled !== "boolean") return null;
   /*
-    协议：缺席 / `null` 是老后端，照缺席交上去；在就只能是那两种。认不出的值（`"gemini"`、数字）**拒绝整份**，
-    不当成 `"openai"`：当了的话屏幕上写「OpenAI 兼容」，作者勾个模型一保存，这一格就被原样发回去、把那一档
-    改成了 OpenAI——磁盘上本来是什么，他再也看不到。
+    协议：必须是认得的那几种。缺席、`null`、认不出的值（`"gemini"`、数字）都**拒绝整份**，不当成 `"openai"`：当了
+    的话屏幕上写「OpenAI 兼容」，作者勾个模型一保存，这一格就被发回去、把那一档改成了 OpenAI——磁盘上本来是
+    什么，他再也看不到。~~缺席 / `null` 照缺席交上去（老后端）~~ —— 后端合进来之后每一档都回它，见 `ProviderProfile.protocol`。
   */
-  const protocol = held.protocol;
-  if (protocol !== undefined && protocol !== null && !isProviderProtocol(protocol)) return null;
+  if (!isProviderProtocol(held.protocol)) return null;
   return {
     id: held.id,
     name: held.name,
@@ -341,7 +343,7 @@ function parseProfile(value: unknown): ProviderProfile | null {
     availableModels: held.availableModels,
     keyless: held.keyless === true,
     enabled: held.enabled,
-    ...(isProviderProtocol(protocol) ? { protocol } : {}),
+    protocol: held.protocol,
   };
 }
 

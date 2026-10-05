@@ -41,6 +41,7 @@ type Profile = {
   availableModels: string[];
   keyless: boolean;
   enabled: boolean;
+  protocol: "openai" | "anthropic";
 };
 
 type Stored = {
@@ -76,6 +77,7 @@ function profileA(): Profile {
     availableModels: ["gpt-4o-mini"],
     keyless: false,
     enabled: true,
+    protocol: "openai",
   };
 }
 
@@ -89,6 +91,7 @@ function profileB(): Profile {
     availableModels: ["qwen2.5-32b-instruct"],
     keyless: false,
     enabled: true,
+    protocol: "openai",
   };
 }
 
@@ -245,6 +248,7 @@ function statefulBackend(initial?: Partial<Stored>) {
             availableModels: [],
             keyless: false,
             enabled: true,
+            protocol: "openai",
           };
           state.profiles.push(target);
         }
@@ -252,6 +256,8 @@ function statefulBackend(initial?: Partial<Stored>) {
         target.baseUrl = body.baseUrl;
         target.enabledModels = body.enabledModels;
         target.keyless = body.keyless === true;
+        // 协议：给了就存，不给保留原值（新建那一档生下来是 openai）。
+        if (body.protocol === "openai" || body.protocol === "anthropic") target.protocol = body.protocol;
         // 三态。非空串才算「配过一把」；`null` 是不动磁盘上那一份。
         if (typeof body.apiKey === "string") {
           target.apiKey =
@@ -1431,6 +1437,8 @@ describe("看 / 编辑：列表和详情分开（作者 2026-10-04）", () => {
           apiKey: null,
           enabledModels: ["qwen2.5-32b-instruct", B_MORE],
           keyless: false,
+          // 协议也是存着的原值（2026-10-05 起每一次保存都带；「看」里发的同地址一样是存着的那一份）。
+          protocol: "openai",
         },
       },
     ]);

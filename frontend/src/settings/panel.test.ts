@@ -361,6 +361,7 @@ function profile(id: string, name: string): ProviderProfile {
     availableModels: [],
     keyless: false,
     enabled: true,
+    protocol: "openai",
   };
 }
 

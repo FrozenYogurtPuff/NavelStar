@@ -9,13 +9,15 @@ import { baseUrlPlaceholder, OTHER_PROVIDER_KEY_NOTE, PROTOCOL_HINT } from "./pa
  * 服务商档案的「协议」（作者 2026-10-05：「需要支持 anthropic 格式的 api，在编辑 provider 的时候加个 endpoint 格式选项，
  * 可以选择是哪种类型的协议」）。
  *
- * **后端那一半还没合进来，这里全是夹具。** 夹具照接口约定一字不差地写，不多一格：
- * - 档案多一格 `protocol: "openai" | "anthropic"`，`GET /settings/model` 的 `profiles[]` 每一档都带；
- * - `PUT /settings/provider` 请求体多一格**可选**的 `protocol`：不给保留原值，新建默认 `"openai"`；
- * - `POST /settings/provider/models` 请求体多一格**可选**的 `protocol`：编辑里没存的草稿按它拉。
+ * 夹具照真后端（`acf5efa` 合进来的那一半）的形状写，不多一格：
+ * - `GET /settings/model` 的 `profiles[]` 每一档都带 `protocol: "openai" | "anthropic"`；
+ * - `PUT /settings/provider` 请求体的 `protocol` 可选：不给保留原值，新建默认 `"openai"`；
+ * - `POST /settings/provider/models` 请求体的 `protocol` 可选：编辑里没存的草稿按它拉。
  *
- * 另有一份「老后端」：档案不带 `protocol`，请求体照今天的 StrictRequest，多一格 `protocol` 就 422。旧档案那一条判据
- * 和「别把老后端打成 422」都在它上面问。
+ * 真后端那一头（存下去、刷新读回来、拉列表发出去的请求体）在 `e2e/protocol-select.spec.ts`。
+ *
+ * ~~另有一份「老后端」：档案不带 `protocol`，请求体多一格 `protocol` 就 422~~ —— 后端合进来之后拆了：前后端一起出包，
+ * 不会有「新前端配老后端」，「后端没回就整格不发」那一层连同它的两条测试一起删了。
  *
  * 每一条上面写着它要红的那条变异。
  */
@@ -34,7 +36,7 @@ type Profile = {
   availableModels: string[];
   keyless: boolean;
   enabled: boolean;
-  protocol?: ProviderProtocol;
+  protocol: ProviderProtocol;
 };
 
 type Sent = { method: string; url: string; body: Record<string, unknown> };
@@ -71,9 +73,8 @@ function official(): Profile {
   };
 }
 
-/** 照接口约定那几格；老后端的请求体少 `protocol` 那一格。多一格就是 StrictRequest 的 422。 */
+/** 请求体认的那几格（后端 `ProviderSettingsBody`）。多一格就是 StrictRequest 的 422。 */
 const PROVIDER_FIELDS = ["profileId", "name", "baseUrl", "apiKey", "enabledModels", "keyless", "protocol"];
-const OLD_PROVIDER_FIELDS = PROVIDER_FIELDS.filter((field) => field !== "protocol");
 
 /** 「获取模型列表」按哪种协议去问，回哪一套：看列表就知道问的是哪一种。 */
 const LISTED: Record<ProviderProtocol, string[]> = {
@@ -82,14 +83,12 @@ const LISTED: Record<ProviderProtocol, string[]> = {
 };
 
 /**
- * 一个有记忆的后端。`old: true` 是后端那一半合进来之前的样子：档案不带 `protocol`，请求体不认 `protocol`。
- *
- * 写的那一半照接口约定：`protocol` 不给就**保留原值**，新建那一档默认 `"openai"`；不是这两种就 422。
+ * 一个有记忆的后端。写的那一半照真后端：`protocol` 不给就**保留原值**，新建那一档默认 `"openai"`；不是这两种就 422。
  */
-function backend({ profiles, old = false }: { profiles: Profile[]; old?: boolean }) {
-  const state = { profiles: profiles.map((one) => (old ? withoutProtocol(one) : one)) };
+function backend({ profiles }: { profiles: Profile[] }) {
+  const state = { profiles };
   const sent: Sent[] = [];
-  const allowed = old ? OLD_PROVIDER_FIELDS : PROVIDER_FIELDS;
+  const allowed = PROVIDER_FIELDS;
   const view = () => ({
     models: state.profiles
       .filter((one) => one.enabled)
@@ -138,7 +137,7 @@ function backend({ profiles, old = false }: { profiles: Profile[]; old?: boolean
             availableModels: [],
             keyless: false,
             enabled: true,
-            ...(old ? {} : { protocol: "openai" as const }),
+            protocol: "openai",
           };
           state.profiles.push(target);
         }
@@ -159,8 +158,8 @@ function backend({ profiles, old = false }: { profiles: Profile[]; old?: boolean
         if (refused !== null) return refused;
         const target = state.profiles.find((one) => one.id === body.profileId);
         if (target === undefined) return json(200, { models: [], error: "model_list_failed", reason: "找不到这个服务商档案" });
-        // 没给就按存着的那一种问；老后端只会说 OpenAI 那一种。
-        const via = (body.protocol as ProviderProtocol | undefined) ?? target.protocol ?? "openai";
+        // 没给就按存着的那一种问。
+        const via = (body.protocol as ProviderProtocol | undefined) ?? target.protocol;
         return json(200, { models: LISTED[via] });
       }
 
@@ -168,11 +167,6 @@ function backend({ profiles, old = false }: { profiles: Profile[]; old?: boolean
     }),
   );
   return { state, sent };
-}
-
-function withoutProtocol(profile: Profile): Profile {
-  const { protocol: _dropped, ...rest } = profile;
-  return rest;
 }
 
 const protocolRadio = (label: "OpenAI 兼容" | "Anthropic") =>
@@ -357,40 +351,37 @@ describe("协议：「获取模型列表」按哪一种去问", () => {
   });
 });
 
-describe("协议：旧档案和老后端", () => {
-  it("旧档案（后端没回 `protocol`）显示「OpenAI 兼容」；「看」里保存整格不发，老后端照存", async () => {
+describe("协议：「OpenAI 兼容」那一档也一律带上", () => {
+  /*
+    ~~「协议：旧档案和老后端」那两条（后端没回 `protocol` 就显示「OpenAI 兼容」、保存和拉列表整格不发）~~ —— 后端合进来
+    之后删了：前后端一起出包，不会有「新前端配老后端」；回包缺 `protocol` 现在是坏回包，整份拒绝
+    （`api/settings.test.ts`「`protocol` 缺席就拒绝」）。换成下面这一条：拆掉那一层之后，存着的是 openai 也照样发。
+  */
+  it("「看」里勾一个模型保存、拉列表：都带 `protocol: \"openai\"`", async () => {
     /*
-      老后端的请求体是 StrictRequest：多一格 `protocol` 就 422，作者连勾一个模型都存不进去。
-
-      证伪：「后端没说也发 openai」（`protocolPart` 缺了也补 `"openai"`）——红在「已保存。」那一句（落成「没能保存：…」），
-      请求体里也多出那一格。
+      证伪：「保存不带 protocol」——红在请求体逐字比那一句。
     */
-    const { sent } = backend({ profiles: [official(), relay()], old: true });
+    const { sent } = backend({ profiles: [official(), relay()] });
     await look(OFFICIAL, OFFICIAL_URL);
-
     expect(protocolRadio("OpenAI 兼容")).toBeChecked();
-    expect(protocolRadio("Anthropic")).not.toBeChecked();
 
     fireEvent.click(screen.getByRole("checkbox", { name: "gpt-4.1" }));
     fireEvent.click(saveButton());
     await saved();
-    expect(providerWrites(sent)[0].body).not.toHaveProperty("protocol");
+    expect(providerWrites(sent).map((one) => one.body)).toEqual([
+      {
+        profileId: "profile-official",
+        baseUrl: OFFICIAL_URL,
+        apiKey: null,
+        enabledModels: ["gpt-4o", "gpt-4.1"],
+        keyless: false,
+        protocol: "openai",
+      },
+    ]);
 
-    // 「看」里拉列表也不带。
     fireEvent.click(screen.getByRole("button", { name: "获取模型列表" }));
     await waitFor(() => expect(pulls(sent)).toHaveLength(1));
-    expect(pulls(sent)[0].body).not.toHaveProperty("protocol");
-  });
-
-  it("旧档案进「编辑」：也停在「OpenAI 兼容」，作者没点就照旧不发", async () => {
-    const { sent } = backend({ profiles: [official(), relay()], old: true });
-    await look(OFFICIAL, OFFICIAL_URL);
-    await startEditing();
-
-    expect(protocolRadio("OpenAI 兼容")).toBeChecked();
-    fireEvent.click(saveButton());
-    await saved();
-    expect(providerWrites(sent)[0].body).not.toHaveProperty("protocol");
+    expect(pulls(sent)[0].body).toMatchObject({ protocol: "openai" });
   });
 });
 
@@ -459,13 +450,10 @@ describe("协议：列表上的小标、地址的空态示例、新建", () => {
     expect(screen.getByRole("radio", { name: OFFICIAL })).toBeInTheDocument();
   });
 
-  it("老后端没回协议的那一档：按「OpenAI 兼容」挂那朵花", async () => {
-    backend({ profiles: [official(), relay()], old: true });
-    render(<ModelPanel />);
-
-    expect(markIn(await rowOf(RELAY)).getAttribute("data-mark")).toBe("openai");
-    expect(within(await rowOf(RELAY)).getByText("OpenAI 兼容")).toBeInTheDocument();
-  });
+  /*
+    ~~「老后端没回协议的那一档：按「OpenAI 兼容」挂那朵花」~~ —— 后端合进来之后删了：生成的类型里 `protocol` 是必有的，
+    每一档都带着它，小标照它挂；回包缺这一格是坏回包，整份拒绝，那一行根本画不出来（`api/settings.test.ts`）。
+  */
 
   it("详情里那两颗切换：字前面带同一个图标，单选钮的名字照旧只有那几个字", async () => {
     /*

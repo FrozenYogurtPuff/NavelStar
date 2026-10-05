@@ -1,20 +1,23 @@
+import type { components } from "./schema";
+
 /**
  * 一档服务商说的是哪种协议（作者 2026-10-05：「需要支持 anthropic 格式的 api，在编辑 provider 的时候加个 endpoint
  * 格式选项，可以选择是哪种类型的协议」）。
  *
- * **手写的，先占着。** 后端那一半（真按 Anthropic 协议去跑）和这一侧同时在做，`schema.ts` 里还没有这一格；后端合进来
- * 之后换成生成的类型，这个文件跟着删。形状照接口约定写死：档案多一格 `protocol: "openai" | "anthropic"`，旧档案后端
- * 读出来是 `"openai"`；`PUT /settings/provider` 和 `POST /settings/provider/models` 的请求体各多一格**可选**的
- * `protocol`（不给 = 保留原值，新建默认 `"openai"`）。
+ * ~~手写的，先占着，后端合进来之后整个文件删掉~~ —— 后端那一半合进来了（`acf5efa`），类型换成生成的（下面这一行）。
+ * **文件留着**，因为还有两样是生成的类型给不了的：类型在运行时不存在，而界面要一张「有哪几种、先后怎么排」的表，
+ * 解析回包要在运行时认这一格是不是认得的那几种。
  */
-export type ProviderProtocol = "openai" | "anthropic";
+export type ProviderProtocol = components["schemas"]["ProviderProfileView"]["protocol"];
 
-/** 界面上两颗切换的先后。`openai` 在前：它是缺省的那一种，也是绝大多数服务商说的那一种。 */
-export const PROVIDER_PROTOCOLS: readonly ProviderProtocol[] = ["openai", "anthropic"];
+/*
+  认得的那几种，**和生成的类型逐个对齐**：`satisfies` 让后端多一种（少一个键）或少一种（多一个键）时 tsc 当场红，
+  不会悄悄漏认一种、把它的档案整份拒掉。顺序就是界面上两颗切换的先后：`openai` 在前，它是缺省的那一种。
+*/
+const KNOWN = { openai: true, anthropic: true } satisfies Record<ProviderProtocol, true>;
 
-/** 后端没说是哪种时（老后端不回这一格），界面上按它显示。 */
-export const DEFAULT_PROTOCOL: ProviderProtocol = "openai";
+export const PROVIDER_PROTOCOLS = Object.keys(KNOWN) as ProviderProtocol[];
 
 export function isProviderProtocol(value: unknown): value is ProviderProtocol {
-  return value === "openai" || value === "anthropic";
+  return typeof value === "string" && Object.hasOwn(KNOWN, value);
 }

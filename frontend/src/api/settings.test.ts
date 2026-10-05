@@ -329,6 +329,7 @@ const A_PROFILE = {
   availableModels: ["gpt-4o", "gpt-4.1"],
   keyless: false,
   enabled: true,
+  protocol: "openai",
 };
 
 describe("档案列表：畸形就拒整份，缺席不算畸形", () => {
@@ -402,28 +403,37 @@ describe("档案列表：畸形就拒整份，缺席不算畸形", () => {
     expect(result.ok === true && result.settings.profiles[0].keyless).toBe(false);
   });
 
-  it("`protocol` 在就原样落地；缺席 / `null` 照缺席交上去，**不补成 `\"openai\"`**", async () => {
-    /*
-      缺席是后端那一半合进来之前的老后端：界面按「OpenAI 兼容」显示，保存时整格不发（老后端多一格就 422）。补成
-      `"openai"` 的话「后端说了」和「后端没说」就分不开了，后一种照样把这一格发出去。
-    */
+  it("`protocol` 在就原样落地", async () => {
     stubModelResponse({
       ...WELL_FORMED,
       profiles: [
         { ...A_PROFILE, id: "p-anthropic", protocol: "anthropic" },
         { ...A_PROFILE, id: "p-openai", protocol: "openai" },
-        { ...A_PROFILE, id: "p-null", protocol: null },
-        A_PROFILE,
       ],
     });
 
     const result = await fetchModelSettings();
 
-    expect(result.ok).toBe(true);
-    const profiles = result.ok ? result.settings.profiles : [];
-    expect(profiles.map((one) => one.protocol)).toEqual(["anthropic", "openai", undefined, undefined]);
-    expect(profiles[2]).not.toHaveProperty("protocol");
-    expect(profiles[3]).not.toHaveProperty("protocol");
+    expect(result.ok === true && result.settings.profiles.map((one) => one.protocol)).toEqual(["anthropic", "openai"]);
+  });
+
+  it("**`protocol` 缺席 / `null` 就拒绝整份**，不补成 `\"openai\"`", async () => {
+    /*
+      后端每一档都回它（旧档案读出来是 `"openai"`），生成的类型里它也是必有的。缺了就是回包坏了：补成 `"openai"` 的话
+      屏幕上写「OpenAI 兼容」，作者勾个模型一保存，这一格就被发回去、把磁盘上那一档改掉。
+
+      ~~缺席 / `null` 照缺席交上去（老后端），界面按「OpenAI 兼容」画、保存不发~~ —— 后端合进来之后拆了：前后端一起
+      出包，不会有「新前端配老后端」。
+    */
+    const { protocol: _dropped, ...withoutProtocol } = A_PROFILE;
+    for (const profile of [withoutProtocol, { ...A_PROFILE, protocol: null }]) {
+      stubModelResponse({ ...WELL_FORMED, profiles: [profile] });
+
+      const result = await fetchModelSettings();
+
+      expect(result.ok).toBe(false);
+      expect(result.ok === false && result.failure.kind).toBe("invalid_response");
+    }
   });
 
   it("**`enabled` 缺席就拒绝**——它没有保守的那一侧", async () => {
