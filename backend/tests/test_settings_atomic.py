@@ -526,6 +526,24 @@ def test_two_atomic_writes_to_one_file_at_once_never_share_a_temp_file(
     assert _leftovers(path.parent) == []
 
 
+def test_each_save_writes_its_own_temp_file_named_after_the_process(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 本进程里写同一个文件已经被锁排成先后；临时文件名带 pid + 随机，防的是锁管不到的：另一个进程同时写同一份、上一次崩在
+    # 换名之前留下的临时文件——用一个固定的名字，O_EXCL 会让以后每一次保存都撞上那个残留、再也存不进去。
+    _seed()
+    opened: list[str] = []
+
+    def recording_open(file: Any, flags: int, mode: int = 0o777, **kwargs: Any) -> int:
+        opened.append(Path(file).name)
+        return os.open(file, flags, mode, **kwargs)
+
+    _patch_os(monkeypatch, open=recording_open)
+    settings.write_collaboration_settings(1, True, True)
+    settings.write_collaboration_settings(2, True, True)
+    assert len(opened) == 2
+    assert len(set(opened)) == 2
+    assert all(name.startswith(f".settings.json.{os.getpid()}.") for name in opened)
+
+
 @pytest.mark.skipif(os.name == "nt", reason="Windows 上建软链要管理员权限")
 def test_saving_through_a_symlinked_settings_file_keeps_the_link(tmp_path: Path) -> None:
     real = tmp_path / "synced" / "settings.json"
