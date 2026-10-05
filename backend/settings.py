@@ -10,11 +10,16 @@ from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlparse
 
 from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import ModelRequestParameters
-from pydantic_ai.models.openai import OpenAIChatModel, OpenAIChatModelSettings
+from pydantic_ai.models.openai import (
+    OpenAIChatModel,
+    OpenAIChatModelSettings,
+    OpenAIStreamedResponse,
+)
 from pydantic_ai.providers.openai import OpenAIProvider
 
 _PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
@@ -664,6 +669,101 @@ def should_retry_prompt_cache_key(exc: Exception, model_settings: Any) -> bool:
     return "prompt_cache_key" in str(exc).lower() and "openai_prompt_cache_key" in model_settings
 
 
+# 显式缓存断点（作者 10-05：「你的prompt caching实现了吗……现在我这里显示好像 cache 还是有问题呢」；8000 上一轮三次请求命中全是 0）。
+#
+# Claude 系列不会按「开头一样的那一段」自动缓存，要在请求里写明缓存到哪儿为止（Anthropic 的 `cache_control` 断点）；走 OpenAI 兼容的中转时，
+# 这个标记由中转转交上去——OpenRouter 认内容块上的（content-part 里那一格），Vercel AI Gateway 的文档写的是消息上的（和 `role` 并排），
+# 所以两处都打在同一条消息上：同一条消息、同一块，算一个断点。别的家（OpenAI、DeepSeek 这些）照旧自动缓存，不打。
+CACHE_CONTROL: dict[str, str] = {"type": "ephemeral"}
+
+_CACHE_CONTROL_UNSUPPORTED: set[tuple[str, str]] = set()
+"""点名不认 `cache_control` 的那几家（`base_url`, 模型名）：此后不再打断点。同缓存键那一格，没有档可退，被拒一次就整个不打。"""
+
+_PROVIDER_LOG = logging.getLogger("uvicorn.error")
+
+
+def wants_cache_control(model_name: str) -> bool:
+    """这个模型要不要打缓存断点：模型名里带 `claude`（不分大小写）就打。
+
+    中转上的叫法五花八门（`claude-opus-4-8`、`anthropic/claude-opus-4.6`、带日期后缀的），带 `claude` 这一条都认得。**拿不准的**：哪家
+    中转给 Claude 起了不带 `claude` 的别名（比如只叫 `opus`），这里认不出、照旧不打——少打只是吃不到缓存，打错了家可能被拒（被拒也会
+    去掉重发，见 `EffortRetryModel`）。
+    """
+    return "claude" in model_name.lower()
+
+
+def should_retry_cache_control(exc: Exception, sent: bool) -> bool:
+    """同缓存键那一格：这一次打了断点、服务商点名 `cache_control`（不认这个字段、断点超过上限），才去掉重发。没点名的错照常往上抛。"""
+    return sent and "cache_control" in str(exc).lower()
+
+
+def _with_cache_control(message: dict[str, Any]) -> dict[str, Any] | None:
+    """这一条打上断点：字符串内容转成只有一块的内容列表（字一个不改），最后一块和消息本身各带一个 `cache_control`。没有内容可挂（只有
+    工具调用的那种助手消息）回 `None`。"""
+    content = message.get("content")
+    if isinstance(content, str) and content:
+        parts: list[Any] = [{"type": "text", "text": content}]
+    elif isinstance(content, list) and content:
+        parts = [dict(part) for part in content]
+    else:
+        return None
+    parts[-1] = {**parts[-1], "cache_control": dict(CACHE_CONTROL)}
+    return {**message, "content": parts, "cache_control": dict(CACHE_CONTROL)}
+
+
+def mark_cache_breakpoints(
+    openai_messages: list[Any], messages: list[ModelMessage], parts: list[Any] | None, profile: Any,
+) -> list[Any]:
+    """在发出去的那一串上打两个缓存断点（Anthropic 最多认 4 个，这里只用 2 个位置）：
+
+    1. **开头固定那一段的最后一条**：总说明、技能那几条 system 里最后一条（这一轮会变的那一段不算：它在 `round_instructions_last` 之后
+       已经不在开头了；挪不动的时候它还在开头，含着它的那几条一律不挑）。每一轮逐字一样，断点也每一轮都在它上面。
+    2. **这一轮那一段之前的最后一条**：上一轮为止的历史末尾（「这一轮那一段」= 这一轮会变的开场 + 作者这一轮的话，认法同
+       `round_instructions_last`）。下一轮这一条还在原处，前缀从它往前整份读缓存；同一轮里工具来回的那几次请求，前缀也是这一份。
+
+    **不打在这一轮那一段上**：它每一轮都变，打在那里等于每一轮写一份下一轮用不上的缓存。第一轮没有历史，第 2 处落回第 1 处，只打一个。
+    认不出作者这一轮的话就只打第 1 处。
+    """
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    dynamic = [part.content for part in parts or [] if getattr(part, "dynamic", False)]
+    role = profile.get("openai_system_prompt_role", None) or "system"
+    marked = list(openai_messages)
+
+    def carries_round_text(message: Any) -> bool:
+        content = message.get("content")
+        return message.get("role") == role and isinstance(content, str) and any(words in content for words in dynamic)
+
+    # 第 1 处：开头连着的那几条 system，碰到含着这一轮那一段的就停（挪不动时它还在开头，断点打在它后面等于每一轮都变）。
+    fixed: int | None = None
+    for at, message in enumerate(marked):
+        if message.get("role") != role or carries_round_text(message):
+            break
+        fixed = at
+
+    # 第 2 处：这一轮那一段（作者这一轮的话 + 紧挨在它前面的那几条开场）之前，最后一条挂得上的。
+    user_text = next(
+        (part.content for message in reversed(messages) if isinstance(message, ModelRequest)
+         for part in reversed(message.parts) if isinstance(part, UserPromptPart)),
+        None,
+    )
+    history_end: int | None = None
+    if isinstance(user_text, str):
+        round_start = next((at for at in range(len(marked) - 1, -1, -1)
+                            if marked[at].get("role") == "user" and marked[at].get("content") == user_text), None)
+        if round_start is not None:
+            while round_start > 0 and carries_round_text(marked[round_start - 1]):
+                round_start -= 1
+            history_end = next((at for at in range(round_start - 1, -1, -1)
+                                if _with_cache_control(marked[at]) is not None), None)
+    # 它前面要是还夹着这一轮那一段（挪不动的时候），这一处每一轮都变，不打。
+    if history_end is not None and any(carries_round_text(message) for message in marked[:history_end]):
+        history_end = None
+    for at in {at for at in (fixed, history_end) if at is not None}:
+        marked[at] = _with_cache_control(marked[at]) or marked[at]
+    return marked
+
+
 def round_instructions_last(
     openai_messages: list[Any], messages: list[ModelMessage], parts: list[Any] | None, profile: Any,
 ) -> list[Any]:
@@ -707,18 +807,66 @@ def round_instructions_last(
     return [*kept[:target], *moved, *kept[target:]]
 
 
+def cache_usage_fields(raw: Any) -> dict[str, int]:
+    """服务商回报的用量里，名字（连上层名）带 `cache` 的每一个数：`prompt_tokens_details.cached_tokens`、`cache_read_input_tokens`、
+    `cache_creation.ephemeral_5m_input_tokens`……嵌在里面的用点连起来。各家中转回报命中用的名字不一样，先原样都记下来，再看哪一个是。"""
+    found: dict[str, int] = {}
+
+    def walk(value: Any, path: str) -> None:
+        if isinstance(value, dict):
+            for name, inner in value.items():
+                walk(inner, f"{path}.{name}" if path else str(name))
+        elif isinstance(value, int) and not isinstance(value, bool) and "cache" in path.lower():
+            found[path] = value
+
+    walk(raw, "")
+    return found
+
+
+def _with_cache_usage(mapped: Any, response: Any) -> Any:
+    """pydantic-ai 只把顶层的整数留在 `details` 里，`prompt_tokens_details` 那种嵌着的（除了它认得的 `cached_tokens`）整个丢掉。这里把
+    原始用量里带 `cache` 的数全补进 `details`（嵌着的用点连名字），日志那一行（`agent.log_round_usage`）照名字列出来。"""
+    raw = getattr(response, "usage", None)
+    if raw is None:
+        return mapped
+    fields = cache_usage_fields(raw.model_dump(exclude_none=True))
+    if fields:
+        mapped.details = {**mapped.details, **fields}
+    return mapped
+
+
+class _CacheUsageStreamedResponse(OpenAIStreamedResponse):
+    def _map_usage(self, response: Any) -> Any:
+        return _with_cache_usage(super()._map_usage(response), response)
+
+
 class EffortRetryModel(OpenAIChatModel):
+    def _provider_key(self) -> tuple[str, str]:
+        return (str(getattr(getattr(self.provider, "client", None), "base_url", "")), self.model_name)
+
+    def _sends_cache_control(self) -> bool:
+        return wants_cache_control(self.model_name) and self._provider_key() not in _CACHE_CONTROL_UNSUPPORTED
+
     async def _map_messages(self, messages: Any, model_request_parameters: ModelRequestParameters, *,
                             model_settings: Any = None) -> Any:
         mapped = await super()._map_messages(messages, model_request_parameters, model_settings=model_settings)
-        return round_instructions_last(
-            mapped, list(messages), self._get_instruction_parts(messages, model_request_parameters), self.profile,
-        )
+        parts = self._get_instruction_parts(messages, model_request_parameters)
+        moved = round_instructions_last(mapped, list(messages), parts, self.profile)
+        if not self._sends_cache_control():
+            return moved
+        return mark_cache_breakpoints(moved, list(messages), parts, self.profile)
+
+    def _map_usage(self, response: Any) -> Any:
+        return _with_cache_usage(super()._map_usage(response), response)
+
+    @property
+    def _streamed_response_cls(self) -> type[OpenAIStreamedResponse]:
+        return _CacheUsageStreamedResponse
 
     async def _completions_create(self, messages: list[ModelMessage], stream: bool,
                                   model_settings: OpenAIChatModelSettings,
                                   model_request_parameters: ModelRequestParameters) -> Any:
-        key = (str(getattr(getattr(self.provider, "client", None), "base_url", "")), self.model_name)
+        key = self._provider_key()
         settings: dict[str, Any] = dict(model_settings)
         wanted = settings.get("openai_reasoning_effort")
         if isinstance(wanted, str) and key in _EFFORT_CEILING:
@@ -731,8 +879,9 @@ class EffortRetryModel(OpenAIChatModel):
         if key in _CACHE_KEY_UNSUPPORTED:
             settings.pop("openai_prompt_cache_key", None)
         # 被点名的那一项退一步重发，并记住这一家（下一轮起照记住的发）：思考深度 `xhigh` / `max` 先退到 `high`、再被拒就整格不发；
-        # 缓存键没有档可退，被拒就整格不发。两项都可能被点名，一次只动一项；每次重发都比上一次少一档或少一项，转不了几圈。
+        # 缓存键、缓存断点没有档可退，被拒就整个不发。几项都可能被点名，一次只动一项；每次重发都比上一次少一档或少一项，转不了几圈。
         while True:
+            sent_cache_control = self._sends_cache_control()
             try:
                 return await super()._completions_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload,arg-type]
             except Exception as exc:
@@ -747,6 +896,12 @@ class EffortRetryModel(OpenAIChatModel):
                 if should_retry_prompt_cache_key(exc, settings):
                     _CACHE_KEY_UNSUPPORTED.add(key)
                     settings.pop("openai_prompt_cache_key", None)
+                    continue
+                if should_retry_cache_control(exc, sent_cache_control):
+                    # 断点是 `_map_messages` 照这一格打的：记进去，重发那一次就不打了。日志只记中转的主机名和模型名。
+                    _CACHE_CONTROL_UNSUPPORTED.add(key)
+                    _PROVIDER_LOG.info("cache_control not accepted: host=%s model=%s (no cache breakpoints from now on)",
+                                       urlparse(key[0]).netloc, key[1])
                     continue
                 raise
 
