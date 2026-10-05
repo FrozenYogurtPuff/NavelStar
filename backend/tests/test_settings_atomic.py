@@ -24,6 +24,20 @@ import pytest
 from backend import settings
 
 
+class _OsWith:
+    """只换 `settings` 模块看到的那几个 os 函数，别的照转真 os——不去动整个进程的 os（并行跑时 worker 里还有别的线程）。"""
+
+    def __init__(self, **overrides: Callable[..., Any]) -> None:
+        self._overrides = overrides
+
+    def __getattr__(self, name: str) -> Any:
+        return self._overrides[name] if name in self._overrides else getattr(os, name)
+
+
+def _patch_os(monkeypatch: pytest.MonkeyPatch, **overrides: Callable[..., Any]) -> None:
+    monkeypatch.setattr(settings, "os", _OsWith(**overrides))
+
+
 def _seed() -> Path:
     settings.write_provider("http://base/v1", "base-key", ["m1"], "base", name="底")
     return settings.user_settings_path()
@@ -174,7 +188,7 @@ def test_a_save_that_fails_before_the_rename_leaves_the_old_file_and_no_temp_fil
     def disk_full(fd: int) -> None:
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(settings.os, "fsync", disk_full)
+    _patch_os(monkeypatch, fsync=disk_full)
     with pytest.raises(OSError, match="No space left"):
         settings.write_provider("http://new/v1", "new-key", [], "base")
     assert path.read_bytes() == before
@@ -195,7 +209,7 @@ def test_a_briefly_locked_settings_file_is_retried_until_the_rename_goes_through
             raise PermissionError(13, "The process cannot access the file because it is being used by another process")
         real_replace(source, target)
 
-    monkeypatch.setattr(settings.os, "replace", locked_twice)
+    _patch_os(monkeypatch, replace=locked_twice)
     settings.write_provider("http://new/v1", None, ["m2"], "base")
     assert targets == ["settings.json"] * 3
     saved = json.loads(path.read_text(encoding="utf-8"))
@@ -212,11 +226,39 @@ def test_a_settings_file_that_stays_locked_gives_up_and_keeps_the_old_file(monke
         attempts.append(Path(target).name)
         raise PermissionError(13, "being used by another process")
 
-    monkeypatch.setattr(settings.os, "replace", always_locked)
+    _patch_os(monkeypatch, replace=always_locked)
     with pytest.raises(PermissionError):
         settings.write_provider("http://new/v1", "new-key", [], "base")
     assert attempts == ["settings.json"] * settings._REPLACE_ATTEMPTS
     assert path.read_bytes() == before
+    assert _leftovers(path.parent) == []
+
+
+def test_a_short_os_write_is_continued_until_the_whole_file_is_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    # os.write 可以只写进去一部分、返回写了几个字节；只写一次的话，换上去的就是半截。
+    path = _seed()
+
+    def seven_bytes_at_a_time(fd: int, data: Any) -> int:
+        return os.write(fd, bytes(data[:7]))
+
+    _patch_os(monkeypatch, write=seven_bytes_at_a_time)
+    settings.write_provider("http://new/v1", "new-key", ["m1", "m2"], "base")
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["profiles"][0]["apiKey"] == "new-key"
+
+
+def test_two_atomic_writes_to_one_file_at_once_never_share_a_temp_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path,
+) -> None:
+    # 锁只管读改写的入口；导入书时带过去的设置走同一个原子写、不进那把锁。两个同时写同一个文件，临时文件名也不能撞
+    # （O_EXCL：撞了就报错，不去写别人的）。
+    path = tmp_path / "book.navelstar" / "settings.json"
+    path.parent.mkdir()
+    _halt_mid_write(monkeypatch)
+    payloads = [json.dumps({"writer": i}).encode() for i in range(4)]
+    errors = _all_at_once([functools.partial(settings.write_file_atomically, path, data) for data in payloads])
+    assert errors == []
+    assert path.read_bytes() in payloads
     assert _leftovers(path.parent) == []
 
 
