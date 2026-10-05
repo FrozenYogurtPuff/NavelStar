@@ -407,6 +407,37 @@ def test_the_opening_inventory_stays_before_the_first_rounds_words_in_every_roun
     assert first[-1] == "第1轮：请看看这一章"
 
 
+def test_the_second_breakpoint_skips_a_thinking_block_and_a_lost_authors_words_leave_the_layout_alone() -> None:
+    """直接排一串：上一条回复以思考块结尾（Anthropic 不许在思考块上打断点）→ ② 落在它前面那块文字上；本轮那一段挪到作者那句话正前面。
+    认不出作者这一轮的话 → 那一段留在 system 里、只打 ①（打在静态那几块的最后一块上，不打在那一段上）。"""
+    from types import SimpleNamespace
+
+    from pydantic_ai.messages import ModelMessage, ModelRequest, UserPromptPart
+
+    from backend.settings import claude_round_layout
+
+    parts = [SimpleNamespace(content="技能", dynamic=False), SimpleNamespace(content="本轮那一段", dynamic=True)]
+    system = [{"type": "text", "text": "总说明"}, {"type": "text", "text": "技能"}, {"type": "text", "text": "本轮那一段"}]
+    history = [
+        {"role": "user", "content": [{"type": "text", "text": "第一轮"}]},
+        {"role": "assistant", "content": [{"type": "text", "text": "回答"}, {"type": "thinking", "thinking": "…", "signature": "s"}]},
+        {"role": "user", "content": [{"type": "text", "text": "第二轮"}]},
+    ]
+    messages: list[ModelMessage] = [ModelRequest([UserPromptPart(content="第一轮")]), ModelRequest([UserPromptPart(content="第二轮")])]
+    kept, out = claude_round_layout(system, history, parts, messages, cache=True)
+    assert [block["text"] for block in kept] == ["总说明", "技能"]
+    assert "cache_control" in kept[1] and "cache_control" not in kept[0]
+    assert out[1]["content"][0] == {"type": "text", "text": "回答", "cache_control": {"type": "ephemeral"}}
+    assert "cache_control" not in out[1]["content"][1]
+    assert out[2]["content"] == [{"type": "text", "text": ROUND_TEXT_LEAD + "\n本轮那一段"}, {"type": "text", "text": "第二轮"}]
+
+    lost: list[ModelMessage] = [ModelRequest([UserPromptPart(content="这一句不在消息里")])]
+    kept, out = claude_round_layout(system, history, parts, lost, cache=True)
+    assert [block["text"] for block in kept] == ["总说明", "技能", "本轮那一段"]
+    assert ["cache_control" in block for block in kept] == [False, True, False]
+    assert not any("cache_control" in block for message in out for block in message["content"])
+
+
 def test_a_relay_that_names_cache_control_is_resent_without_breakpoints_and_remembered(
     seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
