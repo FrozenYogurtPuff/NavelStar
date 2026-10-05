@@ -388,6 +388,8 @@ class ProviderProfileView(ResponseModel):
     available_models: list[str]
     keyless: bool
     enabled: bool
+    # 这一档走哪种协议（作者 10-05）；旧档没有这一格的读出来是 `openai`（`settings.profile_protocol`）。
+    protocol: Literal["openai", "anthropic"]
 
 
 class ModelStatus(ResponseModel):

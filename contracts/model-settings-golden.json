@@ -77,7 +77,8 @@
         "enabledModels": ["deepseek-v4-flash"],
         "availableModels": ["deepseek-v4-flash", "deepseek-v4-pro"],
         "keyless": false,
-        "enabled": true
+        "enabled": true,
+        "protocol": "openai"
       },
       {
         "id": "profile-1",
@@ -87,7 +88,8 @@
         "enabledModels": ["gemini-3.8-flash-high"],
         "availableModels": ["gemini-3.8-flash-high", "gemini-3.8-pro"],
         "keyless": true,
-        "enabled": true
+        "enabled": true,
+        "protocol": "openai"
       }
     ],
     "modelStatus": {"usable": true, "reason": null},
