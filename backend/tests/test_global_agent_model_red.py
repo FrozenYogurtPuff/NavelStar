@@ -191,7 +191,7 @@ def test_write_agent_preserves_colons_inside_new_signature_model_name(tmp_path: 
 def test_model_settings_contract_matches_global_agent_storage_and_api() -> None:
     contract_path = Path(__file__).parents[2] / "contracts" / "model-settings.json"
     contract = json.loads(contract_path.read_text(encoding="utf-8"))
-    assert set(contract) == {"agent", "getModel", "putAgent", "packageSnapshot", "embedding", "reasoningEffort", "protocol", "anthropicThinking"}
+    assert set(contract) == {"agent", "getModel", "putAgent", "packageSnapshot", "embedding", "reasoningEffort", "protocol", "anthropicThinking", "promptCache"}
     assert set(contract["agent"]) == {"profileId", "profileName", "model", "reasoningEffort"}
     assert set(contract["getModel"]) == {
         "model", "profileName", "modelName", "reasoningEffort", "modelStatus",

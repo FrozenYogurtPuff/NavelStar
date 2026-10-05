@@ -56,5 +56,14 @@
     "adaptive": {"thinking": {"type": "adaptive"}, "effort": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "effortWithoutXhigh": {"xhigh": "high"}},
     "budget": {"low": 2048, "medium": 8000, "high": 16000, "xhigh": 24000, "max": 24000}
   },
+  "promptCache": {
+    "$comment": "Claude 那两条（OpenAI 兼容的 Claude、Anthropic 协议）打的缓存断点（作者 10-05：「缓存保留时间改成1小时」）。每一个断点都是 marker，同一请求里不混用；不带 beta 头（1 小时已是正式功能）。服务商点名 ttl 拒了：去掉 ttl（退回默认 5 分钟）重发、按 (base_url, 模型) 记住；点名 cache_control 的整个断点去掉、记住。价格按输入原价的倍数：作者常隔几分钟才发下一句，5 分钟的过期了下一轮整段按 1.25 倍重写，1 小时的照样读到——多付的 0.75 倍写入，下一轮读一次就回本。后端 settings.py（CACHE_TTL、cache_control_marker、_CACHE_TTL_UNSUPPORTED）。",
+    "ttl": "1h",
+    "marker": {"type": "ephemeral", "ttl": "1h"},
+    "fallbackMarker": {"type": "ephemeral"},
+    "betaHeader": null,
+    "priceMultipliers": {"write5m": 1.25, "write1h": 2.0, "read": 0.1, "readOpus55": 0.05},
+    "usageFields": ["cache_creation.ephemeral_1h_input_tokens", "cache_creation.ephemeral_5m_input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+  },
   "embedding": "unchanged"
 }

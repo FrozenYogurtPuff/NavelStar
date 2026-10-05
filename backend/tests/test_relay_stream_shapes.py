@@ -31,6 +31,7 @@ def _fresh_provider_memory(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings_module, "_EFFORT_CEILING", {})
     monkeypatch.setattr(settings_module, "_CACHE_KEY_UNSUPPORTED", set())
     monkeypatch.setattr(settings_module, "_CACHE_CONTROL_UNSUPPORTED", set())
+    monkeypatch.setattr(settings_module, "_CACHE_TTL_UNSUPPORTED", set())
 
 
 def _chunk(delta: dict[str, Any], finish: str | None = None, usage: dict[str, Any] | None = None) -> str:

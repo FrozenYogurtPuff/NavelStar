@@ -37,6 +37,7 @@ def _fresh_provider_memory(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings_module, "_EFFORT_CEILING", {})
     monkeypatch.setattr(settings_module, "_CACHE_KEY_UNSUPPORTED", set())
     monkeypatch.setattr(settings_module, "_CACHE_CONTROL_UNSUPPORTED", set())
+    monkeypatch.setattr(settings_module, "_CACHE_TTL_UNSUPPORTED", set())
 
 
 def _chunk(name: str, delta: dict[str, Any] | None, finish: str | None = None, usage: dict[str, Any] | None = None) -> str:
@@ -49,11 +50,14 @@ def _chunk(name: str, delta: dict[str, Any] | None, finish: str | None = None, u
 
 
 def _rejection(body: dict[str, Any], reject: set[str]) -> str | None:
-    """假服务商点名拒哪一项：`reasoning_effort`（只拒 `xhigh` / `max`）、`prompt_cache_key`、`cache_control`。"""
+    """假服务商点名拒哪一项：`reasoning_effort`（只拒 `xhigh` / `max`）、`prompt_cache_key`、`ttl`、`cache_control`。"""
     if "reasoning_effort" in reject and body.get("reasoning_effort") in {"xhigh", "max"}:
         return f"invalid value for reasoning_effort: {body['reasoning_effort']}"
     if "prompt_cache_key" in reject and "prompt_cache_key" in body:
         return "Unrecognized request argument supplied: prompt_cache_key"
+    if "ttl" in reject and '"ttl"' in json.dumps(body):
+        # 不认 `ttl` 的中转：错误里点名的是 `cache_control.ttl`（两个词都在，先退 `ttl` 那一步）。
+        return "messages.1.content.0.cache_control.ttl: Extra inputs are not permitted"
     if "cache_control" in reject and "cache_control" in json.dumps(body):
         return "messages.0.content.0: Extra inputs are not permitted (cache_control)"
     return None
@@ -160,13 +164,13 @@ def test_claude_gets_one_breakpoint_on_the_fixed_opening_and_one_on_the_end_of_t
 def test_a_breakpoint_keeps_the_words_and_hangs_on_the_last_block_and_the_message(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """字符串转成只有一块的内容列表，字一个不改；`cache_control` 在最后那一块上、也在消息上，都是 `{"type": "ephemeral"}`。"""
+    """字符串转成只有一块的内容列表，字一个不改；`cache_control` 在最后那一块上、也在消息上，都是 `{"type": "ephemeral", "ttl": "1h"}`。"""
     _, _, second, third = _three_claude_rounds(seeded, monkeypatch)
     answer = second[_marked(second)[-1]]
     assert answer == {
         "role": "assistant",
-        "content": [{"type": "text", "text": "第 3 次回答", "cache_control": {"type": "ephemeral"}}],
-        "cache_control": {"type": "ephemeral"},
+        "content": [{"type": "text", "text": "第 3 次回答", "cache_control": {"type": "ephemeral", "ttl": "1h"}}],
+        "cache_control": {"type": "ephemeral", "ttl": "1h"},
     }
     # 下一轮它不再是历史末尾：照旧是原来那一条字符串。
     assert {"role": "assistant", "content": "第 3 次回答"} in third
@@ -256,9 +260,72 @@ def test_a_relay_that_names_cache_control_is_resent_without_breakpoints_and_reme
     # 第 1 轮：带着被拒（400）→ 去掉重发；第 2 轮：一开始就不带。
     assert sent == [True, False, False]
     assert settings_module._CACHE_CONTROL_UNSUPPORTED == {("http://fake/v1/", CLAUDE)}
+    # 错误里没点名 `ttl`：不走退 `ttl` 那一步。
+    assert settings_module._CACHE_TTL_UNSUPPORTED == set()
     lines = [record.getMessage() for record in caplog.records if "cache_control not accepted" in record.getMessage()]
     assert lines == [f"cache_control not accepted: host=fake model={CLAUDE} (no cache breakpoints from now on)"]
     assert SECRET not in caplog.text
+
+
+def _markers(body: dict[str, Any]) -> list[Any]:
+    """一次请求里所有的 `cache_control`（消息上的、内容块上的）。"""
+    found: list[Any] = []
+
+    def walk(value: Any) -> None:
+        if isinstance(value, dict):
+            for key, inner in value.items():
+                if key == "cache_control":
+                    found.append(inner)
+                else:
+                    walk(inner)
+        elif isinstance(value, list):
+            for inner in value:
+                walk(inner)
+
+    walk(body["messages"])
+    return found
+
+
+def test_every_breakpoint_on_the_openai_route_keeps_the_cache_for_an_hour(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """保留 1 小时（作者 10-05）：每一次请求里每一个断点都是 `{"type": "ephemeral", "ttl": "1h"}`，不混用。"""
+    for body in _three_claude_rounds(seeded, monkeypatch):
+        markers = _markers({"messages": body})
+        assert markers and all(marker == {"type": "ephemeral", "ttl": "1h"} for marker in markers), markers
+
+
+def test_a_relay_that_names_ttl_falls_back_to_five_minutes_keeps_the_breakpoints_and_remembers(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """中转点名 `ttl`（`cache_control.ttl` 不认）：断点留着、去掉 `ttl` 重发（退回 5 分钟），记住这一家；下一轮一开始就不带 `ttl`。
+    点名的话里也有 `cache_control` 这个词，但先退 `ttl` 这一小步，不把断点整个去掉。"""
+    requests: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _model(requests, reject=frozenset({"ttl"})))
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    _round(seeded, "run-1", "第1轮", "")
+    _round(seeded, "run-2", "第2轮", "")
+    sent = [(bool(_markers(body)), any("ttl" in marker for marker in _markers(body))) for body in requests if "tools" in body]
+    assert sent == [(True, True), (True, False), (True, False)]
+    assert all(marker == {"type": "ephemeral"} for body in requests[1:] for marker in _markers(body))
+    assert settings_module._CACHE_TTL_UNSUPPORTED == {("http://fake/v1/", CLAUDE)}
+    assert settings_module._CACHE_CONTROL_UNSUPPORTED == set()
+    lines = [record.getMessage() for record in caplog.records if "cache ttl not accepted" in record.getMessage()]
+    assert lines == [f"cache ttl not accepted: host=fake model={CLAUDE} (5-minute cache from now on)"]
+    assert SECRET not in caplog.text
+
+
+def test_the_marker_and_ttl_are_the_contract() -> None:
+    contract = json.loads((Path(__file__).parents[2] / "contracts" / "model-settings.json").read_text(encoding="utf-8"))["promptCache"]
+    assert settings_module.CACHE_TTL == contract["ttl"] == "1h"
+    assert settings_module.cache_control_marker() == contract["marker"]
+    assert settings_module.cache_control_marker(None) == contract["fallbackMarker"]
+
+
+def test_only_a_whole_word_ttl_counts_as_naming_it() -> None:
+    """`throttled`、`ttls` 这种不算点名 `ttl`（限流不能被当成「不认 ttl」，不然这一家从此只有 5 分钟）；没带 `ttl` 发出去的也不算。"""
+    assert settings_module.should_retry_cache_ttl(Exception("messages.0.cache_control.ttl: Extra inputs are not permitted"), True)
+    assert settings_module.should_retry_cache_ttl(Exception("invalid TTL value '1h'"), True)
+    assert not settings_module.should_retry_cache_ttl(Exception("429 requests are being throttled"), True)
+    assert not settings_module.should_retry_cache_ttl(Exception("cache_control.ttl not permitted"), False)
 
 
 def test_an_error_that_does_not_name_cache_control_is_not_retried(

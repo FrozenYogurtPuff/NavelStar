@@ -44,6 +44,7 @@ def _fresh_provider_memory(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings_module, "_EFFORT_CEILING", {})
     monkeypatch.setattr(settings_module, "_CACHE_KEY_UNSUPPORTED", set())
     monkeypatch.setattr(settings_module, "_CACHE_CONTROL_UNSUPPORTED", set())
+    monkeypatch.setattr(settings_module, "_CACHE_TTL_UNSUPPORTED", set())
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +92,8 @@ def _answer(name: str, words: str, usage: dict[str, Any] | None = None) -> str:
 
 
 def _claude(requests: list[dict[str, Any]], name: str = CLAUDE, *, turns: list[str] | None = None,
-            reject: Any = None, usage: dict[str, Any] | None = None, base_url: str = "https://botcf.com") -> ClaudeModel:
+            reject: Any = None, usage: dict[str, Any] | None = None, base_url: str = "https://botcf.com",
+            headers: list[dict[str, str]] | None = None) -> ClaudeModel:
     """一个假的 Anthropic 服务商：记下每一次 `/v1/messages` 的请求体，按次序回话。
 
     - `turns`：第几次对话请求回哪一串事件（不够就重复最后一串）；不给就每次回一段思考 + 一句话；
@@ -112,6 +114,8 @@ def _claude(requests: list[dict[str, Any]], name: str = CLAUDE, *, turns: list[s
                 "stop_reason": "end_turn", "stop_sequence": None, "usage": {"input_tokens": 10, "output_tokens": 2},
             })
         requests.append(body)
+        if headers is not None:
+            headers.append({key.lower(): value for key, value in request.headers.items() if key.lower() != "x-api-key"})
         refused = reject(body) if reject is not None else None
         if refused is not None:
             return httpx2.Response(400, json={"type": "error", "error": {"type": "invalid_request_error", "message": refused}})
@@ -442,7 +446,7 @@ def test_the_second_breakpoint_skips_a_thinking_block_and_a_lost_authors_words_l
     kept, out = claude_round_layout(system, history, parts, messages, cache=True)
     assert [block["text"] for block in kept] == ["总说明", "技能"]
     assert "cache_control" in kept[1] and "cache_control" not in kept[0]
-    assert out[1]["content"][0] == {"type": "text", "text": "回答", "cache_control": {"type": "ephemeral"}}
+    assert out[1]["content"][0] == {"type": "text", "text": "回答", "cache_control": {"type": "ephemeral", "ttl": "1h"}}
     assert "cache_control" not in out[1]["content"][1]
     assert out[2]["content"] == [{"type": "text", "text": ROUND_TEXT_LEAD + "\n本轮那一段"}, {"type": "text", "text": "第二轮"}]
 
@@ -494,6 +498,91 @@ def test_a_relay_that_names_cache_control_is_resent_without_breakpoints_and_reme
     assert [bool(_marks(body)) for body in requests] == [True, False, False]
     assert any("cache_control not accepted: host=botcf.com model=claude-opus-4-8" in record.getMessage() for record in caplog.records)
     assert SECRET not in caplog.text
+
+
+def _all_markers(body: dict[str, Any]) -> list[Any]:
+    """一次请求里所有的 `cache_control`（system、消息里的每一块）。"""
+    found = [block["cache_control"] for block in body.get("system") or [] if "cache_control" in block]
+    return found + [block["cache_control"] for message in body["messages"] for block in message["content"]
+                    if isinstance(block, dict) and "cache_control" in block]
+
+
+def test_every_breakpoint_on_the_anthropic_route_keeps_the_cache_for_an_hour_without_a_beta_header(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """保留 1 小时（作者 10-05）：每一次请求的两个断点都是 `{"type": "ephemeral", "ttl": "1h"}`；1 小时已经是正式功能，不带
+    `anthropic-beta: extended-cache-ttl-…`。"""
+    _put_skills()
+    requests: list[dict[str, Any]] = []
+    headers: list[dict[str, str]] = []
+    first = _start(CLAUDE, None) + _thinking(0) + _tool(1) + _end("tool_use")
+    turns = [first] + [_answer(CLAUDE, f"第 {n} 次回答") for n in range(2, 6)]
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _claude(requests, turns=turns, headers=headers))
+    for at, context in enumerate(CONTEXTS, start=1):
+        _round(seeded, f"run-{at}", f"第{at}轮：请看看这一章", context)
+    assert len(requests) == 4
+    for body in requests:
+        assert _all_markers(body) == [{"type": "ephemeral", "ttl": "1h"}] * 2
+    for sent in headers:
+        assert "extended-cache-ttl" not in sent.get("anthropic-beta", "")
+
+
+def test_a_relay_that_names_ttl_on_the_anthropic_route_falls_back_to_five_minutes_and_remembers(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """点名 `cache_control.ttl`：断点留着、去掉 `ttl` 重发，记住；下一轮一开始就是 5 分钟的。断点没被整个去掉。"""
+    requests: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _claude(
+        requests, reject=lambda body: "system.1.cache_control.ttl: Extra inputs are not permitted" if '"ttl"' in json.dumps(body) else None))
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    _round(seeded, "run-1", "第1轮", "")
+    _round(seeded, "run-2", "第2轮", "")
+    assert [[marker.get("ttl") for marker in _all_markers(body)] for body in requests] == [["1h", "1h"], [None, None], [None, None]]
+    assert settings_module._CACHE_TTL_UNSUPPORTED == {("https://botcf.com", CLAUDE)}
+    assert settings_module._CACHE_CONTROL_UNSUPPORTED == set()
+    assert any(f"cache ttl not accepted: host=botcf.com model={CLAUDE}" in record.getMessage() for record in caplog.records)
+    assert SECRET not in caplog.text
+
+
+def test_the_usage_line_shows_one_hour_and_five_minute_writes_separately(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Anthropic 回包里按 1 小时 / 5 分钟分开记的写入（`cache_creation.ephemeral_*`）列进 `cache_fields`，看得出是不是真按 1 小时写的。"""
+    usage = {"input_tokens": 300, "output_tokens": 1, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 1500,
+             "cache_creation": {"ephemeral_1h_input_tokens": 1500, "ephemeral_5m_input_tokens": 0}}
+    requests: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _claude(requests, usage=usage))
+    caplog.set_level(logging.INFO, logger="uvicorn.error")
+    _round(seeded, "run-1", "第1轮", "")
+    [line] = [r.getMessage() for r in caplog.records if r.getMessage().startswith("agent usage:")]
+    assert line.endswith("cache_fields: cache_creation.ephemeral_1h_input_tokens=1500 cache_creation.ephemeral_5m_input_tokens=0 "
+                         "cache_creation_input_tokens=1500 cache_read_input_tokens=0")
+
+
+def test_a_non_streamed_reply_keeps_the_one_hour_and_five_minute_writes_too() -> None:
+    """不走流式的那一条（读章顺手写摘要用的就是它）：一样补进 `details`。"""
+    from anthropic import AsyncAnthropic
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+    from pydantic_ai.models import ModelRequestParameters
+    from pydantic_ai.providers.anthropic import AnthropicProvider
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={
+            "id": "m", "type": "message", "role": "assistant", "model": CLAUDE, "content": [{"type": "text", "text": "好"}],
+            "stop_reason": "end_turn", "stop_sequence": None,
+            "usage": {"input_tokens": 10, "output_tokens": 1, "cache_creation_input_tokens": 700, "cache_read_input_tokens": 0,
+                      "cache_creation": {"ephemeral_1h_input_tokens": 700, "ephemeral_5m_input_tokens": 0}},
+        })
+
+    # 超时同产品那条（`configured_model`）：SDK 见到没给超时、`max_tokens` 又大的非流式请求会直接拒（「Streaming is required…」）。
+    client = AsyncAnthropic(base_url="https://botcf.com", api_key=SECRET, max_retries=0,
+                            timeout=httpx2.Timeout(10.0, read=settings_module.CHAT_READ_TIMEOUT),
+                            http_client=httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+    model = ClaudeModel(CLAUDE, provider=AnthropicProvider(anthropic_client=client))
+    response = asyncio.run(model.request([ModelRequest([UserPromptPart(content="你好")])], None, ModelRequestParameters()))
+    assert response.usage.details["cache_creation.ephemeral_1h_input_tokens"] == 700
+    assert response.usage.details["cache_creation.ephemeral_5m_input_tokens"] == 0
+    assert response.usage.cache_write_tokens == 700
 
 
 def test_the_usage_line_reads_anthropic_cache_numbers(seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:

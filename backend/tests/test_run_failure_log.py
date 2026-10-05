@@ -27,6 +27,7 @@ def _fresh_provider_memory(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(settings_module, "_EFFORT_CEILING", {})
     monkeypatch.setattr(settings_module, "_CACHE_KEY_UNSUPPORTED", set())
     monkeypatch.setattr(settings_module, "_CACHE_CONTROL_UNSUPPORTED", set())
+    monkeypatch.setattr(settings_module, "_CACHE_TTL_UNSUPPORTED", set())
 
 
 def _failing_model(status: int, error: dict[str, Any], name: str = "claude-opus-4-8") -> Any:

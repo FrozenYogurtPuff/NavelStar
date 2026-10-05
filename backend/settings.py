@@ -5,6 +5,7 @@ import codecs
 import json
 import logging
 import os
+import re
 import uuid
 from contextvars import ContextVar
 from datetime import UTC, datetime
@@ -16,7 +17,7 @@ import httpx2
 from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import ModelRequestParameters
-from pydantic_ai.models.anthropic import AnthropicModel
+from pydantic_ai.models.anthropic import AnthropicModel, AnthropicStreamedResponse
 from pydantic_ai.models.openai import (
     OpenAIChatModel,
     OpenAIChatModelSettings,
@@ -691,10 +692,31 @@ def should_retry_prompt_cache_key(exc: Exception, model_settings: Any) -> bool:
 # Claude 系列不会按「开头一样的那一段」自动缓存，要在请求里写明缓存到哪儿为止（Anthropic 的 `cache_control` 断点）；走 OpenAI 兼容的中转时，
 # 这个标记由中转转交上去——OpenRouter 认内容块上的（content-part 里那一格），Vercel AI Gateway 的文档写的是消息上的（和 `role` 并排），
 # 所以两处都打在同一条消息上：同一条消息、同一块，算一个断点。别的家（OpenAI、DeepSeek 这些）照旧自动缓存，不打。
-CACHE_CONTROL: dict[str, str] = {"type": "ephemeral"}
+#
+# **保留 1 小时**（作者 10-05：「缓存保留时间改成1小时」）：断点一律 `{"type": "ephemeral", "ttl": "1h"}`，两条路（OpenAI 兼容的 Claude、
+# Anthropic 协议）、同一请求里的每一个断点都一样，不混用（Anthropic 要求长的排在短的前面，混用就得管先后）。价格取舍（按输入原价算）：
+# 5 分钟写入约 1.25 倍、1 小时写入约 2 倍、读约 0.1 倍（Opus 5.5 读 0.05 倍）。作者常隔几分钟才发下一句：5 分钟的过期了，下一轮整段按
+# 1.25 倍重写；1 小时的照样读到。多付的那 0.75 倍写入，下一轮读一次就回本。8000 上 10-05 实测：两轮隔 11.5 分钟，第二轮第一次请求读 0、
+# 重写 32526。**不用 beta 头**：1 小时现在是正式功能（Anthropic 文档「No beta header is required」；anthropic SDK 1.11 的
+# `CacheControlEphemeralParam.ttl` 也不在 beta 里了），以前要的 `extended-cache-ttl-2025-04-11` 不带。
+# 服务商点名 `ttl` 拒了：去掉 `ttl`（退回默认的 5 分钟）重发、记进 `_CACHE_TTL_UNSUPPORTED`；点名 `cache_control` 的照旧整个断点去掉。
+CACHE_TTL = "1h"
 
 _CACHE_CONTROL_UNSUPPORTED: set[tuple[str, str]] = set()
 """点名不认 `cache_control` 的那几家（`base_url`, 模型名）：此后不再打断点。同缓存键那一格，没有档可退，被拒一次就整个不打。"""
+
+_CACHE_TTL_UNSUPPORTED: set[tuple[str, str]] = set()
+"""点名不认 `ttl` 的那几家（`base_url`, 模型名）：此后断点不带 `ttl`（5 分钟）。"""
+
+
+def cache_control_marker(ttl: str | None = CACHE_TTL) -> dict[str, str]:
+    """一个断点的标记：`{"type": "ephemeral", "ttl": "1h"}`；`ttl` 给 `None`（这家不认）就是不带它的那种（5 分钟）。"""
+    return {"type": "ephemeral", **({"ttl": ttl} if ttl else {})}
+
+
+def should_retry_cache_ttl(exc: Exception, sent: bool) -> bool:
+    """这一次断点带了 `ttl`、服务商点名 `ttl`（整词：`throttled` 那种不算）：去掉 `ttl` 重发。"""
+    return sent and re.search(r"\bttl\b", str(exc), re.IGNORECASE) is not None
 
 _PROVIDER_LOG = logging.getLogger("uvicorn.error")
 
@@ -714,9 +736,9 @@ def should_retry_cache_control(exc: Exception, sent: bool) -> bool:
     return sent and "cache_control" in str(exc).lower()
 
 
-def _with_cache_control(message: dict[str, Any]) -> dict[str, Any] | None:
-    """这一条打上断点：字符串内容转成只有一块的内容列表（字一个不改），最后一块和消息本身各带一个 `cache_control`。没有内容可挂（只有
-    工具调用的那种助手消息）回 `None`。"""
+def _with_cache_control(message: dict[str, Any], ttl: str | None = CACHE_TTL) -> dict[str, Any] | None:
+    """这一条打上断点：字符串内容转成只有一块的内容列表（字一个不改），最后一块和消息本身各带一个 `cache_control`（`cache_control_marker`）。
+    没有内容可挂（只有工具调用的那种助手消息）回 `None`。"""
     content = message.get("content")
     if isinstance(content, str) and content:
         parts: list[Any] = [{"type": "text", "text": content}]
@@ -724,12 +746,18 @@ def _with_cache_control(message: dict[str, Any]) -> dict[str, Any] | None:
         parts = [dict(part) for part in content]
     else:
         return None
-    parts[-1] = {**parts[-1], "cache_control": dict(CACHE_CONTROL)}
-    return {**message, "content": parts, "cache_control": dict(CACHE_CONTROL)}
+    parts[-1] = {**parts[-1], "cache_control": cache_control_marker(ttl)}
+    return {**message, "content": parts, "cache_control": cache_control_marker(ttl)}
+
+
+def _forget_cache_ttl(key: tuple[str, str]) -> None:
+    """这一家不认 `ttl`：记住，日志一行（只有主机名和模型名）。"""
+    _CACHE_TTL_UNSUPPORTED.add(key)
+    _PROVIDER_LOG.info("cache ttl not accepted: host=%s model=%s (5-minute cache from now on)", urlparse(key[0]).netloc, key[1])
 
 
 def mark_cache_breakpoints(
-    openai_messages: list[Any], messages: list[ModelMessage], parts: list[Any] | None, profile: Any,
+    openai_messages: list[Any], messages: list[ModelMessage], parts: list[Any] | None, profile: Any, ttl: str | None = CACHE_TTL,
 ) -> list[Any]:
     """在发出去的那一串上打两个缓存断点（Anthropic 最多认 4 个，这里只用 2 个位置）：
 
@@ -778,7 +806,7 @@ def mark_cache_breakpoints(
     if history_end is not None and any(carries_round_text(message) for message in marked[:history_end]):
         history_end = None
     for at in {at for at in (fixed, history_end) if at is not None}:
-        marked[at] = _with_cache_control(marked[at]) or marked[at]
+        marked[at] = _with_cache_control(marked[at], ttl) or marked[at]
     return marked
 
 
@@ -906,6 +934,9 @@ class EffortRetryModel(OpenAIChatModel):
     def _sends_cache_control(self) -> bool:
         return wants_cache_control(self.model_name) and self._provider_key() not in _CACHE_CONTROL_UNSUPPORTED
 
+    def _cache_ttl(self) -> str | None:
+        return None if self._provider_key() in _CACHE_TTL_UNSUPPORTED else CACHE_TTL
+
     async def _map_messages(self, messages: Any, model_request_parameters: ModelRequestParameters, *,
                             model_settings: Any = None) -> Any:
         mapped = await super()._map_messages(messages, model_request_parameters, model_settings=model_settings)
@@ -913,7 +944,7 @@ class EffortRetryModel(OpenAIChatModel):
         moved = round_instructions_last(mapped, list(messages), parts, self.profile)
         if not self._sends_cache_control():
             return moved
-        return mark_cache_breakpoints(moved, list(messages), parts, self.profile)
+        return mark_cache_breakpoints(moved, list(messages), parts, self.profile, self._cache_ttl())
 
     def _map_usage(self, response: Any) -> Any:
         return _with_cache_usage(super()._map_usage(response), response)
@@ -941,6 +972,7 @@ class EffortRetryModel(OpenAIChatModel):
         # 缓存键、缓存断点没有档可退，被拒就整个不发。几项都可能被点名，一次只动一项；每次重发都比上一次少一档或少一项，转不了几圈。
         while True:
             sent_cache_control = self._sends_cache_control()
+            sent_ttl = sent_cache_control and self._cache_ttl() is not None
             try:
                 return await super()._completions_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload,arg-type]
             except Exception as exc:
@@ -955,6 +987,10 @@ class EffortRetryModel(OpenAIChatModel):
                 if should_retry_prompt_cache_key(exc, settings):
                     _CACHE_KEY_UNSUPPORTED.add(key)
                     settings.pop("openai_prompt_cache_key", None)
+                    continue
+                if should_retry_cache_ttl(exc, sent_ttl):
+                    # 先退一小步：断点留着、去掉 `ttl`（5 分钟）。点名 `cache_control.ttl` 的也先走这一支，重发还被拒才整个去掉。
+                    _forget_cache_ttl(key)
                     continue
                 if should_retry_cache_control(exc, sent_cache_control):
                     # 断点是 `_map_messages` 照这一格打的：记进去，重发那一次就不打了。日志只记中转的主机名和模型名。
@@ -1034,6 +1070,7 @@ def _anthropic_blocks(content: Any) -> list[dict[str, Any]]:
 
 def claude_round_layout(
     system: Any, anthropic_messages: list[Any], parts: list[Any] | None, messages: list[ModelMessage], *, cache: bool,
+    ttl: str | None = CACHE_TTL,
 ) -> tuple[Any, list[Any]]:
     """Anthropic 那条路上的排法和断点（同 `round_instructions_last` + `mark_cache_breakpoints` 的规矩）。
 
@@ -1078,7 +1115,7 @@ def claude_round_layout(
                 break
             fixed = index
         if fixed is not None:
-            kept[fixed] = {**kept[fixed], "cache_control": {"type": "ephemeral"}}
+            kept[fixed] = {**kept[fixed], "cache_control": cache_control_marker(ttl)}
         if author is not None:
             at, index = author
             spots = [(at, i) for i in range(index - 1, -1, -1)] + [
@@ -1087,7 +1124,7 @@ def claude_round_layout(
             spot = next(((m, i) for m, i in spots if out[m]["content"][i].get("type") not in _UNCACHEABLE_BLOCKS), None)
             if spot is not None:
                 m, i = spot
-                out[m]["content"][i] = {**out[m]["content"][i], "cache_control": {"type": "ephemeral"}}
+                out[m]["content"][i] = {**out[m]["content"][i], "cache_control": cache_control_marker(ttl)}
     return kept, out
 
 
@@ -1104,11 +1141,28 @@ class ClaudeModel(AnthropicModel):
     def _sends_cache_control(self) -> bool:
         return self._provider_key() not in _CACHE_CONTROL_UNSUPPORTED
 
+    def _cache_ttl(self) -> str | None:
+        return None if self._provider_key() in _CACHE_TTL_UNSUPPORTED else CACHE_TTL
+
     async def _map_message(self, messages: list[ModelMessage], model_request_parameters: ModelRequestParameters,
                            model_settings: Any) -> Any:
         system, anthropic_messages = await super()._map_message(messages, model_request_parameters, model_settings)
         parts = self._get_instruction_parts(messages, model_request_parameters)
-        return claude_round_layout(system, anthropic_messages, parts, list(messages), cache=self._sends_cache_control())
+        return claude_round_layout(system, anthropic_messages, parts, list(messages), cache=self._sends_cache_control(),
+                                   ttl=self._cache_ttl())
+
+    def _process_response(self, response: Any, model_request_parameters: ModelRequestParameters, model_settings: Any) -> Any:
+        """不走流式的那一条：用量里嵌着的缓存数（`cache_creation.ephemeral_1h_input_tokens` 之类）补进 `details`，日志那一行列得出。"""
+        processed = super()._process_response(response, model_request_parameters, model_settings)
+        _add_nested_cache_fields(processed.usage, getattr(response, "usage", None))
+        return processed
+
+    async def _process_streamed_response(self, response: Any, model_request_parameters: ModelRequestParameters,
+                                         model_settings: Any) -> Any:
+        """流式那一条换成 `_ClaudeStreamedResponse`（同一个 dataclass、多一步：嵌着的缓存数补进 `details`）。"""
+        streamed = await super()._process_streamed_response(response, model_request_parameters, model_settings)
+        streamed.__class__ = _ClaudeStreamedResponse
+        return streamed
 
     async def _messages_create(self, messages: list[ModelMessage], stream: bool, model_settings: Any,
                                model_request_parameters: ModelRequestParameters) -> Any:
@@ -1124,6 +1178,7 @@ class ClaudeModel(AnthropicModel):
         settings.update(anthropic_thinking_settings(level, self.profile))
         while True:
             sent_cache_control = self._sends_cache_control()
+            sent_ttl = sent_cache_control and self._cache_ttl() is not None
             try:
                 return await super()._messages_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload]
             except Exception as exc:
@@ -1140,12 +1195,60 @@ class ClaudeModel(AnthropicModel):
                     settings.pop("anthropic_thinking", None)
                     settings.pop("anthropic_effort", None)
                     continue
+                if should_retry_cache_ttl(exc, sent_ttl):
+                    _forget_cache_ttl(key)
+                    continue
                 if should_retry_cache_control(exc, sent_cache_control):
                     _CACHE_CONTROL_UNSUPPORTED.add(key)
                     _PROVIDER_LOG.info("cache_control not accepted: host=%s model=%s (no cache breakpoints from now on)",
                                        urlparse(key[0]).netloc, key[1])
                     continue
                 raise
+
+
+def _add_nested_cache_fields(usage: Any, raw: Any) -> None:
+    """pydantic-ai 的 Anthropic 用量只留顶层几个数（`cache_creation_input_tokens`、`cache_read_input_tokens`）；嵌着的
+    `cache_creation.ephemeral_1h_input_tokens` / `ephemeral_5m_input_tokens`（按 1 小时 / 5 分钟分开记的写入）补进 `details`，名字用点连，
+    好看出是不是真按 1 小时写的。顶层那几个不动。"""
+    if raw is None or usage is None:
+        return
+    nested = {name: value for name, value in cache_usage_fields(raw.model_dump(exclude_none=True)).items() if "." in name}
+    if nested:
+        usage.details = {**usage.details, **nested}
+
+
+class _UsageTap:
+    """包住 Anthropic 那一串原始事件：原样往下交，顺手把带用量的事件（`message_start` / `message_delta`）里的用量记下最新那一份。
+    `close_stream` 要 `.source`，照样给。"""
+
+    def __init__(self, inner: Any) -> None:
+        self.inner = inner
+        self.source = getattr(inner, "source", None)
+        self.usage: Any = None
+
+    def __aiter__(self) -> Any:
+        return self._iterate()
+
+    async def _iterate(self) -> Any:
+        async for event in self.inner:
+            message = getattr(event, "message", None)
+            usage = getattr(message, "usage", None) if message is not None else getattr(event, "usage", None)
+            if usage is not None and getattr(usage, "cache_creation", None) is not None:
+                self.usage = usage
+            yield event
+
+
+class _ClaudeStreamedResponse(AnthropicStreamedResponse):
+    """Anthropic 流式那一条：跑完把最后那份用量里嵌着的缓存数补进 `details`（`_add_nested_cache_fields`）。"""
+
+    async def _get_event_iterator(self) -> Any:
+        tap = _UsageTap(self._response)
+        self._response = tap  # type: ignore[assignment]
+        try:
+            async for event in super()._get_event_iterator():
+                yield event
+        finally:
+            _add_nested_cache_fields(self._usage, tap.usage)
 
 
 def _http_client() -> Any:
