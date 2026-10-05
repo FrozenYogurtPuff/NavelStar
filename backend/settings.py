@@ -15,6 +15,7 @@ from urllib.parse import urlparse
 from openai import AsyncOpenAI
 from pydantic_ai.messages import ModelMessage
 from pydantic_ai.models import ModelRequestParameters
+from pydantic_ai.models.anthropic import AnthropicModel
 from pydantic_ai.models.openai import (
     OpenAIChatModel,
     OpenAIChatModelSettings,
@@ -272,6 +273,16 @@ def safe_api_key(key: Any) -> str:
     return key if isinstance(key, str) and key else "-"
 
 
+# 档案走哪种协议（作者 10-05：「需要支持 anthropic 格式的 api，在编辑 provider 的时候加个 endpoint 格式选项，可以选择是哪种类型的协议」）。
+# 合同：contracts/model-settings.json 的 `protocol`。
+PROTOCOLS: tuple[str, ...] = ("openai", "anthropic")
+
+
+def profile_protocol(profile: dict[str, Any]) -> str:
+    """这一档走哪种协议。旧档没有这一格的（以及认不出的值）当 `openai`——读的时候这么当，**不改盘**。"""
+    return "anthropic" if profile.get("protocol") == "anthropic" else "openai"
+
+
 def masked_key(key: Any) -> dict[str, Any]:
     text = key if isinstance(key, str) else ""
     return {"configured": bool(text), "hint": f"…{text[-4:]}" if len(text) >= 5 else None}
@@ -423,6 +434,7 @@ def model_view(package: str | Path | None = None) -> dict[str, Any]:
             and isinstance(item.get("availableModels", []), list) else [],
             "keyless": bool(item.get("keyless", False)),
             "enabled": bool(item.get("enabled", True)),
+            "protocol": profile_protocol(item),
         }
         for item in profiles
     ]
@@ -563,13 +575,17 @@ def set_skill_disabled(skill_id: str, disabled: bool) -> None:
 
 
 def write_provider(base_url: str, api_key: str | None, enabled_models: list[str], profile_id: str,
-                   name: str | None = None, keyless: bool = False) -> dict[str, Any]:
+                   name: str | None = None, keyless: bool = False, protocol: str | None = None) -> dict[str, Any]:
+    """存一档。`protocol` 不给就保留这一档原来的（旧档没有这一格，照旧不写、读出来当 `openai`）；新建的档不给就是 `openai`。"""
     existing, profiles = _settings_for_write()
     target = next((item for item in profiles if item.get("id") == profile_id), None)
     if target is None:
         # write_provider: missing id means create; save_available_models treats it as caller error.
-        target = {"id": profile_id, "name": name or "新档案", "apiKey": "", "enabled": True, "enabledModels": [], "availableModels": [], "keyless": False}
+        target = {"id": profile_id, "name": name or "新档案", "apiKey": "", "enabled": True, "enabledModels": [], "availableModels": [], "keyless": False,
+                  "protocol": "openai"}
         profiles.append(target)
+    if protocol is not None:
+        target["protocol"] = protocol
     old_base = target.get("baseUrl")
     same_base = isinstance(old_base, str) and old_base.rstrip("/") == base_url.rstrip("/")
     saved_key = target.get("apiKey", "") if api_key is None and same_base else (api_key or "")
@@ -948,6 +964,220 @@ class EffortRetryModel(OpenAIChatModel):
                 raise
 
 
+# ---------------------------------------------------------------------------
+# Anthropic 协议（Messages API）那一档：pydantic-ai 的 `AnthropicModel`，套一层 `ClaudeModel` 补四件事——思考深度、本轮那一段的位置、
+# 缓存断点、被拒退一步。合同：contracts/model-settings.json 的 `protocol` / `anthropicThinking`。
+# ---------------------------------------------------------------------------
+
+ANTHROPIC_VERSION = "2023-06-01"
+"""拉模型列表时的 `anthropic-version` 头（Messages API 现行的那一版；SDK 发消息时自己带同一个值）。"""
+
+# Anthropic 每次都要给 `max_tokens`（不给 pydantic-ai 填 4096，一大段回答写到一半就截了）。32000：Claude 4 系列都至少认这么多输出
+# （Opus 4 / 4.1 的上限就是 32k），够写一整章；思考也算在里面——按预算思考的那几个模型，预算最多 24000，留 8000 给回答。
+ANTHROPIC_MAX_TOKENS = 32000
+
+# 思考深度五档 → Anthropic 的思考参数（合同 `anthropicThinking`）。看模型（pydantic-ai 的 Anthropic 模型档案，按模型名认）：
+# - 认「自适应思考」的（Opus 4.6+、Sonnet 4.6+）：`thinking: {type: adaptive}` + `output_config.effort` = 这一档，五档正好一一对上；
+#   不认 `xhigh` 的（4.7 之前）把 `xhigh` 换成 `high`（往下退，同 `stepDown`）。
+# - 只认「按预算思考」的（更早的、以及名字认不出来的）：`thinking: {type: enabled, budget_tokens: 下表}`；认 `effort` 的（Opus 4.5）
+#   再带上 effort。
+ANTHROPIC_THINKING_BUDGETS: dict[str, int] = {"low": 2048, "medium": 8000, "high": 16000, "xhigh": 24000, "max": 24000}
+
+# 读超时（两块之间最多等多久）。~~同 OpenAI 那条 10 秒~~：10-05 真打 botcf 的 Anthropic 协议（claude-opus-4-8、思考深度 high），一轮里
+# 工具来回的第二次请求 10 秒没回一个字节就 `ReadTimeout`、整轮断了——中转把思考攒着不往外吐，深一点的思考就是十几秒的空等。
+# 连接照旧 10 秒（连不上早点说）；读放到 300 秒。OpenAI 那条没动（那 10 秒的风险另报给 CONTROL）。
+ANTHROPIC_READ_TIMEOUT = 300.0
+
+ROUND_TEXT_LEAD = "本轮开场（系统附上的，不是作者的话）"
+"""本轮那一段（焦点、前情提要、本轮上下文清单……）在 Anthropic 那条路上是一块文字，开头这几个字同开场盘点的写法（`agent.OPENING_LEAD`）。"""
+
+_UNCACHEABLE_BLOCKS = frozenset({"thinking", "redacted_thinking"})
+"""Anthropic 不许在思考块上直接打 `cache_control`：往前找挂得上的那一块时跳过它们。"""
+
+
+def anthropic_base_url(base_url: str) -> str:
+    """SDK 要的是**不带 `/v1` 的根**（它自己接 `/v1/messages`、`/v1/models`）。作者可能填 `https://api.anthropic.com`，也可能照 OpenAI
+    的习惯填带 `/v1` 的，或者中转给的地址：去掉末尾的 `/`、`/messages`、`/v1`，两种写法落到同一个根上。"""
+    return base_url.strip().rstrip("/").removesuffix("/messages").removesuffix("/v1")
+
+
+def anthropic_thinking_settings(level: str | None, profile: Any) -> dict[str, Any]:
+    """这一档思考深度发成哪几个 Anthropic 参数（见 `ANTHROPIC_THINKING_BUDGETS` 头上）。`None` = 这一格不发（被拒到底之后）。"""
+    if level is None:
+        return {}
+    supports_xhigh = bool(profile.get("anthropic_supports_xhigh_effort", False))
+    effort = "high" if level == "xhigh" and not supports_xhigh else level
+    if profile.get("anthropic_supports_adaptive_thinking", False):
+        return {"anthropic_thinking": {"type": "adaptive"}, "anthropic_effort": effort}
+    settings: dict[str, Any] = {"anthropic_thinking": {"type": "enabled", "budget_tokens": ANTHROPIC_THINKING_BUDGETS[level]}}
+    if profile.get("anthropic_supports_effort", False):
+        settings["anthropic_effort"] = effort
+    return settings
+
+
+def should_retry_anthropic_effort(exc: Exception, settings: dict[str, Any]) -> bool:
+    """服务商点名 `effort`（这一档太高、或这个模型不认）：退一档重发。"""
+    return "effort" in str(exc).lower() and "anthropic_effort" in settings
+
+
+def should_retry_anthropic_thinking(exc: Exception, settings: dict[str, Any]) -> bool:
+    """点名 `thinking` / `budget_tokens`（这个模型不认这种思考写法）：这一格整个不发。"""
+    text = str(exc).lower()
+    return ("thinking" in text or "budget_tokens" in text) and "anthropic_thinking" in settings
+
+
+def _anthropic_blocks(content: Any) -> list[dict[str, Any]]:
+    return [{"type": "text", "text": content}] if isinstance(content, str) else [dict(block) for block in content]
+
+
+def claude_round_layout(
+    system: Any, anthropic_messages: list[Any], parts: list[Any] | None, messages: list[ModelMessage], *, cache: bool,
+) -> tuple[Any, list[Any]]:
+    """Anthropic 那条路上的排法和断点（同 `round_instructions_last` + `mark_cache_breakpoints` 的规矩）。
+
+    pydantic-ai 把「这一轮会变的那一段」（`dynamic=True` 的 instructions）做成 `system` 里静态那几块后面的一块。Anthropic 的缓存前缀是
+    「工具 → system → 消息」，它留在 system 里的话，整段历史都在它后面，每一轮按原价重算。Anthropic 没有「对话中间的 system」，所以：
+
+    - 它从 system 里拿掉，做成一块文字（开头写明 `ROUND_TEXT_LEAD`）放进**作者这一轮那句话所在的那条 user 消息**里、那句话正前面。
+      不放那条消息最开头：上一轮半路断了的话，这一条以工具结果开头，Anthropic 要求工具结果排在最前。
+    - 断点（`cache`，≤ 4，这里只用 2 个）：① system 最后一块（总说明、技能）；② 本轮那一段之前、最后一块挂得上的（上一轮为止的历史末尾；
+      新对话第一轮就是开场盘点那一块——下一轮它照旧是第一条 user 的第一块，前缀对得上）。思考块挂不了，往前跳过。
+    - 认不出作者这一轮的话（找不到那一块）就原样不动：那一段留在 system 里，只打 ①。
+    """
+    from pydantic_ai.messages import ModelRequest, UserPromptPart
+
+    dynamic = [part.content for part in parts or [] if getattr(part, "dynamic", False)]
+    system_blocks = _anthropic_blocks(system) if system else []
+    kept = [block for block in system_blocks if block.get("text") not in dynamic]
+    moved = [str(block.get("text")) for block in system_blocks if block.get("text") in dynamic]
+    out = [{**message, "content": _anthropic_blocks(message["content"])} for message in anthropic_messages]
+
+    user_text = next(
+        (part.content for message in reversed(messages) if isinstance(message, ModelRequest)
+         for part in reversed(message.parts) if isinstance(part, UserPromptPart)),
+        None,
+    )
+    author: tuple[int, int] | None = None
+    if isinstance(user_text, str):
+        author = next(((at, index) for at in range(len(out) - 1, -1, -1) if out[at].get("role") == "user"
+                       for index, block in enumerate(out[at]["content"])
+                       if block.get("type") == "text" and block.get("text") == user_text), None)
+    if author is None:
+        kept = system_blocks
+    elif moved:
+        at, index = author
+        out[at]["content"].insert(index, {"type": "text", "text": "\n".join([ROUND_TEXT_LEAD, *moved])})
+
+    if cache:
+        # ① 打在开头连着的那几块静态的最后一块上（挪不动时那一段还在 system 里、排在静态那几块后面，跳过它）。
+        fixed = None
+        for index, block in enumerate(kept):
+            if block.get("text") in dynamic:
+                break
+            fixed = index
+        if fixed is not None:
+            kept[fixed] = {**kept[fixed], "cache_control": {"type": "ephemeral"}}
+        if author is not None:
+            at, index = author
+            spots = [(at, i) for i in range(index - 1, -1, -1)] + [
+                (earlier, i) for earlier in range(at - 1, -1, -1) for i in range(len(out[earlier]["content"]) - 1, -1, -1)
+            ]
+            spot = next(((m, i) for m, i in spots if out[m]["content"][i].get("type") not in _UNCACHEABLE_BLOCKS), None)
+            if spot is not None:
+                m, i = spot
+                out[m]["content"][i] = {**out[m]["content"][i], "cache_control": {"type": "ephemeral"}}
+    return kept, out
+
+
+class ClaudeModel(AnthropicModel):
+    """Anthropic 协议那一档。和 `EffortRetryModel` 同一套规矩：思考深度照存的那一档发、被拒退一步并记住（`_EFFORT_CEILING`），
+    缓存断点被点名就去掉并记住（`_CACHE_CONTROL_UNSUPPORTED`），一次只动一项。
+
+    思考深度从 `openai_reasoning_effort` 那一格读：`agent.chat_model_settings` 两条路共用一个口子，这里翻成 Anthropic 的写法。
+    """
+
+    def _provider_key(self) -> tuple[str, str]:
+        return (str(self._provider.base_url), self.model_name)
+
+    def _sends_cache_control(self) -> bool:
+        return self._provider_key() not in _CACHE_CONTROL_UNSUPPORTED
+
+    async def _map_message(self, messages: list[ModelMessage], model_request_parameters: ModelRequestParameters,
+                           model_settings: Any) -> Any:
+        system, anthropic_messages = await super()._map_message(messages, model_request_parameters, model_settings)
+        parts = self._get_instruction_parts(messages, model_request_parameters)
+        return claude_round_layout(system, anthropic_messages, parts, list(messages), cache=self._sends_cache_control())
+
+    async def _messages_create(self, messages: list[ModelMessage], stream: bool, model_settings: Any,
+                               model_request_parameters: ModelRequestParameters) -> Any:
+        key = self._provider_key()
+        settings: dict[str, Any] = dict(model_settings)
+        settings["max_tokens"] = settings.get("max_tokens") or ANTHROPIC_MAX_TOKENS
+        wanted = settings.pop("openai_reasoning_effort", None)
+        settings.pop("openai_prompt_cache_key", None)
+        level: str | None = wanted if isinstance(wanted, str) and wanted in REASONING_EFFORTS else None
+        if level is not None and key in _EFFORT_CEILING:
+            ceiling = _EFFORT_CEILING[key]
+            level = None if ceiling is None else (ceiling if _effort_rank(level) > _effort_rank(ceiling) else level)
+        settings.update(anthropic_thinking_settings(level, self.profile))
+        while True:
+            sent_cache_control = self._sends_cache_control()
+            try:
+                return await super()._messages_create(messages, stream, settings, model_request_parameters)  # type: ignore[call-overload]
+            except Exception as exc:
+                if should_retry_anthropic_effort(exc, settings) and level is not None:
+                    level = _effort_step_down(level)
+                    _EFFORT_CEILING[key] = level
+                    settings.pop("anthropic_thinking", None)
+                    settings.pop("anthropic_effort", None)
+                    settings.update(anthropic_thinking_settings(level, self.profile))
+                    continue
+                if should_retry_anthropic_thinking(exc, settings):
+                    level = None
+                    _EFFORT_CEILING[key] = None
+                    settings.pop("anthropic_thinking", None)
+                    settings.pop("anthropic_effort", None)
+                    continue
+                if should_retry_cache_control(exc, sent_cache_control):
+                    _CACHE_CONTROL_UNSUPPORTED.add(key)
+                    _PROVIDER_LOG.info("cache_control not accepted: host=%s model=%s (no cache breakpoints from now on)",
+                                       urlparse(key[0]).netloc, key[1])
+                    continue
+                raise
+
+
+def _http_client() -> Any:
+    """拉模型列表用的客户端（测试换成假服务商）。"""
+    import httpx2
+
+    return httpx2.AsyncClient(timeout=10.0)
+
+
+async def list_anthropic_models(base_url: str, api_key: str | None) -> list[str]:
+    """Anthropic 协议那一档的模型列表：`GET {根}/v1/models`，带 `x-api-key`（无需 key 的档不带）和 `anthropic-version` 头。一页最多
+    1000 个，`has_more` 就接着翻（最多翻 10 页）。回非 2xx 就抛，错误里带状态码（调用处照它翻成人话）。"""
+    headers = {"anthropic-version": ANTHROPIC_VERSION}
+    if api_key:
+        headers["x-api-key"] = api_key
+    models: list[str] = []
+    after: str | None = None
+    async with _http_client() as client:
+        for _ in range(10):
+            params = {"limit": "1000", **({"after_id": after} if after else {})}
+            response = await client.get(f"{anthropic_base_url(base_url)}/v1/models", headers=headers, params=params)
+            if response.status_code >= 400:
+                raise RuntimeError(f"{response.status_code} model list failed")
+            body = response.json()
+            data = body.get("data") if isinstance(body, dict) else None
+            if not isinstance(data, list):
+                raise TypeError("服务商返回的不是模型列表")
+            models.extend(str(item["id"]) for item in data if isinstance(item, dict) and isinstance(item.get("id"), str))
+            after = body.get("last_id") if body.get("has_more") else None
+            if not isinstance(after, str) or not after:
+                break
+    return models
+
+
 def write_agent(package: str | Path | None = None, profile_id: str | None = None, model: str | None = None,
                 reasoning_effort: str | None = None, profile_name: str | None = None) -> dict[str, Any]:
     user = user_settings()
@@ -1008,7 +1238,7 @@ def reasoning_effort(package: str | Path | None = None) -> str:
     return effective_reasoning_effort(_global_agent(user_settings()).get("reasoningEffort"))
 
 
-def configured_model(package: str | Path | None = None) -> OpenAIChatModel | None:
+def configured_model(package: str | Path | None = None) -> OpenAIChatModel | AnthropicModel | None:
     agent = _global_agent(user_settings())
     model = agent.get("model")
     profiles = _profile_list(user_settings())
@@ -1034,5 +1264,14 @@ def configured_model(package: str | Path | None = None) -> OpenAIChatModel | Non
     model = model_name
     key = provider.get("apiKey")
     safe_key = safe_api_key(key)
+    if profile_protocol(provider) == "anthropic":
+        # 不自动重试（失败交给 `ClaudeModel` 的退一步和 dispatch 的日志）；连接 10 秒、读 `ANTHROPIC_READ_TIMEOUT`。
+        import httpx2
+        from anthropic import AsyncAnthropic
+        from pydantic_ai.providers.anthropic import AnthropicProvider
+
+        anthropic_client = AsyncAnthropic(base_url=anthropic_base_url(base_url), api_key=safe_key, max_retries=0,
+                                          timeout=httpx2.Timeout(10.0, read=ANTHROPIC_READ_TIMEOUT))
+        return ClaudeModel(model, provider=AnthropicProvider(anthropic_client=anthropic_client))
     client = AsyncOpenAI(base_url=base_url, api_key=safe_key, timeout=10.0, max_retries=0)
     return EffortRetryModel(model, provider=OpenAIProvider(openai_client=client))

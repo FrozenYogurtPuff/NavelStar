@@ -40,5 +40,21 @@
     "legacy": {"null": "medium", "none": "low", "unknown": "medium"},
     "stepDown": {"low": null, "medium": null, "high": null, "xhigh": "high", "max": "high"}
   },
+  "protocol": {
+    "$comment": "服务商档案走哪种协议（作者 10-05：「需要支持 anthropic 格式的 api，在编辑 provider 的时候加个 endpoint 格式选项」）。旧档没有这一格的读出来当 openai，读的时候不改盘。后端 settings.py（profile_protocol、write_provider、list_anthropic_models、anthropic_base_url），前端设置面板读同一份。",
+    "values": ["openai", "anthropic"],
+    "default": "openai",
+    "getModel": "profiles[].protocol 必有",
+    "putProvider": "请求体 protocol 可选：不给就保留这一档原来的；新建的档不给就是 openai",
+    "listModels": "POST /settings/provider/models 请求体 protocol 可选：编辑里还没存的草稿按它拉；不给就用这一档存着的",
+    "anthropicModelList": {"method": "GET", "path": "/v1/models", "headers": ["x-api-key", "anthropic-version"], "anthropicVersion": "2023-06-01", "keylessOmits": "x-api-key"},
+    "anthropicBaseUrl": "去掉末尾的 /、/messages、/v1：https://api.anthropic.com 和 https://api.anthropic.com/v1 落到同一个根（SDK 自己接 /v1/…）"
+  },
+  "anthropicThinking": {
+    "$comment": "Anthropic 协议那一档，思考深度五档发成什么（settings.anthropic_thinking_settings，按模型名认 pydantic-ai 的 Anthropic 模型档案）。adaptive：认自适应思考的模型（Opus 4.6+、Sonnet 4.6+）发 thinking={type: adaptive} + output_config.effort；不认 xhigh 的（4.7 之前）把 xhigh 换成 high。budget：其余的（更早的、名字认不出来的）发 thinking={type: enabled, budget_tokens}，认 effort 的（Opus 4.5）再带 effort。被拒：点名 effort 照 reasoningEffort.stepDown 退一档并记住；点名 thinking / budget_tokens 这一格整个不发并记住。maxTokens：每次都带（Anthropic 必填），预算最多 24000、给回答留 8000。",
+    "maxTokens": 32000,
+    "adaptive": {"thinking": {"type": "adaptive"}, "effort": {"low": "low", "medium": "medium", "high": "high", "xhigh": "xhigh", "max": "max"}, "effortWithoutXhigh": {"xhigh": "high"}},
+    "budget": {"low": 2048, "medium": 8000, "high": 16000, "xhigh": 24000, "max": 24000}
+  },
   "embedding": "unchanged"
 }

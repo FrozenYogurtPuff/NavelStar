@@ -509,8 +509,10 @@ def test_empty_key_never_reads_environment(tmp_path: Path, monkeypatch) -> None:
     config = tmp_path / "config"; config.mkdir()
     (config / "settings.json").write_text(json.dumps({"provider": {"profileId": "default", "baseUrl": "http://localhost/v1", "apiKey": ""}, "enabledModels": ["demo"]}), encoding="utf-8")
     (config / "settings.json").write_text(json.dumps({"provider": {"profileId": "default", "baseUrl": "http://localhost/v1", "apiKey": ""}, "enabledModels": ["demo"], "agent": {"profileId": "default", "model": "demo"}}), encoding="utf-8")
-    model = configured_model(package); assert model is not None and model.provider is not None
-    assert model.provider.client.api_key == "-"
+    from pydantic_ai.models.openai import OpenAIChatModel
+
+    model = configured_model(package); assert isinstance(model, OpenAIChatModel) and model.provider is not None
+    assert model.client.api_key == "-"
 
 
 def test_unavailable_model_is_distinct(tmp_path: Path, monkeypatch) -> None:

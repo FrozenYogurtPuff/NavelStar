@@ -3195,6 +3195,11 @@ export interface components {
             keyless: boolean;
             /** Enabled */
             enabled: boolean;
+            /**
+             * Protocol
+             * @enum {string}
+             */
+            protocol: "openai" | "anthropic";
         };
         /** ProviderSettingsBody */
         ProviderSettingsBody: {
@@ -3213,6 +3218,8 @@ export interface components {
              * @default false
              */
             keyless: boolean;
+            /** Protocol */
+            protocol?: ("openai" | "anthropic") | null;
         };
         /** Relation */
         Relation: {
