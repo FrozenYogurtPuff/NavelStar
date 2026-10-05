@@ -1637,27 +1637,52 @@ def chat_model_settings(package: str | None, cache_key: str | None = None) -> An
 _USAGE_LOG = logging.getLogger("uvicorn.error")
 
 
+# 读命中数时 pydantic-ai 没映射的那几个名字，按先后取第一个有的（`details` 里那份由 `settings._with_cache_usage` 从原始用量补齐，嵌着的
+# 用点连名字）：DeepSeek 的顶层 `prompt_cache_hit_tokens`；Anthropic 原生的 `cache_read_input_tokens`——中转原样转回来时在顶层，有的
+# 塞进 `prompt_tokens_details` 里。
+_HIT_FIELDS = ("prompt_cache_hit_tokens", "cache_read_input_tokens", "prompt_tokens_details.cache_read_input_tokens")
+
+
 def _cache_hit_tokens(usage: Any) -> int:
-    """命中缓存的输入 token。pydantic-ai 认得的（OpenAI 那种 `prompt_tokens_details.cached_tokens`）在 `cache_read_tokens` 里；DeepSeek
-    自己的字段叫 `prompt_cache_hit_tokens`，是顶层的一个数，pydantic-ai 没映射，原样落在 `details` 里——没有前者就取它。"""
+    """命中缓存的输入 token。pydantic-ai 认得的（OpenAI 那种 `prompt_tokens_details.cached_tokens`）在 `cache_read_tokens` 里；没有就按
+    `_HIT_FIELDS` 从 `details` 里取。"""
     read = int(getattr(usage, "cache_read_tokens", 0) or 0)
     if read:
         return read
-    hit = (getattr(usage, "details", None) or {}).get("prompt_cache_hit_tokens")
-    return hit if isinstance(hit, int) else 0
+    details = getattr(usage, "details", None) or {}
+    for name in _HIT_FIELDS:
+        hit = details.get(name)
+        if isinstance(hit, int) and hit:
+            return hit
+    return 0
+
+
+def _cache_fields(responses: list[Any]) -> str:
+    """这一轮服务商回报的、名字带 `cache` 的每一个数（几次请求加起来），`名字=值` 逐个列，按名字排；一个都没有写 `none`。"""
+    totals: dict[str, int] = {}
+    for response in responses:
+        for name, value in (getattr(response.usage, "details", None) or {}).items():
+            if "cache" in name.lower() and isinstance(value, int):
+                totals[name] = totals.get(name, 0) + value
+    return " ".join(f"{name}={value}" for name, value in sorted(totals.items())) or "none"
 
 
 def log_round_usage(thread_id: str, round_id: str, messages: list[Any]) -> None:
-    """这一轮（跑完的、中途断掉的都算）每一次模型请求的用量加起来，记一行。"""
+    """这一轮（跑完的、中途断掉的都算）每一次模型请求的用量加起来，记一行。
+
+    `cache_fields` 那一截是各家中转回报的原始名字和数（「命中是 0」时分得清是真没命中，还是命中记在了一个这里不认的名字下）。
+    """
     from pydantic_ai.messages import ModelResponse
 
     responses = [message for message in messages if isinstance(message, ModelResponse)]
     _USAGE_LOG.info(
-        "agent usage: thread=%s round=%s requests=%d input_tokens=%d cache_hit_tokens=%d output_tokens=%d",
-        thread_id, round_id, len(responses),
+        "agent usage: thread=%s round=%s model=%s requests=%d input_tokens=%d cache_hit_tokens=%d output_tokens=%d cache_fields: %s",
+        thread_id, round_id, next((response.model_name for response in reversed(responses) if response.model_name), "-"),
+        len(responses),
         sum(int(response.usage.input_tokens or 0) for response in responses),
         sum(_cache_hit_tokens(response.usage) for response in responses),
         sum(int(response.usage.output_tokens or 0) for response in responses),
+        _cache_fields(responses),
     )
 
 
