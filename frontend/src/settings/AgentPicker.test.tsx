@@ -52,6 +52,7 @@ const STORED = {
       availableModels: AVAILABLE,
       keyless: false,
       enabled: true,
+      protocol: "openai",
     },
   ],
 };

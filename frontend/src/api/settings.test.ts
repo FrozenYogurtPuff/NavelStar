@@ -210,6 +210,9 @@ describe("畸形的模型设置响应被具名拒绝", () => {
     ["availableModels 里混进数字", { availableModels: [7] }],
     ["keyless 不是布尔", { keyless: "no" }],
     ["enabled 不是布尔", { enabled: "yes" }],
+    // 认不出的协议不当成 openai：当了的话作者勾个模型一保存，这一格就被发回去、把那一档改掉了。
+    ["protocol 不是认得的那两种", { protocol: "gemini" }],
+    ["protocol 不是字符串", { protocol: 7 }],
   ];
 
   for (const [what, defect] of ONE_BAD_PROFILE_FIELD) {
@@ -326,6 +329,7 @@ const A_PROFILE = {
   availableModels: ["gpt-4o", "gpt-4.1"],
   keyless: false,
   enabled: true,
+  protocol: "openai",
 };
 
 describe("档案列表：畸形就拒整份，缺席不算畸形", () => {
@@ -397,6 +401,39 @@ describe("档案列表：畸形就拒整份，缺席不算畸形", () => {
     const result = await fetchModelSettings();
 
     expect(result.ok === true && result.settings.profiles[0].keyless).toBe(false);
+  });
+
+  it("`protocol` 在就原样落地", async () => {
+    stubModelResponse({
+      ...WELL_FORMED,
+      profiles: [
+        { ...A_PROFILE, id: "p-anthropic", protocol: "anthropic" },
+        { ...A_PROFILE, id: "p-openai", protocol: "openai" },
+      ],
+    });
+
+    const result = await fetchModelSettings();
+
+    expect(result.ok === true && result.settings.profiles.map((one) => one.protocol)).toEqual(["anthropic", "openai"]);
+  });
+
+  it("**`protocol` 缺席 / `null` 就拒绝整份**，不补成 `\"openai\"`", async () => {
+    /*
+      后端每一档都回它（旧档案读出来是 `"openai"`），生成的类型里它也是必有的。缺了就是回包坏了：补成 `"openai"` 的话
+      屏幕上写「OpenAI 兼容」，作者勾个模型一保存，这一格就被发回去、把磁盘上那一档改掉。
+
+      ~~缺席 / `null` 照缺席交上去（老后端），界面按「OpenAI 兼容」画、保存不发~~ —— 后端合进来之后拆了：前后端一起
+      出包，不会有「新前端配老后端」。
+    */
+    const { protocol: _dropped, ...withoutProtocol } = A_PROFILE;
+    for (const profile of [withoutProtocol, { ...A_PROFILE, protocol: null }]) {
+      stubModelResponse({ ...WELL_FORMED, profiles: [profile] });
+
+      const result = await fetchModelSettings();
+
+      expect(result.ok).toBe(false);
+      expect(result.ok === false && result.failure.kind).toBe("invalid_response");
+    }
   });
 
   it("**`enabled` 缺席就拒绝**——它没有保守的那一侧", async () => {

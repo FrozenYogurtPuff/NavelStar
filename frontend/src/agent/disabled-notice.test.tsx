@@ -99,6 +99,7 @@ function stubBook({ configured: initiallyConfigured = false }: { configured?: bo
           availableModels: [],
           keyless: false,
           enabled: true,
+          protocol: "openai",
         },
       ],
     };

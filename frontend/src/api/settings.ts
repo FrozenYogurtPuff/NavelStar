@@ -1,3 +1,4 @@
+import { isProviderProtocol, type ProviderProtocol } from "./providerProtocol";
 import { request, type WriteFailure } from "./writes";
 
 /**
@@ -66,6 +67,15 @@ export type ProviderProfile = {
    * （后端合同 §8.1）。
    */
   keyless: boolean;
+  /**
+   * 这一档说的是哪种协议（`providerProtocol.ts`）。**必有**：后端每一档都回，旧档案读出来是 `"openai"`（生成的
+   * `ProviderProfileView.protocol` 也是必有的）。
+   *
+   * ~~可缺席：缺席 ＝ 老后端没说，界面按「OpenAI 兼容」画、保存时整格不发~~ —— 后端那一半合进来之后拆掉了：前后端
+   * 一起出包，不会有「新前端配老后端」，为一个不存在的组合留一条分支，只会让「后端说了 openai」和「没说」多一种
+   * 走法要守。现在缺了就是回包坏了，同 `enabled` 那一条，拒绝整份。
+   */
+  protocol: ProviderProtocol;
 };
 
 /**
@@ -173,6 +183,14 @@ export type ProviderBody = {
    * 那个勾还在。
    */
   keyless: boolean;
+  /**
+   * 协议。后端那一格是可选的：缺了保留原值，新建的那一档默认 `"openai"`。`ModelPanel` 保存和拉列表**一律带上**
+   * （「看」状态下是存着的那一种，「编辑」里是草稿）；只有「新建档案」那一下不带，交给后端的默认。
+   *
+   * ~~发不发由「后端说过没有、作者改过没有」定（`protocolPart`）~~ —— 那一层是为老后端留的，后端合进来之后拆了，
+   * 见 `ProviderProfile.protocol`。
+   */
+  protocol?: ProviderProtocol;
 };
 
 export type ProviderModels =
@@ -310,6 +328,12 @@ function parseProfile(value: unknown): ProviderProfile | null {
   if (!isNullableBoolean(held.keyless)) return null;
   // `enabled` 没有保守的默认值，见 `isNullableBoolean` 上面那一段。
   if (typeof held.enabled !== "boolean") return null;
+  /*
+    协议：必须是认得的那几种。缺席、`null`、认不出的值（`"gemini"`、数字）都**拒绝整份**，不当成 `"openai"`：当了
+    的话屏幕上写「OpenAI 兼容」，作者勾个模型一保存，这一格就被发回去、把那一档改成了 OpenAI——磁盘上本来是
+    什么，他再也看不到。~~缺席 / `null` 照缺席交上去（老后端）~~ —— 后端合进来之后每一档都回它，见 `ProviderProfile.protocol`。
+  */
+  if (!isProviderProtocol(held.protocol)) return null;
   return {
     id: held.id,
     name: held.name,
@@ -319,6 +343,7 @@ function parseProfile(value: unknown): ProviderProfile | null {
     availableModels: held.availableModels,
     keyless: held.keyless === true,
     enabled: held.enabled,
+    protocol: held.protocol,
   };
 }
 

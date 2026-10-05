@@ -45,6 +45,7 @@ const CHAT_PROFILE = {
   availableModels: ["deepseek-chat", "deepseek-reasoner"],
   keyless: false,
   enabled: true,
+  protocol: "openai",
 };
 
 const EMBED_PROFILE = {
@@ -56,6 +57,7 @@ const EMBED_PROFILE = {
   availableModels: ["qwen3-embedding:0.6b", "nomic-embed-text"],
   keyless: true,
   enabled: true,
+  protocol: "openai",
 };
 
 const CHAT_MODEL = "deepseek-chat";

@@ -28,6 +28,7 @@ const PROFILE = {
   availableModels: ["qwen3-embedding:0.6b"],
   keyless: true,
   enabled: true,
+  protocol: "openai",
 };
 
 const SETTINGS = {

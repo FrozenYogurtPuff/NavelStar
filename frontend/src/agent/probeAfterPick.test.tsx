@@ -40,9 +40,9 @@ function twoProfiles(options: { failAgentWrite?: boolean } = {}) {
   const probes: string[] = [];
   const profiles = [
     { id: OFF, name: "停用的档", baseUrl: "https://off.example.com/v1", apiKey: { configured: true, hint: "…aaaa" },
-      enabledModels: ["gpt-off"], availableModels: ["gpt-off"], keyless: false, enabled: false },
+      enabledModels: ["gpt-off"], availableModels: ["gpt-off"], keyless: false, enabled: false, protocol: "openai" },
     { id: ON, name: "能用的档", baseUrl: "https://on.example.com/v1", apiKey: { configured: true, hint: "…bbbb" },
-      enabledModels: ["gpt-on"], availableModels: ["gpt-on"], keyless: false, enabled: true },
+      enabledModels: ["gpt-on"], availableModels: ["gpt-on"], keyless: false, enabled: true, protocol: "openai" },
   ];
   const usable = (model: string | null) =>
     model !== null &&

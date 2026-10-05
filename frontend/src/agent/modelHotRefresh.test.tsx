@@ -111,6 +111,7 @@ function statefulBackend(initial?: Partial<Stored>) {
           availableModels: [],
           keyless: false,
           enabled: true,
+          protocol: "openai",
         },
       ],
     };
