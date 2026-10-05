@@ -785,6 +785,9 @@ def read_chapter(
             )
         chapter = matches[0] if matches else None
     if chapter is None:
+        pending = pending_add(package, "chapter", chapter_id, by_title=True) if package is not None else None
+        if pending is not None:
+            return {**_now(work, now_time_id), "found": False, "message": pending_read_message(pending, "chapter"), "view": view}
         result = _not_found(f"章节「{chapter_id}」", work, now_time_id,
                             ("chapters",), chapter_id)
         result["view"] = view
@@ -901,7 +904,7 @@ def _tool_context_list_shape(result: dict[str, Any], work: Mapping[str, Any]) ->
 def read_context_list(
     work: Mapping[str, Any], chapter_id: str | None, beat_id: str | None = None,
     selection: str | None = None, at: str | None = None,
-    now_time_id: str | None = None,
+    now_time_id: str | None = None, *, package: str | None = None,
 ) -> dict[str, Any]:
     """按焦点和此刻重算本轮上下文清单；word budget 与 cap 由宿主控制。
 
@@ -921,6 +924,10 @@ def read_context_list(
                     work, now_time_id,
                 )
             if not matches:
+                # 还没采纳的新章（按 id 或提议里写的章名认）：说清它在清单里；空书时也先说它，再轮到「书里还没有章」。
+                pending = pending_add(package, "chapter", chapter_id, by_title=True) if package is not None else None
+                if pending is not None:
+                    return {**_now(work, now_time_id), "found": False, "message": pending_read_message(pending, "chapter")}
                 result = _not_found(f"章节「{chapter_id}」", work, now_time_id, ("chapters",), chapter_id)
                 if not chapters:
                     result["message"] = NO_CHAPTERS_MESSAGE
@@ -1001,10 +1008,13 @@ def read_aliases_terms(work: Mapping[str, Any], card_id_or_title: str, at: str |
     elif state == "ended": result["message"] = "此刻已经结束"
     return result
 
-def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: str | None = None, card_ids: list[str] | None = None, now_time_id: str | None = None) -> dict[str, Any]:
+def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: str | None = None, card_ids: list[str] | None = None, now_time_id: str | None = None, *, package: str | None = None) -> dict[str, Any]:
     """写作前只读自检；证据位置使用 Python 字符偏移，无法确定称谓说话人时不报告。"""
     chapter = next((c for c in _items(work, "chapters") if str(c.get("id")) == chapter_id), None)
     if chapter is None:
+        pending = pending_add(package, "chapter", chapter_id) if package is not None else None
+        if pending is not None:
+            return {"found": False, "reason": pending_read_message(pending, "chapter", "没法按它检查草稿")}
         return {"found": False, "reason": f"找不到章「{chapter_id}」"}
     effective_at = at if at is not None else (chapter.get("timePointId") or now_time_id)
     selected = set(card_ids or [])
@@ -1340,13 +1350,18 @@ def read_note(
 _PENDING_ADDS: dict[str, tuple[str, str]] = {"volume": ("volume.add", "volumeId"), "chapter": ("chapter.add", "chapterId")}
 
 
-def pending_add(package: str, kind: str, target_id: str | None) -> dict[str, Any] | None:
-    """`target_id` 是不是清单里还没采纳的那一条「新建一卷」（`kind="volume"`）/「新添一章」（`kind="chapter"`）。是就回那一条。"""
+def pending_add(package: str, kind: str, target_id: str | None, *, by_title: bool = False) -> dict[str, Any] | None:
+    """`target_id` 是不是清单里还没采纳的那一条「新建一卷」（`kind="volume"`）/「新添一章」（`kind="chapter"`）。是就回那一条。
+
+    `by_title`：读的那几个工具也认准确的章名（`read_chapter` / `read_context_list` 的参数说明「给不出 id 时可以给准确的章名」），
+    这时提议里写的名字也算。"""
     if not target_id:
         return None
     add_kind, key = _PENDING_ADDS[kind]
     return next((item for item in list_items(package, status="pending")
-                 if item.get("kind") == add_kind and (item.get("payload") or {}).get(key) == target_id), None)
+                 if item.get("kind") == add_kind and (
+                     (item.get("payload") or {}).get(key) == target_id
+                     or (by_title and (item.get("payload") or {}).get("title") == target_id))), None)
 
 
 def pending_add_message(item: Mapping[str, Any], kind: str) -> str:
@@ -1358,6 +1373,18 @@ def pending_add_message(item: Mapping[str, Any], kind: str) -> str:
                 "排在它后面。新卷的卷纲直接写在 propose_volume add 的 outline 里；要拿它当目标，先请作者采纳那一条。")
     return (f"这一章是清单第 {number} 条「新添一章：{title}」，作者还没采纳，书里还没有它，现在不能改它的正文、章纲、章名，也不能往里加节拍、"
             "排在它后面。新章的章纲、正文直接写在 propose_chapter add 的 outline、text 里；要拿它当目标，先请作者采纳那一条。")
+
+
+def pending_read_message(item: Mapping[str, Any], kind: str, cannot: str = "读不到") -> str:
+    """读的那几个工具碰到还没采纳的新章 / 新卷时那一句（CONTROL 10-05：AI 刚提了新章，下一步最常做的就是 `read_chapter` 去看它；回
+    「找不到」它会以为没提成、再提一遍，清单里多一条重复的）。所以要说清：它在清单里、作者还没采纳、内容就是你提的那一条、不用再提。"""
+    number = int(item.get("position", 0)) + 1
+    title = str((item.get("payload") or {}).get("title") or "未命名")
+    if kind == "volume":
+        return (f"这一卷是清单第 {number} 条「新建一卷：{title}」，作者还没采纳，书里还没有它，{cannot}；"
+                "它的卷纲就是你提的那一条里写的，不用再提一遍。往这一卷加章要等作者采纳。")
+    return (f"这一章是清单第 {number} 条「新添一章：{title}」，作者还没采纳，书里还没有它，{cannot}；"
+            "它的章纲、正文就是你提的那一条里写的，不用再提一遍。")
 
 
 def _raise_if_pending(package: str, kind: str, *target_ids: str | None) -> None:

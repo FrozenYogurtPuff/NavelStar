@@ -27,6 +27,7 @@ from .agent_tools import (
     list_story_lines,
     pending_add,
     pending_add_message,
+    pending_read_message,
     propose_beat_add,
     propose_beat_merge,
     propose_beat_move,
@@ -117,11 +118,15 @@ def _no_chapters(ctx: RunContext[AgentDeps], shape: str, *chapter_ids: str | Non
         return None
     # 给的章 id 正是清单里还没采纳的那一条「新添一章」：说它在清单第几条、先请作者采纳（`agent_tools.pending_add_message`），比「书里
     # 还没有章」有用——模型手里明明有一个 id，那一句只会让它以为自己写错了（作者 10-05：提议里引用还没采纳的新卷 / 新章）。
-    if shape == "propose":
-        pending = next((item for item in (pending_add(ctx.deps.package, "chapter", chapter_id) for chapter_id in chapter_ids)
-                        if item is not None), None)
-        if pending is not None:
+    # 读的那两个（`read_chapter`、`check_draft`）同理，用读版本那一句（`pending_read_message`）；读的认准确的章名。
+    pending = next((item for item in (pending_add(ctx.deps.package, "chapter", chapter_id, by_title=shape == "read")
+                                      for chapter_id in chapter_ids) if item is not None), None)
+    if pending is not None:
+        if shape == "propose":
             return {"error": "invalid_target", "message": pending_add_message(pending, "chapter")}
+        if shape == "check":
+            return {"found": False, "reason": pending_read_message(pending, "chapter", "没法按它检查草稿")}
+        return {"found": False, "message": pending_read_message(pending, "chapter")}
     if shape == "read":
         return {"found": False, "message": NO_CHAPTERS_MESSAGE}
     if shape == "check":
@@ -357,7 +362,8 @@ def check_draft_tool(
     card_ids: Annotated[list[str] | None, Field(description="只查这几张概念卡（id 列表）；不填查全部。")] = None,
 ) -> dict[str, Any]:
     """检查一段草稿：有没有写到这一刻还没出场或已经退场的人和物，称谓对不对。只读，不改作品；作者要求检查草稿时用。"""
-    result = _no_chapters(ctx, "check") or check_draft(ctx.deps.work, chapter_id, draft_text, at, card_ids, ctx.deps.now_time_id)
+    result = _no_chapters(ctx, "check", chapter_id) or check_draft(ctx.deps.work, chapter_id, draft_text, at, card_ids, ctx.deps.now_time_id,
+                                                                  package=ctx.deps.package)
     return ctx.deps.call("check_draft", {"chapter_id": chapter_id, "draft_text": draft_text, "at": at, "card_ids": card_ids}, result)
 
 
@@ -493,7 +499,7 @@ async def read_chapter_tool(
         end = paragraph_end if paragraph_end is not None else start + 100
         paragraph_range = (start, end)
     args = {"chapter_id": chapter_id, "paragraph_start": paragraph_start, "paragraph_end": paragraph_end}
-    blocked = _no_chapters(ctx, "read")
+    blocked = _no_chapters(ctx, "read", chapter_id)
     if blocked is not None:
         return ctx.deps.call("read_chapter", args, blocked)
     if ctx.deps.summary_generator is None:
@@ -524,7 +530,8 @@ def read_context_list_tool(
     """换一个焦点或时刻，重算上下文清单（这一处相关的设定卡、计划节点、参考资料、前后文）。开场清单已经够用时不必重算。"""
     at = resolve_at_alias(at, ctx.deps.now_time_id)
     args = {"chapter_id": chapter_id, "beat_id": beat_id, "selection": selection, "at": at}
-    return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at, ctx.deps.now_time_id))
+    return ctx.deps.call("read_context_list", args, read_context_list(ctx.deps.work, chapter_id, beat_id, selection, at, ctx.deps.now_time_id,
+                                                                      package=ctx.deps.package))
 
 
 def read_plan_node_tool(
@@ -992,10 +999,13 @@ def list_chapters_tool(
     elif volume_id is not None and volume_id not in {
         str(volume.get("id")) for volume in ctx.deps.work.get("volumes", [])
     }:
-        # 认不出的卷不回一页空目录：那会让模型以为「这一卷没有章」。说清楚认不出、怎么看全书。
+        # 认不出的卷不回一页空目录：那会让模型以为「这一卷没有章」。说清楚认不出、怎么看全书。还没采纳的新卷说清它在清单里
+        # （`pending_read_message`），不然模型会以为卷没提成、再提一遍。
+        pending = pending_add(ctx.deps.package, "volume", volume_id)
         result = {
             "error": "invalid_target",
-            "message": f"没有 id 为 {volume_id} 的卷；不传 volume_id 可以列全书目录。",
+            "message": pending_read_message(pending, "volume", "列不出它的章") if pending is not None
+            else f"没有 id 为 {volume_id} 的卷；不传 volume_id 可以列全书目录。",
         }
     else:
         volumes = {
