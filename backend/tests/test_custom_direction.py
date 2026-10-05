@@ -60,7 +60,11 @@ def test_custom_direction_tells_the_model_to_act_on_the_authors_own_words(seeded
     system, messages = _system_text(seeded, monkeypatch, {"customDirection": True})
     assert CUSTOM in system
     assert CHOSEN not in system
-    assert [m["content"] for m in messages if m["role"] == "user"] == [AUTHOR_TEXT]
+    # 作者的话原样发出去，没被改写。~~user 消息只有这一句~~——2026-10-05 起新对话第一轮作者那句前面多一条开场盘点
+    # （`agent.opening_inventory`，服务端放的，不是作者的话），这里把它单独认出来：它就是那一份盘点，其余 user 消息只有作者这一句。
+    from backend.storage import load_work
+    users = [m["content"] for m in messages if m["role"] == "user"]
+    assert users == [agent_module.opening_inventory(load_work(seeded)), AUTHOR_TEXT]
 
 
 def test_custom_direction_wins_over_a_chosen_direction_id(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:

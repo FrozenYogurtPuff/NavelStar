@@ -1257,6 +1257,81 @@ def read_material(
             "time_behavior": "不随时间变化"}
 
 
+UNTITLED_NOTE = "新笔记"
+
+
+def note_title(body: str) -> str:
+    """笔记的标题：正文第一行不空的那一行（去掉两头空白）；一行字都没有是「新笔记」。
+
+    笔记没有单独的标题（作者 2026-09-29：「类似草稿本，参考 Apple Notes」），前端照同一条规矩算（`model.ts` 的 `noteTitle`），
+    `test_read_note.py` 拿同几个例子钉着两边。
+    """
+    return next((line.strip() for line in body.split("\n") if line.strip()), UNTITLED_NOTE)
+
+
+def _note_folder_paths(work: Mapping[str, Any]) -> dict[str, str]:
+    """每个笔记文件夹从最外层起的路径，「旧稿 / 第一卷」。父链断了（不该有）就停在断的那一层。"""
+    folders = {str(folder["id"]): folder for folder in _items(work, "noteFolders")}
+    paths: dict[str, str] = {}
+    for folder_id in folders:
+        names: list[str] = []
+        seen: set[str] = set()
+        at: str | None = folder_id
+        while at is not None and at in folders and at not in seen:
+            seen.add(at)
+            names.append(str(folders[at].get("title", "")))
+            parent = folders[at].get("parentId", folders[at].get("parent_id"))
+            at = None if parent is None else str(parent)
+        paths[folder_id] = " / ".join(reversed(names))
+    return paths
+
+
+def read_note(
+    work: Mapping[str, Any], title_or_id: str | None, now_time_id: str | None,
+) -> dict[str, Any]:
+    """读作者的一条笔记（按 id，或按标题 = 正文第一行）；不给就列出全部笔记和文件夹。
+
+    笔记是作者的草稿本：随手记的想法、待办、摘抄，不是设定也不是正文。和参考资料一样不随故事时间变化。列出来的先后同作者在笔记里
+    看到的：最后改过的在前（`storage._load_notes`）。查不到、重名都不抛，回一句人话和候选（同 `read_material`）。
+    """
+    notes = _items(work, "notes")
+    paths = _note_folder_paths(work)
+
+    def folder_of(note: Mapping[str, Any]) -> str | None:
+        folder_id = note.get("folderId", note.get("folder_id"))
+        return None if folder_id is None else paths.get(str(folder_id))
+
+    def entry(note: Mapping[str, Any]) -> dict[str, Any]:
+        return {"id": note["id"], "title": note_title(str(note.get("body", ""))), "folder": folder_of(note)}
+
+    if title_or_id is None or not title_or_id.strip():
+        listed, total, shown, _ = _bounded([entry(note) for note in notes])
+        folders = [{"id": folder["id"], "path": paths.get(str(folder["id"]), "")} for folder in _items(work, "noteFolders")]
+        folder_list, folder_total, folder_shown, _ = _bounded(folders)
+        return {**_now(work, now_time_id), "found": True,
+                "notes": listed, "notes_total": total, "notes_note": _bounded_note(total, shown),
+                "folders": folder_list, "folders_total": folder_total, "folders_note": _bounded_note(folder_total, folder_shown)}
+    wanted = title_or_id.strip()
+    matches = [note for note in notes if note.get("id") == wanted]
+    if not matches:
+        matches = [note for note in notes if note_title(str(note.get("body", ""))) == wanted]
+    if len(matches) > 1:
+        return _ambiguous(f"笔记「{wanted}」", [entry(note) for note in matches], work, now_time_id)
+    if not matches:
+        everything = [entry(note) for note in notes]
+        related = [one for one in everything if wanted in one["title"] or wanted in str(one["id"])]
+        candidates, total, shown, _ = _bounded(related or everything)
+        return {**_now(work, now_time_id), "found": False,
+                "message": f"查不到：笔记「{wanted}」" + ("；这本书还没有笔记" if not notes else "；按 id 或标题（正文第一行）再试，下面是候选"),
+                "candidates": candidates,
+                "candidates_note": (f"共 {len(notes)} 条笔记，其中 {len(related)} 条与「{wanted}」相关" if related
+                                    else _bounded_note(total, shown))}
+    note = matches[0]
+    return {**_now(work, now_time_id), "found": True, "id": note["id"], "title": note_title(str(note.get("body", ""))),
+            "body": note.get("body", ""), "folder": folder_of(note),
+            "updated_at": note.get("updatedAt", note.get("updated_at")), "time_behavior": "不随时间变化"}
+
+
 
 def _chapter(package: str, chapter_id: str) -> dict[str, Any]:
     work = load_work(package)

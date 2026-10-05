@@ -148,7 +148,7 @@ def test_corrupt_agent_history_has_safe_distinct_error(seeded: Path, monkeypatch
                            messages_json TEXT,focus_json TEXT);
         """
     )
-    collab.execute("INSERT INTO thread VALUES(?,?,?,?)", ("t", "{}", "1", "1"))
+    collab.execute("INSERT INTO thread(id,focus_json,created_at,updated_at) VALUES(?,?,?,?)", ("t", "{}", "1", "1"))
     collab.execute(
         "INSERT INTO round VALUES(?,?,?,?,?,?)",
         ("r", "t", "1", "q", json.dumps([{"kind": "future-response", "secret": secret}]), "{}"),
@@ -181,7 +181,7 @@ def test_corrupt_agent_thread_read_has_safe_error(seeded: Path) -> None:
                            messages_json TEXT,focus_json TEXT);
         """
     )
-    collab.execute("INSERT INTO thread VALUES(?,?,?,?)", ("read-bad", "{}", "1", "1"))
+    collab.execute("INSERT INTO thread(id,focus_json,created_at,updated_at) VALUES(?,?,?,?)", ("read-bad", "{}", "1", "1"))
     collab.execute("INSERT INTO round VALUES(?,?,?,?,?,?)", (
         "r", "read-bad", "1", "q", json.dumps([{"kind": "future-response", "secret": secret}]), "{}"
     ))

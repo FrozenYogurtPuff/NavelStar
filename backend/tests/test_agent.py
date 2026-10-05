@@ -1035,7 +1035,7 @@ def test_dispatch_derived_from_rejects_missing_or_cross_thread_item(seeded: Path
 def test_agent_threads_list_includes_empty_sorted_and_truncated(seeded: Path) -> None:
     from backend.collab import _connect
     with _connect(seeded) as conn:
-        conn.executemany("INSERT INTO thread VALUES (?, ?, ?, ?)", [
+        conn.executemany("INSERT INTO thread(id, focus_json, created_at, updated_at) VALUES (?, ?, ?, ?)", [
             ("A", json.dumps({"id": "c1"}), "2024-01-01", "2024-01-03"),
             ("B", json.dumps({"id": "c2"}), "2024-01-02", "2024-01-02"),
             ("C", json.dumps({"id": "c3"}), "2024-01-04", "2024-01-04"),
@@ -1976,6 +1976,7 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "read_card": (agent_module.read_card_tool, {"id": "k1", "at": "t1", "include": ["current"], "version_at_ids": None}),
         "read_plan_node": (agent_module.read_plan_node_tool, {"title_or_id": "n1"}),
         "read_material": (agent_module.read_material_tool, {"title_or_id": "m1"}),
+        "read_note": (agent_module.read_note_tool, {"title_or_id": None}),
         "read_context_list": (agent_module.read_context_list_tool, {"chapter_id": "c1"}),
         "read_writing_rules": (agent_module.read_writing_rules_tool, {"at": None}),
         "read_skill": (agent_module.read_skill_tool, {"skill": "写作守则", "path": None}),
@@ -2777,9 +2778,10 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    assert len(recorded) == 29
+    # ~~29~~：2026-10-05 加了 read_note（读作者的笔记）。
+    assert len(recorded) == 30
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这二十九个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十个名字写死了工具名和参数"
     )
 
 
@@ -3435,7 +3437,13 @@ def test_dispatch_filters_client_system_and_developer_before_adapter(seeded: Pat
     asyncio.run(run())
     payload = observed["payload"]
     assert isinstance(payload, dict)
-    assert payload["messages"] == [{"id": "user", "role": "user", "content": "真实提问"}]
+    # ~~只剩作者那一句~~——2026-10-05 起新对话的第一轮，服务端在作者那句前面放一条开场盘点（`agent.opening_inventory`）。客户端那两条
+    # system / developer 照旧一条都过不去：整份逐条比，多一条少一条都红。
+    from backend.storage import load_work
+    assert payload["messages"] == [
+        {"id": "user-opening", "role": "user", "content": agent_module.opening_inventory(load_work(seeded))},
+        {"id": "user", "role": "user", "content": "真实提问"},
+    ]
     assert payload["tools"] == []
 
 
@@ -3489,7 +3497,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 29
+    assert isinstance(tools, list) and len(tools) == 30  # ~~29~~：2026-10-05 加了 read_note。
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }

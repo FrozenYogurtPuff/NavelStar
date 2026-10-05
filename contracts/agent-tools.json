@@ -34,6 +34,9 @@
   "read_material": [
     "title_or_id"
   ],
+  "read_note": [
+    "title_or_id"
+  ],
   "read_context_list": [
     "chapter_id",
     "beat_id",

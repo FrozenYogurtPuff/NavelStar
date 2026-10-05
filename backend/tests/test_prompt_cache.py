@@ -177,8 +177,11 @@ def test_round_text_sits_right_before_this_rounds_words_and_nowhere_else(
         assert "当前焦点是chapter，id 为 c3。" in said
         assert "前情提要" in said
         assert CONTEXTS[at - 1] in said
-    # 读章回来那一次：那一段还在作者那句话正前面（同一轮里不挪）。
-    assert _is_round_text(requests[1][3]) and requests[1][4]["role"] == "user"
+    # 读章回来那一次：那一段还在作者那句话正前面（同一轮里不挪）。~~`requests[1][3]` / `[4]` 按下标认~~——2026-10-05 第一轮作者那句
+    # 前面多了一条开场盘点（`test_opening_inventory.py`），下标挪了一格；按「找到那一段、它后面紧跟作者这一轮的原话」认。
+    after_read = requests[1]
+    [where] = [index for index, message in enumerate(after_read) if _is_round_text(message)]
+    assert after_read[where + 1] == {"role": "user", "content": "第1轮：请看看这一章"}
 
 
 def test_skills_section_is_the_same_text_in_the_same_place_every_round(

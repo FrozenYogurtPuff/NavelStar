@@ -59,6 +59,7 @@ from .agent_tools import (
     read_chapter_with_summary,
     read_context_list,
     read_material,
+    read_note,
     read_plan_node,
     read_setting_card,
     read_timeline,
@@ -75,7 +76,7 @@ from .change_set import (
     list_thread_items,
     validate_derived_from_item,
 )
-from .collab import load_history, save_round
+from .collab import load_history, save_round, thread_opening
 from .projection import point_ranks
 from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
@@ -151,6 +152,7 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 - 设定卡：概念卡（人物、地点、物件、势力……）和关系卡（两张概念卡之间的关系）。设定卡随故事时间变化：某一刻的描述、出场和退场的时刻、别人怎么称呼他都可能不同，所以读卡、改卡都要写明是哪一刻。
 - 参考资料：不随故事时间变化的写作参考，如风俗、职官制度、地图说明，每份写明什么时候该拿出来用。
 - 写作守则：作者给全书定的规矩，如人称、用词、禁忌。它是一项常驻技能：每一轮都整段带在开场清单的【写作守则】那一段里，每一条都要照做。
+- 笔记：作者的草稿本，正文第一行是标题，可分文件夹；不是设定也不是正文，要找时用 read_note。
 
 常见的几种做法：
 - 通读或拆书：先 list_chapters 列目录（全书的卷和卷纲在回包的 volumes 里），再按需 read_chapter；要补章纲就读完一章、用 propose_outline 提这一章的章纲；大范围的事不要只看一章就下结论。
@@ -209,6 +211,7 @@ def _register_tools(target: Any) -> None:
     target.tool(read_card_tool, name="read_card")
     target.tool(read_plan_node_tool, name="read_plan_node")
     target.tool(read_material_tool, name="read_material")
+    target.tool(read_note_tool, name="read_note")
     target.tool(read_context_list_tool, name="read_context_list")
     target.tool(read_writing_rules_tool, name="read_writing_rules")
     target.tool(read_skill_tool, name="read_skill")
@@ -530,6 +533,15 @@ def read_material_tool(
     """读取一份参考资料的正文与使用提示。参考资料是不随故事时间变化的写作参考；随时间变化的人物、地点、物件、势力和关系是设定卡。优先用 id；给不出 id 时才用精确标题，重名会被打回来。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_material", args, read_material(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
+
+
+def read_note_tool(
+    ctx: RunContext[AgentDeps],
+    title_or_id: Annotated[str | None, Field(description="笔记 id；给不出 id 时可以给笔记的标题（正文第一行，重名会被打回来）。不填：列出全部笔记（标题、所在文件夹）和文件夹。")] = None,
+) -> dict[str, Any]:
+    """读作者的笔记：作者随手记的草稿本（想法、待办、摘抄），没有单独的标题，正文第一行就是标题，可以放在文件夹里。笔记不是设定，也不是正文，不当成已经写进作品的事。不填参数列出全部笔记和文件夹；填 id 或标题读一条的正文。"""
+    args = {"title_or_id": title_or_id}
+    return ctx.deps.call("read_note", args, read_note(ctx.deps.work, title_or_id, ctx.deps.now_time_id))
 
 
 
@@ -1541,6 +1553,43 @@ def _focus_line(focus: dict[str, Any], work: dict[str, Any]) -> str:
     )
 
 
+# 开场盘点那一条的开头。测试和 `collab` 都不认它——认的是 `thread.opening_text` 那一格；它只是让模型一眼看出这一条是谁说的。
+OPENING_LEAD = "开场盘点（系统附上的，不是作者的话）"
+
+
+def opening_inventory(work: dict[str, Any]) -> str:
+    """开场盘点：这条对话开始时书里各有多少东西，每一类后面跟一句用哪个工具查（作者 2026-10-05：「在ai每个对话thread中首次协作的上下文
+    中添加一个盘点……这样能够让ai有的放矢，知道应该调用什么工具去查询」）。
+
+    - **只在一条对话的第一轮数一次**，跟着这条对话存下来（`collab.thread.opening_text`），以后每一轮在同一个位置（第一轮作者那句话
+      前面）逐字一样地重放——那一截在每一轮的请求开头都一样，吃得到服务商的提示词缓存（`report-be-prompt-cache.md`）。书中途改了
+      这里的数也不变，所以写明「以工具查到的为准」。
+    - 是 0 也照写：「一张设定卡都没有」本身就是有用的事实，模型就不会去 read_card 一张不存在的卡。
+    - 每一类后面那个工具名都是真能查到这一类的（`test_opening_inventory.py` 逐个拿注册的工具去查）；查不到的不写。
+    """
+    volumes = list(work.get("volumes", []))
+    chapters = list(work.get("chapters", []))
+    time_nodes = list(work.get("timeNodes", []))
+
+    def outlined(items: list[dict[str, Any]]) -> int:
+        return sum(1 for item in items if str(item.get("outline", "")).strip())
+
+    concepts, relations = len(work.get("concepts", [])), len(work.get("relations", []))
+    points = sum(1 for node in time_nodes if node.get("kind") == "point")
+    groups = sum(1 for node in time_nodes if node.get("kind") == "folder")
+    lines, nodes = len(work.get("lines", [])), len(work.get("nodes", []))
+    parts = [
+        f"{len(volumes)} 卷，写了卷纲的 {outlined(volumes)} 卷（list_chapters 回包的 volumes 里有每一卷的卷纲）",
+        f"{len(chapters)} 章，写了章纲的 {outlined(chapters)} 章（list_chapters 列目录、标出哪几章有章纲，read_chapter 读一章的正文和章纲）",
+        f"概念卡 {concepts} 张、关系卡 {relations} 张（read_timeline 填一个时刻列出那一刻在场的设定卡，read_card 读一张）",
+        f"参考资料 {len(work.get('materials', []))} 份（read_material 按标题或 id 读一份，认不出时回包里列出候选）",
+        f"时间点 {points} 个，另有 {groups} 个分组（read_timeline 不填，列出整条时间轴）",
+        f"故事线 {lines} 条、计划节点 {nodes} 个（list_story_lines 列出各条线和线上的节点数，read_plan_node 读一个节点）",
+        f"笔记 {len(work.get('notes', []))} 条（read_note 不填列出全部笔记和文件夹，填标题或 id 读一条）",
+    ]
+    return f"{OPENING_LEAD}：这条对话开始时书里有 " + "；".join(parts) + "。这是开这条对话时的数，书改了以工具查到的为准。"
+
+
 def _proposal_outcomes(work: dict[str, Any], package: str, thread_id: str) -> str | None:
     items = list_thread_items(package, thread_id, limit=20)
     if not items:
@@ -1705,6 +1754,20 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     # the adapter; prior messages come exclusively from collab.sqlite3.
     filtered = dict(payload)
     filtered["messages"] = [latest_user]
+    work = load_work(package)
+    # 开场盘点（`opening_inventory`）：**这条对话还没有存下过任何一轮**，这一轮就是它的第一轮——在作者那句话前面放一份盘点，跟着
+    # 这条对话存下来（`save_round` 的 `opening_text`，只在建这条对话那一次写），以后每一轮由 `load_history` 原样放回第一轮作者那句
+    # 话前面，位置、字一个不差。已经有过几轮的（包括这一格出现之前的旧对话）一律不再数、不补。
+    #
+    # **用一条 user 消息，不用 system**：AG-UI 的 `ReinjectSystemPrompt`（`replace_existing=True`）会把历史里所有 `SystemPromptPart` 剥掉，
+    # 放成 system 的话第二轮就没了。开头那几个字写明「系统附上的，不是作者的话」。它不进 `round.user_message`，协作栏上作者看不到它。
+    thread_exists, _ = thread_opening(package, thread_id)
+    opening_text = None if thread_exists else opening_inventory(work)
+    if opening_text is not None:
+        filtered["messages"] = [
+            {"id": f"{latest_user.get('id', 'user')}-opening", "role": "user", "content": opening_text},
+            latest_user,
+        ]
     # Client-declared tools cannot complete through this server-owned-history
     # boundary, so do not advertise them to the model.
     filtered["tools"] = []
@@ -1732,7 +1795,6 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         return {"type": "http.request", "body": b"", "more_body": False}
 
     filtered_request = Request(request.scope, receive)
-    work = load_work(package)
     round_id = str(uuid4())
     deps = AgentDeps(
         work=work, now_time_id=now_time_id, focus=focus,
@@ -1781,7 +1843,7 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         nonlocal round_saved
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
-                   messages=messages, tool_calls=deps.tool_calls)
+                   messages=messages, tool_calls=deps.tool_calls, opening_text=opening_text)
         round_saved = True
         log_round_usage(thread_id, round_id, messages)
 
