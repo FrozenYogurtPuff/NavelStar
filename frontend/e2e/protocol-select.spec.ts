@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { mkdirSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
+import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
 
 /**
@@ -44,10 +45,10 @@ type StoredProfile = { id: string; protocol?: string; enabledModels: string[] };
 
 /** 这一套世界的全局设置文件里那一档（磁盘说的，不是界面说的）。 */
 function onDisk(world: World, id: string): StoredProfile {
-  const file = join(world.configHome, "settings.json");
-  expect(existsSync(file)).toBe(true);
-  const settings = JSON.parse(readFileSync(file, "utf-8")) as { profiles?: StoredProfile[] };
-  const profile = (settings.profiles ?? []).find((one) => one.id === id);
+  // 读到后端写了一半的那一份会隔一会儿再读（`lib/settingsFile.ts`）。
+  const settings = readSettingsFile(world) as { profiles?: StoredProfile[] } | null;
+  expect(settings).not.toBeNull();
+  const profile = (settings?.profiles ?? []).find((one) => one.id === id);
   if (profile === undefined) throw new Error(`设置文件里没有 ${id}`);
   return profile;
 }

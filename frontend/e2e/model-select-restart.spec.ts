@@ -1,10 +1,10 @@
-import fs from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { expect, test } from "./fixtures";
 import type { Page } from "@playwright/test";
+import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
 
 /**
@@ -40,8 +40,8 @@ async function configureProfiles(world: World): Promise<void> {
 
 /** 全局设置里存下的那一段（磁盘说的，不是界面说的）。 */
 function storedAgent(world: World): unknown {
-  const raw = fs.readFileSync(path.join(world.configHome, "settings.json"), "utf8");
-  return (JSON.parse(raw) as { agent?: unknown }).agent ?? null;
+  // 读到后端写了一半的那一份会隔一会儿再读（`lib/settingsFile.ts`）。
+  return readSettingsFile(world)?.agent ?? null;
 }
 
 function modelSelect(page: Page) {

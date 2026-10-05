@@ -1,11 +1,12 @@
-import { existsSync, mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
+import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
 
 /**
@@ -68,10 +69,9 @@ type StoredProfile = { id: string; name: string; baseUrl: string; apiKey: string
 
 /** 这一套世界的全局设置文件里那几档（临时目录，不是作者那份）。 */
 function profilesOnDisk(world: World): StoredProfile[] {
-  const file = join(world.configHome, "settings.json");
-  if (!existsSync(file)) return [];
-  const settings = JSON.parse(readFileSync(file, "utf-8")) as { profiles?: StoredProfile[] };
-  return settings.profiles ?? [];
+  // 读到后端写了一半的那一份会隔一会儿再读（`lib/settingsFile.ts`）。
+  const settings = readSettingsFile(world) as { profiles?: StoredProfile[] } | null;
+  return settings?.profiles ?? [];
 }
 
 /** 作品菜单 →「项目设置」→ 左边「模型」。 */

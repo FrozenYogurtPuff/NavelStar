@@ -1,10 +1,10 @@
-import fs from "node:fs";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
+import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
 
 /**
@@ -34,8 +34,8 @@ async function api(world: World, method: string, route: string, body: unknown): 
 
 /** 全局设置里存下的那一格（磁盘说的，不是界面说的）。 */
 function storedEffort(world: World): unknown {
-  const raw = fs.readFileSync(path.join(world.configHome, "settings.json"), "utf8");
-  return (JSON.parse(raw) as { agent?: { reasoningEffort?: unknown } }).agent?.reasoningEffort;
+  // 读到后端写了一半的那一份会隔一会儿再读（`lib/settingsFile.ts`）。
+  return (readSettingsFile(world) as { agent?: { reasoningEffort?: unknown } } | null)?.agent?.reasoningEffort;
 }
 
 /**

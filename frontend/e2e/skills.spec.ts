@@ -1,10 +1,11 @@
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
 import { readWritingRulesFromDisk } from "./lib/db";
+import { readSettingsFile } from "./lib/settingsFile";
 import type { World } from "./lib/world";
 
 /**
@@ -60,10 +61,9 @@ function putSkill(world: World, folder: string, files: Record<string, string>) {
 
 /** 全局设置里记着关掉了哪几个技能（`skills.disabled`）；文件还没有时就是一个都没关。 */
 function disabledOnDisk(world: World): string[] {
-  const file = join(world.configHome, "settings.json");
-  if (!existsSync(file)) return [];
-  const settings = JSON.parse(readFileSync(file, "utf-8")) as { skills?: { disabled?: string[] } };
-  return settings.skills?.disabled ?? [];
+  // 读到后端写了一半的那一份会隔一会儿再读（`lib/settingsFile.ts`）。
+  const settings = readSettingsFile(world) as { skills?: { disabled?: string[] } } | null;
+  return settings?.skills?.disabled ?? [];
 }
 
 async function shoot(target: Locator, page: Page, name: string) {
