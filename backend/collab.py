@@ -19,20 +19,33 @@ def _now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _add_column(conn: sqlite3.Connection, table: str, column: str, definition: str) -> None:
+    """旧书上补一列。**同时打开会撞**（10-05 8000：刚重启时 `/change-items`、`/change-sets` 两个请求同时第一次打开这本书，都看到「没这一
+    列」、都去加，后加的那个 `duplicate column name`，各 500 一次）：看和加之间别人先加好了，就当它已经在——要的那一列在了，和自己加的一样。
+    别的错照常往上抛。跨进程也成立（不靠进程里的锁）。"""
+    if column in {row[1] for row in conn.execute(f"PRAGMA table_info({table})")}:
+        return
+    try:
+        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+    except sqlite3.OperationalError as exc:
+        if "duplicate column name" not in str(exc).lower():
+            raise
+
+
 def _connect(package: str | Path) -> sqlite3.Connection:
     root = Path(package).expanduser().resolve()
     root.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(root / "collab.sqlite3")
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA foreign_keys=ON")
-    columns = {row[1] for row in conn.execute("PRAGMA table_info(round)")}
-    if columns and "focus_json" not in columns:
-        conn.execute("ALTER TABLE round ADD COLUMN focus_json TEXT NOT NULL DEFAULT '{}'")
+    # 只补已经有的表（新书的表由下面 `CREATE TABLE IF NOT EXISTS` 一次建全）。
+    tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "round" in tables:
+        _add_column(conn, "round", "focus_json", "TEXT NOT NULL DEFAULT '{}'")
     # 第 2 版（2026-10-05）：`thread.opening_text`，这条对话第一轮那一份开场盘点（`agent.opening_inventory`）。打开旧书时补上这一格，
     # 旧对话这一格是空的——它们开始的时候没有盘点，照旧聊、不补（作者定的「只放开场那一份」）。只加一列、不动别的行，一个字不丢。
-    thread_columns = {row[1] for row in conn.execute("PRAGMA table_info(thread)")}
-    if thread_columns and "opening_text" not in thread_columns:
-        conn.execute("ALTER TABLE thread ADD COLUMN opening_text TEXT")
+    if "thread" in tables:
+        _add_column(conn, "thread", "opening_text", "TEXT")
     conn.execute("PRAGMA user_version = 2")
     conn.executescript(
         """

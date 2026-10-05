@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Annotated, Any, TypeVar, cast
@@ -1735,9 +1736,83 @@ def log_round_usage(thread_id: str, round_id: str, messages: list[Any]) -> None:
     )
 
 
+# 一轮跑挂了（模型报错、服务商回非 2xx、我们自己拼请求时抛了）也记一行（作者 10-05：聊天整轮没回应，8000 日志里什么都没有——AG-UI 把
+# 异常变成 RUN_ERROR 发给浏览器，后端一个字不记）。只记：异常类型、服务商回的状态码和错误文字（截到 `_ERROR_DETAIL_LIMIT` 个字）、
+# 我们自己代码里最里面那一处（文件:行 函数名）。key、作者的话、上下文清单、正文都不记：错误文字里要是原样回显了它们，换成「…」。
+_ERROR_DETAIL_LIMIT = 200
+_KEY_PATTERNS = (re.compile(r"sk-[A-Za-z0-9_\-]{6,}"), re.compile(r"(?i)bearer\s+\S+"))
+
+
+def _error_detail(error: BaseException) -> str:
+    """服务商回的错误文字：`ModelHTTPError.body` 里的 `error.message`（OpenAI 那种）、`message` / `detail`，都没有就整份；不是服务商的错就是异常本身的字。"""
+    body = getattr(error, "body", None)
+    if isinstance(body, dict):
+        inner = body.get("error")
+        found = inner.get("message") if isinstance(inner, dict) else inner
+        found = found or body.get("message") or body.get("detail")
+        return str(found) if found else json.dumps(body, ensure_ascii=False)
+    if isinstance(body, bytes):
+        return body.decode("utf-8", "replace")
+    if isinstance(body, str) and body:
+        return body
+    return str(error)
+
+
+def _innermost_backend_frame(error: BaseException) -> str:
+    """调用链里最里面那一处我们自己的代码（`backend/…`）：`backend/settings.py:812 mark_cache_breakpoints`。找不到写 `-`。"""
+    import traceback
+
+    frames = [frame for frame in traceback.extract_tb(error.__traceback__) if "/backend/" in frame.filename.replace("\\", "/")]
+    if not frames:
+        return "-"
+    frame = frames[-1]
+    path = frame.filename.replace("\\", "/")
+    return f"backend/{path.rsplit('/backend/', 1)[1]}:{frame.lineno} {frame.name}"
+
+
+def describe_run_error(error: BaseException, secrets: tuple[str, ...] = ()) -> str:
+    """`error=类型 status=状态码 at=那一处 detail=错误文字`，一行；`secrets` 里的字（key、作者的话、上下文清单……）出现在错误文字里就换成「…」。"""
+    detail = _error_detail(error)
+    for secret in sorted((one for one in secrets if one and len(one.strip()) >= 4), key=len, reverse=True):
+        detail = detail.replace(secret, "…")
+    for pattern in _KEY_PATTERNS:
+        detail = pattern.sub("…", detail)
+    detail = " ".join(detail.split())
+    if len(detail) > _ERROR_DETAIL_LIMIT:
+        detail = detail[:_ERROR_DETAIL_LIMIT] + "…"
+    status = getattr(error, "status_code", None)
+    return f"error={type(error).__name__} status={status if isinstance(status, int) else '-'} at={_innermost_backend_frame(error)} detail={detail}"
+
+
+def log_run_failure(thread_id: str, round_id: str, model_name: str, error: BaseException, secrets: tuple[str, ...]) -> None:
+    """记一行；记日志本身出了错也不往外抛（不能盖掉原来那个错，浏览器那边照样收到 RUN_ERROR）。"""
+    try:
+        _USAGE_LOG.warning("agent run failed: thread=%s round=%s model=%s %s",
+                           thread_id, round_id, model_name, describe_run_error(error, secrets))
+    except Exception:  # noqa: BLE001 - 见上
+        _USAGE_LOG.warning("agent run failed: thread=%s round=%s model=%s error=%s (detail unavailable)",
+                           thread_id, round_id, model_name, type(error).__name__)
+
+
+def _failure_logging_adapter(report: Callable[[Exception], None]) -> Any:
+    """AG-UI 的适配器换成「出错时先 `report` 再照旧发 RUN_ERROR」的那一个：异常只有在事件流的 `on_error` 里还拿得到原物。"""
+    from pydantic_ai.ui.ag_ui import AGUIAdapter, AGUIEventStream
+
+    class FailureLoggingEventStream(AGUIEventStream):  # type: ignore[type-arg]
+        async def on_error(self, error: Exception) -> Any:
+            report(error)
+            async for event in super().on_error(error):
+                yield event
+
+    class FailureLoggingAdapter(AGUIAdapter):  # type: ignore[type-arg]
+        def build_event_stream(self) -> Any:
+            return FailureLoggingEventStream(self.run_input, accept=self.accept, ag_ui_version=self.ag_ui_version)
+
+    return FailureLoggingAdapter
+
+
 async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: str | None,
                   focus: dict[str, Any]) -> Any:
-    from pydantic_ai.ui.ag_ui import AGUIAdapter
     from starlette.requests import Request
 
     from .settings import ModelUnavailableError, reset_package, set_package
@@ -1877,8 +1952,16 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
 
     # 缓存键按脉络 id 给：同一条脉络的每一轮落到服务商同一份缓存上（`chat_model_settings` 头上）。
     model_settings = chat_model_settings(package, cache_key=thread_id)
+    # 跑挂了记一行（`log_run_failure`）：错误文字里回显了 key、作者的话、上下文清单、开场那几段的，换成「…」。
+    secrets = tuple(one for one in (
+        getattr(getattr(model, "client", None), "api_key", None), user_message, context_text, opening_text, round_text,
+    ) if isinstance(one, str))
+    model_name = str(getattr(model, "model_name", "-"))
+    adapter = _failure_logging_adapter(
+        lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets),
+    )
     with derived_from_item(derived_item_id):
-        response = await AGUIAdapter.dispatch_request(
+        response = await adapter.dispatch_request(
             filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
             instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
             model_settings=model_settings, run_id=round_id,
