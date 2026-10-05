@@ -20,6 +20,7 @@ import {
   UNVOLUMED_TITLE,
   nodeById,
   nodeLabel,
+  noteTitle,
   planAfterIdOf,
   planPositionAfter,
   refOrdinalAt,
@@ -2433,6 +2434,9 @@ function CollabTab({
       if (node !== undefined) return { kind: "plan.node", label: node.title };
       const material = planWork.materials.find((item) => item.id === id);
       if (material !== undefined) return { kind: "material", label: material.title };
+      // 笔记是第五支（2026-10-05，`read_note`）：笔记没有单独的标题，名字就是正文第一行（`noteTitle`，后端 `note_title` 同一条规矩）。
+      const note = planWork.notes.find((item) => item.id === id);
+      if (note !== undefined) return { kind: "note", label: noteTitle(note.body) };
       return null;
     },
     [planWork],

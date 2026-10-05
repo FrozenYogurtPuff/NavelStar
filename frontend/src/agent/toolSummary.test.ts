@@ -57,7 +57,7 @@ const twoTimeLookup = (timePointId: string): string | null => {
  */
 const cardLookup = (
   id: string,
-): { kind: "concept" | "relation" | "plan.node" | "material"; label: string } | null => {
+): { kind: "concept" | "relation" | "plan.node" | "material" | "note"; label: string } | null => {
   if (id === "k1") return { kind: "concept", label: "沈砚" };
   if (id === "k5") return { kind: "concept", label: "程录事" };
   if (id === "r1") return { kind: "relation", label: "沈砚 →怀疑→ 程录事" };
@@ -3805,5 +3805,40 @@ describe("工具摘要 · 读技能", () => {
     expect(summaryOf({})).toBeNull();
     expect(summaryOf({ skill: "" })).toBeNull();
     expect(summaryOf({ skill: "打斗场面", path: 3 })).toBeNull();
+  });
+});
+
+/**
+ * 读笔记（2026-10-05，`read_note`）：同参考资料那一支——id 换成现在的标题（笔记的标题就是正文第一行，`VariantAWrite` 的
+ * `lookupCardLabel` 那一支），别族的 id 当查不到退回原样；不给参数是「列出全部」，不指向哪一条，「参考了」里不出这一格。
+ */
+describe("read_note —— 读作者的笔记", () => {
+  const withNote = (id: string) =>
+    id === "note1" ? { kind: "note" as const, label: "青绫纸的来历" } : cardLookup(id);
+  const summaryOf = (args: Record<string, unknown>) =>
+    toolSummary("read_note", args, lookup, timeLookup, withNote, beatLookup, descendantLookup, noNow);
+  const basisOf = (name: string, args: Record<string, unknown>) =>
+    basisLine(name, args, lookup, timeLookup, withNote, beatLookup, descendantLookup, noNow);
+
+  it("按 id 读：换成那条笔记现在的标题；摘要和「参考了」说的是同一条", () => {
+    expect(summaryOf({ title_or_id: "note1" })).toBe("读取笔记 · 青绫纸的来历");
+    expect(basisOf("read_note", { title_or_id: "note1" })).toBe("青绫纸的来历（笔记）");
+  });
+
+  it("按标题读：原样印那个标题", () => {
+    expect(summaryOf({ title_or_id: "火班名单" })).toBe("读取笔记 · 火班名单");
+  });
+
+  it("别族的 id 当查不到：笔记那一支不印参考资料的标题，参考资料那一支也不印笔记的标题", () => {
+    expect(summaryOf({ title_or_id: "m1" })).toBe("读取笔记 · m1");
+    expect(
+      toolSummary("read_material", { title_or_id: "note1" }, lookup, timeLookup, withNote, beatLookup, descendantLookup, noNow),
+    ).toBe("读取参考资料 · note1");
+  });
+
+  it("不给参数是列出全部：摘要说「列出全部」，「参考了」里不出这一格", () => {
+    expect(summaryOf({ title_or_id: null })).toBe("读取笔记 · 列出全部");
+    expect(summaryOf({})).toBe("读取笔记 · 列出全部");
+    expect(basisOf("read_note", { title_or_id: null })).toBeNull();
   });
 });

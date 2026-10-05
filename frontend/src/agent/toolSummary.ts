@@ -68,7 +68,8 @@ export type LookupTimePointTitle = (timePointId: string) => string | null;
  * id，屏幕上会印出那张概念卡的标题——而后端那一次其实什么都没找到。理由整段写在
  * 下面 `SETTING_CARD_KINDS` 那一段。
  */
-export type CardKind = "concept" | "relation" | "plan.node" | "material";
+/** ~~四种~~：2026-10-05 多了笔记（`read_note`），接线同参考资料那一支（`VariantAWrite.tsx` 的 `planWork.notes`）。 */
+export type CardKind = "concept" | "relation" | "plan.node" | "material" | "note";
 
 export type LookupCardLabel = (id: string) => { kind: CardKind; label: string } | null;
 
@@ -99,6 +100,7 @@ export type LookupCardLabel = (id: string) => { kind: CardKind; label: string } 
 const SETTING_CARD_KINDS: readonly CardKind[] = ["concept", "relation"];
 const PLAN_NODE_KINDS: readonly CardKind[] = ["plan.node"];
 const MATERIAL_KINDS: readonly CardKind[] = ["material"];
+const NOTE_KINDS: readonly CardKind[] = ["note"];
 
 /**
  * 拿计划节点 id 换**整棵子树的后代数、不含自己**；节点已经不在树上就给 `null`。
@@ -207,6 +209,13 @@ export function toolSummary(
       return cardTitleSummary(args, lookupCardLabel, "读取计划节点 · ", PLAN_NODE_KINDS);
     case "read_material":
       return cardTitleSummary(args, lookupCardLabel, "读取参考资料 · ", MATERIAL_KINDS);
+    /*
+      读笔记（2026-10-05）。照「读取参考资料」那一句；不给参数是另一件事（列出全部笔记和文件夹），同 `read_timeline` 不给 `at` 是整条时间轴。
+    */
+    case "read_note":
+      return args["title_or_id"] === null || args["title_or_id"] === undefined
+        ? "读取笔记 · 列出全部"
+        : cardTitleSummary(args, lookupCardLabel, "读取笔记 · ", NOTE_KINDS);
     case "read_timeline":
       return readTimelineSummary(args, lookupTimePointTitle);
     case "read_context_list":
@@ -595,6 +604,9 @@ function basisPart(
       return cardBasis(args, lookupCardLabel, "计划节点", PLAN_NODE_KINDS);
     case "read_material":
       return cardBasis(args, lookupCardLabel, "参考资料", MATERIAL_KINDS);
+    // 读了哪一条笔记（2026-10-05）。只列出全部那一次不指向哪一条，不进这一排（`cardBasis` 拿不到参数就是 `null`）。
+    case "read_note":
+      return cardBasis(args, lookupCardLabel, "笔记", NOTE_KINDS);
     /*
       出场、别名这两支**读的也是一张卡**，所以「参考了」里就该出现那张卡——和
       `read_setting_card` 指的是同一样东西，类别词也照旧是「设定卡」，这里没有新造任何说法。

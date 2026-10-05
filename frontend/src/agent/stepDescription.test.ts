@@ -128,6 +128,21 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("read_material", result)).toBe("唐代巡夜职掌摘录\n用在：写值夜程序\n夜漏尽，街使巡行。");
   });
 
+  it("读笔记：一条是标题、在哪个文件夹、正文；列出全部是先说几条、再一条一行", () => {
+    const one = json({ found: true, title: "青绫纸的来历", folder: "旧稿 / 第一卷", body: "青绫纸的来历\n纸背有墨点。" });
+    expect(stepDescription("read_note", one)).toBe("青绫纸的来历\n在：旧稿 / 第一卷\n青绫纸的来历\n纸背有墨点。");
+    const listed = json({
+      found: true,
+      notes: [
+        { id: "a", title: "青绫纸的来历", folder: "旧稿 / 第一卷" },
+        { id: "b", title: "火班名单", folder: null },
+      ],
+      notes_total: 2,
+    });
+    expect(stepDescription("read_note", listed)).toBe("共 2 条笔记\n青绫纸的来历 · 旧稿 / 第一卷\n火班名单");
+    expect(stepDescription("read_note", json({ found: true, notes: [], notes_total: 0 }))).toBe("还没有笔记");
+  });
+
   it("读时间轴：此刻一行，下面每个节点一行，文件夹加方括号", () => {
     const result = json({
       now: NOW,

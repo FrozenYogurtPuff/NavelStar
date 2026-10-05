@@ -59,6 +59,8 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   read_card: "读取设定卡",
   read_plan_node: "读取计划节点",
   read_material: "读取参考资料",
+  // 读作者的笔记（草稿本，2026-10-05）。同「读取参考资料」那一种说法。
+  read_note: "读取笔记",
   read_timeline: "读取时间点",
   read_context_list: "重算上下文清单",
   // 提议的那几个。动词跟摘要句一致：加 / 挪 / 改 / 删 / 建 / 移，各是各的。

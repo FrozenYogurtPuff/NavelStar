@@ -242,6 +242,24 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     return joined([str(result.title), useWhen === null ? null : `用在：${useWhen}`, str(result.body)]);
   },
   /*
+    读笔记（2026-10-05）：读一条是标题、在哪个文件夹、正文；不给参数是列出全部——先说一共几条，再一条一行（标题 · 文件夹）。
+  */
+  read_note(result) {
+    if (Array.isArray(result.notes)) {
+      const total = typeof result.notes_total === "number" ? result.notes_total : list(result.notes).length;
+      const rows = list(result.notes).map((one) => {
+        if (!isObject(one)) return null;
+        const title = str(one.title);
+        if (title === null) return null;
+        const folder = str(one.folder);
+        return folder === null ? title : `${title} · ${folder}`;
+      });
+      return joined([total === 0 ? "还没有笔记" : `共 ${total} 条笔记`, ...rows]);
+    }
+    const folder = str(result.folder);
+    return joined([str(result.title), folder === null ? null : `在：${folder}`, str(result.body)]);
+  },
+  /*
     章节目录（2026-09-24）：先说一共几章，再一章一行（卷 · 章名 · 字数 · 有没有章纲），这一页之后还有的话说还有几章、下一页从第几章起
     ——作者问的正是「后面的章节还能看到、还能请求么」，这一行就是回答。参数坏了（后端回 `error`）照印它那句话。
   */
