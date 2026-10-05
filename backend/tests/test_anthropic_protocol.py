@@ -209,7 +209,7 @@ def test_an_anthropic_profile_gets_the_claude_model_on_the_sdk_root(tmp_path: Pa
     # 连接 10 秒、读 300 秒：真打 botcf 时 10 秒的读超时把思考深一点的那一轮掐断过。
     timeout = model.client.timeout
     assert isinstance(timeout, httpx2.Timeout)
-    assert (timeout.connect, timeout.read) == (10.0, settings_module.ANTHROPIC_READ_TIMEOUT) == (10.0, 300.0)
+    assert (timeout.connect, timeout.read) == (10.0, settings_module.CHAT_READ_TIMEOUT) == (10.0, 300.0)
     assert model.client.max_retries == 0
 
 
@@ -217,6 +217,21 @@ def test_an_openai_profile_still_gets_the_openai_model(tmp_path: Path, monkeypat
     monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
     _write_settings(tmp_path / "config", [_profile()], {"profileId": "p1", "model": CLAUDE})
     assert isinstance(configured_model(), EffortRetryModel)
+
+
+def test_an_openai_profile_client_waits_300_seconds_for_the_next_byte_but_10_to_connect(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """OpenAI 兼容那条（作者现在聊天走的就是它）同 Anthropic 那条：连接 10 秒、读 300 秒、不自动重试。~~连读一起 10 秒~~：中转把思考攒着
+    不往外吐，深一点的思考就是十几秒的空等，10 秒的读超时把一轮掐断过（10-05 真打 botcf）。"""
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    _write_settings(tmp_path / "config", [_profile()], {"profileId": "p1", "model": CLAUDE})
+    model = configured_model()
+    assert isinstance(model, EffortRetryModel)
+    timeout = model.client.timeout
+    assert isinstance(timeout, httpx2.Timeout)
+    assert (timeout.connect, timeout.read) == (10.0, settings_module.CHAT_READ_TIMEOUT) == (10.0, 300.0)
+    assert model.client.max_retries == 0
 
 
 @pytest.mark.parametrize(("typed", "root"), [
@@ -438,6 +453,34 @@ def test_the_second_breakpoint_skips_a_thinking_block_and_a_lost_authors_words_l
     assert not any("cache_control" in block for message in out for block in message["content"])
 
 
+def test_the_author_saying_the_same_words_twice_puts_this_rounds_text_in_the_last_user_message(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """作者在同一条对话里说两次「继续」（第一轮、第三轮）：本轮那一段跟着**最后一条** user 走；更早那条「继续」逐字没动（和上一轮发的一样），
+    ② 落在第二轮的回答上——认成第一次出现的那条的话，那一段塞进第一轮那条里，历史前缀变了、缓存全断、位置也错。"""
+    requests: list[dict[str, Any]] = []
+    monkeypatch.setattr(agent_module, "configured_model", lambda: _claude(requests))
+    for at, words in enumerate(["继续", "第二轮的话", "继续"], start=1):
+        _round(seeded, f"run-{at}", words, f"【当前章】第{at}轮的上下文")
+    assert len(requests) == 3
+    second, third = requests[1], requests[2]
+    users = [m for m, message in enumerate(third["messages"]) if message["role"] == "user"]
+    first_user, last_user = third["messages"][users[0]], third["messages"][users[-1]]
+    assert users[-1] == len(third["messages"]) - 1
+    # 本轮那一段在最后一条 user 里、那句「继续」正前面。
+    assert [block["text"] for block in last_user["content"]][-1] == "继续"
+    assert last_user["content"][-2]["text"].startswith(ROUND_TEXT_LEAD + "\n")
+    assert "第3轮的上下文" in last_user["content"][-2]["text"]
+    # 第一轮那条「继续」：开场盘点 + 那句话，和上一轮发出去的逐字一样，没夹进本轮那一段。
+    assert [block["text"] for block in first_user["content"]][-1] == "继续"
+    assert ROUND_MARK not in json.dumps(first_user, ensure_ascii=False)
+    assert _bare(first_user) == _bare(second["messages"][users[0]])
+    # ② 落在第二轮的回答上（本轮那一段前面挂得上的最后一块），整串只有这一处带本轮那一段。
+    _, mark_m, mark_i = _marks(third)[1]
+    assert third["messages"][mark_m]["content"][mark_i]["text"] == "第 2 次回答"
+    assert json.dumps(third, ensure_ascii=False).count(ROUND_MARK) == 1
+
+
 def test_a_relay_that_names_cache_control_is_resent_without_breakpoints_and_remembered(
     seeded: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture,
 ) -> None:
@@ -515,6 +558,29 @@ def test_listing_models_on_an_anthropic_profile_calls_v1_models_with_both_header
     assert request.headers["x-api-key"] == SECRET
     assert request.headers["anthropic-version"] == ANTHROPIC_VERSION
     assert "authorization" not in request.headers
+
+
+def test_a_model_list_with_more_than_one_page_is_read_to_the_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`has_more` 就接着翻：第二次请求带上一页的 `last_id` 作 `after_id`，两页的 id 都在。"""
+    monkeypatch.setenv("NAVELSTAR_CONFIG_HOME", str(tmp_path / "config"))
+    _write_settings(tmp_path / "config", [_profile(protocol="anthropic")])
+    seen: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        seen.append(request)
+        if "after_id" not in request.url.params:
+            return httpx2.Response(200, json={"data": [{"type": "model", "id": "claude-opus-4-8"}, {"type": "model", "id": "claude-opus-4-6"}],
+                                              "has_more": True, "first_id": "claude-opus-4-8", "last_id": "claude-opus-4-6"})
+        return httpx2.Response(200, json={"data": [{"type": "model", "id": "claude-sonnet-5"}],
+                                          "has_more": False, "first_id": "claude-sonnet-5", "last_id": "claude-sonnet-5"})
+
+    monkeypatch.setattr(settings_module, "_http_client", lambda: httpx2.AsyncClient(transport=httpx2.MockTransport(handler)))
+    response = TestClient(create_app()).post("/settings/provider/models", json={"profileId": "p1", "baseUrl": "https://botcf.com/v1"})
+    assert response.json() == {"models": ["claude-opus-4-8", "claude-opus-4-6", "claude-sonnet-5"]}
+    assert len(seen) == 2
+    assert "after_id" not in seen[0].url.params
+    assert seen[1].url.params["after_id"] == "claude-opus-4-6"
+    assert all(request.url.path == "/v1/models" and request.headers["anthropic-version"] == ANTHROPIC_VERSION for request in seen)
 
 
 def test_a_draft_protocol_in_the_request_wins_over_the_saved_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
