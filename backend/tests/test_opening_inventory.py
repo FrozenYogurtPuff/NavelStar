@@ -13,7 +13,7 @@ import re
 import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import httpx2
 import pytest
@@ -429,7 +429,7 @@ def test_note_title_follows_the_same_rule_as_the_editor() -> None:
 def test_the_read_note_tool_records_its_call_and_the_system_prompt_says_when_to_use_it(with_notes: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(with_notes), now_time_id="t3", focus={}, package=str(with_notes),
                                   thread_id="inv-note", round_id="run")
-    result = agent_module.read_note_tool(SimpleNamespace(deps=deps), "火班名单")
+    result = agent_module.read_note_tool(cast(Any, SimpleNamespace(deps=deps)), "火班名单")
     assert result["found"] is True
     assert deps.tool_calls == [{"name": "read_note", "arguments": {"title_or_id": "火班名单"}, "result": result}]
     assert "read_note" in agent_module.SYSTEM_OVERVIEW and "笔记" in agent_module.SYSTEM_OVERVIEW
