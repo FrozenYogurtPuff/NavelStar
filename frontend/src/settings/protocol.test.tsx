@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import type { ProviderProtocol } from "../api/providerProtocol";
 import { indexStatus } from "./indexStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
-import { baseUrlPlaceholder, OTHER_PROVIDER_KEY_NOTE, PROTOCOL_HINT } from "./panel";
+import { baseUrlPlaceholder, OTHER_PROVIDER_KEY_NOTE } from "./panel";
 
 /**
  * 服务商档案的「协议」（作者 2026-10-05：「需要支持 anthropic 格式的 api，在编辑 provider 的时候加个 endpoint 格式选项，
@@ -206,10 +206,26 @@ async function saved() {
   await waitFor(() => expect(screen.getByText("已保存。")).toBeInTheDocument());
 }
 
+/*
+  作者 2026-10-05 删掉的那一句：「Anthropic 填 https://api.anthropic.com 或中转站给的地址；OpenAI 兼容的地址一般以 /v1 结尾。」
+  断「不在」只取句子中间认得出的几段，不带首尾标点（整句去比的话，哪天标点一改，这条就恒绿）。
+*/
+const DROPPED_HINT = ["Anthropic 填", "中转站给的地址", "一般以 /v1 结尾"];
+
+function expectNoHint() {
+  const shown = document.body.textContent ?? "";
+  for (const piece of DROPPED_HINT) expect(shown).not.toContain(piece);
+}
+
 describe("协议：「看」锁着，「编辑」里能改", () => {
-  it("「看」：两颗都锁着，停在存着的那一种，没有那句提示；「编辑档案」之后能点，提示出来", async () => {
+  it("「看」：两颗都锁着，停在存着的那一种；「编辑档案」之后能点。两种状态下都没有那句地址提示", async () => {
     /*
-      证伪：「看状态下协议没锁」（两颗的 `disabled` 拿掉）——红在第一句 `toBeDisabled()`。
+      证伪：
+      - 「看状态下协议没锁」（两颗的 `disabled` 拿掉）——红在第一句 `toBeDisabled()`；
+      - 「提示还在」（「编辑」里那一句放回去）——红在最后那句 `expectNoHint()`。
+
+      ~~「编辑档案」之后提示出来~~ —— 作者 2026-10-05：「删去 Anthropic 填 https://api.anthropic.com 或中转站给的地址；
+      OpenAI 兼容的地址一般以 /v1 结尾。」两种状态下都不许有它。
     */
     backend({ profiles: [official(), relay()] });
     await look(RELAY, RELAY_URL);
@@ -220,13 +236,13 @@ describe("协议：「看」锁着，「编辑」里能改", () => {
     expect(protocolRadio("OpenAI 兼容")).toBeDisabled();
     // 和地址、key 同一道锁。
     expect(baseUrlInput()).toBeDisabled();
-    expect(screen.queryByText(PROTOCOL_HINT)).toBeNull();
+    expectNoHint();
 
     await startEditing();
 
     expect(protocolRadio("Anthropic")).toBeEnabled();
     expect(protocolRadio("OpenAI 兼容")).toBeEnabled();
-    expect(screen.getByText(PROTOCOL_HINT)).toBeInTheDocument();
+    expectNoHint();
   });
 
   it("「编辑」里切成 Anthropic 保存：PUT 带 `protocol: \"anthropic\"`，读回来停在 Anthropic、回到「看」锁上", async () => {
@@ -486,7 +502,13 @@ describe("协议：列表上的小标、地址的空态示例、新建", () => {
     expect(baseUrlInput()).toHaveAttribute("placeholder", baseUrlPlaceholder("openai"));
 
     fireEvent.click(protocolRadio("Anthropic"));
-    expect(baseUrlInput()).toHaveAttribute("placeholder", "https://api.anthropic.com");
+    /*
+      ~~Anthropic 时空态示例是 `https://api.anthropic.com`~~ —— 作者 2026-10-05：「Anthropic 的时候，placeholder 的域名依旧是
+      api.example.com」。填到根、不带 `/v1`。写死这一串去比，不用 `baseUrlPlaceholder()` 算：拿同一个函数去比，示例改回去也不红。
+
+      证伪：「Anthropic 空态还是 api.anthropic.com」——红在这一句。
+    */
+    expect(baseUrlInput()).toHaveAttribute("placeholder", "https://api.example.com");
     fireEvent.change(baseUrlInput(), { target: { value: RELAY_URL } });
     fireEvent.change(keyInput(), { target: { value: "sk-ant-0000" } });
     fireEvent.click(saveButton());

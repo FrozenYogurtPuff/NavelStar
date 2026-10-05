@@ -442,13 +442,21 @@ export const PROTOCOL_LABELS: Record<ProviderProtocol, string> = {
   anthropic: "Anthropic",
 };
 
-/** 「编辑」里协议下面那一句：两种地址大概长什么样。只说作者填地址时用得上的那一点。 */
-export const PROTOCOL_HINT =
-  "Anthropic 填 https://api.anthropic.com 或中转站给的地址；OpenAI 兼容的地址一般以 /v1 结尾。";
+/*
+  ~~`PROTOCOL_HINT`：「编辑」里协议下面那一句「Anthropic 填 https://api.anthropic.com 或中转站给的地址；OpenAI 兼容的
+  地址一般以 /v1 结尾。」~~ —— 作者 2026-10-05：「删去 Anthropic 填 https://api.anthropic.com 或中转站给的地址；OpenAI
+  兼容的地址一般以 /v1 结尾。」整句删掉，不拿别的话顶替；地址长什么样，只留 Base URL 那一格的空态示例说。
+*/
 
-/** Base URL 那一格空着时的样子，跟着这一次选的协议走。 */
+/**
+ * Base URL 那一格空着时的样子，跟着这一次选的协议走。**域名两种都是 `api.example.com`**，只差有没有 `/v1`：OpenAI 兼容
+ * 的地址一般带到 `/v1`，Anthropic 那条填到根就行。
+ *
+ * ~~Anthropic 时是 `https://api.anthropic.com`~~ —— 作者 2026-10-05：「Anthropic 的时候，placeholder 的域名依旧是
+ * api.example.com」。示例只是个样子，不替作者挑哪一家。
+ */
 export function baseUrlPlaceholder(protocol: ProviderProtocol): string {
-  return protocol === "anthropic" ? "https://api.anthropic.com" : "https://api.example.com/v1";
+  return protocol === "anthropic" ? "https://api.example.com" : "https://api.example.com/v1";
 }
 
 /*

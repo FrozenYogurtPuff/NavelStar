@@ -23,7 +23,6 @@ import {
   newProfile,
   NO_PROFILES_YET,
   OTHER_PROVIDER_KEY_NOTE,
-  PROTOCOL_HINT,
   PROTOCOL_LABELS,
   SAVED_NOTICE_MS,
   showsOtherProviderKeyNote,
@@ -771,7 +770,8 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
           </div>
 
           {/*
-            协议摆在地址上面：先定说哪种话，再填往哪儿说——两种协议的地址长得不一样（下面那句提示）。
+            协议摆在地址上面：先定说哪种话，再填往哪儿说——两种协议的地址长得不一样（Base URL 那一格的空态示例跟着它换）。
+            ~~下面还有一句两种地址长什么样的提示~~ —— 作者 2026-10-05 要删掉，见 `panel.ts` 的 `baseUrlPlaceholder` 上面。
 
             **两颗切换，不是下拉**：一共两种，摊开来一眼就看见另一种是什么、现在是哪一种；下拉得点开才知道还有
             第二种。底下是一组原生单选，键盘左右键照常切。「看」的时候锁着（同地址 / key），停在存着的那一种。
@@ -815,7 +815,6 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
                 );
               })}
             </div>
-            {editable && <p className="mt-1.5 text-[12px] leading-5 text-[#a09585]">{PROTOCOL_HINT}</p>}
           </Field>
 
           <Field label="Base URL">

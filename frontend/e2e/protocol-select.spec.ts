@@ -158,11 +158,18 @@ test("协议：编辑切成 Anthropic、没存就拉列表（请求体带 anthro
   await expect(radio("Anthropic")).toBeDisabled();
   await expect(mark(RELAY.name)).toHaveAttribute("data-mark", "claude");
   await expect(mark(OFFICIAL.name)).toHaveAttribute("data-mark", "openai");
+  await expect(settings.getByText(/Anthropic 填|中转站给的地址|一般以 \/v1 结尾/)).toHaveCount(0);
   await shoot(settings, page, "1-view.png");
 
   await editProfile().click();
   await expect(radio("Anthropic")).toBeEnabled();
-  await expect(settings.getByText("Anthropic 填 https://api.anthropic.com")).toBeVisible();
+  /*
+    ~~那句地址提示出来~~ —— 作者 2026-10-05：「删去 Anthropic 填 https://api.anthropic.com 或中转站给的地址；OpenAI 兼容的
+    地址一般以 /v1 结尾。」「看」和「编辑」都没有它。空态示例：「Anthropic 的时候，placeholder 的域名依旧是
+    api.example.com」——填到根、不带 `/v1`。
+  */
+  await expect(settings.getByText(/Anthropic 填|中转站给的地址|一般以 \/v1 结尾/)).toHaveCount(0);
+  await expect(settings.getByLabel("Base URL", { exact: true })).toHaveAttribute("placeholder", "https://api.example.com");
   await shoot(settings, page, "2-edit.png");
   await settings.getByRole("button", { name: "取消", exact: true }).click();
   await expect(editProfile()).toBeVisible();
