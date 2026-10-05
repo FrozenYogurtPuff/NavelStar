@@ -10,6 +10,7 @@ import {
 import { DEFAULT_PROTOCOL, PROVIDER_PROTOCOLS, type ProviderProtocol } from "../api/providerProtocol";
 import { Glyph } from "../ui";
 import { EmbeddingSection } from "./EmbeddingSection";
+import { ProtocolIcon } from "./ProtocolIcon";
 import {
   apiKeyForProvider,
   baseUrlPlaceholder,
@@ -647,16 +648,21 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
                     <span className="truncate">{profile.name}</span>
                   </label>
                   {/*
-                    说 Anthropic 的那几档挂一个小标，「OpenAI 兼容」不挂：它是缺省的那一种，每行都挂等于每行都不挂，
-                    只把这一行挤窄。摆在 `<label>` 外面：放进去的话这几个字会并进单选钮的名字，读屏念成「某某档案
-                    Anthropic」，按名字认档案的地方也跟着认不出来。
+                    这一档说哪种协议的小标：一个图标，和这一行字等高（作者 2026-10-05：「带一个小标 claude 的那个 * 号，
+                    OPENAI 兼容是 GPT 那个 icon」）。~~只给 Anthropic 挂一个写着字的小标，「OpenAI 兼容」不挂~~——作者看了要
+                    两种都挂、换成图标：一个图标不占地方，「每行都挂等于每行都不挂」那条顾虑说的是一行字的宽度。后端没说的
+                    （老后端）按「OpenAI 兼容」挂，和详情里那两颗切换停的位置一致。
+
+                    **摆在 `<label>` 外面**：名字（`sr-only` 那几个字、`title`）放进去会并进单选钮的名字，读屏念成「某某
+                    档案 Anthropic」，按名字认档案的地方也跟着认不出来。图标本身 `aria-hidden`，读屏听到的是那几个字。
                   */}
-                  {profile.protocol === "anthropic" && (
-                    /* 细边框、不铺底：选中那一行自己就是 `#f2ede6` 的底，铺同色底的小标在那一行上看不出是个标。 */
-                    <span className="shrink-0 rounded-md border border-[#e1d8ce] px-1.5 py-px text-[11px] text-[#8a8078]">
-                      {PROTOCOL_LABELS.anthropic}
-                    </span>
-                  )}
+                  <span
+                    title={PROTOCOL_LABELS[profile.protocol ?? DEFAULT_PROTOCOL]}
+                    className="inline-flex shrink-0 items-center text-[13px] text-[#3f3934]"
+                  >
+                    <ProtocolIcon protocol={profile.protocol ?? DEFAULT_PROTOCOL} />
+                    <span className="sr-only">{PROTOCOL_LABELS[profile.protocol ?? DEFAULT_PROTOCOL]}</span>
+                  </span>
                   {renaming !== profile.id && (
                     <button
                       type="button"
@@ -789,7 +795,7 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
                 return (
                   <label
                     key={value}
-                    className={`rounded-md px-3 py-1 text-[12px] transition has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#172c2a] ${tone} ${editable ? "cursor-pointer" : "cursor-not-allowed"}`}
+                    className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 text-[12px] transition has-[:focus-visible]:outline has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-[#172c2a] ${tone} ${editable ? "cursor-pointer" : "cursor-not-allowed"}`}
                   >
                     <input
                       type="radio"
@@ -800,6 +806,11 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
                       onChange={() => setProtocol(value)}
                       className="sr-only"
                     />
+                    {/*
+                      字前面带同一个图标（档案那一行的小标也是它）。`aria-hidden`、不带 `<title>`：单选钮的名字照旧只有后面
+                      那几个字。没选中的那一颗压淡一点（怎么压见 `ProtocolIcon` 的 `muted`）。
+                    */}
+                    <ProtocolIcon protocol={value} muted={!on} />
                     {PROTOCOL_LABELS[value]}
                   </label>
                 );

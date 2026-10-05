@@ -183,6 +183,20 @@ const saveButton = () => screen.getByRole("button", { name: "保存" });
 const providerWrites = (sent: Sent[]) => sent.filter((one) => one.url.endsWith("/settings/provider"));
 const pulls = (sent: Sent[]) => sent.filter((one) => one.url.endsWith("/settings/provider/models"));
 
+/** 档案列表里那一行，按档案名认（名字是作者屏幕上那几个字，不是下标）。 */
+async function rowOf(name: string): Promise<HTMLElement> {
+  const row = (await screen.findByRole("radio", { name })).closest("li");
+  if (row === null) throw new Error(`「${name}」不在列表的一行里`);
+  return row;
+}
+
+/** 这一块里那个协议图标（`ProtocolIcon` 画的那一个）。 */
+function markIn(scope: HTMLElement): SVGElement {
+  const mark = scope.querySelector<SVGElement>("svg[data-mark]");
+  if (mark === null) throw new Error("这里没有协议图标");
+  return mark;
+}
+
 async function look(name: string, url: string) {
   render(<ModelPanel />);
   fireEvent.click(await screen.findByRole("radio", { name }));
@@ -415,21 +429,61 @@ describe("协议：换协议不算换服务商", () => {
 });
 
 describe("协议：列表上的小标、地址的空态示例、新建", () => {
-  it("说 Anthropic 的那一档挂个小标，OpenAI 兼容的不挂；单选钮的名字还是档案名", async () => {
+  it("两种都挂图标小标：Anthropic 那一档是 Claude 的星芒，OpenAI 兼容那一档是 OpenAI 那朵花；名字在小标上，不并进单选钮", async () => {
+    /*
+      ~~说 Anthropic 的那一档挂个写着字的小标，OpenAI 兼容的不挂~~——作者 2026-10-05 看了截图：「带一个小标 claude 的那个
+      * 号，OPENAI 兼容是 GPT 那个 icon」，两种都挂、换成图标。
+
+      认图标按图形自己身上的 `data-mark`（`ProtocolIcon.tsx`），再比一次两行画出来的 SVG 不一样：只看外层的话，两种挂成
+      同一个图形它也认不出来。
+
+      证伪：「两种挂同一个图标」（`ProtocolIcon` 一律画星芒）——红在 OpenAI 那一行的 `data-mark` 上。
+    */
     backend({ profiles: [official(), relay()] });
     render(<ModelPanel />);
 
-    const rows = await screen.findAllByRole("listitem");
-    const rowOf = (name: string) => {
-      const row = rows.find((one) => within(one).queryByRole("radio", { name }) !== null);
-      if (row === undefined) throw new Error(`列表里没有「${name}」`);
-      return row;
-    };
-    expect(within(rowOf(RELAY)).getByText("Anthropic")).toBeInTheDocument();
-    expect(within(rowOf(OFFICIAL)).queryByText("Anthropic")).toBeNull();
-    expect(within(rowOf(OFFICIAL)).queryByText("OpenAI 兼容")).toBeNull();
+    const relayRow = await rowOf(RELAY);
+    const officialRow = await rowOf(OFFICIAL);
+    expect(markIn(relayRow).getAttribute("data-mark")).toBe("claude");
+    expect(markIn(officialRow).getAttribute("data-mark")).toBe("openai");
+    expect(markIn(relayRow).innerHTML).not.toBe(markIn(officialRow).innerHTML);
+    // 读屏听到的名字：`sr-only` 那几个字；鼠标停上去看到的是 `title`。图标本身不出声。
+    expect(within(relayRow).getByText("Anthropic")).toBeInTheDocument();
+    expect(within(officialRow).getByText("OpenAI 兼容")).toBeInTheDocument();
+    expect(markIn(relayRow).closest("[title]")).toHaveAttribute("title", "Anthropic");
+    expect(markIn(officialRow).closest("[title]")).toHaveAttribute("title", "OpenAI 兼容");
+    expect(markIn(relayRow)).toHaveAttribute("aria-hidden", "true");
+    expect(markIn(relayRow).querySelector("title")).toBeNull();
     // 小标在 `<label>` 外面：单选钮的名字一个字都没多。
     expect(screen.getByRole("radio", { name: RELAY })).toBeInTheDocument();
+    expect(screen.getByRole("radio", { name: OFFICIAL })).toBeInTheDocument();
+  });
+
+  it("老后端没回协议的那一档：按「OpenAI 兼容」挂那朵花", async () => {
+    backend({ profiles: [official(), relay()], old: true });
+    render(<ModelPanel />);
+
+    expect(markIn(await rowOf(RELAY)).getAttribute("data-mark")).toBe("openai");
+    expect(within(await rowOf(RELAY)).getByText("OpenAI 兼容")).toBeInTheDocument();
+  });
+
+  it("详情里那两颗切换：字前面带同一个图标，单选钮的名字照旧只有那几个字", async () => {
+    /*
+      证伪：「两种挂同一个图标」——红在「OpenAI 兼容」那一颗的 `data-mark` 上。
+    */
+    backend({ profiles: [official(), relay()] });
+    await look(RELAY, RELAY_URL);
+
+    const openaiPill = protocolRadio("OpenAI 兼容").closest("label");
+    const anthropicPill = protocolRadio("Anthropic").closest("label");
+    if (openaiPill === null || anthropicPill === null) throw new Error("切换按钮不在 <label> 里");
+    expect(markIn(anthropicPill).getAttribute("data-mark")).toBe("claude");
+    expect(markIn(openaiPill).getAttribute("data-mark")).toBe("openai");
+    // 名字逐字（`protocolRadio` 按名字精确认的，能认出来就是没多字）；图标在名字前面。
+    expect(anthropicPill.textContent).toBe("Anthropic");
+    expect(openaiPill.textContent).toBe("OpenAI 兼容");
+    expect(markIn(anthropicPill).nextSibling?.textContent).toBe("Anthropic");
+    expect(markIn(openaiPill).nextSibling?.textContent).toBe("OpenAI 兼容");
   });
 
   it("新建一档：落在「编辑」，默认「OpenAI 兼容」；切成 Anthropic，地址那一格的空态示例跟着换，保存带上它", async () => {
