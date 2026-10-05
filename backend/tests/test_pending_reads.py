@@ -137,3 +137,11 @@ def test_listing_a_new_volume_the_author_turned_down_is_just_not_found(request: 
     assert _list_chapters(package, target) == {
         "error": "invalid_target", "message": f"没有 id 为 {target} 的卷；不传 volume_id 可以列全书目录。",
     }
+
+
+def test_looking_for_a_pending_entry_never_creates_a_change_list(tmp_path: Path) -> None:
+    """查「是不是还没采纳的那一条」只读：这本书连协作库都还没有时回「不是」，不在那个路径上生出目录和 `collab.sqlite3`。"""
+    nowhere = tmp_path / "没有这本书"
+    assert agent_tools.pending_add(str(nowhere), "chapter", "c-new") is None
+    assert agent_tools.pending_add(str(nowhere), "volume", "v-new") is None
+    assert not nowhere.exists()

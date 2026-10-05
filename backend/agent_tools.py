@@ -11,6 +11,7 @@ import random
 import re
 from collections import Counter
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from secrets import token_bytes
 from time import time
 from typing import Any, cast
@@ -1356,6 +1357,10 @@ def pending_add(package: str, kind: str, target_id: str | None, *, by_title: boo
     `by_title`：读的那几个工具也认准确的章名（`read_chapter` / `read_context_list` 的参数说明「给不出 id 时可以给准确的章名」），
     这时提议里写的名字也算。"""
     if not target_id:
+        return None
+    # 这本书连协作库都还没有：一条清单都没有，自然没有「还没采纳」的。**也不为查这一下建库**——`list_items` 打开时会顺手建目录和库，
+    # 读的那几个工具查一下就在一个不存在的路径上生出一个 `collab.sqlite3`（测试里 `package="unused"` 时就在仓库里生过一个）。
+    if not (Path(package).expanduser() / "collab.sqlite3").exists():
         return None
     add_kind, key = _PENDING_ADDS[kind]
     return next((item for item in list_items(package, status="pending")
