@@ -9,3 +9,5 @@ pydantic-ai-slim[openai,ag-ui,anthropic]==2.34.0
 openai==3.5.0
 # 服务商档案选 Anthropic 协议（Messages API）时走 pydantic-ai 的 AnthropicModel（2026-10-05）。
 anthropic==1.11.0
+# 后端直接 import 它（Anthropic 那条的超时、拉模型列表的客户端），原来只是 openai / anthropic 的传递依赖；版本照锁文件里那一个。
+httpx2==2.13.1
