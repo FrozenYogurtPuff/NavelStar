@@ -20,6 +20,7 @@ from shutil import copyfileobj
 from typing import Any
 
 from .history import before_import
+from .settings import write_file_atomically
 from .storage import PackageError, closed_after, package_db_path
 
 _SQLITE_ASSETS = ("work.sqlite3", "collab.sqlite3", "history/index.sqlite3")
@@ -204,8 +205,9 @@ def import_package(
                 old_settings = backup / "settings.json"
                 if old_settings.is_file():
                     # This small non-database JSON is deliberately copied as bytes,
-                    # keeping the module-wide SQLite export guard precise.
-                    (root / "settings.json").write_bytes(old_settings.read_bytes())
+                    # keeping the module-wide SQLite export guard precise.  Written the
+                    # same atomic way as every other settings save: never half a file.
+                    write_file_atomically(root / "settings.json", old_settings.read_bytes())
             except BaseException:
                 if root.exists():
                     shutil.rmtree(root)

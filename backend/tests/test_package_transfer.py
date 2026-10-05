@@ -328,6 +328,31 @@ def test_import_preserves_settings_and_keeps_derived_only_in_backup(tmp_path: Pa
     assert (backup / "derived" / "old-cache").read_text(encoding="utf-8") == "old"
 
 
+def test_import_carries_the_book_settings_over_with_the_atomic_writer(tmp_path: Path, monkeypatch) -> None:
+    # 书里那份设置和别的设置一样原子地换上去（同目录临时文件 + fsync + os.replace），~~`write_bytes` 直写~~：写到一半出事不留半截。
+    source = tmp_path / "source.navelstar"
+    target = tmp_path / "target.navelstar"
+    seed_package(source)
+    seed_package(target)
+    settings = '{"version":1,"agent":{"model":"x:y","reasoningEffort":null}}'
+    (target / "settings.json").write_bytes(settings.encode())
+    payload = _export_bytes(source)
+
+    from backend import package_transfer
+
+    written: list[tuple[Path, bytes]] = []
+    real = package_transfer.write_file_atomically
+
+    def spy(path: Path, data: bytes) -> None:
+        written.append((Path(path).resolve(), data))
+        real(path, data)
+
+    monkeypatch.setattr(package_transfer, "write_file_atomically", spy)
+    package_transfer.import_package(target, payload)
+    assert written == [((target / "settings.json").resolve(), settings.encode())]
+    assert (target / "settings.json").read_bytes() == settings.encode()
+
+
 @pytest.mark.parametrize(
     ("artifact_name", "artifact_builder"),
     [

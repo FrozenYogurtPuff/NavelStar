@@ -2,15 +2,19 @@
 from __future__ import annotations
 
 import codecs
+import functools
 import json
 import logging
 import os
 import re
+import threading
+import time
 import uuid
+from collections.abc import Callable
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 from urllib.parse import urlparse
 
 import httpx2
@@ -27,6 +31,25 @@ from pydantic_ai.providers.openai import OpenAIProvider
 
 _PACKAGE: ContextVar[str | None] = ContextVar("settings_package", default=None)
 _LOG = logging.getLogger(__name__)
+
+# 设置的「读 → 改 → 写」一次只走一个（全局那份和书里那份同一把）。界面一次操作常连发几个保存（档案、当前模型、思考深度），
+# 同步路由在线程池里并发跑（`/settings/provider/models` 是 async 的，在事件循环线程上）：不排队的话，两个保存拿到同一份旧的、
+# 各改一格写回去，后写的把先写的那一格盖掉——拿到的若是空的，盖掉的就是作者整份服务商档案和 key。可重入：一个写入口里
+# 再调另一个也不会自己卡死。只管本进程；同一份设置不会有两个后端同时开着写。
+_SETTINGS_LOCK = threading.RLock()
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _one_writer_at_a_time(write: Callable[_P, _R]) -> Callable[_P, _R]:
+    """包住一个读改写设置的入口：从读到写完都拿着 `_SETTINGS_LOCK`。新加的写设置的函数也要挂上它（有测试数）。"""
+
+    @functools.wraps(write)
+    def serialized(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        with _SETTINGS_LOCK:
+            return write(*args, **kwargs)
+
+    return serialized
 
 
 def set_package(package: str | None) -> Any:
@@ -93,6 +116,7 @@ def works_root_setting() -> dict[str, Any]:
     }
 
 
+@_one_writer_at_a_time
 def save_works_root(value: str) -> dict[str, Any]:
     """Persist the author's original works-root text, or clear it when blank."""
     existing = user_settings()
@@ -104,6 +128,7 @@ def save_works_root(value: str) -> dict[str, Any]:
     return works_root_setting()
 
 
+@_one_writer_at_a_time
 def save_last_package(name: str, generation: int) -> None:
     """Persist the package name selected from the configured works root.
 
@@ -123,6 +148,7 @@ def last_package_generation() -> int:
     return stored if isinstance(stored, int) and not isinstance(stored, bool) and stored >= 0 else 0
 
 
+@_one_writer_at_a_time
 def clear_last_package() -> None:
     """Forget the last selected package; a missing record is left untouched."""
     existing = user_settings()
@@ -256,19 +282,62 @@ def package_settings(package: str | Path | None = None) -> dict[str, Any]:
 def _write(path: Path, value: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     # Recovery is defined only for user settings; package settings have no UI for backup recovery.
+    # 写是原子的（`write_file_atomically`），正常运行时这里不会再碰到写了一半的文件；还会判成坏的，是作者手改坏了的那一份。
     if path == user_settings_path() and path.is_file():
         _backup_damaged_settings(path)
     data = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
-    # O_BINARY：Windows 上 os.open 缺省是文本模式，会把 \n 悄悄换成 \r\n。
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_BINARY", 0), 0o600)
+    write_file_atomically(path, data)
+
+
+# Windows 上 os.replace 碰到目标正被别人开着（杀毒、作者开着的记事本，也包括本进程里同时在读设置的那个请求——Python 的
+# open 不带 FILE_SHARE_DELETE）会 PermissionError。这种占用通常一眨眼就放开：隔 50ms 再试，共 10 次，还不行才抛。
+_REPLACE_ATTEMPTS = 10
+_REPLACE_RETRY_SECONDS = 0.05
+
+
+def write_file_atomically(path: Path, data: bytes) -> None:
+    """把 ``data`` 整份换上 ``path``：旁人读到的不是旧的一整份就是新的一整份。
+
+    ~~`os.open(path, O_TRUNC)` 再 `os.write`~~：截断到写完之间别人读到的是空的 / 半截（10-05 fe 的 e2e 并行跑时读到过，
+    `JSON.parse` 报 Unexpected end of JSON input），写到一半进程被杀，留下的就是半截。现在同目录写临时文件、fsync，再
+    `os.replace` 换上去；任何一步出错，原文件一个字节不动、临时文件删掉。目标是软链的话换的是它指着的那个文件，链接留着。
+    """
+    target = path.resolve() if path.is_symlink() else path
+    temporary = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+    # O_BINARY：Windows 上 os.open 缺省是文本模式，会把 \n 悄悄换成 \r\n。O_EXCL：名字撞了就报错，不去写别人的临时文件。
+    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
     try:
-        # 已有的文件 os.open 不改权限，补一刀收成只有自己能读。Windows 上的 Python 3.11 没有 os.fchmod
-        # （那边也不认 Unix 权限位），解压即用版在那边存任何设置都崩过一次。
-        if hasattr(os, "fchmod"):
-            os.fchmod(fd, 0o600)
-        os.write(fd, data)
-    finally:
-        os.close(fd)
+        try:
+            # umask 只会收窄、不会放宽，这一刀是保险：只有自己能读。Windows 上的 Python 3.11 没有 os.fchmod
+            # （那边也不认 Unix 权限位），解压即用版在那边存任何设置都崩过一次。
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
+            _write_all(fd, data)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        _replace_retrying(temporary, target)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
+
+
+def _write_all(fd: int, data: bytes) -> None:
+    # os.write 可以只写进去一部分（返回写了几个字节），写到全部进去为止。
+    view = memoryview(data)
+    while view:
+        view = view[os.write(fd, view):]
+
+
+def _replace_retrying(source: Path, target: Path) -> None:
+    for attempt in range(1, _REPLACE_ATTEMPTS + 1):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt == _REPLACE_ATTEMPTS:
+                raise
+            time.sleep(_REPLACE_RETRY_SECONDS)
 
 
 def safe_api_key(key: Any) -> str:
@@ -496,6 +565,7 @@ def _settings_for_write() -> tuple[dict[str, Any], list[dict[str, Any]]]:
     return _canonical_settings(existing, []), [profile]
 
 
+@_one_writer_at_a_time
 def save_available_models(models: list[str], base_url: str, profile_id: str) -> None:
     existing, profiles = _settings_for_write()
     target = next((item for item in profiles if item.get("id") == profile_id), None)
@@ -541,6 +611,7 @@ def collaboration_settings() -> dict[str, Any]:
     }
 
 
+@_one_writer_at_a_time
 def write_collaboration_settings(
     timeout_minutes: int, new_thread_on_cross_chapter_timeout: bool,
     live_mode_enabled: bool,
@@ -565,6 +636,7 @@ def disabled_skills() -> list[str]:
     return _disabled_skill_list(user_settings().get("skills"))
 
 
+@_one_writer_at_a_time
 def set_skill_disabled(skill_id: str, disabled: bool) -> None:
     """关掉 / 打开一个技能。``skills`` 里别的格子、设置里别的格子原样留着。"""
     existing, profiles = _settings_for_write()
@@ -576,6 +648,7 @@ def set_skill_disabled(skill_id: str, disabled: bool) -> None:
     _write(user_settings_path(), _canonical_settings(existing, profiles))
 
 
+@_one_writer_at_a_time
 def write_provider(base_url: str, api_key: str | None, enabled_models: list[str], profile_id: str,
                    name: str | None = None, keyless: bool = False, protocol: str | None = None) -> dict[str, Any]:
     """存一档。`protocol` 不给就保留这一档原来的（旧档没有这一格，照旧不写、读出来当 `openai`）；新建的档不给就是 `openai`。"""
@@ -600,6 +673,7 @@ def write_provider(base_url: str, api_key: str | None, enabled_models: list[str]
     return {"saved": True}
 
 
+@_one_writer_at_a_time
 def rename_provider(profile_id: str, name: str) -> dict[str, Any]:
     if not name.strip():
         raise ValueError("档案名称不能为空")
@@ -612,6 +686,7 @@ def rename_provider(profile_id: str, name: str) -> dict[str, Any]:
     return {"saved": True}
 
 
+@_one_writer_at_a_time
 def set_profile_enabled(profile_id: str, enabled: bool) -> dict[str, Any]:
     existing, profiles = _settings_for_write()
     target = next((item for item in profiles if item.get("id") == profile_id), None)
@@ -622,6 +697,7 @@ def set_profile_enabled(profile_id: str, enabled: bool) -> dict[str, Any]:
     return {"saved": True}
 
 
+@_one_writer_at_a_time
 def delete_provider(profile_id: str) -> dict[str, Any]:
     """Drop one profile, keeping every other profile byte-for-byte.
 
@@ -1281,6 +1357,7 @@ async def list_anthropic_models(base_url: str, api_key: str | None) -> list[str]
     return models
 
 
+@_one_writer_at_a_time
 def write_agent(package: str | Path | None = None, profile_id: str | None = None, model: str | None = None,
                 reasoning_effort: str | None = None, profile_name: str | None = None) -> dict[str, Any]:
     user = user_settings()
@@ -1316,6 +1393,7 @@ def write_agent(package: str | Path | None = None, profile_id: str | None = None
     return {"saved": True}
 
 
+@_one_writer_at_a_time
 def write_embedding(package: str | Path, model: str | None, legacy_model: str | None = None) -> dict[str, Any]:
     existing = package_settings(package)
     profiles = _profile_list(user_settings())
