@@ -1330,6 +1330,19 @@ function NodeChain({
    * 正中，而框是 `flex-1` 铺满整行，框的正中就是「容器线中央」——作者要的那个位置。
    * 提示语让开中心那一格，钉在按钮下方。
    */
+  /*
+    这一层一个真节点都没有、却正画着要落进来的绿影（live 里新添这一层的第一个节点，作者 10-05 那一单自查出来的）：画那几张绿影卡，
+    不换成下面那个虚线框——~~`nodes.length === 0` 就整块换成虚线框~~ 把影子一起藏了，空线上新添第一个节点，屏幕上一张卡都没有。
+    影子一收（退出、放弃、采纳），这一层照旧是虚线框。
+  */
+  const headGhosts = ghostsAfter(shadow, null);
+  if (nodes.length === 0 && headGhosts.length > 0) {
+    return (
+      <div data-scrolls-x="" className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />
+        {headGhosts.map((ghost, at) => <Fragment key={`ghost-head-${at}`}>{at > 0 && <ChainConnector />}<LiveGhostCard ghost={ghost} /></Fragment>)}
+      </div></div>
+    );
+  }
   if (nodes.length === 0) {
     return (
       <div data-scrolls-x="" className="min-h-[232px] min-w-0 overflow-x-auto px-1 pb-3 pt-3"><div className="relative flex w-max min-w-full items-stretch justify-center"><span aria-hidden="true" className="pointer-events-none absolute inset-x-0 top-1/2 h-px bg-[#d4c6b8]" />

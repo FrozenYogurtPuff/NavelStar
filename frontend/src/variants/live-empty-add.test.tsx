@@ -252,3 +252,36 @@ describe("live · 新添一章（带章纲）落在空书 / 空卷里", () => {
     expect(within(pane).queryByRole("textbox")).toBeNull();
   });
 });
+
+/*
+  第 4 条自查里修的那一处：故事计划中间那条节点链，**这一层一个真节点都没有时整块换成虚线框**（`NodeChain` 的 ~~`nodes.length === 0`~~
+  那一支），绿影没有地方画。空线上新添第一个节点，屏幕上一张卡都没有。
+*/
+describe("live · 空线上新添第一个节点（故事计划中间那条链）", () => {
+  const book: Work = {
+    ...sample,
+    lines: [...sample.lines, { id: "l3", position: sample.lines.length, title: "空线", color: "#5b8def" }],
+  };
+  const chain = () => document.querySelector<HTMLElement>("main");
+
+  it("链上画那张绿影卡，不是「从这里开始添加节点」那个虚线框；退出 live 回到虚线框", async () => {
+    /*
+      证伪：把 `NodeChain` 里「有影子就画影子」那一支拿掉（空层一律虚线框）——红在第一句 `querySelector`。
+    */
+    await open(book);
+    queue([
+      item("pn", {
+        kind: "plan.node.add",
+        target: { line_id: "l3", parent_id: null, after_id: null },
+        payload: { id: "01M3TNMY2N3FBYJEHS6M3NODE1", title: "第一个节点", body: "她第一次站上舞台。" },
+        base: { siblings: [] },
+      }),
+    ]);
+    await waitFor(() => expect(chain()?.querySelector('[data-live-ghost="第一个节点"]')).not.toBeNull());
+    expect(within(chain() as HTMLElement).queryByText("从这里开始添加节点")).toBeNull();
+
+    act(() => session().liveExit());
+    await waitFor(() => expect(chain()?.querySelector('[data-live-ghost="第一个节点"]')).toBeNull());
+    expect(within(chain() as HTMLElement).getByText("从这里开始添加节点")).toBeInTheDocument();
+  });
+});
