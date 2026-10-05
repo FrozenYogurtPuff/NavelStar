@@ -36,6 +36,8 @@ _LOG = logging.getLogger(__name__)
 # 同步路由在线程池里并发跑（`/settings/provider/models` 是 async 的，在事件循环线程上）：不排队的话，两个保存拿到同一份旧的、
 # 各改一格写回去，后写的把先写的那一格盖掉——拿到的若是空的，盖掉的就是作者整份服务商档案和 key。可重入：一个写入口里
 # 再调另一个也不会自己卡死。只管本进程；同一份设置不会有两个后端同时开着写。
+# 读设置（`_read_settings_bytes`）和换名（`write_file_atomically`）也拿这一把：Windows 上开着的读句柄挡得住 os.replace、
+# 换名那一瞬去开也会被拒（10-05 出包 CI 的 pytest-windows），同进程里读和换名错开，就只剩外面的进程（杀毒、记事本）会挡。
 _SETTINGS_LOCK = threading.RLock()
 _P = ParamSpec("_P")
 _R = TypeVar("_R")
@@ -163,9 +165,8 @@ def package_settings_path(package: str | Path) -> Path:
 
 def _damaged_settings_recovery(path: Path) -> dict[str, str] | None:
     """Describe a non-empty, unreadable settings file without changing it."""
-    try:
-        raw = path.read_bytes()
-    except OSError:
+    raw = _read_settings_bytes(path)
+    if raw is None:
         return None
     # 只剩一个 BOM 的（记事本把空文件存成 UTF-8）和空白一样，不算坏。
     if not raw.removeprefix(codecs.BOM_UTF8).strip():
@@ -197,16 +198,46 @@ def _backup_damaged_settings(path: Path) -> None:
     if recovery is None:
         return
     backup = path.with_name(recovery["backupName"])
-    os.replace(path, backup)
+    _replace_retrying(path, backup)
     _LOG.warning("Moved damaged settings %s to %s", path, backup.name)
+
+
+# 读设置碰到 PermissionError（Windows：外面的进程独占地开着它）隔 50ms 再试，共 10 次，还不行就抛。
+_READ_ATTEMPTS = 10
+_READ_RETRY_SECONDS = 0.05
+
+
+def _read_settings_bytes(path: Path) -> bytes | None:
+    """一份设置文件的原样字节；文件不在回 ``None``。拿着 `_SETTINGS_LOCK` 读，不和本进程的换名撞。
+
+    ~~读不出来就当空的~~：只有「文件不在」才是空的（还没存过）。被拒（PermissionError）短重试、还不行就抛，别的读错误也照抛
+    ——当成空的往下走的话，读改写拿着 `{}` 改一格写回去，作者的服务商档案和 key 整份没了（上一单要防的那件事，在 Windows 上
+    换了个入口：换名那一瞬去开会被拒）。抛出去，这一次保存 / 读取失败、作者看得到。
+    """
+    with _SETTINGS_LOCK:
+        attempt = 1
+        while True:
+            try:
+                return path.read_bytes()
+            except (FileNotFoundError, NotADirectoryError):
+                return None
+            except PermissionError:
+                if attempt >= _READ_ATTEMPTS:
+                    raise
+                attempt += 1
+                time.sleep(_READ_RETRY_SECONDS)
 
 
 def _read(path: Path) -> dict[str, Any]:
     # utf-8-sig：全局那份和书里那份都可能被作者用记事本手改、存成带 BOM 的 UTF-8。用 utf-8 读的话 BOM 留在字里、
     # json.loads 抛错、回 {}：全局那份会被判坏、下一次存设置时挪成 .backup；书里那份下一次写会整份盖掉。
+    # 文件不在 → 空的；读不出来 → `_read_settings_bytes` 抛，不回 {}。解析不了（作者手改坏了）照旧回 {}，写之前挪成 .backup。
+    raw = _read_settings_bytes(path)
+    if raw is None:
+        return {}
     try:
-        value = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        value = json.loads(raw.decode("utf-8-sig"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
         return {}
     return value if isinstance(value, dict) else {}
 
@@ -289,8 +320,9 @@ def _write(path: Path, value: dict[str, Any]) -> None:
     write_file_atomically(path, data)
 
 
-# Windows 上 os.replace 碰到目标正被别人开着（杀毒、作者开着的记事本，也包括本进程里同时在读设置的那个请求——Python 的
-# open 不带 FILE_SHARE_DELETE）会 PermissionError。这种占用通常一眨眼就放开：隔 50ms 再试，共 10 次，还不行才抛。
+# Windows 上 os.replace 碰到目标正被别人开着（Python 的 open 不带 FILE_SHARE_DELETE）会 PermissionError。本进程里的读和
+# 换名拿同一把锁、错开了；剩下的是外面的进程（杀毒、作者开着的记事本），这种占用通常一眨眼就放开：隔 50ms 再试，共 10 次，
+# 还不行才抛。
 _REPLACE_ATTEMPTS = 10
 _REPLACE_RETRY_SECONDS = 0.05
 
@@ -302,24 +334,26 @@ def write_file_atomically(path: Path, data: bytes) -> None:
     `JSON.parse` 报 Unexpected end of JSON input），写到一半进程被杀，留下的就是半截。现在同目录写临时文件、fsync，再
     `os.replace` 换上去；任何一步出错，原文件一个字节不动、临时文件删掉。目标是软链的话换的是它指着的那个文件，链接留着。
     """
-    target = path.resolve() if path.is_symlink() else path
-    temporary = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
-    # O_BINARY：Windows 上 os.open 缺省是文本模式，会把 \n 悄悄换成 \r\n。O_EXCL：名字撞了就报错，不去写别人的临时文件。
-    fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
-    try:
+    # 拿着 `_SETTINGS_LOCK`：读改写那几个入口本来就拿着（可重入）；导入书带过去的那一份不走读改写，也得和本进程的读错开。
+    with _SETTINGS_LOCK:
+        target = path.resolve() if path.is_symlink() else path
+        temporary = target.with_name(f".{target.name}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp")
+        # O_BINARY：Windows 上 os.open 缺省是文本模式，会把 \n 悄悄换成 \r\n。O_EXCL：名字撞了就报错，不去写别人的临时文件。
+        fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600)
         try:
-            # umask 只会收窄、不会放宽，这一刀是保险：只有自己能读。Windows 上的 Python 3.11 没有 os.fchmod
-            # （那边也不认 Unix 权限位），解压即用版在那边存任何设置都崩过一次。
-            if hasattr(os, "fchmod"):
-                os.fchmod(fd, 0o600)
-            _write_all(fd, data)
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        _replace_retrying(temporary, target)
-    except BaseException:
-        temporary.unlink(missing_ok=True)
-        raise
+            try:
+                # umask 只会收窄、不会放宽，这一刀是保险：只有自己能读。Windows 上的 Python 3.11 没有 os.fchmod
+                # （那边也不认 Unix 权限位），解压即用版在那边存任何设置都崩过一次。
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
+                _write_all(fd, data)
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+            _replace_retrying(temporary, target)
+        except BaseException:
+            temporary.unlink(missing_ok=True)
+            raise
 
 
 def _write_all(fd: int, data: bytes) -> None:
