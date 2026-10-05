@@ -369,7 +369,7 @@ def test_cache_numbers_of_every_request_in_the_round_are_added_up(
 
 
 def test_a_non_streamed_reply_keeps_the_nested_cache_numbers_too() -> None:
-    """不走流式的那一条（`_map_usage` 在模型上，流式那一条在 `_CacheUsageStreamedResponse` 上）：嵌着的名字一样补进 `details`。"""
+    """不走流式的那一条（`_map_usage` 在模型上，流式那一条在 `_RelayStreamedResponse` 上）：嵌着的名字一样补进 `details`。"""
     from pydantic_ai.messages import ModelRequest, UserPromptPart
     from pydantic_ai.models import ModelRequestParameters
 

@@ -836,9 +836,50 @@ def _with_cache_usage(mapped: Any, response: Any) -> Any:
     return mapped
 
 
-class _CacheUsageStreamedResponse(OpenAIStreamedResponse):
+class _RelayStreamedResponse(OpenAIStreamedResponse):
+    """对话走的流式那一条。比 pydantic-ai 原来那一条多两件事：用量里带 cache 的数补齐（`_with_cache_usage`）；**工具调用、正文之后再来的
+    思考另起一块**（`_map_thinking_delta`）。"""
+
+    # 这一块思考之后有没有来过正文、工具调用；来过的话，下一段思考是新的一块（第几块记在 `_thinking_block`）。
+    _other_part_since_thinking = False
+    _thinking_block = 0
+
     def _map_usage(self, response: Any) -> Any:
         return _with_cache_usage(super()._map_usage(response), response)
+
+    def _map_thinking_delta(self, choice: Any) -> Any:
+        """中转在工具调用之后又回一段思考（作者 10-05：聊天整轮没回应；真打 botcf 抓到的：`reasoning_content` 一个换行 → 工具调用 → 又一个
+        换行）。pydantic-ai 按固定的 vendor id（字段名）把后来那一段接回最前面那一块思考上，而 AG-UI 那一层在工具调用那一块开始时已经把
+        前一块收了尾，一接就 `AssertionError: handle_thinking_start must be called before handle_thinking_delta`，整轮 RUN_ERROR、一轮都
+        存不下。
+
+        这里只换 vendor id：正文、工具调用之后再来的思考用一个新的（`reasoning_content#1`…），pydantic-ai 就另起一块、AG-UI 先开头再接字。
+        块的 `id` 照旧是字段名，下一轮发回去时几块照旧并进 `reasoning_content` 那一格（field 模式）。空串、不是字符串的照 pydantic-ai 原样处理。
+        """
+        fields = (self._model_profile.get("openai_chat_thinking_field", None), "reasoning", "reasoning_content")
+        found = next(((name, value) for name in fields if name
+                      for value in (getattr(choice.delta, name, None),) if isinstance(value, str) and value), None)
+        if found is None:
+            yield from super()._map_thinking_delta(choice)
+            return
+        name, content = found
+        if self._other_part_since_thinking:
+            self._thinking_block += 1
+            self._other_part_since_thinking = False
+        vendor = name if self._thinking_block == 0 else f"{name}#{self._thinking_block}"
+        yield from self._parts_manager.handle_thinking_delta(
+            vendor_part_id=vendor, id=name, content=content, provider_name=self.provider_name,
+        )
+
+    def _map_text_delta(self, choice: Any) -> Any:
+        if choice.delta.content:
+            self._other_part_since_thinking = True
+        yield from super()._map_text_delta(choice)
+
+    def _map_tool_call_delta(self, choice: Any) -> Any:
+        if choice.delta.tool_calls:
+            self._other_part_since_thinking = True
+        yield from super()._map_tool_call_delta(choice)
 
 
 class EffortRetryModel(OpenAIChatModel):
@@ -862,7 +903,7 @@ class EffortRetryModel(OpenAIChatModel):
 
     @property
     def _streamed_response_cls(self) -> type[OpenAIStreamedResponse]:
-        return _CacheUsageStreamedResponse
+        return _RelayStreamedResponse
 
     async def _completions_create(self, messages: list[ModelMessage], stream: bool,
                                   model_settings: OpenAIChatModelSettings,
