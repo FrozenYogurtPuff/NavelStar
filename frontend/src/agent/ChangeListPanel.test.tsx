@@ -3669,7 +3669,8 @@ describe("面板 · 撤回", () => {
       work: {
         relation: (id) =>
           id === "r1"
-            ? { id: "r1", aId: "k1", bId: "k2", type: "怀疑", value: "", directed: false, description: "旧怨" }
+            ? // base 是迁移之前的老形状（`type` 就是线上的字）；卡是迁移之后的样子：分类空着、值是那个字。
+              { id: "r1", aId: "k1", bId: "k2", type: "", value: "怀疑", directed: false, description: "旧怨" }
             : undefined,
       },
       onApply: (apply, echo) => {

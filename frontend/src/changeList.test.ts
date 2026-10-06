@@ -1778,7 +1778,7 @@ function relationTable(cards: RelationNow[]): WorkText["relation"] {
 }
 
 const RELATIONS = [
-  relationAt({ id: "r1", type: "怀疑", description: "沈砚只见过墨点，还不知道有这个人。" }),
+  relationAt({ id: "r1", type: "人物关系", value: "怀疑", description: "沈砚只见过墨点，还不知道有这个人。" }),
 ];
 
 /**
@@ -1887,7 +1887,9 @@ function relationRemoveItem(overrides: Partial<ChangeItemView> = {}): ChangeItem
       id: "r1",
       a_id: "k1",
       b_id: "k5",
-      type: "怀疑",
+      // 作者 10-06 起的形状：`type` 是分类、`value` 是线上的字（老提议没有 `value`，见下面「迁移之前记下的老提议」那一条）。
+      type: "人物关系",
+      value: "怀疑",
       description: "沈砚只见过墨点，还不知道有这个人。",
     },
     ...overrides,
@@ -2293,6 +2295,19 @@ describe("计划树族与关系族 · 漂移逐字段比 base 与现值", () => 
     expect(verdict.changedField).toBe("分类");
   });
 
+  it("迁移之前记下的老提议（base 里没有 `value`）：那时的 `type` 是线上的字，拿它比现在的值，不比分类", () => {
+    const legacyBase = { exists: true, id: "r1", a_id: "k1", b_id: "k5", type: "怀疑", description: "沈砚只见过墨点，还不知道有这个人。" };
+    // 迁移之后：分类空着、值是「怀疑」——同一条关系，不算已变。
+    const migrated = treeWork({ relation: relationTable([relationAt({ id: "r1", type: "", value: "怀疑" })]) });
+    expect(assess(relationRemoveItem({ base: legacyBase }), migrated).outcome).toBe("ready");
+    // 线上的字变了才算。
+    const revalued = treeWork({ relation: relationTable([relationAt({ id: "r1", type: "", value: "师徒" })]) });
+    const verdict = assess(relationRemoveItem({ base: legacyBase }), revalued);
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("值");
+  });
+
   it("calls a 关系 removal 已变 when the word on its line changed (提议记了 `value` 时)", () => {
     const base = relationRemoveItem().base;
     const revalued = treeWork({
@@ -2308,7 +2323,7 @@ describe("计划树族与关系族 · 漂移逐字段比 base 与现值", () => 
   it("does not cry drift over a 关系's description", () => {
     // `description` 改了不改变它是哪一条——和「比你要覆盖的那一段」同一条口径。
     const rewritten = treeWork({
-      relation: relationTable([relationAt({ id: "r1", type: "怀疑", description: "作者后来补的。" })]),
+      relation: relationTable([relationAt({ id: "r1", type: "人物关系", value: "怀疑", description: "作者后来补的。" })]),
     });
 
     expect(assess(relationRemoveItem(), rewritten).outcome).toBe("ready");

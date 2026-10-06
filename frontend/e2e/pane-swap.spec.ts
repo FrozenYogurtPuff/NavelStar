@@ -332,7 +332,8 @@ test("世界观页：换过去，清单留在最左边，协作栏在中间，�
   );
   expect(hit).toBe(true);
   // 清单照常点得动：点另一张设定卡，右边换成它。
-  await page.locator('[data-swap-cell="rail"]').getByText("程录事", { exact: true }).click();
+  // 按行的名字点（10-06 起那一行还挂着分类小标签、关系那一行的 b 端也写着「程录事」，按字点会点到关系上）。
+  await page.locator('[data-swap-cell="rail"]').getByRole("button", { name: "程录事", exact: true }).click();
   await expect(card.getByRole("textbox", { name: "设定标题" })).toHaveValue("程录事");
   await page.mouse.move(700, 450);
   await shoot(page, "7-world-swapped.png");

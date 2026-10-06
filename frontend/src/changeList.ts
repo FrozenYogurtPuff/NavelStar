@@ -1521,8 +1521,8 @@ const CARD_ID_FIELDS = new Set(["a_id", "b_id"]);
 const NAME_FIELD: Record<IdFamily, string> = {
   time: "title",
   plan: "title",
-  // 关系没有标题，`type` 是它记录里唯一一个人读得懂的字段。
-  relation: "type",
+  // 关系没有标题，线上的字（`value`）是它记录里最像名字的那一格。~~`type`~~：作者 10-06 起 `type` 是分类，那个字挪进了 `value`。
+  relation: "value",
 };
 
 function labelOf(key: string): string {
@@ -2499,12 +2499,22 @@ function assessRelationRemove(
     return structuralMissing("relation.remove", target, payload, work);
   }
 
-  // 分类（`type`）变了算已变；提议那会儿记了线上的字（`value`，be 合进来之后的提议才有），它变了也算——两样都是「这还是不是 agent 说的
-  // 那一条」会变的字段（作者 10-06 把它们分开之前是同一格）。
-  const drift =
-    str(base, "type") !== now.type
+  /*
+    分类（`type`）、线上的字（`value`）哪一样变了都算已变——两样都是「这还是不是 agent 说的那一条」会变的字段（作者 10-06 把它们分开之前
+    是同一格）。
+
+    **`base` 里没有 `value` 那一格 = 迁移之前记下的老提议**：那时的 `type` 就是线上的字（spec「数据」：迁移把旧 `type` 搬进 `value`、
+    `type` 置空）。照迁移的规矩读——拿它比现在的 `value`，不比分类；照新形状读的话，每一条老提议都会判成「已变」（e2e 全类那一条真红过：
+    老后端记的 `base.type` 是「怀疑」，读进来的卡分类是空串）。真书协作库里迁移前的提议也是这个形状，be 合进来之后这一支照样要。
+  */
+  const legacy = !("value" in base);
+  const drift = legacy
+    ? str(base, "type") !== now.value
+      ? labelOf("value")
+      : null
+    : str(base, "type") !== now.type
       ? labelOf("type")
-      : "value" in base && str(base, "value") !== now.value
+      : str(base, "value") !== now.value
         ? labelOf("value")
         : null;
 
