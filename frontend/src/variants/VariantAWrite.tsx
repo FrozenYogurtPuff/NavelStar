@@ -124,6 +124,7 @@ import {
 import type { ChangeItemView, ChapterDeleteImpact } from "../api/writes";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { accelLabel, isAccelKey } from "../platform";
+import { imeComposing } from "../ime";
 import { bucketsWithGhosts, ghostsAfter, liveBandsOf, liveBeatAnchorOf, liveBeatLabelsOf, liveFieldsOf, liveShadowOf, liveValueOf } from "../liveShadow";
 import type { LiveSpan } from "../liveTarget";
 import {
@@ -465,6 +466,8 @@ function AddRowField({
         value={title}
         onChange={(event) => setTitle(event.target.value)}
         onKeyDown={(event) => {
+          // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+          if (imeComposing(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             add();
@@ -588,6 +591,8 @@ function ChapterNameField({
         value={value}
         onChange={(event) => onChange(event.target.value)}
         onKeyDown={(event) => {
+          // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+          if (imeComposing(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             confirm();
@@ -1590,6 +1595,8 @@ function StructureTree({
                                 }
                                 onClick={(event) => event.stopPropagation()}
                                 onKeyDown={(event) => {
+                                  // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+                                  if (imeComposing(event)) return;
                                   if (event.key === "Enter") {
                                     event.preventDefault();
                                     confirmRename(beat.id);
@@ -6184,6 +6191,8 @@ export function WriteSurface() {
                       // 抬头上，作者回正文接着写，改的那个名字一辈子发不出去。
                       onBlur={confirmChapterTitle}
                       onKeyDown={(event) => {
+                        // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+                        if (imeComposing(event)) return;
                         if (event.key === "Enter") {
                           event.preventDefault();
                           confirmChapterTitle();

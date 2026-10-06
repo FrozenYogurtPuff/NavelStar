@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { describe, expect, it, vi } from "vitest";
 import { indexStatus } from "./indexStatus.fixture";
 import { ModelPanel } from "./ModelPanel";
+import { COMPOSING } from "../ime.testkit";
 import {
   KEY_CONFIGURED_PLACEHOLDER,
   KEY_EMPTY_PLACEHOLDER,
@@ -319,6 +320,22 @@ describe("「手动添加模型名」常驻", () => {
     expect(box).toBeChecked();
     // 填完就清空，好接着填第二个。
     expect(screen.getByLabelText("手动添加模型名")).toHaveValue("");
+  });
+
+  /** 中文输入法开着时打英文名，回车是把拼音栏里的字母上屏（`ime.ts`）——那一下不是「添加」；不带选字标记的回车照常添。 */
+  it.each(COMPOSING)("输入法选字时回车（%s）不添，不带选字标记的回车添上并勾上", async (_name, composing) => {
+    stubBackend();
+    await renderPanel();
+    const field = screen.getByLabelText("手动添加模型名");
+    fireEvent.change(field, { target: { value: "qwen2.5-32b-instruct" } });
+
+    fireEvent.keyDown(field, { key: "Enter", ...composing });
+    expect(field).toHaveValue("qwen2.5-32b-instruct");
+    expect(screen.queryByLabelText("qwen2.5-32b-instruct")).toBeNull();
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(await screen.findByLabelText("qwen2.5-32b-instruct")).toBeChecked();
+    expect(field).toHaveValue("");
   });
 });
 

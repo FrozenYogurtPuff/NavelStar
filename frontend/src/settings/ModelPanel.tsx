@@ -10,6 +10,7 @@ import {
 } from "../api/settings";
 import { PROVIDER_PROTOCOLS, type ProviderProtocol } from "../api/providerProtocol";
 import { Glyph } from "../ui";
+import { imeComposing } from "../ime";
 import { EmbeddingSection } from "./EmbeddingSection";
 import { ProtocolIcon } from "./ProtocolIcon";
 import {
@@ -968,6 +969,8 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
                 value={manual}
                 onChange={(event) => setManual(event.target.value)}
                 onKeyDown={(event) => {
+                  // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+                  if (imeComposing(event)) return;
                   if (event.key === "Enter") addManual();
                 }}
                 placeholder="手动添加模型名"

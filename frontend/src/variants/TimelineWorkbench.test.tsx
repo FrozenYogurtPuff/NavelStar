@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, useSession, type Session } from "../session";
 import { emptyWork, work } from "../fixture";
+import { COMPOSING } from "../ime.testkit";
 import { recordScrolls, restoreScrollProbe } from "./scrollProbe";
 import { rowHalf } from "./TimelineWorkbench";
 import { NO_TIME_POINTS_YET, TIMELINE_EMPTY_DETAIL } from "./Onboarding";
@@ -766,6 +767,30 @@ describe("creating a moment from where it is needed", () => {
       name: /^选择 /,
     }).length;
     expect(after).toBe(before + 1);
+  });
+});
+
+/** 就地写新时间点名字那一格：输入法选字时那一下回车是在选词（`ime.ts`），不建；不带选字标记的回车照常建。 */
+describe("新时间点名称 · 输入法选字时回车不提交", () => {
+  it.each(COMPOSING)("选字时回车（%s）不建，不带选字标记的回车建好并指过去", (_name, composing) => {
+    render(
+      <SessionProvider work={work} initialSurface="plan">
+        <VariantA />
+      </SessionProvider>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "对应时间" }));
+    const picker = screen.getByRole("dialog");
+    fireEvent.click(within(picker).getByRole("button", { name: "插入时间点" }));
+    fireEvent.click(within(picker).getByRole("button", { name: "在「入司夜」之后插入时间点" }));
+    const field = within(picker).getByLabelText("新时间点名称");
+    fireEvent.change(field, { target: { value: "点名之后" } });
+
+    fireEvent.keyDown(field, { key: "Enter", ...composing });
+    expect(within(screen.getByRole("dialog")).getByLabelText("新时间点名称")).toHaveValue("点名之后");
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(screen.queryByLabelText("新时间点名称")).toBeNull();
+    expect(screen.getByRole("button", { name: "对应时间" })).toHaveTextContent("点名之后");
   });
 });
 

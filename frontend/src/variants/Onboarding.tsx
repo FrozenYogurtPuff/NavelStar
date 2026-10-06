@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useSession } from "../session";
+import { imeComposing } from "../ime";
 
 /**
  * 空包开工引导的两个能力控件。
@@ -75,6 +76,8 @@ export function WorkTitleField({
       onChange={(event) => setDraft(event.target.value)}
       onBlur={commit}
       onKeyDown={(event) => {
+        // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+        if (imeComposing(event)) return;
         if (event.key === "Enter") {
           event.preventDefault();
           commit();
@@ -144,6 +147,8 @@ export function NewStoryLineField({ className = "" }: { className?: string }) {
         value={title}
         onChange={(event) => setTitle(event.target.value)}
         onKeyDown={(event) => {
+          // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+          if (imeComposing(event)) return;
           if (event.key === "Enter") {
             event.preventDefault();
             create();

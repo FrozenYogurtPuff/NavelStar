@@ -10,6 +10,7 @@ import {
 } from "react";
 import type { InsertTarget, PickerRow } from "../pickers";
 import { Caret, Glyph } from "../ui";
+import { imeComposing } from "../ime";
 
 /**
  * 选择器的**列表体**：搜索框、折叠、按标签过滤并保留祖先、一行行画出来（设计 `docs/float-cards-design.md` §3）。从 `TreePicker`
@@ -335,6 +336,8 @@ export function TreeList({
             placeholder={insert.draftPlaceholder}
             onChange={(event) => setDraftTitle(event.target.value)}
             onKeyDown={(event) => {
+              // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+              if (imeComposing(event)) return;
               if (event.key === "Enter") commitDraft(at.target);
             }}
             className="min-w-0 flex-1 bg-transparent text-[14px] text-[#3f3934] outline-none"

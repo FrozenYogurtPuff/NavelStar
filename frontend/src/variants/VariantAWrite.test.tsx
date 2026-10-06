@@ -10,6 +10,7 @@ import {
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SessionProvider, useSession, type Session } from "../session";
 import { work } from "../fixture";
+import { COMPOSING } from "../ime.testkit";
 import { reloadCollabSettings, setLiveModeEnabled } from "../settings/collabStore";
 import { markClass } from "../diff";
 import { manuscriptCharacterCount, manuscriptParagraphRanges } from "../manuscript";
@@ -872,6 +873,22 @@ describe("正文抬头 · 标题点一下就地改名", () => {
     await waitFor(() => expect(chapterPatches()).toHaveLength(1));
     expect(chapterPatches()[0].url).toBe("/api/chapters/c3");
     expect(chapterPatches()[0].body).toEqual({ title: "青绫纸的下半夜" });
+  });
+
+  /** 输入法选字时那一下回车是在选词（`ime.ts`）：框还开着、名字没落；不带选字标记的回车照常落定。 */
+  it.each(COMPOSING)("输入法选字时回车（%s）不落定；不带选字标记的回车落定", async (_name, composing) => {
+    openWrite();
+
+    fireEvent.click(titleButton("青绫纸"));
+    fireEvent.change(titleField(), { target: { value: "青绫纸的下半夜" } });
+    fireEvent.keyDown(titleField(), { key: "Enter", ...composing });
+    expect(titleField()).toHaveValue("青绫纸的下半夜");
+    expect(screen.getByRole("heading", { level: 1 })).not.toHaveTextContent("青绫纸的下半夜");
+
+    fireEvent.keyDown(titleField(), { key: "Enter" });
+    expect(screen.queryByRole("textbox", { name: "章标题" })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("青绫纸的下半夜");
+    await waitFor(() => expect(chapterPatches()).toHaveLength(1));
   });
 
   it("Esc 收回：屏幕上一个字没变，一个请求也没发", async () => {
@@ -6889,5 +6906,41 @@ describe("侧栏章节行 · 右边不留死空间", () => {
      * `e2e/layout-spacing.spec.ts`「字数那一格：选中不让位，hover 才让位」。
      */
     expect(count.className).not.toMatch(/focus-within/);
+  });
+});
+
+/**
+ * 创作页左栏那两个打名字的框：「添加节奏」、节拍改名。输入法选字时那一下回车是在选词，不是提交（`ime.ts`）；不带选字标记的回车照常。
+ * 章名框（`ChapterNameField`）那一条在 `Onboarding.test.tsx`（空包上建第一章那一格最好走到）。
+ */
+describe("创作页左栏 · 输入法选字时回车不提交", () => {
+  const structure = () => screen.getAllByRole("complementary")[0];
+
+  it.each(COMPOSING)("添加节奏（%s）：选字时回车不添，不带选字标记的回车添上", (_name, composing) => {
+    openWrite();
+    const field = within(structure()).getByRole("textbox", { name: "添加节奏" });
+    fireEvent.change(field, { target: { value: "夜雨" } });
+
+    fireEvent.keyDown(field, { key: "Enter", ...composing });
+    expect(field).toHaveValue("夜雨");
+    expect(within(structure()).queryByRole("button", { name: "更改节拍「夜雨」颜色" })).toBeNull();
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(field).toHaveValue("");
+    expect(within(structure()).getByRole("button", { name: "更改节拍「夜雨」颜色" })).toBeInTheDocument();
+  });
+
+  it.each(COMPOSING)("节拍改名（%s）：选字时回车不落名，不带选字标记的回车落名", (_name, composing) => {
+    openWrite();
+    fireEvent.click(within(structure()).getByText("雨停"));
+    const field = within(structure()).getByRole("textbox", { name: "节拍「雨停」名称" });
+    fireEvent.change(field, { target: { value: "雨还没停" } });
+
+    fireEvent.keyDown(field, { key: "Enter", ...composing });
+    expect(within(structure()).getByRole("textbox", { name: "节拍「雨停」名称" })).toHaveValue("雨还没停");
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(within(structure()).queryByRole("textbox", { name: /^节拍「.*」名称$/ })).toBeNull();
+    expect(within(structure()).getByRole("button", { name: "更改节拍「雨还没停」颜色" })).toBeInTheDocument();
   });
 });

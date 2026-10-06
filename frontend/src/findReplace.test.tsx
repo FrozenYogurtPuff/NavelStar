@@ -7,6 +7,7 @@ import {
   replaceEveryMatch,
 } from "./findReplace";
 import { emptyWork, work } from "./fixture";
+import { COMPOSING } from "./ime.testkit";
 import { shiftBeatRangesAcrossEdits } from "./manuscript";
 import { SessionProvider } from "./session";
 import type { BeatTextRange, Work } from "./types";
@@ -256,6 +257,17 @@ describe("章内查找 · 这一条", () => {
     expect(screen.getByText("第 2 / 共 3 处")).toBeTruthy();
     fireEvent.keyDown(findField(), { key: "Enter", shiftKey: true });
     expect(screen.getByText("第 1 / 共 3 处")).toBeTruthy();
+  });
+
+  /** 查找框里打中文：选字那一下回车是在选词（`ime.ts`），不往下走一处；不带选字标记的回车照常走。 */
+  it.each(COMPOSING)("输入法选字时回车（%s）不往下走，不带选字标记的回车走一处", (_name, composing) => {
+    bar("雨落下来。\n\n雨停了。\n\n雨又落下来。");
+    typeInto(findField(), "雨");
+    fireEvent.keyDown(findField(), { key: "Enter", ...composing });
+    expect(screen.getByText("第 1 / 共 3 处")).toBeTruthy();
+
+    fireEvent.keyDown(findField(), { key: "Enter" });
+    expect(screen.getByText("第 2 / 共 3 处")).toBeTruthy();
   });
 
   /**

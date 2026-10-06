@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { imeComposing } from "./ime";
 import {
   applyTextEdits,
   findMatchesInChapter,
@@ -131,6 +132,8 @@ export function FindReplaceBar({
       role="search"
       aria-label="章内查找"
       onKeyDown={(event) => {
+        // 输入法选字时的回车 / Esc 是给输入法的，不是给这个框的（`ime.ts`）。
+        if (imeComposing(event)) return;
         if (event.key === "Escape") {
           // 关掉就是关掉：这里一个字都不许写回正文。
           event.stopPropagation();

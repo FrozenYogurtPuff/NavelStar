@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { emptyWork } from "../fixture";
+import { COMPOSING } from "../ime.testkit";
 import { SessionProvider, useSession, type Session } from "../session";
 import type { Surface } from "../types";
 import { VariantA } from "./VariantA";
@@ -272,5 +273,61 @@ describe("空包开工引导", () => {
     expect(within(block).getByRole("button", { name: "建第一章" })).toBeInTheDocument();
     // 抬头那一颗不再建章：「卷与章」右边那颗是「+ 新增卷」，第 ③ 条的字也说的是它。
     expect(block.textContent ?? "").toContain("「+ 新增卷」");
+  });
+});
+
+/**
+ * 输入法选字时那一下回车是在选词，不是提交（`ime.ts`）。空包上这三个框——建线、作品名、第一章章名——都是作者打中文名字的地方：
+ * 不守的话，打「主线」选字一回车，线就以没选完的拼音建出来了（10-06 在「新建故事线」上发现的）。每条先按带选字标记的回车（两种
+ * 说法各一遍），再按一下不带标记的，问的是「同一下不带标记会提交、带了不提交」。
+ */
+describe("空包开工引导 · 输入法选字时回车不提交", () => {
+  it.each(COMPOSING)("新建故事线（%s）：选字时回车不建线，不带选字标记的回车建线", async (_name, composing) => {
+    openEmpty("plan");
+    const field = screen.getByRole("textbox", { name: "新建故事线" });
+    fireEvent.change(field, { target: { value: "主线" } });
+
+    fireEvent.keyDown(field, { key: "Enter", ...composing });
+    await settleWrites();
+    expect(requestsTo("/story-lines")).toEqual([]);
+    expect(field).toHaveValue("主线");
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    await settleWrites();
+    expect(requestsTo("/story-lines")).toHaveLength(1);
+    expect(field).toHaveValue("");
+  });
+
+  it.each(COMPOSING)("作品名（%s）：选字时回车不落名，不带选字标记的回车落名", async (_name, composing) => {
+    const session = openEmpty("plan");
+    fireEvent.click(screen.getByRole("button", { name: "给作品起名" }));
+    const field = screen.getByRole("textbox", { name: "作品名" });
+    fireEvent.change(field, { target: { value: "青绫记" } });
+
+    fireEvent.keyDown(field, { key: "Enter", ...composing });
+    await settleWrites();
+    expect(requestsTo("/work")).toEqual([]);
+    expect(screen.getByRole("textbox", { name: "作品名" })).toHaveValue("青绫记");
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    await settleWrites();
+    expect(requestsTo("/work")).toEqual([{ url: "/api/work", method: "PATCH", body: { title: "青绫记" } }]);
+    expect(session().planWork.title).toBe("青绫记");
+  });
+
+  it.each(COMPOSING)("第一章章名（%s）：选字时回车不落名，不带选字标记的回车落名", async (_name, composing) => {
+    const session = openEmpty("write");
+    fireEvent.click(within(screen.getByTestId("empty-onboarding")).getByRole("button", { name: "建第一章" }));
+    await settleWrites();
+    const field = screen.getByRole("textbox", { name: "第1章章名" });
+    fireEvent.change(field, { target: { value: "序章" } });
+
+    fireEvent.keyDown(field, { key: "Enter", ...composing });
+    expect(screen.getByRole("textbox", { name: "第1章章名" })).toHaveValue("序章");
+    expect(session().planWork.chapters[0]?.title).not.toBe("序章");
+
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(screen.queryByRole("textbox", { name: "第1章章名" })).toBeNull();
+    expect(session().planWork.chapters[0]?.title).toBe("序章");
   });
 });
