@@ -386,6 +386,46 @@ describe("设定卡分类 · 清单自动跟着卡走（夹具照 spec 回）", 
     expect(screen.queryByRole("button", { name: "概念分类 物件" })).toBeNull();
   });
 
+  it("连着两笔动分类的写入：第一次读回清单晚回来（先回第二次的），屏幕上留的是第二次那一份，晚到的旧结果扔掉", async () => {
+    const { server } = open();
+    // 第一次 `GET /card-categories` 照常在请求那一刻算好回包（那时的清单），只是压着不交；第二次照常交。
+    const real = globalThis.fetch;
+    const held: (() => void)[] = [];
+    let reads = 0;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await real(input, init);
+      const url = String(input instanceof Request ? input.url : input);
+      if ((init?.method ?? "GET").toUpperCase() === "GET" && url.endsWith("/card-categories")) {
+        reads += 1;
+        if (reads === 1) await new Promise<void>((release) => held.push(release));
+      }
+      return response;
+    });
+    // 第一笔：青绫纸 物件 → 法器（清单多法器、少物件）；第二笔：北衙 地点 → 法阵（再多法阵、少地点）。
+    act(() => session().setConceptId("k3"));
+    setCategory("法器");
+    await settle();
+    act(() => session().setConceptId("k4"));
+    setCategory("法阵");
+    await settle();
+    expect(reads).toBe(2);
+    expect(held).toHaveLength(1);
+    const fresh = ["人物", "势力", "法器", "法阵"];
+    expect(server.names("concept")).toEqual(fresh);
+    expect(session().planWork.cardCategories.filter((one) => one.kind === "concept").map((one) => one.name)).toEqual(fresh);
+
+    // 第一次那一份（还有地点、没有法阵）这时才回来：扔掉，不盖住第二次的。
+    await act(async () => {
+      held[0]();
+    });
+    await settle();
+    expect(session().planWork.cardCategories.filter((one) => one.kind === "concept").map((one) => one.name)).toEqual(fresh);
+    fireEvent.click(segment("分类"));
+    expect(
+      [...screen.getByRole("region", { name: "概念分类" }).querySelectorAll("[data-category-row]")].map((one) => one.getAttribute("aria-label")),
+    ).toEqual(fresh.map((name) => `概念分类 ${name}`));
+  });
+
   it("同一个分类第二张卡不重复；删最后一张：模板空的分类跟着没了，有模板的留着", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const { server } = open(bookWith({ templates: { 势力: "宗旨：" } }));
@@ -531,6 +571,29 @@ describe("设定卡分类 · 套模板", () => {
     expect(screen.queryByRole("status")).toBeNull();
     fireEvent.keyDown(document.body, { key: "z", metaKey: true });
     expect(within(worldMain()).getByLabelText("描述")).toHaveValue(`${FACTION}\n北衙的人。`);
+  });
+
+  it("模板按「这一类 + 名字」找：概念、关系各有一个「人物」、模板不一样——关系卡换成「人物」，套上的是关系那一份", async () => {
+    // 概念那一类的「人物」在清单前面（概念在前、关系在后）：只按名字找的话先撞上的是概念那一份。
+    const book = bookWith({ templates: { 人物: PERSON }, extra: [{ ...RELATION_PERSON, name: "人物", template: "起因：\n走向：" }] });
+    book.relations = book.relations.map((one) => (one.id === "rel2" ? { ...one, description: "" } : one));
+    const { server } = open(book);
+    act(() => {
+      session().setRelationId("rel2");
+      session().setSettingView("relation");
+      session().setWorldTimeId(null);
+    });
+    setCategory("人物");
+    await settle();
+    expect(server.relation("rel2")).toMatchObject({ type: "人物", description: "起因：\n走向：" });
+    expect(screen.getByRole("status")).toHaveTextContent("正文换成了『人物』的模板");
+    // 概念那一侧照旧拿概念那一份（新建一张「人物」卡）。
+    fireEvent.click(segment("分类"));
+    fireEvent.click(categoryRow("概念", "人物"));
+    fireEvent.click(within(worldMain()).getByRole("button", { name: "＋ 新建一张「人物」卡" }));
+    await settle();
+    const created = server.log.find((one) => one.method === "POST" && one.path === "/concepts");
+    expect(created?.body).toMatchObject({ type: "人物", description: PERSON });
   });
 
   it("关系卡也一样：分类、值、方向三格分开；换分类按同一条规矩套模板", async () => {
