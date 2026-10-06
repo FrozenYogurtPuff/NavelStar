@@ -11,6 +11,7 @@ import {
 } from "react";
 import { FLOAT_DRAG_THRESHOLD } from "../floatLayout";
 import { Caret, Glyph } from "../ui";
+import { imeComposing } from "../ime";
 
 /**
  * 浮窗侧栏「笔记」那一组整理用的几样零件（作者 09-29：「笔记支持文件夹，「+ 新建」点击后下面有下拉选项新建笔记和新建文件夹，可以多层次
@@ -312,8 +313,10 @@ export function FolderRenameRow({
         value={value}
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
+          // 输入法选字时的回车 / Esc 是给输入法的（`ime.ts`）。~~只在回车那一支认 `isComposing`~~：Esc 那一支没守，选字时按 Esc
+          // 撤掉拼了一半的字，改名跟着被取消；Safari 那一下回车也漏（只剩 keyCode 229）。
+          if (imeComposing(event)) return;
           if (event.key === "Enter") {
-            if (event.nativeEvent.isComposing) return;
             event.preventDefault();
             finish("commit", true);
             return;

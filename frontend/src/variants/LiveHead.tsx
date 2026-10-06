@@ -15,6 +15,7 @@ import { scrubIndexAt, scrubSegments, type LiveSection } from "../liveScrubber";
 import { useSession, type LiveProgressRow } from "../session";
 import { inkShade, inkWash, type CardStatus } from "../statusWords";
 import { DrawerCaret, Glyph, Spinner } from "../ui";
+import { imeComposing } from "../ime";
 import { adoptInOrder, batchStopNote } from "./liveBatch";
 
 /**
@@ -787,6 +788,8 @@ export function ReviseBox({ onSend, onCancel }: { onSend: (text: string) => void
   const [text, setText] = useState("");
   const empty = text.trim() === "";
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // 输入法选字时的键是给输入法的（`ime.ts`）：选字时按 Esc 是撤掉拼了一半的字，不是收起这个框、丢掉写好的话。
+    if (imeComposing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       event.stopPropagation();

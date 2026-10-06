@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { COMPOSING } from "../ime.testkit";
 import { cardOrderOf, CollabRound, groupProposals, processSteps, roundSteps, type RoundLookups } from "./CollabRound";
 import type { DirectionPick } from "./directions";
 import type { ChatFailure } from "./errors";
@@ -1177,6 +1178,21 @@ describe("「给方向」自带的「其他：我自己说」", () => {
     const picked = open();
     fireEvent.click(own());
     fireEvent.change(box() as HTMLElement, { target: { value: "再短一点" } });
+    fireEvent.keyDown(box() as HTMLElement, { key: "Enter", metaKey: true });
+    expect(picked).toEqual([[{ kind: "custom" }, "再短一点"]]);
+  });
+
+  /** 输入法选字时的键是给输入法的（`ime.ts`）：⌘+Enter 不发、Esc 不收框；~~只认 `isComposing`~~——Safari 那一下只剩 keyCode 229。 */
+  it.each(COMPOSING)("输入法选字时（%s）⌘+Enter 不发、Esc 不收框；不带选字标记的 ⌘+Enter 照发", (_name, composing) => {
+    const picked = open();
+    fireEvent.click(own());
+    fireEvent.change(box() as HTMLElement, { target: { value: "再短一点" } });
+
+    fireEvent.keyDown(box() as HTMLElement, { key: "Enter", metaKey: true, ...composing });
+    fireEvent.keyDown(box() as HTMLElement, { key: "Escape", ...composing });
+    expect(picked).toEqual([]);
+    expect(box()).toHaveValue("再短一点");
+
     fireEvent.keyDown(box() as HTMLElement, { key: "Enter", metaKey: true });
     expect(picked).toEqual([[{ kind: "custom" }, "再短一点"]]);
   });

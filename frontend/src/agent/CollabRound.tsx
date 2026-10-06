@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Chevron, Glyph } from "../ui";
+import { imeComposing } from "../ime";
 import { withoutIds } from "../contextList";
 import { relativeTime } from "./collabOutcome";
 import {
@@ -1452,7 +1453,8 @@ function Directions({
     onPick({ kind: "custom" }, draft);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    // 输入法选字时的键是给输入法的（`ime.ts`）。~~只认 `isComposing`~~：Safari 那一下只剩 keyCode 229。
+    if (imeComposing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       // 胶囊那一侧 Esc 还关着别的东西（同 `ReviseBox`），这一下只管这个框。

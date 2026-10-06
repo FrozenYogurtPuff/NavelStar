@@ -1,4 +1,5 @@
 import { useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { imeComposing } from "../ime";
 
 /** 同卡片上别的按钮（`ChangeListPanel` 的 `BUTTON`）。 */
 const BUTTON =
@@ -43,6 +44,8 @@ export function RejectNote({
     run();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    // 输入法选字时的键是给输入法的（`ime.ts`）：选字时按 Esc 是撤掉拼了一半的字，不是收起这个框、丢掉写好的理由。
+    if (imeComposing(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       // 胶囊那一侧 Esc 还关着别的东西（全屏编辑），这一下只管这个框。

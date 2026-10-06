@@ -25,6 +25,7 @@ import { SettingsModal } from "../settings/SettingsModal";
 import { currentContinuationSettings } from "../settings/collabStore";
 import { useAgentWrites, useModelSettings } from "../settings/store";
 import { Glyph } from "../ui";
+import { imeComposing } from "../ime";
 import {
   CollabRound,
   roundSteps,
@@ -1504,9 +1505,10 @@ function Composer({
           if (event.key !== "Enter" || event.shiftKey) return;
           /*
             **输入法正在拼字的那一下不算。** 作者敲「沈砚」按回车是在选候选词，那一
-            下当成发送，他每挑一个词就发半截话出去。这一条在中文书稿里躲不掉。
+            下当成发送，他每挑一个词就发半截话出去。这一条在中文书稿里躲不掉。~~只认 `isComposing`~~：Safari 选字确认
+            那一下只剩 keyCode 229（`ime.ts`）。
           */
-          if (event.nativeEvent.isComposing) return;
+          if (imeComposing(event)) return;
           /*
             送不出去的时候（空框、正在回答）也 `preventDefault`：Enter 从此**一律
             不换行**，换行只有 Shift+Enter 一条路。少一个「有时候回车会插一行、有时

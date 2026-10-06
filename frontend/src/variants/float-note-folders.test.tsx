@@ -9,6 +9,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import type { Note, NoteFolder, Work } from "../types";
 import { HOVER_EXPAND_MS } from "./FloatSidebar";
 import { VariantA } from "./VariantA";
+import { COMPOSING } from "../ime.testkit";
 import { workTextOf } from "./VariantAWrite";
 
 /**
@@ -339,6 +340,24 @@ describe("「＋ 新建」：下拉两项；文件夹行上那颗「＋」建在
       { method: "POST", url: "/api/note-folders", body: { id: made.id, title: "新建文件夹", parentId: null } },
       { method: "PATCH", url: `/api/note-folders/${made.id}`, body: { title: "甲" } },
     ]);
+  });
+
+  /** 输入法选字时那一下回车是在选词（`ime.ts`）：框还开着、名字没落；不带选字标记的回车照常落名。 */
+  it.each(COMPOSING)("改文件夹名：输入法选字时回车（%s）不落名，不带选字标记的回车落名", async (_name, composing) => {
+    stubNotesServer(folderBook);
+    mount();
+    const frame = newWindow();
+    choose(frame, "新建", "新建文件夹");
+    const box = within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" });
+    fireEvent.change(box, { target: { value: "甲" } });
+
+    fireEvent.keyDown(box, { key: "Enter", ...composing });
+    expect(within(sidebarOf(frame)).getByRole("textbox", { name: "文件夹名" })).toHaveValue("甲");
+
+    fireEvent.keyDown(box, { key: "Enter" });
+    expect(within(sidebarOf(frame)).queryByRole("textbox", { name: "文件夹名" })).toBeNull();
+    expect(session().planWork.noteFolders.some((one) => one.title === "甲")).toBe(true);
+    await flushWrites();
   });
 
   it("Esc 取消 = 保留默认名：不发 PATCH；清空了再回车也一样", async () => {

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { imeComposing } from "./ime";
 import { LAYER } from "./layers";
 import { focusables, trapTarget } from "./settings/focusTrap";
 
@@ -125,8 +126,9 @@ export function NameDialog({
           onChange={(event) => setValue(event.target.value)}
           onKeyDown={(event) => {
             if (event.key !== "Enter") return;
-            // 输入法正在拼字的那一下回车是在选候选词，不是确认（同协作输入框那一条）。
-            if (event.nativeEvent.isComposing) return;
+            // 输入法正在拼字的那一下回车是在选候选词，不是确认（同协作输入框那一条）。~~只认 `isComposing`~~：Safari 选字确认那一下
+            // 只剩 keyCode 229，见 `ime.ts`。
+            if (imeComposing(event)) return;
             event.preventDefault();
             confirm();
           }}

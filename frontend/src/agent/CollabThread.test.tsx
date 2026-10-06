@@ -1,6 +1,7 @@
 import { StrictMode, useState, type ReactNode } from "react";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { COMPOSING } from "../ime.testkit";
 import { RETRY_SAVE_ACTION } from "../packages/library";
 import { CollabThread, UNSAVED_BEFORE_ASK, type PendingAsk } from "./CollabThread";
 import { MODEL_NOT_CONFIGURED_SENTENCE } from "./errors";
@@ -2034,19 +2035,29 @@ describe("Enter 送出", () => {
     expect(screen.getByText("沈砚是谁？")).toBeInTheDocument();
   });
 
-  it("输入法在拼字的那一下 Enter 不算", async () => {
+  /**
+   * 两种说法都要认（`ime.ts`）：~~只测 `isComposing`~~——Safari 选字确认那一下只剩 keyCode 229，原来那条守卫漏了它。最后补一下不带
+   * 选字标记的 Enter：同一个框、同一句话照发，「不发」才不是框本来就发不出去。
+   */
+  it.each(COMPOSING)("输入法在拼字的那一下 Enter 不算（%s）；不带选字标记的 Enter 照发", async (_name, composing) => {
     const { fireEvent } = await import("@testing-library/react");
     const calls = stubBackend();
     const input = await box();
 
     fireEvent.change(input, { target: { value: "沈砚" } });
     await act(async () => {
-      fireEvent.keyDown(input, { key: "Enter", isComposing: true });
+      fireEvent.keyDown(input, { key: "Enter", ...composing });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
 
     expect(chatCalls(calls)).toHaveLength(0);
     expect(input).toHaveValue("沈砚");
+
+    await act(async () => {
+      fireEvent.keyDown(input, { key: "Enter" });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(chatCalls(calls)).toHaveLength(1);
   });
 
   it("空框按 Enter 不发", async () => {
