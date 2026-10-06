@@ -333,6 +333,8 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
 
   it("登记给胶囊的那一只 adopt 调的是 decideCard，主意和卡上那颗按钮一模一样", async () => {
     stub(pair());
+    // 这一条只问分派给了谁：写永远不落定，链停在第一步，不往下发 PATCH。
+    const settleWork = vi.fn(() => new Promise<boolean>(() => {}));
     const handles = new Map<string, LiveDeckHandle>();
     render(
       <ChangeListPanel
@@ -343,8 +345,7 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
         undoWork={NO_UNDO_WORK}
         timePoint={{ now: null, cardOverrides: {}, titleOf: () => null }}
         applyToWork={async () => true}
-        // 这一条只问分派给了谁：写永远不落定，链停在第一步，不往下发 PATCH。
-        settleWork={() => new Promise<boolean>(() => {})}
+        settleWork={settleWork}
         saveStatus="idle"
         activity={0}
         preview={{ itemId: null, toggle: () => {}, clear: () => {} }}
@@ -380,5 +381,13 @@ describe("胶囊停在这种卡上时，「应用」就是这一下（同一个 
     expect(fromCard[2]).toEqual(fromCapsule[2]);
     // 两处递的是同一双手：主意分派给的是同一个面板。
     expect(fromCard[0]).toBe(fromCapsule[0]);
+    /*
+      **两下各起了一条「一起采纳」的链，等它们都停稳了再收尾。** 每一条先打「应用变更前」那个点（桩里非 GET 晚 20ms 回），再写、
+      再在 `settleWork` 那里停住，紧跟着还有一下 `setAwaiting`。~~断言完就收尾~~：链比用例活得久——量过 20 次，用例结束那一刻两条链
+      一条都还没走到 `settleWork`；量过一次时间，是这一份的 `afterAll` 之后约 55ms 才走到。整套跑满时那一刻 jsdom 已经拆了，
+      `setAwaiting` 撞上 `window is not defined`，成了 vitest 的 Unhandled Rejection，verify 红（10-07 门槛第 1 遍）。
+      `settleWork` 被调过两次 = 两条链都停在了它上面，之后再没有别的动静。
+    */
+    await waitFor(() => expect(settleWork).toHaveBeenCalledTimes(2));
   });
 });
