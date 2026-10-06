@@ -1544,7 +1544,6 @@ describe("cards at a moment", () => {
 
   const concept = (id: string, overrides: Partial<Tensed>) => ({
     aliases: [],
-    addressForms: [],
     ...tensed(overrides),
     id,
     title: `设定 ${id}`,
