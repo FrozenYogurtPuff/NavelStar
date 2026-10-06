@@ -1,4 +1,5 @@
-import type { CardCategory, Work } from "../types";
+import type { CardCategory, WorkWithCategories } from "../cardCategoryTypes";
+import type { Work } from "../types";
 import type { WorkDto } from "./contract";
 
 /**
@@ -92,7 +93,7 @@ export type WorkLoadFailure =
   | { kind: "no_package_selected" };
 
 export type WorkLoadResult =
-  | { ok: true; work: Work }
+  | { ok: true; work: WorkWithCategories }
   | { ok: false; failure: WorkLoadFailure };
 
 /** `{"error": ..., "detail": ...}` — the shape every backend handler returns. */
@@ -153,7 +154,7 @@ function looksLikeWork(value: unknown): value is Work {
  * `type` 就是线上那个字（「怀疑」），不换的话屏幕上那条线没了字、卡上反倒挂一颗写着「怀疑」的分类标签。后端合进来之后这几格本来就在
  * （迁移已经换过了），这一层照旧原样交出去。
  */
-function withCardCategoryShape(work: Work): Work {
+function withCardCategoryShape(work: Work): WorkWithCategories {
   const raw = work as Work & { cardCategories?: unknown };
   const concepts = work.concepts.map((card) => {
     const { addressForms: _dropped, ...rest } = card as typeof card & { addressForms?: unknown };
@@ -164,7 +165,7 @@ function withCardCategoryShape(work: Work): Work {
   );
   return {
     ...work,
-    cardCategories: Array.isArray(raw.cardCategories) ? work.cardCategories : legacyCategories(concepts, relations),
+    cardCategories: Array.isArray(raw.cardCategories) ? (raw.cardCategories as CardCategory[]) : legacyCategories(concepts, relations),
     concepts,
     relations,
   };

@@ -3,6 +3,7 @@ import {
   defaultBeatColor,
   manuscriptCharacterCount,
 } from "./manuscript";
+import type { CardCategory, WorkWithCategories } from "./cardCategoryTypes";
 import type {
   Beat,
   Chapter,
@@ -61,6 +62,14 @@ const chapter3 = `雨落到第三更才停。沈砚站在巡夜司廊下，手�
 巡夜司不查文官私信。这是北衙与南衙心照不宣的界限。越过这条线，不是立功，是把脖子伸进别人的刀把里。
 
 可火光已经亮了。`;
+
+/** 样例书的分类清单：四张概念卡上用到的四个分类（照迁移的规矩：卡上已有的分类名全部进清单），模板都空着。关系卡都未分类。 */
+const SEED_CATEGORIES: CardCategory[] = [
+  { id: "cat-person", kind: "concept", name: "人物", template: "", position: 0 },
+  { id: "cat-faction", kind: "concept", name: "势力", template: "", position: 1 },
+  { id: "cat-object", kind: "concept", name: "物件", template: "", position: 2 },
+  { id: "cat-place", kind: "concept", name: "地点", template: "", position: 3 },
+];
 
 const seed: SeedWork = {
   notes: [],
@@ -377,12 +386,6 @@ const seed: SeedWork = {
     设定卡的分类清单（作者 10-06，`spec-card-categories.md`）。照迁移的规矩：卡上已有的分类名全部补进清单，模板空。概念卡四个分类按
     卡上第一次出现的先后；两条关系迁移后都是未分类，关系那一份是空的。
   */
-  cardCategories: [
-    { id: "cat-person", kind: "concept", name: "人物", template: "", position: 0 },
-    { id: "cat-faction", kind: "concept", name: "势力", template: "", position: 1 },
-    { id: "cat-object", kind: "concept", name: "物件", template: "", position: 2 },
-    { id: "cat-place", kind: "concept", name: "地点", template: "", position: 3 },
-  ],
   materials: [
     {
       id: "m1",
@@ -583,7 +586,8 @@ function normalize(source: SeedWork): Work {
   };
 }
 
-export const work: Work = normalize(seed);
+/** 样例书连同它的分类清单（夹具阶段 `cardCategories` 不在 `Work` 上，见 `cardCategoryTypes.ts`）。 */
+export const work: WorkWithCategories = { ...normalize(seed), cardCategories: SEED_CATEGORIES };
 
 /**
  * 空作品包——`python3 -m backend.seed <路径>` 不带 `--sample` 造出来的那个，
@@ -604,7 +608,6 @@ export const emptyWork: Work = {
   nodes: [],
   concepts: [],
   relations: [],
-  cardCategories: [],
   materials: [],
   notes: [],
   noteFolders: [],

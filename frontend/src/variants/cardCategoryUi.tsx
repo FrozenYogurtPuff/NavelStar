@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import type { LiveFaint, LiveRowMark } from "../liveShadow";
 import type { CardKind } from "../session";
-import type { CardCategory } from "../types";
+import type { CardCategory } from "../cardCategoryTypes";
 import { LiveCell } from "./liveShadowUi";
 
 /**

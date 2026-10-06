@@ -194,6 +194,7 @@ import type { LiveDeckHandle } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
 import { cardReveal, type CardRef } from "./cardTemplates";
 import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
+import type { CardCategory, WorkWithCategories } from "./cardCategoryTypes";
 import type {
   ContextEntry,
   ContextList,
@@ -206,7 +207,6 @@ import type {
   BeatRangeUpdate,
   BeatTextRange,
   ChangePreviewTarget,
-  CardCategory,
   Chapter,
   LiveShot,
   Concept,
@@ -673,7 +673,8 @@ export type Session = {
    * 说（fe-frozen2 C）——那一刻失败横条已经跟着旧世界收掉了，卡上不说就没有一处说。
    */
   workGeneration: number;
-  planWork: Work;
+  /** 夹具阶段带着分类清单（`cardCategoryTypes.ts`）；be 合进来之后 `Work` 自己就有这一格。 */
+  planWork: WorkWithCategories;
   /**
    * 此刻 — which story time applies where the author is writing. Derived from
    * the caret, not stored: the world page reads it so that opening a card
@@ -1740,7 +1741,7 @@ type SessionProviderProps = {
    * Renders against this work instead of reading one. Tests hand in the sample
    * book here so they stay synchronous; the app never passes it.
    */
-  work?: Work;
+  work?: Work & { cardCategories?: CardCategory[] };
 };
 
 /**
@@ -1930,7 +1931,7 @@ function SessionState({
   initialNodes,
   work: loadedWork,
   onExitWork,
-}: Omit<SessionProviderProps, "work"> & { work: Work; onExitWork?: () => void }) {
+}: Omit<SessionProviderProps, "work"> & { work: Work & { cardCategories?: CardCategory[] }; onExitWork?: () => void }) {
   /**
    * 载入的那个包，**存在 state 里而不是直接用 prop**。
    *
@@ -3080,7 +3081,7 @@ function SessionState({
     return true;
   };
 
-  const planWork = useMemo<Work>(
+  const planWork = useMemo<WorkWithCategories>(
     () => ({
       ...work,
       title: workTitle,
@@ -7130,7 +7131,7 @@ function SessionState({
     // 还没有表的那两个面板照旧由种子填（~~五个~~ → 两个，见 `withMockedPanels`：
     // `revisions` / `context` / `analysis` 三格背后已经没有面板了）——重载一次不该
     // 让剩下这两个变成空矩形。
-    const next = withMockedPanels(result.work);
+    const next = { ...withMockedPanels(result.work), cardCategories: result.work.cardCategories };
     setWorkState(next);
     setRevision(next.revision);
 
@@ -7149,7 +7150,7 @@ function SessionState({
     setConcepts(next.concepts.map(copyTensed));
     setRelations(next.relations.map(copyTensed));
     categoryReadRef.current += 1; // 换了一整本：还在路上的那一次清单读回来也作废
-    setCardCategories((next.cardCategories ?? []).map((one) => ({ ...one })));
+    setCardCategories(next.cardCategories.map((one) => ({ ...one })));
     setMaterials(next.materials.map((item) => ({ ...item })));
     setNotes(next.notes.map((item) => ({ ...item })));
     setNoteFolders(orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));

@@ -4,7 +4,7 @@ import { reloadAppearanceStore } from "../appearance";
 import { work } from "../fixture";
 import type { LiveTarget } from "../liveTarget";
 import { SessionProvider, useSession, type Session } from "../session";
-import type { CardCategory, Work } from "../types";
+import type { CardCategory, WorkWithCategories } from "../cardCategoryTypes";
 import { stubCardServer } from "./cardServer.testkit";
 import { VariantA } from "./VariantA";
 
@@ -26,7 +26,7 @@ const session = () => {
   return current;
 };
 
-function open(book: Work = work) {
+function open(book: WorkWithCategories = work) {
   current = null;
   const server = stubCardServer(book);
   const view = render(
@@ -77,7 +77,7 @@ const countOf = (element: Element | null) => element?.querySelector("[data-categ
 const looseCount = (kind: "concept" | "relation") => countOf(document.querySelector(`[data-uncategorized="${kind}"]`));
 
 /** 换几处分类：rel1 归到「人物关系」（关系那一类的分类），其余照样例书。 */
-function bookWith(change: { templates?: Record<string, string>; extra?: CardCategory[]; relationType?: Record<string, string> } = {}): Work {
+function bookWith(change: { templates?: Record<string, string>; extra?: CardCategory[]; relationType?: Record<string, string> } = {}): WorkWithCategories {
   return {
     ...work,
     relations: work.relations.map((one) => ({ ...one, type: change.relationType?.[one.id] ?? one.type })),

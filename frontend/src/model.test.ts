@@ -863,7 +863,6 @@ const goldenWork: Work = {
   nodes: [],
   concepts: [],
   relations: [],
-  cardCategories: [],
   materials: [],
   notes: [],
   noteFolders: [],

@@ -406,18 +406,7 @@ export type Relation = Tensed & {
   directed: boolean;
 };
 
-/**
- * 设定卡的一个分类（作者 10-06，`spec-card-categories.md`）：概念、关系各一份清单，有先后、可以带一段正文模板。卡上存的是分类的
- * **名字**（`Concept.type` / `Relation.type`），这一份是清单本身——后端保证卡上用到的名字都在里面（建卡、换分类带新名字自动加；
- * 某个分类最后一张卡没了且模板为空，自动删）。前端不自己维护这一份：写完读回来的就是对的。
- */
-export type CardCategory = {
-  id: string;
-  kind: "concept" | "relation";
-  name: string;
-  template: string;
-  position: number;
-};
+// 设定卡的分类清单（`CardCategory`）夹具阶段单放在 `cardCategoryTypes.ts`，理由写在那个文件抬头；be 合进来之后并回这里。
 
 export type Material = {
   id: string;
@@ -552,8 +541,6 @@ export type Work = {
   nodes: PlanNode[];
   concepts: Concept[];
   relations: Relation[];
-  /** 设定卡的分类清单（概念、关系两类混在一起，各自按 `position` 排）。 */
-  cardCategories: CardCategory[];
   materials: Material[];
   notes: Note[];
   noteFolders: NoteFolder[];

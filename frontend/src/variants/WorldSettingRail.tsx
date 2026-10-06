@@ -3,7 +3,8 @@ import { setAppearance, useWorldNowOnly } from "../appearance";
 import { conceptGhostsOf, liveFieldsOf, liveShadowOf, liveValueMarkOf, type LiveConceptGhost, type LiveFaint, type LiveRowMark } from "../liveShadow";
 import { conceptTitle, pointRank, project, relationLabel, relationsOf } from "../model";
 import { useSession, type CardCategoryChange, type CardKind } from "../session";
-import type { CardCategory, Concept, Relation, Work } from "../types";
+import type { CardCategory, WorkWithCategories } from "../cardCategoryTypes";
+import type { Concept, Relation, Work } from "../types";
 import { Caret, Glyph } from "../ui";
 import { CategoryField, CategoryTag, RelationArrow, UNCATEGORIZED } from "./cardCategoryUi";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
@@ -28,7 +29,7 @@ export const SETTING_SEGMENTS: readonly { id: SettingSegment; label: string }[] 
 const KIND_WORD: Record<CardKind, string> = { concept: "概念", relation: "关系" };
 
 /** 一类分类按清单的先后。 */
-export function categoriesOf(work: Work, kind: CardKind): CardCategory[] {
+export function categoriesOf(work: WorkWithCategories, kind: CardKind): CardCategory[] {
   return work.cardCategories.filter((one) => one.kind === kind).sort((a, b) => a.position - b.position);
 }
 
@@ -68,7 +69,7 @@ type SortId = (typeof SORTS)[number]["id"];
  * 跟着当前那一档排序走」）：三档跑同一个比较器，喂进去的那一列多几行；采纳之后新卡 `push` 进概念那一列，所以绿影接在真实的概念后面、关系
  * 前面，三档都是稳定排序，同键时排在哪儿就是采纳之后它会在的地方。
  */
-export function CardList({ currentWork, query }: { currentWork: Work; query: string }) {
+export function CardList({ currentWork, query }: { currentWork: WorkWithCategories; query: string }) {
   const session = useSession();
   const at = session.worldTimeId;
   const nowOnly = useWorldNowOnly();
@@ -325,7 +326,7 @@ function hasField(mark: (LiveRowMark & LiveFaint) | undefined, key: string): boo
  * **清单不在前端维护**（作者 10-06「自动跟着卡走」）：这里画的就是读回来的 `cardCategories`；建卡、换分类、删卡之后后端自动加 / 删，
  * 写入落定后整份读回来。
  */
-export function CategoryList({ currentWork, query }: { currentWork: Work; query: string }) {
+export function CategoryList({ currentWork, query }: { currentWork: WorkWithCategories; query: string }) {
   const session = useSession();
   const selected = selectedCategory(currentWork, session.cardCategoryId);
   return (
@@ -344,7 +345,7 @@ export function CategoryList({ currentWork, query }: { currentWork: Work; query:
 }
 
 /** 中间那一块该画哪个分类：点过的那个还在就是它，否则概念那一组第一个，再否则关系那一组第一个。 */
-export function selectedCategory(work: Work, id: string | null): CardCategory | undefined {
+export function selectedCategory(work: WorkWithCategories, id: string | null): CardCategory | undefined {
   return (
     work.cardCategories.find((one) => one.id === id) ??
     categoriesOf(work, "concept")[0] ??
@@ -359,7 +360,7 @@ function CategoryGroup({
   selectedId,
 }: {
   kind: CardKind;
-  currentWork: Work;
+  currentWork: WorkWithCategories;
   query: string;
   selectedId: string | null;
 }) {

@@ -1,5 +1,6 @@
 import { vi } from "vitest";
-import type { CardCategory, Concept, Relation, Work } from "../types";
+import type { CardCategory, WorkWithCategories } from "../cardCategoryTypes";
+import type { Concept, Relation } from "../types";
 
 /**
  * 设定卡分类那一单（作者 10-06，`spec-card-categories.md`）的假后端：照 spec 的规矩在内存里管设定卡、关系卡和分类清单，会话发出去的
@@ -24,7 +25,7 @@ export type Sent = { method: string; path: string; body: unknown };
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-export function stubCardServer(work: Work) {
+export function stubCardServer(work: WorkWithCategories) {
   let concepts: Concept[] = clone(work.concepts);
   let relations: Relation[] = clone(work.relations);
   let categories: CardCategory[] = clone(work.cardCategories);
