@@ -100,29 +100,15 @@ async function sweep(page: Page, where: string) {
 const backgroundOf = (locator: Locator) => locator.evaluate((node) => getComputedStyle(node).backgroundColor);
 
 test.describe("line-clamp 压得住", () => {
-  test("不在 live：计划页左栏节点那一行一行、时间轴 / 世界观各屏的 line-clamp 都不超行", async ({ page }) => {
+  /*
+    ~~「计划页左栏节点那一行一行」~~：左栏那棵节点树 2026-10-06 随故事线换成大纲删掉了（左栏只剩线胶囊）；大纲里每一行的标题、摘要是
+    会长高的输入框，不压行数，计划页这一屏没有 line-clamp 可量。这一条留下时间轴 / 世界观三屏。
+  */
+  test("不在 live：时间轴 / 世界观各屏的 line-clamp 都不超行", async ({ page }) => {
     const world = await startSampleWorld();
     try {
       await page.goto(world.baseURL);
       await page.getByRole("button", { name: "故事计划", exact: true }).click();
-      // 节点那一行（`VariantA` 节点树，`line-clamp-1`）：样例里有正文长过一行的（改之前摆了 2–3 行）。
-      const rail = page.getByRole("complementary").first();
-      const rows = rail.locator('[class~="line-clamp-1"]');
-      await expect(rows.first()).toBeVisible();
-      const clipped: string[] = [];
-      for (const one of await rows.all()) {
-        const seen = await clampOf(one);
-        if (seen === null) continue;
-        expect(seen.height, JSON.stringify(seen)).toBeLessThanOrEqual(seen.lineHeight + 1);
-        if (seen.content > seen.lineHeight + 1) clipped.push(seen.text);
-      }
-      // 前提：至少有一行的字真的长过一行（不然这一条问不出东西）。
-      expect(clipped.length).toBeGreaterThan(0);
-      await expectClamped(rail.locator('[class~="line-clamp-1"]', { hasText: "让读者先看见墨点" }), 1);
-      await page.mouse.move(1430, 890);
-      await page.screenshot({ path: resolve(SHOTS, "1-plan-rows.png"), animations: "disabled" });
-      const plan = await sweep(page, "故事计划");
-
       await page.getByRole("button", { name: "时间轴", exact: true }).click();
       await page.locator('[data-row-id="t1"] button').click();
       const timeline = await sweep(page, "时间轴");
@@ -132,7 +118,7 @@ test.describe("line-clamp 压得住", () => {
       await page.getByRole("button", { name: "参考资料", exact: true }).click();
       const materials = await sweep(page, "世界观 · 参考资料");
       // 记账：每一屏都量到了东西。
-      for (const [where, seen] of Object.entries({ plan, timeline, cards, materials })) {
+      for (const [where, seen] of Object.entries({ timeline, cards, materials })) {
         expect(seen.measured, `${where} 一个 line-clamp 都没量到`).toBeGreaterThan(0);
       }
     } finally {
@@ -140,7 +126,7 @@ test.describe("line-clamp 压得住", () => {
     }
   });
 
-  test("live 改节点正文（长、好几行）：左栏那一行一行，链上那张卡三行", async ({ page }) => {
+  test("live 改节点正文（长、好几行）：故事线大纲那一行的摘要预览一行", async ({ page }) => {
     const world = await enterLive(page, {
       tool: "propose_plan_node",
       args: {
@@ -155,13 +141,10 @@ test.describe("line-clamp 压得住", () => {
       },
     });
     try {
-      // 节点那一行（左栏那棵树，`line-clamp-1`）、链上那张卡（`line-clamp-3`）：两处正文预览都在画 diff。
-      const row = page.getByRole("complementary").first().locator("[data-live-preview]");
+      // 大纲那一行的摘要预览（`line-clamp-1`）在画 diff。~~左栏那棵树那一行、链上那张卡（`line-clamp-3`）~~：2026-10-06 换成大纲。
+      const row = page.getByRole("tree", { name: "故事线大纲" }).locator("[data-live-preview]");
       await expect(row).toHaveCount(1);
       await expectClamped(row, 1);
-      const card = page.locator("article [data-live-preview]");
-      await expect(card).toHaveCount(1);
-      await expectClamped(card, 3);
       await page.mouse.move(1430, 890);
       await page.screenshot({ path: resolve(SHOTS, "2-live-node-previews.png"), animations: "disabled" });
     } finally {
@@ -195,20 +178,16 @@ test.describe("line-clamp 压得住", () => {
 });
 
 test.describe("live 记号那一行的底色", () => {
-  test("计划页：挪走的那个节点，左栏那一行、链上那张卡都是删除那一档的红底（不是选中的黄、常驻的 #fffdf9）", async ({ page }) => {
+  test("计划页：挪走的那个节点，故事线大纲那一行是删除那一档的红底（不是选中的黄）", async ({ page }) => {
     const world = await enterLive(page, {
       tool: "propose_plan_node",
       args: { action: "move", id: "n1", line_id: null, parent_id: null, after_id: "n3", title: null, body: null, rationale: "底色" },
     });
     try {
-      const rail = page.getByRole("complementary").first();
-      const row = rail.locator("button", { hasText: "沈砚入巡夜司" }).filter({ hasText: "挪走" });
-      await expect(row).toHaveCount(1);
-      // 这一行和那张卡不选中也带着常驻底色（`#fffdf9`），选不选中改之前都盖得住记号；落点选中它这件事在 `live-structure.test.tsx` 里断。
+      // ~~左栏那一行、链上那张卡~~：2026-10-06 起是大纲那一行。落点选中它（选中是黄底），记号那一档盖得住。
+      const row = page.getByRole("tree", { name: "故事线大纲" }).locator('[data-outline-row="n1"]');
+      await expect(row.getByText("挪走")).toBeVisible();
       expect(await backgroundOf(row)).toBe(REMOVED);
-      const card = page.locator("article", { hasText: "沈砚入巡夜司" }).filter({ hasText: "挪走" });
-      await expect(card).toHaveCount(1);
-      expect(await backgroundOf(card)).toBe(REMOVED);
       await page.mouse.move(1430, 890);
       await page.screenshot({ path: resolve(SHOTS, "4-live-node-row-and-card.png"), animations: "disabled" });
     } finally {

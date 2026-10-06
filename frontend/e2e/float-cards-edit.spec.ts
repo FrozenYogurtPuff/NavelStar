@@ -213,7 +213,8 @@ test("浮窗里改计划节点正文（textarea 点得进去、打得进字）�
   await win.screenshot({ path: resolve(SHOTS, "3-float-edits-node-body.png") });
 
   await win.getByRole("button", { name: "在主界面打开" }).click();
-  await expect(page.getByRole("textbox", { name: "节点正文" })).toHaveValue(
+  // ~~「节点正文」~~：故事线 2026-10-06 换成大纲，右边详情栏那一框叫「摘要」（同大纲每一行底下那一格）。
+  await expect(page.getByRole("complementary", { name: "节点详情" }).getByRole("textbox", { name: "摘要", exact: true })).toHaveValue(
     "同一手法要用五次，读者第五次才该看懂。第三次要换一个见证人。",
   );
   await expect

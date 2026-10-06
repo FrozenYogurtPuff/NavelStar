@@ -2162,6 +2162,35 @@ export function reorderPlanNodes(
   return send(`/story-lines/${id(lineId)}/node-order`, "PUT", body);
 }
 
+/**
+ * 把一个节点**连同整棵子树**挪到 `lineId` 那条线、`parentId` 底下（`null` = 顶层），排在兄弟 `afterId` 后面（`null` = 排第一个）；
+ * 换线时子孙一起换线，两边那一组兄弟的次序后端重排成连续的。大纲上的缩进、提级、拖动（换上级 / 换线）都走它（作者 10-06，大纲转
+ * 正式版）；同一组兄弟里换先后照旧走 `reorderPlanNodes`。
+ *
+ * 拒绝（`backend/plan.py` 的 `move_plan_node`）：节点 / 线不存在 404；上级不在这条线上、挪进自己或子孙、`afterId` 不是新那一组的
+ * 兄弟 422。三种都是普通的写失败：界面回到挪之前、说一句人话（写入链的回滚）。
+ */
+export type PlanNodeMoveBody = Body<"post_plan_node_move_plan_nodes__node_id__move_post">;
+
+export function movePlanNode(
+  nodeId: string,
+  body: PlanNodeMoveBody,
+): Promise<WriteResult> {
+  return send(`/plan-nodes/${id(nodeId)}/move`, "POST", body);
+}
+
+/**
+ * 照一张墓碑原样复原（作者在大纲上删了节点又按 ⌘Z）。删的时候带 `?tombstone=1` 拿到墓碑 id（`deletePlanNode`），复原就交这个 id，
+ * 不带请求体。成功回 revision；墓碑不在是 404；409 三种，`error` 分得开、`detail` 都是人话：`already_restored`（复原过了）、
+ * `already_modified`（删掉之后那一块又被动过，复原不了原样）、`unsupported_kind`（不是计划节点那一种）。
+ *
+ * 和提议卡撤回那条（`restoreRemovedChange`，`/change-items/{id}/restore-removed`）是同一份后端复原，只是不经过提议卡。只交作者
+ * 自己在大纲上那一笔删除拿到的墓碑：AI 提议卡上的墓碑归那张卡撤回，从这里复原会绕过它（卡上照旧写着「已采纳」）。
+ */
+export function restoreTombstone(tombstoneId: string): Promise<WriteResult> {
+  return send(`/tombstones/${id(tombstoneId)}/restore`, "POST");
+}
+
 export function createTextRef(
   nodeId: string,
   body: TextRefCreateBody,

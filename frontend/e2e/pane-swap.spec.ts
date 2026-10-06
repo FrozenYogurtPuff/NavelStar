@@ -260,13 +260,14 @@ test("故事计划页：换过去，各视图自己的左栏留在最左边，�
   await swapButton(page).click();
   await expect.poll(async () => (await stored(page)).panesSwapped).toBe(true);
 
-  // 故事线：那条左栏 272 宽贴着窗口左边，协作栏从它右沿铺到右边那一格，右边那一格 720 宽贴着窗口右边。
+  // 故事线：那条左栏 208（~~272~~：2026-10-06 换成大纲，左栏只剩线胶囊）宽贴着窗口左边，协作栏从它右沿铺到右边那一格，右边那一格
+  // 720 宽贴着窗口右边。
   const rail = await box(lines);
   const side = await box(collab(page));
   const center = page.locator('[data-swap-cell="center"]');
   const body = await box(center);
   expect(Math.round(rail.x)).toBe(0);
-  expect(Math.round(rail.width)).toBe(272);
+  expect(Math.round(rail.width)).toBe(208);
   expect(Math.round(side.x)).toBe(Math.round(right(rail)));
   expect(Math.round(right(side))).toBe(Math.round(body.x));
   expect(Math.round(right(body))).toBe(WIDTH);
@@ -279,11 +280,13 @@ test("故事计划页：换过去，各视图自己的左栏留在最左边，�
   // 348 比 720 宽，右边那一格横向滚~~（作者 2026-10-01：被挤窄的情况没考虑过，CONTROL 定：窄了换摆法、不整块横滚）。左栏照常点得动。
   const [scrollWidth, clientWidth] = await center.evaluate((el) => [el.scrollWidth, el.clientWidth]);
   expect(scrollWidth).toBeLessThanOrEqual(clientWidth);
-  const details = await box(page.getByText("节点详情"));
+  // 详情那一格（~~「节点详情」那几个字~~：大纲右边那一栏没选中时是一句「点大纲里的一个节点……」，按那一格认）。
+  const details = await box(page.locator("[data-plan-details]"));
   expect(details.x).toBeGreaterThanOrEqual(body.x);
   expect(right(details)).toBeLessThanOrEqual(WIDTH);
-  await lines.getByRole("button", { name: "主线", exact: true }).click();
-  await expect(lines.getByRole("button", { name: "主线", exact: true })).toHaveAttribute("aria-pressed", "true");
+  // 胶囊上带着节点数（「主线 6」），名字按开头认。
+  await lines.getByRole("button", { name: /^主线\s*\d*$/ }).click();
+  await expect(lines.getByRole("button", { name: /^主线\s*\d*$/ })).toHaveAttribute("aria-pressed", "true");
   await page.mouse.move(700, 450);
   await shoot(page, "3-plan-swapped.png");
 

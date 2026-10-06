@@ -233,7 +233,7 @@ export function liveChangedLabel(mark: (LiveRowMark & LiveFaint) | undefined, sh
 }
 
 /**
- * 列表那一行**一两行的预览**那一格（章树那一行的章纲预览、计划节点那一行 / 链上那张卡的正文预览）：live 正看着的这一条要是把这一格
+ * 列表那一行**一两行的预览**那一格（章树那一行的章纲预览、计划节点那一行的摘要预览——~~链上那张卡~~ 2026-10-06 取消了）：live 正看着的这一条要是把这一格
  * 那一整段换了一份（整格 value：改章纲、改节点正文），就画它的逐字 diff，没在改就照原样（`children`）。CONTROL 10-05：「作者给的样板
  * 就是『资料那一行的何时参考（一行预览）要画 diff』，同一个道理。」
  *
@@ -388,37 +388,15 @@ export function LiveGhostRow({
   );
 }
 
-/**
- * 新位置那一张绿影卡：故事计划页中间那一条链上的形状。
- *
- * 和 `LiveGhostRow` 是**同一件事的两个形状**——树上那一条是一行，链上这一条要排在
- * 真实的卡中间、和它们一样高，摆成一行就把整条链撑歪了。红绿两色、「挪到这里 /
- * 提议新增」那句话、以及「不可点、不进 tab 顺序、没有任何写入口」三样一字不差：
- * 同一条提议在两处该长得像同一件事。
- */
-export function LiveGhostCard({ ghost }: { ghost: LiveGhost }) {
-  return (
-    <LiveHit
-      ghost={ghost.title}
-      className="flex min-h-[214px] w-[220px] min-w-[220px] flex-none flex-col rounded-[20px] border border-dashed border-[#a8cdb4] bg-[#dff0e2] p-4 text-[#2f6b41]"
-    >
-      <span className="flex min-w-0 flex-1 flex-col">
-      <span className="text-[11px] font-semibold tracking-[0.08em]">
-        {ghost.moved ? "挪到这里" : "提议新增"}
-      </span>
-      <span className="mt-1 line-clamp-2 text-[16px] font-medium leading-5">{ghost.title}</span>
-        {ghost.note !== "" && (
-          <span className="mt-1 line-clamp-3 text-[12px] leading-4 opacity-70">{ghost.note}</span>
-        )}
-      </span>
-    </LiveHit>
-  );
-}
+/*
+  ~~`LiveGhostCard`：新位置那一张绿影卡，故事计划页中间那一条链上的形状~~——那条链（横向「当前层」卡片）2026-10-06 随故事线换成大纲
+  取消了（作者），大纲上的绿影是一行（`outline/OutlineWorkbench.tsx` 的 `OutlineGhost`，同 `LiveGhostRow` 那一套颜色和那句话）。
+*/
 
 /**
  * 新位置那一颗绿影胶囊：故事计划页线那一栏、大纲页快速道上那一排胶囊的形状（提议卡 fe-newkinds）。
  *
- * 和 `LiveGhostRow` / `LiveGhostCard` 是**同一件事的第三个形状**——胶囊要排在真实的胶囊中间、和它们一样高，摆成一整行就把
+ * 和 `LiveGhostRow`（~~`LiveGhostCard`~~）是**同一件事的另一个形状**——胶囊要排在真实的胶囊中间、和它们一样高，摆成一整行就把
  * 那一排撑散了。红绿两色、「挪到这里 / 提议新增」那句话、以及「不可点、不进 tab 顺序、没有任何写入口」三样一字不差：同一条
  * 提议在几处该长得像同一件事。新添的线带着提议里那一格颜色（`LiveGhost.color`），和真实的胶囊一样在名字前面摆一个点。
  */

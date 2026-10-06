@@ -11,8 +11,8 @@ import { expect, test } from "./fixtures";
  * 故事线层次，会让人困惑」）。
  *
  * jsdom 那一半（`src/variants/VariantA.test.tsx`「空包上的故事线视图」）问的是渲染分支和会话交出来的 `lineId`；
- * 这里问的是桩答不了的：真包、真后端上，空包打开就是那一句、没有插入位；在左栏建一条线，中间当场换成节点那一组；
- * 插一个节点，**库里**多出一行、挂在刚建的那条线上。
+ * 这里问的是桩答不了的：真包、真后端上，空包打开就是那一句、没有插入位；在左栏建一条线，中间当场换成大纲（2026-10-06 起故事线
+ * 就是大纲，~~节点那一组~~）；写第一个节点，**库里**多出一行、挂在刚建的那条线上。
  *
  * 不拦网络（README 第 1 条）。截图放 `.tmp/plan-empty-lines/`：空包的故事线视图、建完第一条线之后各一张；另有三张
  * `other-*.png` 是同一个空包上大纲 / 时间轴 / 时序图的样子，给 CONTROL 定「别的视图有没有空架子」那一条用，不断言。
@@ -54,11 +54,11 @@ test("空包的故事线视图：中间只有一句话、没有插入位 → 左
   await expect(page.getByText("还没有卷章。这个包是空的——从下面三件事里挑一件开始，顺序随你。")).toBeVisible();
   await page.getByRole("button", { name: "故事计划", exact: true }).click();
 
-  // —— 空包：中间只有那一句；没有插入位、没有「当前层」、右边没有节点详情 ——
+  // —— 空包：中间只有那一句；没有添节点的钮、没有大纲（~~「当前层」~~）、右边没有节点详情 ——
   const pane = storyLinePane(page);
   await expect(pane.getByText(EMPTY_LINES, { exact: true })).toBeVisible();
-  await expect(pane.getByRole("button", { name: /插入节点/ })).toHaveCount(0);
-  await expect(pane.getByText("当前层", { exact: true })).toHaveCount(0);
+  await expect(pane.getByRole("button", { name: /插入节点|这条线还没有节点|在末尾添节点/ })).toHaveCount(0);
+  await expect(pane.getByRole("tree", { name: "故事线大纲" })).toHaveCount(0);
   await expect(pane.locator("[data-plan-details]")).toHaveCount(0);
   await expect(pane.getByText(/插入位按下去不会有节点落下来/)).toHaveCount(0);
   expect(planOnDisk(world.packagePath)).toEqual({ lines: [], nodes: [] });
@@ -78,18 +78,17 @@ test("空包的故事线视图：中间只有一句话、没有插入位 → 左
   await page.getByRole("button", { name: "故事线", exact: true }).click();
   await expect(pane.getByText(EMPTY_LINES, { exact: true })).toBeVisible();
 
-  // —— 左栏建一条线：中间当场换成节点那一组 ——
+  // —— 左栏建一条线：中间当场换成大纲，画着这条线（~~「线名 · 根层」「当前层」~~）——
   await page.getByRole("textbox", { name: "新建故事线" }).fill(LINE);
   await page.getByRole("button", { name: "确认新建故事线" }).click();
   await expect(pane.getByText(EMPTY_LINES, { exact: true })).toHaveCount(0);
-  await expect(pane.getByText(`${LINE} · 根层`, { exact: true })).toBeVisible();
-  await expect(pane.getByText("当前层", { exact: true })).toBeVisible();
+  await expect(pane.getByRole("tree", { name: "故事线大纲" }).getByRole("region", { name: LINE, exact: true })).toBeVisible();
   await expect(pane.locator("[data-plan-details]")).toBeVisible();
   await expect.poll(() => planOnDisk(world.packagePath).lines.map((line) => line.title)).toEqual([LINE]);
   const lineId = planOnDisk(world.packagePath).lines[0].id;
 
-  // —— 插一个节点：真的建出来，库里挂在这条线的根层 ——
-  const slot = pane.getByRole("button", { name: "在第 1 个位置插入节点", exact: true });
+  // —— 写第一个节点（~~「在第 1 个位置插入节点」~~：空线上那一行「从这里写第一个」）：真的建出来，库里挂在这条线的根层 ——
+  const slot = pane.getByRole("button", { name: /这条线还没有节点/ });
   await expect(slot).toHaveCount(1);
   await slot.click();
   await expect(pane.getByText("1 个节点", { exact: true })).toBeVisible();

@@ -255,18 +255,20 @@ describe("live · 新添一章（带章纲）落在空书 / 空卷里", () => {
 
 /*
   第 4 条自查里修的那一处：故事计划中间那条节点链，**这一层一个真节点都没有时整块换成虚线框**（`NodeChain` 的 ~~`nodes.length === 0`~~
-  那一支），绿影没有地方画。空线上新添第一个节点，屏幕上一张卡都没有。
+  那一支），绿影没有地方画。空线上新添第一个节点，屏幕上一张卡都没有。2026-10-06 故事线换成大纲（`outline/OutlineWorkbench.tsx`），
+  同一个毛病在大纲上是空线那一行「这条线还没有节点，从这里写第一个」：有影子时那一行换成绿影。
 */
-describe("live · 空线上新添第一个节点（故事计划中间那条链）", () => {
+describe("live · 空线上新添第一个节点（故事线大纲）", () => {
   const book: Work = {
     ...sample,
     lines: [...sample.lines, { id: "l3", position: sample.lines.length, title: "空线", color: "#5b8def" }],
   };
-  const chain = () => document.querySelector<HTMLElement>("main");
+  const outline = () => document.querySelector<HTMLElement>('[role="tree"]');
+  const emptyLine = () => within(outline() as HTMLElement).queryByRole("button", { name: /这条线还没有节点/ });
 
-  it("链上画那张绿影卡，不是「从这里开始添加节点」那个虚线框；退出 live 回到虚线框", async () => {
+  it("空线那一块画那一行绿影，不是「从这里写第一个」那一行；退出 live 回到那一行", async () => {
     /*
-      证伪：把 `NodeChain` 里「有影子就画影子」那一支拿掉（空层一律虚线框）——红在第一句 `querySelector`。
+      证伪：把 `lineBody` 里「有影子就画影子」那一支拿掉（空线一律那一行）——红在第一句 `querySelector`。
     */
     await open(book);
     queue([
@@ -277,12 +279,13 @@ describe("live · 空线上新添第一个节点（故事计划中间那条链�
         base: { siblings: [] },
       }),
     ]);
-    await waitFor(() => expect(chain()?.querySelector('[data-live-ghost="第一个节点"]')).not.toBeNull());
-    expect(within(chain() as HTMLElement).queryByText("从这里开始添加节点")).toBeNull();
+    await waitFor(() => expect(outline()?.querySelector('[data-live-ghost="第一个节点"]')).not.toBeNull());
+    expect(outline()?.querySelector('[data-live-ghost="第一个节点"]')?.closest('section[aria-label="空线"]')).not.toBeNull();
+    expect(emptyLine()).toBeNull();
 
     act(() => session().liveExit());
-    await waitFor(() => expect(chain()?.querySelector('[data-live-ghost="第一个节点"]')).toBeNull());
-    expect(within(chain() as HTMLElement).getByText("从这里开始添加节点")).toBeInTheDocument();
+    await waitFor(() => expect(outline()?.querySelector('[data-live-ghost="第一个节点"]')).toBeNull());
+    expect(emptyLine()).toBeInTheDocument();
   });
 });
 

@@ -2,12 +2,15 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { StoryLineDeleteImpact } from "../api/writes";
 import { work } from "../fixture";
-import { SessionProvider } from "../session";
+import { SessionProvider, useSession, type Session } from "../session";
 import type { Work } from "../types";
 import { VariantA } from "./VariantA";
 
 /**
  * 故事计划页左边那一栏：删一条线、按线收窄这棵树、和空线上那颗添加按钮落在哪。
+ *
+ * **2026-10-06 起「故事线」那一格是竖向大纲**（`outline/OutlineWorkbench.tsx`）：左栏只剩线的胶囊和建线框，每条线的段头（连同删线的
+ * ×）和底下的节点挪进了中间那棵大纲；节点标题是可以直接改的框，所以认节点认的是框里的值（`displayed`），不是一段字。判据照旧。
  *
  * 三件都是作者 2026-09-09 实测报回来的：
  *
@@ -109,29 +112,55 @@ function openPlan(source: Work = work) {
   );
 }
 
+/** 同上，另把会话交出来（问「会话里正在排哪条线」用）。 */
+function openPlanCapturing(source: Work = work): () => Session {
+  const seen: { current: Session | null } = { current: null };
+  function Capture() {
+    seen.current = useSession();
+    return null;
+  }
+  render(
+    <SessionProvider work={source} initialSurface="plan">
+      <Capture />
+      <VariantA />
+    </SessionProvider>,
+  );
+  return () => seen.current!;
+}
+
 const rail = () => screen.getByRole("complementary", { name: "故事线" });
 
-/** 左栏最上面那一排胶囊。拿「全部」当锚点找它——那一颗永远在，且永远在最左边。 */
+/** 中间那棵大纲：每条线一段（段头 + 节点）。 */
+const outline = () => screen.getByRole("tree", { name: "故事线大纲" });
+
+/** 左栏那一列胶囊。拿「全部」当锚点找它——那一颗永远在，且永远在最上面。 */
 const capsuleRow = (): HTMLElement => {
-  const all = within(rail()).getByRole("button", { name: "全部" });
-  if (all.parentElement === null) throw new Error("「全部」没有落在一行里");
+  const all = within(rail()).getByRole("button", { name: /^全部\d*$/ });
+  if (all.parentElement === null) throw new Error("「全部」没有落在一列里");
   return all.parentElement;
 };
 
 const capsules = () =>
   within(capsuleRow()).getAllByRole("button") as HTMLButtonElement[];
 
+/** 胶囊的名字后面跟着这条线有几个节点（「主线6」），按名字开头认。 */
 const capsule = (name: string) =>
-  within(capsuleRow()).getByRole("button", { name });
+  within(capsuleRow()).getByRole("button", { name: new RegExp(`^${name}\\d*$`) });
 
-/** 左栏里这条线那一段的段头（那颗 × 就长在它上面）。 */
+/** 胶囊上印的线名（去掉后面那个数）。 */
+const capsuleName = (button: HTMLElement) => (button.textContent ?? "").replace(/\d+$/, "");
+
+/** 大纲里这条线那一段的段头（那颗 × 就长在它上面）。 */
 const lineDelete = (title: string) =>
-  within(rail()).getByRole("button", { name: `删除故事线「${title}」` });
+  within(outline()).getByRole("button", { name: `删除故事线「${title}」` });
 
 const lineSections = () =>
-  within(rail())
+  within(outline())
     .queryAllByRole("button", { name: /^删除故事线「/ })
     .map((button) => button.getAttribute("aria-label"));
+
+/** 大纲里有没有这个节点（标题在框里，认框里的值）。 */
+const displayed = (title: string) => within(outline()).queryByDisplayValue(title);
 
 const asked = () => vi.mocked(window.confirm);
 const promptSaid = () => String(asked().mock.calls[0][0]);
@@ -160,7 +189,7 @@ describe("故事计划 · 左栏 · 删一条线", () => {
    * 把删混进去，一次滑过去点过滤就可能删掉一条线。另一半是 DOM 的老规矩——× 不许
    * 是另一颗按钮的孩子，浏览器里没有「按钮套按钮」这回事，同创作页那颗 ↗ 与 ×。
    */
-  it("× 在段头上，胶囊那一排一颗都没有，而且不套在别的按钮里", () => {
+  it("× 在段头上，胶囊那一列一颗都没有，而且不套在别的按钮里", () => {
     stubServer();
     openPlan();
 
@@ -175,22 +204,23 @@ describe("故事计划 · 左栏 · 删一条线", () => {
     const button = lineDelete("主线");
     // `closest("button")` 从自己开始往上找：找回它自己就是「上头没有别的按钮」。
     expect(button.closest("button")).toBe(button);
-    expect(button.parentElement?.textContent).toContain("主线");
+    // 长在这条线的段头上（大纲那一段的 header；× 和「＋ 在末尾添节点」在段头右边那一小块里）。
+    expect(button.closest("header")?.textContent).toContain("主线");
   });
 
   it("点头之后这条线和它底下的节点一起从左栏消失", async () => {
     const calls = stubServer();
     vi.spyOn(window, "confirm").mockReturnValue(true);
     openPlan();
-    expect(within(rail()).getByText("北衙抄档旧事")).toBeInTheDocument();
+    expect(displayed("北衙抄档旧事")).not.toBeNull();
 
     await clickDelete("北衙旧案");
     await settled();
 
     expect(screen.queryByRole("alert")).toBeNull();
     expect(lineSections()).toEqual(["删除故事线「主线」"]);
-    expect(within(rail()).queryByText("北衙抄档旧事")).toBeNull();
-    expect(within(rail()).queryByText("核心诡计 · 青绫辨伪")).toBeNull();
+    expect(displayed("北衙抄档旧事")).toBeNull();
+    expect(displayed("核心诡计 · 青绫辨伪")).toBeNull();
     expect(deletionsSent(calls)).toEqual(["/api/story-lines/l2"]);
   });
 
@@ -285,7 +315,7 @@ describe("故事计划 · 左栏 · 线胶囊按线收窄", () => {
     stubServer();
     openPlan();
 
-    expect(capsules().map((button) => button.textContent)).toEqual([
+    expect(capsules().map(capsuleName)).toEqual([
       "全部",
       "主线",
       "北衙旧案",
@@ -306,9 +336,9 @@ describe("故事计划 · 左栏 · 线胶囊按线收窄", () => {
     fireEvent.click(capsule("北衙旧案"));
 
     expect(lineSections()).toEqual(["删除故事线「北衙旧案」"]);
-    expect(within(rail()).getByText("北衙抄档旧事")).toBeInTheDocument();
+    expect(displayed("北衙抄档旧事")).not.toBeNull();
     // 另一条线的节点连着段头一起收起来——胶囊本身留着，不然就切不回去了。
-    expect(within(rail()).queryByText("沈砚入巡夜司")).toBeNull();
+    expect(displayed("沈砚入巡夜司")).toBeNull();
     expect(capsule("主线")).toBeInTheDocument();
   });
 
@@ -320,8 +350,8 @@ describe("故事计划 · 左栏 · 线胶囊按线收窄", () => {
     fireEvent.click(capsule("全部"));
 
     expect(lineSections()).toHaveLength(2);
-    expect(within(rail()).getByText("沈砚入巡夜司")).toBeInTheDocument();
-    expect(within(rail()).getByText("北衙抄档旧事")).toBeInTheDocument();
+    expect(displayed("沈砚入巡夜司")).not.toBeNull();
+    expect(displayed("北衙抄档旧事")).not.toBeNull();
   });
 
   /**
@@ -337,11 +367,11 @@ describe("故事计划 · 左栏 · 线胶囊按线收窄", () => {
 
     const pressed = () =>
       capsules().filter((button) => button.getAttribute("aria-pressed") === "true");
-    expect(pressed().map((button) => button.textContent)).toEqual(["全部"]);
+    expect(pressed().map(capsuleName)).toEqual(["全部"]);
 
     fireEvent.click(capsule("北衙旧案"));
 
-    expect(pressed().map((button) => button.textContent)).toEqual(["北衙旧案"]);
+    expect(pressed().map(capsuleName)).toEqual(["北衙旧案"]);
     const others = capsules().filter(
       (button) => button.getAttribute("aria-pressed") !== "true",
     );
@@ -352,20 +382,19 @@ describe("故事计划 · 左栏 · 线胶囊按线收窄", () => {
   });
 
   /**
-   * **过滤不是切线。** 会话那一份 `lineId` 回答的是「作者正在排哪条线」——中间那一
-   * 栏、面包屑、插入位发不发请求全挂在它身上；左栏这一份只回答「这棵树现在收到多
-   * 窄」。把过滤搭在 `lineId` 上，「我只想看这一条」就顺手改掉了「我正在排哪一条」，
-   * 而点「全部」还会把作者踢回另一条线上。
+   * **过滤不是切线。** 会话那一份 `lineId` 回答的是「作者正在排哪条线」；左栏这一份只回答「大纲现在收到多窄」。点「全部」只松开
+   * 过滤，不把会话那一份改掉（~~原来问的是「中间那一栏还停在『北衙旧案 · 根层』」~~——那一栏 2026-10-06 随横向卡片一起取消了，
+   * 问会话本身）。
    */
-  it("点「全部」只松开过滤，中间那一栏还停在刚才那条线上", () => {
+  it("点「全部」只松开过滤，会话里正在排的还是刚才那条线", () => {
     stubServer();
-    openPlan();
+    const session = openPlanCapturing();
     fireEvent.click(capsule("北衙旧案"));
-    expect(screen.getByText("北衙旧案 · 根层")).toBeInTheDocument();
+    expect(session().lineId).toBe("l2");
 
     fireEvent.click(capsule("全部"));
 
-    expect(screen.getByText("北衙旧案 · 根层")).toBeInTheDocument();
+    expect(session().lineId).toBe("l2");
     expect(lineSections()).toHaveLength(2);
   });
 
@@ -383,9 +412,11 @@ describe("故事计划 · 左栏 · 线胶囊按线收窄", () => {
     fireEvent.change(field, { target: { value: "京兆府那条" } });
     fireEvent.keyDown(field, { key: "Enter" });
 
-    await waitFor(() => expect(lineSections()).toHaveLength(3));
-    expect(lineSections()).toContain("删除故事线「京兆府那条」");
-    expect(within(rail()).getByText("沈砚入巡夜司")).toBeInTheDocument();
+    // 建完切到新那一条（左栏过滤指过去），它立刻在屏幕上；回「全部」三条都在。
+    await waitFor(() => expect(lineSections()).toEqual(["删除故事线「京兆府那条」"]));
+    fireEvent.click(capsule("全部"));
+    expect(lineSections()).toHaveLength(3);
+    expect(displayed("沈砚入巡夜司")).not.toBeNull();
   });
 
   /** 删掉的正是被滤住的那一条时同理：过滤跟着松开，屏幕上不会只剩一片空白。 */
@@ -400,79 +431,27 @@ describe("故事计划 · 左栏 · 线胶囊按线收窄", () => {
     await settled();
 
     expect(lineSections()).toEqual(["删除故事线「主线」"]);
-    expect(within(rail()).getByText("沈砚入巡夜司")).toBeInTheDocument();
+    expect(displayed("沈砚入巡夜司")).not.toBeNull();
   });
 });
 
 /**
- * 空线上那颗添加按钮落在哪（作者：「添加按钮显示在容器的线最左侧而非容器线中央」）。
- *
- * **量的是结构，不是像素。** jsdom 没有排版，`getBoundingClientRect` 全是 0，拿它比
- * 中线只会得到一条永远绿的测试。病根本来也不在按钮身上，在这一行的宽度分配上：空线
- * 时这一行原本恰好两个孩子——一个 `w-10 flex-none` 的插入位和一个 `flex-1` 的虚线
- * 框，`flex-1` 把剩下的宽度全吃掉，外面那个 `justify-center` 就没有余量可分，按钮于
- * 是被顶到最左边。所以这里问的正是那两条：**这一行只有一个占宽的孩子**，而且**按钮
- * 长在它里面**。
+ * 空线上的那一颗添加。~~「添加按钮显示在容器的线最左侧而非容器线中央」那两条（量插入位那一行的宽度分配）~~——那颗圆钮连同横向那排
+ * 插入位 2026-10-06 随故事线换成竖向大纲一起没了。空线上现在是一整行「这条线还没有节点，从这里写第一个」，按下去在这条线上建第一个
+ * 节点、光标直接进它的标题。
  */
-describe("故事计划 · 空线上的添加按钮", () => {
-  /** 一条刚建出来、底下一个节点都没有的线。 */
+describe("故事计划 · 空线上的添加", () => {
   const freshLine: Work = { ...work, lines: [work.lines[0]], nodes: [] };
 
-  const insertButton = () =>
-    screen.getByRole("button", { name: "在第 1 个位置插入节点" });
-
-  /**
-   * 按钮所在的那一行。**拿容器线自己当锚点**：那道横贯整行的虚线是一个空的
-   * `aria-hidden` `<span>`，画在行上，改版前后都在——不靠一个专为这条测试贴上去的
-   * `data-testid` 认路（那种钩子最后连贴都没贴），这一条才是在量结构，不是在量我自
-   * 己刚贴的标签。
-   */
-  function rowOf(node: HTMLElement): HTMLElement {
-    const isRule = (child: Element) =>
-      child.tagName === "SPAN" &&
-      child.getAttribute("aria-hidden") === "true" &&
-      child.textContent === "";
-    for (
-      let walk = node.parentElement;
-      walk !== null;
-      walk = walk.parentElement
-    ) {
-      if ([...walk.children].some(isRule)) return walk;
-    }
-    throw new Error("没找到画着容器线的那一行");
-  }
-
-  /** 这一行里真正占宽度的孩子。容器线是绝对定位的装饰，不算。 */
-  const boxesIn = (row: HTMLElement) =>
-    [...row.children].filter(
-      (child) => child.getAttribute("aria-hidden") !== "true",
-    );
-
-  it("按钮长在铺满整行的那一块里，不是行里第一个占宽的孩子", () => {
-    stubServer();
+  it("空线上一整行「从这里写第一个」，按下去在这条线上建第一个节点（POST 带这条线），光标进它的标题", async () => {
+    const calls = stubServer();
     openPlan(freshLine);
 
-    const button = insertButton();
-    const row = rowOf(button);
-    const boxes = boxesIn(row);
+    fireEvent.click(within(outline()).getByRole("button", { name: /这条线还没有节点，从这里写第一个/ }));
+    await settled();
 
-    // 病根这一条：一行两个孩子，其中一个 `flex-1`，`justify-center` 就没了余量。
-    expect(boxes).toHaveLength(1);
-    expect(boxes[0].contains(button)).toBe(true);
-    expect(boxes[0]).not.toBe(button.parentElement);
-    // 铺满整行的是那块虚线框，按钮在框的正中——框的正中就是「容器线中央」。
-    expect(boxes[0].className).toContain("flex-1");
-    expect(boxes[0].className).toContain("justify-center");
-  });
-
-  /** 提示语让开中心那一格，钉在按钮下方：两样不许再抢同一个位置。 */
-  it("「从这里开始添加节点」和按钮在同一块里，且不裹着按钮", () => {
-    stubServer();
-    openPlan(freshLine);
-
-    const hint = screen.getByText("从这里开始添加节点");
-    const button = insertButton();
-    expect(rowOf(button).contains(hint)).toBe(true);
-    expect(hint.contains(button)).toBe(false);
+    const created = calls.filter((call) => call.method === "POST" && call.url === "/api/plan-nodes");
+    expect(created).toHaveLength(1);
+    expect(document.activeElement?.getAttribute("aria-label")).toBe("1 标题");
   });
 });

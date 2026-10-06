@@ -225,8 +225,9 @@ describe("chronology chart", () => {
     // 「当众揭穿」有对应时间，所以主 fixture 没有空列；改用故事线里
     // 新建的空节点来触发。
     fireEvent.click(screen.getByRole("button", { name: "故事线" }));
+    // ~~「在第 4 个位置插入节点」那颗插入位~~：2026-10-06 故事线换成竖向大纲，在主线末尾添一个（组头那颗「＋ 在末尾添节点」，主线是第一组）。
     fireEvent.click(
-      screen.getByRole("button", { name: "在第 4 个位置插入节点" }),
+      screen.getAllByRole("button", { name: "＋ 在末尾添节点" })[0],
     );
     fireEvent.click(screen.getByRole("button", { name: "时序图" }));
 

@@ -1,3 +1,4 @@
+import { OutlineUndoProvider } from "./outline/undoSlot";
 import { SearchLayer } from "./SearchLayer";
 import { SessionProvider } from "./session";
 import { VariantA } from "./variants/VariantA";
@@ -15,11 +16,18 @@ import { VariantA } from "./variants/VariantA";
  * 卷与章快速道各撞过一次（那几处的注释里有数）。`clip` 一样裁掉溢出，但不是滚动容器，谁都滚不动它。
  */
 export function Shell() {
+  /*
+    故事线大纲的撤回那一叠挂在这一层（`OutlineUndoProvider`）：换到创作页再回来，故事计划页卸了又挂，⌘Z 照样撤得动刚才那几步。
+    ~~原型那台 vite（`VITE_OUTLINE_PROTO=1`）在这里多挂一条「原型：改动不会保存」和一份只在内存里的树~~——大纲转正式版（10-06）
+    之后改的是书，那两样连同写入闸一起拆了。
+  */
   return (
-    <div className="relative h-full overflow-clip">
-      <VariantA />
-      <SearchLayer />
-    </div>
+    <OutlineUndoProvider>
+      <div className="relative h-full overflow-clip">
+        <VariantA />
+        <SearchLayer />
+      </div>
+    </OutlineUndoProvider>
   );
 }
 

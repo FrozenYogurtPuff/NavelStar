@@ -54,6 +54,8 @@ import {
   patchNote,
   patchNoteFolder,
   patchPlanNode,
+  movePlanNode as movePlanNodeWrite,
+  restoreTombstone,
   patchRelation,
   patchTextRef,
   patchTimeNode,
@@ -140,6 +142,7 @@ import {
   planNodeNumberLabel,
   relocateChapterIn,
   dissolveVolumeIn,
+  relocatePlanNode,
   removeNodeSubtree,
   removeTimeSubtree,
   tensedCardById,
@@ -1042,9 +1045,30 @@ export type Session = {
     parentId: string | null,
     position: number,
     id?: string,
+    /** 新节点的标题。不给是「新节点」（旧的横向卡片那一套）；大纲新建的是空标题，光标进去直接打字（`OutlineWorkbench`）。 */
+    title?: string,
   ) => string;
-  ensureChildAndDrill: (nodeId: string) => string;
+  // ~~`ensureChildAndDrill`~~：横向卡片底下「建子节点并下钻」那颗钮用的，卡片 2026-10-06 换成大纲取消了（大纲里建子节点是 Tab）。
   reorderPlanNode: (nodeId: string, targetSlot: number) => WriteRefusal | undefined;
+  /**
+   * 挪一个节点连同整棵子树：换上级、换线、换位置一次做完（`POST /plan-nodes/{id}/move`）。大纲的缩进、提级、拖动走它；同一组兄弟里
+   * 换先后走 `reorderPlanNode`。挪不了（目标不成立）一笔不写，交回为什么。
+   */
+  movePlanNode: (
+    nodeId: string,
+    target: { lineId: string; parentId: string | null; afterId: string | null },
+  ) => WriteRefusal | undefined;
+  /**
+   * 撤回一次删节点（大纲上 ⌘Z）：照墓碑原样复原（`POST /tombstones/{id}/restore`），`removed` 是删的那一刻手上那几行（整棵子树连
+   * 对应正文），复原成功后原样放回。复原不了原样（409 `already_modified`：删掉之后那一块又被动过；`already_restored`：这一份已经复原
+   * 过了）不算写失败、一行不写，`onOutcome("modified", 后端那句人话)`；别的失败照写入链的规矩出横幅。
+   */
+  restorePlanNode: (
+    /** 墓碑 id，或者在请求真发出去那一刻才取它的函数（删除那一笔排在前面、还没落定时，墓碑 id 要等它落定才有；取到 `null` 就是没拿到墓碑）。 */
+    tombstone: string | (() => string | null),
+    removed: readonly PlanNode[],
+    onOutcome?: (outcome: "restored" | "modified", detail?: string) => void,
+  ) => void;
   deletePlanNode: (nodeId: string, option?: TombstoneWrite) => WriteRefusal | undefined;
   updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>) => void;
   /**
@@ -4013,6 +4037,7 @@ function SessionState({
     parentId: string | null,
     position: number,
     givenId?: string,
+    title = "新节点",
   ): string => {
     // 给了就用给的那个（理由见契约上那一段）。校验留给服务端：`plan.py` 的写入模型
     // 只收 ULID，形状不对是一次 422，会走队列自己的报错路，不在这里悄悄换一个。
@@ -4022,7 +4047,7 @@ function SessionState({
       lineId: targetLineId,
       parentId,
       position,
-      title: "新节点",
+      title,
       body: "",
       textRefs: [],
       timePointId: null,
@@ -4062,8 +4087,8 @@ function SessionState({
       describe: { scope: "计划树", subject: stored.title, action: "create" },
     });
     /**
-     * **同步返回 id。** `ensureChildAndDrill` 建完子节点当场选中并下钻，改成等
-     * 服务端发号手感就垮了。id 由前端发号（ULID，与服务端 `_validate_id` 认的
+     * **同步返回 id。** 大纲回车建完当场把光标放进去打字（~~`ensureChildAndDrill` 建完子节点当场选中并下钻~~，横向卡片 2026-10-06
+     * 取消了），改成等服务端发号手感就垮了。id 由前端发号（ULID，与服务端 `_validate_id` 认的
      * 是同一套字母表），`send` 里不等任何东西。
      */
     return id;
@@ -4893,22 +4918,6 @@ function SessionState({
     return true;
   };
 
-  const ensureChildAndDrill = (targetNodeId: string): string => {
-    const target = nodesRef.current.find((node) => node.id === targetNodeId);
-    if (!target) return "";
-    const childNodes = nodesRef.current
-      .filter((node) => node.parentId === targetNodeId && node.lineId === target.lineId)
-      .sort((a, b) => a.position - b.position);
-    if (childNodes.length === 0) {
-      // 复用上面那一个，所以这里没有第二次写入——两条建节点的路只有一份请求。
-      const childId = insertPlanNode(target.lineId, targetNodeId, 0);
-      setPlanFocusId(targetNodeId);
-      return childId;
-    }
-    setPlanFocusId(targetNodeId);
-    setNodeId(childNodes[0].id);
-    return childNodes[0].id;
-  };
 
   const reorderPlanNode = (targetNodeId: string, targetSlot: number): WriteRefusal | undefined => {
     const target = nodesRef.current.find((node) => node.id === targetNodeId);
@@ -4947,6 +4956,79 @@ function SessionState({
         subject: target.title,
         action: "reorder",
       },
+    });
+  };
+
+  /**
+   * 挪节点（大纲的缩进、提级、拖动）。乐观地先挪（`relocatePlanNode`，和后端同一个说法），再排一笔 `move`；失败照槽的规矩整份回滚、
+   * 挂横条。目标不成立（挪进自己的子孙、父节点不在那条线上……）就一笔不写，交回为什么——大纲那一侧本来就挡在前面，这里是最后一道。
+   *
+   * 子树上可能还压着没发出去的标题 / 摘要，先冲刷再挪，同 `deletePlanNode`：顺序是「先写字、后挪」，回来的才是作者看见的那一份。
+   */
+  const movePlanNode = (
+    targetNodeId: string,
+    target: { lineId: string; parentId: string | null; afterId: string | null },
+  ): WriteRefusal | undefined => {
+    const node = nodesRef.current.find((item) => item.id === targetNodeId);
+    if (node === undefined) return refuse("这条计划节点已经不在了");
+    const moved = relocatePlanNode(nodesRef.current, targetNodeId, target);
+    if (moved === null) return refuse("挪不到那里");
+    queue.flush();
+    setPlanNodes(moved);
+    planSlot.write({
+      send: () => movePlanNodeWrite(targetNodeId, { lineId: target.lineId, parentId: target.parentId, afterId: target.afterId }),
+      // 已确认值照同一个说法挪一遍；挪不了（已确认那一份里目标已经不成立）就照原样——那种时候服务端也会拒，这一笔本来就要回滚。
+      confirm: (held) => relocatePlanNode(held, targetNodeId, target) ?? held,
+      describe: { scope: "计划树", subject: node.title, action: "reorder" },
+    });
+    return undefined;
+  };
+
+  /**
+   * 撤回一次删节点。**不先乐观地放**：复原只在后端照墓碑做得到（删之后那一块被动过就复原不了），回包到了才放，失败时也就没有东西
+   * 要回滚——同 `restoreRemoved`。放回去的是删的那一刻手上那几行（`removed`，调用方在删之前记下来的整棵子树连对应正文），根节点按
+   * 它原来的位置插回那一组兄弟里。
+   *
+   * 409 不是保存失败：删之后作品又被动过，后端一行没写。链上照「成功、什么都没变」收场（不回滚、不挂失败横条），交给调用方说一句。
+   */
+  const restorePlanNode = (
+    tombstone: string | (() => string | null),
+    removed: readonly PlanNode[],
+    onOutcome?: (outcome: "restored" | "modified", detail?: string) => void,
+  ) => {
+    const ids = new Set(removed.map((node) => node.id));
+    const root = removed.find((node) => node.parentId === null || !ids.has(node.parentId));
+    if (root === undefined) return;
+    queue.flush();
+    let restored = false;
+    const putBack = (nodes: readonly PlanNode[]): PlanNode[] => {
+      const without = nodes.filter((node) => !ids.has(node.id));
+      const placed = insertNodeAt(without, copyPlanNode(root), root.position);
+      return [...placed, ...removed.filter((node) => node.id !== root.id).map(copyPlanNode)];
+    };
+    planSlot.write({
+      send: async () => {
+        // 写入链是一条一条发的：删除那一笔排在前面，轮到这里时它已经落定、墓碑 id 已经交回来了（`onTombstone`）。
+        const tombstoneId = typeof tombstone === "string" ? tombstone : tombstone();
+        if (tombstoneId === null) {
+          return { ok: false, failure: { kind: "no_tombstone", detail: "那一次删除没拿到墓碑，撤不回来。" } };
+        }
+        const answered = await restoreTombstone(tombstoneId);
+        if (!answered.ok) {
+          if (answered.failure.kind !== "already_modified" && answered.failure.kind !== "already_restored") return answered;
+          onOutcome?.("modified", answered.failure.detail);
+          return { ok: true, revision: revisionRef.current };
+        }
+        restored = true;
+        return answered;
+      },
+      confirm: (held) => {
+        if (!restored) return held;
+        setPlanNodes(putBack(nodesRef.current));
+        onOutcome?.("restored");
+        return putBack(held);
+      },
+      describe: { scope: "计划树", subject: root.title, action: "create" },
     });
   };
 
@@ -7422,8 +7504,9 @@ function SessionState({
       relocateChapter,
       deleteChapter,
       insertPlanNode,
-      ensureChildAndDrill,
       reorderPlanNode,
+      movePlanNode,
+      restorePlanNode,
       deletePlanNode,
       updateNode,
       addTextRef,
@@ -8126,6 +8209,11 @@ export function useChapter(): ChapterView {
  * - 两边都没有 → 浮窗自己建一行（同手动加那几支的构造器，`manualEntry` 的 `"float"`），排在手动那几行后面：没有 📌、没有 ×。
  *
  * 勾选照旧按条目 id 记在 `overrides` 里，作者的勾选盖过「浮窗开着就勾上」这个默认。
+ *
+ * **第四个来源：故事计划「故事线」那一格里选中的节点**（`selected`，作者 10-06 大纲转正式版：「选中节点 → 正在参考是它」）。同浮窗
+ * 那一路不进两本账：不算「已手动改动」、「重置」不清它、换选 / 离开那一格它自己就没了。自动、手动、浮窗那几行已经有它 → 不多一行；
+ * 都没有 → 自己建一行，排在最后，行上那句「为什么在这儿」是「故事线里选中」。只认那一格：别的页面上 `nodeId` 也会被设（搜索、跳转、
+ * 光标所在那一段），那不是作者指着它（由调用方挑，`VariantAWrite.tsx` 的 `useContextList`）。
  */
 export function applyContextOverrides(
   base: ContextList,
@@ -8134,6 +8222,7 @@ export function applyContextOverrides(
   overrides: Record<string, ContextOverride>,
   additions: readonly ContextAddition[],
   floats: readonly ContextAddition[] = [],
+  selected: readonly ContextAddition[] = [],
 ): ContextList {
   const pinned = new Set(additions.map((entry) => entry.id));
   const floating = new Set(floats.map((entry) => entry.id));
@@ -8165,9 +8254,21 @@ export function applyContextOverrides(
         const built = manualEntry(work, nowId, entry, overrides[entry.id], "float");
         return built === null ? [] : [built];
       });
+    const chosen = selected
+      .filter(
+        (entry) =>
+          entry.section === section.id &&
+          !fromBase.has(entry.id) &&
+          !pinned.has(entry.id) &&
+          !floating.has(entry.id),
+      )
+      .flatMap((entry) => {
+        const built = manualEntry(work, nowId, entry, overrides[entry.id], "selected");
+        return built === null ? [] : [built];
+      });
 
     // 「浮窗」最后才落：`overlay` 换了版本的卡是整条重建的，先落的话会被它冲掉。
-    const entries = [...automatic, ...manual, ...floated].map((entry) =>
+    const entries = [...automatic, ...manual, ...floated, ...chosen].map((entry) =>
       floating.has(entry.id) && entry.float !== true ? { ...entry, float: true } : entry,
     );
     return {
@@ -8177,7 +8278,7 @@ export function applyContextOverrides(
       more: Math.max(
         0,
         section.more -
-          [...manual, ...floated].filter((entry) => !fromBase.has(entry.id)).length,
+          [...manual, ...floated, ...chosen].filter((entry) => !fromBase.has(entry.id)).length,
       ),
     };
   });
@@ -8187,6 +8288,9 @@ export function applyContextOverrides(
 
 /** 浮窗那一路建的行、以及被浮窗改成全文的那一章，行上那句「为什么在这儿」。 */
 const FLOAT_REASON = "浮窗里开着";
+
+/** 故事线里选中的那个节点自己建的那一行（`applyContextOverrides` 的第四个来源），行上那句「为什么在这儿」。 */
+export const SELECTED_REASON = "故事线里选中";
 
 /**
  * 自动那一半已经有、浮窗也开着的那一条：**默认勾上**（预算外那一章自动是没勾的），前面几章那种「只带结尾几段」**换成整章**。
@@ -8282,13 +8386,13 @@ function manualEntry(
   nowId: string | null,
   addition: ContextAddition,
   override: ContextOverride | undefined,
-  origin: "manual" | "float" = "manual",
+  origin: "manual" | "float" | "selected" = "manual",
 ): ContextEntry | null {
   const target = addition.id.slice(addition.id.indexOf(":") + 1);
   const included = override?.included ?? true;
   const note = override?.note ?? "";
   const pinned = origin === "manual";
-  const why = pinned ? "手动加入" : FLOAT_REASON;
+  const why = pinned ? "手动加入" : origin === "float" ? FLOAT_REASON : SELECTED_REASON;
   const common = {
     section: addition.section,
     available: true,

@@ -2,8 +2,9 @@
  * ULIDs for objects the author creates.
  *
  * Ids are minted in the browser, not asked for. The reason is the plan tree:
- * `ensureChildAndDrill` creates a child and selects it in the same tick, and
- * `insertPlanNode` hands its id straight back to the caller. Waiting on a
+ * the outline creates a node and puts the caret in it in the same tick (and
+ * ~~`ensureChildAndDrill`~~ did, before the 2026-10-06 outline replaced the
+ * cards): `insertPlanNode` hands its id straight back to the caller. Waiting on a
  * round trip for those would turn a synchronous drill-down into a flicker.
  * The server's job is the other half — reject a malformed id, reject one that
  * already exists.
