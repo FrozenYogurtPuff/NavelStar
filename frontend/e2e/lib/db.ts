@@ -284,3 +284,27 @@ export function historySnapshotPath(packagePath: string, versionId: string): str
 export function readSnapshotFromDisk(snapshotPath: string): DiskWork {
   return readWorkDb(snapshotPath);
 }
+
+/** `beat` 表里的一行：哪一章的第几拍、范围的起止（字符下标，没有范围是 `null`）。 */
+export type DiskBeat = {
+  readonly id: string;
+  readonly title: string;
+  readonly rangeStart: number | null;
+  readonly rangeEnd: number | null;
+};
+
+/** 磁盘上某一章的节拍，按 `position` 排。拖节拍（`beat-drag-autoscroll.spec.ts`）收尾问的就是这一行。 */
+export function readBeatsFromDisk(packagePath: string, chapterTitle: string): DiskBeat[] {
+  const db = new DatabaseSync(path.join(packagePath, DB_FILENAME), { readOnly: true, timeout: READ_BUSY_TIMEOUT_MS });
+  try {
+    const rows = db
+      .prepare(
+        "SELECT beat.id AS id, beat.title AS title, beat.range_start AS rangeStart, beat.range_end AS rangeEnd " +
+          "FROM beat JOIN chapter ON chapter.id = beat.chapter_id WHERE chapter.title = ? ORDER BY beat.position",
+      )
+      .all(chapterTitle) as DiskBeat[];
+    return rows.map((row) => ({ id: row.id, title: row.title, rangeStart: row.rangeStart, rangeEnd: row.rangeEnd }));
+  } finally {
+    db.close();
+  }
+}

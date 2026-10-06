@@ -22,6 +22,7 @@ import {
   type LiveFaint,
 } from "./liveShadow";
 import { markClass } from "./diff";
+import { startAutoScroll } from "./beatDragAutoScroll";
 import {
   BACKGROUNDS,
   FONTS,
@@ -672,6 +673,78 @@ function caretOffsetFromPoint(
   return rangeOffset(editor, range.startContainer, range.startOffset);
 }
 
+/**
+ * 视口纵坐标 `clientY` 落在哪一段：量每一段在屏幕上的矩形，**不做命中测试**。落在两段之间的空隙里算上面那一段；在第一段上面算第一段。
+ *
+ * 拖节拍时自动滚动那一帧拿它重算落点（`autoScrollWhileDragging`）。~~在可见区边上那一点 `caretPositionFromPoint`~~：边上总压着
+ * 东西——正跟着落点挪的那颗把手（落点到哪它画到哪，正好停在指针那一列的边上）、底下浮着的协作栏——探到的是它们不是正文，回
+ * null，落点就停住不动、正文照滚（e2e 量出来的：起点停在第 28 段，正文已经滚到第 25 段之前）。
+ *
+ * 段落从上到下排，二分，一帧只量十来段。量不出矩形的（空段）往前找最近一段量得出的。
+ */
+function paragraphIndexAtClientY(
+  editor: HTMLElement,
+  paragraphs: readonly ManuscriptParagraphRange[],
+  clientY: number,
+): number | null {
+  const topOf = (index: number): number | null => {
+    const paragraph = paragraphs[index];
+    if (paragraph.to <= paragraph.from) return null;
+    const start = domPointAtOffset(editor, paragraph.from);
+    const end = domPointAtOffset(editor, paragraph.to);
+    const range = document.createRange();
+    try {
+      range.setStart(start.node, start.offset);
+      range.setEnd(end.node, end.offset);
+    } catch {
+      return null;
+    }
+    const tops = Array.from(range.getClientRects())
+      .filter((rect) => rect.height > 0)
+      .map((rect) => rect.top);
+    return tops.length === 0 ? null : Math.min(...tops);
+  };
+  let low = 0;
+  let high = paragraphs.length - 1;
+  let found: number | null = null;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    let probe = middle;
+    let top = topOf(probe);
+    while (top === null && probe > low) {
+      probe -= 1;
+      top = topOf(probe);
+    }
+    if (top === null) {
+      low = middle + 1;
+    } else if (top <= clientY) {
+      found = probe;
+      low = middle + 1;
+    } else {
+      high = probe - 1;
+    }
+  }
+  if (found !== null) return found;
+  for (let index = 0; index < paragraphs.length; index += 1) {
+    if (topOf(index) !== null) return index;
+  }
+  return null;
+}
+
+/**
+ * 正文滚动区此刻**看得见**的上下沿（client 坐标）。创作页底下浮着协作栏（`CollabDock` 的 `[data-collab-dock]`），横着压在正文这一
+ * 列上时正文下半截被它盖着，作者眼里正文的下沿是它的上沿：拖到它上面就是「拖到正文下沿外」了。收着、没有、或者换过位置不压在
+ * 这一列上，就是滚动区自己的下沿。
+ */
+function manuscriptViewport(container: HTMLElement, column: DOMRect): { top: number; bottom: number } {
+  const box = container.getBoundingClientRect();
+  const dock = container.closest("[data-collab-dock-root]")?.querySelector<HTMLElement>("[data-collab-dock]");
+  if (dock === null || dock === undefined || dock.hidden) return { top: box.top, bottom: box.bottom };
+  const bar = dock.getBoundingClientRect();
+  const covers = bar.height > 0 && bar.left < column.right && bar.right > column.left && bar.top < box.bottom;
+  return { top: box.top, bottom: covers ? Math.max(box.top, bar.top) : box.bottom };
+}
+
 function closestParagraphIndex(
   paragraphs: readonly ManuscriptParagraphRange[],
   offset: number,
@@ -773,6 +846,11 @@ export function PlainTextManuscript({
    * 「拖了一段范围」和「只是点了一下」。
    */
   const initialDragMovedRef = useRef(false);
+  /**
+   * 拖节拍时指针最后一次在哪（client 坐标）：按下、每个 pointermove 记一次。拖到正文上 / 下沿时自动滚动那一圈（`startAutoScroll`）
+   * 每一帧拿它看压没压在边上、滚过之后拿它重算落点——指针停着不动时不会再有 pointermove，只剩这一份。
+   */
+  const dragPointerRef = useRef<{ x: number; y: number } | null>(null);
   /** 排版六样，跟着人走不跟着书走（`appearance.ts`）。落到样式上是哪几格由 `manuscriptLook` 说，diff 视图读同一份。 */
   const authorAppearance = useAppearance();
   const appearance = embedded
@@ -1444,28 +1522,92 @@ export function PlainTextManuscript({
     [],
   );
 
+  /**
+   * 自动滚动那一帧，指针此刻压着第几段：指针最后在哪，纵坐标夹进**正文露在可见区里的那一截**（`manuscriptViewport`），按矩形认段
+   * （`paragraphIndexAtClientY`）。指针拖出了可见区（上下）时落在看得见的最边上那一段，滚一点往前走一点；不认横坐标，拖到页边
+   * 也照样跟着走。
+   */
+  const paragraphIndexAtDragEdge = useCallback(
+    (paragraphs: readonly ManuscriptParagraphRange[]): number | null => {
+      const at = dragPointerRef.current;
+      const editor = editorRef.current;
+      const container = scrollRef.current;
+      if (at === null || editor === null || container === null) return null;
+      const column = editor.getBoundingClientRect();
+      const view = manuscriptViewport(container, column);
+      const top = Math.max(view.top, column.top) + 1;
+      const bottom = Math.min(view.bottom, column.bottom) - 1;
+      if (bottom < top) return null;
+      return paragraphIndexAtClientY(editor, paragraphs, clamp(at.y, top, bottom));
+    },
+    [],
+  );
+
+  /**
+   * 一次拖节拍期间，拖到正文滚动区上 / 下沿就跟着滚（`beatDragAutoScroll.ts`）；回一个「停」，拖动那一侧在收尾时调。
+   * 滚的是正文自己这一层（`scrollRef`），不是整个页面。嵌在浮窗章卡里的那一份不自己滚、也没有节拍模式，不起。
+   * 松手 / 取消由拖动那一侧收尾时停；另外这一个指针失去捕获、窗口失焦（拖到一半切走了，松手可能根本不回来）也停滚——只停滚，
+   * 拖动本身照旧等松手。
+   */
+  const autoScrollWhileDragging = useCallback(
+    (pointerId: number, onEdgeFrame: () => void): (() => void) => {
+      const container = scrollRef.current;
+      if (embedded || container === null) return () => undefined;
+      const stopScrolling = startAutoScroll({
+        container,
+        viewport: () => {
+          const editor = editorRef.current;
+          return editor === null
+            ? container.getBoundingClientRect()
+            : manuscriptViewport(container, editor.getBoundingClientRect());
+        },
+        pointer: () => dragPointerRef.current,
+        onEdgeFrame,
+      });
+      const lost = (event: PointerEvent) => {
+        if (event.pointerId === pointerId) stopScrolling();
+      };
+      window.addEventListener("lostpointercapture", lost, true);
+      window.addEventListener("blur", stopScrolling);
+      return () => {
+        stopScrolling();
+        window.removeEventListener("lostpointercapture", lost, true);
+        window.removeEventListener("blur", stopScrolling);
+      };
+    },
+    [embedded],
+  );
+
   useEffect(() => {
     if (dragging === null) return;
-    const updatesAtEvent = (event: PointerEvent) => {
-      const paragraphIndex = paragraphIndexAtPoint(
-        dragging.paragraphs,
-        event.clientX,
-        event.clientY,
-      );
+    /** `locate` 认指针压着第几段：指针那一路命中测试（`paragraphIndexAtPoint`），自动滚动那一帧按矩形（`paragraphIndexAtDragEdge`）。 */
+    const updatesAt = (
+      locate: (paragraphs: readonly ManuscriptParagraphRange[]) => number | null,
+    ) => {
+      const paragraphIndex = locate(dragging.paragraphs);
       return paragraphIndex === null
         ? null
         : updatesForBoundary(dragging, paragraphIndex);
     };
-    const onPointerMove = (event: PointerEvent) => {
-      if (event.pointerId !== dragging.pointerId) return;
-      const updates = updatesAtEvent(event);
+    const atPointer = (event: PointerEvent) =>
+      (paragraphs: readonly ManuscriptParagraphRange[]) =>
+        paragraphIndexAtPoint(paragraphs, event.clientX, event.clientY);
+    const draft = (updates: readonly BeatRangeUpdate[] | null) => {
       if (updates === null) return;
       dragDraftRef.current = updates;
       onBeatRangesDraftRef.current?.(updates);
     };
+    const onPointerMove = (event: PointerEvent) => {
+      if (event.pointerId !== dragging.pointerId) return;
+      dragPointerRef.current = { x: event.clientX, y: event.clientY };
+      draft(updatesAt(atPointer(event)));
+    };
+    const stopAutoScroll = autoScrollWhileDragging(dragging.pointerId, () =>
+      draft(updatesAt(paragraphIndexAtDragEdge)),
+    );
     const finish = (event: PointerEvent) => {
       if (event.pointerId !== dragging.pointerId) return;
-      const updates = dragDraftRef.current ?? updatesAtEvent(event);
+      const updates = dragDraftRef.current ?? updatesAt(atPointer(event));
       if (updates !== null) {
         onBeatRangesCommitRef.current?.(
           updates,
@@ -1486,11 +1628,12 @@ export function PlainTextManuscript({
     window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", cancel, true);
     return () => {
+      stopAutoScroll();
       window.removeEventListener("pointermove", onPointerMove, true);
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", cancel, true);
     };
-  }, [dragging, paragraphIndexAtPoint, updatesForBoundary]);
+  }, [dragging, paragraphIndexAtPoint, updatesForBoundary, autoScrollWhileDragging, paragraphIndexAtDragEdge]);
 
   const beginBeatDrag = (
     event: ReactPointerEvent<HTMLButtonElement>,
@@ -1552,6 +1695,7 @@ export function PlainTextManuscript({
       range: item.range,
     }));
     dragDraftRef.current = originalUpdates;
+    dragPointerRef.current = { x: event.clientX, y: event.clientY };
     setDragging({
       beatId: band.id,
       edge,
@@ -1741,6 +1885,7 @@ export function PlainTextManuscript({
       dragDraftRef.current = null;
     }
     initialDragMovedRef.current = false;
+    dragPointerRef.current = { x: event.clientX, y: event.clientY };
     setInitialDragging({
       beatId: active.id,
       mode,
@@ -1758,15 +1903,14 @@ export function PlainTextManuscript({
 
   useEffect(() => {
     if (initialDragging === null) return;
-    const updatesAtEvent = (event: PointerEvent) => {
+    /** `locate` 认指针压着第几段：指针那一路命中测试，自动滚动那一帧按矩形（同起止把手那一条）。 */
+    const updatesAt = (
+      locate: (paragraphs: readonly ManuscriptParagraphRange[]) => number | null,
+    ) => {
       const editor = editorRef.current;
       if (editor === null) return null;
       const fullParagraphs = manuscriptParagraphRanges(normalizeEditorText(editor));
-      const paragraphIndex = paragraphIndexAtPoint(
-        fullParagraphs,
-        event.clientX,
-        event.clientY,
-      );
+      const paragraphIndex = locate(fullParagraphs);
       if (paragraphIndex === null) return null;
       const allowedIndices = initialDragging.paragraphs.map(
         (paragraph) => paragraph.index,
@@ -1790,9 +1934,10 @@ export function PlainTextManuscript({
         initialDragging.originalSpans,
       );
     };
-    const move = (event: PointerEvent) => {
-      if (event.pointerId !== initialDragging.pointerId) return;
-      const updates = updatesAtEvent(event);
+    const atPointer = (event: PointerEvent) =>
+      (paragraphs: readonly ManuscriptParagraphRange[]) =>
+        paragraphIndexAtPoint(paragraphs, event.clientX, event.clientY);
+    const draft = (updates: readonly BeatRangeUpdate[] | null) => {
       if (updates === null) return;
       // 调整模式下**没跨段就还是什么都不画**——这是按下那一处「先不画」的另一半。
       // 手指落下总会抖出几个 pointermove，每一个都会把这个节拍压成按下的那一段、
@@ -1805,9 +1950,17 @@ export function PlainTextManuscript({
       dragDraftRef.current = updates;
       onBeatRangesDraftRef.current?.(updates);
     };
+    const move = (event: PointerEvent) => {
+      if (event.pointerId !== initialDragging.pointerId) return;
+      dragPointerRef.current = { x: event.clientX, y: event.clientY };
+      draft(updatesAt(atPointer(event)));
+    };
+    const stopAutoScroll = autoScrollWhileDragging(initialDragging.pointerId, () =>
+      draft(updatesAt(paragraphIndexAtDragEdge)),
+    );
     const finish = (event: PointerEvent) => {
       if (event.pointerId !== initialDragging.pointerId) return;
-      const updates = dragDraftRef.current ?? updatesAtEvent(event);
+      const updates = dragDraftRef.current ?? updatesAt(atPointer(event));
       if (initialDragging.mode === "initial") {
         if (updates !== null) {
           onBeatRangesCommitRef.current?.(
@@ -1858,6 +2011,7 @@ export function PlainTextManuscript({
     window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", cancel, true);
     return () => {
+      stopAutoScroll();
       window.removeEventListener("pointermove", move, true);
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", cancel, true);
@@ -1867,6 +2021,8 @@ export function PlainTextManuscript({
     paragraphIndexAtPoint,
     switchBeatToParagraph,
     updatesForInitialRange,
+    autoScrollWhileDragging,
+    paragraphIndexAtDragEdge,
   ]);
 
   useEffect(() => {
