@@ -1211,6 +1211,36 @@ describe("故事计划页 · 节点树上的影子", () => {
     expect(session().planWork.nodes.find((one) => one.id === "n1")?.body).toBe("以夜试入职，不提北衙旧事。");
   });
 
+  /**
+   * 改摘要改得碎（作者 10-06「交错程度较高」）：大纲走的是共用那一层（详情那一框 `LiveCharDiff`、那一行 `LiveValuePreview`），自然按段排
+   * ——那一框原文（红、删除线）一整块在上、改后（绿）一整块在下；那一行只露一行，只摆改后、加上的字标绿，删掉的一个字都不摆。
+   */
+  it("改摘要改得碎：详情那一框原文在上、改后在下；大纲那一行的摘要预览只摆改后", () => {
+    open("plan");
+    pick(
+      item({
+        id: "nb7",
+        kind: "plan.node.body",
+        target: { id: "n1" },
+        payload: { description: "以夜考进司，不说北衙往事。" },
+        base: { exists: true, body: "以夜试入职，不提北衙旧事。" },
+      }),
+    );
+    const body = document.querySelector("[data-live-node-body]") as HTMLElement;
+    expect(body, "摘要那一框没画 diff").not.toBeNull();
+    const before = within(body).getByRole("group", { name: "原文" });
+    const after = within(body).getByRole("group", { name: "改后" });
+    expect(before.textContent).toBe("以夜试入职，不提北衙旧事。");
+    expect(after.textContent).toBe("以夜考进司，不说北衙往事。");
+    expect(before).toHaveClass("line-through");
+    expect(after).not.toHaveClass("line-through");
+
+    const preview = document.querySelector('[role="tree"] [data-live-preview]');
+    expect(preview?.textContent).toBe("以夜考进司，不说北衙往事。");
+    expect(marked(preview, "removed")).toBe("");
+    expect(marked(preview, "added")).toBe("考进司说往");
+  });
+
   /*
     ~~「改正文：链上那张卡的正文预览画 diff，行数照旧三行」~~：横向卡片 2026-10-06 随故事线换成大纲取消了，正文（摘要）预览只剩大纲
     那一行（上一条）。
