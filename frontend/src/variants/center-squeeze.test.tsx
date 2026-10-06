@@ -451,3 +451,102 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
     }
   });
 });
+
+/**
+ * 糊着的那一格正中叠一张不糊的牌子（作者 10-06：「在因为大小缩小而虚化玻璃的界面上标明当前区域显示不下，请放大以恢复显示」）。
+ *
+ * 牌子是 `SqueezeNotice.tsx` 那一层看着 `data-squeezed` 摆的（`MutationObserver` 在同一个微任务检查点回调，真浏览器里和糊同一帧）：
+ * 这里每次挤 / 拉之后先等一拍微任务再问。问的是它在不在、说的是不是那句、**在不在被糊的那一块外面**（在里面就跟着糊、跟着 `inert`）、
+ * 拉宽之后还在不在。真的「看得清、背后糊着」在 `e2e/squeeze-notice.spec.ts` 里截图看。
+ */
+describe("糊着的那一格叠一张「显示不下」的牌子", () => {
+  const notices = () => [...document.querySelectorAll<HTMLElement>("[data-squeeze-notice]")];
+  /** 等 `MutationObserver` 那一拍（它在微任务里回调）。 */
+  const settle = () => act(async () => {});
+
+  /**
+   * 那一张牌子：正好一张，说的就是那一句（一字不差，作者 10-06 改定；~~主句 + 副句~~），读屏是 status；不在被糊的那一块里、不在任何
+   * `inert` 里、也不在任何糊着的那一层里。
+   */
+  async function expectNotice(veiled: HTMLElement) {
+    await settle();
+    expect(notices(), "牌子没出来（或不止一张）").toHaveLength(1);
+    const notice = notices()[0];
+    const status = within(notice).getByRole("status");
+    expect(status.textContent).toBe("拓宽本栏宽度以完整显示");
+    expect(veiled.contains(notice), "牌子放进了被糊的那一块里").toBe(false);
+    expect(notice.closest("[inert]"), "牌子在 inert 里").toBeNull();
+    expect(notice.closest("[data-squeezed]"), "牌子在糊着的那一层里").toBeNull();
+    // 不挡拖分隔线。
+    expect(notice).toHaveClass("pointer-events-none");
+  }
+
+  async function expectNoNotice() {
+    await settle();
+    expect(notices(), "拉宽之后牌子还在").toEqual([]);
+  }
+
+  it("创作页：正文那一列挤窄 → 正中一张牌子（在那一列外面、不 inert）；拉宽 → 没了", async () => {
+    mount("write");
+    await expectNoNotice();
+    resize(writeColumn(), MIN_VISIBLE_CENTER_WIDTH - 1);
+    isVeiled(writeColumn());
+    await expectNotice(writeColumn());
+    resize(writeColumn(), MIN_VISIBLE_CENTER_WIDTH + 100);
+    isClear(writeColumn());
+    await expectNoNotice();
+  });
+
+  it("换过位置：中间的协作栏挤窄 → 同一张牌子、同一句话；拉宽 → 没了", async () => {
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
+    mount("write");
+    resize(collabBody(), MIN_VISIBLE_COLLAB_WIDTH - 1);
+    isVeiled(collabBody());
+    await expectNotice(collabBody());
+    resize(collabBody(), MIN_VISIBLE_COLLAB_WIDTH + 80);
+    isClear(collabBody());
+    await expectNoNotice();
+  });
+
+  it("故事计划页四个视图（没换：糊整个中间那一格；换过：糊右边那一格，大纲连顶上那条抬头也只一张）", async () => {
+    for (const swapped of [false, true]) {
+      act(() => setAppearance({ panesSwapped: swapped, rightWidthSwapped: 700 }));
+      const view = render(
+        <SessionProvider work={work} initialSurface="plan">
+          <VariantA />
+        </SessionProvider>,
+      );
+      for (const [tab, min] of [
+        ["故事线", STORY_LINE_MIN_WIDTH],
+        ["大纲", OUTLINE_MIN_WIDTH],
+        ["时间轴", TIMELINE_MIN_WIDTH],
+        ["时序图", CHRONOLOGY_MIN_WIDTH],
+      ] as const) {
+        fireEvent.click(screen.getByRole("button", { name: tab }));
+        const pane = document.querySelector<HTMLElement>(`[data-pane-fit="${tab}"]`)!;
+        resize(pane, min - 1);
+        const veiled = swapped ? pane : (pane.closest("[data-squeezed]") as HTMLElement);
+        expect(veiled, `${tab}：没糊`).not.toBeNull();
+        await expectNotice(veiled);
+        resize(pane, min + 200);
+        await expectNoNotice();
+      }
+      view.unmount();
+    }
+  });
+
+  it("世界观页：设定卡那一块挤窄（没换、换过）→ 一张牌子；拉宽 → 没了", async () => {
+    mount("world");
+    const pane = () => document.querySelector<HTMLElement>('[data-pane-fit="世界观"]')!;
+    resize(pane(), WORLD_OVERVIEW_MIN_WIDTH - 1);
+    await expectNotice(screen.getByTestId("world-list-scroll"));
+    resize(pane(), 700);
+    await expectNoNotice();
+
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
+    resize(pane(), WORLD_OVERVIEW_MIN_WIDTH - 1);
+    await expectNotice(pane());
+    resize(pane(), 700);
+    await expectNoNotice();
+  });
+});

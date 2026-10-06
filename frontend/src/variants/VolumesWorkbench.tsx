@@ -763,7 +763,8 @@ export function VolumesSurface({
       */}
       <div
         style={panesSwapped ? { ...swapPlaceStyle("head", true), background: "#f8f5f0" } : undefined}
-        {...squeezeProps(paneSqueezed)}
+        // 牌子摆在下面那一块上（同一格），这一条细，不另摆（`squeezeProps` 的 `notice`）。
+        {...squeezeProps(paneSqueezed, { notice: false })}
         className={`flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[#e2d9cf] px-6 py-3 ${SQUEEZE_CLASS}`}
       >
         <Kicker className="text-[#a0958a]">大纲</Kicker>

@@ -141,7 +141,17 @@ export function useSqueezeGuard(
   return { ref, squeezed };
 }
 
-/** 挤小时那一格身上那两样属性。`inert` 是真的属性（React 19 认），`data-squeezed` 给 `SQUEEZE_CLASS` 和判据用。 */
-export function squeezeProps(squeezed: boolean): { inert: boolean | undefined; "data-squeezed": "" | undefined } {
-  return { inert: squeezed ? true : undefined, "data-squeezed": squeezed ? "" : undefined };
+/**
+ * 挤小时那一格身上那几样属性。`inert` 是真的属性（React 19 认），`data-squeezed` 给 `SQUEEZE_CLASS`、判据，还有那张「显示不下」的牌子
+ * （`SqueezeNotice.tsx`：页面上每一块带它的都叠一张）用。
+ *
+ * `notice: false`：这一块糊着时不摆牌子（`data-squeeze-quiet`）——它旁边另有一块一起糊着、牌子摆在那一块上（大纲换到右边时顶上那条
+ * 抬头：细细一条，和下面那一块是同一格）。
+ */
+export function squeezeProps(
+  squeezed: boolean,
+  options: { notice?: boolean } = {},
+): { inert: boolean | undefined; "data-squeezed": "" | undefined; "data-squeeze-quiet"?: "" } {
+  const props = { inert: squeezed ? true : undefined, "data-squeezed": squeezed ? ("" as const) : undefined };
+  return options.notice === false ? { ...props, "data-squeeze-quiet": "" } : props;
 }

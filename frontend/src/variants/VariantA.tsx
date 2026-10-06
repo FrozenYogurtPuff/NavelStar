@@ -70,6 +70,7 @@ import { SidebarBanner, UnifiedSidebar } from "./UnifiedSidebar";
 import { centerPaneStyle, swapCellStyle, swapPlaceStyle, swapRowStyle, swapThroughStyle } from "./paneSwap";
 import { usePanesSwapped } from "../appearance";
 import { SQUEEZE_CLASS, squeezeProps, useSqueezeGuard } from "./centerSqueeze";
+import { SqueezeNotices } from "./SqueezeNotice";
 import { DOCUMENT_MIN_WIDTH, PANE_FIT_CLASS, planPaneMinWidth, WORLD_OVERVIEW_MIN_WIDTH } from "./paneFit";
 
 export const variantName = "工作台";
@@ -2219,6 +2220,8 @@ export function VariantA() {
         <CollabDock body={<CollabBody />}>
           <Workbench />
         </CollabDock>
+        {/* 挤窄糊上的那几块各叠一张「显示不下，拖宽就恢复」（作者 10-06）：一处看着全部带 `data-squeezed` 的，不由各页自己摆。 */}
+        <SqueezeNotices />
       </ExistenceHost>
     </PickerHost>
   );
