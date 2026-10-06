@@ -295,7 +295,7 @@ test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名�
     tool: "propose_plan_node",
     args: { id: null, line_id: null, parent_id: null, after_id: null, title: null, body: null, rationale: "大纲 live", ...args },
   });
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-outline-live",
     chapterId: "c3",
     rounds: [

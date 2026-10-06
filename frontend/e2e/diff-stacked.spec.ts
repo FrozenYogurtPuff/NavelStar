@@ -119,7 +119,7 @@ async function shoot(page: Page, name: string): Promise<void> {
 }
 
 test("正文预览：改碎的那一段上下两段，另一段逐字", async ({ page, world }) => {
-  proposeTextRounds(world, {
+  await proposeTextRounds(world, {
     threadId: "e2e-diff-stacked-text",
     chapterId: "c3",
     rounds: [[{ exact: TEXT_EXACT, text: TEXT_AFTER }]],
@@ -145,7 +145,7 @@ test("全屏单编（章纲）：改碎的那一行上下两段，改一个字�
     body: JSON.stringify({ text: OUTLINE_BEFORE }),
   });
   expect(put.status).toBe(200);
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-diff-stacked-outline",
     chapterId: "c3",
     rounds: [
@@ -178,7 +178,7 @@ test("窄框（参考资料正文）：改碎的那一段上下两段，改一�
     body: JSON.stringify({ body: MATERIAL_BEFORE }),
   });
   expect(patch.status).toBe(200);
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-diff-stacked-material",
     chapterId: "c3",
     rounds: [

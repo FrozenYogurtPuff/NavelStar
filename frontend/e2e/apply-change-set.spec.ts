@@ -134,7 +134,7 @@ test("在浏览器里点「应用」，磁盘上多出的那个点存的是应�
 
   // ④ 造一条真的变更集，落在这一章的脉络上。走的是产品提议路径，不是往库里插行。
   const threadId = `chapter:${encodeURIComponent(chapter.id)}`;
-  proposeDescriptionChange(world, {
+  await proposeDescriptionChange(world, {
     target: { kind: "concept", id: card.id },
     newDescription: after,
     threadId,

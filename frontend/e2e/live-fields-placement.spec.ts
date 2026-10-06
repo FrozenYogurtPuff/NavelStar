@@ -80,7 +80,7 @@ async function enterLive(page: Page) {
 }
 
 test("参考资料进 live：左栏只有何时参考的红绿，正文框有红绿，放大全屏还有", async ({ page, world }) => {
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-live-material",
     chapterId: "c3",
     rounds: [
@@ -149,7 +149,7 @@ test("参考资料进 live：左栏只有何时参考的红绿，正文框有红
 */
 
 test("自查 · 计划节点：改正文画在节点详情的正文框里，打不进字", async ({ page, world }) => {
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-live-node-body",
     chapterId: "c3",
     rounds: [
@@ -182,7 +182,7 @@ test("自查 · 计划节点：改正文画在节点详情的正文框里，打�
 });
 
 test("自查 · 章名：改名画在正文抬头的名字上（侧栏那一行同一份）", async ({ page, world }) => {
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-live-chapter-title",
     chapterId: "c3",
     rounds: [
@@ -212,7 +212,7 @@ test("自查 · 章名：改名画在正文抬头的名字上（侧栏那一行�
 });
 
 test("自查 · 时间点：描述画在详情的描述框里，左边那一行只有名字的 diff", async ({ page, world }) => {
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-live-time-point",
     chapterId: "c3",
     rounds: [
@@ -267,7 +267,7 @@ async function shownInClamp(preview: ReturnType<Page["locator"]>, kind: "added" 
 }
 
 test("收尾 · 计划节点：改正文，故事线大纲那一行的摘要预览有红绿，行数照旧", async ({ page, world }) => {
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-live-node-preview",
     chapterId: "c3",
     rounds: [
@@ -310,7 +310,7 @@ test("收尾 · 计划节点：改正文，故事线大纲那一行的摘要预�
 });
 
 test("收尾 · 设定卡：改描述，列表那一行有「被动了」的底色和「改动」", async ({ page, world }) => {
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-live-setting-row",
     chapterId: "c3",
     rounds: [
@@ -351,7 +351,7 @@ test("收尾 · 设定卡：改描述，列表那一行有「被动了」的底�
   本来不画，画 diff 时整段是绿的，而且还是一行高。「改动在后几行时窗口从那一行起」在 `live-structure.test.tsx`、`diff.test.ts` 里问。
 */
 test("收尾 · 章纲：改章纲，章树那一行的预览有绿，还是一行高", async ({ page, world }) => {
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-live-chapter-outline",
     chapterId: "c3",
     rounds: [

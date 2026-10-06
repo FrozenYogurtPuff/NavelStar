@@ -340,7 +340,7 @@ test("世界观页：换过去，清单留在最左边，协作栏在中间，�
 
 test("协作栏换到中间照常用：进一段对话、展开提议卡、滚动、在底栏输入框里打字", async ({ page, world }) => {
   await mkdir(SHOTS, { recursive: true });
-  proposeTextRounds(world, {
+  await proposeTextRounds(world, {
     threadId: "e2e-pane-swap",
     chapterId: "c3",
     rounds: [

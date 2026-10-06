@@ -28,7 +28,7 @@ const material = (title: string, why: string) => ({
 });
 
 async function collectionRow(page: Page, world: World) {
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-collection-stack",
     chapterId: "c3",
     rounds: [[
