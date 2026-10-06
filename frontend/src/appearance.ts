@@ -170,6 +170,12 @@ export type Appearance = {
    * 沿用 316 就挤坏了。拖线时换没换各改各的那一个，换回来没换时的宽度原样。
    */
   rightWidthSwapped: number | null;
+  /**
+   * 故事计划「大纲」页列不列当前章的节拍（作者 10-06：「卷与章」那条快速道上方「加个勾选框，显示节拍」）。一个开关管整页三处——左边
+   * 章树、右边章卡、章纲单编抬头底下那一条（CONTROL 定：免得作者关了左边、右边还在）。缺省 `true`（保持原来的样子）。跟着人走、不跟着
+   * 书走，同栏宽和换位置。
+   */
+  outlineBeats: boolean;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -184,6 +190,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   collabSplit: null,
   panesSwapped: false,
   rightWidthSwapped: null,
+  outlineBeats: true,
 };
 
 /*
@@ -305,6 +312,8 @@ function sanitize(raw: unknown): Appearance {
       typeof value.rightWidthSwapped === "number" && Number.isFinite(value.rightWidthSwapped)
         ? Math.max(RIGHT_RANGE.min, Math.round(value.rightWidthSwapped))
         : DEFAULT_APPEARANCE.rightWidthSwapped,
+    // 只认 `false`：缺省是列着，一个写坏了的值（字符串、数字）当没关——关错了比没关难找出路（同 `panesSwapped` 只认 `true`）。
+    outlineBeats: value.outlineBeats !== false,
   };
 }
 
@@ -349,7 +358,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.paragraphSpacing === current.paragraphSpacing &&
     next.collabSplit === current.collabSplit &&
     next.panesSwapped === current.panesSwapped &&
-    next.rightWidthSwapped === current.rightWidthSwapped
+    next.rightWidthSwapped === current.rightWidthSwapped &&
+    next.outlineBeats === current.outlineBeats
   ) {
     return;
   }
@@ -377,6 +387,15 @@ export function usePanesSwapped(): boolean {
     subscribe,
     () => getAppearance().panesSwapped,
     () => DEFAULT_APPEARANCE.panesSwapped,
+  );
+}
+
+/** 只订阅「大纲页列不列节拍」这一位（`outlineBeats`）：大纲页是大组件，拖栏宽时别跟着每一帧重画（理由同 `usePanesSwapped`）。 */
+export function useOutlineBeatsShown(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().outlineBeats,
+    () => DEFAULT_APPEARANCE.outlineBeats,
   );
 }
 

@@ -3,7 +3,7 @@ import { ParagraphDiff } from "../diffMarks";
 import { manuscriptCharacterCount } from "../manuscript";
 import { chapterLabel } from "../model";
 import type { Chapter, Volume, Work } from "../types";
-import { usePanesSwapped } from "../appearance";
+import { setAppearance, useOutlineBeatsShown, usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
 import { PANE_FIT_CLASS } from "./paneFit";
@@ -273,7 +273,7 @@ export function VolumesSurface({
    * 这一格每打一个字都重渲染一遍（章纲、卷纲都在这里写），而作者那本书 161 万字：每次
    * 渲染把全书重数一遍，是每个按键 3ms 起跳（node 里量的，开发模式再乘 2–8）。正文在
    * 这一格里根本改不了，打章纲时每一章的正文都是同一个字符串，比一下就知道不用再数。
-   * 抬头那个「全书 N 字」和每张章卡片右边那个数读的都是这一份。
+   * 每张章卡片右边那个数读的是这一份（~~抬头那个「全书 N 字」~~：那一条 10-06 去掉了）。
    */
   const countsRef = useRef(new Map<string, { body: string; count: number }>());
   const chapterCount = (chapter: Chapter): number => {
@@ -284,11 +284,7 @@ export function VolumesSurface({
     countsRef.current.set(chapter.id, { body, count });
     return count;
   };
-  /** 全书字数只在总览的抬头上画；单编模式不画，也就不数。 */
-  const manuscriptCount =
-    documentKey === null
-      ? work.chapters.reduce((total, chapter) => total + chapterCount(chapter), 0)
-      : null;
+  // ~~全书字数（`manuscriptCount`）~~：只画在顶上那一条抬头上，那一条 10-06 去掉了。
   /**
    * 当前章：创作页正开着的那一章（`session.chapterId`）。大纲里只在它底下列节拍（`OutlineBeats`），别的章不列。
    */
@@ -307,6 +303,17 @@ export function VolumesSurface({
    * 当前章那一组节拍的影子（创作页左栏那一组同一份算法，`liveShadow.ts`）：一章一组，「排在谁后面」只在它自己那一章里说得通。
    */
   const beatShadowOf = (chapterId: string) => liveShadowOf(liveLayers, { in: "beats", chapterId }, nameOf);
+  /*
+    节拍列不列（作者 10-06：快速道上方「加个勾选框，显示节拍」）：一个开关管整页三处（左边章树、章卡、章纲单编那一条），记在外观设置里
+    （`appearance.ts` 的 `outlineBeats`，跟着人走）。**live 正画着这一章节拍的影子时不勾也临时列出来**——不然那条提议在这一页上一个字都
+    看不到；live 一收回到作者的选择，勾选框本身一格不动（同大纲镜头「临时摊开、不改作者的设置」）。
+  */
+  const beatsShown = useOutlineBeatsShown();
+  const showBeatsOf = (chapterId: string) => {
+    if (beatsShown) return true;
+    const shadow = beatShadowOf(chapterId);
+    return Object.keys(shadow.rows).length > 0 || shadow.ghosts.length > 0;
+  };
   /**
    * 「正在写」：当前章那一行、那张章卡的标题旁一个浅色小字（CONTROL 10-06：浅色、不加底；单编抬头不加——只有当前章的单编才有「本章
    * 节拍」那一行）。大纲里本来看不出哪一章是创作页开着的那一章，节拍只在它底下列，得说一声。
@@ -647,7 +654,7 @@ export function VolumesSurface({
         }}
         onBlur={documentMode.flushDocumentWrites}
         {...outlinePreview(liveOutlineOf("chapter", chapter.id))}
-        {...(chapter.id === currentChapterId
+        {...(chapter.id === currentChapterId && showBeatsOf(chapter.id)
           ? {
               aside: (
                 <OutlineBeats
@@ -749,29 +756,12 @@ export function VolumesSurface({
   return (
     <div data-testid="volumes-surface" style={swapThroughStyle(panesSwapped)} className="flex min-h-0 flex-1 flex-col bg-[#f8f5f0]">
       {/*
-        ~~抬头里那一行说明（「卷纲与章纲写在这里。创作页左边那棵树只给第一行的预览，
-        改在这一格。」）~~ 2026-09-20 作者让删掉（「删除这个描述」）。
-
-        **只删那一句**：「大纲」这个小标题和这一条抬头都留着——标题是这一页的名字，
-        没有它这一栏的顶上就没有落款了。内边距 `py-3` 也没动：撤掉说明之后这一条还是一条正常的
-        紧凑标签栏（在真浏览器里量的：小标题 18px + 上下各 12px + 下边框 1px =
-        **43px**），不是一块空白；**没有补一句新的说明文字**。
+        ~~顶上那一条抬头：「大纲」小标题 + 右边全书「N 字」~~——作者 10-06 在这一页上圈了它：「去掉这一栏」。整条去掉；左边快速道和
+        右边那一块直接顶到页面上面那排视图切换底下（同故事线、时间轴、时序图那几页）。换过位置时它落在右边那一格的顶上（`head` 那一格）、
+        跟着那一格一起糊，那一格也随它拿掉了（`paneSwap.ts`）；右边那一块照旧自己糊。全书字数别处还看得到：书架上每本书那一行
+        「N 章 · N 字」。
+        （更早一次：~~抬头里那一行说明「卷纲与章纲写在这里……」~~ 2026-09-20 作者让删掉，当时留着小标题和这一条。）
       */}
-      {/*
-        换过位置时这一条在右边那一格顶上，那一格窄过「再窄就没法用」的数要跟下面那一块一起糊（`paneSqueezed`）。放不下就折行
-        （`flex-wrap`），「N 字」不被挤成一字一行。
-      */}
-      <div
-        style={panesSwapped ? { ...swapPlaceStyle("head", true), background: "#f8f5f0" } : undefined}
-        // 牌子摆在下面那一块上（同一格），这一条细，不另摆（`squeezeProps` 的 `notice`）。
-        {...squeezeProps(paneSqueezed, { notice: false })}
-        className={`flex shrink-0 flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-[#e2d9cf] px-6 py-3 ${SQUEEZE_CLASS}`}
-      >
-        <Kicker className="text-[#a0958a]">大纲</Kicker>
-        {manuscriptCount !== null && (
-          <div className="text-[13px] text-[#897d72]"><span className="tabular-nums">{manuscriptCount} 字</span></div>
-        )}
-      </div>
 
       <div style={swapThroughStyle(panesSwapped)} className="flex min-h-0 flex-1 overflow-hidden">
       {/*
@@ -796,6 +786,18 @@ export function VolumesSurface({
           style={swapPlaceStyle("rail", panesSwapped)}
           className="min-h-0 w-[232px] shrink-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"
         >
+          {/*
+            「显示节拍」（作者 10-06）：卷那一排上面单独一行，不和卷胶囊挤在一排（快速道只有 232 宽）。勾选框的样子同节点详情里「选取范围」那一个。
+          */}
+          <label className="mb-3 flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#8d8176]">
+            <input
+              type="checkbox"
+              checked={beatsShown}
+              onChange={(event) => setAppearance({ outlineBeats: event.target.checked })}
+              className="accent-[#b87819]"
+            />
+            显示节拍
+          </label>
           <div className="mb-4 flex flex-wrap items-center gap-2">
             <Kicker className="mr-1 text-[#a0958a]">卷</Kicker>
             {/* 排在最前面的绿影（`afterId` 为 null）：第一卷前面。 */}
@@ -878,7 +880,7 @@ export function VolumesSurface({
                 </button>
                 {writingNow(chapter.id)}
                 </div>
-                {chapter.id === currentChapterId && (
+                {chapter.id === currentChapterId && showBeatsOf(chapter.id) && (
                   <OutlineBeats
                     chapter={chapter}
                     text={textOf(chapter)}
@@ -1129,7 +1131,7 @@ export function VolumesSurface({
                       className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
                     />
                     )}
-                    {chapter.id === currentChapterId && (
+                    {chapter.id === currentChapterId && showBeatsOf(chapter.id) && (
                       <OutlineBeats
                         chapter={chapter}
                         text={textOf(chapter)}

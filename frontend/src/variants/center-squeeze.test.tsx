@@ -356,7 +356,7 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
     }
   });
 
-  it("故事计划页换过位置：同一个数，糊的是右边那一格（大纲连它顶上的抬头）；左栏、协作栏照常点得动，底栏不挪", () => {
+  it("故事计划页换过位置：同一个数，糊的是右边那一格；左栏、协作栏照常点得动，底栏不挪", () => {
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
     mount("plan");
     for (const view of PLAN_VIEWS) {
@@ -368,7 +368,7 @@ describe("故事计划、世界观：按那一块自己的宽度糊，中间、�
       isClear(pane);
       resize(pane, view.min - 1);
       isVeiled(pane);
-      if (view.tab === "大纲") isVeiled(within(screen.getByTestId("volumes-surface")).getByText("大纲").parentElement!);
+      // ~~大纲连它顶上的抬头一起糊~~：那一条抬头 10-06 去掉了。
       if (view.rail !== null) expect(screen.getByRole("complementary", { name: view.rail }).closest("[inert]")).toBeNull();
       expect(collab().closest("[inert]")).toBeNull();
       isClear(collabBody());

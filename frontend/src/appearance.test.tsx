@@ -425,6 +425,20 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
       expect(getAppearance().panesSwapped).toBe(false);
     }
   });
+
+  it("大纲页「显示节拍」：缺省列着；关了存进那一份设置，刷新之后还是关着；读回来只认 false，别的都当列着", () => {
+    expect(getAppearance().outlineBeats).toBe(true);
+    setAppearance({ outlineBeats: false });
+    expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string).outlineBeats).toBe(false);
+    reloadAppearanceStore();
+    expect(getAppearance().outlineBeats).toBe(false);
+
+    for (const bad of ["false", 0, null, {}]) {
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ outlineBeats: bad }));
+      reloadAppearanceStore();
+      expect(getAppearance().outlineBeats).toBe(true);
+    }
+  });
 });
 
 describe("两栏宽度 · 上下限", () => {

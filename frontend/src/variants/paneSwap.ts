@@ -27,8 +27,8 @@ import type { CSSProperties } from "react";
  * - **故事计划页、世界观页总览**：这两页的左栏不是那一行的直接孩子——它埋在主体里面（故事计划那一块 > 某一视图 > 左栏 + 主列……），
  *   `order` 够不着。换过时那一行改成三列的网格（`swapRowStyle`：左栏 auto｜协作栏 1fr｜右边那一格），中间隔着的那几层包装
  *   `display: contents`（`swapThroughStyle`，自己不出盒子，孩子直接排进那一行的网格），左栏、右边那一块各自认一格（`swapCellStyle`
- *   套在外面那一层上：没换时它自己也是 `contents`，不出盒子、原来的排版一个像素不变）。大纲那一页顶上还有一条「大纲 · N 字」的抬头，
- *   换过时落在右边那一格的顶上（`head` 那一格），左栏、协作栏从顶上一直到底。
+ *   套在外面那一层上：没换时它自己也是 `contents`，不出盒子、原来的排版一个像素不变）。~~大纲那一页顶上还有一条「大纲 · N 字」的抬头，
+ *   换过时落在右边那一格的顶上（`head` 那一格）~~——那一条作者 10-06 让去掉了（「去掉这一栏」），`head` 那一格随它一起拿掉。
  * - **世界观页单编参考资料**：那一行本来就是「清单｜单编｜协作栏」三个兄弟，同创作页用 `order`。
  *
  * **代价照实记**：Tab 走的是 DOM 次序。换过之后从左栏按 Tab，先到右边那一块、再到中间的协作栏，和眼睛看的先后不一致。换过时
@@ -77,15 +77,15 @@ export function collabPaneStyle(panesSwapped: boolean, rightWidth: number): CSSP
 
 /**
  * 故事计划页、世界观页总览那一行（`flex min-h-0 flex-1 overflow-hidden`）。换过时是三列的网格：左栏（自己多宽就多宽，没有就是 0）｜
- * 协作栏（剩下的）｜右边那一格（`--pane-right-width`）。顶上那一行只有大纲的抬头会落进去，别的视图没有，高 0。
+ * 协作栏（剩下的）｜右边那一格（`--pane-right-width`）。~~顶上还有一行给大纲的抬头~~（那一条 10-06 去掉了），一行到底。
  */
 export function swapRowStyle(panesSwapped: boolean): CSSProperties | undefined {
   if (!panesSwapped) return undefined;
   return {
     display: "grid",
     gridTemplateColumns: `auto minmax(0, 1fr) ${RIGHT_WIDTH}`,
-    gridTemplateRows: "auto minmax(0, 1fr)",
-    gridTemplateAreas: '"rail collab head" "rail collab center"',
+    gridTemplateRows: "minmax(0, 1fr)",
+    gridTemplateAreas: '"rail collab center"',
   };
 }
 
@@ -94,7 +94,7 @@ export function swapThroughStyle(panesSwapped: boolean): CSSProperties | undefin
   return panesSwapped ? { display: "contents" } : undefined;
 }
 
-export type SwapCell = "rail" | "center" | "head";
+export type SwapCell = "rail" | "center";
 
 /**
  * 套在左栏 / 右边那一块外面的那一层。**没换时它是 `contents`**：不出盒子，里面那一块照旧是原来那个容器的孩子，排版一个像素不变。
@@ -126,8 +126,8 @@ export function swapCellStyle(
 }
 
 /**
- * 直接认一格、不另套一层：那一块自己就是会滚的竖条（故事线、卷与章那两条左栏，大纲的右边那一块），或者是一条不滚的抬头（大纲的
- * 「大纲 · N 字」）。没换时不给行内样式；换过时认网格里那一格。`width` 同 `swapCellStyle`。
+ * 直接认一格、不另套一层：那一块自己就是会滚的竖条（故事线、卷与章那两条左栏，大纲的右边那一块）。~~或者是一条不滚的抬头（大纲的
+ * 「大纲 · N 字」）~~（10-06 去掉了）。没换时不给行内样式；换过时认网格里那一格。`width` 同 `swapCellStyle`。
  */
 export function swapPlaceStyle(cell: SwapCell, panesSwapped: boolean, width?: number): CSSProperties | undefined {
   if (!panesSwapped) return undefined;

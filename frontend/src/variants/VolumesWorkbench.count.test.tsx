@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { manuscriptCharacterCount } from "../manuscript";
@@ -33,8 +33,11 @@ function chapterBodyCounts(): number {
   return fromVolumes.filter((text) => bodies.has(text)).length;
 }
 
-describe("大纲页 · 全书字数不随每个按键重数", () => {
-  it("打章纲时一章正文都不重数；数出来的全书字数照旧在抬头上", () => {
+/*
+  ~~数出来的全书字数照旧在抬头上~~：那一条抬头作者 10-06 去掉了（全书字数随它没了）。每张章卡右边那个数还读同一份缓存，判据改问它。
+*/
+describe("大纲页 · 章的字数不随每个按键重数", () => {
+  it("打章纲时一章正文都不重数；章卡上那个字数照旧对", () => {
     render(
       <SessionProvider work={work} initialSurface="plan">
         <VariantA />
@@ -43,12 +46,10 @@ describe("大纲页 · 全书字数不随每个按键重数", () => {
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));
     // 探针接通了：第一次画这一格时每章都数过。
     expect(chapterBodyCounts()).toBeGreaterThan(0);
-    const total = work.chapters.reduce(
-      (sum, chapter) =>
-        sum + manuscriptCharacterCount(chapter.text, 0, chapter.text.length),
-      0,
-    );
-    expect(screen.getByText(`${total} 字`)).toBeInTheDocument();
+    const third = work.chapters.find((chapter) => chapter.id === "c3")!;
+    const count = String(manuscriptCharacterCount(third.text, 0, third.text.length));
+    const card = () => document.querySelector<HTMLElement>('[data-outline-row="c3"]')!;
+    expect(within(card()).getByText(count)).toBeInTheDocument();
     fromVolumes.length = 0;
 
     const box = screen.getByRole("textbox", { name: "章纲 · 第2章 名册" });
@@ -57,6 +58,6 @@ describe("大纲页 · 全书字数不随每个按键重数", () => {
     fireEvent.change(box, { target: { value: "一二三" } });
 
     expect(chapterBodyCounts()).toBe(0);
-    expect(screen.getByText(`${total} 字`)).toBeInTheDocument();
+    expect(within(card()).getByText(count)).toBeInTheDocument();
   });
 });
