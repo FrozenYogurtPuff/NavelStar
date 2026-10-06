@@ -300,6 +300,29 @@ export const READERS: Readonly<Record<string, (result: Json) => string | null>> 
     if (total === 0) return "这本书还没有故事线";
     return joined([total === null ? null : `共 ${total} 条故事线`, ...rows]);
   },
+  /*
+    设定卡分类（作者 10-06）：概念卡、关系卡各一行，分类名后面跟几张卡、写了模板的标「有模板」，未分类的另说几张；那一类一个分类、
+    一张未分类都没有，就说还没有分类。模板全文是说给模型听的，不印给作者。
+  */
+  list_card_categories(result) {
+    const side = (label: string, value: unknown): string | null => {
+      if (!isObject(value)) return null;
+      const names = list(value.categories).map((one) => {
+        if (!isObject(one)) return null;
+        const name = str(one.name);
+        if (name === null) return null;
+        const notes = [
+          typeof one.card_count === "number" ? `${one.card_count} 张` : null,
+          str(one.template) === null ? null : "有模板",
+        ].filter((note) => note !== null);
+        return notes.length === 0 ? name : `${name}（${notes.join("，")}）`;
+      });
+      const uncategorized = typeof value.uncategorized === "number" && value.uncategorized > 0 ? `未分类 ${value.uncategorized} 张` : null;
+      const parts = [...names, uncategorized].filter((part): part is string => part !== null);
+      return `${label}：${parts.length === 0 ? "还没有分类" : parts.join("、")}`;
+    };
+    return joined([side("概念卡", result.concept), side("关系卡", result.relation)]);
+  },
   read_timeline(result) {
     const now = titleOf(result.now);
     const nodes = list(result.timeline).map((node) => {

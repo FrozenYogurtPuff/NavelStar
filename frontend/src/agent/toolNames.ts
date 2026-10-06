@@ -50,6 +50,8 @@ export const TOOL_NAMES_IN_CHINESE: Readonly<Record<string, string>> = {
   list_chapters: "读章节目录",
   // 「对象 + 动作」（CONTROL 2026-09-24）：它读的是全书那几条故事线（各挂几个计划节点），新增计划节点要的 line_id 从这里来。
   list_story_lines: "读故事线",
+  // 「对象 + 动作」（作者 10-06）：它读的是设定卡的分类清单——两类各有哪些分类、各自的正文模板、几张卡用它。
+  list_card_categories: "读设定卡分类",
   check_draft: "检查草稿",
   read_writing_rules: "读写作守则",
   // 「对象 + 动作」同「读写作守则」：读的是作者放进技能文件夹的一项技能（`docs/skills-design.md` §2）。

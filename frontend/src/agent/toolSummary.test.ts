@@ -1872,7 +1872,7 @@ describe("工具摘要 · propose_relation（add） 报的是「哪两端」", (
         action: "add",
         a_id: "k1",
         b_id: "k5",
-        relation_type: "怀疑",
+        value: "怀疑",
         description: "名册那一行是他改的",
         directed: true,
         rationale: "第三章需要这条线",
@@ -2258,13 +2258,15 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       rationale: "理由",
     },
     propose_relation: {
-      relation_type:
+      // ~~`relation_type`~~：作者 10-06 起关系线上的字（`value`）和卡上的分类（`card_type`）分开两格，理由同原来那一格。
+      value:
         "这条关系**将会成为什么**，是内容不是定位。句子报的是两端——建的这一刻那张卡还" +
         "不存在，没有名字可用，也就不该在这里拿它拼一个出来（拼出来就是同一张卡在两处" +
         "有了两个名字，见 remove 那一支）。",
+      card_type: "同 value：分类是这张卡的内容（卡上那颗小标签），不是它提在哪儿。",
       description: "同 propose_text_change 的 new_text：描述是内容，而且往往是整段话。",
       directed:
-        "同 relation_type：有没有方向是这张卡的内容。而且它是个布尔——印进句子只能是" +
+        "同 value：有没有方向是这张卡的内容。而且它是个布尔——印进句子只能是" +
         "「有向」「无向」这样一块与「提在哪儿」无关的字。",
       rationale: "同上。",
     },
@@ -2517,7 +2519,7 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
       **没有参数的工具要点名**（2026-09-24，`list_story_lines`）。合同由后端测试从模型 schema 生成，空名单只可能是它真没参数；
       可一个本来有参数的工具名单掉成空的，下面「甲」对它就整个空转——所以照旧要非空，只放过这里点了名的。
     */
-    const NO_PARAMETERS = ["list_story_lines"];
+    const NO_PARAMETERS = ["list_story_lines", "list_card_categories"];
     for (const [name, params] of Object.entries(contract)) {
       expect(
         Array.isArray(params) && (params.length > 0 || NO_PARAMETERS.includes(name)),
