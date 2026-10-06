@@ -296,6 +296,21 @@ describe("速度：越靠边越快，有上限", () => {
     release(VIEW - AUTOSCROLL_EDGE + 2);
   });
 
+  it("两帧之间隔了很久（切走标签页再回来，rAF 停了两秒）：这一帧最多按 50ms 滚，不一下滚出去几屏", () => {
+    const view = mount({ B: span(2, 3) }, "B");
+    press(handle("结束"), 3 * LINE + LINE / 2);
+    moveTo(VIEW + 30);
+    frames(1);
+    const before = view.container.scrollTop;
+    frames(1, 2000);
+    const jumped = view.container.scrollTop - before;
+    // 这一处每秒 975px：按 50ms 是 48.75px（零头至多再进 1px）；按 2 秒算就是 1950px，一下滚到底。
+    const capped = (autoScrollSpeed(VIEW + 30, 0, VIEW) * 50) / 1000;
+    expect(jumped).toBeGreaterThan(0);
+    expect(jumped).toBeLessThanOrEqual(Math.ceil(capped) + 1);
+    release(VIEW + 30);
+  });
+
   it("按时间滚，不按帧：同样 480ms，120Hz 和 60Hz 滚得一样远", () => {
     const scrolledIn = (count: number, step: number) => {
       const view = mount({ B: span(2, 3) }, "B");
