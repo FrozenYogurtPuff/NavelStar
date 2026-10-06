@@ -235,6 +235,11 @@ export type LivePaint =
       /** 节拍那两类另带正文里的色带范围。两头 `null` 是「还没定范围」，是真值。 */
       band?: { from: LiveSpan | null; to: LiveSpan | null };
       /**
+       * 改设定卡几格（`card.fields`）那一条里跟着换分类带出来的模板正文（卡「最初那一份」的前后）：一整块正文，画在描述那一块，
+       * 照正文的对比规矩（按段），不在字段那几行里（`withoutText`）。别的类没有这一格。
+       */
+      text?: { before: string; after: string };
+      /**
        * 挪的是一拍**有范围的**节拍（`beat.move`）：它按正文位置排，采纳完在列表上不会挪（`changeList.ts` 的 `beatMoveShows`）。
        * 列表上不画「原位红 + 新位置绿」的挪动影子，只标出是哪一行；`from` / `to` 照旧给（那是提议说的，不是屏幕上会发生的）。
        */
@@ -543,6 +548,10 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
       // 在场区间是一整条线，不是某一刻；不动作者停的那一刻。
       // `card.existence` 在时间轴的卡片分组里也有一份影子，但自动跳只跳这一处（prd）。
       return settingCard(apply.cardKind, apply.id);
+    case "cardFields":
+      // 分类、值是整张卡的（不分时刻），不动作者停的那一刻；带着模板正文的那一条写的是「最初那一份」——停到初始（`null`），描述那一块
+      // 画的就是那一份（同 `card` 那一支跟着 `at` 走）。
+      return settingCard(apply.cardKind, apply.id, apply.patch.description === undefined ? undefined : null);
 
     case "cardAdd":
       /*
@@ -660,6 +669,7 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     case "node":
     case "card":
     case "cardExistence":
+    case "cardFields":
     case "timePointEdit":
     case "chapterRename":
     case "materialEdit":
@@ -898,13 +908,27 @@ function paintOf(
   return {
     of: "fields",
     subject: subjectOf(apply),
-    before: detail.before,
-    after: detail.after,
+    ...withoutText(apply, detail.before, detail.after),
     from: slots.from,
     to: slots.to,
     ...band(apply, work),
     ...pinned(apply, work),
   };
+}
+
+/**
+ * 改设定卡几格（`card.fields`）那一条带着的模板正文：**不当成一格字段画**（那是一整块正文，一行「描述：……→……」读不出改了哪几段），
+ * 拿出来另成 `text`，按正文的对比规矩画在描述那一块（`liveValueOf`）；字段那几行只剩分类 / 值。别的类原样。
+ */
+function withoutText(
+  apply: ChangeApply,
+  before: Fields,
+  after: Fields,
+): { before: Fields; after: Fields; text?: { before: string; after: string } } {
+  if (apply.to !== "cardFields" || after.description === undefined) return { before, after };
+  const { description: was, ...restBefore } = before;
+  const { description: will, ...restAfter } = after;
+  return { before: restBefore, after: restAfter, text: { before: was?.value ?? "", after: will.value ?? "" } };
 }
 
 /** 挪一拍有范围的节拍：列表上看不出挪动（见 `LivePaint` 的 `pinned`）。判据只有 `beatMoveShows` 一份。 */
@@ -928,6 +952,7 @@ function subjectOf(apply: ChangeApply): string {
       return apply.nodeId;
     case "card":
     case "cardExistence":
+    case "cardFields":
       return apply.id;
     case "timePointAdd":
       // 提议里没铸 id 的那一支（`ChangeApply.timePointAdd` 那一段说了它可空）：

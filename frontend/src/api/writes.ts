@@ -708,13 +708,12 @@ export type CardKindPath = "concept" | "relation";
 
 export type ConceptCreateBody = Body<"post_concept_concepts_post">;
 /*
-  夹具阶段（设定卡分类那一单，`spec-card-categories.md`；be 的 `be-card-categories` 合进来之前 `schema.ts` 还是旧形状）：概念卡的
-  PATCH 不再带 ~~`addressForms`（称谓，作者 10-06 删了）~~；关系卡读写多一格 `value`（线上的字），`type` 改作分类、可以是空串。
-  **be 合了这几行换回 `Body<…>`**（`api:check` 那时候会逼着两边对上）。
+  关系卡读写多一格 `value`（线上的字），`type` 改作分类、可以是空串；概念卡的 PATCH 没有 ~~`addressForms`（称谓，作者 10-06 删了）~~。
+  ~~夹具阶段手写的 `Omit<…>` / `& { value }`~~：be 合了，照旧全是生成的。建关系**总带 `value`**（生成类型里必填，空也带）。
 */
-export type ConceptPatchBody = Omit<Body<"patch_concept_concepts__concept_id__patch">, "addressForms">;
-export type RelationCreateBody = Body<"post_relation_relations_post"> & { value?: string };
-export type RelationPatchBody = Body<"patch_relation_relations__relation_id__patch"> & { value?: string };
+export type ConceptPatchBody = Body<"patch_concept_concepts__concept_id__patch">;
+export type RelationCreateBody = Body<"post_relation_relations_post">;
+export type RelationPatchBody = Body<"patch_relation_relations__relation_id__patch">;
 export type CardTextBody = Body<"put_card_text_cards__kind___card_id__text_put">;
 export type CardExistenceBody =
   Body<"patch_card_existence_cards__kind___card_id__existence_patch">;
@@ -761,13 +760,13 @@ export function deleteRelation(
 // ---------------------------------------------------------------------------
 
 /*
-  夹具阶段手写的形状，照 spec 一字不差；be 合了换成生成的 `Body<…>`。分类清单本身前端不维护：建 / 改 / 删 / 挪之后整份读回来
-  （`GET /work` 的 `cardCategories`，会话那一层的 `refreshCardCategories`）。
+  分类清单本身前端不维护：建 / 改 / 删 / 挪之后整份读回来（`GET /card-categories`，会话那一层的 `refreshCardCategories`）。
+  ~~夹具阶段手写的形状~~：be 合了，换成生成的。
 */
-export type CardCategoryKind = "concept" | "relation";
-export type CardCategoryCreateBody = { kind: CardCategoryKind; name: string; template?: string };
-export type CardCategoryPatchBody = { name?: string; template?: string };
-export type CardCategoryOrderBody = { kind: CardCategoryKind; ids: string[] };
+export type CardCategoryKind = Body<"post_card_category_card_categories_post">["kind"];
+export type CardCategoryCreateBody = Body<"post_card_category_card_categories_post">;
+export type CardCategoryPatchBody = Body<"patch_card_category_card_categories__category_id__patch">;
+export type CardCategoryOrderBody = Body<"put_card_category_order_card_categories_order_put">;
 
 /** `POST /card-categories` → `{ revision, id }`：同一类同名已有 409，名字空 422。 */
 export async function createCardCategory(
@@ -1044,7 +1043,7 @@ export type HistoryFieldValue = components["schemas"]["HistoryFieldValue"];
 export type HistoryDiffPart = components["schemas"]["HistoryDiffPart"];
 export type HistorySpan = components["schemas"]["HistorySpan"];
 export type HistorySpanEnd = components["schemas"]["HistorySpanEnd"];
-export type HistoryAddressForm = components["schemas"]["HistoryAddressForm"];
+// ~~`HistoryAddressForm`~~：称谓那一格（作者 10-06 删了）随后端的历史对照一起删。
 export type HistoryDeletion = components["schemas"]["HistoryDeletion"];
 type HistoryRenameBody = components["schemas"]["HistoryRename"];
 type HistoryTextRange = components["schemas"]["BeatTextRange"];
@@ -1079,8 +1078,8 @@ const HISTORY_FIELDS: Record<HistoryFieldName, true> = {
   body: true,
   description: true,
   type: true,
+  value: true,
   aliases: true,
-  addressForms: true,
   existsFrom: true,
   existsUntil: true,
   snapshots: true,
@@ -1220,17 +1219,6 @@ function isSpan(value: unknown): value is HistorySpan {
   );
 }
 
-function isAddressForm(value: unknown): value is HistoryAddressForm {
-  return (
-    isStringOrNull(field(value, "speakerId")) &&
-    isStringOrNull(field(value, "speakerName")) &&
-    isStringOrNull(field(value, "addresseeId")) &&
-    isStringOrNull(field(value, "addresseeName")) &&
-    isString(field(value, "form")) &&
-    isString(field(value, "note"))
-  );
-}
-
 /** 一格在一边的值：按格子只填一两样，其余是 `null`——**是 `null`，不是没有这个键**，缺键照样不算。 */
 function isFieldValue(value: unknown): value is HistoryFieldValue {
   const nullOr = (item: unknown, guard: (item: unknown) => boolean) =>
@@ -1245,8 +1233,7 @@ function isFieldValue(value: unknown): value is HistoryFieldValue {
     nullOr(field(value, "items"), (item) => isListOf(item, isString)) &&
     isCountOrNull(field(value, "number")) &&
     nullOr(field(value, "range"), isTextRange) &&
-    nullOr(field(value, "spans"), (item) => isListOf(item, isSpan)) &&
-    nullOr(field(value, "forms"), (item) => isListOf(item, isAddressForm))
+    nullOr(field(value, "spans"), (item) => isListOf(item, isSpan))
   );
 }
 

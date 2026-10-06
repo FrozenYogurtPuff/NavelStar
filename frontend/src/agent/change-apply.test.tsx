@@ -788,6 +788,8 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
         aId: fresh.aId,
         bId: fresh.bId,
         type: fresh.type,
+        // 新记的采纳记录总带 `value`（作者 10-06）；没有这一格的是迁移之前的老记录，照迁移的规矩读（`changeList.undo.test.ts`）。
+        value: fresh.value,
         directed: fresh.directed,
         description: fresh.description,
       },
@@ -2217,7 +2219,7 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
     expect(sent["nodeIds"]).toEqual(["n3", "n1", "n6"]);
   });
 
-  it("hands a relation add to session.insertRelation, 然后类型与描述各走各的路由", async () => {
+  it("hands a relation add to session.insertRelation, 然后分类、值与描述各走各的路由", async () => {
     // `k1` 与 `k3` 之间现在没有关系（夹具里只有 k1→k5、k1→k2 两条）。
     const wire = await adoptOne(
       structuralItem({
@@ -2225,7 +2227,8 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         target: { a_id: "k1", b_id: "k3" },
         payload: {
           id: MINTED_RELATION,
-          type: "凭证",
+          type: "物证",
+          value: "凭证",
           description: "青绫纸是沈砚手里唯一拿得出的东西。",
           directed: true,
         },
@@ -2237,10 +2240,12 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
     expect(created["id"]).toBe(MINTED_RELATION);
     expect(created["aId"]).toBe("k1");
     expect(created["bId"]).toBe("k3");
+    // 建关系总带 `value`（生成类型里必填，空也带）。
+    expect(created["value"]).toBe("");
 
-    // 类型与有向走 `updateRelation`。
+    // 分类、线上的字、有向走 `updateRelation`（作者 10-06 把分类和值分开）。
     const patched = await sentBody(wire, "PATCH", `/relations/${MINTED_RELATION}`);
-    expect(patched).toEqual({ type: "凭证", directed: true });
+    expect(patched).toEqual({ type: "物证", value: "凭证", directed: true });
     // 描述走的是**卡片正文**那条路：关系卡的描述是分时刻的那一份，`at` 给 `null` 就是
     // 初始那一份。塞进上面那笔 PATCH 里会是一次 422（`extra="forbid"`）。
     const text = await sentBody(wire, "PUT", `/cards/relation/${MINTED_RELATION}/text`);
@@ -2248,6 +2253,20 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
       timePointId: null,
       text: "青绫纸是沈砚手里唯一拿得出的东西。",
     });
+  });
+
+  it("迁移之前记下的老提议（payload 没有 `value`）：那时的 `type` 是线上的字——采纳时写成值、分类空着", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "relation.add",
+        target: { a_id: "k1", b_id: "k3" },
+        payload: { id: MINTED_RELATION, type: "凭证", description: "", directed: true },
+        base: { exists: true, a_id: "k1", b_id: "k3" },
+      }),
+    );
+    const patched = await sentBody(wire, "PATCH", `/relations/${MINTED_RELATION}`);
+    // 照新形状读的话会建成分类「凭证」、线上一个字都没有。
+    expect(patched).toEqual({ type: "", value: "凭证", directed: true });
   });
 
   it("hands a relation removal to session.deleteRelation —— DELETE 到那张卡自己身上", async () => {

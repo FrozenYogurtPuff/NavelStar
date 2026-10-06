@@ -82,18 +82,8 @@ type RequiredKeys<T> = {
  * What design 3.5 asks for: the domain model must fit the shape the server
  * sends, and `npm run typecheck` goes red the day they part company.
  */
-/*
-  **夹具阶段**（设定卡分类那一单，作者 10-06，`spec-card-categories.md`）：前端先照 spec 改了形状——概念卡没了称谓、关系多了 `value`、
-  整本多了 `cardCategories`（那一格夹具阶段不在 `Work` 上，见 `cardCategoryTypes.ts`）——而 `schema.ts` 要等 be 那一侧（`be-card-categories`）合进来重新生成。这一段拿 spec 补过的那一份比；
-  **be 合了这一段删掉，改回比 `WorkDto`**（fe 接真接口那一步做）。别的几条照旧比生成的那一份。
-*/
-type ConceptDtoNow = WorkDto["concepts"][number];
-type RelationDtoNow = WorkDto["relations"][number];
-type WorkDtoPerCardCategorySpec = Omit<WorkDto, "concepts" | "relations"> & {
-  concepts: Omit<ConceptDtoNow, "addressForms">[];
-  relations: (RelationDtoNow & { value: string })[];
-};
-type _WorkFitsTheTransportShape = Assert<Work extends WorkDtoPerCardCategorySpec ? true : false>;
+// ~~夹具阶段比 spec 补过的那一份（`WorkDtoPerCardCategorySpec`）~~：be 合进来、`schema.ts` 重新生成了，照旧比生成的那一份。
+type _WorkFitsTheTransportShape = Assert<Work extends WorkDto ? true : false>;
 
 /**
  * The same guarantee for the write half (design 5.1), and the reason it needs

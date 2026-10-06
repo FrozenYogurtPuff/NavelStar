@@ -3,9 +3,9 @@ import {
   defaultBeatColor,
   manuscriptCharacterCount,
 } from "./manuscript";
-import type { CardCategory, WorkWithCategories } from "./cardCategoryTypes";
 import type {
   Beat,
+  CardCategory,
   Chapter,
   Material,
   PlanNode,
@@ -72,6 +72,7 @@ const SEED_CATEGORIES: CardCategory[] = [
 ];
 
 const seed: SeedWork = {
+  cardCategories: SEED_CATEGORIES,
   notes: [],
   noteFolders: [],
   writingRules: [],
@@ -586,8 +587,7 @@ function normalize(source: SeedWork): Work {
   };
 }
 
-/** 样例书连同它的分类清单（夹具阶段 `cardCategories` 不在 `Work` 上，见 `cardCategoryTypes.ts`）。 */
-export const work: WorkWithCategories = { ...normalize(seed), cardCategories: SEED_CATEGORIES };
+export const work: Work = normalize(seed);
 
 /**
  * 空作品包——`python3 -m backend.seed <路径>` 不带 `--sample` 造出来的那个，
@@ -608,6 +608,7 @@ export const emptyWork: Work = {
   nodes: [],
   concepts: [],
   relations: [],
+  cardCategories: [],
   materials: [],
   notes: [],
   noteFolders: [],

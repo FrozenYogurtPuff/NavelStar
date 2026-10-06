@@ -194,7 +194,6 @@ import type { LiveDeckHandle } from "./agent/cardDecisions";
 import { defaultMoments } from "./pickers";
 import { cardReveal, type CardRef } from "./cardTemplates";
 import { buildCardEntry, buildOutlineEntry, chapterWords } from "./contextList";
-import type { CardCategory, WorkWithCategories } from "./cardCategoryTypes";
 import type {
   ContextEntry,
   ContextList,
@@ -206,6 +205,7 @@ import type {
   Beat,
   BeatRangeUpdate,
   BeatTextRange,
+  CardCategory,
   ChangePreviewTarget,
   Chapter,
   LiveShot,
@@ -673,8 +673,7 @@ export type Session = {
    * 说（fe-frozen2 C）——那一刻失败横条已经跟着旧世界收掉了，卡上不说就没有一处说。
    */
   workGeneration: number;
-  /** 夹具阶段带着分类清单（`cardCategoryTypes.ts`）；be 合进来之后 `Work` 自己就有这一格。 */
-  planWork: WorkWithCategories;
+  planWork: Work;
   /**
    * 此刻 — which story time applies where the author is writing. Derived from
    * the caret, not stored: the world page reads it so that opening a card
@@ -2879,8 +2878,8 @@ function SessionState({
   };
   /**
    * 整份分类清单从后端读回来。一串写入挨着落定时只要最后那一次的结果：每一次读都记一个号，回来时号不是最新的就扔掉（先发的那一次
-   * 可能后回来）。读的是 `GET /work`，只取 `cardCategories` 那一格——不走 `fetchWork`：那一个会顺手记下包的代次，这里只是看一眼清单，
-   * 不该替写入链认一个新包。读不到就不动（屏幕上留着乐观改过的那一份，下一次写入落定再读）。
+   * 可能后回来）。读的是 `GET /card-categories`（只回这一份清单；~~读整本 `GET /work` 只取一格~~，真书 160 万字）——不走 `fetchWork`：
+   * 那一个会顺手记下包的代次，这里只是看一眼清单，不该替写入链认一个新包。读不到就不动（屏幕上留着乐观改过的那一份，下一次写入落定再读）。
    */
   const categoryReadRef = useRef(0);
   const refreshCardCategories = () => {
@@ -3086,7 +3085,7 @@ function SessionState({
     return true;
   };
 
-  const planWork = useMemo<WorkWithCategories>(
+  const planWork = useMemo<Work>(
     () => ({
       ...work,
       title: workTitle,
@@ -3846,8 +3845,8 @@ function SessionState({
           aId,
           bId,
           type: card.type,
-          // 空的不带：后端那一侧（be）合进来之前不认这一格，带上会被当成多出来的字段拒掉；合进来之后空串和不带是一回事。
-          ...(card.value === "" ? {} : { value: card.value }),
+          // **总带**，空也带（生成类型里必填）。~~空的不带~~：那是夹具阶段老后端不认这一格时的权宜。
+          value: card.value,
           directed: card.directed,
           description: card.description,
         }),

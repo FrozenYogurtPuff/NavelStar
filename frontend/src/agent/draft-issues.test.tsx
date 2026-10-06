@@ -68,7 +68,8 @@ const ALREADY_GONE = {
   message: "此刻已经退场",
   evidence: { text: "阿箬", start: NEW_TEXT.indexOf("阿箬"), end: NEW_TEXT.indexOf("阿箬") + 2 },
 };
-const ADDRESS = {
+/** 删称谓之前记下的那一类（作者 10-06 删了称谓，后端不再报）：协作库里老提议上还存着，读到时不画。 */
+const OLD_ADDRESS = {
   kind: "address_mismatch",
   target: { id: "k2", name: "阿箬" },
   message: "称谓应为「阿箬姑娘」",
@@ -235,8 +236,8 @@ describe("提议卡 · 段号那一路的落点话（T4）", () => {
 });
 
 describe("提议卡 · 草稿检查的提醒", () => {
-  it("三类各说各的话，段号按新文字数", async () => {
-    mount([item({ payload: { text: NEW_TEXT, draftIssues: [NOT_YET, ALREADY_GONE, ADDRESS] } })], [
+  it("两类各说各的话，段号按新文字数；删称谓之前记下的称谓那一类不画", async () => {
+    mount([item({ payload: { text: NEW_TEXT, draftIssues: [NOT_YET, ALREADY_GONE, OLD_ADDRESS] } })], [
       "i1",
     ]);
     await screen.findByText(/第 2 段/);
@@ -248,7 +249,7 @@ describe("提议卡 · 草稿检查的提醒", () => {
     expect(lines()).toEqual([
       "第 2 段：程录事此刻尚未登场",
       "第 3 段：阿箬此刻已经退场",
-      "第 3 段：阿箬称谓应为「阿箬姑娘」",
+      // ~~「第 3 段：阿箬称谓应为「阿箬姑娘」」~~：作者 10-06 删了称谓。
     ]);
   });
 

@@ -1806,7 +1806,7 @@ function treeWork(overrides: Partial<WorkText> = {}): WorkText {
     planNode: planTree(NODES),
     relation: relationTable(RELATIONS),
     storyLine: (id) => lineNow(LINES, id),
-    concept: (id) => (CARDS[id] === undefined ? undefined : { id, title: CARDS[id] }),
+    concept: (id) => (CARDS[id] === undefined ? undefined : { id, title: CARDS[id], type: "人物" }),
     cardTextAt: cardsAt({
       "concept:k1@": "巡夜司夜官。",
       "concept:k2@": "南衙下属，掌夜巡与火盗。",
@@ -2859,6 +2859,134 @@ function addCardItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
 }
 
 /**
+ * 「改分类 / 改值」（`card.fields`，作者 10-06，第 44 类）：照后端 `propose_card_type` / `propose_relation_value` 记下的形状——
+ * payload ⊆ `{cardType, value, description}`（驼峰），base `{exists, kind, id, cardType, description}`，关系另有 `value`。
+ * 缺省是一张概念卡从「人物」换成有模板的「势力」：正文还是「人物」的模板原样，后端把「势力」的模板一起放进了这一条。
+ */
+function cardFieldsItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "cf1",
+    variantGroup: "g-cf1",
+    kind: "card.fields",
+    target: { kind: "concept", id: "k1" },
+    payload: { cardType: "势力", description: "宗旨：\n人手：" },
+    base: { exists: true, kind: "concept", id: "k1", cardType: "人物", description: "外貌：\n性格：" },
+    ...overrides,
+  });
+}
+
+/** 改关系线上的字：「沈砚 →怀疑→ 程录事」改成「猜忌」，payload 只有 `value`。 */
+function relationValueItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return cardFieldsItem({
+    target: { kind: "relation", id: "rel1" },
+    payload: { value: "猜忌" },
+    base: { exists: true, kind: "relation", id: "rel1", cardType: "", value: "怀疑", description: "" },
+    ...overrides,
+  });
+}
+
+function cardFieldsWork(overrides: Partial<WorkText> = {}): WorkText {
+  const titles: Record<string, string> = { k1: "沈砚", k2: "程录事" };
+  return work({
+    concept: (id) => (titles[id] === undefined ? undefined : { id, title: titles[id], type: id === "k1" ? "人物" : "" }),
+    relation: (id) =>
+      id === "rel1" ? { id, aId: "k1", bId: "k2", type: "", value: "怀疑", directed: true, description: "" } : undefined,
+    cardTextAt: cardsAt({ "concept:k1@": "外貌：\n性格：", "concept:k2@": "", "relation:rel1@": "" }),
+    ...overrides,
+  });
+}
+
+describe("改设定卡的几格（card.fields）· 判定", () => {
+  it("换分类连同模板正文：ready，照原样往下写（不补、不再套一遍模板），卡上两行「分类」「描述」", () => {
+    const verdict = assess(cardFieldsItem(), cardFieldsWork());
+    expect(verdict).toMatchObject({
+      outcome: "ready",
+      apply: { to: "cardFields", cardKind: "concept", id: "k1", patch: { cardType: "势力", description: "宗旨：\n人手：" } },
+    });
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error("应该是几格字段");
+    expect(verdict.detail.before).toEqual({
+      cardType: { label: "分类", value: "人物" },
+      description: { label: "描述", value: "外貌：\n性格：" },
+    });
+    expect(verdict.detail.after).toEqual({
+      cardType: { label: "分类", value: "势力" },
+      description: { label: "描述", value: "宗旨：\n人手：" },
+    });
+    expect(cardTitle(cardFieldsItem(), cardFieldsWork())).toBe("概念分类修改：沈砚");
+  });
+
+  it("改关系线上的字：ready，只有「值」那一行；类名按卡的真身（base.kind）叫「关系修改」", () => {
+    const verdict = assess(relationValueItem(), cardFieldsWork());
+    expect(verdict).toMatchObject({ outcome: "ready", apply: { to: "cardFields", cardKind: "relation", id: "rel1", patch: { value: "猜忌" } } });
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error("应该是几格字段");
+    expect(verdict.detail.before).toEqual({ value: { label: "值", value: "怀疑" } });
+    expect(verdict.detail.after).toEqual({ value: { label: "值", value: "猜忌" } });
+    expect(cardTitle(relationValueItem(), cardFieldsWork())).toBe("关系修改：沈砚 → 程录事");
+  });
+
+  it("改成未分类：那一格写「未分类」，不是一格空白", () => {
+    const verdict = assess(cardFieldsItem({ payload: { cardType: "" } }), cardFieldsWork());
+    if (verdict.outcome !== "ready" || verdict.detail.of !== "structural") throw new Error("应该是几格字段");
+    expect(verdict.detail.after).toEqual({ cardType: { label: "分类", value: "未分类" } });
+  });
+
+  it("只比要改的那几格：分类被作者换过 → 已变 · 分类；正文被作者改过、这一条带着正文 → 已变 · 描述；只改分类的那一条不管正文", () => {
+    const retyped = cardFieldsWork({ concept: (id) => (id === "k1" ? { id, title: "沈砚", type: "官员" } : undefined) });
+    expect(assess(cardFieldsItem(), retyped)).toMatchObject({ outcome: "drifted", changedField: "分类" });
+    const rewritten = cardFieldsWork({ cardTextAt: cardsAt({ "concept:k1@": "作者自己写的。" }) });
+    expect(assess(cardFieldsItem(), rewritten)).toMatchObject({ outcome: "drifted", changedField: "描述" });
+    expect(assess(cardFieldsItem({ payload: { cardType: "势力" } }), rewritten).outcome).toBe("ready");
+    const revalued = cardFieldsWork({
+      relation: (id) => (id === "rel1" ? { id, aId: "k1", bId: "k2", type: "", value: "提防", directed: true, description: "" } : undefined),
+    });
+    expect(assess(relationValueItem(), revalued)).toMatchObject({ outcome: "drifted", changedField: "值" });
+  });
+
+  it("卡不在了：目标已经找不到（只摆本来想改成什么）", () => {
+    const verdict = assess(cardFieldsItem(), cardFieldsWork({ concept: () => undefined }));
+    expect(verdict.outcome).toBe("missing");
+    expect(assess(cardFieldsItem({ base: { exists: false, kind: "concept", id: "k1" } }), cardFieldsWork()).outcome).toBe("missing");
+  });
+
+  it("形状不对的一律「我暂时不认识」：概念卡带值、什么都不改、只有正文、不认识的格、不是字、真身不是卡", () => {
+    const bad = [
+      cardFieldsItem({ payload: { value: "怀疑" } }),
+      cardFieldsItem({ payload: {} }),
+      cardFieldsItem({ payload: { description: "只有正文" } }),
+      cardFieldsItem({ payload: { cardType: "势力", title: "改名" } }),
+      cardFieldsItem({ payload: { cardType: 1 } }),
+      cardFieldsItem({ base: { exists: true, kind: "plan.node", id: "k1", cardType: "人物", description: "" } }),
+    ];
+    for (const one of bad) expect([one.payload, assess(one, cardFieldsWork()).outcome]).toEqual([one.payload, "unrecognised"]);
+  });
+});
+
+describe("新增关系 · 迁移之前记下的老提议（payload 没有 `value`）", () => {
+  const old = item({
+    kind: "relation.add",
+    target: { a_id: "k1", b_id: "k2" },
+    payload: { id: "rel9", type: "怀疑", directed: true, description: "" },
+    base: {},
+  });
+
+  it("照迁移的规矩读：那时的 `type` 是线上的字——建成值「怀疑」、未分类；卡上两行也这么写", () => {
+    const verdict = assess(old, cardFieldsWork());
+    expect(verdict).toMatchObject({
+      outcome: "ready",
+      apply: { to: "relationAdd", id: "rel9", type: "", value: "怀疑", directed: true },
+    });
+  });
+
+  it("新记的（带 `value`，空也带）照新形状读：`type` 就是分类", () => {
+    const fresh = { ...old, payload: { id: "rel9", type: "人物关系", value: "", directed: true, description: "" } };
+    expect(assess(fresh, cardFieldsWork())).toMatchObject({
+      outcome: "ready",
+      apply: { to: "relationAdd", type: "人物关系", value: "" },
+    });
+  });
+});
+
+/**
  * 「青绫纸」那一章的正文，三段。偏移是 UTF-16（这几段全在 BMP 里，和字数一样）：
  * 第一段 [0,9]、第二段 [11,35]、第三段 [37,45]，段与段之间是一个空行。
  */
@@ -3372,6 +3500,8 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "chapter.merge": { item: mergeChapterItem(), work: splitWork() },
   "beat.merge": { item: mergeBeatItem(), work: splitWork() },
   "card.add": { item: addCardItem(), work: cardAddWork() },
+  // 作者 10-06：改分类 / 改关系的值（第 44 类）。
+  "card.fields": { item: cardFieldsItem(), work: cardFieldsWork() },
   // 提议卡 fe-newkinds 的十类（十六 → 二十六）。
   "chapter.outline": { item: chapterOutlineItem(), work: outlineWork("") },
   "volume.outline": { item: volumeOutlineItem(), work: volumeWork() },
@@ -4816,14 +4946,15 @@ describe("卡上那一行标题「类名：标题名」", () => {
 });
 
 describe("稿子那一族 · 表接住了这一族的每一行", () => {
-  it("二十九类一个都不许判成「我暂时不认识」", () => {
+  it("三十类一个都不许判成「我暂时不认识」", () => {
     // 点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
     // 十五 → 十六是 `card.add` 那一笔（be `6c0cc38` 提的后端半）；十六 → 二十六是提议卡 fe-newkinds（章纲 / 卷纲、故事线、
-    // 卷那十类，be `86f834c`）。**数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
+    // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）。**数字跟着合同走**，合同里
+    // `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(29);
+    expect(proposalKinds).toHaveLength(30);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -4860,7 +4991,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(29);
+    expect(checked).toBe(30);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {

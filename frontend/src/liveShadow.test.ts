@@ -1317,6 +1317,21 @@ describe("不落在列表上的那两族：认的是哪一条记录", () => {
     expect(liveValueOf(shown(target), "k2")).toBeNull();
   });
 
+  it("改设定卡的几格（card.fields）带着的模板正文：描述那一块照「整格字换一份」画，字段那几行只剩分类、不画正文", () => {
+    const target = targetOf(
+      item({
+        kind: "card.fields",
+        target: { kind: "concept", id: "k1" },
+        payload: { cardType: "势力", description: "宗旨：" },
+        base: { exists: true, kind: "concept", id: "k1", cardType: "人物", description: `${CARD_TITLES["k1"]}的描述。` },
+      }),
+      { ...cardWork(), concept: (id) => (CARD_TITLES[id] === undefined ? undefined : { id, title: CARD_TITLES[id], type: "人物" }) },
+    );
+    expect(liveValueOf(shown(target), "k1")).toEqual({ before: `${CARD_TITLES["k1"]}的描述。`, after: "宗旨：", faint: false });
+    expect(liveValueOf(shown(target), "k2")).toBeNull();
+    expect(liveFieldsOf(shown(target), "k1").map((one) => one.key)).toEqual(["cardType"]);
+  });
+
   it("原地改几格字：同样只认这一条自己", () => {
     const target = targetOf(existenceItem(), cardWork());
     expect(liveFieldsOf(shown(target), "k1").length).toBeGreaterThan(0);

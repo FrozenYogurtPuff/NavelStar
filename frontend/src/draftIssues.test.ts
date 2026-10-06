@@ -11,8 +11,8 @@ import {
  * 草稿检查那一份提醒（P4）。这一层只读和换算，判定一个字都不重做。
  *
  * 形状照后端真的发出来的那一份抄（`backend/agent_tools.check_draft`），不是照合同的
- * 字面想出来的：称谓那一类的 `evidence` 上还挂着 `speaker` / `addressee` / `expected` /
- * `source_card_id`，照「键恰好这些」验型会把那一整类整类丢掉，而屏幕上只是少几行。
+ * 字面想出来的：哪一类的 `evidence` 上多挂几格（~~称谓那一类挂着 `speaker` / `addressee` / `expected` /
+ * `source_card_id`~~，作者 10-06 删了），照「键恰好这些」验型会把那一整类整类丢掉，而屏幕上只是少几行。
  */
 
 function issue(overrides: Partial<DraftIssue> = {}): DraftIssue {
@@ -26,28 +26,24 @@ function issue(overrides: Partial<DraftIssue> = {}): DraftIssue {
 }
 
 describe("草稿检查 · 读出来", () => {
-  it("三类都认，一条一条原样读出来", () => {
+  it("两类都认，一条一条原样读出来；多带几格的不挡在门外", () => {
     const listed = [
       issue(),
-      issue({ kind: "already_gone", message: "此刻已经退场" }),
-      {
-        kind: "address_mismatch",
-        target: { id: "k2", name: "阿箬" },
-        message: "称谓应为「阿箬」",
-        // 后端这一类真的多带四格。多的键不许把这一条挡在门外。
-        evidence: {
-          text: "「阿箬姑娘，……」",
-          start: 10,
-          end: 18,
-          speaker: "沈砚",
-          addressee: "阿箬",
-          expected: "阿箬",
-          source_card_id: "k2",
-        },
-      },
+      // 多的键不许把这一条挡在门外（~~称谓那一类真的多带四格~~，作者 10-06 删了）。
+      { ...issue({ kind: "already_gone", message: "此刻已经退场" }), evidence: { text: "程录事", start: 0, end: 3, extra: 1 } },
     ];
-    expect(draftIssuesOf({ text: "", draftIssues: listed })).toHaveLength(3);
-    expect(draftIssuesOf({ text: "", draftIssues: listed })[2].kind).toBe("address_mismatch");
+    expect(draftIssuesOf({ text: "", draftIssues: listed }).map((one) => one.kind)).toEqual(["not_yet_present", "already_gone"]);
+  });
+
+  it("删称谓之前记下的称谓那一类（`address_mismatch`）当认不出的，不读出来", () => {
+    // 作者 10-06 删了称谓，后端不再报这一类（合同 `kinds` 只剩两类）；协作库里老提议上存着的那几条不画。
+    const old = {
+      kind: "address_mismatch",
+      target: { id: "k2", name: "阿箬" },
+      message: "称谓应为「阿箬」",
+      evidence: { text: "「阿箬姑娘，……」", start: 10, end: 18, speaker: "沈砚", addressee: "阿箬", expected: "阿箬", source_card_id: "k2" },
+    };
+    expect(draftIssuesOf({ text: "", draftIssues: [issue(), old] }).map((one) => one.kind)).toEqual(["not_yet_present"]);
   });
 
   it("没有这一格、不是数组、认不出的那几种，都当没有", () => {
@@ -159,13 +155,5 @@ describe("草稿检查 · 那一行字", () => {
     expect(draftIssueLine(one, text)).toBe("第 2 段：程录事此刻尚未登场");
   });
 
-  it("称谓那一类照样是名字 + 那句话", () => {
-    const one = issue({
-      kind: "address_mismatch",
-      target: { id: "k2", name: "阿箬" },
-      message: "称谓应为「阿箬姑娘」",
-      evidence: { text: "「阿箬，……」", start: 0, end: 6 },
-    });
-    expect(draftIssueLine(one, "「阿箬，你来。」")).toBe("第 1 段：阿箬称谓应为「阿箬姑娘」");
-  });
+  // ~~「称谓那一类照样是名字 + 那句话」~~：作者 10-06 删了称谓，这一类没有了。
 });

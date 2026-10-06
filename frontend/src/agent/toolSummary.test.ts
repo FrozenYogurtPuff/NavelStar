@@ -2173,10 +2173,11 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
    */
   const ACTIONS: Record<string, readonly string[]> = {
     propose_material: ["add", "edit"],
-    propose_relation: ["add", "remove"],
+    // `set_value`、`propose_card` 的 `set_type`：作者 10-06 的设定卡分类那一单（`card.fields`）。
+    propose_relation: ["add", "remove", "set_value"],
     propose_time_point: ["add", "move", "edit", "remove"],
     // T7 R2。`add` 是第 16 类 `card.add` 那一笔补的（be `6c0cc38` 加的那一支）。
-    propose_card: ["add", "set_description", "set_existence"],
+    propose_card: ["add", "set_description", "set_existence", "set_type"],
     propose_plan_node: ["add", "edit_body", "move", "remove"],
     propose_text_change: ["insert_after", "replace_range", "delete_range", "replace_exact"],
     // T7 R3。
@@ -2406,8 +2407,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 「从「—」起」，那是**拿两个假 id 当时刻用**，读起来不像话。所以这两条得写出来。
     exists_from: ["origin", "t1"],
     exists_until: ["forever", "t3"],
-    // 新建设定卡那一格分类。缺省那两个（`["—", "＝"]`）两道探针也照样咬得住，可句子会
-    // 读成「类型「—」」——真红的时候那条报文没法读。同上面几条写出真值的理由。
+    // 新建设定卡、换分类那一格分类。缺省那两个（`["—", "＝"]`）两道探针也照样咬得住，可句子会
+    // 读成「分类「—」」——真红的时候那条报文没法读。同上面几条写出真值的理由。
     card_type: ["人物", "地点"],
     // 缺省那个 `"—"` 不是 dict，`propose_description_change` 拿到它就说不出话——
     // 而那会红在「乙」上，报成「合同里有、前端说不出话」。那是夹具的毛病，不是

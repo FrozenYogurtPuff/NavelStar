@@ -857,6 +857,80 @@ describe("撤回 · 改资料卡", () => {
   });
 });
 
+describe("改设定卡的几格（card.fields，作者 10-06）· 采纳记录与撤回", () => {
+  /** 沈砚（k1）：分类、正文两格；关系 rel1 线上写着「怀疑」。 */
+  const book = (type: string, description: string, value = "怀疑") =>
+    work({
+      concepts: [concept("k1", { type, description }), concept("k2")],
+      relations: [relation("rel1", { type: "", value })],
+    });
+
+  /** 采纳一条「换分类 + 带出来的模板正文」：人物（正文是人物的模板原样）→ 势力。 */
+  const retyped = (): ChangeItemView =>
+    adopt(
+      { to: "cardFields", cardKind: "concept", id: "k1", patch: { cardType: "势力", description: "宗旨：" } },
+      book("人物", "外貌："),
+      book("势力", "宗旨："),
+    );
+
+  it("记录的键集合逐字等于后端合同；两侧同一组键，就是这一笔写了的那几格", () => {
+    const one = retyped();
+    expect(Object.keys(one.application as object).sort()).toEqual([...applicationContract.kinds["cardFields"].fields].sort());
+    expect(one.application).toEqual({
+      kind: "cardFields",
+      cardKind: "concept",
+      cardId: "k1",
+      before: { cardType: "人物", description: "外貌：" },
+      after: { cardType: "势力", description: "宗旨：" },
+    });
+    expect(parseApplication(one.application)).toEqual(one.application);
+    // 后端 `_validate_application` 收不下的那几种，这一端也读不回来。
+    const recorded = one.application as Record<string, unknown>;
+    expect(parseApplication({ ...recorded, before: { cardType: "人物" } })).toBeNull();
+    expect(parseApplication({ ...recorded, before: {}, after: {} })).toBeNull();
+    expect(parseApplication({ ...recorded, before: { title: "x" }, after: { title: "y" } })).toBeNull();
+    expect(parseApplication({ ...recorded, before: { value: "a" }, after: { value: "b" } })).toBeNull();
+    expect(parseApplication({ ...recorded, after: { cardType: 1, description: "" } })).toBeNull();
+    // 关系卡可以有「值」。
+    expect(
+      parseApplication({ ...recorded, cardKind: "relation", before: { value: "怀疑" }, after: { value: "猜忌" } }),
+    ).not.toBeNull();
+  });
+
+  it("撤回：分类、正文都还是写进去时的样子 → 两格一起写回采纳之前那一份", () => {
+    expect(assessUndo(retyped(), book("势力", "宗旨："))).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardFields", cardKind: "concept", id: "k1", patch: { cardType: "人物", description: "外貌：" } },
+    });
+  });
+
+  it("撤回：采纳之后作者改过正文、或又换过分类 → 已经修改，无法撤回（D56：这一笔写过的那几格严格没变才撤）", () => {
+    expect(assessUndo(retyped(), book("势力", "宗旨：沈家旧部。"))).toEqual({ outcome: "modified" });
+    expect(assessUndo(retyped(), book("官员", "宗旨："))).toEqual({ outcome: "modified" });
+    expect(assessUndo(retyped(), work({ concepts: [] }))).toEqual({ outcome: "modified" });
+  });
+
+  it("改关系的值：记的只有「值」那一格；作者动的是正文 → 照样撤得回", () => {
+    const one = adopt(
+      { to: "cardFields", cardKind: "relation", id: "rel1", patch: { value: "猜忌" } },
+      book("人物", ""),
+      book("人物", "", "猜忌"),
+    );
+    expect(one.application).toEqual({
+      kind: "cardFields",
+      cardKind: "relation",
+      cardId: "rel1",
+      before: { value: "怀疑" },
+      after: { value: "猜忌" },
+    });
+    const touched = work({ relations: [relation("rel1", { type: "", value: "猜忌", description: "作者写的。" })] });
+    expect(assessUndo(one, touched)).toEqual({
+      outcome: "revertible",
+      apply: { to: "cardFields", cardKind: "relation", id: "rel1", patch: { value: "怀疑" } },
+    });
+  });
+});
+
 describe("撤回 · 加进写作守则", () => {
   // 里边**留一个空格**：折空白要折的不只是首尾，还有中间那几段。
   const RULE = "别写回忆杀， 交代过的事不再重述。";
@@ -1793,17 +1867,41 @@ describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
 
   it("新增关系：没被动过 → 删掉；有了某一刻的版本 / 设了登场 → 撤不回", () => {
     const adopted = adopt(
-      { to: "relationAdd", id: "rel9", aId: "k1", bId: "k2", type: "怀疑", value: "", directed: true, description: "起疑" },
+      { to: "relationAdd", id: "rel9", aId: "k1", bId: "k2", type: "人物关系", value: "怀疑", directed: true, description: "起疑" },
       work(),
       work(),
     );
-    const card = relation("rel9", { type: "怀疑", directed: true, description: "起疑" });
+    // 采纳记录总带 `value`（后端要这一格）。
+    expect(adopted.application).toMatchObject({ kind: "relationAdd", type: "人物关系", value: "怀疑" });
+    const card = relation("rel9", { type: "人物关系", value: "怀疑", directed: true, description: "起疑" });
     expect(assessUndo(adopted, work({ relations: [card] }))).toEqual({
       outcome: "revertible",
       apply: { to: "relationRemove", id: "rel9" },
     });
     expect(assessUndo(adopted, work({ relations: [{ ...card, snapshots: { t1: "x" } }] })).outcome).toBe("modified");
     expect(assessUndo(adopted, work({ relations: [{ ...card, existsFrom: "t1" }] })).outcome).toBe("modified");
+    // 分类、线上的字各算一格：作者改过哪一样都撤不回（作者 10-06 把它们分开之后，两样都是这条关系的内容）。
+    expect(assessUndo(adopted, work({ relations: [{ ...card, value: "猜忌" }] })).outcome).toBe("modified");
+    expect(assessUndo(adopted, work({ relations: [{ ...card, type: "" }] })).outcome).toBe("modified");
+  });
+
+  it("新增关系 · 迁移之前记下的老记录（没有 `value`）：那时的 `type` 是线上的字，照迁移的规矩比", () => {
+    const legacy = {
+      ...adopt(
+        { to: "relationAdd", id: "rel9", aId: "k1", bId: "k2", type: "", value: "", directed: false, description: "" },
+        work(),
+        work(),
+      ),
+      application: { kind: "relationAdd", relationId: "rel9", aId: "k1", bId: "k2", type: "怀疑", directed: false, description: "" },
+    };
+    // 迁移把「怀疑」搬进了 `value`、分类置空——这张卡就是没被动过的样子。
+    const migrated = relation("rel9", { type: "", value: "怀疑" });
+    expect(assessUndo(legacy, work({ relations: [migrated] }))).toEqual({
+      outcome: "revertible",
+      apply: { to: "relationRemove", id: "rel9" },
+    });
+    // 照新形状读的话会拿「怀疑」比分类、判成被改过（撤回那颗按钮凭空消失）。
+    expect(assessUndo(legacy, work({ relations: [{ ...migrated, value: "猜忌" }] })).outcome).toBe("modified");
   });
 
   it("C2 逆序（结构）：先加一个时刻、再在它下面加一个——先撤父撤不回，先撤子再撤父能撤", () => {

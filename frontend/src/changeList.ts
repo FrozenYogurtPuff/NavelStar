@@ -264,10 +264,10 @@ export type StoryLineNow = {
 };
 
 /**
- * 一张概念卡现在的样子。**只有名字**，理由同上：关系那两端要的就是「它叫什么」。
- * 描述不在这里——那是 `cardTextAt` 的事，两样是两个问题。
+ * 一张概念卡现在的样子：名字（关系那两端要的就是「它叫什么」）和分类（作者 10-06，可空 = 未分类；「改分类」那一类 `card.fields`
+ * 拿它比漂移）。描述不在这里——那是 `cardTextAt` 的事，两样是两个问题。
  */
-export type ConceptNow = { id: string; title: string };
+export type ConceptNow = { id: string; title: string; type: string };
 
 /** 一条写作守则现在的样子。`enabled` 撤回「加进守则」时要问（§5.2）。 */
 export type WritingRuleNow = { id: string; text: string; enabled: boolean };
@@ -411,12 +411,18 @@ export type ChangeApply =
       bId: string;
       /** 分类，可空（作者 10-06：未分类）。 */
       type: string;
-      /** 线上的字，可空。提议里没有这一格（be 合进来之前的老提议）当空串。 */
+      /** 线上的字，可空。迁移之前记下的老提议 payload 里没有这一格：照迁移的规矩读（`type` 就是线上的字，见 `assessRelationAdd`）。 */
       value: string;
       directed: boolean;
       description: string;
     }
   | { to: "relationRemove"; id: string }
+  /**
+   * 原地改一张设定卡的几格（`card.fields`）：分类、关系的值，换分类带出来的模板正文在同一条里（`patch.description`，写「最初那一份」）。
+   * `patch` 原样是提议的 payload（只含要改的键），撤回时是采纳记录的 `before`（同一组键）。接线层照原样写：**不再套一遍模板**——
+   * 后端记提议时已经按规矩套好了，提议里的正文就是要写进去的那一份。
+   */
+  | { to: "cardFields"; cardKind: CardKind; id: string; patch: CardFieldsPatch }
   /**
    * 稿子那一族。**`chapterId` 取自 `payload`，不是 `target`**：后端的采纳绑定拿
    * application 的字段和 payload 的**同名**字段逐个比（`change_set.py` 的
@@ -640,6 +646,16 @@ export type MaterialEditPatch = { body?: string; useWhen?: string };
 
 /** 上面那两个键，全文件一处说了算。 */
 const MATERIAL_EDIT_KEYS = ["body", "useWhen"] as const;
+
+/**
+ * 「原地改设定卡的几格」（`card.fields`，作者 10-06）改得动的三格，键照提议 payload 和采纳记录（后端 `CARD_FIELD_KEYS`）：
+ * `cardType` 是分类（同「新建设定卡」早就用的键）、`value` 是关系线上的字（概念卡没有这一格）、`description` 是卡「最初那一份」正文——
+ * 只跟着换分类来（套模板带出来的那一份，同一条提议里），不单独出现。**都可缺**，缺的意思是「这一格不写」，同 `MaterialEditPatch`。
+ */
+export type CardFieldsPatch = { cardType?: string; value?: string; description?: string };
+
+/** 上面那三个键，全文件一处说了算。 */
+const CARD_FIELDS_KEYS = ["cardType", "value", "description"] as const;
 
 /**
  * 折掉空白：连续空白并成一个空格，首尾去掉。**和后端 `" ".join(text.split())` 同一口径**
@@ -1970,9 +1986,13 @@ function mergeRelationAdd(
   before: Record<string, unknown>,
 ): MergeResult {
   const id = str(payload, "id");
-  // 分类可以空着、线上的字另起一格（作者 10-06），同 `assessRelationAdd`。~~`type === ""` 不认~~。
+  /*
+    分类可以空着、线上的字另起一格（作者 10-06）。~~`type === ""` 不认~~。**这里不照迁移换算老提议**（没有 `value` 的那种）：合并是
+    结构族那份前后端共用的合同（`contracts/structural-change-cases.json`），老形状原样合、原样交出去；换算是判定那一层的事
+    （`assessRelationAdd`）。
+  */
   const type = str(payload, "type");
-  const value = optValue(payload);
+  const value = "value" in payload ? str(payload, "value") : "";
   const description = str(payload, "description");
   if (id === null || type === null || value === null || description === null) {
     return { skip: "unrecognised" };
@@ -2436,9 +2456,16 @@ function assessRelationAdd(
   work: WorkText,
 ): ChangeVerdict {
   const id = str(payload, "id");
-  // 作者 10-06：`type` 是分类，**可以是空串**（未分类）；线上的字是 `value`，缺了当空串。~~`type === ""` 不认~~。
-  const type = str(payload, "type");
-  const value = optValue(payload);
+  /*
+    作者 10-06：`type` 是分类，**可以是空串**（未分类）；线上的字是 `value`。~~`type === ""` 不认~~。
+
+    **payload 里没有 `value` 那一格 = 迁移之前记下的老提议**：那时的 `type` 就是线上的字。照迁移的规矩读——`type` 当值、分类空
+    （同 `assessRelationRemove` 的 `base`、后端叠加视图 `relation_add_fields` 同一条）。~~缺了当空串~~：那样采纳时把线上的字建成了
+    分类、线上一个字都没有。新记的总带 `value`（空也带）。
+  */
+  const legacy = !("value" in payload);
+  const type = legacy ? (str(payload, "type") === null ? null : "") : str(payload, "type");
+  const value = legacy ? str(payload, "type") : str(payload, "value");
   const description = str(payload, "description");
   const aId = str(target, "a_id");
   const bId = str(target, "b_id");
@@ -2455,11 +2482,13 @@ function assessRelationAdd(
     return { outcome: "unrecognised", kind: "relation.add" };
   }
 
+  // 卡上摆的也照迁移读过的那一份（分类、值两行），和采纳时写进去的是同一份。
+  const shown = legacy ? { ...payload, type, value } : payload;
   if (!conceptExists(aId, work) || !conceptExists(bId, work)) {
-    return structuralMissing("relation.add", target, payload, work);
+    return structuralMissing("relation.add", target, shown, work);
   }
 
-  return structuralVerdict("relation.add", target, payload, {}, work, null, {
+  return structuralVerdict("relation.add", target, shown, {}, work, null, {
     to: "relationAdd",
     id,
     aId,
@@ -2471,11 +2500,7 @@ function assessRelationAdd(
   });
 }
 
-/** 关系线上的字：键缺了是空串（be 合进来之前的提议没有这一格），在就得是字符串。 */
-function optValue(payload: Record<string, unknown>): string | null {
-  if (!("value" in payload) || payload["value"] === undefined) return "";
-  return str(payload, "value");
-}
+// ~~`optValue`：键缺了当空串~~——缺了是迁移之前的老提议，照迁移的规矩读（见上）。
 
 /**
  * `relation.remove` —— 删掉一条关系。
@@ -2505,7 +2530,8 @@ function assessRelationRemove(
 
     **`base` 里没有 `value` 那一格 = 迁移之前记下的老提议**：那时的 `type` 就是线上的字（spec「数据」：迁移把旧 `type` 搬进 `value`、
     `type` 置空）。照迁移的规矩读——拿它比现在的 `value`，不比分类；照新形状读的话，每一条老提议都会判成「已变」（e2e 全类那一条真红过：
-    老后端记的 `base.type` 是「怀疑」，读进来的卡分类是空串）。真书协作库里迁移前的提议也是这个形状，be 合进来之后这一支照样要。
+    夹具阶段老后端记的 `base.type` 是「怀疑」，读进来的卡分类是空串）。真书协作库里迁移前记下、还没处理的提议就是这个形状——新记的
+    总带 `value`（后端 `relation.remove` 的 base，空也带）。
   */
   const legacy = !("value" in base);
   const drift = legacy
@@ -2783,6 +2809,8 @@ const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   // 设定卡那一格，作者在卡上看到的是「设定标题」（`VariantA.tsx` 的 `aria-label`）
   // ——同参考资料那一条，叫「标题」不叫「名字」。
   ["card.add", new Map([["title", "标题"]])],
+  // 改设定卡的几格（作者 10-06）：关系线上的字叫「值」（卡上那一格的小字）；`cardType`、`description` 同共用表。
+  ["card.fields", new Map([["value", "值"]])],
   /*
    * 提议卡 fe-newkinds：卷那几类的名字叫「卷名」、纲叫「卷纲」（共用表里 `outline` 是「章纲」——键名一个人回答不了）；故事线的
    * 名字叫「线名」。删除那两类那一行的标签是「故事线」「卷」（`lineId` / `volumeId`，见 `assessOwnerRemove`）。
@@ -2907,6 +2935,8 @@ function renderRecordValue(
 ): string | null {
   if (typeof value === "boolean") return value ? "是" : "否";
   if (typeof value !== "string") return null;
+  // 分类空着就是未分类（作者 10-06 第 4 条），卡上同一个说法——空串摆出来是一格空白，读不出「改成了没有分类」。
+  if (key === "cardType" && value === "") return "未分类";
   // 按 kind 分岔的那几格先问（`afterId`），没有再退回按字段名的共用表。
   const lookup =
     RECORD_ID_LOOKUP_BY_KIND.get(kind)?.get(key) ?? RECORD_ID_LOOKUP.get(key);
@@ -3173,6 +3203,77 @@ function materialEditSubject(
   const id = str(payload, "materialId");
   if (id === null || id === "") return null;
   return work.material(id)?.title ?? id;
+}
+
+/**
+ * `card.fields` —— 原地改一张设定卡的几格（作者 10-06：换分类、改关系线上的字；第 44 类）。
+ *
+ * target `{kind, id}`，payload ⊆ `{cardType, value, description}`（一条只改分类或只改值；换分类按套模板规矩带出来的正文是同一条的
+ * `description`），base `{exists, kind, id, cardType, description}`，关系另有 `value`。
+ *
+ * **认哪张卡只看 `base`**（后端按 id 反查出来的真身），同 `card.description` / `card.existence`。判：卡不在 → `missing`；**只比要改的
+ * 那几格**（现值 vs `base` 里的对应格）→ `drifted`，同 `material.edit`：作者动过另一格不妨碍这一笔落下去。
+ */
+function assessCardFields(
+  _target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "card.fields";
+  const cardKind = str(base, "kind");
+  const cardId = str(base, "id");
+  const patch = cardFieldsSide(payload);
+  if (
+    (cardKind !== "concept" && cardKind !== "relation") ||
+    cardId === null ||
+    cardId === "" ||
+    patch === null ||
+    // 一条只改分类或只改值；正文只跟着换分类来，单独一格正文不是这一类（那是 `card.description`）。
+    (patch.cardType === undefined && patch.value === undefined) ||
+    (cardKind === "concept" && patch.value !== undefined)
+  ) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  const now = cardFieldsNow(cardKind, cardId, work);
+  if (!exists(base) || now === undefined) return recordMissing(kind, patch, work);
+
+  const keys = Object.keys(patch) as (keyof CardFieldsPatch)[];
+  const moved = keys.find((one) => now[one] !== str(base, one));
+  const before: Record<string, unknown> = {};
+  for (const one of keys) before[one] = now[one];
+  return recordVerdict(
+    kind,
+    before,
+    patch,
+    work,
+    moved === undefined ? null : recordLabelOf(kind, moved),
+    { to: "cardFields", cardKind, id: cardId, patch },
+  );
+}
+
+/** payload / 采纳记录一侧的那几格：键 ⊆ `CARD_FIELDS_KEYS`、值都是字，至少一格；不是这个形状回 `null`。 */
+function cardFieldsSide(source: unknown): CardFieldsPatch | null {
+  if (!isRecord(source)) return null;
+  const out: CardFieldsPatch = {};
+  for (const [key, one] of Object.entries(source)) {
+    if (typeof one !== "string" || !(CARD_FIELDS_KEYS as readonly string[]).includes(key)) return null;
+    out[key as keyof CardFieldsPatch] = one;
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+
+/** 这张卡现在那三格（概念卡的 `value` 恒空，用不上）。正文是「最初那一份」（`cardTextAt(…, null)`）。查不到回 `undefined`。 */
+function cardFieldsNow(cardKind: CardKind, id: string, work: WorkText): Required<CardFieldsPatch> | undefined {
+  const description = work.cardTextAt(cardKind, id, null);
+  if (description === undefined) return undefined;
+  if (cardKind === "relation") {
+    const now = work.relation(id);
+    return now === undefined ? undefined : { cardType: now.type, value: now.value, description };
+  }
+  const now = work.concept(id);
+  return now === undefined ? undefined : { cardType: now.type, value: "", description };
 }
 
 /**
@@ -5233,6 +5334,14 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
     },
   ],
   [
+    "card.fields",
+    {
+      shape: "record",
+      assess: assessCardFields,
+      locate: locateNothing,
+    },
+  ],
+  [
     "writing.rule.add",
     {
       shape: "record",
@@ -5572,6 +5681,14 @@ const KIND_NAMES = new Map<string, KindNaming>([
       title: ({ base }, work) => cardName(base, work),
     },
   ],
+  [
+    "card.fields",
+    {
+      // 作者 10-06：概念卡只改得了分类；关系卡分类、值两样（改的是哪一格写在卡上那几行里）。
+      name: { concept: "概念分类修改", relation: "关系修改" },
+      title: ({ base }, work) => cardName(base, work),
+    },
+  ],
   ["time.point.add", { name: "时间点新增", title: ({ payload }) => str(payload, "title") ?? "" }],
   [
     "time.point.rename",
@@ -5760,6 +5877,7 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["plan.node.body", { family: "plan", act: "edit" }],
   ["card.description", { family: "card", act: "edit" }],
   ["card.existence", { family: "card", act: "edit" }],
+  ["card.fields", { family: "card", act: "edit" }],
   ["time.point.add", { family: "time", act: "add" }],
   ["time.point.rename", { family: "time", act: "edit" }],
   ["time.point.move", { family: "time", act: "move" }],
@@ -5994,6 +6112,8 @@ function recordedDetail(application: Application, work: WorkText): ChangeDetail 
       return recordFaces("chapter.rename", application.before, application.after, work);
     case "materialEdit":
       return recordFaces("material.edit", application.before, application.after, work);
+    case "cardFields":
+      return recordFaces("card.fields", application.before, application.after, work);
     // 提议卡 fe-newkinds：改纲那两类记着前后两段字，画成逐字；改名那两类同 `chapterRename`。
     case "chapterOutline":
     case "volumeOutline":
@@ -7218,7 +7338,13 @@ export type Application =
       relationId: string;
       aId: string;
       bId: string;
+      /** 分类（作者 10-06，可空）。 */
       type: string;
+      /**
+       * 线上的字（作者 10-06）。新记的必有（后端 `APPLICATION_FIELDS` 要这一格）；**迁移之前记下的老记录没有**，那时的 `type` 就是
+       * 线上的字——撤回判定照迁移的规矩读（见 `assessUndo` 的 `relationAdd`）。
+       */
+      value?: string;
       directed: boolean;
       description: string;
     }
@@ -7271,6 +7397,17 @@ export type Application =
       materialId: string;
       before: MaterialEditPatch;
       after: MaterialEditPatch;
+    }
+  /**
+   * 改设定卡的几格（`card.fields`，作者 10-06）。同 `materialEdit`：`before` / `after` **同一组键**，就是这一笔真的写了的那几格
+   * （`cardType` / `value` / `description` 的子集，概念卡没有 `value`）；`before` 是按下采纳那一刻卡上的值。撤回 = 原样写回 `before`。
+   */
+  | {
+      kind: "cardFields";
+      cardKind: CardKind;
+      cardId: string;
+      before: CardFieldsPatch;
+      after: CardFieldsPatch;
     }
   /**
    * 加进写作守则。**没有 `before`**：这是一条新添，采纳之前那一条守则不存在，没有旧值
@@ -7533,10 +7670,12 @@ export function parseApplication(value: unknown): Application | null {
         ? (v as Application)
         : null;
     case "relationAdd":
+      // `value` 可缺：迁移之前记下的老记录没有这一格（见 `Application.relationAdd`）；在就得是字。
       return isString(v.relationId) &&
         isString(v.aId) &&
         isString(v.bId) &&
         isString(v.type) &&
+        (v.value === undefined || isString(v.value)) &&
         typeof v.directed === "boolean" &&
         isString(v.description)
         ? (v as Application)
@@ -7597,6 +7736,19 @@ export function parseApplication(value: unknown): Application | null {
         isPatch(v.after, MATERIAL_EDIT_KEYS, isString)
         ? (v as Application)
         : null;
+    case "cardFields": {
+      // 同后端 `_validate_application`：两侧同一组键、不空、⊆ 三格、都是字，概念卡没有 `value`。
+      const before = cardFieldsSide(v.before);
+      const after = cardFieldsSide(v.after);
+      return isCardKind(v.cardKind) &&
+        isString(v.cardId) &&
+        before !== null &&
+        after !== null &&
+        sameList(Object.keys(before).sort(), Object.keys(after).sort()) &&
+        (v.cardKind === "relation" || before.value === undefined)
+        ? (v as Application)
+        : null;
+    }
     case "writingRuleAdd":
       // 空正文后端存不下（`_validate_application` 对这一类单查 `text.strip()`），
       // 这一端同一道判据。
@@ -7961,6 +8113,8 @@ export function applicationOf(
         aId: apply.aId,
         bId: apply.bId,
         type: apply.type,
+        // 总带（后端 `APPLICATION_FIELDS` 要这一格，空也带），撤回时跟着比。
+        value: apply.value,
         directed: apply.directed,
         description: apply.description,
       };
@@ -8007,6 +8161,23 @@ export function applicationOf(
         kind: "materialEdit",
         materialId: apply.materialId,
         before: pick(card, Object.keys(apply.patch)) as MaterialEditPatch,
+        after: { ...apply.patch },
+      };
+    }
+    case "cardFields": {
+      // 同 `materialEdit`：`before` 只取这一笔真的要写的那几格，值从按下采纳那一刻的作品上取（`type` 在卡上叫 `type`、记录里叫 `cardType`）。
+      const card = cardIn(before, apply.cardKind, apply.id);
+      if (card === undefined) return null;
+      const now: Required<CardFieldsPatch> = {
+        cardType: card.type,
+        value: "value" in card ? card.value : "",
+        description: card.description,
+      };
+      return {
+        kind: "cardFields",
+        cardKind: apply.cardKind,
+        cardId: apply.id,
+        before: pick(now, Object.keys(apply.patch)) as CardFieldsPatch,
         after: { ...apply.patch },
       };
     }
@@ -8753,11 +8924,17 @@ export function assessUndo(
     }
     case "relationAdd": {
       const relation = now.relations.find((one) => one.id === application.relationId);
+      // 迁移之前记下的老记录（没有 `value`）：那时的 `type` 是线上的字，迁移把它搬进了 `value`、分类置空——照迁移的规矩比。
+      const recorded =
+        application.value === undefined
+          ? { type: "", value: application.type }
+          : { type: application.type, value: application.value };
       if (
         relation === undefined ||
         relation.aId !== application.aId ||
         relation.bId !== application.bId ||
-        relation.type !== application.type ||
+        relation.type !== recorded.type ||
+        relation.value !== recorded.value ||
         relation.directed !== application.directed ||
         relation.description !== application.description ||
         Object.keys(relation.snapshots).length > 0 ||
@@ -8827,6 +9004,27 @@ export function assessUndo(
         ? revertible({
             to: "materialEdit",
             materialId: application.materialId,
+            patch: application.before,
+          })
+        : MODIFIED;
+    }
+    case "cardFields": {
+      // 同 `materialEdit`：卡在，且这一笔写进去的每一格现在还是写进去时那个值；有一格被改过就整条撤不回（D56）。
+      const card = cardIn(now, application.cardKind, application.cardId);
+      if (card === undefined) return MODIFIED;
+      const current: Required<CardFieldsPatch> = {
+        cardType: card.type,
+        value: "value" in card ? card.value : "",
+        description: card.description,
+      };
+      const unchanged = (Object.entries(application.after) as [keyof CardFieldsPatch, string][]).every(
+        ([key, value]) => current[key] === value,
+      );
+      return unchanged
+        ? revertible({
+            to: "cardFields",
+            cardKind: application.cardKind,
+            id: application.cardId,
             patch: application.before,
           })
         : MODIFIED;

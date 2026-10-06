@@ -681,7 +681,8 @@ function changeSentences(): string[] {
     ...over,
   });
   const fields = [
-    "title", "text", "outline", "timePointId", "color", "range", "body", "description", "type", "aliases", "addressForms",
+    // ~~`addressForms`~~（称谓，作者 10-06 删了）；关系多一格 `value`。
+    "title", "text", "outline", "timePointId", "color", "range", "body", "description", "type", "value", "aliases",
     "existsFrom", "existsUntil", "snapshots", "aId", "bId", "directed", "useWhen", "enabled", "textRefs", "location", "order",
   ] as const;
   const comparison: HistoryComparison = {
@@ -704,7 +705,7 @@ function changeSentences(): string[] {
     minus: 0,
     chapterIds: [],
   };
-  const empty = { text: null, ref: null, flag: null, items: null, number: null, range: null, spans: null, forms: null };
+  const empty = { text: null, ref: null, flag: null, items: null, number: null, range: null, spans: null };
   const detail: HistoryChangeDetail = {
     from: "a",
     to: "b",

@@ -974,7 +974,6 @@ const valueOf = (over: Partial<HistoryChangeDetail["fields"][number]["before"] &
   number: null,
   range: null,
   spans: null,
-  forms: null,
   ...over,
 });
 

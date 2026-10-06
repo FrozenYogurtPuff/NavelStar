@@ -543,12 +543,13 @@ export function liveValueOf(
   layers: readonly LiveLayer[],
   subject: string,
 ): ({ before: string; after: string } & LiveFaint) | null {
-  // 同 `liveFieldsOf`：一整块正文上只画一层。
+  // 同 `liveFieldsOf`：一整块正文上只画一层。改设定卡几格（`card.fields`）那一条带着的模板正文（`fields` 的 `text`）也是一整块正文，同这里画。
   const hit = pickLayer(layers, subject, "value");
   if (hit === null) return null;
   const paint = hit.target.paint;
-  if (paint.of !== "value") return null;
-  return { before: paint.before, after: paint.after, faint: hit.faint };
+  if (paint.of === "value") return { before: paint.before, after: paint.after, faint: hit.faint };
+  if (paint.of === "fields" && paint.text !== undefined) return { ...paint.text, faint: hit.faint };
+  return null;
 }
 
 /**
@@ -578,7 +579,9 @@ function pickLayer(
   let faintHit: LiveLayer | null = null;
   for (const layer of layers) {
     const paint = layer.target.paint;
-    if (paint.of !== of || paint.subject !== subject) continue;
+    // 「一整块正文」那一问也认带着 `text` 的 `fields`（`card.fields` 的模板正文），见 `liveValueOf`。
+    const carries = paint.of === of || (of === "value" && paint.of === "fields" && paint.text !== undefined);
+    if (!carries || paint.subject !== subject) continue;
     if (!layer.faint) return layer;
     faintHit = layer;
   }

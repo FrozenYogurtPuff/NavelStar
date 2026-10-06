@@ -408,12 +408,10 @@ export function toolSummary(
       */
       if (requiredString(args, "action") === "add") {
         const title = requiredString(args, "title");
-        const cardType = requiredString(args, "card_type");
-        // 两格缺一整句退回工具名，不编半句：后端那一刻两格都是必填
-        // （缺了当场 `InvalidTarget`），走到这里说明这条调用记的就不是一次新建。
-        return title === null || cardType === null
-          ? null
-          : `${named("card.add")} · ${title} · 类型「${cardType}」`;
+        // 标题缺了整句退回工具名，不编半句：后端那一刻标题必填（缺了当场 `InvalidTarget`）。**分类可以不给**（作者 10-06 第 4 条：
+        // 不填 / 空串 / 只有空白都是未分类），句子照样出，说「未分类」。~~两格都必填、印「类型「…」」~~。
+        if (title === null) return null;
+        return `${named("card.add")} · ${title} · ${categoryWords(args)}`;
       }
       const id = requiredString(args, "id");
       if (id === null) return null;
@@ -425,6 +423,9 @@ export function toolSummary(
         }
         case "set_existence":
           return proposeCardExistenceSummary(args, lookupCardLabel, lookupTimePointTitle);
+        // 换分类（`card.fields`，作者 10-06）：概念卡、关系卡都走这一支，类名按卡的真身分（同 `set_description`）。
+        case "set_type":
+          return `${named("card.fields", lookupCardLabel(id)?.kind)} · ${label} · 改成${categoryWords(args)}`;
         default:
           return null;
       }
@@ -506,6 +507,9 @@ export function toolSummary(
           return proposeRelationAddSummary(args, lookupCardLabel);
         case "remove":
           return proposeRelationRemoveSummary(args, lookupCardLabel);
+        // 改线上的字（`card.fields`，作者 10-06）。
+        case "set_value":
+          return proposeRelationValueSummary(args, lookupCardLabel);
         default:
           return null;
       }
@@ -1777,6 +1781,25 @@ function proposeRelationAddSummary(args: Dict, lookupCardLabel: LookupCardLabel)
   const bId = requiredString(args, "b_id");
   if (bId === null) return null;
   return `${named("relation.add")} · ${cardLabel(aId, lookupCardLabel)} ↔ ${cardLabel(bId, lookupCardLabel)}`;
+}
+
+/**
+ * 改一条关系线上的字：主语是这张在册的关系卡（现在的名字，同 `proposeRelationRemoveSummary`），后面是改成的字。值空着是「线上不写字」。
+ */
+function proposeRelationValueSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  const value = typeof args.value === "string" ? args.value.trim() : "";
+  return `${named("card.fields", "relation")} · ${cardLabel(id, lookupCardLabel)} · ${value === "" ? "线上不写字" : `值改成「${value}」`}`;
+}
+
+/**
+ * 「分类「人物」」；没给、空串、只有空白都是「未分类」（作者 10-06 第 4 条，后端同一条）。新建设定卡、换分类两句共用。
+ * ~~「类型「…」」~~：作者 10-06 起卡上那一格叫「分类」。
+ */
+function categoryWords(args: Dict): string {
+  const cardType = typeof args.card_type === "string" ? args.card_type.trim() : "";
+  return cardType === "" ? "未分类" : `分类「${cardType}」`;
 }
 
 /**

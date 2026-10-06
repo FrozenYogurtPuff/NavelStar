@@ -3203,7 +3203,7 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
     };
     const conceptNow: WorkText["concept"] = (id) => {
       const card = planWork.concepts.find((one) => one.id === id);
-      return card === undefined ? undefined : { id: card.id, title: card.title };
+      return card === undefined ? undefined : { id: card.id, title: card.title, type: card.type };
     };
     return {
       chapters,
@@ -3798,6 +3798,24 @@ function ChangeListTab({
           session.updateMaterial(apply.materialId, apply.patch);
           return true;
         }
+        /*
+          改设定卡的几格（`card.fields`，作者 10-06）。**照原样写，不走 `changeCardCategory`**：那一条按规矩套模板，而提议里的正文后端
+          记提议时已经套好了（`patch.description`，同一条里），再套一遍就成了两次。分类、值走卡片那一槽（落定后读回分类清单——后端自动加 /
+          删分类），正文写「最初那一份」。撤回写回采纳记录的 `before`，走的也是这一支。
+        */
+        if (apply.to === "cardFields") {
+          const { cardType, value, description } = apply.patch;
+          if (apply.cardKind === "concept") {
+            if (cardType !== undefined) session.updateConcept(apply.id, { type: cardType });
+          } else if (cardType !== undefined || value !== undefined) {
+            session.updateRelation(apply.id, {
+              ...(cardType === undefined ? {} : { type: cardType }),
+              ...(value === undefined ? {} : { value }),
+            });
+          }
+          if (description !== undefined) session.writeCardText(apply.cardKind, apply.id, null, description);
+          return true;
+        }
         // 加进写作守则。**id 与来源都得给**：id 是后端提议那一刻铸好的（不给，服务端自己
         // 铸一个，和记录里那个对不上，撤回就找不到那一条）；`sourceChangeItemId` 指回这条
         // 变更条目，是「AI 提的这一条」和「作者自己写的那一条」唯一的分别。
@@ -4091,10 +4109,10 @@ function ChangeListTab({
           // 关系卡的描述是**分时刻**的那一份（`session.tsx` 的写入分工），`at` 给 `null`
           // 就是写初始那一份——一条刚建出来的关系还没有任何一刻的分叉。
           const created = session.insertRelation(apply.aId, apply.bId, apply.id);
-          // 作者 10-06：`type` 是分类（可空）、`value` 是线上的字。值空着就不带这一格（缺省本来就是空串；be 合进来之前的后端不认这个键）。
+          // 作者 10-06：`type` 是分类（可空）、`value` 是线上的字，两格都写（空也写）。~~值空着就不带这一格~~：那是夹具阶段老后端不认这个键时的权宜。
           session.updateRelation(created, {
             type: apply.type,
-            ...(apply.value === "" ? {} : { value: apply.value }),
+            value: apply.value,
             directed: apply.directed,
           });
           session.writeCardText("relation", created, null, apply.description);

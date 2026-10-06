@@ -1,6 +1,5 @@
 import { vi } from "vitest";
-import type { CardCategory, WorkWithCategories } from "../cardCategoryTypes";
-import type { Concept, Relation } from "../types";
+import type { CardCategory, Concept, Relation, Work } from "../types";
 
 /**
  * 设定卡分类那一单（作者 10-06，`spec-card-categories.md`）的假后端：照 spec 的规矩在内存里管设定卡、关系卡和分类清单，会话发出去的
@@ -14,7 +13,8 @@ import type { Concept, Relation } from "../types";
  * - `PATCH /card-categories/{id} {name?, template?}` → `{revision}`：改名时同一类、`type == 旧名` 的卡一起改；撞名 409。
  * - `DELETE /card-categories/{id}` → `{revision, cleared}`：用它的卡改成空串。
  * - `PUT /card-categories/order {kind, ids}` → `{revision}`：整份 id，不全 422。
- * - `GET /work` 回书里此刻的样子，带 `cardCategories`。
+ * - `GET /work` 回书里此刻的样子，带 `cardCategories`；`GET /card-categories` 只回那一份清单（`{cardCategories}`，CONTROL 10-07 加的
+ *   轻接口：写完之后前端只读这一条）。
  *
  * 套模板**不在这里**：spec 说作者在界面上新建 / 换分类时前端套好、写入照常发（后端只在记 AI 提议时套）。所以这里存的正文就是前端发来的
  * 那一份——测「前端套没套」问的正是它。
@@ -25,7 +25,7 @@ export type Sent = { method: string; path: string; body: unknown };
 
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-export function stubCardServer(work: WorkWithCategories) {
+export function stubCardServer(work: Work) {
   let concepts: Concept[] = clone(work.concepts);
   let relations: Relation[] = clone(work.relations);
   let categories: CardCategory[] = clone(work.cardCategories);
@@ -211,6 +211,7 @@ export function stubCardServer(work: WorkWithCategories) {
     if (method === "GET" && path === "/work") {
       return json(200, { ...clone(work), revision, concepts, relations, cardCategories: categories });
     }
+    if (method === "GET" && path === "/card-categories") return json(200, { cardCategories: categories });
     if (method === "GET" && path.endsWith("/existence-impact")) return json(200, { snapshotsOutsideRange: 0 });
     if (method === "GET") return json(404, { detail: "not stubbed" });
     return ok();

@@ -745,6 +745,30 @@ const CASES: Record<string, Case> = {
     },
   },
 
+  /* ---- 改设定卡的几格（作者 10-06）：换分类连同模板正文 ---- */
+  "card.fields": {
+    item: item({
+      id: "cf1",
+      kind: "card.fields",
+      target: { kind: "concept", id: "k1" },
+      payload: { cardType: "势力", description: "宗旨：\n人手：" },
+      base: { exists: true, kind: "concept", id: "k1", cardType: "人物", description: "巡夜司夜官。" },
+    }),
+    work: treeWork({ concept: (id) => (id === "k1" ? { id, title: "沈砚", type: "人物" } : undefined) }),
+    // 带着模板正文（写「最初那一份」）：停到初始那一刻，描述那一块画的就是那一份。
+    place: atConcept("k1", null),
+    // 正文不当一格字段画，另成 `text`（按段对照，画在描述那一块）；字段那几行只剩分类。
+    paint: {
+      of: "fields",
+      subject: "k1",
+      from: null,
+      to: null,
+      before: { cardType: { label: "分类", value: "人物" } },
+      after: { cardType: { label: "分类", value: "势力" } },
+      text: { before: "巡夜司夜官。", after: "宗旨：\n人手：" },
+    },
+  },
+
   /* ---- 资料卡 2 ---- */
   "material.edit": {
     item: item({
@@ -1195,15 +1219,16 @@ function located(one: Case) {
  * 一、30 类逐类：跳到哪、拿什么画
  * ========================================================================== */
 
-describe("live target · 43 类一类不少", () => {
+describe("live target · 44 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
     const registry = changeKinds().map((one) => one.kind);
 
     expect(new Set(Object.keys(CASES))).toEqual(new Set(registry));
-    // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。40 → 43：对应正文那三类（作者 10-05）。
-    expect(registry).toHaveLength(43);
+    // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。40 → 43：对应正文那三类（作者 10-05）。43 → 44：改设定卡的
+    // 几格（`card.fields`，作者 10-06）。
+    expect(registry).toHaveLength(44);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {
@@ -1240,8 +1265,13 @@ describe("live target · 前后值原样来自判定层", () => {
       const paint = located(one).paint;
       if (paint.of !== "fields") throw new Error(`${kind} 的 detail 是字段族，画的却不是`);
 
-      expect(paint.before).toEqual(verdict.detail.before);
-      expect(paint.after).toEqual(verdict.detail.after);
+      // 唯一的例外是挪位置，不是另算：`card.fields` 带着的正文从字段那几行里**拿出来**另成 `text`（`withoutText`），值一个字不改。
+      const { description: was, ...before } = verdict.detail.before;
+      const { description: will, ...after } = verdict.detail.after;
+      const moved = kind === "card.fields" && will !== undefined;
+      expect(paint.before).toEqual(moved ? before : verdict.detail.before);
+      expect(paint.after).toEqual(moved ? after : verdict.detail.after);
+      if (moved) expect(paint.text).toEqual({ before: was?.value ?? "", after: will.value ?? "" });
       checked.push(kind);
     }
     // 扫空了上面那个循环就恒真。字段族是 29 类里最大的一族，少于 10 类必是夹具塌了。

@@ -15,6 +15,7 @@ import {
   characterDelta,
   currentSummaryLine,
   fieldViews,
+  fieldWord,
   foldDiff,
   gapText,
   KIND_WORD,
@@ -194,7 +195,8 @@ describe("详情：按类分块", () => {
       ["改了", "青绫纸", "名字、描述"],
       ["删掉", "巡夜司", null],
       // 关系卡两端各一格，读起来都是「两端」，只写一次。
-      ["改了", "沈砚 → 伍长", "两端、类型"],
+      // `type` 是分类（作者 10-06；~~「类型」~~）。
+      ["改了", "沈砚 → 伍长", "两端、分类"],
       // 笔记没有名字，界面别处叫它「新笔记」。
       ["新增", "新笔记", null],
     ]);
@@ -239,7 +241,6 @@ const value = (over: Partial<HistoryFieldValue> = {}): HistoryFieldValue => ({
   number: null,
   range: null,
   spans: null,
-  forms: null,
   ...over,
 });
 
@@ -349,16 +350,10 @@ describe("点开一条：每一格的前后", () => {
     expect(valueText("existsUntil", value())).toBe("一直在");
     expect(valueText("aliases", value({ items: ["阿绫", "青姑娘"] }))).toBe("阿绫、青姑娘");
     expect(valueText("range", value({ range: { start: 0, end: 4 }, text: "海风吹纸" }))).toBe("「海风吹纸」");
-    expect(
-      valueText(
-        "addressForms",
-        value({
-          forms: [
-            { speakerId: "k2", speakerName: "伍长", addresseeId: null, addresseeName: null, form: "沈大人", note: "当面" },
-          ],
-        }),
-      ),
-    ).toBe("伍长叫任何人「沈大人」（当面）");
+    // ~~称谓 `addressForms`~~（作者 10-06 删了）。关系线上的字 `value` 是一格文字、分类 `type` 也是。
+    expect(valueText("value", value({ text: "怀疑" }), "relation")).toBe("怀疑");
+    expect(fieldWord("relation", "value")).toBe("值");
+    expect(fieldWord("concept", "type")).toBe("分类");
     expect(
       valueText(
         "textRefs",

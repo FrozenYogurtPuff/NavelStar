@@ -1,6 +1,5 @@
 import type {
   Fetched,
-  HistoryAddressForm,
   HistoryChange,
   HistoryChangeDetail,
   HistoryComparison,
@@ -70,9 +69,11 @@ const FIELD_WORD: Record<HistoryFieldName, string> = {
   range: "圈住的正文",
   body: "正文",
   description: "描述",
-  type: "类型",
+  // 作者 10-06：设定卡、关系卡上 `type` 是**分类**（卡上的小标签），关系的 `value` 是线上的字——同卡片编辑里那两格的名字。
+  // ~~「类型」~~；~~`addressForms`「称谓」~~（作者 10-06 删了，后端历史对照不再发这一格）。
+  type: "分类",
+  value: "值",
   aliases: "别名",
-  addressForms: "称谓",
   existsFrom: "登场",
   existsUntil: "退场",
   snapshots: "描述",
@@ -342,8 +343,6 @@ function hasValue(field: HistoryFieldName, value: HistoryFieldValue): boolean {
       return value.flag !== null;
     case "aliases":
       return value.items !== null && value.items.length > 0;
-    case "addressForms":
-      return value.forms !== null && value.forms.length > 0;
     case "textRefs":
       return value.spans !== null && value.spans.length > 0;
     case "order":
@@ -464,16 +463,9 @@ function spanText(span: HistorySpan): string {
   return span.timePointName === null ? range : `${range}（${span.timePointName}）`;
 }
 
-function formText(form: HistoryAddressForm): string {
-  const who = form.speakerName ?? "任何人";
-  const whom = form.addresseeName ?? "任何人";
-  const note = form.note === "" ? "" : `（${form.note}）`;
-  return `${who}叫${whom}「${form.form}」${note}`;
-}
-
 /**
  * 一格在一边的值写成一句话。按格子的种类取不同的那一样（H1 合同：文字格 `text`；指着别处的 `ref` + `text` 名字；是 / 否
- * `flag`；别名 `items`；称谓 `forms`；顺序 `number`；节拍范围 `range` + 它圈住的正文；对应正文 `spans`）。位置写成名字
+ * `flag`；别名 `items`；~~称谓 `forms`~~；顺序 `number`；节拍范围 `range` + 它圈住的正文；对应正文 `spans`）。位置写成名字
  * （「卷一 → 卷二」），顺序写成「第 3 个 → 第 1 个」。没设的那几种照卡片上那一格的空话说（「一开始就在」「一直在」
  * 「没有指定」）。
  */
@@ -489,10 +481,6 @@ export function valueText(
       return value.flag === true ? "有向 →" : "无向 —";
     case "aliases":
       return value.items !== null && value.items.length > 0 ? value.items.join("、") : "没有别名";
-    case "addressForms":
-      return value.forms !== null && value.forms.length > 0
-        ? value.forms.map(formText).join("；")
-        : "没有称谓";
     case "textRefs":
       return value.spans !== null && value.spans.length > 0
         ? value.spans.map(spanText).join("；")

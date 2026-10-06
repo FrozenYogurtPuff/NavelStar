@@ -4,16 +4,16 @@ import { reloadAppearanceStore } from "../appearance";
 import { work } from "../fixture";
 import type { LiveTarget } from "../liveTarget";
 import { SessionProvider, useSession, type Session } from "../session";
-import type { CardCategory, WorkWithCategories } from "../cardCategoryTypes";
+import type { CardCategory, Work } from "../types";
 import { stubCardServer } from "./cardServer.testkit";
 import { VariantA } from "./VariantA";
 
 /**
- * 设定卡分类那一单（作者 10-06，order-fe-card-categories / spec-card-categories）——夹具阶段的判据。
+ * 设定卡分类那一单（作者 10-06，order-fe-card-categories / spec-card-categories）的组件层判据。
  *
- * 后端（be 同时在做）合进来之前，写入落在 `cardServer.testkit.ts` 那份照 spec 写的假后端上：建卡 / 换分类 / 删卡时分类清单自动加 / 删、
- * 改名连卡一起改、删分类卡变未分类。测试问的是「书里变成了什么」（`server.*`）和屏幕上画了什么，两样都问——乐观更新让屏幕先变，书没变的
- * 那种对不上只有问书才看得出来。真后端那一份等 be 合进来补 e2e。
+ * 写入落在 `cardServer.testkit.ts` 那份照 spec 写的假后端上：建卡 / 换分类 / 删卡时分类清单自动加 / 删、改名连卡一起改、删分类卡变未分类。
+ * 测试问的是「书里变成了什么」（`server.*`）和屏幕上画了什么，两样都问——乐观更新让屏幕先变，书没变的那种对不上只有问书才看得出来。
+ * 真后端那一份在 `e2e/card-categories.spec.ts`（be 合进来之后补的）。~~夹具阶段的判据，真后端等 be 合进来~~。
  */
 
 let current: Session | null = null;
@@ -26,7 +26,7 @@ const session = () => {
   return current;
 };
 
-function open(book: WorkWithCategories = work) {
+function open(book: Work = work) {
   current = null;
   const server = stubCardServer(book);
   const view = render(
@@ -77,7 +77,7 @@ const countOf = (element: Element | null) => element?.querySelector("[data-categ
 const looseCount = (kind: "concept" | "relation") => countOf(document.querySelector(`[data-uncategorized="${kind}"]`));
 
 /** 换几处分类：rel1 归到「人物关系」（关系那一类的分类），其余照样例书。 */
-function bookWith(change: { templates?: Record<string, string>; extra?: CardCategory[]; relationType?: Record<string, string> } = {}): WorkWithCategories {
+function bookWith(change: { templates?: Record<string, string>; extra?: CardCategory[]; relationType?: Record<string, string> } = {}): Work {
   return {
     ...work,
     relations: work.relations.map((one) => ({ ...one, type: change.relationType?.[one.id] ?? one.type })),
@@ -583,15 +583,22 @@ describe("设定卡分类 · 称谓删干净", () => {
  * ========================================================================== */
 
 /**
- * 「改分类 / 改值」那一类提议的形状 spec 里还没写（be 定），这里直接递一份画面上的落点（`LiveTarget`）：判定层交出来的就是这个形状
- * ——原地改几格字段（`from` / `to` 都是 `null`），键是 `cardType`（分类，同「新建设定卡」那一类早就用的键）、`value`（关系线上的字）。
+ * 「改分类 / 改值」（`card.fields`，be 定的第 44 类）在画面上的落点（`LiveTarget`）：原地改几格字段（`from` / `to` 都是 `null`），键是
+ * `cardType`（分类，同「新建设定卡」那一类早就用的键）、`value`（关系线上的字）；换分类带出来的模板正文另成 `text`（`withoutText`）。
+ * 判定层到这一份的那一段（`liveTargetOf`）由 `liveTarget.test.ts` 的 `card.fields` 那一行钉着，这里只问画面。
  */
-function inPlace(subject: string, kind: "concept" | "relation", before: Record<string, string>, after: Record<string, string>): LiveTarget {
+function inPlace(
+  subject: string,
+  kind: "concept" | "relation",
+  before: Record<string, string>,
+  after: Record<string, string>,
+  text?: { before: string; after: string },
+): LiveTarget {
   const fields = (values: Record<string, string>) =>
     Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { label: key === "value" ? "值" : "分类", value }]));
   return {
     itemId: `live-${subject}`,
-    kind: "card.category",
+    kind: "card.fields",
     place: {
       page: "world",
       worldPane: "setting",
@@ -599,7 +606,7 @@ function inPlace(subject: string, kind: "concept" | "relation", before: Record<s
       conceptId: kind === "concept" ? subject : null,
       relationId: kind === "relation" ? subject : null,
     },
-    paint: { of: "fields", subject, before: fields(before), after: fields(after), from: null, to: null },
+    paint: { of: "fields", subject, before: fields(before), after: fields(after), from: null, to: null, ...(text === undefined ? {} : { text }) },
     drifted: false,
   };
 }
@@ -647,25 +654,23 @@ describe("设定卡分类 · live", () => {
     expect(marked(facing.querySelector("[data-relation-value]"), "added")).toBe("猜忌");
   });
 
-  it("套模板带出来的正文：照正文的规矩按段画（改得碎的那一段原文在上、改后在下）", () => {
+  it("套模板带出来的正文（同一条 `card.fields` 里）：照正文的规矩按段画（改得碎的那一段原文在上、改后在下）；分类那颗标签照样逐字", () => {
     open();
     act(() => session().setWorldTimeId(null));
     act(() =>
-      session().toggleChangePreview({
-        itemId: "tpl",
-        kind: "card.description",
-        place: { page: "world", worldPane: "setting", settingView: "concept", conceptId: "k1", relationId: null, worldTimeId: null },
-        paint: { of: "value", subject: "k1", before: "外貌：\n性格：", after: "宗旨：\n人手：" },
-        drifted: false,
-      }),
+      session().toggleChangePreview(
+        inPlace("k1", "concept", { cardType: "人物" }, { cardType: "势力" }, { before: "外貌：\n性格：", after: "宗旨：\n人手：" }),
+      ),
     );
     const block = document.querySelector("[data-live-card-text]") as HTMLElement;
     expect(block).not.toBeNull();
     expect(within(block).getAllByRole("group", { name: "原文" }).length).toBeGreaterThan(0);
     expect(within(block).getAllByRole("group", { name: "改后" }).length).toBeGreaterThan(0);
-    // 列表那一行只挂底色和「改动」，不画正文（「列表只画它显示的字段」）。
-    expect(row("k1").textContent).toContain("改动");
+    // 列表那一行不画正文（「列表只画它显示的字段」）：只有分类那颗标签逐字。
     expect(row("k1").textContent).not.toContain("宗旨");
+    expect(marked(row("k1").querySelector("[data-category-tag]"), "added")).toBe("势力");
+    // 登场退场那一行既不画分类，也不画正文。
+    expect(worldMain().querySelector("[data-live-existence]")).toBeNull();
   });
 
   it("画着影子的时候分类、值、分类那一段的写入口都锁着", async () => {

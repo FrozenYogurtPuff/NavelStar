@@ -145,7 +145,8 @@ describe("卡片写入 · 发出去的是哪一个请求", () => {
       id: "r9",
       aId: "k1",
       bId: "k2",
-      type: "关联",
+      type: "人物关系",
+      value: "关联",
       directed: false,
       description: "",
     });
@@ -157,7 +158,8 @@ describe("卡片写入 · 发出去的是哪一个请求", () => {
         id: "r9",
         aId: "k1",
         bId: "k2",
-        type: "关联",
+        type: "人物关系",
+        value: "关联",
         directed: false,
         description: "",
       },
@@ -281,7 +283,8 @@ describe("卡片写入 · 失败是怎么命名的", () => {
       id: "r9",
       aId: "k1",
       bId: "k1",
-      type: "关联",
+      type: "人物关系",
+      value: "关联",
       directed: false,
       description: "",
     });
@@ -1204,7 +1207,8 @@ describe("历史版本 · 改了什么（H1 那六条）", () => {
   });
 
   it("一条的前后：from / to / kind / id 走查询参数；每一格、每一边的值都逐格验（是 null 不是没有这个键）", async () => {
-    const value = { text: "青绫", ref: null, flag: null, items: null, number: null, range: null, spans: null, forms: null };
+    // ~~`forms`~~（称谓那一样，作者 10-06 删了，后端不再发）。
+    const value = { text: "青绫", ref: null, flag: null, items: null, number: null, range: null, spans: null };
     const field = {
       field: "text",
       timePointId: null,
@@ -1227,9 +1231,10 @@ describe("历史版本 · 改了什么（H1 那六条）", () => {
     expect(url.pathname).toBe("/api/history/compare/entry");
     expect(Object.fromEntries(url.searchParams)).toEqual({ from: "v1", to: "v2", kind: "chapter", id: "c3" });
 
-    const { forms: _gone, ...noForms } = value;
+    // 缺一个键（是 `null` 不是没有这个键）：拿掉最后那一格 `spans`。
+    const { spans: _gone, ...noSpans } = value;
     for (const broken of [
-      { ...detail, fields: [{ ...field, before: noForms }] },
+      { ...detail, fields: [{ ...field, before: noSpans }] },
       { ...detail, fields: [{ ...field, diff: [{ text: "纸", kind: "moved" }] }] },
       { ...detail, change: "renamed" },
     ]) {

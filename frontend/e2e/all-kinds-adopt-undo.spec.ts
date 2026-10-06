@@ -9,8 +9,9 @@ import { resolvePython } from "./lib/python";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * T11-b：~~30 类写作提议样例包；其中可应用的 16 类~~ 43 类写作提议样例包；其中可应用的 29 类在真浏览器里的落点（30 → 40、
- * 16 → 26 是提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类；40 → 43、26 → 29 是对应正文那三类，2026-10-05）。
+ * T11-b：~~30 类写作提议样例包；其中可应用的 16 类~~ 44 类写作提议样例包；其中可应用的 30 类在真浏览器里的落点（30 → 40、
+ * 16 → 26 是提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类；40 → 43、26 → 29 是对应正文那三类，2026-10-05；43 → 44、
+ * 29 → 30 是改设定卡的几格 `card.fields`，作者 10-06 设定卡分类那一单）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -52,6 +53,8 @@ const PROPOSALS = [
   // 第 16 类。标题名是**这张新卡的标题**（`cardAddSubject`：卡还不存在，查不到现名），夹具里那一条
   // `propose_card` 给的就是「T11新人物」。
   { kind: "card.add", title: "T11新人物" },
+  // 改设定卡的几格（`card.fields`，作者 10-06）：夹具给程录事（k5）换分类「嫌疑人」（没有模板，正文不动）。标题名是那张卡现在的名字。
+  { kind: "card.fields", title: "程录事" },
   /*
     提议卡 fe-newkinds 那十类（夹具 `backend/e2e_fixture.py` 调用表末尾那十条）。新增、删除的标题名是夹具写死的名字；改纲、改名、
     挪动落在样例书的章 / 前两条线 / 前两卷上，标题名照真实作品现算（`visibleTitle`），不绑样例书今天的名字。
@@ -99,7 +102,7 @@ const test = base.extend<{ world: World; fixture: FixtureResult }>({
 
 /*
   **这一份文件里的用例并行跑**（作者 10-05 嫌整套检查慢）。e2e 改成几个 worker 并行之后，整套的长度卡在这一份上：30 条（闭集一条 +
-  可应用那 29 类各一条）一条 7–9 秒，挤在一个 worker 里一条接一条，自己就 5–6 分钟（`Slow test file … (5.8m)`），worker 再加也不变快。
+  可应用那 29 类各一条；10-07 起 31 条、30 类）一条 7–9 秒，挤在一个 worker 里一条接一条，自己就 5–6 分钟（`Slow test file … (5.8m)`），worker 再加也不变快。
   这 30 条互不相干：`world`、`fixture` 都是每条用例自己起的（上面那一段 `base.extend`，缺省按用例），模块顶上没有存东西、没有
   `beforeAll`，谁先谁后都一样。所以只在这一份里放开（全局的 `fullyParallel` 不开，理由在 `playwright.config.ts`）。
 */
@@ -282,14 +285,28 @@ function comparableWork(value: unknown, kind: string): unknown {
   );
 }
 
-/** 去掉写入时刻那两格（`createdAt` / `updatedAt`）：撤回后再应用时重新建出来的那一行，时刻本来就是新的。 */
+/**
+ * 去掉写入时刻那两格（`createdAt` / `updatedAt`）：撤回后再应用时重新建出来的那一行，时刻本来就是新的。
+ *
+ * 分类清单里每一行的 `id` 也不比（作者 10-06「分类清单自动跟着卡走」）：换分类换成一个清单里没有的名字，后端在同一个事务里**新建**那一行
+ * （新铸一个 id）；撤回时它最后一张卡没了、模板空，又自动删掉。再应用一次建出来的是另一行——名字、类、模板、先后都一样，只有 id 是新的。
+ */
 function withoutWriteTimes(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(withoutWriteTimes);
+  if (value !== null && typeof value === "object" && !Array.isArray(value) && Array.isArray((value as JsonObject)["cardCategories"])) {
+    const work = value as JsonObject;
+    const categories = (work["cardCategories"] as JsonObject[]).map(({ id: _rebuilt, ...rest }) => rest);
+    return withoutWriteTimesIn({ ...work, cardCategories: categories });
+  }
+  return withoutWriteTimesIn(value);
+}
+
+function withoutWriteTimesIn(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(withoutWriteTimesIn);
   if (value === null || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value as JsonObject)
       .filter(([key]) => key !== "createdAt" && key !== "updatedAt")
-      .map(([key, child]) => [key, withoutWriteTimes(child)]),
+      .map(([key, child]) => [key, withoutWriteTimesIn(child)]),
   );
 }
 
@@ -327,7 +344,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   const declaredKinds = PROPOSALS.map((entry) => entry.kind).sort();
   const allKinds = [
     "beat.add", "beat.merge", "beat.move", "beat.range", "beat.remove", "beat.split",
-    "card.add", "card.description", "card.existence", "chapter.add", "chapter.merge", "chapter.move",
+    "card.add", "card.description", "card.existence", "card.fields", "chapter.add", "chapter.merge", "chapter.move",
     "chapter.remove", "chapter.rename", "chapter.split", "material.add", "material.edit",
     "plan.node.add", "plan.node.body", "plan.node.move", "plan.node.remove",
     "relation.add", "relation.remove", "text.insert", "text.replace", "time.point.add",
@@ -346,7 +363,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("43 类样例闭集：29 类可应用", async ({ page, fixture }) => {
+test("44 类样例闭集：30 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);

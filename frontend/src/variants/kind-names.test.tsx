@@ -185,7 +185,8 @@ describe("单张卡：首行三个 badge，第二行是标题名", () => {
     open();
     await waitFor(() => expect(card("k")).not.toBeNull());
     fireEvent.click(within(sidebar()).getByRole("tab", { name: /^过程 · / }));
-    const step = await within(sidebar()).findByText(/王小明 · 类型「人物」/);
+    // 作者 10-06 起那一格叫「分类」（~~「类型「人物」」~~）。
+    const step = await within(sidebar()).findByText(/王小明 · 分类「人物」/);
     const stepName = (step.textContent ?? "").split(" · ")[0].trim();
     expect(stepName).toBe(kindName("card.add", "concept"));
     expect(stepName).toBe("概念新增");
