@@ -2269,6 +2269,44 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
     expect(patched).toEqual({ type: "", value: "凭证", directed: true });
   });
 
+  it("改设定卡的几格（card.fields）· 换分类连同模板正文：分类走 PATCH、正文写「最初那一份」——照提议原样写，不再套一遍模板；记录两侧同一组键", async () => {
+    const k4 = work.concepts.find((card) => card.id === "k4");
+    if (k4 === undefined) throw new Error("fixture broken: 没有 k4");
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "card.fields",
+        target: { kind: "concept", id: "k4" },
+        payload: { cardType: "势力", description: "宗旨：\n人手：" },
+        base: { exists: true, kind: "concept", id: "k4", cardType: k4.type, description: k4.description },
+      }),
+    );
+    expect(await sentBody(wire, "PATCH", "/concepts/k4")).toEqual({ type: "势力" });
+    expect(await sentBody(wire, "PUT", "/cards/concept/k4/text")).toEqual({ timePointId: null, text: "宗旨：\n人手：" });
+    await adopted(wire, "i1");
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "cardFields",
+      cardKind: "concept",
+      cardId: "k4",
+      before: { cardType: k4.type, description: k4.description },
+      after: { cardType: "势力", description: "宗旨：\n人手：" },
+    });
+  });
+
+  it("改设定卡的几格（card.fields）· 改关系线上的字：只 PATCH 那一格值，正文、分类一笔不发", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "card.fields",
+        target: { kind: "relation", id: "rel1" },
+        payload: { value: "猜忌" },
+        base: { exists: true, kind: "relation", id: "rel1", cardType: "", value: "怀疑", description: "" },
+      }),
+    );
+    expect(await sentBody(wire, "PATCH", "/relations/rel1")).toEqual({ value: "猜忌" });
+    await adopted(wire, "i1");
+    expect(wire.some((one) => one.url.includes("/cards/relation/rel1/text"))).toBe(false);
+  });
+
   it("hands a relation removal to session.deleteRelation —— DELETE 到那张卡自己身上", async () => {
     const wire = await adoptOne(
       structuralItem({
