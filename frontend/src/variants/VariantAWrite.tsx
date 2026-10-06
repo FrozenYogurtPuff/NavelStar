@@ -3073,6 +3073,7 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
         aId: card.aId,
         bId: card.bId,
         type: card.type,
+        value: card.value,
         directed: card.directed,
         description: card.description,
       };
@@ -3847,12 +3848,16 @@ function ChangeListTab({
          * **不切光标**（§9.1 第 1 条）：作者可能正在别处写，同 `chapterAdd` 那一支。
          */
         if (apply.to === "cardAdd") {
-          session.insertConcept({
-            id: apply.cardId,
-            title: apply.title,
-            type: apply.cardType,
-            description: apply.description,
-          });
+          // 不套模板：后端记提议时已经套好了（spec「模板怎么套」最后一条），提议里的正文原样写。
+          session.insertConcept(
+            {
+              id: apply.cardId,
+              title: apply.title,
+              type: apply.cardType,
+              description: apply.description,
+            },
+            { template: false },
+          );
           if (apply.existsFrom !== null || apply.existsUntil !== null) {
             session.setCardExistence(apply.cardKind, apply.cardId, {
               existsFrom: apply.existsFrom,
@@ -4063,8 +4068,10 @@ function ChangeListTab({
           // 关系卡的描述是**分时刻**的那一份（`session.tsx` 的写入分工），`at` 给 `null`
           // 就是写初始那一份——一条刚建出来的关系还没有任何一刻的分叉。
           const created = session.insertRelation(apply.aId, apply.bId, apply.id);
+          // 作者 10-06：`type` 是分类（可空）、`value` 是线上的字。值空着就不带这一格（缺省本来就是空串；be 合进来之前的后端不认这个键）。
           session.updateRelation(created, {
             type: apply.type,
+            ...(apply.value === "" ? {} : { value: apply.value }),
             directed: apply.directed,
           });
           session.writeCardText("relation", created, null, apply.description);
@@ -5131,7 +5138,7 @@ function ContextRow({
   /*
     这一行**念出来**叫什么。看得见的标题照旧只有名字（作者 2026-09-19 要的就是卡名）。
 
-    「此刻在场与称谓」拆成一人一条之后，同一个名字在屏幕上有两条：一条是那张设定卡
+    「此刻在场与称谓」（10-06 起叫「此刻在场」，称谓删了）拆成一人一条之后，同一个名字在屏幕上有两条：一条是那张设定卡
     （「关联设定与关系」），一条是在场名单里的他。两条各自带一颗勾选、一颗「添加说明
     文本」——**可及名字一样的话，读屏的人听到两个「选中 沈砚」，分不出哪个是哪个**，
     而这两颗管的是两件事（发不发那张卡的描述 / 发不发这个人在名单里）。所以在场那一族

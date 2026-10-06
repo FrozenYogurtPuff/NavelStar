@@ -1314,7 +1314,7 @@ const section = (title: string) => {
  * **同名的两条要分得开**：2026-09-19 把「此刻在场与称谓」拆成一人一条之后，「沈砚」在
  * 屏幕上有两条——一条是那张设定卡（「关联设定与关系」），一条是在场名单里的他。这个
  * 助手默认取**在场名单之外**那一条，因为这个文件里几十处 `row("沈砚")` 问的都是那张卡；
- * 在场名单那一条由它自己那几条判据按区取（`within(section("此刻在场与称谓"))`）。
+ * 在场名单那一条由它自己那几条判据按区取（`within(section("此刻在场"))`）。
  *
  * 还剩两条以上就抛——**不挑第一条**：挑了的话，哪天又冒出一个同名的，这里会安静地
  * 问错对象。
@@ -1323,7 +1323,7 @@ const row = (title: string) => {
   openNextRound();
   const all = screen.getAllByRole("group", { name: title });
   if (all.length === 1) return all[0];
-  const cast = screen.queryByRole("region", { name: "此刻在场与称谓" });
+  const cast = screen.queryByRole("region", { name: "此刻在场" });
   const outside = all.filter((one) => cast === null || !cast.contains(one));
   if (outside.length !== 1) {
     throw new Error(`「${title}」在屏幕上有 ${all.length} 条，去掉在场名单之后还有 ${outside.length} 条，按区取`);
@@ -1674,7 +1674,8 @@ describe("上下文清单 · 十区", () => {
       // ~~「前情提要」~~：作者 2026-09-23 让面板上那一格删掉（送照旧，见下面「includeRecap 恒为 true」）。
       "关联正文",
       "关联设定与关系",
-      "此刻在场与称谓",
+      // ~~「此刻在场与称谓」~~：称谓作者 10-06 删了。
+      "此刻在场",
       "关联参考资料",
       // 09-30：笔记单开一段（作者：「侧边协作栏的上下文 section 中应该能显示并调整笔记选取」），排在参考资料后面；空着也在——
       // 「＋ 添加笔记」挂在它底下。
@@ -1745,7 +1746,7 @@ describe("上下文清单 · 写作简报那四块", () => {
         .map((box) => (box as HTMLInputElement).checked);
 
     expect(ticked("节拍进度").every(Boolean)).toBe(true);
-    expect(ticked("此刻在场与称谓").every(Boolean)).toBe(true);
+    expect(ticked("此刻在场").every(Boolean)).toBe(true);
   });
 
   it("勾着的三块真的进了请求体；**文风样例整块没了**", async () => {
@@ -1785,7 +1786,7 @@ describe("上下文清单 · 写作简报那四块", () => {
     goToChapter("青绫纸");
 
     // **认的是那个字**，不是「有没有量词」：改回「人」这一条就红（CONTROL 2026-09-19 点名要的）。
-    expect(hintOf("此刻在场与称谓")).toMatch(/^\d+ 张$/);
+    expect(hintOf("此刻在场")).toMatch(/^\d+ 张$/);
     expect(hintOf("节拍进度")).toMatch(/^\d+ 拍$/);
     // 没给量词的那几区照旧「N 项」——这一改只动了给了量词的块。
     expect(hintOf("关联设定与关系")).toMatch(/^\d+ 项$/);
@@ -1803,13 +1804,13 @@ describe("上下文清单 · 写作简报那四块", () => {
     openNextRound();
     goToChapter("青绫纸");
 
-    const before = Number(hintOf("此刻在场与称谓").replace(" 张", ""));
+    const before = Number(hintOf("此刻在场").replace(" 张", ""));
     expect(before).toBeGreaterThan(1);
 
-    const box = within(section("此刻在场与称谓")).getAllByRole("checkbox")[0];
+    const box = within(section("此刻在场")).getAllByRole("checkbox")[0];
     fireEvent.click(box);
 
-    expect(Number(hintOf("此刻在场与称谓").replace(" 张", ""))).toBe(before - 1);
+    expect(Number(hintOf("此刻在场").replace(" 张", ""))).toBe(before - 1);
   });
 
   /*
@@ -1924,7 +1925,7 @@ describe("上下文清单 · 写作简报那四块", () => {
     openNextRound();
     goToChapter("青绫纸");
 
-    const shown = section("此刻在场与称谓").textContent ?? "";
+    const shown = section("此刻在场").textContent ?? "";
     expect(shown).toContain("此刻在场");
     expect(shown).not.toContain("k1");
     expect(shown).not.toContain("·");
@@ -2099,7 +2100,7 @@ describe("上下文清单 · 右栏那一排「添加」按钮是一族", () => 
       // ~~前情提要: 0~~——那一格 2026-09-23 从面板上撤了（作者）。
       关联正文: 2,
       关联设定与关系: 1,
-      此刻在场与称谓: 0,
+      此刻在场: 0,
       关联参考资料: 1,
       笔记: 1,
     });

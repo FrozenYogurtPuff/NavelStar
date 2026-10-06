@@ -1147,7 +1147,7 @@ const MATERIALS: MaterialNow[] = [
 ];
 
 const RELATIONS: RelationNow[] = [
-  { id: "rel1", aId: "k1", bId: "k5", type: "怀疑", directed: true, description: "还不知道有这个人。" },
+  { id: "rel1", aId: "k1", bId: "k5", type: "怀疑", value: "", directed: true, description: "还不知道有这个人。" },
 ];
 
 /** 概念卡现在叫什么。关系那一族的绿影要拿它拼两端。 */
@@ -1228,7 +1228,7 @@ describe("关系卡两类", () => {
     item({
       kind: "relation.add",
       target: { a_id: "k1", b_id: "k2" },
-      payload: { id: "rel9", type: "隶属", description: "受其旧例约束。", directed: true },
+      payload: { id: "rel9", type: "", value: "隶属", description: "受其旧例约束。", directed: true },
     });
 
   it("新建：两端的卡上各画一行绿影，写的是两端**现在**的名字", () => {

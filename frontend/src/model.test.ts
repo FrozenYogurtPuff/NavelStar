@@ -863,6 +863,7 @@ const goldenWork: Work = {
   nodes: [],
   concepts: [],
   relations: [],
+  cardCategories: [],
   materials: [],
   notes: [],
   noteFolders: [],
@@ -970,7 +971,8 @@ describe("projectCard", () => {
       state: "active",
       kind: "relation",
       label: relationLabel(work, work.relations.find((r) => r.id === "rel1")!),
-      type: "怀疑",
+      // 作者 10-06：关系的 `type` 是分类（样例书里 rel1 未分类），线上的字「怀疑」在 `value`、进了 label。~~`type: "怀疑"`~~。
+      type: "",
       asOf: "t5",
     });
   });
@@ -1596,7 +1598,8 @@ describe("cards at a moment", () => {
       id: "rel",
       aId: "k1",
       bId: "k5",
-      type: "怀疑",
+      type: "",
+      value: "怀疑",
       directed: true,
     };
     const scene = cards({ relations: [relation] });

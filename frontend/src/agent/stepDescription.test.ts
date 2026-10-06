@@ -185,7 +185,8 @@ describe("过程描述 · 设计稿二 S1 六个新工具", () => {
     const cases = [
       ["search_manuscript", semantic, "第一章 入司：沈砚推门。"],
       ["read_card", appearances, "沈砚\n最早 · 最近 · 第一章 入司：沈砚推门。"],
-      ["read_card", aliases, "沈砚\n别名：沈大人\n任何人 叫 沈砚：沈大人（伍长当面）"],
+      // ~~「\n任何人 叫 沈砚：沈大人（伍长当面）」~~：称谓作者 10-06 删了，老记录里带着的 `terms` 不再印。
+      ["read_card", aliases, "沈砚\n别名：沈大人"],
       ["check_draft", draft, "沈砚 · 此刻尚未登场：「沈砚」"],
       ["read_writing_rules", rules, "少用空泛形容词。"],
       ["find_style_examples", examples, "青绫纸：灯影压在窗纸上。"],

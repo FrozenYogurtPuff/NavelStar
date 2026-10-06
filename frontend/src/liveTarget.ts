@@ -108,8 +108,11 @@ export type LivePlace =
   | {
       page: Extract<Surface, "world">;
       worldPane: Extract<WorldPane, "setting">;
-      /** `setSettingView`。`"now"` 那一档是「此刻」总览，没有哪一类提议落在它上面。 */
-      settingView: Exclude<SettingView, "now">;
+      /**
+       * `setSettingView`。`"category"` 那一档是分类那一段（作者 10-06），分类清单 AI 不提议（spec「live mode」最后一条），没有哪一类提议落在它
+       * 上面。~~`"now"`（「此刻」总览）~~：那一格 10-06 退成了「仅显示此刻」勾选框。
+       */
+      settingView: Exclude<SettingView, "category">;
       /** `setConceptId` */
       conceptId: string | null;
       /** `setRelationId` */

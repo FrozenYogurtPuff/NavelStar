@@ -2259,7 +2259,8 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
         kind: "relation.remove",
         target: { id: "rel1" },
         payload: {},
-        base: { exists: true, id: "rel1", type: "怀疑" },
+        // 样例书里 rel1 未分类、线上的字是「怀疑」（作者 10-06 把两样分开）。~~`type: "怀疑"`~~。
+        base: { exists: true, id: "rel1", type: "", value: "怀疑" },
       }),
     );
 

@@ -994,26 +994,27 @@ describe("timeline page: what appears, changes and ends at a moment", () => {
     expect(session().settingView).toBe("relation");
     expect(session().relationId).toBe("rel1");
     expect(session().worldTimeId).toBe("t3");
-    expect(screen.getByLabelText("关系类型")).toHaveValue("怀疑");
+    expect(screen.getByLabelText("值")).toHaveValue("怀疑");
     expect(screen.queryByLabelText("设定标题")).toBeNull();
   });
 
-  it("lands on the card even when the world page was last left on 资料 or on 此刻", () => {
+  // ~~「或 此刻」~~：左栏 10-06 改成「分类 / 卡片」两段（「此刻」退成勾选框），最不像卡的那一档换成「分类」。
+  it("lands on the card even when the world page was last left on 资料 or on 分类", () => {
     const session = openTimelineWithProbe();
     act(() => {
       session().setWorldPane("material");
-      session().setSettingView("now");
+      session().setSettingView("category");
       session().setRelationId("rel2");
     });
     fireEvent.click(listRow(/青绫抵司/));
     fireEvent.click(
       within(group("此刻新出现的设定与关系")).getByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
     );
-    expect(screen.getByLabelText("关系类型")).toHaveValue("怀疑");
+    expect(screen.getByLabelText("值")).toHaveValue("怀疑");
 
     act(() => {
       session().setWorldPane("material");
-      session().setSettingView("now");
+      session().setSettingView("category");
       session().setSurface("plan");
     });
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));

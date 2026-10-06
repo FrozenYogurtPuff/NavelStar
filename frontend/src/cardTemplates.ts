@@ -781,7 +781,8 @@ const conceptTemplate: CardTemplate<Concept> = {
       key: "head",
       fields: [
         f.title<Concept>("title", "标题", (card) => card.title, { empty: "未命名设定卡" }),
-        f.text<Concept>("type", "类型", (card) => card.type, { empty: "没有分类" }),
+        // 分类（作者 10-06 起有分类清单和正文模板；~~「类型」~~）。空着就是未分类。
+        f.text<Concept>("type", "分类", (card) => card.type, { empty: "未分类" }),
         f.refs<Concept>("aliases", "别名", (card) => card.aliases.map((alias) => ({ label: alias, to: null })), {
           empty: "没有别名",
         }),
@@ -792,35 +793,10 @@ const conceptTemplate: CardTemplate<Concept> = {
       title: "描述",
       fields: [f.tensed<Concept>("description", "描述", (card) => card)],
     },
-    {
-      key: "existence",
-      fields: [
-        ...existenceFields<Concept>(),
-        f.refs<Concept>(
-          "addressForms",
-          "称谓",
-          (card, { work }) =>
-            card.addressForms.map((form) => {
-              const name = (id: string | null) => (id === null ? "任何人" : conceptTitle(work, id));
-              return {
-                label: `${name(form.speakerCardId)} 叫 ${name(form.addresseeCardId)}：${form.form === "" ? "（还没写）" : form.form}`,
-                to: null,
-              };
-            }),
-          { empty: "没有称谓" },
-        ),
-      ],
-    },
+    // ~~称谓那一格（「X 叫 Y：……」）和它带出来的「称谓涉及」链接~~：作者 10-06「彻底删除称谓字段」。
+    { key: "existence", fields: existenceFields<Concept>() },
   ],
-  links: (card, work) => {
-    const links = tensedLinks(card, work);
-    for (const form of card.addressForms) {
-      for (const id of [form.speakerCardId, form.addresseeCardId]) {
-        if (id !== card.id && hasConcept(work, id)) links.push({ rel: "称谓涉及", to: ref("concept", id) });
-      }
-    }
-    return dedupe(links);
-  },
+  links: (card, work) => dedupe(tensedLinks(card, work)),
   // 取「此刻」那一版描述，同手动「＋ 添加设定」。
   context: (card) => ({ id: `card:${card.id}`, section: "setting" }),
 };
@@ -854,7 +830,9 @@ const relationTemplate: CardTemplate<Relation> = {
             to: hasConcept(work, id) ? ref("concept", id) : null,
           })),
         ),
-        f.text<Relation>("type", "类型", (relation) => relation.type, { empty: "没有写是什么关系" }),
+        // 作者 10-06：分类（卡上的小标签）和值（线上的字）分开。~~「类型」一格既是分类又是线上的字~~。
+        f.text<Relation>("type", "分类", (relation) => relation.type, { empty: "未分类" }),
+        f.text<Relation>("value", "值", (relation) => relation.value, { empty: "线上没有写字" }),
         f.enum<Relation>("directed", "方向", DIRECTED_OPTIONS, (relation) => (relation.directed ? "directed" : "undirected")),
       ],
     },

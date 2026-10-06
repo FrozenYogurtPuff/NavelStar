@@ -1769,7 +1769,7 @@ const NODES = [
 function relationAt(
   one: Partial<RelationNow> & { id: string; type: string },
 ): RelationNow {
-  return { aId: "k1", bId: "k5", directed: true, description: "", ...one };
+  return { aId: "k1", bId: "k5", value: "", directed: true, description: "", ...one };
 }
 
 function relationTable(cards: RelationNow[]): WorkText["relation"] {
@@ -1868,7 +1868,8 @@ function relationAddItem(overrides: Partial<ChangeItemView> = {}): ChangeItemVie
     variantGroup: "g-ra1",
     kind: "relation.add",
     target: { a_id: "k1", b_id: "k2" },
-    payload: { id: MINTED, type: "隶属", description: "沈砚受其旧例约束。", directed: true },
+    // 作者 10-06 起的形状：`type` 是分类、`value` 是线上的字（spec-card-categories）。
+    payload: { id: MINTED, type: "人物关系", value: "隶属", description: "沈砚受其旧例约束。", directed: true },
     base: { a_id: "k1", a_title: "沈砚", b_id: "k2", b_title: "巡夜司" },
     ...overrides,
   });
@@ -1953,7 +1954,9 @@ describe("计划树族 · id 翻成名字，翻哪一张表由这一族说了算
     // 两侧都是空的——一次真的改动在屏幕上长成了没有改动。
     const yes = structuralDetail(assess(relationAddItem(), treeWork()));
     expect(yes.after.directed).toEqual({ label: "有向", value: "是" });
-    expect(yes.after.type).toEqual({ label: "关系", value: "隶属" });
+    // ~~`{ label: "关系", value: "隶属" }`~~：分类、值两格分开（作者 10-06）。
+    expect(yes.after.type).toEqual({ label: "分类", value: "人物关系" });
+    expect(yes.after.value).toEqual({ label: "值", value: "隶属" });
     // 两端**翻成那两张概念卡现在的标题**（2026-09-20 补上 `WorkText.concept` 那一张）。
     // ~~这一层没有概念卡的标题，翻不了就原样摆~~——那条理由成立，办法是**再加一张表**，
     // 不是拿 `cardTextAt` 的描述去冒充名字。
@@ -2084,7 +2087,8 @@ describe("计划树族与关系族 · 判定交出去的那一手", () => {
       id: MINTED,
       aId: "k1",
       bId: "k2",
-      type: "隶属",
+      type: "人物关系",
+      value: "隶属",
       directed: true,
       description: "沈砚受其旧例约束。",
     });
@@ -2280,13 +2284,25 @@ describe("计划树族与关系族 · 漂移逐字段比 base 与现值", () => 
 
   it("calls a 关系 removal 已变 when its 关系 itself changed", () => {
     // 关系没有标题，`type` 是这条卡上唯一一个「改了之后这还是不是 agent 说的那一条」
-    // 会变的字段。
+    // 会变的字段。作者 10-06 起 `type` 是分类（~~「关系」~~），线上的字另起一格 `value`。
     const retyped = treeWork({ relation: relationTable([relationAt({ id: "r1", type: "师徒" })]) });
     const verdict = assess(relationRemoveItem(), retyped);
 
     expect(verdict.outcome).toBe("drifted");
     if (verdict.outcome !== "drifted") return;
-    expect(verdict.changedField).toBe("关系");
+    expect(verdict.changedField).toBe("分类");
+  });
+
+  it("calls a 关系 removal 已变 when the word on its line changed (提议记了 `value` 时)", () => {
+    const base = relationRemoveItem().base;
+    const revalued = treeWork({
+      relation: relationTable([relationAt({ id: "r1", type: String(base["type"]), value: "师徒" })]),
+    });
+    const verdict = assess(relationRemoveItem({ base: { ...base, value: "怀疑" } }), revalued);
+
+    expect(verdict.outcome).toBe("drifted");
+    if (verdict.outcome !== "drifted") return;
+    expect(verdict.changedField).toBe("值");
   });
 
   it("does not cry drift over a 关系's description", () => {
@@ -3720,7 +3736,8 @@ describe("稿子那一族 · 新建设定卡", () => {
       "description",
     ]);
     expect(verdict.detail.after).toEqual({
-      cardType: { label: "类型", value: "人物" },
+      // ~~「类型」~~：作者 10-06 起叫「分类」（卡上那一格）。
+      cardType: { label: "分类", value: "人物" },
       // 同资料卡那一条：这一族的 `title` 在章那边叫「名字」，这一类另说一句「标题」。
       title: { label: "标题", value: "程录事" },
       // 在场区间那两头存的是**时刻 id**，翻出来的是时刻标题。
@@ -3800,6 +3817,8 @@ describe("稿子那一族 · 新建设定卡", () => {
     expect(
       assess(addCardItem({ payload: { ...full, description: "" } }), cardAddWork()).outcome,
     ).toBe("ready");
+    // 空串分类也是（作者 10-06：分类可以空着，未分类）——只有空白那一种照旧不认。
+    expect(assess(addCardItem({ payload: { ...full, type: "" } }), cardAddWork()).outcome).toBe("ready");
   });
 
   it("新建设定卡 · target 自报的不是概念卡 → 我暂时不认识，不当成概念卡建下去", () => {

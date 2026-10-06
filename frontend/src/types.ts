@@ -13,7 +13,7 @@ export type WorldPane = "setting" | "material";
  * card, not a third thing beside 资料 — so it lives one level down, under
  * 设定, rather than becoming a `WorldPane` of its own.
  */
-export type SettingView = "concept" | "relation" | "now";
+export type SettingView = "concept" | "relation" | "category";
 /**
  * 「卷与章」是第四格，不是节点树里的一层。节点树那一格的轴是「线 + 计划节点」，
  * 卷与章是另一根轴（成品的装订顺序），两根轴挤进一格就没有一个确定的落点可以跳。
@@ -377,28 +377,46 @@ export type Tensed = {
   existsUntil: string | null;
 };
 
-export type AddressForm = {
-  speakerCardId: string | null;
-  addresseeCardId: string | null;
-  form: string;
-  note: string;
-};
+/*
+  ~~`AddressForm`（称谓：说话人 / 被称呼人 / 称呼 / 备注）~~——作者 10-06：「彻底删除称谓字段」。概念卡上那一格（`addressForms`）连同
+  它的界面、写入、历史对照一起删了。
+*/
 
+/**
+ * 概念卡。`type` 是**分类**（卡上那颗小标签；作者 10-06 起有分类清单和正文模板，`CardCategory`），可以是空串 = 「未分类」。
+ */
 export type Concept = Tensed & {
   aliases: string[];
-  addressForms: AddressForm[];
   id: string;
   title: string;
   type: string;
 };
 
+/**
+ * 关系卡。作者 10-06：「区分 badge 和线上字段」——`type` 是**分类**（卡上的小标签，如「人物关系」，可以是空串 = 未分类），`value` 是
+ * **线上的那个字**（「怀疑」，写在箭头上，可以是空串）。~~`type` 既是线上的字又是分类~~：迁移把旧的 `type` 搬进了 `value`。
+ */
 export type Relation = Tensed & {
   aliases: string[];
   id: string;
   aId: string;
   bId: string;
   type: string;
+  value: string;
   directed: boolean;
+};
+
+/**
+ * 设定卡的一个分类（作者 10-06，`spec-card-categories.md`）：概念、关系各一份清单，有先后、可以带一段正文模板。卡上存的是分类的
+ * **名字**（`Concept.type` / `Relation.type`），这一份是清单本身——后端保证卡上用到的名字都在里面（建卡、换分类带新名字自动加；
+ * 某个分类最后一张卡没了且模板为空，自动删）。前端不自己维护这一份：写完读回来的就是对的。
+ */
+export type CardCategory = {
+  id: string;
+  kind: "concept" | "relation";
+  name: string;
+  template: string;
+  position: number;
 };
 
 export type Material = {
@@ -534,6 +552,8 @@ export type Work = {
   nodes: PlanNode[];
   concepts: Concept[];
   relations: Relation[];
+  /** 设定卡的分类清单（概念、关系两类混在一起，各自按 `position` 排）。 */
+  cardCategories: CardCategory[];
   materials: Material[];
   notes: Note[];
   noteFolders: NoteFolder[];

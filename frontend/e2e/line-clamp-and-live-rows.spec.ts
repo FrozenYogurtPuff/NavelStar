@@ -241,7 +241,8 @@ test.describe("live 记号那一行的底色", () => {
       },
     });
     try {
-      await page.getByRole("button", { name: "概念", exact: true }).click();
+      // ~~「概念」那一格~~：作者 10-06 起左栏是「分类 / 卡片」两段。
+      await page.getByRole("tab", { name: "卡片", exact: true }).click();
       await page.locator('[data-setting-row="k1"]').click();
       const card = page.getByRole("button", { name: /^打开关系 隶属/ });
       await expect(card).toHaveCount(1);

@@ -1,4 +1,4 @@
-import type { Work } from "../types";
+import type { CardCategory, Work } from "../types";
 import type { WorkDto } from "./contract";
 
 /**
@@ -146,6 +146,70 @@ function looksLikeWork(value: unknown): value is Work {
   return collections.every((key) => Array.isArray(candidate[key]));
 }
 
+/**
+ * 设定卡分类那一单（作者 10-06，`spec-card-categories.md`）的新格子，读进来时补齐：后端那一侧（be 同一时间在做）合进来之前，`GET /work`
+ * 还没有 `cardCategories`、关系还没有 `value`，概念卡上还挂着 ~~`addressForms`（称谓，作者 10-06 删了）~~。这里补成新形状：清单缺了就是
+ * 空的、称谓那一格丢掉；**关系缺 `value` 时照迁移的规矩换算**（spec「数据」：旧 `relation.type` 搬进 `value`，`type` 置空）——老后端的
+ * `type` 就是线上那个字（「怀疑」），不换的话屏幕上那条线没了字、卡上反倒挂一颗写着「怀疑」的分类标签。后端合进来之后这几格本来就在
+ * （迁移已经换过了），这一层照旧原样交出去。
+ */
+function withCardCategoryShape(work: Work): Work {
+  const raw = work as Work & { cardCategories?: unknown };
+  const concepts = work.concepts.map((card) => {
+    const { addressForms: _dropped, ...rest } = card as typeof card & { addressForms?: unknown };
+    return rest;
+  });
+  const relations = work.relations.map((card) =>
+    typeof card.value === "string" ? card : { ...card, type: "", value: typeof card.type === "string" ? card.type : "" },
+  );
+  return {
+    ...work,
+    cardCategories: Array.isArray(raw.cardCategories) ? work.cardCategories : legacyCategories(concepts, relations),
+    concepts,
+    relations,
+  };
+}
+
+/**
+ * 后端还没有分类清单时（be 合进来之前）照迁移的规矩现补一份：卡上已有的分类名全部进清单（spec「数据」最后一条），模板空、按卡出现的
+ * 先后排。id 是现拼的（`legacy:概念:人物`），后端合进来之后清单由后端给、这一支走不到。
+ */
+function legacyCategories(
+  concepts: readonly { type: string }[],
+  relations: readonly { type: string }[],
+): CardCategory[] {
+  const out: CardCategory[] = [];
+  const add = (kind: CardCategory["kind"], cards: readonly { type: string }[]) => {
+    let position = 0;
+    for (const card of cards) {
+      if (card.type === "" || out.some((one) => one.kind === kind && one.name === card.type)) continue;
+      out.push({ id: `legacy:${kind}:${card.type}`, kind, name: card.type, template: "", position: position++ });
+    }
+  };
+  add("concept", concepts);
+  add("relation", relations);
+  return out;
+}
+
+/**
+ * 只看一眼分类清单（`GET /work` 的 `cardCategories`）：设定卡分类那一单里，建卡、换分类、删卡、分类那几样写入落定之后，会话那一层
+ * 整份读回来（清单由后端在同一个事务里自动加 / 删，前端不自己维护）。**不记代次**（`noteGeneration`）——那是 `fetchWork` 的事：
+ * 这里只取一格，不认一个新包。读不到、形状不对交 `null`（调用方什么都不动）；后端还没有这一格（be 合进来之前）交空的一份。
+ */
+export async function fetchCardCategories(): Promise<CardCategory[] | null> {
+  try {
+    const response = await fetch(`${API_BASE}/work`);
+    if (!response.ok) return null;
+    const body = (await response.json()) as { cardCategories?: unknown } | null;
+    if (body === null || typeof body !== "object") return null;
+    // 后端还没有这一格：同 `withCardCategoryShape`，照卡上的分类名现补。
+    if (body.cardCategories === undefined) return looksLikeWork(body) ? withCardCategoryShape(body).cardCategories : [];
+    return Array.isArray(body.cardCategories) ? (body.cardCategories as CardCategory[]) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchWork(signal?: AbortSignal): Promise<WorkLoadResult> {
   let response: Response;
   try {
@@ -240,5 +304,5 @@ export async function fetchWork(signal?: AbortSignal): Promise<WorkLoadResult> {
   // 那几条走完，屏幕上留着的还是上一份 work（`reloadWork()` 的规矩是「读不回来就
   // 什么都不动」），此刻把新代次记下来，等于让旧世界的下一笔写入拿着新包的通行证。
   noteGeneration(response);
-  return { ok: true, work: payload };
+  return { ok: true, work: withCardCategoryShape(payload) };
 }

@@ -136,17 +136,13 @@ function appearanceLines(result: Json): string | null {
     return joined(hits);
 }
 
-/** 别名与称谓那一截（include 里带 aliases_terms 时）。标题由调用方印。 */
+/**
+ * 别名那一截（include 里带 aliases_terms 时）。标题由调用方印。
+ *
+ * ~~称谓那几行（`result.terms`：「X 叫 Y：Z（备注）」）~~：作者 10-06「彻底删除称谓字段」，后端 `read_card` 的 include 也去掉称谓
+ * （spec-card-categories「AI 工具」）。老记录里带着的 `terms` 不再印。
+ */
 function aliasesTermsBody(result: Json): string | null {
-  const terms = list(result.terms)
-    .map((term) => {
-      if (!isObject(term) || str(term.form) === null) return null;
-      const speaker = isObject(term.speaker) ? str(term.speaker.title) : null;
-      const addressee = isObject(term.addressee) ? str(term.addressee.title) : null;
-      const note = str(term.note);
-      return `${speaker ?? "任何人"} 叫 ${addressee ?? "任何人"}：${str(term.form)}${note === null ? "" : `（${note}）`}`;
-    })
-    .filter((line): line is string => line !== null);
   const aliases = list(result.aliases).map(str).filter((alias): alias is string => alias !== null);
   return joined([
     /*
@@ -155,7 +151,6 @@ function aliasesTermsBody(result: Json): string | null {
       `read_aliases_terms` 是独立工具，那时只有它印，所以那一版是对的。
     */
     aliases.length > 0 ? `别名：${aliases.join("、")}` : null,
-    ...terms,
   ]);
 }
 

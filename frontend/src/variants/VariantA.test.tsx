@@ -571,10 +571,10 @@ describe("顶栏二级项 · 版图切换", () => {
       within(worldLeftColumn()).queryByRole("button", { name: /^资料/ }),
     ).toBeNull();
 
-    // 设定卡自己那三格没有动，还在左列里。
-    for (const view of ["概念", "关系", "此刻"]) {
+    // 设定卡自己那两段还在左列里。~~「概念 / 关系 / 此刻」三格~~：作者 10-06 改成「分类 / 卡片」两段（「此刻」退成勾选框）。
+    for (const segment of ["分类", "卡片"]) {
       expect(
-        within(worldLeftColumn()).getByRole("button", { name: view }),
+        within(worldLeftColumn()).getByRole("tab", { name: segment }),
       ).toBeInTheDocument();
     }
   });

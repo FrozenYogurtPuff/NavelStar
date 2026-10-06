@@ -134,7 +134,8 @@ describe("十一类，每类一条：画出来的就是这一类该读的那几�
     expect(fieldText(folder, "kind")).toBe("文件夹（一段时间）");
   });
 
-  it("设定卡：描述读的是**此刻**那一版（不是初始）；类型、别名、称谓、登场 / 退场", () => {
+  // ~~「类型、别名、称谓」~~：作者 10-06 那一格叫「分类」，称谓删了。
+  it("设定卡：描述读的是**此刻**那一版（不是初始）；分类、别名、登场 / 退场，没有称谓", () => {
     const k1 = cardsBook.concepts.find((one) => one.id === "k1")!;
     const { root } = renderCard({ kind: "concept", id: "k1" });
     expect(fieldText(root, "title")).toBe("沈砚");
@@ -144,8 +145,9 @@ describe("十一类，每类一条：画出来的就是这一类该读的那几�
     expect(text).toBe(k1.snapshots.t3);
     expect(text).not.toBe(k1.description);
     expect(root.querySelector("[data-card-moment]")!.getAttribute("data-card-moment")).toBe("t3");
-    expect(root.querySelector('[data-field="addressForms"]')!.textContent).toContain("程录事 叫 沈砚：沈夜官");
-    expect(root.querySelector('[data-field="addressForms"]')!.textContent).toContain("沈砚 叫 巡夜司：司里");
+    // ~~称谓那一格（「程录事 叫 沈砚：沈夜官」）~~：作者 10-06「彻底删除称谓字段」。
+    expect(root.querySelector('[data-field="addressForms"]')).toBeNull();
+    expect(root.textContent).not.toContain("称谓");
     expect(fieldText(root, "existsFrom")).toContain("一开始就在");
     const k5 = renderCard({ kind: "concept", id: "k5" }).root;
     expect(linkIn(k5.querySelector('[data-field="existsFrom"]')!, { kind: "timeNode", id: "t3" })).not.toBeNull();
@@ -163,7 +165,8 @@ describe("十一类，每类一条：画出来的就是这一类该读的那几�
     expect(root.querySelector("[data-card-tensed-text]")!.textContent).toBe(k1.snapshots.t3);
   });
 
-  it("关系卡：抬头「A →类型→ B」、两端是链接、类型、方向、描述读此刻、登场 / 退场", () => {
+  // 作者 10-06：分类（卡上的小标签）和值（线上的字）两格分开。~~「A →类型→ B」、类型~~。
+  it("关系卡：抬头「A →值→ B」、两端是链接、分类、值、方向、描述读此刻、登场 / 退场", () => {
     const rel1 = cardsBook.relations.find((one) => one.id === "rel1")!;
     const { root } = renderCard({ kind: "relation", id: "rel1" });
     expect(within(root).getByRole("heading", { level: 2 }).textContent).toBe("沈砚 →怀疑→ 程录事");
@@ -172,7 +175,8 @@ describe("十一类，每类一条：画出来的就是这一类该读的那几�
       ["concept:k1", "沈砚"],
       ["concept:k5", "程录事"],
     ]);
-    expect(fieldText(root, "type")).toBe("怀疑");
+    expect(fieldText(root, "type")).toBe("未分类");
+    expect(fieldText(root, "value")).toBe("怀疑");
     expect(fieldText(root, "directed")).toBe("有向 →");
     expect(root.querySelector("[data-card-tensed-text]")!.textContent).toBe(rel1.snapshots.t3);
     expect(linkIn(root.querySelector('[data-field="existsFrom"]')!, { kind: "timeNode", id: "t3" })).not.toBeNull();
@@ -343,8 +347,9 @@ describe("浮窗里开卡（从 session 走一遍）", () => {
     fireEvent.click(within(body(frame)).getByRole("button", { name: "查看 初始 · 更新" }));
     expect(body(frame).querySelector("[data-card-moment]")!.getAttribute("data-card-moment")).toBe("");
     expect(session().worldTimeId).toBe(worldBefore);
-    follow(frame, "out", "称谓涉及", { kind: "concept", id: "k5" });
+    // ~~先顺着「称谓涉及」到 k5~~（称谓 10-06 删了）：改走关系那一条——k1 被 rel1「连着」，rel1 再连到 k5。
     follow(frame, "in", "连着", { kind: "relation", id: "rel1" });
+    follow(frame, "out", "连着", { kind: "concept", id: "k5" });
     fireEvent.click(back(frame));
     fireEvent.click(back(frame));
     expect(shownCard(frame)).toBe("concept:k1");

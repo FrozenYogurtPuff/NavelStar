@@ -91,8 +91,8 @@ export const contextSections: { id: ContextSectionId; title: string }[] = [
   // ~~`{ id: "recap", title: "前情提要" }`~~：那一格 2026-09-23 从面板上撤了（作者），见 `writingBrief.ts` 的 `buildWritingBrief`。
   { id: "text", title: "关联正文" },
   { id: "setting", title: "关联设定与关系" },
-  // 在场与称谓挨着设定：都在说人。
-  { id: "cast", title: "此刻在场与称谓" },
+  // 在场挨着设定：都在说人。~~「此刻在场与称谓」~~：称谓 10-06 删了。
+  { id: "cast", title: "此刻在场" },
   { id: "material", title: "关联参考资料" },
   // 笔记排在参考资料后面：两样都是作者自己备下、写的时候翻的东西，笔记是草稿本，最不「定」的那一样，放最后。
   { id: "note", title: "笔记" },
@@ -157,7 +157,7 @@ export type EntryDetail =
    *
    * **不按四块各开一支**：那样 `renderEntry` 要多四个分支，而四个分支印出来的东西
    * 一模一样——分支越多，「哪一块印错了」越难看出来。各块自己的形状（节拍一行一拍、
-   * 称谓一行一条）在 `writingBrief.ts` 里就拼好了。
+   * ~~称谓一行一条~~）在 `writingBrief.ts` 里就拼好了。
    */
   | {
       kind: "brief";
@@ -328,13 +328,15 @@ function rankOf(work: Work, id: string | null): number {
 // One card
 // ---------------------------------------------------------------------------
 
-/** 「沈砚对程录事（怀疑）」 — how a relation is told to the model. */
+/**
+ * 「沈砚对程录事（怀疑）」 — how a relation is told to the model. The word in brackets is the relation's value (线上的字); a
+ * relation with no value is just the two ends. ~~`relation.type`~~: since 10-06 that is the category (the tag on the card), and
+ * the word on the line moved to `value` (order-fe-card-categories).
+ */
 function relationProse(work: Work, relation: Relation): string {
   const joiner = relation.directed ? "对" : "与";
-  return `${conceptTitle(work, relation.aId)}${joiner}${conceptTitle(
-    work,
-    relation.bId,
-  )}（${relation.type}）`;
+  const value = relation.value === "" ? "" : `（${relation.value}）`;
+  return `${conceptTitle(work, relation.aId)}${joiner}${conceptTitle(work, relation.bId)}${value}`;
 }
 
 /**
@@ -1285,9 +1287,9 @@ const sendHeading: Record<ContextSectionId, string> = {
   // ~~「【光标前后的原文 —— …】」~~：作者 09-30 把面板上这一块改叫「选区邻近」，送出去用同一个叫法（抬头后半句照旧是给模型的用法）。
   passage: "【选区邻近 —— 光标 / 选区所在那一段和前后几段的原文，按段给，接着往下写时要接得上】",
   beats: "【这一章的节拍进度 —— 写没写、写了多少】",
-  // 名单与称谓在这里，各人的描述在【设定与关系】那一段（按此刻那一版发）——分开是为了
-  // 不架空作者的取舍，理由写在 `writingBrief.ts` 的 `castSection` 上。
-  cast: "【此刻在场的人 —— 按此刻这一刻算；称谓照这里的写法，别自己改口】",
+  // 名单在这里，各人的描述在【设定与关系】那一段（按此刻那一版发）——分开是为了不架空作者的取舍，理由写在 `writingBrief.ts` 的
+  // `castSection` 上。~~「；称谓照这里的写法，别自己改口」~~：称谓 10-06 删了。
+  cast: "【此刻在场的人 —— 按此刻这一刻算】",
 };
 
 const notYetHeading =

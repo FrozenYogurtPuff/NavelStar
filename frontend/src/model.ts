@@ -2168,10 +2168,22 @@ export function conceptTitle(work: Work, id: string): string {
   return work.concepts.find((card) => card.id === id)?.title ?? "已失效的概念";
 }
 
-/** 「沈砚 →怀疑→ 程录事」 — how a relation is named to the author. */
+/**
+ * 「沈砚 →怀疑→ 程录事」 — how a relation is named to the author in text (float-card titles, search, the context list, AI
+ * summaries). The word on the arrow is the relation's value (线上的字); undirected is 「—怀疑—」; no value is a bare 「→」 / 「—」.
+ *
+ * ~~拿 `type` 当线上的字~~：作者 10-06 把分类（卡上的小标签，`type`）和值（线上的字，`value`）分开了。**文字形状照旧**：上下文清单那份
+ * 黄金合同（`contracts/context-list-golden.json`）前后端各算一遍，后端 `context_list.py` 拼的就是这个形状——改成「—怀疑→」得两边一起改。
+ * 屏幕上那一行 / 关系卡那张图不用这串字，用 `RelationArrow`（值写在箭头上面，order-fe-card-categories）。
+ */
 export function relationLabel(work: Work, relation: Relation): string {
-  const arrow = relation.directed ? "→" : "—";
-  return `${conceptTitle(work, relation.aId)} ${arrow}${relation.type}${arrow} ${conceptTitle(work, relation.bId)}`;
+  return `${conceptTitle(work, relation.aId)} ${relationLine(relation.value, relation.directed)} ${conceptTitle(work, relation.bId)}`;
+}
+
+/** 两端中间那一截：「→怀疑→」「—怀疑—」；没有值就是一根「→」「—」（~~「→→」~~：值可以空着）。 */
+export function relationLine(value: string, directed: boolean): string {
+  const arrow = directed ? "→" : "—";
+  return value === "" ? arrow : `${arrow}${value}${arrow}`;
 }
 
 /**
@@ -2190,11 +2202,12 @@ export function relationFacing(
   work: Work,
   relation: Relation,
   conceptId: string,
-): { type: string; arrow: string; otherId: string; otherTitle: string } {
+): { value: string; arrow: string; otherId: string; otherTitle: string } {
   const outgoing = relation.aId === conceptId;
   const otherId = outgoing ? relation.bId : relation.aId;
   return {
-    type: relation.type,
+    // 线上的字（作者 10-06 起是 `value`；~~`type`~~ 现在是分类）。
+    value: relation.value,
     // An undirected relation reads the same from both ends; a directed one
     // points away from the card you are standing on, or back at it.
     arrow: relation.directed ? (outgoing ? "→" : "←") : "—",

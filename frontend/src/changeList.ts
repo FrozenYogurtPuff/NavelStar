@@ -310,7 +310,10 @@ export type RelationNow = {
   id: string;
   aId: string;
   bId: string;
+  /** 分类（作者 10-06 起；可空 = 未分类）。 */
   type: string;
+  /** 线上的字（作者 10-06 起；~~原来是 `type`~~）。 */
+  value: string;
   directed: boolean;
   description: string;
 };
@@ -406,7 +409,10 @@ export type ChangeApply =
       id: string;
       aId: string;
       bId: string;
+      /** 分类，可空（作者 10-06：未分类）。 */
       type: string;
+      /** 线上的字，可空。提议里没有这一格（be 合进来之前的老提议）当空串。 */
+      value: string;
       directed: boolean;
       description: string;
     }
@@ -1467,7 +1473,9 @@ const FIELD_LABELS = new Map<string, string>([
   // 所以键仍然是两个——合成一行会让「把甲换成乙」和「把乙换成甲」长得一模一样。
   ["a_id", "两端"],
   ["b_id", "两端"],
-  ["type", "关系"],
+  // 作者 10-06：关系的 `type` 是分类（卡上的小标签），线上的字另起一格 `value`。~~`["type", "关系"]`~~。
+  ["type", "分类"],
+  ["value", "值"],
   ["directed", "有向"],
 ]);
 
@@ -1671,6 +1679,7 @@ function relationRecord(now: RelationNow): Record<string, unknown> {
     a_id: now.aId,
     b_id: now.bId,
     type: now.type,
+    value: now.value,
     directed: now.directed,
     description: now.description,
   };
@@ -1961,9 +1970,11 @@ function mergeRelationAdd(
   before: Record<string, unknown>,
 ): MergeResult {
   const id = str(payload, "id");
+  // 分类可以空着、线上的字另起一格（作者 10-06），同 `assessRelationAdd`。~~`type === ""` 不认~~。
   const type = str(payload, "type");
+  const value = optValue(payload);
   const description = str(payload, "description");
-  if (id === null || type === null || type === "" || description === null) {
+  if (id === null || type === null || value === null || description === null) {
     return { skip: "unrecognised" };
   }
   const aId = str(target, "a_id");
@@ -1976,6 +1987,9 @@ function mergeRelationAdd(
       a_id: aId,
       b_id: bId,
       type,
+      // 只在提议里带了 `value` 时才有这一格：结构族合并那份合同（`contracts/structural-change-cases.json`，前后端各跑一遍）里的老用例
+      // 没有它，合出来的记录照旧一字不差。
+      ...("value" in payload ? { value } : {}),
       directed: directedOf(payload),
       description,
     },
@@ -2422,7 +2436,9 @@ function assessRelationAdd(
   work: WorkText,
 ): ChangeVerdict {
   const id = str(payload, "id");
+  // 作者 10-06：`type` 是分类，**可以是空串**（未分类）；线上的字是 `value`，缺了当空串。~~`type === ""` 不认~~。
   const type = str(payload, "type");
+  const value = optValue(payload);
   const description = str(payload, "description");
   const aId = str(target, "a_id");
   const bId = str(target, "b_id");
@@ -2430,7 +2446,7 @@ function assessRelationAdd(
     id === null ||
     id === "" ||
     type === null ||
-    type === "" ||
+    value === null ||
     description === null ||
     aId === null ||
     bId === null ||
@@ -2449,9 +2465,16 @@ function assessRelationAdd(
     aId,
     bId,
     type,
+    value,
     directed: directedOf(payload),
     description,
   });
+}
+
+/** 关系线上的字：键缺了是空串（be 合进来之前的提议没有这一格），在就得是字符串。 */
+function optValue(payload: Record<string, unknown>): string | null {
+  if (!("value" in payload) || payload["value"] === undefined) return "";
+  return str(payload, "value");
 }
 
 /**
@@ -2476,7 +2499,14 @@ function assessRelationRemove(
     return structuralMissing("relation.remove", target, payload, work);
   }
 
-  const drift = str(base, "type") !== now.type ? labelOf("type") : null;
+  // 分类（`type`）变了算已变；提议那会儿记了线上的字（`value`，be 合进来之后的提议才有），它变了也算——两样都是「这还是不是 agent 说的
+  // 那一条」会变的字段（作者 10-06 把它们分开之前是同一格）。
+  const drift =
+    str(base, "type") !== now.type
+      ? labelOf("type")
+      : "value" in base && str(base, "value") !== now.value
+        ? labelOf("value")
+        : null;
 
   return structuralVerdict(
     "relation.remove",
@@ -2715,7 +2745,8 @@ const RECORD_FIELD_LABELS = new Map<string, string>([
    *
    * `title` 不在这里：它在下面那张按 kind 分的表上，这一族的 `title` 在章那边叫「名字」。
    */
-  ["cardType", "类型"],
+  // 作者 10-06 起叫「分类」（卡上那一格 `aria-label`）。~~「类型」~~。
+  ["cardType", "分类"],
   ["description", "描述"],
   // 在场区间那两头，字面照真卡片上那两颗按钮（`TensedEditor` 的 `aria-label`）。
   ["existsFrom", "登场时间"],
@@ -3411,8 +3442,9 @@ function assessCardAdd(
     cardId === "" ||
     title === null ||
     title.trim() === "" ||
+    // 分类可以空着（作者 10-06 第 4 条：空串 = 未分类）；只有空白不是空着，是形状不对。~~`cardType.trim() === ""` 一律不认~~。
     cardType === null ||
-    cardType.trim() === "" ||
+    (cardType !== "" && cardType.trim() === "") ||
     description === null ||
     from === null ||
     until === null
@@ -7595,8 +7627,9 @@ export function parseApplication(value: unknown): Application | null {
         isString(v.cardId) &&
         isString(v.title) &&
         v.title.trim() !== "" &&
+        // 分类可以空着（作者 10-06）；只有空白照旧不认。~~`v.cardType.trim() !== ""`~~。
         isString(v.cardType) &&
-        v.cardType.trim() !== "" &&
+        (v.cardType === "" || v.cardType.trim() !== "") &&
         isString(v.description) &&
         isStringOrNull(v.existsFrom) &&
         isStringOrNull(v.existsUntil) &&
@@ -8871,12 +8904,12 @@ export function assessUndo(
     case "cardAdd": {
       /*
        * 判（§5.2）：卡在；**标题 / 类型 / 描述 / 在场区间两头**都还是记录里那一份；
-       * 作者没在这张卡上另写过东西（快照 / 别名 / 称谓一律为空）；**没有任何一条关系卡
+       * 作者没在这张卡上另写过东西（快照 / 别名一律为空；~~称谓~~ 10-06 删了）；**没有任何一条关系卡
        * 的一端落在它身上**。
        *
-       * **快照、别名、称谓三样也要问，这不是多查**：`session.deleteConcept` 把这张卡整个
-       * 删掉，那三样跟着一起没。它们不在 `description` 那一格里（快照是按时刻分版的另一
-       * 份，别名与称谓直接挂在卡上），只比 `description` 的话，作者在「入司夜」那一刻写
+       * **快照、别名（~~、称谓~~）也要问，这不是多查**：`session.deleteConcept` 把这张卡整个
+       * 删掉，那两样跟着一起没。它们不在 `description` 那一格里（快照是按时刻分版的另一
+       * 份，别名直接挂在卡上），只比 `description` 的话，作者在「入司夜」那一刻写
        * 的一段描述会被一次撤回安静地带走——D56 说的「改过一个字就撤不回」，说的正是这个。
        *
        * **关系那一道是级联，比上面几道更要紧**（D58，同删章那一道）：`deleteConcept` 会
@@ -8898,8 +8931,8 @@ export function assessUndo(
         card.existsFrom !== application.existsFrom ||
         card.existsUntil !== application.existsUntil ||
         Object.keys(card.snapshots).length > 0 ||
-        card.aliases.length > 0 ||
-        card.addressForms.length > 0
+        card.aliases.length > 0
+        // ~~`|| card.addressForms.length > 0`~~：称谓那一格作者 10-06 删了。
       ) {
         return MODIFIED;
       }

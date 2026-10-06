@@ -77,12 +77,14 @@ describe("world page: editing a concept", () => {
     fireEvent.change(screen.getByLabelText("设定标题"), {
       target: { value: "沈砚之" },
     });
-    fireEvent.change(screen.getByLabelText("设定类型"), {
+    // ~~「设定类型」那颗跟着每一下键盘写的胶囊~~：作者 10-06 起是「分类」那一格，回车才定（`CategoryField`）。
+    fireEvent.change(screen.getByLabelText("分类"), {
       target: { value: "主角" },
     });
+    fireEvent.keyDown(screen.getByLabelText("分类"), { key: "Enter" });
 
     expect(screen.getByLabelText("设定标题")).toHaveValue("沈砚之");
-    expect(screen.getByLabelText("设定类型")).toHaveValue("主角");
+    expect(screen.getByLabelText("分类")).toHaveValue("主角");
   });
 
   it("creates a new concept and lands on it", () => {
@@ -376,9 +378,8 @@ describe("world page: deleting from the list", () => {
   const aside = () => within(document.querySelector("aside")!);
   const removeFromList = (label: string) =>
     fireEvent.click(aside().getByRole("button", { name: `删除 ${label}` }));
-  const listed = (label: string) => aside().queryByText(label) !== null;
-  const openView = (label: string) =>
-    fireEvent.click(screen.getByRole("button", { name: label }));
+  /** 卡片那一列里有没有这一行（行的名字就是卡名 / 关系那一串，`CardList` 给的 `aria-label`）。 */
+  const listed = (label: string) => aside().queryByRole("button", { name: label }) !== null;
 
   it("says how many relations a concept takes with it, as the card does", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(false);
@@ -426,7 +427,7 @@ describe("world page: deleting from the list", () => {
   it("does not talk about relations when what goes is a relation", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openWorld();
-    openView("关系");
+    // ~~先切到「关系」那一格~~：作者 10-06 起概念和关系合在「卡片」那一列里。
     removeFromList("沈砚 →隶属→ 巡夜司");
 
     // 一条关系走了就是走了,没有别的东西跟着它一起失效。
@@ -435,11 +436,12 @@ describe("world page: deleting from the list", () => {
     confirm.mockRestore();
   });
 
-  it("deletes from the 此刻 list too, either kind", () => {
+  // ~~「deletes from the 此刻 list too」~~：「此刻」那一格 10-06 退成「仅显示此刻」勾选框，勾着时列的还是同一列。
+  it("deletes either kind from the one list, 仅显示此刻 ticked too", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     openWorld();
-    openView("此刻");
-    // 这一档把概念与关系混在一起分组列出,两种都要能删,口径各按各的。
+    fireEvent.click(screen.getByRole("checkbox", { name: "仅显示此刻" }));
+    // 这一列把概念与关系混在一起列出,两种都要能删,口径各按各的。
     removeFromList("沈砚 →怀疑→ 程录事");
     expect(confirm.mock.calls[0][0]).not.toContain("条关系");
 
@@ -453,6 +455,7 @@ describe("world page: deleting from the list", () => {
 describe("world page: relations", () => {
   const relationRow = (name: RegExp) =>
     screen.getByRole("button", { name });
+  const worldMain = () => document.querySelector<HTMLElement>("[data-world-main]")!;
 
   it("lists the relations a concept takes part in", () => {
     openWorld();
@@ -468,14 +471,16 @@ describe("world page: relations", () => {
     expect(rail()).toBeInTheDocument();
     expect(screen.getByLabelText("描述")).toBeInTheDocument();
     expect(screen.getByLabelText("登场时间")).toBeInTheDocument();
-    expect(screen.getByLabelText("关系类型")).toHaveValue("怀疑");
+    // 作者 10-06：分类、值两格分开。~~「关系类型」~~。
+    expect(screen.getByLabelText("值")).toHaveValue("怀疑");
+    expect(screen.getByLabelText("分类")).toHaveValue("");
   });
 
   it("shows the same relation from the other end, arrow turned round", () => {
     openWorld();
     fireEvent.click(relationRow(/打开关系 怀疑 程录事/));
-    // 从关系卡跳到对端概念。
-    fireEvent.click(screen.getByRole("button", { name: "程录事" }));
+    // 从关系卡跳到对端概念（卡片那一列里也有一行叫「程录事」，按中间那一块取）。
+    fireEvent.click(within(worldMain()).getByRole("button", { name: "程录事" }));
 
     expect(screen.getByLabelText("设定标题")).toHaveValue("程录事");
     expect(relationRow(/打开关系 怀疑 沈砚/)).toBeInTheDocument();
@@ -490,10 +495,11 @@ describe("world page: relations", () => {
       }),
     );
 
-    // 建完直接落在这条新关系上，两端都是它。
-    expect(screen.getByLabelText("关系类型")).toHaveValue("关联");
-    expect(screen.getByRole("button", { name: "北衙" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "沈砚" })).toBeInTheDocument();
+    // 建完直接落在这条新关系上，两端都是它。未分类、线上还没有字（作者 10-06；~~缺省类型「关联」~~）。
+    expect(screen.getByLabelText("分类")).toHaveValue("");
+    expect(screen.getByLabelText("值")).toHaveValue("");
+    expect(within(worldMain()).getByRole("button", { name: "北衙" })).toBeInTheDocument();
+    expect(within(worldMain()).getByRole("button", { name: "沈砚" })).toBeInTheDocument();
   });
 
   it("cannot relate a concept to itself", () => {
@@ -513,7 +519,8 @@ describe("world page: relations", () => {
   });
 });
 
-describe("world page: 别名与称谓", () => {
+// ~~「别名与称谓」~~：称谓作者 10-06「彻底删除称谓字段」，这一组只剩别名（称谓那四条随它删掉，界面上一处称谓都没有的判据在 `card-categories.test.tsx`）。
+describe("world page: 别名", () => {
   /** 记下**每一笔非 GET**，好问「发了没有、发的是什么」。 */
   function recording(): { url: string; method: string; body: unknown }[] {
     const sent: { url: string; method: string; body: unknown }[] = [];
@@ -550,23 +557,19 @@ describe("world page: 别名与称谓", () => {
     });
   };
 
-  it("别名称谓 · 概念卡上两栏都在，摆在描述上面", () => {
+  it("别名称谓 · 概念卡上别名那一栏摆在描述上面", () => {
     openWorld();
     fireEvent.click(screen.getByRole("button", { name: "＋ 别名" }));
-    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
 
     const alias = screen.getByLabelText("别名 1");
-    const form = screen.getByLabelText("第 1 条称谓的称呼");
     const body = description();
 
-    // 合同 §4 要的是「在描述之前」。比的是**文档顺序**，不是「两栏存在」——把它们挪到描述
-    // 底下，两栏照样都在，只有这一句会红。
+    // 合同 §4 要的是「在描述之前」。比的是**文档顺序**，不是「这一栏存在」。
     expect(
       alias.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
-    expect(
-      form.compareDocumentPosition(body) & Node.DOCUMENT_POSITION_FOLLOWING,
-    ).toBeTruthy();
+    // ~~称谓那一栏~~：10-06 删了。
+    expect(screen.queryByRole("button", { name: "＋ 称谓" })).toBeNull();
   });
 
   it("别名称谓 · 关系卡上只有别名，没有称谓", () => {
@@ -575,36 +578,6 @@ describe("world page: 别名与称谓", () => {
 
     expect(screen.getByRole("button", { name: "＋ 别名" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "＋ 称谓" })).toBeNull();
-  });
-
-  it("别名称谓 · 说话人和被称呼人只能从卡片里挑", () => {
-    openWorld();
-    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
-
-    // 两头都不是能打字的框：手打一个 id 进去，后端整笔拒（两端必须是现有 concept 或 null）。
-    expect(screen.queryByRole("textbox", { name: "第 1 条称谓的说话人" })).toBeNull();
-    expect(screen.queryByRole("textbox", { name: "第 1 条称谓的被称呼人" })).toBeNull();
-
-    fireEvent.click(screen.getByLabelText("第 1 条称谓的说话人"));
-    expect(
-      within(screen.getByRole("dialog")).getByRole("button", { name: "选择 程录事" }),
-    ).toBeInTheDocument();
-  });
-
-  it("别名称谓 · 称呼留空不发请求", async () => {
-    const sent = recording();
-    openWorld();
-    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
-
-    // 屏幕上留着这一行等作者填，并且说明它现在存不上。
-    expect(screen.getByText("称呼不能为空")).toBeInTheDocument();
-
-    // 失焦即提交——**这一下很关键**：没有它，这条测试在「照发不误」的实现上也会绿，
-    // 因为合并器那 300 毫秒本来就还没到。
-    fireEvent.blur(screen.getByLabelText("第 1 条称谓的称呼"));
-    await settle();
-
-    expect(toCard(sent, "/concepts/")).toEqual([]);
   });
 
   it("别名称谓 · 改一个别名走一次合并写入，请求体逐字段对", async () => {
@@ -677,70 +650,12 @@ describe("world page: 别名与称谓", () => {
     expect(toCard(sent, "/concepts/k1")[1].body).toEqual({ aliases: [] });
   });
 
-  it("别名称谓 · 说话人没挑：屏幕上写「任何人」，发出去的是 null", async () => {
-    /*
-      `null` 的意思是「不限这一头」（§8.1 第 4 条），屏幕上得有个名字，不能是一片空白——
-      空白会被读成「这里还没填完」。而**出到线上的那一份必须仍然是 `null`**：把屏幕上那三个
-      字当值发出去，后端拿「任何人」当 concept id 去查，整笔写入当场失败。
-    */
-    const sent = recording();
-    openWorld();
-
-    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
-    expect(screen.getByLabelText("第 1 条称谓的说话人")).toHaveTextContent("任何人");
-    expect(screen.getByLabelText("第 1 条称谓的被称呼人")).toHaveTextContent("任何人");
-
-    // 称呼填上才发得出去（空的那一笔整笔不发）。
-    const form = screen.getByLabelText("第 1 条称谓的称呼");
-    fireEvent.change(form, { target: { value: "沈大人" } });
-    fireEvent.blur(form);
-    await waitFor(() => expect(toCard(sent, "/concepts/k1")).toHaveLength(1));
-
-    expect(toCard(sent, "/concepts/k1")[0].body).toEqual({
-      addressForms: [
-        { speakerCardId: null, addresseeCardId: null, form: "沈大人", note: "" },
-      ],
-    });
-  });
 });
 
-describe("world page: the 此刻 view", () => {
-  const openNow = () => {
-    openWorld();
-    fireEvent.click(screen.getByRole("button", { name: "此刻" }));
-  };
-
-  // 分组标题只在左栏。同样这三个词也是打开那张卡的投影结果，右边那份不算。
-  const list = () => within(document.querySelector("aside")!);
-
-  const groupCount = (label: string) => {
-    const heading = list().getByText(label).parentElement!;
-    return heading.textContent?.replace(label, "").trim();
-  };
-
-  it("splits everything into 成立 / 尚未出现 / 已不成立", () => {
-    openNow();
-    ["成立", "尚未出现", "已不成立"].forEach((label) =>
-      expect(list().getByText(label)).toBeInTheDocument(),
-    );
-  });
-
-  it("answers what the model would see at an earlier moment", () => {
-    openNow();
-    view("入司夜");
-
-    // 程录事 自「青绫抵司」起才成立,入司夜时他还没出现。
-    expect(groupCount("尚未出现")).not.toBe("0");
-    expect(screen.getAllByText(/自「青绫抵司」起/).length).toBeGreaterThan(0);
-  });
-
-  it("counts relations alongside concepts, not separately", () => {
-    openNow();
-    view("入司夜");
-    // rel1 的存在区间也从青绫抵司开始,它和程录事一起落在同一组。
-    expect(screen.getAllByText(/自「青绫抵司」起/).length).toBeGreaterThan(1);
-  });
-});
+/*
+ * ~~「the 此刻 view」：成立 / 尚未出现 / 已不成立三组~~——作者 10-06：「左侧栏中的 此刻 选项退化为勾选按钮……如果勾选了下方 仅显示此刻 的按钮，
+ * 则仅显示当前出现的卡片」。勾着时列的就是原来「成立」那一组，判据在 `card-categories.test.tsx`（勾上只剩在场的、换一刻跟着换、记得住）。
+ */
 
 describe("world page: stepping between versions", () => {
   it("walks to the next moment this card was rewritten at", () => {
@@ -898,13 +813,12 @@ describe("world page: sorting the list", () => {
     expect(screen.queryByRole("group", { name: /条目$/ })).toBeNull();
   });
 
-  it("offers 按分类 only where a type exists to group by", () => {
+  // ~~「offers 按分类 only where a type exists」（关系那一格不给按分类）~~：作者 10-06 起关系也有分类，两种卡合在一列，三种排法一直都在。
+  it("offers all three sorts on the one list, relations having categories too", () => {
     openWorld();
-    expect(screen.getByRole("button", { name: "按分类" })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "关系" }));
-    expect(screen.queryByRole("button", { name: "按分类" })).toBeNull();
-    expect(screen.getByRole("button", { name: "按登场时间" })).toBeInTheDocument();
+    for (const sort of ["按标题", "按分类", "按登场时间"]) {
+      expect(screen.getByRole("button", { name: sort })).toBeInTheDocument();
+    }
   });
 });
 
@@ -1093,7 +1007,7 @@ describe("世界观页 · 关系区在中间那一栏", () => {
   it("点一条关系照旧打开那张关系卡；关系卡上不列关系区", () => {
     openWorld();
     fireEvent.click(within(main()).getByRole("button", { name: "打开关系 怀疑 程录事" }));
-    expect(within(main()).getByLabelText("关系类型")).toHaveValue("怀疑");
+    expect(within(main()).getByLabelText("值")).toHaveValue("怀疑");
     expect(within(main()).queryByRole("button", { name: /^打开关系/ })).toBeNull();
     expect(within(sidebar()).queryByText("关系")).toBeNull();
   });

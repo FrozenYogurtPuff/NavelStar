@@ -707,9 +707,14 @@ export function deleteWritingRule(ruleId: string): Promise<WriteResult> {
 export type CardKindPath = "concept" | "relation";
 
 export type ConceptCreateBody = Body<"post_concept_concepts_post">;
-export type ConceptPatchBody = Body<"patch_concept_concepts__concept_id__patch">;
-export type RelationCreateBody = Body<"post_relation_relations_post">;
-export type RelationPatchBody = Body<"patch_relation_relations__relation_id__patch">;
+/*
+  夹具阶段（设定卡分类那一单，`spec-card-categories.md`；be 的 `be-card-categories` 合进来之前 `schema.ts` 还是旧形状）：概念卡的
+  PATCH 不再带 ~~`addressForms`（称谓，作者 10-06 删了）~~；关系卡读写多一格 `value`（线上的字），`type` 改作分类、可以是空串。
+  **be 合了这几行换回 `Body<…>`**（`api:check` 那时候会逼着两边对上）。
+*/
+export type ConceptPatchBody = Omit<Body<"patch_concept_concepts__concept_id__patch">, "addressForms">;
+export type RelationCreateBody = Body<"post_relation_relations_post"> & { value?: string };
+export type RelationPatchBody = Body<"patch_relation_relations__relation_id__patch"> & { value?: string };
 export type CardTextBody = Body<"put_card_text_cards__kind___card_id__text_put">;
 export type CardExistenceBody =
   Body<"patch_card_existence_cards__kind___card_id__existence_patch">;
@@ -749,6 +754,57 @@ export function deleteRelation(
     undefined,
     option.tombstone === true,
   );
+}
+
+// ---------------------------------------------------------------------------
+// 设定卡的分类（作者 10-06：分类清单、正文模板；`spec-card-categories.md` 的「接口」那一节）
+// ---------------------------------------------------------------------------
+
+/*
+  夹具阶段手写的形状，照 spec 一字不差；be 合了换成生成的 `Body<…>`。分类清单本身前端不维护：建 / 改 / 删 / 挪之后整份读回来
+  （`GET /work` 的 `cardCategories`，会话那一层的 `refreshCardCategories`）。
+*/
+export type CardCategoryKind = "concept" | "relation";
+export type CardCategoryCreateBody = { kind: CardCategoryKind; name: string; template?: string };
+export type CardCategoryPatchBody = { name?: string; template?: string };
+export type CardCategoryOrderBody = { kind: CardCategoryKind; ids: string[] };
+
+/** `POST /card-categories` → `{ revision, id }`：同一类同名已有 409，名字空 422。 */
+export async function createCardCategory(
+  body: CardCategoryCreateBody,
+): Promise<{ ok: true; revision: number; id: string } | { ok: false; failure: WriteFailure }> {
+  const answered = await request("/card-categories", "POST", body);
+  if (!answered.ok) return answered;
+  const revision = revisionOf(answered.payload);
+  const created = (answered.payload as { id?: unknown } | null)?.id;
+  if (revision === null || typeof created !== "string" || created === "") {
+    return { ok: false, failure: { kind: "invalid_response", detail: "新建分类的响应里没有 revision 和 id。" } };
+  }
+  return { ok: true, revision, id: created };
+}
+
+/** `PATCH /card-categories/{id}`：改名时用这个分类的卡一起改名（后端一个事务）；新名和同一类另一个分类撞了 409。 */
+export function patchCardCategory(categoryId: string, body: CardCategoryPatchBody): Promise<WriteResult> {
+  return send(`/card-categories/${id(categoryId)}`, "PATCH", body);
+}
+
+/** `DELETE /card-categories/{id}` → `{ revision, cleared }`：用它的卡改成未分类，`cleared` 是改了几张。 */
+export async function deleteCardCategory(
+  categoryId: string,
+): Promise<{ ok: true; revision: number; cleared: number } | { ok: false; failure: WriteFailure }> {
+  const answered = await request(`/card-categories/${id(categoryId)}`, "DELETE");
+  if (!answered.ok) return answered;
+  const revision = revisionOf(answered.payload);
+  const cleared = (answered.payload as { cleared?: unknown } | null)?.cleared;
+  if (revision === null || typeof cleared !== "number") {
+    return { ok: false, failure: { kind: "invalid_response", detail: "删除分类的响应里没有 revision 和 cleared。" } };
+  }
+  return { ok: true, revision, cleared };
+}
+
+/** `PUT /card-categories/order`：一类分类在清单里的先后（整份 id）。 */
+export function putCardCategoryOrder(body: CardCategoryOrderBody): Promise<WriteResult> {
+  return send("/card-categories/order", "PUT", body);
 }
 
 /**

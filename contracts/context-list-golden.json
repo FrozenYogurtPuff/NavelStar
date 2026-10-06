@@ -607,6 +607,7 @@
     "aId": "k1",
     "bId": "k2",
     "type": "隶属",
+    "value": "隶属",
     "directed": true,
     "description": "沈砚是巡夜司夜官，受其旧例约束。",
     "snapshots": {},
@@ -618,6 +619,7 @@
     "aId": "k1",
     "bId": "k5",
     "type": "怀疑",
+    "value": "怀疑",
     "directed": true,
     "description": "沈砚只见过墨点，还不知道有这个人。",
     "snapshots": {

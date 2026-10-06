@@ -670,7 +670,8 @@ describe("SessionProvider · 卡片的写入真的发出去了", () => {
     expect(post?.body).toEqual({
       id,
       title: "新设定",
-      type: "概念",
+      // 未分类（作者 10-06：分类可以空着）。~~`type: "概念"`~~：那个缺省会被后端当成一个分类自动加进清单。
+      type: "",
       description: "",
     });
   });

@@ -2,7 +2,8 @@ import { ghostsAfter, liveShadowOf } from "../liveShadow";
 import { project, relationFacing, relationsOf, versionAt } from "../model";
 import { useSession } from "../session";
 import type { Concept, Work } from "../types";
-import { LiveGhostRow, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
+import { CategoryTag, RelationArrow } from "./cardCategoryUi";
+import { LiveCell, LiveGhostRow, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { usePicker } from "./PickerHost";
 
 const STATE_NOTE = {
@@ -103,7 +104,7 @@ export function RelationSection({
               <button
                 type="button"
                 key={relation.id}
-                aria-label={`打开关系 ${facing.type} ${facing.otherTitle}`}
+                aria-label={`打开关系 ${facing.value} ${facing.otherTitle}`}
                 onClick={() => {
                   session.setRelationId(relation.id);
                   session.setSettingView("relation");
@@ -114,10 +115,25 @@ export function RelationSection({
                 */
                 className={`w-full rounded-xl border border-[#e4ddd5] px-4 py-3 text-left transition hover:border-[#c69745] ${mark !== undefined ? liveMarkClass(mark) : "bg-white"}`}
               >
+                {/*
+                  从这张卡看过去：值写在箭头上面（作者 10-06），箭头朝那一端（有向、这张卡是 a 端）或指回这张卡（这张卡是 b 端），无向就是一根线。
+                  ~~「怀疑 → 程录事」，`type` 当线上的字摆在箭头前面~~。分类那颗小标签跟在后面（空就不挂）。
+                */}
                 <span className="flex items-center gap-2 text-[14px] text-[#4d4540]">
-                  <span className="font-medium">{facing.type}</span>
-                  <span className="text-[#a79b8d]">{facing.arrow}</span>
+                  <RelationArrow
+                    value={facing.value}
+                    directed={relation.directed}
+                    pointing={facing.arrow === "←" ? "left" : "right"}
+                    live={
+                      mark?.of === "changed" && mark.fields.some((one) => one.key === "value") ? (
+                        <LiveCell mark={mark} field="value">
+                          {facing.value}
+                        </LiveCell>
+                      ) : undefined
+                    }
+                  />
                   <span>{facing.otherTitle}</span>
+                  <CategoryTag kind="relation" name={relation.type} mark={mark} />
                   {markLabel !== undefined && (
                     <span className="rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">
                       {markLabel}

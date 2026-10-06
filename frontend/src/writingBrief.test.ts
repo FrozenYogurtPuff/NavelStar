@@ -184,21 +184,9 @@ describe("写作简报 · 节拍进度", () => {
   });
 });
 
-describe("写作简报 · 此刻在场与称谓", () => {
-  /** 给 k1 加一条称谓：他称呼 k5 作「程兄」。样例书里一条都没有。 */
-  const withForms: Work = {
-    ...sample,
-    concepts: sample.concepts.map((card): Concept =>
-      card.id === "k1"
-        ? {
-            ...card,
-            addressForms: [
-              { speakerCardId: "k1", addresseeCardId: "k5", form: "程兄", note: "私下" },
-            ],
-          }
-        : card,
-    ),
-  };
+describe("写作简报 · 此刻在场", () => {
+  // ~~给 k1 加一条称谓（`withForms`）~~：称谓作者 10-06 删了，这一块只剩名单，用样例书本身。
+  const withForms: Work = sample;
 
   it("名单按**此刻那一版**算，不是初始那一版", () => {
     /*
@@ -215,7 +203,6 @@ describe("写作简报 · 此刻在场与称谓", () => {
           title: "后来才来的人",
           type: "人物",
           aliases: [],
-          addressForms: [],
           description: "后半程才出现。",
           snapshots: {},
           existsFrom: "t4",
@@ -247,16 +234,12 @@ describe("写作简报 · 此刻在场与称谓", () => {
     expect(cast.entries.map((one) => one.title).join("")).not.toContain("此刻在场 ");
   });
 
-  it("每个人自己那几条称呼跟着他自己那一条走", () => {
+  // ~~「每个人自己那几条称呼跟着他自己那一条走」~~：称谓作者 10-06 删了，这一块只剩名单（下一条断名单里一个称呼都没有）。
+  it("称谓删了：块名是「此刻在场」，送出去的抬头里不再叫模型照着称呼写", () => {
     const cast = brief(withForms, C3, "t3", 0).cast;
-    const shen = cast.entries.find((one) => one.title === "沈砚");
-    expect(shen).toBeDefined();
-    const text = shen!.detail.kind === "brief" ? shen!.detail.text : "";
-    expect(text).toContain("称呼程录事作「程兄」（私下）");
-    // 称呼不该跑到别人那一条上去。
-    const other = cast.entries.find((one) => one.title !== "沈砚" && one.detail.kind === "brief");
-    const otherText = other?.detail.kind === "brief" ? other.detail.text : "";
-    expect(otherText).not.toContain("「程兄」");
+    expect(cast.title).toBe("此刻在场");
+    expect(sent(cast)).not.toContain("称谓");
+    expect(sent(cast)).not.toContain("称呼");
   });
 
   it("**勾掉一个人，送出去的文字里就没有那个人**", () => {

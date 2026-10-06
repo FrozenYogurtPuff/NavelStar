@@ -170,6 +170,11 @@ export type Appearance = {
    * 沿用 316 就挤坏了。拖线时换没换各改各的那一个，换回来没换时的宽度原样。
    */
   rightWidthSwapped: number | null;
+  /**
+   * 世界观「卡片」那一列勾没勾「仅显示此刻」（作者 10-06：「左侧栏中的 此刻 选项退化为勾选按钮……如果勾选了下方 仅显示此刻 的按钮，则仅显示当前
+   * 出现的卡片」）。记住作者的选择（order-fe-card-categories）：同栏宽、换位置，跟着人走、不跟着书走。缺省不勾（列全部，同原来的「概念 / 关系」两格）。
+   */
+  worldNowOnly: boolean;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -184,6 +189,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   collabSplit: null,
   panesSwapped: false,
   rightWidthSwapped: null,
+  worldNowOnly: false,
 };
 
 /*
@@ -305,6 +311,8 @@ function sanitize(raw: unknown): Appearance {
       typeof value.rightWidthSwapped === "number" && Number.isFinite(value.rightWidthSwapped)
         ? Math.max(RIGHT_RANGE.min, Math.round(value.rightWidthSwapped))
         : DEFAULT_APPEARANCE.rightWidthSwapped,
+    // 同 `panesSwapped`：只认 `true`，写坏了的值当缺省（列全部——少列了比多列了难发现）。
+    worldNowOnly: value.worldNowOnly === true,
   };
 }
 
@@ -349,7 +357,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.paragraphSpacing === current.paragraphSpacing &&
     next.collabSplit === current.collabSplit &&
     next.panesSwapped === current.panesSwapped &&
-    next.rightWidthSwapped === current.rightWidthSwapped
+    next.rightWidthSwapped === current.rightWidthSwapped &&
+    next.worldNowOnly === current.worldNowOnly
   ) {
     return;
   }
@@ -377,6 +386,15 @@ export function usePanesSwapped(): boolean {
     subscribe,
     () => getAppearance().panesSwapped,
     () => DEFAULT_APPEARANCE.panesSwapped,
+  );
+}
+
+/** 只订阅「仅显示此刻」这一位（世界观那一列）。理由同 `usePanesSwapped`：拖栏宽时不跟着每一帧重画。 */
+export function useWorldNowOnly(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().worldNowOnly,
+    () => DEFAULT_APPEARANCE.worldNowOnly,
   );
 }
 

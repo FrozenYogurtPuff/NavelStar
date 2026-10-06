@@ -2115,7 +2115,7 @@ describe("关系卡上的影子", () => {
       id: "ra1",
       kind: "relation.add",
       target: { a_id: "k1", b_id: "k2" },
-      payload: { id: "rel9", type: "隶属", description: "受其旧例约束。", directed: true },
+      payload: { id: "rel9", type: "", value: "隶属", description: "受其旧例约束。", directed: true },
     });
 
   const removeItem = () =>
@@ -2501,20 +2501,26 @@ describe("世界观页 · 补齐没有判据的那几道闸", () => {
       .planWork.concepts.map((one) => `${one.id}/${one.type}/${one.title}`)
       .sort();
 
-  it("设定标题、设定类型：两格只读，敲进去一个字都不落（同关系那两格）", async () => {
+  // ~~「设定类型」~~：作者 10-06 起那一格是「分类」（`CategoryField`，回车 / 失焦才定）。
+  it("设定标题、分类：两格只读，敲进去一个字都不落、回车也定不下来（同关系那几格）", async () => {
     open("world");
     pick(conceptDescribe());
     expect(session().conceptId).toBe("k1");
     const before = conceptHeads();
-    for (const label of ["设定标题", "设定类型"]) {
+    for (const label of ["设定标题", "分类"]) {
       expect(screen.getByLabelText(label)).toHaveAttribute("readonly");
       fireEvent.change(screen.getByLabelText(label), { target: { value: "改掉的" } });
+      fireEvent.keyDown(screen.getByLabelText(label), { key: "Enter" });
+      fireEvent.blur(screen.getByLabelText(label));
     }
+    // 锁着的时候分类那一格也不摊开清单（挑一项就是一笔写入）。
+    fireEvent.focus(screen.getByLabelText("分类"));
+    expect(screen.queryByRole("listbox", { name: "分类清单" })).toBeNull();
     await settleWrites();
     expect(conceptHeads()).toEqual(before);
   });
 
-  it("设定标题、设定类型：没锁的时候照常改", async () => {
+  it("设定标题、分类：没锁的时候照常改", async () => {
     open("world");
     act(() => {
       session().setConceptId("k1");
@@ -2523,18 +2529,25 @@ describe("世界观页 · 补齐没有判据的那几道闸", () => {
     expect(session().liveLocked).toBe(false);
     expect(screen.getByLabelText("设定标题")).not.toHaveAttribute("readonly");
     fireEvent.change(screen.getByLabelText("设定标题"), { target: { value: "改掉的标题" } });
-    fireEvent.change(screen.getByLabelText("设定类型"), { target: { value: "改掉的类型" } });
+    fireEvent.change(screen.getByLabelText("分类"), { target: { value: "改掉的类型" } });
+    fireEvent.keyDown(screen.getByLabelText("分类"), { key: "Enter" });
     await settleWrites();
     expect(conceptHeads()).toContain("k1/改掉的类型/改掉的标题");
   });
 
-  it("关系类型：敲进去一个字都不落", async () => {
+  // ~~「关系类型」~~：作者 10-06 分成分类、值两格。
+  it("关系的分类、值：敲进去一个字都不落", async () => {
     open("world");
     pick(relationRemove());
     const before = realRelations();
-    fireEvent.change(screen.getByLabelText("关系类型"), { target: { value: "敌对" } });
+    const values = () => session().planWork.relations.map((one) => `${one.id}/${one.value}`).sort();
+    const valuesBefore = values();
+    fireEvent.change(screen.getByLabelText("分类"), { target: { value: "敌对" } });
+    fireEvent.keyDown(screen.getByLabelText("分类"), { key: "Enter" });
+    fireEvent.change(screen.getByLabelText("值"), { target: { value: "敌对" } });
     await settleWrites();
     expect(realRelations()).toEqual(before);
+    expect(values()).toEqual(valuesBefore);
   });
 
   it("关系方向：点了不翻面", async () => {
@@ -2734,7 +2747,8 @@ describe("画着影子的时候，整本那几个入口也写不出去", () => {
  * 两段的写**全部从各自那个 `write` 出去**（改一格、删一条、加一条都是「把整份数组换
  * 掉」），所以闸各一道。这里逐个入口点一遍，判据是那张卡上那一栏**逐格没动**。
  */
-describe("世界观页 · 别名与称谓那两段", () => {
+// ~~「别名与称谓那两段」~~：称谓作者 10-06 删了（「称谓：称呼、备注、删、加」「称谓两端」两条随它删掉）。分类、值那几格的闸在 `card-categories.test.tsx`。
+describe("世界观页 · 别名那一段", () => {
   const existenceItem = () =>
     item({
       id: "l8b",
@@ -2746,7 +2760,6 @@ describe("世界观页 · 别名与称谓那两段", () => {
 
   const cardOf = () => session().planWork.concepts.find((one) => one.id === "k1");
   const aliases = () => [...(cardOf()?.aliases ?? [])];
-  const forms = () => JSON.stringify(cardOf()?.addressForms ?? []);
 
   /** 在 live 亮起来**之前**先建一条，后面才有得改、有得删。 */
   async function seedAlias() {
@@ -2754,15 +2767,6 @@ describe("世界观页 · 别名与称谓那两段", () => {
     await settleWrites();
     const box = screen.getByLabelText("别名 1");
     fireEvent.change(box, { target: { value: "夜官" } });
-    fireEvent.blur(box);
-    await settleWrites();
-  }
-
-  async function seedForm() {
-    fireEvent.click(screen.getByRole("button", { name: "＋ 称谓" }));
-    await settleWrites();
-    const box = screen.getByLabelText("第 1 条称谓的称呼");
-    fireEvent.change(box, { target: { value: "沈大人" } });
     fireEvent.blur(box);
     await settleWrites();
   }
@@ -2783,37 +2787,6 @@ describe("世界观页 · 别名与称谓那两段", () => {
     await settleWrites();
 
     expect(aliases()).toEqual(before);
-  });
-
-  it("称谓：称呼、备注、删、加，四个入口一笔都写不出去", async () => {
-    open("world");
-    await seedForm();
-    pick(existenceItem());
-    const before = forms();
-
-    const form = screen.getByLabelText("第 1 条称谓的称呼");
-    fireEvent.change(form, { target: { value: "改掉的称呼" } });
-    fireEvent.blur(form);
-    const note = screen.getByLabelText("第 1 条称谓的备注");
-    fireEvent.change(note, { target: { value: "改掉的备注" } });
-    fireEvent.blur(note);
-    fireEvent.click(screen.getByLabelText("删除第 1 条称谓"));
-    fireEvent.click(screen.getByRole("button", { name: "＋ 新增称谓" }));
-    await settleWrites();
-
-    expect(forms()).toBe(before);
-  });
-
-  it("称谓两端：点了连选择器都开不出来", async () => {
-    // 闸在开框之前，所以判据是「框出没出来」（账上第 0 节那张表）。
-    open("world");
-    await seedForm();
-    pick(existenceItem());
-
-    fireEvent.click(screen.getByLabelText("第 1 条称谓的说话人"));
-    expect(screen.queryByRole("dialog")).toBeNull();
-    fireEvent.click(screen.getByLabelText("第 1 条称谓的被称呼人"));
-    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
 
@@ -3258,11 +3231,9 @@ describe("设定卡的绿影 · 跟着当前那一档排序走", () => {
   function listed(): string[] {
     const list = document.querySelector('[data-world-list=""]');
     if (list === null) throw new Error("左边那一列没画出来");
-    return [...list.querySelectorAll("button, [data-live-ghost]")]
-      .map((one) =>
-        one.getAttribute("data-live-ghost") ??
-        (one.querySelector("span span")?.textContent ?? "").trim(),
-      )
+    // 行认 `data-setting-row`、名字认它的 `aria-label`（10-06 起行上还挂着分类小标签、关系那一行的值画在箭头上，按字取不准）。
+    return [...list.querySelectorAll("[data-setting-row], [data-live-ghost]")]
+      .map((one) => one.getAttribute("data-live-ghost") ?? one.getAttribute("aria-label") ?? "")
       .filter((text) => text.length > 0);
   }
 
@@ -3303,8 +3274,12 @@ describe("设定卡的绿影 · 跟着当前那一档排序走", () => {
       「程录事」和「青绫纸」中间——两档的邻居不一样。
     */
     expect(byEntrance).not.toEqual(byTitle);
-    expect(byEntrance[byEntrance.length - 1]).toBe("令史");
-    expect(byEntrance.indexOf("令史")).toBeGreaterThan(byEntrance.indexOf("程录事"));
+    /*
+      ~~落到**最后**~~：10-06 起概念、关系合在一列，`t3` 那一刻还有一条关系（沈砚 →怀疑→ 程录事）。采纳之后新卡进的是概念那一列，排在关系
+      前面，所以绿影紧跟在「程录事」后面、在那条关系前面。
+    */
+    expect(byEntrance.indexOf("令史")).toBe(byEntrance.indexOf("程录事") + 1);
+    expect(byEntrance.indexOf("令史")).toBeLessThan(byEntrance.indexOf("沈砚 →怀疑→ 程录事"));
   });
 
   it("按登场时间：两头都不设限的新卡，排在初始那一档的末尾", () => {

@@ -1,7 +1,7 @@
 import { manuscriptParagraphRanges } from "./manuscript";
 import { beatsInTextOrder, project } from "./model";
 import type { ContextEntry, ContextSection } from "./contextList";
-import type { Beat, Chapter, Concept, Work } from "./types";
+import type { Beat, Chapter, Work } from "./types";
 
 /**
  * 写作简报：开场清单里新加的四块（T5 / P5，作者 09-18 选的「一次给齐」）。
@@ -14,7 +14,7 @@ import type { Beat, Chapter, Concept, Work } from "./types";
  * |---|---|---|
  * | 选区邻近（~~光标前后原文~~，09-30 改名） | 光标那一段，前后各几段（**按段，不按整章**） | 勾 |
  * | 节拍进度 | 这一章每个节拍写没写、写了多少字 | 勾 |
- * | 此刻在场与称谓 | 此刻站得住的人物卡 + 他们互相怎么称呼 | 勾 |
+ * | 此刻在场（~~与称谓~~，作者 10-06 删了称谓） | 此刻站得住的设定卡 | 勾 |
  * | ~~前情提要~~ | ~~前面几章的摘要~~——2026-09-23 面板上撤了，照旧送（`includeRecap` 恒为 `true`） | — |
  *
  * ~~| 文风样例 | 作者自己写过的两段 | **不勾** |~~ **2026-09-19 作者整块取消了**
@@ -70,7 +70,8 @@ const TITLES: Record<BriefSectionId, string> = {
   // ~~「光标前后原文」~~：作者 09-30「改成选区邻近」。
   passage: "选区邻近",
   beats: "节拍进度",
-  cast: "此刻在场与称谓",
+  // ~~「此刻在场与称谓」~~：作者 10-06「彻底删除称谓字段」，这一块只剩名单。
+  cast: "此刻在场",
 };
 
 /** 每一块默认勾不勾。 */
@@ -260,14 +261,13 @@ function beatWords(chapter: Chapter, beat: Beat): number {
 
 
 /**
- * ③此刻在场与称谓——**此刻那一版**，不是初始那一版。
+ * ③此刻在场（~~与称谓~~，10-06 删了）——**此刻那一版**，不是初始那一版。
  *
  * 「在场」按时间投影算（`project` 在 `nowId` 上的 `state === "active"`），和后端草稿检查
  * （`check_draft`）判「此刻尚未登场 / 已经退场」用的是同一条规矩。拿初始那一版当在场
  * 名单，作者把此刻拨到第三卷时，送过去的还会是第一卷那批人——而屏幕上看不出来。
  *
- * 称谓（`addressForms`）跟着人物走：谁称呼谁作什么。这是 AI 最容易写错、而作者一眼看得
- * 出的一处（后端那套检查里 `address_mismatch` 就是它）。
+ * ~~称谓（`addressForms`）跟着人物走：谁称呼谁作什么……~~——作者 10-06「彻底删除称谓字段」，卡上没有这一格了，这一块只说谁在场。
  *
  * 和「关联设定与关系」那一段重叠是**有意的**，两段回答的不是同一个问题：那一段是「和
  * 这一段文字相关的卡」（按相关度打分挑，可能挑中不在场的，也可能漏掉在场但不相关的），
@@ -287,11 +287,11 @@ function castSection(work: Work, nowId: string | null): ContextSection {
     2. 逐人勾选对一份「简报」没有意义：作者要的是「此刻台上有谁」这一整件事，不是挑着要
        其中三个人。
 
-    所以这一块只出**一条**：名单 + 每个人此刻那一版的一句话 + 称谓。要单独调某一张卡的
+    所以这一块只出**一条**：名单 + 每个人此刻那一版的一句话（~~+ 称谓~~，10-06 删了）。要单独调某一张卡的
     版本，那是「关联设定与关系」那一段的事，两段各司其职。
   */
   /*
-    **只出名单和称谓，不出每个人的描述。** 描述归「关联设定与关系」那一段——它本来就把
+    **只出名单（~~和称谓~~），不出每个人的描述。** 描述归「关联设定与关系」那一段——它本来就把
     卡按此刻那一版发出去。
 
     这不是省字数，是**不架空作者的取舍**：那一段里每一张卡都勾得掉，而作者勾掉「北衙」
@@ -314,7 +314,7 @@ function castSection(work: Work, nowId: string | null): ContextSection {
       （物件）、沈砚（人物）——拆成一卡一条之后，管地点叫「人」在屏幕上很扎眼。
 
       **改的是量词，不是这一块收什么**：只收人物卡的话，AI 从此拿不到地点、势力、物件的
-      在场信息，那是拿真正有用的上下文去换一个措辞。块名（「此刻在场与称谓」）也不动。
+      在场信息，那是拿真正有用的上下文去换一个措辞。~~块名（「此刻在场与称谓」）也不动。~~ 块名 10-06 改成「此刻在场」（称谓删了）。
       「张」是卡自己的量词，类型中性——四张卡，不管它们各是什么。
     */
     hintUnit: "张",
@@ -339,31 +339,16 @@ function castSection(work: Work, nowId: string | null): ContextSection {
         badge: "此刻在场",
         reason: "此刻在场",
         /*
-          称呼**不带卡名那一行**：卡名已经是标题了，`renderEntry` 会把标题印在前面，
-          正文里再来一遍就是同一句话说两遍。没有称呼的那张卡只剩标题，那也对——
-          「他此刻在场」本身就是这一条要说的事。
+          ~~这张卡自己那几条称呼（`addressLines`）~~：称谓 10-06 删了。只剩标题——「他此刻在场」本身就是这一条要说的事（原来没有称呼的
+          那张卡本来就是这样）。
         */
-        text: addressLines(work, card).join("\n"),
+        text: "",
       }),
     ),
   };
 }
 
-/** 「他称呼 X 作「Y」」——只列这张卡自己作为说话人的那几条。 */
-function addressLines(work: Work, card: Concept): string[] {
-  const nameOf = (id: string | null): string | null => {
-    if (id === null) return null;
-    const found = work.concepts.find((item) => item.id === id);
-    return found?.title ?? null;
-  };
-  return card.addressForms.flatMap((form) => {
-    if (form.speakerCardId !== card.id) return [];
-    const to = nameOf(form.addresseeCardId);
-    if (to === null || form.form.trim() === "") return [];
-    const note = form.note.trim() === "" ? "" : `（${form.note.trim()}）`;
-    return [`称呼${to}作「${form.form}」${note}`];
-  });
-}
+// ~~`addressLines`：「他称呼 X 作「Y」」~~——称谓 10-06 删了。
 
 
 /** 书里排在这一章前面、写过字的那几章，**从近到远**。 */

@@ -4,12 +4,8 @@ import {
   chapterLabel,
   conceptText,
   conceptTitle,
-  pointRank,
-  project,
   relationLabel,
-  relationsOf,
   timePointsOf,
-  timeTitle,
 } from "../model";
 import { exportManuscriptText } from "../api/writes";
 import { HistoryPanel } from "../history/HistoryPanel";
@@ -34,7 +30,7 @@ import {
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
 import { LAYER } from "../layers";
-import { conceptGhostsOf, ghostsAfter, liveFieldsOf, liveShadowOf, liveValueMarkOf, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveRowMark } from "../liveShadow";
+import { ghostsAfter, liveFieldsOf, liveShadowOf } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
 import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { PreviewManuscript } from "./PreviewManuscript";
@@ -42,8 +38,8 @@ import { MaterialCardLayout } from "./CardLayout";
 import { ProposedCard } from "./ProposedCard";
 import { useSession } from "../session";
 import { OutlineWorkbench } from "../outline/OutlineWorkbench";
-import type { Concept, Material, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
-import { Caret, Glyph, Rule, TinyButton } from "../ui";
+import type { Concept, Material, PlanPane, Relation, Surface, Work, WorldPane } from "../types";
+import { Glyph, Rule, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { CollabDock, CollabPaneSlot } from "./CollabDock";
 import { FloatWindows } from "./FloatWindows";
@@ -57,6 +53,17 @@ import {
 import { WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
+import { RelationArrow } from "./cardCategoryUi";
+import {
+  CardCategoryControl,
+  CardList,
+  CategoryEditor,
+  CategoryList,
+  EmptyCategoryPane,
+  SETTING_SEGMENTS,
+  selectedCategory,
+  type SettingSegment,
+} from "./WorldSettingRail";
 import { TensedEditor } from "./TensedEditor";
 import { TimelineSurface } from "./TimelineWorkbench";
 import { VolumesSurface, outlineDocumentKey, outlineDocumentOf } from "./VolumesWorkbench";
@@ -1132,17 +1139,7 @@ function PlanWorkbench() {
   );
 }
 
-/**
- * The one place a concept's deletion is put to the author. Deleting a concept
- * takes its relations with it, so the count has to be said out loud wherever
- * the author can trigger it — the card and the list must not be able to drift
- * into telling different stories about the same cascade.
- */
-function confirmDeleteConcept(currentWork: Work, concept: Concept): boolean {
-  const related = relationsOf(currentWork, concept.id);
-  const also = related.length > 0 ? `将同时失效 ${related.length} 条关系。` : "";
-  return window.confirm(`删除「${concept.title}」？${also}`);
-}
+// ~~`confirmDeleteConcept`~~ 挪到 `WorldSettingRail.tsx`（卡片那一列删卡用它）。
 
 /**
  * A concept, and everything hanging off it. The heading is the only part that
@@ -1176,16 +1173,8 @@ function ConceptCard({
         heading={
           <div className="flex items-start gap-4">
             <div className="min-w-0 flex-1">
-              <input
-                aria-label="设定类型"
-                readOnly={locked}
-                value={concept.type}
-                onChange={(event) => {
-                  if (locked) return;
-                  session.updateConcept(concept.id, { type: event.target.value });
-                }}
-                className="w-28 rounded-full bg-emerald-700/10 px-3 py-1 text-center text-[12px] font-medium text-emerald-800 outline-none focus:bg-emerald-700/15"
-              />
+              {/* 分类那一格（作者 10-06）：挑清单里的或打一个新名字，定下来才写、按 spec 套模板。~~「设定类型」那颗跟着每一下键盘写的胶囊~~。 */}
+              <CardCategoryControl kind="concept" card={concept} />
               <input
                 aria-label="设定标题"
                 readOnly={locked}
@@ -1207,381 +1196,16 @@ function ConceptCard({
   );
 }
 
+/*
+ * ~~`SETTING_VIEWS`（概念 / 关系 / 此刻）、`NOW_GROUPS`、`SettingList`~~——作者 10-06 把左栏改成「分类 / 卡片」两段，「此刻」退成卡片那一列
+ * 底下的「仅显示此刻」勾选框（order-fe-card-categories）。新的那一列在 `WorldSettingRail.tsx`：卡片（`CardList`，概念关系合一列、三种排法
+ * 照旧）、分类（`CategoryList` / `CategoryEditor`）。
+ */
+
 /**
  * A relation, and its two ends. Everything below the heading is the same
  * `TensedEditor` a concept renders — the author learns it once.
  */
-const SETTING_VIEWS: { id: SettingView; label: string }[] = [
-  { id: "concept", label: "概念" },
-  { id: "relation", label: "关系" },
-  { id: "now", label: "此刻" },
-];
-
-const NOW_GROUPS = [
-  { state: "active" as const, label: "成立" },
-  { state: "not-yet" as const, label: "尚未出现" },
-  { state: "ended" as const, label: "已不成立" },
-];
-
-/**
- * The setting list, in whichever of three ways the author asked for it.
- *
- * 「此刻」 is the one that could not be had before: it answers "what does the
- * model see when I write here", which today can only be guessed at by opening
- * cards one at a time.
- */
-function SettingList({ currentWork, query }: { currentWork: Work; query: string }) {
-  const session = useSession();
-  const at = session.worldTimeId;
-  const [sortBy, setSortBy] = useState<"title" | "type" | "entrance">("title");
-  const byType = sortBy === "type";
-  const [shut, setShut] = useState<Set<string>>(new Set());
-  const toggleType = (type: string) =>
-    setShut((held) => {
-      const next = new Set(held);
-      if (next.has(type)) next.delete(type);
-      else next.add(type);
-      return next;
-    });
-
-  const hit = (text: string) => text.includes(query);
-  const concepts = currentWork.concepts.filter((card) =>
-    hit(`${card.title}${card.type}${card.description}`),
-  );
-  /*
-    **提议新建的那几张卡，和真实那一列摆在一起排。**
-
-    口径由 CONTROL 2026-09-20 定：「绿影摆在『这张卡采纳之后会出现的那个位置』——跟着
-    当前那一档排序走」。~~按分类那一组的末尾~~ 那一版的前提是错的：这一页有**三档排序**
-    （下面那个 `sortBy`），「那一分类那一组」只在 `type` 那一档存在，而缺省是按标题。
-
-    **做法是「和真实那一列跑同一个比较器」，不是照排序再写一份摆放规则**：下面三档各自
-    怎么排一个字没改，只是喂进去的那一列多了几行。两份规则迟早分岔，而分岔的样子正是
-    作者采纳完发现卡跳到别处。
-
-    **两处边角就是这么定下来的，不是另外挑的**（判据写在 `setting-ghost.test.tsx`）：
-
-    - **按登场时间**：新卡两头都不设限（`existsFrom` 为 `null`）→ `pointRank` 算它是
-      「初始」，和其余初始那几张同一档；**排在那一档的末尾**。
-    - **按标题**：标题和某张已有的卡一样 → **排在它后面**。
-
-    两条都不是偏好，是**采纳之后真会发生的事**：新卡是 `push` 进 `concepts` 的，而三档
-    用的 `Array.prototype.sort` 都是稳定排序——同键时后进来的排在后面。这里把绿影**接在
-    真实那几张的后面**再排，算出来的就是那个位置。
-  */
-  const conceptGhosts = conceptGhostsOf(session.liveLayers);
-  type ConceptRow =
-    | { ghost: null; card: Concept }
-    | { ghost: LiveConceptGhost; card: null };
-  const conceptRows: ConceptRow[] = [
-    ...concepts.map((card): ConceptRow => ({ ghost: null, card })),
-    ...conceptGhosts.map((ghost): ConceptRow => ({ ghost, card: null })),
-  ];
-  const rowTitle = (one: ConceptRow) => one.card?.title ?? one.ghost?.title ?? "";
-  const rowType = (one: ConceptRow) => one.card?.type ?? one.ghost?.cardType ?? "";
-  const rowExistsFrom = (one: ConceptRow) =>
-    one.card === null ? one.ghost.existsFrom : one.card.existsFrom;
-  /**
-   * 设定卡那一行上的记号：改登场退场（几格字段）走列表那一层的影子；改描述（整格 value）不在那一层里，补一个「这一行被原地改了」
-   * （`liveValueMarkOf`）。两样都只给底色和「改动」，改的那几格画在卡面上。
-   */
-  const conceptShadow = liveShadowOf(session.liveLayers, { in: "concepts" }, (id) =>
-    currentWork.concepts.find((one) => one.id === id)?.title,
-  );
-  const conceptMark = (id: string) => conceptShadow.rows[id] ?? liveValueMarkOf(session.liveLayers, id);
-  /** 一行：真的那一张走 `row`，提议那一张走绿影那一行。 */
-  const conceptRow = (one: ConceptRow) =>
-    one.card === null ? (
-      <LiveGhostRow
-        key={`ghost-${rowTitle(one)}`}
-        ghost={{ afterId: null, title: rowTitle(one), moved: false, note: "", faint: one.ghost.faint }}
-        indent=""
-      />
-    ) : (
-      row(
-        one.card.id,
-        one.card.title,
-        one.card.type,
-        one.card.id === session.conceptId && session.settingView === "concept",
-        "bg-[#7aa28f]",
-        () => openConcept(one.card!.id),
-        () => removeConcept(one.card!),
-        conceptMark(one.card.id),
-      )
-    );
-  const relations = currentWork.relations.filter((card) =>
-    hit(`${relationLabel(currentWork, card)}${card.description}`),
-  );
-
-  const openConcept = (id: string) => {
-    session.setConceptId(id);
-    session.setSettingView("concept");
-  };
-  const openRelation = (id: string) => {
-    session.setRelationId(id);
-    session.setSettingView("relation");
-  };
-
-  /*
-   * **画着影子的时候删不动**（判据只有 `session.liveLocked` 一个，同别处）。
-   *
-   * 这两句 2026-09-20 补上。在这之前锁在右栏那颗「删除条目」上，行上这一颗一直是没锁
-   * 的——只是那时候屏幕上还有一条上了锁的路，这个洞没人走到。作者把增删搬到行上之后
-   * （「移动到已有条目上hover有删除按钮」）**这里成了唯一的入口**，不补就是把原来有的
-   * 保护弄丢了。
-   *
-   * 闸摆在确认框**之前**：先弹框再拦，作者会以为自己删掉了。
-   */
-  const removeConcept = (card: Concept) => {
-    if (session.liveLocked) return;
-    if (confirmDeleteConcept(currentWork, card)) session.deleteConcept(card.id);
-  };
-  // No cascade to warn about: a relation is the thing that goes, and nothing
-  // else goes with it.
-  const removeRelation = (card: Relation) => {
-    if (session.liveLocked) return;
-    if (window.confirm(`删除「${relationLabel(currentWork, card)}」？`))
-      session.deleteRelation(card.id);
-  };
-
-  // 登场时间 orders by when a card comes on stage; 初始 sorts first, which is
-  // what an unset 登场时间 means.
-  const byEntrance = <T extends { existsFrom: string | null }>(cards: T[]) =>
-    [...cards].sort(
-      (a, b) => pointRank(currentWork, a.existsFrom) - pointRank(currentWork, b.existsFrom),
-    );
-
-  const sortToggle = (session.settingView === "concept" ||
-    session.settingView === "relation") && (
-    <div className="mb-2 flex items-center justify-end gap-2 px-1 text-[12px] text-[#a0958a]">
-      {(
-        [
-          { id: "title", label: "按标题" },
-          { id: "type", label: "按分类" },
-          { id: "entrance", label: "按登场时间" },
-        ] as const
-      )
-        .filter(
-          (option) =>
-            option.id !== "type" || session.settingView === "concept",
-        )
-        .map((option) => (
-        <button
-          key={option.id}
-          type="button"
-          onClick={() => setSortBy(option.id)}
-          className={`rounded px-1.5 py-0.5 transition ${sortBy === option.id ? "bg-white font-medium text-[#5a5149] shadow-sm" : "hover:text-[#5a5149]"}`}
-        >
-          {option.label}
-        </button>
-        ))}
-    </div>
-  );
-
-  /**
-   * One card in the list. The row itself is the jump, marked ↗ in the corner
-   * it goes to; the way out sits in the opposite corner, far enough from ↗
-   * that a slip on the way to opening a card cannot land on deleting it.
-   *
-   * The delete has to be a sibling of the row rather than a child of it — a
-   * button inside a button is not a thing the DOM has.
-   */
-  const row = (
-    key: string,
-    label: string,
-    hint: string,
-    selected: boolean,
-    dot: string,
-    onClick: () => void,
-    remove: () => void,
-    /**
-     * live 正画着的那一条在这一行上的记号（设定卡那几行给，CONTROL 10-05：「设定卡列表那一行补上『被动了』的底色……和资料那一行一致」）。
-     * 改描述、改登场退场都不在这一行上画（那几格在卡面上），所以行上就是底色加一句「改动」（`liveChangedLabel`）。
-     */
-    mark?: LiveRowMark & LiveFaint,
-  ) => (
-    <div key={key} className="group relative">
-      <button
-        type="button"
-        onClick={onClick}
-        data-setting-row={key}
-        data-live-mark={mark?.of}
-        /* group-hover, not hover: the two corner marks sit outside this button,
-           and the row should not go dark under the pointer that reached them.
-           有记号的时候**只给记号那一套**，不叠选中那一套（同章树、节拍那一行）：live 的落点总是选中这一张，两套叠在一起时
-           `bg-white` 在样式表里排在后面、盖掉底色，真浏览器里那一行是白的、只剩一圈边（e2e「设定卡」那一条量过）。 */
-        className={`flex min-h-[56px] w-full items-start gap-3 rounded-xl py-3 pl-3 pr-9 text-left ${mark !== undefined ? liveMarkClass(mark) : selected ? "bg-white shadow-sm ring-1 ring-[#ded4c9]" : "group-hover:bg-white/60"}`}
-      >
-        <span className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dot}`} />
-        <span className="min-w-0 flex-1">
-          <span className="block text-[14px] font-medium text-[#4d4540]">
-            {label}
-            {(liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title", "cardType"])) !== undefined && (
-              <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">
-                {liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title", "cardType"])}
-              </span>
-            )}
-          </span>
-          {hint && <span className="mt-1 block text-[12px] text-[#a2978d]">{hint}</span>}
-        </span>
-      </button>
-      <Glyph
-        name="arrow"
-        className="pointer-events-none absolute right-3 top-2.5 text-[#bdb1a5] opacity-0 transition group-hover:opacity-100"
-      />
-      <button
-        type="button"
-        aria-label={`删除 ${label}`}
-        onClick={remove}
-        className="absolute bottom-2 right-2.5 text-[16px] leading-none text-[#a79b90] opacity-0 transition hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100"
-      >
-        ×
-      </button>
-    </div>
-  );
-
-  if (session.settingView === "relation") {
-    return (
-      <>
-        {sortToggle}
-        {(sortBy === "entrance"
-          ? byEntrance(relations)
-          : [...relations].sort((a, b) =>
-              relationLabel(currentWork, a).localeCompare(
-                relationLabel(currentWork, b),
-                "zh",
-              ),
-            )
-        ).map((card) =>
-          row(
-            card.id,
-            relationLabel(currentWork, card),
-            card.type,
-            card.id === session.relationId,
-            "bg-[#c59a62]",
-            () => openRelation(card.id),
-            () => removeRelation(card),
-          ),
-        )}
-        {relations.length === 0 && (
-          <p className="px-3 py-6 text-[13px] text-[#b0a498]">还没有关系。</p>
-        )}
-      </>
-    );
-  }
-
-  if (session.settingView === "now") {
-    const cards = [
-      ...concepts.map((card) => ({
-        id: card.id,
-        label: card.title,
-        kind: "concept" as const,
-        state: project(currentWork, card, at).state,
-        range: card,
-      })),
-      ...relations.map((card) => ({
-        id: card.id,
-        label: relationLabel(currentWork, card),
-        kind: "relation" as const,
-        state: project(currentWork, card, at).state,
-        range: card,
-      })),
-    ];
-    return (
-      <>
-        {NOW_GROUPS.map((group) => {
-          const inGroup = cards.filter((card) => card.state === group.state);
-          return (
-            <div key={group.state} className="mb-4">
-              <div className="mb-1 flex items-center gap-2 px-3 text-[12px] font-semibold text-[#a0958a]">
-                {group.label}
-                <span className="font-normal">{inGroup.length}</span>
-              </div>
-              {inGroup.length === 0 ? (
-                <p className="px-3 py-1 text-[12px] text-[#c2b6a9]">（无）</p>
-              ) : (
-                inGroup.map((card) =>
-                  row(
-                    `${group.state}-${card.id}`,
-                    card.label,
-                    group.state === "not-yet" && card.range.existsFrom
-                      ? `自「${timeTitle(currentWork, card.range.existsFrom)}」起`
-                      : group.state === "ended" && card.range.existsUntil
-                        ? `至「${timeTitle(currentWork, card.range.existsUntil)}」止`
-                        : "",
-                    false,
-                    group.state === "active" ? "bg-[#7aa28f]" : "bg-[#c2b6a9]",
-                    () =>
-                      card.kind === "concept"
-                        ? openConcept(card.id)
-                        : openRelation(card.id),
-                    () =>
-                      card.kind === "concept"
-                        ? removeConcept(card.range)
-                        : removeRelation(card.range),
-                  ),
-                )
-              )}
-            </div>
-          );
-        })}
-      </>
-    );
-  }
-
-  if (byType) {
-    const groups = new Map<string, ConceptRow[]>();
-    conceptRows.forEach((one) => {
-      const held = groups.get(rowType(one)) ?? [];
-      held.push(one);
-      groups.set(rowType(one), held);
-    });
-    return (
-      <>
-        {sortToggle}
-        {[...groups.entries()].map(([type, cards]) => (
-          <div key={type} className="mb-2">
-            <button
-              type="button"
-              aria-label={`${shut.has(type) ? "展开" : "收起"}分类 ${type}`}
-              onClick={() => toggleType(type)}
-              className="mb-1 flex w-full items-center gap-1.5 rounded-lg px-2 py-1.5 text-left text-[13px] font-semibold text-[#8b8177] transition hover:bg-white/60"
-            >
-              <Caret open={!shut.has(type)} className="text-[#a79b8d]" />
-              <span className="min-w-0 flex-1 truncate">{type}</span>
-              <span className="text-[12px] font-normal text-[#b0a498]">
-                {cards.length}
-              </span>
-            </button>
-            {/* Indented under the type that owns them: this is the only view
-                with a heading above the cards, and left-aligning the two made
-                the heading read as one more card. */}
-            {!shut.has(type) && (
-              <div role="group" aria-label={`${type} 条目`} className="pl-4">
-                {cards.map((one) => conceptRow(one))}
-              </div>
-            )}
-          </div>
-        ))}
-      </>
-    );
-  }
-
-  return (
-    <>
-      {sortToggle}
-      {(sortBy === "entrance"
-        ? [...conceptRows].sort(
-            (a, b) =>
-              pointRank(currentWork, rowExistsFrom(a)) -
-              pointRank(currentWork, rowExistsFrom(b)),
-          )
-        : [...conceptRows].sort((a, b) => rowTitle(a).localeCompare(rowTitle(b), "zh"))
-      ).map((one) => conceptRow(one))}
-    </>
-  );
-}
-
 function RelationCard({
   currentWork,
   relation,
@@ -1616,17 +1240,34 @@ function RelationCard({
       heading={
           <div className={`flex items-start gap-4 rounded-xl ${liveMarkClass(mark)}`}>
             <div className="min-w-0 flex-1">
-              <div className="flex items-center gap-2">
-                <input
-                  aria-label="关系类型"
-                  readOnly={locked}
-                  value={relation.type}
-                  onChange={(event) => {
-                    if (locked) return;
-                    session.updateRelation(relation.id, { type: event.target.value });
-                  }}
-                  className="w-28 rounded-full bg-[#f4b942]/20 px-3 py-1 text-center text-[12px] font-medium text-[#9a5a00] outline-none focus:bg-[#f4b942]/30"
-                />
+              {/*
+                分类、值、方向三格分开（作者 10-06：「区分 badge 和线上字段」）。~~「关系类型」一格既是分类又是线上的字~~。分类同概念卡那一格
+                （定下来才写、套模板）；值是线上的字，跟着打字写（它不牵动分类清单，也不套模板）。
+              */}
+              {/* 两格各带一个小字说它是什么：三颗胶囊并排，「未分类」「怀疑」读不出哪颗是分类、哪颗是线上的字（10-07 截图自查）。 */}
+              <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+                <span className="flex items-start gap-1.5">
+                  <span aria-hidden="true" className="pt-1 text-[12px] text-[#a0958a]">
+                    分类
+                  </span>
+                  <CardCategoryControl kind="relation" card={relation} />
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <span aria-hidden="true" className="text-[12px] text-[#a0958a]">
+                    值
+                  </span>
+                  <input
+                    aria-label="值"
+                    readOnly={locked}
+                    value={relation.value}
+                    placeholder="线上的字"
+                    onChange={(event) => {
+                      if (locked) return;
+                      session.updateRelation(relation.id, { value: event.target.value });
+                    }}
+                    className="w-28 rounded-full border border-[#ded4c9] bg-white px-3 py-1 text-center text-[12px] text-[#5a5149] outline-none placeholder:text-[#b5aca2] focus:border-[#c69745]"
+                  />
+                </span>
                 <button
                   type="button"
                   aria-label="关系方向"
@@ -1641,7 +1282,11 @@ function RelationCard({
                   {relation.directed ? "有向" : "无向"}
                 </button>
               </div>
-              <h2 className="mt-3 flex flex-wrap items-baseline gap-2 font-serif text-[30px] font-semibold text-[#2d3733]">
+              {/* 两端中间那一截：值写在箭头上面（`RelationArrow`），无向就是一根线。 */}
+              <h2
+                aria-label={relationLabel(currentWork, relation)}
+                className="mt-3 flex flex-wrap items-center gap-2 font-serif text-[30px] font-semibold text-[#2d3733]"
+              >
                 <button
                   type="button"
                   onClick={() => {
@@ -1657,9 +1302,18 @@ function RelationCard({
                     {markLabel}
                   </span>
                 )}
-                <span className="text-[22px] text-[#a79b8d]">
-                  {relation.directed ? "→" : "—"}
-                </span>
+                <RelationArrow
+                  large
+                  value={relation.value}
+                  directed={relation.directed}
+                  live={
+                    mark?.of === "changed" && mark.fields.some((one) => one.key === "value") ? (
+                      <LiveCell mark={mark} field="value">
+                        {relation.value}
+                      </LiveCell>
+                    ) : undefined
+                  }
+                />
                 <button
                   type="button"
                   onClick={() => {
@@ -1964,6 +1618,19 @@ function WorldWorkbench() {
     veil: overviewInCenter ? centerRef : undefined,
   });
   const relation = currentWork.relations.find((item) => item.id === session.relationId);
+  /** 分类那一段点开的那个（没点过就是头一个，`selectedCategory`）。 */
+  const category = selectedCategory(currentWork, session.cardCategoryId);
+  /**
+   * 左栏「分类 / 卡片」两段（作者 10-06）。段落跟着 `settingView` 走：`"category"` 是分类，`"concept"` / `"relation"` 是卡片——中间开着的是哪一种卡。
+   * 切回卡片那一段时回到上一次开着的那一种卡（关系卡开着去看了一眼分类，回来还是那条关系）。
+   */
+  const settingSegment: SettingSegment = session.settingView === "category" ? "category" : "card";
+  const lastCardViewRef = useRef<"concept" | "relation">("concept");
+  if (session.settingView !== "category") lastCardViewRef.current = session.settingView;
+  const openSegment = (segment: SettingSegment) => {
+    if (segment === "category") session.setSettingView("category");
+    else session.setSettingView(lastCardViewRef.current === "relation" && relation !== undefined ? "relation" : "concept");
+  };
   const materialMatches = currentWork.materials.filter((item) => `${item.title}${item.body}${item.useWhen}`.includes(query));
 
   /**
@@ -2044,7 +1711,8 @@ function WorldWorkbench() {
                 两侧各建各的，按当前这一格是设定还是资料分。
               */}
               <div className="mt-7 flex items-center justify-between gap-2">
-                <TinyButton
+                {/* 分类那一段不摆这一颗：「＋ 新建」建的是卡，分类在两组各自的「＋ 新建分类」里建（一个分类要先说是概念的还是关系的）。 */}
+                {settingSegment === "category" && session.worldPane === "setting" ? <span /> : <TinyButton
                   aria-label={session.worldPane === "setting" ? "新建设定" : "新建参考资料"}
                   className="h-7 rounded-lg px-2 text-[#927044]"
                   onClick={() => {
@@ -2061,9 +1729,9 @@ function WorldWorkbench() {
                   }}
                 >
                   ＋ 新建
-                </TinyButton>
+                </TinyButton>}
                 <TinyButton className="h-7 w-7 rounded-lg p-0 text-[#927044]"><Glyph name="filter" /></TinyButton>
-              </div>{session.worldPane === "setting" && <div className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_VIEWS.map((view) => <button key={view.id} type="button" onClick={() => session.setSettingView(view.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${session.settingView === view.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{view.label}</button>)}</div>}<div data-world-list="" className="mt-5 space-y-1">{session.worldPane === "setting" ? <SettingList currentWork={currentWork} query={query} /> : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title", "useWhen"]); return <Fragment key={item.id}>{/*
+              </div>{session.worldPane === "setting" && <div role="tablist" aria-label="设定" className="mt-3 flex gap-1 rounded-lg bg-[#f2eee8] p-1">{SETTING_SEGMENTS.map((segment) => <button key={segment.id} type="button" role="tab" aria-selected={settingSegment === segment.id} onClick={() => openSegment(segment.id)} className={`flex-1 rounded-md px-2 py-1 text-[12px] transition ${settingSegment === segment.id ? "bg-white font-medium text-[#36423e] shadow-sm" : "text-[#8d8278] hover:text-[#5a5149]"}`}>{segment.label}</button>)}</div>}<div data-world-list="" className="mt-5 space-y-1">{session.worldPane === "setting" ? (settingSegment === "category" ? <CategoryList currentWork={currentWork} query={query} /> : <CardList currentWork={currentWork} query={query} />) : <>{ghostsAfter(materialShadow, null).map((ghost, at) => <LiveGhostRow key={`mat-head-${at}`} ghost={ghost} indent="" />)}{materialMatches.map((item) => { const mark = materialShadow.rows[item.id]; const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, ["title", "useWhen"]); return <Fragment key={item.id}>{/*
                     删除从右栏那一节搬到**每一行自己身上**（作者 2026-09-20：「移动到
                     已有条目上hover有删除按钮」）。照的是这一页设定那一侧早就有的那一套
                     （`SettingList` 的 `row`，`:1997`）：行本身是跳转，×  是它的**兄弟
@@ -2178,7 +1846,7 @@ function WorldWorkbench() {
         <div style={swapThroughStyle(panesSwapped)} className="grid flex-1 grid-cols-[340px_minmax(0,1fr)] gap-0"><div data-swap-cell="rail" style={swapCellStyle("rail", panesSwapped, { width: 340, scroll: "cell" })}>{listAside}</div><div data-swap-cell="center" style={swapCellStyle("center", panesSwapped, { scroll: "cell" })}>{/*
           设定卡 / 资料卡那一块是「这一块」（`paneFit.ts`）：按它自己的宽度排——窄了两边的白边收窄、登场 / 退场那一格排到标题下面
           （`TensedEditor`）。换过位置时它是右边那一格，糊也糊它。
-        */}<div ref={fit.ref} data-pane-fit="世界观" {...squeezeProps(fit.squeezed && panesSwapped)} className={`@container grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-clip ${SQUEEZE_CLASS}`}><section data-world-main="" className="bg-[#fffdf9] px-4 pt-6 pb-[calc(2.25rem+var(--collab-dock-space,0px))] @min-[560px]:px-12 @min-[560px]:pt-9"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div></div>
+        */}<div ref={fit.ref} data-pane-fit="世界观" {...squeezeProps(fit.squeezed && panesSwapped)} className={`@container grid min-w-0 grid-cols-[minmax(0,1fr)] overflow-x-clip ${SQUEEZE_CLASS}`}><section data-world-main="" className="bg-[#fffdf9] px-4 pt-6 pb-[calc(2.25rem+var(--collab-dock-space,0px))] @min-[560px]:px-12 @min-[560px]:pt-9"><div className="mx-auto max-w-[760px]">{proposedCard !== null ? <ProposedCard family={proposedIn === "concepts" ? "concept" : "material"} before={proposedCard.before} after={proposedCard.after} /> : session.worldPane === "setting" ? (session.settingView === "category" ? (category === undefined ? <EmptyCategoryPane /> : <CategoryEditor currentWork={currentWork} category={category} />) : session.settingView === "relation" && relation ? <RelationCard currentWork={currentWork} relation={relation} /> : concept === undefined ? <EmptySettingPane /> : <><ConceptCard currentWork={currentWork} concept={concept} /><RelationSection currentWork={currentWork} concept={concept} viewingId={session.worldTimeId} /></>) : material === undefined ? <EmptyMaterialPane /> : <MaterialCard material={material} documentMode={materialDocumentMode} />}</div></section></div></div></div>
       </div>
       {/* ~~这一栏原来有一块 `header`：`SidebarHeader kicker="此刻"` 里摆着
           `ChangePreviewBanner` 和 `NowSidebarBlock`。~~ 2026-09-20 作者整块裁掉

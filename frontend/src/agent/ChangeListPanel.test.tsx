@@ -3669,7 +3669,7 @@ describe("面板 · 撤回", () => {
       work: {
         relation: (id) =>
           id === "r1"
-            ? { id: "r1", aId: "k1", bId: "k2", type: "怀疑", directed: false, description: "旧怨" }
+            ? { id: "r1", aId: "k1", bId: "k2", type: "怀疑", value: "", directed: false, description: "旧怨" }
             : undefined,
       },
       onApply: (apply, echo) => {

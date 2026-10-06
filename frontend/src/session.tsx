@@ -9,7 +9,7 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { fetchWork, type WorkLoadFailure } from "./api/client";
+import { fetchCardCategories, fetchWork, type WorkLoadFailure } from "./api/client";
 import type { ThreadPin } from "./agent/activeThread";
 import {
   createBeat,
@@ -93,6 +93,11 @@ import {
   type BeatRangesBody,
   type MaterialPatch,
   type WritingRulePatch,
+  type WriteResult,
+  createCardCategory as createCardCategoryWrite,
+  patchCardCategory,
+  deleteCardCategory as deleteCardCategoryWrite,
+  putCardCategoryOrder,
 } from "./api/writes";
 import {
   chaptersDropped,
@@ -105,6 +110,7 @@ import {
 import {
   useWriteQueue,
   type Slot,
+  type WriteAction,
   type WriteStatus,
 } from "./api/writeQueue";
 import { work as sampleWork } from "./fixture";
@@ -200,8 +206,8 @@ import type {
   BeatRangeUpdate,
   BeatTextRange,
   ChangePreviewTarget,
+  CardCategory,
   Chapter,
-  AddressForm,
   LiveShot,
   Concept,
   ContextAddition,
@@ -233,6 +239,15 @@ import type {
 } from "./types";
 
 export type CardKind = "concept" | "relation";
+
+/** 换一次分类动了什么（`changeCardCategory`）：换之前、换之后的分类和「最初那一份」正文；正文换成了模板时 `templated` 是那个分类名。 */
+export type CardCategoryChange = {
+  kind: CardKind;
+  id: string;
+  before: { type: string; description: string };
+  after: { type: string; description: string };
+  templated: string | null;
+};
 
 /**
  * 新增一条写作守则时，**由调用方说了算**的那两格（`insertWritingRule` 的第二个参数）。
@@ -608,6 +623,12 @@ export type Session = {
   setSettingView: (view: SettingView) => void;
   relationId: string | null;
   setRelationId: (id: string | null) => void;
+  /**
+   * 世界观左栏「分类」那一段里点开的那个分类（中间那一块画它的编辑）。`null` = 没点过，中间画这一段的第一个分类。
+   * 只在 `settingView === "category"` 时有意义。
+   */
+  cardCategoryId: string | null;
+  setCardCategoryId: (id: string | null) => void;
   conceptId: string | null;
   materialId: string | null;
   /**
@@ -1146,16 +1167,50 @@ export type Session = {
    * the model for the same reason: two copies of a mechanism become two
    * mechanisms.
    */
-  /** `seed` 只有「采纳一条新建设定卡」那条路给，理由写在实现上。 */
-  insertConcept: (seed?: Pick<Concept, "id" | "title" | "type" | "description">) => string;
+  /**
+   * `seed` 给了的几格照用（采纳一条「新建设定卡」那条路带 `id`，作者「用这个分类新建」带 `type`），没给的用缺省：「新设定」、
+   * **未分类**（空串，作者 10-06：分类可以空着；~~「概念」~~那个缺省会被后端当成一个分类自动加进清单）。正文空、分类有模板时正文
+   * = 模板（spec「模板怎么套」：新建卡）。
+   *
+   * `template: false`：采纳 AI 提议的那条路不套——后端记提议那一刻已经按这条规矩套好了，提议里的正文就是要写进去的那一份（live 预览里
+   * 作者看到的也是它）；这里再套一次，作者在提议之后才写的模板会悄悄改掉提议的正文、采纳记录也对不上。
+   */
+  insertConcept: (
+    seed?: Partial<Pick<Concept, "id" | "title" | "type" | "description">>,
+    options?: { template?: boolean },
+  ) => string;
   updateConcept: (id: string, patch: Partial<Pick<Concept, "title" | "type">>) => void;
   deleteConcept: (id: string) => void;
-  /** 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。 */
+  /** 末位那个 `id` 的理由与 `insertPlanNode` 一字不差。新建的关系未分类、线上没有字（作者 10-06 起 `type` 是分类、`value` 是线上的字）。 */
   insertRelation: (aId: string, bId: string, id?: string) => string;
-  updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "directed">>) => void;
+  updateRelation: (id: string, patch: Partial<Pick<Relation, "type" | "value" | "directed">>) => void;
   deleteRelation: (id: string, option?: TombstoneWrite) => void;
   /**
-   * 别名 / 称谓这两格 —— **走合并器**，和卡片正文（`writeCardText`）同一条路，不走
+   * 换一张卡的分类（作者 10-06：分类清单与正文模板，`spec-card-categories.md`「模板怎么套」）：写进新分类名；卡当前「最初那一份」正文
+   * 为空、或逐字等于**旧分类的模板**，正文换成**新分类的模板**（新分类没有模板时正文不动）。别的情况正文不动——作者写过的字不吞。
+   * 交回这一下动了什么（`before` 是换之前的分类和正文，界面拿它撤回），没动（名字一样）交 `null`。
+   */
+  changeCardCategory: (kind: CardKind, id: string, name: string) => CardCategoryChange | null;
+  /**
+   * 撤回上面那一下（「正文换成了『xx』的模板」那句提示上的「撤回」、⌘Z）：分类回到换之前那个；正文还是换上的模板原样才换回原来那一份
+   * （作者接着在模板上改过字，正文就不动——那是作者自己的字）。卡已经不在、分类已经又换过了，什么都不做、交 `false`。
+   */
+  revertCardCategoryChange: (change: CardCategoryChange) => boolean;
+  /**
+   * 分类清单的四样写入（spec「接口」）。清单本身不在前端维护：每一下落定之后整份从后端读回来（`GET /work` 的 `cardCategories`）。
+   * 名字空、同一类里已经有同名的，在这一侧就挡下（交回为什么），不发。
+   * - 改名：用这个分类的卡一起改名（同一类，后端一个事务；这一侧乐观地先改）；
+   * - 删除：用它的卡变成未分类；
+   * - 模板：打字走合并器（同卡片正文）；
+   * - 挪：同一类里上下挪一格（`PUT /card-categories/order` 发整份次序）。
+   */
+  createCardCategory: (kind: CardKind, name: string, template?: string) => WriteRefusal | undefined;
+  renameCardCategory: (id: string, name: string) => WriteRefusal | undefined;
+  setCardCategoryTemplate: (id: string, template: string) => void;
+  deleteCardCategory: (id: string) => void;
+  moveCardCategory: (id: string, direction: -1 | 1) => void;
+  /**
+   * 别名（~~/ 称谓~~，10-06 删了）这一格 —— **走合并器**，和卡片正文（`writeCardText`）同一条路，不走
    * `updateConcept`。
    *
    * ~~设计稿 §4.3 说「两者本来就走 `cards.patch`（合并器）」~~ —— 那句是错的：全仓一处
@@ -1170,10 +1225,10 @@ export type Session = {
    * 两个方法都**本地照收、上线前再挡**（§4.3「前端先挡两样」）：
    * - 别名：整份数组本地原样留着（空行还在屏幕上，作者正清空它重打），发出去的那一份把
    *   去空白后为空的滤掉——后端收到空别名是 `CardConstraintError`（`cards.py` 实测）。
-   * - 称谓：任何一行 `form` 为空就**整笔不发**（后端同样拒），那一行由界面标红说明。
+   * - ~~称谓：任何一行 `form` 为空就**整笔不发**（后端同样拒），那一行由界面标红说明。~~（10-06 删了）
    */
   writeCardAliases: (kind: CardKind, id: string, aliases: string[]) => void;
-  writeCardAddressForms: (id: string, forms: AddressForm[]) => void;
+  // ~~`writeCardAddressForms`（称谓）~~：作者 10-06「彻底删除称谓字段」。
   /**
    * 删除三类的撤回：经写入链发复原接口（D55），落定后把复原回来的东西放回作品。`onOutcome("restored")` 在放回之后说；
    * 判定之后作品又被动过（后端 409 `already_modified`）是 `onOutcome("modified")`，不算保存失败。其余失败照写入链
@@ -2768,6 +2823,7 @@ function SessionState({
   const [worldPane, setWorldPane] = useState<WorldPane>("setting");
   const [settingView, setSettingView] = useState<SettingView>("concept");
   const [relationId, setRelationId] = useState<string | null>(initial.relationId);
+  const [cardCategoryId, setCardCategoryId] = useState<string | null>(null);
   const [conceptId, setConceptId] = useState<string | null>(initial.conceptId);
   const [materialId, setMaterialId] = useState<string | null>(initial.materialId);
   // `undefined` — still following 此刻 — is not the same as `null`, which is a
@@ -2803,6 +2859,31 @@ function SessionState({
     work.relations.map((card) => ({ ...card, snapshots: { ...card.snapshots } })),
   );
   const relationsRef = useRef(relations);
+  /**
+   * 设定卡的分类清单（作者 10-06，`spec-card-categories.md`）。**前端不自己维护**：后端在建卡、换分类、删卡的同一个事务里自动加 / 删，
+   * 这一份只是读回来的那一份（`refreshCardCategories`）。改名、删、挪、改模板时先乐观地改一下（屏幕跟手），落定后照样整份读回来。
+   */
+  const [cardCategories, setCardCategoriesState] = useState<CardCategory[]>(() =>
+    (work.cardCategories ?? []).map((one) => ({ ...one })),
+  );
+  const cardCategoriesRef = useRef(cardCategories);
+  const setCardCategories = (next: CardCategory[]) => {
+    cardCategoriesRef.current = next;
+    setCardCategoriesState(next);
+  };
+  /**
+   * 整份分类清单从后端读回来。一串写入挨着落定时只要最后那一次的结果：每一次读都记一个号，回来时号不是最新的就扔掉（先发的那一次
+   * 可能后回来）。读的是 `GET /work`，只取 `cardCategories` 那一格——不走 `fetchWork`：那一个会顺手记下包的代次，这里只是看一眼清单，
+   * 不该替写入链认一个新包。读不到就不动（屏幕上留着乐观改过的那一份，下一次写入落定再读）。
+   */
+  const categoryReadRef = useRef(0);
+  const refreshCardCategories = () => {
+    const ticket = (categoryReadRef.current += 1);
+    void fetchCardCategories().then((loaded) => {
+      if (loaded === null || ticket !== categoryReadRef.current) return;
+      setCardCategories(loaded.map((one) => ({ ...one })));
+    });
+  };
   const [materials, setMaterialsState] = useState<Material[]>(() =>
     work.materials.map((item) => ({ ...item })),
   );
@@ -3009,6 +3090,7 @@ function SessionState({
       timeNodes,
       concepts,
       relations,
+      cardCategories,
       materials,
       notes,
       noteFolders,
@@ -3043,6 +3125,7 @@ function SessionState({
       timeNodes,
       concepts,
       relations,
+      cardCategories,
       materials,
       notes,
       noteFolders,
@@ -3323,6 +3406,177 @@ function SessionState({
     setRelationsState(next);
   };
 
+  /** 这一类里叫这个名字的分类的正文模板；没有这个分类、或没写模板，是空串。 */
+  const templateOf = (kind: CardKind, name: string): string =>
+    name === "" ? "" : cardCategoriesRef.current.find((one) => one.kind === kind && one.name === name)?.template ?? "";
+
+  /** 这一笔写入落定（成了）之后读回分类清单：建卡、换分类、删卡会让后端自动加 / 删分类。`touches` 为假（没碰分类）就不读。 */
+  const withCategoryRead = async (sent: Promise<WriteResult>, touches: boolean): Promise<WriteResult> => {
+    const result = await sent;
+    if (result.ok && touches) refreshCardCategories();
+    return result;
+  };
+
+  const changeCardCategory = (kind: CardKind, id: string, name: string): CardCategoryChange | null => {
+    const card =
+      kind === "concept"
+        ? conceptsRef.current.find((one) => one.id === id)
+        : relationsRef.current.find((one) => one.id === id);
+    if (card === undefined) return null;
+    const next = name.trim();
+    if (next === card.type) return null;
+    const before = { type: card.type, description: card.description };
+    const fresh = templateOf(kind, next);
+    // 正文为空、或逐字还是旧分类的模板 → 换成新分类的模板；新分类没有模板就不动。作者改过的正文不动。
+    const replace = fresh !== "" && (card.description === "" || card.description === templateOf(kind, card.type));
+    if (kind === "concept") updateConcept(id, { type: next });
+    else updateRelation(id, { type: next });
+    if (replace) writeCardText(kind, id, null, fresh);
+    return {
+      kind,
+      id,
+      before,
+      after: { type: next, description: replace ? fresh : card.description },
+      templated: replace ? next : null,
+    };
+  };
+
+  const revertCardCategoryChange = (change: CardCategoryChange): boolean => {
+    const card =
+      change.kind === "concept"
+        ? conceptsRef.current.find((one) => one.id === change.id)
+        : relationsRef.current.find((one) => one.id === change.id);
+    if (card === undefined || card.type !== change.after.type) return false;
+    if (change.kind === "concept") updateConcept(change.id, { type: change.before.type });
+    else updateRelation(change.id, { type: change.before.type });
+    if (card.description === change.after.description && change.after.description !== change.before.description) {
+      writeCardText(change.kind, change.id, null, change.before.description);
+    }
+    return true;
+  };
+
+  const categoryKindWord = (kind: CardKind) => (kind === "concept" ? "概念" : "关系");
+  const categoryNamed = (kind: CardKind, name: string, exceptId?: string) =>
+    cardCategoriesRef.current.find((one) => one.kind === kind && one.name === name && one.id !== exceptId);
+
+  /**
+   * 分类那几样写入走设定卡那一槽（改名、删除顺手改卡上的分类名，那几张卡的回滚跟着写入链走）。分类清单不在槽里：不管成没成，
+   * 落定之后整份读回来（失败了，屏幕上乐观改过的那一份由读回来的盖掉）。
+   */
+  const categoryWrite = (send: () => Promise<WriteResult>, confirm: (held: CardState) => CardState, subject: string, action: WriteAction) =>
+    cards.write({
+      send: async () => {
+        const result = await send();
+        refreshCardCategories();
+        return result;
+      },
+      confirm,
+      describe: { scope: "设定卡分类", subject, action },
+    });
+
+  const createCardCategory = (kind: CardKind, name: string, template = ""): WriteRefusal | undefined => {
+    const trimmed = name.trim();
+    if (trimmed === "") return refuse("分类名不能是空的。");
+    if (categoryNamed(kind, trimmed) !== undefined) return refuse(`已经有叫「${trimmed}」的${categoryKindWord(kind)}分类了。`);
+    categoryWrite(
+      async () => {
+        const result = await createCardCategoryWrite({ kind, name: trimmed, template });
+        return result.ok ? { ok: true, revision: result.revision } : result;
+      },
+      (held) => held,
+      trimmed,
+      "create",
+    );
+    return undefined;
+  };
+
+  /** 同一类里叫 `from` 的卡全部改成 `to`（改名、删除都是这一下；删除时 `to` 是空串）。 */
+  const retype = (list: CardState, kind: CardKind, from: string, to: string): CardState =>
+    kind === "concept"
+      ? { ...list, concepts: list.concepts.map((card) => (card.type === from ? { ...card, type: to } : card)) }
+      : { ...list, relations: list.relations.map((card) => (card.type === from ? { ...card, type: to } : card)) };
+
+  const renameCardCategory = (id: string, name: string): WriteRefusal | undefined => {
+    const category = cardCategoriesRef.current.find((one) => one.id === id);
+    if (category === undefined) return refuse("这个分类已经不在了。");
+    const trimmed = name.trim();
+    if (trimmed === "") return refuse("分类名不能是空的。");
+    if (trimmed === category.name) return undefined;
+    if (categoryNamed(category.kind, trimmed, id) !== undefined) {
+      return refuse(`已经有叫「${trimmed}」的${categoryKindWord(category.kind)}分类了。`);
+    }
+    queue.flush();
+    const kind = category.kind;
+    const from = category.name;
+    setCardCategories(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, name: trimmed } : one)));
+    const now = retype({ concepts: conceptsRef.current, relations: relationsRef.current }, kind, from, trimmed);
+    setConcepts(now.concepts);
+    setRelations(now.relations);
+    categoryWrite(() => patchCardCategory(id, { name: trimmed }), (held) => retype(held, kind, from, trimmed), from, "update");
+    return undefined;
+  };
+
+  const setCardCategoryTemplate = (id: string, template: string) => {
+    const category = cardCategoriesRef.current.find((one) => one.id === id);
+    if (category === undefined) return;
+    setCardCategories(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, template } : one)));
+    // 模板是打字：同卡片正文走合并器，静止 300ms 或失焦时发一次。
+    cards.patch<{ template: string }>({
+      key: `card-category:${id}:template`,
+      merge: () => ({ template }),
+      send: async (merged) => {
+        const result = await patchCardCategory(id, merged);
+        refreshCardCategories();
+        return result;
+      },
+      confirm: (held) => held,
+      describe: { scope: "设定卡分类", subject: category.name, action: "update" },
+    });
+  };
+
+  const deleteCardCategory = (id: string) => {
+    const category = cardCategoriesRef.current.find((one) => one.id === id);
+    if (category === undefined) return;
+    queue.flush();
+    const { kind, name } = category;
+    setCardCategories(cardCategoriesRef.current.filter((one) => one.id !== id));
+    const now = retype({ concepts: conceptsRef.current, relations: relationsRef.current }, kind, name, "");
+    setConcepts(now.concepts);
+    setRelations(now.relations);
+    categoryWrite(
+      async () => {
+        const result = await deleteCardCategoryWrite(id);
+        return result.ok ? { ok: true, revision: result.revision } : result;
+      },
+      (held) => retype(held, kind, name, ""),
+      name,
+      "delete",
+    );
+  };
+
+  const moveCardCategory = (id: string, direction: -1 | 1) => {
+    const category = cardCategoriesRef.current.find((one) => one.id === id);
+    if (category === undefined) return;
+    const group = cardCategoriesRef.current
+      .filter((one) => one.kind === category.kind)
+      .sort((a, b) => a.position - b.position);
+    const from = group.findIndex((one) => one.id === id);
+    const to = from + direction;
+    if (to < 0 || to >= group.length) return;
+    const ordered = [...group];
+    [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+    const position = new Map(ordered.map((one, at) => [one.id, at]));
+    setCardCategories(
+      cardCategoriesRef.current.map((one) => (position.has(one.id) ? { ...one, position: position.get(one.id)! } : one)),
+    );
+    categoryWrite(
+      () => putCardCategoryOrder({ kind: category.kind, ids: ordered.map((one) => one.id) }),
+      (held) => held,
+      category.name,
+      "move",
+    );
+  };
+
   const blankTensed = (): Tensed => ({
     description: "",
     snapshots: {},
@@ -3384,7 +3638,10 @@ function SessionState({
     if (relation === undefined) return "";
     const titleOf = (cardId: string) =>
       conceptsRef.current.find((card) => card.id === cardId)?.title ?? "？";
-    return `${titleOf(relation.aId)} · ${relation.type} · ${titleOf(relation.bId)}`;
+    // 线上的字（`value`，作者 10-06 起和分类分开）；没写就只说两端。
+    return relation.value === ""
+      ? `${titleOf(relation.aId)} · ${titleOf(relation.bId)}`
+      : `${titleOf(relation.aId)} · ${relation.value} · ${titleOf(relation.bId)}`;
   };
 
   /**
@@ -3429,26 +3686,35 @@ function SessionState({
    * `PATCH /cards/concept/{id}/existence`。那一笔由调用方接着发（`VariantAWrite` 的
    * `cardAdd` 那一支），不塞进这里：塞进来就成了「建卡」这个动作有时发一笔、有时发两笔。
    */
-  const insertConcept = (seed?: Pick<Concept, "id" | "title" | "type" | "description">) => {
+  const insertConcept = (
+    seed?: Partial<Pick<Concept, "id" | "title" | "type" | "description">>,
+    options?: { template?: boolean },
+  ) => {
     const id = seed?.id ?? ulid();
+    // 作者 10-06：分类可以空着（未分类）。~~缺省「概念」~~：后端会把它当一个分类自动加进清单，作者没要过这个分类。
+    const type = seed?.type ?? "";
+    const given = seed?.description ?? "";
     const card: Concept = {
       aliases: [],
-      addressForms: [],
       ...blankTensed(),
       id,
       title: seed?.title ?? "新设定",
-      type: seed?.type ?? "概念",
-      ...(seed === undefined ? {} : { description: seed.description }),
+      type,
+      // 新建卡：分类有模板、正文空，正文 = 模板（spec「模板怎么套」）。
+      description: given === "" && options?.template !== false ? templateOf("concept", type) : given,
     };
     setConcepts([...conceptsRef.current, card]);
     cards.write({
       send: () =>
-        createConcept({
-          id,
-          title: card.title,
-          type: card.type,
-          description: card.description,
-        }),
+        withCategoryRead(
+          createConcept({
+            id,
+            title: card.title,
+            type: card.type,
+            description: card.description,
+          }),
+          card.type !== "",
+        ),
       confirm: (held) => ({ ...held, concepts: [...held.concepts, card] }),
       describe: { scope: "设定卡", subject: card.title, action: "create" },
     });
@@ -3465,7 +3731,8 @@ function SessionState({
       ),
     );
     cards.write({
-      send: () => patchConcept(id, patch),
+      // 换了分类：后端可能顺手加了新分类、删了旧分类（自动跟着卡走），落定后读回清单。
+      send: () => withCategoryRead(patchConcept(id, patch), patch.type !== undefined),
       confirm: (held) => ({
         ...held,
         concepts: held.concepts.map((card) =>
@@ -3488,6 +3755,13 @@ function SessionState({
     const doomed = relationsRef.current
       .filter((card) => card.aId === id || card.bId === id)
       .map((card) => card.id);
+    /*
+      删卡（连同它的关系）可能让某个分类没了最后一张卡：后端在同一个事务里自动删，落定后读回清单。**在乐观删掉之前看**——删完再看，
+      这张卡已经不在 `conceptsRef` 里了，永远答「没碰分类」，清单里就一直挂着那个空分类（夹具那一条测过）。
+    */
+    const touchesCategories =
+      conceptsRef.current.some((card) => card.id === id && card.type !== "") ||
+      relationsRef.current.some((card) => doomed.includes(card.id) && card.type !== "");
 
     setConcepts(conceptsRef.current.filter((card) => card.id !== id));
     // A relation with only one end left is not a relation. The confirm the
@@ -3520,6 +3794,7 @@ function SessionState({
        */
       send: async () => {
         const result = await deleteConceptWrite(id);
+        if (result.ok && touchesCategories) refreshCardCategories();
         if (!result.ok) return result;
         const got = [...result.deleted].sort();
         const want = [...expected].sort();
@@ -3546,13 +3821,15 @@ function SessionState({
 
   const insertRelation = (aId: string, bId: string, givenId?: string) => {
     const id = givenId ?? ulid();
+    // 作者 10-06：`type` 是分类（未分类 = 空串），`value` 是线上的字。~~缺省「关联」~~：那是旧的「线上的字兼分类」。
     const card: Relation = {
       aliases: [],
       ...blankTensed(),
       id,
       aId,
       bId,
-      type: "关联",
+      type: "",
+      value: "",
       directed: false,
     };
     setRelations([...relationsRef.current, card]);
@@ -3563,6 +3840,8 @@ function SessionState({
           aId,
           bId,
           type: card.type,
+          // 空的不带：后端那一侧（be）合进来之前不认这一格，带上会被当成多出来的字段拒掉；合进来之后空串和不带是一回事。
+          ...(card.value === "" ? {} : { value: card.value }),
           directed: card.directed,
           description: card.description,
         }),
@@ -3578,7 +3857,7 @@ function SessionState({
 
   const updateRelation = (
     id: string,
-    patch: Partial<Pick<Relation, "type" | "directed">>,
+    patch: Partial<Pick<Relation, "type" | "value" | "directed">>,
   ) => {
     setRelations(
       relationsRef.current.map((card) =>
@@ -3586,7 +3865,7 @@ function SessionState({
       ),
     );
     cards.write({
-      send: () => patchRelation(id, patch),
+      send: () => withCategoryRead(patchRelation(id, patch), patch.type !== undefined),
       confirm: (held) => ({
         ...held,
         relations: held.relations.map((card) =>
@@ -3605,6 +3884,7 @@ function SessionState({
     // 同 `deleteConcept`：先把压在这张卡上的正文编辑发出去，再删。
     queue.flush();
     const name = cardLabel("relation", id);
+    const touchesCategories = relationsRef.current.some((card) => card.id === id && card.type !== "");
     setRelations(relationsRef.current.filter((card) => card.id !== id));
     if (relationId === id) setRelationId(null);
     cards.write({
@@ -3614,6 +3894,7 @@ function SessionState({
        */
       send: async () => {
         const result = await deleteRelationWrite(id, { tombstone: option.tombstone });
+        if (result.ok && touchesCategories) refreshCardCategories();
         if (!result.ok) return result;
         if (result.deleted.length !== 1 || result.deleted[0] !== id) {
           return {
@@ -5971,31 +6252,7 @@ function SessionState({
     });
   };
 
-  /**
-   * 称谓（只有概念卡有）。
-   *
-   * **有一行 `form` 是空的就整笔不发**（§4.3）：后端逐行校验 `form` 非空，发出去是
-   * `CardConstraintError`，整笔失败——包括那些本来没问题的行。所以在这一侧就停住，由界面把
-   * 那一行标红说明；作者补上字，下一次按键就带着完整的一份发出去。
-   *
-   * 本地照样先收：一条刚加出来的空称谓要留在屏幕上等作者填。
-   */
-  const writeCardAddressForms = (id: string, forms: AddressForm[]) => {
-    patchCard("concept", id, (card) => ({ ...card, addressForms: forms }));
-    if (forms.some((form) => form.form.trim() === "")) return;
-    cards.patch<{ addressForms: AddressForm[] }>({
-      key: `concept:${id}:addressForms`,
-      merge: () => ({ addressForms: forms }),
-      send: (merged) => patchConcept(id, merged),
-      confirm: (held, merged) =>
-        confirmedWithCard(held, "concept", id, (card) => ({ ...card, ...merged })),
-      describe: {
-        scope: cardScope("concept"),
-        subject: cardLabel("concept", id),
-        action: "update",
-      },
-    });
-  };
+  // ~~`writeCardAddressForms`（称谓，只有概念卡有）~~：作者 10-06「彻底删除称谓字段」，连同后端那一列一起删了。
 
   /** 失焦时把等在防抖里的卡片正文立刻发出去（规格 2.4）。 */
   const flushCardWrites = () => queue.flush();
@@ -6832,6 +7089,8 @@ function SessionState({
           return { ok: true, revision: revisionRef.current };
         }
         restored = answered.value.restored;
+        // 复原出来的卡带着分类：清单里没有的后端加回去了（自动跟着卡走），读回清单。
+        refreshCardCategories();
         return { ok: true, revision: answered.value.revision };
       },
       confirm: () => {
@@ -6889,6 +7148,8 @@ function SessionState({
     setTimeNodes(next.timeNodes.map((node) => ({ ...node })));
     setConcepts(next.concepts.map(copyTensed));
     setRelations(next.relations.map(copyTensed));
+    categoryReadRef.current += 1; // 换了一整本：还在路上的那一次清单读回来也作废
+    setCardCategories((next.cardCategories ?? []).map((one) => ({ ...one })));
     setMaterials(next.materials.map((item) => ({ ...item })));
     setNotes(next.notes.map((item) => ({ ...item })));
     setNoteFolders(orderNoteFolders(next.noteFolders.map((folder) => ({ ...folder }))));
@@ -7151,6 +7412,8 @@ function SessionState({
       setSettingView,
       relationId,
       setRelationId,
+      cardCategoryId,
+      setCardCategoryId,
       conceptId,
       materialId,
       worldTimeId,
@@ -7525,7 +7788,13 @@ function SessionState({
       updateRelation,
       deleteRelation,
       writeCardAliases,
-      writeCardAddressForms,
+      changeCardCategory,
+      revertCardCategoryChange,
+      createCardCategory,
+      renameCardCategory,
+      setCardCategoryTemplate,
+      deleteCardCategory,
+      moveCardCategory,
       restoreRemoved,
       splitChapter,
       splitBeat,
@@ -8067,6 +8336,7 @@ function SessionState({
       worldPane,
       settingView,
       relationId,
+      cardCategoryId,
       conceptId,
       materialId,
       worldTimeId,

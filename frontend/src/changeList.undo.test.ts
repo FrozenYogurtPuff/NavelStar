@@ -91,7 +91,6 @@ const plan = (id: string, parentId: string | null, position: number, extra: Part
 
 const concept = (id: string, extra: Partial<Concept> = {}): Concept => ({
   aliases: [],
-  addressForms: [],
   id,
   title: id,
   type: "person",
@@ -107,7 +106,8 @@ const relation = (id: string, extra: Partial<Relation> = {}): Relation => ({
   id,
   aId: "k1",
   bId: "k2",
-  type: "认识",
+  type: "",
+  value: "认识",
   directed: false,
   description: "",
   snapshots: {},
@@ -1136,8 +1136,8 @@ describe("撤回 · 新建设定卡", () => {
 
   it("新建设定卡 · 撤回：作者在这张卡上另写过东西 → 已经修改", () => {
     /*
-      快照 / 别名 / 称谓三样**不在 `description` 那一格里**：快照是按时刻分版的另一份，
-      别名与称谓直接挂在卡上。而 `deleteConcept` 把整张卡删掉，三样跟着一起没。
+      快照 / 别名两样**不在 `description` 那一格里**：快照是按时刻分版的另一份，
+      别名直接挂在卡上。而 `deleteConcept` 把整张卡删掉，两样跟着一起没。（~~称谓~~：作者 10-06 删了。）
 
       只比 `description` 的话，作者在「入司夜」那一刻写的一整段描述会被一次撤回安静地
       带走——D56 说的「改过一个字就撤不回」，说的正是这个。
@@ -1145,11 +1145,6 @@ describe("撤回 · 新建设定卡", () => {
     for (const written of [
       { snapshots: { t1: "入司夜那一刻的样子。" } },
       { aliases: ["程二"] },
-      {
-        addressForms: [
-          { speakerCardId: "k1", addresseeCardId: "k9", form: "录事", note: "" },
-        ],
-      },
     ] as Partial<Concept>[]) {
       expect(assessUndo(added(), now(written))).toEqual({ outcome: "modified" });
     }
@@ -1206,9 +1201,10 @@ describe("撤回 · 新建设定卡", () => {
     expect(
       parseApplication({ ...recorded, existsFrom: null, existsUntil: null, afterId: null }),
     ).not.toBeNull();
-    // 空标题、空分类后端各单查一道 `strip()`，这一端同一道判据。
+    // 空标题后端单查一道 `strip()`，这一端同一道判据。分类可以空着（作者 10-06），只有空白照旧不认。
     expect(parseApplication({ ...recorded, title: "   " })).toBeNull();
     expect(parseApplication({ ...recorded, cardType: " " })).toBeNull();
+    expect(parseApplication({ ...recorded, cardType: "" })).not.toBeNull();
     expect(parseApplication({ ...recorded, description: 1 })).toBeNull();
     /*
       **`cardKind` 只认 `"concept"`**，不是「两种卡都行」：`propose_card` 建的只有概念卡，
@@ -1797,7 +1793,7 @@ describe("撤回 · 新增那三类（级联必须为空，D58）", () => {
 
   it("新增关系：没被动过 → 删掉；有了某一刻的版本 / 设了登场 → 撤不回", () => {
     const adopted = adopt(
-      { to: "relationAdd", id: "rel9", aId: "k1", bId: "k2", type: "怀疑", directed: true, description: "起疑" },
+      { to: "relationAdd", id: "rel9", aId: "k1", bId: "k2", type: "怀疑", value: "", directed: true, description: "起疑" },
       work(),
       work(),
     );

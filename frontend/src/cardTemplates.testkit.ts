@@ -7,7 +7,7 @@ import type { Work } from "./types";
  * 少一行，「砍掉这一种推导 → 红」就无从谈起：
  *
  * - 写作守则两条（一条有字、启用；一条空的、停用——标题兜底成「第 2 条写作守则」）；
- * - 沈砚（k1）一个别名、两条称谓：程录事叫他「沈夜官」（说话人是别的卡）、他叫巡夜司「司里」（被称呼的是别的卡）；
+ * - 沈砚（k1）一个别名（~~、两条称谓~~：称谓作者 10-06 删了）；
  * - 程录事（k5）在「结案前夜」退场；关系「怀疑」（rel1）同样在那一刻退场；
  * - 笔记两张（N2）：一张两行字、最近改过（排在前面）；一张空的（标题兜底成「新笔记」），早些时候的。
  */
@@ -52,10 +52,6 @@ export const cardsBook: Work = {
       return {
         ...card,
         aliases: ["沈夜官"],
-        addressForms: [
-          { speakerCardId: "k5", addresseeCardId: "k1", form: "沈夜官", note: "" },
-          { speakerCardId: "k1", addresseeCardId: "k2", form: "司里", note: "" },
-        ],
       };
     }
     if (card.id === "k5") return { ...card, existsUntil: "t5" };

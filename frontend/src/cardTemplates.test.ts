@@ -43,7 +43,7 @@ const DERIVATIONS = [
   "concept 登场 timeNode",
   "concept 退场 timeNode",
   "concept 描述有更新 timeNode",
-  "concept 称谓涉及 concept",
+  // ~~"concept 称谓涉及 concept"~~：称谓作者 10-06 删了，这一种推导随它没了。
   "relation 连着 concept",
   "relation 登场 timeNode",
   "relation 退场 timeNode",
@@ -135,8 +135,8 @@ describe("推导链接", () => {
     expect(targets(cardsBook, at("planNode", "n8"), "对应正文").sort()).toEqual(
       ["beat:b2", "beat:b3", "chapter:c3", "chapter:c4", "chapter:c6", "chapter:c8"],
     );
-    // 称谓：说话人是别人的、被称呼的是别人的，两种都算；自己不链到自己。
-    expect(targets(cardsBook, at("concept", "k1"), "称谓涉及").sort()).toEqual(["concept:k2", "concept:k5"]);
+    // ~~称谓：说话人是别人的、被称呼的是别人的，两种都算~~——称谓作者 10-06 删了，概念卡上一条「称谓涉及」都不推。
+    expect(targets(cardsBook, at("concept", "k1"), "称谓涉及")).toEqual([]);
     // 关系卡：两端 + 登场 / 退场 + 两个有快照的时刻。
     expect(cardLinks(cardsBook, at("relation", "rel1"))).toEqual([
       { rel: "连着", to: at("concept", "k1") },

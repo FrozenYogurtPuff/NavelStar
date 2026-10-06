@@ -1204,7 +1204,7 @@ function beatTitle(beatId: string, lookupBeatTitle: LookupBeatTitle): string {
  *
  * 前半截照旧是「读取设定卡 · {卡名}」；后半截**按 `include` 逐样追加**——那是四合一之后
  * 唯一能分辨「这一次读到了什么」的那一格。四种读法在合并之前各是一个工具、各说各的话，
- * 现在写成一串 `· 历次改动 · 出场 · 别名和称谓`，词照搬原来那几句里的说法。
+ * 现在写成一串 `· 历次改动 · 出场 · 别名`，词照搬原来那几句里的说法（~~「别名和称谓」~~：称谓作者 10-06 删了）。
  *
  * `current` 不追加：它是缺省那一样（「读取设定卡 · 沈砚」本身说的就是它），印出来是废话。
  * 一样都认不出来（`include` 缺了、不是数组、里面全是不认得的词）就只剩前半截——那时这一
@@ -1232,7 +1232,7 @@ function readCardSummary(args: Dict, lookupCardLabel: LookupCardLabel): string |
     parts.push(`历次改动 · ${when}`);
   }
   if (listed.includes("appearances")) parts.push("出场");
-  if (listed.includes("aliases_terms")) parts.push("别名和称谓");
+  if (listed.includes("aliases_terms")) parts.push("别名");
   return parts.length === 0 ? head : `${head} · ${parts.join(" · ")}`;
 }
 

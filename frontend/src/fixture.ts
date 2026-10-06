@@ -285,7 +285,6 @@ const seed: SeedWork = {
   concepts: [
     {
       aliases: [],
-      addressForms: [],
       id: "k1",
       title: "沈砚",
       type: "人物",
@@ -298,7 +297,6 @@ const seed: SeedWork = {
     },
     {
       aliases: [],
-      addressForms: [],
       id: "k2",
       title: "巡夜司",
       type: "势力",
@@ -309,7 +307,6 @@ const seed: SeedWork = {
     },
     {
       aliases: [],
-      addressForms: [],
       id: "k3",
       title: "青绫纸",
       type: "物件",
@@ -322,7 +319,6 @@ const seed: SeedWork = {
     },
     {
       aliases: [],
-      addressForms: [],
       id: "k4",
       title: "北衙",
       type: "地点",
@@ -334,7 +330,6 @@ const seed: SeedWork = {
     // 存在区间：写第一、二章时这个人还没出现，不该被当作既有事实注入。
     {
       aliases: [],
-      addressForms: [],
       id: "k5",
       title: "程录事",
       type: "人物",
@@ -352,7 +347,9 @@ const seed: SeedWork = {
       id: "rel1",
       aId: "k1",
       bId: "k5",
-      type: "怀疑",
+      // 作者 10-06：线上的字（`value`）和分类（`type`）分开。迁移照 spec 把旧 `type` 搬进 `value`、`type` 置空（未分类）。
+      type: "",
+      value: "怀疑",
       directed: true,
       description: "沈砚只见过墨点，还不知道有这个人。",
       snapshots: {
@@ -367,13 +364,24 @@ const seed: SeedWork = {
       id: "rel2",
       aId: "k1",
       bId: "k2",
-      type: "隶属",
+      type: "",
+      value: "隶属",
       directed: true,
       description: "沈砚是巡夜司夜官，受其旧例约束。",
       snapshots: {},
       existsFrom: "t1",
       existsUntil: null,
     },
+  ],
+  /*
+    设定卡的分类清单（作者 10-06，`spec-card-categories.md`）。照迁移的规矩：卡上已有的分类名全部补进清单，模板空。概念卡四个分类按
+    卡上第一次出现的先后；两条关系迁移后都是未分类，关系那一份是空的。
+  */
+  cardCategories: [
+    { id: "cat-person", kind: "concept", name: "人物", template: "", position: 0 },
+    { id: "cat-faction", kind: "concept", name: "势力", template: "", position: 1 },
+    { id: "cat-object", kind: "concept", name: "物件", template: "", position: 2 },
+    { id: "cat-place", kind: "concept", name: "地点", template: "", position: 3 },
   ],
   materials: [
     {
@@ -596,6 +604,7 @@ export const emptyWork: Work = {
   nodes: [],
   concepts: [],
   relations: [],
+  cardCategories: [],
   materials: [],
   notes: [],
   noteFolders: [],

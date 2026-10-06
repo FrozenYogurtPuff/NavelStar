@@ -148,7 +148,7 @@ const NODES = [
 ];
 
 const RELATIONS: RelationNow[] = [
-  { id: "r1", aId: "k1", bId: "k5", type: "怀疑", directed: true, description: "还不知道有这个人。" },
+  { id: "r1", aId: "k1", bId: "k5", type: "怀疑", value: "", directed: true, description: "还不知道有这个人。" },
 ];
 
 /**

@@ -742,8 +742,9 @@ function ghostTitle(
   if (to.in === "relations") {
     const a = nameOf(to.aId) ?? to.aId;
     const b = nameOf(to.bId) ?? to.bId;
-    const type = valueOf(after, "type");
-    return type === null ? `${a} — ${b}` : `${a} —${type}→ ${b}`;
+    // 线上的字是 `value`（作者 10-06；~~`type`~~ 现在是分类，画在卡上那颗小标签上，不进这一行的名字）。
+    const value = valueOf(after, "value") ?? "";
+    return value === "" ? `${a} — ${b}` : `${a} —${value}→ ${b}`;
   }
   const named = NAME_FIELD[to.in] ?? "title";
   if (moved) return nameOf(subject) ?? valueOf(after, named) ?? "";
