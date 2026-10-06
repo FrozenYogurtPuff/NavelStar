@@ -236,6 +236,7 @@ export function DocumentEditorMode({
   onBlur,
   readOnly = false,
   body,
+  aside,
   style,
   rootRef,
   squeezed = false,
@@ -259,6 +260,10 @@ export function DocumentEditorMode({
    * 编辑器、不能盖在 contenteditable 上面，理由同 `PreviewManuscript` 抬头。不传就是编辑器。
    */
   body?: ReactNode;
+  /**
+   * 抬头底下横着的一条（章纲单编里当前章的节拍，`OutlineBeats` 的 `strip`）：只占一行高，编辑区的宽度一点不动。不传就没有这一条。
+   */
+  aside?: ReactNode;
   /**
    * 这一块直接是一页那一行的一格时（世界观页单编参考资料），和右边协作栏换位置的摆法（`paneSwap.ts`）从这里递进来。故事计划页的
    * 章纲 / 卷纲单编套在那一页的主体里，换的是主体，不用递。
@@ -314,6 +319,12 @@ export function DocumentEditorMode({
           <FullscreenIcon mode="shrink" />
         </button>
       </div>
+      {aside !== undefined && (
+        <div className="flex shrink-0 items-center gap-3 border-b border-[#e7dccd] bg-[#fbf6ec]/70 px-8 py-2">
+          <span className="shrink-0 text-[12px] font-medium tracking-[0.08em] text-[#9a7c59]">本章节拍</span>
+          {aside}
+        </div>
+      )}
       {body ?? (
       <PlainTextManuscript
         chapterKey={chapterKey}

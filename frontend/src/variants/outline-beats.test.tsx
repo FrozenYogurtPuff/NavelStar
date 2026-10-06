@@ -1,0 +1,270 @@
+import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it } from "vitest";
+import type { ChangeItemView } from "../api/writes";
+import { work } from "../fixture";
+import { isUnlocatable, liveTargetOf } from "../liveTarget";
+import { beatsInTextOrder } from "../model";
+import { SessionProvider, useSession, type Session } from "../session";
+import { restoreScrollProbe } from "./scrollProbe";
+import { VariantA } from "./VariantA";
+import { workTextOf } from "./VariantAWrite";
+
+/**
+ * 故事计划 →「大纲」里列出当前章的节拍（作者 10-06：「大纲界面现在应该也要在界面中列举显示当前章的节拍」）。
+ *
+ * 当前章 = 创作页正开着的那一章（`session.chapterId`）。三处：左边章树里当前章那一行底下（`rail`）、右边那张章卡的章纲下面
+ * （`card`）、当前章的章纲单编抬头底下（`strip`）。点一拍跳到创作页、选中那一拍；live 下同一份影子。
+ *
+ * 样例书：第 1 章两拍（夜试、名册）、第 2 章一拍（旧档）、第 3 章三拍（雨停、未拆的信、南市火光）、第 4 章一拍都没有。
+ */
+
+afterEach(restoreScrollProbe);
+
+let current: Session | null = null;
+function Probe() {
+  current = useSession();
+  return null;
+}
+function session(): Session {
+  if (current === null) throw new Error("还没挂上");
+  return current;
+}
+
+/** 开在故事计划页、换到「大纲」，当前章换成 `chapterId`。 */
+function openOutline(chapterId: string) {
+  current = null;
+  render(
+    <SessionProvider work={work} initialSurface="plan">
+      <Probe />
+      <VariantA />
+    </SessionProvider>,
+  );
+  act(() => session().setChapterId(chapterId));
+  fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: "大纲" }));
+}
+
+const lists = (variant: "rail" | "card" | "strip") => [...document.querySelectorAll<HTMLElement>(`[data-outline-beats="${variant}"]`)];
+/** 某一处列出来的那几拍：id，照屏幕上的先后。 */
+const listed = (variant: "rail" | "card" | "strip") =>
+  lists(variant).flatMap((list) => [...list.querySelectorAll<HTMLElement>("[data-outline-beat]")].map((row) => row.dataset.outlineBeat));
+const rowIn = (variant: "rail" | "card" | "strip", beatId: string) => {
+  const row = lists(variant)[0]?.querySelector<HTMLElement>(`[data-outline-beat="${beatId}"]`);
+  if (row === null || row === undefined) throw new Error(`${variant} 里没有 ${beatId}`);
+  return row;
+};
+const rail = () => screen.getByRole("complementary", { name: "卷与章" });
+const inOrder = (chapterId: string) =>
+  beatsInTextOrder(work.chapters.find((one) => one.id === chapterId)?.beats ?? []).map((beat) => beat.id);
+
+describe("大纲 · 当前章的节拍", () => {
+  it("当前章的节拍按正文里的次序列在章树和章卡里，号、名字都在；别的章一拍都不列", () => {
+    openOutline("c3");
+    expect(inOrder("c3")).toEqual(["b4", "b5", "b6"]);
+    expect(listed("rail")).toEqual(["b4", "b5", "b6"]);
+    expect(listed("card")).toEqual(["b4", "b5", "b6"]);
+    // 只列当前章：别的章（第 1 章两拍、第 2 章一拍）一拍都不出现，整页只有一份章树列表、一份章卡列表。
+    expect(lists("rail")).toHaveLength(1);
+    expect(lists("card")).toHaveLength(1);
+    for (const other of ["b1", "b2", "b3"]) {
+      expect(document.querySelector(`[data-outline-beat="${other}"]`)).toBeNull();
+    }
+    expect(rowIn("rail", "b5").textContent).toBe("2未拆的信");
+    expect(rowIn("card", "b5").textContent).toMatch(/^2未拆的信\d+$/); // 章卡右边多一格字数
+    // 列在第 3 章那一行底下、那张章卡里。
+    expect(lists("rail")[0].previousElementSibling?.textContent).toContain("第3章 青绫纸");
+    expect(lists("card")[0].closest("[data-outline-row]")?.getAttribute("data-outline-row")).toBe("c3");
+  });
+
+  it("「正在写」只挂在当前章：章树那一行旁、章卡标题旁各一个", () => {
+    openOutline("c3");
+    const marks = [...document.querySelectorAll<HTMLElement>("[data-writing-now]")];
+    expect(marks).toHaveLength(2);
+    expect(within(rail()).getByText("正在写").previousElementSibling?.textContent).toBe("第3章 青绫纸");
+    expect(marks.find((mark) => !rail().contains(mark))?.closest("[data-outline-row]")?.getAttribute("data-outline-row")).toBe("c3");
+    // 按钮名字不带它：按章名认这一行照旧认得出。
+    expect(within(rail()).getByRole("button", { name: "第3章 青绫纸" })).toBeInTheDocument();
+  });
+
+  it("换了当前章，列表跟着换", () => {
+    openOutline("c3");
+    expect(listed("card")).toEqual(["b4", "b5", "b6"]);
+    act(() => session().setChapterId("c1"));
+    expect(listed("rail")).toEqual(["b1", "b2"]);
+    expect(listed("card")).toEqual(["b1", "b2"]);
+    expect(document.querySelector('[data-outline-beat="b5"]')).toBeNull();
+    expect(lists("card")[0].closest("[data-outline-row]")?.getAttribute("data-outline-row")).toBe("c1");
+  });
+
+  it("当前章没有节拍：只写一句「这一章还没有节拍」", () => {
+    openOutline("c4");
+    expect(lists("rail")[0].textContent).toBe("这一章还没有节拍");
+    expect(lists("card")[0].textContent).toBe("这一章还没有节拍");
+    expect(listed("rail")).toEqual([]);
+  });
+
+  it.each(["rail", "card"] as const)("点%s里的第二拍：跳到创作页、那一章、选中的是第二拍，正文要滚到它", (variant) => {
+    openOutline("c3");
+    fireEvent.click(rowIn(variant, "b5"));
+    expect(session().surface).toBe("write");
+    expect(session().chapterId).toBe("c3");
+    expect(session().beatId).toBe("b5");
+    // 滚过去那一下是 `openWritingAt` 的一次性请求：带着这一拍（创作页正文吃它，`PlainTextManuscript`）。
+    expect(session().writingTarget).toMatchObject({ chapterId: "c3", beatId: "b5" });
+  });
+
+  it("当前章不是第一章、从章卡点：先换到那一章（从别的章过来也对）", () => {
+    openOutline("c3");
+    act(() => session().setChapterId("c1"));
+    fireEvent.click(rowIn("card", "b2"));
+    expect(session().surface).toBe("write");
+    expect(session().chapterId).toBe("c1");
+    expect(session().beatId).toBe("b2");
+  });
+
+  it("章纲单编：当前章的抬头底下有「本章节拍」那一行，点一拍同样跳过去；别的章的单编没有", () => {
+    openOutline("c3");
+    fireEvent.click(screen.getByRole("button", { name: "展开第3章全屏编辑" }));
+    expect(screen.getByText("本章节拍")).toBeInTheDocument();
+    expect(listed("strip")).toEqual(["b4", "b5", "b6"]);
+    fireEvent.click(within(rail()).getByRole("button", { name: "第2章 名册" }));
+    expect(screen.getByRole("region", { name: "第2章章纲文档" })).toBeInTheDocument();
+    expect(screen.queryByText("本章节拍")).toBeNull();
+    fireEvent.click(within(rail()).getByRole("button", { name: "第3章 青绫纸" }));
+    fireEvent.click(rowIn("strip", "b6"));
+    expect(session().surface).toBe("write");
+    expect(session().beatId).toBe("b6");
+  });
+});
+
+/** 一条提议交给会话（同 `live-structure.test.tsx` 的 `pick`：落点是真的 `liveTargetOf`，影子是真的 `liveShadow.ts`）。 */
+function pick(one: ChangeItemView) {
+  const target = liveTargetOf(one, workTextOf(session().planWork, session().drafts));
+  if (isUnlocatable(target)) throw new Error(`夹具坏了：定位不住（${target.unlocatable}）`);
+  act(() => session().toggleChangePreview(target));
+}
+function item(overrides: Partial<ChangeItemView>): ChangeItemView {
+  return {
+    id: "i1",
+    setId: "s1",
+    position: 0,
+    kind: "text.replace",
+    target: {},
+    payload: {},
+    rationale: "因为",
+    base: {},
+    variantGroup: "g1",
+    variantIndex: 1,
+    editedByAuthor: false,
+    status: "pending",
+    ...overrides,
+  };
+}
+/** 节拍那几类的落点在创作页（会话换过去）：回到大纲来看这一处画了什么。 */
+function backToOutline() {
+  act(() => session().setSurface("plan"));
+  fireEvent.click(within(screen.getAllByRole("banner")[0]).getByRole("button", { name: "大纲" }));
+}
+/** 改第 3 章「未拆的信」的范围（同 `live-structure.test.tsx` 那一条）。 */
+const rangeItem = item({
+  id: "brg1",
+  kind: "beat.range",
+  target: { beatId: "b5" },
+  payload: { beatId: "b5", rangeStart: 96, rangeEnd: 220 },
+  base: { chapterId: "c3", rangeStart: 28, rangeEnd: 96 },
+});
+const ghostsIn = (variant: "rail" | "card" | "strip") =>
+  lists(variant).flatMap((list) => [...list.querySelectorAll<HTMLElement>("[data-live-ghost]")].map((one) => one.dataset.liveGhost));
+
+describe("大纲 · 当前章的节拍 · live", () => {
+  it("新添一拍：章树、章卡、单编里各多一行 / 一颗绿影（提议新增），真实那几拍一拍没多", () => {
+    openOutline("c3");
+    pick(
+      item({
+        id: "ba1",
+        kind: "beat.add",
+        target: { chapterId: "c3", afterId: "b5" },
+        payload: { beatId: "b9", chapterId: "c3", afterId: "b5", title: "火光", rangeStart: 96, rangeEnd: 220, color: "#64748b", tailFollowing: false },
+      }),
+    );
+    backToOutline();
+    expect(ghostsIn("rail")).toEqual(["火光"]);
+    expect(ghostsIn("card")).toEqual(["火光"]);
+    expect(lists("card")[0].textContent).toContain("提议新增");
+    expect(listed("card")).toEqual(["b4", "b5", "b6"]);
+    fireEvent.click(screen.getByRole("button", { name: "展开第3章全屏编辑" }));
+    expect(ghostsIn("strip")).toEqual(["火光"]);
+  });
+
+  it("删一拍：那一行原地罩红（还在、照旧能点），章树、章卡、单编三处一样", () => {
+    openOutline("c3");
+    pick(
+      item({
+        id: "br1",
+        kind: "beat.remove",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5" },
+        base: { chapterId: "c3", title: "未拆的信" },
+      }),
+    );
+    backToOutline();
+    expect(rowIn("rail", "b5").dataset.liveMark).toBe("removed");
+    expect(rowIn("card", "b5").dataset.liveMark).toBe("removed");
+    expect(rowIn("card", "b4").dataset.liveMark).toBeUndefined();
+    expect(listed("card")).toEqual(["b4", "b5", "b6"]);
+    fireEvent.click(screen.getByRole("button", { name: "展开第3章全屏编辑" }));
+    expect(rowIn("strip", "b5").dataset.liveMark).toBe("removed");
+  });
+
+  it("别的章的节拍提议：当前章的列表一行影子都不画（影子一章一组）", () => {
+    openOutline("c3");
+    pick(
+      item({
+        id: "br2",
+        kind: "beat.remove",
+        target: { beatId: "b2" },
+        payload: { beatId: "b2" },
+        base: { chapterId: "c1", title: "名册" },
+      }),
+    );
+    // 落点会把作者带到第 1 章：回到大纲、当前章换回第 3 章来看。
+    act(() => session().setChapterId("c3"));
+    backToOutline();
+    expect(lists("card")[0].querySelectorAll("[data-live-mark], [data-live-ghost]")).toHaveLength(0);
+  });
+
+  it("改范围：那一行只靠底色和「改动」说「被动了」，不画范围那一格（列表只画它显示的字段）", () => {
+    openOutline("c3");
+    pick(rangeItem);
+    backToOutline();
+    for (const variant of ["rail", "card"] as const) {
+      expect(rowIn(variant, "b5").dataset.liveMark).toBe("changed");
+      expect(rowIn(variant, "b5").querySelector("[data-diff]")).toBeNull();
+      expect(within(rowIn(variant, "b5")).getByText("改动")).toBeInTheDocument();
+    }
+  });
+
+  it("改名（逐字）：名字画成改前改后——列表画的是它显示的那一格（名字）", () => {
+    // 节拍现在没有「改名」那一类提议（六类：新增、挪动、删除、改范围、拆、合），整条链造不出这一格。拿改范围那一条的真落点，
+    // 往它前后那几格里补一格名字：影子照旧是真的 `liveShadow.ts` 算的、屏幕照旧是真的大纲页，只有「名字也改了」是补的。
+    openOutline("c3");
+    const target = liveTargetOf(rangeItem, workTextOf(session().planWork, session().drafts));
+    if (isUnlocatable(target) || target.paint.of !== "fields") throw new Error("夹具坏了：改范围那一条不是字段那一种");
+    const renamed = {
+      ...target,
+      paint: {
+        ...target.paint,
+        before: { ...target.paint.before, title: { label: "节拍名", value: "未拆的信" } },
+        after: { ...target.paint.after, title: { label: "节拍名", value: "拆开的信" } },
+      },
+    };
+    act(() => session().toggleChangePreview(renamed));
+    backToOutline();
+    for (const variant of ["rail", "card"] as const) {
+      const parts = [...rowIn(variant, "b5").querySelectorAll<HTMLElement>("[data-diff]")].map(
+        (part) => `${part.dataset.diff}:${part.textContent}`,
+      );
+      // 未拆的信 → 拆开的信：删「未」、加「开」，「拆」「的信」没动。
+      expect(parts).toEqual(["removed:未", "added:开"]);
+    }
+  });
+});

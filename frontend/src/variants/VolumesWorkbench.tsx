@@ -27,6 +27,7 @@ import {
 import { LiveGhostCapsule, LiveGhostRow, LiveName, liveAddedClass, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { NO_VOLUMES_OR_CHAPTERS_YET } from "./Onboarding";
 import { PreviewManuscript } from "./PreviewManuscript";
+import { OutlineBeats } from "./OutlineBeats";
 
 /**
  * 总览里那一行的章纲 / 卷纲换成 diff（提议卡 fe-newkinds）：live 正看着这一篇纲的修改、作者又缩小回了总览（这一次 live 里不再拽回
@@ -292,6 +293,34 @@ export function VolumesSurface({
     documentKey === null
       ? work.chapters.reduce((total, chapter) => total + chapterCount(chapter), 0)
       : null;
+  /**
+   * 当前章：创作页正开着的那一章（`session.chapterId`）。大纲里只在它底下列节拍（`OutlineBeats`），别的章不列。
+   */
+  const currentChapterId = session.chapterId;
+  /** 这一章此刻的正文：草稿优先（节拍字数同创作页左栏那一把尺）。 */
+  const textOf = (chapter: Chapter) => session.drafts[chapter.id] ?? chapter.text;
+  /**
+   * 点一拍：跳到创作页、滚到它、选中它。跳和滚走现成的 `openWritingAt`（时序图点一拍走的同一条：切章、把正文滚到那一拍、换页），
+   * 它会先把选中的那一拍清掉，所以紧跟着选中这一拍——创作页里选中一拍就是进它的节拍模式，同在创作页左栏点它。
+   */
+  const pickBeat = (chapterId: string, beatId: string) => {
+    session.openWritingAt({ chapterId, beatId });
+    session.setBeatId(beatId);
+  };
+  /**
+   * 当前章那一组节拍的影子（创作页左栏那一组同一份算法，`liveShadow.ts`）：一章一组，「排在谁后面」只在它自己那一章里说得通。
+   */
+  const beatShadowOf = (chapterId: string) => liveShadowOf(liveLayers, { in: "beats", chapterId }, nameOf);
+  /**
+   * 「正在写」：当前章那一行、那张章卡的标题旁一个浅色小字（CONTROL 10-06：浅色、不加底；单编抬头不加——只有当前章的单编才有「本章
+   * 节拍」那一行）。大纲里本来看不出哪一章是创作页开着的那一章，节拍只在它底下列，得说一声。
+   */
+  const writingNow = (chapterId: string) =>
+    chapterId === currentChapterId ? (
+      <span data-writing-now="" className="shrink-0 text-[11px] font-normal text-[#b3a89b]">
+        正在写
+      </span>
+    ) : null;
   const outlineTarget = session.outlineTarget;
   /** 正画着的那一条（L2 的落点）。大纲页**不自动跳**，只就地画（prd「范围细则」）。 */
   const liveTarget = session.liveTarget;
@@ -299,7 +328,8 @@ export function VolumesSurface({
   const liveLayers = session.liveLayers;
   /** 这一行现在叫什么。挪动那几类的绿影画的是同一条记录，名字跟着真实那一份走。 */
   const nameOf = (id: string): string | undefined =>
-    work.chapters.find((one) => one.id === id)?.title;
+    work.chapters.find((one) => one.id === id)?.title ??
+    work.chapters.flatMap((one) => one.beats).find((one) => one.id === id)?.title;
   /**
    * 按卷分组，**「未分卷」那一组一章都没有、却正画着要落进它的影子时照样摆出来**——和创作页章树同一份（`bucketsWithGhosts`）。
    * ~~`volumeBuckets(work)`~~：空书上新添一章，这一格一组都没有，影子没有地方挂（作者 10-05：「在live mode里显示有问题」）。
@@ -621,6 +651,19 @@ export function VolumesSurface({
         }}
         onBlur={documentMode.flushDocumentWrites}
         {...outlinePreview(liveOutlineOf("chapter", chapter.id))}
+        {...(chapter.id === currentChapterId
+          ? {
+              aside: (
+                <OutlineBeats
+                  chapter={chapter}
+                  text={textOf(chapter)}
+                  variant="strip"
+                  shadow={beatShadowOf(chapter.id)}
+                  onPick={(beatId) => pickBeat(chapter.id, beatId)}
+                />
+              ),
+            }
+          : {})}
       />
     );
   } else if (openDocument?.scope === "volume-new" || openDocument?.scope === "chapter-new") {
@@ -821,18 +864,33 @@ export function VolumesSurface({
                 </span>
               </div>
               {bucket.chapters.map((chapter) => (
+                <Fragment key={chapter.id}>
+                {/* 「正在写」摆在按钮外面、和它并排：放进按钮就成了这颗按钮名字的一部分（「第3章 青绫纸正在写」），按章名认这一行的
+                    地方全认不出来；读屏照样念得到它。 */}
+                <div className="flex min-w-0 items-center gap-1.5">
                 <button
-                  key={chapter.id}
                   type="button"
                   aria-current={isOpen("chapter", chapter.id) ? "true" : undefined}
                   onClick={() => pickChapter(bucket.key, chapter.id)}
-                  className={`block w-full truncate rounded-md px-2 py-1 text-left text-[13px] transition ${isOpen("chapter", chapter.id) ? "bg-white font-medium text-[#4f4842] shadow-sm ring-1 ring-[#ded4c9]" : "text-[#7b7168] hover:bg-white/70 hover:text-[#4f4842]"}`}
+                  className={`block min-w-0 flex-1 truncate rounded-md px-2 py-1 text-left text-[13px] transition ${isOpen("chapter", chapter.id) ? "bg-white font-medium text-[#4f4842] shadow-sm ring-1 ring-[#ded4c9]" : "text-[#7b7168] hover:bg-white/70 hover:text-[#4f4842]"}`}
                 >
                   {/* 这一行整行只有一个名字，旁边没有画号的格子，所以号拼在里边
                       （`chapterLabel`）。空名的章在这里从前是一颗**点不出内容的空
                       按钮**——一行高、什么字都没有。 */}
                   {chapterLabel(work, chapter.id)}
                 </button>
+                {writingNow(chapter.id)}
+                </div>
+                {chapter.id === currentChapterId && (
+                  <OutlineBeats
+                    chapter={chapter}
+                    text={textOf(chapter)}
+                    variant="rail"
+                    shadow={beatShadowOf(chapter.id)}
+                    onPick={(beatId) => pickBeat(chapter.id, beatId)}
+                  />
+                )}
+                </Fragment>
               ))}
               {bucket.chapters.length === 0 && (
                 <p className="px-2 text-[12px] text-[#a0958a]">还没有章。</p>
@@ -989,10 +1047,12 @@ export function VolumesSurface({
                       data-chapter-heading={chapter.id}
                       className="group/chapter flex items-center gap-2"
                     >
-                      <div className="min-w-0 flex-1 truncate text-[13px] text-[#645b53]">
+                      <div className="min-w-0 truncate text-[13px] text-[#645b53]">
                         {/* 章卡片的抬头，同一行右边只有字数，没有号；号拼在这里。 */}
                         <LiveName mark={mark} title={chapterLabel(work, chapter.id)} />
                       </div>
+                      {writingNow(chapter.id)}
+                      <span className="flex-1" />
                       {liveMarkLabel(mark) !== undefined && (
                         <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">
                           {liveMarkLabel(mark)}
@@ -1071,6 +1131,15 @@ export function VolumesSurface({
                       placeholder="这一章要发生什么……"
                       className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
                     />
+                    )}
+                    {chapter.id === currentChapterId && (
+                      <OutlineBeats
+                        chapter={chapter}
+                        text={textOf(chapter)}
+                        variant="card"
+                        shadow={beatShadowOf(chapter.id)}
+                        onPick={(beatId) => pickBeat(chapter.id, beatId)}
+                      />
                     )}
                   </div>
                   {/* 排在这一章后面的绿影。 */}

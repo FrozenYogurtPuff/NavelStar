@@ -439,7 +439,11 @@ describe("VolumesSurface · 章纲文档态", () => {
     await settleWithoutAdvancingTimers();
 
     expect(screen.queryByRole("region", { name: "第2章章纲文档" })).toBeNull();
-    expect(screen.queryByText("名册", { exact: true })).toBeNull();
+    // 删的是第 2 章「名册」：它在哪儿都不该再有。当前章（第 1 章）底下有一拍也叫「名册」（fixture 的 b2），大纲里列当前章节拍
+    // 那一列（`[data-outline-beats]`）照样画它，那不是这一章。
+    expect(
+      screen.queryAllByText("名册", { exact: true }).filter((node) => node.closest("[data-outline-beats]") === null),
+    ).toEqual([]);
     expect(screen.getByTestId("volumes-list-scroll")).toBeInTheDocument();
     expect(
       screen.getByRole("complementary", { name: "统一侧边栏" }),
