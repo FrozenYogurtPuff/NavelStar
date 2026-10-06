@@ -2,7 +2,11 @@ import { describe, expect, it } from "vitest";
 import {
   diffChars,
   diffLayout,
+  diffParagraphs,
   diffShape,
+  diffText,
+  laidParts,
+  peekParts,
   foldUnchanged,
   isLongChange,
   longChangeSummary,
@@ -417,3 +421,163 @@ describe("一行预览的窗口", () => {
     expect(firstLine(previewPieces(diffChars(before, `${before}也没有走`)))).toBe(`…${before.slice(-12)}也没有走`);
   });
 });
+
+/*
+ * 按段（作者 2026-10-06：「diff预览中，如果当前段修改交错程度较高，则之前显示为先红删一段再绿加一段的形式。」）。
+ *
+ * 一篇四段：第一段没动、第二段只换一个词、第三段是作者 09-14 那个反例、第四段纯追加一大截。按段判是「逐字、逐字、对照、逐字」；整篇
+ * 判一次是七处改动、一个答案，四段同一个样子——那一条变异（「不按段判、整篇判一次」）要红在这里。
+ */
+describe("按段：一段一段判逐字还是上下对照", () => {
+  const P1 = "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。";
+  const P2_BEFORE = "伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。";
+  const P2_AFTER = "伍长应声退下。廊下只剩雨后的滴水和远处隐约的铜铃声。";
+  const P3_BEFORE = "巡夜司不查文官私信。这是北衙与南衙心照谁都不宣的界限。";
+  const P3_AFTER = "巡夜司不查文官私信。这是两衙之间谁都不提的那条线。";
+  const P4_BEFORE = "他点头。";
+  const P4_AFTER = "他点头，转身走进了雨里，再也没有回头看一眼。";
+  const BEFORE = [P1, P2_BEFORE, P3_BEFORE, P4_BEFORE].join("\n");
+  const AFTER = [P1, P2_AFTER, P3_AFTER, P4_AFTER].join("\n");
+
+  const sideText = (parts: readonly DiffPart[], keep: "removed" | "added") =>
+    parts
+      .filter((part) => part.kind === "same" || part.kind === keep)
+      .map((part) => part.text)
+      .join("");
+
+  it("改得碎的那一段对照，只换一个词的逐字，纯追加的逐字，没动的逐字", () => {
+    const paragraphs = diffParagraphs(diffText(BEFORE, AFTER));
+    expect(paragraphs.map((one) => one.layout)).toEqual(["inline", "inline", "stacked", "inline"]);
+    // 一段对一段：每一段的原文、改后就是那一段（段没有串）。
+    expect(paragraphs.map((one) => sideText(one.parts, "removed"))).toEqual([P1, P2_BEFORE, P3_BEFORE, P4_BEFORE]);
+    expect(paragraphs.map((one) => sideText(one.parts, "added"))).toEqual([P1, P2_AFTER, P3_AFTER, P4_AFTER]);
+    // 第三段里还是作者那个反例的形状：四处改动，夹缝「衙」「谁都不」「的」。
+    expect(diffShape(paragraphs[2].parts).gaps).toEqual([1, 3, 1]);
+    // 第四段要是不先放过纯追加，判据二会把它翻成对照：加上的字超过一半。
+    const appended = diffShape(paragraphs[3].parts);
+    expect(appended.removed).toBe(0);
+    expect(appended.changed).toBeGreaterThan(appended.total * STACK_CHANGED_RATIO);
+  });
+
+  it("整篇判一次给不出这个答案：同一份 diff 整篇只有一个摆法", () => {
+    // 这一条不测产品，说明上面那一条为什么问得到「按段」：整篇一份的形状和第三段不是一回事。
+    const whole = diffShape(diffText(BEFORE, AFTER));
+    expect(whole.hunks).toBeGreaterThan(diffShape(diffParagraphs(diffText(BEFORE, AFTER))[2].parts).hunks);
+  });
+
+  it("排出来：对照那一段拆成原文一整块、改后一整块，紧挨着；别的段逐字，段与段之间一个没动的换行", () => {
+    const laid = laidParts(diffParagraphs(diffText(BEFORE, AFTER)));
+    const before = laid.findIndex((part) => part.side === "before");
+    expect(laid[before]).toEqual({ text: P3_BEFORE, kind: "removed", side: "before" });
+    expect(laid[before + 1]).toEqual({ text: P3_AFTER, kind: "added", side: "after" });
+    expect(laid.filter((part) => part.side !== null)).toHaveLength(2);
+    // 逐字那几段照旧是一串片段：第二段那一处「下去 → 退下」还在，第四段加上的那一截还在。
+    expect(laid.some((part) => part.side === null && part.kind === "removed" && part.text === "去")).toBe(true);
+    expect(laid.some((part) => part.side === null && part.kind === "added" && part.text.startsWith("，转身"))).toBe(true);
+    // 对照那一段前后各一个没动的换行：前一段的末尾、后一段的开头。
+    expect(laid[before - 1].text.endsWith("\n")).toBe(true);
+    expect(laid[before + 2].text.startsWith("\n")).toBe(true);
+  });
+
+  it("两行的预览：对照那一段只留改后、加上的字照标，删掉的一个字都不在", () => {
+    const peek = peekParts(diffParagraphs(diffText(BEFORE, AFTER)));
+    expect(sideText(peek, "added")).toBe(AFTER);
+    const removedText = peek.filter((part) => part.kind === "removed").map((part) => part.text);
+    expect(removedText).toEqual(["去"]); // 只剩第二段那一处逐字的
+  });
+
+  it("加上的换行照旧在段里：拆一段不切段、不对照，那一处还是一个加上的换行", () => {
+    const parts = diffText(P1, P1.replace("才停。", "才停。\n"));
+    expect(parts).toEqual([
+      { text: "雨落到第三更才停。", kind: "same" },
+      { text: "\n", kind: "added" },
+      { text: "沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。", kind: "same" },
+    ]);
+    expect(diffParagraphs(parts).map((one) => one.layout)).toEqual(["inline"]);
+  });
+});
+
+describe("先按段对齐、再逐字（diffText）", () => {
+  it("一章过 4000 字改一个字：只标那一个字，不再整章红删、整章绿增", () => {
+    // 作者那本书一章中位数将近六千字：整章一份 diffChars 过 4000² 就整章放弃。
+    const paragraph = (at: number) => `第${at}段。${run(60, 0x4e00 + at * 64)}`;
+    const lines = Array.from({ length: 80 }, (_, at) => paragraph(at));
+    const before = lines.join("\n");
+    const after = [...lines.slice(0, 40), lines[40].replace("第40段", "第四十段"), ...lines.slice(41)].join("\n");
+    expect(before.length * after.length).toBeGreaterThan(4000 * 4000);
+    expect(diffChars(before, after)).toEqual([removed(before), added(after)]); // 从前的样子
+    const parts = diffText(before, after);
+    expect(parts.filter((part) => part.kind === "removed").map((part) => part.text)).toEqual(["40"]);
+    expect(parts.filter((part) => part.kind === "added").map((part) => part.text)).toEqual(["四十"]);
+    expect(sideTextOf(parts, "removed")).toBe(before);
+    expect(sideTextOf(parts, "added")).toBe(after);
+  });
+
+  it("一段话（没有换行）：和 diffChars 一模一样", () => {
+    expect(diffText("北衙与南衙心照谁都不宣的界限", "两衙之间谁都不提的那条线")).toEqual(
+      diffChars("北衙与南衙心照谁都不宣的界限", "两衙之间谁都不提的那条线"),
+    );
+  });
+
+  it("中间插一整段：那一段整段绿、自成一段，前后的段没动", () => {
+    const before = "甲段原文。\n乙段原文。\n丙段。";
+    const after = "甲段原文。\n火光从南市那边一路烧过来，照得廊下雪亮。\n乙段原文。\n丙段。";
+    const parts = diffText(before, after);
+    expect(parts).toEqual([
+      same("甲段原文。\n"),
+      added("火光从南市那边一路烧过来，照得廊下雪亮。\n"),
+      same("乙段原文。\n丙段。"),
+    ]);
+    // 插的那一段自成一段（它和后面那一段没有对应关系，并在一起判会连累后面那一段）。
+    const paragraphs = diffParagraphs(parts);
+    expect(paragraphs.map((one) => sideTextOf(one.parts, "added"))).toEqual([
+      "甲段原文。",
+      "火光从南市那边一路烧过来，照得廊下雪亮。\n",
+      "乙段原文。",
+      "丙段。",
+    ]);
+    expect(paragraphs.map((one) => one.layout)).toEqual(["inline", "inline", "inline", "inline"]);
+    expect(laidParts(paragraphs).map((part) => part.text).join("")).toBe(after);
+  });
+
+  it("删掉一整段：那一段整段红、自成一段", () => {
+    const before = "甲段原文。\n这一段整段不要了，连同句号。\n乙段原文。";
+    const after = "甲段原文。\n乙段原文。";
+    const paragraphs = diffParagraphs(diffText(before, after));
+    expect(paragraphs.map((one) => one.parts)).toEqual([
+      [same("甲段原文。")],
+      [removed("这一段整段不要了，连同句号。\n")],
+      [same("乙段原文。")],
+    ]);
+    expect(paragraphs.map((one) => one.breakAfter)).toEqual([true, false, false]);
+  });
+
+  it("拆一段、并两段：一个加上 / 删掉的换行，别的字一个没动", () => {
+    const one = "雨落到第三更才停。沈砚站在巡夜司廊下。";
+    const two = "雨落到第三更才停。\n沈砚站在巡夜司廊下。";
+    expect(diffText(`甲。\n${one}\n乙。`, `甲。\n${two}\n乙。`)).toEqual([
+      same("甲。\n雨落到第三更才停。"),
+      added("\n"),
+      same("沈砚站在巡夜司廊下。\n乙。"),
+    ]);
+    expect(diffText(`甲。\n${two}\n乙。`, `甲。\n${one}\n乙。`)).toEqual([
+      same("甲。\n雨落到第三更才停。"),
+      removed("\n"),
+      same("沈砚站在巡夜司廊下。\n乙。"),
+    ]);
+  });
+
+  it("两头一样：一段 same；都空：一段都没有", () => {
+    expect(diffText("甲\n乙", "甲\n乙")).toEqual([same("甲\n乙")]);
+    expect(diffText("", "")).toEqual([]);
+    expect(diffText("", "甲\n乙")).toEqual([added("甲\n乙")]);
+    expect(diffText("甲\n乙", "")).toEqual([removed("甲\n乙")]);
+  });
+});
+
+function sideTextOf(parts: readonly DiffPart[], keep: "removed" | "added"): string {
+  return parts
+    .filter((part) => part.kind === "same" || part.kind === keep)
+    .map((part) => part.text)
+    .join("");
+}

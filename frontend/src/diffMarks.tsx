@@ -1,5 +1,5 @@
-import type { ReactNode } from "react";
-import type { DiffPart } from "./diff";
+import { Fragment, type ReactNode } from "react";
+import { diffParagraphs, diffText, laidParts, markClass, type DiffPart, type LaidPart, type StackedSide } from "./diff";
 
 /**
  * diff 里的换行（作者 2026-10-05：「diff情况下也应该正常显示换行，不要所有的内容都塌缩在一行里，可读性极差。」）。
@@ -48,8 +48,68 @@ export const NEWLINE_MARK_CLASS = "mx-px inline-block select-none font-sans text
 
 /**
  * 段距占位按「屏幕上铺开的那一串」算（`PreviewManuscript`）：删掉的换行在屏幕上不换行，算段落时也不能算它。把它换成一个不是换行
- * 的字，长度不变——下标还对得上每一段的字。
+ * 的字，长度不变——下标还对得上每一段的字。上下对照的「原文」那一块例外：它摆的是原文，原文的换行照换（`keepBreak`），照样算。
  */
-export function shownText(parts: readonly DiffPart[]): string {
-  return parts.map((part) => (part.kind === "removed" ? part.text.replaceAll("\n", "↵") : part.text)).join("");
+export function shownText(parts: readonly (DiffPart | LaidPart)[]): string {
+  return parts
+    .map((part) =>
+      part.kind === "removed" && !("side" in part && part.side === "before") ? part.text.replaceAll("\n", "↵") : part.text,
+    )
+    .join("");
+}
+
+// ---------------------------------------------------------------------------
+// 按段：上下对照那一段
+// ---------------------------------------------------------------------------
+
+/**
+ * 上下对照那一段的两块各自挂的东西：读屏念得出「原文」「改后」（`role="group"` + 名字），`data-stacked` 给测试和 e2e 认。逐字那几段
+ * 什么都不挂。
+ */
+export function stackedSideProps(side: StackedSide | null): {
+  role?: "group";
+  "aria-label"?: string;
+  "data-stacked"?: StackedSide;
+} {
+  if (side === null) return {};
+  return { role: "group", "aria-label": side === "before" ? "原文" : "改后", "data-stacked": side };
+}
+
+/**
+ * 「原文」和「改后」两块之间那一道间距：块级、不含一个字、读屏不念。块级是为了不往 `pre-wrap` 那一串里塞换行——塞一个 `\n` 就要
+ * 跟着算段距占位、算下标；一个块级的空 `<span>` 自己就把下一块推到新的一行上，首行缩进照样落在「改后」那一块的头一行上。
+ *
+ * `height` 由画的那一头给：正文预览给段距（`var(--paragraph-gap)`，`manuscriptLook` 的那一档），窄框给 `BOX_STACK_GAP`。
+ */
+export function StackGap({ height }: { height: string }) {
+  return <span data-stacked-gap="" aria-hidden="true" className="block" style={{ height }} />;
+}
+
+/** 窄框（详情那一框、设定卡描述、大纲总览的纲）里「原文」「改后」之间的间距：同协作栏改动卡上下对照的 `space-y-1.5`。 */
+export const BOX_STACK_GAP = "0.375rem";
+
+/**
+ * 一格长字段的 diff，按段排（`diffText` → `diffParagraphs` → `laidParts`）：改得碎的那一段原文（红、删除线）在上、改后（绿）在下，
+ * 别的段逐字。外面那一层给 `whitespace-pre-wrap`（`markNewlines` 头上那条规矩）。
+ *
+ * 正文预览（`PreviewManuscript`）不走这一个：它还要在段与段之间插段距占位、给第一处改动挂滚动的钩子，排法是同一串 `laidParts`。
+ */
+export function ParagraphDiff({ before, after, faint = false }: { before: string; after: string; faint?: boolean }) {
+  return (
+    <>
+      {laidParts(diffParagraphs(diffText(before, after))).map((part, at) => (
+        // 逐字 diff 的片段没有自己的 id，位置就是它的身份（同 `changeText.tsx`）。
+        <Fragment key={at}>
+          {part.side === "after" && <StackGap height={BOX_STACK_GAP} />}
+          <span
+            {...stackedSideProps(part.side)}
+            data-diff={part.kind === "same" ? undefined : part.kind}
+            className={markClass(part.kind, faint)}
+          >
+            {markNewlines(part.text, part.kind, { keepBreak: part.side === "before" })}
+          </span>
+        </Fragment>
+      ))}
+    </>
+  );
 }

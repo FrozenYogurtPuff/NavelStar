@@ -112,8 +112,16 @@ describe("live 预览里的 diff 跟着「字」走（真组合）", () => {
     await waitFor(() => expect(within(panel).getByText("待处理 1 条")).toBeInTheDocument());
     await act(async () => undefined);
     fireEvent.click(within(panel).getByRole("button", { name: "进入 live mode" }));
-    // 逐字 diff 把删的、增的交错摆着，屏幕上是「浆色怎么也对仿不上出来」——等的就是这一串画上了。
-    await waitFor(() => expect(screen.getByLabelText("正文预览").textContent).toContain("浆色怎么也对仿不上出来"));
+    /*
+      ~~逐字 diff 把删的、增的交错摆着，屏幕上是「浆色怎么也对仿不上出来」~~——这一处三处改动、夹缝各一个字，按段判是上下对照（作者
+      10-06）：那一段原文在上、改后在下。等的是「改后」那一块画上了。段落占位照旧只落在真的换行上：原文、改后两块之间是一道块级的
+      间距，不是换行，所以占位和平时正文一样多。
+    */
+    await waitFor(() =>
+      expect(within(screen.getByLabelText("正文预览")).getByRole("group", { name: "改后" }).textContent).toContain(
+        "浆色怎么也仿不出来",
+      ),
+    );
     const preview = screen.getByLabelText("正文预览");
 
     expect(layers(preview)).toEqual(plain);

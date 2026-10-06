@@ -45,7 +45,11 @@ export function ProposedCard({
   after: Fields;
 }) {
   const cell = (key: string) => (
-    <ProposedCell before={before[key]?.value ?? null} after={after[key]?.value ?? null} />
+    <ProposedCell
+      before={before[key]?.value ?? null}
+      after={after[key]?.value ?? null}
+      oneLine={key !== "body" && key !== "description"}
+    />
   );
   return (
     <div
@@ -109,15 +113,24 @@ function ProposedTitle({ children }: { children: React.ReactNode }) {
  *   「加进来的那一侧」上绿底。摆一个划着删除线的「（无）」是在说「原来有个叫（无）的值，
  *   被改掉了」——那不是发生过的事（`bc3e270` 作者原话：「新增的内容不需要~(无)~，看着
  *   很丑」）。
- * - 两头都有：逐字对照，和行上那一套同一个 `LiveCharDiff`。
+ * - 两头都有：和详情那一框同一个 `LiveCharDiff`——正文、描述那两格按段排（改得碎的那一段上下对照，作者 10-06），别的格一行字只画
+ *   逐字（`oneLine`）。
  *
  * `after` 为 `null` 是「这一格这一条没提」——整格不画，不写「（无）」：提议里没说的事，
  * 屏幕上不该替它说。
  */
-function ProposedCell({ before, after }: { before: string | null; after: string | null }) {
+function ProposedCell({
+  before,
+  after,
+  oneLine,
+}: {
+  before: string | null;
+  after: string | null;
+  oneLine: boolean;
+}) {
   if (after === null) return null;
   if (before === null) {
     return <span className={`rounded px-1 ${markClass("added")}`}>{after}</span>;
   }
-  return <LiveCharDiff before={before} after={after} />;
+  return <LiveCharDiff before={before} after={after} oneLine={oneLine} />;
 }

@@ -360,6 +360,34 @@ describe("章树上的影子", () => {
     expect(chapterRow("c1").querySelector("[data-live-preview]")).toBeNull();
     expect(within(chapterRow("c1")).getByText("沈砚入巡夜司，第一次摸到青绫纸。")).toHaveClass("truncate");
   });
+
+  /**
+   * 改得碎（作者 10-06「交错程度较高」）：一行的预览只摆改后、加上的字标绿，删掉的一个字都不摆——同协作栏卡上收着的两行（`fead9a8`）。
+   * 一行里先摆一整段红，改后那一段就被 `line-clamp-1` 剪没了。
+   */
+  it("改章纲改得碎：那一行的预览只摆改后，没有删除线", async () => {
+    open();
+    pick(
+      item({
+        id: "co3",
+        kind: "chapter.outline",
+        target: { chapter_id: "c1" },
+        payload: { outline: "沈砚进北衙，头回见着青绫信。" },
+        base: { exists: true, chapter_id: "c1", outline: "沈砚入巡夜司，第一次摸到青绫纸。" },
+      }),
+    );
+    await settleWrites();
+    act(() => session().setSurface("write"));
+    const preview = chapterRow("c1").querySelector<HTMLElement>("[data-live-preview]");
+    expect(preview, "章那一行的章纲预览没画 diff").not.toBeNull();
+    expect(preview!.textContent).toBe("沈砚进北衙，头回见着青绫信。");
+    expect(preview!.querySelectorAll('[data-diff="removed"]')).toHaveLength(0);
+    expect(Array.from(preview!.querySelectorAll('[data-diff="added"]')).map((one) => one.textContent)).toEqual([
+      "进北衙",
+      "头回见着",
+      "信",
+    ]);
+  });
 });
 
 /* ==========================================================================

@@ -166,6 +166,26 @@ describe("live · 章纲 / 卷纲修改：默认全屏单编看 diff", () => {
     expect(diff?.textContent).toContain("\n");
   });
 
+  /**
+   * 作者 10-06：改得碎的那一段先红后绿。总览里那一框和单编（`PreviewManuscript`，在 `diffStacked.test.tsx` 里问）同一个分法：第 1 章
+   * 的章纲三处改动、夹缝一两个字，原文（红、删除线）一整块在上、改后（绿）一整块在下。
+   */
+  it("总览里那一行的章纲改得碎：原文一整块在上、改后一整块在下", async () => {
+    await open();
+    queue([outline("o1", "c1", "沈砚进北衙，头回见着青绫信。")]);
+    const pane = await screen.findByRole("region", { name: "第1章章纲文档" });
+    fireEvent.click(within(pane).getByRole("button", { name: "退出第1章全屏编辑" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "第1章章纲文档" })).toBeNull());
+    const diff = document.querySelector<HTMLElement>('[data-outline-row="c1"] [data-live-outline]');
+    expect(diff).not.toBeNull();
+    const before = within(diff!).getByRole("group", { name: "原文" });
+    const after = within(diff!).getByRole("group", { name: "改后" });
+    expect(before.textContent).toBe("沈砚入巡夜司，第一次摸到青绫纸。");
+    expect(after.textContent).toBe("沈砚进北衙，头回见着青绫信。");
+    expect(before).toHaveClass("line-through");
+    expect(after).not.toHaveClass("line-through");
+  });
+
   it("走开就还原：下一条不是纲，live 开的单编收起来", async () => {
     await open();
     queue([

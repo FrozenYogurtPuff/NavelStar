@@ -11,8 +11,17 @@ import type { ReactNode } from "react";
  * 「红删绿增」只该有一份配色（作者原话：「红色删除绿色追加」）。
  */
 
-import { diffChars, markClass, PEEK_FOLD_AFTER, PEEK_FOLD_AFTER_ONE_LINE, previewPieces } from "../diff";
-import { markNewlines } from "../diffMarks";
+import {
+  diffChars,
+  diffParagraphs,
+  diffText,
+  markClass,
+  PEEK_FOLD_AFTER,
+  PEEK_FOLD_AFTER_ONE_LINE,
+  peekParts,
+  previewPieces,
+} from "../diff";
+import { markNewlines, ParagraphDiff } from "../diffMarks";
 import { liveValueOf, type LiveFaint, type LiveGhost, type LiveRowMark } from "../liveShadow";
 import { useSession } from "../session";
 import { useRevealItem } from "./CollabDock";
@@ -182,8 +191,8 @@ export function liveMarkLabel(mark: (LiveRowMark & LiveFaint) | undefined): stri
 /**
  * 一行的名字。`changed` 那一档画逐字 diff，别的照原样。
  *
- * 逐字用 `diffChars`，和正文上那一份同一个函数——改名是一行字，长不到要上下对照那一
- * 步（`diffLayout` 那条判据是给整段正文的）。
+ * 逐字用 `diffChars`（`LiveCharDiff` 的 `oneLine`）——改名是一行字，长不到要上下对照那一
+ * 步（`diffLayout` 那条判据是给长字段一段一段判的，正文那一份走 `diffText` + `diffParagraphs`）。
  */
 export function LiveName({ mark, title }: { mark: (LiveRowMark & LiveFaint) | undefined; title: string }) {
   /*
@@ -233,6 +242,8 @@ export function liveChangedLabel(mark: (LiveRowMark & LiveFaint) | undefined, sh
  *   一个像素都不变。
  * - 按 `subject` 认这一条（`liveValueOf`）：侧栏那一条说的是别的章 / 节点时这一格不画。
  * - `oneLine`：外面那一层只露一行（计划页左栏节点那一行）——窗口收得更窄（`PEEK_FOLD_AFTER_ONE_LINE`），不然改动整个落到第二行、被剪掉。
+ * - **按段判**（作者 10-06）：改得碎的那一段只摆改后、加上的字标绿（`peekParts`，同协作栏卡上收着的两行）——一两行里先摆一整段红，
+ *   改后那一段就被行数限制剪没了。别的段照旧逐字。
  */
 export function LiveValuePreview({ subject, oneLine = false, children }: { subject: string; oneLine?: boolean; children: ReactNode }) {
   const session = useSession();
@@ -242,7 +253,10 @@ export function LiveValuePreview({ subject, oneLine = false, children }: { subje
   return (
     <LiveHit>
       <span data-live-preview="" className="whitespace-pre-wrap">
-        {previewPieces(diffChars(live.before, live.after), oneLine ? PEEK_FOLD_AFTER_ONE_LINE : PEEK_FOLD_AFTER).map((piece, at) => {
+        {previewPieces(
+          peekParts(diffParagraphs(diffText(live.before, live.after))),
+          oneLine ? PEEK_FOLD_AFTER_ONE_LINE : PEEK_FOLD_AFTER,
+        ).map((piece, at) => {
           if (piece.kind === "folded") {
             // 连着两块收起来的（换行前那一截、句首前那一截）只画一个「…」。
             if (folded) return null;
@@ -297,13 +311,21 @@ export function LiveCell({
   if (changed === undefined) return <>{children}</>;
   return (
     <LiveHit>
-      <LiveCharDiff before={changed.before} after={changed.after} />
+      <LiveCharDiff before={changed.before} after={changed.after} oneLine />
     </LiveHit>
   );
 }
 
-/** 一格字的逐字 diff。 */
-export function LiveCharDiff({ before, after }: { before: string; after: string }) {
+/**
+ * 一格字的 diff。
+ *
+ * - **长字段**（缺省：详情那一框的正文 / 摘要、设定卡描述、时间点描述……）**按段排**（`ParagraphDiff`，作者 10-06）：改得碎的那一段
+ *   原文（红、删除线）在上、改后（绿）在下，别的段逐字。
+ * - **`oneLine`**：一行的格（名字、何时参考、登场退场、行上那几格）只画逐字。一行字长不到要上下对照那一步（`LiveName` 头上），而行上
+ *   那几格外面是 `line-clamp-1` / `truncate`，拆成上下两行，改后那一行就被剪掉了。
+ */
+export function LiveCharDiff({ before, after, oneLine = false }: { before: string; after: string; oneLine?: boolean }) {
+  if (!oneLine) return <ParagraphDiff before={before} after={after} />;
   return (
     <>
       {diffChars(before, after).map((part, at) => (

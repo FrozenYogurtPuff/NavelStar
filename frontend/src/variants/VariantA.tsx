@@ -2718,7 +2718,7 @@ function MaterialCard({
               data-live-material-title=""
               className="w-full whitespace-pre-wrap break-words font-serif text-[38px] font-semibold text-[#2d3733] @max-[399px]:text-[30px]"
             >
-              <LiveCharDiff before={liveTitle.before} after={liveTitle.after} />
+              <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine />
             </div>
           </LiveHit>
         ) : (
@@ -2740,7 +2740,7 @@ function MaterialCard({
         liveUseWhen !== null ? (
           <LiveHit className="block w-full">
             <div data-live-material-use-when="" className="w-full whitespace-pre-wrap break-words text-[14px] text-[#675b50]">
-              <LiveCharDiff before={liveUseWhen.before} after={liveUseWhen.after} />
+              <LiveCharDiff before={liveUseWhen.before} after={liveUseWhen.after} oneLine />
             </div>
           </LiveHit>
         ) : (

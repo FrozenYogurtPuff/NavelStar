@@ -924,7 +924,7 @@ function TimelineDetail({
               data-live-time-title=""
               className="mt-3 w-full whitespace-pre-wrap break-words rounded-lg border border-[#e4ddd5] bg-white px-3 py-2 font-serif text-[20px] text-[#2d3733]"
             >
-              <LiveCharDiff before={liveTitle.before} after={liveTitle.after} />
+              <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine />
             </div>
           </LiveHit>
         ) : (

@@ -418,7 +418,7 @@ export function TensedEditor({
                 <span key={field.key} className="mr-3 inline-block">
                   {field.label}
                   <span className="ml-1">
-                    <LiveCharDiff before={field.before} after={field.after} />
+                    <LiveCharDiff before={field.before} after={field.after} oneLine />
                   </span>
                 </span>
               ))}

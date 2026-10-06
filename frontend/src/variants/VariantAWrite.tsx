@@ -6215,7 +6215,7 @@ export function WriteSurface() {
                       {liveTitle !== null ? (
                         <span data-live-chapter-title="">
                           <LiveHit>
-                            <LiveCharDiff before={liveTitle.before} after={liveTitle.after} />
+                            <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine />
                           </LiveHit>
                         </span>
                       ) : chapterName === "" ? (

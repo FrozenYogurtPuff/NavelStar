@@ -1,6 +1,5 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
-import { diffChars, markClass } from "../diff";
-import { markNewlines } from "../diffMarks";
+import { ParagraphDiff } from "../diffMarks";
 import { manuscriptCharacterCount } from "../manuscript";
 import { chapterLabel } from "../model";
 import type { Chapter, Volume, Work } from "../types";
@@ -31,7 +30,8 @@ import { OutlineBeats } from "./OutlineBeats";
 
 /**
  * 总览里那一行的章纲 / 卷纲换成 diff（提议卡 fe-newkinds）：live 正看着这一篇纲的修改、作者又缩小回了总览（这一次 live 里不再拽回
- * 单编），那一行照样画红删绿增——和单编里那一份（`PreviewManuscript`）同一套颜色（`diff.ts` 的 `markClass`）、同一个逐字函数。
+ * 单编），那一行照样画红删绿增——和单编里那一份（`PreviewManuscript`）同一套颜色（`diff.ts` 的 `markClass`）、同一个分法：按段排，
+ * 改得碎的那一段上下对照（`ParagraphDiff`，作者 10-06）。
  *
  * **整块换掉那个框，不是盖一层**，理由同 `PreviewManuscript` 抬头；也就打不进字——预览里敲的字没有地方接得住，派单要的是
  * 「章纲编辑锁住」。
@@ -39,11 +39,7 @@ import { OutlineBeats } from "./OutlineBeats";
 function OutlineDiff({ before, after, className }: { before: string; after: string; className: string }) {
   return (
     <div data-live-outline="" className={`whitespace-pre-wrap ${className}`}>
-      {diffChars(before, after).map((part, at) => (
-        <span key={at} data-diff={part.kind === "same" ? undefined : part.kind} className={markClass(part.kind)}>
-          {markNewlines(part.text, part.kind)}
-        </span>
-      ))}
+      <ParagraphDiff before={before} after={after} />
     </div>
   );
 }

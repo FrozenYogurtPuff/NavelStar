@@ -1,7 +1,7 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, type ReactNode } from "react";
 import { useAppearance } from "../appearance";
-import { diffChars, markClass } from "../diff";
-import { markNewlines, shownText } from "../diffMarks";
+import { diffParagraphs, diffText, laidParts, markClass } from "../diff";
+import { markNewlines, shownText, StackGap, stackedSideProps } from "../diffMarks";
 import { manuscriptLook, paragraphGapOffsets } from "../PlainTextManuscript";
 
 /**
@@ -29,6 +29,10 @@ const LANDING_TOP = 72;
  * 宽度、底色，「加载到正文上」立刻变成「又一个面板」（作者 2026-09-28：「diff 应该跟随显示设置的调整改变呈现」）。
  * ~~字号行距是从正文那块**照抄**的（`font-serif text-[20px] leading-[2.15]`、`max-w-[760px]`、写死的底色墨色）~~——照抄的是
  * 「字」面板出现之前的那一份，作者调过的哪一样都不跟。颜色则仍旧走 `markClass`，全仓只有 `diff.ts` 一处写它。
+ *
+ * **按段排**（作者 2026-10-06：「diff预览中，如果当前段修改交错程度较高，则之前显示为先红删一段再绿加一段的形式。」）：先按段对齐、
+ * 再在改过的段里逐字比（`diffText`），一段一段判（`diffParagraphs`）——改得碎的那一段整段原文（红、删除线）在上、改后（绿）在下，
+ * 中间隔一道段距；别的段照旧逐字。~~整章一份 `diffChars`~~：过 4000² 整章放弃，作者那本书大半的章一进预览就是整章红删、整章绿增。
  */
 export function PreviewManuscript({
   before,
@@ -76,8 +80,8 @@ export function PreviewManuscript({
     scroll.scrollTop = Math.max(0, scroll.scrollTop + top - LANDING_TOP);
   }, [revealToken, before, after]);
 
-  const parts = diffChars(before, after);
-  /** 第一块带颜色的字是第几块。整章一处没改（`before === after`）时是 -1，那时也没得滚。 */
+  const parts = laidParts(diffParagraphs(diffText(before, after)));
+  /** 第一块带颜色的字是第几块（对照那一段就是它的「原文」）。整章一处没改（`before === after`）时是 -1，那时也没得滚。 */
   const firstMark = parts.findIndex((part) => part.kind !== "same");
   /*
     段落占位插在哪：按**屏幕上铺开的那一串**（删的、增的、没动的依次连起来）算，那才是这里 `pre-wrap` 真正排的字——同编辑器按它
@@ -85,7 +89,8 @@ export function PreviewManuscript({
   */
   /*
     删掉的换行在屏幕上不换行（`markNewlines`：一枚红「↵」、不断行），段距占位也就不该插在它那儿——按 `shownText` 算（删掉的 `\n`
-    换成一个不是换行的字，长度不变，下标照样对得上）。
+    换成一个不是换行的字，长度不变，下标照样对得上）。对照那一段的「原文」摆的是原文，它的换行照换、照算。「原文」与「改后」之间
+    不是一个换行，是一块 `StackGap`，不在这一串里。
   */
   const gapAt = paragraphGapOffsets(shownText(parts));
   let next = 0;
@@ -97,12 +102,12 @@ export function PreviewManuscript({
     let from = 0;
     while (next < gapAt.length && gapAt[next] < offset) {
       const at = gapAt[next] - start;
-      if (at > from) inside.push(markNewlines(part.text.slice(from, at), part.kind));
+      if (at > from) inside.push(markNewlines(part.text.slice(from, at), part.kind, { keepBreak: part.side === "before" }));
       inside.push(<span key={`gap-${gapAt[next]}`} data-paragraph-gap="" aria-hidden="true" style={look.gap} />);
       from = at;
       next += 1;
     }
-    inside.push(markNewlines(part.text.slice(from), part.kind));
+    inside.push(markNewlines(part.text.slice(from), part.kind, { keepBreak: part.side === "before" }));
     return inside;
   });
 
@@ -115,15 +120,19 @@ export function PreviewManuscript({
           className="relative z-[2] min-h-[620px] whitespace-pre-wrap break-words px-1 py-5 tracking-[0.01em]"
         >
           {parts.map((part, index) => (
-            <span
-              key={index}
-              ref={index === firstMark ? firstMarkRef : undefined}
-              data-faint={faint && part.kind !== "same" ? "" : undefined}
-              data-diff={part.kind === "same" ? undefined : part.kind}
-              className={markClass(part.kind, faint)}
-            >
-              {pieces[index]}
-            </span>
+            <Fragment key={index}>
+              {/* 「原文」与「改后」之间隔一道段距：和正文段与段之间同一份（`manuscriptLook` 的 `--paragraph-gap`）。 */}
+              {part.side === "after" && <StackGap height="var(--paragraph-gap)" />}
+              <span
+                ref={index === firstMark ? firstMarkRef : undefined}
+                {...stackedSideProps(part.side)}
+                data-faint={faint && part.kind !== "same" ? "" : undefined}
+                data-diff={part.kind === "same" ? undefined : part.kind}
+                className={markClass(part.kind, faint)}
+              >
+                {pieces[index]}
+              </span>
+            </Fragment>
           ))}
         </article>
       </div>
