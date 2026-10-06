@@ -3,7 +3,7 @@ import { dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { expect, test, type Locator, type Page } from "@playwright/test";
-import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
+import { disposeAllWorlds, proposeToolRounds, startSampleWorld, type World } from "./lib/world";
 
 /**
  * 故事计划「故事线」换成正式版大纲（作者 10-06：原型第二版「没问题，可以先合并了」；横向「当前层」卡片取消）。真包、真后端、真浏览器，
@@ -16,6 +16,8 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
  *    刷新还在，对应正文一段没丢；
  * 5. 选中一个节点 → 协作栏「上下文」里有它（「正在参考」那一格，B9-2 起叫「上下文」）；
  * 6. 写失败（后端真停掉，不拦网络）→ 大纲回到写之前、说一句人话。
+ * 7. live mode（第二步）：AI 真提一轮（新添、删除、挪动故事节点，外加故事线改名——AI 没有「改计划节点标题」这一类，改名问的是线），
+ *    大纲上逐条画出来；应用的落盘对，放弃的原样；之后在大纲里按 ⌘Z 不碰 AI 那一笔删除的墓碑（那一笔归提议卡撤回）。
  *
  * 不拦网络（README 第 1 条）。样例书《巡夜录》：主线 = 1 沈砚入巡夜司（1.1 名册第三十七行、1.1.1 墨点是谁点的）、2 青绫私信（2.1 南市
  * 放火）、3 当众揭穿；北衙旧案 = 1 北衙抄档旧事、2 核心诡计 · 青绫辨伪。截图 `.tmp/outline-formal/`：全部、编辑中、拖动中、删除确认。
@@ -26,6 +28,15 @@ const SHOTS = resolve(HERE, "../../.tmp/outline-formal");
 
 const ORIGINAL_MAIN = ["1:沈砚入巡夜司", "1.1:名册第三十七行", "1.1.1:墨点是谁点的", "2:青绫私信", "2.1:南市放火", "3:当众揭穿"];
 const ORIGINAL_NORTH = ["1:北衙抄档旧事", "2:核心诡计 · 青绫辨伪"];
+
+function lineTitleOnDisk(id: string): string | undefined {
+  const db = new DatabaseSync(join(world.packagePath, "work.sqlite3"), { readOnly: true, timeout: 5000 });
+  try {
+    return (db.prepare("SELECT title FROM story_line WHERE id = ?").get(id) as { title: string } | undefined)?.title;
+  } finally {
+    db.close();
+  }
+}
 
 let world: World;
 
@@ -274,4 +285,115 @@ test("写失败（后端停了）：缩进没存住 → 大纲回到缩进之前
   await caretIn(titleField(page, "3"), "start");
   await page.keyboard.press("Tab");
   await expect.poll(() => nodeOnDisk("n6")).toMatchObject({ parentId: "n3" });
+});
+
+test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名——大纲上逐条画出来；应用的落盘对、放弃的原样；之后 ⌘Z 不碰 AI 那一笔的墓碑", async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  const plan = (args: Record<string, unknown>) => ({
+    tool: "propose_plan_node",
+    args: { id: null, line_id: null, parent_id: null, after_id: null, title: null, body: null, rationale: "大纲 live", ...args },
+  });
+  proposeToolRounds(world, {
+    threadId: "e2e-outline-live",
+    chapterId: "c3",
+    rounds: [
+      [
+        plan({ action: "add", line_id: "l1", parent_id: null, after_id: "n1", title: "夜审", body: "沈砚第一次审人。" }),
+        plan({ action: "remove", id: "n3" }),
+        plan({ action: "move", id: "n6", after_id: null }),
+        { tool: "propose_story_line", args: { action: "rename", id: "l2", title: "北衙旧档", color: null, after_id: null, rationale: "大纲 live" } },
+      ],
+    ],
+  });
+  const restores: string[] = [];
+  page.on("request", (request) => {
+    // 只认写：提议卡自己会 GET 它那一份墓碑来画卡（读，不算复原）。
+    if (request.method() !== "GET" && /\/api\/(tombstones\/|change-items\/[^/]+\/restore)/.test(request.url())) {
+      restores.push(`${request.method()} ${request.url()}`);
+    }
+  });
+
+  await page.goto(world.baseURL);
+  await page.getByRole("button", { name: "创作", exact: true }).click();
+  await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
+  const sidebar = page.getByRole("complementary", { name: "统一侧边栏" });
+  await sidebar.getByRole("button", { name: /第 1 轮：请改这几处/ }).first().click();
+  const panel = page.getByRole("region", { name: "live mode 进度" });
+  await expect(panel.getByText("待处理 4 条")).toBeVisible({ timeout: 60_000 });
+  await panel.getByRole("button", { name: "进入 live mode" }).click();
+  const capsule = page.getByRole("group", { name: "live mode 导航" });
+  await expect(capsule).toBeVisible();
+  const outline = tree(page);
+  const order = () =>
+    lineSection(page, "主线")
+      .locator("[data-outline-row], [data-live-ghost]")
+      .evaluateAll((items) => items.map((one) => (one as HTMLElement).dataset.outlineRow ?? `+${(one as HTMLElement).dataset.liveGhost}`));
+
+  // —— 1/4 新添：主线「沈砚入巡夜司」那一整棵后面一行绿影；真节点一个没多；大纲只读 ——
+  await expect(capsule.locator("span.tabular-nums")).toHaveText("1/4");
+  await expect(outline.locator('[data-live-ghost="夜审"]')).toBeVisible();
+  await expect.poll(order).toEqual(["n1", "n2", "n7", "+夜审", "n3", "n4", "n6"]);
+  expect(nodesOnDisk().some((node) => node.title === "夜审")).toBe(false);
+  await page.mouse.move(4, 4);
+  await shoot(page, page.locator("body"), "05-live-add.png");
+  await titleField(page, "3").click();
+  await page.keyboard.press("Enter");
+  await expect(page.getByRole("status")).toContainText("live mode 正在看提议，大纲先不能改");
+  await capsule.getByRole("button", { name: "应用", exact: true }).click();
+  await expect.poll(() => nodesOnDisk().find((node) => node.title === "夜审")).toMatchObject({ lineId: "l1", parentId: null, position: 1 });
+
+  // —— 2/4 删除「青绫私信」：那一行罩红、说「要删掉」，子节点「南市放火」跟着淡红 ——
+  await expect(capsule.locator("span.tabular-nums")).toHaveText("2/4", { timeout: 15_000 });
+  const doomed = outline.locator('[data-outline-row="n3"]');
+  await expect(doomed).toHaveAttribute("data-live-mark", "removed");
+  await expect(doomed.getByText("要删掉")).toBeVisible();
+  // 标题真的划了线（量算出来的样式，不是类名）。
+  expect(await doomed.locator("[data-live-title] .line-through").evaluate((el) => getComputedStyle(el).textDecorationLine)).toContain("line-through");
+  expect(await outline.locator('[data-outline-row="n4"]').evaluate((el) => getComputedStyle(el).backgroundColor)).not.toBe("rgba(0, 0, 0, 0)");
+  await page.mouse.move(4, 4);
+  await shoot(page, page.locator("body"), "06-live-remove.png");
+  await capsule.getByRole("button", { name: "应用", exact: true }).click();
+  await expect.poll(() => [nodeOnDisk("n3"), nodeOnDisk("n4")]).toEqual([undefined, undefined]);
+
+  // —— 3/4 挪动「当众揭穿」到最前：原位「挪走」，最前一行绿影「挪到这里」——放弃：书里原样 ——
+  await expect(capsule.locator("span.tabular-nums")).toHaveText("3/4", { timeout: 15_000 });
+  const moved = outline.locator('[data-outline-row="n6"]');
+  await expect(moved.getByText("挪走")).toBeVisible();
+  const landing = outline.locator('[data-live-ghost="当众揭穿"]');
+  await expect(landing.getByText("挪到这里")).toBeVisible();
+  await expect.poll(order).toEqual(["+当众揭穿", "n1", "n2", "n7", expect.stringMatching(/^[0-9A-Z]{26}$/), "n6"]);
+  await page.mouse.move(4, 4);
+  await shoot(page, page.locator("body"), "07-live-move.png");
+  const positionsBefore = nodesOnDisk().filter((node) => node.lineId === "l1" && node.parentId === null).map((node) => `${node.id}@${node.position}`);
+  await capsule.getByRole("button", { name: "放弃" }).click();
+  const reason = page.locator("[data-live-deck-dialog]").getByLabel("放弃的理由");
+  await reason.fill("先不挪");
+  await reason.press("ControlOrMeta+Enter");
+  await expect(capsule.locator("span.tabular-nums")).toHaveText("4/4", { timeout: 15_000 });
+  expect(nodesOnDisk().filter((node) => node.lineId === "l1" && node.parentId === null).map((node) => `${node.id}@${node.position}`)).toEqual(positionsBefore);
+
+  // —— 4/4 故事线改名：左栏那颗胶囊上逐字（案 → 档）——应用：书里改了名 ——
+  const rail = page.getByRole("complementary", { name: "故事线" });
+  const renamed = rail.locator('[data-live-mark="changed"]');
+  await expect(renamed).toBeVisible();
+  await expect(renamed.locator('[data-diff="removed"]')).toHaveText("案");
+  await expect(renamed.locator('[data-diff="added"]')).toHaveText("档");
+  await capsule.getByRole("button", { name: "应用", exact: true }).click();
+  await expect.poll(() => lineTitleOnDisk("l2")).toBe("北衙旧档");
+
+  // —— 退出 live：大纲回到可写；在大纲里按 ⌘Z——AI 那一笔删除不在大纲的撤回里，一个复原请求都不发 ——
+  await page.getByRole("button", { name: "退出 live mode", exact: true }).first().click();
+  await goToOutline(page);
+  await expect(titleField(page, "1")).not.toHaveAttribute("readonly", /.*/);
+  await titleField(page, "1").click();
+  await page.keyboard.press("ControlOrMeta+z");
+  await expect(page.getByRole("status")).toContainText("没有可以撤回的了");
+  await page.waitForLoadState("networkidle");
+  expect(restores).toEqual([]);
+  expect([nodeOnDisk("n3"), nodeOnDisk("n4")]).toEqual([undefined, undefined]);
+
+  await refresh(page);
+  await expect.poll(() => titles(page)).toEqual(["1:沈砚入巡夜司", "1.1:名册第三十七行", "1.1.1:墨点是谁点的", "2:夜审", "3:当众揭穿"]);
 });

@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { ghostsAfter, liveValueOf } from "../liveShadow";
 import {
   derivedTextRefs,
   derivedTimeRange,
@@ -14,7 +15,9 @@ import {
 import { useSession } from "../session";
 import type { NarrativePoint, PlanNode, Work } from "../types";
 import { Chevron, Glyph } from "../ui";
+import { LiveCell, liveChangedLabel, LiveCharDiff, LiveHit, liveMarkClass, liveMarkLabel } from "../variants/liveShadowUi";
 import { usePicker } from "../variants/PickerHost";
+import { refShadowOf } from "./liveOutline";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
 import type { DetailsEdit } from "./OutlineWorkbench";
 
@@ -31,7 +34,8 @@ import type { DetailsEdit } from "./OutlineWorkbench";
  * - 时间点的说明从一张大卡收成小签底下一行小字。
  * - 计划检查照旧（有才出现，折着）。
  *
- * 没搬：live mode 那几处画 diff 的分支（原型不做 live，正式版接回来）。写入走 `edit`（原型里是页面内存那一份）。
+ * live mode（正式版第二步，从原来那一栏搬回来）：这一栏画它显示的那几格的全文对比——摘要那一框整段 diff（`plan.node.body`），对应正文
+ * 那几枚加的绿影、删的罩红、改的那一枚原地逐字（`plan.node.ref.*`）。写入走 `edit`（中间过一道撤回记账和 live 只读）。
  */
 export function OutlineDetails({
   work,
@@ -63,6 +67,10 @@ export function OutlineDetails({
     setChecksOpen(false);
   }, [node.id]);
 
+  /** live 正看着的那一条要是改这个节点的摘要，它的前后；画在摘要那一框里。 */
+  const liveBody = liveValueOf(session.liveLayers, node.id);
+  /** live 正看着的那一条在这个节点的对应正文那一组上画什么。只画节点**自己**的那几段：「取自子节点」那几段是下层节点的。 */
+  const refShadow = refShadowOf(work, node, session.liveLayers);
   const line = work.lines.find((one) => one.id === node.lineId);
   const refs = derivedTextRefs(work, node.id);
   const range = derivedTimeRange(work, node.id);
@@ -125,6 +133,17 @@ export function OutlineDetails({
 
       <label className="mt-4 block">
         <span className={label}>摘要</span>
+        {/*
+          改摘要（`plan.node.body`，整格换一份）：这一框整块换成只读的红删绿增（同原来那一栏的正文框、资料卡正文），打不进字。按 `subject`
+          认这个节点（`liveValueOf`）。
+        */}
+        {liveBody !== null ? (
+          <LiveHit className="mt-1.5 block w-full">
+            <div data-live-node-body="" className="min-h-[76px] w-full whitespace-pre-wrap break-words rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] ring-1 ring-[#ebe2d6]">
+              <LiveCharDiff before={liveBody.before} after={liveBody.after} />
+            </div>
+          </LiveHit>
+        ) : (
         <textarea
           aria-label="摘要"
           readOnly={locked}
@@ -136,6 +155,7 @@ export function OutlineDetails({
           }}
           className="mt-1.5 block min-h-[76px] w-full resize-none rounded-xl bg-[#faf6ef] px-3 py-2 text-[14px] leading-6 text-[#5a5048] outline-none ring-1 ring-[#ebe2d6] transition [field-sizing:content] placeholder:text-[#c2b5a7] focus:bg-white focus:ring-[#d2ad6b]"
         />
+        )}
       </label>
 
       {checks.length > 0 && (
@@ -191,14 +211,24 @@ export function OutlineDetails({
               {refEditorOpen ? "收起" : "＋ 添加"}
             </button>
           </div>
+          {/*
+            live 正看着的那一条要是改这个节点的对应正文（`plan.node.ref.*`）：加的那一段在它排到的位置画一枚绿影（加的都排在最后）；删的那一枚
+            罩红、说「要删掉」；改的那一枚，起止那一格原地画前 → 后的逐字 diff，改的格不在这一枚上（只有一段时不摆对应时间）就补一句「改动」。
+          */}
           <div data-text-refs="" className="mt-1.5 flex flex-wrap gap-1.5">
+            {ghostsAfter(refShadow, null).map((ghost, at) => (
+              <RefGhost key={`ref-head-${at}`} title={ghost.title} faint={ghost.faint} />
+            ))}
             {refs.spans.map((span, index) => {
               const own = refs.derived ? undefined : node.textRefs[index];
+              const mark = own === undefined ? undefined : refShadow.rows[own.id];
+              const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, node.textRefs.length >= 2 ? ["span", "timePointId"] : ["span"]);
               return (
+                <Fragment key={`${span.from.chapterId}-${span.from.beatId}-${index}`}>
                 <span
-                  key={`${span.from.chapterId}-${span.from.beatId}-${index}`}
                   data-text-ref={own?.id}
-                  className={`${REFS_TAG} group h-7 gap-1.5 pl-2 pr-1 text-[13px] ${refs.derived ? DERIVED : ""}`}
+                  data-live-mark={mark?.of}
+                  className={`${REFS_TAG} group gap-1.5 pl-2 pr-1 text-[13px] ${mark?.of === "changed" ? "min-h-7 py-0.5" : "h-7"} ${mark !== undefined ? liveMarkClass(mark) : ""} ${refs.derived ? DERIVED : ""}`}
                 >
                   <Glyph name="file" className="text-[11px]" />
                   {/* 第几处（「第 N 处对应时间」「删除第 N 处」说的就是这个数），只有一处也印。 */}
@@ -208,9 +238,11 @@ export function OutlineDetails({
                     aria-label={`跳转到第 ${index + 1} 处对应正文`}
                     title="到正文里看这一处"
                     onClick={() => session.openWritingAt(span.from)}
-                    className="min-w-0 truncate text-left hover:underline"
+                    className={`min-w-0 text-left hover:underline ${mark?.of === "changed" ? "whitespace-normal" : "truncate"} ${mark?.of === "removed" ? "line-through decoration-[#b98686]" : ""}`}
                   >
-                    {spanLabel(work, span)}
+                    <LiveCell mark={mark} field="span">
+                      {spanLabel(work, span)}
+                    </LiveCell>
                   </button>
                   {own !== undefined && node.textRefs.length >= 2 && (
                     <button
@@ -227,9 +259,12 @@ export function OutlineDetails({
                       }}
                       className="rounded bg-white/70 px-1 text-[11.5px] text-[#7d8f8a] hover:text-[#3f5752]"
                     >
-                      {own.timePointId ? timeTitle(work, own.timePointId) : `${timeTitle(work, timeAt(work, node, own))}（继承）`}
+                      <LiveCell mark={mark} field="timePointId">
+                        {own.timePointId ? timeTitle(work, own.timePointId) : `${timeTitle(work, timeAt(work, node, own))}（继承）`}
+                      </LiveCell>
                     </button>
                   )}
+                  {markLabel !== undefined && <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] text-[#7c6f63]">{markLabel}</span>}
                   {own !== undefined && (
                     <button
                       type="button"
@@ -244,9 +279,12 @@ export function OutlineDetails({
                     </button>
                   )}
                 </span>
+                {own !== undefined &&
+                  ghostsAfter(refShadow, own.id).map((ghost, at) => <RefGhost key={`ref-${own.id}-${at}`} title={ghost.title} faint={ghost.faint} />)}
+                </Fragment>
               );
             })}
-            {refs.spans.length === 0 && <span className="text-[13px] text-[#b3a89c]">还没有对应正文</span>}
+            {refs.spans.length === 0 && refShadow.ghosts.length === 0 && <span className="text-[13px] text-[#b3a89c]">还没有对应正文</span>}
           </div>
           {refEditorOpen && (
             <div className="mt-3 space-y-2 rounded-xl bg-[#faf6ef] p-3 ring-1 ring-[#ebe2d6]">
@@ -313,5 +351,18 @@ export function OutlineDetails({
         </section>
       </div>
     </aside>
+  );
+}
+
+/**
+ * 对应正文那一枚的绿影（加的那一段，采纳了才算数）：同一枚小签的形状，绿色虚线框、「提议新增」。不可点、没有写入口（同 `LiveGhostRow`）。
+ */
+function RefGhost({ title, faint }: { title: string; faint: boolean }) {
+  const tone = faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  return (
+    <LiveHit ghost={title} className={`inline-flex min-h-7 items-center gap-1.5 rounded-md border border-dashed ${tone} px-2 py-0.5 text-[13px] text-[#2f6b41]`}>
+      <span className="min-w-0">{title}</span>
+      <span className="shrink-0 rounded bg-white/70 px-1 text-[11px]">提议新增</span>
+    </LiveHit>
   );
 }

@@ -16,6 +16,7 @@ import {
 import type { Tensed } from "../types";
 import { PickerHost, usePicker } from "./PickerHost";
 import { restoreScrollProbe } from "./scrollProbe";
+import { OUTLINE_LOCKED } from "../outline/OutlineWorkbench";
 import { VariantA } from "./VariantA";
 import { workTextOf } from "./VariantAWrite";
 
@@ -1062,11 +1063,14 @@ describe("锁", () => {
  * ========================================================================== */
 
 /**
- * 计划节点那四类在**左栏那棵树和中间那条链上**画出来，期间这一页写不动。
+ * 计划节点那四类在**故事线大纲上**画出来（2026-10-06 起；~~左栏那棵树和中间那条链上~~），期间这一页写不动。
  *
  * 夹具里 `l1` 顶层是 [n1 沈砚入巡夜司, n3 青绫私信, n6 当众揭穿]，`n1` 底下挂 `n2`、
  * `n3` 底下挂 `n4`；`l2` 顶层是 [n5, n8]。
  */
+/** 故事线大纲里这个节点那一行（2026-10-06 起故事线就是大纲，`outline/OutlineWorkbench.tsx`；~~左栏节点树那一行、链上那张卡~~）。 */
+const outlineRow = (id: string) => document.querySelector<HTMLElement>(`[role="tree"] [data-outline-row="${id}"]`);
+
 describe("故事计划页 · 节点树上的影子", () => {
   const MINTED = "01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
@@ -1137,7 +1141,9 @@ describe("故事计划页 · 节点树上的影子", () => {
     const added = Array.from(body.querySelectorAll('[data-diff="added"]')).map((one) => one.textContent).join("");
     expect(added).toContain("先查青绫纸");
     expect(body.querySelectorAll('[data-newline="added"]')).toHaveLength(1);
-    expect(screen.queryByLabelText("节点正文")).toBeNull();
+    // 那一框换成了只读的红绿：详情栏里没有能打字的「摘要」框（~~`queryByLabelText("节点正文")`~~：那个名字 2026-10-06 起不在屏幕上了，
+    // 照旧问它的话这一句恒真）。
+    expect(within(screen.getByRole("complementary", { name: "节点详情" })).queryByRole("textbox", { name: "摘要" })).toBeNull();
     // 整页上带增删的字只在那一框和两处正文预览里：名字、别的节点一处都没有。
     for (const one of Array.from(document.querySelectorAll("[data-diff]"))) {
       expect(
@@ -1147,7 +1153,7 @@ describe("故事计划页 · 节点树上的影子", () => {
     }
   });
 
-  /** 节点那一行（左栏那棵树）、链上那张卡（中间那一条）的正文预览：各一处。 */
+  /** 大纲那一行的摘要预览（~~节点那一行（左栏那棵树）、链上那张卡（中间那一条）的正文预览：各一处~~，2026-10-06 换成大纲）。 */
   const nodeBody = () =>
     item({
       id: "nb8",
@@ -1163,34 +1169,31 @@ describe("故事计划页 · 节点树上的影子", () => {
       .map((one) => one.textContent)
       .join("");
 
-  it("改正文：节点那一行的正文预览画 diff，行数照旧一行", () => {
+  it("改正文（摘要）：大纲那一行的摘要预览画 diff，行数照旧一行；真实那一份没动", () => {
     open("plan");
     pick(nodeBody());
-    const rail = screen.getAllByRole("complementary")[0];
-    const previews = Array.from(rail.querySelectorAll("[data-live-preview]"));
-    expect(previews, "左栏节点那一行的正文预览没画 diff").toHaveLength(1);
+    const previews = Array.from(document.querySelectorAll('[role="tree"] [data-live-preview]'));
+    expect(previews, "大纲那一行的摘要预览没画 diff").toHaveLength(1);
+    expect(previews[0].closest("[data-outline-row]")?.getAttribute("data-outline-row")).toBe("n1");
     expect(marked(previews[0], "added")).toContain("先查青绫纸");
     expect(marked(previews[0], "removed")).toContain("不提北衙旧事");
     expect(clampOf(previews[0])).toHaveClass("line-clamp-1");
-  });
-
-  it("改正文：链上那张卡的正文预览画 diff，行数照旧三行", () => {
-    open("plan");
-    pick(nodeBody());
-    const cards = Array.from(document.querySelectorAll("[data-live-preview]")).filter((one) => one.closest("article") !== null);
-    expect(cards, "链上那张卡的正文预览没画 diff").toHaveLength(1);
-    expect(marked(cards[0], "added")).toContain("先查青绫纸");
-    expect(clampOf(cards[0])).toHaveClass("line-clamp-3");
-    // 真实那一份没动。
+    // 摘要那一格这一行显示着、红绿自己就是那句话，不再多一句「改动」。
+    expect(outlineRow("n1")?.querySelector("[data-live-label]")).toBeNull();
     expect(session().planWork.nodes.find((one) => one.id === "n1")?.body).toBe("以夜试入职，不提北衙旧事。");
   });
+
+  /*
+    ~~「改正文：链上那张卡的正文预览画 diff，行数照旧三行」~~：横向卡片 2026-10-06 随故事线换成大纲取消了，正文（摘要）预览只剩大纲
+    那一行（上一条）。
+  */
 
   it("新添：落点后面画绿影，真实的节点一个没多", () => {
     open("plan");
     const before = realNodes();
     pick(addItem());
-    // 左栏那棵树一张、中间那条链一张——同一条提议，两处画的是同一件事。
-    expect(ghosts("新节点").length).toBeGreaterThan(0);
+    // ~~左栏那棵树一张、中间那条链一张~~：只有大纲这一处（2026-10-06）。
+    expect(ghosts("新节点")).toHaveLength(1);
     expect(realNodes()).toEqual(before);
   });
 
@@ -1235,42 +1238,56 @@ describe("故事计划页 · 画着影子的时候写不出去", () => {
       base: { exists: true, id: "n3", title: "青绫私信", descendants: 1, text_ref_count: 0 },
     });
 
-  it("插入位：点了一笔没写出去", async () => {
+  /*
+    ~~「插入位：点了一笔没写出去」~~：插入位随横向卡片 2026-10-06 取消了。大纲里新建是「＋ 节点」和标题里的回车，这两处各问一遍。
+  */
+  it("新建：「＋ 节点」和标题里回车都一笔没写出去，说一句为什么", async () => {
     open("plan");
     const before = session().planWork.nodes.length;
     pick(removeItem());
-    fireEvent.click(screen.getAllByLabelText(/在第 \d+ 个位置插入节点/)[0]);
+    fireEvent.click(within(screen.getByRole("toolbar", { name: "大纲编辑" })).getByRole("button", { name: /节点/ }));
+    const title = within(screen.getByRole("tree", { name: "故事线大纲" })).getByDisplayValue("当众揭穿");
+    fireEvent.keyDown(title, { key: "Enter" });
     await settleWrites();
     expect(session().planWork.nodes.length).toBe(before);
+    expect(screen.getByRole("status")).toHaveTextContent(OUTLINE_LOCKED);
   });
 
-  it("删节点：点了一笔没写出去，连确认框都不弹", async () => {
+  it("删节点：工具栏、详情栏那两颗「删除」都一笔没写出去，连确认框都不弹", async () => {
     open("plan");
     const before = session().planWork.nodes.length;
-    const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     pick(removeItem());
-    const kill = screen.queryAllByLabelText(/^删除节点：/)[0];
-    if (kill !== undefined) fireEvent.click(kill);
+    // 落点选中的就是 n3（有子节点）：没锁着的话这一下会弹「连同 1 个子节点」那个确认框。
+    expect(session().nodeId).toBe("n3");
+    fireEvent.click(within(screen.getByRole("toolbar", { name: "大纲编辑" })).getByRole("button", { name: "删除" }));
+    fireEvent.click(within(screen.getByRole("complementary", { name: "节点详情" })).getByRole("button", { name: "删除" }));
     await settleWrites();
     // 闸在处理器开头，不是「按钮灰了」：确认框一次都不该弹出来。
-    expect(confirm).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
     expect(session().planWork.nodes.length).toBe(before);
-    confirm.mockRestore();
   });
 
-  it("节点标题与正文：敲进去一个字都不落", async () => {
+  it("节点标题与摘要（详情栏、大纲那一行）：敲进去一个字都不落", async () => {
     open("plan");
     pick(removeItem());
-    const title = screen.getByLabelText("节点标题") as HTMLInputElement;
-    const body = screen.getByLabelText("节点正文") as HTMLTextAreaElement;
+    const details = screen.getByRole("complementary", { name: "节点详情" });
+    const title = within(details).getByLabelText("节点标题") as HTMLInputElement;
+    // ~~「节点正文」~~：详情栏那一框 2026-10-06 起叫「摘要」。
+    const body = within(details).getByRole("textbox", { name: "摘要" }) as HTMLTextAreaElement;
     const wasTitle = title.value;
     const wasBody = body.value;
+    expect(title).toHaveAttribute("readonly");
+    expect(body).toHaveAttribute("readonly");
     fireEvent.change(title, { target: { value: "改掉的标题" } });
     fireEvent.change(body, { target: { value: "改掉的正文" } });
+    const row = within(screen.getByRole("tree", { name: "故事线大纲" })).getByDisplayValue("当众揭穿");
+    expect(row).toHaveAttribute("readonly");
+    fireEvent.change(row, { target: { value: "改掉的大纲标题" } });
     await settleWrites();
     const node = session().planWork.nodes.find((one) => one.title === wasTitle);
     expect(node?.title).toBe(wasTitle);
     expect(node?.body).toBe(wasBody);
+    expect(session().planWork.nodes.find((one) => one.id === "n6")?.title).toBe("当众揭穿");
   });
 
   it("删故事线：点了连预检和确认框都不走", async () => {
@@ -2797,17 +2814,25 @@ describe("故事计划页 · 补上没造判据的那几处", () => {
       )
       .sort();
 
-  it("下钻 / 建子节点：点了不多一个节点出来", async () => {
+  /*
+    ~~「下钻 / 建子节点：点了不多一个节点出来」~~：下钻那颗随横向卡片 2026-10-06 取消了。大纲里建子节点、换层级是键盘（Tab / Shift+Tab）和
+    工具栏那几颗；这一条把它们逐个按一遍。
+  */
+  it("缩进、提级、上下移、退格（键盘和工具栏）：一个都不执行，节点逐格不变", async () => {
     open("plan");
     pick(removeItem());
     const before = nodesNow();
-    /*
-      这一颗在没有子节点时是「为〈X〉添加子节点」——按下去 `ensureChildAndDrill` 会**建
-      一个**。有子节点时它只是往下走一层（不写），所以要挑一个没有子节点的：`n6`。
-    */
-    fireEvent.click(screen.getByRole("button", { name: "为当众揭穿添加子节点" }));
+    const tree = screen.getByRole("tree", { name: "故事线大纲" });
+    const title = within(tree).getByDisplayValue("当众揭穿") as HTMLTextAreaElement;
+    act(() => title.focus());
+    for (const key of [{ key: "Tab" }, { key: "Tab", shiftKey: true }, { key: "ArrowUp", altKey: true }, { key: "z", metaKey: true }]) {
+      fireEvent.keyDown(title, key);
+    }
+    const toolbar = screen.getByRole("toolbar", { name: "大纲编辑" });
+    for (const name of ["缩进", "提级", "上移", "下移"]) fireEvent.click(within(toolbar).getByRole("button", { name }));
     await settleWrites();
     expect(nodesNow()).toEqual(before);
+    expect(screen.getByRole("status")).toHaveTextContent(OUTLINE_LOCKED);
   });
 
   it("对应时间：点了连选择器都开不出来", () => {
@@ -2912,17 +2937,27 @@ describe("拖放那几处", () => {
     dataTransfer: { getData: () => nodeId, dropEffect: "move", effectAllowed: "move" },
   });
 
-  it("计划页的放下点：放下去顺序一格没动", async () => {
+  /*
+    ~~放下点那一格（`InsertSlot`）的 `onDrop`~~：横向卡片 2026-10-06 取消了，大纲的拖动是按住圆点（pointer 事件 + 窗口上的监听，不是 HTML
+    拖放）。闸在起拖那一下（`startDrag`）：按下去就说一句，拖不起来——判据是「拖没拖起来」（被拖的那一行压淡），不是「松手之后顺序没动」：
+    松手那一下还有第二道闸（`finishDrag` 开头），只问结果的话拆掉起拖那一道照样绿。
+  */
+  it("大纲的拖动：按住圆点挪出去，拖不起来（那一行不压淡、没有插入线），说一句；松手顺序一格没动", async () => {
     open("plan");
     pick(planRemove());
     const before = session()
       .planWork.nodes.map((one) => `${one.id}/${one.parentId ?? "-"}/${one.position}`)
       .sort();
 
-    // 放下点那一格是按钮外面那个 div（`InsertSlot`），`onDrop` 挂在它身上。
-    const slot = screen.getAllByLabelText(/在第 \d+ 个位置插入节点/)[0].parentElement;
-    if (slot === null) throw new Error("夹具坏了：放下点那一格不在屏幕上");
-    fireEvent.drop(slot, carrying("n6"));
+    const handle = document.querySelector<HTMLElement>('[role="tree"] [data-drag-handle="n6"]');
+    if (handle === null) throw new Error("夹具坏了：当众揭穿那一行的圆点不在大纲里");
+    fireEvent.pointerDown(handle, { button: 0, clientX: 40, clientY: 200 });
+    fireEvent.pointerMove(window, { clientX: 40, clientY: 260 });
+    fireEvent.pointerMove(window, { clientX: 40, clientY: 320 });
+    expect(document.querySelector('[data-node-id="n6"]')).not.toHaveClass("opacity-35");
+    expect(document.querySelector("[data-drop-line]")).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(OUTLINE_LOCKED);
+    fireEvent.pointerUp(window, { clientX: 40, clientY: 320 });
     await settleWrites();
 
     expect(
@@ -3324,16 +3359,15 @@ describe("live 记号那一行只带记号那一种底色（选中 / 常驻那�
     expect(backgrounds(button)).toEqual(["bg-[#fdf7ec]"]);
   });
 
-  it("计划页节点那一行、链上那张卡：删的那一个只有删除那一档的红底（不叠选中的黄、常驻的 #fffdf9 / #fffaf0）", () => {
+  it("故事线大纲那一行：删的那一个只有删除那一档的红底（不叠选中的黄）；它的子节点跟着淡红", () => {
     open("plan");
     pick(removeNode());
     expect(session().nodeId).toBe("n3");
-    const row = Array.from(structure().querySelectorAll("button")).find((one) => (one.textContent ?? "").includes("青绫私信"));
-    expect(row, "节点树上没有青绫私信那一行").toBeDefined();
-    expect(backgrounds(row)).toEqual(["bg-[#f6e0e0]"]);
-    const card = Array.from(document.querySelectorAll("article")).find((one) => (one.textContent ?? "").includes("青绫私信"));
-    expect(card, "链上没有青绫私信那一张").toBeDefined();
-    expect(backgrounds(card)).toEqual(["bg-[#f6e0e0]"]);
+    // ~~节点树那一行、链上那张卡~~：2026-10-06 起只有大纲这一行。
+    expect(backgrounds(outlineRow("n3"))).toEqual(["bg-[#f6e0e0]"]);
+    // 连子树删：南市放火（n4）那一行淡红，比删的那一行浅一档；别的行不带。
+    expect(backgrounds(outlineRow("n4"))).toEqual(["bg-[#f6e0e0]/45"]);
+    expect(backgrounds(outlineRow("n6"))).toEqual([]);
   });
 
   it("关系卡（概念卡上关系那一段）：删的那一张只有删除那一档的红底（不叠白底）", () => {
@@ -3457,74 +3491,77 @@ describe("故事计划页 · 节点详情里的对应正文", () => {
   });
 
   /*
-    节点那一行（左栏那棵树）、链上那张卡（中间那一条）底下那一行小字：这个节点的几段对应正文拼成一行。它是「对应正文」那一格
-    平时显示的地方，同正文预览那两处一样画（CONTROL 10-05：预览行要画）。改之前 = 现在那一行；改之后 = 采纳之后那一行会是的样子。
+    ~~节点那一行（左栏那棵树）、链上那张卡（中间那一条）底下那一行小字：这个节点的几段对应正文拼成一行。它是「对应正文」那一格
+    平时显示的地方，同正文预览那两处一样画（CONTROL 10-05：预览行要画）。改之前 = 现在那一行；改之后 = 采纳之后那一行会是的样子。~~
+  */
+  /*
+    ~~左栏节点那一行、链上那张卡底下那一行小字~~（2026-10-06 换成大纲）：大纲那一行右边那枚「对应正文」小签。live 里它画「旧 → 新」
+    （作者 10-06），改之前 = 现在那一串，改之后 = 采纳之后会是的那一串（口径同原来那一行小字，`outline/liveOutline.ts`）。
   */
   const refLines = () => {
-    const rail = screen.getAllByRole("complementary")[0];
-    const lines = Array.from(document.querySelectorAll<HTMLElement>("[data-live-refs-line]"));
-    return {
-      rail: lines.filter((one) => rail.contains(one)),
-      chain: lines.filter((one) => one.closest("article") !== null),
-      all: lines,
-    };
+    const lines = Array.from(document.querySelectorAll<HTMLElement>('[role="tree"] [data-live-refs-line]'));
+    return { all: lines };
   };
-  const rowTitleOf = (line: HTMLElement) => line.closest("button, article")?.textContent ?? "";
+  const rowIdOf = (line: HTMLElement) => line.closest("[data-outline-row]")?.getAttribute("data-outline-row") ?? null;
+  /** 小签上某一侧：去掉加的（和中间那个箭头）是改之前，去掉删的是改之后。 */
+  const sideOf = (line: Element, side: "before" | "after") => {
+    const copy = line.cloneNode(true) as Element;
+    copy.querySelectorAll(`[data-diff="${side === "before" ? "added" : "removed"}"], [data-arrow], [data-newline]`).forEach((one) => one.remove());
+    return copy.textContent ?? "";
+  };
 
-  it("加：节点那一行、链上那张卡那一行小字各画一处 diff——改之后那一段接在最后，别的节点那一行不画", () => {
+  it("加：大纲那一行的对应正文小签画「旧 → 新」——改之后那一段接在最后，别的节点那一行不画", () => {
     open("plan");
     pick(refItem("plan.node.ref.add", { node_id: "n1" }, {
       id: "ref-new", from_chapter_id: "c3", from_beat_id: null, to_chapter_id: "c3", to_beat_id: null, time_point_id: null,
     }));
-    const { rail, chain, all } = refLines();
-    expect(rail, "左栏节点那一行的对应正文没画 diff").toHaveLength(1);
-    expect(chain, "链上那张卡的对应正文没画 diff").toHaveLength(1);
-    expect(all).toHaveLength(2);
+    const { all } = refLines();
+    expect(all, "大纲那一行的对应正文没画「旧 → 新」").toHaveLength(1);
     for (const line of all) {
-      expect(rowTitleOf(line)).toContain("沈砚入巡夜司");
-      expect(without(line, "added")).toBe("第1章 入司");
-      expect(without(line, "removed")).toBe("第1章 入司、第3章 青绫纸");
+      expect(rowIdOf(line)).toBe("n1");
+      expect(sideOf(line, "before")).toBe("第1章 入司");
+      expect(sideOf(line, "after")).toBe("第1章 入司、第3章 青绫纸");
     }
   });
 
-  it("删：那一段从那一行小字里划掉，别的几段照旧", () => {
+  it("删：那一段从小签上划掉，别的几段照旧", () => {
     open("plan");
     pick(refItem("plan.node.ref.remove", { node_id: "n8", ref_id: "ref-n8-3" }, {}, { node_id: "n8", ref_id: "ref-n8-3" }));
     const { all } = refLines();
-    expect(all.length).toBeGreaterThan(0);
+    expect(all).toHaveLength(1);
     for (const line of all) {
-      expect(rowTitleOf(line)).toContain("青绫辨伪");
-      const before = without(line, "added");
+      expect(rowIdOf(line)).toBe("n8");
+      const before = sideOf(line, "before");
       expect(before).toContain("、第3章 青绫纸 – 第4章 南市、");
-      expect(without(line, "removed")).toBe(before.replace("、第3章 青绫纸 – 第4章 南市", ""));
+      expect(sideOf(line, "after")).toBe(before.replace("、第3章 青绫纸 – 第4章 南市", ""));
     }
   });
 
-  it("删：删的是节点自己的最后一段 → 改之后那一行退回拆解来的那几段（子节点的），不是「尚未对应正文」", () => {
+  it("删：删的是节点自己的最后一段 → 改之后那一串退回拆解来的那几段（子节点的），不是「尚未对应正文」", () => {
     open("plan");
     pick(refItem("plan.node.ref.remove", { node_id: "n1", ref_id: "ref-n1-1" }, {}, { node_id: "n1", ref_id: "ref-n1-1" }));
     const { all } = refLines();
-    expect(all.length).toBeGreaterThan(0);
+    expect(all).toHaveLength(1);
     for (const line of all) {
-      expect(without(line, "added")).toBe("第1章 入司");
-      expect(without(line, "removed")).toBe("第2章 名册");
+      expect(sideOf(line, "before")).toBe("第1章 入司");
+      expect(sideOf(line, "after")).toBe("第2章 名册");
     }
   });
 
-  it("改：那一段在那一行小字里原地换成改后的起止（前 → 后不颠倒）", () => {
+  it("改：那一段在小签上换成改后的起止（前 → 后不颠倒）", () => {
     open("plan");
     pick(refItem("plan.node.ref.update", { node_id: "n8", ref_id: "ref-n8-1" }, {
       from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c2", to_beat_id: null, time_point_id: "t1",
     }));
     const { all } = refLines();
-    expect(all.length).toBeGreaterThan(0);
+    expect(all).toHaveLength(1);
     for (const line of all) {
-      expect(without(line, "added").startsWith("第1章 入司 · 名册、")).toBe(true);
-      expect(without(line, "removed").startsWith("第1章 入司 – 第2章 名册、")).toBe(true);
+      expect(sideOf(line, "before").startsWith("第1章 入司 · 名册、")).toBe(true);
+      expect(sideOf(line, "after").startsWith("第1章 入司 – 第2章 名册、")).toBe(true);
     }
   });
 
-  it("改：只换对应时间（那一行小字上不摆时间）→ 那一行小字不画", () => {
+  it("改：只换对应时间（那枚小签上不摆时间）→ 小签不画", () => {
     open("plan");
     pick(refItem("plan.node.ref.update", { node_id: "n1", ref_id: "ref-n1-1" }, {
       from_chapter_id: "c1", from_beat_id: null, to_chapter_id: "c1", to_beat_id: null, time_point_id: "t1",

@@ -126,7 +126,7 @@ test.describe("line-clamp 压得住", () => {
     }
   });
 
-  test("live 改节点正文（长、好几行）：左栏那一行一行，链上那张卡三行", async ({ page }) => {
+  test("live 改节点正文（长、好几行）：故事线大纲那一行的摘要预览一行", async ({ page }) => {
     const world = await enterLive(page, {
       tool: "propose_plan_node",
       args: {
@@ -141,13 +141,10 @@ test.describe("line-clamp 压得住", () => {
       },
     });
     try {
-      // 节点那一行（左栏那棵树，`line-clamp-1`）、链上那张卡（`line-clamp-3`）：两处正文预览都在画 diff。
-      const row = page.getByRole("complementary").first().locator("[data-live-preview]");
+      // 大纲那一行的摘要预览（`line-clamp-1`）在画 diff。~~左栏那棵树那一行、链上那张卡（`line-clamp-3`）~~：2026-10-06 换成大纲。
+      const row = page.getByRole("tree", { name: "故事线大纲" }).locator("[data-live-preview]");
       await expect(row).toHaveCount(1);
       await expectClamped(row, 1);
-      const card = page.locator("article [data-live-preview]");
-      await expect(card).toHaveCount(1);
-      await expectClamped(card, 3);
       await page.mouse.move(1430, 890);
       await page.screenshot({ path: resolve(SHOTS, "2-live-node-previews.png"), animations: "disabled" });
     } finally {
@@ -181,20 +178,16 @@ test.describe("line-clamp 压得住", () => {
 });
 
 test.describe("live 记号那一行的底色", () => {
-  test("计划页：挪走的那个节点，左栏那一行、链上那张卡都是删除那一档的红底（不是选中的黄、常驻的 #fffdf9）", async ({ page }) => {
+  test("计划页：挪走的那个节点，故事线大纲那一行是删除那一档的红底（不是选中的黄）", async ({ page }) => {
     const world = await enterLive(page, {
       tool: "propose_plan_node",
       args: { action: "move", id: "n1", line_id: null, parent_id: null, after_id: "n3", title: null, body: null, rationale: "底色" },
     });
     try {
-      const rail = page.getByRole("complementary").first();
-      const row = rail.locator("button", { hasText: "沈砚入巡夜司" }).filter({ hasText: "挪走" });
-      await expect(row).toHaveCount(1);
-      // 这一行和那张卡不选中也带着常驻底色（`#fffdf9`），选不选中改之前都盖得住记号；落点选中它这件事在 `live-structure.test.tsx` 里断。
+      // ~~左栏那一行、链上那张卡~~：2026-10-06 起是大纲那一行。落点选中它（选中是黄底），记号那一档盖得住。
+      const row = page.getByRole("tree", { name: "故事线大纲" }).locator('[data-outline-row="n1"]');
+      await expect(row.getByText("挪走")).toBeVisible();
       expect(await backgroundOf(row)).toBe(REMOVED);
-      const card = page.locator("article", { hasText: "沈砚入巡夜司" }).filter({ hasText: "挪走" });
-      await expect(card).toHaveCount(1);
-      expect(await backgroundOf(card)).toBe(REMOVED);
       await page.mouse.move(1430, 890);
       await page.screenshot({ path: resolve(SHOTS, "4-live-node-row-and-card.png"), animations: "disabled" });
     } finally {

@@ -1,5 +1,6 @@
 import {
   createContext,
+  Fragment,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -12,6 +13,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { StoryLineDeleteImpact } from "../api/writes";
+import { markClass } from "../diff";
 import { startAutoScroll } from "../dragAutoScroll";
 import { ulid } from "../ids";
 import { imeComposing } from "../ime";
@@ -19,9 +21,12 @@ import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAt
 import { useSession, type WriteRefusal } from "../session";
 import type { NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
 import { LAYER } from "../layers";
+import { ghostsAfter, liveShadowOf, liveValueMarkOf, type LiveFaint, type LiveGhost, type LiveRowMark, type LiveShadow } from "../liveShadow";
 import { Caret, Glyph, Kicker } from "../ui";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
+import { LiveGhostCapsule, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "../variants/liveShadowUi";
 import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
+import { cameraOf, liveRefsChange } from "./liveOutline";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
 import { OutlineDetails } from "./OutlineDetails";
 import * as model from "./outlineModel";
@@ -119,6 +124,12 @@ type RowContext = {
   caretNodeId: string | null;
   /** live mode 正画着影子：大纲只读。 */
   locked: boolean;
+  /** live mode 那一组兄弟的影子（`liveShadowOf`，按线 + 上级认组）。没在 live 时是空的。 */
+  shadowOf: (lineId: string, parentId: string | null) => LiveShadow;
+  /** 整格换一份那一类（改摘要，`plan.node.body`）在这一行上的记号。 */
+  valueMark: (id: string) => (LiveRowMark & LiveFaint) | undefined;
+  /** 这个节点「对应正文」那枚小签的「旧 → 新」（`plan.node.ref.*`）。 */
+  refsChange: (node: PlanNode) => { before: string; after: string; faint: boolean } | null;
   startDrag: (row: model.OutlineRow, event: ReactPointerEvent<HTMLElement>) => void;
 };
 
@@ -150,15 +161,81 @@ function refsTag(work: Work, node: PlanNode): { text: string; full: string; deri
   return { text, full: names.join("、"), derived: refs.derived };
 }
 
-function OutlineRowView({ row }: { row: model.OutlineRow }) {
+/** 子树跟着一起删的那几行（删的是它们的上级，`plan.node.remove` 连子树）：淡红，比删的那一行本身浅一档。 */
+const CASCADE_TONE = "bg-[#f6e0e0]/45";
+
+/** 行尾那一句短话（「要删掉」「挪走」「改动」），样子同原来节点树那一行。 */
+function LiveLabel({ text }: { text: string }) {
+  return <span data-live-label="" className="shrink-0 self-center rounded bg-white/70 px-1.5 text-[11px] leading-[18px] text-[#7c6f63]">{text}</span>;
+}
+
+/**
+ * live mode 的一行绿影：新添的那一个、挪来的那一个落在这里（`liveShadowOf` 的 `ghosts`）。缩进、圆点的位置和真行一样，圆点换成绿色空心圈；
+ * **不是一行真的记录**——不可编辑、不可拖、没有任何写入口（同 `LiveGhostRow`，采纳了才算数）。正看着的那一条带 `data-live-current`（镜头
+ * 滚到它）。
+ */
+function OutlineGhost({ ghost }: { ghost: LiveGhost & LiveFaint }) {
+  const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  return (
+    <LiveHit ghost={ghost.title} className={`my-0.5 flex w-full items-start rounded-lg border border-dashed ${tone} pr-2 text-[#2f6b41]`}>
+      <span data-live-current={ghost.faint ? undefined : ""} className="flex min-w-0 flex-1 items-center">
+        <span aria-hidden="true" className="w-4 shrink-0" />
+        <span aria-hidden="true" className="grid h-7 w-[18px] shrink-0 place-items-center">
+          <span className="block h-[9px] w-[9px] rounded-full border-[1.5px] border-[#3f8a58]" />
+        </span>
+        <span className="ml-1.5 min-w-0 flex-1 truncate py-0.5 text-[14.5px] leading-6">{ghost.title || "未命名节点"}</span>
+        <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]">{ghost.moved ? "挪到这里" : "提议新增"}</span>
+      </span>
+    </LiveHit>
+  );
+}
+
+/** 对应正文那枚小签在 live 里的样子：改之前那一串划掉（红），→，改之后那一串（绿）。不截断——要看清改成了什么。 */
+function LiveRefsTag({ change }: { change: { before: string; after: string } }) {
+  return (
+    <span className={`${REFS_TAG} whitespace-normal py-0.5 text-[11.5px] leading-[18px]`}>
+      <Glyph name="file" className="shrink-0 text-[10px]" />
+      <LiveHit>
+        <span data-live-refs-line="">
+          <span data-diff="removed" className={markClass("removed")}>{change.before}</span>
+          <span aria-hidden="true" data-arrow="" className="px-1 opacity-60">→</span>
+          <span data-diff="added" className={markClass("added")}>{change.after}</span>
+        </span>
+      </LiveHit>
+    </span>
+  );
+}
+
+function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; cascade?: boolean }) {
   const ctx = useRowCtx();
   const { node, depth, number, hasChildren, collapsed, matched, children } = row;
   const selected = ctx.selectedId === node.id;
-  const editingSummary = ctx.editingSummaryId === node.id;
+  // 画着影子时不开摘要框（打不进字，开着反倒把预览那一行的 diff 盖掉）。
+  const editingSummary = ctx.editingSummaryId === node.id && !ctx.locked;
   const color = ctx.lineColor(node.lineId);
   const bullet = toneAt(BULLET_SIZE, depth);
   const time = ctx.show.time ? timeTag(ctx.work, node) : null;
-  const refs = ctx.show.refs ? refsTag(ctx.work, node) : null;
+  /*
+    live mode（作者 10-06：「合并前必须补齐 live mode 的对比」）。影子照原来那棵节点树的问法（`liveShadowOf`，按线 + 上级认组）：这一行
+    问它自己那一组（`mine`：它自己的记号、排在它后面的绿影），再问它底下那一组（`below`：那一组最前的绿影——那一组没有真行可挂时只有
+    这里问得到）。**只画这一行显示的那几格**（作者定过的规矩）：标题、摘要预览（显示摘要时）、对应正文小签（显示对应正文时）；改了却
+    没显示的那一格，这一行只靠底色和「改动」说被动了。
+  */
+  const mine = ctx.shadowOf(node.lineId, node.parentId);
+  const below = ctx.shadowOf(node.lineId, node.id);
+  const valueMark = ctx.valueMark(node.id);
+  const refsChange = ctx.refsChange(node);
+  const mark = mine.rows[node.id] ?? valueMark ?? (refsChange === null ? undefined : { of: "changed" as const, fields: [], faint: refsChange.faint });
+  const titleDiff = mark?.of === "changed" ? mark.fields.find((one) => one.key === "title") : undefined;
+  const removing = mark?.of === "removed";
+  /** 它底下那几行跟着淡红：删的是这一行（连子树）、或它的上级。挪走不算——子树跟着它一起挪过去。 */
+  const doomed = cascade || (mark?.of === "removed" && !mark.moved);
+  const shownDiff =
+    titleDiff !== undefined || (valueMark !== undefined && ctx.show.summary) || (refsChange !== null && ctx.show.refs);
+  const label = liveMarkLabel(mark) ?? (mark?.of === "changed" && !shownDiff ? "改动" : undefined);
+  const refsLive = refsChange !== null && ctx.show.refs;
+  const refs = ctx.show.refs && !refsLive ? refsTag(ctx.work, node) : null;
+  const headGhosts = collapsed ? [] : ghostsAfter(below, null);
   return (
     <div
       role="treeitem"
@@ -170,6 +247,8 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
     >
       <div
         data-outline-row={node.id}
+        data-live-mark={mark?.of}
+        data-live-current={mark !== undefined && !mark.faint ? "" : undefined}
         // 行本身可以拿焦点（不进 Tab 顺序）：点在行上、Esc 退出编辑之后，键盘还在大纲里，⌘Z 归大纲。
         tabIndex={-1}
         aria-current={ctx.caretNodeId === node.id ? "true" : undefined}
@@ -178,8 +257,20 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
           if (event.target instanceof HTMLTextAreaElement) return;
           ctx.select(node.id);
         }}
+        /*
+          有 live 记号就只给记号那一套底色（同原来节点树那一行：选中的黄、悬停的底色不叠上来，叠写的话谁赢看样式表里谁在后面——
+          10-05 真浏览器量过，挪走的那一行该是红底，量出来是选中的黄）。
+        */
         className={`group/row relative isolate flex items-start rounded-lg pr-2 outline-none transition-colors ${
-          selected ? "bg-[#fbf0d9] shadow-[inset_0_0_0_1px_rgba(214,170,94,0.35)]" : ctx.dragId === null ? "hover:bg-[#f1ebe3]" : ""
+          mark !== undefined
+            ? liveMarkClass(mark)
+            : cascade
+              ? CASCADE_TONE
+              : selected
+                ? "bg-[#fbf0d9] shadow-[inset_0_0_0_1px_rgba(214,170,94,0.35)]"
+                : ctx.dragId === null
+                  ? "hover:bg-[#f1ebe3]"
+                  : ""
         } ${matched ? "" : "opacity-45"}`}
       >
         {/*
@@ -229,8 +320,17 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
             时间、对应正文那两枚小签平时排在标题右边（最多占四成多一点，长了截断、悬停看全）。大纲窄过 520（换到右边那一格、拖窄了，
             `paneFit.ts`；两枚常见的小签要两百来宽，四成多一点在这个宽度以下就不够了）右边放不下，它们折到标题底下自己一行，不截断。
           */}
-          <div className="flex min-w-0 items-start gap-2 @max-[520px]/outline:flex-wrap @max-[520px]/outline:gap-y-0.5">
+          <div className={`flex min-w-0 items-start gap-2 @max-[520px]/outline:flex-wrap @max-[520px]/outline:gap-y-0.5 ${refsLive ? "flex-wrap gap-y-0.5" : ""}`}>
             <span className={`shrink-0 pt-px text-[12px] leading-6 tabular-nums ${toneAt(NUMBER_TONE, depth)}`}>{number}</span>
+            {titleDiff !== undefined || removing ? (
+              /*
+                改标题：标题那一格原地画逐字 diff（红删绿增）；要删掉 / 挪走：标题划一道（`LiveName`，同原来节点树那一行）。都不是框——画着
+                影子时本来就打不进字，而且 textarea 里的字划不了线（Chrome 不给输入框的内容画 text-decoration，只挂类名是假的）。
+              */
+              <div data-live-title="" className={`min-w-0 flex-1 whitespace-pre-wrap break-words leading-6 ${toneAt(TITLE_TONE, depth)}`}>
+                <LiveName mark={mark} title={node.title} />
+              </div>
+            ) : (
             <textarea
               ref={(element) => ctx.register(node.id, "title", element)}
               aria-label={`${number} 标题`}
@@ -245,8 +345,15 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
               onKeyDown={(event) => ctx.onTitleKey(row, event)}
               className={`min-w-0 flex-1 resize-none overflow-hidden bg-transparent leading-6 outline-none [field-sizing:content] placeholder:font-normal placeholder:text-[#c7bbae] ${toneAt(TITLE_TONE, depth)}`}
             />
-            {(time !== null || refs !== null) && (
-              <span className="flex max-w-[46%] shrink-0 items-center gap-1.5 pt-[3px] @max-[520px]/outline:max-w-full @max-[520px]/outline:basis-full @max-[520px]/outline:flex-wrap @max-[520px]/outline:pt-0">
+            )}
+            {label !== undefined && <LiveLabel text={label} />}
+            {(time !== null || refs !== null || refsLive) && (
+              <span
+                className={`flex max-w-[46%] shrink-0 items-center gap-1.5 pt-[3px] @max-[520px]/outline:max-w-full @max-[520px]/outline:basis-full @max-[520px]/outline:flex-wrap @max-[520px]/outline:pt-0 ${
+                  // 对应正文在画「旧 → 新」：两枚小签折到标题底下自己一行，不截断。
+                  refsLive ? "max-w-full basis-full flex-wrap pt-0" : ""
+                }`}
+              >
                 {time !== null && (
                   <span
                     title={time.derived ? `对应时间（取自子节点）：${time.text}` : `对应时间：${time.text}`}
@@ -265,6 +372,7 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
                     <span className="truncate">{refs.text}</span>
                   </span>
                 )}
+                {refsLive && refsChange !== null && <LiveRefsTag change={refsChange} />}
               </span>
             )}
           </div>
@@ -283,15 +391,18 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
               }}
               className="mb-1 mt-0.5 block min-h-[42px] w-full resize-none rounded-md border border-[#e6d6bb] bg-[#fffdf9] px-2 py-1 text-[13px] leading-5 text-[#6a5f55] outline-none [field-sizing:content] placeholder:text-[#c2b5a7] focus:border-[#d2ad6b]"
             />
-          ) : ctx.show.summary && node.body.trim() !== "" ? (
+          ) : ctx.show.summary && (node.body.trim() !== "" || valueMark !== undefined) ? (
             <p
               onClick={() => ctx.openSummary(node.id)}
               title="点一下改摘要（Shift+回车）"
               className="mb-0.5 line-clamp-1 cursor-text text-[13px] leading-5 text-[#9b8f84]"
             >
-              {node.body}
+              {/* 改摘要（`plan.node.body`）：这一行摘要预览画那一整段的 diff，从改动那一行起，行数照旧一行（同原来节点树那一行）。 */}
+              <LiveValuePreview subject={node.id} oneLine>
+                {node.body}
+              </LiveValuePreview>
             </p>
-          ) : selected && ctx.show.summary ? (
+          ) : selected && ctx.show.summary && !ctx.locked ? (
             <button
               type="button"
               tabIndex={-1}
@@ -303,15 +414,22 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
           ) : null}
         </div>
       </div>
-      {children.length > 0 && (
+      {(children.length > 0 || headGhosts.length > 0) && (
         <div role="group" className="relative" style={{ paddingLeft: INDENT }}>
           {/* 竖向引导线：落在上一层圆点的正下方，把这一组子节点连到它们的父节点上。 */}
           <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 top-0 w-px bg-[#e2d8cc]" style={{ left: 24.5 }} />
+          {headGhosts.map((ghost, at) => (
+            <OutlineGhost key={`head-${at}`} ghost={ghost} />
+          ))}
           {children.map((child) => (
-            <OutlineRowView key={child.node.id} row={child} />
+            <OutlineRowView key={child.node.id} row={child} cascade={doomed} />
           ))}
         </div>
       )}
+      {/* 排在这一行（连同它的子树）后面的绿影：同一组的下一个位置。绿影没有自己的行 id，「摆在谁后面」只能由真行这一头问。 */}
+      {ghostsAfter(mine, node.id).map((ghost, at) => (
+        <OutlineGhost key={`after-${at}`} ghost={ghost} />
+      ))}
     </div>
   );
 }
@@ -602,8 +720,34 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
 
   const [lineFilter, setLineFilter] = useState<string | null>(null);
   const [fold, setFold] = useState<model.FoldState>(() => ({ nodes: new Set(), lines: new Set() }));
-  const collapsed = fold.nodes;
-  const collapsedLines = fold.lines;
+  /*
+    live mode（作者 10-06 第二步：「合并前必须补齐 live mode 的对比」）。影子照原来那棵节点树的算法（`liveShadowOf`，按线 + 上级认一组
+    兄弟），一次渲染里同一组只算一遍。没在 live 时 `liveShadowOf` 交回空的那一份，什么都不画。
+  */
+  const layers = session.liveLayers;
+  const nameOf = (id: string): string | undefined => model.findNode(present, id)?.title;
+  const shadows = new Map<string, LiveShadow>();
+  const shadowOf = (lineId: string, parentId: string | null): LiveShadow => {
+    const key = `${lineId}/${parentId ?? ""}`;
+    let found = shadows.get(key);
+    if (found === undefined) {
+      found = liveShadowOf(layers, { in: "planNodes", lineId, parentId }, nameOf);
+      shadows.set(key, found);
+    }
+    return found;
+  };
+  /*
+    镜头（`cameraOf`）叠在作者的折叠上：live 正看着的那一条要看得见的那几层临时当成摊开、它那条线临时摊开，只看一条线而它在另一条线上
+    就临时看它那条线。**作者那一份（`fold`、`lineFilter`）一格不改**——live 一收，屏幕回到作者自己折的样子。
+  */
+  const camera = useMemo(() => cameraOf(present.nodes, session.liveTarget), [present.nodes, session.liveTarget]);
+  const collapsed = camera.open.size === 0 ? fold.nodes : new Set([...fold.nodes].filter((id) => !camera.open.has(id)));
+  const collapsedLines =
+    camera.lineId === null || !fold.lines.has(camera.lineId) ? fold.lines : new Set([...fold.lines].filter((id) => id !== camera.lineId));
+  const viewFilter =
+    lineFilter !== null && camera.lineId !== null && camera.lineId !== lineFilter && lines.some((line) => line.id === camera.lineId)
+      ? camera.lineId
+      : lineFilter;
   const [show, setShow] = useState<Show>({ summary: true, time: true, refs: true });
   const [query, setQuery] = useState("");
   const [pinned, setPinned] = useState<ReadonlySet<string>>(() => new Set());
@@ -676,17 +820,17 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   };
 
   const searching = query.trim() !== "";
-  const shownLines = lineFilter === null ? lines : lines.filter((line) => line.id === lineFilter);
+  const shownLines = viewFilter === null ? lines : lines.filter((line) => line.id === viewFilter);
   const treeOf = (lineId: string) => model.outlineRows(present, lineId, { collapsed, query, keep: pinned });
   const trees = new Map(shownLines.map((line) => [line.id, treeOf(line.id)]));
   /** 屏幕上从上到下的顺序：↑↓ 走行、退格删完光标落到上一个，都按这个走。收起的线不算。 */
   const flat = shownLines.flatMap((line) =>
-    lineFilter === null && collapsedLines.has(line.id) && !searching ? [] : model.flattenRows(trees.get(line.id) ?? []),
+    viewFilter === null && collapsedLines.has(line.id) && !searching ? [] : model.flattenRows(trees.get(line.id) ?? []),
   );
   const hits = searching
     ? present.nodes.filter((node) => shownLines.some((line) => line.id === node.lineId) && model.matchesQuery(node, query)).length
     : 0;
-  const grouped = lineFilter === null;
+  const grouped = viewFilter === null;
   const shownLineIds = shownLines.map((line) => line.id);
   const foldOne = model.foldOneLevel(present, shownLineIds, grouped, fold);
   const unfoldOne = model.unfoldOneLevel(present, shownLineIds, grouped, fold);
@@ -711,6 +855,8 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   useEffect(() => {
     if (selectedId === followed.current) return;
     followed.current = selectedId;
+    // live 把选中带过来的（落点选中提议说的那个节点）：摊开、切线、滚动都归镜头（临时的），这里不动作者的折叠。
+    if (session.liveTarget !== null) return;
     const node = selectedId === null ? undefined : model.findNode(present, selectedId);
     if (node === undefined) return;
     const above = new Set<string>();
@@ -729,6 +875,19 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       treeRef.current?.querySelector<HTMLElement>(`[data-outline-row="${node.id}"]`)?.scrollIntoView?.({ block: "nearest" }),
     );
   }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** 镜头滚到那一行：live 跳到一条提议、或那一条的影子刚画出来时。落点选中的那个节点那一行；新添的那一个不在书里，滚到正看着的那一行绿影。 */
+  const cameraKey = session.liveTarget?.itemId ?? null;
+  useEffect(() => {
+    if (cameraKey === null) return;
+    const frame = window.requestAnimationFrame(() => {
+      const tree = treeRef.current;
+      if (tree === null) return;
+      const row = camera.focus === null ? null : tree.querySelector<HTMLElement>(`[data-outline-row="${camera.focus}"]`);
+      (row ?? tree.querySelector<HTMLElement>("[data-live-current]"))?.scrollIntoView?.({ block: "center" });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [cameraKey, camera]);
 
   const pin = (id: string) => {
     if (searching) setPinned((current) => new Set(current).add(id));
@@ -1049,6 +1208,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     onSummaryKey,
     openSummary: (id) => {
       select(id);
+      if (blocked()) return;
       requestFocus({ id, field: "body", caret: "end" });
     },
     endTyping: () => {
@@ -1057,6 +1217,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     dragId: drag?.id ?? null,
     caretNodeId,
     locked,
+    shadowOf,
+    valueMark: (id) => liveValueMarkOf(layers, id),
+    refsChange: (node) => (layers.length === 0 ? null : liveRefsChange(work, node, layers)),
     startDrag: (row, event) => startDrag(row, event),
     closeSummary: (id) => {
       // 结构变了这一行会重挂，旧的那个框失焦——那不是作者要退出；新挂上的那个框接着拿焦点，就别收。
@@ -1331,6 +1494,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const capsuleTone = (active: boolean) =>
     active ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white/70 text-[#655a51] ring-1 ring-[#e4ddd5] hover:bg-white hover:ring-[#c8b9a8]";
   const countOf = (lineId: string) => present.nodes.filter((node) => node.lineId === lineId).length;
+  const lineShadow = liveShadowOf(layers, { in: "storyLines" }, (id) => present.lines.find((one) => one.id === id)?.title);
 
   const rail = (
     <>
@@ -1338,29 +1502,50 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       <div className="flex flex-col gap-1.5">
         <button
           type="button"
-          aria-pressed={lineFilter === null}
+          aria-pressed={viewFilter === null}
           onClick={() => setLineFilter(null)}
-          className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${capsuleTone(lineFilter === null)}`}
+          className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${capsuleTone(viewFilter === null)}`}
         >
           <span className="min-w-0 flex-1 truncate">全部</span>
           <span className="text-[11px] tabular-nums opacity-60">{present.nodes.length}</span>
         </button>
-        {lines.map((line) => (
-          <button
-            key={line.id}
-            type="button"
-            aria-pressed={lineFilter === line.id}
-            onClick={() => {
-              setLineFilter(line.id);
-              session.setLineId(line.id);
-            }}
-            className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${capsuleTone(lineFilter === line.id)}`}
-          >
-            <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: line.color }} />
-            <span className="min-w-0 flex-1 truncate">{line.title}</span>
-            <span className="text-[11px] tabular-nums opacity-60">{countOf(line.id)}</span>
-          </button>
+        {/*
+          故事线那四类提议（加、删、改名、挪）的影子画在胶囊上（同原来那一栏：原位那颗罩红 / 改名逐字，新位置插一颗绿影胶囊）。线的主显示处
+          就是这一颗；大纲里那条线的抬头是同一个名字的回声，不追（CONTROL 10-05 定的口径）。
+        */}
+        {ghostsAfter(lineShadow, null).map((ghost, at) => (
+          <LiveGhostCapsule key={`line-ghost-head-${at}`} ghost={ghost} />
         ))}
+        {lines.map((line) => {
+          const mark = lineShadow.rows[line.id];
+          const label = liveMarkLabel(mark);
+          return (
+            <Fragment key={line.id}>
+              <button
+                type="button"
+                data-live-mark={mark?.of}
+                aria-pressed={viewFilter === line.id}
+                onClick={() => {
+                  setLineFilter(line.id);
+                  session.setLineId(line.id);
+                }}
+                className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${
+                  mark === undefined ? capsuleTone(viewFilter === line.id) : `${liveMarkClass(mark)} text-[#655a51]`
+                }`}
+              >
+                <span className="h-2 w-2 shrink-0 rounded-full" style={{ backgroundColor: line.color }} />
+                <span className="min-w-0 flex-1 truncate">
+                  <LiveName mark={mark} title={line.title} />
+                </span>
+                {label !== undefined && <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{label}</span>}
+                <span className="text-[11px] tabular-nums opacity-60">{countOf(line.id)}</span>
+              </button>
+              {ghostsAfter(lineShadow, line.id).map((ghost, at) => (
+                <LiveGhostCapsule key={`line-ghost-${line.id}-${at}`} ghost={ghost} />
+              ))}
+            </Fragment>
+          );
+        })}
       </div>
       <NewStoryLineField className="mt-4" onCreate={createLine} />
     </>
@@ -1414,7 +1599,10 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
 
   const lineBody = (line: StoryLine) => {
     const rows = trees.get(line.id) ?? [];
-    if (rows.length > 0) return rows.map((row) => <OutlineRowView key={row.node.id} row={row} />);
+    // 这条线顶层那一组最前的绿影：它前面没有真行可挂，只有这里问得到。空线上新添第一个也画在这里（不画「从这里写第一个」那一行）。
+    const head = ghostsAfter(shadowOf(line.id, null), null).map((ghost, at) => <OutlineGhost key={`root-${at}`} ghost={ghost} />);
+    if (rows.length > 0) return [...head, ...rows.map((row) => <OutlineRowView key={row.node.id} row={row} />)];
+    if (head.length > 0) return head;
     if (searching) return <p className="py-2 pl-[34px] text-[13px] text-[#b3a89c]">这条线上没有搜到。</p>;
     return (
       <button

@@ -175,7 +175,8 @@ test("自查 · 计划节点：改正文画在节点详情的正文框里，打�
   await expect(body.locator('[data-diff="added"]').first()).toBeVisible();
   await expect(body).toContainText("先查青绫纸");
   await expect(body.locator('[data-newline="added"]')).toHaveCount(1);
-  await expect(page.getByLabel("节点正文", { exact: true })).toHaveCount(0);
+  // ~~「节点正文」~~：详情栏那一框 2026-10-06 起叫「摘要」；有 diff 时那一框整块换成只读的红绿，没有能打字的框。
+  await expect(page.getByRole("complementary", { name: "节点详情" }).getByRole("textbox", { name: "摘要", exact: true })).toHaveCount(0);
   await page.mouse.move(1430, 890);
   await page.screenshot({ path: resolve(SHOTS, "4-plan-node-body.png"), animations: "disabled" });
 });
@@ -265,7 +266,7 @@ async function shownInClamp(preview: ReturnType<Page["locator"]>, kind: "added" 
   }, kind);
 }
 
-test("收尾 · 计划节点：改正文，链上那张卡、节点那一行的正文预览有红绿，行数照旧", async ({ page, world }) => {
+test("收尾 · 计划节点：改正文，故事线大纲那一行的摘要预览有红绿，行数照旧", async ({ page, world }) => {
   proposeToolRounds(world, {
     threadId: "e2e-live-node-preview",
     chapterId: "c3",
@@ -290,14 +291,7 @@ test("收尾 · 计划节点：改正文，链上那张卡、节点那一行的�
   await enterLive(page);
   await expect(page.locator("[data-live-node-body] [data-diff='added']").first()).toBeVisible();
 
-  // —— 链上那张卡（中间那一条）：预览那一格有红有绿，都在露出来的三行里。——
-  const card = page.locator("article [data-live-preview]");
-  await expect(card).toHaveCount(1);
-  await expect(card.locator('[data-diff="added"]').first()).toBeVisible();
-  await expect(card.locator('[data-diff="removed"]').first()).toBeVisible();
-  await expect(card.locator('[data-diff="added"]')).toContainText(["先查青绫纸"]);
-  expect(await shownInClamp(card, "added")).toBe(true);
-  expect(await shownInClamp(card, "removed")).toBe(true);
+  // ~~链上那张卡（中间那一条）~~：横向卡片 2026-10-06 随故事线换成大纲取消了，摘要预览只剩大纲那一行（下面）。
   /*
     行数照旧——**照旧的意思是跟不在 live 时一样**。~~这两处写的是 `block line-clamp-*`，`block` 在样式表里排在后面、顶掉了
     `display: -webkit-box`，行数限制在真浏览器里本来就没生效……这一单没动它，报告里交 CONTROL~~——10-05 fe 删了那几处的 `block`，
@@ -305,9 +299,10 @@ test("收尾 · 计划节点：改正文，链上那张卡、节点那一行的�
     那一格露出来的那几行里。
   */
 
-  // —— 节点那一行（左栏那棵树）：同一份，行数照旧一行。——
-  const row = page.getByRole("complementary").first().locator("[data-live-preview]");
+  // —— 大纲那一行（~~左栏那棵树~~）：预览那一格有红有绿，都在露出来的那一行里。——
+  const row = page.getByRole("tree", { name: "故事线大纲" }).locator('[data-outline-row="n1"] [data-live-preview]');
   await expect(row).toHaveCount(1);
+  await expect(row.locator('[data-diff="added"]')).toContainText(["先查青绫纸"]);
   expect(await shownInClamp(row, "added")).toBe(true);
   expect(await shownInClamp(row, "removed")).toBe(true);
   await page.mouse.move(1430, 890);

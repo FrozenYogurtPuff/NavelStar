@@ -503,7 +503,7 @@ describe("笔记那一段：手动加的、浮窗开着的，一样东西一行�
 describe("故事线里选中的那个节点进「上下文」", () => {
   /** 去故事计划 → 故事线（大纲），在大纲里点进这个节点的标题。 */
   function selectInOutline(title: string) {
-    fireEvent.click(screen.getByRole("button", { name: "故事计划", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "故事计划" }));
     const tree = screen.getByRole("tree", { name: "故事线大纲" });
     act(() => (within(tree).getByDisplayValue(title) as HTMLTextAreaElement).focus());
   }
@@ -527,7 +527,7 @@ describe("故事线里选中的那个节点进「上下文」", () => {
     expect(rowOf("plan:n6")).toBeNull();
     expect(row("plan:n5")).not.toBeNull();
 
-    fireEvent.click(screen.getByRole("button", { name: "创作", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "创作" }));
     expect(session().nodeId).toBe("n5");
     enterLiveThread();
     openCard();

@@ -1,32 +1,17 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
-  ancestorsOf,
   chapterLabel,
-  childrenOf,
   conceptText,
   conceptTitle,
-  derivedTextRefs,
-  derivedTimeRange,
-  nodeById,
-  nodeMention,
-  nodeNumber,
-  planNodeAtCaret,
   pointRank,
   project,
   relationLabel,
   relationsOf,
-  rootNodesOf,
-  spanLabel,
-  spanMention,
-  subtreeOutsideOwn,
-  subtreeTimeOutsideOwn,
-  timeAt,
-  timeNodeById,
   timePointsOf,
   timeTitle,
 } from "../model";
-import { exportManuscriptText, type StoryLineDeleteImpact } from "../api/writes";
+import { exportManuscriptText } from "../api/writes";
 import { HistoryPanel } from "../history/HistoryPanel";
 import { manuscriptCharacterCount } from "../manuscript";
 import {
@@ -49,16 +34,16 @@ import {
   type WorkReplacedNotice,
 } from "../history/restoreNotice";
 import { LAYER } from "../layers";
-import { conceptGhostsOf, ghostsAfter, liveFieldsOf, liveShadowOf, liveValueMarkOf, liveValueOf, NO_SHADOW, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveLayer, type LiveRowMark, type LiveShadow } from "../liveShadow";
+import { conceptGhostsOf, ghostsAfter, liveFieldsOf, liveShadowOf, liveValueMarkOf, type LiveConceptGhost, type LiveFaint, type LiveGhost, type LiveRowMark } from "../liveShadow";
 import type { LivePaint } from "../liveTarget";
-import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostCapsule, LiveGhostCard, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel, LiveValuePreview } from "./liveShadowUi";
+import { LiveCell, liveChangedLabel, LiveCharDiff, LiveGhostRow, LiveHit, LiveName, liveMarkClass, liveMarkLabel } from "./liveShadowUi";
 import { PreviewManuscript } from "./PreviewManuscript";
 import { MaterialCardLayout } from "./CardLayout";
 import { ProposedCard } from "./ProposedCard";
 import { useSession } from "../session";
 import { OutlineWorkbench } from "../outline/OutlineWorkbench";
-import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
-import { Caret, Chevron, Glyph, Kicker, Plus, Rule, Tag, TinyButton } from "../ui";
+import type { Concept, Material, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
+import { Caret, Glyph, Rule, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
 import { CollabDock, CollabPaneSlot } from "./CollabDock";
 import { FloatWindows } from "./FloatWindows";
@@ -69,7 +54,7 @@ import {
   type DocumentEditorController,
   useDocumentEditorMode,
 } from "./DocumentEditorMode";
-import { NewStoryLineField, NO_STORY_LINES_YET, WorkTitleField } from "./Onboarding";
+import { WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
 import { TensedEditor } from "./TensedEditor";

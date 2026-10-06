@@ -4087,8 +4087,8 @@ function SessionState({
       describe: { scope: "计划树", subject: stored.title, action: "create" },
     });
     /**
-     * **同步返回 id。** `ensureChildAndDrill` 建完子节点当场选中并下钻，改成等
-     * 服务端发号手感就垮了。id 由前端发号（ULID，与服务端 `_validate_id` 认的
+     * **同步返回 id。** 大纲回车建完当场把光标放进去打字（~~`ensureChildAndDrill` 建完子节点当场选中并下钻~~，横向卡片 2026-10-06
+     * 取消了），改成等服务端发号手感就垮了。id 由前端发号（ULID，与服务端 `_validate_id` 认的
      * 是同一套字母表），`send` 里不等任何东西。
      */
     return id;

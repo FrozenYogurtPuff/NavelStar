@@ -91,21 +91,23 @@ test("AI 加一段对应正文：卡上那一句 → live 里节点详情有绿�
   await expect(page.getByRole("textbox", { name: "节点标题" })).toHaveValue("当众揭穿");
   // 真实的那一列照旧空着：绿影不是一行真的对应正文。
   await expect(refs.locator("[data-text-ref]")).toHaveCount(0);
-  // 节点那一行、链上那张卡那一行小字（对应正文那一格平时显示的地方）也画：改之前「尚未对应正文」，改之后是这一段。
-  const refLines = page.locator("[data-live-refs-line]");
+  // 大纲那一行的对应正文小签（对应正文那一格平时显示的地方，~~节点那一行、链上那张卡那一行小字~~）也画「旧 → 新」：改之前「尚未对应
+  // 正文」，改之后是这一段。
+  const refLines = page.getByRole("tree", { name: "故事线大纲" }).locator("[data-live-refs-line]");
+  await expect(refLines).toHaveCount(1);
   await expect(refLines.first()).toBeVisible();
   const sides = await refLines.evaluateAll((lines) =>
     lines.map((line) => {
       const strip = (side: string) => {
         const copy = line.cloneNode(true) as Element;
-        copy.querySelectorAll(`[data-diff="${side}"], [data-newline]`).forEach((one) => one.remove());
+        copy.querySelectorAll(`[data-diff="${side}"], [data-arrow], [data-newline]`).forEach((one) => one.remove());
         return copy.textContent;
       };
       return [strip("added"), strip("removed")];
     }),
   );
   for (const side of sides) expect(side).toEqual(["尚未对应正文", SPAN]);
-  const refRow = refLines.first().locator("xpath=ancestor::*[self::button or self::article][1]");
+  const refRow = refLines.first().locator("xpath=ancestor::*[@data-outline-row][1]");
   await refRow.scrollIntoViewIfNeeded();
   await page.mouse.move(1430, 890);
   await refRow.screenshot({ path: resolve(SHOTS, "2b-live-row.png"), animations: "disabled" });
