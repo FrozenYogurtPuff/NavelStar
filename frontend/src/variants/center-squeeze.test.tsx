@@ -497,6 +497,16 @@ describe("糊着的那一格叠一张「显示不下」的牌子", () => {
     await expectNoNotice();
   });
 
+  it("换过位置：正文在右边那一格挤窄 → 同一张牌子（叠在右边那一格上）；拉宽 → 没了", async () => {
+    act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
+    mount("write");
+    resize(writeColumn(), MIN_VISIBLE_CENTER_WIDTH - 1);
+    isVeiled(writeColumn());
+    await expectNotice(writeColumn());
+    resize(writeColumn(), MIN_VISIBLE_CENTER_WIDTH + 100);
+    await expectNoNotice();
+  });
+
   it("换过位置：中间的协作栏挤窄 → 同一张牌子、同一句话；拉宽 → 没了", async () => {
     act(() => setAppearance({ panesSwapped: true, rightWidthSwapped: 700 }));
     mount("write");

@@ -13,8 +13,11 @@ import { createPortal, flushSync } from "react-dom";
  *   在同一个微任务检查点里回调，这里再 `flushSync` 一次——都在这一帧画之前。位置在挂上那一下（布局效果里）量，之后那一块挪了 / 变宽窄了
  *   每帧跟着量。
  * - **读屏念一次**：牌子是 `role="status"`，糊上那一下挂上、念一次；之后只是挪位置，字不变，不会每帧念。
- * - **只给最外面那一块**：糊着的那一块里面要是还有一块也糊着，只摆外面那张。`data-squeeze-quiet` 的那一块不摆（它旁边另有一块糊着、
- *   牌子摆在那一块上：大纲换到右边时顶上那条抬头，细细一条，摆不下也用不着第二张）。
+ * - **`data-squeeze-quiet` 的那一块不摆**：它旁边另有一块一起糊着、牌子摆在那一块上（大纲换到右边时顶上那条抬头，细细一条，摆不下也
+ *   用不着第二张）。
+ * - ~~只给最外面那一块（糊着的里面还有一块糊着只摆外面那张）~~：今天没有套着糊的——中间那一格和右边那一块、总览和那一块，都是「换没换
+ *   位置」二选一（`fit.squeezed && panesSwapped` / `&& !panesSwapped`），变异拆掉那一道一条测试都不红。走不到的分支不留；真有一天套着
+ *   糊，里面那一块也会有一张（各自叠在各自那一块上，不会糊、不会挡拖线）。
  */
 /*
   牌子上就这一句，一字不改（作者 10-06 改定：「这一块太窄，显示不下；拖宽这一栏或把窗口放大，就会恢复 -> 拓宽本栏宽度以完整显示」）。
@@ -22,12 +25,9 @@ import { createPortal, flushSync } from "react-dom";
 */
 export const SQUEEZE_NOTICE = "拓宽本栏宽度以完整显示";
 
-/** 此刻该摆牌子的那几块：带 `data-squeezed`、不安静、不在另一块糊着的里面。按页面上的先后。 */
+/** 此刻该摆牌子的那几块：带 `data-squeezed`、不安静。按页面上的先后。 */
 function veiledNow(): HTMLElement[] {
-  const all = [...document.querySelectorAll<HTMLElement>("[data-squeezed]")];
-  return all.filter(
-    (one) => !one.hasAttribute("data-squeeze-quiet") && !all.some((other) => other !== one && other.contains(one)),
-  );
+  return [...document.querySelectorAll<HTMLElement>("[data-squeezed]:not([data-squeeze-quiet])")];
 }
 
 const sameList = (a: readonly HTMLElement[], b: readonly HTMLElement[]) =>
