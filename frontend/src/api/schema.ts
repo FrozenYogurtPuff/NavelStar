@@ -475,7 +475,25 @@ export interface paths {
         get: operations["get_agent_thread_agent_threads__thread_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /** Delete Agent Thread */
+        delete: operations["delete_agent_thread_agent_threads__thread_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/agent/threads/{thread_id}/rounds/{round_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Agent Round */
+        delete: operations["delete_agent_round_agent_threads__thread_id__rounds__round_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2369,6 +2387,16 @@ export interface components {
              * @description Card identifiers encoded as kind:id because this field combines concepts and relations.
              */
             cards: string[];
+        };
+        /**
+         * CollabDeleteResponse
+         * @description 删一轮 / 删整条对话（`DELETE /agent/threads/{id}`、`…/rounds/{round_id}`）：删了几轮、几条提议。
+         */
+        CollabDeleteResponse: {
+            /** Deletedrounds */
+            deletedRounds: number;
+            /** Deleteditems */
+            deletedItems: number;
         };
         /** CollaborationSettingsBody */
         CollaborationSettingsBody: {
@@ -4959,6 +4987,73 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AgentThread"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_agent_thread_agent_threads__thread_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollabDeleteResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_agent_round_agent_threads__thread_id__rounds__round_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                thread_id: string;
+                round_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollabDeleteResponse"];
                 };
             };
             /** @description Validation Error */

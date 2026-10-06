@@ -824,6 +824,11 @@ export type Session = {
    */
   noteCollabActivity: () => void;
   /**
+   * 这几条提议**删掉了**（作者删了一轮 / 一整条对话，作者 10-07）：从 live 的目录、队列、「待处理 N 条」里拿掉。正在预览、队列里有它们的，
+   * 收掉这一次预览——胶囊不能停在一条已经不存在的提议上；重新进入时按剩下的那几条排。别的面板该重读的另由 `noteCollabActivity` 喊。
+   */
+  forgetProposals: (itemIds: readonly string[]) => void;
+  /**
    * 一条提议**到了**（`CollabThread` 在段流上看见一个新的 `proposedItemId`）。
    *
    * 只记到达，不入队：变更集这一刻可能还没落库。合上 `noteProposalLocated` 才入队，
@@ -7657,6 +7662,24 @@ function SessionState({
         first?.(outcome);
       },
       noteCollabActivity: () => setCollabActivity((seen) => seen + 1),
+      forgetProposals: (itemIds) => {
+        if (itemIds.length === 0) return;
+        const gone = new Set(itemIds);
+        const queued = liveRef.current.queue.some((one) => one.versions.some((version) => gone.has(version)));
+        for (const itemId of gone) {
+          liveCardsRef.current.delete(itemId);
+          liveArrivedRef.current.delete(itemId);
+          liveFiredRef.current.delete(itemId);
+          liveSettlingRef.current.delete(itemId);
+        }
+        // 正在预览、队列里有这几条：收掉这一次预览（重新进入时按剩下的那几条排）。不收的话胶囊还停在一条已经不存在的提议上。
+        if (queued) {
+          setLiveBatchNote(null);
+          setLiveApplying(null);
+          runLive({ kind: "exit", now: Date.now() });
+        }
+        recountLivePending();
+      },
       noteProposalArrived: (itemId) => {
         if (liveArrivedRef.current.has(itemId)) return;
         liveArrivedRef.current.add(itemId);

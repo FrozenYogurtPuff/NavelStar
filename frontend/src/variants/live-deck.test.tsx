@@ -444,7 +444,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     if (first === null) throw new Error("那一条的卡不在 li 里");
     fireEvent.click(within(first).getByRole("button", { name: "应用" }));
     // 等「已采纳」回来（不是等「少一张待处理」：改写一落进正文锚点就没了，比记账早）。
-    await within(sidebar()).findByText("已采纳", undefined, { timeout: 3000 });
+    await within(sidebar()).findByText("已采纳", undefined);
     const adopts = () =>
       vi.mocked(decideCard).mock.calls.filter(([, , decision]) => decision.kind === "adopt");
     expect(adopts().map(([, item]) => item.id)).toEqual(["a"]);
@@ -649,7 +649,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     const second = pendingHeads()[1].closest("li");
     if (second === null) throw new Error("那一条的卡不在 li 里");
     fireEvent.click(within(second).getByRole("button", { name: "应用" }));
-    await within(sidebar()).findByText("已采纳", undefined, { timeout: 3000 });
+    await within(sidebar()).findByText("已采纳", undefined);
     const settled = sidebar().querySelector<HTMLElement>("li[data-settled]");
     if (settled === null) throw new Error("已采纳的那张卡不在");
 

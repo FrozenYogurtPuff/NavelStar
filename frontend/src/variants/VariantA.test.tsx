@@ -283,7 +283,7 @@ describe("节点详情（故事线大纲右边那一栏）", () => {
         )
         .map(([, init]) => JSON.parse(String(init?.body)) as Record<string, unknown>);
     // 改对应时间走合并器（防抖 300ms），等它真的发出去、走完一个来回。
-    await waitFor(() => expect(patches()).toHaveLength(1), { timeout: 3000 });
+    await waitFor(() => expect(patches()).toHaveLength(1));
     expect(patches()[0]).toMatchObject({ timePointId: "t1" });
     await waitFor(() => expect(screen.getByTestId("save-status").textContent).not.toContain("保存中"));
     expect(screen.queryByRole("alert")).toBeNull();

@@ -22,7 +22,9 @@ npx playwright install chromium
 
 `npm run e2e` 里先跑一遍 `tsc -p e2e/tsconfig.json`：根 `tsconfig.json` 的
 `include` 只有 `src`，`e2e/` 在 `npm run typecheck` 眼里是不存在的。所以这一层自己
-带一个 tsconfig，自己检自己。
+带一个 tsconfig，自己检自己。紧跟着 `scripts/e2e-floating-promises.mjs`：e2e 里返回
+Promise 的调用单独成句、没有 `await` 的，一处就失败（为什么见下面「worker 不许堵事件
+循环」）。
 
 **这一套不进 `npm run verify`。** verify 是每次改完都要跑的那一道，它必须快、必须
 不依赖浏览器和 Python 环境；e2e 是另一件事，单独跑。
@@ -147,6 +149,42 @@ key 就在那个文件里**，那个文件在这台机器上是真的存在的�
    是一个真条件，成立就往下走，只是把「可观察状态」从屏幕换成了库里那一行；而那一步
    本来要的也正是「库里已经是这个样子」。
 4. **认元素只认作者看得见的文字。** 没有 `nth(0)`，不按 DOM 顺序取。
+
+## worker 不许堵事件循环
+
+**造包、造提议、造历史的帮手（`lib/world.ts` 的 `proposeToolRounds` 之类）都是异步的，调用方一律 `await`。** 10-06 之前它们是
+`execFileSync`，同步跑 python。
+
+那样写出过一条只在并行跑满时才红的偶发红：`names-merges.spec.ts`「连同它依赖的那几条一起采纳」第 154 行，测试自己那句
+``fetch(`${world.baseURL}/api/work`)`` 报 `TypeError: fetch failed`、`read ECONNRESET`（10-06 be-plan-node-move、be-diff-stacked，
+加上 fe 量并行那一轮，三次都是这一行；后端日志里根本没有这一笔请求，vite 一句报错都没打）。
+
+根因是三件事碰在一起：
+
+1. 起世界时 `waitForHttp` 用 Node 自带的 `fetch`（undici）探过 vite，那条连接是 keep-alive，留在 worker 的连接池里。
+2. 这条用例覆盖了 `baseURL`（取 `world.baseURL`），所以 world 先起、浏览器上下文后建；建上下文这几秒里事件循环在转，探针那一下
+   的响应收完，连接回到池子里，闲着。
+3. 用例接着同步跑 python 造提议。机器闲着时 1–2 秒；并行跑满时 5–10 秒（10-06 量的，负载 55–170）。堵着的这几秒里 vite 那头空闲 5 秒（Node http 服务
+   的默认 keep-alive）就把连接关了，这一头却不知道：事件循环没转，对面的 FIN 没人处理，undici 自己那个提前一秒清掉闲连接的定时器
+   也没机会跑。堵完紧接着一句 `fetch`，拿的正是那条已经关掉的连接，对面回 RST。
+
+量出来的（10-06，4 个 worker）：
+
+| 复现 | 改前 | 改后 |
+| --- | --- | --- |
+| 同一套 fixture 顺序，用例里堵 6 秒再 `fetch`（改前是同步 sleep、改后是 `await` 一个 sleep 子进程），各 20 次 | 20 / 20 红 | 0 / 20 红 |
+| 对照：同步只堵 3 秒（不到 5 秒），20 次 | 0 / 20 红 | — |
+| 真用例那一条，各 20 次；整套 playwright 放 `nice 19`、另起 20 个 `nice 10` 的空转进程把 python 那一步拖过 5 秒（负载 160 上下） | 19 / 20 红（全是第 154 行 `ECONNRESET`） | 0 / 20 红 |
+
+**不是产品的毛病**：vite 是开发服务器，空闲 5 秒关连接是 Node 的默认行为；请求根本没走到后端。也**不是**「该直连后端还是经
+vite」的问题——uvicorn 的 keep-alive 缺省也是空闲 5 秒，直连它是同一个道理（这一条没单独量）。毛病在这一层：worker 手里攥着连接时把自己的事件循环堵了好几秒。
+`fetch` 加 `connection: close` 补不全：那个头只管「这一次用完就关」，照样会去复用池子里已有的闲连接（实测过）；`page.request`
+（Playwright 自己那个 keep-alive 的 Agent，默认不重试）是同一类，也管不到。所以修在「不堵」上：帮手里的 python 改成 `await`
+一个子进程（`runPython`），事件循环照转，闲连接到点由这一头自己关掉，对面关了也当场知道。
+
+改成异步之后，漏写一个 `await` 的坏法是另一种偶发红：用例在包还没造好的时候就往下走了。`tsc` 只管「`await` 写在非 async 函数
+里」，管不到「该 `await` 没写」，所以 `npm run e2e` 里多了 `scripts/e2e-floating-promises.mjs` 那一道（故意删掉第 147 行那个
+`await`，它报出那一行、退出码 1）。
 
 ## 收尾断言落在磁盘上
 

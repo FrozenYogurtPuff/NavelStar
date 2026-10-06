@@ -77,7 +77,7 @@ test("作者的路径：两轮三条 → 刷新 → 点第 2 张 2/3 → 胶囊�
   page,
   world,
 }) => {
-  const created = twoRoundsOfThree(world);
+  const created = await twoRoundsOfThree(world);
   expect(created.map((round) => round.length)).toEqual([2, 1]);
 
   await page.goto("/");
@@ -175,7 +175,7 @@ test("卡没画出来（它那一轮切到「过程」）：胶囊停在第 2 �
     CONTROL 2026-09-23 返修 R1。CONTROL 说的「合成一行、折着」在产品里走不到（整格清单 09-09 撤了，
     `CategoryRow` 不挂）；卡没画出来的真实情形是这一种：那一轮切到「过程」，回复连同卡一起卸掉。
   */
-  twoRoundsOfThree(world);
+  await twoRoundsOfThree(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
   const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
@@ -224,7 +224,7 @@ test("胶囊上放弃：同一个理由框，写的那句跟着送出去；跳�
   page,
   world,
 }) => {
-  twoRoundsOfThree(world);
+  await twoRoundsOfThree(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
   const heads = () => sidebar.getByRole("button", { name: HEAD, exact: true });
@@ -257,7 +257,7 @@ test("最后一条待处理的 ✓：没有下一条了，停在它的正式页�
   page,
   world,
 }) => {
-  proposeTextRounds(world, {
+  await proposeTextRounds(world, {
     threadId: "e2e-live-queue-last",
     chapterId: "c3",
     rounds: [[{ exact: "浆色也对不上", text: "浆色怎么也仿不出来" }]],
@@ -291,7 +291,7 @@ test("live 面板：待处理 3 条 → 进入 live mode 落在 1/3 → 面板�
   page,
   world,
 }) => {
-  twoRoundsOfThree(world);
+  await twoRoundsOfThree(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
   await expect(sidebar.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });

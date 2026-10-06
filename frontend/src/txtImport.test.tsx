@@ -486,7 +486,6 @@ describe("确认导入", () => {
     const editor = await screen.findByRole(
       "textbox",
       { name: "章节正文" },
-      { timeout: 3000 },
     );
     expect(editor).toHaveTextContent(FRESH_TEXT);
     expect(panel).not.toBeInTheDocument();

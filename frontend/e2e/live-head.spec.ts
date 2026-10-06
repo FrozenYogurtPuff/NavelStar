@@ -139,7 +139,7 @@ test.describe("协作栏正常宽（316）", () => {
     test.setTimeout(180_000);
     const world = await startSampleWorld();
     try {
-      threeEdits(world);
+      await threeEdits(world);
       await page.goto(world.baseURL);
       await openConversation(page);
 
@@ -237,7 +237,7 @@ test("协作栏拖到最窄（260）：抬头不横滚、不撑宽页面，批�
   test.setTimeout(120_000);
   const world = await startSampleWorld();
   try {
-    threeEdits(world);
+    await threeEdits(world);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.addInitScript(() => {
       window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ rightWidth: 260 }));
@@ -268,7 +268,7 @@ test("协作栏换到中间、那一格只有 288 宽：抬头不横滚、不撑
   test.setTimeout(120_000);
   const world = await startSampleWorld();
   try {
-    threeEdits(world);
+    await threeEdits(world);
     // 窗口 1100、换过位置、右边那一格 580：中间的协作栏 1100 − 232（左栏）− 580 = 288（同 `collab-markdown.spec.ts`）。
     await page.setViewportSize({ width: 1100, height: 900 });
     await page.addInitScript(() => {

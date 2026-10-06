@@ -69,8 +69,8 @@ async function enterLive(page: Page, pending: number) {
   await panel.getByRole("button", { name: "进入 live mode" }).click();
 }
 
-function propose(world: World, calls: readonly { tool: string; args: Record<string, unknown> }[]) {
-  proposeToolRounds(world, {
+async function propose(world: World, calls: readonly { tool: string; args: Record<string, unknown> }[]): Promise<void> {
+  await proposeToolRounds(world, {
     threadId: "work~01M3TNMY2N3FBYJEHS6M3THR01",
     chapterId: "",
     focus: { kind: "work" },
@@ -84,7 +84,7 @@ test("空书 + 新添一卷（带长卷纲）：快速道有绿色新卷、总�
   page,
   world,
 }) => {
-  propose(world, [
+  await propose(world, [
     {
       tool: "propose_volume",
       args: { action: "add", id: null, title: VOLUME_TITLE, outline: VOLUME_OUTLINE, after_id: null, rationale: "空书先立第一卷" },
@@ -135,7 +135,7 @@ test("空书 + 新添一章（带章纲）：创作页章树一行绿影；大�
   page,
   world,
 }) => {
-  propose(world, [
+  await propose(world, [
     {
       tool: "propose_chapter",
       args: {
@@ -183,7 +183,7 @@ test("空卷 + 新添一章（带章纲）：创作页那一卷底下一行绿�
     body: JSON.stringify({ id: "01M3TNMY2N3FBYJEHS6M3VQX02", position: 0, title: "空卷" }),
   });
   expect(made.ok, `POST /volumes → ${made.status}`).toBe(true);
-  propose(world, [
+  await propose(world, [
     {
       tool: "propose_chapter",
       args: {
@@ -254,7 +254,7 @@ test("快速道：空书上新添的那一卷是一颗胶囊 + 一个分组标�
   page,
   world,
 }) => {
-  propose(world, [
+  await propose(world, [
     {
       tool: "propose_volume",
       args: { action: "add", id: null, title: VOLUME_TITLE, outline: VOLUME_OUTLINE, after_id: null, rationale: "空书先立第一卷" },
@@ -287,7 +287,7 @@ test("快速道：有卷的书、新卷排在第二卷后面——分组标题�
     });
     expect(made.ok, `POST /volumes → ${made.status}`).toBe(true);
   }
-  propose(world, [
+  await propose(world, [
     {
       tool: "propose_volume",
       args: { action: "add", id: null, title: VOLUME_TITLE, outline: VOLUME_OUTLINE, after_id: volumes[1].id, rationale: "接在第二卷后面" },

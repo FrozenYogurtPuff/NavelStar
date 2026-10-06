@@ -107,6 +107,7 @@ import {
 } from "../ui";
 import { CollabThread, type PendingAsk } from "../agent/CollabThread";
 import { useFoldAnchor } from "../agent/foldAnchor";
+import { wroteChangeList } from "../agent/changeListReads";
 import { NameDialog } from "../NameDialog";
 import { CollabHistory, DELETED_CHAPTER, type DirectoryMemory } from "../agent/CollabHistory";
 import { CollabPane, type LiveLanding, type PaneView } from "../agent/CollabPane";
@@ -2579,6 +2580,21 @@ function CollabTab({
   };
 
   /**
+   * 删掉了一轮 / 一整条之后（作者 10-07）：那几条提议从 live 队列、「待处理 N 条」里拿掉（`forgetProposals`），这一条的清单缓存作废、
+   * 各处的清单重读一遍（`noteCollabActivity`）。`threadGone`：这一条整个没了，而它正开着——解钉、换一条新的空对话（同「＋ 新对话」，
+   * 只是不进那个界面，停在哪由调用方定）。
+   */
+  const forgetDeleted = (deleted: string, itemIds: readonly string[], threadGone: boolean) => {
+    session.forgetProposals(itemIds);
+    wroteChangeList(deleted);
+    if (threadGone && (deleted === pinnedThreadId || deleted === draftThreadId)) {
+      session.pinThread(null);
+      session.setDraftThread({ threadId: newThreadId(focus) });
+    }
+    session.noteCollabActivity();
+  };
+
+  /**
    * 目录里那一行「当前」认哪一条、以及它还没落库时那一行写什么（⑤-3d）。
    *
    * **只认建起来的那一条**：还没建的时候目录里一行都不多（作者 2026-09-17）。轮数与第一句**只收
@@ -2673,6 +2689,8 @@ function CollabTab({
             // 还是上一条报的，只看「有没有轮次」会当场落在上一条的高度上。
             land("bottom", entered);
           }}
+          runningThreadId={conversation.running ? conversation.threadId : null}
+          onThreadDeleted={(deleted, itemIds) => forgetDeleted(deleted, itemIds, deleted === pinnedThreadId)}
           onBackToLive={() => {
             setView({ kind: "live" });
             // 回来那一下重读一遍页边提议卡的清单（CONTROL 2026-09-16）：离开的这段时间里，别处可能已经处理掉了那一条（另一个
@@ -2689,6 +2707,11 @@ function CollabTab({
         /* 看目录或只读那一条时，正在说的那一条藏着（`CollabPane`），导航条也不挂（D18）。 */
         transcriptHidden={view.kind !== "live"}
         onConversationState={handleConversationState}
+        onRoundDeleted={(itemIds, threadGone) => {
+          if (threadId !== null) forgetDeleted(threadId, itemIds, threadGone);
+          // 删的是剩下的最后一轮：后端连整条对话一起删了，回到目录（作者 10-07：删的是当前正开着的对话，回到对话清单）。
+          if (threadGone) setView({ kind: "index" });
+        }}
         /* ⑤ 接续规则的两条出路：另起一条（走 `pendingAsk`）、问作者一句（上面那个框）。 */
         onStartNewThread={startNewThreadWith}
         onAskContinuation={askContinuation}

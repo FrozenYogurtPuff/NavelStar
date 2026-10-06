@@ -229,6 +229,18 @@ describe("正文按钮条 · 撤销 / 重做", () => {
     expect(editorBox().textContent).toContain("落款那一行还没写。");
   });
 
+  it("两颗的图标是画的那一对（`data-icon`），不是字符 ↶ ↷；名字、悬停提示照旧", () => {
+    openWriteSurface();
+    for (const [name, icon, title] of [
+      ["撤销", "undo", "撤销（⌘Z）"],
+      ["重做", "redo", "重做（⇧⌘Z）"],
+    ] as const) {
+      expect(key(name).querySelector(`svg[data-icon="${icon}"]`), `${name}那一颗不是画的`).not.toBeNull();
+      expect(key(name).textContent).not.toMatch(/[↶↷]/);
+      expect(key(name)).toHaveAttribute("title", title);
+    }
+  });
+
   it("⌘Z / ⇧⌘Z 走的是同一摞快照", () => {
     openWriteSurface();
     const editor = editorBox();

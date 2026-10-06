@@ -174,7 +174,7 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
   page,
   world,
 }) => {
-  seedHistory(world, seedSeveralDays());
+  await seedHistory(world, seedSeveralDays());
   await page.goto("/");
   const history = await openFromMenu(page);
   await expect(history.getByRole("option", { name: /开书/ })).toBeAttached();
@@ -268,7 +268,7 @@ test("几天的历史：日期分段、抬头吸顶（量位置）、键盘走�
 });
 
 test("700 宽单栏：点一行进详情、「←」回列表；键盘回车进详情、Esc 一层一层收", async ({ page, world }) => {
-  seedHistory(world, seedSeveralDays().slice(0, 6));
+  await seedHistory(world, seedSeveralDays().slice(0, 6));
   await page.goto("/");
   const history = await openFromMenu(page);
   await expect(history.getByRole("option", { name: /改结局之前/ })).toBeVisible();

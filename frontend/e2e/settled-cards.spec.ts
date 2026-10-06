@@ -43,7 +43,7 @@ async function shot(target: Locator, name: string) {
  * 可以颜色是dim的或者是灰色的表示已经应用或拒绝」）。真后端：应用一条正文改写、写着理由放弃一张新资料卡。
  */
 test("已采纳、已放弃（带理由）的卡：完整内容、压暗；悬停恢复", async ({ page, world }) => {
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-settled-cards",
     chapterId: "c3",
     rounds: [

@@ -44,7 +44,7 @@ const livePanel = (page: Page) => sidebar(page).getByRole("region", { name: "liv
 test("AI 加一段对应正文：卡上那一句 → live 里节点详情有绿影 → 采纳，库里多这一行 → 撤回，那一行没了", async ({ page, world }) => {
   test.setTimeout(120_000);
   await mkdir(SHOTS, { recursive: true });
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-node-refs",
     chapterId: "c3",
     rounds: [

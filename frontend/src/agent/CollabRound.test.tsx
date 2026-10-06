@@ -115,6 +115,24 @@ describe("一轮 · 抬头与气泡", () => {
   });
 });
 
+/** 删这一轮的那颗 ×（作者 10-07：「thread里可以删除某一轮，也是删除x在右上角hover可见」）。 */
+describe("一轮 · 右上角的删除 ×", () => {
+  it("给了 `onDelete` 才有；按下去交上去，这一张卡自己什么都不删", () => {
+    const onDelete = vi.fn();
+    const { unmount } = renderRound(makeRound([text("好的。")]));
+    expect(screen.queryByRole("button", { name: "删除这一轮" })).toBeNull();
+    unmount();
+    renderRound(makeRound([text("好的。")]), { onDelete });
+    fireEvent.click(screen.getByRole("button", { name: "删除这一轮" }));
+    expect(onDelete).toHaveBeenCalledTimes(1);
+  });
+
+  it("这一轮还在跑：不摆（作者：「正在跑的那一轮（还在生成）不能删」）", () => {
+    renderRound(makeRound([text("正在想")], { running: true }), { onDelete: vi.fn() });
+    expect(screen.queryByRole("button", { name: "删除这一轮" })).toBeNull();
+  });
+});
+
 describe("一轮 · 两个页签", () => {
   it("纯讨论、带了清单的一轮：有「过程 · 1 步」，那一步是带上的材料，清单原文在它底下（D61、D62）", () => {
     renderRound(makeRound([text("我看了第三章……")]));

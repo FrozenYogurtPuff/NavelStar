@@ -204,6 +204,9 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/agent/chat"): ("Response", set()),
         ("get", "/agent/threads/{thread_id}"): ("AgentThread", {"threadId", "focus", "rounds"}),
         ("get", "/agent/threads"): ("AgentThreadSummary", {"threadId", "focus", "createdAt", "updatedAt", "roundCount", "firstMessage"}),
+        # 删整条对话 / 删一轮（作者 10-07）：删了几轮、几条提议。
+        ("delete", "/agent/threads/{thread_id}"): ("CollabDeleteResponse", {"deletedRounds", "deletedItems"}),
+        ("delete", "/agent/threads/{thread_id}/rounds/{round_id}"): ("CollabDeleteResponse", {"deletedRounds", "deletedItems"}),
         ("get", "/change-sets"): ("ChangeSetView", {"id", "threadId", "roundId", "createdAt", "status"}),
         ("get", "/change-sets/{set_id}/items"): (
             "ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId"}

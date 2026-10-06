@@ -34,7 +34,7 @@ type Call = { tool: string; args: Record<string, unknown> };
 /** 起样例包、记下一轮提议，侧栏点开那一轮、进 live mode。 */
 async function enterLive(page: Page, call: Call): Promise<World> {
   const world = await startSampleWorld();
-  proposeToolRounds(world, { threadId: `e2e-clamp-${call.tool}`, chapterId: "c3", rounds: [[call]] });
+  await proposeToolRounds(world, { threadId: `e2e-clamp-${call.tool}`, chapterId: "c3", rounds: [[call]] });
   await page.goto(world.baseURL);
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();

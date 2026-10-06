@@ -346,3 +346,49 @@ export async function loadThreadList(
   if (body === null) return { kind: "unsupported" };
   return { kind: "ok", threads: parseThreadList(body) };
 }
+
+/**
+ * 删整条对话 / 删一轮（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）。`DELETE /agent/threads/{id}`、
+ * `DELETE /agent/threads/{id}/rounds/{roundId}`，只动协作库：已采纳进书里的改动留在书里。
+ *
+ * 结局分四种，界面各说各的：删成了（删了几轮、几条提议）；不在了（`404`，别处已经删掉——当它删成了，清单 / 对话读回来就对了）；
+ * 还在跑（`409`，`detail` 原样说给作者：「这一轮还在进行，等它结束再删」）；别的失败。
+ */
+export type CollabDeleteOutcome =
+  | { kind: "deleted"; deletedRounds: number; deletedItems: number }
+  | { kind: "gone" }
+  | { kind: "running"; message: string }
+  | { kind: "failed"; message: string };
+
+async function collabDelete(url: string, baseFetch: typeof fetch): Promise<CollabDeleteOutcome> {
+  let response: Response;
+  try {
+    response = await baseFetch(url, { method: "DELETE", headers: { Accept: "application/json" } });
+  } catch {
+    return { kind: "failed", message: "连不上后端，没有删。" };
+  }
+  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  if (response.status === 404) return { kind: "gone" };
+  if (response.status === 409) {
+    const detail = typeof body?.detail === "string" ? body.detail : "这一轮还在进行，等它结束再删";
+    return { kind: "running", message: detail };
+  }
+  if (!response.ok) {
+    const detail = typeof body?.detail === "string" ? body.detail : `删除失败（${response.status}）。`;
+    return { kind: "failed", message: detail };
+  }
+  const count = (key: string) => (typeof body?.[key] === "number" ? (body[key] as number) : 0);
+  return { kind: "deleted", deletedRounds: count("deletedRounds"), deletedItems: count("deletedItems") };
+}
+
+export function deleteThread(threadId: string, baseFetch: typeof fetch = fetch): Promise<CollabDeleteOutcome> {
+  return collabDelete(agentThreadUrl(threadId), baseFetch);
+}
+
+export function deleteRound(
+  threadId: string,
+  roundId: string,
+  baseFetch: typeof fetch = fetch,
+): Promise<CollabDeleteOutcome> {
+  return collabDelete(`${agentThreadUrl(threadId)}/rounds/${encodeURIComponent(roundId)}`, baseFetch);
+}

@@ -1,7 +1,8 @@
-import { type ChildProcess, spawn, execFileSync } from "node:child_process";
+import { type ChildProcess, execFile, spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 
 import { assertConfigHome } from "./guards";
 import { FRONTEND_DIR, REPO_ROOT } from "./paths";
@@ -160,6 +161,27 @@ async function waitForHttp(
   );
 }
 
+const execFileAsync = promisify(execFile);
+
+/**
+ * 在这一套世界上跑一段 python（造包、造提议、造历史）。**异步跑，不堵这个 playwright worker 的事件循环。**
+ *
+ * ~~`execFileSync`~~（10-06 拆了）。python 那一步闲着 1–2 秒、并行跑满时 5–10 秒（10-06 量的：负载 55–170），同步跑就把 worker 的事件循环整段
+ * 堵住；而 worker 手里攥着 keep-alive 的连接——起世界时 `waitForHttp` 探 vite 那一下、用例自己发过的 `fetch` / `page.request`。
+ * 堵着的这几秒里，对面空闲 5 秒（Node 的 http 服务和 uvicorn 的默认 keep-alive）就把连接关了，这一头却不知道：事件循环没转，
+ * 对面的 FIN 没人处理，undici 自己那个提前一秒清掉闲连接的定时器也没机会跑。堵完紧接着一句请求，拿的正是那条已经关掉的连接，
+ * 对面回 RST——`TypeError: fetch failed`、`read ECONNRESET`（`names-merges`「连同它依赖的那几条一起采纳」第 154 行，10-06 在
+ * 三个分支上各撞过一次；后端日志里根本没有那一笔请求）。机器闲着时 python 不到 5 秒，所以只在并行跑满时红。复现与数字见
+ * `e2e/README.md`「worker 不许堵事件循环」。
+ *
+ * 异步跑，堵的只是这一条用例自己的 `await`：事件循环照转，闲连接到点由这一头自己关掉、对面关了也当场知道，下一句请求开新连接。
+ * **调用方一律 `await`**——忘了的话用例会在包还没造好时往下走。
+ */
+async function runPython(args: readonly string[], env: NodeJS.ProcessEnv): Promise<string> {
+  const { stdout } = await execFileAsync(resolvePython(), [...args], { cwd: REPO_ROOT, env, encoding: "utf8" });
+  return stdout;
+}
+
 async function stop(child: Child): Promise<void> {
   const { process: proc } = child;
   if (proc.exitCode !== null || proc.signalCode !== null) return;
@@ -224,11 +246,7 @@ async function startSeededWorld(sample: boolean, mode: BackendMode): Promise<Wor
   // 是「从起名开始」，一个已经有书名有章的包会让「起名」变成「改名」。
   const seedArgs = ["-m", "backend.seed", packagePath];
   if (sample) seedArgs.push("--sample");
-  execFileSync(python, seedArgs, {
-    cwd: REPO_ROOT,
-    env,
-    stdio: "pipe",
-  });
+  await runPython(seedArgs, env);
 
   const backendPort = await freePort();
   const backendBase = `http://127.0.0.1:${backendPort}`;
@@ -400,13 +418,9 @@ export async function disposeAllWorlds(): Promise<void> {
  * 判据 1 要的那个「另一个新建的空包」。**服务照旧起在正确那一个上**——这个包只是
  * 一份新鲜的、没人写过的磁盘产物，用来问一句：那段 sqlite 断言到底钉在哪一份上。
  */
-export function makeEmptyPackage(world: World, name: string): string {
+export async function makeEmptyPackage(world: World, name: string): Promise<string> {
   const packagePath = path.join(world.dir, name);
-  execFileSync(resolvePython(), ["-m", "backend.seed", packagePath], {
-    cwd: REPO_ROOT,
-    env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
-    stdio: "pipe",
-  });
+  await runPython(["-m", "backend.seed", packagePath], childEnv(world.configHome, path.join(world.dir, "run-folder")));
   return packagePath;
 }
 
@@ -454,16 +468,15 @@ print(json.dumps(create_change_set_fixture(
  * `threadId` 要和界面上那一格算出来的那一条对上：面板的焦点是章，
  * `threadIdForFocus(chapterFocus(id))` 拼出来的是 `chapter:<encodeURIComponent(id)>`。
  */
-export function proposeDescriptionChange(
+export async function proposeDescriptionChange(
   world: World,
   options: {
     readonly target: Record<string, string>;
     readonly newDescription: string;
     readonly threadId: string;
   },
-): void {
-  execFileSync(
-    resolvePython(),
+): Promise<void> {
+  await runPython(
     [
       "-c",
       PROPOSE_SCRIPT,
@@ -472,11 +485,7 @@ export function proposeDescriptionChange(
       options.newDescription,
       options.threadId,
     ],
-    {
-      cwd: REPO_ROOT,
-      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
-      stdio: "pipe",
-    },
+    childEnv(world.configHome, path.join(world.dir, "run-folder")),
   );
 }
 
@@ -504,18 +513,13 @@ for row in rows:
  * **在页面打开之前调**：后端这时候活着但闲着，它每次请求都重开历史索引，这里写进去的它下一次读就看得见。
  * 自动的那几种别给超过 7 天前的：清理规则（`_cleanup`）会把 7 天以前的自动存档按天、按周删掉；手动的一直留着。
  */
-export function seedHistory(
+export async function seedHistory(
   world: World,
   rows: readonly { readonly label: string; readonly source: string; readonly minutesAgo: number }[],
-): void {
-  execFileSync(
-    resolvePython(),
+): Promise<void> {
+  await runPython(
     ["-c", HISTORY_SCRIPT, world.packagePath, JSON.stringify(rows)],
-    {
-      cwd: REPO_ROOT,
-      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
-      stdio: "pipe",
-    },
+    childEnv(world.configHome, path.join(world.dir, "run-folder")),
   );
 }
 
@@ -536,16 +540,15 @@ print(json.dumps(create_text_rounds_fixture(
  * `backend/e2e_fixture.py` 的 `create_text_rounds_fixture`，用脚本模型真跑 `/agent/chat`，
  * 轮次、变更集、卡片挂在底下的那几次工具调用全由产品路径写出来。回的是每一轮造出来的条目 id。
  */
-export function proposeTextRounds(
+export async function proposeTextRounds(
   world: World,
   options: {
     readonly threadId: string;
     readonly chapterId: string;
     readonly rounds: readonly (readonly { readonly exact: string; readonly text: string }[])[];
   },
-): string[][] {
-  const out = execFileSync(
-    resolvePython(),
+): Promise<string[][]> {
+  const out = await runPython(
     [
       "-c",
       TEXT_ROUNDS_SCRIPT,
@@ -554,11 +557,7 @@ export function proposeTextRounds(
       options.chapterId,
       JSON.stringify(options.rounds),
     ],
-    {
-      cwd: REPO_ROOT,
-      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
-      stdio: "pipe",
-    },
+    childEnv(world.configHome, path.join(world.dir, "run-folder")),
   );
   return JSON.parse(String(out).trim().split("\n").pop() ?? "[]") as string[][];
 }
@@ -578,7 +577,7 @@ print(json.dumps(create_tool_rounds_fixture(
  * 同 `proposeTextRounds`，但每一次调用自己说调哪个提议工具、带什么参数（`{tool, args}`）——「一轮里几条同类提议」
  * 那种夹具要混着好几种工具。走的是 `backend/e2e_fixture.py` 的 `create_tool_rounds_fixture`，同样真跑 `/agent/chat`。
  */
-export function proposeToolRounds(
+export async function proposeToolRounds(
   world: World,
   options: {
     readonly threadId: string;
@@ -590,9 +589,8 @@ export function proposeToolRounds(
      */
     readonly focus?: { readonly kind: "work" };
   },
-): string[][] {
-  const out = execFileSync(
-    resolvePython(),
+): Promise<string[][]> {
+  const out = await runPython(
     [
       "-c",
       TOOL_ROUNDS_SCRIPT,
@@ -602,11 +600,7 @@ export function proposeToolRounds(
       JSON.stringify(options.rounds),
       ...(options.focus === undefined ? [] : [JSON.stringify(options.focus)]),
     ],
-    {
-      cwd: REPO_ROOT,
-      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
-      stdio: "pipe",
-    },
+    childEnv(world.configHome, path.join(world.dir, "run-folder")),
   );
   return JSON.parse(String(out).trim().split("\n").pop() ?? "[]") as string[][];
 }
@@ -638,7 +632,7 @@ print(json.dumps(created))
  * 提完再把这一章写回原样。两条都是真跑 `/agent/chat` 的产品工具记下的（`create_tool_rounds_fixture`），都待处理；第二条
  * 单独判是「目标已经找不到」，叠在第一条后面才落得下去。
  */
-export function proposeStackedRound(
+export async function proposeStackedRound(
   world: World,
   options: {
     readonly threadId: string;
@@ -646,9 +640,8 @@ export function proposeStackedRound(
     readonly calls: readonly { readonly tool: string; readonly args: Record<string, unknown> }[];
     readonly landed: string;
   },
-): string[] {
-  const out = execFileSync(
-    resolvePython(),
+): Promise<string[]> {
+  const out = await runPython(
     [
       "-c",
       STACKED_ROUND_SCRIPT,
@@ -658,11 +651,7 @@ export function proposeStackedRound(
       JSON.stringify(options.calls),
       options.landed,
     ],
-    {
-      cwd: REPO_ROOT,
-      env: childEnv(world.configHome, path.join(world.dir, "run-folder")),
-      stdio: "pipe",
-    },
+    childEnv(world.configHome, path.join(world.dir, "run-folder")),
   );
   return (JSON.parse(String(out).trim().split("\n").pop() ?? "[]") as string[][])[0] ?? [];
 }

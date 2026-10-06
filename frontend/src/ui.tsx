@@ -26,14 +26,13 @@ const glyphs: Record<string, string> = {
   /*
    * 正文按钮条那四颗（`ManuscriptToolbar`）2026-09-09 图标化时加的。
    *
-   * 撤销 / 重做用半圆箭头，不用 `history` 那个 `↺`：`↺` 在创作页上已经是「重置上下
-   * 文清单 / 退回默认时点」的记号，同一屏上一个记号两个意思，作者要先猜是哪个。
+   * ~~撤销 / 重做用半圆箭头 `↶` `↷`~~——作者 10-07：「所有undo和redo的tool icon换个比例正常一点的，现在的太丑了」（那两个字符
+   * 在字体里又扁又偏）。改成画的，见下面 `drawnGlyphs` 的 `undo` / `redo`。不用 `history` 那个 `↺` 的理由照旧：`↺` 在创作页上已经
+   * 是「重置上下文清单 / 退回默认时点」的记号。
    * 复制 / 粘贴这一对刻意同族（都在 Misc Math Symbols-B 里）：两个方块并排是「多出
    * 一份」，方块套方块是「放进去」，读法互为对照；分属两个字块的话字体缺一个就只缺
    * 一个，两颗按钮里会有一颗是空框。
    */
-  undo: "↶",
-  redo: "↷",
   /*
    * 排版设置那一颗（`ManuscriptToolbar`，2026-09-20）。**这一个是汉字，不是符号**：
    * 这张表里没有一个记号读得出「排版」，现编一个作者得先猜（同一条理由写在这张表
@@ -81,6 +80,26 @@ const glyphs: Record<string, string> = {
  * 走字号和颜色，站在 ✎ ⌘ 旁边笔画粗细差不多。
  */
 const drawnGlyphs: Record<string, ReactNode> = {
+  /*
+   * 撤销 / 重做（作者 10-07：「所有undo和redo的tool icon换个比例正常一点的，现在的太丑了」）。~~字符 `↶` `↷`~~：字体里又扁又偏、
+   * 坐得比旁边的图标低，大小也随字体变。画的是常见那一对弯箭头：箭头头朝外、一道横线接一个半圆弯回来——撤销头朝左、重做头朝右，
+   * **左右镜像**（同一条路径，重做那一颗翻过来画，两颗永远一样大）。描边、`currentColor`、`1em` 见方、上下左右居中，粗细、圆头圆角
+   * 同大纲工具栏那几颗（提级 / 上移，1.4）；禁用时跟着按钮的 `opacity` 淡。三处（正文按钮条、大纲工具栏、live 胶囊）都走这一份。
+   */
+  undo: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="undo" className="h-[1em] w-[1em]">
+      <path d="M6 9.4 2.6 6 6 2.6" />
+      <path d="M2.6 6h7.1a3.7 3.7 0 0 1 0 7.4H7.4" />
+    </svg>
+  ),
+  redo: (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" data-icon="redo" className="h-[1em] w-[1em]">
+      <g transform="matrix(-1 0 0 1 16 0)">
+        <path d="M6 9.4 2.6 6 6 2.6" />
+        <path d="M2.6 6h7.1a3.7 3.7 0 0 1 0 7.4H7.4" />
+      </g>
+    </svg>
+  ),
   /*
    * 底部协作栏收起之后那颗浮动按钮（`variants/CollabDock.tsx`）。作者 2026-09-18：「icon 为铅笔周围有一些小星星，pencil sparkling
    * representing artificial intelligence writing」。字符里没有：✎ 是单独一支笔（创作页顶栏已经在用，指「创作」），✦ 是单独一颗星
