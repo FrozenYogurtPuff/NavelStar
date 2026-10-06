@@ -709,7 +709,11 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   /*
     撤回那一叠（`undo.ts`）。最新的一份先写进 ref 再交给 React：一次按键里可能连着记两步（打完字马上回车），读渲染那一拍的会读到旧的。
   */
-  const undoSlot = useUndoSlot(work.packageName);
+  /*
+    按「哪本书 · 换过几次」认这一叠：整本被换过（`reloadWork`：全局历史还原、本章历史换回、导入之后重读——`workGeneration` 加一），
+    之前那几步说的是换掉之前的那一本，再按 ⌘Z 就是对着另一份书发反向写入，所以那一叠作废，从空的起。
+  */
+  const undoSlot = useUndoSlot(`${work.packageName}#${session.workGeneration}`);
   const undoRef = useRef<UndoState>(undoSlot.state);
   undoRef.current = undoSlot.state;
   const setUndo = (next: UndoState) => {

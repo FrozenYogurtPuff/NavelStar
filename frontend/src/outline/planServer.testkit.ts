@@ -15,7 +15,7 @@ import type { PlanNode, Work } from "../types";
  *   `move_plan_node`）；
  * - `POST /tombstones/{id}/restore`（成功回 revision；不存在 404；复原过 409 `already_restored`；id 被占 / 上级没了 409
  *   `already_modified`，同 `backend/tombstone.py`）；
- * - 别的写入一律回 `{ revision }`，GET 一律 404。
+ * - `GET /work` 回书里此刻的样子（整本重读用）；别的写入一律回 `{ revision }`，别的 GET 一律 404。
  *
  * `fail(match)` 让匹配的那一笔回 500（或给的状态码）：测「写失败界面回到写之前」。
  */
@@ -124,6 +124,8 @@ export function stubPlanServer(work: Work) {
       nodes = withSiblingOrder(nodes, lineId, parentId, order);
       return ok();
     }
+    // 整本重读（`reloadWork`）：书里此刻的样子。
+    if (method === "GET" && path === "/work") return json(200, { ...work, revision, nodes });
     if (method === "GET") return json(404, { detail: "not stubbed" });
     return ok();
   };

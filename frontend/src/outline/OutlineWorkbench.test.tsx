@@ -356,6 +356,26 @@ describe("大纲 · 撤回（发反向的真写入）", () => {
   });
 
   /**
+   * 整本被换过（历史还原、导入之后重读——`reloadWork`）：之前那几步说的是换掉之前的那一本，撤回那一叠作废。不作废的话，⌘Z 会对着
+   * 另一份书发反向写入（这里是删掉一个刚建的节点）。
+   */
+  it("整本重读之后撤回那一叠作废：⌘Z 一笔都不发", async () => {
+    const { server, session } = openOutline();
+    placeCaret(titleField("3"), 4);
+    press(titleField("3"), "Enter");
+    await settle();
+    expect(writes(server)).toHaveLength(1);
+
+    await act(async () => {
+      expect(await session().reloadWork()).toBe(true);
+    });
+    fireEvent.keyDown(screen.getByRole("tree", { name: "故事线大纲" }), { key: "z", metaKey: true });
+    await settle();
+    expect(writes(server)).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveTextContent("没有可以撤回的了。");
+  });
+
+  /**
    * ⌘Z 只撤作者自己在大纲上那一笔删除、只交那一笔拿到的墓碑。别处删的（别的页、AI 提议卡采纳——提议卡的墓碑归那张卡撤回）不进
    * 大纲的撤回：按 ⌘Z 一笔复原都不发。
    */
