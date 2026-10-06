@@ -134,7 +134,7 @@ export function exitButtonInkStyle(): Record<"--exit-ink" | "--exit-ink-hover", 
 export type DeckDialog = "reject" | "revise" | null;
 
 /**
- * 多选开着时（`LiveProgressCard` 下面那颗「多选」）：✓ ✕ ✎ 作用于选中的那几条，不是光标那一条。✓✓（「到这一条为止」）和 ↶（这一条）
+ * 多选开着时（`LiveProgressCard` 下面那颗「多选」）：✓ ✕ ✎ 作用于选中的那几条，不是光标那一条。✓✓（「到这一条为止」）和撤销（这一条）
  * 说的都是光标那一条，多选时不摆。
  */
 export type DeckBatch = {
@@ -654,7 +654,7 @@ function StepButton({ label, glyph, onClick }: { label: string; glyph: string; o
  * **每一颗都只是调卡登记上来的入口**（`session.liveDeck`，最终是 `decideCard`），这里不知道怎么应用、怎么放弃。待处理的那一条给「应用」
  * 「放弃」「在此基础上修改」；已应用、撤得回的给「撤销」。没人登记这一条（`deck` 是 `null`）就只剩 ✓✓（前面还有待处理的时候）。
  *
- * 多选开着时（`batch`）作用于选中的那几条：名字跟着换成「应用选中的 3 条」，一条没选时按不下去；✓✓ 和 ↶ 不摆（见 `DeckBatch`）。
+ * 多选开着时（`batch`）作用于选中的那几条：名字跟着换成「应用选中的 3 条」，一条没选时按不下去；✓✓ 和撤销不摆（见 `DeckBatch`）。
  */
 function DeckButtons({
   deck,
@@ -741,7 +741,8 @@ function DeckButtons({
         <DeckButton label="在此基础上修改" glyph="✎" disabled={locked} onClick={() => onDialog("revise")} />
       )}
       {deck !== null && deck.undo !== null && (
-        <DeckButton label="撤销" glyph="↶" disabled={locked} onClick={deck.undo} />
+        // 图标同正文按钮条、大纲工具栏那两颗（`ui.tsx` 的 `undo`）。~~字符 `↶`~~：作者 10-07「换个比例正常一点的」。
+        <DeckButton label="撤销" glyph={<Glyph name="undo" />} disabled={locked} onClick={deck.undo} />
       )}
     </span>
   );
