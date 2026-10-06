@@ -851,6 +851,11 @@ export function PlainTextManuscript({
    * 每一帧拿它看压没压在边上、滚过之后拿它重算落点——指针停着不动时不会再有 pointermove，只剩这一份。
    */
   const dragPointerRef = useRef<{ x: number; y: number } | null>(null);
+  /**
+   * 自动滚动那一帧要做的事（按新的滚动位置重算落点）：两条拖动的 effect 每跑一次换成自己最新的那一份。滚动那一圈本身不跟着它们
+   * 重起——见 `dragPointerId` 那个 effect。
+   */
+  const edgeFrameRef = useRef<(() => void) | null>(null);
   /** 排版六样，跟着人走不跟着书走（`appearance.ts`）。落到样式上是哪几格由 `manuscriptLook` 说，diff 视图读同一份。 */
   const authorAppearance = useAppearance();
   const appearance = embedded
@@ -1602,9 +1607,7 @@ export function PlainTextManuscript({
       dragPointerRef.current = { x: event.clientX, y: event.clientY };
       draft(updatesAt(atPointer(event)));
     };
-    const stopAutoScroll = autoScrollWhileDragging(dragging.pointerId, () =>
-      draft(updatesAt(paragraphIndexAtDragEdge)),
-    );
+    edgeFrameRef.current = () => draft(updatesAt(paragraphIndexAtDragEdge));
     const finish = (event: PointerEvent) => {
       if (event.pointerId !== dragging.pointerId) return;
       const updates = dragDraftRef.current ?? updatesAt(atPointer(event));
@@ -1628,12 +1631,12 @@ export function PlainTextManuscript({
     window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", cancel, true);
     return () => {
-      stopAutoScroll();
+      edgeFrameRef.current = null;
       window.removeEventListener("pointermove", onPointerMove, true);
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", cancel, true);
     };
-  }, [dragging, paragraphIndexAtPoint, updatesForBoundary, autoScrollWhileDragging, paragraphIndexAtDragEdge]);
+  }, [dragging, paragraphIndexAtPoint, updatesForBoundary, paragraphIndexAtDragEdge]);
 
   const beginBeatDrag = (
     event: ReactPointerEvent<HTMLButtonElement>,
@@ -1955,9 +1958,7 @@ export function PlainTextManuscript({
       dragPointerRef.current = { x: event.clientX, y: event.clientY };
       draft(updatesAt(atPointer(event)));
     };
-    const stopAutoScroll = autoScrollWhileDragging(initialDragging.pointerId, () =>
-      draft(updatesAt(paragraphIndexAtDragEdge)),
-    );
+    edgeFrameRef.current = () => draft(updatesAt(paragraphIndexAtDragEdge));
     const finish = (event: PointerEvent) => {
       if (event.pointerId !== initialDragging.pointerId) return;
       const updates = dragDraftRef.current ?? updatesAt(atPointer(event));
@@ -2011,7 +2012,7 @@ export function PlainTextManuscript({
     window.addEventListener("pointerup", finish, true);
     window.addEventListener("pointercancel", cancel, true);
     return () => {
-      stopAutoScroll();
+      edgeFrameRef.current = null;
       window.removeEventListener("pointermove", move, true);
       window.removeEventListener("pointerup", finish, true);
       window.removeEventListener("pointercancel", cancel, true);
@@ -2021,9 +2022,22 @@ export function PlainTextManuscript({
     paragraphIndexAtPoint,
     switchBeatToParagraph,
     updatesForInitialRange,
-    autoScrollWhileDragging,
     paragraphIndexAtDragEdge,
   ]);
+
+  /**
+   * 拖动期间的自动滚动：只跟着**这一次拖动**起停（按下时起、松手 / 取消 / Esc 收掉拖动时停），不跟着上面两条拖动的 effect 重起。
+   *
+   * ~~在拖动的 effect 里起~~：起止把手那一条的 effect 跟着 `updatesForBoundary` 变，而它跟着 `beatBands` 变——自动滚动每一帧重算
+   * 落点、上面接住草稿重画一遍，`beatBands` 就换一个数组，effect 拆了重装，滚动那一圈也跟着从头起：上一帧的时间点、攒着的不满
+   * 一像素的零头每帧清零。慢速时（刚进边上那一条）每帧该挪零点几像素，攒不起来就一下都不滚；每帧都按「第一帧」那 16.7ms 算，
+   * 120Hz 的屏滚得是 60Hz 的两倍。变异「鼠标不动就不滚」也因此咬不住（每一帧都当指针刚动过）。
+   */
+  const dragPointerId = dragging?.pointerId ?? initialDragging?.pointerId ?? null;
+  useEffect(() => {
+    if (dragPointerId === null) return;
+    return autoScrollWhileDragging(dragPointerId, () => edgeFrameRef.current?.());
+  }, [dragPointerId, autoScrollWhileDragging]);
 
   useEffect(() => {
     if (!initialBeatSelection && !beatModeActive) return;

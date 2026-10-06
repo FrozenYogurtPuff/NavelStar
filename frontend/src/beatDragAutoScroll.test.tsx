@@ -67,10 +67,10 @@ afterEach(() => {
   delete (document as unknown as Record<string, unknown>).caretPositionFromPoint;
 });
 
-/** 推 `count` 帧，每帧 16ms。每一帧只跑上一帧排进来的那些回调（照浏览器）。 */
-function frames(count: number) {
+/** 推 `count` 帧，每帧 `step` ms（缺省 16，60Hz）。每一帧只跑上一帧排进来的那些回调（照浏览器）。 */
+function frames(count: number, step = 16) {
   for (let index = 0; index < count; index += 1) {
-    clock += 16;
+    clock += step;
     const due = queued;
     queued = [];
     act(() => due.forEach((frame) => frame.run(clock)));
@@ -284,6 +284,35 @@ describe("速度：越靠边越快，有上限", () => {
     expect(autoScrollSpeed(-30, 0, VIEW)).toBe(-outside);
     expect(autoScrollSpeed(VIEW + 5000, 0, VIEW)).toBe(AUTOSCROLL_MAX_SPEED);
     expect(autoScrollSpeed(-5000, 0, VIEW)).toBe(-AUTOSCROLL_MAX_SPEED);
+  });
+
+  it("刚进边上那一条（每帧该挪不到一像素）：零头攒着，照样慢慢滚——滚动那一圈不随着每次重画重起", () => {
+    const view = mount({ B: span(2, 3) }, "B");
+    press(handle("结束"), 3 * LINE + LINE / 2);
+    moveTo(VIEW - AUTOSCROLL_EDGE + 2); // 进带子 2px：每秒 25px，每帧 0.4px
+    frames(60);
+    expect(view.container.scrollTop).toBeGreaterThanOrEqual(15);
+    expect(view.container.scrollTop).toBeLessThanOrEqual(30);
+    release(VIEW - AUTOSCROLL_EDGE + 2);
+  });
+
+  it("按时间滚，不按帧：同样 480ms，120Hz 和 60Hz 滚得一样远", () => {
+    const scrolledIn = (count: number, step: number) => {
+      const view = mount({ B: span(2, 3) }, "B");
+      press(handle("结束"), 3 * LINE + LINE / 2);
+      moveTo(VIEW + 30);
+      frames(count, step);
+      const scrolled = view.container.scrollTop;
+      release(VIEW + 30);
+      document.body.innerHTML = "";
+      restore.forEach((undo) => undo());
+      restore = [];
+      return scrolled;
+    };
+    const sixty = scrolledIn(30, 16);
+    const oneTwenty = scrolledIn(60, 8);
+    expect(sixty).toBeGreaterThan(100);
+    expect(Math.abs(oneTwenty - sixty)).toBeLessThanOrEqual(2);
   });
 
   it("拖着的时候：指针越出界，同样几帧滚得越多", () => {
