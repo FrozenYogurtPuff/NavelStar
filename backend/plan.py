@@ -286,6 +286,73 @@ def reorder_plan_nodes(
     return {"revision": revision}
 
 
+# 挪的那一个先停在这儿：比哪一组的次序（0..n-1）、`_set_order` 停车用的那几个负数（-1..-n）都远，换组途中撞不上
+# `UNIQUE(line_id, parent_id, position)` 和顶层那条唯一索引。
+_MOVE_PARKING_POSITION = -1_000_000_000
+
+
+def move_plan_node(
+    package: str | Path, node_id: str, line_id: str, parent_id: str | None, after_id: str | None
+) -> dict[str, int]:
+    """把一个节点**连同整棵子树**挪到 `line_id` 那条线、`parent_id` 底下（`None` = 顶层），排在兄弟 `after_id` 后面（`None` = 排第一个）。
+
+    大纲里的缩进、提级、拖动（移动 + 缩进 / 提级、跨线）都走这一条（CONTROL 10-06）。一个事务里做完：
+    - 换线时子孙的 `line_id` 一起换（层级、各自的次序原样）；
+    - 原来那一组兄弟、新的那一组兄弟的 `position` 都重排成连续的（同一组里挪就只排那一组）；
+    - 对应正文（`text_ref` 挂在节点 id 上）、时间点（节点自己的一格）跟着节点走，一格不动。
+
+    挪了等于没挪（同一个位置）照常成功，revision 照常往前走一格：同 `update_plan_node` 什么都没改、`reorder_plan_nodes` 给原样
+    次序，都照常算一笔，前端不用为这一种另认一回。
+
+    拒绝时 `detail` 是给作者看的一句话：节点 / 线不存在是 `NotFoundError`（404，同 PATCH / DELETE `/plan-nodes`），别的是
+    `PlanConstraintError`（422）；库里一个字不动（整个事务回滚）。
+    """
+    with _write_package(package) as conn:
+        node = conn.execute("SELECT * FROM plan_node WHERE id=?", (node_id,)).fetchone()
+        if node is None:
+            raise NotFoundError("没有这个节点")
+        if conn.execute("SELECT 1 FROM story_line WHERE id=?", (line_id,)).fetchone() is None:
+            raise NotFoundError("没有这条故事线")
+        subtree = [str(row[0]) for row in conn.execute(
+            "WITH RECURSIVE subtree(id) AS (SELECT id FROM plan_node WHERE id=? "
+            "UNION ALL SELECT n.id FROM plan_node n JOIN subtree s ON n.parent_id=s.id) "
+            "SELECT id FROM subtree", (node_id,)
+        )]
+        if parent_id is not None:
+            # 先认「挪进自己的子树」：那一种连换线也一样不成立，说它比说「不在这条线上」准。
+            if parent_id in subtree:
+                raise PlanConstraintError("不能挪进它自己或它下面的节点里")
+            parent = conn.execute("SELECT line_id FROM plan_node WHERE id=?", (parent_id,)).fetchone()
+            if parent is None or parent["line_id"] != line_id:
+                raise PlanConstraintError("上级节点不在这条故事线上")
+        if after_id is not None:
+            if after_id == node_id:
+                raise PlanConstraintError("不能排在它自己后面")
+            after = conn.execute("SELECT line_id, parent_id FROM plan_node WHERE id=?", (after_id,)).fetchone()
+            if after is None or after["line_id"] != line_id or after["parent_id"] != parent_id:
+                raise PlanConstraintError("排在它前面的那个节点不在新的那一组兄弟里")
+
+        old_line, old_parent = str(node["line_id"]), node["parent_id"]
+        same_group = old_line == line_id and old_parent == parent_id
+        conn.execute("UPDATE plan_node SET position=? WHERE id=?", (_MOVE_PARKING_POSITION, node_id))
+        conn.execute("UPDATE plan_node SET line_id=?, parent_id=? WHERE id=?", (line_id, parent_id, node_id))
+        if old_line != line_id:
+            descendants = subtree[1:]
+            conn.executemany("UPDATE plan_node SET line_id=? WHERE id=?", [(line_id, one) for one in descendants])
+        if not same_group:
+            _set_order(
+                conn, "plan_node", "line_id=? AND parent_id IS ?", (old_line, old_parent),
+                _ordered_ids(conn, "plan_node", "line_id=? AND parent_id IS ?", (old_line, old_parent)),
+            )
+        siblings = [one for one in _ordered_ids(
+            conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id)
+        ) if one != node_id]
+        siblings.insert(0 if after_id is None else siblings.index(after_id) + 1, node_id)
+        _set_order(conn, "plan_node", "line_id=? AND parent_id IS ?", (line_id, parent_id), siblings)
+        revision = _bump(conn)
+    return {"revision": revision}
+
+
 def delete_plan_node(package: str | Path, node_id: str, *, tombstone: bool = False) -> dict[str, Any]:
     tombstone_id: str | None = None
     tombstone_payload: dict[str, Any] | None = None

@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import logging
 import sqlite3
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -75,6 +77,86 @@ def get(package: str, tombstone_id: str) -> dict[str, Any] | None:
     result["createdAt"] = result.pop("created_at")
     result["targetId"] = result.pop("target_id")
     return result
+
+
+# 通用复原口子（`POST /tombstones/{id}/restore`，CONTROL 10-06）先只认这一种：作者自己删节点之后的 ⌘Z（大纲那一单，删的时候带
+# `?tombstone=1`）。别的种类（时刻、关系、章、节拍、对应正文）今天只在采纳 AI 提议时打，撤回在那张提议卡上——卡的状态跟着
+# 改成「已撤回」；从这里复原会绕过那张卡，卡上照旧写着「已采纳」、再去卡上撤回撞 409。作者自己删那几种、也要 ⌘Z 的时候，
+# 再把它们放进来（卡和这里共用的是同一份复原：`restore_tombstone`）。
+GENERIC_RESTORE_KINDS: frozenset[str] = frozenset({"planNodeRemove"})
+
+# `validate` 的原因是给日志、测试看的短语；通用口子的 409 要说人话（CONTROL 10-06）。认不出的原样带上，不编。
+_PLAIN_REASONS = {
+    "plan_node ids are no longer absent": "这些节点的 id 已经被别的节点占了",
+    "story line is missing": "它原来在的那条故事线已经没了",
+    "plan parent is missing": "它原来的上级节点已经没了",
+    "sibling order changed": "它原来那一组兄弟的次序变过了",
+    "text reference chapter is missing": "它挂的对应正文指着的章已经没了",
+}
+
+
+def plain_reasons(reasons: list[str]) -> str:
+    """复原不了的那几条原因，说成一句人话。"""
+    words = list(dict.fromkeys(_PLAIN_REASONS.get(reason, reason) for reason in reasons))
+    return "复原不了：" + "；".join(words)
+
+
+def _ensure_spent_table(conn: sqlite3.Connection) -> None:
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS tombstone_spent (tombstone_id TEXT PRIMARY KEY, restored_at TEXT NOT NULL)"
+    )
+
+
+def is_spent(package: str | Path, tombstone_id: str) -> bool:
+    """这一份墓碑复原过没有（不管从提议卡还是从通用口子）。只读：表还没有就是没复原过，不建表。"""
+    from .collab import _connect
+
+    with closed_after(_connect(package)) as conn:
+        try:
+            row = conn.execute("SELECT 1 FROM tombstone_spent WHERE tombstone_id=?", (tombstone_id,)).fetchone()
+        except sqlite3.OperationalError as exc:
+            if "no such table" in str(exc):
+                return False
+            raise
+    return row is not None
+
+
+def _mark_spent(package: str | Path, tombstone_id: str) -> None:
+    """记下「这一份复原过了」。另起一张表，不往 `tombstone` 里加列：`GET /tombstones/{id}` 把那一行原样回出去，加一列回包就变了形。"""
+    from .collab import _connect
+
+    with closed_after(_connect(package)) as conn:
+        _ensure_spent_table(conn)
+        conn.execute(
+            "INSERT OR IGNORE INTO tombstone_spent(tombstone_id, restored_at) VALUES(?,?)", (tombstone_id, _now())
+        )
+        conn.commit()
+
+
+def restore_tombstone(package: str | Path, tombstone: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """复原一份墓碑：一个事务里校验 + 复原 + revision 往前走一格，回（新 revision，复原了哪些）。
+
+    提议卡撤回（`/change-items/{id}/restore-removed`）和通用口子（`/tombstones/{id}/restore`）共用这一份，不各写一套。状态对不上
+    抛 `RestoreConflict`（库里一个字不动）。复原成了，在协作库里记一笔「这一份复原过了」（`is_spent`）——作品库和协作库是两个
+    文件，这一笔在作品那一笔提交之后；万一没记上，再复原一次会撞上 id 已被占，照样是 409。
+    """
+    from .storage import open_package
+
+    with open_package(package) as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            restored = restore(conn, str(tombstone["kind"]), tombstone["payload"])
+            conn.execute("UPDATE work SET revision=revision+1 WHERE id=1")
+            revision = int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
+        except BaseException:
+            conn.rollback()
+            raise
+        conn.commit()
+    try:
+        _mark_spent(package, str(tombstone["id"]))
+    except (OSError, sqlite3.DatabaseError) as exc:
+        logging.getLogger(__name__).warning("tombstone restored but not marked spent: %s", type(exc).__name__)
+    return revision, restored
 
 
 def _ids(conn: sqlite3.Connection, table: str, where: str, args: tuple[Any, ...]) -> list[str]:

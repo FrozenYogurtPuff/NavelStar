@@ -52,6 +52,17 @@ class PlanNodeOrder(StrictRequest):
     nodeIds: list[str]
 
 
+class PlanNodeMove(StrictRequest):
+    """`POST /plan-nodes/{id}/move`：挪到哪条线、哪个上级底下（null = 顶层）、排在哪个兄弟后面（null = 排第一个）。
+
+    三格都得给——`parentId` / `afterId` 是「可以是 null」，不是「可以不给」（fe 照这个形状写，CONTROL 10-06）。
+    """
+
+    lineId: str
+    parentId: str | None
+    afterId: str | None
+
+
 class NarrativePoint(StrictRequest):
     chapterId: str
     beatId: str | None = None
