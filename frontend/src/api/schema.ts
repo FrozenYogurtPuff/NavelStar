@@ -772,6 +772,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/tombstones/{tombstone_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Tombstone Restore
+         * @description 通用的墓碑复原口子（CONTROL 10-06）：作者自己删节点（`DELETE /plan-nodes/{id}?tombstone=1`）之后的 ⌘Z。
+         *
+         *     墓碑不存在 404；种类不是 `planNodeRemove`、已经复原过、状态对不上都是 409，`detail` 是人话。为什么先只开放这一种写在
+         *     `tombstone.GENERIC_RESTORE_KINDS` 头上。
+         */
+        post: operations["post_tombstone_restore_tombstones__tombstone_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/change-items/{item_id}/restore-structure": {
         parameters: {
             query?: never;
@@ -1581,6 +1604,23 @@ export interface paths {
         head?: never;
         /** Patch Plan Node */
         patch: operations["patch_plan_node_plan_nodes__node_id__patch"];
+        trace?: never;
+    };
+    "/plan-nodes/{node_id}/move": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Post Plan Node Move */
+        post: operations["post_plan_node_move_plan_nodes__node_id__move_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/story-lines/{line_id}/node-order": {
@@ -3135,6 +3175,20 @@ export interface components {
             body: string;
             /** Timepointid */
             timePointId?: string | null;
+        };
+        /**
+         * PlanNodeMove
+         * @description `POST /plan-nodes/{id}/move`：挪到哪条线、哪个上级底下（null = 顶层）、排在哪个兄弟后面（null = 排第一个）。
+         *
+         *     三格都得给——`parentId` / `afterId` 是「可以是 null」，不是「可以不给」（fe 照这个形状写，CONTROL 10-06）。
+         */
+        PlanNodeMove: {
+            /** Lineid */
+            lineId: string;
+            /** Parentid */
+            parentId: string | null;
+            /** Afterid */
+            afterId: string | null;
         };
         /** PlanNodeOrder */
         PlanNodeOrder: {
@@ -5557,6 +5611,39 @@ export interface operations {
             };
         };
     };
+    post_tombstone_restore_tombstones__tombstone_id__restore_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                tombstone_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     post_restore_structure_change_items__item_id__restore_structure_post: {
         parameters: {
             query?: {
@@ -7624,6 +7711,43 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["PlanNodePatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_plan_node_move_plan_nodes__node_id__move_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                node_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PlanNodeMove"];
             };
         };
         responses: {

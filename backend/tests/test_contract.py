@@ -272,7 +272,10 @@ def test_write_responses_describe_contract_shapes(
         ("put", "/story-lines/order"): ("RevisionResponse", {"revision"}),
         ("post", "/plan-nodes"): ("RevisionResponse", {"revision"}),
         ("patch", "/plan-nodes/{node_id}"): ("RevisionResponse", {"revision"}),
-        ("delete", "/plan-nodes/{node_id}"): ("PlanDeletionResponse", {"revision", "deleted"}),
+        # 带 `?tombstone=1` 删才有墓碑 id：大纲里作者删节点之后的 ⌘Z 靠它复原（`POST /tombstones/{id}/restore`，CONTROL 10-06）。
+        ("delete", "/plan-nodes/{node_id}"): ("PlanDeletionResponse", {"revision", "deleted", "tombstoneId"}),
+        # 换上级、换位置、换线一步完成（大纲的缩进 / 提级 / 拖动，CONTROL 10-06）。
+        ("post", "/plan-nodes/{node_id}/move"): ("RevisionResponse", {"revision"}),
         ("put", "/story-lines/{line_id}/node-order"): ("RevisionResponse", {"revision"}),
         ("post", "/plan-nodes/{node_id}/text-refs"): ("RevisionResponse", {"revision"}),
         ("patch", "/text-refs/{ref_id}"): ("RevisionResponse", {"revision"}),
@@ -320,6 +323,8 @@ def test_write_responses_describe_contract_shapes(
         ("patch", "/relations/{relation_id}"): ("RevisionResponse", {"revision"}),
         ("delete", "/relations/{relation_id}"): ("RelationDeletionResponse", {"revision", "deleted", "tombstoneId"}),
         ("get", "/tombstones/{tombstone_id}"): ("TombstoneView", {"id", "kind", "targetId", "createdAt", "payload"}),
+        # 通用的墓碑复原口子（作者自己删的节点 ⌘Z，CONTROL 10-06）：先只开放 `planNodeRemove`。
+        ("post", "/tombstones/{tombstone_id}/restore"): ("RevisionResponse", {"revision"}),
         ("post", "/change-items/{item_id}/revert"): ("ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "application", "adoptedAt", "revertedAt"}),
         ("post", "/change-items/{item_id}/restore-removed"): ("RestoreRemovedResponse", {"revision", "restored"}),
         ("post", "/change-items/{item_id}/restore-structure"): ("RestoreStructureResponse", {"revision", "restored"}),

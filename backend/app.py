@@ -125,6 +125,7 @@ from .plan import (
     delete_plan_node,
     delete_story_line,
     delete_text_ref,
+    move_plan_node,
     reorder_plan_nodes,
     reorder_story_lines,
     reorder_text_refs,
@@ -135,6 +136,7 @@ from .plan import (
 )
 from .plan_request_models import (
     PlanNodeCreate,
+    PlanNodeMove,
     PlanNodeOrder,
     PlanNodePatch,
     StoryLineCreate,
@@ -1653,8 +1655,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.post("/change-items/{item_id}/restore-removed", response_model=None, responses={200: {"model": RestoreRemovedResponse}})
     def post_restore_removed(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
         from .change_set import get_item
-        from .storage import open_package
-        from .tombstone import RestoreConflict, get, restore, validate
+        from .tombstone import RestoreConflict, get, restore_tombstone
         selected = str(selected_package(package))
         item = get_item(selected, item_id)
         if item is None:
@@ -1672,26 +1673,42 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         tombstone = get(selected, str(application.get("tombstoneId")))
         if tombstone is None or tombstone["kind"] != kind or tombstone["targetId"] != application.get("targetId"):
             return JSONResponse(status_code=422, content={"error":"bad_application", "detail":"bad_application"})
-        with open_package(selected) as conn:
-            conn.execute("BEGIN IMMEDIATE")
-            reasons = validate(conn, kind, tombstone["payload"])
-            conn.rollback()
-        if reasons:
-            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": reasons})
-        with open_package(selected) as conn:
-                conn.execute("BEGIN IMMEDIATE")
-                try:
-                    restored = restore(conn, kind, tombstone["payload"])
-                    conn.execute("UPDATE work SET revision=revision+1 WHERE id=1")
-                    revision = int(conn.execute("SELECT revision FROM work WHERE id=1").fetchone()[0])
-                    conn.commit()
-                    conflict: JSONResponse | None = None
-                except RestoreConflict as exc:
-                    conn.rollback()
-                    conflict = JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
-        if conflict is not None:
-            return conflict
+        # 校验 + 复原 + revision 一个事务（和通用口子 `/tombstones/{id}/restore` 共用 `restore_tombstone`）；原因照旧是那几条短语。
+        try:
+            revision, restored = restore_tombstone(selected, tombstone)
+        except RestoreConflict as exc:
+            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": exc.reasons})
         return {"revision": revision, "restored": restored}
+
+    @app.post("/tombstones/{tombstone_id}/restore", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_tombstone_restore(tombstone_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
+        """通用的墓碑复原口子（CONTROL 10-06）：作者自己删节点（`DELETE /plan-nodes/{id}?tombstone=1`）之后的 ⌘Z。
+
+        墓碑不存在 404；种类不是 `planNodeRemove`、已经复原过、状态对不上都是 409，`detail` 是人话。为什么先只开放这一种写在
+        `tombstone.GENERIC_RESTORE_KINDS` 头上。
+        """
+        from .tombstone import (
+            GENERIC_RESTORE_KINDS,
+            RestoreConflict,
+            get,
+            is_spent,
+            plain_reasons,
+            restore_tombstone,
+        )
+
+        selected = str(selected_package(package))
+        tombstone = get(selected, tombstone_id)
+        if tombstone is None:
+            raise NotFoundError("没有这一份墓碑")
+        if tombstone["kind"] not in GENERIC_RESTORE_KINDS:
+            return JSONResponse(status_code=409, content={"error": "unsupported_kind", "detail": "这一种不能这样复原"})
+        if is_spent(selected, tombstone_id):
+            return JSONResponse(status_code=409, content={"error": "already_restored", "detail": "这一份已经复原过了"})
+        try:
+            revision, _ = restore_tombstone(selected, tombstone)
+        except RestoreConflict as exc:
+            return JSONResponse(status_code=409, content={"error": "already_modified", "detail": plain_reasons(exc.reasons)})
+        return {"revision": revision}
 
     @app.post("/change-items/{item_id}/restore-structure", response_model=None, responses={200: {"model": RestoreStructureResponse}})
     def post_restore_structure(item_id: str, package: str | None = None) -> dict[str, Any] | JSONResponse:
@@ -2027,6 +2044,13 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.delete("/plan-nodes/{node_id}", response_model=None, responses={200: {"model": PlanDeletionResponse}})
     def remove_plan_node(node_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
         return delete_plan_node(selected_package(package), node_id, tombstone=bool(tombstone))
+
+    @app.post("/plan-nodes/{node_id}/move", response_model=None, responses={200: {"model": RevisionResponse}})
+    def post_plan_node_move(
+        node_id: str, data: PlanNodeMove, package: str | None = None
+    ) -> dict[str, Any]:
+        # 换上级、换位置、换线一步完成（大纲里的缩进 / 提级 / 拖动，CONTROL 10-06）。
+        return move_plan_node(selected_package(package), node_id, data.lineId, data.parentId, data.afterId)
 
     @app.put("/story-lines/{line_id}/node-order", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_node_order(
