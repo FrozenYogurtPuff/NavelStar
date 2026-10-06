@@ -11,9 +11,10 @@ import type { PlanNode, Work } from "../types";
  * - `POST /plan-nodes`、`PATCH /plan-nodes/{id}`、`DELETE /plan-nodes/{id}[?tombstone=1]`（回 `deleted` = 整棵子树 + 它们的对应
  *   正文；要了墓碑回 `tombstoneId`）；
  * - `PUT /story-lines/{line}/node-order`；
- * - `POST /plan-nodes/{id}/move`（形状照 CONTROL 定的 be 单：`{ lineId, parentId, afterId }`，挪不了 422）——后端那一侧还没合进来，
- *   这里是夹具；
- * - `POST /tombstones/{id}/restore`（同上，夹具：成功回 revision、不存在 404、已经复原过 409）；
+ * - `POST /plan-nodes/{id}/move`（`{ lineId, parentId, afterId }`；节点 / 线不存在 404，挪不了 422，同 `backend/plan.py` 的
+ *   `move_plan_node`）；
+ * - `POST /tombstones/{id}/restore`（成功回 revision；不存在 404；复原过 409 `already_restored`；id 被占 / 上级没了 409
+ *   `already_modified`，同 `backend/tombstone.py`）；
  * - 别的写入一律回 `{ revision }`，GET 一律 404。
  *
  * `fail(match)` 让匹配的那一笔回 500（或给的状态码）：测「写失败界面回到写之前」。
@@ -89,21 +90,28 @@ export function stubPlanServer(work: Work) {
     }
     if (method === "POST" && (hit = /^\/tombstones\/([^/]+)\/restore$/.exec(path)) !== null) {
       const held = tombstones.get(decodeURIComponent(hit[1]));
-      if (held === undefined) return json(404, { detail: "tombstone not found" });
-      if (held.restored) return json(409, { detail: "这一次删除已经撤回过了" });
-      held.restored = true;
+      if (held === undefined) return json(404, { error: "not_found", detail: "没有这一份墓碑" });
+      if (held.restored) return json(409, { error: "already_restored", detail: "这一份已经复原过了" });
       const ids = new Set(held.removed.map((node) => node.id));
       const root = held.removed.find((node) => node.parentId === null || !ids.has(node.parentId))!;
+      if (nodes.some((node) => ids.has(node.id))) {
+        return json(409, { error: "already_modified", detail: "复原不了：这些节点的 id 已经被别的节点占了" });
+      }
+      if (root.parentId !== null && !nodes.some((node) => node.id === root.parentId)) {
+        return json(409, { error: "already_modified", detail: "复原不了：它原来的上级节点已经没了" });
+      }
+      held.restored = true;
       nodes = [...insertNodeAt(nodes, { ...root }, root.position), ...held.removed.filter((node) => node.id !== root.id)];
       return ok();
     }
     if (method === "POST" && (hit = /^\/plan-nodes\/([^/]+)\/move$/.exec(path)) !== null) {
+      if (!nodes.some((node) => node.id === decodeURIComponent(hit![1]))) return json(404, { error: "not_found", detail: "没有这个节点" });
       const moved = relocatePlanNode(nodes, decodeURIComponent(hit[1]), {
         lineId: String(body.lineId),
         parentId: (body.parentId as string | null) ?? null,
         afterId: (body.afterId as string | null) ?? null,
       });
-      if (moved === null) return json(422, { detail: "挪不到那里" });
+      if (moved === null) return json(422, { error: "constraint_violated", detail: "上级节点不在这条故事线上" });
       nodes = moved;
       return ok();
     }

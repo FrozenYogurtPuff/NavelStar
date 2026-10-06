@@ -327,6 +327,51 @@ describe("大纲 · 撤回（发反向的真写入）", () => {
     await settle();
     expect(server.node("n3")).toBeUndefined();
   });
+
+  /**
+   * 后端复原不了原样（409 `already_modified`）：不算写失败（不出横幅、不回滚——本来就没有乐观的那一份），只说后端那句人话。这里是
+   * 删掉之后上级被别处删了（不经过大纲的那一笔，不进大纲的撤回）。
+   */
+  it("撤删除时那一块已经被别处动过：说后端那句人话，书和屏幕都不动", async () => {
+    const { server, session } = openOutline();
+    placeCaret(titleField("2.1"), 0);
+    fireEvent.click(toolbarDelete());
+    const dialog = screen.queryByRole("alertdialog", { name: "删除节点" });
+    if (dialog !== null) fireEvent.click(within(dialog).getByRole("button", { name: "删除" }));
+    await settle();
+    expect(server.node("n4")).toBeUndefined();
+
+    act(() => {
+      session().deletePlanNode("n3");
+    });
+    await settle();
+    const before = titles();
+
+    fireEvent.keyDown(screen.getByRole("tree", { name: "故事线大纲" }), { key: "z", metaKey: true });
+    await settle();
+    expect(server.log.at(-1)).toEqual({ method: "POST", path: "/tombstones/tomb-1/restore", body: undefined });
+    expect(screen.getByRole("status")).toHaveTextContent("复原不了：它原来的上级节点已经没了");
+    expect(titles()).toEqual(before);
+    expect(server.node("n4")).toBeUndefined();
+  });
+
+  /**
+   * ⌘Z 只撤作者自己在大纲上那一笔删除、只交那一笔拿到的墓碑。别处删的（别的页、AI 提议卡采纳——提议卡的墓碑归那张卡撤回）不进
+   * 大纲的撤回：按 ⌘Z 一笔复原都不发。
+   */
+  it("别处删的节点（哪怕带了墓碑）不进大纲的撤回：⌘Z 一笔复原都不发", async () => {
+    const { server, session } = openOutline();
+    act(() => {
+      session().deletePlanNode("n6", { tombstone: true });
+    });
+    await settle();
+    expect(server.node("n6")).toBeUndefined();
+
+    fireEvent.keyDown(screen.getByRole("tree", { name: "故事线大纲" }), { key: "z", metaKey: true });
+    await settle();
+    expect(server.log.filter((sent) => sent.path.startsWith("/tombstones/"))).toEqual([]);
+    expect(server.node("n6")).toBeUndefined();
+  });
 });
 
 describe("大纲 · 写失败", () => {

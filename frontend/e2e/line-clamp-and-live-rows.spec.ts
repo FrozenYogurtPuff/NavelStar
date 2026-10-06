@@ -100,29 +100,15 @@ async function sweep(page: Page, where: string) {
 const backgroundOf = (locator: Locator) => locator.evaluate((node) => getComputedStyle(node).backgroundColor);
 
 test.describe("line-clamp 压得住", () => {
-  test("不在 live：计划页左栏节点那一行一行、时间轴 / 世界观各屏的 line-clamp 都不超行", async ({ page }) => {
+  /*
+    ~~「计划页左栏节点那一行一行」~~：左栏那棵节点树 2026-10-06 随故事线换成大纲删掉了（左栏只剩线胶囊）；大纲里每一行的标题、摘要是
+    会长高的输入框，不压行数，计划页这一屏没有 line-clamp 可量。这一条留下时间轴 / 世界观三屏。
+  */
+  test("不在 live：时间轴 / 世界观各屏的 line-clamp 都不超行", async ({ page }) => {
     const world = await startSampleWorld();
     try {
       await page.goto(world.baseURL);
       await page.getByRole("button", { name: "故事计划", exact: true }).click();
-      // 节点那一行（`VariantA` 节点树，`line-clamp-1`）：样例里有正文长过一行的（改之前摆了 2–3 行）。
-      const rail = page.getByRole("complementary").first();
-      const rows = rail.locator('[class~="line-clamp-1"]');
-      await expect(rows.first()).toBeVisible();
-      const clipped: string[] = [];
-      for (const one of await rows.all()) {
-        const seen = await clampOf(one);
-        if (seen === null) continue;
-        expect(seen.height, JSON.stringify(seen)).toBeLessThanOrEqual(seen.lineHeight + 1);
-        if (seen.content > seen.lineHeight + 1) clipped.push(seen.text);
-      }
-      // 前提：至少有一行的字真的长过一行（不然这一条问不出东西）。
-      expect(clipped.length).toBeGreaterThan(0);
-      await expectClamped(rail.locator('[class~="line-clamp-1"]', { hasText: "让读者先看见墨点" }), 1);
-      await page.mouse.move(1430, 890);
-      await page.screenshot({ path: resolve(SHOTS, "1-plan-rows.png"), animations: "disabled" });
-      const plan = await sweep(page, "故事计划");
-
       await page.getByRole("button", { name: "时间轴", exact: true }).click();
       await page.locator('[data-row-id="t1"] button').click();
       const timeline = await sweep(page, "时间轴");
@@ -132,7 +118,7 @@ test.describe("line-clamp 压得住", () => {
       await page.getByRole("button", { name: "参考资料", exact: true }).click();
       const materials = await sweep(page, "世界观 · 参考资料");
       // 记账：每一屏都量到了东西。
-      for (const [where, seen] of Object.entries({ plan, timeline, cards, materials })) {
+      for (const [where, seen] of Object.entries({ timeline, cards, materials })) {
         expect(seen.measured, `${where} 一个 line-clamp 都没量到`).toBeGreaterThan(0);
       }
     } finally {

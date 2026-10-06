@@ -49,7 +49,8 @@ const SWAPPED = 720;
  * 数抄在这里，两边不一致这一套就红）。`rail` 是没换位置时同在中间那一格里、不算进这一块的左栏宽（时间轴那一格两边各 1px 边线）。
  */
 const VIEWS = [
-  { name: "故事线", page: "plan", tab: "故事线", rail: 272, min: 320 },
+  // ~~272~~：故事线 2026-10-06 换成大纲，左栏只剩线胶囊，208。
+  { name: "故事线", page: "plan", tab: "故事线", rail: 208, min: 320 },
   { name: "大纲", page: "plan", tab: "大纲", rail: 232, min: 280 },
   { name: "时间轴", page: "plan", tab: "时间轴", rail: 322, min: 280 },
   { name: "时序图", page: "plan", tab: "时序图", rail: 0, min: 360 },
@@ -325,10 +326,13 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
   expect(Math.round(mainBox.width)).toBe(480);
   expect((await inspect(page, "故事线")).ancestors).toEqual([]);
 
-  // 选一个节点（左栏那一条里的「2 青绫私信」）：详情换成它，标题、正文那两格就在屏幕上、整个在这一块里。
-  await lines.getByRole("button", { name: /^2\s*青绫私信/ }).click();
+  // 选一个节点（~~左栏那一条里的「2 青绫私信」~~：左栏那棵树 2026-10-06 随故事线换成大纲删掉了，点大纲里它的标题）：详情换成它，
+  // 标题、摘要（~~正文~~）那两格就在屏幕上、整个在这一块里。
+  const outlineTitle = (line: string, number: string) =>
+    fit.getByRole("tree", { name: "故事线大纲" }).getByRole("region", { name: line, exact: true }).getByRole("textbox", { name: `${number} 标题`, exact: true });
+  await outlineTitle("主线", "2").click();
   const title = details.getByRole("textbox", { name: "节点标题" });
-  const body = details.getByRole("textbox", { name: "节点正文" });
+  const body = details.getByRole("textbox", { name: "摘要", exact: true });
   await expect(title).toHaveValue("青绫私信");
   for (const field of [title, body]) {
     const at = await box(field);
@@ -363,18 +367,21 @@ test("故事计划页换过去、把右边那一格拖到 480：详情排到主�
   await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   const bodyBox = await box(body);
   await page.mouse.click(bodyBox.x + bodyBox.width / 2, bodyBox.y + bodyBox.height / 2);
-  expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null)).not.toBe("节点正文");
-  // 左栏照常点得动：点「1 沈砚入巡夜司」，右边（糊着）那一块换成它。
+  expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label") ?? null)).not.toBe("摘要");
+  // 左栏照常点得动：点「北衙旧案」那颗胶囊（~~「1 沈砚入巡夜司」那一行~~），右边（糊着）那一块只画这一条线。糊着的那一块 inert，读屏
+  // 树里没有它，按 DOM 认。
   expect(await lines.evaluate((el) => el.closest("[inert]") === null)).toBe(true);
-  await lines.getByRole("button", { name: /^1\s*沈砚入巡夜司/ }).click();
-  await expect(title).toHaveValue("沈砚入巡夜司");
+  await lines.getByRole("button", { name: /^北衙旧案\s*\d*$/ }).click();
+  await expect(fit.locator('section[aria-label="北衙旧案"]')).toHaveCount(1);
+  await expect(fit.locator('section[aria-label="主线"]')).toHaveCount(0);
   await shoot(page, "糊着-故事线-280.png");
 
   // 拖回来：280 → 480，不糊、能点；再选回「青绫私信」，刚才改的字在。
   await dragLine(page, -200);
   await expect.poll(async () => (await stored(page)).rightWidthSwapped).toBe(480);
   expect((await inspectSettled(page, "故事线", STORY_LINE_MIN, "故事线拖回 480")).veil).toBeNull();
-  await lines.getByRole("button", { name: /^2\s*青绫私信/ }).click();
+  await lines.getByRole("button", { name: /^主线\s*\d*$/ }).click();
+  await outlineTitle("主线", "2").click();
   await expect(title).toHaveValue("青绫私信");
   await expect(body).toHaveValue(`${before}窄栏补记`);
   await body.click();

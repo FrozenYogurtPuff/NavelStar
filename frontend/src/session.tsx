@@ -1060,13 +1060,14 @@ export type Session = {
   ) => WriteRefusal | undefined;
   /**
    * 撤回一次删节点（大纲上 ⌘Z）：照墓碑原样复原（`POST /tombstones/{id}/restore`），`removed` 是删的那一刻手上那几行（整棵子树连
-   * 对应正文），复原成功后原样放回。删之后那一块又被动过、复原不了原样时（409）一行不写，`onOutcome("modified")`。
+   * 对应正文），复原成功后原样放回。复原不了原样（409 `already_modified`：删掉之后那一块又被动过；`already_restored`：这一份已经复原
+   * 过了）不算写失败、一行不写，`onOutcome("modified", 后端那句人话)`；别的失败照写入链的规矩出横幅。
    */
   restorePlanNode: (
     /** 墓碑 id，或者在请求真发出去那一刻才取它的函数（删除那一笔排在前面、还没落定时，墓碑 id 要等它落定才有；取到 `null` 就是没拿到墓碑）。 */
     tombstone: string | (() => string | null),
     removed: readonly PlanNode[],
-    onOutcome?: (outcome: "restored" | "modified") => void,
+    onOutcome?: (outcome: "restored" | "modified", detail?: string) => void,
   ) => void;
   deletePlanNode: (nodeId: string, option?: TombstoneWrite) => WriteRefusal | undefined;
   updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>) => void;
@@ -4993,7 +4994,7 @@ function SessionState({
   const restorePlanNode = (
     tombstone: string | (() => string | null),
     removed: readonly PlanNode[],
-    onOutcome?: (outcome: "restored" | "modified") => void,
+    onOutcome?: (outcome: "restored" | "modified", detail?: string) => void,
   ) => {
     const ids = new Set(removed.map((node) => node.id));
     const root = removed.find((node) => node.parentId === null || !ids.has(node.parentId));
@@ -5014,8 +5015,8 @@ function SessionState({
         }
         const answered = await restoreTombstone(tombstoneId);
         if (!answered.ok) {
-          if (answered.failure.kind !== "already_modified" && answered.failure.kind !== "http_409") return answered;
-          onOutcome?.("modified");
+          if (answered.failure.kind !== "already_modified" && answered.failure.kind !== "already_restored") return answered;
+          onOutcome?.("modified", answered.failure.detail);
           return { ok: true, revision: revisionRef.current };
         }
         restored = true;
@@ -8208,6 +8209,11 @@ export function useChapter(): ChapterView {
  * - 两边都没有 → 浮窗自己建一行（同手动加那几支的构造器，`manualEntry` 的 `"float"`），排在手动那几行后面：没有 📌、没有 ×。
  *
  * 勾选照旧按条目 id 记在 `overrides` 里，作者的勾选盖过「浮窗开着就勾上」这个默认。
+ *
+ * **第四个来源：故事计划「故事线」那一格里选中的节点**（`selected`，作者 10-06 大纲转正式版：「选中节点 → 正在参考是它」）。同浮窗
+ * 那一路不进两本账：不算「已手动改动」、「重置」不清它、换选 / 离开那一格它自己就没了。自动、手动、浮窗那几行已经有它 → 不多一行；
+ * 都没有 → 自己建一行，排在最后，行上那句「为什么在这儿」是「故事线里选中」。只认那一格：别的页面上 `nodeId` 也会被设（搜索、跳转、
+ * 光标所在那一段），那不是作者指着它（由调用方挑，`VariantAWrite.tsx` 的 `useContextList`）。
  */
 export function applyContextOverrides(
   base: ContextList,
@@ -8216,6 +8222,7 @@ export function applyContextOverrides(
   overrides: Record<string, ContextOverride>,
   additions: readonly ContextAddition[],
   floats: readonly ContextAddition[] = [],
+  selected: readonly ContextAddition[] = [],
 ): ContextList {
   const pinned = new Set(additions.map((entry) => entry.id));
   const floating = new Set(floats.map((entry) => entry.id));
@@ -8247,9 +8254,21 @@ export function applyContextOverrides(
         const built = manualEntry(work, nowId, entry, overrides[entry.id], "float");
         return built === null ? [] : [built];
       });
+    const chosen = selected
+      .filter(
+        (entry) =>
+          entry.section === section.id &&
+          !fromBase.has(entry.id) &&
+          !pinned.has(entry.id) &&
+          !floating.has(entry.id),
+      )
+      .flatMap((entry) => {
+        const built = manualEntry(work, nowId, entry, overrides[entry.id], "selected");
+        return built === null ? [] : [built];
+      });
 
     // 「浮窗」最后才落：`overlay` 换了版本的卡是整条重建的，先落的话会被它冲掉。
-    const entries = [...automatic, ...manual, ...floated].map((entry) =>
+    const entries = [...automatic, ...manual, ...floated, ...chosen].map((entry) =>
       floating.has(entry.id) && entry.float !== true ? { ...entry, float: true } : entry,
     );
     return {
@@ -8259,7 +8278,7 @@ export function applyContextOverrides(
       more: Math.max(
         0,
         section.more -
-          [...manual, ...floated].filter((entry) => !fromBase.has(entry.id)).length,
+          [...manual, ...floated, ...chosen].filter((entry) => !fromBase.has(entry.id)).length,
       ),
     };
   });
@@ -8269,6 +8288,9 @@ export function applyContextOverrides(
 
 /** 浮窗那一路建的行、以及被浮窗改成全文的那一章，行上那句「为什么在这儿」。 */
 const FLOAT_REASON = "浮窗里开着";
+
+/** 故事线里选中的那个节点自己建的那一行（`applyContextOverrides` 的第四个来源），行上那句「为什么在这儿」。 */
+export const SELECTED_REASON = "故事线里选中";
 
 /**
  * 自动那一半已经有、浮窗也开着的那一条：**默认勾上**（预算外那一章自动是没勾的），前面几章那种「只带结尾几段」**换成整章**。
@@ -8364,13 +8386,13 @@ function manualEntry(
   nowId: string | null,
   addition: ContextAddition,
   override: ContextOverride | undefined,
-  origin: "manual" | "float" = "manual",
+  origin: "manual" | "float" | "selected" = "manual",
 ): ContextEntry | null {
   const target = addition.id.slice(addition.id.indexOf(":") + 1);
   const included = override?.included ?? true;
   const note = override?.note ?? "";
   const pinned = origin === "manual";
-  const why = pinned ? "手动加入" : FLOAT_REASON;
+  const why = pinned ? "手动加入" : origin === "float" ? FLOAT_REASON : SELECTED_REASON;
   const common = {
     section: addition.section,
     available: true,

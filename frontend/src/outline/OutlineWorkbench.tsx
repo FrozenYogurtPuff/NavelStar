@@ -225,7 +225,11 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
           </span>
         </span>
         <div className="ml-1.5 min-w-0 flex-1 py-0.5">
-          <div className="flex min-w-0 items-start gap-2">
+          {/*
+            时间、对应正文那两枚小签平时排在标题右边（最多占四成多一点，长了截断、悬停看全）。大纲窄过 520（换到右边那一格、拖窄了，
+            `paneFit.ts`；两枚常见的小签要两百来宽，四成多一点在这个宽度以下就不够了）右边放不下，它们折到标题底下自己一行，不截断。
+          */}
+          <div className="flex min-w-0 items-start gap-2 @max-[520px]/outline:flex-wrap @max-[520px]/outline:gap-y-0.5">
             <span className={`shrink-0 pt-px text-[12px] leading-6 tabular-nums ${toneAt(NUMBER_TONE, depth)}`}>{number}</span>
             <textarea
               ref={(element) => ctx.register(node.id, "title", element)}
@@ -242,7 +246,7 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
               className={`min-w-0 flex-1 resize-none overflow-hidden bg-transparent leading-6 outline-none [field-sizing:content] placeholder:font-normal placeholder:text-[#c7bbae] ${toneAt(TITLE_TONE, depth)}`}
             />
             {(time !== null || refs !== null) && (
-              <span className="flex max-w-[46%] shrink-0 items-center gap-1.5 pt-[3px]">
+              <span className="flex max-w-[46%] shrink-0 items-center gap-1.5 pt-[3px] @max-[520px]/outline:max-w-full @max-[520px]/outline:basis-full @max-[520px]/outline:flex-wrap @max-[520px]/outline:pt-0">
                 {time !== null && (
                   <span
                     title={time.derived ? `对应时间（取自子节点）：${time.text}` : `对应时间：${time.text}`}
@@ -404,11 +408,12 @@ function Toolbar({
       {/*
         两层，是排出来的不是挤出来的：上面那一条白胶囊是「动这棵树」（新建、缩进、提级、挪、撤回）加搜索，下面那一行浅字是「怎么看」
         （展开收起、显示哪几样）。这一栏窄（右边还有详情和协作），一行摆不下全部，硬塞会折成三截。窄过 600 只留图标，悬停看名字和键。
+        再窄（换到右边那一格、拖到 260–360，`paneFit.ts`）连图标那一排都放不下：搜索框先折到下一行，还放不下按钮再折——不横着溢出这一块。
       */}
       <div
         role="toolbar"
         aria-label="大纲编辑"
-        className="flex items-center gap-1.5 rounded-2xl bg-[#fffdf9] p-1.5 shadow-[0_6px_22px_rgba(73,58,43,0.07)] ring-1 ring-[#e8e0d6]"
+        className="flex flex-wrap items-center gap-1.5 rounded-2xl bg-[#fffdf9] p-1.5 shadow-[0_6px_22px_rgba(73,58,43,0.07)] ring-1 ring-[#e8e0d6]"
       >
         <button
           type="button"
@@ -430,7 +435,7 @@ function Toolbar({
         >
           删除
         </button>
-        <div className="flex shrink-0 items-center gap-0.5 rounded-xl bg-[#f3eee7] p-0.5">
+        <div className="flex max-w-full flex-wrap items-center gap-0.5 rounded-xl bg-[#f3eee7] p-0.5">
           <button type="button" aria-label="缩进" disabled={!canEdit} onMouseDown={keepFocus} onClick={onIndent} title="缩进：变成上一个同级节点的子节点（Tab）" className={TOOL_CLASS}>
             <IndentIcon /><span className="hidden @min-[600px]/outline:inline">缩进</span>
           </button>
@@ -452,7 +457,7 @@ function Toolbar({
             <Glyph name="redo" />
           </button>
         </div>
-        <label className="ml-auto flex h-8 min-w-0 max-w-[260px] flex-1 items-center gap-1.5 rounded-xl bg-[#f6f2ec] px-2.5 ring-1 ring-transparent transition focus-within:bg-white focus-within:ring-[#d2ad6b]">
+        <label className="ml-auto flex h-8 min-w-0 max-w-[260px] flex-1 basis-[140px] items-center gap-1.5 rounded-xl bg-[#f6f2ec] px-2.5 ring-1 ring-transparent transition focus-within:bg-white focus-within:ring-[#d2ad6b]">
           <Glyph name="search" className="shrink-0 text-[14px] text-[#a0958a]" />
           <input
             type="search"
@@ -476,7 +481,7 @@ function Toolbar({
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-2 text-[12px] text-[#a0958a]">
-        <div role="group" aria-label="展开收起" className="flex items-center rounded-full bg-[#efe9e1] p-0.5">
+        <div role="group" aria-label="展开收起" className="flex flex-wrap items-center rounded-full bg-[#efe9e1] p-0.5">
           {(
             [
               ["foldAll", "收起全部"],
@@ -498,7 +503,7 @@ function Toolbar({
             </button>
           ))}
         </div>
-        <div role="group" aria-label="显示" className="flex items-center gap-1">
+        <div role="group" aria-label="显示" className="flex flex-wrap items-center gap-1">
           <span className="mr-0.5">显示</span>
           {shows.map((item) => (
             <button
@@ -874,8 +879,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           // 删除那一笔没存上、回滚了：节点本来就还在，没有东西要复原。
           if (model.findNode(present, step.root.id) !== undefined) return refusal("那次删除没有存上，节点还在。");
           const hold = step.tombstone;
-          session.restorePlanNode(() => hold.id ?? null, step.removed, (outcome) => {
-            if (outcome === "modified") say("删掉之后这一块又被改过，没法原样撤回。");
+          session.restorePlanNode(() => hold.id ?? null, step.removed, (outcome, detail) => {
+            // 后端那句是人话（「复原不了：它原来那一组兄弟的次序变过了」）；没带话才用这一句顶上。
+            if (outcome === "modified") say(detail || "删掉之后这一块又被改过，没法原样撤回。");
           });
           return undefined;
         }

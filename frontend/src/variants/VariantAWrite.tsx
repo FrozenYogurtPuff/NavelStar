@@ -4757,6 +4757,18 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
     [layout, session.planWork],
   );
 
+  /*
+    第四个来源：故事计划「故事线」那一格（大纲）里选中的节点（作者 10-06：选中写回会话 `nodeId`，「正在参考」跟着它）。只在那一格
+    算：别的页面上 `nodeId` 也会被设（搜索结果、跳转、正文光标所在那一段），那不是作者在大纲上指着它。
+  */
+  const pointedNodeId =
+    session.surface === "plan" && session.planPane === "tree" ? session.nodeId : null;
+  const selectedNode = useMemo(() => {
+    if (pointedNodeId === null) return [];
+    const addition = cardContext(session.planWork, { kind: "planNode", id: pointedNodeId });
+    return addition === null ? [] : [addition];
+  }, [pointedNodeId, session.planWork]);
+
   return useMemo(
     () =>
       applyContextOverrides(
@@ -4766,6 +4778,7 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
         session.contextOverrides,
         session.contextAdditions,
         floats,
+        selectedNode,
       ),
     [
       base,
@@ -4774,6 +4787,7 @@ function useContextList(selection: ManuscriptSelection | null): ContextList {
       session.contextOverrides,
       session.contextAdditions,
       floats,
+      selectedNode,
     ],
   );
 }

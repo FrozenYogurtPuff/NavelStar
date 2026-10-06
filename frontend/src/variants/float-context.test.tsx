@@ -492,3 +492,59 @@ describe("笔记那一段：手动加的、浮窗开着的，一样东西一行�
     expect(card().querySelector("[data-context-long]")?.textContent).toMatch(/^上下文约 3\.\d 万字，有点长/);
   });
 });
+
+/**
+ * 第四个来源：故事计划「故事线」那一格（大纲）里选中的节点进「上下文」（作者 10-06 大纲转正式版：「选中节点 → 正在参考是它」）。
+ * 只认那一格：换选，旧的那一行跟着走；离开那一格（回创作页），它也走——那时候 `nodeId` 还是它，但作者已经不在大纲上指着它了。
+ *
+ * 证伪：`useContextList` 不交这一路（`selectedNode` 恒空）→ 第一条红在 `row("plan:n6")`；不按页面挑（任何页面都交 `nodeId`）→
+ * 第一条最后一句红。
+ */
+describe("故事线里选中的那个节点进「上下文」", () => {
+  /** 去故事计划 → 故事线（大纲），在大纲里点进这个节点的标题。 */
+  function selectInOutline(title: string) {
+    fireEvent.click(screen.getByRole("button", { name: "故事计划", exact: true }));
+    const tree = screen.getByRole("tree", { name: "故事线大纲" });
+    act(() => (within(tree).getByDisplayValue(title) as HTMLTextAreaElement).focus());
+  }
+
+  it("选中「当众揭穿」：清单「计划」那一段多一行它，发出去的字里有它；换选一个，旧的那一行走、新的来；回创作页，它走", async () => {
+    const { session } = start();
+    // 「当众揭穿」（n6）没有对应正文，光标在第 3 章时自动那一半不会带它——这一行只能是「选中」带来的。
+    expect(rowOf("plan:n6")).toBeNull();
+
+    selectInOutline("当众揭穿");
+    expect(session().nodeId).toBe("n6");
+    enterLiveThread();
+    openCard();
+    expect(sectionOfRow("plan:n6")).toBe("计划");
+    expect(floatChip("plan:n6")).toBeNull();
+    expect(within(row("plan:n6")).queryByRole("button", { name: /^移除/ })).toBeNull();
+    expect(await ask("这一个节点接下来怎么写？")).toContain("当众揭穿");
+
+    act(() => (within(screen.getByRole("tree", { name: "故事线大纲" })).getByDisplayValue("北衙抄档旧事") as HTMLTextAreaElement).focus());
+    openCard();
+    expect(rowOf("plan:n6")).toBeNull();
+    expect(row("plan:n5")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "创作", exact: true }));
+    expect(session().nodeId).toBe("n5");
+    enterLiveThread();
+    openCard();
+    expect(rowOf("plan:n5")).toBeNull();
+  });
+
+  it("选中的本来就在清单上（光标那一段对应的节点）：还是一行", () => {
+    start();
+    openCard();
+    const automatic = [...document.querySelectorAll<HTMLElement>('[data-context-entry^="plan:n"]')].map((one) => one.dataset.contextEntry!);
+    expect(automatic.length).toBeGreaterThan(0);
+    const id = automatic[0].slice("plan:".length);
+    const title = work.nodes.find((node) => node.id === id)!.title;
+
+    selectInOutline(title);
+    enterLiveThread();
+    openCard();
+    expect(row(`plan:${id}`)).not.toBeNull();
+  });
+});

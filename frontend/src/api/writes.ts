@@ -2167,10 +2167,10 @@ export function reorderPlanNodes(
  * 换线时子孙一起换线，两边那一组兄弟的次序后端重排成连续的。大纲上的缩进、提级、拖动（换上级 / 换线）都走它（作者 10-06，大纲转
  * 正式版）；同一组兄弟里换先后照旧走 `reorderPlanNodes`。
  *
- * 形状是 CONTROL 定的（be 单 `be-plan-node-move`），后端那一侧和 `schema.ts` 还没合进来，先用这里的本地类型；合进来之后换成
- * `Body<"…move…">`，`api:check` 会逼着两边对上。
+ * 拒绝（`backend/plan.py` 的 `move_plan_node`）：节点 / 线不存在 404；上级不在这条线上、挪进自己或子孙、`afterId` 不是新那一组的
+ * 兄弟 422。三种都是普通的写失败：界面回到挪之前、说一句人话（写入链的回滚）。
  */
-export type PlanNodeMoveBody = { lineId: string; parentId: string | null; afterId: string | null };
+export type PlanNodeMoveBody = Body<"post_plan_node_move_plan_nodes__node_id__move_post">;
 
 export function movePlanNode(
   nodeId: string,
@@ -2181,10 +2181,11 @@ export function movePlanNode(
 
 /**
  * 照一张墓碑原样复原（作者在大纲上删了节点又按 ⌘Z）。删的时候带 `?tombstone=1` 拿到墓碑 id（`deletePlanNode`），复原就交这个 id，
- * 不带请求体。成功回 revision；墓碑不在是 404；已经复原过、或删掉之后那一块又被动过（复原不了原样）是 409，`detail` 是人话。
+ * 不带请求体。成功回 revision；墓碑不在是 404；409 三种，`error` 分得开、`detail` 都是人话：`already_restored`（复原过了）、
+ * `already_modified`（删掉之后那一块又被动过，复原不了原样）、`unsupported_kind`（不是计划节点那一种）。
  *
- * 和提议卡撤回那条（`restoreRemovedChange`，`/change-items/{id}/restore-removed`）是同一份后端复原，只是不经过提议卡。形状是
- * CONTROL 定的（10-06），先只开计划节点那一种；后端合进来之前用夹具测。
+ * 和提议卡撤回那条（`restoreRemovedChange`，`/change-items/{id}/restore-removed`）是同一份后端复原，只是不经过提议卡。只交作者
+ * 自己在大纲上那一笔删除拿到的墓碑：AI 提议卡上的墓碑归那张卡撤回，从这里复原会绕过它（卡上照旧写着「已采纳」）。
  */
 export function restoreTombstone(tombstoneId: string): Promise<WriteResult> {
   return send(`/tombstones/${id(tombstoneId)}/restore`, "POST");
