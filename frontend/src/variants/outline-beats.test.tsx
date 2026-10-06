@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChangeItemView } from "../api/writes";
+import type { Work } from "../types";
 import { work } from "../fixture";
 import { isUnlocatable, liveTargetOf } from "../liveTarget";
 import { beatsInTextOrder } from "../model";
@@ -31,10 +32,10 @@ function session(): Session {
 }
 
 /** 开在故事计划页、换到「大纲」，当前章换成 `chapterId`。 */
-function openOutline(chapterId: string) {
+function openOutline(chapterId: string, book: Work = work) {
   current = null;
   render(
-    <SessionProvider work={work} initialSurface="plan">
+    <SessionProvider work={book} initialSurface="plan">
       <Probe />
       <VariantA />
     </SessionProvider>,
@@ -73,6 +74,23 @@ describe("大纲 · 当前章的节拍", () => {
     // 列在第 3 章那一行底下、那张章卡里。
     expect(lists("rail")[0].previousElementSibling?.textContent).toContain("第3章 青绫纸");
     expect(lists("card")[0].closest("[data-outline-row]")?.getAttribute("data-outline-row")).toBe("c3");
+  });
+
+  it("次序是正文里的先后、不是存下的次序：没定范围的那一拍排到最后（同创作页左栏）", () => {
+    // 第 3 章「雨停」（position 0）的范围清掉：存下的次序还是 雨停、未拆的信、南市火光，正文里的先后变成 未拆的信、南市火光、雨停。
+    const book: Work = {
+      ...work,
+      chapters: work.chapters.map((chapter) =>
+        chapter.id === "c3"
+          ? { ...chapter, beats: chapter.beats.map((beat) => (beat.id === "b4" ? { ...beat, range: null } : beat)) }
+          : chapter,
+      ),
+    };
+    openOutline("c3", book);
+    expect(listed("rail")).toEqual(["b5", "b6", "b4"]);
+    expect(listed("card")).toEqual(["b5", "b6", "b4"]);
+    // 号跟着屏幕上的先后：没定范围的那一拍是第 3 个，也没有字数。
+    expect(rowIn("card", "b4").textContent).toBe("3雨停");
   });
 
   it("「正在写」只挂在当前章：章树那一行旁、章卡标题旁各一个", () => {
