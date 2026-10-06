@@ -23,6 +23,11 @@ import "@fontsource-variable/noto-sans-sc/wght.css";
 import "@fontsource-variable/noto-serif-sc/wght.css";
 import { App } from "./App";
 import "./index.css";
+import { installWriteGate } from "./outline/protoGate";
+import { isOutlineProto } from "./outline/prototype";
+
+// 大纲原型那台 vite（`VITE_OUTLINE_PROTO=1`）：在任何请求发出去之前挂上写入闸——非 GET 一律拦下（`outline/protoGate.ts`）。
+if (isOutlineProto()) installWriteGate(window);
 
 // 标注工具栏只在 dev 挂载；endpoint 指向 agentation-mcp 的本地 HTTP 服务，
 // 标注会实时同步给 agent。生产构建里 import.meta.env.DEV 为 false，整段被摇掉。

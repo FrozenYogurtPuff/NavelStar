@@ -1,3 +1,4 @@
+import { isOutlineProto, OutlineDraftProvider, PrototypeBanner } from "./outline/prototype";
 import { SearchLayer } from "./SearchLayer";
 import { SessionProvider } from "./session";
 import { VariantA } from "./variants/VariantA";
@@ -15,11 +16,27 @@ import { VariantA } from "./variants/VariantA";
  * 卷与章快速道各撞过一次（那几处的注释里有数）。`clip` 一样裁掉溢出，但不是滚动容器，谁都滚不动它。
  */
 export function Shell() {
-  return (
+  const page = (
     <div className="relative h-full overflow-clip">
       <VariantA />
       <SearchLayer />
     </div>
+  );
+  if (!isOutlineProto()) return page;
+  /*
+    大纲原型（`VITE_OUTLINE_PROTO=1` 起的那台 vite）：顶上一条「原型：改动不会保存」，下面照旧是整页；试改的那一份树挂在这一层
+    （`OutlineDraftProvider`），换页再回来还在，刷新才没。
+  */
+  return (
+    <OutlineDraftProvider>
+      <div className="flex h-full flex-col">
+        <PrototypeBanner />
+        <div className="relative min-h-0 flex-1 overflow-clip">
+          <VariantA />
+          <SearchLayer />
+        </div>
+      </div>
+    </OutlineDraftProvider>
   );
 }
 

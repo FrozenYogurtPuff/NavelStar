@@ -126,14 +126,24 @@ export const TIMELINE_EMPTY_DETAIL = "先用左下〔新建时间点〕建一个
  * 建完 `session.createStoryLine` 会把 `session.lineId` 指到新线上；那一句在会话
  * 里，不在这里，理由同上：切过去是这次新建的一部分，不是某个界面的礼貌。
  */
-export function NewStoryLineField({ className = "" }: { className?: string }) {
+export function NewStoryLineField({
+  className = "",
+  onCreate,
+}: {
+  className?: string;
+  /**
+   * 建线交给调用方（大纲原型：建在页面内存里那一份，不写盘，`outline/OutlineWorkbench.tsx`）。不给就照旧走会话那一层。
+   */
+  onCreate?: (title: string) => void;
+}) {
   const session = useSession();
   const [title, setTitle] = useState("");
 
   const create = () => {
     const next = title.trim();
     if (next === "") return;
-    session.createStoryLine(next);
+    if (onCreate !== undefined) onCreate(next);
+    else session.createStoryLine(next);
     setTitle("");
   };
 

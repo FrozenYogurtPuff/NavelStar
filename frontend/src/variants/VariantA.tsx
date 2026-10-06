@@ -56,6 +56,8 @@ import { PreviewManuscript } from "./PreviewManuscript";
 import { MaterialCardLayout } from "./CardLayout";
 import { ProposedCard } from "./ProposedCard";
 import { useSession } from "../session";
+import { OutlineWorkbench, type DetailsEdit } from "../outline/OutlineWorkbench";
+import { isOutlineProto } from "../outline/prototype";
 import type { Concept, Material, NarrativePoint, NarrativeSpan, PlanNode, PlanPane, Relation, SettingView, Surface, Work, WorldPane } from "../types";
 import { Caret, Chevron, Glyph, Kicker, Plus, Rule, Tag, TinyButton } from "../ui";
 import { ChronologySurface } from "./ChronologyWorkbench";
@@ -1413,8 +1415,13 @@ function LiveRefsLine({ work, node }: { work: Work; node: PlanNode }) {
   );
 }
 
-function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node: PlanNode; onDelete: (node: PlanNode) => void }) {
+function PlanDetails({ currentWork, node, onDelete, edit: editOverride }: { currentWork: Work; node: PlanNode; onDelete: (node: PlanNode) => void; edit?: DetailsEdit }) {
   const session = useSession();
+  /**
+   * 这一栏写东西走哪儿。缺省是会话那一层（落盘）；大纲原型递进来的是页面内存里那一份（`outline/OutlineWorkbench.tsx`，改动不写盘），
+   * 大纲那一行和这一栏改的是同一份，所以在这里改摘要，大纲上那一行跟着变。签名和会话那几个一样，换的只是接在哪。
+   */
+  const edit: DetailsEdit = editOverride ?? session;
   /**
    * 画着影子的时候这一栏也写不出去（L5）。判据同 `PlanWorkbench` 的 `planLocked`
    * ——`session.liveLocked`，全仓一个。
@@ -1496,7 +1503,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
   return (
     <aside className="rounded-2xl border border-[#dfd5ca] bg-[#fffdf9] p-5 shadow-[0_5px_18px_rgba(73,58,43,0.06)]">
       <div className="flex items-center justify-between"><Kicker className="text-[#a0958a]">节点详情</Kicker><TinyButton onClick={() => onDelete(node)} className="h-7 rounded-lg border border-[#e9caca] px-2 text-[#a66060]">删除</TinyButton></div>
-      <input aria-label="节点标题" readOnly={locked} value={node.title} onChange={(event) => { if (locked) return; session.updateNode(node.id, { title: event.target.value }); }} className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[25px] leading-tight text-[#2d3733] outline-none focus:border-[#d4b277]" />
+      <input aria-label="节点标题" readOnly={locked} value={node.title} onChange={(event) => { if (locked) return; edit.updateNode(node.id, { title: event.target.value }); }} className="mt-3 w-full rounded-lg border border-transparent bg-transparent p-0 font-serif text-[25px] leading-tight text-[#2d3733] outline-none focus:border-[#d4b277]" />
       {/*
         正文那一框画 live 正看着的那一条「改计划节点正文」（`plan.node.body`，整格 value）。~~从前哪儿都没画~~：落点把人带到这个节点，
         正文框里还是原样，侧栏那一条说的改动屏幕上一个字都没有（10-05 自查查出来的）。规矩同资料卡（作者 10-05：「正文部分要显示正文
@@ -1510,7 +1517,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
           </div>
         </LiveHit>
       ) : (
-      <textarea aria-label="节点正文" readOnly={locked} value={node.body} onChange={(event) => { if (locked) return; session.updateNode(node.id, { body: event.target.value }); }} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
+      <textarea aria-label="节点正文" readOnly={locked} value={node.body} onChange={(event) => { if (locked) return; edit.updateNode(node.id, { body: event.target.value }); }} className="mt-4 h-28 w-full resize-none rounded-lg border border-[#e4ddd5] bg-[#faf8f4] p-3 text-[14px] leading-5 text-[#5f554c] outline-none focus:border-[#c69745]" placeholder="补充这个节点要表达的安排……" />
       )}
       <Rule className="my-5 text-[#d8cfc4]" />
       <div className="space-y-4 text-[13px]">
@@ -1533,7 +1540,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
           </div>
         )}
         <div><div className="mb-1 text-[#a0958a]">所属线</div><div className="font-medium text-[#504840]">{currentWork.lines.find((line) => line.id === node.lineId)?.title}</div></div>
-        <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><button type="button" aria-label="对应时间" onClick={() => { if (locked) return; pickTime("选择对应时间", node.timePointId, (id) => session.updateNode(node.id, { timePointId: id })); }} className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-2.5 py-2 text-left text-[13px] text-[#504840] transition hover:border-[#c69745]"><span className="min-w-0 flex-1 truncate">{node.timePointId ? timeTitle(currentWork, node.timePointId) : "未指定 · 初始"}</span><Chevron className="text-[#a79b8d]" /></button>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[12px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
+        <div><div className="mb-1 text-[#a0958a]">{node.textRefs.length >= 2 ? "默认对应时间" : "对应时间"}</div><button type="button" aria-label="对应时间" onClick={() => { if (locked) return; pickTime("选择对应时间", node.timePointId, (id) => edit.updateNode(node.id, { timePointId: id })); }} className="flex w-full items-center gap-2 rounded-lg border border-[#e4ddd5] bg-white px-2.5 py-2 text-left text-[13px] text-[#504840] transition hover:border-[#c69745]"><span className="min-w-0 flex-1 truncate">{node.timePointId ? timeTitle(currentWork, node.timePointId) : "未指定 · 初始"}</span><Chevron className="text-[#a79b8d]" /></button>{!node.timePointId && resolvedTime?.derived && <div className="mt-1 text-[12px] text-[#a0958a]">拆解时间范围：{outlineTimeLabel(currentWork, node)}</div>}</div>
         <div>
           <div className="mb-1 flex items-center justify-between"><div className="text-[#a0958a]">对应正文{refs.derived && <span className="ml-1 text-[12px] opacity-70">· 来自拆解</span>}</div><button type="button" onClick={toggleRefEditor} className="text-[#9a5a00]">＋ 添加</button></div>
           {/*
@@ -1542,7 +1549,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
             说「要删掉」；改的那一行，起止那一格原地画前 → 后的逐字 diff。改的格不在这一行上（只有一段时这一行不摆对应时间），补一句
             「改动」（`liveChangedLabel`）。只画节点**自己**的那几段：「来自拆解」那几段是下层节点的，不是这一条说的事。
           */}
-          <div data-text-refs="" className="flex flex-col gap-2">{ghostsAfter(refShadow, null).map((ghost, at) => <LiveGhostRow key={`ref-head-${at}`} ghost={ghost} indent="" />)}{refs.spans.map((span, index) => { const own = refs.derived ? undefined : node.textRefs[index]; const mark = own === undefined ? undefined : refShadow.rows[own.id]; const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, node.textRefs.length >= 2 ? ["span", "timePointId"] : ["span"]); return <Fragment key={`${span.from.chapterId}-${span.from.beatId}-${index}`}><div data-text-ref={own?.id} data-live-mark={mark?.of} className={`flex items-center gap-2 rounded-xl border border-[#eee6dd] px-2.5 py-2 ${mark !== undefined ? liveMarkClass(mark) : "bg-[#fcfaf6]"} ${refs.derived ? "opacity-60" : ""}`}><Tag tone="paper" className={`min-w-0 flex-1 ${mark?.of === "changed" ? "whitespace-normal" : "truncate"}`}><span className="mr-1 opacity-60">{index + 1}.</span><LiveCell mark={mark} field="span">{spanLabel(currentWork, span)}</LiveCell>{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</Tag><button type="button" aria-label={`跳转到第 ${index + 1} 处对应正文`} onClick={() => jumpToReference(span)} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#e4ddd5] bg-white text-[#9a5a00] transition hover:border-[#c69745] hover:bg-[#fff6e7]"><Glyph name="arrow" /></button><span className="flex shrink-0 items-center gap-1">{node.textRefs.length >= 2 && node.textRefs[index] && <button type="button" aria-label={`第 ${index + 1} 处对应时间`} onClick={() => { if (locked) return; pickTime(`选择第 ${index + 1} 处的对应时间`, node.textRefs[index].timePointId, (id) => session.updateTextRef(node.id, node.textRefs[index].id, { timePointId: id })); }} className="max-w-[128px] truncate rounded border border-[#e4ddd5] bg-white px-1.5 py-1 text-[12px] text-[#8d8176] transition hover:border-[#c69745]"><LiveCell mark={mark} field="timePointId">{node.textRefs[index].timePointId ? timeTitle(currentWork, node.textRefs[index].timePointId) : `${timeTitle(currentWork, timeAt(currentWork, node, node.textRefs[index]))}（继承）`}</LiveCell></button>}{!refs.derived && node.textRefs[index] && <button type="button" aria-label={`删除第 ${index + 1} 处对应正文`} onClick={() => { if (locked) return; session.removeTextRef(node.id, node.textRefs[index].id); }} className="grid h-7 w-7 place-items-center rounded-lg text-[#a66060] hover:bg-[#f8e8e8]">×</button>}</span></div>{own !== undefined && ghostsAfter(refShadow, own.id).map((ghost, at) => <LiveGhostRow key={`ref-${own.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div>
+          <div data-text-refs="" className="flex flex-col gap-2">{ghostsAfter(refShadow, null).map((ghost, at) => <LiveGhostRow key={`ref-head-${at}`} ghost={ghost} indent="" />)}{refs.spans.map((span, index) => { const own = refs.derived ? undefined : node.textRefs[index]; const mark = own === undefined ? undefined : refShadow.rows[own.id]; const markLabel = liveMarkLabel(mark) ?? liveChangedLabel(mark, node.textRefs.length >= 2 ? ["span", "timePointId"] : ["span"]); return <Fragment key={`${span.from.chapterId}-${span.from.beatId}-${index}`}><div data-text-ref={own?.id} data-live-mark={mark?.of} className={`flex items-center gap-2 rounded-xl border border-[#eee6dd] px-2.5 py-2 ${mark !== undefined ? liveMarkClass(mark) : "bg-[#fcfaf6]"} ${refs.derived ? "opacity-60" : ""}`}><Tag tone="paper" className={`min-w-0 flex-1 ${mark?.of === "changed" ? "whitespace-normal" : "truncate"}`}><span className="mr-1 opacity-60">{index + 1}.</span><LiveCell mark={mark} field="span">{spanLabel(currentWork, span)}</LiveCell>{markLabel !== undefined && <span className="ml-1.5 rounded bg-white/70 px-1.5 text-[11px] font-normal text-[#7c6f63]">{markLabel}</span>}</Tag><button type="button" aria-label={`跳转到第 ${index + 1} 处对应正文`} onClick={() => jumpToReference(span)} className="grid h-7 w-7 shrink-0 place-items-center rounded-lg border border-[#e4ddd5] bg-white text-[#9a5a00] transition hover:border-[#c69745] hover:bg-[#fff6e7]"><Glyph name="arrow" /></button><span className="flex shrink-0 items-center gap-1">{node.textRefs.length >= 2 && node.textRefs[index] && <button type="button" aria-label={`第 ${index + 1} 处对应时间`} onClick={() => { if (locked) return; pickTime(`选择第 ${index + 1} 处的对应时间`, node.textRefs[index].timePointId, (id) => edit.updateTextRef(node.id, node.textRefs[index].id, { timePointId: id })); }} className="max-w-[128px] truncate rounded border border-[#e4ddd5] bg-white px-1.5 py-1 text-[12px] text-[#8d8176] transition hover:border-[#c69745]"><LiveCell mark={mark} field="timePointId">{node.textRefs[index].timePointId ? timeTitle(currentWork, node.textRefs[index].timePointId) : `${timeTitle(currentWork, timeAt(currentWork, node, node.textRefs[index]))}（继承）`}</LiveCell></button>}{!refs.derived && node.textRefs[index] && <button type="button" aria-label={`删除第 ${index + 1} 处对应正文`} onClick={() => { if (locked) return; edit.removeTextRef(node.id, node.textRefs[index].id); }} className="grid h-7 w-7 place-items-center rounded-lg text-[#a66060] hover:bg-[#f8e8e8]">×</button>}</span></div>{own !== undefined && ghostsAfter(refShadow, own.id).map((ghost, at) => <LiveGhostRow key={`ref-${own.id}-${at}`} ghost={ghost} indent="" />)}</Fragment>; })}{refs.spans.length === 0 && <span className="text-[#a0958a]">尚未对应正文</span>}</div>
           {refEditorOpen && (
             <div className="mt-3 space-y-2 rounded-xl border border-[#e4ddd5] bg-[#faf8f4] p-3">
               <div className="flex items-center justify-between">
@@ -1602,7 +1609,7 @@ function PlanDetails({ currentWork, node, onDelete }: { currentWork: Work; node:
                   onClick={() => {
                     if (locked) return;
                     if (!draftFrom) return;
-                    session.addTextRef(node.id, {
+                    edit.addTextRef(node.id, {
                       from: draftFrom,
                       to: rangeMode ? draftTo ?? draftFrom : draftFrom,
                     });
@@ -1940,7 +1947,24 @@ function PlanWorkbench() {
             <ChronologySurface />
           </div>
         </div>
-      ) : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} paneRef={fit.ref} paneSqueezed={paneSqueezed} /> : <><div style={swapThroughStyle(panesSwapped)} className="grid min-h-0 flex-1 grid-cols-[272px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
+      ) : session.planPane === "volumes" ? <VolumesSurface documentMode={chapterDocumentMode} paneRef={fit.ref} paneSqueezed={paneSqueezed} /> : isOutlineProto() ? (
+        /*
+          大纲原型（作者 10-06，`outline/OutlineWorkbench.tsx`）：「故事线」这一格换成竖向的多层大纲，左栏只剩线的胶囊和建线框，中间那排横向
+          「当前层」卡片取消，详情栏照旧是 `PlanDetails`（写入口换成页面内存里那一份）。外面这一层框（换位置、挤窄、底栏留白）照原样给它。
+        */
+        <OutlineWorkbench
+          renderDetails={({ work, node, edit, onDelete }) => <PlanDetails currentWork={work} node={node} edit={edit} onDelete={onDelete} />}
+          frame={({ rail, pane }) => (
+            // 左栏只剩胶囊和建线框，收到 208（原来那棵节点树要 272），省下来的宽度给大纲。
+            <div style={swapThroughStyle(panesSwapped)} className="grid min-h-0 flex-1 grid-cols-[208px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
+              <aside aria-label="故事线" data-float-rail="" style={swapPlaceStyle("rail", panesSwapped, 208)} className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]">{rail}</aside>
+              <div data-swap-cell="center" style={swapCellStyle("center", panesSwapped)}>
+                <div ref={fit.ref} data-pane-fit="故事线" {...squeezeProps(paneSqueezed)} className={`${PANE_FIT_CLASS} ${SQUEEZE_CLASS}`}>{pane}</div>
+              </div>
+            </div>
+          )}
+        />
+      ) : <><div style={swapThroughStyle(panesSwapped)} className="grid min-h-0 flex-1 grid-cols-[272px_minmax(0,1fr)] grid-rows-[minmax(0,1fr)] overflow-hidden">
       {/* 故事线那一条左栏：换过位置时留在最左边（网格里 `rail` 那一格，宽照旧 272）。 */}
       <aside aria-label="故事线" data-float-rail="" style={swapPlaceStyle("rail", panesSwapped, 272)} className="min-h-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"><div className="mb-4 flex flex-wrap items-center gap-2"><Kicker className="mr-1 text-[#a0958a]">线</Kicker>
       {/* 「全部」摆在最左边，**不带颜色点**（作者 2026-09-09 的原话）：点是「这是哪
