@@ -227,6 +227,21 @@ describe("live 胶囊 · 全部处理完换成完成那一套（作者 09-27；0
   });
 });
 
+/** 作者 10-07：「所有undo和redo的tool icon换个比例正常一点的」——胶囊上那颗「撤销」和正文按钮条、大纲工具栏是同一颗画的图标。 */
+describe("live 胶囊 · 撤销那一颗的图标", () => {
+  it("停在已采纳的那一条上，「撤销」那颗是画的（`data-icon=\"undo\"`），不是字符 ↶；名字照旧", async () => {
+    stub(two());
+    open();
+    await enter(2);
+    fireEvent.click(within(capsule()).getByRole("button", { name: "应用" }));
+    await waitFor(() => expect(position()).toBe("2/2"));
+    fireEvent.click(within(capsule()).getByRole("button", { name: "上一处" }));
+    const undo = await waitFor(() => within(capsule()).getByRole("button", { name: "撤销" }));
+    expect(undo.querySelector('svg[data-icon="undo"]')).not.toBeNull();
+    expect(undo.textContent).not.toMatch(/[↶↷]/);
+  });
+});
+
 describe("live 胶囊 · 停在已同意的条目上整枚换成完成那一套（作者 09-27；09-29 起跟墨点色走）", () => {
   it("停在已采纳的：已采纳墨点色的淡底、没有「已应用」小签、退出钮照旧；挪到待处理的：回到平常；停在已拒绝的：已拒绝墨点色（深灰）的淡底、没有小签（~~淡红~~，09-29 跟墨点；~~「已拒绝」小签还在、不变绿~~，作者 09-27 下午改）", async () => {
     stub(three());

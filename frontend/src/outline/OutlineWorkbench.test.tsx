@@ -264,6 +264,20 @@ describe("大纲 · 摘要", () => {
 });
 
 describe("大纲 · 撤回（发反向的真写入）", () => {
+  it("工具栏上撤回 / 重做那两颗的图标是画的那一对（`data-icon`），不是字符 ↶ ↷；名字、悬停提示照旧", () => {
+    openOutline();
+    const bar = within(screen.getByRole("toolbar", { name: "大纲编辑" }));
+    for (const [name, icon, title] of [
+      ["撤回", "undo", "撤回（⌘Z）"],
+      ["重做", "redo", "重做（⇧⌘Z）"],
+    ] as const) {
+      const button = bar.getByRole("button", { name });
+      expect(button.querySelector(`svg[data-icon="${icon}"]`), `${name}那一颗不是画的`).not.toBeNull();
+      expect(button.textContent).not.toMatch(/[↶↷]/);
+      expect(button).toHaveAttribute("title", title);
+    }
+  });
+
   it("撤新建 = 删掉它；重做 = 原 id 原位置再建", async () => {
     const { server } = openOutline();
     placeCaret(titleField("3"), 0);

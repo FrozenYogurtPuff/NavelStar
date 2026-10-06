@@ -22,6 +22,28 @@ describe("Glyph", () => {
     const { container } = render(<Glyph name="not-a-glyph" />);
     expect(container.textContent).toBe("·");
   });
+
+  /*
+   * 撤销 / 重做是画的一对（作者 10-07：「所有undo和redo的tool icon换个比例正常一点的」，~~字符 ↶ ↷~~）。重做是撤销**翻过来**画的同一条
+   * 路径——两颗永远一样大、一样粗；`1em` 见方跟着字号，颜色跟着字色。
+   */
+  it("undo / redo are one drawn pair: same path, redo mirrored, 1em, currentColor — no ↶ ↷", () => {
+    const undo = render(<Glyph name="undo" />).container;
+    const redo = render(<Glyph name="redo" />).container;
+    const undoSvg = undo.querySelector('svg[data-icon="undo"]');
+    const redoSvg = redo.querySelector('svg[data-icon="redo"]');
+    expect(undoSvg).not.toBeNull();
+    expect(redoSvg).not.toBeNull();
+    for (const svg of [undoSvg!, redoSvg!]) {
+      expect(svg.getAttribute("class")).toContain("h-[1em]");
+      expect(svg.getAttribute("class")).toContain("w-[1em]");
+      expect(svg.getAttribute("stroke")).toBe("currentColor");
+    }
+    const paths = (svg: Element) => [...svg.querySelectorAll("path")].map((one) => one.getAttribute("d"));
+    expect(paths(redoSvg!)).toEqual(paths(undoSvg!));
+    expect(redoSvg!.querySelector("g")?.getAttribute("transform")).toBe("matrix(-1 0 0 1 16 0)");
+    expect(`${undo.textContent}${redo.textContent}`).not.toMatch(/[↶↷]/);
+  });
 });
 
 describe("Tag", () => {
