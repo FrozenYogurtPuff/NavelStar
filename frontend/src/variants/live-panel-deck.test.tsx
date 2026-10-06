@@ -461,7 +461,7 @@ describe("live 面板 · 多选之后批阅", () => {
     // 第一轮还没回完：只发了一次。
     await waitFor(() => expect(chats(calls)).toHaveLength(1));
     expect(chats(calls)).toHaveLength(1);
-    await waitFor(() => expect(batchNote()).toBe("批量修改：选中的 3 条都发出去了，各自回完了。"), { timeout: 3000 });
+    await waitFor(() => expect(batchNote()).toBe("批量修改：选中的 3 条都发出去了，各自回完了。"));
     expect(chats(calls)).toEqual([
       { derivedFromItemId: "a", text: "（批量修改 1/3）再收一点" },
       { derivedFromItemId: "b", text: "（批量修改 2/3）再收一点" },
@@ -481,7 +481,7 @@ describe("live 面板 · 多选之后批阅", () => {
       fireEvent.change(dialog().getByLabelText("在此基础上修改"), { target: { value: "再收一点" } });
       fireEvent.click(dialog().getByRole("button", { name: "送出去" }));
 
-      await waitFor(() => expect(batchNote()).not.toBeNull(), { timeout: 3000 });
+      await waitFor(() => expect(batchNote()).not.toBeNull());
       // 放空一会儿：第 3 轮要是会发，这段时间里就发出去了。
       await act(async () => new Promise((resolve) => setTimeout(resolve, 150)));
       expect(chats(calls).map((chat) => chat.derivedFromItemId)).toEqual(["a", "b"]);

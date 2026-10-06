@@ -348,8 +348,6 @@ async function release(step: () => void) {
   });
 }
 
-const PATIENT = { timeout: 5000 };
-
 /**
  * 造出探针里那一刻：第 2 句已经提了一条、说了「先提一条，」，流压住；输入框里打了一句没发。
  */
@@ -361,17 +359,17 @@ async function heldRound(): Promise<{ backend: Backend; session: () => Session }
   await waitFor(() => expect(composer()).toBeInTheDocument());
 
   await ask(Q1);
-  await waitFor(() => expect(liveText()).toContain(A1), PATIENT);
+  await waitFor(() => expect(liveText()).toContain(A1));
 
   await ask(Q2);
-  await waitFor(() => expect(backend.held.controller).not.toBeNull(), PATIENT);
+  await waitFor(() => expect(backend.held.controller).not.toBeNull());
   await release(() => {
     backend.start();
     backend.propose(1);
     backend.say(A2_HEAD, "a2a");
   });
-  await waitFor(() => expect(liveText()).toContain(CARD1), PATIENT);
-  await waitFor(() => expect(liveText()).toContain(A2_HEAD), PATIENT);
+  await waitFor(() => expect(liveText()).toContain(CARD1));
+  await waitFor(() => expect(liveText()).toContain(A2_HEAD));
   fireEvent.change(composer(), { target: { value: UNSENT } });
   // 前提立住：这一轮确实还没说完。
   expect(liveText()).not.toContain(A2_TAIL);
@@ -395,10 +393,10 @@ describe("回答到一半换页，这一轮不断（L0 探针那五问）", () =
       backend.propose(2);
       backend.finish();
     });
-    await waitFor(() => expect(liveText()).toContain(A2_TAIL), PATIENT);
+    await waitFor(() => expect(liveText()).toContain(A2_TAIL));
     expect(liveText()).toContain(Q2);
     expect(liveText()).toContain(A2_HEAD);
-    await waitFor(() => expect(liveText()).not.toContain("正在读作品"), PATIENT);
+    await waitFor(() => expect(liveText()).not.toContain("正在读作品"));
     expect(livePane().querySelectorAll("[data-round-index]")).toHaveLength(2);
     // 服务端那一侧：这一轮存下了。
     expect(Object.values(backend.saved)[0]).toHaveLength(2);
@@ -411,9 +409,9 @@ describe("回答到一半换页，这一轮不断（L0 探针那五问）", () =
     await goToSurface("创作");
 
     await release(() => backend.propose(2));
-    await waitFor(() => expect(liveText()).toContain(CARD2), PATIENT);
+    await waitFor(() => expect(liveText()).toContain(CARD2));
     await release(() => backend.finish());
-    await waitFor(() => expect(liveText()).toContain(A2_TAIL), PATIENT);
+    await waitFor(() => expect(liveText()).toContain(A2_TAIL));
   });
 
   it("3. 换页期间到的第二条提议：进库、有卡，导航条两轮都在；每一条待处理的都有卡（没有孤儿）", async () => {
@@ -427,11 +425,10 @@ describe("回答到一半换页，这一轮不断（L0 探针那五问）", () =
     await goToSurface("创作");
 
     expect(backend.items.map((one) => one.id)).toEqual(["i-1", "i-2"]);
-    await waitFor(() => expect(liveText()).toContain(CARD2), PATIENT);
+    await waitFor(() => expect(liveText()).toContain(CARD2));
     await waitFor(
       () =>
         expect(railRounds()).toEqual([`第 1 轮：${Q1}`, `第 2 轮：${Q2} [待处理]`]),
-      PATIENT,
     );
     // 孤儿：库里算「待处理」、屏幕上却没有卡的那一条。探针里换页前进库的那条就是。
     for (const pending of backend.items.filter((one) => one.status === "pending")) {
@@ -455,12 +452,12 @@ describe("回答到一半换页，这一轮不断（L0 探针那五问）", () =
 
     await goToSurface("故事计划");
     await release(() => backend.propose(2));
-    await waitFor(() => expect(liveText()).toContain(CARD2), PATIENT);
+    await waitFor(() => expect(liveText()).toContain(CARD2));
     expect(session().surface).toBe("plan");
     expect(livePane()).toBeVisible();
 
     await release(() => backend.finish());
-    await waitFor(() => expect(liveText()).toContain(A2_TAIL), PATIENT);
+    await waitFor(() => expect(liveText()).toContain(A2_TAIL));
     expect(session().surface).toBe("plan");
 
     await goToSurface("创作");

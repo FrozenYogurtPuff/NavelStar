@@ -346,7 +346,7 @@ describe("已处理的卡：完整内容、画它自己那一版、压暗", () =
     vi.spyOn(window, "confirm").mockReturnValue(true);
     await ready();
     fireEvent.click(within(card("a")).getByRole("button", { name: "撤回" }));
-    await waitFor(() => expect(tag(card("a"))).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(tag(card("a"))).toBeNull());
     const back = card("a");
     expect(back).not.toHaveAttribute("data-dim");
     expect(within(back).getByText("待处理")).toBeInTheDocument();

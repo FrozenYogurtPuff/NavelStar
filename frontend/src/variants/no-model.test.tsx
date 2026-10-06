@@ -159,7 +159,6 @@ describe("没配生成模型：除了对话那一格，四样照常能用", () =
               (call.body ?? "").includes(typed),
           ),
         ).toBe(true),
-      { timeout: 3000 },
     );
   });
 

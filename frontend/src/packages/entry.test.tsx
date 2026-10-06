@@ -668,7 +668,7 @@ describe("别的地方切过包了", () => {
     });
 
     // ① 那句中文到了作者眼前。
-    const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
+    const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
       "别的地方已经切换了作品，这一笔没有写下去，请刷新后再来。",
     );
@@ -712,7 +712,7 @@ describe("别的地方切过包了", () => {
       target: { value: "沈砚之" },
     });
 
-    const alert = await screen.findByRole("alert", {}, { timeout: 3000 });
+    const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(
       "别的地方已经切换了作品，这一笔没有写下去，请刷新后再来。",
     );

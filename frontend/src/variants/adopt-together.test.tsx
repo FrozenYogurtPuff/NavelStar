@@ -202,7 +202,7 @@ describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂�
       { kind: "adoptTogether", itemIds: ["a", "b"] },
     );
 
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]), { timeout: 5000 });
+    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]));
     // 先写第一步、再写第二步：最后落进正文的是第二步写出来的那一句。
     const writes = textWrites(sent).map((one) => JSON.parse(one.body ?? "{}")["text"] as string);
     expect(writes.length).toBeGreaterThanOrEqual(2);
@@ -229,7 +229,6 @@ describe("连同它依赖的那几条一起采纳（卡上那颗按钮，真挂�
             "一起采纳停在第 1 步：这一步没有写进作品、也没有记成已采纳。第 2 步没有写。",
           ),
         ).toBeInTheDocument(),
-      { timeout: 5000 },
     );
     // 一条都没记成已采纳；正文那一笔只试过第一步（写失败），第二步的字从没发出去。
     expect(statusPatches(sent)).toEqual([]);
@@ -270,7 +269,7 @@ describe("一起采纳 · 按钮一出现就点（同一拍）", () => {
     } finally {
       observer.disconnect();
     }
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]), { timeout: 5000 });
+    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]));
     expect(card("b")?.textContent ?? "").not.toContain("一起采纳停在");
   });
 });
@@ -286,7 +285,7 @@ describe("一起采纳 · 写入回包早于下一帧渲染", () => {
     await expanded();
     fireEvent.click(within(card("b") as HTMLElement).getByRole("button", { name: TOGETHER }));
 
-    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]), { timeout: 5000 });
+    await waitFor(() => expect(statusPatches(sent)).toEqual(["a", "b"]));
     const writes = textWrites(sent).map((one) => JSON.parse(one.body ?? "{}")["text"] as string);
     expect(writes[writes.length - 1].startsWith(SECOND)).toBe(true);
     await waitFor(() => expect(card("b")?.querySelector("[data-settled-tag]")?.textContent).toBe("已采纳"));
@@ -305,7 +304,6 @@ describe("一起采纳 · 写入回包早于下一帧渲染", () => {
             "一起采纳停在第 1 步：这一步没有写进作品、也没有记成已采纳。第 2 步没有写。",
           ),
         ).toBeInTheDocument(),
-      { timeout: 5000 },
     );
     expect(statusPatches(sent)).toEqual([]);
     for (const one of textWrites(sent)) expect(one.body ?? "").not.toContain("檐下还在滴水");
