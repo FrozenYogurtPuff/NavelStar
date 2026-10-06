@@ -99,7 +99,7 @@ test("一轮三张新资料卡合成一行：折着看得到名字、依据、�
   page,
   world,
 }) => {
-  const created = roundsWithThreeMaterials(world);
+  const created = await roundsWithThreeMaterials(world);
   expect(created.map((round) => round.length)).toEqual([5, 1]);
 
   await page.goto("/");
@@ -167,7 +167,7 @@ test("一轮三张新资料卡合成一行：折着看得到名字、依据、�
   「下一帧再校」那几帧都过去，再放后端回来，问读回来之后那张卡还在不在可视范围里。
 */
 test("点合成卡上一行时那几张卡的清单还没读回来：读回来之后那张卡照样在侧栏的可视范围里", async ({ page, world }) => {
-  roundsWithThreeMaterials(world);
+  await roundsWithThreeMaterials(world);
   await page.goto("/");
   const sidebar = await openConversation(page);
   const row = sidebar.locator('[data-proposal-group="参考资料新增"]');

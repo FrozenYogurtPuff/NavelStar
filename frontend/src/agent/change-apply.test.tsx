@@ -445,7 +445,6 @@ async function adopted(wire: Wire[], itemId: string): Promise<void> {
         ),
         `「${itemId}」那一条没有收口`,
       ).toBe(true),
-    { timeout: 3000 },
   );
 }
 
@@ -502,7 +501,7 @@ async function adoptOne(item: ChangeItemView, book: Work = work): Promise<Wire[]
   // 会零星地红。上面 `adopted` 等 PATCH 收口给的就是 3000——同一个文件里同一类等待，
   // 一个 3000 一个缺省 1000，是不一致，不是有意的区别。
   fireEvent.click(
-    await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }),
+    await screen.findByRole("button", { name: "应用" }),
   );
   await act(async () => {
     await new Promise((done) => setTimeout(done, 0));
@@ -703,7 +702,7 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
   async function undoOne(item: ChangeItemView, extra: Parameters<typeof stubChangeList>[1] = {}): Promise<Wire[]> {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList([item], extra);
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
     return wire;
   }
 
@@ -711,7 +710,7 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
 
   /** 等到记账那一条出门：第 4 步那一笔落定了，面板才会发它。 */
   async function reverted(wire: Wire[]): Promise<void> {
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
   }
 
   it("卡片描述写的那一刻原来没有自己的版本：删掉那一份快照，不是把初始那一份写进去（D44）", async () => {
@@ -804,7 +803,7 @@ describe("撤回 · 撤回那一笔落到哪条 session.* 上", () => {
     // 这一条自己挂（作品要多一条关系），所以 `openChangeList` 里那一句在这里要再写一遍：⑤-3c 起
     // 开页停在目录，卡在正在说的那一条里藏着。
     enterLiveThread();
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
     await reverted(wire);
     const removed = wire.find((one) => one.method === "DELETE" && one.url.includes("/relations/rNew"));
@@ -1076,7 +1075,7 @@ describe("采纳 · 稿子那一族：改章名", () => {
       after: { title: "夜巡" },
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
   });
 
@@ -1087,7 +1086,7 @@ describe("采纳 · 稿子那一族：改章名", () => {
       作者 2026-09-23 那一版卡：~~抬头「类名：标题名」、判定那句退到下面一行~~——类名由首行后两个 badge 说（大纲 / 修改），标题行只写
       「这一条在动什么」（章名修改的标题名是「旧名 → 新名」）；判定句「太啰嗦抽象，直接删除」。
     */
-    const title = await screen.findByText("青绫纸 → 夜巡", {}, { timeout: 3000 });
+    const title = await screen.findByText("青绫纸 → 夜巡");
     const card = title.closest("li") as HTMLElement;
     const badges = [...(card.querySelector("[data-card-badges]")?.children ?? [])].map((one) => one.textContent);
     expect(badges.slice(0, 3)).toEqual(["待处理", "☰大纲", "修改"]);
@@ -1135,7 +1134,7 @@ describe("采纳 · 稿子那一族：改资料卡", () => {
       after: { useWhen: "写值夜程序、报火、金吾旧例" },
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
   });
 });
@@ -1179,7 +1178,7 @@ describe("采纳 · 稿子那一族：加进写作守则", () => {
       text: RULE,
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
   });
 });
@@ -1240,7 +1239,7 @@ describe("采纳 · 稿子那一族：新添一章", () => {
     ]);
 
     expect(
-      await screen.findByText("失败", {}, { timeout: 3000 }),
+      await screen.findByText("失败"),
     ).toBeInTheDocument();
     // `missing` 那一档一颗「应用」都没有，所以线上不该有这一笔。
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
@@ -1262,7 +1261,7 @@ describe("采纳 · 稿子那一族：新添一章", () => {
       outline: "把南市那条线收一收。",
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
     /*
      * §9.1 第 1 条：采纳之后**光标不跳**到新那一章——依据是作者 2026-09-16 那句「跳过去会把
@@ -1325,7 +1324,7 @@ describe("采纳 · 稿子那一族：新资料卡", () => {
       useWhen: "写火情",
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
   });
 
@@ -1447,7 +1446,7 @@ describe("采纳 · 稿子那一族：新建设定卡", () => {
       afterId: null,
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
   });
 });
@@ -1542,7 +1541,7 @@ describe("采纳 · 稿子那一族：新添节拍", () => {
       tailFollowing: true,
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
   });
@@ -1551,7 +1550,7 @@ describe("采纳 · 稿子那一族：新添节拍", () => {
     // 夹具原样：`b5` 压着第二段。卡上是「原文已变」，按钮是「仍然应用」而不是「应用」。
     const wire = openChangeList([addItem()]);
 
-    expect(await screen.findByText("原文已变", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("原文已变")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
     expect(wire.some((one) => one.method === "POST" && one.url.includes("/beats"))).toBe(false);
   });
@@ -1588,7 +1587,7 @@ describe("采纳 · 稿子那一族：改节拍范围", () => {
       after: { rangeStart: 105, rangeEnd: 293 },
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
   });
 
@@ -1662,7 +1661,7 @@ describe("采纳 · 稿子那一族：挪章", () => {
       moveItem({ payload: { chapterId: "c3", volumeId: "v2", afterId: "c1" } }),
     ]);
 
-    expect(await screen.findByText("失败", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("失败")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
     expect(wire.some((one) => one.method === "PUT" && one.url.includes("/location"))).toBe(false);
   });
@@ -1680,7 +1679,7 @@ describe("采纳 · 稿子那一族：挪章", () => {
       after: { volumeId: "v2", siblings: ["c7", "c3", "c8"] },
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: "青绫纸" })).toBeInTheDocument();
   });
@@ -1725,7 +1724,7 @@ describe("采纳 · 稿子那一族：挪节拍", () => {
       moveItem({ payload: { beatId: "b4", chapterId: "c3", afterId: "b1" } }),
     ]);
 
-    expect(await screen.findByText("失败", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("失败")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).not.toBeInTheDocument();
     expect(wire.some((one) => one.method === "PUT" && one.url.includes("/beats/order"))).toBe(false);
   });
@@ -1743,7 +1742,7 @@ describe("采纳 · 稿子那一族：挪节拍", () => {
       after: { siblings: ["b5", "b4", "b6"] },
     });
     expect(
-      await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }),
+      await screen.findByRole("button", { name: "撤回" }),
     ).toBeInTheDocument();
   });
 });
@@ -1822,10 +1821,10 @@ describe("采纳 · 稿子那一族：删章", () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValueOnce(false).mockReturnValue(true);
     const wire = openChangeList([removeItem()]);
     // 标题行只写名字（~~「章节删除：火班」~~，类名由首行 badge 说）：提议那一刻的章名，采纳前后不跳。
-    expect(await screen.findByText("火班", { selector: "[data-card-title]" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("火班", { selector: "[data-card-title]" })).toBeInTheDocument();
 
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1), { timeout: 3000 });
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     const asked = String(confirm.mock.calls[0][0]);
     // 作者自己删章那条路的 `confirmDeleteChapter`：抬头、四个数（删章预检现算的那四个）、收尾那句。
     expect(asked.split("\n")).toEqual([
@@ -1841,7 +1840,7 @@ describe("采纳 · 稿子那一族：删章", () => {
     ]);
 
     // 取消：面板放开，条目仍是待处理。
-    await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled(), { timeout: 3000 });
+    await waitFor(() => expect(screen.getByRole("button", { name: "应用" })).toBeEnabled());
     expect(wire.some((one) => one.method === "DELETE")).toBe(false);
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/i1"))).toBe(false);
     expect(session().planWork.chapters.some((one) => one.id === "c5")).toBe(true);
@@ -1850,7 +1849,6 @@ describe("采纳 · 稿子那一族：删章", () => {
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
     await waitFor(
       () => expect(wire.some((one) => one.method === "DELETE"), "DELETE /chapters/c5 没有发出去").toBe(true),
-      { timeout: 3000 },
     );
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([
@@ -1862,7 +1860,7 @@ describe("采纳 · 稿子那一族：删章", () => {
     // 5174 上：按确定之后侧栏里「火班」没了，卡上「已采纳」旁边有「撤回」。
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList([removeItem()], { tombstones: { "stone-c5": C5_STONE } });
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
     await adopted(wire, "i1");
 
     const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
@@ -1876,7 +1874,7 @@ describe("采纳 · 稿子那一族：删章", () => {
       ["c6", 4],
     ]);
     // 墓碑读得回、卷一那一组正是墓碑里记的那一组：撤得回。
-    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 
   it("删章 · 撤回：走 POST …/restore-removed，整章回到原卷原来那个位置", async () => {
@@ -1899,10 +1897,10 @@ describe("采纳 · 稿子那一族：删章", () => {
       { tombstones: { "stone-c5": C5_STONE }, restored: { chapters: [c5] } },
       book,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
     const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
     const restoredAt = wire.findIndex(
       (one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-removed"),
     );
@@ -1945,8 +1943,8 @@ describe("采纳 · 稿子那一族：删节拍", () => {
     // 5174 上：点「应用」不弹框，「青绫纸」节拍栏里「未拆的信」没了，卡上「已采纳」旁边有「撤回」。
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList([removeItem()], { tombstones: { "stone-b5": b5Stone() } });
-    expect(await screen.findByText("未拆的信", { selector: "[data-card-title]" }, { timeout: 3000 })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    expect(await screen.findByText("未拆的信", { selector: "[data-card-title]" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
     await adopted(wire, "i1");
 
     expect(wire.filter((one) => one.method === "DELETE").map((one) => one.url)).toEqual([
@@ -1960,7 +1958,7 @@ describe("采纳 · 稿子那一族：删节拍", () => {
       ["b4", 0],
       ["b6", 1],
     ]);
-    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 
   it("删节拍 · 撤回：放回原位置与范围", async () => {
@@ -1993,7 +1991,7 @@ describe("采纳 · 稿子那一族：删节拍", () => {
       },
       book,
     );
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
     await waitFor(
       () =>
@@ -2001,7 +1999,6 @@ describe("采纳 · 稿子那一族：删节拍", () => {
           wire.some((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert")),
           "撤回没有记账",
         ).toBe(true),
-      { timeout: 3000 },
     );
     expect(wire.some((one) => one.url.endsWith("/change-items/i1/restore-removed"))).toBe(true);
     expect(beatsOfC3()).toEqual(before);
@@ -2414,8 +2411,8 @@ describe("采纳 · 稿子那一族：拆章", () => {
     const book = splitBook();
     const response = responseOf(book);
     const wire = openChangeList([splitItem(book)], { split: response }, book, "雨夜");
-    expect(await screen.findByText(/^第\d+章 雨夜$/, { selector: "[data-card-title]" }, { timeout: 3000 })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    expect(await screen.findByText(/^第\d+章 雨夜$/, { selector: "[data-card-title]" })).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
     await adopted(wire, "i1");
 
     expect(await sentBody(wire, "POST", "/chapters/sA/split")).toEqual({ newChapterId: "sN", offset: 11, newTitle: "火起" });
@@ -2435,7 +2432,7 @@ describe("采纳 · 稿子那一族：拆章", () => {
         .planWork.chapters.filter((one) => one.volumeId === "vs")
         .map((one) => one.id),
     ).toEqual(["sA", "sN", "sB", "sC"]);
-    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
   });
 
   it("拆章 · 采纳：往返期间正文只读、抬头说「正在拆这一章…」，回话之后恢复", async () => {
@@ -2446,10 +2443,8 @@ describe("采纳 · 稿子那一族：拆章", () => {
       release = resolve;
     });
     const wire = openChangeList([splitItem(book)], { split: responseOf(book), gate }, book, "雨夜");
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
-      timeout: 3000,
-    });
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true));
     const editor = screen.getByRole("textbox", { name: "章节正文" });
     expect(await screen.findByText("正在拆这一章…")).toBeInTheDocument();
     expect(editor.getAttribute("contenteditable")).toBe("false");
@@ -2463,7 +2458,7 @@ describe("采纳 · 稿子那一族：拆章", () => {
       await gate;
     });
     await adopted(wire, "i1");
-    await waitFor(() => expect(screen.queryByText("正在拆这一章…")).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByText("正在拆这一章…")).toBeNull());
     expect(screen.getByRole("textbox", { name: "章节正文" }).getAttribute("contenteditable")).toBe("true");
   });
 
@@ -2494,17 +2489,15 @@ describe("采纳 · 稿子那一族：拆章", () => {
       status: "pending",
     };
     const wire = openChangeList([splitItem(book), text], { split: responseOf(book), gate }, book, "雨夜");
-    await screen.findByText(text.rationale, {}, { timeout: 3000 });
-    fireEvent.click(await within(rowOf("第三章末尾这一处该动一下。")).findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
-      timeout: 3000,
-    });
+    await screen.findByText(text.rationale);
+    fireEvent.click(await within(rowOf("第三章末尾这一处该动一下。")).findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true));
     expect(session().frozenChapters["sA"]).toBeDefined();
 
     // 拆章还压着：点正文那一张的「应用」。
     fireEvent.click(within(rowOf(text.rationale)).getByRole("button", { name: "应用" }));
     expect(
-      await within(rowOf(text.rationale)).findByText("这一章正在拆分，等它存好再应用。", {}, { timeout: 3000 }),
+      await within(rowOf(text.rationale)).findByText("这一章正在拆分，等它存好再应用。"),
     ).toBeInTheDocument();
 
     await act(async () => {
@@ -2523,7 +2516,7 @@ describe("采纳 · 稿子那一族：拆章", () => {
     expect(within(row).queryByText("已采纳")).toBeNull();
 
     // 存好之后「应用」回来、按得下，再点照判定层的结果走：「信到了。」还在拆完的前半截里，照样写进去、记已采纳。
-    const again = await within(row).findByRole("button", { name: "应用" }, { timeout: 3000 });
+    const again = await within(row).findByRole("button", { name: "应用" });
     expect((again as HTMLButtonElement).disabled).toBe(false);
     fireEvent.click(again);
     await adopted(wire, "t1");
@@ -2597,15 +2590,13 @@ describe("采纳 · 稿子那一族：拆章", () => {
       release = resolve;
     });
     const wire = openChangeList([splitItem(book), item], { split: responseOf(book), gate }, book, "雨夜");
-    await screen.findByText(item.rationale, {}, { timeout: 3000 });
-    fireEvent.click(await within(rowOf(SPLIT_WHY)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
-      timeout: 3000,
-    });
+    await screen.findByText(item.rationale);
+    fireEvent.click(await within(rowOf(SPLIT_WHY)).findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true));
 
-    fireEvent.click(await within(rowOf(item.rationale)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    fireEvent.click(await within(rowOf(item.rationale)).findByRole("button", { name: "应用" }));
     expect(
-      await within(rowOf(item.rationale)).findByText("这一章正在拆分，等它存好再应用。", {}, { timeout: 3000 }),
+      await within(rowOf(item.rationale)).findByText("这一章正在拆分，等它存好再应用。"),
     ).toBeInTheDocument();
 
     await act(async () => {
@@ -2649,15 +2640,13 @@ describe("采纳 · 稿子那一族：拆章", () => {
       release = resolve;
     });
     const wire = openChangeList([splitItem(book), adoptedRange], { split: responseOf(book), gate }, book, "雨夜");
-    await screen.findByText(adoptedRange.rationale, {}, { timeout: 3000 });
-    fireEvent.click(await within(rowOf(SPLIT_WHY)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
-      timeout: 3000,
-    });
+    await screen.findByText(adoptedRange.rationale);
+    fireEvent.click(await within(rowOf(SPLIT_WHY)).findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true));
 
-    fireEvent.click(await within(rowOf(adoptedRange.rationale)).findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await within(rowOf(adoptedRange.rationale)).findByRole("button", { name: "撤回" }));
     expect(
-      await within(rowOf(adoptedRange.rationale)).findByText("这一章正在拆分，等它存好再撤回。", {}, { timeout: 3000 }),
+      await within(rowOf(adoptedRange.rationale)).findByText("这一章正在拆分，等它存好再撤回。"),
     ).toBeInTheDocument();
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/bA2"))).toBe(false);
 
@@ -2744,23 +2733,21 @@ describe("采纳 · 稿子那一族：拆章", () => {
       sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
     const statusOf = (id: string) => wire.some((one) => one.method === "PATCH" && one.url.includes(`/change-items/${id}/status`));
 
-    await waitFor(() => expect(sidebar().querySelector("[data-proposal-same-spot]")).not.toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(sidebar().querySelector("[data-proposal-same-spot]")).not.toBeNull());
     fireEvent.click(
       within(sidebar().querySelector<HTMLElement>("[data-proposal-same-spot]") as HTMLElement).getByRole("button", {
         name: "展开这 3 条",
       }),
     );
-    await waitFor(() => expect(card("k3")).not.toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(card("k3")).not.toBeNull());
     // 拆章那张一开始站不住（它的底稿是第 1 步之后的正文）。
     expect(within(rowOf(SPLIT_WHY)).queryByRole("button", { name: "应用" })).toBeNull();
 
     fireEvent.click(within(card("k3") as HTMLElement).getByRole("button", { name: TOGETHER }));
     // 第 1 步写进去了、记账那一趟压着：拆章那张站住了，点它（回包压着，「雨夜」冻上）。
-    await waitFor(() => expect(statusOf("k1")).toBe(true), { timeout: 3000 });
-    fireEvent.click(await within(rowOf(SPLIT_WHY)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true), {
-      timeout: 3000,
-    });
+    await waitFor(() => expect(statusOf("k1")).toBe(true));
+    fireEvent.click(await within(rowOf(SPLIT_WHY)).findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.endsWith("/split"))).toBe(true));
     expect(session().frozenChapters["sA"]).toBeDefined();
 
     await act(async () => {
@@ -2771,7 +2758,6 @@ describe("采纳 · 稿子那一族：拆章", () => {
       await within(card("k3") as HTMLElement).findByText(
         "一起采纳停在第 2 步：这一章正在拆分，等它存好再应用。第 3 步没有写。",
         {},
-        { timeout: 3000 },
       ),
     ).toBeInTheDocument();
     expect(statusOf("k2")).toBe(false);
@@ -2784,8 +2770,8 @@ describe("采纳 · 稿子那一族：拆章", () => {
       await gate;
     });
     await adopted(wire, "i1");
-    await waitFor(() => expect(session().frozenChapters["sA"]).toBeUndefined(), { timeout: 3000 });
-    fireEvent.click(await within(card("k3") as HTMLElement).findByRole("button", { name: TOGETHER }, { timeout: 3000 }));
+    await waitFor(() => expect(session().frozenChapters["sA"]).toBeUndefined());
+    fireEvent.click(await within(card("k3") as HTMLElement).findByRole("button", { name: TOGETHER }));
     await adopted(wire, "k2");
     await adopted(wire, "k3");
     expect(session().drafts["sA"] ?? session().planWork.chapters.find((one) => one.id === "sA")?.text).toContain("信寄来。");
@@ -2800,7 +2786,7 @@ describe("采纳 · 稿子那一族：拆章", () => {
       chapters: book.chapters.map((one) => (one.id === "sA" ? { ...one, text: `${SA_TEXT}补` } : one)),
     };
     openChangeList([item], {}, edited, "雨夜");
-    expect(await screen.findByText("原文已变", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("原文已变")).toBeInTheDocument();
     const row = rowOf(item.rationale);
     expect(within(row).queryByRole("button", { name: "应用" })).toBeNull();
     expect(within(row).queryByRole("button", { name: "仍然应用" })).toBeNull();
@@ -2834,7 +2820,7 @@ describe("采纳 · 稿子那一族：拆章", () => {
     expect(ordered.findIndex((one) => one.id === "sA")).toBe(11);
     const item = splitItem(book);
     openChangeList([item], {}, book, "雨夜");
-    await screen.findByText(/^第\d+章 雨夜$/, { selector: "[data-card-title]" }, { timeout: 3000 });
+    await screen.findByText(/^第\d+章 雨夜$/, { selector: "[data-card-title]" });
     const row = rowOf(item.rationale);
     // 完整的前后结构在卡的「展开」里（作者 2026-09-23：收着只两行）。
     fireEvent.click(within(row).getByRole("button", { name: "展开" }));
@@ -2872,9 +2858,9 @@ describe("采纳 · 稿子那一族：拆章", () => {
       book,
       "雨夜",
     );
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
     const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
     const restoredAt = wire.findIndex((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-structure"));
     expect(restoredAt, "复原结构接口没有调").toBeGreaterThan(-1);
     expect(restoredAt).toBeLessThan(wire.findIndex(isRevert));
@@ -2943,7 +2929,7 @@ describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
      */
     const response = { revision: 2, before: chapterBefore, after: chapterAfter };
     const wire = openChangeList([chapterItem()], { merge: response }, book, "雨夜");
-    expect(await screen.findByText(/^第\d+章 雨夜、第\d+章 两段$/, { selector: "[data-card-title]" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText(/^第\d+章 雨夜、第\d+章 两段$/, { selector: "[data-card-title]" })).toBeInTheDocument();
     const row = rowOf(chapterItem().rationale);
     // 完整的前后结构在卡的「展开」里（作者 2026-09-23：收着只两行）。
     fireEvent.click(within(row).getByRole("button", { name: "展开" }));
@@ -2965,7 +2951,7 @@ describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
         .planWork.chapters.filter((one) => one.volumeId === "vs")
         .map((one) => one.id),
     ).toEqual(["sA", "sC"]);
-    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeInTheDocument();
     expect(screen.getByText("撤回会把这几章拆回原样")).toBeInTheDocument();
   });
 
@@ -2989,8 +2975,8 @@ describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
       withBeat,
       "雨夜",
     );
-    const chapterRow = await waitFor(() => rowOf("合章那一条。"), { timeout: 3000 });
-    await waitFor(() => expect(within(chapterRow).getByText("已经修改，无法撤回")).toBeInTheDocument(), { timeout: 3000 });
+    const chapterRow = await waitFor(() => rowOf("合章那一条。"));
+    await waitFor(() => expect(within(chapterRow).getByText("已经修改，无法撤回")).toBeInTheDocument());
     expect(within(chapterRow).queryByRole("button", { name: "撤回" })).toBeNull();
     expect(within(chapterRow).queryByText(/撤回会把/)).toBeNull();
     // 合节拍那一条对的是另一本书（雨夜的节拍没合过），在这本书上同样撤不回，同样没有那一句。
@@ -3007,12 +2993,12 @@ describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
       beatMerged,
       "雨夜",
     );
-    const button = await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 });
+    const button = await screen.findByRole("button", { name: "撤回" });
     expect(screen.getByText("撤回会把这几个节拍拆回原样")).toBeInTheDocument();
     expect(screen.queryByText("撤回会把这几章拆回原样")).toBeNull();
     fireEvent.click(button);
     const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
     const restoredAt = wire.findIndex((one) => one.method === "POST" && one.url.endsWith("/change-items/i1/restore-structure"));
     expect(restoredAt, "复原结构接口没有调").toBeGreaterThan(-1);
     expect(restoredAt).toBeLessThan(wire.findIndex(isRevert));
@@ -3028,9 +3014,9 @@ describe("采纳 · 稿子那一族：合并章 / 合并节拍", () => {
       chapterMerged,
       "雨夜",
     );
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
     const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
     expect(
       session()
         .planWork.chapters.filter((one) => one.volumeId === "vs")
@@ -3091,7 +3077,7 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
 
   it("采纳一条：写落定之后记 adopted（带采纳记录），卡上换成「撤回」", async () => {
     const wire = openChangeList([renameItem()], { replies: "same-turn" });
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
     await adopted(wire, "i1");
     const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
@@ -3099,7 +3085,7 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
       status: "adopted",
       application: { kind: "chapterRename", chapterId: "c3", before: { title: "青绫纸" }, after: { title: "夜巡" } },
     });
-    expect(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 })).toBeEnabled();
+    expect(await screen.findByRole("button", { name: "撤回" })).toBeEnabled();
   });
 
   it("采纳挪章：采纳记录的「后」是写完之后那一次渲染里的作品，不是落定那一刻还没渲染的那份", async () => {
@@ -3117,7 +3103,7 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
       ],
       { replies: "same-turn" },
     );
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
     await adopted(wire, "i1");
     const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
@@ -3132,14 +3118,14 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
   it("撤回：写落定之后记账（POST …/revert），重读之后卡上不再是「已采纳」", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList([adoptedDescription()], { replies: "same-turn" });
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
     const removed = wire.findIndex((one) => isSnapshotDelete(one.method, one.url));
     expect(removed).toBeGreaterThan(-1);
     expect(removed).toBeLessThan(wire.findIndex(isRevert));
     // 记账之后那一趟重读回来，卡跟着换成待处理那一档：「撤回」那颗按钮没了。
-    await waitFor(() => expect(screen.queryByRole("button", { name: "撤回" })).toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "撤回" })).toBeNull());
   });
 
   it("采纳那一笔写失败：卡上说清没写进去、没记成已采纳，「应用」还能点——不许一直 busy", async () => {
@@ -3147,10 +3133,10 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
       replies: "same-turn",
       failWrite: (method, url) => method === "PATCH" && url.endsWith("/chapters/c3"),
     });
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
 
     expect(
-      await screen.findByText("这一条没有写进作品、也没有记成已采纳。", {}, { timeout: 3000 }),
+      await screen.findByText("这一条没有写进作品、也没有记成已采纳。"),
     ).toBeInTheDocument();
     expect(statusPatched(wire)).toBe(false);
     expect(screen.getByRole("button", { name: "应用" })).toBeEnabled();
@@ -3159,9 +3145,9 @@ describe("写入回包早于下一帧渲染：采纳、撤回照样收口", () =
   it("撤回那一笔写失败：卡上说「撤回没写进去，可以再点一次」，不记账，「撤回」还能点", async () => {
     vi.spyOn(window, "confirm").mockReturnValue(true);
     const wire = openChangeList([adoptedDescription()], { replies: "same-turn", failWrite: isSnapshotDelete });
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
 
-    expect(await screen.findByText("撤回没写进去，可以再点一次", {}, { timeout: 3000 })).toBeInTheDocument();
+    expect(await screen.findByText("撤回没写进去，可以再点一次")).toBeInTheDocument();
     expect(wire.some(isRevert)).toBe(false);
     expect(screen.getByRole("button", { name: "撤回" })).toBeEnabled();
   });
@@ -3327,7 +3313,7 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
 
   it.each(rows)("$name · 采纳：先写作品（照接口说明那几条路由），再 PATCH 记 adopted，采纳记录逐格对", async (row) => {
     const wire = openChangeList([row.item], {}, book);
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
     await adopted(wire, "i1");
 
     let last = -1;
@@ -3348,9 +3334,9 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
     // 采纳之后的那本书：把这一行的采纳写进去，再挂一条带着记录的已采纳条目。
     const after: Work = afterAdopting(row.application);
     const wire = openChangeList([{ ...row.item, status: "adopted", application: row.application }], {}, after);
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
     const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
     const undo = undoWrite(row.application);
     const at = sentTo(wire, undo[0], undo[1]);
     expect(at, `${undo[0]} ${undo[1]} 没有发出去`).toBeGreaterThan(-1);
@@ -3438,9 +3424,9 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
       base: { exists: true, title: "空卷", outline, position: 2 },
     });
     const wire = openChangeList([{ ...item, status: "adopted", application }], {}, afterAdopting(application));
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
     const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
-    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
     const rebuilt = sentTo(wire, "POST", "/volumes");
     expect(rebuilt, "那一卷没有重建").toBeGreaterThan(-1);
     expect(JSON.parse(wire[rebuilt].body ?? "{}")).toEqual({ id: "v3", position: 2, title: "空卷" });
@@ -3466,7 +3452,7 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
     );
     const nodes = work.nodes.filter((one) => one.lineId === "l1").length;
     expect(
-      await screen.findByText(`这条故事线下现在挂着 ${nodes} 个计划节点，删线会把它们一起删掉；先把节点挪到别的线上或删掉，再来采纳`, {}, { timeout: 3000 }),
+      await screen.findByText(`这条故事线下现在挂着 ${nodes} 个计划节点，删线会把它们一起删掉；先把节点挪到别的线上或删掉，再来采纳`),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
     await act(async () => {
@@ -3490,7 +3476,7 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
     );
     const chapters = work.chapters.filter((one) => one.volumeId === "v2").length;
     expect(
-      await screen.findByText(`这一卷里现在还有 ${chapters} 章，卷只能空着的时候删；先把章移到别的卷，再来采纳`, {}, { timeout: 3000 }),
+      await screen.findByText(`这一卷里现在还有 ${chapters} 章，卷只能空着的时候删；先把章移到别的卷，再来采纳`),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "应用" })).toBeNull();
     await act(async () => {
@@ -3508,7 +3494,7 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
     };
     openChangeList([{ ...rows[2].item, status: "adopted", application }], {}, hung);
     expect(
-      await screen.findByText("这条故事线下已经挂了 1 个计划节点，撤回要删掉这条线、会把它们一起删掉，所以不能撤回", {}, { timeout: 3000 }),
+      await screen.findByText("这条故事线下已经挂了 1 个计划节点，撤回要删掉这条线、会把它们一起删掉，所以不能撤回"),
     ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "撤回" })).toBeNull();
   });
@@ -3728,8 +3714,8 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
       release = resolve;
     });
     const wire = openChangeList([item], { historyGate }, book);
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    await waitFor(() => expect(historyPosted(wire)).toBe(true), { timeout: 3000 });
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(historyPosted(wire)).toBe(true));
 
     await act(async () => {
       await vanish();
@@ -3745,7 +3731,7 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
       judgeSees === false
         ? `${why}，这一条没有写进作品、也没有记成已采纳。`
         : "按下「应用」之后这一处又被改过了，这一条没有写进作品、也没有记成已采纳。看一眼再应用。";
-    await waitFor(() => expect(within(rowOf(RATIONALE)).getByText(sentence)).toBeInTheDocument(), { timeout: 3000 });
+    await waitFor(() => expect(within(rowOf(RATIONALE)).getByText(sentence)).toBeInTheDocument());
     // 等过合并器那 300 毫秒：c1 那一笔自己落了盘，这一条照样没记。
     await act(async () => {
       await new Promise((done) => setTimeout(done, 400));
@@ -3777,7 +3763,7 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
     { name: "deleteChapter：章不在了", call: () => session().deleteChapter("gone", () => true), why: "这一章已经不在了" },
   ])("会话那一层的每一道 · $name：交回「没写」和整句理由，一笔不发", async ({ call, why }) => {
     const wire = openChangeList([structuralItem({ kind: "time.point.remove", target: { id: "t4" }, payload: {}, base: { exists: true, id: "t4", title: "南市火后" } })], {}, book);
-    await screen.findByRole("button", { name: "应用" }, { timeout: 3000 });
+    await screen.findByRole("button", { name: "应用" });
     const writesBefore = wire.filter((one) => one.method !== "GET").length;
     let answered: unknown;
     await act(async () => {
@@ -3802,8 +3788,8 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
       application: { kind: "chapterAdd", chapterId: "c5", volumeId: "v1", afterId: "c4", title: "火班", text: "", outline: "" },
     });
     const wire = openChangeList([item], { historyGate }, work);
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
-    await waitFor(() => expect(historyPosted(wire)).toBe(true), { timeout: 3000 });
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(historyPosted(wire)).toBe(true));
 
     await act(async () => {
       await session().deleteChapter("c5", () => true);
@@ -3820,7 +3806,6 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
     await waitFor(
       () =>
         expect(within(rowOf(RATIONALE)).getByText("按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。")).toBeInTheDocument(),
-      { timeout: 3000 },
     );
     await act(async () => {
       await new Promise((done) => setTimeout(done, 400));
@@ -3832,7 +3817,7 @@ describe("fe-frozen · 会话那一层一笔没写：不记已采纳、不发 �
     // 采纳走不到这几支（判定层、后端提议那一关都挡空名）；撤回「改章名」、采纳之前没有名字那一种判定层现在也挡
     // （`CHAPTER_WAS_UNNAMED`）。这里直接问会话那一层：它是最后那道闸，光杆 `return` 就又是「没写却记成写了」。
     const wire = openChangeList([structuralItem({ kind: "time.point.remove", target: { id: "t4" }, payload: {}, base: { exists: true, id: "t4", title: "南市火后" } })], {}, book);
-    await screen.findByRole("button", { name: "应用" }, { timeout: 3000 });
+    await screen.findByRole("button", { name: "应用" });
     expect(session().renameChapter("c1", "第三章")).toEqual({ why: "章名改不回「没有名字」", wait: false });
     expect(session().renameStoryLine("l1", "  ")).toEqual({ why: "线名改不成空的", wait: false });
     expect(session().renameVolume("v1", " ")).toEqual({ why: "卷名改不成空的", wait: false });
@@ -3978,12 +3963,12 @@ describe("fe-frozen2 A2 · 五种冻结原因各说各的：拆 / 合 / 撤回�
     const sATextNow = at.chapters.find((one) => one.id === "sA")?.text ?? "";
     const text = textOnSA(sATextNow);
     const wire = openChangeList([op, text], { ...extra, gate }, at, "雨夜");
-    await screen.findByText(text.rationale, {}, { timeout: 3000 });
-    fireEvent.click(await within(rowOf(OP_WHY)).findByRole("button", { name: press }, { timeout: 3000 }));
-    await waitFor(() => expect(session().frozenChapters["sA"]).toBeDefined(), { timeout: 3000 });
+    await screen.findByText(text.rationale);
+    fireEvent.click(await within(rowOf(OP_WHY)).findByRole("button", { name: press }));
+    await waitFor(() => expect(session().frozenChapters["sA"]).toBeDefined());
 
-    fireEvent.click(await within(rowOf(text.rationale)).findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    expect(await within(rowOf(text.rationale)).findByText(sentence, {}, { timeout: 3000 })).toBeInTheDocument();
+    fireEvent.click(await within(rowOf(text.rationale)).findByRole("button", { name: "应用" }));
+    expect(await within(rowOf(text.rationale)).findByText(sentence)).toBeInTheDocument();
     expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/change-items/f1"))).toBe(false);
 
     await act(async () => {
@@ -4041,9 +4026,9 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
     的是一个已经摘下来的旧节点，`findBy…` 等满也等不到。
   */
   const press = async (rationale: string, name: string) =>
-    fireEvent.click(await waitFor(() => within(rowOf(rationale)).getByRole("button", { name }), { timeout: 3000 }));
+    fireEvent.click(await waitFor(() => within(rowOf(rationale)).getByRole("button", { name })));
   const says = (rationale: string, text: string) =>
-    waitFor(() => expect(within(rowOf(rationale)).getByText(text)).toBeInTheDocument(), { timeout: 3000 });
+    waitFor(() => expect(within(rowOf(rationale)).getByText(text)).toBeInTheDocument());
 
   /*
     修之前实跑（同一轮三张卡：拆「信」这个节拍、拆「雨夜」、改「雨夜」的正文）：拆节拍在路上时点拆章，照样放上链、冻结表被
@@ -4078,9 +4063,9 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
       book,
       "雨夜",
     );
-    await screen.findByText(text.rationale, {}, { timeout: 3000 });
+    await screen.findByText(text.rationale);
     await press("先拆节拍", "应用");
-    await waitFor(() => expect(sent(wire, "POST", "/beats/bA2/split")).toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(sent(wire, "POST", "/beats/bA2/split")).toBe(true));
 
     await press("拆这一章", "应用");
     await says("拆这一章", "这一章里正在拆节拍，等它存好再应用。");
@@ -4113,9 +4098,9 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
       position: 1,
     });
     const wire = openChangeList([chapterSplit(), rename], { structureReply: () => ({ gate: b.gate, body: { revision: 2, before: chBefore, after: chAfter } }) }, book, "雨夜");
-    await screen.findByText("换个章名", {}, { timeout: 3000 });
+    await screen.findByText("换个章名");
     await press("拆这一章", "应用");
-    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true));
 
     await press("换个章名", "应用");
     await says("换个章名", "这一章正在拆分，等它存好再应用。");
@@ -4148,9 +4133,9 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
       position: 1,
     });
     const wire = openChangeList([chapterSplit(), move], { structureReply: () => ({ gate: b.gate, body: { revision: 2, before: chBefore, after: chAfter } }) }, book, "雨夜");
-    await screen.findByText("空章放最前", {}, { timeout: 3000 });
+    await screen.findByText("空章放最前");
     await press("拆这一章", "应用");
-    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true));
 
     await press("空章放最前", "应用");
     await says("空章放最前", "「雨夜」那一章正在拆分，等它存好再应用。");
@@ -4168,7 +4153,7 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
     const b = gated();
     const wire = openChangeList([chapterSplit()], { structureReply: () => ({ gate: b.gate, body: { revision: 2, before: chBefore, after: chAfter } }) }, book, "雨夜");
     await press("拆这一章", "应用");
-    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true));
 
     const ask = vi.fn(() => true);
     let answered: unknown;
@@ -4192,7 +4177,7 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
     const b = gated();
     const wire = openChangeList([chapterSplit()], { structureReply: () => ({ gate: b.gate, body: { revision: 2, before: chBefore, after: chAfter } }) }, book, "雨夜");
     await press("拆这一章", "应用");
-    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(sent(wire, "POST", "/chapters/sA/split")).toBe(true));
 
     const handle = () => document.querySelector<HTMLElement>('[data-chapter-block="sA"] [data-drag-handle]')!;
     expect(handle().className).not.toContain("cursor-grab");
@@ -4220,9 +4205,9 @@ describe("fe-frozen2 B · 一章在拆 / 合的路上：第二笔拆 / 合、改
       position: 1,
     });
     const wire = openChangeList([beatSplit(), rename], { structureReply: () => ({ gate: a.gate, body: { revision: 2, before: beatBefore, after: beatAfter } }) }, book, "雨夜");
-    await screen.findByText("换个章名", {}, { timeout: 3000 });
+    await screen.findByText("换个章名");
     await press("先拆节拍", "应用");
-    await waitFor(() => expect(sent(wire, "POST", "/beats/bA2/split")).toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(sent(wire, "POST", "/beats/bA2/split")).toBe(true));
     await press("换个章名", "应用");
     await a.release();
     await adopted(wire, "rn");
@@ -4268,7 +4253,7 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
     return { gate, release };
   };
   const says = (rationale: string, text: string) =>
-    waitFor(() => expect(within(rowOf(rationale)).getByText(text)).toBeInTheDocument(), { timeout: 3000 });
+    waitFor(() => expect(within(rowOf(rationale)).getByText(text)).toBeInTheDocument());
   const statusPatched = (wire: Wire[], id = "i1") =>
     wire.some((one) => one.method === "PATCH" && one.url.includes(`/change-items/${id}/status`));
 
@@ -4278,10 +4263,8 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
       reloaded: work,
       writeGate: (method, url) => (method === "PUT" && url.includes("/chapters/c3/text") ? held.gate : undefined),
     });
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c3/text"))).toBe(true), {
-      timeout: 3000,
-    });
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c3/text"))).toBe(true));
     await act(async () => {
       expect(await session().reloadWork()).toBe(true);
     });
@@ -4302,15 +4285,13 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
       reloaded: work,
       writeGate: (method, url) => (method === "PUT" && url.includes("/chapters/c1/text") ? held.gate : undefined),
     });
-    await screen.findByRole("button", { name: "应用" }, { timeout: 3000 });
+    await screen.findByRole("button", { name: "应用" });
     // 作者别处的一笔先上链、回包压着：采纳那一笔排在它后面。
     act(() => {
       session().setDraftText("c1", "作者在别处敲的一句。");
       session().flushAllWrites();
     });
-    await waitFor(() => expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c1/text"))).toBe(true), {
-      timeout: 3000,
-    });
+    await waitFor(() => expect(wire.some((one) => one.method === "PUT" && one.url.includes("/chapters/c1/text"))).toBe(true));
     fireEvent.click(screen.getByRole("button", { name: "应用" }));
     await act(async () => {
       await new Promise((done) => setTimeout(done, 50));
@@ -4348,10 +4329,8 @@ describe("fe-frozen2 C · 写入在路上时作品被整个换掉（还原 / 换
       reloaded: work,
       writeGate: (method, url) => (method === "PATCH" && url.includes("/beats/b6") ? held.gate : undefined),
     });
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/b6"))).toBe(true), {
-      timeout: 3000,
-    });
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "PATCH" && one.url.includes("/beats/b6"))).toBe(true));
     await act(async () => {
       expect(await session().reloadWork()).toBe(true);
     });
@@ -4400,10 +4379,8 @@ describe("fe-frozen2 D · 撤回那条路上接线层算槽号时抛了：卡上
       },
     });
     const wire = openChangeList([item], { historyGate }, book);
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
-      timeout: 3000,
-    });
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true));
     await act(async () => {
       session().deleteTimeNode("t4");
       await new Promise((done) => setTimeout(done, 20));
@@ -4418,7 +4395,6 @@ describe("fe-frozen2 D · 撤回那条路上接线层算槽号时抛了：卡上
     await waitFor(
       () =>
         expect(within(rowOf(item.rationale)).getByText("按下「撤回」之后这一处又被改过了，撤回没有写进去。看一眼再撤。")).toBeInTheDocument(),
-      { timeout: 3000 },
     );
     expect(wire.some((one) => one.url.endsWith("/change-items/i1/revert"))).toBe(false);
     expect(wire.some((one) => one.method === "PUT" && one.url.includes("/time-nodes/t5/location"))).toBe(false);
@@ -4452,10 +4428,8 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     };
   };
   const pressApply = async (wire: Wire[]) => {
-    fireEvent.click(await screen.findByRole("button", { name: "应用" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
-      timeout: 3000,
-    });
+    fireEvent.click(await screen.findByRole("button", { name: "应用" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true));
   };
   const change = (run: () => unknown) =>
     act(async () => {
@@ -4467,7 +4441,7 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     return hit === undefined ? null : (JSON.parse(hit.body ?? "{}") as Record<string, unknown>);
   };
   const says = (text: string) =>
-    waitFor(() => expect(within(rowOf("第三章末尾这一处该动一下。")).getByText(text)).toBeInTheDocument(), { timeout: 3000 });
+    waitFor(() => expect(within(rowOf("第三章末尾这一处该动一下。")).getByText(text)).toBeInTheDocument());
 
   /** 把 `t3`「青绫抵司」从「青绫案发」挪进「卷一 · 青绫」、排在 `t2`「名册被点」后面。 */
   const moveT3 = () =>
@@ -4626,17 +4600,15 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
     const card = (itemId: string) =>
       sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
-    await waitFor(() => expect(sidebar().querySelector("[data-proposal-same-spot]")).not.toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(sidebar().querySelector("[data-proposal-same-spot]")).not.toBeNull());
     fireEvent.click(
       within(sidebar().querySelector<HTMLElement>("[data-proposal-same-spot]") as HTMLElement).getByRole("button", {
         name: "展开这 2 条",
       }),
     );
-    await waitFor(() => expect(card("sb")).not.toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(card("sb")).not.toBeNull());
     fireEvent.click(within(card("sb") as HTMLElement).getByRole("button", { name: TOGETHER }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
-      timeout: 3000,
-    });
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true));
     await change(() => session().setDraftText("c3", c3Text.replace(OPENING, "雨一直没停。")));
     await h.release();
     await waitFor(
@@ -4644,7 +4616,6 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
         expect(
           within(card("sb") as HTMLElement).getByText("一起采纳停在第 1 步：按下「应用」之后这一处又被改过了。第 2 步没有写。"),
         ).toBeInTheDocument(),
-      { timeout: 3000 },
     );
     await act(async () => {
       await new Promise((done) => setTimeout(done, 400));
@@ -4669,10 +4640,8 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
       base: { exists: true, chapter_id: "c5", text: TWICE },
     });
     const wire = openChangeList([item], { historyGate: h.historyGate }, twice);
-    fireEvent.click((await screen.findAllByRole("button", { name: "就用这一处" }, { timeout: 3000 }))[1]);
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
-      timeout: 3000,
-    });
+    fireEvent.click((await screen.findAllByRole("button", { name: "就用这一处" }))[1]);
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true));
     await change(() => session().setDraftText("c5", `火起。\n\n前面插进来一段。\n\n火起。`));
     await h.release();
     await says(STALE);
@@ -4705,7 +4674,7 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     expect(statusBody(wire)).toBeNull();
     // 按钮回来：卡此刻摆的是「原文已变」，「仍然应用」按得下——作者看过这一变，自己决定。
     expect(
-      await waitFor(() => within(rowOf("第三章末尾这一处该动一下。")).getByRole("button", { name: "仍然应用" }), { timeout: 3000 }),
+      await waitFor(() => within(rowOf("第三章末尾这一处该动一下。")).getByRole("button", { name: "仍然应用" })),
     ).toBeEnabled();
   });
 
@@ -4744,17 +4713,15 @@ describe("fe-stale · 按下「应用」到真正写之间作品变了：写之�
     const sidebar = () => screen.getByRole("complementary", { name: "统一侧边栏" });
     const card = (itemId: string) =>
       sidebar().querySelector<HTMLElement>(`[data-proposed-item-id="${itemId}"] li[data-fold-block]`);
-    await waitFor(() => expect(sidebar().querySelector("[data-proposal-same-spot]")).not.toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(sidebar().querySelector("[data-proposal-same-spot]")).not.toBeNull());
     fireEvent.click(
       within(sidebar().querySelector<HTMLElement>("[data-proposal-same-spot]") as HTMLElement).getByRole("button", {
         name: "展开这 2 条",
       }),
     );
-    await waitFor(() => expect(card("sb")).not.toBeNull(), { timeout: 3000 });
+    await waitFor(() => expect(card("sb")).not.toBeNull());
     fireEvent.click(within(card("sb") as HTMLElement).getByRole("button", { name: TOGETHER }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
-      timeout: 3000,
-    });
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true));
     await change(() => session().setDraftText("c3", `${c3Text}作者续的一句。`));
     await h.release();
     await adopted(wire, "sa");
@@ -4798,14 +4765,12 @@ describe("fe-stale-undo · 按下「撤回」到真正写回之间作品变了�
       await new Promise((done) => setTimeout(done, 30));
     });
   const pressUndo = async (wire: Wire[]) => {
-    fireEvent.click(await screen.findByRole("button", { name: "撤回" }, { timeout: 3000 }));
-    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true), {
-      timeout: 3000,
-    });
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(wire.some((one) => one.method === "POST" && one.url.includes("/history"))).toBe(true));
   };
   const reverted = (wire: Wire[]) => wire.some((one) => one.url.endsWith("/change-items/i1/revert"));
   const says = (text: string) =>
-    waitFor(() => expect(within(rowOf("第三章末尾这一处该动一下。")).getByText(text)).toBeInTheDocument(), { timeout: 3000 });
+    waitFor(() => expect(within(rowOf("第三章末尾这一处该动一下。")).getByText(text)).toBeInTheDocument());
   const settle = () =>
     act(async () => {
       await new Promise((done) => setTimeout(done, 400));
@@ -4841,7 +4806,7 @@ describe("fe-stale-undo · 按下「撤回」到真正写回之间作品变了�
     await pressUndo(wire);
     await change(() => session().setDraftText("c3", `${adoptedText}作者续的一句。`));
     await h.release();
-    await waitFor(() => expect(reverted(wire)).toBe(true), { timeout: 3000 });
+    await waitFor(() => expect(reverted(wire)).toBe(true));
     const text = session().drafts["c3"] ?? session().planWork.chapters.find((one) => one.id === "c3")?.text ?? "";
     expect(text.startsWith(OPENING)).toBe(true);
     expect(text).toContain("作者续的一句");

@@ -472,7 +472,7 @@ describe("空书 · 采纳 AI 提的第一章", () => {
     open("write");
     enterLiveThread();
     await ask("帮我建第一章。");
-    const apply = await within(livePane()).findByRole("button", { name: "应用" }, { timeout: 5000 });
+    const apply = await within(livePane()).findByRole("button", { name: "应用" });
     const mountsBefore = lifecycle.mounts;
     const box = screen.getByRole("textbox", { name: BOX });
     fireEvent.click(apply);
@@ -513,7 +513,7 @@ describe("空书 · live mode 开着时采纳 AI 提的第一章", () => {
       await ask("帮我建第一章。");
       // live 开着：这一条进了导航，胶囊停在它上面（定位得住：新添一章画在结构树上）。
       // live 卡抬头上那一组（~~胶囊 `LiveCapsule` 那一组，live mode 面板上另有一组同名的~~：2026-10-05 并成一组）。
-      const capsule = await screen.findByRole("group", { name: "live mode 导航" }, { timeout: 5000 });
+      const capsule = await screen.findByRole("group", { name: "live mode 导航" });
       const deck = await within(capsule).findByRole("group", { name: "批阅这一条" });
       /*
         影子：那一章还不在作品里，树上「未分卷」那一组开头画着它（绿影，`data-live-ghost`）。~~空书上那一组桶空就不出~~——

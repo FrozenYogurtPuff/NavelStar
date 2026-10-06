@@ -254,7 +254,7 @@ test("几种摘要各一行（有改动、没差别、最早那一份、前一�
 }) => {
   await withSampleWorld(async (world) => {
     // 几天前的三份，内容都是样例包原样：前两份一模一样（「没有差别」），最早那一份没得比。
-    seedHistory(world, [
+    await seedHistory(world, [
       { source: "manual", label: "开书", minutesAgo: minutesAgo(3, 20, 0) },
       { source: "session", label: "当天第一次改动前", minutesAgo: minutesAgo(2, 9, 0) },
       { source: "before-import", label: "", minutesAgo: minutesAgo(1, 21, 0) },

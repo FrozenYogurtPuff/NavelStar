@@ -118,7 +118,7 @@ test("楷体、仿宋：照旧首选系统的楷体 / 仿宋，自带的思源�
 });
 
 test("live 预览的 diff：和正文一样，是自带的思源宋体画的", async ({ page }) => {
-  proposeTextRounds(world, {
+  await proposeTextRounds(world, {
     threadId: "e2e-bundled-fonts",
     chapterId: "c3",
     rounds: [[{ exact: "被潮气浸透一角", text: "被雨气浸透了半边" }]],

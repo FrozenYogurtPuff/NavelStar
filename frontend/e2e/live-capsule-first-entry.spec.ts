@@ -67,7 +67,7 @@ const enterFromPanel = (sidebar: ReturnType<Page["getByRole"]>) =>
   sidebar.getByRole("region", { name: "live mode 进度" }).getByRole("button", { name: "进入 live mode" }).click();
 
 test("a · 卡摊着：刷新后点侧栏第一张待处理的卡", async ({ page, world }) => {
-  proposeTextRounds(world, { threadId: "e2e-first-a", chapterId: "c3", rounds: [[A], [B], [C]] });
+  await proposeTextRounds(world, { threadId: "e2e-first-a", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
     await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
   });
@@ -76,7 +76,7 @@ test("a · 卡摊着：刷新后点侧栏第一张待处理的卡", async ({ pag
 });
 
 test("b · 卡摊着：刷新后点 live 面板的「进入 live mode」", async ({ page, world }) => {
-  proposeTextRounds(world, { threadId: "e2e-first-b", chapterId: "c3", rounds: [[A], [B], [C]] });
+  await proposeTextRounds(world, { threadId: "e2e-first-b", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
     await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
   });
@@ -85,7 +85,7 @@ test("b · 卡摊着：刷新后点 live 面板的「进入 live mode」", async
 });
 
 test("c · 第一条折在合成卡里（卡没画出来，只有兜底登记）：从 live 面板进入", async ({ page, world }) => {
-  proposeTextRounds(world, { threadId: "e2e-first-c", chapterId: "c3", rounds: [[A, B], [C]] });
+  await proposeTextRounds(world, { threadId: "e2e-first-c", chapterId: "c3", rounds: [[A, B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
     await expect(s.locator('[data-proposal-group="正文修改"] [data-collection-count]')).toHaveText("2", { timeout: 30_000 });
     await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(1, { timeout: 30_000 });
@@ -95,7 +95,7 @@ test("c · 第一条折在合成卡里（卡没画出来，只有兜底登记）
 });
 
 test("e · 第一条那一轮切到「过程」（卡卸掉了）：从 live 面板进入", async ({ page, world }) => {
-  proposeTextRounds(world, { threadId: "e2e-first-e", chapterId: "c3", rounds: [[A], [B], [C]] });
+  await proposeTextRounds(world, { threadId: "e2e-first-e", chapterId: "c3", rounds: [[A], [B], [C]] });
   const sidebar = await freshConversation(page, async (s) => {
     await expect(s.getByRole("button", { name: HEAD, exact: true })).toHaveCount(3, { timeout: 30_000 });
   });

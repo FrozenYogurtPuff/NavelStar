@@ -124,7 +124,7 @@ test("作者的路径：✓ 按下去那一颗转圈、别的按不下去，写�
   page,
   world,
 }) => {
-  rounds(world, "e2e-apply-loading", 5);
+  await rounds(world, "e2e-apply-loading", 5);
   const { panel, capsule, count } = await enterLive(page, 5);
   await watch(page);
 
@@ -173,7 +173,7 @@ test("作者的路径：✓ 按下去那一颗转圈、别的按不下去，写�
 
 test("减少动态效果（prefers-reduced-motion）：转圈不转、藏掉，换成静态的「…」；✓✓ 的进度照样一条条走", async ({ page, world }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
-  rounds(world, "e2e-apply-loading-reduced", 3);
+  await rounds(world, "e2e-apply-loading-reduced", 3);
   const { capsule, count } = await enterLive(page, 3);
   await capsule.getByRole("button", { name: "下一处" }).click();
   await expect(count).toHaveText("2/3");

@@ -69,7 +69,7 @@ async function chapterText(world: World, chapterId: string): Promise<string> {
 }
 
 test("一轮三处正文修改（不同的三处）→ 合成一行，抬头「正文修改」+ 圈 3", async ({ page, world }) => {
-  const created = proposeToolRounds(world, {
+  const created = await proposeToolRounds(world, {
     threadId: THREAD,
     chapterId: "c3",
     rounds: [
@@ -104,7 +104,7 @@ test("一轮三处正文修改（不同的三处）→ 合成一行，抬头「�
 const OPENING = ["雨落到第三更才停。", "沈砚站在巡夜司廊下，", "手里那封未拆的信已经被潮气浸透一角。"];
 
 test("同一处连改三次 → 「回复」里一行「最初 → 最后」；展开是三步，每一步一张卡", async ({ page, world }) => {
-  const created = proposeToolRounds(world, {
+  const created = await proposeToolRounds(world, {
     threadId: THREAD,
     chapterId: "c3",
     rounds: [
@@ -144,7 +144,7 @@ test("同一处连改三次 → 「回复」里一行「最初 → 最后」；�
 test("连同它依赖的那几条一起采纳：第二步单独判找不到，点了两条按次序都落盘、都已采纳", async ({ page, world }) => {
   const first = "三更过后，雨才歇了。";
   const second = "三更过后，雨才歇了，檐下还在滴水。";
-  const created = proposeStackedRound(world, {
+  const created = await proposeStackedRound(world, {
     threadId: THREAD,
     chapterId: "c3",
     calls: [rewrite(OPENING[0], first, "开头要慢一点"), rewrite(first, second, "补一个声音")],

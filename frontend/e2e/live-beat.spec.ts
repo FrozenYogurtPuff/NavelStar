@@ -31,7 +31,7 @@ test("新添一拍进 live：正文里新范围开头画出一行绿标签，正
     data: { range: { start: 105, end: 242 }, tailFollowing: false },
   });
   expect(patched.ok()).toBe(true);
-  proposeToolRounds(world, {
+  await proposeToolRounds(world, {
     threadId: "e2e-live-beat",
     chapterId: "c3",
     rounds: [

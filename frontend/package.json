@@ -12,7 +12,7 @@
     "preview": "vite preview",
     "test": "vitest",
     "test:run": "vitest run",
-    "e2e": "tsc -p e2e/tsconfig.json && playwright test --config=e2e/playwright.config.ts",
+    "e2e": "tsc -p e2e/tsconfig.json && node scripts/e2e-floating-promises.mjs && playwright test --config=e2e/playwright.config.ts",
     "verify": "npm run api:check && npm run typecheck && npm run test:run && npm run build"
   },
   "dependencies": {
