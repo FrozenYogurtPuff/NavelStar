@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type ReactNode } from "react";
 import type { OutlineHistory } from "./outlineHistory";
-import { useBlockedWrites } from "./protoGate";
+import { useBlockedWrites, type BlockedWrite } from "./protoGate";
 
 /**
  * 大纲原型开没开（作者 10-06：「先做一个能点的原型给作者看」）。只认起 vite 时给的 `VITE_OUTLINE_PROTO=1`——作者正在用的 5174
@@ -33,6 +33,17 @@ export function useDraftSlot(): DraftSlot {
   const shared = useContext(DraftContext);
   const [history, setHistory] = useState<OutlineHistory | null>(null);
   return shared ?? { history, setHistory };
+}
+
+/**
+ * 拦下的那一笔是什么。作者点开清单看见一串 POST 会以为原型想写书；认得出来的几种说一句人话。
+ *
+ * 协作栏一挂上就 POST `/agent/chat` 探一次模型（`probeModel`，不落盘），每进一次页面都会被拦一次——这是闸在干活，不是大纲在写。
+ */
+export function explainBlocked(entry: BlockedWrite): string | null {
+  if (entry.url.startsWith("/api/agent/chat")) return "协作栏探模型 / 发消息（原型里协作栏用不了）";
+  if (entry.url.startsWith("/api/agent/")) return "协作栏";
+  return null;
 }
 
 /**
@@ -77,6 +88,7 @@ export function PrototypeBanner() {
           {blocked.map((entry, index) => (
             <li key={`${entry.at}-${index}`}>
               {new Date(entry.at).toLocaleTimeString()} · {entry.method} {entry.url}
+              {explainBlocked(entry) !== null && <span className="ml-2 font-sans text-[#f6e7b0]/60">— {explainBlocked(entry)}</span>}
             </li>
           ))}
         </ol>
