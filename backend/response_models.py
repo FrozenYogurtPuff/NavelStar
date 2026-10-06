@@ -179,28 +179,35 @@ class Tensed(ResponseModel):
     exists_until: str | None
 
 
-class AddressForm(ResponseModel):
-    speaker_card_id: str | None
-    addressee_card_id: str | None
-    form: str
-    note: str
-
-
 class Concept(Tensed):
     id: str
     title: str
-    type: str
+    type: str = Field(description="分类名（卡上的小标签）；空串 = 未分类。")
     aliases: list[str] = []
-    address_forms: list[AddressForm] = []
 
 
 class Relation(Tensed):
     id: str
     a_id: str
     b_id: str
-    type: str
+    type: str = Field(description="分类名（卡上的小标签，如「人物关系」）；空串 = 未分类。")
+    value: str = Field(description="关系线上的字（如「怀疑」）；空串 = 线上不写字。")
     directed: bool
     aliases: list[str] = []
+
+
+class CardCategory(ResponseModel):
+    """分类清单里的一个分类。卡上的分类存的是名字（`Concept.type` / `Relation.type`），和这里的 `name` 对得上。"""
+
+    id: str
+    kind: Literal["concept", "relation"]
+    name: str
+    template: str = Field(description="正文模板：新建这一类的卡、换成这一类时按规矩套进卡的正文；空串 = 没有模板。")
+    position: int
+
+
+class CardCategories(ResponseModel):
+    card_categories: list[CardCategory]
 
 
 class Material(ResponseModel):
@@ -282,6 +289,14 @@ class CollabDeleteResponse(ResponseModel):
     """删一轮 / 删整条对话（`DELETE /agent/threads/{id}`、`…/rounds/{round_id}`）：删了几轮、几条提议。"""
     deletedRounds: int
     deletedItems: int
+
+
+class CardCategoryCreated(RevisionResponse):
+    id: str
+
+
+class CardCategoryDeleted(RevisionResponse):
+    cleared: int = Field(description="变成未分类的卡有几张。")
 
 
 class WritingRule(ResponseModel):
@@ -663,6 +678,9 @@ class Work(ResponseModel):
     nodes: list[PlanNode]
     concepts: list[Concept]
     relations: list[Relation]
+    card_categories: list[CardCategory] = Field(
+        description="设定卡的分类清单：概念那一串在前、关系那一串在后，各按作者排的先后；卡上用到的分类都在里面。",
+    )
     materials: list[Material]
     notes: list[Note] = Field(description="笔记，最后改过的排最前（同一刻改的，后建的在前）。")
     note_folders: list[NoteFolder] = Field(

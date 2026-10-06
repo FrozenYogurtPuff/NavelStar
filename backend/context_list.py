@@ -149,9 +149,13 @@ def _node_label(work: Work, n: Mapping[str, Any]) -> str:
         cur = _node(work, parent_id) if isinstance(parent_id, str) else None
     num='.'.join(reversed(parts)); line=next((l for l in _items(work,'lines') if l.get('id')==n.get('lineId')),None); return f'{line["title"]} · {num} {n.get("title","")}'.strip() if line else f'{num} {n.get("title","")}'.strip()
 def _relation_title(work: Work, c: Mapping[str, Any]) -> str:
-    cs={x.get('id'):x.get('title','') for x in _items(work,'concepts')}; arrow='→' if c.get('directed') else '—'; return f'{cs.get(c.get("aId"),"已失效的概念")} {arrow}{c.get("type","")}{arrow} {cs.get(c.get("bId"),"已失效的概念")}'
+    """「沈砚 →怀疑→ 程录事」：箭头中间是关系线上的字（`value`，作者 10-06 起和分类 `type` 分开）；线上没写字就只一个箭头「沈砚 → 程录事」。"""
+    cs={x.get('id'):x.get('title','') for x in _items(work,'concepts')}; arrow='→' if c.get('directed') else '—'; value=str(c.get('value',''))
+    line=f'{arrow}{value}{arrow}' if value else arrow
+    return f'{cs.get(c.get("aId"),"已失效的概念")} {line} {cs.get(c.get("bId"),"已失效的概念")}'
 def _relation_send_title(work: Work, c: Mapping[str, Any]) -> str:
-    cs={x.get('id'):x.get('title','') for x in _items(work,'concepts')}; join='对' if c.get('directed') else '与'; return f'{cs.get(c.get("aId"),"已失效的概念")}{join}{cs.get(c.get("bId"),"已失效的概念")}（{c.get("type","")}）'
+    cs={x.get('id'):x.get('title','') for x in _items(work,'concepts')}; join='对' if c.get('directed') else '与'; value=str(c.get('value',''))
+    return f'{cs.get(c.get("aId"),"已失效的概念")}{join}{cs.get(c.get("bId"),"已失效的概念")}' + (f'（{value}）' if value else '')
 def _occ(t: str, n: str) -> int:
     if not n:return 0
     out=0; p=0

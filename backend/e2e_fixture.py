@@ -522,12 +522,17 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
         {"tool": "propose_card", "kind": "card.existence", "args": {
             "action": "set_existence", "id": "k4", "at": "origin", "description": None, "exists_from": "t1", "exists_until": "forever", "rationale": "T11 各类夹具",
         }},
+        # 换分类（`card.fields`，作者 10-06）：落在上面几条设定卡提议都没碰的程录事（k5）上；「嫌疑人」没有模板，正文不动。
+        {"tool": "propose_card", "kind": "card.fields", "args": {
+            "action": "set_type", "id": "k5", "at": None, "description": None, "exists_from": None, "exists_until": None,
+            "card_type": "嫌疑人", "rationale": "T11 各类夹具",
+        }},
         {"tool": "propose_relation", "kind": "relation.add", "args": {"action": "add", "id": None,
-            "a_id": "k2", "b_id": "k3", "relation_type": "关联", "description": "T11 关系新增。",
+            "a_id": "k2", "b_id": "k3", "value": "关联", "card_type": None, "description": "T11 关系新增。",
             "directed": False, "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_relation", "kind": "relation.remove", "args": {"action": "remove",
-            "id": "rel1", "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None, "rationale": "T11 各类夹具",
+            "id": "rel1", "a_id": None, "b_id": None, "value": None, "card_type": None, "description": None, "directed": None, "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_text_change", "kind": "text.replace", "args": {
             "chapter_id": "c3", "action": "replace_exact", "exact_text": "雨落到第三更才停。", "new_text": "雨落到第三更才停（T11）。",

@@ -93,6 +93,22 @@ describe("每一步的描述 · 读到了什么", () => {
     expect(stepDescription("list_story_lines", none)).toBe("这本书还没有故事线");
   });
 
+  it("读设定卡分类：概念卡、关系卡各一行，卡数、有没有模板、未分类几张；模板全文不印（作者 10-06）", () => {
+    const result = json({
+      concept: {
+        categories: [
+          { name: "人物", template: "籍贯：\n性情：", card_count: 2, declared: true },
+          { name: "势力", template: "", card_count: 1, declared: true },
+        ],
+        uncategorized: 1,
+      },
+      relation: { categories: [], uncategorized: 0 },
+    });
+    expect(stepDescription("list_card_categories", result)).toBe(
+      "概念卡：人物（2 张，有模板）、势力（1 张）、未分类 1 张\n关系卡：还没有分类",
+    );
+  });
+
   it("读设定卡：标题、此刻的说明（尚未出现也说一句）、关系", () => {
     const result = json({
       found: true,

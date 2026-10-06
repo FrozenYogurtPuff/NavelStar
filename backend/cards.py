@@ -9,6 +9,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal
 
+from . import card_categories
 from .aggregate import aggregate_assembler, cascade_registry
 from .manuscript import DuplicateIdError
 from .projection import standing_at
@@ -115,19 +116,25 @@ def _bump_revision(conn: sqlite3.Connection) -> int:
 def create_concept(package_path: str | Path, data: dict[str, Any]) -> dict[str, int]:
     card_id = data["id"]
     _require_ulid(card_id)
+    card_type = data.get("type", "")
+    card_categories.require_card_type(card_type)
     with _write_package(package_path) as conn:
         _ensure_unique_id(conn, card_id)
         conn.execute(
             "INSERT INTO concept(id,title,type,description) VALUES(?,?,?,?)",
-            (card_id, data["title"], data["type"], data.get("description", "")),
+            (card_id, data["title"], card_type, data.get("description", "")),
         )
+        card_categories.ensure(conn, "concept", card_type)
         revision = _bump_revision(conn)
     return {"revision": revision}
 
 
 def create_relation(package_path: str | Path, data: dict[str, Any]) -> dict[str, int]:
+    """关系卡：`type` 是分类（卡上的小标签，可空），`value` 是关系线上的字（「怀疑」，可空）。"""
     card_id = data["id"]
     _require_ulid(card_id)
+    card_type = data.get("type", "")
+    card_categories.require_card_type(card_type)
     with _write_package(package_path) as conn:
         _ensure_unique_id(conn, card_id)
         _require_concept(conn, data["aId"])
@@ -135,16 +142,18 @@ def create_relation(package_path: str | Path, data: dict[str, Any]) -> dict[str,
         if data["aId"] == data["bId"]:
             raise CardConstraintError("relation endpoints must be different concepts")
         conn.execute(
-            "INSERT INTO relation(id,a_id,b_id,type,directed,description) VALUES(?,?,?,?,?,?)",
+            "INSERT INTO relation(id,a_id,b_id,type,value,directed,description) VALUES(?,?,?,?,?,?,?)",
             (
                 card_id,
                 data["aId"],
                 data["bId"],
-                data["type"],
+                card_type,
+                data.get("value", ""),
                 int(data["directed"]),
                 data.get("description", ""),
             ),
         )
+        card_categories.ensure(conn, "relation", card_type)
         revision = _bump_revision(conn)
     return {"revision": revision}
 
@@ -165,33 +174,24 @@ def _update_card_fields(
     package_path: str | Path, kind: CardKind, card_id: str, changes: dict[str, Any]
 ) -> dict[str, int]:
     columns = (
-        {"title": "title", "type": "type", "aliases": "aliases_json", "addressForms": "address_forms_json"}
+        {"title": "title", "type": "type", "aliases": "aliases_json"}
         if kind == "concept"
-        else {"aId": "a_id", "bId": "b_id", "type": "type", "directed": "directed", "aliases": "aliases_json"}
+        else {"aId": "a_id", "bId": "b_id", "type": "type", "value": "value", "directed": "directed", "aliases": "aliases_json"}
     )
     if "aliases" in changes:
         aliases = changes["aliases"]
         if any(not isinstance(alias, str) or not alias.strip() for alias in aliases):
             raise CardConstraintError("aliases must be non-empty strings")
         changes["aliases"] = list(dict.fromkeys(alias.strip() for alias in aliases))
-    if "addressForms" in changes:
-        forms = changes["addressForms"]
-        with open_package(package_path) as conn:
-            for form in forms:
-                if not isinstance(form["form"], str) or not form["form"].strip():
-                    raise CardConstraintError("address form must be non-empty")
-                for key in ("speakerCardId", "addresseeCardId"):
-                    value = form[key]
-                    if value is not None:
-                        _require_concept(conn, value)
-        changes["addressForms"] = [form.model_dump(by_alias=False) if hasattr(form, "model_dump") else form for form in forms]
+    if "type" in changes:
+        card_categories.require_card_type(changes["type"])
     assignments = [f"{column}=?" for key, column in columns.items() if key in changes]
     values = []
     for key in columns:
         if key not in changes:
             continue
         value = changes[key]
-        if key in {"aliases", "addressForms"}:
+        if key == "aliases":
             value = json.dumps(value, ensure_ascii=False)
         elif key == "directed":
             value = int(value)
@@ -200,6 +200,7 @@ def _update_card_fields(
         raise CardConstraintError("card update is empty")
     with _write_package(package_path) as conn:
         _require_card(conn, kind, card_id)
+        old_type = card_categories.card_types(conn, kind, [card_id])[0]
         if kind == "relation":
             row = conn.execute("SELECT a_id,b_id FROM relation WHERE id=?", (card_id,)).fetchone()
             assert row is not None
@@ -213,6 +214,10 @@ def _update_card_fields(
             f"UPDATE {_table(kind)} SET {', '.join(assignments)} WHERE id=?",
             (*values, card_id),
         )
+        if "type" in changes and changes["type"] != old_type:
+            # 换分类：新名字不在清单里就加；旧分类因此再没有卡、又没写模板，就从清单拿掉（同一个事务）。
+            card_categories.ensure(conn, kind, changes["type"])
+            card_categories.prune(conn, kind, old_type)
         revision = _bump_revision(conn)
     return {"revision": revision}
 
@@ -343,11 +348,16 @@ def delete_card(
         )
         snapshot_ids = [card_id, *related]
         marks = ",".join("?" for _ in snapshot_ids)
+        # 删之前记下这张卡（删概念时连带被外键删掉的那几条关系）的分类，删完看它们是不是最后一张了。
+        doomed_types: list[tuple[CardKind, str]] = [(kind, name) for name in card_categories.card_types(conn, kind, [card_id])]
+        doomed_types += [("relation", name) for name in card_categories.card_types(conn, "relation", related)]
         conn.execute(
             f"DELETE FROM card_snapshot WHERE card_kind IN ('concept','relation') AND card_id IN ({marks})",
             snapshot_ids,
         )
         conn.execute(f"DELETE FROM {_table(kind)} WHERE id=?", (card_id,))
+        for doomed_kind, name in doomed_types:
+            card_categories.prune(conn, doomed_kind, name)
         revision = _bump_revision(conn)
         if tombstone_payload is not None:
             from .collab import _connect
@@ -376,7 +386,6 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "type": row["type"],
             "description": row["description"],
             "aliases": json.loads(row["aliases_json"]),
-            "addressForms": json.loads(row["address_forms_json"]),
             "snapshots": snapshots.get(("concept", row["id"]), {}),
             "existsFrom": row["exists_from"],
             "existsUntil": row["exists_until"],
@@ -391,6 +400,7 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "aId": row["a_id"],
             "bId": row["b_id"],
             "type": row["type"],
+            "value": row["value"],
             "directed": bool(row["directed"]),
             "description": row["description"],
             "aliases": json.loads(row["aliases_json"]),
@@ -399,14 +409,14 @@ def _load_cards(conn: sqlite3.Connection) -> dict[str, Any]:
             "existsUntil": row["exists_until"],
         }
         # Relations have no persisted author position, so use semantic endpoint
-        # titles and relation type for display order; ULID is only a final tie-breaker.
+        # titles and the word on the line for display order; ULID is only a final tie-breaker.
         for row in conn.execute(
             """
             SELECT r.*
             FROM relation r
             LEFT JOIN concept a ON a.id=r.a_id
             LEFT JOIN concept b ON b.id=r.b_id
-            ORDER BY COALESCE(a.title,''), COALESCE(b.title,''), r.type, r.id
+            ORDER BY COALESCE(a.title,''), COALESCE(b.title,''), r.value, r.type, r.id
             """
         )
     ]

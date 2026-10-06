@@ -31,6 +31,15 @@ from . import (
     writing_rules as _writing_rules,  # noqa: F401  # noqa: F401  (imported for its registrations)
 )
 from .app_requests import StrictRequest
+from .card_categories import (
+    CategoryConflictError,
+    CategoryConstraintError,
+    create_category,
+    delete_category,
+    load_card_categories,
+    reorder_categories,
+    update_category,
+)
 from .cards import (
     CardConstraintError,
     CardKind,
@@ -157,6 +166,9 @@ from .response_models import (
     BeatDeletionResponse,
     BeatStructureChange,
     BeatTextRange,
+    CardCategories,
+    CardCategoryCreated,
+    CardCategoryDeleted,
     CardExistenceImpact,
     CascadeDeletionResponse,
     ChangeItemView,
@@ -513,29 +525,24 @@ class WorkPatch(StrictRequest):
 class ConceptCreate(StrictRequest):
     id: str
     title: str
+    # 分类名；空串 = 未分类（作者 10-06 定的第 4 条）。清单里没有的名字后端自动加进清单。
     type: str
     description: str = ""
-
-
-class AddressFormPatch(StrictRequest):
-    speakerCardId: str | None = None
-    addresseeCardId: str | None = None
-    form: str
-    note: str = ""
 
 
 class ConceptPatch(StrictRequest):
     title: str | None = None
     type: str | None = None
     aliases: list[str] | None = None
-    addressForms: list[AddressFormPatch] | None = None
 
 
 class RelationCreate(StrictRequest):
     id: str
     aId: str
     bId: str
+    # 分类（卡上的小标签，可空）和值（关系线上的字，可空）分开两格（作者 10-06）。
     type: str
+    value: str = ""
     directed: bool = False
     description: str = ""
 
@@ -544,8 +551,25 @@ class RelationPatch(StrictRequest):
     aId: str | None = None
     bId: str | None = None
     type: str | None = None
+    value: str | None = None
     directed: bool | None = None
     aliases: list[str] | None = None
+
+
+class CardCategoryCreate(StrictRequest):
+    kind: Literal["concept", "relation"]
+    name: str
+    template: str = ""
+
+
+class CardCategoryPatch(StrictRequest):
+    name: str | None = None
+    template: str | None = None
+
+
+class CardCategoryOrder(StrictRequest):
+    kind: Literal["concept", "relation"]
+    ids: list[str]
 
 
 class CardTextBody(StrictRequest):
@@ -677,23 +701,12 @@ class HistorySpan(ResponseModel):
     time_point_name: str | None
 
 
-class HistoryAddressForm(ResponseModel):
-    """设定卡的一条称谓：谁（`speaker`）叫谁（`addressee`）什么。id 为空 = 任何人；名字按它那一边的书翻好。"""
-
-    speaker_id: str | None
-    speaker_name: str | None
-    addressee_id: str | None
-    addressee_name: str | None
-    form: str
-    note: str
-
-
 class HistoryFieldValue(ResponseModel):
     """一格在一边的值。按格子的种类只填一两样，其余为空：
 
-    - 文字格（名字、正文、纲、描述、颜色、类型……）：`text`；
+    - 文字格（名字、正文、纲、描述、颜色、分类、关系线上的字……）：`text`；
     - 指着别处的（`location`、`timePointId`、`existsFrom` / `existsUntil`、`aId` / `bId`）：`ref` 是 id，`text` 是它的名字；
-    - 是 / 否（`enabled`、`directed`）：`flag`；别名（`aliases`）：`items`；称谓（`addressForms`）：`forms`；
+    - 是 / 否（`enabled`、`directed`）：`flag`；别名（`aliases`）：`items`；
     - `order`：`number`，同一组里第几个（从 1 数）；
     - 节拍的 `range`：`range`（UTF-16 偏移，同存的），`text` 是它圈住的那一段正文；
     - `textRefs`：`spans`。
@@ -706,7 +719,6 @@ class HistoryFieldValue(ResponseModel):
     number: int | None
     range: BeatTextRange | None
     spans: list[HistorySpan] | None
-    forms: list[HistoryAddressForm] | None
 
 
 class HistoryFieldDetail(ResponseModel):
@@ -1073,6 +1085,7 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         return JSONResponse(status_code=404, content={"error": "not_found", "detail": str(exc)})
 
     @app.exception_handler(TimeNodeConstraintError)
+    @app.exception_handler(CategoryConstraintError)
     @app.exception_handler(HistoryConstraintError)
     @app.exception_handler(PlanConstraintError)
     @app.exception_handler(MaterialConstraintError)
@@ -1840,6 +1853,31 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
     @app.delete("/relations/{relation_id}", response_model=None, responses={200: {"model": RelationDeletionResponse}})
     def remove_relation(relation_id: str, tombstone: int = Query(0, ge=0, le=1), package: str | None = None) -> dict[str, Any]:
         return delete_card(str(selected_package(package)), "relation", relation_id, tombstone=bool(tombstone))
+
+    @app.exception_handler(CategoryConflictError)
+    async def category_conflict_handler(_: Any, exc: CategoryConflictError) -> JSONResponse:
+        return JSONResponse(status_code=409, content={"error": "category_exists", "detail": str(exc)})
+
+    @app.get("/card-categories", response_model=None, responses={200: {"model": CardCategories}})
+    def get_card_categories(package: str | None = None) -> dict[str, Any]:
+        return load_card_categories(str(selected_package(package)))
+
+    @app.post("/card-categories", response_model=None, responses={200: {"model": CardCategoryCreated}})
+    def post_card_category(body: CardCategoryCreate, package: str | None = None) -> dict[str, Any]:
+        return create_category(str(selected_package(package)), body.kind, body.name, body.template)
+
+    # 先后那一条写在 `/{category_id}` 前面：方法不同（PUT / PATCH）本来就不会认错，写在前面读的人也不用想。
+    @app.put("/card-categories/order", response_model=None, responses={200: {"model": RevisionResponse}})
+    def put_card_category_order(body: CardCategoryOrder, package: str | None = None) -> dict[str, int]:
+        return reorder_categories(str(selected_package(package)), body.kind, body.ids)
+
+    @app.patch("/card-categories/{category_id}", response_model=None, responses={200: {"model": RevisionResponse}})
+    def patch_card_category(category_id: str, body: CardCategoryPatch, package: str | None = None) -> dict[str, int]:
+        return update_category(str(selected_package(package)), category_id, body.model_dump(exclude_unset=True))
+
+    @app.delete("/card-categories/{category_id}", response_model=None, responses={200: {"model": CardCategoryDeleted}})
+    def remove_card_category(category_id: str, package: str | None = None) -> dict[str, int]:
+        return delete_category(str(selected_package(package)), category_id)
 
     @app.put("/cards/{kind}/{card_id}/text", response_model=None, responses={200: {"model": RevisionResponse}})
     def put_card_text(kind: CardKind, card_id: str, body: CardTextBody, package: str | None = None) -> dict[str, int]:

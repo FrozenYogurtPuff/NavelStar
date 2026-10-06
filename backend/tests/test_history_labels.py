@@ -249,8 +249,10 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
     ("card.description", {"id": "k1", "kind": "concept", "at": None}, {"description": "新"},
      {"kind": "concept", "id": "k1"}, "设定卡「青绫纸」"),
     ("card.existence", {"id": "r1"}, {}, {"kind": "relation", "id": "r1"}, "关系卡「沈砚 → 青绫纸」"),
+    # 改设定卡的几格（换分类 / 改关系线上的字，作者 10-06）：同描述、在场区间，说的是哪一张卡。
+    ("card.fields", {"kind": "concept", "id": "k1"}, {"cardType": "物件"}, {"kind": "concept", "id": "k1"}, "设定卡「青绫纸」"),
     ("card.add", {"kind": "concept", "id": "k9"}, {"id": "k9", "title": "铜镜", "type": "物品"}, {}, "新设定卡「铜镜」"),
-    ("relation.add", {"a_id": "k2", "b_id": "k1"}, {"id": "r9", "type": "认得", "directed": False}, {},
+    ("relation.add", {"a_id": "k2", "b_id": "k1"}, {"id": "r9", "type": "", "value": "认得", "directed": False}, {},
      "新关系卡「沈砚 — 青绫纸」"),
     ("relation.remove", {"id": "r1"}, {}, {"exists": True, "id": "r1", "a_id": "k2", "b_id": "k1"}, "关系卡「沈砚 → 青绫纸」"),
     ("material.edit", {"materialId": "m1", "fields": ["body"]}, {"materialId": "m1"}, {}, "参考资料「官制表」"),
@@ -261,7 +263,7 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
 
 
 def test_every_proposal_kind_has_a_way_to_be_named() -> None:
-    """表里就是清单上那四十三类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
+    """表里就是清单上那四十四类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
     kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
     assert set(SUBJECTS) == set(kinds)
     assert {case[0] for case in CASES} == set(kinds)

@@ -22,8 +22,10 @@ from .agent_tools import (
     _new_ulid,
     _paragraphs,
     _search_chunk_spans,
+    card_category_template,
     check_draft,
     generate_chapter_summary,
+    list_card_categories,
     list_story_lines,
     pending_add,
     pending_add_message,
@@ -35,6 +37,7 @@ from .agent_tools import (
     propose_beat_remove,
     propose_beat_split,
     propose_card_existence,
+    propose_card_type,
     propose_chapter_add,
     propose_chapter_merge,
     propose_chapter_move,
@@ -50,6 +53,7 @@ from .agent_tools import (
     propose_plan_node_remove,
     propose_relation_add,
     propose_relation_remove,
+    propose_relation_value,
     propose_story_line,
     propose_text_change,
     propose_text_ref_add,
@@ -72,6 +76,7 @@ from .agent_tools import (
     resolve_card_existence_payload,
     search_text,
 )
+from .card_categories import templated_on_create
 from .change_set import (
     InvalidDerivedFromItem,
     InvalidTarget,
@@ -170,7 +175,7 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 - 时间轴：故事内部的先后顺序，由时间点组成，可以分组；章、计划节点、设定卡的变化都挂在时间点上。
 - 此刻：作者正在写的那个时间点。此刻之后的事还没发生，不许当成既成事实来写。
 设定和参考：
-- 设定卡：概念卡（人物、地点、物件、势力……）和关系卡（两张概念卡之间的关系）。设定卡随故事时间变化：某一刻的描述、出场和退场的时刻、别人怎么称呼他都可能不同，所以读卡、改卡都要写明是哪一刻。
+- 设定卡：概念卡（人物、地点、物件、势力……）和关系卡（两张概念卡之间的关系，线上写着值，如怀疑）；卡上可标一个分类（可带正文模板）。设定卡随故事时间变化：某一刻的描述、出场和退场的时刻都可能不同，所以读卡、改卡都要写明是哪一刻。
 - 参考资料：不随故事时间变化的写作参考，如风俗、职官制度、地图说明，每份写明什么时候该拿出来用。
 - 写作守则：作者给全书定的规矩，如人称、用词、禁忌。它是一项常驻技能：每一轮都整段带在开场清单的【写作守则】那一段里，每一条都要照做。
 - 笔记：作者的草稿本，正文第一行是标题，可分文件夹；不是设定也不是正文，要找时用 read_note。
@@ -197,7 +202,7 @@ def _get_agent() -> Any:
             "调用完 propose_* 后，必须给作者一两句可决定是否采纳的说明：说清本轮做了什么、为什么这样提、有没有不确定；不是复述工具参数。"
             "不许拿 propose_* 试参数——参数不确定先看工具说明或报错里列出的合法值。"
             "改已有章节 / 卷的章纲、卷纲用 propose_outline；propose_chapter 的 outline 只在新增章节时用。"
-            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条时再读（和 read_skill 读「写作守则」是同一份），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
+            "需要事实时使用工具，严格依据工具返回，不猜测不存在的内容。search_manuscript：按关键词或意思找正文，mode 会如实返回；read_card：按 id、时刻和 include 组合读取卡片；list_card_categories：新建设定卡、换分类之前先看现在有哪些分类、各自的正文模板，沿用已有的分类名，不另造近义的；read_writing_rules：写作守则每一轮已整段带在开场清单里，要核对全书启用了哪几条时再读（和 read_skill 读「写作守则」是同一份），守则与作者这一轮的话冲突时以作者为准并说明；check_draft：作者手动要求检查草稿时使用；此刻之后的出场会标 after_now，不许当成已经发生的事；find_style_examples：找作者自己写过的同类场面当样子。search_manuscript 按意思找时会返回实际用的 mode；mode 不是 semantic 时，照实告诉作者实际使用的是哪一种，不许装作按意思找过。"
             "要知道有哪些章节，先调用 list_chapters；大范围请求也先列目录；search_manuscript 只做内容检索；任一工具返回 truncated=true 时，必须按返回提示继续翻页、提高 limit 或缩小范围，不能把当前页当成全书。"
             "动笔前先读要改之处的前后几段；按‘此刻’查一遍会出场的人和物；"
             "id 只写在工具参数里，对作者一律说名字；回答中说‘计划节点『沈砚入巡夜司』’，不要说‘n3’。"
@@ -227,6 +232,7 @@ def _register_tools(target: Any) -> None:
     target.tool(search_manuscript_tool, name="search_manuscript")
     target.tool(list_chapters_tool, name="list_chapters")
     target.tool(list_story_lines_tool, name="list_story_lines")
+    target.tool(list_card_categories_tool, name="list_card_categories")
     target.tool(read_timeline_tool, name="read_timeline")
     target.tool(read_chapter_tool, name="read_chapter")
     target.tool(read_card_tool, name="read_card")
@@ -367,7 +373,7 @@ def check_draft_tool(
     at: Annotated[str | None, Field(description='按哪一刻查出场：时间点 id、"now" 或 "origin"；不填按这一章挂的时间点，章没挂时间点时按此刻。')] = None,
     card_ids: Annotated[list[str] | None, Field(description="只查这几张概念卡（id 列表）；不填查全部。")] = None,
 ) -> dict[str, Any]:
-    """检查一段草稿：有没有写到这一刻还没出场或已经退场的人和物，称谓对不对。只读，不改作品；作者要求检查草稿时用。"""
+    """检查一段草稿：有没有写到这一刻还没出场或已经退场的人和物。只读，不改作品；作者要求检查草稿时用。"""
     result = _no_chapters(ctx, "check", chapter_id) or check_draft(ctx.deps.work, chapter_id, draft_text, at, card_ids, ctx.deps.now_time_id,
                                                                   package=ctx.deps.package)
     return ctx.deps.call("check_draft", {"chapter_id": chapter_id, "draft_text": draft_text, "at": at, "card_ids": card_ids}, result)
@@ -627,17 +633,19 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "remove": "要填 id",
     }),
     "propose_card": ("卡片", {
-        "add": "要填 title、card_type；card_type 是自由文本，如人物、地点；不给 id；description、exists_from、exists_until 可选",
+        "add": "要填 title；card_type 是分类，可空，空着就是未分类，先用 list_card_categories 看有哪些、沿用已有的名字；不给 id；description、exists_from、exists_until 可选，description 不填而分类有模板时照模板填",
         "set_description": "要填 id、at、description；at 写 now、origin 或时间点 id",
         "set_existence": "要填 id、at；exists_from、exists_until 至少改一端，不改的那端写 unchanged",
+        "set_type": "要填 id、card_type；id 是概念卡或关系卡；card_type 是新分类，写空串改成未分类；不填 at",
     }),
     "propose_material": ("参考资料", {
         "add": "要填 title、body、use_when；不给 id；after_id 为空放在最前",
         "edit": "要填 id；body、use_when 至少给一个",
     }),
     "propose_relation": ("关系", {
-        "add": "要填 a_id、b_id、relation_type、description；a_id、b_id 是两张概念卡的 id；不给 id；directed 可选",
+        "add": "要填 a_id、b_id、value；a_id、b_id 是两张概念卡的 id；不给 id；value 是关系线上的字；card_type 是分类，和 description、directed 一样可选，description 不填而分类有模板时照模板填",
         "remove": "要填 id，是关系 id，不用 a_id、b_id 推断",
+        "set_value": "要填 id、value；id 是关系 id；value 是关系线上的新字。改关系卡的分类用 propose_card 的 set_type",
     }),
     "propose_story_line": ("故事线", {
         "add": "要填 title；不给 id；color 可选，写成 #RRGGBB，不给就按调色板轮流分配；after_id 为空排在最前",
@@ -910,10 +918,10 @@ def read_card_tool(
     ctx: RunContext[AgentDeps],
     id: Annotated[str, Field(description="设定卡 id（概念卡或关系卡）；给不出 id 时可以给准确的卡名。")],
     at: Annotated[str, Field(description='按哪一刻读：时间点 id、"now"（此刻）或 "origin"（故事开始之前）。设定卡随时间变化，同一张卡不同时刻的描述可能不同。')],
-    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description="要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版；appearances 在正文里出场的位置（此刻之后的标 after_now，不当成已经发生）；aliases_terms 别名和称谓。")] = None,
+    include: Annotated[list[Annotated[str, Field(json_schema_extra={"enum": ["current", "versions", "appearances", "aliases_terms"]})]] | None, Field(description="要读哪几样，可多选：current 这一刻的描述和在场状态（不填就是它）；versions 历次改版；appearances 在正文里出场的位置（此刻之后的标 after_now，不当成已经发生）；aliases_terms 别名。")] = None,
     version_at_ids: Annotated[list[str] | None, Field(description="include 含 versions 时，只看这几个时间点的版本（时间点 id 列表）；不填看全部。")] = None,
 ) -> dict[str, Any]:
-    """读一张设定卡：某一刻的描述、历次改版、正文出场、别名和称谓，按 include 组合。"""
+    """读一张设定卡：某一刻的描述、分类（关系卡另有线上的字）、历次改版、正文出场、别名，按 include 组合。"""
     includes = ["current"] if include is None else include
     allowed = {"current", "versions", "appearances", "aliases_terms"}
     result: dict[str, Any]
@@ -1114,6 +1122,11 @@ def list_chapters_tool(
 
 
 
+def list_card_categories_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
+    """列出设定卡的分类：概念卡、关系卡两类各有哪些分类，每个分类的正文模板全文、有几张卡用它，外加各有几张未分类。新建设定卡、换分类之前先看一眼：沿用已有的分类名；那个分类有模板、你又没写正文，记进清单时会照模板填上。"""
+    return ctx.deps.call("list_card_categories", {}, list_card_categories(ctx.deps.work))
+
+
 def list_story_lines_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
     """列出全书的故事线：id、标题、各挂着几个计划节点。新增计划节点要的 line_id 从这里取，它不是章 id。"""
     return ctx.deps.call("list_story_lines", {}, list_story_lines(ctx.deps.work))
@@ -1294,8 +1307,8 @@ def propose_text_ref_tool(
 @_lists_actions("propose_card")
 def propose_card_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新建一张概念卡；set_description 改某一刻起的描述；set_existence 改它从哪一刻出现、到哪一刻退场。", list(PROPOSE_ACTIONS["propose_card"][1]))],
-    id: Annotated[str | None, Field(description="set_description / set_existence 用：要改的设定卡 id（概念卡或关系卡）；add 时不填。")],
+    action: Annotated[str, _choices("要做哪一种：add 新建一张概念卡；set_description 改某一刻起的描述；set_existence 改它从哪一刻出现、到哪一刻退场；set_type 换分类。", list(PROPOSE_ACTIONS["propose_card"][1]))],
+    id: Annotated[str | None, Field(description="set_description / set_existence / set_type 用：要改的设定卡 id（概念卡或关系卡）；add 时不填。")],
     at: Annotated[str | None, Field(description='set_description / set_existence 用：从哪一刻起生效，时间点 id、"now"（此刻）或 "origin"（故事开始时，也就是初始描述）。')],
     description: Annotated[str | None, Field(description="add / set_description 用：从这一刻起的完整描述，整段替换。add 时可不填。")],
     exists_from: Annotated[str | None, Field(description='出现的时刻：时间点 id、"now" 或 "origin"（一开始就在）。set_existence 时不改这一端写 unchanged；add 时可不填。')],
@@ -1303,9 +1316,11 @@ def propose_card_tool(
     rationale: Rationale,
     *,
     title: Annotated[str | None, Field(description="add 用：新卡的名字，如人名、地名。")] = None,
-    card_type: Annotated[str | None, Field(description="add 用：新卡的类别，自由填写，如人物、地点、物件、势力。")] = None,
+    card_type: Annotated[str | None, Field(description="add / set_type 用：分类，就是卡上的小标签，如人物、地点、物件、势力；可以空着（未分类）。先用 list_card_categories 看现在有哪些分类，沿用已有的名字。set_type 时写空串就是改成未分类。")] = None,
 ) -> dict[str, Any]:
-    """提议新建设定卡，或改已有设定卡在某一刻的描述、在场区间，只记进变更清单。设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。正文里出现了还没有卡的人物、地点、物件、势力，用 add 先建卡；称谓和别名不在这里改。"""
+    """提议新建设定卡，或改已有设定卡在某一刻的描述、在场区间、分类，只记进变更清单。设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。正文里出现了还没有卡的人物、地点、物件、势力，用 add 先建卡；别名不在这里改。
+
+分类可以带正文模板（list_card_categories 里能看到）。新建卡时分类有模板、你没写 description，记进清单时正文照模板填上；换分类（set_type）时卡的初始描述是空的、或者还是旧分类的模板原样，正文跟着换成新分类的模板，同一条提议里一起给作者看；描述改过的不动。"""
     resolved_at = resolve_at_alias(at, ctx.deps.now_time_id)
     resolved_from = resolve_at_alias(exists_from, ctx.deps.now_time_id) if exists_from not in (None, "unchanged", "forever") else exists_from
     resolved_until = resolve_at_alias(exists_until, ctx.deps.now_time_id) if exists_until not in (None, "unchanged", "forever") else exists_until
@@ -1316,8 +1331,8 @@ def propose_card_tool(
         if action == "add":
             if not title:
                 raise InvalidTarget("新建设定卡必须提供 title")
-            if not card_type:
-                raise InvalidTarget("新建设定卡必须提供 card_type")
+            # 分类可空（作者 10-06 第 4 条）：不填、空串、只有空白都是未分类。
+            new_type = (card_type or "").strip()
             card_id = _new_ulid()
             existence = resolve_card_existence_payload(
                 ctx.deps.package, exists_from, exists_until, ctx.deps.now_time_id,
@@ -1326,14 +1341,19 @@ def propose_card_tool(
             payload = {
                 "id": card_id,
                 "title": title,
-                "type": card_type,
-                "description": description or "",
+                "type": new_type,
+                # 套模板：分类有模板、没写正文，正文 = 模板（提议里的正文就是要落进作品的那一份，live 预览直接看得到）。
+                "description": templated_on_create(card_category_template(load_work(ctx.deps.package), "concept", new_type), description or ""),
                 "exists_from": existence.get("exists_from"),
                 "exists_until": existence.get("exists_until"),
             }
             result = {"message": "已记入清单", "item": append_item(ctx.deps.package, thread_id=ctx.deps.thread_id, round_id=ctx.deps.round_id, kind="card.add", target={"kind": "concept", "id": card_id}, payload=payload, rationale=rationale, base={})}
         elif not id:
             raise InvalidTarget("卡片操作必须提供 id")
+        elif action == "set_type":
+            if card_type is None:
+                raise InvalidTarget("换分类要给 card_type；改成未分类写空串")
+            result = propose_card_type(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, card_type.strip(), rationale)
         elif resolved_at is None:
             raise InvalidTarget("卡片操作必须显式提供 at")
         elif action == "set_description":
@@ -1399,26 +1419,31 @@ def propose_time_point_tool(
 @_lists_actions("propose_relation")
 def propose_relation_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增一张关系卡；remove 删掉一张关系卡。", list(PROPOSE_ACTIONS["propose_relation"][1]))],
-    id: Annotated[str | None, Field(description="remove 用：关系卡 id（不能用两端的概念卡代替）；add 时不填。")],
+    action: Annotated[str, _choices("要做哪一种：add 新增一张关系卡；remove 删掉一张关系卡；set_value 改关系线上的字。", list(PROPOSE_ACTIONS["propose_relation"][1]))],
+    id: Annotated[str | None, Field(description="remove / set_value 用：关系卡 id（不能用两端的概念卡代替）；add 时不填。")],
     a_id: Annotated[str | None, Field(description="add 用：关系一端的概念卡 id。")],
     b_id: Annotated[str | None, Field(description="add 用：关系另一端的概念卡 id。")],
-    relation_type: Annotated[str | None, Field(description="add 用：关系的名字，如师徒、隶属、仇敌。")],
-    description: Annotated[str | None, Field(description="add 用：这段关系的说明。")],
+    value: Annotated[str | None, Field(description="add / set_value 用：关系线上写的字，如师徒、隶属、怀疑、仇敌。")],
+    card_type: Annotated[str | None, Field(description="add 用：关系卡的分类，就是卡上的小标签，如人物关系、势力关系；可以空着（未分类）。它和 value 是两回事：分类给关系卡归类，value 是线上那个字。先用 list_card_categories 看关系有哪些分类。")],
+    description: Annotated[str | None, Field(description="add 用：这段关系的说明；不填而分类有模板时照模板填。")],
     directed: Annotated[bool | None, Field(description="add 用：为真时关系有方向，从 a 指向 b（如 a 隶属 b）；不填为无方向。")],
     rationale: Rationale,
 ) -> dict[str, Any]:
-    """提议新增或删除一张关系卡，只记进变更清单。关系卡连着两张概念卡，说明它们之间的关系，也随时间变化。"""
-    args = {"action": action, "id": id, "a_id": a_id, "b_id": b_id, "relation_type": relation_type, "description": description, "directed": directed, "rationale": rationale}
+    """提议新增或删除一张关系卡、改关系线上的字，只记进变更清单。关系卡连着两张概念卡，说明它们之间的关系，也随时间变化。关系卡有两样不同的东西：分类（卡上的小标签，如人物关系，可空）和值（关系线上的字，如怀疑）。改关系卡的分类用 propose_card 的 set_type。"""
+    args = {"action": action, "id": id, "a_id": a_id, "b_id": b_id, "value": value, "card_type": card_type, "description": description, "directed": directed, "rationale": rationale}
     try:
         if action == "add":
-            if id is not None or a_id is None or b_id is None or relation_type is None or description is None:
-                raise InvalidTarget("新增关系需要 a_id、b_id、relation_type、description，且不接受 id")
-            result = propose_relation_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, a_id, b_id, relation_type, description, rationale, bool(directed))
+            if id is not None or a_id is None or b_id is None or value is None:
+                raise InvalidTarget("新增关系需要 a_id、b_id、value，且不接受 id")
+            result = propose_relation_add(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, a_id, b_id, (card_type or "").strip(), value, description or "", rationale, bool(directed))
         elif action == "remove":
             if id is None:
                 raise InvalidTarget("删除关系必须提供 id")
             result = propose_relation_remove(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, rationale)
+        elif action == "set_value":
+            if id is None or value is None:
+                raise InvalidTarget("改关系线上的字需要 id、value")
+            result = propose_relation_value(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, value, rationale)
         else:
             raise _invalid_action("propose_relation", action)
     except InvalidTarget as exc:
@@ -1515,7 +1540,7 @@ def _proposal_target_name(work: dict[str, Any], item: dict[str, Any]) -> str:
     return "、".join(names) if names else "目标名称未知"
 
 def _current_payload_text(payload: dict[str, Any]) -> str | None:
-    for key in ("text", "description", "title", "body", "useWhen", "outline"):
+    for key in ("text", "description", "title", "body", "useWhen", "outline", "cardType", "value"):
         value = payload.get(key)
         if isinstance(value, str) and value:
             return value.replace("\n", " ")[:80]
@@ -1607,7 +1632,7 @@ def opening_inventory(work: dict[str, Any]) -> str:
     parts = [
         f"{len(volumes)} 卷，写了卷纲的 {outlined(volumes)} 卷（list_chapters 回包的 volumes 里有每一卷的卷纲）",
         f"{len(chapters)} 章，写了章纲的 {outlined(chapters)} 章（list_chapters 列目录、标出哪几章有章纲，read_chapter 读一章的正文和章纲）",
-        f"概念卡 {concepts} 张、关系卡 {relations} 张（read_timeline 填一个时刻列出那一刻在场的设定卡，read_card 读一张）",
+        f"概念卡 {concepts} 张、关系卡 {relations} 张（read_timeline 填一个时刻列出那一刻在场的设定卡，read_card 读一张，分类和模板用 list_card_categories 看）",
         f"参考资料 {len(work.get('materials', []))} 份（read_material 按标题或 id 读一份，认不出时回包里列出候选）",
         f"时间点 {points} 个，另有 {groups} 个分组（read_timeline 不填，列出整条时间轴）",
         f"故事线 {lines} 条、计划节点 {nodes} 个（list_story_lines 列出各条线和线上的节点数，read_plan_node 读一个节点）",

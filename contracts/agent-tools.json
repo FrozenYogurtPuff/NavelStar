@@ -14,6 +14,7 @@
     "limit"
   ],
   "list_story_lines": [],
+  "list_card_categories": [],
   "read_timeline": [
     "at"
   ],
@@ -190,7 +191,8 @@
     "id",
     "a_id",
     "b_id",
-    "relation_type",
+    "value",
+    "card_type",
     "description",
     "directed",
     "rationale"

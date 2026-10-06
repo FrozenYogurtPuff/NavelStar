@@ -1073,7 +1073,8 @@ def test_registered_description_tool_explains_target_shapes(seeded: Path, monkey
         "设定卡随故事时间变化：同一个人在不同时刻可以有不同的描述，也有出场和退场的时刻，"
         "所以改描述和在场区间都要写明是哪一刻，修改已有卡要给卡的 id。"
     ) in description
-    assert "称谓和别名不在这里改。" in description
+    # ~~「称谓和别名不在这里改。」~~：作者 10-06 删了称谓。
+    assert "别名不在这里改。" in description and "称谓" not in description
 
 
 def test_round_carries_its_own_focus(seeded: Path, monkeypatch) -> None:
@@ -1968,6 +1969,7 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         "search_manuscript": (agent_module.search_manuscript_tool, {"query": "夜", "mode": "keyword", "chapter_ids": None, "limit": 8}),
         "list_chapters": (agent_module.list_chapters_tool, {"volume_id": None, "offset": 0, "limit": 3}),
         "list_story_lines": (agent_module.list_story_lines_tool, {}),
+        "list_card_categories": (agent_module.list_card_categories_tool, {}),
         "propose_outline": (agent_module.propose_outline_tool, {"scope": "chapter", "id": "c1", "outline": "新章纲", "rationale": "r"}),
         "propose_story_line": (agent_module.propose_story_line_tool, {"action": "rename", "id": "l1", "title": "新主线", "color": None, "after_id": None, "rationale": "r"}),
         "propose_volume": (agent_module.propose_volume_tool, {"action": "rename", "id": "v1", "title": "新卷名", "outline": None, "after_id": None, "rationale": "r"}),
@@ -2003,7 +2005,7 @@ def _registered_tool_calls() -> dict[str, tuple[Any, dict[str, Any]]]:
         }),
         "propose_relation": (agent_module.propose_relation_tool, {
             "action": "remove", "id": "rel1", "a_id": None, "b_id": None,
-            "relation_type": None, "description": None, "directed": None, "rationale": "r",
+            "value": None, "card_type": None, "description": None, "directed": None, "rationale": "r",
         }),
         "propose_writing_rule": (agent_module.propose_writing_rule_tool, {"text": "守则", "rationale": "r"}),
         "propose_material": (agent_module.propose_material_tool, {"action": "edit", "id": "m1", "title": None, "body": "改", "use_when": None, "after_id": None, "rationale": "r"}),
@@ -2093,7 +2095,7 @@ def test_t7_r1_registers_merged_tools_and_removes_old_names() -> None:
     ("function_name", "action", "arguments", "message_fragment"),
     [
         ("propose_material_tool", "bogus", {"id": None, "title": None, "body": None, "use_when": None, "after_id": None}, "参考资料 action"),
-        ("propose_relation_tool", "bogus", {"id": None, "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None}, "关系 action"),
+        ("propose_relation_tool", "bogus", {"id": None, "a_id": None, "b_id": None, "value": None, "card_type": None, "description": None, "directed": None}, "关系 action"),
         ("propose_time_point_tool", "bogus", {"id": None, "parent_id": None, "after_id": None, "title": None, "description": None}, "时刻 action"),
         ("propose_plan_node_tool", "bogus", {"id": None, "line_id": None, "parent_id": None, "after_id": None, "title": None, "body": None}, "计划节点 action"),
         ("propose_card_tool", "bogus", {"id": "k1", "at": "t1", "description": None, "exists_from": "unchanged", "exists_until": "unchanged", "title": None, "card_type": None}, "卡片 action"),
@@ -2119,15 +2121,21 @@ def test_t7_merged_tools_reject_unknown_actions(
     assert len(deps.tool_calls) == 1
 
 
-@pytest.mark.parametrize(("missing", "expected"), [("title", "新建设定卡必须提供 title"), ("card_type", "新建设定卡必须提供 card_type")])
-def test_t7_card_add_requires_distinguishable_required_fields(seeded: Path, missing: str, expected: str) -> None:
+def test_t7_card_add_requires_a_title(seeded: Path) -> None:
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="card-add-required", round_id="card-add-required")
-    args: dict[str, Any] = {"title": "新人物", "card_type": "人物"}
-    args[missing] = None
-    result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), **args)
+    result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), title=None, card_type="人物")
     assert result["error"] == "invalid_target"
-    assert expected in result["message"]
+    assert "新建设定卡必须提供 title" in result["message"]
     assert len(list_items(seeded)) == 0
+
+
+@pytest.mark.parametrize("card_type", [None, "", "  "])
+def test_t7_card_add_without_a_category_is_uncategorized(seeded: Path, card_type: str | None) -> None:
+    """~~「新建设定卡必须提供 card_type」~~：作者 10-06 定的第 4 条——分类可以空着（未分类）。不填、空串、只有空白都记成空串。"""
+    deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="card-add-untyped", round_id="card-add-untyped")
+    result = _propose_card_add(cast(Any, SimpleNamespace(deps=deps)), title="新人物", card_type=card_type)
+    assert result["item"]["kind"] == "card.add"
+    assert result["item"]["payload"]["type"] == ""
 
 
 def test_t7_card_add_proposal_keeps_free_type_and_initial_fields(seeded: Path) -> None:
@@ -2164,7 +2172,7 @@ def test_proposal_payload_contract_matches_all_backend_kinds(
     seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
-    assert len(contract["kinds"]) == 43
+    assert len(contract["kinds"]) == 44
     assert set(contract["kinds"]) == set(items)
     application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8"))
     application_proposals = {
@@ -2621,7 +2629,7 @@ def test_t7_r3_structure_required_messages(seeded: Path, function_name: str, arg
 
 @pytest.mark.parametrize("function_name, action, arguments, message", [
     ("propose_material_tool", "edit", {"id": None, "title": None, "body": "body", "use_when": None, "after_id": None}, "编辑参考资料必须提供 id"),
-    ("propose_relation_tool", "remove", {"id": None, "a_id": "k1", "b_id": "k2", "relation_type": None, "description": None, "directed": None}, "删除关系必须提供 id"),
+    ("propose_relation_tool", "remove", {"id": None, "a_id": "k1", "b_id": "k2", "value": None, "card_type": None, "description": None, "directed": None}, "删除关系必须提供 id"),
     ("propose_time_point_tool", "move", {"id": None, "parent_id": "sf2", "after_id": None, "title": None, "description": None}, "移动时刻必须提供 id"),
 ])
 def test_t7_r1_missing_id_messages_are_distinguishable(
@@ -2718,7 +2726,7 @@ def test_t7_relation_remove_requires_relation_id_not_endpoints(seeded: Path) -> 
         work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded),
         thread_id="t7-relation-id", round_id="t7-relation-id",
     )
-    result = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", None, "k1", "k2", None, None, None, "r")
+    result = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", None, "k1", "k2", None, None, None, None, "r")
     assert result["error"] == "invalid_target"
 
 
@@ -2726,9 +2734,9 @@ def test_t7_relation_add_and_remove_use_distinct_kinds(seeded: Path) -> None:
     work = load_work(seeded)
     a_id, b_id = work["concepts"][0]["id"], work["concepts"][1]["id"]
     deps = agent_module.AgentDeps(work=work, now_time_id=None, focus={}, package=str(seeded), thread_id="rel", round_id="r1")
-    added = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, a_id, b_id, "关联", "说明", False, "理由")
+    added = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "add", None, a_id, b_id, "关联", None, "说明", False, "理由")
     relation_id = added["item"]["payload"]["id"]
-    removed = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", relation_id, None, None, None, None, None, "理由")
+    removed = agent_module.propose_relation_tool(cast(Any, SimpleNamespace(deps=deps)), "remove", relation_id, None, None, None, None, None, None, "理由")
     assert added["item"]["kind"] == "relation.add"
     assert removed["item"]["kind"] == "relation.remove"
 
@@ -2778,10 +2786,10 @@ def test_every_registered_tool_name_matches_the_name_it_records(seeded: Path, mo
         assert len(deps.tool_calls) == 1
         recorded.append(deps.tool_calls[0]["name"])
 
-    # ~~29~~：2026-10-05 加了 read_note（读作者的笔记）。
-    assert len(recorded) == 30
+    # ~~29~~：2026-10-05 加了 read_note（读作者的笔记）；~~30~~：10-06 加了 list_card_categories（设定卡的分类和模板）。
+    assert len(recorded) == 31
     assert sorted(observed["registered"]) == sorted(recorded), (
-        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十个名字写死了工具名和参数"
+        f"模型看见的是 {observed['registered']}，落表的是 {recorded}；合同按这三十一个名字写死了工具名和参数"
     )
 
 
@@ -3040,10 +3048,13 @@ def _named_ids(work: dict[str, Any]) -> dict[str, str]:
             named[str(item["id"])] = str(item.get("title", ""))
     concepts = {str(item["id"]): str(item.get("title", "")) for item in work["concepts"]}
     for relation in work.get("relations", []):
+        # 「沈砚 →怀疑→ 程录事」：箭头中间是线上的字（`value`，作者 10-06 起和分类 `type` 分开），没写字就一个箭头。
         marker = "→" if relation.get("directed") else "—"
+        value = str(relation.get("value", ""))
+        line = f"{marker}{value}{marker}" if value else marker
         named[str(relation["id"])] = (
             f"{concepts.get(str(relation.get('aId')), '已失效的概念')} "
-            f"{marker}{relation.get('type', '')}{marker} "
+            f"{line} "
             f"{concepts.get(str(relation.get('bId')), '已失效的概念')}"
         )
     for rule in work.get("writingRules", []):
@@ -3497,7 +3508,7 @@ def test_dispatch_enforces_server_history_context_and_tool_descriptions(seeded: 
     assert "伪造历史" not in rendered and "伪造工具返回" not in rendered
     assert "真实提问" in rendered and "作者确认清单：原样中文" in rendered
     tools = observed["tools"]
-    assert isinstance(tools, list) and len(tools) == 30  # ~~29~~：2026-10-05 加了 read_note。
+    assert isinstance(tools, list) and len(tools) == 31  # ~~29~~：2026-10-05 加了 read_note；~~30~~：10-06 加了 list_card_categories。
     assert {tool.name for tool in tools} >= {
         "list_chapters", "propose_text_change", "propose_card",
     }
@@ -4047,15 +4058,16 @@ def test_check_draft_not_yet_present_is_not_reported_at_entry_time(address_check
     assert all(issue["kind"] != "not_yet_present" for issue in result["issues"])
 
 
-@pytest.mark.parametrize(("draft", "reports"), [
-    ("「大人。」值夜的伍长把灯笼又举高了一寸，「南市方向有火光……」", 0), ("「报。」沈砚把信收进袖里，「先报火班，再报我。」", 0),
-    ("「沈砚。」值夜的伍长把灯笼又举高了一寸。", 1), ("伍长低声说：“沈砚，……”", 1), ("伍长说道：“沈砚，……”", 1), ("伍长问：“沈砚，要不要报？”", 1),
-    ("沈砚说：“今天雨真大。”", 0), ("「大人。」伍长说：「南市方向有火光。」", 0), ("「沈砚。」伍长说：「南市方向有火光。」", 1), ("雨停了，伍长说：“沈砚，……”", 1), ("沈砚说：“伍长，今天雨真大。”", 0),
-    ("伍长对沈砚说：“沈砚，……”", 1), ("「沈砚。」伍长看了沈砚一眼。", 1), ("伍长说完就走了。程录事：“沈砚，快追。”", 0), ("「沈砚。」「伍长？」", 0), ("伍长说：“沈砚来了没有？”", 0), ("伍长看着沈砚，说：“沈砚，……”", 1), ("沈砚看着伍长，伍长低声说：“沈砚，……”", 1),
+@pytest.mark.parametrize("draft", [
+    "「沈砚。」值夜的伍长把灯笼又举高了一寸。", "伍长低声说：“沈砚，……”", "伍长对沈砚说：“沈砚，……”",
 ])
-def test_check_draft_address_forms_follow_dialogue_rules(address_check_work: dict[str, Any], draft: str, reports: int) -> None:
+def test_check_draft_no_longer_checks_address_forms(address_check_work: dict[str, Any], draft: str) -> None:
+    """~~称谓对不对~~（作者 10-06「彻底删除称谓字段」，作者定的第 1 条：检查草稿里称谓那一项去掉）。
+
+    这几句从前各报一条「称谓应为『大人』」（夹具里伍长叫沈砚该叫「大人」）；卡上就算还挂着一份老的称谓数据，现在一条都不报。
+    """
     result = agent_tools_module.check_draft(address_check_work, "c3", draft, at="origin")
-    assert sum(issue["kind"] == "address_mismatch" for issue in result["issues"]) == reports
+    assert result["issues"] == []
 
 
 def test_check_draft_missing_chapter_is_not_a_fake_empty_check(address_check_work: dict[str, Any]) -> None:

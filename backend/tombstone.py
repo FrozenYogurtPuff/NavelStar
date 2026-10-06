@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from .card_categories import ensure as ensure_category
 from .manuscript_structure import beat_row, chapter_row, text_ref_row, utf16_len
 from .storage import NotFoundError, closed_after
 
@@ -516,6 +517,14 @@ def validate(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> li
     return ["unsupported tombstone kind"]
 
 
+def _relation_row(row: dict[str, Any]) -> dict[str, Any]:
+    """墓碑里存的关系行（`SELECT *` 原样）。迁移 11 之前存的那一份没有 `value`，那时的 `type` 是线上的字：照迁移的规矩读——
+    `type` 搬进 `value`、分类空（同 `storage._migration_11`）。墓碑在协作库里，作品库升级时它不跟着迁移。"""
+    if "value" in row:
+        return row
+    return {**row, "value": row.get("type", ""), "type": ""}
+
+
 def _insert_rows(conn: sqlite3.Connection, table: str, rows: list[dict[str, Any]]) -> None:
     if not rows:
         return
@@ -644,8 +653,10 @@ def restore(conn: sqlite3.Connection, kind: str, payload: dict[str, Any]) -> dic
         for row in payload["textRefs"]:
             _insert_rows(conn, "text_ref", [row])
     elif kind == "relationRemove":
-        row = payload["relation"]
+        row = _relation_row(payload["relation"])
         _insert_rows(conn, "relation", [row])
+        # 复原也算建卡：它的分类要是已经不在清单里（删它的时候它是最后一张、模板空，被自动拿掉了），加回去。
+        ensure_category(conn, "relation", str(row.get("type", "")))
         relation_ids.add(row["id"])
         snapshots = payload["snapshots"]
     elif kind == "chapterRemove":

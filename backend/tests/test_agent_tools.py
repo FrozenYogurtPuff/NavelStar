@@ -74,18 +74,12 @@ def _aliases_terms_work() -> dict[str, object]:
     }
 
 
-def test_read_aliases_terms_supports_alias_lookup_and_both_directions() -> None:
+def test_read_aliases_terms_supports_alias_lookup_and_reports_no_address_terms() -> None:
+    """按别名也认得出卡。~~称谓规则（`terms`）~~：作者 10-06 删了称谓，卡上挂着老的称谓数据也不再回。"""
     result = read_aliases_terms(_aliases_terms_work(), "阿砚", "t1")
     assert result["found"] is True
     assert result["aliases"] == ["阿砚"]
-    assert {item["form"] for item in result["terms"]} == {"师兄", "小师弟"}
-    assert {tuple(item["speaker"].items()) for item in result["terms"]} == {
-        (("id", "k1"), ("title", "沈砚")), (("id", "k2"), ("title", "林照"))
-    }
-    assert {tuple(item["addressee"].items()) for item in result["terms"]} == {
-        (("id", "k1"), ("title", "沈砚")), (("id", "k2"), ("title", "林照"))
-    }
-    assert {item["source_card_id"] for item in result["terms"]} == {"k1", "k2"}
+    assert "terms" not in result
 
 
 def test_read_aliases_terms_marks_card_not_yet_and_reports_missing() -> None:
@@ -98,17 +92,11 @@ def test_read_aliases_terms_marks_card_not_yet_and_reports_missing() -> None:
     assert "找不到" in missing["reason"]
 
 
-def test_read_aliases_terms_uses_asymmetric_direction() -> None:
-    work = _aliases_terms_work(); work["concepts"] = [{"id":"k1","title":"甲","aliases":[],"addressForms":[]},{"id":"k2","title":"乙","aliases":[],"addressForms":[{"speakerCardId":"k2","addresseeCardId":"k1","form":"尊称"}]}]
-    result = read_aliases_terms(work, "k1", "t1")
-    assert result["terms"] == [{"speaker":{"id":"k2","title":"乙"},"addressee":{"id":"k1","title":"甲"},"form":"尊称","note":"","source_card_id":"k2"}]
-
-
 def test_read_aliases_terms_relation_alias_lookup() -> None:
     work = _aliases_terms_work(); work["relations"] = [{"id":"r1","title":"甲乙关系","aliases":["旧称"]}]
     for query in ("r1", "旧称"):
         result = read_aliases_terms(work, query, "t1")
-        assert result["found"] and result["kind"] == "relation" and result["aliases"] == ["旧称"] and result["terms"] == []
+        assert result["found"] and result["kind"] == "relation" and result["aliases"] == ["旧称"] and "terms" not in result
 
 
 def test_read_aliases_terms_omitted_at_uses_now() -> None:
@@ -915,7 +903,7 @@ def test_plan_node_message_is_specific_for_each_ambiguous_candidate(seeded) -> N
 def test_setting_card_reports_ambiguous_title_and_deleted_endpoint_label() -> None:
     work = {
         "concepts": [{"id": "a", "title": "同名"}, {"id": "b", "title": "同名"}],
-        "relations": [{"id": "r", "aId": "gone", "bId": "a", "type": "关联", "directed": True,
+        "relations": [{"id": "r", "aId": "gone", "bId": "a", "type": "", "value": "关联", "directed": True,
                        "description": "", "snapshots": {}}],
     }
     ambiguous = read_setting_card(work, "同名", None)

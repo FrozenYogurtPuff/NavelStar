@@ -952,6 +952,59 @@ export interface paths {
         patch: operations["patch_relation_relations__relation_id__patch"];
         trace?: never;
     };
+    "/card-categories": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Card Categories */
+        get: operations["get_card_categories_card_categories_get"];
+        put?: never;
+        /** Post Card Category */
+        post: operations["post_card_category_card_categories_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/card-categories/order": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Put Card Category Order */
+        put: operations["put_card_category_order_card_categories_order_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/card-categories/{category_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove Card Category */
+        delete: operations["remove_card_category_card_categories__category_id__delete"];
+        options?: never;
+        head?: never;
+        /** Patch Card Category */
+        patch: operations["patch_card_category_card_categories__category_id__patch"];
+        trace?: never;
+    };
     "/cards/{kind}/{card_id}/text": {
         parameters: {
             query?: never;
@@ -1800,31 +1853,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /** AddressForm */
-        AddressForm: {
-            /** Speakercardid */
-            speakerCardId: string | null;
-            /** Addresseecardid */
-            addresseeCardId: string | null;
-            /** Form */
-            form: string;
-            /** Note */
-            note: string;
-        };
-        /** AddressFormPatch */
-        AddressFormPatch: {
-            /** Speakercardid */
-            speakerCardId?: string | null;
-            /** Addresseecardid */
-            addresseeCardId?: string | null;
-            /** Form */
-            form: string;
-            /**
-             * Note
-             * @default
-             */
-            note: string;
-        };
         /** AgentRound */
         AgentRound: {
             /** Id */
@@ -2073,6 +2101,82 @@ export interface components {
             label: string;
             /** Text */
             text: string;
+        };
+        /** CardCategories */
+        CardCategories: {
+            /** Cardcategories */
+            cardCategories: components["schemas"]["CardCategory"][];
+        };
+        /**
+         * CardCategory
+         * @description 分类清单里的一个分类。卡上的分类存的是名字（`Concept.type` / `Relation.type`），和这里的 `name` 对得上。
+         */
+        CardCategory: {
+            /** Id */
+            id: string;
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "concept" | "relation";
+            /** Name */
+            name: string;
+            /**
+             * Template
+             * @description 正文模板：新建这一类的卡、换成这一类时按规矩套进卡的正文；空串 = 没有模板。
+             */
+            template: string;
+            /** Position */
+            position: number;
+        };
+        /** CardCategoryCreate */
+        CardCategoryCreate: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "concept" | "relation";
+            /** Name */
+            name: string;
+            /**
+             * Template
+             * @default
+             */
+            template: string;
+        };
+        /** CardCategoryCreated */
+        CardCategoryCreated: {
+            /** Revision */
+            revision: number;
+            /** Id */
+            id: string;
+        };
+        /** CardCategoryDeleted */
+        CardCategoryDeleted: {
+            /** Revision */
+            revision: number;
+            /**
+             * Cleared
+             * @description 变成未分类的卡有几张。
+             */
+            cleared: number;
+        };
+        /** CardCategoryOrder */
+        CardCategoryOrder: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "concept" | "relation";
+            /** Ids */
+            ids: string[];
+        };
+        /** CardCategoryPatch */
+        CardCategoryPatch: {
+            /** Name */
+            name?: string | null;
+            /** Template */
+            template?: string | null;
         };
         /** CardExistenceImpact */
         CardExistenceImpact: {
@@ -2432,18 +2536,16 @@ export interface components {
             id: string;
             /** Title */
             title: string;
-            /** Type */
+            /**
+             * Type
+             * @description 分类名（卡上的小标签）；空串 = 未分类。
+             */
             type: string;
             /**
              * Aliases
              * @default []
              */
             aliases: string[];
-            /**
-             * Addressforms
-             * @default []
-             */
-            addressForms: components["schemas"]["AddressForm"][];
         };
         /** ConceptCreate */
         ConceptCreate: {
@@ -2472,8 +2574,6 @@ export interface components {
             type?: string | null;
             /** Aliases */
             aliases?: string[] | null;
-            /** Addressforms */
-            addressForms?: components["schemas"]["AddressFormPatch"][] | null;
         };
         /** ContextItem */
         ContextItem: {
@@ -2522,24 +2622,6 @@ export interface components {
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
-         * HistoryAddressForm
-         * @description 设定卡的一条称谓：谁（`speaker`）叫谁（`addressee`）什么。id 为空 = 任何人；名字按它那一边的书翻好。
-         */
-        HistoryAddressForm: {
-            /** Speakerid */
-            speakerId: string | null;
-            /** Speakername */
-            speakerName: string | null;
-            /** Addresseeid */
-            addresseeId: string | null;
-            /** Addresseename */
-            addresseeName: string | null;
-            /** Form */
-            form: string;
-            /** Note */
-            note: string;
-        };
-        /**
          * HistoryChange
          * @description 清单里的一条。`fields` 是改了的那几格（`changed` 才有；`location` = 位置：换了卷 / 文件夹 / 父节点 / 章；
          *     `order` = 同一组里的先后被挪过）。`plus` / `minus` 只有正文（`chapter`）有：逐字对照里加的、删的字数，新增整章 = 全文字数。
@@ -2563,7 +2645,7 @@ export interface components {
              */
             change: "added" | "deleted" | "changed";
             /** Fields */
-            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "aliases" | "addressForms" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order")[];
+            fields: ("title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order")[];
             /** Plus */
             plus: number | null;
             /** Minus */
@@ -2669,7 +2751,7 @@ export interface components {
              * Field
              * @enum {string}
              */
-            field: "title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "aliases" | "addressForms" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order";
+            field: "title" | "text" | "outline" | "timePointId" | "color" | "range" | "body" | "description" | "type" | "value" | "aliases" | "existsFrom" | "existsUntil" | "snapshots" | "aId" | "bId" | "directed" | "useWhen" | "enabled" | "textRefs" | "location" | "order";
             /** Timepointid */
             timePointId: string | null;
             /** Timepointname */
@@ -2691,9 +2773,9 @@ export interface components {
          * HistoryFieldValue
          * @description 一格在一边的值。按格子的种类只填一两样，其余为空：
          *
-         *     - 文字格（名字、正文、纲、描述、颜色、类型……）：`text`；
+         *     - 文字格（名字、正文、纲、描述、颜色、分类、关系线上的字……）：`text`；
          *     - 指着别处的（`location`、`timePointId`、`existsFrom` / `existsUntil`、`aId` / `bId`）：`ref` 是 id，`text` 是它的名字；
-         *     - 是 / 否（`enabled`、`directed`）：`flag`；别名（`aliases`）：`items`；称谓（`addressForms`）：`forms`；
+         *     - 是 / 否（`enabled`、`directed`）：`flag`；别名（`aliases`）：`items`；
          *     - `order`：`number`，同一组里第几个（从 1 数）；
          *     - 节拍的 `range`：`range`（UTF-16 偏移，同存的），`text` 是它圈住的那一段正文；
          *     - `textRefs`：`spans`。
@@ -2712,8 +2794,6 @@ export interface components {
             range: components["schemas"]["BeatTextRange"] | null;
             /** Spans */
             spans: components["schemas"]["HistorySpan"][] | null;
-            /** Forms */
-            forms: components["schemas"]["HistoryAddressForm"][] | null;
         };
         /**
          * HistoryKindCount
@@ -3321,8 +3401,16 @@ export interface components {
             aId: string;
             /** Bid */
             bId: string;
-            /** Type */
+            /**
+             * Type
+             * @description 分类名（卡上的小标签，如「人物关系」）；空串 = 未分类。
+             */
             type: string;
+            /**
+             * Value
+             * @description 关系线上的字（如「怀疑」）；空串 = 线上不写字。
+             */
+            value: string;
             /** Directed */
             directed: boolean;
             /**
@@ -3341,6 +3429,11 @@ export interface components {
             bId: string;
             /** Type */
             type: string;
+            /**
+             * Value
+             * @default
+             */
+            value: string;
             /**
              * Directed
              * @default false
@@ -3369,6 +3462,8 @@ export interface components {
             bId?: string | null;
             /** Type */
             type?: string | null;
+            /** Value */
+            value?: string | null;
             /** Directed */
             directed?: boolean | null;
             /** Aliases */
@@ -3934,6 +4029,11 @@ export interface components {
             concepts: components["schemas"]["Concept"][];
             /** Relations */
             relations: components["schemas"]["Relation"][];
+            /**
+             * Cardcategories
+             * @description 设定卡的分类清单：概念那一串在前、关系那一串在后，各按作者排的先后；卡上用到的分类都在里面。
+             */
+            cardCategories: components["schemas"]["CardCategory"][];
             /** Materials */
             materials: components["schemas"]["Material"][];
             /**
@@ -6097,6 +6197,177 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": components["schemas"]["RelationPatch"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_card_categories_card_categories_get: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardCategories"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_card_category_card_categories_post: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardCategoryCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardCategoryCreated"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_card_category_order_card_categories_order_put: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardCategoryOrder"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RevisionResponse"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_card_category_card_categories__category_id__delete: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CardCategoryDeleted"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    patch_card_category_card_categories__category_id__patch: {
+        parameters: {
+            query?: {
+                package?: string | null;
+            };
+            header?: never;
+            path: {
+                category_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CardCategoryPatch"];
             };
         };
         responses: {

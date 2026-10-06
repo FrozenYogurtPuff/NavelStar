@@ -1,6 +1,6 @@
 {
   "$comment": [
-    "改正文提议自动检查的跨层合同。检查只调用 backend.agent_tools.check_draft，不复制人物时序或称谓判定。",
+    "改正文提议自动检查的跨层合同。检查只调用 backend.agent_tools.check_draft，不复制人物时序判定。称谓那一项（address_mismatch）作者 10-06 删称谓字段时一起去掉了。",
     "工具返回的 draftIssues 与 item.payload.draftIssues 必须是同一份问题清单；无问题时两处都保留空数组。",
     "每个同组候选都是独立 change item，按各自的 payload.text 分别检查。"
   ],
@@ -8,7 +8,7 @@
   "storedFieldPath": ["item", "payload", "draftIssues"],
   "issue": {
     "required": ["kind", "target", "message", "evidence"],
-    "kinds": ["not_yet_present", "already_gone", "address_mismatch"],
+    "kinds": ["not_yet_present", "already_gone"],
     "targetRequired": ["id", "name"],
     "evidenceRequired": ["text", "start", "end"],
     "location": {

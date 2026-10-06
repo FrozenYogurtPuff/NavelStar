@@ -1,6 +1,6 @@
 {
   "source": "frontend/src/changeList.ts CHANGE_KINDS",
-  "expectedCount": 43,
+  "expectedCount": 44,
   "sameGroup": [
     "text.replace",
     "text.insert",
@@ -10,6 +10,7 @@
     "time.point.move",
     "time.point.remove",
     "card.existence",
+    "card.fields",
     "time.point.add",
     "plan.node.add",
     "plan.node.remove",

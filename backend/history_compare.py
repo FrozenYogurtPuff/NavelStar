@@ -14,8 +14,8 @@
 | `storyLine` 故事线 | `story_line` | `title`、`color`、顺序 | 线名 |
 | `planNode` 计划节点 | `plan_node` + `text_ref` | `title`、`body`、`timePointId`、`textRefs`（正文引用，按先后比内容）、位置（换线 / 换父节点）、顺序 | 节点名 |
 | `timeNode` 时间点（含时间文件夹） | `time_node` | `title`、`description`、位置（换文件夹）、顺序 | 名字 |
-| `concept` 设定卡 | `concept` + `card_snapshot` | `title`、`type`、`description`、`aliases`、`addressForms`、`existsFrom`、`existsUntil`、`snapshots`（随时间点变的那几份描述） | 卡名 |
-| `relation` 关系卡 | `relation` + `card_snapshot` | `aId`、`bId`、`type`、`directed`、`description`、`aliases`、`existsFrom`、`existsUntil`、`snapshots` | 「甲 → 乙」（无向「甲 — 乙」，同 `changeList.ts` 的 `relationName`） |
+| `concept` 设定卡 | `concept` + `card_snapshot` | `title`、`type`（分类）、`description`、`aliases`、`existsFrom`、`existsUntil`、`snapshots`（随时间点变的那几份描述） | 卡名 |
+| `relation` 关系卡 | `relation` + `card_snapshot` | `aId`、`bId`、`type`（分类）、`value`（线上的字）、`directed`、`description`、`aliases`、`existsFrom`、`existsUntil`、`snapshots` | 「甲 → 乙」（无向「甲 — 乙」，同 `changeList.ts` 的 `relationName`） |
 | `material` 参考资料 | `material` | `title`、`useWhen`、`body`、顺序 | 标题 |
 | `note` 笔记 | `note` | `body`、位置（换文件夹） | 正文第一行非空的字（同前端 `noteTitle`；空笔记给空串，界面自己叫「新笔记」） |
 | `noteFolder` 笔记文件夹 | `note_folder` | `title`、位置（换父文件夹） | 名字 |
@@ -98,8 +98,8 @@ HistoryField = Literal[
     "body",
     "description",
     "type",
+    "value",
     "aliases",
-    "addressForms",
     "existsFrom",
     "existsUntil",
     "snapshots",
@@ -140,8 +140,8 @@ FIELDS: dict[HistoryKind, tuple[HistoryField, ...]] = {
     "storyLine": ("title", "color", "order"),
     "planNode": ("title", "body", "timePointId", "textRefs", "location", "order"),
     "timeNode": ("title", "description", "location", "order"),
-    "concept": ("title", "type", "description", "aliases", "addressForms", "existsFrom", "existsUntil", "snapshots"),
-    "relation": ("aId", "bId", "type", "directed", "description", "aliases", "existsFrom", "existsUntil", "snapshots"),
+    "concept": ("title", "type", "description", "aliases", "existsFrom", "existsUntil", "snapshots"),
+    "relation": ("aId", "bId", "type", "value", "directed", "description", "aliases", "existsFrom", "existsUntil", "snapshots"),
     "material": ("title", "useWhen", "body", "order"),
     "note": ("body", "location"),
     "noteFolder": ("title", "location"),
@@ -204,24 +204,6 @@ def _json_list(raw: object) -> list[Any]:
 
 def _aliases(raw: object) -> tuple[str, ...]:
     return tuple(str(item) for item in _json_list(raw))
-
-
-def _address_forms(raw: object) -> tuple[dict[str, str | None], ...]:
-    """称谓：谁叫谁什么（同前端 `AddressForm`）。按存的先后比，一格都不能少。"""
-    forms: list[dict[str, str | None]] = []
-    for item in _json_list(raw):
-        if not isinstance(item, dict):
-            forms.append({"speakerCardId": None, "addresseeCardId": None, "form": str(item), "note": ""})
-            continue
-        speaker = item.get("speakerCardId")
-        addressee = item.get("addresseeCardId")
-        forms.append({
-            "speakerCardId": None if speaker is None else str(speaker),
-            "addresseeCardId": None if addressee is None else str(addressee),
-            "form": str(item.get("form", "")),
-            "note": str(item.get("note", "")),
-        })
-    return tuple(forms)
 
 
 def _preorder(rows: list[tuple[str, str | None]]) -> list[str]:
@@ -353,7 +335,7 @@ def read_state(conn: sqlite3.Connection) -> BookState:
     for row in conn.execute("SELECT card_id, card_kind, time_point_id, text FROM card_snapshot"):
         snapshots.setdefault((str(row[1]), str(row[0])), {})[str(row[2])] = str(row[3])
     concepts = conn.execute(
-        "SELECT id, title, type, description, aliases_json, address_forms_json, exists_from, exists_until FROM concept"
+        "SELECT id, title, type, description, aliases_json, exists_from, exists_until FROM concept"
     ).fetchall()
     names["concept"] = {str(row[0]): str(row[1]) for row in concepts}
     for row in concepts:
@@ -361,14 +343,14 @@ def read_state(conn: sqlite3.Connection) -> BookState:
             str(row[0]), str(row[1]),
             {
                 "title": str(row[1]), "type": str(row[2]), "description": str(row[3]),
-                "aliases": _aliases(row[4]), "addressForms": _address_forms(row[5]),
-                "existsFrom": row[6], "existsUntil": row[7],
+                "aliases": _aliases(row[4]),
+                "existsFrom": row[5], "existsUntil": row[6],
                 "snapshots": snapshots.get(("concept", str(row[0])), {}),
             },
             sort=(str(row[1]), str(row[0])),
         )
     for row in conn.execute(
-        "SELECT id, a_id, b_id, type, directed, description, aliases_json, exists_from, exists_until FROM relation"
+        "SELECT id, a_id, b_id, type, directed, description, aliases_json, exists_from, exists_until, value FROM relation"
     ):
         a_name = names["concept"].get(str(row[1]), "")
         b_name = names["concept"].get(str(row[2]), "")
@@ -376,12 +358,12 @@ def read_state(conn: sqlite3.Connection) -> BookState:
         items["relation"][str(row[0])] = Item(
             str(row[0]), f"{a_name} {'→' if directed else '—'} {b_name}",
             {
-                "aId": str(row[1]), "bId": str(row[2]), "type": str(row[3]), "directed": directed,
+                "aId": str(row[1]), "bId": str(row[2]), "type": str(row[3]), "value": str(row[9]), "directed": directed,
                 "description": str(row[5]), "aliases": _aliases(row[6]),
                 "existsFrom": row[7], "existsUntil": row[8],
                 "snapshots": snapshots.get(("relation", str(row[0])), {}),
             },
-            sort=(a_name, b_name, str(row[3]), str(row[0])),
+            sort=(a_name, b_name, str(row[9]), str(row[3]), str(row[0])),
         )
 
     for row in conn.execute("SELECT id, position, title, use_when, body FROM material"):
@@ -699,7 +681,6 @@ def summarize(changes: Iterable[dict[str, Any]]) -> dict[str, Any]:
 def _empty_value() -> dict[str, Any]:
     return {
         "text": None, "ref": None, "flag": None, "items": None, "number": None, "range": None, "spans": None,
-        "forms": None,
     }
 
 
@@ -751,19 +732,6 @@ def _value(state: BookState, kind: HistoryKind, item: Item, name: HistoryField) 
         value["flag"] = bool(item.values[name])
     elif name == "aliases":
         value["items"] = list(item.values[name])
-    elif name == "addressForms":
-        concepts = state.names["concept"]
-        value["forms"] = [
-            {
-                "speakerId": form["speakerCardId"],
-                "speakerName": concepts.get(form["speakerCardId"] or ""),
-                "addresseeId": form["addresseeCardId"],
-                "addresseeName": concepts.get(form["addresseeCardId"] or ""),
-                "form": form["form"],
-                "note": form["note"],
-            }
-            for form in item.values[name]
-        ]
     elif name == "range":
         span = item.values["range"]
         if span is not None:
