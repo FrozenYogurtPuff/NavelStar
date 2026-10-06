@@ -446,10 +446,13 @@ describe("大纲 · 拖动（第二版）", () => {
     expect(titles()).toEqual(ORIGINAL);
   });
 
-  it("按下去没挪过起步那几像素：不算拖，只是选中", () => {
+  /** 问的是「没起步」本身（插入线压根没出来），不只是结果没变：挪 2 像素就算起步了，也只会落回原处，结果一样。 */
+  it("按下去没挪过起步那几像素：不算拖（不出插入线），只是选中", () => {
     openOutline();
     stubLayout();
-    drag("n6", { x: HANDLE_X, y: rowMid(5) }, { x: HANDLE_X + 2, y: rowMid(5) + 1 });
+    hold("n6", { x: HANDLE_X, y: rowMid(5) }, { x: HANDLE_X + 2, y: rowMid(5) + 1 });
+    expect(dropLabel()).toBeNull();
+    fireEvent.pointerUp(window, { clientX: HANDLE_X + 2, clientY: rowMid(5) + 1 });
 
     expect(titles()).toEqual(ORIGINAL);
     expect(screen.getByRole("textbox", { name: "节点标题" })).toHaveValue("当众揭穿");
