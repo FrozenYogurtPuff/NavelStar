@@ -23,6 +23,7 @@ export type OutlineRefusal =
   | "has-refs"
   | "has-summary"
   | "not-empty"
+  | "into-own-subtree"
   | "missing";
 
 export type OutlineStep = { draft: OutlineDraft } | { refused: OutlineRefusal };
@@ -46,6 +47,8 @@ export function refusalText(reason: OutlineRefusal): string {
       return "这个节点写着摘要，退格不删。要删去右边详情栏点「删除」。";
     case "not-empty":
       return "标题还有字，退格不删节点。";
+    case "into-own-subtree":
+      return "不能拖进它自己下面。";
     case "missing":
       return "这个节点已经不在了。";
   }
@@ -352,45 +355,258 @@ export function flattenRows(rows: readonly OutlineRow[]): OutlineRow[] {
   return rows.flatMap((row) => [row, ...flattenRows(row.children)]);
 }
 
-/** 这条线最深有几层（工具栏「展开到第 N 层」摆几档按这个）。空线是 0。 */
-export function deepestLevel(draft: OutlineDraft, lineId?: string): number {
-  const depthOf = new Map<string, number>();
-  const depth = (node: PlanNode): number => {
-    const known = depthOf.get(node.id);
-    if (known !== undefined) return known;
-    const parent = node.parentId === null ? undefined : findNode(draft, node.parentId);
-    const value = parent === undefined ? 1 : depth(parent) + 1;
-    depthOf.set(node.id, value);
-    return value;
-  };
-  return draft.nodes
-    .filter((node) => lineId === undefined || node.lineId === lineId)
-    .reduce((deepest, node) => Math.max(deepest, depth(node)), 0);
+/** 这个节点连同它全部子孙的 id。 */
+export function subtreeIds(draft: OutlineDraft, id: string): Set<string> {
+  const ids = new Set<string>([id]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const one of draft.nodes) {
+      if (one.parentId !== null && ids.has(one.parentId) && !ids.has(one.id)) {
+        ids.add(one.id);
+        grew = true;
+      }
+    }
+  }
+  return ids;
+}
+
+/** 挪到哪：哪条线、哪个父节点底下（`null` 是线的最外层）、在那一组兄弟里排第几（不算它自己）。 */
+export type Placement = { lineId: string; parentId: string | null; position: number };
+
+/** 它现在在哪（`position` 同样不算它自己——就是它在兄弟里的序号）。 */
+export function placementOf(draft: OutlineDraft, id: string): Placement | null {
+  const node = findNode(draft, id);
+  if (node === undefined) return null;
+  const position = siblingGroup(draft, node.lineId, node.parentId).findIndex((one) => one.id === id);
+  return { lineId: node.lineId, parentId: node.parentId, position };
+}
+
+export function samePlacement(a: Placement, b: Placement): boolean {
+  return a.lineId === b.lineId && a.parentId === b.parentId && a.position === b.position;
 }
 
 /**
- * 「展开到第 N 层」要收起的那些节点：第 N 层及更深、且有子节点的。第 1 层是最外层，所以 N = 1 只剩最外层那一排。
- * `null` 是「全部展开」。
+ * 拖完落下：整棵子树挪到 `target`。换了线（「全部」视图里跨线拖）子孙的 `lineId` 跟着换——子节点认的是 `parentId`，线是整棵树一起的。
+ * 不许落进自己的子孙里（那是一个环）。
  */
-export function collapsedForLevel(draft: OutlineDraft, level: number | null): Set<string> {
-  const collapsed = new Set<string>();
-  if (level === null) return collapsed;
-  const parents = new Set(draft.nodes.map((node) => node.parentId).filter((id): id is string => id !== null));
-  const levelOf = (node: PlanNode): number => {
-    let count = 1;
-    let current = node;
-    const seen = new Set<string>([node.id]);
-    while (current.parentId !== null) {
-      const parent = findNode(draft, current.parentId);
-      if (parent === undefined || seen.has(parent.id)) break;
-      seen.add(parent.id);
-      current = parent;
-      count += 1;
-    }
-    return count;
+export function moveTo(draft: OutlineDraft, id: string, target: Placement): OutlineStep {
+  const node = findNode(draft, id);
+  if (node === undefined) return { refused: "missing" };
+  const subtree = subtreeIds(draft, id);
+  if (target.parentId !== null && subtree.has(target.parentId)) return { refused: "into-own-subtree" };
+  const left = siblingGroup(draft, node.lineId, node.parentId).filter((one) => one.id !== id);
+  const base = siblingGroup(draft, target.lineId, target.parentId).filter((one) => one.id !== id);
+  const at = Math.max(0, Math.min(target.position, base.length));
+  const joined = [...base.slice(0, at), node, ...base.slice(at)];
+  const sameGroup = node.lineId === target.lineId && node.parentId === target.parentId;
+  const moved = regroup(draft, sameGroup ? [joined] : [left, joined], {
+    [id]: { lineId: target.lineId, parentId: target.parentId },
+  });
+  if (node.lineId === target.lineId) return { draft: moved };
+  return {
+    draft: {
+      ...moved,
+      nodes: moved.nodes.map((one) => (subtree.has(one.id) && one.id !== id ? { ...one, lineId: target.lineId } : one)),
+    },
   };
-  for (const node of draft.nodes) {
-    if (parents.has(node.id) && levelOf(node) >= level) collapsed.add(node.id);
+}
+
+/** 拖动时落点那一刻会变成什么：给插入线画在哪、写哪句话，和松手时挪到哪。 */
+export type DropPlan = Placement & {
+  depth: number;
+  minDepth: number;
+  maxDepth: number;
+  /** 插入线画在这一行的下沿；`null` 是这条线的最上面。 */
+  afterRowId: string | null;
+  relation:
+    | { kind: "sibling"; of: PlanNode }
+    | { kind: "child"; of: PlanNode }
+    | { kind: "first-root" };
+};
+
+/**
+ * 拖到 `gap`（落在第 gap 行之前；0 是最上面、`rows.length` 是最下面）、指针想要的深度是 `wantDepth`（按横向偏移算，见界面那一半）
+ * 时，落点是哪。规矩同 Workflowy / Notion 的树拖动：
+ *
+ * - 能到的深度在「下一行的深度」到「上一行的深度 + 1」之间：比上一行深一层就是挂到上一行下面，再深就不成树了；比下一行浅，下一行就
+ *   没了爹。最上面那一个缝只能是最外层。
+ * - 父节点是往上找的第一个「深一层减一」的行；排在它那一组里哪个兄弟后面，是往上找的第一个同深度的行（找到父节点还没找到，就是第一个
+ *   子节点）。上一行收着、挂到它下面时，排在它（藏着的）子节点的最前面。
+ *
+ * `rows` 是这一条线摆出来的行、**已经去掉了被拖的那棵子树**（`rowsWithout`）——拖进自己的子孙在这里就到不了。`dragId` 用来在算序号时
+ * 把它自己从兄弟里扣掉。
+ */
+export function planDrop(
+  draft: OutlineDraft,
+  lineId: string,
+  rows: readonly OutlineRow[],
+  gap: number,
+  wantDepth: number,
+  dragId: string,
+): DropPlan {
+  const at = Math.max(0, Math.min(gap, rows.length));
+  const prev = rows[at - 1];
+  const next = rows[at];
+  const maxDepth = prev === undefined ? 0 : prev.depth + 1;
+  const minDepth = Math.min(next === undefined ? 0 : next.depth, maxDepth);
+  const depth = Math.max(minDepth, Math.min(Math.round(wantDepth), maxDepth));
+  let parent: PlanNode | null = null;
+  let after: PlanNode | null = null;
+  for (let index = at - 1; index >= 0; index -= 1) {
+    const row = rows[index];
+    if (row.depth === depth && after === null) after = row.node;
+    if (row.depth === depth - 1) {
+      parent = row.node;
+      break;
+    }
+    if (row.depth < depth - 1) break;
   }
-  return collapsed;
+  const parentId = depth === 0 ? null : parent?.id ?? null;
+  const siblings = siblingGroup(draft, lineId, parentId).filter((one) => one.id !== dragId);
+  const position = after === null ? 0 : siblings.findIndex((one) => one.id === after!.id) + 1;
+  const relation: DropPlan["relation"] =
+    after !== null ? { kind: "sibling", of: after } : parent !== null && depth > 0 ? { kind: "child", of: parent } : { kind: "first-root" };
+  return { lineId, parentId, position, depth, minDepth, maxDepth, afterRowId: prev?.node.id ?? null, relation };
+}
+
+/** 摆出来的行去掉被拖的那一棵（它自己和紧跟在后面、比它深的那几行）。 */
+export function rowsWithout(rows: readonly OutlineRow[], dragId: string): OutlineRow[] {
+  const out: OutlineRow[] = [];
+  let skipDeeperThan: number | null = null;
+  for (const row of rows) {
+    if (skipDeeperThan !== null) {
+      if (row.depth > skipDeeperThan) continue;
+      skipDeeperThan = null;
+    }
+    if (row.node.id === dragId) {
+      skipDeeperThan = row.depth;
+      continue;
+    }
+    out.push(row);
+  }
+  return out;
+}
+
+/** 插入线旁边那一句：会变成什么。用屏幕上的词。 */
+export function dropLabel(plan: DropPlan, lineTitle: string): string {
+  const name = (node: PlanNode) => `「${node.title || "未命名节点"}」`;
+  switch (plan.relation.kind) {
+    case "sibling":
+      return `和${name(plan.relation.of)}同级，排在它后面`;
+    case "child":
+      return `挂到${name(plan.relation.of)}下面，排第一个`;
+    case "first-root":
+      return `放到「${lineTitle}」的最上面`;
+  }
+}
+
+/**
+ * 收起 / 展开的状态：收着的节点、收着的线（「全部」视图里每条线是一个分组）。
+ *
+ * 「层」怎么数（工具栏那四颗用）：**「全部」视图里线的分组是最外面那一层**，节点从它里面一层算起；只看一条线时没有线那一层，节点的
+ * 最外层就是第一层。所以「全部」视图里「收起全部」= 只剩线名；「展开一层」从那里起先摊开线，再一层一层摊节点。
+ */
+export type FoldState = { nodes: ReadonlySet<string>; lines: ReadonlySet<string> };
+
+function parentIds(draft: OutlineDraft, lineIds: readonly string[]): Set<string> {
+  const lines = new Set(lineIds);
+  return new Set(
+    draft.nodes.filter((node) => node.parentId !== null && lines.has(node.lineId)).map((node) => node.parentId as string),
+  );
+}
+
+function depthOf(draft: OutlineDraft, node: PlanNode): number {
+  let depth = 0;
+  let current = node;
+  const seen = new Set<string>([node.id]);
+  while (current.parentId !== null) {
+    const parent = findNode(draft, current.parentId);
+    if (parent === undefined || seen.has(parent.id)) break;
+    seen.add(parent.id);
+    current = parent;
+    depth += 1;
+  }
+  return depth;
+}
+
+/** 某一深度上所有带子节点的节点。 */
+function parentsAtDepth(draft: OutlineDraft, lineIds: readonly string[], test: (depth: number) => boolean): string[] {
+  return [...parentIds(draft, lineIds)].filter((id) => {
+    const node = findNode(draft, id);
+    return node !== undefined && test(depthOf(draft, node));
+  });
+}
+
+/** 屏幕上看得见的带子节点的行（摊开的、收着的都算），按线。分组收着的线不算。 */
+function visibleParentRows(draft: OutlineDraft, lineIds: readonly string[], fold: FoldState, grouped: boolean): OutlineRow[] {
+  return lineIds
+    .filter((lineId) => !(grouped && fold.lines.has(lineId)))
+    .flatMap((lineId) => flattenRows(outlineRows(draft, lineId, { collapsed: fold.nodes, query: "" })))
+    .filter((row) => row.hasChildren);
+}
+
+/** 收起全部：眼前这几条线里带子节点的全收；「全部」视图里线也收（只剩线名）。别的线（单线视图时没摆出来的）不动。 */
+export function foldAll(draft: OutlineDraft, lineIds: readonly string[], grouped: boolean, fold: FoldState): FoldState {
+  return {
+    nodes: new Set([...fold.nodes, ...parentIds(draft, lineIds)]),
+    lines: grouped ? new Set([...fold.lines, ...lineIds]) : fold.lines,
+  };
+}
+
+/** 展开全部：眼前这几条线全摊开。 */
+export function unfoldAll(draft: OutlineDraft, lineIds: readonly string[], grouped: boolean, fold: FoldState): FoldState {
+  const mine = parentIds(draft, lineIds);
+  return {
+    nodes: new Set([...fold.nodes].filter((id) => !mine.has(id))),
+    lines: grouped ? new Set([...fold.lines].filter((id) => !lineIds.includes(id))) : fold.lines,
+  };
+}
+
+/** 收起一层：把看得见的、摊开着的最深那一层收起来（更深的、藏着的摊开节点一并收）；节点都收完了，「全部」视图里再收线。没得收是 `null`。 */
+export function foldOneLevel(draft: OutlineDraft, lineIds: readonly string[], grouped: boolean, fold: FoldState): FoldState | null {
+  const open = visibleParentRows(draft, lineIds, fold, grouped).filter((row) => !row.collapsed);
+  if (open.length > 0) {
+    const deepest = Math.max(...open.map((row) => row.depth));
+    const nodes = new Set(fold.nodes);
+    for (const id of parentsAtDepth(draft, lineIds, (depth) => depth >= deepest)) nodes.add(id);
+    return { nodes, lines: fold.lines };
+  }
+  if (grouped && lineIds.some((lineId) => !fold.lines.has(lineId))) return { nodes: fold.nodes, lines: new Set(lineIds) };
+  return null;
+}
+
+/** 展开一层：把收着的最浅那一层摊开——「全部」视图里先摊线，再摊看得见的、收着的最浅那一层节点。没得摊是 `null`。 */
+export function unfoldOneLevel(draft: OutlineDraft, lineIds: readonly string[], grouped: boolean, fold: FoldState): FoldState | null {
+  if (grouped && lineIds.some((lineId) => fold.lines.has(lineId))) return { nodes: fold.nodes, lines: new Set() };
+  const shut = visibleParentRows(draft, lineIds, fold, grouped).filter((row) => row.collapsed);
+  if (shut.length === 0) return null;
+  const shallowest = Math.min(...shut.map((row) => row.depth));
+  const nodes = new Set(fold.nodes);
+  for (const id of parentsAtDepth(draft, lineIds, (depth) => depth === shallowest)) nodes.delete(id);
+  return { nodes, lines: fold.lines };
+}
+
+/**
+ * 删节点之前要不要问（作者 10-06）：**非空才问**。「非空」= 标题、摘要、子节点、对应正文、对应时间，有任何一样。空节点直接删。
+ *
+ * 问的那一句只说「连同 N 个子节点」（作者 10-06 追加）：不提对应正文、时间点——删节点不删正文，提了听起来像要删正文。N 是它底下全部
+ * 子孙的数（孙节点也跟着删）。
+ */
+export function deleteImpact(draft: OutlineDraft, id: string): { nonEmpty: boolean; descendants: number } | null {
+  const node = findNode(draft, id);
+  if (node === undefined) return null;
+  const descendants = subtreeIds(draft, id).size - 1;
+  const nonEmpty =
+    node.title.trim() !== "" ||
+    node.body.trim() !== "" ||
+    descendants > 0 ||
+    node.textRefs.length > 0 ||
+    node.timePointId !== null;
+  return { nonEmpty, descendants };
+}
+
+export function deletePrompt(node: PlanNode, descendants: number): string {
+  const name = `「${node.title.trim() || "未命名节点"}」`;
+  return descendants > 0 ? `删除${name}，连同 ${descendants} 个子节点？` : `删除${name}？`;
 }

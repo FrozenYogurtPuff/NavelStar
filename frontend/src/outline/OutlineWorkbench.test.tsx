@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { work } from "../fixture";
 import { SessionProvider } from "../session";
 import { VariantA } from "../variants/VariantA";
-import { OutlineWorkbench, type OutlineDetailsArgs } from "./OutlineWorkbench";
+import { OutlineWorkbench } from "./OutlineWorkbench";
 import { blockedWrites, clearBlockedWrites, installWriteGate } from "./protoGate";
 
 /**
@@ -14,24 +14,16 @@ import { blockedWrites, clearBlockedWrites, installWriteGate } from "./protoGate
  * 种子里主线：1 沈砚入巡夜司 > 1.1 名册第三十七行 > 1.1.1 墨点是谁点的；2 青绫私信 > 2.1 南市放火；3 当众揭穿。
  */
 
-/** 详情栏换成一个最小的替身：只要「改摘要」那一格，问的是它和大纲是不是同一份。真详情栏那一条在最后一族里。 */
-function DetailsStub({ node, edit }: OutlineDetailsArgs) {
-  return (
-    <textarea
-      aria-label="详情摘要"
-      value={node.body}
-      onChange={(event) => edit.updateNode(node.id, { body: event.target.value })}
-    />
-  );
-}
-
 function openOutline() {
   render(
     <SessionProvider work={work} initialSurface="plan">
-      <OutlineWorkbench renderDetails={(args) => <DetailsStub {...args} />} />
+      <OutlineWorkbench />
     </SessionProvider>,
   );
 }
+
+/** 详情栏那一框（第二版起叫「摘要」）。大纲里那一行的摘要框叫「编号 摘要」，名字整串比对，不会认错。 */
+const detailsSummary = () => screen.getByRole("textbox", { name: "摘要" });
 
 const lineRegion = (name = "主线") => within(screen.getByRole("tree", { name: "故事线大纲" })).getByRole("region", { name });
 
@@ -239,10 +231,10 @@ describe("大纲 · 摘要、撤回", () => {
     press(titleField("3"), "Enter", { shiftKey: true });
     const summary = within(lineRegion()).getByRole("textbox", { name: "3 摘要" });
     fireEvent.change(summary, { target: { value: "大纲里写的" } });
-    expect(screen.getByRole("textbox", { name: "详情摘要" })).toHaveValue("大纲里写的");
+    expect(detailsSummary()).toHaveValue("大纲里写的");
 
     press(summary, "Escape");
-    fireEvent.change(screen.getByRole("textbox", { name: "详情摘要" }), { target: { value: "详情栏里改的" } });
+    fireEvent.change(detailsSummary(), { target: { value: "详情栏里改的" } });
     expect(within(lineRegion()).getByText("详情栏里改的")).toBeInTheDocument();
   });
 
@@ -284,11 +276,18 @@ describe("大纲原型 · 写入闸", () => {
       press(titleField("1.2"), "ArrowUp", { altKey: true });
       press(titleField("1.1"), "Enter", { shiftKey: true });
       fireEvent.change(within(lineRegion()).getByRole("textbox", { name: "1.1 摘要" }), { target: { value: "摘要" } });
-      fireEvent.change(screen.getByRole("textbox", { name: "详情摘要" }), { target: { value: "详情" } });
+      fireEvent.change(detailsSummary(), { target: { value: "详情" } });
       press(titleField("1.1"), "z", { metaKey: true });
       fireEvent.click(screen.getByRole("button", { name: "缩进" }));
       fireEvent.click(screen.getByRole("button", { name: "提级" }));
-      fireEvent.click(screen.getByRole("button", { name: "展开到第 1 层" }));
+      // 第二版：拖一下、四颗展开收起、删一个（带确认）。
+      const layout = stubLayout();
+      drag("n6", { x: HANDLE_X, y: rowMid(5) }, { x: HANDLE_X, y: 185 });
+      layout.mockRestore();
+      for (const name of ["收起全部", "展开一层", "收起一层", "展开全部"]) fireEvent.click(screen.getByRole("button", { name }));
+      placeCaret(titleField("3"), 0);
+      fireEvent.click(toolbarDelete());
+      fireEvent.click(within(screen.getByRole("alertdialog", { name: "删除节点" })).getByRole("button", { name: "删除" }));
       fireEvent.change(screen.getByRole("searchbox", { name: "搜索标题和摘要" }), { target: { value: "墨点" } });
 
       await act(() => new Promise((resolve) => setTimeout(resolve, WRITE_DELAY * 3)));
@@ -303,7 +302,7 @@ describe("大纲原型 · 写入闸", () => {
 });
 
 describe("故事计划页 · 原型模式", () => {
-  it("「故事线」那一格换成大纲：没有横向「当前层」，详情栏是原来那一栏、改摘要大纲跟着变", () => {
+  it("「故事线」那一格换成大纲：没有横向「当前层」；详情栏是大纲那一栏（那一框叫「摘要」，不再叫「节点正文」），改摘要大纲跟着变", () => {
     vi.stubEnv("VITE_OUTLINE_PROTO", "1");
     render(
       <SessionProvider work={work} initialSurface="plan">
@@ -314,9 +313,237 @@ describe("故事计划页 · 原型模式", () => {
     expect(screen.getByRole("tree", { name: "故事线大纲" })).toBeInTheDocument();
 
     placeCaret(titleField("3"), 0);
-    const details = screen.getByRole("textbox", { name: "节点正文" });
+    expect(screen.queryByRole("textbox", { name: "节点正文" })).toBeNull();
+    const details = detailsSummary();
     expect(details).toHaveValue("还没写到。放在结案前夜之后。");
     fireEvent.change(details, { target: { value: "详情栏里改的摘要" } });
     expect(within(lineRegion()).getByText("详情栏里改的摘要")).toBeInTheDocument();
+  });
+});
+
+/*
+  jsdom 不排版：拖动要的位置在这里按 DOM 顺序摆出来。每一行 30 高（行身 28），左缘按层级缩进 26；每条线那一块的上下沿是它头一行和
+  末一行；大纲（滚动区）铺满。种子在「全部」视图里从上到下：主线 1、1.1、1.1.1、2、2.1、3（第 0–5 行），北衙旧案 1、2（第 6–7 行）。
+*/
+const ROW = 30;
+const TOP = 100;
+const LEFT = 40;
+/** 最外层那一行圆点的横坐标：左缘 + 三角那一格 16 + 圆点那一格的一半 9。 */
+const HANDLE_X = LEFT + 25;
+const rowMid = (index: number) => TOP + index * ROW + 14;
+
+function stubLayout() {
+  const box = (left: number, top: number, width: number, height: number) =>
+    ({ left, top, right: left + width, bottom: top + height, width, height, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+  return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const rows = [...document.querySelectorAll("[data-outline-row]")];
+    if (this.hasAttribute("data-outline-row")) {
+      const depth = Number(this.closest('[role="treeitem"]')?.getAttribute("aria-level") ?? "1") - 1;
+      return box(LEFT + depth * 26, TOP + rows.indexOf(this) * ROW, 500, 28);
+    }
+    if (this.hasAttribute("data-outline-body")) {
+      const mine = rows.filter((row) => this.contains(row)).map((row) => rows.indexOf(row));
+      if (mine.length === 0) return box(LEFT, TOP + rows.length * ROW + 40, 500, 30);
+      return box(LEFT, TOP + Math.min(...mine) * ROW, 500, (Math.max(...mine) - Math.min(...mine)) * ROW + 28);
+    }
+    if (this.getAttribute("role") === "tree") return box(0, 0, 900, 2000);
+    return box(0, 0, 0, 0);
+  });
+}
+
+const handle = (id: string) => {
+  const found = document.querySelector<HTMLElement>(`[data-drag-handle="${id}"]`);
+  if (found === null) throw new Error(`没有 ${id} 的拖动手柄`);
+  return found;
+};
+
+/** 按住 `id` 的圆点，挪到 `to`（不松手）。 */
+function hold(id: string, from: { x: number; y: number }, to: { x: number; y: number }) {
+  fireEvent.pointerDown(handle(id), { button: 0, clientX: from.x, clientY: from.y });
+  fireEvent.pointerMove(window, { clientX: to.x, clientY: to.y });
+}
+
+/** 拖过去松手。 */
+function drag(id: string, from: { x: number; y: number }, to: { x: number; y: number }) {
+  hold(id, from, to);
+  fireEvent.pointerUp(window, { clientX: to.x, clientY: to.y });
+}
+
+const dropLabel = () => document.querySelector("[data-drop-label]")?.textContent ?? null;
+const toolbarDelete = () => within(screen.getByRole("toolbar", { name: "大纲编辑" })).getByRole("button", { name: "删除" });
+
+describe("大纲 · 拖动（第二版）", () => {
+  it("同级移动：「3」拖到 1 那一棵和 2 之间、不左右挪 → 排成第 2 个；插入线说「和……同级」", () => {
+    openOutline();
+    stubLayout();
+    hold("n6", { x: HANDLE_X, y: rowMid(5) }, { x: HANDLE_X, y: 185 });
+    expect(dropLabel()).toBe("和「沈砚入巡夜司」同级，排在它后面");
+    fireEvent.pointerUp(window, { clientX: HANDLE_X, clientY: 185 });
+
+    expect(titles()).toEqual(["1:沈砚入巡夜司", "1.1:名册第三十七行", "1.1.1:墨点是谁点的", "2:当众揭穿", "3:青绫私信", "3.1:南市放火"]);
+    expect(dropLabel()).toBeNull();
+  });
+
+  it("移动 + 缩进：同一个缝、往右两格 → 成 1.1.1 的同级", () => {
+    openOutline();
+    stubLayout();
+    hold("n6", { x: HANDLE_X, y: rowMid(5) }, { x: HANDLE_X + 52, y: 185 });
+    expect(dropLabel()).toBe("和「墨点是谁点的」同级，排在它后面");
+    fireEvent.pointerUp(window, { clientX: HANDLE_X + 52, clientY: 185 });
+
+    expect(titles()).toEqual(["1:沈砚入巡夜司", "1.1:名册第三十七行", "1.1.1:墨点是谁点的", "1.1.2:当众揭穿", "2:青绫私信", "2.1:南市放火"]);
+  });
+
+  it("移动 + 提级：「2.1」拖到最下面、往左一格 → 成最外层最后一个", () => {
+    openOutline();
+    stubLayout();
+    const x = HANDLE_X + 26;
+    hold("n4", { x, y: rowMid(4) }, { x: x - 26, y: 275 });
+    expect(dropLabel()).toBe("和「当众揭穿」同级，排在它后面");
+    fireEvent.pointerUp(window, { clientX: x - 26, clientY: 275 });
+
+    expect(titles()).toEqual(["1:沈砚入巡夜司", "1.1:名册第三十七行", "1.1.1:墨点是谁点的", "2:青绫私信", "3:当众揭穿", "4:南市放火"]);
+  });
+
+  it("带着整棵子树走：「1」拖到最下面 → 1.1、1.1.1 跟着", () => {
+    openOutline();
+    stubLayout();
+    drag("n1", { x: HANDLE_X, y: rowMid(0) }, { x: HANDLE_X, y: 275 });
+
+    expect(titles()).toEqual(["1:青绫私信", "1.1:南市放火", "2:当众揭穿", "3:沈砚入巡夜司", "3.1:名册第三十七行", "3.1.1:墨点是谁点的"]);
+  });
+
+  it("「全部」视图里能跨线：北衙旧案的第一个拖进主线", () => {
+    openOutline();
+    stubLayout();
+    hold("n5", { x: HANDLE_X, y: rowMid(6) }, { x: HANDLE_X, y: 185 });
+    expect(dropLabel()).toBe("挪到「主线」，和「沈砚入巡夜司」同级，排在它后面");
+    fireEvent.pointerUp(window, { clientX: HANDLE_X, clientY: 185 });
+
+    expect(titles()).toContain("2:北衙抄档旧事");
+    expect(titles("北衙旧案")).toEqual(["1:核心诡计 · 青绫辨伪"]);
+  });
+
+  it("Esc 取消：插入线收起，松手什么都不动", () => {
+    openOutline();
+    stubLayout();
+    hold("n6", { x: HANDLE_X, y: rowMid(5) }, { x: HANDLE_X, y: 185 });
+    expect(dropLabel()).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(dropLabel()).toBeNull();
+    fireEvent.pointerUp(window, { clientX: HANDLE_X, clientY: 185 });
+
+    expect(titles()).toEqual(ORIGINAL);
+  });
+
+  it("一次拖动一次撤回：⌘Z 回到拖之前", () => {
+    openOutline();
+    stubLayout();
+    drag("n4", { x: HANDLE_X + 26, y: rowMid(4) }, { x: HANDLE_X, y: 275 });
+    expect(titles()).not.toEqual(ORIGINAL);
+
+    fireEvent.keyDown(document.body, { key: "z", metaKey: true });
+    expect(titles()).toEqual(ORIGINAL);
+  });
+
+  it("按下去没挪过起步那几像素：不算拖，只是选中", () => {
+    openOutline();
+    stubLayout();
+    drag("n6", { x: HANDLE_X, y: rowMid(5) }, { x: HANDLE_X + 2, y: rowMid(5) + 1 });
+
+    expect(titles()).toEqual(ORIGINAL);
+    expect(screen.getByRole("textbox", { name: "节点标题" })).toHaveValue("当众揭穿");
+  });
+});
+
+describe("大纲 · 四颗展开收起（第二版）", () => {
+  const items = () => screen.queryAllByRole("treeitem").length;
+  const button = (name: string) => screen.getByRole("button", { name });
+
+  it("「全部」视图：收起全部只剩线名，展开一层一层一层摊开，收起一层一层一层收回", () => {
+    openOutline();
+    expect(items()).toBe(8);
+    expect(button("展开一层")).toBeDisabled();
+
+    fireEvent.click(button("收起全部"));
+    expect(items()).toBe(0);
+    expect(within(screen.getByRole("tree", { name: "故事线大纲" })).getByRole("heading", { name: "主线" })).toBeInTheDocument();
+    expect(button("收起全部")).toBeDisabled();
+    expect(button("收起一层")).toBeDisabled();
+
+    fireEvent.click(button("展开一层"));
+    expect(items()).toBe(5);
+    fireEvent.click(button("展开一层"));
+    expect(items()).toBe(7);
+    fireEvent.click(button("展开一层"));
+    expect(items()).toBe(8);
+    expect(button("展开一层")).toBeDisabled();
+    expect(button("展开全部")).toBeDisabled();
+
+    fireEvent.click(button("收起一层"));
+    expect(items()).toBe(7);
+    fireEvent.click(button("收起一层"));
+    expect(items()).toBe(5);
+    fireEvent.click(button("收起一层"));
+    expect(items()).toBe(0);
+
+    fireEvent.click(button("展开全部"));
+    expect(items()).toBe(8);
+  });
+
+  it("只看一条线：收起全部剩最外层（没有线那一层）", () => {
+    openOutline();
+    fireEvent.click(within(screen.getByRole("complementary", { name: "故事线" })).getByRole("button", { name: /^主线/ }));
+    fireEvent.click(button("收起全部"));
+    expect(titles()).toEqual(["1:沈砚入巡夜司", "2:青绫私信", "3:当众揭穿"]);
+  });
+});
+
+describe("大纲 · 删除（第二版）", () => {
+  const dialog = () => screen.queryByRole("alertdialog", { name: "删除节点" });
+
+  it("非空节点先问：只说「连同 N 个子节点」，不提对应正文；取消不动，确认删掉连同子树，⌘Z 回来", () => {
+    openOutline();
+    placeCaret(titleField("2"), 0);
+    fireEvent.click(toolbarDelete());
+
+    expect(dialog()).toHaveTextContent("删除「青绫私信」，连同 1 个子节点？");
+    expect(dialog()?.textContent).not.toMatch(/对应正文|时间/);
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "取消" }));
+    expect(dialog()).toBeNull();
+    expect(titles()).toEqual(ORIGINAL);
+
+    fireEvent.click(toolbarDelete());
+    fireEvent.click(within(dialog()!).getByRole("button", { name: "删除" }));
+    expect(titles()).toEqual(["1:沈砚入巡夜司", "1.1:名册第三十七行", "1.1.1:墨点是谁点的", "2:当众揭穿"]);
+
+    fireEvent.keyDown(document.body, { key: "z", metaKey: true });
+    expect(titles()).toEqual(ORIGINAL);
+  });
+
+  it("没有子节点的非空节点：问，不提「连同」", () => {
+    openOutline();
+    placeCaret(titleField("3"), 0);
+    fireEvent.click(toolbarDelete());
+    expect(dialog()).toHaveTextContent("删除「当众揭穿」？");
+    expect(dialog()?.textContent).not.toContain("连同");
+  });
+
+  it("空节点不问，直接删", () => {
+    openOutline();
+    placeCaret(titleField("3"), 0);
+    press(titleField("3"), "Enter");
+    expect(titles()).toContain("4:");
+
+    fireEvent.click(toolbarDelete());
+    expect(dialog()).toBeNull();
+    expect(titles()).toEqual(ORIGINAL);
+  });
+
+  it("详情栏那颗「删除」走同一套确认", () => {
+    openOutline();
+    placeCaret(titleField("2"), 0);
+    fireEvent.click(within(screen.getByRole("complementary", { name: "节点详情" })).getByRole("button", { name: "删除" }));
+    expect(dialog()).toHaveTextContent("删除「青绫私信」，连同 1 个子节点？");
   });
 });

@@ -7,14 +7,19 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
+  type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
 import { ulid } from "../ids";
-import { chapterLabel, derivedTextRefs, derivedTimeRange, timeTitle } from "../model";
+import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, timeTitle } from "../model";
 import { useSession } from "../session";
 import type { NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
 import { Caret, Glyph, Kicker } from "../ui";
+import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import { NewStoryLineField } from "../variants/Onboarding";
+import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
+import { OutlineDetails } from "./OutlineDetails";
 import { commit, endTyping, redo, startHistory, undo, type FocusTarget, type OutlineHistory } from "./outlineHistory";
 import * as model from "./outlineModel";
 import { useDraftSlot } from "./prototype";
@@ -25,7 +30,11 @@ import { useDraftSlot } from "./prototype";
  * 作者定的四条：左栏胶囊「全部」显示所有线（每条线一个可折叠的顶层分组）、选一条只显示这一条；摘要在大纲里（Shift+回车）和详情栏
  * 里都能改；取消原来中间那排横向的「当前层」卡片；**先做原型**——这一版的改动只在页面内存里（`useDraftSlot`），不写盘。
  *
- * 层级靠字重、颜色、缩进和竖向引导线说话，不是每项一张卡片。左边圆点是拖动手柄（原型里只摆样子），旁边三角折叠 / 展开。
+ * 层级靠字重、颜色、缩进和竖向引导线说话，不是每项一张卡片。左边圆点按住拖（`startDrag`）：竖向定插在哪两行之间、横向定挂到哪一层，
+ * 拖动时一条插入线说清会变成什么；旁边三角折叠 / 展开。
+ *
+ * 第二版（作者 10-06 试过之后的四条）：能拖；「展开到第 N 层」换成收起全部 / 收起一层 / 展开一层 / 展开全部；「＋ 节点」旁边一颗红色
+ * 「删除」（非空节点先问）；详情栏照大纲的设计语言重做（`OutlineDetails`），那一框叫「摘要」。
  *
  * 键盘照写字的手感（`onTitleKey` / `onSummaryKey`）：回车新建同级、Tab 缩进、Shift+Tab 提级、Shift+回车写摘要、Esc 退出编辑、
  * 退格删空节点、Alt/Option+↑↓ 挪、⌘Z 撤回。**中文输入法选字时按的回车 / Tab 一律不算**（`composing`）。
@@ -37,13 +46,6 @@ export type DetailsEdit = {
   addTextRef: (nodeId: string, span: NarrativeSpan) => void;
   updateTextRef: (nodeId: string, refId: string, patch: Partial<Pick<TextRef, "from" | "to" | "timePointId">>) => void;
   removeTextRef: (nodeId: string, refId: string) => void;
-};
-
-export type OutlineDetailsArgs = {
-  work: Work;
-  node: PlanNode;
-  edit: DetailsEdit;
-  onDelete: (node: PlanNode) => void;
 };
 
 /** 左栏和右边那一块交给外面摆（故事计划页那一层管换位置、挤窄那一套，`VariantA` 的 `PlanWorkbench`）。 */
@@ -111,6 +113,9 @@ type RowContext = {
   openSummary: (id: string) => void;
   closeSummary: (id: string) => void;
   endTyping: () => void;
+  /** 正在被拖的那一个（拖过了起步那几像素才算）。它连同子树压淡。 */
+  dragId: string | null;
+  startDrag: (row: model.OutlineRow, event: ReactPointerEvent<HTMLElement>) => void;
 };
 
 const RowCtx = createContext<RowContext | null>(null);
@@ -157,15 +162,17 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
       aria-selected={selected}
       aria-expanded={hasChildren ? !collapsed : undefined}
       data-node-id={node.id}
+      className={ctx.dragId === node.id ? "opacity-35" : undefined}
     >
       <div
+        data-outline-row={node.id}
         onMouseDown={(event) => {
           // 点在行上（不是点进字里）：选中这个节点，详情栏跟过来；不进编辑。
           if (event.target instanceof HTMLTextAreaElement) return;
           ctx.select(node.id);
         }}
         className={`group/row relative flex items-start rounded-lg pr-2 transition-colors ${
-          selected ? "bg-[#fbf0d9] shadow-[inset_0_0_0_1px_rgba(214,170,94,0.35)]" : "hover:bg-[#f1ebe3]"
+          selected ? "bg-[#fbf0d9] shadow-[inset_0_0_0_1px_rgba(214,170,94,0.35)]" : ctx.dragId === null ? "hover:bg-[#f1ebe3]" : ""
         } ${matched ? "" : "opacity-45"}`}
       >
         <button
@@ -181,8 +188,10 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
         </button>
         <span
           aria-hidden="true"
-          title="拖动排序（原型里还不能拖）"
-          className="grid h-7 w-[18px] shrink-0 cursor-grab place-items-center"
+          data-drag-handle={node.id}
+          title="按住拖：上下换位置，左右改层级"
+          onPointerDown={(event) => ctx.startDrag(row, event)}
+          className="grid h-7 w-[18px] shrink-0 cursor-grab touch-none place-items-center active:cursor-grabbing"
         >
           <span
             className="grid place-items-center rounded-full transition"
@@ -219,7 +228,7 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
                 {time !== null && (
                   <span
                     title={time.derived ? `对应时间（取自子节点）：${time.text}` : `对应时间：${time.text}`}
-                    className={`inline-flex min-w-0 items-center gap-1 rounded-md bg-[#f2e8d6] px-1.5 text-[11.5px] leading-[18px] text-[#8b6c42] ${time.derived ? "opacity-55" : ""}`}
+                    className={`${TIME_TAG} text-[11.5px] leading-[18px] ${time.derived ? DERIVED : ""}`}
                   >
                     <Glyph name="clock" className="text-[10px]" />
                     <span className="truncate">{time.text}</span>
@@ -228,7 +237,7 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
                 {refs !== null && (
                   <span
                     title={refs.derived ? `对应正文（取自子节点）：${refs.full}` : `对应正文：${refs.full}`}
-                    className={`inline-flex min-w-0 items-center gap-1 rounded-md bg-[#e6ece9] px-1.5 text-[11.5px] leading-[18px] text-[#4f6a64] ${refs.derived ? "opacity-55" : ""}`}
+                    className={`${REFS_TAG} text-[11.5px] leading-[18px] ${refs.derived ? DERIVED : ""}`}
                   >
                     <Glyph name="file" className="text-[10px]" />
                     <span className="truncate">{refs.text}</span>
@@ -308,40 +317,61 @@ const TOOL_CLASS =
 /** 按下工具栏按钮时不让焦点离开正在写的那个标题：按完光标还在原处，接着打字。 */
 const keepFocus = (event: { preventDefault: () => void }) => event.preventDefault();
 
+/** 四颗展开收起：哪一颗此刻按下去有东西可做（没得做就灰掉）。 */
+type FoldControls = {
+  foldAll: (() => void) | null;
+  foldOne: (() => void) | null;
+  unfoldOne: (() => void) | null;
+  unfoldAll: (() => void) | null;
+};
+
+function FoldIcon({ kind }: { kind: "foldAll" | "foldOne" | "unfoldOne" | "unfoldAll" }) {
+  // 收：箭头往里（朝一道横线）；展：箭头往外。一道 / 两道箭头 = 一层 / 全部。
+  const paths = {
+    foldAll: "M4.5 2.5 8 5.5l3.5-3M4.5 13.5 8 10.5l3.5 3M3 8h10",
+    foldOne: "M4.5 4 8 7l3.5-3M3 10.5h10",
+    unfoldOne: "M4.5 7 8 4l3.5 3M3 10.5h10",
+    unfoldAll: "M4.5 5.5 8 2.5l3.5 3M4.5 10.5 8 13.5l3.5-3M3 8h10",
+  } as const;
+  return (
+    <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className="h-[13px] w-[13px]">
+      <path d={paths[kind]} />
+    </svg>
+  );
+}
+
 function Toolbar({
   canEdit,
   canUndo,
   canRedo,
-  levels,
-  level,
+  fold,
   show,
   query,
   hits,
   onAdd,
+  onDelete,
   onIndent,
   onOutdent,
   onMove,
   onUndo,
   onRedo,
-  onLevel,
   onShow,
   onQuery,
 }: {
   canEdit: boolean;
   canUndo: boolean;
   canRedo: boolean;
-  levels: number;
-  level: number | null | "custom";
+  fold: FoldControls;
   show: Show;
   query: string;
   hits: number;
   onAdd: () => void;
+  onDelete: () => void;
   onIndent: () => void;
   onOutdent: () => void;
   onMove: (direction: -1 | 1) => void;
   onUndo: () => void;
   onRedo: () => void;
-  onLevel: (level: number | null) => void;
   onShow: (key: keyof Show) => void;
   onQuery: (query: string) => void;
 }) {
@@ -354,7 +384,7 @@ function Toolbar({
     <div className="shrink-0 px-4 pt-3 pb-1 @min-[480px]/outline:px-6">
       {/*
         两层，是排出来的不是挤出来的：上面那一条白胶囊是「动这棵树」（新建、缩进、提级、挪、撤回）加搜索，下面那一行浅字是「怎么看」
-        （展开到第几层、显示哪几样）。这一栏窄（右边还有详情和协作），一行摆不下全部，硬塞会折成三截。窄过 600 只留图标，悬停看名字和键。
+        （展开收起、显示哪几样）。这一栏窄（右边还有详情和协作），一行摆不下全部，硬塞会折成三截。窄过 600 只留图标，悬停看名字和键。
       */}
       <div
         role="toolbar"
@@ -369,6 +399,17 @@ function Toolbar({
           className="inline-flex h-8 shrink-0 items-center gap-1 rounded-xl bg-[#172c2a] pl-2.5 pr-3 text-[13px] font-medium text-[#f6e7b0] shadow-[0_3px_10px_rgba(23,44,42,0.22)] transition hover:bg-[#22403c]"
         >
           <span className="text-[16px] leading-none">＋</span>节点
+        </button>
+        {/* 红色「删除」（作者 10-06）：删选中的那一个连同子树；非空的先问（`requestDelete`）。 */}
+        <button
+          type="button"
+          disabled={!canEdit}
+          onMouseDown={keepFocus}
+          onClick={onDelete}
+          title="删除选中的节点（连同它下面的）"
+          className="inline-flex h-8 shrink-0 items-center rounded-xl bg-[#fbe9e5] px-3 text-[13px] font-medium text-[#b23f34] ring-1 ring-[#efc4bb] transition hover:bg-[#f7d9d2] hover:text-[#962f26] disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-[#fbe9e5]"
+        >
+          删除
         </button>
         <div className="flex shrink-0 items-center gap-0.5 rounded-xl bg-[#f3eee7] p-0.5">
           <button type="button" aria-label="缩进" disabled={!canEdit} onMouseDown={keepFocus} onClick={onIndent} title="缩进：变成上一个同级节点的子节点（Tab）" className={TOOL_CLASS}>
@@ -416,30 +457,27 @@ function Toolbar({
         </label>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-2 pt-2 text-[12px] text-[#a0958a]">
-        <div role="group" aria-label="展开到第几层" className="flex items-center gap-1.5">
-          <span>展开到</span>
-          <div className="flex items-center rounded-full bg-[#efe9e1] p-0.5">
-            {[...Array.from({ length: levels }, (_, index) => index + 1), null].map((value) => {
-              const active = level === value;
-              return (
-                <button
-                  key={value ?? "all"}
-                  type="button"
-                  aria-pressed={active}
-                  onMouseDown={keepFocus}
-                  onClick={() => onLevel(value)}
-                  aria-label={value === null ? "全部展开" : `展开到第 ${value} 层`}
-                  title={value === null ? "全部展开" : `展开到第 ${value} 层`}
-                  className={`h-[22px] min-w-[22px] rounded-full px-1.5 text-[12px] tabular-nums transition ${
-                    active ? "bg-[#fffdf9] text-[#2f2925] shadow-[0_1px_3px_rgba(73,58,43,0.18)]" : "text-[#8a7f74] hover:text-[#2f2925]"
-                  }`}
-                >
-                  {value === null ? "全部" : value}
-                </button>
-              );
-            })}
-          </div>
-          <span>层</span>
+        <div role="group" aria-label="展开收起" className="flex items-center rounded-full bg-[#efe9e1] p-0.5">
+          {(
+            [
+              ["foldAll", "收起全部"],
+              ["foldOne", "收起一层"],
+              ["unfoldOne", "展开一层"],
+              ["unfoldAll", "展开全部"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              disabled={fold[key] === null}
+              onMouseDown={keepFocus}
+              onClick={() => fold[key]?.()}
+              className="inline-flex h-[22px] items-center gap-1 rounded-full px-2 text-[12px] text-[#7a6f65] transition hover:bg-[#fffdf9] hover:text-[#2f2925] hover:shadow-[0_1px_3px_rgba(73,58,43,0.18)] disabled:cursor-default disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:shadow-none"
+            >
+              <FoldIcon kind={key} />
+              {label}
+            </button>
+          ))}
         </div>
         <div role="group" aria-label="显示" className="flex items-center gap-1">
           <span className="mr-0.5">显示</span>
@@ -466,13 +504,34 @@ function Toolbar({
   );
 }
 
-export function OutlineWorkbench({
-  renderDetails,
-  frame = defaultFrame,
-}: {
-  renderDetails: (args: OutlineDetailsArgs) => ReactNode;
-  frame?: OutlineFrame;
-}) {
+/** 拖动起步前要挪过几个像素：少于这个算点一下（选中），不算拖。 */
+const DRAG_THRESHOLD = 4;
+/** 贴着大纲上 / 下沿多宽开始自动滚，最快每帧滚几个像素。 */
+const EDGE_ZONE = 56;
+const EDGE_SPEED = 16;
+
+/** 一次拖动的现场：指针在哪、从哪按下去的、过没过起步那几像素。放在 ref 里，指针每动一下不必重渲。 */
+type DragLive = {
+  id: string;
+  startX: number;
+  startY: number;
+  /** 按下去那一刻指针离这一行左缘多远：横向看的是「这一行的左缘被拖到了哪」，不是指针本身。 */
+  grabOffsetX: number;
+  started: boolean;
+  x: number;
+  y: number;
+};
+
+/** 屏幕上要画的那一份：落点、插入线在大纲里的位置（相对滚动内容）、那一句话。 */
+type DragView = {
+  id: string;
+  x: number;
+  y: number;
+  plan: model.DropPlan | null;
+  line: { top: number; left: number; width: number; label: string } | null;
+};
+
+export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFrame }) {
   const session = useSession();
   const slot = useDraftSlot();
   const seed = useMemo<model.OutlineDraft>(
@@ -492,9 +551,9 @@ export function OutlineWorkbench({
   const lines = model.linesInOrder(present);
 
   const [lineFilter, setLineFilter] = useState<string | null>(null);
-  const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set());
-  const [collapsedLines, setCollapsedLines] = useState<ReadonlySet<string>>(() => new Set());
-  const [level, setLevel] = useState<number | null | "custom">(null);
+  const [fold, setFold] = useState<model.FoldState>(() => ({ nodes: new Set(), lines: new Set() }));
+  const collapsed = fold.nodes;
+  const collapsedLines = fold.lines;
   const [show, setShow] = useState<Show>({ summary: true, time: true, refs: true });
   const [query, setQuery] = useState("");
   const [pinned, setPinned] = useState<ReadonlySet<string>>(() => new Set());
@@ -502,6 +561,11 @@ export function OutlineWorkbench({
   const [editingSummaryId, setEditingSummaryId] = useState<string | null>(null);
   const [focusRequest, setFocusRequest] = useState<{ target: FocusTarget; nonce: number } | null>(null);
   const [hint, setHint] = useState<{ text: string; nonce: number } | null>(null);
+  /** 等作者点头的那一次删除（非空节点）。 */
+  const [confirming, setConfirming] = useState<{ node: PlanNode; descendants: number } | null>(null);
+  const [drag, setDrag] = useState<DragView | null>(null);
+  const dragLive = useRef<DragLive | null>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
 
   const fields = useRef(new Map<string, Partial<Record<FocusTarget["field"], HTMLTextAreaElement>>>());
   const register = (id: string, field: FocusTarget["field"], element: HTMLTextAreaElement | null) => {
@@ -602,18 +666,34 @@ export function OutlineWorkbench({
   const hits = searching
     ? present.nodes.filter((node) => shownLines.some((line) => line.id === node.lineId) && model.matchesQuery(node, query)).length
     : 0;
-  const levels = Math.max(3, model.deepestLevel(present, lineFilter ?? undefined));
+  const grouped = lineFilter === null;
+  const shownLineIds = shownLines.map((line) => line.id);
+  const foldOne = model.foldOneLevel(present, shownLineIds, grouped, fold);
+  const unfoldOne = model.unfoldOneLevel(present, shownLineIds, grouped, fold);
+  const foldControls: FoldControls = {
+    foldAll: foldOne === null ? null : () => setFold(model.foldAll(present, shownLineIds, grouped, fold)),
+    foldOne: foldOne === null ? null : () => setFold(foldOne),
+    unfoldOne: unfoldOne === null ? null : () => setFold(unfoldOne),
+    unfoldAll: unfoldOne === null ? null : () => setFold(model.unfoldAll(present, shownLineIds, grouped, fold)),
+  };
   const selectedNode = selectedId === null ? undefined : model.findNode(present, selectedId);
 
   const pin = (id: string) => {
     if (searching) setPinned((current) => new Set(current).add(id));
   };
   const expand = (id: string) =>
-    setCollapsed((current) => {
-      if (!current.has(id)) return current;
-      const next = new Set(current);
-      next.delete(id);
-      return next;
+    setFold((current) => {
+      if (!current.nodes.has(id)) return current;
+      const nodes = new Set(current.nodes);
+      nodes.delete(id);
+      return { ...current, nodes };
+    });
+  const expandLine = (lineId: string) =>
+    setFold((current) => {
+      if (!current.lines.has(lineId)) return current;
+      const lines = new Set(current.lines);
+      lines.delete(lineId);
+      return { ...current, lines };
     });
 
   const insertAfter = (id: string, focus: FocusTarget | null) => {
@@ -624,11 +704,7 @@ export function OutlineWorkbench({
   const appendTo = (lineId: string) => {
     const fresh = ulid();
     pin(fresh);
-    setCollapsedLines((current) => {
-      const next = new Set(current);
-      next.delete(lineId);
-      return next;
-    });
+    expandLine(lineId);
     run((draft) => model.appendRoot(draft, lineId, fresh), { focus: null, after: { id: fresh, field: "title", caret: 0 } });
   };
   const indentNode = (id: string, here: FocusTarget) => {
@@ -753,15 +829,13 @@ export function OutlineWorkbench({
     editingSummaryId,
     register,
     select: (id) => setSelectedId(id),
-    toggle: (id) => {
-      setLevel("custom");
-      setCollapsed((current) => {
-        const next = new Set(current);
-        if (next.has(id)) next.delete(id);
-        else next.add(id);
-        return next;
-      });
-    },
+    toggle: (id) =>
+      setFold((current) => {
+        const nodes = new Set(current.nodes);
+        if (nodes.has(id)) nodes.delete(id);
+        else nodes.add(id);
+        return { ...current, nodes };
+      }),
     onTitleChange: (id, value) =>
       run((draft) => model.patchNode(draft, id, { title: value }), { focus: { id, field: "title", caret: "end" }, coalesce: `title:${id}` }),
     onSummaryChange: (id, value) =>
@@ -778,6 +852,8 @@ export function OutlineWorkbench({
       latest.current = next;
       slot.setHistory(next);
     },
+    dragId: drag?.id ?? null,
+    startDrag: (row, event) => startDrag(row, event),
     closeSummary: (id) => {
       // 结构变了这一行会重挂，旧的那个框失焦——那不是作者要退出；新挂上的那个框接着拿焦点，就别收。
       window.setTimeout(() => {
@@ -802,8 +878,21 @@ export function OutlineWorkbench({
   const deleteNode = (node: PlanNode) => {
     if (run((draft) => model.removeSubtree(draft, node.id), { focus: { id: node.id, field: "title", caret: "end" } })) {
       setSelectedId(null);
-      say(`删掉了「${node.title || "未命名节点"}」和它下面的节点。⌘Z 撤回。`);
+      say(`删掉了「${node.title.trim() || "未命名节点"}」。⌘Z 撤回。`);
     }
+  };
+  /**
+   * 工具栏那颗红色「删除」和详情栏那颗「删除」走这一条（作者 10-06）：**非空先问**（`deleteImpact`），空节点直接删。问用应用里的确认框
+   * （`ConfirmDeleteDialog`），不用 `window.confirm`——那个框截不到图、还会卡住浏览器自查。
+   */
+  const requestDelete = (node: PlanNode) => {
+    const impact = model.deleteImpact(latest.current?.present ?? seedRef.current, node.id);
+    if (impact === null) return;
+    if (!impact.nonEmpty) {
+      deleteNode(node);
+      return;
+    }
+    setConfirming({ node, descendants: impact.descendants });
   };
   const deleteLine = (line: StoryLine) => {
     if (run((draft) => model.removeLine(draft, line.id), { focus: null })) {
@@ -840,6 +929,192 @@ export function OutlineWorkbench({
       travel(event.shiftKey ? "redo" : "undo");
     }
   };
+
+  /*
+    拖动（作者 10-06：「移动 / 缩进 / 提级 / 移动+缩进 / 移动+提级都有可能」）。
+
+    按住左边圆点（`startDrag`）。指针动过起步那几像素才算拖，不然就是点一下（选中）。拖的时候每次指针动、每帧自动滚之后都重算落点
+    （`measure`）：竖向看指针落在哪两行之间（行的中线为界），横向看「这一行的左缘」被拖到了哪——每往右一格（`INDENT`）深一层，往左一格
+    浅一层，再夹进 `planDrop` 给的上下限里。被拖的那一棵从行里扣掉再算，拖进自己子孙这件事在这里就到不了。
+
+    「全部」视图里看指针在哪条线的那一块里（离得最近的那一块）——能跨线拖，整棵子树换到那条线上（原型里放开，正式版后端要不要接由
+    CONTROL 定，见报告）。收着的线不当落点。
+
+    松手挪一次（一次撤回）；Esc、指针被系统收走都是取消，什么都不动。用的是 pointer 事件 + 窗口上的监听，不用 HTML 拖放：那一套在
+    Chrome 里拖完松手不派 click、拖影也画不了插入线。
+  */
+  const viewRef = useRef({ trees, present, lines });
+  viewRef.current = { trees, present, lines };
+
+  const measure = (): DragView | null => {
+    const live = dragLive.current;
+    const container = treeRef.current;
+    if (live === null || container === null || !live.started) return null;
+    const bare: DragView = { id: live.id, x: live.x, y: live.y, plan: null, line: null };
+    let body: HTMLElement | null = null;
+    let distance = Number.POSITIVE_INFINITY;
+    for (const one of container.querySelectorAll<HTMLElement>("[data-outline-body]")) {
+      const rect = one.getBoundingClientRect();
+      const away = live.y < rect.top ? rect.top - live.y : live.y > rect.bottom ? live.y - rect.bottom : 0;
+      if (away < distance) {
+        body = one;
+        distance = away;
+      }
+    }
+    const lineId = body?.dataset.outlineBody;
+    if (body === null || lineId === undefined) return bare;
+    const { trees: shown, present: draft, lines: allLines } = viewRef.current;
+    const rows = model.rowsWithout(model.flattenRows(shown.get(lineId) ?? []), live.id);
+    const rects = rows.map((row) => container.querySelector<HTMLElement>(`[data-outline-row="${row.node.id}"]`)?.getBoundingClientRect() ?? null);
+    let gap = rows.length;
+    for (let index = 0; index < rows.length; index += 1) {
+      const rect = rects[index];
+      if (rect !== null && live.y < rect.top + rect.height / 2) {
+        gap = index;
+        break;
+      }
+    }
+    const bodyRect = body.getBoundingClientRect();
+    const plan = model.planDrop(draft, lineId, rows, gap, (live.x - live.grabOffsetX - bodyRect.left) / INDENT, live.id);
+    const edge = gap < rows.length ? rects[gap]?.top : rows.length > 0 ? rects[rows.length - 1]?.bottom : bodyRect.top + 2;
+    if (edge === undefined) return { ...bare, plan };
+    const box = container.getBoundingClientRect();
+    const left = bodyRect.left + plan.depth * INDENT + 16;
+    const lineTitle = allLines.find((one) => one.id === lineId)?.title ?? "故事线";
+    const fromLine = model.findNode(draft, live.id)?.lineId;
+    const label = (fromLine !== undefined && fromLine !== lineId ? `挪到「${lineTitle}」，` : "") + model.dropLabel(plan, lineTitle);
+    return {
+      ...bare,
+      plan,
+      line: { top: edge - box.top + container.scrollTop, left: left - box.left + container.scrollLeft, width: Math.max(96, bodyRect.right - left), label },
+    };
+  };
+
+  const refreshDrag = () => {
+    const next = measure();
+    setDrag((current) =>
+      current !== null &&
+      next !== null &&
+      current.x === next.x &&
+      current.y === next.y &&
+      current.line?.top === next.line?.top &&
+      current.line?.left === next.line?.left &&
+      current.line?.label === next.line?.label
+        ? current
+        : next,
+    );
+  };
+
+  const finishDrag = (drop: boolean) => {
+    const live = dragLive.current;
+    const last = drop ? measure() : null;
+    dragLive.current = null;
+    setDrag(null);
+    document.body.style.removeProperty("user-select");
+    document.body.style.removeProperty("cursor");
+    const on = dragListeners.current;
+    window.removeEventListener("pointermove", on.move);
+    window.removeEventListener("pointerup", on.up);
+    window.removeEventListener("pointercancel", on.cancel);
+    window.removeEventListener("keydown", on.key, true);
+    const plan = last?.plan ?? null;
+    if (!drop || live === null || !live.started || plan === null) return;
+    const draft = latest.current?.present ?? seedRef.current;
+    const before = model.placementOf(draft, live.id);
+    if (before === null || model.samePlacement(before, plan)) return;
+    // 落进一个收着的节点底下、或一条收着的线里：摊开，落下去的那一行得看得见。
+    if (plan.parentId !== null) expand(plan.parentId);
+    expandLine(plan.lineId);
+    if (run((current) => model.moveTo(current, live.id, plan), { focus: null })) {
+      setSelectedId(live.id);
+      if (before.lineId !== plan.lineId) {
+        say(`挪到了「${present.lines.find((line) => line.id === plan.lineId)?.title ?? "另一条线"}」。⌘Z 撤回。`);
+      }
+    }
+  };
+
+  const dragFns = useRef({ refreshDrag, finishDrag });
+  dragFns.current = { refreshDrag, finishDrag };
+  /** 挂在窗口上的那几个监听：引用一直是同一份（拆得掉），里面转到这一拍的 `dragFns`。 */
+  const dragListeners = useRef({
+    move: (event: PointerEvent) => {
+      const live = dragLive.current;
+      if (live === null) return;
+      live.x = event.clientX;
+      live.y = event.clientY;
+      if (!live.started) {
+        if (Math.hypot(live.x - live.startX, live.y - live.startY) < DRAG_THRESHOLD) return;
+        live.started = true;
+        document.body.style.userSelect = "none";
+        document.body.style.cursor = "grabbing";
+      }
+      dragFns.current.refreshDrag();
+    },
+    up: () => dragFns.current.finishDrag(true),
+    cancel: () => dragFns.current.finishDrag(false),
+    key: (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      dragFns.current.finishDrag(false);
+    },
+  });
+
+  const startDrag = (row: model.OutlineRow, event: ReactPointerEvent<HTMLElement>) => {
+    if (event.button !== 0 || dragLive.current !== null) return;
+    // 不让按下去这一下抢走焦点、选中字。
+    event.preventDefault();
+    const rowLeft = event.currentTarget.closest<HTMLElement>("[data-outline-row]")?.getBoundingClientRect().left ?? event.clientX;
+    dragLive.current = {
+      id: row.node.id,
+      startX: event.clientX,
+      startY: event.clientY,
+      grabOffsetX: event.clientX - rowLeft,
+      started: false,
+      x: event.clientX,
+      y: event.clientY,
+    };
+    setSelectedId(row.node.id);
+    const on = dragListeners.current;
+    window.addEventListener("pointermove", on.move);
+    window.addEventListener("pointerup", on.up);
+    window.addEventListener("pointercancel", on.cancel);
+    window.addEventListener("keydown", on.key, true);
+  };
+  useEffect(() => () => {
+    if (dragLive.current !== null) dragFns.current.finishDrag(false);
+  }, []);
+
+  /*
+    拖到大纲上 / 下沿自动滚：每帧看一次指针离边多近，越近越快；鼠标不动也接着滚（指针停在边上就是要它一直滚）。滚过之后落点按滚完的
+    位置重算。底下那条协作栏盖着大纲的下沿，「下沿」按它上面那一道算（`--collab-dock-space`）。
+  */
+  const dragging = drag !== null;
+  useEffect(() => {
+    if (!dragging) return;
+    let frame = 0;
+    const tick = () => {
+      const live = dragLive.current;
+      const container = treeRef.current;
+      if (live !== null && live.started && container !== null) {
+        const box = container.getBoundingClientRect();
+        const dock = Number.parseFloat(getComputedStyle(container).getPropertyValue("--collab-dock-space")) || 0;
+        const top = box.top;
+        const bottom = box.bottom - dock;
+        let step = 0;
+        if (live.y < top + EDGE_ZONE) step = -EDGE_SPEED * Math.min(1, (top + EDGE_ZONE - live.y) / EDGE_ZONE);
+        else if (live.y > bottom - EDGE_ZONE) step = EDGE_SPEED * Math.min(1, (live.y - (bottom - EDGE_ZONE)) / EDGE_ZONE);
+        if (step !== 0) {
+          const before = container.scrollTop;
+          container.scrollTop = before + step;
+          if (container.scrollTop !== before) dragFns.current.refreshDrag();
+        }
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [dragging]);
 
   const capsuleTone = (active: boolean) =>
     active ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white/70 text-[#655a51] ring-1 ring-[#e4ddd5] hover:bg-white hover:ring-[#c8b9a8]";
@@ -889,11 +1164,11 @@ export function OutlineWorkbench({
             aria-label={`${folded ? "展开" : "收起"}故事线「${line.title}」`}
             aria-expanded={!folded}
             onClick={() =>
-              setCollapsedLines((current) => {
-                const next = new Set(current);
-                if (next.has(line.id)) next.delete(line.id);
-                else next.add(line.id);
-                return next;
+              setFold((current) => {
+                const lines = new Set(current.lines);
+                if (lines.has(line.id)) lines.delete(line.id);
+                else lines.add(line.id);
+                return { ...current, lines };
               })
             }
             className="grid h-7 w-4 shrink-0 place-items-center text-[#b3a597] transition hover:text-[#6f6459]"
@@ -947,21 +1222,17 @@ export function OutlineWorkbench({
           canEdit={selectedNode !== undefined}
           canUndo={(slot.history?.past.length ?? 0) > 0}
           canRedo={(slot.history?.future.length ?? 0) > 0}
-          levels={levels}
-          level={level}
+          fold={foldControls}
           show={show}
           query={query}
           hits={hits}
           onAdd={onAdd}
+          onDelete={() => selectedNode !== undefined && requestDelete(selectedNode)}
           onIndent={() => selectedHere !== null && indentNode(selectedHere.id, selectedHere)}
           onOutdent={() => selectedHere !== null && outdentNode(selectedHere.id, selectedHere)}
           onMove={(direction) => selectedHere !== null && moveNode(selectedHere.id, direction, selectedHere)}
           onUndo={() => travel("undo")}
           onRedo={() => travel("redo")}
-          onLevel={(value) => {
-            setLevel(value);
-            setCollapsed(model.collapsedForLevel(present, value));
-          }}
           onShow={(key) => setShow((current) => ({ ...current, [key]: !current[key] }))}
           onQuery={(value) => {
             setQuery(value);
@@ -976,10 +1247,11 @@ export function OutlineWorkbench({
           )}
         </div>
         <div
+          ref={treeRef}
           role="tree"
           aria-label="故事线大纲"
           onKeyDown={onTreeKey}
-          className="min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-[calc(2.5rem+var(--collab-dock-space,0px))] @min-[480px]/outline:px-7"
+          className="relative min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-[calc(2.5rem+var(--collab-dock-space,0px))] @min-[480px]/outline:px-7"
         >
           {lines.length === 0 ? (
             <p className="max-w-[520px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">
@@ -993,10 +1265,25 @@ export function OutlineWorkbench({
                 return (
                   <section key={line.id} aria-label={line.title} className={grouped ? "mb-8" : ""}>
                     {lineHeader(line, grouped)}
-                    {!folded && <div>{lineBody(line)}</div>}
+                    {!folded && <div data-outline-body={line.id}>{lineBody(line)}</div>}
                   </section>
                 );
               })}
+            </div>
+          )}
+          {drag?.line != null && (
+            // 插入线：左端缩进到将要落下的那一层，旁边一句话说清会变成什么。
+            <div
+              aria-hidden="true"
+              data-drop-line=""
+              className="pointer-events-none absolute z-20"
+              style={{ top: drag.line.top - 1, left: drag.line.left, width: drag.line.width }}
+            >
+              <div className="h-[2px] rounded-full bg-[#b87819]" />
+              <span className="absolute -left-[5px] -top-[4px] h-[10px] w-[10px] rounded-full border-2 border-[#b87819] bg-[#fffdf9]" />
+              <span data-drop-label="" className="absolute bottom-2 left-1 whitespace-nowrap rounded-md bg-[#3b2f24] px-2 py-0.5 text-[12px] text-[#fbecd0] shadow-[0_4px_12px_rgba(59,47,36,0.25)]">
+                {drag.line.label}
+              </span>
             </div>
           )}
         </div>
@@ -1007,7 +1294,7 @@ export function OutlineWorkbench({
         className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-5 @min-[480px]:pt-5"
       >
         {selectedNode !== undefined ? (
-          renderDetails({ work, node: selectedNode, edit, onDelete: deleteNode })
+          <OutlineDetails work={work} node={selectedNode} number={nodeNumber(work, selectedNode.id)} edit={edit} onDelete={requestDelete} />
         ) : (
           <div className="rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 p-6 text-[13px] leading-6 text-[#a0958a]">
             点大纲里的一个节点，这里显示它的详情。
@@ -1017,5 +1304,38 @@ export function OutlineWorkbench({
     </div>
   );
 
-  return <RowCtx.Provider value={rowCtx}>{frame({ rail, pane })}</RowCtx.Provider>;
+  const dragged = drag === null ? undefined : model.findNode(present, drag.id);
+  const draggedBelow = dragged === undefined ? 0 : model.subtreeIds(present, dragged.id).size - 1;
+
+  return (
+    <RowCtx.Provider value={rowCtx}>
+      {frame({ rail, pane })}
+      {drag !== null &&
+        dragged !== undefined &&
+        createPortal(
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-[80] flex max-w-[260px] items-center gap-2 rounded-xl bg-[#fffaf0]/95 px-3 py-1.5 text-[13px] text-[#403a35] shadow-[0_10px_26px_rgba(73,58,43,0.18)] ring-1 ring-[#d9b77a]/70"
+            style={{ left: drag.x + 14, top: drag.y + 12 }}
+          >
+            <span className="tabular-nums text-[12px] text-[#a3907c]">{nodeNumber(work, dragged.id)}</span>
+            <span className="min-w-0 truncate font-medium">{dragged.title || "未命名节点"}</span>
+            {draggedBelow > 0 && <span className="shrink-0 text-[12px] text-[#a0958a]">+{draggedBelow}</span>}
+          </div>,
+          document.body,
+        )}
+      {confirming !== null && (
+        <ConfirmDeleteDialog
+          title="删除节点"
+          message={model.deletePrompt(confirming.node, confirming.descendants)}
+          onCancel={() => setConfirming(null)}
+          onConfirm={() => {
+            const target = confirming.node;
+            setConfirming(null);
+            deleteNode(target);
+          }}
+        />
+      )}
+    </RowCtx.Provider>
+  );
 }
