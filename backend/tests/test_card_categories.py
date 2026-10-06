@@ -301,6 +301,19 @@ def test_unknown_category_ids_are_404(seeded: Path) -> None:
     assert client.delete("/card-categories/nope").status_code == 404
 
 
+def test_one_patch_renames_and_rewrites_the_template_together(seeded: Path) -> None:
+    """同一个 `PATCH` 里改名、改模板两样都给：两样都落（不是改了名就不管模板），卡跟着改名。"""
+    client = TestClient(create_app(seeded))
+    person = next(row for row in _categories(client, "concept") if row["name"] == "人物")
+    revision = client.get("/work").json()["revision"]
+    response = client.patch(f"/card-categories/{person['id']}", json={"name": "角色", "template": "籍贯：\n性情："})
+    assert response.json() == {"revision": revision + 1}
+    assert next(row for row in _categories(client) if row["id"] == person["id"]) == {
+        **person, "name": "角色", "template": "籍贯：\n性情：",
+    }
+    assert {item["id"]: item["type"] for item in client.get("/work").json()["concepts"]}["k1"] == "角色"
+
+
 def test_edit_the_template_alone(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     person = next(row for row in _categories(client, "concept") if row["name"] == "人物")
@@ -329,6 +342,25 @@ def test_delete_a_category_nobody_uses(seeded: Path) -> None:
     created = client.post("/card-categories", json={"kind": "relation", "name": "师门"}).json()
     assert client.delete(f"/card-categories/{created['id']}").json()["cleared"] == 0
     assert _names(client, "relation") == []
+
+
+def test_the_list_puts_concepts_first_then_relations_each_by_the_order_the_author_set(seeded: Path) -> None:
+    """清单先后：概念那一串在前、关系那一串在后，各按作者排的先后（`position`），不按建的先后——`GET /work`、`GET /card-categories`
+    两条都是这一份。夹具里两类都有分类、建的时候两类交错着建，两类都挪过先后。"""
+    client = TestClient(create_app(seeded))
+    for kind, name in (("relation", "师门"), ("concept", "官职"), ("relation", "宿敌"), ("relation", "同僚")):
+        assert client.post("/card-categories", json={"kind": kind, "name": name}).status_code == 200
+    concept_ids = [row["id"] for row in _categories(client, "concept")]
+    relation_ids = [row["id"] for row in _categories(client, "relation")]
+    assert client.put("/card-categories/order", json={"kind": "concept", "ids": concept_ids[::-1]}).status_code == 200
+    assert client.put("/card-categories/order", json={"kind": "relation", "ids": [relation_ids[2], relation_ids[0], relation_ids[1]]}).status_code == 200
+    expected = [
+        ("concept", "官职", 0), ("concept", "地点", 1), ("concept", "物件", 2), ("concept", "势力", 3), ("concept", "人物", 4),
+        ("relation", "同僚", 0), ("relation", "师门", 1), ("relation", "宿敌", 2),
+    ]
+    listed = client.get("/card-categories").json()["cardCategories"]
+    assert [(row["kind"], row["name"], row["position"]) for row in listed] == expected
+    assert client.get("/work").json()["cardCategories"] == listed
 
 
 def test_reorder_one_kind(seeded: Path) -> None:
@@ -663,6 +695,24 @@ def test_retype_only_touches_the_initial_text_not_the_snapshots(seeded: Path, mo
     item = _retype(seeded, monkeypatch, "retype-snapshots", "k1", "官员")
     assert item["payload"] == {"cardType": "官员", "description": "品级："}
     assert set(item["payload"]) <= {"cardType", "value", "description"}
+
+
+def test_a_relation_removal_records_the_value_in_its_base(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """提议删关系，记下的 `base` 总带 `value` 那一格，线上没写字的也带（空串）：前端拿「`base` 里有没有 `value` 这个键」分辨
+    迁移之前记的老提议（那时 `type` 是线上的字），缺了这一格新提议会被当成老的读、判成「已变」。走产品入口（`agent.dispatch`）。"""
+    client = TestClient(create_app(seeded))
+    assert client.post("/relations", json={"id": RELATION_A, "aId": "k1", "bId": "k3", "type": "持有", "value": ""}).status_code == 200
+    _dispatch(seeded, monkeypatch, "remove-base", [
+        ("propose_relation", _relation_args(action="remove", id="rel1")),
+        ("propose_relation", _relation_args(action="remove", id=RELATION_A)),
+    ])
+    bases = {item["target"]["id"]: item["base"] for item in list_items(seeded) if item["kind"] == "relation.remove"}
+    assert bases["rel1"] == {
+        "exists": True, "id": "rel1", "a_id": "k1", "b_id": "k5", "type": "", "value": "怀疑",
+        "description": "沈砚只见过墨点，还不知道有这个人。",
+    }
+    assert "value" in bases[RELATION_A] and bases[RELATION_A]["value"] == ""
+    assert bases[RELATION_A]["type"] == "持有"
 
 
 def test_changing_a_relation_value_is_a_card_fields_proposal_without_template(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
