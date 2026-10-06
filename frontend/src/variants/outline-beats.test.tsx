@@ -1,6 +1,7 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { ChangeItemView } from "../api/writes";
+import { reloadAppearanceStore } from "../appearance";
 import type { Work } from "../types";
 import { work } from "../fixture";
 import { isUnlocatable, liveTargetOf } from "../liveTarget";
@@ -284,5 +285,77 @@ describe("大纲 · 当前章的节拍 · live", () => {
       // 未拆的信 → 拆开的信：删「未」、加「开」，「拆」「的信」没动。
       expect(parts).toEqual(["removed:未", "added:开"]);
     }
+  });
+});
+
+/**
+ * 「显示节拍」勾选框（作者 10-06：「卷与章」那条快速道「上方加个勾选框，显示节拍」）。一个开关管整页三处（章树、章卡、章纲单编那一条，
+ * CONTROL 定：免得关了左边、右边还在），缺省勾着，作者的选择记在外观设置里（`appearance.ts` 的 `outlineBeats`）。live 正画着这一章
+ * 节拍的影子时不勾也临时列出来，live 一收回到作者的选择。
+ */
+describe("大纲 · 「显示节拍」勾选框", () => {
+  const box = () => within(rail()).getByRole("checkbox", { name: "显示节拍" }) as HTMLInputElement;
+  /** 三处各列了几份（章纲单编那一条要先开单编才在）。 */
+  const shown = () => ({ rail: lists("rail").length, card: lists("card").length });
+  const stripShown = () => {
+    fireEvent.click(screen.getByRole("button", { name: "展开第3章全屏编辑" }));
+    const count = lists("strip").length;
+    const label = screen.queryByText("本章节拍") !== null;
+    fireEvent.click(screen.getByRole("button", { name: "退出第3章全屏编辑" }));
+    return { count, label };
+  };
+
+  it("缺省勾着：章树、章卡、章纲单编三处都列着", () => {
+    openOutline("c3");
+    expect(box().checked).toBe(true);
+    expect(shown()).toEqual({ rail: 1, card: 1 });
+    expect(stripShown()).toEqual({ count: 1, label: true });
+  });
+
+  /** 证伪：勾选框只管左栏（章卡、单编那两处不认它）——红在 `card` 那一格。 */
+  it("取消勾选：三处一起没了；再勾上，三处一起回来", () => {
+    openOutline("c3");
+    fireEvent.click(box());
+    expect(box().checked).toBe(false);
+    expect(shown()).toEqual({ rail: 0, card: 0 });
+    expect(stripShown()).toEqual({ count: 0, label: false });
+    fireEvent.click(box());
+    expect(shown()).toEqual({ rail: 1, card: 1 });
+    expect(stripShown()).toEqual({ count: 1, label: true });
+  });
+
+  /** 证伪：不记住（只在组件里记）——红在重新挂上之后那一句。 */
+  it("记得住：取消勾选之后刷新（重新读一遍存下的外观设置、重新挂上）还是不列", () => {
+    openOutline("c3");
+    fireEvent.click(box());
+    cleanup();
+    reloadAppearanceStore();
+    openOutline("c3");
+    expect(box().checked).toBe(false);
+    expect(shown()).toEqual({ rail: 0, card: 0 });
+  });
+
+  /** 证伪：live 时不临时显示（只认勾选框）——红在 pick 之后那一句。 */
+  it("live 正画着这一章节拍的影子：不勾也临时列出来（勾选框照旧不勾）；live 一收，回到不列", () => {
+    openOutline("c3");
+    fireEvent.click(box());
+    expect(shown()).toEqual({ rail: 0, card: 0 });
+    pick(
+      item({
+        id: "br9",
+        kind: "beat.remove",
+        target: { beatId: "b5" },
+        payload: { beatId: "b5" },
+        base: { chapterId: "c3", title: "未拆的信" },
+      }),
+    );
+    backToOutline();
+    expect(shown()).toEqual({ rail: 1, card: 1 });
+    expect(rowIn("card", "b5").dataset.liveMark).toBe("removed");
+    expect(box().checked).toBe(false);
+
+    act(() => session().liveExit());
+    expect(shown()).toEqual({ rail: 0, card: 0 });
+    expect(box().checked).toBe(false);
   });
 });

@@ -147,13 +147,10 @@ describe("创作页 → 故事计划 · 跳到那一段纲目", () => {
     jumpTo("去故事计划改「第1章 入司」的章纲");
 
     /*
-      到的是故事计划页的「卷与章」那一格。~~从前认的是那一格抬头里那句说明~~——2026-09-20
-      作者让删掉了那句话（「删除这个描述」），所以改认那一格抬头上的**标题**。
-      顶栏上还有一颗同名的按钮（就是点它进来的），所以要排掉按钮里的那一个。
+      到的是故事计划页「大纲」那一格（`volumes-surface`）。~~从前认那一格抬头里那句说明~~（09-20 删了），~~后来认抬头上的「大纲」标题~~
+      ——那一条抬头作者 10-06 整条去掉了（「去掉这一栏」），改认那一格本身。
     */
-    expect(
-      screen.getAllByText("大纲").filter((node) => node.closest("button") === null),
-    ).toHaveLength(1);
+    expect(screen.getByTestId("volumes-surface")).toBeInTheDocument();
     expect(document.activeElement).toBe(box("章纲 · 第1章 入司"));
     expect(box("章纲 · 第1章 入司").value).toBe(work.chapters[0].outline);
   });
@@ -536,7 +533,7 @@ describe("上下文清单 · ＋ 添加大纲", () => {
  * **删的是那一句，不是那一条抬头**：小标题留着（没有它这一栏顶上就没有落款了），
  * 也没有补一句新的说明文字顶替它。
  */
-describe("故事计划 · 大纲 · 抬头上只剩标题", () => {
+describe("故事计划 · 大纲 · 顶上那一条抬头", () => {
   it("那句说明不在屏幕上了", () => {
     openOutlinePane();
 
@@ -548,18 +545,18 @@ describe("故事计划 · 大纲 · 抬头上只剩标题", () => {
     expect(screen.queryByText(/只给第一行的预览/)).toBeNull();
   });
 
-  it("「大纲」那个标题还在", () => {
+  /*
+    ~~「『大纲』那个标题还在」~~（反向对照：当时只删那一句、留着抬头）——作者 10-06 在这一页上圈了那一条抬头：「去掉这一栏」，整条
+    去掉了。反过来问：「大纲」小标题、全书「N 字」都不在那个位置了。
+  */
+  it("顶上那一条抬头整条去掉了：「大纲」小标题、全书「N 字」都不在那一格里", () => {
     openOutlinePane();
-
-    /*
-     * 反向对照。只写上面那两句 `null` 的话，「把整条抬头删掉」也是绿的——而作者要删的
-     * 只是那一句。取的是这一格自己那一条抬头里的那个标题：顶栏上还有一颗同名的按钮
-     * （刚才就是点它进来的），所以按 `heading`/`button` 的角色区分不开，这里认的是
-     * **不是按钮的那一个**。
-     */
-    const titles = screen
-      .getAllByText("大纲")
-      .filter((node) => node.closest("button") === null);
-    expect(titles).toHaveLength(1);
+    const surface = screen.getByTestId("volumes-surface");
+    // 「大纲」这两个字只剩视图切换那一颗按钮（不在这一格里）。
+    expect(within(surface).queryByText("大纲")).toBeNull();
+    const total = work.chapters.reduce((sum, chapter) => sum + manuscriptCharacterCount(chapter.text, 0, chapter.text.length), 0);
+    expect(within(surface).queryByText(`${total} 字`)).toBeNull();
+    // 这一格最上面直接是快速道那一行（左边「卷与章」），不是一条抬头。
+    expect(surface.firstElementChild?.querySelector('aside[aria-label="卷与章"]')).not.toBeNull();
   });
 });

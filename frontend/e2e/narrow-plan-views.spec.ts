@@ -264,11 +264,7 @@ async function checkAt(page: Page, layout: Layout) {
     expect(seen.clipped, `${where}：按钮上的字被截了`).toEqual([]);
     expect(seen.hit, `${where}：正中打不到这一块的内容`).toBe(true);
     await checkArrangement(page, view, seen.width, where);
-    if (view.name === "大纲" && layout.swapped) {
-      // 「大纲 · N 字」那条抬头换过去在右边那一格顶上：放不下就折行，不横着溢出。
-      const head = page.getByTestId("volumes-surface").locator(":scope > div").first();
-      expect(await head.evaluate((el) => el.scrollWidth <= el.clientWidth + 1), where).toBe(true);
-    }
+    // ~~「大纲 · N 字」那条抬头换过去在右边那一格顶上：放不下就折行~~——那一条作者 10-06 去掉了（「去掉这一栏」）。
     if (layout.swapped && layout.width === 480 && view.page === "plan") await shoot(page, `${view.name}-480.png`);
     if (layout.swapped && layout.width === 360 && view.name === "故事线") await shoot(page, "故事线-360.png");
   }

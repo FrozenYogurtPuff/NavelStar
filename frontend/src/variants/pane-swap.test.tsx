@@ -286,7 +286,8 @@ async function goToSurface(label: "创作" | "故事计划" | "世界观") {
 function isSwappedGrid(row: HTMLElement) {
   expect(row.style.display).toBe("grid");
   expect(row.style.gridTemplateColumns).toBe(`auto minmax(0, 1fr) var(${PANE_RIGHT_WIDTH_VAR}, 50vw)`);
-  expect(row.style.gridTemplateAreas).toBe('"rail collab head" "rail collab center"');
+  // ~~两行，顶上一行给大纲的抬头（`head`）~~：那一条 10-06 去掉了，一行到底。
+  expect(row.style.gridTemplateAreas).toBe('"rail collab center"');
   expect(collab().style.gridArea).toBe("collab");
 }
 
@@ -344,13 +345,12 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     expect(cellOf(main)).toBe("center");
     flattenedUpTo(main.closest<HTMLElement>('[data-swap-cell="center"]')!, row);
 
-    // 大纲：「卷与章」那条左栏留在左边，「大纲 · N 字」抬头在右边那一格顶上，下面那一块是右边那一格。
+    // 大纲：「卷与章」那条左栏留在左边，下面那一块是右边那一格（~~「大纲 · N 字」抬头在右边那一格顶上~~：10-06 去掉了）。
     fireEvent.click(screen.getByRole("button", { name: "大纲" }));
     const volumesRail = screen.getByRole("complementary", { name: "卷与章" });
     expect(cellOf(volumesRail)).toBe("rail");
     flattenedUpTo(volumesRail, row);
     expect(cellOf(screen.getByTestId("volumes-list-scroll"))).toBe("center");
-    expect(cellOf(within(screen.getByTestId("volumes-surface")).getByText("大纲"))).toBe("head");
 
     // 时间轴：清单 320 宽留在左边，详情是右边那一格。
     fireEvent.click(screen.getByRole("button", { name: "时间轴" }));

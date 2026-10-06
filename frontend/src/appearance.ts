@@ -175,6 +175,12 @@ export type Appearance = {
    * 出现的卡片」）。记住作者的选择（order-fe-card-categories）：同栏宽、换位置，跟着人走、不跟着书走。缺省不勾（列全部，同原来的「概念 / 关系」两格）。
    */
   worldNowOnly: boolean;
+  /**
+   * 故事计划「大纲」页列不列当前章的节拍（作者 10-06：「卷与章」那条快速道上方「加个勾选框，显示节拍」）。一个开关管整页三处——左边
+   * 章树、右边章卡、章纲单编抬头底下那一条（CONTROL 定：免得作者关了左边、右边还在）。缺省 `true`（保持原来的样子）。跟着人走、不跟着
+   * 书走，同栏宽和换位置。
+   */
+  outlineBeats: boolean;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -190,6 +196,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   panesSwapped: false,
   rightWidthSwapped: null,
   worldNowOnly: false,
+  outlineBeats: true,
 };
 
 /*
@@ -313,6 +320,8 @@ function sanitize(raw: unknown): Appearance {
         : DEFAULT_APPEARANCE.rightWidthSwapped,
     // 同 `panesSwapped`：只认 `true`，写坏了的值当缺省（列全部——少列了比多列了难发现）。
     worldNowOnly: value.worldNowOnly === true,
+    // 只认 `false`：缺省是列着，一个写坏了的值（字符串、数字）当没关——关错了比没关难找出路（同 `panesSwapped` 只认 `true`）。
+    outlineBeats: value.outlineBeats !== false,
   };
 }
 
@@ -358,7 +367,8 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.collabSplit === current.collabSplit &&
     next.panesSwapped === current.panesSwapped &&
     next.rightWidthSwapped === current.rightWidthSwapped &&
-    next.worldNowOnly === current.worldNowOnly
+    next.worldNowOnly === current.worldNowOnly &&
+    next.outlineBeats === current.outlineBeats
   ) {
     return;
   }
@@ -395,6 +405,15 @@ export function useWorldNowOnly(): boolean {
     subscribe,
     () => getAppearance().worldNowOnly,
     () => DEFAULT_APPEARANCE.worldNowOnly,
+  );
+}
+
+/** 只订阅「大纲页列不列节拍」这一位（`outlineBeats`）：大纲页是大组件，拖栏宽时别跟着每一帧重画（理由同 `usePanesSwapped`）。 */
+export function useOutlineBeatsShown(): boolean {
+  return useSyncExternalStore(
+    subscribe,
+    () => getAppearance().outlineBeats,
+    () => DEFAULT_APPEARANCE.outlineBeats,
   );
 }
 
