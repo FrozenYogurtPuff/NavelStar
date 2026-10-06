@@ -52,9 +52,12 @@ import {
   type LookupPlanNodeDescendantCount,
   type LookupTimePointTitle,
 } from "./toolSummary";
-import { useThreadProposals } from "./useThreadProposals";
+import { readThreadProposals, useThreadProposals } from "./useThreadProposals";
+import { countItems, deleteRoundMessage } from "./collabDelete";
+import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 import {
   AGENT_CHAT_URL,
+  deleteRound,
   loadStoredThread,
   makeChatFetch,
   NavelStarAgent,
@@ -140,6 +143,12 @@ export type CollabThreadProps = {
    * 今天听的是「＋ 新对话」那颗按钮：回答中按不下去（换一条就是换 `key`，会把 runtime 连
    * 同正在跑的那一轮一起卸掉），一轮都没有时也按不下去（这一条本来就是新的）。
    */
+  /**
+   * 作者删掉了这一条里的一轮（作者 10-07）：那一轮提的几条提议跟着没了（`itemIds`），上层把它们从 live 队列、各处的清单里拿掉。
+   * `threadGone`：删的是这一条剩下的最后一轮——后端连整条对话一起删了（「空对话不应该出现」，`collab.delete_round`），上层回到目录、
+   * 换一条新的空对话。
+   */
+  onRoundDeleted?: (itemIds: readonly string[], threadGone: boolean) => void;
   onConversationState?: (state: {
     running: boolean;
     roundCount: number;
@@ -444,6 +453,7 @@ function PinnedThread({
   onStartNewThread,
   onAskContinuation,
   onConversationState,
+  onRoundDeleted,
   quote = "",
   onQuoteDismiss,
   onQuoteReveal,
@@ -861,7 +871,13 @@ function PinnedThread({
     [messages, contextRevision],
   );
   const storedRounds: readonly Round[] = stored?.kind === "ok" ? stored.rounds : [];
-  const rounds = mergeRounds(storedRounds, liveRounds);
+  /**
+   * 作者删掉的那几轮（按屏幕上的 id）：**原地藏掉，不重挂这一格**（作者 10-07 删一轮）。重挂能把库里那一份重读一遍，可它连
+   * runtime、输入框里打了一半的那句话一起卸掉；后端那边删干净了，下一轮发出去的历史里本来就没有它（历史只从协作库里取）。
+   */
+  const [deletedRounds, setDeletedRounds] = useState<ReadonlySet<string>>(() => new Set());
+  const allRounds = mergeRounds(storedRounds, liveRounds);
+  const rounds = deletedRounds.size === 0 ? allRounds : allRounds.filter((round) => !deletedRounds.has(round.id));
   // 报给上层：回答中、说过几轮。见 `onConversationState`。
   const roundCount = rounds.length;
   // 每次渲染赋一次值：发问那一刻读的是**此刻**屏幕上最后那一轮，不是某次渲染抄下来的一份。
@@ -982,6 +998,63 @@ function PinnedThread({
       failed,
     };
   });
+  /*
+   * 删一轮（作者 10-07：「thread里可以删除某一轮，也是删除x在右上角hover可见」）。
+   *
+   * 先问一句（CONTROL 定：删了找不回来）：这一轮提了几条提议、几条还没处理、有没有已经采纳进书里的（`collabDelete.ts` 的话）。数从
+   * 这一条的提议清单现读（同导航条那一份 `readThreadProposals`）；读不到的那几条只算进总数。
+   *
+   * 后端认的是**它那边的轮 id**，屏幕上本次会话跑出来的那几轮是 `live-N`（`rounds.ts`）——删之前认出来（`serverRoundIdOf`）。
+   */
+  const [deleting, setDeleting] = useState<{ round: Round; message: string; itemIds: string[] } | null>(null);
+  const [deleteNote, setDeleteNote] = useState<string | null>(null);
+  const askDeleteRound = async (round: Round) => {
+    if (round.running) return;
+    setDeleteNote(null);
+    const itemIds = [...new Set(round.tools.flatMap((tool) => (tool.proposedItemId === null ? [] : [tool.proposedItemId])))];
+    const statusOf = itemIds.length === 0 ? null : await readThreadProposals(threadId, proposalVersion).catch(() => null);
+    const message = deleteRoundMessage(countItems(itemIds.map((id) => ({ status: statusOf?.get(id) ?? null })), 1));
+    setDeleting({ round, message, itemIds });
+  };
+  /**
+   * 屏幕上这一轮在后端叫什么：库里读回来的那几轮就是它自己的 id；本次会话里跑出来的——提过提议的，提议那一组的 id 就是轮 id
+   * （`change_set.id = round_id`）；一条都没提的，重读一遍这条对话，在屏幕上还没有的那几轮里按作者那句话认，同一句问过几次的按时间
+   * 挨得最近的那一轮认。认不出（那一轮没存下——跑到一半、一条消息都没留下的那种）交 `null`：后端本来就没有它。读不到交 `"unreadable"`。
+   */
+  const serverRoundIdOf = async (round: Round): Promise<string | null | "unreadable"> => {
+    if (round.source === "stored") return round.id;
+    const fromSet = round.tools.find((tool) => tool.proposedItem?.setId)?.proposedItem?.setId;
+    if (fromSet !== undefined) return fromSet;
+    const fresh = await loadStoredThread(threadId);
+    if (fresh.kind === "absent") return null;
+    if (fresh.kind !== "ok") return "unreadable";
+    const shown = new Set(storedRounds.map((one) => one.id));
+    const candidates = fresh.rounds.filter((one) => !shown.has(one.id) && one.question === round.question);
+    if (candidates.length <= 1 || round.createdAt === null) return candidates[0]?.id ?? null;
+    const at = Date.parse(round.createdAt);
+    const distance = (one: Round) => (one.createdAt === null ? Number.POSITIVE_INFINITY : Math.abs(Date.parse(one.createdAt) - at));
+    return [...candidates].sort((a, b) => distance(a) - distance(b))[0].id;
+  };
+  const confirmDeleteRound = async () => {
+    const target = deleting;
+    setDeleting(null);
+    if (target === null) return;
+    const serverId = await serverRoundIdOf(target.round);
+    if (serverId === "unreadable") {
+      setDeleteNote("这条对话没能读回来，没有删。");
+      return;
+    }
+    const outcome = serverId === null ? ({ kind: "gone" } as const) : await deleteRound(threadId, serverId);
+    if (outcome.kind === "running" || outcome.kind === "failed") {
+      setDeleteNote(outcome.message);
+      return;
+    }
+    // 删成了（或者后端本来就没有它）：屏幕上藏掉；剩下一轮都没有了，后端已经连整条对话一起删了。
+    const left = rounds.filter((one) => one.id !== target.round.id).length;
+    setDeletedRounds((held) => new Set([...held, target.round.id]));
+    onRoundDeleted?.(target.itemIds, left === 0);
+  };
+
   const roundListRef = useRef<HTMLDivElement>(null);
   const jumps = useRoundJumps(roundListRef, railShown);
   /** 小卡上点「过程 · N 步」：跳过去并切到「过程」。一次点击一个新令牌，同一轮连点两次也切得动。 */
@@ -1154,6 +1227,20 @@ function PinnedThread({
                    规矩不变，换的只是字。 */
                 <p className="text-[13px] leading-5 text-[#a0958a]">当前无协作记录</p>
               )}
+            {deleteNote !== null && (
+              // 没删成（那一轮还在跑、连不上……）：说一句为什么，作者再按一次 × 就收掉。
+              <p role="alert" data-delete-note="" className="rounded-lg bg-[#f6ece6] px-3 py-2 text-[12px] leading-5 text-[#8a4b3c]">
+                没有删：{deleteNote}
+              </p>
+            )}
+            {deleting !== null && (
+              <ConfirmDeleteDialog
+                title="删除这一轮"
+                message={deleting.message}
+                onCancel={() => setDeleting(null)}
+                onConfirm={() => void confirmDeleteRound()}
+              />
+            )}
             <div className="flex items-start gap-1">
               <div ref={roundListRef} className="min-w-0 flex-1 space-y-3">
               {rounds.map((round, index) => {
@@ -1173,6 +1260,7 @@ function PinnedThread({
                     failure={last ? roundFailure : null}
                     processRequest={processRequest?.index === index ? processRequest.token : null}
                     onCardOrder={onCardOrder}
+                    onDelete={() => void askDeleteRound(round)}
                     onRetry={
                       last && roundFailure !== null
                         ? () => {

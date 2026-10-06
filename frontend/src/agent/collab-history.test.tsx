@@ -1470,8 +1470,9 @@ describe("空对话（⑤-3d）", () => {
   });
 
   /** 目录那一片里的行。抬头（三个筛选、「＋ 新对话」）不在这个滚动区里，所以这里数到的就是行。 */
+  // 每一行旁边那颗删除 ×（作者 10-07）也是按钮，不算一行。
   const indexRows = () => [
-    ...sidebar().querySelectorAll<HTMLElement>('[data-collab-scroll="index"] button'),
+    ...sidebar().querySelectorAll<HTMLElement>('[data-collab-scroll="index"] button:not([data-delete-thread])'),
   ];
   const currentRows = () =>
     indexRows().filter((one) => one.getAttribute("aria-current") === "true");

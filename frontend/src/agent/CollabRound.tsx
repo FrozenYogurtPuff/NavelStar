@@ -108,6 +108,12 @@ export type CollabRoundProps = {
    * 回复里的先后对不上。变了才报。
    */
   onCardOrder?: (itemIds: readonly string[]) => void;
+  /**
+   * 删掉这一轮（作者 10-07：「thread里可以删除某一轮，也是删除x在右上角hover可见」）：卡右上角一个 ×，指到这一张卡、或 Tab 落到卡里
+   * 任何一处时才出现，读屏名「删除这一轮」。按下去只是交上去——问一句、发请求、删完怎么收由画轮次列表的那一层管。
+   * 不传就不画；**这一轮还在跑也不画**（作者：「正在跑的那一轮（还在生成）不能删」，后端同样 409）。
+   */
+  onDelete?: () => void;
 };
 
 /**
@@ -353,6 +359,7 @@ export function CollabRound({
   processRequest = null,
   showFocus = false,
   onCardOrder,
+  onDelete,
 }: CollabRoundProps) {
   const [tab, setTab] = useState<RoundTab>("reply");
   /*
@@ -444,8 +451,20 @@ export function CollabRound({
         backgroundColor: flashing ? "#fbf0d9" : undefined,
         transition: "background-color 700ms ease",
       }}
-      className="rounded-xl border border-[#e6ddd1] bg-white px-3.5 pb-3 pt-2.5 shadow-[0_1px_2px_rgba(60,40,20,0.04)]"
+      className="group relative rounded-xl border border-[#e6ddd1] bg-white px-3.5 pb-3 pt-2.5 shadow-[0_1px_2px_rgba(60,40,20,0.04)]"
     >
+      {onDelete !== undefined && !round.running && (
+        <button
+          type="button"
+          aria-label="删除这一轮"
+          title="删除这一轮"
+          data-delete-round=""
+          onClick={onDelete}
+          className={DELETE_X_CLASS}
+        >
+          ×
+        </button>
+      )}
       {/*
         时间读不出来（旧记录、本次会话里还没配上发送时刻）就只写第几轮，不印一个猜的时间。
 
@@ -519,6 +538,14 @@ export function CollabRound({
     </article>
   );
 }
+
+/**
+ * 卡 / 行右上角那颗删除 ×（这一轮、目录里那一条对话，作者 10-07：「删除x在右上角，hover可见」）。平时 `opacity-0`，指到那一张卡 / 那一行
+ * （`group-hover`）、键盘落到那一张卡里任何一处（`group-focus-within`，Tab 到那一行时 × 也出现）、或者键盘落到它自己身上时才实。
+ * 两处一个样子，写一份。
+ */
+export const DELETE_X_CLASS =
+  "absolute right-1.5 top-1.5 z-10 grid h-6 w-6 place-items-center rounded-md text-[15px] leading-none text-[#a79b90] opacity-0 transition hover:bg-[#f2e0da] hover:text-[#a66060] focus-visible:opacity-100 group-hover:opacity-100 group-focus-within:opacity-100";
 
 // ---------------------------------------------------------------------------
 // 作者的话

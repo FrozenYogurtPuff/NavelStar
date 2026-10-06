@@ -278,6 +278,12 @@ class RevisionResponse(ResponseModel):
     revision: int
 
 
+class CollabDeleteResponse(ResponseModel):
+    """删一轮 / 删整条对话（`DELETE /agent/threads/{id}`、`…/rounds/{round_id}`）：删了几轮、几条提议。"""
+    deletedRounds: int
+    deletedItems: int
+
+
 class WritingRule(ResponseModel):
     id: str
     text: str

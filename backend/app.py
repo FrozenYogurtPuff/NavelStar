@@ -52,7 +52,14 @@ from .change_set import (
     PayloadNotEditable,
     revert_status,
 )
-from .collab import InvalidCollaborationHistoryError, load_thread
+from .collab import (
+    CollaborationNotFound,
+    InvalidCollaborationHistoryError,
+    RoundStillRunning,
+    delete_round,
+    delete_thread,
+    load_thread,
+)
 from .history import (
     ITEM_SOURCES,
     MAX_ITEM_ID_LENGTH,
@@ -157,6 +164,7 @@ from .response_models import (
     ChapterCascadeDeletionResponse,
     ChapterDeleteImpact,
     ChapterStructureChange,
+    CollabDeleteResponse,
     CollaborationSettingsResponse,
     ConceptDeleteImpact,
     DeleteImpact,
@@ -1500,6 +1508,36 @@ def create_app(default_package: str | Path | None = None, web_dir: str | Path | 
         if thread is None:
             raise HTTPException(status_code=404, detail="thread not found")
         return thread
+
+    # 删整条对话 / 删一轮（作者 10-07：「历史协作可以删除单轮，或删除整个thread」）。只动协作库：已采纳进书里的改动留在书里；规矩写在
+    # `collab.delete_round` 上头。不在 404；那一轮（或这条对话里某一轮）还在跑 409，detail 是给作者看的那句话。
+    @app.delete(
+        "/agent/threads/{thread_id}", response_model=None,
+        responses={200: {"model": CollabDeleteResponse}},
+    )
+    def delete_agent_thread(thread_id: str, package: str | None = None) -> dict[str, Any]:
+        selected = selected_package(package)
+        package_db_path(selected)
+        try:
+            return delete_thread(str(selected), thread_id)
+        except CollaborationNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RoundStillRunning as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+    @app.delete(
+        "/agent/threads/{thread_id}/rounds/{round_id}", response_model=None,
+        responses={200: {"model": CollabDeleteResponse}},
+    )
+    def delete_agent_round(thread_id: str, round_id: str, package: str | None = None) -> dict[str, Any]:
+        selected = selected_package(package)
+        package_db_path(selected)
+        try:
+            return delete_round(str(selected), thread_id, round_id)
+        except CollaborationNotFound as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except RoundStillRunning as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
 
     @app.get("/history", response_model=list[HistoryListEntry], responses={200: {"model": list[HistoryListEntry]}})
     def get_history(

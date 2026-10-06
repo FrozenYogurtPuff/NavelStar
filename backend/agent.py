@@ -80,7 +80,13 @@ from .change_set import (
     list_thread_items,
     validate_derived_from_item,
 )
-from .collab import load_history, save_round, thread_opening
+from .collab import (
+    clear_round_running,
+    load_history,
+    mark_round_running,
+    save_round,
+    thread_opening,
+)
 from .projection import point_ranks
 from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
@@ -1979,16 +1985,24 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
     adapter = _failure_logging_adapter(
         lambda error: log_run_failure(thread_id, round_id, model_name, error, secrets),
     )
-    with derived_from_item(derived_item_id):
-        response = await adapter.dispatch_request(
-            filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
-            instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
-            model_settings=model_settings, run_id=round_id,
-        )
+    # 这一轮从这里起「在跑」，流结束时划掉（`collab.running_rounds`）：删一轮 / 删整条对话要先问它——这一轮还没存进 `round`，它提的
+    # 提议却已经一条条写进库了。
+    mark_round_running(package, thread_id, round_id)
+    try:
+        with derived_from_item(derived_item_id):
+            response = await adapter.dispatch_request(
+                filtered_request, agent=_get_agent(), model=model, message_history=history, deps=deps,
+                instructions=instructions, on_complete=on_complete, conversation_id=thread_id,
+                model_settings=model_settings, run_id=round_id,
+            )
+    except BaseException:
+        clear_round_running(package, thread_id, round_id)
+        raise
     # Starlette's streaming response exposes the body iterator here; keep the
     # dependency-integration seam searchable for upgrades.
     original_body = getattr(response, "body_iterator", None)
     if original_body is None:
+        clear_round_running(package, thread_id, round_id)
         return response
 
     async def scoped_body():
@@ -2003,10 +2017,14 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
                     async for chunk in original_body:
                         yield chunk
             finally:
-                if not round_saved:
-                    partial = _this_round_messages(run_messages, round_id)
-                    if deps.tool_calls or partial:
-                        persist_round(partial)
+                try:
+                    if not round_saved:
+                        partial = _this_round_messages(run_messages, round_id)
+                        if deps.tool_calls or partial:
+                            persist_round(partial)
+                finally:
+                    # 存完（或这一轮什么都没留下）才算跑完：先划掉的话，「存」之前那一拍删整条对话，存下来又把它建回去。
+                    clear_round_running(package, thread_id, round_id)
 
     response.body_iterator = scoped_body()  # type: ignore[attr-defined]
     return response

@@ -20,7 +20,10 @@ import { STATUS_INK } from "../statusWords";
 import { Notice } from "./CollabThread";
 import { focusLabel } from "./focus";
 import type { LookupChapterName } from "./toolSummary";
-import { loadThreadList, type ThreadList, type ThreadSummary } from "./transport";
+import { deleteThread, loadThreadList, type ThreadList, type ThreadSummary } from "./transport";
+import { countItems, deleteThreadMessage, deleteThreadMessageUncounted } from "./collabDelete";
+import { DELETE_X_CLASS } from "./CollabRound";
+import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
 
 /**
  * 协作历史 —— 整本书的协作脉络在一处摊开。
@@ -147,6 +150,16 @@ export type CollabHistoryProps = {
   /** 目录上一次滚到哪儿；`null` = 本页还没进过目录（D60：再进目录回到这里）。 */
   directoryMemory: DirectoryMemory | null;
   onDirectoryMemory: (memory: DirectoryMemory) => void;
+  /**
+   * 正在跑一轮的那一条（`null` = 没有）：那一行不摆删除 ×（作者 10-07：「正在跑的那一轮（还在生成）不能删」；删整条要连它一起删，
+   * 后端同样 409）。
+   */
+  runningThreadId?: string | null;
+  /**
+   * 作者删掉了一整条对话（作者 10-07：「在最外部thread list中可以删除 thread」）：那条对话提的几条提议跟着没了（`itemIds`）。上层把
+   * 它们从 live 队列、清单里拿掉；删的是正开着的那一条的话，换一条新的空对话。目录自己原地重读。
+   */
+  onThreadDeleted?: (threadId: string, itemIds: readonly string[]) => void;
 };
 
 /** 目录记下的位置：滚到哪儿，以及当时是按哪一组条件（排法、筛选、当前章）排的。条件变了就不算数，重新贴顶。 */
@@ -342,8 +355,18 @@ export function CollabHistory({
   newThread,
   directoryMemory,
   onDirectoryMemory,
+  runningThreadId = null,
+  onThreadDeleted,
 }: CollabHistoryProps) {
   const [list, setList] = useState<ThreadList | null>(null);
+  /**
+   * 删掉一条之后**原地重读**目录和全书提议（不重挂这一片：重挂会先画一拍「正在读协作历史…」、滚到哪儿也跟着丢）。号一变，下面两个
+   * 读就再跑一遍；读回来之前屏幕上照旧是删之前那一份，删掉的那一行先在本地拿掉（`removed`）。
+   */
+  const [reload, setReload] = useState(0);
+  const [removed, setRemoved] = useState<ReadonlySet<string>>(() => new Set());
+  const [confirming, setConfirming] = useState<{ threadId: string; message: string; itemIds: string[] } | null>(null);
+  const [deleteNote, setDeleteNote] = useState<string | null>(null);
   /** `null` 还在读；`"failed"` 读砸了。 */
   const [proposals, setProposals] = useState<Proposals | "failed" | null>(null);
   // `now` 取一次就定住：相对时间读的那个「现在」在一次浏览里不该自己变。
@@ -368,7 +391,7 @@ export function CollabHistory({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [reload]);
 
   useEffect(() => {
     let alive = true;
@@ -378,7 +401,7 @@ export function CollabHistory({
     return () => {
       alive = false;
     };
-  }, []);
+  }, [reload]);
 
   const loaded = proposals === null || proposals === "failed" ? null : proposals;
   const awaiting = useMemo(
@@ -420,9 +443,54 @@ export function CollabHistory({
     现在由 `onEnter` 往上交，上层钉上它、回到正在说的那一条；这一片自己不再有第二种样子。
   */
 
+  /**
+   * 删一整条（作者 10-07）：先问一句，话里说清会一起没的——几轮、几条提议、几条还没处理、有没有已经采纳进书里的（`collabDelete.ts`）。
+   * 数从这一片手上的全书提议里数；那一份没读回来就不报数，只说「它们提的改动提议会一起删掉」。
+   */
+  const askDelete = (entry: ThreadSummary) => {
+    setDeleteNote(null);
+    const sets = loaded === null ? null : new Set(loaded.sets.filter((one) => one.threadId === entry.threadId).map((one) => one.id));
+    const items = loaded === null || sets === null ? [] : loaded.items.filter((one) => sets.has(one.setId));
+    setConfirming({
+      threadId: entry.threadId,
+      message:
+        loaded === null
+          ? deleteThreadMessageUncounted(entry.roundCount)
+          : deleteThreadMessage(countItems(items, entry.roundCount)),
+      itemIds: items.map((one) => one.id),
+    });
+  };
+  const confirmDelete = async () => {
+    const target = confirming;
+    setConfirming(null);
+    if (target === null) return;
+    const outcome = await deleteThread(target.threadId);
+    if (outcome.kind === "running" || outcome.kind === "failed") {
+      setDeleteNote(outcome.message);
+      return;
+    }
+    // 删成了（或者别处已经删了）：这一行先拿掉，再原地重读一遍目录和全书提议。
+    setRemoved((held) => new Set([...held, target.threadId]));
+    setReload((seen) => seen + 1);
+    onThreadDeleted?.(target.threadId, target.itemIds);
+  };
+  const shownThreads = removed.size === 0 ? list.threads : list.threads.filter((one) => !removed.has(one.threadId));
+
   return (
+    <>
+    {confirming !== null && (
+      <ConfirmDeleteDialog
+        title="删除这条对话"
+        message={confirming.message}
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => void confirmDelete()}
+      />
+    )}
     <Directory
-      threads={list.threads}
+      threads={shownThreads}
+      deletable={(entry) => entry.threadId !== runningThreadId}
+      onDelete={askDelete}
+      deleteNote={deleteNote}
       proposals={loaded}
       awaiting={awaiting}
       current={current}
@@ -438,6 +506,7 @@ export function CollabHistory({
       onBackToLive={onBackToLive}
       newThread={newThread}
     />
+    </>
   );
 }
 
@@ -467,8 +536,16 @@ function Directory({
   onEnter,
   onBackToLive,
   newThread,
+  deletable,
+  onDelete,
+  deleteNote,
 }: {
   threads: readonly ThreadSummary[];
+  /** 这一行摆不摆删除 ×（正在跑一轮的那一条不摆）。还没落库的「当前」那一行一律不摆：后端还没有它，删不了。 */
+  deletable: (entry: ThreadSummary) => boolean;
+  onDelete: (entry: ThreadSummary) => void;
+  /** 上一次删没删成（还在跑、连不上……）说的那句话；`null` = 没有。 */
+  deleteNote: string | null;
   /** `null` = 没读回来：筛选按不下去，小方块不画。 */
   proposals: Proposals | null;
   awaiting: ReadonlyMap<string, number>;
@@ -582,6 +659,7 @@ function Directory({
       marks={marks.get(entry.threadId) ?? []}
       when={relativeTime(entry.updatedAt, now)}
       onClick={open(entry)}
+      onDelete={entry !== pendingRow && deletable(entry) ? () => onDelete(entry) : undefined}
     />
   );
 
@@ -654,6 +732,11 @@ function Directory({
         {statuses === null && (
           <p className="mt-1 text-[11px] leading-4 text-[#a0958a]">提议的状态没读回来，三个筛选暂时用不了。</p>
         )}
+        {deleteNote !== null && (
+          <p role="alert" data-delete-note="" className="mt-1.5 rounded-lg bg-[#f6ece6] px-2.5 py-1.5 text-[12px] leading-5 text-[#8a4b3c]">
+            没有删：{deleteNote}
+          </p>
+        )}
       </header>
       <div
         ref={scrollRef}
@@ -706,6 +789,7 @@ function IndexRow({
   marks,
   when,
   onClick,
+  onDelete,
 }: {
   entry: ThreadSummary;
   kicker?: string;
@@ -714,14 +798,21 @@ function IndexRow({
   marks: readonly MarkState[];
   when: string | null;
   onClick: (event: ReactMouseEvent<HTMLButtonElement>) => void;
+  /**
+   * 删这一整条（作者 10-07：「在最外部thread list中可以删除 thread，删除x在右上角，hover可见」）。× 是这一行的**兄弟**，不是孩子
+   * （按钮套按钮 DOM 里不成立，同世界观页清单那一行）；不传就不摆。
+   */
+  onDelete?: () => void;
 }) {
   const empty = entry.firstMessage === null;
   return (
+    <div className="group relative" data-thread-row={entry.threadId}>
     <button
       type="button"
       onClick={onClick}
       aria-current={current ? "true" : undefined}
-      className={`block w-full rounded-lg px-2.5 py-2 text-left transition ${
+      // 右边留出 × 的位置：「当前」、红点不被它压住。
+      className={`block w-full rounded-lg py-2 pl-2.5 pr-8 text-left transition ${
         current ? "bg-white ring-1 ring-[#e6d8c2]" : "hover:bg-white/70"
       }`}
     >
@@ -754,5 +845,11 @@ function IndexRow({
         {when !== null && <span className="ml-auto shrink-0">{when}</span>}
       </span>
     </button>
+    {onDelete !== undefined && (
+      <button type="button" aria-label="删除这条对话" title="删除这条对话" data-delete-thread="" onClick={onDelete} className={DELETE_X_CLASS}>
+        ×
+      </button>
+    )}
+    </div>
   );
 }
