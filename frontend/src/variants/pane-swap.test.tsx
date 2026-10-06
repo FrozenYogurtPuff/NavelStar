@@ -334,10 +334,11 @@ describe("三页都换：故事计划页、世界观页的左栏留在最左边�
     isSwappedGrid(row);
     expect(rightVar(row)).toBe("700px");
 
-    // 故事线：那一条左栏 272 宽留在左边；主列 + 详情是右边那一格（格子里面那一层是「这一块」，按它的宽度排，`paneFit.ts`）。
+    // 故事线：那一条左栏留在左边；主列 + 详情是右边那一格（格子里面那一层是「这一块」，按它的宽度排，`paneFit.ts`）。
+    // ~~左栏 272 宽~~：2026-10-06 故事线换成竖向大纲，左栏只剩线的胶囊和建线框，收到 208（`VariantA` 的 `PlanWorkbench`）。
     const lines = screen.getByRole("complementary", { name: "故事线" });
     expect(cellOf(lines)).toBe("rail");
-    expect(lines.style.width).toBe("272px");
+    expect(lines.style.width).toBe("208px");
     flattenedUpTo(lines, row);
     const main = screen.getByRole("main");
     expect(cellOf(main)).toBe("center");

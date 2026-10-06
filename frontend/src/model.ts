@@ -526,6 +526,54 @@ export function moveSiblingNode(
   return withSiblingOrder(nodes, node.lineId, node.parentId, without);
 }
 
+/**
+ * 把一个节点连同整棵子树挪到 `lineId` 那条线、`parentId` 底下，排在兄弟 `afterId` 后面（`null` = 第一个）——和后端
+ * `POST /plan-nodes/{id}/move` 同一个说法（`api/writes.ts` 的 `movePlanNode`）。换线时子孙的 `lineId` 跟着换；离开的那一组、落进去
+ * 的那一组都从 0 连续编号。
+ *
+ * 挪不了就回 `null`，一个字节都不改：节点不在、父节点不在或不在那条线上、父节点是它自己或它的子孙、`afterId` 不是新那一组里的兄弟
+ * 或者就是它自己。拒绝的条件和后端那五条一一对上——前端先挡一遍，作者看见的是一句话，而不是一次 422。
+ */
+export function relocatePlanNode(
+  nodes: readonly PlanNode[],
+  nodeId: string,
+  target: { lineId: string; parentId: string | null; afterId: string | null },
+): PlanNode[] | null {
+  const node = nodes.find((item) => item.id === nodeId);
+  if (node === undefined) return null;
+  const subtree = new Set<string>([nodeId]);
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const item of nodes) {
+      if (item.parentId !== null && subtree.has(item.parentId) && !subtree.has(item.id)) {
+        subtree.add(item.id);
+        grew = true;
+      }
+    }
+  }
+  if (target.parentId !== null) {
+    if (subtree.has(target.parentId)) return null;
+    const parent = nodes.find((item) => item.id === target.parentId);
+    if (parent === undefined || parent.lineId !== target.lineId) return null;
+  }
+  const others = planSiblings(nodes, target.lineId, target.parentId).filter((item) => item.id !== nodeId);
+  let at = 0;
+  if (target.afterId !== null) {
+    if (target.afterId === nodeId) return null;
+    const after = others.findIndex((item) => item.id === target.afterId);
+    if (after < 0) return null;
+    at = after + 1;
+  }
+  const moved: PlanNode = { ...node, lineId: target.lineId, parentId: target.parentId };
+  const joined = [...others.slice(0, at), moved, ...others.slice(at)];
+  const relined = nodes.map((item) =>
+    item.id === nodeId ? moved : subtree.has(item.id) && item.lineId !== target.lineId ? { ...item, lineId: target.lineId } : item,
+  );
+  const left = planSiblings(relined, node.lineId, node.parentId).filter((item) => item.id !== nodeId);
+  return withSiblingOrder(withSiblingOrder(relined, node.lineId, node.parentId, left), target.lineId, target.parentId, joined);
+}
+
 /** Deletes a node and every descendant, then closes the sibling position gap. */
 export function removeNodeSubtree(
   nodes: readonly PlanNode[],

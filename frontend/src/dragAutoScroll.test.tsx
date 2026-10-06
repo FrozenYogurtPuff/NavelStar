@@ -6,7 +6,7 @@ import {
   AUTOSCROLL_EDGE,
   AUTOSCROLL_MAX_SPEED,
   autoScrollSpeed,
-} from "./beatDragAutoScroll";
+} from "./dragAutoScroll";
 import { PlainTextManuscript, type ManuscriptBeatBand } from "./PlainTextManuscript";
 import { manuscriptPoint } from "./test-setup";
 import type { BeatRangeUpdate, BeatTextRange } from "./types";

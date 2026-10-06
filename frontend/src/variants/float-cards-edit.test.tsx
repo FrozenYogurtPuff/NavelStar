@@ -143,10 +143,11 @@ describe("浮窗里改正文：写的是 session，同时挂着的主界面那�
       main: () => screen.getByRole("textbox", { name: "卷纲 · 卷一 · 青绫" }),
     },
     {
-      name: "计划节点正文（故事计划页的节点详情）",
+      name: "计划节点摘要（故事计划页的节点详情）",
       ref: { kind: "planNode", id: "n8" },
       field: "body",
-      main: () => screen.getByRole("textbox", { name: "节点正文" }),
+      // ~~「节点正文」~~：2026-10-06 故事线换成竖向大纲，详情栏那一框改叫「摘要」（作者定的词）。
+      main: () => screen.getByRole("textbox", { name: "摘要" }),
     },
     {
       name: "时间点说明（时间轴详情）",

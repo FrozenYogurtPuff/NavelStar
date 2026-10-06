@@ -1,3 +1,4 @@
+import { relocatePlanNode } from "../model";
 import type { NarrativeSpan, PlanNode, StoryLine, TextRef } from "../types";
 
 /**
@@ -387,29 +388,28 @@ export function samePlacement(a: Placement, b: Placement): boolean {
 }
 
 /**
- * 拖完落下：整棵子树挪到 `target`。换了线（「全部」视图里跨线拖）子孙的 `lineId` 跟着换——子节点认的是 `parentId`，线是整棵树一起的。
- * 不许落进自己的子孙里（那是一个环）。
+ * `target` 那个位置（那一组兄弟里排第几，不算它自己）换成挪节点接口要的说法：排在哪个兄弟后面（`null` = 排第一个）。
  */
-export function moveTo(draft: OutlineDraft, id: string, target: Placement): OutlineStep {
-  const node = findNode(draft, id);
-  if (node === undefined) return { refused: "missing" };
-  const subtree = subtreeIds(draft, id);
-  if (target.parentId !== null && subtree.has(target.parentId)) return { refused: "into-own-subtree" };
-  const left = siblingGroup(draft, node.lineId, node.parentId).filter((one) => one.id !== id);
+export function afterIdFor(draft: OutlineDraft, id: string, target: Placement): string | null {
   const base = siblingGroup(draft, target.lineId, target.parentId).filter((one) => one.id !== id);
   const at = Math.max(0, Math.min(target.position, base.length));
-  const joined = [...base.slice(0, at), node, ...base.slice(at)];
-  const sameGroup = node.lineId === target.lineId && node.parentId === target.parentId;
-  const moved = regroup(draft, sameGroup ? [joined] : [left, joined], {
-    [id]: { lineId: target.lineId, parentId: target.parentId },
+  return at === 0 ? null : base[at - 1].id;
+}
+
+/**
+ * 拖完落下：整棵子树挪到 `target`。换了线（「全部」视图里跨线拖）子孙的 `lineId` 跟着换——子节点认的是 `parentId`，线是整棵树一起的。
+ * 不许落进自己的子孙里（那是一个环）。挪的说法只有一份（`model.ts` 的 `relocatePlanNode`，会话的乐观更新也用它）。
+ */
+export function moveTo(draft: OutlineDraft, id: string, target: Placement): OutlineStep {
+  if (findNode(draft, id) === undefined) return { refused: "missing" };
+  if (target.parentId !== null && subtreeIds(draft, id).has(target.parentId)) return { refused: "into-own-subtree" };
+  const nodes = relocatePlanNode(draft.nodes, id, {
+    lineId: target.lineId,
+    parentId: target.parentId,
+    afterId: afterIdFor(draft, id, target),
   });
-  if (node.lineId === target.lineId) return { draft: moved };
-  return {
-    draft: {
-      ...moved,
-      nodes: moved.nodes.map((one) => (subtree.has(one.id) && one.id !== id ? { ...one, lineId: target.lineId } : one)),
-    },
-  };
+  if (nodes === null) return { refused: "missing" };
+  return { draft: { ...draft, nodes } };
 }
 
 /** 拖动时落点那一刻会变成什么：给插入线画在哪、写哪句话，和松手时挪到哪。 */

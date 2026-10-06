@@ -22,7 +22,7 @@ import {
   type LiveFaint,
 } from "./liveShadow";
 import { markClass } from "./diff";
-import { startAutoScroll } from "./beatDragAutoScroll";
+import { startAutoScroll } from "./dragAutoScroll";
 import {
   BACKGROUNDS,
   FONTS,
@@ -1549,7 +1549,7 @@ export function PlainTextManuscript({
   );
 
   /**
-   * 一次拖节拍期间，拖到正文滚动区上 / 下沿就跟着滚（`beatDragAutoScroll.ts`）；回一个「停」，拖动那一侧在收尾时调。
+   * 一次拖节拍期间，拖到正文滚动区上 / 下沿就跟着滚（`dragAutoScroll.ts`）；回一个「停」，拖动那一侧在收尾时调。
    * 滚的是正文自己这一层（`scrollRef`），不是整个页面。嵌在浮窗章卡里的那一份不自己滚、也没有节拍模式，不起。
    * 松手 / 取消由拖动那一侧收尾时停；另外这一个指针失去捕获、窗口失焦（拖到一半切走了，松手可能根本不回来）也停滚——只停滚，
    * 拖动本身照旧等松手。

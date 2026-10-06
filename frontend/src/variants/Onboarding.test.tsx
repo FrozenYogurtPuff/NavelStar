@@ -140,8 +140,9 @@ describe("空包开工引导", () => {
     await settleWrites();
     const lineId = requestsTo("/story-lines")[0].body.id;
 
+    // ~~「在第 1 个位置插入节点」那颗插入位~~：2026-10-06 故事线换成竖向大纲，空线上是「这条线还没有节点，从这里写第一个」。
     fireEvent.click(
-      screen.getByRole("button", { name: "在第 1 个位置插入节点" }),
+      screen.getByRole("button", { name: /这条线还没有节点/ }),
     );
     await settleWrites();
 

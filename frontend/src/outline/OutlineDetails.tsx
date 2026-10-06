@@ -197,9 +197,12 @@ export function OutlineDetails({
               return (
                 <span
                   key={`${span.from.chapterId}-${span.from.beatId}-${index}`}
+                  data-text-ref={own?.id}
                   className={`${REFS_TAG} group h-7 gap-1.5 pl-2 pr-1 text-[13px] ${refs.derived ? DERIVED : ""}`}
                 >
                   <Glyph name="file" className="text-[11px]" />
+                  {/* 第几处（「第 N 处对应时间」「删除第 N 处」说的就是这个数），只有一处也印。 */}
+                  <span className="tabular-nums opacity-60">{index + 1}.</span>
                   <button
                     type="button"
                     aria-label={`跳转到第 ${index + 1} 处对应正文`}
@@ -248,7 +251,7 @@ export function OutlineDetails({
           {refEditorOpen && (
             <div className="mt-3 space-y-2 rounded-xl bg-[#faf6ef] p-3 ring-1 ring-[#ebe2d6]">
               <div className="flex items-center justify-between">
-                <span className={label}>新加一处</span>
+                <span className={label}>新增一处对应正文</span>
                 <label className="flex cursor-pointer items-center gap-1.5 text-[12px] text-[#8d8176]">
                   <input
                     type="checkbox"
@@ -284,6 +287,14 @@ export function OutlineDetails({
                   <Chevron className="text-[#a79b8d]" />
                 </button>
               ))}
+              <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={toggleRefEditor}
+                className="rounded-lg bg-white px-3 py-2 text-[12.5px] text-[#756b62] ring-1 ring-[#e4ddd5] transition hover:ring-[#c69745]"
+              >
+                取消
+              </button>
               <button
                 type="button"
                 disabled={!draftFrom || (rangeMode && !draftTo)}
@@ -292,10 +303,11 @@ export function OutlineDetails({
                   edit.addTextRef(node.id, { from: draftFrom, to: rangeMode ? draftTo ?? draftFrom : draftFrom });
                   setRefEditorOpen(false);
                 }}
-                className="w-full rounded-lg bg-[#172c2a] py-2 text-[12.5px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:opacity-40"
+                className="flex-1 rounded-lg bg-[#172c2a] py-2 text-[12.5px] text-[#f6e7b0] transition hover:bg-[#22403c] disabled:opacity-40"
               >
-                添加这一处
+                添加对应正文
               </button>
+              </div>
             </div>
           )}
         </section>

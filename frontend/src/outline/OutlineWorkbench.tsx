@@ -11,24 +11,33 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import type { StoryLineDeleteImpact } from "../api/writes";
+import { startAutoScroll } from "../dragAutoScroll";
 import { ulid } from "../ids";
-import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, timeTitle } from "../model";
-import { useSession } from "../session";
+import { imeComposing } from "../ime";
+import { chapterLabel, derivedTextRefs, derivedTimeRange, nodeNumber, planNodeAtCaret, timeTitle } from "../model";
+import { useSession, type WriteRefusal } from "../session";
 import type { NarrativeSpan, PlanNode, StoryLine, TextRef, Work } from "../types";
+import { LAYER } from "../layers";
 import { Caret, Glyph, Kicker } from "../ui";
 import { ConfirmDeleteDialog } from "../variants/ConfirmDeleteDialog";
-import { NewStoryLineField } from "../variants/Onboarding";
+import { NewStoryLineField, NO_STORY_LINES_YET } from "../variants/Onboarding";
 import { DERIVED, REFS_TAG, TIME_TAG } from "./look";
 import { OutlineDetails } from "./OutlineDetails";
-import { commit, endTyping, redo, startHistory, undo, type FocusTarget, type OutlineHistory } from "./outlineHistory";
 import * as model from "./outlineModel";
-import { useDraftSlot } from "./prototype";
+import { endTyping, record, takeRedo, takeUndo, type FieldPatch, type FocusTarget, type TombstoneHold, type UndoState, type UndoStep } from "./undo";
+import { useUndoSlot } from "./undoSlot";
 
 /**
  * 故事计划页「故事线」那一格的大纲（作者 10-06：「变成纵向的……多层次缩进列表式样」，参考 Workflowy 的布局）。
  *
  * 作者定的四条：左栏胶囊「全部」显示所有线（每条线一个可折叠的顶层分组）、选一条只显示这一条；摘要在大纲里（Shift+回车）和详情栏
- * 里都能改；取消原来中间那排横向的「当前层」卡片；**先做原型**——这一版的改动只在页面内存里（`useDraftSlot`），不写盘。
+ * 里都能改；取消原来中间那排横向的「当前层」卡片；~~**先做原型**——这一版的改动只在页面内存里（`useDraftSlot`），不写盘。~~
+ *
+ * **正式版**（作者 10-06 试过原型第二版：「可以的，第二版没问题，可以先合并了」）：替换掉原来的故事线页，改的是书——每一下都走会话
+ * 那几条写入（建 `insertPlanNode`、改字 `updateNode`、删 `deletePlanNode`、同组换先后 `reorderPlanNode`、换上级 / 换线
+ * `movePlanNode`），失败照写入链的规矩整份回滚、挂一句人话。⌘Z 撤回发的是反向的真写入（`undo.ts`），删除的撤回照墓碑原样复原。选中
+ * 写回会话的 `nodeId`。
  *
  * 层级靠字重、颜色、缩进和竖向引导线说话，不是每项一张卡片。左边圆点按住拖（`startDrag`）：竖向定插在哪两行之间、横向定挂到哪一层，
  * 拖动时一条插入线说清会变成什么；旁边三角折叠 / 展开。
@@ -37,10 +46,12 @@ import { useDraftSlot } from "./prototype";
  * 「删除」（非空节点先问）；详情栏照大纲的设计语言重做（`OutlineDetails`），那一框叫「摘要」。
  *
  * 键盘照写字的手感（`onTitleKey` / `onSummaryKey`）：回车新建同级、Tab 缩进、Shift+Tab 提级、Shift+回车写摘要、Esc 退出编辑、
- * 退格删空节点、Alt/Option+↑↓ 挪、⌘Z 撤回。**中文输入法选字时按的回车 / Tab 一律不算**（`composing`）。
+ * 退格删空节点、Alt/Option+↑↓ 挪、⌘Z 撤回。**中文输入法选字时按的回车 / Tab 一律不算**（`imeComposing`）。
+ *
+ * ⌘Z 只在焦点在大纲这一块里时归大纲（`onPaneKey`）：正文、协作框、搜索框都有它们自己的撤回，不抢。
  */
 
-/** 详情栏写东西走的那几个口子。原型里接到内存里这一份；正式版接会话那一层（`session.updateNode` 等，签名一样）。 */
+/** 详情栏写东西走的那几个口子：接会话那一层（`session.updateNode` 等），中间过一道撤回记账和 live 只读。 */
 export type DetailsEdit = {
   updateNode: (nodeId: string, patch: Partial<Pick<PlanNode, "title" | "body" | "timePointId">>) => void;
   addTextRef: (nodeId: string, span: NarrativeSpan) => void;
@@ -60,9 +71,6 @@ const defaultFrame: OutlineFrame = ({ rail, pane }) => (
   </div>
 );
 
-/** 会话那边新建线的缺省色（`session.tsx` 的 `firstStoryLineColor`）。 */
-const NEW_LINE_COLOR = "#5b8def";
-
 /** 每一层往里缩多少：三角那一格 16 + 圆点那一格 18 = 34，再减一点让引导线正好落在上一层圆点的正下方。 */
 const INDENT = 26;
 
@@ -76,14 +84,6 @@ const TITLE_TONE = [
 const NUMBER_TONE = ["font-semibold text-[#a3907c]", "text-[#b0a091]", "text-[#bbad9f]", "text-[#c4b8ab]"];
 const BULLET_SIZE = [8, 7, 6, 6];
 const toneAt = <T,>(list: readonly T[], depth: number): T => list[Math.min(depth, list.length - 1)];
-
-/**
- * 输入法正在选字：这一下回车 / Tab 是给输入法的，不是给大纲的。`isComposing` 是标准说法；Safari 选字确认那一下 `compositionend`
- * 先到、`keydown` 后到，那时 `isComposing` 已经是 false，只剩 `keyCode` 229 说得出来。两条都认。
- */
-export function composing(event: KeyboardEvent): boolean {
-  return event.nativeEvent.isComposing || event.keyCode === 229;
-}
 
 const isMod = (event: KeyboardEvent) => event.metaKey || event.ctrlKey;
 
@@ -115,6 +115,10 @@ type RowContext = {
   endTyping: () => void;
   /** 正在被拖的那一个（拖过了起步那几像素才算）。它连同子树压淡。 */
   dragId: string | null;
+  /** 正文光标所在那一段对应的节点（`planNodeAtCaret`，只认唯一的那一个）：那一行常驻一道竖线。 */
+  caretNodeId: string | null;
+  /** live mode 正画着影子：大纲只读。 */
+  locked: boolean;
   startDrag: (row: model.OutlineRow, event: ReactPointerEvent<HTMLElement>) => void;
 };
 
@@ -166,15 +170,28 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
     >
       <div
         data-outline-row={node.id}
+        // 行本身可以拿焦点（不进 Tab 顺序）：点在行上、Esc 退出编辑之后，键盘还在大纲里，⌘Z 归大纲。
+        tabIndex={-1}
+        aria-current={ctx.caretNodeId === node.id ? "true" : undefined}
         onMouseDown={(event) => {
           // 点在行上（不是点进字里）：选中这个节点，详情栏跟过来；不进编辑。
           if (event.target instanceof HTMLTextAreaElement) return;
           ctx.select(node.id);
         }}
-        className={`group/row relative flex items-start rounded-lg pr-2 transition-colors ${
+        className={`group/row relative isolate flex items-start rounded-lg pr-2 outline-none transition-colors ${
           selected ? "bg-[#fbf0d9] shadow-[inset_0_0_0_1px_rgba(214,170,94,0.35)]" : ctx.dragId === null ? "hover:bg-[#f1ebe3]" : ""
         } ${matched ? "" : "opacity-45"}`}
       >
+        {/*
+          正文光标所在那一段对应的就是这个节点（原来那棵节点树上的那一道，搬过来）：一层浅罩子 + 左边一道竖线。和选中是两件事——选中
+          是作者点出来的（琥珀底），这一道说的是「你正写的那一段在这儿」，两者能落在同一行上，所以不动这一行的底色，另画一层。
+        */}
+        {ctx.caretNodeId === node.id && (
+          <>
+            <span aria-hidden="true" className="pointer-events-none absolute inset-0 -z-10 rounded-lg bg-[#172c2a]/[0.045]" />
+            <span aria-hidden="true" data-testid="caret-rail" className="pointer-events-none absolute inset-y-1.5 left-0 w-[3px] rounded-full bg-[#172c2a]" />
+          </>
+        )}
         <button
           type="button"
           tabIndex={-1}
@@ -217,6 +234,7 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
               value={node.title}
               placeholder="新节点"
               spellCheck={false}
+              readOnly={ctx.locked}
               onFocus={() => ctx.select(node.id)}
               onBlur={ctx.endTyping}
               onChange={(event) => ctx.onTitleChange(node.id, event.target.value)}
@@ -251,6 +269,7 @@ function OutlineRowView({ row }: { row: model.OutlineRow }) {
               ref={(element) => ctx.register(node.id, "body", element)}
               aria-label={`${number} 摘要`}
               value={node.body}
+              readOnly={ctx.locked}
               placeholder="写几句摘要……（Shift+回车回到标题，Esc 退出）"
               onChange={(event) => ctx.onSummaryChange(node.id, event.target.value)}
               onKeyDown={(event) => ctx.onSummaryKey(row, event)}
@@ -506,9 +525,6 @@ function Toolbar({
 
 /** 拖动起步前要挪过几个像素：少于这个算点一下（选中），不算拖。 */
 const DRAG_THRESHOLD = 4;
-/** 贴着大纲上 / 下沿多宽开始自动滚，最快每帧滚几个像素。 */
-const EDGE_ZONE = 56;
-const EDGE_SPEED = 16;
 
 /** 一次拖动的现场：指针在哪、从哪按下去的、过没过起步那几像素。放在 ref 里，指针每动一下不必重渲。 */
 type DragLive = {
@@ -520,6 +536,8 @@ type DragLive = {
   started: boolean;
   x: number;
   y: number;
+  /** 贴边自动滚的「停」（`dragAutoScroll.ts`），起步之后才有。 */
+  stopScroll: (() => void) | null;
 };
 
 /** 屏幕上要画的那一份：落点、插入线在大纲里的位置（相对滚动内容）、那一句话。 */
@@ -531,24 +549,51 @@ type DragView = {
   line: { top: number; left: number; width: number; label: string } | null;
 };
 
+/** live mode 正画着影子时，大纲上按下去的那一下说这一句（作者 10-06：画着影子时大纲只读）。 */
+export const OUTLINE_LOCKED = "live mode 正在看提议，大纲先不能改；退出 live mode 再改。";
+
+/**
+ * 删一条故事线之前，先把代价摆到作者眼前。从原来那一页（`VariantA` 的故事线页，10-06 换成大纲）原样搬来。
+ *
+ * 版式照删章那一处（`VolumesWorkbench` 的 `confirmDeleteChapter`）：标题、空行、「会受影响：」、缩进两格的那几行数、空行、一句收尾。
+ * **只念两个数，而且 0 的那一行不印**：节点是 0 的时候对应必然也是 0，两行一起印等于把同一句话说两遍。两个数都是 0（空线）就明说。
+ * `impact` 是 `null` 表示这一次没能算出来（预检读失败）：不许当成 0 放行，也不拦住不让删——摆确认，在这一格里明说这次没算出来。
+ */
+export function confirmDeleteLine(title: string, impact: StoryLineDeleteImpact | null): boolean {
+  const counted =
+    impact === null
+      ? null
+      : [
+          impact.planNodes > 0 ? `  ${impact.planNodes} 个计划节点会跟着删掉` : null,
+          impact.textRefs > 0 ? `  ${impact.textRefs} 处对应正文会消失` : null,
+        ].filter((line): line is string => line !== null);
+  const affected =
+    counted === null ? ["  这次没能算出来会带走多少东西。"] : counted.length === 0 ? ["  这条线上还没有节点。"] : counted;
+  return window.confirm(
+    [`删除「${title}」？`, "", "会受影响：", ...affected, "", "正文本身不删，消失的是节点与正文之间的那条对应。"].join("\n"),
+  );
+}
+
+const refusal = (why: string): WriteRefusal => ({ why, wait: false });
+
 export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFrame }) {
   const session = useSession();
-  const slot = useDraftSlot();
-  const seed = useMemo<model.OutlineDraft>(
-    () => ({ lines: session.planWork.lines, nodes: session.planWork.nodes }),
-    [session.planWork.lines, session.planWork.nodes],
-  );
-  /*
-    最新的那一份历史。一次按键里可能连着改两回（打字之后马上回车、详情栏选完时间点又回调），读渲染那一拍的 `slot.history` 会读到旧的
-    ——第二回把第一回盖掉。每次改完先写进这里，再交给 React。
-  */
-  const latest = useRef<OutlineHistory | null>(slot.history);
-  latest.current = slot.history;
-  const seedRef = useRef(seed);
-  seedRef.current = seed;
-  const present = slot.history?.present ?? seed;
-  const work = useMemo<Work>(() => ({ ...session.planWork, lines: present.lines, nodes: present.nodes }), [session.planWork, present]);
+  const work = session.planWork;
+  const present = useMemo<model.OutlineDraft>(() => ({ lines: work.lines, nodes: work.nodes }), [work.lines, work.nodes]);
   const lines = model.linesInOrder(present);
+  const locked = session.liveLocked;
+
+  /*
+    撤回那一叠（`undo.ts`）。最新的一份先写进 ref 再交给 React：一次按键里可能连着记两步（打完字马上回车），读渲染那一拍的会读到旧的。
+  */
+  const undoSlot = useUndoSlot(work.packageName);
+  const undoRef = useRef<UndoState>(undoSlot.state);
+  undoRef.current = undoSlot.state;
+  const setUndo = (next: UndoState) => {
+    undoRef.current = next;
+    undoSlot.set(next);
+  };
+  const remember = (step: UndoStep, typing: string | null = null) => setUndo(record(undoRef.current, step, typing));
 
   const [lineFilter, setLineFilter] = useState<string | null>(null);
   const [fold, setFold] = useState<model.FoldState>(() => ({ nodes: new Set(), lines: new Set() }));
@@ -557,15 +602,19 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const [show, setShow] = useState<Show>({ summary: true, time: true, refs: true });
   const [query, setQuery] = useState("");
   const [pinned, setPinned] = useState<ReadonlySet<string>>(() => new Set());
-  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [editingSummaryId, setEditingSummaryId] = useState<string | null>(null);
-  const [focusRequest, setFocusRequest] = useState<{ target: FocusTarget; nonce: number } | null>(null);
   const [hint, setHint] = useState<{ text: string; nonce: number } | null>(null);
   /** 等作者点头的那一次删除（非空节点）。 */
   const [confirming, setConfirming] = useState<{ node: PlanNode; descendants: number } | null>(null);
   const [drag, setDrag] = useState<DragView | null>(null);
   const dragLive = useRef<DragLive | null>(null);
   const treeRef = useRef<HTMLDivElement>(null);
+
+  /** 选中的就是会话的 `nodeId`（作者 10-06：选中写回会话）。 */
+  const selectedId = session.nodeId;
+  const select = (id: string) => {
+    if (session.nodeId !== id) session.setNodeId(id);
+  };
 
   const fields = useRef(new Map<string, Partial<Record<FocusTarget["field"], HTMLTextAreaElement>>>());
   const register = (id: string, field: FocusTarget["field"], element: HTMLTextAreaElement | null) => {
@@ -578,19 +627,34 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     fields.current.set(id, entry);
   };
 
+  /*
+    把光标放到某个节点的某一格。那一格这一拍不一定在：撤回一次删除要等复原的回包到了节点才回到屏幕上（`restorePlanNode` 不先乐观地
+    放）。所以请求先挂着，每次渲染之后看一眼，那一格出现了才放进去、放完就清。
+  */
+  const pendingFocus = useRef<FocusTarget | null>(null);
+  const [, setFocusTick] = useState(0);
   const requestFocus = (target: FocusTarget) => {
     if (target.field === "body") setEditingSummaryId(target.id);
-    setFocusRequest({ target, nonce: Date.now() + Math.random() });
+    pendingFocus.current = target;
+    setFocusTick((tick) => tick + 1);
   };
   useLayoutEffect(() => {
-    if (focusRequest === null) return;
-    const element = fields.current.get(focusRequest.target.id)?.[focusRequest.target.field];
+    const target = pendingFocus.current;
+    if (target === null) return;
+    const element = fields.current.get(target.id)?.[target.field];
     if (element === undefined || !element.isConnected) return;
+    pendingFocus.current = null;
     element.focus();
-    const { caret } = focusRequest.target;
-    const at = caret === "end" ? element.value.length : Math.min(caret, element.value.length);
+    const at = target.caret === "end" ? element.value.length : Math.min(target.caret, element.value.length);
     element.setSelectionRange(at, at);
-  }, [focusRequest]);
+  });
+
+  /** 焦点掉到了页面上（删掉了正在写的那一行、拖完）：放回大纲这一块，⌘Z 还归大纲。 */
+  const keepKeyboard = () =>
+    window.requestAnimationFrame(() => {
+      const active = document.activeElement;
+      if (active === null || active === document.body) treeRef.current?.focus({ preventScroll: true });
+    });
 
   const say = (text: string) => setHint({ text, nonce: Date.now() });
   useEffect(() => {
@@ -599,61 +663,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     return () => window.clearTimeout(timer);
   }, [hint]);
 
-  /** 做一步：成了就记进撤回、把光标放到 `after`；被拒就说一句为什么，树不动。 */
-  const run = (
-    step: (draft: model.OutlineDraft) => model.OutlineStep | model.OutlineDraft,
-    options: { focus: FocusTarget | null; coalesce?: string; after?: FocusTarget },
-  ): boolean => {
-    const base = latest.current ?? startHistory(seedRef.current);
-    const result = step(base.present);
-    if ("refused" in result) {
-      say(model.refusalText(result.refused));
-      return false;
-    }
-    const draft = "draft" in result ? result.draft : result;
-    const next = commit(base, draft, { focus: options.focus, coalesce: options.coalesce ?? null });
-    latest.current = next;
-    slot.setHistory(next);
-    if (options.after !== undefined) requestFocus(options.after);
+  /** 画着影子时一个字都写不出去（`session.liveLocked`，全仓一个判据）。闸在每个处理器开头，不靠罩一层 `pointer-events-none`。 */
+  const blocked = (): boolean => {
+    if (!locked) return false;
+    say(OUTLINE_LOCKED);
     return true;
   };
-
-  const travel = (direction: "undo" | "redo") => {
-    const base = latest.current;
-    const result = base === null ? null : direction === "undo" ? undo(base) : redo(base);
-    if (result === null) {
-      say(direction === "undo" ? "没有可以撤回的了。" : "没有可以重做的了。");
-      return;
-    }
-    latest.current = result.history;
-    slot.setHistory(result.history);
-    if (result.focus !== null) requestFocus(result.focus);
-  };
-
-  /*
-    Esc 退出编辑之后焦点不在任何框里（落在 body 上），⌘Z 照样撤大纲——作者按完 Esc 想撤一步，不该先点回某个标题。焦点在别的
-    输入框里（搜索框、底栏协作框）时不管，那些框有自己的撤回。
-  */
-  const travelRef = useRef(travel);
-  travelRef.current = travel;
-  useEffect(() => {
-    const onKey = (event: globalThis.KeyboardEvent) => {
-      if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
-      const active = document.activeElement;
-      if (active !== null && active !== document.body) return;
-      if (!(event.metaKey || event.ctrlKey) || event.altKey) return;
-      const key = event.key.toLowerCase();
-      if (key === "z") {
-        event.preventDefault();
-        travelRef.current(event.shiftKey ? "redo" : "undo");
-      } else if (key === "y") {
-        event.preventDefault();
-        travelRef.current("redo");
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
 
   const searching = query.trim() !== "";
   const shownLines = lineFilter === null ? lines : lines.filter((line) => line.id === lineFilter);
@@ -677,6 +692,38 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     unfoldAll: unfoldOne === null ? null : () => setFold(model.unfoldAll(present, shownLineIds, grouped, fold)),
   };
   const selectedNode = selectedId === null ? undefined : model.findNode(present, selectedId);
+  /** 「我正写的这一段，对应哪个计划节点」——只认 `one`（两个节点各执一词时没有一个可以亮的答案），同原来那棵节点树。 */
+  const caret = planNodeAtCaret(work, { chapterId: session.chapterId ?? "", beatId: session.beatId });
+  const caretNodeId = caret.kind === "one" ? caret.nodeId : null;
+
+  /*
+    选中从别处换了（浮窗里点「在故事线里看」、时序图点一个节点、全书搜索跳过来——它们都只把会话的 `nodeId` 指过去）：大纲跟过去。
+    摊开它的上级和它那条线，只看一条线、它又不在这条线上就切到它那条线，滚到那一行。只在选中**换了**的那一拍做：作者自己收起一个
+    装着选中节点的父节点，不该被这里又摊开。大纲自己点出来的选中，上级本来就是摊开的，这一下什么都不动。
+  */
+  // 挂上那一拍也算「换了」：从浮窗点过来时会话先指好节点、故事计划页后挂上，这时也要滚过去。
+  const followed = useRef<string | null>(null);
+  useEffect(() => {
+    if (selectedId === followed.current) return;
+    followed.current = selectedId;
+    const node = selectedId === null ? undefined : model.findNode(present, selectedId);
+    if (node === undefined) return;
+    const above = new Set<string>();
+    for (let parent = node.parentId; parent !== null; ) {
+      above.add(parent);
+      parent = model.findNode(present, parent)?.parentId ?? null;
+    }
+    setFold((current) => {
+      if (![...above].some((id) => current.nodes.has(id)) && !current.lines.has(node.lineId)) return current;
+      const nodes = new Set([...current.nodes].filter((id) => !above.has(id)));
+      const lines = new Set([...current.lines].filter((id) => id !== node.lineId));
+      return { nodes, lines };
+    });
+    setLineFilter((current) => (current !== null && current !== node.lineId ? node.lineId : current));
+    window.requestAnimationFrame(() =>
+      treeRef.current?.querySelector<HTMLElement>(`[data-outline-row="${node.id}"]`)?.scrollIntoView?.({ block: "nearest" }),
+    );
+  }, [selectedId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const pin = (id: string) => {
     if (searching) setPinned((current) => new Set(current).add(id));
@@ -696,37 +743,187 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       return { ...current, lines };
     });
 
-  const insertAfter = (id: string, focus: FocusTarget | null) => {
+  /**
+   * 把一个节点挪到 `target`（那一组兄弟里排第几，不算它自己）：还在同一组兄弟里就是换先后（`reorderPlanNode`，发整组新次序），
+   * 换了上级或线就是挪（`movePlanNode`，`POST /plan-nodes/{id}/move`）。不记撤回，记账在调用方。
+   */
+  const relocate = (id: string, target: model.Placement): WriteRefusal | undefined => {
+    const node = model.findNode(present, id);
+    if (node === undefined) return refusal("这条计划节点已经不在了");
+    if (node.lineId === target.lineId && node.parentId === target.parentId) {
+      const from = model.siblingGroup(present, node.lineId, node.parentId).findIndex((one) => one.id === id);
+      // `reorderPlanNode` 收的是挪之前那一组的插入缝（三个兄弟四个缝）：往后挪要多算它自己让出来的那一格。
+      return session.reorderPlanNode(id, target.position >= from ? target.position + 1 : target.position);
+    }
+    return session.movePlanNode(id, {
+      lineId: target.lineId,
+      parentId: target.parentId,
+      afterId: model.afterIdFor(present, id, target),
+    });
+  };
+
+  /** 挪一步并记撤回。原地不动就什么都不做（不记一步、不发请求）。 */
+  const moveAndRemember = (id: string, target: model.Placement, focus: FocusTarget | null): boolean => {
+    const before = model.placementOf(present, id);
+    if (before === null || model.samePlacement(before, target)) return false;
+    const refused = relocate(id, target);
+    if (refused !== undefined) {
+      say(refused.why);
+      return false;
+    }
+    remember({ kind: "move", id, before, after: target, focus });
+    return true;
+  };
+
+  /** 结构上的一步（缩进、提级、上下移）：先在纯数据上算出挪到哪（`outlineModel`），被拒就说为什么，不发请求。 */
+  const restructure = (id: string, step: (draft: model.OutlineDraft) => model.OutlineStep, here: FocusTarget) => {
+    if (blocked()) return;
+    const result = step(present);
+    if ("refused" in result) {
+      say(model.refusalText(result.refused));
+      return;
+    }
+    const target = model.placementOf(result.draft, id);
+    if (target === null) return;
+    if (target.parentId !== null) expand(target.parentId);
+    if (moveAndRemember(id, target, here)) requestFocus(here);
+  };
+
+  const create = (lineId: string, parentId: string | null, position: number, focus: FocusTarget | null) => {
+    if (blocked()) return;
     const fresh = ulid();
     pin(fresh);
-    run((draft) => model.insertSiblingAfter(draft, id, fresh), { focus, after: { id: fresh, field: "title", caret: 0 } });
+    session.insertPlanNode(lineId, parentId, position, fresh, "");
+    remember({ kind: "create", node: model.blankNode(fresh, lineId, parentId, position), focus });
+    requestFocus({ id: fresh, field: "title", caret: 0 });
+  };
+  const insertAfter = (id: string, focus: FocusTarget | null) => {
+    const node = model.findNode(present, id);
+    if (node === undefined) return;
+    create(node.lineId, node.parentId, node.position + 1, focus);
   };
   const appendTo = (lineId: string) => {
-    const fresh = ulid();
-    pin(fresh);
     expandLine(lineId);
-    run((draft) => model.appendRoot(draft, lineId, fresh), { focus: null, after: { id: fresh, field: "title", caret: 0 } });
+    create(lineId, null, model.siblingGroup(present, lineId, null).length, null);
   };
   const indentNode = (id: string, here: FocusTarget) => {
-    const node = model.findNode(latest.current?.present ?? seedRef.current, id);
+    const node = model.findNode(present, id);
     if (node !== undefined) {
-      const group = model.siblingGroup(latest.current?.present ?? seedRef.current, node.lineId, node.parentId);
+      const group = model.siblingGroup(present, node.lineId, node.parentId);
       const above = group[group.findIndex((one) => one.id === id) - 1];
       if (above !== undefined) expand(above.id);
     }
-    run((draft) => model.indent(draft, id), { focus: here, after: here });
+    restructure(id, (draft) => model.indent(draft, id), here);
   };
-  const outdentNode = (id: string, here: FocusTarget) => run((draft) => model.outdent(draft, id), { focus: here, after: here });
+  const outdentNode = (id: string, here: FocusTarget) => restructure(id, (draft) => model.outdent(draft, id), here);
   const moveNode = (id: string, direction: -1 | 1, here: FocusTarget) =>
-    run((draft) => model.moveWithinSiblings(draft, id, direction), { focus: here, after: here });
+    restructure(id, (draft) => model.moveWithinSiblings(draft, id, direction), here);
+
+  /** 改标题 / 摘要 / 对应时间：写进去（会话那一层把连着打的字攒成一次 PATCH），记一步撤回；连着打的字并成一步（`typing`）。 */
+  const changeFields = (id: string, patch: FieldPatch, typing: string | null, focus: FocusTarget | null) => {
+    if (blocked()) return;
+    const node = model.findNode(present, id);
+    if (node === undefined) return;
+    const before: FieldPatch = {};
+    if (patch.title !== undefined) before.title = node.title;
+    if (patch.body !== undefined) before.body = node.body;
+    if (patch.timePointId !== undefined) before.timePointId = node.timePointId;
+    session.updateNode(id, patch);
+    remember({ kind: "fields", id, before, after: patch, focus }, typing);
+  };
+
+  /**
+   * 删一个节点连同子树。**要墓碑**（`tombstone: true`）：撤回照它原样复原整棵子树、对应正文、时间点。删的那一刻手上那几行记进撤回
+   * 那一步——复原成功之后原样放回屏幕（`restorePlanNode`）。
+   */
+  const deleteNode = (node: PlanNode) => {
+    if (blocked()) return;
+    const doomed = model.subtreeIds(present, node.id);
+    const removed = present.nodes.filter((one) => doomed.has(one.id)).map((one) => ({ ...one, textRefs: one.textRefs.map((ref) => ({ ...ref })) }));
+    const tombstone: TombstoneHold = { id: undefined };
+    const refused = session.deletePlanNode(node.id, {
+      tombstone: true,
+      onTombstone: (id) => {
+        tombstone.id = id;
+      },
+    });
+    if (refused !== undefined) {
+      say(refused.why);
+      return;
+    }
+    remember({ kind: "delete", root: { ...node }, removed, tombstone, focus: { id: node.id, field: "title", caret: "end" } });
+    say(`删掉了「${node.title.trim() || "未命名节点"}」。⌘Z 撤回。`);
+    keepKeyboard();
+  };
+
+  /** 撤回 / 重做那一步，发反向（或原样）的真写入。交回一句「做不了」的理由，或者 `undefined`。 */
+  const replay = (step: UndoStep, direction: "undo" | "redo"): WriteRefusal | undefined => {
+    switch (step.kind) {
+      case "create":
+        if (direction === "undo") return session.deletePlanNode(step.node.id);
+        session.insertPlanNode(step.node.lineId, step.node.parentId, step.node.position, step.node.id, step.node.title);
+        return undefined;
+      case "fields":
+        if (model.findNode(present, step.id) === undefined) return refusal("这条计划节点已经不在了");
+        session.updateNode(step.id, direction === "undo" ? step.before : step.after);
+        return undefined;
+      case "move":
+        return relocate(step.id, direction === "undo" ? step.before : step.after);
+      case "delete": {
+        if (direction === "undo") {
+          // 删除那一笔没存上、回滚了：节点本来就还在，没有东西要复原。
+          if (model.findNode(present, step.root.id) !== undefined) return refusal("那次删除没有存上，节点还在。");
+          const hold = step.tombstone;
+          session.restorePlanNode(() => hold.id ?? null, step.removed, (outcome) => {
+            if (outcome === "modified") say("删掉之后这一块又被改过，没法原样撤回。");
+          });
+          return undefined;
+        }
+        // 重做一次删除：再删、换一张新墓碑（下一次撤回照新的这张复原）。
+        step.tombstone.id = undefined;
+        return session.deletePlanNode(step.root.id, {
+          tombstone: true,
+          onTombstone: (id) => {
+            step.tombstone.id = id;
+          },
+        });
+      }
+    }
+  };
+
+  const travel = (direction: "undo" | "redo") => {
+    if (blocked()) return;
+    const taken = direction === "undo" ? takeUndo(undoRef.current) : takeRedo(undoRef.current);
+    if (taken === null) {
+      say(direction === "undo" ? "没有可以撤回的了。" : "没有可以重做的了。");
+      return;
+    }
+    setUndo(taken.state);
+    const refused = replay(taken.step, direction);
+    if (refused !== undefined) {
+      say(refused.why);
+      return;
+    }
+    const step = taken.step;
+    if (direction === "redo" && step.kind === "create") requestFocus({ id: step.node.id, field: "title", caret: 0 });
+    else if (step.focus !== null && !(direction === "redo" && step.kind === "delete")) requestFocus(step.focus);
+    else keepKeyboard();
+  };
 
   const neighbour = (id: string, direction: -1 | 1): model.OutlineRow | undefined => {
     const at = flat.findIndex((row) => row.node.id === id);
     return at < 0 ? undefined : flat[at + direction];
   };
 
+  /** 退出编辑：焦点交给这一行本身（不是交给整页），键盘还在大纲里，⌘Z 还归大纲。 */
+  const leaveEditing = (id: string, field: HTMLElement) => {
+    const row = treeRef.current?.querySelector<HTMLElement>(`[data-outline-row="${id}"]`);
+    if (row !== null && row !== undefined) row.focus({ preventScroll: true });
+    else field.blur();
+  };
+
   const onTitleKey = (row: model.OutlineRow, event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composing(event)) return;
+    if (imeComposing(event)) return;
     const field = event.currentTarget;
     const id = row.node.id;
     const here: FocusTarget = { id, field: "title", caret: field.selectionStart ?? 0 };
@@ -757,13 +954,17 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     }
     if (event.key === "Backspace" && !isMod(event) && field.value === "" && field.selectionStart === 0 && field.selectionEnd === 0) {
       event.preventDefault();
+      if (blocked()) return;
+      const refused = model.backspaceRefusal(present, id);
+      if (refused !== null) {
+        say(model.refusalText(refused));
+        return;
+      }
       const before = neighbour(id, -1);
       const after = neighbour(id, 1);
       const landing = before ?? after;
-      run((draft) => model.removeByBackspace(draft, id), {
-        focus: here,
-        after: landing === undefined ? undefined : { id: landing.node.id, field: "title", caret: before !== undefined ? "end" : 0 },
-      });
+      deleteNode(row.node);
+      if (landing !== undefined) requestFocus({ id: landing.node.id, field: "title", caret: before !== undefined ? "end" : 0 });
       return;
     }
     if ((event.key === "ArrowUp" || event.key === "ArrowDown") && event.altKey && !isMod(event)) {
@@ -782,12 +983,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     }
     if (event.key === "Escape") {
       event.preventDefault();
-      field.blur();
+      leaveEditing(id, field);
     }
   };
 
   const onSummaryKey = (row: model.OutlineRow, event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (composing(event)) return;
+    if (imeComposing(event)) return;
     const field = event.currentTarget;
     const id = row.node.id;
     const here: FocusTarget = { id, field: "body", caret: field.selectionStart ?? 0 };
@@ -799,7 +1000,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     if (event.key === "Escape") {
       event.preventDefault();
       setEditingSummaryId(null);
-      field.blur();
+      leaveEditing(id, field);
       return;
     }
     if (event.key === "Enter" && event.shiftKey && !isMod(event) && !event.altKey) {
@@ -828,7 +1029,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     selectedId,
     editingSummaryId,
     register,
-    select: (id) => setSelectedId(id),
+    select,
     toggle: (id) =>
       setFold((current) => {
         const nodes = new Set(current.nodes);
@@ -836,23 +1037,20 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         else nodes.add(id);
         return { ...current, nodes };
       }),
-    onTitleChange: (id, value) =>
-      run((draft) => model.patchNode(draft, id, { title: value }), { focus: { id, field: "title", caret: "end" }, coalesce: `title:${id}` }),
-    onSummaryChange: (id, value) =>
-      run((draft) => model.patchNode(draft, id, { body: value }), { focus: { id, field: "body", caret: "end" }, coalesce: `body:${id}` }),
+    onTitleChange: (id, value) => changeFields(id, { title: value }, `title:${id}`, { id, field: "title", caret: "end" }),
+    onSummaryChange: (id, value) => changeFields(id, { body: value }, `body:${id}`, { id, field: "body", caret: "end" }),
     onTitleKey,
     onSummaryKey,
     openSummary: (id) => {
-      setSelectedId(id);
+      select(id);
       requestFocus({ id, field: "body", caret: "end" });
     },
     endTyping: () => {
-      if (latest.current === null || latest.current.coalesce === null) return;
-      const next = endTyping(latest.current);
-      latest.current = next;
-      slot.setHistory(next);
+      if (undoRef.current.typing !== null) setUndo(endTyping(undoRef.current));
     },
     dragId: drag?.id ?? null,
+    caretNodeId,
+    locked,
     startDrag: (row, event) => startDrag(row, event),
     closeSummary: (id) => {
       // 结构变了这一行会重挂，旧的那个框失焦——那不是作者要退出；新挂上的那个框接着拿焦点，就别收。
@@ -866,27 +1064,34 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
 
   const edit: DetailsEdit = {
     updateNode: (nodeId, patch) =>
-      run((draft) => model.patchNode(draft, nodeId, patch), {
-        focus: null,
-        // 和大纲里那两格分开记：在大纲里打完字又到详情栏改，是两步，不是一段。
-        coalesce: patch.title !== undefined ? `details-title:${nodeId}` : patch.body !== undefined ? `details-body:${nodeId}` : undefined,
-      }),
-    addTextRef: (nodeId, span) => run((draft) => model.addTextRef(draft, nodeId, span, ulid()), { focus: null }),
-    updateTextRef: (nodeId, refId, patch) => run((draft) => model.updateTextRef(draft, nodeId, refId, patch), { focus: null }),
-    removeTextRef: (nodeId, refId) => run((draft) => model.removeTextRef(draft, nodeId, refId), { focus: null }),
-  };
-  const deleteNode = (node: PlanNode) => {
-    if (run((draft) => model.removeSubtree(draft, node.id), { focus: { id: node.id, field: "title", caret: "end" } })) {
-      setSelectedId(null);
-      say(`删掉了「${node.title.trim() || "未命名节点"}」。⌘Z 撤回。`);
-    }
+      changeFields(
+        nodeId,
+        patch,
+        // 和大纲里那两格分开记：在大纲里打完字又到详情栏改，是两步，不是一段。对应时间是点一下选的，不并。
+        patch.title !== undefined ? `details-title:${nodeId}` : patch.body !== undefined ? `details-body:${nodeId}` : null,
+        null,
+      ),
+    addTextRef: (nodeId, span) => {
+      if (blocked()) return;
+      session.addTextRef(nodeId, span);
+    },
+    updateTextRef: (nodeId, refId, patch) => {
+      if (blocked()) return;
+      session.updateTextRef(nodeId, refId, patch);
+    },
+    removeTextRef: (nodeId, refId) => {
+      if (blocked()) return;
+      const refused = session.removeTextRef(nodeId, refId);
+      if (refused !== undefined) say(refused.why);
+    },
   };
   /**
    * 工具栏那颗红色「删除」和详情栏那颗「删除」走这一条（作者 10-06）：**非空先问**（`deleteImpact`），空节点直接删。问用应用里的确认框
    * （`ConfirmDeleteDialog`），不用 `window.confirm`——那个框截不到图、还会卡住浏览器自查。
    */
   const requestDelete = (node: PlanNode) => {
-    const impact = model.deleteImpact(latest.current?.present ?? seedRef.current, node.id);
+    if (blocked()) return;
+    const impact = model.deleteImpact(present, node.id);
     if (impact === null) return;
     if (!impact.nonEmpty) {
       deleteNode(node);
@@ -894,16 +1099,16 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     }
     setConfirming({ node, descendants: impact.descendants });
   };
+  /** 删线照原来那一页：先问后端这一刀带走多少（预检），拿到数再摆确认（`confirmDeleteLine`）。不进大纲的撤回。 */
   const deleteLine = (line: StoryLine) => {
-    if (run((draft) => model.removeLine(draft, line.id), { focus: null })) {
-      if (lineFilter === line.id) setLineFilter(null);
-      say(`删掉了故事线「${line.title}」。⌘Z 撤回。`);
-    }
+    if (blocked()) return;
+    void session.deleteStoryLine(line.id, (impact) => confirmDeleteLine(line.title, impact)).then((done) => {
+      if (done === true && lineFilter === line.id) setLineFilter(null);
+    });
   };
   const createLine = (title: string) => {
-    const id = ulid();
-    run((draft) => model.addLine(draft, id, title, NEW_LINE_COLOR), { focus: null });
-    setLineFilter(id);
+    if (blocked()) return;
+    setLineFilter(session.createStoryLine(title));
   };
 
   /** 工具栏按的是「选中的那一个」：光标在哪个标题里，选中的就是哪个（`onFocus`）。 */
@@ -921,12 +1126,21 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     appendTo(target.id);
   };
 
-  const onTreeKey = (event: KeyboardEvent<HTMLDivElement>) => {
-    // 焦点在行上（不在字里）时的撤回；字里的那一份在 onTitleKey / onSummaryKey 里先接走了。
-    if (event.defaultPrevented || composing(event)) return;
-    if (isMod(event) && !event.altKey && (event.key === "z" || event.key === "Z")) {
+  /**
+   * ⌘Z / ⇧⌘Z / ⌘Y：焦点在大纲这一块里（行、工具栏、详情栏）时归大纲。标题、摘要那两个框自己先接了（`onTitleKey` / `onSummaryKey`）；
+   * 搜索框留给它自己的撤回。别处（正文、协作框）不经过这里，不抢。
+   */
+  const onPaneKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.defaultPrevented || imeComposing(event)) return;
+    if (event.target instanceof HTMLInputElement && event.target.type === "search") return;
+    if (!isMod(event) || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === "z") {
       event.preventDefault();
       travel(event.shiftKey ? "redo" : "undo");
+    } else if (key === "y") {
+      event.preventDefault();
+      travel("redo");
     }
   };
 
@@ -937,11 +1151,10 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     （`measure`）：竖向看指针落在哪两行之间（行的中线为界），横向看「这一行的左缘」被拖到了哪——每往右一格（`INDENT`）深一层，往左一格
     浅一层，再夹进 `planDrop` 给的上下限里。被拖的那一棵从行里扣掉再算，拖进自己子孙这件事在这里就到不了。
 
-    「全部」视图里看指针在哪条线的那一块里（离得最近的那一块）——能跨线拖，整棵子树换到那条线上（原型里放开，正式版后端要不要接由
-    CONTROL 定，见报告）。收着的线不当落点。
+    「全部」视图里看指针在哪条线的那一块里（离得最近的那一块）——能跨线拖，整棵子树换到那条线上（`movePlanNode`）。收着的线不当落点。
 
     松手挪一次（一次撤回）；Esc、指针被系统收走都是取消，什么都不动。用的是 pointer 事件 + 窗口上的监听，不用 HTML 拖放：那一套在
-    Chrome 里拖完松手不派 click、拖影也画不了插入线。
+    Chrome 里拖完松手不派 click、拖影也画不了插入线。贴边自动滚和拖节拍是同一份（`dragAutoScroll.ts`）。
   */
   const viewRef = useRef({ trees, present, lines });
   viewRef.current = { trees, present, lines };
@@ -1008,6 +1221,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   const finishDrag = (drop: boolean) => {
     const live = dragLive.current;
     const last = drop ? measure() : null;
+    live?.stopScroll?.();
     dragLive.current = null;
     setDrag(null);
     document.body.style.removeProperty("user-select");
@@ -1019,18 +1233,19 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     window.removeEventListener("keydown", on.key, true);
     const plan = last?.plan ?? null;
     if (!drop || live === null || !live.started || plan === null) return;
-    const draft = latest.current?.present ?? seedRef.current;
-    const before = model.placementOf(draft, live.id);
+    if (blocked()) return;
+    const before = model.placementOf(present, live.id);
     if (before === null || model.samePlacement(before, plan)) return;
     // 落进一个收着的节点底下、或一条收着的线里：摊开，落下去的那一行得看得见。
     if (plan.parentId !== null) expand(plan.parentId);
     expandLine(plan.lineId);
-    if (run((current) => model.moveTo(current, live.id, plan), { focus: null })) {
-      setSelectedId(live.id);
+    if (moveAndRemember(live.id, plan, null)) {
+      select(live.id);
       if (before.lineId !== plan.lineId) {
         say(`挪到了「${present.lines.find((line) => line.id === plan.lineId)?.title ?? "另一条线"}」。⌘Z 撤回。`);
       }
     }
+    keepKeyboard();
   };
 
   const dragFns = useRef({ refreshDrag, finishDrag });
@@ -1047,6 +1262,23 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         live.started = true;
         document.body.style.userSelect = "none";
         document.body.style.cursor = "grabbing";
+        const container = treeRef.current;
+        if (container !== null) {
+          /*
+            贴边自动滚（和拖节拍同一份，`dragAutoScroll.ts`）：看得见的下沿按底下那条协作栏上面那一道算（`--collab-dock-space`）；
+            每滚一帧按滚完的位置重算落点。
+          */
+          live.stopScroll = startAutoScroll({
+            container,
+            viewport: () => {
+              const box = container.getBoundingClientRect();
+              const dock = Number.parseFloat(getComputedStyle(container).getPropertyValue("--collab-dock-space")) || 0;
+              return { top: box.top, bottom: box.bottom - dock };
+            },
+            pointer: () => (dragLive.current === null ? null : { x: dragLive.current.x, y: dragLive.current.y }),
+            onEdgeFrame: () => dragFns.current.refreshDrag(),
+          });
+        }
       }
       dragFns.current.refreshDrag();
     },
@@ -1064,6 +1296,10 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     if (event.button !== 0 || dragLive.current !== null) return;
     // 不让按下去这一下抢走焦点、选中字。
     event.preventDefault();
+    if (locked) {
+      say(OUTLINE_LOCKED);
+      return;
+    }
     const rowLeft = event.currentTarget.closest<HTMLElement>("[data-outline-row]")?.getBoundingClientRect().left ?? event.clientX;
     dragLive.current = {
       id: row.node.id,
@@ -1073,8 +1309,9 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       started: false,
       x: event.clientX,
       y: event.clientY,
+      stopScroll: null,
     };
-    setSelectedId(row.node.id);
+    select(row.node.id);
     const on = dragListeners.current;
     window.addEventListener("pointermove", on.move);
     window.addEventListener("pointerup", on.up);
@@ -1084,37 +1321,6 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
   useEffect(() => () => {
     if (dragLive.current !== null) dragFns.current.finishDrag(false);
   }, []);
-
-  /*
-    拖到大纲上 / 下沿自动滚：每帧看一次指针离边多近，越近越快；鼠标不动也接着滚（指针停在边上就是要它一直滚）。滚过之后落点按滚完的
-    位置重算。底下那条协作栏盖着大纲的下沿，「下沿」按它上面那一道算（`--collab-dock-space`）。
-  */
-  const dragging = drag !== null;
-  useEffect(() => {
-    if (!dragging) return;
-    let frame = 0;
-    const tick = () => {
-      const live = dragLive.current;
-      const container = treeRef.current;
-      if (live !== null && live.started && container !== null) {
-        const box = container.getBoundingClientRect();
-        const dock = Number.parseFloat(getComputedStyle(container).getPropertyValue("--collab-dock-space")) || 0;
-        const top = box.top;
-        const bottom = box.bottom - dock;
-        let step = 0;
-        if (live.y < top + EDGE_ZONE) step = -EDGE_SPEED * Math.min(1, (top + EDGE_ZONE - live.y) / EDGE_ZONE);
-        else if (live.y > bottom - EDGE_ZONE) step = EDGE_SPEED * Math.min(1, (live.y - (bottom - EDGE_ZONE)) / EDGE_ZONE);
-        if (step !== 0) {
-          const before = container.scrollTop;
-          container.scrollTop = before + step;
-          if (container.scrollTop !== before) dragFns.current.refreshDrag();
-        }
-      }
-      frame = requestAnimationFrame(tick);
-    };
-    frame = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(frame);
-  }, [dragging]);
 
   const capsuleTone = (active: boolean) =>
     active ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white/70 text-[#655a51] ring-1 ring-[#e4ddd5] hover:bg-white hover:ring-[#c8b9a8]";
@@ -1140,7 +1346,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
             aria-pressed={lineFilter === line.id}
             onClick={() => {
               setLineFilter(line.id);
-              if (selectedNode !== undefined && selectedNode.lineId !== line.id) setSelectedId(null);
+              session.setLineId(line.id);
             }}
             className={`flex items-center gap-2 rounded-full px-3.5 py-1.5 text-left text-[13px] transition ${capsuleTone(lineFilter === line.id)}`}
           >
@@ -1215,13 +1421,24 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     );
   };
 
-  const pane = (
-    <div className="flex min-h-0 flex-1 flex-col @min-[700px]:grid @min-[700px]:grid-cols-[minmax(0,1fr)_348px] @min-[700px]:grid-rows-[minmax(0,1fr)]">
+  /*
+    一条故事线都没有：中间不画大纲、工具栏，右边的节点详情也不画，整块只有一句话说下一步（作者 2026-10-04：「没有添加故事线的时候，不要
+    显示中间的故事线层次，会让人困惑」，原来那一页定的，照旧）。建出第一条线，这一块当场换成大纲。
+  */
+  const pane = lines.length === 0 ? (
+    <div className="min-h-0 flex-1 overflow-y-auto bg-[#f8f5f0] px-4 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-6 @min-[480px]:pt-5">
+      <p className="max-w-[520px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">{NO_STORY_LINES_YET}</p>
+    </div>
+  ) : (
+    <div
+      onKeyDown={onPaneKey}
+      className="flex min-h-0 flex-1 flex-col @min-[700px]:grid @min-[700px]:grid-cols-[minmax(0,1fr)_348px] @min-[700px]:grid-rows-[minmax(0,1fr)]"
+    >
       <main className="@container/outline flex max-h-[60%] min-h-0 min-w-0 shrink-0 flex-col border-b border-[#e0d7ce] bg-[#f8f5f0] @min-[700px]:max-h-none @min-[700px]:border-r @min-[700px]:border-b-0">
         <Toolbar
           canEdit={selectedNode !== undefined}
-          canUndo={(slot.history?.past.length ?? 0) > 0}
-          canRedo={(slot.history?.future.length ?? 0) > 0}
+          canUndo={undoSlot.state.past.length > 0}
+          canRedo={undoSlot.state.future.length > 0}
           fold={foldControls}
           show={show}
           query={query}
@@ -1250,17 +1467,12 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           ref={treeRef}
           role="tree"
           aria-label="故事线大纲"
-          onKeyDown={onTreeKey}
-          className="relative min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-[calc(2.5rem+var(--collab-dock-space,0px))] @min-[480px]/outline:px-7"
+          tabIndex={-1}
+          className="relative min-h-0 flex-1 overflow-y-auto px-4 pt-3 pb-[calc(2.5rem+var(--collab-dock-space,0px))] outline-none @min-[480px]/outline:px-7"
         >
-          {lines.length === 0 ? (
-            <p className="max-w-[520px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">
-              还没有故事线。先在左边〔新建故事线〕建一条，节点在这里一层一层往下写。
-            </p>
-          ) : (
+          {(
             <div className="mx-auto max-w-[880px]">
               {shownLines.map((line) => {
-                const grouped = lineFilter === null;
                 const folded = grouped && collapsedLines.has(line.id) && !searching;
                 return (
                   <section key={line.id} aria-label={line.title} className={grouped ? "mb-8" : ""}>
@@ -1290,7 +1502,6 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
       </main>
       <div
         data-plan-details=""
-        onKeyDown={onTreeKey}
         className="min-h-0 flex-1 overflow-y-auto bg-[#f3eee8] px-3 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-5 @min-[480px]:pt-5"
       >
         {selectedNode !== undefined ? (
@@ -1315,7 +1526,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         createPortal(
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed z-[80] flex max-w-[260px] items-center gap-2 rounded-xl bg-[#fffaf0]/95 px-3 py-1.5 text-[13px] text-[#403a35] shadow-[0_10px_26px_rgba(73,58,43,0.18)] ring-1 ring-[#d9b77a]/70"
+            className={`pointer-events-none fixed ${LAYER.drag} flex max-w-[260px] items-center gap-2 rounded-xl bg-[#fffaf0]/95 px-3 py-1.5 text-[13px] text-[#403a35] shadow-[0_10px_26px_rgba(73,58,43,0.18)] ring-1 ring-[#d9b77a]/70`}
             style={{ left: drag.x + 14, top: drag.y + 12 }}
           >
             <span className="tabular-nums text-[12px] text-[#a3907c]">{nodeNumber(work, dragged.id)}</span>

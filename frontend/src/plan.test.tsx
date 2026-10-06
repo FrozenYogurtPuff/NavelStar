@@ -413,20 +413,8 @@ describe("计划树 · 新建一个节点", () => {
     expect(session().nodeId).toBe(id);
   });
 
-  it("ensureChildAndDrill 建完当场下钻，一个请求都没回来也一样", () => {
-    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
-    const session = open();
-    let childId = "";
-    // n6「当众揭穿」没有子节点，所以这一次是真的要新建一个。
-    act(() => {
-      childId = session().ensureChildAndDrill("n6");
-    });
-
-    expect(isUlid(childId)).toBe(true);
-    expect(nodeOf(session, childId)?.parentId).toBe("n6");
-    expect(session().nodeId).toBe(childId);
-    expect(session().planFocusId).toBe("n6");
-  });
+  // ~~「ensureChildAndDrill 建完当场下钻，一个请求都没回来也一样」~~：那颗「建子节点并下钻」随横向卡片 2026-10-06 取消了；大纲里建出来
+  // 当场能打字（不等回包）在 `outline/OutlineWorkbench.test.tsx`。
 
   it("只发一次建节点，不补一次「插入后重新编号」的重排", async () => {
     const calls = stubPackage();
