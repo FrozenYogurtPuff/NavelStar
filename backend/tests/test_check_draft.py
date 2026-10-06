@@ -46,14 +46,12 @@ def test_default_at_uses_chapter_pin_or_now_and_is_read_only(tmp_path):
     assert before == work()
     assert load_work is not None
 
-def address_work():
-    w=work(); w["concepts"][0]["addressForms"]=[{"speakerCardId":"future","addresseeCardId":"gone","form":"林师姐"}]; return w
+def test_address_forms_are_no_longer_checked():
+    """~~称谓对不对（`address_mismatch`）~~：作者 10-06「彻底删除称谓字段」，检查草稿里称谓那一项一起去掉（作者定的第 1 条）。
 
-def test_address_mismatch_reports_speaker_addressee_form():
-    r=check_draft(address_work(),"c1",'沈砚说：“林照，你来了。”',at="t2",card_ids=["future","gone"])
-    assert any(i["kind"] == "address_mismatch" for i in r["issues"])
-    assert next(i for i in r["issues"] if i["kind"] == "address_mismatch")["evidence"]["expected"] == "林师姐"
-
-def test_address_match_and_unknown_speaker_are_silent():
-    assert not check_draft(address_work(),"c1",'沈砚说：“林师姐，你来了。”',at="t2")["issues"]
-    assert not check_draft(address_work(),"c1",'他说：“你来了。”',at="t2")["issues"]
+    卡上哪怕还挂着一份老的称谓数据（这里手塞的；真书迁移 11 已经把那一列删了），叫错了也不报，只剩登场 / 退场两类。
+    """
+    w = work()
+    w["concepts"][0]["addressForms"] = [{"speakerCardId": "future", "addresseeCardId": "gone", "form": "林师姐"}]
+    result = check_draft(w, "c1", '沈砚说：“林照，你来了。”', at="t2", card_ids=["future", "gone"])
+    assert [issue["kind"] for issue in result["issues"]] == ["already_gone"]

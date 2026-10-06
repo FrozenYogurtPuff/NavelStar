@@ -51,6 +51,23 @@ TEXT_REF_CELLS: dict[str, str] = {
 }
 
 
+# 「原地改设定卡的几格字段」（`card.fields`，作者 10-06）：提议 payload 里的键 -> 卡上那一格。分类叫 `cardType`（同
+# 「新建设定卡」的采纳记录早就用的键）、关系线上的字叫 `value`；换分类按套模板规矩带出来的正文放进同一条提议的 `description`
+# （卡的「最初那一份」正文，不是哪一刻的快照）。一条提议只改分类或只改值，正文只跟着换分类来。
+CARD_FIELD_KEYS: dict[str, str] = {"cardType": "type", "value": "value", "description": "description"}
+
+
+def relation_add_fields(payload: Mapping[str, Any]) -> tuple[str, str]:
+    """一条「新增关系」提议的（分类，线上的字）。
+
+    10-06 之后记的总带 `value`（空也带），`type` 是分类。没有 `value` 这个键的是迁移之前记的：那时 `type` 就是线上的字——照
+    迁移的规矩读（`storage._migration_11`）：字当值、分类空。前端判定层认的是同一条（「有没有 `value` 这个键」）。
+    """
+    if "value" in payload:
+        return str(payload.get("type", "")), str(payload.get("value", ""))
+    return "", str(payload.get("type", ""))
+
+
 # change kind -> (work collection, target key); the application names the owner in camelCase.
 OUTLINE_KINDS: dict[str, tuple[str, str]] = {
     "chapter.outline": ("chapters", "chapter_id"),
@@ -344,6 +361,9 @@ def append_item(
             group_target = {"beatIds": target.get("beatIds")}
         elif kind == "material.edit":
             group_target = {"materialId": target.get("materialId"), "fields": target.get("fields", ())}
+        elif kind == "card.fields":
+            # 改分类的几个候选互相替代，改值的几个互相替代；同一张关系卡上一条改分类、一条改值不是互相替代（同 `material.edit`）。
+            group_target = {"id": target.get("id"), "fields": sorted(key for key in payload if key != "description")}
         elif kind == "plan.node.ref.add":
             # 一个节点可以有好几段对应正文：给同一个节点加两段**不同**的不是互相替代，起止一样的两段才是。
             group_target = {"node_id": target.get("node_id"), **{key: payload.get(key) for key in TEXT_REF_CELLS if key != "time_point_id"}}
@@ -478,7 +498,7 @@ _APPLICATION_KINDS = {
     "chapter", "node", "card", "timePointEdit", "cardExistence", "timePointAdd",
     "planNodeAdd", "relationAdd", "timePointMove", "planNodeMove",
     "timePointRemove", "planNodeRemove", "relationRemove", "chapterRemove", "beatRemove", "writingRuleAdd", "materialEdit", "materialAdd", "cardAdd", "chapterRename", "chapterMove", "chapterAdd", "chapterSplit", "chapterMerge", "beatAdd", "beatMove", "beatRange", "beatSplit", "beatMerge",
-    "chapterOutline", "volumeOutline",
+    "chapterOutline", "volumeOutline", "cardFields",
     "storyLineAdd", "storyLineRename", "storyLineMove", "storyLineRemove",
     "volumeAdd", "volumeRename", "volumeMove", "volumeRemove",
     "planNodeRefAdd", "planNodeRefUpdate", "planNodeRefRemove",
@@ -492,7 +512,7 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "cardExistence": frozenset({"kind", "cardKind", "cardId", "before", "after"}),
     "timePointAdd": frozenset({"kind", "timeNodeId", "parentId", "afterId", "title", "description"}),
     "planNodeAdd": frozenset({"kind", "planNodeId", "lineId", "parentId", "afterId", "title", "body"}),
-    "relationAdd": frozenset({"kind", "relationId", "aId", "bId", "type", "directed", "description"}),
+    "relationAdd": frozenset({"kind", "relationId", "aId", "bId", "type", "value", "directed", "description"}),
     "timePointMove": frozenset({"kind", "timeNodeId", "before", "after"}),
     "planNodeMove": frozenset({"kind", "planNodeId", "parentId", "before", "after"}),
     "timePointRemove": frozenset({"kind", "targetId", "tombstoneId"}),
@@ -504,6 +524,8 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "materialEdit": frozenset({"kind", "materialId", "before", "after"}),
     "materialAdd": frozenset({"kind", "materialId", "title", "body", "useWhen", "afterId"}),
     "cardAdd": frozenset({"kind", "cardKind", "cardId", "cardType", "title", "description", "existsFrom", "existsUntil", "afterId"}),
+    # 改设定卡的几格（`card.fields`）：`before` / `after` 是同一组键（`cardType` / `value` / `description` 里的几个），撤回 = 写回前。
+    "cardFields": frozenset({"kind", "cardKind", "cardId", "before", "after"}),
     "chapterRename": frozenset({"kind", "chapterId", "before", "after"}),
     "chapterMove": frozenset({"kind", "chapterId", "before", "after"}),
     "chapterAdd": frozenset({"kind", "chapterId", "volumeId", "afterId", "title", "text", "outline"}),
@@ -685,7 +707,9 @@ def _validate_application(application: Any) -> dict[str, Any]:
         if not application["title"].strip():
             raise ChangeApplicationError("bad_application")
     elif kind == "cardAdd":
-        if application["cardKind"] != "concept" or not application["cardType"].strip() or not application["title"].strip():
+        # 分类可空（作者 10-06 第 4 条：空串 = 未分类）；只有空白不算分类（前端判定层同一条）。
+        card_type = application["cardType"]
+        if application["cardKind"] != "concept" or (card_type and not card_type.strip()) or not application["title"].strip():
             raise ChangeApplicationError("bad_application")
         if not all(_is_str(application[field]) for field in ("description",)):
             raise ChangeApplicationError("bad_application")
@@ -736,6 +760,15 @@ def _validate_application(application: Any) -> dict[str, Any]:
         )
     elif kind == "relationAdd":
         valid = isinstance(application["directed"], bool)
+    elif kind == "cardFields":
+        before, after = application["before"], application["after"]
+        valid = (
+            application["cardKind"] in {"concept", "relation"}
+            and isinstance(before, dict) and isinstance(after, dict)
+            and bool(before) and set(before) == set(after) and set(before) <= set(CARD_FIELD_KEYS)
+            and (application["cardKind"] == "relation" or "value" not in before)
+            and all(isinstance(value, str) for side in (before, after) for value in side.values())
+        )
     elif kind == "timePointMove":
         valid = _siblings(application["before"], parent=True) and _siblings(
             application["after"], parent=True
@@ -830,7 +863,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove"}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove"}
 
 
 _UNSET = object()
@@ -1315,5 +1348,12 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
         relation = next((r for r in work.get("relations", []) if r.get("id") == target.get("id")), None)
         if relation is None:
             return {"exists": False, "id": target.get("id")}
-        return {"exists": True, "id": relation.get("id"), "a_id": relation.get("aId"), "b_id": relation.get("bId"), "type": relation.get("type", ""), "description": relation.get("description", "")}
+        # 新记的总带 `value`（空也带）：前端拿「有没有 `value` 这个键」分辨迁移前记的老提议（那时 `type` 是线上的字）。
+        return {"exists": True, "id": relation.get("id"), "a_id": relation.get("aId"), "b_id": relation.get("bId"), "type": relation.get("type", ""), "value": relation.get("value", ""), "description": relation.get("description", "")}
+    if kind == "card.fields":
+        actual_kind, card = resolve_target(work, target.get("id"))
+        if actual_kind == "plan.node":
+            raise InvalidTarget("这个 id 是计划节点，不是设定卡")
+        held = {"exists": True, "kind": actual_kind, "id": target.get("id"), "cardType": card.get("type", ""), "description": card.get("description", "")}
+        return {**held, "value": card.get("value", "")} if actual_kind == "relation" else held
     return {"target": dict(target)}

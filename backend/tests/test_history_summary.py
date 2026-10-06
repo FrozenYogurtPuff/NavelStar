@@ -94,7 +94,8 @@ def _seed() -> dict[str, Any]:
             {"id": K2, "title": "程录事", "type": "人物"},
             {"id": K3, "title": "青绫纸", "type": "物件", "description": "一种纸。"},
         ],
-        "relations": [{"id": R1, "aId": K1, "bId": K2, "type": "同僚", "directed": False}],
+        # 「同僚」是关系线上的字（`value`，作者 10-06 起和分类 `type` 分开）；这条关系没有分类。
+        "relations": [{"id": R1, "aId": K1, "bId": K2, "type": "", "value": "同僚", "directed": False}],
         "materials": [{"id": "m1", "position": 0, "title": "官制", "useWhen": "写官职时", "body": "巡夜司隶属京兆府。"}],
         "noteFolders": [{"id": "f1", "parentId": None, "title": "灵感"}],
         "notes": [{"id": "o1", "body": "想到一个开头\n灯下读信", "createdAt": "2026-09-01T00:00:00.000000Z",
@@ -261,7 +262,7 @@ def test_summary_covers_outlines_cards_lines_times_materials_and_folders(tmp_pat
     update_beat(str(path), "b2", {"color": "#ff0000"})
     update_story_line(path, "l2", {"color": "#000000"})
     update_time_node(path, "t2", title="离京那天")
-    update_relation(path, R1, {"type": "旧识"})
+    update_relation(path, R1, {"value": "旧识"})
     write_card_text(path, "concept", K1, time_point_id="t2", text="离京时已经不怕黑了。")
     update_material(str(path), "m1", {"body": "巡夜司隶属京兆府，夜里说了算。"})
     rename_note_folder(str(path), "f1", {"title": "开头"})
@@ -278,7 +279,7 @@ def test_summary_covers_outlines_cards_lines_times_materials_and_folders(tmp_pat
         ("storyLine", "l2", "changed", ["color"]),
         ("timeNode", "t2", "changed", ["title"]),
         ("concept", K1, "changed", ["snapshots"]),
-        ("relation", R1, "changed", ["type"]),
+        ("relation", R1, "changed", ["value"]),
         ("material", "m1", "changed", ["body"]),
         ("noteFolder", "f1", "changed", ["title"]),
     ]
@@ -738,12 +739,14 @@ def test_old_schema_snapshot_is_read_through_the_migrations_without_touching_it(
     old = create_version(path, label="旧的一份")
     snapshot = path / "history" / f"{old['id']}.sqlite3"
     with closed_after(sqlite3.connect(snapshot)) as conn:
-        # 退回 v4 时的样子：章名里还带着号（v5 才剥），没有别名 / 称谓两格（v6）、写作守则（v7）、笔记和文件夹（v9 / v10）。
+        # 退回 v4 时的样子：章名里还带着号（v5 才剥），没有别名（v6）、写作守则（v7）、笔记和文件夹（v9 / v10），
+        # 关系线上的字还在 `type` 里、没有 `value` 和分类清单（v11）。~~称谓那一列~~：v6 加、v11 删，现在的书上本来就没有。
         conn.execute("UPDATE chapter SET title = '第一章 ' || title WHERE id = 'c1'")
         conn.execute("ALTER TABLE concept DROP COLUMN aliases_json")
-        conn.execute("ALTER TABLE concept DROP COLUMN address_forms_json")
         conn.execute("ALTER TABLE relation DROP COLUMN aliases_json")
-        for table in ("writing_rule", "chapter_summary", "note", "note_folder"):
+        conn.execute("UPDATE relation SET type = value")
+        conn.execute("ALTER TABLE relation DROP COLUMN value")
+        for table in ("writing_rule", "chapter_summary", "note", "note_folder", "card_category"):
             conn.execute(f"DROP TABLE {table}")
         conn.execute("DELETE FROM schema_migration WHERE version > 4")
         conn.execute("UPDATE work SET schema_version = 4")

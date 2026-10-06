@@ -328,6 +328,12 @@ def test_write_responses_describe_contract_shapes(
         ("post", "/change-items/{item_id}/revert"): ("ChangeItemView", {"id", "setId", "position", "kind", "target", "payload", "rationale", "base", "variantGroup", "variantIndex", "editedByAuthor", "status", "outcomeNote", "derivedFromItemId", "application", "adoptedAt", "revertedAt"}),
         ("post", "/change-items/{item_id}/restore-removed"): ("RestoreRemovedResponse", {"revision", "restored"}),
         ("post", "/change-items/{item_id}/restore-structure"): ("RestoreStructureResponse", {"revision", "restored"}),
+        # 设定卡的分类清单（作者 10-06）：一条轻读（建卡 / 换分类 / 删卡之后前端只读它）和作者在「分类」里的四样写入。
+        ("get", "/card-categories"): ("CardCategories", {"cardCategories"}),
+        ("post", "/card-categories"): ("CardCategoryCreated", {"revision", "id"}),
+        ("patch", "/card-categories/{category_id}"): ("RevisionResponse", {"revision"}),
+        ("delete", "/card-categories/{category_id}"): ("CardCategoryDeleted", {"revision", "cleared"}),
+        ("put", "/card-categories/order"): ("RevisionResponse", {"revision"}),
         ("put", "/cards/{kind}/{card_id}/text"):  ("RevisionResponse", {"revision"}),
         ("delete", "/cards/{kind}/{card_id}/snapshots/{time_point_id}"): ("RevisionResponse", {"revision"}),
         ("patch", "/cards/{kind}/{card_id}/existence"): ("RevisionResponse", {"revision"}),
@@ -439,8 +445,8 @@ def test_openapi_work_response_describes_the_work_model(seeded: Path) -> None:
     work_schema = schema["components"]["schemas"]["Work"]
     assert set(work_schema["properties"]) == {
         "title", "packageName", "revision", "volumes", "chapters", "timeNodes", "lines",
-        "nodes", "concepts", "relations", "materials", "notes", "noteFolders", "writingRules", "revisions", "context", "candidates",
-        "analysis", "thread",
+        "nodes", "concepts", "relations", "cardCategories", "materials", "notes", "noteFolders", "writingRules", "revisions", "context",
+        "candidates", "analysis", "thread",
     }
 
 

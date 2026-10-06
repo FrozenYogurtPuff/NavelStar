@@ -626,17 +626,19 @@ def test_text_proposal_keeps_empty_draft_issue_lists_in_result_and_storage(seede
     assert stored["payload"]["draftIssues"] == []
 
 
-def test_text_proposal_returns_and_stores_the_same_address_issue(
+def test_text_proposal_returns_and_stores_the_same_draft_issue(
     seeded: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """提议正文时自动检查出来的问题：回给模型的、存进提议的、`check_draft` 直接查的，是同一份。
+
+    ~~拿称谓那一项（`address_mismatch`）当例子~~：作者 10-06 删了称谓，换成「这一刻还没登场」。
+    """
     work = {
-        "timeNodes": [{"id": "t1", "kind": "point", "position": 0}],
+        "timeNodes": [{"id": "t1", "kind": "point", "position": 0}, {"id": "t2", "kind": "point", "position": 1}],
         "chapters": [{"id": "c1", "timePointId": "t1", "text": "正文"}],
         "concepts": [
-            {"id": "shen", "title": "沈砚", "aliases": [], "addressForms": [
-                {"speakerCardId": "shen", "addresseeCardId": "lin", "form": "林师姐"},
-            ]},
-            {"id": "lin", "title": "林照", "aliases": []},
+            {"id": "shen", "title": "沈砚", "aliases": [], "existsFrom": None, "existsUntil": None},
+            {"id": "lin", "title": "林照", "aliases": [], "existsFrom": "t2", "existsUntil": None},
         ],
     }
     draft = '沈砚说：“林照，你来了。”'
@@ -649,9 +651,8 @@ def test_text_proposal_returns_and_stores_the_same_address_issue(
 
     stored = get_item(seeded, result["item"]["id"])
     assert stored is not None
-    address_issue = next(issue for issue in checked["issues"] if issue["kind"] == "address_mismatch")
+    assert [issue["kind"] for issue in checked["issues"]] == ["not_yet_present"]
     assert result["draftIssues"] == checked["issues"]
-    assert address_issue["message"] == "称谓应为「林师姐」"
     assert stored["payload"]["draftIssues"] == checked["issues"]
 
 
@@ -811,7 +812,7 @@ def test_structural_add_remove_move_proposals_capture_base_and_merge(seeded: Pat
     )
     propose_plan_node_move(str(seeded), "move", "move-round", "n6", "n1", "r")
     propose_plan_node_remove(str(seeded), "remove", "remove-round", "n1", "r")
-    relation = propose_relation_add(str(seeded), "relation", "relation-round", "k1", "k5", "师徒", "旧日师徒", "r", True)
+    relation = propose_relation_add(str(seeded), "relation", "relation-round", "k1", "k5", "", "师徒", "旧日师徒", "r", True)
     relation_id = relation["item"]["payload"]["id"]
     propose_relation_remove(str(seeded), "relation-remove", "relation-remove-round", "rel1", "r")
 
@@ -830,7 +831,8 @@ def test_structural_add_remove_move_proposals_capture_base_and_merge(seeded: Pat
 
     relation_merged, _ = _merged_work(load_work(seeded), str(seeded), "relation")
     created_relation = next(item for item in relation_merged["relations"] if item["id"] == relation_id)
-    assert created_relation["type"] == "师徒" and created_relation["directed"] is True
+    # 分类（`type`）和线上的字（`value`）分开两格（作者 10-06）。
+    assert (created_relation["type"], created_relation["value"], created_relation["directed"]) == ("", "师徒", True)
     relation_removed, _ = _merged_work(load_work(seeded), str(seeded), "relation-remove")
     assert next(item for item in relation_removed["relations"] if item["id"] == "rel1")["removed"] is True
 
@@ -896,8 +898,10 @@ def test_structural_merge_view_recognises_all_new_kinds(seeded: Path) -> None:
         ("plan.node.add", {"line_id": "l1", "parent_id": None, "after_id": None}, {"id": "01ARZ3NDEKTSV4RRFFQ69G5FAV", "title": "新", "body": ""}),
         ("plan.node.remove", {"id": "n1"}, {}),
         ("plan.node.move", {"id": "n6", "after_id": "wrong-target-value"}, {"after_id": "n1"}),
+        # 迁移之前记下的老形状（没有 `value`，`type` 是线上的字）：叠加时照迁移的规矩读，照样认得。
         ("relation.add", {"a_id": "k1", "b_id": "k5"}, {"id": "01ARZ3NDEKTSV4RRFFQ69G5FAW", "type": "师徒", "description": "", "directed": False}),
         ("relation.remove", {"id": "rel1"}, {}),
+        ("card.fields", {"kind": "concept", "id": "k1"}, {"cardType": "官员"}),
     ]:
         thread = f"recognise-{kind}"
         append_item(seeded, thread_id=thread, round_id=f"round-{kind}", kind=kind,
@@ -1035,9 +1039,9 @@ def test_plan_node_add_null_line_keeps_actionable_agent_error(seeded: Path) -> N
 
 def test_relation_add_rejects_non_concept_and_same_endpoint_at_proposal_time(seeded: Path) -> None:
     with pytest.raises(change_set_module.InvalidTarget, match="概念卡"):
-        propose_relation_add(str(seeded), "bad", "r", "r1", "k1", "师徒", "", "r")
+        propose_relation_add(str(seeded), "bad", "r", "r1", "k1", "", "师徒", "", "r")
     with pytest.raises(change_set_module.InvalidTarget, match="不能是同一张"):
-        propose_relation_add(str(seeded), "same", "r", "k1", "k1", "师徒", "", "r")
+        propose_relation_add(str(seeded), "same", "r", "k1", "k1", "", "师徒", "", "r")
     assert list_items(seeded) == []
 
 
@@ -1207,7 +1211,8 @@ def test_adopting_variant_supersedes_only_pending_variants(seeded: Path) -> None
         {"kind": "cardExistence", "cardKind": "relation", "cardId": "rel1", "before": {"existsFrom": None}, "after": {"existsFrom": "t1"}},
         {"kind": "timePointAdd", "timeNodeId": "t9", "parentId": None, "afterId": "t1", "title": "x", "description": "y"},
         {"kind": "planNodeAdd", "planNodeId": "n9", "lineId": "l1", "parentId": None, "afterId": "n1", "title": "x", "body": "y"},
-        {"kind": "relationAdd", "relationId": "r9", "aId": "k1", "bId": "k2", "type": "x", "directed": True, "description": "y"},
+        {"kind": "relationAdd", "relationId": "r9", "aId": "k1", "bId": "k2", "type": "x", "value": "z", "directed": True, "description": "y"},
+        {"kind": "cardFields", "cardKind": "relation", "cardId": "rel1", "before": {"cardType": "", "description": ""}, "after": {"cardType": "人物关系", "description": "模板"}},
         {"kind": "timePointMove", "timeNodeId": "t1", "before": {"parentId": None, "siblings": ["t1"]}, "after": {"parentId": "t2", "siblings": ["t1"]}},
         {"kind": "planNodeMove", "planNodeId": "n1", "parentId": None, "before": {"siblings": ["n1", "n2"]}, "after": {"siblings": ["n2", "n1"]}},
         {"kind": "timePointRemove", "targetId": "t1", "tombstoneId": "stone"},
@@ -1792,7 +1797,7 @@ def test_t5_chapter_move_application_on_wrong_proposal_kind_is_rejected(seeded: 
     ("time.point.move", {"kind": "timePointMove", "timeNodeId": "t1", "before": {"siblings": ["t1", "t2"], "parentId": None}, "after": {"siblings": ["t2", "t1"], "parentId": None}}),
     ("plan.node.add", {"kind": "planNodeAdd", "planNodeId": "n-new", "lineId": "l1", "parentId": None, "afterId": None, "title": "新节点", "body": ""}),
     ("plan.node.move", {"kind": "planNodeMove", "planNodeId": "n1", "parentId": None, "before": {"siblings": ["n1", "n2"]}, "after": {"siblings": ["n2", "n1"]}}),
-    ("relation.add", {"kind": "relationAdd", "relationId": "r-new", "aId": "k1", "bId": "k2", "type": "师徒", "directed": True, "description": ""}),
+    ("relation.add", {"kind": "relationAdd", "relationId": "r-new", "aId": "k1", "bId": "k2", "type": "", "value": "师徒", "directed": True, "description": ""}),
     ("writing.rule.add", {"kind": "writingRuleAdd", "ruleId": "r1", "text": "守则"}),
     ("material.edit", {"kind": "materialEdit", "materialId": "m1", "before": {"body": "旧"}, "after": {"body": "新"}}),
     ("material.add", {"kind": "materialAdd", "materialId": "m-new", "title": "标题", "body": "正文", "useWhen": "提示", "afterId": None}),

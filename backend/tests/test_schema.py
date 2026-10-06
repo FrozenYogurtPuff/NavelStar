@@ -31,15 +31,16 @@ def test_card_metadata_defaults_and_round_trips(tmp_path: Path) -> None:
     create_package(package, {"title": "测试", "concepts": [{"id": "k1", "title": "人", "type": "person"}], "relations": []})
     work = load_work(package)
     assert work["concepts"][0]["aliases"] == []
-    assert work["concepts"][0]["addressForms"] == []
+    # ~~称谓（`addressForms`）~~：作者 10-06「彻底删除称谓字段」，读出来的卡上没有这一格，库里也没有那一列（迁移 11）。
+    assert "addressForms" not in work["concepts"][0]
     with connect(package) as conn:
-        conn.execute("UPDATE concept SET aliases_json=?, address_forms_json=? WHERE id='k1'", ('[\"玄司府\"]', '[{"speakerCardId":null,"addresseeCardId":"k1","form":"大人","note":"敬称"}]'))
-        conn.execute("INSERT INTO concept(id,title,type,description,aliases_json,address_forms_json) VALUES(?,?,?,?,?,?)", ('k2','乙','person','', '[\"别名\"]', '[]'))
+        assert "address_forms_json" not in {row["name"] for row in conn.execute("PRAGMA table_info(concept)")}
+        conn.execute("UPDATE concept SET aliases_json=? WHERE id='k1'", ('[\"玄司府\"]',))
+        conn.execute("INSERT INTO concept(id,title,type,description,aliases_json) VALUES(?,?,?,?,?)", ('k2','乙','person','', '[\"别名\"]'))
         conn.commit()
     work = load_work(package)
     by_id = {concept["id"]: concept for concept in work["concepts"]}
     assert by_id["k1"]["aliases"] == ["玄司府"]
-    assert by_id["k1"]["addressForms"][0]["form"] == "大人"
     assert by_id["k2"]["aliases"] == ["别名"]
 
 
@@ -116,13 +117,18 @@ def test_an_older_package_migrates_forward(tmp_path: Path) -> None:
         }
         volume_columns = {row["name"] for row in migrated.execute("PRAGMA table_info(volume)")}
         chapter_columns = {row["name"] for row in migrated.execute("PRAGMA table_info(chapter)")}
-        concept_rows = [tuple(row) for row in migrated.execute("SELECT aliases_json, address_forms_json FROM concept").fetchall()]
-        relation_rows = [tuple(row) for row in migrated.execute("SELECT aliases_json FROM relation").fetchall()]
+        concept_columns = {row["name"] for row in migrated.execute("PRAGMA table_info(concept)")}
+        concept_rows = [tuple(row) for row in migrated.execute("SELECT aliases_json FROM concept").fetchall()]
+        relation_rows = [tuple(row) for row in migrated.execute("SELECT aliases_json, type, value FROM relation").fetchall()]
+        categories = [tuple(row) for row in migrated.execute("SELECT kind, name, template, position FROM card_category").fetchall()]
     assert applied == set(range(1, CURRENT_SCHEMA_VERSION + 1))
     assert {"id", "position", "title", "outline"} <= volume_columns
     assert "outline" in chapter_columns
-    assert concept_rows == [("[]", "[]")]
-    assert relation_rows == [("[]",)]
+    # 称谓那一列迁移 6 加、迁移 11 删；关系的旧 `type`（线上的字）迁移 11 搬进 `value`，分类空；卡上用到的分类进清单。
+    assert "address_forms_json" not in concept_columns
+    assert concept_rows == [("[]",)]
+    assert relation_rows == [("[]", "", "knows")]
+    assert categories == [("concept", "person", "", 0)]
     migrated_work = load_work(package)
     assert migrated_work["volumes"] == [{"id": "old-v", "position": 0, "title": "旧卷", "outline": ""}]
     assert migrated_work["chapters"][0]["id"] == "old-c"

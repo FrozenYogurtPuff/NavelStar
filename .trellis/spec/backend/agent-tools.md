@@ -360,6 +360,16 @@
 - 判据：`backend/tests/test_story_lines.py`。
 - 前端「合同里每个工具参数名单非空」那条守卫点名放过 `list_story_lines`（`toolSummary.test.ts` 的 `NO_PARAMETERS`）；再加无参数工具要在那里点名。
 
+## 设定卡分类：读清单、套模板、改几格字段（作者 2026-10-06）
+
+`list_card_categories`（无参数）回两类（`concept` / `relation`）各自的分类：名字、模板全文、卡数、`declared`，外加 `uncategorized`。分类清单在 `card_category` 表里、**自动跟着卡走**（`backend/card_categories.py` 抬头）：建卡 / 换分类 / 墓碑复原带进来的新名字在同一个写事务里补进清单，删卡 / 换分类让一个没模板的分类没了最后一张卡就拿掉。
+
+- **套模板在记提议时做**（`templated_on_create` / `templated_on_retype`，前端 `session.changeCardCategory` 同一条规矩）：新建卡正文空、分类有模板 → 正文 = 模板；换分类时「最初那一份」正文为空或逐字等于旧分类模板 → 新分类模板。提议里的正文就是要落进作品的那一份；不动按时刻的快照。
+- **换分类 / 改关系线上的字**记成 `card.fields`：target `{kind, id}`，payload 是 `cardType` 或 `value`（可省略键），换分类带出的模板正文放同一条的 `description`；base 记当时的 `cardType`、`description`（关系另有 `value`）。分组按卡 + 改的是哪一格（同 `material.edit`）：同一张关系卡上改分类、改值不是互相替代。采纳记录 `cardFields {cardKind, cardId, before, after}`，两边同一组键。
+- **关系的分类和值分开**：`relation.add` 新记的一律带 `value`（空也带），`relation.remove` 的 base 也带；**没有 `value` 键的是迁移前记的**，`type` 当时是线上的字——叠加视图（`relation_add_fields`）、墓碑复原（`tombstone._relation_row`）、前端判定层都照迁移的规矩读：字当值、分类空。
+- `card.add` 分类可空（作者定的第 4 条）；只有空白不算分类（后端写入 422、采纳记录 422、前端判定层同一条）。
+- 判据：`backend/tests/test_card_categories.py`（走真路由和 `agent.dispatch`）。
+
 ## 全族参数口径：id、首位语义与显式时刻
 
 ### 我应该问什么

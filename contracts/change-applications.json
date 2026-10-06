@@ -37,6 +37,10 @@
       "fields": ["after", "before", "cardId", "cardKind", "kind"],
       "proposalKind": null
     },
+    "cardFields": {
+      "fields": ["after", "before", "cardId", "cardKind", "kind"],
+      "proposalKind": "card.fields"
+    },
     "chapter": {
       "fields": ["after", "before", "chapterId", "contextAfter", "contextBefore", "kind"],
       "proposalKind": null
@@ -106,7 +110,7 @@
       "proposalKind": null
     },
     "relationAdd": {
-      "fields": ["aId", "bId", "description", "directed", "kind", "relationId", "type"],
+      "fields": ["aId", "bId", "description", "directed", "kind", "relationId", "type", "value"],
       "proposalKind": null
     },
     "relationRemove": {

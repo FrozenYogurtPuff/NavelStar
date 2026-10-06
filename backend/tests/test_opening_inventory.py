@@ -250,7 +250,13 @@ def test_every_tool_named_in_the_inventory_is_registered_and_really_reads_that_k
                "read_chapter": lambda: "outline" in call("read_chapter", chapter_id=work["chapters"][0]["id"])},
         "概念卡": {"read_timeline": lambda: {one["kind"] for one in call("read_timeline", at="now")["cards"]} == {"concept", "relation"},
                   "read_card": lambda: call("read_card", id=concept["id"], at="now").get("found") is True
-                  and call("read_card", id=relation["id"], at="now").get("found") is True},
+                  and call("read_card", id=relation["id"], at="now").get("found") is True,
+                  # 分类和模板（作者 10-06）：两类各自的分类 + 未分类，卡数加起来正好是这一类的卡。
+                  "list_card_categories": lambda: all(
+                      sum(one["card_count"] for one in call("list_card_categories")[kind]["categories"])
+                      + call("list_card_categories")[kind]["uncategorized"] == len(work[key])
+                      for kind, key in (("concept", "concepts"), ("relation", "relations"))
+                  )},
         "参考资料": {"read_material": lambda: call("read_material", title_or_id=material["id"])["body"] == material.get("body", "")
                     and call("read_material", title_or_id="没有这一份")["candidates_total"] == len(work["materials"])},
         "时间点": {"read_timeline": lambda: {one["kind"] for one in call("read_timeline")["timeline"]} == {"point", "folder"}},

@@ -40,7 +40,7 @@ def test_card_existence_impact_is_read_only_and_supports_both_bounds(seeded: Pat
 def test_card_writes_round_trip_and_overwrite_snapshots(seeded: Path) -> None:
     client = TestClient(create_app(seeded))
     assert client.post("/concepts", json={"id": CONCEPT_ID, "title": "新概念", "type": "人物", "description": "初始"}).json() == {"revision": 1}
-    assert client.patch(f"/concepts/{CONCEPT_ID}", json={"title": "改名", "aliases": ["  沈砚  ", "沈砚"], "addressForms": [{"speakerCardId": "k2", "addresseeCardId": CONCEPT_ID, "form": "沈大人", "note": "当面"}]}).json() == {"revision": 2}
+    assert client.patch(f"/concepts/{CONCEPT_ID}", json={"title": "改名", "aliases": ["  沈砚  ", "沈砚"]}).json() == {"revision": 2}
     assert client.put(f"/cards/concept/{CONCEPT_ID}/text", json={"timePointId": "t3", "text": "版本一"}).json() == {"revision": 3}
     assert client.put(f"/cards/concept/{CONCEPT_ID}/text", json={"timePointId": "t3", "text": "版本二"}).json() == {"revision": 4}
     assert client.patch(f"/cards/concept/{CONCEPT_ID}/existence", json={"existsFrom": "t1", "existsUntil": "t3"}).json() == {"revision": 5}
@@ -48,19 +48,19 @@ def test_card_writes_round_trip_and_overwrite_snapshots(seeded: Path) -> None:
     card = next(item for item in work["concepts"] if item["id"] == CONCEPT_ID)
     assert card == {
         "id": CONCEPT_ID, "title": "改名", "type": "人物", "description": "初始",
-        "aliases": ["沈砚"], "addressForms": [{"speakerCardId": "k2", "addresseeCardId": CONCEPT_ID, "form": "沈大人", "note": "当面"}], "snapshots": {"t3": "版本二"}, "existsFrom": "t1", "existsUntil": "t3",
+        "aliases": ["沈砚"], "snapshots": {"t3": "版本二"}, "existsFrom": "t1", "existsUntil": "t3",
     }
     assert client.delete(f"/cards/concept/{CONCEPT_ID}/snapshots/t3").json() == {"revision": 6}
     assert next(item for item in load_work(seeded)["concepts"] if item["id"] == CONCEPT_ID)["snapshots"] == {}
 
 
-def test_concept_patch_rejects_unknown_address_form_cards_and_empty_aliases(seeded: Path) -> None:
+def test_concept_patch_rejects_address_forms_and_empty_aliases(seeded: Path) -> None:
+    """~~称谓~~（作者 10-06 删掉了这一格）：概念卡的写入不再认 `addressForms`，带了 422、一笔不写。"""
     client = TestClient(create_app(seeded))
     before = client.get("/work").json()
-    for key in ("speakerCardId", "addresseeCardId"):
-        response = client.patch(f"/concepts/{CONCEPT_ID}", json={"addressForms": [{"speakerCardId": "missing" if key == "speakerCardId" else None, "addresseeCardId": "missing" if key == "addresseeCardId" else None, "form": "称呼", "note": ""}]})
-        assert response.status_code == 422
-        assert client.get("/work").json() == before
+    response = client.patch("/concepts/k1", json={"addressForms": [{"speakerCardId": None, "addresseeCardId": None, "form": "称呼", "note": ""}]})
+    assert response.status_code == 422
+    assert client.get("/work").json() == before
     for aliases in ([""], ["   "]):
         response = client.patch(f"/concepts/{CONCEPT_ID}", json={"aliases": aliases})
         assert response.status_code == 422

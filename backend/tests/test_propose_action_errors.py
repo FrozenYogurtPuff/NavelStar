@@ -36,12 +36,13 @@ LEGAL: dict[str, dict[str, set[str]]] = {
     "propose_card": {
         "add": {"title", "card_type"}, "set_description": {"id", "at", "description"},
         "set_existence": {"id", "at", "exists_from", "exists_until"},
+        "set_type": {"id", "card_type"},
     },
     "propose_material": {
         "add": {"title", "body", "use_when"}, "edit": {"id", "body", "use_when"},
     },
     "propose_relation": {
-        "add": {"a_id", "b_id", "relation_type", "description"}, "remove": {"id"},
+        "add": {"a_id", "b_id", "value", "card_type", "description"}, "remove": {"id"}, "set_value": {"id", "value"},
     },
     "propose_text_change": {
         "insert_after": {"after_paragraph", "head", "new_text"},
@@ -76,7 +77,7 @@ EMPTY: dict[str, dict[str, Any]] = {
     "propose_time_point": {"id": None, "parent_id": None, "after_id": None, "title": None, "description": None},
     "propose_card": {"id": None, "at": None, "description": None, "exists_from": None, "exists_until": None},
     "propose_material": {"id": None, "title": None, "body": None, "use_when": None, "after_id": None},
-    "propose_relation": {"id": None, "a_id": None, "b_id": None, "relation_type": None, "description": None, "directed": None},
+    "propose_relation": {"id": None, "a_id": None, "b_id": None, "value": None, "card_type": None, "description": None, "directed": None},
     "propose_text_change": {"chapter_id": "c1", "new_text": ""},
     "propose_chapter_structure": {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None},
     "propose_beat_structure": {"ids": [], "split_at_text": None, "new_title": None, "keep_id": None},

@@ -128,11 +128,19 @@ def v9_book(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return package
 
 
-def test_a_v9_book_opens_as_v10_with_every_existing_row_untouched(v9_book: Path) -> None:
+def test_a_v9_book_opens_as_v10_with_every_existing_row_untouched(v9_book: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     before = _dump(v9_book)
     assert before["integrity"] == "ok"
     assert all(before["rows"][table] for table in ("chapter", "material", "concept", "card_snapshot", "writing_rule", "chapter_summary", "note"))
 
+    # 这一条管的是**迁移 10 那一步**：只迁到 10 再比（10 → 11 那一步在 `test_card_categories.py`，同一个比法）。
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "CURRENT_SCHEMA_VERSION", 10)
+        patch.setattr(storage, "MIGRATIONS", {step: run for step, run in storage.MIGRATIONS.items() if step <= 10})
+        with storage.open_package(v9_book):
+            pass
+    after = _dump(v9_book)
+    # 读用现在的程序（会接着迁到 11，那是另一步、不动笔记）：两张旧笔记都在、都在最外层。
     work = _work(v9_book)
     assert work["noteFolders"] == []
     assert {note["id"]: (note["body"], note["folderId"]) for note in work["notes"]} == {
@@ -140,7 +148,6 @@ def test_a_v9_book_opens_as_v10_with_every_existing_row_untouched(v9_book: Path)
         NOTE_2: ("旧笔记二", None),
     }
 
-    after = _dump(v9_book)
     assert after["integrity"] == "ok"
     # 多出来的对象只有一张空的 note_folder 表。
     assert set(after["objects"]) - set(before["objects"]) == {("table", "note_folder")}
@@ -166,7 +173,7 @@ def test_a_v9_book_opens_as_v10_with_every_existing_row_untouched(v9_book: Path)
         elif table == "work":
             assert after["columns"]["work"] == before["columns"]["work"]
             assert [without_version(row) for row in after["rows"]["work"]] == [without_version(row) for row in rows]
-            assert after["rows"]["work"][0][version] == CURRENT_SCHEMA_VERSION == 10
+            assert after["rows"]["work"][0][version] == 10
         elif table == "schema_migration":
             assert set(rows) <= set(after["rows"][table])
             assert [row[0] for row in set(after["rows"][table]) - set(rows)] == [10]
@@ -217,9 +224,14 @@ def test_a_v8_book_goes_straight_to_v10(tmp_path: Path, monkeypatch: pytest.Monk
     """作者手上可能还有 v8 的书（另一台电脑、老存档点还原回去的）：一次打开连升两级。"""
     package = tmp_path / "v8.navelstar"
     _build_at(package, 8, monkeypatch)
+    with monkeypatch.context() as patch:
+        patch.setattr(storage, "CURRENT_SCHEMA_VERSION", 10)
+        patch.setattr(storage, "MIGRATIONS", {step: run for step, run in storage.MIGRATIONS.items() if step <= 10})
+        with storage.open_package(package):
+            pass
+    dumped = _dump(package)
     work = load_work(package)
     assert work["notes"] == [] and work["noteFolders"] == []
-    dumped = _dump(package)
     assert {("table", "note"), ("table", "note_folder")} <= set(dumped["objects"])
     assert dumped["rows"]["work"][0][[column[1] for column in dumped["columns"]["work"]].index("schema_version")] == 10
 

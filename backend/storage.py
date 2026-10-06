@@ -15,13 +15,15 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path
+from secrets import token_bytes
+from time import time
 from typing import Any
 from urllib.parse import quote
 
 from .aggregate import aggregate_assembler
 from .text_metrics import manuscript_character_count
 
-CURRENT_SCHEMA_VERSION = 10
+CURRENT_SCHEMA_VERSION = 11
 PACKAGE_SUFFIX = ".navelstar"
 DB_FILENAME = "work.sqlite3"
 DERIVED_DIRNAME = "derived"
@@ -264,6 +266,70 @@ def _migration_10(conn: sqlite3.Connection) -> None:
     conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (10, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
 
 
+def new_ulid() -> str:
+    """后端自己发的 id（自动加进分类清单的那一行没有前端可问）：同 `agent_tools._new_ulid`，毫秒时间在前，按字典序就是建的先后。"""
+    alphabet = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+    value = (int(time() * 1000) << 80) | int.from_bytes(token_bytes(10), "big")
+    return "".join(alphabet[(value >> shift) & 31] for shift in range(125, -1, -5))
+
+
+def list_card_types(conn: sqlite3.Connection) -> None:
+    """卡上用到、清单里还没有的分类名补进清单（模板空，接在同一类最后），按每个名字第一次被用的先后（`rowid`）。
+
+    迁移（老书卡上已有的分类）和新建包（样例书的卡）用这一份；平时写卡由 `card_categories.ensure` 一张一张地补。
+    """
+    for kind in ("concept", "relation"):
+        if not _has_table(conn, kind):
+            continue
+        listed = {str(row[0]) for row in conn.execute("SELECT name FROM card_category WHERE kind=?", (kind,))}
+        position = int(conn.execute("SELECT COALESCE(MAX(position), -1) + 1 FROM card_category WHERE kind=?", (kind,)).fetchone()[0])
+        for row in conn.execute(f"SELECT type FROM {kind} WHERE type <> '' GROUP BY type ORDER BY MIN(rowid)").fetchall():
+            name = str(row[0])
+            if name in listed:
+                continue
+            conn.execute(
+                "INSERT INTO card_category(id, kind, name, template, position) VALUES(?,?,?,'',?)",
+                (new_ulid(), kind, name, position),
+            )
+            position += 1
+
+
+def _migration_11(conn: sqlite3.Connection) -> None:
+    """设定卡分类、关系的「值」、删称谓（作者 2026-10-06）。
+
+    - **新表 `card_category`**：分类清单，每一类（概念 / 关系）各自一串，名字、正文模板、先后。卡上的分类照旧存名字
+      （`concept.type` / `relation.type`，空串 = 未分类），清单里的名字和卡上的一一对得上：迁移时把卡上已有的分类名全部补进来，
+      按每个名字第一次被用的先后（`rowid`）排。
+    - **关系加一格 `value`**：线上那个字（「怀疑」）。从前 `relation.type` 既是线上的字又是小标签，现在拆开：旧 `type` 原样搬进
+      `value`，`type` 置空（未分类）。真书里关系卡只有《巡夜录》两条（「怀疑」「隶属」）。
+    - **删 `concept.address_forms_json`**（称谓，作者：「彻底删除称谓字段」）。这一列不带外键、索引、约束，`DROP COLUMN` 拿得掉；
+      四本真书一张卡都没写过称谓（CONTROL 只读核过）。
+
+    别的表一个字节不动。重跑是空操作：`value` 那一格已经在就不再搬（否则第二次会把分类搬进值里），称谓那一列已经没了就不删，
+    清单只补还没有的名字。
+    """
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS card_category (
+          id TEXT PRIMARY KEY,
+          kind TEXT NOT NULL CHECK(kind IN ('concept','relation')),
+          name TEXT NOT NULL CHECK(name <> ''),
+          template TEXT NOT NULL DEFAULT '',
+          position INTEGER NOT NULL,
+          UNIQUE(kind, name),
+          UNIQUE(kind, position)
+        )
+    """)
+    # 两张卡表都是迁移 2 建的；一本只有 `work` 的残书（测试里造的）没有它们，就没有可搬可删的。
+    relation_columns = _columns(conn, "relation")
+    if relation_columns and "value" not in relation_columns:
+        conn.execute("ALTER TABLE relation ADD COLUMN value TEXT NOT NULL DEFAULT ''")
+        conn.execute("UPDATE relation SET value=type, type=''")
+    if "address_forms_json" in _columns(conn, "concept"):
+        conn.execute("ALTER TABLE concept DROP COLUMN address_forms_json")
+    list_card_types(conn)
+    conn.execute("INSERT OR IGNORE INTO schema_migration(version, applied_at) VALUES (11, strftime('%Y-%m-%dT%H:%M:%fZ','now'))")
+
+
 def _migration_3(conn: sqlite3.Connection) -> None:
     volume_columns = {row[1] for row in conn.execute("PRAGMA table_info(volume)")}
     if "outline" not in volume_columns:
@@ -329,6 +395,7 @@ MIGRATIONS: dict[int, Migration] = {
     8: _migration_8,
     9: _migration_9,
     10: _migration_10,
+    11: _migration_11,
 }
 
 
@@ -664,45 +731,58 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
                     ref.get("timePointId"),
                 ),
             )
-    for item in seed.get("concepts", []):
+    # 卡那几张表按**这本书现在有的列**插：迁移测试拿这一份造老版本的书（只跑到第 N-1 个迁移，`database-guidelines.md`
+    # 「Testing migration N」），那时关系还没有 `value`、概念还有称谓那一列。
+    has_categories = _has_table(conn, "card_category")
+    concept_columns = _columns(conn, "concept")
+    relation_columns = _columns(conn, "relation")
+    # 分类清单：样例 / 夹具里写了模板的那几个先进来（照给的先后），卡上用到的其余名字在卡都插完之后补（`list_card_types`）。
+    for i, item in enumerate(seed.get("cardCategories", []) if has_categories else []):
         conn.execute(
-            "INSERT INTO concept VALUES(?,?,?,?,?,?,?,?)",
-            (
-                item["id"],
-                item["title"],
-                item["type"],
-                item.get("description", ""),
-                item.get("existsFrom"),
-                item.get("existsUntil"),
-                json.dumps(item.get("aliases", []), ensure_ascii=False),
-                json.dumps(item.get("addressForms", []), ensure_ascii=False),
-            ),
+            "INSERT INTO card_category(id,kind,name,template,position) VALUES(?,?,?,?,?)",
+            (item.get("id") or new_ulid(), item["kind"], item["name"], item.get("template", ""), item.get("position", i)),
         )
+    for item in seed.get("concepts", []):
+        concept = {
+            "id": item["id"],
+            "title": item["title"],
+            "type": item.get("type", ""),
+            "description": item.get("description", ""),
+            "exists_from": item.get("existsFrom"),
+            "exists_until": item.get("existsUntil"),
+            "aliases_json": json.dumps(item.get("aliases", []), ensure_ascii=False),
+            "address_forms_json": json.dumps(item.get("addressForms", []), ensure_ascii=False),
+        }
+        _insert_present(conn, "concept", concept_columns, concept)
         for time_point_id, text in item.get("snapshots", {}).items():
             conn.execute(
                 "INSERT INTO card_snapshot VALUES(?,?,?,?)",
                 (item["id"], "concept", time_point_id, text),
             )
     for item in seed.get("relations", []):
-        conn.execute(
-            "INSERT INTO relation VALUES(?,?,?,?,?,?,?,?,?)",
-            (
-                item["id"],
-                item["aId"],
-                item["bId"],
-                item["type"],
-                int(item.get("directed", False)),
-                item.get("description", ""),
-                item.get("existsFrom"),
-                item.get("existsUntil"),
-                json.dumps(item.get("aliases", []), ensure_ascii=False),
-            ),
-        )
+        relation = {
+            "id": item["id"],
+            "a_id": item["aId"],
+            "b_id": item["bId"],
+            "type": item.get("type", ""),
+            "value": item.get("value", ""),
+            "directed": int(item.get("directed", False)),
+            "description": item.get("description", ""),
+            "exists_from": item.get("existsFrom"),
+            "exists_until": item.get("existsUntil"),
+            "aliases_json": json.dumps(item.get("aliases", []), ensure_ascii=False),
+        }
+        if "value" not in relation_columns:
+            # 迁移 11 之前的书：`type` 就是线上的字（迁移 11 再把它搬进 `value`）。
+            relation["type"] = item.get("value", item.get("type", ""))
+        _insert_present(conn, "relation", relation_columns, relation)
         for time_point_id, text in item.get("snapshots", {}).items():
             conn.execute(
                 "INSERT INTO card_snapshot VALUES(?,?,?,?)",
                 (item["id"], "relation", time_point_id, text),
             )
+    if has_categories:
+        list_card_types(conn)
     for i, item in enumerate(seed.get("materials", [])):
         conn.execute(
             "INSERT INTO material VALUES(?,?,?,?,?)",
@@ -733,6 +813,23 @@ def _insert_seed(conn: sqlite3.Connection, seed: dict[str, Any]) -> None:
             "INSERT INTO note(id,body,created_at,updated_at,folder_id) VALUES(?,?,?,?,?)",
             (item["id"], item.get("body", ""), item["createdAt"], item["updatedAt"], item.get("folderId")),
         )
+
+
+def _has_table(conn: sqlite3.Connection, name: str) -> bool:
+    return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (name,)).fetchone() is not None
+
+
+def _columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {str(row[1]) for row in conn.execute(f"PRAGMA table_info({table})")}
+
+
+def _insert_present(conn: sqlite3.Connection, table: str, columns: set[str], row: dict[str, Any]) -> None:
+    """只插这张表现在有的那几列（`_insert_seed` 给老版本的书用）。"""
+    present = [column for column in row if column in columns]
+    conn.execute(
+        f"INSERT INTO {table}({','.join(present)}) VALUES({','.join('?' for _ in present)})",
+        [row[column] for column in present],
+    )
 
 
 def sample_seed() -> dict[str, Any]:

@@ -16,13 +16,16 @@ from secrets import token_bytes
 from time import time
 from typing import Any, cast
 
+from .card_categories import templated_on_create, templated_on_retype
 from .change_set import (
+    CARD_FIELD_KEYS,
     TEXT_REF_KINDS,
     InvalidTarget,
     append_item,
     list_items,
     list_pending_thread_items,
     proposal_base,
+    relation_add_fields,
     resolve_target,
 )
 from .change_transform import TransformSkip, transform
@@ -199,11 +202,14 @@ def _excerpt(value: Any, limit: int = 240) -> tuple[str, bool]:
 
 
 def _card_title(work: Mapping[str, Any], kind: str, card: Mapping[str, Any]) -> str:
+    """概念卡是卡名；关系卡是「沈砚 →怀疑→ 程录事」——箭头中间是线上的字（`value`），没写字就一个箭头（同 `context_list`）。"""
     if kind == "concept":
         return str(card.get("title", ""))
     concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
     marker = "→" if card.get("directed") else "—"
-    return f"{concepts.get(card.get('aId'), '已失效的概念')} {marker}{card.get('type', '')}{marker} {concepts.get(card.get('bId'), '已失效的概念')}"
+    value = str(card.get("value", ""))
+    line = f"{marker}{value}{marker}" if value else marker
+    return f"{concepts.get(card.get('aId'), '已失效的概念')} {line} {concepts.get(card.get('bId'), '已失效的概念')}"
 
 
 def read_timeline(
@@ -327,15 +333,26 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
     target = item["target"]
     payload = item["payload"]
     if kind == "card.add":
+        # 分类可空（作者 10-06 第 4 条）：空串 = 未分类，照样是一张卡。
         card_id = target.get("id") or payload.get("id")
-        if not isinstance(card_id, str) or not payload.get("title") or not payload.get("type"):
+        if not isinstance(card_id, str) or not payload.get("title") or not isinstance(payload.get("type"), str):
             return TransformSkip("unrecognised")
         work.setdefault("concepts", []).append({
             "id": card_id, "title": payload["title"], "type": payload["type"],
             "description": payload.get("description", ""), "existsFrom": payload.get("exists_from"),
             "existsUntil": payload.get("exists_until"), "aliases": [], "snapshots": {},
-            "addressForms": [],
         })
+        return work
+    if kind == "card.fields":
+        family = "concepts" if target.get("kind") == "concept" else "relations"
+        card = next((c for c in work.get(family, []) if c.get("id") == target.get("id")), None)
+        if card is None:
+            return TransformSkip("missing")
+        if not all(isinstance(payload.get(key, ""), str) for key in CARD_FIELD_KEYS):
+            return TransformSkip("unrecognised")
+        for key, field in CARD_FIELD_KEYS.items():
+            if key in payload:
+                card[field] = payload[key]
         return work
     if kind == "time.point.add":
         if "after_id" not in target or not isinstance(payload.get("title"), str) or not payload.get("title"):
@@ -389,9 +406,10 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         for position, sibling in enumerate(siblings): sibling["position"] = position
         return work
     if kind == "relation.add":
-        if not isinstance(payload.get("id"), str) or not isinstance(payload.get("type"), str) or not payload["type"]:
+        if not isinstance(payload.get("id"), str) or not isinstance(payload.get("type"), str):
             return TransformSkip("unrecognised")
-        work.setdefault("relations", []).append({"id": payload["id"], "aId": target.get("a_id"), "bId": target.get("b_id"), "type": payload["type"], "directed": bool(payload.get("directed", False)), "description": payload.get("description", ""), "snapshots": {}, "existsFrom": None, "existsUntil": None})
+        card_type, value = relation_add_fields(payload)
+        work.setdefault("relations", []).append({"id": payload["id"], "aId": target.get("a_id"), "bId": target.get("b_id"), "type": card_type, "value": value, "directed": bool(payload.get("directed", False)), "description": payload.get("description", ""), "snapshots": {}, "existsFrom": None, "existsUntil": None})
         return work
     if kind == "relation.remove":
         relation = next((r for r in work.get("relations", []) if r.get("id") == target.get("id")), None)
@@ -444,7 +462,7 @@ def _merged_work(
         outcome: str | TransformSkip | None = None
         skip_detail: str | None = None
         kind = item["kind"]
-        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove", *TEXT_REF_KINDS}
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "card.fields", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove", *TEXT_REF_KINDS}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
             skip_detail = f"这条提议的 kind（{kind}）我不认识"
@@ -486,7 +504,7 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
-        if kind in supported and kind in {"card.add", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
+        if kind in supported and kind in {"card.add", "card.fields", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
             structural = _merge_structural_into_work(result, item)
             if isinstance(structural, TransformSkip):
                 outcome = structural
@@ -985,7 +1003,10 @@ def read_card_versions(
 
 
 def read_aliases_terms(work: Mapping[str, Any], card_id_or_title: str, at: str | None = None, now_time_id: str | None = None) -> dict[str, Any]:
-    """查设定卡别名、称谓规则及涉及该卡的反向称谓。"""
+    """查设定卡的别名（`read_card` 的 `include` 里 `aliases_terms` 那一样；键名照旧，存下来的老对话重放时那一次调用还认得）。
+
+    ~~称谓规则和涉及这张卡的反向称谓~~：作者 10-06「彻底删除称谓字段」，回包里不再有 `terms`。
+    """
     cards = [("concept", c) for c in _items(work, "concepts")] + [("relation", c) for c in _items(work, "relations")]
     matches = [(kind, c) for kind, c in cards if str(c.get("id")) == card_id_or_title or str(c.get("title", "")) == card_id_or_title or card_id_or_title in [str(x) for x in c.get("aliases", [])]]
     if not matches:
@@ -993,24 +1014,16 @@ def read_aliases_terms(work: Mapping[str, Any], card_id_or_title: str, at: str |
     _kind, card = matches[0]
     at_id = resolve_at_alias(at, now_time_id) if at is not None else now_time_id
     state = project(work, card, None if at_id in (None, "origin") else at_id)["state"]
-    concepts = {str(c.get("id")): c for c in _items(work, "concepts")}
-    def ref(value: Any) -> dict[str, Any] | None:
-        if value is None: return None
-        obj = concepts.get(str(value))
-        return {"id": str(value), "title": str(obj.get("title", ""))} if obj else {"id": str(value), "title": "已失效的概念"}
-    terms = []
-    for owner in _items(work, "concepts"):
-        for rule in owner.get("addressForms", owner.get("address_forms", [])) or []:
-            speaker, addressee = rule.get("speakerCardId", rule.get("speaker_card_id")), rule.get("addresseeCardId", rule.get("addressee_card_id"))
-            if str(owner.get("id")) == str(card.get("id")) or str(speaker) == str(card.get("id")) or str(addressee) == str(card.get("id")):
-                terms.append({"speaker": ref(speaker), "addressee": ref(addressee), "form": rule.get("form", ""), "note": rule.get("note", ""), "source_card_id": owner.get("id")})
-    result = {**_now(work, now_time_id), "found": True, "card_id": card.get("id"), "title": card.get("title", ""), "kind": _kind, "aliases": card.get("aliases", []), "terms": terms, "state": state}
+    result = {**_now(work, now_time_id), "found": True, "card_id": card.get("id"), "title": card.get("title", ""), "kind": _kind, "aliases": card.get("aliases", []), "state": state}
     if state == "not-yet": result["message"] = "此刻尚未出现"
     elif state == "ended": result["message"] = "此刻已经结束"
     return result
 
 def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: str | None = None, card_ids: list[str] | None = None, now_time_id: str | None = None, *, package: str | None = None) -> dict[str, Any]:
-    """写作前只读自检；证据位置使用 Python 字符偏移，无法确定称谓说话人时不报告。"""
+    """写作前只读自检：草稿里写到了这一刻还没登场 / 已经退场的人和物。证据位置使用 Python 字符偏移。
+
+    ~~称谓对不对（`address_mismatch`）~~：作者 10-06 删了称谓字段，这一项检查一起去掉（作者定的第 1 条）。
+    """
     chapter = next((c for c in _items(work, "chapters") if str(c.get("id")) == chapter_id), None)
     if chapter is None:
         pending = pending_add(package, "chapter", chapter_id) if package is not None else None
@@ -1031,38 +1044,6 @@ def check_draft(work: Mapping[str, Any], chapter_id: str, draft_text: str, at: s
         if kind:
             term, pos = hit
             issues.append({"kind": kind, "target": {"id": cid, "name": title}, "message": "此刻尚未登场" if kind == "not_yet_present" else "此刻已经退场", "evidence": {"text": term, "start": pos, "end": pos + len(term)}})
-    cards = {str(c.get("id")): c for c in _items(work, "concepts")}
-    allowed = set(card_ids or cards)
-    names = [(str(c.get("title", "")), c) for c in cards.values()] + [(str(a), c) for c in cards.values() for a in c.get("aliases", [])]
-    for match in re.finditer(r"[“\"](?P<body>[^”\"]+)[”\"]|[「](?P<jbody>[^」]+)[」]", draft_text):
-        body = match.group("body") or match.group("jbody")
-        if not re.match(r"(?:" + "|".join(re.escape(n) for n, _ in names if n) + r")[，。！？、…]+", body): continue
-        start = max(draft_text.rfind(x, 0, match.start()) for x in "。！？\n」”") + 1
-        before = draft_text[start:match.start()]
-        speaker = None
-        verbs = list(re.finditer(r"说|道|问|叫", before))
-        if verbs:
-            verb = verbs[-1]; clause = re.split(r"[,，；、：:]", before[:verb.start()])[-1]
-            candidates = [(m.start(), len(name), card) for name, card in names if name and (m := re.search(re.escape(name), clause))]
-            if not candidates: candidates = [(m.start(), len(name), card) for name, card in names if name and (m := re.search(re.escape(name), before[:verb.start()]))]
-            if candidates: speaker = min(candidates, key=lambda x: (x[0], -x[1]))[2]
-        else:
-            after_end = len(draft_text)
-            for marker in ('「', '“', '。', '！', '？'):
-                found = draft_text.find(marker, match.end())
-                if found >= 0: after_end = min(after_end, found)
-            after = draft_text[match.end():after_end]
-            candidates = [(m.start(), len(name), card) for name, card in names if name and (m := re.search(re.escape(name), after))]
-            if candidates: speaker = min(candidates, key=lambda x: (x[0], -x[1]))[2]
-        if not speaker or str(speaker.get("id")) not in allowed: continue
-        called = next((card for name, card in names if body.startswith(name)), None)
-        if not called or str(called.get("id")) not in allowed: continue
-        for owner in cards.values():
-            for rule in owner.get("addressForms", []) or []:
-                if str(rule.get("speakerCardId")) != str(speaker.get("id")) or str(rule.get("addresseeCardId")) != str(called.get("id")): continue
-                form = str(rule.get("form", ""))
-                if body.startswith(form): continue
-                issues.append({"kind": "address_mismatch", "target": {"id": called.get("id"), "name": called.get("title")}, "message": f"称谓应为「{form}」", "evidence": {"text": match.group(0), "start": match.start(), "end": match.end(), "speaker": speaker.get("title"), "addressee": called.get("title"), "expected": form, "source_card_id": owner.get("id")}})
     return {"chapter_id": chapter_id, "at": effective_at, "issues": issues}
 
 def read_writing_rules(work: Mapping[str, Any], at: str | None = None) -> dict[str, Any]:
@@ -1084,11 +1065,7 @@ def read_setting_card(
 ) -> dict[str, Any]:
     """Read one concept or relation as projected at the requested story time."""
     def label(kind: str, card: Mapping[str, Any]) -> str:
-        if kind != "relation":
-            return str(card.get("title", ""))
-        concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
-        marker = "→" if card.get("directed") else "—"
-        return f"{concepts.get(card.get('aId'), '已失效的概念')} {marker}{card.get('type', '')}{marker} {concepts.get(card.get('bId'), '已失效的概念')}"
+        return _card_title(work, kind, card)
 
     work, view = _merged_work(work, package, thread_id)
     cards = _cards(work)
@@ -1112,9 +1089,7 @@ def read_setting_card(
     kind, card = match
     projected = project(work, card, now_time_id)
     written = version_at(work, card, now_time_id)
-    title = card.get("title", card.get("type", ""))
-    if kind == "relation":
-        title = label(kind, card)
+    title = label(kind, card)
     exists_from = _time_shape_from(work, card, "existsFrom", "exists_from")
     exists_until = _time_shape_from(work, card, "existsUntil", "exists_until")
     initial_excerpt, initial_truncated = _excerpt(card.get("description", ""))
@@ -1125,7 +1100,7 @@ def read_setting_card(
         versions.append({"at": _time_shape(work, str(snapshot_id)), "excerpt": excerpt,
                          "excerpt_truncated": truncated})
     result: dict[str, Any] = {**_now(work, now_time_id), "found": True, "id": card["id"], "kind": kind,
-                               "title": title, "state": projected["state"],
+                               "title": title, "card_type": card.get("type", ""), "state": projected["state"],
                                "exists_from": exists_from, "exists_until": exists_until,
                                "written_at": _time_shape(work, written["as_of"]),
                                "text": written["text"], "versions": versions}
@@ -1134,6 +1109,7 @@ def read_setting_card(
     elif projected["state"] == "ended":
         result["message"] = "此刻已经结束"
     if kind == "relation":
+        result["value"] = card.get("value", "")
         result["aId"] = card.get("aId", card.get("a_id"))
         result["bId"] = card.get("bId", card.get("b_id"))
         concepts = {item.get("id"): item.get("title", "") for item in _items(work, "concepts")}
@@ -1240,6 +1216,41 @@ def list_story_lines(work: Mapping[str, Any]) -> dict[str, Any]:
     result: dict[str, Any] = {"lines": entries, "total": len(entries)}
     if not entries:
         result["message"] = NO_STORY_LINES
+    return result
+
+
+def card_category_template(work: Mapping[str, Any], kind: str, name: str) -> str:
+    """这一类里叫 `name` 的分类的正文模板；没有这个分类、或它没写模板，都是空串。"""
+    if not name:
+        return ""
+    return next(
+        (str(item.get("template", "")) for item in _items(work, "cardCategories") if item.get("kind") == kind and item.get("name") == name),
+        "",
+    )
+
+
+def list_card_categories(work: Mapping[str, Any]) -> dict[str, Any]:
+    """设定卡的分类清单（作者 10-06）：概念、关系两类各自的分类——名字、正文模板全文、用它的卡数、在不在清单里（`declared`）——
+    外加各有几张「未分类」。写卡、换分类之前看一眼有哪些分类、各自的模板。
+
+    清单自动跟着卡走（卡上用到的名字后端都补进了清单），所以 `declared` 平时都是真；万一有卡上写着、清单里没有的名字，照实列在
+    那一类最后，`declared` 为假、模板空。
+    """
+    result: dict[str, Any] = {}
+    for kind, key in (("concept", "concepts"), ("relation", "relations")):
+        counts = Counter(str(card.get("type", "")) for card in _items(work, key))
+        listed = [item for item in _items(work, "cardCategories") if item.get("kind") == kind]
+        listed.sort(key=lambda item: int(item.get("position", 0)))
+        categories = [
+            {"name": item.get("name", ""), "template": item.get("template", ""), "card_count": counts.get(str(item.get("name", "")), 0), "declared": True}
+            for item in listed
+        ]
+        names = {str(item.get("name", "")) for item in listed}
+        categories += [
+            {"name": name, "template": "", "card_count": counts[name], "declared": False}
+            for name in sorted(set(counts) - names - {""})
+        ]
+        result[kind] = {"categories": categories, "uncategorized": counts.get("", 0)}
     return result
 
 
@@ -2092,8 +2103,46 @@ def propose_plan_node_move(package: str, thread_id: str, round_id: str, id: str,
     return _append_structural(package, thread_id, round_id, "plan.node.move", {"id": id, "after_id": after_id}, {"after_id": after_id}, rationale)
 
 
-def propose_relation_add(package: str, thread_id: str, round_id: str, a_id: str, b_id: str, type: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:
-    return _append_structural(package, thread_id, round_id, "relation.add", {"a_id": a_id, "b_id": b_id}, {"id": _new_ulid(), "type": type, "directed": directed, "description": description}, rationale)
+def propose_relation_add(package: str, thread_id: str, round_id: str, a_id: str, b_id: str, card_type: str, value: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:
+    """新增关系：分类（卡上的小标签，可空）和值（线上的字，可空）分开两格；`value` 那一格总记（空也记），见 `relation_add_fields`。
+
+    正文空、分类有模板：正文 = 模板（套模板规矩，`card_categories.templated_on_create`）。
+    """
+    template = card_category_template(load_work(package), "relation", card_type)
+    payload = {"id": _new_ulid(), "type": card_type, "value": value, "directed": directed, "description": templated_on_create(template, description)}
+    return _append_structural(package, thread_id, round_id, "relation.add", {"a_id": a_id, "b_id": b_id}, payload, rationale)
+
+
+def propose_card_type(package: str, thread_id: str, round_id: str, id: str, card_type: str, rationale: str) -> dict[str, Any]:
+    """换一张设定卡（概念卡或关系卡）的分类，记成「改几格字段」（`card.fields`）的 `cardType`。
+
+    按套模板规矩把正文一起套好（`card_categories.templated_on_retype`）：卡的「最初那一份」正文为空、或逐字还是旧分类的模板，
+    换成新分类的模板，放进同一条提议的 `description`；新分类没有模板、或正文改过，正文不动、提议里没有这一格。
+    """
+    work = load_work(package)
+    kind, card = resolve_target(work, id)
+    if kind == "plan.node":
+        raise InvalidTarget("这个 id 是计划节点，不是设定卡；改计划节点用 propose_plan_node")
+    old = str(card.get("type", ""))
+    if card_type == old:
+        raise InvalidTarget(f"这张卡的分类已经是「{old or '未分类'}」，没有要改的")
+    payload: dict[str, Any] = {"cardType": card_type}
+    description = templated_on_retype(
+        card_category_template(work, kind, old), card_category_template(work, kind, card_type), str(card.get("description", "")),
+    )
+    if description is not None:
+        payload["description"] = description
+    return _append_structural(package, thread_id, round_id, "card.fields", {"kind": kind, "id": id}, payload, rationale)
+
+
+def propose_relation_value(package: str, thread_id: str, round_id: str, id: str, value: str, rationale: str) -> dict[str, Any]:
+    """改关系线上的字（「怀疑」→「猜忌」），记成「改几格字段」（`card.fields`）的 `value`。不套模板（模板跟分类走）。"""
+    relation = next((item for item in _items(load_work(package), "relations") if item.get("id") == id), None)
+    if relation is None:
+        raise InvalidTarget(f"查不到关系卡 {id}：id 要填关系卡的 id，不用两端的概念卡代替")
+    if value == str(relation.get("value", "")):
+        raise InvalidTarget(f"这条关系线上已经是「{value}」，没有要改的")
+    return _append_structural(package, thread_id, round_id, "card.fields", {"kind": "relation", "id": id}, {"value": value}, rationale)
 
 
 def propose_relation_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
