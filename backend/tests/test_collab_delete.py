@@ -3,7 +3,7 @@
 `DELETE /agent/threads/{thread_id}`、`DELETE /agent/threads/{thread_id}/rounds/{round_id}`：
 - 一个事务里删掉那几轮的 `round`、`tool_call`、`context_snapshot`，它们提的 `change_set` / `change_item`，以及那几条提议的采纳记录指着的墓碑；
 - 回 `{deletedRounds, deletedItems}`；不在 404；那一轮（或这条对话里某一轮）还在跑 409，detail 是人话；
-- **只动协作库**：已采纳进书里的改动留在书里，作品库逐字节不动。
+- **只动协作库**：已采纳进书里的改动留在书里，作品库的内容一行不动（比的是逻辑内容 `iterdump`，不比文件字节，理由在 `_work_dump` 上）。
 
 夹具（样例书《巡夜录》）：
 - t1：r1（一次工具调用；提议 A「删节点 n6」**已采纳**——真删了、带墓碑；提议 B 待处理）、r2（一次工具调用；提议 C 待处理）；
@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import sqlite3
 from pathlib import Path
@@ -36,7 +35,7 @@ from backend.collab import (
     running_rounds,
     save_round,
 )
-from backend.storage import connect
+from backend.storage import closed_after, connect
 
 
 @pytest.fixture(autouse=True)
@@ -81,17 +80,18 @@ def _count(package: Path, table: str, where: str = "1", params: tuple[Any, ...] 
     return int(_collab(package, f"SELECT COUNT(*) FROM {table} WHERE {where}", params)[0][0])
 
 
-def _work_bytes(package: Path) -> str:
-    digest = hashlib.sha256()
-    for name in ("work.sqlite3", "work.sqlite3-wal"):
-        path = package / name
-        digest.update(name.encode())
-        digest.update(path.read_bytes() if path.is_file() else b"<none>")
-    return digest.hexdigest()
-
-
 def _work_dump(package: Path) -> list[str]:
-    with connect(package) as conn:
+    """作品库的**逻辑内容**（每张表每一行，`iterdump`）。「删协作记录不碰作品库」比的是它。
+
+    ~~比 `work.sqlite3` + `-wal` 的文件字节~~（10-07 门槛 `-n auto` 下偶发红，CONTROL 让查根因）：作品库是 WAL 模式，**谁开着连接，
+    旁边就挂着一个 `-wal`**，最后一个连接关掉那一下它才删掉——文件字节跟着「此刻有没有人开着这本书」变，和内容无关。当时的
+    量法自己就开着一个：`with connect(...) as conn` 只管事务、不关连接（`storage.closed_after` 头上那一段），CPython 3.11 的
+    连接要等垃圾回收才真关；回收恰好落在「删之前量」和「删之后量」之间，`-wal` 没了，字节就变了，主文件一个字节都没动。拉长那
+    一步（两次量之间强制回收一次）复现得出：改前 10 次 10 次红，改后 10 次 0 次红。
+
+    比逻辑内容才是这一条要问的事（删协作记录有没有改书里的任何一行）；连接用 `closed_after` 量完就关，不再留一个等回收的。
+    """
+    with closed_after(connect(package)) as conn:
         return list(conn.iterdump())
 
 
@@ -155,14 +155,13 @@ def test_delete_one_round_takes_its_messages_tools_and_proposals_and_nothing_els
 def test_delete_a_round_keeps_the_adopted_change_in_the_book_and_drops_only_its_own_tombstone(
     seeded: Path, client: TestClient, book: dict[str, str]
 ) -> None:
-    dump, raw = _work_dump(seeded), _work_bytes(seeded)
+    dump = _work_dump(seeded)
     response = client.delete("/agent/threads/t1/rounds/r1")
-    # 作品库逐字节没动（紧挨着删那一下比）；采纳进书里的那一笔（删掉的 n6）照旧不在书里——没有被撤回。
-    assert _work_bytes(seeded) == raw
     assert response.status_code == 200, response.text
     assert response.json() == {"deletedRounds": 1, "deletedItems": 2}
+    # 作品库内容一行没动；采纳进书里的那一笔（删掉的 n6）照旧不在书里——没有被撤回。
     assert _work_dump(seeded) == dump
-    with connect(seeded) as conn:
+    with closed_after(connect(seeded)) as conn:
         assert conn.execute("SELECT COUNT(*) FROM plan_node WHERE id='n6'").fetchone()[0] == 0
     # 那张卡的墓碑走不到了，删掉；作者自己删 n4 的那一份不动（大纲里 ⌘Z 还要用）。
     tombstones = {str(row[0]) for row in _collab(seeded, "SELECT id FROM tombstone")}
@@ -172,10 +171,8 @@ def test_delete_a_round_keeps_the_adopted_change_in_the_book_and_drops_only_its_
 
 
 def test_delete_a_whole_thread(seeded: Path, client: TestClient, book: dict[str, str]) -> None:
-    dump, raw = _work_dump(seeded), _work_bytes(seeded)
+    dump = _work_dump(seeded)
     response = client.delete("/agent/threads/t1")
-    # 逐字节比**紧挨着删那一下**：之后那几次读（`GET /agent/threads…`）会碰作品库的 WAL，那不是删干的。
-    assert _work_bytes(seeded) == raw
     assert response.status_code == 200, response.text
     assert response.json() == {"deletedRounds": 2, "deletedItems": 3}
     assert "t1" not in {one["threadId"] for one in client.get("/agent/threads").json()}
@@ -185,7 +182,7 @@ def test_delete_a_whole_thread(seeded: Path, client: TestClient, book: dict[str,
     assert _count(seeded, "tool_call", "round_id IN ('r1','r2')") == 0
     assert _count(seeded, "context_snapshot", "round_id IN ('r1','r2')") == 0
     assert _items(seeded) == {book["D"]}
-    # 别的对话一行不少；作品库逐字节没动、采纳进去的那一笔还在书里。
+    # 别的对话一行不少；作品库内容一行没动、采纳进去的那一笔还在书里。
     assert [one["id"] for one in client.get("/agent/threads/t2").json()["rounds"]] == ["r3"]
     assert _work_dump(seeded) == dump
     tombstones = {str(row[0]) for row in _collab(seeded, "SELECT id FROM tombstone")}

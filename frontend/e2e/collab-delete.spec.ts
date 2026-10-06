@@ -67,7 +67,7 @@ test("删第二轮：刷新只剩第一轮、它那条待处理的没了、采�
     tool: "propose_text_change",
     args: { chapter_id: "c3", action: "replace_exact", exact_text: exact, new_text: next, rationale: "e2e" },
   });
-  const [first, second] = proposeToolRounds(world, {
+  const [first, second] = await proposeToolRounds(world, {
     threadId: "e2e-collab-delete",
     chapterId: "c3",
     rounds: [
