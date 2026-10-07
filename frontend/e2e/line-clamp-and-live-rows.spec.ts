@@ -25,9 +25,8 @@ test.afterAll(async () => {
   await disposeAllWorlds();
 });
 
-/** 改动那一档（落点 / 改了）的底色 `#fdf7ec`、删除那一档 `#f6e0e0`（`liveShadowUi.tsx` 的 `FULL_TONE`）。 */
+/** 改动那一档（落点 / 改了）的底色 `#fdf7ec`（`liveShadowUi.tsx` 的 `FULL_TONE`）。~~删除那一档 `#f6e0e0`~~：量它的那一条（挪走的节点）作者 10-07 起是压淡，不是红底。 */
 const CHANGED = "rgb(253, 247, 236)";
-const REMOVED = "rgb(246, 224, 224)";
 
 type Call = { tool: string; args: Record<string, unknown> };
 
@@ -178,16 +177,21 @@ test.describe("line-clamp 压得住", () => {
 });
 
 test.describe("live 记号那一行的底色", () => {
-  test("计划页：挪走的那个节点，故事线大纲那一行是删除那一档的红底（不是选中的黄）", async ({ page }) => {
+  test("计划页：挪走的那个节点，故事线大纲那一行压淡、挂「将挪到 …」，底色不是选中的黄（也不是删除那一档的红）", async ({ page }) => {
     const world = await enterLive(page, {
       tool: "propose_plan_node",
       args: { action: "move", id: "n1", line_id: null, parent_id: null, after_id: "n3", title: null, body: null, rationale: "底色" },
     });
     try {
-      // ~~左栏那一行、链上那张卡~~：2026-10-06 起是大纲那一行。落点选中它（选中是黄底），记号那一档盖得住。
+      /*
+        ~~左栏那一行、链上那张卡~~：2026-10-06 起是大纲那一行。落点选中它（选中是黄底），记号那一套盖得住。~~删除那一档的红底、说「挪走」~~：
+        作者 10-07 起挪走的那一行压淡、挂一枚「将挪到 …」小签（spec-plan-node-proposals「live」），不是删除的样子——量的是算出来的样式。
+      */
       const row = page.getByRole("tree", { name: "故事线大纲" }).locator('[data-outline-row="n1"]');
-      await expect(row.getByText("挪走")).toBeVisible();
-      expect(await backgroundOf(row)).toBe(REMOVED);
+      await expect(row.locator("[data-live-move-tag]")).toHaveText("将挪到 青绫私信 后面");
+      expect(await backgroundOf(row)).toBe("rgba(0, 0, 0, 0)");
+      expect(await row.getByRole("textbox", { name: "1 标题" }).evaluate((node) => getComputedStyle(node).opacity)).toBe("0.45");
+      expect(await row.locator("[data-live-move-tag]").evaluate((node) => getComputedStyle(node).opacity)).toBe("1");
       await page.mouse.move(1430, 890);
       await page.screenshot({ path: resolve(SHOTS, "4-live-node-row-and-card.png"), animations: "disabled" });
     } finally {
