@@ -10,7 +10,7 @@ import {
   type StructureUnit,
   structureWindow,
 } from "../changeList";
-import { diffChars, diffLayout, foldPeekLead, foldUnchanged, markClass } from "../diff";
+import { cardLayout, diffParagraphs, diffText, foldPeekLead, foldUnchanged, markClass, peekParts } from "../diff";
 import { markNewlines } from "../diffMarks";
 import { TextChange, type TextPreview } from "./changeText";
 import { FoldText } from "./CollabRound";
@@ -379,7 +379,8 @@ export function CardFaces({
  * 卡片的预览面积进一步缩小，现在只显示理由……、状态badge、修改字段（显示前两行）（如果正文就是正文前两行）」）。
  *
  * - 正文类：逐字着色的那一段，淡红淡绿照留；长长一截没改的折成「…」（`foldUnchanged`），不然改动落在第三行以后，两行里看不见改了什么。
- *   **改动太碎的**（摊开时自动选成上下对照的那种，`diffLayout`）只摆改完之后那一段、新添的字标淡绿：整段重写逐字交错起来，两行里是
+ *   按段、按句排（作者 10-07，同摊开时缺省那一档）：改得碎的那几句只摆改后、新添的字标淡绿（`peekParts`），别的照旧逐字。
+ *   **整个都碎的**（摊开时缺省就是上下对照的那种，`cardLayout`）只摆改完之后那一段、新添的字标淡绿：整段重写逐字交错起来，两行里是
  *   新旧两段字搅在一起，一句都读不出来（e2e 真浏览器里看到的：「巡夜司夜官。三年闸前曾在北衙抄档，对外从不的第一条提起议。」）。
  * - 结构类：「字段：新值」一格一格接着写；改动那几格旧值划掉在前。
  * - 拆 / 合：改完之后那几章 / 几个节拍的名字。
@@ -408,10 +409,12 @@ function peekOf(view: CardView, faint: boolean) {
   // 两头一字不差：照摆原文，作者看到的是「这一条什么也没说」，不是「这一条没有实际改动」。
   if (faces.of === "text" && faces.before === faces.after) return "没有实际改动";
   if (faces.of === "text") {
-    const parts = diffChars(faces.before, faces.after);
-    if (diffLayout(parts) === "stacked") {
+    const paragraphs = diffParagraphs(diffText(faces.before, faces.after));
+    // 改得碎的那几句已经只剩改后（`peekParts`）；剩下逐字的那几处照旧淡红淡绿。
+    const parts = peekParts(paragraphs);
+    if (cardLayout(paragraphs) === "stacked") {
       // 窗口同样对准第一处改动（fe-peek）：开头那一截没改的收成「…」，从改动所在那一句起；中间几截照摆。
-      return foldPeekLead(parts.filter((part) => part.kind !== "removed")).map((part, index) =>
+      return foldPeekLead(parts).map((part, index) =>
         part.kind === "folded" ? (
           <span key={index} className="text-[#b3a99e]">
             …

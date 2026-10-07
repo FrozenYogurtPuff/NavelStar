@@ -497,19 +497,36 @@ function joinParts(head: readonly DiffPart[], tail: readonly DiffPart[]): DiffPa
 /**
  * 对不上的那几句怎么配对（`paragraphOf` 第 2 步）：
  *
- * 1. 整截连起来逐字比读得下去（`diffLayout` 判逐字）：整截一对——同段那一层的 `diffChangedParagraphs`；拆一句、并两句，连起来比才是
- *    改了一个标点。一边是空的（纯加、纯删）也落在这一条；
- * 2. 否则**按句配对**：一对句子的分数是两句共有的字数（逐字 LCS 的长度），挑总分最高的那一种配法，配不上的句就是整句新加 / 整句删掉
- *    （`alignSentences`）。段那一层到这里是整截连起来比——按句也这么做，紧挨着改碎那一句插进来的一句新句、删掉的一句旧句会被并进
- *    那一块红绿里，读的人分不出哪一句是新加的。~~按 `sameParagraph`（像不像）一句一句往下配~~：作者 09-14 那个反例的一对就不「像」
- *    （头尾一样的不到一半、相邻两字的组合对得上的不到一半），配错了。
+ * 1. 两边句数一样、一对一对都看得出是同一句改过的（`revisedPair`）：一句对一句，各自判——同段那一层的 `diffChangedParagraphs`。
+ *    ~~先看整截连起来逐字比读不读得下去~~：挨着改碎那一句的一句只改了一两个字，整截连起来一比被它冲淡、判成逐字，碎的那一句也就
+ *    先红后绿不了（`card-redesign.test.tsx`「长段里只那一句改碎」量出来的）；
+ * 2. 整截连起来逐字比读得下去（`diffLayout` 判逐字）：整截一对——拆一句、并两句，连起来比才是改了一个标点。一边是空的（纯加、纯删）
+ *    也落在这一条；
+ * 3. 否则**按句配对**：一对句子的分数是两句共有的字数（逐字 LCS 的长度），挑总分最高的那一种配法，配不上的句就是整句新加 / 删掉
+ *    （`alignSentences`）——紧挨着改碎那一句插进来的一句新句、删掉的一句旧句不并进那一块红绿里。~~按 `sameParagraph`（像不像）一句
+ *    一句往下配~~：作者 09-14 那个反例的一对就不「像」，配错了。配出来的每一对也都得看得出是同一句改过的，不然这一截就是整截重写，
+ *    整截一对：整段重写（两句改成一句）会被配成「删一句 + 一对只共有两三个字的」，删掉的那一句单独红在那一块外面，整段先红后绿成不了
+ *    （`card-redesign.test.tsx`「整段重写」量出来的）。
  *
  * 一截里句子太多（两边句数乘起来过 `SENTENCE_PAIRS_TOO_MANY`）就不配了，整截一对：整段整段重写的那种，配出来也是一整块红绿。
  */
 function changedPairs(removed: readonly string[], added: readonly string[]): (readonly [string, string])[] {
   const joined = [removed.join(""), added.join("")] as const;
-  if (diffLayout(diffChars(...joined)) === "inline" || removed.length * added.length > SENTENCE_PAIRS_TOO_MANY) return [joined];
-  return alignSentences(removed, added);
+  if (removed.length * added.length > SENTENCE_PAIRS_TOO_MANY) return [joined];
+  if (removed.length === added.length && removed.every((one, at) => revisedPair(one, added[at]))) {
+    return removed.map((one, at) => [one, added[at]] as const);
+  }
+  if (diffLayout(diffChars(...joined)) === "inline") return [joined];
+  const pairs = alignSentences(removed, added);
+  return pairs.every(([one, other]) => one === "" || other === "" || revisedPair(one, other)) ? pairs : [joined];
+}
+
+/**
+ * 一对句子看得出是同一句改过的：共有的字（`commonChars`）不少于短的那一句的四成。作者 09-14 那个反例那一对共有 8 个字、短的那一句 15 个
+ * 字（五成多）；「三年前曾在北衙抄档，对外从不提起。」→「闸前的第一条提议。」只共有「前」「提」「。」3 个字、短的 9 个字（三成）。
+ */
+function revisedPair(a: string, b: string): boolean {
+  return 5 * commonChars(a, b) >= 2 * Math.min([...a].length, [...b].length);
 }
 
 /** 按句配对那一张表的格数上限（约二十句对二十句）：每一格要逐字比一对句子。 */
@@ -614,6 +631,17 @@ export type LaidPart = {
    */
   readonly block: boolean;
 };
+
+/**
+ * 改动卡缺省（作者没手动选「逐字 / 对照」）那一档按段、按句排出来，**整个是不是上下对照**：改过的每一段都是整段先红后绿（每一句都碎）。
+ * 是：卡上照旧整条原文在上、改后在下（「对照」那一档的样子），两行预览只摆改后，「显示方式」上亮「对照」；不是：按段、按句排（只有碎的那
+ * 几句先红后绿），亮「逐字」。作者 10-07 那一单之前卡对整条改动判一次（`diffLayout(diffChars(原文, 改后))`），只有一句碎、几处挤在一起
+ * 也整条翻成对照。
+ */
+export function cardLayout(paragraphs: readonly DiffParagraph[]): DiffLayout {
+  const changed = paragraphs.filter((one) => one.parts.some((part) => part.kind !== "same"));
+  return changed.length > 0 && changed.every((one) => one.layout === "stacked") ? "stacked" : "inline";
+}
 
 /** 一段的原文（没动的 + 删掉的）或改后（没动的 + 加上的）。 */
 function sideOf(parts: readonly DiffPart[], keep: "removed" | "added"): string {
@@ -729,9 +757,10 @@ export type DiffPiece = DiffPart | FoldedPart;
  *
  * 收起来的原字都在 `FoldedPart.text` 里，拼回去和原来一字不差。
  */
-export function foldUnchanged(parts: readonly DiffPart[]): DiffPiece[] {
+export function foldUnchanged<T extends DiffPart>(parts: readonly T[]): (T | DiffPiece)[] {
   if (parts.every((part) => part.kind === "same")) return [...parts];
-  const pieces: DiffPiece[] = [];
+  // 改动那几片原样带过去（按段按句排出来的那一串里，先红后绿那两块的 `side` / `block` 跟着走）；收起来的、留下的没改的是新的片段。
+  const pieces: (T | DiffPiece)[] = [];
   parts.forEach((part, index) => {
     if (part.kind !== "same") {
       pieces.push(part);

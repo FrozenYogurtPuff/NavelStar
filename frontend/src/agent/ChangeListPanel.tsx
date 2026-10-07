@@ -473,7 +473,8 @@ function askAgainMessage(current: string): string {
 
 /*
  * ~~`Marks`（逐字着色）、`Summary` / `changeSummary`（「删 N 字 · 增 M 字 · 「…」」那一句）~~——B3 换成原型 D 的
- * 画法（`changeText.tsx` 的 `TextChange`）：文本族一律整段「前→后」，逐字还是上下对照按判据自动选（D6、D9）。
+ * 画法（`changeText.tsx` 的 `TextChange`）：文本族一律整段「前→后」，缺省按段、按句排（作者 10-07：只碎的那几句先红后绿；~~整条按判据
+ * 自动选逐字还是上下对照，D6、D9~~），「逐字 / 对照」手动点了是整条。
  * 「能加载到正文上就在侧栏退成一句摘要」那条推翻（D4）：作者 2026-09-14 批的 D 在侧栏卡上就要看得见改了什么；
  * 长的那种另给「在正文里看」（D5）。逐字那一档的颜色仍然走 `markClass`，和版本对照同一处。
  */

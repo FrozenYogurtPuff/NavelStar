@@ -655,6 +655,33 @@ describe("按句：只有改得碎的那一句（挨着的几句并成一块）�
     ]);
   });
 
+  it("挨着改碎那一句的一句只改了两个字：两句各自判，碎的那一句照样先红后绿（整截连起来比会被冲淡成逐字）", () => {
+    const before = [CALM, "他一直没声张。", "他没声张。", TAIL].join("");
+    const after = [CALM, "他始终没声张。", "他拍案而起。", TAIL].join("");
+    // 整截连起来比：两处改动、夹缝五个字、改掉的不到一半——逐字。
+    expect(diffLayout(diffChars("他一直没声张。他没声张。", "他始终没声张。他拍案而起。"))).toBe("inline");
+    expect(stackedSides(before, after)).toEqual([
+      ["before", "他没声张。", false],
+      ["after", "他拍案而起。", false],
+    ]);
+    const inline = laidParts(diffParagraphs(diffText(before, after))).filter((part) => part.side === null && part.kind !== "same");
+    expect(inline.map((part) => part.text)).toEqual(["一直", "始终"]);
+  });
+
+  it("整段重写（两句改成一句、共有的字寥寥）：整段先红后绿，不拆成「删一句 + 一对」", () => {
+    const before = "巡夜司夜官。三年前曾在北衙抄档，对外从不提起。";
+    const after = "闸前的第一条提议。";
+    expect(stackedSides(before, after)).toEqual([
+      ["before", before, true],
+      ["after", after, true],
+    ]);
+    // 段里另有一句没动：那两句并成一块，就地先红后绿，前面那一句照原样。
+    expect(stackedSides(CALM + before, CALM + after)).toEqual([
+      ["before", before, false],
+      ["after", after, false],
+    ]);
+  });
+
   it("一句拆成两句（逗号改句号）：连起来比只是改了一个标点，逐字，不先红后绿", () => {
     const before = `${CALM}沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。`;
     const after = `${CALM}沈砚站在巡夜司廊下。手里那封未拆的信已经被潮气浸透一角。`;

@@ -95,11 +95,29 @@ export function StackGap({ height }: { height: string }) {
 export const BOX_STACK_GAP = "0.375rem";
 
 /**
+ * 按段、按句排出来的一块（`laidParts` 里的一片）：整段对照的「改后」那一块前面先画一道间距（`gap`），再是这一块——读屏的名字、
+ * `data-stacked` / `data-diff`、颜色（`markClass`）、换行记号。长字段的窄框（`ParagraphDiff`）和协作栏改动卡缺省那一档（`changeText.tsx`）
+ * 都画这一个；正文预览（`PreviewManuscript`）要在段与段之间插段距占位、给第一处改动挂滚动的钩子，自己画，排法是同一串 `laidParts`。
+ */
+export function LaidSpan({ part, gap, faint = false }: { part: LaidPart; gap: string; faint?: boolean }) {
+  return (
+    <>
+      {part.side === "after" && part.block && <StackGap height={gap} />}
+      <span
+        {...stackedSideProps(part)}
+        data-diff={part.kind === "same" ? undefined : part.kind}
+        className={markClass(part.kind, faint)}
+      >
+        {markNewlines(part.text, part.kind, { keepBreak: part.side === "before" })}
+      </span>
+    </>
+  );
+}
+
+/**
  * 一格长字段的 diff，按段、按句排（`diffText` → `diffParagraphs` → `laidParts`）：改得碎的那一句（挨着的几句并成一块）原文（红、删除线）
  * 紧跟改后（绿）、就地在段里；整段每一句都碎时整段原文在上、改后在下；别的逐字。外面那一层给 `whitespace-pre-wrap`（`markNewlines`
  * 头上那条规矩）。
- *
- * 正文预览（`PreviewManuscript`）不走这一个：它还要在段与段之间插段距占位、给第一处改动挂滚动的钩子，排法是同一串 `laidParts`。
  */
 export function ParagraphDiff({ before, after, faint = false }: { before: string; after: string; faint?: boolean }) {
   return (
@@ -107,14 +125,7 @@ export function ParagraphDiff({ before, after, faint = false }: { before: string
       {laidParts(diffParagraphs(diffText(before, after))).map((part, at) => (
         // 逐字 diff 的片段没有自己的 id，位置就是它的身份（同 `changeText.tsx`）。
         <Fragment key={at}>
-          {part.side === "after" && part.block && <StackGap height={BOX_STACK_GAP} />}
-          <span
-            {...stackedSideProps(part)}
-            data-diff={part.kind === "same" ? undefined : part.kind}
-            className={markClass(part.kind, faint)}
-          >
-            {markNewlines(part.text, part.kind, { keepBreak: part.side === "before" })}
-          </span>
+          <LaidSpan part={part} gap={BOX_STACK_GAP} faint={faint} />
         </Fragment>
       ))}
     </>

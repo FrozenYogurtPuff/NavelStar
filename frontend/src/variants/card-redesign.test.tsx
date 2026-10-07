@@ -294,11 +294,21 @@ describe("收着那两行（`CardPeek`）", () => {
   });
 
   it("两行窗口 · 改动在后面（逐字那一支）：开头收成「…」，从改动所在那一句起，红绿照旧", () => {
-    const one = peek(`${PREFIX}他没声张。`, `${PREFIX}他拍案而起。`);
+    // ~~「他没声张。」→「他拍案而起。」~~：作者 10-07 起按句判，那一句改掉一半以上（整句换掉）是先红后绿那一种、两行里只摆改后，
+    // 问不到逐字那一支了。换一句只改两个字的。
+    const one = peek(`${PREFIX}他一直没声张。`, `${PREFIX}他始终没声张。`);
     expect(one.textContent?.startsWith("…他")).toBe(true);
     expect(one.textContent).not.toContain("沈砚进巡夜司");
-    expect(one.querySelector(".line-through")?.textContent).toBe("没声张");
-    expect(one.querySelector(".bg-\\[\\#dff0e2\\]")?.textContent).toBe("拍案而起");
+    expect(one.querySelector(".line-through")?.textContent).toBe("一直");
+    expect(one.querySelector(".bg-\\[\\#dff0e2\\]")?.textContent).toBe("始终");
+  });
+
+  it("两行窗口 · 长段里只那一句改碎（按句判）：开头收成「…」，那一句只摆改后、新字标绿，前面那一句的一处小改照旧红绿", () => {
+    const one = peek(`${PREFIX}他一直没声张。他没声张。`, `${PREFIX}他始终没声张。他拍案而起。`);
+    expect(one.textContent?.startsWith("…他")).toBe(true);
+    expect([...one.querySelectorAll(".line-through")].map((node) => node.textContent)).toEqual(["一直"]);
+    // 那一句的原句（「他没声张。」）一个字都不在：只剩改后「他拍案而起。」。
+    expect(one.textContent).toBe("…他一直始终没声张。他拍案而起。");
   });
 
   it("两行窗口 · 句首离改动十几个字（两行摆得下）：从那一句的句首起，含句首那几个字，不从逗号起", () => {

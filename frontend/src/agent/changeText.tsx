@@ -1,19 +1,23 @@
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useFoldAnchor } from "./foldAnchor";
-import { markNewlines } from "../diffMarks";
+import { BOX_STACK_GAP, LaidSpan, markNewlines } from "../diffMarks";
 import type { MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react";
 import {
   CLAMP_SHOW_LINES,
+  cardLayout,
   diffChars,
-  diffLayout,
+  diffParagraphs,
   diffShape,
+  diffText,
   foldUnchanged,
   isLongChange,
+  laidParts,
   longChangeSummary,
   markClass,
   type DiffLayout,
   type DiffPart,
   type DiffPiece,
+  type LaidPart,
 } from "../diff";
 
 /**
@@ -22,8 +26,10 @@ import {
  * 只管**画**：判定、按钮、写入口径都在 `ChangeListPanel` 的 `Item` 里，一个字没动（D1）。结构族照旧是
  * `FieldRows` 的逐字段一行（D6），不走这里。
  *
- * - **逐字还是上下对照**：默认按判据自动选（`diffLayout`，BRIEF「D · 改动卡太碎就改成上下对照」）；右上角一个
- *   很轻的「逐字 / 对照」切换，作者切过的那张卡记在本页上（D7），刷新才清。
+ * - **逐字还是上下对照**：~~默认按判据对整条改动自动选（`diffLayout`，BRIEF「D · 改动卡太碎就改成上下对照」）~~ 作者 10-07 起默认
+ *   （自动）按段、按句排，和改动预览同一份（`diffParagraphs` / `laidParts`）：只一句碎就只那一句先红后绿、就地在段里，挨着的几句并成
+ *   一块，别的逐字；改过的每一段都整段碎才照旧整条上下对照（`cardLayout`）。右上角一个很轻的「逐字 / 对照」切换，**手动点了就是整条**：
+ *   「逐字」整条逐字交错、「对照」整条原文在上改后在下；作者切过的那张卡记在本页上（D7），刷新才清。
  * - **长改动**（`isLongChange`：改动超过 200 字，或全部摊开排出来超过 12 行）：顶上一行摘要，原文、修改后各露前
  *   4 行、末尾渐隐，逐字模式里没改的长段收成「…未改 N 字…」，底下「在正文里看」（只在够得到正文的那几条上，
  *   D5）和「展开全文 / 收回」（D8）。不是长改动就整张摊开，什么都不加。
@@ -205,6 +211,46 @@ function InlineDiff({
   );
 }
 
+/**
+ * 缺省（自动）那一档：按段、按句排出来的那一串（`laidParts`），一片一片画成 `LaidSpan`（同改动预览的窄框）——只碎的那几句原句（红、
+ * 删除线）紧跟改后（绿），整段碎的那一段原文、改后上下两块。限高时没改的长段同逐字那一档收成「…未改 N 字…」（先红后绿那两块原样带着）。
+ */
+function SentenceDiff({
+  pieces,
+  clampLines,
+  faint,
+}: {
+  pieces: readonly (LaidPart | DiffPiece)[];
+  clampLines: number | null;
+  faint: boolean;
+}) {
+  const [opened, setOpened] = useState<ReadonlySet<number>>(() => new Set());
+  return (
+    <Clamped lines={clampLines} faint={faint}>
+      {pieces.map((piece, index) =>
+        piece.kind === "folded" ? (
+          opened.has(index) ? (
+            <span key={index}>{piece.text}</span>
+          ) : (
+            <button
+              key={index}
+              type="button"
+              onClick={stop(() => setOpened(new Set(opened).add(index)))}
+              aria-label={`展开没改的 ${piece.chars} 字`}
+              className="mx-0.5 rounded bg-[#f1ebe2] px-1 font-sans text-[12px] text-[#8c8176] transition hover:bg-[#ece5dc]"
+            >
+              …未改 {piece.chars} 字…
+            </button>
+          )
+        ) : (
+          // 收起来时留下的那几截没改的是新切的片段，不带 `side`：就是逐字的那一种。
+          <LaidSpan key={index} part={"side" in piece ? piece : { ...piece, side: null, block: false }} gap={BOX_STACK_GAP} faint={faint} />
+        ),
+      )}
+    </Clamped>
+  );
+}
+
 /** 上下对照：小字「原文」一段、小字「修改后」一段，上下排，字号行距和逐字一样。 */
 function StackedDiff({
   parts,
@@ -259,11 +305,18 @@ export function TextChange({
   /** 已处理那张卡压暗着：字降到灰、红绿走淡那一档（`markClass` 的 `faint`）。 */
   faint?: boolean;
 }) {
+  // 手动那两档画的是整条：「逐字」整条逐字交错、「对照」整条原文在上改后在下。
   const parts = useMemo(() => diffChars(before, after), [before, after]);
   const shape = useMemo(() => diffShape(parts), [parts]);
-  const automatic = diffLayout(parts);
+  // 缺省（自动）那一档按段、按句排，和改动预览同一份。
+  const paragraphs = useMemo(() => diffParagraphs(diffText(before, after)), [before, after]);
+  const laid = useMemo(() => laidParts(paragraphs), [paragraphs]);
+  /** 自动那一档在「显示方式」上亮哪一格：整个都是上下对照亮「对照」（也就画「对照」那一档），否则亮「逐字」。 */
+  const automatic = cardLayout(paragraphs);
   const [manual, setManual] = useState<DiffLayout | null>(() => chosenLayout.get(layoutKey) ?? null);
   const layout = manual ?? automatic;
+  /** 画哪一种：手动选过的照选的（整条）；没选过、整个是上下对照的画「对照」；别的按段按句排。 */
+  const view: DiffLayout | "sentences" = manual ?? (automatic === "stacked" ? "stacked" : "sentences");
   const choose = (next: DiffLayout) => {
     chosenLayout.set(layoutKey, next);
     setManual(next);
@@ -273,10 +326,12 @@ export function TextChange({
   // 「收回」回到整张卡的开头（D59）：卡在外面标了 `data-fold-block`，这里只管报一声。
   const { ref: foldRef, willCollapse } = useFoldAnchor<HTMLDivElement>(full);
   const bodyRef = useRef<HTMLDivElement>(null);
-  // 当前是逐字就量逐字那一段，是对照就量原文 + 修改后两段。
+  // 当前是逐字就量逐字那一段，是对照就量原文 + 修改后两段，按段按句排的就量排出来的那一串（先红后绿那几句两边都在）。
   const lines = useMeasuredLines(
     bodyRef,
-    layout === "stacked" ? [before, after] : [parts.map((part) => part.text).join("")],
+    view === "stacked"
+      ? [before, after]
+      : [(view === "inline" ? parts : laid).map((part) => part.text).join("")],
   );
   const long = isLongChange({ changed: shape.changed, lines });
   const clampLines = long && !full ? CLAMP_SHOW_LINES : null;
@@ -284,6 +339,7 @@ export function TextChange({
     () => (long && !full ? foldUnchanged(parts) : parts),
     [parts, long, full],
   );
+  const laidPieces = useMemo(() => (long && !full ? foldUnchanged(laid) : laid), [laid, long, full]);
   /*
     提议和原文一模一样也是能发生的（agent 重出一版、作者自己先改成了那样）。整段照样摆着，可一个颜色都没有，
     作者分不出「没改」和「改了但没画出来」——所以说出来。
@@ -316,10 +372,12 @@ export function TextChange({
       </div>
       {unchanged && <p className="mb-1 text-[12px] leading-5 text-[#81766d]">没有实际改动</p>}
       <div ref={bodyRef} className="relative">
-        {layout === "stacked" ? (
+        {view === "stacked" ? (
           <StackedDiff parts={parts} clampLines={clampLines} faint={faint} />
-        ) : (
+        ) : view === "inline" ? (
           <InlineDiff pieces={pieces} clampLines={clampLines} faint={faint} />
+        ) : (
+          <SentenceDiff pieces={laidPieces} clampLines={clampLines} faint={faint} />
         )}
       </div>
       {long && (
