@@ -34,15 +34,14 @@ import {
 } from "./structureSplit.testkit";
 // 采纳记录的键集合，前后端各一条测试钉着它等于 `change_set.py` 的 `APPLICATION_FIELDS`。
 import applicationsRaw from "../../contracts/change-applications.json?raw";
-import { withSpecApplications } from "./planNodeProposals.testkit";
 
 type ApplicationContract = {
   why: string;
-  kinds: Record<string, { fields: string[]; proposalKind: string | null }>;
+  /** `legacyFields`：换过形状的那一类迁移之前的键集合（`planNodeMove` 的老形状，后端 `LEGACY_APPLICATION_FIELDS`）。 */
+  kinds: Record<string, { fields: string[]; legacyFields?: string[]; proposalKind: string | null }>;
 };
 
-// 夹具阶段：合同叠上 spec-plan-node-proposals 那两格（`planNodeMove` 新形状、`planNodeFields`）；be 改了合同就拿掉这一层。
-const applicationContract = withSpecApplications(JSON.parse(applicationsRaw) as ApplicationContract);
+const applicationContract = JSON.parse(applicationsRaw) as ApplicationContract;
 
 /**
  * 撤回判定（BU-F，`design.md` §4.2.4）。纯函数，喂的全是字面量。
@@ -1965,6 +1964,9 @@ describe("撤回 · 挪动那两类（两组兄弟先后严格没变）", () => 
       after: { siblings: ["n2", "n3", "n1"] },
     };
     expect(parseApplication(legacy)).toEqual(legacy);
+    // 老形状的键集合也有合同（`legacyFields`，后端 `LEGACY_APPLICATION_FIELDS`）：这一端认得的老记录就是那一组键。
+    expect(Object.keys(legacy).sort()).toEqual([...(applicationContract.kinds["planNodeMove"].legacyFields ?? [])].sort());
+    expect(applicationContract.kinds["planNodeMove"].legacyFields).toBeDefined();
     // 撤回那一笔现在三格都带（接线层只剩一条 `movePlanNode`）：线和上级就是它现在那两个。
     expect(assessUndo(item(legacy), planAfter)).toEqual({
       outcome: "revertible",

@@ -96,7 +96,7 @@
     "planNodeMove": {
       "fields": ["after", "before", "kind", "planNodeId"],
       "legacyFields": ["after", "before", "kind", "parentId", "planNodeId"],
-      "proposalKind": null
+      "proposalKind": "plan.node.move"
     },
     "planNodeRefAdd": {
       "fields": ["fromBeatId", "fromChapterId", "kind", "nodeId", "refId", "timePointId", "toBeatId", "toChapterId"],

@@ -59,15 +59,14 @@ import structuralRaw from "../../contracts/structural-change-cases.json?raw";
 // 采纳记录那一张：每个驼峰 kind 的键集合 + 它对应的点号 kind。后端一条测试钉着它
 // 等于 `change_set.py` 的 `APPLICATION_FIELDS`，所以这一端一个名字都不抄。
 import applicationsRaw from "../../contracts/change-applications.json?raw";
-import { withSpecApplications } from "./planNodeProposals.testkit";
 
 type ApplicationContract = {
   why: string;
-  kinds: Record<string, { fields: string[]; proposalKind: string | null }>;
+  /** `legacyFields`：换过形状的那一类迁移之前的键集合（`planNodeMove` 的老形状，后端 `LEGACY_APPLICATION_FIELDS`）。 */
+  kinds: Record<string, { fields: string[]; legacyFields?: string[]; proposalKind: string | null }>;
 };
 
-// 夹具阶段：合同叠上 spec-plan-node-proposals 那两格（`planNodeMove` 新形状、`planNodeFields`）；be 改了合同就拿掉这一层。
-const applicationContract = withSpecApplications(JSON.parse(applicationsRaw) as ApplicationContract);
+const applicationContract = JSON.parse(applicationsRaw) as ApplicationContract;
 
 /**
  * 判定层的测试。这一层是纯函数，所以这里喂的全是字面量——不造 `Work`、不挂组件、
@@ -3536,8 +3535,9 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "card.add": { item: addCardItem(), work: cardAddWork() },
   // 作者 10-06：改分类 / 改关系的值（第 44 类）。
   "card.fields": { item: cardFieldsItem(), work: cardFieldsWork() },
-  // 改计划节点的标题 / 时间（作者 10-07，三十 → 三十一；夹具阶段合同那一格由 `planNodeProposals.testkit.ts` 叠上）。
+  // 调整大纲（作者 10-07，三十 → 三十二）：改计划节点的标题 / 时间，和挪节点（新形状，跨线那一条）。
   "plan.node.fields": { item: planFieldsItem(), work: treeWork() },
+  "plan.node.move": { item: planSpotItem(), work: treeWork() },
   // 提议卡 fe-newkinds 的十类（十六 → 二十六）。
   "chapter.outline": { item: chapterOutlineItem(), work: outlineWork("") },
   "volume.outline": { item: volumeOutlineItem(), work: volumeWork() },
@@ -4985,12 +4985,13 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
   it("三十类一个都不许判成「我暂时不认识」", () => {
     // 点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
     // 十五 → 十六是 `card.add` 那一笔（be `6c0cc38` 提的后端半）；十六 → 二十六是提议卡 fe-newkinds（章纲 / 卷纲、故事线、
-    // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）；三十 → 三十一是 `plan.node.fields`
-    // （作者 10-07，夹具阶段照 spec 叠上）。**数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
+    // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）；三十 → 三十二是 `plan.node.fields`
+    // 和 `plan.node.move`（作者 10-07 调整大纲那一单；挪动的 `proposalKind` 原来是 `null`，CONTROL 10-07 定改成它，好让逐类 e2e 采纳挪动）。
+    // **数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(31);
+    expect(proposalKinds).toHaveLength(32);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -5027,7 +5028,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(31);
+    expect(checked).toBe(32);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {
