@@ -8,10 +8,12 @@ import { disposeAllWorlds, startSampleWorld, type World } from "./lib/world";
  * 故事计划「大纲」页两处（作者 10-06 在 5174 上用 Agentation 圈的）：
  *
  * 1. 顶上那一条抬头（「大纲」小标题 + 全书「N 字」）：「去掉这一栏」——这一格最上面直接是左边「卷与章」那条快速道和右边那一块。
- * 2. 「卷与章」上方「加个勾选框，显示节拍」：缺省勾着；取消 → 章树、章卡里当前章的节拍不列 → 刷新（重开页面）还是不列 → 勾上 → 回来。
+ * 2. 「卷与章」那条快速道上「加个勾选框，显示节拍」（10-06）；10-07 改名「显示全部节拍」、挪到卷胶囊下面，勾上列所有章的节拍、不勾只列
+ *    当前章：缺省不勾、只列当前章 → 勾上 → 三章的节拍都在 → 刷新（重开页面）还勾着、三章都在 → 取消 → 只剩当前章。
+ *    ~~缺省勾着；取消 → 章树、章卡里当前章的节拍不列~~。
  *
- * 真后端、样例书，创作页先开第 3 章「青绫纸」（当前章，三拍）。不拦网络（README 第 1 条）。截图 `.tmp/outline-page-tweaks/`：
- * `1-no-header.png` 去掉抬头之后的整页、`2-beats-on.png` 勾着、`3-beats-off.png` 不勾。
+ * 真后端、样例书（第 1 章两拍、第 2 章一拍、第 3 章三拍，一共八章），创作页先开第 3 章「青绫纸」（当前章）。不拦网络（README 第 1 条）。
+ * 截图 `.tmp/outline-page-tweaks/`：`1-no-header.png` 去掉抬头之后的整页、`2-beats-current.png` 不勾（只列当前章）、`3-beats-all.png` 勾上（全部章）。
  */
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -28,7 +30,7 @@ test.use({ viewport: { width: 1440, height: 900 } });
 
 const surface = (page: Page) => page.getByTestId("volumes-surface");
 const rail = (page: Page) => page.getByRole("complementary", { name: "卷与章" });
-const toggle = (page: Page) => rail(page).getByRole("checkbox", { name: "显示节拍" });
+const toggle = (page: Page) => rail(page).getByRole("checkbox", { name: "显示全部节拍" });
 /** 章树、章卡里列着的节拍那一块各几份（当前章那一份；「这一章还没有节拍」那一句也算一份）。 */
 async function lists(page: Page) {
   return {
@@ -49,7 +51,7 @@ async function shoot(page: Page, name: string) {
   await page.screenshot({ path: resolve(SHOTS, name), animations: "disabled" });
 }
 
-test("顶上那一条抬头没了；「显示节拍」缺省勾着 → 取消，节拍不见 → 刷新还是不见 → 勾上，回来", async ({ page }) => {
+test("顶上那一条抬头没了；「显示全部节拍」缺省不勾、只列当前章 → 勾上，三章都在 → 刷新还勾着 → 取消，只剩当前章", async ({ page }) => {
   await page.goto(world.baseURL);
   await page.getByRole("button", { name: "创作", exact: true }).click();
   await page.getByRole("complementary").first().getByText("青绫纸", { exact: true }).click();
@@ -62,24 +64,30 @@ test("顶上那一条抬头没了；「显示节拍」缺省勾着 → 取消，
   expect(await surface(page).evaluate((el) => el.firstElementChild?.querySelector('aside[aria-label="卷与章"]') !== null)).toBe(true);
   await shoot(page, "1-no-header.png");
 
-  // —— 2. 缺省勾着：章树、章卡里列着当前章那三拍 ——
-  await expect(toggle(page)).toBeChecked();
+  // —— 2. 缺省不勾：章树、章卡里只列当前章（第 3 章）那三拍 ——
+  await expect(toggle(page)).not.toBeChecked();
   expect(await lists(page)).toEqual({ rail: 1, card: 1 });
   await expect(page.locator('[data-outline-beats="rail"] [data-outline-beat]')).toHaveCount(3);
-  await shoot(page, "2-beats-on.png");
+  await shoot(page, "2-beats-current.png");
 
-  // 取消：两处一起没了。
-  await toggle(page).uncheck();
-  await expect(page.locator("[data-outline-beats]")).toHaveCount(0);
-  await shoot(page, "3-beats-off.png");
+  // 勾上：有节拍的三章都列，六拍都在（一拍都没有的那五章不摆「这一章还没有节拍」）。
+  await toggle(page).check();
+  await expect.poll(() => lists(page)).toEqual({ rail: 3, card: 3 });
+  await expect(page.locator('[data-outline-beats="rail"] [data-outline-beat]')).toHaveCount(6);
+  await expect(page.locator('[data-outline-beats="card"] [data-outline-beat]')).toHaveCount(6);
+  await shoot(page, "3-beats-all.png");
 
-  // 刷新（整页重开，从存下的外观设置读回来）：还是不勾、不列。
+  // 刷新（整页重开，从存下的外观设置读回来）：还勾着、三章都在。
   await page.reload();
   await goToOutline(page);
-  await expect(toggle(page)).not.toBeChecked();
-  await expect(page.locator("[data-outline-beats]")).toHaveCount(0);
+  await expect(toggle(page)).toBeChecked();
+  await expect.poll(() => lists(page)).toEqual({ rail: 3, card: 3 });
+  await expect(page.locator('[data-outline-beats="card"] [data-outline-beat]')).toHaveCount(6);
 
-  // 勾上：回来。
-  await toggle(page).check();
+  // 取消：只剩当前章——刷新之后当前章回到开书时的第一章，就是带「正在写」的那一张章卡。
+  await toggle(page).uncheck();
   await expect.poll(() => lists(page)).toEqual({ rail: 1, card: 1 });
+  const only = page.locator("[data-outline-row]").filter({ has: page.locator('[data-outline-beats="card"]') });
+  await expect(only).toHaveCount(1);
+  await expect(only.locator("[data-writing-now]")).toHaveCount(1);
 });

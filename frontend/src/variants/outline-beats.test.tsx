@@ -248,7 +248,10 @@ describe("大纲 · 当前章的节拍 · live", () => {
     // 落点会把作者带到第 1 章：回到大纲、当前章换回第 3 章来看。
     act(() => session().setChapterId("c3"));
     backToOutline();
-    expect(lists("card")[0].querySelectorAll("[data-live-mark], [data-live-ghost]")).toHaveLength(0);
+    // 第 1 章正画着影子，这时也临时列着（「显示全部节拍」那一组）；问的是第 3 章那一份。
+    const own = lists("card").find((list) => list.closest("[data-outline-row]")?.getAttribute("data-outline-row") === "c3");
+    if (own === undefined) throw new Error("第 3 章那张章卡没有列节拍");
+    expect(own.querySelectorAll("[data-live-mark], [data-live-ghost]")).toHaveLength(0);
   });
 
   it("改范围：那一行只靠底色和「改动」说「被动了」，不画范围那一格（列表只画它显示的字段）", () => {
@@ -289,20 +292,23 @@ describe("大纲 · 当前章的节拍 · live", () => {
 });
 
 /**
- * 「显示节拍」勾选框（作者 10-06：「卷与章」那条快速道「上方加个勾选框，显示节拍」；10-07 挪到卷胶囊那一排下面）。一个开关管整页三处（章树、章卡、章纲单编那一条，
- * CONTROL 定：免得关了左边、右边还在），缺省勾着，作者的选择记在外观设置里（`appearance.ts` 的 `outlineBeats`）。live 正画着这一章
- * 节拍的影子时不勾也临时列出来，live 一收回到作者的选择。
+ * 「显示全部节拍」勾选框（作者 10-06 加在「卷与章」那条快速道上方；10-07 挪到卷胶囊那一排下面，并改名、改成「勾上列所有章的节拍，不勾
+ * 只列当前章」）。一个开关管整页三处（章树、章卡、章纲单编那一条），记在外观设置里（`appearance.ts` 的 `outlineAllBeats`，缺省不勾；
+ * ~~`outlineBeats`：勾上列当前章、不勾一章都不列~~）。不勾时 live 正画着哪一章节拍的影子，那一章也临时列出来，live 一收回到作者的选择。
+ *
+ * 样例书三章有节拍（第 1 章两拍、第 2 章一拍、第 3 章三拍），一共八章。
  */
-describe("大纲 · 「显示节拍」勾选框", () => {
-  const box = () => within(rail()).getByRole("checkbox", { name: "显示节拍" }) as HTMLInputElement;
-  /** 三处各列了几份（章纲单编那一条要先开单编才在）。 */
-  const shown = () => ({ rail: lists("rail").length, card: lists("card").length });
-  const stripShown = () => {
-    fireEvent.click(screen.getByRole("button", { name: "展开第3章全屏编辑" }));
-    const count = lists("strip").length;
-    const label = screen.queryByText("本章节拍") !== null;
-    fireEvent.click(screen.getByRole("button", { name: "退出第3章全屏编辑" }));
-    return { count, label };
+describe("大纲 · 「显示全部节拍」勾选框", () => {
+  const box = () => within(rail()).getByRole("checkbox", { name: "显示全部节拍" }) as HTMLInputElement;
+  /** 列了节拍的是哪几章（章树那一处按它前面那一行的章名、章卡那一处按卡认）。 */
+  const railChapters = () => lists("rail").map((list) => list.previousElementSibling?.textContent?.replace("正在写", "") ?? "");
+  const cardChapters = () => lists("card").map((list) => list.closest("[data-outline-row]")?.getAttribute("data-outline-row"));
+  /** 某一章的章纲单编里列没列那一条。 */
+  const stripShown = (number: number) => {
+    fireEvent.click(screen.getByRole("button", { name: `展开第${number}章全屏编辑` }));
+    const shown = lists("strip").length;
+    fireEvent.click(screen.getByRole("button", { name: `退出第${number}章全屏编辑` }));
+    return shown;
   };
 
   /**
@@ -327,57 +333,90 @@ describe("大纲 · 「显示节拍」勾选框", () => {
     expect(capsuleRow.contains(label)).toBe(false);
   });
 
-  it("缺省勾着：章树、章卡、章纲单编三处都列着", () => {
+  it("名字是「显示全部节拍」（~~「显示节拍」~~）；缺省不勾：章树、章卡、单编三处只列当前章", () => {
     openOutline("c3");
-    expect(box().checked).toBe(true);
-    expect(shown()).toEqual({ rail: 1, card: 1 });
-    expect(stripShown()).toEqual({ count: 1, label: true });
+    expect(within(rail()).queryByRole("checkbox", { name: "显示节拍" })).toBeNull();
+    expect(box().checked).toBe(false);
+    expect(railChapters()).toEqual(["第3章 青绫纸"]);
+    expect(cardChapters()).toEqual(["c3"]);
+    expect(listed("card")).toEqual(["b4", "b5", "b6"]);
+    expect(stripShown(3)).toBe(1);
+    expect(stripShown(1)).toBe(0);
   });
 
-  /** 证伪：勾选框只管左栏（章卡、单编那两处不认它）——红在 `card` 那一格。 */
-  it("取消勾选：三处一起没了；再勾上，三处一起回来", () => {
+  /** 证伪：勾上也只列当前章——红在「三章」那一句；不勾一章都不列——红在上面那一条。 */
+  it("勾上：有节拍的三章都列（别的章一拍都没有，不摆「这一章还没有节拍」）；取消：回到只列当前章", () => {
     openOutline("c3");
     fireEvent.click(box());
-    expect(box().checked).toBe(false);
-    expect(shown()).toEqual({ rail: 0, card: 0 });
-    expect(stripShown()).toEqual({ count: 0, label: false });
+    expect(box().checked).toBe(true);
+    expect(cardChapters()).toEqual(["c1", "c2", "c3"]);
+    expect(railChapters()).toEqual(["第1章 入司", "第2章 名册", "第3章 青绫纸"]);
+    expect(listed("rail")).toEqual(["b1", "b2", "b3", "b4", "b5", "b6"]);
+    expect(listed("card")).toEqual(["b1", "b2", "b3", "b4", "b5", "b6"]);
+    expect(stripShown(1)).toBe(1);
     fireEvent.click(box());
-    expect(shown()).toEqual({ rail: 1, card: 1 });
-    expect(stripShown()).toEqual({ count: 1, label: true });
+    expect(cardChapters()).toEqual(["c3"]);
+    expect(listed("rail")).toEqual(["b4", "b5", "b6"]);
+  });
+
+  it("不勾时跟着当前章走：创作页换到第 1 章，大纲里列的就换成第 1 章那两拍", () => {
+    openOutline("c3");
+    act(() => session().setChapterId("c1"));
+    expect(cardChapters()).toEqual(["c1"]);
+    expect(listed("rail")).toEqual(["b1", "b2"]);
+    expect(listed("card")).toEqual(["b1", "b2"]);
+  });
+
+  it("当前章一拍都没有：勾不勾都照旧说「这一章还没有节拍」（只有当前章说）", () => {
+    openOutline("c4");
+    expect(cardChapters()).toEqual(["c4"]);
+    expect(lists("card")[0].textContent).toContain("这一章还没有节拍");
+    fireEvent.click(box());
+    expect(cardChapters()).toEqual(["c1", "c2", "c3", "c4"]);
+    expect(screen.getAllByText("这一章还没有节拍").length).toBe(2);
   });
 
   /** 证伪：不记住（只在组件里记）——红在重新挂上之后那一句。 */
-  it("记得住：取消勾选之后刷新（重新读一遍存下的外观设置、重新挂上）还是不列", () => {
+  it("记得住：勾上之后刷新（重新读一遍存下的外观设置、重新挂上）还是勾着、全部列着", () => {
     openOutline("c3");
     fireEvent.click(box());
     cleanup();
     reloadAppearanceStore();
     openOutline("c3");
-    expect(box().checked).toBe(false);
-    expect(shown()).toEqual({ rail: 0, card: 0 });
+    expect(box().checked).toBe(true);
+    expect(cardChapters()).toEqual(["c1", "c2", "c3"]);
   });
 
-  /** 证伪：live 时不临时显示（只认勾选框）——红在 pick 之后那一句。 */
-  it("live 正画着这一章节拍的影子：不勾也临时列出来（勾选框照旧不勾）；live 一收，回到不列", () => {
+  /** 证伪：沿用老键（`outlineBeats: true` 读成勾着）——一升级就成了全部展开，红在这一条。 */
+  it("10-06 那一版存下的老键 `outlineBeats: true` 不认：照样不勾、只列当前章", () => {
+    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ outlineBeats: true }));
+    reloadAppearanceStore();
     openOutline("c3");
-    fireEvent.click(box());
-    expect(shown()).toEqual({ rail: 0, card: 0 });
+    expect(box().checked).toBe(false);
+    expect(cardChapters()).toEqual(["c3"]);
+  });
+
+  /** 证伪：live 时不临时显示（只认勾选框和当前章）——红在 pick 之后那一句。 */
+  it("不勾时 live 正画着别的章节拍的影子：那一章临时列出来（勾选框照旧不勾）；live 一收，回到只列当前章", () => {
+    openOutline("c3");
     pick(
       item({
         id: "br9",
         kind: "beat.remove",
-        target: { beatId: "b5" },
-        payload: { beatId: "b5" },
-        base: { chapterId: "c3", title: "未拆的信" },
+        target: { beatId: "b2" },
+        payload: { beatId: "b2" },
+        base: { chapterId: "c1", title: "名册" },
       }),
     );
+    // 落点会把作者带到第 1 章：当前章换回第 3 章再看。
+    act(() => session().setChapterId("c3"));
     backToOutline();
-    expect(shown()).toEqual({ rail: 1, card: 1 });
-    expect(rowIn("card", "b5").dataset.liveMark).toBe("removed");
+    expect(cardChapters()).toEqual(["c1", "c3"]);
+    expect(rowIn("card", "b2").dataset.liveMark).toBe("removed");
     expect(box().checked).toBe(false);
 
     act(() => session().liveExit());
-    expect(shown()).toEqual({ rail: 0, card: 0 });
+    expect(cardChapters()).toEqual(["c3"]);
     expect(box().checked).toBe(false);
   });
 });

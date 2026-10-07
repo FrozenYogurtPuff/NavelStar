@@ -225,7 +225,7 @@ export function CardList({ currentWork, query }: { currentWork: Work; query: str
           </button>
         ))}
       </div>
-      {/* 「此刻」那一格退成一个勾选框（作者 10-06 第 4 条）。样子同大纲页「显示节拍」、节点详情「选取范围」那几个勾选框。 */}
+      {/* 「此刻」那一格退成一个勾选框（作者 10-06 第 4 条）。样子同大纲页「显示全部节拍」、节点详情「选取范围」那几个勾选框。 */}
       <label className="mt-2 flex cursor-pointer items-center justify-end gap-1.5 text-[12px] text-[#8d8278]">
         <input
           type="checkbox"

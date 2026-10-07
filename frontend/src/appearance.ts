@@ -176,11 +176,14 @@ export type Appearance = {
    */
   worldNowOnly: boolean;
   /**
-   * 故事计划「大纲」页列不列当前章的节拍（作者 10-06：「卷与章」那条快速道上方「加个勾选框，显示节拍」）。一个开关管整页三处——左边
-   * 章树、右边章卡、章纲单编抬头底下那一条（CONTROL 定：免得作者关了左边、右边还在）。缺省 `true`（保持原来的样子）。跟着人走、不跟着
-   * 书走，同栏宽和换位置。
+   * 故事计划「大纲」页「显示全部节拍」（作者 10-07：「显示节拍改名为显示全部节拍。勾选时，侧边栏和中间区域应显示所有章的节拍；取消勾选时
+   * 仅显示当前章节的节拍」）。勾上：每一章都列；不勾：只列当前章（创作页开着的那一章）。一个开关管整页三处——左边章树、右边章卡、
+   * 章纲单编抬头底下那一条。缺省 `false`，跟着人走、不跟着书走，同栏宽和换位置。
+   *
+   * **换了一个新键**（CONTROL 10-07 定）。~~`outlineBeats`（缺省 `true`：勾上列当前章、不勾一章都不列）~~：作者现在存着的是 `true`，沿用
+   * 老键的话一升级就成了「全部展开」；新键缺省不勾，升级后看到的正是今天勾着时的样子（只列当前章），想看全部再勾。读到老键一律不认。
    */
-  outlineBeats: boolean;
+  outlineAllBeats: boolean;
 };
 
 export const DEFAULT_APPEARANCE: Appearance = {
@@ -196,7 +199,7 @@ export const DEFAULT_APPEARANCE: Appearance = {
   panesSwapped: false,
   rightWidthSwapped: null,
   worldNowOnly: false,
-  outlineBeats: true,
+  outlineAllBeats: false,
 };
 
 /*
@@ -320,8 +323,8 @@ function sanitize(raw: unknown): Appearance {
         : DEFAULT_APPEARANCE.rightWidthSwapped,
     // 同 `panesSwapped`：只认 `true`，写坏了的值当缺省（列全部——少列了比多列了难发现）。
     worldNowOnly: value.worldNowOnly === true,
-    // 只认 `false`：缺省是列着，一个写坏了的值（字符串、数字）当没关——关错了比没关难找出路（同 `panesSwapped` 只认 `true`）。
-    outlineBeats: value.outlineBeats !== false,
+    // 只认 `true`：写坏了的值（字符串、数字）当不勾——只列当前章，同缺省。~~老键 `outlineBeats`~~ 不读（见上面那一格的说明）。
+    outlineAllBeats: value.outlineAllBeats === true,
   };
 }
 
@@ -368,7 +371,7 @@ export function setAppearance(patch: Partial<Appearance>): void {
     next.panesSwapped === current.panesSwapped &&
     next.rightWidthSwapped === current.rightWidthSwapped &&
     next.worldNowOnly === current.worldNowOnly &&
-    next.outlineBeats === current.outlineBeats
+    next.outlineAllBeats === current.outlineAllBeats
   ) {
     return;
   }
@@ -408,12 +411,12 @@ export function useWorldNowOnly(): boolean {
   );
 }
 
-/** 只订阅「大纲页列不列节拍」这一位（`outlineBeats`）：大纲页是大组件，拖栏宽时别跟着每一帧重画（理由同 `usePanesSwapped`）。 */
-export function useOutlineBeatsShown(): boolean {
+/** 只订阅「大纲页显示全部节拍」这一位（`outlineAllBeats`）：大纲页是大组件，拖栏宽时别跟着每一帧重画（理由同 `usePanesSwapped`）。 */
+export function useOutlineAllBeats(): boolean {
   return useSyncExternalStore(
     subscribe,
-    () => getAppearance().outlineBeats,
-    () => DEFAULT_APPEARANCE.outlineBeats,
+    () => getAppearance().outlineAllBeats,
+    () => DEFAULT_APPEARANCE.outlineAllBeats,
   );
 }
 

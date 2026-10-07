@@ -426,18 +426,30 @@ describe("排版与栏宽 · 跟着人走，不跟着书走", () => {
     }
   });
 
-  it("大纲页「显示节拍」：缺省列着；关了存进那一份设置，刷新之后还是关着；读回来只认 false，别的都当列着", () => {
-    expect(getAppearance().outlineBeats).toBe(true);
-    setAppearance({ outlineBeats: false });
-    expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string).outlineBeats).toBe(false);
+  /*
+    ~~「显示节拍」：缺省列着，只认 false（`outlineBeats`）~~。作者 10-07 改成「显示全部节拍」，CONTROL 定换一个新键 `outlineAllBeats`、缺省不勾。
+  */
+  it("大纲页「显示全部节拍」：缺省不勾；勾上存进那一份设置，刷新之后还是勾着；读回来只认 true，写坏了当不勾", () => {
+    expect(getAppearance().outlineAllBeats).toBe(false);
+    setAppearance({ outlineAllBeats: true });
+    expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string).outlineAllBeats).toBe(true);
     reloadAppearanceStore();
-    expect(getAppearance().outlineBeats).toBe(false);
+    expect(getAppearance().outlineAllBeats).toBe(true);
 
-    for (const bad of ["false", 0, null, {}]) {
-      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ outlineBeats: bad }));
+    for (const bad of ["true", 1, null, {}]) {
+      window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ outlineAllBeats: bad }));
       reloadAppearanceStore();
-      expect(getAppearance().outlineBeats).toBe(true);
+      expect(getAppearance().outlineAllBeats).toBe(false);
     }
+  });
+
+  it("大纲页「显示全部节拍」：老键 `outlineBeats: true`（10-06 那一版存下的「勾着」）不认——升级后照样不勾，不会一下子全部展开", () => {
+    window.localStorage.setItem("navelstar.appearance.v1", JSON.stringify({ outlineBeats: true }));
+    reloadAppearanceStore();
+    expect(getAppearance().outlineAllBeats).toBe(false);
+    // 下一次存的时候老键也不往回写。
+    setAppearance({ outlineAllBeats: true });
+    expect(JSON.parse(window.localStorage.getItem("navelstar.appearance.v1") as string)).not.toHaveProperty("outlineBeats");
   });
 });
 

@@ -3,7 +3,7 @@ import { ParagraphDiff } from "../diffMarks";
 import { manuscriptCharacterCount } from "../manuscript";
 import { chapterLabel } from "../model";
 import type { Chapter, Volume, Work } from "../types";
-import { setAppearance, useOutlineBeatsShown, usePanesSwapped } from "../appearance";
+import { setAppearance, useOutlineAllBeats, usePanesSwapped } from "../appearance";
 import { useSession } from "../session";
 import { swapPlaceStyle, swapThroughStyle } from "./paneSwap";
 import { PANE_FIT_CLASS } from "./paneFit";
@@ -304,19 +304,30 @@ export function VolumesSurface({
    */
   const beatShadowOf = (chapterId: string) => liveShadowOf(liveLayers, { in: "beats", chapterId }, nameOf);
   /*
-    节拍列不列（作者 10-06：快速道上方「加个勾选框，显示节拍」；10-07 挪到卷胶囊那一排下面，见快速道那一段）：一个开关管整页三处（左边章树、章卡、章纲单编那一条），记在外观设置里
-    （`appearance.ts` 的 `outlineBeats`，跟着人走）。**live 正画着这一章节拍的影子时不勾也临时列出来**——不然那条提议在这一页上一个字都
-    看不到；live 一收回到作者的选择，勾选框本身一格不动（同大纲镜头「临时摊开、不改作者的设置」）。
+    哪一章列节拍（作者 10-07：「显示节拍改名为显示全部节拍。勾选时，侧边栏和中间区域应显示所有章的节拍；取消勾选时，仅显示当前章节的
+    节拍」）。一个开关管整页三处（左边章树、章卡、章纲单编那一条），记在外观设置里（`appearance.ts` 的 `outlineAllBeats`，跟着人走）：
+    - 勾上：有节拍的章都列（当前章照旧列着，一拍都没有时说「这一章还没有节拍」）。~~每一章都列~~：别的章一拍都没有时不摆那一句——
+      样例书八章里五章没有节拍，章树、章卡里就多出五行「这一章还没有节拍」，作者要看的是节拍（10-07 自查截图后定的，CONTROL 可推翻）；
+    - 不勾：只列当前章（创作页开着的那一章，带「正在写」的那一章）；
+    - **live 正画着哪一章节拍的影子，那一章不勾也临时列出来**——不然那条提议在这一页上一个字都看不到；live 一收回到作者的选择，勾选框
+      本身一格不动（同大纲镜头「临时摊开、不改作者的设置」）。
+    ~~10-06 那一版「显示节拍」：勾上列当前章、不勾一章都不列（`outlineBeats`）~~。勾上时直接答「列」，不去算影子：全部章都列的书别为每一章
+    多算一份。
   */
-  const beatsShown = useOutlineBeatsShown();
-  const showBeatsOf = (chapterId: string) => {
-    if (beatsShown) return true;
-    const shadow = beatShadowOf(chapterId);
-    return Object.keys(shadow.rows).length > 0 || shadow.ghosts.length > 0;
+  const allBeats = useOutlineAllBeats();
+  /*
+    「这一章正画着影子」问的是**这一章自己**：绿影落在这一章（`ghosts`，按组算的），或者这一章自己的哪一拍上有记号。~~`rows` 不空~~——
+    `rows` 按 id 记、不按组筛（列表各自拿自己那几行的 id 去认），删第 3 章一拍时每一章问出来的 `rows` 都不空；只问当前章那会儿看不出来，
+    改成每一章都问，一下子所有章都列出来了。
+  */
+  const showBeatsOf = (chapter: Chapter) => {
+    if (chapter.id === currentChapterId || (allBeats && chapter.beats.length > 0)) return true;
+    const shadow = beatShadowOf(chapter.id);
+    return shadow.ghosts.length > 0 || chapter.beats.some((beat) => shadow.rows[beat.id] !== undefined);
   };
   /**
    * 「正在写」：当前章那一行、那张章卡的标题旁一个浅色小字（CONTROL 10-06：浅色、不加底；单编抬头不加——只有当前章的单编才有「本章
-   * 节拍」那一行）。大纲里本来看不出哪一章是创作页开着的那一章，节拍只在它底下列，得说一声。
+   * 节拍」那一行）。大纲里本来看不出哪一章是创作页开着的那一章，不勾「显示全部节拍」时节拍只在它底下列，得说一声。
    */
   const writingNow = (chapterId: string) =>
     chapterId === currentChapterId ? (
@@ -654,7 +665,7 @@ export function VolumesSurface({
         }}
         onBlur={documentMode.flushDocumentWrites}
         {...outlinePreview(liveOutlineOf("chapter", chapter.id))}
-        {...(chapter.id === currentChapterId && showBeatsOf(chapter.id)
+        {...(showBeatsOf(chapter)
           ? {
               aside: (
                 <OutlineBeats
@@ -816,18 +827,19 @@ export function VolumesSurface({
             })}
           </div>
           {/*
-            「显示节拍」（作者 10-06）：单独一行，不和卷胶囊挤在一排（快速道只有 232 宽）。勾选框的样子同节点详情里「选取范围」那一个。
+            「显示全部节拍」（作者 10-06 加的勾选框，10-07 改名、改成勾上列全部章，见 `showBeatsOf`）：单独一行，不和卷胶囊挤在一排（快速道只有
+            232 宽）。勾选框的样子同节点详情里「选取范围」那一个。
             摆在**卷胶囊那一排下面**、第一卷的分组标题上面（作者 10-07：「显示节拍移动到胶囊下面」，截图画在最后一排胶囊和「卷一 · 青绫」
             之间）。~~卷那一排上面~~。上下各留一点空：胶囊那一排 `mb-3`，这一行 `mb-4` 到分组标题。
           */}
           <label className="mb-4 flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#8d8176]">
             <input
               type="checkbox"
-              checked={beatsShown}
-              onChange={(event) => setAppearance({ outlineBeats: event.target.checked })}
+              checked={allBeats}
+              onChange={(event) => setAppearance({ outlineAllBeats: event.target.checked })}
               className="accent-[#b87819]"
             />
-            显示节拍
+            显示全部节拍
           </label>
 
           {/* 树里那一卷绿影是一个分组标题，不是又一颗胶囊（`RailGhostGroup`）。 */}
@@ -882,7 +894,7 @@ export function VolumesSurface({
                 </button>
                 {writingNow(chapter.id)}
                 </div>
-                {chapter.id === currentChapterId && showBeatsOf(chapter.id) && (
+                {showBeatsOf(chapter) && (
                   <OutlineBeats
                     chapter={chapter}
                     text={textOf(chapter)}
@@ -1133,7 +1145,7 @@ export function VolumesSurface({
                       className="mt-2 h-20 w-full resize-none rounded-lg border border-[#e4ddd5] bg-white p-2.5 text-[13px] leading-6 text-[#5f554c] outline-none focus:border-[#c69745]"
                     />
                     )}
-                    {chapter.id === currentChapterId && showBeatsOf(chapter.id) && (
+                    {showBeatsOf(chapter) && (
                       <OutlineBeats
                         chapter={chapter}
                         text={textOf(chapter)}
