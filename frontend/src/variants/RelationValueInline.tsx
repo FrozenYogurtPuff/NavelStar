@@ -22,8 +22,9 @@ export function RelationValueInline({ value, onCommit }: { value: string; onComm
   const input = useRef<HTMLInputElement>(null);
   const button = useRef<HTMLButtonElement>(null);
   /**
-   * 这一轮已经定下 / 放弃了。回车、Esc 之后输入框被换掉，那一下失焦不许再算一次「失焦定下来」——不然 Esc 放弃的字会被失焦写进去，
-   * 回车也会写两笔。
+   * 这一轮已经定下 / 放弃了。**防一手**：回车、Esc 之后输入框被换掉，要是浏览器在那一下补一次失焦，不许再算一次「失焦定下来」——不然
+   * Esc 放弃的字会被写进去、回车写两笔。实测 jsdom 和 Chromium 都不会补（拿掉这道闸，vitest、e2e 数请求的那一条都不红：被换掉的输入框
+   * 那一下失焦到不了 React），别的内核没量过（本机没装 WebKit）。真要守的行为——回车只发一笔、Esc 一笔不发——由 e2e 在真浏览器里数请求守着。
    */
   const settled = useRef(true);
   /** 这一轮是按键收的（回车 / Esc）：收完把焦点还给按钮。点别处失焦收的不抢焦点。 */

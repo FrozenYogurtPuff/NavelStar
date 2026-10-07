@@ -63,7 +63,16 @@ async function shoot(page: Page, name: string, keepPointer = false, caret: "hide
   });
 }
 
-test("点箭头上的「怀疑」改成「猜忌」回车 → 刷新后还是「猜忌」；清空回车 → 「还没有值」", async ({ page, world }) => {
+test("点箭头上的「怀疑」改成「猜忌」回车 → 刷新后还是「猜忌」；Esc 一笔不发；清空回车 → 「还没有值」", async ({ page, world }) => {
+  // 发到这条关系上的每一笔（`PATCH /api/relations/rel1`）：回车只发一笔（输入框换回按钮那一下失焦不再算一次），Esc 一笔不发。
+  const patches: string[] = [];
+  page.on("request", (request) => {
+    if (request.method() === "PATCH" && request.url().endsWith("/api/relations/rel1")) patches.push(request.postData() ?? "");
+  });
+  const settled = async () => {
+    await page.waitForLoadState("networkidle");
+    await page.waitForTimeout(300);
+  };
   await openRel1(page);
   // 抬头那一行没有「值」那一格了。
   await expect(main(page).getByLabel("值", { exact: true })).toHaveCount(0);
@@ -90,6 +99,17 @@ test("点箭头上的「怀疑」改成「猜忌」回车 → 刷新后还是「
   await field.press("Enter");
   await expect(arrowValue(page)).toHaveText("猜忌");
   await expect.poll(() => valueOf(page, world)).toBe("猜忌");
+  await settled();
+  expect(patches.map((body) => JSON.parse(body))).toEqual([{ value: "猜忌" }]);
+
+  // Esc：放弃，箭头上回到「猜忌」，一笔不发。
+  await main(page).getByRole("button", { name: "关系的值：猜忌，点击修改" }).click();
+  await main(page).getByRole("textbox", { name: "关系的值" }).fill("提防");
+  await main(page).getByRole("textbox", { name: "关系的值" }).press("Escape");
+  await expect(arrowValue(page)).toHaveText("猜忌");
+  await settled();
+  expect(patches).toHaveLength(1);
+  expect(await valueOf(page, world)).toBe("猜忌");
 
   await page.reload();
   await openRel1(page);
