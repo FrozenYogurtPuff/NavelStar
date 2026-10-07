@@ -478,9 +478,19 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "action": "remove", "id": "n8", "line_id": None, "parent_id": None, "after_id": None,
             "title": None, "body": None, "rationale": "T11 各类夹具",
         }},
+        # ~~排在 n3 后面~~：样例书里 n6 本来就排在 n3 后面，10-07 起「挪完和现在一样」提之前就被打回，改成排到 n1 后面。
         {"tool": "propose_plan_node", "kind": "plan.node.move", "args": {
-            "action": "move", "id": "n6", "line_id": None, "parent_id": None, "after_id": "n3",
+            "action": "move", "id": "n6", "line_id": None, "parent_id": None, "after_id": "n1",
             "title": None, "body": None, "rationale": "T11 各类夹具",
+        }},
+        # 调整大纲（作者 10-07）：跨线挪一棵子树（青绫私信 n3 连同南市放火 n4，主线 → 北衙旧案、排在北衙抄档旧事 n5 后面），改一个标题。
+        {"tool": "propose_plan_node", "kind": "plan.node.move", "args": {
+            "action": "relocate", "id": "n3", "line_id": "l2", "parent_id": None, "after_id": "n5",
+            "title": None, "body": None, "rationale": "T11 各类夹具 · 跨线",
+        }},
+        {"tool": "propose_plan_node", "kind": "plan.node.fields", "args": {
+            "action": "set_title", "id": "n1", "line_id": None, "parent_id": None, "after_id": None,
+            "title": "沈砚入巡夜司（T11）", "body": None, "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_plan_node", "kind": "plan.node.body", "args": {
             "action": "edit_body", "id": "n7", "line_id": None, "parent_id": None, "after_id": None,

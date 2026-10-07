@@ -145,8 +145,10 @@ def test_all_kinds_call_script_covers_all_change_list_kinds(seed: dict[str, Any]
     calls = e2e_fixture._all_kinds_calls(seed)
     actual_kinds = {str(call["kind"]) for call in calls}
     assert actual_kinds == _frontend_change_kinds()
-    assert len(calls) == 44
+    # 四十五类各一条，挪计划节点多一条跨线的（作者 10-07 调整大纲那一单：同层换先后一条、跨线连子树一条）。
+    assert len(calls) == 46
     assert [call["kind"] for call in calls].count("card.add") == 1
+    assert [call["args"]["action"] for call in calls if call["kind"] == "plan.node.move"] == ["move", "relocate"]
 
 
 def test_gated_model_waits_for_release_between_two_proposals(
@@ -210,10 +212,12 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         "story_line.add", "story_line.rename", "story_line.move", "story_line.remove",
         "volume.add", "volume.rename", "volume.move", "volume.remove",
         "plan.node.ref.add", "plan.node.ref.update", "plan.node.ref.remove",
+        "plan.node.fields",
     }
-    assert len(expected_kinds) == 44
+    assert len(expected_kinds) == 45
     assert {item["kind"] for item in result["items"]} == expected_kinds
-    assert len(result["items"]) == len(expected_kinds) + 1
+    # 多出来的两条：挪计划节点那一条跨线的、在此基础上修改出来的第二版守则。
+    assert len(result["items"]) == len(expected_kinds) + 2
     assert {item["status"] for item in result["items"]} == {"pending"}
     assert sum(item["kind"] == "writing.rule.add" for item in result["items"]) == 2
 
@@ -234,11 +238,22 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         thread = thread_response.json()
     assert len(thread["rounds"]) == 2
     assert {round_item["id"] for round_item in thread["rounds"]} == set(result["round_ids"])
-    assert len(thread["rounds"][0]["toolCalls"]) == 44
+    assert len(thread["rounds"][0]["toolCalls"]) == 46
     assert len(thread["rounds"][1]["toolCalls"]) == 1
 
     by_kind = {item["kind"]: item for item in items}
     assert set(by_kind) == expected_kinds
+    # 两条挪动都记成具体落点三格，base 是记提议那一刻在哪：同层那一条 n6 排到 n1 后面；跨线那一条 n3（连同 n4）挪到北衙旧案、n5 后面。
+    moves = [(item["target"], item["payload"], item["base"]) for item in items if item["kind"] == "plan.node.move"]
+    assert moves == [
+        ({"id": "n6"}, {"line_id": "l1", "parent_id": None, "after_id": "n1"},
+         {"exists": True, "line_id": "l1", "parent_id": None, "after_id": "n3"}),
+        ({"id": "n3"}, {"line_id": "l2", "parent_id": None, "after_id": "n5"},
+         {"exists": True, "line_id": "l1", "parent_id": None, "after_id": "n1"}),
+    ]
+    assert (by_kind["plan.node.fields"]["target"], by_kind["plan.node.fields"]["payload"]) == (
+        {"id": "n1"}, {"title": "沈砚入巡夜司（T11）"},
+    )
     # Add proposals intentionally have no prior object.  Their product tools
     # therefore record {}, while every other proposal has a real old state.
     assert by_kind["chapter.add"]["base"] == {}
@@ -306,7 +321,7 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
         items = client.get(
             "/change-items", params={"threadId": result["thread_id"]},
         ).json()
-        assert len(items) == 45
+        assert len(items) == 47
         by_id = {item["id"]: item for item in items}
         assert by_id[second["id"]]["derivedFromItemId"] == first["id"]
         response = client.patch(

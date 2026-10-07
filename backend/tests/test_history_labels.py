@@ -235,6 +235,12 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
     ("story_line.add", {"after_id": None}, {"id": "l9", "title": "支线"}, {}, "新故事线「支线」"),
     ("plan.node.body", {"id": "n1", "type": "plan.node"}, {"body": "新"}, {"title": "查案"}, "计划节点「查案」"),
     ("plan.node.move", {"id": "n1", "after_id": None}, {"after_id": None}, {}, "计划节点「查案」"),
+    # 作者 10-07 起新记的挪动（落点三格，可以跨层、跨线）：说的还是挪的是哪个节点。
+    ("plan.node.move", {"id": "n1"}, {"line_id": "l2", "parent_id": None, "after_id": None},
+     {"exists": True, "line_id": "l1", "parent_id": None, "after_id": None}, "计划节点「查案」"),
+    # 改计划节点的几格：一条只改一格，说哪个节点的哪一格。
+    ("plan.node.fields", {"id": "n1"}, {"title": "夜审"}, {"exists": True, "title": "查案", "timePointId": None}, "计划节点「查案」标题"),
+    ("plan.node.fields", {"id": "n1"}, {"timePointId": None}, {"exists": True, "title": "查案", "timePointId": "t1"}, "计划节点「查案」时间"),
     ("plan.node.remove", {"id": "n1"}, {}, {"title": "查案"}, "计划节点「查案」"),
     # 对应正文那三类：动的是那个节点的「对应正文」那一格。
     ("plan.node.ref.add", {"node_id": "n1"}, {"id": "r9", "from_chapter_id": "c1", "to_chapter_id": "c1"}, {"title": "查案"}, "计划节点「查案」对应正文"),
@@ -263,7 +269,7 @@ CASES: list[tuple[str, dict[str, Any], dict[str, Any], dict[str, Any], str]] = [
 
 
 def test_every_proposal_kind_has_a_way_to_be_named() -> None:
-    """表里就是清单上那四十四类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
+    """表里就是清单上那四十五类（`contracts/proposal-payloads.json`）：多一类提议忘了在这里说，这一条红。"""
     kinds = json.loads((REPO_ROOT / "contracts/proposal-payloads.json").read_text(encoding="utf-8"))["kinds"]
     assert set(SUBJECTS) == set(kinds)
     assert {case[0] for case in CASES} == set(kinds)

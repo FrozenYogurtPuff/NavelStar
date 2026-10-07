@@ -963,7 +963,8 @@ def test_read_side_returns_first_class_temporal_context(seeded) -> None:
     assert {item["id"] for item in concept["relations"]} == {"rel1", "rel2"}
 
     node = read_plan_node(work, "n5", "t3")
-    assert node["time_point_id"] == {"id": "t0", "title": "三年前", "order": 1}
+    # ~~一整个时间点形状~~：作者 10-07 起模型要能提议改时间，回包是挂的那个时间点的 id 和名字（没挂两格都是 null）。
+    assert (node["time_point_id"], node["time_point_title"]) == ("t0", "三年前")
     assert node["story_line"]["id"] == "l2"
     assert node["parent"] is None
     assert node["text_refs"][0]["time_point"] == {"id": "t0", "title": "三年前", "order": 1}

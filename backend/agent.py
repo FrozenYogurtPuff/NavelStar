@@ -49,8 +49,13 @@ from .agent_tools import (
     propose_material_edit,
     propose_outline,
     propose_plan_node_add,
+    propose_plan_node_indent,
     propose_plan_node_move,
+    propose_plan_node_outdent,
+    propose_plan_node_relocate,
     propose_plan_node_remove,
+    propose_plan_node_set_time,
+    propose_plan_node_set_title,
     propose_relation_add,
     propose_relation_remove,
     propose_relation_value,
@@ -183,7 +188,7 @@ SYSTEM_OVERVIEW = """你是 NavelStar 的写作协作助手，帮作者写长篇
 常见的几种做法：
 - 通读或拆书：先 list_chapters 列目录（全书的卷和卷纲在回包的 volumes 里），再按需 read_chapter；要补章纲就读完一章、用 propose_outline 提这一章的章纲；大范围的事不要只看一章就下结论。
 - 搭计划：先 list_story_lines 看有哪些故事线；一条都没有就先用 propose_story_line 提一条，再用 propose_plan_node 往线上挂计划节点，需要时挂到时间点上。
-- 把计划节点和正文对上：作者说某一段写的是哪个节点、或让你帮忙对上时，先 read_plan_node 看它已有的对应正文，再用 propose_text_ref 加、改、删；改节点自己的说明用 propose_plan_node 的 edit_body。
+- 调整大纲：propose_plan_node 的 indent、outdent、relocate 缩进、提级、换上级或换线，set_title、set_time 改标题、时间，edit_body 改正文；节点对上正文用 propose_text_ref。
 - 续写或改一段：read_chapter 读要改之处的前后几段，按此刻查会出场的人和物，对照写作守则，再用 propose_text_change 提正文。
 - 分卷：用 propose_volume 建卷（也能改名、排序），再用 propose_chapter 的 move 带 volume_id 把章移进去。
 - 给一章划节拍：先 read_chapter 读完整章，再从第一段开始按正文先后逐个用 propose_beat 提。相邻两个节拍首尾相接，中间不留没有归属的段落；第一个节拍从这一章第一段开始，最后一个到这一章最后一段结束。每个节拍的 range_text 从它第一段的段首抄到最后一段的段尾。章里已经有节拍时，按 read_chapter 回包里的 beat_coverage 只给还空着的段落补节拍，或用 set_range 调已有节拍的范围；提完看返回里的提醒，还有空着的就接着补。"""
@@ -550,7 +555,7 @@ def read_plan_node_tool(
     ctx: RunContext[AgentDeps],
     title_or_id: Annotated[str, Field(description="计划节点 id；给不出 id 时可以给准确的节点标题（重名会被打回来）。")],
 ) -> dict[str, Any]:
-    """读一个计划节点：正文、所在故事线、上级和下级节点、写进了哪几章。message 会说明它是否已写进正文、它的时刻在此刻之前还是之后；没写进正文的仍只是计划，不当成已经发生的事。"""
+    """读一个计划节点：正文、所在故事线、上级和下级节点、挂的时间点（time_point_id 和名字 time_point_title，没挂就是 null）、写进了哪几章。message 会说明它是否已写进正文、它的时刻在此刻之前还是之后；没写进正文的仍只是计划，不当成已经发生的事。"""
     args = {"title_or_id": title_or_id}
     return ctx.deps.call("read_plan_node", args, read_plan_node(ctx.deps.work, title_or_id, ctx.deps.now_time_id, package=ctx.deps.package, thread_id=ctx.deps.thread_id))
 
@@ -618,7 +623,12 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
     "propose_plan_node": ("计划节点", {
         "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id，先用 list_story_lines 查；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前",
         "edit_body": "要填 id、body",
-        "move": "要填 id；after_id 为空排在同级最前",
+        "move": "要填 id；只在同一层里换先后，不收 line_id、parent_id；after_id 为空排在同级最前",
+        "indent": "要填 id；缩进：变成它前一个兄弟的最后一个子节点，连同它下面的节点",
+        "outdent": "要填 id；提级：变成它上级的下一个兄弟，排在上级紧后面，连同它下面的节点",
+        "relocate": "要填 id、line_id；挪到指定位置，跨线、跨层都用它，连同它下面的节点：parent_id 为空挂在那条线的最上层，after_id 为空排第一个",
+        "set_title": "要填 id、title；title 是改完之后的整个标题",
+        "set_time": "要填 id、time_point_id；time_point_id 是时间点 id，先用 read_timeline 查，给 null 是清掉",
         "remove": "要填 id",
     }),
     "propose_text_ref": ("对应正文", {
@@ -1221,17 +1231,21 @@ def propose_text_change_tool(
 @_lists_actions("propose_plan_node")
 def propose_plan_node_tool(
     ctx: RunContext[AgentDeps],
-    action: Annotated[str, _choices("要做哪一种：add 新增计划节点；edit_body 改写节点正文；move 在同级里挪位置；remove 删掉（连同它下面的节点）。", list(PROPOSE_ACTIONS["propose_plan_node"][1]))],
-    id: Annotated[str | None, Field(description="edit_body / move / remove 用：计划节点 id；add 时不填。")],
-    line_id: Annotated[str | None, Field(description="add 用：挂在哪条故事线上（故事线 id，用 list_story_lines 查），不是章 id。")],
-    parent_id: Annotated[str | None, Field(description="add 用：挂在哪个计划节点下面（计划节点 id）；不填挂在故事线的最上层。")],
-    after_id: Annotated[str | None, Field(description="add / move 用：排在同级哪个计划节点后面；不填排在同级最前。")],
-    title: Annotated[str | None, Field(description="add 用：节点标题，一句话说清这件事。")],
+    action: Annotated[str, _choices("要做哪一种：add 新增计划节点；edit_body 改写节点正文；move 在同一层里换先后；indent 缩进成前一个兄弟的子节点；outdent 提级到上级后面；relocate 挪到指定的线、上级、位置；set_title 改标题；set_time 改挂的时间点；remove 删掉（连同它下面的节点）。", list(PROPOSE_ACTIONS["propose_plan_node"][1]))],
+    id: Annotated[str | None, Field(description="除 add 以外都要填：要动的计划节点 id，用 read_plan_node 查；add 时不填。")],
+    line_id: Annotated[str | None, Field(description="add / relocate 用：故事线 id（用 list_story_lines 查），不是章 id。add 是挂在哪条线上，relocate 是挪到哪条线上，同一条线里挪也要填。")],
+    parent_id: Annotated[str | None, Field(description="add / relocate 用：挂在哪个计划节点下面（计划节点 id）；不填挂在那条线的最上层。")],
+    after_id: Annotated[str | None, Field(description="add / move / relocate 用：排在那一层哪个计划节点后面；不填排在那一层最前。")],
+    title: Annotated[str | None, Field(description="add / set_title 用：节点标题，一句话说清这件事。set_title 时是改完之后的整个标题。")],
     body: Annotated[str | None, Field(description="add / edit_body 用：节点正文，写这段情节具体要发生什么、要埋或要回收什么。edit_body 时是改完之后的整段。")],
     rationale: Rationale,
+    *,
+    time_point_id: Annotated[str | None, Field(description="set_time 用：挂到哪个时间点上（时间点 id，用 read_timeline 查；read_plan_node 回包里的 time_point_id 是现在挂的那一个）；不填或给 null 是清掉。")] = None,
 ) -> dict[str, Any]:
-    """提议新增、改写、移动或删除计划节点，只记进变更清单。计划节点是挂在故事线上的情节安排，可以一层层往下细分；没写进正文的只是计划。"""
-    args = {"action": action, "id": id, "line_id": line_id, "parent_id": parent_id, "after_id": after_id, "title": title, "body": body, "rationale": rationale}
+    """提议新增、改写、移动或删除计划节点，只记进变更清单。计划节点是挂在故事线上的情节安排，可以一层层往下细分；没写进正文的只是计划。调整大纲（缩进、提级、挪到别的上级或别的线）、改标题、改挂的时间点也用它；挪一个节点，它下面的节点跟着一起挪。"""
+    args = {"action": action, "id": id, "line_id": line_id, "parent_id": parent_id, "after_id": after_id, "title": title, "body": body, "rationale": rationale, "time_point_id": time_point_id}
+    # 空串是模型「这一格不填」的写法（同 `propose_text_ref`）：挪动、改标题 / 时间这几支里几格 id 一律当没填。add / edit_body / remove 照旧。
+    node_id, line, parent, after, time_point = (value or None for value in (id, line_id, parent_id, after_id, time_point_id))
     try:
         if action == "add":
             # Before asking for a line_id: a book with no story line cannot supply one.
@@ -1245,9 +1259,30 @@ def propose_plan_node_tool(
                 raise InvalidTarget("编辑计划节点必须提供 id 和 body")
             result = propose_description_change(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, {"id": id}, body, rationale, None, ctx.deps.now_time_id)
         elif action == "move":
-            if id is None:
+            if node_id is None:
                 raise InvalidTarget("移动计划节点必须提供 id")
-            result = propose_plan_node_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, id, after_id, rationale)
+            if line is not None or parent is not None:
+                raise InvalidTarget(
+                    "move 只在同一层里换先后，不收 line_id、parent_id：要挪到别的上级底下或别的线上用 relocate，缩进、提级用 indent、outdent"
+                )
+            result = propose_plan_node_move(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, node_id, after, rationale)
+        elif action in {"indent", "outdent"}:
+            if node_id is None:
+                raise InvalidTarget(f"{'缩进' if action == 'indent' else '提级'}计划节点必须提供 id")
+            propose = propose_plan_node_indent if action == "indent" else propose_plan_node_outdent
+            result = propose(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, node_id, rationale)
+        elif action == "relocate":
+            if node_id is None or line is None:
+                raise InvalidTarget("挪动计划节点必须提供 id 和 line_id：挪到哪条线上，同一条线里挪也要填")
+            result = propose_plan_node_relocate(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, node_id, line, parent, after, rationale)
+        elif action == "set_title":
+            if node_id is None or title is None:
+                raise InvalidTarget("改计划节点标题必须提供 id 和 title")
+            result = propose_plan_node_set_title(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, node_id, title, rationale)
+        elif action == "set_time":
+            if node_id is None:
+                raise InvalidTarget("改计划节点的时间必须提供 id")
+            result = propose_plan_node_set_time(ctx.deps.package, ctx.deps.thread_id, ctx.deps.round_id, node_id, time_point, rationale)
         elif action == "remove":
             if id is None:
                 raise InvalidTarget("删除计划节点必须提供 id")

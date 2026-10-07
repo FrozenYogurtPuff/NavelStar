@@ -19,11 +19,13 @@ from typing import Any, cast
 from .card_categories import templated_on_create, templated_on_retype
 from .change_set import (
     CARD_FIELD_KEYS,
+    PLAN_NODE_FIELD_KEYS,
     TEXT_REF_KINDS,
     InvalidTarget,
     append_item,
     list_items,
     list_pending_thread_items,
+    plan_node_place,
     proposal_base,
     relation_add_fields,
     resolve_target,
@@ -328,6 +330,27 @@ def _items(work: Mapping[str, Any], key: str) -> list[Mapping[str, Any]]:
     return list(work.get(key, []))
 
 
+def _plan_subtree(nodes: Sequence[Mapping[str, Any]], root_id: str) -> set[str]:
+    """这个节点连同它下面一层层的节点（挪的、删的都是整棵子树）。"""
+    subtree = {root_id}
+    grown = True
+    while grown:
+        grown = False
+        for node in nodes:
+            if node.get("parentId") in subtree and str(node.get("id")) not in subtree:
+                subtree.add(str(node.get("id")))
+                grown = True
+    return subtree
+
+
+def _plan_node_fields_ok(cells: Mapping[str, Any]) -> bool:
+    """改计划节点那几格的新值：标题是去掉首尾空白后不空的字符串，时间点是字符串或 null（清掉）。"""
+    return (
+        ("title" not in cells or (isinstance(cells["title"], str) and bool(cells["title"].strip())))
+        and ("timePointId" not in cells or cells["timePointId"] is None or isinstance(cells["timePointId"], str))
+    )
+
+
 def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -> dict[str, Any] | TransformSkip:
     kind = str(item["kind"])
     target = item["target"]
@@ -393,17 +416,42 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
             if str(node.get("id")) in doomed: node["removed"] = True
         return work
     if kind == "plan.node.move":
-        node_matches = [n for n in work.get("nodes", []) if n.get("id") == target.get("id")]
-        moved_node: dict[str, Any] | None = node_matches[0] if node_matches else None
-        if moved_node is None or moved_node.get("removed") is True: return TransformSkip("missing")
-        siblings = sorted((n for n in work.get("nodes", []) if n.get("lineId") == moved_node.get("lineId") and n.get("parentId") == moved_node.get("parentId") and n.get("removed") is not True), key=lambda n: n.get("position", 0))
-        if moved_node not in siblings: return TransformSkip("missing")
-        siblings.remove(moved_node)
-        after_matches = [n for n in siblings if n.get("id") == payload.get("after_id")]
-        after: dict[str, Any] | None = after_matches[0] if after_matches else None
-        index = siblings.index(after) + 1 if after else 0
-        siblings.insert(index, moved_node)
+        # 连同整棵子树挪到 payload 那三格（同 `plan.move_plan_node`）；迁移之前记的老提议只有 `after_id`：同一条线、同一个上级底下换先后。
+        nodes: list[dict[str, Any]] = work.get("nodes", [])
+        moved_node = next((n for n in nodes if n.get("id") == target.get("id") and n.get("removed") is not True), None)
+        if moved_node is None: return TransformSkip("missing")
+        line_id, parent_id = (payload.get("line_id"), payload.get("parent_id")) if "line_id" in payload else (moved_node.get("lineId"), moved_node.get("parentId"))
+        after_id = payload.get("after_id")
+        if not isinstance(line_id, str) or not all(value is None or isinstance(value, str) for value in (parent_id, after_id)):
+            return TransformSkip("unrecognised")
+        subtree = _plan_subtree(nodes, str(moved_node["id"]))
+        live = [n for n in nodes if n.get("removed") is not True]
+        if not any(line.get("id") == line_id for line in work.get("lines", [])) or parent_id in subtree:
+            return TransformSkip("missing")
+        if parent_id is not None and not any(n.get("id") == parent_id and n.get("lineId") == line_id for n in live):
+            return TransformSkip("missing")
+
+        def group(group_line: Any, group_parent: Any) -> list[dict[str, Any]]:
+            return sorted((n for n in live if n.get("lineId") == group_line and n.get("parentId") == group_parent and n is not moved_node), key=lambda n: n.get("position", 0))
+
+        siblings = group(line_id, parent_id)
+        if after_id is not None and not any(n.get("id") == after_id for n in siblings): return TransformSkip("missing")
+        old_group = group(moved_node.get("lineId"), moved_node.get("parentId"))
+        if moved_node.get("lineId") != line_id:
+            for node in nodes:
+                if str(node.get("id")) in subtree: node["lineId"] = line_id
+        moved_node["parentId"] = parent_id
+        for position, sibling in enumerate(old_group): sibling["position"] = position
+        siblings.insert(next((index + 1 for index, n in enumerate(siblings) if n.get("id") == after_id), 0), moved_node)
         for position, sibling in enumerate(siblings): sibling["position"] = position
+        return work
+    if kind == "plan.node.fields":
+        holder = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id") and n.get("removed") is not True), None)
+        if holder is None: return TransformSkip("missing")
+        if not payload or not set(payload) <= set(PLAN_NODE_FIELD_KEYS) or not _plan_node_fields_ok(payload):
+            return TransformSkip("unrecognised")
+        for key, field in PLAN_NODE_FIELD_KEYS.items():
+            if key in payload: holder[field] = payload[key]
         return work
     if kind == "relation.add":
         if not isinstance(payload.get("id"), str) or not isinstance(payload.get("type"), str):
@@ -462,7 +510,7 @@ def _merged_work(
         outcome: str | TransformSkip | None = None
         skip_detail: str | None = None
         kind = item["kind"]
-        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "card.fields", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove", *TEXT_REF_KINDS}
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "card.fields", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
             skip_detail = f"这条提议的 kind（{kind}）我不认识"
@@ -504,7 +552,7 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
-        if kind in supported and kind in {"card.add", "card.fields", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
+        if kind in supported and kind in {"card.add", "card.fields", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
             structural = _merge_structural_into_work(result, item)
             if isinstance(structural, TransformSkip):
                 outcome = structural
@@ -1128,6 +1176,17 @@ def read_setting_card(
     return result
 
 
+def _plan_node_time(work: Mapping[str, Any], node: Mapping[str, Any]) -> dict[str, str | None]:
+    """节点挂在哪个时间点上：id 和名字；没挂就两格都是 null，挂的那个时间点已经删了名字是 null（`message` 那一句说清）。
+
+    ~~`time_point_id` 是一整个时间点形状（没挂时说成「初始」）~~：作者 10-07 起模型要能提议改时间（`propose_plan_node` 的
+    set_time），得看得见现在挂的是哪一个、和 `read_timeline` 给的 id 对得上。
+    """
+    time_id = _time_id(node, "timePointId", "time_point_id")
+    point = next((item for item in _time_nodes(work) if item.get("id") == time_id and item.get("kind") == "point"), None)
+    return {"time_point_id": time_id, "time_point_title": str(point.get("title", "")) if point is not None else None}
+
+
 def read_plan_node(
     work: Mapping[str, Any], title_or_id: str, now_time_id: str | None,
     package: str | None = None, thread_id: str | None = None,
@@ -1141,8 +1200,7 @@ def read_plan_node(
     if len(matches) > 1:
         return _ambiguous(
             f"计划节点「{title_or_id}」",
-            [{"id": item["id"], "title": item.get("title", ""),
-              "time_point_id": _time_shape_from(work, item, "timePointId", "time_point_id"),
+            [{"id": item["id"], "title": item.get("title", ""), **_plan_node_time(work, item),
               "message": _plan_node_message(work, item, now_time_id)} for item in matches],
             work,
             now_time_id,
@@ -1183,7 +1241,7 @@ def read_plan_node(
         {"id": item.get("id"), "title": item.get("title", "")} for item in children
     ])
     return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
-            "body": node.get("body", ""), "time_point_id": _time_shape_from(work, node, "timePointId", "time_point_id"),
+            "body": node.get("body", ""), **_plan_node_time(work, node),
             "story_line": lines.get(node.get("lineId", node.get("line_id"))),
             "parent": ({"id": parents[parent_id].get("id"), "title": parents[parent_id].get("title", "")}
                        if parent_id is not None and parent_id in parents else None),
@@ -1359,7 +1417,9 @@ def read_note(
 # ~~照旧回「找不到目标卷」「找不到这一卷…卷 id 在 list_chapters 回包里」~~：模型去翻目录也找不到，只会绕弯或换一个 id 乱猜。按 id 找卷 / 章、
 # 找不到的那一刻先看清单：是一条还没采纳（`pending`）的「新建一卷 / 新添一章」（payload 里的 `volumeId` / `chapterId`），就说清它在清单第几条、
 # 下一步怎么做。被拒了、被替换了、过期了、撤回了的不算（它们都不是 `pending`），照旧回原来那句「找不到」。**不做链式提议**：这里只改回话。
-_PENDING_ADDS: dict[str, tuple[str, str]] = {"volume": ("volume.add", "volumeId"), "chapter": ("chapter.add", "chapterId")}
+_PENDING_ADDS: dict[str, tuple[str, str]] = {
+    "volume": ("volume.add", "volumeId"), "chapter": ("chapter.add", "chapterId"), "plan_node": ("plan.node.add", "id"),
+}
 
 
 def pending_add(package: str, kind: str, target_id: str | None, *, by_title: bool = False) -> dict[str, Any] | None:
@@ -1387,6 +1447,9 @@ def pending_add_message(item: Mapping[str, Any], kind: str) -> str:
     if kind == "volume":
         return (f"这一卷是清单第 {number} 条「新建一卷：{title}」，作者还没采纳，书里还没有它，现在不能往里加章、挪章，也不能改它的卷纲、"
                 "排在它后面。新卷的卷纲直接写在 propose_volume add 的 outline 里；要拿它当目标，先请作者采纳那一条。")
+    if kind == "plan_node":
+        return (f"这个计划节点是清单第 {number} 条「新增计划节点：{title}」，作者还没采纳，书里还没有它：要等作者采纳之后才能挪它、"
+                "改它的标题和时间，也才能把别的节点挪到它下面、排在它后面。新节点要挂在哪儿、叫什么，直接写在 propose_plan_node add 里。")
     return (f"这一章是清单第 {number} 条「新添一章：{title}」，作者还没采纳，书里还没有它，现在不能改它的正文、章纲、章名，也不能往里加节拍、"
             "排在它后面。新章的章纲、正文直接写在 propose_chapter add 的 outline、text 里；要拿它当目标，先请作者采纳那一条。")
 
@@ -2099,8 +2162,178 @@ def propose_plan_node_remove(package: str, thread_id: str, round_id: str, id: st
     return _append_structural(package, thread_id, round_id, "plan.node.remove", {"id": id}, {}, rationale)
 
 
+# ---------------------------------------------------------------------------
+# 调整故事线大纲（作者 10-07：「AI 可以提议调整故事线大纲」）：挪动（同层换先后 / 缩进 / 提级 / 挪到指定的线、上级、位置）、
+# 改标题、改时间。
+#
+# 四种挪动记成同一种提议 `plan.node.move`，落点在**记提议那一刻**就算成具体的 `{line_id, parent_id, after_id}`——indent /
+# outdent 只是给模型的方便写法，记下来和 relocate 一样；挪的是整棵子树（同作者手动拖，`plan.move_plan_node`）。改标题、改时间
+# 记成 `plan.node.fields`，一条只改一格。
+#
+# **提之前就核**（同 `propose_plan_node_add` 那一段的理由：采纳不了的提议不许进清单）。核的是书里现在的样子：采纳落在书上，
+# 不落在这一轮别的提议上；节点、上级、前一个兄弟是这一轮刚提议新增的，说清要等作者采纳（`pending_add`）。每一种错一句模型
+# 照着改得了的话，清单里一条都不记。
+# ---------------------------------------------------------------------------
+
+
+def _plan_node_group(work: Mapping[str, Any], line_id: Any, parent_id: Any) -> list[Mapping[str, Any]]:
+    """一组兄弟，照库里的先后（`ORDER BY position, id`）。"""
+    return sorted(
+        (node for node in _items(work, "nodes") if node.get("lineId") == line_id and node.get("parentId") == parent_id),
+        key=lambda node: (int(node.get("position", 0)), str(node.get("id"))),
+    )
+
+
+def _plan_node_in_book(package: str, work: Mapping[str, Any], node_id: str, param: str) -> Mapping[str, Any]:
+    node = next((item for item in _items(work, "nodes") if item.get("id") == node_id), None)
+    if node is not None:
+        return node
+    _raise_if_pending(package, "plan_node", node_id)
+    raise InvalidTarget(f"找不到计划节点 {node_id}：{param} 要填计划节点的 id，先用 read_plan_node 查。")
+
+
+def _line_title(work: Mapping[str, Any], line_id: Any) -> str:
+    line = next((item for item in _items(work, "lines") if item.get("id") == line_id), None)
+    return str(line.get("title", "")) if line is not None else str(line_id)
+
+
+def _layer_words(work: Mapping[str, Any], line_id: Any, parent_id: Any) -> str:
+    """「故事线「主线」最上层」「故事线「主线」上「沈砚入巡夜司」底下」：一组兄弟在哪一层（跨线挪的时候线名要说出来）。"""
+    line = f"故事线「{_line_title(work, line_id)}」"
+    if parent_id is None:
+        return f"{line}最上层"
+    parent = next((item for item in _items(work, "nodes") if item.get("id") == parent_id), {})
+    return f"{line}上「{parent.get('title', parent_id)}」底下"
+
+
+def _plan_node_landing(
+    package: str, work: Mapping[str, Any], node: Mapping[str, Any], line_id: str, parent_id: str | None, after_id: str | None,
+) -> dict[str, Any]:
+    """落得下吗：线在、上级在那条线上且不是它自己或它下面的节点、前一个兄弟是新上级底下的、挪完和现在不一样。落得下就回那三格。"""
+    title = node.get("title", "")
+    if not any(line.get("id") == line_id for line in _items(work, "lines")):
+        raise InvalidTarget(f"找不到故事线 {line_id}：line_id 要填故事线 id，不是章 id，先用 list_story_lines 查。")
+    if parent_id is not None:
+        parent = _plan_node_in_book(package, work, parent_id, "parent_id")
+        # 先认「挪进自己的子树」：那一种连换线也一样不成立，说它比说「不在这条线上」准（同 `plan.move_plan_node`）。
+        if parent_id in _plan_subtree(_items(work, "nodes"), str(node["id"])):
+            whose = "它自己" if parent_id == node["id"] else f"它下面的「{parent.get('title', '')}」"
+            raise InvalidTarget(f"不能把「{title}」挪到{whose}底下：挪的是整棵子树，上级不能是它自己或它下面的节点。")
+        if parent.get("lineId") != line_id:
+            raise InvalidTarget(
+                f"「{parent.get('title', '')}」在故事线「{_line_title(work, parent.get('lineId'))}」上，不在「{_line_title(work, line_id)}」上："
+                "parent_id 要是 line_id 那条线上的节点；挂在那条线的最上层就不填。"
+            )
+    if after_id is not None:
+        if after_id == node["id"]:
+            raise InvalidTarget(f"「{title}」不能排在它自己后面：after_id 填新位置前面那一个兄弟；排第一个就不填。")
+        after = _plan_node_in_book(package, work, after_id, "after_id")
+        if after.get("lineId") != line_id or after.get("parentId") != parent_id:
+            raise InvalidTarget(
+                f"「{after.get('title', '')}」不在{_layer_words(work, line_id, parent_id)}：after_id 要是新位置那一层里的节点"
+                "（排在它后面）；排第一个就不填。"
+            )
+    landing = {"line_id": line_id, "parent_id": parent_id, "after_id": after_id}
+    if landing == plan_node_place(work, node["id"]):
+        raise InvalidTarget(f"「{title}」挪完和现在的位置一模一样，没有要改的。")
+    return landing
+
+
+def _record_plan_node_move(
+    package: str, thread_id: str, round_id: str, work: Mapping[str, Any], node: Mapping[str, Any], landing: Mapping[str, Any], rationale: str,
+) -> dict[str, Any]:
+    """记成 `plan.node.move`；回话里用名字说清算出来的落点（indent / outdent 是后端算的，模型要照这一句向作者说）。"""
+    result = _append_structural(package, thread_id, round_id, "plan.node.move", {"id": node["id"]}, dict(landing), rationale)
+    after = next((item for item in _items(work, "nodes") if item.get("id") == landing["after_id"]), None)
+    order = "排第一个" if after is None else f"排在「{after.get('title', '')}」后面"
+    children = len(_plan_subtree(_items(work, "nodes"), str(node["id"]))) - 1
+    carried = f"（连同 {children} 个子节点）" if children else ""
+    result["message"] += f"：「{node.get('title', '')}」{carried}将挪到{_layer_words(work, landing['line_id'], landing['parent_id'])}，{order}"
+    return result
+
+
 def propose_plan_node_move(package: str, thread_id: str, round_id: str, id: str, after_id: str | None, rationale: str) -> dict[str, Any]:
-    return _append_structural(package, thread_id, round_id, "plan.node.move", {"id": id, "after_id": after_id}, {"after_id": after_id}, rationale)
+    """同一层里换先后（排在 after_id 后面，null 排第一个）。"""
+    work = load_work(package)
+    node = _plan_node_in_book(package, work, id, "id")
+    landing = _plan_node_landing(package, work, node, str(node.get("lineId")), node.get("parentId"), after_id)
+    return _record_plan_node_move(package, thread_id, round_id, work, node, landing, rationale)
+
+
+def propose_plan_node_indent(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    """缩进（Workflowy 的 Tab）：变成它前一个兄弟的最后一个子节点。"""
+    work = load_work(package)
+    node = _plan_node_in_book(package, work, id, "id")
+    siblings = _plan_node_group(work, node.get("lineId"), node.get("parentId"))
+    index = next(index for index, sibling in enumerate(siblings) if sibling.get("id") == id)
+    if index == 0:
+        raise InvalidTarget(
+            f"「{node.get('title', '')}」已经是{_layer_words(work, node.get('lineId'), node.get('parentId'))}的第一个，前面没有兄弟，缩进不了："
+            "缩进是变成前一个兄弟的最后一个子节点。要挂到别的节点底下用 relocate。"
+        )
+    previous = siblings[index - 1]
+    children = _plan_node_group(work, node.get("lineId"), previous.get("id"))
+    landing = _plan_node_landing(
+        package, work, node, str(node.get("lineId")), str(previous.get("id")), str(children[-1].get("id")) if children else None,
+    )
+    return _record_plan_node_move(package, thread_id, round_id, work, node, landing, rationale)
+
+
+def propose_plan_node_outdent(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:
+    """提级（Workflowy 的 Shift+Tab）：变成它上级的下一个兄弟，排在上级紧后面。"""
+    work = load_work(package)
+    node = _plan_node_in_book(package, work, id, "id")
+    parent_id = node.get("parentId")
+    if parent_id is None:
+        raise InvalidTarget(
+            f"「{node.get('title', '')}」已经在故事线「{_line_title(work, node.get('lineId'))}」的最上层，提级不了。要挪到别的线用 relocate。"
+        )
+    parent = _plan_node_in_book(package, work, str(parent_id), "id")
+    landing = _plan_node_landing(package, work, node, str(node.get("lineId")), parent.get("parentId"), str(parent_id))
+    return _record_plan_node_move(package, thread_id, round_id, work, node, landing, rationale)
+
+
+def propose_plan_node_relocate(
+    package: str, thread_id: str, round_id: str, id: str, line_id: str, parent_id: str | None, after_id: str | None, rationale: str,
+) -> dict[str, Any]:
+    """挪到指定位置：哪条线、哪个上级底下（null = 那条线的最上层）、排在哪个兄弟后面（null = 排第一个）。跨线、跨层都用它。"""
+    work = load_work(package)
+    node = _plan_node_in_book(package, work, id, "id")
+    landing = _plan_node_landing(package, work, node, line_id, parent_id, after_id)
+    return _record_plan_node_move(package, thread_id, round_id, work, node, landing, rationale)
+
+
+def propose_plan_node_set_title(package: str, thread_id: str, round_id: str, id: str, title: str, rationale: str) -> dict[str, Any]:
+    """改标题，记成 `plan.node.fields` 的 `title`（去掉首尾空白）。"""
+    node = _plan_node_in_book(package, load_work(package), id, "id")
+    cleaned = title.strip()
+    if not cleaned:
+        raise InvalidTarget("标题不能是空的：title 写改完之后的整个标题。")
+    if cleaned == node.get("title"):
+        raise InvalidTarget(f"计划节点「{cleaned}」的标题已经是这个了，没有要改的。")
+    return _append_structural(package, thread_id, round_id, "plan.node.fields", {"id": id}, {"title": cleaned}, rationale)
+
+
+def propose_plan_node_set_time(package: str, thread_id: str, round_id: str, id: str, time_point_id: str | None, rationale: str) -> dict[str, Any]:
+    """改挂的时间点，记成 `plan.node.fields` 的 `timePointId`；null = 清掉。时间点得在时间轴上、是时间点不是文件夹（同 `update_plan_node`）。"""
+    work = load_work(package)
+    node = _plan_node_in_book(package, work, id, "id")
+    title = node.get("title", "")
+    current = node.get("timePointId")
+    if time_point_id is not None:
+        point = next((item for item in _items(work, "timeNodes") if item.get("id") == time_point_id), None)
+        if point is None:
+            raise InvalidTarget(
+                f"找不到时间点 {time_point_id}：time_point_id 要填时间轴上的时间点 id，先用 read_timeline 查；要清掉就不填。"
+                "这一轮刚用 propose_time_point 提议新增的时间点还不在时间轴上，要等作者采纳之后才能挂。"
+            )
+        if point.get("kind") != "point":
+            raise InvalidTarget(f"「{point.get('title', '')}」是时间轴上的文件夹，不是时间点：要挂在文件夹里的某一个时间点上。")
+    if time_point_id == current:
+        if current is None:
+            raise InvalidTarget(f"计划节点「{title}」现在就没有挂时间点，没有要清的。")
+        raise InvalidTarget(f"计划节点「{title}」现在就挂在「{_time_shape(work, current)['title']}」上，没有要改的。")
+    return _append_structural(package, thread_id, round_id, "plan.node.fields", {"id": id}, {"timePointId": time_point_id}, rationale)
 
 
 def propose_relation_add(package: str, thread_id: str, round_id: str, a_id: str, b_id: str, card_type: str, value: str, description: str, rationale: str, directed: bool = False) -> dict[str, Any]:

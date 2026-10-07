@@ -81,7 +81,8 @@
     "after_id",
     "title",
     "body",
-    "rationale"
+    "rationale",
+    "time_point_id"
   ],
   "propose_text_ref": [
     "action",
