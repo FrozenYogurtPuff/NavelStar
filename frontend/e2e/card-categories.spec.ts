@@ -155,9 +155,10 @@ test("分类那一段：新建、写模板、改名（卡一起改名）、挪�
   expect(renamed.concepts.filter((one) => one.type === "角色").map((one) => one.id).sort()).toEqual(["k1", "k5"]);
   expect(renamed.concepts.some((one) => one.type === "人物")).toBe(false);
 
-  // 挪：下移一格，书里这一类的先后跟着变。
-  await categoryRow(page, "概念", "角色").hover();
-  await page.getByRole("button", { name: "下移 角色", exact: true }).click();
+  // 挪：聚焦「角色」的手柄按 ↓ 一格，书里这一类的先后跟着变（~~悬停出来的「下移」~~，作者 10-07 换成六点手柄；拖法见 `category-drag.spec.ts`）。
+  const grip = page.getByRole("button", { name: "拖动调整「角色」的位置", exact: true });
+  await grip.focus();
+  await grip.press("ArrowDown");
   await expect.poll(() => names(page, world, "concept")).toEqual(["势力", "角色", "物件", "地点", "法器"]);
 
   // 删除：先问「N 张卡会变成未分类」（物件只有青绫纸一张）；确认了分类没了、青绫纸未分类。

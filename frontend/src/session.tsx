@@ -1207,13 +1207,16 @@ export type Session = {
    * - 改名：用这个分类的卡一起改名（同一类，后端一个事务；这一侧乐观地先改）；
    * - 删除：用它的卡变成未分类；
    * - 模板：打字走合并器（同卡片正文）；
-   * - 挪：同一类里上下挪一格（`PUT /card-categories/order` 发整份次序）。
+   * - 挪：同一类里上下挪一格（`moveCardCategory`，分类那一栏手柄上的 ↑ / ↓），或者整份换一个先后（`orderCardCategories`，拖手柄松手）——
+   *   都是 `PUT /card-categories/order` 发这一类整份次序，一下一条。
    */
   createCardCategory: (kind: CardKind, name: string, template?: string) => WriteRefusal | undefined;
   renameCardCategory: (id: string, name: string) => WriteRefusal | undefined;
   setCardCategoryTemplate: (id: string, template: string) => void;
   deleteCardCategory: (id: string) => void;
   moveCardCategory: (id: string, direction: -1 | 1) => void;
+  /** 这一类分类换成 `ids` 这个先后（必须恰好是这一类的全部分类）。和现在一样、或者给的不是这一类的全部，什么都不发。 */
+  orderCardCategories: (kind: CardKind, ids: readonly string[]) => void;
   /**
    * 别名（~~/ 称谓~~，10-06 删了）这一格 —— **走合并器**，和卡片正文（`writeCardText`）同一条路，不走
    * `updateConcept`。
@@ -3559,27 +3562,37 @@ function SessionState({
     );
   };
 
-  const moveCardCategory = (id: string, direction: -1 | 1) => {
-    const category = cardCategoriesRef.current.find((one) => one.id === id);
-    if (category === undefined) return;
-    const group = cardCategoriesRef.current
-      .filter((one) => one.kind === category.kind)
-      .sort((a, b) => a.position - b.position);
-    const from = group.findIndex((one) => one.id === id);
-    const to = from + direction;
-    if (to < 0 || to >= group.length) return;
-    const ordered = [...group];
-    [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
-    const position = new Map(ordered.map((one, at) => [one.id, at]));
+  const categoryGroup = (kind: CardKind) =>
+    cardCategoriesRef.current.filter((one) => one.kind === kind).sort((a, b) => a.position - b.position);
+
+  const orderCardCategories = (kind: CardKind, ids: readonly string[]) => {
+    const group = categoryGroup(kind);
+    const now = group.map((one) => one.id);
+    if (ids.length !== now.length || new Set(ids).size !== ids.length || ids.some((id) => !now.includes(id))) return;
+    if (ids.every((id, at) => id === now[at])) return;
+    const position = new Map(ids.map((id, at) => [id, at]));
     setCardCategories(
       cardCategoriesRef.current.map((one) => (position.has(one.id) ? { ...one, position: position.get(one.id)! } : one)),
     );
+    // 挪了哪一个：头一个换了位置的（说「挪动『人物』失败」时用它的名字）。
+    const moved = group.find((one, at) => ids[at] !== one.id) ?? group[0];
     categoryWrite(
-      () => putCardCategoryOrder({ kind: category.kind, ids: ordered.map((one) => one.id) }),
+      () => putCardCategoryOrder({ kind, ids: [...ids] }),
       (held) => held,
-      category.name,
+      moved.name,
       "move",
     );
+  };
+
+  const moveCardCategory = (id: string, direction: -1 | 1) => {
+    const category = cardCategoriesRef.current.find((one) => one.id === id);
+    if (category === undefined) return;
+    const ordered = categoryGroup(category.kind).map((one) => one.id);
+    const from = ordered.indexOf(id);
+    const to = from + direction;
+    if (to < 0 || to >= ordered.length) return;
+    [ordered[from], ordered[to]] = [ordered[to], ordered[from]];
+    orderCardCategories(category.kind, ordered);
   };
 
   const blankTensed = (): Tensed => ({
@@ -7818,6 +7831,7 @@ function SessionState({
       setCardCategoryTemplate,
       deleteCardCategory,
       moveCardCategory,
+      orderCardCategories,
       restoreRemoved,
       splitChapter,
       splitBeat,

@@ -244,6 +244,22 @@ describe("设定卡分类 · 分类那一段", () => {
     expect(editor.getByRole("button", { name: "删除这个分类" })).toBeInTheDocument();
   });
 
+  it("编辑页上那两句说明删了（作者 10-07「移除文案」）：标题那一行只剩「正文模板」，框底下没有那一句；框里的淡字照旧", () => {
+    open();
+    fireEvent.click(segment("分类"));
+    fireEvent.click(categoryRow("概念", "势力"));
+    const editor = within(worldMain());
+    // 先确认编辑页真画出来了（不然下面两条「没有」是空话）。
+    const template = editor.getByLabelText("正文模板");
+    expect(editor.getByText("正文模板")).toBeInTheDocument();
+    expect(editor.queryByText(/正文先填上这一段/)).toBeNull();
+    expect(editor.queryByText(/原来那个分类的模板原样/)).toBeNull();
+    expect(template).toHaveAttribute("placeholder", "还没有模板。写在这里的字，会成为这个分类新卡的正文。");
+    // 标题那一行不留空容器：「正文模板」那一格就是它自己，没有兄弟。
+    expect(editor.getByText("正文模板").children).toHaveLength(0);
+    expect(editor.getByText("正文模板").nextElementSibling).toBe(template);
+  });
+
   it("改名：确认「N 张卡会一起改名」，N 是这一类里用它的卡；确认了卡上的名字一起改", async () => {
     const confirm = vi.spyOn(window, "confirm").mockReturnValue(true);
     const { server } = open();
@@ -341,23 +357,6 @@ describe("设定卡分类 · 分类那一段", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("已经有叫「人物」的概念分类了");
   });
 
-  it("调先后：下移 / 上移一格，发的是这一类整份新次序", async () => {
-    const { server } = open();
-    fireEvent.click(segment("分类"));
-    fireEvent.click(screen.getByRole("button", { name: "下移 人物" }));
-    await settle();
-    expect(server.names("concept")).toEqual(["势力", "人物", "物件", "地点"]);
-    const order = server.log.find((one) => one.path === "/card-categories/order");
-    expect(order?.body).toEqual({ kind: "concept", ids: ["cat-faction", "cat-person", "cat-object", "cat-place"] });
-    const concepts = screen.getByRole("region", { name: "概念分类" });
-    expect(
-      [...concepts.querySelectorAll("[data-category-row]")].map((one) => one.getAttribute("aria-label")),
-    ).toEqual(["概念分类 势力", "概念分类 人物", "概念分类 物件", "概念分类 地点"]);
-    // 头一个上不去、最后一个下不去。
-    expect(screen.getByRole("button", { name: "上移 势力" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "下移 地点" })).toBeDisabled();
-  });
-
   it("写模板：多行，和正文同一个编辑框；写了就不再标「还没有模板」", async () => {
     const { server } = open();
     fireEvent.click(segment("分类"));
@@ -370,6 +369,209 @@ describe("设定卡分类 · 分类那一段", () => {
     await settle();
     expect(server.category("concept", "地点")?.template).toBe("方位：\n气味：");
     expect(categoryRow("概念", "地点").querySelector("[data-no-template]")).toBeNull();
+  });
+});
+
+/* ==========================================================================
+ * 分类那一段：六点手柄拖动调先后（作者 10-07「上下按钮改为item左侧有六点拖拽手柄可挪动的」）
+ * ========================================================================== */
+
+/*
+  jsdom 不排版：拖动要的位置在这里按 DOM 顺序摆出来（同 `OutlineWorkbench.test.tsx` 的 `stubLayout`）。概念那一组顶在 100、关系那一组顶在 500；
+  每组抬头占 24，往下每个分类一行 44 高。别的元素一律 0。
+*/
+const GROUP_TOP = { concept: 100, relation: 500 } as const;
+const ITEM = 44;
+const HANDLE_X = 14;
+function stubCategoryLayout() {
+  const box = (top: number, height: number) =>
+    ({ left: 0, top, right: 300, bottom: top + height, width: 300, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+  return vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const group = this.closest<HTMLElement>("[data-category-group]");
+    if (group === null) return box(0, 0);
+    const top = GROUP_TOP[group.dataset.categoryGroup as "concept" | "relation"];
+    if (this === group) return box(top, 300);
+    if (this.hasAttribute("data-category-item")) {
+      const items = [...group.querySelectorAll("[data-category-item]")];
+      return box(top + 24 + items.indexOf(this) * ITEM, ITEM);
+    }
+    return box(0, 0);
+  });
+}
+/** 第 `index` 个分类那一行的中线（y）。 */
+const itemMid = (kind: "concept" | "relation", index: number) => GROUP_TOP[kind] + 24 + index * ITEM + ITEM / 2;
+const handle = (name: string) => screen.getByRole("button", { name: `拖动调整「${name}」的位置` });
+const conceptOrder = () =>
+  [...screen.getByRole("region", { name: "概念分类" }).querySelectorAll("[data-category-row]")].map((one) =>
+    (one.getAttribute("aria-label") ?? "").replace("概念分类 ", ""),
+  );
+const orderWrites = (server: ReturnType<typeof stubCardServer>) => server.log.filter((one) => one.path === "/card-categories/order");
+
+function hold(name: string, fromY: number, toY: number) {
+  fireEvent.pointerDown(handle(name), { button: 0, clientX: HANDLE_X, clientY: fromY });
+  fireEvent.pointerMove(window, { clientX: HANDLE_X, clientY: toY });
+}
+function dragTo(name: string, fromY: number, toY: number) {
+  hold(name, fromY, toY);
+  fireEvent.pointerUp(window, { clientX: HANDLE_X, clientY: toY });
+}
+
+describe("设定卡分类 · 分类那一段：六点手柄拖动调先后", () => {
+  it("没有 ▲▼ 了；每个分类一行左边一个六点手柄（悬停这一行 / 键盘焦点在这一行才实），「未分类」「＋ 新建分类」没有", () => {
+    open();
+    fireEvent.click(segment("分类"));
+    for (const name of ["上移 人物", "下移 人物"]) expect(screen.queryByRole("button", { name })).toBeNull();
+    expect(list().textContent).not.toMatch(/[▲▼]/);
+    const grip = handle("人物");
+    // 六个点：2 列 × 3 行。
+    expect(grip.querySelectorAll("svg circle")).toHaveLength(6);
+    expect(new Set([...grip.querySelectorAll("circle")].map((one) => one.getAttribute("cx")))).toEqual(new Set(["1.5", "6.5"]));
+    // 平时不实、位置留着（`opacity-0`，不是不画）；指到这一行、或者这一行里有键盘焦点才实；光标是抓手。
+    expect(grip.className).toMatch(/(^| )opacity-0( |$)/);
+    expect(grip.className).toContain("group-hover:opacity-100");
+    expect(grip.className).toContain("group-has-[:focus-visible]:opacity-100");
+    expect(grip.className).toContain("!cursor-grab");
+    expect(grip.className).toContain("active:!cursor-grabbing");
+    // 每个分类一颗，别的行没有。
+    const concepts = screen.getByRole("region", { name: "概念分类" });
+    expect(concepts.querySelectorAll("[data-category-handle]")).toHaveLength(4);
+    expect(document.querySelector('[data-uncategorized="concept"] [data-category-handle]')).toBeNull();
+    expect(screen.getByRole("button", { name: "新建概念分类" }).querySelector("[data-category-handle]")).toBeNull();
+  });
+
+  it("按住手柄把「物件」拖到「人物」前面：拖着的时候那一行压淡、一条插入线；松手发一次这一组整份新次序，清单跟着变，不打开那个分类", async () => {
+    const { server } = open();
+    fireEvent.click(segment("分类"));
+    stubCategoryLayout();
+    const opened = session().cardCategoryId;
+    hold("物件", itemMid("concept", 2), itemMid("concept", 0) - 10);
+    const line = document.querySelector<HTMLElement>('[data-category-group="concept"] [data-drop-line]');
+    expect(line).not.toBeNull();
+    // 插入线落在第一行的上沿（离这一组顶上 24）。
+    expect(line?.style.top).toBe(`${24 - 1}px`);
+    expect(document.querySelector("[data-dragging]")?.getAttribute("data-category-item")).toBe("cat-object");
+    expect(document.querySelector("[data-dragging]")?.className).toContain("opacity-40");
+    expect(orderWrites(server)).toEqual([]);
+
+    fireEvent.pointerUp(window, { clientX: HANDLE_X, clientY: itemMid("concept", 0) - 10 });
+    // 松手那一拍 Chrome 会跟一下 click：吞掉，落到哪一行上都不打开。
+    fireEvent.click(categoryRow("概念", "人物"));
+    await settle();
+    expect(orderWrites(server)).toEqual([
+      { method: "PUT", path: "/card-categories/order", body: { kind: "concept", ids: ["cat-object", "cat-person", "cat-faction", "cat-place"] } },
+    ]);
+    expect(server.names("concept")).toEqual(["物件", "人物", "势力", "地点"]);
+    expect(conceptOrder()).toEqual(["物件", "人物", "势力", "地点"]);
+    expect(session().cardCategoryId).toBe(opened);
+    expect(document.querySelector("[data-drop-line]")).toBeNull();
+    expect(document.querySelector("[data-dragging]")).toBeNull();
+    // 吞的只是松手那一下：之后真点一行照样打开。
+    fireEvent.click(categoryRow("概念", "地点"));
+    expect(session().cardCategoryId).toBe("cat-place");
+  });
+
+  it("只在同一组里挪：拖到关系那一组，插入线停在概念这一组的尾（「未分类」之上），松手落在组尾；拖出组的上面落在组头", async () => {
+    const { server } = open(bookWith({ extra: [RELATION_PERSON] }));
+    fireEvent.click(segment("分类"));
+    stubCategoryLayout();
+    hold("人物", itemMid("concept", 0), itemMid("relation", 0));
+    // 尾：最后一行（地点）的下沿。拖着的那一行压淡了还占着原位，地点照旧是第 4 行，所以离这一组顶上 24 + 4 × 44。
+    expect(document.querySelector<HTMLElement>('[data-category-group="concept"] [data-drop-line]')?.style.top).toBe(`${24 + 4 * ITEM - 1}px`);
+    expect(document.querySelector('[data-category-group="relation"] [data-drop-line]')).toBeNull();
+    fireEvent.pointerUp(window, { clientX: HANDLE_X, clientY: itemMid("relation", 0) });
+    await settle();
+    expect(orderWrites(server).map((one) => one.body)).toEqual([{ kind: "concept", ids: ["cat-faction", "cat-object", "cat-place", "cat-person"] }]);
+    expect(server.names("relation")).toEqual(["人物关系"]);
+
+    dragTo("物件", itemMid("concept", 1), 10);
+    await settle();
+    expect(orderWrites(server).at(-1)?.body).toEqual({ kind: "concept", ids: ["cat-object", "cat-faction", "cat-place", "cat-person"] });
+  });
+
+  it("Esc：取消，一笔不发；落回原位：不发；单点手柄（没过起步那几像素）：不打开、不发", async () => {
+    const { server } = open();
+    fireEvent.click(segment("分类"));
+    stubCategoryLayout();
+    const opened = session().cardCategoryId;
+
+    hold("势力", itemMid("concept", 1), itemMid("concept", 3));
+    expect(document.querySelector("[data-drop-line]")).not.toBeNull();
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(document.querySelector("[data-drop-line]")).toBeNull();
+    fireEvent.pointerUp(window, { clientX: HANDLE_X, clientY: itemMid("concept", 3) });
+    await settle();
+    expect(orderWrites(server)).toEqual([]);
+
+    // 过了起步那几像素、但还在自己那道缝里（上一行中线和下一行中线之间）。
+    dragTo("势力", itemMid("concept", 1), itemMid("concept", 1) + 8);
+    await settle();
+    expect(orderWrites(server)).toEqual([]);
+
+    fireEvent.pointerDown(handle("势力"), { button: 0, clientX: HANDLE_X, clientY: itemMid("concept", 1) });
+    fireEvent.pointerMove(window, { clientX: HANDLE_X + 1, clientY: itemMid("concept", 1) + 2 });
+    expect(document.querySelector("[data-drop-line]")).toBeNull();
+    fireEvent.pointerUp(window, { clientX: HANDLE_X + 1, clientY: itemMid("concept", 1) + 2 });
+    fireEvent.click(handle("势力"));
+    await settle();
+    expect(orderWrites(server)).toEqual([]);
+    expect(session().cardCategoryId).toBe(opened);
+    expect(conceptOrder()).toEqual(["人物", "势力", "物件", "地点"]);
+  });
+
+  it("键盘：手柄是一个能聚焦的按钮，↑ / ↓ 挪一格（同一条 PUT），焦点留在它上面；到头不动、不发", async () => {
+    const { server } = open();
+    fireEvent.click(segment("分类"));
+    const grip = handle("势力");
+    act(() => grip.focus());
+    fireEvent.keyDown(grip, { key: "ArrowUp" });
+    await settle();
+    expect(orderWrites(server).map((one) => one.body)).toEqual([{ kind: "concept", ids: ["cat-faction", "cat-person", "cat-object", "cat-place"] }]);
+    expect(conceptOrder()).toEqual(["势力", "人物", "物件", "地点"]);
+    expect(document.activeElement).toBe(handle("势力"));
+    // 已经在头上：再 ↑ 不动、不发。
+    fireEvent.keyDown(handle("势力"), { key: "ArrowUp" });
+    await settle();
+    expect(orderWrites(server)).toHaveLength(1);
+    fireEvent.keyDown(handle("势力"), { key: "ArrowDown" });
+    await settle();
+    expect(orderWrites(server).at(-1)?.body).toEqual({ kind: "concept", ids: ["cat-person", "cat-faction", "cat-object", "cat-place"] });
+    expect(document.activeElement).toBe(handle("势力"));
+    fireEvent.keyDown(handle("地点"), { key: "ArrowDown" });
+    await settle();
+    expect(orderWrites(server)).toHaveLength(2);
+  });
+});
+
+/* ==========================================================================
+ * 卡片那一段：排法和「仅显示此刻」一行；每一行右边 ↗ × 并排
+ * ========================================================================== */
+
+describe("设定卡分类 · 卡片那一段的排法行、行右边的两颗", () => {
+  it("排法和「仅显示此刻」在同一个行容器里，排法在前、勾选框在后（作者 10-07）", () => {
+    open();
+    const controls = list().querySelector<HTMLElement>("[data-card-controls]")!;
+    const kids = [...controls.children];
+    expect(kids).toHaveLength(2);
+    expect(kids[0].matches("[data-card-sorts]")).toBe(true);
+    expect(kids[1].matches("[data-now-only]")).toBe(true);
+    expect(within(kids[0] as HTMLElement).getAllByRole("button").map((one) => one.textContent)).toEqual(["按标题", "按分类", "按登场时间"]);
+    expect(within(kids[1] as HTMLElement).getByRole("checkbox", { name: "仅显示此刻" })).toBeInTheDocument();
+    // 一行里横着排、放不下才折（不是两行各占一行）；勾选框靠右。
+    expect(controls.className).toContain("flex");
+    expect(controls.className).toContain("flex-wrap");
+    expect(controls.className).toContain("items-center");
+    expect(kids[1].className).toContain("ml-auto");
+  });
+
+  it("每一行右边 ↗ 和 × 摆在同一个容器里并排（↗ 在左），不是一个钉右上、一个钉右下", () => {
+    open();
+    const actions = row("k4").parentElement!.querySelector<HTMLElement>("[data-row-actions]")!;
+    expect(actions.className).toContain("top-1/2");
+    expect(actions.className).toContain("-translate-y-1/2");
+    expect(actions.className).toContain("items-center");
+    const [arrow, remove] = [...actions.children];
+    expect(arrow.tagName.toLowerCase()).not.toBe("button");
+    expect(remove).toBe(screen.getByRole("button", { name: "删除 北衙" }));
   });
 });
 
@@ -747,7 +949,14 @@ describe("设定卡分类 · live", () => {
     expect(within(worldMain()).getByLabelText("分类名")).toHaveAttribute("readonly");
     expect(within(worldMain()).getByLabelText("正文模板")).toHaveAttribute("readonly");
     fireEvent.click(within(worldMain()).getByRole("button", { name: "删除这个分类" }));
-    expect(screen.getByRole("button", { name: "下移 人物" })).toBeDisabled();
+    // 手柄锁着：拖不起来、↑ / ↓ 不挪（~~下移按钮灰掉~~，作者 10-07 换成了手柄）。
+    const grip = screen.getByRole("button", { name: "拖动调整「人物」的位置" });
+    expect(grip).toHaveAttribute("aria-disabled", "true");
+    fireEvent.pointerDown(grip, { button: 0, clientX: 14, clientY: 100 });
+    fireEvent.pointerMove(window, { clientX: 14, clientY: 300 });
+    expect(document.querySelector("[data-drop-line]")).toBeNull();
+    fireEvent.pointerUp(window, { clientX: 14, clientY: 300 });
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
     fireEvent.click(screen.getByRole("button", { name: "新建概念分类" }));
     expect(screen.queryByLabelText("新概念分类的名字")).toBeNull();
     await settle();
