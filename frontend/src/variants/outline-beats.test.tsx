@@ -289,7 +289,7 @@ describe("大纲 · 当前章的节拍 · live", () => {
 });
 
 /**
- * 「显示节拍」勾选框（作者 10-06：「卷与章」那条快速道「上方加个勾选框，显示节拍」）。一个开关管整页三处（章树、章卡、章纲单编那一条，
+ * 「显示节拍」勾选框（作者 10-06：「卷与章」那条快速道「上方加个勾选框，显示节拍」；10-07 挪到卷胶囊那一排下面）。一个开关管整页三处（章树、章卡、章纲单编那一条，
  * CONTROL 定：免得关了左边、右边还在），缺省勾着，作者的选择记在外观设置里（`appearance.ts` 的 `outlineBeats`）。live 正画着这一章
  * 节拍的影子时不勾也临时列出来，live 一收回到作者的选择。
  */
@@ -304,6 +304,28 @@ describe("大纲 · 「显示节拍」勾选框", () => {
     fireEvent.click(screen.getByRole("button", { name: "退出第3章全屏编辑" }));
     return { count, label };
   };
+
+  /**
+   * 作者 10-07：「显示节拍移动到胶囊下面，也就是我画绿色线的位置」——截图那条线画在最后一排卷胶囊和「卷一 · 青绫」分组标题之间。
+   * ~~卷那一排上面~~。证伪：挪回上面——红在「排在最后一颗胶囊之后」那一句。
+   */
+  it("摆在卷胶囊那一排下面、第一卷的分组标题上面，不在胶囊那一排里", () => {
+    openOutline("c3");
+    const label = box().closest("label");
+    if (label === null) throw new Error("勾选框不在 label 里");
+    const capsuleRow = within(rail()).getByText("卷", { exact: true }).parentElement;
+    if (capsuleRow === null) throw new Error("找不到卷胶囊那一排");
+    const capsules = [...capsuleRow.querySelectorAll("button")];
+    expect(capsules.length).toBeGreaterThan(1);
+    const lastCapsule = capsules[capsules.length - 1];
+    const firstGroup = rail().querySelector("section");
+    if (firstGroup === null) throw new Error("找不到第一卷的分组");
+    expect(firstGroup.textContent).toContain("卷一");
+    const after = (a: Node, b: Node) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+    expect(after(lastCapsule, label), "勾选框得排在最后一颗卷胶囊之后").toBe(true);
+    expect(after(label, firstGroup), "勾选框得排在第一卷的分组标题之前").toBe(true);
+    expect(capsuleRow.contains(label)).toBe(false);
+  });
 
   it("缺省勾着：章树、章卡、章纲单编三处都列着", () => {
     openOutline("c3");

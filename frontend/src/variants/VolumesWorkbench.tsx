@@ -304,7 +304,7 @@ export function VolumesSurface({
    */
   const beatShadowOf = (chapterId: string) => liveShadowOf(liveLayers, { in: "beats", chapterId }, nameOf);
   /*
-    节拍列不列（作者 10-06：快速道上方「加个勾选框，显示节拍」）：一个开关管整页三处（左边章树、章卡、章纲单编那一条），记在外观设置里
+    节拍列不列（作者 10-06：快速道上方「加个勾选框，显示节拍」；10-07 挪到卷胶囊那一排下面，见快速道那一段）：一个开关管整页三处（左边章树、章卡、章纲单编那一条），记在外观设置里
     （`appearance.ts` 的 `outlineBeats`，跟着人走）。**live 正画着这一章节拍的影子时不勾也临时列出来**——不然那条提议在这一页上一个字都
     看不到；live 一收回到作者的选择，勾选框本身一格不动（同大纲镜头「临时摊开、不改作者的设置」）。
   */
@@ -786,19 +786,7 @@ export function VolumesSurface({
           style={swapPlaceStyle("rail", panesSwapped)}
           className="min-h-0 w-[232px] shrink-0 overflow-y-auto border-r border-[#ded5cb] bg-[#f4f0ea] px-4 pt-5 pb-[calc(1.25rem+var(--collab-dock-space,0px))]"
         >
-          {/*
-            「显示节拍」（作者 10-06）：卷那一排上面单独一行，不和卷胶囊挤在一排（快速道只有 232 宽）。勾选框的样子同节点详情里「选取范围」那一个。
-          */}
-          <label className="mb-3 flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#8d8176]">
-            <input
-              type="checkbox"
-              checked={beatsShown}
-              onChange={(event) => setAppearance({ outlineBeats: event.target.checked })}
-              className="accent-[#b87819]"
-            />
-            显示节拍
-          </label>
-          <div className="mb-4 flex flex-wrap items-center gap-2">
+          <div className="mb-3 flex flex-wrap items-center gap-2">
             <Kicker className="mr-1 text-[#a0958a]">卷</Kicker>
             {/* 排在最前面的绿影（`afterId` 为 null）：第一卷前面。 */}
             {ghostsAfter(volumeShadow, null).map((ghost, at) => railCapsule(ghost, `volume-ghost-front-${at}`))}
@@ -827,6 +815,20 @@ export function VolumesSurface({
               );
             })}
           </div>
+          {/*
+            「显示节拍」（作者 10-06）：单独一行，不和卷胶囊挤在一排（快速道只有 232 宽）。勾选框的样子同节点详情里「选取范围」那一个。
+            摆在**卷胶囊那一排下面**、第一卷的分组标题上面（作者 10-07：「显示节拍移动到胶囊下面」，截图画在最后一排胶囊和「卷一 · 青绫」
+            之间）。~~卷那一排上面~~。上下各留一点空：胶囊那一排 `mb-3`，这一行 `mb-4` 到分组标题。
+          */}
+          <label className="mb-4 flex w-fit cursor-pointer items-center gap-1.5 text-[12px] text-[#8d8176]">
+            <input
+              type="checkbox"
+              checked={beatsShown}
+              onChange={(event) => setAppearance({ outlineBeats: event.target.checked })}
+              className="accent-[#b87819]"
+            />
+            显示节拍
+          </label>
 
           {/* 树里那一卷绿影是一个分组标题，不是又一颗胶囊（`RailGhostGroup`）。 */}
           {ghostsAfter(volumeShadow, null).map((ghost, at) => railGhost(ghost, `volume-row-ghost-front-${at}`))}
