@@ -562,6 +562,61 @@ describe("设定卡分类 · 分类那一段：六点手柄拖动调先后", () 
     expect(reorderedCategoryIds(all, all, "d", 1)).toEqual(["a", "d", "b", "c"]);
   });
 
+  it("键盘挪两下：第一次之后那一下读回来晚到（第二次的 PUT 还没回来）——屏幕上的先后不翻回去，再按 ↑ 到头不发", async () => {
+    /*
+      10-07 门槛里 `e2e/category-drag.spec` 满负载偶发红（多发了一笔挪动）：上一次 PUT 之后那一下读回来，赶在这一次 PUT 回来之前到，
+      拿的是这一次之前的清单，屏幕翻回挪之前；作者这时再按 ↑，算的是翻回去的那一份。这里照那一下排时间：读回来照原来的时刻问假后端，
+      扣着晚交；第二次 PUT 的回包也扣着。变异：乐观改清单时不作废在路上的读回来（`setCardCategoriesAhead` 退回 `setCardCategories`）→ 红。
+    */
+    const { server } = open();
+    fireEvent.click(segment("分类"));
+    const answer = globalThis.fetch;
+    let readGate: Promise<void> | null = null;
+    let putGate: Promise<void> | null = null;
+    let deliverRead = () => {};
+    let deliverPut = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const gate = method === "GET" && url.endsWith("/card-categories") ? readGate : method === "PUT" && url.endsWith("/card-categories/order") ? putGate : null;
+        const response = await answer(input, init);
+        if (gate !== null) await gate;
+        return response;
+      }),
+    );
+    readGate = new Promise<void>((resolve) => {
+      deliverRead = resolve;
+    });
+    const grip = handle("人物");
+    act(() => grip.focus());
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
+    await settle();
+    expect(server.names("concept")).toEqual(["势力", "人物", "物件", "地点"]);
+    // 第一次的读回来问过了、扣着没交；第二次挪，PUT 的回包扣着。
+    putGate = new Promise<void>((resolve) => {
+      deliverPut = resolve;
+    });
+    fireEvent.keyDown(handle("人物"), { key: "ArrowUp" });
+    await settle();
+    expect(server.names("concept")).toEqual(["人物", "势力", "物件", "地点"]);
+    expect(conceptOrder()).toEqual(["人物", "势力", "物件", "地点"]);
+    // 那一下晚到的读回来交了：屏幕上不许翻回挪之前。
+    readGate = null;
+    deliverRead();
+    await settle();
+    expect(conceptOrder()).toEqual(["人物", "势力", "物件", "地点"]);
+    // 作者这时再按 ↑：已经在头上，不动、不发。
+    fireEvent.keyDown(handle("人物"), { key: "ArrowUp" });
+    putGate = null;
+    deliverPut();
+    await settle();
+    expect(orderWrites(server)).toHaveLength(2);
+    expect(server.names("concept")).toEqual(["人物", "势力", "物件", "地点"]);
+    expect(conceptOrder()).toEqual(["人物", "势力", "物件", "地点"]);
+  });
+
   it("键盘：手柄是一个能聚焦的按钮，↑ / ↓ 挪一格（同一条 PUT），焦点留在它上面；到头不动、不发", async () => {
     const { server } = open();
     fireEvent.click(segment("分类"));

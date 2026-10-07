@@ -2892,6 +2892,15 @@ function SessionState({
       setCardCategories(loaded.map((one) => ({ ...one })));
     });
   };
+  /*
+    乐观地改清单（改名、改模板、删、挪）：**先作废还在路上的那一次读回来**——它是这一下之前问的，回来时会把这一下盖回去（同下面换一整本
+    那一处）。10-07 门槛里 `category-drag.spec` 满负载偶发红：键盘 ↑ 挪了一格、这一次的 PUT 还没回来，上一次 PUT 之后那一下读回来先到，
+    屏幕上的先后翻回挪之前，作者这时再按 ↑ 算的是翻回去的那一份，多发了一笔。这一下自己的读回来在它的写入落定之后才发，拿新号，照常认。
+  */
+  const setCardCategoriesAhead = (next: CardCategory[]) => {
+    categoryReadRef.current += 1;
+    setCardCategories(next);
+  };
   const [materials, setMaterialsState] = useState<Material[]>(() =>
     work.materials.map((item) => ({ ...item })),
   );
@@ -3516,7 +3525,7 @@ function SessionState({
     queue.flush();
     const kind = category.kind;
     const from = category.name;
-    setCardCategories(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, name: trimmed } : one)));
+    setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, name: trimmed } : one)));
     const now = retype({ concepts: conceptsRef.current, relations: relationsRef.current }, kind, from, trimmed);
     setConcepts(now.concepts);
     setRelations(now.relations);
@@ -3527,7 +3536,7 @@ function SessionState({
   const setCardCategoryTemplate = (id: string, template: string) => {
     const category = cardCategoriesRef.current.find((one) => one.id === id);
     if (category === undefined) return;
-    setCardCategories(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, template } : one)));
+    setCardCategoriesAhead(cardCategoriesRef.current.map((one) => (one.id === id ? { ...one, template } : one)));
     // 模板是打字：同卡片正文走合并器，静止 300ms 或失焦时发一次。
     cards.patch<{ template: string }>({
       key: `card-category:${id}:template`,
@@ -3547,7 +3556,7 @@ function SessionState({
     if (category === undefined) return;
     queue.flush();
     const { kind, name } = category;
-    setCardCategories(cardCategoriesRef.current.filter((one) => one.id !== id));
+    setCardCategoriesAhead(cardCategoriesRef.current.filter((one) => one.id !== id));
     const now = retype({ concepts: conceptsRef.current, relations: relationsRef.current }, kind, name, "");
     setConcepts(now.concepts);
     setRelations(now.relations);
@@ -3571,7 +3580,7 @@ function SessionState({
     if (ids.length !== now.length || new Set(ids).size !== ids.length || ids.some((id) => !now.includes(id))) return;
     if (ids.every((id, at) => id === now[at])) return;
     const position = new Map(ids.map((id, at) => [id, at]));
-    setCardCategories(
+    setCardCategoriesAhead(
       cardCategoriesRef.current.map((one) => (position.has(one.id) ? { ...one, position: position.get(one.id)! } : one)),
     );
     // 挪了哪一个：头一个换了位置的（说「挪动『人物』失败」时用它的名字）。
