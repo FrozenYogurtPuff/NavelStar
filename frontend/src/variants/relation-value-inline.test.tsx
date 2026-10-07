@@ -182,6 +182,48 @@ describe("关系卡抬头 · 值在箭头上就地改", () => {
     expect(main().queryByRole("button", { name: /^关系的值：/ })).toBeNull();
   });
 
+  /**
+   * 中文输入法拼字时的回车是选字、Esc 是撤掉拼了一半的字，都不是给这一格的（`ime.ts` 那一段）。坏了的话，打「猜忌」拼到一半回车选字，
+   * 半截拼音就存成了关系的值。证伪：删掉 `RelationValueInline` 里输入法那一句——红在「拼字中回车：不发、还在编辑」那一句。
+   */
+  it("输入法拼字中（isComposing）回车是选字：不发、还在编辑；拼完再回车，发一笔", async () => {
+    const server = openRelation();
+    fireEvent.click(valueButton());
+    const field = valueField();
+    fireEvent.compositionStart(field);
+    fireEvent.change(field, { target: { value: "cai" } });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    await settle();
+    expect(patches(server)).toEqual([]);
+    expect(valueField()).toHaveFocus();
+    expect(valueField()).toHaveValue("cai");
+
+    fireEvent.change(field, { target: { value: "猜忌" } });
+    fireEvent.compositionEnd(field);
+    fireEvent.keyDown(field, { key: "Enter" });
+    await settle();
+    expect(patches(server)).toEqual([{ value: "猜忌" }]);
+    expect(onArrow()).toBe("猜忌");
+  });
+
+  it("输入法拼字中（isComposing）按 Esc 是撤掉拼了一半的字：不放弃、还在编辑；拼完再按 Esc 才放弃，一笔不发", async () => {
+    const server = openRelation();
+    fireEvent.click(valueButton());
+    const field = valueField();
+    fireEvent.compositionStart(field);
+    fireEvent.change(field, { target: { value: "ti" } });
+    fireEvent.keyDown(field, { key: "Escape", isComposing: true });
+    expect(valueField()).toHaveFocus();
+    expect(valueField()).toHaveValue("ti");
+
+    fireEvent.compositionEnd(field);
+    fireEvent.keyDown(field, { key: "Escape" });
+    await settle();
+    expect(main().queryByRole("textbox", { name: "关系的值" })).toBeNull();
+    expect(onArrow()).toBe("怀疑");
+    expect(patches(server)).toEqual([]);
+  });
+
   it("锁着（画着 live 的影子）：照旧一行字，点不进；live 改值时画逐字 diff、也点不进", () => {
     openRelation();
     const changed: LiveTarget = {
