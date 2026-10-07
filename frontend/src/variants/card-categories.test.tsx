@@ -7,6 +7,7 @@ import { SessionProvider, useSession, type Session } from "../session";
 import type { CardCategory, Work } from "../types";
 import { stubCardServer } from "./cardServer.testkit";
 import { VariantA } from "./VariantA";
+import { reorderedCategoryIds } from "./WorldSettingRail";
 
 /**
  * 设定卡分类那一单（作者 10-06，order-fe-card-categories / spec-card-categories）的组件层判据。
@@ -526,6 +527,38 @@ describe("设定卡分类 · 分类那一段：六点手柄拖动调先后", () 
     fireEvent.keyDown(window, { key: "Escape" });
     fireEvent.click(categoryRow("概念", "物件"));
     expect(session().cardCategoryId).toBe("cat-object");
+  });
+
+  it("搜索框滤掉中间两个之后拖：发的是这一类**全部** id，被拖的落在看得见的那一行后面，滤掉的两个相对先后不变", async () => {
+    // 「人物」「地点」的模板里有「【籍贯】」，搜它只剩这两行；「势力」「物件」被滤掉、夹在它们中间。
+    const { server } = open(bookWith({ templates: { 人物: "【籍贯】", 地点: "【籍贯】方位" } }));
+    fireEvent.click(segment("分类"));
+    fireEvent.change(screen.getByPlaceholderText("搜索设定与参考资料"), { target: { value: "【籍贯】" } });
+    expect(conceptOrder()).toEqual(["人物", "地点"]);
+    stubCategoryLayout();
+    // 看得见的第 0 行（人物）拖到第 1 行（地点）底下：在整份里落在地点后面，不是「第 1 个」。
+    dragTo("人物", itemMid("concept", 0), itemMid("concept", 1) + ITEM / 2 + 4);
+    await settle();
+    expect(orderWrites(server).map((one) => one.body)).toEqual([
+      { kind: "concept", ids: ["cat-faction", "cat-object", "cat-place", "cat-person"] },
+    ]);
+    expect(server.names("concept")).toEqual(["势力", "物件", "地点", "人物"]);
+  });
+
+  it("`reorderedCategoryIds`：搜索框滤掉的几个在头 / 中 / 尾，插在看得见的那两行之间，整份照发、滤掉的相对先后不变", () => {
+    const all = ["a", "b", "c", "d"];
+    // 滤掉中间（b、c）：
+    expect(reorderedCategoryIds(all, ["a", "d"], "d", 0)).toEqual(["d", "a", "b", "c"]);
+    expect(reorderedCategoryIds(all, ["a", "d"], "a", 1)).toEqual(["b", "c", "d", "a"]);
+    // 滤掉头上（a、b）：插在 c 前面，不是整份的第 0 个。
+    expect(reorderedCategoryIds(all, ["c", "d"], "d", 0)).toEqual(["a", "b", "d", "c"]);
+    expect(reorderedCategoryIds(all, ["c", "d"], "c", 1)).toEqual(["a", "b", "d", "c"]);
+    // 滤掉尾巴（c、d）：
+    expect(reorderedCategoryIds(all, ["a", "b"], "b", 0)).toEqual(["b", "a", "c", "d"]);
+    expect(reorderedCategoryIds(all, ["a", "b"], "a", 1)).toEqual(["b", "a", "c", "d"]);
+    // 不滤：同「看得见的就是全部」。
+    expect(reorderedCategoryIds(all, all, "a", 3)).toEqual(["b", "c", "d", "a"]);
+    expect(reorderedCategoryIds(all, all, "d", 1)).toEqual(["a", "d", "b", "c"]);
   });
 
   it("键盘：手柄是一个能聚焦的按钮，↑ / ↓ 挪一格（同一条 PUT），焦点留在它上面；到头不动、不发", async () => {
