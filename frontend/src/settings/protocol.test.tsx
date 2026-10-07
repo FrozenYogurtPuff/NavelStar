@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import type { ProviderProtocol } from "../api/providerProtocol";
 import { indexStatus } from "./indexStatus.fixture";
@@ -516,5 +516,66 @@ describe("协议：列表上的小标、地址的空态示例、新建", () => {
 
     expect(providerWrites(sent)[1].body).toMatchObject({ baseUrl: RELAY_URL, apiKey: "sk-ant-0000", protocol: "anthropic" });
     expect(state.profiles[1].protocol).toBe("anthropic");
+  });
+});
+
+describe("协议：存完那一下读回来晚到，不许盖掉作者刚做的事", () => {
+  /*
+    10-07 门槛里 `e2e/protocol-select.spec.ts` 满负载偶发红（等满 180 秒，卡在点「OpenAI 兼容」：单选锁着）。根因在产品：
+    「保存」先回 PUT、亮「已保存。」，**再**去读回设置（`GET /settings/model`），读回来之后一律把这一档放回「看」、草稿按读回来的
+    重来一遍。作者在「已保存。」刚出来那一下点「编辑档案」、切协议——晚到的读回来把「编辑」盖回「看」，切好的协议冲回存着的那一种。
+
+    这里把那一下读回来扣住，作者在扣着的时候进「编辑」、切协议，放开之后：还在「编辑」，切好的那一种还在，再存发的是它。
+
+    变异：存完放回「看」不看作者动没动过（`current === startedFrom` 那一句）→ 红在「还在编辑」；读回来时作者在「编辑」也照样
+    重来草稿（`savingFromEdit` 那一句）→ 红在「切好的那一种还在」。
+  */
+  it("「看」里存完、「已保存。」刚出来就点「编辑档案」切成 OpenAI 兼容：读回来之后还在「编辑」、还是 OpenAI 兼容，再存发的就是它", async () => {
+    const { sent } = backend({ profiles: [relay(), official()] });
+    const answer = globalThis.fetch;
+    let hold: Promise<void> | null = null;
+    let release = () => {};
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        if ((init?.method ?? "GET").toUpperCase() === "GET" && url.endsWith("/settings/model") && hold !== null) await hold;
+        return answer(input, init);
+      }),
+    );
+    await look(RELAY, RELAY_URL);
+    expect(protocolRadio("Anthropic")).toBeChecked();
+
+    // 「看」里按「保存」（只存模型那一部分）；PUT 回来、「已保存。」亮了，读回来扣在路上。
+    hold = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    fireEvent.click(saveButton());
+    await saved();
+    expect(providerWrites(sent)).toHaveLength(1);
+
+    // 作者这时候点「编辑档案」、切成 OpenAI 兼容。
+    await startEditing();
+    fireEvent.click(protocolRadio("OpenAI 兼容"));
+    expect(protocolRadio("OpenAI 兼容")).toBeChecked();
+
+    // 读回来到了：还在「编辑」，切好的那一种还在。
+    release();
+    hold = null;
+    await waitFor(() => expect(saveButton()).toBeEnabled());
+    await act(async () => {
+      for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(screen.getByText("编辑中")).toBeInTheDocument();
+    expect(baseUrlInput()).toBeEnabled();
+    expect(protocolRadio("OpenAI 兼容")).toBeChecked();
+    expect(protocolRadio("Anthropic")).not.toBeChecked();
+
+    // 再存：发的是切好的那一种，存完回到「看」。
+    fireEvent.click(saveButton());
+    await waitFor(() => expect(providerWrites(sent)).toHaveLength(2));
+    expect(providerWrites(sent)[1].body).toMatchObject({ profileId: "profile-relay", protocol: "openai" });
+    await waitFor(() => expect(baseUrlInput()).toBeDisabled());
+    expect(protocolRadio("OpenAI 兼容")).toBeChecked();
   });
 });

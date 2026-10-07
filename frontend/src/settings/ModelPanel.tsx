@@ -188,10 +188,18 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
     勾选，他按保存就把 A 的配置写进了 B。
   */
   const seeded = useRef<{ load: ModelSettings; profileId: string } | null>(null);
+  /*
+    正在存的是哪一档，而且是从「编辑」里存的（`save` 开头记、收尾清）。这一次存完读回来的那一份就是作者刚存的草稿本身，
+    重来一遍正是要的（key 框回到「没碰过」）；别的读回来（「看」里存模型之后那一下、别处触发的重读）赶上作者正在「编辑」，
+    就不许重来——那会把作者刚敲 / 刚切的草稿冲掉（10-07 门槛里 `protocol-select.spec` 满负载偶发红：「看」里存完、
+    「已保存。」刚出来作者就点「编辑档案」切协议，晚到的那一下读回来把切好的协议冲回存着的那一种）。
+  */
+  const savingFromEdit = useRef<string | null>(null);
   useEffect(() => {
     if (load === null || selected === null) return;
     if (seeded.current?.load === load && seeded.current.profileId === selected.id) return;
     const changedProfile = seeded.current !== null && seeded.current.profileId !== selected.id;
+    if (seeded.current !== null && !changedProfile && editable && savingFromEdit.current !== selected.id) return;
     seeded.current = { load, profileId: selected.id };
     setBaseUrl(selected.baseUrl);
     setProtocol(selected.protocol);
@@ -211,7 +219,7 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
       setManual("");
       setFetching({ state: "idle" });
     }
-  }, [load, selected]);
+  }, [load, selected, editable]);
 
   /*
     「已保存。」的定时器。只有它有；失败那句一个定时器都不许沾。
@@ -494,6 +502,12 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
   const save = async (keylessNow: boolean = keyless, then: "view" | "stay" = "view") => {
     if (saving || switching || selected === null) return;
     const savedId = selected.id;
+    /*
+      按下「保存」那一刻是「看」还是「编辑」（就是那一个状态对象）。存完回到「看」**只在它还是这一个的时候**：路上作者自己
+      动过（「已保存。」刚出来就点了「编辑档案」、点了「取消」、换了一档），那是作者后来的意思，晚到的这一下不许盖回去。
+    */
+    const startedFrom = shown;
+    savingFromEdit.current = editable ? savedId : null;
     setSaving(true);
     stopDismissal();
     setNotice(null);
@@ -549,11 +563,14 @@ export function ModelPanel({ scope = "work" }: { scope?: SettingsScope }) {
         不归这次保存管。
       */
       if (then === "view") {
-        setShown((current) => (current?.id === savedId ? { id: savedId, mode: "view" } : current));
+        setShown((current) =>
+          current === startedFrom && current?.id === savedId && current.mode === "edit" ? { id: savedId, mode: "view" } : current,
+        );
       }
     } else {
       setNotice({ kind: "failed", detail: result.failure.detail });
     }
+    savingFromEdit.current = null;
     setSaving(false);
   };
 
