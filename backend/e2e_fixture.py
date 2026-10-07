@@ -478,9 +478,16 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "action": "remove", "id": "n8", "line_id": None, "parent_id": None, "after_id": None,
             "title": None, "body": None, "rationale": "T11 各类夹具",
         }},
+        # ~~排在 n3 后面~~：样例书里 n6 本来就排在 n3 后面，10-07 起「挪完和现在一样」提之前就被打回，改成排到 n1 后面。
         {"tool": "propose_plan_node", "kind": "plan.node.move", "args": {
-            "action": "move", "id": "n6", "line_id": None, "parent_id": None, "after_id": "n3",
+            "action": "move", "id": "n6", "line_id": None, "parent_id": None, "after_id": "n1",
             "title": None, "body": None, "rationale": "T11 各类夹具",
+        }},
+        # 改计划节点的几格（作者 10-07 调整大纲那一单）：给上面几条计划节点提议都没碰的 n1 改个标题。跨线挪动那一条另起一轮，见
+        # `CROSS_LINE_MOVE_CALL`。
+        {"tool": "propose_plan_node", "kind": "plan.node.fields", "args": {
+            "action": "set_title", "id": "n1", "line_id": None, "parent_id": None, "after_id": None,
+            "title": "沈砚入巡夜司（T11）", "body": None, "rationale": "T11 各类夹具",
         }},
         {"tool": "propose_plan_node", "kind": "plan.node.body", "args": {
             "action": "edit_body", "id": "n7", "line_id": None, "parent_id": None, "after_id": None,
@@ -579,6 +586,15 @@ def _all_kinds_calls(work: Mapping[str, Any]) -> list[dict[str, Any]]:
             "action": "remove", "id": EMPTY_VOLUME_ID, "title": None, "outline": None, "after_id": None, "rationale": "T11 各类夹具",
         }},
     ]
+
+
+# 调整大纲（作者 10-07）：跨线挪一棵子树——青绫私信 n3 连同南市放火 n4，主线 → 北衙旧案、排在北衙抄档旧事 n5 后面。**另起一轮**：同一轮里
+# 同一类的几条提议在「回复」里合成一行（`CollabRound.groupProposals`），和上面那条同层挪动放在一轮，两张卡就收进「计划节点移动 · 2」
+# 那一行里，逐类那几条 e2e 按卡找不到它、闭集那一条数「应用」也少一个。
+CROSS_LINE_MOVE_CALL: dict[str, Any] = {"tool": "propose_plan_node", "kind": "plan.node.move", "args": {
+    "action": "relocate", "id": "n3", "line_id": "l2", "parent_id": None, "after_id": "n5",
+    "title": None, "body": None, "rationale": "T11 各类夹具 · 跨线",
+}}
 
 
 def _assert_all_kinds_items(
@@ -747,6 +763,51 @@ def create_all_kinds_fixture(
             if second_rule["variantGroup"] == first_rule["variantGroup"]:
                 raise RuntimeError("all-kinds fixture derived writing rules unexpectedly share a variant group")
 
+            # 第三轮：跨线挪一棵子树（`CROSS_LINE_MOVE_CALL` 上写了为什么另起一轮）。
+            layout_run_id = f"e2e-layout-round-{_agent_tools._new_ulid()}"
+            layout_calls = 0
+
+            async def layout_response(_messages: Any, _agent_info: Any) -> AsyncIterator[Any]:
+                nonlocal layout_calls
+                layout_calls += 1
+                if layout_calls == 1:
+                    yield {0: DeltaToolCall(
+                        name=str(CROSS_LINE_MOVE_CALL["tool"]),
+                        json_args=json.dumps(CROSS_LINE_MOVE_CALL["args"], ensure_ascii=False),
+                    )}
+                else:
+                    yield "跨线挪动已经记入清单。"
+
+            _agent.configured_model = lambda: FunctionModel(stream_function=layout_response)
+            layout_response_result = client.post(
+                "/agent/chat",
+                headers=headers,
+                json={
+                    "threadId": resolved_thread_id, "runId": layout_run_id,
+                    "messages": [{
+                        "id": "all-kinds-layout-user", "role": "user",
+                        "content": "把青绫私信连同下面的节点挪到北衙旧案。",
+                    }],
+                    "tools": [], "context": [],
+                    "forwardedProps": {"contextText": "T11 all-kinds layout fixture context"},
+                },
+            )
+            if layout_response_result.status_code != 200:
+                raise RuntimeError(
+                    f"all-kinds layout fixture agent request failed: {layout_response_result.status_code}"
+                )
+            items = client.get(
+                "/change-items", params={"threadId": resolved_thread_id},
+            ).json()
+            if len(items) != len(calls) + 2:
+                raise RuntimeError(f"all-kinds fixture expected {len(calls) + 2} items, got {len(items)}")
+            # 清单按轮次的先后读回来不保证（几轮之间按 set id 排）：按内容认那一条。
+            layout_item = next(
+                (item for item in items if item["kind"] == "plan.node.move" and item["payload"].get("line_id") == "l2"), None,
+            )
+            if layout_item is None:
+                raise RuntimeError("all-kinds fixture cross-line move was not recorded")
+
             item_set_ids = {str(item["setId"]) for item in items}
             change_sets = client.get(
                 "/change-sets", params={"threadId": resolved_thread_id},
@@ -756,20 +817,23 @@ def create_all_kinds_fixture(
                 for change_set in change_sets
                 if str(change_set["id"]) in item_set_ids
             }
-            if len(created_round_ids) != 2:
+            if len(created_round_ids) != 3:
                 raise RuntimeError(
-                    f"all-kinds fixture did not create two rounds: {created_round_ids!r}"
+                    f"all-kinds fixture did not create three rounds: {created_round_ids!r}"
                 )
-            first_round_id = next(
-                str(item["roundId"]) for item in change_sets
-                if str(item["id"]) == str(first_rule["setId"])
-            )
-            second_round_id = next(round_id for round_id in created_round_ids if round_id != first_round_id)
+
+            def round_of(item: Mapping[str, Any]) -> str:
+                return next(str(one["roundId"]) for one in change_sets if str(one["id"]) == str(item["setId"]))
+
+            first_round_id = round_of(first_rule)
+            second_round_id = round_of(second_rule)
+            layout_round_id = round_of(layout_item)
             return {
                 "thread_id": resolved_thread_id,
                 "round_id": first_round_id,
                 "derived_round_id": second_round_id,
-                "round_ids": [first_round_id, second_round_id],
+                "layout_round_id": layout_round_id,
+                "round_ids": [first_round_id, second_round_id, layout_round_id],
                 "items": [
                     {
                         "kind": item["kind"], "id": item["id"], "status": item["status"],

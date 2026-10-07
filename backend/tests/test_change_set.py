@@ -868,26 +868,34 @@ def test_time_point_move_base_captures_current_previous_sibling(seeded: Path) ->
 def test_plan_node_move_base_captures_current_previous_sibling_in_same_line(seeded: Path) -> None:
     from backend.change_set import proposal_base
 
-    assert proposal_base(seeded, "plan.node.move", {"id": "n6", "after_id": "n1"}) == {
+    # 作者 10-07 起挪动可以跨层、跨线：base 是记提议那一刻节点在哪——哪条线、哪个上级底下、排在谁后面。
+    assert proposal_base(seeded, "plan.node.move", {"id": "n6"}) == {
         "exists": True,
+        "line_id": "l1",
         "parent_id": None,
         "after_id": "n3",
     }
-    assert proposal_base(seeded, "plan.node.move", {"id": "n1", "after_id": "n6"})["after_id"] is None
+    assert proposal_base(seeded, "plan.node.move", {"id": "n1"})["after_id"] is None
     assert proposal_base(seeded, "plan.node.move", {"id": "n2"}) == {
         "exists": True,
+        "line_id": "l1",
         "parent_id": "n1",
         "after_id": None,
     }
     assert proposal_base(seeded, "plan.node.move", {"id": "n4"}) == {
         "exists": True,
+        "line_id": "l1",
         "parent_id": "n3",
         "after_id": None,
     }
     assert proposal_base(seeded, "plan.node.move", {"id": "n8"}) == {
         "exists": True,
+        "line_id": "l2",
         "parent_id": None,
         "after_id": "n5",
+    }
+    assert proposal_base(seeded, "plan.node.move", {"id": "gone"}) == {
+        "exists": False, "line_id": None, "parent_id": None, "after_id": None,
     }
 
 

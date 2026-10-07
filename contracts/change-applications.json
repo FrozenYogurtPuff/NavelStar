@@ -1,5 +1,5 @@
 {
-  "why": "采纳记录每一类的键集合，前后端各一条测试钉住它等于 change_set.py 的 APPLICATION_FIELDS",
+  "why": "采纳记录每一类的键集合，前后端各一条测试钉住它等于 change_set.py 的 APPLICATION_FIELDS；legacyFields 是换过形状的那一类迁移之前的键集合（LEGACY_APPLICATION_FIELDS），照旧认得、照旧能撤",
   "kinds": {
     "beatAdd": {
       "fields": ["afterId", "beatId", "chapterId", "color", "kind", "rangeEnd", "rangeStart", "tailFollowing", "title"],
@@ -89,9 +89,14 @@
       "fields": ["afterId", "body", "kind", "lineId", "parentId", "planNodeId", "title"],
       "proposalKind": null
     },
+    "planNodeFields": {
+      "fields": ["after", "before", "kind", "planNodeId"],
+      "proposalKind": "plan.node.fields"
+    },
     "planNodeMove": {
-      "fields": ["after", "before", "kind", "parentId", "planNodeId"],
-      "proposalKind": null
+      "fields": ["after", "before", "kind", "planNodeId"],
+      "legacyFields": ["after", "before", "kind", "parentId", "planNodeId"],
+      "proposalKind": "plan.node.move"
     },
     "planNodeRefAdd": {
       "fields": ["fromBeatId", "fromChapterId", "kind", "nodeId", "refId", "timePointId", "toBeatId", "toChapterId"],

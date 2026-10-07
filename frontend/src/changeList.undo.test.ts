@@ -37,7 +37,8 @@ import applicationsRaw from "../../contracts/change-applications.json?raw";
 
 type ApplicationContract = {
   why: string;
-  kinds: Record<string, { fields: string[]; proposalKind: string | null }>;
+  /** `legacyFields`：换过形状的那一类迁移之前的键集合（`planNodeMove` 的老形状，后端 `LEGACY_APPLICATION_FIELDS`）。 */
+  kinds: Record<string, { fields: string[]; legacyFields?: string[]; proposalKind: string | null }>;
 };
 
 const applicationContract = JSON.parse(applicationsRaw) as ApplicationContract;
@@ -1953,16 +1954,163 @@ describe("撤回 · 挪动那两类（两组兄弟先后严格没变）", () => 
     ).toBe("modified");
   });
 
-  it("计划节点同级挪动：那一组现在的先后 = 挪之后那组才撤，挪回原先的前一个后面", () => {
-    const planBefore = work({ nodes: [plan("n1", null, 0), plan("n2", null, 1), plan("n3", null, 2)] });
+  it("计划节点同级挪动的**老记录**（作者 10-07 之前记的，兄弟次序那一种）照旧读得回、照旧能撤：那一组现在的先后 = 挪之后那组才撤", () => {
     const planAfter = work({ nodes: [plan("n2", null, 0), plan("n3", null, 1), plan("n1", null, 2)] });
-    const moved = adopt({ to: "planNodeMove", id: "n1", afterId: "n3" }, planBefore, planAfter);
-    expect(assessUndo(moved, planAfter)).toEqual({
+    const legacy: Application = {
+      kind: "planNodeMove",
+      planNodeId: "n1",
+      parentId: null,
+      before: { siblings: ["n1", "n2", "n3"] },
+      after: { siblings: ["n2", "n3", "n1"] },
+    };
+    expect(parseApplication(legacy)).toEqual(legacy);
+    // 老形状的键集合也有合同（`legacyFields`，后端 `LEGACY_APPLICATION_FIELDS`）：这一端认得的老记录就是那一组键。
+    expect(Object.keys(legacy).sort()).toEqual([...(applicationContract.kinds["planNodeMove"].legacyFields ?? [])].sort());
+    expect(applicationContract.kinds["planNodeMove"].legacyFields).toBeDefined();
+    // 撤回那一笔现在三格都带（接线层只剩一条 `movePlanNode`）：线和上级就是它现在那两个。
+    expect(assessUndo(item(legacy), planAfter)).toEqual({
       outcome: "revertible",
-      apply: { to: "planNodeMove", id: "n1", afterId: null },
+      apply: { to: "planNodeMove", id: "n1", lineId: "l1", parentId: null, afterId: null },
     });
     const reordered = work({ nodes: [plan("n3", null, 0), plan("n2", null, 1), plan("n1", null, 2)] });
-    expect(assessUndo(moved, reordered).outcome).toBe("modified");
+    expect(assessUndo(item(legacy), reordered).outcome).toBe("modified");
+  });
+});
+
+describe("撤回 · 挪计划节点（作者 10-07 起的新形状：前后各一个位置）", () => {
+  const LINES = [
+    { id: "l1", position: 0, title: "主线", color: "#5b8def" },
+    { id: "l2", position: 1, title: "北衙旧案", color: "#c0634d" },
+  ];
+  /** `l1` 顶层 n1、n2、n3，`n1` 底下 n1a；`l2` 顶层 m1。 */
+  const book = (nodes: PlanNode[]) => work({ lines: LINES, nodes });
+  const BEFORE = [plan("n1", null, 0), plan("n1a", "n1", 0), plan("n2", null, 1), plan("n3", null, 2), plan("m1", null, 0, { lineId: "l2" })];
+
+  it("跨线、连子树：记录两侧各一个位置，键集合逐字等于 spec 那一份合同，读得回来", () => {
+    const after = book([plan("n2", null, 0), plan("n3", null, 1), plan("m1", null, 0, { lineId: "l2" }), plan("n1", null, 1, { lineId: "l2" }), plan("n1a", "n1", 0, { lineId: "l2" })]);
+    const moved = applicationOf({ to: "planNodeMove", id: "n1", lineId: "l2", parentId: null, afterId: "m1" }, book(BEFORE), after, NO_RECEIPT);
+    expect(moved).toEqual({
+      kind: "planNodeMove",
+      planNodeId: "n1",
+      before: { lineId: "l1", parentId: null, afterId: null },
+      after: { lineId: "l2", parentId: null, afterId: "m1" },
+    });
+    expect(Object.keys(moved ?? {}).sort()).toEqual([...applicationContract.kinds["planNodeMove"].fields].sort());
+    expect(parseApplication(moved)).toEqual(moved);
+    // 撤回：它还在 `after` 那里、`before` 那个位置落得下 → 挪回 `before`（线也换回来）。
+    expect(assessUndo(item(moved), after)).toEqual({
+      outcome: "revertible",
+      apply: { to: "planNodeMove", id: "n1", lineId: "l1", parentId: null, afterId: null },
+    });
+  });
+
+  it("缩进（同一条线、换上级）：撤回挪回原来那一层、原来那个前一个后面", () => {
+    const after = book([plan("n1", null, 0), plan("n1a", "n1", 0), plan("n2", "n1", 1), plan("n3", null, 1), plan("m1", null, 0, { lineId: "l2" })]);
+    const moved = adopt({ to: "planNodeMove", id: "n2", lineId: "l1", parentId: "n1", afterId: "n1a" }, book(BEFORE), after);
+    expect(assessUndo(moved, after)).toEqual({
+      outcome: "revertible",
+      apply: { to: "planNodeMove", id: "n2", lineId: "l1", parentId: null, afterId: "n1" },
+    });
+  });
+
+  /**
+   * 证伪（单子变异「撤回不看节点现在在不在 after 那里」）：这几句是那一刀该红的地方——节点被作者又挪过（换线、换上级、在同一组里换了先后），
+   * 照旧按记录挪回去，就是把作者后来那一下抹掉。
+   */
+  it("作者后来又挪过它（换了线 / 换了上级 / 同一组里前一个不是记录那个）：撤不回", () => {
+    const after = book([plan("n1", null, 0), plan("n1a", "n1", 0), plan("n2", "n1", 1), plan("n3", null, 1), plan("m1", null, 0, { lineId: "l2" })]);
+    const moved = adopt({ to: "planNodeMove", id: "n2", lineId: "l1", parentId: "n1", afterId: "n1a" }, book(BEFORE), after);
+    const others = after.nodes.filter((one) => one.id !== "n2");
+    // 换了线。
+    expect(assessUndo(moved, book([...others, plan("n2", null, 1, { lineId: "l2" })])).outcome).toBe("modified");
+    // 换了上级（挪回了顶层）。
+    expect(assessUndo(moved, book([...others, plan("n2", null, 2)])).outcome).toBe("modified");
+    // 还在 n1 底下，可排到了 n1a 前面。
+    expect(
+      assessUndo(moved, book([...others.filter((one) => one.id !== "n1a"), plan("n2", "n1", 0), plan("n1a", "n1", 1)])).outcome,
+    ).toBe("modified");
+    // 节点没了。
+    expect(assessUndo(moved, book(others)).outcome).toBe("modified");
+  });
+
+  it("before 那个位置落不下了（原来那个上级没了 / 前一个兄弟没了或挪走了 / 那条线删了 / 原来那个上级挂到了它底下）：撤不回", () => {
+    // 采纳：n1a 从 n1 底下提级到顶层、排在 n1 后面。
+    const after = book([plan("n1", null, 0), plan("n1a", null, 1), plan("n2", null, 2), plan("n3", null, 3), plan("m1", null, 0, { lineId: "l2" })]);
+    const moved = adopt({ to: "planNodeMove", id: "n1a", lineId: "l1", parentId: null, afterId: "n1" }, book(BEFORE), after);
+    expect(assessUndo(moved, after).outcome).toBe("revertible");
+    // 原来那个上级（n1）删了——连带 n1a 现在的前一个也没了，所以另造一本：n1 换成别的名字的 id。
+    const parentGone = book([plan("n0", null, 0), plan("n1a", null, 1), plan("n2", null, 2), plan("n3", null, 3)]);
+    const movedAfterN0 = adopt({ to: "planNodeMove", id: "n1a", lineId: "l1", parentId: null, afterId: "n0" }, book([plan("n0", null, 0), ...BEFORE.map((one) => (one.parentId === null && one.lineId === "l1" ? { ...one, position: one.position + 1 } : one))]), parentGone);
+    expect(assessUndo(movedAfterN0, parentGone).outcome).toBe("modified");
+    // 原来那个上级挂到了它底下：挪回去会进它自己的子树。
+    const looped = book([plan("n1a", null, 0), plan("n1", "n1a", 0), plan("n2", null, 1), plan("n3", null, 2)]);
+    const movedFront = adopt({ to: "planNodeMove", id: "n1a", lineId: "l1", parentId: null, afterId: null }, book(BEFORE), looped);
+    expect(assessUndo(movedFront, looped).outcome).toBe("modified");
+
+    // 前一个兄弟：n3 从顶层第三个挪到 l2，记录里它原来排在 n2 后面。
+    const lined = book([plan("n1", null, 0), plan("n1a", "n1", 0), plan("n2", null, 1), plan("m1", null, 0, { lineId: "l2" }), plan("n3", null, 1, { lineId: "l2" })]);
+    const toLine = adopt({ to: "planNodeMove", id: "n3", lineId: "l2", parentId: null, afterId: "m1" }, book(BEFORE), lined);
+    expect(assessUndo(toLine, lined).outcome).toBe("revertible");
+    // n2 删了。
+    expect(assessUndo(toLine, book(lined.nodes.filter((one) => one.id !== "n2"))).outcome).toBe("modified");
+    // n2 挪到了 n1 底下。
+    expect(
+      assessUndo(toLine, book([...lined.nodes.filter((one) => one.id !== "n2"), plan("n2", "n1", 1)])).outcome,
+    ).toBe("modified");
+    // 那条线（l1）删了。
+    expect(
+      assessUndo(toLine, work({ lines: [LINES[1]], nodes: lined.nodes.filter((one) => one.lineId === "l2") })).outcome,
+    ).toBe("modified");
+  });
+
+  it("读回时：两侧各恰好三格；多一格、少一格、lineId 不是字、顶层多带一格 parentId，都读不回来", () => {
+    const good = {
+      kind: "planNodeMove",
+      planNodeId: "n1",
+      before: { lineId: "l1", parentId: null, afterId: null },
+      after: { lineId: "l2", parentId: "m1", afterId: null },
+    };
+    expect(parseApplication(good)).toEqual(good);
+    expect(parseApplication({ ...good, after: { lineId: "l2", parentId: "m1" } })).toBeNull();
+    expect(parseApplication({ ...good, after: { ...good.after, extra: 1 } })).toBeNull();
+    expect(parseApplication({ ...good, before: { ...good.before, lineId: 3 } })).toBeNull();
+    expect(parseApplication({ ...good, parentId: null })).toBeNull();
+  });
+});
+
+describe("撤回 · 改计划节点的标题 / 时间（plan.node.fields，作者 10-07）", () => {
+  const POINTS = [time("t1", null, 0), time("t2", null, 1)];
+  const book = (node: Partial<PlanNode>) => work({ timeNodes: POINTS, nodes: [plan("n1", null, 0, { title: "旧名", timePointId: "t1", ...node })] });
+
+  it("改标题：记录只记改了的那一格（键集合逐字等于 spec 那一份合同），撤回写回采纳那一刻的标题", () => {
+    const after = book({ title: "新名" });
+    const adopted = adopt({ to: "planNodeFields", id: "n1", patch: { title: "新名" } }, book({}), after);
+    expect(adopted.application).toEqual({ kind: "planNodeFields", planNodeId: "n1", before: { title: "旧名" }, after: { title: "新名" } });
+    expect(Object.keys(adopted.application ?? {}).sort()).toEqual([...applicationContract.kinds["planNodeFields"].fields].sort());
+    expect(parseApplication(adopted.application)).toEqual(adopted.application);
+    expect(assessUndo(adopted, after)).toEqual({ outcome: "revertible", apply: { to: "planNodeFields", id: "n1", patch: { title: "旧名" } } });
+    // 作者后来又改了一个字：撤不回（D56）。改的是另一格（时间）不妨碍。
+    expect(assessUndo(adopted, book({ title: "新名字" })).outcome).toBe("modified");
+    expect(assessUndo(adopted, book({ title: "新名", timePointId: "t2" })).outcome).toBe("revertible");
+  });
+
+  it("清掉时间：记 `null`；撤回写回原来那个时间点——那个时间点后来删了就撤不回", () => {
+    const after = book({ timePointId: null });
+    const adopted = adopt({ to: "planNodeFields", id: "n1", patch: { timePointId: null } }, book({}), after);
+    expect(adopted.application).toEqual({ kind: "planNodeFields", planNodeId: "n1", before: { timePointId: "t1" }, after: { timePointId: null } });
+    expect(assessUndo(adopted, after)).toEqual({ outcome: "revertible", apply: { to: "planNodeFields", id: "n1", patch: { timePointId: "t1" } } });
+    expect(assessUndo(adopted, work({ ...after, timeNodes: [time("t2", null, 0)] })).outcome).toBe("modified");
+    expect(assessUndo(adopted, book({ timePointId: "t2" })).outcome).toBe("modified");
+  });
+
+  it("读回时：两侧同一组键、不空、只有那两格；类型不对都读不回来", () => {
+    const good = { kind: "planNodeFields", planNodeId: "n1", before: { timePointId: null }, after: { timePointId: "t2" } };
+    expect(parseApplication(good)).toEqual(good);
+    expect(parseApplication({ ...good, after: { title: "新" } })).toBeNull();
+    expect(parseApplication({ ...good, before: {}, after: {} })).toBeNull();
+    expect(parseApplication({ ...good, after: { timePointId: 3 } })).toBeNull();
+    expect(parseApplication({ ...good, after: { timePointId: "t2", body: "x" }, before: { timePointId: null, body: "" } })).toBeNull();
+    expect(parseApplication({ ...good, planNodeId: 1 })).toBeNull();
   });
 });
 

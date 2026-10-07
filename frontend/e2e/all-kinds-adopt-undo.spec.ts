@@ -9,9 +9,11 @@ import { resolvePython } from "./lib/python";
 import { startSampleWorld, type World } from "./lib/world";
 
 /**
- * T11-b：~~30 类写作提议样例包；其中可应用的 16 类~~ 44 类写作提议样例包；其中可应用的 30 类在真浏览器里的落点（30 → 40、
+ * T11-b：~~30 类写作提议样例包；其中可应用的 16 类~~ 45 类写作提议样例包；其中可应用的 32 类在真浏览器里的落点（30 → 40、
  * 16 → 26 是提议卡 fe-newkinds：章纲 / 卷纲、故事线、卷那十类；40 → 43、26 → 29 是对应正文那三类，2026-10-05；43 → 44、
- * 29 → 30 是改设定卡的几格 `card.fields`，作者 10-06 设定卡分类那一单）。
+ * 29 → 30 是改设定卡的几格 `card.fields`，作者 10-06 设定卡分类那一单；44 → 45、30 → 32 是调整大纲那一单，作者 10-07：新的一类
+ * `plan.node.fields`，外加 `plan.node.move`——它原来就在那 45 类里，CONTROL 10-07 把它的 `proposalKind` 从 `null` 改成它自己，
+ * 好让这里逐类「应用 → 撤回 → 再应用」走到挪动，同层、跨线各一条）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -22,6 +24,10 @@ import { startSampleWorld, type World } from "./lib/world";
 type ProposalCase = {
   readonly kind: string;
   readonly title?: string | RegExp;
+  /** 同一类有两条时（挪计划节点：同层、跨线）各叫什么，进用例名——Playwright 一份文件里用例名不许重。 */
+  readonly name?: string;
+  /** 同一类有两条时按 `target.id` 认是哪一条（读回 change item 的状态用）。 */
+  readonly targetId?: string;
 };
 
 /*
@@ -77,6 +83,14 @@ const PROPOSALS = [
   { kind: "plan.node.ref.add", title: "南市放火" },
   { kind: "plan.node.ref.update", title: "青绫私信" },
   { kind: "plan.node.ref.remove", title: "名册第三十七行" },
+  /*
+    调整大纲那一单（作者 10-07）。改标题：标题名是「旧名 → 新名」（旧名取提议那一刻的 `base.title`）。挪动两条：标题名是那个节点的名字——
+    同层那一条把「当众揭穿」挪到「沈砚入巡夜司」后面（第一轮）；跨线那一条把「青绫私信」连同「南市放火」挪到北衙旧案、「北衙抄档旧事」
+    后面（第三轮，`backend/e2e_fixture.py` 的 `CROSS_LINE_MOVE_CALL`；三轮在同一条对话里，打开那条对话就都在），撤回时子节点要跟着回主线。
+  */
+  { kind: "plan.node.fields", title: "沈砚入巡夜司 → 沈砚入巡夜司（T11）" },
+  { kind: "plan.node.move", title: "当众揭穿", name: "plan.node.move（同层）", targetId: "n6" },
+  { kind: "plan.node.move", title: "青绫私信", name: "plan.node.move（跨线、连子树）", targetId: "n3" },
 ] as const satisfies readonly ProposalCase[];
 
 function escapeRegExp(text: string): string {
@@ -112,6 +126,8 @@ type FixtureResult = {
   readonly thread_id: string;
   readonly round_id: string;
   readonly derived_round_id: string;
+  /** 第三轮：跨线挪动那一条（be 10-07）。 */
+  readonly layout_round_id: string;
   readonly round_ids: readonly string[];
   readonly items: readonly {
     readonly kind: string;
@@ -204,6 +220,13 @@ async function changeItems(world: World, fixture: FixtureResult): Promise<Change
   return rawItems as ChangeItem[];
 }
 
+/** 这一条用例说的是清单里哪一条：同类、守则取第一版（不是「在此基础上修改」出来的第二版）、同类两条时按 `target.id`。 */
+function itemOf(proposal: ProposalCase, entry: ChangeItem): boolean {
+  if (entry.kind !== proposal.kind) return false;
+  if (proposal.kind === "writing.rule.add" && entry.derivedFromItemId != null) return false;
+  return proposal.targetId === undefined || entry.target["id"] === proposal.targetId;
+}
+
 async function visibleTitle(
   world: World,
   fixture: FixtureResult,
@@ -211,10 +234,7 @@ async function visibleTitle(
   work: JsonObject,
 ): Promise<string | RegExp> {
   if (proposal.title !== undefined) return proposal.title;
-  const item = (await changeItems(world, fixture)).find(
-    (entry) => entry.kind === proposal.kind
-      && (proposal.kind !== "writing.rule.add" || entry.derivedFromItemId == null),
-  );
+  const item = (await changeItems(world, fixture)).find((entry) => itemOf(proposal, entry));
   if (item === undefined) throw new Error(`fixture has no ${proposal.kind} item`);
 
   const chapters = Array.isArray(work["chapters"]) ? (work["chapters"] as JsonObject[]) : [];
@@ -341,7 +361,8 @@ async function openFixtureThread(page: Page): Promise<ReturnType<Page["getByRole
 
 function assertClosedKindSets(fixture: FixtureResult): void {
   const contractKinds = proposalKindsFromContract();
-  const declaredKinds = PROPOSALS.map((entry) => entry.kind).sort();
+  // 挪计划节点有两条（同层、跨线），闭集比的是类。
+  const declaredKinds = [...new Set(PROPOSALS.map((entry) => entry.kind))].sort();
   const allKinds = [
     "beat.add", "beat.merge", "beat.move", "beat.range", "beat.remove", "beat.split",
     "card.add", "card.description", "card.existence", "card.fields", "chapter.add", "chapter.merge", "chapter.move",
@@ -354,6 +375,8 @@ function assertClosedKindSets(fixture: FixtureResult): void {
     "volume.add", "volume.move", "volume.outline", "volume.remove", "volume.rename",
     // 对应正文那三类（2026-10-05）。
     "plan.node.ref.add", "plan.node.ref.remove", "plan.node.ref.update",
+    // 改计划节点的标题 / 时间（作者 10-07）。
+    "plan.node.fields",
   ].sort();
   expect(declaredKinds).toEqual(contractKinds);
   expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
@@ -363,7 +386,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("44 类样例闭集：30 类可应用", async ({ page, fixture }) => {
+test("45 类样例闭集：32 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);
@@ -371,7 +394,7 @@ test("44 类样例闭集：30 类可应用", async ({ page, fixture }) => {
 });
 
 for (const proposal of PROPOSALS) {
-  test(`${proposal.kind}：应用后撤回，作品逐字段回到应用前；撤回后能再应用`, async ({ page, world, fixture }) => {
+  test(`${"name" in proposal ? proposal.name : proposal.kind}：应用后撤回，作品逐字段回到应用前；撤回后能再应用`, async ({ page, world, fixture }) => {
     test.setTimeout(90_000);
     assertClosedKindSets(fixture);
     const sidebar = await openFixtureThread(page);
@@ -421,10 +444,7 @@ for (const proposal of PROPOSALS) {
 
     const after = comparableWork(await readWork(world), proposal.kind);
     expect(after, `${proposal.kind} 撤回后 GET /api/work 没有回到应用前`).toEqual(before);
-    const item = (await changeItems(world, fixture)).find(
-      (entry) => entry.kind === proposal.kind
-        && (proposal.kind !== "writing.rule.add" || entry.derivedFromItemId == null),
-    );
+    const item = (await changeItems(world, fixture)).find((entry) => itemOf(proposal, entry));
     expect(item?.status, `${proposal.kind} 撤回后 change item 不是 pending`).toBe("pending");
     expect(confirmations.filter((message) => message === undoConfirmation)).toEqual([
       undoConfirmation,

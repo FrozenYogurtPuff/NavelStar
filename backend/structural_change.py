@@ -48,6 +48,11 @@ def merge(kind: str, target: Mapping[str, Any], payload: Mapping[str, Any], befo
     elif kind == "plan.node.move":
         if "after_id" not in payload or not isinstance(payload.get("after_id"), (str, type(None))):
             return {"skip": "unrecognised"}
+        # 作者 10-07 起新记的总带落点三格（哪条线、哪个上级、排在谁后面），三格一起盖上去；只有 `after_id` 的是迁移之前记的同层换先后。
+        if "line_id" in payload:
+            if not isinstance(payload["line_id"], str) or "parent_id" not in payload or not isinstance(payload["parent_id"], (str, type(None))):
+                return {"skip": "unrecognised"}
+            result.update({"line_id": payload["line_id"], "parent_id": payload["parent_id"]})
         result["after_id"] = payload.get("after_id")
     elif kind == "relation.add":
         if not all(isinstance(payload.get(key), str) for key in ("id", "type", "description")) or not payload["type"]:

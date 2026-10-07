@@ -1864,6 +1864,83 @@ describe("工具摘要 · propose_plan_node（move） 印的是「挪哪个节�
   });
 });
 
+/*
+  调整大纲那五支（作者 10-07：「AI 可以提议调整故事线大纲」）。主语一律是节点**现在**的标题（`id` 反查，查不到原样显示 id）。
+  挪动那三支和 `move` 记的是同一种提议（`plan.node.move`），类名同；改标题 / 改时间是 `plan.node.fields`（「计划节点修改」）。
+*/
+describe("工具摘要 · propose_plan_node（indent / outdent / relocate / set_title / set_time）", () => {
+  const propose = (args: Record<string, unknown>): string | null =>
+    toolSummary(
+      "propose_plan_node",
+      { rationale: "理顺先后", ...args },
+      lookup,
+      timeLookup,
+      cardLookup,
+      beatLookup,
+      descendantLookup,
+      noNow,
+    );
+
+  it("缩进 / 提级只说一层 —— 落点是后端在记提议那一刻算的，这一行不替它再算", () => {
+    expect(propose({ action: "indent", id: "n6" })).toBe("计划节点移动 · 当众揭穿 · 缩进一层");
+    expect(propose({ action: "outdent", id: "n6" })).toBe("计划节点移动 · 当众揭穿 · 提级一层");
+    // 混进来的落点格子不进这两句：模型给了也是后端算的那一处算数。
+    expect(propose({ action: "indent", id: "n6", parent_id: "n1", after_id: "n1" })).toBe("计划节点移动 · 当众揭穿 · 缩进一层");
+    expect(propose({ action: "outdent", id: "01J8ZC" })).toBe("计划节点移动 · 01J8ZC · 提级一层");
+  });
+
+  it("挪到指定位置说两截：到谁下、排在谁之后；缺省是「到最外层」「排在最前」", () => {
+    expect(propose({ action: "relocate", id: "n6", line_id: "l2", parent_id: "n1", after_id: null })).toBe(
+      "计划节点移动 · 当众揭穿 · 到「第三幕转折」下 · 排在最前",
+    );
+    expect(propose({ action: "relocate", id: "n1", line_id: "l2", parent_id: null, after_id: "n6" })).toBe(
+      "计划节点移动 · 第三幕转折 · 到最外层 · 排在「当众揭穿」之后",
+    );
+    // 线不进句子（这一侧没有脉络的查表）：换一条线，句子一个字不变。
+    expect(propose({ action: "relocate", id: "n1", line_id: "l1", after_id: "n6" })).toBe(
+      propose({ action: "relocate", id: "n1", line_id: "l2", after_id: "n6" }),
+    );
+  });
+
+  it("挪到指定位置：落点那两格在场但不成形 —— 只留工具名", () => {
+    for (const bad of [7, true, [], {}, ""]) {
+      expect(propose({ action: "relocate", id: "n6", line_id: "l1", parent_id: bad })).toBeNull();
+      expect(propose({ action: "relocate", id: "n6", line_id: "l1", after_id: bad })).toBeNull();
+    }
+  });
+
+  it("改标题印改成的标题（去掉首尾空白）；没给标题只留工具名", () => {
+    expect(propose({ action: "set_title", id: "n6", title: "  堂上揭穿 " })).toMatch(/ · 当众揭穿 · 标题改成「堂上揭穿」$/);
+    expect(propose({ action: "set_title", id: "n6", title: null })).toBeNull();
+    expect(propose({ action: "set_title", id: "n6", title: "" })).toBeNull();
+  });
+
+  it("改时间印时间点名字（换不到原样 id）；不填或 null 是清掉；在场但不是字符串只留工具名", () => {
+    expect(propose({ action: "set_time", id: "n6", time_point_id: "t1" })).toMatch(/ · 当众揭穿 · 时间改到「雨夜之后」$/);
+    expect(propose({ action: "set_time", id: "n6", time_point_id: "t9" })).toMatch(/ · 当众揭穿 · 时间改到「t9」$/);
+    expect(propose({ action: "set_time", id: "n6", time_point_id: null })).toMatch(/ · 当众揭穿 · 清掉时间$/);
+    expect(propose({ action: "set_time", id: "n6" })).toMatch(/ · 当众揭穿 · 清掉时间$/);
+    for (const bad of [7, true, [], {}, ""]) {
+      expect(propose({ action: "set_time", id: "n6", time_point_id: bad })).toBeNull();
+    }
+  });
+
+  it("改标题 / 改时间的类名是「计划节点修改」（fe 判定层 `KIND_NAMES` 的那一格）", () => {
+    // ⚠ be 这一笔合进来、fe 那一单（第 45 类 `plan.node.fields`）还没合的时候这一条是红的：类名由 `changeList.ts` 的
+    // `KIND_NAMES` 一处给（`named`），这里不另抄一份。
+    expect(propose({ action: "set_title", id: "n6", title: "堂上揭穿" })).toBe("计划节点修改 · 当众揭穿 · 标题改成「堂上揭穿」");
+    expect(propose({ action: "set_time", id: "n6", time_point_id: null })).toBe("计划节点修改 · 当众揭穿 · 清掉时间");
+  });
+
+  it("五支的 id 缺了、不是字符串、是空串 —— 只留工具名", () => {
+    for (const action of ["indent", "outdent", "relocate", "set_title", "set_time"]) {
+      for (const id of [undefined, null, "", 7, ["n1"], {}]) {
+        expect(propose({ action, id, line_id: "l1", title: "新", time_point_id: "t1" })).toBeNull();
+      }
+    }
+  });
+});
+
 describe("工具摘要 · propose_relation（add） 报的是「哪两端」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(
@@ -2178,7 +2255,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_time_point: ["add", "move", "edit", "remove"],
     // T7 R2。`add` 是第 16 类 `card.add` 那一笔补的（be `6c0cc38` 加的那一支）。
     propose_card: ["add", "set_description", "set_existence", "set_type"],
-    propose_plan_node: ["add", "edit_body", "move", "remove"],
+    // 调整大纲那五支（indent / outdent / relocate / set_title / set_time）：作者 10-07。
+    propose_plan_node: ["add", "edit_body", "move", "indent", "outdent", "relocate", "set_title", "set_time", "remove"],
     propose_text_change: ["insert_after", "replace_range", "delete_range", "replace_exact"],
     // T7 R3。
     propose_chapter: ["add", "rename", "move", "remove"],
@@ -2290,7 +2368,8 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     propose_plan_node: {
       line_id:
         "落点三截里只有它不进句子：这一侧**没有脉络的查表**（`lookupCardLabel` 只反查卡和" +
-        "节点），印出来只能是一个裸 id，而另外两截印的是名字。三截里混一个 id 比不印更难读。",
+        "节点），印出来只能是一个裸 id，而另外两截印的是名字。三截里混一个 id 比不印更难读。" +
+        "`relocate`（作者 10-07，可以跨线）同一条：挪到哪条线由变更清单那一格说。",
       body: "改成什么正文是内容，不是定位。同 propose_text_change 的 new_text。",
       rationale: "同上。",
     },
@@ -2434,6 +2513,9 @@ describe("工具摘要 · 参数名对得上后端 —— 读的是后端生成�
     // 会看见同一句话。截断本身由下面 `read_context_list` 那个 describe 咬着，
     // 这里只负责「换一条选区，句子得跟着变」。
     selection: ["名册上第三十七行", "灯塔熄灭那一夜"],
+    // 改计划节点挂的时间点（`propose_plan_node` 的 `set_time`，作者 10-07）。缺省那两个也咬得住，可句子会读成
+    // 「时间改到「—」」——真红的时候报文没法读。`t1` 换得到「雨夜之后」、`t2` 原样显示 id。
+    time_point_id: ["t1", "t2"],
     // 关系那一族的两端，喂的都是概念卡 id。**`k1` 在上面那棵夹具作品树里反查得到、
     // `k2` 反查不到原样显示 id**——照 `beat_id` 那条写，两列正好是「换得到」和「换
     // 不到」各一条。

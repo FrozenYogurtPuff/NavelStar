@@ -29,6 +29,9 @@ LEGAL: dict[str, dict[str, set[str]]] = {
     },
     "propose_plan_node": {
         "add": {"line_id", "title", "body"}, "edit_body": {"id", "body"}, "move": {"id"}, "remove": {"id"},
+        # 调整大纲（作者 10-07）。
+        "indent": {"id"}, "outdent": {"id"}, "relocate": {"id", "line_id"},
+        "set_title": {"id", "title"}, "set_time": {"id", "time_point_id"},
     },
     "propose_time_point": {
         "add": {"title"}, "move": {"id"}, "edit": {"id", "title", "description"}, "remove": {"id"},

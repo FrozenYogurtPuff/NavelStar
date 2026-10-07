@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useState } from "react";
-import { ghostsAfter, liveValueOf } from "../liveShadow";
+import { markClass } from "../diff";
+import { ghostsAfter, liveFieldsOf, liveValueOf } from "../liveShadow";
 import {
   derivedTextRefs,
   derivedTimeRange,
@@ -35,7 +36,8 @@ import type { DetailsEdit } from "./OutlineWorkbench";
  * - 计划检查照旧（有才出现，折着）。
  *
  * live mode（正式版第二步，从原来那一栏搬回来）：这一栏画它显示的那几格的全文对比——摘要那一框整段 diff（`plan.node.body`），对应正文
- * 那几枚加的绿影、删的罩红、改的那一枚原地逐字（`plan.node.ref.*`）。写入走 `edit`（中间过一道撤回记账和 live 只读）。
+ * 那几枚加的绿影、删的罩红、改的那一枚原地逐字（`plan.node.ref.*`）；标题那一格逐字、对应时间那枚小签旧的划掉新的绿（`plan.node.fields`，
+ * 作者 10-07）。写入走 `edit`（中间过一道撤回记账和 live 只读）。
  */
 export function OutlineDetails({
   work,
@@ -69,6 +71,10 @@ export function OutlineDetails({
 
   /** live 正看着的那一条要是改这个节点的摘要，它的前后；画在摘要那一框里。 */
   const liveBody = liveValueOf(session.liveLayers, node.id);
+  /** 改标题 / 改时间（`plan.node.fields`）：这两格原地画。 */
+  const liveFields = liveFieldsOf(session.liveLayers, node.id);
+  const liveTitle = liveFields.find((one) => one.key === "title");
+  const liveTime = liveFields.find((one) => one.key === "timePointId");
   /** live 正看着的那一条在这个节点的对应正文那一组上画什么。只画节点**自己**的那几段：「取自子节点」那几段是下层节点的。 */
   const refShadow = refShadowOf(work, node, session.liveLayers);
   const line = work.lines.find((one) => one.id === node.lineId);
@@ -119,6 +125,17 @@ export function OutlineDetails({
         </button>
       </header>
 
+      {/*
+        改标题（`plan.node.fields`，作者 10-07）：标题那一格整格换成只读的逐字 diff（红删绿增，同大纲那一行）。不是框——画着影子时本来就打不
+        进字，而且输入框里的字画不了删除线。
+      */}
+      {liveTitle !== undefined ? (
+        <LiveHit className="mt-1.5 block w-full">
+          <div data-live-node-title="" className="w-full whitespace-pre-wrap break-words border-b border-transparent pb-1 font-serif text-[24px] leading-tight text-[#2d3733]">
+            <LiveCharDiff before={liveTitle.before} after={liveTitle.after} oneLine />
+          </div>
+        </LiveHit>
+      ) : (
       <input
         aria-label="节点标题"
         readOnly={locked}
@@ -130,6 +147,7 @@ export function OutlineDetails({
         }}
         className="mt-1.5 w-full border-b border-transparent bg-transparent pb-1 font-serif text-[24px] leading-tight text-[#2d3733] outline-none transition placeholder:text-[#c7bbae] hover:border-[#e6ddd2] focus:border-[#d2ad6b]"
       />
+      )}
 
       <label className="mt-4 block">
         <span className={label}>摘要</span>
@@ -192,7 +210,17 @@ export function OutlineDetails({
               className={`${TIME_TAG} h-7 gap-1.5 px-2 text-[13px] ring-1 ring-transparent transition hover:ring-[#d9b77a] ${node.timePointId === null && range !== null ? DERIVED : ""}`}
             >
               <Glyph name="clock" className="text-[11px]" />
-              <span className="truncate">{node.timePointId !== null ? timeTitle(work, node.timePointId) : "未指定"}</span>
+              {liveTime !== undefined ? (
+                // 改时间（`plan.node.fields`）：旧的划掉（红）、新的绿；清掉就只有旧的划掉，原来没有就只有新的。
+                <LiveHit>
+                  <span data-live-time="" className="flex items-center gap-1">
+                    {liveTime.before !== "" && <span data-diff="removed" className={markClass("removed")}>{liveTime.before}</span>}
+                    {liveTime.after !== "" && <span data-diff="added" className={markClass("added")}>{liveTime.after}</span>}
+                  </span>
+                </LiveHit>
+              ) : (
+                <span className="truncate">{node.timePointId !== null ? timeTitle(work, node.timePointId) : "未指定"}</span>
+              )}
               <Chevron className="!h-3 !w-3 opacity-60" />
             </button>
             {node.timePointId === null && range !== null && timeText !== null && (

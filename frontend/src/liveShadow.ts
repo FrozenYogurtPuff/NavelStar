@@ -89,6 +89,11 @@ export type LiveGhost = {
    * 预览」——空书上新添一卷带着长卷纲，屏幕上一个字都没有）。`id` 是单编那一篇的键（`VolumesWorkbench` 的 `outlineDocumentKey`）。
    */
   add?: { id: string; outline: string };
+  /**
+   * 挪来的是哪一个计划节点（作者 10-07：大纲上挪来的那一行绿影要说「连同 N 个子节点」，数子节点得知道是谁）。只有计划树那一族的挪动有；
+   * 别的族、新添的都不带——新添的那一个还不在书里，没有子节点可数。
+   */
+  node?: string;
 };
 
 /**
@@ -695,6 +700,7 @@ function fieldsShadow(
       moved,
       ...(color === null ? {} : { color }),
       ...(add === null ? {} : { add }),
+      ...(moved && to.in === "planNodes" ? { node: subject } : {}),
     });
   }
   return { rows, ghosts };

@@ -1255,11 +1255,11 @@ describe("故事计划页 · 节点树上的影子", () => {
     expect(realNodes()).toEqual(before);
   });
 
-  it("挪动：原位置说「挪走」，新位置一张绿影，真实顺序一格没动", () => {
+  it("挪动：原位置挂「将挪到 …」（作者 10-07；~~「挪走」~~），新位置一张绿影，真实顺序一格没动", () => {
     open("plan");
     const before = realNodes();
     pick(moveItem());
-    expect(screen.getAllByText("挪走").length).toBeGreaterThan(0);
+    expect(screen.getAllByText("将挪到 沈砚入巡夜司 后面").length).toBeGreaterThan(0);
     expect(ghosts("当众揭穿").length).toBeGreaterThan(0);
     expect(realNodes()).toEqual(before);
   });

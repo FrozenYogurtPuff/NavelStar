@@ -56,6 +56,28 @@ TEXT_REF_CELLS: dict[str, str] = {
 # （卡的「最初那一份」正文，不是哪一刻的快照）。一条提议只改分类或只改值，正文只跟着换分类来。
 CARD_FIELD_KEYS: dict[str, str] = {"cardType": "type", "value": "value", "description": "description"}
 
+# 「改计划节点的几格」（`plan.node.fields`，作者 10-07 大纲那一单）：提议 payload 里的键 -> 节点上那一格。一条只改一格（改标题一条、
+# 改时间一条，不互相替代）；`timePointId` 可以是 null（清掉）。采纳记录 `planNodeFields` 的 before / after 用同一组键。
+PLAN_NODE_FIELD_KEYS: dict[str, str] = {"title": "title", "timePointId": "timePointId"}
+# 挪计划节点的落点三格（`plan.node.move` 的 payload、base 用蛇形；采纳记录 `planNodeMove` 的 before / after 用驼峰）。
+PLAN_NODE_PLACE_CELLS: dict[str, str] = {"line_id": "lineId", "parent_id": "parentId", "after_id": "afterId"}
+
+
+def plan_node_place(work: Mapping[str, Any], node_id: Any) -> dict[str, Any] | None:
+    """节点现在在哪：`{line_id, parent_id, after_id}`（after = 同一组兄弟里排在它前面那一个，排第一个是 null）；书里没有这个节点回 None。
+
+    兄弟先后照库里的 `ORDER BY position, id`（`plan._ordered_ids`）。挪动提议的 base、「挪完和现在一样」那一道判据都用它。
+    """
+    node = next((item for item in work.get("nodes", []) if item.get("id") == node_id), None)
+    if node is None:
+        return None
+    siblings = sorted(
+        (item for item in work.get("nodes", []) if item.get("lineId") == node.get("lineId") and item.get("parentId") == node.get("parentId")),
+        key=lambda item: (int(item.get("position", 0)), str(item.get("id"))),
+    )
+    index = siblings.index(node)
+    return {"line_id": node.get("lineId"), "parent_id": node.get("parentId"), "after_id": siblings[index - 1].get("id") if index > 0 else None}
+
 
 def relation_add_fields(payload: Mapping[str, Any]) -> tuple[str, str]:
     """一条「新增关系」提议的（分类，线上的字）。
@@ -364,6 +386,9 @@ def append_item(
         elif kind == "card.fields":
             # 改分类的几个候选互相替代，改值的几个互相替代；同一张关系卡上一条改分类、一条改值不是互相替代（同 `material.edit`）。
             group_target = {"id": target.get("id"), "fields": sorted(key for key in payload if key != "description")}
+        elif kind == "plan.node.fields":
+            # 改标题的几个候选互相替代，改时间的几个互相替代；同一个节点上一条改标题、一条改时间不是互相替代（同 `card.fields`）。
+            group_target = {"id": target.get("id"), "fields": sorted(payload)}
         elif kind == "plan.node.ref.add":
             # 一个节点可以有好几段对应正文：给同一个节点加两段**不同**的不是互相替代，起止一样的两段才是。
             group_target = {"node_id": target.get("node_id"), **{key: payload.get(key) for key in TEXT_REF_CELLS if key != "time_point_id"}}
@@ -502,6 +527,7 @@ _APPLICATION_KINDS = {
     "storyLineAdd", "storyLineRename", "storyLineMove", "storyLineRemove",
     "volumeAdd", "volumeRename", "volumeMove", "volumeRemove",
     "planNodeRefAdd", "planNodeRefUpdate", "planNodeRefRemove",
+    "planNodeFields",
 }
 
 APPLICATION_FIELDS: dict[str, frozenset[str]] = {
@@ -514,7 +540,9 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "planNodeAdd": frozenset({"kind", "planNodeId", "lineId", "parentId", "afterId", "title", "body"}),
     "relationAdd": frozenset({"kind", "relationId", "aId", "bId", "type", "value", "directed", "description"}),
     "timePointMove": frozenset({"kind", "timeNodeId", "before", "after"}),
-    "planNodeMove": frozenset({"kind", "planNodeId", "parentId", "before", "after"}),
+    # 挪计划节点（作者 10-07 起可以跨层、跨线）：before / after 是落点三格 `{lineId, parentId, afterId}`。迁移之前记的老形状（顶层
+    # 一格 `parentId`、before / after 是兄弟次序）见 `LEGACY_APPLICATION_FIELDS`，照旧认得、照旧能撤。
+    "planNodeMove": frozenset({"kind", "planNodeId", "before", "after"}),
     "timePointRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     "planNodeRemove": frozenset({"kind", "targetId", "tombstoneId"}),
     "relationRemove": frozenset({"kind", "targetId", "tombstoneId"}),
@@ -550,6 +578,14 @@ APPLICATION_FIELDS: dict[str, frozenset[str]] = {
     "planNodeRefAdd": frozenset({"kind", "nodeId", "refId", *TEXT_REF_CELLS.values()}),
     "planNodeRefUpdate": frozenset({"kind", "nodeId", "refId", "before", "after"}),
     "planNodeRefRemove": frozenset({"kind", "targetId", "tombstoneId"}),
+    # 改计划节点的几格（`plan.node.fields`）：before / after 是同一组键（`title` / `timePointId` 里的几个），撤回 = 写回前。
+    "planNodeFields": frozenset({"kind", "planNodeId", "before", "after"}),
+}
+
+# 换过形状的那几类，迁移之前的形状：采纳时照旧收（还没换代的前端照它记），已经记下的照旧能撤（撤回是前端读记录自己判的）。
+# 前端靠 `before` 里有没有 `lineId` 分辨（合同 `contracts/change-applications.json` 的 `legacyFields`）。
+LEGACY_APPLICATION_FIELDS: dict[str, frozenset[str]] = {
+    "planNodeMove": frozenset({"kind", "planNodeId", "parentId", "before", "after"}),
 }
 
 
@@ -676,6 +712,15 @@ def _text_ref_cells(value: Mapping[str, Any]) -> bool:
     )
 
 
+def _plan_node_place_cells(value: Any, node_id: str) -> bool:
+    """`planNodeMove` 新形状的一侧：`{lineId, parentId, afterId}`，线是字符串，上级、前一个兄弟是字符串或 null，且都不是它自己。"""
+    return (
+        _exact_keys(value, set(PLAN_NODE_PLACE_CELLS.values()))
+        and _is_str(value["lineId"]) and _is_optional_str(value["parentId"]) and _is_optional_str(value["afterId"])
+        and node_id not in (value["parentId"], value["afterId"])
+    )
+
+
 def _validate_application(application: Any) -> dict[str, Any]:
     """Validate the persisted undo record as the closed §4.4.2 union.
 
@@ -689,7 +734,8 @@ def _validate_application(application: Any) -> dict[str, Any]:
     kind = application["kind"]
     if kind not in _APPLICATION_KINDS:
         raise ChangeApplicationError("bad_application")
-    if set(application) != APPLICATION_FIELDS[kind]:
+    legacy = set(application) == LEGACY_APPLICATION_FIELDS.get(kind)
+    if set(application) != APPLICATION_FIELDS[kind] and not legacy:
         raise ChangeApplicationError("bad_application")
 
     string_fields = APPLICATION_FIELDS[kind] - {
@@ -773,9 +819,20 @@ def _validate_application(application: Any) -> dict[str, Any]:
         valid = _siblings(application["before"], parent=True) and _siblings(
             application["after"], parent=True
         )
-    elif kind == "planNodeMove":
+    elif kind == "planNodeMove" and legacy:
         valid = _siblings(application["before"], parent=False) and _siblings(
             application["after"], parent=False
+        )
+    elif kind == "planNodeMove":
+        valid = all(_plan_node_place_cells(application[side], application["planNodeId"]) for side in ("before", "after"))
+    elif kind == "planNodeFields":
+        before, after = application["before"], application["after"]
+        valid = (
+            isinstance(before, dict) and isinstance(after, dict)
+            and bool(before) and set(before) == set(after) and set(before) <= set(PLAN_NODE_FIELD_KEYS)
+            and all(_is_str(side["title"]) for side in (before, after) if "title" in side)
+            and ("title" not in after or bool(after["title"].strip()))
+            and all(_is_optional_str(side["timePointId"]) for side in (before, after) if "timePointId" in side)
         )
     elif kind in {"storyLineRename", "volumeRename"}:
         valid = all(
@@ -863,7 +920,7 @@ def _validate_application(application: Any) -> dict[str, Any]:
     return application
 
 
-APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove"}
+APPLICATION_TO_PROPOSAL_KIND = {"cardAdd": "card.add", "cardFields": "card.fields", "chapterRemove": "chapter.remove", "chapterSplit": "chapter.split", "chapterMerge": "chapter.merge", "beatSplit": "beat.split", "beatMerge": "beat.merge", "beatRemove": "beat.remove", "beatMove": "beat.move", "beatRange": "beat.range", "writingRuleAdd": "writing.rule.add", "materialEdit": "material.edit", "materialAdd": "material.add", "chapterRename": "chapter.rename", "chapterMove": "chapter.move", "chapterAdd": "chapter.add", "beatAdd": "beat.add", "chapterOutline": "chapter.outline", "volumeOutline": "volume.outline", "storyLineAdd": "story_line.add", "storyLineRename": "story_line.rename", "storyLineMove": "story_line.move", "storyLineRemove": "story_line.remove", "volumeAdd": "volume.add", "volumeRename": "volume.rename", "volumeMove": "volume.move", "volumeRemove": "volume.remove", "planNodeRefAdd": "plan.node.ref.add", "planNodeRefUpdate": "plan.node.ref.update", "planNodeRefRemove": "plan.node.ref.remove", "planNodeFields": "plan.node.fields", "planNodeMove": "plan.node.move"}
 
 
 _UNSET = object()
@@ -987,6 +1044,45 @@ def _check_text_ref_application(
         raise ChangeApplicationError("bad_application")
 
 
+def _check_plan_node_move_application(
+    application: Mapping[str, Any], payload: Mapping[str, Any], target: Mapping[str, Any], base: Mapping[str, Any],
+) -> None:
+    """挪计划节点：采纳记录对着提议核。
+
+    - 新记的提议（payload 带 `line_id`，作者 10-07 起）：节点是 target 那一个，新形状记录的 `after` 就是 payload 那三格。还没换代的
+      前端照老形状记（顶层 `parentId`、兄弟次序）——只在这一条本来就是同一组里换先后（base 记的线、上级就是 payload 的）时收，
+      而且它在 `after` 的次序里排在 payload 的 after_id 后面；跨层、跨线的挪动老形状说不清，不收。
+    - 迁移之前记的提议（payload 只有 `after_id`）：同一组里换先后。新形状的记录前后要在同一条线、同一个上级底下，落在提议那个
+      after_id 后面；老形状照旧不核（原来就不核，老提议照旧采得了）。
+
+    不核「作品里现在的值」：前端先挪（`POST /plan-nodes/{id}/move`）后 PATCH，那一笔可能还在合并器里排队（同 `_check_text_ref_application`）。
+    """
+    node_id = application["planNodeId"]
+    legacy_record = "parentId" in application
+    if "line_id" in payload:
+        if node_id != target.get("id"):
+            matches = False
+        elif not legacy_record:
+            matches = application["after"] == {camel: payload.get(snake) for snake, camel in PLAN_NODE_PLACE_CELLS.items()}
+        else:
+            siblings = application["after"]["siblings"]
+            matches = (
+                base.get("line_id") == payload["line_id"] and base.get("parent_id") == payload.get("parent_id") == application["parentId"]
+                and node_id in siblings and _placed_after(siblings, node_id, payload.get("after_id"))
+            )
+    elif legacy_record:
+        return
+    else:
+        before, after = application["before"], application["after"]
+        matches = (
+            node_id == target.get("id")
+            and (after["lineId"], after["parentId"]) == (before["lineId"], before["parentId"])
+            and after["afterId"] == payload.get("after_id")
+        )
+    if not matches:
+        raise ChangeApplicationError("bad_application")
+
+
 def update_status(
     package: str | Path, item_id: str, status: str, application: Any = None,
     outcome_note: str | None | object = _UNSET,
@@ -1083,6 +1179,12 @@ def update_status(
                 _check_ordered_owner_application(package, application, payload, json.loads(row["target_json"]))
             elif application["kind"] in {"planNodeRefAdd", "planNodeRefUpdate", "planNodeRefRemove"}:
                 _check_text_ref_application(application, payload, json.loads(row["target_json"]), json.loads(row["base_json"]))
+            elif application["kind"] == "planNodeFields":
+                # 节点是 target 那一个，改后的那几格就是提议的那几格（键也一样：改标题的记录里不许带时间那一格）。
+                if application["planNodeId"] != json.loads(row["target_json"]).get("id") or application["after"] != payload:
+                    raise ChangeApplicationError("bad_application")
+            elif application["kind"] == "planNodeMove" and row["kind"] == "plan.node.move":
+                _check_plan_node_move_application(application, payload, json.loads(row["target_json"]), json.loads(row["base_json"]))
             elif application["kind"] == "planNodeAdd":
                 # Strict, like every sibling branch above: a missing field is a
                 # mismatch, not a pass.  Every `plan.node.add` record since the
@@ -1310,14 +1412,16 @@ def proposal_base(package: str | Path, kind: str, target: Mapping[str, Any]) -> 
         ref_count = sum(1 for item in work.get("nodes", []) if str(item.get("id")) in doomed for _ in item.get("textRefs", []))
         return {"exists": True, "id": node.get("id"), "title": node.get("title", ""), "descendants": descendants, "text_ref_count": ref_count}
     if kind == "plan.node.move":
+        # 记提议那一刻节点在哪（哪条线、哪个上级底下、排在谁后面）：前端拿它判「作者后来挪过没有」。
+        place = plan_node_place(work, target.get("id"))
+        if place is None:
+            return {"exists": False, "line_id": None, "parent_id": None, "after_id": None}
+        return {"exists": True, **place}
+    if kind == "plan.node.fields":
         node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), None)
         if node is None:
-            return {"exists": False, "parent_id": None, "after_id": None}
-        siblings = [n for n in work.get("nodes", []) if n.get("lineId") == node.get("lineId") and n.get("parentId") == node.get("parentId")]
-        siblings.sort(key=lambda n: n.get("position", 0))
-        index = siblings.index(node)
-        after_id = siblings[index - 1].get("id") if index > 0 else None
-        return {"exists": True, "parent_id": node.get("parentId"), "after_id": after_id}
+            return {"exists": False, "title": None, "timePointId": None}
+        return {"exists": True, "title": node.get("title", ""), "timePointId": node.get("timePointId")}
     if kind in TEXT_REF_KINDS:
         # 对应正文：节点叫什么、加的时候它已经有哪几段；改 / 删的时候那一段现在的样子和它排第几（撤回删除照它放回原位）。
         node = next((n for n in work.get("nodes", []) if n.get("id") == target.get("node_id")), None)
