@@ -145,10 +145,11 @@ def test_all_kinds_call_script_covers_all_change_list_kinds(seed: dict[str, Any]
     calls = e2e_fixture._all_kinds_calls(seed)
     actual_kinds = {str(call["kind"]) for call in calls}
     assert actual_kinds == _frontend_change_kinds()
-    # 四十五类各一条，挪计划节点多一条跨线的（作者 10-07 调整大纲那一单：同层换先后一条、跨线连子树一条）。
-    assert len(calls) == 46
+    assert len(calls) == 45
     assert [call["kind"] for call in calls].count("card.add") == 1
-    assert [call["args"]["action"] for call in calls if call["kind"] == "plan.node.move"] == ["move", "relocate"]
+    # 挪计划节点这一轮只有同层换先后那一条；跨线连子树那一条另起一轮（同一轮同一类会合成一行，见 `CROSS_LINE_MOVE_CALL`）。
+    assert [call["args"]["action"] for call in calls if call["kind"] == "plan.node.move"] == ["move"]
+    assert (e2e_fixture.CROSS_LINE_MOVE_CALL["kind"], e2e_fixture.CROSS_LINE_MOVE_CALL["args"]["action"]) == ("plan.node.move", "relocate")
 
 
 def test_gated_model_waits_for_release_between_two_proposals(
@@ -216,7 +217,7 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
     }
     assert len(expected_kinds) == 45
     assert {item["kind"] for item in result["items"]} == expected_kinds
-    # 多出来的两条：挪计划节点那一条跨线的、在此基础上修改出来的第二版守则。
+    # 多出来的两条：在此基础上修改出来的第二版守则（第二轮）、跨线挪计划节点那一条（第三轮）。
     assert len(result["items"]) == len(expected_kinds) + 2
     assert {item["status"] for item in result["items"]} == {"pending"}
     assert sum(item["kind"] == "writing.rule.add" for item in result["items"]) == 2
@@ -225,7 +226,7 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
     assert len(after) == len(before) + 1
     created = [item for item in after if item["threadId"] == result["thread_id"]]
     assert len(created) == 1
-    assert created[0]["roundCount"] == 2
+    assert created[0]["roundCount"] == 3
 
     with TestClient(e2e_fixture._agent_app(str(seeded))) as client:
         items_response = client.get(
@@ -236,21 +237,20 @@ def test_all_kinds_fixture_creates_one_pending_item_per_proposal_kind(
         thread_response = client.get(f"/agent/threads/{result['thread_id']}")
         assert thread_response.status_code == 200, thread_response.text
         thread = thread_response.json()
-    assert len(thread["rounds"]) == 2
+    assert len(thread["rounds"]) == 3
     assert {round_item["id"] for round_item in thread["rounds"]} == set(result["round_ids"])
-    assert len(thread["rounds"][0]["toolCalls"]) == 46
-    assert len(thread["rounds"][1]["toolCalls"]) == 1
+    assert [len(round_item["toolCalls"]) for round_item in thread["rounds"]] == [45, 1, 1]
 
     by_kind = {item["kind"]: item for item in items}
     assert set(by_kind) == expected_kinds
-    # 两条挪动都记成具体落点三格，base 是记提议那一刻在哪：同层那一条 n6 排到 n1 后面；跨线那一条 n3（连同 n4）挪到北衙旧案、n5 后面。
-    moves = [(item["target"], item["payload"], item["base"]) for item in items if item["kind"] == "plan.node.move"]
-    assert moves == [
-        ({"id": "n6"}, {"line_id": "l1", "parent_id": None, "after_id": "n1"},
-         {"exists": True, "line_id": "l1", "parent_id": None, "after_id": "n3"}),
-        ({"id": "n3"}, {"line_id": "l2", "parent_id": None, "after_id": "n5"},
-         {"exists": True, "line_id": "l1", "parent_id": None, "after_id": "n1"}),
-    ]
+    # 两条挪动都记成具体落点三格，base 是记提议那一刻在哪：同层那一条 n6 排到 n1 后面；跨线那一条（第三轮）n3（连同 n4）挪到北衙旧案、n5 后面。
+    moves = {item["target"]["id"]: (item["payload"], item["base"]) for item in items if item["kind"] == "plan.node.move"}
+    assert moves == {
+        "n6": ({"line_id": "l1", "parent_id": None, "after_id": "n1"}, {"exists": True, "line_id": "l1", "parent_id": None, "after_id": "n3"}),
+        "n3": ({"line_id": "l2", "parent_id": None, "after_id": "n5"}, {"exists": True, "line_id": "l1", "parent_id": None, "after_id": "n1"}),
+    }
+    # 两条不在同一轮：同一轮同一类会合成一行，逐类找卡、数「应用」都会少一张（`CROSS_LINE_MOVE_CALL`）。
+    assert len({item["setId"] for item in items if item["kind"] == "plan.node.move"}) == 2
     assert (by_kind["plan.node.fields"]["target"], by_kind["plan.node.fields"]["payload"]) == (
         {"id": "n1"}, {"title": "沈砚入巡夜司（T11）"},
     )
@@ -315,7 +315,7 @@ def test_all_kinds_fixture_adds_same_target_derived_writing_rule_pair(
     assert second["derivedFromItemId"] == first["id"]
     assert second["target"]["text"] != first["target"]["text"]
     assert second["variantGroup"] != first["variantGroup"]
-    assert result["round_ids"] == [result["round_id"], result["derived_round_id"]]
+    assert result["round_ids"] == [result["round_id"], result["derived_round_id"], result["layout_round_id"]]
 
     with TestClient(e2e_fixture._agent_app(str(seeded))) as client:
         items = client.get(
