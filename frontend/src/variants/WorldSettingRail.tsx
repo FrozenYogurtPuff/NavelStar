@@ -464,8 +464,11 @@ function useCategoryDrag(currentWork: Work): CategoryDrag {
     window.removeEventListener("pointerup", on.up);
     window.removeEventListener("pointercancel", on.cancel);
     window.removeEventListener("keydown", on.key, true);
-    if (now === null || !now.started) return;
-    // 起过步的这一次：紧跟着松手的那一下 click 不许落到任何东西上（见上面那一段）。这一拍里没有 click 就在下一拍拆掉，不吞后来真点的。
+    if (now === null || !now.started || !drop) return;
+    /*
+      起过步、松手落下的这一次：紧跟着松手的那一下 click 不许落到任何东西上（见上面那一段）。这一拍里没有 click 就在下一拍拆掉，不吞后来
+      真点的。**只在松手那一路装**：Esc / 指针被收走 / 拖到一半整块卸掉都不跟 click，装了反倒会吞掉同一拍里别处的一下真点。
+    */
     const swallow = (event: MouseEvent) => {
       event.preventDefault();
       event.stopPropagation();

@@ -518,6 +518,16 @@ describe("设定卡分类 · 分类那一段：六点手柄拖动调先后", () 
     expect(conceptOrder()).toEqual(["人物", "势力", "物件", "地点"]);
   });
 
+  it("Esc 取消之后紧跟着的一下真点照样打开：吞 click 只在松手落下那一路装，取消那一路不装", () => {
+    open();
+    fireEvent.click(segment("分类"));
+    stubCategoryLayout();
+    hold("势力", itemMid("concept", 1), itemMid("concept", 3));
+    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(categoryRow("概念", "物件"));
+    expect(session().cardCategoryId).toBe("cat-object");
+  });
+
   it("键盘：手柄是一个能聚焦的按钮，↑ / ↓ 挪一格（同一条 PUT），焦点留在它上面；到头不动、不发", async () => {
     const { server } = open();
     fireEvent.click(segment("分类"));
