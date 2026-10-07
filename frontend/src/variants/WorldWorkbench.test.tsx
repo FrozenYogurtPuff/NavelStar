@@ -471,8 +471,8 @@ describe("world page: relations", () => {
     expect(rail()).toBeInTheDocument();
     expect(screen.getByLabelText("描述")).toBeInTheDocument();
     expect(screen.getByLabelText("登场时间")).toBeInTheDocument();
-    // 作者 10-06：分类、值两格分开。~~「关系类型」~~。
-    expect(screen.getByLabelText("值")).toHaveValue("怀疑");
+    // 作者 10-06：分类、值分开。~~「关系类型」~~。值写在抬头那张图的箭头上、点了就地改（作者 10-07；~~「值」那一格~~）。
+    expect(screen.getByRole("button", { name: "关系的值：怀疑，点击修改" })).toBeInTheDocument();
     expect(screen.getByLabelText("分类")).toHaveValue("");
   });
 
@@ -497,7 +497,7 @@ describe("world page: relations", () => {
 
     // 建完直接落在这条新关系上，两端都是它。未分类、线上还没有字（作者 10-06；~~缺省类型「关联」~~）。
     expect(screen.getByLabelText("分类")).toHaveValue("");
-    expect(screen.getByLabelText("值")).toHaveValue("");
+    expect(screen.getByRole("button", { name: "关系的值：还没有值，点击填写" })).toBeInTheDocument();
     expect(within(worldMain()).getByRole("button", { name: "北衙" })).toBeInTheDocument();
     expect(within(worldMain()).getByRole("button", { name: "沈砚" })).toBeInTheDocument();
   });
@@ -1007,7 +1007,7 @@ describe("世界观页 · 关系区在中间那一栏", () => {
   it("点一条关系照旧打开那张关系卡；关系卡上不列关系区", () => {
     openWorld();
     fireEvent.click(within(main()).getByRole("button", { name: "打开关系 怀疑 程录事" }));
-    expect(within(main()).getByLabelText("值")).toHaveValue("怀疑");
+    expect(within(main()).getByRole("button", { name: "关系的值：怀疑，点击修改" })).toBeInTheDocument();
     expect(within(main()).queryByRole("button", { name: /^打开关系/ })).toBeNull();
     expect(within(sidebar()).queryByText("关系")).toBeNull();
   });

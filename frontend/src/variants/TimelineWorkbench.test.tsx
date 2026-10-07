@@ -994,7 +994,8 @@ describe("timeline page: what appears, changes and ends at a moment", () => {
     expect(session().settingView).toBe("relation");
     expect(session().relationId).toBe("rel1");
     expect(session().worldTimeId).toBe("t3");
-    expect(screen.getByLabelText("值")).toHaveValue("怀疑");
+    // 值写在关系卡抬头那张图的箭头上（作者 10-07；~~「值」那一格~~）。
+    expect(screen.getByRole("button", { name: "关系的值：怀疑，点击修改" })).toBeInTheDocument();
     expect(screen.queryByLabelText("设定标题")).toBeNull();
   });
 
@@ -1010,7 +1011,8 @@ describe("timeline page: what appears, changes and ends at a moment", () => {
     fireEvent.click(
       within(group("此刻新出现的设定与关系")).getByRole("button", { name: /沈砚 →怀疑→ 程录事/ }),
     );
-    expect(screen.getByLabelText("值")).toHaveValue("怀疑");
+    // 值写在关系卡抬头那张图的箭头上（作者 10-07；~~「值」那一格~~）。
+    expect(screen.getByRole("button", { name: "关系的值：怀疑，点击修改" })).toBeInTheDocument();
 
     act(() => {
       session().setWorldPane("material");

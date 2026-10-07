@@ -121,7 +121,8 @@ describe("设定卡分类 · 左栏两段", () => {
     // 点关系那一行，中间开的是那条关系。
     fireEvent.click(row("rel1"));
     expect(session().settingView).toBe("relation");
-    expect(within(worldMain()).getByLabelText("值")).toHaveValue("怀疑");
+    // 值写在抬头那张图的箭头上、点了就地改（作者 10-07；~~「值」那一格~~）。
+    expect(within(worldMain()).getByRole("button", { name: "关系的值：怀疑，点击修改" })).toBeInTheDocument();
   });
 
   it("按登场时间：两种卡按同一把尺排", () => {
@@ -841,7 +842,7 @@ describe("设定卡分类 · 套模板", () => {
     expect(created?.body).toMatchObject({ type: "人物", description: PERSON });
   });
 
-  it("关系卡也一样：分类、值、方向三格分开；换分类按同一条规矩套模板", async () => {
+  it("关系卡也一样：分类、值、方向分开（值在箭头上就地改）；换分类按同一条规矩套模板", async () => {
     const book = bookWith({ extra: [{ ...RELATION_PERSON, template: "起因：\n走向：" }] });
     book.relations = book.relations.map((one) => (one.id === "rel2" ? { ...one, description: "" } : one));
     const { server } = open(book);
@@ -851,10 +852,12 @@ describe("设定卡分类 · 套模板", () => {
     });
     const main = within(worldMain());
     expect(main.getByLabelText("分类")).toHaveValue("");
-    expect(main.getByLabelText("值")).toHaveValue("隶属");
+    expect(main.getByRole("button", { name: "关系的值：隶属，点击修改" })).toBeInTheDocument();
     expect(main.getByLabelText("关系方向")).toHaveTextContent("有向");
     setCategory("人物关系");
-    fireEvent.change(main.getByLabelText("值"), { target: { value: "受制于" } });
+    fireEvent.click(main.getByRole("button", { name: "关系的值：隶属，点击修改" }));
+    fireEvent.change(main.getByRole("textbox", { name: "关系的值" }), { target: { value: "受制于" } });
+    fireEvent.keyDown(main.getByRole("textbox", { name: "关系的值" }), { key: "Enter" });
     await settle();
     expect(server.relation("rel2")).toMatchObject({ type: "人物关系", value: "受制于", description: "起因：\n走向：" });
     expect(row("rel2").querySelector("[data-relation-value]")?.textContent).toBe("受制于");
@@ -952,7 +955,8 @@ describe("设定卡分类 · live", () => {
     expect(marked(onRow, "added")).toBe("猜忌");
     const onCard = worldMain().querySelector("h2 [data-relation-arrow] [data-relation-value]");
     expect(marked(onCard, "added")).toBe("猜忌");
-    expect(within(worldMain()).getByLabelText("值")).toHaveValue("怀疑");
+    // 画着 diff 的时候那一格不是按钮，点不进编辑（作者 10-07 改成就地改之后；~~「值」那一格照旧是真值~~）。
+    expect(within(worldMain()).queryByRole("button", { name: /^关系的值/ })).toBeNull();
 
     act(() => {
       session().setConceptId("k1");
@@ -986,7 +990,8 @@ describe("设定卡分类 · live", () => {
     const { server } = open();
     act(() => session().toggleChangePreview(inPlace("rel1", "relation", { value: "怀疑" }, { value: "猜忌" })));
     expect(within(worldMain()).getByLabelText("分类")).toHaveAttribute("readonly");
-    expect(within(worldMain()).getByLabelText("值")).toHaveAttribute("readonly");
+    // 值那一格在箭头上（作者 10-07）：锁着时只是一行字，没有按钮可点。
+    expect(within(worldMain()).queryByRole("button", { name: /^关系的值/ })).toBeNull();
     fireEvent.click(segment("分类"));
     fireEvent.click(categoryRow("概念", "人物"));
     expect(within(worldMain()).getByLabelText("分类名")).toHaveAttribute("readonly");

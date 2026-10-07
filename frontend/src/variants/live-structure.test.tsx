@@ -2544,7 +2544,9 @@ describe("世界观页 · 补齐没有判据的那几道闸", () => {
     const valuesBefore = values();
     fireEvent.change(screen.getByLabelText("分类"), { target: { value: "敌对" } });
     fireEvent.keyDown(screen.getByLabelText("分类"), { key: "Enter" });
-    fireEvent.change(screen.getByLabelText("值"), { target: { value: "敌对" } });
+    // 值在箭头上就地改（作者 10-07；~~「值」那一格~~）：锁着的时候那一格只是一行字，没有按钮可点、进不了编辑。
+    expect(screen.queryByRole("button", { name: /^关系的值/ })).toBeNull();
+    expect(screen.queryByRole("textbox", { name: "关系的值" })).toBeNull();
     await settleWrites();
     expect(realRelations()).toEqual(before);
     expect(values()).toEqual(valuesBefore);

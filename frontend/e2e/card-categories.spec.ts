@@ -252,7 +252,9 @@ test("关系：分类、值两格分开写，值写在箭头上方；AI 提议�
   // rel2（沈砚 →隶属→ 巡夜司）：分类、值各写各的。
   await cardRow(page, "rel2").click();
   await setCategory(page, "上下级");
-  const value = main(page).getByLabel("值", { exact: true });
+  // 值在抬头那张图的箭头上就地改（作者 10-07；~~「值」那一格~~）：点那个字、改、失焦定下来。
+  await main(page).getByRole("button", { name: "关系的值：隶属，点击修改" }).click();
+  const value = main(page).getByRole("textbox", { name: "关系的值" });
   await value.fill("受制于");
   await value.blur();
   await expect.poll(() => relationOf(page, world, "rel2")).toMatchObject({ type: "上下级", value: "受制于" });

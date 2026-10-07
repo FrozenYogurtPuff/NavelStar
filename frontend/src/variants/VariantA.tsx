@@ -54,6 +54,7 @@ import { WorkTitleField } from "./Onboarding";
 import { PickerHost, usePicker } from "./PickerHost";
 import { RelationSection } from "./RelationSection";
 import { RelationArrow } from "./cardCategoryUi";
+import { RelationValueInline } from "./RelationValueInline";
 import {
   CardCategoryControl,
   CardList,
@@ -1241,32 +1242,17 @@ function RelationCard({
           <div className={`flex items-start gap-4 rounded-xl ${liveMarkClass(mark)}`}>
             <div className="min-w-0 flex-1">
               {/*
-                分类、值、方向三格分开（作者 10-06：「区分 badge 和线上字段」）。~~「关系类型」一格既是分类又是线上的字~~。分类同概念卡那一格
-                （定下来才写、套模板）；值是线上的字，跟着打字写（它不牵动分类清单，也不套模板）。
+                分类、值、方向分开（作者 10-06：「区分 badge 和线上字段」）。~~「关系类型」一格既是分类又是线上的字~~。分类同概念卡那一格
+                （定下来才写、套模板）；值是线上的字，**在下面那张图的箭头上就地改**（作者 10-07：「删掉绿色框的部分，改为在黄色框中的部分
+                可以点击文本修改」，`RelationValueInline`）。~~这一行里「值」那一格输入框~~。
               */}
-              {/* 两格各带一个小字说它是什么：三颗胶囊并排，「未分类」「怀疑」读不出哪颗是分类、哪颗是线上的字（10-07 截图自查）。 */}
+              {/* 分类带一个小字说它是什么（「未分类」那颗胶囊单看读不出是什么，10-07 截图自查）。 */}
               <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
                 <span className="flex items-start gap-1.5">
                   <span aria-hidden="true" className="pt-1 text-[12px] text-[#a0958a]">
                     分类
                   </span>
                   <CardCategoryControl kind="relation" card={relation} />
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <span aria-hidden="true" className="text-[12px] text-[#a0958a]">
-                    值
-                  </span>
-                  <input
-                    aria-label="值"
-                    readOnly={locked}
-                    value={relation.value}
-                    placeholder="线上的字"
-                    onChange={(event) => {
-                      if (locked) return;
-                      session.updateRelation(relation.id, { value: event.target.value });
-                    }}
-                    className="w-28 rounded-full border border-[#ded4c9] bg-white px-3 py-1 text-center text-[12px] text-[#5a5149] outline-none placeholder:text-[#b5aca2] focus:border-[#c69745]"
-                  />
                 </span>
                 <button
                   type="button"
@@ -1282,7 +1268,10 @@ function RelationCard({
                   {relation.directed ? "有向" : "无向"}
                 </button>
               </div>
-              {/* 两端中间那一截：值写在箭头上面（`RelationArrow`），无向就是一根线。 */}
+              {/*
+                两端中间那一截：值写在箭头上面（`RelationArrow`），无向就是一根线。箭头上的字点了就地改（`RelationValueInline`）；锁着（画着
+                live 的影子）时不给 `editor`，照旧一行字、点不进，live 改值那一支画逐字 diff。
+              */}
               <h2
                 aria-label={relationLabel(currentWork, relation)}
                 className="mt-3 flex flex-wrap items-center gap-2 font-serif text-[30px] font-semibold text-[#2d3733]"
@@ -1306,6 +1295,14 @@ function RelationCard({
                   large
                   value={relation.value}
                   directed={relation.directed}
+                  editor={
+                    locked ? undefined : (
+                      <RelationValueInline
+                        value={relation.value}
+                        onCommit={(next) => session.updateRelation(relation.id, { value: next })}
+                      />
+                    )
+                  }
                   live={
                     mark?.of === "changed" && mark.fields.some((one) => one.key === "value") ? (
                       <LiveCell mark={mark} field="value">

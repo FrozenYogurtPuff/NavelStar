@@ -24,12 +24,24 @@ const TAG_TONE: Record<CardKind, string> = {
 /** 「未分类」：分类那一格空着时屏幕上的叫法（卡片那一列按分类时那一组、分类那一段里那一行、分类那一格的占位字）。 */
 export const UNCATEGORIZED = "未分类";
 
+/**
+ * 线上那个字的样子（字号、颜色、留白），大小两档。`RelationArrow` 自己画字用它，关系卡抬头那张图就地改值的那一格（`RelationValueInline`）
+ * 也用它——按钮、输入框和平时那一行字是同一个样子，点进去位置不跳。
+ */
+export function relationValueClass(large: boolean, faint = false): string {
+  // `faint`：值空着时那行「还没有值」——同一个位置、同一个字号，颜色和字重淡下去（两套颜色不叠在一串类名里：谁赢看样式表的先后）。
+  const tone = faint ? "text-[#c5b8a8]" : "text-[#9a5a00]";
+  const size = large ? `pb-1.5 font-sans text-[15px] ${faint ? "font-normal" : "font-medium"}` : "pb-0.5 text-[11px]";
+  return `whitespace-nowrap px-1.5 text-center leading-none ${tone} ${size}`;
+}
+
 export function RelationArrow({
   value,
   directed,
   pointing = "right",
   large = false,
   live,
+  editor,
 }: {
   /** 线上的字。空串就只有一根线。 */
   value: string;
@@ -40,6 +52,11 @@ export function RelationArrow({
   large?: boolean;
   /** live 正画着「改值」时替掉线上的字（逐字 diff）。 */
   live?: ReactNode;
+  /**
+   * 线上的字那一格换成一个能就地改的控件（关系卡抬头那张图，作者 10-07：「在黄色框中的部分可以点击文本修改」）。给了就**总占着那一格**——
+   * 值空时也占（控件自己摆「还没有值」那行淡字），好让作者点着填。live 正画着（`live` 给了）时不用它，照旧画 diff。
+   */
+  editor?: ReactNode;
 }) {
   const head = (side: "right" | "left") => (
     <svg
@@ -51,19 +68,21 @@ export function RelationArrow({
       <path d="M0 0L7 4L0 8z" fill="currentColor" />
     </svg>
   );
+  const editing = live === undefined && editor !== undefined;
   const shown = live !== undefined || value !== "";
   return (
     <span
       data-relation-arrow={directed ? pointing : "none"}
       className={`inline-flex shrink-0 flex-col items-stretch align-middle ${large ? "mx-2 min-w-16" : "mx-1 min-w-8"}`}
     >
-      {shown && (
-        <span
-          data-relation-value=""
-          className={`whitespace-nowrap px-1.5 text-center leading-none text-[#9a5a00] ${large ? "pb-1.5 font-sans text-[15px] font-medium" : "pb-0.5 text-[11px]"}`}
-        >
-          {live ?? value}
-        </span>
+      {editing ? (
+        <span className="flex justify-center">{editor}</span>
+      ) : (
+        shown && (
+          <span data-relation-value="" className={relationValueClass(large)}>
+            {live ?? value}
+          </span>
+        )
       )}
       <span aria-hidden="true" className="flex items-center text-[#b3a594]">
         {directed && pointing === "left" && head("left")}
