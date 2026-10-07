@@ -1,6 +1,6 @@
 import { fireEvent, render, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { markClass } from "../diff";
+import { cardLayout, diffParagraphs, diffText, markClass } from "../diff";
 import { TextChange } from "./changeText";
 import { CardPeek } from "./proposalFaces";
 
@@ -55,6 +55,36 @@ describe("改动卡缺省（自动）那一档：按段、按句排", () => {
     expect(within(container).getByText("原文")).toBeInTheDocument();
     expect(within(container).getByText("修改后")).toBeInTheDocument();
     expect(container.querySelector("[data-stacked]")).toBeNull();
+  });
+
+  it("两段：一段整段重写、一段只一句碎——那一段照旧上下、这一段只那一句就地先红后绿，亮「逐字」，不翻成整条对照", () => {
+    // 整段重写那一段：三句都改碎（同 `diff-sentence-stack.spec.ts` 第 3 条）。卡上只要有一段不是整段碎，缺省就照段里按句画：
+    // ~~有一段整段碎就整张卡画成「对照」~~——那样另一段只改了一个词也看不出是哪个字（CONTROL 那一刀：`cardLayout` 的 every 换成 some）。
+    const letter = "信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。";
+    const letterAfter = "信封用的是陈年青绫笺。此纸唯北衙内库所藏，外头仿得再真，浆色总差一层。他原不该识得，偏偏三年前在北衙誊档时碰过同一批。";
+    const before = `${letter}\n${BEFORE}`;
+    const after = `${letterAfter}\n${AFTER}`;
+    expect(diffParagraphs(diffText(before, after)).map((one) => one.layout)).toEqual(["stacked", "inline"]);
+    expect(cardLayout(diffParagraphs(diffText(before, after)))).toBe("inline");
+
+    const { container } = render(<TextChange before={before} after={after} layoutKey="sentence-two-paragraphs" />);
+    expect(pressed(container)).toBe("逐字");
+    expect(within(container).queryByText("原文")).toBeNull();
+    expect(within(container).queryByText("修改后")).toBeNull();
+    const groups = [...container.querySelectorAll<HTMLElement>("[data-stacked]")];
+    expect(groups.map((one) => [one.getAttribute("aria-label"), one.dataset.stackedScope, one.textContent])).toEqual([
+      ["原文", "paragraph", letter],
+      ["改后", "paragraph", letterAfter],
+      ["原文", "sentence", BROKEN[0]],
+      ["改后", "sentence", BROKEN[1]],
+    ]);
+    // 整段那一种原文、改后之间一道间距；段里那一句原句紧跟改后。
+    expect(groups[0].nextElementSibling?.hasAttribute("data-stacked-gap")).toBe(true);
+    expect(container.querySelectorAll("[data-stacked-gap]")).toHaveLength(1);
+    expect(groups[2].nextElementSibling).toBe(groups[3]);
+    // 这一段那个词照旧逐字：删的「去」、加的「退」在那几块外面。
+    expect(inlineMarks(container, "removed")).toEqual(["去"]);
+    expect(inlineMarks(container, "added")).toEqual(["退"]);
   });
 
   it("已处理那张卡压暗：先红后绿那两块也走淡那一档", () => {
