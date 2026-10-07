@@ -557,6 +557,19 @@ describe("按句：只有改得碎的那一句（挨着的几句并成一块）�
     ]);
   });
 
+  it("一句用半角叹号收尾、只那一句碎：只那一句先红后绿，后面那一句不跟着并进去", () => {
+    // 半角「!」「?」也算句末（中文里有人打半角）。不算的话那一句和后面那一句连成一句，后面那一句会跟着进那一块红绿。
+    const shout = [BROKEN[0].replace("。", "!"), BROKEN[1].replace("。", "!")] as const;
+    expect(diffLayout(diffChars(...shout))).toBe("stacked");
+    const before = [CALM, shout[0], TAIL].join("");
+    const after = [CALM, shout[1], TAIL].join("");
+    expect(stackedSides(before, after)).toEqual([
+      ["before", shout[0], false],
+      ["after", shout[1], false],
+    ]);
+    expect(laidParts(diffParagraphs(diffText(before, after))).at(-1)).toEqual({ text: TAIL, kind: "same", side: null, block: false });
+  });
+
   it("两句碎、中间隔着一句没动的：各是一块，不并", () => {
     const before = [BROKEN_TOO[0], CALM, BROKEN[0]].join("");
     const after = [BROKEN_TOO[1], CALM, BROKEN[1]].join("");
@@ -654,6 +667,12 @@ describe("按句：只有改得碎的那一句（挨着的几句并成一块）�
 describe("按句切（splitSentences）", () => {
   it("句末标点连写的算一个：「……」「！？」「。。」", () => {
     expect(splitSentences("他没动……她也没动。真的？！好。。走")).toEqual(["他没动……", "她也没动。", "真的？！", "好。。", "走"]);
+  });
+
+  it("半角「!」「?」各算句末，连写的算一个", () => {
+    expect(splitSentences("走!他没动?真的?!好!!再说")).toEqual(["走!", "他没动?", "真的?!", "好!!", "再说"]);
+    // 半角和全角混着连写也算一个；收尾引号照样归前一句。
+    expect(splitSentences("「走!」她问：「真的？!」好")).toEqual(["「走!」", "她问：「真的？!」", "好"]);
   });
 
   it("收尾引号 / 括号归前一句，不是下一句的开头", () => {
