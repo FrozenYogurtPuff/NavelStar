@@ -451,19 +451,19 @@ export function toolSummary(
         }
         case "move":
           return proposePlanNodeMoveSummary(args, lookupCardLabel);
-        case "remove":
-          return proposePlanNodeRemoveSummary(args, lookupCardLabel, lookupPlanNodeDescendantCount);
-        /*
-          调整大纲的五支（作者 10-07，spec-plan-node-proposals「AI 工具」那张表）。缩进 / 提级 / 挪到指定位置记成同一类「计划节点移动」，
-          改标题 / 改时间记成「计划节点修改」——句子开头的类名跟着卡上那一类走（`named`），后半截说这一笔怎么动。
-        */
+        // 调整大纲那五支（作者 10-07）。挪动那三支和 `move` 记的是同一种提议，类名一样；改标题 / 改时间是另一种。
         case "indent":
+          return proposePlanNodeShiftSummary(args, lookupCardLabel, "缩进一层");
         case "outdent":
+          return proposePlanNodeShiftSummary(args, lookupCardLabel, "提级一层");
         case "relocate":
           return proposePlanNodeRelocateSummary(args, lookupCardLabel);
         case "set_title":
+          return proposePlanNodeTitleSummary(args, lookupCardLabel);
         case "set_time":
-          return proposePlanNodeFieldsSummary(args, lookupCardLabel, lookupTimePointTitle);
+          return proposePlanNodeTimeSummary(args, lookupCardLabel, lookupTimePointTitle);
+        case "remove":
+          return proposePlanNodeRemoveSummary(args, lookupCardLabel, lookupPlanNodeDescendantCount);
         default:
           return null;
       }
@@ -1756,10 +1756,10 @@ function proposePlanNodeRemoveSummary(
  * 这个工具压根没有 `title` 参数。同 `propose_time_point_move`。
  *
  * 后面只跟**一截**落点（`排在「谁」之后`）。没有「在「谁」下」那一截，不是为了和建
- * 那一句省事，是这个工具的合同里压根没有 `parent_id`（`agent_tools.py` 的
- * `propose_plan_node_move`，参数只有 `id` / `after_id` / `rationale`）：它只在同一层里
- * 换位置。为了两句对称给它编一截出来，等于替一件不会发生的事说话——同
- * `placementClause` 那条「不退回『在顶层』」。
+ * 那一句省事，是 `move` 这一支只在同一层里换位置：~~这个工具的合同里压根没有 `parent_id`~~
+ * 作者 10-07 起工具有了 `parent_id`（给 `relocate` 用），可 `move` 收到它后端当场打回
+ * （`agent.py` 的 `propose_plan_node_tool`），换层、换线走 `relocate` 那一句。为了两句对称给它
+ * 编一截出来，等于替一件不会发生的事说话——同 `placementClause` 那条「不退回『在顶层』」。
  *
  * `after_id` 原先也留在句子外，靠的是「这一族的落点一律归变更清单」这个统一说法。
  * 那个说法作者已经推翻了（理由见 `proposePlanNodeAddSummary`）：一轮里三笔「移计划
@@ -1776,47 +1776,63 @@ function proposePlanNodeMoveSummary(args: Dict, lookupCardLabel: LookupCardLabel
 }
 
 /**
- * 缩进 / 提级 / 挪到指定位置（作者 10-07）。主语同 `proposePlanNodeMoveSummary`：节点**现在的标题**（`id` 反查）。
- *
- * - 缩进、提级：后半截就是那两个字（「缩进」「提级」，同大纲工具栏上那两颗按钮）——挪到谁底下是记提议那一刻算出来的，参数里没有；
- * - 挪到指定位置：两截落点同 `proposePlanNodeAddSummary`（「在「X」下 / 在最外层」「排在「Y」之后 / 排在最前」）。**线不进句子**，
- *   理由同 `PARAM_NOT_IN_SENTENCE` 里 `line_id` 那一条（这一侧没有线的查表，印出来只能是一个裸 id）；跨线挪到哪条线，卡上「所属脉络」
- *   那一行说。
+ * 缩进 / 提级（作者 10-07 调整大纲那一单）：args 里只有 `id`，落点是**后端在记提议那一刻算的**（前一个兄弟的最后一个子节点 /
+ * 上级紧后面），所以这一行只说「缩进一层」「提级一层」，不在这里替后端再算一遍落点——算出来的那一处由变更清单那一格说。
+ */
+function proposePlanNodeShiftSummary(args: Dict, lookupCardLabel: LookupCardLabel, words: string): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  return `${named("plan.node.move")} · ${cardLabel(id, lookupCardLabel)} · ${words}`;
+}
+
+/**
+ * 挪到指定位置（跨层、跨线都用它）：主语是节点现在的标题，后面跟落点两截——「到「谁」下」（缺省「到最外层」）、
+ * 「排在「谁」之后」（缺省「排在最前」），同建节点那一句的两截（「在」换成「到」，同时间点挪动那一句）。`line_id` 照旧不进句子：
+ * 这一侧没有脉络的查表（理由见 `proposePlanNodeAddSummary`），挪到哪条线由变更清单那一格说。
  */
 function proposePlanNodeRelocateSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
   const label = (nodeId: string): string => cardLabel(nodeId, lookupCardLabel);
-  const head = `${named("plan.node.move")} · ${label(id)}`;
-  const action = requiredString(args, "action");
-  if (action === "indent") return `${head} · 缩进`;
-  if (action === "outdent") return `${head} · 提级`;
-  const under = placementClause(args, "parent_id", label, "在最外层", (t) => `在「${t}」下`);
+  const under = placementClause(args, "parent_id", label, "到最外层", (t) => `到「${t}」下`);
   if (under === null) return null;
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
-  return `${head} · ${under} · ${after}`;
+  return `${named("plan.node.move")} · ${label(id)} · ${under} · ${after}`;
 }
 
 /**
- * 改标题 / 改时间（作者 10-07，`plan.node.fields`）。主语是节点现在的标题；后半截说改成什么——标题是一行短字（同 `story_line.rename`
- * 那种「改成「…」」），时间点 id 翻成名字（`timePointTitle`，换不到原样摆 id），`null` 是「清掉时间」。该有的那一格缺了整句退回工具名。
+ * 改标题：主语是节点**现在**的标题（反查），后面是改成的标题——标题短，而且一轮里两笔改标题不印新标题就分不出来（同改关系线上的字
+ * 那一句印新的值）。首尾空白照后端去掉。
  */
-function proposePlanNodeFieldsSummary(
+function proposePlanNodeTitleSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  const title = requiredString(args, "title");
+  if (title === null) return null;
+  return `${named("plan.node.fields")} · ${cardLabel(id, lookupCardLabel)} · 标题改成「${title.trim()}」`;
+}
+
+/**
+ * 改挂的时间点：时间点名字反查（换不到原样显示 id）；不填或 `null` 是清掉（后端同一条），在场但不是字符串整句退回工具名
+ * （`placementClause` 那条规矩）。
+ */
+function proposePlanNodeTimeSummary(
   args: Dict,
   lookupCardLabel: LookupCardLabel,
   lookupTimePointTitle: LookupTimePointTitle,
 ): string | null {
   const id = requiredString(args, "id");
   if (id === null) return null;
-  const head = `${named("plan.node.fields")} · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)}`;
-  if (requiredString(args, "action") === "set_title") {
-    const title = requiredString(args, "title");
-    return title === null ? null : `${head} · 标题改成「${title.trim()}」`;
-  }
-  if (args["time_point_id"] === null) return `${head} · 清掉时间`;
-  const timePointId = requiredString(args, "time_point_id");
-  return timePointId === null ? null : `${head} · 时间改成「${timePointTitle(timePointId, lookupTimePointTitle)}」`;
+  const when = placementClause(
+    args,
+    "time_point_id",
+    (timePointId) => timePointTitle(timePointId, lookupTimePointTitle),
+    "清掉时间",
+    (t) => `时间改到「${t}」`,
+  );
+  if (when === null) return null;
+  return `${named("plan.node.fields")} · ${cardLabel(id, lookupCardLabel)} · ${when}`;
 }
 
 /**

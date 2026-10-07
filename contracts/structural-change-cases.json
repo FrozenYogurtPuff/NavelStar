@@ -684,6 +684,97 @@
       }
     },
     {
+      "id": "plan-node/move-carries-the-whole-landing",
+      "why": "作者 10-07 起新记的挪动带落点三格（哪条线、哪个上级、排在谁后面）：跨层、跨线的挪动三格一起盖上去，别的键原样留着。",
+      "kind": "plan.node.move",
+      "target": {
+        "id": "n3"
+      },
+      "payload": {
+        "line_id": "l2",
+        "parent_id": "n5",
+        "after_id": null
+      },
+      "before": {
+        "title": "节点",
+        "line_id": "l1",
+        "parent_id": null,
+        "after_id": "n1"
+      },
+      "expected": {
+        "merged": {
+          "title": "节点",
+          "line_id": "l2",
+          "parent_id": "n5",
+          "after_id": null
+        }
+      }
+    },
+    {
+      "id": "plan-node/move-landing-to-the-top-of-a-line",
+      "why": "parent_id 是 null 也是一个要写的值（挪到那条线的最上层），不是没给。",
+      "kind": "plan.node.move",
+      "target": {
+        "id": "n2"
+      },
+      "payload": {
+        "line_id": "l1",
+        "parent_id": null,
+        "after_id": "n1"
+      },
+      "before": {
+        "title": "节点",
+        "line_id": "l1",
+        "parent_id": "n1",
+        "after_id": null
+      },
+      "expected": {
+        "merged": {
+          "title": "节点",
+          "line_id": "l1",
+          "parent_id": null,
+          "after_id": "n1"
+        }
+      }
+    },
+    {
+      "id": "plan-node/move-landing-needs-the-parent-cell",
+      "why": "带了 line_id 就是新形状，三格缺一格（没说上级）不能猜成同一个上级。",
+      "kind": "plan.node.move",
+      "target": {
+        "id": "n3"
+      },
+      "payload": {
+        "line_id": "l2",
+        "after_id": null
+      },
+      "before": {
+        "title": "节点"
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
+      "id": "plan-node/move-line-must-be-a-string",
+      "why": "节点总挂在某一条线上：line_id 是 null 不认。",
+      "kind": "plan.node.move",
+      "target": {
+        "id": "n3"
+      },
+      "payload": {
+        "line_id": null,
+        "parent_id": null,
+        "after_id": null
+      },
+      "before": {
+        "title": "节点"
+      },
+      "expected": {
+        "skip": "unrecognised"
+      }
+    },
+    {
       "id": "relation/add-keeps-type-and-endpoints",
       "why": "关系新增必须保留两端、type、方向和描述。",
       "kind": "relation.add",

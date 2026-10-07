@@ -113,7 +113,7 @@ def _new(word: str, key: str = "title") -> Subject:
     return lambda target, payload, base, state: _named(f"新{word}", _str(payload, key) or "")
 
 
-# 四十四类提议各怎么说（`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
+# 四十五类提议各怎么说（`contracts/proposal-payloads.json` 那一张清单；测试钉着两边一样多）。字段名照各类提议自己记下的形状
 # （`agent_tools.py` 的 `propose_*`）：正文、章纲是 snake_case 的 `chapter_id`，结构那几类是 camelCase。
 SUBJECTS: dict[str, Subject] = {
     "text.replace": lambda t, p, b, s: _chapter(s, t.get("chapter_id"), "正文"),
@@ -144,6 +144,10 @@ SUBJECTS: dict[str, Subject] = {
     "plan.node.move": lambda t, p, b, s: _existing(s, "planNode", "计划节点", t.get("id"), _str(b, "title")),
     "plan.node.remove": lambda t, p, b, s: _existing(s, "planNode", "计划节点", t.get("id"), _str(b, "title")),
     "plan.node.add": _new("计划节点"),
+    # 改计划节点的几格（作者 10-07）：一条只改一格，说的是哪个节点的哪一格（改标题、改时间是两条）。
+    "plan.node.fields": lambda t, p, b, s: _aspect(
+        _existing(s, "planNode", "计划节点", t.get("id"), _str(b, "title")), "标题" if "title" in p else "时间",
+    ),
     # 对应正文那三类：动的是那个节点的「对应正文」那一格（同卷纲那一句的说法）。
     "plan.node.ref.add": lambda t, p, b, s: _aspect(_existing(s, "planNode", "计划节点", t.get("node_id"), _str(b, "title")), "对应正文"),
     "plan.node.ref.update": lambda t, p, b, s: _aspect(_existing(s, "planNode", "计划节点", t.get("node_id"), _str(b, "title")), "对应正文"),

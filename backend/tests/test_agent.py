@@ -2172,7 +2172,7 @@ def test_proposal_payload_contract_matches_all_backend_kinds(
     seeded: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     contract, items = _all_proposal_items(seeded, tmp_path, monkeypatch)
-    assert len(contract["kinds"]) == 44
+    assert len(contract["kinds"]) == 45
     assert set(contract["kinds"]) == set(items)
     application_contract = json.loads((REPO_ROOT / "contracts/change-applications.json").read_text(encoding="utf-8"))
     application_proposals = {
@@ -2645,10 +2645,12 @@ def test_t7_plan_node_move_names_missing_id_and_keeps_same_group_order(seeded: P
     deps = agent_module.AgentDeps(work=load_work(seeded), now_time_id="t3", focus={}, package=str(seeded), thread_id="t7-plan-id", round_id="t7-plan-id")
     context = cast(Any, SimpleNamespace(deps=deps))
     missing_id = agent_module.propose_plan_node_tool(context, "move", None, None, None, None, None, None, "r")
-    moved = agent_module.propose_plan_node_tool(context, "move", "n6", None, None, "n3", None, None, "r")
+    # ~~排在 n3 后面~~：样例书里 n6 本来就排在 n3 后面，10-07 起「挪完和现在一样」提之前就打回。
+    moved = agent_module.propose_plan_node_tool(context, "move", "n6", None, None, "n1", None, None, "r")
     assert missing_id["message"] == "移动计划节点必须提供 id"
     assert moved["item"]["kind"] == "plan.node.move"
-    assert moved["item"]["payload"]["after_id"] == "n3"
+    # 同一层换先后也记成落点三格（作者 10-07 起 `plan.node.move` 新记的总带），线、上级就是它现在的。
+    assert moved["item"]["payload"] == {"line_id": "l1", "parent_id": None, "after_id": "n1"}
 
 
 def test_t7_plan_node_edit_body_uses_merged_route(seeded: Path) -> None:
