@@ -30,9 +30,11 @@ const LANDING_TOP = 72;
  * ~~字号行距是从正文那块**照抄**的（`font-serif text-[20px] leading-[2.15]`、`max-w-[760px]`、写死的底色墨色）~~——照抄的是
  * 「字」面板出现之前的那一份，作者调过的哪一样都不跟。颜色则仍旧走 `markClass`，全仓只有 `diff.ts` 一处写它。
  *
- * **按段排**（作者 2026-10-06：「diff预览中，如果当前段修改交错程度较高，则之前显示为先红删一段再绿加一段的形式。」）：先按段对齐、
- * 再在改过的段里逐字比（`diffText`），一段一段判（`diffParagraphs`）——改得碎的那一段整段原文（红、删除线）在上、改后（绿）在下，
- * 中间隔一道段距；别的段照旧逐字。~~整章一份 `diffChars`~~：过 4000² 整章放弃，作者那本书大半的章一进预览就是整章红删、整章绿增。
+ * **按段、按句排**（作者 2026-10-06：「diff预览中，如果当前段修改交错程度较高，则之前显示为先红删一段再绿加一段的形式。」；10-07：
+ * 「只有一小块改得很碎 可以这一小块（如当前句）先红后绿。」）：先按段对齐、再在改过的段里逐字比（`diffText`），改过的段再按句判
+ * （`diffParagraphs`）——改得碎的那一句（挨着的几句并成一块）原文（红、删除线）紧跟改后（绿）、就地在段里；整段每一句都碎时整段原文
+ * 在上、改后在下、中间隔一道段距；别的照旧逐字。~~整章一份 `diffChars`~~：过 4000² 整章放弃，作者那本书大半的章一进预览就是整章红删、
+ * 整章绿增。
  */
 export function PreviewManuscript({
   before,
@@ -121,11 +123,14 @@ export function PreviewManuscript({
         >
           {parts.map((part, index) => (
             <Fragment key={index}>
-              {/* 「原文」与「改后」之间隔一道段距：和正文段与段之间同一份（`manuscriptLook` 的 `--paragraph-gap`）。 */}
-              {part.side === "after" && <StackGap height="var(--paragraph-gap)" />}
+              {/*
+                整段对照时「原文」与「改后」之间隔一道段距：和正文段与段之间同一份（`manuscriptLook` 的 `--paragraph-gap`）。段里那几句
+                先红后绿不隔：原句紧跟改后那一句，就地在这一段的文字流里（作者 10-07）。
+              */}
+              {part.side === "after" && part.block && <StackGap height="var(--paragraph-gap)" />}
               <span
                 ref={index === firstMark ? firstMarkRef : undefined}
-                {...stackedSideProps(part.side)}
+                {...stackedSideProps(part)}
                 data-faint={faint && part.kind !== "same" ? "" : undefined}
                 data-diff={part.kind === "same" ? undefined : part.kind}
                 className={markClass(part.kind, faint)}

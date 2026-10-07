@@ -212,9 +212,10 @@ const position = () => capsule().querySelector("span.tabular-nums")?.textContent
  */
 const pendingHeads = () =>
   within(sidebar()).getAllByRole("button", { name: "第3章 青绫纸" });
-/** 第 2 条改的那一段的原文（「浆色也对不上」所在那一段）。 */
-const LETTER_PARAGRAPH =
-  "信是用旧年的青绫纸封的。这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。他本不该认得，可三年前他在北衙抄档时摸过同样的一批。";
+/**
+ * 第 2 条改的那一句的原文（「浆色也对不上」所在那一句；~~那一整段~~——作者 10-07 起只有改得碎的那一句先红后绿，同一段前后两句没动）。
+ */
+const LETTER_SENTENCE = "这种纸只在北衙内库里有，外面仿得再像，浆色也对不上。";
 /** 正文预览上被划掉的那几截（红删）。 */
 const struck = () =>
   [...(screen.queryByLabelText("正文预览")?.querySelectorAll(".line-through") ?? [])].map(
@@ -273,10 +274,10 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     // 画的是它自己记下的前后两版，淡一档；照样锁着（画的是预览，不是编辑器）。
     expect(screen.getByLabelText("正文预览").querySelector("[data-faint]")).not.toBeNull();
     /*
-      划掉的是它自己那一段，不是别处。~~逐字比：「对」「上」两截~~——「也对不上」→「怎么也仿不出来」三处改动、夹缝各一个字，按段判是
-      上下对照（作者 10-06）：划掉的是那一整段原文（淡一档），下面跟着改后那一段。
+      划掉的是它自己那一句，不是别处。~~逐字比：「对」「上」两截~~——「也对不上」→「怎么也仿不出来」三处改动、夹缝各一个字，这一句判
+      先红后绿：~~划掉的是那一整段原文~~（按段判，作者 10-06）作者 10-07 起按句判，划掉的是那一句原句（淡一档），紧跟着改后那一句。
     */
-    expect(struck()).toEqual([LETTER_PARAGRAPH]);
+    expect(struck()).toEqual([LETTER_SENTENCE]);
     expect(session().liveLocked).toBe(true);
     expect(session().liveFormalPlace).toBeNull();
   });
@@ -298,7 +299,7 @@ describe("live 预览 · 这一次的队列：进入时算一次，处理过的�
     // 第 2 条的位置没挪（它在第 3 条前面），只有底变了：底里得有刚应用的那一句。
     expect(screen.getByLabelText("正文预览")).toHaveTextContent("南边坊里有火光");
     expect(session().changePreview?.base).toContain("南边坊里有火光");
-    expect(struck()).toEqual([LETTER_PARAGRAPH]);
+    expect(struck()).toEqual([LETTER_SENTENCE]);
   });
 
   it("胶囊上放弃：开的是同一个理由框，写的那句送到后端；跳到下一条待处理的；那一条留在原位、标「已拒绝」（~~已放弃~~）、不画不锁", async () => {

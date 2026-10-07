@@ -384,30 +384,37 @@ function sameParagraph(a: string, b: string): boolean {
 /**
  * 一段的 diff 和它的摆法。
  *
- * 作者 2026-10-06：「diff预览中，如果当前段修改交错程度较高，则之前显示为先红删一段再绿加一段的形式。」——**按段判**：一段里删和增
- * 交错得太碎，这一段整段画成原文（红、删除线）在上、改后（绿）在下；不碎的段照旧逐字；纯追加、纯删除照旧逐字。
+ * ~~按段判~~（作者 2026-10-06：「diff预览中，如果当前段修改交错程度较高，则之前显示为先红删一段再绿加一段的形式。」）**→ 按句判**
+ * （作者 2026-10-07：「只有一小块改得很碎 可以这一小块（如当前句）先红后绿。」）：一段很长、只有一句改得碎，整段先红后绿要读的人在
+ * 两大段里自己找那一处；现在只有那一句（挨着的几句并成一块）先红后绿、就地在段落的文字流里，别的句逐字。**整段每一句都碎**（并成的
+ * 那一块就是整段）时照旧整段原文在上、改后在下。纯追加、纯删除照旧逐字。
  */
 export type DiffParagraph = {
   /** 这一段的逐字 diff。不含它后面那个没动的换行（`breakAfter`）；整段加上 / 整段删掉的那一段，它自己那个换行在这里面。 */
   readonly parts: readonly DiffPart[];
-  /** 判据就是改动卡那一个（`diffLayout`），阈值一个不另起；只是吃的是这一段，不是整篇。 */
+  /** `stacked`：整段先红后绿（每一句都碎）。别的都是 `inline`——段里碎的那几句（如果有）在 `runs` 里。 */
   readonly layout: DiffLayout;
+  /**
+   * 段里一截一截怎么摆，按先后：逐字的一串片段（`inline`），或者改得碎、挨着的那几句并成的一块（`stacked`：原文紧跟改后）。没有碎的
+   * 句就是整段一截逐字（`parts` 原样）；整段都碎就是整段一截对照。
+   */
+  readonly runs: readonly DiffRun[];
   /** 后面跟着一个没动的换行：原文、改后都在这里换行。 */
   readonly breakAfter: boolean;
 };
 
+/** 段里的一截：`parts` 是这一截的逐字 diff；`layout` 是逐字摆，还是原文（红、删除线）紧跟改后（绿）。 */
+export type DiffRun = { readonly layout: DiffLayout; readonly parts: readonly DiffPart[] };
+
 /**
- * 把一份 diff 切成段，一段一段判逐字还是上下对照。
+ * 把一份 diff 切成段，一段一段排。
  *
  * 段的界线有两种：
  * - **没动的换行**：原文、改后都在这里换行，两边的段是对得上的一对（`diffText` 先按段对齐过，改过的段就落在自己那一截里）；
  * - **整段加上 / 整段删掉的那一段的换行**：从段首起一个字都是加上的（或删掉的），到它自己那个换行为止，单独成一段——它和后面那一段
- *   没有对应关系，并在一起判，后面那一段的一处小改会跟着它一起被翻成对照。
+ *   没有对应关系，并在一起排，后面那一段会跟着它一起切句、对齐。
  *
- * 别处加上的、删掉的换行不切：拆一段、并一段的那一处，原文的一段和改后的两段是同一截。
- *
- * 判据对单段照用：`diffLayout` 问的是「这一截里删和增挤得多密、改掉了多少」，一截是一段还是一篇，问法一样；而按段问，别的段里没动的
- * 那几百字不再把这一段的「改掉了一半以上」稀释掉，也不再把这一段的几处改动和别的段的改动算成一串。
+ * 别处加上的、删掉的换行不切：拆一段、并一段的那一处，原文的一段和改后的两段是同一截。每一段怎么摆见 `paragraphOf`。
  */
 export function diffParagraphs(parts: readonly DiffPart[]): DiffParagraph[] {
   const paragraphs: DiffParagraph[] = [];
@@ -419,7 +426,7 @@ export function diffParagraphs(parts: readonly DiffPart[]): DiffParagraph[] {
     else current.push({ text, kind });
   };
   const close = (breakAfter: boolean) => {
-    paragraphs.push({ parts: current, layout: diffLayout(current), breakAfter });
+    paragraphs.push(paragraphOf(current, breakAfter));
     current = [];
   };
   for (const part of parts) {
@@ -440,14 +447,173 @@ export function diffParagraphs(parts: readonly DiffPart[]): DiffParagraph[] {
   return paragraphs;
 }
 
+/**
+ * 一段怎么摆。**只有既删又增的段才切句、对齐**（没动的、纯加、纯删只有一种颜色，逐字就读得下去——同 `diffLayout` 那一条）：
+ *
+ * 1. 原文、改后各按句切（`splitSentences`），按句做一次 LCS（同段那一层，`alignParagraphs`）：一个字没动的句照原样；
+ * 2. 对不上的那几句配成一对一对（`changedPairs`），**每一对单独用 `diffLayout` 判**——阈值一个不另起：碎的那一对先红后绿，
+ *    不碎的逐字；纯加、纯删的句只有一种颜色，逐字；
+ * 3. 挨着的几对都碎就并成一块：先整块原文、再整块改后，不红绿红绿地交替；
+ * 4. 并成的那一块就是整段（每一句都碎）：整段对照，照按段判那时候的样子。一句都不碎：整段逐字，片段就是 `parts` 原样。
+ */
+function paragraphOf(parts: readonly DiffPart[], breakAfter: boolean): DiffParagraph {
+  const whole = (layout: DiffLayout): DiffParagraph => ({ parts, layout, runs: [{ layout, parts }], breakAfter });
+  if (!parts.some((part) => part.kind === "removed") || !parts.some((part) => part.kind === "added")) return whole("inline");
+  const runs = sentenceRuns(sideOf(parts, "removed"), sideOf(parts, "added"));
+  if (runs.length === 1 && runs[0].layout === "stacked") return whole("stacked");
+  if (runs.every((run) => run.layout === "inline")) return whole("inline");
+  return { parts, layout: "inline", runs, breakAfter };
+}
+
+/** 一段改过的话按句排出来的那几截（`paragraphOf` 第 1–3 步）：相邻同一种摆法的并成一截。 */
+function sentenceRuns(before: string, after: string): DiffRun[] {
+  const runs: DiffRun[] = [];
+  const push = (layout: DiffLayout, parts: readonly DiffPart[]) => {
+    const last = runs[runs.length - 1];
+    if (last === undefined || last.layout !== layout) runs.push({ layout, parts });
+    else runs[runs.length - 1] = { layout, parts: joinParts(last.parts, parts) };
+  };
+  for (const run of alignParagraphs(splitSentences(before), splitSentences(after))) {
+    if (run.paired) {
+      push("inline", [{ text: run.removed[0], kind: "same" }]);
+      continue;
+    }
+    for (const [one, other] of changedPairs(run.removed, run.added)) {
+      const parts = diffChars(one, other);
+      push(diffLayout(parts), parts);
+    }
+  }
+  return runs;
+}
+
+/** 两串片段接起来，接缝那两片同一种就并成一片。 */
+function joinParts(head: readonly DiffPart[], tail: readonly DiffPart[]): DiffPart[] {
+  const last = head[head.length - 1];
+  const first = tail[0];
+  if (last === undefined || first === undefined || last.kind !== first.kind) return [...head, ...tail];
+  return [...head.slice(0, -1), { text: last.text + first.text, kind: last.kind }, ...tail.slice(1)];
+}
+
+/**
+ * 对不上的那几句怎么配对（`paragraphOf` 第 2 步）：
+ *
+ * 1. 整截连起来逐字比读得下去（`diffLayout` 判逐字）：整截一对——同段那一层的 `diffChangedParagraphs`；拆一句、并两句，连起来比才是
+ *    改了一个标点。一边是空的（纯加、纯删）也落在这一条；
+ * 2. 否则**按句配对**：一对句子的分数是两句共有的字数（逐字 LCS 的长度），挑总分最高的那一种配法，配不上的句就是整句新加 / 整句删掉
+ *    （`alignSentences`）。段那一层到这里是整截连起来比——按句也这么做，紧挨着改碎那一句插进来的一句新句、删掉的一句旧句会被并进
+ *    那一块红绿里，读的人分不出哪一句是新加的。~~按 `sameParagraph`（像不像）一句一句往下配~~：作者 09-14 那个反例的一对就不「像」
+ *    （头尾一样的不到一半、相邻两字的组合对得上的不到一半），配错了。
+ *
+ * 一截里句子太多（两边句数乘起来过 `SENTENCE_PAIRS_TOO_MANY`）就不配了，整截一对：整段整段重写的那种，配出来也是一整块红绿。
+ */
+function changedPairs(removed: readonly string[], added: readonly string[]): (readonly [string, string])[] {
+  const joined = [removed.join(""), added.join("")] as const;
+  if (diffLayout(diffChars(...joined)) === "inline" || removed.length * added.length > SENTENCE_PAIRS_TOO_MANY) return [joined];
+  return alignSentences(removed, added);
+}
+
+/** 按句配对那一张表的格数上限（约二十句对二十句）：每一格要逐字比一对句子。 */
+const SENTENCE_PAIRS_TOO_MANY = 400;
+
+/** 两串句子配对：同 `alignParagraphs` 的 LCS，只是一对的分数不是「一字不差得 1」，是两句共有的字数。平手先配对。 */
+function alignSentences(removed: readonly string[], added: readonly string[]): (readonly [string, string])[] {
+  const width = added.length + 1;
+  const common = removed.map((one) => added.map((other) => commonChars(one, other)));
+  // best[i * width + j] = removed[i:] 与 added[j:] 配对能共有的最多字数
+  const best = new Uint32Array((removed.length + 1) * width);
+  for (let i = removed.length - 1; i >= 0; i -= 1) {
+    for (let j = added.length - 1; j >= 0; j -= 1) {
+      const at = i * width + j;
+      best[at] = Math.max(best[(i + 1) * width + j + 1] + common[i][j], best[(i + 1) * width + j], best[at + 1]);
+    }
+  }
+  const pairs: (readonly [string, string])[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < removed.length && j < added.length) {
+    const at = i * width + j;
+    if (best[at] === best[(i + 1) * width + j + 1] + common[i][j]) pairs.push([removed[i++], added[j++]]);
+    else if (best[at] === best[(i + 1) * width + j]) pairs.push([removed[i++], ""]);
+    else pairs.push(["", added[j++]]);
+  }
+  while (i < removed.length) pairs.push([removed[i++], ""]);
+  while (j < added.length) pairs.push(["", added[j++]]);
+  return pairs;
+}
+
+/** 两句共有几个字：逐字 LCS 的长度（按码点）。 */
+function commonChars(a: string, b: string): number {
+  const x = [...a];
+  const y = [...b];
+  let previous = new Uint32Array(y.length + 1);
+  let current = new Uint32Array(y.length + 1);
+  for (let i = 1; i <= x.length; i += 1) {
+    for (let j = 1; j <= y.length; j += 1) {
+      current[j] = x[i - 1] === y[j - 1] ? previous[j - 1] + 1 : Math.max(previous[j], current[j - 1]);
+    }
+    [previous, current] = [current, previous];
+  }
+  return previous[y.length];
+}
+
+/** 句末标点：连着的几个算一个（「……」「！？」）。半角的「!」「?」同 `PEEK_SENTENCE_ENDS`。 */
+const SENTENCE_ENDS = new Set(["。", "！", "？", "…", "!", "?"]);
+/** 紧跟在句末标点后面的收尾引号 / 括号，归前一句：「走。」那个「」」是「走。」这一句的，不是下一句的开头。 */
+const SENTENCE_CLOSERS = new Set(["」", "』", "”", "’", "）", ")", "】", "〕", "〉", "》"]);
+
+/**
+ * 按句切开，每一句带着它的句末标点和收尾引号，接回去一字不差（CONTROL 10-07 定的切法）：
+ *
+ * - 句末标点「。！？…」，连着的算一个；紧跟着的收尾引号 / 括号（」』”’）)】等）归前一句；
+ * - 段尾没有句末标点的那一截也算一句；
+ * - 换行自成一截（切的是改过的那一段，里面的换行只会是加上 / 删掉的那一个：拆一段、并一段）。
+ *
+ * 按码点走，不切坏生僻字。
+ */
+export function splitSentences(text: string): string[] {
+  const sentences: string[] = [];
+  const chars = [...text];
+  let current = "";
+  const close = () => {
+    if (current !== "") sentences.push(current);
+    current = "";
+  };
+  let at = 0;
+  while (at < chars.length) {
+    const char = chars[at];
+    at += 1;
+    if (char === "\n") {
+      close();
+      sentences.push(char);
+      continue;
+    }
+    current += char;
+    if (!SENTENCE_ENDS.has(char)) continue;
+    while (at < chars.length && SENTENCE_ENDS.has(chars[at])) current += chars[at++];
+    while (at < chars.length && SENTENCE_CLOSERS.has(chars[at])) current += chars[at++];
+    close();
+  }
+  close();
+  return sentences;
+}
+
 /** 上下对照那一段的哪一块：原文（红、删除线）或改后（绿）。 */
 export type StackedSide = "before" | "after";
 
 /**
- * 屏幕上排出来的一块字。逐字那几段照原样一段一块（`side` 为 `null`）；上下对照那一段拆成「原文」一整块（`removed`、
- * `side: "before"`）和紧跟着的「改后」一整块（`added`、`side: "after"`），中间那道间距由画的那一头加。
+ * 屏幕上排出来的一块字。逐字那几截照原样一段一块（`side` 为 `null`）；先红后绿的那一截拆成「原文」一整块（`removed`、
+ * `side: "before"`）和紧跟着的「改后」一整块（`added`、`side: "after"`）。
  */
-export type LaidPart = { readonly text: string; readonly kind: DiffPart["kind"]; readonly side: StackedSide | null };
+export type LaidPart = {
+  readonly text: string;
+  readonly kind: DiffPart["kind"];
+  readonly side: StackedSide | null;
+  /**
+   * 先红后绿的这一块是整段（`true`：原文一整段在上、改后一整段在下，中间那道间距由画的那一头加）还是段里那几句（`false`：就地在
+   * 文字流里，原句紧跟改后那一句，不另起一行）。逐字的片段是 `false`。
+   */
+  readonly block: boolean;
+};
 
 /** 一段的原文（没动的 + 删掉的）或改后（没动的 + 加上的）。 */
 function sideOf(parts: readonly DiffPart[], keep: "removed" | "added"): string {
@@ -466,15 +632,18 @@ export function laidParts(paragraphs: readonly DiffParagraph[]): LaidPart[] {
   const push = (text: string, kind: DiffPart["kind"]) => {
     if (text === "") return;
     const last = laid[laid.length - 1];
-    if (last && last.side === null && last.kind === kind) laid[laid.length - 1] = { text: last.text + text, kind, side: null };
-    else laid.push({ text, kind, side: null });
+    if (last && last.side === null && last.kind === kind) laid[laid.length - 1] = { ...last, text: last.text + text };
+    else laid.push({ text, kind, side: null, block: false });
   };
   for (const paragraph of paragraphs) {
-    if (paragraph.layout === "stacked") {
-      laid.push({ text: sideOf(paragraph.parts, "removed"), kind: "removed", side: "before" });
-      laid.push({ text: sideOf(paragraph.parts, "added"), kind: "added", side: "after" });
-    } else {
-      paragraph.parts.forEach((part) => push(part.text, part.kind));
+    const block = paragraph.layout === "stacked";
+    for (const run of paragraph.runs) {
+      if (run.layout === "stacked") {
+        laid.push({ text: sideOf(run.parts, "removed"), kind: "removed", side: "before", block });
+        laid.push({ text: sideOf(run.parts, "added"), kind: "added", side: "after", block });
+      } else {
+        run.parts.forEach((part) => push(part.text, part.kind));
+      }
     }
     if (paragraph.breakAfter) push("\n", "same");
   }
@@ -482,9 +651,9 @@ export function laidParts(paragraphs: readonly DiffParagraph[]): LaidPart[] {
 }
 
 /**
- * 只露一两行的预览（列表那一行的章纲 / 摘要预览，`LiveValuePreview`）吃的那一串：上下对照的那一段只留改后（没动的 + 加上的），
- * 同协作栏卡上收着的两行（`proposalFaces.tsx` 的 `peekOf`，`fead9a8`）——两行里先红一整段，改后那一段就被行数限制剪没了，作者看到的
- * 只有「这段要删」。逐字的段照旧。
+ * 只露一两行的预览（列表那一行的章纲 / 摘要预览，`LiveValuePreview`）吃的那一串：先红后绿的那一截只留改后（没动的 + 加上的），
+ * 同协作栏卡上收着的两行（`proposalFaces.tsx` 的 `peekOf`，`fead9a8`）——两行里先红一整截，改后那一截就被行数限制剪没了，作者看到的
+ * 只有「这里要删」。逐字的照旧。
  */
 export function peekParts(paragraphs: readonly DiffParagraph[]): DiffPart[] {
   const parts: DiffPart[] = [];
@@ -495,9 +664,11 @@ export function peekParts(paragraphs: readonly DiffParagraph[]): DiffPart[] {
     else parts.push({ text, kind });
   };
   for (const paragraph of paragraphs) {
-    for (const part of paragraph.parts) {
-      if (paragraph.layout === "stacked" && part.kind === "removed") continue;
-      push(part.text, part.kind);
+    for (const run of paragraph.runs) {
+      for (const part of run.parts) {
+        if (run.layout === "stacked" && part.kind === "removed") continue;
+        push(part.text, part.kind);
+      }
     }
     if (paragraph.breakAfter) push("\n", "same");
   }

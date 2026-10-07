@@ -242,8 +242,8 @@ export function liveChangedLabel(mark: (LiveRowMark & LiveFaint) | undefined, sh
  *   一个像素都不变。
  * - 按 `subject` 认这一条（`liveValueOf`）：侧栏那一条说的是别的章 / 节点时这一格不画。
  * - `oneLine`：外面那一层只露一行（计划页左栏节点那一行）——窗口收得更窄（`PEEK_FOLD_AFTER_ONE_LINE`），不然改动整个落到第二行、被剪掉。
- * - **按段判**（作者 10-06）：改得碎的那一段只摆改后、加上的字标绿（`peekParts`，同协作栏卡上收着的两行）——一两行里先摆一整段红，
- *   改后那一段就被行数限制剪没了。别的段照旧逐字。
+ * - **按段、按句判**（作者 10-06、10-07）：改得碎的那一句（挨着的几句并成一块；整段都碎就是整段）只摆改后、加上的字标绿（`peekParts`，
+ *   同协作栏卡上收着的两行）——一两行里先摆一整截红，改后那一截就被行数限制剪没了。别的照旧逐字。
  */
 export function LiveValuePreview({ subject, oneLine = false, children }: { subject: string; oneLine?: boolean; children: ReactNode }) {
   const session = useSession();
@@ -319,8 +319,8 @@ export function LiveCell({
 /**
  * 一格字的 diff。
  *
- * - **长字段**（缺省：详情那一框的正文 / 摘要、设定卡描述、时间点描述……）**按段排**（`ParagraphDiff`，作者 10-06）：改得碎的那一段
- *   原文（红、删除线）在上、改后（绿）在下，别的段逐字。
+ * - **长字段**（缺省：详情那一框的正文 / 摘要、设定卡描述、时间点描述……）**按段、按句排**（`ParagraphDiff`，作者 10-06、10-07）：改得碎的
+ *   那一句（挨着的几句并成一块）原句（红、删除线）紧跟改后（绿）、就地在段里；整段每一句都碎时整段原文在上、改后在下；别的逐字。
  * - **`oneLine`**：一行的格（名字、何时参考、登场退场、行上那几格）只画逐字。一行字长不到要上下对照那一步（`LiveName` 头上），而行上
  *   那几格外面是 `line-clamp-1` / `truncate`，拆成上下两行，改后那一行就被剪掉了。
  */

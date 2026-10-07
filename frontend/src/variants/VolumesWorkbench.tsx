@@ -30,8 +30,8 @@ import { OutlineBeats } from "./OutlineBeats";
 
 /**
  * 总览里那一行的章纲 / 卷纲换成 diff（提议卡 fe-newkinds）：live 正看着这一篇纲的修改、作者又缩小回了总览（这一次 live 里不再拽回
- * 单编），那一行照样画红删绿增——和单编里那一份（`PreviewManuscript`）同一套颜色（`diff.ts` 的 `markClass`）、同一个分法：按段排，
- * 改得碎的那一段上下对照（`ParagraphDiff`，作者 10-06）。
+ * 单编），那一行照样画红删绿增——和单编里那一份（`PreviewManuscript`）同一套颜色（`diff.ts` 的 `markClass`）、同一个分法：按段、按句排，
+ * 改得碎的那一句先红后绿、整段都碎才整段上下对照（`ParagraphDiff`，作者 10-06、10-07）。
  *
  * **整块换掉那个框，不是盖一层**，理由同 `PreviewManuscript` 抬头；也就打不进字——预览里敲的字没有地方接得住，派单要的是
  * 「章纲编辑锁住」。

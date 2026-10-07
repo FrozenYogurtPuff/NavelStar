@@ -12,6 +12,7 @@ import {
   longChangeSummary,
   PEEK_FOLD_AFTER_ONE_LINE,
   previewPieces,
+  splitSentences,
   STACK_CHANGED_RATIO,
   STACK_HUNKS_ALWAYS,
   STACK_MAX_AVG_GAP,
@@ -423,17 +424,19 @@ describe("一行预览的窗口", () => {
 });
 
 /*
- * 按段（作者 2026-10-06：「diff预览中，如果当前段修改交错程度较高，则之前显示为先红删一段再绿加一段的形式。」）。
+ * 按段（作者 2026-10-06：「diff预览中，如果当前段修改交错程度较高，则之前显示为先红删一段再绿加一段的形式。」）、按句（10-07：
+ * 「只有一小块改得很碎 可以这一小块（如当前句）先红后绿。」）。
  *
- * 一篇四段：第一段没动、第二段只换一个词、第三段是作者 09-14 那个反例、第四段纯追加一大截。按段判是「逐字、逐字、对照、逐字」；整篇
- * 判一次是七处改动、一个答案，四段同一个样子——那一条变异（「不按段判、整篇判一次」）要红在这里。
+ * 一篇四段：第一段没动、第二段只换一个词、第三段第二句是作者 09-14 那个反例（第一句没动）、第四段纯追加一大截。按句判是「逐字、
+ * 逐字、第三段只有第二句先红后绿、逐字」；整篇判一次是七处改动、一个答案，四段同一个样子；整段判一次第三段是整段对照。
  */
-describe("按段：一段一段判逐字还是上下对照", () => {
+describe("按段：一段一段排，段里改得碎的那一句先红后绿", () => {
   const P1 = "雨落到第三更才停。沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。";
   const P2_BEFORE = "伍长应声下去。廊下只剩雨后的滴水和远处隐约的铜铃声。";
   const P2_AFTER = "伍长应声退下。廊下只剩雨后的滴水和远处隐约的铜铃声。";
-  const P3_BEFORE = "巡夜司不查文官私信。这是北衙与南衙心照谁都不宣的界限。";
-  const P3_AFTER = "巡夜司不查文官私信。这是两衙之间谁都不提的那条线。";
+  const P3_HEAD = "巡夜司不查文官私信。";
+  const P3_BEFORE = `${P3_HEAD}这是北衙与南衙心照谁都不宣的界限。`;
+  const P3_AFTER = `${P3_HEAD}这是两衙之间谁都不提的那条线。`;
   const P4_BEFORE = "他点头。";
   const P4_AFTER = "他点头，转身走进了雨里，再也没有回头看一眼。";
   const BEFORE = [P1, P2_BEFORE, P3_BEFORE, P4_BEFORE].join("\n");
@@ -445,41 +448,52 @@ describe("按段：一段一段判逐字还是上下对照", () => {
       .map((part) => part.text)
       .join("");
 
-  it("改得碎的那一段对照，只换一个词的逐字，纯追加的逐字，没动的逐字", () => {
+  it("改得碎的只有第三段第二句；只换一个词的逐字，纯追加的逐字，没动的逐字", () => {
     const paragraphs = diffParagraphs(diffText(BEFORE, AFTER));
-    expect(paragraphs.map((one) => one.layout)).toEqual(["inline", "inline", "stacked", "inline"]);
+    expect(paragraphs.map((one) => one.layout)).toEqual(["inline", "inline", "inline", "inline"]);
+    expect(paragraphs.map((one) => one.runs.map((run) => run.layout))).toEqual([
+      ["inline"],
+      ["inline"],
+      ["inline", "stacked"],
+      ["inline"],
+    ]);
     // 一段对一段：每一段的原文、改后就是那一段（段没有串）。
     expect(paragraphs.map((one) => sideText(one.parts, "removed"))).toEqual([P1, P2_BEFORE, P3_BEFORE, P4_BEFORE]);
     expect(paragraphs.map((one) => sideText(one.parts, "added"))).toEqual([P1, P2_AFTER, P3_AFTER, P4_AFTER]);
-    // 第三段里还是作者那个反例的形状：四处改动，夹缝「衙」「谁都不」「的」。
-    expect(diffShape(paragraphs[2].parts).gaps).toEqual([1, 3, 1]);
+    // 第三段：第一句没动，照原样；第二句还是作者那个反例的形状：四处改动，夹缝「衙」「谁都不」「的」。
+    const [kept, broken] = paragraphs[2].runs;
+    expect(kept.parts).toEqual([same(P3_HEAD)]);
+    expect(diffShape(broken.parts).gaps).toEqual([1, 3, 1]);
     // 第四段要是不先放过纯追加，判据二会把它翻成对照：加上的字超过一半。
     const appended = diffShape(paragraphs[3].parts);
     expect(appended.removed).toBe(0);
     expect(appended.changed).toBeGreaterThan(appended.total * STACK_CHANGED_RATIO);
   });
 
-  it("整篇判一次给不出这个答案：同一份 diff 整篇只有一个摆法", () => {
-    // 这一条不测产品，说明上面那一条为什么问得到「按段」：整篇一份的形状和第三段不是一回事。
+  it("整篇判一次、整段判一次都给不出这个答案", () => {
+    // 这一条不测产品，说明上面那一条为什么问得到「按句」：整篇一份的形状、第三段整段一份的形状，都不是第三段第二句那一份。
     const whole = diffShape(diffText(BEFORE, AFTER));
-    expect(whole.hunks).toBeGreaterThan(diffShape(diffParagraphs(diffText(BEFORE, AFTER))[2].parts).hunks);
+    const third = diffParagraphs(diffText(BEFORE, AFTER))[2];
+    expect(whole.hunks).toBeGreaterThan(diffShape(third.runs[1].parts).hunks);
+    expect(diffLayout(third.parts)).toBe("stacked"); // 按段判那时候：第三段整段对照
   });
 
-  it("排出来：对照那一段拆成原文一整块、改后一整块，紧挨着；别的段逐字，段与段之间一个没动的换行", () => {
+  it("排出来：第三段第一句逐字，第二句原句一整块紧跟改后一整块，就地在段里（不是整段那种）；段与段之间一个没动的换行", () => {
     const laid = laidParts(diffParagraphs(diffText(BEFORE, AFTER)));
     const before = laid.findIndex((part) => part.side === "before");
-    expect(laid[before]).toEqual({ text: P3_BEFORE, kind: "removed", side: "before" });
-    expect(laid[before + 1]).toEqual({ text: P3_AFTER, kind: "added", side: "after" });
+    expect(laid[before]).toEqual({ text: "这是北衙与南衙心照谁都不宣的界限。", kind: "removed", side: "before", block: false });
+    expect(laid[before + 1]).toEqual({ text: "这是两衙之间谁都不提的那条线。", kind: "added", side: "after", block: false });
     expect(laid.filter((part) => part.side !== null)).toHaveLength(2);
+    // 那一句前面紧挨着的是这一段没动的第一句，后面是段末那个没动的换行。
+    expect(laid[before - 1]).toMatchObject({ kind: "same", side: null, block: false });
+    expect(laid[before - 1].text.endsWith(`\n${P3_HEAD}`)).toBe(true);
+    expect(laid[before + 2].text.startsWith("\n")).toBe(true);
     // 逐字那几段照旧是一串片段：第二段那一处「下去 → 退下」还在，第四段加上的那一截还在。
     expect(laid.some((part) => part.side === null && part.kind === "removed" && part.text === "去")).toBe(true);
     expect(laid.some((part) => part.side === null && part.kind === "added" && part.text.startsWith("，转身"))).toBe(true);
-    // 对照那一段前后各一个没动的换行：前一段的末尾、后一段的开头。
-    expect(laid[before - 1].text.endsWith("\n")).toBe(true);
-    expect(laid[before + 2].text.startsWith("\n")).toBe(true);
   });
 
-  it("两行的预览：对照那一段只留改后、加上的字照标，删掉的一个字都不在", () => {
+  it("两行的预览：先红后绿那一句只留改后、加上的字照标，删掉的一个字都不在", () => {
     const peek = peekParts(diffParagraphs(diffText(BEFORE, AFTER)));
     expect(sideText(peek, "added")).toBe(AFTER);
     const removedText = peek.filter((part) => part.kind === "removed").map((part) => part.text);
@@ -494,6 +508,174 @@ describe("按段：一段一段判逐字还是上下对照", () => {
       { text: "沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。", kind: "same" },
     ]);
     expect(diffParagraphs(parts).map((one) => one.layout)).toEqual(["inline"]);
+  });
+});
+
+/*
+ * 按句（作者 2026-10-07：「只有一小块改得很碎 可以这一小块（如当前句）先红后绿。」）。一句一句用的都是改动卡那一套判据（`diffLayout`），
+ * 碎的两对句子：作者 09-14 那个反例，和「夜漏尽，街使巡行。」→「夜尽时，街使巡城。」（三处改动、夹缝 1 字和 4 字，平均不到 4）。
+ */
+describe("按句：只有改得碎的那一句（挨着的几句并成一块）先红后绿", () => {
+  const CALM = "雨落到第三更才停。";
+  const ONE_WORD = ["伍长应声下去。", "伍长应声退下。"] as const;
+  const BROKEN = ["这是北衙与南衙心照谁都不宣的界限。", "这是两衙之间谁都不提的那条线。"] as const;
+  const BROKEN_TOO = ["夜漏尽，街使巡行。", "夜尽时，街使巡城。"] as const;
+  const TAIL = "他点头，转身走进了雨里。";
+
+  const stackedSides = (before: string, after: string) =>
+    laidParts(diffParagraphs(diffText(before, after)))
+      .filter((part) => part.side !== null)
+      .map((part) => [part.side, part.text, part.block]);
+
+  it("两对碎句各自先判一遍：确实都碎（不碎的那一对逐字）", () => {
+    expect(diffLayout(diffChars(...BROKEN))).toBe("stacked");
+    expect(diffLayout(diffChars(...BROKEN_TOO))).toBe("stacked");
+    expect(diffLayout(diffChars(...ONE_WORD))).toBe("inline");
+  });
+
+  it("长段里只有一句改得碎：只有那一句是「红整句 + 绿整句」，别的句逐字", () => {
+    const before = [CALM, ONE_WORD[0], BROKEN[0], TAIL].join("");
+    const after = [CALM, ONE_WORD[1], BROKEN[1], TAIL].join("");
+    expect(stackedSides(before, after)).toEqual([
+      ["before", BROKEN[0], false],
+      ["after", BROKEN[1], false],
+    ]);
+    const laid = laidParts(diffParagraphs(diffText(before, after)));
+    // 前面那一句只换一个词：逐字的一红一绿，不在那一块里；后面那一句没动。
+    expect(laid.filter((part) => part.side === null && part.kind !== "same").map((part) => part.text)).toEqual(["退", "去"]);
+    expect(laid[laid.length - 1]).toEqual({ text: TAIL, kind: "same", side: null, block: false });
+    expect(laid.map((part) => (part.kind === "added" ? "" : part.text)).join("")).toBe(before);
+    expect(laid.map((part) => (part.kind === "removed" ? "" : part.text)).join("")).toBe(after);
+  });
+
+  it("两句挨着都碎：合成一块——一段红（两句原文）、一段绿（两句改后），不红绿红绿地交替", () => {
+    const before = [CALM, BROKEN_TOO[0], BROKEN[0], TAIL].join("");
+    const after = [CALM, BROKEN_TOO[1], BROKEN[1], TAIL].join("");
+    expect(stackedSides(before, after)).toEqual([
+      ["before", BROKEN_TOO[0] + BROKEN[0], false],
+      ["after", BROKEN_TOO[1] + BROKEN[1], false],
+    ]);
+  });
+
+  it("两句碎、中间隔着一句没动的：各是一块，不并", () => {
+    const before = [BROKEN_TOO[0], CALM, BROKEN[0]].join("");
+    const after = [BROKEN_TOO[1], CALM, BROKEN[1]].join("");
+    expect(stackedSides(before, after)).toEqual([
+      ["before", BROKEN_TOO[0], false],
+      ["after", BROKEN_TOO[1], false],
+      ["before", BROKEN[0], false],
+      ["after", BROKEN[1], false],
+    ]);
+  });
+
+  it("整段每一句都碎（合成的那一块就是整段）：照旧整段原文在上、改后在下", () => {
+    const before = BROKEN_TOO[0] + BROKEN[0];
+    const after = BROKEN_TOO[1] + BROKEN[1];
+    const [paragraph] = diffParagraphs(diffText(`${CALM}\n${before}`, `${CALM}\n${after}`)).slice(1);
+    expect(paragraph.layout).toBe("stacked");
+    expect(stackedSides(`${CALM}\n${before}`, `${CALM}\n${after}`)).toEqual([
+      ["before", before, true],
+      ["after", after, true],
+    ]);
+    // 一句一段的也一样：那一句就是整段。
+    expect(stackedSides(BROKEN[0], BROKEN[1])).toEqual([
+      ["before", BROKEN[0], true],
+      ["after", BROKEN[1], true],
+    ]);
+  });
+
+  it("纯追加、纯删除的句：逐字（只有一种颜色），不进先红后绿那一块", () => {
+    const appended = diffParagraphs(diffText(CALM, CALM + TAIL));
+    expect(appended.map((one) => one.runs.map((run) => run.layout))).toEqual([["inline"]]);
+    const deleted = diffParagraphs(diffText(CALM + TAIL, CALM));
+    expect(deleted.map((one) => one.runs.map((run) => run.layout))).toEqual([["inline"]]);
+    // 段里另有一句碎：追加的那一句照旧逐字的绿，那一块只有碎的那一句。
+    const before = [CALM, BROKEN[0]].join("");
+    const after = [CALM, BROKEN[1], TAIL].join("");
+    expect(stackedSides(before, after)).toEqual([
+      ["before", BROKEN[0], false],
+      ["after", BROKEN[1], false],
+    ]);
+    expect(laidParts(diffParagraphs(diffText(before, after))).at(-1)).toEqual({ text: TAIL, kind: "added", side: null, block: false });
+  });
+
+  it("句子对齐：中间插一句新的、删掉一句旧的不错位——别的句照样对上，新句整句绿、旧句整句红", () => {
+    const NEW = "火光从南市那边一路烧过来。";
+    const OLD = "廊下只剩雨后的滴水。";
+    // 插在两句没动的中间、删掉两句没动中间的那一句：另一处那一句碎的照样只有它自己先红后绿。
+    const before = [CALM, OLD, TAIL, BROKEN[0]].join("");
+    const after = [CALM, TAIL, NEW, BROKEN[1]].join("");
+    expect(stackedSides(before, after)).toEqual([
+      ["before", BROKEN[0], false],
+      ["after", BROKEN[1], false],
+    ]);
+    const laid = laidParts(diffParagraphs(diffText(before, after)));
+    expect(laid.filter((part) => part.side === null && part.kind !== "same")).toEqual([
+      { text: OLD, kind: "removed", side: null, block: false },
+      { text: NEW, kind: "added", side: null, block: false },
+    ]);
+    expect(laid.filter((part) => part.kind === "same").map((part) => part.text)).toEqual([CALM, TAIL]);
+  });
+
+  it("句子对齐：新句紧挨着改碎的那一句插进来、旧句紧挨着它删掉，也不并进那一块", () => {
+    const NEW = "火光从南市那边一路烧过来。";
+    const OLD = "廊下只剩雨后的滴水。";
+    // 那一对碎句共有的字（「这是」「衙」「谁都不」「的」「。」）比和新句、旧句的都多：按句配对配得上它们俩。
+    expect(stackedSides([CALM, BROKEN[0], TAIL].join(""), [CALM, NEW, BROKEN[1], TAIL].join(""))).toEqual([
+      ["before", BROKEN[0], false],
+      ["after", BROKEN[1], false],
+    ]);
+    expect(stackedSides([CALM, OLD, BROKEN[0], TAIL].join(""), [CALM, BROKEN[1], TAIL].join(""))).toEqual([
+      ["before", BROKEN[0], false],
+      ["after", BROKEN[1], false],
+    ]);
+    const inserted = laidParts(diffParagraphs(diffText([CALM, BROKEN[0]].join(""), [CALM, BROKEN[1], NEW].join(""))));
+    expect(inserted.at(-1)).toEqual({ text: NEW, kind: "added", side: null, block: false });
+  });
+
+  it("整句换成一句毫不相干的：照改动卡那条判据（整句换掉 → 对照）先红后绿，挨着那一句碎就并成一块", () => {
+    const NEW = "火光从南市那边一路烧过来。";
+    const OLD = "廊下只剩雨后的滴水。";
+    expect(stackedSides([CALM, OLD, BROKEN[0]].join(""), [CALM, NEW, BROKEN[1]].join(""))).toEqual([
+      ["before", OLD + BROKEN[0], false],
+      ["after", NEW + BROKEN[1], false],
+    ]);
+  });
+
+  it("一句拆成两句（逗号改句号）：连起来比只是改了一个标点，逐字，不先红后绿", () => {
+    const before = `${CALM}沈砚站在巡夜司廊下，手里那封未拆的信已经被潮气浸透一角。`;
+    const after = `${CALM}沈砚站在巡夜司廊下。手里那封未拆的信已经被潮气浸透一角。`;
+    const [paragraph] = diffParagraphs(diffText(before, after));
+    expect(paragraph.runs.map((run) => run.layout)).toEqual(["inline"]);
+    expect(paragraph.parts.filter((part) => part.kind !== "same").map((part) => part.text)).toEqual(["，", "。"]);
+  });
+});
+
+describe("按句切（splitSentences）", () => {
+  it("句末标点连写的算一个：「……」「！？」「。。」", () => {
+    expect(splitSentences("他没动……她也没动。真的？！好。。走")).toEqual(["他没动……", "她也没动。", "真的？！", "好。。", "走"]);
+  });
+
+  it("收尾引号 / 括号归前一句，不是下一句的开头", () => {
+    expect(splitSentences("他喊：「走！」她没动。（这是第二回。）『好。』")).toEqual([
+      "他喊：「走！」",
+      "她没动。",
+      "（这是第二回。）",
+      "『好。』",
+    ]);
+    expect(splitSentences("“走。”他说。‘嗯？’【注。】")).toEqual(["“走。”", "他说。", "‘嗯？’", "【注。】"]);
+  });
+
+  it("段尾没有句末标点的那一截也算一句；换行自成一截；接回去一字不差", () => {
+    expect(splitSentences("雨停了。沈砚站在廊下")).toEqual(["雨停了。", "沈砚站在廊下"]);
+    expect(splitSentences("雨停了。\n沈砚站在廊下")).toEqual(["雨停了。", "\n", "沈砚站在廊下"]);
+    const text = "他喊：「走！！」她没动……\n好吧𠀀。尾巴";
+    expect(splitSentences(text).join("")).toBe(text);
+    expect(splitSentences("")).toEqual([]);
+  });
+
+  it("按码点切：生僻字不被切坏", () => {
+    expect(splitSentences("𠀀𠀁。𠀂")).toEqual(["𠀀𠀁。", "𠀂"]);
   });
 });
 

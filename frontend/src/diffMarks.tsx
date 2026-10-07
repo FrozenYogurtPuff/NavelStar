@@ -63,20 +63,26 @@ export function shownText(parts: readonly (DiffPart | LaidPart)[]): string {
 // ---------------------------------------------------------------------------
 
 /**
- * 上下对照那一段的两块各自挂的东西：读屏念得出「原文」「改后」（`role="group"` + 名字），`data-stacked` 给测试和 e2e 认。逐字那几段
- * 什么都不挂。
+ * 先红后绿那一截的两块各自挂的东西：读屏念得出「原文」「改后」（`role="group"` + 名字），`data-stacked` 给测试和 e2e 认，
+ * `data-stacked-scope` 说是整段那一种（上下两段）还是段里那几句（就地在文字流里，作者 10-07）。逐字那几截什么都不挂。
  */
-export function stackedSideProps(side: StackedSide | null): {
+export function stackedSideProps(part: Pick<LaidPart, "side" | "block">): {
   role?: "group";
   "aria-label"?: string;
   "data-stacked"?: StackedSide;
+  "data-stacked-scope"?: "paragraph" | "sentence";
 } {
-  if (side === null) return {};
-  return { role: "group", "aria-label": side === "before" ? "原文" : "改后", "data-stacked": side };
+  if (part.side === null) return {};
+  return {
+    role: "group",
+    "aria-label": part.side === "before" ? "原文" : "改后",
+    "data-stacked": part.side,
+    "data-stacked-scope": part.block ? "paragraph" : "sentence",
+  };
 }
 
 /**
- * 「原文」和「改后」两块之间那一道间距：块级、不含一个字、读屏不念。块级是为了不往 `pre-wrap` 那一串里塞换行——塞一个 `\n` 就要
+ * 整段对照时「原文」和「改后」两块之间那一道间距（段里那几句先红后绿不加：原句紧跟改后那一句）：块级、不含一个字、读屏不念。块级是为了不往 `pre-wrap` 那一串里塞换行——塞一个 `\n` 就要
  * 跟着算段距占位、算下标；一个块级的空 `<span>` 自己就把下一块推到新的一行上，首行缩进照样落在「改后」那一块的头一行上。
  *
  * `height` 由画的那一头给：正文预览给段距（`var(--paragraph-gap)`，`manuscriptLook` 的那一档），窄框给 `BOX_STACK_GAP`。
@@ -89,8 +95,9 @@ export function StackGap({ height }: { height: string }) {
 export const BOX_STACK_GAP = "0.375rem";
 
 /**
- * 一格长字段的 diff，按段排（`diffText` → `diffParagraphs` → `laidParts`）：改得碎的那一段原文（红、删除线）在上、改后（绿）在下，
- * 别的段逐字。外面那一层给 `whitespace-pre-wrap`（`markNewlines` 头上那条规矩）。
+ * 一格长字段的 diff，按段、按句排（`diffText` → `diffParagraphs` → `laidParts`）：改得碎的那一句（挨着的几句并成一块）原文（红、删除线）
+ * 紧跟改后（绿）、就地在段里；整段每一句都碎时整段原文在上、改后在下；别的逐字。外面那一层给 `whitespace-pre-wrap`（`markNewlines`
+ * 头上那条规矩）。
  *
  * 正文预览（`PreviewManuscript`）不走这一个：它还要在段与段之间插段距占位、给第一处改动挂滚动的钩子，排法是同一串 `laidParts`。
  */
@@ -100,9 +107,9 @@ export function ParagraphDiff({ before, after, faint = false }: { before: string
       {laidParts(diffParagraphs(diffText(before, after))).map((part, at) => (
         // 逐字 diff 的片段没有自己的 id，位置就是它的身份（同 `changeText.tsx`）。
         <Fragment key={at}>
-          {part.side === "after" && <StackGap height={BOX_STACK_GAP} />}
+          {part.side === "after" && part.block && <StackGap height={BOX_STACK_GAP} />}
           <span
-            {...stackedSideProps(part.side)}
+            {...stackedSideProps(part)}
             data-diff={part.kind === "same" ? undefined : part.kind}
             className={markClass(part.kind, faint)}
           >
