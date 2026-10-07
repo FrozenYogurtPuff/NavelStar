@@ -14,7 +14,7 @@ import {
   type ManuscriptNow,
   type Structure,
 } from "./manuscriptStructure";
-import { beatsInTextOrder, chapterSiblings, normalizeChapterTitle, planSiblings, timeSiblings, UNNAMED_CHAPTER } from "./model";
+import { beatsInTextOrder, chapterSiblings, normalizeChapterTitle, planAfterIdOf, planSiblings, timeSiblings, UNNAMED_CHAPTER } from "./model";
 import type {
   Chapter,
   Concept,
@@ -303,6 +303,8 @@ export type PlanNodeNow = {
    * 这一层不排序、不改。
    */
   textRefs: readonly TextRef[];
+  /** 它自己的对应时间（时间轴上一个时间点的 id；`null` = 没指定）。「改时间」那一类（`plan.node.fields`，作者 10-07）比它。 */
+  timePointId: string | null;
 };
 
 /** 一条关系现在的样子。**两端存的是概念卡的 id**，不是时刻、也不是计划节点。 */
@@ -401,8 +403,17 @@ export type ChangeApply =
       body: string;
     }
   | { to: "planNodeRemove"; id: string }
-  /** 同级挪动：`parentId` 不在里面——这一族的移动只改「排在谁后面」。 */
-  | { to: "planNodeMove"; id: string; afterId: string | null }
+  /**
+   * 挪一个节点连同整棵子树（作者 10-07：缩进、提级、挪到别的上级或别的线）。~~同级挪动：`parentId` 不在里面——这一族的移动只改「排在
+   * 谁后面」~~：新形状三格都带，跨层、跨线一笔（`POST /plan-nodes/{id}/move`）。**老提议**（payload 只有 `after_id`）照旧是同一条线、
+   * 同一个上级底下换先后——判定那一层把它现在那条线、那个上级填进来，接线层不再分两种。
+   */
+  | { to: "planNodeMove"; id: string; lineId: string; parentId: string | null; afterId: string | null }
+  /**
+   * 原地改一个计划节点的标题 / 对应时间（`plan.node.fields`，第 45 类，同 `card.fields` 的路子）。`patch` 原样是提议的 payload（只含
+   * 要改的那一格），撤回时是采纳记录的 `before`（同一组键）。`timePointId: null` 是「清掉」。
+   */
+  | { to: "planNodeFields"; id: string; patch: PlanNodeFieldsPatch }
   /** 关系新增。`id` 是提议里铸好的那个，理由和 `planNodeAdd` 一字不差。 */
   | {
       to: "relationAdd";
@@ -656,6 +667,19 @@ export type CardFieldsPatch = { cardType?: string; value?: string; description?:
 
 /** 上面那三个键，全文件一处说了算。 */
 const CARD_FIELDS_KEYS = ["cardType", "value", "description"] as const;
+
+/**
+ * 「原地改计划节点的几格」（`plan.node.fields`，作者 10-07）改得动的两格，键照提议 payload 和采纳记录（spec：`{title, timePointId}` 的
+ * 子集）。**都可缺**，缺的意思是「这一格不写」；`timePointId: null` 不是缺，是「把对应时间清掉」。一条提议只改一格（`set_title` 一条、
+ * `set_time` 一条），两格同在的形状这一层也收（spec 只说「至少一格」）。
+ */
+export type PlanNodeFieldsPatch = { title?: string; timePointId?: string | null };
+
+/**
+ * 计划树上一个位置：哪条线、哪个上级底下（`null` = 那条线的顶层）、排在哪个兄弟后面（`null` = 排第一个）。新形状的 `plan.node.move`
+ * 落点、`planNodeMove` 采纳记录两侧那一格都是它。
+ */
+export type PlanSpot = { lineId: string; parentId: string | null; afterId: string | null };
 
 /**
  * 折掉空白：连续空白并成一个空格，首尾去掉。**和后端 `" ".join(text.split())` 同一口径**
@@ -1953,25 +1977,50 @@ function mergePlanNodeRemove(
 }
 
 /**
- * `plan.node.move` —— 同层挪动，只改「排在谁后面」。
+ * `plan.node.move` 的 payload 说的是挪到哪儿（spec「提议形状」）：
  *
- * **读的是 `payload.after_id`，`target` 那一格一个字都不看。** 合同用例
- * `plan-node/move-keeps-after-id` 就是照着这一点摆的：它的 `target.after_id` 是一个
- * 故意写错的值。`target` 回答的是「挪哪一条」，`payload` 才是「挪到哪儿」；两格同名，
- * 抄错一格不会有任何东西报错，只是那一条挪到了别的地方。签名上因此拿不到 `target`
+ * - **新形状**三格总带（`line_id` / `parent_id` / `after_id`，后两格可以是 `null`）——缩进、提级、跨层、跨线都记成它，落点在记提议那一刻
+ *   就算好了；
+ * - **老形状**（迁移前记的）只有 `after_id`：同一条线、同一个上级底下换先后。
+ *
+ * **靠「payload 里有没有 `line_id` 这个键」分**（spec 原话），不靠值：一条新形状的提议 `line_id` 写坏了（不是字、空串）是形状不对，
+ * 不许退回老形状去读——那样它会被当成「原地换先后」悄悄采纳下去。新形状三格缺一格同样是形状不对。形状不对回 `null`。
+ */
+type PlanMoveIntent =
+  | ({ shape: "spot" } & PlanSpot)
+  | { shape: "legacy"; afterId: string | null };
+
+function planMoveIntent(payload: Record<string, unknown>): PlanMoveIntent | null {
+  if (!("line_id" in payload)) {
+    const afterId = idOrNull(payload, "after_id");
+    return afterId === undefined ? null : { shape: "legacy", afterId };
+  }
+  const lineId = str(payload, "line_id");
+  const parentId = idOrNull(payload, "parent_id");
+  const afterId = idOrNull(payload, "after_id");
+  if (lineId === null || lineId === "" || parentId === undefined || afterId === undefined) return null;
+  return { shape: "spot", lineId, parentId, afterId };
+}
+
+/**
+ * `plan.node.move` —— 挪一个节点（作者 10-07：缩进、提级、挪到别的上级或别的线；~~同层挪动，只改「排在谁后面」~~）。
+ *
+ * **读的是 `payload`，`target` 那一格只回答「挪哪一条」。** 合同用例 `plan-node/move-keeps-after-id` 就是照着这一点摆的：它的
+ * `target.after_id` 是一个故意写错的值。两格同名，抄错一格不会有任何东西报错，只是那一条挪到了别的地方。签名上因此拿不到 `target`
  * 的值——只留一个存在性检查在 `assess` 那一层。
  *
- * `after_id` 用**键在不在**判：`null` 是「排到这一层的最前」，是一个真的要写的值。
+ * 新形状三格一起盖上去；老形状照旧只盖 `after_id`（老合同用例一字不差）。可空那几格用**键在不在**判（`planMoveIntent`）：`null` 是
+ * 「顶层」「排第一个」，是真的要写的值。
  */
 function mergePlanNodeMove(
   _target: Record<string, unknown>,
   payload: Record<string, unknown>,
   before: Record<string, unknown>,
 ): MergeResult {
-  if (!("after_id" in payload)) return { skip: "unrecognised" };
-  const afterId = payload["after_id"];
-  if (afterId !== null && typeof afterId !== "string") return { skip: "unrecognised" };
-  return { merged: { ...before, after_id: afterId } };
+  const intent = planMoveIntent(payload);
+  if (intent === null) return { skip: "unrecognised" };
+  if (intent.shape === "legacy") return { merged: { ...before, after_id: intent.afterId } };
+  return { merged: { ...before, line_id: intent.lineId, parent_id: intent.parentId, after_id: intent.afterId } };
 }
 
 /**
@@ -2394,11 +2443,54 @@ function assessPlanNodeRemove(
 }
 
 /**
- * `plan.node.move` —— 同层挪动。
+ * 挪一个节点时，落点那一处现在还在不在（`plan.node.move` 的判定、新形状采纳记录的撤回都问它）。
  *
- * 和时刻那一条不同：`payload` 里**只有 `after_id`**，没有 `parent_id`——这一族的移动
- * 不换爹。所以落点那一层就是这条节点自己现在的脉络与上级，从 `work.planNode(id)` 上
- * 读，不从 `target` 上读（`target` 那一格是 agent 自报的，而且合同用例里它是错的）。
+ * **不复用 `planLandingExists`**（那一个是给「新添一条」的）：挪动还要多问两件——上级得**在那条线上**（新添那一条不问，是它原来的口径），
+ * 以及「排在它自己后面」不是一个位置（后端 `move_plan_node` 同一句拒）。线不在、上级不在或不在那条线上、`after` 那个兄弟不在那一组
+ * 里，都是「落点没了」。
+ */
+function planMoveLandingExists(id: string, spot: PlanSpot, work: WorkText): boolean {
+  if (work.storyLine(spot.lineId) === undefined) return false;
+  if (spot.parentId !== null) {
+    const parent = work.planNode(spot.parentId);
+    if (parent === undefined || parent.lineId !== spot.lineId) return false;
+  }
+  if (spot.afterId === null) return true;
+  if (spot.afterId === id) return false;
+  const after = work.planNode(spot.afterId);
+  return after !== undefined && after.lineId === spot.lineId && after.parentId === spot.parentId;
+}
+
+/**
+ * `parentId` 是不是 `id` 自己、或者挂在 `id` 底下（往上一层层问上级）。是的话「挪到 `parentId` 底下」就是挪进它自己的子树。
+ * 走过的记一笔：树坏成一个圈也不会转不出来。
+ */
+function underNode(parentId: string, id: string, parentOf: (id: string) => string | null | undefined): boolean {
+  const seen = new Set<string>();
+  for (let at: string | null | undefined = parentId; at !== null && at !== undefined; at = parentOf(at)) {
+    if (at === id) return true;
+    if (seen.has(at)) return false;
+    seen.add(at);
+  }
+  return false;
+}
+
+/** 新形状的落点现在挂在它自己底下时，卡上那一句（不给采纳）。 */
+export const PLAN_MOVE_INTO_OWN_SUBTREE =
+  "要挪去的那个上级现在挂在这个节点自己底下了，挪过去会进它自己的子树，所以不能采纳";
+
+/**
+ * `plan.node.move` —— 挪一个节点连同整棵子树（作者 10-07：缩进、提级、挪到别的上级或别的线）。
+ *
+ * - **新形状**（payload 三格，`planMoveIntent`）：落点就是 payload 那三格。
+ * - **老形状**（迁移前记的，只有 `after_id`）照旧：同一条线、同一个上级底下换先后。落点那一层就是这条节点自己**现在**的脉络与上级，
+ *   从 `work.planNode(id)` 上读，不从 `target` 上读（`target` 那一格是 agent 自报的，而且合同用例里它是错的）。
+ *
+ * 判（spec「判定 / 采纳 / 撤回」）：
+ * - 节点不在、落点没了（线、上级、`after` 那个兄弟现在不在了 / 不在那一组）→ `missing`；
+ * - 现在挪过去会进它自己的子树（提议之后作者把那个上级挪进了它底下）→ `drifted`、**不给采纳**（`apply: null` + `why`，同删线那一类）：
+ *   卡上要说的是这一句，不是「找不到」——落点那几样都还在；
+ * - 节点现在不在 `base` 记的那个位置（线、上级、前一个兄弟任一不同）→ `drifted`（「已经变过 · 那一格」），照给采纳——同别的挪动那几类。
  */
 function assessPlanNodeMove(
   target: Record<string, unknown>,
@@ -2406,38 +2498,43 @@ function assessPlanNodeMove(
   base: Record<string, unknown>,
   work: WorkText,
 ): ChangeVerdict {
+  const kind = "plan.node.move";
   const id = str(target, "id");
-  const afterId = idOrNull(payload, "after_id");
-  if (id === null || id === "" || !("after_id" in payload) || afterId === undefined) {
-    return { outcome: "unrecognised", kind: "plan.node.move" };
-  }
+  const intent = planMoveIntent(payload);
+  if (id === null || id === "" || intent === null) return { outcome: "unrecognised", kind };
 
   const now = work.planNode(id);
-  if (
-    !exists(base) ||
-    now === undefined ||
-    !planLandingExists(now.lineId, now.parentId, afterId, work)
-  ) {
-    return structuralMissing("plan.node.move", target, payload, work);
-  }
+  if (!exists(base) || now === undefined) return structuralMissing(kind, target, payload, work);
+  const spot: PlanSpot =
+    intent.shape === "spot"
+      ? { lineId: intent.lineId, parentId: intent.parentId, afterId: intent.afterId }
+      : { lineId: now.lineId, parentId: now.parentId, afterId: intent.afterId };
+  if (!planMoveLandingExists(id, spot, work)) return structuralMissing(kind, target, payload, work);
 
-  // 逐字段比 `base` 与现值，一个字段一句。删掉任意一句，那半边就不咬了。
+  /*
+    逐字段比 `base` 与现值，一个字段一句。删掉任意一句，那半边就不咬了。线那一格**只在 `base` 记了它时才比**：老提议的 `base` 没有
+    `line_id`（迁移前那时候挪不出这条线），拿 `null` 去比会把每一条老提议都判成「已经变过」。
+  */
   const drift =
-    str(base, "parent_id") !== now.parentId
-      ? labelOf("parent_id")
-      : str(base, "after_id") !== now.afterId
-        ? labelOf("after_id")
-        : null;
+    "line_id" in base && str(base, "line_id") !== now.lineId
+      ? labelOf("line_id")
+      : str(base, "parent_id") !== now.parentId
+        ? labelOf("parent_id")
+        : str(base, "after_id") !== now.afterId
+          ? labelOf("after_id")
+          : null;
 
-  return structuralVerdict(
-    "plan.node.move",
-    target,
-    payload,
-    planNodeRecord(now),
-    work,
-    drift,
-    { to: "planNodeMove", id, afterId },
-  );
+  const verdict = structuralVerdict(kind, target, payload, planNodeRecord(now), work, drift, {
+    to: "planNodeMove",
+    id,
+    ...spot,
+  });
+  if (spot.parentId !== null && (verdict.outcome === "ready" || verdict.outcome === "drifted")) {
+    if (underNode(spot.parentId, id, (one) => work.planNode(one)?.parentId)) {
+      return { outcome: "drifted", detail: verdict.detail, changedField: null, apply: null, why: PLAN_MOVE_INTO_OWN_SUBTREE };
+    }
+  }
+  return verdict;
 }
 
 /**
@@ -2811,6 +2908,8 @@ const RECORD_FIELD_LABELS_BY_KIND = new Map<string, Map<string, string>>([
   ["card.add", new Map([["title", "标题"]])],
   // 改设定卡的几格（作者 10-06）：关系线上的字叫「值」（卡上那一格的小字）；`cardType`、`description` 同共用表。
   ["card.fields", new Map([["value", "值"]])],
+  // 改计划节点的几格（作者 10-07）：卡上一行一格「标题：…」「时间：…」（spec「live」那一节）。共用表里 `title` 叫「名字」（章那边）。
+  ["plan.node.fields", new Map([["title", "标题"], ["timePointId", "时间"]])],
   /*
    * 提议卡 fe-newkinds：卷那几类的名字叫「卷名」、纲叫「卷纲」（共用表里 `outline` 是「章纲」——键名一个人回答不了）；故事线的
    * 名字叫「线名」。删除那两类那一行的标签是「故事线」「卷」（`lineId` / `volumeId`，见 `assessOwnerRemove`）。
@@ -2913,6 +3012,16 @@ const RECORD_ID_LOOKUP_BY_KIND = new Map<string, Map<string, RecordIdLookup>>([
     "beat.move",
     new Map<string, RecordIdLookup>([
       ["afterId", (id, work) => work.beat(id)?.title],
+    ]),
+  ],
+  /*
+   * 改计划节点的对应时间（`plan.node.fields`，作者 10-07）：存的是时间点 id，翻成那个时间点的名字。**按 kind 挂，不进共用表**：对应正文
+   * 那几类的 `timePointId` 有它们自己的一套（`refFields`，带「（继承）」那一说），这一张只管这一类。
+   */
+  [
+    "plan.node.fields",
+    new Map<string, RecordIdLookup>([
+      ["timePointId", (id, work) => work.timePoint(id)?.title],
     ]),
   ],
 ]);
@@ -3260,6 +3369,60 @@ function cardFieldsSide(source: unknown): CardFieldsPatch | null {
   for (const [key, one] of Object.entries(source)) {
     if (typeof one !== "string" || !(CARD_FIELDS_KEYS as readonly string[]).includes(key)) return null;
     out[key as keyof CardFieldsPatch] = one;
+  }
+  return Object.keys(out).length === 0 ? null : out;
+}
+
+/**
+ * `plan.node.fields` —— 原地改一个计划节点的标题 / 对应时间（作者 10-07：AI 提议调整故事线大纲；第 45 类，同 `card.fields` 的路子）。
+ *
+ * target `{id}`，payload ⊆ `{title, timePointId}`、至少一格（`set_title` 一条、`set_time` 一条；`timePointId: null` = 清掉），base
+ * `{exists, title, timePointId}`（记提议那一刻的）。
+ *
+ * 判：节点不在、或者要改成的那个时间点现在不在了 → `missing`（落不下去）；**只比要改的那一格**（现值 vs `base` 里的对应格）→ `drifted`
+ * （「已经变过 · 标题 / 时间」），照给采纳——同 `card.fields`：作者动过另一格不妨碍这一笔落下去。空标题不是一次改名（后端提议那一刻
+ * 就拒了），走到这里是形状不对。
+ */
+function assessPlanNodeFields(
+  target: Record<string, unknown>,
+  payload: Record<string, unknown>,
+  base: Record<string, unknown>,
+  work: WorkText,
+): ChangeVerdict {
+  const kind = "plan.node.fields";
+  const id = str(target, "id");
+  const patch = planNodeFieldsSide(payload);
+  if (id === null || id === "" || patch === null || (patch.title !== undefined && patch.title.trim() === "")) {
+    return { outcome: "unrecognised", kind };
+  }
+
+  const now = work.planNode(id);
+  const landed = patch.timePointId === undefined || patch.timePointId === null || work.timePoint(patch.timePointId) !== undefined;
+  if (!exists(base) || now === undefined || !landed) return recordMissing(kind, patch, work);
+
+  const current: Required<PlanNodeFieldsPatch> = { title: now.title, timePointId: now.timePointId };
+  const keys = Object.keys(patch) as (keyof PlanNodeFieldsPatch)[];
+  const moved = keys.find((one) => current[one] !== (base[one] ?? null));
+  const before: Record<string, unknown> = {};
+  for (const one of keys) before[one] = current[one];
+  return recordVerdict(kind, before, patch, work, moved === undefined ? null : recordLabelOf(kind, moved), {
+    to: "planNodeFields",
+    id,
+    patch,
+  });
+}
+
+/**
+ * payload / 采纳记录一侧的那几格：键 ⊆ `{title, timePointId}`、`title` 是字、`timePointId` 是字或 `null`，至少一格；不是这个形状回 `null`
+ * （同 `cardFieldsSide`：后端存不下的记录读成好的，采纳那一步才在服务端炸）。
+ */
+function planNodeFieldsSide(source: unknown): PlanNodeFieldsPatch | null {
+  if (!isRecord(source)) return null;
+  const out: PlanNodeFieldsPatch = {};
+  for (const [key, one] of Object.entries(source)) {
+    if (key === "title" && typeof one === "string") out.title = one;
+    else if (key === "timePointId" && (one === null || typeof one === "string")) out.timePointId = one;
+    else return null;
   }
   return Object.keys(out).length === 0 ? null : out;
 }
@@ -5567,6 +5730,18 @@ const CHANGE_KINDS = new Map<string, ChangeKindSpec>([
       locate: locateNothing,
     },
   ],
+  /*
+   * 第 45 类（作者 10-07）：原地改计划节点的标题 / 对应时间。同 `card.fields` 走这一族（只比要改的那一格、卡上一行一格），不进合并视图。
+   * 同一个节点的「改标题」「改时间」是两条、不互相替代——分组是后端那一头（`variantGroup` 按「节点 + 改的是哪一格」）。
+   */
+  [
+    "plan.node.fields",
+    {
+      shape: "record",
+      assess: assessPlanNodeFields,
+      locate: locateNothing,
+    },
+  ],
 ]);
 
 /**
@@ -5816,6 +5991,18 @@ const KIND_NAMES = new Map<string, KindNaming>([
     "plan.node.ref.remove",
     { name: "对应正文删除", title: ({ target, base }, work) => planNodeName(str(target, "node_id"), work, str(base, "title")) },
   ],
+  /*
+   * 改计划节点的标题 / 时间（作者 10-07，spec：「计划节点修改」）。标题名同别的改名几类：「旧名 → 新名」，旧名取提议那一刻的（`base.title`）；
+   * 只改时间的那一条就只摆节点的名字（时间在卡上那一行）。
+   */
+  [
+    "plan.node.fields",
+    {
+      name: "计划节点修改",
+      title: ({ target, payload, base }, work) =>
+        renamed(str(base, "title") ?? planNodeName(str(target, "id"), work, null), str(payload, "title")),
+    },
+  ],
 ]);
 
 /**
@@ -5916,6 +6103,7 @@ const KIND_BADGES = new Map<string, { readonly family: ProposalFamily; readonly 
   ["plan.node.ref.add", { family: "ref", act: "add" }],
   ["plan.node.ref.update", { family: "ref", act: "edit" }],
   ["plan.node.ref.remove", { family: "ref", act: "remove" }],
+  ["plan.node.fields", { family: "plan", act: "edit" }],
 ]);
 
 /** 这一类的两个 badge。表里没有的回 `null`（卡上就不摆那两个）。 */
@@ -6114,6 +6302,18 @@ function recordedDetail(application: Application, work: WorkText): ChangeDetail 
       return recordFaces("material.edit", application.before, application.after, work);
     case "cardFields":
       return recordFaces("card.fields", application.before, application.after, work);
+    case "planNodeFields":
+      return recordFaces("plan.node.fields", application.before, application.after, work);
+    /*
+      挪节点（新形状，作者 10-07）记着前后两个位置：照它画「所属脉络 / 上级 / 排在谁后面」那几行（只摆变了的，同判定那一层的 `facesOf`）。
+      不照现在的作品重判——采纳之后它已经在新位置上，重判出来是「没变」。老形状记的是兄弟次序，画不出这几行，照旧退回去。
+    */
+    case "planNodeMove": {
+      if (!isPlanSpotMove(application)) return null;
+      const spot = (one: PlanSpot) => ({ line_id: one.lineId, parent_id: one.parentId, after_id: one.afterId });
+      const was = spot(application.before);
+      return facesOf(was, overlayOf(was, spot(application.after)), work, "plan");
+    }
     // 提议卡 fe-newkinds：改纲那两类记着前后两段字，画成逐字；改名那两类同 `chapterRename`。
     case "chapterOutline":
     case "volumeOutline":
@@ -7354,6 +7554,11 @@ export type Application =
       before: { parentId: string | null; siblings: string[] };
       after: { parentId: string | null; siblings: string[] };
     }
+  | PlanNodeMoveRecord
+  /**
+   * **老形状**的挪节点记录（作者 10-07 之前记的：只在同一层里换先后）——顶层有 `parentId`、两侧是那一组兄弟的完整先后。照旧认得、照旧
+   * 能撤回；新记的一律是上面那一种（`PlanNodeMoveRecord`）。两种靠 `before` 里有没有 `lineId` 分（spec），见 `isPlanSpotMove`。
+   */
   | {
       kind: "planNodeMove";
       planNodeId: string;
@@ -7361,6 +7566,11 @@ export type Application =
       before: { siblings: string[] };
       after: { siblings: string[] };
     }
+  /**
+   * 改计划节点的几格（`plan.node.fields`，作者 10-07）。同 `cardFields`：`before` / `after` **同一组键**，就是这一笔真的写了的那几格
+   * （`title` / `timePointId` 的子集，不空）；`before` 是按下采纳那一刻节点上的值。撤回 = 原样写回 `before`。
+   */
+  | { kind: "planNodeFields"; planNodeId: string; before: PlanNodeFieldsPatch; after: PlanNodeFieldsPatch }
   /**
    * 删除那五类，同形：删的是谁 + 墓碑 id。章与节拍两类是提议卡 S6 接的（合同 `design.md §6.1.1` 第 4、8 类
    * ④「和协作栏删除三类同形」）。
@@ -7567,6 +7777,31 @@ export type Application =
 /** 挪章记录两侧那一格：哪一卷（`null` = 卷外那一组）+ 那一组完整的顺序。 */
 type ChapterGroup = { volumeId: string | null; siblings: string[] };
 
+/**
+ * 挪节点的采纳记录（作者 10-07 起的形状，spec「采纳记录」）：`before` 是按下采纳那一刻它在哪，`after` 是挪到了哪——各是一个位置
+ * （`PlanSpot`：线、上级、前一个兄弟），跨层、跨线都说得清。撤回：它还在 `after` 那里、`before` 那个位置还落得下，就挪回去。
+ */
+export type PlanNodeMoveRecord = { kind: "planNodeMove"; planNodeId: string; before: PlanSpot; after: PlanSpot };
+
+/** `PlanSpot` 那三个键，全文件一处说了算。 */
+const PLAN_SPOT_KEYS = ["lineId", "parentId", "afterId"] as const;
+
+/** 一格恰好是 `PlanSpot`：三个键都在、`lineId` 是字、另两格是字或 `null`。 */
+function isPlanSpot(value: unknown): value is PlanSpot {
+  return (
+    isRecord(value) &&
+    isExact(value, PLAN_SPOT_KEYS, () => true) &&
+    isString(value.lineId) &&
+    isStringOrNull(value.parentId) &&
+    isStringOrNull(value.afterId)
+  );
+}
+
+/** 一条挪节点记录是不是新形状（spec：看 `before` 里有没有 `lineId`）。老形状走它原来那一套。 */
+export function isPlanSpotMove(application: Application & { kind: "planNodeMove" }): application is PlanNodeMoveRecord {
+  return "lineId" in application.before;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 const isString = (value: unknown): value is string => typeof value === "string";
@@ -7691,6 +7926,13 @@ export function parseApplication(value: unknown): Application | null {
         ? (v as Application)
         : null;
     case "planNodeMove":
+      // 新形状（作者 10-07）：`before` 里有 `lineId` 就是它——恰好四个键，两侧各恰好是一个位置（spec「采纳记录」）。
+      if (isRecord(v.before) && "lineId" in v.before) {
+        return isString(v.planNodeId) && isPlanSpot(v.before) && isPlanSpot(v.after) && Object.keys(v).length === 4
+          ? (v as Application)
+          : null;
+      }
+      // 老形状照旧认得（顶层 `parentId`、两侧兄弟次序）。
       return isString(v.planNodeId) &&
         isStringOrNull(v.parentId) &&
         isRecord(v.before) &&
@@ -7699,6 +7941,17 @@ export function parseApplication(value: unknown): Application | null {
         isStringList(v.after.siblings)
         ? (v as Application)
         : null;
+    case "planNodeFields": {
+      // 同 `cardFields`：两侧同一组键、不空、⊆ 两格。
+      const before = planNodeFieldsSide(v.before);
+      const after = planNodeFieldsSide(v.after);
+      return isString(v.planNodeId) &&
+        before !== null &&
+        after !== null &&
+        sameList(Object.keys(before).sort(), Object.keys(after).sort())
+        ? (v as Application)
+        : null;
+    }
     case "timePointRemove":
     case "planNodeRemove":
     case "relationRemove":
@@ -8129,14 +8382,32 @@ export function applicationOf(
       };
     }
     case "planNodeMove": {
+      /*
+        新形状（作者 10-07，spec「采纳记录」）：两侧各一个位置。老提议采纳下去也记这一种——它说的「同一层里换先后」在新形状里就是线、
+        上级不变的那一种，撤回照新的规矩判。~~`{parentId, before: {siblings}, after: {siblings}}`~~ 只剩读老记录那一头。
+
+        `before` 是按下采纳那一刻它在哪（前一个兄弟的换算只有 `model.ts` 那一份）；`after` 是这一笔写的落点（`apply` 那三格，新形状
+        就是 payload 那三格）。
+      */
       const node = before.nodes.find((one) => one.id === apply.id);
       if (node === undefined) return null;
       return {
         kind: "planNodeMove",
         planNodeId: apply.id,
-        parentId: node.parentId,
-        before: { siblings: ids(planSiblings(before.nodes, node.lineId, node.parentId)) },
-        after: { siblings: ids(planSiblings(after.nodes, node.lineId, node.parentId)) },
+        before: { lineId: node.lineId, parentId: node.parentId, afterId: planAfterIdOf(before.nodes, node.id) },
+        after: { lineId: apply.lineId, parentId: apply.parentId, afterId: apply.afterId },
+      };
+    }
+    case "planNodeFields": {
+      // 同 `cardFields`：`before` 只取这一笔真的要写的那几格，值从按下采纳那一刻的作品上取。
+      const node = before.nodes.find((one) => one.id === apply.id);
+      if (node === undefined) return null;
+      const now: Required<PlanNodeFieldsPatch> = { title: node.title, timePointId: node.timePointId };
+      return {
+        kind: "planNodeFields",
+        planNodeId: apply.id,
+        before: pick(now, Object.keys(apply.patch)) as PlanNodeFieldsPatch,
+        after: { ...apply.patch },
       };
     }
     case "chapterRename": {
@@ -8971,11 +9242,67 @@ export function assessUndo(
     case "planNodeMove": {
       const id = application.planNodeId;
       const node = now.nodes.find((one) => one.id === id);
-      if (node === undefined || node.parentId !== application.parentId) return MODIFIED;
-      if (!sameList(ids(planSiblings(now.nodes, node.lineId, node.parentId)), application.after.siblings)) {
+      if (!isPlanSpotMove(application)) {
+        // 老形状（作者 10-07 之前记的）照旧：同一层、那一组兄弟还是挪完那一份，才挪回原来那个次序。
+        if (node === undefined || node.parentId !== application.parentId) return MODIFIED;
+        if (!sameList(ids(planSiblings(now.nodes, node.lineId, node.parentId)), application.after.siblings)) {
+          return MODIFIED;
+        }
+        return revertible({
+          to: "planNodeMove",
+          id,
+          lineId: node.lineId,
+          parentId: node.parentId,
+          afterId: previousOf(application.before.siblings, id),
+        });
+      }
+      /*
+        新形状（spec「撤回」）：节点**还在 `after` 那个位置**（线、上级、前一个兄弟都对得上——作者又挪过、或者在它前面插过一个，都算动过，
+        D56 一律「严格没变」才撤），而且 `before` 那个位置还落得下（线在、上级在那条线上且不在它自己的子树里、前一个兄弟还在那一组）→
+        挪回 `before`；否则「已经修改，无法撤回」。
+      */
+      const { before, after } = application;
+      if (
+        node === undefined ||
+        node.lineId !== after.lineId ||
+        node.parentId !== after.parentId ||
+        planAfterIdOf(now.nodes, id) !== after.afterId
+      ) {
         return MODIFIED;
       }
-      return revertible({ to: "planNodeMove", id, afterId: previousOf(application.before.siblings, id) });
+      if (!now.lines.some((line) => line.id === before.lineId)) return MODIFIED;
+      if (before.parentId !== null) {
+        const parent = now.nodes.find((one) => one.id === before.parentId);
+        if (parent === undefined || parent.lineId !== before.lineId) return MODIFIED;
+        if (underNode(before.parentId, id, (one) => now.nodes.find((item) => item.id === one)?.parentId)) return MODIFIED;
+      }
+      if (before.afterId !== null) {
+        const previous = now.nodes.find((one) => one.id === before.afterId);
+        if (
+          previous === undefined ||
+          previous.id === id ||
+          previous.lineId !== before.lineId ||
+          previous.parentId !== before.parentId
+        ) {
+          return MODIFIED;
+        }
+      }
+      return revertible({ to: "planNodeMove", id, ...before });
+    }
+    case "planNodeFields": {
+      /*
+        同 `cardFields`：节点在，且这一笔写进去的每一格现在还是写进去时那个值；有一格被改过就整条撤不回（D56）。要写回的那个时间点
+        现在不在时间轴上了也撤不回——写一个不存在的时间点，后端当场拒。
+      */
+      const node = now.nodes.find((one) => one.id === application.planNodeId);
+      if (node === undefined) return MODIFIED;
+      const current: Required<PlanNodeFieldsPatch> = { title: node.title, timePointId: node.timePointId };
+      const unchanged = (Object.entries(application.after) as [keyof PlanNodeFieldsPatch, string | null][]).every(
+        ([key, value]) => current[key] === value,
+      );
+      const back = application.before.timePointId;
+      if (!unchanged || (back !== undefined && back !== null && !now.timeNodes.some((one) => one.id === back))) return MODIFIED;
+      return revertible({ to: "planNodeFields", id: application.planNodeId, patch: application.before });
     }
     case "chapterRename": {
       // 判（第 1 类 ⑦）：章在，且**现名就是采纳那一刻写进去的那个**。作者后来自己又改过

@@ -515,7 +515,10 @@ function placeOf(apply: ChangeApply, work: WorkText): LivePlace | null {
       // 新节点还不在书里，只落到那根脉络上；绿影画在 `paint.to` 那个位置。
       return { page: "plan", planPane: "tree", lineId: apply.lineId, nodeId: null };
     case "planNodeRemove":
-    case "planNodeMove": {
+    // 挪动落在它**原来**那条线上、选中它（原位那一行挂着「将挪到哪」的小签）；跨线时目标那条线由大纲的镜头临时一起摆出来（`cameraOf`）。
+    case "planNodeMove":
+    // 改标题 / 时间（作者 10-07）：选中那个节点——大纲那一行和详情里那两格都在屏幕上。
+    case "planNodeFields": {
       const node = work.planNode(apply.id);
       if (node === undefined) return null;
       return { page: "plan", planPane: "tree", lineId: node.lineId, nodeId: apply.id };
@@ -674,6 +677,7 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     case "chapterRename":
     case "materialEdit":
     case "beatRange":
+    case "planNodeFields":
       return NOWHERE;
 
     /* ---- 章 ---- */
@@ -756,11 +760,13 @@ function slotsOf(apply: ChangeApply, work: WorkText): Slots | null {
     case "planNodeMove": {
       const now = work.planNode(apply.id);
       if (now === undefined) return null;
-      // 同级挪动：`apply` 上只有 `afterId`，脉络和上级仍是它现在那两个
-      // （`ChangeApply.planNodeMove` 那一段：这一族的移动只改「排在谁后面」）。
+      /*
+        新位置照 `apply` 那三格（作者 10-07：跨层、跨线都行；老提议那一种判定层已经把它现在的线和上级填进来了）。~~脉络和上级仍是它
+        现在那两个~~——那样绿影永远画在原来那一层，缩进、跨线的提议在屏幕上全长成「同一层里换了个位置」。
+      */
       return {
         from: { in: "planNodes", lineId: now.lineId, parentId: now.parentId, afterId: now.afterId },
-        to: { in: "planNodes", lineId: now.lineId, parentId: now.parentId, afterId: apply.afterId },
+        to: { in: "planNodes", lineId: apply.lineId, parentId: apply.parentId, afterId: apply.afterId },
       };
     }
 
@@ -953,6 +959,7 @@ function subjectOf(apply: ChangeApply): string {
     case "card":
     case "cardExistence":
     case "cardFields":
+    case "planNodeFields":
       return apply.id;
     case "timePointAdd":
       // 提议里没铸 id 的那一支（`ChangeApply.timePointAdd` 那一段说了它可空）：

@@ -11,9 +11,10 @@ import { workTextOf } from "../variants/VariantAWrite";
  * live mode 在故事线大纲上（作者 10-06 第二步：「合并前必须补齐 live mode 的对比」）。旧节点树上那几条（新添 / 挪动 / 删除 / 改摘要 /
  * 对应正文 / 写不出去）照搬在 `variants/live-structure.test.tsx`；这里是大纲才有的那几件：
  *
- * - 影子**排在哪**：绿影跟在它那一组前一个节点（连它整棵子树）后面；挪动原位「挪走」、新位「挪到这里」。
+ * - 影子**排在哪**：绿影跟在它那一组前一个节点（连它整棵子树）后面；挪动原位压淡、挂一枚「将挪到 …」小签（作者 10-07），新位「挪到这里」，
+ *   缩进照目标那一层、带着子树的说「连同 N 个子节点」；跨线时两条线一起摆出来。
  * - 删一个节点连子树：子树那几行跟着淡红。
- * - 改标题：标题那一格原地逐字。
+ * - 改标题 / 改时间（`plan.node.fields`，作者 10-07）：标题那一格原地逐字；时间那枚小签旧的划掉、新的绿。行上和详情里各画一份。
  * - 只画这一行显示的格：对应正文小签关着时，这一行只说「改动」。
  * - 镜头：临时摊开、临时切线、滚到那一行——作者自己的折叠和过滤一格不改，live 一收就回去。
  *
@@ -78,22 +79,76 @@ const moveN6 = () =>
 
 afterEach(() => vi.restoreAllMocks());
 
+/** 原位那一行挂的那枚「将挪到 …」小签上的字。 */
+const moveTag = (id: string) => row(id)?.querySelector<HTMLElement>("[data-live-move-tag]")?.textContent ?? null;
+/** 一行绿影：按名字认。 */
+const ghostOf = (title: string) => tree().querySelector<HTMLElement>(`[data-live-ghost="${title}"]`);
+/** 新形状的挪动（作者 10-07）：三格总带。 */
+const moveTo = (id: string, spot: { line_id: string; parent_id: string | null; after_id: string | null }, base: Record<string, unknown>) =>
+  item({ id: `pm-${id}`, kind: "plan.node.move", target: { id }, payload: spot, base: { exists: true, ...base } });
+
 describe("大纲 · live 影子排在哪", () => {
-  it("挪动：原位那一行说「挪走」（罩红），新位一行绿影「挪到这里」，排在 1 那一整棵后面、2 前面", () => {
+  it("挪动（老提议，同一层换先后）：原位那一行压淡、挂「将挪到 1 后面」；新位一行绿影「挪到这里」，排在 1 那一整棵后面、2 前面", () => {
     open();
     pick(moveN6());
     expect(order()).toEqual(["n1", "n2", "n7", "+当众揭穿", "n3", "n4", "n6"]);
-    expect(row("n6")?.dataset.liveMark).toBe("removed");
-    expect(within(row("n6")!).getByText("挪走")).toBeInTheDocument();
-    const ghost = tree().querySelector<HTMLElement>('[data-live-ghost="当众揭穿"]')!;
+    // ~~罩红、说「挪走」~~：作者 10-07 起挪走的那一行压淡，不是删除的样子。
+    expect(row("n6")?.dataset.liveMark).toBe("moved");
+    expect(row("n6")?.className).not.toContain("bg-[#f6e0e0]");
+    expect(within(row("n6")!).queryByText("挪走")).toBeNull();
+    expect(within(row("n6")!).getByRole("textbox", { name: "3 标题" }).className).toContain("opacity-45");
+    expect(moveTag("n6")).toBe("将挪到 沈砚入巡夜司 后面");
+    const ghost = ghostOf("当众揭穿")!;
     expect(within(ghost).getByText("挪到这里")).toBeInTheDocument();
   });
 
-  it("挪走一个有子节点的：子树不淡红（它跟着一起挪过去，不是删）", () => {
+  it("挪走一个有子节点的：子树跟着压淡、不淡红（它跟着一起挪过去，不是删）；新位绿影说「连同 1 个子节点」", () => {
     open();
     pick(item({ id: "pm2", kind: "plan.node.move", target: { id: "n3" }, payload: { after_id: "n6" }, base: { exists: true, parent_id: null, after_id: "n1" } }));
-    expect(within(row("n3")!).getByText("挪走")).toBeInTheDocument();
+    expect(moveTag("n3")).toBe("将挪到 当众揭穿 后面");
     expect(row("n4")?.className).not.toContain("bg-[#f6e0e0]");
+    expect(row("n4")?.closest('[role="group"]')?.className).toContain("opacity-45");
+    expect(within(ghostOf("青绫私信")!).getByText("连同 1 个子节点")).toBeInTheDocument();
+  });
+
+  /**
+   * 证伪（单子变异「live 绿影缩进照原层级」）：绿影要画在**目标那一层**——挂在 2 底下、和 2.1 一样深。照原来那一层画，它会落在顶层那一组
+   * 里（`data-depth` 是 0、外面那一层不是 2 那一行）。
+   */
+  it("缩进（跨层，挂到 2 底下、排在 2.1 后面）：绿影在 2 那一组里，缩进是第二层；原位小签「将挪到 青绫私信 下」", () => {
+    open();
+    pick(moveTo("n6", { line_id: "l1", parent_id: "n3", after_id: "n4" }, { line_id: "l1", parent_id: null, after_id: "n3" }));
+    expect(order()).toEqual(["n1", "n2", "n7", "n3", "n4", "+当众揭穿", "n6"]);
+    const ghost = ghostOf("当众揭穿")!;
+    expect(ghost.querySelector<HTMLElement>("[data-depth]")?.dataset.depth).toBe("1");
+    // 排在 2.1 后面（挂在 2.1 那一项里），而 2.1 所在的那一组是 2 底下那一组。
+    expect(ghost.closest('[role="treeitem"]')?.getAttribute("data-node-id")).toBe("n4");
+    expect(ghost.closest('[role="group"]')?.closest('[role="treeitem"]')?.getAttribute("data-node-id")).toBe("n3");
+    expect(moveTag("n6")).toBe("将挪到 青绫私信 下");
+  });
+
+  it("提级（2.1 提到顶层、排在 2 后面）：绿影在顶层那一组、缩进第一层；原位小签「将挪到顶层」", () => {
+    open();
+    pick(moveTo("n4", { line_id: "l1", parent_id: null, after_id: "n3" }, { line_id: "l1", parent_id: "n3", after_id: null }));
+    expect(order()).toEqual(["n1", "n2", "n7", "n3", "n4", "+南市放火", "n6"]);
+    const ghost = ghostOf("南市放火")!;
+    expect(ghost.querySelector<HTMLElement>("[data-depth]")?.dataset.depth).toBe("0");
+    expect(ghost.closest('[role="treeitem"]')?.getAttribute("data-node-id")).toBe("n3");
+    expect(ghost.parentElement?.getAttribute("role")).toBe("treeitem");
+    expect(moveTag("n4")).toBe("将挪到顶层");
+  });
+
+  it("跨线（1 连同子树挪到「北衙旧案」顶层、排在 n5 后面）：原位小签说线名和「顶层」；绿影在北衙旧案那一块、连同 2 个子节点", () => {
+    open();
+    pick(moveTo("n1", { line_id: "l2", parent_id: null, after_id: "n5" }, { line_id: "l1", parent_id: null, after_id: null }));
+    expect(moveTag("n1")).toBe("将挪到 北衙旧案 · 顶层");
+    expect(order()).not.toContain("+沈砚入巡夜司");
+    expect(order("北衙旧案")).toEqual(["n5", "+沈砚入巡夜司", "n8"]);
+    expect(within(ghostOf("沈砚入巡夜司")!).getByText("连同 2 个子节点")).toBeInTheDocument();
+    // 跨线挪到别的线的某个节点底下：小签说「线名 · 上级 下」。
+    act(() => session().liveExit());
+    pick(moveTo("n6", { line_id: "l2", parent_id: "n8", after_id: null }, { line_id: "l1", parent_id: null, after_id: "n3" }));
+    expect(moveTag("n6")).toBe("将挪到 北衙旧案 · 核心诡计 · 青绫辨伪 下");
   });
 
   it("新添在一个节点底下当第一个：绿影排在那一组最前（它上级那一行底下），不排到别的组", () => {
@@ -129,27 +184,18 @@ describe("大纲 · live 影子排在哪", () => {
 });
 
 describe("大纲 · live 只画这一行显示的格", () => {
+  const details = () => screen.getByRole("complementary", { name: "节点详情" });
+  const marks = (root: Element | null | undefined, kind: "removed" | "added") =>
+    Array.from(root?.querySelectorAll(`[data-diff="${kind}"]`) ?? []).map((one) => one.textContent).join("");
+  const fields = (payload: Record<string, unknown>) =>
+    item({ id: "pf1", kind: "plan.node.fields", target: { id: "n6" }, payload, base: { exists: true, title: "当众揭穿", timePointId: "t5" } });
+
   /*
-    AI 今天没有「改计划节点标题」这一类（`propose_plan_node` 只有 add / edit_body / move / remove），所以这一条手搭一个落点：同
-    `liveShadow.ts` 对「原地改了名字那一格」交出来的那一份（`fields`，两头 `null`）。问的是大纲那一行画不画名字那一格的逐字 diff。
+    ~~AI 今天没有「改计划节点标题」这一类……这一条手搭一个落点~~：作者 10-07 起有了（`plan.node.fields`，`set_title`），走真的判定和落点。
   */
-  it("改标题：标题那一格原地逐字（红删绿增），那一格不再是能打字的框", () => {
+  it("改标题：标题那一格原地逐字（红删绿增），那一格不再是能打字的框；详情里的标题同样逐字", () => {
     open();
-    const target: LiveTarget = {
-      itemId: "rename-n6",
-      kind: "plan.node.rename",
-      place: { page: "plan", planPane: "tree", lineId: "l1", nodeId: "n6" },
-      paint: {
-        of: "fields",
-        subject: "n6",
-        before: { title: { label: "标题", value: "当众揭穿" } },
-        after: { title: { label: "标题", value: "当众拆穿" } },
-        from: null,
-        to: null,
-      },
-      drifted: false,
-    };
-    act(() => session().toggleChangePreview(target));
+    pick(fields({ title: "当众拆穿" }));
     const title = row("n6")!.querySelector<HTMLElement>("[data-live-title]");
     expect(title).not.toBeNull();
     expect(Array.from(title!.querySelectorAll('[data-diff="removed"]')).map((one) => one.textContent).join("")).toBe("揭");
@@ -157,6 +203,34 @@ describe("大纲 · live 只画这一行显示的格", () => {
     expect(within(row("n6")!).queryByRole("textbox", { name: "3 标题" })).toBeNull();
     // 名字那一格就在这一行上，红绿自己就是那句话。
     expect(row("n6")!.querySelector("[data-live-label]")).toBeNull();
+    // 详情：标题那一格同样整格换成逐字，打不进字。
+    const inDetails = details().querySelector("[data-live-node-title]");
+    expect(marks(inDetails, "removed")).toBe("揭");
+    expect(marks(inDetails, "added")).toBe("拆");
+    expect(within(details()).queryByRole("textbox", { name: "节点标题" })).toBeNull();
+  });
+
+  it("改时间：时间那枚小签旧的划掉（红）、新的绿；行上、详情里各一份", () => {
+    open();
+    pick(fields({ timePointId: "t4" }));
+    const tag = row("n6")!.querySelector("[data-live-time]");
+    expect(marks(tag, "removed")).toBe("结案前夜");
+    expect(marks(tag, "added")).toBe("南市火后");
+    expect(row("n6")!.querySelector("[data-live-label]")).toBeNull();
+    const inDetails = details().querySelector("[data-live-time]");
+    expect(marks(inDetails, "removed")).toBe("结案前夜");
+    expect(marks(inDetails, "added")).toBe("南市火后");
+  });
+
+  it("清掉时间：只有旧的划掉，没有绿的；时间小签关着（显示里没勾「时间点」）时这一行只说「改动」", () => {
+    open();
+    pick(fields({ timePointId: null }));
+    const tag = row("n6")!.querySelector("[data-live-time]");
+    expect(marks(tag, "removed")).toBe("结案前夜");
+    expect(tag?.querySelector('[data-diff="added"]')).toBeNull();
+    fireEvent.click(within(screen.getByRole("group", { name: "显示" })).getByRole("button", { name: "时间点" }));
+    expect(row("n6")!.querySelector("[data-live-time]")).toBeNull();
+    expect(within(row("n6")!).getByText("改动")).toBeInTheDocument();
   });
 
   it("对应正文小签关着（显示里没勾「对应正文」）：改对应正文的那一行不画小签，只靠底色和「改动」", () => {
@@ -219,6 +293,41 @@ describe("大纲 · live 的镜头", () => {
     act(() => session().liveExit());
     await waitFor(() => expect(within(tree()).queryByRole("region", { name: "主线" })).toBeNull());
     expect(within(tree()).getByRole("region", { name: "北衙旧案" })).toBeInTheDocument();
+  });
+
+  /**
+   * 跨线挪动、只看一条线（作者 10-07，单子「目标线在当前胶囊筛选下看不见」那一种，fe 定）：原来那条线和目标那条线**两条一起临时摆出来**
+   * （照「全部」那样分组），原位小签和新位绿影都看得见；live 一收回到作者选的那一条。
+   */
+  it("只看「主线」时跨线挪到「北衙旧案」：两条线临时一起摆；目标线收着也临时摊开；live 一收回到只看主线", async () => {
+    open();
+    const rail = screen.getByRole("complementary", { name: "故事线" });
+    fireEvent.click(within(rail).getByRole("button", { name: /^主线\s*\d*$/ }));
+    expect(within(tree()).queryByRole("region", { name: "北衙旧案" })).toBeNull();
+
+    pick(moveTo("n6", { line_id: "l2", parent_id: null, after_id: "n5" }, { line_id: "l1", parent_id: null, after_id: "n3" }));
+    expect(within(tree()).getByRole("region", { name: "主线" })).toBeInTheDocument();
+    expect(within(tree()).getByRole("region", { name: "北衙旧案" })).toBeInTheDocument();
+    expect(moveTag("n6")).toBe("将挪到 北衙旧案 · 顶层");
+    expect(order("北衙旧案")).toEqual(["n5", "+当众揭穿", "n8"]);
+    // 胶囊上两条都按下（屏幕上摆着的就是这两条），「全部」没按下。
+    expect(within(rail).getByRole("button", { name: /^主线\s*\d*$/ })).toHaveAttribute("aria-pressed", "true");
+    expect(within(rail).getByRole("button", { name: /^北衙旧案\s*\d*$/ })).toHaveAttribute("aria-pressed", "true");
+
+    act(() => session().liveExit());
+    await waitFor(() => expect(within(tree()).queryByRole("region", { name: "北衙旧案" })).toBeNull());
+    expect(within(tree()).getByRole("region", { name: "主线" })).toBeInTheDocument();
+  });
+
+  it("看全部、目标那条线作者收着：临时摊开那条线；live 一收那条线还是收着", async () => {
+    open();
+    fireEvent.click(within(tree()).getByRole("button", { name: "收起故事线「北衙旧案」" }));
+    expect(row("n5")).toBeNull();
+    pick(moveTo("n6", { line_id: "l2", parent_id: null, after_id: "n5" }, { line_id: "l1", parent_id: null, after_id: "n3" }));
+    expect(order("北衙旧案")).toEqual(["n5", "+当众揭穿", "n8"]);
+    act(() => session().liveExit());
+    await waitFor(() => expect(ghostOf("当众揭穿")).toBeNull());
+    expect(row("n5")).toBeNull();
   });
 
   it("滚到那一行：挪动滚到它原位那一行；新添（不在书里）滚到正看着的那一行绿影", async () => {

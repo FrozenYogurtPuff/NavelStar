@@ -1799,6 +1799,40 @@ describe("工具摘要 · propose_text_ref 印的是「哪个节点、哪一段�
   });
 });
 
+/**
+ * 调整大纲的五支（作者 10-07，spec-plan-node-proposals）。夹具阶段这五支还不在后端生成的 `contracts/agent-tools.json` 的枚举里（那份
+ * 只有参数名；`ACTIONS` 那张表等 be 合进来再补），所以这里手喂参数，钉的是句子。
+ */
+describe("工具摘要 · propose_plan_node（indent / outdent / relocate / set_title / set_time）", () => {
+  const propose = (args: Record<string, unknown>): string | null =>
+    toolSummary("propose_plan_node", { rationale: "理由不进句子", ...args }, lookup, timeLookup, cardLookup, beatLookup, descendantLookup, noNow);
+
+  it("缩进 / 提级：类名是「计划节点移动」，后半截就是工具栏上那两个字", () => {
+    expect(propose({ action: "indent", id: "n1" })).toBe("计划节点移动 · 第三幕转折 · 缩进");
+    expect(propose({ action: "outdent", id: "n1" })).toBe("计划节点移动 · 第三幕转折 · 提级");
+  });
+
+  it("挪到指定位置：两截落点照「建节点」那一句；线不进句子（卡上「所属脉络」那一行说）", () => {
+    expect(propose({ action: "relocate", id: "n6", line_id: "l2", parent_id: "n1", after_id: null })).toBe(
+      "计划节点移动 · 当众揭穿 · 在「第三幕转折」下 · 排在最前",
+    );
+    expect(propose({ action: "relocate", id: "n6", line_id: "l2", parent_id: null, after_id: "n1" })).toBe(
+      "计划节点移动 · 当众揭穿 · 在最外层 · 排在「第三幕转折」之后",
+    );
+    expect(propose({ action: "relocate", id: "n6", line_id: "l2", parent_id: 7, after_id: null })).toBeNull();
+  });
+
+  it("改标题 / 改时间：类名是「计划节点修改」；时间点 id 翻成名字，null 是「清掉时间」；该有的那一格缺了只留工具名", () => {
+    expect(propose({ action: "set_title", id: "n6", title: "当众拆穿" })).toBe("计划节点修改 · 当众揭穿 · 标题改成「当众拆穿」");
+    expect(propose({ action: "set_time", id: "n6", time_point_id: "t1" })).toBe("计划节点修改 · 当众揭穿 · 时间改成「雨夜之后」");
+    expect(propose({ action: "set_time", id: "n6", time_point_id: "t9" })).toBe("计划节点修改 · 当众揭穿 · 时间改成「t9」");
+    expect(propose({ action: "set_time", id: "n6", time_point_id: null })).toBe("计划节点修改 · 当众揭穿 · 清掉时间");
+    expect(propose({ action: "set_title", id: "n6" })).toBeNull();
+    expect(propose({ action: "set_time", id: "n6" })).toBeNull();
+    expect(propose({ action: "indent" })).toBeNull();
+  });
+});
+
 describe("工具摘要 · propose_plan_node（move） 印的是「挪哪个节点」", () => {
   const propose = (extra: Record<string, unknown> = {}): string | null =>
     toolSummary(

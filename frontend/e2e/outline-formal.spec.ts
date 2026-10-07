@@ -357,10 +357,11 @@ test("live：AI 一轮提新添 / 删除 / 挪动故事节点、故事线改名�
   await capsule.getByRole("button", { name: "应用", exact: true }).click();
   await expect.poll(() => [nodeOnDisk("n3"), nodeOnDisk("n4")]).toEqual([undefined, undefined]);
 
-  // —— 3/4 挪动「当众揭穿」到最前：原位「挪走」，最前一行绿影「挪到这里」——放弃：书里原样 ——
+  // —— 3/4 挪动「当众揭穿」到最前：原位压淡、挂「将挪到这一层最前」（作者 10-07；~~「挪走」~~），最前一行绿影「挪到这里」——放弃：书里原样 ——
   await expect(capsule.locator("span.tabular-nums")).toHaveText("3/4", { timeout: 15_000 });
   const moved = outline.locator('[data-outline-row="n6"]');
-  await expect(moved.getByText("挪走")).toBeVisible();
+  await expect(moved).toHaveAttribute("data-live-mark", "moved");
+  await expect(moved.locator("[data-live-move-tag]")).toHaveText("将挪到这一层最前");
   const landing = outline.locator('[data-live-ghost="当众揭穿"]');
   await expect(landing.getByText("挪到这里")).toBeVisible();
   await expect.poll(order).toEqual(["+当众揭穿", "n1", "n2", "n7", expect.stringMatching(/^[0-9A-Z]{26}$/), "n6"]);

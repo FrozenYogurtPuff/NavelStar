@@ -3084,6 +3084,8 @@ export function workTextOf(planWork: Work, drafts: Record<string, string>): Work
         parentId: node.parentId,
         // 对应正文那三类要问「那一段还在不在、现在什么样」：原样递，判定层不排序、不改。
         textRefs: node.textRefs,
+        // 「改时间」那一类（`plan.node.fields`，作者 10-07）比它。
+        timePointId: node.timePointId,
         // 换算同样只有 `model.ts` 那一份，这一族的入口是 `planAfterIdOf`。
         afterId: planAfterIdOf(planWork.nodes, node.id),
       };
@@ -3764,24 +3766,28 @@ function ChangeListTab({
           return session.deletePlanNode(apply.id, tombstoneWrite()) ?? true;
         }
         if (apply.to === "planNodeMove") {
-          // 这一族的移动不换爹，所以落点那一层就是这条节点自己现在的脉络与上级——
-          // 和判定层 `assessPlanNodeMove` 读的是同一处，不从 `target` 上读。
-          const node = planWork.nodes.find((item) => item.id === apply.id);
-          if (node === undefined) {
-            throw new Error(
-              `要挪的那条计划节点已经不在了（${apply.id}）：` +
-                "判定那一层本该先把这一条判成「目标已经找不到」。",
-            );
-          }
-          // `reorderPlanNode` 收的槽号是**对着挪动之前那份名单**算的，被挪的那一条仍然
-          // 在组里（`moveSiblingNode` 自己减那个 1）。`planPositionAfter` 给的正是这个
-          // 口径——改成先把它拿掉再算，一组三个就只剩三个槽，往后挪会少挪一格。
+          /*
+            挪节点连同整棵子树（作者 10-07：缩进、提级、挪到别的上级或别的线）：三格原样交给 `movePlanNode`（`POST /plan-nodes/{id}/move`，
+            大纲上拖动、缩进、提级走的同一条）。~~同层换先后走 `reorderPlanNode`、落点那一层取它现在的线和上级~~：老提议那一种判定层已经把
+            它现在那条线、那个上级填进 `apply` 了，这一层不再分两种。撤回挪回原处也走这一支。
+
+            **线那一格照 `apply` 发，不许换成它现在那条线**：跨线挪动那一条要的就是换线，发成原来那条线，服务端照样成功、节点只在原线上
+            换了个位置——一声不响。挪不了（会话那一层看见目标不成立）一笔不写，「没写」原样往上交。
+          */
           return (
-            session.reorderPlanNode(
-              apply.id,
-              planSlotFor(node.lineId, node.parentId, apply.afterId),
-            ) ?? true
+            session.movePlanNode(apply.id, { lineId: apply.lineId, parentId: apply.parentId, afterId: apply.afterId }) ?? true
           );
+        }
+        /*
+          改计划节点的标题 / 对应时间（`plan.node.fields`，作者 10-07）。走 `updateNode`——大纲和详情栏里作者自己改标题、选时间走的那一条，
+          `patch` 原样递（只含要改的那一格；`timePointId: null` 是清掉）。撤回写回采纳记录的 `before`，走的也是这一支。
+        */
+        if (apply.to === "planNodeFields") {
+          if (!planWork.nodes.some((node) => node.id === apply.id)) {
+            return { why: "这条计划节点已经不在了", wait: false };
+          }
+          session.updateNode(apply.id, apply.patch);
+          return true;
         }
 
         // 稿子那一族。**走 `session.renameChapter`，不自己发 `PATCH`**（规格 §6.7）：

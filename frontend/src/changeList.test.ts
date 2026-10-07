@@ -30,6 +30,7 @@ import {
   failedProposals,
   kindBadges,
   NAMED_KINDS,
+  settledShow,
   STRUCTURE_ROWS,
   structureWindow,
   type StructureLine,
@@ -37,6 +38,7 @@ import {
   withProposedText,
   FAMILY_WORD,
   LINE_HAS_NODES,
+  PLAN_MOVE_INTO_OWN_SUBTREE,
   VOLUME_HAS_CHAPTERS,
   type BeatNow,
   type ChapterNow,
@@ -57,13 +59,15 @@ import structuralRaw from "../../contracts/structural-change-cases.json?raw";
 // 采纳记录那一张：每个驼峰 kind 的键集合 + 它对应的点号 kind。后端一条测试钉着它
 // 等于 `change_set.py` 的 `APPLICATION_FIELDS`，所以这一端一个名字都不抄。
 import applicationsRaw from "../../contracts/change-applications.json?raw";
+import { withSpecApplications } from "./planNodeProposals.testkit";
 
 type ApplicationContract = {
   why: string;
   kinds: Record<string, { fields: string[]; proposalKind: string | null }>;
 };
 
-const applicationContract = JSON.parse(applicationsRaw) as ApplicationContract;
+// 夹具阶段：合同叠上 spec-plan-node-proposals 那两格（`planNodeMove` 新形状、`planNodeFields`）；be 改了合同就拿掉这一层。
+const applicationContract = withSpecApplications(JSON.parse(applicationsRaw) as ApplicationContract);
 
 /**
  * 判定层的测试。这一层是纯函数，所以这里喂的全是字面量——不造 `Work`、不挂组件、
@@ -1749,7 +1753,7 @@ describe("结构族 · 改写那张表和注册表对得上", () => {
 function planNodeAt(
   one: Partial<PlanNodeNow> & { id: string; title: string },
 ): PlanNodeNow {
-  return { lineId: "l1", body: "", parentId: null, afterId: null, textRefs: [], ...one };
+  return { lineId: "l1", body: "", parentId: null, afterId: null, textRefs: [], timePointId: null, ...one };
 }
 
 /** 缺省回 `undefined`（= 这条节点查不到），理由与 `timeline` / `cardsAt` 一字不差。 */
@@ -1858,6 +1862,35 @@ function planMoveItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
     target: { id: "n4", after_id: "写错的那一格" },
     payload: { after_id: "n1" },
     base: { exists: true, parent_id: null, after_id: "n2" },
+    ...overrides,
+  });
+}
+
+/**
+ * 新形状的 `plan.node.move`（作者 10-07）：payload 三格总带。缺省是「`n4` 挪到 `l2` 顶层、排在 `n9` 后面」（跨线），`base` 记的是它现在
+ * 那一处（`l1` 顶层、`n2` 后面）。
+ */
+function planSpotItem(
+  spot: { line_id: string; parent_id: string | null; after_id: string | null } = { line_id: "l2", parent_id: null, after_id: "n9" },
+  overrides: Partial<ChangeItemView> = {},
+): ChangeItemView {
+  return planMoveItem({
+    target: { id: "n4" },
+    payload: spot,
+    base: { exists: true, line_id: "l1", parent_id: null, after_id: "n2" },
+    ...overrides,
+  });
+}
+
+/** `plan.node.fields`（第 45 类，作者 10-07）：缺省是「把 `n2` 的标题改成『青绫密信』」。 */
+function planFieldsItem(overrides: Partial<ChangeItemView> = {}): ChangeItemView {
+  return item({
+    id: "pf1",
+    variantGroup: "g-pf1",
+    kind: "plan.node.fields",
+    target: { id: "n2" },
+    payload: { title: "青绫密信" },
+    base: { exists: true, title: "青绫私信", timePointId: null },
     ...overrides,
   });
 }
@@ -2038,7 +2071,7 @@ describe("结构族 · 那几个 id 翻成名字", () => {
     const crossed = treeWork({
       planNode: (id) =>
         id === "l1"
-          ? { id: "l1", lineId: "l1", title: "撞了 id 的节点", body: "", parentId: null, afterId: null, textRefs: [] }
+          ? { id: "l1", lineId: "l1", title: "撞了 id 的节点", body: "", parentId: null, afterId: null, textRefs: [], timePointId: null }
           : planTree(NODES)(id),
     });
     expect(structuralDetail(assess(planAddItem(), crossed)).after.line_id).toEqual({
@@ -2104,7 +2137,8 @@ describe("计划树族与关系族 · 判定交出去的那一手", () => {
 
     const moved = assess(planMoveItem(), treeWork());
     if (moved.outcome !== "ready") throw new Error("应当是 ready");
-    expect(moved.apply).toEqual({ to: "planNodeMove", id: "n4", afterId: "n1" });
+    // 老提议（只有 `after_id`）：线和上级是它现在那两个，判定层填进来（作者 10-07 起接线层只剩一条 `movePlanNode`）。
+    expect(moved.apply).toEqual({ to: "planNodeMove", id: "n4", lineId: "l1", parentId: null, afterId: "n1" });
 
     const unrelated = assess(relationRemoveItem(), treeWork());
     if (unrelated.outcome !== "ready") throw new Error("应当是 ready");
@@ -2216,7 +2250,7 @@ describe("计划树族 · 落点是「脉络 + 上级」两件事", () => {
 
     expect(verdict.outcome).toBe("ready");
     if (verdict.outcome !== "ready") return;
-    expect(verdict.apply).toEqual({ to: "planNodeMove", id: "n4", afterId: null });
+    expect(verdict.apply).toEqual({ to: "planNodeMove", id: "n4", lineId: "l1", parentId: null, afterId: null });
   });
 
   it("says 目标已经找不到 when one of a new 关系's two endpoints is gone", () => {
@@ -3502,6 +3536,8 @@ const WIRED: Record<string, { item: ChangeItemView; work: WorkText }> = {
   "card.add": { item: addCardItem(), work: cardAddWork() },
   // 作者 10-06：改分类 / 改关系的值（第 44 类）。
   "card.fields": { item: cardFieldsItem(), work: cardFieldsWork() },
+  // 改计划节点的标题 / 时间（作者 10-07，三十 → 三十一；夹具阶段合同那一格由 `planNodeProposals.testkit.ts` 叠上）。
+  "plan.node.fields": { item: planFieldsItem(), work: treeWork() },
   // 提议卡 fe-newkinds 的十类（十六 → 二十六）。
   "chapter.outline": { item: chapterOutlineItem(), work: outlineWork("") },
   "volume.outline": { item: volumeOutlineItem(), work: volumeWork() },
@@ -4949,12 +4985,12 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
   it("三十类一个都不许判成「我暂时不认识」", () => {
     // 点号 kind **从合同里读**，这一端不抄一份名单（`toolNames.test.ts` 同法）。
     // 十五 → 十六是 `card.add` 那一笔（be `6c0cc38` 提的后端半）；十六 → 二十六是提议卡 fe-newkinds（章纲 / 卷纲、故事线、
-    // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）。**数字跟着合同走**，合同里
-    // `proposalKind` 非空的有几个，这里就是几个。
+    // 卷那十类，be `86f834c`）；二十九 → 三十是 `card.fields`（设定卡分类那一单，be `61ba4b7`）；三十 → 三十一是 `plan.node.fields`
+    // （作者 10-07，夹具阶段照 spec 叠上）。**数字跟着合同走**，合同里 `proposalKind` 非空的有几个，这里就是几个。
     const proposalKinds = Object.values(applicationContract.kinds)
       .map((one) => one.proposalKind)
       .filter((one): one is string => one !== null);
-    expect(proposalKinds).toHaveLength(30);
+    expect(proposalKinds).toHaveLength(31);
 
     /*
      * **名单收口（S8）**：`NOT_WIRED_YET` 空了，这一条**不许因此变成空转**。S7 以前那一版是「`NOT_WIRED_YET` ==
@@ -4991,7 +5027,7 @@ describe("稿子那一族 · 表接住了这一族的每一行", () => {
       ]);
       checked += 1;
     }
-    expect(checked).toBe(30);
+    expect(checked).toBe(31);
   });
 
   it("这一族既不进合并视图，也没有「改一改」", () => {
@@ -5386,7 +5422,7 @@ function refWork(refs = [REF_A, REF_B], overrides: Partial<WorkText> = {}): Work
   return work({
     planNode: (id) =>
       id === "n1"
-        ? { id: "n1", lineId: "l1", title: "沈砚入巡夜司", body: "", parentId: null, afterId: null, textRefs: refs }
+        ? { id: "n1", lineId: "l1", title: "沈砚入巡夜司", body: "", parentId: null, afterId: null, textRefs: refs, timePointId: null }
         : undefined,
     chapter: (id) => chapters[id],
     beat: (id) => (id === "b2" ? beatNow({ id: "b2", chapterId: "c2", title: "名册" }) : undefined),
@@ -5517,5 +5553,230 @@ describe("对应正文那三类 · 卡上那一句", () => {
     expect(FAMILY_WORD.ref).toBe("对应正文");
     // 节点删了：标题用提议那一刻的名字（`base.title`），不摆 id。
     expect(cardTitle(removeRefItem(), refWork([], { planNode: () => undefined }))).toBe("对应正文删除：沈砚入巡夜司");
+  });
+});
+
+/* ==========================================================================
+ * AI 提议调整故事线大纲（作者 10-07，spec-plan-node-proposals）
+ * ========================================================================== */
+
+describe("挪计划节点 · 新形状（跨层 / 跨线）", () => {
+  it("同层、跨层、跨线各一条：ready，采纳那一手三格照 payload（线也带上）", () => {
+    // 同层：还在 l1 顶层，排到 n1 后面。
+    const same = assess(planSpotItem({ line_id: "l1", parent_id: null, after_id: "n1" }), treeWork());
+    expect(same).toMatchObject({ outcome: "ready", apply: { to: "planNodeMove", id: "n4", lineId: "l1", parentId: null, afterId: "n1" } });
+    // 跨层（缩进）：挂到 n2 底下当第一个。
+    const deeper = assess(planSpotItem({ line_id: "l1", parent_id: "n2", after_id: null }), treeWork());
+    expect(deeper).toMatchObject({ outcome: "ready", apply: { to: "planNodeMove", id: "n4", lineId: "l1", parentId: "n2", afterId: null } });
+    /*
+      跨线：l2 顶层、n9 后面。**证伪**（单子变异「跨线挪动判成 ready 但采纳时没带 lineId」）：判定这一半要红在这一句——`apply` 里的线
+      必须是 payload 那一条，不是它现在那一条；接线那一半红在 `change-apply.test.tsx`（发出去的请求体）。
+    */
+    const across = assess(planSpotItem(), treeWork());
+    expect(across).toMatchObject({ outcome: "ready", apply: { to: "planNodeMove", id: "n4", lineId: "l2", parentId: null, afterId: "n9" } });
+  });
+
+  it("卡上只摆真的变了的那几行：跨线写「所属脉络」，跨层写「上级」，前一个兄弟写「排在谁后面」；id 都翻成名字", () => {
+    const across = structuralDetail(assess(planSpotItem(), treeWork()));
+    expect(across.before).toEqual({
+      line_id: { label: "所属脉络", value: "主线" },
+      after_id: { label: "排在谁后面", value: "青绫私信" },
+    });
+    expect(across.after).toEqual({
+      line_id: { label: "所属脉络", value: "北衙旧案" },
+      after_id: { label: "排在谁后面", value: "北衙抄档旧事" },
+    });
+    const deeper = structuralDetail(assess(planSpotItem({ line_id: "l1", parent_id: "n2", after_id: null }), treeWork()));
+    expect(Object.keys(deeper.after)).toEqual(["parent_id", "after_id"]);
+    expect(deeper.after.parent_id).toEqual({ label: "上级", value: "青绫私信" });
+  });
+
+  it("「已变」：节点现在不在 base 记的那一处（线、上级、前一个兄弟任一不同）→ drifted，说是哪一格，照给采纳", () => {
+    const others = NODES.filter((one) => one.id !== "n4");
+    const moved = (n4: PlanNodeNow) => treeWork({ planNode: planTree([...others, n4]) });
+    const cases: [PlanNodeNow, string][] = [
+      [planNodeAt({ id: "n4", title: "当众揭穿", lineId: "l2", afterId: "n9" }), "所属脉络"],
+      [planNodeAt({ id: "n4", title: "当众揭穿", parentId: "n1", afterId: "n3" }), "上级"],
+      [planNodeAt({ id: "n4", title: "当众揭穿", afterId: "n1" }), "排在谁后面"],
+    ];
+    for (const [n4, field] of cases) {
+      // 目标换成 l1 顶层最前：三种挪法都落得下，看的只是「已变」那一句。
+      const verdict = assess(planSpotItem({ line_id: "l1", parent_id: null, after_id: null }), moved(n4));
+      expect([field, verdict]).toMatchObject([field, { outcome: "drifted", changedField: field, apply: { to: "planNodeMove", lineId: "l1" } }]);
+    }
+  });
+
+  it("「落点没了」：目标线、目标上级、after 那个兄弟现在不在了（或不在那一组、上级不在那条线上、排在它自己后面）→ missing", () => {
+    for (const spot of [
+      { line_id: "l9", parent_id: null, after_id: null },
+      { line_id: "l1", parent_id: "n404", after_id: null },
+      { line_id: "l1", parent_id: null, after_id: "n404" },
+      { line_id: "l1", parent_id: null, after_id: "n3" },
+      { line_id: "l1", parent_id: "n9", after_id: null },
+      { line_id: "l1", parent_id: null, after_id: "n4" },
+    ]) {
+      expect([spot, assess(planSpotItem(spot), treeWork()).outcome]).toEqual([spot, "missing"]);
+    }
+  });
+
+  it("挪进自己的子树（提议之后作者把那个上级挪进了它底下）：不给采纳，卡上说这一句", () => {
+    // n1 底下挂着 n3。把 n1 挪到 n3 底下 / n1 自己底下，都是进自己的子树。
+    for (const parent of ["n3", "n1"]) {
+      const verdict = assess(
+        planSpotItem({ line_id: "l1", parent_id: parent, after_id: null }, { target: { id: "n1" }, base: { exists: true, line_id: "l1", parent_id: null, after_id: null } }),
+        treeWork(),
+      );
+      expect([parent, verdict]).toMatchObject([parent, { outcome: "drifted", apply: null, why: PLAN_MOVE_INTO_OWN_SUBTREE }]);
+    }
+  });
+
+  it("新形状缺一格、线写坏了：形状不对，不许退回老形状去读", () => {
+    for (const payload of [
+      { line_id: "", parent_id: null, after_id: null },
+      { line_id: 3, parent_id: null, after_id: null },
+      { line_id: "l1", after_id: null },
+      { line_id: "l1", parent_id: null },
+      { line_id: "l1", parent_id: 7, after_id: null },
+    ]) {
+      expect([payload, assess(planMoveItem({ payload }), treeWork()).outcome]).toEqual([payload, "unrecognised"]);
+    }
+  });
+
+  it("合并视图那一层：新形状三格一起盖上去，老形状照旧只盖 after_id", () => {
+    expect(mergeChange("plan.node.move", { id: "n4" }, { line_id: "l2", parent_id: null, after_id: "n9" }, { title: "当众揭穿", line_id: "l1", parent_id: null, after_id: "n2" })).toEqual({
+      merged: { title: "当众揭穿", line_id: "l2", parent_id: null, after_id: "n9" },
+    });
+    expect(mergeChange("plan.node.move", { id: "n4" }, { after_id: "n1" }, { title: "当众揭穿", line_id: "l1", parent_id: null, after_id: "n2" })).toEqual({
+      merged: { title: "当众揭穿", line_id: "l1", parent_id: null, after_id: "n1" },
+    });
+  });
+});
+
+describe("挪计划节点 · 老提议照迁移读（payload 只有 after_id）", () => {
+  /**
+   * 证伪（单子变异「老 plan.node.move 提议当新形状读」）：老形状说的是「同一条线、同一个上级底下换先后」。当成新形状读，缺的 `line_id` /
+   * `parent_id` 要么判成形状不对、要么读成 `null`（顶层）——挂在 `n1` 底下的 `n3` 会被挪到顶层。
+   */
+  it("挂在别人底下的那一个：落点那一层是它现在那一层，采纳那一手带上它现在的线和上级；base 没有 line_id 不算「已变」", () => {
+    const verdict = assess(
+      planMoveItem({ target: { id: "n3" }, payload: { after_id: null }, base: { exists: true, parent_id: "n1", after_id: null } }),
+      treeWork(),
+    );
+    expect(verdict).toMatchObject({ outcome: "ready", apply: { to: "planNodeMove", id: "n3", lineId: "l1", parentId: "n1", afterId: null } });
+  });
+
+  it("老提议照旧比 parent_id / after_id：作者挪过就是「已变」", () => {
+    const moved = treeWork({
+      planNode: planTree([...NODES.filter((one) => one.id !== "n4"), planNodeAt({ id: "n4", title: "当众揭穿", afterId: "n1" })]),
+    });
+    expect(assess(planMoveItem({ payload: { after_id: null } }), moved)).toMatchObject({ outcome: "drifted", changedField: "排在谁后面" });
+  });
+});
+
+describe("改计划节点的标题 / 时间（plan.node.fields，第 45 类）", () => {
+  const withTime = (timePointId: string | null, title = "青绫私信") =>
+    treeWork({
+      planNode: planTree([...NODES.filter((one) => one.id !== "n2"), planNodeAt({ id: "n2", title, afterId: "n1", timePointId })]),
+    });
+
+  it("注册在这一族：类名「计划节点修改」，badge 计划节点 · 修改；不进合并视图，没有「改一改」", () => {
+    expect(changeKinds().find((one) => one.kind === "plan.node.fields")?.shape).toBe("record");
+    expect(kindBadges("plan.node.fields")).toEqual({ family: "plan", act: "edit" });
+    expect(cardTitle(planFieldsItem(), treeWork())).toBe("计划节点修改：青绫私信 → 青绫密信");
+    expect(proposedText("plan.node.fields", { title: "x" })).toBeNull();
+  });
+
+  it("改标题：ready，卡上一行「标题：旧 → 新」，采纳那一手只带那一格", () => {
+    const verdict = assess(planFieldsItem(), treeWork());
+    expect(verdict).toMatchObject({ outcome: "ready", apply: { to: "planNodeFields", id: "n2", patch: { title: "青绫密信" } } });
+    expect(structuralDetail(verdict)).toEqual({
+      of: "structural",
+      before: { title: { label: "标题", value: "青绫私信" } },
+      after: { title: { label: "标题", value: "青绫密信" } },
+    });
+  });
+
+  it("改时间 / 清时间：卡上一行「时间：…」，时间点 id 翻成名字；清掉那一侧是空", () => {
+    const set = assess(planFieldsItem({ payload: { timePointId: "t2" } }), treeWork());
+    expect(set).toMatchObject({ outcome: "ready", apply: { to: "planNodeFields", id: "n2", patch: { timePointId: "t2" } } });
+    expect(structuralDetail(set)).toEqual({
+      of: "structural",
+      before: { timePointId: { label: "时间", value: null } },
+      after: { timePointId: { label: "时间", value: "第二天" } },
+    });
+    const cleared = assess(
+      planFieldsItem({ payload: { timePointId: null }, base: { exists: true, title: "青绫私信", timePointId: "t1" } }),
+      withTime("t1"),
+    );
+    expect(cleared).toMatchObject({ outcome: "ready", apply: { to: "planNodeFields", id: "n2", patch: { timePointId: null } } });
+    expect(structuralDetail(cleared)).toEqual({
+      of: "structural",
+      before: { timePointId: { label: "时间", value: "那一夜" } },
+      after: { timePointId: { label: "时间", value: null } },
+    });
+  });
+
+  it("只比要改的那一格：作者改过时间不妨碍改标题；改过标题就是「已变 · 标题」，照给采纳", () => {
+    expect(assess(planFieldsItem(), withTime("t1")).outcome).toBe("ready");
+    expect(assess(planFieldsItem(), withTime(null, "作者改过的名字"))).toMatchObject({
+      outcome: "drifted",
+      changedField: "标题",
+      apply: { to: "planNodeFields" },
+    });
+    expect(
+      assess(planFieldsItem({ payload: { timePointId: "t2" } }), withTime("t1")),
+    ).toMatchObject({ outcome: "drifted", changedField: "时间" });
+    expect(assess(planFieldsItem({ payload: { timePointId: "t2" } }), withTime(null, "作者改过的名字")).outcome).toBe("ready");
+  });
+
+  it("节点不在了、要改成的那个时间点不在了：missing（只摆要改成什么）", () => {
+    expect(assess(planFieldsItem({ target: { id: "n404" } }), treeWork()).outcome).toBe("missing");
+    expect(assess(planFieldsItem({ base: { exists: false, title: null, timePointId: null } }), treeWork()).outcome).toBe("missing");
+    const gone = assess(planFieldsItem({ payload: { timePointId: "t404" } }), treeWork());
+    expect(gone).toEqual({ outcome: "missing", detail: { of: "structural", after: { timePointId: { label: "时间", value: "t404" } } } });
+  });
+
+  it("形状不对：空 payload、多一格、标题只有空白、类型不对 → 我暂时不认识", () => {
+    for (const payload of [{}, { title: "x", body: "y" }, { title: "   " }, { title: 3 }, { timePointId: 3 }]) {
+      expect([payload, assess(planFieldsItem({ payload }), treeWork()).outcome]).toEqual([payload, "unrecognised"]);
+    }
+  });
+});
+
+describe("已采纳的卡照它自己记下的前后画（挪节点新形状 / 改计划节点的几格）", () => {
+  it("挪节点：照记录的两个位置画「所属脉络 / 排在谁后面」，不照现在的作品重判（采纳之后它已经在新位置上）", () => {
+    const adopted = planSpotItem(undefined, {
+      status: "adopted",
+      application: {
+        kind: "planNodeMove",
+        planNodeId: "n4",
+        before: { lineId: "l1", parentId: null, afterId: "n2" },
+        after: { lineId: "l2", parentId: null, afterId: "n9" },
+      } as ChangeItemView["application"],
+    });
+    expect(settledShow(adopted, treeWork())).toEqual({
+      of: "detail",
+      detail: {
+        of: "structural",
+        before: { line_id: { label: "所属脉络", value: "主线" }, after_id: { label: "排在谁后面", value: "青绫私信" } },
+        after: { line_id: { label: "所属脉络", value: "北衙旧案" }, after_id: { label: "排在谁后面", value: "北衙抄档旧事" } },
+      },
+    });
+  });
+
+  it("改计划节点的几格：照记录画「时间：旧 → 新」", () => {
+    const adopted = planFieldsItem({
+      status: "adopted",
+      payload: { timePointId: "t2" },
+      application: { kind: "planNodeFields", planNodeId: "n2", before: { timePointId: "t1" }, after: { timePointId: "t2" } } as ChangeItemView["application"],
+    });
+    expect(settledShow(adopted, treeWork())).toEqual({
+      of: "detail",
+      detail: {
+        of: "structural",
+        before: { timePointId: { label: "时间", value: "那一夜" } },
+        after: { timePointId: { label: "时间", value: "第二天" } },
+      },
+    });
   });
 });

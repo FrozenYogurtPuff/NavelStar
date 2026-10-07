@@ -15,6 +15,7 @@ import {
 import {
   assess,
   changeKinds,
+  PLAN_MOVE_INTO_OWN_SUBTREE,
   textPlacement,
   type BeatNow,
   type ChapterNow,
@@ -138,7 +139,7 @@ const POINTS = [
 ];
 
 function planNodeAt(one: Partial<PlanNodeNow> & { id: string; title: string }): PlanNodeNow {
-  return { lineId: "l1", body: "", parentId: null, afterId: null, textRefs: [], ...one };
+  return { lineId: "l1", body: "", parentId: null, afterId: null, textRefs: [], timePointId: null, ...one };
 }
 
 const NODES = [
@@ -595,9 +596,29 @@ const CASES: Record<string, Case> = {
     paint: {
       of: "fields",
       subject: "n4",
-      // 同级挪动：脉络和上级仍是它现在那两个，只改「排在谁后面」。
+      // 老提议（只有 `after_id`）：同一层里换先后，脉络和上级是它现在那两个。新形状跨层 / 跨线那几条在下面「挪计划节点」那一节。
       from: { in: "planNodes", lineId: "l1", parentId: null, afterId: "n2" },
       to: { in: "planNodes", lineId: "l1", parentId: null, afterId: "n1" },
+    },
+  },
+  // 改计划节点的标题 / 时间（作者 10-07，第 45 类）：原地改，两头没有位置；跳到那条线、选中它。
+  "plan.node.fields": {
+    item: item({
+      id: "pf1",
+      kind: "plan.node.fields",
+      target: { id: "n4" },
+      payload: { title: "当众拆穿" },
+      base: { exists: true, title: "当众揭穿", timePointId: null },
+    }),
+    work: treeWork(),
+    place: atTree("l1", "n4"),
+    paint: {
+      of: "fields",
+      subject: "n4",
+      from: null,
+      to: null,
+      before: { title: { label: "标题", value: "当众揭穿" } },
+      after: { title: { label: "标题", value: "当众拆穿" } },
     },
   },
 
@@ -1219,7 +1240,7 @@ function located(one: Case) {
  * 一、30 类逐类：跳到哪、拿什么画
  * ========================================================================== */
 
-describe("live target · 44 类一类不少", () => {
+describe("live target · 45 类一类不少", () => {
   it("注册表里有几类，这里就对了几类——两边都不许单方面多一类少一类", () => {
     // 判据不是「表里有 30 行」：注册表加一类而这里忘了加，那一类在主界面上就是
     // 「AI 提了、屏幕没反应」，而且一声不响。两侧名单逐名对，不对数。
@@ -1227,8 +1248,8 @@ describe("live target · 44 类一类不少", () => {
 
     expect(new Set(Object.keys(CASES))).toEqual(new Set(registry));
     // 30 → 40：提议卡 fe-newkinds 接上章纲 / 卷纲、故事线、卷那十类。40 → 43：对应正文那三类（作者 10-05）。43 → 44：改设定卡的
-    // 几格（`card.fields`，作者 10-06）。
-    expect(registry).toHaveLength(44);
+    // 几格（`card.fields`，作者 10-06）。44 → 45：改计划节点的标题 / 时间（`plan.node.fields`，作者 10-07）。
+    expect(registry).toHaveLength(45);
   });
 
   for (const [kind, one] of Object.entries(CASES)) {
@@ -1683,5 +1704,52 @@ describe("live target · 这一层不碰界面", () => {
     expect(code).not.toMatch(/from "\.\/session|useSession/);
     expect(code).not.toMatch(/Date\.now|performance\.now|new Date\b/);
     expect(code).not.toMatch(/setTimeout|setInterval|requestAnimationFrame/);
+  });
+});
+
+/* ==========================================================================
+ * 挪计划节点 · 新形状（作者 10-07：缩进、提级、跨线）
+ * ========================================================================== */
+
+describe("live target · 挪计划节点的新位置照提议那三格", () => {
+  const spotItem = (spot: { line_id: string; parent_id: string | null; after_id: string | null }) =>
+    item({
+      id: "pm2",
+      kind: "plan.node.move",
+      target: { id: "n4" },
+      payload: spot,
+      base: { exists: true, line_id: "l1", parent_id: null, after_id: "n2" },
+    });
+  const landed = (one: ChangeItemView) => {
+    const got = liveTargetOf(one, treeWork());
+    if (isUnlocatable(got)) throw new Error(`本该定位得住，却回了「${got.unlocatable}」`);
+    return got;
+  };
+
+  /** 证伪（单子变异「live 绿影缩进照原层级」）：新位置的上级要是写成它现在那个，绿影就画回原来那一层——这一句红。 */
+  it("跨层（缩进到 n2 底下）：原位置是它现在那一处，新位置挂在 n2 底下、排第一个", () => {
+    const got = landed(spotItem({ line_id: "l1", parent_id: "n2", after_id: null }));
+    expect(got.place).toEqual(atTree("l1", "n4"));
+    expect(got.paint).toMatchObject({
+      of: "fields",
+      subject: "n4",
+      from: { in: "planNodes", lineId: "l1", parentId: null, afterId: "n2" },
+      to: { in: "planNodes", lineId: "l1", parentId: "n2", afterId: null },
+    });
+  });
+
+  it("跨线：新位置在另一条线上；落点照旧是它原来那条线、选中它（目标那条线归大纲的镜头一起摆出来）", () => {
+    const got = landed(spotItem({ line_id: "l2", parent_id: null, after_id: null }));
+    expect(got.place).toEqual(atTree("l1", "n4"));
+    expect(got.paint).toMatchObject({ to: { in: "planNodes", lineId: "l2", parentId: null, afterId: null } });
+  });
+
+  it("挪进自己的子树（不给采纳的那一种）：定位不住，说的是判定那一句", () => {
+    const looped = treeWork({
+      planNode: (id) => (id === "n5" ? { id: "n5", lineId: "l1", title: "挂在 n4 底下", body: "", parentId: "n4", afterId: null, textRefs: [], timePointId: null } : NODES.find((one) => one.id === id)),
+    });
+    expect(liveTargetOf(spotItem({ line_id: "l1", parent_id: "n5", after_id: null }), looped)).toEqual({
+      unlocatable: PLAN_MOVE_INTO_OWN_SUBTREE,
+    });
   });
 });

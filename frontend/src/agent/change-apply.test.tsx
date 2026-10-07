@@ -2198,13 +2198,9 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
     expect(screen.queryByText(/服务端删掉的是/)).toBeNull();
   });
 
-  it("hands a plan-node move to session.reorderPlanNode —— 槽号是对着挪动之前那份名单算的", async () => {
-    // 判据 8。`l1` 顶层是 [n1, n3, n6]，提议把 `n1` 挪到 `n3` 后面。
-    //
-    // **挪动之前**那份名单里 `n3` 排第 1，所以是 2 号槽；`moveSiblingNode` 自己把被挪的
-    // 那一条减掉，落定就是 [n3, n1, n6]。改成先把 `n1` 拿掉再算，名单变成 [n3, n6]，
-    // `n3` 排第 0、算出来 1 号槽，再减一次 1 就成了 0 —— `n1` 一步没动，而屏幕上这一条
-    // 已经记成采纳了。
+  it("老提议（只有 after_id，同一层里换先后）：走 movePlanNode —— POST /plan-nodes/{id}/move 带它现在那条线、那个上级", async () => {
+    // `l1` 顶层是 [n1, n3, n6]，提议把 `n1` 挪到 `n3` 后面。~~走 `reorderPlanNode`、发整组新次序~~：作者 10-07 起挪节点一律走
+    // 「挪」接口（spec「采纳」），老提议那一种判定层把它现在的线和上级填进来。
     const wire = await adoptOne(
       structuralItem({
         kind: "plan.node.move",
@@ -2214,9 +2210,89 @@ describe("采纳 · 计划树与关系那五条路由各自落到哪条 session.
       }),
     );
 
-    const sent = await sentBody(wire, "PUT", "/story-lines/l1/node-order");
-    expect(sent["parentId"]).toBeNull();
-    expect(sent["nodeIds"]).toEqual(["n3", "n1", "n6"]);
+    expect(await sentBody(wire, "POST", "/plan-nodes/n1/move")).toEqual({ lineId: "l1", parentId: null, afterId: "n3" });
+    expect(wire.some((one) => one.url.includes("/node-order"))).toBe(false);
+    await adopted(wire, "i1");
+    // 记的是新形状：前后各一个位置。
+    expect((await sentBody(wire, "PATCH", "/change-items/i1/status"))["application"]).toEqual({
+      kind: "planNodeMove",
+      planNodeId: "n1",
+      before: { lineId: "l1", parentId: null, afterId: null },
+      after: { lineId: "l1", parentId: null, afterId: "n3" },
+    });
+  });
+
+  /**
+   * 证伪（单子变异「跨线挪动判成 ready 但采纳时没带 lineId」）：接线那一半红在这一句——发成它现在那条线，服务端照样成功，`n6` 只在主线
+   * 上换个位置，屏幕上看着像采纳了。
+   */
+  it("跨线挪动（新形状）：POST /plan-nodes/{id}/move 三格照 payload，线是目标那一条；记录前后各一个位置", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "plan.node.move",
+        target: { id: "n6" },
+        payload: { line_id: "l2", parent_id: null, after_id: "n5" },
+        base: { exists: true, line_id: "l1", parent_id: null, after_id: "n3" },
+      }),
+    );
+    expect(await sentBody(wire, "POST", "/plan-nodes/n6/move")).toEqual({ lineId: "l2", parentId: null, afterId: "n5" });
+    await adopted(wire, "i1");
+    expect((await sentBody(wire, "PATCH", "/change-items/i1/status"))["application"]).toEqual({
+      kind: "planNodeMove",
+      planNodeId: "n6",
+      before: { lineId: "l1", parentId: null, afterId: "n3" },
+      after: { lineId: "l2", parentId: null, afterId: "n5" },
+    });
+  });
+
+  it("跨层挪动（缩进到 n3 底下、排在 n4 后面）：上级照 payload 发", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "plan.node.move",
+        target: { id: "n6" },
+        payload: { line_id: "l1", parent_id: "n3", after_id: "n4" },
+        base: { exists: true, line_id: "l1", parent_id: null, after_id: "n3" },
+      }),
+    );
+    expect(await sentBody(wire, "POST", "/plan-nodes/n6/move")).toEqual({ lineId: "l1", parentId: "n3", afterId: "n4" });
+  });
+
+  it("改计划节点的标题（plan.node.fields）：PATCH /plan-nodes/{id} 只带标题；记录两侧同一组键", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "plan.node.fields",
+        target: { id: "n6" },
+        payload: { title: "当众拆穿" },
+        base: { exists: true, title: "当众揭穿", timePointId: "t5" },
+      }),
+    );
+    expect(await sentBody(wire, "PATCH", "/plan-nodes/n6")).toEqual({ title: "当众拆穿" });
+    await adopted(wire, "i1");
+    expect((await sentBody(wire, "PATCH", "/change-items/i1/status"))["application"]).toEqual({
+      kind: "planNodeFields",
+      planNodeId: "n6",
+      before: { title: "当众揭穿" },
+      after: { title: "当众拆穿" },
+    });
+  });
+
+  it("改 / 清计划节点的对应时间（plan.node.fields）：PATCH 只带 timePointId（清掉就是 null）", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "plan.node.fields",
+        target: { id: "n6" },
+        payload: { timePointId: null },
+        base: { exists: true, title: "当众揭穿", timePointId: "t5" },
+      }),
+    );
+    expect(await sentBody(wire, "PATCH", "/plan-nodes/n6")).toEqual({ timePointId: null });
+    await adopted(wire, "i1");
+    expect((await sentBody(wire, "PATCH", "/change-items/i1/status"))["application"]).toEqual({
+      kind: "planNodeFields",
+      planNodeId: "n6",
+      before: { timePointId: "t5" },
+      after: { timePointId: null },
+    });
   });
 
   it("hands a relation add to session.insertRelation, 然后分类、值与描述各走各的路由", async () => {
@@ -2378,8 +2454,8 @@ describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建
     );
     fireEvent.click(next);
 
-    const sent = await sentBody(wire, "PUT", "/story-lines/l1/node-order");
-    expect(sent["nodeIds"]).toEqual(["n1", "n3", "n6", MINTED_NODE]);
+    // 作者 10-07 起挪节点走「挪」接口：三格里线和上级是它现在那两个（老形状的提议）。
+    expect(await sentBody(wire, "POST", `/plan-nodes/${MINTED_NODE}/move`)).toEqual({ lineId: "l1", parentId: null, afterId: "n6" });
   });
 
   it("lets the next proposal land on the relation this one just created", async () => {

@@ -955,11 +955,11 @@ describe("正文节拍标签 · diff 与滚到哪儿", () => {
  * 两根脉络的顶层 `parentId` 都是 `null`——认组只认 `parentId` 就会两根都画上绿影。
  */
 const PLAN_NODES: PlanNodeNow[] = [
-  { id: "n1", lineId: "l1", title: "沈砚入巡夜司", body: "以夜试入职。", parentId: null, afterId: null, textRefs: [] },
-  { id: "n2", lineId: "l1", title: "青绫私信", body: "", parentId: null, afterId: "n1", textRefs: [] },
-  { id: "n4", lineId: "l1", title: "当众揭穿", body: "", parentId: null, afterId: "n2", textRefs: [] },
-  { id: "n1a", lineId: "l1", title: "夜试那一场", body: "", parentId: "n1", afterId: null, textRefs: [] },
-  { id: "m1", lineId: "l2", title: "另一根", body: "", parentId: null, afterId: null, textRefs: [] },
+  { id: "n1", lineId: "l1", title: "沈砚入巡夜司", body: "以夜试入职。", parentId: null, afterId: null, textRefs: [], timePointId: null },
+  { id: "n2", lineId: "l1", title: "青绫私信", body: "", parentId: null, afterId: "n1", textRefs: [], timePointId: null },
+  { id: "n4", lineId: "l1", title: "当众揭穿", body: "", parentId: null, afterId: "n2", textRefs: [], timePointId: null },
+  { id: "n1a", lineId: "l1", title: "夜试那一场", body: "", parentId: "n1", afterId: null, textRefs: [], timePointId: null },
+  { id: "m1", lineId: "l2", title: "另一根", body: "", parentId: null, afterId: null, textRefs: [], timePointId: null },
 ];
 
 /** 顶层 [p1 第一章, t1 那一夜, t2 第二天]，`p1` 底下挂一个 `t3`。 */
@@ -1035,7 +1035,25 @@ describe("计划节点四类", () => {
     );
     const shadow = liveShadowOf(shown(target), inLine("l1", null), treeNameOf);
     expect(shadow.rows).toEqual({ n4: { of: "removed", into: null, moved: true, faint: false } });
-    expect(shadow.ghosts).toEqual([{ afterId: "n1", title: "当众揭穿", note: "", moved: true, faint: false }]);
+    // `node`：挪来的是哪一个节点（大纲那一行绿影要数它带着几个子节点，作者 10-07）。
+    expect(shadow.ghosts).toEqual([{ afterId: "n1", title: "当众揭穿", note: "", moved: true, node: "n4", faint: false }]);
+  });
+
+  it("挪到别的上级 / 别的线（作者 10-07 新形状）：绿影只落在目标那一组里，原来那一组只剩原位的记号", () => {
+    const target = targetOf(
+      item({
+        kind: "plan.node.move",
+        target: { id: "n4" },
+        payload: { line_id: "l1", parent_id: "n1", after_id: "n1a" },
+        base: { exists: true, line_id: "l1", parent_id: null, after_id: "n2" },
+      }),
+      treeWork(),
+    );
+    const top = liveShadowOf(shown(target), inLine("l1", null), treeNameOf);
+    expect(top.rows).toEqual({ n4: { of: "removed", into: null, moved: true, faint: false } });
+    expect(top.ghosts).toEqual([]);
+    const under = liveShadowOf(shown(target), inLine("l1", "n1"), treeNameOf);
+    expect(under.ghosts).toEqual([{ afterId: "n1a", title: "当众揭穿", note: "", moved: true, node: "n4", faint: false }]);
   });
 
   it("删除：原行红影，不画绿影——那一行还在树上", () => {

@@ -453,6 +453,17 @@ export function toolSummary(
           return proposePlanNodeMoveSummary(args, lookupCardLabel);
         case "remove":
           return proposePlanNodeRemoveSummary(args, lookupCardLabel, lookupPlanNodeDescendantCount);
+        /*
+          调整大纲的五支（作者 10-07，spec-plan-node-proposals「AI 工具」那张表）。缩进 / 提级 / 挪到指定位置记成同一类「计划节点移动」，
+          改标题 / 改时间记成「计划节点修改」——句子开头的类名跟着卡上那一类走（`named`），后半截说这一笔怎么动。
+        */
+        case "indent":
+        case "outdent":
+        case "relocate":
+          return proposePlanNodeRelocateSummary(args, lookupCardLabel);
+        case "set_title":
+        case "set_time":
+          return proposePlanNodeFieldsSummary(args, lookupCardLabel, lookupTimePointTitle);
         default:
           return null;
       }
@@ -1762,6 +1773,50 @@ function proposePlanNodeMoveSummary(args: Dict, lookupCardLabel: LookupCardLabel
   const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
   if (after === null) return null;
   return `${named("plan.node.move")} · ${label(id)} · ${after}`;
+}
+
+/**
+ * 缩进 / 提级 / 挪到指定位置（作者 10-07）。主语同 `proposePlanNodeMoveSummary`：节点**现在的标题**（`id` 反查）。
+ *
+ * - 缩进、提级：后半截就是那两个字（「缩进」「提级」，同大纲工具栏上那两颗按钮）——挪到谁底下是记提议那一刻算出来的，参数里没有；
+ * - 挪到指定位置：两截落点同 `proposePlanNodeAddSummary`（「在「X」下 / 在最外层」「排在「Y」之后 / 排在最前」）。**线不进句子**，
+ *   理由同 `PARAM_NOT_IN_SENTENCE` 里 `line_id` 那一条（这一侧没有线的查表，印出来只能是一个裸 id）；跨线挪到哪条线，卡上「所属脉络」
+ *   那一行说。
+ */
+function proposePlanNodeRelocateSummary(args: Dict, lookupCardLabel: LookupCardLabel): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  const label = (nodeId: string): string => cardLabel(nodeId, lookupCardLabel);
+  const head = `${named("plan.node.move")} · ${label(id)}`;
+  const action = requiredString(args, "action");
+  if (action === "indent") return `${head} · 缩进`;
+  if (action === "outdent") return `${head} · 提级`;
+  const under = placementClause(args, "parent_id", label, "在最外层", (t) => `在「${t}」下`);
+  if (under === null) return null;
+  const after = placementClause(args, "after_id", label, "排在最前", (t) => `排在「${t}」之后`);
+  if (after === null) return null;
+  return `${head} · ${under} · ${after}`;
+}
+
+/**
+ * 改标题 / 改时间（作者 10-07，`plan.node.fields`）。主语是节点现在的标题；后半截说改成什么——标题是一行短字（同 `story_line.rename`
+ * 那种「改成「…」」），时间点 id 翻成名字（`timePointTitle`，换不到原样摆 id），`null` 是「清掉时间」。该有的那一格缺了整句退回工具名。
+ */
+function proposePlanNodeFieldsSummary(
+  args: Dict,
+  lookupCardLabel: LookupCardLabel,
+  lookupTimePointTitle: LookupTimePointTitle,
+): string | null {
+  const id = requiredString(args, "id");
+  if (id === null) return null;
+  const head = `${named("plan.node.fields")} · ${cardLabel(id, lookupCardLabel, PLAN_NODE_KINDS)}`;
+  if (requiredString(args, "action") === "set_title") {
+    const title = requiredString(args, "title");
+    return title === null ? null : `${head} · 标题改成「${title.trim()}」`;
+  }
+  if (args["time_point_id"] === null) return `${head} · 清掉时间`;
+  const timePointId = requiredString(args, "time_point_id");
+  return timePointId === null ? null : `${head} · 时间改成「${timePointTitle(timePointId, lookupTimePointTitle)}」`;
 }
 
 /**
