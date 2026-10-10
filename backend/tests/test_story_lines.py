@@ -66,6 +66,8 @@ def test_list_story_lines_says_the_book_has_none(lineless: Path) -> None:
     # 现在让它自己先提一条故事线。
     assert "propose_story_line（action=add）" in result["message"]
     assert "计划页左边点" not in result["message"]
+    # C1 1.2：~~作者采纳之后再往上挂~~，同一轮里就能接着挂。
+    assert "同一轮里就可以接着用 propose_plan_node" in result["message"]
     assert ctx.deps.tool_calls[-1]["name"] == "list_story_lines"
 
 
@@ -80,6 +82,8 @@ def test_plan_node_add_in_a_lineless_book_says_there_is_no_story_line(lineless: 
     assert "这本书还没有故事线" in result["message"]
     assert "propose_story_line（action=add）" in result["message"]
     assert "计划页左边点" not in result["message"]
+    # C1 1.2：~~作者采纳之后再往上挂~~，同一轮里就能接着挂。
+    assert "同一轮里就可以接着用 propose_plan_node" in result["message"]
     assert "line_id" not in result["message"]
     assert list_items(lineless) == []
 

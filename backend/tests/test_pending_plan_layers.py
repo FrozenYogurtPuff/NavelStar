@@ -22,6 +22,7 @@ from backend import agent as agent_module
 from backend.agent_tools import propose_plan_node_add, propose_story_line
 from backend.app import create_app
 from backend.change_set import list_items, update_status
+from backend.storage import create_package, sample_seed
 
 from .conftest import run_agui_dispatch
 
@@ -119,6 +120,22 @@ def test_one_round_builds_a_line_three_top_nodes_and_two_children_none_rejected_
     assert read_a["pending"] is True and "作者还没采纳（待定）" in read_a["message"]
     assert read_a["story_line"]["id"] == ids["L"] and read_a["story_line"]["pending"] is True
     assert [(child["id"], child["pending"]) for child in read_a["children"]] == [(ids["a1"], True), (ids["a2"], True)]
+
+
+def test_a_book_without_story_lines_gets_a_line_and_nodes_on_it_in_one_round(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """10-09 那本书一条故事线都没有：先提一条新线，同一轮里接着往它上面挂节点、挂子节点，不再回「这本书还没有故事线」。"""
+    package = tmp_path / "无线.navelstar"
+    create_package(package, {**sample_seed(), "lines": [], "nodes": []})
+    round_ = _ask(package, monkeypatch, [
+        lambda r: [("L", "propose_story_line", {"action": "add", "title": "主线", "rationale": WHY})],
+        lambda r: [_node("A", "开篇", line_id=_new_id(r, "L"))],
+        lambda r: [_node("a1", "放送事故", line_id=_new_id(r, "L"), parent_id=_new_id(r, "A"))],
+    ])
+
+    assert [item["kind"] for item in list_items(package)] == ["story_line.add", "plan.node.add", "plan.node.add"]
+    assert "error" not in round_.returns["a1"]
 
 
 def test_same_landing_is_a_candidate_only_with_the_same_title(seeded: Path, monkeypatch: pytest.MonkeyPatch) -> None:
