@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -114,6 +115,12 @@ def _connect(package: str | Path) -> sqlite3.Connection:
         CREATE TABLE IF NOT EXISTS tool_call (
           id INTEGER PRIMARY KEY AUTOINCREMENT, round_id TEXT NOT NULL REFERENCES round(id),
           tool_name TEXT NOT NULL, arguments_json TEXT NOT NULL, result_json TEXT NOT NULL
+        );
+        -- 这一轮作者在「上下文」里点名直接带上的技能（作者 10-10）：按点名的先后。只加一张表，旧书打开时建好、一行不动，
+        -- 不用升版本号（旧版本程序不认它也照样读得动这本书）。
+        CREATE TABLE IF NOT EXISTS round_forced_skill (
+          id INTEGER PRIMARY KEY AUTOINCREMENT, round_id TEXT NOT NULL REFERENCES round(id),
+          skill_id TEXT NOT NULL, name TEXT NOT NULL
         );
         """
     )
@@ -248,6 +255,9 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                         "args": json.loads(tool["arguments_json"]),
                         "result": json.loads(tool["result_json"]),
                     })
+                forced = conn.execute(
+                    "SELECT skill_id, name FROM round_forced_skill WHERE round_id=? ORDER BY id", (row["id"],)
+                ).fetchall()
                 segments, assistant_text_unavailable = _project_response(row["messages_json"])
                 if assistant_text_unavailable or (not segments and table_tools):
                     segments = [
@@ -266,6 +276,7 @@ def load_thread(package: str | Path, thread_id: str) -> dict[str, Any] | None:
                     "toolCalls": tools,
                     "assistantText": assistant_text,
                     "assistantTextUnavailable": assistant_text_unavailable,
+                    "forcedSkills": [{"id": one["skill_id"], "name": one["name"]} for one in forced],
                 })
         except InvalidCollaborationHistoryError:
             raise
@@ -412,7 +423,7 @@ def load_history(package: str | Path, thread_id: str) -> list[Any]:
 def save_round(
     package: str | Path, *, thread_id: str, round_id: str, focus: dict[str, Any],
     user_message: str, context_text: str, messages: list[Any], tool_calls: list[dict[str, Any]],
-    opening_text: str | None = None,
+    opening_text: str | None = None, forced_skills: Sequence[Mapping[str, str]] = (),
 ) -> None:
     """存一轮。`opening_text` 是这条对话的开场盘点：**只在建这条对话那一次写进去**，这条对话已经在了就不动它（`ON CONFLICT` 那一支只
     改 `updated_at`）——第一轮那一份就是它一直带着的那一份。"""
@@ -436,6 +447,10 @@ def save_round(
             "INSERT INTO tool_call(round_id,tool_name,arguments_json,result_json) VALUES(?,?,?,?)",
             [(round_id, item["name"], json.dumps(item["arguments"], ensure_ascii=False),
               json.dumps(item["result"], ensure_ascii=False)) for item in tool_calls],
+        )
+        conn.executemany(
+            "INSERT INTO round_forced_skill(round_id,skill_id,name) VALUES(?,?,?)",
+            [(round_id, skill["id"], skill["name"]) for skill in forced_skills],
         )
         conn.commit()
 
@@ -462,7 +477,7 @@ def save_round(
 # 删到一条对话**一轮都不剩**，整条一起删（作者 09-17：「这一个空对话就不应该出现」）：留一条 0 轮的对话，目录里多一行空的；而且它的
 # 开场盘点只会放回「第一轮」前面，0 轮时下一轮发出去会少了那一份（`load_history`）。整条删掉，作者在原处接着说就是一条新对话、重新盘点。
 
-_ROUND_TABLES_DELETE_ORDER = ("tool_call", "context_snapshot")
+_ROUND_TABLES_DELETE_ORDER = ("tool_call", "context_snapshot", "round_forced_skill")
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:

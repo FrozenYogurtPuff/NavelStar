@@ -49,25 +49,29 @@ export type RunParams = {
    */
   includeRecap: boolean;
   /**
-   * 这一轮是「在此基础上继续修改」哪一条提议（L7）。`null` = 普通的一轮。
+   * 只管这一轮、只在按下发送那一下写一次的那几样（`SendOnce`）。
    *
-   * **和上面四格不是同一种活法。** 那四格每次渲染都从 props 抄一遍当下的值；这一格
-   * 只在**真的按下发送的那一下**由 `CollabThread` 的 `deliver()` 写进来，写完就一直是
-   * 它，直到下一次发送再写一遍（普通输入框那条路写 `null`）。写在渲染里就会被下一次
-   * 渲染抹掉——而「按下发送」到「`requestInit` 拼请求体」之间隔着好几拍。
+   * **和上面几格不是同一种活法。** 那几格每次渲染都从 props 抄一遍当下的值；这一格只在**真的按下发送的那一下**由
+   * `CollabThread` 的 `deliver()` 整份换一次，写完就一直是它，直到下一次发送再换一遍。写在渲染里就会被下一次渲染抹掉——
+   * 而「按下发送」到「`requestInit` 拼请求体」之间隔着好几拍。
+   *
+   * ~~`derivedFromItemId`、`direction` 两条并排~~：第三样（本轮直接带上的技能）来的时候并成了这一个口袋（原来这里写着「第三格出现时
+   * 就别再往下贴了」）。
    */
-  derivedFromItemId: string | null;
-  /**
-   * 这一轮是照哪个方向说的（T8，`DirectionPick`）。`null` = 这一轮不是照方向写的。~~`chosenDirectionId: string | null`~~。
-   *
-   * 活法同上面那一格：只在按下发送的那一下由 `deliver()` 写进来。
-   *
-   * **第三格出现时就别再往下贴了**：这已经是第二个「一次性、只在发送那一下写一次」的
-   * 字段，再来一个就该把它们并成一个 `forwardedProps` 附加项的口袋，而不是三条并排的
-   * `string | null`。今天两条还看得清，所以先不动。
-   */
-  direction: DirectionPick | null;
+  once: SendOnce;
 };
+
+/** 只管这一轮的那几样（`RunParams.once`）。普通输入框发的一轮就是 `NO_SEND_ONCE`。 */
+export type SendOnce = {
+  /** 这一轮是「在此基础上继续修改」哪一条提议（L7）。`null` = 普通的一轮。 */
+  readonly derivedFromItemId: string | null;
+  /** 这一轮是照哪个方向说的（T8，`DirectionPick`）。`null` = 这一轮不是照方向写的。~~`chosenDirectionId: string | null`~~。 */
+  readonly direction: DirectionPick | null;
+  /** 作者在「上下文」里点名这一轮直接带上的技能 id（作者 10-10）。空 = 没点名。 */
+  readonly forcedSkillIds: readonly string[];
+};
+
+export const NO_SEND_ONCE: SendOnce = { derivedFromItemId: null, direction: null, forcedSkillIds: [] };
 
 /**
  * `HttpAgent` 加上这条路要的 header 与 `forwardedProps`。
@@ -92,7 +96,8 @@ export class NavelStarAgent extends HttpAgent {
   }
 
   protected override requestInit(input: RunAgentInput): RequestInit {
-    const { threadId, focus, nowTimeId, contextText, includeRecap, derivedFromItemId, direction } = this.params;
+    const { threadId, focus, nowTimeId, contextText, includeRecap, once } = this.params;
+    const { derivedFromItemId, direction, forcedSkillIds } = once;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Accept: "text/event-stream",
@@ -132,6 +137,8 @@ export class NavelStarAgent extends HttpAgent {
             : direction.kind === "offered"
               ? { chosenDirectionId: direction.id }
               : { customDirection: true }),
+          // 同上：没点名就整格不带（后端按「键在不在」判，空的也当没点名）。
+          ...(forcedSkillIds.length === 0 ? {} : { forcedSkillIds: [...forcedSkillIds] }),
         },
       }),
       signal: this.abortController.signal,
@@ -157,6 +164,8 @@ export class NavelStarAgent extends HttpAgent {
 export function makeChatFetch(
   onFailure: (failure: ChatFailure) => void,
   baseFetch: typeof fetch = fetch,
+  /** 后端收下了这一轮（2xx）：本轮带上的技能这时才从「上下文」里清掉（`CollabThread` 的 `onForcedSkillsAccepted`）。 */
+  onAccepted?: () => void,
 ): HttpAgentFetchFn {
   return async (url, init) => {
     let response: Response;
@@ -166,6 +175,7 @@ export function makeChatFetch(
       onFailure(classifyChatFailure(null, null));
       throw error;
     }
+    if (response.ok) onAccepted?.();
     if (!response.ok) {
       const body = await response
         .clone()

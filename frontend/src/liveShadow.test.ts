@@ -1013,7 +1013,8 @@ describe("计划节点四类", () => {
       treeWork(),
     );
     expect(liveShadowOf(shown(target), inLine("l1", null), treeNameOf).ghosts).toEqual([
-      { afterId: "n1", title: "新节点", note: "", moved: false, faint: false },
+      // `newId`：同一轮里别的新节点挂在它底下、排在它后面时认它（C1 1.2）。
+      { afterId: "n1", title: "新节点", note: "", moved: false, newId: MINTED, faint: false },
     ]);
     /*
       **两维都要比。** 只比 `parentId` 的话，`l2` 那一根的顶层（`parentId` 同样是 `null`）
@@ -1591,7 +1592,7 @@ describe("故事线、卷", () => {
     );
     expect(liveShadowOf(shown(target), lines, lineNameOf)).toEqual({
       rows: {},
-      ghosts: [{ afterId: "l1", title: "南市火案", note: "", moved: false, color: "#d9822b", faint: false }],
+      ghosts: [{ afterId: "l1", title: "南市火案", note: "", moved: false, color: "#d9822b", newId: "l9", faint: false }],
     });
     expect(liveShadowOf(shown(target), volumes, volumeNameOf)).toEqual({ rows: {}, ghosts: [] });
   });

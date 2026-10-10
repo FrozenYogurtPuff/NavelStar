@@ -47,6 +47,7 @@ import type { Structure } from "../manuscriptStructure";
 import {
   isUnlocatable,
   liveAppliedTargetOf,
+  liveChainTargetOf,
   liveTargetOf,
   type LiveApplied,
   type LiveFace,
@@ -62,6 +63,7 @@ import {
 import { readChangeList, wroteChangeList, type Freshness } from "./changeListReads";
 import { inkTint, LINE_TINT, LINE_TINT_HOVER, STATUS_INK, STATUS_WORD, type CardStatus } from "../statusWords";
 import { RejectNote } from "./RejectNote";
+import { planChains, type PlanChain } from "../planChain";
 import { CardFaces, CardPeek, type CardView, Faces, facesFromDetail, NO_VALUE, stopRow } from "./proposalFaces";
 import { useFoldAnchor } from "./foldAnchor";
 import { Chevron, Glyph } from "../ui";
@@ -454,6 +456,19 @@ function togetherOf(
   return { kind: "adoptTogether", itemIds: [...place.needs, item.id] };
 }
 
+/**
+ * 挂在待定的新故事线 / 新节点上的那一条（C1 1.2）：它自己对着作者的作品判「找不到」（上级、线还不在书里），链叠得起来，「应用」就是
+ * 连同链上那几条一起采纳——次序是链给的拓扑序（线先、上级先、前一个兄弟先），最后是它自己。卡上那颗按钮和胶囊上的「应用」都读这一句。
+ */
+function chainTogetherOf(
+  item: ChangeItemView,
+  chain: PlanChain | undefined,
+  verdict: ChangeVerdict,
+): Extract<CardDecision, { kind: "adoptTogether" }> | null {
+  if (chain?.of !== "needs" || (verdict.outcome !== "missing" && verdict.outcome !== "unrecognised")) return null;
+  return { kind: "adoptTogether", itemIds: [...chain.itemIds, item.id] };
+}
+
 /** 「一起采纳」停下时那句话。`at` / `total` 从 1 数，是这一串里的第几步。 */
 function togetherStopped(at: number, total: number, why: string): string {
   const rest =
@@ -672,6 +687,11 @@ type ItemActions = {
   togetherStop: { card: string; text: string } | null;
   /** 这份清单里判成「失败」的那几条（`failedProposals`）。卡上写「失败」、灰暗、不摆应用 / 放弃。 */
   failed: ReadonlySet<string>;
+  /**
+   * 挂在这条对话里待定的新故事线 / 新节点上的那几条新节点（C1 1.2，`planChain.ts`）：链叠得起来的，「应用」就是连同链上那几条一起
+   * 采纳；依赖的那条放弃了的，采纳不了、卡上说为什么。
+   */
+  chains: ReadonlyMap<string, PlanChain>;
   /** 放弃这一条。`note` 是作者顺手写的那句为什么（P2）；空串 = 没写，那一格不发。 */
   discard: (item: ChangeItemView, note?: string) => void;
   /** 正在等结果的那一条。等着的时候不许再点第二下。 */
@@ -961,12 +981,26 @@ function Item({
   // **判定永远对着作者当前的作品算**，展开里那几条也一样（§二 命门）。`place` 从头到尾
   // 没有参与这一句，也没有参与下面任何一个 `actions.adopt(item, verdict.apply)`。
   const verdict = assess(item, work);
-  /** 接在「同一处」前一步后面、自己单独判「找不到」的那一步：它在等，不是失败（§4.7）。 */
-  const together = togetherOf(item, place, verdict);
+  const chain = actions.chains.get(item.id);
+  /** 接在「同一处」前一步后面、自己单独判「找不到」的那一步：它在等，不是失败（§4.7）。挂在待定的线 / 上级上的新节点同理（C1 1.2）。 */
+  const together = togetherOf(item, place, verdict) ?? chainTogetherOf(item, chain, verdict);
+  /** 依赖的那条放弃了：采纳不了，说为什么；放弃照旧在（口径第 5 条：状态不自动改，作者自己放弃）。 */
+  const blocked = chain?.of === "blocked" ? chain.why : null;
   const failed = together === null && actions.failed.has(item.id);
   /** 判「找不到」、没判成失败、又不在「同一处」那一行里（没有 `place`）：叠加认得它在等同一处的前一步。 */
   const waiting =
-    !failed && together === null && (verdict.outcome === "missing" || verdict.outcome === "unrecognised");
+    !failed &&
+    together === null &&
+    blocked === null &&
+    (verdict.outcome === "missing" || verdict.outcome === "unrecognised");
+  /**
+   * 卡上「改成什么」那一块：挂在待定的线 / 上级上的那一条按链叠出来的那一份作品说（所属脉络写新线的名字、不是一串 id）；依赖的那条放弃
+   * 了的，按认名字那一份说（`PlanChain` 的 `blocked.work`）。**只管怎么说**——给不给应用、怎么采纳，上面那几句照旧对着作者的作品算。
+   */
+  const shown =
+    place === undefined && ((chain?.of === "needs" && together !== null) || chain?.of === "blocked")
+      ? assess(item, chain.work)
+      : verdict;
   const anchor =
     typeof (item.target as Record<string, unknown>)["anchor"] === "string"
       ? ((item.target as Record<string, unknown>)["anchor"] as string)
@@ -995,10 +1029,10 @@ function Item({
   const view: CardView | null =
     place !== undefined && verdict.outcome !== "ambiguous"
       ? { of: "faces", faces: place.step }
-      : verdict.outcome === "ready" || verdict.outcome === "drifted"
+      : shown.outcome === "ready" || shown.outcome === "drifted"
         ? {
             of: "faces",
-            faces: facesFromDetail(verdict.detail),
+            faces: facesFromDetail(shown.detail),
             // 「在正文里看」只在长改动上出（D5）；能加载到正文上的那一档才有。
             preview:
               onScreen === null ? null : { previewing, toggle: () => actions.preview.toggle(onScreen) },
@@ -1213,7 +1247,8 @@ function Item({
           // 胶囊停在这张卡上时，「应用」就是这一下（`deckFacts`）。
           <>
             <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
-              {stackedNote(together.itemIds.length - 1)}
+              {/* 「同一处」那一串说接在前几步后面；挂在待定的线 / 上级上的那一条说它挂在谁身上（C1 1.2）。 */}
+              {chain?.of === "needs" && place === undefined ? chain.hint : stackedNote(together.itemIds.length - 1)}
             </span>
             <button
               type="button"
@@ -1228,6 +1263,15 @@ function Item({
         {waiting && (
           <span data-card-hint="" className="text-[11px] text-[#9c7a4c]">
             等同一处的前一步
+          </span>
+        )}
+        {blocked !== null && (
+          /*
+            依赖的那条放弃了（C1 1.2 口径第 5 条）：同「删线时线下有节点」那一句的样子——说为什么采纳不了，不摆应用；「放弃」照旧在，
+            状态不自动改，作者自己放弃。整行占满，句子可能连着说好几层（「挂在「C」底下，「C」排在已放弃的「B」后面」）。
+          */
+          <span data-card-hint="" data-chain-blocked="" className="basis-full text-[12px] leading-5 text-[#9c4c4c]">
+            {blocked}
           </span>
         )}
         {verdict.outcome === "ambiguous" && (
@@ -1735,7 +1779,10 @@ function deckFacts(
   if ((verdict.outcome === "ready" || verdict.outcome === "drifted") && verdict.apply !== null) {
     return { adopt: { kind: "adopt", apply: verdict.apply }, undoable: false };
   }
-  return { adopt: togetherOf(item, place, verdict), undoable: false };
+  return {
+    adopt: togetherOf(item, place, verdict) ?? chainTogetherOf(item, actions.chains.get(item.id), verdict),
+    undoable: false,
+  };
 }
 
 /**
@@ -2577,6 +2624,8 @@ export function ChangeListPanel({
     onSettlingRef.current?.(settling.itemId, settling.kind);
     return () => onSettlingRef.current?.(settling.itemId, null);
   }, [settlingKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** 挂在待定的新故事线 / 新节点上的那几条新节点（C1 1.2）。卡、胶囊、live 那一队读的都是这一份。 */
+  const chains = useMemo(() => planChains(ordered, work), [ordered, work]);
   const failedIds = useMemo(() => {
     const failed = failedProposals(ordered, work);
     /*
@@ -2617,7 +2666,16 @@ export function ChangeListPanel({
         return;
       }
       if (report === undefined) return;
-      const located = liveTargetOf(one, work);
+      const chain = chains.get(one.id);
+      /*
+        挂在待定的线 / 上级上的那一条（C1 1.2）：目标照链叠出来的那一份算，链上那几条一起带上（`liveChainTargetOf`），大纲上才有地方挂它
+        的绿影。依赖的那条放弃了的，采纳不了，同失败那几条不进 live 队列（不画绿影）。
+      */
+      const located =
+        chain?.of === "needs"
+          ? liveChainTargetOf(one, chain, (itemId) => ordered.find((entry) => entry.id === itemId), work)
+          : liveTargetOf(one, work);
+      const unusable = failedIds.has(one.id) || chain?.of === "blocked";
       /*
         「由哪一版改出」原样往上递（L7）：live 那一队据此把新一版并进原来那一处，
         两版占一格，胶囊上才切得了「第 1 / 2 版」。
@@ -2628,12 +2686,12 @@ export function ChangeListPanel({
       */
       report(
         one.id,
-        isUnlocatable(located) || failedIds.has(one.id) ? null : located,
+        isUnlocatable(located) || unusable ? null : located,
         one.derivedFromItemId ?? null,
         rank,
         readAt,
         // 失败的那几条用不上，不进 live 队列（作者 2026-09-23）：会话记着它，进入预览时不排它、流过来也不追加。
-        failedIds.has(one.id),
+        unusable,
         faceOf(one),
       );
     });
@@ -3428,6 +3486,7 @@ export function ChangeListPanel({
     adopt,
     togetherStop,
     failed: failedIds,
+    chains,
     discard,
     busyId: busyItem,
     settling,

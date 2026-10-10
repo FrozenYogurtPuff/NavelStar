@@ -106,6 +106,9 @@ export const FLOAT_SIDEBAR_OVERLAY_WIDTH = `min(${FLOAT_SIDEBAR_WIDTH_PX}px, cal
 /** 「连正文一起搜」敲完字停多久才发（同语义搜索那一条）。 */
 export const FULLTEXT_DEBOUNCE_MS = 250;
 
+/** 目录里卡片清单最矮多高：两行（一行 26px，加上下留白）。窗口再矮，目录整列滚，不把清单挤没（`TreeList` 的 `minListHeight`）。 */
+const LIST_MIN_HEIGHT = 60;
+
 /** 「连正文一起搜」那一段的抬头：只覆盖后端搜得到的那几类。 */
 export const FULLTEXT_COVERAGE = `只搜${FULLTEXT_KINDS.map(cardTypeLabel).join("、")}`;
 
@@ -568,10 +571,15 @@ export function FloatSidebar({
         overlay ? "absolute bottom-0 left-0 top-0 z-10" : ""
       }`}
     >
+      {/*
+        `overflow-y-auto`：窗口矮的时候（缺省大小的浮窗卡片区只有 90px）搜索框 + 筛选三排小签就占满了，从前外面这一层不滚——最后一排小签
+        压在透明度滑条那一行底下、清单挤成 0 高（作者 10-10「浮窗现在最后一行显示不全」，C3 浮窗那一单量到、CONTROL 定修）。现在清单
+        最矮留两行（`LIST_MIN_HEIGHT`），装不下就这一列整列滚；窗口够高时它不溢出，和原来一样只有清单自己滚。
+      */}
       <div
         data-float-sidebar-text=""
         style={{ opacity: "var(--float-text, 1)" }}
-        className="flex min-h-0 flex-1 flex-col"
+        className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain"
         onPointerDown={onPointerDown}
         onClickCapture={onClickCapture}
       >
@@ -589,6 +597,7 @@ export function FloatSidebar({
         replaceRow={replaceRow}
         dragMark={dragMark}
         scrollRef={scrollRef}
+        minListHeight={LIST_MIN_HEIGHT}
         onChoose={(id, event) => {
           const card = rowCard(id);
           if (card !== null) onOpen(card, event);

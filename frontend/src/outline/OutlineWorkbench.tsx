@@ -201,6 +201,74 @@ function OutlineGhost({ ghost, depth, below = 0 }: { ghost: LiveGhost & LiveFain
 }
 
 /**
+ * 一行绿影，连同挂在它身上的那几行（C1 1.2）：同一轮里新节点挂在待定的新节点底下、排在它后面时，那几行的组和「排在谁后面」说的是
+ * 这一行的 `newId`——书里没有这一行，真行那一头问不到，只有这里接着往下摆。底下那一组照真行的样子包一层 `role="group"`（缩进照目标
+ * 层级，作者 10-07），后面那几行摆在同一层。没有 `newId` 的（挪来的那一行）就是原来那一行绿影。
+ */
+function GhostBranch({
+  ghost,
+  lineId,
+  parentId,
+  depth,
+  below = 0,
+}: {
+  ghost: LiveGhost & LiveFaint;
+  lineId: string;
+  parentId: string | null;
+  depth: number;
+  below?: number;
+}) {
+  const ctx = useRowCtx();
+  const id = ghost.newId;
+  // 一条链最深也就几层；防的是后端哪天给出一个绕成圈的形状，这里不跟着无限往下摆。
+  const children = id === undefined || depth > 32 ? [] : ghostsAfter(ctx.shadowOf(lineId, id), null);
+  const next = id === undefined || depth > 32 ? [] : ghostsAfter(ctx.shadowOf(lineId, parentId), id);
+  return (
+    <>
+      <OutlineGhost ghost={ghost} depth={depth} below={below} />
+      {id !== undefined && children.length > 0 && (
+        <div role="group" data-ghost-group={id} className="relative" style={{ paddingLeft: INDENT }}>
+          <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 top-0 w-px bg-[#cfe3d5]" style={{ left: 24.5 }} />
+          {children.map((child, at) => (
+            <GhostBranch key={`in-${at}`} ghost={child} lineId={lineId} parentId={id} depth={depth + 1} />
+          ))}
+        </div>
+      )}
+      {next.map((sibling, at) => (
+        <GhostBranch key={`next-${at}`} ghost={sibling} lineId={lineId} parentId={parentId} depth={depth} />
+      ))}
+    </>
+  );
+}
+
+/**
+ * 新添的一条故事线在大纲里那一块（C1 1.2）：同一轮里新节点就挂在这条还没采纳的线上，线那一栏只有一颗绿影胶囊，节点没地方摆。
+ * 照分组时真线那一块的样子：抬头（颜色、线名、「提议新增」）罩一层绿影，底下是挂在它上面的那几行绿影（`GhostBranch`）。不可编辑、
+ * 不可拖、没有任何写入口——采纳了才算数。
+ */
+function GhostLineSection({ ghost }: { ghost: LiveGhost & LiveFaint & { newId: string } }) {
+  const ctx = useRowCtx();
+  const tone = ghost.faint ? "border-[#a8cdb4]/40 bg-[#dff0e2]/35" : "border-[#a8cdb4] bg-[#dff0e2]";
+  const nodes = ghostsAfter(ctx.shadowOf(ghost.newId, null), null);
+  return (
+    <section aria-label={ghost.title} data-ghost-line={ghost.newId} className="mb-8">
+      <LiveHit ghost={ghost.title} className={`mb-1.5 flex w-full items-center gap-2 rounded-lg border border-dashed ${tone} px-2 py-1.5 text-[#2f6b41]`}>
+        <span data-live-current={ghost.faint ? undefined : ""} className="flex min-w-0 flex-1 items-center gap-2">
+          <span aria-hidden="true" className="h-5 w-[5px] shrink-0 rounded-full" style={{ backgroundColor: ghost.color }} />
+          <span className="min-w-0 flex-1 truncate font-serif text-[19px]">{ghost.title}</span>
+          <span className="shrink-0 rounded bg-white/70 px-1.5 text-[11px] leading-[18px]">提议新增</span>
+        </span>
+      </LiveHit>
+      <div data-outline-body={ghost.newId}>
+        {nodes.map((node, at) => (
+          <GhostBranch key={`root-${at}`} ghost={node} lineId={ghost.newId} parentId={null} depth={0} />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/**
  * 要挪走的那一行挂的那枚小签：「将挪到 ‹线名› · ‹上级› 下」（`moveTagText`）。**不跟着那一行压淡**——行压淡说的是「它要走了」，这枚
  * 小签说的是「去哪」，得看得清。
  */
@@ -489,7 +557,7 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
           {/* 竖向引导线：落在上一层圆点的正下方，把这一组子节点连到它们的父节点上。 */}
           <span aria-hidden="true" className="pointer-events-none absolute bottom-1.5 top-0 w-px bg-[#e2d8cc]" style={{ left: 24.5 }} />
           {headGhosts.map((ghost, at) => (
-            <OutlineGhost key={`head-${at}`} ghost={ghost} depth={depth + 1} below={ghostBelow(ghost)} />
+            <GhostBranch key={`head-${at}`} ghost={ghost} lineId={node.lineId} parentId={node.id} depth={depth + 1} below={ghostBelow(ghost)} />
           ))}
           {children.map((child) => (
             <OutlineRowView key={child.node.id} row={child} cascade={doomed} />
@@ -498,7 +566,7 @@ function OutlineRowView({ row, cascade = false }: { row: model.OutlineRow; casca
       )}
       {/* 排在这一行（连同它的子树）后面的绿影：同一组的下一个位置。绿影没有自己的行 id，「摆在谁后面」只能由真行这一头问。 */}
       {ghostsAfter(mine, node.id).map((ghost, at) => (
-        <OutlineGhost key={`after-${at}`} ghost={ghost} depth={depth} below={ghostBelow(ghost)} />
+        <GhostBranch key={`after-${at}`} ghost={ghost} lineId={node.lineId} parentId={node.parentId} depth={depth} below={ghostBelow(ghost)} />
       ))}
     </div>
   );
@@ -1577,6 +1645,13 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     active ? "bg-[#172c2a] text-[#f6e7b0] shadow-sm" : "bg-white/70 text-[#655a51] ring-1 ring-[#e4ddd5] hover:bg-white hover:ring-[#c8b9a8]";
   const countOf = (lineId: string) => present.nodes.filter((node) => node.lineId === lineId).length;
   const lineShadow = liveShadowOf(layers, { in: "storyLines" }, (id) => present.lines.find((one) => one.id === id)?.title);
+  /** 线那一栏的绿影胶囊：排在一条真线（或最前）后面的，连同排在这几颗新线后面的（同一轮连着提了两条新线，C1 1.2）。 */
+  const capsulesAfter = (afterId: string | null): (LiveGhost & LiveFaint)[] =>
+    ghostsAfter(lineShadow, afterId).flatMap((ghost) => [ghost, ...(ghost.newId === undefined ? [] : capsulesAfter(ghost.newId))]);
+  /** 新添的线（不是挪来的）在大纲里那几块，同样一条接一条（`GhostLineSection`）。 */
+  const newLinesAfter = (afterId: string | null): (LiveGhost & LiveFaint & { newId: string })[] =>
+    capsulesAfter(afterId).filter((ghost): ghost is LiveGhost & LiveFaint & { newId: string } => ghost.newId !== undefined);
+  const newLines = [null, ...lines.map((line) => line.id)].flatMap((afterId) => newLinesAfter(afterId));
 
   const rail = (
     <>
@@ -1595,7 +1670,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
           故事线那四类提议（加、删、改名、挪）的影子画在胶囊上（同原来那一栏：原位那颗罩红 / 改名逐字，新位置插一颗绿影胶囊）。线的主显示处
           就是这一颗；大纲里那条线的抬头是同一个名字的回声，不追（CONTROL 10-05 定的口径）。
         */}
-        {ghostsAfter(lineShadow, null).map((ghost, at) => (
+        {capsulesAfter(null).map((ghost, at) => (
           <LiveGhostCapsule key={`line-ghost-head-${at}`} ghost={ghost} />
         ))}
         {lines.map((line) => {
@@ -1622,7 +1697,7 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
                 {label !== undefined && <span className="shrink-0 rounded bg-white/70 px-1 text-[11px] text-[#7d7268]">{label}</span>}
                 <span className="text-[11px] tabular-nums opacity-60">{countOf(line.id)}</span>
               </button>
-              {ghostsAfter(lineShadow, line.id).map((ghost, at) => (
+              {capsulesAfter(line.id).map((ghost, at) => (
                 <LiveGhostCapsule key={`line-ghost-${line.id}-${at}`} ghost={ghost} />
               ))}
             </Fragment>
@@ -1683,7 +1758,14 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     const rows = trees.get(line.id) ?? [];
     // 这条线顶层那一组最前的绿影：它前面没有真行可挂，只有这里问得到。空线上新添第一个也画在这里（不画「从这里写第一个」那一行）。
     const head = ghostsAfter(shadowOf(line.id, null), null).map((ghost, at) => (
-      <OutlineGhost key={`root-${at}`} ghost={ghost} depth={0} below={ghost.node === undefined ? 0 : model.subtreeIds(present, ghost.node).size - 1} />
+      <GhostBranch
+        key={`root-${at}`}
+        ghost={ghost}
+        lineId={line.id}
+        parentId={null}
+        depth={0}
+        below={ghost.node === undefined ? 0 : model.subtreeIds(present, ghost.node).size - 1}
+      />
     ));
     if (rows.length > 0) return [...head, ...rows.map((row) => <OutlineRowView key={row.node.id} row={row} />)];
     if (head.length > 0) return head;
@@ -1703,7 +1785,19 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
     一条故事线都没有：中间不画大纲、工具栏，右边的节点详情也不画，整块只有一句话说下一步（作者 2026-10-04：「没有添加故事线的时候，不要
     显示中间的故事线层次，会让人困惑」，原来那一页定的，照旧）。建出第一条线，这一块当场换成大纲。
   */
-  const pane = lines.length === 0 ? (
+  /*
+    新添的线那几块摆不摆：看「全部」时摆；只看一条线时，live 正看着的那一条落在这条新线上（镜头要它）才摆。每一块排在它「排在谁后面」
+    那一条真线的后面（那一条没摆出来就排到最后）。
+  */
+  const shownNewLines = newLines.filter((ghost) => viewLines === null || camera.lines.includes(ghost.newId));
+  const newLineSections = (afterId: string | null) =>
+    newLinesAfter(afterId)
+      .filter((ghost) => shownNewLines.includes(ghost))
+      .map((ghost) => <GhostLineSection key={`new-line-${ghost.newId}`} ghost={ghost} />);
+  const strandedNewLines = shownNewLines.filter(
+    (ghost) => !newLinesAfter(null).includes(ghost) && !shownLines.some((line) => newLinesAfter(line.id).includes(ghost)),
+  );
+  const pane = lines.length === 0 && shownNewLines.length === 0 ? (
     <div className="min-h-0 flex-1 overflow-y-auto bg-[#f8f5f0] px-4 pt-4 pb-[calc(1.25rem+var(--collab-dock-space,0px))] @min-[480px]:px-6 @min-[480px]:pt-5">
       <p className="max-w-[520px] rounded-2xl border border-dashed border-[#d8cfc4] bg-white/55 px-5 py-4 text-[13px] leading-6 text-[#8a7f74]">{NO_STORY_LINES_YET}</p>
     </div>
@@ -1750,15 +1844,22 @@ export function OutlineWorkbench({ frame = defaultFrame }: { frame?: OutlineFram
         >
           {(
             <div className="mx-auto max-w-[880px]">
+              {newLineSections(null)}
               {shownLines.map((line) => {
                 const folded = grouped && collapsedLines.has(line.id) && !searching;
                 return (
-                  <section key={line.id} aria-label={line.title} className={grouped ? "mb-8" : ""}>
-                    {lineHeader(line, grouped)}
-                    {!folded && <div data-outline-body={line.id}>{lineBody(line)}</div>}
-                  </section>
+                  <Fragment key={line.id}>
+                    <section aria-label={line.title} className={grouped ? "mb-8" : ""}>
+                      {lineHeader(line, grouped)}
+                      {!folded && <div data-outline-body={line.id}>{lineBody(line)}</div>}
+                    </section>
+                    {newLineSections(line.id)}
+                  </Fragment>
                 );
               })}
+              {strandedNewLines.map((ghost) => (
+                <GhostLineSection key={`new-line-${ghost.newId}`} ghost={ghost} />
+              ))}
             </div>
           )}
           {drag?.line != null && (

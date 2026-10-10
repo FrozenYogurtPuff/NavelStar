@@ -195,6 +195,12 @@ export type TreeListProps = {
   dragMark?: (row: PickerRow) => "target" | "source" | null;
   /** 滚动的那一格交出去（浮窗侧栏：拖到边上自己滚、改名那一行滚进视野——都只滚这一格）。不给就只在里面自己用。 */
   scrollRef?: RefObject<HTMLDivElement | null>;
+  /**
+   * 清单那一格最矮多高（px）。浮窗侧栏给：窗口矮的时候（缺省大小的浮窗卡片区只有 90px），搜索框、筛选那几排小签都是不缩的，清单从前被
+   * 挤成 0 高、一张卡都点不到（C3 浮窗那一单量到的）。给了最矮高度，装不下时外面那一层（侧栏整列）自己滚。不给 = 和原来一样可以缩到 0
+   * （模态选择器都不给，框是定高的，用不着）。
+   */
+  minListHeight?: number;
   insert?: {
     onInsert: (target: InsertTarget, title: string) => void;
     /** Shown in the empty draft field, e.g. 「新时间点」. */
@@ -223,6 +229,7 @@ export function TreeList({
   replaceRow,
   dragMark,
   scrollRef,
+  minListHeight,
   insert,
 }: TreeListProps) {
   const { query, setQuery, collapsed, toggle, visible, inserting, leaveInsert, draftAt, setDraftAt, draftTitle, setDraftTitle } =
@@ -433,7 +440,11 @@ export function TreeList({
 
       {leading}
 
-      <div ref={listRef} className={compact ? "min-h-0 flex-1 overflow-y-auto px-1 py-1" : "min-h-0 flex-1 overflow-y-auto px-2 py-2"}>
+      <div
+        ref={listRef}
+        style={minListHeight === undefined ? undefined : { minHeight: minListHeight }}
+        className={compact ? "min-h-0 flex-1 overflow-y-auto px-1 py-1" : "min-h-0 flex-1 overflow-y-auto px-2 py-2"}
+      >
         {visible.length === 0 && (
           <p className="px-3 py-8 text-center text-[13px] leading-5 text-[#a0958a]">
             没有符合的条目。

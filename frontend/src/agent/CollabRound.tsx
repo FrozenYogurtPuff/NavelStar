@@ -15,6 +15,7 @@ import {
 import type { ChangeItemView } from "../api/writes";
 import type { ChatFailure } from "./errors";
 import { focusLabel } from "./focus";
+import { forcedSkillsLine, type ForcedSkill } from "./forcedSkills";
 import { scrollPaneOf, useFoldAnchor } from "./foldAnchor";
 import { Markdown } from "./markdown";
 import type { Round, RoundSegment, ToolTrace } from "./rounds";
@@ -299,8 +300,10 @@ function useStickyRuns(
 export type ProcessStep =
   | { readonly kind: "thinking"; readonly texts: readonly string[] }
   | { readonly kind: "tool"; readonly tool: ToolTrace }
-  /** 这一轮带上的材料（本轮上下文清单原文）。只由 `roundSteps` 放在第 1 步（D61）。 */
-  | { readonly kind: "context"; readonly text: string };
+  /** 这一轮带上的材料（本轮上下文清单原文）。只由 `roundSteps` 放在前面（D61）。 */
+  | { readonly kind: "context"; readonly text: string }
+  /** 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10）。只由 `roundSteps` 放在第 1 步。 */
+  | { readonly kind: "skills"; readonly skills: readonly ForcedSkill[] };
 
 /**
  * 段流 → 「过程」里的步骤，按发生序。
@@ -339,8 +342,11 @@ export function processSteps(segments: readonly RoundSegment[]): ProcessStep[] {
  */
 export function roundSteps(round: Round): ProcessStep[] {
   const steps = processSteps(round.segments);
-  if (round.contextText === null || round.contextText.trim() === "") return steps;
-  return [{ kind: "context", text: round.contextText }, ...steps];
+  const withContext: ProcessStep[] =
+    round.contextText === null || round.contextText.trim() === "" ? steps : [{ kind: "context", text: round.contextText }, ...steps];
+  // 作者点名直接带上的技能排在最前（作者 10-10）：这一轮是照它们做的，先说。
+  const skills = round.forcedSkills ?? [];
+  return skills.length === 0 ? withContext : [{ kind: "skills", skills }, ...withContext];
 }
 
 type RoundTab = "reply" | "process";
@@ -1104,6 +1110,8 @@ function ProcessList({
                 <ThinkingStep texts={step.texts} />
               ) : step.kind === "context" ? (
                 <ContextStep text={step.text} />
+              ) : step.kind === "skills" ? (
+                <SkillsStep skills={step.skills} />
               ) : (
                 <ToolStep
                   tool={step.tool}
@@ -1309,6 +1317,20 @@ function ThinkingStep({ texts }: { texts: readonly string[] }) {
  * 「作者确认的就是送出的」字面成立（`margin-panel.test.tsx`「送出去的清单和屏幕上那一段，一个字不差」读的就是这一段）。
  * ~~「带上了 N 项材料」~~：原文里一条可能占好几行，数不准，不印一个猜的数。
  */
+/** 作者点名这一轮直接带上的技能：「带上技能「卷纲规划」、「审稿」」，底下一句正文是怎么到 AI 手上的。 */
+function SkillsStep({ skills }: { skills: readonly ForcedSkill[] }) {
+  return (
+    <>
+      <StepHead glyph="book">
+        <div data-step-forced-skills="" className="text-[#75695f]">
+          {forcedSkillsLine(skills)}
+        </div>
+      </StepHead>
+      <p className="text-[#a0958a]">作者点名的，正文随这一轮附上</p>
+    </>
+  );
+}
+
 function ContextStep({ text }: { text: string }) {
   /*
     ~~「一个字不改」~~ 2026-09-20 改成「**摘掉 id 之后一个字不改**」（作者：「为什么现在

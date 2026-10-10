@@ -26,6 +26,7 @@ from .change_set import (
     append_item,
     card_field_values_base,
     list_items,
+    list_items_of_kinds,
     list_pending_thread_items,
     plan_node_place,
     proposal_base,
@@ -63,7 +64,6 @@ from .storage import (
     load_chapter_summary,
     load_work,
     normalize_chapter_title,
-    open_package,
     save_chapter_summary,
 )
 from .structural_change import merge as merge_structural
@@ -421,15 +421,40 @@ def _merge_structural_into_work(work: dict[str, Any], item: Mapping[str, Any]) -
         elif kind == "time.point.move": time_node.update({"parentId": merged.get("parent_id"), "after_id": merged.get("after_id")})
         else: time_node["removed"] = True
         return work
+    if kind == "story_line.add":
+        # 待定的新故事线（C1 1.2 口径第 6 条）：摆进 `lines`、标着待定，挂在它上面的待定节点接着叠得上去。
+        if not isinstance(payload.get("id"), str) or not isinstance(payload.get("title"), str) or not payload["title"]:
+            return TransformSkip("unrecognised")
+        lines = sorted(work.get("lines", []), key=lambda line: int(line.get("position", 0)))
+        after_id = target.get("after_id")
+        if after_id is not None and not any(line.get("id") == after_id for line in lines):
+            return TransformSkip("missing")
+        lines.insert(next((index + 1 for index, line in enumerate(lines) if line.get("id") == after_id), 0),
+                     {"id": payload["id"], "title": payload["title"], "color": payload.get("color", ""),
+                      "pending": True, "list_position": int(item["position"]) + 1})
+        for position, line in enumerate(lines):
+            line["position"] = position
+        work["lines"] = lines
+        return work
     if kind == "plan.node.add":
         if not isinstance(payload.get("id"), str) or not isinstance(payload.get("title"), str) or not payload["title"]:
             return TransformSkip("unrecognised")
-        siblings = [n for n in work.get("nodes", []) if n.get("lineId") == target.get("line_id") and n.get("parentId") == target.get("parent_id")]
-        position = next((n.get("position", 0) + 1 for n in siblings if n.get("id") == target.get("after_id")), 0)
+        # 落点得在：线、上级（同一条线上）、前一个兄弟（同一层）。~~落不上也照样摆~~：前一个被拒绝了，它就被排到那一层最前，
+        # 上级被拒绝了，它就成了一个挂在空 id 底下的孤儿——模型读回来会以为它还在。落不上的不摆（只往下游传：它依赖的照旧摆着）。
+        line_id, parent_id, after_id = target.get("line_id"), target.get("parent_id"), target.get("after_id")
+        placed = {n.get("id"): n for n in work.get("nodes", [])}
+        if not any(line.get("id") == line_id for line in work.get("lines", [])):
+            return TransformSkip("missing")
+        if parent_id is not None and (parent_id not in placed or placed[parent_id].get("lineId") != line_id):
+            return TransformSkip("missing")
+        siblings = [n for n in work.get("nodes", []) if n.get("lineId") == line_id and n.get("parentId") == parent_id]
+        if after_id is not None and not any(n.get("id") == after_id for n in siblings):
+            return TransformSkip("missing")
+        position = next((n.get("position", 0) + 1 for n in siblings if n.get("id") == after_id), 0)
         for node in siblings:
             if node.get("position", 0) >= position:
                 node["position"] = node.get("position", 0) + 1
-        work.setdefault("nodes", []).append({"id": payload["id"], "lineId": target.get("line_id"), "parentId": target.get("parent_id"), "position": position, "title": payload["title"], "body": payload.get("body", ""), "textRefs": [], "timePointId": None})
+        work.setdefault("nodes", []).append({"id": payload["id"], "lineId": line_id, "parentId": parent_id, "position": position, "title": payload["title"], "body": payload.get("body", ""), "textRefs": [], "timePointId": None, "pending": True, "list_position": int(item["position"]) + 1})
         return work
     if kind == "plan.node.remove":
         root = next((n for n in work.get("nodes", []) if n.get("id") == target.get("id")), cast(dict[str, Any] | None, None))
@@ -538,7 +563,7 @@ def _merged_work(
         outcome: str | TransformSkip | None = None
         skip_detail: str | None = None
         kind = item["kind"]
-        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}
+        supported = {"text.replace", "text.insert", "plan.node.body", "card.add", "card.description", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}
         if kind not in supported:
             outcome = TransformSkip("unrecognised")
             skip_detail = f"这条提议的 kind（{kind}）我不认识"
@@ -580,7 +605,7 @@ def _merged_work(
                     card = concept if concept is not None else relation
                     assert card is not None
                     current = str(card.get("description", ""))
-        if kind in supported and kind in {"card.add", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
+        if kind in supported and kind in {"card.add", "card.fields", "card.field_values", "time.point.add", "time.point.move", "time.point.rename", "time.point.remove", "card.existence", "story_line.add", "plan.node.add", "plan.node.remove", "plan.node.move", "plan.node.fields", "relation.add", "relation.remove", *TEXT_REF_KINDS}:
             structural = _merge_structural_into_work(result, item)
             if isinstance(structural, TransformSkip):
                 outcome = structural
@@ -628,6 +653,8 @@ def _skip_detail(kind: str, reason: str, target: Mapping[str, Any],
             return "要改的那一句，叠到这里的时候已经找不到了"
     if kind in {"plan.node.body", "card.description"} and reason == "unrecognised":
         return "这一条的 payload 里没有 description，形状不认识"
+    if kind in {"story_line.add", "plan.node.add"} and reason == "missing":
+        return "它挂的线、上级或排在它前面的那一个不在了（被拒绝、被替代、撤回，或者本来就采纳不了），这一条采纳不了"
     return f"无法把这条提议叠到当前内容上：{reason}"
 
 
@@ -1293,23 +1320,29 @@ def read_plan_node(
         key=lambda item: item.get("position", 0),
     )
     child_entries, children_total, _, _ = _bounded([
-        {"id": item.get("id"), "title": item.get("title", "")} for item in children
+        {"id": item.get("id"), "title": item.get("title", ""), **_pending_marks(item)} for item in children
     ])
+    message = _plan_node_message(work, node, now_time_id)
+    if node.get("pending"):
+        # 这条对话里待定的新节点（C1 1.2）：说清它还在清单里，模型别当它已经在书里了，也别再提一遍。
+        message = f"这是清单第 {node.get('list_position')} 条提议的新节点，作者还没采纳（待定）；{message}"
     return {**_now(work, now_time_id), "found": True, "id": node["id"], "title": node.get("title", ""),
-            "body": node.get("body", ""), **_plan_node_time(work, node),
+            "body": node.get("body", ""), **_plan_node_time(work, node), **_pending_marks(node),
             "story_line": lines.get(node.get("lineId", node.get("line_id"))),
-            "parent": ({"id": parents[parent_id].get("id"), "title": parents[parent_id].get("title", "")}
+            "parent": ({"id": parents[parent_id].get("id"), "title": parents[parent_id].get("title", ""),
+                        **_pending_marks(parents[parent_id])}
                        if parent_id is not None and parent_id in parents else None),
             "children": child_entries, "children_total": children_total,
             "children_note": _bounded_note(children_total, len(child_entries)),
-            "text_refs": refs, "message": _plan_node_message(work, node, now_time_id), "view": view}
+            "text_refs": refs, "message": message, "view": view}
 
 
 # ~~「照实告诉作者：在计划页左边点〔新建故事线〕建一条，再让你提。」~~：模型自己就能 propose_story_line add（总览里也这么教），
-# 10-09 那一轮 list_story_lines 回了旧的这句，模型就停下来叫作者去点（C1 派单 1.3）。
+# 10-09 那一轮 list_story_lines 回了旧的这句，模型就停下来叫作者去点（C1 派单 1.3）。~~「作者采纳之后再往上挂计划节点」~~：
+# 1.2 起同一轮里就能往待定的新线上挂（`PlanLandings`）。
 NO_STORY_LINES = (
     "这本书还没有故事线，计划节点得挂在故事线上。先用 propose_story_line（action=add）提议新建一条故事线，"
-    "作者采纳之后再往上挂计划节点。"
+    "同一轮里就可以接着用 propose_plan_node（action=add）把节点挂到它上面，用它回包里的 id。"
 )
 
 # 书里一章都没有时，要一章做目标的那几个工具（读一章、改正文、章纲、节拍、拆合章……）回的那一句（2026-10-01：空书也能协作）。
@@ -1320,17 +1353,39 @@ NO_CHAPTERS_MESSAGE = (
 )
 
 
-def list_story_lines(work: Mapping[str, Any]) -> dict[str, Any]:
-    """Story lines in plan order, with how many plan nodes hang on each."""
+def _pending_marks(row: Mapping[str, Any]) -> dict[str, Any]:
+    """叠加视图里这条对话待定的那几样（`_merge_structural_into_work`）：标着待定、清单第几条；书里的什么都不加。"""
+    return {"pending": True, "list_position": row.get("list_position")} if row.get("pending") else {}
+
+
+def list_story_lines(work: Mapping[str, Any], package: str | None = None, thread_id: str | None = None) -> dict[str, Any]:
+    """Story lines in plan order, with how many plan nodes hang on each and the top-level ones in order.
+
+    叠上这条对话里待定的新故事线、新节点（C1 1.2 口径第 6 条），标着待定：模型提完一层，读回来就看得到整条线上排成什么样。
+    ~~只有几个节点的数~~：线的最上层是哪几个、什么次序，原来哪个读工具都读不到，只能挨个 read_plan_node 猜。
+    """
+    work, view = _merged_work(work, package, thread_id)
     lines = sorted(_items(work, "lines"), key=lambda line: int(line.get("position", 0)))
-    counts = Counter(str(node.get("lineId", node.get("line_id"))) for node in _items(work, "nodes"))
-    entries = [
-        {"id": line.get("id"), "title": line.get("title", ""), "plan_node_count": counts[str(line.get("id"))]}
-        for line in lines
-    ]
+    nodes = _items(work, "nodes")
+    counts = Counter(str(node.get("lineId", node.get("line_id"))) for node in nodes)
+    children = Counter(str(node.get("parentId", node.get("parent_id"))) for node in nodes)
+    entries = []
+    for line in lines:
+        top = sorted((node for node in nodes if node.get("lineId", node.get("line_id")) == line.get("id")
+                      and node.get("parentId", node.get("parent_id")) is None),
+                     key=lambda node: int(node.get("position", 0)))
+        top_entries, top_total, shown, _ = _bounded([
+            {"id": node.get("id"), "title": node.get("title", ""), "children_total": children[str(node.get("id"))],
+             **_pending_marks(node)} for node in top
+        ])
+        entries.append({"id": line.get("id"), "title": line.get("title", ""), "plan_node_count": counts[str(line.get("id"))],
+                        **_pending_marks(line), "top_nodes": top_entries, "top_nodes_total": top_total,
+                        "top_nodes_note": _bounded_note(top_total, shown)})
     result: dict[str, Any] = {"lines": entries, "total": len(entries)}
     if not entries:
         result["message"] = NO_STORY_LINES
+    if view["merged"]:
+        result["view"] = view
     return result
 
 
@@ -1899,7 +1954,11 @@ def propose_story_line(
         else:
             raise InvalidTarget(f"故事线 action「{action}」不认识")
     item = append_item(package, thread_id=thread_id, round_id=round_id, kind=kind, target=target, payload=payload, rationale=rationale, base=base)
-    return {"message": f"已记入清单第 {item['position'] + 1} 条", "item": item}
+    message = f"已记入清单第 {item['position'] + 1} 条"
+    if kind == "story_line.add":
+        # 新线的 id 说出来：同一轮里接着往它上面挂节点要用（C1 1.2）。
+        message += f"。新故事线的 id 是 {payload['id']}：同一轮里可以接着用 propose_plan_node add 把节点挂到它上面（line_id 填它）"
+    return {"message": message, "item": item}
 
 
 def propose_volume(
@@ -2233,21 +2292,188 @@ def propose_card_existence(
     )
 
 
+# ---------------------------------------------------------------------------
+# 一轮里搭得出多层计划（C1 1.2，作者 10-10「全部修」）：新计划节点的落点认「书里 + **这条对话里**还待定的新故事线 / 新节点」。
+# ~~只认书里~~：模型提了新线 L、新节点 A，接着往 L 上挂、往 A 底下挂、排在 A 后面，一律 `invalid_target`，回话还说成「line_id 要填
+# 故事线 id，不是章 id」——规划一卷要十几轮。
+#
+# 只往下游传（作者 10-10「拒绝了 A，那么 B、C 也同时失效；拒绝了 C，不代表拒绝 A、B」）：待定的那一条，它挂的线、上级、前一个兄弟
+# 有一条被拒绝 / 被替代 / 过期 / 撤回了（或采纳之后又从书里没了），它就采纳不了（`broken`），再往下挂在它上面、排在它后面的跟着
+# 采纳不了；它依赖的上游一条都不动。状态不自动改，作者可以自己拒绝它。
+#
+# 只有 `propose_plan_node add` 认待定的；挪动、改字段、对应正文的目标和落点照旧只认书里（`_plan_node_in_book`）。
+# ---------------------------------------------------------------------------
+_PLAN_ADD_KINDS = ("story_line.add", "plan.node.add")
+_CLOSED_WORDS = {"rejected": "已拒绝", "superseded": "已被替代", "stale": "已过期", "reverted": "已撤回"}
+
+
+class _PlanSpot:
+    """书里的、或这条对话里待定还采纳得了的一条故事线（`line`）/ 一个计划节点（`node`）。`item` 是待定的那一条，书里的是 None。"""
+
+    def __init__(self, kind: str, id: str, title: str, line_id: str | None = None, parent_id: str | None = None,
+                 item: Mapping[str, Any] | None = None) -> None:
+        self.kind, self.id, self.title, self.line_id, self.parent_id, self.item = kind, id, title, line_id, parent_id, item
+
+    def label(self) -> str:
+        what = "新故事线" if self.kind == "line" else "新计划节点"
+        return f"「{self.title}」" if self.item is None else f"清单第 {int(self.item['position']) + 1} 条「{what}：{self.title}」"
+
+
+class PlanLandings:
+    """新计划节点能挂的地方：书里的 + 这条对话里待定的（`spots`）；另记采纳不了的（`broken`）、这条对话里已经关掉的（`closed`）、
+    别的对话里待定的（`elsewhere`），落点错的时候说得清是哪一种。"""
+
+    def __init__(self, package: str, thread_id: str, work: Mapping[str, Any] | None = None) -> None:
+        work = load_work(package) if work is None else work
+        self.chapters = {str(chapter.get("id")) for chapter in _items(work, "chapters")}
+        self.spots: dict[str, _PlanSpot] = {}
+        for line in _items(work, "lines"):
+            self.spots[str(line.get("id"))] = _PlanSpot("line", str(line.get("id")), str(line.get("title", "")))
+        for node in _items(work, "nodes"):
+            self.spots[str(node.get("id"))] = _PlanSpot(
+                "node", str(node.get("id")), str(node.get("title", "")),
+                node.get("lineId", node.get("line_id")), node.get("parentId", node.get("parent_id")),
+            )
+        self.broken: dict[str, tuple[Mapping[str, Any], str]] = {}
+        self.closed: dict[str, Mapping[str, Any]] = {}
+        self.elsewhere: dict[str, Mapping[str, Any]] = {}
+        # 没有协作库就没有清单（`pending_add` 那一段：也不为查这一下建库）。
+        if not (Path(package).expanduser() / "collab.sqlite3").exists():
+            return
+        # 按提议先后：一条的依赖一定提在它前面（id 是提的那一刻铸的），走到它时依赖已经分好类了。
+        for item in list_items_of_kinds(package, _PLAN_ADD_KINDS):
+            payload, target = item.get("payload") or {}, item.get("target") or {}
+            spot_id = payload.get("id")
+            if not isinstance(spot_id, str) or spot_id in self.spots:
+                continue
+            if item.get("threadId") != thread_id:
+                if item.get("status") == "pending":
+                    self.elsewhere.setdefault(spot_id, item)
+                continue
+            if item.get("status") in _CLOSED_WORDS:
+                self.closed[spot_id] = item
+                continue
+            if item.get("status") != "pending":
+                continue
+            title = str(payload.get("title", ""))
+            if item.get("kind") == "story_line.add":
+                self.spots[spot_id] = _PlanSpot("line", spot_id, title, item=item)
+                continue
+            line_id, parent_id = target.get("line_id"), target.get("parent_id")
+            why = self._why_broken(line_id, parent_id, target.get("after_id"))
+            if why is None:
+                self.spots[spot_id] = _PlanSpot("node", spot_id, title, line_id, parent_id, item)
+            else:
+                self.broken[spot_id] = (item, why)
+
+    def _title(self, spot_id: str) -> str:
+        item = self.closed.get(spot_id) or self.broken.get(spot_id, ({}, ""))[0]
+        return str((item.get("payload") or {}).get("title") or spot_id)
+
+    def _why_broken(self, line_id: Any, parent_id: Any, after_id: Any) -> str | None:
+        """一条待定的新节点为什么采纳不了：它挂的线、上级、前一个兄弟哪一个出了事；都在就是 None。"""
+        for dep, slot in ((line_id, "line"), (parent_id, "parent"), (after_id, "after")):
+            if dep is None:
+                continue
+            dep = str(dep)
+            spot = self.spots.get(dep)
+            if spot is not None and spot.kind == ("line" if slot == "line" else "node"):
+                continue
+            if dep in self.closed:
+                state = _CLOSED_WORDS[str(self.closed[dep].get("status"))]
+            elif dep in self.broken:
+                state = "采纳不了"
+            else:
+                return {"line": f"所在的故事线「{dep}」不在了", "parent": f"挂的上级「{dep}」不在了",
+                        "after": f"排在后面的那一个「{dep}」不在了"}[slot]
+            title = self._title(dep)
+            return {"line": f"所在的新故事线「{title}」{state}", "parent": f"挂在{state}的「{title}」底下",
+                    "after": f"排在{state}的「{title}」后面"}[slot]
+        if parent_id is not None and self.spots[str(parent_id)].line_id != line_id:
+            return f"挂的上级「{self.spots[str(parent_id)].title}」已经不在这条线上"
+        if after_id is not None:
+            after = self.spots[str(after_id)]
+            if after.line_id != line_id or after.parent_id != parent_id:
+                return f"排在后面的那一个「{after.title}」已经不在同一层"
+        return None
+
+    def has_lines(self) -> bool:
+        return any(spot.kind == "line" for spot in self.spots.values())
+
+    def _where(self, line_id: Any, parent_id: Any) -> str:
+        if parent_id is not None:
+            return f"「{self.spots[str(parent_id)].title}」底下"
+        line = self.spots.get(str(line_id))
+        return f"故事线「{line.title if line is not None else line_id}」的最上层"
+
+    def _problem(self, slot: str, spot_id: str) -> str:
+        """`slot` 填的 `spot_id` 不是一个能挂的地方：它到底是什么。"""
+        wanted = "故事线" if slot == "line_id" else "计划节点"
+        doing = {"line_id": "挂到它上面", "parent_id": "挂到它底下", "after_id": "排到它后面"}[slot]
+        spot = self.spots.get(spot_id)
+        if spot is not None and spot.kind == "line":
+            return (f"{slot} 要填计划节点 id；{spot.label()}是故事线。挂在一条线的最上层不填 parent_id，line_id 填它；"
+                    "after_id 填同一层里排在前面的那个计划节点。")
+        if spot is not None:
+            return (f"line_id 要填故事线 id；{spot.label()}是计划节点。挂在它底下要填 parent_id，line_id 填它所在的那条线"
+                    f"「{self.spots[str(spot.line_id)].title}」（{spot.line_id}）。")
+        if spot_id in self.broken:
+            item, why = self.broken[spot_id]
+            return (f"{slot} 填的是清单第 {int(item['position']) + 1} 条「新计划节点：{self._title(spot_id)}」，它{why}，"
+                    f"自己也采纳不了，不能再{doing}。")
+        if spot_id in self.closed:
+            item = self.closed[spot_id]
+            what = "新故事线" if item.get("kind") == "story_line.add" else "新计划节点"
+            return (f"{slot} 填的是清单第 {int(item['position']) + 1} 条「{what}：{self._title(spot_id)}」，"
+                    f"那一条{_CLOSED_WORDS[str(item.get('status'))]}，不能再{doing}。")
+        if spot_id in self.elsewhere:
+            item = self.elsewhere[spot_id]
+            what = "新故事线" if item.get("kind") == "story_line.add" else "新计划节点"
+            return (f"{slot} 填的「{(item.get('payload') or {}).get('title', spot_id)}」是别的对话里提议的{what}，还没采纳，"
+                    f"这条对话里不能{doing}。")
+        if slot == "line_id" and spot_id in self.chapters:
+            return f"line_id 填的「{spot_id}」是章 id，不是故事线 id。先用 list_story_lines 查故事线 id 再提。"
+        look = "list_story_lines" if slot == "line_id" else "read_plan_node"
+        return (f"{slot} 填的「{spot_id}」：书里没有这个{wanted}，这条对话里也没有提议过它。先用 {look} 查"
+                "（这条对话里刚提议、还没采纳的也查得到，标着待定）。")
+
+    def check(self, line_id: str, parent_id: str | None, after_id: str | None) -> None:
+        """新节点落在 (line_id, parent_id, after_id) 成不成立；不成立就照 C1 1.2 口径第 2 条说清是哪一格、它是什么（`InvalidTarget`）。"""
+        line = self.spots.get(line_id)
+        if line is None or line.kind != "line":
+            raise InvalidTarget(self._problem("line_id", line_id))
+        for slot, spot_id in (("parent_id", parent_id), ("after_id", after_id)):
+            if spot_id is None:
+                continue
+            spot = self.spots.get(spot_id)
+            if spot is None or spot.kind != "node":
+                raise InvalidTarget(self._problem(slot, spot_id))
+        if parent_id is not None and self.spots[parent_id].line_id != line_id:
+            parent = self.spots[parent_id]
+            raise InvalidTarget(
+                f"parent_id 填的{parent.label()}在故事线「{self.spots[str(parent.line_id)].title}」（{parent.line_id}）上，"
+                f"line_id 填的却是「{line.title}」：子节点要和上级在同一条线上，line_id 填 {parent.line_id}。"
+            )
+        if after_id is not None:
+            after = self.spots[after_id]
+            if after.line_id != line_id or after.parent_id != parent_id:
+                raise InvalidTarget(
+                    f"after_id 填的{after.label()}在{self._where(after.line_id, after.parent_id)}，新节点却要挂在"
+                    f"{self._where(line_id, parent_id)}：after_id 要填同一个上级底下排在前面的那个兄弟；不填就排在那一层最前。"
+                )
+
+
 def propose_plan_node_add(package: str, thread_id: str, round_id: str, line_id: str, parent_id: str | None, after_id: str | None, title: str, body: str, rationale: str) -> dict[str, Any]:
     # Check the landing before the proposal exists: a chapter id passed as
     # `line_id` used to become a card that could never be placed (author
-    # 2026-09-22: "判断下是工具问题还是LLM生成错误但是我们没有reject").  Only the
-    # two landing errors are the model's mistake; a locked or newer package is
-    # not, and must not be reported to it as one.
-    try:
-        with open_package(package) as conn:
-            validate_plan_node_landing(conn, line_id, parent_id, after_id)
-    except (NotFoundError, PlanConstraintError) as exc:
-        raise InvalidTarget(
-            f"新增计划节点的落点不对（{exc}）：line_id 要填故事线 id，不是章 id；"
-            "parent_id / after_id 要在同一条故事线、同一层里。先用 list_story_lines 查故事线 id 再提。"
-        ) from exc
-    return _append_structural(package, thread_id, round_id, "plan.node.add", {"line_id": line_id, "parent_id": parent_id, "after_id": after_id}, {"id": _new_ulid(), "title": title, "body": body}, rationale)
+    # 2026-09-22: "判断下是工具问题还是LLM生成错误但是我们没有reject").  The landing
+    # may be this thread's still-pending new line / node (C1 1.2, `PlanLandings`).
+    PlanLandings(package, thread_id).check(line_id, parent_id, after_id)
+    node_id = _new_ulid()
+    result = _append_structural(package, thread_id, round_id, "plan.node.add", {"line_id": line_id, "parent_id": parent_id, "after_id": after_id}, {"id": node_id, "title": title, "body": body}, rationale)
+    result["message"] += (f"。新节点的 id 是 {node_id}：同一轮里可以接着把子节点挂到它下面（parent_id 填它），"
+                          "或把同一层的下一个排在它后面（after_id 填它）")
+    return result
 
 
 def propose_plan_node_remove(package: str, thread_id: str, round_id: str, id: str, rationale: str) -> dict[str, Any]:

@@ -1890,6 +1890,16 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /**
+         * AgentForcedSkill
+         * @description 这一轮作者在「上下文」里点名直接带上的一项技能（作者 10-10）。
+         */
+        AgentForcedSkill: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+        };
         /** AgentRound */
         AgentRound: {
             /** Id */
@@ -1912,6 +1922,8 @@ export interface components {
             assistantText: string;
             /** Assistanttextunavailable */
             assistantTextUnavailable: boolean;
+            /** Forcedskills */
+            forcedSkills: components["schemas"]["AgentForcedSkill"][];
         };
         /** AgentSegment */
         AgentSegment: {

@@ -558,3 +558,62 @@ def read_skill(writing_rules: Sequence[Mapping[str, Any]] | None, skill: str, pa
     if path:
         return _read_in_folder(found, path)
     return {"found": True, "name": found.name, "body": _with_limit(found.body, False)}
+
+
+# ---------------------------------------------------------------------------
+# 本轮直接带上的技能（作者 10-10：「在上下文中加一个可以选择本轮强制注入某个技能的入口」）
+# ---------------------------------------------------------------------------
+#
+# 协作栏「上下文」里作者点名的那几项（`forwardedProps.forcedSkillIds`）：这一轮把正文直接附在「这一轮的那一段」里（`agent.dispatch` 的
+# `round_text`，挪在历史之后、作者这一轮的话前面），**不进固定段、不动历史**——缓存前缀照旧。只管这一轮，下一轮不带就没有。
+
+FORCED_SKILLS_LIMIT = 3
+FORCED_SKILLS_LEAD = (
+    "作者指定这一轮照下面这几项技能做，正文已附上，不用再 read_skill 读正文；正文点名的参考文件需要时仍用 read_skill 带 path 读。"
+)
+
+
+class ForcedSkillRefused(ValueError):
+    """点名的技能带不上（接口回 422，``str(exc)`` 是给作者的话，前端原样上屏）。"""
+
+
+@dataclass(frozen=True)
+class ForcedSkill:
+    id: str
+    name: str
+    body: str
+
+
+def forced_skills(skill_ids: Sequence[str]) -> list[ForcedSkill]:
+    """作者点名的那几项（按点名的先后，重复的只算一次）。不存在、关着、认不出、写作守则、超过 3 项 → ``ForcedSkillRefused``。
+
+    正文就是 ``read_skill`` 不带 path 读到的那一份（同一个函数：同样的 20000 字上限和截断说明），不另读一份。
+    """
+    ids = list(dict.fromkeys(skill_ids))
+    if len(ids) > FORCED_SKILLS_LIMIT:
+        raise ForcedSkillRefused(f"一轮最多带 {FORCED_SKILLS_LIMIT} 项技能")
+    skills = scan_file_skills()
+    picked: list[ForcedSkill] = []
+    for skill_id in ids:
+        if skill_id == WRITING_RULES_SKILL_ID or skill_id.startswith(MANAGED_PREFIX):
+            raise ForcedSkillRefused("写作守则每一轮都已整段带上，不用再选")
+        skill = next((one for one in skills if one.id == skill_id), None)
+        if skill is None:
+            raise ForcedSkillRefused(f"没有叫「{skill_id}」的技能")
+        if not skill.enabled:
+            raise ForcedSkillRefused(f"技能「{skill.name}」作者关掉了")
+        if skill.error is not None:
+            raise ForcedSkillRefused(f"技能「{skill.name}」认不出来（{skill.error}）")
+        read = read_skill(None, skill.id)
+        if read.get("found") is not True:
+            raise ForcedSkillRefused(str(read.get("message") or f"技能「{skill.name}」读不了"))
+        picked.append(ForcedSkill(id=skill.id, name=skill.name, body=str(read["body"])))
+    return picked
+
+
+def forced_skills_section(picked: Sequence[ForcedSkill]) -> str | None:
+    """「这一轮的那一段」里附上的那几项技能正文；一项都没点名时没有这一段。"""
+    if not picked:
+        return None
+    blocks = [f"【技能：{skill.name}】\n{skill.body}\n【技能「{skill.name}」完】" for skill in picked]
+    return "\n".join([FORCED_SKILLS_LEAD, *blocks])

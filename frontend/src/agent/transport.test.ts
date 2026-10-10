@@ -59,7 +59,7 @@ describe("请求真正带出去的东西", () => {
         threadId: "chapter:c1",
         focus: FOCUS,
         nowTimeId: "t3",
-        contextText: "【正在参考】\n- 设定卡 · 沈砚", includeRecap: true, derivedFromItemId: null, direction: null
+        contextText: "【正在参考】\n- 设定卡 · 沈砚", includeRecap: true, once: { derivedFromItemId: null, direction: null, forcedSkillIds: [] }
       },
       capture,
     );
@@ -80,7 +80,7 @@ describe("请求真正带出去的东西", () => {
         focus: FOCUS,
         nowTimeId: null,
         contextText: "", includeRecap: true,
-        derivedFromItemId: "item-1", direction: null
+        once: { derivedFromItemId: "item-1", direction: null, forcedSkillIds: [] }
       },
       capture,
     );
@@ -97,8 +97,7 @@ describe("请求真正带出去的东西", () => {
         focus: FOCUS,
         nowTimeId: null,
         contextText: "", includeRecap: true,
-        derivedFromItemId: null,
-        direction: { kind: "offered", id: "d2" },
+        once: { derivedFromItemId: null, direction: { kind: "offered", id: "d2" }, forcedSkillIds: [] },
       },
       capture,
     );
@@ -115,8 +114,7 @@ describe("请求真正带出去的东西", () => {
         focus: FOCUS,
         nowTimeId: null,
         contextText: "", includeRecap: true,
-        derivedFromItemId: null,
-        direction: { kind: "custom" },
+        once: { derivedFromItemId: null, direction: { kind: "custom" }, forcedSkillIds: [] },
       },
       capture,
     );
@@ -133,8 +131,7 @@ describe("请求真正带出去的东西", () => {
         focus: FOCUS,
         nowTimeId: null,
         contextText: "", includeRecap: true,
-        derivedFromItemId: null,
-        direction: null,
+        once: { derivedFromItemId: null, direction: null, forcedSkillIds: [] },
       },
       capture,
     );
@@ -160,7 +157,7 @@ describe("请求真正带出去的东西", () => {
         focus: FOCUS,
         nowTimeId: null,
         contextText: "", includeRecap: true,
-        derivedFromItemId: null, direction: null
+        once: { derivedFromItemId: null, direction: null, forcedSkillIds: [] }
       },
       capture,
     );
@@ -169,10 +166,21 @@ describe("请求真正带出去的东西", () => {
     );
   });
 
+  it("作者在「上下文」里点名的技能走 forwardedProps.forcedSkillIds；没点名整格不带", async () => {
+    // 作者 10-10「本轮直接带上的技能」。后端按「键在不在」判；空数组也当没点名，所以干脆不带。
+    const capture: RequestInit[] = [];
+    const base = { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "", includeRecap: true };
+    await runOnce({ ...base, once: { derivedFromItemId: null, direction: null, forcedSkillIds: ["卷纲规划", "review"] } }, capture);
+    await runOnce({ ...base, once: { derivedFromItemId: null, direction: null, forcedSkillIds: [] } }, capture);
+    const [picked, none] = capture.map((init) => JSON.parse(String(init.body)).forwardedProps);
+    expect(picked.forcedSkillIds).toEqual(["卷纲规划", "review"]);
+    expect(none).not.toHaveProperty("forcedSkillIds");
+  });
+
   it("焦点与脉络与此刻都在 header 上，焦点是那个稳定的写法", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
-      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", includeRecap: true, derivedFromItemId: null, direction: null },
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: "t3", contextText: "", includeRecap: true, once: { derivedFromItemId: null, direction: null, forcedSkillIds: [] } },
       capture,
     );
     const headers = capture[0].headers as Record<string, string>;
@@ -184,7 +192,7 @@ describe("请求真正带出去的东西", () => {
   it("此刻是「初始」时不带那个头", async () => {
     const capture: RequestInit[] = [];
     await runOnce(
-      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "", includeRecap: true, derivedFromItemId: null, direction: null },
+      { threadId: "chapter:c1", focus: FOCUS, nowTimeId: null, contextText: "", includeRecap: true, once: { derivedFromItemId: null, direction: null, forcedSkillIds: [] } },
       capture,
     );
     expect(capture[0].headers as Record<string, string>).not.toHaveProperty(
@@ -204,7 +212,7 @@ describe("请求真正带出去的东西", () => {
       threadId: "chapter:c1",
       focus: FOCUS,
       nowTimeId: null,
-      contextText: "", includeRecap: true, derivedFromItemId: null, direction: null
+      contextText: "", includeRecap: true, once: { derivedFromItemId: null, direction: null, forcedSkillIds: [] }
     };
     const agent = new NavelStarAgent({
       url: AGENT_CHAT_URL,
@@ -230,7 +238,7 @@ describe("请求真正带出去的东西", () => {
       threadId: "chapter:c1",
       focus: FOCUS,
       nowTimeId: "t1",
-      contextText: "旧清单", includeRecap: true, derivedFromItemId: null, direction: null
+      contextText: "旧清单", includeRecap: true, once: { derivedFromItemId: null, direction: null, forcedSkillIds: [] }
     };
     const agent = new NavelStarAgent({
       url: AGENT_CHAT_URL,

@@ -22,6 +22,7 @@
 // 提议快照的形状只认一份：清单读回来的条目用的是同一个判断（`writes.ts`）。
 import { isChangeItemView, type ChangeItemView } from "../api/writes";
 import { parseFocus, sameFocus, type AgentFocus } from "./focus";
+import { parseForcedSkills, type ForcedSkill } from "./forcedSkills";
 
 export type RoundMessagePart = { readonly type: string };
 
@@ -162,6 +163,12 @@ export type Round = {
    * 是不是跨章」，规则那一侧按「不打断」走，不编一个章。
    */
   readonly focus: AgentFocus | null;
+  /**
+   * 这一轮作者在「上下文」里点名直接带上的技能（作者 10-10，`forcedSkills.ts`），按点名的先后。「过程」第 1 步写「带上技能「…」」。
+   * 库里读回来的轮次从服务端那一轮的 `forcedSkills` 认；本次会话里的轮次用发送那一刻真的随请求走的那几项（`buildRounds` 的
+   * `sentForcedSkills`，同 `contextText` 那一种按发送顺序配回的办法）。没有这一格 = 这一轮没带。
+   */
+  readonly forcedSkills?: readonly ForcedSkill[];
   /** 本次会话里发生的，还是重开之后从作品包里读回来的。 */
   readonly source: "live" | "stored";
 };
@@ -403,6 +410,7 @@ export function buildRounds(
   contextTexts: readonly string[] = [],
   sentAt: readonly string[] = [],
   sentFocus: readonly (AgentFocus | null)[] = [],
+  sentForcedSkills: readonly (readonly ForcedSkill[])[] = [],
 ): Round[] {
   const rounds: Round[] = [];
   let question = "";
@@ -419,6 +427,7 @@ export function buildRounds(
       contextText: index < contextTexts.length ? contextTexts[index] : null,
       createdAt: index < sentAt.length ? sentAt[index] : null,
       focus: index < sentFocus.length ? sentFocus[index] : null,
+      forcedSkills: index < sentForcedSkills.length ? sentForcedSkills[index] : [],
       segments,
       tools: toolsOfSegments(segments),
       answer: textOfSegments(segments),
@@ -594,6 +603,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         toolCalls?: unknown;
         segments?: unknown;
         focus?: unknown;
+        forcedSkills?: unknown;
       };
       const toolCalls = Array.isArray(record.toolCalls) ? record.toolCalls : [];
       const assistantText = typeof record.assistantText === "string" ? record.assistantText : "";
@@ -624,6 +634,7 @@ export function parseStoredThread(payload: unknown): StoredThread {
         // 那一轮自己的焦点。认法和 `parseThreadList`（`transport.ts`）是同一个 `parseFocus`，**不另写第二套**：
         // 服务端那个 `focus` 在生成出来的类型里是一个自由字典，钉在哪只能在运行时认。
         focus: parseFocus(record.focus),
+        forcedSkills: parseForcedSkills(record.forcedSkills),
         source: "stored",
       };
     }),

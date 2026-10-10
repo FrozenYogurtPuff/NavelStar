@@ -19,6 +19,7 @@ from .agent_tools import (
     NO_CHAPTERS_MESSAGE,
     NO_STORY_LINES,
     TEXT_PROPOSAL_HEAD_LENGTH,
+    PlanLandings,
     _new_ulid,
     _paragraphs,
     _search_chunk_spans,
@@ -103,7 +104,7 @@ from .projection import point_ranks
 from .semantic_search import semantic_search
 from .settings import configured_model as _configured_model
 from .settings import reasoning_effort
-from .skills import read_skill, skills_prompt_section
+from .skills import forced_skills, forced_skills_section, read_skill, skills_prompt_section
 from .storage import load_chapter_summary, load_work
 
 
@@ -644,7 +645,7 @@ PROPOSE_ACTIONS: dict[str, tuple[str, dict[str, str]]] = {
         "merge": "ids 放至少两个相邻的节拍、按先后排；要填 keep_id，是 ids 里留下的那一个",
     }),
     "propose_plan_node": ("计划节点", {
-        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id，先用 list_story_lines 查；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前",
+        "add": "要填 line_id、title、body；line_id 是故事线 id，不是章 id，先用 list_story_lines 查；不给 id；parent_id、after_id 定落点，after_id 为空排在同级最前；三格都可以填这条对话里刚提议、还没采纳的新故事线 / 新节点，一轮里能一层层搭下去",
         "edit_body": "要填 id、body",
         "move": "要填 id；只在同一层里换先后，不收 line_id、parent_id；after_id 为空排在同级最前",
         "indent": "要填 id；缩进：变成它前一个兄弟的最后一个子节点，连同它下面的节点",
@@ -1178,8 +1179,8 @@ def list_card_categories_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
 
 
 def list_story_lines_tool(ctx: RunContext[AgentDeps]) -> dict[str, Any]:
-    """列出全书的故事线：id、标题、各挂着几个计划节点。新增计划节点要的 line_id 从这里取，它不是章 id。"""
-    return ctx.deps.call("list_story_lines", {}, list_story_lines(ctx.deps.work))
+    """列出全书的故事线：id、标题、各挂着几个计划节点，每条线最上层的节点按先后排（各有几个子节点；再往下用 read_plan_node 读）。这条对话里刚提议、还没采纳的新线、新节点也摆在里面，标着待定。新增计划节点要的 line_id 从这里取，它不是章 id。"""
+    return ctx.deps.call("list_story_lines", {}, list_story_lines(ctx.deps.work, ctx.deps.package, ctx.deps.thread_id))
 
 
 @_lists_actions("propose_material")
@@ -1276,9 +1277,9 @@ def propose_plan_node_tool(
     action: Annotated[str, _choices("要做哪一种：add 新增计划节点；edit_body 改写节点正文；move 在同一层里换先后；indent 缩进成前一个兄弟的子节点；outdent 提级到上级后面；relocate 挪到指定的线、上级、位置；set_title 改标题；set_time 改挂的时间点；remove 删掉（连同它下面的节点）。", list(PROPOSE_ACTIONS["propose_plan_node"][1]))],
     *,
     id: Annotated[str | None, Field(description="除 add 以外都要填：要动的计划节点 id，用 read_plan_node 查；add 时不填。")] = None,
-    line_id: Annotated[str | None, Field(description="add / relocate 用：故事线 id（用 list_story_lines 查），不是章 id。add 是挂在哪条线上，relocate 是挪到哪条线上，同一条线里挪也要填。")] = None,
-    parent_id: Annotated[str | None, Field(description="add / relocate 用：挂在哪个计划节点下面（计划节点 id）；不填挂在那条线的最上层。")] = None,
-    after_id: Annotated[str | None, Field(description="add / move / relocate 用：排在那一层哪个计划节点后面；不填排在那一层最前。")] = None,
+    line_id: Annotated[str | None, Field(description="add / relocate 用：故事线 id（用 list_story_lines 查），不是章 id。add 是挂在哪条线上，relocate 是挪到哪条线上，同一条线里挪也要填。add 时也可以填这条对话里刚提议、还没采纳的新故事线的 id。")] = None,
+    parent_id: Annotated[str | None, Field(description="add / relocate 用：挂在哪个计划节点下面（计划节点 id）；不填挂在那条线的最上层。add 时也可以填这条对话里刚提议、还没采纳的新节点的 id，它得在同一条线上。")] = None,
+    after_id: Annotated[str | None, Field(description="add / move / relocate 用：排在那一层哪个计划节点后面；不填排在那一层最前。add 时也可以填这条对话里刚提议、还没采纳的同一层的新节点。")] = None,
     title: Annotated[str | None, Field(description="add / set_title 用：节点标题，一句话说清这件事。set_title 时是改完之后的整个标题。")] = None,
     body: Annotated[str | None, Field(description="add / edit_body 用：节点正文，写这段情节具体要发生什么、要埋或要回收什么。edit_body 时是改完之后的整段。")] = None,
     rationale: Rationale,
@@ -1292,8 +1293,8 @@ def propose_plan_node_tool(
     )
     try:
         if action == "add":
-            # Before asking for a line_id: a book with no story line cannot supply one.
-            if not ctx.deps.work.get("lines"):
+            # Before asking for a line_id: a book with no story line cannot supply one. 这条对话里待定的新故事线也算（C1 1.2）。
+            if not ctx.deps.work.get("lines") and not PlanLandings(ctx.deps.package, ctx.deps.thread_id, ctx.deps.work).has_lines():
                 raise InvalidTarget(NO_STORY_LINES)
             if id is not None or line_id is None or title is None or body is None:
                 raise InvalidTarget("新增计划节点需要 line_id、title、body，且不接受 id")
@@ -1581,6 +1582,17 @@ def _custom_direction(payload: dict[str, Any]) -> bool:
     """只认 JSON 的 true；false、缺省、字符串 "true" 等一律当没有，不报错。"""
     forwarded = payload.get("forwardedProps")
     return isinstance(forwarded, dict) and forwarded.get("customDirection") is True
+
+
+def _forced_skill_ids(payload: dict[str, Any]) -> list[str]:
+    """作者在「上下文」里点名这一轮直接带上的技能（`forwardedProps.forcedSkillIds`，技能 id）。没有这一格就是没点名。"""
+    forwarded = payload.get("forwardedProps")
+    if not isinstance(forwarded, dict) or "forcedSkillIds" not in forwarded:
+        return []
+    ids = forwarded["forcedSkillIds"]
+    if not isinstance(ids, list) or not all(isinstance(one, str) and one for one in ids):
+        raise ValueError("forwardedProps.forcedSkillIds must be a list of non-empty strings")
+    return list(ids)
 
 
 def _context_text(payload: dict[str, Any]) -> str:
@@ -2026,9 +2038,12 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         derived_item_id = validate_derived_from_item(
             package, thread_id, _derived_from_item_id(payload),
         )
+        # 作者点名的技能这一刻就核：带不上（关着、认不出、不存在、写作守则、超过 3 项）整轮不跑，detail 那句话前端原样上屏。
+        picked_skills = forced_skills(_forced_skill_ids(payload))
     except InvalidDerivedFromItem as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except ValueError as exc:
+        # `ForcedSkillRefused` 也是 `ValueError`：同样 422，话是给作者的。
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     body = json.dumps(filtered, ensure_ascii=False).encode()
     sent = False
@@ -2074,6 +2089,9 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         focus_line,
         recap_text,
         f"本轮开场上下文清单（作者已确认，原文如下）：\n{context_text}" if context_text else None,
+        # 作者在「上下文」里点名这一轮直接带上的技能（作者 10-10）：正文整段附上，**在这一段里、不在固定段里**——固定段（「可用技能」）
+        # 和历史照旧逐字一样，缓存前缀不作废；下一轮不点名就没有。
+        forced_skills_section(picked_skills),
         # 两个都带时以「其他」为准：作者最后做的是自己写要求。
         CUSTOM_DIRECTION_INSTRUCTION if _custom_direction(payload)
         else f"作者这一轮选定的方向 id：{chosen_direction_id}" if chosen_direction_id else None,
@@ -2090,7 +2108,8 @@ async def dispatch(request: Any, package: str, *, thread_id: str, now_time_id: s
         nonlocal round_saved
         save_round(package, thread_id=thread_id, round_id=round_id, focus=focus,
                    user_message=user_message, context_text=context_text,
-                   messages=messages, tool_calls=deps.tool_calls, opening_text=opening_text)
+                   messages=messages, tool_calls=deps.tool_calls, opening_text=opening_text,
+                   forced_skills=[{"id": skill.id, "name": skill.name} for skill in picked_skills])
         round_saved = True
         log_round_usage(thread_id, round_id, messages)
 
