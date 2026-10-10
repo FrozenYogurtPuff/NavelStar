@@ -370,6 +370,18 @@
 - `card.add` 分类可空（作者定的第 4 条）；只有空白不算分类（后端写入 422、采纳记录 422、前端判定层同一条）。
 - 判据：`backend/tests/test_card_categories.py`（走真路由和 `agent.dispatch`）。
 
+## 结构化字段：分类的描述和字段、卡上随时间变的字段值（作者 2026-10-10，C2 A 步）
+
+字段模型在 `backend/field_templates.py`（前端 `fieldTemplates.ts` 同一套规矩）：字段 / 选项稳定 id，**值按 id 存**，改名不动值；三种类型 `text` / `single` / `multi`。
+
+- **AI 收发的是字段名和选项文字**，后端换成 id：`values_from_names` 不认识的字段名、单选给了选项外的、多选里有选项外的 → `invalid_target`，回话逐字列出这个模板的字段和合法选项（`describe_fields`，「阵营（单选：正派 / 反派）、境界（任意值）」）。分类的字段 AI 不能建、不能改。
+- `list_card_categories` 每个分类多 `description`、`fields: [{name, type, options: [选项文字]}]`；`read_card` 多 `fields`（那一刻，字段名 → 值的文字），`include=versions` 时 `versions[*].fields` 和 `field_changes`（各时间点写了哪几格）。
+- `propose_card add` 的 `fields` → `card.add` payload 多一格可省的 `values`（字段 id → 值，最初那一份）；新 action `set_fields`（`id`、`at`、`fields`）→ 新一类 **`card.field_values`**：target `{kind, id}`，payload `{at, values}`，base `{values: 那一刻解析出来的值, own: 那一刻有没有自己的一行}`（`change_set.card_field_values_base`）；分组按「卡 + 时刻 + 改的哪几格」。那几格那一刻已经是这些值 → 拒。
+- 采纳记录 `cardFieldValues {cardKind, cardId, at, hadOwnValues, before, after}`：`after` 必须等于 payload 的 `values`、`at` 等于 payload 的 `at`（`update_status` 核）。撤回同 `card.fields` 的 D56：那一格那一刻还是 `after` 才动，`hadOwnValues` 真写回 `before`、假撤掉那一行。
+- 按某一刻读：**每个字段各自**取那一刻之前（含）最近的一次，和描述快照同一个函数（`projection.latest_version_key`）；合同 `contracts/projection-golden.json` 的 `field_cases` 前后端都跑。
+- 上下文清单卡的条目：每个版本带 `fields` 一行（`summary_line`，没填的不列，一格都没填没有这个键）；合同 `context-list-golden.json` 的 `fieldCase`。
+- 判据：`backend/tests/test_card_fields.py`（真路由、`agent.dispatch`、整库对账）。
+
 ## 全族参数口径：id、首位语义与显式时刻
 
 ### 我应该问什么
