@@ -617,6 +617,56 @@ describe("设定卡分类 · 分类那一段：六点手柄拖动调先后", () 
     expect(conceptOrder()).toEqual(["人物", "势力", "物件", "地点"]);
   });
 
+  it("键盘挪两下：第一次 PUT 的回包晚过第二次 ↑，它落定时才发的那一下读回来赶在第二次 PUT 落库前——屏幕不翻回去，再按 ↑ 到头不发", async () => {
+    /*
+      10-10 门槛里 `e2e/category-drag.spec` 又多发了一笔挪动，上面那一条守不住的另一种时间：第一次 PUT 的回包晚到（书已经改了），
+      作者已经按了 ↑；回包这时才到，它落定时**才发**读回来——号是新的，乐观改作废不到它——读在第二次 PUT 落库之前，拿到的是 ↓ 之后
+      那一份。照那一下排：两次 PUT 都照原时刻问假后端、扣着回包晚交；读回来不扣（照它被问的时刻答）。
+      变异：读回来不看「还有几笔没落定」（`categoryUnsettledRef`）→ 红在屏幕翻回去那一句。
+    */
+    const { server } = open();
+    fireEvent.click(segment("分类"));
+    const answer = globalThis.fetch;
+    const held: (() => void)[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input instanceof Request ? input.url : input);
+        const method = (init?.method ?? "GET").toUpperCase();
+        const response = await answer(input, init);
+        if (method === "PUT" && url.endsWith("/card-categories/order")) await new Promise<void>((resolve) => held.push(resolve));
+        return response;
+      }),
+    );
+    const grip = handle("人物");
+    act(() => grip.focus());
+    fireEvent.keyDown(grip, { key: "ArrowDown" });
+    await settle();
+    expect(server.names("concept")).toEqual(["势力", "人物", "物件", "地点"]);
+    expect(held).toHaveLength(1);
+    // 第一次的回包还扣着，作者按 ↑：屏幕跟手，第二次 PUT 排在链上（第一次落定之前不发）。
+    fireEvent.keyDown(handle("人物"), { key: "ArrowUp" });
+    await settle();
+    expect(conceptOrder()).toEqual(["人物", "势力", "物件", "地点"]);
+    expect(orderWrites(server)).toHaveLength(1);
+    // 第一次的回包交了：它落定时那一下读回来先问（读到 ↓ 之后那一份），第二次 PUT 接着落库、回包扣着。
+    held.shift()!();
+    await settle();
+    expect(orderWrites(server)).toHaveLength(2);
+    expect(server.names("concept")).toEqual(["人物", "势力", "物件", "地点"]);
+    // 那一下读回来答了：屏幕上不许翻回 ↓ 之后那一份。
+    expect(conceptOrder()).toEqual(["人物", "势力", "物件", "地点"]);
+    // 作者这时再按 ↑：已经在头上，不动、不发。
+    fireEvent.keyDown(handle("人物"), { key: "ArrowUp" });
+    await settle();
+    held.shift()!();
+    await settle();
+    expect(held).toHaveLength(0);
+    expect(orderWrites(server)).toHaveLength(2);
+    expect(server.names("concept")).toEqual(["人物", "势力", "物件", "地点"]);
+    expect(conceptOrder()).toEqual(["人物", "势力", "物件", "地点"]);
+  });
+
   it("键盘：手柄是一个能聚焦的按钮，↑ / ↓ 挪一格（同一条 PUT），焦点留在它上面；到头不动、不发", async () => {
     const { server } = open();
     fireEvent.click(segment("分类"));
