@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { ChangeItemView } from "../api/writes";
 import { work } from "../fixture";
+import type { FieldDef, Work } from "../types";
 import { isUnlocatable, liveTargetOf, type LiveTarget } from "../liveTarget";
 import { SessionProvider, useSession, type Session } from "../session";
 import { VariantA } from "../variants/VariantA";
@@ -248,6 +249,97 @@ describe("大纲 · live 只画这一行显示的格", () => {
     expect(tree().querySelector("[data-live-refs-line]")).toBeNull();
     expect(row("n6")?.dataset.liveMark).toBe("changed");
     expect(within(row("n6")!).getByText("改动")).toBeInTheDocument();
+  });
+});
+
+describe("大纲 · live 字段值与线的设置（C2 B 步）", () => {
+  const DIR: FieldDef = {
+    id: "f-dir",
+    name: "方向",
+    type: "single",
+    options: [
+      { id: "o-up", label: "↗ 上行" },
+      { id: "o-down", label: "↘ 下行" },
+    ],
+  };
+  /** 主线套着「方向」那一份模板，3「当众揭穿」方向 ↗ 上行。 */
+  const book: Work = {
+    ...work,
+    lines: work.lines.map((line) => (line.id === "l1" ? { ...line, fields: [DIR] } : line)),
+    nodes: work.nodes.map((node) => (node.id === "n6" ? { ...node, fieldValues: { "f-dir": "o-up" } } : node)),
+  };
+  const openBook = () => {
+    current = null;
+    render(
+      <SessionProvider work={book} initialSurface="plan">
+        <Probe />
+        <VariantA />
+      </SessionProvider>,
+    );
+  };
+  const tagsIn = (root: Element | null | undefined, diff?: "removed" | "added") =>
+    Array.from(root?.querySelectorAll<HTMLElement>("[data-node-field-tag]") ?? [])
+      .filter((one) => (diff === undefined ? one.dataset.diff === undefined : one.dataset.diff === diff))
+      .map((one) => one.textContent);
+
+  it("改字段值：那一行小标签旧的划掉、新的绿，一枚一枚；这一行显示了这一处改动，不说「改动」", () => {
+    openBook();
+    expect(tagsIn(row("n6"))).toEqual(["↗ 上行"]);
+    pick(
+      item({
+        id: "pv1",
+        kind: "plan.node.fields",
+        target: { id: "n6" },
+        payload: { values: { "f-dir": "o-down" } },
+        base: { exists: true, title: "当众揭穿", timePointId: "t5", values: { "f-dir": "o-up" } },
+      }),
+    );
+    expect(tagsIn(row("n6"), "removed")).toEqual(["↗ 上行"]);
+    expect(tagsIn(row("n6"), "added")).toEqual(["↘ 下行"]);
+    expect(row("n6")?.dataset.liveMark).toBe("changed");
+    expect(row("n6")!.querySelector("[data-live-label]")).toBeNull();
+  });
+
+  it("新添节点带字段值：那一行绿影照真行的样子带字段小标签（模板是它那条线的）", () => {
+    openBook();
+    pick(
+      item({
+        id: "pa1",
+        kind: "plan.node.add",
+        target: { line_id: "l1", parent_id: null, after_id: "n1" },
+        payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5FAV", title: "北衙抄档旧事", body: "", values: { "f-dir": "o-down" } },
+        base: {},
+      }),
+    );
+    expect(tagsIn(ghostOf("北衙抄档旧事"))).toEqual(["↘ 下行"]);
+  });
+
+  it("改故事线的设置：那条线的抬头底下一块，说清节点模板旧 → 新、字段旧 → 新，换模板会清掉值时那一句；别的线没有这一块", () => {
+    openBook();
+    pick(
+      item({
+        id: "sls1",
+        kind: "story_line.settings",
+        target: { id: "l1" },
+        payload: { fields: [] },
+        base: {
+          exists: true,
+          title: "主线",
+          description: "",
+          fields: [DIR],
+          impact: { nodes: 1, fields: [{ id: "f-dir", name: "方向", nodes: 1 }], options: [] },
+        },
+      }),
+    );
+    const section = within(tree()).getByRole("region", { name: "主线" });
+    const block = section.querySelector<HTMLElement>("[data-live-line-settings]");
+    expect(block).not.toBeNull();
+    const rowOf = (key: string) => block!.querySelector<HTMLElement>(`[data-live-line-setting="${key}"]`);
+    expect(rowOf("template")?.querySelector('[data-diff="removed"]')?.textContent).toBe("自定义模板");
+    expect(rowOf("template")?.querySelector('[data-diff="added"]')).toBeNull();
+    expect(rowOf("templateFields")?.querySelector('[data-diff="removed"]')?.textContent).toBe("方向（单选：↗ 上行、↘ 下行）");
+    expect(block!.querySelector("[data-live-line-settings-note]")?.textContent).toBe("采纳后会清掉 1 个节点上的值：「方向」1 个节点");
+    expect(within(tree()).getByRole("region", { name: "北衙旧案" }).querySelector("[data-live-line-settings]")).toBeNull();
   });
 });
 

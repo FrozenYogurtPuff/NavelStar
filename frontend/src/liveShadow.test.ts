@@ -1656,3 +1656,100 @@ describe("故事线、卷", () => {
     });
   });
 });
+
+describe("新添的那一个带的字段值、作用描述和模板（C2 B 步）：绿影带出去", () => {
+  const DIR = {
+    id: "f-dir",
+    name: "方向",
+    type: "single" as const,
+    options: [
+      { id: "o-up", label: "↗ 上行" },
+      { id: "o-down", label: "↘ 下行" },
+    ],
+  };
+  /** `treeWork` 那一本，`l1` 套着「方向」那一份模板。 */
+  const fieldTree = (): WorkText => {
+    const base = treeWork();
+    return { ...base, storyLine: (id) => { const line = base.storyLine(id); return line === undefined ? undefined : { ...line, fields: id === "l1" ? [DIR] : [] }; } };
+  };
+
+  it("新添节点带值：那一行绿影带 `values`（存 id，渲染那一头按线的模板画小标签）；不带值的老样子没有这一格", () => {
+    const withValues = targetOf(
+      item({
+        kind: "plan.node.add",
+        target: { line_id: "l1", parent_id: null, after_id: "n1" },
+        payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5FAV", title: "新节点", body: "", values: { "f-dir": "o-down" } },
+        base: {},
+      }),
+      fieldTree(),
+    );
+    expect(liveShadowOf(shown(withValues), inLine("l1", null), treeNameOf).ghosts).toEqual([
+      { afterId: "n1", title: "新节点", note: "", moved: false, newId: "01ARZ3NDEKTSV4RRFFQ69G5FAV", values: { "f-dir": "o-down" }, faint: false },
+    ]);
+    const plain = targetOf(
+      item({
+        kind: "plan.node.add",
+        target: { line_id: "l1", parent_id: null, after_id: "n1" },
+        payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5FAV", title: "新节点", body: "" },
+        base: {},
+      }),
+      fieldTree(),
+    );
+    expect(liveShadowOf(shown(plain), inLine("l1", null), treeNameOf).ghosts[0]).not.toHaveProperty("values");
+  });
+
+  it("新添故事线带作用描述和模板：那一颗绿影带 `line`；挪来的线不带", () => {
+    const target = targetOf(
+      item({
+        kind: "story_line.add",
+        target: { after_id: "l1" },
+        payload: { id: "l9", title: "南市火案", color: "#d9822b", description: "火案那一路", fields: [DIR] },
+        base: { siblings: ["l1", "l2"] },
+      }),
+      treeWork(),
+    );
+    expect(liveShadowOf(shown(target), { in: "storyLines" }, () => undefined).ghosts).toEqual([
+      {
+        afterId: "l1",
+        title: "南市火案",
+        note: "",
+        moved: false,
+        color: "#d9822b",
+        newId: "l9",
+        line: { description: "火案那一路", fields: [DIR] },
+        faint: false,
+      },
+    ]);
+  });
+
+  it("新建关系带字段值：两端卡上那一行绿影带 `fieldCells`（字段名、选项文字，照分类的模板先后），没填的不带", () => {
+    const book: WorkText = {
+      ...worldWork(),
+      cardCategories: [
+        {
+          id: "cat-tie",
+          kind: "relation",
+          name: "师徒",
+          template: "",
+          position: 0,
+          description: "",
+          fields: [
+            { id: "f-trust", name: "信任", type: "single", options: [{ id: "o-hi", label: "高" }, { id: "o-lo", label: "低" }] },
+            { id: "f-note", name: "备注", type: "text", options: [] },
+          ],
+        },
+      ],
+    };
+    const target = targetOf(
+      item({
+        kind: "relation.add",
+        target: { a_id: "k1", b_id: "k2" },
+        payload: { id: "rel9", type: "师徒", value: "传授", description: "", directed: true, values: { "f-note": "", "f-trust": "o-hi" } },
+      }),
+      book,
+    );
+    const ghosts = liveShadowOf(shown(target), { in: "relations", cardId: "k1" }, worldNameOf).ghosts;
+    expect(ghosts).toHaveLength(1);
+    expect(ghosts[0].fieldCells).toEqual([{ key: "field:f-trust", label: "信任", value: "高" }]);
+  });
+});

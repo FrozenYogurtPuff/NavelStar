@@ -14,7 +14,7 @@ import { startSampleWorld, type World } from "./lib/world";
  * 29 → 30 是改设定卡的几格 `card.fields`，作者 10-06 设定卡分类那一单；44 → 45、30 → 32 是调整大纲那一单，作者 10-07：新的一类
  * `plan.node.fields`，外加 `plan.node.move`——它原来就在那 45 类里，CONTROL 10-07 把它的 `proposalKind` 从 `null` 改成它自己，
  * 好让这里逐类「应用 → 撤回 → 再应用」走到挪动，同层、跨线各一条；45 → 46、32 → 33 是改设定卡的字段值 `card.field_values`，
- * C2 A 步，作者 10-10）。
+ * C2 A 步，作者 10-10；46 → 47、33 → 34 是改故事线的作用描述 / 节点模板 `story_line.settings`，C2 B 步）。
  *
  * 这条链不从 DOM 顺序猜「第几张卡」：每一类都按作者看得到的卡片标题定位，逐类走
  * 「应用 → 撤回」，并在每一类之后重读 `GET /api/work`，逐字段核对作品回到应用之前
@@ -79,6 +79,12 @@ const PROPOSALS = [
   { kind: "story_line.move" },
   // 删除取提议那一刻记下的名字（`base.title`）：夹具先建的那一条空线、那一卷空卷。
   { kind: "story_line.remove", title: "T11待删的线" },
+  /*
+    改故事线的设置（`story_line.settings`，C2 B 步）：夹具给第二条线套「情绪折线」节点模板（`backend/e2e_fixture.py`）。标题名是那条线现在的
+    名字（`visibleTitle` 照真实作品现算）。撤回：模板写回空的（那条线上没有节点填过值，不清掉什么），`GET /work` 回到应用之前；再应用是同一份
+    字段 id（提议里铸好的）。
+  */
+  { kind: "story_line.settings" },
   { kind: "volume.add", title: "T11样例卷" },
   { kind: "volume.rename" },
   { kind: "volume.move" },
@@ -273,7 +279,7 @@ async function visibleTitle(
   if (proposal.kind === "volume.rename") {
     return `${titleIn(volumes, item.payload["volumeId"])} → ${String(item.payload["title"])}`;
   }
-  if (proposal.kind === "story_line.move") return titleIn(lines, item.target["id"]);
+  if (proposal.kind === "story_line.move" || proposal.kind === "story_line.settings") return titleIn(lines, item.target["id"]);
   if (proposal.kind === "story_line.rename") {
     return `${titleIn(lines, item.target["id"])} → ${String(item.payload["title"])}`;
   }
@@ -386,6 +392,8 @@ function assertClosedKindSets(fixture: FixtureResult): void {
     "plan.node.fields",
     // 改设定卡的字段值（C2，作者 10-10）。
     "card.field_values",
+    // 改故事线的作用描述 / 节点模板（C2 B 步）。
+    "story_line.settings",
   ].sort();
   expect(declaredKinds).toEqual(contractKinds);
   expect([...new Set(fixture.items.map((item) => item.kind))].sort()).toEqual(allKinds);
@@ -395,7 +403,7 @@ function assertClosedKindSets(fixture: FixtureResult): void {
   expect(fixture.items.every((item) => item.status === "pending")).toBe(true);
 }
 
-test("46 类样例闭集：33 类可应用", async ({ page, fixture }) => {
+test("47 类样例闭集：34 类可应用", async ({ page, fixture }) => {
   assertClosedKindSets(fixture);
   const sidebar = await openFixtureThread(page);
   await expect(sidebar.getByText("这一条我暂时不认识", { exact: true })).toHaveCount(0);

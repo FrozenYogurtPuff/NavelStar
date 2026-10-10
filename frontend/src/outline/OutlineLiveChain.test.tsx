@@ -143,3 +143,57 @@ describe("大纲 · live 画一轮里搭起来的那棵树", () => {
     expect(depthOf("雨夜")).toBe("1");
   });
 });
+
+describe("大纲 · live 新线带节点模板和作用描述（C2 B 步）", () => {
+  /** 「情绪折线」照样铸的一份（名字、类型、选项文字和预设逐字一样，id 随便）。 */
+  const DIR = {
+    id: "01J9FIELD00000000000000DIR",
+    name: "方向",
+    type: "single" as const,
+    options: [
+      { id: "01J9OPTION0000000000000UP", label: "↗ 上行" },
+      { id: "01J9OPTION000000000000DOWN", label: "↘ 下行" },
+      { id: "01J9OPTION000000000000FLAT", label: "→ 平" },
+    ],
+  };
+  const ROLE = {
+    id: "01J9FIELD0000000000000ROLE",
+    name: "作用",
+    type: "single" as const,
+    options: ["铺垫", "悬念", "冲突", "转折", "爽点", "反应", "收获", "余韵", "日常", "过渡", "钩子"].map((label, at) => ({
+      id: `01J9OPTION00000000000ROLE${at.toString(16).toUpperCase()}`,
+      label,
+    })),
+  };
+  const fieldRound = (fields: unknown[], description: string): ChangeItemView[] => [
+    item("i-L", 0, "story_line.add", { after_id: "l2" }, { id: L, title: "第一卷感情线", color: "#d9822b", description, fields }),
+    item("i-A", 1, "plan.node.add", { line_id: L, parent_id: null, after_id: null }, {
+      id: A,
+      title: "初遇",
+      body: "",
+      values: { [DIR.id]: DIR.options[1].id, [ROLE.id]: ROLE.options[0].id },
+    }),
+    item("i-a1", 2, "plan.node.add", { line_id: L, parent_id: A, after_id: null }, { id: A1, title: "雨夜", body: "", values: { [DIR.id]: DIR.options[0].id } }),
+  ];
+  const tagsOf = (title: string) =>
+    Array.from(ghostOf(title)?.querySelectorAll<HTMLElement>("[data-node-field-tag]") ?? []).map((one) => one.textContent);
+
+  it("和预设逐字一样：新线那一块写预设名「情绪折线」和作用描述；挂在它上面的新节点按这份模板画字段小标签", () => {
+    open();
+    look(fieldRound([DIR, ROLE], "记每一章读者的情绪起落"), "i-a1");
+    const section = newLine()!;
+    expect(section.querySelector("[data-ghost-line-template]")?.textContent).toBe("情绪折线");
+    expect(section.querySelector("[data-ghost-line-description]")?.textContent).toBe("记每一章读者的情绪起落");
+    expect(tagsOf("初遇")).toEqual(["↘ 下行", "铺垫"]);
+    expect(tagsOf("雨夜")).toEqual(["↗ 上行"]);
+  });
+
+  it("和哪个预设都不一样：写「自定义模板」+ 字段名；没写作用描述就不摆那一行", () => {
+    open();
+    look(fieldRound([{ ...DIR, name: "走向" }, ROLE], ""), "i-a1");
+    const section = newLine()!;
+    expect(section.querySelector("[data-ghost-line-template]")?.textContent).toBe("自定义模板：走向、作用");
+    expect(section.querySelector("[data-ghost-line-description]")).toBeNull();
+    expect(tagsOf("雨夜")).toEqual(["↗ 上行"]);
+  });
+});

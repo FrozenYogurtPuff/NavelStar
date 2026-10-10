@@ -3604,3 +3604,82 @@ describe("故事计划页 · 节点详情里的对应正文", () => {
     expect(refLines().all).toHaveLength(0);
   });
 });
+
+/**
+ * 提议预览卡画字段值（C2，CONTROL 追加第 6 条）：提议新建设定卡那张预览卡（中间那一栏）、新建关系那一行绿影底下，照卡片上那一格画提议里的
+ * 字段值（`CardFieldValues`，整格新的绿），字段名、选项文字照那个分类的模板翻。从真会话、真 `VariantA` 进去（那一格的 diff 要会话和协作栏）。
+ */
+describe("提议预览卡 · 字段值（C2）", () => {
+  const SIDE = { id: "f-side", name: "阵营", type: "single" as const, options: [{ id: "o-good", label: "正派" }, { id: "o-bad", label: "反派" }] };
+  const RANK = { id: "f-rank", name: "境界", type: "text" as const, options: [] };
+  const TRUST = { id: "f-trust", name: "信任", type: "single" as const, options: [{ id: "o-hi", label: "高" }, { id: "o-lo", label: "低" }] };
+  const book = {
+    ...work,
+    cardCategories: [
+      ...work.cardCategories.map((one) => (one.name === "人物" ? { ...one, fields: [SIDE, RANK] } : one)),
+      { id: "cat-tie", kind: "relation" as const, name: "师徒", template: "", position: 0, description: "", fields: [TRUST] },
+    ],
+  };
+  const openBook = () => {
+    current = null;
+    render(
+      <SessionProvider work={book} initialSurface="world">
+        <Probe />
+        <VariantA />
+      </SessionProvider>,
+    );
+  };
+  const rowsIn = (root: Element | null) =>
+    Array.from(root?.querySelectorAll<HTMLElement>("[data-field-name]") ?? []).map((one) => [
+      one.dataset.fieldName,
+      one.querySelector('[data-diff="added"]')?.textContent ?? null,
+    ]);
+
+  it("新建设定卡带字段值：中间那张预览卡在描述下面一块「字段」，一格一行、照分类模板的先后（不是模型给的先后）、整格新的绿；只读", () => {
+    openBook();
+    pick(
+      item({
+        id: "kc1",
+        kind: "card.add",
+        target: { kind: "concept", id: "k9" },
+        payload: { id: "k9", title: "令史", type: "人物", description: "", exists_from: null, exists_until: null, values: { "f-rank": "练气", "f-side": "o-bad" } },
+        base: {},
+      }),
+    );
+    const middle = document.querySelector<HTMLElement>("[data-proposed-card]");
+    expect(middle).not.toBeNull();
+    const fields = middle!.querySelector("[data-proposed-fields]");
+    expect(rowsIn(fields)).toEqual([
+      ["阵营", "反派"],
+      ["境界", "练气"],
+    ]);
+    expect(middle!.querySelectorAll("input, textarea, select, [contenteditable]")).toHaveLength(0);
+    // 不带字段值的提议：没有这一块。
+    act(() => session().liveExit());
+    pick(
+      item({
+        id: "kc2",
+        kind: "card.add",
+        target: { kind: "concept", id: "k9" },
+        payload: { id: "k9", title: "令史", type: "人物", description: "", exists_from: null, exists_until: null },
+        base: {},
+      }),
+    );
+    expect(document.querySelector("[data-proposed-card] [data-proposed-fields]")).toBeNull();
+  });
+
+  it("新建关系带字段值：两端卡上那一行绿影底下，照卡片上那一格画（字段名、选项文字）", () => {
+    openBook();
+    pick(
+      item({
+        id: "ra1",
+        kind: "relation.add",
+        target: { a_id: "k1", b_id: "k2" },
+        payload: { id: "rel9", type: "师徒", value: "传授", description: "", directed: true, values: { "f-trust": "o-hi" } },
+      }),
+    );
+    const block = document.querySelector<HTMLElement>("[data-ghost-relation-fields]");
+    expect(block).not.toBeNull();
+    expect(rowsIn(block)).toEqual([["信任", "高"]]);
+  });
+});

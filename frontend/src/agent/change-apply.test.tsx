@@ -6,7 +6,7 @@ import { work } from "../fixture";
 import { afterIdOf, positionAfter } from "../model";
 import { SessionProvider, useSession, type Session } from "../session";
 import { enterLiveThread, storedThreadWithProposals } from "../test-setup";
-import type { Work } from "../types";
+import type { FieldDef, Work } from "../types";
 import { VariantA } from "../variants/VariantA";
 import {
   beatOfRow,
@@ -2559,6 +2559,229 @@ describe("采纳 / 撤回 · 改设定卡的字段值（card.field_values，C2�
   });
 });
 
+/**
+ * 线 / 节点字段值（C2 B 步）那一本：主线 l1 套着单选「阶段」（埋 / 兑现），n1「沈砚入巡夜司」阶段「兑现」、n3 阶段「埋」；关系那一侧加一个
+ * 分类「师徒」，带单选「信任」（高 / 低）。
+ */
+const STAGE_FIELD: FieldDef = {
+  id: "f-stage",
+  name: "阶段",
+  type: "single",
+  options: [
+    { id: "o-bury", label: "埋" },
+    { id: "o-pay", label: "兑现" },
+  ],
+};
+/** 新模板：「阶段」去掉「兑现」那个选项。 */
+const STAGE_BURY_ONLY: FieldDef = { ...STAGE_FIELD, options: [STAGE_FIELD.options[0]] };
+const LINE_BOOK: Work = {
+  ...work,
+  lines: work.lines.map((line) => (line.id === "l1" ? { ...line, fields: [STAGE_FIELD] } : line)),
+  nodes: work.nodes.map((node) =>
+    node.id === "n1" ? { ...node, fieldValues: { "f-stage": "o-pay" } } : node.id === "n3" ? { ...node, fieldValues: { "f-stage": "o-bury" } } : node,
+  ),
+  cardCategories: [
+    ...work.cardCategories,
+    {
+      id: "cat-tie",
+      kind: "relation",
+      name: "师徒",
+      template: "",
+      position: 0,
+      description: "",
+      fields: [{ id: "f-trust", name: "信任", type: "single", options: [{ id: "o-hi", label: "高" }, { id: "o-lo", label: "低" }] }],
+    },
+  ],
+};
+
+describe("采纳 / 撤回 · 故事线的设置、计划节点的字段值、带字段值的新节点 / 新关系（C2 B 步）", () => {
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const isRevert = (one: Wire) => one.method === "POST" && one.url.endsWith("/change-items/i1/revert");
+  const nodeIn = (id: string) => session().planWork.nodes.find((one) => one.id === id);
+  const lineIn = (id: string) => session().planWork.lines.find((one) => one.id === id);
+
+  /** 给主线换模板：「阶段」去掉「兑现」——n1 那一格要清掉（提议那一刻算好：1 个节点）。 */
+  const templateItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "story_line.settings",
+      target: { id: "l1" },
+      payload: { fields: [STAGE_BURY_ONLY] },
+      base: {
+        exists: true,
+        title: "主线",
+        description: "",
+        fields: [STAGE_FIELD],
+        impact: { nodes: 1, fields: [], options: [{ fieldId: "f-stage", fieldName: "阶段", optionId: "o-pay", label: "兑现", nodes: 1 }] },
+      },
+      ...overrides,
+    });
+
+  it("换模板会清掉值：卡上说清会清掉几处；采纳带 dropValues 发（作者点采纳就是确认），本地那一格跟着清；记录逐格对（droppedValues 记原来的值）", async () => {
+    const wire = openChangeList([templateItem()], {}, LINE_BOOK);
+    await screen.findByRole("button", { name: "应用" });
+    expect(rowOf(templateItem().rationale).textContent).toContain("会清掉 1 个节点上的值：「阶段」的选项「兑现」1 个节点");
+    fireEvent.click(screen.getByRole("button", { name: "应用" }));
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "PATCH", "/story-lines/l1")).toEqual({ fields: [STAGE_BURY_ONLY], dropValues: true });
+    expect(lineIn("l1")?.fields).toEqual([STAGE_BURY_ONLY]);
+    expect(nodeIn("n1")?.fieldValues).toEqual({});
+    expect(nodeIn("n3")?.fieldValues).toEqual({ "f-stage": "o-bury" });
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "storyLineSettings",
+      lineId: "l1",
+      before: { fields: [STAGE_FIELD] },
+      after: { fields: [STAGE_BURY_ONLY] },
+      droppedValues: { n1: { "f-stage": "o-pay" } },
+    });
+  });
+
+  it("换模板不清掉任何值：不带 dropValues，只发字段表；droppedValues 是 {}", async () => {
+    const extra: FieldDef = { id: "f-note", name: "备注", type: "text", options: [] };
+    const wire = await adoptOne(
+      templateItem({ payload: { fields: [STAGE_FIELD, extra] }, base: { exists: true, title: "主线", description: "", fields: [STAGE_FIELD] } }),
+      LINE_BOOK,
+    );
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "PATCH", "/story-lines/l1")).toEqual({ fields: [STAGE_FIELD, extra] });
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toMatchObject({ droppedValues: {} });
+  });
+
+  it("撤回换模板：先写回原来的模板，再把清掉的那一格写回去，都在 …/revert 之前；本地那一格回来了", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const after: Work = {
+      ...LINE_BOOK,
+      lines: LINE_BOOK.lines.map((line) => (line.id === "l1" ? { ...line, fields: [STAGE_BURY_ONLY] } : line)),
+      nodes: LINE_BOOK.nodes.map((node) => (node.id === "n1" ? { ...node, fieldValues: {} } : node)),
+    };
+    const application = {
+      kind: "storyLineSettings",
+      lineId: "l1",
+      before: { fields: [STAGE_FIELD] },
+      after: { fields: [STAGE_BURY_ONLY] },
+      droppedValues: { n1: { "f-stage": "o-pay" } },
+    };
+    const wire = openChangeList([{ ...templateItem(), status: "adopted", application }], {}, after);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
+    const line = wire.findIndex((one) => one.method === "PATCH" && one.url.endsWith("/story-lines/l1"));
+    const cell = wire.findIndex((one) => one.method === "PATCH" && one.url.endsWith("/plan-nodes/n1"));
+    expect(line, "模板没有写回").toBeGreaterThan(-1);
+    expect(JSON.parse(wire[line].body ?? "{}")).toEqual({ fields: [STAGE_FIELD] });
+    expect(cell, "清掉的那一格没有写回").toBeGreaterThan(line);
+    expect(JSON.parse(wire[cell].body ?? "{}")).toEqual({ fieldValues: { "f-stage": "o-pay" } });
+    expect(cell).toBeLessThan(wire.findIndex(isRevert));
+    expect(nodeIn("n1")?.fieldValues).toEqual({ "f-stage": "o-pay" });
+  });
+
+  /** n3「青绫私信」阶段 埋 → 兑现。 */
+  const valuesItem = (overrides: Partial<ChangeItemView> = {}): ChangeItemView =>
+    structuralItem({
+      kind: "plan.node.fields",
+      target: { id: "n3" },
+      payload: { values: { "f-stage": "o-pay" } },
+      base: { exists: true, title: "青绫私信", timePointId: null, values: { "f-stage": "o-bury" } },
+      ...overrides,
+    });
+
+  it("改节点字段值：走 setNodeFieldValues（PATCH 只带那几格），本地那一格跟着变；记录 before / after 是那几格的值", async () => {
+    const wire = await adoptOne(valuesItem(), LINE_BOOK);
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "PATCH", "/plan-nodes/n3")).toEqual({ fieldValues: { "f-stage": "o-pay" } });
+    expect(nodeIn("n3")?.fieldValues).toEqual({ "f-stage": "o-pay" });
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(status["application"]).toEqual({
+      kind: "planNodeFields",
+      planNodeId: "n3",
+      before: { values: { "f-stage": "o-bury" } },
+      after: { values: { "f-stage": "o-pay" } },
+    });
+  });
+
+  it("撤回改节点字段值：那一格写回原来的值，在 …/revert 之前", async () => {
+    vi.spyOn(window, "confirm").mockReturnValue(true);
+    const after: Work = { ...LINE_BOOK, nodes: LINE_BOOK.nodes.map((node) => (node.id === "n3" ? { ...node, fieldValues: { "f-stage": "o-pay" } } : node)) };
+    const application = { kind: "planNodeFields", planNodeId: "n3", before: { values: { "f-stage": "o-bury" } }, after: { values: { "f-stage": "o-pay" } } };
+    const wire = openChangeList([{ ...valuesItem(), status: "adopted", application }], {}, after);
+    fireEvent.click(await screen.findByRole("button", { name: "撤回" }));
+    await waitFor(() => expect(wire.some(isRevert), "撤回没有记账").toBe(true));
+    const cell = wire.findIndex((one) => one.method === "PATCH" && one.url.endsWith("/plan-nodes/n3"));
+    expect(cell, "那一格没有写回").toBeGreaterThan(-1);
+    expect(JSON.parse(wire[cell].body ?? "{}")).toEqual({ fieldValues: { "f-stage": "o-bury" } });
+    expect(cell).toBeLessThan(wire.findIndex(isRevert));
+  });
+
+  it("新添计划节点带字段值：随 POST /plan-nodes 一起发，那个节点建出来就带着", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "plan.node.add",
+        target: { line_id: "l1", parent_id: null, after_id: "n1" },
+        payload: { id: MINTED_NODE, title: "北衙抄档旧事", body: "", values: { "f-stage": "o-bury" } },
+        base: { exists: true, siblings: [{ id: "n1", title: "沈砚入巡夜司" }] },
+      }),
+      LINE_BOOK,
+    );
+    await adopted(wire, "i1");
+    const created = await sentBody(wire, "POST", "/plan-nodes");
+    expect(created["id"]).toBe(MINTED_NODE);
+    expect(created["fieldValues"]).toEqual({ "f-stage": "o-bury" });
+    expect(nodeIn(MINTED_NODE)?.fieldValues).toEqual({ "f-stage": "o-bury" });
+    // 字段值不进采纳记录（合同 `planNodeAdd` 的键集合没有它）。
+    const status = await sentBody(wire, "PATCH", "/change-items/i1/status");
+    expect(Object.keys(status["application"] as object)).not.toContain("values");
+  });
+
+  it("新建关系带字段值：分类、线上的字、方向和最初那一份字段值随 POST /relations 一起发（后端按这一笔的分类校验），不再另发一笔改分类", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "relation.add",
+        target: { a_id: "k1", b_id: "k3" },
+        payload: { id: MINTED_RELATION, type: "师徒", value: "传授", description: "", directed: true, values: { "f-trust": "o-hi" } },
+        base: { exists: true, a_id: "k1", b_id: "k3" },
+      }),
+      LINE_BOOK,
+    );
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "POST", "/relations")).toEqual({
+      id: MINTED_RELATION,
+      aId: "k1",
+      bId: "k3",
+      type: "师徒",
+      value: "传授",
+      directed: true,
+      description: "",
+      fieldValues: { "f-trust": "o-hi" },
+    });
+    expect(wire.some((one) => one.method === "PATCH" && one.url.includes(`/relations/${MINTED_RELATION}`))).toBe(false);
+    expect(session().planWork.relations.find((one) => one.id === MINTED_RELATION)?.fieldValues).toEqual({ "f-trust": { "": "o-hi" } });
+  });
+
+  it("新添故事线带作用描述和节点模板：随 POST /story-lines 一起发（字段连 id 原样）", async () => {
+    const wire = await adoptOne(
+      structuralItem({
+        kind: "story_line.add",
+        target: { after_id: "l1" },
+        payload: { id: "01ARZ3NDEKTSV4RRFFQ69G5LNE", title: "南市火案", color: "#d9822b", description: "火案那一路", fields: [STAGE_FIELD] },
+        base: { siblings: ["l1", "l2"] },
+      }),
+      LINE_BOOK,
+    );
+    await adopted(wire, "i1");
+    expect(await sentBody(wire, "POST", "/story-lines")).toEqual({
+      id: "01ARZ3NDEKTSV4RRFFQ69G5LNE",
+      position: 1,
+      title: "南市火案",
+      color: "#d9822b",
+      description: "火案那一路",
+      fields: [STAGE_FIELD],
+    });
+  });
+});
+
 describe("采纳 · 同一轮里后一条提议指名道姓的就是前一条建出来的那个 id", () => {
   /**
    * agent 一轮里常常先建一条、再接着改它：第二条提议里写的 id 是**提议那一刻铸好的
@@ -3498,8 +3721,8 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
         payload: { id: MINTED_LINE, title: "南市火案", color: "#d9822b" },
         base: { siblings: ["l1", "l2", "l3"] },
       }),
-      // 排在主线后面 = 第 1 格（后端 `_insert_at` 插入、其后顺延）。
-      writes: [["POST", "/story-lines", { id: MINTED_LINE, position: 1, title: "南市火案", color: "#d9822b" }]],
+      // 排在主线后面 = 第 1 格（后端 `_insert_at` 插入、其后顺延）。作用描述、节点模板（C2 B 步）总带：老提议没有，就是空的。
+      writes: [["POST", "/story-lines", { id: MINTED_LINE, position: 1, title: "南市火案", color: "#d9822b", description: "", fields: [] }]],
       application: { kind: "storyLineAdd", lineId: MINTED_LINE, afterId: "l1", title: "南市火案", color: "#d9822b" },
     },
     {
@@ -3538,7 +3761,26 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
         base: { exists: true, title: "空线", color: "#5b8def", position: 2 },
       }),
       writes: [["DELETE", "/story-lines/l3", {}]],
-      application: { kind: "storyLineRemove", lineId: "l3", title: "空线", color: "#5b8def", position: 2 },
+      // C2 B 步起的新形状：连作用描述、节点模板一起记（撤回照原样建回来）。
+      application: { kind: "storyLineRemove", lineId: "l3", title: "空线", color: "#5b8def", position: 2, description: "", fields: [] },
+    },
+    {
+      name: "故事线设置修改",
+      item: structuralItem({
+        kind: "story_line.settings",
+        target: { id: "l3" },
+        payload: { description: "南市火案那一路的线索" },
+        base: { exists: true, title: "空线", description: "", fields: [] },
+      }),
+      // 改作用描述走 `setStoryLineDescription`（同作者在线的设置里打字那一条）：PATCH 只带描述。
+      writes: [["PATCH", "/story-lines/l3", { description: "南市火案那一路的线索" }]],
+      application: {
+        kind: "storyLineSettings",
+        lineId: "l3",
+        before: { description: "" },
+        after: { description: "南市火案那一路的线索" },
+        droppedValues: {},
+      },
     },
     {
       name: "卷新增",
@@ -3650,6 +3892,8 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
         return { ...book, lines: ["l3", "l1", "l2"].map((id, position) => ({ ...book.lines.find((one) => one.id === id)!, position })) };
       case "storyLineRemove":
         return { ...book, lines: book.lines.filter((one) => one.id !== "l3") };
+      case "storyLineSettings":
+        return { ...book, lines: book.lines.map((one) => (one.id === "l3" ? { ...one, description: "南市火案那一路的线索" } : one)) };
       case "volumeAdd":
         return {
           ...book,
@@ -3682,7 +3926,9 @@ describe("提议卡 fe-newkinds · 十类在真挂载点上的采纳与撤回", 
       case "storyLineMove":
         return ["PUT", "/story-lines/order", { lineIds: ["l1", "l2", "l3"] }];
       case "storyLineRemove":
-        return ["POST", "/story-lines", { id: "l3", position: 2, title: "空线", color: "#5b8def" }];
+        return ["POST", "/story-lines", { id: "l3", position: 2, title: "空线", color: "#5b8def", description: "", fields: [] }];
+      case "storyLineSettings":
+        return ["PATCH", "/story-lines/l3", { description: "" }];
       case "volumeAdd":
         return ["DELETE", `/volumes/${MINTED_VOLUME}`, {}];
       case "volumeRename":
