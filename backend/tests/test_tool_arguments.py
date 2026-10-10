@@ -144,6 +144,21 @@ def test_blank_strings_count_as_not_filled(seeded: Path, monkeypatch: pytest.Mon
     assert [item["kind"] for item in list_items(seeded)] == [kind]
 
 
+@pytest.mark.parametrize(("name", "target"), [("propose_chapter_structure", "c3"), ("propose_beat_structure", "b6")])
+def test_a_blank_split_point_gets_the_same_answer_as_a_missing_one(
+    seeded: Path, monkeypatch: pytest.MonkeyPatch, name: str, target: str,
+) -> None:
+    """拆合两个工具里空串只在缺格那一支看得出来：merge 不看 split_at_text / new_title，split 不看 keep_id，上面那条成功
+    路径上换不换空串记进去的都一样。split 时 split_at_text 写空串，回话要和不填一字不差。"""
+    arguments = {"action": "split", "ids": [target], "new_title": "下半", "rationale": "规划要用"}
+    blank = _dispatch(seeded, monkeypatch, f"blank-split-{name}", [(name, {**arguments, "split_at_text": ""})]).returns["call-0"]
+    missing = _dispatch(seeded, monkeypatch, f"missing-split-{name}", [(name, arguments)]).returns["call-0"]
+
+    assert blank == missing
+    assert blank["error"] == "invalid_target" and "split_at_text" in blank["message"]
+    assert list_items(seeded) == []
+
+
 def _k1() -> dict[str, Any]:
     return next(card for card in sample_seed()["concepts"] if card["id"] == "k1")
 
